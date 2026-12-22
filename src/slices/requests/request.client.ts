@@ -132,17 +132,24 @@ export function createRequestClient(options: RequestClientOptions): RequestClien
 		return collection + folder + encodeURIComponent(id);
 	}
 
-	async function read(location: RequestLocationJson): Promise<RequestOutcome> {
+	async function read({ deck, id }: RequestLocationJson): Promise<RequestOutcome> {
 		if (disposed()) return failure(closed);
-		const file = requestPath(location.deck, location.id);
+		const location = { deck, id };
+		const file = requestPath(deck, id);
 		if (!valid || !file) return failure(invalid);
+		const listed = () => state.requests.find((row) => row.file === file);
+		const before = listed();
 		reads.get(file)?.abort();
 		const current = new AbortController();
 		reads.set(file, current);
 		try {
 			const response = await request(fileUrl(location), { cache: 'no-store', redirect: 'error', signal: current.signal });
 			const result = response.status === 200 ? await outcome(response, location) : await problem(response, false);
-			if (current.signal.aborted) return failure(closed);
+			if (disposed()) return failure(closed);
+			const latest = listed();
+			if (current.signal.aborted || (before !== latest && (!result?.ok || latest?.etag !== result.etag))) {
+				return failure('요청이 바뀌었습니다. 최신 내용을 확인해 주세요.');
+			}
 			return result ?? failure(invalid, response.status);
 		} catch {
 			return failure(readError);
@@ -160,13 +167,16 @@ export function createRequestClient(options: RequestClientOptions): RequestClien
 		if (change) headers.set('if-match', change.etag);
 		let result: RequestOutcome;
 		try {
+			// 응답이 오기 전에 화면에서 선택 영역이나 답 초안을 바꿀 수 있다. 실제로 보낸 본문만 대조한다.
+			const body = JSON.stringify(change?.patch ?? address);
 			const response = await request('id' in address ? fileUrl(address) : collection, {
-				method: change ? 'PUT' : 'POST', headers, body: JSON.stringify(change?.patch ?? address),
+				method: change ? 'PUT' : 'POST', headers, body,
 				cache: 'no-store', redirect: 'error', signal: lifetime.signal
 			});
 			if (!response.ok) result = await problem(response, true);
 			else {
-				const saved = response.status === (change ? 200 : 201) ? await outcome(response, address, change) : null;
+				const saved = response.status === (change ? 200 : 201)
+					? await outcome(response, address, { body, old: change?.old }) : null;
 				result = saved ?? failure(uncertain, response.status, true);
 			}
 		} catch {

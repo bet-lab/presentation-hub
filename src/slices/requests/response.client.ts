@@ -111,7 +111,9 @@ export async function problem(response: Response, writing: boolean) {
 }
 
 /** POST는 서버가 발급한 id·시각을 받는다. PUT에서는 원래 글·대상과 보낸 상태·답도 함께 대조한다. */
-export async function outcome(response: Response, address: RequestLocationJson | RequestDraft, change?: { old: RequestJson; patch: RequestChange }) {
+export async function outcome(
+	response: Response, address: RequestLocationJson | RequestDraft, sent?: { body: string; old?: RequestJson }
+) {
 	const etag = response.headers.get('etag');
 	if (!v.is(tag, etag)) return null;
 	const raw = await body(response);
@@ -121,11 +123,11 @@ export async function outcome(response: Response, address: RequestLocationJson |
 	const result = readRequest(file, raw);
 	if (!result.ok) return null;
 	const request = result.value;
-	if ('target' in address || change) {
-		const { at, text, target } = change?.old ?? request;
-		const expected = readRequest(file, 'target' in address
-			? { id, at, target: address.target, text: address.text, status: 'open' }
-			: { id, at, target, text, ...change?.patch });
+	if (sent) {
+		const input = v.parse(v.record(v.string(), v.unknown()), json(sent.body));
+		const expected = readRequest(file, sent.old
+			? { id, at: sent.old.at, target: sent.old.target, text: sent.old.text, ...input }
+			: { id, at: request.at, target: input.target, text: input.text, status: 'open' });
 		if (!expected.ok || formatRequest(expected.value) !== formatRequest(request)) return null;
 	}
 	return { ok: true as const, request, etag };

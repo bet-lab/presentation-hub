@@ -198,3 +198,83 @@ it.each(['분실', '불명', '태그 누락', '다른 글'])('새 요청 저장 
 	expect(state().requests).toEqual([]);
 	expect(request.mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(1);
 });
+
+it('전송 뒤 사용자가 다른 곳을 짚고 초안을 고쳐도 보낸 대상과 글로 응답을 대조한다', async () => {
+	const waiting = Promise.withResolvers<Response>();
+	const { client, request } = session(async (_, init) => init?.method === 'POST' ? waiting.promise : list());
+	await client.refresh();
+	const writing = { ...draft, target: { ...draft.target } };
+	const pending = client.create(writing);
+	writing.target.segment = 'second';
+	writing.text = '새 초안';
+	waiting.resolve(file(open, tag, 201));
+	expect(await pending).toEqual({ ok: true, request: open, etag: tag });
+	expect(writing).toMatchObject({ text: '새 초안', target: { segment: 'second' } });
+	expect(JSON.parse(String(request.mock.calls[1][1]?.body))).toEqual(draft);
+});
+
+it('읽는 사이 같은 파일의 답을 목록에서 받으면 뒤늦게 읽은 전 상태를 돌려주지 않는다', async () => {
+	const waiting = Promise.withResolvers<Response>();
+	const replies = [Promise.resolve(list([row()])), waiting.promise, Promise.resolve(list([row('book', done, next)]))];
+	const { client, state } = session(async () => take(replies));
+	await client.refresh();
+	const pending = client.read({ deck: 'book', id });
+	await client.refresh();
+	waiting.resolve(file(open));
+	expect((await pending).ok).toBe(false);
+	expect(state().requests[0].request).toEqual(done);
+});
+
+it('사본을 떠나면 늦은 저장 결과를 게시하지도, 다른 사본에서 다시 전송하지도 않는다', async () => {
+	const waiting = Promise.withResolvers<Response>();
+	const { client, request, states } = session(async (_, init) => init?.method === 'POST' ? waiting.promise : list());
+	await client.refresh();
+	const pending = client.create(draft);
+	client.dispose();
+	waiting.resolve(file(open, tag, 201));
+	expect(await pending).toMatchObject({ ok: false, unknown: true });
+	expect(request).toHaveBeenCalledTimes(2);
+	expect(states).toHaveLength(1);
+});
+
+it('대상 검사가 실패하면 서버 진단을 전하고 목록과 입력을 보존한다', async () => {
+	const issue = { file: row().file, path: '/target', rule: 'request-target', message: '대상 없음' };
+	const replies = [list([row()]), Response.json({ message: '대상을 확인해 주세요.', issues: [issue] }, { status: 422 })];
+	const { client, request, state } = session(async () => take(replies));
+	await client.refresh();
+	const before = state();
+	const input = { ...draft };
+	expect(await client.create(input)).toMatchObject({ ok: false, unknown: false, status: 422, issues: [issue] });
+	expect(state()).toBe(before);
+	expect(input).toEqual(draft);
+	expect(request).toHaveBeenCalledTimes(2);
+});
+
+it('끝난 자체 연결만 다시 열고 그 사이 화면을 닫으면 재접속을 취소한다', async () => {
+	vi.useFakeTimers();
+	try {
+		const first = sourceEvents();
+		const second = sourceEvents();
+		const sources = [first, second];
+		const openEvents = vi.fn(function createSource() { return take(sources); });
+		vi.stubGlobal('EventSource', openEvents);
+		const client = createRequestClient({ workspace: null, request: async () => list(), publish: () => {} });
+		client.start();
+		first.readyState = 0;
+		first.dispatchEvent(new Event('error'));
+		await vi.runOnlyPendingTimersAsync();
+		expect(openEvents).toHaveBeenCalledTimes(1);
+		first.readyState = 2;
+		first.dispatchEvent(new Event('error'));
+		await vi.runOnlyPendingTimersAsync();
+		expect(openEvents).toHaveBeenCalledTimes(2);
+		expect(first.close).toHaveBeenCalledTimes(1);
+		second.readyState = 2;
+		second.dispatchEvent(new Event('error'));
+		client.dispose();
+		await vi.runAllTimersAsync();
+		expect(openEvents).toHaveBeenCalledTimes(2);
+	} finally {
+		vi.useRealTimers();
+	}
+});
