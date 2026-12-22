@@ -94,13 +94,16 @@ export function installIndex(site: Checkout, candidate: string, expected: Buffer
 /**
  * 커밋의 인덱스를 따로 만든 뒤, 잠금 안에서 known이 지금 인덱스를 다시 읽어 허락할 때만 바꾼다.
  * 상태 조회가 갱신한 파일 시각은 스테이징이 아니므로 바이트가 아니라 known의 판정을 따른다.
+ * installed는 바꾼 뒤에도 잠금을 쥔 채 실행한다. 중단 기록은 여기서 지워야 잠금보다 오래 남지 않는다.
  */
-export function rebuildIndex(site: Checkout, commit: ObjectName, known: () => Promise<boolean>): Promise<boolean> {
+export function rebuildIndex(
+	site: Checkout, commit: ObjectName, known: () => Promise<boolean>, installed?: () => Promise<boolean>
+): Promise<boolean> {
 	return withTemporaryIndex(site.gitDir, async (candidate) => {
 		await gitBytes(site.root, ['read-tree', commit.text], { index: candidate });
 		return withIndexLock(site, async (held) => {
 			const image = indexSnapshot(site);
-			return await known() && installIndex(site, candidate, image, held);
+			return await known() && installIndex(site, candidate, image, held) && (!installed || await installed());
 		});
 	});
 }
