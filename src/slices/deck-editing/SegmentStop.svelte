@@ -70,7 +70,7 @@
 				{/key}
 			{/if}
 		</span>
-		<span class="text-2xs tabular-nums">{beat ? percent : '도착'}</span>
+		<span class="-mx-0.5 text-2xs whitespace-nowrap tabular-nums">{beat ? percent : '도착'}</span>
 	</button>
 	{#if failed}
 		<button type="button" class="flex min-h-6 w-full items-center justify-center gap-1 rounded-sm text-2xs hover:bg-accent"
