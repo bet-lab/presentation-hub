@@ -276,6 +276,22 @@ it('도중에 끊기거나 손상된 원격 바이트는 임시 파일만 치운
 	expect(await readFile(pathOf(media))).toEqual(svg);
 });
 
+it('오래된 임시 파일은 허브가 지을 수 있는 이름일 때만 치운다', async () => {
+	const tmp = join(folder, 'tmp');
+	const mine = [
+		'00000000-0000-0000-0000-000000000000', 'deadbeef-feed-1111-cccc-000000000001', '0-1111111111111111', 'original.any'
+	];
+	const abandoned = ['11111111-2222-4333-8444-555555555555', '4321-0123456789abcdef'];
+	await mkdir(tmp);
+	for (const name of [...mine, ...abandoned]) {
+		await writeFile(join(tmp, name), name);
+		await utimes(join(tmp, name), 1, 1);
+	}
+	await remote.put(object, bytes());
+	expect((await readdir(tmp)).sort()).toEqual([...mine].sort());
+	for (const name of mine) expect(await readFile(join(tmp, name), 'utf8')).toBe(name);
+});
+
 it('임시 파일 내용을 바꾸면 공개하지 않는다. 다른 파일로 바꿔 놓으면 그 파일을 지우지도 않는다', async () => {
 	const tmp = join(folder, 'tmp');
 	async function* alter(replace: boolean) {

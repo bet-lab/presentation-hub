@@ -8,7 +8,7 @@ import { devNull } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { inWriteQueue } from '../../src/platform/write-queue.server.ts';
-import { saveExperiment } from '../../src/slices/content-landing/experiment-save.server.ts';
+import { saveBlock, saveExperiment } from '../../src/slices/content-landing/experiment-save.server.ts';
 import { createExperimentWatch } from '../../src/slices/content-landing/experiment-watch.server.ts';
 import { prepareWriter, type WriterRoots, type WriteProgress } from '../../src/slices/content-landing/index.server.ts';
 import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
@@ -232,6 +232,24 @@ it.each(formats)('%s 인덱스를 맞추기 직전에 스테이징한 원문을 
 	expect(git('status', '--porcelain')).toBe('');
 });
 
+it.each(formats)('%s 저장을 마친 뒤 직전 커밋과 같게 스테이징한 변경은 풀지 않고 알린다', async (format) => {
+	const { seed, file, save, git, head, target } = await fixture(format);
+	writeFileSync(file('story'), 'newest');
+	expect((await save()).problem).toBeNull();
+	git('restore', '--source=HEAD^', '--staged', '--', 'story');
+	const staged = git('diff', '--cached');
+	const saved = head();
+	expect(await inWriteQueue(() => saveBlock(target))).toMatchObject({
+		message: expect.stringContaining('git restore --staged .'), paths: ['story']
+	});
+	expect(await save(saved)).toEqual({ head: saved, paths: [], problem: 'external' });
+	expect(git('diff', '--cached')).toBe(staged);
+	expect(readFileSync(file('story'), 'utf8')).toBe('newest');
+	git('restore', '--staged', '.');
+	expect((await save(saved)).problem).toBeNull();
+	expect(git('rev-parse', 'HEAD^')).toBe(seed);
+});
+
 /** 자식 프로세스를 저장 도중 강제로 끝내 JS의 finally가 해 주는 복구에 기대지 않는다. */
 function interrupt(roots: WriterRoots, expected: string, stop: string) {
 	const source = [
@@ -272,13 +290,18 @@ it.each(interruptions)('$format $step 강제 종료 뒤 파일과 커밋을 보�
 	const prior = image(file('story'));
 	interrupt(roots, seed, step);
 	expect(head() === seed).toBe(step === 'candidate');
+	// 끊긴 저장의 인덱스는 사용자의 스테이징이 아니므로 상태에도 알리지 않는다. 남은 잠금은 다음 저장이 회수한다.
+	if (step !== 'lock') expect(await inWriteQueue(() => saveBlock(target))).toBeNull();
 	const restarted = await save(head());
 	expect(restarted.problem).toBeNull();
 	expect(git('rev-parse', 'HEAD^')).toBe(seed);
 	expect(git('show', 'HEAD:story')).toBe('first');
 	expect(git('status', '--porcelain')).toBe('');
 	expect(image(file('story'))).toEqual(prior);
-	for (const name of ['hub-write.json', 'index.lock']) expect(existsSync(join(target.gitDir, name))).toBe(false);
+	for (const name of ['hub-write.json', 'hub-save.json', 'index.lock']) expect(existsSync(join(target.gitDir, name))).toBe(false);
+	// 복구를 마친 뒤 같은 모양으로 스테이징하면 끊긴 저장이 아니다.
+	git('restore', '--source=HEAD^', '--staged', '--', 'story');
+	expect((await save(head())).problem).toBe('external');
 });
 
 it('실제 감시는 인계 뒤 남은 편집과 첫 저장 도중 이름 변경으로 다시 쓴 파일을 각각 저장한다', async () => {
