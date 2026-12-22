@@ -29,8 +29,9 @@
 	}
 </script>
 
-<div class="panels min-w-0" class:small bind:clientWidth={width}>
-	<div class="bar sticky z-10 flex min-w-0 items-center gap-1 border-b bg-background px-3 py-2">
+<div class="panels min-w-0" class:small>
+	<!-- 접을 때 높이가 달라지는 본문을 다시 관찰하지 않도록 같은 폭의 머리줄을 잰다. -->
+	<div bind:clientWidth={width} class="bar sticky z-10 flex min-w-0 items-center gap-1 border-b bg-background px-3 py-2">
 		<h2 class="mr-auto min-w-0 truncate text-sm font-semibold" {title}>{title}</h2>
 		<Button size="icon" variant="ghost" aria-label="되돌리기" title="되돌리기" disabled={!snapshot.canUndo} onclick={() => step('undo')}>
 			<Undo2 aria-hidden="true" />
