@@ -1,5 +1,6 @@
 import { onMount, untrack } from 'svelte';
 import { toast } from 'svelte-sonner';
+import { clearFailure, showFailure } from '$hub-ui/parts/failure-toast.ts';
 import type { EditorCommand, EditorProps } from './editor.client.ts';
 import { bindEditorKeys } from './editor-keys.client.ts';
 import { createEditorSession, type EditorSnapshot } from './editor-session.client.ts';
@@ -24,7 +25,7 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 	let command = initial.command?.serial;
 	let generation = initial.generation;
 	let previews = initial.previews;
-	const failure = 'deck-save-' + crypto.randomUUID();
+	let failure = '';
 
 	// 배선이 건넨 장면과 미리보기 입력은 세대당 한 번만 프록시에서 풀어 플레이어에 넘긴다.
 	const sources = () => ({
@@ -79,7 +80,7 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 			disposed = true;
 			events.abort();
 			session.dispose();
-			toast.dismiss(failure);
+			if (failure) clearFailure(failure);
 			if (dirty) read().ondirty?.(false);
 		};
 	});
@@ -132,17 +133,13 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 	$effect(() => {
 		const message = failureText;
 		if (message) {
+			if (failure && message !== failure) clearFailure(failure);
+			failure = message;
 			failed = true;
-			toast.error(message, {
-				id: failure, duration: Infinity, closeButton: true,
-				action: offline ? undefined : {
-					label: '다시 시도',
-					onClick(event) {
-						event.preventDefault();
-						if (!disposed) void session.saving.retry();
-					}
-				}
-			});
+			showFailure(message, (event?: Event) => {
+				event?.preventDefault();
+				if (!disposed) void session.saving.retry();
+			}, '다시 시도');
 		} else if (failed && resolved) {
 			failed = false;
 			if (untrack(() => toast.getActiveToasts().some((item) => item.id === failure))) {
