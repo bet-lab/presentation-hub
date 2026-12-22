@@ -1,5 +1,6 @@
 /** 편집 탭의 실제 무대, 요청 파일과 새 탭의 표시를 서로 대조한다. */
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, type Page } from '@playwright/test';
 import { BASELINE_PLATFORM, BASELINE_SHOTS } from '../helpers/baseline.ts';
@@ -258,6 +259,45 @@ test('실제 저장 거절 후 글과 영역을 그대로 두고 수정한 요�
 	await expect(page.locator('[data-pin-request]')).toContainText(short);
 	expect((await aligned(page, 720)).logical).toEqual(logical);
 	expect(await pins.git('rev-parse', 'HEAD^')).toBe(head);
+});
+
+test('외부 변경을 되돌리면 새로고침 없이 영역을 고르고, 조정하다 버리기를 멈추면 방향키로 이어서 고친다', async ({ page, pins }) => {
+	test.setTimeout(120_000);
+	const outside = join(pins.root, 'decks/pages/deck.json');
+	const original = await readFile(outside, 'utf8');
+	const held = '외부 변경을 확인한 뒤 남길 수 있습니다.';
+	await writeFile(outside, original + '\n');
+	await page.goto(pins.url + demo);
+	await expect(entry(page)).toBeDisabled();
+	await expect(entry(page)).toHaveAttribute('title', held);
+	await writeFile(outside, original);
+	await expect(entry(page)).toBeEnabled({ timeout: 20_000 });
+	await entry(page).click();
+	await expect(surface(page)).toBeFocused();
+	await page.keyboard.press('Enter');
+	const text = '가운데 칸의 색을 맞춰 주세요.';
+	await field(page).fill(text);
+	await button(page, '영역 조정').click();
+	await expect(surface(page)).toBeFocused();
+	const { logical } = await measure(page);
+	await page.keyboard.press('Escape');
+	await button(page, '계속 작성').click();
+	await expect(page.getByRole('dialog')).toHaveCount(0);
+	await expect(surface(page)).toBeFocused();
+	await page.keyboard.press('ArrowRight');
+	await expect(pin(page)).toHaveAttribute('data-x', String(logical.x + 8));
+	await page.keyboard.press('Enter');
+	await expect(field(page)).toBeFocused();
+
+	await writeFile(outside, original + '\n');
+	await expect(page.locator('[data-pin-error]')).toHaveText(held, { timeout: 20_000 });
+	await expect(button(page, '남기기')).toBeDisabled();
+	await expect(field(page)).toHaveValue(text);
+	await writeFile(outside, original);
+	await expect(button(page, '남기기')).toBeEnabled({ timeout: 20_000 });
+	await field(page).focus();
+	await post(page, 201);
+	await expect(page.locator('[data-pin-request]')).toContainText(text);
 });
 
 test('편집기에 보이는 요청·답·핀은 발표와 캡처 문서, 오프라인 HTML에 들어가지 않는다', async ({ page, pins }) => {

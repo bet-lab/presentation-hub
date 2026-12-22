@@ -23,6 +23,7 @@ export const outputPin = {
 
 type PinSite = {
 	url: string;
+	root: string;
 	git(...args: string[]): Promise<string>;
 	file(path: string): Promise<string>;
 	reply(deck: string, id: string, text: string): Promise<void>;
@@ -70,7 +71,7 @@ export const test = base.extend<{ pins: PinSite }>({
 			hub = await startHub({ content: root, env: isolated });
 			const { url } = hub;
 			await use({
-				url, git, file: (path) => readFile(join(root, path), 'utf8'),
+				url, root, git, file: (path) => readFile(join(root, path), 'utf8'),
 				async reply(deck, id, text) {
 					const args = [join(HUB, 'build/hub.js'), '--server', url, 'request', 'reply', deck, id, '--reply', text];
 					const { stdout, stderr } = await exec(process.execPath, args, { cwd: root, env });

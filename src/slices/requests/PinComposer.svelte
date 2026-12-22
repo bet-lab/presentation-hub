@@ -337,6 +337,7 @@
 	<Dialog.Content showCloseButton={false} onCloseAutoFocus={(event) => {
 		event.preventDefault();
 		if (writing) focusField();
+		else if (selecting) document.querySelector<HTMLElement>('[data-pin-input]')?.focus({ preventScroll: true });
 	}}>
 		<Dialog.Header>
 			<Dialog.Title>작성한 요청을 버릴까요?</Dialog.Title>
