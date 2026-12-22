@@ -103,7 +103,7 @@ export async function inputOf(
 		failed = true;
 	}
 	const { deckHash, mediaHash } = bakeInputHashes(deck, selection);
-	const input = hash([deckHash, render, mediaHash, derived, missing]);
+	const input = hash([deckHash, render, mediaHash, derived, missing, current.generation?.manifest.signatures?.bake]);
 	return {
 		input, derived, deckHash, mediaHash, render, scenes, theme, media: [...media], segmentIds, hasPlaceholder, canvas: presenter.canvas,
 		stageFailed: !current.lastBuild?.ok,

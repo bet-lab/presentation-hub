@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, writeFile } fr
 import { dirname, join, relative, resolve } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import type { InlineConfig, Logger, Plugin, Rolldown } from 'vite';
+import { bakeCode } from './bake-code.server.ts';
 import {
 	AsyncCss,
 	Built,
@@ -230,8 +231,11 @@ async function hubVersion(hubRoot: string): Promise<string> {
 }
 
 /** 감시 빌드와 굽기가 같은 사본에 같은 세대 id 를 매긴다. */
-const snapshotId = async (prepared: Prepared): Promise<string> =>
-	generationId(`render-v4:${await hubVersion(prepared.hubRoot)}`, prepared.snapshot.files);
+async function snapshotId(prepared: Prepared) {
+	const bake = await bakeCode(prepared.hubRoot);
+	const id = generationId(`render-v5:${bake}:${await hubVersion(prepared.hubRoot)}`, prepared.snapshot.files);
+	return { id, bake };
+}
 
 // ---------- Vite ----------
 
@@ -531,6 +535,7 @@ async function writeGeneration(
 	prepared: Prepared,
 	themes: readonly PassedTheme[],
 	id: string,
+	bake: string,
 	cacheDir: string,
 	log: BuildLog
 ): Promise<Built | BuildRejected | AsyncCss> {
@@ -609,7 +614,7 @@ async function writeGeneration(
 			id, player: collected.player, scenes, themes: themeFiles,
 			sceneInputs: inputs.index,
 			signatures: {
-				player,
+				player, bake,
 				scenes: Object.entries(scenes).map(([name, scene]) =>
 					[name, sourceDigest(collected.digests.get(scene.js) ?? '', inputs.sources.get(name) ?? [])]),
 				themes: themes.map(themeSignature)
@@ -723,13 +728,13 @@ export async function buildGeneration(
 ): Promise<BuildJson> {
 	return withSources(req, listScenes, themeContract, log, async (prepared, scope) => {
 		const themes = checkThemes(prepared.themes, prepared.snapshot, themeContract);
-		const id = await snapshotId(prepared);
+		const { id, bake } = await snapshotId(prepared);
 		await afterHash?.();
 		const dir = join(generationsDir(req.cacheDir), id);
 		// 읽지 못한 폴더는 캐시로 쓰지 않고 빌드로 넘긴다. 빌드가 끝난 뒤 다시 읽어, 그때도 읽지 못하면 폴더를 둔 채 거절한다
 		const cached = await readManifest(dir);
 		if (cached.state === 'ok') return toBuildJson(built(id, dir, cached.manifest), scope, themes.themeErrors, prepared.snapshot.pins, themes.fontNoticeFolders);
-		const result = await writeGeneration(prepared, themes.passed, id, req.cacheDir, log);
+		const result = await writeGeneration(prepared, themes.passed, id, bake, req.cacheDir, log);
 		return result instanceof AsyncCss
 			? { ok: false, errors: rejectionsJson([result], scope) }
 			: toBuildJson(result, scope, themes.themeErrors, prepared.snapshot.pins, themes.fontNoticeFolders);
@@ -757,7 +762,7 @@ export async function withBakeSources<T>(
 ): Promise<T | Extract<BuildJson, { ok: false }>> {
 	return withSources(req, listScenes, themeContract, stderrLog, async (prepared, scope) => {
 		const themes = checkThemes(prepared.themes, prepared.snapshot, themeContract);
-		const id = await snapshotId(prepared);
+		const { id } = await snapshotId(prepared);
 		const dir = join(dirname(prepared.snapshot.hub), META_DIR);
 		const metas = await sceneMetas(prepared, req.cacheDir, stderrLog, dir);
 		if (metas instanceof BuildRejected) return { ok: false as const, errors: rejectionsJson(metas.rejections, scope) };
