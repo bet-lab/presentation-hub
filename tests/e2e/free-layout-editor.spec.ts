@@ -1,4 +1,5 @@
 /** 실제 편집기 덮개에서 입력하고 플레이어 그림, 저장 요청, 합성 Git과 발표 문서를 대조한다. */
+import { createHash } from 'node:crypto';
 import { cp, readFile, writeFile } from 'node:fs/promises';
 import { devNull } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -29,14 +30,16 @@ const front = {
 const moved = { ...front, x: 464, y: 272 };
 // 90도 회전한 오른쪽 아래 손잡이는 화면 왼쪽 아래다. 반대 모서리 (648, 216)는 고정한다.
 const enlarged = { ...moved, x: 416, y: 288, width: 304, height: 160 };
+// 원본 크기에서는 출력 전체의 RGBA를, 축소 시에는 자원과 배치·표시를 별도로 검증한다.
+const native = { x: 158, y: 168, width: 964, height: 484 };
+const scaled = { x: 816, y: 224, width: 400, height: 200 };
 const marks = '[data-layout-serial], [data-layout-selection], [data-layout-handle], [data-layout-grid], [data-slot="free-layout-tools"]';
 
 /** 공개 예제의 글·그림·영상을 유지한다. 맨 위 영상은 두 도형과 겹치지만 첫 자리에서는 감춰져 있다. */
-function source(h: number, upper = front, behind = false) {
+function source(h: number, picture: typeof native, upper = front, behind = false) {
 	const boxes = [
 		layout.boxes[0],
-		// 원본 크기로 깔아 두면 브라우저의 그림 축소 방식에 기대지 않고 화면 전체를 대조할 수 있다.
-		{ ...layout.boxes[3], x: 158, y: 168, width: 964, height: 484 },
+		{ ...layout.boxes[3], ...picture },
 		...(behind ? [upper, back] : [back, upper]),
 		{ ...layout.boxes[7], x: 320, y: 240, width: 400, height: 224, appear: 1 }
 	];
@@ -47,15 +50,16 @@ function source(h: number, upper = front, behind = false) {
 }
 
 /** 저장할 때마다 실제로 검사하는 후보에는 이 덱 하나와 필요한 두 매체만 둔다. */
-const test = base.extend<{ canvasHeight: number; editor: Awaited<ReturnType<typeof openEditor>> }>({
+const test = base.extend<{ canvasHeight: number; picture: typeof native; editor: Awaited<ReturnType<typeof openEditor>> }>({
 	canvasHeight: [720, { option: true }],
-	editor: async ({ page, canvasHeight }, use, info) => {
+	picture: [native, { option: true }],
+	editor: async ({ page, canvasHeight, picture }, use, info) => {
 		const { dir, cleanup } = await tempDir('ph-layout-editor-');
 		const root = join(dir, 'live');
 		const git = gitIn(root);
 		const close = [cleanup];
 		try {
-			const original = JSON.stringify(source(canvasHeight), null, 2) + '\n';
+			const original = JSON.stringify(source(canvasHeight, picture), null, 2) + '\n';
 			await putDeck(root, id, original);
 			await writeFile(info.outputPath('original.json'), original);
 			const files = ['package.json', 'pnpm-lock.yaml'];
@@ -76,7 +80,7 @@ const test = base.extend<{ canvasHeight: number; editor: Awaited<ReturnType<type
 				HUB_AUTOSAVE_MS: '120000', pnpm_config_offline: 'true'
 			} });
 			close.unshift(hub.close, () => writeFile(info.outputPath('hub.log'), hub.output()));
-			await use(await openEditor(page, hub.url, root, git, canvasHeight));
+			await use(await openEditor(page, hub.url, root, git, canvasHeight, picture));
 		} finally {
 			await cleanAll(close);
 		}
@@ -87,7 +91,7 @@ test.use({ viewport: { width: 1441, height: 960 } });
 test.describe.configure({ timeout: 90_000 });
 
 /** 클릭이나 임시 그리기가 저장 이력에 섞이면 다음 놓기의 요청 수와 연산 요약이 어긋난다. */
-async function openEditor(page: Page, url: string, root: string, git: ReturnType<typeof gitIn>, h: number) {
+async function openEditor(page: Page, url: string, root: string, git: ReturnType<typeof gitIn>, h: number, picture: typeof native) {
 	const requests: string[] = [];
 	page.on('request', (request) => {
 		if (request.method() === 'PUT' && request.url() === url + '/api/decks/' + id) {
@@ -120,7 +124,7 @@ async function openEditor(page: Page, url: string, root: string, git: ReturnType
 		expect((await git('diff', '--name-only', 'HEAD^', 'HEAD')).trim()).toBe(file);
 		const text = await readFile(join(root, file), 'utf8');
 		expect(text).toBe(await git('show', 'HEAD:' + file));
-		expect(JSON.parse(text)).toEqual(source(h, box, behind));
+		expect(JSON.parse(text)).toEqual(source(h, picture, box, behind));
 		await expect(select).toBeEnabled();
 	}
 	/** 놓기 전이나 취소 후에는 요청뿐 아니라 미전송 연산과 되돌릴 이력도 없어야 한다. */
@@ -267,13 +271,13 @@ for (const h of [720, 800]) test.describe(`1280×${h}`, () => {
 	});
 });
 
-/** 편집기에 그리드와 손잡이를 켜 둔 채 별도 발표·캡처와 실제 내보내기 결과를 대조한다. */
-async function outputs(page: Page, editor: Awaited<ReturnType<typeof openEditor>>, h: number, engine: string, info: TestInfo) {
+/** 저장한 덱과 대조하며 각 문서의 첫 정지 자리를 다시 그린다. */
+async function outputReader(page: Page, root: string, h: number, info: TestInfo) {
 	await page.setViewportSize({ width: 1280, height: h });
-	const saved = await readFile(join(editor.root, file), 'utf8');
+	const saved = await readFile(join(root, file), 'utf8');
 	await writeFile(info.outputPath('saved.json'), saved);
 	/** 장면이 준비된 뒤 편집 전용 표식을 검사하고 저장한 그림 자체를 보관한다. */
-	async function render(name: string, url: string) {
+	return async function render(name: string, url: string) {
 		await page.goto(url);
 		await ready(page);
 		await page.evaluate(() => window.__deck.seek(0));
@@ -290,12 +294,21 @@ async function outputs(page: Page, editor: Awaited<ReturnType<typeof openEditor>
 		expect.soft(change.pixels, name).toBeLessThanOrEqual(128);
 		expect.soft(change.channel, name).toBeLessThanOrEqual(4);
 		return after;
-	}
-	const present = await render('present', editor.address + '/present');
+	};
+}
+
+function expectLayers(present: Buffer) {
 	// 이동 전만, 확대 후만, 두 상자 모두 차지하는 세 곳의 실제 채움 색을 구별한다.
 	expect(sampleRgb(present, { x: 464, y: 320, w: 12, h: 12 })).toEqual([24, 24, 27]);
 	expect(sampleRgb(present, { x: 496, y: 496, w: 12, h: 12 })).toEqual([0, 114, 178]);
 	expect(sampleRgb(present, { x: 544, y: 340, w: 12, h: 12 })).toEqual([0, 114, 178]);
+}
+
+/** 편집기에 그리드와 손잡이를 켜 둔 채 별도 발표·캡처와 실제 내보내기 결과를 대조한다. */
+async function outputs(page: Page, editor: Awaited<ReturnType<typeof openEditor>>, h: number, engine: string, info: TestInfo) {
+	const render = await outputReader(page, editor.root, h, info);
+	const present = await render('present', editor.address + '/present');
+	expectLayers(present);
 	const capture = await render('capture', editor.address + '/capture');
 	expect.soft(pixelChange(present, capture), '발표와 캡처').toEqual({ pixels: 0, channel: 0 });
 	if (h === 800) return;
@@ -392,4 +405,79 @@ test('키보드로만 선택·이동·크기 변경·되돌리기가 되고 숫�
 	await page.keyboard.press('ControlOrMeta+Shift+z');
 	await saved(wider, 'redo');
 	await geometry(stage, wider);
+});
+
+/** 실제로 선택된 매체를 읽는다. 압축을 푼 ZIP의 옆 파일은 문서의 fetch로 읽을 수 없다. */
+async function mediaRef(locator: Locator) {
+	const src = await locator.evaluate((element: HTMLImageElement | HTMLVideoElement) => element.currentSrc);
+	const url = new URL(src);
+	const hash = url.protocol === 'file:'
+		? createHash('sha256').update(await readFile(url)).digest('hex')
+		: await locator.evaluate(async (element: HTMLImageElement | HTMLVideoElement) => {
+			const bytes = await (await fetch(element.currentSrc)).arrayBuffer();
+			const digest = await crypto.subtle.digest('SHA-256', bytes);
+			return Array.from(new Uint8Array(digest), (v) => v.toString(16).padStart(2, '0')).join('');
+		});
+	return { protocol: url.protocol, ref: 'media:' + hash };
+}
+
+test.describe('400×200 축소 그림', () => {
+	test.use({ picture: scaled });
+	test('같은 정지 자리에서 매체와 실제 그림 위치·크기·겹침 순서가 발표와 내보내기에 남는다', async ({ page, editor, context }, info) => {
+		const { stage, tools, saved, root, address } = editor;
+		await tools.getByRole('button', { name: '격자 맞춤' }).click();
+		await drag(page, stage, stage.locator('[data-box="3"]'), 64, -32);
+		await page.mouse.up();
+		await saved(moved);
+		await selection(stage);
+		await drag(page, stage, stage.locator('[data-layout-handle="se"]'), -32, 64);
+		await page.mouse.up();
+		await saved(enlarged);
+		await selection(stage);
+
+		const output = await context.newPage();
+		const render = await outputReader(output, root, 720, info);
+		async function check(name: string, url: string) {
+			const png = await render(name, url);
+			const scene = output.locator('.ph-stage:not([inert])');
+			const image = scene.locator('[data-box="1"] img');
+			const clip = scene.locator('video');
+			await expect(image).toBeVisible();
+			await expect(clip).toBeHidden();
+			const actual = {
+				stops: await output.evaluate(() => window.__deck.stops()),
+				video: await clip.evaluate((v: HTMLVideoElement) => ({ time: v.currentTime, paused: v.paused, seeking: v.seeking })),
+				image: await image.evaluate((img: HTMLImageElement) => ({
+					complete: img.complete, width: img.naturalWidth, height: img.naturalHeight,
+					fit: getComputedStyle(img).objectFit, opacity: getComputedStyle(img).opacity
+				})),
+				imageSource: await mediaRef(image), videoSource: await mediaRef(clip),
+				picture: await bounds(image),
+				back: await bounds(scene.locator('[data-box="2"]')),
+				front: await bounds(scene.locator('[data-box="3"]'))
+			};
+			await writeFile(info.outputPath(name + '.json'), JSON.stringify(actual, null, 2));
+			expect(actual, name).toMatchObject({
+				stops: 2, video: { time: 0, paused: true, seeking: false },
+				image: { complete: true, width: 964, height: 484, fit: 'contain', opacity: '1' },
+				imageSource: { ref: layout.boxes[3].src }, videoSource: { ref: layout.boxes[7].src },
+				picture: scaled,
+				back: { x: 280, y: 208, width: 480, height: 352 },
+				front: { x: 488, y: 216, width: 160, height: 304 }
+			});
+			expectLayers(png);
+			// 같은 원본을 읽고도 화면에서 가려진 그림을 잡기 위해 무늬와 빈 곳을 구분한다.
+			const empty = sampleRgb(png, { x: 828, y: 232, w: 12, h: 12 });
+			expect(empty).toEqual([244, 244, 245]);
+			expect(sampleRgb(png, { x: 978, y: 322, w: 12, h: 12 })).not.toEqual(empty);
+		}
+		await check('present', address + '/present');
+		await check('capture', address + '/capture');
+		for (const mode of ['inline', 'folder'] as const) {
+			const baked = await bake(dirname(root), id, mode, root);
+			await check(mode, baked.url);
+			await output.goto('about:blank');
+			await check(mode + '-capture', baked.url + '#capture');
+		}
+	});
 });
