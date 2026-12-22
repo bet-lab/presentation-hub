@@ -316,6 +316,20 @@ it('정리를 미루면 까닭과 경로를 상태에 싣고, 달라졌을 때�
 	]);
 	await gitText(first, ['checkout', '--', 'notes']);
 	await unlink(join(second, 'decks/one/draft.json'));
+	// Finder가 폴더를 열 때 남긴 파일은 커밋할 내용이 아니다. 이미 추적하던 것이 바뀐 때만 알린다.
+	const finder = join(second, 'decks/one/.DS_Store');
+	for (const path of [join(first, '.DS_Store'), finder]) await writeFile(path, 'Finder');
+	await writeFile(join(live.commonDir, 'info/exclude'), 'draft.json\n.DS_Store\n');
+	expect(await held()).toEqual([]);
+	await writeFile(join(live.commonDir, 'info/exclude'), 'draft.json\n');
+	expect(await held()).toEqual([]);
+	await gitText(second, ['add', finder]);
+	expect(await held()).toEqual([expect.stringContaining(finder)]);
+	await gitText(second, ['commit', '-m', 'Finder']);
+	expect(await held()).toEqual([]);
+	await writeFile(finder, '바뀐 Finder');
+	expect(await held()).toEqual([expect.stringContaining(finder)]);
+	await gitText(second, ['checkout', '--', '.']);
 	expect(await held()).toEqual([]);
 
 	await writeFile(join(live.root, 'notes'), '라이브의 외부 편집');

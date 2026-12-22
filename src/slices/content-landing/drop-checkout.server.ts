@@ -107,6 +107,7 @@ export const nestedFolder = (error: unknown): string | null =>
 /**
  * 무시된 디렉터리 안의 별도 저장소도 worktree remove --force로 지우면 안 된다. 링크는 따라가지 않는다.
  * bare 저장소는 이름으로 알 수 없고 HEAD를 잃으면 Git도 저장소로 보지 않으므로 객체 폴더의 모양으로 찾는다.
+ * 대소문자를 구분하지 않는 디스크에서는 Objects도 같은 저장소라 접어서 견준다.
  */
 export function checkNested(root: string) {
 	const pending = [root];
@@ -121,8 +122,8 @@ export function checkNested(root: string) {
 			}
 			throw error;
 		}
-		const names = new Set(entries.map(({ name }) => name));
-		if (names.has('objects') && (names.has('HEAD') || names.has('refs'))) throw nested(root, dir);
+		const names = new Set(entries.map(({ name }) => name.toLowerCase()));
+		if (names.has('objects') && (names.has('head') || names.has('refs'))) throw nested(root, dir);
 		for (const entry of entries) {
 			if (entry.name.toLowerCase() === '.git') {
 				if (dir !== root || entry.name !== '.git' || !entry.isFile()) throw nested(root, dir);

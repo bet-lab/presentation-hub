@@ -347,12 +347,14 @@ it.each(['ref', 'branch', 'path', 'moved-only', 'journal', 'registration', 'nest
 	else expect(await git('rev-parse', ref + '^')).toBe(head);
 });
 
-it.each(['work.git', 'notes', 'broken'])('무시된 폴더의 bare 저장소 %s를 미리보기부터 알리고 밖으로 옮긴 뒤에만 버린다', async (folder) => {
+it.each(['work.git', 'notes', 'broken', 'cased'])('무시된 폴더의 bare 저장소 %s를 미리보기부터 알리고 밖으로 옮긴 뒤에만 버린다', async (folder) => {
 	const { dir, tree, live, name, ports, events, inspect, drop } = await setup();
 	const { token } = await inspect();
 	const { nested, commit } = await independent(tree.root, folder);
 	// HEAD를 잃어 Git이 열지 못하는 저장소에도 커밋은 남아 있다.
 	if (folder === 'broken') await unlink(join(nested, 'HEAD'));
+	// 대소문자를 구분하지 않는 디스크에서는 이름이 달라도 Git이 같은 저장소로 연다.
+	if (folder === 'cased') await rename(join(nested, 'objects'), join(nested, 'Objects'));
 	await expect(inspect()).rejects.toThrow('data.cache/' + folder);
 	await expect(drop(token)).rejects.toThrow('data.cache/' + folder);
 	expect(dropPending(live, name)).toBe(false);
@@ -369,6 +371,7 @@ it.each(['work.git', 'notes', 'broken'])('무시된 폴더의 bare 저장소 %s�
 	ports.pause = pause;
 	await rename(join(tree.root, 'data.cache/late'), join(dir, 'late'));
 	expect((await drop((await inspect()).token)).name).toBe(name);
+	if (folder === 'cased') await rename(join(outside, 'Objects'), join(outside, 'objects'));
 	if (folder !== 'broken') expect(await gitText(outside, ['rev-parse', 'main'])).toBe(commit);
 });
 
