@@ -1,0 +1,279 @@
+/** 실제 요청 파일, 허브와 명령을 통해 요청 목록의 주소·초점·구독을 검증한다. */
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import AxeBuilder from '@axe-core/playwright';
+import { expect, type Page } from '@playwright/test';
+import { button, tabTo, test } from '../helpers/library-e2e.ts';
+import { answer, area, asset, broken, lost, requestCommand, same, seedRequests, set, theme } from '../helpers/request-list-e2e.ts';
+
+/** 같은 번호가 여러 그룹에 나타날 때도 파일 전체로 찾는다. */
+const row = (page: Page, scope: string, id = same) => page.locator(`button[data-request-file="${scope}/requests/${id}.json"]`);
+/** 목록과 상세의 같은 글을 혼동하지 않는다. */
+const detail = (page: Page) => page.getByRole('region', { name: '요청 내용' });
+/** 선택한 요청의 실제 대상 링크. */
+const target = (page: Page) => detail(page).getByRole('link', { name: '대상 열기' });
+/** 페이지 단축키로 연 검색 필드. */
+const search = (page: Page) => page.getByRole('searchbox', { name: '요청 검색' });
+/** 팔레트로 이동할 때는 입력에 초점이 오고 명령이 선택된 뒤 확정한다. */
+async function viaPalette(page: Page) {
+	await page.keyboard.press('ControlOrMeta+k');
+	const palette = page.getByRole('dialog', { name: '명령 팔레트' });
+	await expect(palette.getByRole('combobox')).toBeFocused();
+	await page.keyboard.insertText('요청');
+	await expect(palette.getByRole('option', { name: '요청', exact: true })).toHaveAttribute('aria-selected', 'true');
+	await page.keyboard.press('Enter');
+	await expect(palette).toHaveCount(0);
+}
+
+test('키보드만으로 빈 목록에서 애셋 요청을 작성·취소·저장하고 팔레트에서 다시 찾아 원래 대상으로 간다', async ({ page, library }) => {
+	test.setTimeout(180_000);
+	const { url } = await library.start();
+	await page.goto(url + '/requests');
+	await expect(page.getByText('열린 요청이 없습니다.')).toBeVisible();
+	await tabTo(page, page.getByRole('link', { name: '애셋', exact: true }));
+	await page.keyboard.press('Enter');
+	await expect(page).toHaveURL(url + '/assets');
+	await tabTo(page, page.getByRole('button', { name: /규칙 90의 반복무늬/ }));
+	await page.keyboard.press('Enter');
+	const composer = page.locator('[data-reference-request="item:asset-rule-90"]');
+	const start = button(composer, '이런 장면 만들어 줘');
+	await expect(start).toBeEnabled();
+	await tabTo(page, start);
+	await page.keyboard.press('Enter');
+	const input = composer.getByRole('textbox', { name: '요청 글' });
+	await expect(input).toBeFocused();
+	const text = '규칙을 두 줄로 나눠 주세요.';
+	await page.keyboard.insertText(text);
+	await page.keyboard.press('Escape');
+	await expect(start).toBeFocused();
+	await page.keyboard.press('Enter');
+	await expect(input).toHaveValue(text);
+	await tabTo(page, button(composer, '요청 남기기'));
+	await page.keyboard.press('Enter');
+	const article = composer.getByRole('article');
+	await expect(article).toContainText(text, { timeout: 90_000 });
+	await expect(start).toBeFocused();
+	const id = (await article.getAttribute('id'))?.replace(/^request-/, '');
+	expect(id).toBeTruthy();
+	await viaPalette(page);
+	await expect(page).toHaveURL(url + '/requests');
+	await page.keyboard.press('/');
+	await expect(search(page)).toBeFocused();
+	await page.keyboard.insertText('두 줄');
+	const item = row(page, 'library', id);
+	await tabTo(page, item);
+	await page.keyboard.press('Enter');
+	await expect(detail(page).locator('[data-detail-heading]')).toBeFocused();
+	await tabTo(page, target(page));
+	await page.keyboard.press('Enter');
+	await expect(page).toHaveURL(url + '/assets?item=asset-rule-90&request=' + id);
+	await expect(article).toContainText(text);
+	await page.goBack();
+	await expect(item).toBeFocused();
+	await expect(search(page)).toHaveValue('두 줄');
+	await page.keyboard.press('Escape');
+	await expect(detail(page)).toHaveCount(0);
+	await expect(item).toBeFocused();
+});
+
+test('두 덱과 참고에 같은 요청 번호가 있어도 상태·검색·선택을 주소와 대상별로 복원한다', async ({ page, library }) => {
+	test.setTimeout(180_000);
+	await seedRequests(library.repo);
+	const { url } = await library.start();
+	await page.goto(url + '/requests?request=' + same);
+	await expect(page.getByText(/같은 번호의 요청/)).toBeVisible();
+	await expect(detail(page)).toHaveCount(0);
+	for (const [name, count] of [['미완료', 5], ['열림', 3], ['진행 중', 2], ['완료', 1], ['전체', 6]] as const) {
+		await button(page, name).click();
+		await expect(button(page, name)).toHaveAttribute('aria-pressed', 'true');
+		await expect(page.locator('[data-request-row]')).toHaveCount(count);
+	}
+	await expect(page.locator('[data-request-list] h2')).toHaveText([/덱 · demo\s*1건/, /덱 · pages\s*1건/, /참고\s*4건/]);
+	// 조합 도중 입력에 대한 주소 이동은 한글 조합을 끊을 수 있다.
+	const before = page.url();
+	await search(page).dispatchEvent('compositionstart');
+	await search(page).fill('두 번');
+	await expect(page.locator('[data-request-row]')).toHaveCount(6);
+	await expect(page).toHaveURL(before);
+	await search(page).fill('두 번째 줄');
+	await search(page).dispatchEvent('compositionend');
+	await expect(page.locator('[data-request-row]')).toHaveCount(1);
+	await row(page, 'decks/pages').click();
+	await expect(target(page)).toHaveAttribute('href', '/decks/pages/edit?request=' + same);
+	await page.reload();
+	await expect(page).toHaveURL((u) => u.searchParams.get('request') === same && u.searchParams.get('deck') === 'pages');
+	await expect(search(page)).toHaveValue('두 번째 줄');
+	await expect(detail(page).locator('[data-request-reply]')).toHaveText(answer);
+	await expect(row(page, 'decks/pages')).toHaveAttribute('aria-current', 'true');
+	await search(page).fill('이름이 없는 곳');
+	await expect(page.getByText('조건에 맞는 요청이 없습니다.')).toBeVisible();
+	await search(page).fill('');
+	await row(page, 'decks/demo').click();
+	await expect(target(page)).toHaveAttribute('href', '/decks/demo/edit?request=' + same);
+	await target(page).click();
+	await expect(page.locator(`[data-pin-request="${same}"]`)).toContainText('격자 가운데를 짚어 주세요.');
+	const region = page.locator('[data-request-region]');
+	for (const [key, value] of Object.entries(area)) await expect(region).toHaveAttribute('data-' + key, String(value));
+	await page.goBack();
+	await expect(row(page, 'decks/demo')).toBeFocused();
+	for (const [id, destination, reference] of [
+		[same, '/library?item=deck-cellular-automata&piece=page-1', 'item:deck-cellular-automata/page-1'],
+		[set, '/library?set=reading-patterns', 'set:reading-patterns'],
+		[theme, '/themes?theme=night-field', 'theme:night-field']
+	] as const) {
+		const item = row(page, 'library', id);
+		await item.click();
+		const path = destination + '&request=' + id;
+		await expect(target(page)).toHaveAttribute('href', path);
+		await expect(page).toHaveURL((u) => u.searchParams.get('request') === id && u.searchParams.get('deck') === '');
+		const address = page.url();
+		await target(page).click();
+		await expect(page).toHaveURL(url + path);
+		await expect(page.locator(`[data-reference-request="${reference}"] #request-${id}`)).toBeVisible();
+		await page.goBack();
+		await expect(page).toHaveURL(address);
+		await expect(item).toBeFocused();
+		await expect(target(page)).toHaveAttribute('href', path);
+	}
+});
+
+test('실험에 도착한 답은 같은 번호의 라이브 행을 바꾸지 않고, 미완료에서 빠지는 행의 초점은 검색으로 간다', async ({ page, library, context }) => {
+	test.setTimeout(180_000);
+	const { repo } = library;
+	await seedRequests(repo);
+	const { url } = await library.start();
+	await requestCommand(repo, url, repo.root, 'try', 'read-list');
+	const live = await context.newPage();
+	const query = '?q=격자&status=active';
+	await live.goto(url + '/requests' + query);
+	await row(live, 'decks/demo').click();
+	await expect(detail(live)).toContainText('열림');
+	await page.goto(live.url());
+	await expect(detail(page)).toContainText('열림');
+	await page.getByTestId('workspace-menu').click();
+	const experiment = page.locator('[data-workspace-name="read-list"]');
+	await expect(experiment).toHaveAttribute('href', '/w/read-list/requests?q=' + encodeURIComponent('격자') + '&status=active');
+	await experiment.click();
+	await expect(page).toHaveURL((u) => u.pathname === '/w/read-list/requests' && !u.searchParams.has('request'));
+	await expect(row(page, 'decks/demo')).toBeVisible();
+	await expect(detail(page)).toHaveCount(0);
+	await expect(search(page)).toHaveValue('격자');
+	await expect(button(page, '미완료')).toHaveAttribute('aria-pressed', 'true');
+	await row(page, 'decks/demo').click();
+	await expect(target(page)).toHaveAttribute('href', '/w/read-list/decks/demo/edit?request=' + same);
+	await expect(button(page, '상태 변경')).toHaveCount(0);
+	await page.reload();
+	await expect(detail(page)).toContainText('열림');
+	await tabTo(page, target(page));
+	const work = join(repo.root + '.workspaces', 'read-list');
+	const reply = '실험에서 격자를 나눴습니다.';
+	await requestCommand(repo, url, work, 'request', 'reply', 'demo', same, '--reply', reply);
+	await expect(row(page, 'decks/demo')).toHaveCount(0);
+	await expect(search(page)).toBeFocused();
+	await button(page, '완료').click();
+	await row(page, 'decks/demo').click();
+	await expect(detail(page).locator('[data-request-reply]')).toHaveText(reply);
+	await expect(detail(live)).toContainText('열림');
+	await expect(detail(live).locator('[data-request-reply]')).toHaveCount(0);
+	await page.getByTestId('workspace-menu').click();
+	await page.getByTestId('workspace-menu-live').click();
+	await expect(page).toHaveURL((u) => u.pathname === '/requests' && u.searchParams.get('status') === 'done');
+	await expect(page.getByText('조건에 맞는 요청이 없습니다.')).toBeVisible();
+	await button(page, '전체').click();
+	await row(page, 'decks/demo').click();
+	await expect(detail(page)).toContainText('열림');
+	await tabTo(page, target(page));
+	await requestCommand(repo, url, repo.root, 'request', 'reply', 'demo', same, '--reply', '라이브의 답입니다.');
+	await expect(detail(page).locator('[data-request-reply]')).toHaveText('라이브의 답입니다.');
+	await expect(target(page)).toBeFocused();
+	await expect(row(live, 'decks/demo')).toHaveCount(0);
+});
+
+test('390px에서 진단과 정상 요청이 공존하고 줄 아래 원문과 대상을 열어도 가로로 넘치지 않는다', async ({ page, library }) => {
+	test.setTimeout(90_000);
+	const { repo } = library;
+	await seedRequests(repo, true);
+	const { url } = await library.start();
+	await page.setViewportSize({ width: 390, height: 844 });
+	await page.goto(url + '/requests');
+	await expect(page.locator('[data-request-row]')).toHaveCount(8);
+	const file = 'decks/demo/requests/' + lost + '.json';
+	const old = row(page, 'decks/demo', lost);
+	await expect(old).toContainText('멈춤점을 찾을 수 없다');
+	await old.click();
+	await expect(old).toHaveAttribute('aria-expanded', 'true');
+	await expect(page.locator('[data-request-inline] [data-request-raw]')).toHaveJSProperty('textContent', await readFile(join(repo.root, file), 'utf8'));
+	await expect(target(page)).toHaveCount(0);
+	await expect(button(page, '상태 변경')).toHaveCount(0);
+	await fits(page);
+	await row(page, 'library', 'broken').click();
+	await expect(detail(page).locator('[data-request-raw]')).toHaveJSProperty('textContent', broken);
+	await page.reload();
+	await expect(detail(page).locator('[data-request-raw]')).toHaveJSProperty('textContent', broken);
+	await expect(target(page)).toHaveCount(0);
+	await fits(page);
+	const normal = row(page, 'library', asset);
+	await normal.click();
+	await expect(normal).toHaveAttribute('aria-expanded', 'true');
+	await expect(target(page)).toHaveAttribute('href', '/assets?item=asset-rule-90&request=' + asset);
+	await fits(page);
+	await target(page).click();
+	await expect(page.locator('#request-' + asset)).toContainText('반복 단위를 표시해 주세요.');
+	await page.goBack();
+	await expect(normal).toBeFocused();
+	await expect(normal).toHaveAttribute('aria-expanded', 'true');
+	await fits(page);
+	await normal.click();
+	await expect(detail(page)).toHaveCount(0);
+});
+
+/** 목록을 열고 접은 각 상태에서 문서 전체가 화면 폭 안에 있어야 한다. */
+async function fits(page: Page) {
+	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+}
+
+/** 열린 층의 애니메이션 도중 대비를 재지 않고, 전체 위반 원문도 실행 결과에 남긴다. */
+async function checkAxe(page: Page, name: string) {
+	await page.evaluate(async () => {
+		const finite = document.getAnimations().filter((a) => a.effect?.getComputedTiming().endTime !== Infinity);
+		await Promise.allSettled(finite.map((animation) => animation.finished));
+	});
+	const { violations } = await new AxeBuilder({ page }).analyze();
+	await test.info().attach('axe-' + name + '.json', { body: JSON.stringify(violations, null, 2), contentType: 'application/json' });
+	expect.soft(violations.filter(({ impact }) => impact === 'serious' || impact === 'critical'), name).toEqual([]);
+}
+
+for (const colorScheme of ['light', 'dark'] as const) {
+	test.describe('요청 접근성 · ' + colorScheme, () => {
+		test.use({ colorScheme, viewport: { width: 1440, height: 900 } });
+		test('첫 목록·답·단축키·작업 공간 메뉴·명령 팔레트의 axe serious와 critical이 없다', async ({ page, library }) => {
+			test.setTimeout(90_000);
+			await seedRequests(library.repo, true);
+			const { url } = await library.start();
+			await page.goto(url + '/requests');
+			await expect(row(page, 'decks/pages')).toBeVisible();
+			await expect(page.locator('html')).toHaveClass(colorScheme === 'dark' ? /\bdark\b/ : /^(?!.*\bdark\b)/);
+			await checkAxe(page, 'list');
+			await row(page, 'decks/pages').click();
+			await expect(detail(page)).toContainText(answer);
+			await checkAxe(page, 'answer');
+			await page.keyboard.press('Shift+Slash');
+			const shortcuts = page.getByRole('dialog', { name: '단축키' });
+			await expect(shortcuts.getByText('요청 검색')).toBeVisible();
+			await checkAxe(page, 'keys');
+			await page.keyboard.press('Escape');
+			await expect(shortcuts).toHaveCount(0);
+			await page.getByTestId('workspace-menu').click();
+			await expect(page.getByTestId('workspace-menu-live')).toBeVisible();
+			await checkAxe(page, 'menu');
+			await page.keyboard.press('Escape');
+			await expect(page.getByTestId('workspace-menu-live')).toHaveCount(0);
+			await page.keyboard.press('ControlOrMeta+k');
+			const palette = page.getByRole('dialog', { name: '명령 팔레트' });
+			await expect(palette.getByRole('option', { name: '요청', exact: true })).toBeVisible();
+			await checkAxe(page, 'palette');
+			await page.keyboard.press('Escape');
+			await expect(palette).toHaveCount(0);
+		});
+	});
+}
