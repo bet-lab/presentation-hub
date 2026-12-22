@@ -24,7 +24,7 @@ export type Readers = {
 };
 /** API의 쓰기 허용 여부와 같은 판의 목록을 함께 바꾼다. */
 export type Catalog = {
-	items: LibraryItemJson[]; reasons: ReasonsJson; sets: Group[]; statements: Statement[]; writable: boolean;
+	items: LibraryItemJson[]; reasons: ReasonsJson; sets: Group[]; statements: (Statement & { tag: string })[]; writable: boolean;
 };
 
 /** 같은 응답에서 읽은 항목, 조각, 묶음만 교차 참조하게 한다. */
@@ -45,12 +45,14 @@ export function readCatalog(raw: unknown, readers: Readers): Catalog | null {
 		if (!group) return null;
 		sets.push(group);
 	}
-	const statements: Statement[] = [];
+	const statements: Catalog['statements'] = [];
+	const tags = new Map(files.statementTags.map(({ id, tag }) => [id, tag]));
 	const ids = sets.map((group) => group.id);
 	for (const item of files.statements) {
 		const statement = readers.statement(item.id, item, ids);
-		if (!statement) return null;
-		statements.push(statement);
+		const tag = tags.get(item.id);
+		if (!statement || statement.id !== item.id || !tag) return null;
+		statements.push({ ...statement, tag });
 	}
 	return { items, reasons: reasons.value, sets, statements, writable: files.writable };
 }

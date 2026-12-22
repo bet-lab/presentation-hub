@@ -1,14 +1,20 @@
 /** 목록에서는 이름을 먼저 확인하고 항목의 나머지는 기존 v1 파일 경계가 검사한다. */
 import * as v from 'valibot';
 
-const files = v.array(v.looseObject({ id: v.pipe(v.string(), v.regex(/^[a-z0-9]+(-[a-z0-9]+)*$/)) }));
-const listing = v.object({ writable: v.boolean(), items: files, reasons: v.unknown(), sets: files, statements: files });
+const id = v.pipe(v.string(), v.regex(/^[a-z0-9]+(-[a-z0-9]+)*$/));
+const files = v.array(v.looseObject({ id }));
+const listing = v.object({
+	writable: v.boolean(), items: files, reasons: v.unknown(), sets: files, statements: files,
+	statementTags: v.array(v.strictObject({ id, tag: v.pipe(v.string(), v.regex(/^"[0-9a-f]{64}"$/)) }))
+});
 
 /** 같은 이름을 두 파일에 붙인 목록은 키와 태그를 안전하게 연결할 수 없다. */
 export function envelope(raw: unknown) {
 	const parsed = v.safeParse(listing, raw);
 	if (!parsed.success) return null;
-	const groups = [parsed.output.items, parsed.output.sets, parsed.output.statements];
+	const { items, sets, statements, statementTags } = parsed.output;
+	if (statements.length !== statementTags.length) return null;
+	const groups = [items, sets, statements, statementTags];
 	return groups.every((group) => new Set(group.map(({ id }) => id)).size === group.length) ? parsed.output : null;
 }
 
