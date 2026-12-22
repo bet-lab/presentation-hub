@@ -4,8 +4,9 @@
 	import { kinds, type Asset, type AssetCatalog } from './asset-screen.client.ts';
 	import AssetPicture from './AssetPicture.svelte';
 
-	let { asset, catalog, library, decks, writable, close }: {
+	let { requests, asset, catalog, library, decks, writable, close }: {
 		asset: Asset; catalog: AssetCatalog; library: string; decks: string; writable: boolean; close: () => void;
+		requests: import('svelte').Snippet<[{ item: string }, boolean]>;
 	} = $props();
 	const source = $derived(catalog.items.find((item) => item.id === asset.from));
 	const usage = $derived(usageFor(catalog, { item: asset.id }));
@@ -45,6 +46,7 @@
 			{:else if writable}<p class="text-muted-foreground">편집기에서 {asset.detail?.kind === 'video' ? '영상' : '그림'} 칸의 ‘애셋 선택’을 누르세요.</p>{/if}
 		</div>
 	{/if}
+	{@render requests({ item: asset.id }, writable)}
 	<div class="space-y-1 border-t border-border pt-3">
 		<h3 class="text-sm font-semibold">출처와 이용 조건</h3>
 		<Button variant="link" class="h-auto max-w-full justify-start px-0 text-left whitespace-normal underline" href={library + '?item=' + asset.from}>

@@ -7,7 +7,7 @@
 	let props: {
 		api: string; eventsUrl: string; generation: { id: string | null; scenes: string[] } | null; pending: boolean;
 		query: string; move: (search: '' | `?${string}`) => Promise<void>; refresh: () => Promise<void>;
-		readers: Readers;
+		readers: Readers; requests: Snippet<[{ item: string; piece?: string } | { set: string }, boolean]>;
 		GroupView: Component<{ group: Group; active: boolean; toggle: () => void; copy: () => void }>;
 		Row: Component<{
 			item: Statement; draft: StatementPatch | null; editable: boolean; locked: boolean;

@@ -74,6 +74,7 @@ export type PageProps<Book extends Directory> = {
 	generation: { id: string | null; scenes: string[]; themeErrors: { theme: string; message: string }[] } | null;
 	pending: boolean; refresh: () => Promise<void>; openEditor: OpenEditor;
 	readDirectory: (raw: unknown) => Book | null; format: (target: unknown) => string | null;
+	requests: import('svelte').Snippet<[{ theme: string }, boolean]>;
 	Sources: import('svelte').Component<{
 		theme: ThemeMeta; directory: Book | null; format: (target: unknown) => string | null;
 		source: { id: string | null; scenes: string[]; prefix: string; revision: number };
