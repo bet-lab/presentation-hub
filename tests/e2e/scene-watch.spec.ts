@@ -307,8 +307,12 @@ test.describe('제 이름으로 더한 장면', () => {
 			await expect(otherProbe).toHaveText('다른 미리보기');
 			expect(await documentMark(page)).toBe(mark);
 
+			const rejected = await generationOf(page);
 			await writeFile(join(sceneDir(site.root, id), 'Scene.svelte'), sceneSvelte('고침'));
 			await expect(error).toHaveCount(0, { timeout: WAIT });
+			// 새 세대로 다시 그리기 전에 다른 장면을 고르면 응답을 모르는 문서를 버리고 새로 연다. 같은 문서인지는 다 그린 뒤에 본다
+			await expect(page.getByTestId('scene-list')).not.toHaveAttribute('data-generation', rejected, { timeout: WAIT });
+			await expect(playerElement(page)).toHaveAttribute('data-mounted', otherId);
 			await card.click();
 			await expect(card).toHaveAccessibleDescription('미리보기를 그리지 못했습니다');
 			await expect(player(page).locator('.probe')).toHaveText('고침 미리보기', { timeout: WAIT });
