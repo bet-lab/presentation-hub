@@ -52,7 +52,7 @@ A failed build, rejected deck or unready stop exits with code 1 and leaves any p
 3. From a hub checkout instead, use `pnpm bake kickoff --content <content> --out ../exports/kickoff.html`. Without `--content`, `pnpm bake demo` reads `examples/content/`.
 4. Check the reported path, size and exit code. Success is 0, failure 1 and usage error 2. A stale file can survive failure. Open the newly built file offline. Fully extract ZIPs and keep `media/` beside `index.html`. Test important stops, videos and P for presenter view.
 
-Default outputs are `exports/<id>.html` and `exports/<id>.zip` inside the cache. Resolve relative paths from the command directory. Use writable destinations outside hub source, content source and media storage, including after following links. Inside the cache only `exports/` is allowed, with no linked root or links escaping it.
+Default outputs are `exports/<id>.html` and `exports/<id>.zip` inside the cache. Resolve relative paths from the command directory. Setting `HUB_CACHE_DIR=../cache` selects its sibling cache directory. For a path such as `./../bridge/../cache`, follow the `bridge` symlink before interpreting the next `..`. Use writable destinations outside hub source, content source and media storage, including after following links. Inside the cache only `exports/` is allowed, with no linked root or links escaping it.
 
 Inline mode warns above 50 MiB of selected media counted once per digest and continues. Use folder mode for large files. HTML exceeding the Node string length limit fails.
 
@@ -68,7 +68,7 @@ For theme errors, check the theme paths, intermediate symlinks and final files. 
 
 The bake process also reads scenes the deck does not use. A build error in one of those scenes can stop the bake and leave the last published files available. Fix the build error and check the live deck list after the next successful build. The hub retries the affected deck automatically.
 
-After deploying a new hub build with changes to the offline player or export code, the hub rebakes the live decks with that code. A change to the verifier alone can recheck the existing files. Check the current verdict before copying either format after an update.
+After deploying a new hub build with changes to the offline player, export code or the hub’s `pnpm-lock.yaml`, the hub rebakes the live decks. A lockfile-only edit, including a comment, invalidates their previous bake results. The bake signature tracks external dependency updates through that lockfile. A change to the verifier alone can recheck the existing files. Check the current verdict before copying either format after an update.
 
 If a bake or publication lock is still refused on a retry at least five minutes after the first refusal, the hub shows Check failed and logs one `bake-lock` warning. Check for bake processes sharing the cache and hubs sharing the data directory. Wait for normal work to finish. If a manual bake exits 1 because the cache is locked, retry after the other process finishes. Empty lock files and markers with unverified owners can persist. Leave `.bake.lock` in the cache and `bakes/<id>/.publish.lock` in the data directory in place. If the warning persists after work stops, send the deck ID and warning to the hub operator. The hub keeps retrying and resumes when the lock clears without another save.
 
