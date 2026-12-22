@@ -4,7 +4,7 @@ import { publicationStamp } from './bake-store.server.ts';
 import { deckStamp, watchBakeInputs, type BakeChangeJson } from './bake-watch.server.ts';
 import { buildNotice, greeting, sceneMetasOf, type BuildNoticeJson, type DeckIssueJson, type DerivedMediaJson, type GenerationsJson, type SceneMetaListJson } from './generation.wire.ts';
 import { inputOf, mediaStamp, type OpenedInput, readLiveInput, renderKey, type InputPorts, type LiveInput } from './live-input.server.ts';
-import { BakeChildFailure, publishLive, type BakeStatusJson, type PublishOptions } from './live-publish.server.ts';
+import { publishLive, type BakeStatusJson, type PublishOptions } from './live-publish.server.ts';
 import type { TreeWatch, WatchMode } from './tree-watch.server.ts';
 import { createGenerations } from './watch.server.ts';
 
@@ -117,15 +117,7 @@ export function createLiveBakes(o: Options) {
 			confirmedAt = successfulBuilds;
 			return current.lastBuild.generation;
 		};
-		const result = await publishLive(o, job, entry.source, confirm, unchanged, observedPublication).catch((error: unknown) => {
-			if (job.isCurrent() && error instanceof BakeChildFailure) {
-				// 자식이 사본을 뜬 뒤 복구 빌드가 먼저 끝났으면 지금 다시 읽는다.
-				// 아직이면 다음 성공 알림을 기다린다. 실패 자체로 빌드를 요청하지 않는다.
-				if (confirmedAt !== successfulBuilds) return 'changed' as const;
-				entry.retryOnBuild = true;
-			}
-			throw error;
-		});
+		const result = await publishLive(o, job, entry.source, confirm, unchanged, observedPublication);
 		if (!job.isCurrent() || !result || entries.get(id) !== entry) return;
 		if (result === 'busy') {
 			if (publication) entry.publication = { stamp: publication.stamp, observed: false };
@@ -135,6 +127,16 @@ export function createLiveBakes(o: Options) {
 			if (result === 'rebuild') generations.rebuild();
 			refresh(id);
 			return;
+		}
+		if ('childFailure' in result) {
+			// 자식이 사본을 뜬 뒤 복구 빌드가 먼저 끝났으면 지금 다시 읽는다.
+			// 아직이면 다음 성공 알림을 기다린다. 실패 자체로 빌드를 요청하지 않는다.
+			if (confirmedAt !== successfulBuilds) {
+				void refresh(id);
+				return;
+			}
+			entry.retryOnBuild = true;
+			throw new Error(result.childFailure);
 		}
 		entry.status = result.bake;
 		entry.publication = { stamp: result.stamp, observed: false };
@@ -150,6 +152,7 @@ export function createLiveBakes(o: Options) {
 		if (old) {
 			old.status = checking(old.source.input);
 			delete old.publication;
+			delete old.retryOnBuild;
 		}
 		const work = Promise.resolve().then(async () => {
 			// onChange 는 세대가 예약되기 직전에 온다. 이 마이크로태스크부터 그 예약을 기다릴 수 있다.

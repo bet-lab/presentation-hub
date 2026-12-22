@@ -174,6 +174,7 @@ it('브라우저·비교기 판마다 직접 대조하고 일시적 실패만 �
 		const job = { id, signal: stop.signal, shutdown: stop.signal, isCurrent: () => !stop.signal.aborted };
 		const result = await publishLive({ ...common, verifier }, job, input, async () => generationId, job.isCurrent, observed);
 		if (typeof result === 'string') throw new Error(result);
+		if (result && 'childFailure' in result) throw new Error(result.childFailure);
 		return result;
 	};
 	// 단독 검증기의 일시 실패는 기존처럼 자식부터 다시 굽는다.

@@ -31,7 +31,7 @@ export type BakeStatusJson = {
 };
 
 /** 굽기 자식은 덱이 쓰지 않는 장면도 읽는다. 대조·게시 실패와 구별한다. */
-export class BakeChildFailure extends Error {}
+type Interrupted = 'busy' | 'rebuild' | { childFailure: string };
 
 /** 화면에는 내부 실패 글·경로·비교 수치가 가지 않는다. 한 자리가 두 형식에서 달라도 번호는 하나다. */
 export function bakeStatus(record: BakeCompletionJson): BakeStatusJson {
@@ -61,7 +61,7 @@ export function bakeStatus(record: BakeCompletionJson): BakeStatusJson {
 export async function publishLive(
 	o: PublishOptions, job: BakeJob, source: LiveInput, confirm: () => Promise<string | null>, unchanged: () => boolean,
 	observedPublication?: string
-): Promise<{ bake: BakeStatusJson; stamp: string } | 'busy' | 'changed' | 'rebuild' | null> {
+): Promise<{ bake: BakeStatusJson; stamp: string } | Interrupted | 'changed' | null> {
 	const { hubRoot, contentRoot, cacheDir, cachePath, dataDir, verifier } = o;
 	const { id, signal } = job;
 	const { segmentIds, hasPlaceholder } = source;
@@ -72,11 +72,11 @@ export async function publishLive(
 	let stamp = publicationStamp(o, id);
 	const current = async () => job.isCurrent() && await confirm() !== null && job.isCurrent() && stamp === publicationStamp(o, id);
 	if (!await current()) return 'changed';
-	let retry: 'busy' | 'rebuild' | undefined;
+	let interrupted: Interrupted | undefined;
 	const input = {
 		...roots, id, cacheDir, dataDir, sources, inputHash: source.input, segmentIds, hasPlaceholder,
 		version: await verifier.version(), onPublish: () => { stamp = publicationStamp(o, id); },
-		onBusy: () => { retry = 'busy'; }
+		onBusy: () => { interrupted = 'busy'; }
 	};
 	const stored = await readBakeOutput(input);
 	const restored = stored?.restored;
@@ -90,8 +90,8 @@ export async function publishLive(
 		const built = await runAutoBake({ ...roots, cacheDir: cachePath, stagingDir, id }, signal, job.shutdown);
 		if (!job.isCurrent()) return null;
 		if (!built.ok) {
-			if (built.reason === 'busy') retry = 'busy';
-			else if (built.reason === 'failed') throw new BakeChildFailure(built.message);
+			if (built.reason === 'busy') interrupted = 'busy';
+			else if (built.reason === 'failed') interrupted = { childFailure: built.message };
 			else throw new Error(built.message);
 			return null;
 		}
@@ -99,7 +99,7 @@ export async function publishLive(
 		// 작업 중 무관한 파일만 바뀐 경우, 시작 때 또는 지금의 세대에서 같은 덱을 읽은 사본은 여전히 유효하다.
 		if (!latest || !job.isCurrent()) return null;
 		if (built.generationId !== latest && built.generationId !== start) {
-			retry = 'rebuild';
+			interrupted = 'rebuild';
 			return null;
 		}
 		if (built.id !== id || built.deckHash !== source.deckHash || built.mediaHash !== source.mediaHash || built.hasPlaceholder !== hasPlaceholder ||
@@ -120,6 +120,6 @@ export async function publishLive(
 		return { ...output, verdict: { hasPlaceholder, comparison } };
 	}, current, unchanged);
 	if (!job.isCurrent()) return null;
-	if (retry) return retry;
+	if (interrupted) return interrupted;
 	return result && stamp && await current() ? { bake: bakeStatus(result), stamp } : 'changed';
 }
