@@ -7,7 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import {
 	readPreviewReply, type PreviewGenerationJson, type PreviewMessageJson as SentPreview, type PreviewReplyJson as ReceivedPreview
-} from '../../src/slices/deck-editing/preview.client.ts';
+} from '../../src/slices/deck-editing/index.ts';
 import {
 	COVER_KEYS,
 	createCoverKeys,

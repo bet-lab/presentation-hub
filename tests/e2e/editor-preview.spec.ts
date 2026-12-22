@@ -9,8 +9,9 @@ import { startHub, type Hub } from '../helpers/hub.ts';
 import { morphContent } from '../helpers/morph.ts';
 import { pixelChange } from '../helpers/png.ts';
 import { ready } from '../helpers/baked-deck.ts';
-import type { DeckJson } from '../../src/slices/deck-editing/index.ts';
-import type { createDeckPreview, PreviewGenerationJson, PreviewState, PreviewTargetJson } from '../../src/slices/deck-editing/preview.client.ts';
+import type {
+	createDeckPreview, DeckJson, PreviewGenerationJson, PreviewState, PreviewTargetJson
+} from '../../src/slices/deck-editing/index.ts';
 
 declare global {
 	interface Window {
