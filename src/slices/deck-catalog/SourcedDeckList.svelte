@@ -6,9 +6,9 @@
 	import type { ComponentProps } from 'svelte';
 	import DeckList from './DeckList.svelte';
 
-	let props: ComponentProps<typeof DeckList> = $props();
+	let props: Omit<ComponentProps<typeof DeckList>, 'source'> = $props();
 </script>
 
 {#key props.listUrl}
-	<DeckList {...props} />
+	<DeckList {...props} source="workspace" />
 {/key}
