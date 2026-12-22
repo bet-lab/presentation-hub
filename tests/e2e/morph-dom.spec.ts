@@ -54,6 +54,14 @@ async function advance(view: Page | Frame, ms: number) {
 const heading = '[data-anchor="heading"]';
 const leaving = '[data-morph-anchor="heading"][data-morph-side="leaving"]';
 
+/** 리눅스의 Chrome은 겹친 두 층을 더하며 채널 값이 1 낮아지기도 한다. 자리가 어긋나면 훨씬 크게 다르다. */
+function expectColor(actual: number[], expected: number[]) {
+	expect(actual).toHaveLength(expected.length);
+	for (const [i, value] of expected.entries()) {
+		expect(Math.abs(actual[i] - value), `받은 값 ${actual}, 기대한 값 ${expected}`).toBeLessThanOrEqual(1);
+	}
+}
+
 /** 전환 전에만 실제 장면을 바꾼다. 키를 보낸 뒤에는 원본과 합성층 모두 읽기만 한다. */
 async function prepareHeading(anchor: HTMLElement, kind: string) {
 	if (kind === '목록') {
@@ -136,14 +144,14 @@ for (const shape of ['목록', '절대 위치 자식', '인라인', '확대한 �
 		const shot = PNG.sync.read(await page.screenshot());
 		const rgb = (x: number, y: number) => [...shot.data.subarray((shot.width * y + x) * 4, (shot.width * y + x) * 4 + 3)];
 		if (shape === '둥근 잘림') {
-			expect(rgb(86, 105)).toEqual(rgb(10, 105));
-			expect(rgb(147, 126)).toEqual([240, 32, 48]);
+			expectColor(rgb(86, 105), rgb(10, 105));
+			expectColor(rgb(147, 126), [240, 32, 48]);
 		}
 		if (shape === '절대 위치 자식') {
-			expect(rgb(147, 126)).toEqual([0, 58, 210]);
-			expect(rgb(227, 226)).toEqual(rgb(10, 226));
+			expectColor(rgb(147, 126), [0, 58, 210]);
+			expectColor(rgb(227, 226), rgb(10, 226));
 		}
-		if (shape === '그림') expect(rgb(147, 126)).toEqual([0, 255, 0]);
+		if (shape === '그림') expectColor(rgb(147, 126), [0, 255, 0]);
 		await page.keyboard.press('ArrowLeft');
 		await ready(page);
 		await expect(page.locator('.ph-morph')).toHaveCount(0);
@@ -219,9 +227,9 @@ test.describe('무대 1.5배, 기기 배율 2의 그림 앵커', () => {
 		await page.keyboard.press('ArrowRight');
 		await expect(page.locator(leaving)).toHaveCount(1);
 		await advance(page, 1);
-		expect(await line()).toEqual(original);
+		expectColor(await line(), original);
 		await advance(page, 998);
-		expect(await line()).toEqual(original);
+		expectColor(await line(), original);
 		await expect(page.locator('.ph-morph img, .ph-morph [src]')).toHaveCount(0);
 		expect(requests).toHaveLength(2);
 	});
