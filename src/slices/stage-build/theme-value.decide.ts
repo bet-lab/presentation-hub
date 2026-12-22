@@ -126,6 +126,8 @@ const STRETCH = new Map([
 	['normal', '100%'], ['semi-expanded', '112.5%'], ['expanded', '125%'], ['extra-expanded', '150%'], ['ultra-expanded', '200%']
 ]);
 
+const FACE_NUMBER = /^([+-]?(?:\d*\.)?\d+(?:e[+-]?\d+)?)(%|deg|grad|rad|turn)?$/i;
+
 /** 글꼴을 고르는 다섯 서술자만 센다. 나중 서술자가 앞것을 덮고, 생략한 값은 기본값과 같다. */
 export function fontFaceKey(face: FontFaceRule, family: CssText): CssText {
 	const descriptors = new Map<string, string>();
@@ -135,9 +137,13 @@ export function fontFaceKey(face: FontFaceRule, family: CssText): CssText {
 		const words = value.tokens.map((token) => {
 			if (token instanceof CssComma) return ',';
 			if (!(token instanceof CssWord)) return value.text;
-			const number = /^([+-]?(?:\d*\.)?\d+(?:e[+-]?\d+)?)(%|deg)?$/i.exec(token.numericText);
-			return number ? String(Number(number[1])) + (number[2] ?? '') : token.text;
+			const number = FACE_NUMBER.exec(token.numericText);
+			return number ? String(Number(number[1])) + (number[2] ?? '').toLowerCase() : token.text;
 		});
+		// 굵기·폭·oblique 각도의 양끝이 같은 숫자 범위는 글꼴을 고를 때 단일 값과 같다.
+		const range = name === 'font-style' ? value.tokens.slice(1) : value.tokens;
+		if (name !== 'unicode-range' && range.length === 2 && words.at(-2) === words.at(-1) &&
+			range.every((token) => token instanceof CssWord && FACE_NUMBER.test(token.numericText))) words.pop();
 		descriptors.set(name, words.join(' ').toLowerCase());
 	}
 	const weight = descriptors.get('font-weight') ?? 'normal';
