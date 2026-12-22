@@ -59,8 +59,8 @@ export function watchLibrary(url: string, handlers: {
 		source.addEventListener('decks', changed);
 		source.addEventListener('build', (event: MessageEvent<string>) => {
 			if (current !== source) return;
-			// 작업 공간은 실패한 빌드만 인사로 보낼 수도 있다. 그때도 구독 전 저장은 확인한다.
-			if (handlers.build(event.data) || event.lastEventId?.startsWith('greeting:')) changed(event);
+			// 작업 공간의 첫 빌드가 실패하면 그 알림이 인사를 대신할 수 있다. 구독 전 저장도 확인한다.
+			if (handlers.build(event.data) || comparing) changed(event);
 		});
 	}
 

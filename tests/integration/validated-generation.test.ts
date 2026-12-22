@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { bakePorts } from '../../src/apps/cli/bake-ports.ts';
-import { createNotifier } from '../../src/platform/notify.server.ts';
+import { createNotifier, type Notice } from '../../src/platform/notify.server.ts';
 import { listDecks } from '../../src/slices/deck-catalog/index.server.ts';
 import * as sources from '../../src/slices/stage-build/scene-source.server.ts';
 import { createLiveBakes, runBuilderProcess, type LiveVerifier } from '../../src/slices/stage-build/index.server.ts';
@@ -320,6 +320,29 @@ it('진행 중인 실제 굽기를 취소하고 파일 교체가 끝나면 완�
 	await expect.poll(async () => (await live.decks()).decks[0].bake.state, wait).toBe('ready');
 	expect(baked).toEqual(['처음', '최종']);
 	expect(await readFile(join(dataDir, 'bakes', id, 'latest/deck.html'), 'utf8')).toContain('"title":"최종"');
+});
+
+it('구독 직전 알림의 판을 인사에 붙이고, 인사보다 먼저 보낸 실제 알림은 각각 새 판을 쓴다', async () => {
+	const notifier = createNotifier();
+	onTestFinished(notifier.close);
+	const before = notifier.revision();
+	notifier.publish({ event: 'library', data: 1 });
+	const subscribed = notifier.revision();
+	const greeting = Promise.withResolvers<Notice[]>();
+	const stream = notifier.subscribe(greeting.promise).text();
+	notifier.publish({ event: 'library', data: 2 });
+	const library = notifier.revision();
+	notifier.publish({ event: 'decks', data: 3 });
+	const decks = notifier.revision();
+	expect(new Set([before, subscribed, library, decks]).size).toBe(4);
+	greeting.resolve([{ event: 'build', data: 0 }, { event: 'decks', data: 0 }]);
+	await greeting.promise;
+	notifier.close();
+	expect(await stream).toBe([
+		'id: ' + library, 'event: library', 'data: 2', '',
+		'id: ' + decks, 'event: decks', 'data: 3', '',
+		'id: greeting:' + subscribed, 'event: build', 'data: 0', '', ''
+	].join('\n'));
 });
 
 it('접속과 첫 빌드가 겹쳐도 같은 세대를 인사로 다시 보내지 않는다', async () => {
