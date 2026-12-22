@@ -100,6 +100,7 @@ export const EDIT_SHORTCUTS = [
 	['저장', 'Mod', 'S'],
 	['되돌리기', 'Mod', 'Z'],
 	['다시 실행', 'Shift', 'Mod', 'Z'],
+	['구간 선택', 'Enter'],
 	['구간 복사', 'Mod', 'C'],
 	['구간 붙여넣기', 'Mod', 'V'],
 	['선택 삭제', 'Delete / Backspace'],

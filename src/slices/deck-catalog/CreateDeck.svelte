@@ -70,7 +70,7 @@
 </script>
 
 <Dialog.Root {open} onOpenChange={close}>
-	<Dialog.Content showCloseButton={false} class="sm:max-w-sm"
+	<Dialog.Content showCloseButton={false} class="max-h-[90dvh] overflow-y-auto sm:max-w-sm"
 		onCloseAutoFocus={(event) => { event.preventDefault(); void tick().then(() => opener?.focus()); }}>
 		<Dialog.Header>
 			<Dialog.Title>{from ? '덱 복제' : '새 덱'}</Dialog.Title>
@@ -100,7 +100,7 @@
 			{/if}
 			<Dialog.Footer>
 				<Button variant="outline" onclick={() => close(false)} disabled={submitting}>취소</Button>
-				<Button type="submit" disabled={!ready}>{submitting ? '저장 중' : from ? '복제' : '만들기'}</Button>
+				<Button type="submit" class="transition-none" disabled={!ready}>{submitting ? '저장 중' : from ? '복제' : '만들기'}</Button>
 			</Dialog.Footer>
 		</form>
 	</Dialog.Content>

@@ -7,7 +7,7 @@
 	테마 오류와 팔레트의 장면, generation 이 함께 새로워진다). 목록이 이미 있으면 뼈대 없이 조용히 받고, 첫 목록을 받는 도중이면 첫
 	받기처럼 늦을 때 뼈대를 띄운다. 화면을 떠나면 제 실패 알림을 걷는다. 탭 하나의 알림 연결은 이것 하나다.
 	알림 구독이 다시 붙지 않고 끝나면(감시가 멈춘 작업 공간은 204 로 답한다) 화면이 더 따라오지 않는다는 알림과 다시 읽기를 띄운다.
-	라이브의 decks 알림은 세대와 별개로 목록만 다시 받는다. 카드 격자에서만 보이는 덱의 첫 정지 자리 그림을 청한다.
+	덱 알림은 세대와 별개로 목록을 다시 받는다. 작업 공간에서는 첫 알림도 실제 저장이다. 카드 격자에서만 보이는 덱의 첫 정지 자리 그림을 청한다.
 -->
 <script lang="ts">
 	import CircleAlertIcon from '@lucide/svelte/icons/circle-alert';
@@ -83,7 +83,7 @@
 	const duplicate = (id: string, opener: HTMLElement) => dialog.show(id, opener);
 	const actions = $derived({ workspace, presentUrl, duplicate: access ? duplicate : undefined });
 	let live = $state(false);
-	// 라이브의 그림은 덱의 입력에만 묶는다. 입력 판이 없는 작업 공간은 빌드 알림으로 갱신한다.
+	// 라이브의 그림은 덱의 입력에만 묶는다. 입력 판이 없는 작업 공간은 저장·빌드·재접속 때 갱신한다.
 	let buildTurn = $state(0);
 	const thumbnailUrl = (id: string, input: string | undefined, turn: number): string => {
 		const path = firstThumbnail(id);
@@ -185,12 +185,14 @@
 		const events = new EventSource(eventsUrl);
 		let greeted = false;
 		let connected = false;
+		let interrupted = false;
 		const listeners = new AbortController();
 		const { signal } = listeners;
 		refreshAccess();
 		events.addEventListener('library', refreshAccess, { signal });
+		events.addEventListener('error', () => { interrupted = true; }, { signal });
 		events.addEventListener('open', () => {
-			if (connected) {
+			if (connected || interrupted) {
 				refreshAccess();
 				if (workspace !== undefined) {
 					buildTurn += 1;
@@ -198,6 +200,7 @@
 				}
 			}
 			connected = true;
+			interrupted = false;
 		}, { signal });
 		events.addEventListener('build', (event: MessageEvent<string>) => {
 			const built = readBuildGeneration(event.data);

@@ -125,3 +125,13 @@ it('플랫폼과 편집 여부에 맞는 키를 표시하고 권한이 없으면
 	expect(readPaletteCatalog({ items: [], writable: true })?.writable).toBe(true);
 	expect(readPaletteCatalog({ items: [], writable: 'true' })).toBeNull();
 });
+
+it('빌드를 다시 읽는 사이 닫힌 작업 공간의 재연결 안내를 늦은 성공이 지우지 않는다', async () => {
+	const o = connection();
+	o.build('b');
+	o.source.readyState = 2;
+	o.send('error');
+	await o.finish(0, 'b');
+	expect(o.failed).toHaveBeenCalledExactlyOnceWith('파일 변경 알림이 끊겼습니다.');
+	o.stop();
+});

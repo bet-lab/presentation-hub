@@ -73,7 +73,7 @@ export function watchEditor(o: Watch) {
 			}
 			// 이동 중 버려진 같은 세대의 응답만 제한하여 다시 청한다.
 			if (o.known() === before && before !== wanted && ++tries < 4) continue;
-			o.failed(null);
+			if (source.readyState !== 2) o.failed(null);
 			break;
 		}
 		reading = false;
