@@ -1,4 +1,4 @@
-/** 눈에 보이는 가상 요소는 포인터 이벤트나 실제 DOM 자식 없이도 앵커를 가릴 수 있다. */
+/** 눈에 보이는 가상 요소와 상자 밖에 그린 그림자는 포인터 이벤트나 실제 DOM 자식 없이도 앵커를 가릴 수 있다. */
 import { expect, test, type Frame } from '@playwright/test';
 import { PNG } from 'pngjs';
 import { copyExampleContent } from '../helpers/build.ts';
@@ -39,8 +39,14 @@ async function advance(frame: Frame, ms: number) {
 	}, ms);
 }
 
+// 두 면을 그리드의 같은 칸에 놓는다. 절대 위치인 다른 형제는 칸을 차지하지 않는다.
+const grid = '.wrap { display:grid } .wrap > [data-anchor] { position:relative !important; grid-area:1/1 }';
+const cell = 'position:static;grid-area:1/1;';
+// 제목의 바로 오른쪽에 붙은 200×90 상자다.
+const beside = 'inset:auto;left:200px;top:0;width:200px;height:90px;';
+
 // 제목의 왼쪽부터 지정한 너비만큼 파란 덮개가 있다. 나머지 부분은 빨간 배경과 흰 글자다.
-const cases = [
+const cases: readonly (readonly [name: string, selector: string, rules: string, width: number, layout?: string])[] = [
 	['조상', '.wrap::after', '', 200],
 	['앞에 쌓인 조상의 첫 자식', '.wrap::before', '', 200],
 	['빈 형제', '.zero::after', 'width:200px;height:90px', 200],
@@ -54,11 +60,26 @@ const cases = [
 	['빈 형제 안에 잘린 면', '.clipped::after', 'width:200px;height:90px', 0],
 	['뒤에 놓인 첫 자식', '.wrap::before', 'z-index:auto', 0],
 	['뒤에 놓인 마지막 자식', '.wrap::after', 'z-index:-1', 0],
-	['뒤에 놓인 형제', '.under::after', '', 0]
-] as const;
+	['뒤에 놓인 형제', '.under::after', '', 0],
+	['그리드에서 위층에 놓은 칸', '.wrap::after', cell + 'z-index:2', 200, grid],
+	['그리드에서 층을 지정하지 않은 칸', '.wrap::after', cell + 'z-index:auto', 0, grid],
+	['그리드에서 아래층에 놓은 칸', '.wrap::after', cell + 'z-index:-1', 0, grid],
+	['상대 위치로 끌어온 면', '.beside::after', 'position:relative;inset:auto;left:-200px;display:block;width:200px;height:90px', 200],
+	['오른쪽을 기준으로 끌어온 면', '.beside::after', 'position:relative;inset:auto;right:100px;display:block;width:200px;height:90px', 100],
+	['상대 위치로 밀어낸 면', '.beside::after', 'position:relative;inset:auto;left:20px;display:block;width:200px;height:90px', 0],
+	['음수 여백으로 끌어온 면', '.beside::after', 'position:static;display:block;margin-left:-200px;width:200px;height:90px', 200],
+	['가상 요소의 그림자', '.wrap::after', beside + 'box-shadow:-200px 0 #0055cc', 200],
+	['형제의 그림자', '.beside', beside + 'box-shadow:-200px 0 #0055cc', 200],
+	['배율을 받은 형제의 그림자', '.beside', beside + 'scale:0.5;transform-origin:0 0;box-shadow:-300px 0 0 200px #0055cc', 200],
+	['형제의 윤곽선', '.beside', beside + 'outline:60px solid #0055cc', 60],
+	['닿지 않는 그림자', '.wrap::after', beside + 'box-shadow:20px 0 #0055cc', 0],
+	['안쪽 그림자', '.wrap::after', beside + 'box-shadow:inset -200px 0 #0055cc', 0],
+	['투명한 그림자', '.beside', beside + 'box-shadow:-200px 0 rgba(0,85,204,0)', 0],
+	['뒤로 지나가는 그림자', '.beside', beside + 'z-index:-1;box-shadow:-200px 0 #0055cc', 0]
+];
 
 test.use({ viewport: { width: 1280, height: 720 } });
-for (const [name, selector, rules, width] of cases) {
+for (const [name, selector, rules, width, layout = ''] of cases) {
 	test(name + (width ? '에 가린 제목만 원본에 남긴다' : ' 때문에 모핑을 포기하지 않는다'), async ({ page }) => {
 		await page.addInitScript(() => {
 			window.__maskTime = 1000;
@@ -83,6 +104,8 @@ for (const [name, selector, rules, width] of cases) {
 			.zero, .clipped { width:0; height:0; z-index:1 }
 			.clipped { overflow:hidden }
 			.under { z-index:-1 }
+			.beside { position:absolute; left:200px; top:0; width:200px; height:90px; z-index:1 }
+			${layout}
 			${selector} { content:""; position:absolute; inset:0; background:#0055cc; pointer-events:none; z-index:1; ${rules} }
 		` });
 		const titles = frame.locator('.ph-stage [data-anchor="heading"]');
@@ -95,7 +118,7 @@ for (const [name, selector, rules, width] of cases) {
 				parent.append(title);
 				title.setAttribute('style', 'position:absolute;inset:0;width:200px;height:90px;font:36px/1.2 sans-serif;background:#cd3000;color:white');
 				title.textContent = '목표';
-				for (const name of ['zero', 'clipped', 'under']) {
+				for (const name of ['zero', 'clipped', 'under', 'beside']) {
 					const sibling = document.createElement('div');
 					sibling.className = name;
 					parent.append(sibling);
@@ -120,7 +143,7 @@ for (const [name, selector, rules, width] of cases) {
 		expect(await mark.evaluate((el) => el.getBoundingClientRect().left)).toBeLessThan(x);
 		expect(await page.evaluate(() => window.__maskReports)).toMatchObject([{
 			actual: 'morph', matched: width ? ['mark'] : ['heading', 'mark'],
-			excluded: width ? [{ name: 'heading', reason: expect.stringMatching(/가상 요소/) }] : []
+			excluded: width ? [{ name: 'heading', reason: expect.stringMatching(selector.includes('::') ? /가상 요소/ : /다른 요소의 그림/) }] : []
 		}]);
 		await expect(frame.locator('[data-morph-anchor="heading"]')).toHaveCount(width ? 0 : 2);
 		await expect(titles.first()).toHaveCSS('opacity', width ? '1' : '0');

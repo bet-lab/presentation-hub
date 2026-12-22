@@ -59,6 +59,7 @@ const cases = [
 	['겹친 두 잘림', null],
 	['상속 언어', null],
 	['불투명한 형제', /겹/],
+	['형제에 가려진 그림자', /겹/],
 	['그림 위의 글자', /겹/],
 	['앞에 놓인 그림', /겹/],
 	['첫 글자의 배경과 여백', /가상 요소/],
@@ -129,6 +130,11 @@ async function arrange(anchor: HTMLElement, shape: Shape) {
 		cover.style.cssText = 'position:absolute;inset:0;background:#cd3000;pointer-events:none';
 		cover.textContent = '추가';
 		parent.append(cover);
+	} else if (shape === '형제에 가려진 그림자') {
+		anchor.style.boxShadow = '200px 0 #cd3000';
+		const cover = document.createElement('div');
+		cover.style.cssText = 'position:absolute;left:200px;top:0;width:200px;height:90px;background:#0055cc';
+		parent.append(cover);
 	} else if (shape === '그림 위의 글자' || shape === '앞에 놓인 그림') {
 		const image = new Image();
 		image.src = 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="80" height="60"><rect width="80" height="60" fill="red"/></svg>';
@@ -195,12 +201,12 @@ for (const [shape, excluded] of cases) {
 		await page.keyboard.press('ArrowRight');
 		await expect.poll(() => page.evaluate(() => window.__hiddenReports.length)).toBe(1);
 		await advance(frame, 0);
-		const sample = ['잘린 글', '겹친 두 잘림', '스크롤한 내용', '불투명한 형제', '첫 글자의 배경과 여백', '비율로 자른 타원'].includes(shape) ||
+		const sample = ['잘린 글', '겹친 두 잘림', '스크롤한 내용', '형제에 가려진 그림자', '불투명한 형제', '첫 글자의 배경과 여백', '비율로 자른 타원'].includes(shape) ||
 			shape.endsWith('가려진 가장자리');
 		const start = sample ? redPixels(await player.screenshot()) : 0;
 		await advance(frame, 1);
 		const mid = sample ? redPixels(await player.screenshot()) : 0;
-		if (shape === '잘린 글' || shape === '겹친 두 잘림' || shape === '스크롤한 내용') {
+		if (shape === '잘린 글' || shape === '겹친 두 잘림' || shape === '스크롤한 내용' || shape === '형제에 가려진 그림자') {
 			expect(start).toBe(0);
 			expect(mid).toBe(0);
 		}
