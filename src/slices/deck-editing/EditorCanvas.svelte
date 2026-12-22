@@ -6,22 +6,27 @@
 	import type { EditorSession } from './editor-session.client.ts';
 	import type { DeckSaveState } from './save.client.ts';
 	import EditorConflict from './EditorConflict.svelte';
+	import Timeline from './Timeline.svelte';
+	import FreeLayoutTools from './FreeLayoutTools.svelte';
 
-	let { session, view, save, offline, empty, tools, controls }: {
+	let { session, view, save, offline, empty }: {
 		session: EditorSession;
 		view: EditorView;
 		save: DeckSaveState;
 		offline: boolean;
 		empty: Snippet;
-		tools: Snippet<[HTMLIFrameElement]>;
-		controls: Snippet;
 	} = $props();
 	let frame = $state<HTMLIFrameElement | null>(null);
+	let timeline = $state<ReturnType<typeof Timeline>>();
 	const segment = $derived(view.segment);
 	const index = $derived(view.deck.segments.findIndex((row) => row === segment));
 	const warnings = $derived(view.warnings.filter((issue) => issue.path.startsWith('/segments/' + index + '/')));
 	const size = $derived(view.deck.canvas);
 	const result = $derived(view.preview?.result);
+
+	export function addBeat() {
+		timeline?.addBeat();
+	}
 
 	$effect(() => {
 		const node = frame;
@@ -68,9 +73,11 @@
 	</div>
 	{#if segment}
 		{#if frame && segment.scene === 'free-layout'}
-			{@render tools(frame)}
+			<div class="border-t bg-background px-3 py-2">
+				<FreeLayoutTools {view} actions={session.actions} {frame} />
+			</div>
 		{/if}
-		{@render controls()}
+		<Timeline {view} actions={session.actions} bind:this={timeline} />
 	{/if}
 </section>
 
