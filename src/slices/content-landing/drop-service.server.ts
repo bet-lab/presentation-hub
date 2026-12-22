@@ -6,7 +6,8 @@ import {
 	DROP_REQUEST_BYTES, DROP_RESPONSE_BYTES, readDropCommand, readDropCommandResponse, type DropCommandJson, type DropCommandResponseJson
 } from './command-drop.wire.ts';
 import {
-	dropExperiment, dropPending, inspectDrop, protectedDropRefs, readDropArchive, restoreDrop, type DropArchive
+	dropExperiment, dropPending, inspectDrop, nestedFolder, pendingReason, protectedDropRefs, readDropArchive, restoreDrop,
+	type DropArchive
 } from './drop.server.ts';
 import { mediaPending } from './experiment-media.server.ts';
 import { originOf } from './experiment-origin.server.ts';
@@ -30,6 +31,8 @@ function reply(body: DropCommandResponseJson, status = 200) {
 }
 
 const reject = (code: string, message: string, status = 409) => reply({ state: 'rejected', code, message }, status);
+const nested = (folder: string) => reject('nested', '작업 사본의 ' + JSON.stringify(folder) +
+	' 폴더가 다른 Git 저장소이거나 읽을 수 없어 실험을 버리지 않았습니다. 폴더를 작업 사본 밖으로 옮긴 뒤 다시 확인하세요.');
 export const dropDisabled = (message = '이 허브에서는 실험을 버리거나 복원할 수 없습니다.') => reject('read-only', message, 403);
 export const dropBlocked = () => reject('blocked', '라이브의 외부 변경이나 중단 기록을 먼저 확인하세요.');
 export const storageBlocked = () => reject('storage', '기기와 원격의 저장 위치를 확인하고 경로가 겹치지 않게 설정하세요.');
@@ -84,7 +87,8 @@ export async function dropInTurn(target: SyncTarget, command: DropCommandJson, e
 	}
 
 	const { name, checkout } = command;
-	if (dropPending(live, name)) return reject('pending', '이동 중인 실험을 먼저 복구하세요.');
+	const stopped = () => pendingReason(live, name).catch(() => null);
+	if (dropPending(live, name)) return reject('pending', await stopped() ?? '이동 중인 실험을 먼저 복구하세요.');
 	const tree = await experiments.byName(live, name);
 	if (!tree || 'message' in tree || tree.branch !== name) return reject('experiment', '허브가 관리하는 실험만 버릴 수 있습니다.');
 	if (checkout && (tree.owner !== 'files' || checkout.repository !== commandRepositoryId(tree.commonDir) ||
@@ -96,7 +100,8 @@ export async function dropInTurn(target: SyncTarget, command: DropCommandJson, e
 	if (report?.active || report?.problem || await unresolved(live, name)) {
 		return reject('conflict', '따라잡기와 동기화 충돌을 먼저 해결하세요.');
 	}
-	const preview = await inspectDrop(live, name, experiments).catch(() => null);
+	const preview = await inspectDrop(live, name, experiments).catch(nestedFolder);
+	if (typeof preview === 'string') return nested(preview);
 	if (!preview || (checkout && (preview.commit !== checkout.commit || preview.owner !== 'files'))) {
 		return reject('changed', '작업 사본과 기록을 확인하고 다시 조회하세요.');
 	}
@@ -109,10 +114,13 @@ export async function dropInTurn(target: SyncTarget, command: DropCommandJson, e
 	let archive: DropArchive;
 	try {
 		archive = await dropExperiment(live, name, command.token, experiments);
-	} catch {
+	} catch (error) {
 		if (dropPending(live, name)) return reply({
-			state: 'unknown', code: 'pending', message: '보관 중에 멈췄습니다. 이동한 폴더와 보관 기록을 확인하세요. 공유 브랜치는 그대로입니다.'
+			state: 'unknown', code: 'pending',
+			message: (await stopped() ?? '보관 중에 멈췄습니다. 이동한 폴더와 보관 기록을 확인하세요.') + ' 공유 브랜치는 그대로입니다.'
 		}, 503);
+		const folder = nestedFolder(error);
+		if (folder !== null) return nested(folder);
 		// 멈춘 뒤에 편집됐거나 이동하지 못한 경우, 원래 작업 사본을 다시 확인한 때만 거절로 보고한다.
 		if (await inspectDrop(live, name, experiments).catch(() => null)) {
 			return reject('changed', '실험을 이동하지 못했습니다. 현재 변경을 다시 확인하세요.');
