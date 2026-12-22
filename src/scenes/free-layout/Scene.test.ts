@@ -24,6 +24,30 @@ afterEach(() => {
 });
 
 describe('자유 배치', () => {
+	it('무대가 붙인 편집 표시는 활성 편집 그림에서만 나타나며 단독 장면 속성으로 켜지지 않는다', async () => {
+		const scene = input([{ ...area, kind: 'shape', shape: 'rect', fill: '--color-accent', stroke: '--color-border' }], 'edit');
+		const layoutTool = { pick: 0, serial: 5, scale: 0.6, grid: true };
+		const plain = { ...scene.props, layoutTool };
+		const editing = { ...scene.props, [Symbol.for('presentation-hub.free-layout-tool')]: layoutTool };
+		const mounted = svelteScene(Scene)(target, { ...scene, props: plain });
+		const controls = () => target.querySelectorAll('[data-layout-serial], [data-layout-grid], [data-layout-handle]');
+		try {
+			expect(controls()).toHaveLength(0);
+			await mounted.update({ ...scene, props: editing });
+			expect(target.querySelectorAll('[data-layout-serial="5"]')).toHaveLength(2);
+			expect(target.querySelectorAll('[data-layout-handle]')).toHaveLength(4);
+			expect(target.querySelector('[data-layout-grid]')).toBeTruthy();
+			for (const mode of ['present', 'capture'] as const) {
+				await mounted.update({ ...scene, props: editing, mode });
+				expect(controls()).toHaveLength(0);
+			}
+			await mounted.update(scene);
+			expect(controls()).toHaveLength(0);
+		} finally {
+			mounted.destroy();
+		}
+	});
+
 	it('같은 진행도에서는 시각과 지난 순서에 관계없이 같은 상자가 같은 차례로 나타난다', async () => {
 		const text = { ...area, kind: 'text', font: '--font-heading', color: '--color-text-primary', text: '<b>제목</b>' } as const;
 		const scene = input([

@@ -88,7 +88,7 @@ export function createPreviewDrawing(o: PreviewOptions) {
 	let restore: (() => void) | null = null;
 
 	/** 무대가 가진 원래 입력을 보존하고, 한 프레임에서 상자와 손잡이를 같은 기하로 그린다. */
-	function layoutTool(command: LayoutCommandJson): boolean {
+	async function layoutTool(command: LayoutCommandJson): Promise<boolean> {
 		if (!active?.ready || !showing || !layout || command.serial <= serial) return false;
 		const { request, selection } = active;
 		const stamp = previewStamp(request);
@@ -110,22 +110,21 @@ export function createPreviewDrawing(o: PreviewOptions) {
 		}
 		const props = pick === null && !grid ? input.props : {
 			...input.props, boxes: rect ? boxes.map((box, i) => i === pick ? { ...box, ...rect } : box) : boxes,
-			layoutTool: { pick, grid, scale: layout.s, serial: command.serial }
+			[Symbol.for('presentation-hub.free-layout-tool')]: { pick, grid, scale: layout.s, serial: command.serial }
 		};
 		// 자유 배치의 update는 기하 변경에 매체를 다시 열지 않고 Svelte DOM을 동기로 맞춘다.
-		function paint(next: typeof input.props) {
+		const { mounted } = segment.placed;
+		async function paint(next: typeof input.props) {
 			try {
-				const done = segment?.placed.mounted.update({ ...input, props: next });
-				done?.catch(() => {});
+				await mounted.update({ ...input, props: next });
 				return true;
 			} catch {
 				return false;
 			}
 		}
-		if (!paint(props)) return false;
 		serial = command.serial;
-		restore = props === input.props ? null : () => { paint(input.props); };
-		return true;
+		restore = props === input.props ? null : () => { void paint(input.props); };
+		return await paint(props) && active?.request === request && command.serial === serial;
 	}
 
 	function clearTool() {

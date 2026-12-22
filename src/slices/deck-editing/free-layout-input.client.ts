@@ -23,7 +23,7 @@ const unchanged = (box: Rect, rect: Rect) =>
 	box.x === rect.x && box.y === rect.y && box.width === rect.width && box.height === rect.height;
 
 /** 허브가 잡은 포인터 하나만 쓴다. 새 그림·배치·문서나 편집 판이 오면 진행 중인 손을 놓는다. */
-export function bindLayoutTools(frame: HTMLIFrameElement, actions: EditorActions, publish: (state: State) => void) {
+export function bindLayoutTools(frame: HTMLIFrameElement, actions: Pick<EditorActions, 'current' | 'commit' | 'notify'>, publish: (state: State) => void) {
 	const cover = frame.parentElement?.querySelector<HTMLElement>('[data-slot="covered-frame-cover"]');
 	const host = frame.ownerDocument.defaultView;
 	if (!cover || !host) return null;
@@ -53,10 +53,12 @@ export function bindLayoutTools(frame: HTMLIFrameElement, actions: EditorActions
 	function fresh() {
 		const now = actions.current();
 		const result = drawing(now);
+		// CSS 확대 시 바깥 clientWidth와 안쪽 innerWidth가 다르게 반올림될 수 있다.
+		const viewport = page?.defaultView;
 		return now.writable && now.revision === view.revision && now.workspace === view.workspace && now.deck.id === view.deck.id &&
 			!!picture && !!result && sameLayout(layoutMessage(picture, 1, null, null, false), layoutMessage(result, 1, null, null, false)) &&
-			page === frame.contentDocument && frame.clientWidth === result.layout.width && frame.clientHeight === result.layout.height &&
-			host?.devicePixelRatio === result.layout.dpr;
+			page === frame.contentDocument && viewport?.innerWidth === result.layout.width &&
+			viewport.innerHeight === result.layout.height && viewport.devicePixelRatio === result.layout.dpr;
 	}
 	function cancel() {
 		const held = drag ?? pending?.drag;
