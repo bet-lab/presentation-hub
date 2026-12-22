@@ -68,7 +68,7 @@ export function movedBeat(segment: SegmentJson, index: number, value: number) {
 	const max = after === undefined ? to : (Math.ceil(after * 1000) - 1) / 1000;
 	const snapped = Math.round(value * 1000) / 1000;
 	const next = Math.max(Math.min(original, min), Math.min(Math.max(original, max), snapped));
-	if (value === original || !(next > before && next <= to && (after === undefined || next < after))) return original;
+	if (value === original || (value < original ? next > original : next < original) || !(next > before && next <= to && (after === undefined || next < after))) return original;
 	return next;
 }
 
@@ -85,11 +85,17 @@ export function beatChange(segment: SegmentJson, beats: BeatJson[], progress: nu
 
 /** 처음 나눌 때만 새 묶음을 발급한다. 뒤 구간의 도착점이 분할 직전 그림이다. */
 export function splitAt(segment: SegmentJson, at: number, freshId: () => string) {
-	if (at >= (segment.range?.[1] ?? 1) || !segment.beats.some((beat) => beat.at === at)) return null;
+	if (!segment.beats.some((beat) => beat.at === at)) return null;
 	const newId = freshId();
 	const op: EditJson = { kind: 'split', id: segment.id, at, newId, ...(segment.part ? {} : { part: freshId() }) };
 	return { op, target: { segment: newId, beat: 0 } };
 }
+
+/** 전환을 고르는 메뉴와 현재 자리에서 같은 이름을 쓴다. */
+export const entrances = new Map([
+	['cut', '자르기'], ['fade', '페이드'], ['crossfade', '교차'], ['push', '밀기'],
+	['zoom', '확대'], ['morph', '모핑'], ['continue', '이어 가기']
+]);
 
 /** 종류를 바꾸지 않은 전환은 이 허브가 해석하지 못하는 추가 값도 지킨다. */
 export function transitionValue(original: TransitionJson | undefined, kind: string, dur?: number, ease?: string) {

@@ -6,8 +6,9 @@
 	import * as Select from '$hub-ui/ui/select/index.ts';
 	import { applyEdit, type EditJson } from './edit.client.ts';
 	import type { EditorPart, EditorView } from './editor.client.ts';
+	import { formatDeck } from './format.wire.ts';
 	import type { PreviewTargetJson } from './preview.client.ts';
-	import { beatChange, percent, sameSelection, timelinePosition, timingWritable, transitionValue } from './timeline-controls.client.ts';
+	import { beatChange, entrances, percent, sameSelection, timelinePosition, timingWritable, transitionValue } from './timeline-controls.client.ts';
 
 	let { view, actions, mode, index = -1, disabled }: EditorPart & {
 		mode: 'beat' | 'segment' | 'transition';
@@ -15,10 +16,6 @@
 		disabled: boolean;
 	} = $props();
 	const title = $derived(({ beat: '멈춤점 설정', segment: '구간 설정', transition: '전환 설정' })[mode]);
-	const entrances = new Map([
-		['cut', '자르기'], ['fade', '페이드'], ['crossfade', '교차'], ['push', '밀기'],
-		['zoom', '확대'], ['morph', '모핑'], ['continue', '이어 가기']
-	]);
 	const eases = ['linear', 'ease', 'ease-in', 'ease-out', 'ease-in-out'];
 	let open = $state(false);
 	let source = $state.raw<EditorView | null>(null);
@@ -64,7 +61,7 @@
 			problems = result.errors.map((issue) => issue.path + ' · ' + issue.message);
 			return;
 		}
-		if (JSON.stringify(source.deck) === JSON.stringify(result.deck) || actions.commit(op, target)) open = false;
+		if (formatDeck(source.deck) === formatDeck(result.deck) || actions.commit(op, target)) open = false;
 	}
 
 	/** 범위를 좁혀도 무대는 새 범위 안에 둔다. 위치가 바뀐 멈춤점은 자동으로 지우지 않는다. */
