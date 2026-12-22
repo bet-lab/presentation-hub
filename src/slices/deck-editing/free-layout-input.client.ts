@@ -7,7 +7,8 @@ type Drag = Hit & {
 	pointer: number; box: Box; x: number; y: number; width: number; height: number; previous: number | null;
 };
 type Pending = { command: LayoutCommandJson; drag: Drag; rect: Rect };
-type State = { pick: number | null; grid: boolean; rect: Rect | null };
+/** 구간이 바뀌는 중에도 pick이 어느 구간의 번호인지 함께 알린다. */
+type State = { segment: string | undefined; pick: number | null; grid: boolean; rect: Rect | null };
 let serial = 0;
 
 export function drawing(view: EditorView) {
@@ -36,6 +37,8 @@ export function bindLayoutTools(frame: HTMLIFrameElement, actions: Pick<EditorAc
 	let picture: PreviewResultJson | null = null;
 	let page: Document | null = null;
 	let pick: number | null = null;
+	/** 다시 그리는 동안 고른 상자. 새 그림이 오면 고른다. */
+	let wanted: number | null | undefined;
 	let grid = false;
 	let drag: Drag | null = null;
 	let pending: Pending | null = null;
@@ -44,7 +47,7 @@ export function bindLayoutTools(frame: HTMLIFrameElement, actions: Pick<EditorAc
 	const selected = () => visible().find(({ index }) => index === pick)?.box;
 	function show(rect: Rect | null = null) {
 		busy?.(!!(drag || pending));
-		publish({ pick, grid, rect });
+		publish({ segment: view.segment?.id, pick, grid, rect });
 	}
 	function send(rect: Rect | null = null, clear = false) {
 		if (!picture || !page || page !== frame.contentDocument) return null;
@@ -81,10 +84,17 @@ export function bindLayoutTools(frame: HTMLIFrameElement, actions: Pick<EditorAc
 			result && picture && result.seq === picture.seq && result.document === picture.document && result.layout.batch === picture.layout.batch) return;
 		cancel();
 		if (picture) send(null, true);
-		if (different || !next.writable) pick = null;
+		if (different || !next.writable) {
+			pick = null;
+			wanted = undefined;
+		}
 		view = next;
 		picture = next.writable ? result : null;
 		page = frame.contentDocument;
+		if (wanted !== undefined && fresh()) {
+			pick = wanted;
+			wanted = undefined;
+		}
 		if (picture && !selected()) pick = null;
 		if (cover) cover.style.touchAction = picture ? 'none' : touch;
 		if (picture && (grid || pick !== null)) send();
@@ -92,9 +102,12 @@ export function bindLayoutTools(frame: HTMLIFrameElement, actions: Pick<EditorAc
 	}
 
 	function choose(index: number | null) {
+		wanted = index;
 		if (!fresh()) return;
+		wanted = undefined;
 		cancel();
 		pick = index;
+		if (!selected()) pick = null;
 		send();
 		show();
 	}
@@ -116,6 +129,16 @@ export function bindLayoutTools(frame: HTMLIFrameElement, actions: Pick<EditorAc
 		}
 		const ok = actions.commit({ kind: 'setProps', id: segment.id, props: { ...segment.props, boxes } });
 		if (ok) pick = index;
+		else send();
+		show();
+	}
+
+	function remove() {
+		const segment = view.segment;
+		const source = segment?.props.boxes;
+		if (!fresh() || !segment || !Array.isArray(source) || !selected()) return;
+		const boxes = source.filter((_, index) => index !== pick);
+		if (actions.commit({ kind: 'setProps', id: segment.id, props: { ...segment.props, boxes } })) pick = null;
 		else send();
 		show();
 	}
@@ -196,7 +219,15 @@ export function bindLayoutTools(frame: HTMLIFrameElement, actions: Pick<EditorAc
 	}, options);
 
 	cover.addEventListener('keydown', (event) => {
-		if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.metaKey || event.ctrlKey || !fresh()) return;
+		if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.metaKey || event.ctrlKey) return;
+		if (event.key === 'Delete' || event.key === 'Backspace') {
+			// 무대에서는 고른 상자만 지운다. 고른 상자가 없거나 그림이 바뀌는 중이라고 구간을 대신 지우지 않는다.
+			event.preventDefault();
+			event.stopPropagation();
+			if (!event.repeat && !drag && !pending) remove();
+			return;
+		}
+		if (!fresh()) return;
 		const held = drag || pending;
 		const box = selected();
 		if (event.key === 'Escape' && (held || box)) {

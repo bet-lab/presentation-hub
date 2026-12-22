@@ -84,6 +84,35 @@ test('rejects truncated HTML and required CSS with corrupt or unsupported coding
 	});
 });
 
+/** A page whose script or refresh leads elsewhere once it has loaded, and the places it can lead. */
+const serveNavigation: RequestListener = (request, response) => {
+	const path = request.url ?? '';
+	const html = (body: string) => response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end('<!doctype html>' + body);
+	if (path === '/cut') return void response.destroy();
+	if (path === '/missing') return void response.writeHead(404).end();
+	if (path === '/arrived') return void html(`<title>Arrived</title><style>${stylesheet}</style><section>Field Station</section>`);
+	const target = path.slice(path.indexOf('-') + 1);
+	if (path.startsWith('/script-')) return void html(`<title>Start</title><script>location.href = '/${target}'</script>`);
+	if (path.startsWith('/refresh-')) return void html(`<title>Start</title><meta http-equiv="refresh" content="0;url=/${target}">`);
+	html(`<title>Framed</title><style>${stylesheet}</style><iframe src="/${target}"></iframe><section>Field Station</section>`);
+};
+
+test('refuses a page that navigates to a failed document, but not one that only frames it', async () => {
+	await withFixture(serveNavigation, async (localOrigin) => {
+		const collect = async (path: string) => {
+			const result = await collectSite(localOrigin + path, { localOrigin });
+			await result.dispose();
+			return [result.title, result.colors[0]];
+		};
+		for (const path of ['/script-cut', '/script-missing', '/refresh-cut', '/refresh-missing']) {
+			const failure = await collect(path).then((saved) => ({ message: 'saved ' + saved.join(' ') }), (error: Error) => error);
+			expect(failure.message, path).not.toMatch(/^saved|Execution context/);
+		}
+		expect(await collect('/script-arrived')).toEqual(['Arrived', '#0a7f5a']);
+		for (const path of ['/frame-cut', '/frame-missing']) expect(await collect(path), path).toEqual(['Framed', '#0a7f5a']);
+	});
+}, 180_000);
+
 test('enforces per-response and shared transfer and decoded limits for streamed gzip bodies', async () => {
 	const plain = Buffer.alloc(16_384, 65);
 	const encoded = gzipSync(plain);

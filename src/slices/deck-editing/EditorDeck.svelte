@@ -2,9 +2,10 @@
 	import { tick } from 'svelte';
 	import { X } from '@lucide/svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
+	import { Textarea } from '$hub-ui/ui/textarea/index.ts';
 	import { editorPins } from './editor-pins.svelte.ts';
 	import { openEditorTab } from './editor-tab.svelte.ts';
-	import type { EditorProps } from './editor.client.ts';
+	import type { BoxPick, EditorProps } from './editor.client.ts';
 	import EditorPanels from './EditorPanels.svelte';
 	import EditorCanvas from './EditorCanvas.svelte';
 	import SegmentList from './SegmentList.svelte';
@@ -18,6 +19,7 @@
 	let root = $state<HTMLElement>();
 	let list = $state<ReturnType<typeof SegmentList>>();
 	let canvas = $state<ReturnType<typeof EditorCanvas>>();
+	let picked = $state.raw<BoxPick | null>(null);
 	const tab = openEditorTab(() => props, {
 		root: () => root,
 		locked: () => interactive || !!root?.querySelector('[data-pin-active]'),
@@ -57,11 +59,21 @@
 								<Button aria-label="안내 닫기" variant="ghost" size="icon-sm" onclick={tab.dismiss}><X aria-hidden="true" /></Button>
 							</div>
 						{/if}
-						<EditorCanvas bind:this={canvas} {pins} bind:interactive bind:scrubbing bind:layoutBusy {session} {view} save={snapshot.save} offline={tab.offline} />
+						{#each tab.lost as entry (entry)}
+							<div role="alert" class="grid gap-1 bg-muted p-2" data-draft-lost>
+								<div class="flex items-start gap-2">
+									<p class="min-w-0 grow text-warning">{entry.label} 칸이 사라져 쓰던 글을 저장하지 못했습니다. 필요하면 옮겨 적으세요.</p>
+									<Button aria-label="남긴 글 지우기" variant="ghost" size="icon-sm" onclick={() => tab.forget(entry)}><X aria-hidden="true" /></Button>
+								</div>
+								<Textarea readonly rows={3} class="bg-background" aria-label={'저장하지 못한 ' + entry.label} value={entry.text} />
+							</div>
+						{/each}
+						<EditorCanvas bind:this={canvas} {pins} bind:interactive bind:scrubbing bind:layoutBusy {session} {view}
+							save={snapshot.save} offline={tab.offline} bind:picked />
 					{/snippet}
 					{#snippet details()}
 						{@render pins.side()}
-						<div inert={pins.active}><Inspector {view} {actions} /></div>
+						<div inert={pins.active}><Inspector {view} {actions} bind:picked /></div>
 					{/snippet}
 				</EditorPanels>
 			</div>

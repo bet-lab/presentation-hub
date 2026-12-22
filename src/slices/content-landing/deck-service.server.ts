@@ -8,7 +8,7 @@ import { prepareDeckMedia } from './deck-media.server.ts';
 import { createDeckUploads } from './deck-upload.server.ts';
 import { validWorkspace } from './library.wire.ts';
 import type { DeckSavePorts } from './ports.ts';
-import type { ResourceAccess } from './resource-access.server.ts';
+import type { Access, ResourceAccess } from './resource-access.server.ts';
 import { regularFile } from './worktree.server.ts';
 import { conditionalJson, decode, fileTag, invalid, refused, responseHeaders, stale } from './write-request.server.ts';
 import { uniqueLibraryFields } from './write-request.wire.ts';
@@ -17,22 +17,25 @@ import type { FileChange } from './write.wire.ts';
 const missing = () => refused(404, '덱을 찾지 못했습니다.');
 const deckPath = (id: string) => 'decks/' + id + '/deck.json';
 
-function present(bytes: Uint8Array | null, writable: boolean) {
+const closed: Access = { writable: false, held: null };
+
+function present(bytes: Uint8Array | null, { writable, held }: Access) {
 	if (!bytes) return missing();
 	const headers = responseHeaders(fileTag(bytes));
 	headers.set('x-deck-writable', writable ? '1' : '0');
+	if (held) headers.set('x-deck-held', held);
 	return new Response(Buffer.from(bytes), { headers });
 }
 
 /** 인계한 사본·직접 만든 워크트리도 HEAD를 읽는다. Git 밖의 예제는 일반 파일만 연다. */
 async function readOnly(root: string, path: string) {
 	if (!lstatSync(join(root, '.git'), { throwIfNoEntry: false })) {
-		return present(regularFile(join(realpathSync.native(root), path))?.bytes ?? null, false);
+		return present(regularFile(join(realpathSync.native(root), path))?.bytes ?? null, closed);
 	}
 	const entry = await gitText(root, ['ls-tree', '--full-tree', '-z', 'HEAD', '--', path]);
 	const [, oid, name] = /^100(?:644|755) blob ([0-9a-f]{40}|[0-9a-f]{64})\t([^\0]+)\0$/.exec(entry) ?? [];
 	if (!oid || name !== path) return missing();
-	return present(await gitBytes(root, ['cat-file', 'blob', oid]), false);
+	return present(await gitBytes(root, ['cat-file', 'blob', oid]), closed);
 }
 
 /** 비어 있거나 Git에서 무시하는 파일만 든 폴더도 기존 덱의 자리다. */
@@ -64,7 +67,7 @@ export function createDeckService(access: ResourceAccess, ports?: DeckSavePorts)
 		if (request.method === 'GET' || request.method === 'HEAD') {
 			return access.read(name, {
 				readOnly: (root) => readOnly(root, path),
-				committed: async ({ tx, head }, writable) => present((await tx.read(path, head)).bytes, writable)
+				committed: async ({ tx, head }, access) => present((await tx.read(path, head)).bytes, access)
 			});
 		}
 		const create = request.method === 'POST';

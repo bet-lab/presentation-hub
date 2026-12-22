@@ -207,6 +207,28 @@ describe('덱 편집 탭', () => {
 		expect(other.view.deck.title).toBe(original.title);
 	});
 
+	it('저장을 보내는 동안 장면 세대가 바뀌면 답을 기다리지 않고 새 무대와 판 번호를 알린다', async () => {
+		const t = tab();
+		await t.open();
+		const title = '보내는 중인 제목';
+		expect(t.actions.commit({ kind: 'setDeck', title })).toBe(true);
+		const answer = Promise.withResolvers<Response>();
+		t.responses.push(answer.promise);
+		const sending = t.saving.flush();
+		const next = { ...generation, id: 'c'.repeat(16) };
+		await t.update({ generation: next, previews: {}, library: 0 });
+		expect(t.state.view?.generation.id).toBe(next.id);
+		expect(t.state.view?.revision).toBe(t.view.revision);
+		expect(t.state.view?.deck.title).toBe(title);
+		expect(t.requests).toHaveLength(2);
+		t.responses.push(read({ ...original, title }, 'b'));
+		answer.resolve(saved('b'));
+		await sending;
+		expect(t.requests).toHaveLength(3);
+		expect(t.state.save).toMatchObject({ label: '저장됨', pending: 0, conflict: null, error: null });
+		expect(t.view.deck.title).toBe(title);
+	});
+
 	it('떠난 탭은 전송을 취소하고 늦은 답도 새 선택이나 이력으로 반영하지 않는다', async () => {
 		const t = tab();
 		await t.open();

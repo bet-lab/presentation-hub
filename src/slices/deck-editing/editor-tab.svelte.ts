@@ -17,11 +17,13 @@ type Controls = {
 export function openEditorTab(read: () => EditorProps, controls: Controls) {
 	let snapshot = $state.raw<EditorSnapshot | null>(null);
 	let notice = $state('');
+	let lost = $state.raw<{ label: string; text: string }[]>([]);
 	let offline = $state(false);
 	let dirty = false;
-	let draft = false;
+	let pinDraft = false;
+	/** 칸을 떠나지 않은 글과 쓰던 핀도 아직 저장되지 않았다. */
 	function updateDirty() {
-		const changed = draft || (snapshot?.save.pending ?? 0) > 0;
+		const changed = pinDraft || !!snapshot && (snapshot.save.pending > 0 || snapshot.drafting);
 		if (dirty === changed) return;
 		dirty = changed;
 		read().ondirty?.(dirty);
@@ -45,6 +47,7 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 		id: initial.id, workspace: initial.workspace, ...input, position: initial.position,
 		onposition: (position) => read().onposition(position),
 		notify: (message) => { notice = message; },
+		lost: (label, text) => { lost = [...lost, { label, text }]; },
 		focus: controls.focus,
 		publish(state) {
 			if (disposed) return;
@@ -59,7 +62,7 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 		if (name === 'undo' || name === 'redo') {
 			session.step(name, !!document.activeElement?.closest('[data-editor-list]'));
 		} else if (name === 'save') {
-			if (snapshot.save.error) void session.saving.retry();
+			if (snapshot.save.error || !snapshot.save.writable) void session.saving.retry();
 			else void session.saving.flush();
 		} else if (snapshot.view.writable) {
 			if (name === 'insert') controls.insert();
@@ -80,8 +83,14 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 			event.returnValue = true;
 		}, { signal });
 		void session.saving.refresh();
+		// 외부 변경이 풀렸다는 알림은 없다. 잠긴 동안에만 묻는 probe를 보이는 탭에서 주기와 초점 때 부른다.
+		const check = () => { if (document.visibilityState === 'visible') void session.saving.probe(); };
+		const timer = window.setInterval(check, 5000);
+		window.addEventListener('focus', check, { signal });
+		document.addEventListener('visibilitychange', check, { signal });
 		return () => {
 			disposed = true;
+			clearInterval(timer);
 			events.abort();
 			session.dispose();
 			if (failure) clearFailure(failure);
@@ -134,6 +143,7 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 	const resolved = $derived(snapshot?.save.label === '저장됨' ? '편집 내용을 확인했습니다.' :
 		snapshot?.save.conflict != null ? '연결이 복구됐습니다. 바깥 변경을 확인해 주세요.' : null);
 	let failed = false;
+	let told = '';
 	$effect(() => {
 		const message = failureText;
 		if (message) {
@@ -144,8 +154,12 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 				event?.preventDefault();
 				if (!disposed) void session.saving.retry();
 			}, '다시 시도');
-		} else if (failed && resolved) {
+		} else if (resolved && !failed) {
+			// 복구를 알린 뒤에 다른 상태로 바뀌었으면 앞의 안내는 더 맞지 않는다.
+			if (failure && resolved !== told) clearFailure(failure);
+		} else if (resolved) {
 			failed = false;
+			told = resolved;
 			if (untrack(() => toast.getActiveToasts().some((item) => item.id === failure))) {
 				toast.message(resolved, { id: failure, action: undefined, duration: Infinity, closeButton: true });
 			}
@@ -154,10 +168,12 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 
 	return {
 		session, run,
-		pinDirty(value: boolean) { draft = value; updateDirty(); },
+		pinDirty(value: boolean) { pinDraft = value; updateDirty(); },
 		get snapshot() { return snapshot; },
 		get offline() { return offline; },
 		get notice() { return notice; },
-		dismiss() { notice = ''; }
+		get lost() { return lost; },
+		dismiss() { notice = ''; },
+		forget(entry: { text: string }) { lost = lost.filter((item) => item !== entry); }
 	};
 }

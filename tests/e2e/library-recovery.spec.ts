@@ -71,6 +71,35 @@ test('422가 가리키는 파일과 칸과 규칙을 보고 고친 뒤 같은 �
 	await expect(alert).toHaveCount(0);
 });
 
+for (const how of ['되돌리고 다시 읽으면', '밖에서 커밋하면 저절로']) {
+	test(`외부 변경으로 저장이 막혀도 그 변경을 ${how} 쓰던 초안을 저장할 수 있다`, async ({ page, library }) => {
+		const { repo } = library;
+		const file = join(repo.root, 'library/items/' + SITE + '.json');
+		const original = await readFile(file, 'utf8');
+		const hub = await library.start();
+		await page.goto(hub.url + address);
+		await memo(page).fill('막힌 동안의 초안');
+		await writeFile(file, original.replace('"title"', '"title" '));
+		await button(judgment(page), '판정 저장').press('Enter');
+		const alert = judgment(page).getByRole('alert');
+		await expect(alert).toContainText('외부 변경');
+		await expect(memo(page)).toBeDisabled();
+		await expect(button(judgment(page), '다시 시도')).toHaveCount(0);
+		const reread = button(judgment(page), '다시 읽기');
+		await expect(reread).toBeEnabled();
+		if (how.startsWith('되돌리고')) {
+			await writeFile(file, original);
+			await reread.press('Enter');
+		} else await repo.git('commit', '-qam', '밖에서 커밋');
+		await expect(memo(page)).toBeEnabled({ timeout: 20_000 });
+		await expect(memo(page)).toHaveValue('막힌 동안의 초안');
+		await button(judgment(page), '다시 시도').press('Enter');
+		await expect(judgment(page).getByRole('status')).toHaveText('저장됨', { timeout: 20_000 });
+		const saved = JSON.parse(await repo.git('show', 'HEAD:library/items/' + asset + '.json'));
+		expect(saved.marks.note).toBe('막힌 동안의 초안');
+	});
+}
+
 test('반영으로 사라진 항목과 진술의 초안을 복사하고 버릴 수 있으며 파일을 다시 쓰지 않는다', async ({ page, library }) => {
 	const { repo } = library;
 	const proposed = await repo.addWorktree('remove', 'remove');
@@ -78,6 +107,11 @@ test('반영으로 사라진 항목과 진술의 초안을 복사하고 버릴 �
 	const group = JSON.parse(await readFile(path, 'utf8'));
 	group.members = group.members.filter((member: { item: string }) => member.item !== asset);
 	await writeFile(path, JSON.stringify(group));
+	// 테마가 출처로 인용한 항목은 지울 수 없으므로 인용도 같은 실험에서 뺀다.
+	const themePath = join(proposed, 'themes/night-field/theme.json');
+	const theme = JSON.parse(await readFile(themePath, 'utf8'));
+	theme.sources = theme.sources.filter((source: { item: string }) => source.item !== asset);
+	await writeFile(themePath, JSON.stringify(theme));
 	await unlink(join(proposed, 'library/items/' + asset + '.json'));
 	await unlink(join(proposed, 'library/statements/image.json'));
 	await gitIn(proposed)('commit', '-qam', '항목과 진술 정리');

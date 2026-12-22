@@ -385,9 +385,9 @@ describe('참고에서 애셋 뽑기', { timeout: 120_000 }, () => {
 		const script = `
 			import fs from 'node:fs';
 			import { syncBuiltinESMExports } from 'node:module';
-			const rename = fs.renameSync;
-			fs.renameSync = function (from, to) {
-				rename(from, to);
+			const link = fs.linkSync;
+			fs.linkSync = function (from, to) {
+				link(from, to);
 				if (to.endsWith('/${itemPath(id)}')) process.exit(79);
 			};
 			syncBuiltinESMExports();

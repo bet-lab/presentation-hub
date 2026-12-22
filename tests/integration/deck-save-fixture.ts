@@ -88,9 +88,10 @@ export function interrupt(step: 'before' | 'after' | 'partial', branch: 'main' |
 				});
 			}
 		});
-		const rename = fs.renameSync;
-		fs.renameSync = function (from, to) {
-			rename(from, to);
+		// 작업 트리의 파일은 준비한 사본을 빈 이름에 link해 놓는다.
+		const link = fs.linkSync;
+		fs.linkSync = function (from, to) {
+			link(from, to);
 			if ('${step}' === 'partial' && to.endsWith('/decks/copy/deck.json')) stop();
 		};
 		syncBuiltinESMExports();

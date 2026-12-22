@@ -2,14 +2,14 @@
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as Field from '$hub-ui/ui/field/index.ts';
 	import * as ToggleGroup from '$hub-ui/ui/toggle-group/index.ts';
-	import type { EditorPart } from './editor.client.ts';
+	import type { BoxPick, EditorPart } from './editor.client.ts';
 	import { beatNotes, submit, themeOptions } from './inspector.client.ts';
 	import { readInspectorLibrary, type InspectorLibrary } from './inspector.wire.ts';
 	import InspectorFields from './InspectorFields.svelte';
 	import InspectorChoice from './InspectorChoice.svelte';
 	import InspectorInput from './InspectorInput.svelte';
 
-	let { view, actions }: EditorPart = $props();
+	let { view, actions, picked = $bindable() }: EditorPart & { picked: BoxPick | null } = $props();
 	const part = $derived({ view, actions });
 	const segment = $derived(view.segment);
 	const scene = $derived(view.generation.sceneMetas.scenes.find((item) => item.id === segment?.scene));
@@ -19,7 +19,7 @@
 	let library = $state.raw<InspectorLibrary | null>(null);
 	let failed = $state(false);
 	let retry = $state(0);
-	const context = $derived({ view, actions, library });
+	const context = $derived({ view, actions, library, picked, pick });
 	const themes = $derived(library ? themeOptions(library, view.generation) : []);
 	const currentTheme = $derived(library?.themes.find((entry) => entry.id === view.deck.theme));
 	const asset = $derived(library?.assets.find((entry) => entry.id === view.asset));
@@ -43,6 +43,9 @@
 		return () => controller.abort();
 	});
 
+	function pick(index: number) {
+		if (segment) picked = { segment: segment.id, index, by: 'list' };
+	}
 	function locate() {
 		panel?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
 	}
@@ -69,7 +72,7 @@
 	<div class="grid min-h-0 min-w-0 content-start gap-4 overflow-y-auto p-3" data-inspector-scroll>
 		{#if section === 'deck'}
 			<h2 class="font-semibold">덱 설정</h2>
-			<InspectorInput {part} label="덱 제목" value={view.deck.title}
+			<InspectorInput {part} shared label="덱 제목" value={view.deck.title}
 				change={(title, preview) => submit(part, { kind: 'setDeck', title: String(title) }, preview)} />
 			<InspectorChoice label="캔버스" disabled={!view.writable} value={String(view.deck.canvas.h)}
 				options={[{ value: '720', label: '1280 × 720' }, { value: '800', label: '1280 × 800' }]}

@@ -10,7 +10,7 @@ type FileEditor = {
 	readonly editable: boolean; readonly saving: boolean; readonly saved: boolean;
 	readonly failure: string; readonly readError: string;
 	change: (patch: ThemePatch | null) => void;
-	refresh: () => Promise<void>; discard: () => void; submit: (approved?: string) => Promise<void>;
+	refresh: () => Promise<void>; reload: () => void; discard: () => void; submit: (approved?: string) => Promise<void>;
 };
 
 export type OpenEditor = (port: {
@@ -73,7 +73,7 @@ function themeEditor(file: FileEditor) {
 		get partial() { return partial; }, get split() { return !!plan?.split; },
 		get failure() { return mismatch ? '저장 뒤 다시 읽은 값이 달라졌습니다.' : file.failure; },
 		get readError() { return file.readError; },
-		change, discard, submit,
+		change, discard, submit, reload: () => file.reload(),
 		async refresh() {
 			// 저장 도중 온 알림은 submit의 확인 GET과 그 뒤의 목록 갱신이 처리한다.
 			if (file.saving) return;
@@ -131,6 +131,8 @@ export function comparisonSession(api: string, openEditor: OpenEditor) {
 
 	return {
 		get catalog() { return catalog; }, get problem() { return problem; },
+		get held() { return !problem && catalog?.held === true; },
+		get drafting() { return [...editors.values()].some((editor) => editor.draft); },
 		editor: (id: string) => editors.get(id), writable, open, refresh, stop: () => controller.abort()
 	};
 }
@@ -140,6 +142,7 @@ export type PageProps<Book extends Directory> = {
 	eventsUrl: string; query: string; move: (search: `?${string}`) => Promise<void>;
 	generation: { id: string | null; scenes: string[]; themeErrors: { theme: string; message: string }[] } | null;
 	pending: boolean; refresh: () => Promise<void>; openEditor: OpenEditor;
+	keepDrafts: (session: ReturnType<typeof comparisonSession>) => void;
 	readDirectory: (raw: unknown) => Book | null; format: (target: unknown) => string | null;
 	requests: import('svelte').Snippet<[{ theme: string }, boolean]>;
 	Sources: import('svelte').Component<{

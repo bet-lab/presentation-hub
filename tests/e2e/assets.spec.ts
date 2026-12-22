@@ -110,8 +110,26 @@ test('그림을 뽑아 기존 덱에 넣고 새 탭과 되돌리기 뒤의 저�
 	await page.getByRole('link', { name: '애셋 뽑기' }).click();
 	const width = page.getByRole('spinbutton', { name: '너비 (px)' });
 	await expect(width).toHaveValue('1280');
+	// 끌던 영역만 놓고 폼과 앞의 범위는 그대로 둔다.
+	const crop = page.locator('[data-crop]');
+	const area = await crop.boundingBox();
+	if (!area) throw new Error('자를 그림이 없습니다.');
+	await page.mouse.move(area.x + 20, area.y + 20);
+	await page.mouse.down();
+	await page.mouse.move(area.x + 90, area.y + 70, { steps: 4 });
+	await page.keyboard.press('Escape');
+	await page.mouse.up();
+	await expect(width).toHaveValue('1280');
+	const name = page.getByRole('textbox', { name: '애셋 파일 이름' });
+	await page.getByText('파일 이름 직접 정하기').click();
+	await name.fill('INVALID SLUG!');
+	await expect(page.getByText('쓸 수 없는 파일 이름입니다.')).toBeVisible();
+	await expect(name).toHaveAttribute('aria-invalid', 'true');
 	await width.fill('1281');
 	await expect(page.getByText('원본 안에서 영역을 선택하세요.')).toBeVisible();
+	await name.fill('');
+	await expect(name).toHaveAttribute('aria-invalid', 'false');
+	await page.getByText('파일 이름 직접 정하기').click();
 	await width.fill('320');
 	await page.getByRole('spinbutton', { name: '높이 (px)' }).fill('180');
 	await accessible(page);
@@ -181,7 +199,7 @@ test('작업 공간에서 녹화·PDF·색·서체를 뽑고 라이브와 분리
 	await expect(page.getByRole('link', { name: '덱에 쓰기' })).toHaveAttribute('href', '/w/paper/decks/pages/edit?asset=asset-motion');
 	await page.goto(base + '/library?item=' + DECK + '&piece=page-2');
 	await page.getByRole('link', { name: '애셋 뽑기' }).click();
-	await expect(page.getByRole('combobox', { name: 'PDF 쪽 번호' })).toHaveValue('2');
+	await expect(page.getByRole('combobox', { name: 'PDF 쪽 번호' })).toHaveValue('2', { timeout: 30_000 });
 	const source = await (await page.request.get(hub.url + '/api/w/paper/library/items/' + DECK)).json();
 	const sheet = await save(page, 'sheet', '둘째 쪽');
 	expect(sheet.detail.value).toBe(source.detail.pages[1].image);

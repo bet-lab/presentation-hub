@@ -246,7 +246,7 @@ describe('참고 라이브러리의 고정 판', { timeout: 120_000 }, () => {
 		expect(await live(hub, repos)).toEqual(before);
 	});
 
-	it('잘못된 묶음을 공유·반영·복원하거나 추적 커밋에서 열 수 없다. 보관본과 라이브는 남는다', async () => {
+	it('잘못된 묶음은 공유·반영하거나 추적 커밋에서 열 수 없고, 버린 뒤에는 원문대로 되살려 고칠 수 있다', async () => {
 		const repos = await syncRepos();
 		const { first, dir, a, bare } = repos;
 		const hub = await machine(repos, first);
@@ -263,14 +263,25 @@ describe('참고 라이브러리의 고정 판', { timeout: 120_000 }, () => {
 		expect(await bare('branch', '--list', name)).toBe('');
 		expect(await cli(hub, draft, 1, 'land')).toContain(setPath + '#/members/0/item');
 		const { ref, commit } = await archive(hub, name);
-		expect(await cli(hub, dir, 1, 'restore', ref, commit)).toContain('참고 자료');
-		expect((await a('rev-parse', ref)).trim()).toBe(commit);
 		expect(await a('show', commit + ':' + setPath)).toBe(raw);
 		await a('update-ref', 'refs/remotes/origin/' + name, commit);
 		expect(await cli(hub, dir, 1, 'try', name)).toContain('공유 실험');
 		expect(await a('branch', '--list', name)).toBe('');
 		expect(existsSync(draft)).toBe(false);
+		await a('update-ref', '-d', 'refs/remotes/origin/' + name);
+		await cli(hub, dir, 0, 'restore', ref, commit);
+		await cli(hub, dir, 0, 'try', name);
+		expect(await readFile(join(draft, setPath), 'utf8')).toBe(raw);
+		expect(await cli(hub, draft, 1, 'check')).toContain(setPath + '#/members/0/item');
 		expect(await live(hub, repos)).toEqual(before);
+		await put(draft, itemPath, JSON.stringify(item));
+		expect(await cli(hub, draft, 1, 'check')).toContain(original);
+		const again = await archive(hub, name);
+		await cli(hub, dir, 0, 'restore', again.ref, again.commit);
+		await cli(hub, dir, 0, 'try', name);
+		await media(first, draft);
+		await cli(hub, draft, 0, 'land');
+		expect(await a('show', 'main:' + setPath)).toBe(raw);
 	});
 
 	it('보관한 판의 파생본이 훼손되면 복원을 멈춘다. 원문을 되돌리면 같은 커밋을 허브 소유로 연다', async () => {

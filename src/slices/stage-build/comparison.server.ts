@@ -4,7 +4,7 @@ import {
 	type DerivedMediaJson, type GenerationsJson, type OpenedDeckJson
 } from './generation.wire.ts';
 import type { ExpandThumbnail } from './ports.ts';
-import { deckCaptureDocument, withCaptureTheme } from './serve.server.ts';
+import { deckCaptureDocument, plainText, withCaptureTheme } from './serve.server.ts';
 
 export type ComparisonPorts = {
 	open(id: string): Promise<{ opened: OpenedDeckJson; derived: DerivedMediaJson }>;
@@ -52,7 +52,7 @@ export async function openComparison(
 	return { opened, derived };
 }
 
-const failure = ({ status, message }: Issue) => new Response(message, { status, headers: { 'cache-control': 'no-store' } });
+const failure = ({ status, message }: Issue) => plainText(status, message);
 
 /** 정지 자리 수와 캡처 문서는 썸네일과 같은 세대에서 같은 덱 사본을 연다. */
 export async function comparisonResponse(

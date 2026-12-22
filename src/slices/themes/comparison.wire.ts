@@ -8,7 +8,7 @@ const names = v.pipe(v.array(v.string()), v.check((words) => new Set(words).size
 const issue = v.object({ file: v.string(), path: v.string(), rule: v.string(), message: v.string() });
 
 export const listing = v.object({
-	writable: v.boolean(), themes: v.array(v.looseObject({ id: themeId })),
+	writable: v.boolean(), held: v.optional(v.boolean(), false), themes: v.array(v.looseObject({ id: themeId })),
 	reasons: v.object({ v: v.literal(1), like: names, dislike: names }),
 	issues: v.array(issue), decks: v.array(v.object({ id: deckId, theme: themeId }))
 });

@@ -20,10 +20,12 @@
 	let open = $state(false);
 	let source = $state.raw<EditorView | null>(null);
 	let problems = $state.raw<string[]>([]);
-	let first = $state<number | undefined>();
-	let last = $state<number | undefined>();
-	let duration = $state<number | undefined>();
-	let auto = $state<number | undefined>();
+	// 수 칸을 비우면 Svelte가 undefined가 아니라 null을 넣는다.
+	let first = $state<number | null | undefined>();
+	let last = $state<number | null | undefined>();
+	let duration = $state<number | null | undefined>();
+	let auto = $state<number | null | undefined>();
+	let trigger = $state<HTMLElement | null>(null);
 	let ease = $state('');
 	let kind = $state('');
 	let scene = $state('');
@@ -66,7 +68,7 @@
 
 	/** 범위를 좁혀도 무대는 새 범위 안에 둔다. 위치가 바뀐 멈춤점은 자동으로 지우지 않는다. */
 	function range() {
-		if (!source?.target || !segment || first === undefined || last === undefined || !timingWritable(source)) return;
+		if (!source?.target || !segment || typeof first !== 'number' || typeof last !== 'number' || !timingWritable(source)) return;
 		const progress = Math.min(last, Math.max(first, timelinePosition(segment, source.target)));
 		const full = first === 0 && last === 1;
 		apply({ kind: 'setRange', id: segment.id, range: full ? null : [first, last] }, { segment: segment.id, progress });
@@ -80,9 +82,9 @@
 			apply({ kind: 'setEnter', id: segment.id, enter }, source.target);
 		} else if (beat) {
 			const next = { ...beat };
-			if (duration === undefined) delete next.dur;
+			if (typeof duration !== 'number') delete next.dur;
 			else next.dur = duration;
-			if (auto === undefined) delete next.auto;
+			if (typeof auto !== 'number') delete next.auto;
 			else next.auto = auto;
 			if (!ease) delete next.ease;
 			else next.ease = ease;
@@ -100,11 +102,16 @@
 <Dialog.Root bind:open onOpenChange={opened}>
 	<Dialog.Trigger {disabled}>
 		{#snippet child({ props })}
-			<Button variant="ghost" size="sm" {...props}>{title}</Button>
+			<Button variant="ghost" size="sm" {...props} bind:ref={trigger}>{title}</Button>
 		{/snippet}
 	</Dialog.Trigger>
 	<Dialog.Content class="max-h-[85dvh] overflow-y-auto" onEscapeKeydown={(event) => {
 		if (composing || event.isComposing || event.keyCode === 229) event.preventDefault();
+	}} onCloseAutoFocus={(event) => {
+		// WebKit은 마우스로 누른 단추에 초점을 두지 않아 기본 복귀가 문서로 떨어진다.
+		if (!trigger?.isConnected) return;
+		event.preventDefault();
+		trigger.focus();
 	}}>
 		<Dialog.Header>
 			<Dialog.Title>{title}</Dialog.Title>

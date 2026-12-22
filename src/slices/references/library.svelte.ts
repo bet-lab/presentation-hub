@@ -99,7 +99,8 @@ export function librarySession(api: string, readers: Readers) {
 	}
 
 	return {
-		get catalog() { return catalog; }, get error() { return error; }, get revision() { return revision; },
+		get catalog() { return catalog; }, get held() { return !error && catalog?.held === true; },
+		get drafting() { return [...items.values(), ...statements.values()].some((editor) => editor.draft); }, get error() { return error; }, get revision() { return revision; },
 		items, statements, open, stop, refresh
 	};
 }

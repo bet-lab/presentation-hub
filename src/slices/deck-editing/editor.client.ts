@@ -46,6 +46,13 @@ export type EditorActions = {
 	freshId(): string;
 	media(file: File, signal?: AbortSignal): Promise<{ ok: true; ref: string } | { ok: false; message: string }>;
 	notify(message: string): void;
+	/** 아직 확정하지 않은 글이 있음을 알린다. 반환값을 부르면 거둔다. */
+	draft(): () => void;
+	/** 칸이 바깥 변경으로 사라져 저장할 수 없게 된 글을 사람이 옮겨 적을 수 있게 남긴다. */
+	lost(label: string, text: string): void;
 };
 
 export type EditorPart = { view: EditorView; actions: EditorActions };
+
+/** 자유 배치 무대와 속성의 상자 목록이 함께 고른 상자. 다른 구간에서 고른 것은 쓰지 않는다. */
+export type BoxPick = { segment: string; index: number; by: 'stage' | 'list' };

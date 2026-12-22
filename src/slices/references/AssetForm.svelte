@@ -13,6 +13,7 @@
 	} = $props();
 	const item = untrack(() => source.item);
 	const options = choices(item);
+	const hintId = $props.id();
 	const hint = untrack(() => new URLSearchParams(query));
 	let kind = $state(options.available.find((k) => k === hint.get('kind')) ?? options.available[0]);
 	let capture = $state(options.captures[Number(hint.get('capture'))] ? Number(hint.get('capture')) : 0);
@@ -49,8 +50,8 @@
 	const valid = $derived(selection && !drag && !mediaError &&
 		(selection.kind !== 'crop' || (box.x + box.width <= width && box.y + box.height <= height)) &&
 		(selection.kind !== 'clip' || (start < end && end <= duration)) &&
-		(selection.kind !== 'page' || !!options.pages[page - 1]) &&
-		(!slug || (/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) && slug.length <= 244)));
+		(selection.kind !== 'page' || !!options.pages[page - 1]));
+	const named = $derived(!slug || (/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) && slug.length <= 244));
 	const fields = [
 		{ key: 'x', text: '왼쪽' }, { key: 'y', text: '위쪽' },
 		{ key: 'width', text: '너비' }, { key: 'height', text: '높이' }
@@ -96,7 +97,7 @@
 	}
 
 	async function save() {
-		if (saving || composing || !writable || !valid || !selection || !title.trim()) return;
+		if (saving || composing || !writable || !valid || !named || !selection || !title.trim()) return;
 		issue = '';
 		saving = true;
 		const id = 'asset-' + (slug || (firstId ??= crypto.randomUUID()));
@@ -114,7 +115,8 @@
 	}
 </script>
 
-<svelte:window onkeydown={(event) => {
+<!-- 바깥 화면도 창에서 Esc를 듣고 폼을 닫는다. 끌던 영역만 먼저 놓도록 캡처 단계에서 받는다. -->
+<svelte:window onkeydowncapture={(event) => {
 	if (anchor && event.key === 'Escape') { event.preventDefault(); cancelDrag(); }
 }} />
 
@@ -206,7 +208,7 @@
 							</label>
 						{/each}
 					</div>
-					{#if !valid && width && !drag && !mediaError && !slug}<p role="status">원본 안에서 영역을 선택하세요.</p>{/if}
+					{#if !valid && width && !drag && !mediaError}<p role="status">원본 안에서 영역을 선택하세요.</p>{/if}
 					<Button variant="outline" onclick={() => { box = { x: 0, y: 0, width, height }; dirty = true; }}>전체 영역</Button>
 				{:else if kind === 'clip'}
 					<div class="grid grid-cols-2 gap-3">
@@ -231,10 +233,12 @@
 				</label>
 				<details class="space-y-2">
 					<summary class="cursor-pointer text-muted-foreground">파일 이름 직접 정하기</summary>
-					<label class="flex items-center gap-1">asset-<Input aria-label="애셋 파일 이름" bind:value={slug} maxlength={244} /></label>
-					<p class="text-muted-foreground">영문 소문자와 숫자를 붙임표로 이으세요. 비우면 자동으로 정합니다.</p>
+					<label class="flex items-center gap-1">asset-<Input aria-label="애셋 파일 이름" aria-invalid={!named} aria-describedby={hintId}
+						bind:value={slug} maxlength={244} /></label>
+					<p id={hintId} class="text-muted-foreground">영문 소문자와 숫자를 붙임표로 이으세요. 비우면 자동으로 정합니다.</p>
+					{#if !named}<p role="status" class="text-destructive">쓸 수 없는 파일 이름입니다. 예: river-map-2</p>{/if}
 				</details>
-				<Button type="submit" class="w-full" disabled={!valid || !title.trim() || !writable || saving}>{saving ? '저장 중' : '애셋 저장'}</Button>
+				<Button type="submit" class="w-full" disabled={!valid || !named || !title.trim() || !writable || saving}>{saving ? '저장 중' : '애셋 저장'}</Button>
 				{#if issue}
 					<p role="alert">{issue}</p>
 					<Button variant="outline" onclick={reload}>원본 다시 읽기</Button>

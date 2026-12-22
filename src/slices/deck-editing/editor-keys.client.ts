@@ -47,19 +47,30 @@ export function bindEditorKeys(root: HTMLElement, session: EditorSession, run: (
 			!document.querySelector(':is(' + layer + '):not([data-state="closed"]):not([hidden])');
 	}
 
+	/** 자판의 글자가 아니라 자리로 본다. 한글 입력 중에는 같은 키가 'ㄴ'으로 온다. */
+	function saves(event: KeyboardEvent) {
+		const at = event.target;
+		return (event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.code === 'KeyS' &&
+			!event.defaultPrevented && at instanceof Element && !at.closest(layer) &&
+			(root.contains(at) || at === document.body || at === document.documentElement);
+	}
+
 	window.addEventListener('compositionstart', () => { composing = true; }, { signal });
 	window.addEventListener('compositionend', () => { composing = false; }, { signal });
 	window.addEventListener('blur', () => { composing = false; }, { signal });
 	window.addEventListener('keydown', (event) => {
+		if (saves(event)) {
+			// 글을 쓰던 칸은 자기 처리기에서 먼저 확정한다. 여기서는 브라우저의 저장 창을 막고 바로 보낸다.
+			event.preventDefault();
+			if (!event.isComposing && !composing) run('save');
+			return;
+		}
 		if (!accepts(event) || event.isComposing || event.keyCode === 229 || event.altKey) return;
 		const at = event.target;
 		if (event.metaKey || event.ctrlKey) {
 			if (event.code === 'KeyZ') {
 				event.preventDefault();
 				run(event.shiftKey ? 'redo' : 'undo');
-			} else if (event.code === 'KeyS' && !event.shiftKey) {
-				event.preventDefault();
-				run('save');
 			}
 		} else if (event.key === 'Escape') {
 			actions.cancel();

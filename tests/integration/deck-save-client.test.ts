@@ -85,7 +85,7 @@ async function listen(repo: Repo, hub: Hub) {
 				buffer += chunk.value;
 				continue;
 			}
-			const event = /^event: (decks|requests)\ndata: (.+)$/.exec(buffer.slice(0, end));
+			const event = /^event: (decks|requests)\ndata: (.+)$/m.exec(buffer.slice(0, end));
 			buffer = buffer.slice(end + 2);
 			if (!event) continue;
 			const value = JSON.parse(event[2]);

@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { onDestroy, untrack } from 'svelte';
+	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as Field from '$hub-ui/ui/field/index.ts';
 	import { Input } from '$hub-ui/ui/input/index.ts';
 	import { Textarea } from '$hub-ui/ui/textarea/index.ts';
@@ -6,60 +8,92 @@
 	import { numericInput, type Change } from './inspector.client.ts';
 	import type { FieldJson } from './ports.ts';
 
-	let { part, label, value, change, multiline = false, number, name }: {
+	let { part, label, value, change, multiline = false, number, name, shared = false }: {
 		part: EditorPart; label: string; value: string | number; change: Change; multiline?: boolean;
 		number?: Extract<FieldJson, { kind: 'number' }>; name?: string;
+		/** 덱 전체의 값이라 구간을 바꿔도 같은 칸이다. */
+		shared?: boolean;
 	} = $props();
 	const id = $props.id();
+	const { actions } = untrack(() => part);
+	/** 구간이 사라지면 같은 부품이 다음 구간의 값을 받을 수 있다. 처음 맡은 구간이 아니면 쓰지 않는다. */
+	const owner = untrack(() => part.view.segment?.id);
+	let field = $state<HTMLInputElement | HTMLTextAreaElement | null>(null);
 	let draft = $state<string | null>(null);
-	let revision = $state(-1);
+	let origin = $state('');
 	let issue = $state('');
 	let composing = false;
+	let gone = false;
 	let previewing = false;
-	const active = $derived(part.view.writable && revision === part.view.revision);
-	const shown = $derived(active && draft !== null ? draft : String(value));
+	const text = $derived(String(value));
+	const shown = $derived(draft ?? text);
+	const drafting = $derived(draft !== null);
+	const writable = $derived(part.view.writable);
+	/** 쓰는 동안 다른 곳에서 이 칸을 바꿨다. 어느 쪽을 남길지는 사람이 고른다. */
+	const moved = $derived(draft !== null && text !== origin && text !== draft);
+	const mine = () => !gone && (shared || part.view.segment?.id === owner);
 
 	function reset() {
-		if (previewing && active) part.actions.cancel();
+		if (previewing) actions.cancel();
 		previewing = false;
 		draft = null;
 		issue = '';
 		composing = false;
 	}
+
 	$effect(() => {
-		if (!active && draft !== null) reset();
+		if (drafting) return untrack(() => actions.draft());
+	});
+	// 잠긴 동안 칸을 떠났으면 풀린 뒤 이어서 확정한다. 아직 쓰는 중이면 기다린다.
+	$effect(() => {
+		if (drafting && writable && !moved) untrack(() => { if (field !== document.activeElement) finish(); });
+	});
+	onDestroy(() => {
+		// Chromium은 초점이 있던 칸을 걷은 뒤에 blur를 보낸다. 남긴 글을 그때 다시 확정하지 않는다.
+		gone = true;
+		if (draft && !number) actions.lost(label, draft);
 	});
 
 	function edit(raw: string, final = false) {
-		if (!part.view.writable || composing) return;
-		if (draft === null) revision = part.view.revision;
+		if (composing || !mine()) return;
+		if (draft === null || draft === text) origin = text;
 		draft = raw;
+		if (!writable || moved) return;
 		const next = number ? numericInput(raw, number) : raw;
 		if (next === null || (number && typeof next === 'string')) {
-			if (previewing) part.actions.cancel();
+			if (previewing) actions.cancel();
 			previewing = false;
 			issue = next === null ? (final ? '수를 끝까지 입력하세요.' : '') : String(next);
 		} else if (next === value) {
-			if (previewing) part.actions.cancel();
+			if (previewing) actions.cancel();
 			previewing = false;
 			issue = '';
 			if (final || raw === String(value)) draft = null;
 		} else {
 			issue = change(next, !final);
-			if (issue && previewing) part.actions.cancel();
+			if (issue && previewing) actions.cancel();
 			previewing = !issue && !final;
 			if (final && !issue) draft = null;
 		}
 	}
 
 	function finish() {
-		if (draft !== null && active && !composing) edit(draft, true);
+		if (draft !== null && !composing) edit(draft, true);
+	}
+	function keep() {
+		origin = text;
+		finish();
+		field?.focus();
+	}
+	function discard() {
+		reset();
+		field?.focus();
 	}
 	function input(event: Event) {
 		const node = event.currentTarget;
 		if (!(node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement)) return;
 		if (composing || (event instanceof InputEvent && event.isComposing)) {
-			revision = part.view.revision;
+			if (draft === null) origin = text;
 			draft = node.value;
 		} else edit(node.value);
 	}
@@ -72,7 +106,7 @@
 		} else if (event.key === 'Enter' && (!multiline || event.metaKey || event.ctrlKey)) {
 			event.preventDefault();
 			finish();
-		} else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
+		} else if ((event.metaKey || event.ctrlKey) && event.code === 'KeyS') {
 			finish();
 		} else if (number && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
 			event.preventDefault();
@@ -81,6 +115,9 @@
 			edit(String(Number(next.toPrecision(15))));
 		}
 	}
+	const described = $derived(
+		[issue && '-error', moved ? '-moved' : drafting && !writable && '-held'].filter(Boolean).map((end) => id + end).join(' ') || undefined
+	);
 	const handlers = {
 		oninput: input, onblur: finish, onkeydown: key,
 		oncompositionstart() { composing = true; },
@@ -96,11 +133,23 @@
 <Field.Field class="min-w-0 gap-1" data-invalid={issue ? true : undefined}>
 	<Field.Label for={id}>{label}</Field.Label>
 	{#if multiline}
-		<Textarea {id} data-field={name} rows={2} class="min-h-16 resize-y" value={shown} readonly={!part.view.writable}
-			aria-invalid={!!issue} aria-describedby={issue ? id + '-error' : undefined} {...handlers} />
+		<Textarea {id} bind:ref={field} data-field={name} rows={2} class="min-h-16 resize-y" value={shown} readonly={!writable}
+			aria-invalid={!!issue} aria-describedby={described} {...handlers} />
 	{:else}
-		<Input {id} data-field={name} data-number={number ? name : undefined} class="h-8" value={shown} readonly={!part.view.writable}
-			inputmode={number ? 'decimal' : undefined} aria-invalid={!!issue} aria-describedby={issue ? id + '-error' : undefined} {...handlers} />
+		<Input {id} bind:ref={field} data-field={name} data-number={number ? name : undefined} class="h-8" value={shown} readonly={!writable}
+			inputmode={number ? 'decimal' : undefined} aria-invalid={!!issue} aria-describedby={described} {...handlers} />
+	{/if}
+	{#if moved}
+		<div id={id + '-moved'} role="alert" class="grid gap-1 text-warning" data-draft-moved>
+			<p>쓰는 동안 이 칸이 다른 곳에서 바뀌었습니다.</p>
+			<p class="line-clamp-3 break-words text-muted-foreground">바뀐 값: {text || '비어 있음'}</p>
+			<div class="flex flex-wrap gap-1">
+				<Button size="sm" variant="outline" disabled={!writable} onclick={keep}>내 글 사용</Button>
+				<Button size="sm" variant="outline" onclick={discard}>바뀐 값 사용</Button>
+			</div>
+		</div>
+	{:else if drafting && !writable}
+		<p id={id + '-held'} class="text-warning">쓰던 글을 남겨 두었습니다. 다시 쓸 수 있게 되면 이어서 저장합니다.</p>
 	{/if}
 	{#if issue}
 		<Field.Error id={id + '-error'}>{issue}</Field.Error>

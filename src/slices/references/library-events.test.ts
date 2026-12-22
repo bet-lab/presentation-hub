@@ -1,6 +1,6 @@
 /** 브라우저가 스스로 연결하는 동안에는 구독을 더 열지 않는다. */
 import { afterEach, expect, it, vi } from 'vitest';
-import { watchLibrary } from './library-events.client.ts';
+import { watchHold, watchLibrary } from './library-events.client.ts';
 import { errorMessage } from './screen.wire.ts';
 
 afterEach(() => {
@@ -164,4 +164,39 @@ it('진단은 파일·칸·규칙·설명을 구별하고 길거나 형식이 �
 	expect(errorMessage({ message, issues: Array(10).fill(issue) }, '실패').split('\n').at(-1)).toBe('외 5건');
 	expect(errorMessage({ message, issues: [{ file: false }] }, '실패')).toBe(message);
 	expect(errorMessage(null, '실패')).toBe('실패');
+});
+
+it('외부 변경으로 잠긴 동안에만 보이는 탭에서 다시 읽고, 앞의 조회가 끝나기 전에는 겹쳐 부르지 않는다', async () => {
+	vi.useFakeTimers();
+	const page = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+	const view = Object.assign(new EventTarget(), { setInterval: (work: () => void, every: number) => setInterval(work, every) });
+	vi.stubGlobal('document', page);
+	vi.stubGlobal('window', view);
+	let held = false;
+	let answer = Promise.withResolvers<void>();
+	const reload = vi.fn(() => answer.promise);
+	const stop = watchHold(() => held, reload);
+	await vi.advanceTimersByTimeAsync(60_000);
+	view.dispatchEvent(new Event('focus'));
+	expect(reload).not.toHaveBeenCalled();
+	held = true;
+	await vi.advanceTimersByTimeAsync(20_000);
+	expect(reload).toHaveBeenCalledTimes(1);
+	answer.resolve();
+	answer = Promise.withResolvers();
+	await vi.advanceTimersByTimeAsync(0);
+	view.dispatchEvent(new Event('focus'));
+	expect(reload).toHaveBeenCalledTimes(2);
+	answer.resolve();
+	await vi.advanceTimersByTimeAsync(0);
+	page.visibilityState = 'hidden';
+	await vi.advanceTimersByTimeAsync(20_000);
+	expect(reload).toHaveBeenCalledTimes(2);
+	page.visibilityState = 'visible';
+	page.dispatchEvent(new Event('visibilitychange'));
+	expect(reload).toHaveBeenCalledTimes(3);
+	stop();
+	await vi.advanceTimersByTimeAsync(20_000);
+	view.dispatchEvent(new Event('focus'));
+	expect(reload).toHaveBeenCalledTimes(3);
 });

@@ -164,6 +164,7 @@ describe.each(['card', 'capture'])('/decks/<id>/%s', (route) => {
 			const res = await fetch(`${hub.url}/decks/${id}/${route}`);
 			expect(res.status, id).toBe(404);
 			expect(res.headers.get('content-type'), id).toBe('text/plain; charset=utf-8');
+			expect(res.headers.get('x-content-type-options'), id).toBe('nosniff');
 			await res.body?.cancel();
 		}
 

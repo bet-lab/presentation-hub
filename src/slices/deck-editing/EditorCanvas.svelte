@@ -4,7 +4,7 @@
 	import { tick, untrack } from 'svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import CoveredFrame from '$hub-ui/parts/CoveredFrame.svelte';
-	import type { EditorView } from './editor.client.ts';
+	import type { BoxPick, EditorView } from './editor.client.ts';
 	import type { EditorSession } from './editor-session.client.ts';
 	import type { DeckSaveState } from './save.client.ts';
 	import EditorConflict from './EditorConflict.svelte';
@@ -12,7 +12,7 @@
 	import Timeline from './Timeline.svelte';
 	import FreeLayoutTools from './FreeLayoutTools.svelte';
 
-	let { session, view, save, offline, pins, interactive = $bindable(false),
+	let { session, view, save, offline, pins, picked = $bindable(), interactive = $bindable(false),
 		scrubbing = $bindable(false), layoutBusy = $bindable(false) }: {
 		pins: PinPanel;
 		interactive?: boolean;
@@ -22,6 +22,7 @@
 		view: EditorView;
 		save: DeckSaveState;
 		offline: boolean;
+		picked: BoxPick | null;
 	} = $props();
 	let frame = $state<HTMLIFrameElement | null>(null);
 	let timeline = $state<ReturnType<typeof Timeline>>();
@@ -124,7 +125,7 @@
 		<div inert={blocked} class="shrink-0">
 			{#if frame && segment.scene === 'free-layout'}
 				<div class="border-t bg-background px-3 py-2">
-					<FreeLayoutTools {blocked} bind:busy={layoutBusy} {view} actions={session.actions} {frame} />
+					<FreeLayoutTools {blocked} bind:busy={layoutBusy} {view} actions={session.actions} {frame} bind:picked />
 				</div>
 			{/if}
 			<Timeline {view} actions={session.actions} bind:this={timeline} bind:scrubbing />

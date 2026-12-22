@@ -13,6 +13,7 @@ export type EditorSnapshot = {
 	save: DeckSaveState;
 	canUndo: boolean;
 	canRedo: boolean;
+	drafting: boolean;
 };
 
 type Sources = Pick<EditorProps, 'generation' | 'previews' | 'library' | 'asset'>;
@@ -20,6 +21,7 @@ type Options = Sources & Pick<EditorProps, 'id' | 'workspace' | 'position' | 'on
 	publish(state: EditorSnapshot): void;
 	focus(segment: string | null): void;
 	notify: EditorActions['notify'];
+	lost?: EditorActions['lost'];
 	request?: typeof fetch;
 };
 
@@ -36,11 +38,12 @@ export function createEditorSession(options: Options) {
 	let target: PreviewTargetJson | null = null;
 	let preview: PreviewState | null = null;
 	let bridge: ReturnType<typeof createDeckPreview> | null = null;
-	let save: DeckSaveState = { label: '저장 중', pending: 0, writable: false, conflict: null, error: null };
+	let save: DeckSaveState = { label: '저장 중', pending: 0, writable: false, conflict: null, hold: null, error: null };
 	let closed = false;
 	let temporary = false;
 	let revision = 0;
 	let confirming = false;
+	const drafts = new Set<symbol>();
 	const past: (PreviewTargetJson | null)[] = [];
 	const future: (PreviewTargetJson | null)[] = [];
 
@@ -88,7 +91,8 @@ export function createEditorSession(options: Options) {
 		if (closed) return;
 		options.publish({
 			view: history ? current() : null, save,
-			canUndo: save.writable && past.length > 0, canRedo: save.writable && future.length > 0
+			canUndo: save.writable && past.length > 0, canRedo: save.writable && future.length > 0,
+			drafting: drafts.size > 0
 		});
 	}
 
@@ -161,6 +165,15 @@ export function createEditorSession(options: Options) {
 	const actions: EditorActions = {
 		current, notify, cancel,
 		freshId: () => crypto.randomUUID(),
+		draft() {
+			const key = Symbol('draft');
+			drafts.add(key);
+			publish();
+			return () => { if (drafts.delete(key)) publish(); };
+		},
+		lost(label, text) {
+			if (!closed) options.lost?.(label, text);
+		},
 		async media(file, signal) {
 			if (closed || !save.writable) return { ok: false, message: '이 덱은 읽기 전용입니다.' };
 			const selected = revision;
@@ -234,6 +247,8 @@ export function createEditorSession(options: Options) {
 					const check = validateDeck(history.deck, { id, scenes: generation.sceneMetas });
 					warnings = check.ok ? check.warnings : check.errors;
 				}
+				// 저장을 보내는 중이면 조회가 그 뒤로 밀린다. 새 무대와 판 번호는 기다리지 않고 바로 알린다.
+				publish();
 				return saving.refresh('scenes');
 			}
 			publish();

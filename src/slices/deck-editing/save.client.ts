@@ -1,8 +1,8 @@
 /** 편집 탭 한 곳의 덱 저장. 알림은 GET을 요청할 뿐, 확인되지 않은 태그로 PUT하지 않는다. */
 import type { DeckJson } from './format.wire.ts';
 import {
-	confirmed, creationBody, deckUrl, fitsRequest, readFailure, readRevision, saveView, writeHeaders,
-	type DeckAddress, type DeckCodec, type DeckSaveState, type DeckSource
+	confirmed, creationBody, deckUrl, fitsRequest, readFailure, readHold, readRevision, saveView, writeHeaders,
+	type DeckAddress, type DeckCodec, type DeckHold, type DeckSaveState, type DeckSource
 } from './save-api.wire.ts';
 import { accepted, appendEdit, changedOutside, reconcile, rejected } from './save-state.decide.ts';
 import { Editing, SaveConflict, SavedDeck, Sent, type SaveState } from './save-state.model.ts';
@@ -15,6 +15,7 @@ const TOO_LARGE = '저장할 덱이 512 KiB를 넘습니다.';
 const READ_FAILED = '덱과 판 정보를 다시 읽지 못했습니다.';
 const UNKNOWN_WRITE = '저장 결과를 확인하지 못했습니다. 서버에 연결한 뒤 다시 시도해 주세요.';
 const READ_ONLY = '이 작업 공간에서는 덱을 저장할 수 없습니다.';
+const HELD = '외부 변경이 있어 저장을 잠시 멈췄습니다. 그 변경을 커밋하거나 검토하면 이어서 저장합니다.';
 
 /** 이력은 편집기가 소유한다. replace는 최초 열기 또는 서버 값 채택에만 쓴다. */
 type SavePort = DeckAddress & DeckCodec<DeckJson> & {
@@ -63,6 +64,9 @@ export function createDeckSave(port: SavePort) {
 	const { request = fetch, after = schedule } = port;
 	let current: SaveState | null = null;
 	let writable = false;
+	let held: DeckHold | null = null;
+	let probing = false;
+	let quiet = false;
 	let cancel: (() => void) | null = null;
 	let running = false;
 	let readRequested = false;
@@ -82,8 +86,9 @@ export function createDeckSave(port: SavePort) {
 	/** 저장 대기 중에 쓰기 권한이 바뀌어도 입력과 오류는 남긴다. */
 	function publish() {
 		if (signal.aborted) return;
-		const locked = !writable && current && !(current instanceof SavedDeck) ? READ_ONLY : null;
-		port.publish(saveView(current, writable, readError ?? writeError ?? locked, approval()));
+		const hold = held && (held === 'live' && port.workspace !== undefined ? '라이브에 ' : '') + HELD;
+		const locked = !writable && current && !(current instanceof SavedDeck) ? hold ?? READ_ONLY : null;
+		port.publish(saveView(current, { writable, hold }, readError ?? writeError ?? locked, approval()));
 	}
 
 	/** 타이머가 이미 끝났거나 해제된 경우에도 안전하다. */
@@ -99,7 +104,10 @@ export function createDeckSave(port: SavePort) {
 			const response = await request(address, { cache: 'no-store', redirect: 'error', signal });
 			if (signal.aborted || readRequested) return;
 			if (response.status !== 200) {
-				if (response.status === 403) writable = false;
+				if (response.status === 403) {
+					writable = false;
+					held = null;
+				}
 				const raw: unknown = await response.json().catch(() => null);
 				if (!signal.aborted && !readRequested) readError = readFailure(raw, READ_FAILED);
 				return;
@@ -120,11 +128,13 @@ export function createDeckSave(port: SavePort) {
 			if (retryRequested && next instanceof Sent && file.writable) next = rejected(next);
 			if (next instanceof SaveConflict) choice++;
 			if (next instanceof Sent) writeError = UNKNOWN_WRITE;
-			else if (retryRequested || before !== next) writeError = null;
+			// 잠긴 동안의 거절은 잠긴 까닭이 대신 알린다. 풀렸을 때 사람이 누르지 않아도 이어서 보낸다.
+			else if (retryRequested || before !== next || file.held) writeError = null;
 			if (retryRequested) stopTimer();
 			const replace = open || (next instanceof SavedDeck && (sceneChange || (before instanceof SavedDeck && before !== next)));
 			current = next;
 			writable = file.writable;
+			held = file.held;
 			readError = null;
 			stale = sceneChange = false;
 			if (replace) port.replace(file.deck);
@@ -162,6 +172,8 @@ export function createDeckSave(port: SavePort) {
 				current = rejected(current);
 				if (response.status === 403) writable = false;
 				writeError = current instanceof SavedDeck ? null : readFailure(raw, '덱을 저장하지 못했습니다.');
+				// 외부 변경으로 멈춘 409는 풀렸는지 되물을 수 있게 잠긴 곳을 읽는다. 다른 409는 오류를 남긴다.
+				if (response.status === 409) quiet = readRequested = true;
 				return;
 			}
 			stale = response.status === 412;
@@ -183,7 +195,9 @@ export function createDeckSave(port: SavePort) {
 		try {
 			while (!signal.aborted) {
 				if (readRequested) {
-					publish();
+					// 거절 뒤에 까닭을 읽는 동안 중간 문구를 띄웠다 바꾸지 않는다.
+					if (!quiet) publish();
+					quiet = false;
 					await read(url);
 					continue;
 				}
@@ -204,6 +218,31 @@ export function createDeckSave(port: SavePort) {
 		if (change === 'scenes') sceneChange = true;
 		readRequested = true;
 		return run();
+	}
+
+	/** 지금 확인된 원격 판이다. */
+	function remote() {
+		if (!current) return null;
+		return (current instanceof SavedDeck ? current : current instanceof SaveConflict ? current.remote : current.base).tag.text;
+	}
+
+	/**
+	 * 외부 변경은 허브 밖에서 풀리므로 알림이 오지 않는다. 잠긴 동안에만 화면을 흔들지 않고 물어보고,
+	 * 판이나 잠긴 곳이 달라졌을 때만 보통 조회로 넘긴다.
+	 */
+	async function probe() {
+		if (!url || !held || running || probing || signal.aborted) return;
+		probing = true;
+		try {
+			const response = await request(url, { cache: 'no-store', redirect: 'error', signal });
+			void response.body?.cancel().catch(() => undefined);
+			if (response.status !== 200 || (!readError && readHold(response.headers) === held && response.headers.get('etag') === remote())) return;
+			await refresh();
+		} catch {
+			// 연결이 끊긴 때는 재연결이 조회를 맡는다.
+		} finally {
+			probing = false;
+		}
 	}
 
 	/** 재연결과 수동 재시도 모두 처음에 서버 판부터 확인한다. */
@@ -258,7 +297,7 @@ export function createDeckSave(port: SavePort) {
 	}
 
 	return {
-		refresh, retry, confirm, flush, reload, overwrite, dispose,
+		refresh, retry, probe, confirm, flush, reload, overwrite, dispose,
 		/** 복제할 때 사용하는 원본 태그다. 편집 중이거나 새 판을 확인할 수 없으면 내주지 않는다. */
 		get savedTag() {
 			return !signal.aborted && !running && !readError && current instanceof SavedDeck ? current.tag.text : null;

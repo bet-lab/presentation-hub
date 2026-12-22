@@ -63,7 +63,7 @@ const isInside = (dir: string, file: string): boolean => {
 	return rel !== '' && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
 };
 
-const plainText = (status: number, text: string): Response =>
+export const plainText = (status: number, text: string): Response =>
 	new Response(text, {
 		status,
 		headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }

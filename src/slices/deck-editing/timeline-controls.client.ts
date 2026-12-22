@@ -98,10 +98,10 @@ export const entrances = new Map([
 ]);
 
 /** 종류를 바꾸지 않은 전환은 이 허브가 해석하지 못하는 추가 값도 지킨다. */
-export function transitionValue(original: TransitionJson | undefined, kind: string, dur?: number, ease?: string) {
+export function transitionValue(original: TransitionJson | undefined, kind: string, dur?: number | null, ease?: string) {
 	if (kind === 'cut') return original?.kind === 'cut' ? original : null;
 	const result: TransitionJson = original?.kind === kind ? { ...original } : { kind };
-	if (dur === undefined) delete result.dur;
+	if (typeof dur !== 'number') delete result.dur;
 	else result.dur = dur;
 	if (!ease) delete result.ease;
 	else result.ease = ease;

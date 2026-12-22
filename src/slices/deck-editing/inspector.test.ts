@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { applyEdit, type EditJson } from './edit.client.ts';
 import type { EditorPart, EditorView } from './editor.client.ts';
-import { beatNotes, changeProp, compatible, initialValue, mediaKind, numericInput, propAt, relatedMedia, sameSelection, submit, themeOptions } from './inspector.client.ts';
+import { beatNotes, changeProp, compatible, initialValue, mediaKind, numericInput, propAt, relatedMedia, sameItem, sameSelection, submit, themeOptions } from './inspector.client.ts';
 import { readInspectorLibrary } from './inspector.wire.ts';
 import type { JsonValue } from './format.wire.ts';
 import type { FieldJson, SceneMetaJson } from './ports.ts';
@@ -39,7 +39,8 @@ function fixture() {
 	};
 	const actions = {
 		current: vi.fn(() => view), commit: vi.fn<(op: EditJson) => boolean>(() => true), preview: vi.fn(() => true),
-		media: vi.fn(), freshId: vi.fn(), select: vi.fn(), cancel: vi.fn(), notify: vi.fn()
+		media: vi.fn(), freshId: vi.fn(), select: vi.fn(), cancel: vi.fn(), notify: vi.fn(),
+		draft: vi.fn(() => () => undefined), lost: vi.fn()
 	};
 	return { view, actions } satisfies EditorPart;
 }
@@ -104,6 +105,18 @@ describe('속성 패널의 검사와 이력 경계', () => {
 		for (const raw of ['', '-', '+.', '1e-']) expect(numericInput(raw, width)).toBeNull();
 		for (const raw of ['0', '-1', '501', '1e500', '0xff', '18px']) expect(numericInput(raw, width)).toBeTypeOf('string');
 		expect(numericInput('1.25', width)).toBe(1.25);
+	});
+
+	it('목록의 길이나 차례가 바뀌면 번호가 같아도 밀려온 항목일 수 있는 자리를 구별한다', () => {
+		const same = (before: string, after: string, index: number) => sameItem([...before], [...after], index);
+		// 그 항목의 내용이나 다른 항목만 바뀌었거나 뒤에서만 늘고 줄었다.
+		for (const [before, after, index] of [['abc', 'abc', 1], ['abc', 'xbc', 0], ['aab', 'bab', 0], ['abc', 'acb', 0], ['abc', 'abcd', 1], ['abc', 'ab', 0], ['abc', 'abxc', 1]] as const) {
+			expect(same(before, after, index), before + ' → ' + after).toBe(true);
+		}
+		// 차례가 바뀌었거나, 그 항목이나 앞 항목이 지워졌거나, 앞에 끼어들었다. 같은 값이 이어지면 어느 쪽인지 알 수 없다.
+		for (const [before, after, index] of [['abc', 'bac', 0], ['abc', 'cab', 2], ['abc', 'bc', 0], ['abc', 'bc', 1], ['abc', 'xabc', 0], ['aac', 'ac', 0], ['ab', '', 0]] as const) {
+			expect(same(before, after, index), before + ' → ' + after).toBe(false);
+		}
 	});
 
 	it('갈래를 바꾸면 공통 좌표와 등장만 남고 다른 종류의 매체를 섞지 않는다', () => {

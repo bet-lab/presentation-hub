@@ -14,16 +14,19 @@
 	import type { ThemeMeta } from './theme.wire.ts';
 	import { DeckId } from './theme.values.ts';
 	import { built, readDecks, type Positions } from './comparison.wire.ts';
-	import { comparison, loadStops, readJson, statuses } from './comparison.client.ts';
+	import { comparison, loadStops, problems, readJson, statuses } from './comparison.client.ts';
 	import { comparisonSession, type Directory, type PageProps } from './comparison.svelte.ts';
 	import ThemeSlide from './ThemeSlide.svelte';
 	import ThemeStage from './ThemeStage.svelte';
 	import ThemeReview from './ThemeReview.svelte';
 	import Reinterpretation from './Reinterpretation.svelte';
 
-	let { eventsUrl, move, query, generation, pending, refresh, openEditor, format, readDirectory, requests, Sources }: PageProps<Book> = $props();
+	let {
+		eventsUrl, move, query, generation, pending, refresh, openEditor, keepDrafts, format, readDirectory, requests, Sources
+	}: PageProps<Book> = $props();
 	const prefix = $derived(eventsUrl.slice(0, eventsUrl.lastIndexOf('/')));
 	const session = untrack(() => comparisonSession('/api' + prefix + '/themes', openEditor));
+	untrack(() => keepDrafts)(session);
 	const catalog = $derived(session.catalog);
 	const names = ['표지', '두 단', '큰 숫자', '막대 차트', '선 차트', '도형 1', '도형 2', '도형 3'];
 	const params = $derived(new SvelteURLSearchParams(query));
@@ -65,13 +68,7 @@
 	const url = (theme: ThemeMeta, path: string) => base + '/' + path + '?' + new SvelteURLSearchParams({
 		theme: theme.id, generation: info?.generation ?? '', comparison: info?.input ?? ''
 	});
-	const errors = $derived([
-		...(generation?.themeErrors ?? []),
-		...(catalog?.issues.map((issue) => ({
-			theme: /^themes\/([^/]+)\//.exec(issue.file)?.[1] ?? '',
-			message: issue.file + issue.path + ' · ' + issue.message
-		})) ?? [])
-	]);
+	const errors = $derived(problems(generation?.themeErrors, catalog?.issues));
 	const errorFor = (id: string) => errors.filter((error) => error.theme === id).map((error) => error.message).join(' ');
 
 	$effect(() => {
