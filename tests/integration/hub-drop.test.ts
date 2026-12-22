@@ -67,7 +67,12 @@ it('명령 판·출처·중복 필드·소유권·확인한 내용과 공유 커
 	expect((await post(hub, '{"action":"preview","name":"report","checkout":null,"checkout":null}')).status).toBe(400);
 	expect((await post(hub, JSON.stringify(query) + ' '.repeat(4096))).status).toBe(413);
 	expect((await post(hub, { ...query, checkout: { ...checkout, repository: 'e'.repeat(64) } })).status).toBe(409);
-	expect((await post(hub, { ...query, checkout: { ...checkout, commit: base } })).status).toBe(409);
+	const stale = await post(hub, { ...query, checkout: { ...checkout, commit: base } });
+	expect(stale.status).toBe(409);
+	expect(await stale.json()).toMatchObject({ message: expect.stringMatching(/hub try report.*hub status/) });
+	const manual = await post(hub, { ...query, name: 'manual' });
+	expect(manual.status).toBe(409);
+	expect(await manual.json()).toMatchObject({ message: expect.stringContaining('직접 만든 작업 사본') });
 	const before = await preview(hub);
 	expect(before.remote).toBe(checkout.commit);
 	const nested = join(root, 'archive');
@@ -79,7 +84,9 @@ it('명령 판·출처·중복 필드·소유권·확인한 내용과 공유 커
 	const file = join(root, 'article.txt');
 	await writeFile(file, '아직 저장하지 않은 변경');
 	const drop = { action: 'drop', name, checkout, token: before.preview.token, remote: null };
-	expect((await post(hub, drop)).status).toBe(409);
+	const edited = await post(hub, drop);
+	expect(edited.status).toBe(409);
+	expect(await edited.json()).toMatchObject({ message: expect.stringContaining('hub drop report --preview') });
 	const live = join(first, 'article.txt');
 	await writeFile(live, '외부 편집');
 	expect((await post(hub, query)).status).toBe(409);

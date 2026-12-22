@@ -230,6 +230,21 @@ it('소유 기록의 손상·링크 또는 바뀐 브랜치를 직접 만든 브
 	expect(await git('rev-parse', tree.name)).toBe(await gitText(tree.root, ['rev-parse', 'HEAD']));
 });
 
+it('관리 실험을 거절할 때는 확인할 폴더와 실행할 명령을 적는다', async () => {
+	const { live, owner } = await setup();
+	const tree = accepted(await inWriteQueue(() => owner.take(live, 'told', 'hub')));
+	const lookup = (name: string) => inWriteQueue(() => owner.byBranch(live, name));
+	const told = (pattern: RegExp) => ({ message: expect.stringMatching(pattern) });
+	await gitText(tree.root, ['switch', '-c', 'different']);
+	expect(await lookup('different')).toMatchObject(told(/my content\.workspaces\/told.*git switch told/));
+	expect(await lookup('told')).toMatchObject(told(/my content\.workspaces\/told/));
+	await gitText(tree.root, ['switch', 'told']);
+	await writeFile(join(tree.root, 'note'), '편집');
+	expect(await inWriteQueue(() => owner.take(live, 'told'))).toMatchObject(told(/my content\.workspaces\/told.*hub drop told --preview/));
+	await unlink(join(live.commonDir, 'presentation-hub-experiments/told'));
+	expect(await lookup('told')).toMatchObject(told(/my content\.workspaces\/told.*다른 이름으로 hub try/));
+});
+
 it('실험을 만들기 전에 보호하는 허브와 예제, 다른 위치로 연결된 Git 등록 폴더를 거절한다', async () => {
 	const { dir, hubRoot, live, owner, parent, git } = await setup();
 	const example = join(hubRoot, 'examples/content');

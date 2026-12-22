@@ -279,10 +279,13 @@ async function unmanaged(live: Checkout, branch: string): Promise<WriterReadOnly
 		if (row.branch !== branch) continue;
 		const made = valid(row.name) && interrupted(live, row.name, row.path);
 		if (made) return { message: `만들다 멈춘 실험입니다. ${again(row.name, made.kind)}` };
-		if (valid(row.name) && record(live, row.name) !== null) return { message: '관리 실험의 브랜치가 바뀌었습니다.' };
+		if (valid(row.name) && record(live, row.name) !== null) return {
+			message: `허브가 만든 폴더 ${folderName(row.path)}의 브랜치가 바뀌었습니다. 그 폴더에서 git switch ${row.name}으로 되돌리세요.`
+		};
 		const site = await bindCheckout({ root: row.path, branch, commonDir: live.commonDir });
 		if (lstatSync(join(site.gitDir, 'presentation-hub-writer'), { throwIfNoEntry: false })) {
-			return { message: '관리 실험의 소유 기록이 없습니다.' };
+			return { message: `허브가 만든 폴더 ${folderName(row.path)}의 실험 등록이 없어 쓰지 않습니다. ` +
+				'다른 이름으로 hub try를 실행하고 필요한 파일을 그 폴더로 복사하세요.' };
 		}
 	}
 	return null;
@@ -294,7 +297,7 @@ export function createExperimentOwner(hubRoot: string, ports: ExperimentOwnerPor
 	async function access(
 		target: WriterCheckout, name: string, take?: ManagedExperiment['owner'], request?: Origin
 	): Promise<Lookup> {
-		let problem = '라이브 워크트리의 등록을 확인할 수 없습니다.';
+		let problem = '내용 폴더의 Git 연결이나 쓰기 허가를 확인할 수 없습니다. 허브 서버를 다시 시작한 뒤 같은 명령을 실행하세요.';
 		try {
 			if (take !== undefined && (take !== 'files' && take !== 'hub')) return { message: '쓰기 주체가 올바르지 않습니다.' };
 			if (take && !valid(name)) return { message: '실험 이름은 main을 제외한 소문자와 숫자를 하이픈으로 이어 64자 이내로 적으세요.' };
@@ -325,7 +328,7 @@ export function createExperimentOwner(hubRoot: string, ports: ExperimentOwnerPor
 			const origin = raw === null ? request : registered;
 			const move = `폴더 ${folder}를 다른 곳으로 옮긴 뒤 ${again(name, request?.kind ?? kind)}`;
 			if (request && (origin?.kind !== request.kind || origin.commit.text !== request.commit.text)) {
-				return { message: pending ? `다른 커밋에서 준비하다 멈춘 실험입니다. ${move}` : `이미 사용 중인 실험 이름입니다. ${name}` };
+				return { message: pending ? `다른 커밋에서 준비하다 멈춘 실험입니다. ${move}` : `이름이 ${name}인 실험이 이미 열려 있습니다. hub try ${name}으로 이어받으세요.` };
 			}
 			let site: Checkout;
 			if (raw === null) {
@@ -352,7 +355,7 @@ export function createExperimentOwner(hubRoot: string, ports: ExperimentOwnerPor
 				return { message: problem };
 			}
 			if (owner && request) {
-				if (request.kind === 'shared') return { message: `이미 사용 중인 실험 이름입니다. ${name}` };
+				if (request.kind === 'shared') return { message: `이름이 ${name}인 실험이 이미 열려 있습니다. hub try ${name}으로 이어받으세요.` };
 				// 같은 충돌을 다시 받은 경우 파일 작업자에게 넘긴 상태와 미저장 변경도 그대로 둔다.
 				take = undefined;
 			}
@@ -434,7 +437,7 @@ export function createExperimentOwner(hubRoot: string, ports: ExperimentOwnerPor
 				if (!resolving && !await clean(site)) return { message: problem };
 			}
 			await unique(live, root, name);
-			if ((await readHead(site)).text !== head.text) return { message: '확인 중 실험 커밋이 달라졌습니다.' };
+			if ((await readHead(site)).text !== head.text) return { message: '확인하는 동안 실험 커밋이 달라졌습니다. 같은 명령을 다시 실행하세요.' };
 			confirm();
 			confirmWriter(permitted);
 			editorLinks(site, hubRoot, false);
@@ -478,7 +481,7 @@ export function createExperimentOwner(hubRoot: string, ports: ExperimentOwnerPor
 			return tree;
 		} catch (error) {
 			if (experimentRefusal(error)) throw error;
-			throw new Error('실험을 열 수 없습니다. 이름과 받은 커밋, 작업 공간의 상태를 확인하세요.', { cause: error });
+			throw new Error('실험을 열 수 없습니다. 이름이 올바른지, 받은 커밋에 심볼릭 링크나 서브모듈이 없는지 확인하세요.', { cause: error });
 		}
 	}
 
