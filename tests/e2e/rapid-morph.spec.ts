@@ -19,6 +19,11 @@ test.beforeAll(async () => {
 		enter: { kind: 'morph', dur: 1000, ease: 'linear' }
 	};
 	await putDeck(content.root, 'rapid', deckJson({ id: 'rapid', title: '궤도', segments: [first, second, third] }));
+	for (const kind of ['push', 'zoom', 'crossfade']) {
+		const id = 'rapid-' + kind;
+		const last = { ...third, enter: { ...third.enter, kind } };
+		await putDeck(content.root, id, deckJson({ id, title: '궤도', segments: [first, second, last] }));
+	}
 	const left = { ...second, id: 'left' };
 	const right = { ...second, id: 'right', props: third.props, enter: third.enter };
 	for (const kind of ['morph', 'crossfade', 'cut']) {
@@ -28,6 +33,11 @@ test.beforeAll(async () => {
 	}
 	await putDeck(content.root, 'single', deckJson({ id: 'single', title: '궤도', segments: [left, third] }));
 	const moving = { ...second, props: { side: 'left', state: 'motion' }, enter: { ...third.enter, kind: 'crossfade' } };
+	for (const kind of ['push', 'zoom', 'crossfade', 'morph']) {
+		const id = 'reject-active-' + kind;
+		const last = { ...third, props: { ...third.props, state: 'reject-active' }, enter: { ...third.enter, kind } };
+		await putDeck(content.root, id, deckJson({ id, title: '궤도', segments: [first, moving, last] }));
+	}
 	for (const kind of ['morph', 'crossfade']) {
 		const id = 'dwell-' + kind;
 		const last = { ...third, enter: { ...third.enter, kind } };
@@ -162,6 +172,66 @@ for (const scenario of ['중간 먼저', '도착 먼저', '도착 실패'] as co
 	});
 }
 
+for (const kind of ['push', 'zoom', 'crossfade']) {
+	test(kind + ' 연타로 도착 청크가 먼저 와도 첫 화면과 입력을 지키고 원래 시각에 도착한다', async ({ page }) => {
+		const middle = Promise.withResolvers<void>();
+		const requests = page.waitForResponse('**/scenes/orbit-canvas-*.js');
+		await page.route('**/scenes/orbit-dom-*.js', async (route) => {
+			await middle.promise;
+			await route.continue();
+		});
+		try {
+			await page.goto(hub.url + '/decks/rapid-' + kind + '/present', { waitUntil: 'domcontentloaded' });
+			const title = page.locator(live + ' h1');
+			await expect(title).toHaveText('첫 화면');
+			await page.evaluate(async () => {
+				await document.fonts.ready;
+				window.__rapidTime = performance.now();
+				performance.now = () => window.__rapidTime;
+			});
+			await watchArrival(page);
+			const first = await pixels(page);
+			await page.keyboard.press('ArrowRight');
+			await page.keyboard.press('ArrowRight');
+			await (await requests).finished();
+			for (const ms of [0, 500]) {
+				await advance(page, ms);
+				expect((await pixels(page)).equals(first)).toBe(true);
+				await expect(page.locator(live)).toHaveCount(1);
+				await expect(title).toHaveText('첫 화면');
+			}
+			// 실제 포인터가 원래 화면까지 닿아야 한다. 입력으로 나타나는 전체화면 단추는 픽셀 비교 뒤에 연다.
+			await title.evaluate((el) => el.addEventListener('click', (event) => {
+				if (event.isTrusted) el.setAttribute('data-clicked', 'true');
+			}, { once: true }));
+			await title.click();
+			await expect(title).toHaveAttribute('data-clicked', 'true');
+			const canvas = page.locator(live + ' canvas');
+			if (kind === 'push') {
+				middle.resolve();
+				await expect(canvas).toHaveAttribute('data-time', '0.5');
+				await expect(canvas).toHaveAttribute('data-phase', 'entering');
+				await expect(page.locator('.ph-stage[inert] .board')).toHaveAttribute('data-phase', 'leaving');
+				expect(await page.locator(live).evaluate((el) => el.getBoundingClientRect().x)).toBe(640);
+			}
+			await advance(page, 500);
+			await expect(canvas).toHaveAttribute('data-phase', 'active');
+			await expect(canvas).toHaveAttribute('data-time', '1');
+			if (kind !== 'push') {
+				expect(await page.evaluate(() => window.__rapidResult)).toBeUndefined();
+				middle.resolve();
+			}
+			await page.evaluate(() => window.__deck.ready());
+			expect(await page.evaluate(() => window.__rapidResult)).toBe('도착');
+			await expect(page.locator('.ph-stage[inert] .board')).toHaveAttribute('data-phase', 'idle');
+			await advance(page, 250);
+			await expect(canvas).toHaveAttribute('data-time', '1.25');
+		} finally {
+			middle.resolve();
+		}
+	});
+}
+
 test('플레이어 스타일이 늦어도 첫 화면에 전체화면 단추가 나타났다 사라지지 않는다', async ({ page }) => {
 	// 두 엔진 모두 단추를 먼저 만들도록 첫 스타일 응답을 비워 두고, 같은 주소의 실제 CSS를 나중에 적용한다.
 	const style = '**/assets/_player-*.css';
@@ -234,6 +304,46 @@ async function expectOnlyBoard(page: Page, right: boolean, time = '0') {
 			.filter(([inert, opacity]) => !inert || opacity !== '0')
 	)).toEqual([[false, '1']]);
 	return pixels(page);
+}
+
+for (const kind of ['push', 'zoom', 'crossfade', 'morph']) {
+	test(kind + ' 도착 갱신이 비동기로 실패하면 출발 장면과 CSS를 겹칠 때의 시각으로 복구한다', async ({ page }) => {
+		await page.goto(hub.url + '/decks/reject-active-' + kind + '/present');
+		await page.evaluate(async () => {
+			await window.__deck.ready();
+			window.__rapidTime = performance.now();
+			performance.now = () => window.__rapidTime;
+		});
+		await page.keyboard.press('ArrowRight');
+		await advance(page, 1000);
+		await page.evaluate(() => window.__deck.ready());
+		await advance(page, 5000);
+		await expectOnlyBoard(page, false, '6');
+		await page.keyboard.press('ArrowRight');
+		if (kind === 'morph') await expect(page.locator('.ph-morph')).toHaveCount(1);
+		await watchArrival(page);
+		await advance(page, 500);
+		const seconds = kind === 'morph' ? 0 : 6;
+		const expectClock = async () => {
+			await expect(page.locator('.board')).toHaveAttribute('data-time', String(seconds));
+			expect(await page.locator('.orbit').evaluate((el) => {
+				const animation = el.getAnimations()[0];
+				return [animation?.currentTime, animation?.playState];
+			})).toEqual([seconds * 1000, 'paused']);
+		};
+		await expect(page.locator('.ph-stage[inert] .board')).toHaveAttribute('data-phase', 'leaving');
+		await expectClock();
+		await advance(page, 500);
+		await expect.poll(() => page.evaluate(() => window.__rapidResult)).toMatch(/ready-failed.*third.*도착 갱신 실패/);
+		await expectClock();
+		const restored = await expectOnlyBoard(page, false, String(seconds));
+		await advance(page, 500);
+		await expectClock();
+		expect((await expectOnlyBoard(page, false, String(seconds))).equals(restored)).toBe(true);
+		await page.keyboard.press('ArrowLeft');
+		await page.evaluate(() => window.__deck.ready());
+		await expectOnlyBoard(page, false);
+	});
 }
 
 for (const id of ['single', 'skip-cut', 'skip-crossfade', 'skip-morph', 'skip-morph-success']) {

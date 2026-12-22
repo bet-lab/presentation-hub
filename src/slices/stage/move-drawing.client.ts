@@ -151,6 +151,8 @@ type MoveWork = {
 	readonly forward: boolean;
 	/** 도착 그림이 실패할 때 되살릴 실제 전환의 출발 구간. 전환 없는 이동에는 없다. */
 	readonly from: number | null;
+	/** 도착 갱신이 나중에 거절되면 출발 구간을 숨기기 직전의 입력으로 되살린다. */
+	departure: StageInput | null;
 	readonly morph: AnchorTransition | null;
 	frame: Frame;
 	draws: readonly SegmentDraw[];
@@ -299,7 +301,7 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 		recordFailure(work, reason.message, `${segmentLabel(work, index)}: ${errorMessage(error)}`);
 		// 들어오는 구간을 실제로 그리지 못했다. 도착 프레임에서 이미 숨긴 출발 구간의 입력도 되살린다.
 		if (work.from !== null && index === currentIndexOf(work) && work.from !== index) {
-			showOnly(work, work.from);
+			showOnly(work, work.from, work.departure);
 		}
 		return reason;
 	};
@@ -461,7 +463,7 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 	};
 
 	/** 취소하거나 실패한 전환의 겹침을 끝낸다. 보존할 구간은 그리던 시각에 서며, 별도 이동이나 도착 답을 만들지 않는다. */
-	const showOnly = (work: MoveWork, index: number): void => {
+	const showOnly = (work: MoveWork, index: number, restore: StageInput | null = null): void => {
 		const target = screen.current();
 		if (target?.message !== work.showing.message || !target.segments.has(index)) return;
 		for (const draw of work.draws) {
@@ -471,7 +473,7 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 			segment.placed.frame.setVisibility(i === index ? new Visible() : new Hidden());
 			const phase = i === index ? Phase.active() : Phase.idle();
 			if (segment.input.phase.is(phase)) continue;
-			const input = segment.input.withPhase(phase);
+			const input = (i === index && restore ? restore : segment.input).withPhase(phase);
 			try {
 				const result = screen.update(segment, input);
 				segment.input = input;
@@ -661,27 +663,31 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 			trySettle(work);
 			return;
 		}
-		// 연타하면 보이는 구간과 모핑의 출발 구간이 다르다. 출발 그림이 없는 동안에는
-		// 도착 그림만 투명하게 올리거나, 남겨 둔 화면과 그 입력을 먼저 거두지 않는다.
-		const leaving = work.morph === null ? undefined : work.draws.find((d) => d.visibility instanceof LeavingLayer);
+		// 연타하면 화면에 남은 구간과 전환의 출발 구간이 다르다. 겹칠 두 무대를 올릴 때까지 기존 화면과 입력을 둔다.
+		// 일반 전환의 시계는 계속 흐른다. 자르기와 도착 프레임에는 나가는 층이 없어 이웃을 기다리지 않는다.
+		const leaving = work.frame.transition instanceof Transition && !work.painted
+			? work.draws.find((d) => d.visibility instanceof LeavingLayer)
+			: undefined;
 		const source = leaving && kept?.segments.get(leaving.segment.index.value);
+		const waitingForCurrent = needsCurrent && !current;
 		if (leaving && source === undefined) {
 			const from = leaving.segment.index.value;
 			const fresh = work.loads.get(from)?.fresh;
 			if (!fresh || work.removed.has(from)) return;
 			if ('error' in fresh) {
-				failUnplaced(work, leaving, fresh.error);
+				// 모핑은 즉시 판정을 끝낸다. 일반 전환에서 도착 청크까지 실패하면 도착 구간의 원인을 알린다.
+				if (work.morph !== null || !waitingForCurrent) failUnplaced(work, leaving, fresh.error);
 				return;
 			}
 		}
 		// 도착 청크가 없을 때 출발 구간만 leaving으로 놓으면 유일한 무대의 입력이 막힌다.
-		if (needsCurrent && !current) return;
+		if (waitingForCurrent) return;
+		// 도착 무대를 이미 미리 띄운 경우에도 출발 무대가 실제로 올라가야 기존 화면을 거둘 수 있다.
+		if (kept !== null && leaving && !source) {
+			const idle = new SegmentDraw(leaving.segment, leaving.input.withPhase(Phase.idle()), new Hidden(), leaving.pageFrame);
+			if (!mountLoaded(work, kept, idle)) return;
+		}
 		if (needsCurrent && kept !== null) {
-			// 연타로 출발 구간도 늦게 왔다. 도착 구간까지 올리기 전에는 원래 무대가 그대로 입력을 받는다.
-			if (leaving && !source) {
-				const idle = new SegmentDraw(leaving.segment, leaving.input.withPhase(Phase.idle()), new Hidden(), leaving.pageFrame);
-				if (!mountLoaded(work, kept, idle)) return;
-			}
 			const destination = work.draws.find((draw) => draw.segment.index.value === index);
 			if (!destination || !mountLoaded(work, kept, destination)) {
 				dropLoads(work, () => false);
@@ -715,6 +721,8 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 			const isCurrent = i === index;
 			const shown = target.segments.get(i);
 			if (shown !== undefined) {
+				// 숨긴 이웃은 기준 화면으로 돌아간다. 뒤 프레임의 idle 입력으로 출발 시각을 덮지 않는다.
+				if (i === work.from && d.visibility instanceof Hidden) work.departure ??= shown.input;
 				// 모핑 후보가 없으면 나가는 구간을 그리던 시각에서 되감지 않는다(segment.decide.ts 의 leavingInput)
 				const input = work.morph === null && d.visibility instanceof LeavingLayer ? leavingInput(shown.input, d.input) : d.input;
 				const same = sameInput(shown.input, input);
@@ -970,6 +978,7 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 				morph,
 				from: frame.transition instanceof Transition ? frame.transition.from.value
 					: previous?.morph && previous.move === move ? previous.from : null,
+				departure: null,
 				chosen: showing.chosen,
 				job,
 				move,
