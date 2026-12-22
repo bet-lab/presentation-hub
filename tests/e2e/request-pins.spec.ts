@@ -2,8 +2,9 @@
 import { readFile } from 'node:fs/promises';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, type Page } from '@playwright/test';
+import { BASELINE_PLATFORM, BASELINE_SHOTS } from '../helpers/baseline.ts';
 import { outputPin, test } from '../helpers/request-pins.ts';
-import { button, tabTo } from '../helpers/library-e2e.ts';
+import { button, loaded, tabTo } from '../helpers/library-e2e.ts';
 
 test.use({ viewport: { width: 1440, height: 900 } });
 if (process.env.PH_PIN_VIDEO) test.use({ video: { mode: 'on', size: { width: 1440, height: 900 } } });
@@ -334,3 +335,29 @@ for (const colorScheme of ['light', 'dark'] as const) {
 		});
 	});
 }
+
+test('허브 화면 기준 이미지 /decks/tall/edit 핀 작성 · 1440 밝게·어둡게, 1100, 1920', async ({ browser, pins }, info) => {
+	test.setTimeout(180_000);
+	for (const { name, viewport, colorScheme } of BASELINE_SHOTS) {
+		await test.step('pin-' + name, async () => {
+			const context = await browser.newContext({ viewport, colorScheme });
+			try {
+				const page = await context.newPage();
+				await page.goto(pins.url + tall);
+				await expect(page.locator('html')).toHaveClass(colorScheme === 'dark' ? /\bdark\b/ : /^(?!.*\bdark\b)/);
+				await entry(page).click();
+				await expect(surface(page)).toBeFocused();
+				await page.keyboard.press('Enter');
+				await field(page).fill('이 자리에 도형의 이름을 적어 주세요.');
+				await aligned(page, 800);
+				await loaded(page.locator('[data-editor-list] [data-stop] [data-picture] img'));
+				for (const frame of page.frames()) await frame.evaluate(() => document.fonts.ready.then(() => undefined));
+				// 기준 이미지는 그 이미지를 만든 플랫폼에서만 견준다
+				if (BASELINE_PLATFORM[info.project.name] !== process.platform) return;
+				await expect(page).toHaveScreenshot(`pin-${name}.png`, { animations: 'disabled', caret: 'hide', maxDiffPixelRatio: 0.001 });
+			} finally {
+				await context.close();
+			}
+		});
+	}
+});

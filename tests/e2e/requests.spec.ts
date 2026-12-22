@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, type Page } from '@playwright/test';
+import { BASELINE_PLATFORM, BASELINE_SHOTS } from '../helpers/baseline.ts';
 import { button, tabTo, test } from '../helpers/library-e2e.ts';
 import { answer, area, asset, broken, lost, requestCommand, same, seedRequests, set, theme } from '../helpers/request-list-e2e.ts';
 
@@ -277,3 +278,28 @@ for (const colorScheme of ['light', 'dark'] as const) {
 		});
 	});
 }
+
+test('허브 화면 기준 이미지 /requests · 1440 밝게·어둡게, 1100, 1920', async ({ browser, library }, info) => {
+	test.setTimeout(180_000);
+	await seedRequests(library.repo);
+	const { url } = await library.start();
+	for (const { name, viewport, colorScheme } of BASELINE_SHOTS) {
+		await test.step('requests-' + name, async () => {
+			const context = await browser.newContext({ viewport, colorScheme });
+			try {
+				const page = await context.newPage();
+				await page.goto(url + '/requests?status=all&deck=pages&request=' + same);
+				await expect(page.locator('html')).toHaveClass(colorScheme === 'dark' ? /\bdark\b/ : /^(?!.*\bdark\b)/);
+				await expect(page.locator('[data-request-row]')).toHaveCount(6);
+				await expect(detail(page).locator('[data-request-reply]')).toHaveText(answer);
+				await expect(button(page, '상태 변경')).toBeEnabled();
+				await page.evaluate(() => document.fonts.ready.then(() => undefined));
+				// 기준 이미지는 그 이미지를 만든 플랫폼에서만 견준다
+				if (BASELINE_PLATFORM[info.project.name] !== process.platform) return;
+				await expect(page).toHaveScreenshot(`requests-${name}.png`, { animations: 'disabled', caret: 'hide', maxDiffPixelRatio: 0.001 });
+			} finally {
+				await context.close();
+			}
+		});
+	}
+});
