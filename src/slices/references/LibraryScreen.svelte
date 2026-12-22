@@ -31,7 +31,8 @@
 	const selected = $derived(candidates.find((tile) => tile.member === Number(query.get('member'))) ?? candidates[0]);
 	const selectedIndex = $derived(selected ? visible.indexOf(selected) : -1);
 	const selectedId = $derived(selected?.item.id);
-	const piece = $derived(query.get('piece') ?? selected?.piece);
+	// 묶음의 조각에서 항목 전체를 고르면 같은 위치를 유지하되 기본 조각을 다시 고르지 않는다.
+	const piece = $derived(query.has('piece') ? query.get('piece') || undefined : selected?.piece);
 	let focused = $state<string>();
 	let grid: HTMLDivElement | undefined = $state();
 	let panel: HTMLElement | undefined = $state();
@@ -97,7 +98,7 @@
 		const next = new SvelteURLSearchParams(search);
 		if ('item' in values || 'piece' in values || 'set' in values) next.delete('request');
 		for (const [name, value] of Object.entries(values)) {
-			if (value) next.set(name, value);
+			if (value || (name === 'piece' && value === '')) next.set(name, value);
 			else next.delete(name);
 		}
 		const text = next.toString();
@@ -266,7 +267,7 @@
 					{#if selected.note}<p>{selected.note}</p>{/if}
 					{#key item.id}
 						<LibraryDetail {requests} writable={data.writable} {item} {piece} {source} {api} revision={session.revision} {copy}
-							sheetNumber={query.get('sheet')} choose={(value, page) => update({ piece: value || null, member: value ? query.get('member') : null, sheet: page?.toString() ?? null })} />
+							sheetNumber={query.get('sheet')} choose={(value, page) => update({ piece: value || (selected?.piece ? '' : null), sheet: page?.toString() ?? null })} />
 					{/key}
 					<LibraryUsage {data} target={{ item: item.id }} {copy} />
 					{#if editor}

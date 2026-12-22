@@ -96,22 +96,22 @@
 		{/if}
 	</div>
 	{#if requests}
-	{#if targets.length}
-		<label class="flex min-w-0 items-center gap-2">요청 대상
-			<select aria-label="요청 대상" class="h-7 min-w-0 rounded-md border border-input bg-background px-2 focus-visible:ring-2 focus-visible:ring-ring"
-				value={piece ?? ''} onchange={(event) => choose(event.currentTarget.value, deck && page > 1 ? page : undefined)}>
-				<option value="">항목 전체</option>
-				{#each targets as id (id)}
-					<option value={id}>{item.kind !== 'deck' ? id : id.startsWith('page-') ? id.slice(5) + '쪽' : label(id)}</option>
-				{/each}
-			</select>
-		</label>
-	{/if}
-	{#if piece === undefined || targets.includes(piece)}
-		{@render requests(piece ? { item: item.id, piece } : { item: item.id }, !!writable)}
-	{:else}
-		<p role="alert">이 조각을 찾을 수 없습니다.</p>
-	{/if}
+		{#if targets.length}
+			<label class="flex min-w-0 items-center gap-2">요청 대상
+				<select aria-label="요청 대상" class="h-7 min-w-0 max-w-full rounded-md border border-input bg-background px-2 focus-visible:ring-2 focus-visible:ring-ring"
+					value={piece ?? ''} onchange={(event) => choose(event.currentTarget.value, deck && page > 1 ? page : undefined)}>
+					<option value="">항목 전체</option>
+					{#each targets as id (id)}
+						<option value={id}>{item.kind !== 'deck' ? id : id.startsWith('page-') ? id.slice(5) + '쪽' : label(id)}</option>
+					{/each}
+				</select>
+			</label>
+		{/if}
+		{#if piece === undefined || targets.includes(piece)}
+			{@render requests(piece ? { item: item.id, piece } : { item: item.id }, !!writable)}
+		{:else}
+			<p role="alert">이 조각을 찾을 수 없습니다.</p>
+		{/if}
 	{/if}
 	<details>
 		<summary class="cursor-pointer font-medium">출처와 이용 조건</summary>

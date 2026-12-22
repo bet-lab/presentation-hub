@@ -18,7 +18,10 @@
 	const drafts = new Map<string, ReferenceDraft>();
 
 	$effect(() => {
-		const session = createRequestClient({ workspace, base: resolve('/api/requests').slice(0, -'/api/requests'.length), publish: (value) => snapshot = value });
+		const session = createRequestClient({
+			workspace, base: resolve('/api/requests').slice(0, -'/api/requests'.length),
+			publish: (value) => snapshot = value
+		});
 		client = session;
 		untrack(() => session.start());
 		return () => session.dispose();
@@ -28,9 +31,10 @@
 {#snippet requests(target: ReferenceTargetJson, writable: boolean)}
 	{@const reference = formatReference(target)}
 	{#if client && snapshot && reference && snapshot.workspace === workspace}
-		{#key JSON.stringify([workspace, reference])}
+		{@const draftKey = JSON.stringify([workspace, reference])}
+		{#key draftKey}
 			<ReferenceRequest {target} {reference} {client} {snapshot} {writable} {drafts}
-				draftKey={JSON.stringify([workspace, reference])} linked={params.get('request')} />
+				{draftKey} linked={params.get('request')} />
 		{/key}
 	{/if}
 {/snippet}
