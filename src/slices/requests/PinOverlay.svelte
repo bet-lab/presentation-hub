@@ -21,6 +21,7 @@
 	let live = $state.raw<Region | null>(null);
 	const selected = $derived(live ?? region);
 	const box = $derived(projection(picture.layout, selected));
+	const stage = $derived(projection(picture.layout, { x: 0, y: 0, ...canvas }));
 
 	function stop() {
 		const id = drag?.id;
@@ -48,10 +49,11 @@
 
 	function down(event: PointerEvent) {
 		if (drag || event.button !== 0 || !event.isPrimary) return;
-		const hit = pointer(event);
-		if (!hit) return;
+		// 여백도 선택 단추 안이다. WebKit이 기본 동작으로 본문에 초점을 넘기지 않게 한다.
 		event.preventDefault();
 		surface?.focus({ preventScroll: true });
+		const hit = pointer(event);
+		if (!hit) return;
 		surface?.setPointerCapture(event.pointerId);
 		const { point, bounds: { width, height } } = hit;
 		const { x, y, w, h } = region;
@@ -105,10 +107,14 @@
 <div class="pointer-events-none absolute inset-0 z-2" data-pin-layer>
 	{#if selecting}
 		<button type="button" aria-label="캔버스 영역 선택" aria-describedby="request-pin-keys"
-			class="pointer-events-auto absolute inset-0 cursor-crosshair touch-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+			class="pointer-events-auto absolute inset-0 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
 			bind:this={surface} data-pin-input onkeydown={keys} onblur={stop}
 			onpointerdown={down} onpointermove={move} onpointerup={move} onpointercancel={lost} onlostpointercapture={lost}
-			ondragover={(event) => event.preventDefault()} ondrop={(event) => event.preventDefault()}></button>
+			ondragover={(event) => event.preventDefault()} ondrop={(event) => event.preventDefault()}>
+			<!-- 그림에서 시작한 끌기만 핀이 맡고 여백에서는 터치로 스크롤할 수 있다. -->
+			<span class="absolute cursor-crosshair touch-none" aria-hidden="true"
+				style:left={stage.x + '%'} style:top={stage.y + '%'} style:width={stage.w + '%'} style:height={stage.h + '%'}></span>
+		</button>
 		<p class="sr-only" id="request-pin-keys">방향키로 움직이고 Shift와 방향키로 크기를 바꿉니다. Enter로 확정하고 Escape로 취소합니다.</p>
 		<p class="sr-only" role="status">왼쪽 {Math.round(selected.x)}, 위 {Math.round(selected.y)}, 너비 {Math.round(selected.w)}, 높이 {Math.round(selected.h)}</p>
 	{/if}
