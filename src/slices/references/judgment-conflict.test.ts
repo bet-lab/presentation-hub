@@ -255,8 +255,9 @@ it('메모만 고치면 다른 사람이 고른 방향과 까닭, 즐겨찾기�
 	commit({ marks: { like: false }, favorite: true });
 	commit({ marks: { reasons: ['가독성'] } });
 	await editor.refresh();
-	const base = editor.base!.value;
-	const latest = editor.remote!.value;
+	const base = editor.base?.value;
+	const latest = editor.remote?.value;
+	if (!base || !latest) throw new Error('초안을 쓴 원문과 충돌한 새 판을 모두 읽어야 합니다.');
 	expect(marking(base, editor.draft, latest)).toEqual({
 		like: false, reasons: ['가독성'], note: '내 메모', favorite: true
 	});

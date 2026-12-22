@@ -7,6 +7,7 @@ import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib';
 import { within } from '../../platform/capture-browser.server.ts';
+import { WebBodyError } from './site-network.values.ts';
 
 /** The loopback exception is for one explicitly supplied synthetic test origin. */
 export type WebCollectionOptions = { localOrigin?: string };
@@ -80,9 +81,6 @@ export async function requestWeb(
 
 /** Remaining encoded and decoded response bytes across all requests in one capture. */
 export type WebBodyBudget = { transferred: number; decoded: number };
-
-/** A failed response body invalidates the capture even if the browser could render without it. */
-export class WebBodyError extends Error {}
 
 /** Selects a single HTTP content decoder and rejects codings whose bytes cannot safely replace the response. */
 function bodyDecoder(response: IncomingMessage): Transform | undefined {

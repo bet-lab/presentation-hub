@@ -2,7 +2,8 @@
 import type { Page, Route } from 'playwright';
 import type { IncomingMessage } from 'node:http';
 import { within } from '../../platform/capture-browser.server.ts';
-import { openWeb, readWebBody, WebBodyError, type WebBodyBudget, type WebCollectionOptions } from './site-network.server.ts';
+import { openWeb, readWebBody, type WebBodyBudget, type WebCollectionOptions } from './site-network.server.ts';
+import { WebBodyError } from './site-network.values.ts';
 
 export const viewport = { width: 1280, height: 720 };
 const resourceLimit = 32 * 1024 * 1024;
