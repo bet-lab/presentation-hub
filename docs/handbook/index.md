@@ -39,7 +39,7 @@ catalog_schema: 1
 
 > 차례 10 D의 [테마 흡수 스킬](../../skills/absorbing-themes/SKILL.md)은 [참고 묶음에서 후보를 짓고 반영하는 절차](operations.md#참고-묶음에서-테마-후보-짓기)를 설명한다. [견본과 내용 덱의 비교](verification.md#견본과-내용-덱의-비교)와 [스킬 연결 검사](verification.md#테마-출처와-저장)에서 같은 공개 예제를 쓴다.
 
-> [차례 11 A](../superpowers/plans/2026-12-22-deck-editing.md)에서는 파일 열기와 [편집 연산](domain.md#편집-연산)이 덱 검사를 공유한다. [편집 시험](verification.md#6단계-편집기)은 구간을 옮기고 되돌릴 때 무대가 받는 전환의 짝까지 확인한다. 차례 11 B는 [덱 저장과 바깥 변경](architecture.md#덱-저장과-바깥-변경)을 구현했다. [저장과 복구](operations.md#저장)에서 같은 파일을 두 탭이 고치거나 응답을 잃은 경우를 다룬다. 편집 화면은 후속 목표다.
+> [차례 11 A](../superpowers/plans/2026-12-22-deck-editing.md)에서는 파일 열기와 [편집 연산](domain.md#편집-연산)이 덱 검사를 공유한다. [편집 시험](verification.md#6단계-편집기)은 구간을 옮기고 되돌릴 때 무대가 받는 전환의 짝까지 확인한다. 차례 11 B는 [덱 저장과 바깥 변경](architecture.md#덱-저장과-바깥-변경)을 구현했다. [저장과 복구](operations.md#저장)에서 같은 파일을 두 탭이 고치거나 응답을 잃은 경우를 다룬다. 차례 11 D·F의 [매체 업로드와 애셋 추출](architecture.md#매체-업로드와-애셋-추출)은 덱·요청과 같은 쓰기 큐를 쓴다. 편집 화면은 후속 목표다.
 
 > 차례 12 A에서는 [요청 파일](domain.md#요청7단계)을 하나씩 읽고 대상이 사라진 줄에 진단을 남긴다. 차례 12 C의 [답하기 명령과 스킬](../../skills/replying-to-requests/SKILL.md)은 원래 작업 공간의 파일에 답을 기록한다. 핀 작성과 요청 관리 화면은 후속 목표다. [저장과 알림](architecture.md#요청의-저장과-알림), [답하기 서버](operations.md#요청-파일과-답하기-서버), [검사 범위](verification.md#7단계-요청-워크플로)를 함께 본다.
 

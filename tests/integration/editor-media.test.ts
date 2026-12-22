@@ -17,7 +17,7 @@ import { builderBarrier, type BuilderBarrier } from '../helpers/builder-barrier.
 import { gitIn } from '../helpers/content-repo.ts';
 import { startHub } from '../helpers/hub.ts';
 import { clip, deviceMedia, metaPath, objectAt, sha256 } from '../helpers/media-add.ts';
-import { post } from './theme-fixture.ts';
+import { cli, post } from './theme-fixture.ts';
 
 const url = '/api/decks/book';
 const path = 'decks/book/deck.json';
@@ -167,6 +167,76 @@ async function ticket(reply: Promise<Response>) {
 	if (!key) throw new Error('전송 번호가 없습니다.');
 	return { 'x-deck-media': key };
 }
+
+it('저장한 사진 구간의 요청과 답을 발표·캡처에서 빼고 구간 삭제·이름 변경과 제목 경합을 가른다', async () => {
+	const { root, initial, head, git, send, hub } = await fixture();
+	const bytes = await readFile(join(HUB, 'tests/fixtures/media/dot.png'));
+	const hash = sha256(bytes);
+	const photo = image(hash);
+	const deck = { ...book, segments: [photo] };
+	const text = formatDeck(deck);
+	const target = { segment: photo.id, region: { x: 120, y: 90, w: 310, h: 180 } };
+	const draft = { deck: book.id, target, text: 'PRIVATE_PHOTO_REQUEST' };
+	const submit = () => send('/api/requests', {
+		method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(draft)
+	});
+	const key = await ticket(stage(send, bytes));
+	expect((await submit()).status).toBe(422);
+	expect(await head()).toBe(initial);
+	expect((await send(url, put(text, original, key))).status, hub.output()).toBe(204);
+	expect((await git('rev-parse', 'HEAD^')).trim()).toBe(initial);
+	const saved = await head();
+	const views = async () => Promise.all(['present', 'capture', 'card', 'presenter'].map(async (mode) => {
+		const response = await send('/decks/book/' + mode);
+		expect(response.status, mode + hub.output()).toBe(200);
+		return response.text();
+	}));
+	const published = await views();
+	for (const document of published.slice(0, 2)) expect(document).toContain(hash);
+	const created = await submit();
+	expect(created.status, hub.output()).toBe(201);
+	const pin = await created.json();
+	expect(pin).toMatchObject({ target, text: draft.text, status: 'open' });
+	const file = 'decks/book/requests/' + pin.id + '.json';
+	const pinned = await head();
+	expect((await git('diff', '--name-only', saved, pinned)).trim()).toBe(file);
+	const opened = await send('/api/requests/decks/book/' + pin.id);
+	expect(opened.status).toBe(200);
+	expect(opened.headers.get('etag')).toBe(created.headers.get('etag'));
+	expect(await opened.json()).toEqual(pin);
+	expect(await views()).toEqual(published);
+	expect((await send(url, put(original, text, { 'x-deck-operations': 'remove' }))).status).toBe(422);
+	const renamed = formatDeck({ ...book, segments: [{ ...photo, id: 'spring' }] });
+	expect((await send(url, put(renamed, text))).status).toBe(422);
+	const replacement = await sharp(bytes).resize(5, 5).png().toBuffer();
+	const pending = await ticket(stage(send, replacement, { 'if-match': tag(text) }));
+	const replaced = formatDeck({ ...book, segments: [{ ...image(sha256(replacement)), id: 'spring' }] });
+	expect((await send(url, put(replaced, text, pending))).status).toBe(422);
+	expect(await head()).toBe(pinned);
+	expect(await git('status', '--porcelain')).toBe('');
+	const reply = 'PRIVATE_PHOTO_REPLY';
+	await cli(hub, root, 0, 'request', 'reply', book.id, pin.id, '--reply', reply);
+	const answered = await head();
+	const raw = await git('show', 'HEAD:' + file);
+	expect(JSON.parse(raw)).toEqual({ ...pin, status: 'done', reply });
+	expect((await git('diff', '--name-only', pinned, answered)).trim()).toBe(file);
+	expect((await (await send('/api/requests')).json()).requests).toMatchObject([{ file, raw, etag: tag(raw), issues: [] }]);
+	const after = await views();
+	expect(after).toEqual(published);
+	for (const value of [pin.id, draft.text, reply]) expect(after.join('')).not.toContain(value);
+
+	const titles = ['아침', '저녁'].map((title) => formatDeck({ ...deck, title }));
+	const results = await Promise.all(titles.map((next) => send(url, put(next, text, { 'x-deck-operations': 'setDeck' }))));
+	expect(results.map((r) => r.status).sort()).toEqual([204, 412]);
+	expect(await git('show', 'HEAD:' + path)).toBe(titles[results.findIndex((r) => r.ok)]);
+	expect((await git('diff', '--name-only', answered, 'HEAD')).trim()).toBe(path);
+	expect(await git('show', 'HEAD:' + file)).toBe(raw);
+	expect(await git('show', 'HEAD:' + other)).toBe(await git('show', initial + ':' + other));
+	expect(await git('diff', saved, 'HEAD', '--', 'media')).toBe('');
+	expect(await readFile(objectAt(deviceMedia(root), hash))).toEqual(bytes);
+	expect((await git('rev-list', '--count', initial + '..HEAD')).trim()).toBe('4');
+	expect(await git('status', '--porcelain')).toBe('');
+}, 120_000);
 
 it('취소·경로·중복 키·잘못된 원본과 후보 실패 뒤에는 덱과 메타 어느 쪽도 커밋하지 않는다', async () => {
 	const { root, initial, head, git, send, hub } = await fixture();
