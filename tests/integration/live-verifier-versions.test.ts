@@ -1,7 +1,7 @@
 /** 서로 다른 검증기가 같은 데이터 폴더를 쓴다. 실제 빌더·감시·게시를 쓰고 대조 결과만 제어한다. */
 import { writeFileSync } from 'node:fs';
 import { mkdir, readFile, readdir, readlink, realpath, rename, symlink, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, expect, it, vi, type TestContext } from 'vitest';
 import { bakePorts } from '../../src/apps/cli/bake-ports.ts';
 import { listDecks } from '../../src/slices/deck-catalog/index.server.ts';
@@ -81,6 +81,37 @@ async function start({ onTestFinished }: TestContext, failure?: 'ready', scene =
 	await expect.poll(async () => (await first.status())?.state, wait).toBe(failure ? 'failed' : 'ready');
 	return { build, chrome, first, open, common, save, dir, latest, pointer, record };
 }
+
+it('캐시 링크 뒤의 ..는 대조 그림까지 같은 폴더를 쓰고 굽는 중 대상이 달라지면 게시하지 않는다', async (ctx) => {
+	const bake = child.runAutoBake;
+	const { build, first, open, common, save, pointer, record } = await start(ctx);
+	await first.live.close();
+	const home = dirname(common.cacheDir);
+	await mkdir(join(home, 'parts'));
+	await mkdir(join(home, 'other/parts'), { recursive: true });
+	await mkdir(join(home, 'other/cache'));
+	const link = join(home, 'other/link');
+	await symlink('../parts', link);
+	common.cachePath = link + '/../cache';
+	const other = verifier(webkit);
+	const { status } = open(other);
+	await expect.poll(status, wait).toMatchObject({ state: 'ready' });
+	const before = await pointer();
+	expect(other.compare.mock.calls[0][0].diagnosticsDir).toBe(join(common.cacheDir, 'bake-diagnostics', id, (await record())!.inputHash));
+	build.mockImplementationOnce(async (...args) => {
+		const result = await bake(...args);
+		await symlink('parts', link + '-new');
+		await rename(link + '-new', link);
+		return result;
+	});
+	const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+	await save('B');
+	await expect.poll(status, wait).toMatchObject({ state: 'failed' });
+	expect(errors.mock.calls.flat().map(String).join(' ')).toContain('캐시 폴더가 바뀌었다');
+	expect(other.compare).toHaveBeenCalledOnce();
+	expect(await pointer()).toBe(before);
+	expect(await readdir(join(home, 'other/cache'))).toEqual([]);
+});
 
 it.for(['자식 실패', '복구 빌드'])('쓰지 않는 장면을 고치면 %s가 먼저 와도 덱을 다시 저장하지 않고 B만 게시한다', async (firstEvent, ctx) => {
 	const bake = vi.fn(child.runAutoBake);

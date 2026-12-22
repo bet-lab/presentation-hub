@@ -1,7 +1,7 @@
 // install.sh 전용. plan 은 읽기만 하고, 실제 설치는 같은 이름의 잠금 안에서 계획한 경로를 다시 확인한다.
 import { createHash } from 'node:crypto';
 import { lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, writeFileSync } from 'node:fs';
-import { dirname, isAbsolute, join, normalize } from 'node:path';
+import { isAbsolute, join, parse, resolve, sep } from 'node:path';
 
 const [plan, state, plist, label, checkout, content] = process.argv.slice(2);
 const entry = (path) => lstatSync(path, { throwIfNoEntry: false });
@@ -27,11 +27,13 @@ function marker(root) {
 
 // 이전 설치도 링크를 푼 경로를 기록했다. 그 경로가 사라졌거나 중간에 링크가 생겼으면 새 대상에 소유권을 넘기지 않는다.
 function previousDir(path) {
-	if (!isAbsolute(path) || normalize(path) !== path) return null;
-	for (let dir = path; ; dir = dirname(dir)) {
+	if (!isAbsolute(path) || resolve(path) !== path) return null;
+	let dir = parse(path).root;
+	for (const part of path.slice(dir.length).split(sep)) {
+		dir = join(dir, part);
 		if (!entry(dir)?.isDirectory()) return null;
-		if (dirname(dir) === dir) return realpathSync.native(path);
 	}
+	return realpathSync.native(path);
 }
 
 // 이전 판의 service.json 은 포트만 안다. 설치 틀이 남긴 XML 과 기존 보관본이 가리키는 쌍만 이어받는다.

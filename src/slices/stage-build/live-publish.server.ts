@@ -110,7 +110,9 @@ export async function publishLive(
 		// 다른 검증기의 판정을 함께 보관할 때는 같은 두 파일을 직접 비교한다.
 		const output = stored?.stageShared ? await stored.stageShared(stagingDir, signal) : await build(stagingDir);
 		if (!output || (stored?.stageShared && !await current())) return null;
-		const diagnosticsDir = await outsideSources(join(cachePath, 'bake-diagnostics', id, source.input), sources);
+		// 링크 뒤의 ..를 join이 먼저 접지 않도록, 굽는 동안 바뀌지 않은 실제 캐시에 비교 그림을 둔다.
+		if (await outsideSources(cachePath, sources, undefined, false) !== cacheDir) throw new Error('캐시 폴더가 바뀌었다');
+		const diagnosticsDir = await outsideSources(join(cacheDir, 'bake-diagnostics', id, source.input), sources);
 		if (!job.isCurrent()) return null;
 		const comparison = await verifier.compare({
 			url: new URL('/decks/' + encodeURIComponent(id) + '/capture', o.origin).href,
