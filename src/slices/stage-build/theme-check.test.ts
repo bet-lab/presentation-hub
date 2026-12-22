@@ -339,8 +339,13 @@ describe('theme-font-face-duplicate', () => {
 	it.each([
 		['', 'font-weight: normal; font-style: NORMAL; font-stretch: normal; unicode-range: U+0-10ffff;'],
 		['font-weight: 400;', 'font-weight: normal; font-stretch: 100%;'],
+		['font-weight: 400;', 'font-weight: 400 400;'],
+		['font-weight: 4e2 /* 경계 */ 400.0;', 'font-weight: normal;'],
+		['font-weight: bold;', 'font-weight: 700 700;'],
 		['font-weight: bold;', 'font-weight: 300; font-weight: 700;'],
 		['font-width: condensed;', 'font-stretch: 75.0%;'],
+		['font-width: condensed;', 'font-stretch: 75% 75.0%;'],
+		['font-style: oblique 15deg;', 'font-style: OBLIQUE 15deg 15.0DEG;'],
 		['font-weight: 100 900; font-style: italic;', 'font-style: ITALIC; font-weight: 100  /* 폭 */ 900;'],
 		['unicode-range: U+00??, U+AC00-D7AF;', 'unicode-range: u+ac00-d7af,U+0-7f,U+0080-00ff;']
 	])('같은 선택 서술자의 두 줄을 알린다: %s / %s', (first, second) => {
@@ -350,6 +355,14 @@ describe('theme-font-face-duplicate', () => {
 		expect(found.map((error) => error.rule)).toEqual(['theme-font-face-duplicate']);
 		const lines = css.split('\n');
 		for (const line of extra.split('\n')) expect(found[0]?.message).toContain((lines.indexOf(line) + 1) + '번째 줄');
+	});
+
+	it.each([
+		['font-weight: 400;', 'font-weight: 400 450;'],
+		['font-stretch: normal;', 'font-stretch: 100% 112.5%;'],
+		['font-style: oblique 15deg;', 'font-style: oblique 15deg 20deg;']
+	])('한쪽 끝만 같은 범위는 구별한다: %s / %s', (first, second) => {
+		expect(errors(themeCss({ extra: face(first, 'a') + face(second, 'b') }))).toEqual([]);
 	});
 
 	it('가족·굵기·기울기·폭이 다르거나 글자 범위를 나누면 받는다', () => {

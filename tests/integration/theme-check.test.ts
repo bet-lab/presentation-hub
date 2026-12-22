@@ -68,10 +68,10 @@ const MADE: Record<string, { css: (id: string) => string; rules: string[] }> = {
 		css: (id) => themeCss(id, `${themeRoot(id)} {\n\t--font-heading: Pretendard, sans-serif;\n}\n`),
 		rules: ['theme-font-family']
 	},
-	// 원천이 달라도 같은 글꼴을 고르는 규칙이면 두 파일을 가를 수 없다.
+	// 기본 굵기와 양끝이 400인 범위는 원천이 달라도 같은 글꼴을 고른다.
 	'duplicate-face': {
-		css: (id) => themeCss(id, ['a', 'b'].map((name) =>
-			`@font-face { font-family: ${id}__sans; src: url(${name}.woff2); }`
+		css: (id) => themeCss(id, ['normal', '400 400'].map((weight, index) =>
+			`@font-face { font-family: ${id}__sans; font-weight: ${weight}; src: url(${index}.woff2); }`
 		).join('\n')),
 		rules: ['theme-font-face-duplicate']
 	},
