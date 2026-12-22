@@ -5,6 +5,7 @@
 	import { Input } from '$hub-ui/ui/input/index.ts';
 	import { assetCatalog, kinds, type AssetCatalog } from './asset-screen.client.ts';
 	import { panelEscape } from './keyboard.client.ts';
+	import { watchHold } from './library-events.client.ts';
 	import AssetPicture from './AssetPicture.svelte';
 	import AssetDetail from './AssetDetail.svelte';
 	import ExtractAsset from './ExtractAsset.svelte';
@@ -70,7 +71,8 @@
 	onMount(() => {
 		connect();
 		void reload();
-		return () => { request?.abort(); events?.close(); };
+		const settle = watchHold(() => !failure && catalog?.held === true, reload);
+		return () => { settle(); request?.abort(); events?.close(); };
 	});
 
 	/** 상세의 주소만 바꾸고 돌아올 때 선택했던 타일로 초점을 복원한다. */

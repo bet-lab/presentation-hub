@@ -49,8 +49,8 @@
 		if (drafting && writable && !moved) untrack(() => { if (field !== document.activeElement) finish(); });
 	});
 	onDestroy(() => {
-		// Chromium은 초점이 있던 칸을 걷은 뒤에 blur를 보낸다. 남긴 글을 그때 다시 확정하지 않는다.
 		gone = true;
+		if (previewing) actions.cancel();
 		if (draft && !number) actions.lost(label, draft);
 	});
 
@@ -79,6 +79,13 @@
 
 	function finish() {
 		if (draft !== null && !composing) edit(draft, true);
+	}
+	/**
+	 * Chromium은 초점이 있던 칸을 걷기 직전에도 blur를 보낸다. 그때는 요소도 부품도 남아 있어 사람이 칸을 떠난 것과 구별되지 않는다.
+	 * 걷는 일이 끝난 뒤에도 칸이 있을 때만 확정한다. 걷힌 칸의 글은 onDestroy가 남긴다.
+	 */
+	function leave() {
+		queueMicrotask(() => { if (!gone) finish(); });
 	}
 	function keep() {
 		origin = text;
@@ -119,13 +126,13 @@
 		[issue && '-error', moved ? '-moved' : drafting && !writable && '-held'].filter(Boolean).map((end) => id + end).join(' ') || undefined
 	);
 	const handlers = {
-		oninput: input, onblur: finish, onkeydown: key,
+		oninput: input, onblur: leave, onkeydown: key,
 		oncompositionstart() { composing = true; },
 		oncompositionend(event: CompositionEvent) {
 			if (!composing) return;
 			composing = false;
 			input(event);
-			if (event.currentTarget !== document.activeElement) finish();
+			if (event.currentTarget !== document.activeElement) leave();
 		}
 	};
 </script>

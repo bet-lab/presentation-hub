@@ -42,7 +42,7 @@ test('한 번 저장하면 열린 카드와 아직 읽는 목록 모두 새 제�
 	const folder = join(draft, 'decks/pages');
 	const file = join(folder, 'deck.json');
 	const deck = JSON.parse(await readFile(file, 'utf8'));
-	const title = page.getByTestId('deck-present');
+	const title = page.getByTestId('deck-edit');
 	const list = page.getByTestId('deck-list');
 	let reads = 0;
 	page.on('request', (request) => {
@@ -90,7 +90,7 @@ test('한 번 저장하면 열린 카드와 아직 읽는 목록 모두 새 제�
 		await expect.poll(() => slowReads, { timeout: WAIT }).toBe(2);
 		expect(await skeleton.evaluate((el) => el.getBoundingClientRect().height)).toBe(height);
 		releaseNew.resolve();
-		await expect(slow.getByTestId('deck-present')).toHaveText(deck.title, { timeout: WAIT });
+		await expect(slow.getByTestId('deck-edit')).toHaveText(deck.title, { timeout: WAIT });
 		const cardHeight = await slow.getByTestId('deck-card').evaluate((el) => el.getBoundingClientRect().height);
 		expect(Math.abs(cardHeight - height)).toBeLessThanOrEqual(1);
 	} finally {
@@ -98,13 +98,13 @@ test('한 번 저장하면 열린 카드와 아직 읽는 목록 모두 새 제�
 		release.resolve();
 	}
 	await late.promise;
-	await expect(slow.getByTestId('deck-present')).toHaveText(deck.title);
+	await expect(slow.getByTestId('deck-edit')).toHaveText(deck.title);
 	expect((await cover(slow)) === (await cover(page))).toBe(true);
 
 	// 새 탭에서는 삭제가 첫 알림이다. 필터에 남을 덱이 없어야 한다.
 	const fresh = await context.newPage();
 	await open(fresh, base);
-	await expect(fresh.getByTestId('deck-present')).toHaveText(deck.title);
+	await expect(fresh.getByTestId('deck-edit')).toHaveText(deck.title);
 	await rename(folder, join(dirname(root), 'put-aside'));
 	await cli(draft, 'save');
 	for (const tab of [fresh, page, slow]) await expect(tab.getByTestId('deck-list-no-match')).toBeVisible({ timeout: WAIT });

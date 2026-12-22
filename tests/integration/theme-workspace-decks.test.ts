@@ -54,7 +54,8 @@ it('각 소유자의 덱만 변경하면 해당 공간에만 decks를 보낸다.
 	const path = 'decks/pages/deck.json';
 	const notice = { event: 'decks', data: { revision: expect.any(String) } };
 	// 목록과 그림은 파일이 바뀔 때, HEAD를 읽는 편집기는 실험 저장이 커밋될 때 갱신한다.
-	const expected = (name: string) => name === 'paper' ? [notice, notice] : [notice];
+	const saved = { event: 'decks', data: { ...notice.data, saved: true } };
+	const expected = (name: string) => name === 'paper' ? [notice, saved] : [notice];
 	const streams = new Map<string, Awaited<ReturnType<typeof listen>>>();
 	const roots = { direct, paper: repo.root + '.workspaces/paper', managed: managed.root };
 	for (const name of Object.keys(roots)) {

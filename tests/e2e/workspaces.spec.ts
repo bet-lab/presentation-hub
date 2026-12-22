@@ -791,7 +791,7 @@ test('작업 공간 목록을 받지 못하면 메뉴가 그 사실과 다시 �
 	await expect(menu(page).getByText('작업 공간 목록을 읽지 못했습니다.', { exact: true })).toHaveCount(0);
 });
 
-test('워크트리가 없는 허브의 작업 공간 메뉴에는 라이브와 다른 워크트리가 없다는 줄만 있다', async ({ page }) => {
+test('워크트리가 없는 허브의 작업 공간 메뉴에는 라이브와 다른 워크트리가 없다는 줄, 실험을 만들고 되살리는 줄만 있다', async ({ page }) => {
 	await page.setViewportSize(WIDE);
 	// 공유 서버의 내용은 허브 리포의 하위 폴더라 작업 공간이 없다
 	await open(page, '/decks');
@@ -799,7 +799,7 @@ test('워크트리가 없는 허브의 작업 공간 메뉴에는 라이브와 �
 	await expect(liveItem(page)).toHaveAttribute('aria-current', 'true');
 	await expect(menu(page).getByText('다른 워크트리가 없습니다.', { exact: true })).toBeVisible();
 	await expect(menu(page).getByTestId('workspace-menu-item')).toHaveCount(0);
-	await expect(menu(page).getByRole('menuitem')).toHaveCount(1);
+	await expect(menu(page).getByRole('menuitem')).toHaveText(['라이브', '새 실험', '버린 실험 복원']);
 });
 
 test('/workspaces.json 은 기기의 경로를 싣지 않는다', async ({ request }) => {

@@ -83,7 +83,7 @@ function catchupResult(report: CatchupReport) {
 
 export function createExperimentService(
 	hubRoot: string, writer: WriterPorts, ports: ExperimentPorts, schedule: Schedule, cleanupHeld: () => readonly string[],
-	library?: Pick<LibraryPorts, 'workspaceChanged'>, decks?: Pick<DeckSavePorts, 'workspaceChanged'>, requests?: RequestPorts
+	library?: Pick<LibraryPorts, 'workspaceChanged'>, decks?: Pick<DeckSavePorts, 'workspaceChanged' | 'workspaceSaved'>, requests?: RequestPorts
 ) {
 	const owner = createExperimentOwner(hubRoot, {
 		readCheckout: writer.readCheckout,
@@ -122,7 +122,7 @@ export function createExperimentService(
 				notifyRequests(requests, saved.paths, tree.name);
 				if (saved.paths.some((path) => (path.startsWith('library/') && !path.startsWith('library/requests/')) ||
 					/^themes\/[^/]+\/theme\.json$/.test(path))) library?.workspaceChanged(tree.name);
-				if (saved.paths.some((path) => /^decks\/[^/]+\/deck\.json$/.test(path))) decks?.workspaceChanged(tree.name);
+				if (saved.paths.some((path) => /^decks\/[^/]+\/deck\.json$/.test(path))) decks?.workspaceSaved(tree.name);
 			}
 		}
 		return saved;

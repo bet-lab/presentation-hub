@@ -45,7 +45,9 @@ jobs:
         with:
           node-version-file: .node-version
           cache: pnpm
-      - run: command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg)
+      - uses: ./.github/actions/apt
+        with:
+          cache: integration
       - run: ffmpeg -version
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
@@ -69,7 +71,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -77,7 +79,9 @@ jobs:
         with:
           node-version-file: .node-version
           cache: pnpm
-      - run: command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg)
+      - uses: ./.github/actions/apt
+        with:
+          cache: chrome
       - run: ffmpeg -version
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chrome
@@ -118,7 +122,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6

@@ -37,8 +37,9 @@ describe('덱 판정의 경계', () => {
 		expect(read([1], 'ready')).toBeNull();
 	});
 
-	it('알림은 문자열 판만 읽는다', () => {
+	it('알림은 문자열 판만 읽고, 이미 알린 파일을 커밋했다는 알림은 넘긴다', () => {
 		expect(readDeckRevision('{"revision":"one"}')).toBe('one');
+		expect(readDeckRevision('{"revision":"two","saved":true}')).toBeNull();
 		for (const text of ['{', 'null', '{}', '{"revision":1}']) expect(readDeckRevision(text)).toBeNull();
 	});
 });
