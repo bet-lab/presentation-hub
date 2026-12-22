@@ -9,6 +9,7 @@ import {
 	type BuildEventJson,
 	type BuildRequestJson,
 	type BuiltGenerationJson,
+	type FontNoticeFolderJson,
 	type GenerationsJson,
 	type SourcePinJson
 } from './generation.wire.ts';
@@ -81,6 +82,7 @@ export function createGenerationWatch(o: Options, startBlocked = false) {
 	let changes: ReturnType<typeof sourceChanges> | undefined;
 	let pins: SourcePinJson[] | undefined;
 	let inputs = new Map<string, string[]>();
+	let fontNoticeFolders: FontNoticeFolderJson[] = [];
 	// 게시 중 앞당긴 훑기에서 이미 받은 경로를 두 번 알리지 않는다.
 	let missing: Map<string, WatchChangeJson> | undefined;
 	let closed = false;
@@ -92,10 +94,11 @@ export function createGenerationWatch(o: Options, startBlocked = false) {
 	const stop = new AbortController();
 
 	// 같은 빌드의 원본 상태와 의존 표를 한 번에 교체한다. 실패 뒤 복구 알림에도 직전 표가 필요하다.
-	const remember = (next: BuiltGenerationJson, sources: SourcePinJson[] | undefined) => {
+	const remember = (next: BuiltGenerationJson, sources: SourcePinJson[] | undefined, folders: FontNoticeFolderJson[]) => {
 		generation = next;
 		inputs = new Map(next.manifest.sceneInputs);
 		pins = sources;
+		fontNoticeFolders = folders;
 		changes = pins && sourceChanges(request, pins);
 	};
 
@@ -135,7 +138,7 @@ export function createGenerationWatch(o: Options, startBlocked = false) {
 				return;
 			}
 			const same = confirming && !reply.themeErrors.length && reply.manifest.id === generation?.manifest.id;
-			remember({ dir: reply.dir, manifest: reply.manifest, themeErrors: reply.themeErrors }, reply.sourcePins);
+			remember({ dir: reply.dir, manifest: reply.manifest, themeErrors: reply.themeErrors }, reply.sourcePins, reply.fontNoticeFolders ?? []);
 			if (same) return;
 		}
 		lastBuild = event;
@@ -160,7 +163,7 @@ export function createGenerationWatch(o: Options, startBlocked = false) {
 		if (filename) missing?.delete(base + '/' + filename);
 		try {
 			const change = { base, path: filename, build };
-			o.onChange?.(change, affected(change, inputs));
+			o.onChange?.(change, affected(change, inputs, fontNoticeFolders));
 		} catch (error) {
 			console.error('감시의 변화를 알리다 실패했다', error);
 		}
@@ -202,7 +205,8 @@ export function createGenerationWatch(o: Options, startBlocked = false) {
 				},
 				// 운영체제의 감시가 멈췄거나, 훑어 견주는 감시가 어떤 항목을 읽지 못했다(훑기는 이어 간다)
 				(error) => console.error(`감시 오류: ${base}`, error),
-				scanned
+				scanned,
+				() => changes?.links(base)
 			);
 			if (base === 'content') contentWatch = watcher;
 			watchers.push(watcher);
@@ -238,7 +242,7 @@ export function createGenerationWatch(o: Options, startBlocked = false) {
 		confirmSources(source) {
 			if (closed || !lastBuild?.ok) return false;
 			if (!changes) throw new Error('세대 빌더가 원본 파일 상태를 보내지 않았다');
-			const relevant = changes().filter((change) => affected(change, inputs)(source));
+			const relevant = changes().filter((change) => affected(change, inputs, fontNoticeFolders)(source));
 			if (!relevant.length) return true;
 			// 주기 감시는 이전 훑기도 함께 전진시켜 같은 저장을 다음 주기에 또 빌드하지 않는다.
 			// 재귀 감시나 누락된 알림은 확인한 경로를 직접 알린다.
@@ -277,16 +281,21 @@ export function createGenerationWatch(o: Options, startBlocked = false) {
 			contentWatch?.checkpoint();
 			pendingContent = false;
 		},
-		sourcesFor(candidate: BuiltGenerationJson & { sourcePins?: SourcePinJson[] }) {
+		sourcesFor(candidate: BuiltGenerationJson & { sourcePins?: SourcePinJson[]; fontNoticeFolders?: FontNoticeFolderJson[] }) {
 			const fixed = candidate === generation ? pins : candidate.sourcePins;
 			if (!fixed?.length || fixed.some(([, , stamp, digest]) => !digest && !stamp.startsWith('link:'))) {
 				throw new Error('검사한 세대에 원본 파일 상태가 없다.');
 			}
-			return () => liveSourcePins(request, fixed);
+			// 검증 사본의 글꼴 고지 경로도 원본 상태와 같은 판에서 넘긴다. 캐시 목록에는 두 정보가 없다.
+			const folders = candidate === generation ? fontNoticeFolders : candidate.fontNoticeFolders ?? [];
+			return async () => {
+				const live = await liveSourcePins(request, fixed);
+				return live && { live, folders };
+			};
 		},
-		adopt(next: BuiltGenerationJson, live: SourcePinJson[]) {
+		adopt(next: BuiltGenerationJson, { live, folders }: { live: SourcePinJson[]; folders: FontNoticeFolderJson[] }) {
 			if (sourceChanges(request, live)().length) return null;
-			remember(next, live);
+			remember(next, live, folders);
 			lastBuild = buildEventOf({ ...next, ok: true });
 			confirmAdopted = pendingHub;
 			return lastBuild;

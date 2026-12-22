@@ -43,6 +43,16 @@ describe('readHubSettings', () => {
 		expect(readHubSettings({ PRESENTATION_CONTENT: join(tmp, 'link') }).contentRoot).toBe(join(tmp, 'content'));
 	});
 
+	it('내용 뿌리도 디렉터리 링크를 따라간 뒤 ..를 해석한다', () => {
+		mkdirSync(join(tmp, 'archive/parts'), { recursive: true });
+		mkdirSync(join(tmp, 'archive/content'));
+		symlinkSync('archive/parts', join(tmp, 'components'), 'dir');
+		symlinkSync('components/../content', join(tmp, 'linked'), 'dir');
+		for (const path of ['linked', 'components/../content']) {
+			expect(readHubSettings({ PRESENTATION_CONTENT: path }, tmp).contentRoot).toBe(join(tmp, 'archive/content'));
+		}
+	});
+
 	it('없는 폴더는 경로를 적어 던진다', () => {
 		const missing = join(tmp, 'missing');
 		expect(() => readHubSettings({ PRESENTATION_CONTENT: missing })).toThrow(missing);

@@ -47,11 +47,13 @@ export type BuildErrorJson = { rule: string; scene: string | null; message: stri
  * 세대 목록(manifest.json)에는 싣지 않고 빌드할 때마다 원본에서 다시 센다
  */
 export type BuiltGenerationJson = { dir: string; manifest: ManifestJson; themeErrors: ThemeErrorJson[] };
-/** 빌더와 허브 사이에서만 쓰는 원본 상태. manifest와 브라우저 알림에는 싣지 않는다. */
-export type SourcePinJson = [base: 'hub-src' | 'content', path: string, stamp: string, digest?: string];
 export type SkippedJson = { root: 'hub' | 'content'; path: string; reason: string };
 type ScanNotes = { skipped?: SkippedJson[] };
-export type BuildJson = (({ ok: true; sourcePins?: SourcePinJson[] } & BuiltGenerationJson) | { ok: false; errors: BuildErrorJson[] }) & ScanNotes;
+/** 빌더와 허브 사이에서만 쓰는 원본 상태. manifest와 브라우저 알림에는 싣지 않는다. */
+export type SourcePinJson = [base: 'hub-src' | 'content', path: string, stamp: string, digest?: string];
+/** 검사한 글꼴의 실제 폴더와 이곳의 고지를 함께 내보내는 테마. */
+export type FontNoticeFolderJson = [base: 'hub-src' | 'content', folder: string, theme: string];
+export type BuildJson = (({ ok: true; sourcePins?: SourcePinJson[]; fontNoticeFolders?: FontNoticeFolderJson[] } & BuiltGenerationJson) | { ok: false; errors: BuildErrorJson[] }) & ScanNotes;
 export type BuildRequestJson = { hubRoot: string; contentRoot: string; cacheDir: string; isolatedInstall?: boolean };
 
 /**
@@ -194,7 +196,8 @@ const sourcePin = [v.picklist(['hub-src', 'content']), v.string(), v.string()] a
 const BuildShape = v.variant('ok', [
 	v.object({
 		skipped, ok: v.literal(true), dir: v.string(), manifest: ManifestShape, themeErrors: v.array(ThemeErrorShape),
-		sourcePins: v.exactOptional(v.array(v.union([v.strictTuple([...sourcePin, digest]), v.strictTuple(sourcePin)])))
+		sourcePins: v.exactOptional(v.array(v.union([v.strictTuple([...sourcePin, digest]), v.strictTuple(sourcePin)]))),
+		fontNoticeFolders: v.optional(v.array(v.tuple([v.picklist(['hub-src', 'content']), v.string(), v.string()])))
 	}),
 	v.object({ skipped, ok: v.literal(false), errors: v.array(ErrorShape) })
 ]);
@@ -606,12 +609,15 @@ export function rejectionsJson(rejections: readonly Rejection[], scope: PathScop
  * 성공한 세대의 경로는 호출자가 쓰므로 그대로 반환하고, 거절과 테마 검사의 진단은 화면용으로 바꾼다.
  * themeErrors 는 빌드가 세대와 함께 낸 테마 정적 검사의 결과다(theme-check.wire.ts 의 themeErrorsJson).
  */
-export function toBuildJson(outcome: BuildOutcome, scope: PathScopeJson, themeErrors: readonly ThemeErrorJson[], sourcePins: SourcePinJson[]): BuildJson {
+export function toBuildJson(
+	outcome: BuildOutcome, scope: PathScopeJson, themeErrors: readonly ThemeErrorJson[],
+	sourcePins: SourcePinJson[], fontNoticeFolders: FontNoticeFolderJson[]
+): BuildJson {
 	if (outcome instanceof Built) {
 		return {
 			ok: true,
 			dir: outcome.generation.dir.text,
-			sourcePins,
+			sourcePins, fontNoticeFolders,
 			manifest: outcome.generation.manifest.json,
 			themeErrors: themeErrors.map((error) => ({ ...error, message: buildMessage(error.message, scope) }))
 		};

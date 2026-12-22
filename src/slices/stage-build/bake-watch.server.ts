@@ -1,6 +1,7 @@
 /** 세대 감시와 별도로 덱·매체 입력의 변경을 알린다. 어떤 덱이 그 매체를 쓰는지는 호출부가 안다. */
-import { lstatSync, readdirSync, realpathSync, statSync, watch, type FSWatcher } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { lstatSync, readdirSync, statSync, watch, type FSWatcher } from 'node:fs';
+import { join } from 'node:path';
+import { objectStamp, present, realPath, stamp } from './bake-stamp.server.ts';
 import { DEFAULT_WATCH_MODE, type TreeWatch, type WatchMode } from './tree-watch.server.ts';
 
 /** 관계 파일의 변경은 원본 해시로 알린다. 어느 파일인지 알 수 없을 때만 전체 대조를 청한다. */
@@ -31,32 +32,16 @@ type Area = keyof typeof GROUPS;
 type Snapshot = Map<string, string>;
 type InputWatch = TreeWatch & { flush(): void };
 
-/** 저장·이름 변경 중 사라진 경로는 없는 것으로 읽는다. 다른 오류는 감시가 복구를 추적한다. */
-function present<T>(read: () => T): T | undefined {
-	try {
-		return read();
-	} catch (error) {
-		if (error instanceof Error && 'code' in error && (error.code === 'ENOENT' || error.code === 'ENOTDIR')) return;
-		throw error;
-	}
-}
-
-/** 링크를 따라 읽되, 파일 바이트를 매번 읽지 않는다. 같은 크기로 다시 쓰거나 이름을 바꿔 덮어써도 가려낸다. */
-const info = (path: string) => present(() => statSync(path, { bigint: true, throwIfNoEntry: false }));
+/** 매체는 소문자 해시로 조회한다. 대문자 이름도 그 경로로 실제로 읽힐 때만 아래 대조에 잡힌다. */
+const lookupGroup = (area: Area, name: string) => area === 'decks' ? name : name.toLowerCase();
 
 /** 대상이 아직 없는 링크도 다음 훑기에서 다시 볼 수 있게 링크 자체를 확인한다. */
 const linked = (path: string) => present(() => lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink());
 
 /** 폴더는 교체만 본다. 옆 파일을 쓰면 바뀌는 폴더 시각을 넣지 않는다. */
 function identity(path: string): string | undefined {
-	const dir = info(path);
+	const dir = present(() => statSync(path, { bigint: true, throwIfNoEntry: false }));
 	if (dir?.isDirectory()) return `${dir.dev}:${dir.ino}:${dir.birthtimeNs}`;
-}
-
-/** 원래 시각으로 되돌린 저장도 가리기 위해 ctime을 함께 본다. */
-function stamp(path: string): string | undefined {
-	const s = info(path);
-	if (s) return `${s.dev}:${s.ino}:${s.mode}:${s.size}:${s.mtimeNs}:${s.ctimeNs}`;
 }
 
 /** 목록 요청이 감시의 첫 알림보다 먼저 왔는지 가린다. */
@@ -64,8 +49,9 @@ export const deckStamp = (root: string, id: string) => stamp(join(root, 'decks',
 
 /** 덱 하나, 원본 하나의 관계 목록 또는 앞 두 글자가 같은 매체들만 읽는다. */
 function snapshot(
-	area: Area, folder: string, group: string, problem: (error: unknown) => void, links?: Map<string, string>
+	area: Area, root: string, group: string, problem: (error: unknown) => void, links?: Map<string, string>
 ): Snapshot {
+	const folder = join(root, group);
 	const out: Snapshot = new Map();
 	if (area === 'decks') {
 		// deck.json이 없어진 뒤에도 폴더가 남아 있으면 목록에는 읽지 못한 덱으로 남는다.
@@ -86,13 +72,14 @@ function snapshot(
 		return out;
 	}
 	for (const entry of entries) {
-		const { name } = entry;
+		// 덱 id와 파생 관계는 목록에 적힌 이름을 쓰지만 본문과 메타는 해시로 경로를 짓는다.
+		const name = entry.name.toLowerCase();
 		const hash = name.slice(0, 64);
 		if (!hash.startsWith(group) || !HASH.test(hash) || name !== (area === 'meta' ? `${hash}.json` : hash)) continue;
 		try {
 			const path = join(folder, name);
-			if (entry.isSymbolicLink()) links?.set(hash, path);
-			const value = stamp(path);
+			if (links && (entry.name === name ? entry.isSymbolicLink() : linked(path))) links.set(hash, path);
+			const value = area === 'objects' ? objectStamp(root, path) : stamp(path);
 			if (value) out.set(hash, value);
 		} catch (error) {
 			// 같은 두 글자로 시작하는 다른 매체도 계속 읽는다.
@@ -111,7 +98,7 @@ function watchArea(o: Options, area: Area, root: string): InputWatch {
 	let native = (o.watchMode ?? DEFAULT_WATCH_MODE) === 'native';
 	let watcher: FSWatcher | undefined;
 	let recheck = false;
-	let directory: string | undefined;
+	let directory: { path: string; id: string } | undefined;
 	let closed = false;
 	let failed = false;
 	let initial = true;
@@ -160,13 +147,13 @@ function watchArea(o: Options, area: Area, root: string): InputWatch {
 	};
 
 	/** 폴더 자체를 읽지 못하면 그 폴더의 이전 서명을 유지한다. */
-	const inspect = (group: string, problem: (error: unknown) => void): void => {
+	const inspect = (path: string, group: string, problem: (error: unknown) => void): void => {
 		try {
-			const folder = join(root, group);
+			const folder = join(path, group);
 			const recursive = watcher && RECURSIVE;
 			const whole = recursive && (linked(folder) || (area === 'decks' && linked(join(folder, 'deck.json'))));
 			const files = recursive && !whole && (area === 'meta' || area === 'objects') ? new Map<string, string>() : undefined;
-			const next = snapshot(area, folder, group, problem, files);
+			const next = snapshot(area, path, group, problem, files);
 			if (whole) linkedGroups.set(group, null);
 			else if (files?.size) linkedGroups.set(group, files);
 			else linkedGroups.delete(group);
@@ -185,9 +172,9 @@ function watchArea(o: Options, area: Area, root: string): InputWatch {
 	};
 
 	/** 없는 뿌리를 기다리느라 상위 폴더에 재귀 감시를 걸지 않는다. */
-	const attach = (): void => {
+	const attach = (target: string): void => {
 		try {
-			const handle = watch(realpathSync(root), { recursive: RECURSIVE, persistent: false }, (_event, path) => {
+			const handle = present(() => watch(target, { recursive: RECURSIVE, persistent: false }, (_event, path) => {
 				if (closed || watcher !== handle) return;
 				if (!path || path === '.') {
 					// 이름이 없어도 앞서 대조한 입력과 같으면 뒤늦은 알림이다.
@@ -195,14 +182,19 @@ function watchArea(o: Options, area: Area, root: string): InputWatch {
 					scan(true);
 					return;
 				}
-				const [group] = path.split(/[/\\]/);
-				if (GROUPS[area].test(group)) inspect(group, fail);
-			});
+				const group = lookupGroup(area, path.split(/[/\\]/)[0]);
+				if (GROUPS[area].test(group)) scan(false, group);
+			}));
+			// 경로 확인과 설치 사이 폴더가 사라졌다면 다음 눈금에 실제 경로부터 확인한다.
+			if (!handle) return;
 			watcher = handle;
 			// macOS에서 감시를 걸자마자 쓴 파일은 첫 알림이 빠지기도 한다. 다음 눈금에 이 뿌리만 한 번 더 대조한다.
 			recheck = true;
 			handle.on('error', (error) => {
 				if (watcher === handle) fallback(error);
+			});
+			handle.on('close', () => {
+				if (watcher === handle) watcher = undefined;
 			});
 		} catch (error) {
 			fallback(error);
@@ -210,17 +202,18 @@ function watchArea(o: Options, area: Area, root: string): InputWatch {
 	};
 
 	/** 링크 하나 때문에 앞 두 글자가 같은 모든 매체를 매번 훑지 않는다. */
-	const checkLinks = () => {
+	const checkLinks = (target: string) => {
 		for (const [group, files] of linkedGroups) {
 			if (closed) return;
 			if (!files) {
-				inspect(group, fail);
+				inspect(target, group, fail);
 				continue;
 			}
 			const before = groups.get(group);
 			for (const [hash, path] of files) {
-				if (stamp(path) !== before?.get(hash)) {
-					inspect(group, fail);
+				const value = area === 'objects' ? objectStamp(target, path) : stamp(path);
+				if (value !== before?.get(hash)) {
+					inspect(target, group, fail);
 					break;
 				}
 			}
@@ -228,22 +221,28 @@ function watchArea(o: Options, area: Area, root: string): InputWatch {
 	};
 
 	/** 처음에는 알림 없이 기준을 잡는다. 한 폴더의 읽기 실패가 나머지 덱과 매체의 감시를 막지 않는다. */
-	const scan = (force = false): void => {
+	const scan = (force = false, changedGroup?: string): void => {
 		if (closed) return;
 		try {
 			const recovering = failed;
-			const current = identity(root);
-			if (current !== directory) {
+			// 같은 폴더를 다른 경로로 옮겨 다시 연결해도 재귀 감시는 새 실제 경로에 건다.
+			const path = realPath(root);
+			const id = path && identity(path);
+			const current = path && id ? { path, id } : undefined;
+			if (current?.id !== directory?.id || current?.path !== directory?.path || (current && native && !watcher)) {
 				watcher?.close();
 				watcher = undefined;
 				directory = current;
-				if (native && current) attach();
+				if (native && current) attach(current.path);
+			} else if (changedGroup && current) {
+				inspect(current.path, changedGroup, fail);
+				return;
 			} else if (!force && !recovering && (!current || (watcher && RECURSIVE))) {
-				checkLinks();
+				if (current) checkLinks(current.path);
 				return;
 			}
-			const names = current ? (present(() => readdirSync(root)) ?? []) : [];
-			const listed = new Set(names.filter((name) => GROUPS[area].test(name)));
+			const names = current ? (present(() => readdirSync(current.path)) ?? []) : [];
+			const listed = new Set(names.map((name) => lookupGroup(area, name)).filter((group) => GROUPS[area].test(group)));
 			linkedGroups.clear();
 			for (const group of groups.keys()) if (!listed.has(group)) refresh(group, new Map());
 			let ok = true;
@@ -252,9 +251,11 @@ function watchArea(o: Options, area: Area, root: string): InputWatch {
 				ok = false;
 				fail(error);
 			};
-			for (const group of listed) {
-				if (closed) return;
-				inspect(group, problem);
+			if (current) {
+				for (const group of listed) {
+					if (closed) return;
+					inspect(current.path, group, problem);
+				}
 			}
 			if (ok && recovering && !closed) {
 				failed = false;
@@ -294,7 +295,7 @@ export function watchBakeInputs(o: Options): InputWatch {
 		watchers.push(watchArea(o, 'decks', join(o.contentRoot, 'decks')));
 		watchers.push(watchArea(o, 'meta', join(o.contentRoot, 'media/meta')));
 		watchers.push(watchArea(o, 'derived', join(o.contentRoot, 'media/derived')));
-		for (const root of new Set(o.objectHomes.map((path) => resolve(path)))) {
+		for (const root of new Set(o.objectHomes)) {
 			watchers.push(watchArea(o, 'objects', root));
 		}
 		return { close, flush: () => watchers.forEach((watcher) => watcher.flush()) };

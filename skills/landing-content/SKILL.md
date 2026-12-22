@@ -1,96 +1,96 @@
 ---
 name: presentation-hub-landing-content
-description: 발표 허브에서 같은 기기의 작업 사본으로 덱·장면·테마를 고치거나 실험을 라이브에 반영할 때 쓴다. hub try부터 저장과 검사·촬영, 매체 넣기, 두 기기의 동기화와 실험 공유, 충돌 해결, 실험 보관과 복원, 직접 만든 브랜치의 hub land와 응답이 끊겼을 때의 확인까지 다룬다.
+description: Use when starting, saving, checking, sharing, landing, archiving or restoring Presentation Hub experiments, importing media, syncing devices, resolving conflicts or diagnosing an interrupted write in a content checkout.
 ---
 
-# 작업 사본에서 고치고 라이브에 반영하기
+# Edit content and land an experiment
 
-라이브는 허브가 기본 주소로 보여 주는 내용 저장소의 `main`이다. 라이브 파일을 직접 고치지 않는다. 먼저 어떤 작업 공간에서 일하는지 확인한다.
+The default hub address serves the content repository's live `main`. Leave its files untouched. Identify who manages your worktree before editing.
 
-| 작업 공간 | 파일과 커밋을 맡는 쪽 |
+| Worktree | Who saves changes |
 | --- | --- |
-| `hub try`가 내준 관리 실험 | 받은 폴더에서 파일만 고친다. 스테이징, 커밋과 브랜치 이동은 허브가 한다. |
-| 직접 만든 워크트리 | 만든 사람이 파일을 고치고 커밋한다. **이미 커밋한 내용만 반영한다.** 화면에 보이는 미저장 파일은 빠질 수 있다. |
+| Managed experiment returned by `hub try` | Edit files in the returned folder. The hub handles staging, commits and branch changes. |
+| Worktree you created yourself | You edit and commit. **Only committed changes land.** A preview may include unsaved files. |
 
-## 서버 고르기
+## Choose a server
 
-허브 서버와 같은 판의 `hub` 명령을 쓴다. `hub --help`로 사용법을 본다. 명령을 설치하지 않았으면 허브를 빌드해 둔 폴더의 `build/hub.js`를 Node로 실행한다. 브랜치를 생략하면 이때도 현재 폴더에서 실험을 찾는다.
+Use the same CLI version as the hub server. Check `hub --help`. If the command is unavailable, run the built hub's `build/hub.js` with Node from your current directory. Without a branch argument the CLI still infers the experiment from that directory.
 
-서버는 `--server`, 환경 변수 `HUB_SERVER`, 기본값 `http://127.0.0.1:3000` 순으로 고른다. 작업 사본과 전송 명령은 허브와 같은 기기에서 서버가 듣는 `127.0.0.1` HTTP 주소를 쓴다. 예를 들어 포트가 4100이면 `hub --server http://127.0.0.1:4100 try forum-2026`을 실행한다. 이후에도 같은 주소를 쓴다. 주소에 화면 경로와 인증 정보를 넣지 않는다. 서버는 별도 `ORIGIN` 없이 `HOST=127.0.0.1`과 `PORT`를 지정해 실행한다. 서버가 없거나 판이 다르면 쓰지 않는다.
+The CLI checks `--server`, then `HUB_SERVER`, then `http://127.0.0.1:3000`. Worktree and transfer commands require the local hub's HTTP address on `127.0.0.1`. For port 4100, run `hub --server http://127.0.0.1:4100 try forum-2026` and keep using that address. Omit credentials and page paths. Start the server with `HOST=127.0.0.1` and the chosen `PORT`, leaving `ORIGIN` unset. Stop if the server is unavailable or its version differs.
 
-## 관리 작업 사본에서 작성하기
+## Work in a managed experiment
 
-1. `hub try forum-2026`을 실행한다. 이름은 소문자·숫자 덩어리를 하이픈으로 잇고 64자까지 쓴다. `main`은 쓸 수 없다. 처음 여는 이름이 공유 목록에 있으면 그 커밋에서 시작한다. 새 실험을 만들 때는 쓰지 않은 이름을 고른다. 같은 이름의 관리 실험은 깨끗하거나 충돌을 푸는 중일 때 이어받는다. 직접 만든 워크트리와 이름이 겹치면 다른 이름을 고른다.
-2. 출력된 작업 사본 폴더로 이동한다. 허브가 의존성과 타입, 스킬 링크를 준비한다. `tsconfig.json`이나 무시 규칙을 보충하면 준비 커밋이 하나 생길 수 있다. 출력된 화면 주소에서 이 실험을 확인한다.
-3. 파일을 고친다. 새 덱은 `hub deck new forum`으로 만든다. 빈 `decks/forum/deck.json`에 구간을 채운다. 이미 있는 폴더를 덮어쓰지 않는다. 마지막 편집 뒤 기본 5초가 지나면 허브가 저장한다. 지금 저장하려면 `hub save`를 쓴다.
-4. `hub status`에서 저장 여부와 `HEAD`, 화면 주소, 빌드 오류와 미해결 충돌을 확인한다. 저장 중에 바꾼 파일은 다음 저장이 맡는다. `hub scenes`와 `hub themes`는 마지막 커밋의 장면·변형·입력 칸·멈춤점 수와 테마별 상태를 JSON으로 보여 준다. 방금 고친 내용으로 조회하려면 먼저 저장한다.
-5. `hub check`로 검사하고 `hub shot forum 0`으로 첫 정지 자리를 찍는다. 자리 번호는 0부터 시작하며 생략하면 0이다. 두 명령은 각각 남은 변경을 저장하고 그 커밋으로 실행한다. 출력된 커밋 id가 일치하는지 보고 PNG 파일을 확인한다. 검사 실패도 커밋은 남는다. `hub pdf forum --out talk.pdf`는 현재 파일로 직접 PDF를 만든다. 대시로 시작하는 파일은 `--out ./-talk.pdf`처럼 적는다.
-6. 확인을 마친 뒤 작업 사본에서 `hub land`를 실행한다. 변경이 남아 있으면 허브가 먼저 저장한다. 라이브와 합친 후보를 검사하므로 실험 검사에서 통과했어도 반영이 거절될 수 있다.
+1. Run `hub try forum-2026`. Use up to 64 lowercase letters and digits in groups separated by single hyphens. The name `main` is reserved. On first use a shared name starts at the tracked commit. Choose an unused name to start fresh. You can resume a managed experiment when it is clean or resolving conflicts. Choose another name if a manual worktree already uses it.
+2. Enter the printed folder and open the reported preview URL. The hub prepares dependencies, types and skill links. Adding missing ignore rules or `tsconfig.json` settings may create a setup commit.
+3. Edit the files. For a new deck, run `hub deck new forum` and fill the empty segment list in `decks/forum/deck.json`. Existing folders are protected. By default the hub saves five seconds after the last edit. Run `hub save` to save immediately.
+4. Use `hub status` to check `HEAD`, pending changes, the preview URL, build errors and unresolved conflicts. Edits during a save wait for the next one. `hub scenes` and `hub themes` report the last saved scene variants, props, beat counts and theme status as JSON. Save before querying recent edits.
+5. Run `hub check` and capture the first stop with `hub shot forum 0`. The stop index starts at zero and defaults to zero. Each command saves pending changes first and works from that commit. Compare the printed commit IDs and inspect the PNG. A failed check leaves the commit intact. `hub pdf forum --out talk.pdf` builds a PDF directly from the current files. Prefix filenames starting with a dash as in `--out ./-talk.pdf`.
+6. Run `hub land` from the worktree. It saves remaining changes and checks the candidate merged with live. The candidate can fail even after a successful experiment check.
 
-## 매체를 넣고 확인하기
+## Add media
 
-1. `hub try`가 내준 파일 편집용 실험에서 `hub status`로 저장과 충돌을 확인한다. 다른 변경을 나눠 두려면 먼저 `hub save`를 실행한다.
-2. `hub media add cover.png clip.mp4`처럼 파일을 한 개 이상 지정한다. 영상에는 `ffmpeg`가 필요하다. 같은 기기의 명령이 원본과 파생본을 넣고 서버가 메타와 관계 파일을 검증해 실험에 저장한다. 남아 있는 편집도 함께 저장되고 원래 파일명은 커밋 메시지에 남는다.
-3. 출력된 원본 `media:<sha256>`을 덱이나 장면 미리보기에 적고 `hub check`로 검사한다. 매체만 넣어도 덱에 자동으로 칸이 생기지는 않는다.
-4. 중단되거나 응답을 잃으면 현재 커밋을 확인하고 같은 파일로 `hub media add`를 같은 순서로 다시 실행한다. 확정한 목록이 다르면 거절된다. 미완료 기록이 남은 실험은 서버를 재시작해도 자동 저장·인수·따라잡기·공유·반영·버리기가 보류된다. 파일이나 기록을 지우지 않는다.
+1. In the file-editing experiment from `hub try`, confirm save and conflict status with `hub status`. Use `hub save` first to keep unrelated edits separate.
+2. Pass one or more files to `hub media add cover.png clip.mp4`. Video requires `ffmpeg`. The local command imports originals and derivatives. The server verifies metadata and relationship files and saves them with any pending edits. Original filenames appear in the commit message.
+3. Copy the returned original `media:<sha256>` into the deck or scene preview and run `hub check`. Importing alone leaves the deck unchanged.
+4. After an interruption or lost response, check the current commit and retry `hub media add` with the same files in the same order. A different list is rejected. An unfinished import blocks autosave, takeover, catchup, sharing, landing and removal across restarts. Keep all files and records intact.
 
-직접 관리하는 내용 워크트리에서는 맨 위에서 `./.hub/media-add <파일>...`를 쓴다. 이 독립 명령은 서버를 거치지 않고 파일만 만든다. 관리 실험의 저장 절차를 대신할 수 없다. 두 명령 모두 라이브에 직접 넣는 용도로 쓰지 않는다.
+In a manually linked worktree, run `./.hub/media-add <file>...` at the root. This standalone command writes files without using the server. Managed experiments need the server's save procedure. Never import directly into live.
 
-## 두 기기에서 실험 이어가기
+## Continue on another device
 
-각 기기에서 자기 허브에 연결한다. 두 허브에는 같은 내용 원격과 미디어 저장소가 설정돼 있어야 한다. 기기 경로나 원격 주소를 내용 파일에 적지 않는다.
+Use each device's own hub. Both need the same content remote and media store configured for transfers. Keep device paths and remote addresses out of content files.
 
-1. 보내는 기기의 파일 편집용 관리 실험에서 `hub share`를 실행한다. 인수한 현재 실험의 남은 변경을 저장하고 매체를 먼저 올린 뒤 같은 커밋을 공유한다. 미공유 실험은 이 기기에만 남는다. 다음 변경을 공유하려면 다시 실행한다.
-2. 받는 기기에서 `hub sync`를 실행한다. 어느 폴더에서 실행해도 라이브를 동기화한다. 이어서 `hub shared`로 마지막으로 확인한 공유 실험을 읽는다. JSON의 `experiments`에서 `name`과 `commit`을 확인한다. 목록 조회만으로 새로 가져오거나 작업 사본을 만들지는 않는다.
-3. 목록에 `forum-2026`이 있으면 `hub try forum-2026`으로 연다. 처음 열 때 그때의 추적 커밋에서 매체까지 받아 작업 사본을 만든다. 출력된 폴더로 이동하고 `hub status`의 커밋을 대조한다. 목록에 없으면 새 실험이 생길 수 있으므로 공유를 확인하기 전에는 열지 않는다. 기존 사본이 있으면 그 사본을 이어받으며 원격 판으로 덮지 않는다.
+1. In your managed file-editing experiment on the sending device, run `hub share`. It saves remaining changes, uploads media first and shares that commit. Unshared experiments stay local. Repeat when you want to share a later change.
+2. On the receiving device, run `hub sync` from any folder to sync live. Run `hub shared` and inspect `name` and `commit` under `experiments` in the JSON. This command only lists the last tracked experiments. It never refreshes them or creates a worktree.
+3. Once `forum-2026` appears, run `hub try forum-2026`. Opening an absent name may create a new experiment. The first open fetches media and creates a worktree from the tracked commit. An existing local copy takes precedence. Enter the printed folder and compare the commit from `hub status`.
 
-라이브를 바꾸면 기본 5초 뒤, 평소에는 기본 5분마다 동기화한다. 라이브 머리줄의 상태 단추에서 마지막 성공 시각과 중단 원인을 확인한다. 「지금 동기화」와 `hub sync`는 이미 실행 중이면 같은 회차에 합류한다.
+By default live sync runs five seconds after a change and every five minutes otherwise. The live header shows the last success and any reason for stopping. Sync now and `hub sync` join an active run.
 
-- **충돌.** 표시된 실험을 `hub try <이름>`으로 받아 아래 절차로 따라잡고 그 실험을 `hub land`로 반영한다. 해당 실험의 반영 전에는 동기화를 다시 눌러도 재개되지 않는다.
-- **받기·검사 실패나 저장소 연결 끊김.** 원인을 해결한 뒤 수동으로 다시 동기화한다. 라이브 쓰기 제한이 함께 있으면 변경 검토와 복구를 먼저 확인한다. 원격만 멈췄을 때는 이 기기의 저장과 반영을 계속할 수 있다.
-- **올리지 못함.** 로컬 커밋은 남는다. 라이브의 일반적인 올리기 실패는 다음 회차가 다시 시도한다. 실험을 올리지 못했으면 원격 거절 이유와 커밋을 확인한 뒤 그 실험에서 `hub share`를 다시 실행한다. 응답이 불명확하면 같은 요청을 자동 반복하거나 원격을 직접 덮지 않는다.
+- **Conflict.** Open the named experiment with `hub try <name>`, resolve conflicts below and land it with `hub land`. Sync stays paused until that experiment lands.
+- **Fetch, validation or storage failure.** Fix the cause and run sync manually. If live writes are restricted, check review and recovery first. Local saving and landing can continue when only the remote is unavailable.
+- **Upload failure.** Local commits remain. Ordinary live push failures retry next cycle. For a failed experiment share, inspect the rejection and commit before running `hub share` again in that experiment. Never blindly replay an uncertain request or overwrite the remote.
 
-## 실험에서 충돌 풀기
+## Resolve conflicts
 
-관리 작업 사본에서 `hub catchup`을 실행하면 먼저 저장한 실험에 현재 라이브를 합친다. 충돌하면 종료 코드 1과 미해결 항목을 출력한다. 자동 저장·감시 빌드가 멈추고 새 덱을 만들거나 반영할 수 없다.
+In a managed worktree, `hub catchup` saves first and merges current live into the experiment. On conflict it exits with code 1 and lists unresolved paths. Autosave and watched builds pause. Creating decks and landing are blocked.
 
-충돌 중 발표와 목록의 그림은 따라잡기 전의 덱을 보여 준다. 재시작이나 감시 한도 초과로 직전 세대를 확인할 수 없으면 503으로 멈춘다. 이때도 작업 사본에서 `hub status`로 남은 항목을 확인하고 이어서 해결할 수 있다. 작업 사본을 다시 받아야 하면 처음 쓴 이름으로 `hub try <이름>`을 실행한다.
+Preview windows and list thumbnails keep the pre-catchup deck. If a restart or watch eviction loses the previous generation, requests return 503. Continue with `hub status` in the worktree. Use the same `hub try <name>` to take it over again if needed.
 
-- 목록의 경로를 작업 사본 뿌리 기준으로 적는다. 텍스트는 충돌 표시를 지우고 내용을 고친 뒤 `hub resolve decks/forum/deck.json`으로 확정한다. 표시를 의도적으로 남길 때만 `--force`를 쓴다.
-- 한쪽을 그대로 쓰려면 `hub resolve <경로> --ours`로 실험 쪽을, `--theirs`로 처음 고른 라이브 쪽을 택한다. 삭제·바이너리·이름 변경 충돌도 각각 확정한다. 확정한 파일을 다시 고치면 다시 확정한다.
-- 미해결 항목이 0이면 `hub save`로 처음 두 커밋을 부모로 저장한다. 검사 후 다시 반영한다. 해결 중 편집을 버리고 따라잡기 직전 실험으로 돌아가려면 `hub catchup --abort`를 쓴다.
-- 기록이나 인덱스가 달라졌다고 나오면 파일과 기록을 그대로 둔다. 현재 실험과 서버 주소를 확인하고 운영자에게 알린다. Git으로 강제 저장하거나 기록을 지우지 않는다.
+1. Use paths relative to the worktree root. Remove text conflict markers, edit the file and run `hub resolve decks/forum/deck.json`. Use `--force` only to keep markers intentionally.
+2. To take one side unchanged, use `hub resolve <path> --ours` for the experiment or `--theirs` for the original live side. Resolve deletions, binaries and renames individually. Resolve again after further edits.
+3. With zero unresolved paths, use `hub save` to create a merge with the original two parents. Check and land again. To discard resolution edits and restore the pre-catchup experiment, use `hub catchup --abort`.
+4. If the index or records changed unexpectedly, preserve them and the worktree. Verify the experiment and server address and contact the operator. Avoid forced commits and manual record deletion.
 
-## 반영 대상 고르기
+## Choose the landing target
 
-- 같은 기기의 연결 워크트리 안에서는 `hub land`를 쓴다. 하위 폴더에서도 된다. 허브가 저장소와 실험 커밋을 함께 대조한다.
-- 폴더 밖에서는 `hub land study/charts`처럼 이름을 적는다. **이름을 적으면 서버 쪽 브랜치를 고른다.** 서버가 원하는 브랜치를 가리키는지 확인한다. 테일넷에서는 허브의 HTTPS 주소(`*.ts.net`)와 실험 이름을 함께 지정한다. 이 명령은 다른 기기의 로컬 파일이나 커밋을 서버로 보내지 않는다.
+- Run `hub land` inside a linked worktree on the same device, including from a subdirectory. The hub compares both the repository and experiment commit.
+- Outside the worktree, use a name as in `hub land study/charts`. **A named branch selects the server's branch.** Verify it points to the intended commit. On a tailnet specify both the hub HTTPS address (`*.ts.net`) and the experiment name. This command cannot transfer local files or commits from another device.
 
-## 결과 확인하기
+## Check the result
 
-| 명령이 알린 결과 | 다음 행동 |
+| Result | Follow-up |
 | --- | --- |
-| 반영했거나 이미 포함되어 있다 | 표시한 라이브 `HEAD`를 확인한다. 이미 포함된 실험은 다시 게시하지 않는다. |
-| 서버에 연결할 수 없거나 판이 다르다 | 서버가 켜져 있는지, 주소와 CLI·서버 판이 맞는지 확인한다. 이 단계에서는 반영 요청을 보내지 않는다. |
-| 저장소나 커밋이 다르다 | 실험 폴더와 서버가 가리키는 내용 저장소, 실험의 최신 커밋을 다시 확인한다. 이름만 지정해 대조를 건너뛰지 않는다. |
-| 충돌하거나 검사를 통과하지 못했다 | 관리 실험은 `hub catchup`으로 충돌을 풀거나 `hub check`의 오류를 고친다. 직접 만든 워크트리는 만든 사람이 라이브와의 충돌을 해결하고 의도한 변경을 커밋한다. 내용 폴더의 `.hub/check`로 의존성·잠금 파일, 장면·테마·타입·매체를 확인하고 덱의 형식과 장면 칸은 덱 작성 스킬의 「검사」를 따른다. 수정한 커밋을 확인한 뒤 다시 요청한다. |
-| `hub try`로 실험을 만드는 도중 쓰기 권한이 사라졌다 | 생성된 폴더와 브랜치를 그대로 두고 관리자에게 알린다. 인계가 끝나기 전에는 그 폴더에서 편집을 시작하지 않는다. `hub try`로 공용 훅을 다시 설치할 수 없다. |
-| 실험의 편집권이나 쓰기 허가가 달라졌다 | 작업 사본과 미저장 파일을 그대로 둔다. 훅·쓰기 표시나 중단 기록을 직접 바꾸지 않는다. 따라잡기가 멈췄다면 실험의 Git 디렉터리 안에 있는 `hub-catchup.json`과 `hub-restore`도 보존한다. 관리자가 기존 등록과 훅, 편집 주체를 확인한 뒤 `hub status`로 이미 저장된 커밋과 남은 변경부터 대조한다. |
-| 실험 명령의 결과를 확인하지 못했다 | `hub status`에서 현재 커밋, 미저장 변경과 미해결 항목부터 확인한다. 인수 직후 폴더를 모른다면 같은 서버와 실험 이름을 확인한다. |
-| 커밋이 이동한 뒤 게시 전에 파일이 다시 바뀌었다 | 반영 명령을 반복하지 않는다. 라이브 `HEAD`를 확인하고 덱 목록에서 그 뒤에 저장된 변경을 검토한다. |
-| 라이브에 외부 변경이나 중단 기록이 있다 | 라이브 덱 목록의 검토 상태를 확인한다. 확인하지 않은 변경을 버리거나 중단 기록을 지우지 않는다. |
-| 반영 응답을 5분 안에 받지 못했거나 결과를 확인할 수 없다 | **자동으로 재시도하지 않는다.** 이미 브랜치가 이동했을 수 있다. 라이브 `HEAD`와 복구 상태를 먼저 확인한다. 중단 원인을 없애고 실험 브랜치가 원하는 커밋을 가리키는지 확인한 뒤 같은 `hub land`를 다시 실행하면 복구부터 진행한다. 조회만으로는 복구하지 않는다. 서버 시작 중 복구가 막혔다면 원인을 없앤 뒤 서버를 다시 시작한다. |
+| Landed or already included | Verify the reported live `HEAD`. An included experiment needs no further publication. |
+| Server unavailable or version mismatch | Check the running server, address and versions. The CLI stops before sending a landing request. |
+| Repository or commit mismatch | Compare the worktree's repository and latest commit with the server. Keep the checkout checks in place. |
+| Merge or validation failed | Use `hub catchup` or fix `hub check` errors. For a manual worktree resolve conflicts with live, commit the intended changes and use `./.hub/check` for dependencies, lockfile, scenes, themes, types and media. Follow the deck authoring skill for structure and scene props. Confirm the corrected commit before retrying. |
+| Write permission lost while creating an experiment | Preserve the folder and branch and contact the operator. Wait for takeover to finish before editing. `hub try` cannot reinstall shared hooks. |
+| Editor or write permission changed | Keep the worktree, unsaved files, hooks, write markers and interruption records. Preserve `hub-catchup.json` and `hub-restore` in the experiment's Git directory during interrupted catchup. Once the operator verifies registration, hooks and editor identity, compare the saved commit and pending changes with `hub status`. |
+| Experiment command result unknown | Check the commit, unsaved changes and unresolved paths with `hub status`. If takeover did not return a folder, confirm the server and experiment name. |
+| Files changed after the commit moved but before publication | Avoid repeating the landing command. Check live `HEAD` and review subsequent changes in the deck list. |
+| External live edits or interrupted write | Check review status in the live deck list. Preserve unreviewed changes and interruption records. |
+| Landing response missing after five minutes or outcome unknown | **Never retry automatically.** The branch may already have moved. Check live `HEAD` and recovery status first. Fix the cause, confirm the expected experiment commit and repeat the same `hub land` to run recovery first. Reads alone cannot recover a write. If startup recovery was blocked, fix the cause and restart the server. |
 
-반영되면 열어 둔 라이브 덱 목록이 바뀐다. 발표 중인 창은 처음 연 내용을 유지한다. 새 내용을 확인하려면 목록에서 발표를 새 창으로 연다. 발표자 보기를 함께 쓴다면 발표를 마친 뒤 두 창을 함께 다시 연다.
+After landing, an open live deck list updates. A running presentation keeps its original version. Open a new presentation from the list to inspect the change. If using presenter view, finish the talk and reopen both windows together.
 
-## 관리 실험을 버리고 되살리기
+## Archive and restore an experiment
 
-버리면 이 기기의 작업 폴더가 없어진다. 반영만 끝내려면 `hub land`에서 멈춘다. 직접 만든 워크트리에는 이 절차를 쓰지 않는다.
+Dropping a managed experiment removes this device's worktree. Stop after `hub land` if you only intend to publish. Manual worktrees are outside this procedure.
 
-1. 작업자와 편집기를 모두 멈춘다. 아직 열어 둔 파일에 뒤늦게 쓰면 마지막 변경이 빠질 수 있다. 무시한 파일은 보관되지 않으므로 필요한 원본은 먼저 따로 둔다. 따라잡기와 매체 추가를 마치고, 동기화 충돌을 풀기 위해 생긴 실험은 먼저 반영한다.
-2. 같은 기기의 허브에서 `hub drop forum-2026 --preview`를 실행한다. 현재 관리 사본 안에서는 이름을 생략할 수 있다. 쓰는 주체, 남은 변경 경로, 라이브에 반영되지 않은 커밋 수와 공유 커밋을 대조한다. 결과가 예상과 다르면 멈춘다.
-3. **이 기기에서만 버리려면** `hub drop forum-2026`에서 확인한 실험 이름을 입력한다. 비대화식으로는 방금 확인한 값으로 `hub drop forum-2026 --confirm <토큰>`을 쓴다. 새 저장으로 확인 값이 바뀌면 처음부터 다시 살핀다.
-4. **공유 브랜치까지 지우기로 따로 확인한 경우에만** 3번 대신 `hub drop forum-2026 --confirm <토큰> --delete-remote <원격 커밋>`을 쓴다. 표시된 전체 원격 커밋을 넣는다. 이 기기에 보관한 뒤 공유 삭제만 실패해도 종료 코드가 1이다. 원격 매체는 그대로다. 응답을 잃어도 삭제를 반복하지 않는다.
-5. 작업 사본 밖에서 같은 서버의 `hub restore`로 보관 목록을 확인한다. 되살리려면 목록에 나온 `hub restore <보관 ref> <보관 커밋>`을 그대로 실행한다. 기존 실험을 덮지 않는다. 복원된 실험을 `hub try forum-2026`으로 인수한 뒤 출력된 폴더에서 `hub status`로 확인한다.
+1. Stop all editors and writers. A late write can miss the archive. Save any needed ignored files separately. Finish catchup and media imports first. Land any experiment created to resolve a sync conflict.
+2. Run `hub drop forum-2026 --preview` on the hub device. Inside the managed worktree you can omit the name. Check the writer, remaining changed paths, number of commits outside live and shared commit. Stop on any mismatch.
+3. **For local removal only**, run `hub drop forum-2026` and type the confirmed name. For a noninteractive run use `hub drop forum-2026 --confirm <token>` with the reviewed token. Repeat the preview if a save changes the token.
+4. **Only after separate approval to delete the shared branch**, replace step 3 with `hub drop forum-2026 --confirm <token> --delete-remote <remote-commit>`. Use the full remote commit from the preview. The command exits with code 1 even if only remote deletion failed after local archival. Remote media remain intact. Never repeat a deletion after losing the response.
+5. From outside the worktree, run `hub restore` against the same server to list archives. Use the exact `hub restore <archive-ref> <archive-commit>` from the list. Restoration never overwrites another experiment. Take over the restored copy with `hub try forum-2026` and run `hub status` in the printed folder.
 
-보관본은 30일을 넘으면 자동 정리 대상이다. 라이브 머리줄 「정리 기록」에서 이 기기가 실제로 지운 항목과 시각을 확인한다. 보관이 중단됐거나 목록에서 찾을 수 없으면 폴더와 기록을 보존하고 운영자에게 알린다.
+Archives become eligible for automatic cleanup after 30 days. Check cleanup history in the live header for actual removal times and items on this device. For interrupted or missing archives, preserve the folder and records and contact the operator.

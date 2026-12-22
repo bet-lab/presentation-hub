@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 // 환경 변수에서 허브의 설정을 읽는다. 경로는 모두 실제 경로로 푼다(심볼릭 링크, 상대 경로, 끝 슬래시를 정리한다).
@@ -105,10 +105,11 @@ const realPathLoose = (path: string): string => {
 
 const resolveContentRoot = (env: NodeJS.ProcessEnv, hubRoot: string, cwd: string): string => {
 	const given = env.PRESENTATION_CONTENT;
-	const wanted = given === undefined || given === '' ? join(hubRoot, 'examples/content') : resolve(cwd, given);
+	// 폴더 링크 뒤의 ..는 그 링크를 따라간 뒤에 해석해야 한다.
+	const wanted = !given ? join(hubRoot, 'examples/content') : isAbsolute(given) ? given : cwd + sep + given;
 	let real: string;
 	try {
-		real = realpathSync(wanted);
+		real = realpathSync.native(wanted);
 	} catch (cause) {
 		throw new Error(`내용 폴더가 없다: ${wanted}`, { cause });
 	}

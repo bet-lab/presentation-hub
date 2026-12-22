@@ -1,12 +1,14 @@
 /** 실제 빌더와 저장소를 함께 돌린다. 브라우저 비교 결과만 고정해 저장과 게시 순서를 제어한다. */
 import { spawnSync } from 'node:child_process';
-import { readdirSync, readlinkSync, writeFileSync } from 'node:fs';
-import { readFile, readlink, realpath, rename, stat, symlink, unlink, utimes, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { readdirSync, readlinkSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdir, readFile, readlink, realpath, rename, stat, symlink, unlink, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { expect, it, type TestContext } from 'vitest';
+import { expect, it, vi, type TestContext } from 'vitest';
 import { bakePorts } from '../../src/apps/cli/bake-ports.ts';
 import { listDecks } from '../../src/slices/deck-catalog/index.server.ts';
 import { bakeCandidates, objectHomes, openMediaShelf } from '../../src/slices/media/index.server.ts';
+import * as watcher from '../../src/slices/stage-build/bake-watch.server.ts';
 import { createLiveBakes, type LiveVerifier } from '../../src/slices/stage-build/index.server.ts';
 import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
 import { BUILDER, HUB, copyExampleContent, tempDir } from '../helpers/build.ts';
@@ -110,6 +112,43 @@ it('마지막 매체 확인에서 C로 저장하면 B를 게시하지 않고 A�
 	expect(final).not.toBe(first);
 	expect([...seen].every((name) => name === first || name === final)).toBe(true);
 	expect(await readFile(join(dir, 'latest/deck.html'), 'utf8')).toContain('"title":"C"');
+});
+
+it('마지막 확인 뒤 같은 파일이 매체 뿌리를 벗어나면 감시 알림 전에도 B 대신 A를 지킨다', async (ctx) => {
+	const watch = watcher.watchBakeInputs;
+	let hold = true;
+	const delayed = vi.spyOn(watcher, 'watchBakeInputs').mockImplementation((o) => watch({
+		...o, onChange(change) {
+			if (!hold || change.kind !== 'media') o.onChange(change);
+		}
+	}));
+	ctx.onTestFinished(() => { delayed.mockRestore(); });
+	const { file, dir, media, status, roots } = await start(ctx);
+	const first = await readlink(join(dir, '.current'));
+	const bytes = '<svg xmlns="http://www.w3.org/2000/svg" width="21" height="21"/>';
+	const hash = createHash('sha256').update(bytes).digest('hex');
+	const group = join(roots.contentRoot, 'media/objects', hash.slice(0, 2));
+	const outside = join(roots.contentRoot, 'outside');
+	await mkdir(group, { recursive: true });
+	await writeFile(join(group, hash), bytes);
+	let moved = false;
+	media.check = async () => {
+		if (moved || !readdirSync(dir).some((name) => name.startsWith('.next-'))) return;
+		renameSync(group, outside);
+		symlinkSync(outside, group, 'dir');
+		moved = true;
+	};
+	writeFileSync(file, deck('B').replace(image, hash));
+	await expect.poll(() => moved, wait).toBe(true);
+	await expect.poll(async () => (await status()).state, wait).toBe('failed');
+	expect(await readlink(join(dir, '.current'))).toBe(first);
+	expect(await readFile(join(dir, 'last-passed/deck.html'), 'utf8')).toContain('"title":"A"');
+	hold = false;
+	await unlink(group);
+	await rename(outside, group);
+	writeFileSync(file, deck('C').replace(image, hash));
+	await expect.poll(async () => (await status()).state, wait).toBe('ready');
+	expect(await readFile(join(dir, 'last-passed/deck.html'), 'utf8')).toContain('"title":"C"');
 });
 
 it('운영 중 같은 크기로 손상된 ZIP을 목록 요청 없이 알리고 누락 파일도 다시 굽는다', async (ctx) => {

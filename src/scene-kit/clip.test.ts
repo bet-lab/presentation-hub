@@ -132,6 +132,18 @@ describe('followClip 의 follow', () => {
 		clip.stop();
 	});
 
+	it('첫 프레임을 읽은 뒤 이미 오류가 난 영상은 다시 탐색하거나 보이지 않는다', async () => {
+		const video = stubVideo(seeks);
+		const clip = followClip(video, '/media/clip.webm');
+		await clip.read;
+		const show = vi.fn();
+		Object.defineProperty(video, 'error', { value: { code: 3 } });
+		await expect(clip.follow(2, true, show)).rejects.toThrow('영상을 읽지 못했다');
+		expect(seeks).toEqual([]);
+		expect(show).not.toHaveBeenCalled();
+		clip.stop();
+	});
+
 	it('재생 시각을 맞추다가 탐색 자체가 거절되어도 준비 약속으로 실패를 알린다', async () => {
 		const video = stubVideo(seeks);
 		const clip = followClip(video, '/media/clip.webm');
@@ -286,6 +298,52 @@ describe('멈춘 자리로 탐색한다', () => {
 	it('프레임 콜백은 탐색을 건 뒤에 건다', async () => {
 		const { fake } = await jumped(2);
 		expect(fake.log.slice(-3)).toEqual(['pause', 'seek 2', 'frame-callback']);
+	});
+
+	it('등장할 때는 흐르는 입력도 첫 탐색 한 번을 함께 기다린 뒤 마지막 입력만 영상을 보인다', async () => {
+		const fake = fakeVideo(4);
+		const clip = followClip(fake.video, 'clip.mp4');
+		const show = vi.fn();
+		const first = clip.follow(0, false);
+		const requests = [clip.follow(4.125, true, () => show('처음'))];
+		await passFrames(1);
+		for (const at of [4.14, 4.16, 4.18]) {
+			requests.push(clip.follow(at, true, () => show(at)));
+			await passFrames(1);
+		}
+		expect(fake.log.filter((item) => item.startsWith('seek'))).toEqual(['seek 0.125']);
+		expect(fake.log).not.toContain('play');
+		fake.present(0);
+		fake.finishSeek();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(show).not.toHaveBeenCalled();
+		fake.present(0.125);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(show).toHaveBeenCalledExactlyOnceWith(4.18);
+		expect(fake.video.paused).toBe(false);
+		clip.stop();
+		await passFrames(2);
+		await Promise.all([first, ...requests]);
+	});
+
+	it('등장을 취소하면 늦은 프레임은 버리고, 재진입 때 프레임 콜백이 없어도 한 번 보인다', async () => {
+		const fake = fakeVideo(4);
+		const clip = followClip(fake.video, 'clip.mp4');
+		const show = vi.fn();
+		const first = clip.follow(2, true, () => show('취소'));
+		await passFrames(1);
+		const hidden = clip.follow(0, false);
+		const again = clip.follow(3, false, () => show('다시'));
+		await passFrames(1);
+		fake.present(2);
+		fake.finishSeek();
+		await passFrames(3);
+		expect(show).not.toHaveBeenCalled();
+		await passFrames(1);
+		await Promise.all([first, hidden, again]);
+		expect(show).toHaveBeenCalledExactlyOnceWith('다시');
+		expect(fake.video.paused).toBe(true);
+		clip.stop();
 	});
 
 	it('이동을 바꾸면 앞 탐색은 끝내고 새 자리의 프레임만 기다린다', async () => {

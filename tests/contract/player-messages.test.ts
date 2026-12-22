@@ -81,8 +81,11 @@ describe('허브 화면과 플레이어의 메시지', () => {
 
 	it('공통 미리보기의 눈금을 올릴 때 전달하고 눈금이 없는 경우와 요청에 없는 경우를 구분한다', () => {
 		const card = { id: 'card--long', js: GEN + '/scenes/card.js', css: [], preview: { title: '공통' } };
-		const sent = loadMessage(4, { ...card, beats: [0.2, 0.8, 1] }, {});
-		expect(readHubMessage(sent, BASE)).toMatchObject({ beats: [{ value: 0.2 }, { value: 0.8 }, { value: 1 }] });
+		const sent = loadMessage(4, { ...card, beats: [0.2, 0.8, 1] }, {}, 0.85);
+		expect(readHubMessage(sent, BASE)).toMatchObject({
+			beats: [{ value: 0.2 }, { value: 0.8 }, { value: 1 }],
+			input: { progress: { value: 0.85 }, time: { seconds: 0 }, seed: { value: 0 } }
+		});
 		expect(readHubMessage(loadMessage(5, { ...card, beats: null }, {}), BASE)).toMatchObject({ beats: [] });
 		expect(readHubMessage(loadMessage(6, card, {}), BASE)).toMatchObject({ beats: null });
 		for (const beats of [null, '1', [0, 1], [0.2], [NaN, 1], [0.7, 0.2, 1], [1, 1]]) {
@@ -166,6 +169,19 @@ describe('허브 화면과 플레이어의 메시지', () => {
 		const none: unknown = Reflect.get(without, 'theme');
 		if (typeof none !== 'object' || none === null) throw new Error('load 의 테마 자리를 읽지 못했다');
 		expect(kindOf(none)).toBe('NoTheme');
+	});
+
+	it('장면 화면은 load의 번호를 담은 테마·글꼴 알림도 읽는다', () => {
+		const notices: PlayerReplyJson[] = [
+			{ type: 'theme-unavailable', seq: 2, theme: 'default' },
+			{ type: 'font-unavailable', seq: 2, theme: 'default', fonts: ['https://hub.test/type.woff2'] }
+		];
+		expect(notices.map(readPlayerReply)).toEqual(notices);
+		for (const notice of notices) {
+			expect(readPlayerReply({ ...notice, seq: -1 })).toBeNull();
+			expect(readPlayerReply({ ...notice, theme: null })).toBeNull();
+		}
+		expect(readPlayerReply({ ...notices[1], fonts: [123] })).toBeNull();
 	});
 
 	it('플레이어를 넣은 화면은 deck·key·theme 의 답 여섯 가지를 모두 읽고, load 의 답은 읽지 않는다', () => {

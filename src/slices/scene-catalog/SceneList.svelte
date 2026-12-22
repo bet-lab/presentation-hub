@@ -42,6 +42,9 @@
 
 	let live = $state<ScreenBuildJson | null>(null);
 	let interactive = $state(false);
+	// 첫 응답이 오기 전에 목록 그림이 무대의 테마와 글꼴을 받을 연결을 차지하지 않게 한다.
+	let picturesEnabled = $state(false);
+	const enablePictures = () => { picturesEnabled = true; };
 
 	// 작업 공간의 알림과 그림은 같은 접두사를 쓴다. 첫 인사 뒤 같은 세대가 다시 와도 그림을 새로 받는다.
 	let revision = $state(0);
@@ -109,6 +112,9 @@
 	onMount(() => {
 		// 서버가 그린 단추를 너무 일찍 눌러 선택을 잃지 않게 한다. 첫 그림도 그 뒤에 청한다.
 		interactive = true;
+		// 플레이어 문서를 받지 못해 응답이 없어도 목록은 쓸 수 있어야 한다.
+		const fallback = window.setTimeout(enablePictures, 15_000);
+		return () => window.clearTimeout(fallback);
 	});
 </script>
 
@@ -118,7 +124,7 @@
 		data-testid="scene-list" data-generation={stage.generation?.id ?? ''}
 	>
 		{#if current}
-			<SceneGrid {scenes} {current} {errors} {choose} {thumbnailUrl} {interactive} />
+			<SceneGrid {scenes} {current} {errors} {choose} {thumbnailUrl} {interactive} {picturesEnabled} />
 		{:else}
 			<div class="flex flex-col items-start gap-1 p-pane">
 				<p class="text-sm text-balance">장면이 없습니다.</p>
@@ -146,6 +152,6 @@
 		</details>
 	{/if}
 	{#if current && stage.generation}
-		<SceneComparison generation={stage.generation} {current} {choose} />
+		<SceneComparison generation={stage.generation} {current} {choose} onPreview={enablePictures} />
 	{/if}
 </div>

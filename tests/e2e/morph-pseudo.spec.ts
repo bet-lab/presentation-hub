@@ -1,0 +1,131 @@
+/** 눈에 보이는 가상 요소는 포인터 이벤트나 실제 DOM 자식 없이도 앵커를 가릴 수 있다. */
+import { expect, test, type Frame } from '@playwright/test';
+import { PNG } from 'pngjs';
+import { copyExampleContent } from '../helpers/build.ts';
+import { startHub, type Hub } from '../helpers/hub.ts';
+import { morphContent } from '../helpers/morph.ts';
+
+let content: Awaited<ReturnType<typeof copyExampleContent>>;
+let hub: Hub;
+test.beforeAll(async () => {
+	test.setTimeout(120_000);
+	content = await copyExampleContent();
+	await morphContent(content.root);
+	hub = await startHub({ content: content.root, env: { HUB_TEST_PAGES: '1' } });
+	const list = await fetch(hub.url + '/decks.json');
+	expect(list.ok).toBe(true);
+	await list.body?.cancel();
+});
+test.afterAll(async () => {
+	await hub?.close();
+	await content?.cleanup();
+});
+
+declare global {
+	interface Window {
+		__maskTime: number;
+		__maskReports: unknown[];
+	}
+}
+
+async function advance(frame: Frame, ms: number) {
+	await frame.evaluate(async (delta) => {
+		const tick = () => new Promise<void>((done) => requestAnimationFrame(() => done()));
+		await tick();
+		await tick();
+		window.__maskTime += delta;
+		await tick();
+		await tick();
+	}, ms);
+}
+
+// 제목의 왼쪽부터 지정한 너비만큼 파란 덮개가 있다. 나머지 부분은 빨간 배경과 흰 글자다.
+const cases = [
+	['조상', '.wrap::after', '', 200],
+	['앞에 쌓인 조상의 첫 자식', '.wrap::before', '', 200],
+	['빈 형제', '.zero::after', 'width:200px;height:90px', 200],
+	['무대에 고정한 면', '.zero::after', 'position:fixed;left:120px;top:160px;width:200px;height:90px', 200],
+	['절반 너비의 면', '.wrap::after', 'width:50%', 100],
+	['제자리로 옮긴 면', '.wrap::after', 'left:100%;width:100%;translate:-100% 0', 200],
+	['끝에 닿는 장식', '.wrap::after', 'left:100%;width:20px', 0],
+	['옆으로 옮긴 장식', '.wrap::after', 'transform:translateX(210px)', 0],
+	['투명한 면', '.wrap::after', 'background:transparent', 0],
+	['보이지 않는 면', '.wrap::after', 'opacity:0', 0],
+	['빈 형제 안에 잘린 면', '.clipped::after', 'width:200px;height:90px', 0],
+	['뒤에 놓인 첫 자식', '.wrap::before', 'z-index:auto', 0],
+	['뒤에 놓인 마지막 자식', '.wrap::after', 'z-index:-1', 0],
+	['뒤에 놓인 형제', '.under::after', '', 0]
+] as const;
+
+test.use({ viewport: { width: 1280, height: 720 } });
+for (const [name, selector, rules, width] of cases) {
+	test(name + (width ? '에 가린 제목만 원본에 남긴다' : ' 때문에 모핑을 포기하지 않는다'), async ({ page }) => {
+		await page.addInitScript(() => {
+			window.__maskTime = 1000;
+			performance.now = () => window.__maskTime;
+			window.__maskReports = [];
+			window.addEventListener('message', (event) => {
+				if (event.source === document.querySelector('iframe')?.contentWindow &&
+					event.origin === location.origin && event.data?.type === 'transition') window.__maskReports.push(event.data);
+			});
+		});
+		await page.goto(hub.url + '/test-pages/embed?deck=dom-move&at=1');
+		await expect(page.getByTestId('embed-stop')).toHaveAttribute('data-at', '1');
+		const player = page.locator('iframe');
+		await player.evaluate((el: HTMLElement) => {
+			el.style.cssText = 'position:fixed;left:0;top:0;width:1280px;height:720px;max-width:none;max-height:none;transform:none';
+		});
+		const frame = await (await player.elementHandle())?.contentFrame();
+		if (!frame) throw new Error('무대 문서가 없다');
+		await frame.addStyleTag({ content: `
+			.wrap { position:absolute; left:120px; top:160px; width:200px; height:90px }
+			.zero, .clipped, .under { position:absolute; inset:0 }
+			.zero, .clipped { width:0; height:0; z-index:1 }
+			.clipped { overflow:hidden }
+			.under { z-index:-1 }
+			${selector} { content:""; position:absolute; inset:0; background:#0055cc; pointer-events:none; z-index:1; ${rules} }
+		` });
+		const titles = frame.locator('.ph-stage [data-anchor="heading"]');
+		await expect(titles).toHaveCount(2);
+		await titles.evaluateAll((nodes) => {
+			for (const title of nodes) {
+				const parent = document.createElement('div');
+				parent.className = 'wrap';
+				title.before(parent);
+				parent.append(title);
+				title.setAttribute('style', 'position:absolute;inset:0;width:200px;height:90px;font:36px/1.2 sans-serif;background:#cd3000;color:white');
+				title.textContent = '목표';
+				for (const name of ['zero', 'clipped', 'under']) {
+					const sibling = document.createElement('div');
+					sibling.className = name;
+					parent.append(sibling);
+				}
+			}
+		});
+		await page.locator('[data-slot="covered-frame-cover"]').focus();
+		await page.keyboard.press('ArrowRight');
+		await expect.poll(() => page.evaluate(() => window.__maskReports.length)).toBe(1);
+		const mark = frame.locator('[data-morph-anchor="mark"][data-morph-side="leaving"]');
+		const x = await mark.evaluate((el) => el.getBoundingClientRect().left);
+		for (const delta of [0, 1, 499]) {
+			await advance(frame, delta);
+			const pixels = PNG.sync.read(await page.screenshot({ clip: { x: 120, y: 160, width: 200, height: 90 } }));
+			let covered = 0;
+			for (let i = 0; i < pixels.data.length; i += 4) {
+				const [r, g, b] = pixels.data.subarray(i, i + 3);
+				if (r === 0 && g === 85 && b === 204) covered++;
+			}
+			expect(covered).toBe(width * 90);
+		}
+		expect(await mark.evaluate((el) => el.getBoundingClientRect().left)).toBeLessThan(x);
+		expect(await page.evaluate(() => window.__maskReports)).toMatchObject([{
+			actual: 'morph', matched: width ? ['mark'] : ['heading', 'mark'],
+			excluded: width ? [{ name: 'heading', reason: expect.stringMatching(/가상 요소/) }] : []
+		}]);
+		await expect(frame.locator('[data-morph-anchor="heading"]')).toHaveCount(width ? 0 : 2);
+		await expect(titles.first()).toHaveCSS('opacity', width ? '1' : '0');
+		await page.keyboard.press('ArrowLeft');
+		await expect(frame.locator('.ph-morph')).toHaveCount(0);
+		await expect(titles.first()).toHaveCSS('opacity', '1');
+	});
+}
