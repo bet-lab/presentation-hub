@@ -62,8 +62,7 @@ export function printedInks(page: PrintedPage): Inks {
 		const clipped = Bounds.of([box])?.clip(width, height);
 		if (clipped) text.set(color, (text.get(color) ?? 0) + clipped.width * clipped.height);
 	}
-	for (const { box, color, area } of [...fills, ...lines]) {
-		if (box.width >= width && box.height >= height && box.x <= 0 && box.y <= 0) continue;
+	for (const { color, area } of [...fills, ...lines]) {
 		if (area > 0) fill.set(color, (fill.get(color) ?? 0) + area);
 	}
 	return Inks.of(background ?? '#ffffff', width * height, text, fill);

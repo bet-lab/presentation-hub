@@ -1,4 +1,5 @@
 import { AnnotationMode, OPS, Util, type PDFDocumentProxy, type PDFPageProxy, type PageViewport } from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { coversPage } from './measure.values.ts';
 import { bounds, finite, intersect, paths, rectangle, region, segment, type Matrix } from './pdf-geometry.server.ts';
 import { move, showText, textState } from './pdf-text.server.ts';
 import type { PdfPage } from './pdf.server.ts';
@@ -108,7 +109,7 @@ export async function operators(page: PDFPageProxy, viewport: PageViewport, visi
 							const part = region(path, clip);
 							if (part) {
 								result.fills.push({ ...part, color: fill });
-								if (part.area > largest && part.area >= width * height * (1 - 1e-6)) {
+								if (part.area > largest && coversPage(viewport, part.area)) {
 									largest = part.area;
 									result.background = fill;
 								}
