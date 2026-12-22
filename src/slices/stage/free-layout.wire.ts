@@ -16,6 +16,7 @@ export type LayoutCommandJson = v.InferOutput<typeof command>;
 export type LayoutReceiptJson = Omit<LayoutCommandJson, 'type' | 'pick' | 'grid' | 'rect'> & { type: 'free-layout-drawn' };
 
 export function readLayoutCommand(data: unknown): LayoutCommandJson | null {
+	if (!data || typeof data !== 'object' || !('type' in data) || data.type !== 'free-layout-tool') return null;
 	const read = v.safeParse(command, data);
 	if (!read.success || read.output.load > read.output.seq || (read.output.pick === null && read.output.rect)) return null;
 	return read.output;

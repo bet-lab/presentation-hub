@@ -42,7 +42,7 @@
 	}
 </script>
 
-<div data-slot="free-layout-tools" role="group" aria-label="자유 배치" class="flex min-w-0 flex-wrap items-center gap-1.5 text-xs">
+<div data-slot="free-layout-tools" role="group" aria-label="자유 배치" class="@container flex min-w-0 flex-wrap items-center gap-1.5 text-xs">
 	<select
 		class="h-control w-36 min-w-0 max-w-full truncate rounded-md border border-input bg-background px-2 text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
 		aria-label="상자 선택" disabled={locked || !boxes.length} value={selection.pick ?? ''}
@@ -60,12 +60,12 @@
 	<Button variant="outline" aria-label="앞으로 가져오기" title="앞으로 가져오기"
 		disabled={locked || selection.pick === null || !Array.isArray(view.segment?.props.boxes) || selection.pick >= view.segment.props.boxes.length - 1}
 		onclick={() => controls?.layer(1)}><BringToFront /></Button>
-	<div class="flex min-w-0 flex-wrap gap-1.5">
+	<div class="grid min-w-0 grid-cols-2 gap-1.5 @md:grid-cols-4">
 		{#each fields as [field, name] (field)}
-			<label class="flex items-center gap-1 whitespace-nowrap text-muted-foreground">
+			<label class="flex items-center justify-end gap-1 whitespace-nowrap text-muted-foreground">
 				{field === 'x' ? 'X' : field === 'y' ? 'Y' : name}
 				<Input type="number" step="any" aria-label={name} disabled={locked || !rect}
-					class="w-16 px-1.5 text-foreground tabular-nums"
+					class="w-20 px-1.5 text-foreground tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
 					value={rect && Number(rect[field].toFixed(2))}
 					onchange={(event) => edit(event.currentTarget, field)}
 					onkeydown={(event) => {

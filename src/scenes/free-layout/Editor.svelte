@@ -31,6 +31,7 @@
 				data-layout-handle={corner}
 				style:left={corner.endsWith('e') ? '100%' : '0'}
 				style:top={corner.startsWith('s') ? '100%' : '0'}
+				style:margin="{-5 / tool.scale}px"
 				style:width="{10 / tool.scale}px"
 				style:height="{10 / tool.scale}px"
 				style:border-width="{2 / tool.scale}px"
@@ -61,6 +62,5 @@
 	.handle {
 		background: var(--color-slide-bg);
 		border: solid var(--color-accent);
-		transform: translate(-50%, -50%);
 	}
 </style>

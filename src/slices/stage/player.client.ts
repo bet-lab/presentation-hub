@@ -423,7 +423,11 @@ export function createPlayer(o: PlayerOptions): Player {
 		if (editor) {
 			const command = readLayoutCommand(event.data);
 			if (command) {
-				if (command.document === editor && decks.layoutTool(command)) o.win.parent.postMessage(layoutReceipt(command), event.origin);
+				if (command.document === editor) {
+					void decks.layoutTool(command).then((drawn) => {
+						if (drawn && command.document === editor) o.win.parent.postMessage(layoutReceipt(command), event.origin);
+					});
+				}
 				return;
 			}
 		}

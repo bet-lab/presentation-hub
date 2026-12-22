@@ -93,7 +93,7 @@ export type DeckPosition = { readonly at: number; readonly total: number; readon
 
 export type DeckPlayer = {
 	preview(request: PreviewRequest): void;
-	layoutTool(command: LayoutCommandJson): boolean;
+	layoutTool(command: LayoutCommandJson): Promise<boolean>;
 	/**
 	 * 새 deck. 번호는 플레이어가 이미 보았다. 처음 자리가 덱 밖이면 거절한다(허브가 보낸 deck). outside 가 first 면 거절하지 않고
 	 * 첫 자리에서 연다(주소의 해시로 받은 자리)
