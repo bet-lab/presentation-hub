@@ -5,17 +5,18 @@
 	import * as Menu from '$hub-ui/ui/dropdown-menu/index.ts';
 	import * as Dialog from '$hub-ui/ui/dialog/index.ts';
 	import { Textarea } from '$hub-ui/ui/textarea/index.ts';
-	import { createRequestClient, type RequestClient, type RequestState } from './request.client.ts';
+	import { createRequestClient, type KeepDrafts, type RequestClient, type RequestState } from './request.client.ts';
 	import { atPin, pinIssue, pinLabel, positionOfPin, stopOf, type PinView, type Position, type PinTarget, type Region } from './pin.client.ts';
 	import PinOverlay from './PinOverlay.svelte';
 
-	let { view, address, save, offline, busy, select, flush, dirty, children }: {
+	let { view, address, keepDrafts, save, offline, busy, select, flush, dirty, children }: {
 		view: PinView;
 		address: {
 			get(name: string): string | null;
 			set(name: string, value: string | null, options: { shallow: boolean }): Promise<void>;
 		};
-		save: { writable: boolean; error: string | null; conflict: number | null; label: string };
+		keepDrafts: KeepDrafts;
+		save: { writable: boolean; error: string | null; conflict: number | null; hold: string | null; label: string };
 		offline: boolean;
 		busy: boolean;
 		select(position: Position): void;
@@ -39,6 +40,12 @@
 			client = undefined;
 		};
 	});
+	// 쓰던 핀은 dirty로 알려 편집기가 묻는다.
+	untrack(() => keepDrafts)({
+		get held() { return !listing?.error && listing?.held === true; },
+		drafting: false,
+		refresh: async () => client?.refresh()
+	});
 
 	const id = $derived(address.get('request'));
 	const rows = $derived(listing?.requests.filter((row) => row.workspace === workspace && row.deck === deck) ?? []);
@@ -53,6 +60,8 @@
 	const picture = $derived(!busy && stop && result && result.generation === view.generation.id &&
 		stop.segment === result.segment && result.progress === stop.at ? result : null);
 	const writable = $derived(!!listing?.writable && save.writable);
+	const locked = $derived(writable || !listing || listing.loading ? null :
+		listing.held || save.hold ? '외부 변경을 확인한 뒤 남길 수 있습니다.' : '이 작업 공간은 읽기 전용입니다.');
 	const stageAllowed = $derived(!busy && writable && !!segment);
 	let target = $state.raw<PinTarget | null>(null);
 	let selecting = $state(false);
@@ -77,9 +86,9 @@
 		return here && saved && 'segment' in saved.target ? saved.target.region : null;
 	});
 	const block = $derived(offline ? '연결을 확인한 뒤 다시 시도해 주세요.' :
-		listing?.error ?? (!writable ? '이 작업 공간은 읽기 전용입니다.' :
-			save.error ?? (save.label === '저장 못 함' || save.conflict !== null ? '덱의 바깥 변경을 먼저 확인해 주세요.' :
-				draftIssue ?? (target && 'segment' in target && target.region && !region ? '선택한 자리로 돌아가 주세요.' : null))));
+		listing?.error ?? locked ?? save.error ??
+			(save.label === '저장 못 함' || save.conflict !== null ? '덱의 바깥 변경을 먼저 확인해 주세요.' :
+				draftIssue ?? (target && 'segment' in target && target.region && !region ? '선택한 자리로 돌아가 주세요.' : null)));
 
 	$effect(() => { dirty(!!text || sending !== null); });
 
@@ -209,10 +218,10 @@
 			<Button variant="ghost" size="sm" onclick={cancel}>선택 취소</Button>
 		{:else}
 			<Button bind:ref={entry} variant="outline" size="sm" data-pin-entry disabled={!stageAllowed || !picture || active}
-				title={stop ? '이 자리에서 영역 선택' : '구간 도착이나 멈춤점을 먼저 고르세요.'} onclick={beginArea}>영역 선택</Button>
+				title={locked ?? (stop ? '이 자리에서 영역 선택' : '구간 도착이나 멈춤점을 먼저 고르세요.')} onclick={beginArea}>영역 선택</Button>
 			<Menu.Root>
 				<Menu.Trigger bind:ref={trigger} class={buttonVariants({ variant: 'ghost', size: 'sm' })}
-					disabled={active || busy} aria-label="요청 남기기" data-pin-menu>요청</Menu.Trigger>
+					disabled={active || busy} aria-label="요청 남기기" title={locked} data-pin-menu>요청</Menu.Trigger>
 				<Menu.Content align="end" class="max-h-80 w-56" onCloseAutoFocus={(event) => {
 					if (active) event.preventDefault();
 				}}>

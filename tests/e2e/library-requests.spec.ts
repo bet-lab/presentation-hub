@@ -1,6 +1,8 @@
 /** 공개 예제의 참조 글, 요청 화면과 임시 Git에 실제로 남는 파일을 대조한다. */
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import AxeBuilder from '@axe-core/playwright';
-import { expect, type Page } from '@playwright/test';
+import { expect, type Page, type Request } from '@playwright/test';
 import { gitIn } from '../helpers/content-repo.ts';
 import { cli, restore, saveRequest } from '../helpers/library-requests.ts';
 import { button, clipboard, DECK, detail, FOURTH, judgment, SET, SITE, tabTo, test } from '../helpers/library-e2e.ts';
@@ -262,4 +264,49 @@ test('실험과 라이브를 함께 열어도 저장이 섞이지 않고 파일 
 	expect(await repo.git('rev-parse', 'HEAD')).toBe(initial);
 	expect(await repo.git('status', '--porcelain')).toBe('');
 	await live.close();
+});
+
+test('외부 변경을 되돌리면 참고와 테마의 요청 단추가 켜지고, 쓰던 요청과 메모는 떠나기 전에 한 번만 묻는다', async ({ page, library }) => {
+	const outside = join(library.repo.root, 'decks/pages/deck.json');
+	const original = await readFile(outside, 'utf8');
+	const hub = await library.start();
+	const questions: string[] = [];
+	let leave = false;
+	page.on('dialog', (dialog) => {
+		questions.push(dialog.message());
+		return leave ? dialog.accept() : dialog.dismiss();
+	});
+	const reads: Request[] = [];
+	page.on('request', (request) => { if (new URL(request.url()).pathname === '/api/requests' && request.method() === 'GET') reads.push(request); });
+	const away = page.locator('[data-slot=sidebar]').getByRole('link', { name: '애셋', exact: true });
+	for (const [path, name, panel] of [[FOURTH, make, judgment(page)], [theme, change, review(page, NIGHT)]] as const) {
+		leave = false;
+		questions.length = reads.length = 0;
+		const memo = panel.getByRole('textbox', { name: '메모' });
+		await writeFile(outside, original + '\n');
+		await page.goto(hub.url + path);
+		await expect(memo).toBeVisible({ timeout: WAIT });
+		// 첫 조회와 알림 연결 뒤의 조회까지 잠긴 응답을 받아야 되돌린 것을 우연히 읽지 않는다.
+		await expect.poll(async () => reads.length > 1 && (await (await reads.at(-1)?.response())?.json())?.held, { timeout: WAIT }).toBe(true);
+		await expect(button(page, name)).toBeDisabled();
+		await writeFile(outside, original);
+		await expect(button(page, name)).toBeEnabled({ timeout: WAIT });
+		await button(page, name).click();
+		const text = '두 번째 그림도 보여 줘.';
+		await field(page).fill(text);
+		await away.click();
+		await expect.poll(() => questions.length).toBe(1);
+		await expect(page).toHaveURL(hub.url + path);
+		await expect(field(page)).toHaveValue(text);
+		await expect(memo).toBeEditable({ timeout: WAIT });
+		await memo.fill('간격을 다시 본다.');
+		await away.click();
+		await expect.poll(() => questions.length).toBe(2);
+		await expect(page).toHaveURL(hub.url + path);
+		await expect(memo).toHaveValue('간격을 다시 본다.');
+		leave = true;
+		await away.click();
+		await expect(page).toHaveURL(hub.url + '/assets');
+		expect(questions).toHaveLength(3);
+	}
 });

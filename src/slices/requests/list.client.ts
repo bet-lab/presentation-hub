@@ -1,9 +1,16 @@
 /** 목록은 서버가 판독한 행만 사용한다. 주소는 다른 작업 공간의 파일을 읽는 데 쓰지 않는다. */
 import type { RequestRow } from './request.client.ts';
-import { formatReference, type RequestTargetJson } from './request.wire.ts';
+import { formatReference, type RequestJson, type RequestTargetJson } from './request.wire.ts';
 
 export const statusNames = { open: '열림', doing: '진행 중', done: '완료' };
 export const filters = { all: '전체', active: '미완료', ...statusNames };
+
+/** row는 편집을 시작할 때의 판이다. 그 뒤 도착한 변경 위에 저장하지 않는다. */
+export type ReplyDraft = { row: RequestRow; status: RequestJson['status']; reply: string; saving: boolean; error: string };
+
+export function replyChanged({ row, status, reply, saving }: ReplyDraft) {
+	return saving || status !== row.request?.status || reply !== (row.request.reply ?? '');
+}
 
 export function targetName(target: RequestTargetJson) {
 	if ('scene' in target) return '장면 ' + target.scene;

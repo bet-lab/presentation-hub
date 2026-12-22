@@ -18,6 +18,9 @@ export type RequestState = {
 	requests: readonly RequestRow[];
 };
 
+/** 떠나기 전에 초안을 묻고, 잠긴 동안에만 다시 읽는 부품. 화면은 자기 상태만 건네고 배선이 고른다. */
+export type KeepDrafts = (session: { readonly held: boolean; readonly drafting: boolean; refresh: () => Promise<unknown> }) => void;
+
 type RequestSource = EventTarget & { readonly readyState: number; close(): void };
 export type RequestClientOptions = {
 	workspace: string | null;
@@ -188,7 +191,8 @@ export function createRequestClient(options: RequestClientOptions): RequestClien
 			result = failure(uncertain, 0, true);
 		}
 		if (disposed()) return failure(closed, 0, true);
-		if (result.ok || result.status === 412 || result.unknown) await refresh();
+		// 외부 변경은 알림 없이 잠그므로 409로 처음 알게 된다.
+		if (result.ok || result.status === 409 || result.status === 412 || result.unknown) await refresh();
 		else if (result.status === 403) {
 			listing?.abort();
 			show({ writable: false, error: result.message });

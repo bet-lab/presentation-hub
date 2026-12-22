@@ -142,7 +142,7 @@ export type PageProps<Book extends Directory> = {
 	eventsUrl: string; query: string; move: (search: `?${string}`) => Promise<void>;
 	generation: { id: string | null; scenes: string[]; themeErrors: { theme: string; message: string }[] } | null;
 	pending: boolean; refresh: () => Promise<void>; openEditor: OpenEditor;
-	keepDrafts: (session: ReturnType<typeof comparisonSession>) => void;
+	keepDrafts: (session: { readonly held: boolean; readonly drafting: boolean; refresh: () => Promise<unknown> }) => void;
 	readDirectory: (raw: unknown) => Book | null; format: (target: unknown) => string | null;
 	requests: import('svelte').Snippet<[{ theme: string }, boolean]>;
 	Sources: import('svelte').Component<{

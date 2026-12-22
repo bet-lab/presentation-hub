@@ -2,15 +2,16 @@
 <script lang="ts">
 	import type { Component, ComponentProps, Snippet } from 'svelte';
 	import AssetScreen from './AssetScreen.svelte';
+	import { keepDrafts } from './drafts.client.ts';
 
 	type Screen = ComponentProps<typeof AssetScreen>;
 	let { Requests, workspace, ...props }: Omit<Screen, 'requests'> & {
 		workspace: string | null;
-		Requests: Component<{ workspace: string | null; query: string; children: Snippet<[Screen['requests']]> }>;
+		Requests: Component<{ workspace: string | null; query: string; keepDrafts: typeof keepDrafts; children: Snippet<[Screen['requests']]> }>;
 	} = $props();
 </script>
 
-<Requests {workspace} query={props.search}>
+<Requests {workspace} {keepDrafts} query={props.search}>
 	{#snippet children(requests)}
 		{#key props.api}
 			<AssetScreen {...props} {requests} />

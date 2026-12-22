@@ -2,6 +2,7 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { PinComposer } from '../../../../../../slices/requests/index.ts';
+	import { keepDrafts } from '../../../../../../slices/references/index.ts';
 	import { Editor, provideEditorPins } from '../../../../../../slices/deck-editing/index.ts';
 	import { EditorEntry, createViewState } from '../../../../../../slices/hub-shell/index.ts';
 	import type { PageProps } from './$types';
@@ -9,7 +10,7 @@
 	let { data, params }: PageProps = $props();
 	const address = createViewState((search, options) =>
 		goto(resolve(`/(hub)/(live)/decks/[id]/edit${search}`, { id: params.id }), options));
-	provideEditorPins({ Composer: PinComposer, address });
+	provideEditorPins({ Composer: PinComposer, address, keepDrafts });
 </script>
 
 <svelte:head>

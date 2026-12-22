@@ -2,6 +2,9 @@ import { onMount } from 'svelte';
 import { beforeNavigate } from '$app/navigation';
 import { watchHold } from './library-events.client.ts';
 
+/** SvelteKit은 한 이동에 같은 객체를 모든 콜백에 넘긴다. 한 화면의 여러 부품이 초안을 들고 있어도 한 번만 묻는다. */
+const asked = new WeakSet<object>();
+
 type Session = { readonly held: boolean; readonly drafting: boolean; refresh: () => Promise<unknown> };
 
 /**
@@ -9,9 +12,11 @@ type Session = { readonly held: boolean; readonly drafting: boolean; refresh: ()
  * 거르개나 선택만 바꾸는 이동에서는 같은 편집기가 살아 있으므로 묻지 않는다. 컴포넌트를 만드는 동안 부른다.
  */
 export function keepDrafts(session: Session) {
-	beforeNavigate(({ from, to, willUnload, type, cancel }) => {
+	beforeNavigate((navigation) => {
+		const { from, to, willUnload, type, cancel } = navigation;
 		if (!willUnload && from?.url.pathname === to?.url.pathname) return;
-		if (!session.drafting) return;
+		if (!session.drafting || asked.has(navigation)) return;
+		asked.add(navigation);
 		if (type === 'leave' || !window.confirm('이동하면 저장하지 않은 초안이 사라집니다. 저장하지 않고 이동할까요?')) cancel();
 	});
 	onMount(() => watchHold(() => session.held, session.refresh));

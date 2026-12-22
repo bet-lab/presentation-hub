@@ -268,6 +268,16 @@ it('대상 검사가 실패하면 서버 진단을 전하고 목록과 입력을
 	expect(request).toHaveBeenCalledTimes(2);
 });
 
+it('외부 변경으로 거절되면 사유는 그대로 전하고 목록을 다시 읽어 잠긴 상태를 알린다', async () => {
+	const message = '외부 변경을 먼저 확인해 주세요.';
+	const replies = [list([row()]), Response.json({ message }, { status: 409 }), list([row()], null, false, true)];
+	const { client, state, request } = session(async () => take(replies));
+	await client.refresh();
+	expect(await client.create(draft)).toMatchObject({ ok: false, status: 409, unknown: false, message });
+	expect(state()).toMatchObject({ writable: false, held: true, error: null });
+	expect(request).toHaveBeenCalledTimes(3);
+});
+
 it('끝난 자체 연결만 다시 열고 그 사이 화면을 닫으면 재접속을 취소한다', async () => {
 	vi.useFakeTimers();
 	try {

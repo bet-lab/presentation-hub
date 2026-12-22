@@ -2,18 +2,19 @@
 	import { snapshot } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { tick, untrack } from 'svelte';
-	import { MediaQuery } from 'svelte/reactivity';
+	import { MediaQuery, SvelteMap } from 'svelte/reactivity';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import { Input } from '$hub-ui/ui/input/index.ts';
 	import { Skeleton } from '$hub-ui/ui/skeleton/index.ts';
-	import { createRequestClient, type RequestRow, type RequestState } from './request.client.ts';
-	import { filters, listSearch, requestView, statusNames, targetName } from './list.client.ts';
+	import { createRequestClient, type KeepDrafts, type RequestRow, type RequestState } from './request.client.ts';
+	import { filters, listSearch, replyChanged, requestView, statusNames, targetName, type ReplyDraft } from './list.client.ts';
 	import RequestListDetail from './RequestListDetail.svelte';
 
-	let { workspace, query, move }: {
+	let { workspace, query, move, keepDrafts }: {
 		workspace: string | null;
 		query: string;
 		move: (search: '' | `?${string}`) => Promise<void>;
+		keepDrafts: KeepDrafts;
 	} = $props();
 
 	const narrow = new MediaQuery('(max-width: 720px)');
@@ -21,6 +22,8 @@
 	let search = $state<HTMLInputElement | null>(null);
 	let composing = false;
 	let side = $state<HTMLElement>();
+	// 줄이나 거르개를 바꾸면 상세가 사라지므로 쓰던 답은 목록이 파일별로 갖는다.
+	const drafts = new SvelteMap<string, ReplyDraft>();
 	const view = $derived(requestView(listing?.requests ?? [], query));
 	const selected = $derived(view.selected);
 	// 작업 공간을 바꾸면 먼저 이전 연결을 닫고, 새 구독의 빈 상태부터 그린다.
@@ -28,7 +31,15 @@
 	$effect(() => {
 		const current = client;
 		untrack(() => current.start());
-		return () => current.dispose();
+		return () => {
+			current.dispose();
+			drafts.clear();
+		};
+	});
+	untrack(() => keepDrafts)({
+		get held() { return !listing?.error && listing?.held === true; },
+		get drafting() { return [...drafts.values()].some(replyChanged); },
+		refresh: () => client.refresh()
 	});
 
 	function entry(file: string) {
@@ -99,7 +110,7 @@
 		<div class="flex flex-wrap items-center justify-between gap-2">
 			<h1 class="text-xl font-semibold">요청</h1>
 			{#if listing && !listing.loading && !listing.error && !listing.writable}
-				<span class="text-xs text-muted-foreground">읽기 전용</span>
+				<span class="text-xs text-muted-foreground">{listing.held ? '외부 변경을 확인하는 동안 읽기 전용입니다.' : '읽기 전용'}</span>
 			{/if}
 		</div>
 		<div class="flex flex-wrap items-center gap-2">
@@ -166,7 +177,7 @@
 									</button>
 									{#if narrow.current && selected === row}
 										<div class="border-t" data-request-inline>
-											<RequestListDetail {row} {client} writable={listing.writable} />
+											<RequestListDetail {row} {client} {drafts} writable={listing.writable} />
 										</div>
 									{/if}
 								</li>
@@ -179,7 +190,7 @@
 				<aside class="side min-w-0 self-start rounded-md border bg-background" bind:this={side} aria-label="선택한 요청" data-request-side>
 					{#if selected}
 						{#key selected.file}
-							<RequestListDetail row={selected} {client} writable={listing.writable} {close} />
+							<RequestListDetail row={selected} {client} {drafts} writable={listing.writable} {close} />
 						{/key}
 					{:else}
 						<p class="px-4 py-5 text-sm text-muted-foreground">요청을 선택하면 내용을 볼 수 있습니다.</p>

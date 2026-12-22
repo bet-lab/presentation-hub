@@ -2,10 +2,11 @@
 <script lang="ts">
 	import type { Component, Snippet } from 'svelte';
 	import LibraryScreen from './LibraryScreen.svelte';
+	import { keepDrafts } from './drafts.client.ts';
 	import type { Group, Readers, Statement, StatementPatch } from './browser.client.ts';
 
 	let { Requests, workspace, ...props }: {
-		Requests: Component<{ workspace: string | null; query: string; children: Snippet<[Snippet<[{ item: string; piece?: string } | { set: string }, boolean]>]> }>;
+		Requests: Component<{ workspace: string | null; query: string; keepDrafts: typeof keepDrafts; children: Snippet<[Snippet<[{ item: string; piece?: string } | { set: string }, boolean]>]> }>;
 		workspace: string | null;
 		api: string; eventsUrl: string; generation: { id: string | null; scenes: string[] } | null; pending: boolean;
 		query: string; move: (search: '' | `?${string}`) => Promise<void>; refresh: () => Promise<void>;
@@ -18,7 +19,7 @@
 	} = $props();
 </script>
 
-<Requests {workspace} query={props.query}>
+<Requests {workspace} {keepDrafts} query={props.query}>
 	{#snippet children(requests)}
 		{#key props.api}
 			<LibraryScreen {...props} {requests} />

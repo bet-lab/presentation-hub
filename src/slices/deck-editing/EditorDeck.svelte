@@ -12,7 +12,7 @@
 	import Inspector from './Inspector.svelte';
 
 	let props: EditorProps = $props();
-	const { Composer, address } = editorPins();
+	const { Composer, address, keepDrafts } = editorPins();
 	let interactive = $state(false);
 	let scrubbing = $state(false);
 	let layoutBusy = $state(false);
@@ -44,7 +44,7 @@
 </svelte:head>
 
 {#if snapshot && view}
-	<Composer {view} {address} save={snapshot.save} offline={tab.offline}
+	<Composer {view} {address} {keepDrafts} save={snapshot.save} offline={tab.offline}
 		busy={interactive || scrubbing || layoutBusy} select={actions.select} flush={session.saving.flush} dirty={tab.pinDirty}>
 		{#snippet children(pins)}
 			<div bind:this={root} class="min-w-0" data-deck-editor={view.deck.id}>

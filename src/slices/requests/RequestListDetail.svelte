@@ -3,38 +3,34 @@
 	import { resolve } from '$app/paths';
 	import { Button, buttonVariants } from '$hub-ui/ui/button/index.ts';
 	import { Textarea } from '$hub-ui/ui/textarea/index.ts';
-	import { statusNames, targetHref, targetName } from './list.client.ts';
+	import { statusNames, targetHref, targetName, type ReplyDraft } from './list.client.ts';
 	import type { RequestClient, RequestRow } from './request.client.ts';
-	import type { RequestJson } from './request.wire.ts';
 
-	let { row, client, writable, close }: {
+	let { row, client, writable, drafts, close }: {
 		row: RequestRow;
 		client: RequestClient;
 		writable: boolean;
+		drafts: Map<string, ReplyDraft>;
 		close?: () => void;
 	} = $props();
 	const href = $derived(targetHref(row, resolve('/').slice(0, -1)));
-	let editing = $state.raw<RequestRow>();
-	let status = $state<RequestJson['status']>('open');
-	let reply = $state('');
-	let saving = $state(false);
+	const editing = $derived(drafts.get(row.file));
 	let message = $state('');
 	let editButton = $state<HTMLButtonElement | null>(null);
 	let field = $state<HTMLSelectElement>();
 
-	function edit() {
+	async function edit() {
 		if (!row.request) return;
-		editing = row;
-		status = row.request.status;
-		reply = row.request.reply ?? '';
+		const draft: ReplyDraft = $state({ row, status: row.request.status, reply: row.request.reply ?? '', saving: false, error: '' });
+		drafts.set(row.file, draft);
 		message = '';
+		await tick();
+		field?.focus();
 	}
-	$effect(() => {
-		if (editing) field?.focus();
-	});
 
-	async function finish(messageAfter: string) {
-		editing = undefined;
+	async function finish(draft: ReplyDraft, messageAfter: string) {
+		// 답을 기다리는 동안 다른 줄로 옮겼거나 같은 줄을 새로 편집했을 수 있다.
+		if (drafts.get(draft.row.file) === draft) drafts.delete(draft.row.file);
 		message = messageAfter;
 		await tick();
 		editButton?.focus();
@@ -42,12 +38,15 @@
 
 	async function save(event: SubmitEvent) {
 		event.preventDefault();
-		if (!editing || saving || !writable || (status === 'done' && !reply.trim())) return;
-		saving = true;
-		const result = await client.update(editing, status === 'done' ? { status, reply } : { status });
-		saving = false;
-		if (result.ok) await finish('저장했습니다.');
-		else message = result.message;
+		const draft = editing;
+		if (!draft || draft.saving || !writable || (draft.status === 'done' && !draft.reply.trim())) return;
+		const { status, reply } = draft;
+		draft.saving = true;
+		draft.error = '';
+		const result = await client.update(draft.row, status === 'done' ? { status, reply } : { status });
+		draft.saving = false;
+		if (result.ok) await finish(draft, '저장했습니다.');
+		else draft.error = result.message;
 	}
 </script>
 
@@ -84,31 +83,32 @@
 		{#if href}
 			<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- targetHref includes the configured base and workspace. -->
 			<a class={buttonVariants({variant:'outline'})} {href} data-request-target data-sveltekit-preload-data="off">대상 열기</a>
-			{#if writable || editing}
-				<Button bind:ref={editButton} variant="ghost" onclick={edit} disabled={!!editing}>상태 변경</Button>
-			{/if}
+		{/if}
+		{#if href && (writable || editing)}
+			<Button bind:ref={editButton} variant="ghost" onclick={edit} disabled={!!editing}>상태 변경</Button>
 		{/if}
 	</div>
 	{#if editing}
 		<form class="space-y-2" onsubmit={save}>
 			<label class="flex items-center gap-2">상태
-				<select bind:this={field} bind:value={status} disabled={saving} class="rounded-md border bg-background px-2 py-1">
+				<select bind:this={field} bind:value={editing.status} disabled={editing.saving} class="rounded-md border bg-background px-2 py-1">
 					{#each Object.entries(statusNames) as [value, label] (value)}<option {value}>{label}</option>{/each}
 				</select>
 			</label>
-			{#if status === 'done'}
-				<Textarea aria-label="답변" bind:value={reply} disabled={saving} required />
-			{:else if editing.request?.status === 'done'}
+			{#if editing.status === 'done'}
+				<Textarea aria-label="답변" bind:value={editing.reply} disabled={editing.saving} required />
+			{:else if editing.row.request?.status === 'done'}
 				<p>저장하면 기존 답변이 삭제됩니다.</p>
 			{/if}
-			{#if editing.etag !== row.etag}
+			{#if editing.row.etag !== row.etag}
 				<p role="alert">다른 변경이 도착했습니다. 최신 내용을 확인한 뒤 다시 편집하세요.</p>
 			{/if}
-			<Button type="submit" disabled={!writable || !href || saving || editing.etag !== row.etag || (status === 'done' && !reply.trim())}>저장</Button>
-			<Button type="button" variant="ghost" disabled={saving} onclick={() => finish('')}>취소</Button>
+			<Button type="submit" disabled={!writable || !href || editing.saving || editing.row.etag !== row.etag ||
+				(editing.status === 'done' && !editing.reply.trim())}>저장</Button>
+			<Button type="button" variant="ghost" disabled={editing.saving} onclick={() => finish(editing, '')}>취소</Button>
 		</form>
 	{/if}
-	{#if message}<p role="status">{message}</p>{/if}
+	{#if editing?.error || message}<p role="status">{editing?.error || message}</p>{/if}
 	<details open={row.issues.length > 0} class="text-xs">
 		<summary class="cursor-pointer text-muted-foreground">원문</summary>
 		<p class="my-2">{row.file}</p>

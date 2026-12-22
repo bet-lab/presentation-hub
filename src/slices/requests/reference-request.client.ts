@@ -14,4 +14,4 @@ export function referenceSearch(target: ReferenceTargetJson, id: string) {
 	return '?' + new URLSearchParams({ ...target, request: id }).toString();
 }
 
-export type ReferenceDraft = { text: string; saving: boolean; error: string; saved: string };
+export type ReferenceDraft = { workspace: string | null; text: string; saving: boolean; error: string; saved: string };

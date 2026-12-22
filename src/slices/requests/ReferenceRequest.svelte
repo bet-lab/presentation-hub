@@ -10,7 +10,9 @@
 		client: RequestClient; snapshot: RequestState; reference: string; target: ReferenceTargetJson;
 		linked: string | null; writable: boolean; drafts: Map<string, ReferenceDraft>; draftKey: string;
 	} = $props();
-	const draft = $state<ReferenceDraft>(untrack(() => drafts.get(draftKey)) ?? { text: '', saving: false, error: '', saved: '' });
+	const draft = $state<ReferenceDraft>(untrack(() => drafts.get(draftKey) ?? {
+		workspace: snapshot.workspace, text: '', saving: false, error: '', saved: ''
+	}));
 	untrack(() => drafts.set(draftKey, draft));
 	let open = $state(false);
 	let trigger = $state<HTMLButtonElement | null>(null);
