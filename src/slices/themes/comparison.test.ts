@@ -1,6 +1,6 @@
 /** 같은 두 테마의 배치, 편집할 판과 바뀐 칸, 비교 입력의 경계를 고정한다. */
 import { expect, it } from 'vitest';
-import { catalogOf, changed, comparison, confirmed, judgement, readTheme } from './comparison.client.ts';
+import { catalogOf, changed, comparison, confirmed, judgement, readTheme, themeSubmission } from './comparison.client.ts';
 import { built, readPositions } from './comparison.wire.ts';
 import { editMeta, legacyTheme, themePath, type ThemeMeta } from './theme.wire.ts';
 
@@ -83,4 +83,57 @@ it('새 판이 메모만 같고 판정이나 상태가 다르면 응답을 잃�
 	expect(confirmed(actual, { marks: { note: '단위', like: false } })).toBe(false);
 	expect(confirmed(actual, { marks: { note: '단위', reasons: [] } })).toBe(false);
 	expect(confirmed(actual, { marks: { note: '단위' }, status: 'retired' })).toBe(false);
+});
+
+it.each([true, false])('반대 판정 위에는 먼저 판정만 쓰고 다음 저장에서 고른 까닭을 보낸다 (%s)', (like) => {
+	const reasons = like ? ['여백'] : ['가독성'];
+	const other: ThemeMeta = {
+		...paper, status: 'retired', marks: { like: !like, reasons: like ? ['가독성'] : ['여백'], note: '다른 창' }
+	};
+	const draft = { marks: { like, reasons } };
+	const first = themeSubmission(paper, other, draft);
+	expect(first.split).toBe(true);
+	expect(first.send).toEqual({ marks: { like, reasons: [] } });
+	const written = editMeta(themePath(other.id) ?? '', other, first.send, vocabulary);
+	expect(written.ok).toBe(true);
+	if (!written.ok) return;
+	const read = { ...other, ...written.value };
+	expect(read.marks).toEqual({ like, reasons: [], note: '다른 창' });
+	expect(confirmed(read, draft)).toBe(false);
+	const next = themeSubmission(paper, read, draft);
+	expect(next.split).toBe(false);
+	expect(next.send).toEqual({ marks: { reasons } });
+});
+
+it('까닭만 고른 초안도 원래 방향에 묶고, 최신 메모와 상태는 건드리지 않는다', () => {
+	const base = { ...paper, marks: { like: true } };
+	const other: ThemeMeta = { ...paper, status: 'adopted', marks: { like: false, note: '먼저 저장' } };
+	const draft = { marks: { reasons: ['여백'] } };
+	expect(themeSubmission(base, other, draft).send).toEqual({ marks: { like: true, reasons: [] } });
+	expect(themeSubmission(base, paper, draft).send).toEqual({ marks: { like: true, reasons: ['여백'] } });
+	expect(themeSubmission(base, { ...base, marks: { like: true, reasons: ['여백'] } }, draft).send).toBeNull();
+	expect(themeSubmission(base, other, { marks: { note: '내 메모' } }).send).toEqual({ marks: { note: '내 메모' } });
+});
+
+it('기존 판정의 정상 반전과 해제에는 이전 까닭을 복구하지 않는다', () => {
+	const base = { ...paper, marks: { like: true, reasons: ['여백'] } };
+	for (const like of [false, null]) {
+		const draft = { marks: { like, reasons: [] } };
+		const plan = themeSubmission(base, base, draft);
+		expect(plan.split).toBe(false);
+		expect(plan.send).toEqual(draft);
+	}
+});
+
+it('204 뒤 다시 읽은 판정 방향과 직접 고친 칸을 확인하고, 다른 창이 쓴 나머지 칸은 채택한다', () => {
+	const theirs: ThemeMeta = { ...paper, marks: { like: false, reasons: ['가독성'] } };
+	const mine = { marks: { like: true, reasons: ['여백'], note: '쓰는 중' } };
+	const first = themeSubmission(paper, theirs, mine);
+	const actual: ThemeMeta = { ...paper, status: 'retired', marks: { like: true, reasons: [], note: '다른 창' } };
+	expect(first.matches(theirs)).toBe(false);
+	expect(first.matches(actual)).toBe(true);
+	expect(first.remaining(actual)).toEqual({ marks: { reasons: ['여백'], note: '쓰는 중' } });
+	const last = themeSubmission(actual, actual, { marks: { reasons: ['여백'] } });
+	expect(last.matches({ ...actual, marks: { like: false, reasons: ['여백'] } })).toBe(false);
+	expect(last.matches({ ...actual, marks: { like: true, reasons: ['여백'], note: '최신 메모' } })).toBe(true);
 });

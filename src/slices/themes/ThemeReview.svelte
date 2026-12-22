@@ -18,6 +18,9 @@
 	const choices = $derived(fields.like === false ? reasons.dislike : reasons.like);
 	const locked = $derived(!editor?.editable || !writable);
 	const reversing = $derived(typeof base.marks?.like === 'boolean' && base.marks.like !== fields.like);
+	const hint = $props.id();
+	const pending = $derived(!editor?.saving && !!editor?.draft?.marks?.reasons?.length &&
+		(editor.partial || !!editor.remote || !!editor.failure));
 
 	function edit(values: Partial<typeof fields>) {
 		editor?.change(changed(base, { ...fields, ...values }));
@@ -37,12 +40,13 @@
 		const button = document.activeElement;
 		const start = area.selectionStart;
 		const end = area.selectionEnd;
+		const direction = area.selectionDirection;
 		await target?.submit(tag);
 		await tick();
-		if (area.isConnected && (target?.failure || target?.remote || target?.readError)
+		if (area.isConnected && (target?.failure || target?.remote || target?.readError || target?.partial)
 			&& (document.activeElement === button || document.activeElement === document.body)) {
 			area.focus({ preventScroll: true });
-			area.setSelectionRange(start, end);
+			area.setSelectionRange(start, end, direction);
 		}
 	}
 </script>
@@ -98,20 +102,33 @@
 				{:else if !editor?.base}읽는 중
 				{:else}변경 없음{/if}
 			</span>
-			<Button disabled={locked || !editor?.draft || !!editor?.remote || !!editor?.readError} onclick={() => save()}>저장</Button>
+			<Button aria-describedby={pending ? hint : undefined}
+				disabled={locked || !editor?.draft || !!editor?.remote || !!editor?.readError} onclick={() => save()}>저장</Button>
 		</div>
 	</div>
+	{#if pending}
+		{@const choice = fields.like ? '좋아요' : '싫어요'}
+		<p id={hint} data-reason-notice aria-live="polite" class="mt-3 wrap-anywhere">
+			{#if editor?.split && !locked && !editor.readError}
+				내 초안을 저장하면 판정이 먼저 ‘{choice}’로 바뀝니다. 선택한 까닭({fields.reasons.join(' · ')})은 초안에 남습니다.
+			{:else}
+				‘{choice}’에 선택한 까닭({fields.reasons.join(' · ')})은 아직 초안입니다.
+				{#if !editor?.remote && !locked && !editor?.readError}까닭을 확인한 뒤 저장을 눌러 주세요.{/if}
+			{/if}
+		</p>
+	{/if}
 	{#if editor?.readError}
 		<p role="alert" class="mt-3">{editor.readError} <Button variant="outline" onclick={() => editor?.refresh()}>다시 읽기</Button></p>
 	{:else if editor?.remote}
 		{@const other = editor.remote}
-		<p role="alert" class="mt-3">다른 곳에서 변경했습니다. 서버 값 · {describe(other.value)}</p>
+		<p role="alert" class="mt-3 wrap-anywhere">다른 곳에서 변경했습니다. {editor.failure} 서버 값 · {describe(other.value)}</p>
 		<div class="mt-2 flex flex-wrap gap-2">
 			<Button variant="outline" onclick={() => editor?.discard()}>서버 값 사용</Button>
-			<Button disabled={locked} onclick={() => save(other.tag)}>내 초안 저장</Button>
+			<Button aria-describedby={pending ? hint : undefined} disabled={locked} onclick={() => save(other.tag)}>내 초안 저장</Button>
 		</div>
 	{:else if editor?.failure}
-		<p role="alert" class="mt-3">{editor.failure} <Button variant="outline" disabled={locked} onclick={() => save()}>다시 시도</Button></p>
+		<p role="alert" class="mt-3">{editor.failure} <Button aria-describedby={pending ? hint : undefined}
+			variant="outline" disabled={locked} onclick={() => save()}>다시 시도</Button></p>
 	{/if}
 </section>
 <style>
