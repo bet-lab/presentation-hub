@@ -130,7 +130,7 @@ export function createRequestService(access: ResourceAccess, ports?: RequestPort
 					const { requests, rows } = await ports.folder(workspace, root);
 					return show(workspace, false, path, requests, rows);
 				},
-				committed: async ({ writer, head }, writable) => {
+				committed: async ({ writer, head }, { writable }) => {
 					const files = await readTransferFiles(await bindCheckout(writer), head, 'requests');
 					const rows = path || !files.requests.length ? [] : await ports.read(workspace, files);
 					return show(workspace, writable, path, files.requests, rows);
