@@ -1,4 +1,5 @@
 /** 요청 본문은 큐 밖에서 받는다. 그 외의 목록·원문·수정은 한 차례에 확인한 소유권과 같은 판에서 처리한다. */
+import type { AssetPorts } from './asset-service.server.ts';
 import { bindCheckout } from './checkout.server.ts';
 import { readCatalogFiles, readLibraryFiles } from './committed-files.server.ts';
 import { libraryResource, type LibraryTarget } from './library.wire.ts';
@@ -9,7 +10,8 @@ import { deckFiles, deckThemes, serveTheme, themeTag } from './theme-service.ser
 import { conditionalJson, fileTag, invalid, refused, responseHeaders, stale } from './write-request.server.ts';
 import { uniqueLibraryFields } from './write-request.wire.ts';
 
-type ReadTarget = { path: string | null | CanvasTarget; themes: boolean };
+type UsagePorts = Pick<AssetPorts, 'hashes' | 'usage'>;
+type ReadTarget = { assets?: UsagePorts; path: string | null | CanvasTarget; themes: boolean };
 type Catalog = { library: LibraryFile[]; themes: LibraryFile[]; decks: LibraryFile[] };
 const missing = () => refused(404, '참고 자료를 찾지 못했습니다.');
 
@@ -44,10 +46,24 @@ function present(ports: LibraryPorts, files: Catalog, target: ReadTarget, writab
 		return issues.some((issue) => issue.file === path) ? rejected({ ok: false, issues }) : missing();
 	}
 	const themes = result.themes.map(({ meta }) => meta);
+	const assets = target.assets;
+	const assetUsage = assets && data && !target.themes ? mediaUsage(assets, data.items, files.decks, decks) : undefined;
 	const body = target.themes
 		? { themes, reasons, usage, decks, issues, writable: writable && !issues.length }
-		: { ...data, writable, usage, themes, decks, themeIssues: issues };
+		: { ...data, writable, usage, assetUsage, themes, decks, themeIssues: issues };
 	return Response.json(body, { headers: responseHeaders() });
+}
+
+/** 덱 id와 파일명이 일치하고 중복 키가 없는 판에서만 구간 매체를 센다. */
+function mediaUsage(
+	assets: UsagePorts, items: readonly { id: string }[], files: readonly LibraryFile[], decks: readonly { id: string }[]
+) {
+	if (!items.some(({ id }) => id.startsWith('asset-'))) return [];
+	const byPath = new Map(files.map((file) => [file.path, file]));
+	return assets.usage(items, decks.flatMap(({ id }) => {
+		const file = byPath.get('decks/' + id + '/deck.json');
+		return file ? [{ id, hashes: assets.hashes([file]) }] : [];
+	}));
 }
 
 async function fromFolder(ports: LibraryPorts, root: string, target: ReadTarget) {
@@ -65,7 +81,7 @@ async function committed(writer: WriterCheckout, head: string, target: ReadTarge
 	return { library: await readLibraryFiles(site, head), themes: [], decks: [] };
 }
 
-export function createLibraryService(o: ResourceAccess, ports?: LibraryPorts) {
+export function createLibraryService(o: ResourceAccess, ports?: LibraryPorts, assets?: UsagePorts) {
 	const handle = async (request: Request, target: LibraryTarget, themes: boolean): Promise<Response> => {
 		const resource = themes ? libraryResource({ name: target.name }) : libraryResource(target);
 		if (!ports || !resource) return missing();
@@ -73,7 +89,7 @@ export function createLibraryService(o: ResourceAccess, ports?: LibraryPorts) {
 		const path = themes && target.id !== undefined ? ports.themes.path(target.id) : resource.path;
 		if (themes && target.id !== undefined && !path) return missing();
 		if (request.method === 'GET' || request.method === 'HEAD') {
-			const view = { themes, path: resource.canvas ? { ...resource.canvas, url: request.url } : path };
+			const view = { themes, assets, path: resource.canvas ? { ...resource.canvas, url: request.url } : path };
 			return o.read(name, {
 				readOnly: (root) => fromFolder(ports, root, view),
 				committed: async ({ writer, head }, writable) => present(ports, await committed(writer, head, view), view, writable)

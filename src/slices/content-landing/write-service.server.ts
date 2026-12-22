@@ -18,6 +18,7 @@ import { createSyncStatus } from './sync-status.server.ts';
 import { transferBlocked, transferDisabled, transferInTurn, transferRequest, transferUnknown, type SyncOptions } from './transfer-service.server.ts';
 import { collectInTurn, collectRequest, type VerifyReferenceMedia } from './collect-service.server.ts';
 import { createResourceAccess } from './resource-access.server.ts';
+import { createAssetService, type AssetPorts } from './asset-service.server.ts';
 import { createDeckService } from './deck-service.server.ts';
 import { createLibraryService } from './library-service.server.ts';
 import { rejectedThemeReview } from './theme-service.server.ts';
@@ -38,6 +39,7 @@ export type WritePorts<C extends { commit: string } = { commit: string }> = Base
 	sync?: SyncOptions;
 	library?: LibraryPorts;
 	decks?: DeckSavePorts;
+	assets?: AssetPorts;
 	verifyReferenceMedia?: VerifyReferenceMedia;
 	cleanup?: CleanupOptions;
 };
@@ -352,7 +354,8 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		byName: experiments?.byName, authorize: (apply) => authorized(apply, readOnly, uncertain),
 		validate, complete: (before, report, name) => name === undefined ? saved(before, report) : completed(report)
 	});
-	const { library, themes } = createLibraryService(access, ports.library);
+	const { library, themes } = createLibraryService(access, ports.library, ports.assets);
+	const assets = createAssetService(access, ports.library, ports.assets);
 	const decks = createDeckService(access, ports.decks);
 
 	const close = async () => {
@@ -363,5 +366,5 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		await ready;
 		return cleanup ? cleanup.runOnce() : 'skipped' as const;
 	};
-	return { ready, review, library, themes, decks, testResource, commandVersion, land, experiment, transfer, collect, drop, sync, cleanupOnce, startPublication, close };
+	return { ready, review, library, themes, decks, assets, testResource, commandVersion, land, experiment, transfer, collect, drop, sync, cleanupOnce, startPublication, close };
 }

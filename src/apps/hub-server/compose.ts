@@ -4,6 +4,7 @@
 // 문이 돌려준 이름과 경로로 풀의 세대를 잇는다. 404 는 requireWorkspace 가, 503 은 풀의 current 가 던진다.
 import { openBakeDeck, openDeckWithMedia } from '../open-deck.server.ts';
 import { libraryApi } from './library-api.server.ts';
+import { assetApi } from './asset-api.server.ts';
 import { syncPorts } from './sync-media.server.ts';
 import { runAuthoring } from './authoring.server.ts';
 import { validateWriteCandidate, withValidatedWriteCandidate } from './validate-write.server.ts';
@@ -241,6 +242,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 			),
 			workspaceChanged: (name) => pool.publish(name, { event: 'decks', data: { revision: randomUUID() } })
 		},
+		assets: assetApi(hubRoot, readCheckout),
 		library: {
 			...libraryApi,
 			changed: () => notifier.publish({ event: 'library', data: {} }),
