@@ -7,7 +7,7 @@
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import type Library from './Library.svelte';
 	import { librarySession } from './library.svelte.ts';
-	import { watchLibrary } from './library-events.client.ts';
+	import { watchHold, watchLibrary } from './library-events.client.ts';
 	import { panelEscape } from './keyboard.client.ts';
 	import { builtGeneration } from './screen.wire.ts';
 	import { tiles, marking, type Tile } from './browser.client.ts';
@@ -100,7 +100,8 @@
 				return true;
 			}
 		});
-		return () => { stop(); session.stop(); };
+		const release = watchHold(() => session.held, session.refresh);
+		return () => { stop(); release(); session.stop(); };
 	});
 
 	/** 한 동작에서 연관된 선택값도 함께 지운다. */

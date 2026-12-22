@@ -47,6 +47,9 @@ function rejected(result: Extract<LibraryResult<unknown>, { ok: false }>) {
 	});
 }
 
+/** held는 쓸 수 있는 곳이 외부 변경 때문에 잠시 잠겼다는 뜻이다. 풀려도 알림이 없으므로 화면이 다시 읽어 확인한다. */
+type Access = { writable: boolean; held: boolean };
+
 /** 목록에 실은 진술과 같은 원문에서만 파일별 조건부 저장 태그를 얻는다. */
 function statementTags(files: readonly LibraryFile[]) {
 	const tags: { id: string; tag: string }[] = [];
@@ -58,7 +61,7 @@ function statementTags(files: readonly LibraryFile[]) {
 }
 
 /** 항목·묶음·테마의 쓰인 곳은 목록에만 싣고 개별 파일은 태그에 대응하는 원문만 보낸다. */
-async function present(ports: LibraryPorts, files: Catalog | Folder, target: ReadTarget, writable: boolean) {
+async function present(ports: LibraryPorts, files: Catalog | Folder, target: ReadTarget, access: Access) {
 	const { path } = target;
 	const catalog = ports.read(files.library);
 	if (!catalog.ok && !target.themes) return rejected(catalog);
@@ -89,8 +92,8 @@ async function present(ports: LibraryPorts, files: Catalog | Folder, target: Rea
 	}
 	const themes = result.themes.map(({ meta }) => meta);
 	const body = target.themes
-		? { themes, reasons, usage, decks, issues, writable: writable && !issues.length }
-		: { ...data, statementTags: statementTags(files.library), writable, usage, themes, decks, themeIssues: issues };
+		? { themes, reasons, usage, decks, issues, ...access, writable: access.writable && !issues.length }
+		: { ...data, statementTags: statementTags(files.library), ...access, usage, themes, decks, themeIssues: issues };
 	return Response.json(body, { headers: responseHeaders() });
 }
 
@@ -98,7 +101,7 @@ async function fromFolder(ports: LibraryPorts, root: string, target: ReadTarget)
 	const files = await ports.folder(root);
 	if (!files.ok) return rejected(files);
 	const decks = target.path ? [] : await deckFiles(root);
-	return present(ports, { library: files.value, root, decks }, target, false);
+	return present(ports, { library: files.value, root, decks }, target, { writable: false, held: false });
 }
 
 async function committed(writer: WriterCheckout, head: string, target: ReadTarget): Promise<Catalog> {
@@ -136,7 +139,8 @@ async function read(
 	if (name === undefined) {
 		// 훅이 사라져도 처음 고정한 트리의 현재 커밋을 읽는다. GET이 훅을 다시 설치하지 않는다.
 		const files = await committed(opened.writer, current.head, path);
-		return present(ports, files, path, !current.problem && !('message' in live));
+		const allowed = !('message' in live);
+		return present(ports, files, path, { writable: allowed && !current.problem, held: allowed && !!current.problem });
 	}
 
 	if ('message' in live) return unavailable();
@@ -147,7 +151,8 @@ async function read(
 	const inspection = await (await openWriteTransaction(tree)).inspect();
 	if (inspection.problem && inspection.problem !== 'external') return unavailable();
 	const files = await committed(tree, inspection.head, path);
-	return present(ports, files, path, !current.problem && !inspection.problem);
+	const held = !!current.problem || !!inspection.problem;
+	return present(ports, files, path, { writable: !held, held });
 }
 
 export function createLibraryService(o: Service) {

@@ -124,7 +124,7 @@ it('목록과 각 원문만 열고 주소·출처·태그·키·허용 칸을 �
 	expect((await put(hub, api + statement, (await get(hub, api + statement)).tag, { basis: 'said' })).status).toBe(422);
 	await writeFile(at(file), source + ' ');
 	expect((await get(hub, api + item)).text).toBe(source);
-	expect(await (await fetch(hub.url + api)).json()).toMatchObject({ writable: false });
+	expect(await (await fetch(hub.url + api)).json()).toMatchObject({ writable: false, held: true });
 	expect((await save(firstTag)).status).toBe(409);
 	expect(await readFile(at(file), 'utf8')).toBe(source + ' ');
 	expect(await head()).toBe(initial);
@@ -252,7 +252,7 @@ it('바깥 워크트리와 인수한 작업 사본에서는 미저장 원문까�
 	const hook = join(tree.commonDir, 'hooks/pre-commit');
 	await rename(hook, hook + '.old');
 	await fetch(hub.url + prefix);
-	expect(await (await fetch(hub.url + api)).json()).toMatchObject({ writable: false });
+	expect(await (await fetch(hub.url + api)).json()).toMatchObject({ writable: false, held: false });
 	await expect(stat(hook)).rejects.toMatchObject({ code: 'ENOENT' });
 });
 
@@ -301,7 +301,7 @@ it('Git 밖의 예제는 읽기만 하고 링크를 파일로 따라가지 않�
 	await mkdir(example);
 	await rename(at('library'), join(example, 'library'));
 	const hub = await start(example);
-	expect(await (await fetch(hub.url + api)).json()).toMatchObject({ writable: false });
+	expect(await (await fetch(hub.url + api)).json()).toMatchObject({ writable: false, held: false });
 	expect((await get(hub, api + item)).text).toBe(source);
 	expect((await put(hub, api + item, firstTag, { favorite: true })).status).toBe(403);
 	await rename(join(example, file), at('original'));

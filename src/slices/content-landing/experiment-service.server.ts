@@ -16,7 +16,7 @@ import { mediaPending, runExperimentMedia, type MediaCommand, type ExperimentMed
 import { listShared, openShared, type SharedRef, type SyncMedia } from './sync-flow.server.ts';
 import { createExperimentOwner, experimentRefusal, type ManagedExperiment } from './experiment-owner.server.ts';
 import { reject, reply } from './experiment-request.server.ts';
-import { saveBlock, saveExperiment, saveFailed, type SaveBlock } from './experiment-save.server.ts';
+import { indexLocked, recoverSave, saveBlock, saveExperiment, saveFailed, type SaveBlock } from './experiment-save.server.ts';
 import { createExperimentWatch } from './experiment-watch.server.ts';
 import { openWriteTransaction } from './transaction.server.ts';
 import type { WriterCheckout, WriterPorts } from './writer-guard.server.ts';
@@ -181,8 +181,11 @@ export function createExperimentService(
 		}
 	}
 
+	/** 시작할 때와 모든 명령 앞에서 실행한다. 저장을 마무리하지 못해도 막지 않는다. 뒤따르는 저장·상태·버리기가 까닭을 알린다. */
 	async function recover(tree: ManagedExperiment) {
-		return catchupActive(tree) ? whilePaused(tree, () => recoverCatchup(tree)) : null;
+		if (catchupActive(tree)) return whilePaused(tree, () => recoverCatchup(tree));
+		if (tree.owner === 'files') await recoverSave(tree).catch(() => undefined);
+		return null;
 	}
 
 	async function start(live: WriterCheckout) {
@@ -235,7 +238,7 @@ export function createExperimentService(
 		let blocked: SaveBlock | null = null;
 		if (report?.problem) {
 			blocked = { message: catchupMessage(report, report.problem), paths: report.paths?.map(({ path }) => path) ?? [] };
-		} else if (dirty && !report?.active && !mediaPending(tree)) {
+		} else if ((dirty || indexLocked(tree)) && !report?.active && !mediaPending(tree)) {
 			// 이미 풀린 까닭은 알리지 않는다. 다시 읽어도 까닭이 없으면 마지막 자동 저장이 남긴 일반 안내만 싣는다.
 			const last = failures.get(name);
 			blocked = await blockOf(tree) ?? (last?.message === saveFailed ? last : null);

@@ -127,6 +127,11 @@ export function createEditor<T, P>(port: FilePort<T, P>) {
 		}
 	}
 
+	/** 쓰기가 잠기면 파일만 다시 읽어서는 풀리지 않는다. 목록과 쓰기 권한부터 읽으며 초안은 그대로 둔다. */
+	function reload() {
+		if (!saving && !verifying) port.saved();
+	}
+
 	/** 충돌일 때는 사용자가 화면에서 확인한 판과 지금 비교 중인 판이 같아야 한다. */
 	async function submit(approved?: string) {
 		const current = plan;
@@ -163,9 +168,9 @@ export function createEditor<T, P>(port: FilePort<T, P>) {
 	return {
 		get base() { return base; }, get remote() { return remote; }, get draft() { return draft; },
 		get saving() { return saving || verifying; }, get failure() { return failure; }, get readError() { return readError; },
-		get saved() { return saved; }, get editable() { return editable(); },
+		get saved() { return saved; }, get editable() { return editable(); }, get writable() { return port.writable(); },
 		get split() { return !!plan?.remaining; }, get partial() { return partial; },
-		change, discard, refresh, catalogReader, submit
+		change, discard, refresh, reload, catalogReader, submit
 	};
 }
 

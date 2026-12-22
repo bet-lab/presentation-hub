@@ -24,7 +24,8 @@ export type Readers = {
 };
 /** API의 쓰기 허용 여부와 같은 판의 목록을 함께 바꾼다. */
 export type Catalog = {
-	items: LibraryItemJson[]; reasons: ReasonsJson; sets: Group[]; statements: (Statement & { tag: string })[]; writable: boolean;
+	items: LibraryItemJson[]; reasons: ReasonsJson; sets: Group[]; statements: (Statement & { tag: string })[];
+	writable: boolean; held: boolean;
 	canvasVersions?: Record<string, string>;
 	links: ReturnType<typeof readLinks>;
 };
@@ -61,7 +62,10 @@ export function readCatalog(raw: unknown, readers: Readers): Catalog | null {
 		if (!statement || statement.id !== item.id || !tag) return null;
 		statements.push({ ...statement, tag });
 	}
-	return { items, reasons: reasons.value, sets, statements, writable: files.writable, canvasVersions, links: readLinks(raw) };
+	return {
+		items, reasons: reasons.value, sets, statements, writable: files.writable, held: files.held, canvasVersions,
+		links: readLinks(raw)
+	};
 }
 
 /** 소속과 관계없는 항목은 고유 id로, 묶음 안에서는 같은 항목의 각 자리를 따로 식별한다. */
