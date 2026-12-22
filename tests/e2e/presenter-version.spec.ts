@@ -1,5 +1,5 @@
 /** 실제 저장과 문서 재연결을 겹쳐도 목록의 최신 판이 열린 두 문서의 차이를 가리지 않아야 한다. */
-import { mkdir, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import type { LiveListJson } from '../../src/slices/stage-build/index.server.ts';
@@ -106,6 +106,97 @@ async function expectMismatch(view: Page) {
 	await expect(view.getByRole('button', { name: '다시 재기' })).toBeDisabled();
 	await expect(view.getByRole('button', { name: '다음', exact: true })).toBeDisabled();
 }
+
+test('뒤 장면이 없어도 첫 장면을 고치면 목록 그림과 안내가 바뀌고 같은 판끼리만 조작한다', async ({ page, context }) => {
+	test.setTimeout(120_000);
+	const content = await copyExampleContent();
+	const { root } = content;
+	try {
+		await rename(join(root, 'decks'), join(root, 'unused'));
+		const scenes = join(root, 'scenes');
+		const card = join(scenes, 'sample-card');
+		const component = join(card, 'Scene.svelte');
+		const original = await readFile(component, 'utf8');
+		const later = join(root, 'later');
+		await cp(card, later, { recursive: true });
+		const declaration = join(later, 'scene.ts');
+		await writeFile(declaration, (await readFile(declaration, 'utf8')).replace('sample-card', 'later'));
+		const segments = ['sample-card', 'title', 'later'].map((scene, i) => ({
+			id: 'page-' + i, scene, sceneVersion: 1, seed: 1, beats: [], props: { title: String(i + 1) }
+		}));
+		await putDeck(root, 'versions', deckJson({ id: 'versions', title: '연결', segments }));
+		const hub = await startHub({ content: root, env: { HUB_TEST_SKIP_BAKE: '0' } });
+		try {
+			const list = async (): Promise<LiveListJson> => (await fetch(hub.url + '/decks.json')).json();
+			const bake = async () => (await list()).decks[0].bake;
+			const first = await list();
+			const initial = first.decks[0].bake;
+			expect(initial.state).toBe('failed');
+			const catalog = await context.newPage();
+			await catalog.goto(hub.url + '/decks');
+			const picture = catalog.locator('[data-deck-picture="versions"] [data-picture="drawn"] img');
+			await expect(picture).toHaveAttribute('src', new RegExp('input=' + initial.input + '$'), { timeout: 30_000 });
+			const pixels = await picture.screenshot();
+			const base = hub.url + '/decks/versions/';
+			await page.goto(base + 'present#s=' + token + '&at=0');
+			await page.evaluate(() => window.__deck.ready());
+			const view = await context.newPage();
+			await view.goto(base + 'presenter#presenter&s=' + token);
+			const status = view.getByRole('status');
+			const heading = page.locator('.ph-stage:not([inert]) h2');
+			await expect(view.locator('main')).toHaveAttribute('data-link', 'linked');
+
+			// 쓰지 않는 테마가 새 세대를 만들어도 두 창과 이미 받은 그림은 그대로다.
+			const unused = join(root, 'themes/unused');
+			await mkdir(unused, { recursive: true });
+			await writeFile(join(unused, 'theme.css'), themeCss('unused'));
+			await expect.poll(async () => (await list()).generation, { timeout: 30_000 }).not.toBe(first.generation);
+			expect(await bake()).toEqual(initial);
+			await expect(status).toBeEmpty();
+			await expect(picture).toHaveAttribute('src', new RegExp('input=' + initial.input + '$'));
+
+			await writeFile(component, original.replace('{title}</h2>', '{title} 수정</h2>'));
+			await expect(status).toContainText('다시 열면', { timeout: 30_000 });
+			const changed = await bake();
+			expect(changed.state).toBe('failed');
+			expect(changed.input).not.toBe(initial.input);
+			await expect(picture).toHaveAttribute('src', new RegExp('input=' + changed.input + '$'), { timeout: 30_000 });
+			expect((await picture.screenshot()).equals(pixels)).toBe(false);
+			await expect(heading).toHaveText('1');
+			await view.keyboard.press('ArrowRight');
+			await expect(page).toHaveURL(/&at=1$/);
+			await view.keyboard.press('Home');
+			await expect(page).toHaveURL(/&at=0$/);
+			await view.reload();
+			await expectMismatch(view);
+			await view.keyboard.press('ArrowRight');
+			await page.reload();
+			await expect(heading).toHaveText('1 수정');
+			await expect(page).toHaveURL(/&at=0$/);
+			await expect(view.locator('main')).toHaveAttribute('data-link', 'linked');
+			await expect(status).toBeEmpty();
+
+			const installed = join(scenes, 'later');
+			const wait = { timeout: 45_000 };
+			await rename(later, installed);
+			await expect.poll(async () => (await bake()).state, wait).toBe('ready');
+			const complete = await bake();
+			expect(complete.input).not.toBe(changed.input);
+			await expect(status).toContainText('다시 열면');
+			await rename(installed, later);
+			await expect.poll(bake, wait).toEqual(changed);
+			await expect(status).toBeEmpty();
+			await rename(later, installed);
+			await expect.poll(bake, wait).toEqual(complete);
+			await view.close();
+			await catalog.close();
+		} finally {
+			await hub.close();
+		}
+	} finally {
+		await content.cleanup();
+	}
+});
 
 test('저장 후 어느 창부터 갱신해도 판이 다르면 알리고 두 창이 맞으면 조작을 되살린다', async ({ page, context }) => {
 	test.setTimeout(90_000);
