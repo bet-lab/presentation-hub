@@ -7,7 +7,7 @@ import type { StageEffects } from './effects.client.ts';
 import type { FrameTiming, RecordTime, TimingPhase } from './frame-timing.client.ts';
 import { readMoveProgress } from './frame.wire.ts';
 import type { StageInput } from './load.model.ts';
-import { errorMessage, sceneInputJson, type TransitionJson } from './message.wire.ts';
+import { errorMessage, type TransitionJson } from './message.wire.ts';
 import type { ViewSource } from './mount.client.ts';
 import { LOAD_TIMEOUT_MS } from './place.client.ts';
 import type { PendingScene, Readiness } from './ready.client.ts';
@@ -302,7 +302,7 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 
 	/** 이 이동이 그 구간에서 따로 기다리던 것(gate)이 다 끝났으면 그 기다림을 푼다 */
 	const release = (tracking: Tracking, segment: Segment): void => {
-		if (tracking.gate === null || segment.first !== 'done' || (tracking.adopted && (segment.latest !== 'done' || segment.drawing.pending > 0))) return;
+		if (tracking.gate === null || segment.first !== 'done' || segment.preload !== 'done' || (tracking.adopted && (segment.latest !== 'done' || segment.drawing.pending > 0))) return;
 		tracking.pending.delete(tracking.gate.promise);
 		tracking.gate.resolve();
 		tracking.gate = null;
@@ -330,6 +330,7 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 		if (watcher === null || watcher.owner !== work) {
 			watcher = {
 				owner: work,
+				prepared: () => release(tracking, segment),
 				changed: () => {
 					// 화면을 둔 답 뒤에 실패해 그대로 두기로 한 구간(broken)은 옛 약속이 늦게 끝나도 움직임을 건드리지 않는다
 					if (!aborted(work) && !work.broken.has(index) && segment.first === 'done' && screen.shows(index, segment)) {
@@ -360,14 +361,14 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 		}
 		const listening = watcher;
 		// 앞 이동이 본 실패(첫 그리기, 이어받은 가장 새 update)는 이 이동의 실패이기도 하다
-		const broken = typeof segment.first === 'object' ? segment.first : drawn === 'kept' && typeof segment.latest === 'object' ? segment.latest : null;
-		if (broken !== null) {
+		const broken = [segment.first, segment.preload, ...(drawn === 'kept' ? [segment.latest] : [])].find((state) => typeof state === 'object');
+		if (broken !== undefined) {
 			const rejected = Promise.reject(listening.failed(broken.error));
 			rejected.catch(() => {});
 			tracking.pending.add(rejected);
 			return tracking;
 		}
-		if (segment.first === 'pending' || (tracking.adopted && (segment.latest === 'pending' || segment.drawing.pending > 0))) {
+		if (segment.first === 'pending' || segment.preload === 'pending' || (tracking.adopted && (segment.latest === 'pending' || segment.drawing.pending > 0))) {
 			if (tracking.gate === null) {
 				let resolve = (): void => {};
 				let reject: (reason: Error) => void = () => {};
@@ -576,22 +577,33 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 			if (work.removed.has(i) || kept?.segments.has(i) === true || work.loads.has(i)) continue;
 			startLoad(work, segmentDraw);
 		}
-		const wanted = new Set(work.draws.map((d) => d.segment.index.value));
-		if (kept?.segments.has(index) !== true && !work.removed.has(index)) {
-			const fresh = work.loads.get(index)?.fresh;
-			if (fresh === undefined || fresh === null) {
-				// 뒤 청크를 기다리는 중에도 이미 보이는 앞 장면은 기준 화면에 세운다.
-				if (work.morph === null || kept === null) return;
-			} else if ('error' in fresh) {
-				work.morph?.failed(fresh.error, index);
-				if (work.morph !== null) work.removed.add(index);
-				// 지금 구간을 불러오지 못했으면 화면을 바꾸지 않는다(그리던 화면이 남는다)
-				dropLoads(work, () => false);
-				recordFailure(work, errorMessage(fresh.error), `${segmentLabel(work, index)}: ${errorMessage(fresh.error)}`);
-				trySettle(work);
+		const needsCurrent = !kept?.segments.has(index) && !work.removed.has(index);
+		const current = work.loads.get(index)?.fresh;
+		if (needsCurrent && current && 'error' in current) {
+			work.morph?.failed(current.error, index);
+			if (work.morph !== null) work.removed.add(index);
+			// 지금 구간을 불러오지 못했으면 화면을 바꾸지 않는다(그리던 화면이 남는다)
+			dropLoads(work, () => false);
+			recordFailure(work, errorMessage(current.error), `${segmentLabel(work, index)}: ${errorMessage(current.error)}`);
+			trySettle(work);
+			return;
+		}
+		// 연타하면 보이는 구간과 모핑의 출발 구간이 다르다. 출발 그림이 없는 동안에는
+		// 도착 그림만 투명하게 올리거나, 남겨 둔 화면과 그 입력을 먼저 거두지 않는다.
+		const leaving = work.morph === null ? undefined : work.draws.find((d) => d.visibility instanceof LeavingLayer);
+		const source = leaving && kept?.segments.get(leaving.segment.index.value);
+		if (leaving && source === undefined) {
+			const from = leaving.segment.index.value;
+			const fresh = work.loads.get(from)?.fresh;
+			if (!fresh || work.removed.has(from)) return;
+			if ('error' in fresh) {
+				failUnplaced(work, leaving, fresh.error);
 				return;
 			}
 		}
+		// 뒤 청크를 기다리는 중에도 이미 보이는 앞 장면은 기준 화면에 세운다.
+		if (needsCurrent && !current && (!source || source.input.phase.name === 'idle')) return;
+		const wanted = new Set(work.draws.map((d) => d.segment.index.value));
 		let target: Screen;
 		if (kept === null) {
 			o.release();
@@ -616,7 +628,7 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 			const isCurrent = i === index;
 			const shown = target.segments.get(i);
 			if (shown !== undefined) {
-				// 모핑 이외의 전환에서는 화면에 있던 나가는 구간을 그리던 시각에서 되감지 않는다(segment.decide.ts 의 leavingInput)
+				// 모핑 후보가 없으면 나가는 구간을 그리던 시각에서 되감지 않는다(segment.decide.ts 의 leavingInput)
 				const input = work.morph === null && d.visibility instanceof LeavingLayer ? leavingInput(shown.input, d.input) : d.input;
 				const same = sameInput(shown.input, input);
 				// 기준 화면으로 가는 이동(건너뛰기)은 같은 입력의 그리기가 아직 끝나지 않았으면(앞 이동이 같은 자리로 가다 그만둬졌다) 다시
@@ -632,7 +644,7 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 					const record = o.timing?.start(d.segment.scene.text, timingPhase(work, d));
 					try {
 						// 견주는 것은 편 덱의 입력이고, 장면에 넘기는 것은 올릴 때 옮긴 props 다
-						result = shown.placed.mounted.update(sceneInputJson(input.withProps(shown.props)));
+						result = screen.update(shown, input);
 						record?.('drawMs');
 					} catch (error) {
 						thrown = { error };
@@ -645,7 +657,7 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 					} else {
 						failSegment(work, i, d, shown, thrown.error);
 					}
-				} else if ((!shown.held || unfinished) && !work.tracks.has(i)) {
+				} else if ((!shown.held || unfinished || shown.preload !== 'done') && !work.tracks.has(i)) {
 					// 앞 이동이 그리고 멈추지 못한 구간(그 일이 그만둬졌다), 또는 같은 입력을 그리다 만 지금 구간. 이 이동이 그 그리기를 이어
 					// 기다려 멈춘다. 가장 새 그리기가 끝나 움직임을 이미 멈춘 구간도, 같은 입력의 더 앞선 그리기가 남아 있으면 이어 기다린다
 					track(work, i, d, shown, 'kept');
@@ -810,14 +822,15 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 	};
 
 	// 새 이동도 쓰는 구간이면 청크와 스타일을 다시 받지 않는다. 앞 신호를 끊은 뒤에만 begin 으로 앞 이동을 취소한다.
-	// 끝나는 쪽은 그때의 소유자가 마지막으로 받은 프레임을 그린다. 다른 덱·테마나 이미 실패한 일은 넘기지 않는다.
+	// 끝나는 쪽은 그때의 소유자가 마지막으로 받은 프레임을 그린다. 앞 구간이 실패했어도 같은 이동의 도착 청크는 이어 쓴다.
 	let last: MoveWork | null = null;
-	const takeLoads = (showing: Showing, frame: Frame): Map<number, Loading> => {
+	const takeLoads = (showing: Showing, frame: Frame, move: number): Map<number, Loading> => {
 		const loads = new Map<number, Loading>();
 		const previous = last;
 		const current = stopAt(showing.plan, frame.stop);
 		if (previous === null || previous.showing !== showing || aborted(previous) || current === null ||
-			!previous.chosen.is(showing.chosen) || previous.failure !== null) return loads;
+			!previous.chosen.is(showing.chosen) || previous.removed.has(current.segment.value)) return loads;
+		if (previous.failure !== null && previous.move !== move) return loads;
 		for (const [index, load] of previous.loads) {
 			if (load.used || load.fresh === null || (load.fresh !== undefined && 'error' in load.fresh)) continue;
 			const leaving = frame.transition instanceof Transition && frame.transition.from.value === index;
@@ -828,7 +841,7 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 		return loads;
 	};
 
-	/** 전환이 있는 첫 프레임에서만 짝을 판정한다. 이어 가기는 씨앗까지 맞으면 곧바로, 모핑은 두 그림을 본 뒤에 알린다. */
+	/** 전환의 첫 프레임에 선언 짝을 판정한다. 모핑 후보가 있을 때만 두 기준 그림을 기다린다. */
 	const beginTransition = (showing: Showing, frame: Frame, move: number, job: Job): AnchorTransition | null => {
 		if (!(frame.transition instanceof Transition)) return null;
 		const to = stopAt(showing.plan, frame.stop)?.segment.value;
@@ -846,6 +859,13 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 			});
 		}
 		if ((typeof __PH_MORPH__ === 'undefined' || __PH_MORPH__) && enter instanceof MorphEnter) {
+			if (enter.candidates.length === 0) {
+				o.transition({
+					type: 'transition', seq, move, segment: planned.id, requested: 'morph', actual: 'crossfade',
+					matched: [], excluded: [], reason: '공통으로 선언한 앵커가 없다'
+				});
+				return null;
+			}
 			return prepareAnchors({
 				job, readiness: o.readiness, from: frame.transition.from.value, to, candidates: enter.candidates,
 				hold: (segment) => screen.hold(segment),
@@ -863,7 +883,7 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 				? last.failure
 				: null;
 			const removed = failed === null ? new Set<number>() : new Set(last?.removed);
-			const loads = takeLoads(showing, frame);
+			const loads = takeLoads(showing, frame, move);
 			const job = o.begin();
 			const morph = beginTransition(showing, frame, move, job);
 			const work: MoveWork = {

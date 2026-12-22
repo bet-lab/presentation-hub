@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { lstat, mkdir, mkdtemp, open, readdir, readlink, realpath, rename, rm, rmdir } from 'node:fs/promises';
+import { lstat, mkdir, open, readdir, readlink, realpath, rename, rm } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
+import { withProcessLock } from './bake-lock.server.ts';
 import { beginBakeWriter } from './bake-recovery.server.ts';
 
 const LOCK = '.bake.lock';
@@ -57,64 +58,15 @@ export async function outsideSources(dir: string, sources: readonly string[], ca
 	return target;
 }
 
-/** 죽은 프로세스가 잡던 잠금만 회수한다. 살아 있는 주인이 있으면 PID 를 돌려준다. */
-async function recover(lock: string): Promise<number | null> {
-	const found = await entry(lock);
-	if (found === null) return null;
-	if (!found.isDirectory()) throw new Error(`잠금 경로가 폴더가 아니다: ${lock}`);
-	const owners = await readdir(lock).catch((error: unknown) => {
-		if (code(error) === 'ENOENT') return [];
-		throw error;
-	});
-	if (!owners.length) return null;
-	const owner = owners[0] ?? '';
-	const match = /^([1-9]\d*)-[0-9a-f-]{36}$/.exec(owner);
-	const pid = Number(match?.[1]);
-	if (owners.length !== 1 || !Number.isSafeInteger(pid) || pid > 0x7fffffff) throw new Error(`잠금 주인을 확인할 수 없다: ${lock}`);
-	try {
-		process.kill(pid, 0);
-	} catch (error) {
-		if (code(error) === 'ESRCH') {
-			await rm(join(lock, owner), { recursive: true, force: true });
-			return null;
-		}
-		throw error;
-	}
-	return pid;
-}
-
-/** 비어 있지 않은 폴더끼리의 rename 은 실패한다. 주인의 이름과 빈 작업 폴더가 한 번에 나타난다. */
+/** 캐시 잠금의 소유자 폴더를 이번 굽기의 임시 작업 공간으로만 쓴다. */
 export async function withBakeLock<T>(
 	cache: string, sources: readonly string[], run: (work: string, home: string) => Promise<T>,
 	busy: (message: string) => T
 ): Promise<T> {
 	const home = await outsideSources(cache, sources);
-	const lock = join(home, LOCK);
-	const owner = `${process.pid}-${randomUUID()}`;
-	const proposed = await mkdtemp(join(home, '.bake-'));
-	const work = join(lock, owner);
-	try {
-		await mkdir(join(proposed, owner));
-		const pid = await recover(lock);
-		if (pid !== null) return busy(`이미 다른 굽기가 실행 중이다 (PID ${pid})`);
-		try {
-			await rename(proposed, lock);
-		} catch (error) {
-			if (code(error) === 'EEXIST' || code(error) === 'ENOTEMPTY') return busy('이미 다른 굽기가 실행 중이다');
-			throw error;
-		}
-	} finally {
-		await rm(proposed, { recursive: true, force: true });
-	}
-	try {
-		return await run(work, home);
-	} finally {
-		await rm(work, { recursive: true, force: true });
-		// 빈 잠금 폴더를 다음 실행이 벌써 갈아 끼웠으면 그 실행이 지운다.
-		await rmdir(lock).catch((error: unknown) => {
-			if (!['ENOENT', 'ENOTEMPTY', 'EEXIST'].some((value) => value === code(error))) throw error;
-		});
-	}
+	for (const source of sources) checkSource(source, [join(home, LOCK)]);
+	return withProcessLock(home, 'bake', (work) => run(work, home),
+		() => busy('이미 다른 굽기가 실행 중이거나 캐시 잠금의 주인을 확인할 수 없다'), sources);
 }
 
 /** 자동 굽기는 서버가 만든 새 폴더만 쓴다. 캐시의 exports 도 이 작업의 출력 자리가 아니다. */

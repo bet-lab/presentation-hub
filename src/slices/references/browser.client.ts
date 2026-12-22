@@ -24,7 +24,8 @@ export type Readers = {
 };
 /** API의 쓰기 허용 여부와 같은 판의 목록을 함께 바꾼다. */
 export type Catalog = {
-	items: LibraryItemJson[]; reasons: ReasonsJson; sets: Group[]; statements: Statement[]; writable: boolean;
+	items: LibraryItemJson[]; reasons: ReasonsJson; sets: Group[]; statements: (Statement & { tag: string })[]; writable: boolean;
+	canvasVersions?: Record<string, string>;
 	links: ReturnType<typeof readLinks>;
 };
 
@@ -39,6 +40,11 @@ export function readCatalog(raw: unknown, readers: Readers): Catalog | null {
 	})), reasonBook(reasons.value));
 	if (!result.ok) return null;
 	const items = result.value;
+	const { canvasVersions } = files;
+	if (canvasVersions) {
+		const canvases = items.filter((item) => item.kind === 'taste');
+		if (canvases.length !== Object.keys(canvasVersions).length || canvases.some((item) => !canvasVersions[item.id])) return null;
+	}
 	const targets = items.map((item) => ({ id: item.id, pieces: itemPieces(item) }));
 	const sets: Group[] = [];
 	for (const item of files.sets) {
@@ -46,14 +52,16 @@ export function readCatalog(raw: unknown, readers: Readers): Catalog | null {
 		if (!group) return null;
 		sets.push(group);
 	}
-	const statements: Statement[] = [];
+	const statements: Catalog['statements'] = [];
+	const tags = new Map(files.statementTags.map(({ id, tag }) => [id, tag]));
 	const ids = sets.map((group) => group.id);
 	for (const item of files.statements) {
 		const statement = readers.statement(item.id, item, ids);
-		if (!statement) return null;
-		statements.push(statement);
+		const tag = tags.get(item.id);
+		if (!statement || statement.id !== item.id || !tag) return null;
+		statements.push({ ...statement, tag });
 	}
-	return { items, reasons: reasons.value, sets, statements, writable: files.writable, links: readLinks(raw) };
+	return { items, reasons: reasons.value, sets, statements, writable: files.writable, canvasVersions, links: readLinks(raw) };
 }
 
 /** 소속과 관계없는 항목은 고유 id로, 묶음 안에서는 같은 항목의 각 자리를 따로 식별한다. */
@@ -76,12 +84,13 @@ export function tiles(items: LibraryItemJson[], group?: Group): Tile[] {
 	});
 }
 
-/** 미정도 눌러 취소할 수 있다. 까닭은 판정 방향에 속한다. */
-export function marking(item: LibraryItemJson, patch: ItemPatchJson | null) {
-	const marks = { ...item.marks, ...patch?.marks };
+/** 고른 까닭은 초안의 방향에 속한다. 고치지 않은 칸은 최신 원문을 보여 준다. */
+export function marking(item: LibraryItemJson, patch: ItemPatchJson | null, latest = item) {
+	const voting = patch?.marks?.like !== undefined || patch?.marks?.reasons !== undefined;
+	const marks = { ...(voting ? item : latest).marks, ...patch?.marks };
 	return {
-		favorite: patch?.favorite ?? item.favorite ?? false, like: marks.like ?? null,
-		reasons: marks.reasons ?? [], note: marks.note ?? ''
+		favorite: patch?.favorite ?? latest.favorite ?? false, like: marks.like ?? null,
+		reasons: marks.reasons ?? [], note: patch?.marks?.note ?? latest.marks?.note ?? ''
 	};
 }
 
@@ -96,4 +105,47 @@ export function changes(item: LibraryItemJson, next: ReturnType<typeof marking>)
 	if (Object.keys(marks).length) patch.marks = marks;
 	if (next.favorite !== base.favorite) patch.favorite = next.favorite;
 	return Object.keys(patch).length ? patch : null;
+}
+
+/** 다시 읽은 뒤 건드린 칸만 최신 원문과 비교한다. 같은 값이 된 이웃 칸의 초안도 임의로 버리지 않는다. */
+export function reviseJudgment(
+	base: LibraryItemJson, draft: ItemPatchJson | null, latest: LibraryItemJson, edit: Partial<ReturnType<typeof marking>>
+): ItemPatchJson | null {
+	const next = { ...marking(base, draft, latest), ...edit };
+	const delta = changes(latest, next);
+	const vote = edit.like !== undefined || edit.reasons !== undefined ? delta?.marks : draft?.marks;
+	const note = (edit.note !== undefined ? delta : draft)?.marks?.note;
+	const favorite = (edit.favorite !== undefined ? delta : draft)?.favorite;
+	const marks: NonNullable<ItemPatchJson['marks']> = {};
+	if (vote?.reasons !== undefined || vote?.like !== undefined) {
+		marks.like = next.like;
+		marks.reasons = next.reasons;
+	}
+	if (note !== undefined) marks.note = note;
+	const patch: ItemPatchJson = {};
+	if (Object.keys(marks).length) patch.marks = marks;
+	if (favorite !== undefined) patch.favorite = favorite;
+	return Object.keys(patch).length ? patch : null;
+}
+
+/** 까닭만 고쳐도 방향은 초안의 일부다. 나머지 칸은 승인한 판에서 바뀐 것만 보낸다. */
+export function prepareJudgment(base: LibraryItemJson, draft: ItemPatchJson, latest: LibraryItemJson) {
+	const choice = marking(base, draft, latest);
+	const before = latest.marks?.like;
+	// 반전 저장은 서버에서 까닭을 비운다. 새 방향을 확인한 다음 사용자가 까닭을 따로 저장한다.
+	const split = before != null && before !== choice.like && choice.reasons.length > 0;
+	const remaining: ItemPatchJson | null = split ? { marks: { reasons: choice.reasons } } : null;
+
+	function difference(value: LibraryItemJson) {
+		const next = marking(base, draft, value);
+		if (split) next.reasons = [];
+		return changes(value, next);
+	}
+
+	return {
+		// 이미 같은 값이어도 사용자가 승인한 태그가 여전히 유효한지 확인한다.
+		patch: difference(latest) ?? draft,
+		remaining,
+		matches: (value: LibraryItemJson) => difference(value) === null
+	};
 }

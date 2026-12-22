@@ -9,7 +9,7 @@ const run = (text: string, size: number, x: number, y: number, width: number): T
 
 const page = (texts: TextRun[], extras: Partial<VectorPage> = {}) => {
 	const input = PrintedPage.from({
-		width: 1280, height: 720, texts, fills: [], lines: [], images: [], background: null, ...extras
+		width: 1280, aspectRatio: 16 / 9, texts, fills: [], lines: [], images: [], background: null, ...extras
 	});
 	if (!input) throw new Error('측정할 글이 없다');
 	return measurePage(input);
@@ -64,6 +64,23 @@ it('채움의 면적순에서 밀리는 작은 강조색과 다른 쪽에서 빠
 		role: 'accent', color: { source: 'pdf', value: red.color, spread: 0.5 },
 		share: { source: 'pdf', value: 60 / (1280 * 720), spread: 120 / (1280 * 720) }
 	}]);
+});
+
+it('글 뒤의 전면 그림은 면적에만 넣고 같은 외접 상자의 대각선은 여백과 색에도 넣는다', () => {
+	const texts = [run('본문', 20, 80, 220, 150)];
+	const aspectRatio = 3 / 4;
+	const box = { x: 0, y: 0, width: 1280, height: 1280 / aspectRatio };
+	const area = box.width * box.height;
+	const image = page(texts, { aspectRatio, images: [{ box, area }] });
+	expect(image.content?.x).toBe(80);
+	expect(image.coverage.imageArea).toBe(area);
+	const line = {
+		box, area: Math.hypot(box.width, box.height), color: '#0066cc', thickness: 1,
+		x1: 0, y1: 0, x2: box.width, y2: box.height
+	};
+	const diagonal = page(texts, { aspectRatio, lines: [line] });
+	expect(diagonal.content?.x).toBe(0);
+	expect(diagonal.inks.fill.get(line.color)).toBe(line.area);
 });
 
 it('글이 없으면 바탕과 다른 픽셀의 개수와 경계를 따로 잰다. 빈 쪽에는 여백도 추정하지 않는다', () => {

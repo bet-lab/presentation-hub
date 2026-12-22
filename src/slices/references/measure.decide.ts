@@ -2,16 +2,16 @@ import { chartStyle, findPlot } from './measure-chart.decide.ts';
 import { palette, measurePicture, printedInks } from './measure-ink.decide.ts';
 import { textLayout, typeLadder } from './measure-text.decide.ts';
 import { DeckMeasurements, MeasuredPage, type Layout, type PageEvidence, type PrintedLayout } from './measure.model.ts';
-import { Bounds, Coverage, Picture, PrintedPage, Reading, mode } from './measure.values.ts';
+import { Bounds, Coverage, Picture, PrintedPage, Reading, coversPage, mode } from './measure.values.ts';
 
 /** 쪽의 바탕과 가장자리 밖을 빼고 글, 그림, 채움, 선을 둘러싸는 최소 상자를 구한다. */
 export function measurePage(input: PageEvidence): MeasuredPage {
 	if (input instanceof Picture) return measurePicture(input);
 	if (input instanceof PrintedPage) {
 		const { width, height, images, texts, fills, lines } = input.sheet;
-		const boxes = [...texts, ...images, ...fills, ...lines].map((r) => r.box)
-			.filter((b) => b.x < width && b.y < height && b.x + b.width >= 0 && b.y + b.height >= 0 &&
-				!(b.x <= 0 && b.y <= 0 && b.x + b.width >= width && b.y + b.height >= height));
+		const figures = images.filter((image) => !coversPage(input.sheet, image.area));
+		const boxes = [...texts, ...figures, ...fills, ...lines].map((r) => r.box)
+			.filter((b) => b.x < width && b.y < height && b.x + b.width >= 0 && b.y + b.height >= 0);
 		const content = Bounds.of(boxes)?.clip(width, height) ?? null;
 		const coverage = Coverage.of(width, height, images.reduce((n, image) => n + image.area, 0));
 		return new MeasuredPage(coverage, printedInks(input), content, textLayout(input, findPlot(input)));

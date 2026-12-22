@@ -1,4 +1,6 @@
 /** 요청 본문은 큐 밖에서 받는다. 그 외의 목록·원문·수정은 한 차례에 확인한 소유권과 같은 판에서 처리한다. */
+import { lstatSync } from 'node:fs';
+import { basename, join } from 'node:path';
 import { inWriteQueue } from '../../platform/write-queue.server.ts';
 import { catchupActive } from './catchup.server.ts';
 import { bindCheckout } from './checkout.server.ts';
@@ -6,6 +8,7 @@ import { readCatalogFiles, readLibraryFiles } from './committed-files.server.ts'
 import { dropPending } from './drop.server.ts';
 import { mediaPending } from './experiment-media.server.ts';
 import type { ExperimentOwner } from './experiment-owner.server.ts';
+import { inspectWorkspaceHold } from './experiment-service.server.ts';
 import { libraryResource, type LibraryTarget } from './library.wire.ts';
 import type { CanvasTarget, LibraryFile, LibraryPorts, LibraryResult, ValidateWrite } from './ports.ts';
 import { deckFiles, deckThemes, serveTheme, themeTag } from './theme-service.server.ts';
@@ -44,6 +47,16 @@ function rejected(result: Extract<LibraryResult<unknown>, { ok: false }>) {
 	});
 }
 
+/** 목록에 실은 진술과 같은 원문에서만 파일별 조건부 저장 태그를 얻는다. */
+function statementTags(files: readonly LibraryFile[]) {
+	const tags: { id: string; tag: string }[] = [];
+	for (const file of files) {
+		const match = /^library\/statements\/([^/]+)\.json$/.exec(file.path);
+		if (match) tags.push({ id: match[1], tag: fileTag(file.bytes) });
+	}
+	return tags;
+}
+
 /** 항목·묶음·테마의 쓰인 곳은 목록에만 싣고 개별 파일은 태그에 대응하는 원문만 보낸다. */
 async function present(ports: LibraryPorts, files: Catalog | Folder, target: ReadTarget, writable: boolean) {
 	const { path } = target;
@@ -77,7 +90,7 @@ async function present(ports: LibraryPorts, files: Catalog | Folder, target: Rea
 	const themes = result.themes.map(({ meta }) => meta);
 	const body = target.themes
 		? { themes, reasons, usage, decks, issues, writable: writable && !issues.length }
-		: { ...data, writable, usage, themes, decks, themeIssues: issues };
+		: { ...data, statementTags: statementTags(files.library), writable, usage, themes, decks, themeIssues: issues };
 	return Response.json(body, { headers: responseHeaders() });
 }
 
@@ -109,7 +122,14 @@ async function read(
 	if (name !== undefined && opened && dropPending(opened.writer, name)) return unavailable();
 	const root = name === undefined ? o.contentRoot : await workspace(ports, o.contentRoot, name);
 	if (!root) return missing();
-	if (opened === null) return fromFolder(ports, root, path);
+	if (opened === null) {
+		// 쓰기가 꺼져도 작업 사본의 일부만 노출할 수 없다. 연결된 사본 자체를 내용 경로로 연 경우도 같다.
+		if (name !== undefined || lstatSync(join(root, '.git'), { throwIfNoEntry: false })?.isFile()) {
+			const { gitDir, paused } = await inspectWorkspaceHold(name ?? basename(root), root);
+			if (paused || lstatSync(join(gitDir, 'hub-write.json'), { throwIfNoEntry: false })) return unavailable();
+		}
+		return fromFolder(ports, root, path);
+	}
 	const current = await opened.tx.inspect();
 	if (current.problem && current.problem !== 'external') return unavailable();
 	const live = await o.inspectWriter();
@@ -141,7 +161,14 @@ export function createLibraryService(o: Service) {
 		if (request.method === 'GET' || request.method === 'HEAD') {
 			const opened = await o.openingWriter;
 			const view = resource.canvas ? { ...resource.canvas, url: request.url } : path;
-			return inWriteQueue(() => read(o, ports, opened, name, { themes, path: view })).catch(unavailable);
+			return inWriteQueue(async () => {
+				// 조회를 끝낸 뒤의 판을 붙이면 그 사이에 온 변경까지 읽었다고 오인한다.
+				if (view !== null) return read(o, ports, opened, name, { themes, path: view });
+				const revision = name === undefined ? ports.eventRevision() : ports.workspaceEventRevision(name);
+				const response = await read(o, ports, opened, name, { themes, path: view });
+				if (revision) response.headers.set('X-Hub-Event-Revision', revision);
+				return response;
+			}).catch(unavailable);
 		}
 		if (request.method !== 'PUT' || !path || (!themes && !resource.editable)) return refused(405, '허용하지 않는 요청입니다.');
 		if (themes && target.id === 'default') return readOnly();
@@ -177,6 +204,8 @@ export function createLibraryService(o: Service) {
 				: ports.edit(files.library, path, input.bytes);
 			if (!result.ok) return rejected(result);
 			if (result.value.path !== path) return invalid();
+			// 소유권, 태그와 편집 규칙을 모두 확인한 뒤에만 빈 커밋과 변경 알림을 생략한다.
+			if (Buffer.compare(source.bytes, result.value.bytes) === 0) return new Response(null, { status: 204, headers: responseHeaders() });
 			const report = await tx.save({
 				expected: current.head, changes: [{ path, bytes: result.value.bytes }],
 				message: (themes ? '테마 판정과 상태 저장 ' : target.collection === 'items' ? '참고 항목 판정과 즐겨찾기 저장 ' : '취향 진술 저장 ') + target.id,

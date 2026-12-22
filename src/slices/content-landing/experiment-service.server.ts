@@ -46,13 +46,19 @@ const adding = '진행 중인 매체 추가는 같은 파일로 hub media add를
 const dropping = '실험을 버리던 중에 중단됐습니다. 이동 기록과 보관 상태를 먼저 확인하세요.';
 const saveFailed = '작업 사본을 저장하지 못했습니다. 변경과 인덱스를 확인하세요.';
 
-/** 소유 기록이나 훅을 확인하지 못해 시작 복구에서 빠진 경우도 빌드는 막는다. 여기서 인수·복구하지 않는다. */
-export async function guardWorkspaceBuild(name: string, root: string, pause: ExperimentPorts['builds']['pause']) {
-	const [gitDir, commonDir, branch, ...extra] = (await gitText(root, [
-		'rev-parse', '--path-format=absolute', '--absolute-git-dir', '--git-common-dir', '--abbrev-ref', 'HEAD'
+/** 쓰기 허가와 무관하게 등록된 작업 공간의 중단 표시만 읽는다. 훅 설치·인수·복구는 하지 않는다. */
+export async function inspectWorkspaceHold(name: string, root: string) {
+	const [top, gitDir, commonDir, branch, ...extra] = (await gitText(root, [
+		'rev-parse', '--path-format=absolute', '--show-toplevel', '--absolute-git-dir', '--git-common-dir', '--abbrev-ref', 'HEAD'
 	])).split('\n');
-	if (!commonDir || !branch || extra.length || dropPending({ root, gitDir, commonDir, branch }, name)) throw new Error(dropping);
-	if (mediaPending({ gitDir }) || catchupActive({ gitDir })) await pause(name);
+	if (top !== root || !gitDir || !commonDir || !branch || extra.length ||
+		dropPending({ root, gitDir, commonDir, branch }, name)) throw new Error(dropping);
+	return { gitDir, paused: mediaPending({ gitDir }) || catchupActive({ gitDir }) };
+}
+
+/** 소유 기록이나 훅을 확인하지 못해 시작 복구에서 빠진 경우도 빌드는 막는다. */
+export async function guardWorkspaceBuild(name: string, root: string, pause: ExperimentPorts['builds']['pause']) {
+	if ((await inspectWorkspaceHold(name, root)).paused) await pause(name);
 }
 
 function catchupResult({ problem, head, active, unresolved }: CatchupReport) {

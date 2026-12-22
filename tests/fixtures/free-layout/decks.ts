@@ -16,6 +16,9 @@ export const ARRIVALS = [
 export const IMAGE_ALT = '왼쪽은 줄무늬, 오른쪽은 불규칙한 파란 삼각형 무늬';
 export const SOURCE = 'S. Wolfram, Statistical Mechanics of Cellular Automata (1983)';
 export const VIDEO_SHA = PROBE_VIDEO.slice('media:'.length);
+const original = layout.boxes.find((box) => box.kind === 'video');
+if (!original?.src) throw new Error('B안의 영상이 없다');
+export const ORIGINAL_SHA = original.src.slice('media:'.length);
 export const MEDIA_MISSING = '0'.repeat(64);
 
 const corners = [
@@ -53,6 +56,13 @@ export async function writeLayoutDecks(root: string): Promise<void> {
 		v: 1, id: 'layout-pdf', title: TITLE, canvas: { w: 1280, h: 720 }, theme: 'default', pageFrame: true,
 		segments: segments.map((item) => ({ ...item, props: { boxes: [...layout.boxes, ...corners] } }))
 	}));
+
+	// 같은 구간에서 하나는 바로 보이고 다음 하나는 첫 멈춤점에 나타난다.
+	for (const count of [2, 4]) {
+		const id = 'repeat-' + count;
+		const clips = Array.from({ length: count }, (_, i) => ({ ...original, x: 50 + 240 * i, width: 220, appear: i % 2 }));
+		await putDeck(root, id, deckJson({ id, title: TITLE, segments: [{ ...segments[0], props: { boxes: clips } }] }));
+	}
 
 	const imageBoxes = boxes.map((box) => box.kind === 'image' ? { ...box, src: `media:${MEDIA_MISSING}` } : box);
 	const badFields = boxes.map((box) => box.kind === 'image' ? { ...box, width: 0 } : box);

@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import { mkdir, readFile, readdir, stat, symlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { dirname, join } from 'node:path';
+import { gzipSync } from 'node:zlib';
 import sharp from 'sharp';
 import { expect, it } from 'vitest';
 import { readLibrary, type LibraryFile } from '../../src/apps/library.server.ts';
@@ -105,10 +106,13 @@ it('배치와 동명이인의 판정을 나누고 로컬·URL 매체를 검증�
 	const f = await fixture(temp.dir);
 	const movie = await clip(temp.dir, ['blue']);
 	await put(f.app, 'static/art/rain.mp4', movie);
+	let compressed = false;
 	const server = createServer((req, res) => {
 		if (req.url === '/images/image.png') res.writeHead(302, { location: '/picture' }).end();
-		else if (req.url === '/picture') res.writeHead(200, { 'content-type': 'image/png' }).end(f.second);
-		else res.writeHead(404).end();
+		else if (req.url === '/picture') {
+			if (compressed) res.setHeader('content-encoding', 'gzip');
+			res.writeHead(200, { 'content-type': 'image/png' }).end(compressed ? gzipSync(f.second) : f.second);
+		} else res.writeHead(404).end();
 	});
 	server.listen(0, '127.0.0.1');
 	await once(server, 'listening');
@@ -165,6 +169,8 @@ it('배치와 동명이인의 판정을 나누고 로컬·URL 매체를 검증�
 	expect(original.items.find((i) => i.tags.includes('west'))?.marks).toBeUndefined();
 	expect(await inventory(f.repo)).toEqual(before);
 	expect(await inventory(f.state)).toEqual(stateBefore);
+	// 같은 그림이 압축 전송돼도 매체 해시와 항목 원문은 그대로다.
+	compressed = true;
 	expect((await f.plan({ localOrigin }, saved)).files).toEqual(first.files.map((file) => ({ ...file, replace: true })));
 
 	const edited = overlay(saved, original.items.map((item) => {
@@ -190,6 +196,42 @@ it('배치와 동명이인의 판정을 나누고 로컬·URL 매체를 검증�
 	});
 	expect(await inventory(f.state)).toEqual(stateBefore);
 	expect(await readdir(f.root)).toEqual(['.git']);
+});
+
+it('부분 가져오기는 고른 한 자리를 원본 순서에 넣고, 묶음 전체만 원본 구성으로 교체한다', async ({ onTestFinished }) => {
+	const temp = await tempDir('ph-import-members-');
+	onTestFinished(temp.cleanup);
+	const f = await fixture(temp.dir);
+	const early = { ...site, slug: 'early', tags: { ...site.tags, section: 'one' } };
+	const late = { ...site, slug: 'late' };
+	await f.write([early, site, late]);
+	const initial = overlay(f.files, (await f.plan()).files);
+	const [set] = library(initial).sets;
+	const path = 'library/sets/' + set.id + '.json';
+	const [first, middle, last] = set.members;
+	const one = overlay(f.files, (await f.plan({ item: 'late' })).files);
+	expect(library(one).sets[0].members).toEqual([last]);
+	const others = [first, { ...last, note: '전' }, { ...first, note: '중간' }, { ...last, note: '후' }];
+	const edited = overlay(initial, [{ path, text: JSON.stringify({ ...set, members: others }) }]);
+	const select = { item: 'north/ref-glow' };
+	const inserted = overlay(edited, (await f.plan(select, edited)).files);
+	expect(library(inserted).sets[0].members).toEqual([first, middle, ...others.slice(1)]);
+
+	await f.write([{ ...site, tags: early.tags }, early, late]);
+	const changed = await f.plan(select, inserted);
+	const moved = overlay(inserted, changed.files);
+	const updated = { item: middle.item, note: '먼저' };
+	expect(library(moved).sets[0].members).toEqual([updated, ...others]);
+	expect((await f.plan(select, moved)).files).toEqual(changed.files);
+	const full = overlay(moved, (await f.plan({ set: 'sky' }, moved)).files);
+	expect(library(full).sets[0].members).toEqual([updated, first, last]);
+
+	// 원본에서 빠진 항목의 두 자리도 남기고, 앞선 항목의 첫 자리만 순서 비교에 쓴다.
+	await f.write([early, site]);
+	const restored = overlay(moved, (await f.plan(select, moved)).files);
+	expect(library(restored).sets).toEqual(library(inserted).sets);
+	const foreign = { ...set, created: { ...set.created, how: '다른 곳' }, members: others };
+	await expect(f.plan(select, overlay(edited, [{ path, text: JSON.stringify(foreign) }]))).rejects.toThrow(/다른 묶음/);
 });
 
 it('실행 없이 중첩된 가져오기, 배열 조립, 표지 번호, 제목 정렬을 읽으며 미등록 파일은 읽지 않는다', async ({ onTestFinished }) => {

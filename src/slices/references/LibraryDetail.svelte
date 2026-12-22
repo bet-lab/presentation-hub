@@ -8,9 +8,9 @@
 	import { capture, mediaUrl, pageNumber, recording, sceneImage, type SceneSource } from './pictures.client.ts';
 	import { label } from './readings.client.ts';
 
-	let { item, piece, sheetNumber, choose, copy, source, api, revision }: {
+	let { item, piece, sheetNumber, choose, copy, source, api, canvasVersion }: {
 		item: LibraryItemJson; piece?: string; sheetNumber: string | null; choose: (value: string, page?: number) => void;
-		copy: (target: { item: string; piece?: string }) => void; source: SceneSource; api: string; revision: number;
+		copy: (target: { item: string; piece?: string }) => void; source: SceneSource; api: string; canvasVersion: string | number;
 	} = $props();
 	const deck = $derived(item.kind === 'deck' ? item.detail : undefined);
 	const page = $derived(pageNumber(item, piece, sheetNumber));
@@ -30,7 +30,8 @@
 
 <section class="min-w-0 space-y-3" aria-label="크게 보기">
 	{#if item.kind === 'taste' && item.detail}
-		{#key revision}
+		<!-- 두 파일의 판이 없는 이전 목록에서만 갱신 차례를 쓴다. -->
+		{#key canvasVersion}
 			<iframe sandbox="allow-scripts" title={item.title} class="aspect-video w-full border border-border bg-canvas"
 				src={`${api}/taste/${item.id.slice('taste-'.length)}/index.html`}></iframe>
 		{/key}

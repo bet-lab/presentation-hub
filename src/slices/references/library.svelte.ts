@@ -1,7 +1,7 @@
 /** 같은 작업 공간 안에서만 파일별 초안과 태그를 공유한다. */
 import { SvelteMap } from 'svelte/reactivity';
 import { readLibraryItem, type LibraryItemJson, type ItemPatchJson } from './catalog.client.ts';
-import { readCatalog, type Catalog, type Readers, type Statement, type StatementPatch } from './browser.client.ts';
+import { prepareJudgment, readCatalog, type Catalog, type Readers, type Statement, type StatementPatch } from './browser.client.ts';
 import { createEditor, type Editor } from './editor.svelte.ts';
 import { errorMessage } from './screen.wire.ts';
 
@@ -43,6 +43,7 @@ export function librarySession(api: string, readers: Readers) {
 		if (!editor) {
 			editor = createEditor<LibraryItemJson, ItemPatchJson>({
 				...port('items/' + id),
+				prepare: prepareJudgment,
 				parse: (raw) => {
 					const data = catalog;
 					if (!data) return null;
@@ -69,25 +70,29 @@ export function librarySession(api: string, readers: Readers) {
 	async function refresh() {
 		const mine = ++sequence;
 		const { signal } = controller;
+		const receivers = new SvelteMap(Array.from(statements, ([id, editor]) => [id, editor.catalogReader()]));
 		try {
 			const response = await fetch(api, { signal, cache: 'no-store', redirect: 'error' });
 			const raw: unknown = await response.json().catch(() => null);
 			if (mine !== sequence || signal.aborted) return;
+			const received = response.headers.get('X-Hub-Event-Revision');
 			const data = response.ok ? readCatalog(raw, readers) : null;
 			if (!data) {
 				error = errorMessage(raw, '참고 목록을 읽지 못했습니다.');
-				return;
+				return received;
 			}
 			error = '';
 			catalog = data;
 			revision++;
-			for (const item of data.statements) {
-				void (statements.get(item.id) ?? sentence(item.id)).refresh();
+			for (const { tag, ...item } of data.statements) {
+				const receive = receivers.get(item.id) ?? sentence(item.id).catalogReader();
+				receive(item, tag);
 			}
 			for (const [id, editor] of items) {
 				if (id === selected || editor.draft) void editor.refresh();
 				else items.delete(id);
 			}
+			return received;
 		} catch {
 			if (!signal.aborted && mine === sequence) error = '참고 목록을 읽지 못했습니다.';
 		}

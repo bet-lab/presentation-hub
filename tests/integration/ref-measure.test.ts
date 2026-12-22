@@ -1,4 +1,4 @@
-import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
+import { PDFDocument, StandardFonts, degrees, fill, lineTo, moveTo, rgb, setFillingRgbColor } from 'pdf-lib';
 import { PNG } from 'pngjs';
 import { expect, it } from 'vitest';
 import { extractPdf } from '../../src/slices/references/pdf.server.ts';
@@ -49,6 +49,71 @@ function pixel(png: PNG, x: number, y: number) {
 	const at = 4 * (png.width * y + x);
 	return png.data.subarray(at, at + 4).toString('hex');
 }
+
+it.each([
+	[600, 800, 0, '#0033b2'], [600, 750, 0, '#000000'], [595, 842, 0, '#ffffff'],
+	[960, 540, 0, '#0033b2'], [800, 600, 90, '#000000'], [600, 800, 180, '#ffffff']
+] as const)('전면 바탕 유무로 %d×%dpt, %d도 쪽의 여백·채움이 바뀌지 않는다 (%s)', async (w, h, rotation, color) => {
+	const doc = await PDFDocument.create();
+	const white = rgb(1, 1, 1), black = rgb(0, 0, 0);
+	const paper = color === '#000000' ? black : color === '#ffffff' ? white : rgb(0, 0.2, 0.7);
+	for (const painted of [false, true]) {
+		const page = doc.addPage([w, h]);
+		page.setRotation(degrees(rotation));
+		if (painted) page.drawRectangle({ x: 0, y: 0, width: w, height: h, color: paper });
+		page.drawText('ABC', { x: 60, y: h - 120, size: 24, color: painted && paper !== white ? white : black });
+	}
+	const input = await extractPdf(await doc.save());
+	const [, sheet] = input.extraction.pages;
+	const logicalHeight = 1280 * (rotation === 90 ? w / h : h / w);
+	expect(sheet.height).toBe(Math.round(logicalHeight));
+	expect(sheet.background).toBe(color);
+	expect(sheet.fills[0].box.height).toBeCloseTo(logicalHeight, 6);
+	const { measurements: { palette, layout }, overlays } = await measurePdf(input);
+	expect(palette.filter((p) => p.role === 'fill')).toEqual([]);
+	expect(palette.some((p) => p.role === 'background' && p.color.value === color)).toBe(true);
+	const box = sheet.texts[0].box;
+	const margins = layout?.margins;
+	expect(margins?.left).toEqual({ source: 'pdf', value: box.x, spread: 0 });
+	expect(margins?.top).toEqual({ source: 'pdf', value: box.y, spread: 0 });
+	expect(margins?.right.spread).toBe(0);
+	expect(margins?.bottom.spread).toBe(0);
+	expect(margins?.bottom.value).toBeCloseTo(logicalHeight - box.y - box.height, 6);
+	const proof = PNG.sync.read(Buffer.from(overlays[1]));
+	expect(proof.height).toBe(sheet.height);
+	expect(pixel(proof, Math.floor(box.x), Math.floor(box.y))).toBe('c2410cff');
+	expect(pixel(proof, 0, 0)).toBe(pixel(PNG.sync.read(Buffer.from(input.pngs[1])), 0, 0));
+});
+
+it('반올림한 높이보다 긴 채움도 실제 쪽 끝에 못 미치면 내용이다. 전면과 색이 같아도 구분한다', async () => {
+	const doc = await PDFDocument.create();
+	const page = doc.addPage([595, 842]);
+	const color = rgb(0, 0, 0);
+	page.drawRectangle({ width: 595, height: 842, color });
+	// 1/16pt는 약 0.134px다. 아래 틈이 남지만 도형은 PNG 높이 1811px보다 크다.
+	page.drawRectangle({ y: 1 / 16, width: 595, height: 842 - 1 / 16, color });
+	page.drawText('ABC', { x: 60, y: 722, size: 24, color: rgb(1, 1, 1) });
+	const input = await extractPdf(await doc.save());
+	const [sheet] = input.extraction.pages;
+	expect(sheet.fills[1].box.height).toBeGreaterThan(sheet.height);
+	const { measurements: { layout, palette }, overlays } = await measurePdf(input);
+	expect(layout?.margins?.left.value).toBe(0);
+	expect(layout?.margins?.bottom.value).toBeCloseTo(1280 / 595 / 16, 6);
+	expect(palette.find((p) => p.role === 'fill')?.share.value).toBeCloseTo((842 - 1 / 16) / 842, 6);
+	expect(pixel(PNG.sync.read(Buffer.from(overlays[0])), 0, sheet.height - 1)).toBe('c2410cff');
+});
+
+it('외접 상자가 전면인 삼각형은 실제 칠한 절반만 채움으로 센다', async () => {
+	const doc = await PDFDocument.create();
+	const page = doc.addPage([600, 750]);
+	page.pushOperators(setFillingRgbColor(1, 0, 0), moveTo(0, 0), lineTo(600, 0), lineTo(0, 750), fill());
+	page.drawText('ABC', { x: 60, y: 630, size: 24 });
+	const input = await extractPdf(await doc.save());
+	expect(input.extraction.pages[0].background).toBeNull();
+	const { measurements: { layout, palette } } = await measurePdf(input);
+	expect(layout?.margins?.top.value).toBe(0);
+	expect(palette.find((p) => p.role === 'fill')?.share.value).toBe(0.5);
+});
 
 it('실제 PDF의 폭을 두 배로 맞춰 글 사다리와 쪽 틀, 두 단, 막대와 선의 차례를 되찾는다', async () => {
 	const { bytes, titleWidth } = await annualReport();

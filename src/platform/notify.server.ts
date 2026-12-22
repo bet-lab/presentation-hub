@@ -1,8 +1,11 @@
 // SSE 구독자를 관리한다. 알림 하나를 붙어 있는 모든 화면에 보내고, 새로 붙은 화면에는 인사(그때의 상태)부터 보낸다.
+import { randomUUID } from 'node:crypto';
 
 export type Notice = { event: string; data: unknown };
 
 export type Notifier = {
+	/** 조회와 구독 사이에 놓친 알림이 있는지 대조한다. 알리미를 다시 만들어도 앞 판을 재사용하지 않는다. */
+	revision(): string;
 	publish(notice: Notice): void;
 	/** text/event-stream 응답. 인사는 정해지는 대로 먼저 보낸다 */
 	subscribe(greeting: Promise<Notice[]>): Response;
@@ -14,13 +17,14 @@ export type Notifier = {
 const KEEP_ALIVE_MS = 15_000;
 
 const encoder = new TextEncoder();
-const frame = (notice: Notice): Uint8Array =>
-	encoder.encode(`event: ${notice.event}\ndata: ${JSON.stringify(notice.data)}\n\n`);
+const frame = (notice: Notice, id: string): Uint8Array =>
+	encoder.encode(`id: ${id}\nevent: ${notice.event}\ndata: ${JSON.stringify(notice.data)}\n\n`);
 
 export function createNotifier(): Notifier {
 	const subscribers = new Set<ReadableStreamDefaultController<Uint8Array>>();
 	// 인사를 기다리는 동안 이미 보낸 종류는 인사에서 뺀다. 늦게 풀린 앞 상태로 되돌리거나 두 번 보내지 않는다.
 	const greetingSent = new WeakMap<ReadableStreamDefaultController<Uint8Array>, Set<string>>();
+	let revision: string = randomUUID();
 	let closed = false;
 
 	const send = (controller: ReadableStreamDefaultController<Uint8Array>, bytes: Uint8Array): void => {
@@ -38,8 +42,10 @@ export function createNotifier(): Notifier {
 	keepAlive.unref();
 
 	return {
+		revision: () => revision,
 		publish: (notice) => {
-			const bytes = frame(notice);
+			revision = randomUUID();
+			const bytes = frame(notice, revision);
 			for (const controller of subscribers) {
 				greetingSent.get(controller)?.add(notice.event);
 				send(controller, bytes);
@@ -55,13 +61,15 @@ export function createNotifier(): Notifier {
 					}
 					mine = controller;
 					subscribers.add(controller);
+					// 비동기 인사를 기다리는 동안 전달하는 실제 변경에는 각각 새 id가 있다.
+					const welcome = 'greeting:' + revision;
 					const sent = new Set<string>();
 					greetingSent.set(controller, sent);
 					greeting.then(
 						(notices) => {
 							greetingSent.delete(controller);
 							if (!subscribers.has(controller)) return;
-							for (const notice of notices) if (!sent.has(notice.event)) send(controller, frame(notice));
+							for (const notice of notices) if (!sent.has(notice.event)) send(controller, frame(notice, welcome));
 						},
 						(error: unknown) => {
 							greetingSent.delete(controller);

@@ -6,7 +6,7 @@ import { checkReference } from '../slices/requests/index.ts';
 import {
 	editTheme, introducedThemeIssues, readThemeFolder, readThemes, readThemesAt, themePath, themeUsage, type ThemeCatalog
 } from '../slices/themes/index.server.ts';
-import { changeItem, checkCanvases, decodeLibraryJson, readReferences } from '../slices/references/index.server.ts';
+import { changeItem, checkCanvases, decodeLibraryJson, readReferences, withMediaUses } from '../slices/references/index.server.ts';
 import {
 	collectLibrary, editLibraryFile, readLibraryFolder, referenceFiles, type LibraryFile, type LibraryResult
 } from '../slices/taste/index.server.ts';
@@ -19,7 +19,7 @@ export type LibraryJson = Extract<ReturnType<typeof readLibrary>, { ok: true }>[
 /** 한 판의 항목과 까닭을 먼저 읽어 묶음과 진술의 검증에 쓴다. */
 function catalog(source: LibraryResult<readonly LibraryFile[]>) {
 	const references = checkCanvases(source, readReferences(referenceFiles(source)));
-	return collectLibrary(source, references, decodeLibraryJson);
+	return withMediaUses(collectLibrary(source, references, decodeLibraryJson));
 }
 
 /** 입력 파일을 변경하지 않고 목록 또는 경로별 진단을 돌려준다. */

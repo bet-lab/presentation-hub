@@ -1,4 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
 import { link, mkdir, mkdtemp, readdir, readFile, rename, rmdir, stat, symlink, unlink, utimes, writeFile } from 'node:fs/promises';
@@ -12,6 +13,7 @@ import { cleanupGenerations } from '../../src/slices/stage-build/cleanup-generat
 import { installGeneration } from '../../src/slices/stage-build/generation-files.server.ts';
 import { usageDir } from '../../src/slices/stage-build/generation-use.server.ts';
 import { createGenerationPool } from '../../src/slices/stage-build/generation-pool.server.ts';
+import { sourceStamp } from '../../src/slices/stage-build/scene-source.server.ts';
 import { serveGenerationFile } from '../../src/slices/stage-build/serve.server.ts';
 import { withPreparedGeneration } from '../../src/slices/stage-build/validated-generation.server.ts';
 import { BUILDER, copyExampleContent, HUB, quietLog, tempDir } from '../helpers/build.ts';
@@ -263,15 +265,26 @@ it('큰 그림은 적중 때 디스크에 복사하지 않고, 해시 뒤 원본
 		expect((await stat(join(dir, 'preview.json'))).size).toBeGreaterThan(300_000);
 		await writeFile(file, changed);
 	});
+	// 해시 뒤에 파일을 다시 쓰므로 각 빌드가 읽기 전의 상태를 기대한다.
+	const digest = createHash('sha256').update(original).digest('hex');
+	const picturePin = async () => ['content', scene + '/large.png', sourceStamp(await stat(file, { bigint: true })), digest] as const;
+	const first = await picturePin();
 	const cold = await build();
 	if (!cold.ok) throw new Error(JSON.stringify(cold.errors));
+	expect(cold.sourcePins).toContainEqual(first);
 	const sample = cold.manifest.scenes['sample-card'];
 	expect(sample.preview).toEqual({ title: 'linked' });
 	const sheets = await Promise.all(sample.css.map((path) => readFile(join(cold.dir, path), 'utf8')));
 	expect(sheets.some((text) => text.includes(original.toString('base64')))).toBe(true);
 	const before = await stat(cold.dir);
 	await writeFile(file, original);
-	expect(await build()).toEqual(cold);
+	await utimes(file, 1, 1);
+	const restored = await picturePin();
+	// 같은 바이트를 다시 써도 세대는 재사용하고, 그 그림의 파일 상태만 이번 사본에서 가져온다.
+	expect(await build()).toEqual({
+		...cold,
+		sourcePins: cold.sourcePins?.map((pin) => pin[0] === restored[0] && pin[1] === restored[1] ? restored : pin)
+	});
 	expect((await stat(cold.dir)).ino).toBe(before.ino);
 	const fresh = await build();
 	if (!fresh.ok) throw new Error(JSON.stringify(fresh.errors));

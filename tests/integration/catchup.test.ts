@@ -476,3 +476,26 @@ it('이름 변경과 삭제가 겹치면 실험의 부재를 유지하고 라이
 	expect(statSync(f.trial.file(name)).mode & 0o100).toBe(0o100);
 	expect(f.trial.git('status', '--porcelain')).toBe('');
 });
+
+it('파일 교체 중 강제 종료한 뒤 따라잡기 기록이 없으면 원문 묶음을 남기고 복구와 새 쓰기를 막는다', async () => {
+	const f = experiment();
+	const { live, trial, target, journal } = f;
+	const theirs = live.commit({ extra: 'incoming', obsolete: null });
+	processStep(target, { action: 'begin', ours: f.seed, theirs, stop: 'extra' });
+	const folder = join(target.gitDir, 'hub-restore');
+	const backup = join(folder, 'old-0');
+	expect(readFileSync(backup, 'utf8')).toBe('keep');
+	renameSync(journal, journal + '.saved');
+	expect(catchupActive(target)).toBe(true);
+	expect((await inspectCatchup(target)).problem).toBe('journal');
+	expect((await f.recover()).problem).toBe('journal');
+	expect((await f.begin(theirs, theirs)).problem).not.toBeNull();
+	expect(readFileSync(backup, 'utf8')).toBe('keep');
+	expect(trial.read('extra')).toBe('incoming');
+	expect(trial.read('obsolete')).toBe('old too');
+	renameSync(journal + '.saved', journal);
+	processStep(target);
+	expect(catchupActive(target)).toBe(false);
+	expect(existsSync(folder)).toBe(false);
+	expect(trial.git('status', '--porcelain')).toBe('');
+});

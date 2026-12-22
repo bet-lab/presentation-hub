@@ -233,6 +233,8 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		verifyReferenceMedia: (root, plan) => verifyReferenceMedia(root, plan, readCheckout),
 		library: {
 			...libraryApi,
+			eventRevision: notifier.revision,
+			workspaceEventRevision: pool.eventRevision,
 			changed: () => notifier.publish({ event: 'library', data: {} }),
 			workspaceChanged: (name) => pool.publish(name, { event: 'library', data: {} })
 		},
@@ -255,7 +257,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		},
 		landing: {
 			withCandidate: (commit, use, reportLibrary) => withValidatedWriteCandidate({ ...candidate(commit), reportLibrary }, use),
-			publish: (checked, apply): Promise<boolean> => live.read((active) => active.publishValidated(checked.generation, apply))
+			publish: (checked, apply): Promise<boolean | 'external'> => live.read((active) => active.publishValidated(checked.generation, apply))
 		}
 	}, { ...options, building });
 	const live = writes.startPublication(() => createLiveBakes({

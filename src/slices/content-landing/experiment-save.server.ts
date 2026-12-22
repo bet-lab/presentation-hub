@@ -3,29 +3,31 @@ import { lstatSync } from 'node:fs';
 import { join } from 'node:path';
 import { gitBytes, gitText, moveBranch } from '../../platform/git.server.ts';
 import { writeInTurn } from '../../platform/write-queue.server.ts';
-import { bindCheckout, checkAnchor, readHead, type Checkout } from './checkout.server.ts';
+import { catchupActive } from './catchup-state.server.ts';
+import { readHead, type Checkout } from './checkout.server.ts';
+import { bindExperiment, confirmExperiment } from './experiment-owner.server.ts';
 import { blobName, candidate, difference, readIndex, treeOf, type Tree } from './objects.server.ts';
 import { report, stillCurrent, type WriteProgress } from './recovery.server.ts';
-import { compareDisk, regularFile } from './worktree.server.ts';
+import { compareDisk } from './worktree.server.ts';
 import { NoRecord } from './write.model.ts';
 import { ObjectName } from './write.values.ts';
 import type { FileChange, WriteReport } from './write.wire.ts';
-import type { WriterCheckout } from './writer-guard.server.ts';
+import { recheckWriter, type WriterCheckout } from './writer-guard.server.ts';
 
-/** 소유권 판단은 호출자가 한다. 허가 때 확인한 쓰기 표시와 연결이 사라지면 재설치하지 않고 멈춘다. */
+/** 소유 기록과 허가를 마지막으로 확인한다. 관리 표시가 없는 일반 Git은 저장할 수 없다. */
 function checkWriter(site: Checkout) {
-	checkAnchor(site);
+	confirmExperiment(site);
 	if (lstatSync(join(site.gitDir, 'index.lock'), { throwIfNoEntry: false })) {
 		throw new Error('실험의 Git 인덱스가 잠겨 있습니다.');
 	}
-	const marker = regularFile(join(site.gitDir, 'presentation-hub-writer'));
-	const expected = ['presentation-hub writer v1', site.gitDir, site.root, site.ref, ''].join('\n');
-	if (!marker || !Buffer.from(marker.bytes).equals(Buffer.from(expected))) throw new Error('실험 쓰기 표시가 다릅니다.');
+	if (!lstatSync(join(site.gitDir, 'presentation-hub-writer'), { throwIfNoEntry: false })) {
+		throw new Error('실험 쓰기 표시가 없습니다.');
+	}
 }
 
 /** 작업 트리를 맞추던 기록은 이 경로에서 처리하지 않는다. 파일 편집과 무관한 HEAD 변경도 거절한다. */
 async function blocked(site: Checkout, expected: ObjectName): Promise<WriteReport | null> {
-	if (!await stillCurrent(site, expected, new NoRecord())) {
+	if (!await stillCurrent(site, expected, new NoRecord()) || catchupActive(site)) {
 		const current = await readHead(site);
 		return report(current, current.text === expected.text ? 'journal' : 'conflict');
 	}
@@ -47,6 +49,7 @@ async function previousTree(site: Checkout, head: ObjectName): Promise<Tree | nu
 async function alignIndex(
 	site: Checkout, head: ObjectName, tree: Tree, before?: Tree, progress?: WriteProgress
 ): Promise<WriteReport | null> {
+	await recheckWriter(site);
 	checkWriter(site);
 	const index = await readIndex(site);
 	if (!index) return report(head, 'external');
@@ -89,7 +92,7 @@ export function saveExperiment(
 		if (target.branch === 'main' || target.gitDir === target.commonDir || ('owner' in target && target.owner !== 'files')) {
 			throw new Error('파일 편집용 실험만 저장할 수 있습니다.');
 		}
-		const site = await bindCheckout(target);
+		const site = await bindExperiment(target);
 		const head = await readHead(site);
 		if (head.text !== expected) return report(head, 'conflict');
 		const denied = await blocked(site, head);
@@ -111,6 +114,7 @@ export function saveExperiment(
 		if (message) await progress?.('candidate', next.text);
 		else await progress?.('candidate');
 		// 파일은 여기서 다시 읽지 않는다. 그동안의 편집은 다음 저장의 몫이다.
+		await recheckWriter(site);
 		checkWriter(site);
 		const index = await readIndex(site);
 		if (!index || difference(index, before).length) return report(head, 'external');

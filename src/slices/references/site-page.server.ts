@@ -2,7 +2,8 @@
 import type { Page, Route } from 'playwright';
 import type { IncomingMessage } from 'node:http';
 import { within } from '../../platform/capture-browser.server.ts';
-import { openWeb, readWebBody, type WebCollectionOptions } from './site-network.server.ts';
+import { openWeb, readWebBody, type WebBodyBudget, type WebCollectionOptions } from './site-network.server.ts';
+import { WebBodyError } from './site-network.values.ts';
 
 export const viewport = { width: 1280, height: 720 };
 const resourceLimit = 32 * 1024 * 1024;
@@ -13,16 +14,14 @@ const forwardedHeaders = [
 	'accept', 'accept-language', 'range', 'user-agent'
 ];
 const strippedHeaders = new Set([
-	'connection', 'content-length', 'keep-alive', 'proxy-authenticate', 'proxy-authorization',
+	'connection', 'content-encoding', 'content-length', 'keep-alive', 'proxy-authenticate', 'proxy-authorization',
 	'set-cookie', 'transfer-encoding', 'upgrade', 'www-authenticate'
 ]);
 
 /** Fulfills a browser request without sending credentials or allowing Chromium to connect to the destination itself. */
-async function fulfillRead(route: Route, response: IncomingMessage, budget: { bytes: number }): Promise<void> {
+async function fulfillRead(route: Route, response: IncomingMessage, budget: WebBodyBudget): Promise<void> {
 	try {
-		const body = await readWebBody(response, Math.min(resourceLimit, budget.bytes));
-		budget.bytes -= body.byteLength;
-		if (budget.bytes < 0) throw new Error('웹 응답 크기 한도를 넘었다.');
+		const body = route.request().method() === 'HEAD' ? Buffer.alloc(0) : await readWebBody(response, resourceLimit, budget);
 		await route.fulfill({
 			status: response.statusCode, body,
 			headers: Object.fromEntries(Object.entries(response.headers).flatMap(([name, value]) =>
@@ -48,13 +47,15 @@ export async function withSitePage<T>(
 		const context = await browser.newContext({ viewport, deviceScaleFactor: 1, serviceWorkers: 'block', acceptDownloads: false });
 		const cancelled = new AbortController();
 		try {
-			const budget = { bytes: pageLimit, requests: requestLimit };
+			const budget = { transferred: pageLimit, decoded: pageLimit };
+			let requests = requestLimit;
 			let navigationError: unknown;
+			let captureError: Error | undefined;
 			let initial: IncomingMessage | undefined = source.response;
 			await context.route('**/*', async (route) => {
 				try {
-					budget.requests -= 1;
-					if (budget.requests < 0) throw new Error('웹 요청 수 한도를 넘었다.');
+					requests -= 1;
+					if (requests < 0) throw WebBodyError.from('requestLimit');
 					const request = route.request();
 					const url = new URL(request.url());
 					url.hash = '';
@@ -70,7 +71,11 @@ export async function withSitePage<T>(
 						await fulfillRead(route, response, budget);
 					}
 				} catch (error) {
-					if (route.request().isNavigationRequest()) navigationError = error;
+					const request = route.request();
+					if (request.isNavigationRequest()) navigationError = error;
+					if (error instanceof WebBodyError || request.resourceType() === 'stylesheet') {
+						captureError ??= error instanceof Error ? error : new Error('페이지 리소스를 받지 못했다.', { cause: error });
+					}
 					await route.abort().catch(() => undefined);
 				}
 			});
@@ -78,8 +83,9 @@ export async function withSitePage<T>(
 			const page = await context.newPage();
 			page.setDefaultTimeout(15_000);
 			const response = await page.goto(source.url.href, { waitUntil: 'load' }).catch((error: unknown) => {
-				throw navigationError ?? error;
+				throw captureError ?? navigationError ?? error;
 			});
+			if (captureError) throw captureError;
 			const type = response?.headers()['content-type']?.split(';')[0]?.trim().toLowerCase();
 			if (!response?.ok() || (type !== 'text/html' && type !== 'application/xhtml+xml')) {
 				throw new Error('공개 HTML 페이지를 열지 못했다.');
@@ -89,7 +95,9 @@ export async function withSitePage<T>(
 				document.documentElement.style.setProperty('scroll-snap-type', 'none', 'important');
 				document.body?.style.setProperty('scroll-snap-type', 'none', 'important');
 			});
-			return await capture(page);
+			const result = await capture(page);
+			if (captureError) throw captureError;
+			return result;
 		} finally {
 			cancelled.abort();
 			await context.close();

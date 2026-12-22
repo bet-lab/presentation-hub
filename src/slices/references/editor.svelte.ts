@@ -4,10 +4,14 @@ import { errorMessage, readTag } from './screen.wire.ts';
 /** 이 태그가 가리키는 파일을 읽어 검증한 값이다. */
 type Version<T> = { value: T; tag: string };
 
+/** 한 번에 쓸 변경과 저장 뒤에도 확인이 필요한 초안을 구별한다. */
+type Submission<T, P> = { patch: P; remaining?: P | null; matches?(value: T): boolean };
+
 /** 화면은 한 파일의 수정만 받아 서버가 허용하는 부분 변경만 만든다. */
 export type FilePort<T, P> = {
 	url: string;
 	parse(raw: unknown): T | null;
+	prepare?(base: T, draft: P, latest: T): Submission<T, P>;
 	writable(): boolean;
 	saved(): void;
 	signal: AbortSignal;
@@ -25,10 +29,15 @@ export function createEditor<T, P>(port: FilePort<T, P>) {
 	let failure = $state('');
 	let readError = $state('');
 	let saved = $state(false);
-	let accepted = $state(false);
+	let accepted = $state.raw<Submission<T, P> | null>(null);
+	let partial = $state(false);
 	let verifying = $state(false);
 	let sequence = 0;
 	let uncertainTag: string | undefined;
+	const plan: Submission<T, P> | null = $derived(base && draft
+		? port.prepare?.(base.value, draft, (remote ?? base).value) ?? { patch: draft }
+		: null);
+
 	/** 원문 없이 받은 목록만으로는 쓰기를 열지 않는다. */
 	function editable() {
 		return port.writable() && !!base && !saving && !accepted && !verifying;
@@ -41,6 +50,7 @@ export function createEditor<T, P>(port: FilePort<T, P>) {
 		base = remote ?? base;
 		remote = null;
 		draft = null;
+		partial = false;
 		failure = '';
 		saved = false;
 	}
@@ -52,6 +62,45 @@ export function createEditor<T, P>(port: FilePort<T, P>) {
 		saved = false;
 		uncertainTag = undefined;
 		draft = patch;
+	}
+
+	/** 개별 조회와 목록에서 받은 원문과 태그를 같은 규칙으로 반영한다. */
+	function apply(value: T, tag: string) {
+		readError = '';
+		const next = { value, tag };
+		if (uncertainTag && uncertainTag !== tag && draft !== null && port.confirmed?.(value, draft)) {
+			accepted = { patch: draft };
+		}
+		uncertainTag = undefined;
+		if (accepted?.matches && !accepted.matches(value)) {
+			// 204와 확인 사이에도 다른 사람이 쓸 수 있다. 원래 초안과 새 판을 함께 보인다.
+			accepted = null;
+			saved = false;
+			remote = next;
+			failure = '저장 뒤 다시 읽은 값이 달라졌습니다.';
+			return;
+		}
+		if (accepted || draft === null) {
+			draft = accepted?.remaining ?? null;
+			partial = draft !== null;
+			saved = !partial && (!!accepted || (saved && base?.tag === tag));
+			base = next;
+			accepted = null;
+			remote = null;
+			failure = '';
+		} else {
+			remote = base?.tag === tag ? null : next;
+		}
+	}
+
+	/** 목록 요청 뒤에 시작한 개별 조회나 저장은 먼저 온 목록으로도 덮지 않는다. */
+	function catalogReader() {
+		const mine = sequence;
+		return (value: T, tag: string) => {
+			if (mine !== sequence || port.signal.aborted || saving || verifying) return;
+			sequence++;
+			apply(value, tag);
+		};
 	}
 
 	/** 늦은 GET과 PUT을 가로지른 응답은 버린다. 204 뒤 읽기 실패는 다시 읽기만 허용한다. */
@@ -69,30 +118,19 @@ export function createEditor<T, P>(port: FilePort<T, P>) {
 				readError = errorMessage(raw, '파일과 판 정보를 다시 읽지 못했습니다.');
 				return;
 			}
-			readError = '';
-			const next = { value, tag };
-			if (uncertainTag && uncertainTag !== tag && draft !== null && port.confirmed?.(value, draft)) {
-				accepted = true;
-			}
-			uncertainTag = undefined;
-			if (accepted || draft === null) {
-				saved = accepted || (saved && base?.tag === tag);
-				base = next;
-				accepted = false;
-				remote = null;
-				draft = null;
-				failure = '';
-			} else {
-				remote = base?.tag === tag ? null : next;
-			}
+			apply(value, tag);
 		} catch {
 			if (mine === sequence && !signal.aborted) readError = '파일을 다시 읽지 못했습니다.';
+		} finally {
+			// 저장 직후 알림으로 다시 읽었다면 그 응답까지 기다린다.
+			if (mine === sequence) verifying = false;
 		}
 	}
 
 	/** 충돌일 때는 사용자가 화면에서 확인한 판과 지금 비교 중인 판이 같아야 한다. */
 	async function submit(approved?: string) {
-		if (!editable() || !base || !draft || readError || approved !== remote?.tag) return;
+		const current = plan;
+		if (!editable() || !base || !current || readError || approved !== remote?.tag) return;
 		saving = true;
 		sequence++;
 		failure = '';
@@ -103,10 +141,10 @@ export function createEditor<T, P>(port: FilePort<T, P>) {
 			const response = await request(url, {
 				method: 'PUT', redirect: 'error', signal,
 				headers: { 'Content-Type': 'application/json', 'If-Match': tag },
-				body: JSON.stringify(draft)
+				body: JSON.stringify(current.patch)
 			});
 			if (response.status === 204) {
-				accepted = true;
+				accepted = current;
 			} else {
 				failure = errorMessage(await response.json().catch(() => null), '저장하지 못했습니다.');
 			}
@@ -119,7 +157,6 @@ export function createEditor<T, P>(port: FilePort<T, P>) {
 		if (signal.aborted) return;
 		verifying = true;
 		await refresh();
-		verifying = false;
 		if (!signal.aborted) port.saved();
 	}
 
@@ -127,7 +164,8 @@ export function createEditor<T, P>(port: FilePort<T, P>) {
 		get base() { return base; }, get remote() { return remote; }, get draft() { return draft; },
 		get saving() { return saving || verifying; }, get failure() { return failure; }, get readError() { return readError; },
 		get saved() { return saved; }, get editable() { return editable(); },
-		change, discard, refresh, submit
+		get split() { return !!plan?.remaining; }, get partial() { return partial; },
+		change, discard, refresh, catalogReader, submit
 	};
 }
 
