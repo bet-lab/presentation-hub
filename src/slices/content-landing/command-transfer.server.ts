@@ -62,6 +62,7 @@ function report(action: 'sync' | 'share', result: TransferReportJson): number {
 	if (head) console.error(`기기 ${head}`);
 	if (remote) console.error(`원격 ${remote}`);
 	if (problem === 'offline') console.error('매체 저장소 연결을 확인하세요.');
+	if (problem === 'experiment') console.error('허브 서버 로그에 남은 까닭과 옮길 폴더를 확인하세요.');
 	if (retry === 'land') {
 		console.error(`충돌 실험을 여세요. hub try ${experiment}`);
 		console.error('hub catchup으로 충돌을 푼 뒤 hub land로 반영하세요.');

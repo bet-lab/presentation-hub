@@ -7,13 +7,29 @@ const kind = v.picklist(['text', 'delete', 'binary', 'rename']);
 /** 이름 바꾸기는 관련된 모든 이름을 한 항목으로 고른다. */
 export type CatchupItem = { path: string; kind: v.InferOutput<typeof kind> };
 
+/** 사용자가 치워야 할 파일이다. oid는 되돌릴 원문의 Git 객체이고, 원래 없던 파일이면 null이다. */
+export type StoppedFile = { path: string; oid: string | null };
+
 /** 미해결 목록이 비어도 명시적으로 저장하거나 그만두기 전에는 감시하지 않는다. */
 export type CatchupReport = {
 	head: string;
 	active: boolean;
 	unresolved: CatchupItem[];
-	problem: null | 'invalid' | 'conflict' | 'journal' | 'external' | 'markers' | 'unresolved' | 'inactive';
+	problem: null | 'invalid' | 'conflict' | 'journal' | 'external' | 'ignored' | 'markers' | 'unresolved' | 'inactive';
+	/** external이 파일이 아니라 스테이징 때문이다. */
+	staged?: boolean;
+	/** external과 ignored에서 찾은 파일이다. 찾지 못하면 싣지 않는다. */
+	paths?: StoppedFile[];
+	/** external의 paths가 되돌릴 원문 없이 작업 사본 밖으로 옮기기만 하면 풀린다. */
+	move?: boolean;
+	/** 충돌을 푸는 중에 충돌 항목 밖에서 바뀐 경로다. 저장에 함께 담기며 작업을 막지 않는다. */
+	edited?: string[];
+	/** 그만두며 되돌린 파일에 있던 사용자의 편집을 담은 보관 커밋이다. */
+	kept?: KeptEdits;
 };
+
+/** 커밋 안에서는 catchup-abort/ 아래에 원래 경로로 둔다. */
+export type KeptEdits = { ref: string; commit: string; paths: string[] };
 
 /** current는 작업 사본의 삭제도 확정한다. force는 표시가 남은 글을 허용할 뿐이다. */
 export type CatchupChoice = { path: string; choice?: 'current' | 'ours' | 'theirs'; force?: boolean };
@@ -31,8 +47,12 @@ const schema = v.strictObject({
 	version: v.literal(1), ref: v.string(), ours: oid, theirs: oid, changes: v.array(image), items: v.array(item),
 	// begin은 첫 병합 결과를 쓰는 중이다. edit일 때만 작업 사본을 그대로 두고 편집을 받는다.
 	step: v.union([
-		v.literal('begin'), v.literal('edit'), v.strictObject({ commit: oid }),
-		v.strictObject({ abort: v.array(image) }), v.strictObject({ resolve: path, before: v.array(image) })
+		v.literal('begin'), v.literal('edit'),
+		// edits는 해결 저장이 충돌 항목과 함께 담은 다른 편집이다.
+		v.strictObject({ commit: oid, edits: v.optional(v.array(image)) }),
+		// left는 무시된 로컬 파일이라 되돌리지 않고 제자리에 두는 충돌 경로다.
+		v.strictObject({ abort: v.array(image), left: v.optional(v.array(path)) }),
+		v.strictObject({ resolve: path, before: v.array(image) })
 	])
 });
 
@@ -80,9 +100,20 @@ export function decodeCatchup(raw: string, format: string, ref: string): Catchup
 	if (new Set(names).size !== names.length) return null;
 	if (typeof step === 'object' && 'commit' in step) {
 		if (!valid(step.commit) || step.commit === ours || items.some((item) => !item.resolved)) return null;
+		if (step.edits) {
+			const paths = new Set(step.edits.map((file) => file.path));
+			if (!items.length || !paths.size || paths.size !== step.edits.length || names.some((name) => paths.has(name))) return null;
+			images.push(...step.edits);
+		}
 	} else if (!items.length) return null;
 	else if (typeof step === 'object' && 'abort' in step) {
-		if (!samePaths(step.abort, names)) return null;
+		// 충돌 경로는 되돌리거나 제자리에 두거나 둘 중 하나다. 어느 쪽에도 없으면 잘린 기록이다.
+		const { abort, left = [] } = step;
+		const listed = [...abort.map((file) => file.path), ...left];
+		const paths = new Set(listed);
+		const known = new Set([...names, ...changes.map((file) => file.path)]);
+		if (paths.size !== listed.length || listed.some((name) => !known.has(name)) || names.some((name) => !paths.has(name)) ||
+			left.some((name) => !names.includes(name)) || (step.left && !left.length)) return null;
 		images.push(...step.abort);
 	} else if (typeof step === 'object' && 'resolve' in step) {
 		const choice = items.find((item) => item.path === step.resolve);

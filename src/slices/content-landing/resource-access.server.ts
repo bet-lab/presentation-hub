@@ -68,7 +68,7 @@ export function createResourceAccess(o: Service) {
 			return reader.committed({ writer: opened.writer, tx: opened.tx, head: current.head }, !current.problem && !('message' in live));
 		}
 		if ('message' in live) return unavailable();
-		const tree = await o.byName?.(live, name, 'inspect');
+		const tree = await o.byName?.(live, name);
 		if (!tree) return reader.readOnly(root);
 		if ('message' in tree || tree.root !== root || mediaPending(tree) || catchupActive(tree)) return unavailable();
 		if (tree.owner === 'files') return reader.readOnly(root);
@@ -100,7 +100,7 @@ export function createResourceAccess(o: Service) {
 			if (dropPending(live, name)) return paused();
 			const root = await workspace(name);
 			if (!root) return missing();
-			const tree = await o.byName?.(live, name, 'inspect');
+			const tree = await o.byName?.(live, name);
 			if (!tree || 'message' in tree || tree.root !== root || tree.owner !== 'hub') return readOnly();
 			if (mediaPending(tree) || catchupActive(tree)) return paused();
 			const experiment = await openWriteTransaction(tree);

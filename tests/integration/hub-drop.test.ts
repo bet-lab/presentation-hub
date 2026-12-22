@@ -1,9 +1,10 @@
 /** 빌드한 서버와 CLI를 합성 기기·로컬 bare Git·기기별 매체 폴더만으로 검증한다. */
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, utimes, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { expect, it } from 'vitest';
+import { gitText } from '../../src/platform/git.server.ts';
 import {
 	commandCheckout, HUB_DROP_PATH, readDropCommandResponse
 } from '../../src/slices/content-landing/index.server.ts';
@@ -66,13 +67,26 @@ it('명령 판·출처·중복 필드·소유권·확인한 내용과 공유 커
 	expect((await post(hub, '{"action":"preview","name":"report","checkout":null,"checkout":null}')).status).toBe(400);
 	expect((await post(hub, JSON.stringify(query) + ' '.repeat(4096))).status).toBe(413);
 	expect((await post(hub, { ...query, checkout: { ...checkout, repository: 'e'.repeat(64) } })).status).toBe(409);
-	expect((await post(hub, { ...query, checkout: { ...checkout, commit: base } })).status).toBe(409);
+	const stale = await post(hub, { ...query, checkout: { ...checkout, commit: base } });
+	expect(stale.status).toBe(409);
+	expect(await stale.json()).toMatchObject({ message: expect.stringMatching(/hub try report.*hub status/) });
+	const manual = await post(hub, { ...query, name: 'manual' });
+	expect(manual.status).toBe(409);
+	expect(await manual.json()).toMatchObject({ message: expect.stringContaining('직접 만든 작업 사본') });
 	const before = await preview(hub);
 	expect(before.remote).toBe(checkout.commit);
+	const nested = join(root, 'archive');
+	await gitText(root, ['init', '--bare', nested]);
+	const blocked = await post(hub, query);
+	expect(blocked.status).toBe(409);
+	expect(await blocked.json()).toMatchObject({ code: 'nested', message: expect.stringContaining('"archive"') });
+	await rename(nested, join(dir, 'archive'));
 	const file = join(root, 'article.txt');
 	await writeFile(file, '아직 저장하지 않은 변경');
 	const drop = { action: 'drop', name, checkout, token: before.preview.token, remote: null };
-	expect((await post(hub, drop)).status).toBe(409);
+	const edited = await post(hub, drop);
+	expect(edited.status).toBe(409);
+	expect(await edited.json()).toMatchObject({ message: expect.stringContaining('hub drop report --preview') });
 	const live = join(first, 'article.txt');
 	await writeFile(live, '외부 편집');
 	expect((await post(hub, query)).status).toBe(409);
@@ -97,7 +111,9 @@ it('명령 판·출처·중복 필드·소유권·확인한 내용과 공유 커
 	expect((await preview(hub)).preview.owner).toBe('hub');
 	expect((await post(hub, { ...query, checkout: { ...checkout, commit } })).status).toBe(409);
 	await cli(hub, dir, 'try', name);
-	expect((await post(hub, { action: 'restore', ref, commit })).status).toBe(409);
+	const again = await post(hub, { action: 'restore', ref, commit });
+	expect(again.status).toBe(409);
+	expect(await again.json()).toMatchObject({ code: 'exists', message: expect.stringContaining(root + '에서 hub status') });
 	const restored = await preview(hub);
 	expect(restored.preview.owner).toBe('files');
 	await cli(hub, dir, 'drop', name, '--confirm', restored.preview.token, '--delete-remote', checkout.commit);

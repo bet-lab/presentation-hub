@@ -71,7 +71,8 @@
 			if (!frame) return;
 			frame.width = element.videoWidth;
 			frame.height = element.videoHeight;
-			const context = frame.getContext('2d');
+			// WebKit은 GPU 캔버스에 같은 프레임을 그려도 채널 값이 1씩 다를 때가 있다. 색 변환을 CPU에 맡겨 늘 같은 값을 얻는다.
+			const context = frame.getContext('2d', { willReadFrequently: true });
 			if (!context || !frame.width || !frame.height || element.error || element.seeking ||
 				element.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
 				throw new Error('영상의 정지 화면을 그릴 수 없다');

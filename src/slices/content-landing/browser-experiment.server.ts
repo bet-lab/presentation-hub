@@ -139,7 +139,7 @@ export function createBrowserExperiments(o: Service) {
 			await experiments.track(made);
 			return reply({ state: 'created', name });
 		}
-		const tree = await experiments.byName(live, name, 'inspect');
+		const tree = await experiments.byName(live, name);
 		if (!tree) return disabled();
 		if ('message' in tree || mediaPending(tree)) return refused(409, '진행 중인 작업과 실험 등록 상태를 확인하세요.');
 		if (input && (await experiments.recover(tree))?.problem) return unavailable();

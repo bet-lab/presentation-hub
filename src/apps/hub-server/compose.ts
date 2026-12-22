@@ -45,6 +45,7 @@ import {
 	sceneMetasOf,
 	serveGenerationFile,
 	stageScreen,
+	sweepCandidateFolders,
 	thumbnailSource,
 	type CheckedCandidate,
 	type LiveListJson,
@@ -83,7 +84,8 @@ async function deckPage(
 	o: DeckPageInput,
 	document: (p: { generations: GenerationsJson; opened: OpenedDeckJson; derived: DerivedMediaJson }) => Promise<Response>
 ): Promise<Response> {
-	const { opened, derived } = await openDeckWithMedia({ contentRoot: o.contentRoot, id: o.id, scenes: sceneMetasOf(o.generations) }, o.shelf);
+	const { opened, derived } = await o.shelf.openHeld(() =>
+		openDeckWithMedia({ contentRoot: o.contentRoot, id: o.id, scenes: sceneMetasOf(o.generations) }, o.shelf));
 	return document({ generations: o.generations, opened, derived });
 }
 
@@ -99,8 +101,11 @@ export async function present(
 	o: DeckPageInput,
 	documentInput: DocumentInput = async (_, deck) => ({ derived: await o.shelf.derived({ contentRoot: o.contentRoot, uses: deck.uses }) })
 ): Promise<Response> {
-	const deck = await openBakeDeck({ contentRoot: o.contentRoot, id: o.id, scenes: sceneMetasOf(o.generations) });
-	const source = await documentInput(o.generations, deck);
+	const { deck, source } = await o.shelf.openHeld(async () => {
+		const deck = await openBakeDeck({ contentRoot: o.contentRoot, id: o.id, scenes: sceneMetasOf(o.generations) });
+		const source = await documentInput(o.generations, deck);
+		return { deck, source, uses: deck.uses, derived: source.derived };
+	});
 	return presentDocument({ generations: o.generations, opened: deck.opened, presenter: `${o.base}/presenter`, ...source });
 }
 
@@ -109,11 +114,15 @@ export async function present(
  * presenterDocument 에 넘긴다. 404·503 과 오류를 실은 문서의 갈림은 그쪽이 한다
  */
 export async function presenter(
-	o: Omit<DeckPageInput, 'shelf'>,
+	o: DeckPageInput,
 	documentInput?: (...args: Parameters<DocumentInput>) => Promise<PresenterInput>
 ): Promise<Response> {
-	const deck = await openBakeDeck({ contentRoot: o.contentRoot, id: o.id, scenes: sceneMetasOf(o.generations) });
-	const source = await documentInput?.(o.generations, deck);
+	// 카드는 이 판을 나중에 다시 읽는다. 그 사이 덱이 바뀌어도 처음 연 매체가 남아야 한다.
+	const { deck, source } = await o.shelf.openHeld(async () => {
+		const deck = await openBakeDeck({ contentRoot: o.contentRoot, id: o.id, scenes: sceneMetasOf(o.generations) });
+		const source = await documentInput?.(o.generations, deck);
+		return { deck, source, uses: deck.uses, derived: source?.derived };
+	});
 	return presenterDocument({
 		generations: o.generations, opened: deck.opened, deck: deck.presenter, frame: `${o.base}/card`, live: source
 	});
@@ -206,6 +215,8 @@ export type HubApp = {
 
 /** SvelteKit의 서버는 시작 시점 복구를 마친 뒤에만 요청을 받는다. 빌드 중 모듈 분석은 쓰기 권한을 얻지 않는다. */
 export async function startHub(env: NodeJS.ProcessEnv, building: boolean): Promise<HubApp> {
+	// 강제 종료된 허브가 남긴 검사 사본은 다음 검사가 없어도 치운다.
+	await sweepCandidateFolders();
 	const hub = compose(env, building);
 	await hub.writes.ready;
 	return hub;
@@ -363,12 +374,16 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		capture: (id, query, view) => read((generations) =>
 			comparisonResponse(generations, id, query, view, comparison(contentRoot, sceneMetasOf(generations)))),
 		presenter: (id) => read((generations, input) =>
-			presenter({ contentRoot, generations, id, base: liveDeckBase(id) },
+			presenter({ contentRoot, generations, id, shelf, base: liveDeckBase(id) },
 				async (generation, deck) => ({ ...await input(generation, deck), cards }))),
 		decks: () => live.read((active) => active.decks()),
 		events: () => notifier.subscribe(live.read((active) => active.greeting(), () => [])),
 		file: (generation, path) => serveGenerationFile(cacheDir, generation, path),
-		media: media.serve,
+		media: async (sha, range) => {
+			// 서버를 다시 띄우기 전에 연 탭과 문서를 거치지 않는 화면은 매체 요청으로만 안다.
+			await shelf.hold([{ ref: `media:${sha}`, pixels: false }]);
+			return media.serve(sha, range);
+		},
 		workspaces: () => listWorkspacesForBrowser(settings.contentRoot),
 		workspaceHome: async (name) => ({ name: (await requireWorkspace(gate, name)).name }),
 		workspaceShell: async (name) => {

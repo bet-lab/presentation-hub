@@ -12,13 +12,16 @@ import type { WriterCheckout } from './writer-guard.server.ts';
 type Archive = { name: string; ref: string; commit: string; archivedAt: number };
 type Review = { keep: string[]; finish(): Promise<() => void> };
 type Entry = { category: 'media' | 'trash-ref'; name: string; deletedAt: string };
+type Held = (reason?: string) => void;
 type Timing = { now?: () => number; retentionMs?: number };
 
 export type CleanupMediaPorts = {
 	plan(files: readonly MediaFile[]): readonly { sha256: string }[];
 	protectedDropRefs(live: WriterCheckout): Set<string>;
 	readDropArchive(live: WriterCheckout, ref: string, commit: string): Promise<Archive>;
-	cleanupDeviceMedia(live: WriterCheckout, before: number, review: (ready: () => void) => Promise<Review>): Promise<string[]>;
+	cleanupDeviceMedia(live: WriterCheckout, before: number, review: (ready: () => void) => Promise<Review>, held?: Held): Promise<string[]>;
+	/** 이번 회차를 미룬 까닭과 경로. 확인하지 못한 까닭이 분명하지 않으면 인자 없이 부른다. */
+	held?: Held;
 };
 
 const archiveName = /^refs\/hub\/trash\/([a-z0-9-]+)\/(\d+)-[0-9a-f]{32}$/;
@@ -130,7 +133,7 @@ async function reviewRefs(
 		if (await expired(live, tip, ports, before)) remove.add(tip.ref);
 		else for (const hash of hashes) keep.add(hash);
 	}
-	const clean = await cleanWorktrees(site, tips, trees);
+	const clean = await cleanWorktrees(site, tips, trees, (reason) => ports.held?.(reason));
 	return {
 		keep: [...keep],
 		async finish() {
@@ -170,7 +173,7 @@ export async function cleanupMediaAndRefs(
 	const deletedAt = new Date(at).toISOString();
 	const refs: string[] = [];
 	const before = at - retentionMs;
-	const files = await ports.cleanupDeviceMedia(live, before, (ready) => reviewRefs(live, ports, before, ready, refs));
+	const files = await ports.cleanupDeviceMedia(live, before, (ready) => reviewRefs(live, ports, before, ready, refs), ports.held);
 	const entries: Entry[] = [];
 	for (const name of refs) entries.push({ category: 'trash-ref', name, deletedAt });
 	for (const name of files) entries.push({ category: 'media', name, deletedAt });

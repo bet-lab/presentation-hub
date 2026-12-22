@@ -12,10 +12,32 @@ permissions:
 # e2e 잡의 러너는 판을 적은 이름으로 고정한다. 판이 바뀌면 글꼴 래스터가 바뀌어 기준 이미지가 깨진다.
 # 판을 올리는 PR 은 snapshots.yml 로 기준 이미지를 함께 다시 만든다. snapshots.yml 의 러너도 같은 판이다.
 # 영상을 들이는 시험(통합, 브라우저)은 ffmpeg 로 파생본을 만든다. 러너에 없으면 깐다.
+# 오래 걸리는 시험은 조각으로 나눠 함께 돌린다. 조각을 늘릴 때는 그 잡의 shard 목록만 고친다.
+# 필수 판정은 결과를 모으는 check, e2e-chrome, e2e-webkit 셋이다. 조각의 실패·취소·건너뜀을 모두 실패로 본다.
 jobs:
-  check:
+  code:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check
+      - run: pnpm lint
+      - run: pnpm test:unit
+
+  integration-shard:
+    name: integration-${{ matrix.shard }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -26,18 +48,29 @@ jobs:
       - run: command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg)
       - run: ffmpeg -version
       - run: pnpm install --frozen-lockfile
-      - run: pnpm check
-      - run: pnpm lint
-      - run: pnpm test:unit
       - run: pnpm build
-      - run: pnpm test:integration
+      - run: node .github/scripts/run-shard.mjs integration ${{ matrix.shard }} ${{ strategy.job-total }}
 
-  e2e-chrome-1:
+  check:
+    needs: [code, integration-shard]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: test "$CODE" = success && test "$INTEGRATION" = success
+        env:
+          CODE: ${{ needs.code.result }}
+          INTEGRATION: ${{ needs.integration-shard.result }}
+
+  e2e-chrome-shard:
+    name: e2e-chrome-${{ matrix.shard }}
     runs-on: ubuntu-26.04
     timeout-minutes: 20
-    env:
-      CHROME_SHARD: '1'
-    steps: &chrome-steps
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
@@ -49,33 +82,13 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chrome
       - run: pnpm build
-      - name: Verify and run Chrome shard
-        id: chrome
-        shell: bash
-        env:
-          LIST_DIR: ${{ runner.temp }}/chrome-lists
-        run: |
-          chrome=(pnpm test:e2e --project=chrome --workers=1 --grep-invert @observe)
-          mkdir -p "$LIST_DIR"
-          list() {
-            local report=$1
-            shift
-            PLAYWRIGHT_JSON_OUTPUT_FILE="$LIST_DIR/$report.json" "${chrome[@]}" "$@" --list --reporter=json
-          }
-          list "$CHROME_SHARD" --shard="$CHROME_SHARD/2"
-          if [[ "$CHROME_SHARD" == 1 ]]; then
-            list full
-            list 2 --shard=2/2
-            node .github/scripts/check-chrome-shards.mjs "$LIST_DIR/1.json" "$LIST_DIR/full.json" "$LIST_DIR/2.json"
-          else
-            node .github/scripts/check-chrome-shards.mjs "$LIST_DIR/2.json"
-          fi
-          "${chrome[@]}" --shard="$CHROME_SHARD/2"
+      - id: shard
+        run: node .github/scripts/run-shard.mjs chrome ${{ matrix.shard }} ${{ strategy.job-total }}
       - run: pnpm check:scenes
-        if: env.CHROME_SHARD == '1'
+        if: matrix.shard == 1
       # 시간은 기록만 하고 보고서 파일의 존재는 검사한다.
       - uses: actions/upload-artifact@v7
-        if: always() && steps.chrome.outputs.watch_latency == 'true'
+        if: always() && steps.shard.outputs.watch_latency == 'true'
         with:
           name: watch-latency-chrome
           path: reports/watch-latency.json
@@ -83,36 +96,29 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: failure() || cancelled()
         with:
-          name: playwright-chrome-${{ env.CHROME_SHARD }}
+          name: playwright-chrome-${{ matrix.shard }}
           path: |
             playwright-report/
             test-results/
-            ${{ runner.temp }}/chrome-lists/
-
-  e2e-chrome-2:
-    runs-on: ubuntu-26.04
-    timeout-minutes: 20
-    env:
-      CHROME_SHARD: '2'
-    steps: *chrome-steps
 
   e2e-chrome:
-    needs: [e2e-chrome-1, e2e-chrome-2]
+    needs: [e2e-chrome-shard]
     if: always()
-    runs-on: ubuntu-26.04
-    timeout-minutes: 20
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-      - name: Require both Chrome shards
+      - run: test "$SHARDS" = success
         env:
-          SHARD_ONE: ${{ needs.e2e-chrome-1.result }}
-          SHARD_TWO: ${{ needs.e2e-chrome-2.result }}
-        run: |
-          printf 'Chrome shard 1: %s\nChrome shard 2: %s\n' "$SHARD_ONE" "$SHARD_TWO"
-          test "$SHARD_ONE" = success && test "$SHARD_TWO" = success
+          SHARDS: ${{ needs.e2e-chrome-shard.result }}
 
-  e2e-webkit:
+  e2e-webkit-shard:
+    name: e2e-webkit-${{ matrix.shard }}
     runs-on: macos-26
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -127,17 +133,28 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install webkit
       - run: pnpm build
-      - run: pnpm test:e2e --project=webkit --grep-invert @observe
+      - id: shard
+        run: node .github/scripts/run-shard.mjs webkit ${{ matrix.shard }} ${{ strategy.job-total }}
       - uses: actions/upload-artifact@v7
-        if: always()
+        if: always() && steps.shard.outputs.watch_latency == 'true'
         with:
           name: watch-latency-webkit
           path: reports/watch-latency.json
           if-no-files-found: error
       - uses: actions/upload-artifact@v7
-        if: failure()
+        if: failure() || cancelled()
         with:
-          name: playwright-webkit
+          name: playwright-webkit-${{ matrix.shard }}
           path: |
             playwright-report/
             test-results/
+
+  e2e-webkit:
+    needs: [e2e-webkit-shard]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: test "$SHARDS" = success
+        env:
+          SHARDS: ${{ needs.e2e-webkit-shard.result }}

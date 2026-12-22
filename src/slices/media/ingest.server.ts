@@ -20,6 +20,7 @@ import {
 	tmpDir
 } from './homes.server.ts';
 import { singleImage } from './image.server.ts';
+import { ABANDONED_MS, sweepTemporaries } from './leftover.server.ts';
 import { chooseHome } from './ingest-home.decide.ts';
 import {
 	Checkout,
@@ -739,6 +740,7 @@ async function ingest(
 	const tmp = tmpDir(target.mediaDir);
 	const noTmp = await makeDirInside(target.mediaRoot, tmp, !target.tracked);
 	if (noTmp !== null) return { ok: false, message: noTmp };
+	await sweepTemporaries(tmp, Date.now() - ABANDONED_MS);
 	const staged: Staged[] = [];
 	// 이 실행이 만든 임시 파일(옮겨 쓴 원본, 만든 파생본, 옆 이름으로 쓴 메타 파일과 관계 파일). 어느 갈래에서도 지운다
 	const temps: string[] = [];

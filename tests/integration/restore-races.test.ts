@@ -110,7 +110,7 @@ tracingChannel('child_process.spawn').subscribe({ start({options}) {
 	if (race === 'stage' && options.args.includes('read-tree')) {
 		fired = true;
 		const oid = git('hash-object','-w',file('extra'));
-		git('update-index','--cacheinfo','100644',oid,'b');
+		git('update-index','--add','--cacheinfo','100644',oid,'b');
 	}
 }});
 const expected = git('rev-parse','HEAD');
@@ -210,9 +210,9 @@ it.each(['file', 'index', 'outside'])('교체 중 종료 뒤 %s가 두 끝과 �
 	expect(journal()).toBe(true);
 });
 
-it('새 기록 없이 어긋난 인덱스 재생성 도중의 별도 스테이징도 보존한다', async () => {
-	const { file, git, run, journal } = await fixture();
-	git('update-index', '--force-remove', 'a');
+it('기록 없이 사라진 인덱스를 다시 만드는 도중의 별도 스테이징도 보존한다', async () => {
+	const { file, git, gitDir, run, journal } = await fixture();
+	unlinkSync(join(gitDir, 'index'));
 	writeFileSync(file('.git/info/exclude'), 'extra\n');
 	writeFileSync(file('extra'), 'partial');
 	expect(run('stage', 'recover')).toMatchObject({ fired: true, problem: 'conflict' });

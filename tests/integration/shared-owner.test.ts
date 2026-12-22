@@ -150,10 +150,22 @@ it('준비 중단 후 동일한 출처만 이어가며 준비되지 않은 트�
 	const tree = await inWriteQueue(() => owner.createShared(live, 'retry', received));
 	expect(await git('rev-parse', tree.name)).toBe(received);
 	expect(tree.owner).toBe('hub');
-	await expect(inWriteQueue(() => open(async () => false).createConflict(live, received))).rejects.toThrow(/실험/);
+	await expect(inWriteQueue(() => interrupted.createConflict(live, received))).rejects.toThrow(/실험/);
 	const [pending] = (await git('branch', '--format=%(refname:short)')).split('\n').filter((name) => name.startsWith('sync-'));
 	await expect(inWriteQueue(() => owner.createShared(live, pending, received))).rejects.toThrow(/실험/);
 	expect((await inWriteQueue(() => open().createConflict(live, received))).name).toBe(pending);
+});
+
+it('의존성을 설치하지 못하는 커밋도 받은 그대로 열어 그 사본에서 고칠 수 있게 한다', async () => {
+	const { live, git, received, open } = await fixture();
+	const owner = open(async () => false);
+	const shared = await inWriteQueue(() => owner.createShared(live, 'unbuilt', received));
+	const conflict = await inWriteQueue(() => owner.createConflict(live, received));
+	for (const { name } of [shared, conflict]) {
+		expect(await git('rev-parse', name)).toBe(received);
+		expect(await inWriteQueue(() => owner.take(live, name))).toMatchObject({ owner: 'files' });
+	}
+	expect(await inWriteQueue(() => owner.take(live, 'local'))).toHaveProperty('message');
 });
 
 it('선점한 폴더·브랜치·일반 실험을 덮지 않고 같은 OID인 공유 실험도 충돌 작업으로 채택하지 않는다', async () => {

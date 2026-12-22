@@ -13,6 +13,7 @@ import {
 	HUB_EXPERIMENT_PATH, THEME_CATALOG_HEADER, readExperimentCommand, readExperimentCommandResponse, validDeckId,
 	type ExperimentCommandJson, type ExperimentCommandResponseJson
 } from './command-experiment.wire.ts';
+import { unfinished } from './experiment-media-files.server.ts';
 import { commandCheckout, landCommandFromCheckout } from './command-checkout.server.ts';
 import { bindCheckout, checkAnchor, readHead } from './checkout.server.ts';
 import {
@@ -177,9 +178,27 @@ async function experiment(server: URL, command: ExperimentCommandJson) {
 }
 
 function conflicts(result: Extract<ExperimentCommandResponseJson, { state: 'ready' | 'updated' }>) {
+	if ('kept' in result && result.kept) {
+		const { ref, commit, paths } = result.kept;
+		console.log(`되돌린 파일에 있던 편집 ${paths.length}개를 보관했습니다.`);
+		for (const path of paths) console.log('  ' + JSON.stringify(path));
+		console.log(`내용 보기 · git show ${commit}:catchup-abort/<경로>\n보관 이름 · ${ref}`);
+	}
+	if (result.active) {
+		console.log(`충돌 푸는 중 · 미해결 ${result.unresolved.length}건`);
+		for (const item of result.unresolved) console.log(`[${item.kind}] ${JSON.stringify(item.path)}`);
+	}
+	if ('edited' in result && result.edited) {
+		console.log(`충돌 밖에서 바뀐 파일 ${result.edited.length}개 · 해결을 저장할 때 함께 담깁니다.`);
+		for (const path of result.edited) console.log('  ' + JSON.stringify(path));
+	}
+	if ('blocked' in result && result.blocked) {
+		const { message, paths } = result.blocked;
+		console.log(`멈춤 · ${clean(message)}`);
+		for (const path of paths) if (!message.includes(path)) console.log('  ' + JSON.stringify(path));
+		return;
+	}
 	if (!result.active) return;
-	console.log(`충돌 푸는 중 · 미해결 ${result.unresolved.length}건`);
-	for (const item of result.unresolved) console.log(`[${item.kind}] ${JSON.stringify(item.path)}`);
 	console.log(result.unresolved.length ? 'hub resolve로 항목을 확정하세요.' : 'hub save로 병합을 마치세요.');
 }
 
@@ -191,7 +210,9 @@ function report(
 			console.log(`작업 사본 ${clean(result.root)}\n화면 ${new URL('/w/' + result.branch + '/', server).href}`);
 			console.log(`${result.dirty ? '저장하지 않은 변경 있음 · ' : notice ? '' : '저장됨 · '}HEAD ${result.commit}`);
 			if (notice) console.log(notice);
+			if (result.mediaPending) console.log('그 전에는 저장하거나 덱을 만들 수 없습니다.');
 			for (const error of result.errors) console.log(`빌드 오류 · ${clean(error)}`);
+			for (const reason of result.cleanupHeld) console.log(`자동 정리를 미뤘습니다. ${clean(reason)}`);
 			conflicts(result);
 			return 0;
 		case 'updated':
@@ -334,13 +355,15 @@ export async function hubMain(args: string[], env: NodeJS.ProcessEnv, cwd: strin
 		if (result.state === 'ready' && (result.root !== here.root || result.branch !== here.branch ||
 			result.commit !== here.checkout.commit)) throw new Error('허브가 확인한 작업 사본 또는 커밋이 다릅니다.');
 		if (deck) {
+			if (result.state === 'ready' && result.mediaPending) throw new Error(unfinished(here));
 			if (!create || result.state !== 'ready' || result.owner !== 'files' || result.active) {
 				throw new Error('충돌이 없는 파일 편집용 작업 사본에서만 덱을 만들 수 있습니다.');
 			}
 			console.log(`덱을 만들었습니다. ${clean(await create())}`);
 			return 0;
 		}
-		const notice = command.action === 'status' ? await collectionNotice(here, server) : null;
+		const pending = result.state === 'ready' && result.mediaPending ? unfinished(here) : null;
+		const notice = command.action === 'status' ? await collectionNotice(here, server) ?? pending : null;
 		return report(result, server, command.action, notice);
 	} catch (cause) {
 		console.error(`hub: ${cause instanceof Error ? cause.message : String(cause)}`);
