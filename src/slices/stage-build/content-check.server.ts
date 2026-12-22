@@ -322,14 +322,18 @@ export async function checkCandidateContent(
 	roots: { hubRoot: string; contentRoot: string },
 	generation: BuiltGenerationJson,
 	config: string,
-	ports: { listScenes: ListScenes; checkMedia: CheckMedia; checkScenes: CheckScenes; reportLibrary?: (issue: string) => void }
+	ports: { listScenes: ListScenes; checkMedia: CheckMedia; checkScenes: CheckScenes; reportLibrary?: (issue: string) => void },
+	enter: (step: 'media' | 'type' | 'scene') => void
 ): Promise<string[] | null> {
 	const { hubRoot, contentRoot } = roots;
+	enter('media');
 	const media = await mediaStep(hubRoot, contentRoot, ports.checkMedia, ports.reportLibrary);
 	if (media instanceof MediaFailed) return media.lines.map((line) => line.text);
 	if (!(media instanceof MediaPassed)) return ['매체 검사를 실행하지 못했습니다.'];
+	enter('type');
 	const types = await typeStep(hubRoot, contentRoot, config);
 	if (!(types instanceof TypesPassed || types instanceof NoSceneSources)) return ['장면 타입 검사에 실패했습니다.'];
+	enter('scene');
 	const listed = await ports.listScenes({ hubScenes: join(hubRoot, 'src/scenes'), contentScenes: join(contentRoot, SCENES) });
 	if (!listed.ok) return ['장면 목록을 읽지 못했습니다.', ...listed.errors.map(({ message }) => message)];
 	const draw = await drawStep(generation, listed.list, scenesToDraw(hubRoot, contentRoot), roots, ports.checkScenes);

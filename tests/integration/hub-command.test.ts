@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { HUB, tempDir } from '../helpers/build.ts';
@@ -217,5 +218,27 @@ it('연결 단절, 5xx, 비정상 응답, 리디렉션 뒤 POST를 반복하지 
 		} finally {
 			await api.close();
 		}
+	}
+});
+
+it('반영 응답의 5분 시한이 지나면 한 번만 보내고 미확정 상태와 재개 방법을 알린다', async () => {
+	const hook = join(fixture.dir, 'deadline.mjs');
+	await writeFile(hook, `
+		const timeout = AbortSignal.timeout.bind(AbortSignal);
+		AbortSignal.timeout = (ms) => timeout(ms === 300_000 ? 100 : ms);
+	`);
+	const api = await server((seen, response) => {
+		if (seen.path === VERSION) accept(seen, response);
+		else setTimeout(() => accept(seen, response), 600);
+	});
+	try {
+		const result = await cli(['land', 'study/charts'], fixture.dir, { HUB_SERVER: api.url, NODE_OPTIONS: '--import=' + pathToFileURL(hook).href });
+		expect(result.code).toBe(1);
+		expect(result.stderr).toContain('5분');
+		expect(result.stderr).toContain('같은 hub land');
+		expect(result.stderr).toContain('서버를 다시 시작');
+		expect(api.calls.map(({ path }) => path)).toEqual([VERSION, LAND]);
+	} finally {
+		await api.close();
 	}
 });

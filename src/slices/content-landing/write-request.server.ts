@@ -27,7 +27,7 @@ export function refused(status: number, message: string): Response {
 export const stale = () => refused(412, '내용이 바뀌었습니다. 최신 내용을 다시 확인해 주세요.');
 
 /** 후보가 거절됐지만 같은 판에서 검토를 계속할 수 있다. */
-export const invalid = () => refused(422, '내용 검사에 실패했습니다. 변경을 보존했습니다.');
+export const invalid = () => refused(422, '파일 형식과 필수 값, 참조하는 자료를 확인하세요.');
 
 /** 잘못된 바이트를 대체 문자로 바꾸어 검증하거나 저장하지 않는다. */
 export function decode(bytes: Uint8Array): string | null {

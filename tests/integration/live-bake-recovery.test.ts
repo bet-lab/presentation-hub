@@ -111,10 +111,10 @@ function startup() {
 	vi.spyOn(console, 'error').mockImplementation(() => {});
 	vi.spyOn(generations, 'createGenerationWatch').mockReturnValue({
 		generations: {
-			current: async () => ({ generation: null, lastBuild: null }), idle: async () => {},
+			current: async () => ({ generation: null, lastBuild: null }), idle: async () => {}, confirmSources: () => true,
 			file: async () => new Response(), rebuild() {}, close: async () => {}
 		},
-		snapshot: () => ({ generation: null, lastBuild: null }), pause: async () => {}, checkpoint() {}, resume() {}, adopt: vi.fn()
+		snapshot: () => ({ generation: null, lastBuild: null }), pause: async () => {}, checkpoint() {}, resume() {}, adopt: vi.fn(), sourcesFor: vi.fn()
 	});
 	const close = vi.fn();
 	const install = vi.spyOn(inputs, 'watchBakeInputs').mockReturnValue({ close, flush() {} });

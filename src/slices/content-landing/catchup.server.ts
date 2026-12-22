@@ -5,6 +5,7 @@ import { beginStep, inspect, resume } from './catchup-recovery.server.ts';
 import { externalEdit, plan, readRecord, report, snapshot, unchanged, type Plan, type Snapshot } from './catchup-state.server.ts';
 import type { CatchupChoice, CatchupImage, CatchupRecord, CatchupReport } from './catchup.wire.ts';
 import { bindCheckout, readHead, type Checkout } from './checkout.server.ts';
+import { bindExperiment } from './experiment-owner.server.ts';
 import { mergeCommits } from './land-merge.server.ts';
 import { blob, difference, treeOf } from './objects.server.ts';
 import type { WriteProgress } from './recovery.server.ts';
@@ -15,8 +16,8 @@ export { catchupActive } from './catchup-state.server.ts';
 export type { CatchupChoice, CatchupItem, CatchupReport } from './catchup.wire.ts';
 
 /** 권한을 확인한 실험만 받는다. 라이브와 잘못 연결된 워크트리에서 쓰기 절차를 시작하지 않는다. */
-async function session(target: WriterCheckout) {
-	const site = await bindCheckout(target);
+async function session(target: WriterCheckout, writing = true) {
+	const site = writing ? await bindExperiment(target) : await bindCheckout(target);
 	const head = await readHead(site);
 	const record = readRecord(site);
 	return { site, head, record, allowed: site.ref !== 'refs/heads/main' && site.gitDir !== site.commonDir };
@@ -24,7 +25,7 @@ async function session(target: WriterCheckout) {
 
 /** 상태 조회와 재시작 복구 모두 기록의 브랜치와 두 부모에 한정한다. */
 async function status(target: WriterCheckout, recover: boolean, progress?: WriteProgress): Promise<CatchupReport> {
-	const { site, head, record, allowed } = await session(target);
+	const { site, head, record, allowed } = await session(target, recover);
 	if (!allowed) return report(head, record, 'invalid');
 	if (!record) return report(head, record);
 	const view = await plan(site, record);

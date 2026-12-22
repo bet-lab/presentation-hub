@@ -4,8 +4,8 @@
 // - 이전·처음·끝·seek: 그 자리의 기준 화면으로 바로 간다(t = 1, 기준 시각, 전환 없음). 이동 도중의 이전은 떠난 자리로 간다.
 // - 이동이 t = 1 에 닿거나 건너뛴 때 마지막 프레임과 settle 을 내고, 그 자리에 대기 시간이 있으면 autoAfter 도 함께 낸다.
 //   arrived 는 지금 이동의 settled 가 ready 로 온 때 낸다.
-// - 장면 시각: 건너뛰어 선 자리는 기준 시각에 머문다. 앞으로 재생하면 구간에 들어오는 순간 도착 화면의 기준 시각에서 출발해 실제
-//   경과만큼 흐르고, 같은 구간 안에서는 멈춤점을 지나도 이어서 흐른다. 건너뛰어 선 자리에서 다음을 누르면 그 자리의 기준 시각에서 흐른다.
+// - 장면 시각: 건너뛰어 선 자리와 안팎의 기준 그림을 쓰는 전환은 기준 시각에 머문다. 그런 전환은 도착부터, 나머지는 구간에
+//   들어올 때부터 실제 경과만큼 흐른다. 같은 구간 안에서는 멈춤점을 지나도 이어서 흐른다.
 // - 앞으로 재생해 도착한 자리에 머무는 동안에는 틱마다 그 이동 번호로 프레임(t = 1)을 낸다. 시각만 흐른다.
 // - 전환은 t < 1 인 프레임에만 싣는다. t = 1 에 닿은 프레임과 머무는 프레임은 전환이 없다(짜임이 그 자리의 기준 화면과 같고 시각만 다르다).
 import { Fraction, type Instant, MoveNumber, type SceneTime, StopIndex } from './millis.values.ts';
@@ -22,6 +22,7 @@ import {
 	Empty,
 	First,
 	Flow,
+	FlowOnArrival,
 	Frame,
 	FrameTransition,
 	Held,
@@ -104,12 +105,9 @@ const skipTo = (state: Playback, index: StopIndex): Step => {
 const dwellFrame = (state: Playback, place: Dwelling, now: Instant): Frame =>
 	new Frame(state.move, place.stop, Fraction.whole(), timeAt(place.flow, now), new NoFrameTransition());
 
-/** 가는 중인 자리를 도착한 자리로 바꾼다(효과 없이). 시각의 흐름은 이어진다 */
-const finished = (state: Playback, place: Moving | Transitioning): Dwelling => {
-	if (place instanceof Moving) return new Dwelling(place.stop, place.flow, new AwaitingSettle());
-	const stop = state.deck.mustStopAt(place.stop);
-	return new Dwelling(place.stop, new Flow(stop.at, place.start), new AwaitingSettle());
-};
+/** 기준 그림을 쓰는 전환은 도착 프레임까지 시각을 고정한다. 도중에 다음을 누르면 그 뒤 첫 틱부터 흐른다. */
+const movingFlow = (stop: Stop, place: Moving | Transitioning, current: Anchor): Flow =>
+	place instanceof Moving ? place.flow : new Flow(stop.at, stop.entry instanceof FlowOnArrival ? current : place.start);
 
 /** 서 있는 자리(from)에서 다음 자리로 가는 이동을 시작한다. flow 는 from 에서의 장면 시각이다. 다음 자리가 없으면 효과가 없다 */
 const startNext = (state: Playback, from: StopIndex, flow: Flow): Step => {
@@ -148,10 +146,12 @@ const next = (state: Playback): Step => {
 	if (place instanceof Moving || place instanceof Transitioning) {
 		// 지금 이동을 목표 진행도로 끝낸 것으로 보고 곧바로 다음 이동을 시작한다. 끝낸 이동의 settle 은 내지 않는다.
 		// 마지막 자리로 가는 중이었으면 다음 이동이 없으므로 지금 이동을 여기서 끝낸다(마지막 프레임과 settle)
-		const done = finished(state, place);
-		if (state.deck.stopAt(done.stop.next()) !== null) return startNext(state, done.stop, done.flow);
+		const stop = state.deck.mustStopAt(place.stop);
+		const flow = movingFlow(stop, place, new AtNextTick());
+		if (state.deck.stopAt(place.stop.next()) !== null) return startNext(state, place.stop, flow);
+		const done = new Dwelling(place.stop, flow, new AwaitingSettle());
 		const frame = dwellFrame(state, done, state.now);
-		return new Step(new Playback(state.deck, state.move, state.now, done), arrival(frame, state.deck.mustStopAt(done.stop)));
+		return new Step(new Playback(state.deck, state.move, state.now, done), arrival(frame, stop));
 	}
 	const unreachable: never = place;
 	return unreachable;
@@ -191,12 +191,12 @@ const tick = (state: Playback, event: Tick): Step => {
 		place instanceof Moving
 			? new Moving(place.stop, start, flowAt(place.flow, now))
 			: new Transitioning(place.stop, place.from, start);
+	const flow = movingFlow(to, moving, new Anchored(now));
 	if (t.isWhole()) {
-		const done = finished(state, moving);
+		const done = new Dwelling(place.stop, flow, new AwaitingSettle());
 		const advanced = new Playback(state.deck, state.move, now, done);
 		return new Step(advanced, arrival(dwellFrame(advanced, done, now), to));
 	}
-	const flow = moving instanceof Moving ? moving.flow : new Flow(to.at, start);
 	const transition = moving instanceof Transitioning ? new FrameTransition(moving.from, t) : new NoFrameTransition();
 	const frame = new Frame(state.move, place.stop, t, timeAt(flow, now), transition);
 	return new Step(new Playback(state.deck, state.move, now, moving), [new ShowFrame(frame)]);

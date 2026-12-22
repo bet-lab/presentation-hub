@@ -89,7 +89,6 @@ export function prepareAnchors(o: Preparation): AnchorTransition {
 			if (result instanceof SettleFailed) reason = result.captureDetail.text;
 			else if (result instanceof SettleTimedOut) reason = `${SETTLE_TIMEOUT_MS / 1000}초 안에 준비되지 않았다(${result.waiting.text})`;
 			else if (!leaving || !entering) reason = '두 기준 화면을 얻지 못했다';
-			else if (o.candidates.length === 0) reason = '공통으로 선언한 앵커가 없다';
 			else {
 				composition = composeMorph(leaving.placed, entering.placed, o.candidates);
 				if (progress !== null) composition.draw(progress);

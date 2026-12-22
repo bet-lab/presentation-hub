@@ -62,13 +62,17 @@ it('실제 잠금이 오래 가면 목록에 안전한 안내를 띄우고 소�
 		});
 		onTestFinished(server.close);
 		const deck = async () => readDeckList(await server.decks())?.decks[0];
-		await expect.poll(() => run.mock.settledResults[0]?.value, wait).toMatchObject({ ok: false, reason: 'busy' });
-		expect(await deck()).toMatchObject({ bake: { state: 'checking' }, warnings: [] });
-		expect(error).not.toHaveBeenCalled();
+		// 첫 자식의 답 뒤에 임시 폴더를 정리해야 큐가 대기 시작을 기록한다. 첫 재시도까지 확인한 뒤 시계를 옮긴다.
+		for (const attempt of [0, 1]) {
+			await expect.poll(() => run.mock.settledResults[attempt]?.value, wait).toMatchObject({ ok: false, reason: 'busy' });
+			expect(await deck()).toMatchObject({ bake: { state: 'checking' }, warnings: [] });
+			expect(error).not.toHaveBeenCalled();
+		}
 		offset += 300_001;
 		await expect.poll(async () => (await deck())?.bake?.state, wait).toBe('failed');
 		const warnings = (await deck())?.warnings;
 		expect(warnings).toEqual([{ rule: 'bake-lock', path: '', message: expect.stringContaining('같은 캐시') }]);
+		expect(warnings?.[0]?.message).toContain('5분');
 		expect(JSON.stringify(warnings)).not.toMatch(/PID|\//);
 		expect(error).toHaveBeenCalledTimes(1);
 		expect((await stat(work)).isDirectory()).toBe(true);
@@ -76,5 +80,7 @@ it('실제 잠금이 오래 가면 목록에 안전한 안내를 띄우고 소�
 	}, (message) => { throw new Error(message); });
 	await expect.poll(async () => (await live.decks()).decks[0].bake.state, wait).toBe('ready');
 	expect((await live.decks()).decks[0].warnings).toEqual([]);
+	expect(run.mock.settledResults.at(-1)?.value).toMatchObject({ ok: true, id });
+	expect(error).toHaveBeenCalledTimes(1);
 	expect((await stat(join(dataDir, 'bakes', id, 'latest', 'deck.html'))).size).toBeGreaterThan(0);
 });

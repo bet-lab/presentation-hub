@@ -24,6 +24,11 @@ export function visibleFiles(site: Checkout): Promise<string[]> {
 	return records(site, ['ls-files', '--others', '--exclude-standard', '-z'], join(site.gitDir, 'hub-empty-' + randomUUID()));
 }
 
+/** 무시 규칙을 바꿀 때만 반대쪽 목록도 같은 빈 인덱스로 확인한다. */
+export function ignoredFiles(site: Checkout): Promise<string[]> {
+	return records(site, ['ls-files', '--others', '--ignored', '--exclude-standard', '-z'], join(site.gitDir, 'hub-empty-' + randomUUID()));
+}
+
 /** 첫 탭 뒤의 탭과 개행, 콜론은 파일 이름이다. 크기는 같은 커밋의 객체 목록에서 한 번만 읽는다. */
 async function readTree<T>(
 	site: Checkout, commit: ObjectName, only: WritePath | undefined, entry: (mode: FileMode, oid: string, size: number) => T
