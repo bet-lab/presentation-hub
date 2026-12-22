@@ -13,7 +13,7 @@ import { HUB } from '../helpers/build.ts';
 import { gitIn } from '../helpers/content-repo.ts';
 import type { Hub } from '../helpers/hub.ts';
 import { binary, book, experiment, fixture, interrupt, original, path } from './deck-save-fixture.ts';
-import { post } from './theme-fixture.ts';
+import { cli, post } from './theme-fixture.ts';
 
 type Repo = Awaited<ReturnType<typeof fixture>>;
 type Options = { id?: string; workspace?: string; scenes?: SceneMetaListJson };
@@ -68,7 +68,7 @@ async function tab(repo: Repo, request: typeof fetch, options: Options = {}) {
 	};
 }
 
-/** 한 구독에서 첫 인사와 그 다음 덱 변경을 구분한다. 응답 조각과 이벤트의 경계가 다를 수 있다. */
+/** 한 구독에서 첫 인사와 덱·요청 변경을 구분한다. 응답 조각과 이벤트의 경계가 다를 수 있다. */
 async function listen(repo: Repo, hub: Hub) {
 	const response = await fetch(hub.url + '/events', { signal: AbortSignal.timeout(90_000) });
 	const reader = response.body?.pipeThrough(new TextDecoderStream()).getReader();
@@ -76,7 +76,7 @@ async function listen(repo: Repo, hub: Hub) {
 	repo.close.push(() => reader.cancel());
 	let buffer = '';
 	let revision = '';
-	const next = async () => {
+	const next = async (expected: 'decks' | 'requests' = 'decks') => {
 		for (;;) {
 			const end = buffer.indexOf('\n\n');
 			if (end < 0) {
@@ -85,12 +85,17 @@ async function listen(repo: Repo, hub: Hub) {
 				buffer += chunk.value;
 				continue;
 			}
-			const data = /^event: decks\ndata: (.+)$/.exec(buffer.slice(0, end))?.[1];
+			const event = /^event: (decks|requests)\ndata: (.+)$/.exec(buffer.slice(0, end));
 			buffer = buffer.slice(end + 2);
-			if (!data) continue;
-			const value = JSON.parse(data);
+			if (!event) continue;
+			const value = JSON.parse(event[2]);
+			if (event[1] === 'requests') {
+				expect(expected).toBe('requests');
+				return value;
+			}
 			expect(value).toEqual({ revision: expect.any(String) });
 			if (revision === value.revision) continue;
+			expect(expected).toBe('decks');
 			revision = value.revision;
 			return;
 		}
@@ -141,6 +146,76 @@ it('분할·이동·되돌리기를 덱 알림으로 다른 탭이 읽고 자기
 	expect((await repo.git('log', '--format=%s', before + '..HEAD')).trim().split('\n')).toEqual([
 		'덱 book 저장 (undo ×3)', '덱 book 저장 (insert, split, move)'
 	]);
+}, 120_000);
+
+it('덱을 저장하는 사이 명령으로 답해도 편집 이력과 발표 판을 지키고, 요청 대상은 지울 수 없다', async () => {
+	const repo = await fixture();
+	const hub = await repo.start();
+	const request = connection(() => hub);
+	const sent = Promise.withResolvers<void>();
+	const resume = Promise.withResolvers<void>();
+	const author = await tab(repo, async (url, init) => {
+		if (init?.method === 'PUT') {
+			sent.resolve();
+			await resume.promise;
+		}
+		return request(url, init);
+	});
+	const publication = async () => {
+		const response = await request('/decks.json');
+		expect(response.status, hub.output()).toBe(200);
+		const { generation, revision } = await response.json();
+		expect(generation).toMatch(/^[a-f0-9]{16}$/);
+		expect(revision).toEqual(expect.any(String));
+		return { generation, revision };
+	};
+	const before = await publication();
+	const changed = await listen(repo, hub);
+	const created = await request('/api/requests', {
+		method: 'POST', headers: { 'content-type': 'application/json' },
+		body: JSON.stringify({ deck: book.id, target: { segment: 'a' }, text: '제목을 확인해 주세요.' })
+	});
+	expect(created.status, hub.output()).toBe(201);
+	const pin = await created.json();
+	const notice = { deck: book.id, id: pin.id };
+	expect(await changed('requests')).toEqual(notice);
+	const file = 'decks/book/requests/' + pin.id + '.json';
+	const reply = '제목을 확인했습니다.';
+	author.change({ kind: 'setNotes', id: 'a', notes: '작성 중인 노트' });
+	const draft = author.history;
+	const sending = author.save.flush();
+	try {
+		await sent.promise;
+		await cli(hub, repo.root, 0, 'request', 'reply', book.id, pin.id, '--reply', reply);
+		expect(await changed('requests')).toEqual(notice);
+		expect(await publication()).toEqual(before);
+		expect(author.history).toBe(draft);
+		expect(await repo.git('show', 'HEAD:' + path)).toBe(original);
+		expect((await repo.git('diff', '--name-only', repo.initial, 'HEAD')).trim()).toBe(file);
+	} finally {
+		resume.resolve();
+		await sending;
+	}
+	expect(author.puts).toEqual([204]);
+	await changed();
+	await author.save.refresh();
+	expect(author.history).toBe(draft);
+	const saved = await publication();
+	const head = await repo.head();
+	expect((await repo.git('rev-list', '--count', repo.initial + '..HEAD')).trim()).toBe('3');
+	expect((await repo.git('diff', '--name-only', 'HEAD^', 'HEAD')).trim()).toBe(path);
+	expect(await repo.git('show', 'HEAD:' + path)).toBe(formatDeck(draft.deck));
+	const raw = await readFile(join(repo.root, file), 'utf8');
+	expect(JSON.parse(raw)).toEqual({ ...pin, status: 'done', reply });
+
+	author.change({ kind: 'remove', id: 'a' });
+	await author.save.flush();
+	expect(author.puts).toEqual([204, 422]);
+	expect(author.state.pending).toBe(1);
+	expect(await repo.head()).toBe(head);
+	expect(await publication()).toEqual(saved);
+	expect(await readFile(join(repo.root, file), 'utf8')).toBe(raw);
+	expect(await repo.git('status', '--porcelain')).toBe('');
 }, 120_000);
 
 it('두 탭이 같은 판을 저장하면 한 탭만 쓰고, 확인한 덮어쓰기 사이의 재변경은 다시 선택한다', async () => {

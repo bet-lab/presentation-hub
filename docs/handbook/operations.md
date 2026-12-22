@@ -85,7 +85,7 @@ TypeScript는 6.x 버전에 고정한다. SvelteKit 3.5는 TypeScript 6 또는 7
 
 같은 기기에서 `hub try <이름>`을 실행한 뒤 출력된 작업 사본으로 이동한다. 파일 편집자는 이 폴더에서 파일을 고친다. Git 명령으로 스테이징하거나 커밋하거나 브랜치를 옮기지 않는다. 직접 만든 워크트리는 만든 사람이 관리하며 [반영](#콘텐츠-반영)할 커밋도 직접 만든다.
 
-`pnpm build`로 만든 `build/hub.js`를 Node로 실행하거나 같은 판의 `hub`를 쓴다. `--server`, `HUB_SERVER`, 기본값 `http://127.0.0.1:3000` 순으로 서버를 고른다. 작업 사본과 전송 명령(`sync`·`shared` 포함)은 서버가 별도 `ORIGIN` 없이 `HOST=127.0.0.1`과 `PORT`를 지정해 듣는 HTTP 주소에서만 쓴다. 서버가 꺼져 있거나 명령 판이 다르면 쓰기 요청을 보내지 않는다. `land <브랜치>`는 테일넷의 허브 HTTPS 주소에서도 쓸 수 있다. [작업 사본 스킬](../../skills/landing-content/SKILL.md)에 명령별 처리와 오류 확인 절차가 있다.
+`pnpm build`로 만든 `build/hub.js`를 Node로 실행하거나 같은 판의 `hub`를 쓴다. `--server`, `HUB_SERVER`, 기본값 `http://127.0.0.1:3000` 순으로 서버를 고른다. 작업 사본과 전송 명령(`sync`·`shared` 포함), `request reply`는 서버가 별도 `ORIGIN` 없이 `HOST=127.0.0.1`과 `PORT`를 지정해 듣는 HTTP 주소에서만 쓴다. 서버가 꺼져 있거나 명령 판이 다르면 쓰기 요청을 보내지 않는다. `land <브랜치>`는 테일넷의 허브 HTTPS 주소에서도 쓸 수 있다. [작업 사본 스킬](../../skills/landing-content/SKILL.md)에 명령별 처리와 오류 확인 절차가 있다.
 
 | 명령 | 하는 일 |
 | --- | --- |

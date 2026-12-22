@@ -295,7 +295,7 @@ describe('작업 공간별 요청', { timeout: 150_000 }, () => {
 		expect(await decks()).toBe(previous);
 	});
 
-	it('원격 커밋의 대상은 라이브에만 있는 동명 항목으로 보충하지 않는다', async () => {
+	it('원격에 없는 대상을 라이브에서 보충하지 않고, 고친 판을 받으면 요청만 알린다', async () => {
 		const repo = await fixture();
 		const id = randomUUID();
 		const file = 'library/requests/' + id + '.json';
@@ -305,9 +305,36 @@ describe('작업 공간별 요청', { timeout: 150_000 }, () => {
 		await repo.bare('fetch', '-q', repo.second, 'main:main');
 		const hub = await repo.start(repo.root, undefined, { HUB_SYNC_REMOTE: 'origin', HUB_MEDIA_STORE: repo.store });
 		const before = await live(hub, repo);
-		await cli(hub, repo.dir, 1, 'sync');
+		expect(await cli(hub, repo.dir, 1, 'sync')).toContain('metadata');
 		expect(await live(hub, repo)).toEqual(before);
 		expect((await get(hub)).value.requests).toEqual([]);
 		expect((await repo.bare('rev-parse', 'main')).trim()).toBe((await repo.b('rev-parse', 'HEAD')).trim());
+
+		// 두 기기의 항목은 같은 바이트다. 합친 뒤 라이브에는 요청 하나만 추가된다.
+		await put(repo.second, 'library/items/site-paper.json', site);
+		await repo.b('add', 'library/items/site-paper.json');
+		await repo.b('commit', '-qm', '요청 대상 추가');
+		await repo.bare('fetch', '-q', repo.second, 'main:main');
+		const revision = async () => (await (await fetch(hub.url + '/decks.json')).json()).revision;
+		const previous = await revision();
+		const stream = await fetch(hub.url + '/events', { signal: AbortSignal.timeout(90_000) });
+		const reader = stream.body!.pipeThrough(new TextDecoderStream()).getReader();
+		try {
+			await cli(hub, repo.dir, 0, 'sync');
+			let events = '';
+			while (!events.includes('event: requests\ndata: ' + JSON.stringify({ deck: null, id }) + '\n\n')) {
+				const chunk = await reader.read();
+				if (chunk.done) throw new Error('요청 수신 알림이 끊겼습니다.');
+				events += chunk.value;
+			}
+			expect(events).not.toContain('event: library\n');
+		} finally {
+			await reader.cancel();
+		}
+		expect(await revision()).toBe(previous);
+		expect((await live(hub, repo)).generation).toBe(before.generation);
+		expect((await repo.git('diff', '--name-only', before.head, 'HEAD')).trim()).toBe(file);
+		expect((await repo.bare('rev-parse', 'main')).trim()).toBe(await repo.head());
+		expect((await get(hub)).value.requests).toMatchObject([{ file, id, issues: [], request: record(id, { item: site.id }) }]);
 	});
 });
