@@ -36,8 +36,10 @@
 
 	const LIVE = '라이브';
 	const requests = $derived(REQUESTS.route.holds(page.route.id));
-	const filters = $derived(ViewQuery.of('').with('q', ViewQuery.of(currentViewSearch()).get('q'))
-		.with('status', ViewQuery.of(currentViewSearch()).get('status')).search);
+	const filters = $derived.by(() => {
+		const view = ViewQuery.of(currentViewSearch());
+		return ViewQuery.of('').with('q', view.get('q')).with('status', view.get('status')).search;
+	});
 	const comparing = $derived(THEMES.route.holds(page.route.id));
 	const query = $derived(currentViewSearch().slice(1));
 	const search = $derived(query ? `?${query}` as const : '');

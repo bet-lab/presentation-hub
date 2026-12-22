@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { tick } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { Button, buttonVariants } from '$hub-ui/ui/button/index.ts';
 	import { Textarea } from '$hub-ui/ui/textarea/index.ts';
@@ -32,17 +33,21 @@
 		if (editing) field?.focus();
 	});
 
+	async function finish(messageAfter: string) {
+		editing = undefined;
+		message = messageAfter;
+		await tick();
+		editButton?.focus();
+	}
+
 	async function save(event: SubmitEvent) {
 		event.preventDefault();
 		if (!editing || saving || !writable || (status === 'done' && !reply.trim())) return;
 		saving = true;
 		const result = await client.update(editing, status === 'done' ? { status, reply } : { status });
 		saving = false;
-		if (result.ok) {
-			editing = undefined;
-			message = '저장했습니다.';
-			editButton?.focus();
-		} else message = result.message;
+		if (result.ok) await finish('저장했습니다.');
+		else message = result.message;
 	}
 </script>
 
@@ -100,7 +105,7 @@
 				<p role="alert">다른 변경이 도착했습니다. 최신 내용을 확인한 뒤 다시 편집하세요.</p>
 			{/if}
 			<Button type="submit" disabled={!writable || !href || saving || editing.etag !== row.etag || (status === 'done' && !reply.trim())}>저장</Button>
-			<Button type="button" variant="ghost" disabled={saving} onclick={() => { editing = undefined; message = ''; editButton?.focus(); }}>취소</Button>
+			<Button type="button" variant="ghost" disabled={saving} onclick={() => finish('')}>취소</Button>
 		</form>
 	{/if}
 	{#if message}<p role="status">{message}</p>{/if}
