@@ -1,0 +1,60 @@
+import { expect, it } from 'vitest';
+import { abs, deckMessage, deferred, fakeScene, flush, GEN, passFrames, PLAN, start, type Input } from './deck-player-harness.client.ts';
+
+const scene = 'free-layout';
+const generation = GEN.slice(3);
+const js = GEN + '/scenes/free-layout.js';
+const box = { x: 5, y: 10, width: 15, height: 20, rotation: 15, appear: 0 };
+const boxes = [box, { ...box, appear: 1 }];
+const rect = { x: 7, y: 8, width: 25, height: 26 };
+
+it('그린 문서와 구간에만 기하를 적용하고 실패·취소·지난 답은 확정하지 않는다', async () => {
+	const updates: Input[] = [];
+	const pending = deferred<void>();
+	const chunk = {
+		scene: { id: scene, version: 1 },
+		configureMedia: () => {},
+		mount: () => ({
+			update(input: Input) {
+				updates.push(input);
+				const first: unknown = Array.isArray(input.props.boxes) ? input.props.boxes[0] : null;
+				if (first && typeof first === 'object' && 'x' in first && first.x === rect.x) return pending.promise;
+			},
+			destroy() {}
+		})
+	};
+	const h = start({
+		chunks: { [abs(js)]: chunk, [abs(GEN + '/scenes/b.js')]: fakeScene('b') },
+		expandDeck: () => ({
+			...PLAN, segments: PLAN.segments.map((s, i) => i ? s : { ...s, scene, props: { boxes } })
+		})
+	});
+	h.send({ type: 'preview-connect', generation, seq: 1 });
+	const ready = h.replies.at(-1);
+	if (!ready || typeof ready !== 'object' || !('document' in ready)) throw new Error('문서가 없다');
+	const address = { document: ready.document, generation, load: 2, seq: 2 };
+	const input = deckMessage(2, { scenes: { [scene]: { js, css: [] }, b: { js: GEN + '/scenes/b.js', css: [] } } });
+	h.send({ type: 'preview', ...address, input, target: { segment: 's1', beat: 0 } });
+	await passFrames(h);
+	expect(h.replies.at(-1)).toMatchObject({ type: 'preview-drawn', segment: 's1', layout: { batch: 1 } });
+	const template = { type: 'free-layout-tool', ...address, segment: 's1', batch: 1, serial: 1, pick: 0, grid: false, rect };
+	const initial = updates.length;
+	for (const patch of [{ pick: 1 }, { pick: 2 }, { generation: 'f'.repeat(16) }, { document: 'b'.repeat(32) },
+		{ load: 1 }, { seq: 3 }, { segment: 's2' }, { batch: 2 }]) h.send({ ...template, ...patch });
+	expect(updates).toHaveLength(initial);
+	h.send(template);
+	h.send(template);
+	expect(updates).toHaveLength(initial + 1);
+	expect(updates.at(-1)?.props.boxes).toEqual([{ ...boxes[0], ...rect }, boxes[1]]);
+	pending.reject(new Error('그리기 중단'));
+	await flush();
+	expect(h.replies).toHaveLength(2);
+	h.send({ ...template, serial: 2, pick: null, rect: null });
+	await flush();
+	expect(updates.at(-1)?.props).toEqual({ boxes });
+	expect(h.replies.at(-1)).toMatchObject({ type: 'free-layout-drawn', serial: 2, ...address });
+	h.send({ type: 'preview-close', document: ready.document, generation, seq: 3 });
+	h.send({ ...template, serial: 3 });
+	await flush();
+	expect(h.replies).toHaveLength(3);
+});

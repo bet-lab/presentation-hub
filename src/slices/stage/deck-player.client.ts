@@ -23,6 +23,7 @@ import type { ViewSource } from './mount.client.ts';
 import { createMoveDrawing, type Job, type Move, type Showing } from './move-drawing.client.ts';
 import { settleFailureText } from './place.client.ts';
 import { createPreviewDrawing } from './preview.client.ts';
+import type { LayoutCommandJson } from './free-layout.wire.ts';
 import type { PreviewRequest } from './preview.model.ts';
 import type { Readiness } from './ready.client.ts';
 import { SettleFailed, SettleTimedOut } from './ready.model.ts';
@@ -92,6 +93,7 @@ export type DeckPosition = { readonly at: number; readonly total: number; readon
 
 export type DeckPlayer = {
 	preview(request: PreviewRequest): void;
+	layoutTool(command: LayoutCommandJson): Promise<boolean>;
 	/**
 	 * 새 deck. 번호는 플레이어가 이미 보았다. 처음 자리가 덱 밖이면 거절한다(허브가 보낸 deck). outside 가 first 면 거절하지 않고
 	 * 첫 자리에서 연다(주소의 해시로 받은 자리)
@@ -430,6 +432,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 
 	return {
 		preview: editing.draw,
+		layoutTool: editing.layoutTool,
 		open,
 		key: (press) => {
 			const current = session;

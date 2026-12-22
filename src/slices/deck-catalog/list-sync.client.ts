@@ -96,12 +96,12 @@ export function createListSync(o: {
  * 다른 판이 또 오면 앞 응답을 기다리지 않고 바로 받는다. 빌드 없이 판정만 바뀔 때도 마찬가지다.
  * finished 는 마지막에 시작한 요청만 부른다. 판은 순서가 없는 문자열이라 대소를 견주지 않는다.
  */
-export function createRevisionSync() {
+export function createRevisionSync(hasGreeting = true) {
 	let shown: string | undefined;
 	let pending: string | undefined;
 	let loading = false;
 	let deferred: { revision: string; greeting: boolean } | undefined;
-	let greeted = false;
+	let greeted = !hasGreeting;
 
 	return {
 		started(revision?: string): void {
@@ -123,13 +123,14 @@ export function createRevisionSync() {
 		},
 		finished(list: { revision?: string } | null): string | undefined {
 			const check = deferred;
+			const requested = pending;
 			deferred = undefined;
 			pending = undefined;
 			loading = false;
 			// 첫 인사만으로 실패한 첫 읽기를 반복하지 않는다. 나머지 알림은 판을 지정해 한 번 더 받는다.
 			if (list === null) return check?.greeting ? undefined : check?.revision;
 			if (check !== undefined && list.revision !== check.revision) return check.revision;
-			shown = list.revision;
+			shown = list.revision ?? requested;
 			return undefined;
 		}
 	};

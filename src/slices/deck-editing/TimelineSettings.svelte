@@ -1,0 +1,209 @@
+<script lang="ts">
+	/** 대화창을 연 시점의 구간을 편집한다. 닫기와 Esc는 입력을 버리고 확정값을 유지한다. */
+	import { Button } from '$hub-ui/ui/button/index.ts';
+	import * as Dialog from '$hub-ui/ui/dialog/index.ts';
+	import { Input } from '$hub-ui/ui/input/index.ts';
+	import * as Select from '$hub-ui/ui/select/index.ts';
+	import { applyEdit, type EditJson } from './edit.client.ts';
+	import type { EditorPart, EditorView } from './editor.client.ts';
+	import { formatDeck } from './format.wire.ts';
+	import type { PreviewTargetJson } from './preview.client.ts';
+	import { beatChange, entrances, percent, sameSelection, timelinePosition, timingWritable, transitionValue } from './timeline-controls.client.ts';
+
+	let { view, actions, mode, index = -1, disabled }: EditorPart & {
+		mode: 'beat' | 'segment' | 'transition';
+		index?: number;
+		disabled: boolean;
+	} = $props();
+	const title = $derived(({ beat: '멈춤점 설정', segment: '구간 설정', transition: '전환 설정' })[mode]);
+	const eases = ['linear', 'ease', 'ease-in', 'ease-out', 'ease-in-out'];
+	let open = $state(false);
+	let source = $state.raw<EditorView | null>(null);
+	let problems = $state.raw<string[]>([]);
+	let first = $state<number | undefined>();
+	let last = $state<number | undefined>();
+	let duration = $state<number | undefined>();
+	let auto = $state<number | undefined>();
+	let ease = $state('');
+	let kind = $state('');
+	let scene = $state('');
+	let composing = $state(false);
+	const segment = $derived(source?.segment);
+	const beat = $derived(segment?.beats[index]);
+	const scenes = $derived(source?.generation.sceneMetas.scenes ?? []);
+	const current = $derived(scenes.find(({ id }) => id === segment?.scene));
+	const family = $derived(current?.variantOf ?? current?.id);
+	const members = $derived(source?.deck.segments.filter((item) => item.part && item.part === segment?.part) ?? []);
+
+	/** 매번 현재 파일의 생략값까지 새로 읽어 직전 취소나 다른 구간의 초안과 섞이지 않게 한다. */
+	function opened(next: boolean) {
+		open = next;
+		if (!next) return;
+		source = view;
+		problems = [];
+		composing = false;
+		const item = view.segment;
+		if (!item) return;
+		[first, last] = item.range ?? [0, 1];
+		scene = item.scene;
+		kind = item.enter?.kind ?? 'cut';
+		const timing = mode === 'transition' ? item.enter : item.beats[index];
+		duration = timing?.dur;
+		ease = timing?.ease ?? '';
+		auto = item.beats[index]?.auto;
+	}
+
+	/** 공통 검사에서 거절하면 대화창에 오류 경로를 남긴다. 바뀌지 않은 값은 이력에 쌓지 않는다. */
+	function apply(op: EditJson, target?: PreviewTargetJson) {
+		if (!open || !source || disabled || composing || !source.writable || !sameSelection(source, actions.current())) return;
+		const result = applyEdit(source.deck, op, source.generation.sceneMetas);
+		if (!result.ok) {
+			problems = result.errors.map((issue) => issue.path + ' · ' + issue.message);
+			return;
+		}
+		if (formatDeck(source.deck) === formatDeck(result.deck) || actions.commit(op, target)) open = false;
+	}
+
+	/** 범위를 좁혀도 무대는 새 범위 안에 둔다. 위치가 바뀐 멈춤점은 자동으로 지우지 않는다. */
+	function range() {
+		if (!source?.target || !segment || first === undefined || last === undefined || !timingWritable(source)) return;
+		const progress = Math.min(last, Math.max(first, timelinePosition(segment, source.target)));
+		const full = first === 0 && last === 1;
+		apply({ kind: 'setRange', id: segment.id, range: full ? null : [first, last] }, { segment: segment.id, progress });
+	}
+
+	/** 숫자 0과 비워 둔 시간을 구별하며 Inspector가 쓰는 노트는 원본을 따른다. */
+	function timing() {
+		if (!source?.target || !segment || !timingWritable(source)) return;
+		if (mode === 'transition') {
+			const enter = transitionValue(segment.enter, kind, duration, ease);
+			apply({ kind: 'setEnter', id: segment.id, enter }, source.target);
+		} else if (beat) {
+			const next = { ...beat };
+			if (duration === undefined) delete next.dur;
+			else next.dur = duration;
+			if (auto === undefined) delete next.auto;
+			else next.auto = auto;
+			if (!ease) delete next.ease;
+			else next.ease = ease;
+			const beats = segment.beats.map((item, i) => i === index ? next : item);
+			const change = beatChange(segment, beats, timelinePosition(segment, source.target));
+			apply(change.op, change.target);
+		}
+	}
+
+	$effect(() => {
+		if (open && source && !sameSelection(source, view)) open = false;
+	});
+</script>
+
+<Dialog.Root bind:open onOpenChange={opened}>
+	<Dialog.Trigger {disabled}>
+		{#snippet child({ props })}
+			<Button variant="ghost" size="sm" {...props}>{title}</Button>
+		{/snippet}
+	</Dialog.Trigger>
+	<Dialog.Content class="max-h-[85dvh] overflow-y-auto" onEscapeKeydown={(event) => {
+		if (composing || event.isComposing || event.keyCode === 229) event.preventDefault();
+	}}>
+		<Dialog.Header>
+			<Dialog.Title>{title}</Dialog.Title>
+			<Dialog.Description class="break-all">
+				{current?.name ?? segment?.scene}
+				{#if mode === 'beat' && beat} · {percent(beat.at)}{/if}
+				{#if mode === 'segment' && segment?.part} · {members.length}개 구간이 한 묶음입니다.{/if}
+			</Dialog.Description>
+		</Dialog.Header>
+		{#if segment && source}
+			{@const id = segment.id}
+			{#if mode === 'segment'}
+				{#if timingWritable(source)}
+					<form class="grid grid-cols-2 gap-2" onsubmit={(event) => { event.preventDefault(); range(); }}>
+						<label class="grid gap-1">범위 시작
+							<Input type="number" min="0" max="1" step="any" required bind:value={first} />
+						</label>
+						<label class="grid gap-1">범위 끝
+							<Input type="number" min="0" max="1" step="any" required bind:value={last} />
+						</label>
+						<div class="col-span-2 flex items-center justify-between gap-2">
+							<span class="text-muted-foreground">0부터 1까지의 진행도</span>
+							<Button type="submit" variant="outline" disabled={first === (segment.range?.[0] ?? 0) && last === (segment.range?.[1] ?? 1)}>범위 적용</Button>
+						</div>
+					</form>
+				{/if}
+				<div class="grid min-w-0 gap-2">
+					<span>장면과 변형</span>
+					<Select.Root type="single" bind:value={scene}>
+						<Select.Trigger aria-label="장면과 변형" class="w-full min-w-0">
+							<span class="truncate">{scenes.find((item) => item.id === scene)?.name ?? scene}</span>
+						</Select.Trigger>
+						<Select.Content>
+							{#each scenes as item (item.id)}
+								<Select.Item value={item.id} label={item.name}>
+									{item.name} · {item.id}
+									{#if item.id !== segment.scene && (item.variantOf ?? item.id) === family} · {item.variantOf ? '변형' : '원본'}{/if}
+								</Select.Item>
+							{/each}
+						</Select.Content>
+					</Select.Root>
+					{#if segment.part}
+						<p class="break-words text-muted-foreground">장면을 교체하면 같은 묶음의 모든 구간에 적용됩니다. 이 구간만 바꾸려면 먼저 떼어 내세요.</p>
+					{/if}
+					<div class="flex flex-wrap justify-end gap-2">
+						{#if segment.part && timingWritable(source)}
+							<Button variant="outline" onclick={() => apply({ kind: 'unlinkPart', id })}>묶음에서 떼기</Button>
+						{/if}
+						<Button disabled={!scene || scene === segment.scene} onclick={() => apply({ kind: 'swapScene', id, scene })}>장면 교체</Button>
+					</div>
+				</div>
+			{:else}
+				<form class="grid gap-3" onsubmit={(event) => { event.preventDefault(); timing(); }}
+					oncompositionstart={() => composing = true} oncompositionend={() => composing = false}>
+					{#if mode === 'transition'}
+						<div class="grid gap-1">
+							<span>전환 종류</span>
+							<Select.Root type="single" bind:value={kind}>
+								<Select.Trigger aria-label="전환 종류" class="w-full"><span class="truncate">{entrances.get(kind) ?? kind}</span></Select.Trigger>
+								<Select.Content>
+									{#if segment.enter && !entrances.has(segment.enter.kind)}
+										<Select.Item value={segment.enter.kind} label={segment.enter.kind} />
+									{/if}
+									{#each Array.from(entrances) as [value, label] (value)}
+										<Select.Item {value} {label} />
+									{/each}
+								</Select.Content>
+							</Select.Root>
+						</div>
+					{/if}
+					{#if mode === 'beat' || kind !== 'cut'}
+						<label class="grid gap-1">{mode === 'beat' ? '이동 시간(ms)' : '전환 시간(ms)'}
+							<Input type="number" min="0" step="any" placeholder="기본값" bind:value={duration} />
+						</label>
+						<div class="grid gap-1">
+							<span>이징</span>
+							<Select.Root type="single" value={ease || 'default'} onValueChange={(v) => ease = v === 'default' ? '' : v}>
+								<Select.Trigger aria-label="이징" class="w-full"><span class="truncate">{ease || '기본값'}</span></Select.Trigger>
+								<Select.Content>
+									<Select.Item value="default" label="기본값" />
+									{#if ease && !eases.includes(ease) && ease !== 'default'}<Select.Item value={ease} label={ease} />{/if}
+									{#each eases as value (value)}<Select.Item {value} label={value} />{/each}
+								</Select.Content>
+							</Select.Root>
+						</div>
+					{/if}
+					{#if mode === 'beat'}
+						<label class="grid gap-1">자동 넘김 대기 시간(ms)
+							<Input type="number" min="0" step="any" placeholder="직접 넘기기" bind:value={auto} />
+						</label>
+					{/if}
+					<Dialog.Footer><Button type="submit">적용</Button></Dialog.Footer>
+				</form>
+			{/if}
+			{#if problems.length}
+				<div class="grid gap-1 break-all text-destructive" role="alert">
+					{#each problems as problem, i (i)}<p>{problem}</p>{/each}
+				</div>
+			{/if}
+		{/if}
+	</Dialog.Content>
+</Dialog.Root>

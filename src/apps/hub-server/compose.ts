@@ -36,6 +36,7 @@ import {
 	createGenerationPool,
 	createLiveBakes,
 	createPresenterCards,
+	editorScreen,
 	ensureInstalled,
 	embedTestPage,
 	generationSummary,
@@ -134,6 +135,9 @@ export type HubApp = {
 	workspaceThumbnail(name: string, request: Request, target: ThumbnailTarget): Promise<Response>;
 	/** 장면 화면이 그릴 세대. 첫 빌드가 끝날 때까지 기다린다 */
 	stage(): Promise<StageScreenJson>;
+	/** 편집기는 해당 공간의 세대 하나에서 장면과 미리보기 입력을 함께 받는다. */
+	editorStage(): Promise<ReturnType<typeof editorScreen>>;
+	workspaceEditorStage(name: string): Promise<ReturnType<typeof editorScreen>>;
 	/**
 	 * 허브 화면이 지금 세대에서 쓰는 것(세대 id, 테마 정적 검사에 걸린 것, 장면 id). 허브 화면의 레이아웃이 싣고, 덱 목록은 세대 id 를
 	 * 빌드 알림의 세대와 견준다. 장면 화면과 같이 첫 빌드가 끝날 때까지 기다린다. 세대가 없거나 마지막 빌드가 실패했을 때의 값은
@@ -343,6 +347,8 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 				return thumbnail(request, target, (use) => pool.read(opened, use));
 			}
 		}),
+		editorStage: () => live.read(async (active) => editorScreen(await active.generations.current(), checkPreview)),
+		workspaceEditorStage: async (name) => editorScreen((await openWorkspace(name)).generations, checkPreview),
 		stage: () => live.read(async (active) => stageScreen(await active.generations.current(), checkPreview)),
 		summary: async () => generationSummary(await live.read(
 			(active) => active.generations.current(), () => ({ generation: null, lastBuild: null })

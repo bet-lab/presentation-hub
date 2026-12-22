@@ -1,5 +1,8 @@
 <!-- 캔버스는 별도 출처의 문서로만 연다. 조각과 복사는 검사된 항목의 목록을 쓴다. -->
 <script lang="ts">
+	import { resolve } from '$app/paths';
+	import { page as route } from '$app/state';
+	import { choices, original } from './asset-screen.client.ts';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import LibraryPicture from './LibraryPicture.svelte';
 	import Recording from './Recording.svelte';
@@ -8,9 +11,9 @@
 	import { capture, mediaUrl, pageNumber, recording, sceneImage, type SceneSource } from './pictures.client.ts';
 	import { label } from './readings.client.ts';
 
-	let { item, piece, sheetNumber, choose, copy, source, api, revision }: {
+	let { item, piece, sheetNumber, choose, copy, source, api, revision, writable }: {
 		item: LibraryItemJson; piece?: string; sheetNumber: string | null; choose: (value: string, page?: number) => void;
-		copy: (target: { item: string; piece?: string }) => void; source: SceneSource; api: string; revision: number;
+		copy: (target: { item: string; piece?: string }) => void; source: SceneSource; api: string; revision: number; writable?: boolean;
 	} = $props();
 	const deck = $derived(item.kind === 'deck' ? item.detail : undefined);
 	const page = $derived(pageNumber(item, piece, sheetNumber));
@@ -26,6 +29,10 @@
 	// 타일이 장면에서 왔더라도 쪽과 여러 캡처 중에서 고른 그림을 썸네일로 가리지 않는다.
 	const scene = $derived(sheet || images.length > 1 ? undefined : sceneImage(item, source));
 	const overlayUrl = $derived(overlay ? mediaUrl(sheet?.overlay) : undefined);
+	const assets = $derived(route.params.name
+		? resolve('/(hub)/w/[name]/assets', { name: route.params.name }) : resolve('/(hub)/(live)/assets'));
+	const selection = $derived(deck ? '&kind=page&page=' + page : video && !still ? '&kind=clip' :
+		images.length ? '&kind=crop&capture=' + captureIndex : '');
 </script>
 
 <section class="min-w-0 space-y-3" aria-label="크게 보기">
@@ -65,6 +72,11 @@
 		{:else if item.detail.kind === 'font'}<p>{item.detail.value}</p>{/if}
 	{/if}
 	<div class="flex flex-wrap items-center gap-2">
+		{#if writable !== undefined && item.kind === 'asset'}
+			<Button variant="outline" href={assets + '?item=' + item.id}>애셋에서 보기</Button>
+		{:else if writable !== undefined && original(item) && choices(item).available.length}
+			<Button data-extract disabled={!writable} href={writable ? assets + '?from=' + item.id + selection : undefined}>애셋 뽑기</Button>
+		{/if}
 		<Button variant="outline" onclick={() => copy({ item: item.id })}>항목 참조 복사</Button>
 		{#if sheet}
 			<Button variant="outline" onclick={() => copy({ item: item.id, piece: 'page-' + page })}>쪽 참조 복사</Button>

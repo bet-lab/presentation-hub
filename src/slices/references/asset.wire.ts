@@ -53,3 +53,12 @@ export function assetUsage(
 		return [{ item: id, decks: byHash.get(detail.value.slice('media:'.length)) ?? [] }];
 	});
 }
+
+/** 색·서체의 사용을 같은 문자열만으로 추측하지 않는다. */
+const slug = v.pipe(v.string(), v.regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/));
+const usage = v.object({ assetUsage: v.array(v.object({ item: slug, decks: v.array(slug) })) });
+
+export function readAssetUsage(raw: unknown) {
+	const parsed = v.safeParse(usage, raw);
+	return parsed.success ? parsed.output.assetUsage : null;
+}

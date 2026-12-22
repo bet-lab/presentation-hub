@@ -80,3 +80,15 @@ export type DeckJson = {
 	pageFrame?: boolean;
 	segments: SegmentJson[];
 };
+
+/** 편집기의 id 검사와 조건부 생성을 목록에서 사용한다. */
+export type DeckCreation = {
+	workspace?: string;
+	deckIdIssue: CheckDeckId;
+	createDeckFile(input: {
+		id: string;
+		workspace?: string;
+		source: { deck: DeckJson } | { from: string; etag: string };
+	}): Promise<{ ok: true; etag: string } | { ok: false; message: string }>;
+	openEditor(id: string): Promise<void>;
+};

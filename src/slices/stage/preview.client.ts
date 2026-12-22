@@ -2,7 +2,8 @@
 import { DeckFileProblem, PlayerFault, type DeckMessage } from './deck.model.ts';
 import { Detail, Fraction } from './deck.values.ts';
 import { readFrame } from './frame.wire.ts';
-import { previewStamp, type PreviewLayoutJson, type PreviewReplyJson, type TransitionJson } from './message.wire.ts';
+import type { LayoutCommandJson } from './free-layout.wire.ts';
+import { previewStamp, sceneInputJson, type PreviewLayoutJson, type PreviewReplyJson, type TransitionJson } from './message.wire.ts';
 import type { PreviewRequest } from './preview.model.ts';
 import { BeatIndex } from './preview.values.ts';
 import { stagePlacement, type ViewSource } from './mount.client.ts';
@@ -83,6 +84,54 @@ export function createPreviewDrawing(o: PreviewOptions) {
 	let active: Drawing | null = null;
 	let layout: PreviewLayoutJson | null = null;
 	let batch = 0;
+	let serial = 0;
+	let restore: (() => void) | null = null;
+
+	/** 무대가 가진 원래 입력을 보존하고, 한 프레임에서 상자와 손잡이를 같은 기하로 그린다. */
+	async function layoutTool(command: LayoutCommandJson): Promise<boolean> {
+		if (!active?.ready || !showing || !layout || command.serial <= serial) return false;
+		const { request, selection } = active;
+		const stamp = previewStamp(request);
+		if (command.seq !== stamp.seq || command.document !== stamp.document || command.load !== stamp.load ||
+			command.generation !== stamp.generation || command.segment !== request.segment.text || command.batch !== layout.batch ||
+			selection.frame.transition instanceof Transition || o.view.innerWidth !== layout.width ||
+			o.view.innerHeight !== layout.height || o.view.devicePixelRatio !== layout.dpr) return false;
+		const index = showing.timeline.stops[selection.frame.stop.value]?.segment;
+		if (index === undefined || showing.timeline.segments[index]?.scene !== 'free-layout') return false;
+		const segment = o.drawing.placed(showing, index);
+		if (!segment || segment.input.phase.name !== 'active' || segment.input.mode.name !== 'edit') return false;
+		const input = sceneInputJson(segment.input.withProps(segment.props));
+		const boxes = input.props.boxes;
+		const { pick, rect, grid } = command;
+		if (!Array.isArray(boxes)) return false;
+		if (pick !== null) {
+			const box: unknown = boxes[pick];
+			if (!box || typeof box !== 'object' || !('appear' in box) || typeof box.appear !== 'number' || input.progress < box.appear) return false;
+		}
+		const props = pick === null && !grid ? input.props : {
+			...input.props, boxes: rect ? boxes.map((box, i) => i === pick ? { ...box, ...rect } : box) : boxes,
+			[Symbol.for('presentation-hub.free-layout-tool')]: { pick, grid, scale: layout.s, serial: command.serial }
+		};
+		// 자유 배치의 update는 기하 변경에 매체를 다시 열지 않고 Svelte DOM을 동기로 맞춘다.
+		const { mounted } = segment.placed;
+		async function paint(next: typeof input.props) {
+			try {
+				await mounted.update({ ...input, props: next });
+				return true;
+			} catch {
+				return false;
+			}
+		}
+		serial = command.serial;
+		restore = props === input.props ? null : () => { void paint(input.props); };
+		return await paint(props) && active?.request === request && command.serial === serial;
+	}
+
+	function clearTool() {
+		restore?.();
+		restore = null;
+		serial = 0;
+	}
 
 	/** 실제 무대와 같은 기기 픽셀 보정을 적용한다. 같은 배치 안의 그림은 번호를 공유한다. */
 	function placement(current: Showing): PreviewLayoutJson | null {
@@ -117,6 +166,7 @@ export function createPreviewDrawing(o: PreviewOptions) {
 
 	/** 새 판은 한 번만 펴고, 그 판을 지정한 후속 요청에만 응한다. */
 	function draw(request: PreviewRequest): void {
+		clearTool();
 		if (request.input) {
 			const expanded = o.expand(request.input);
 			if (expanded instanceof DeckFileProblem || expanded instanceof PlayerFault) {
@@ -148,12 +198,16 @@ export function createPreviewDrawing(o: PreviewOptions) {
 
 	return {
 		draw,
-		reset() { showing = null; active = null; layout = null; },
+		layoutTool,
+		reset() { clearTool(); showing = null; active = null; layout = null; },
 		fit() {
 			if (!showing || !active) return;
 			const last = layout;
 			const next = placement(showing);
-			if (next && next !== last) o.reply({ type: 'preview-layout', ...previewStamp(active.request), layout: next });
+			if (next && next !== last) {
+				clearTool();
+				o.reply({ type: 'preview-layout', ...previewStamp(active.request), layout: next });
+			}
 		},
 		transition(report: TransitionJson) {
 			if (!active || active.request.load.value !== report.seq) return;
