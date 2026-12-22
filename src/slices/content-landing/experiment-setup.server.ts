@@ -8,7 +8,7 @@ import type { ObjectName } from './write.values.ts';
 import type { FileChange } from './write.wire.ts';
 
 const homes = ['.agents/skills', '.claude/skills'];
-const ignores = ['node_modules/', '.hub/', ...homes.map((home) => home + '/presentation-hub-*')];
+const ignores = ['node_modules/', '.hub/', '.DS_Store', ...homes.map((home) => home + '/presentation-hub-*')];
 const defaults = {
 	compilerOptions: {
 		target: 'ESNext', module: 'ESNext', moduleResolution: 'bundler', strict: true,

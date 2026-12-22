@@ -365,6 +365,7 @@ it('인계 직후 새 소유자의 허가만 유효하고, 직렬화한 사본�
 	await unlink(file);
 	const next = accepted(await inWriteQueue(() => owner.take(live, tree.name)));
 	await writeFile(file, '이어받은 편집');
+	await writeFile(join(tree.root, '.DS_Store'), 'Finder');
 	await expect(inWriteQueue(() => saveExperiment({ ...next }, head))).rejects.toThrow();
 	await expect(inWriteQueue(() => saveExperiment(tree, head))).rejects.toThrow();
 	expect((await inWriteQueue(() => saveExperiment(next, head))).paths).toEqual(['note']);
