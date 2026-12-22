@@ -8,7 +8,7 @@
 	import { readKeyPress } from './key-press.wire.ts';
 	import type { HubPage } from './pages.values.ts';
 	import { shortcutFor } from './shortcut.decide.ts';
-	import { FIND_REFERENCE, OPEN_PALETTE, OPEN_SHORTCUT_TABLE, TOGGLE_SIDEBAR, shortcutsOf } from './shortcuts.values.ts';
+	import { FIND_REFERENCE, FIND_REQUEST, OPEN_PALETTE, OPEN_SHORTCUT_TABLE, TOGGLE_SIDEBAR, shortcutsOf } from './shortcuts.values.ts';
 
 	let {
 		current,
@@ -34,9 +34,9 @@
 		} else if (hit === OPEN_SHORTCUT_TABLE) {
 			event.preventDefault();
 			tableOpen = true;
-		} else if (hit === FIND_REFERENCE) {
+		} else if (hit === FIND_REFERENCE || hit === FIND_REQUEST) {
 			event.preventDefault();
-			document.getElementById('library-search')?.focus();
+			document.getElementById(hit === FIND_REQUEST ? 'request-search' : 'library-search')?.focus();
 		} else if (hit === TOGGLE_SIDEBAR) {
 			event.preventDefault();
 			sidebar.toggle();

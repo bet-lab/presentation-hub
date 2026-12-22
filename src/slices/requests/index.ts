@@ -11,3 +11,4 @@ export {
 	type RequestDraft, type RequestChange, type RequestOutcome
 } from './request.client.ts';
 export { default as ReferenceRequests } from './ReferenceRequests.svelte';
+export { default as RequestList } from './RequestList.svelte';
