@@ -5,8 +5,8 @@ import { lstat, open, readdir, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { MediaHash } from './media-hash.values.ts';
 
-/** 저장소는 <uuid>, 매체 추가 명령은 <pid>-<16자>를 쓴다. */
-const temporaryName = /^([0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|\d+-[0-9a-f]{16})$/;
+/** 저장소는 난수로 만든 <uuid>, 매체 추가 명령은 <pid>-<16자>를 쓴다. 그 규칙으로 나올 수 없는 이름은 다른 사람의 파일이다. */
+const temporaryName = /^([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|[1-9]\d*-[0-9a-f]{16})$/;
 export const isTemporary = (name: string) => temporaryName.test(name);
 
 /** 쓰는 동안에는 수정 시각이 계속 바뀐다. 하루 동안 그대로인 임시 파일만 끊긴 것으로 본다. */

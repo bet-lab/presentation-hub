@@ -406,6 +406,22 @@ it.each(['표식 폴더가 링크', '끝난 정리의 알림에 파일이 있음
 	if (linked) expect(readdirSync(real)).toEqual(['cleanup-2147483647']);
 });
 
+it.each(['media', 'hub'])('기기 저장소의 상위 폴더 %s가 링크면 링크 너머에 표식을 만들지 않고 정리도 하지 않는다', async (part) => {
+	const { run, device, home, dir } = await fixture();
+	const file = device('opened');
+	const at = part === 'media' ? home : dirname(home);
+	const outside = join(dir, 'outside');
+	renameSync(at, outside);
+	symlinkSync(outside, at);
+	const media = part === 'media' ? outside : join(outside, 'media');
+	const before = readdirSync(media);
+	await holdMedia(home, [file.sha256]);
+	expect(() => removeUnopened(home, now, () => {})).toThrow();
+	expect(await run()).toEqual([]);
+	expect(readdirSync(media)).toEqual(before);
+	expect(readFileSync(file.path)).toEqual(file.bytes);
+});
+
 it('다른 허브가 지우는 동안에는 문서를 내주지 않고 기다리며, 지우는 쪽은 표식을 읽기 전에 그 사실을 알린다', async () => {
 	const { run, device, home, ports } = await fixture();
 	const file = device('shared');
