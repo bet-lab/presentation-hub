@@ -2,9 +2,16 @@
 export { mediaAddMain } from './add-command.server.ts';
 export { checkDeckMedia, type MediaCheckJson } from './check.server.ts';
 export { ENCODING, type EncodingJson } from './derive.server.ts';
+export { prepareExperimentMedia, verifyExperimentMedia } from './experiment.server.ts';
 export type { BakeSelectionJson, DerivedMediaJson, MediaUseJson } from './derived.wire.ts';
 export { addMedia, type AddMediaJson } from './ingest.server.ts';
 export { mediaSourcePaths, objectHomes } from './homes.server.ts';
+export { cleanupDeviceMedia } from './cleanup.server.ts';
 export type { CheckoutJson, DeckMediaJson, ReadCheckout } from './ports.ts';
 export { openMediaShelf, type MediaShelf } from './serve.server.ts';
 export { bakeCandidates } from './derived.server.ts';
+export { MediaStoreUnavailable, type MediaStore, type MediaObjectJson } from './store.server.ts';
+export { openFolderMediaStore, openDeviceMediaStore } from './store-folder.server.ts';
+export { openSyncStores } from './sync-stores.server.ts';
+export { mediaTransferPlan, type MediaFileJson } from './transfer-plan.server.ts';
+export { downloadMedia, uploadMedia, verifyMedia } from './transfer.server.ts';

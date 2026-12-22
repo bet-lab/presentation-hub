@@ -50,11 +50,11 @@ export type BuiltGenerationJson = { dir: string; manifest: ManifestJson; themeEr
 export type SkippedJson = { root: 'hub' | 'content'; path: string; reason: string };
 type ScanNotes = { skipped?: SkippedJson[] };
 /** 빌더와 허브 사이에서만 쓰는 원본 상태. manifest와 브라우저 알림에는 싣지 않는다. */
-export type SourcePinJson = [base: 'hub-src' | 'content', path: string, stamp: string];
+export type SourcePinJson = [base: 'hub-src' | 'content', path: string, stamp: string, digest?: string];
 /** 검사한 글꼴의 실제 폴더와 이곳의 고지를 함께 내보내는 테마. */
 export type FontNoticeFolderJson = [base: 'hub-src' | 'content', folder: string, theme: string];
 export type BuildJson = (({ ok: true; sourcePins?: SourcePinJson[]; fontNoticeFolders?: FontNoticeFolderJson[] } & BuiltGenerationJson) | { ok: false; errors: BuildErrorJson[] }) & ScanNotes;
-export type BuildRequestJson = { hubRoot: string; contentRoot: string; cacheDir: string };
+export type BuildRequestJson = { hubRoot: string; contentRoot: string; cacheDir: string; isolatedInstall?: boolean };
 
 /**
  * 장면 메타의 칸. 꼴의 정본은 scene-kit 의 meta.ts 다. 이 슬라이스는 scene-kit 을 import하지 않으므로 같은 꼴을
@@ -91,7 +91,9 @@ export type SceneMetaListJson = { scenes: SceneMetaJson[] };
 // 경로는 절대 경로만 받는다. 빌더 프로세스의 작업 폴더에 기대지 않는다
 const AbsolutePath = v.pipe(v.string(), v.regex(/^(?:[A-Za-z]:)?[/\\]/));
 
-const RequestShape = v.object({ hubRoot: AbsolutePath, contentRoot: AbsolutePath, cacheDir: AbsolutePath });
+const RequestShape = v.object({
+	hubRoot: AbsolutePath, contentRoot: AbsolutePath, cacheDir: AbsolutePath, isolatedInstall: v.optional(v.boolean())
+});
 
 const ErrorShape = v.object({ rule: v.string(), scene: v.nullable(v.string()), message: v.string() });
 
@@ -190,10 +192,11 @@ const ManifestShape = v.object({
 const ThemeErrorShape = v.object({ theme: v.string(), rule: v.string(), message: v.string() });
 
 const skipped = v.exactOptional(v.array(v.object({ root: v.picklist(['hub', 'content']), path: v.string(), reason: v.string() })));
+const sourcePin = [v.picklist(['hub-src', 'content']), v.string(), v.string()] as const;
 const BuildShape = v.variant('ok', [
 	v.object({
 		skipped, ok: v.literal(true), dir: v.string(), manifest: ManifestShape, themeErrors: v.array(ThemeErrorShape),
-		sourcePins: v.optional(v.array(v.tuple([v.picklist(['hub-src', 'content']), v.string(), v.string()]))),
+		sourcePins: v.exactOptional(v.array(v.union([v.strictTuple([...sourcePin, digest]), v.strictTuple(sourcePin)]))),
 		fontNoticeFolders: v.optional(v.array(v.tuple([v.picklist(['hub-src', 'content']), v.string(), v.string()])))
 	}),
 	v.object({ skipped, ok: v.literal(false), errors: v.array(ErrorShape) })
@@ -678,6 +681,12 @@ export function buildEventOf(reply: BuildJson): BuildEventJson {
 	return reply.ok
 		? { ok: true, generation: reply.manifest.id, themeErrors: reply.themeErrors, ...(reply.skipped && { skipped: reply.skipped }) }
 		: reply;
+}
+
+/** 파일을 고치는 쪽에는 실패한 빌드 또는 성공한 세대에서 거절한 테마의 진단을 보여 준다. */
+export function buildErrors({ lastBuild }: GenerationsJson): string[] {
+	if (!lastBuild) return [];
+	return (lastBuild.ok ? lastBuild.themeErrors : lastBuild.errors).map((issue) => issue.message);
 }
 
 /** 세대의 테마를 id 순으로, 파일 이름을 세대 주소로 바꿔 싣는다. 장면 화면과 시험용 페이지가 같은 꼴로 받는다 */

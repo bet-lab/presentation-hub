@@ -113,32 +113,41 @@ it('캐시 링크 뒤의 ..는 대조 그림까지 같은 폴더를 쓰고 굽�
 	expect(await readdir(join(home, 'other/cache'))).toEqual([]);
 });
 
-it.for(['자식 실패', '복구 빌드'])('쓰지 않는 장면을 고치면 %s가 먼저 와도 덱을 다시 저장하지 않고 B만 게시한다', async (firstEvent, ctx) => {
+it.for(['자식 실패 먼저', '복구 빌드 먼저', '검증한 세대 인수'])('쓰지 않는 장면을 고치면 덱을 다시 저장하지 않고 B만 게시한다 (%s)', async (recovery, ctx) => {
 	const bake = vi.fn(child.runAutoBake);
 	const { build, first, chrome, common, save, dir, latest, pointer, record } = await start(ctx);
 	const before = await pointer();
 	const scene = join(common.contentRoot, 'scenes/sample-card/scene.ts');
 	const original = await readFile(scene, 'utf8');
 	const last = async () => (await first.live.generations.current()).lastBuild;
-	const initial = await last();
+	const { lastBuild: initial, generation } = await first.live.generations.current();
 	const release = Promise.withResolvers<void>();
 	vi.spyOn(console, 'error').mockImplementation(() => {});
 	// 덱은 title만 쓴다. 굽기 자식이 읽기 직전에 다른 장면을 깨뜨리고 실패한 답만 늦출 수 있게 한다.
 	build.mockImplementationOnce(async (...args) => {
 		await writeFile(scene, original + '\nexport const = ;\n');
 		const reply = await bake(...args);
-		if (firstEvent === '복구 빌드') await release.promise;
+		if (recovery === '복구 빌드 먼저') await release.promise;
 		return reply;
 	});
 	try {
 		await save('B');
 		await expect.poll(() => bake.mock.settledResults[0]?.value, wait).toMatchObject({ ok: false, reason: 'failed' });
 		await expect.poll(last, wait).toMatchObject({ ok: false });
-		if (firstEvent === '자식 실패') await expect.poll(first.status, wait).toMatchObject({ state: 'failed' });
+		if (recovery !== '복구 빌드 먼저') await expect.poll(first.status, wait).toMatchObject({ state: 'failed' });
 		expect(await pointer()).toBe(before);
 		expect(await readFile(join(dir, 'last-passed/deck.html'), 'utf8')).toContain('"title":"A"');
 		expect(chrome.compare).toHaveBeenCalledOnce();
-		await writeFile(scene, original);
+		if (recovery === '검증한 세대 인수') {
+			// 장면을 원본으로 되돌리면서 검증한 세대를 인수하면 감시는 같은 세대를 다시 빌드하지 않는다.
+			if (!generation) throw new Error('복구할 세대가 없다');
+			expect(await first.live.publishValidated(generation, async () => {
+				await writeFile(scene, original);
+				return true;
+			})).toBe(true);
+		} else {
+			await writeFile(scene, original);
+		}
 		await expect.poll(last, wait).toEqual(initial);
 		await first.live.generations.idle();
 	} finally {
@@ -255,7 +264,7 @@ function holdStageWatch() {
 			else notify(name);
 		}, fail, ...rest);
 		return {
-			close: observer.close,
+			close: observer.close, checkpoint: observer.checkpoint,
 			scan() {
 				held = false;
 				for (const send of pending.splice(0)) send();
@@ -324,7 +333,7 @@ it.for(['통과', '불일치'])('감시보다 먼저 장면을 깨뜨리면 %s �
 
 it('두 번째 서버가 A를 재사용해 게시 잠금을 잡은 뒤 장면을 지워도 A와 첫 검증 기록이 남는다', async (ctx) => {
 	// 알림이 아예 유실돼도 직접 찾은 경로로 재빌드해야 한다.
-	vi.spyOn(tree, 'watchTree').mockReturnValue({ close() {} });
+	vi.spyOn(tree, 'watchTree').mockReturnValue({ close() {}, checkpoint() {} });
 	const { open, pointer, build, record, common } = await start(ctx, undefined, 'sample-card');
 	const before = await pointer();
 	const saved = await record();

@@ -79,19 +79,24 @@
 	// 받기가 겹치면 마지막에 시작한 것의 결과만 쓴다(먼저 시작한 것이 늦게 끝나도 덮지 않는다). 화면이 사라진 뒤에는 어느 받기의
 	// 결과도 쓰지 않고 알리지 않으며, 새 받기를 시작하지 않는다
 	const turns = createLoadTurns();
+	let announced: string | undefined;
+	let loadingFor: string | undefined;
 
 	/** 목록을 받는다. quiet 이면 뼈대를 띄우지 않고, 받지 못해도 앞 목록을 그대로 둔다 */
 	const load = async (url: string, quiet: boolean, revision?: string): Promise<void> => {
-		const current = turns.start();
+		const request = new AbortController();
+		const current = turns.start(request);
 		if (!current()) return;
+		loadingFor = announced;
 		revisions.started(revision);
 		// fetch 는 창에 묶인 함수라 그대로 넘겨 다른 this 로 부르면 던진다. 감싸서 넘긴다
-		const pending = loadDeckList({ url, fetch: (input) => fetch(input) });
+		const pending = loadDeckList({ url, fetch: (input) => fetch(input, { signal: request.signal }) });
 		const reveal = (): void => {
 			if (current() && list === null) skeleton = true;
 		};
 		const got = quiet ? await pending : await revealWhenSlow(pending, { win: window, slow: reveal });
 		if (!current()) return;
+		loadingFor = undefined;
 		const missed = revisions.finished(got);
 		if (missed !== undefined) return load(url, quiet, missed);
 		skeleton = false;
@@ -129,8 +134,13 @@
 		known: () => generation,
 		moves: () => moves,
 		pending: () => navigating.complete,
-		refresh: async () => {
-			await Promise.all([load(listUrl, list !== null), invalidateAll()]);
+		refresh: async (wanted) => {
+			// 앞 세대의 레이아웃을 기다리는 동안 decks 알림으로 이미 다음 세대를 읽었거나 읽고 있을 수 있다.
+			// 작업 공간은 목록에 세대가 없고 decks 알림도 오지 않는다.
+			const covered = loadingFor === undefined
+				? !failed && list?.generation === wanted
+				: live && loadingFor === wanted;
+			await Promise.all([covered ? undefined : load(listUrl, list !== null), invalidateAll()]);
 			await tick();
 		}
 	});
@@ -151,13 +161,16 @@
 			if (built === null) return;
 			if (greeted && built === generation) buildTurn += 1;
 			greeted = true;
+			announced = built;
 			sync.built(built);
 		});
 		events.addEventListener('decks', (event: MessageEvent<string>) => {
 			const revision = readDeckRevision(event.data);
 			if (revision === null) return;
 			live = true;
-			if (revisions.changed(revision)) void load(listUrl, list !== null, revision);
+			// build와 decks 사이에 연결이 끊겼다면 재접속 인사는 이미 다른 세대의 판일 수 있다.
+			const changed = revisions.changed(revision);
+			if (changed || (loadingFor !== undefined && loadingFor !== announced)) void load(listUrl, list !== null, revision);
 		});
 		watchEventsEnd(events, {
 			show: (notice) => showFailure(notice.message, notice.run, notice.action),

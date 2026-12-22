@@ -1,0 +1,66 @@
+import { describe, expect, it } from 'vitest';
+import { requestSyncStatus } from './sync-status.client.ts';
+import { syncExplanation } from './sync-status-copy.client.ts';
+import { readSyncSnapshot, type SyncReport } from './sync-status.wire.ts';
+
+const date = '2026-12-22T00:00:00Z';
+const ready = { report: null, lastSyncedAt: null, running: false };
+const valid = { sync: ready, writeBlocked: false };
+
+describe('sync status boundary', () => {
+	it('accepts disabled and independent cleanup while omitting unknown and unsafe fields', () => {
+		expect(readSyncSnapshot({ sync: null, writeBlocked: false })).toEqual({ sync: null, writeBlocked: false, cleanup: null });
+		const entry = { category: 'cache', name: 'cache/bake/pages', deletedAt: date };
+		const cleanup = { entries: [
+			{ ...entry, name: 'cache/old', deletedAt: '2026-12-21T00:00:00Z' },
+			{ ...entry, name: '/Volumes/media' },
+			{ ...entry, name: '../outside' },
+			{ ...entry, name: 'https://example.test' },
+			{ ...entry, name: 'C:\\private' },
+			{ ...entry, name: 'cache/invalid-date', deletedAt: 'unknown' },
+			{ ...entry, secret: 'example' }
+		] };
+		expect(readSyncSnapshot({ ...valid, cleanup, origin: 'secret' })).toEqual({
+			...valid,
+			cleanup: { entries: [entry, { ...entry, name: 'cache/old', deletedAt: '2026-12-21T00:00:00Z' }] }
+		});
+	});
+
+	it('interprets status reads, queue responses, and refusals without resending a POST', async () => {
+		const signal = new AbortController().signal;
+		const unavailable: typeof fetch = async () => new Response(null, { status: 404 });
+		expect(await requestSyncStatus('/sync', 'GET', signal, unavailable)).toBeNull();
+
+		const blocked = { ...valid, writeBlocked: true };
+		const sent: RequestInit[] = [];
+		const refuse: typeof fetch = async (_input, init) => {
+			if (init) sent.push(init);
+			return Response.json(blocked, { status: 423 });
+		};
+		expect(await requestSyncStatus('/sync', 'POST', signal, refuse)).toMatchObject(blocked);
+		expect(sent).toEqual([{
+			method: 'POST', signal, cache: 'no-store', redirect: 'error', headers: { 'content-type': 'application/json' }
+		}]);
+
+		const lost: typeof fetch = async () => new Response(null, { status: 503 });
+		await expect(requestSyncStatus('/sync', 'POST', signal, lost)).rejects.toThrow('unavailable');
+	});
+
+	it.each([
+		['fetch', 'fetch', 'manual', 'Git 원격에서 변경을 가져오지 못했습니다.'],
+		['download', 'transfer', 'manual', '매체를 받거나 무결성을 확인하지 못했습니다.'],
+		['download', 'offline', 'manual', '매체 저장소에 연결할 수 없어'],
+		['land', 'validation', 'manual', '덱 검사 또는 빌드를 통과하지 못했습니다.'],
+		['land', 'recovery', 'recover', '라이브 작업 트리를 맞추는 중 멈췄습니다.'],
+		['conflict', 'experiment', 'manual', '충돌을 풀 실험을 만들지 못했습니다.'],
+		['upload', 'offline', 'manual', '매체 저장소에 연결할 수 없어 원격에 올리지 못했습니다.'],
+		['push', 'unknown', 'next', '올리기 결과를 확인하지 못했습니다.'],
+		['push', 'ahead', 'next', '원격에 새 변경이 생겼습니다.']
+	] satisfies [SyncReport['stage'], SyncReport['problem'], SyncReport['retry'], string][])(
+		'%s %s has a stage-specific explanation',
+		(stage, problem, retry, copy) => {
+			const report = { state: 'stopped', stage, problem, retry, experiment: null } satisfies SyncReport;
+			expect(syncExplanation(report)).toContain(copy);
+		}
+	);
+});

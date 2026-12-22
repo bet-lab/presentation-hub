@@ -621,7 +621,10 @@ describe('빌드 결과의 themeErrors', () => {
 	});
 
 	it('세대 사본의 원본 상태는 빌더 답에서만 읽고 브라우저와 캐시 목록에는 싣지 않는다', () => {
-		const sourcePins = [['content', 'scenes/_shared/nested.css', '1:2:3:4:5:6']];
+		const sourcePins = [
+			['content', 'scenes/_shared/nested.css', '1:2:3:4:5:6', 'a'.repeat(64)],
+			['content', 'themes/ink', 'link:_base']
+		];
 		const fontNoticeFolders = [['content', 'themes/_fonts', 'ink']];
 		const input = { ok: true, dir, manifest, themeErrors, sourcePins, fontNoticeFolders };
 		const reply = readBuildJson(input);
@@ -633,6 +636,7 @@ describe('빌드 결과의 themeErrors', () => {
 		expect(buildEventOf(reply)).not.toHaveProperty('fontNoticeFolders');
 		expect(readBuildJson({ ...input, sourcePins: [['unknown', 'x', 'y']] })).toBeNull();
 		expect(readBuildJson({ ...input, sourcePins: [['content', 'x']] })).toBeNull();
+		expect(readBuildJson({ ...input, sourcePins: [['content', 'file', 'stamp', 'x']] })).toBeNull();
 		expect(reply.manifest).not.toHaveProperty('sourcePins');
 		expect(buildEventOf(reply)).not.toHaveProperty('sourcePins');
 	});

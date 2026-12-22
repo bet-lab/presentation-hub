@@ -76,13 +76,14 @@ const OPTIONS = ['--content', '--out', '--engine'] as const;
 /** 인자를 읽는다. 쓰는 법과 다르면 null 이다 */
 const readArgs = (given: readonly string[]): Args | null => {
 	// pnpm 이 스크립트 이름 뒤의 -- 를 그대로 넘길 수 있다
-	const args = given.filter((arg) => arg !== '--');
+	const args = given[0] === '--' ? given.slice(1) : given;
 	const options = new Map<string, string>();
 	const decks: string[] = [];
 	for (let at = 0; at < args.length; ) {
 		const found = OPTIONS.map((name) => ({ name, option: optionAt(args, at, name) })).find((o) => o.option !== null);
 		if (found !== undefined && found.option !== null) {
 			if (found.option.value === '' || options.has(found.name)) return null;
+			if (found.name === '--out' && found.option.value.startsWith('-')) return null;
 			options.set(found.name, found.option.value);
 			at = found.option.next;
 			continue;

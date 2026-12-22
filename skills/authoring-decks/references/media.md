@@ -1,6 +1,10 @@
 # Import and restore deck media
 
-## Import originals
+## Import originals in a managed experiment
+
+Run `hub media add cover.png walkthrough.mov` in the folder returned by `hub try`. Video requires `ffmpeg`. The hub saves metadata, derivative relationships and pending edits together. Use the original `media:<sha256>` in the prop and run `hub check`. After an interruption check `hub status` and retry the same files in the same order. To move the experiment, use `hub share` followed by `hub sync` and `hub shared` on the receiving device before opening the shared experiment there.
+
+## Import originals in a manually linked worktree
 
 1. Work at the root of a content worktree on a branch other than `main`. The importer refuses live content, subdirectories and locations outside a repository. Install `ffmpeg` for video.
 2. Run `./.hub/media-add cover.png walkthrough.mov` with the actual input files. Read the first tab-separated field of each result row, followed by type, size and filename. Put that original `media:<sha256>` reference in the prop. The digest has 64 lowercase hexadecimal digits. Never substitute a derivative digest.
@@ -9,7 +13,7 @@
 
 Originals and derivatives have `media/meta/<first-two-hex-digits>/<sha256>.json` files with `sha256`, `size` and `type`. Each derivative also has an empty object at `media/derived/<original>/<role>.v<policy>.<derivative>.json`. Keep these generated files intact.
 
-Media bytes live in a device store shared across the content worktrees. On another device, import the identical original bytes there. A renamed file gives the same reference. Keep any new metadata and relation files if the encoder or policy changes the output. The deck reference stays the same.
+Media bytes live in a device store shared across the content worktrees. For another manually linked worktree on a different device, import the identical original bytes there. A renamed file gives the same reference. Keep any new metadata and relation files if the encoder or policy changes the output. The deck reference stays the same.
 
 ## Interpret import results
 
@@ -21,7 +25,7 @@ The importer checks bytes. Accepted images are PNG, JPEG, WebP, AVIF, GIF and st
 
 ## Diagnose missing media
 
-Match the deck and segment IDs from `./.hub/check`. Reimport the original in this worktree and check again.
+Match the deck and segment IDs from `hub check` or `./.hub/check`. Reimport the original in this worktree and check again.
 
 If the bytes are present but reported missing, check that `objects/<first-two-hex-digits>/<sha256>` is readable under the media store with a lowercase prefix and digest. Resolve every directory and file symlink. The actual file must stay within that `objects/` directory. A symlink to bytes moved outside it cannot be served. Restore the media path, rerun `./.hub/check` and check the live deck list for its updated verdict.
 

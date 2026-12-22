@@ -24,6 +24,37 @@ const DEFAULT_WATCH_LIMIT = 4;
 /** 감시 한도의 위 끝. 작업 공간 하나가 감시 둘(허브의 src/, 그 내용 뿌리)과 빌더 프로세스를 쓴다. 잘못 준 값이 기기를 막지 않게 한다 */
 const MAX_WATCH_LIMIT = 16;
 
+/** 타이머 범위를 넘는 값은 Node가 1ms로 줄이므로 기본 지연을 쓰도록 돌려보낸다. */
+function timerDelay(raw?: string): number | undefined {
+	if (!raw || !/^[0-9]+$/.test(raw)) return undefined;
+	const ms = Number(raw);
+	return ms > 0 && ms <= 2_147_483_647 ? ms : undefined;
+}
+
+/** 기기별 자동 저장 지연. */
+export const autoSaveDelay = (env: NodeJS.ProcessEnv) => timerDelay(env.HUB_AUTOSAVE_MS);
+
+/** 정리 주기는 타이머 범위 안에서만 바꾼다. 30일의 보관 기한을 줄이는 설정은 격리한 시험 서버 전용이다. */
+export function cleanupSettings(env: NodeJS.ProcessEnv) {
+	const raw = env.NODE_ENV === 'test' ? env.HUB_TEST_CLEANUP_RETENTION_MS : undefined;
+	const keep = raw && /^[0-9]+$/.test(raw) ? Number(raw) : 0;
+	return {
+		intervalMs: timerDelay(env.HUB_CLEANUP_INTERVAL_MS) ?? 86_400_000,
+		retentionMs: Number.isSafeInteger(keep) && keep > 0 ? keep : 30 * 86_400_000
+	};
+}
+
+/** 원격은 명시적으로 지정한 이름만 사용한다. 서버를 열 때 Git 설정이나 원격 매체 폴더를 탐색하지 않는다. */
+export function syncSettings(env: NodeJS.ProcessEnv) {
+	const folder = env.HUB_MEDIA_STORE;
+	return {
+		remote: env.HUB_SYNC_REMOTE || null,
+		mediaFolder: folder && isAbsolute(folder) ? folder : null,
+		intervalMs: timerDelay(env.HUB_SYNC_INTERVAL_MS),
+		quietMs: timerDelay(env.HUB_SYNC_QUIET_MS)
+	};
+}
+
 // 0 은 뜻이 없다(열자마자 제 것을 밀어내거나 아무것도 못 연다). 그래서 1 부터다
 const readWatchLimit = (raw: string | undefined): number => {
 	if (raw === undefined || !/^[0-9]+$/.test(raw)) return DEFAULT_WATCH_LIMIT;

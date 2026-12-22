@@ -1,12 +1,17 @@
 import { randomUUID } from 'node:crypto';
+import { join } from 'node:path';
+import { error } from '@sveltejs/kit';
 import { createBakeQueue, type BakeJob } from './bake-queue.server.ts';
 import { publicationStamp } from './bake-store.server.ts';
 import { deckStamp, watchBakeInputs, type BakeChangeJson } from './bake-watch.server.ts';
-import { buildNotice, greeting, sceneMetasOf, type BuildNoticeJson, type DeckIssueJson, type DerivedMediaJson, type GenerationsJson, type SceneMetaListJson } from './generation.wire.ts';
+import { buildEventOf, buildNotice, greeting, sceneMetasOf, type BuildNoticeJson, type BuiltGenerationJson, type DeckIssueJson, type DerivedMediaJson, type GenerationsJson, type SceneMetaListJson, type SourcePinJson } from './generation.wire.ts';
 import { inputOf, mediaStamp, type OpenedInput, readLiveInput, renderKey, type InputPorts, type LiveInput } from './live-input.server.ts';
 import { publishLive, type BakeStatusJson, type PublishOptions } from './live-publish.server.ts';
-import type { TreeWatch, WatchMode } from './tree-watch.server.ts';
-import { createGenerations } from './watch.server.ts';
+import { readLiveSource } from './source-check.server.ts';
+import type { WatchMode } from './tree-watch.server.ts';
+import { rememberGeneration } from './generation-use.server.ts';
+import { withPreparedGeneration } from './validated-generation.server.ts';
+import { createGenerationWatch } from './watch.server.ts';
 
 type List = {
 	decks: { id: string; title: string; canvas: { w: 1280; h: 720 | 800 }; theme: string; segmentCount: number; warnings: DeckIssueJson[] }[];
@@ -22,17 +27,22 @@ type Notice = { event: 'decks'; data: { revision: string } };
 type Options = PublishOptions & InputPorts & {
 	builderJs: string;
 	skipBake: boolean;
+	/** 시작 때 작업 트리를 다 맞추지 못했다. 복구 전에는 읽기와 빌드를 시작하지 않는다. */
+	startBlocked?: boolean;
 	watchMode?: WatchMode;
 	list(scenes: SceneMetaListJson): Promise<List>;
 	objectHomes(): Promise<string[]>;
 	publish(notice: BuildNoticeJson | Notice): void;
 };
 
+type Candidate = BuiltGenerationJson & { sourcePins?: SourcePinJson[]; deckDigests?: ReadonlyMap<string, string> };
+
 type Entry = {
 	source: LiveInput;
 	status: BakeStatusJson;
 	stamp: string | undefined;
 	publication?: { stamp: string; observed: boolean };
+	lockWarning?: string;
 	retryOnBuild?: boolean;
 };
 const checking = (input: string): BakeStatusJson => ({ state: 'checking', input, different: [] });
@@ -46,7 +56,7 @@ export function createLiveBakes(o: Options) {
 	// 깨진 장면을 원래대로 돌리면 복구한 세대의 id도 전과 같다. 성공한 빌드마다 따로 센다.
 	let successfulBuilds = 0;
 	let closed = false;
-	let watch: TreeWatch | undefined;
+	let watch: ReturnType<typeof watchBakeInputs> | undefined;
 	let retry: ReturnType<typeof setTimeout> | undefined;
 	let closing: Promise<void> | undefined;
 	const entries = new Map<string, Entry>();
@@ -55,6 +65,11 @@ export function createLiveBakes(o: Options) {
 	const byMedia = new Map<string, Set<string>>();
 	const reading = new Map<string, Promise<void>>();
 	const pending = new Set<Promise<void>>();
+	const readers = new Set<Promise<unknown>>();
+	let writing: Promise<void> | undefined;
+	let blocked = o.startBlocked ?? false;
+	let paused = blocked;
+	let rescan = false;
 	// 처음 읽는 도중에는 빠진 매체의 역색인이 아직 없다. 그동안 들어온 변경도 게시 전에 대조한다.
 	const observations = new Set<Set<string>>();
 	let notified = false;
@@ -67,11 +82,16 @@ export function createLiveBakes(o: Options) {
 		notified = true;
 		queueMicrotask(() => {
 			notified = false;
-			if (!closed) o.publish(notice());
+			if (paused) rescan = true;
+			else if (!closed) o.publish(notice());
 		});
 	};
 	const changed = (deferInputNotice = false) => {
 		if (closed) return;
+		if (paused) {
+			rescan = true;
+			return;
+		}
 		revision = randomUUID();
 		if (!deferInputNotice) flushNotice();
 		else if (!notified) inputNotice ??= setTimeout(flushNotice, INPUT_NOTICE_MS).unref();
@@ -89,12 +109,35 @@ export function createLiveBakes(o: Options) {
 		}
 		entries.delete(id);
 	};
+	const remember = (id: string, source: LiveInput | null, stamp: string | undefined) => {
+		const old = entries.get(id);
+		forget(id);
+		if (!source && stamp !== undefined) rejected.add(id);
+		else rejected.delete(id);
+		if (!source) return;
+		// 한꺼번에 입력을 바꿀 때에도 무관한 덱은 앞 판정과 보관본의 서명을 지킨다.
+		// 검증한 세대 인수도 성공한 빌드다. 자식 실패로 재시도를 기다리던 덱은 입력이 같아도 다시 굽는다.
+		if (paused && old && !old.retryOnBuild && old.source.input === source.input && old.source.state === source.state) {
+			entries.set(id, { ...old, source, stamp });
+		} else {
+			entries.set(id, { source, stamp, status: { ...checking(source.input), state: source.state } });
+		}
+		for (const hash of source.media) {
+			const ids = byMedia.get(hash) ?? new Set<string>();
+			ids.add(id);
+			byMedia.set(hash, ids);
+		}
+		if (!paused && source.state === 'checking' && !o.skipBake) queue.invalidate(id);
+	};
 	const failure = (id: string, error: unknown) => {
 		if (closed) return;
 		console.error('덱을 자동으로 굽지 못했다', id, error);
 		const entry = entries.get(id);
 		if (entry) {
 			entry.status = { ...checking(entry.source.input), state: 'failed' };
+			const warning = queue.lockWarning(id);
+			if (warning) entry.lockWarning = warning;
+			else delete entry.lockWarning;
 			entry.publication = { stamp: publicationStamp(o, id), observed: false };
 		}
 		changed();
@@ -102,6 +145,7 @@ export function createLiveBakes(o: Options) {
 
 	/** 감시가 아직 못 본 저장도 비교와 게시 앞에서 잡는다. 세대가 실패했으면 직전 세대로 통과시키지 않는다. */
 	const run = async (job: BakeJob) => {
+		if (paused) return;
 		const { id } = job;
 		const entry = entries.get(id);
 		if (!entry) return;
@@ -147,6 +191,7 @@ export function createLiveBakes(o: Options) {
 			entry.retryOnBuild = true;
 			throw new Error(result.childFailure);
 		}
+		delete entry.lockWarning;
 		entry.status = result.bake;
 		entry.publication = { stamp: result.stamp, observed: false };
 		changed();
@@ -162,6 +207,7 @@ export function createLiveBakes(o: Options) {
 		if (old) {
 			old.status = checking(old.source.input);
 			delete old.publication;
+			delete old.lockWarning;
 			delete old.retryOnBuild;
 		}
 		const work = Promise.resolve().then(async () => {
@@ -180,18 +226,7 @@ export function createLiveBakes(o: Options) {
 				void refresh(id, batch);
 				return;
 			}
-			forget(id);
-			if (!source && stamp !== undefined) rejected.add(id);
-			else rejected.delete(id);
-			if (source) {
-				entries.set(id, { source, stamp, status: { ...checking(source.input), state: source.state } });
-				for (const hash of source.media) {
-					const ids = byMedia.get(hash) ?? new Set<string>();
-					ids.add(id);
-					byMedia.set(hash, ids);
-				}
-				if (source.state === 'checking' && !o.skipBake) queue.invalidate(id);
-			}
+			remember(id, source, stamp);
 			if (!batch || !old || source?.state !== 'checking') changed();
 			else if (old.status.input !== source.input) changed(true);
 		}).catch((error: unknown) => {
@@ -208,10 +243,12 @@ export function createLiveBakes(o: Options) {
 
 	/** 열린 화면에도 저장소 변경을 알린다. 값이 달라진 덱만 판정을 거두고 큐에서 파일 해시까지 다시 본다. */
 	function checkPublications(): void {
+		if (paused) return;
 		for (const [id, entry] of entries) {
 			if (entry.publication === undefined || o.skipBake) continue;
 			const stamp = publicationStamp(o, id);
 			if (entry.publication.stamp === stamp) continue;
+			delete entry.lockWarning;
 			entry.publication = { stamp, observed: true };
 			delete entry.retryOnBuild;
 			entry.status = checking(entry.source.input);
@@ -222,19 +259,26 @@ export function createLiveBakes(o: Options) {
 	const publications = setInterval(checkPublications, 250);
 	publications.unref();
 
-	/** 감시 오류·이름 없는 알림·시작 때만 전체를 다시 연다. 삭제된 덱도 이전 역색인에서 걷는다. */
+	/** 삭제된 덱도 이전 역색인에서 걷는다. */
+	async function allIds(current: GenerationsJson) {
+		const list = await o.list(sceneMetasOf(current));
+		return new Set([...entries.keys(), ...rejected, ...list.decks.map(({ id }) => id), ...list.unreadable.map(({ id }) => id)]);
+	}
 	async function scan() {
 		const current = await generations.current();
 		if (closed) return;
-		const list = await o.list(sceneMetasOf(current));
+		const ids = await allIds(current);
 		if (closed) return;
-		const ids = new Set([...entries.keys(), ...rejected, ...list.decks.map(({ id }) => id), ...list.unreadable.map(({ id }) => id)]);
 		await Promise.all(refreshBatch([...ids]));
 		changed();
 	}
 	const report = (error: unknown) => console.error('자동 굽기 감시를 대조하지 못했다', error);
 	const onInput = (change: BakeChangeJson) => {
 		if (closed) return;
+		if (paused) {
+			rescan = true;
+			return;
+		}
 		if (change.kind === 'rescan') reconcile();
 		else if (change.kind === 'deck') void refresh(change.id);
 		else {
@@ -242,7 +286,7 @@ export function createLiveBakes(o: Options) {
 			refreshBatch([...(byMedia.get(change.hash) ?? [])]);
 		}
 	};
-	const generations = createGenerations({
+	const stage = createGenerationWatch({
 		settings: o, builderJs: o.builderJs, watchMode: o.watchMode,
 		onChange(change, affects) {
 			if (!change.build) return;
@@ -264,58 +308,187 @@ export function createLiveBakes(o: Options) {
 				changed();
 			}).catch(report));
 		}
-	});
+	}, blocked);
+	const { generations } = stage;
 
 	/** 감시를 먼저 건다. 대조만 실패한 경우 이미 설치한 감시는 그대로 쓴다. */
-	async function installAndScan() {
+	async function install() {
 		if (!watch) {
 			const objectHomes = await o.objectHomes();
 			if (closed) return;
 			watch = watchBakeInputs({ contentRoot, objectHomes, watchMode: o.watchMode, onChange: onInput });
 		}
-		await scan();
 	}
 	function reconcile(): Promise<void> {
 		clearTimeout(retry);
 		retry = undefined;
-		return track(installAndScan().catch((error: unknown) => {
+		if (paused) {
+			rescan = true;
+			return Promise.resolve();
+		}
+		return track(install().then(scan).catch((error: unknown) => {
 			if (closed || retry) return;
 			report(error);
 			retry = setTimeout(reconcile, 1000);
 			retry.unref();
 		}));
 	}
-	const initial = reconcile();
+	const initial = blocked ? Promise.resolve() : reconcile();
+
+	/** 세대만 읽은 뒤 파일을 여는 사이에도 쓰기가 끼어들 수 있다. 마지막 파일을 읽을 때까지 한 번에 보호한다. */
+	async function read<T>(use: (current: GenerationsJson) => Promise<T>): Promise<T> {
+		while (writing) await writing;
+		if (blocked || closed) error(503, '라이브 작업 트리를 확인하는 중입니다.');
+		const work = generations.current().then(use);
+		readers.add(work);
+		try {
+			return await work;
+		} finally {
+			readers.delete(work);
+		}
+	}
+
+	/** 덱·관계·장면이 함께 바뀔 수 있다. 전부 읽는 데 성공한 뒤에만 게시할 표를 바꾼다. */
+	async function inputsFor(generation: BuiltGenerationJson, decks?: ReadonlyMap<string, string>) {
+		const current = { generation, lastBuild: buildEventOf({ ok: true, ...generation }) };
+		const ids = await allIds(current);
+		for (const id of decks?.keys() ?? []) ids.add(id);
+		const reads = await Promise.allSettled([...ids].map(async (id) => {
+			const stamp = deckStamp(contentRoot, id);
+			// 이전에만 있던 덱은 없어야 하고, 새로 생긴 덱도 검사한 목록에 있어야 한다.
+			if (decks) {
+				const file = stamp ? await readLiveSource(join(contentRoot, 'decks', id, 'deck.json')) : undefined;
+				if (file === null || file?.digest !== decks.get(id)) return null;
+			}
+			const source = await readLiveInput(contentRoot, id, current, o);
+			return { id, source, stamp };
+		}));
+		const inputs = reads.map((read) => {
+			if (read.status === 'rejected') throw read.reason;
+			return read.value;
+		});
+		return inputs.every((input) => input !== null) ? inputs : null;
+	}
+
+	async function publishValidated(candidate: Candidate, apply: () => Promise<boolean | 'interrupted' | 'unmoved'>): Promise<boolean | 'external'> {
+		if (closed || writing) throw new Error('라이브에 반영할 수 없다');
+		const done = Promise.withResolvers<void>();
+		writing = done.promise;
+		let external = false;
+		// 적용은 끝났지만 그 뒤 저장이 끼었다. 후보를 알리지 않고 감시가 새 입력을 읽을 때까지 요청을 붙잡는다.
+		const changedAfterApply = () => {
+			// 원본을 여는 동안 들어온 교체까지 이번 재빌드에 포함한다. 다음 훑기에서 같은 저장을 반복하지 않는다.
+			stage.checkpoint();
+			external = true;
+			blocked = false;
+			rescan = true;
+			generations.rebuild();
+			return 'external' as const;
+		};
+		try {
+			await initial;
+			// 파일 교체 전까지 앞 읽기·빌더·굽기의 자식과 검증을 모두 끝낸다. 취소로 잃은 예약은 재개할 때 되살린다.
+			paused = true;
+			// 아직 묶는 중인 이전 판의 알림은 인수 뒤의 한 번으로 대신한다. 반영이 취소되면 다시 읽는다.
+			if (inputNotice) {
+				clearTimeout(inputNotice);
+				inputNotice = undefined;
+				rescan = true;
+			}
+			for (const id of entries.keys()) queue.cancel(id);
+			await Promise.all([stage.pause(), queue.idle(), Promise.allSettled(readers)]);
+			while (pending.size) await Promise.allSettled(pending);
+			if (closed) return false;
+			return await withPreparedGeneration(o.cacheDir, candidate, async (generation, installGeneration) => {
+				if (closed) return false;
+				// 콜백의 예외도 HEAD 이동 뒤의 장애일 수 있다. 복구한 결과를 받기 전까지 감시를 풀지 않는다.
+				const readPins = stage.sourcesFor(candidate);
+				const wasBlocked = blocked;
+				blocked = true;
+				const result = await apply();
+				if (closed || result === 'interrupted') return false;
+				if (result === false || result === 'unmoved') {
+					// 단순 거절은 진입 전 상태로, 재개가 미이동을 확인했으면 원래 라이브로 돌아간다.
+					blocked = result === false && wasBlocked;
+					return false;
+				}
+				stage.checkpoint();
+				await install();
+				// 폴링이 아직 보지 못한 교체도 지금 대조한다. 이 뒤에 온 실제 변경만 재개 때 다시 읽는다.
+				watch?.flush();
+				rescan = false;
+				const pins = await readPins();
+				if (!pins) return changedAfterApply();
+				const inputs = await inputsFor(generation, candidate.deckDigests);
+				if (!inputs) return changedAfterApply();
+				if (closed) return false;
+				await installGeneration();
+				await rememberGeneration(o.cacheDir, o.contentRoot, generation.manifest.id);
+				if (closed) return false;
+				watch?.flush();
+				if (rescan || inputs.some(({ id, stamp }) => stamp !== deckStamp(contentRoot, id))) return changedAfterApply();
+				const event = stage.adopt(generation, pins);
+				if (!event) return changedAfterApply();
+				for (const { id, source, stamp } of inputs) remember(id, source, stamp);
+				blocked = false;
+				revision = randomUUID();
+				o.publish(buildNotice(event));
+				o.publish(notice());
+				return true;
+			});
+		} finally {
+			if (!closed && !blocked && paused) {
+				paused = false;
+				stage.resume();
+				if (external) await generations.idle();
+				for (const [id, entry] of entries) {
+					// 장기 잠금은 실패로 보이지만 계속 재시도해야 한다.
+					if (!o.skipBake && (entry.status.state === 'checking' || entry.lockWarning)) queue.invalidate(id);
+				}
+				if (rescan) {
+					rescan = false;
+					void reconcile();
+				}
+			}
+			writing = undefined;
+			done.resolve();
+		}
+	}
 
 	return {
-		generations,
+		generations, read, publishValidated,
 		/** 여는 동안 다음 세대가 나와도 문서에 실제로 실은 세대와 덱, 파생본 표의 판을 돌려준다. */
 		async documentInput(current: GenerationsJson, deck: OpenedInput): Promise<{ input?: string; derived: DerivedMediaJson }> {
 			if (!current.generation || !deck.opened.ok || closed) return { derived: [] };
 			const source = await inputOf(deck, current, o);
 			return source ? { input: source.input, derived: source.derived } : { derived: [] };
 		},
-		greeting: async () => [...greeting(await generations.current()), notice()],
+		greeting: async () => {
+			await generations.current();
+			return [...greeting(stage.snapshot()), notice()];
+		},
 		async decks(): Promise<LiveListJson> {
 			await initial;
-			const current = await generations.current();
-			const list = await o.list(sceneMetasOf(current));
-			// 새 덱을 감시보다 먼저 읽었을 수 있다. 목록은 서명까지만 기다리고 굽기나 브라우저를 기다리지 않는다.
-			await Promise.all(list.decks.map(({ id }) => {
-				const entry = entries.get(id);
-				if (!entry) return reading.get(id) ?? refresh(id);
-				if (!reading.has(id) && entry.stamp !== deckStamp(contentRoot, id)) return refresh(id);
-			}));
-			checkPublications();
-			return {
-				generation: current.generation?.manifest.id ?? null, revision, unreadable: list.unreadable,
-				decks: list.decks.map((deck) => {
-					const bake = entries.get(deck.id)?.status ?? checking(deck.id);
-					const message = bake.state === 'failed' && queue.lockWarning(deck.id);
-					const warnings = message ? [...deck.warnings, { rule: 'bake-lock', path: '', message }] : deck.warnings;
-					return { ...deck, warnings, bake };
-				})
-			};
+			return read(async (current) => {
+				const list = await o.list(sceneMetasOf(current));
+				// 새 덱을 감시보다 먼저 읽었을 수 있다. 목록은 서명까지만 기다리고 굽기나 브라우저를 기다리지 않는다.
+				await Promise.all(list.decks.map(({ id }) => {
+					const entry = entries.get(id);
+					if (!entry) return reading.get(id) ?? refresh(id);
+					if (!reading.has(id) && entry.stamp !== deckStamp(contentRoot, id)) return refresh(id);
+				}));
+				checkPublications();
+				return {
+					generation: current.generation?.manifest.id ?? null, revision, unreadable: list.unreadable,
+					decks: list.decks.map((deck) => {
+						const entry = entries.get(deck.id);
+						const bake = entry?.status ?? checking(deck.id);
+						const message = entry?.lockWarning;
+						const warnings = message ? [...deck.warnings, { rule: 'bake-lock', path: '', message }] : deck.warnings;
+						return { ...deck, warnings, bake };
+					})
+				};
+			});
 		},
 		close() {
 			return closing ??= (async () => {
@@ -324,7 +497,7 @@ export function createLiveBakes(o: Options) {
 				clearTimeout(retry);
 				clearTimeout(inputNotice);
 				watch?.close();
-				await Promise.all([queue.close(), generations.close(), o.verifier.close(), ...pending]);
+				await Promise.all([queue.close(), generations.close(), o.verifier.close(), ...pending, writing]);
 			})();
 		}
 	};

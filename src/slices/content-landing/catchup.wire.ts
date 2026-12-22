@@ -1,0 +1,94 @@
+/** 워크트리별 따라잡기 기록과 호출자가 읽는 요약. 파일 본문은 Git과 작업 사본에만 둔다. */
+import * as v from 'valibot';
+import { ObjectName, WritePath } from './write.values.ts';
+
+const kind = v.picklist(['text', 'delete', 'binary', 'rename']);
+
+/** 이름 바꾸기는 관련된 모든 이름을 한 항목으로 고른다. */
+export type CatchupItem = { path: string; kind: v.InferOutput<typeof kind> };
+
+/** 미해결 목록이 비어도 명시적으로 저장하거나 그만두기 전에는 감시하지 않는다. */
+export type CatchupReport = {
+	head: string;
+	active: boolean;
+	unresolved: CatchupItem[];
+	problem: null | 'invalid' | 'conflict' | 'journal' | 'external' | 'markers' | 'unresolved' | 'inactive';
+};
+
+/** current는 작업 사본의 삭제도 확정한다. force는 표시가 남은 글을 허용할 뿐이다. */
+export type CatchupChoice = { path: string; choice?: 'current' | 'ours' | 'theirs'; force?: boolean };
+
+const path = v.pipe(v.string(), v.check((name) => WritePath.parse(name) !== null));
+const oid = v.string();
+const entry = v.nullable(v.strictObject({ mode: v.picklist(['100644', '100755']), oid }));
+const image = v.strictObject({ path, entry });
+const item = v.strictObject({
+	path, kind,
+	files: v.array(v.strictObject({ path, base: entry, ours: entry, theirs: entry })),
+	resolved: v.nullable(v.array(image))
+});
+const schema = v.strictObject({
+	version: v.literal(1), ref: v.string(), ours: oid, theirs: oid, changes: v.array(image), items: v.array(item),
+	// begin은 첫 병합 결과를 쓰는 중이다. edit일 때만 작업 사본을 그대로 두고 편집을 받는다.
+	step: v.union([
+		v.literal('begin'), v.literal('edit'), v.strictObject({ commit: oid }),
+		v.strictObject({ abort: v.array(image) }), v.strictObject({ resolve: path, before: v.array(image) })
+	])
+});
+
+/** null은 이 경로의 파일이 없다는 뜻이다. */
+export type CatchupImage = v.InferOutput<typeof image>;
+/** 이 파일의 모든 옛 이름과 새 이름을 고정한 두 부모와 대조할 수 있다. */
+export type Conflict = v.InferOutput<typeof item>;
+/** commit 단계에서만 브랜치가 두 끝 중 한 곳에 있을 수 있다. */
+export type CatchupRecord = v.InferOutput<typeof schema>;
+
+/** 모호하거나 불완전한 목록은 일부만 적용하지 않는다. */
+function samePaths(images: CatchupImage[], names: string[]): boolean {
+	return images.length === names.length && images.every((file, i) => file.path === names[i]);
+}
+
+/** 중복 키·축약 OID·다른 브랜치와 항목 범위를 벗어나거나 빠진 경로를 한꺼번에 거절한다. */
+export function decodeCatchup(raw: string, format: string, ref: string): CatchupRecord | null {
+	let data: unknown;
+	try {
+		data = JSON.parse(raw);
+	} catch {
+		return null;
+	}
+	const parsed = v.safeParse(schema, data);
+	if (!parsed.success || JSON.stringify(parsed.output) !== raw) return null;
+	const record = parsed.output;
+	const { ours, theirs, step, changes, items } = record;
+	const valid = (id: string) => ObjectName.parse(id, format) !== null;
+	if (record.ref !== ref || !valid(ours) || !valid(theirs) || ours === theirs ||
+		new Set(changes.map((file) => file.path)).size !== changes.length) return null;
+	const names: string[] = [];
+	const images = [...changes];
+	for (const conflict of items) {
+		const group = conflict.files.map((file) => file.path);
+		if (!group.includes(conflict.path) || (conflict.kind !== 'rename' && group.length !== 1)) return null;
+		names.push(...group);
+		for (const { base, ours, theirs } of conflict.files) {
+			if ([base, ours, theirs].some((file) => file && !valid(file.oid))) return null;
+		}
+		if (conflict.resolved) {
+			if (!samePaths(conflict.resolved, group) || step === 'begin') return null;
+			images.push(...conflict.resolved);
+		}
+	}
+	if (new Set(names).size !== names.length) return null;
+	if (typeof step === 'object' && 'commit' in step) {
+		if (!valid(step.commit) || step.commit === ours || items.some((item) => !item.resolved)) return null;
+	} else if (!items.length) return null;
+	else if (typeof step === 'object' && 'abort' in step) {
+		if (!samePaths(step.abort, names)) return null;
+		images.push(...step.abort);
+	} else if (typeof step === 'object' && 'resolve' in step) {
+		const choice = items.find((item) => item.path === step.resolve);
+		if (!choice?.resolved || !samePaths(step.before, choice.files.map((file) => file.path))) return null;
+		images.push(...step.before);
+	}
+	if (images.some((file) => file.entry && !valid(file.entry.oid))) return null;
+	return record;
+}

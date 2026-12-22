@@ -43,7 +43,10 @@ const isFile = async (path: string): Promise<boolean> => {
 };
 
 /** 그 원본의 파생본 가운데 빠진 것. 역할 이름 차례다 */
-const brokenDerived = async (contentRoot: string, original: MediaHash, has: (sha256: string) => Promise<boolean>): Promise<Found['derived']> => {
+const brokenDerived = async (
+	contentRoot: string, original: MediaHash,
+	has: (sha256: string) => Promise<boolean>, verify?: (sha256: string) => Promise<boolean>
+): Promise<Found['derived']> => {
 	const relations = await readRelations(contentRoot, original);
 	const roles = new Map(relations.map((one) => [one.role.text, one.role]));
 	const broken: Found['derived'] = [];
@@ -53,7 +56,9 @@ const brokenDerived = async (contentRoot: string, original: MediaHash, has: (sha
 		const pointed = usable ?? ranked[0];
 		if (pointed === undefined) continue;
 		const meta = await isFile(metaFile(contentRoot, pointed.hash));
-		if (usable === null || !meta) broken.push({ role: name, derived: pointed.hash.hex, bytes: usable !== null, meta });
+		// 재생이 고를 첫 파일의 해시를 본다. 변조된 파일을 건너뛰고 뒷순위 파일로 통과시키지 않는다.
+		const bytes = usable !== null && (!verify || await verify(pointed.hash.hex));
+		if (!bytes || !meta) broken.push({ role: name, derived: pointed.hash.hex, bytes, meta });
 	}
 	return broken;
 };
@@ -63,10 +68,11 @@ const brokenDerived = async (contentRoot: string, original: MediaHash, has: (sha
  * 파일은 그 내용 폴더에서 찾는다. hubRoot 는 이 허브 체크아웃이다
  */
 export async function checkDeckMedia(
-	o: { contentRoot: string; hubRoot: string; decks: DeckMediaJson },
+	o: { contentRoot: string; hubRoot: string; decks: DeckMediaJson; verifyBytes?: boolean },
 	ports: { readCheckout: ReadCheckout }
 ): Promise<MediaCheckJson> {
 	const shelf = openMediaShelf({ contentRoot: o.contentRoot, hubRoot: o.hubRoot }, ports);
+	const verify = o.verifyBytes ? shelf.verified : undefined;
 	// 여러 구간이 함께 가리키는 매체는 한 번만 읽는다
 	const seen = new Map<string, Found>();
 	const look = async (sha256: string): Promise<Found> => {
@@ -77,9 +83,9 @@ export async function checkDeckMedia(
 			hash instanceof InvalidMediaHash
 				? { bytes: false, meta: false, derived: [] }
 				: {
-						bytes: await shelf.has(sha256),
+						bytes: await (verify ?? shelf.has)(sha256),
 						meta: await isFile(metaFile(o.contentRoot, hash)),
-						derived: await brokenDerived(o.contentRoot, hash, (sha) => shelf.has(sha))
+						derived: await brokenDerived(o.contentRoot, hash, shelf.has, verify)
 					};
 		seen.set(sha256, found);
 		return found;

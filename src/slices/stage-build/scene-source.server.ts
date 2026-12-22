@@ -1,6 +1,6 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { constants, type BigIntStats, type Stats } from 'node:fs';
-import { lstat, mkdir, open, readdir, readFile, realpath, stat, symlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, open, readdir, readFile, realpath, rename, stat, symlink, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import type * as Ts from 'typescript';
 import { resolveLinkInside } from '../../platform/resolve-link.server.ts';
@@ -74,6 +74,8 @@ export type SourceSnapshot = {
 	content: string;
 	sources: ReadonlyMap<string, Buffer>;
 	files: readonly GenerationInput[];
+	/** Vite가 직접 열 수 있는 큰 자산은 컴파일할 때만 디스크에도 적는다. */
+	materializeAssets(): Promise<void>;
 	pins: SourcePinJson[];
 };
 
@@ -155,20 +157,29 @@ async function optionalPath(path: string) {
 export const sourceStamp = (file: BigIntStats): string =>
 	[file.dev, file.ino, file.mode, file.size, file.mtimeNs, file.ctimeNs].join(':');
 
+// 파일을 여는 동안 교체가 확인된 경우도 파일 시스템의 오래된 핸들과 같은 방식으로 처리한다.
+const changedSource = (message: string) => Object.assign(new Error(message), { code: 'ESTALE' });
+
 /** 폴더를 읽은 뒤 파일이 링크로 바뀌거나 다른 파일로 교체되면 그 입력으로는 빌드하지 않는다. 패키지 파일은 링크도 읽는다. */
-async function readSource(path: string, follow = false) {
+export async function readSource(path: string, follow = false) {
 	const handle = await open(path, constants.O_RDONLY | (follow ? 0 : constants.O_NOFOLLOW));
 	try {
 		const file = await handle.stat({ bigint: true });
 		const current = follow ? file : await lstat(path, { bigint: true });
 		if (!file.isFile() || current.dev !== file.dev || current.ino !== file.ino || (!follow && await realpath(path) !== path)) {
-			throw new Error('입력 파일을 읽는 동안 경로가 바뀌었다.');
+			throw changedSource('입력 파일을 읽는 동안 경로가 바뀌었다.');
 		}
-		return { bytes: await handle.readFile(), stamp: sourceStamp(file) };
+		const bytes = await handle.readFile();
+		if (sourceStamp(file) !== sourceStamp(await handle.stat({ bigint: true }))) throw changedSource('읽는 동안 입력 파일이 달라졌다.');
+		return { bytes, stamp: sourceStamp(file), digest: createHash('sha256').update(bytes).digest('hex') };
 	} finally {
 		await handle.close();
 	}
 }
+
+// 메타·코드·CSS와 패키지 정보는 검사도 파일을 연다. 이 목록의 큰 자산만 쓰기를 미룬다.
+const deferredAsset = (path: string, bytes: Buffer) =>
+	bytes.length >= 256 * 1024 && /\.(?:png|jpe?g|gif|webp|avif|woff2?|ttf|otf|mp4|webm|mp3|wav|bin)$/i.test(path);
 
 /** 뿌리와 대상을 OS가 모두 푼 뒤에만 상대 경로를 만든다. 사본에 없는 대상은 감시와 대조에서도 제외한다. */
 export function sourceLinkTarget(base: 'hub-src' | 'content', top: 'scenes' | 'themes', root: string, real: string | null) {
@@ -247,10 +258,11 @@ async function captureTree(
 				const failure = await copyDir(path);
 				if (failure) return failure;
 			} else if (item.isFile()) {
-				const { bytes, stamp } = await readSource(path);
-				pins.push([base, name, stamp]);
+				const { bytes, stamp, digest } = await readSource(path);
+				pins.push([base, name, stamp, digest]);
 				sources.set(dest, bytes);
-				await writeFile(dest, bytes, { flag: 'wx', mode: 0o400 });
+				// 디렉터리 탐색과 링크 해석에는 항상 같은 파일명이 필요하다. 해시와 검사는 위에 고정한 바이트를 쓴다.
+				await writeFile(dest, deferredAsset(dest, bytes) ? '' : bytes, { flag: 'wx', mode: 0o400 });
 			}
 		}
 		return null;
@@ -282,6 +294,7 @@ export async function captureSources(dir: string, hubRoot: string, contentRoot: 
 	const { hub, content } = snapshotRoots(dir);
 	const sources = new Map<string, Buffer>();
 	const files: GenerationInput[] = [];
+	const eager = new Set<string>();
 	const pins: SourcePinJson[] = [];
 	for (const [base, source, copy] of [
 		['hub-src', join(hubRoot, 'src'), join(hub, 'src')],
@@ -295,6 +308,8 @@ export async function captureSources(dir: string, hubRoot: string, contentRoot: 
 				const path = TrackedPath.parse(base, relative(copy, file));
 				const bytes = info.isDirectory() ? null : sources.get(real);
 				if (path === null || bytes === undefined) throw new Error('스냅샷에 없는 파일이다.');
+				// scene.ts나 preview.json 같은 이름이 큰 자산을 가리켜도 검사에서 원문을 읽어야 한다.
+				if (file !== real && bytes && !deferredAsset(file, bytes)) eager.add(real);
 				files.push({ path, target: relative(root, real).split(sep).join('/'), bytes });
 			});
 		}
@@ -303,15 +318,39 @@ export async function captureSources(dir: string, hubRoot: string, contentRoot: 
 		const path = TrackedPath.parse('content', input.name);
 		const source = join(contentRoot, input.name);
 		if (path === null || !(await optionalPath(source))) continue;
-		const { bytes, stamp } = await readSource(source, true);
-		pins.push(['content', input.name, stamp]);
+		const { bytes, stamp, digest } = await readSource(source, true);
+		pins.push(['content', input.name, stamp, digest]);
 		await writeFile(join(content, input.name), bytes, { flag: 'wx', mode: 0o400 });
 		if (ContentPackageFile.GENERATION_INPUTS.includes(input)) files.push({ path, bytes });
 	}
 	// CSS 의 패키지 해석도 기존 설치를 보고, 링크를 푼 결과는 resolve-plugin 에서 다시 판정한다.
 	await symlink(join(hubRoot, 'node_modules'), join(hub, 'node_modules'));
 	await symlink(join(contentRoot, 'node_modules'), join(content, 'node_modules'));
-	return { hub, content, sources, files, pins };
+	const pending = new Map<string, Buffer>();
+	const materialize = async (path: string, bytes: Buffer) => {
+		const current = await lstat(path);
+		if (!current.isFile() || current.size !== 0 || current.nlink !== 1 || await realpath(path) !== path) {
+			throw new Error('컴파일할 자산의 사본 경로가 바뀌었다.');
+		}
+		// 읽기 전용 빈 파일을 교체한다. 원본 경로를 다시 읽거나 원본과 하드 링크를 맺지 않는다.
+		const tmp = join(dir, randomUUID());
+		await writeFile(tmp, bytes, { flag: 'wx', mode: 0o400 });
+		await rename(tmp, path);
+	};
+	for (const [path, bytes] of sources) {
+		if (!deferredAsset(path, bytes)) continue;
+		if (eager.has(path)) await materialize(path, bytes);
+		else pending.set(path, bytes);
+	}
+	return {
+		hub, content, sources, files, pins,
+		async materializeAssets() {
+			for (const [path, bytes] of pending) {
+				await materialize(path, bytes);
+				pending.delete(path);
+			}
+		}
+	};
 }
 
 // ---------- 금지한 시계·난수 API, 파일을 import 밖에서 읽는 API ----------

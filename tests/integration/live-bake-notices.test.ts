@@ -128,7 +128,7 @@ it('공유 그림의 중복 알림을 건너뛰고 연속 변경으로 취소한
 
 	const compare = vi.fn(passed);
 	const notices: string[] = [];
-	const watch = vi.spyOn(inputWatch, 'watchBakeInputs').mockReturnValue({ close() {} });
+	const watch = vi.spyOn(inputWatch, 'watchBakeInputs').mockReturnValue({ close() {}, flush() {} });
 	const openDeck = vi.fn(bakePorts.openDeck);
 	onTestFinished(() => watch.mockRestore());
 	const roots = { hubRoot: HUB, contentRoot };

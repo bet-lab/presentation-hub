@@ -3,29 +3,42 @@
 // 열고, 세대 풀(stage-build 의 GenerationPool)이 작업 공간마다 감시 빌드를 돌린다. 문이 돌려준 이름과 경로로 풀의 세대를 잇는다.
 // 목록이 자동으로 청한 그림은 기존 감시만 쓴다. 감시가 멈췄으면 문이나 풀의 current 가 503 을 던진다.
 import { openBakeDeck, openDeckWithMedia } from '../open-deck.server.ts';
+import { syncPorts } from './sync-media.server.ts';
+import { runAuthoring } from './authoring.server.ts';
+import { validateWriteCandidate, withValidatedWriteCandidate } from './validate-write.server.ts';
 import { join } from 'node:path';
 import { error } from '@sveltejs/kit';
 import { createNotifier } from '../../platform/notify.server.ts';
-import { liveBakeSettings, readHubSettings } from '../../platform/settings.server.ts';
+import { autoSaveDelay, cleanupSettings, liveBakeSettings, readHubSettings } from '../../platform/settings.server.ts';
+import { createWriteService, guardWorkspaceBuild, writeSettings } from '../../slices/content-landing/index.server.ts';
 import { captureMedia } from '../../platform/capture-server.server.ts';
 import { createBakeVerifier, createThumbnails, type ReadThumbnail } from '../../slices/capture/index.server.ts';
 import { previewDeck } from '../../slices/scene-catalog/index.server.ts';
 import { expandDeck } from '../../slices/timeline/index.ts';
 import { checkPreview, deckSourcePaths, listDecks, openDeck, segmentMediaUses, type DeckListJson } from '../../slices/deck-catalog/index.server.ts';
-import { bakeCandidates, mediaSourcePaths, objectHomes, openMediaShelf, type MediaShelf } from '../../slices/media/index.server.ts';
 import {
+	bakeCandidates, cleanupDeviceMedia, mediaSourcePaths, mediaTransferPlan, objectHomes, openMediaShelf, verifyExperimentMedia,
+	type MediaShelf
+} from '../../slices/media/index.server.ts';
+import {
+	buildErrors,
 	cardDocument,
+	cleanupGenerations,
 	deckCaptureDocument,
 	createGenerationPool,
 	createLiveBakes,
 	createPresenterCards,
+	ensureInstalled,
 	embedTestPage,
 	generationSummary,
 	presentDocument,
 	presenterDocument,
+	protectedRoots,
 	sceneMetasOf,
+	serveGenerationFile,
 	stageScreen,
 	thumbnailSource,
+	type CheckedCandidate,
 	type LiveListJson,
 	type ThumbnailTarget,
 	type DerivedMediaJson,
@@ -110,6 +123,8 @@ export function capture(o: DeckPageInput, themes: string[]): Promise<Response> {
 export type WorkspaceShellJson = { workspace: { name: string }; generation: GenerationSummaryJson };
 
 export type HubApp = {
+	/** 설정된 라이브와 이 허브가 관리하는 실험에만 연결한 쓰기 서비스. */
+	writes: ReturnType<typeof createWriteService>;
 	thumbnail(request: Request, target: ThumbnailTarget): Promise<Response>;
 	workspaceThumbnail(name: string, request: Request, target: ThumbnailTarget): Promise<Response>;
 	/** 장면 화면이 그릴 세대. 첫 빌드가 끝날 때까지 기다린다 */
@@ -181,23 +196,67 @@ export type HubApp = {
 	close(): Promise<void>;
 };
 
-export function compose(env: NodeJS.ProcessEnv): HubApp {
+/** SvelteKit의 서버는 시작 시점 복구를 마친 뒤에만 요청을 받는다. 빌드 중 모듈 분석은 쓰기 권한을 얻지 않는다. */
+export async function startHub(env: NodeJS.ProcessEnv, building: boolean): Promise<HubApp> {
+	const hub = compose(env, building);
+	await hub.writes.ready;
+	return hub;
+}
+
+/** 실제로 여는 라이브와 같은 뿌리에서 고정한 커밋만 검사한다. 조립이 끝나도 복구 결과가 나오기 전에는 라이브를 열지 않는다. */
+export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 	const settings = readHubSettings(env);
 	const builderJs = join(settings.hubRoot, 'build', 'builder.js');
 	const notifier = createNotifier();
-	// 작업 공간의 세대는 라이브와 같은 캐시에 둔다. 세대 파일(/g/<세대>/…)은 라이브의 generations.file 이 id 로 찾는다
+	// 세대 파일은 공용 캐시에서 찾는다. 라이브가 복구를 기다릴 때도 별도 작업 공간의 발표는 열 수 있어야 한다.
 	const pool = createGenerationPool({ settings, builderJs });
-	const gate = createWorkspaceGate({ contentRoot: settings.contentRoot, limit: settings.watchLimit }, { start: pool.start, stop: pool.stop });
+	const gate = createWorkspaceGate({ contentRoot: settings.contentRoot, limit: settings.watchLimit }, {
+		start: pool.start,
+		stop: pool.stop,
+		beforeStart: (name, root) => guardWorkspaceBuild(name, root, pool.pause)
+	});
 	// 매체를 찾는 곳은 처음 읽을 때 한 번 정한다(그때 내용 뿌리가 git 워크트리인지 읽는다). 작업 공간의 덱도 이 창구에서 파생본을
 	// 고른다: 관계 파일은 그 워크트리에서 읽고, 바이트는 /media/ 가 내주는 이 창구에 있는 것만 쓴다
 	const shelf = openMediaShelf({ contentRoot: settings.contentRoot, hubRoot: settings.hubRoot }, { readCheckout });
 	const { contentRoot, hubRoot, cacheDir } = settings;
-	const live = createLiveBakes({
-		hubRoot, contentRoot, cacheDir, builderJs, ...liveBakeSettings(env, settings),
-		publish: notifier.publish,
+	const options = writeSettings(env);
+	const baking = liveBakeSettings(env, settings);
+	const sources = {
+		readCheckout, deckSourcePaths,
+		mediaSourcePaths: (roots: { hubRoot: string; contentRoot: string }) => mediaSourcePaths(roots, readCheckout)
+	};
+	const candidate = (commit: string) => ({ hubRoot, contentRoot, commit, testResources: options.testResources });
+	const writes = createWriteService<CheckedCandidate>({ hubRoot, contentRoot }, {
 		readCheckout,
-		deckSourcePaths,
-		mediaSourcePaths: (roots) => mediaSourcePaths(roots, readCheckout),
+		firstBuild: (): Promise<void> => live.read(async (active) => { await active.generations.current(); }),
+		validate: (commit) => validateWriteCandidate(candidate(commit)),
+		sync: syncPorts(env, { contentRoot, hubRoot }),
+		cleanup: {
+			...cleanupSettings(env), cacheDir, cachePath: baking.cachePath, dataDir: baking.dataDir,
+			mediaFolder: env.HUB_MEDIA_STORE, plan: mediaTransferPlan, cleanupDeviceMedia, cleanupGenerations,
+			sourcePaths: (contentRoot) => protectedRoots({ hubRoot, contentRoot }, sources)
+		},
+		experiments: {
+			prepare: async (root) => (await ensureInstalled(root, root, () => {}, true)) === null,
+			authoring: (commit, command) => runAuthoring({ ...candidate(commit), cacheDir, captureEngine: settings.captureEngine }, command),
+			delayMs: autoSaveDelay(env),
+			verifyMediaAdd: (root, plan) => verifyExperimentMedia(root, plan, readCheckout),
+			builds: {
+				pause: pool.pause,
+				forget: gate.forget,
+				resume: pool.resume,
+				errors: async (name) => buildErrors((await openWorkspace(name)).generations)
+			}
+		},
+		landing: {
+			withCandidate: (commit, use) => withValidatedWriteCandidate(candidate(commit), use),
+			publish: (checked, apply): Promise<boolean | 'external'> => live.read((active) => active.publishValidated(checked.generation, apply))
+		}
+	}, { ...options, building });
+	const live = writes.startPublication(() => createLiveBakes({
+		hubRoot, contentRoot, cacheDir, builderJs, ...baking,
+		publish: notifier.publish,
+		...sources,
 		objectHomes: () => objectHomes({ hubRoot, contentRoot }, readCheckout),
 		list: (scenes) => listDecks({ contentRoot, scenes }),
 		openDeck: openBakeDeck,
@@ -206,15 +265,20 @@ export function compose(env: NodeJS.ProcessEnv): HubApp {
 		derived: (uses) => shelf.derived({ contentRoot, uses }),
 		verified: shelf.verified,
 		verifier: createBakeVerifier(settings.captureEngine)
-	});
-	const { generations } = live;
+	}));
+	// 시작 복구를 먼저 기다리고, 세대와 실제 덱·관계 파일을 함께 읽는 구간만 반영과 직렬화한다.
+	const read = <T>(use: (snapshot: GenerationsJson, input: DocumentInput) => Promise<T>) =>
+		live.read((active) => active.read((snapshot) => use(snapshot, active.documentInput)));
 	const cards = createPresenterCards();
 	const pictures = createThumbnails({
 		cacheDir: settings.cacheDir, engine: settings.captureEngine, serveMedia: captureMedia(shelf.serve), verifyMedia: shelf.verified
 	});
-	const thumbnail = (request: Request, target: ThumbnailTarget, contentRoot: string, current: () => Promise<GenerationsJson>): ReadThumbnail =>
-		async (document) => {
-			const snapshot = await current();
+	// 소스를 다시 확인할 때마다 새로 읽는다. 촬영이나 응답을 기다리는 동안에는 쓰기를 막지 않는다.
+	const thumbnail = (
+		request: Request, target: ThumbnailTarget,
+		withSnapshot: <T>(use: (snapshot: GenerationsJson, root: string) => Promise<T>) => Promise<T>
+	): ReadThumbnail =>
+		(document) => withSnapshot(async (snapshot, contentRoot) => {
 			const scenes = sceneMetasOf(snapshot);
 			return thumbnailSource(snapshot, target, new URL(request.url).searchParams, document, {
 				open: (id) => openDeckWithMedia({ contentRoot, id, scenes }, shelf),
@@ -223,42 +287,48 @@ export function compose(env: NodeJS.ProcessEnv): HubApp {
 				hashes: (segment) => segmentMediaUses([segment], scenes).map(({ ref }) => ref.slice('media:'.length)),
 				hasMedia: shelf.verified
 			});
-		};
-	/** 작업 공간을 열고, 문이 돌려준 이름의 지금 세대와 함께 준다 */
-	const openWorkspace = async (name: string): Promise<{ name: string; path: string; generations: GenerationsJson }> => {
+		});
+	/** 덱이나 매체 관계 파일을 읽는 구간을 세대와 함께 고정한다. */
+	const readWorkspace = async <T>(name: string, use: (input: Omit<DeckPageInput, 'id' | 'base'>) => Promise<T>) => {
 		const opened = await requireWorkspace(gate, name);
-		return { ...opened, generations: await pool.current({ name: opened.name }) };
+		return pool.read(opened, (generations, contentRoot) => use({ contentRoot, generations, shelf }));
+	};
+	/** 작업 공간을 열고, 파일을 읽지 않는 화면에 지금 세대만 준다. */
+	const openWorkspace = async (name: string): Promise<{ name: string; generations: GenerationsJson }> => {
+		const opened = await requireWorkspace(gate, name);
+		return { name: opened.name, generations: await pool.current(opened) };
 	};
 	return {
-		thumbnail: (request, target) => pictures.serve(request, thumbnail(request, target, settings.contentRoot, generations.current)),
+		writes,
+		thumbnail: (request, target) => pictures.serve(request, thumbnail(request, target, (use) => read((snapshot) => use(snapshot, contentRoot)))),
 		workspaceThumbnail: (name, request, target) => pictures.serve(request, {
 			async open(signal, fromList) {
 				const opened = await requireWorkspace(gate, name, { signal, watchedOnly: fromList });
-				return thumbnail(request, target, opened.path, () => pool.current({ name: opened.name }));
+				return thumbnail(request, target, (use) => pool.read(opened, use));
 			}
 		}),
-		stage: async () => stageScreen(await generations.current(), checkPreview),
-		summary: async () => generationSummary(await generations.current()),
+		stage: () => live.read(async (active) => stageScreen(await active.generations.current(), checkPreview)),
+		summary: async () => generationSummary(await live.read(
+			(active) => active.generations.current(), () => ({ generation: null, lastBuild: null })
+		)),
 		embedTestPage: (deck, at) =>
-			embedTestPage(settings, {
-				current: () => generations.current(),
-				openDeck: (o) => openDeck({ contentRoot: settings.contentRoot, ...o }),
+			read((snapshot) => embedTestPage(settings, {
+				current: async () => snapshot,
+				openDeck: (o) => openDeck({ contentRoot, ...o }),
 				deck,
 				at,
 				notFound: () => error(404, 'Not Found')
-			}),
-		present: async (id) =>
-			present({ contentRoot: settings.contentRoot, generations: await generations.current(), id, shelf, base: liveDeckBase(id) }, live.documentInput),
-		card: (id, inputs) => cards.serve(`${liveDeckBase(id)}/card`, inputs, async () =>
-			card({ contentRoot, generations: await generations.current(), id, shelf, base: liveDeckBase(id) })),
-		capture: async (id, themes) =>
-			capture({ contentRoot: settings.contentRoot, generations: await generations.current(), id, shelf, base: liveDeckBase(id) }, themes),
-		presenter: async (id) =>
-			presenter({ contentRoot, generations: await generations.current(), id, base: liveDeckBase(id) },
-				async (current, deck) => ({ ...await live.documentInput(current, deck), cards })),
-		decks: live.decks,
-		events: () => notifier.subscribe(live.greeting()),
-		file: (generation, path) => generations.file(generation, path),
+			})),
+		present: (id) => read((generations, input) => present({ contentRoot, generations, id, shelf, base: liveDeckBase(id) }, input)),
+		card: (id, inputs) => cards.serve(`${liveDeckBase(id)}/card`, inputs, () =>
+			read((generations) => card({ contentRoot, generations, id, shelf, base: liveDeckBase(id) }))),
+		capture: (id, themes) => read((generations) => capture({ contentRoot, generations, id, shelf, base: liveDeckBase(id) }, themes)),
+		presenter: (id) => read((generations, input) =>
+			presenter({ contentRoot, generations, id, base: liveDeckBase(id) },
+				async (generation, deck) => ({ ...await input(generation, deck), cards }))),
+		decks: () => live.read((active) => active.decks()),
+		events: () => notifier.subscribe(live.read((active) => active.greeting(), () => [])),
+		file: (generation, path) => serveGenerationFile(cacheDir, generation, path),
 		media: (sha, range) => shelf.serve(sha, range),
 		workspaces: () => listWorkspacesForBrowser(settings.contentRoot),
 		workspaceHome: async (name) => ({ name: (await requireWorkspace(gate, name)).name }),
@@ -267,37 +337,28 @@ export function compose(env: NodeJS.ProcessEnv): HubApp {
 			return { workspace: { name: opened.name }, generation: generationSummary(opened.generations) };
 		},
 		workspaceStage: async (name) => stageScreen((await openWorkspace(name)).generations, checkPreview),
-		workspaceDecks: async (name) => {
-			const opened = await openWorkspace(name);
-			return listDecks({ contentRoot: opened.path, scenes: sceneMetasOf(opened.generations) });
-		},
-		workspacePresent: async (name, id) => {
-			const opened = await openWorkspace(name);
-			return present({ contentRoot: opened.path, generations: opened.generations, id, shelf, base: workspaceDeckBase(opened.name, id) });
-		},
-		workspaceCard: async (name, id) => {
-			const opened = await openWorkspace(name);
-			return card({ contentRoot: opened.path, generations: opened.generations, id, shelf, base: workspaceDeckBase(opened.name, id) });
-		},
-		workspaceCapture: async (name, id, themes) => {
-			const opened = await openWorkspace(name);
-			return capture({ contentRoot: opened.path, generations: opened.generations, id, shelf, base: workspaceDeckBase(opened.name, id) }, themes);
-		},
-		workspacePresenter: async (name, id) => {
-			const opened = await openWorkspace(name);
-			return presenter({ contentRoot: opened.path, generations: opened.generations, id, base: workspaceDeckBase(opened.name, id) });
-		},
+		workspaceDecks: (name) => readWorkspace(name, ({ contentRoot, generations }) =>
+			listDecks({ contentRoot, scenes: sceneMetasOf(generations) })),
+		workspacePresent: (name, id) => readWorkspace(name, (input) =>
+			present({ ...input, id, base: workspaceDeckBase(name, id) })),
+		workspaceCard: (name, id) => readWorkspace(name, (input) =>
+			card({ ...input, id, base: workspaceDeckBase(name, id) })),
+		workspaceCapture: (name, id, themes) => readWorkspace(name, (input) =>
+			capture({ ...input, id, base: workspaceDeckBase(name, id) }, themes)),
+		workspacePresenter: (name, id) => readWorkspace(name, (input) =>
+			presenter({ ...input, id, base: workspaceDeckBase(name, id) })),
 		workspaceEvents: (name) => pool.events({ name }),
 		closeStreams: () => {
 			notifier.close();
 			pool.closeStreams();
+			void writes.close();
 			void pictures.close();
 			void live.close();
 		},
 		close: async () => {
 			notifier.close();
 			// 문을 먼저 닫는다(부르는 때에 닫힌다). 줄 서 있던 열기도 감시를 새로 시작하지 않는다
-			await Promise.all([pictures.close(), gate.close(), pool.close(), live.close()]);
+			await Promise.all([writes.close(), pictures.close(), gate.close(), pool.close(), live.close()]);
 		}
 	};
 }

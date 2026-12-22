@@ -1,0 +1,263 @@
+/** 주기와 변경, 종료, 겹친 요청의 경합을 실제 대기 없이 일으킨다. */
+import { expect, it } from 'vitest';
+import { afterLiveChange } from './sync.decide.ts';
+import { AutomaticSync, LandBeforeSync, ManualSync, RecoverSync } from './sync.model.ts';
+import { createSyncSchedule, type ScheduledReport, type SyncSchedulePorts } from './sync-schedule.server.ts';
+import { ConflictExperiment, SyncDelay } from './sync.values.ts';
+
+const first = 'a'.repeat(40);
+const second = 'b'.repeat(40);
+const third = 'c'.repeat(40);
+const synced: ScheduledReport = {
+	state: 'synced', stage: 'done', problem: null, retry: 'none', head: first, remote: first, experiment: null
+};
+const conflict: ScheduledReport = {
+	state: 'stopped', stage: 'conflict', problem: 'merge', retry: 'land', head: first, remote: second, experiment: 'sync-21'
+};
+const offline: ScheduledReport = {
+	...synced, state: 'unpublished', stage: 'upload', problem: 'offline', retry: 'manual'
+};
+
+/** 단발 타이머를 만료 순으로 깨운다. run이 실제 전송을 시작한 시각과 마지막 성공 시각을 독립적으로 관찰한다. */
+function fixture(options: Partial<SyncSchedulePorts> = {}) {
+	let now = 0;
+	const starts: number[] = [];
+	const ticks = new Map<() => void, number>();
+	const { run = async () => synced, ...ports } = options;
+	const schedule = createSyncSchedule({
+		enabled: true,
+		clock: (ms, tick) => {
+			ticks.set(tick, now + ms);
+			return () => ticks.delete(tick);
+		},
+		now: () => now,
+		run: () => {
+			starts.push(now);
+			return run();
+		},
+		...ports
+	});
+
+	/** 같은 시각에 만료하는 신호와 해당 시각에 완료한 회차의 후속 작업을 함께 처리한다. */
+	async function advance(ms: number) {
+		await Promise.resolve();
+		const end = now + ms;
+		while (Math.min(...ticks.values()) <= end) {
+			now = Math.min(...ticks.values());
+			for (const [tick, time] of ticks) {
+				if (time !== now) continue;
+				ticks.delete(tick);
+				tick();
+			}
+			await new Promise<void>((resolve) => setTimeout(resolve, 0));
+		}
+		now = end;
+	}
+
+	return { advance, schedule, ticks, starts };
+}
+
+it('기본 5분을 채워 가져오고 저장·반영은 마지막 새 커밋 뒤 5초에 한 번만 올린다', async () => {
+	const { schedule, advance, starts } = fixture();
+	await advance(299_999);
+	expect(starts).toEqual([]);
+	await advance(1);
+	expect(starts).toEqual([300_000]);
+	schedule.changed(second);
+	await advance(4000);
+	schedule.landed('feature', third);
+	await advance(3000);
+	schedule.changed(third);
+	await advance(1999);
+	expect(starts).toEqual([300_000]);
+	await advance(1);
+	expect(starts).toEqual([300_000, 309_000]);
+	expect(schedule.read()?.lastSyncedAt).toBe('1970-01-01T00:05:09.000Z');
+	await schedule.close();
+});
+
+it('지연 중 수동 요청이 변경을 인수하고 오래 걸리는 동안 주기와 다른 탭이 회차를 더 만들지 않는다', async () => {
+	const gate = Promise.withResolvers<ScheduledReport>();
+	const { schedule, advance, starts } = fixture({ run: () => gate.promise });
+	schedule.changed(first);
+	await advance(4999);
+	const a = schedule.manual();
+	expect(schedule.read()).toEqual({ report: null, running: true, lastSyncedAt: null });
+	const b = schedule.manual();
+	await advance(900_000);
+	gate.resolve(synced);
+	expect(await Promise.all([a, b])).toEqual([synced, synced]);
+	expect(starts).toEqual([4999]);
+	expect(schedule.read()?.lastSyncedAt).toBe(new Date(904_999).toISOString());
+	await schedule.close();
+});
+
+it('큐에 줄 선 사이 이미 전송한 커밋의 만료 신호는 소비하고 이후 변경만 한 번 더 전송한다', async () => {
+	for (const head of [first, second]) {
+		const gate = Promise.withResolvers<ScheduledReport>();
+		const { schedule, advance, starts } = fixture({ run: () => gate.promise });
+		const active = schedule.manual();
+		await Promise.resolve();
+		schedule.changed(head);
+		await advance(6000);
+		expect(starts).toEqual([0]);
+		gate.resolve(synced);
+		await active;
+		await schedule.close();
+		expect(starts).toEqual(head === first ? [0] : [0, 6000]);
+	}
+});
+
+it('회차 중 만료 후 또 바뀌면 앞 회차 종료 뒤에도 새 변경의 남은 지연을 지킨다', async () => {
+	const gate = Promise.withResolvers<ScheduledReport>();
+	const { schedule, advance, starts } = fixture({ run: () => gate.promise });
+	const active = schedule.manual();
+	await Promise.resolve();
+	schedule.changed(second);
+	await advance(6000);
+	schedule.changed(third);
+	await advance(100);
+	gate.resolve(synced);
+	await active;
+	await advance(4899);
+	expect(starts).toEqual([0]);
+	await advance(1);
+	expect(starts).toEqual([0, 11_000]);
+	await schedule.close();
+});
+
+it('매체 저장소 오프라인과 가져오기 실패는 자동 중단하고 명시적인 재시도 성공 뒤에만 주기를 되살린다', async () => {
+	const fetch: ScheduledReport = { ...offline, state: 'stopped', stage: 'fetch', problem: 'fetch' };
+	const next = [synced, offline, fetch, synced];
+	const { schedule, advance, starts } = fixture({ run: async () => next.shift() ?? synced });
+	await schedule.manual();
+	const last = schedule.read()?.lastSyncedAt;
+	for (const failure of [offline, fetch]) {
+		await advance(1);
+		expect(await schedule.manual()).toEqual(failure);
+		schedule.changed(second);
+		schedule.landed('other', third);
+		await advance(900_000);
+		expect(schedule.read()).toEqual({ report: failure, lastSyncedAt: last, running: false });
+	}
+	expect(starts).toHaveLength(3);
+	await schedule.manual();
+	await advance(300_000);
+	expect(starts).toHaveLength(5);
+	expect(schedule.read()?.lastSyncedAt).not.toBe(last);
+	await schedule.close();
+});
+
+it('원격 미게시와 응답 분실은 성공 시각을 바꾸지 않고 다음 회차에서 다시 시도한다', async () => {
+	const failure: ScheduledReport = { ...offline, stage: 'push', problem: 'unknown', retry: 'next' };
+	const next = [synced, failure, failure];
+	const { schedule, advance, starts } = fixture({ run: async () => next.shift() ?? synced });
+	await schedule.manual();
+	await advance(300_000);
+	expect(schedule.read()).toEqual({ running: false, report: failure, lastSyncedAt: new Date(0).toISOString() });
+	schedule.changed(second);
+	await advance(5000);
+	await advance(300_000);
+	expect(starts).toEqual([0, 300_000, 305_000, 605_000]);
+	expect(schedule.read()?.report).toEqual(synced);
+	await schedule.close();
+});
+
+it('복구는 한 차례 일찍 시도하고 권한이나 복구가 막히면 짧게 반복하지 않는다', async () => {
+	const recovery: ScheduledReport = { ...conflict, stage: 'land', retry: 'recover', problem: 'recovery', experiment: null };
+	const next = [recovery, null, synced];
+	const { schedule, advance, starts } = fixture({ run: async () => next.shift() ?? null });
+	await schedule.manual();
+	await advance(304_999);
+	expect(starts).toEqual([0, 5000]);
+	expect(schedule.read()?.report).toEqual(recovery);
+	await advance(1);
+	expect(schedule.read()?.report).toEqual(synced);
+	await schedule.close();
+});
+
+it('지정 실험이 반영되기 전까지 수동 실행과 다른 저장도 충돌을 해제하지 않는다', async () => {
+	const next = [conflict, synced];
+	const { schedule, advance, starts } = fixture({ run: async () => next.shift() ?? synced });
+	await schedule.manual();
+	schedule.changed(first);
+	schedule.landed('sync-2', second);
+	expect(await schedule.manual()).toEqual(conflict);
+	await advance(600_000);
+	expect(starts).toEqual([0]);
+	schedule.landed('sync-21', third);
+	await advance(5000);
+	expect(starts).toEqual([0, 605_000]);
+	expect(schedule.read()?.report).toEqual(synced);
+	await schedule.close();
+});
+
+it('관리 실험 이름을 그대로 대조한다. 경로와 비슷한 이름, 수동 중단은 어떤 반영으로도 풀리지 않는다', () => {
+	const exact = ConflictExperiment.parse('sync-21');
+	if (!exact) throw new Error('관리 실험이 필요합니다.');
+	const wait = new LandBeforeSync(exact);
+	const manual = new ManualSync();
+	let seed = 42;
+	for (let i = 0; i < 100; i++) {
+		seed = (seed * 16807) % 2147483647;
+		const name = 'sync-' + seed;
+		expect(afterLiveChange(wait, ConflictExperiment.parse(name)), name).toBe(wait);
+		for (const invalid of [name + '/x', '../' + name, name + '\n', name + '-'.repeat(64), 'main']) {
+			expect(ConflictExperiment.parse(invalid), invalid).toBeNull();
+		}
+	}
+	expect(afterLiveChange(wait, exact)).toBeInstanceOf(AutomaticSync);
+	expect(afterLiveChange(manual, exact)).toBe(manual);
+	expect(afterLiveChange(new RecoverSync(), null)).toBeInstanceOf(AutomaticSync);
+});
+
+it('원격을 두지 않은 기기는 타이머와 수동 전송을 열지 않는다', async () => {
+	const { schedule, advance, starts, ticks } = fixture({ enabled: false });
+	schedule.changed();
+	schedule.landed('sync-21');
+	await advance(600_000);
+	expect(schedule.read()).toBeNull();
+	expect(await schedule.manual()).toMatchObject({ state: 'disabled' });
+	expect([ticks.size, starts.length]).toEqual([0, 0]);
+	await schedule.close();
+});
+
+it('종료는 접수한 회차를 기다리고 예약·늦은 신호·새 수동 요청은 막는다', async () => {
+	const gate = Promise.withResolvers<ScheduledReport>();
+	const { schedule, starts, ticks } = fixture({ run: () => gate.promise });
+	const active = schedule.manual();
+	schedule.changed(second);
+	const late = [...ticks.keys()];
+	const closing = schedule.close();
+	schedule.changed(third);
+	for (const tick of late) tick();
+	expect(await schedule.manual()).toBeNull();
+	expect(schedule.read()?.running).toBe(true);
+	gate.resolve(synced);
+	await closing;
+	expect(schedule.read()?.running).toBe(false);
+	await active;
+	await schedule.close();
+	expect([ticks.size, starts.length]).toEqual([0, 1]);
+});
+
+it('잘못된 시간 설정이 빠른 재시도 루프를 만들기 전에 거부한다', () => {
+	for (const ms of [0, -1, 0.5, NaN, Infinity, 2_147_483_648]) {
+		expect(() => SyncDelay.quiet(ms)).toThrow(RangeError);
+		expect(() => SyncDelay.interval(ms)).toThrow(RangeError);
+	}
+	expect(SyncDelay.interval(2_147_483_647).ms).toBe(2_147_483_647);
+});
+
+it('별도 실험의 공유·열기·삭제 결과가 라이브 경고나 마지막 성공 시각을 덮지 않는다', async () => {
+	const queue: ScheduledReport[] = [offline];
+	const { schedule, advance } = fixture({ run: async () => queue.shift() ?? null });
+	await schedule.manual();
+	for (const stage of ['share', 'open', 'delete', 'done'] as const) {
+		queue.push({ ...synced, stage, experiment: 'feature' });
+		await advance(100);
+		expect(await schedule.manual()).toBeNull();
+		expect(schedule.read()).toEqual({ report: offline, running: false, lastSyncedAt: null });
+	}
+	await schedule.close();
+});

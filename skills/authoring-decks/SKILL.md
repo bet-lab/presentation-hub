@@ -7,6 +7,18 @@ description: Use when creating, editing, troubleshooting, presenting or exportin
 
 Edit `decks/<id>/deck.json` in the content checkout. The hub reads this file. Its deck list and presentation views have no save action. Use the scene authoring skill for renderer code, prop declarations or theme CSS.
 
+## Choose a checkout
+
+Leave live `main` untouched. On the hub device, run `hub try <name>` and edit files in the folder it returns. The hub manages links, staging, commits and branch changes. It saves after five seconds of inactivity by default. Use `hub save` before reading the last saved scene declarations and theme status with `hub scenes` and `hub themes`. Check `hub status` for unsaved changes, build errors and conflicts.
+
+Use `hub deck new forum` to create a deck, then fill the empty segment list in `decks/forum/deck.json`. Existing folders are protected.
+
+- Import originals with `hub media add cover.png`. The import also saves pending edits. Put the returned `media:<sha256>` in the appropriate prop. To continue on another device, run `hub share` here, then `hub sync` and `hub shared` there. Confirm the name and commit before opening the experiment there with `hub try <name>`.
+- Run `hub check` and `hub shot forum 0` for a deck named `forum`. Each saves first. Compare both commit IDs and inspect the PNG. Run `hub land` to validate the merge with live. Existing presentation windows keep their original version.
+- For conflicts, follow “Resolve conflicts” in `presentation-hub-landing-content`. Previews may show the previous deck or return 503 until you finish. For removal, stop editing and review the pending paths and unlanded commits with `hub drop <name> --preview`. Deleting a shared branch needs separate confirmation. Use `hub restore` to list local archives. Follow “Archive and restore an experiment” in the same skill.
+
+In a worktree you manage yourself, use `./.hub/media-add <file>...` and `./.hub/check` at the root after linking it with `pnpm content:link <content>` from the hub. Commit your intended changes yourself. Only committed changes reach live.
+
 ## Choose the task
 
 - **Write or repair a deck.** Read [Deck format and diagnostics](references/format.md) for key order, the nine built-in scenes, free-layout boxes, charts, morph transitions and validation errors.
@@ -27,7 +39,7 @@ Use the hub's terminology when interpreting a request, including Korean requests
 
 ## Verify in the content checkout
 
-1. Run `./.hub/check` for scene builds, themes, preview rendering, types and referenced media. Its deck scan checks media only. If the links are missing, run `pnpm content:link <content>` from the built hub checkout or ask its operator to restore them.
+1. Run `hub check` in a managed experiment or `./.hub/check` in a manually linked worktree for scene builds, themes, preview rendering, types and referenced media. Its deck scan checks media only. If the manual links are missing, run `pnpm content:link <content>` from the built hub checkout or ask its operator to restore them.
 2. Open `/decks/` for live content or `/w/<worktree>/decks` for a workspace. The live list follows watched deck changes. Reload the workspace list after editing its `deck.json`. Opening a deck validates its structure and current-version props. Follow each reported JSON pointer, resolve errors and review warnings.
 3. Open `/decks/<id>/present` under the same prefix. Check the intended theme, every arrival, beat, transition, source and media item. Seek backward and reload to compare reference frames. Report which checks ran and any remaining warnings or unavailable assets.
 

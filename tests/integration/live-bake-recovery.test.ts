@@ -109,12 +109,15 @@ it.each(['native', 'poll'] as const)('%s 감시가 목록 요청 없이 링크 �
 function startup() {
 	vi.useFakeTimers();
 	vi.spyOn(console, 'error').mockImplementation(() => {});
-	vi.spyOn(generations, 'createGenerations').mockReturnValue({
-		current: async () => ({ generation: null, lastBuild: null }), idle: async () => {}, confirmSources: () => true,
-		file: async () => new Response(), rebuild() {}, close: async () => {}
+	vi.spyOn(generations, 'createGenerationWatch').mockReturnValue({
+		generations: {
+			current: async () => ({ generation: null, lastBuild: null }), idle: async () => {}, confirmSources: () => true,
+			file: async () => new Response(), rebuild() {}, close: async () => {}
+		},
+		snapshot: () => ({ generation: null, lastBuild: null }), pause: async () => {}, checkpoint() {}, resume() {}, adopt: vi.fn(), sourcesFor: vi.fn()
 	});
 	const close = vi.fn();
-	const install = vi.spyOn(inputs, 'watchBakeInputs').mockReturnValue({ close });
+	const install = vi.spyOn(inputs, 'watchBakeInputs').mockReturnValue({ close, flush() {} });
 	const objectHomes = vi.fn(async (): Promise<string[]> => []).mockRejectedValueOnce(new Error('경로 조회 실패'));
 	const list = vi.fn(async () => ({ decks: [], unreadable: [] }));
 	const live = createLiveBakes({ ...options('/content', '/cache'), objectHomes, list });

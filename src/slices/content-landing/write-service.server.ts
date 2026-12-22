@@ -1,0 +1,380 @@
+/** 라이브 쓰기의 유일한 진입점. 브라우저가 저장소, 워크트리, 변경 목록을 고르지 못하게 한다. */
+import { lstatSync } from 'node:fs';
+import { join } from 'node:path';
+import { error } from '@sveltejs/kit';
+import { gitText } from '../../platform/git.server.ts';
+import { inWriteQueue } from '../../platform/write-queue.server.ts';
+import { createCleanupService, separateStorage, type CleanupOptions } from './cleanup-service.server.ts';
+import { recoverDrops } from './drop.server.ts';
+import { dropBlocked, dropDisabled, dropInTurn, dropRequest, dropUnknown, storageBlocked } from './drop-service.server.ts';
+import { experimentDisabled, experimentRequest, experimentUnknown } from './experiment-request.server.ts';
+import { createExperimentService, type ExperimentPorts } from './experiment-service.server.ts';
+import { commandVersion, createLanding, landDisabled, landRequest, landUnknown, type LandingPorts } from './land-service.server.ts';
+import { syncMain } from './sync-flow.server.ts';
+import { openSyncHistory, unsafeHistory, type SyncHistory } from './sync-history.server.ts';
+import { createSyncSchedule, type SyncSchedule } from './sync-schedule.server.ts';
+import { createSyncStatus } from './sync-status.server.ts';
+import { transferBlocked, transferDisabled, transferInTurn, transferRequest, transferUnknown, type SyncOptions } from './transfer-service.server.ts';
+import type { WritePorts as BaseWritePorts } from './ports.ts';
+import { bindWriter, prepareWriter, recheckWriter, writerRefusal, type WriterCheckout } from './writer-guard.server.ts';
+import { openWriteTransaction, type WriteTransaction } from './transaction.server.ts';
+import type { WriteReport } from './write.wire.ts';
+import { blocked, createReviewReader, diagnose, notice, reviewTag } from './write-review.server.ts';
+import { conditionalJson, fileTag, invalid, refused, responseHeaders, stale } from './write-request.server.ts';
+import { reviewAction, singleStringField } from './write-request.wire.ts';
+import { testFile, testPath, TEST_FILE_LIMIT } from './test-resource.server.ts';
+
+/** 조립 시점의 실제 경로만 받는다. 요청에서 실험이나 다른 작업 공간으로 바꿀 수 없다. */
+type Roots = { hubRoot: string; contentRoot: string };
+export type WritePorts<C extends { commit: string } = { commit: string }> = BaseWritePorts & {
+	/** 시작 복구 뒤 실행된 라이브의 첫 빌드가 의존성 설치를 마칠 때까지 기다린다. */
+	firstBuild?: () => Promise<void>;
+	landing?: LandingPorts<C>;
+	experiments?: ExperimentPorts;
+	sync?: SyncOptions;
+	cleanup?: CleanupOptions;
+};
+type Options = { testResources: boolean; localOrigin?: string; building?: boolean };
+
+/** 정상과 읽기 전용은 기존대로 시작한다. 복구가 끝나지 않았을 때만 최초 게시를 막는다. */
+export type WriteStartup = { startBlocked?: true };
+
+/** ref 이동 뒤 장애도 여기로 온다. 재시도가 안전하다고 단정하지 않는다. */
+const uncertain = () => refused(503, '저장 결과를 확인할 수 없습니다. 현재 상태를 다시 확인해 주세요.');
+const paused = () => refused(409, '외부 변경이나 중단 기록을 먼저 확인해 주세요.');
+
+/** 연결 워크트리의 인덱스는 개별 폴더에, 브랜치의 잠금은 공용 폴더에 있다. 조회로 잠금을 풀지 않는다. */
+function lockMessage(writer: WriterCheckout | undefined): string | undefined {
+	if (!writer) return;
+	try {
+		if (lstatSync(join(writer.gitDir, 'index.lock'), { throwIfNoEntry: false })) {
+			return 'Git 인덱스가 잠겨 있습니다(index.lock). 잠금을 지우지 말고 Git 작업이 끝난 뒤 다시 확인하세요.';
+		}
+		if (lstatSync(join(writer.commonDir, 'refs/heads/main.lock'), { throwIfNoEntry: false })) {
+			return '라이브 브랜치가 잠겨 있습니다(main.lock). 잠금을 지우지 말고 Git 작업이 끝난 뒤 다시 확인하세요.';
+		}
+	} catch {
+		return 'Git 잠금을 확인할 수 없습니다. 운영자에게 확인을 요청하세요.';
+	}
+}
+
+/** 검증 거절과 판 경합을 구분한다. 성공 후 파일과 검토 상태는 새 GET으로 읽는다. */
+function completed(report: WriteReport): Response {
+	if (report.problem === null) return new Response(null, { status: 204, headers: responseHeaders() });
+	if (report.problem === 'invalid') return invalid();
+	if (report.problem === 'conflict') return stale();
+	return paused();
+}
+
+/** 중단 뒤 훅 설정이 달라지면 복구 권한도 사라진다. 그때는 기록의 유무만 보고, 기록을 해석하거나 고치지 않는다. */
+async function pendingRecord(root: string): Promise<boolean> {
+	// 상위 리포에 든 일반 폴더(기본 예제 등)는 상위 리포의 중단 기록을 공유하지 않는다.
+	const marker = lstatSync(join(root, '.git'), { throwIfNoEntry: false });
+	if (!marker) return false;
+	if (!marker.isFile() && !marker.isDirectory()) return true;
+	const gitDir = await gitText(root, ['rev-parse', '--absolute-git-dir']);
+	// 버리기는 브랜치를 옮기지 않아 복구 폴더만 남을 수 있다. 깨진 링크도 중단 흔적으로 본다.
+	return ['hub-write.json', 'hub-restore'].some((name) => lstatSync(join(gitDir, name), { throwIfNoEntry: false }));
+}
+
+/** 오류 코드에도 사용자 경로나 다른 값이 들어올 수 있다. 운영 로그에는 고정한 분류만 남긴다. */
+function readOnlyReason(message: string): string | null {
+	if (message === '허브의 기본 예제는 읽기 전용입니다.') return null;
+	if (message.startsWith('허브의 Git') || message.startsWith('설정한 허브')) return 'hub-checkout';
+	if (message.startsWith('허브와 같은 Git')) return 'same-repository';
+	if (message.startsWith('라이브가 main')) return 'not-main';
+	if (message.includes('core.hooksPath')) return 'core.hooksPath';
+	if (message.includes('pre-commit')) return 'pre-commit';
+	if (message.includes('쓰기 표시')) return 'writer-marker';
+	if (message.includes('훅')) return 'hook-check';
+	return 'content-checkout';
+}
+
+/** 예외 뒤에 붙인 괄호 안의 오류 코드는 외부 입력일 수 있다. */
+function explainReadOnly(detail: string): string {
+	const [message] = detail.split(' (', 1);
+	const reason = readOnlyReason(message);
+	if (reason) console.warn('[content-landing] read-only: ' + reason);
+	return message === detail ? message : message + '.';
+}
+
+/** 서버 시작 시 허가와 복구를 끝낸다. GET은 이때 받은 핸들만 쓰고, 변경은 같은 큐 안에서 허가부터 다시 본다. */
+export function createWriteService<C extends { commit: string }>(roots: Roots, ports: WritePorts<C>, options: Options) {
+	const landing = createLanding(ports.landing, (branch, head) => schedule.landed(branch, head));
+	let target: WriterCheckout | undefined;
+	let disabledMessage = '읽기 전용입니다.';
+	const readOnly = (message = disabledMessage) => refused(403, message);
+	const experiments = ports.experiments && createExperimentService(roots.hubRoot, ports, ports.experiments, (signal, save) => {
+		const failed = () => {
+			if (!signal.aborted) throw new Error('자동 저장을 마치지 못했습니다.');
+		};
+		return authorized((_, writer) => save(writer), failed, failed, signal);
+	});
+	let history: SyncHistory | undefined;
+	let firstBuild = ports.firstBuild;
+	let schedule: SyncSchedule;
+	let status: ReturnType<typeof createSyncStatus>;
+	let cleanup: ReturnType<typeof createCleanupService> | undefined;
+	const openingWriter = options.building ? Promise.resolve(null) : inWriteQueue(async () => {
+		// 끊긴 쓰기의 권한이 사라졌다면 새로 설치해 복구를 허가하지 않는다.
+		const mode = await pendingRecord(roots.contentRoot) ? 'inspect' : 'install';
+		const writer = await prepareWriter({ hubRoot: roots.hubRoot, contentRoot: roots.contentRoot }, ports, mode);
+		if ('message' in writer) {
+			disabledMessage = explainReadOnly(writer.message);
+			if (mode === 'inspect' || await pendingRecord(roots.contentRoot)) return undefined;
+			return null;
+		}
+		target = writer;
+		try {
+			const tx = await openWriteTransaction(writer);
+			const recovery = await tx.recover();
+			if (recovery.problem !== null && recovery.problem !== 'external') return undefined;
+			const site = await bindWriter(writer);
+			if (ports.sync?.remote) history = await openSyncHistory(writer, ports.sync.remote, ports.sync.now).catch(() => undefined);
+			// 이동 전 중단이면 원래 사본을, 이동 뒤 중단이면 보관을 먼저 복구한다.
+			if (experiments && !recovery.problem && separateStorage(writer, roots, ports.cleanup)) {
+				const { pending } = await recoverDrops(writer, experiments);
+				for (const name of pending) console.error('실험의 보관을 마치지 못해 감시와 쓰기를 중지했습니다.', name);
+			}
+			await experiments?.start(writer);
+			return { tx, writer, site };
+		} catch {
+			// 복구할 기록을 배제할 수 있을 때만 기존 읽기 경로를 연다. 확인하지 못한 파일에는 쓰지 않는다.
+			if (mode === 'inspect' || await pendingRecord(roots.contentRoot) || lockMessage(writer)) return undefined;
+			console.warn('[content-landing] read-only: unsupported-checkout');
+			disabledMessage = 'Git 파일을 확인할 수 없어 읽기만 허용합니다. 링크·서브모듈과 폴더 읽기 권한을 확인하세요.';
+			return null;
+		}
+	}).catch(() => undefined);
+
+	/** 큐가 회차 하나를 소유한다. 원격 반영이 게시를 마치지 못하면 일반 쓰기와 같은 복구 슬롯에 남긴다. */
+	const run = () => authorized(async (tx, live) => {
+		if (!ports.sync?.remote || !ports.landing || (await tx.recover()).problem !== null) return null;
+		if (!history?.current()) return unsafeHistory;
+		const result = await syncMain({ live, remote: ports.sync.remote }, {
+			media: ports.sync.media,
+			landing: { ...ports.landing, tx },
+			interrupted: landing.interruptedLand,
+			conflict: async (commit) => {
+				if (!experiments) throw new Error('충돌을 풀 실험을 만들 수 없습니다.');
+				return experiments.conflict(live, commit);
+			}
+		});
+		try {
+			history.record(result);
+		} catch {
+			return unsafeHistory;
+		}
+		return result;
+	}, () => null, () => null);
+
+	/** 충돌·수동 정지를 복원한 뒤에만 최초 타이머를 연다. 타이머와 상태 조회는 쓰기 차례 밖에 둔다. */
+	const startup = openingWriter.then((opened) => {
+		const tx = opened && opened.tx;
+		schedule = createSyncSchedule({
+			enabled: !options.building && !!ports.sync?.remote,
+			initial: history?.initial ?? (tx ? { report: unsafeHistory, lastSyncedAt: null } : undefined),
+			intervalMs: ports.sync?.intervalMs, quietMs: ports.sync?.quietMs, clock: ports.sync?.clock, now: history?.now,
+			run
+		});
+		if (tx && ports.cleanup) {
+			cleanup = createCleanupService(roots, ports.cleanup, (clean) =>
+				authorized(async (tx, live) => (await tx.recover()).problem === null ? clean(live) : null,
+					() => null, () => { throw new Error('정리를 마치지 못했습니다.'); })
+			);
+		}
+		status = createSyncStatus(schedule, {
+			cleanup: cleanup?.read,
+			localOrigin: options.localOrigin,
+			writeBlocked: async () => !tx || landing.interrupted() || (await tx.inspect()).problem !== null
+		});
+		return tx;
+	});
+	const ready = startup.then((tx): WriteStartup => tx === undefined ? { startBlocked: true } : {});
+	const sync = async (request: Request) => {
+		await ready;
+		return status(request);
+	};
+
+	/** 복구되지 않은 트리에는 감시와 자동 굽기를 시작하지 않는다. 상태를 보여 줄 허브 틀만 빈 세대를 받는다. */
+	const startPublication = <T extends { close(): Promise<void> }>(open: () => T) => {
+		const opening = ready.then(({ startBlocked }) => startBlocked || options.building ? null : open());
+		return {
+			read: async <U>(use: (active: T) => Promise<U>, unavailable?: () => U) => {
+				const active = await opening;
+				if (active) return use(active);
+				if (unavailable) return unavailable();
+				error(503, '라이브 복구가 끝나지 않았습니다.');
+			},
+			close: async () => { await (await opening)?.close(); }
+		};
+	};
+
+	/** 후보 검사 중 예외도 확인 실패다. 실패 원문에 포함될 수 있는 파일 내용이나 경로를 내보내지 않는다. */
+	const validate = async (commit: string) => {
+		try {
+			return await ports.validate(commit);
+		} catch {
+			return false;
+		}
+	};
+
+	/** 모든 변경은 같은 큐에 한 번만 들어온다. 미완 반영에는 일반 복구보다 먼저 검사와 게시까지 묶은 복구가 필요하다. */
+	async function authorized<T>(
+		apply: (tx: WriteTransaction, writer: WriterCheckout) => Promise<T>,
+		disabled: (message: string) => T, unknown: () => T, signal?: AbortSignal
+	): Promise<T> {
+		const opened = await openingWriter;
+		if (opened === undefined) return unknown();
+		if (opened === null) return disabled(disabledMessage);
+		const { tx, writer, site } = opened;
+		return inWriteQueue(async () => {
+			// 첫 설치가 만드는 임시 파일을 외부 편집으로 분류하지 않는다. 이후에는 모든 경로를 그대로 대조한다.
+			if (firstBuild) {
+				await firstBuild();
+				firstBuild = undefined;
+			}
+			if (signal?.aborted) return disabled(disabledMessage);
+			try {
+				// 설치는 처음 한 번으로 끝낸다. 실험 저장과 미완 반영 재개에도 시작 때 고정한 자격이 필요하다.
+				await recheckWriter(site);
+				if (landing.interrupted()) {
+					if (!await landing.resume(tx)) return unknown();
+					await recheckWriter(site);
+				}
+				return await apply(tx, writer);
+			} catch (cause) {
+				const reason = writerRefusal(cause);
+				if (!reason) throw cause;
+				const message = explainReadOnly(reason);
+				// 미완료 기록이나 게시 대기가 남으면 단순 거절로 답하지 않는다.
+				return landing.interrupted() || await pendingRecord(roots.contentRoot) ? unknown() : disabled(message);
+			}
+		}).catch(unknown);
+	}
+
+	const write = (apply: (tx: WriteTransaction, recovery: WriteReport) => Promise<Response>) =>
+		authorized(async (tx, writer) => {
+			const lock = lockMessage(writer);
+			if (lock) return refused(await pendingRecord(roots.contentRoot) ? 503 : 409, lock);
+			const recovery = await tx.recover();
+			if (recovery.problem !== null && recovery.problem !== 'external') return paused();
+			return apply(tx, recovery);
+		}, readOnly, () => {
+			const lock = lockMessage(target);
+			return lock ? refused(503, lock) : uncertain();
+		});
+
+	/** landBranch가 복구로 얻은 HEAD를 반영의 기준으로 잡는다. */
+	const land = async (request: Request) => {
+		const command = await landRequest(request, options.localOrigin);
+		if (command instanceof Response) return command;
+		return authorized((tx, writer) => landing.apply(command, writer, tx,
+			experiments && ((input) => experiments.prepareLand(writer, input))
+		), landDisabled, landUnknown);
+	};
+
+	const experiment = async (request: Request) => {
+		const command = await experimentRequest(request, options.localOrigin);
+		if (command instanceof Response) return command;
+		if (!experiments) return experimentDisabled();
+		const sync = ports.sync;
+		return authorized((tx, writer) => experiments.apply(writer, command, sync?.remote ? {
+			remote: sync.remote, media: sync.media, ready: async () => (await tx.recover()).problem === null
+		} : undefined), experimentDisabled, experimentUnknown);
+	};
+
+	/** 수동 sync는 일정이 내부에서 큐를 열므로 여기서 다시 줄 세우지 않는다. */
+	const transfer = async (request: Request) => {
+		await ready;
+		const command = await transferRequest(request, options.localOrigin, schedule);
+		if (command instanceof Response) return command;
+		return authorized(async (tx, writer) => {
+			if ((await tx.recover()).problem !== null) return transferBlocked();
+			return transferInTurn(writer, command, ports.sync, experiments);
+		}, transferDisabled, transferUnknown);
+	};
+
+	const drop = async (request: Request) => {
+		const command = await dropRequest(request, options.localOrigin);
+		if (command instanceof Response) return command;
+		if (!experiments) return dropDisabled();
+		return authorized(async (tx, live) => {
+			if ((await tx.recover()).problem !== null) return dropBlocked();
+			if (!separateStorage(live, roots, ports.cleanup)) return storageBlocked();
+			return dropInTurn({ live, remote: ports.sync?.remote ?? null }, command, experiments);
+		}, dropDisabled, dropUnknown);
+	};
+
+	/** 새 라이브 커밋만 자동 전송을 예약한다. 실험만 저장하거나 외부 변경을 버린 경우는 제외한다. */
+	function saved(before: string, report: WriteReport) {
+		if (!report.problem && report.head !== before) schedule.changed(report.head);
+		return completed(report);
+	}
+
+	/** 쓰기 도중의 기록과 잠금을 중단으로 오인하지 않게 진단 전체를 한 차례에 읽는다. 복구나 반영 재개는 하지 않는다. */
+	const readReview = createReviewReader((tx) => inWriteQueue(async () => {
+		const lock = lockMessage(target);
+		if (lock || landing.interrupted()) return blocked(lock);
+		return diagnose(tx, options.testResources);
+	}));
+
+	/** 외부 수정은 같은 HEAD와 모든 경로·모드·바이트가 확인한 판에 맞을 때만 처리한다. */
+	const review = async (request: Request) => {
+		if (request.method === 'GET' || request.method === 'HEAD') {
+			const tx = await startup;
+			if (tx) return readReview(tx);
+			const info = tx === null ? notice('disabled', disabledMessage) : blocked(lockMessage(target));
+			return Response.json(info.body, { headers: responseHeaders() });
+		}
+		if (request.method !== 'POST') return refused(405, '허용하지 않는 요청입니다.');
+		const input = await conditionalJson(request, 1024, options.localOrigin);
+		if (input instanceof Response) return input;
+		const action = reviewAction(input.text);
+		if (action === null) return refused(400, '변경 처리 방법을 확인해 주세요.');
+		return write(async (tx) => {
+			const current = await tx.inspect();
+			if (reviewTag(current, options.testResources) !== input.tag) return stale();
+			const result = await tx.resolveExternal({
+				expected: current.head, changes: current.changes, action, message: '허브 밖에서 변경한 내용 반영', validate
+			});
+			return saved(current.head, result);
+		});
+	};
+
+	/** 현재 커밋에서만 읽는다. 다른 파일만 갱신된 경우에는 그 최신 커밋 위에 저장한다. */
+	const testResource = async (request: Request, id: string) => {
+		const path = options.testResources && testPath(id);
+		if (!path) return refused(404, '파일을 찾지 못했습니다.');
+		if (request.method === 'GET' || request.method === 'HEAD') {
+			const tx = await startup;
+			if (tx === undefined) return uncertain();
+			if (tx === null) return readOnly();
+			return tx.read(path).then(({ bytes }) => testFile(bytes)).catch(uncertain);
+		}
+		if (request.method !== 'PUT') return refused(405, '허용하지 않는 요청입니다.');
+		const input = await conditionalJson(request, TEST_FILE_LIMIT, options.localOrigin);
+		if (input instanceof Response) return input;
+		const title = singleStringField(input.text, 'title');
+		if (title === null) return refused(400, '제목 하나를 입력해 주세요.');
+		return write(async (tx, recovery) => {
+			if (recovery.problem !== null) return paused();
+			const current = await tx.read(path);
+			if (current.bytes === null || fileTag(current.bytes) !== input.tag) return stale();
+			if (!title.trim()) return invalid();
+			return saved(current.head, await tx.save({
+				expected: current.head, changes: [{ path, bytes: input.bytes }], message: '시험 자료 저장', validate
+			}));
+		});
+	};
+
+	const close = async () => {
+		await ready;
+		await Promise.all([schedule.close(), experiments?.close(), cleanup?.close()]);
+	};
+	const cleanupOnce = async () => {
+		await ready;
+		return cleanup ? cleanup.runOnce() : 'skipped' as const;
+	};
+	return { ready, review, testResource, commandVersion, land, experiment, transfer, drop, sync, cleanupOnce, startPublication, close };
+}

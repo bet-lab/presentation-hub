@@ -3,7 +3,7 @@ import { join, sep } from 'node:path';
 import { resolveLinkInsideSync } from '../../platform/resolve-link.server.ts';
 import { ContentPackageFile, TrackedPath } from './generation.values.ts';
 import type { BuildRequestJson, FontNoticeFolderJson, SourcePinJson } from './generation.wire.ts';
-import { scenePathKey, sourceLinkTarget, sourceStamp } from './scene-source.server.ts';
+import { readSource, scenePathKey, sourceLinkTarget, sourceStamp } from './scene-source.server.ts';
 import { themeChanges, themeTargets } from './theme-links-watch.server.ts';
 import { isFontNotice } from './theme-notices.server.ts';
 import type { WatchChangeJson } from './watch.server.ts';
@@ -65,8 +65,7 @@ function originals(root: string, base: WatchChangeJson['base']) {
 		const info = present(() => lstatSync(folder, { throwIfNoEntry: false }));
 		if (!info) continue;
 		if (info.isSymbolicLink()) {
-			if (top === 'scenes') continue;
-			files.set(top, 'invalid');
+			if (top === 'themes') files.set(top, 'invalid');
 			continue;
 		}
 		const actual = present(() => realpathSync.native(folder));
@@ -103,13 +102,50 @@ function originals(root: string, base: WatchChangeJson['base']) {
 	return files;
 }
 
-/** 직전 훑기가 아니라 빌더가 실제로 연 파일을 기준으로 한다. 사라진 경로와 새 경로도 감시와 같은 판정을 거친다. */
-export function sourceChanges(roots: BuildRequestJson, pins: SourcePinJson[]) {
-	const scopes = [
+function sourceRoots(roots: BuildRequestJson) {
+	return [
 		{ base: 'hub-src', root: join(roots.hubRoot, 'src') },
 		{ base: 'content', root: roots.contentRoot }
 	] as const;
-	const sources = scopes.map(({ base, root }) => {
+}
+
+/** 경로를 열거나 읽던 중 외부에서 파일을 바꿨다면 감시에 넘긴다. 같은 파일의 입출력 장애는 복구가 필요하다. */
+export async function readLiveSource(path: string, follow = false) {
+	try {
+		return await readSource(path, follow);
+	} catch (cause) {
+		if (cause instanceof Error && 'code' in cause &&
+			(cause.code === 'ENOENT' || cause.code === 'ENOTDIR' || cause.code === 'ELOOP' || cause.code === 'ESTALE')) return null;
+		throw cause;
+	}
+}
+
+/** 검증 사본의 inode는 라이브에서 쓸 수 없다. 실제 뿌리에서 찾은 경로만 열고, 빌더가 읽은 바이트와 같을 때만 새 상태를 남긴다. */
+export async function liveSourcePins(roots: BuildRequestJson, pins: SourcePinJson[]): Promise<SourcePinJson[] | null> {
+	const live: SourcePinJson[] = [];
+	for (const { base, root } of sourceRoots(roots)) {
+		const fixed = new Map(pins.filter(([from]) => from === base).map((pin) => [pin[1], pin]));
+		const current = originals(root, base);
+		if (current.size !== fixed.size) return null;
+		for (const [name, stamp] of current) {
+			const pin = fixed.get(name);
+			if (!pin) return null;
+			if (stamp.startsWith('link:')) {
+				if (stamp !== pin[2]) return null;
+				live.push([base, name, stamp]);
+			} else {
+				const from = await readLiveSource(join(root, name), ContentPackageFile.WATCHED.some((file) => file.name === name));
+				if (!from || from.stamp !== stamp || from.digest !== pin[3]) return null;
+				live.push([base, name, stamp, from.digest]);
+			}
+		}
+	}
+	return live.length === pins.length ? live : null;
+}
+
+/** 직전 훑기가 아니라 빌더가 실제로 연 파일을 기준으로 한다. 사라진 경로와 새 경로도 감시와 같은 판정을 거친다. */
+export function sourceChanges(roots: BuildRequestJson, pins: SourcePinJson[]) {
+	const sources = sourceRoots(roots).map(({ base, root }) => {
 		const fixed = new Map<string, string>();
 		for (const [from, path, stamp] of pins) if (from === base) fixed.set(path, stamp);
 		return { base, root, fixed, links: themeTargets(fixed) };

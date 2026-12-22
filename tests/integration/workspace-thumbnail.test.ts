@@ -1,9 +1,9 @@
 import { getEventListeners } from 'node:events';
+import { dirname, join } from 'node:path';
 import { setImmediate, setTimeout as delay } from 'node:timers/promises';
 import { isHttpError } from '@sveltejs/kit';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
-import { compose, type HubApp } from '../../src/apps/hub-server/compose.ts';
-import type { Generations } from '../../src/slices/stage-build/watch.server.ts';
+import { startHub, type HubApp } from '../../src/apps/hub-server/compose.ts';
 import { listWorktrees } from '../../src/slices/workspaces/worktrees.server.ts';
 import { contentRepo, type ContentRepo } from '../helpers/content-repo.ts';
 
@@ -12,15 +12,25 @@ vi.mock('../../src/slices/workspaces/worktrees.server.ts', async (load) => {
 	const original = await load<typeof import('../../src/slices/workspaces/worktrees.server.ts')>();
 	return { ...original, listWorktrees: vi.fn(original.listWorktrees) };
 });
-vi.mock('../../src/slices/stage-build/watch.server.ts', () => ({
-	createGenerations: (): Generations => ({
-		current: async () => ({ generation: null, lastBuild: null }),
+vi.mock('../../src/slices/stage-build/watch.server.ts', () => {
+	const snapshot = () => ({ generation: null, lastBuild: null });
+	const createGenerations = () => ({
+		current: async () => snapshot(),
 		file: async () => new Response(null, { status: 404 }),
 		idle: async () => {}, confirmSources: () => true,
 		rebuild: () => {},
+		suspend: async () => {},
+		restart: () => {},
 		close: async () => {}
-	})
-}));
+	});
+	return {
+		createGenerations,
+		createGenerationWatch: () => ({
+			generations: createGenerations(), snapshot,
+			pause: async () => {}, checkpoint: () => {}, resume: () => {}, adopt: vi.fn(), sourcesFor: vi.fn()
+		})
+	} satisfies typeof import('../../src/slices/stage-build/watch.server.ts');
+});
 const { started, stopped, current } = vi.hoisted(() => ({
 	started: vi.fn(), stopped: vi.fn(), current: vi.fn()
 }));
@@ -29,8 +39,14 @@ vi.mock('../../src/slices/stage-build/generation-pool.server.ts', async (load) =
 	return {
 		createGenerationPool: (...args: Parameters<typeof original.createGenerationPool>) => {
 			const pool = original.createGenerationPool(...args);
+			// 그림은 세대와 같은 판의 덱을 함께 읽는다. 실제 읽기에 들어가기 직전에서 기다린다.
+			const read: typeof pool.read = async (o, use) => {
+				await current(o.name);
+				return pool.read(o, use);
+			};
 			return {
 				...pool,
+				read,
 				async start(o: { name: string; contentRoot: string }) {
 					const result = await pool.start(o);
 					await started(o.name);
@@ -51,16 +67,35 @@ vi.mock('../../src/slices/stage-build/generation-pool.server.ts', async (load) =
 
 let content: ContentRepo;
 let hub: HubApp;
+
+async function openHub(limit: string) {
+	const home = dirname(content.root);
+	hub = await startHub({
+		PRESENTATION_CONTENT: content.root, HUB_WATCH_LIMIT: limit,
+		HUB_CACHE_DIR: join(home, 'cache'), HUB_DATA_DIR: join(home, 'data')
+	}, false);
+	// 실제 서버처럼 시작 복구를 마치고, 라이브의 첫 목록 조회까지 끝낸 뒤 작업 공간의 취소·종료만 잰다.
+	await hub.decks();
+}
+
 beforeAll(async () => {
 	content = await contentRepo();
 	for (const name of ['a', 'b', 'c']) await content.addWorktree(name, name);
 });
 afterAll(() => content.cleanup());
-beforeEach(() => {
+beforeEach(async () => {
 	vi.resetAllMocks();
-	hub = compose({ PRESENTATION_CONTENT: content.root, HUB_WATCH_LIMIT: '1' });
+	vi.stubEnv('HOME', dirname(content.root));
+	vi.stubEnv('XDG_CONFIG_HOME', dirname(content.root));
+	await openHub('1');
 });
-afterEach(() => hub.close());
+afterEach(async () => {
+	try {
+		await hub.close();
+	} finally {
+		vi.unstubAllEnvs();
+	}
+});
 
 function pause() {
 	const entered = Promise.withResolvers<void>();
@@ -185,7 +220,7 @@ it.each(changes)('감시 $phase 도중 $action 시 진행하던 변경을 정리
 
 it('열어 둔 작업 공간을 다시 열다 취소해도 감시와 마지막으로 연 차례를 유지한다', async () => {
 	await hub.close();
-	hub = compose({ PRESENTATION_CONTENT: content.root, HUB_WATCH_LIMIT: '2' });
+	await openHub('2');
 	await hub.workspaceHome('a');
 	await hub.workspaceHome('b');
 	const scan = pauseScan();

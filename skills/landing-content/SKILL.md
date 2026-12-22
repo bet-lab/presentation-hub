@@ -1,0 +1,96 @@
+---
+name: presentation-hub-landing-content
+description: Use when starting, saving, checking, sharing, landing, archiving or restoring Presentation Hub experiments, importing media, syncing devices, resolving conflicts or diagnosing an interrupted write in a content checkout.
+---
+
+# Edit content and land an experiment
+
+The default hub address serves the content repository's live `main`. Leave its files untouched. Identify who manages your worktree before editing.
+
+| Worktree | Who saves changes |
+| --- | --- |
+| Managed experiment returned by `hub try` | Edit files in the returned folder. The hub handles staging, commits and branch changes. |
+| Worktree you created yourself | You edit and commit. **Only committed changes land.** A preview may include unsaved files. |
+
+## Choose a server
+
+Use the same CLI version as the hub server. Check `hub --help`. If the command is unavailable, run the built hub's `build/hub.js` with Node from your current directory. Without a branch argument the CLI still infers the experiment from that directory.
+
+The CLI checks `--server`, then `HUB_SERVER`, then `http://127.0.0.1:3000`. Worktree and transfer commands require the local hub's HTTP address on `127.0.0.1`. For port 4100, run `hub --server http://127.0.0.1:4100 try forum-2026` and keep using that address. Omit credentials and page paths. Start the server with `HOST=127.0.0.1` and the chosen `PORT`, leaving `ORIGIN` unset. Stop if the server is unavailable or its version differs.
+
+## Work in a managed experiment
+
+1. Run `hub try forum-2026`. Use up to 64 lowercase letters and digits in groups separated by single hyphens. The name `main` is reserved. On first use a shared name starts at the tracked commit. Choose an unused name to start fresh. You can resume a managed experiment when it is clean or resolving conflicts. Choose another name if a manual worktree already uses it.
+2. Enter the printed folder and open the reported preview URL. The hub prepares dependencies, types and skill links. Adding missing ignore rules or `tsconfig.json` settings may create a setup commit.
+3. Edit the files. For a new deck, run `hub deck new forum` and fill the empty segment list in `decks/forum/deck.json`. Existing folders are protected. By default the hub saves five seconds after the last edit. Run `hub save` to save immediately.
+4. Use `hub status` to check `HEAD`, pending changes, the preview URL, build errors and unresolved conflicts. Edits during a save wait for the next one. `hub scenes` and `hub themes` report the last saved scene variants, props, beat counts and theme status as JSON. Save before querying recent edits.
+5. Run `hub check` and capture the first stop with `hub shot forum 0`. The stop index starts at zero and defaults to zero. Each command saves pending changes first and works from that commit. Compare the printed commit IDs and inspect the PNG. A failed check leaves the commit intact. `hub pdf forum --out talk.pdf` builds a PDF directly from the current files. Prefix filenames starting with a dash as in `--out ./-talk.pdf`.
+6. Run `hub land` from the worktree. It saves remaining changes and checks the candidate merged with live. The candidate can fail even after a successful experiment check.
+
+## Add media
+
+1. In the file-editing experiment from `hub try`, confirm save and conflict status with `hub status`. Use `hub save` first to keep unrelated edits separate.
+2. Pass one or more files to `hub media add cover.png clip.mp4`. Video requires `ffmpeg`. The local command imports originals and derivatives. The server verifies metadata and relationship files and saves them with any pending edits. Original filenames appear in the commit message.
+3. Copy the returned original `media:<sha256>` into the deck or scene preview and run `hub check`. Importing alone leaves the deck unchanged.
+4. After an interruption or lost response, check the current commit and retry `hub media add` with the same files in the same order. A different list is rejected. An unfinished import blocks autosave, takeover, catchup, sharing, landing and removal across restarts. Keep all files and records intact.
+
+In a manually linked worktree, run `./.hub/media-add <file>...` at the root. This standalone command writes files without using the server. Managed experiments need the server's save procedure. Never import directly into live.
+
+## Continue on another device
+
+Use each device's own hub. Both need the same content remote and media store configured for transfers. Keep device paths and remote addresses out of content files.
+
+1. In your managed file-editing experiment on the sending device, run `hub share`. It saves remaining changes, uploads media first and shares that commit. Unshared experiments stay local. Repeat when you want to share a later change.
+2. On the receiving device, run `hub sync` from any folder to sync live. Run `hub shared` and inspect `name` and `commit` under `experiments` in the JSON. This command only lists the last tracked experiments. It never refreshes them or creates a worktree.
+3. Once `forum-2026` appears, run `hub try forum-2026`. Opening an absent name may create a new experiment. The first open fetches media and creates a worktree from the tracked commit. An existing local copy takes precedence. Enter the printed folder and compare the commit from `hub status`.
+
+By default live sync runs five seconds after a change and every five minutes otherwise. The live header shows the last success and any reason for stopping. Sync now and `hub sync` join an active run.
+
+- **Conflict.** Open the named experiment with `hub try <name>`, resolve conflicts below and land it with `hub land`. Sync stays paused until that experiment lands.
+- **Fetch, validation or storage failure.** Fix the cause and run sync manually. If live writes are restricted, check review and recovery first. Local saving and landing can continue when only the remote is unavailable.
+- **Upload failure.** Local commits remain. Ordinary live push failures retry next cycle. For a failed experiment share, inspect the rejection and commit before running `hub share` again in that experiment. Never blindly replay an uncertain request or overwrite the remote.
+
+## Resolve conflicts
+
+In a managed worktree, `hub catchup` saves first and merges current live into the experiment. On conflict it exits with code 1 and lists unresolved paths. Autosave and watched builds pause. Creating decks and landing are blocked.
+
+Preview windows and list thumbnails keep the pre-catchup deck. If a restart or watch eviction loses the previous generation, requests return 503. Continue with `hub status` in the worktree. Use the same `hub try <name>` to take it over again if needed.
+
+1. Use paths relative to the worktree root. Remove text conflict markers, edit the file and run `hub resolve decks/forum/deck.json`. Use `--force` only to keep markers intentionally.
+2. To take one side unchanged, use `hub resolve <path> --ours` for the experiment or `--theirs` for the original live side. Resolve deletions, binaries and renames individually. Resolve again after further edits.
+3. With zero unresolved paths, use `hub save` to create a merge with the original two parents. Check and land again. To discard resolution edits and restore the pre-catchup experiment, use `hub catchup --abort`.
+4. If the index or records changed unexpectedly, preserve them and the worktree. Verify the experiment and server address and contact the operator. Avoid forced commits and manual record deletion.
+
+## Choose the landing target
+
+- Run `hub land` inside a linked worktree on the same device, including from a subdirectory. The hub compares both the repository and experiment commit.
+- Outside the worktree, use a name as in `hub land study/charts`. **A named branch selects the server's branch.** Verify it points to the intended commit. On a tailnet specify both the hub HTTPS address (`*.ts.net`) and the experiment name. This command cannot transfer local files or commits from another device.
+
+## Check the result
+
+| Result | Follow-up |
+| --- | --- |
+| Landed or already included | Verify the reported live `HEAD`. An included experiment needs no further publication. |
+| Server unavailable or version mismatch | Check the running server, address and versions. The CLI stops before sending a landing request. |
+| Repository or commit mismatch | Compare the worktree's repository and latest commit with the server. Keep the checkout checks in place. |
+| Merge or validation failed | Use `hub catchup` or fix `hub check` errors. For a manual worktree resolve conflicts with live, commit the intended changes and use `./.hub/check` for dependencies, lockfile, scenes, themes, types and media. Follow the deck authoring skill for structure and scene props. Confirm the corrected commit before retrying. |
+| Write permission lost while creating an experiment | Preserve the folder and branch and contact the operator. Wait for takeover to finish before editing. `hub try` cannot reinstall shared hooks. |
+| Editor or write permission changed | Keep the worktree, unsaved files, hooks, write markers and interruption records. Preserve `hub-catchup.json` and `hub-restore` in the experiment's Git directory during interrupted catchup. Once the operator verifies registration, hooks and editor identity, compare the saved commit and pending changes with `hub status`. |
+| Experiment command result unknown | Check the commit, unsaved changes and unresolved paths with `hub status`. If takeover did not return a folder, confirm the server and experiment name. |
+| Files changed after the commit moved but before publication | Avoid repeating the landing command. Check live `HEAD` and review subsequent changes in the deck list. |
+| External live edits or interrupted write | Check review status in the live deck list. Preserve unreviewed changes and interruption records. |
+| Landing response missing after five minutes or outcome unknown | **Never retry automatically.** The branch may already have moved. Check live `HEAD` and recovery status first. Fix the cause, confirm the expected experiment commit and repeat the same `hub land` to run recovery first. Reads alone cannot recover a write. If startup recovery was blocked, fix the cause and restart the server. |
+
+After landing, an open live deck list updates. A running presentation keeps its original version. Open a new presentation from the list to inspect the change. If using presenter view, finish the talk and reopen both windows together.
+
+## Archive and restore an experiment
+
+Dropping a managed experiment removes this device's worktree. Stop after `hub land` if you only intend to publish. Manual worktrees are outside this procedure.
+
+1. Stop all editors and writers. A late write can miss the archive. Save any needed ignored files separately. Finish catchup and media imports first. Land any experiment created to resolve a sync conflict.
+2. Run `hub drop forum-2026 --preview` on the hub device. Inside the managed worktree you can omit the name. Check the writer, remaining changed paths, number of commits outside live and shared commit. Stop on any mismatch.
+3. **For local removal only**, run `hub drop forum-2026` and type the confirmed name. For a noninteractive run use `hub drop forum-2026 --confirm <token>` with the reviewed token. Repeat the preview if a save changes the token.
+4. **Only after separate approval to delete the shared branch**, replace step 3 with `hub drop forum-2026 --confirm <token> --delete-remote <remote-commit>`. Use the full remote commit from the preview. The command exits with code 1 even if only remote deletion failed after local archival. Remote media remain intact. Never repeat a deletion after losing the response.
+5. From outside the worktree, run `hub restore` against the same server to list archives. Use the exact `hub restore <archive-ref> <archive-commit>` from the list. Restoration never overwrites another experiment. Take over the restored copy with `hub try forum-2026` and run `hub status` in the printed folder.
+
+Archives become eligible for automatic cleanup after 30 days. Check cleanup history in the live header for actual removal times and items on this device. For interrupted or missing archives, preserve the folder and records and contact the operator.
