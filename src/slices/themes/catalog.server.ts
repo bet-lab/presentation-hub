@@ -19,10 +19,13 @@ function themeInputs(files: readonly ThemeFile[], issues: ThemeIssue[]) {
 	const metadata = new Map<string, ThemeFile>();
 	for (const file of files) {
 		const { path } = file;
-		const [root, id, name, ...rest] = path.split('/');
-		if (path === 'themes/.gitkeep') continue;
-		if (root !== 'themes' || !ThemeId.parse(id) || !name || path.includes('\\') || path.includes('\0') ||
-			[name, ...rest].some((part) => !part || part === '.' || part === '..')) {
+		const parts = path.split('/');
+		const [root, id, name, ...rest] = parts;
+		const safe = root === 'themes' && !path.includes('\\') && !path.includes('\0') &&
+			parts.every((part) => part && part !== '.' && part !== '..');
+		// 뿌리의 안내 파일과 숨김·초안 폴더는 빌더가 테마로 고르지 않는다. 링크 검사는 이보다 앞선다.
+		if (safe && id && (/^[._]/.test(id) || (!name && !/^theme\.(css|json)$/i.test(id)))) continue;
+		if (!safe || !ThemeId.parse(id) || !name) {
 			issues.push(issue(path, '', 'theme-path', '테마 폴더와 파일 경로를 확인한다'));
 			continue;
 		}
