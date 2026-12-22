@@ -6,11 +6,13 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { gitText } from '../../src/platform/git.server.ts';
 import { inWriteQueue } from '../../src/platform/write-queue.server.ts';
 import {
-	dropExperiment, dropPending, inspectDrop, protectedDropRefs, readDropArchive, recoverDrops, restoreDrop, type DropPorts
+	dropExperiment, dropPending, inspectDrop, pendingReason, protectedDropRefs, readDropArchive, recoverDrops, restoreDrop,
+	type DropPorts
 } from '../../src/slices/content-landing/drop.server.ts';
 import { createExperimentOwner, prepareWriter } from '../../src/slices/content-landing/index.server.ts';
+import { ensureInstalled } from '../../src/slices/stage-build/index.server.ts';
 import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
-import { HUB, tempDir } from '../helpers/build.ts';
+import { HUB, quietLog, tempDir } from '../helpers/build.ts';
 
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -53,7 +55,17 @@ async function setup(format = 'sha1') {
 	const inspect = () => inWriteQueue(() => inspectDrop(live, name, ports));
 	const drop = (token: string) => inWriteQueue(() => dropExperiment(live, name, token, ports));
 	const restart = () => inWriteQueue(() => recoverDrops(live, ports));
-	return { live, owner, tree, git, name, events, ports, inspect, drop, restart };
+	return { dir, hubRoot, live, owner, tree, git, name, events, ports, inspect, drop, restart };
+}
+
+/** 무시되는 폴더에 그곳에만 커밋이 있는 저장소를 둔다. 이름으로는 저장소인지 알 수 없다. */
+async function independent(root: string, folder: string) {
+	const nested = join(root, 'data.cache', folder);
+	await gitText(root, ['init', '--bare', '-b', 'main', nested]);
+	const tree = await gitText(nested, ['hash-object', '-w', '-t', 'tree', '/dev/null']);
+	const commit = await gitText(nested, ['commit-tree', tree, '-m', '여기에만 있는 커밋']);
+	await gitText(nested, ['update-ref', 'refs/heads/main', commit]);
+	return { nested, commit };
 }
 
 it.each(['sha1', 'sha256'])('보관과 되살리기가 변경·실행 권한·삭제를 지키고 무시 파일을 제외한다 (%s)', async (format) => {
@@ -335,6 +347,49 @@ it.each(['ref', 'branch', 'path', 'moved-only', 'journal', 'registration', 'nest
 	else expect(await git('rev-parse', ref + '^')).toBe(head);
 });
 
+it.each(['work.git', 'notes', 'broken'])('무시된 폴더의 bare 저장소 %s를 미리보기부터 알리고 밖으로 옮긴 뒤에만 버린다', async (folder) => {
+	const { dir, tree, live, name, ports, events, inspect, drop } = await setup();
+	const { token } = await inspect();
+	const { nested, commit } = await independent(tree.root, folder);
+	// HEAD를 잃어 Git이 열지 못하는 저장소에도 커밋은 남아 있다.
+	if (folder === 'broken') await unlink(join(nested, 'HEAD'));
+	await expect(inspect()).rejects.toThrow('data.cache/' + folder);
+	await expect(drop(token)).rejects.toThrow('data.cache/' + folder);
+	expect(dropPending(live, name)).toBe(false);
+	expect(events).toEqual([]);
+	const outside = join(dir, folder);
+	await rename(nested, outside);
+	const { pause } = ports;
+	ports.pause = async (tree) => {
+		await pause(tree);
+		await independent(tree.root, 'late');
+	};
+	await expect(drop((await inspect()).token)).rejects.toThrow('data.cache/late');
+	expect(events).toEqual(['pause topic', 'track topic']);
+	ports.pause = pause;
+	await rename(join(tree.root, 'data.cache/late'), join(dir, 'late'));
+	expect((await drop((await inspect()).token)).name).toBe(name);
+	if (folder !== 'broken') expect(await gitText(outside, ['rev-parse', 'main'])).toBe(commit);
+});
+
+it('이동한 뒤 생긴 bare 저장소도 삭제 직전에 찾고 밖으로 옮긴 다음 재시작하면 보관을 마친다', async () => {
+	const { dir, live, name, ports, inspect, drop, restart } = await setup();
+	let made: Awaited<ReturnType<typeof independent>> | undefined;
+	ports.progress = async (at, moved) => {
+		if (at === 'verified') made ??= await independent(moved, 'notes');
+	};
+	await expect(drop((await inspect()).token)).rejects.toThrow('data.cache/notes');
+	if (!made) throw new Error('저장소를 만들기 전에 멈췄다');
+	expect(await restart()).toEqual({ pending: [name], archived: [] });
+	expect(await pendingReason(live, name)).toMatch(/\.hub-drop-[a-f0-9]{32}.*data\.cache\/notes.*다시 시작/);
+	expect(await gitText(made.nested, ['rev-parse', 'main'])).toBe(made.commit);
+	await rename(made.nested, join(dir, 'notes'));
+	expect(await pendingReason(live, name)).toBe(null);
+	expect((await restart()).archived).toMatchObject([{ name }]);
+	expect(dropPending(live, name)).toBe(false);
+	expect(await gitText(join(dir, 'notes'), ['rev-parse', 'main'])).toBe(made.commit);
+});
+
 it('삭제를 시작한 뒤 사라진 파일을 새 편집으로 커밋하지 않는다', async () => {
 	const { tree, ports, live, name, inspect, drop, restart, git } = await setup();
 	const lock = join(tree.gitDir, 'locked');
@@ -368,4 +423,35 @@ it('관리 등록이 없는 작업 공간에는 새 표시를 설치하지 않�
 	await expect(readFile(marker)).rejects.toMatchObject({ code: 'ENOENT' });
 	expect(await readFile(join(tree.root, 'deck'), 'utf8')).toBe('처음');
 	expect(events).toEqual([]);
+});
+
+it.each([
+	['닫지 않은 선언', '{"half":'],
+	['잠금 파일과 다른 선언', JSON.stringify({ private: true, dependencies: { 'd3-interpolate': '3.0.1' } })]
+])('편집 도중의 package.json(%s)도 원문 그대로 되살려 이어받고 다시 복원해도 그 뒤의 편집을 덮지 않는다', async (_, manifest) => {
+	vi.stubEnv('pnpm_config_offline', 'true');
+	const { hubRoot, tree, live, name, ports, inspect, drop } = await setup();
+	const file = join(tree.root, 'package.json');
+	await copyFile(join(HUB, 'examples/content/pnpm-lock.yaml'), join(tree.root, 'pnpm-lock.yaml'));
+	await writeFile(file, manifest);
+	const { ref, commit } = await drop((await inspect()).token);
+	const installs: boolean[] = [];
+	const owner = createExperimentOwner(hubRoot, {
+		readCheckout, resolving: async () => false,
+		prepare: async (root) => {
+			const installed = (await ensureInstalled(root, root, quietLog, true)) === null;
+			installs.push(installed);
+			return installed;
+		}
+	});
+	const restore = () => inWriteQueue(() => restoreDrop(live, ref, commit, { ...ports, createShared: owner.createShared }));
+	expect((await restore()).owner).toBe('hub');
+	expect(installs).toEqual([false]);
+	expect(await readFile(file, 'utf8')).toBe(manifest);
+	expect(await gitText(tree.root, ['status', '--porcelain'])).toBe('');
+	expect(await inWriteQueue(() => owner.take(live, name))).toMatchObject({ name, owner: 'files' });
+	await writeFile(file, '{"private":true}');
+	await expect(restore()).rejects.toThrow();
+	expect(await readFile(file, 'utf8')).toBe('{"private":true}');
+	expect((await inspect()).changes).toEqual(['package.json']);
 });

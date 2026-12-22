@@ -12,7 +12,7 @@ import type { LandCommandJson } from './command.wire.ts';
 import { MEDIA_UNFINISHED as adding } from './experiment-media-files.server.ts';
 import { mediaPending, runExperimentMedia, type MediaCommand, type ExperimentMediaPorts } from './experiment-media.server.ts';
 import { listShared, openShared, type SharedRef, type SyncMedia } from './sync-flow.server.ts';
-import { createExperimentOwner, type ManagedExperiment } from './experiment-owner.server.ts';
+import { createExperimentOwner, experimentRefusal, type ManagedExperiment } from './experiment-owner.server.ts';
 import { reject, reply } from './experiment-request.server.ts';
 import { saveExperiment } from './experiment-save.server.ts';
 import { createExperimentWatch } from './experiment-watch.server.ts';
@@ -178,9 +178,13 @@ export function createExperimentService(
 			const target = { live, remote: source.remote };
 			const tip = (await listShared(target)).find((item) => item.name === name);
 			if (tip) {
-				const install = async ({ commit }: SharedRef) => track(await owner.createShared(live, name, commit));
+				let refusal: string | null = null;
+				const install = async ({ commit }: SharedRef) => track(await owner.createShared(live, name, commit).catch((error) => {
+					refusal = experimentRefusal(error);
+					throw error;
+				}));
 				const opened = await openShared(target, tip, source.media, install, previous ? install : undefined);
-				if (opened.state !== 'synced') return reject('shared', '공유 실험의 커밋과 매체를 확인한 뒤 다시 여세요.');
+				if (opened.state !== 'synced') return reject('shared', refusal ?? '공유 실험의 커밋과 매체를 확인한 뒤 다시 여세요.');
 			}
 		}
 		if (previous && !('message' in previous)) {
@@ -270,7 +274,11 @@ export function createExperimentService(
 	async function conflict(live: WriterCheckout, commit: string) {
 		// 충돌 실험은 소유 포트에서 이름을 고른다. 이동 중인 이름을 새로 받지 않는다.
 		if (protectedDropRefs(live).size) throw new Error(dropping);
-		const tree = await owner.createConflict(live, commit);
+		const tree = await owner.createConflict(live, commit).catch((error) => {
+			// 동기화 보고서는 까닭을 싣지 않으므로 옮길 폴더와 명령은 서버 로그로만 알린다.
+			console.error(experimentRefusal(error) ?? '충돌을 풀 실험을 준비하지 못했습니다.');
+			throw error;
+		});
 		await track(tree);
 		return tree.name;
 	}

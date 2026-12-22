@@ -9,7 +9,7 @@ import {
 	archiveCandidate, capture, publishArchive, readDropArchive, releaseBranch, tip, verifyAttempt, verifyObjects, type DropArchive
 } from './drop-archive.server.ts';
 import {
-	adminName, bindLive, checkNested, confirmMoved, idle, leftoverAdmin, movedSite, originalTree, registration
+	adminName, bindLive, checkNested, confirmMoved, idle, leftoverAdmin, movedSite, nestedFolder, originalTree, registration
 } from './drop-checkout.server.ts';
 import {
 	changed, clearDrop, digest, dropPending, exists, expectDrop, loadDrop, locations, pendingNames, saveDrop, trashRef, type DropRecord
@@ -23,7 +23,7 @@ import { ObjectName } from './write.values.ts';
 import type { WriterCheckout } from './writer-guard.server.ts';
 
 export { dropPending, protectedDropRefs } from './drop-journal.server.ts';
-export { readDropArchive, type DropArchive };
+export { nestedFolder, readDropArchive, type DropArchive };
 
 type Boundary = 'recorded' | 'moved' | 'candidate' | 'published' | 'verified' | 'removed' | 'branch' | 'owner';
 export type DropPorts = {
@@ -67,6 +67,8 @@ async function inspect(target: WriterCheckout, tree: ManagedExperiment) {
 	const token = digest(JSON.stringify([raw, summary, changes.map((path) => disk.tree.get(path))]));
 	if ((await readHead(site)).text !== commit || (await readHead(live)).text !== main ||
 		confirmDropOwner(live, site, tree) !== raw || dropPending(target, name)) throw changed();
+	// 무시된 폴더는 변경 목록에 없으므로 버리기를 확인하기 전에 알린다.
+	checkNested(tree.root);
 	idle(site, tree.root);
 	return { live, site, raw, preview: { ...summary, token } };
 }
@@ -111,7 +113,6 @@ export async function dropExperiment(target: WriterCheckout, name: string, token
 			};
 			const { original, moved } = locations(live, record);
 			if (exists(moved)) throw changed();
-			checkNested(original);
 			saveDrop(live, null, record);
 			resume = false;
 			await ports.progress?.('recorded', moved, trashRef(record));
@@ -231,6 +232,21 @@ async function finish(live: Checkout, initial: DropRecord, ports: DropPorts) {
 	return archived;
 }
 
+/** 이동한 폴더에서 사용자가 옮겨야 할 폴더를 찾는다. 다른 까닭으로 멈췄으면 null이다. */
+export async function pendingReason(target: WriterCheckout, name: string): Promise<string | null> {
+	const live = await bindLive(target);
+	const { moved } = locations(live, loadDrop(live, name));
+	try {
+		if (exists(moved)) checkNested(moved);
+		return null;
+	} catch (error) {
+		const folder = nestedFolder(error);
+		if (folder === null) throw error;
+		return '실험을 지우기 전에 다른 Git 저장소이거나 읽을 수 없는 폴더를 찾아 멈췄습니다. ' +
+			JSON.stringify(join(moved, folder)) + ' 폴더를 작업 사본 밖으로 옮긴 뒤 허브 서버를 다시 시작하면 보관을 마칩니다.';
+	}
+}
+
 /** 서버 시작 시 관리 실험의 감시와 자동 저장을 시작하기 전에 호출한다. 한 기록의 실패가 다른 복구를 막지 않는다. */
 export function recoverDrops(target: WriterCheckout, ports: DropPorts) {
 	return writeInTurn(async () => {
@@ -247,6 +263,8 @@ export function recoverDrops(target: WriterCheckout, ports: DropPorts) {
 				}
 			} catch {
 				pending.push(name);
+				const reason = await pendingReason(target, name).catch(() => null);
+				if (reason) console.error(reason);
 			}
 		}
 		return { pending, archived };
