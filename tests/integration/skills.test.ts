@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { readLibrary, readLibraryFolder, themeApi } from '../../src/apps/library.server.ts';
 import { formatDeck } from '../../src/slices/deck-editing/index.server.ts';
 import { openDeck } from '../../src/apps/decks.server.ts';
+import { readPosition } from '../../src/slices/hub-shell/editor-entry.client.ts';
 import { checkReference, formatReference, parseReference } from '../../src/slices/requests/index.ts';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
 import { buildGeneration, sceneMetasOf } from '../../src/slices/stage-build/index.server.ts';
@@ -240,6 +241,12 @@ describe('스킬의 글과 예제', () => {
 				generation: { dir: built.dir, manifest: built.manifest, themeErrors: built.themeErrors },
 				lastBuild: null
 			});
+			const linked = await contentLink(root);
+			expect(linked.code, linked.output).toBe(0);
+			for (const home of SKILL_HOMES) {
+				const entry = join(root, home, 'presentation-hub-authoring-decks', 'SKILL.md');
+				expect(await readFile(entry, 'utf8'), home).toBe(text);
+			}
 			for (const block of decks) {
 				const id: unknown = JSON.parse(block).id;
 				expect(typeof id).toBe('string');
@@ -252,6 +259,17 @@ describe('스킬의 글과 예제', () => {
 				const timeline = expandDeck(sent, scenes);
 				if ('errors' in timeline) throw new Error(`timeline 이 예제 덱을 펴지 못했다: ${JSON.stringify(timeline.errors)}`);
 				expect(timeline.stops.map((s) => [s.progress, s.at]), String(id)).toEqual(rows);
+				// 연결한 사용법의 두 주소는 모두 예제 표의 세 번째 자리(첫 조각의 첫 멈춤점)를 연다.
+				const links = [...text.matchAll(/`(\/(?:w\/paper\/)?decks\/[a-z0-9-]+\/edit\?[^`]+)`/g)];
+				expect(links).toHaveLength(2);
+				const stop = timeline.stops[2];
+				const beat = timeline.stops.slice(0, 2).filter((s) => s.segment === stop.segment).length;
+				const expected = { segment: timeline.segments[stop.segment].id, beat };
+				for (const [i, prefix] of ['', '/w/paper'].entries()) {
+					const address = new URL(links[i][1], 'https://example.org');
+					expect(address.pathname).toBe(prefix + '/decks/' + String(id) + '/edit');
+					expect(readPosition(address.search)).toEqual(expected);
+				}
 				// 뒷부분은 앞부분을 이어 가고, 경고가 없다
 				expect(timeline.segments.map((s) => [s.continueFrom, s.warnings]), String(id)).toEqual([
 					[null, []],

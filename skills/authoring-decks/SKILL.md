@@ -9,7 +9,7 @@ description: 발표 허브의 내용 폴더에서 덱 파일(decks/<덱 id>/deck
 
 덱은 발표 하나다. 장면을 쓴 구간을 차례로 늘어놓은 JSON 파일 하나로 적는다. 허브는 덱을 열 때 판을 옮기고, 꼴을 보고, 장면이 선언한 칸과 견주어 검사한다. 이 글은 허브가 덱 파일에 거는 약속이다. 장면을 만드는 법은 장면 작성 스킬(`presentation-hub-authoring-scenes`)에 있다.
 
-**지금 허브가 하는 일과 아직 없는 일.** 허브는 덱을 열거나 편집한 결과를 저장할 때 같은 판독기로 파일 형식과 장면 칸을 확인한다. 재생할 때는 덱을 정지 자리와 기준 시각으로 편다. 플레이어는 받은 덱을 다음 키로 정지 자리 사이를 앞으로 재생하고(멈춤점의 `dur`·`ease` 로 움직인다), 이전·처음·끝 키로는 그 자리의 기준 화면으로 건너뛴다. 구간을 넘을 때는 전환을 그린다. 제 모양으로 그리는 전환은 자르기(`cut`), 페이드(`fade`), 교차(`crossfade`), 밀기(`push`), 확대(`zoom`), 모핑(`morph`), 이어 가기(`continue`)다. 덱이 쪽 틀을 켰으면 구간마다 쪽 번호와 출처 줄을 장면 위에 그린다(아래 「쪽 틀」). 덱은 발표 화면(`/decks/<덱 id>/present`, 아래 「발표 화면」)에서 열고, 발표 화면에서 `P` 로 노트와 다음 화면을 보는 발표자 보기를 연다. 정지 자리마다 한 쪽인 PDF 는 명령 `.hub/pdf` 로 만들고, 오프라인 발표 파일은 `.hub/bake` 로 굽는다(아래 「PDF」와 「오프라인 발표 파일 굽기」). 덱 목록 화면(`/decks/`)은 내용 폴더의 덱을 카드와 표로 보이고 경고와 열리지 않는 까닭을 적지만, 읽기만 한다. 덱 연산과 저장 API는 제공한다. 목록에서 편집 화면으로 들어가는 기능은 아직 없다. 이 글에서 "그린다", "저장한다"로 적은 것 가운데 아직 없는 것은 그것들이 들어올 때 지킬 약속이고, 그 자리마다 그렇게 밝혀 둔다.
+**허브에서 덱을 여는 법.** 허브는 덱을 열거나 편집한 결과를 저장할 때 같은 판독기로 파일 형식과 장면 칸을 확인한다. 재생할 때는 덱을 정지 자리와 기준 시각으로 편다. 플레이어는 받은 덱을 다음 키로 정지 자리 사이를 앞으로 재생하고(멈춤점의 `dur`·`ease` 로 움직인다), 이전·처음·끝 키로는 그 자리의 기준 화면으로 건너뛴다. 구간을 넘을 때는 전환을 그린다. 제 모양으로 그리는 전환은 자르기(`cut`), 페이드(`fade`), 교차(`crossfade`), 밀기(`push`), 확대(`zoom`), 모핑(`morph`), 이어 가기(`continue`)다. 덱이 쪽 틀을 켰으면 구간마다 쪽 번호와 출처 줄을 장면 위에 그린다(아래 「쪽 틀」). 덱은 발표 화면(`/decks/<덱 id>/present`, 아래 「발표 화면」)에서 열고, 발표 화면에서 `P` 로 노트와 다음 화면을 보는 발표자 보기를 연다. 정지 자리마다 한 쪽인 PDF 는 명령 `.hub/pdf` 로 만들고, 오프라인 발표 파일은 `.hub/bake` 로 굽는다(아래 「PDF」와 「오프라인 발표 파일 굽기」).
 
 예제는 이 글 끝의 「예제 덱」이다. 허브의 기본 장면 `title` 과 이 스킬 폴더의 `examples/scenes/steps-path/`(나눠서 쓰는 이어지는 장면)를 쓴다.
 
@@ -536,3 +536,22 @@ plutil -extract EnvironmentVariables.HUB_DATA_DIR raw -o - "$HOME/Library/Launch
 모두 있으면 `매체 검사: 통과(덱 N개가 가리키는 매체 M개)` 한 줄이 나온다.
 
 링크(`.hub/`, 이 스킬의 자리)가 없거나 끊겼으면 허브를 운영하는 사람에게 `pnpm content:link <내용 폴더>` 로 다시 걸어 달라고 한다.
+
+## Edit and verify a deck in the browser
+
+Choose the deck title in the grid or table to open the editor. Use the separate presentation action to play it. In the split-scene example, open `/decks/three-steps/edit?segment=path-first&beat=1` on live or `/w/paper/decks/three-steps/edit?segment=path-first&beat=1` in the `paper` workspace. Both addresses select stop 3. Within a segment, `beat=0` means arrival and `beat=1` means its first authored beat.
+
+- Edit only in a writable live deck or a hub-owned experiment. After `hub try <name>` hands the experiment to a file editor, the browser reads the committed version. Finish file edits and save before returning control to the hub.
+- Drag a segment or focus its handle, press Space, move with Up or Down and press Space again. Escape cancels the move. Undo and redo also save. Wait for `저장됨`, then open a fresh tab and check the saved stop. Reopen the presentation separately to inspect transitions.
+- Choose or drop one file per media field. Press Escape to cancel while the editor reads it. A save accepts up to 64 distinct originals with a combined limit of 128 MiB. The hub verifies the bytes and commits the deck, new metadata and derivative links together. Keep the original `media:<sha256>` reference.
+- For a library asset, review the source and usage terms in `애셋 선택`, then confirm with `넣기`. Opening an asset link alone leaves the deck unchanged. Closing the picker returns focus to its button if the same field is still available.
+- Use adopted themes first. Candidates carry the `후보` label. A retired theme can still render an existing deck but is unavailable for new selections.
+
+### Resolve a changed deck
+
+Another tab or a landed experiment can change the same deck. The editor sends the file’s strong `ETag` in `If-Match`. HTTP 412 means the version you edited has changed. Keep the tab open. Unsaved edits live only in that tab. Compare the outside version in a separate tab before choosing.
+
+- **Reload** (`다시 읽기`) asks for confirmation. Confirming `바깥 판 열기` discards pending edits and starts a new history from the server. Cancel to keep your edits.
+- **Overwrite** (`덮어쓰기`) replaces the entire deck using the latest reviewed file tag. Use it only when the local version should replace the other changes. If the file changes again, review the new conflict before trying again.
+
+If the connection drops, keep editing in the same tab. On reconnect the hub compares the saved text with what it sent and retains later edits. Check the error before using `다시 시도`. After a lost create or duplicate response, look for the new ID in the list before repeating the action.
