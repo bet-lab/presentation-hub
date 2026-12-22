@@ -13,3 +13,4 @@ export {
 	type PreviewGenerationJson, type PreviewTargetJson, type PreviewState, type PreviewResultJson,
 	type PreviewLayoutJson, type PreviewMessageJson, type PreviewReplyJson
 } from './preview.client.ts';
+export type { EditorProps, EditorPosition, EditorCommand } from './editor.client.ts';
