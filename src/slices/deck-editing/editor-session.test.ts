@@ -283,3 +283,31 @@ it('입력 칸, 한글 조합, 팔레트와 사이드바 밖에서만 키를 쓴
 	expect(press(row, { key: 'Delete' })).toBe(true);
 	expect(t.view.deck.segments).toHaveLength(1);
 });
+
+it('선택한 목록 단추는 같은 탭에서 한 번만 초점을 되찾고 먼저 맞춘 초점을 빼앗지 않는다', async () => {
+	const t = tab();
+	await t.open();
+	const root = document.createElement('div');
+	const row = document.createElement('button');
+	row.dataset.segmentId = 'a';
+	row.setAttribute('aria-current', 'true');
+	const other = document.createElement('input');
+	root.append(row, other);
+	document.body.append(root);
+	const bind = () => bindEditorKeys(root, t, vi.fn());
+	const off = bind();
+	row.focus();
+	window.dispatchEvent(new PageTransitionEvent('pagehide'));
+	off();
+	row.blur();
+	const next = bind();
+	expect(document.activeElement).toBe(row);
+	window.dispatchEvent(new PageTransitionEvent('pagehide'));
+	next();
+	other.focus();
+	bind()();
+	expect(document.activeElement).toBe(other);
+	other.blur();
+	bind()();
+	expect(document.activeElement).toBe(document.body);
+});

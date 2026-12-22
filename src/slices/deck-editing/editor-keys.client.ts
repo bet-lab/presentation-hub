@@ -6,11 +6,38 @@ import type { EditorSession } from './editor-session.client.ts';
 const layer = '[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"],[data-slot="command"]';
 const editable = 'input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="textbox"]';
 
+// 주소에 선택이 남는다. 이 탭에서 문서를 새로 읽을 때만 같은 조작부로 초점을 되돌린다.
+const places = [
+	'[data-segment-id][aria-current="true"]',
+	'[data-stop][aria-pressed="true"]',
+	'[data-editor-stage] [data-slot="covered-frame-cover"]',
+	'[data-beat][aria-pressed="true"]'
+];
+
+function keepFocus(root: HTMLElement, signal: AbortSignal) {
+	const key = 'deck-focus:' + location.pathname;
+	try {
+		const saved = sessionStorage.getItem(key);
+		sessionStorage.removeItem(key);
+		if (saved && places.includes(saved) && document.activeElement === document.body) {
+			root.querySelector<HTMLElement>(saved)?.focus({ preventScroll: true });
+		}
+		window.addEventListener('pagehide', (event) => {
+			if (event.persisted) return;
+			const place = places.find((selector) => root.querySelector(selector) === document.activeElement);
+			if (place) {
+				try { sessionStorage.setItem(key, place); } catch { /* 저장 공간이 없어도 선택은 주소에 있다. */ }
+			}
+		}, { signal });
+	} catch { /* 탭 저장소에 접근할 수 없는 환경에서는 브라우저에 맡긴다. */ }
+}
+
 export function bindEditorKeys(root: HTMLElement, session: EditorSession, run: (name: EditorCommand) => void) {
 	const { actions } = session;
 	const events = new AbortController();
 	const { signal } = events;
 	let composing = false;
+	keepFocus(root, signal);
 
 	function accepts(event: Event) {
 		const at = event.target;
