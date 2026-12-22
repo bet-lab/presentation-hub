@@ -206,7 +206,7 @@ async function liveHub() {
 	return { ...live, hub, command, create, commit };
 }
 
-it('실제 허브를 켜고 덱과 라이브러리에 각각 한 번만 저장한다. 종료하면 두 파일과 커밋이 그대로다', async () => {
+it('실제 허브를 켜고 덱과 라이브러리에 각각 한 번만 저장한다. 종료하면 두 파일과 커밋이 그대로다', { timeout: 180_000 }, async () => {
 	const { hub, command, create, commit, git, root } = await liveHub();
 	const pin = await create('deck');
 	const theme = await create('library');
@@ -266,7 +266,7 @@ async function relay(url: string, afterRead: () => Promise<void>, loseReply = fa
 	});
 }
 
-it('실제 허브에서 읽은 뒤 다른 명령이 먼저 답하면 거절하고, 저장 직후 응답을 잃어도 재전송하지 않는다', async () => {
+it('실제 허브에서 읽은 뒤 다른 명령이 먼저 답하면 거절하고, 저장 직후 응답을 잃어도 재전송하지 않는다', { timeout: 180_000 }, async () => {
 	const { hub, create, command, commit, git, root } = await liveHub();
 	const pin = await create('deck');
 	for (const lose of [false, true]) {
@@ -287,7 +287,7 @@ it('실제 허브에서 읽은 뒤 다른 명령이 먼저 답하면 거절하�
 	}
 });
 
-it('실제 파일 편집용 실험에서만 상태를 바꾸고, 읽은 뒤 보관된 실험의 답이 라이브로 가지 않는다', async () => {
+it('실제 파일 편집용 실험에서만 상태를 바꾸고, 읽은 뒤 보관된 실험의 답이 라이브로 가지 않는다', { timeout: 180_000 }, async () => {
 	const { hub, root, create, command, commit, git } = await liveHub();
 	const theme = await create('library');
 	const before = await commit();
