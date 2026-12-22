@@ -12,3 +12,4 @@ export {
 } from './request.client.ts';
 export { default as ReferenceRequests } from './ReferenceRequests.svelte';
 export { default as RequestList } from './RequestList.svelte';
+export { default as PinComposer } from './PinComposer.svelte';

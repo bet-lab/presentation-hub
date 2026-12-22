@@ -1,10 +1,15 @@
 <script lang="ts">
+	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { Editor } from '../../../../../../../slices/deck-editing/index.ts';
-	import { EditorEntry } from '../../../../../../../slices/hub-shell/index.ts';
+	import { PinComposer } from '../../../../../../../slices/requests/index.ts';
+	import { Editor, provideEditorPins } from '../../../../../../../slices/deck-editing/index.ts';
+	import { EditorEntry, createViewState } from '../../../../../../../slices/hub-shell/index.ts';
 	import type { PageProps } from './$types';
 
 	let { data, params }: PageProps = $props();
+	const address = createViewState((search, options) =>
+		goto(resolve(`/(hub)/w/[name]/decks/[id]/edit${search}`, { name: data.workspace.name, id: params.id }), options));
+	provideEditorPins({ Composer: PinComposer, address });
 </script>
 
 <svelte:head>

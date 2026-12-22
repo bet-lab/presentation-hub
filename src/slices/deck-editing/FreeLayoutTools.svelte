@@ -8,7 +8,9 @@
 	import { bindLayoutTools, drawing } from './free-layout-input.client.ts';
 	import type { Rect } from './free-layout.wire.ts';
 
-	let { view, actions, frame }: EditorPart & { frame: HTMLIFrameElement } = $props();
+	let { view, actions, frame, blocked, busy = $bindable(false) }: EditorPart & {
+		frame: HTMLIFrameElement; blocked: boolean; busy?: boolean;
+	} = $props();
 	let controls = $state.raw<ReturnType<typeof bindLayoutTools>>(null);
 	let selection = $state.raw<{ pick: number | null; rect: Rect | null; grid: boolean }>({ pick: null, rect: null, grid: false });
 	const result = $derived(drawing(view));
@@ -21,9 +23,10 @@
 	$effect(() => {
 		const element = frame;
 		const commands = actions;
-		const binding = untrack(() => bindLayoutTools(element, commands, (next) => selection = next));
+		const binding = blocked ? null : untrack(() => bindLayoutTools(element, commands,
+			(next) => selection = next, (value) => busy = value));
 		controls = binding;
-		return () => binding?.dispose();
+		return () => { binding?.dispose(); busy = false; };
 	});
 	$effect(() => {
 		const next = view, binding = controls;

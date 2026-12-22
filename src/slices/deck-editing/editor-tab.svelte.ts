@@ -6,6 +6,7 @@ import { createEditorSession, type EditorSnapshot } from './editor-session.clien
 
 type Controls = {
 	root(): HTMLElement | undefined;
+	locked(): boolean;
 	focus(id: string | null): void;
 	insert(): void;
 	addBeat(): void;
@@ -17,6 +18,13 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 	let notice = $state('');
 	let offline = $state(false);
 	let dirty = false;
+	let draft = false;
+	function updateDirty() {
+		const changed = draft || (snapshot?.save.pending ?? 0) > 0;
+		if (dirty === changed) return;
+		dirty = changed;
+		read().ondirty?.(dirty);
+	}
 	let disposed = false;
 	const initial = read();
 	let decks = initial.decks;
@@ -41,16 +49,12 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 			if (disposed) return;
 			if (state.view?.revision !== snapshot?.view?.revision) notice = '';
 			snapshot = state;
-			const changed = state.save.pending > 0;
-			if (dirty !== changed) {
-				dirty = changed;
-				read().ondirty?.(dirty);
-			}
+			updateDirty();
 		}
 	});
 
 	function run(name: EditorCommand) {
-		if (disposed || !snapshot?.view) return;
+		if (disposed || !snapshot?.view || (name !== 'save' && controls.locked())) return;
 		if (name === 'undo' || name === 'redo') {
 			session.step(name, !!document.activeElement?.closest('[data-editor-list]'));
 		} else if (name === 'save') {
@@ -86,7 +90,7 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 
 	$effect(() => {
 		const root = controls.root();
-		if (root) return bindEditorKeys(root, session, run);
+		if (root) return bindEditorKeys(root, session, run, controls.locked);
 	});
 
 	$effect(() => {
@@ -153,6 +157,7 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 
 	return {
 		session, run,
+		pinDirty(value: boolean) { draft = value; updateDirty(); },
 		get snapshot() { return snapshot; },
 		get offline() { return offline; },
 		get notice() { return notice; },
