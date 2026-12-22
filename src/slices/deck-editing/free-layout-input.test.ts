@@ -144,15 +144,13 @@ describe('자유 배치 입력의 수명', () => {
 		h.sync({ writable: true, preview: h.preview });
 		expect(h.commands.slice(sent).filter(({ pick }) => pick !== null)).toEqual([]);
 	});
-	it('끌거나 놓기를 기다리는 사이 구간이 바뀌면 앞 구간의 선택을 새 구간의 것으로 알리지 않는다', () => {
-		for (const last of ['pointermove', 'pointerup']) {
-			const h = start();
-			h.tools.choose(0);
-			h.pointer('pointerdown');
-			h.pointer(last, 50);
-			h.publish.mockClear();
-			h.sync({ segment: { ...segment, id: 'two' }, target: { segment: 'two', beat: 0 }, preview: null });
-			expect(h.publish.mock.calls.map(([state]) => [state.segment, state.pick]), last).toEqual([['one', 0], ['two', null]]);
-		}
+	it.each(['pointermove', 'pointerup'])('끌거나 놓기를 기다리는 사이 구간이 바뀌면 앞 구간의 선택을 새 구간의 것으로 알리지 않는다 %s', (last) => {
+		const h = start();
+		h.tools.choose(0);
+		h.pointer('pointerdown');
+		h.pointer(last, 50);
+		h.publish.mockClear();
+		h.sync({ segment: { ...segment, id: 'two' }, target: { segment: 'two', beat: 0 }, preview: null });
+		expect(h.publish.mock.calls.map(([state]) => [state.segment, state.pick])).toEqual([['one', 0], ['two', null]]);
 	});
 });
