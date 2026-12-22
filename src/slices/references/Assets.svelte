@@ -24,7 +24,7 @@
 	const writable = $derived(!!catalog?.writable && !failure && !disconnected);
 	let panel: HTMLDivElement | undefined = $state();
 	let grid: HTMLDivElement | undefined = $state();
-	let add: HTMLButtonElement | undefined = $state();
+	let add: HTMLButtonElement | null = $state(null);
 	let filter = $state('');
 	let text = $state('');
 	const available = $derived(new Set(catalog?.assets.map((item) => item.detail?.kind)));

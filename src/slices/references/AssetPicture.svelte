@@ -12,7 +12,7 @@
 	{#if failed || !detail}
 		<div class="space-y-2 p-2 text-center">
 			<p>{detail ? '매체를 불러오지 못했습니다.' : '저장된 값이 없습니다.'}</p>
-			{#if detail}<Button variant="outline" onclick={() => failed = false}>다시 보기</Button>{/if}
+			{#if detail && large}<Button variant="outline" onclick={() => failed = false}>다시 보기</Button>{/if}
 		</div>
 	{:else if detail.kind === 'image' || detail.kind === 'svg'}
 		<img src={mediaUrl(detail.value)} alt={asset.title} loading={large ? 'eager' : 'lazy'}
