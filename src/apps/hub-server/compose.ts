@@ -20,10 +20,10 @@ import { specimenDeck, specimenDiagram } from '../../slices/themes/index.server.
 import { expandDeck } from '../../slices/timeline/index.ts';
 import { checkPreview, deckSaveApi, openDeckText } from '../../slices/deck-editing/index.server.ts';
 import { deckSourcePaths, listDecks, openDeck } from '../decks.server.ts';
-import { segmentMediaUses, type DeckListJson } from '../../slices/deck-catalog/index.server.ts';
+import { committedDeckHashes, segmentMediaUses, type DeckListJson } from '../../slices/deck-catalog/index.server.ts';
 import {
 	bakeCandidates, cleanupDeviceMedia, mediaSourcePaths, mediaTransferPlan, objectHomes, openMediaShelf, withBuiltinSvg, verifyExperimentMedia, verifyReferenceMedia,
-	type MediaShelf
+	ENCODING, prepareEditorMedia, type MediaShelf
 } from '../../slices/media/index.server.ts';
 import {
 	buildErrors,
@@ -235,6 +235,12 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		sync: syncPorts(env, { contentRoot, hubRoot }),
 		verifyReferenceMedia: (root, plan) => verifyReferenceMedia(root, plan, readCheckout),
 		decks: {
+			media: {
+				hashes: committedDeckHashes,
+				prepare: (contentDir, commonDir, inputs) => prepareEditorMedia(
+					{ contentDir, commonDir, hubRoot, inputs, encoding: ENCODING }, { readCheckout, report: () => {} }
+				)
+			},
 			...deckSaveApi(
 				async () => sceneMetasOf(await live.read((active) => active.generations.current())),
 				async (name) => sceneMetasOf((await openWorkspace(name)).generations)
