@@ -336,6 +336,90 @@ it.each([true, false])('추가 대상에 무시된 파일이 있으면 충돌 �
 	expect(catchupActive(f.target)).toBe(false);
 });
 
+/** 무시 규칙이 바뀌어 드러날 파일을 밖으로 옮기면 멈춘 일이 이어져야 한다. */
+function local(f: ReturnType<typeof experiment>) {
+	const path = f.trial.file('ignored/local');
+	mkdirSync(dirname(path), { recursive: true });
+	writeFileSync(path, 'mine');
+	return { read: () => readFileSync(path, 'utf8'), move: () => rmSync(dirname(path), { recursive: true }) };
+}
+
+it.each([false, true])('들어올 무시 규칙이 로컬 파일을 드러내면 충돌 여부(%s)와 관계없이 브랜치와 기록을 만들기 전에 멈춘다', async (conflict) => {
+	const f = experiment();
+	const ours = f.trial.commit({ 'deck/title': conflict ? 'ours' : 'base\n', extra: 'edit' });
+	const theirs = f.live.commit({ '.gitignore': '.hub/\n', 'deck/title': 'theirs' });
+	const mine = local(f);
+	const state = () => [f.trial.git('rev-parse', 'HEAD'), f.trial.git('status', '--porcelain'),
+		f.trial.read('.gitignore'), f.trial.read('deck/title'), mine.read(), existsSync(f.journal)];
+	const before = state();
+	expect(await f.begin(ours, theirs)).toEqual({
+		head: ours, active: false, unresolved: [], problem: 'ignored', paths: [{ path: 'ignored/local', oid: null }]
+	});
+	expect(state()).toEqual(before);
+	mine.move();
+	expect(await f.begin(ours, theirs)).toMatchObject({ problem: null, active: conflict });
+	expect(f.trial.read('.gitignore')).toBe('.hub/\n');
+});
+
+it.each(['resolve', 'abort'])('충돌을 푸는 중의 %s가 무시 규칙을 바꿔도 드러날 로컬 파일을 먼저 알리고 편집 상태를 유지한다', async (action) => {
+	const f = experiment();
+	const rule = 'ignored/\n.hub/\n';
+	const bare = '.hub/\n';
+	const [mine, other] = action === 'resolve' ? [rule, bare] : [bare, rule];
+	const ours = f.trial.commit({ '.gitignore': mine + 'a\n' });
+	const theirs = f.live.commit({ '.gitignore': other + 'b\n' });
+	expect((await f.begin(ours, theirs)).problem).toBeNull();
+	writeFileSync(f.trial.file('.gitignore'), rule);
+	const file = local(f);
+	const record = readFileSync(f.journal);
+	const run = () => action === 'abort' ? f.abort() : f.fix('.gitignore', 'theirs');
+	const rules = f.trial.read('.gitignore');
+	expect(await run()).toMatchObject({ head: ours, active: true, problem: 'ignored', paths: [{ path: 'ignored/local', oid: null }] });
+	expect(readFileSync(f.journal)).toEqual(record);
+	expect(f.trial.read('.gitignore')).toBe(rules);
+	expect(file.read()).toBe('mine');
+	file.move();
+	expect(await run()).toMatchObject({ head: ours, active: action === 'resolve', problem: null });
+});
+
+it('브랜치를 옮긴 뒤 드러날 파일 때문에 멈춰 있어도 그 이름을 알리고, 옮기면 따라잡기를 마친다', async () => {
+	const f = experiment();
+	const ours = f.trial.commit({ extra: 'edit' });
+	const theirs = f.live.commit({ '.gitignore': '.hub/\n' });
+	processStep(f.target, { action: 'begin', ours, theirs, stop: 'moved' });
+	const mine = local(f);
+	const stopped = { active: true, problem: 'ignored', paths: [{ path: 'ignored/local', oid: null }] };
+	expect(await f.recover()).toMatchObject(stopped);
+	expect(await f.recover()).toMatchObject(stopped);
+	expect(mine.read()).toBe('mine');
+	mine.move();
+	expect(await f.recover()).toMatchObject({ active: false, problem: null });
+	expect(f.trial.git('show', '-s', '--format=%P')).toBe(ours + ' ' + theirs);
+	expect(f.trial.git('status', '--porcelain')).toBe('');
+});
+
+it('충돌 밖의 파일이 달라져 멈추면 그 파일과 되돌릴 원문을 알리고, 되돌리면 그만둘 수 있다', async () => {
+	const f = experiment();
+	const ours = f.trial.commit({ 'deck/title': 'ours', mix: 'here\na\nb\nc\nd\ne\nbottom\n' });
+	const theirs = f.live.commit({ 'deck/title': 'theirs', mix: 'top\na\nb\nc\nd\ne\nthere\n' });
+	await f.begin(ours, theirs);
+	const merged = f.trial.read('mix');
+	writeFileSync(f.trial.file('mix'), 'edited');
+	writeFileSync(f.trial.file('new'), 'new');
+	const report = await f.abort();
+	expect(report).toMatchObject({ active: true, problem: 'external', paths: [{ path: 'mix' }, { path: 'new', oid: null }] });
+	expect(await inspectCatchup(f.target)).toMatchObject({ problem: 'external', paths: report.paths });
+	const original = report.paths?.[0]?.oid ?? '';
+	writeFileSync(f.trial.file('mix'), f.trial.git('cat-file', 'blob', original) + '\n');
+	expect(f.trial.read('mix')).toBe(merged);
+	unlinkSync(f.trial.file('new'));
+	f.trial.git('add', 'deck/title');
+	expect(await f.abort()).toMatchObject({ problem: 'external', staged: true });
+	f.trial.git('restore', '--staged', '.');
+	expect(await f.abort()).toMatchObject({ active: false, problem: null });
+	expect(f.trial.git('status', '--porcelain')).toBe('');
+});
+
 it('같은 브랜치의 다른 HEAD·잘못된 OID·라이브·큐 밖 호출과 변경된 인덱스를 거절한다', async () => {
 	const f = experiment();
 	const ours = f.trial.commit({ 'deck/title': 'ours' });

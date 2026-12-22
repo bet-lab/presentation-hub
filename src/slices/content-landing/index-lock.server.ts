@@ -7,6 +7,11 @@ import { checkAnchor, type Checkout } from './checkout.server.ts';
 import { regularFile } from './worktree.server.ts';
 import type { ObjectName } from './write.values.ts';
 
+/** 작업 사본의 스테이징을 만나 멈춘 때의 안내다. 풀면 인덱스가 HEAD와 같아져 같은 명령을 이을 수 있다. */
+export const stagedNotice = '작업 사본에 스테이징된 변경이 있어 멈췄습니다. 작업 파일과 스테이징은 그대로 있습니다. ' +
+	'git diff --cached로 내용을 확인하고, 스테이징에만 있는 파일은 git show :<경로>로 작업 사본 밖에 따로 저장하세요. ' +
+	'그 뒤 git restore --staged . 로 스테이징을 풀고 다시 실행하세요.';
+
 /** 인덱스를 처음 읽은 뒤 별도 Git이 넣은 변경은 기록이 없는 복구에서도 덮지 않는다. */
 export function indexSnapshot(site: Checkout): Buffer | null {
 	checkAnchor(site);

@@ -6,7 +6,7 @@ import { writeInTurn } from '../../platform/write-queue.server.ts';
 import { catchupActive } from './catchup-state.server.ts';
 import { readHead, type Checkout } from './checkout.server.ts';
 import { bindExperiment, confirmExperiment } from './experiment-owner.server.ts';
-import { rebuildIndex, reclaimIndexLock } from './index-lock.server.ts';
+import { rebuildIndex, reclaimIndexLock, stagedNotice } from './index-lock.server.ts';
 import { blobName, candidate, difference, readIndex, treeOf, type Tree } from './objects.server.ts';
 import { report, stillCurrent, type WriteProgress } from './recovery.server.ts';
 import { compareDisk } from './worktree.server.ts';
@@ -15,12 +15,9 @@ import { ObjectName } from './write.values.ts';
 import type { FileChange, WriteReport } from './write.wire.ts';
 import { recheckWriter, type WriterCheckout } from './writer-guard.server.ts';
 
-/** 저장이 스테이징에서 멈춘 때의 안내다. 스테이징을 풀면 인덱스가 HEAD와 같아져 저장을 다시 할 수 있다. */
+/** 저장은 편집 중인 파일을 가리지 않으므로 external은 스테이징 때문일 때뿐이다. */
 export function saveProblem({ problem }: WriteReport): string {
-	if (problem !== 'external') return '작업 사본을 저장하지 못했습니다. 변경과 인덱스를 확인하세요.';
-	return '작업 사본에 스테이징된 변경이 있어 멈췄습니다. 작업 파일과 스테이징은 그대로 있습니다. ' +
-		'git diff --cached로 내용을 확인하고, 스테이징에만 있는 파일은 git show :<경로>로 작업 사본 밖에 따로 저장하세요. ' +
-		'그 뒤 git restore --staged . 로 스테이징을 풀고 다시 실행하세요.';
+	return problem === 'external' ? stagedNotice : '작업 사본을 저장하지 못했습니다. 변경과 인덱스를 확인하세요.';
 }
 
 /** 소유 기록과 허가를 마지막으로 확인한다. 관리 표시가 없는 일반 Git은 저장할 수 없다. */

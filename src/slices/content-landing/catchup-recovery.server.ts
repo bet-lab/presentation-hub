@@ -2,12 +2,13 @@
 import { gitText, moveBranch } from '../../platform/git.server.ts';
 import { overlay } from './catchup-merge.server.ts';
 import {
-	externalEdit, knownIndex, plan, readRecord, replaceRecord, report, same, snapshot, unchanged, type Plan, type Snapshot
+	externalEdits, knownIndex, plan, readRecord, replaceRecord, report, same, snapshot, unchanged, type Plan, type Snapshot
 } from './catchup-state.server.ts';
-import type { CatchupRecord, CatchupReport } from './catchup.wire.ts';
+import type { CatchupRecord, CatchupReport, StoppedFile } from './catchup.wire.ts';
 import { readHead, type Checkout } from './checkout.server.ts';
 import { confirmExperiment } from './experiment-owner.server.ts';
-import { rebuildIndex } from './index-lock.server.ts';
+import { exposedFiles } from './ignore-rules.server.ts';
+import { rebuildIndex, stagedNotice } from './index-lock.server.ts';
 import { advances, blob, difference, readIndex, treeOf, type Tree } from './objects.server.ts';
 import type { WriteProgress } from './recovery.server.ts';
 import { pendingRestore, replaceBatch, resumeRestore, type Replacement } from './restore-batch.server.ts';
@@ -28,8 +29,11 @@ async function destination(site: Checkout, record: CatchupRecord, result: Tree):
 	return difference(result, await treeOf(site, to)).length ? null : to;
 }
 
+/** 한 단계가 파일을 옮기는 두 끝과, 그동안 어떤 내용이든 두는 경로다. */
+type Ends = { from: Tree; to: Tree; leave: Set<string> };
+
 /** 원래 차이와 관련된 경로만 허용한다. 한 항목을 푸는 동안에는 다른 충돌도 편집할 수 있다. */
-function transition(record: CatchupRecord, view: Plan) {
+function transition(record: CatchupRecord, view: Plan): Ends {
 	const { step } = record;
 	if (typeof step === 'object' && 'abort' in step) {
 		return { from: overlay(view.result, step.abort), to: view.before, leave: new Set<string>() };
@@ -42,6 +46,45 @@ function transition(record: CatchupRecord, view: Plan) {
 	// 확정 저장은 파일을 쓰지 않는다. 커밋의 원문이 이미 작업 사본에 있다.
 	const saved = typeof step === 'object' && 'commit' in step && record.items.length;
 	return { from: saved ? view.result : view.before, to: view.result, leave: new Set<string>() };
+}
+
+/**
+ * 멈춘 까닭을 사용자가 풀 수 있게 스테이징, 달라진 파일, 드러날 무시 파일로 나눈다. 진단만 하고 아무것도 바꾸지 않는다.
+ * paths는 호출자가 이미 찾은 파일이다.
+ */
+export async function stopped(
+	site: Checkout, head: ObjectName, record: CatchupRecord | null, view: Plan, { from, to, leave }: Ends,
+	moved = false, paths?: string[]
+): Promise<CatchupReport> {
+	const external = report(head, record, 'external');
+	if (!await knownIndex(site, view, moved)) return { ...external, staged: true };
+	const files = (names: string[]): StoppedFile[] => names.map((path) => ({ path, oid: to.get(path)?.oid ?? null }));
+	if (paths?.length) return { ...external, paths: files(paths) };
+	// 양 끝에 없는 이름도 병합에 쓰인 것이면 무시 규칙과 관계없이 살핀다.
+	const rest = [...view.scope].filter(([path]) => !from.has(path) && !to.has(path));
+	const disk = await compareDisk(site, to, new Map([...rest, ...from]));
+	const unknown = disk?.unknown.map((path) => path.text).filter((path) => !leave.has(path)) ?? [];
+	if (unknown.length) return { ...external, paths: files(unknown) };
+	const exposed = await exposedFiles(site, from, to, difference(from, to));
+	return exposed?.length ? { ...external, problem: 'ignored', paths: files(exposed) } : external;
+}
+
+/** 목록이 길어도 앞의 몇 개로 어느 폴더인지 알 수 있다. */
+const listed = (files: StoppedFile[]) => files.slice(0, 5).map(({ path, oid }) =>
+	oid ? path + ' (원래 내용: git cat-file blob ' + oid + ')' : path).join(', ') +
+	(files.length > 5 ? ' 외 ' + (files.length - 5) + '개' : '');
+
+/** 멈춘 까닭과 그대로 따라 하면 풀리는 방법을 알린다. */
+export function stopNotice({ problem, staged, paths = [] }: CatchupReport): string {
+	if (staged) return stagedNotice;
+	if (problem === 'ignored') {
+		return '이 명령을 마치면 무시 규칙(.gitignore)이 바뀌어, 지금 무시하는 파일이 저장 대상이 됩니다. 그래서 멈췄고 파일은 그대로 있습니다. ' +
+			(paths.length ? '다음 파일을 작업 사본 밖으로 옮기고 다시 실행하세요: ' + listed(paths) :
+				'무시하는 파일을 확인하지 못했습니다. .gitignore와 파일 권한을 확인하고 다시 실행하세요.');
+	}
+	if (!paths.length) return '작업 사본이 따라잡기 도중에 달라져 멈췄습니다. 파일은 그대로 있습니다. git status로 확인하고 다시 실행하세요.';
+	return '작업 사본에 따라잡기와 관계없는 변경이 있어 멈췄습니다. 파일은 그대로 있습니다. 필요한 내용을 작업 사본 밖에 따로 저장한 뒤, ' +
+		'새 파일은 치우고 원래 있던 파일은 원래 내용으로 되돌리고 다시 실행하세요: ' + listed(paths);
 }
 
 /** 작업 사본 전체를 두 끝과 비교한 후 아직 끝 상태가 아닌 파일만 바꾼다. */
@@ -96,18 +139,24 @@ async function align(
 async function finishCommit(
 	site: Checkout, head: ObjectName, record: CatchupRecord, view: Plan, progress?: WriteProgress
 ): Promise<CatchupReport> {
-	if (!await align(site, head, record, view, true, progress)) return report(head, record, 'external');
+	const ends = transition(record, view);
+	if (!await align(site, head, record, view, true, progress)) return stopped(site, head, record, view, ends, true);
 	const rebuilt = await rebuildIndex(site, head, async () => {
 		if (!await knownIndex(site, view, true) || !await unchanged(site, head, record)) return false;
 		confirmExperiment(site);
 		return true;
 	});
-	if (!rebuilt) return report(head, record, await unchanged(site, head, record) ? 'external' : 'conflict');
+	if (!rebuilt) {
+		if (!await unchanged(site, head, record)) return report(head, record, 'conflict');
+		return stopped(site, head, record, view, ends, true);
+	}
 	await progress?.('index');
 	await recheckWriter(site);
 	const index = await readIndex(site);
 	const disk = await snapshot(site, view, view.result, true);
-	if (!index || difference(index, view.result).length || !disk || disk.changes.length) return report(head, record, 'external');
+	if (!index || difference(index, view.result).length || !disk || disk.changes.length) {
+		return stopped(site, head, record, view, ends, true);
+	}
 	if (!await unchanged(site, head, record) || !replaceRecord(site, record, null)) return report(head, record, 'conflict');
 	await progress?.('cleared');
 	return report(head, null);
@@ -118,8 +167,9 @@ async function advance(
 	site: Checkout, head: ObjectName, record: CatchupRecord, view: Plan, to: ObjectName, progress?: WriteProgress
 ): Promise<CatchupReport> {
 	await recheckWriter(site);
-	const disk = await snapshot(site, view, record.items.length ? view.result : view.before);
-	if (!disk || disk.changes.length) return report(head, record, 'external');
+	const { from } = transition(record, view);
+	const disk = await snapshot(site, view, from);
+	if (!disk || disk.changes.length) return stopped(site, head, record, view, { from, to: from, leave: new Set() });
 	if (!await unchanged(site, head, record)) return report(await readHead(site), record, 'conflict');
 	confirmExperiment(site);
 	try {
@@ -152,19 +202,30 @@ export async function resume(
 		if (fresh) return advance(site, head, record, view, to, progress);
 		const prior: CatchupRecord | null = record.items.length ? { ...record, step: 'edit' } : null;
 		await recheckWriter(site);
-		const disk = await snapshot(site, view, prior ? view.result : view.before);
-		if (!disk || (prior ? await externalEdit(site, view, disk) : disk.changes.length)) return report(head, record, 'external');
+		const { from } = transition(record, view);
+		const disk = await snapshot(site, view, from);
+		const outside = disk && (prior ? await externalEdits(site, view, disk) : disk.changes.map(({ path }) => path));
+		if (!outside || outside.length) {
+			return stopped(site, head, record, view, { from, to: from, leave: prior ? view.conflicts : new Set() }, false, outside ?? []);
+		}
 		if (!await unchanged(site, head, record) || !replaceRecord(site, record, prior)) return report(head, record, 'conflict');
 		return report(head, prior, null, disk.tree);
 	}
 	if (head.text !== record.ours) return report(head, record, 'journal');
 	if (step === 'edit') return inspect(site, head, record, view);
 	const end = await align(site, head, record, view, false, progress);
-	if (!end) return report(head, record, 'external');
+	if (!end) return stopped(site, head, record, view, transition(record, view));
 	const next: CatchupRecord | null = typeof step === 'object' && 'abort' in step ? null : { ...record, step: 'edit' };
 	if (!replaceRecord(site, record, next)) return report(head, record, 'conflict');
 	if (!next) await progress?.('cleared');
 	return report(head, next, null, end.tree);
+}
+
+/** 충돌을 푸는 중에는 충돌 항목 밖의 변경만 문제가 된다. */
+export function stoppedEdit(
+	site: Checkout, head: ObjectName, record: CatchupRecord, view: Plan, outside: string[] | null
+): Promise<CatchupReport> {
+	return stopped(site, head, record, view, { from: view.result, to: view.result, leave: view.conflicts }, false, outside ?? []);
 }
 
 /** 현재 파일의 수정은 그 항목을 다시 미확정으로 보이게 한다. 조회 중에는 기록이나 인덱스도 바꾸지 않는다. */
@@ -173,7 +234,8 @@ export async function inspect(
 ): Promise<CatchupReport> {
 	if (pendingRestore(site) || head.text !== record.ours || record.step !== 'edit') return report(head, record, 'journal');
 	const disk = await snapshot(site, view, view.result);
-	if (!disk || await externalEdit(site, view, disk)) return report(head, record, 'external');
+	const outside = disk && await externalEdits(site, view, disk);
+	if (!outside || outside.length) return stoppedEdit(site, head, record, view, outside);
 	if (!await unchanged(site, head, record)) return report(head, record, 'conflict');
 	return report(head, record, null, disk.tree);
 }
@@ -186,9 +248,16 @@ export async function beginStep(
 	if (!view) return report(head, prior, 'invalid');
 	await progress?.('candidate');
 	await recheckWriter(site);
-	const { from, leave } = transition(next, view);
+	const { from, to, leave } = transition(next, view);
 	const disk = await snapshot(site, view, from);
-	if (!disk || disk.changes.some(({ path }) => !leave.has(path))) return report(head, prior, 'external');
+	if (!disk || disk.changes.some(({ path }) => !leave.has(path))) {
+		return stopped(site, head, prior, view, { from, to: from, leave });
+	}
+	// 한 번 옮긴 브랜치는 되돌리지 않는다. 규칙이 바뀌며 드러날 파일은 기록을 쓰기 전에 찾는다.
+	const exposed = await exposedFiles(site, from, to, difference(from, to));
+	if (!exposed || exposed.length) {
+		return { ...report(head, prior, 'ignored'), paths: exposed?.map((path) => ({ path, oid: null })) };
+	}
 	if (!await unchanged(site, head, prior) || !replaceRecord(site, prior, next)) {
 		return report(await readHead(site), readRecord(site), 'conflict');
 	}

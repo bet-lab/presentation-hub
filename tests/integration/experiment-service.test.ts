@@ -181,6 +181,40 @@ it('스테이징에만 있는 원문 때문에 저장이 멈추면 보존하는 
 	expect(await repo.git('show', name + ':' + file)).toBe('edited');
 });
 
+it('무시 규칙이나 관계없는 파일 때문에 따라잡기가 멈추면 이름과 할 일을 알리고, 그대로 하면 같은 명령으로 이어진다', async () => {
+	const { open, repo, root, commitLive, trialFile, here } = await fixture();
+	await mkdir(join(repo.root, 'notes'));
+	await writeFile(join(repo.root, 'notes/.gitignore'), 'private/\n');
+	await repo.git('add', 'notes/.gitignore');
+	await commitLive('live\n');
+	const server = open();
+	await server.take();
+	const base = (await here()).checkout.commit;
+	const memo = join(root, 'notes/private/memo.txt');
+	await mkdir(dirname(memo));
+	await writeFile(memo, 'mine');
+	await repo.git('rm', '-q', 'notes/.gitignore');
+	const theirs = await commitLive('next\n');
+	const stopped = await server.run('catchup', 409);
+	expect(stopped).toMatchObject({ code: 'ignored', message: expect.stringMatching(/\.gitignore.*작업 사본 밖으로 옮기고 다시 실행하세요: notes\/private\/memo\.txt$/) });
+	expect((await here()).checkout.commit).toBe(base);
+	expect(await server.run('status')).toMatchObject({ state: 'ready', active: false, dirty: false });
+	expect(await readFile(memo, 'utf8')).toBe('mine');
+	await unlink(memo);
+	expect(await server.run('catchup')).toMatchObject({ state: 'updated', active: false });
+	await repo.git('merge-base', '--is-ancestor', theirs, name);
+	await writeFile(trialFile, 'trial\n');
+	await commitLive('conflict\n');
+	expect(await server.run('catchup')).toMatchObject({ active: true });
+	await writeFile(join(root, 'extra.txt'), 'new');
+	for (const action of ['status', 'save', 'abort']) {
+		expect(await server.run(action, 409)).toMatchObject({ code: 'external', message: expect.stringMatching(/새 파일은 치우고.*: extra\.txt$/) });
+	}
+	await unlink(join(root, 'extra.txt'));
+	expect(await server.run('abort')).toMatchObject({ active: false });
+	expect(await readFile(trialFile, 'utf8')).toBe('trial\n');
+});
+
 it('충돌 중 재시작과 쓰기 주체 인계를 거쳐도 저장과 빌드는 멈추고 시작 때의 두 부모를 고정한다', async () => {
 	const { open, commitLive, paused, here, trialFile, file, roots, repo } = await fixture();
 	const first = open();

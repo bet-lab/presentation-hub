@@ -59,7 +59,8 @@ Preview windows and list thumbnails keep the pre-catchup deck. If a restart or w
 1. Use paths relative to the worktree root. Remove text conflict markers, edit the file and run `hub resolve decks/forum/deck.json`. Use `--force` only to keep markers intentionally.
 2. To take one side unchanged, use `hub resolve <path> --ours` for the experiment or `--theirs` for the original live side. Resolve deletions, binaries and renames individually. Resolve again after further edits.
 3. With zero unresolved paths, use `hub save` to create a merge with the original two parents. Check and land again. To discard resolution edits and restore the pre-catchup experiment, use `hub catchup --abort`.
-4. If the index or records changed unexpectedly, preserve them and the worktree. Verify the experiment and server address and contact the operator. Avoid forced commits and manual record deletion.
+4. When a command stops on listed files, follow its message and repeat the same command. If an incoming `.gitignore` would expose ignored local files, move those files outside the worktree. If files unrelated to the conflict changed, save what you need elsewhere, remove new files and restore the others with the printed `git cat-file blob <object>`. Avoid `git restore <path>` here because it reads the pre-catchup commit.
+5. If records changed unexpectedly, preserve them and the worktree. Verify the experiment and server address and contact the operator. Avoid forced commits and manual record deletion.
 
 ## Choose the landing target
 

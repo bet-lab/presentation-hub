@@ -121,16 +121,12 @@ export async function plan(site: Checkout, record: CatchupRecord): Promise<Plan 
 /** 파일 교체 직전 재대조할 원문과 Git 트리로 표현한 실제 상태를 함께 갖는다. */
 export type Snapshot = { tree: Tree; changes: FileChange[] };
 
-/** 양쪽에 없는 경로에 뒤늦게 나타난 무시 파일은 충돌을 편집한 것으로 간주하지 않는다. */
-export async function externalEdit(site: Checkout, view: Plan, disk: Snapshot): Promise<boolean> {
-	const additions = [];
-	for (const path of difference(view.result, disk.tree)) {
-		if (!view.conflicts.has(path)) return true;
-		if (!view.before.has(path) && !view.result.has(path)) additions.push(path);
-	}
-	if (!additions.length) return false;
-	const visible = new Set(await visibleFiles(site));
-	return additions.some((path) => !visible.has(path));
+/** 충돌을 편집한 것이 아닌 변경이다. 양쪽에 없는 경로에 뒤늦게 나타난 무시 파일도 편집으로 보지 않는다. */
+export async function externalEdits(site: Checkout, view: Plan, disk: Snapshot): Promise<string[]> {
+	const changed = difference(view.result, disk.tree);
+	const added = (path: string) => view.conflicts.has(path) && !view.before.has(path) && !view.result.has(path);
+	const visible = new Set(changed.some(added) ? await visibleFiles(site) : []);
+	return changed.filter((path) => !view.conflicts.has(path) || (added(path) && !visible.has(path)));
 }
 
 // 브랜치를 옮긴 뒤에만 인덱스가 없거나 끝 커밋을 가리킬 수 있다.

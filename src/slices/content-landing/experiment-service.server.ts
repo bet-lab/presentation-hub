@@ -2,7 +2,7 @@
 import { gitText } from '../../platform/git.server.ts';
 import { dropPending, protectedDropRefs } from './drop.server.ts';
 import {
-	abortCatchup, catchupActive, inspectCatchup, recoverCatchup, resolveCatchup, saveCatchup, startCatchup, type CatchupReport
+	abortCatchup, catchupActive, inspectCatchup, recoverCatchup, resolveCatchup, saveCatchup, startCatchup, stopNotice, type CatchupReport
 } from './catchup.server.ts';
 import { readRecord } from './catchup-state.server.ts';
 import { bindCheckout, readHead } from './checkout.server.ts';
@@ -52,13 +52,14 @@ export async function guardWorkspaceBuild(name: string, root: string, pause: Exp
 	if (mediaPending({ gitDir }) || catchupActive({ gitDir })) await pause(name);
 }
 
-function catchupResult({ problem, head, active, unresolved }: CatchupReport) {
+function catchupResult(report: CatchupReport) {
+	const { problem, head, active, unresolved } = report;
 	if (!problem) return reply({ state: 'updated', commit: head, active, unresolved });
+	if (problem === 'external' || problem === 'ignored') return reject(problem, stopNotice(report));
 	const messages = {
 		invalid: '충돌 항목과 해결 방법을 확인하세요.',
 		conflict: '따라잡기 상태가 달라졌습니다. hub status로 다시 확인하세요.',
 		journal: '따라잡기 기록을 확인할 수 없습니다.',
-		external: '작업 사본이나 인덱스가 달라졌습니다. 변경을 확인하세요.',
 		markers: '충돌 표시가 남았습니다. 표시를 지우거나 --force로 확정하세요.',
 		unresolved: '모든 충돌 항목을 hub resolve로 확정한 뒤 저장하세요.',
 		inactive: '진행 중인 따라잡기가 없습니다.'

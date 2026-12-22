@@ -7,12 +7,19 @@ const kind = v.picklist(['text', 'delete', 'binary', 'rename']);
 /** 이름 바꾸기는 관련된 모든 이름을 한 항목으로 고른다. */
 export type CatchupItem = { path: string; kind: v.InferOutput<typeof kind> };
 
+/** 사용자가 치워야 할 파일이다. oid는 되돌릴 원문의 Git 객체이고, 원래 없던 파일이면 null이다. */
+export type StoppedFile = { path: string; oid: string | null };
+
 /** 미해결 목록이 비어도 명시적으로 저장하거나 그만두기 전에는 감시하지 않는다. */
 export type CatchupReport = {
 	head: string;
 	active: boolean;
 	unresolved: CatchupItem[];
-	problem: null | 'invalid' | 'conflict' | 'journal' | 'external' | 'markers' | 'unresolved' | 'inactive';
+	problem: null | 'invalid' | 'conflict' | 'journal' | 'external' | 'ignored' | 'markers' | 'unresolved' | 'inactive';
+	/** external이 파일이 아니라 스테이징 때문이다. */
+	staged?: boolean;
+	/** external과 ignored에서 찾은 파일이다. 찾지 못하면 싣지 않는다. */
+	paths?: StoppedFile[];
 };
 
 /** current는 작업 사본의 삭제도 확정한다. force는 표시가 남은 글을 허용할 뿐이다. */

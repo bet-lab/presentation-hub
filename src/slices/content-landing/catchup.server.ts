@@ -1,8 +1,8 @@
 /** 같은 기기의 관리 실험을 라이브의 고정 커밋과 합친다. 쓰기는 호출자가 잡은 서버 큐 안에서만 한다. */
 import { writeInTurn } from '../../platform/write-queue.server.ts';
 import { hasMarkers, images, mergeResolution, planConflicts, storeBlob } from './catchup-merge.server.ts';
-import { beginStep, inspect, resume } from './catchup-recovery.server.ts';
-import { externalEdit, plan, readRecord, report, snapshot, unchanged, type Plan, type Snapshot } from './catchup-state.server.ts';
+import { beginStep, inspect, resume, stopped, stoppedEdit } from './catchup-recovery.server.ts';
+import { externalEdits, plan, readRecord, report, snapshot, unchanged, type Plan, type Snapshot } from './catchup-state.server.ts';
 import type { CatchupChoice, CatchupImage, CatchupRecord, CatchupReport } from './catchup.wire.ts';
 import { bindCheckout, readHead, type Checkout } from './checkout.server.ts';
 import { bindExperiment } from './experiment-owner.server.ts';
@@ -13,6 +13,7 @@ import type { WriteProgress } from './recovery.server.ts';
 import { ObjectName, WritePath } from './write.values.ts';
 import type { WriterCheckout } from './writer-guard.server.ts';
 
+export { stopNotice } from './catchup-recovery.server.ts';
 export { catchupActive } from './catchup-state.server.ts';
 export type { CatchupChoice, CatchupItem, CatchupReport } from './catchup.wire.ts';
 
@@ -65,8 +66,9 @@ export function startCatchup(
 			return beginStep(site, head, null, { ...base, ...result, step: 'begin' }, progress);
 		}
 		if (merged.commit === ours) {
-			const disk = await snapshot(site, { before, result: before, scope: before, conflicts: new Set() }, before);
-			if (!disk || disk.changes.length) return report(head, null, 'external');
+			const view = { before, result: before, scope: before, conflicts: new Set<string>() };
+			const disk = await snapshot(site, view, before);
+			if (!disk || disk.changes.length) return stopped(site, head, null, view, { from: before, to: before, leave: new Set() });
 			return report(head, null, await unchanged(site, head, null) ? null : 'conflict');
 		}
 		const commit = ObjectName.parse(merged.commit, site.format);
@@ -91,7 +93,8 @@ async function edit(
 	const view = await plan(site, record);
 	if (!view) return report(head, record, 'journal');
 	const disk = await snapshot(site, view, view.before);
-	if (!disk || await externalEdit(site, view, disk)) return report(head, record, 'external');
+	const outside = disk && await externalEdits(site, view, disk);
+	if (!outside || outside.length) return stoppedEdit(site, head, record, view, outside);
 	if (!await unchanged(site, head, record)) return report(head, record, 'conflict');
 	return action({ site, head, record, view, disk });
 }
