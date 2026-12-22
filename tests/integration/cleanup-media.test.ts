@@ -226,6 +226,23 @@ it('연결한 작업 사본의 진행 중인 등록·복구·저장과 인덱스
 	expect((await run()).map(({ name }) => name)).toEqual([file.name]);
 });
 
+it('끊긴 게시와 오래된 임시 파일은 회수한 뒤 정리한다. 방금 쓴 임시 파일이 있으면 그 회차를 미룬다', async () => {
+	const { run, device, home } = await fixture();
+	const file = device('published');
+	const temporary = (name: string) => join(home, 'tmp', name);
+	mkdirSync(temporary(''));
+	linkSync(file.path, temporary('11111111-2222-4333-8444-555555555555'));
+	write(temporary('4321-0123456789abcdef'), 'stopped');
+	touch(temporary('4321-0123456789abcdef'), old);
+	write(temporary('4321-fedcba9876543210'), 'receiving');
+	touch(temporary('4321-fedcba9876543210'), now - 1_000);
+	expect(await run()).toEqual([]);
+	expect(readdirSync(temporary(''))).toEqual(['4321-fedcba9876543210']);
+	unlinkSync(temporary('4321-fedcba9876543210'));
+	expect((await run()).map(({ name }) => name)).toEqual([file.name]);
+	expect(existsSync(file.path)).toBe(false);
+});
+
 it.each(['new', 'moved', 'pending', 'worktree'])('판정과 만료 사이의 변경으로부터 원본과 ref를 보호한다 (%s)', async (kind) => {
 	const { run, git, device, archive, commit, ports, base, root } = await fixture();
 	const file = device('late');

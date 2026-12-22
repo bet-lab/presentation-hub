@@ -6,6 +6,7 @@ import { dirname } from 'node:path';
 import { gitText } from '../../platform/git.server.ts';
 import { writeInTurn } from '../../platform/write-queue.server.ts';
 import { deviceMediaDir, objectFile, objectsDir, tmpDir } from './homes.server.ts';
+import { ABANDONED_MS, sweepTemporaries } from './leftover.server.ts';
 import { FORMAT_HEAD_BYTES, readFormat } from './media-format.wire.ts';
 import { MediaType } from './media-hash.values.ts';
 import { heldMedia, removeUnopened } from './open-media.server.ts';
@@ -74,12 +75,14 @@ export function cleanupDeviceMedia(live: Live, before: number, review: Review): 
 				for (const check of checks) check();
 				if (lstatSync(tmp, { throwIfNoEntry: false }) && readdirSync(tmp).length) throw changed();
 			};
-			ready();
+			for (const check of checks) check();
 			const store = await openDeviceMediaStore(root, async () => {
 				if (await gitText(root, ['symbolic-ref', 'HEAD']) !== 'refs/heads/main') throw changed();
 				return { commonDir, branch };
 			});
+			// 목록을 읽는 동안 끊긴 게시가 끝난다. 게시하지 못한 임시 파일은 보관 기한과 하루 가운데 먼저 닿는 쪽으로 치운다.
 			const names = await store.list();
+			await sweepTemporaries(tmp, Math.max(before, Date.now() - ABANDONED_MS));
 			ready();
 			const candidates: Candidate[] = [];
 			for (const sha256 of names) {
