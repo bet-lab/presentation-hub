@@ -26,6 +26,15 @@ export function confirmed<D extends { id: string }>(op: SaveOperation, deck: D, 
 	return step && deck.id === port.id ? new SaveBatch([step], new SaveText(port.format(deck))) : null;
 }
 
+/** 허브 밖의 변경 때문에 저장이 잠긴 곳이다. 실험은 라이브가 잠겨도 함께 멈춘다. */
+export type DeckHold = 'live' | 'experiment';
+
+/** 모르는 값은 잠시 잠긴 것으로 보지 않는다. 늘 읽기 전용인 곳을 되풀이해 묻지 않게 한다. */
+export function readHold(headers: Headers): DeckHold | null {
+	const value = headers.get('x-deck-held');
+	return value === 'live' || value === 'experiment' ? value : null;
+}
+
 /** 같은 응답에서 정상 파일, 쓰기 권한, 파일 태그가 모두 확인되어야 기준 판을 바꾼다. */
 export function readRevision<D extends { id: string }>(
 	bytes: ArrayBuffer, headers: Headers, port: DeckCodec<D> & DeckAddress
@@ -43,7 +52,7 @@ export function readRevision<D extends { id: string }>(
 	const deck = port.parse(original);
 	if (!deck || deck.id !== port.id) return null;
 	return {
-		deck, writable: access === '1', original: new SaveText(original),
+		deck, writable: access === '1', held: readHold(headers), original: new SaveText(original),
 		saved: new SavedDeck(tag, new SaveText(port.format(deck)))
 	};
 }
@@ -85,17 +94,19 @@ export type DeckSaveState = {
 	writable: boolean;
 	pending: number;
 	conflict: number | null;
+	/** 잠시 잠긴 까닭이다. 풀리면 새로고침 없이 이어서 저장한다. */
+	hold: string | null;
 	error: string | null;
 };
 
 /** 읽지 못한 덱 또는 확인이 끝나지 않은 저장을 성공으로 표시하지 않는다. */
 export function saveView(
-	current: SaveState | null, writable: boolean, error: string | null, choice: number | null
+	current: SaveState | null, access: { writable: boolean; hold: string | null }, error: string | null, choice: number | null
 ): DeckSaveState {
 	const pending = current === null || current instanceof SavedDeck ? 0 :
 		current instanceof Sent ? current.batch.steps.length + (current.later?.steps.length ?? 0) : current.draft.steps.length;
 	return {
 		label: error || current instanceof SaveConflict ? '저장 못 함' : current instanceof SavedDeck ? '저장됨' : '저장 중',
-		writable, pending, conflict: choice, error
+		...access, pending, conflict: choice, error
 	};
 }

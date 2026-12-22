@@ -3,6 +3,7 @@ import { readFile, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, type Page, type Route } from '@playwright/test';
 import type { DeckJson } from '../../src/slices/deck-editing/index.ts';
+import { gitIn } from '../helpers/content-repo.ts';
 import { source, tag, test, type Site } from '../helpers/editor-save.ts';
 
 const api = '/api/decks/demo';
@@ -136,7 +137,14 @@ test('412 뒤 다시 읽기를 취소하면 편집을 보존하고 확인하면 
 	await titles(other, site);
 	const mine = { ...site.original, title: '나의 무늬' };
 	const theirs = { ...site.original, title: '다른 탭의 무늬' };
+	// 앞서 알린 복구가 새 충돌과 함께 남으면 서로 다른 상태를 동시에 말한다.
+	const toast = page.locator('[data-sonner-toast]');
+	await page.evaluate(() => window.dispatchEvent(new Event('offline')));
+	await expect(toast).toContainText('연결이 끊겼습니다.');
+	await page.evaluate(() => window.dispatchEvent(new Event('online')));
+	await expect(toast).toContainText('편집 내용을 확인했습니다.');
 	await conflict(page, other, site.original, mine, theirs, () => rename(page, mine.title));
+	await expect(toast).toHaveCount(0);
 	await site.check(theirs, 'setDeck');
 
 	const dialog = page.getByRole('dialog', { name: '바깥 판을 다시 읽을까요?' });
@@ -170,7 +178,7 @@ test('덮어쓰기 도중 다시 바뀌면 또 412로 막고 재선택한 최신
 	await expect(button(other, '되돌리기')).toBeDisabled();
 });
 
-test('외부 파일 때문에 409로 멈추면 초안과 실패 알림을 남기고 알림에서 한 번만 다시 저장한다', async ({ site, page }) => {
+test('외부 파일 때문에 409로 멈추면 초안과 실패 알림을 남기고 파일을 치우면 누르지 않아도 한 번만 저장한다', async ({ site, page }) => {
 	await titles(page, site);
 	const note = join(site.root, 'outline.md');
 	const title = '검토 후 이어서 저장할 무늬';
@@ -184,10 +192,8 @@ test('외부 파일 때문에 409로 멈추면 초안과 실패 알림을 남기
 	await expect(page.locator('[data-save-banner]')).toContainText('외부 변경');
 	await expect(page.getByRole('textbox', { name: '덱 제목' })).toHaveValue(title);
 	expect(await readFile(note, 'utf8')).toBe('바깥에서 작성한 글');
-	await unlink(note);
-	await site.check(site.original);
-
-	await write(page, site.original, () => toast.getByRole('button', { name: '다시 시도' }).click());
+	await expect(toast.getByRole('button', { name: '다시 시도' })).toBeVisible();
+	await write(page, site.original, () => unlink(note));
 	await site.check({ ...site.original, title }, 'setDeck');
 	const resolved = page.locator('[data-sonner-toast]').filter({ hasText: '편집 내용을 확인했습니다.' });
 	await expect(resolved).toBeVisible();
@@ -287,4 +293,94 @@ test('한글 조합 중 Enter와 단축키를 눌러도 이력에 남기지 않�
 	await write(page, site.original, () => field.press('Enter'));
 	await site.check({ ...site.original, title }, 'setDeck');
 	await expect(field).toHaveValue(title);
+});
+
+const deckFile = (site: Site) => join(site.root, 'decks/demo/deck.json');
+const commit = (site: Site, message: string) => gitIn(site.root)('commit', '-qam', message);
+
+test('바깥에서 고친 덱을 커밋하면 새로고침 없이 새 제목을 열고 이어서 저장한다', async ({ site, page }) => {
+	const outside = { ...site.original, title: '바깥에서 고친 무늬' };
+	await titles(page, site);
+	await writeFile(deckFile(site), source(outside));
+	const banner = page.locator('[data-save-banner]');
+	await expect(banner).toContainText('저장 잠김', wait);
+	await expect(banner).toContainText('외부 변경');
+	await expect(page.getByRole('textbox', { name: '덱 제목' })).not.toBeEditable();
+
+	await commit(site, '바깥 수정');
+	await expect(page.getByRole('heading', { name: outside.title, exact: true })).toBeVisible(wait);
+	await saved(page);
+	const mine = { ...outside, title: '이어서 고친 무늬' };
+	await write(page, outside, () => rename(page, mine.title));
+	expect(JSON.parse(await readFile(deckFile(site), 'utf8')).title).toBe(mine.title);
+});
+
+test('칸을 떠나지 않은 글은 바깥 커밋 뒤에도 남고, 같은 칸이 바뀌면 고른 쪽만 저장한다', async ({ site, page }) => {
+	await titles(page, site);
+	await page.getByRole('radio', { name: '노트', exact: true }).click();
+	const notes = page.getByRole('textbox', { name: '구간 노트', exact: true });
+	await notes.fill('바깥 변경이 와도 남을 글');
+	await expect(status(page)).toHaveText('입력 중');
+	const [first, ...rest] = site.original.segments;
+	const outside = { ...site.original, title: '바깥 제목' };
+	await writeFile(deckFile(site), source(outside));
+	await expect(page.locator('[data-save-banner]')).toContainText('저장 잠김', wait);
+	await expect(notes).toHaveValue('바깥 변경이 와도 남을 글');
+	await commit(site, '바깥 제목');
+	await expect(page.getByRole('heading', { name: outside.title, exact: true })).toBeVisible(wait);
+	await expect(notes).toHaveValue('바깥 변경이 와도 남을 글');
+	await expect(notes).toBeFocused();
+
+	const theirs = { ...outside, segments: [{ ...first, notes: '바깥 노트' }, ...rest] };
+	await writeFile(deckFile(site), source(theirs));
+	await commit(site, '바깥 노트');
+	const choice = page.locator('[data-draft-moved]');
+	await expect(choice).toContainText('바깥 노트', wait);
+	await notes.press('Tab');
+	await expect(status(page)).toHaveText('입력 중');
+	await expect(notes).toHaveValue('바깥 변경이 와도 남을 글');
+	const mine = { ...theirs, segments: [{ ...first, notes: '바깥 변경이 와도 남을 글' }, ...rest] };
+	const response = await write(page, theirs, () => choice.getByRole('button', { name: '내 글 사용' }).click());
+	expect(response.request().postData()).toBe(source(mine));
+	await expect(choice).toHaveCount(0);
+	await expect(notes).toBeFocused();
+});
+
+test('쓰던 구간이 바깥에서 지워지면 글을 다른 구간에 쓰지 않고 옮겨 적게 남긴다', async ({ site, page }) => {
+	await titles(page, site);
+	await page.getByRole('radio', { name: '노트', exact: true }).click();
+	await page.getByRole('textbox', { name: '구간 노트', exact: true }).fill('지워진 구간의 글');
+	const outside = { ...site.original, segments: site.original.segments.slice(1) };
+	await writeFile(deckFile(site), source(outside));
+	await commit(site, '첫 구간 삭제');
+	const lost = page.locator('[data-draft-lost]');
+	await expect(lost.getByRole('textbox')).toHaveValue('지워진 구간의 글', wait);
+	await expect(rows(page)).toHaveCount(outside.segments.length);
+	await saved(page);
+	expect(await readFile(deckFile(site), 'utf8')).toBe(source(outside));
+	await lost.getByRole('button', { name: '남긴 글 지우기' }).click();
+	await expect(lost).toHaveCount(0);
+});
+
+test('칸을 떠나지 않은 글이 있으면 새로고침 전에 묻고, 저장 단축키는 한글 자판에서도 바로 저장한다', async ({ site, page }) => {
+	await titles(page, site);
+	const field = page.getByRole('textbox', { name: '덱 제목' });
+	await field.fill('저장 전에 닫지 않을 제목');
+	await expect(status(page)).toHaveText('입력 중');
+	const asked = page.waitForEvent('dialog');
+	const reload = page.evaluate(() => location.reload());
+	const dialog = await asked;
+	expect(dialog.type()).toBe('beforeunload');
+	await dialog.dismiss();
+	await reload;
+	await expect(field).toHaveValue('저장 전에 닫지 않을 제목');
+
+	const mine = { ...site.original, title: '저장 전에 닫지 않을 제목' };
+	const prevented = await field.evaluate((node) => {
+		const init = { key: 'ㄴ', code: 'KeyS', metaKey: true, bubbles: true, cancelable: true };
+		return !node.dispatchEvent(new KeyboardEvent('keydown', init));
+	});
+	expect(prevented).toBe(true);
+	await saved(page);
+	await site.check(mine, 'setDeck');
 });

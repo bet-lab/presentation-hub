@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import { AlertTriangle, Check, LoaderCircle, PanelRight, Redo2, Undo2 } from '@lucide/svelte';
+	import { AlertTriangle, Check, LoaderCircle, PanelRight, PenLine, Redo2, Undo2 } from '@lucide/svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as Resizable from '$hub-ui/ui/resizable/index.ts';
 	import type { EditorSnapshot } from './editor-session.client.ts';
@@ -19,7 +19,8 @@
 	let collapsed = $state(false);
 	const small = $derived(width > 0 && width < 740);
 	const save = $derived(snapshot.save);
-	const label = $derived(offline && save.pending > 0 ? '저장 못 함' : save.label);
+	/** 칸을 떠나지 않은 글이 있으면 앞의 저장이 끝났어도 저장됐다고 하지 않는다. */
+	const label = $derived(offline && save.pending > 0 ? '저장 못 함' : save.label === '저장됨' && snapshot.drafting ? '입력 중' : save.label);
 	const title = $derived(snapshot.view?.deck.title ?? '');
 	const handle = 'z-10 after:w-2 hover:bg-ring focus-visible:bg-ring';
 
@@ -55,6 +56,8 @@
 				<LoaderCircle class="size-4 motion-safe:animate-spin" aria-hidden="true" />
 			{:else if label === '저장 못 함'}
 				<AlertTriangle class="size-4" aria-hidden="true" />
+			{:else if label === '입력 중'}
+				<PenLine class="size-4" aria-hidden="true" />
 			{:else}
 				<Check class="size-4" aria-hidden="true" />
 			{/if}

@@ -18,7 +18,9 @@
 		node: HTMLElement;
 		index: number | null;
 		pointer: number | null;
+		/** 좌표 환산은 확대를 반영한 화면 폭으로, 크기가 바뀌었는지는 확대와 무관한 배치 폭으로 본다. */
 		width: number;
+		size: number;
 		left: number;
 		x: number;
 	};
@@ -113,7 +115,7 @@
 		const focus = index === null ? axis.querySelector<HTMLElement>('[role="slider"]') : node;
 		focus?.focus({ preventScroll: true });
 		node.setPointerCapture(event.pointerId);
-		grab = { start: view, node, index, pointer: event.pointerId, width: rect.width, left: rect.left, x: event.clientX };
+		grab = { start: view, node, index, pointer: event.pointerId, width: rect.width, size: axis.clientWidth, left: rect.left, x: event.clientX };
 		if (index === null) drag(event);
 	}
 
@@ -216,7 +218,7 @@
 			event.preventDefault();
 			if (event.repeat) return;
 			if (grab?.pointer === null && grab.index === index) finish();
-			else if (!grab && available) grab = { start: view, node, index, pointer: null, width, left: 0, x: 0 };
+			else if (!grab && available) grab = { start: view, node, index, pointer: null, width, size: width, left: 0, x: 0 };
 			else if (!grab) actions.select({ segment: segment.id, beat: index + 1 });
 		} else if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
 			event.preventDefault();
@@ -229,7 +231,7 @@
 	}
 
 	$effect(() => {
-		if (grab && (!sameLayout(grab.start, view) || width !== Math.round(grab.width))) cancel();
+		if (grab && (!sameLayout(grab.start, view) || width !== grab.size)) cancel();
 	});
 	onDestroy(cancel);
 </script>

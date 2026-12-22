@@ -75,6 +75,7 @@
 							event.stopPropagation();
 							event.currentTarget.value = rect ? String(rect[field]) : '';
 						} else if (event.key === 'Enter') event.currentTarget.blur();
+						else if ((event.metaKey || event.ctrlKey) && event.code === 'KeyS') edit(event.currentTarget, field);
 					}} />
 			</label>
 		{/each}

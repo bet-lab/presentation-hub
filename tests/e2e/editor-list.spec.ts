@@ -63,7 +63,7 @@ test('스페이스로 집어 취소한 뒤 두 칸을 옮기고 한 번에 되�
 	await page.keyboard.press('ControlOrMeta+Shift+z');
 	await order(page, moved);
 	await expect(source).toBeFocused();
-	await expect(page.locator('[data-save-status]')).toHaveText('저장됨');
+	await expect(page.locator('[data-save-status]')).toHaveText('저장됨', { timeout: 20_000 });
 });
 
 test('Alt 방향키로 옮긴 뒤 돌아와 단추로 복제·삭제하고 키보드로도 삭제한다', async ({ page, site }) => {

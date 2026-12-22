@@ -407,6 +407,30 @@ test('키보드로만 선택·이동·크기 변경·되돌리기가 되고 숫�
 	await geometry(stage, wider);
 });
 
+test('무대에서 지우기 키는 고른 상자만 지우고 되돌릴 수 있으며 구간은 지우지 않는다', async ({ page, editor }) => {
+	const { root, stage, cover, select, undo } = editor;
+	const status = page.locator('[data-save-status]');
+	const boxes = async () => JSON.parse(await readFile(join(root, file), 'utf8')).segments.map((row: { props: { boxes: unknown[] } }) => row.props.boxes.length);
+	await tabTo(page, cover);
+	await page.keyboard.press('Delete');
+	await editor.unchanged();
+	await page.keyboard.press('Enter');
+	await selection(stage);
+	await page.keyboard.press('Delete');
+	await expect(select.locator('option')).toHaveCount(4);
+	await expect(select).toHaveValue('');
+	await expect(stage.locator('[data-box]')).toHaveCount(4);
+	await expect(cover).toBeFocused();
+	await page.keyboard.press('Backspace');
+	await expect(page.locator('[data-segment-id]')).toHaveCount(1);
+	await expect.poll(boxes, { timeout: 30_000 }).toEqual([4]);
+	await expect(status).toHaveText('저장됨', { timeout: 30_000 });
+	await undo.click();
+	await geometry(stage, front);
+	await expect.poll(boxes, { timeout: 30_000 }).toEqual([5]);
+	await expect(undo).toBeDisabled();
+});
+
 /** 실제로 선택된 매체를 읽는다. 압축을 푼 ZIP의 옆 파일은 문서의 fetch로 읽을 수 없다. */
 async function mediaRef(locator: Locator) {
 	const src = await locator.evaluate((element: HTMLImageElement | HTMLVideoElement) => element.currentSrc);

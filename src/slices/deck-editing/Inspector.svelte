@@ -69,7 +69,7 @@
 	<div class="grid min-h-0 min-w-0 content-start gap-4 overflow-y-auto p-3" data-inspector-scroll>
 		{#if section === 'deck'}
 			<h2 class="font-semibold">덱 설정</h2>
-			<InspectorInput {part} label="덱 제목" value={view.deck.title}
+			<InspectorInput {part} shared label="덱 제목" value={view.deck.title}
 				change={(title, preview) => submit(part, { kind: 'setDeck', title: String(title) }, preview)} />
 			<InspectorChoice label="캔버스" disabled={!view.writable} value={String(view.deck.canvas.h)}
 				options={[{ value: '720', label: '1280 × 720' }, { value: '800', label: '1280 × 800' }]}

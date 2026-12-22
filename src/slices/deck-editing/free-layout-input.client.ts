@@ -117,6 +117,16 @@ export function bindLayoutTools(frame: HTMLIFrameElement, actions: Pick<EditorAc
 		show();
 	}
 
+	function remove() {
+		const segment = view.segment;
+		const source = segment?.props.boxes;
+		if (!fresh() || !segment || !Array.isArray(source) || !selected()) return;
+		const boxes = source.filter((_, index) => index !== pick);
+		if (actions.commit({ kind: 'setProps', id: segment.id, props: { ...segment.props, boxes } })) pick = null;
+		else send();
+		show();
+	}
+
 	/** 125% 등 바깥 확대와 스크롤은 매번 iframe의 현재 내용 영역을 기준으로 푼다. */
 	function point(event: PointerEvent, inside: boolean) {
 		if (!picture) return null;
@@ -189,7 +199,15 @@ export function bindLayoutTools(frame: HTMLIFrameElement, actions: Pick<EditorAc
 	}, options);
 
 	cover.addEventListener('keydown', (event) => {
-		if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.metaKey || event.ctrlKey || !fresh()) return;
+		if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.metaKey || event.ctrlKey) return;
+		if (event.key === 'Delete' || event.key === 'Backspace') {
+			// 무대에서는 고른 상자만 지운다. 고른 상자가 없거나 그림이 바뀌는 중이라고 구간을 대신 지우지 않는다.
+			event.preventDefault();
+			event.stopPropagation();
+			if (!event.repeat && !drag && !pending) remove();
+			return;
+		}
+		if (!fresh()) return;
 		const held = drag || pending;
 		const box = selected();
 		if (event.key === 'Escape' && (held || box)) {

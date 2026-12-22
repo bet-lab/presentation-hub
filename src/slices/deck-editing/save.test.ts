@@ -28,6 +28,13 @@ function revision(digit = 'a', value = deck(), access = '1', text = formatDeck(v
 	return new Response(text, { headers: { etag: tag(digit), 'x-deck-writable': access } });
 }
 
+/** 외부 변경으로 잠시 잠긴 곳의 응답이다. */
+function locked(digit = 'a', value = deck(), held = 'live') {
+	const response = revision(digit, value, '0');
+	response.headers.set('x-deck-held', held);
+	return response;
+}
+
 /** 저장한 덱을 다시 보내지 않고 파일 태그만 받는다. */
 const saved = (digit: string) => new Response(null, { status: 204, headers: { etag: tag(digit) } });
 
@@ -94,7 +101,7 @@ async function opened() {
 	const tab = editor();
 	tab.responses.push(revision());
 	await tab.save.refresh();
-	expect(tab.view).toEqual({ label: '저장됨', pending: 0, conflict: null, writable: true, error: null });
+	expect(tab.view).toEqual({ label: '저장됨', pending: 0, conflict: null, writable: true, hold: null, error: null });
 	return tab;
 }
 
@@ -656,4 +663,71 @@ it('복제에 쓰는 원본 태그는 화면이 확인한 저장본일 때만 �
 	expect(tab.save.savedTag).toBeNull();
 	tab.save.dispose();
 	expect(tab.save.savedTag).toBeNull();
+});
+
+it('외부 변경으로 409가 오면 잠긴 까닭을 알리고, 풀린 것을 확인하면 누르지 않아도 한 번 저장한다', async () => {
+	const tab = await opened();
+	tab.responses.push(refused(409), locked());
+	tab.save.confirm('setDeck', deck('내 글'));
+	await tab.save.flush();
+	expect(tab.view).toMatchObject({ label: '저장 못 함', writable: false, pending: 1 });
+	expect(tab.view.error).toContain('외부 변경');
+	expect(tab.views.some((view) => view.error === '거절됨')).toBe(false);
+
+	const { length } = tab.views;
+	tab.responses.push(locked());
+	await tab.save.probe();
+	expect(tab.views).toHaveLength(length);
+	tab.responses.push(refused(503), new Error());
+	await tab.save.probe();
+	await tab.save.probe();
+	expect(tab.views).toHaveLength(length);
+
+	tab.responses.push(revision(), revision(), saved('b'));
+	await tab.save.probe();
+	expect(tab.writes.map(([match]) => match)).toEqual([tag('a'), tag('a')]);
+	expect(tab.view).toEqual({ label: '저장됨', writable: true, pending: 0, conflict: null, hold: null, error: null });
+	const { length: calls } = tab.calls;
+	await tab.save.probe();
+	expect(tab.calls).toHaveLength(calls);
+});
+
+it('외부 변경과 관계없는 409는 오류를 남기고 스스로 다시 보내지 않는다', async () => {
+	const tab = await opened();
+	tab.responses.push(refused(409), revision());
+	tab.save.confirm('setDeck', deck('내 글'));
+	await tab.save.flush();
+	expect(tab.view).toMatchObject({ label: '저장 못 함', writable: true, pending: 1, hold: null, error: '거절됨' });
+	await tab.save.probe();
+	expect(tab.writes).toHaveLength(1);
+});
+
+it('편집이 없어도 잠긴 까닭을 알리고, 바깥 변경이 커밋되면 새 판을 연다', async () => {
+	const tab = editor('demo', 'test-1');
+	const outside = deck('밖');
+	tab.responses.push(locked(), revision('c', outside), revision('c', outside));
+	await tab.save.refresh();
+	expect(tab.view).toMatchObject({ label: '저장됨', writable: false, pending: 0, error: null });
+	expect(tab.view.hold).toMatch(/^라이브에 외부 변경/);
+	await tab.save.probe();
+	expect(tab.view).toMatchObject({ label: '저장됨', writable: true, hold: null });
+	expect(tab.history).toEqual([deck(), outside]);
+});
+
+it('잠긴 동안 되물어도 보고 있던 충돌의 선택은 무효가 되지 않고, 실험이 잠긴 때는 라이브를 탓하지 않는다', async () => {
+	const tab = editor('demo', 'test-1');
+	const outside = deck('밖');
+	tab.responses.push(revision(), refused(412), locked('c', outside, 'experiment'), locked('c', outside, 'experiment'));
+	await tab.save.refresh();
+	tab.save.confirm('move', deck('내 글'));
+	await tab.save.flush();
+	expect(tab.view.hold).toMatch(/^외부 변경/);
+	const { choice } = tab;
+	await tab.save.probe();
+	expect(tab.choice).toBe(choice);
+	tab.responses.push(revision('c', outside), revision('c', outside), saved('d'));
+	await tab.save.probe();
+	expect(tab.writes).toHaveLength(1);
+	await tab.save.overwrite(tab.choice);
+	expect(tab.writes[1]).toEqual([tag('c'), 'move', formatDeck(deck('내 글'))]);
 });

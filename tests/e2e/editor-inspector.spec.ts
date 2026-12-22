@@ -131,6 +131,58 @@ test('전환 훑기를 되감은 그림은 같고 종류와 시간을 함께 적
 	});
 });
 
+test('전환과 멈춤점의 시간을 비우면 기본값으로 저장하고 설정 창을 닫으면 누른 단추로 돌아온다', async ({ page, controls }) => {
+	await controls.open((deck) => {
+		deck.segments[0].beats[0] = { at: 0.2, dur: 900, auto: 1200 };
+		deck.segments[1].enter = { kind: 'crossfade', dur: 800, ease: 'linear' };
+	});
+	await page.locator('[data-beat="1"]').click();
+	const beat = button(page, '멈춤점 설정');
+	await beat.click();
+	await expect(page.getByLabel('이동 시간(ms)')).toHaveValue('900');
+	await page.keyboard.press('Escape');
+	await expect(beat).toBeFocused();
+	await controls.unchanged();
+	await controls.save('setBeats', async () => {
+		await beat.click();
+		await page.getByLabel('이동 시간(ms)').fill('');
+		await page.getByLabel('자동 넘김 대기 시간(ms)').fill('');
+		await button(page, '적용').click();
+	}, async (_, deck) => {
+		expect(deck.segments[0].beats[0]).toEqual({ at: 0.2 });
+	});
+	await page.locator('[data-entry="local-rule"]').click();
+	await controls.save('setEnter', async () => {
+		await button(page, '전환 설정').click();
+		await page.getByLabel('전환 시간(ms)').fill('');
+		await button(page, '적용').click();
+	}, async (tab, deck) => {
+		expect(deck.segments[1].enter).toEqual({ kind: 'crossfade', ease: 'linear' });
+		await tab.locator('[data-entry="local-rule"]').click();
+		await button(tab, '전환 설정').click();
+		await expect(tab.getByLabel('전환 시간(ms)')).toHaveValue('');
+	});
+});
+
+test('화면을 CSS로 확대해도 시간축을 훑고 손잡이를 끌 수 있다', async ({ page, controls }) => {
+	await controls.open();
+	await page.evaluate(() => { document.documentElement.style.zoom = '1.25'; });
+	const axis = page.locator('[data-axis]');
+	await axis.scrollIntoViewIfNeeded();
+	const rect = await axis.evaluate((node) => {
+		const { left, top, width, height } = node.getBoundingClientRect();
+		return { left, width, y: top + height / 2, plain: node.clientWidth };
+	});
+	expect(rect.width).toBeGreaterThan(rect.plain * 1.2);
+	await page.mouse.move(rect.left + 2, rect.y);
+	await page.mouse.down();
+	await page.mouse.move(rect.left + rect.width / 2, rect.y, { steps: 8 });
+	await page.mouse.up();
+	const value = Number(await page.locator('[data-scrub]').getAttribute('data-value'));
+	expect(Math.abs(value - 0.3)).toBeLessThanOrEqual(0.005);
+	await controls.unchanged();
+});
+
 test('변형은 같은 묶음에 함께 적용되고 떼기는 선택한 구간만 바꾼다', async ({ page, controls }) => {
 	const variant = 'pan-board--card';
 	const original = await controls.open(async () => {
