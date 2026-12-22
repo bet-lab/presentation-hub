@@ -1,5 +1,5 @@
 /** 편집자가 쓰는 작업 사본은 읽기만 한다. 서버는 실험의 Git 객체·브랜치와 인덱스만 갱신한다. */
-import { lstatSync } from 'node:fs';
+import { lstatSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { gitText, moveBranch } from '../../platform/git.server.ts';
 import { writeInTurn } from '../../platform/write-queue.server.ts';
@@ -9,7 +9,7 @@ import { bindExperiment, confirmExperiment } from './experiment-owner.server.ts'
 import { rebuildIndex, reclaimIndexLock, stagedNotice } from './index-lock.server.ts';
 import { blobName, candidate, difference, readIndex, treeOf, visibleFiles, type Tree } from './objects.server.ts';
 import { report, stillCurrent, type WriteProgress } from './recovery.server.ts';
-import { compareDisk } from './worktree.server.ts';
+import { compareDisk, publishFile, regularFile } from './worktree.server.ts';
 import { NoRecord } from './write.model.ts';
 import { ObjectName, WritePath } from './write.values.ts';
 import type { FileChange, WriteReport } from './write.wire.ts';
@@ -47,11 +47,27 @@ async function blocked(site: Checkout, expected: ObjectName): Promise<WriteRepor
 	return null;
 }
 
-/** 인덱스에 모르는 변경이 있으면 자동 복구로 지우지 않는다. 막 옮긴 단일 부모의 트리만 허용한다. */
-async function previousTree(site: Checkout, head: ObjectName): Promise<Tree | null> {
+/** 브랜치를 옮기기 직전에 앞뒤 커밋을 적고 인덱스를 맞추면 지운다. */
+const recordOf = (site: Checkout) => join(site.gitDir, 'hub-save.json');
+const recordText = (from: string, to: string) => JSON.stringify({ from, to });
+
+/**
+ * 끊긴 저장이 인덱스에 남긴 앞 커밋의 트리다. 앞 커밋과 같은 인덱스라도 저장 기록이 없으면 사용자가 그렇게 스테이징한 것이므로
+ * 자동 복구로 지우지 않는다.
+ */
+async function interruptedTree(site: Checkout, head: ObjectName): Promise<Tree | null> {
+	const file = regularFile(recordOf(site));
+	if (!file) return null;
 	const [id, parent, extra] = (await gitText(site.root, ['rev-list', '--parents', '-n', '1', head.text])).split(' ');
 	const from = ObjectName.parse(parent, site.format);
-	return id === head.text && from && !extra ? treeOf(site, from) : null;
+	return from && !extra && Buffer.from(file.bytes).toString('utf8') === recordText(from.text, id) ? treeOf(site, from) : null;
+}
+
+/** 인덱스가 HEAD와 같아졌으면 끊긴 저장도 끝난 것이다. 기록이 남으면 그 뒤의 스테이징을 끊긴 저장으로 잘못 읽는다. */
+async function aligned(site: Checkout, head: ObjectName): Promise<WriteReport | null> {
+	const stop = await blocked(site, head);
+	if (!stop && regularFile(recordOf(site))) unlinkSync(recordOf(site));
+	return stop;
 }
 
 /**
@@ -64,8 +80,8 @@ async function alignIndex(
 	await recheckWriter(site);
 	checkWriter(site);
 	const index = await readIndex(site);
-	if (index && !difference(index, tree).length) return blocked(site, head);
-	const previous = before ?? await previousTree(site, head);
+	if (index && !difference(index, tree).length) return aligned(site, head);
+	const previous = before ?? await interruptedTree(site, head);
 	const known = async () => {
 		if (!lstatSync(join(site.gitDir, 'index'), { throwIfNoEntry: false })) return true;
 		const now = await readIndex(site);
@@ -84,7 +100,7 @@ async function alignIndex(
 	checkWriter(site);
 	const restored = await readIndex(site);
 	if (!restored || difference(restored, tree).length) return report(head, 'external');
-	return blocked(site, head);
+	return aligned(site, head);
 }
 
 const named = (paths: string[]) => paths.slice(0, 5).join(', ') + (paths.length > 5 ? ' 외 ' + (paths.length - 5) + '개' : '');
@@ -101,7 +117,7 @@ export async function saveBlock(target: WriterCheckout): Promise<SaveBlock | nul
 	if (lstatSync(join(site.gitDir, 'index'), { throwIfNoEntry: false })) {
 		const index = await readIndex(site);
 		const staged = index ? difference(index, tree) : [];
-		const previous = staged.length ? await previousTree(site, head) : null;
+		const previous = staged.length ? await interruptedTree(site, head) : null;
 		if (!index || (staged.length && !(previous && !difference(index, previous).length))) {
 			return { message: stagedNotice, paths: staged };
 		}
@@ -171,6 +187,10 @@ export function saveExperiment(
 		if (!index || difference(index, before).length) return report(head, 'external');
 		const changed = await blocked(site, head);
 		if (changed) return changed;
+		publishFile(site, recordOf(site), Buffer.from(recordText(head.text, next.text)), 0o600, () => {
+			confirmSaver(site);
+			return true;
+		});
 		try {
 			await moveBranch(site.root, site.ref, head.text, next.text);
 		} catch (error) {
