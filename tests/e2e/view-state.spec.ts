@@ -169,3 +169,16 @@ test('참고의 한글 검색·거르개·크기·조각은 방문 기록을 늘
 	}
 	await expect(page).toHaveURL(address);
 });
+
+test('편집기에서 고른 구간과 멈춤점은 주소와 다시 연 화면에 남는다', async ({ page }) => {
+	await page.goto('/decks/demo/edit?keep=1');
+	const point = page.locator('[data-stop-grid="board-rules"] [data-stop="2"]');
+	await point.press('Enter');
+	await expect(point).toBeFocused();
+	await expect(page).toHaveURL(({ searchParams, hash }) => searchParams.get('segment') === 'board-rules'
+		&& searchParams.get('beat') === '2' && searchParams.get('keep') === '1' && !hash);
+	await page.reload();
+	await expect(point).toHaveAttribute('aria-pressed', 'true');
+	await expect(page.locator('[data-drawn-segment="board-rules"]')).toHaveAttribute('data-drawn-stop', '2');
+	await expect(page.getByRole('button', { name: '되돌리기', exact: true })).toBeDisabled();
+});
