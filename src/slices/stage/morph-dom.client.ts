@@ -1,4 +1,4 @@
-import { visiblePart } from './morph-bounds.client.ts';
+import { borderSize, edges, visiblePart } from './morph-bounds.client.ts';
 import { MorphTitle, type MorphRect } from './morph.values.ts';
 
 // 살아 있는 요소를 옮기거나 속성째 복제하지 않는다. 장면의 id·입력·초점·매체 주소가 문서에 둘 생기지 않아야 한다.
@@ -184,20 +184,6 @@ function axisAligned(css: CSSStyleDeclaration): boolean {
 	if (!css.transform || css.transform === 'none') return true;
 	const m = new DOMMatrixReadOnly(css.transform);
 	return m.is2D && m.a > 0 && m.d > 0 && m.b === 0 && m.c === 0;
-}
-
-/** 내용 상자와 테두리 상자 사이의 두 변을 합한다. */
-function edges(css: CSSStyleDeclaration, dimension: 'width' | 'height'): number {
-	const sides = dimension === 'width' ? ['left', 'right'] : ['top', 'bottom'];
-	const px = (property: string): number => Number.parseFloat(css.getPropertyValue(property)) || 0;
-	return sides.reduce((value, side) => value + px(`padding-${side}`) + px(`border-${side}-width`), 0);
-}
-
-/** 계산 너비·높이가 내용 기준이면 안 여백과 테두리를 더한다. */
-function borderSize(css: CSSStyleDeclaration, dimension: 'width' | 'height', fallback: number): number {
-	const size = css[dimension];
-	if (!size.endsWith('px')) return fallback;
-	return parseFloat(size) + (css.boxSizing === 'border-box' ? 0 : edges(css, dimension));
 }
 
 /** 인라인 글줄은 width·height가 auto여도 크기가 있다. 같은 배율을 받는 가장 가까운 블록으로 두 축을 환산한다. */

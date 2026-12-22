@@ -12,16 +12,124 @@ function intersect(a: Bounds, b: Bounds): Bounds {
 	};
 }
 
-/** 박스가 투명해도 글줄이나 자식은 그릴 수 있고, 그 반대도 가능하다. */
-function paints(node: Element, css: CSSStyleDeclaration): boolean {
-	if (node.matches('img,canvas,svg,video,iframe,object,embed,input,textarea,select,button,progress,meter,hr')) return true;
+/** 내용 상자와 테두리 상자 사이의 두 변을 합한다. */
+export function edges(css: CSSStyleDeclaration, dimension: 'width' | 'height'): number {
+	const sides = dimension === 'width' ? ['left', 'right'] : ['top', 'bottom'];
+	const px = (property: string): number => Number.parseFloat(css.getPropertyValue(property)) || 0;
+	return sides.reduce((value, side) => value + px(`padding-${side}`) + px(`border-${side}-width`), 0);
+}
+
+/** 계산 너비·높이가 내용 기준이면 안 여백과 테두리를 더한다. */
+export function borderSize(css: CSSStyleDeclaration, dimension: 'width' | 'height', fallback: number): number {
+	const size = css[dimension];
+	if (!size.endsWith('px')) return fallback;
+	return parseFloat(size) + (css.boxSizing === 'border-box' ? 0 : edges(css, dimension));
+}
+
+function pixels(value: string, size: number): number {
+	return value.endsWith('%') ? parseFloat(value) * size / 100 : parseFloat(value);
+}
+
+/** 배경이나 테두리만으로도 글자 없는 가상 요소가 앵커를 가릴 수 있다. */
+function paintsBox(css: CSSStyleDeclaration): boolean {
 	if (css.backgroundColor !== 'rgba(0, 0, 0, 0)' || css.backgroundImage !== 'none' ||
 		css.boxShadow !== 'none' || css.outlineStyle !== 'none' || css.backdropFilter && css.backdropFilter !== 'none') return true;
-	if ([css.borderTopWidth, css.borderBottomWidth, css.borderLeftWidth, css.borderRightWidth].some((width) => parseFloat(width))) return true;
-	return ['::before', '::after'].some((pseudo) => {
-		const content = getComputedStyle(node, pseudo).content;
-		return content && content !== 'none' && content !== 'normal';
+	return [css.borderTopWidth, css.borderBottomWidth, css.borderLeftWidth, css.borderRightWidth].some((width) => parseFloat(width));
+}
+
+function paints(node: Element, css: CSSStyleDeclaration): boolean {
+	return node.matches('img,canvas,svg,video,iframe,object,embed,input,textarea,select,button,progress,meter,hr') || paintsBox(css);
+}
+
+/** 두 가지가 갈라진 곳에서 가장 바깥 쌓임 맥락을 비교한다. 안쪽의 z-index는 바깥 맥락을 벗어나지 않는다. */
+function layer(node: Element, parent: Element, pseudo?: CSSStyleDeclaration): number | undefined {
+	let level: number | undefined;
+	function include(css: CSSStyleDeclaration) {
+		const positioned = css.position !== 'static';
+		if (positioned && css.zIndex !== 'auto') level = Number(css.zIndex);
+		else if (css.opacity !== '1' || css.isolation === 'isolate' || css.position === 'fixed' || css.position === 'sticky' ||
+			[css.transform, css.scale, css.rotate, css.translate, css.filter, css.clipPath, css.maskImage].some((v) => v && v !== 'none')) level = 0;
+		else if (positioned) level ??= 0;
+	}
+	if (pseudo) include(pseudo);
+	for (let current: Element | null = node; current && current !== parent; current = current.parentElement) {
+		include(getComputedStyle(current));
+	}
+	return level;
+}
+
+/** 무대의 변형은 fixed의 배치 기준도 만든다. static인 생성 주체의 상자와 배치 기준이 다를 수 있다. */
+function containingBlock(host: HTMLElement, position: string): HTMLElement | undefined {
+	if (position !== 'absolute' && position !== 'fixed') return;
+	for (let node: HTMLElement | null = host; node; node = node.parentElement) {
+		const css = getComputedStyle(node);
+		if (css.display === 'contents') continue;
+		if (position === 'absolute' && css.position !== 'static' || /layout|paint|content|strict/.test(css.contain) ||
+			[css.transform, css.scale, css.rotate, css.translate, css.filter, css.perspective].some((v) => v && v !== 'none')) return node;
+	}
+}
+
+/** 생성 상자에는 getBoundingClientRect가 없다. 절대 위치의 계산된 픽셀값을 배치 기준의 화면 배율로 옮긴다. */
+function generatedBox(host: HTMLElement, css: CSSStyleDeclaration): Bounds {
+	const base = containingBlock(host, css.position);
+	if (!base) return host.getBoundingClientRect();
+	const origin = base.getBoundingClientRect();
+	// 0×0인 기준 상자 바깥에도 그릴 수 있다. 두 축의 배율을 구할 때만 조상까지 올라간다.
+	let sx = 0, sy = 0;
+	for (let node: HTMLElement | null = base; node && (!sx || !sy); node = node.parentElement) {
+		const box = node.getBoundingClientRect();
+		const parent = getComputedStyle(node);
+		const w = borderSize(parent, 'width', 0);
+		const h = borderSize(parent, 'height', 0);
+		if (w) sx ||= box.width / w;
+		if (h) sy ||= box.height / h;
+	}
+	const parent = getComputedStyle(base);
+	const x = parseFloat(css.left) + parseFloat(css.marginLeft) + parseFloat(parent.borderLeftWidth) - base.scrollLeft;
+	const y = parseFloat(css.top) + parseFloat(css.marginTop) + parseFloat(parent.borderTopWidth) - base.scrollTop;
+	const width = borderSize(css, 'width', NaN);
+	const height = borderSize(css, 'height', NaN);
+	if (!sx || !sy || !Number.isFinite(x + y + width + height)) return origin;
+	const [ox, oy] = css.transformOrigin.split(' ').map((v) => parseFloat(v));
+	const [tx, ty = '0'] = css.translate === 'none' ? ['0'] : css.translate.split(' ');
+	const [kx, ky = kx] = css.scale === 'none' ? [1] : css.scale.split(' ').map(Number);
+	const matrix = new DOMMatrix().translate(pixels(tx, width), pixels(ty, height))
+		.rotate(parseFloat(css.rotate) || 0).scale(kx, ky);
+	if (css.transform !== 'none') matrix.multiplySelf(new DOMMatrixReadOnly(css.transform));
+	const points = [[0, 0], [width, 0], [0, height], [width, height]].map(([u, v]) =>
+		matrix.transformPoint({ x: u - ox, y: v - oy }));
+	const xs = points.map((p) => origin.left + (x + ox + p.x) * sx);
+	const ys = points.map((p) => origin.top + (y + oy + p.y) * sy);
+	const box = { left: Math.min(...xs), top: Math.min(...ys), right: Math.max(...xs), bottom: Math.max(...ys) };
+	return intersect(box, {
+		left: parent.overflowX === 'visible' ? box.left : origin.left + parseFloat(parent.borderLeftWidth) * sx,
+		right: parent.overflowX === 'visible' ? box.right : origin.right - parseFloat(parent.borderRightWidth) * sx,
+		top: parent.overflowY === 'visible' ? box.top : origin.top + parseFloat(parent.borderTopWidth) * sy,
+		bottom: parent.overflowY === 'visible' ? box.bottom : origin.bottom - parseFloat(parent.borderBottomWidth) * sy
 	});
+}
+
+function generatedCover(source: HTMLElement, parent: Element, host: Element, area: Bounds): boolean {
+	if (!(host instanceof HTMLElement)) return false;
+	for (const pseudo of ['::before', '::after']) {
+		const css = getComputedStyle(host, pseudo);
+		if (!css.content || css.content === 'normal' || css.content === 'none' || css.display === 'none' ||
+			css.visibility !== 'visible' || css.opacity === '0' || css.content === '""' && !paintsBox(css)) continue;
+		const box = generatedBox(host, css);
+		if (box.left >= box.right || box.top >= box.bottom || !intersects(area, box)) continue;
+		const anchor = layer(source, parent);
+		const cover = layer(host, parent, css);
+		// 일반 흐름의 내용은 음수 층 위, 위치를 지정한 0층 아래에 그려진다.
+		if (cover === undefined && anchor !== undefined && anchor >= 0) continue;
+		if (cover !== undefined && anchor === undefined && cover < 0) continue;
+		if (cover !== undefined && anchor !== undefined) {
+			const earlier = host === parent ? pseudo === '::before' :
+				Boolean(host.compareDocumentPosition(source) & Node.DOCUMENT_POSITION_FOLLOWING);
+			if (cover < anchor || cover === anchor && earlier) continue;
+		}
+		return true;
+	}
+	return false;
 }
 
 // 같은 부모 아래에서 위치를 지정한 단순한 두 면만 쌓는 순서를 비교한다.
@@ -50,36 +158,41 @@ function solid(node: Element, css: CSSStyleDeclaration): boolean {
 function overlay(source: HTMLElement, target: HTMLElement, area: Bounds, range: Range): Bounds | string | undefined {
 	const touches = (rect: DOMRect) => rect.width > 0 && rect.height > 0 && intersects(area, rect);
 	let cut: Bounds | undefined;
-	function visit(node: Node): boolean {
+	const overlap = '다른 요소의 그림이나 글자와 겹친다';
+	function visit(node: Node, parent: Element): string | undefined {
 		if (node instanceof Text && node.data.trim()) {
 			range.selectNodeContents(node);
-			return [...(range.getClientRects?.() ?? [])].some(touches);
+			return [...(range.getClientRects?.() ?? [])].some(touches) ? overlap : undefined;
 		}
-		if (!(node instanceof Element)) return false;
+		if (!(node instanceof Element)) return;
 		const box = [...node.getClientRects()].find(touches);
-		if (!box && !node.hasChildNodes()) return false;
 		const css = getComputedStyle(node);
-		if (css.display === 'none' || css.opacity === '0') return false;
+		if (css.display === 'none' || css.opacity === '0') return;
+		if (css.contentVisibility !== 'hidden' && generatedCover(source, parent, node, area)) return '다른 요소의 가상 요소와 겹친다';
 		if (box && css.visibility === 'visible') {
 			const order = paintOrder(source, node, css);
-			if (order < 0 && node instanceof HTMLImageElement) return false;
+			if (order < 0 && node instanceof HTMLImageElement) return;
 			if (paints(node, css)) {
-				if (order <= 0 || cut || !solid(node, css)) return true;
-				if (box.left <= area.left && box.right >= area.right && box.top <= area.top && box.bottom >= area.bottom) return true;
+				if (order <= 0 || cut || !solid(node, css)) return overlap;
+				if (box.left <= area.left && box.right >= area.right && box.top <= area.top && box.bottom >= area.bottom) return overlap;
 				cut = box;
 			}
 		}
 		if (css.contentVisibility !== 'hidden') {
 			for (const child of node.childNodes) {
 				if (child instanceof Text && css.visibility !== 'visible') continue;
-				if (visit(child)) return true;
+				const reason = visit(child, parent);
+				if (reason) return reason;
 			}
 		}
-		return false;
 	}
 	for (let branch: Element = source; branch !== target && branch.parentElement; branch = branch.parentElement) {
-		for (const child of branch.parentElement.childNodes) {
-			if (child !== branch && visit(child)) return '다른 요소의 그림이나 글자와 겹친다';
+		const parent = branch.parentElement;
+		if (generatedCover(source, parent, parent, area)) return '상위 요소의 가상 요소와 겹친다';
+		for (const child of parent.childNodes) {
+			if (child === branch) continue;
+			const reason = visit(child, parent);
+			if (reason) return reason;
 		}
 	}
 	return cut;
@@ -89,11 +202,10 @@ function overlay(source: HTMLElement, target: HTMLElement, area: Bounds, range: 
 function corners(css: CSSStyleDeclaration, width: number, height: number): string | null {
 	const x: string[] = [];
 	const y: string[] = [];
-	const length = (value: string, size: number) => value.endsWith('%') ? parseFloat(value) * size / 100 : parseFloat(value);
 	for (const corner of [css.borderTopLeftRadius, css.borderTopRightRadius, css.borderBottomRightRadius, css.borderBottomLeftRadius]) {
 		const [horizontal, vertical = horizontal] = corner.split(' ');
-		const w = length(horizontal, width);
-		const h = length(vertical, height);
+		const w = pixels(horizontal, width);
+		const h = pixels(vertical, height);
 		if (!Number.isFinite(w + h)) return null;
 		x.push(w + 'px');
 		y.push(h + 'px');
