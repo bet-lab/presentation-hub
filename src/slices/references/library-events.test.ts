@@ -30,6 +30,72 @@ function observe(initial: Promise<string | null | undefined> = Promise.resolve('
 	return { channels, close, stop, reload, build, disconnected };
 }
 
+const greeting = (type: string, revision: string) =>
+	new MessageEvent(type, { data: type, lastEventId: 'greeting:' + revision });
+
+it('조회 뒤에 온 인사와 조회를 기다린 인사가 같은 판이면 다시 읽지 않고 세대는 처리한다', async () => {
+	const initial = Promise.withResolvers<string>();
+	const { channels: [source], build, reload, stop } = observe(initial.promise);
+	source.dispatchEvent(greeting('build', 'same'));
+	expect(build).toHaveBeenCalledWith('build');
+	initial.resolve('same');
+	await vi.runAllTimersAsync();
+	source.dispatchEvent(greeting('decks', 'same'));
+	await vi.runAllTimersAsync();
+	expect(reload).not.toHaveBeenCalled();
+	stop();
+});
+
+it.each(['before', null, undefined])('첫 조회의 판이 %s이고 구독의 판이 다르면 실패한 빌드만 인사로 와도 다시 읽는다', async (revision) => {
+	const { channels: [source], build, reload, stop } = observe(Promise.resolve(revision));
+	build.mockReturnValue(false);
+	source.dispatchEvent(greeting('build', 'after'));
+	await vi.runAllTimersAsync();
+	expect(reload).toHaveBeenCalledTimes(1);
+	stop();
+});
+
+it.each(['decks', 'library', 'build'])('첫 %s 알림이 실제 변경이면 인사나 조회 완료를 기다리지 않는다', async (type) => {
+	const initial = Promise.withResolvers<string>();
+	const { channels: [source], reload, stop } = observe(initial.promise);
+	source.dispatchEvent(new MessageEvent(type, { lastEventId: 'change' }));
+	await vi.runAllTimersAsync();
+	expect(reload).toHaveBeenCalledTimes(1);
+	source.dispatchEvent(greeting('decks', 'after'));
+	initial.resolve('before');
+	await vi.runAllTimersAsync();
+	expect(reload).toHaveBeenCalledTimes(1);
+	stop();
+});
+
+it('작업 공간의 첫 빌드 실패가 인사를 대신하면 구독 전에 놓친 저장을 한 번 확인한다', async () => {
+	const { channels: [source], build, reload, stop } = observe();
+	build.mockReturnValue(false);
+	source.dispatchEvent(new MessageEvent('build', { lastEventId: 'failed' }));
+	await vi.runAllTimersAsync();
+	expect(reload).toHaveBeenCalledTimes(1);
+	source.dispatchEvent(new MessageEvent('build', { lastEventId: 'failed-again' }));
+	await vi.runAllTimersAsync();
+	expect(reload).toHaveBeenCalledTimes(1);
+	stop();
+});
+
+it.each(['재연결', '화면 해제'])('판 대조 중 %s 뒤에 도착한 첫 응답으로 조회를 더 예약하지 않는다', async (action) => {
+	const initial = Promise.withResolvers<string>();
+	const { channels: [source], reload, stop } = observe(initial.promise);
+	source.dispatchEvent(greeting('decks', 'after'));
+	if (action === '재연결') {
+		source.dispatchEvent(new Event('error'));
+		source.dispatchEvent(new Event('open'));
+		await vi.runAllTimersAsync();
+		source.dispatchEvent(greeting('decks', 'after'));
+	} else stop();
+	initial.resolve('before');
+	await vi.runAllTimersAsync();
+	expect(reload).toHaveBeenCalledTimes(action === '재연결' ? 1 : 0);
+	stop();
+});
+
 it('502가 이어지면 간격을 늘려 하나씩만 열고 화면을 떠나면 대기 중인 연결도 거둔다', () => {
 	const { channels, close, stop, reload } = observe();
 	for (const delay of [1, 2, 4, 8, 16, 30, 30]) {
