@@ -1,18 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import { ASSETS, DECKS, LIBRARY, PAGES, SCENES, THEMES, pageAt } from './pages.values.ts';
+import { ASSETS, DECKS, LIBRARY, PAGES, REQUESTS, SCENES, THEMES, pageAt } from './pages.values.ts';
 
 describe('페이지 목록', () => {
-	it('페이지 목록은 덱, 장면, 참고, 애셋, 테마다', () => {
+	it('페이지 목록은 덱, 장면, 참고, 애셋, 테마, 요청이다', () => {
 		expect(PAGES.map((page) => [page.id.name, page.label])).toEqual([
 			['decks', '덱'],
 			['scenes', '장면'],
 			['library', '참고'],
 			['assets', '애셋'],
-			['themes', '테마']
+			['themes', '테마'],
+			['requests', '요청']
 		]);
 	});
 
 	it('페이지마다 라이브와 작업 공간의 링크를 지을 경로 이름을 갖는다', () => {
+		expect([REQUESTS.route.live.id, REQUESTS.route.workspace.id]).toEqual(['/(hub)/(live)/requests', '/(hub)/w/[name]/requests']);
 		expect([DECKS.route.live.id, DECKS.route.workspace.id]).toEqual(['/(hub)/(live)/decks', '/(hub)/w/[name]/decks']);
 		expect([LIBRARY.route.live.id, LIBRARY.route.workspace.id]).toEqual(['/(hub)/(live)/library', '/(hub)/w/[name]/library']);
 		expect([ASSETS.route.live.id, ASSETS.route.workspace.id]).toEqual(['/(hub)/(live)/assets', '/(hub)/w/[name]/assets']);

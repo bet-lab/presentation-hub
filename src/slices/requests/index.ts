@@ -10,3 +10,4 @@ export {
 	createRequestClient, type RequestClient, type RequestClientOptions, type RequestState, type RequestRow,
 	type RequestDraft, type RequestChange, type RequestOutcome
 } from './request.client.ts';
+export { default as RequestList } from './RequestList.svelte';
