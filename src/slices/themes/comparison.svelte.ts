@@ -137,13 +137,16 @@ export function comparisonSession(api: string, openEditor: OpenEditor) {
 	};
 }
 
+/** 보이는 그림부터 몇 장씩만 청한다. 돌려준 함수를 부르면 줄에서 빠지거나 차지한 자리를 내놓는다. */
+export type WatchPicture = (image: HTMLImageElement, src: string) => () => void;
+
 export type Directory = { sets: { id: string; name: string }[] };
 export type PageProps<Book extends Directory> = {
 	eventsUrl: string; query: string; move: (search: `?${string}`) => Promise<void>;
 	generation: { id: string | null; scenes: string[]; themeErrors: { theme: string; message: string }[] } | null;
 	pending: boolean; refresh: () => Promise<void>; openEditor: OpenEditor;
 	keepDrafts: (session: ReturnType<typeof comparisonSession>) => void;
-	readDirectory: (raw: unknown) => Book | null; format: (target: unknown) => string | null;
+	watchPicture: WatchPicture; readDirectory: (raw: unknown) => Book | null; format: (target: unknown) => string | null;
 	Sources: import('svelte').Component<{
 		theme: ThemeMeta; directory: Book | null; format: (target: unknown) => string | null;
 		source: { id: string | null; scenes: string[]; prefix: string; revision: number };
