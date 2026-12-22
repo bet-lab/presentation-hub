@@ -95,7 +95,9 @@ export function projection({ s, ox, oy, width, height }: Layout, box: Region) {
 export function adjust(canvas: Canvas, box: Region, dx: number, dy: number, resize: boolean) {
 	const { x, y, w, h } = box;
 	if (resize) return { x, y, w: Math.min(canvas.w - x, Math.max(1, w + dx)), h: Math.min(canvas.h - y, Math.max(1, h + dy)) };
-	return { x: clip(x + dx, canvas.w - w), y: clip(y + dy, canvas.h - h), w, h };
+	const left = clip(x + dx, canvas.w - w), top = clip(y + dy, canvas.h - h);
+	// 끝까지 옮긴 소수 폭은 뺄셈의 반올림 때문에 남은 폭보다 커질 수 있다.
+	return { x: left, y: top, w: Math.min(w, canvas.w - left), h: Math.min(h, canvas.h - top) };
 }
 
 export function dragPin(canvas: Canvas, box: Region, action: 'draw' | 'resize' | 'move', start: Point, p: Point) {

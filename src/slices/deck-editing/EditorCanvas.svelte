@@ -93,18 +93,21 @@
 			{/each}
 			<div class="relative overflow-hidden border border-stage-line" style:aspect-ratio={size.w + '/' + size.h} data-canvas-wrap>
 				{#key view.generation.id}
-					<div class="size-full" inert={pins.active}>
-						<CoveredFrame
-							{interactive}
-							bind:frame
-							src={view.generation.player}
-							title={view.deck.title}
-							label="편집 무대"
-							class="size-full"
-							frameData={{ 'data-drawn-stop': result?.at.toString(), 'data-drawn-segment': result?.segment }}
-						/>
+					<!-- 비율 상자의 테두리를 뺀 뒤 두 덮개와 그림이 같은 원점과 높이를 쓴다. -->
+					<div class="relative size-full">
+						<div class="absolute inset-0" inert={pins.active}>
+							<CoveredFrame
+								{interactive}
+								bind:frame
+								src={view.generation.player}
+								title={view.deck.title}
+								label="편집 무대"
+								class="size-full"
+								frameData={{ 'data-drawn-stop': result?.at.toString(), 'data-drawn-segment': result?.segment }}
+							/>
+						</div>
+						{#if !interactive}{@render pins.overlay(frame)}{/if}
 					</div>
-					{#if !interactive}{@render pins.overlay(frame)}{/if}
 				{/key}
 			</div>
 			{#if view.preview?.error}

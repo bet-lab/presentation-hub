@@ -212,7 +212,7 @@
 				title={stop ? '이 자리에서 영역 선택' : '구간 도착이나 멈춤점을 먼저 고르세요.'} onclick={beginArea}>영역 선택</Button>
 			<Menu.Root>
 				<Menu.Trigger bind:ref={trigger} class={buttonVariants({ variant: 'ghost', size: 'sm' })}
-					disabled={active || busy} aria-label="요청 남기기" data-pin-menu>요청{rows.length ? ' ' + rows.length : ''}</Menu.Trigger>
+					disabled={active || busy} aria-label="요청 남기기" data-pin-menu>요청</Menu.Trigger>
 				<Menu.Content align="end" class="max-h-80 w-56" onCloseAutoFocus={(event) => {
 					if (active) event.preventDefault();
 				}}>
@@ -228,6 +228,7 @@
 					{/if}
 					{#if rows.length}
 						<Menu.Separator />
+						<Menu.Label>이 덱의 요청 {rows.length}개</Menu.Label>
 						{#each rows as item (item.file)}
 							<Menu.Item disabled={!item.id} onSelect={() => show(item.id)}>
 								<span class="truncate">{item.request?.text ?? item.file}</span>
