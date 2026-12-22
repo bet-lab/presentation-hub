@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { createDraggable } from '@dnd-kit/svelte';
+	import { createDraggable, PointerSensor } from '@dnd-kit/svelte';
 	import GripVertical from '@lucide/svelte/icons/grip-vertical';
 	import Layers from '@lucide/svelte/icons/layers';
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
@@ -12,6 +12,7 @@
 		placement: 'before' | 'after' | null; onkey(event: KeyboardEvent, row: Row): void;
 	} = $props();
 	const drag = createDraggable({
+		sensors: [PointerSensor],
 		get id() { return 'segment:' + row.id; },
 		get disabled() { return !view.writable; }
 	});
@@ -64,7 +65,7 @@
 	li[data-drop='before']::after { top: 0; }
 	li[data-drop='after']::after { bottom: 0; }
 	li.moving { outline: 2px solid var(--ring); outline-offset: -2px; }
-	.heading { min-height: 2.25rem; }
+	.heading { min-height: 2.375rem; }
 	.segment.chosen { background: var(--muted); }
 	.entrance { min-height: 2rem; border-bottom: 1px solid var(--border); background: var(--muted); }
 	.entrance[aria-pressed='true'] { color: var(--selected); }

@@ -33,15 +33,27 @@
 		return () => observer.disconnect();
 	});
 
-	function retryImage() {
-		if (pictures.state === 'failed') retry();
-		else {
+	function reconnect() {
+		if (failed && src) {
 			failure = '';
 			attempt++;
 		}
+	}
+
+	// 네트워크를 기다리는 자리만 재연결을 구독한다.
+	$effect(() => {
+		if (!failed || !src) return;
+		window.addEventListener('online', reconnect);
+		return () => window.removeEventListener('online', reconnect);
+	});
+
+	function retryImage() {
+		if (pictures.state === 'failed') retry();
+		else reconnect();
 		root.querySelector('button')?.focus();
 	}
 </script>
+
 
 <div class="min-w-0" bind:this={root}>
 	<button type="button" class="stop" data-stop={index} aria-label={label} aria-pressed={selected} onclick={select}>
@@ -73,6 +85,6 @@
 	.stop:hover { background: var(--accent); }
 	.stop[aria-pressed='true'] { border-color: var(--selected); }
 	button:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
-	.picture { display: grid; place-items: center; width: 100%; background: var(--canvas); border: 1px solid var(--stage-line); overflow: hidden; }
-	.picture img { width: 100%; height: 100%; object-fit: contain; }
+	.picture { position: relative; display: grid; place-items: center; width: 100%; background: var(--canvas); border: 1px solid var(--stage-line); overflow: hidden; }
+	.picture img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 </style>
