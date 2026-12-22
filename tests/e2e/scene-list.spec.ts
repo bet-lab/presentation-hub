@@ -37,7 +37,7 @@ test('/scenes/ 에 허브의 기본 장면 여덟과 sample-card 가 보이고, 
 		const image = item.locator('img');
 		expect(await image.evaluate((el: HTMLImageElement) => new URL(el.src).pathname)).toBe(`/scenes/${id}/thumbnail`);
 		await expect(image).toHaveAttribute('alt', '');
-		await expect(image).toHaveAttribute('loading', 'lazy');
+		await expect(image).toHaveAttribute('loading', 'eager');
 	}
 	await expect(page.locator('iframe')).toHaveCount(1);
 
@@ -141,6 +141,27 @@ test('화면 밖의 장면 그림은 목록을 스크롤해 보일 때 청한다
 	await expect(last).not.toBeInViewport();
 	await expect(last.locator('img[src]')).toHaveCount(0);
 	await last.scrollIntoViewIfNeeded();
+	await expect(last.locator('[data-picture="drawn"] img')).toBeInViewport();
+});
+
+test('첫 그림에 주소를 붙이자마자 긴 목록 끝으로 이동해도 마지막 그림을 받는다', async ({ page }) => {
+	await page.route('**/scenes/*/thumbnail*', (route) => route.fulfill({ path: examplePng }));
+	await page.addInitScript(() => {
+		// 브라우저가 첫 두 그림을 받기 전에 그 자리가 화면에서 멀어지도록 긴 목록의 간격을 만든다.
+		const observer = new MutationObserver(() => {
+			const list = document.querySelector('[data-testid="scene-list"]');
+			const last = list?.querySelector<HTMLElement>('li:last-child');
+			if (!last || !list?.querySelector('img[src]')) return;
+			observer.disconnect();
+			last.style.marginTop = '6000px';
+			list.scrollTop = list.scrollHeight;
+		});
+		observer.observe(document, { subtree: true, attributes: true, attributeFilter: ['src'] });
+	});
+	await openScenes(page, '/scenes', FIRST);
+	const last = sceneItem(page, 'two-column');
+	await expect(last).toBeInViewport();
+	await expect(sceneItem(page, FIRST)).not.toBeInViewport();
 	await expect(last.locator('[data-picture="drawn"] img')).toBeInViewport();
 });
 

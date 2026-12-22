@@ -18,7 +18,7 @@
 		<img
 			{@attach outcome === 'drawing' ? (image) => watchPicture(image, url) : undefined}
 			alt=""
-			loading="lazy"
+			loading="eager"
 			fetchpriority="low"
 			class="block size-full object-contain"
 			onload={() => (outcome = 'drawn')}
