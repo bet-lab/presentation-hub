@@ -155,7 +155,7 @@ it('기본 예제·허브 자체·허브 연결 워크트리에서 원문만 읽
 	for (const contentRoot of [example, repo.root, linked]) {
 		const service = createWriteService({ hubRoot: repo.root, contentRoot }, {
 			readCheckout, validate: unreachable,
-			decks: { ...deckSaveApi(unreachable, unreachable), workspaceChanged: unreachable }
+			decks: { ...deckSaveApi(unreachable, unreachable), workspaceChanged: unreachable, workspaceSaved: unreachable }
 		}, { testResources: false });
 		repo.close.push(service.close);
 		const request = (id: string, init?: RequestInit) => service.decks(new Request(origin + api + id, init), { id });

@@ -148,7 +148,7 @@ it('분할·이동·되돌리기를 덱 알림으로 다른 탭이 읽고 자기
 	]);
 }, 120_000);
 
-it('덱을 저장하는 사이 명령으로 답해도 편집 이력과 발표 판을 지키고, 요청 대상은 지울 수 없다', async () => {
+it('덱을 저장하는 사이 명령으로 답해도 편집 이력과 발표 판을 지키고, 요청 대상을 지우면 요청은 원문대로 남는다', async () => {
 	const repo = await fixture();
 	const hub = await repo.start();
 	const request = connection(() => hub);
@@ -200,8 +200,6 @@ it('덱을 저장하는 사이 명령으로 답해도 편집 이력과 발표 �
 	await changed();
 	await author.save.refresh();
 	expect(author.history).toBe(draft);
-	const saved = await publication();
-	const head = await repo.head();
 	expect((await repo.git('rev-list', '--count', repo.initial + '..HEAD')).trim()).toBe('3');
 	expect((await repo.git('diff', '--name-only', 'HEAD^', 'HEAD')).trim()).toBe(path);
 	expect(await repo.git('show', 'HEAD:' + path)).toBe(formatDeck(draft.deck));
@@ -210,11 +208,13 @@ it('덱을 저장하는 사이 명령으로 답해도 편집 이력과 발표 �
 
 	author.change({ kind: 'remove', id: 'a' });
 	await author.save.flush();
-	expect(author.puts).toEqual([204, 422]);
-	expect(author.state.pending).toBe(1);
-	expect(await repo.head()).toBe(head);
-	expect(await publication()).toEqual(saved);
+	expect(author.puts, hub.output()).toEqual([204, 204]);
+	expect(author.state.pending).toBe(0);
+	expect((await repo.git('diff', '--name-only', 'HEAD^', 'HEAD')).trim()).toBe(path);
+	expect(await repo.git('show', 'HEAD:' + path)).toBe(formatDeck(author.history.deck));
 	expect(await readFile(join(repo.root, file), 'utf8')).toBe(raw);
+	const listed = await (await request('/api/requests')).json();
+	expect(listed.requests).toMatchObject([{ file, raw, issues: [{ file, path: '/target/segment' }] }]);
 	expect(await repo.git('status', '--porcelain')).toBe('');
 }, 120_000);
 

@@ -15,7 +15,9 @@
 	// 보드의 칸: 단계마다 한 칸, 영상이 있으면 끝에 한 칸. 진행도 0~1 이 첫 칸에서 끝 칸까지 옮겨 간다
 	const stations = $derived(steps.length + (src === '' ? 0 : 1));
 	const shown = $derived(Math.min(1, Math.max(0, progress)));
-	const pan = $derived(stations > 1 ? shown * (stations - 1) : 0);
+	// 띠의 자리를 논리 캔버스의 1/4px(칸 간격 600px 의 1/2400) 단위로 맞춘다. 멈추기 직전의 이동이 이보다 훨씬 작으면
+	// Chrome 이 띠를 다시 그리지 않아, 멈춘 화면의 글과 테두리가 한 프레임 앞의 자리에 남는다
+	const pan = $derived(stations > 1 ? Math.round(shown * (stations - 1) * 2400) / 2400 : 0);
 	const ticks = $derived(Array.from({ length: stations }, (_, i) => i));
 
 	// 영상 요소. 자리 표시로 바뀌어 영상이 내려가면 다시 null 이 된다

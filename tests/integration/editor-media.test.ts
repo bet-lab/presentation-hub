@@ -168,7 +168,7 @@ async function ticket(reply: Promise<Response>) {
 	return { 'x-deck-media': key };
 }
 
-it('저장한 사진 구간의 요청과 답을 발표·캡처에서 빼고 구간 삭제·이름 변경과 제목 경합을 가른다', async () => {
+it('저장한 사진 구간의 요청과 답을 발표·캡처에서 빼고, 답한 뒤 그 구간을 바꾸거나 지워도 요청 원문은 남는다', async () => {
 	const { root, initial, head, git, send, hub } = await fixture();
 	const bytes = await readFile(join(HUB, 'tests/fixtures/media/dot.png'));
 	const hash = sha256(bytes);
@@ -205,15 +205,6 @@ it('저장한 사진 구간의 요청과 답을 발표·캡처에서 빼고 구�
 	expect(opened.headers.get('etag')).toBe(created.headers.get('etag'));
 	expect(await opened.json()).toEqual(pin);
 	expect(await views()).toEqual(published);
-	expect((await send(url, put(original, text, { 'x-deck-operations': 'remove' }))).status).toBe(422);
-	const renamed = formatDeck({ ...book, segments: [{ ...photo, id: 'spring' }] });
-	expect((await send(url, put(renamed, text))).status).toBe(422);
-	const replacement = await sharp(bytes).resize(5, 5).png().toBuffer();
-	const pending = await ticket(stage(send, replacement, { 'if-match': tag(text) }));
-	const replaced = formatDeck({ ...book, segments: [{ ...image(sha256(replacement)), id: 'spring' }] });
-	expect((await send(url, put(replaced, text, pending))).status).toBe(422);
-	expect(await head()).toBe(pinned);
-	expect(await git('status', '--porcelain')).toBe('');
 	const reply = 'PRIVATE_PHOTO_REPLY';
 	await cli(hub, root, 0, 'request', 'reply', book.id, pin.id, '--reply', reply);
 	const answered = await head();
@@ -228,13 +219,26 @@ it('저장한 사진 구간의 요청과 답을 발표·캡처에서 빼고 구�
 	const titles = ['아침', '저녁'].map((title) => formatDeck({ ...deck, title }));
 	const results = await Promise.all(titles.map((next) => send(url, put(next, text, { 'x-deck-operations': 'setDeck' }))));
 	expect(results.map((r) => r.status).sort()).toEqual([204, 412]);
-	expect(await git('show', 'HEAD:' + path)).toBe(titles[results.findIndex((r) => r.ok)]);
+	const winner = titles[results.findIndex((r) => r.ok)];
+	expect(await git('show', 'HEAD:' + path)).toBe(winner);
 	expect((await git('diff', '--name-only', answered, 'HEAD')).trim()).toBe(path);
 	expect(await git('show', 'HEAD:' + file)).toBe(raw);
 	expect(await git('show', 'HEAD:' + other)).toBe(await git('show', initial + ':' + other));
 	expect(await git('diff', saved, 'HEAD', '--', 'media')).toBe('');
 	expect(await readFile(objectAt(deviceMedia(root), hash))).toEqual(bytes);
 	expect((await git('rev-list', '--count', initial + '..HEAD')).trim()).toBe('4');
+
+	// 다른 사진으로 바꾸며 구간의 이름을 고치고, 그 구간도 지운다. 요청은 대상을 잃고 목록에 남는다.
+	const replacement = await sharp(bytes).resize(5, 5).png().toBuffer();
+	const pending = await ticket(stage(send, replacement, { 'if-match': tag(winner) }));
+	const replaced = formatDeck({ ...book, segments: [{ ...image(sha256(replacement)), id: 'spring' }] });
+	expect((await send(url, put(replaced, winner, pending))).status, hub.output()).toBe(204);
+	expect((await send(url, put(original, replaced, { 'x-deck-operations': 'remove' }))).status, hub.output()).toBe(204);
+	expect(await git('show', 'HEAD:' + path)).toBe(original);
+	expect(await git('show', 'HEAD:' + file)).toBe(raw);
+	expect((await (await send('/api/requests')).json()).requests).toMatchObject([
+		{ file, raw, etag: tag(raw), issues: [{ file, path: '/target/segment' }] }
+	]);
 	expect(await git('status', '--porcelain')).toBe('');
 }, 120_000);
 

@@ -22,7 +22,7 @@
 	import Reinterpretation from './Reinterpretation.svelte';
 
 	let {
-		eventsUrl, move, query, generation, pending, refresh, openEditor, keepDrafts, format, readDirectory, requests, Sources
+		eventsUrl, move, query, generation, pending, refresh, openEditor, keepDrafts, watchPicture, format, readDirectory, requests, Sources
 	}: PageProps<Book> = $props();
 	const prefix = $derived(eventsUrl.slice(0, eventsUrl.lastIndexOf('/')));
 	const session = untrack(() => comparisonSession('/api' + prefix + '/themes', openEditor));
@@ -248,7 +248,7 @@
 					{@const id = 'slide-' + theme.id + '-' + index}
 					{@const src = url(theme, 'thumbnails/' + index)}
 					{#key src}
-						<ThemeSlide {id} {src} {ratio} {index} {check} name={theme.name + ' ' + caption(index)}
+						<ThemeSlide {id} {src} {ratio} {index} {check} {watchPicture} name={theme.name + ' ' + caption(index)}
 							current={index === stop && theme === selected} show={() => show(theme, index, id)} />
 					{/key}
 				{/each}

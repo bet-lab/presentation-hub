@@ -66,11 +66,12 @@ export function readDeckList(raw: unknown): DeckListJson | null {
 	return list;
 }
 
-/** 재접속 때의 인사도 같은 꼴이다. */
+/** 재접속 때의 인사도 같은 꼴이다. 이미 알린 파일을 커밋했다는 알림(saved)은 목록이 새로 읽을 것이 없어 null 이다. */
 export function readDeckRevision(text: string): string | null {
 	try {
 		const data: unknown = JSON.parse(text);
-		return typeof data === 'object' && data !== null && 'revision' in data && typeof data.revision === 'string' ? data.revision : null;
+		if (typeof data !== 'object' || data === null || 'saved' in data) return null;
+		return 'revision' in data && typeof data.revision === 'string' ? data.revision : null;
 	} catch {
 		return null;
 	}

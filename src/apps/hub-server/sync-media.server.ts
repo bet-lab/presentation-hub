@@ -14,7 +14,7 @@ export function syncPorts(env: NodeJS.ProcessEnv, roots: { hubRoot: string; cont
 	const { remote, mediaFolder, intervalMs, quietMs } = syncSettings(env);
 	const stores = () => openSyncStores({ ...roots, mediaFolder }, readCheckout);
 	const media: SyncMedia = {
-		checkRequests: async (files) => (await requestApi(roots.hubRoot).read(null, files)).every((row) => !row.issues.length),
+		readRequests: requestApi(roots.hubRoot).read,
 		plan: (files, library, decks, themes) => contentTransferPlan(
 			files, checkedReferences(readLibrary(library), themeApi.read([...library, ...themes]).issues), committedDeckHashes(decks)
 		),

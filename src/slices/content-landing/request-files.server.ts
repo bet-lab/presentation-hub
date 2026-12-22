@@ -3,6 +3,7 @@ import { lstatSync, readdirSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { deckFiles } from './theme-service.server.ts';
 import type { LibraryFile, LibraryPorts, RequestFiles, RequestPorts, RequestRow, SourceIssue } from './ports.ts';
+import { introducedRequestIssues, type RequestHistory } from './request-history.server.ts';
 import { regularFile } from './worktree.server.ts';
 
 function readRequestFolder(contentRoot: string): LibraryFile[] {
@@ -43,13 +44,14 @@ export async function requestsFromFolder(
 	return { requests, rows };
 }
 
-/** 검사 결과의 위치만 반영 명령에 보낸다. 라이브러리 경로는 공통 검사에서 보고한다. */
+/** 이 판이 새로 들인 문제만 돌려준다. 위치만 반영 명령에 보내고, 라이브러리 경로는 공통 검사에서 보고한다. */
 export async function requestIssues(
-	root: string, known: SourceIssue[], folder: RequestPorts['folder'], report?: (issue: string) => void
+	root: string, known: SourceIssue[], ports: Pick<RequestPorts, 'folder' | 'read'>,
+	history: () => Promise<RequestHistory | null>, report?: (issue: string) => void
 ) {
 	if (known.length) return known;
-	const { rows } = await folder(null, root);
-	const issues = rows.flatMap((row) => row.issues);
+	const { requests, rows } = await ports.folder(null, root);
+	const issues = await introducedRequestIssues(requests, rows, ports.read, history);
 	for (const { file, path, rule } of issues) {
 		if (file.startsWith('decks/')) report?.('[' + rule + '] ' + file + (path ? '#' + path : ''));
 	}

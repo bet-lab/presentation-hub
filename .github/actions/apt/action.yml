@@ -1,0 +1,25 @@
+name: apt
+description: Ubuntu 패키지를 앞 실행이 받아 둔 것부터 쓰게 하고 ffmpeg 를 깐다
+# 러너에 따라 Ubuntu 미러의 속도가 50 kB/s 까지 떨어져, 90MB 를 받다가 잡의 시간 상한을 다 쓴 일이 있다.
+# 받은 파일은 캐시에 두고 다음 실행이 다시 쓴다. 뒤 단계의 apt(Playwright 의 --with-deps)도 같은 자리를 쓴다.
+# 설치할 판은 apt 가 늘 새로 받는 목록에서 고른다. 받아 둔 파일이 그 판이 아니면 그 패키지만 새로 받고 낡은 파일은 지운다.
+inputs:
+  cache:
+    description: 캐시의 이름. 받는 패키지가 다른 잡은 다른 이름을 쓴다
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/cache@v6
+      with:
+        path: ~/apt-archives/*.deb
+        key: apt-${{ inputs.cache }}-${{ hashFiles('pnpm-lock.yaml') }}
+        restore-keys: apt-${{ inputs.cache }}-
+    - shell: bash
+      run: |
+        mkdir -p ~/apt-archives/partial
+        printf '%s\n' "Dir::Cache::archives \"$HOME/apt-archives/\";" 'APT::Keep-Downloaded-Packages "true";' 'APT::Sandbox::User "root";' |
+          sudo tee /etc/apt/apt.conf.d/99-archives
+        sudo apt-get update
+        sudo apt-get autoclean
+        command -v ffmpeg || sudo apt-get install -y --no-install-recommends ffmpeg
