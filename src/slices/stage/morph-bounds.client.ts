@@ -311,14 +311,15 @@ function generatedBoxes(host: HTMLElement, css: CSSStyleDeclaration): Bounds[] {
 		const overX = Math.max(startX, wide, rtl ? scrolledX : 0);
 		const overY = Math.max(startY, tall);
 		// 상대 위치는 배치를 마친 뒤 그림만 옮긴다. 스크롤 크기는 옮긴 뒤의 자리로 잰 값이라, 넘친 것을 안으로 끌어오면
-		// 끌어온 만큼이 빠져 있다. 그래서 끝 쪽은 안으로 옮긴 거리를 빼지 않는다.
+		// 옮기기 전에 넘친 폭을 알 수 없다. 그래도 옮긴 뒤의 끝은 스크롤 크기 안이다.
 		const relative = css.position === 'relative';
 		const [minX, maxX] = relative ? relativeShift(css.left, css.right) : [0, 0];
 		const [minY, maxY] = relative ? relativeShift(css.top, css.bottom) : [0, 0];
 		area = {
-			left: (rtl ? Math.min(0, minX) : minX) - overX + Math.min(0, px(css.marginLeft)), top: minY - overY + Math.min(0, px(css.marginTop)),
-			right: Math.max(0, maxX) + hostWidth + Math.max(rtl ? overX : wide, scrolledX) - Math.min(0, px(css.marginRight)),
-			bottom: Math.max(0, maxY) + hostHeight + Math.max(tall, scrolledY) - Math.min(0, px(css.marginBottom))
+			left: (rtl ? Math.min(minX - overX, -scrolledX) : minX - overX) + Math.min(0, px(css.marginLeft)),
+			top: minY - overY + Math.min(0, px(css.marginTop)),
+			right: hostWidth + Math.max(scrolledX, maxX + Math.max(rtl ? overX : wide, scrolledX)) - Math.min(0, px(css.marginRight)),
+			bottom: hostHeight + Math.max(scrolledY, maxY + Math.max(tall, scrolledY)) - Math.min(0, px(css.marginBottom))
 		};
 	}
 

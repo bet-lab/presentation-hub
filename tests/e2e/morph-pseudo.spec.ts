@@ -57,8 +57,8 @@ const lined = only + '.wrap { display:flex; justify-content:flex-end; left:520px
 // 칸 사이의 계산식은 픽셀로 풀리지 않은 채로 읽힌다. 실제 간격은 220px이라 제목이 부모의 왼쪽 밖으로 460px 나가 있다.
 const spaced = only + '.wrap { display:grid; grid-template-columns:200px 240px; column-gap:calc(100% + 20px); justify-content:end; left:580px !important } ' +
 	'.wrap > [data-anchor] { position:relative !important; grid-area:1/1 }';
-// 두 줄을 아래에 맞춰 첫 줄의 제목이 부모의 위로 180px 나가 있다.
-const wrapped = only + '.wrap { display:flex; flex-wrap:wrap; align-content:flex-end; top:340px !important } ' +
+// 세로로 놓은 두 줄을 오른쪽에 맞춰 첫 줄의 제목이 부모의 왼쪽 밖으로 400px 나가 있다.
+const wrapped = only + '.wrap { display:flex; flex-flow:column wrap; align-content:flex-end; left:520px !important } ' +
 	'.wrap > [data-anchor] { position:relative !important; flex:none }';
 // 앞뒤의 생성 상자가 한 줄에 함께 놓여 줄이 부모의 왼쪽 밖으로 440px 나가 있다. 제목은 앞 상자의 자리로 옮긴다.
 const paired = only + '.wrap { display:flex; justify-content:end; left:560px !important } .wrap::after { content:""; flex:none; width:240px } ' +
@@ -95,7 +95,7 @@ const cases: readonly (readonly [name: string, selector: string, rules: string, 
 	['시작 쪽으로 넘친 칸을 채운 면', '.wrap::after', 'position:static;grid-area:1/1;z-index:2;', 200, ending],
 	['시작 쪽으로 넘친 줄에서 끌어온 면', '.wrap::after', 'position:relative;inset:auto;left:-200px;flex:none;width:200px;height:90px;margin-right:200px', 200, lined],
 	['계산식으로 띄운 칸이 시작 쪽으로 넘친 면', '.wrap::after', 'grid-area:1/1/2/2;z-index:2;', 200, spaced],
-	['시작 쪽으로 넘친 첫 줄로 끌어온 면', '.wrap::after', 'position:relative;inset:auto;top:-90px;flex:none;width:200px;height:90px;margin-bottom:90px;z-index:2', 200, wrapped],
+	['시작 쪽으로 넘친 첫 줄로 끌어온 면', '.wrap::after', 'position:relative;inset:auto;left:-200px;flex:none;width:200px;height:90px;margin-right:200px;z-index:2', 200, wrapped],
 	['뒤 상자에 밀려 시작 쪽으로 넘친 앞 상자', '.wrap::before', 'position:static;flex:none;width:200px;height:90px;z-index:2', 200, paired],
 	['끝 쪽으로 넘쳤다가 끌어온 면', '.wrap::after', 'position:relative;inset:auto;top:-90px;grid-area:2/1;width:200px;height:90px;z-index:2', 200, stacked],
 	['소수 너비를 꽉 채운 옆 칸의 장식', '.beside::after', 'position:static', 0, filled],
