@@ -3,6 +3,9 @@ import { lookup } from 'node:dns/promises';
 import { request as httpRequest, type IncomingMessage } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { BlockList, isIP } from 'node:net';
+import { Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib';
 import { within } from '../../platform/capture-browser.server.ts';
 
 /** The loopback exception is for one explicitly supplied synthetic test origin. */
@@ -75,17 +78,57 @@ export async function requestWeb(
 	});
 }
 
-/** Reads bounded HTTP bodies for browser fulfillment. The caller closes the response on failure. */
-export async function readWebBody(response: IncomingMessage, remaining: number): Promise<Buffer> {
+/** Remaining encoded and decoded response bytes across all requests in one capture. */
+export type WebBodyBudget = { transferred: number; decoded: number };
+
+/** A failed response body invalidates the capture even if the browser could render without it. */
+export class WebBodyError extends Error {}
+
+/** Selects a single HTTP content decoder and rejects codings whose bytes cannot safely replace the response. */
+function bodyDecoder(response: IncomingMessage): Transform | undefined {
+	const header = response.headers['content-encoding'];
+	const encoding = typeof header === 'string' ? header.trim().toLowerCase() : header;
+	if (encoding === undefined || encoding === 'identity') return undefined;
+	if (response.statusCode === 206) throw new WebBodyError('압축된 부분 응답은 수집할 수 없다.');
+	if (encoding === 'gzip') return createGunzip();
+	if (encoding === 'br') return createBrotliDecompress();
+	if (encoding === 'deflate') return createInflate();
+	throw new WebBodyError('지원하지 않는 HTTP 본문 인코딩이다.');
+}
+
+/** Streams and validates a body, charging separate per-response and shared limits before and after decoding. */
+export async function readWebBody(response: IncomingMessage, resourceLimit: number, budget: WebBodyBudget): Promise<Buffer> {
+	if (response.statusCode === 204 || response.statusCode === 205) return Buffer.alloc(0);
+	const decoder = bodyDecoder(response);
 	const parts: Buffer[] = [];
-	let bytes = 0;
-	for await (const chunk of response) {
-		if (!Buffer.isBuffer(chunk)) throw new Error('응답 본문을 읽지 못했다.');
-		bytes += chunk.byteLength;
-		if (bytes > remaining) throw new Error('웹 응답의 크기 한도를 넘었다.');
-		parts.push(chunk);
+	let wireBytes = 0;
+	let decodedBytes = 0;
+	const countWire = new Transform({
+		transform(chunk: Buffer, _encoding, done) {
+			wireBytes += chunk.byteLength;
+			budget.transferred -= chunk.byteLength;
+			if (wireBytes > resourceLimit || budget.transferred < 0) {
+				done(new WebBodyError('웹 응답 전송 크기 한도를 넘었다.'));
+			} else done(null, chunk);
+		}
+	});
+	const collect = async (chunks: AsyncIterable<unknown>) => {
+		for await (const chunk of chunks) {
+			if (!Buffer.isBuffer(chunk)) throw new WebBodyError('HTTP 응답 본문을 읽지 못했다.');
+			decodedBytes += chunk.byteLength;
+			budget.decoded -= chunk.byteLength;
+			if (decodedBytes > resourceLimit || budget.decoded < 0) throw new WebBodyError('웹 응답 해제 크기 한도를 넘었다.');
+			parts.push(chunk);
+		}
+	};
+	try {
+		if (decoder) await pipeline(response, countWire, decoder, collect);
+		else await pipeline(response, countWire, collect);
+	} catch (cause) {
+		if (cause instanceof WebBodyError) throw cause;
+		throw new WebBodyError(decoder ? 'HTTP 응답의 압축을 풀지 못했다.' : 'HTTP 응답 본문을 끝까지 읽지 못했다.', { cause });
 	}
-	return Buffer.concat(parts, bytes);
+	return Buffer.concat(parts, decodedBytes);
 }
 
 /** Follows redirects with the same authorization on each hop and transfers the final response to the caller. */
