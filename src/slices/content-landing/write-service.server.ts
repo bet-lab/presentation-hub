@@ -370,6 +370,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		changed: (name) => {
 			ports.library?.workspaceChanged(name);
 			ports.decks?.workspaceChanged(name);
+			ports.requests?.workspaceListChanged(name);
 		}
 	});
 

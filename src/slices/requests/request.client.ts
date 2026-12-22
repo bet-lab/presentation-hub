@@ -86,9 +86,10 @@ export function createRequestClient(options: RequestClientOptions): RequestClien
 		}
 	}
 
-	// 알림에 본문·권한이 없고 파일 삭제도 같은 알림을 쓰므로 매번 서버가 확인한 목록에서 바뀐 줄을 고른다.
+	// 실험 인계·복원은 파일을 하나도 바꾸지 않고도 쓰기 권한을 바꾼다. 권한과 본문은 목록에서 다시 읽는다.
 	function notice(event: Event) {
-		if (queued || !('data' in event) || typeof event.data !== 'string' || !requestNotice(event.data)) return;
+		if (queued) return;
+		if (event.type === 'requests' && (!('data' in event) || typeof event.data !== 'string' || !requestNotice(event.data))) return;
 		queued = true;
 		queueMicrotask(() => {
 			queued = false;
@@ -104,6 +105,7 @@ export function createRequestClient(options: RequestClientOptions): RequestClien
 		events.removeEventListener('open', connected);
 		events.removeEventListener('error', disconnected);
 		events.removeEventListener('requests', notice);
+		if (workspace !== null) events.removeEventListener('request-list', notice);
 		if (!options.source) events.close();
 		events = undefined;
 	}
@@ -122,6 +124,7 @@ export function createRequestClient(options: RequestClientOptions): RequestClien
 			events.addEventListener('open', connected);
 			events.addEventListener('error', disconnected);
 			events.addEventListener('requests', notice);
+			if (workspace !== null) events.addEventListener('request-list', notice);
 		} catch {
 			show({ disconnected: true });
 		}

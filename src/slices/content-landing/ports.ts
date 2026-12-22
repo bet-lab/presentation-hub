@@ -93,4 +93,5 @@ export type RequestPorts = {
 	folder(workspace: string | null, root: string): Promise<{ requests: readonly LibraryFile[]; rows: RequestRow[] }>;
 	changed(target: { deck: string | null; id: string }): void;
 	workspaceChanged(name: string, target: { deck: string | null; id: string }): void;
+	workspaceListChanged(name: string): void;
 };

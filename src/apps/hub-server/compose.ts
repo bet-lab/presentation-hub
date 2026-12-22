@@ -259,7 +259,8 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		requests: {
 			...requestApi(hubRoot),
 			changed: (data) => notifier.publish({ event: 'requests', data }),
-			workspaceChanged: (name, data) => pool.publish(name, { event: 'requests', data })
+			workspaceChanged: (name, data) => pool.publish(name, { event: 'requests', data }),
+			workspaceListChanged: (name) => pool.publish(name, { event: 'request-list', data: {} })
 		},
 		library: {
 			...libraryApi,

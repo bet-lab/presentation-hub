@@ -88,3 +88,60 @@ it('저장 응답을 잃어도 한 파일만 생기고, 열린 다른 탭은 요
 	expect((await repo.git('rev-list', '--count', repo.initial + '..HEAD')).trim()).toBe('2');
 	expect(await repo.git('status', '--porcelain')).toBe('');
 }, 120_000);
+
+it('실험을 인계하고 인수하면 열린 요청 목록의 쓰기 권한이 바뀌고 라이브에는 알리지 않는다', async () => {
+	const repo = await fixture();
+	const hub = await repo.start();
+	const name = 'paper';
+	const api = hub.url + '/api/experiments';
+	const headers = { origin: hub.url, 'content-type': 'application/json' };
+	async function manage(action: 'create' | 'give' | 'take') {
+		const create = action === 'create';
+		const current = await fetch(create ? api : api + '?name=' + name);
+		expect(current.status, hub.output()).toBe(200);
+		const { base } = await current.json();
+		const tag = current.headers.get('etag');
+		if (!tag) throw new Error('실험 판이 없습니다.');
+		const response = await fetch(api, {
+			method: 'POST', headers: { ...headers, ...(create ? { 'if-none-match': '*' } : { 'if-match': tag }) },
+			body: JSON.stringify({ action, name, ...(create && { base }) })
+		});
+		expect(response.status, await response.text() + hub.output()).toBe(200);
+	}
+	await manage('create');
+	const work = hub.url + '/w/' + name;
+	expect((await fetch(work + '/decks.json')).status, hub.output()).toBe(200);
+	const branch = await subscribe(work);
+	repo.close.push(branch.close);
+	const live = await subscribe(hub.url);
+	repo.close.push(live.close);
+	await expect.poll(() => live.received).toContain('decks');
+	const offset = live.received.length;
+	const states: RequestState[] = [];
+	const client = createRequestClient({
+		workspace: name, source: branch.source, publish: (state) => states.push(state),
+		request: (url, init) => {
+			const requestHeaders = new Headers(init?.headers);
+			requestHeaders.set('origin', hub.url);
+			return fetch(hub.url + url, { ...init, headers: requestHeaders });
+		}
+	});
+	repo.close.push(async () => client.dispose());
+	client.start();
+	const latest = () => states.at(-1);
+	const wait = { timeout: 10_000 };
+	await expect.poll(latest, wait).toMatchObject({ loading: false, writable: true, requests: [] });
+	await manage('give');
+	await expect.poll(latest, wait).toMatchObject({ error: null, writable: false });
+	await manage('take');
+	await expect.poll(latest, wait).toMatchObject({ error: null, writable: true });
+	const draft = { deck: 'book', target: { segment: 'a' }, text: '첫 제목을 줄여 주세요.' };
+	expect(await client.create(draft)).toMatchObject({ ok: true });
+	await expect.poll(() => latest()?.requests[0]?.request, wait).toMatchObject({ text: draft.text });
+	const row = latest()?.requests[0];
+	if (!row) throw new Error('실험 요청이 없습니다.');
+	await cli(hub, repo.dir, 0, 'try', name);
+	await expect.poll(latest, wait).toMatchObject({ error: null, writable: false, requests: [row] });
+	expect(await repo.head()).toBe(repo.initial);
+	expect(live.received.slice(offset)).toEqual([]);
+}, 120_000);

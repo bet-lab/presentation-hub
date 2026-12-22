@@ -54,7 +54,7 @@ it('구독과 재연결 때 최신 목록을 읽고, 같은 id를 가진 다른 
 	await tick();
 	const copy = state().requests[1];
 	expect(request.mock.calls[0][0]).toBe('/hub/api/requests');
-	for (const type of ['build', 'library', 'decks']) source.dispatchEvent(new Event(type));
+	for (const type of ['build', 'library', 'decks', 'request-list']) source.dispatchEvent(new Event(type));
 	source.notice({ id: 'wrong', deck: 'book' });
 	expect(request).toHaveBeenCalledTimes(1);
 	source.notice();
@@ -74,6 +74,24 @@ it('구독과 재연결 때 최신 목록을 읽고, 같은 id를 가진 다른 
 	await tick();
 	expect(request).toHaveBeenCalledTimes(3);
 	expect(source.close).not.toHaveBeenCalled();
+});
+
+it('열린 실험은 요청 파일이 없어도 인계 알림에 서버의 쓰기 권한을 다시 확인한다', async () => {
+	const replies = [list([], 'paper'), list([], 'paper', false)];
+	const { client, source, request, state } = session(async () => take(replies), 'paper');
+	client.start();
+	await tick();
+	expect(state().writable).toBe(true);
+	for (const type of ['build', 'library', 'decks']) source.dispatchEvent(new Event(type));
+	await tick();
+	expect(request).toHaveBeenCalledTimes(1);
+	source.dispatchEvent(new MessageEvent('request-list', { data: '{}' }));
+	await tick();
+	expect(state()).toMatchObject({ workspace: 'paper', writable: false, requests: [], error: null });
+	client.dispose();
+	source.dispatchEvent(new MessageEvent('request-list', { data: '{}' }));
+	await tick();
+	expect(request).toHaveBeenCalledTimes(2);
 });
 
 it('최신 알림 뒤에 끝난 첫 읽기와 다른 사본으로 전환한 뒤의 읽기를 버린다', async () => {

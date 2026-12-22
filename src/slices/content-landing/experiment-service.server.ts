@@ -221,6 +221,7 @@ export function createExperimentService(
 		if (previous && !('message' in previous) && previous.owner === 'hub') {
 			library?.workspaceChanged(name);
 			decks?.workspaceChanged(name);
+			requests?.workspaceListChanged(name);
 		}
 		const report = catchupActive(tree) ? await inspectCatchup(tree) : null;
 		if (report?.problem) return catchupResult(report);
