@@ -7,6 +7,7 @@ import { expect, it, vi, type TestContext } from 'vitest';
 import { bakePorts } from '../../src/apps/cli/bake-ports.ts';
 import { listDecks } from '../../src/slices/deck-catalog/index.server.ts';
 import * as child from '../../src/slices/stage-build/auto-bake-process.server.ts';
+import { bakeCode } from '../../src/slices/stage-build/bake-code.server.ts';
 import { createLiveBakes, type LiveVerifier } from '../../src/slices/stage-build/index.server.ts';
 import { HUB, copyExampleContent, tempDir } from '../helpers/build.ts';
 import { deckJson, putDeck } from '../helpers/decks.ts';
@@ -24,7 +25,7 @@ async function setup({ onTestFinished }: TestContext) {
 
 	const hubRoot = join(tmp.dir, 'hub');
 	await mkdir(hubRoot);
-	for (const file of ['src', 'package.json', 'vite.builder.config.ts']) {
+	for (const file of ['src', 'package.json', 'pnpm-lock.yaml', 'vite.builder.config.ts']) {
 		await cp(join(HUB, file), join(hubRoot, file), { recursive: true, filter: (path) => !path.endsWith('node_modules') });
 	}
 	await symlink(join(HUB, 'node_modules'), join(hubRoot, 'node_modules'), 'dir');
@@ -63,6 +64,7 @@ async function setup({ onTestFinished }: TestContext) {
 			const html = await readFile(join(latest, 'deck.html'), 'utf8');
 			const zip = await readFile(join(latest, 'deck.zip'));
 			return {
+				signatures: (await live.generations.current()).generation?.manifest.signatures,
 				status: await status(), pointer: await readlink(join(dir, '.current')), compares: compare.mock.calls.length,
 				html, zip, index: new TextDecoder().decode(unzipSync(zip)['index.html'])
 			};
@@ -95,6 +97,30 @@ it('오프라인 진입점과 HTML 조립 코드가 바뀌면 같은 세대 캐�
 	expect(fixed.status.state).toBe('ready');
 	for (const text of [fixed.html, fixed.index]) expect(text).toContain('shell-C');
 	expect(run).toHaveBeenCalledTimes(3);
+});
+
+it('허브 잠금 파일만 바뀌면 직접 호출과 배포 빌더 모두 굽기 서명을 갱신하고 이전 실패를 다시 굽는다', async (ctx) => {
+	const { build, run, restart, hubRoot } = await setup(ctx);
+	const lock = join(hubRoot, 'pnpm-lock.yaml');
+	const firstCode = await bakeCode(hubRoot);
+	build();
+	const failed = await restart('1', true);
+	expect(failed.status.state).toBe('failed');
+	expect(await bakeCode(hubRoot)).toBe(firstCode);
+
+	await appendFile(lock, '\n# dependency update\n');
+	expect(await bakeCode(hubRoot)).not.toBe(firstCode);
+	build();
+	const fixed = await restart('1');
+	expect(fixed.signatures?.bake).not.toBe(failed.signatures?.bake);
+	expect(fixed.signatures).toEqual({ ...failed.signatures, bake: fixed.signatures?.bake });
+	expect(fixed.status.input).not.toBe(failed.status.input);
+	expect(fixed.status.state).toBe('ready');
+	expect(fixed.compares).toBe(1);
+	expect(run).toHaveBeenCalledTimes(2);
+
+	await rename(lock, lock + '.saved');
+	await expect(bakeCode(hubRoot)).rejects.toMatchObject({ code: 'ENOENT' });
 });
 
 it('비교기만 바뀌면 두 파일을 공유하고 무관한 장면은 복원하며 ZIP 출력이 바뀌면 다시 굽는다', async (ctx) => {
