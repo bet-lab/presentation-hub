@@ -49,7 +49,14 @@ function present(ports: LibraryPorts, files: readonly LibraryFile[], path: ReadT
 		const canvas = ports.canvas?.(files, path);
 		return canvas ? new Response(canvas.body, { status: canvas.status, headers: canvas.headers }) : missing();
 	}
-	if (!path) return Response.json({ ...catalog.value, writable }, { headers: responseHeaders() });
+	if (!path) {
+		const statementTags: { id: string; tag: string }[] = [];
+		for (const file of files) {
+			const match = /^library\/statements\/([^/]+)\.json$/.exec(file.path);
+			if (match) statementTags.push({ id: match[1], tag: fileTag(file.bytes) });
+		}
+		return Response.json({ ...catalog.value, statementTags, writable }, { headers: responseHeaders() });
+	}
 	const source = files.find((file) => file.path === path);
 	return source ? new Response(Buffer.from(source.bytes), { headers: responseHeaders(fileTag(source.bytes)) }) : missing();
 }

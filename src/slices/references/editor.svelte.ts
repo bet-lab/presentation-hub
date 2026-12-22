@@ -59,6 +59,41 @@ export function createEditor<T, P>(port: FilePort<T, P>) {
 		draft = patch;
 	}
 
+	/** 개별 조회와 목록에서 받은 원문과 태그를 같은 규칙으로 반영한다. */
+	function apply(value: T, tag: string) {
+		readError = '';
+		const next = { value, tag };
+		if (accepted?.matches && !accepted.matches(value)) {
+			// 204와 확인 사이에도 다른 사람이 쓸 수 있다. 원래 초안과 새 판을 함께 보인다.
+			accepted = null;
+			saved = false;
+			remote = next;
+			failure = '저장 뒤 다시 읽은 값이 달라졌습니다.';
+			return;
+		}
+		if (accepted || draft === null) {
+			draft = accepted?.remaining ?? null;
+			partial = draft !== null;
+			saved = !partial && (!!accepted || (saved && base?.tag === tag));
+			base = next;
+			accepted = null;
+			remote = null;
+			failure = '';
+		} else {
+			remote = base?.tag === tag ? null : next;
+		}
+	}
+
+	/** 목록 요청 뒤에 시작한 개별 조회나 저장은 먼저 온 목록으로도 덮지 않는다. */
+	function catalogReader() {
+		const mine = sequence;
+		return (value: T, tag: string) => {
+			if (mine !== sequence || port.signal.aborted || saving || verifying) return;
+			sequence++;
+			apply(value, tag);
+		};
+	}
+
 	/** 늦은 GET과 PUT을 가로지른 응답은 버린다. 204 뒤 읽기 실패는 다시 읽기만 허용한다. */
 	async function refresh() {
 		if (saving || port.signal.aborted) return;
@@ -74,27 +109,7 @@ export function createEditor<T, P>(port: FilePort<T, P>) {
 				readError = errorMessage(raw, '파일과 판 정보를 다시 읽지 못했습니다.');
 				return;
 			}
-			readError = '';
-			const next = { value, tag };
-			if (accepted?.matches && !accepted.matches(value)) {
-				// 204와 확인 사이에도 다른 사람이 쓸 수 있다. 원래 초안과 새 판을 함께 보인다.
-				accepted = null;
-				saved = false;
-				remote = next;
-				failure = '저장 뒤 다시 읽은 값이 달라졌습니다.';
-				return;
-			}
-			if (accepted || draft === null) {
-				draft = accepted?.remaining ?? null;
-				partial = draft !== null;
-				saved = !partial && (!!accepted || (saved && base?.tag === tag));
-				base = next;
-				accepted = null;
-				remote = null;
-				failure = '';
-			} else {
-				remote = base?.tag === tag ? null : next;
-			}
+			apply(value, tag);
 		} catch {
 			if (mine === sequence && !signal.aborted) readError = '파일을 다시 읽지 못했습니다.';
 		} finally {
@@ -139,7 +154,7 @@ export function createEditor<T, P>(port: FilePort<T, P>) {
 		get saving() { return saving || verifying; }, get failure() { return failure; }, get readError() { return readError; },
 		get saved() { return saved; }, get editable() { return editable(); },
 		get split() { return !!plan?.remaining; }, get partial() { return partial; },
-		change, discard, refresh, submit
+		change, discard, refresh, catalogReader, submit
 	};
 }
 

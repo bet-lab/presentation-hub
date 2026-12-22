@@ -24,9 +24,11 @@ export function visibleFiles(site: Checkout): Promise<string[]> {
 	return records(site, ['ls-files', '--others', '--exclude-standard', '-z'], join(site.gitDir, 'hub-empty-' + randomUUID()));
 }
 
-/** 특정 파일을 읽을 때는 전체 트리를 펼치지 않는다. 첫 탭 뒤의 탭과 개행, 콜론은 파일 이름이다. */
-export async function treeOf(site: Checkout, commit: ObjectName, only?: WritePath): Promise<Tree> {
-	const tree: Tree = new Map();
+/** 첫 탭 뒤의 탭과 개행, 콜론은 파일 이름이다. 크기는 같은 커밋의 객체 목록에서 한 번만 읽는다. */
+async function readTree<T>(
+	site: Checkout, commit: ObjectName, only: WritePath | undefined, entry: (mode: FileMode, oid: string, size: number) => T
+): Promise<Map<string, T>> {
+	const tree = new Map<string, T>();
 	const args = only ? [commit.text, '--', only.text] : ['-r', commit.text];
 	for (const line of await records(site, ['ls-tree', '--full-tree', '--long', '-z', ...args])) {
 		const tab = line.indexOf('\t');
@@ -38,9 +40,19 @@ export async function treeOf(site: Checkout, commit: ObjectName, only?: WritePat
 			!ObjectName.parse(oid, site.format) || !WritePath.parse(name) || tree.has(name)) {
 			throw new Error('커밋에 지원하지 않는 파일이 있습니다.');
 		}
-		tree.set(name, { mode, oid });
+		tree.set(name, entry(mode, oid, Number(size)));
 	}
 	return tree;
+}
+
+/** 따라잡기 기록에도 쓰는 항목에는 모드와 객체 이름만 둔다. */
+export function treeOf(site: Checkout, commit: ObjectName, only?: WritePath): Promise<Tree> {
+	return readTree(site, commit, only, (mode, oid) => ({ mode, oid }));
+}
+
+/** 묶음별 Git 출력 길이를 계산할 때만 객체의 바이트 수가 필요하다. */
+export function sizedTreeOf(site: Checkout, commit: ObjectName) {
+	return readTree(site, commit, undefined, (mode, oid, size) => ({ mode, oid, size }));
 }
 
 /** 병합 중인 항목이 없는 일반 파일(stage 0)만 온전한 인덱스로 본다. */

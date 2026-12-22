@@ -70,6 +70,7 @@ export function librarySession(api: string, readers: Readers) {
 	async function refresh() {
 		const mine = ++sequence;
 		const { signal } = controller;
+		const receivers = new SvelteMap(Array.from(statements, ([id, editor]) => [id, editor.catalogReader()]));
 		try {
 			const response = await fetch(api, { signal, cache: 'no-store', redirect: 'error' });
 			const raw: unknown = await response.json().catch(() => null);
@@ -82,8 +83,9 @@ export function librarySession(api: string, readers: Readers) {
 			error = '';
 			catalog = data;
 			revision++;
-			for (const item of data.statements) {
-				void (statements.get(item.id) ?? sentence(item.id)).refresh();
+			for (const { tag, ...item } of data.statements) {
+				const receive = receivers.get(item.id) ?? sentence(item.id).catalogReader();
+				receive(item, tag);
 			}
 			for (const [id, editor] of items) {
 				if (id === selected || editor.draft) void editor.refresh();
