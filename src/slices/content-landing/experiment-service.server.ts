@@ -67,7 +67,9 @@ function catchupResult({ problem, head, active, unresolved }: CatchupReport) {
 	return reject(problem, messages[problem]);
 }
 
-export function createExperimentService(hubRoot: string, writer: WriterPorts, ports: ExperimentPorts, schedule: Schedule) {
+export function createExperimentService(
+	hubRoot: string, writer: WriterPorts, ports: ExperimentPorts, schedule: Schedule, cleanupHeld: () => readonly string[]
+) {
 	const owner = createExperimentOwner(hubRoot, {
 		readCheckout: writer.readCheckout,
 		prepare: ports.prepare,
@@ -163,7 +165,8 @@ export function createExperimentService(hubRoot: string, writer: WriterPorts, po
 		const current = await (await openWriteTransaction(tree)).inspect();
 		return reply({
 			state: 'ready', branch, root, owner, commit: current.head, dirty: current.problem !== null,
-			active: report?.active ?? false, unresolved: report?.unresolved ?? [], mediaPending: mediaPending(tree), errors
+			active: report?.active ?? false, unresolved: report?.unresolved ?? [], mediaPending: mediaPending(tree), errors,
+			cleanupHeld: build ? [...cleanupHeld()] : []
 		});
 	}
 

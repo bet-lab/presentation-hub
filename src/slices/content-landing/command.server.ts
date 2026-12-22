@@ -159,6 +159,7 @@ function report(result: Awaited<ReturnType<typeof experiment>>, server: URL, act
 			console.log(`${result.dirty ? '저장하지 않은 변경 있음' : '저장됨'} · HEAD ${result.commit}`);
 			if (result.mediaPending) console.log(`${MEDIA_UNFINISHED} 그 전에는 저장하거나 덱을 만들 수 없습니다.`);
 			for (const error of result.errors) console.log(`빌드 오류 · ${clean(error)}`);
+			for (const reason of result.cleanupHeld) console.log(`자동 정리를 미뤘습니다. ${clean(reason)}`);
 			conflicts(result);
 			return 0;
 		case 'updated':

@@ -7,6 +7,7 @@ import type { MediaHash } from './media-hash.values.ts';
 
 /** 저장소는 <uuid>, 매체 추가 명령은 <pid>-<16자>를 쓴다. */
 const temporaryName = /^([0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|\d+-[0-9a-f]{16})$/;
+export const isTemporary = (name: string) => temporaryName.test(name);
 
 /** 쓰는 동안에는 수정 시각이 계속 바뀐다. 하루 동안 그대로인 임시 파일만 끊긴 것으로 본다. */
 export const ABANDONED_MS = 86_400_000;
@@ -26,7 +27,7 @@ export const removeTemporary = (path: string) => unlessGone(unlink(path));
 
 async function temporaries(tmp: string): Promise<string[]> {
 	const names = await unlessGone(readdir(tmp)) ?? [];
-	return names.filter((name) => temporaryName.test(name)).map((name) => join(tmp, name));
+	return names.filter(isTemporary).map((name) => join(tmp, name));
 }
 
 const same = (a: BigIntStats, b: BigIntStats | null) =>

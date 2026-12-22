@@ -2,11 +2,11 @@
 import { createHash } from 'node:crypto';
 import { constants, lstatSync, readdirSync, realpathSync, unlinkSync, type BigIntStats } from 'node:fs';
 import { open } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 import { gitText } from '../../platform/git.server.ts';
 import { writeInTurn } from '../../platform/write-queue.server.ts';
 import { deviceMediaDir, objectFile, objectsDir, tmpDir } from './homes.server.ts';
-import { ABANDONED_MS, sweepTemporaries } from './leftover.server.ts';
+import { ABANDONED_MS, isTemporary, sweepTemporaries } from './leftover.server.ts';
 import { FORMAT_HEAD_BYTES, readFormat } from './media-format.wire.ts';
 import { MediaType } from './media-hash.values.ts';
 import { heldMedia, removeUnopened } from './open-media.server.ts';
@@ -60,8 +60,18 @@ async function managed(candidate: Candidate): Promise<boolean> {
 	}
 }
 
+/** 남은 임시 파일이 스스로 풀리는 것인지, 사용자가 옮겨야 하는 것인지 가른다. */
+function leftover(tmp: string, name: string): string {
+	const path = join(tmp, name);
+	const waits = isTemporary(name) && lstatSync(path, { throwIfNoEntry: false })?.nlink === 1;
+	return (waits ? '넣거나 받는 중인 매체가 있습니다. 하루 동안 바뀌지 않으면 허브가 치웁니다.' :
+		'매체의 임시 폴더에 허브가 확인할 수 없는 파일이 있습니다. 필요한 파일이면 다른 곳으로 옮기고 아니면 지우세요.') + ' ' + path;
+}
+
 /** 쓰기 큐 안에서 기기 목록을 고정하고, 참조 판정과 파일 검증까지 끝난 뒤에만 보관 ref를 만료시킨다. */
-export function cleanupDeviceMedia(live: Live, before: number, review: Review): Promise<string[]> {
+export function cleanupDeviceMedia(
+	live: Live, before: number, review: Review, held: (reason?: string) => void = () => {}
+): Promise<string[]> {
 	return writeInTurn(async () => {
 		const deleted: string[] = [];
 		try {
@@ -73,7 +83,10 @@ export function cleanupDeviceMedia(live: Live, before: number, review: Review): 
 			const checks = [root, commonDir, dirname(home), home, objects, tmp].map(pin);
 			const ready = () => {
 				for (const check of checks) check();
-				if (lstatSync(tmp, { throwIfNoEntry: false }) && readdirSync(tmp).length) throw changed();
+				const [name] = lstatSync(tmp, { throwIfNoEntry: false }) ? readdirSync(tmp) : [];
+				if (name === undefined) return;
+				held(leftover(tmp, name));
+				throw changed();
 			};
 			for (const check of checks) check();
 			const store = await openDeviceMediaStore(root, async () => {
@@ -122,6 +135,7 @@ export function cleanupDeviceMedia(live: Live, before: number, review: Review): 
 			});
 		} catch {
 			// 정리하지 않은 것과 아직 확인할 수 없는 것은 다음 회차에 다시 판정한다.
+			held();
 		}
 		return deleted;
 	});

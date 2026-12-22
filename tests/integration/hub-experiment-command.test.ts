@@ -42,7 +42,7 @@ const server = createServer(async (req, res) => {
 	else await reply(res);
 });
 const ready = () => ({
-	state: 'ready', branch, commit, root, owner: 'files', dirty: false, errors: [], active: false, unresolved: [], mediaPending: false
+	state: 'ready', branch, commit, root, owner: 'files', dirty: false, errors: [], active: false, unresolved: [], mediaPending: false, cleanupHeld: []
 });
 const accept = (body: unknown, status = 200) => {
 	reply = (res) => json(res, body, status);
@@ -91,10 +91,13 @@ it('try는 이름만 보내고 실제 작업 사본과 화면 주소를 보인�
 	expect(calls[1]).toEqual({
 		method: 'POST', url: '/api/hub/experiment', version: '1', origin, body: { action: 'try', name: branch }
 	});
-	accept({ ...ready(), dirty: true, errors: ['컴파일 실패'], active: true, unresolved: [{ path: 'a b', kind: 'delete' }] });
+	accept({
+		...ready(), dirty: true, errors: ['컴파일 실패'], active: true, unresolved: [{ path: 'a b', kind: 'delete' }],
+		cleanupHeld: ['분리된 작업 폴더 /another']
+	});
 	const status = await cli(['status']);
 	expect(status.code).toBe(0);
-	for (const detail of ['저장하지 않은', '컴파일 실패', 'a b', 'delete', commit]) expect(status.stdout).toContain(detail);
+	for (const detail of ['저장하지 않은', '자동 정리를 미뤘습니다. 분리된 작업 폴더 /another', '컴파일 실패', 'a b', 'delete', commit]) expect(status.stdout).toContain(detail);
 	const repository = createHash('sha256').update(join(live, '.git')).digest('hex');
 	expect(calls[3]?.body).toEqual({ action: 'status', branch, checkout: { repository, commit } });
 });

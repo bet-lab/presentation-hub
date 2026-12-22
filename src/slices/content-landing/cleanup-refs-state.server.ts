@@ -101,8 +101,15 @@ export async function readTips(site: Checkout) {
 	return { tips, check };
 }
 
-/** 작업 중인 등록·저장·매체 추가·병합을 커밋 목록으로 대신하지 않는다. */
-export async function cleanWorktrees(site: Checkout, tips: Map<string, Tip>, trees: Map<string, Tree>) {
+/** 작업 중인 등록·저장·매체 추가·병합을 커밋 목록으로 대신하지 않는다. 막은 폴더를 모두 held로 알린 뒤 멈춘다. */
+export async function cleanWorktrees(
+	site: Checkout, tips: Map<string, Tip>, trees: Map<string, Tree>, held: (reason: string) => void
+) {
+	let blocked = false;
+	function block(reason: string, path: string) {
+		held(reason + ' ' + path);
+		blocked = true;
+	}
 	const { commonDir } = site;
 	const registrations = join(commonDir, 'worktrees');
 	const admins = new Set([commonDir]);
@@ -115,6 +122,10 @@ export async function cleanWorktrees(site: Checkout, tips: Map<string, Tip>, tre
 	const checks = [checkRegistrations];
 	for (const record of records) {
 		const [top, head, branch, ...extra] = record.split('\0');
+		if (extra.length && branch?.startsWith('branch ')) {
+			block('잠갔거나 연결이 끊긴 작업 폴더가 있습니다. git worktree list로 확인하세요.', top.slice(9));
+			continue;
+		}
 		if (extra.length || !top.startsWith('worktree ') || !branch?.startsWith('branch refs/heads/')) throw changed();
 		const tip = tips.get(branch.slice(7));
 		if (!tip || head !== 'HEAD ' + tip.commit) throw changed();
@@ -131,19 +142,23 @@ export async function cleanWorktrees(site: Checkout, tips: Map<string, Tip>, tre
 			checkAnchor(work);
 			if (mediaPending(work) || ['hub-write.json', 'hub-catchup.json', 'index.lock', 'HEAD.lock', 'MERGE_HEAD',
 				'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-apply', 'rebase-merge', 'sequencer'].some(
-				(name) => stamp(join(work.gitDir, name)))) throw changed();
+				(name) => stamp(join(work.gitDir, name)))) {
+				held('저장·매체 추가·병합이 끝나지 않은 작업 폴더가 있습니다. ' + work.root);
+				throw changed();
+			}
 			stable();
 		}
 		ready();
 		const index = await readIndex(work);
 		const disk = await compareDisk(work, tree);
-		if (!index || difference(tree, index).length || !disk || disk.different.length) throw changed();
+		if (!index || !disk) throw changed();
 		// 무시 규칙 뒤에 남은 새 덱·항목·매체는 빈 인덱스로 비교해도 나타나지 않는다.
-		if (await gitText(work.root, ['ls-files', '--others', '-z', '--', 'media', 'decks', 'library', 'themes', 'scenes'])) {
-			throw changed();
-		}
+		const others = await gitText(work.root, ['ls-files', '--others', '-z', '--', 'media', 'decks', 'library', 'themes', 'scenes']);
+		const [edited] = [...disk.different.map(({ text }) => text), ...difference(tree, index), ...others.split('\0').filter(Boolean)];
+		if (edited) block('작업 폴더에 커밋하지 않은 파일이 있습니다. 커밋하거나 옮기세요.', join(work.root, edited));
 		checks.push(ready);
 	}
+	if (blocked) throw changed();
 	return () => {
 		checkAnchor(site);
 		for (const check of checks) check();

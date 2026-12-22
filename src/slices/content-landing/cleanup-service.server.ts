@@ -55,21 +55,36 @@ export function separateStorage(live: WriterCheckout, roots: Roots, options?: Cl
 }
 
 /** Git에 등록된 수동 작업 사본도 포함한다. 감시 중이거나 허브에서 열 수 있는 이름으로 한정하지 않는다. */
-async function sources(live: WriterCheckout, options: CleanupOptions) {
+async function sources(live: WriterCheckout, options: CleanupOptions, held: (reason: string) => void) {
 	const site = await bindCheckout(live);
 	const paths = new Set([live.commonDir, live.root + '.workspaces', options.dataDir]);
 	if (options.mediaFolder) paths.add(options.mediaFolder);
 	const rows = await experimentRegistrations(site);
+	let blocked = false;
+	function block(reason: string, path: string) {
+		held(reason + ' ' + path);
+		blocked = true;
+	}
 	for (const { path, branch } of [{ path: live.root, branch: live.branch }, ...rows]) {
-		if (!branch) return null;
+		if (!lstatSync(path, { throwIfNoEntry: false })) {
+			block('등록된 작업 폴더가 없습니다. 지운 폴더이면 git worktree prune을 실행하세요.', path);
+			continue;
+		}
+		if (!branch) {
+			block('브랜치 없이 연 작업 폴더가 있습니다. git switch -c로 브랜치를 만들거나 git worktree remove로 치우세요.', path);
+			continue;
+		}
 		const work = await bindCheckout({ root: path, branch, commonDir: live.commonDir });
 		if (mediaPending(work) || catchupActive(work) ||
-			lstatSync(join(work.gitDir, 'hub-write.json'), { throwIfNoEntry: false })) return null;
+			lstatSync(join(work.gitDir, 'hub-write.json'), { throwIfNoEntry: false })) {
+			block('저장·매체 추가·따라잡기가 끝나지 않은 작업 폴더가 있습니다.', path);
+			continue;
+		}
 		paths.add(path);
 		for (const source of await options.sourcePaths(path)) paths.add(source);
 	}
 	checkAnchor(site);
-	return [...paths];
+	return blocked ? null : [...paths];
 }
 
 /** 타이머와 명시 실행 모두 이 함수만 거친다. 삭제 이력을 먼저 남긴 뒤 다음 종류를 정리한다. */
@@ -87,25 +102,66 @@ export function createCleanupService(
 		const deletedAt = new Date(now()).toISOString();
 		return entries.map((entry) => ({ ...entry, deletedAt }));
 	}
+	let reasons: readonly string[] = [];
+	let logged = '';
+	/** 같은 까닭은 회차마다 되풀이해 적지 않는다. 파일 이름의 제어 문자는 로그의 줄을 나누지 못하게 한다. */
+	function report(found: readonly string[]) {
+		reasons = found.map((reason) => reason.replace(/\p{Cc}/gu, ' '));
+		const text = reasons.join(' ');
+		if (text && text !== logged) console.warn('자동 정리를 미뤘습니다. ' + text);
+		logged = text;
+	}
+
+	async function clean(
+		live: WriterCheckout, time: number, keep: number, record: Parameters<CleanupSchedulePorts['run']>[2], held: (reason?: string) => void
+	): Promise<CleanupRunResult> {
+		if (!separateStorage(live, roots, options)) {
+			held('매체 저장소·캐시·데이터 폴더를 확인할 수 없거나 내용 폴더와 겹칩니다. 서버 설정을 확인하세요.');
+			return null;
+		}
+		const dropping = protectedDropRefs(live);
+		if (dropping.size) {
+			held('실험 보관이 끝나지 않았습니다. 서버를 다시 시작해 이어서 끝내세요. ' + [...dropping].join(' '));
+			return null;
+		}
+		const protectedPaths = await sources(live, options, held);
+		if (!protectedPaths) return null;
+		const timing = { now: () => time, retentionMs: keep };
+		const removed = await cleanupMediaAndRefs(live, {
+			plan: options.plan, cleanupDeviceMedia: options.cleanupDeviceMedia, readDropArchive, held,
+			protectedDropRefs: (current) => {
+				if (!separateStorage(current, roots, options)) throw new Error('보관 위치가 바뀌었습니다.');
+				return protectedDropRefs(current);
+			}
+		}, timing);
+		if (!await record(confirmed(removed)) || !separateStorage(live, roots, options) || protectedDropRefs(live).size) return null;
+		const result = await options.cleanupGenerations({ cacheDir, cachePath, protectedPaths, ...timing });
+		return { ...result, entries: confirmed(result.entries) };
+	}
+
 	const schedule = createCleanupSchedule({
 		enabled: true, history, intervalMs, retentionMs, now, clock,
-		run: (time, keep, record) => inTurn(async (live) => {
-			if (!separateStorage(live, roots, options) || protectedDropRefs(live).size) return null;
-			const protectedPaths = await sources(live, options);
-			if (!protectedPaths) return null;
-			const timing = { now: () => time, retentionMs: keep };
-			const removed = await cleanupMediaAndRefs(live, {
-				plan: options.plan, cleanupDeviceMedia: options.cleanupDeviceMedia, readDropArchive,
-				protectedDropRefs: (current) => {
-					if (!separateStorage(current, roots, options)) throw new Error('보관 위치가 바뀌었습니다.');
-					return protectedDropRefs(current);
-				}
-			}, timing);
-			if (!await record(confirmed(removed)) || !separateStorage(live, roots, options) || protectedDropRefs(live).size) return null;
-			const result = await options.cleanupGenerations({ cacheDir, cachePath, protectedPaths, ...timing });
-			return { ...result, entries: confirmed(result.entries) };
-		}),
+		run: async (time, keep, record) => {
+			const found = new Set<string>();
+			const held = (reason?: string) => {
+				if (reason || !found.size) found.add(reason ?? '보존할 참조나 파일을 확인하지 못했습니다. 다음 회차에 다시 확인합니다.');
+			};
+			let entered = false;
+			try {
+				const result = await inTurn((live) => {
+					entered = true;
+					return clean(live, time, keep, record, held);
+				});
+				if (!entered) held('라이브에 커밋하지 않은 변경이나 끝나지 않은 쓰기가 있습니다. 변경 검토에서 확인하세요. ' + roots.contentRoot);
+				return result;
+			} catch (error) {
+				held();
+				throw error;
+			} finally {
+				report([...found]);
+			}
+		},
 		onFailure: () => console.error('자동 정리와 삭제 이력의 저장 상태를 확인하세요.')
 	});
-	return { ...schedule, read: history.read };
+	return { ...schedule, read: history.read, held: () => reasons };
 }
