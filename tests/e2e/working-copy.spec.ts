@@ -45,6 +45,8 @@ test('try로 받은 덱과 장면을 자동 저장하고 save·check·shot·land
 	const auto = await site.head(draft.root);
 	expect(auto).not.toBe(draft.commit);
 	expect(await site.observe(draft.root, 'show', auto + ':' + DECK_FILE)).toBe(automatic);
+	// 저장은 브랜치를 먼저 옮기고 인덱스를 맞춘다. 자동 저장은 끝났다는 응답이 없으므로 마무리를 기다린다.
+	await expect.poll(() => site.observe(draft.root, 'status', '--porcelain'), { timeout: 15_000 }).toBe('');
 	await site.cleanAt(draft.root, auto);
 	await expect(page.locator(row)).toContainText('자동 저장한 표지', { timeout: 15_000 });
 	await page.setViewportSize(canvas);
