@@ -1,0 +1,161 @@
+<script lang="ts">
+	import { onMount, tick } from 'svelte';
+	import { SvelteURLSearchParams } from 'svelte/reactivity';
+	import { Button } from '$hub-ui/ui/button/index.ts';
+	import { Input } from '$hub-ui/ui/input/index.ts';
+	import { assetCatalog, kinds, type AssetCatalog } from './asset-screen.client.ts';
+	import { panelEscape } from './keyboard.client.ts';
+	import AssetPicture from './AssetPicture.svelte';
+	import AssetDetail from './AssetDetail.svelte';
+	import ExtractAsset from './ExtractAsset.svelte';
+
+	let { api, eventsUrl, move, library, decks, search }: {
+		api: string; eventsUrl: string; move: (search: '' | `?${string}`) => Promise<void>; library: string; decks: string; search: string;
+	} = $props();
+	let catalog = $state.raw<AssetCatalog>();
+	let failure = $state('');
+	let disconnected = $state(false);
+	let request: AbortController | undefined;
+	let events: EventSource | undefined;
+	let message = $state('');
+	const query = $derived(new SvelteURLSearchParams(search));
+	const from = $derived(query.get('from'));
+	const selected = $derived(catalog?.assets.find((item) => item.id === query.get('item')));
+	const extracting = $derived(from !== null || query.has('new'));
+	const writable = $derived(!!catalog?.writable && !failure && !disconnected);
+	let panel: HTMLDivElement | undefined = $state();
+	let grid: HTMLDivElement | undefined = $state();
+	let add: HTMLButtonElement | null = $state(null);
+	let filter = $state('');
+	let text = $state('');
+	const available = $derived(new Set<string | undefined>(catalog?.assets.map((item) => item.detail?.kind)));
+	const titles = $derived(new Map(catalog?.items.map((item) => [item.id, item.title])));
+	const term = $derived(text.trim().toLowerCase());
+	const visible = $derived(catalog?.assets.filter((asset) => (!filter || asset.detail?.kind === filter) &&
+		[asset.title, asset.id, asset.from, titles.get(asset.from), ...asset.tags].join(' ').toLowerCase().includes(term)) ?? []);
+
+	async function reload() {
+		request?.abort();
+		const current = request = new AbortController();
+		try {
+			const response = await fetch(api, { signal: current.signal, cache: 'no-store' });
+			const next = response.ok && assetCatalog(await response.json());
+			if (!next) throw new Error();
+			if (current.signal.aborted) return;
+			catalog = next;
+			failure = '';
+			if (events?.readyState === EventSource.OPEN) disconnected = false;
+		} catch {
+			if (!current.signal.aborted) failure = '애셋 목록을 불러오지 못했습니다.';
+		}
+	}
+
+	function offline() {
+		disconnected = true;
+		events?.close();
+	}
+
+	function connect() {
+		events?.close();
+		events = new EventSource(eventsUrl);
+		events.addEventListener('decks', reload);
+		events.addEventListener('library', reload);
+		events.addEventListener('error', () => disconnected = true);
+		events.addEventListener('open', () => {
+			if (disconnected) void reload();
+		});
+	}
+
+	onMount(() => {
+		connect();
+		void reload();
+		return () => { request?.abort(); events?.close(); };
+	});
+
+	/** 상세의 주소만 바꾸고 돌아올 때 선택했던 타일로 초점을 복원한다. */
+	async function view(value: '' | `?${string}`, saved = false) {
+		const previous = selected?.id;
+		message = saved ? '애셋을 저장했습니다.' : '';
+		if (saved) { filter = ''; text = ''; await reload(); }
+		await move(value);
+		await tick();
+		if (value) panel?.focus();
+		else (Array.from(grid?.querySelectorAll<HTMLButtonElement>('[data-asset]') ?? [])
+			.find((button) => button.dataset.asset === previous) ?? add)?.focus();
+	}
+
+	function escape(event: KeyboardEvent) {
+		if (!extracting && selected && panelEscape(event)) {
+			event.preventDefault();
+			void view('');
+		}
+	}
+</script>
+
+<svelte:window onkeydown={escape} onoffline={offline} ononline={connect} />
+
+<div class="min-w-0 space-y-4 p-4 wrap-anywhere break-keep md:p-6" data-library>
+	{#if failure}<p role="alert">{failure} <Button variant="outline" onclick={reload}>다시 읽기</Button></p>{/if}
+	{#if disconnected}<p role="status">연결이 끊겼습니다. 다시 연결되면 목록을 갱신합니다. <Button variant="outline" onclick={connect}>다시 연결</Button></p>{/if}
+	{#if message}<p role="status">{message}</p>{/if}
+	{#if !catalog}
+		{#if !failure}<p role="status">애셋을 불러오는 중입니다.</p>{/if}
+	{:else}
+		{#if !catalog.writable}<p class="text-muted-foreground">읽기 전용</p>{/if}
+		{#if extracting}
+			<div bind:this={panel} tabindex="-1" class="outline-none">
+				<ExtractAsset {api} {library} {writable} sources={catalog.sources} {from} query={search}
+					close={() => view('')} saved={(id) => view(`?item=${id}`, true)} />
+			</div>
+		{:else}
+			<div class="flex flex-wrap items-center gap-2">
+				<h2 class="mr-auto text-base font-semibold">보관한 애셋 <span class="text-muted-foreground tabular-nums">{catalog.assets.length}</span></h2>
+				<Button bind:ref={add} disabled={!writable} onclick={() => view('?new=1')}>참고에서 뽑기</Button>
+			</div>
+			{#if !catalog.assets.length}
+				<div class="space-y-2 border-y border-border py-12 text-center">
+					<p class="text-base font-semibold">아직 애셋이 없습니다.</p>
+					<p class="text-muted-foreground">참고에서 그림, 영상, 색이나 서체를 골라 보관하세요.</p>
+					<Button variant="outline" href={library}>참고 보기</Button>
+				</div>
+			{:else}
+				<div class="flex flex-wrap items-center justify-between gap-2 border-y border-border py-2">
+					<div role="group" aria-label="애셋 종류" class="flex flex-wrap gap-1">
+						<Button variant={filter ? 'ghost' : 'secondary'} aria-pressed={!filter} onclick={() => filter = ''}>전체</Button>
+						{#each Object.entries(kinds) as [kind, name] (kind)}
+							{#if available.has(kind)}
+								<Button variant={filter === kind ? 'secondary' : 'ghost'} aria-pressed={filter === kind} onclick={() => filter = kind}>{name}</Button>
+							{/if}
+						{/each}
+					</div>
+					<Input aria-label="애셋 검색" placeholder="제목, 태그, 원본 검색" class="sm:max-w-64" type="search" bind:value={text} />
+				</div>
+				<div class={['grid items-start gap-5', selected && 'lg:grid-cols-[minmax(0,1fr)_minmax(20rem,36%)]']}>
+					<div class="grid grid-cols-[repeat(auto-fill,minmax(min(100%,16rem),1fr))] gap-4" bind:this={grid}>
+						{#each visible as asset (asset.id)}
+							<article class={['relative min-w-0 border bg-background', selected?.id === asset.id ? 'border-selected' : 'border-border hover:border-foreground']}>
+								{#key asset.detail}<AssetPicture {asset} />{/key}
+								<div class="space-y-1 p-3">
+									<p class="text-muted-foreground">{asset.detail ? kinds[asset.detail.kind] : '애셋'} · {asset.collected.at.slice(0, 10)}</p>
+									<button type="button" data-asset={asset.id} aria-pressed={selected?.id === asset.id}
+										class="cursor-pointer text-left text-sm font-semibold outline-none after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-ring"
+										onclick={() => view(`?item=${asset.id}`)}>{asset.title}</button>
+									<p class="text-muted-foreground">{titles.get(asset.from) ?? asset.from}</p>
+								</div>
+							</article>
+						{:else}
+							<p role="status">조건에 맞는 애셋이 없습니다.</p>
+						{/each}
+					</div>
+					{#if selected}
+						<div tabindex="-1" class="min-w-0 outline-none" bind:this={panel}>
+							{#key selected.id}<AssetDetail asset={selected} {catalog} {decks} {library} {writable} close={() => view('')} />{/key}
+						</div>
+					{:else if query.has('item')}
+						<p role="status">이 애셋을 찾을 수 없습니다. <Button variant="outline" onclick={() => view('')}>목록 보기</Button></p>
+					{/if}
+				</div>
+			{/if}
+		{/if}
+	{/if}
+</div>
