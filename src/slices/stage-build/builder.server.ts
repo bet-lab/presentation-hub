@@ -231,7 +231,7 @@ async function hubVersion(hubRoot: string): Promise<string> {
 
 /** 감시 빌드와 굽기가 같은 사본에 같은 세대 id 를 매긴다. */
 const snapshotId = async (prepared: Prepared): Promise<string> =>
-	generationId(`render-v3:${await hubVersion(prepared.hubRoot)}`, prepared.snapshot.files);
+	generationId(`render-v4:${await hubVersion(prepared.hubRoot)}`, prepared.snapshot.files);
 
 // ---------- Vite ----------
 
@@ -408,7 +408,8 @@ async function themeSignature(theme: PassedTheme, prepared: Prepared): Promise<[
 	const tokens = prepared.snapshot.sources.get(await realOrSame(join(file.dir, 'tokens.ts')));
 	const signature = digest(JSON.stringify({
 		id: theme.id, css: digest(theme.css), tokens: tokens ? digest(tokens) : null,
-		fonts: theme.fonts.map(({ path, bytes }) => [path, digest(bytes)])
+		fonts: theme.fonts.map(({ path, bytes }) => [path, digest(bytes)]),
+		fontNotices: theme.fontNotices
 	}));
 	return [theme.id, signature];
 }
@@ -730,11 +731,11 @@ export async function buildGeneration(
 		const dir = join(generationsDir(req.cacheDir), id);
 		// 읽지 못한 폴더는 캐시로 쓰지 않고 빌드로 넘긴다. 빌드가 끝난 뒤 다시 읽어, 그때도 읽지 못하면 폴더를 둔 채 거절한다
 		const cached = await readManifest(dir);
-		if (cached.state === 'ok') return toBuildJson(built(id, dir, cached.manifest), scope, themes.themeErrors, prepared.snapshot.pins);
+		if (cached.state === 'ok') return toBuildJson(built(id, dir, cached.manifest), scope, themes.themeErrors, prepared.snapshot.pins, themes.fontNoticeFolders);
 		const result = await writeGeneration(prepared, themes.passed, id, req.cacheDir, log);
 		return result instanceof AsyncCss
 			? { ok: false, errors: rejectionsJson([result], scope) }
-			: toBuildJson(result, scope, themes.themeErrors, prepared.snapshot.pins);
+			: toBuildJson(result, scope, themes.themeErrors, prepared.snapshot.pins, themes.fontNoticeFolders);
 	});
 }
 

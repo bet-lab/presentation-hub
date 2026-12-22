@@ -1,18 +1,30 @@
 import { lstatSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { ContentPackageFile, TrackedPath } from './generation.values.ts';
-import type { BuildRequestJson, SourcePinJson } from './generation.wire.ts';
+import type { BuildRequestJson, FontNoticeFolderJson, SourcePinJson } from './generation.wire.ts';
 import { scenePathKey, sourceLinkTarget, sourceStamp } from './scene-source.server.ts';
 import { themeChanges, themeTargets } from './theme-links-watch.server.ts';
+import { isFontNotice } from './theme-notices.server.ts';
 import type { WatchChangeJson } from './watch.server.ts';
 
 export type SourceUse = { scenes: readonly string[]; theme: string };
 
 /** 마지막 성공 세대에서 이 모듈을 쓴 장면을 찾는다. 범위를 모르면 다음 성공 전까지 판정을 보류한다. */
-export function affected({ base, path }: WatchChangeJson, inputs: ReadonlyMap<string, string[]>): (source: SourceUse) => boolean {
+export function affected(
+	{ base, path }: WatchChangeJson, inputs: ReadonlyMap<string, string[]>, fontNoticeFolders: readonly FontNoticeFolderJson[] = []
+): (source: SourceUse) => boolean {
 	const parts = path?.split(/[/\\]/) ?? [];
 	const [area, name] = parts;
-	if (area === 'themes' && name) return (source) => source.theme === name;
+	if (area === 'themes' && name) {
+		const themes = new Set([name]);
+		if (isFontNotice(parts.at(-1) ?? '')) {
+			const folder = parts.slice(0, -1).join('/');
+			for (const [root, dir, id] of fontNoticeFolders) {
+				if (base === root && dir === folder) themes.add(id);
+			}
+		}
+		return (source) => themes.has(source.theme);
+	}
 	// 뿌리째 바뀌면 반대편 뿌리의 어떤 장면과 이름이 겹칠지 알 수 없다.
 	if (area === 'scenes' && name) {
 		const depth = parts.length;
