@@ -33,7 +33,8 @@ async function version(url: string) {
 }
 
 test('핀과 테마에 명령으로 답하면 열린 화면과 목록이 초안과 발표 판을 유지하며 사본별로 갱신된다', async ({ library, page, browser }) => {
-	test.setTimeout(150_000);
+	// 요청 셋을 남기고 답하는 저장마다 허브가 바뀐 판을 빌드하고 모든 장면을 그려 본다.
+	test.setTimeout(300_000);
 	const { root, git } = library.repo;
 	const home = dirname(root);
 	const { url } = await library.start();

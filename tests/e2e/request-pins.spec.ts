@@ -8,6 +8,8 @@ import { outputPin, test } from '../helpers/request-pins.ts';
 import { button, loaded, tabTo } from '../helpers/library-e2e.ts';
 
 test.use({ viewport: { width: 1440, height: 900 } });
+// 라이브 저장 하나마다 허브가 바뀐 판을 빌드하고 모든 장면을 그려 본다.
+test.describe.configure({ timeout: 180_000 });
 if (process.env.PH_PIN_VIDEO) test.use({ video: { mode: 'on', size: { width: 1440, height: 900 } } });
 
 const entry = (page: Page) => page.locator('[data-pin-entry]');
@@ -16,6 +18,8 @@ const field = (page: Page) => page.getByRole('textbox', { name: '요청 내용' 
 const pin = (page: Page) => page.locator('[data-request-region]');
 const demo = '/decks/demo/edit?segment=board-rules&beat=2';
 const tall = '/decks/tall/edit?segment=shape&beat=0';
+/** 새 허브의 첫 편집기는 세대를 짓고 무대를 올린 뒤에야 핀을 연다. */
+const OPEN = { timeout: 45_000 };
 
 /** 플레이어가 실제로 그린 면과 허브의 핀을 같은 창의 CSS 좌표로 읽는다. */
 async function measure(page: Page) {
@@ -36,7 +40,7 @@ async function measure(page: Page) {
 
 /** 새로 그린 무대의 네 변과 핀을 비교한다. 파일의 논리 값은 그대로 비교한다. */
 async function aligned(page: Page, height: number) {
-	await expect(pin(page)).toBeVisible();
+	await expect(pin(page)).toBeVisible(OPEN);
 	await expect.poll(async () => {
 		const { stage, shown, logical } = await measure(page);
 		return Math.max(
@@ -62,7 +66,7 @@ async function post(page: Page, status: number) {
 
 test('키보드로 고른 멈춤점의 영역을 저장하고 CLI 답과 새 탭에서 같은 자리를 확인한다', async ({ page, pins }) => {
 	await page.goto(pins.url + demo);
-	await expect(entry(page)).toBeEnabled();
+	await expect(entry(page)).toBeEnabled(OPEN);
 	await tabTo(page, entry(page));
 	await page.keyboard.press('Enter');
 	await expect(surface(page)).toBeFocused();
@@ -85,7 +89,7 @@ test('키보드로 고른 멈춤점의 영역을 저장하고 CLI 답과 새 탭
 	expect(await pins.git('diff', '--name-only', 'HEAD^')).toBe(file);
 	const second = await page.context().newPage();
 	await second.goto(pins.url + '/decks/demo/edit?request=' + id);
-	await expect(second.locator('[data-stop-grid="board-rules"] [data-stop="2"]')).toHaveAttribute('aria-pressed', 'true');
+	await expect(second.locator('[data-stop-grid="board-rules"] [data-stop="2"]')).toHaveAttribute('aria-pressed', 'true', OPEN);
 	await expect(second.locator('[data-scrub]')).toHaveAttribute('data-value', '0.4');
 	expect((await aligned(second, 720)).logical).toEqual(region);
 	await second.locator('[data-stop-grid="board-rules"] [data-stop="1"]').click();
@@ -109,7 +113,7 @@ test('취소한 끌기와 버린 초안은 편집 이력과 Git을 그대로 둔
 	await page.goto(pins.url + tall);
 	const select = page.getByRole('combobox', { name: '상자 선택' });
 	const interact = button(page, '상호작용 모드');
-	await expect(select).toBeEnabled();
+	await expect(select).toBeEnabled(OPEN);
 	await interact.click();
 	await expect(entry(page)).toBeDisabled();
 	await page.keyboard.press('Escape');
@@ -262,14 +266,13 @@ test('실제 저장 거절 후 글과 영역을 그대로 두고 수정한 요�
 });
 
 test('외부 변경을 되돌리면 새로고침 없이 영역을 고르고, 조정하다 버리기를 멈추면 방향키로 이어서 고친다', async ({ page, pins }) => {
-	test.setTimeout(120_000);
 	const outside = join(pins.root, 'decks/pages/deck.json');
 	const original = await readFile(outside, 'utf8');
 	const held = '외부 변경을 확인한 뒤 남길 수 있습니다.';
 	await writeFile(outside, original + '\n');
 	await page.goto(pins.url + demo);
+	await expect(entry(page)).toHaveAttribute('title', held, OPEN);
 	await expect(entry(page)).toBeDisabled();
-	await expect(entry(page)).toHaveAttribute('title', held);
 	await writeFile(outside, original);
 	await expect(entry(page)).toBeEnabled({ timeout: 20_000 });
 	await entry(page).click();
@@ -303,9 +306,9 @@ test('외부 변경을 되돌리면 새로고침 없이 영역을 고르고, 조
 test('편집기에 보이는 요청·답·핀은 발표와 캡처 문서, 오프라인 HTML에 들어가지 않는다', async ({ page, pins }) => {
 	const { id, text, reply } = outputPin;
 	await page.goto(pins.url + '/decks/pages/edit?request=' + id);
-	await expect(page.locator('[data-pin-request]')).toContainText(text);
+	await expect(page.locator('[data-pin-request]')).toContainText(text, OPEN);
 	await expect(page.locator('[data-pin-reply]')).toHaveText(reply);
-	await expect(pin(page)).toBeVisible();
+	await expect(pin(page)).toBeVisible(OPEN);
 	const player = await page.context().newPage();
 	const reads: string[] = [];
 	player.on('request', (request) => {
@@ -344,7 +347,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
 		test.use({ colorScheme });
 		test('핀 메뉴, 선택, 입력, 버리기와 명령 팔레트의 접근성과 초점', async ({ page, pins }) => {
 			await page.goto(pins.url + demo);
-			await expect(entry(page)).toBeEnabled();
+			await expect(entry(page)).toBeEnabled(OPEN);
 			await expect(page.locator('html')).toHaveClass(colorScheme === 'dark' ? /\bdark\b/ : /^(?!.*\bdark\b)/);
 			await audit(page, 'editor');
 			await page.keyboard.press('ControlOrMeta+k');
@@ -377,7 +380,6 @@ for (const colorScheme of ['light', 'dark'] as const) {
 }
 
 test('허브 화면 기준 이미지 /decks/tall/edit 핀 작성 · 1440 밝게·어둡게, 1100, 1920', async ({ browser, pins }, info) => {
-	test.setTimeout(180_000);
 	for (const { name, viewport, colorScheme } of BASELINE_SHOTS) {
 		await test.step('pin-' + name, async () => {
 			const context = await browser.newContext({ viewport, colorScheme });

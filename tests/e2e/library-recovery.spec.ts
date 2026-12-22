@@ -32,8 +32,9 @@ test('502로 끝난 알림을 다시 열 때 바뀐 판을 읽고, 남은 초안
 	await memo(page).fill('끊긴 동안 쓴 글');
 	await memo(page).press('ArrowLeft');
 	const cursor = await memo(page).evaluate((field: HTMLTextAreaElement) => field.selectionStart);
-	const warning = page.getByRole('alert').filter({ hasText: /알림/ });
-	await expect(warning).toContainText('다시 연결');
+	// 참고 목록과 요청 칸은 저마다의 알림이 끊긴 것을 보인다.
+	const warnings = page.getByRole('alert').filter({ hasText: /알림/ });
+	await expect(warnings).toContainText(['변경 알림이 끊겼습니다', '요청 알림에 다시 연결']);
 	const url = hub.url + '/api/library/items/' + asset;
 	const tag = (await page.request.get(url)).headers().etag;
 	const saved = await page.request.put(url, {
@@ -42,7 +43,7 @@ test('502로 끝난 알림을 다시 열 때 바뀐 판을 읽고, 남은 초안
 	expect(saved.status()).toBe(204);
 	await expect.poll(() => failed).toBeGreaterThan(1);
 	offline = false;
-	await expect(warning).toHaveCount(0, { timeout: 35_000 });
+	await expect(warnings).toHaveCount(0, { timeout: 35_000 });
 	await expect(judgment(page).getByRole('alert')).toContainText('다른 탭의 변경', { timeout: 15_000 });
 	await expect(tile(page, asset)).toContainText('즐겨찾기');
 	await expect(memo(page)).toBeFocused();

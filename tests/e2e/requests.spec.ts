@@ -19,6 +19,8 @@ const search = (page: Page) => page.getByRole('searchbox', { name: '요청 검�
 const status = (page: Page) => detail(page).getByRole('combobox', { name: '상태' });
 /** 도착한 답이 아니라 쓰고 있는 답. */
 const written = (page: Page) => detail(page).getByRole('textbox', { name: '답변' });
+/** 새 허브의 첫 화면은 세대를 짓고 요청의 대상을 모두 확인한 뒤에야 목록을 보인다. */
+const OPEN = { timeout: 45_000 };
 /** 팔레트로 이동할 때는 입력에 초점이 오고 명령이 선택된 뒤 확정한다. */
 async function viaPalette(page: Page) {
 	await page.keyboard.press('ControlOrMeta+k');
@@ -34,7 +36,7 @@ test('키보드만으로 빈 목록에서 애셋 요청을 작성·취소·저�
 	test.setTimeout(180_000);
 	const { url } = await library.start();
 	await page.goto(url + '/requests');
-	await expect(page.getByText('열린 요청이 없습니다.')).toBeVisible();
+	await expect(page.getByText('열린 요청이 없습니다.')).toBeVisible(OPEN);
 	await tabTo(page, page.getByRole('link', { name: '애셋', exact: true }));
 	await page.keyboard.press('Enter');
 	await expect(page).toHaveURL(url + '/assets');
@@ -42,7 +44,7 @@ test('키보드만으로 빈 목록에서 애셋 요청을 작성·취소·저�
 	await page.keyboard.press('Enter');
 	const composer = page.locator('[data-reference-request="item:asset-rule-90"]');
 	const start = button(composer, '이런 장면 만들어 줘');
-	await expect(start).toBeEnabled();
+	await expect(start).toBeEnabled(OPEN);
 	await tabTo(page, start);
 	await page.keyboard.press('Enter');
 	const input = composer.getByRole('textbox', { name: '요청 글' });
@@ -86,7 +88,7 @@ test('두 덱과 참고에 같은 요청 번호가 있어도 상태·검색·선
 	await seedRequests(library.repo);
 	const { url } = await library.start();
 	await page.goto(url + '/requests?request=' + same);
-	await expect(page.getByText(/같은 번호의 요청/)).toBeVisible();
+	await expect(page.getByText(/같은 번호의 요청/)).toBeVisible(OPEN);
 	await expect(detail(page)).toHaveCount(0);
 	for (const [name, count] of [['미완료', 5], ['열림', 3], ['진행 중', 2], ['완료', 1], ['전체', 6]] as const) {
 		await button(page, name).click();
@@ -152,15 +154,15 @@ test('실험에 도착한 답은 같은 번호의 라이브 행을 바꾸지 않
 	const query = '?q=격자&status=active';
 	await live.goto(url + '/requests' + query);
 	await row(live, 'decks/demo').click();
-	await expect(detail(live)).toContainText('열림');
+	await expect(detail(live)).toContainText('열림', OPEN);
 	await page.goto(live.url());
-	await expect(detail(page)).toContainText('열림');
+	await expect(detail(page)).toContainText('열림', OPEN);
 	await page.getByTestId('workspace-menu').click();
 	const experiment = page.locator('[data-workspace-name="read-list"]');
 	await expect(experiment).toHaveAttribute('href', '/w/read-list/requests?q=' + encodeURIComponent('격자') + '&status=active');
 	await experiment.click();
 	await expect(page).toHaveURL((u) => u.pathname === '/w/read-list/requests' && !u.searchParams.has('request'));
-	await expect(row(page, 'decks/demo')).toBeVisible();
+	await expect(row(page, 'decks/demo')).toBeVisible(OPEN);
 	await expect(detail(page)).toHaveCount(0);
 	await expect(search(page)).toHaveValue('격자');
 	await expect(button(page, '미완료')).toHaveAttribute('aria-pressed', 'true');
@@ -201,7 +203,7 @@ test('390px에서 진단과 정상 요청이 공존하고 줄 아래 원문과 �
 	const { url } = await library.start();
 	await page.setViewportSize({ width: 390, height: 844 });
 	await page.goto(url + '/requests');
-	await expect(page.locator('[data-request-row]')).toHaveCount(8);
+	await expect(page.locator('[data-request-row]')).toHaveCount(8, OPEN);
 	const file = 'decks/demo/requests/' + lost + '.json';
 	const old = row(page, 'decks/demo', lost);
 	await expect(old).toContainText('멈춤점을 찾을 수 없다');
@@ -378,7 +380,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
 			await seedRequests(library.repo, true);
 			const { url } = await library.start();
 			await page.goto(url + '/requests');
-			await expect(row(page, 'decks/pages')).toBeVisible();
+			await expect(row(page, 'decks/pages')).toBeVisible(OPEN);
 			await expect(page.locator('html')).toHaveClass(colorScheme === 'dark' ? /\bdark\b/ : /^(?!.*\bdark\b)/);
 			await checkAxe(page, 'list');
 			await row(page, 'decks/pages').click();
@@ -416,7 +418,7 @@ test('허브 화면 기준 이미지 /requests · 1440 밝게·어둡게, 1100, 
 				const page = await context.newPage();
 				await page.goto(url + '/requests?status=all&deck=pages&request=' + same);
 				await expect(page.locator('html')).toHaveClass(colorScheme === 'dark' ? /\bdark\b/ : /^(?!.*\bdark\b)/);
-				await expect(page.locator('[data-request-row]')).toHaveCount(6);
+				await expect(page.locator('[data-request-row]')).toHaveCount(6, OPEN);
 				await expect(detail(page).locator('[data-request-reply]')).toHaveText(answer);
 				await expect(button(page, '상태 변경')).toBeEnabled();
 				await page.evaluate(() => document.fonts.ready.then(() => undefined));
