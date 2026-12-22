@@ -10,10 +10,6 @@
 	const summary = currentGeneration();
 </script>
 
-<ReferenceRequests {workspace} query={currentViewSearch()}>
-	{#snippet children(requests)}
-		<ThemePage {requests} {eventsUrl} {move} query={currentViewSearch()} generation={summary.current} pending={summary.pending}
-			refresh={invalidateAll} format={formatReference} openEditor={createEditor} Sources={SourceStrip}
-			readDirectory={(raw) => readCatalog(raw, { group, statement, format: formatReference })} />
-	{/snippet}
-</ReferenceRequests>
+<ThemePage Requests={ReferenceRequests} {workspace} {eventsUrl} {move} query={currentViewSearch()} generation={summary.current} pending={summary.pending}
+	refresh={invalidateAll} format={formatReference} openEditor={createEditor} Sources={SourceStrip}
+	readDirectory={(raw) => readCatalog(raw, { group, statement, format: formatReference })} />

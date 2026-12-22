@@ -1,6 +1,6 @@
 <!-- 타일을 비교하는 동안 묶음과 격자를 유지하고 선택한 항목만 오른쪽에서 읽는다. -->
 <script lang="ts">
-	import { onMount, tick, untrack, type ComponentProps } from 'svelte';
+	import { onMount, tick, untrack, type Snippet, type ComponentProps } from 'svelte';
 	import { SvelteURLSearchParams } from 'svelte/reactivity';
 	import XIcon from '@lucide/svelte/icons/x';
 	import { Button } from '$hub-ui/ui/button/index.ts';
@@ -18,7 +18,9 @@
 	import Judgment from './Judgment.svelte';
 	import SaveNotice from './SaveNotice.svelte';
 
-	let { query: search, move, generation, pending, readers, api, eventsUrl, refresh, requests, GroupView, Row }: ComponentProps<typeof Library> = $props();
+	let { query: search, move, generation, pending, readers, api, eventsUrl, refresh, requests, GroupView, Row }: Omit<ComponentProps<typeof Library>, 'Requests' | 'workspace'> & {
+		requests: Snippet<[{ item: string; piece?: string } | { set: string }, boolean]>;
+	} = $props();
 	const session = untrack(() => librarySession(api, readers));
 	const data = $derived(session.catalog);
 	const query = $derived(new SvelteURLSearchParams(search));
@@ -31,7 +33,8 @@
 	const selected = $derived(candidates.find((tile) => tile.member === Number(query.get('member'))) ?? candidates[0]);
 	const selectedIndex = $derived(selected ? visible.indexOf(selected) : -1);
 	const selectedId = $derived(selected?.item.id);
-	const piece = $derived(query.get('piece') ?? selected?.piece);
+	// 묶음의 조각에서 항목 전체를 고르면 같은 위치를 유지하되 기본 조각을 다시 고르지 않는다.
+	const piece = $derived(query.has('piece') ? query.get('piece') || undefined : selected?.piece);
 	let focused = $state<string>();
 	let grid: HTMLDivElement | undefined = $state();
 	let panel: HTMLElement | undefined = $state();
@@ -97,7 +100,7 @@
 		const next = new SvelteURLSearchParams(search);
 		if ('item' in values || 'piece' in values || 'set' in values) next.delete('request');
 		for (const [name, value] of Object.entries(values)) {
-			if (value) next.set(name, value);
+			if (value || (name === 'piece' && value === '')) next.set(name, value);
 			else next.delete(name);
 		}
 		const text = next.toString();
@@ -266,7 +269,7 @@
 					{#if selected.note}<p>{selected.note}</p>{/if}
 					{#key item.id}
 						<LibraryDetail {requests} writable={data.writable} {item} {piece} {source} {api} revision={session.revision} {copy}
-							sheetNumber={query.get('sheet')} choose={(value, page) => update({ piece: value || null, member: value ? query.get('member') : null, sheet: page?.toString() ?? null })} />
+							sheetNumber={query.get('sheet')} choose={(value, page) => update({ piece: value || (selected?.piece ? '' : null), sheet: page?.toString() ?? null })} />
 					{/key}
 					<LibraryUsage {data} target={{ item: item.id }} {copy} />
 					{#if editor}

@@ -16,6 +16,7 @@
 	let trigger = $state<HTMLButtonElement | null>(null);
 	let input = $state<HTMLTextAreaElement | null>(null);
 	let verified = $state('');
+	let retry = $state(0);
 	let problem = $state('');
 	const enabled = $derived(writable && snapshot.writable && !snapshot.disconnected);
 	const rows = $derived(referenceRequests(snapshot, reference));
@@ -23,23 +24,26 @@
 
 	$effect(() => {
 		const id = linked;
+		void retry;
 		verified = '';
 		problem = '';
 		if (id === null) return;
 		let current = true;
-		void client.read({ deck: null, id }).then(async (result) => {
+		void client.read({ deck: null, id }).then((result) => {
 			if (!current) return;
 			if (!result.ok) problem = result.message;
 			else if (formatReference(result.request.target) !== reference) problem = '이 요청은 다른 대상을 가리킵니다.';
-			else {
-				verified = id;
-				await tick();
-				if (current && document.activeElement === document.body) {
-					document.getElementById('request-' + id)?.scrollIntoView({ block: 'center' });
-				}
-			}
+			else verified = id;
 		});
 		return () => { current = false; };
+	});
+
+	// 개별 확인과 목록 중 어느 쪽이 늦어도 첫 표시에서만 찾아간다. 답이 갱신될 때는 초점을 두지 않는다.
+	const located = $derived(verified && rows.some((row) => row.id === verified) ? verified : '');
+	$effect(() => {
+		if (located && document.activeElement === document.body) {
+			document.getElementById('request-' + located)?.scrollIntoView({ block: 'center' });
+		}
 	});
 
 	async function toggle(value: boolean) {
@@ -63,7 +67,10 @@
 		draft.saved = result.request.id;
 		if (draft.text === text) {
 			draft.text = '';
-			if (open) await toggle(false);
+			if (open && input?.isConnected) {
+				if (input.form?.contains(document.activeElement) || document.activeElement === document.body) await toggle(false);
+				else open = false;
+			}
 		}
 	}
 
@@ -101,7 +108,12 @@
 			{#if snapshot.error}<Button variant="outline" onclick={() => client.refresh()}>요청 다시 읽기</Button>{/if}
 		</p>
 	{/if}
-	{#if problem}<p role="alert">{problem}</p>{/if}
+	{#if problem}
+		<p role="alert">{problem} <Button variant="outline" onclick={() => retry++}>요청 다시 확인</Button></p>
+	{/if}
+	{#if draft.saved && snapshot.error}
+		<p role="status">요청을 남겼습니다. 목록을 다시 읽으면 확인할 수 있습니다.</p>
+	{/if}
 	<div aria-live="polite" class="divide-y divide-border">
 		{#each rows as row (row.id)}
 			{#if row.id !== linked || verified === linked}
