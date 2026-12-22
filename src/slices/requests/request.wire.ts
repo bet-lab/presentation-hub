@@ -32,7 +32,7 @@ export type RequestJson = { id: string; at: string; target: RequestTargetJson; t
 	{ status: 'open' | 'doing'; reply?: never } | { status: 'done'; reply: string }
 );
 
-/** 같은 요청 id라도 다른 덱에 복제한 파일은 경로가 다르다. */
+/** 폴더를 직접 복사하면 같은 요청 id가 다른 덱에도 생긴다. 경로로 가른다. */
 export type RequestLocationJson = { deck: string | null; id: string };
 
 /** API와 검사 명령에서 같은 파일 위치와 진단을 사용한다. */

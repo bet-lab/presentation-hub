@@ -102,7 +102,7 @@ export async function readTransferFiles(site: Checkout, commit: string, scope: '
 	};
 }
 
-/** 복제할 덱에 속한 일반 파일과 실행 비트를 같은 커밋에서 가져온다. */
+/** 복제할 덱에 속한 일반 파일과 실행 비트를 같은 커밋에서 가져온다. 요청은 원본 덱에 남긴 일이라 사본에 넣지 않는다. */
 export function readDeckFolder(site: Checkout, commit: string, id: string): Promise<SourceFile[]> {
-	return readFiles(site, commit, (path) => path.startsWith('decks/' + id + '/'));
+	return readFiles(site, commit, (path) => path.startsWith('decks/' + id + '/') && !requestPath(path));
 }

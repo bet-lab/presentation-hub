@@ -5,6 +5,7 @@
 import { THEME_CONTRACT, THEME_FONT_FAMILY_NAMES } from '../../scene-kit/core.ts';
 import { scanScenes } from '../../slices/scene-catalog/index.server.ts';
 import { contentCheckMain } from '../../slices/stage-build/index.server.ts';
+import { requestHistory } from '../../slices/content-landing/index.server.ts';
 import { checkContent } from '../requests.server.ts';
 import { readCheckout } from '../../slices/workspaces/index.server.ts';
 import { drawScenes } from './draw-scenes.ts';
@@ -15,5 +16,7 @@ process.exitCode = await contentCheckMain(
 	scanScenes,
 	{ names: THEME_CONTRACT, fontFamilies: THEME_FONT_FAMILY_NAMES },
 	drawScenes,
-	(roots) => checkContent(roots, { readCheckout })
+	(roots) => checkContent(
+		() => requestHistory(roots.contentRoot, readCheckout, 'HEAD', 'refs/heads/main'), roots, { readCheckout }
+	)
 );

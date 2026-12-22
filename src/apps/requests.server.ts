@@ -1,6 +1,8 @@
 /** 한 작업 공간의 같은 판에서 꺼낸 파일을 각 목록의 공개 판독기에 연결한다. */
 import { join } from 'node:path';
-import { requestIssues, requestsFromFolder, type RequestChange, type RequestFiles } from '../slices/content-landing/index.server.ts';
+import {
+	requestIssues, requestsFromFolder, type RequestChange, type RequestFiles, type RequestHistory
+} from '../slices/content-landing/index.server.ts';
 import { readDeckShape } from '../slices/deck-editing/index.server.ts';
 import { decodeLibraryJson } from '../slices/references/index.server.ts';
 import { openRequests, parseRequestPath, requestCatalog, requestPath } from '../slices/requests/index.server.ts';
@@ -34,10 +36,12 @@ export function requestApi(hubRoot: string) {
 	};
 }
 
-/** 허브 명령·반영·로컬 검사는 검사 중인 사본만 사용한다. */
-export async function checkContent(...args: Parameters<typeof checkLibraryMedia>) {
+/** 허브 명령·반영·로컬 검사는 검사 중인 사본만 사용한다. 대상이 사라진 요청만 history가 고른 저장소의 앞 판과 견준다. */
+export async function checkContent(
+	history: () => Promise<RequestHistory | null>, ...args: Parameters<typeof checkLibraryMedia>
+) {
 	const [{ hubRoot, contentRoot }, , report] = args;
 	const checked = await checkLibraryMedia(...args);
-	const issues = await requestIssues(contentRoot, checked.issues, requestApi(hubRoot).folder, report);
+	const issues = await requestIssues(contentRoot, checked.issues, requestApi(hubRoot), history, report);
 	return { ...checked, issues };
 }
