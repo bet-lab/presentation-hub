@@ -44,8 +44,11 @@ function rejected(result: Extract<LibraryResult<unknown>, { ok: false }>) {
 	});
 }
 
+/** held는 쓸 수 있는 곳이 외부 변경 때문에 잠시 잠겼다는 뜻이다. 풀려도 알림이 없으므로 화면이 다시 읽어 확인한다. */
+type Access = { writable: boolean; held: boolean };
+
 /** 목록과 파일 모두 전체 관계를 먼저 검사한다. 태그는 직렬화한 목록이 아니라 응답에 쓰는 원문과 짝이다. */
-function present(ports: LibraryPorts, files: readonly LibraryFile[], path: ReadTarget, writable: boolean) {
+function present(ports: LibraryPorts, files: readonly LibraryFile[], path: ReadTarget, access: Access) {
 	const catalog = ports.read(files);
 	if (!catalog.ok) return rejected(catalog);
 	if (path && typeof path !== 'string') {
@@ -58,7 +61,7 @@ function present(ports: LibraryPorts, files: readonly LibraryFile[], path: ReadT
 			const match = /^library\/statements\/([^/]+)\.json$/.exec(file.path);
 			if (match) statementTags.push({ id: match[1], tag: fileTag(file.bytes) });
 		}
-		return Response.json({ ...catalog.value, statementTags, writable }, { headers: responseHeaders() });
+		return Response.json({ ...catalog.value, statementTags, ...access }, { headers: responseHeaders() });
 	}
 	const source = files.find((file) => file.path === path);
 	return source ? new Response(Buffer.from(source.bytes), { headers: responseHeaders(fileTag(source.bytes)) }) : missing();
@@ -66,7 +69,7 @@ function present(ports: LibraryPorts, files: readonly LibraryFile[], path: ReadT
 
 async function fromFolder(ports: LibraryPorts, root: string, path: ReadTarget) {
 	const files = await ports.folder(root);
-	return files.ok ? present(ports, files.value, path, false) : rejected(files);
+	return files.ok ? present(ports, files.value, path, { writable: false, held: false }) : rejected(files);
 }
 
 /** 목록에서 열 수 있다고 확인한 폴더만 읽는다. 주소의 이름으로 폴더를 만들지 않는다. */
@@ -98,7 +101,8 @@ async function read(
 	if (name === undefined) {
 		// 훅이 사라져도 처음 고정한 트리의 현재 커밋을 읽는다. GET이 훅을 다시 설치하지 않는다.
 		const files = await readLibraryFiles(await bindCheckout(opened.writer), current.head);
-		return present(ports, files, path, !current.problem && !('message' in live));
+		const allowed = !('message' in live);
+		return present(ports, files, path, { writable: allowed && !current.problem, held: allowed && !!current.problem });
 	}
 
 	if ('message' in live) return unavailable();
@@ -109,7 +113,8 @@ async function read(
 	const inspection = await (await openWriteTransaction(tree)).inspect();
 	if (inspection.problem && inspection.problem !== 'external') return unavailable();
 	const files = await readLibraryFiles(await bindCheckout(tree), inspection.head);
-	return present(ports, files, path, !current.problem && !inspection.problem);
+	const held = !!current.problem || !!inspection.problem;
+	return present(ports, files, path, { writable: !held, held });
 }
 
 export function createLibraryService(o: Service) {

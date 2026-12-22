@@ -9,6 +9,10 @@
 	} = $props();
 </script>
 
+{#snippet unlock()}
+	{#if !editor.writable}<Button variant="outline" onclick={() => editor.reload()}>다시 읽기</Button>{/if}
+{/snippet}
+
 {#if editor.saving}
 	<p role="status">저장 중</p>
 {:else if editor.readError}
@@ -20,10 +24,14 @@
 	<div class="flex flex-wrap gap-1">
 		<Button variant="outline" onclick={() => editor.discard()}>서버 값 사용</Button>
 		<Button aria-describedby={hint} disabled={!editor.editable || !valid} onclick={() => (submit ?? editor.submit)(other.tag)}>내 초안 저장</Button>
+		{@render unlock()}
 	</div>
 {:else if editor.failure}
 	<p role="alert">{editor.failure}</p>
-	<Button aria-describedby={hint} variant="outline" disabled={!editor.editable || !valid} onclick={() => (submit ?? editor.submit)()}>다시 시도</Button>
+	{#if editor.writable}
+		<Button aria-describedby={hint} variant="outline" disabled={!editor.editable || !valid} onclick={() => (submit ?? editor.submit)()}>다시 시도</Button>
+	{/if}
+	{@render unlock()}
 {:else if editor.saved}
 	<p role="status" class="text-muted-foreground">저장됨</p>
 {/if}

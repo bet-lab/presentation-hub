@@ -72,3 +72,24 @@ export function watchLibrary(url: string, handlers: {
 		current = undefined;
 	};
 }
+
+/**
+ * 외부 변경은 허브 밖에서 풀리므로 알림이 오지 않는다. 그 때문에 잠긴 동안에만, 보이는 탭에서 주기와 초점 때 다시 읽는다.
+ * 앞의 조회가 끝나기 전에 겹쳐 부르면 느린 서버에서 어느 응답도 받지 못한다.
+ */
+export function watchHold(held: () => boolean, reload: () => Promise<unknown>, every = 5000) {
+	let reading = false;
+	const check = () => {
+		if (reading || document.visibilityState !== 'visible' || !held()) return;
+		reading = true;
+		void reload().finally(() => { reading = false; });
+	};
+	const timer = window.setInterval(check, every);
+	window.addEventListener('focus', check);
+	document.addEventListener('visibilitychange', check);
+	return () => {
+		clearInterval(timer);
+		window.removeEventListener('focus', check);
+		document.removeEventListener('visibilitychange', check);
+	};
+}

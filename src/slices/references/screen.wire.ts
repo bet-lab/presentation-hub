@@ -8,7 +8,7 @@ const canvasVersions = v.record(
 	v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/))
 );
 const listing = v.object({
-	writable: v.boolean(), items: files, reasons: v.unknown(), sets: files, statements: files,
+	writable: v.boolean(), held: v.optional(v.boolean(), false), items: files, reasons: v.unknown(), sets: files, statements: files,
 	statementTags: v.array(v.strictObject({ id, tag: v.pipe(v.string(), v.regex(/^"[0-9a-f]{64}"$/)) })),
 	canvasVersions: v.optional(canvasVersions)
 });
