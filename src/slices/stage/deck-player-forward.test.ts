@@ -147,7 +147,7 @@ describe('재생의 효과: 앞으로 재생', () => {
 		expect(themeRoot(h.root).textContent).toBe('c:셋');
 	});
 
-	it('가는 중 update 가 거절되면 그 구간을 거두고 같은 이동에서 다시 올리지 않으며, 닿으면 그 이동은 stop-failed 다', async () => {
+	it('가는 중 update 가 거절되면 마지막으로 그린 화면에 서고 같은 이동에서 더 그리지 않으며, 닿으면 그 이동은 stop-failed 다', async () => {
 		let updates = 0;
 		const mounts: unknown[] = [];
 		const h = start({
@@ -171,9 +171,9 @@ describe('재생의 효과: 앞으로 재생', () => {
 			h.frame();
 			await flush();
 		}
-		expect(updates).toBe(2);
-		// a 를 거두었다. 같은 이동의 뒤 프레임은 a 를 다시 올리지 않는다
-		expect([...h.root.children].map((stage) => stage.textContent)).toEqual(['b:둘']);
+		// 거절된 그리기가 화면을 바꾸다 말았을 수 있어, 마지막으로 그린 입력으로 한 번 더 그린다. 그 뒤 프레임은 a 를 건드리지 않는다
+		expect(updates).toBe(3);
+		expect([...h.root.children].map((stage) => [stage.textContent, stage.hasAttribute('inert')])).toEqual([['a:하나', false], ['b:둘', true]]);
 		expect(mounts).toHaveLength(1);
 		expect(h.replies).toEqual([{ type: 'stop', seq: 1, at: 0 }]);
 		for (let i = 0; i < 3; i++) {
@@ -181,6 +181,7 @@ describe('재생의 효과: 앞으로 재생', () => {
 			h.frame();
 			await flush();
 		}
+		expect(updates).toBe(3);
 		expect(mounts).toHaveLength(1);
 		expect(h.replies).toEqual([
 			{ type: 'stop', seq: 1, at: 0 },
