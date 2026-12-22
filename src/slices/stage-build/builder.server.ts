@@ -162,8 +162,8 @@ async function prepare(
 	const scenes = listed.list.scenes;
 
 	const rejections: Rejection[] = [];
-	const hubThemes = await listThemes(join(snapshot.hub, 'src', 'themes'), snapshot);
-	const contentThemes = await listThemes(join(snapshot.content, 'themes'), snapshot);
+	const hubThemes = await listThemes('hub-src', snapshot);
+	const contentThemes = await listThemes('content', snapshot);
 	for (const theme of contentThemes) {
 		if (hubThemes.some((h) => h.id === theme.id)) rejections.push(new DuplicateThemeId(ThemeName.of(theme.id)));
 	}
@@ -240,7 +240,7 @@ async function hubVersion(hubRoot: string): Promise<string> {
 
 /** 감시 빌드와 굽기가 같은 사본에 같은 세대 id 를 매긴다. */
 const snapshotId = async (prepared: Prepared): Promise<string> =>
-	generationId(`render-v3:${await hubVersion(prepared.hubRoot)}`, prepared.snapshot.files);
+	generationId(`render-v4:${await hubVersion(prepared.hubRoot)}`, prepared.snapshot.files);
 
 // ---------- Vite ----------
 
@@ -411,13 +411,11 @@ function outputDigest(bundle: Rolldown.OutputBundle, entry: string): string {
 }
 
 // 폴더 순회를 멈춘 상위 폴더 링크도 CSS가 글꼴 주소로 쓸 수 있다. 검사한 사본에서 세대에 쓴 경로와 바이트를 서명한다.
-async function themeSignature(theme: PassedTheme, prepared: Prepared): Promise<[string, string]> {
-	const file = prepared.themes.find(({ id }) => id === theme.id);
-	if (!file) throw new Error(`스냅샷에 테마가 없다: ${theme.id}`);
-	const tokens = prepared.snapshot.sources.get(await realOrSame(join(file.dir, 'tokens.ts')));
+function themeSignature(theme: PassedTheme): [string, string] {
 	const signature = digest(JSON.stringify({
-		id: theme.id, css: digest(theme.css), tokens: tokens ? digest(tokens) : null,
-		fonts: theme.fonts.map(({ path, bytes }) => [path, digest(bytes)])
+		id: theme.id, css: digest(theme.css), tokens: theme.tokens ? digest(theme.tokens) : null,
+		fonts: theme.fonts.map(({ path, bytes }) => [path, digest(bytes)]),
+		fontNotices: theme.fontNotices
 	}));
 	return [theme.id, signature];
 }
@@ -623,7 +621,7 @@ async function writeGeneration(
 				player,
 				scenes: Object.entries(scenes).map(([name, scene]) =>
 					[name, sourceDigest(collected.digests.get(scene.js) ?? '', inputs.sources.get(name) ?? [])]),
-				themes: await Promise.all(themes.map((theme) => themeSignature(theme, prepared)))
+				themes: themes.map(themeSignature)
 			}
 		};
 		await writeFile(join(tmp, 'manifest.json'), `${JSON.stringify(manifest, null, '\t')}\n`);
@@ -741,11 +739,11 @@ export async function buildGeneration(
 		const dir = join(generationsDir(req.cacheDir), id);
 		// 읽지 못한 폴더는 캐시로 쓰지 않고 빌드로 넘긴다. 빌드가 끝난 뒤 다시 읽어, 그때도 읽지 못하면 폴더를 둔 채 거절한다
 		const cached = await readManifest(dir);
-		if (cached.state === 'ok') return toBuildJson(built(id, dir, cached.manifest), scope, themes.themeErrors, prepared.snapshot.pins);
+		if (cached.state === 'ok') return toBuildJson(built(id, dir, cached.manifest), scope, themes.themeErrors, prepared.snapshot.pins, themes.fontNoticeFolders);
 		const result = await writeGeneration(prepared, themes.passed, id, req.cacheDir, log);
 		return result instanceof AsyncCss
 			? { ok: false, errors: rejectionsJson([result], scope) }
-			: toBuildJson(result, scope, themes.themeErrors, prepared.snapshot.pins);
+			: toBuildJson(result, scope, themes.themeErrors, prepared.snapshot.pins, themes.fontNoticeFolders);
 	}, skipped);
 	return skipped.length ? { ...reply, skipped } : reply;
 }
@@ -779,11 +777,7 @@ export async function withBakeSources<T>(
 			generationId: id,
 			scenes: { scenes: [...metas.values()] },
 			themes,
-			metadata: (theme) => {
-				const file = prepared.themes.find(({ id }) => id === theme.id);
-				if (file === undefined) throw new Error(`스냅샷에 테마가 없다: ${theme.id}`);
-				return themeMetadata(theme, file.dir, prepared.snapshot, themeContract);
-			},
+			metadata: (theme) => themeMetadata(theme, themeContract),
 			build: (input, transitions) => bundleSingle({ ...req, ...input }, stderrLog, prepared, scope, {
 				__PH_CUT__: transitions.includes('cut'),
 				__PH_FADE__: transitions.includes('fade'),

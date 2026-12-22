@@ -8,6 +8,7 @@ import {
 	type BuildEventJson,
 	type BuildRequestJson,
 	type BuiltGenerationJson,
+	type FontNoticeFolderJson,
 	type GenerationsJson
 } from './generation.wire.ts';
 import { affected, sourceChanges, type SourceUse } from './source-check.server.ts';
@@ -71,6 +72,7 @@ export function createGenerations(o: {
 	let lastBuild: BuildEventJson | null = null;
 	let changes: ReturnType<typeof sourceChanges> | undefined;
 	let inputs = new Map<string, string[]>();
+	let fontNoticeFolders: FontNoticeFolderJson[] = [];
 	// 게시 중 앞당긴 훑기에서 이미 받은 경로를 두 번 알리지 않는다.
 	let missing: Map<string, WatchChangeJson> | undefined;
 	let closed = false;
@@ -92,6 +94,7 @@ export function createGenerations(o: {
 			generation = { dir: reply.dir, manifest: reply.manifest, themeErrors: reply.themeErrors };
 			// 같은 빌드의 원본 상태와 의존 표를 한 번에 교체한다. 실패 뒤 복구 알림에도 직전 표가 필요하다.
 			inputs = new Map(reply.manifest.sceneInputs);
+			fontNoticeFolders = reply.fontNoticeFolders ?? [];
 			changes = reply.sourcePins ? sourceChanges(request, reply.sourcePins) : undefined;
 		}
 		lastBuild = event;
@@ -110,7 +113,7 @@ export function createGenerations(o: {
 		if (filename) missing?.delete(base + '/' + filename);
 		try {
 			const change = { base, path: filename, build };
-			o.onChange?.(change, affected(change, inputs));
+			o.onChange?.(change, affected(change, inputs, fontNoticeFolders));
 		} catch (error) {
 			console.error('감시의 변화를 알리다 실패했다', error);
 		}
@@ -179,7 +182,7 @@ export function createGenerations(o: {
 		confirmSources(source) {
 			if (closed || !lastBuild?.ok) return false;
 			if (!changes) throw new Error('세대 빌더가 원본 파일 상태를 보내지 않았다');
-			const relevant = changes().filter((change) => affected(change, inputs)(source));
+			const relevant = changes().filter((change) => affected(change, inputs, fontNoticeFolders)(source));
 			if (!relevant.length) return true;
 			// 주기 감시는 이전 훑기도 함께 전진시켜 같은 저장을 다음 주기에 또 빌드하지 않는다.
 			// 재귀 감시나 누락된 알림은 확인한 경로를 직접 알린다.
