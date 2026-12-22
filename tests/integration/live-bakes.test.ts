@@ -1,11 +1,16 @@
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
+import { bakePorts } from '../../src/apps/cli/bake-ports.ts';
 import { liveBakeSettings, readHubSettings } from '../../src/platform/settings.server.ts';
 import { readDeckList } from '../../src/slices/deck-catalog/list.wire.ts';
-import type { LiveListJson } from '../../src/slices/stage-build/index.server.ts';
-import { copyExampleContent } from '../helpers/build.ts';
+import { listDecks } from '../../src/slices/deck-catalog/index.server.ts';
+import { bakeCandidates, objectHomes, openMediaShelf } from '../../src/slices/media/index.server.ts';
+import * as inputWatch from '../../src/slices/stage-build/bake-watch.server.ts';
+import { createLiveBakes, type LiveListJson, type LiveVerifier } from '../../src/slices/stage-build/index.server.ts';
+import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
+import { BUILDER, HUB, copyExampleContent, tempDir } from '../helpers/build.ts';
 import { deckJson, putDeck } from '../helpers/decks.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
 import { themeCss } from '../helpers/theme.ts';
@@ -115,30 +120,77 @@ it('같은 세대의 저장·생성·이름 변경·삭제를 알리고 빠진 �
 	expect(final.decks).toEqual(first.decks);
 });
 
-it('관계가 먼저 생긴 파생본을 뒤에 찾아 선택하고 무관한 덱의 입력은 바꾸지 않는다', async ({ onTestFinished }) => {
+it('관계가 먼저 생긴 파생본을 뒤에 찾아 선택하고 무관한 덱의 입력은 바꾸지 않는다', { timeout: 100_000 }, async ({ onTestFinished }) => {
 	const content = await copyExampleContent();
 	onTestFinished(content.cleanup);
-	await putDeck(content.root, 'other', deckJson({
-		id: 'other', title: '독립', segments: [{ id: 'text', scene: 'title', sceneVersion: 1, seed: 1, props: { title: '제목' }, beats: [] }]
+	const tmp = await tempDir('ph-late-derived-');
+	onTestFinished(tmp.cleanup);
+	const { root: contentRoot } = content;
+	const demo = JSON.parse(await readFile(join(contentRoot, 'decks/demo/deck.json'), 'utf8'));
+	const clip = { ...demo.segments[0], id: 'one', beats: [] };
+	const original = clip.props.clip.slice(6);
+	for (const id of ['demo', 'pages']) {
+		await putDeck(contentRoot, id, deckJson({ id, title: id, segments: [clip] }));
+	}
+	await putDeck(contentRoot, 'other', deckJson({
+		id: 'other', title: '독립', segments: [{ id: 'one', scene: 'title', sceneVersion: 1, seed: 1, props: { title: '제목' }, beats: [] }]
 	}));
-	const hub = await startHub({ content: content.root });
-	onTestFinished(hub.close);
-	const first = await list(hub);
-	const original = JSON.parse(await readFile(join(content.root, 'decks/demo/deck.json'), 'utf8')).segments[0].props.clip.slice(6);
-	const object = (sha: string) => join(content.root, 'media/objects', sha.slice(0, 2), sha);
+	const roots = { hubRoot: HUB, contentRoot };
+	const cacheDir = join(tmp.dir, 'cache');
+	const shelf = openMediaShelf(roots, { readCheckout });
+	const version = { engine: 'chromium', browser: '123', comparator: '1' } as const;
+	const compare: LiveVerifier['compare'] = async () => {
+		const at = { stop: 0, segmentId: 'one', pixels: 0, channel: 0 };
+		return { version, ok: true, failures: [], checks: [
+			{ ...at, format: 'hub', phase: 'repaint' }, { ...at, format: 'inline', phase: 'repaint' },
+			{ ...at, format: 'folder', phase: 'repaint' }, { ...at, format: 'inline', phase: 'compare' },
+			{ ...at, format: 'folder', phase: 'compare' }
+		] };
+	};
+	let relationObserved = false;
+	const watch = inputWatch.watchBakeInputs;
+	const observer = vi.spyOn(inputWatch, 'watchBakeInputs').mockImplementation((options) => watch({
+		...options,
+		onChange(change) {
+			options.onChange(change);
+			if (change.kind === 'media' && change.hash === original) relationObserved = true;
+		}
+	}));
+	onTestFinished(() => observer.mockRestore());
+	const live = createLiveBakes({
+		...bakePorts, ...roots, builderJs: BUILDER, cacheDir, cachePath: cacheDir, dataDir: join(tmp.dir, 'data'),
+		origin: 'http://localhost', skipBake: false, watchMode: 'poll', publish() {},
+		objectHomes: () => objectHomes(roots, readCheckout), list: (scenes) => listDecks({ contentRoot, scenes }),
+		candidates: (uses) => bakeCandidates(contentRoot, uses), select: (uses) => shelf.selectForBake({ contentRoot, uses }),
+		derived: (uses) => shelf.derived({ contentRoot, uses }), verified: shelf.verified,
+		verifier: { version: async () => version, compare, close: async () => {} }
+	});
+	onTestFinished(live.close);
+	const states = async () => (await live.decks()).decks.map((deck) => deck.bake.state);
+	const ready = () => expect.poll(states, wait).toEqual(['ready', 'ready', 'ready']);
+	await ready();
+	const first = await live.decks();
+	const object = (sha: string) => join(contentRoot, 'media/objects', sha.slice(0, 2), sha);
 	const bytes = Buffer.concat([await readFile(object(original)), Buffer.from([0, 0, 0, 8, 102, 114, 101, 101])]);
 	const play = createHash('sha256').update(bytes).digest('hex');
-	const dir = join(content.root, 'media/derived', original);
+	const dir = join(contentRoot, 'media/derived', original);
 	await mkdir(dir, { recursive: true });
 	await writeFile(join(dir, 'play.v2.' + play + '.json'), '{}\n');
-	await expect.poll(async () => (await list(hub)).revision, wait).not.toBe(first.revision);
+	// 실제 관계 알림이 두 판정을 거둔다. 입력 갱신과 복원을 마칠 때까지 바이트를 넣지 않는다.
+	await expect.poll(async () => ({ observed: relationObserved, states: await states() }), wait)
+		.toEqual({ observed: true, states: ['checking', 'ready', 'checking'] });
+	await ready();
+	expect((await live.decks()).decks).toEqual(first.decks);
+	await expect(readFile(object(play))).rejects.toMatchObject({ code: 'ENOENT' });
 	await mkdir(dirname(object(play)), { recursive: true });
 	await writeFile(object(play), bytes);
-	await expect.poll(async () => (await status(hub, 'demo'))?.input, wait).not.toBe(find(first, 'demo')?.input);
-	await expect.poll(async () => (await status(hub, 'pages'))?.input, wait).not.toBe(find(first, 'pages')?.input);
-	expect(await status(hub, 'other')).toEqual(find(first, 'other'));
-	await rename(object(play), join(content.root, 'away'));
-	await expect.poll(() => status(hub, 'demo'), wait).toEqual(find(first, 'demo'));
+	for (const id of ['demo', 'pages']) {
+		await expect.poll(async () => find(await live.decks(), id)?.input, wait).not.toBe(find(first, id)?.input);
+	}
+	await ready();
+	expect(find(await live.decks(), 'other')).toEqual(find(first, 'other'));
+	await rename(object(play), join(contentRoot, 'away'));
+	await expect.poll(async () => (await live.decks()).decks, wait).toEqual(first.decks);
 });
 
 it('빌드가 실패해 앞 세대가 남아도 그 장면이나 거절된 테마의 덱은 실패한다', { timeout: 100_000 }, async ({ onTestFinished }) => {
