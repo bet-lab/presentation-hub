@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { createDraggable } from '@dnd-kit/svelte';
+	import { createDraggable, PointerSensor } from '@dnd-kit/svelte';
 	import GripVertical from '@lucide/svelte/icons/grip-vertical';
 	import type { Snippet } from 'svelte';
 
@@ -7,6 +7,7 @@
 		id: string; disabled: boolean; choose(): void; children: Snippet;
 	} = $props();
 	const drag = createDraggable({
+		sensors: [PointerSensor],
 		get id() { return 'scene:' + id; },
 		get disabled() { return disabled; }
 	});

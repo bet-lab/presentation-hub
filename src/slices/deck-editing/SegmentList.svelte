@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { tick, untrack } from 'svelte';
-	import { DragDropProvider, PointerSensor, type DragDropEventHandlers } from '@dnd-kit/svelte';
+	import { DragDropProvider, DragOverlay, type DragDropEventHandlers } from '@dnd-kit/svelte';
 	import Copy from '@lucide/svelte/icons/copy';
 	import Trash from '@lucide/svelte/icons/trash-2';
 	import { Button } from '$hub-ui/ui/button/index.ts';
@@ -187,7 +187,7 @@
 
 <svelte:window onkeydowncapture={escape} />
 
-<DragDropProvider sensors={[PointerSensor]} {onDragStart} {onDragMove} {onDragEnd}>
+<DragDropProvider {onDragStart} {onDragMove} {onDragEnd}>
 	<section class="outline-panel min-w-0 bg-background" aria-labelledby={uid + '-title'} data-editor-list bind:this={panel}>
 		<div class="border-b px-3 py-2.5">
 			<div class="mb-2 flex items-center justify-between gap-2">
@@ -224,6 +224,11 @@
 		<p class="sr-only" id={uid + '-keys'}>스페이스로 집고 위아래 방향키로 옮긴 뒤 스페이스로 놓습니다. Esc로 취소합니다.</p>
 		<p class="sr-only" role="status">{speech}</p>
 	</section>
+	<DragOverlay dropAnimation={null}>
+		{#snippet children(item)}
+			<div class="truncate rounded-md border bg-background p-2 font-medium shadow-md" aria-hidden="true">{item.element?.textContent}</div>
+		{/snippet}
+	</DragOverlay>
 </DragDropProvider>
 
 <style>
