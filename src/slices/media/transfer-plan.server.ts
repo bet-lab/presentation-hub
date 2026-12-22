@@ -80,6 +80,15 @@ export function mediaTransferPlan(files: readonly MediaFileJson[], originals?: r
 	return [...needed].sort().map(requireObject);
 }
 
+/** 보관본을 되살릴 때 쓴다. 메타가 없거나 어긋난 매체는 기기에서 되돌릴 수 없고, 되살린 사본의 검사가 자리와 까닭을 알린다. */
+export function registeredObjects(files: readonly MediaFileJson[], hashes: readonly string[]): MediaObjectJson[] {
+	try {
+		return mediaTransferPlan(files, hashes);
+	} catch {
+		return [];
+	}
+}
+
 /** 공유·동기화에서는 미사용 메타도 전송한다. 원본이 메타 목록에서 통째로 빠진 경우도 전송 전에 잡는다. */
 export function contentTransferPlan(
 	files: readonly MediaFileJson[],

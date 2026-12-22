@@ -4,7 +4,7 @@ import { bindCheckout } from './checkout.server.ts';
 import { readCatalogFiles, readLibraryFiles } from './committed-files.server.ts';
 import { libraryResource, type LibraryTarget } from './library.wire.ts';
 import type { CanvasTarget, LibraryFile, LibraryPorts, LibraryResult } from './ports.ts';
-import { readOnly, type ResourceAccess } from './resource-access.server.ts';
+import { readOnly, type Access, type ResourceAccess } from './resource-access.server.ts';
 import type { WriterCheckout } from './writer-guard.server.ts';
 import { deckFiles, deckThemes, serveTheme, themeTag } from './theme-service.server.ts';
 import { conditionalJson, fileTag, invalid, refused, responseHeaders, stale } from './write-request.server.ts';
@@ -33,7 +33,7 @@ function statementTags(files: readonly LibraryFile[]) {
 }
 
 /** 항목·묶음·테마의 쓰인 곳은 목록에만 싣고 개별 파일은 태그에 대응하는 원문만 보낸다. */
-async function present(ports: LibraryPorts, files: Catalog | Folder, target: ReadTarget, writable: boolean) {
+async function present(ports: LibraryPorts, files: Catalog | Folder, target: ReadTarget, access: Access) {
 	const { path } = target;
 	const catalog = ports.read(files.library);
 	if (!catalog.ok && !target.themes) return rejected(catalog);
@@ -65,9 +65,11 @@ async function present(ports: LibraryPorts, files: Catalog | Folder, target: Rea
 	const themes = result.themes.map(({ meta }) => meta);
 	const assets = target.assets;
 	const assetUsage = assets && data && !target.themes ? mediaUsage(assets, data.items, files.decks, decks) : undefined;
+	const { writable } = access;
+	const held = access.held !== null;
 	const body = target.themes
-		? { themes, reasons, usage, decks, issues, writable: writable && !issues.length }
-		: { ...data, statementTags: statementTags(files.library), writable, usage, assetUsage, themes, decks, themeIssues: issues };
+		? { themes, reasons, usage, decks, issues, writable: writable && !issues.length, held }
+		: { ...data, statementTags: statementTags(files.library), writable, held, usage, assetUsage, themes, decks, themeIssues: issues };
 	return Response.json(body, { headers: responseHeaders() });
 }
 
@@ -87,7 +89,7 @@ async function fromFolder(ports: LibraryPorts, root: string, target: ReadTarget)
 	const files = await ports.folder(root);
 	if (!files.ok) return rejected(files);
 	const decks = target.path ? [] : await deckFiles(root);
-	return present(ports, { library: files.value, root, decks }, target, false);
+	return present(ports, { library: files.value, root, decks }, target, { writable: false, held: null });
 }
 
 async function committed(writer: WriterCheckout, head: string, target: ReadTarget): Promise<Catalog> {
@@ -109,7 +111,7 @@ export function createLibraryService(o: ResourceAccess, ports?: LibraryPorts, as
 			return o.read(name, {
 				revision: list ? () => name === undefined ? ports.eventRevision() : ports.workspaceEventRevision(name) : undefined,
 				readOnly: (root) => fromFolder(ports, root, view),
-				committed: async ({ writer, head }, writable) => present(ports, await committed(writer, head, view), view, writable)
+				committed: async ({ writer, head }, access) => present(ports, await committed(writer, head, view), view, access)
 			});
 		}
 		if (request.method !== 'PUT' || !path || (!themes && !resource.editable)) return refused(405, '허용하지 않는 요청입니다.');

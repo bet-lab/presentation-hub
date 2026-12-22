@@ -8,7 +8,7 @@ import { devNull } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { inWriteQueue } from '../../src/platform/write-queue.server.ts';
-import { saveBlock, saveExperiment } from '../../src/slices/content-landing/experiment-save.server.ts';
+import { recoverSave, saveBlock, saveExperiment } from '../../src/slices/content-landing/experiment-save.server.ts';
 import { createExperimentWatch } from '../../src/slices/content-landing/experiment-watch.server.ts';
 import { prepareWriter, type WriterRoots, type WriteProgress } from '../../src/slices/content-landing/index.server.ts';
 import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
@@ -271,6 +271,11 @@ function interrupt(roots: WriterRoots, expected: string, stop: string) {
 		"  link(from, to);",
 		"  if (stop === 'lock' && to.endsWith('index.lock')) process.kill(process.pid, 'SIGKILL');",
 		"};",
+		"const unlink = fs.unlinkSync;",
+		"fs.unlinkSync = (path) => {",
+		"  unlink(path);",
+		"  if (stop === 'unlocked' && path.endsWith('index.lock')) process.kill(process.pid, 'SIGKILL');",
+		"};",
 		"syncBuiltinESMExports();",
 		"const target = await prepareWriter(roots, { readCheckout }, 'inspect');",
 		"if ('message' in target) throw new Error(target.message);",
@@ -291,7 +296,7 @@ it.each(interruptions)('$format $step 강제 종료 뒤 파일과 커밋을 보�
 	interrupt(roots, seed, step);
 	expect(head() === seed).toBe(step === 'candidate');
 	// 끊긴 저장의 인덱스는 사용자의 스테이징이 아니므로 상태에도 알리지 않는다. 남은 잠금은 다음 저장이 회수한다.
-	if (step !== 'lock') expect(await inWriteQueue(() => saveBlock(target))).toBeNull();
+	if (step === 'candidate' || step === 'moved') expect(await inWriteQueue(() => saveBlock(target))).toBeNull();
 	const restarted = await save(head());
 	expect(restarted.problem).toBeNull();
 	expect(git('rev-parse', 'HEAD^')).toBe(seed);
@@ -302,6 +307,50 @@ it.each(interruptions)('$format $step 강제 종료 뒤 파일과 커밋을 보�
 	// 복구를 마친 뒤 같은 모양으로 스테이징하면 끊긴 저장이 아니다.
 	git('restore', '--source=HEAD^', '--staged', '--', 'story');
 	expect((await save(head())).problem).toBe('external');
+});
+
+it.each(formats)('%s 인덱스 잠금을 푼 직후 강제 종료돼도 그 뒤의 스테이징을 끊긴 저장으로 읽지 않는다', async (format) => {
+	const { seed, roots, save, git, head, file } = await fixture(format);
+	writeFileSync(file('story'), 'first');
+	interrupt(roots, seed, 'unlocked');
+	const saved = head();
+	expect(git('rev-parse', 'HEAD^')).toBe(seed);
+	git('restore', '--source=HEAD^', '--staged', '--', 'story');
+	const staged = git('diff', '--cached');
+	expect(staged).not.toBe('');
+	expect(await save(saved)).toEqual({ head: saved, paths: [], problem: 'external' });
+	expect(git('diff', '--cached')).toBe(staged);
+	expect(readFileSync(file('story'), 'utf8')).toBe('first');
+});
+
+it.each(['moved', 'lock', 'index'])('%s에서 끊긴 저장을 새 커밋 없이 마무리하고 그 뒤의 편집은 파일에만 남긴다', async (step) => {
+	const { seed, roots, target, git, head, file } = await fixture();
+	writeFileSync(file('story'), 'first');
+	interrupt(roots, seed, step);
+	const saved = head();
+	expect(saved).not.toBe(seed);
+	writeFileSync(file('story'), 'second');
+	await inWriteQueue(() => recoverSave(target));
+	expect(head()).toBe(saved);
+	expect(git('diff', '--cached')).toBe('');
+	expect(git('show', ':story')).toBe('first');
+	expect(readFileSync(file('story'), 'utf8')).toBe('second');
+	for (const name of ['hub-save.json', 'index.lock']) expect(existsSync(join(target.gitDir, name))).toBe(false);
+	expect(await inWriteQueue(() => saveBlock(target))).toBeNull();
+});
+
+it('끊긴 저장 뒤 사용자가 스테이징한 변경은 마무리하면서 지우지 않는다', async () => {
+	const { seed, roots, target, git, head, file } = await fixture();
+	writeFileSync(file('story'), 'first');
+	interrupt(roots, seed, 'moved');
+	const saved = head();
+	writeFileSync(file('draft'), 'staged only');
+	git('add', 'draft');
+	unlinkSync(file('draft'));
+	await inWriteQueue(() => recoverSave(target));
+	expect(head()).toBe(saved);
+	expect(git('show', ':draft')).toBe('staged only');
+	expect(await inWriteQueue(() => saveBlock(target))).toMatchObject({ message: expect.stringContaining('git restore --staged .') });
 });
 
 it('실제 감시는 인계 뒤 남은 편집과 첫 저장 도중 이름 변경으로 다시 쓴 파일을 각각 저장한다', async () => {

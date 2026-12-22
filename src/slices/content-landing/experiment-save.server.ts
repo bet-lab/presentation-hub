@@ -29,17 +29,23 @@ function confirmSaver(site: Checkout) {
 	}
 }
 
+export const indexLocked = ({ gitDir }: Pick<WriterCheckout, 'gitDir'>) =>
+	!!lstatSync(join(gitDir, 'index.lock'), { throwIfNoEntry: false });
+
 /** 다른 Git이 인덱스를 쓰는 동안에는 저장을 시작하지 않는다. */
 function checkWriter(site: Checkout) {
 	confirmSaver(site);
-	if (lstatSync(join(site.gitDir, 'index.lock'), { throwIfNoEntry: false })) {
+	if (indexLocked(site)) {
 		throw new Error('실험의 Git 인덱스가 잠겨 있습니다.');
 	}
 }
 
 /** 작업 트리를 맞추던 기록은 이 경로에서 처리하지 않는다. 파일 편집과 무관한 HEAD 변경도 거절한다. */
+const undisturbed = async (site: Checkout, expected: ObjectName) =>
+	await stillCurrent(site, expected, new NoRecord()) && !catchupActive(site);
+
 async function blocked(site: Checkout, expected: ObjectName): Promise<WriteReport | null> {
-	if (!await stillCurrent(site, expected, new NoRecord()) || catchupActive(site)) {
+	if (!await undisturbed(site, expected)) {
 		const current = await readHead(site);
 		return report(current, current.text === expected.text ? 'journal' : 'conflict');
 	}
@@ -48,7 +54,7 @@ async function blocked(site: Checkout, expected: ObjectName): Promise<WriteRepor
 }
 
 /** 브랜치를 옮기기 직전에 앞뒤 커밋을 적고 인덱스를 맞추면 지운다. */
-const recordOf = (site: Checkout) => join(site.gitDir, 'hub-save.json');
+const recordOf = (site: Pick<WriterCheckout, 'gitDir'>) => join(site.gitDir, 'hub-save.json');
 const recordText = (from: string, to: string) => JSON.stringify({ from, to });
 
 /**
@@ -64,10 +70,8 @@ async function interruptedTree(site: Checkout, head: ObjectName): Promise<Tree |
 }
 
 /** 인덱스가 HEAD와 같아졌으면 끊긴 저장도 끝난 것이다. 기록이 남으면 그 뒤의 스테이징을 끊긴 저장으로 잘못 읽는다. */
-async function aligned(site: Checkout, head: ObjectName): Promise<WriteReport | null> {
-	const stop = await blocked(site, head);
-	if (!stop && regularFile(recordOf(site))) unlinkSync(recordOf(site));
-	return stop;
+function clearRecord(site: Checkout) {
+	if (regularFile(recordOf(site))) unlinkSync(recordOf(site));
 }
 
 /**
@@ -80,7 +84,11 @@ async function alignIndex(
 	await recheckWriter(site);
 	checkWriter(site);
 	const index = await readIndex(site);
-	if (index && !difference(index, tree).length) return aligned(site, head);
+	if (index && !difference(index, tree).length) {
+		const stop = await blocked(site, head);
+		if (!stop) clearRecord(site);
+		return stop;
+	}
 	const previous = before ?? await interruptedTree(site, head);
 	const known = async () => {
 		if (!lstatSync(join(site.gitDir, 'index'), { throwIfNoEntry: false })) return true;
@@ -91,16 +99,34 @@ async function alignIndex(
 	const stop = await blocked(site, head);
 	if (stop) return stop;
 	const rebuilt = await rebuildIndex(site, head, async () => {
-		if (!await known() || !await stillCurrent(site, head, new NoRecord()) || catchupActive(site)) return false;
+		if (!await known() || !await undisturbed(site, head)) return false;
 		confirmSaver(site);
 		return true;
+	}, async () => {
+		// 잠금을 풀 때 기록이 남아 있으면, 그 사이에 끊긴 뒤의 정상 스테이징을 끊긴 저장으로 잘못 읽는다.
+		await progress?.('index');
+		const restored = await readIndex(site);
+		if (!restored || difference(restored, tree).length || !await undisturbed(site, head)) return false;
+		confirmSaver(site);
+		clearRecord(site);
+		return true;
 	});
-	if (!rebuilt) return await blocked(site, head) ?? report(head, 'external');
-	await progress?.('index');
-	checkWriter(site);
-	const restored = await readIndex(site);
-	if (!restored || difference(restored, tree).length) return report(head, 'external');
-	return aligned(site, head);
+	return rebuilt ? null : await blocked(site, head) ?? report(head, 'external');
+}
+
+/**
+ * 끊긴 저장의 잠금과 인덱스만 마무리하고 새 커밋은 만들지 않는다. 그 뒤의 편집은 다음 저장의 몫이다.
+ * 사용자가 스테이징한 변경이나 다른 Git의 잠금은 그대로 두며, 그 까닭은 saveBlock이 알린다.
+ */
+export async function recoverSave(target: WriterCheckout): Promise<void> {
+	if (!indexLocked(target) && !regularFile(recordOf(target))) return;
+	await writeInTurn(async () => {
+		const site = await bindExperiment(target);
+		reclaimIndexLock(site);
+		if (indexLocked(site) || !regularFile(recordOf(site))) return;
+		const head = await readHead(site);
+		await alignIndex(site, head, await treeOf(site, head));
+	});
 }
 
 const named = (paths: string[]) => paths.slice(0, 5).join(', ') + (paths.length > 5 ? ' 외 ' + (paths.length - 5) + '개' : '');
@@ -108,7 +134,7 @@ const named = (paths: string[]) => paths.slice(0, 5).join(', ') + (paths.length 
 /** 저장이 멈출 까닭을 읽기만 해서 찾는다. 저장과 같은 순서로 보며 인덱스와 파일을 바꾸지 않는다. */
 export async function saveBlock(target: WriterCheckout): Promise<SaveBlock | null> {
 	const site = await bindExperiment(target);
-	if (lstatSync(join(site.gitDir, 'index.lock'), { throwIfNoEntry: false })) {
+	if (indexLocked(site)) {
 		return { message: '다른 Git 작업이 인덱스를 잠그고 있어 멈췄습니다. 그 작업을 마친 뒤 hub save를 실행하세요. ' +
 			'실행 중인 Git이 없으면 git rev-parse --git-path index.lock이 알려 주는 파일을 치우세요.', paths: [] };
 	}

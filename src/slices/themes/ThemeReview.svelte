@@ -51,6 +51,10 @@
 	}
 </script>
 
+{#snippet unlock()}
+	{#if !writable}<Button variant="outline" onclick={() => editor?.reload()}>다시 읽기</Button>{/if}
+{/snippet}
+
 <section aria-label={theme.name + ' 판정과 상태'} data-review={theme.id} class="review min-w-0 border border-border bg-muted p-3">
 	<div class="review-fields">
 		<div class="min-w-0 space-y-2">
@@ -125,10 +129,13 @@
 		<div class="mt-2 flex flex-wrap gap-2">
 			<Button variant="outline" onclick={() => editor?.discard()}>서버 값 사용</Button>
 			<Button aria-describedby={pending ? hint : undefined} disabled={locked} onclick={() => save(other.tag)}>내 초안 저장</Button>
+			{@render unlock()}
 		</div>
 	{:else if editor?.failure}
-		<p role="alert" class="mt-3">{editor.failure} <Button aria-describedby={pending ? hint : undefined}
-			variant="outline" disabled={locked} onclick={() => save()}>다시 시도</Button></p>
+		<p role="alert" class="mt-3">{editor.failure}
+			{#if writable}<Button aria-describedby={pending ? hint : undefined} variant="outline" disabled={locked} onclick={() => save()}>다시 시도</Button>{/if}
+			{@render unlock()}
+		</p>
 	{/if}
 </section>
 <style>

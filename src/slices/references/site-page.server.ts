@@ -1,5 +1,5 @@
 /** A fresh Chrome context whose HTTP reads use the anonymous reference transport. */
-import type { Page, Route } from 'playwright';
+import type { Page, Request, Response, Route } from 'playwright';
 import type { IncomingMessage } from 'node:http';
 import { within } from '../../platform/capture-browser.server.ts';
 import { openWeb, readWebBody, type WebBodyBudget, type WebCollectionOptions } from './site-network.server.ts';
@@ -33,6 +33,16 @@ async function fulfillRead(route: Route, response: IncomingMessage, budget: WebB
 	}
 }
 
+/** Popup navigations have no frame yet, and a broken iframe must not reject the page around it. */
+function isMainDocument(request: Request, page: Page): boolean {
+	if (!request.isNavigationRequest()) return false;
+	try {
+		return request.frame() === page.mainFrame();
+	} catch {
+		return false;
+	}
+}
+
 /** Runs capture against a loaded HTML document and closes Chrome even if a request or capture fails. */
 export async function withSitePage<T>(
 	source: { url: URL; response: IncomingMessage }, options: WebCollectionOptions, capture: (page: Page) => Promise<T>
@@ -52,6 +62,9 @@ export async function withSitePage<T>(
 			let navigationError: unknown;
 			let captureError: Error | undefined;
 			let initial: IncomingMessage | undefined = source.response;
+			let latest: Response | undefined;
+			const page = await context.newPage();
+			page.setDefaultTimeout(15_000);
 			await context.route('**/*', async (route) => {
 				try {
 					requests -= 1;
@@ -72,7 +85,7 @@ export async function withSitePage<T>(
 					}
 				} catch (error) {
 					const request = route.request();
-					if (request.isNavigationRequest()) navigationError = error;
+					if (isMainDocument(request, page)) navigationError = error;
 					if (error instanceof WebBodyError || request.resourceType() === 'stylesheet') {
 						captureError ??= error instanceof Error ? error : new Error('페이지 리소스를 받지 못했다.', { cause: error });
 					}
@@ -80,24 +93,40 @@ export async function withSitePage<T>(
 				}
 			});
 			await context.routeWebSocket('**/*', (socket) => socket.close());
-			const page = await context.newPage();
-			page.setDefaultTimeout(15_000);
-			const response = await page.goto(source.url.href, { waitUntil: 'load' }).catch((error: unknown) => {
+			page.on('response', (response) => {
+				if (isMainDocument(response.request(), page)) latest = response;
+			});
+			// Scripts and refreshes can leave a page that loaded, and Chrome's own error page renders like any other.
+			const confirmDocument = () => {
+				if (captureError) throw captureError;
+				if (navigationError) throw navigationError;
+				const type = latest?.headers()['content-type']?.split(';')[0]?.trim().toLowerCase();
+				if (!latest?.ok() || !/^https?:/.test(page.url()) || (type !== 'text/html' && type !== 'application/xhtml+xml')) {
+					throw new Error('공개 HTML 페이지를 열지 못했다.');
+				}
+				return latest;
+			};
+			await page.goto(source.url.href, { waitUntil: 'load' }).catch((error: unknown) => {
 				throw captureError ?? navigationError ?? error;
 			});
-			if (captureError) throw captureError;
-			const type = response?.headers()['content-type']?.split(';')[0]?.trim().toLowerCase();
-			if (!response?.ok() || (type !== 'text/html' && type !== 'application/xhtml+xml')) {
-				throw new Error('공개 HTML 페이지를 열지 못했다.');
+			const loaded = confirmDocument();
+			const confirmSame = () => {
+				if (confirmDocument() !== loaded) throw new Error('수집하는 동안 페이지가 다른 주소로 이동했다. 이동한 주소로 다시 수집한다.');
+			};
+			try {
+				await within(page.evaluate(() => document.fonts.ready.then(() => undefined)), 10_000, '페이지 서체를 기다리는 시간이 넘었다.');
+				await page.evaluate(() => {
+					document.documentElement.style.setProperty('scroll-snap-type', 'none', 'important');
+					document.body?.style.setProperty('scroll-snap-type', 'none', 'important');
+				});
+				const result = await capture(page);
+				confirmSame();
+				return result;
+			} catch (error) {
+				// A navigation interrupts the running step with an internal message, so report where it led instead.
+				confirmSame();
+				throw error;
 			}
-			await within(page.evaluate(() => document.fonts.ready.then(() => undefined)), 10_000, '페이지 서체를 기다리는 시간이 넘었다.');
-			await page.evaluate(() => {
-				document.documentElement.style.setProperty('scroll-snap-type', 'none', 'important');
-				document.body?.style.setProperty('scroll-snap-type', 'none', 'important');
-			});
-			const result = await capture(page);
-			if (captureError) throw captureError;
-			return result;
 		} finally {
 			cancelled.abort();
 			await context.close();

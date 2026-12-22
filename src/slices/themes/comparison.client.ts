@@ -23,6 +23,13 @@ export function catalogOf(raw: unknown) {
 
 export type Catalog = ReturnType<typeof catalogOf>;
 
+/** 빌드가 찾은 문제와 목록이 찾은 문제를 테마별 안내로 합친다. */
+export function problems(built: readonly { theme: string; message: string }[] = [], issues: Catalog['issues'] = []) {
+	return [...built, ...issues.map((issue) => ({
+		theme: /^themes\/([^/]+)\//.exec(issue.file)?.[1] ?? '', message: issue.file + issue.path + ' · ' + issue.message
+	}))];
+}
+
 export function judgement(theme: ThemeMeta, patch?: ThemePatch | null) {
 	const marks = { ...theme.marks, ...patch?.marks };
 	return {

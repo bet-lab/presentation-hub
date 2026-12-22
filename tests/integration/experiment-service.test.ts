@@ -1,12 +1,15 @@
 /** 허브와 내용 모두 합성 Git이다. 명령, 자동 저장, 반영이 실제로 같은 쓰기 차례를 쓰는지 확인한다. */
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { mkdir, readFile, symlink, unlink, writeFile } from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { link, mkdir, readFile, symlink, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { inWriteQueue } from '../../src/platform/write-queue.server.ts';
 import {
 	commandCheckout, createExperimentOwner, createWriteService, HUB_COMMAND_VERSION, HUB_COMMAND_VERSION_HEADER,
-	HUB_EXPERIMENT_PATH, HUB_LAND_PATH, inspectCatchup, prepareWriter, readExperimentCommandResponse, type ExperimentPorts
+	HUB_DROP_PATH, HUB_EXPERIMENT_PATH, HUB_LAND_PATH, inspectCatchup, prepareWriter, readExperimentCommandResponse, type ExperimentPorts
 } from '../../src/slices/content-landing/index.server.ts';
 import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
 import { HUB } from '../helpers/build.ts';
@@ -376,6 +379,53 @@ it('자동 저장이 막힌 까닭과 경로를 상태에 싣고, 로그에는 �
 	await writeFile(trialFile, 'third\n');
 	await vi.waitFor(() => expect(lines()).toHaveLength(3), { timeout: 20_000 });
 	expect(await server.run('status')).toMatchObject({ blocked: { paths: ['clone/'] } });
+});
+
+it.each(['인덱스를 맞추기 전', '인덱스 잠금을 풀기 전'])('저장이 %s에 끊긴 채 다시 시작하면 새 커밋 없이 마무리하고 버리기를 바로 받는다', async (at) => {
+	const { open, root, trialFile, file } = await fixture();
+	const first = open();
+	await first.take();
+	const git = gitIn(root);
+	const head = async () => (await git('rev-parse', 'HEAD')).trim();
+	const from = await head();
+	await writeFile(trialFile, 'first\n');
+	await first.run('save');
+	await first.close();
+	const to = await head();
+	const admin = (await git('rev-parse', '--absolute-git-dir')).trim();
+	const record = join(admin, 'hub-save.json');
+	const lock = join(admin, 'index.lock');
+	// 강제 종료가 남기는 두 상태를 그대로 만든다. 잠금의 주인은 이미 끝난 프로세스다.
+	await writeFile(record, JSON.stringify({ from, to }));
+	if (at === '인덱스를 맞추기 전') await git('read-tree', from);
+	else {
+		const owner = `hub-index-owner-${spawnSync('git', ['--version']).pid}-${randomUUID()}`;
+		await writeFile(join(admin, owner), owner);
+		await link(join(admin, owner), lock);
+	}
+	await writeFile(trialFile, 'second\n');
+	const next = open();
+	const preview = await next.drop(request({ action: 'preview', name, checkout: null }, HUB_DROP_PATH));
+	expect(await preview.json()).toMatchObject({ state: 'preview', preview: { commit: to, dirty: true, changes: [file] } });
+	expect(await next.run('status')).not.toHaveProperty('blocked');
+	expect([record, lock].map((path) => existsSync(path))).toEqual([false, false]);
+	expect(await head()).toBe(to);
+	expect(await git('diff', '--cached')).toBe('');
+	expect(await readFile(trialFile, 'utf8')).toBe('second\n');
+});
+
+it('저장할 변경이 없어도 다른 Git이 남긴 인덱스 잠금을 상태에 알린다', async () => {
+	const { open, root } = await fixture();
+	const server = open();
+	await server.take();
+	const lock = (await gitIn(root)('rev-parse', '--path-format=absolute', '--git-path', 'index.lock')).trim();
+	await writeFile(lock, '');
+	expect(await server.run('status')).toMatchObject({
+		dirty: false, blocked: { message: expect.stringContaining('index.lock'), paths: [] }
+	});
+	expect(existsSync(lock)).toBe(true);
+	await unlink(lock);
+	expect(await server.run('status')).not.toHaveProperty('blocked');
 });
 
 it('자동 저장 도중 다른 쓰기가 브랜치를 옮기면 그 커밋을 자동 저장으로 세지 않아 옛 커밋의 저장과 반영을 거절한다', async () => {

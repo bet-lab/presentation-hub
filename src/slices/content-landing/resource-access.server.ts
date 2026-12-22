@@ -28,11 +28,13 @@ type Service = {
 	complete(before: string, report: WriteReport, name?: string): Response;
 };
 type Site = { writer: WriterCheckout; tx: WriteTransaction; head: string };
+/** held는 쓸 수 있는 곳이 외부 변경 때문에 잠시 잠겼다는 뜻이다. 풀려도 알림이 없으므로 화면이 다시 읽어 확인한다. */
+export type Access = { writable: boolean; held: 'live' | 'experiment' | null };
 type Reader = {
 	/** 목록을 읽기 시작한 때의 변경 알림 판이다. */
 	revision?(): string | undefined;
 	readOnly(root: string): Promise<Response>;
-	committed(site: Site, writable: boolean): Promise<Response>;
+	committed(site: Site, access: Access): Promise<Response>;
 };
 
 export const readOnly = () => refused(403, '읽기 전용입니다.');
@@ -65,7 +67,10 @@ export function createResourceAccess(o: Service) {
 		if (current.problem && current.problem !== 'external') return unavailable();
 		const live = await o.inspectWriter();
 		if (name === undefined) {
-			return reader.committed({ writer: opened.writer, tx: opened.tx, head: current.head }, !current.problem && !('message' in live));
+			const allowed = !('message' in live);
+			return reader.committed({ writer: opened.writer, tx: opened.tx, head: current.head }, {
+				writable: allowed && !current.problem, held: allowed && current.problem ? 'live' : null
+			});
 		}
 		if ('message' in live) return unavailable();
 		const tree = await o.byName?.(live, name);
@@ -75,7 +80,9 @@ export function createResourceAccess(o: Service) {
 		const tx = await openWriteTransaction(tree);
 		const inspection = await tx.inspect();
 		if (inspection.problem && inspection.problem !== 'external') return unavailable();
-		return reader.committed({ writer: tree, tx, head: inspection.head }, !current.problem && !inspection.problem);
+		// 라이브가 멈추면 실험의 저장도 멈춘다. 둘 다 바뀌었으면 라이브부터 풀어야 한다.
+		const held = current.problem ? 'live' : inspection.problem ? 'experiment' : null;
+		return reader.committed({ writer: tree, tx, head: inspection.head }, { writable: held === null, held });
 	}
 
 	/** GET은 복구나 인수를 하지 않는다. 훅이 사라진 라이브도 처음 고정한 핸들로 읽는다. */
