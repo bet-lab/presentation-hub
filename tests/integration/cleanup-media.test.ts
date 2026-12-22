@@ -1,13 +1,13 @@
 /** 매번 새로 만든 내용 Git과 그 아래 기기 저장소만 쓴다. 어떤 원격에도 접속하지 않는다. */
 import { createHash } from 'node:crypto';
-import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { expect, it, onTestFinished } from 'vitest';
 import { gitText, withTemporaryIndex } from '../../src/platform/git.server.ts';
 import { inWriteQueue } from '../../src/platform/write-queue.server.ts';
 import { cleanupMediaAndRefs, type CleanupMediaPorts } from '../../src/slices/content-landing/cleanup-refs.server.ts';
 import { cleanupDeviceMedia } from '../../src/slices/media/cleanup.server.ts';
-import { heldMedia, holdMedia } from '../../src/slices/media/open-media.server.ts';
+import { heldMedia, holdMedia, removeUnopened } from '../../src/slices/media/open-media.server.ts';
 import { openDeviceMediaStore, openFolderMediaStore } from '../../src/slices/media/store-folder.server.ts';
 import { mediaTransferPlan } from '../../src/slices/media/transfer-plan.server.ts';
 import { tempDir } from '../helpers/build.ts';
@@ -329,14 +329,14 @@ it('참조와 바이트를 확인하는 사이에 연 문서의 매체도 남긴
 	const before = device('opened before');
 	const during = device('opened during review');
 	const orphan = device('orphan');
-	holdMedia(home, [before.sha256]);
+	await holdMedia(home, [before.sha256]);
 	ports.cleanupDeviceMedia = (live, cutoff, review) => cleanupDeviceMedia(live, cutoff, async (ready) => {
 		const result = await review(ready);
 		return {
 			keep: result.keep,
 			async finish() {
 				const confirm = await result.finish();
-				holdMedia(home, [during.sha256]);
+				await holdMedia(home, [during.sha256]);
 				return confirm;
 			}
 		};
@@ -351,7 +351,7 @@ it('끝난 서버의 표식은 처음 확인한 때부터 한 기한을 더 남�
 	const marks = join(home, 'open');
 	const minute = 60_000;
 	expect(heldMedia(home, Date.now())).toEqual(new Set());
-	holdMedia(home, ['f'.repeat(64), 'not-a-hash']);
+	await holdMedia(home, ['f'.repeat(64), 'not-a-hash']);
 	expect(existsSync(marks)).toBe(false);
 	// 운영체제가 줄 수 있는 범위에서 가장 큰 번호라 도는 프로세스가 없다.
 	const mark = join(marks, ended.sha256 + '-2147483647');
@@ -359,11 +359,57 @@ it('끝난 서버의 표식은 처음 확인한 때부터 한 기한을 더 남�
 	touch(mark, old - 1_000_000_000_000);
 	write(join(marks, file.sha256 + '-1'), '');
 	write(join(marks, '.DS_Store'), '');
-	expect(heldMedia(home, Date.now() - minute)).toEqual(new Set([ended.sha256, file.sha256]));
+	/** 정리가 남길 해시를 받는다. */
+	const round = (before: number) => {
+		let kept = new Set<string>();
+		removeUnopened(home, before, (held) => { kept = held; });
+		return kept;
+	};
+	expect(round(Date.now() - minute)).toEqual(new Set([ended.sha256, file.sha256]));
 	expect(readdirSync(marks).sort()).toEqual(['.DS_Store', ended.sha256, file.sha256 + '-1'].sort());
-	expect(heldMedia(home, Date.now() - minute)).toEqual(new Set([ended.sha256, file.sha256]));
-	expect(heldMedia(home, Date.now() + minute)).toEqual(new Set([file.sha256]));
+	expect(round(Date.now() - minute)).toEqual(new Set([ended.sha256, file.sha256]));
+	expect(round(Date.now() + minute)).toEqual(new Set([file.sha256]));
 	expect(existsSync(join(marks, ended.sha256))).toBe(false);
+});
+
+it('다른 허브가 지우는 동안에는 문서를 내주지 않고 기다리며, 지우는 쪽은 표식을 읽기 전에 그 사실을 알린다', async () => {
+	const { run, device, home, ports } = await fixture();
+	const file = device('shared');
+	const marks = join(home, 'open');
+	const own = join(marks, 'cleanup-' + process.pid);
+	// 이 시험이 도는 동안 살아 있는 다른 프로세스를 다른 허브로 쓴다.
+	const other = join(marks, 'cleanup-' + process.ppid);
+	mkdirSync(other, { recursive: true });
+	expect(await run()).toEqual([]);
+	expect(readFileSync(file.path)).toEqual(file.bytes);
+	let opened = false;
+	const opening = holdMedia(home, [file.sha256]).then(() => { opened = true; });
+	await new Promise((resolve) => setTimeout(resolve, 100));
+	expect(opened).toBe(false);
+	expect(existsSync(join(marks, file.sha256 + '-' + process.pid))).toBe(true);
+	rmdirSync(other);
+	await opening;
+	expect(await run()).toEqual([]);
+
+	rmdirSync(join(marks, file.sha256 + '-' + process.pid));
+	const seen: boolean[] = [];
+	ports.cleanupDeviceMedia = (live, cutoff, review) => cleanupDeviceMedia(live, cutoff, async (ready) => {
+		const result = await review(ready);
+		return {
+			keep: result.keep,
+			async finish() {
+				const confirm = await result.finish();
+				return () => {
+					seen.push(existsSync(own));
+					confirm();
+				};
+			}
+		};
+	});
+	mkdirSync(join(marks, 'cleanup-2147483647'));
+	expect((await run()).map(({ name }) => name)).toEqual([file.name]);
+	expect(seen).toEqual([true]);
+	expect(readdirSync(marks)).toEqual([]);
 });
 
 it('일부 해시만 받은 판정과 부분 복제 설정은 보존하고 완전한 목록으로 재시도한다', async () => {

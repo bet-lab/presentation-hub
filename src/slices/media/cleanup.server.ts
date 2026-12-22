@@ -8,7 +8,7 @@ import { writeInTurn } from '../../platform/write-queue.server.ts';
 import { deviceMediaDir, objectFile, objectsDir, tmpDir } from './homes.server.ts';
 import { FORMAT_HEAD_BYTES, readFormat } from './media-format.wire.ts';
 import { MediaType } from './media-hash.values.ts';
-import { heldMedia } from './open-media.server.ts';
+import { heldMedia, removeUnopened } from './open-media.server.ts';
 import { openDeviceMediaStore } from './store-folder.server.ts';
 import { storeHash } from './store.server.ts';
 
@@ -100,21 +100,23 @@ export function cleanupDeviceMedia(live: Live, before: number, review: Review): 
 			}
 			const { keep, finish } = await review(ready);
 			const protectedHashes = new Set([...keep.map((hash) => storeHash(hash).hex), ...heldMedia(home, before)]);
-			const remove = [];
+			const remove: Candidate[] = [];
 			for (const candidate of candidates) {
 				if (!protectedHashes.has(candidate.sha256) && await managed(candidate)) remove.push(candidate);
 			}
 			for (const candidate of remove) candidate.check();
 			const confirm = await finish();
-			// 참조와 바이트를 확인하는 사이에 연 문서도 지킨다. 아래 삭제는 쉬지 않고 돌아 이 서버가 그 사이에 새 문서를 내주지 않는다.
-			const opened = heldMedia(home, before);
-			for (const candidate of remove) {
-				if (opened.has(candidate.sha256)) continue;
-				confirm();
-				candidate.check();
-				unlinkSync(candidate.path);
-				deleted.push(candidate.name);
-			}
+			if (!lstatSync(home, { throwIfNoEntry: false })) return deleted;
+			// 참조와 바이트를 확인하는 사이에 이 허브나 다른 허브가 연 문서도 지킨다.
+			removeUnopened(home, before, (opened) => {
+				for (const candidate of remove) {
+					if (opened.has(candidate.sha256)) continue;
+					confirm();
+					candidate.check();
+					unlinkSync(candidate.path);
+					deleted.push(candidate.name);
+				}
+			});
 		} catch {
 			// 정리하지 않은 것과 아직 확인할 수 없는 것은 다음 회차에 다시 판정한다.
 		}

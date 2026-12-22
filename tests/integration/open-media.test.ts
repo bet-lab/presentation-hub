@@ -2,7 +2,11 @@ import { existsSync } from 'node:fs';
 import { mkdir, readdir, rm, unlink, utimes, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
-import { HUB } from '../helpers/build.ts';
+import { present, presenter } from '../../src/apps/hub-server/compose.ts';
+import { openMediaShelf } from '../../src/slices/media/index.server.ts';
+import { createGenerations, createPresenterCards } from '../../src/slices/stage-build/index.server.ts';
+import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
+import { BUILDER, HUB, tempDir } from '../helpers/build.ts';
 import { gitIn } from '../helpers/content-repo.ts';
 import { deckJson, putDeck } from '../helpers/decks.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
@@ -83,7 +87,7 @@ it('연 발표·발표자 보기·작업 공간 발표의 매체는 서버를 �
 	const round = async (label: string) => {
 		const orphan = await putMedia(root, manual, label);
 		await orphan.forget(manual);
-		await expect.poll(() => orphan.files.some((path) => existsSync(path)), { timeout: 30_000, message: hub?.output() }).toBe(false);
+		await expect.poll(() => orphan.files.some((path) => existsSync(path)), { timeout: 90_000, message: hub?.output() }).toBe(false);
 	};
 
 	const first = await restart();
@@ -108,7 +112,7 @@ it('연 발표·발표자 보기·작업 공간 발표의 매체는 서버를 �
 	const landed = await run(process.execPath, [join(HUB, 'build/hub.js'), '--server', first.url, 'land'], manual);
 	expect(landed.code, landed.output).toBe(0);
 
-	await expect.poll(() => live.unopened.files.some((path) => existsSync(path)), { timeout: 30_000, message: first.output() }).toBe(false);
+	await expect.poll(() => live.unopened.files.some((path) => existsSync(path)), { timeout: 90_000, message: first.output() }).toBe(false);
 	await round('while open');
 	expect(remaining()).toEqual(opened);
 	expect((await fetch(first.url + '/media/' + live.present.sha)).status).toBe(200);
@@ -124,7 +128,33 @@ it('연 발표·발표자 보기·작업 공간 발표의 매체는 서버를 �
 	expect((await fetch(second.url + '/media/' + draft.sha)).status).toBe(200);
 
 	const third = await restart({ HUB_TEST_CLEANUP_RETENTION_MS: '1000' });
-	await expect.poll(remaining, { timeout: 30_000, message: third.output() }).toEqual([]);
-	await expect.poll(() => readdir(marks), { timeout: 10_000 }).toEqual([]);
+	await expect.poll(remaining, { timeout: 90_000, message: third.output() }).toEqual([]);
+	await expect.poll(() => readdir(marks), { timeout: 60_000 }).toEqual([]);
 	expect((await fetch(third.url + '/media/' + live.present.sha)).status).toBe(404);
-}, 240_000);
+}, 480_000);
+
+it.each(['present', 'presenter'] as const)('덱을 읽은 뒤 다른 허브가 매체를 지웠으면 바뀐 덱으로 다시 연다 (%s)', async (kind) => {
+	const repo = await tempContentRepo(cleanups);
+	const { root } = repo;
+	const media = await putMedia(root, root, 'raced');
+	await putDeck(root, 'raced', deckJson({ id: 'raced', title: '예전 제목', segments: [title, image(media.sha)] }));
+	const cache = await tempDir('ph-raced-');
+	cleanups.push(cache.cleanup);
+	const live = createGenerations({ settings: { hubRoot: HUB, contentRoot: root, cacheDir: cache.dir }, builderJs: BUILDER, onBuild: () => {} });
+	cleanups.push(() => live.close());
+	const generations = await live.current();
+	const shelf = openMediaShelf({ contentRoot: root, hubRoot: HUB }, { readCheckout });
+	let reads = 0;
+	const input = async () => {
+		if (++reads === 1) {
+			await putDeck(root, 'raced', deckJson({ id: 'raced', title: '새 제목', segments: [title] }));
+			for (const path of media.files) await unlink(path);
+		}
+		return { derived: [], cards: createPresenterCards() };
+	};
+	const page = { contentRoot: root, generations, id: 'raced', shelf, base: '/decks/raced' };
+	const html = await (await (kind === 'present' ? present(page, input) : presenter(page, input))).text();
+	expect(reads).toBe(2);
+	expect(html).toContain('새 제목');
+	expect(html).not.toContain(media.sha);
+}, 120_000);

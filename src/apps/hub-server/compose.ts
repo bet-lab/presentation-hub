@@ -74,8 +74,8 @@ async function deckPage(
 	o: DeckPageInput,
 	document: (p: { generations: GenerationsJson; opened: OpenedDeckJson; derived: DerivedMediaJson }) => Promise<Response>
 ): Promise<Response> {
-	const { opened, uses, derived } = await openDeckWithMedia({ contentRoot: o.contentRoot, id: o.id, scenes: sceneMetasOf(o.generations) }, o.shelf);
-	await o.shelf.hold(uses, derived);
+	const { opened, derived } = await o.shelf.openHeld(() =>
+		openDeckWithMedia({ contentRoot: o.contentRoot, id: o.id, scenes: sceneMetasOf(o.generations) }, o.shelf));
 	return document({ generations: o.generations, opened, derived });
 }
 
@@ -91,9 +91,11 @@ export async function present(
 	o: DeckPageInput,
 	documentInput: DocumentInput = async (_, deck) => ({ derived: await o.shelf.derived({ contentRoot: o.contentRoot, uses: deck.uses }) })
 ): Promise<Response> {
-	const deck = await openBakeDeck({ contentRoot: o.contentRoot, id: o.id, scenes: sceneMetasOf(o.generations) });
-	const source = await documentInput(o.generations, deck);
-	await o.shelf.hold(deck.uses, source.derived);
+	const { deck, source } = await o.shelf.openHeld(async () => {
+		const deck = await openBakeDeck({ contentRoot: o.contentRoot, id: o.id, scenes: sceneMetasOf(o.generations) });
+		const source = await documentInput(o.generations, deck);
+		return { deck, source, uses: deck.uses, derived: source.derived };
+	});
 	return presentDocument({ generations: o.generations, opened: deck.opened, presenter: `${o.base}/presenter`, ...source });
 }
 
@@ -102,11 +104,15 @@ export async function present(
  * presenterDocument 에 넘긴다. 404·503 과 오류를 실은 문서의 갈림은 그쪽이 한다
  */
 export async function presenter(
-	o: Omit<DeckPageInput, 'shelf'>,
+	o: DeckPageInput,
 	documentInput?: (...args: Parameters<DocumentInput>) => Promise<PresenterInput>
 ): Promise<Response> {
-	const deck = await openBakeDeck({ contentRoot: o.contentRoot, id: o.id, scenes: sceneMetasOf(o.generations) });
-	const source = await documentInput?.(o.generations, deck);
+	// 카드는 이 판을 나중에 다시 읽는다. 그 사이 덱이 바뀌어도 처음 연 매체가 남아야 한다.
+	const { deck, source } = await o.shelf.openHeld(async () => {
+		const deck = await openBakeDeck({ contentRoot: o.contentRoot, id: o.id, scenes: sceneMetasOf(o.generations) });
+		const source = await documentInput?.(o.generations, deck);
+		return { deck, source, uses: deck.uses, derived: source?.derived };
+	});
 	return presenterDocument({
 		generations: o.generations, opened: deck.opened, deck: deck.presenter, frame: `${o.base}/card`, live: source
 	});
@@ -326,13 +332,8 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 			read((generations) => card({ contentRoot, generations, id, shelf, base: liveDeckBase(id) }))),
 		capture: (id, themes) => read((generations) => capture({ contentRoot, generations, id, shelf, base: liveDeckBase(id) }, themes)),
 		presenter: (id) => read((generations, input) =>
-			presenter({ contentRoot, generations, id, base: liveDeckBase(id) },
-				async (generation, deck) => {
-					const source = await input(generation, deck);
-					// 카드는 이 판을 나중에 다시 읽는다. 그 사이 덱이 바뀌어도 처음 연 매체가 남아야 한다.
-					await shelf.hold(deck.uses, source.derived);
-					return { ...source, cards };
-				})),
+			presenter({ contentRoot, generations, id, shelf, base: liveDeckBase(id) },
+				async (generation, deck) => ({ ...await input(generation, deck), cards }))),
 		decks: () => live.read((active) => active.decks()),
 		events: () => notifier.subscribe(live.read((active) => active.greeting(), () => [])),
 		file: (generation, path) => serveGenerationFile(cacheDir, generation, path),

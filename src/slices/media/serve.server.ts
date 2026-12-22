@@ -212,8 +212,16 @@ export type MediaShelf = {
 	 * 내줄 수 있는 첫 것을 고른다. 발표 화면과 PDF 가 이 함수 하나로 같은 파생본을 쓴다
 	 */
 	derived(o: { contentRoot: string } & ({ originals: readonly string[] } | { uses: readonly MediaUseJson[] })): Promise<DerivedMediaJson>;
-	/** 문서가 늦게 읽을 원본과 파생본을 자동 정리에서 지킨다. 표시하지 못해도 던지지 않는다. 정리보다 발표를 여는 일이 먼저다 */
-	hold(uses: readonly MediaUseJson[], derived?: DerivedMediaJson): Promise<void>;
+	/**
+	 * 문서가 늦게 읽을 원본과 파생본을 자동 정리에서 지킨다. 지킨 뒤에 모두 있으면 true 다. 표시하지 못해도 던지지 않는다. 정리보다
+	 * 발표를 여는 일이 먼저다
+	 */
+	hold(uses: readonly MediaUseJson[], derived?: DerivedMediaJson): Promise<boolean>;
+	/**
+	 * 덱을 열고 그 매체를 지킨다. 덱을 읽고 표시하기까지 다른 허브가 그 매체를 지웠으면 덱이 먼저 바뀐 것이므로 한 번 더 연다. 원래 없던
+	 * 매체도 구분하지 못해 한 번 더 열지만, 그대로 돌려준다
+	 */
+	openHeld<T extends { uses: readonly MediaUseJson[]; derived?: DerivedMediaJson }>(open: () => Promise<T>): Promise<T>;
 	/** 구운 HTML 에 실을 원본별 해시 표와 중복을 뺀 매체 목록을 낸다 */
 	selectForBake(o: { contentRoot: string; uses: readonly MediaUseJson[] }): Promise<BakeSelectionJson>;
 };
@@ -246,6 +254,21 @@ export function openMediaShelf(o: { contentRoot: string; hubRoot: string }, port
 		const found = await locate(await homes(), sha);
 		return found === null ? null : { ...found, pixels: () => pixels(found.file, found.type, sha) };
 	};
+	const hold: MediaShelf['hold'] = async (uses, derived = []) => {
+		try {
+			const home = await device();
+			if (home === null) return true;
+			const hashes = [
+				...uses.map(({ ref }) => ref.slice('media:'.length)),
+				...derived.flatMap(({ original, play, poster }) => [original, play, poster]).filter((sha) => sha !== null)
+			];
+			await holdMedia(home, hashes);
+			for (const sha of new Set(hashes)) if (await locate(await homes(), sha) === null) return false;
+		} catch (error) {
+			console.error('열린 문서의 매체를 표시하지 못했다', error);
+		}
+		return true;
+	};
 	return {
 		serve: async (sha, range) => serveMedia(await homes(), sha, range),
 		read: async (sha) => readMedia(await homes(), sha),
@@ -255,17 +278,13 @@ export function openMediaShelf(o: { contentRoot: string; hubRoot: string }, port
 			return found !== null && await verify(found.file, found.type, sha) === sha;
 		},
 		derived: (wanted) => derivedMedia(wanted, candidate),
-		hold: async (uses, derived = []) => {
-			try {
-				const home = await device();
-				if (home === null) return;
-				holdMedia(home, [
-					...uses.map(({ ref }) => ref.slice('media:'.length)),
-					...derived.flatMap(({ original, play, poster }) => [original, play, poster]).filter((sha) => sha !== null)
-				]);
-			} catch (error) {
-				console.error('열린 문서의 매체를 표시하지 못했다', error);
-			}
+		hold,
+		openHeld: async (open) => {
+			const first = await open();
+			if (await hold(first.uses, first.derived)) return first;
+			const again = await open();
+			await hold(again.uses, again.derived);
+			return again;
 		},
 		selectForBake: (wanted) => selectForBake(wanted, candidate)
 	};
