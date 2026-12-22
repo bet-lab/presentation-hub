@@ -1,0 +1,142 @@
+<script lang="ts">
+	import { Button } from '$hub-ui/ui/button/index.ts';
+	import * as Field from '$hub-ui/ui/field/index.ts';
+	import * as ToggleGroup from '$hub-ui/ui/toggle-group/index.ts';
+	import type { EditorPart } from './editor.client.ts';
+	import { beatNotes, submit, themeOptions } from './inspector.client.ts';
+	import { readInspectorLibrary, type InspectorLibrary } from './inspector.wire.ts';
+	import InspectorFields from './InspectorFields.svelte';
+	import InspectorChoice from './InspectorChoice.svelte';
+	import InspectorInput from './InspectorInput.svelte';
+
+	let { view, actions }: EditorPart = $props();
+	const part = $derived({ view, actions });
+	const segment = $derived(view.segment);
+	const scene = $derived(view.generation.sceneMetas.scenes.find((item) => item.id === segment?.scene));
+	const id = $props.id();
+	let panel = $state<HTMLElement>();
+	let tab = $state('content');
+	const section = $derived(segment ? tab : 'deck');
+	let library = $state.raw<InspectorLibrary | null>(null);
+	let failed = $state(false);
+	let retry = $state(0);
+	const context = $derived({ view, actions, library });
+	const themes = $derived(library ? themeOptions(library, view.generation) : []);
+	const currentTheme = $derived(library?.themes.find((entry) => entry.id === view.deck.theme));
+	const asset = $derived(library?.assets.find((entry) => entry.id === view.asset));
+	const space = $derived(view.workspace);
+	const version = $derived(view.library);
+	let issue = $state('');
+	$effect(() => {
+		void version;
+		void retry;
+		const controller = new AbortController();
+		const base = space === undefined ? '/api' : '/api/w/' + encodeURIComponent(space);
+		library = null;
+		failed = false;
+		void fetch(base + '/library', { cache: 'no-store', redirect: 'error', signal: controller.signal })
+			.then(async (response) => {
+				if (!response.ok) throw new Error();
+				const data = readInspectorLibrary(await response.json());
+				if (!controller.signal.aborted) library = data;
+			})
+			.catch(() => { if (!controller.signal.aborted) failed = true; });
+		return () => controller.abort();
+	});
+
+	function locate() {
+		panel?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+	}
+</script>
+
+<section bind:this={panel} class="inspector grid min-h-0 min-w-0 content-start bg-background text-xs" aria-label="속성" data-inspector>
+	<header class="grid gap-2 border-b px-3 py-2">
+		<ToggleGroup.Root type="single" variant="outline" class="w-full" aria-label="속성 보기"
+			bind:value={() => section, (next) => { if (next) { tab = next; issue = ''; } }}>
+			<ToggleGroup.Item class="h-8 flex-1" value="content" disabled={!segment}>내용</ToggleGroup.Item>
+			<ToggleGroup.Item class="h-8 flex-1" value="notes" disabled={!segment}>노트</ToggleGroup.Item>
+			<ToggleGroup.Item class="h-8 flex-1" value="deck">덱 설정</ToggleGroup.Item>
+		</ToggleGroup.Root>
+		{#if !view.writable}<span class="text-muted-foreground">읽기 전용</span>{/if}
+		{#if failed}
+			<div role="status">테마와 애셋 목록을 읽지 못했습니다.
+				<Button size="sm" variant="outline" onclick={() => retry++}>다시 읽기</Button>
+			</div>
+		{:else if view.asset && library}
+			<p role="status" class="text-2xs">{asset ? asset.title + ' · 넣을 매체 칸에서 애셋 선택을 누르세요.' : '이 공간에서 선택한 매체 애셋을 찾을 수 없습니다.'}</p>
+		{/if}
+		<Button class="error-link text-destructive" variant="outline" size="sm" onclick={locate} data-goto-error>오류 위치로 이동</Button>
+	</header>
+	<div class="grid min-h-0 min-w-0 content-start gap-4 overflow-y-auto p-3" data-inspector-scroll>
+		{#if section === 'deck'}
+			<h2 class="font-semibold">덱 설정</h2>
+			<InspectorInput {part} label="덱 제목" value={view.deck.title}
+				change={(title, preview) => submit(part, { kind: 'setDeck', title: String(title) }, preview)} />
+			<InspectorChoice label="캔버스" disabled={!view.writable} value={String(view.deck.canvas.h)}
+				options={[{ value: '720', label: '1280 × 720' }, { value: '800', label: '1280 × 800' }]}
+				choose={(height) => submit(part, { kind: 'setDeck', canvas: { w: 1280, h: height === '720' ? 720 : 800 } })} />
+			<InspectorChoice label="테마" name="theme" options={themes} disabled={!view.writable || !library}
+				value={view.deck.theme} fallback={currentTheme?.status === 'retired' ? currentTheme.name + ' · 은퇴' : view.deck.theme}
+				choose={(theme) => themes.some((entry) => entry.value === theme) && actions.current().library === view.library
+					? submit(part, { kind: 'setDeck', theme }) : '테마 목록을 다시 확인하세요.'} />
+			<label class="flex min-h-8 items-center gap-2">
+				<input type="checkbox" disabled={!view.writable} checked={view.deck.pageFrame === true}
+					onchange={(event) => {
+						issue = submit(part, { kind: 'setDeck', pageFrame: event.currentTarget.checked || null });
+						if (issue) event.currentTarget.checked = view.deck.pageFrame === true;
+					}} />
+				쪽 번호와 출처 표시
+			</label>
+			{#if issue}<Field.Error>{issue}</Field.Error>{/if}
+		{:else if segment}
+			{#key segment.id}
+				{#if section === 'notes'}
+					<h2 class="font-semibold">발표 노트</h2>
+					<InspectorInput {part} label="구간 노트" multiline value={segment.notes ?? ''}
+						change={(notes, preview) => submit(part, { kind: 'setNotes', id: segment.id, notes: String(notes) || null }, preview)} />
+					{#each segment.beats as beat, i (beat.at)}
+						<InspectorInput {part} label={'멈춤점 ' + (i + 1) + ' 노트'} multiline value={beat.notes ?? ''}
+							change={(text, preview) => {
+								const op = beatNotes(actions.current(), i, String(text));
+								return op ? submit(part, op, preview) : '멈춤점을 다시 확인하세요.';
+							}} />
+					{/each}
+				{:else}
+					<div class="grid gap-1">
+						<h2 class="font-semibold">{scene?.name ?? segment.scene}</h2>
+						{#if segment.part}
+							<p class="text-2xs text-muted-foreground">내용과 출처는 같은 묶음의 구간에 함께 적용됩니다.</p>
+						{/if}
+					</div>
+					{#if scene && scene.version === segment.sceneVersion}
+						{#key scene.id}
+							<InspectorFields {context} fields={scene.fields} props={segment.props} example={view.previews[scene.id]} />
+						{/key}
+					{:else}
+						<p role="status">{scene ? '장면의 판이 달라 원래 내용을 유지합니다.' : '장면을 찾을 수 없어 원래 내용을 유지합니다.'}</p>
+					{/if}
+					<div class="grid gap-2 border-t pt-3">
+						<h3 class="font-semibold" id={id}>쪽 틀</h3>
+						<InspectorInput {part} label="출처" value={segment.source ?? ''}
+							change={(source, preview) => submit(part, { kind: 'setFrame', id: segment.id, source: String(source) || null }, preview)} />
+						<label class="flex min-h-8 items-center gap-2">
+							<input type="checkbox" disabled={!view.writable} checked={segment.pageFrame === false}
+								onchange={(event) => {
+									issue = submit(part, { kind: 'setFrame', id: segment.id, pageFrame: event.currentTarget.checked ? false : null });
+									if (issue) event.currentTarget.checked = segment.pageFrame === false;
+								}} />
+							이 구간만 쪽 틀 끄기
+						</label>
+						{#if !view.deck.pageFrame}<p class="text-2xs text-muted-foreground">덱 설정에서 쪽 번호와 출처를 켤 수 있습니다.</p>{/if}
+						{#if issue}<Field.Error>{issue}</Field.Error>{/if}
+					</div>
+				{/if}
+			{/key}
+		{/if}
+	</div>
+</section>
+
+<style>
+	.inspector { container-type: inline-size; grid-template-rows: auto minmax(0, 1fr); height: 100%; }
+	.inspector:not(:has([aria-invalid='true'])) :global(.error-link) { display: none; }
+</style>

@@ -1,0 +1,160 @@
+<script lang="ts">
+	import { onDestroy } from 'svelte';
+	import { Button } from '$hub-ui/ui/button/index.ts';
+	import * as Dialog from '$hub-ui/ui/dialog/index.ts';
+	import * as Field from '$hub-ui/ui/field/index.ts';
+	import type { EditorView } from './editor.client.ts';
+	import { compatible, sameSelection, type Change, type InspectorContext, type MediaKind } from './inspector.client.ts';
+	import type { InspectorAsset } from './inspector.wire.ts';
+
+	let { context, label, kind, value, change }: {
+		context: InspectorContext; label: string; kind: MediaKind; value: string; change: Change;
+	} = $props();
+	const { view, actions } = $derived(context);
+	const id = $props.id();
+	const choices = $derived(compatible(context.library?.assets ?? [], kind, view.asset));
+	const accept = $derived(kind === 'either' ? 'image/*,video/*' : kind + '/*');
+	let fileInput = $state<HTMLInputElement>();
+	let request = $state.raw<{ controller: AbortController; start: EditorView } | null>(null);
+	let local = $state.raw<{ ref: string; url: string; video: boolean } | null>(null);
+	let issue = $state('');
+	let hovering = $state(false);
+	let open = $state(false);
+	let start = $state.raw<EditorView | null>(null);
+	let chosen = $state.raw<InspectorAsset | null>(null);
+	const available = $derived(choices.find((row) => row.id === chosen?.id && row.ref === chosen.ref && row.kind === chosen.kind));
+	const stale = $derived(!start || !sameSelection(start, view) || start.library !== view.library);
+	const current = $derived(choices.find((item) => item.ref === value));
+	const video = $derived(local?.ref === value ? local.video : kind === 'video' || current?.kind === 'video');
+	const url = (ref: string) => '/media/' + ref.slice(6);
+	const source = $derived(local?.ref === value ? local.url : url(value));
+
+	function cancel() {
+		request?.controller.abort();
+		request = null;
+	}
+	function release() {
+		if (local) URL.revokeObjectURL(local.url);
+		local = null;
+	}
+	onDestroy(() => { cancel(); release(); });
+	$effect(() => {
+		if (request && !sameSelection(request.start, view)) cancel();
+		if (local && local.ref !== value) release();
+	});
+
+	async function upload(file?: File) {
+		if (!file || !view.writable) return;
+		cancel();
+		issue = '';
+		if (!accept.split(',').some((pattern) => file.type.startsWith(pattern.slice(0, -1)))) {
+			issue = kind === 'either' ? '그림이나 영상 파일을 고르세요.' : kind === 'video' ? '영상 파일을 고르세요.' : '그림 파일을 고르세요.';
+			return;
+		}
+		const controller = new AbortController();
+		const origin = view;
+		request = { controller, start: origin };
+		try {
+			const ready = await actions.media(file, controller.signal);
+			if (controller.signal.aborted || !sameSelection(origin, actions.current())) return;
+			if (!ready.ok) { issue = ready.message; return; }
+			if (ready.ref === value) return;
+			issue = change(ready.ref);
+			if (!issue) {
+				release();
+				local = { ref: ready.ref, url: URL.createObjectURL(file), video: file.type.startsWith('video/') };
+			}
+		} catch {
+			if (!controller.signal.aborted) issue = '파일을 읽지 못했습니다. 다시 고르세요.';
+		} finally {
+			if (request?.controller === controller) request = null;
+		}
+	}
+	function drop(event: DragEvent) {
+		event.preventDefault();
+		event.stopPropagation();
+		hovering = false;
+		if (!view.writable) return;
+		if (event.dataTransfer?.files.length !== 1) { issue = '파일 한 개를 놓으세요.'; return; }
+		void upload(event.dataTransfer.files[0]);
+	}
+	function toggle(next: boolean) {
+		open = next;
+		if (open) {
+			cancel();
+			start = view;
+			issue = '';
+			chosen = choices.find((row) => row.id === view.asset) ?? current ?? null;
+		}
+	}
+	function confirm() {
+		const now = actions.current();
+		if (!start || !available || stale || !sameSelection(start, now) || start.library !== now.library) return;
+		issue = available.ref === value ? '' : change(available.ref);
+		if (!issue) open = false;
+	}
+</script>
+
+<Field.Field class="gap-2" aria-labelledby={id} data-field-group="media">
+	<Field.Title id={id}>{label}</Field.Title>
+	<input hidden type="file" {accept} disabled={!view.writable} bind:this={fileInput}
+		onchange={(event) => { void upload(event.currentTarget.files?.[0]); event.currentTarget.value = ''; }} />
+	<Button variant="outline" class="h-auto w-full flex-wrap gap-2 border-dashed px-2 py-2 whitespace-normal"
+		disabled={!view.writable} aria-label={label + ' 파일 선택'} data-drop-zone data-hover={hovering}
+		onclick={() => fileInput?.click()} ondragover={(event) => { event.preventDefault(); hovering = true; }}
+		ondragleave={() => hovering = false} ondrop={drop}>
+		{#if value}
+			{#if video}
+				<video class="h-12 w-20 rounded-sm object-contain" src={source} muted playsinline preload="metadata" aria-hidden="true"></video>
+			{:else}
+				<img class="h-12 w-20 rounded-sm object-contain" src={source} alt="" />
+			{/if}
+		{/if}
+		<span class="grid gap-1">파일 선택<span class="text-2xs font-normal text-muted-foreground">여기에 파일 놓기</span></span>
+	</Button>
+	{#if request}
+		<div class="flex items-center justify-between gap-2">
+			<span role="status">파일 확인 중</span>
+			<Button size="sm" variant="outline" onclick={cancel}>취소</Button>
+		</div>
+	{/if}
+	<Dialog.Root bind:open={() => open, toggle}>
+		<Dialog.Trigger class="min-h-8 w-full rounded-md border bg-background font-medium hover:bg-accent focus-visible:ring-2"
+			disabled={!view.writable || !context.library}>애셋 선택</Dialog.Trigger>
+		<Dialog.Content class="max-h-[90dvh] grid-rows-[auto_minmax(0,1fr)_auto] sm:max-w-lg">
+			<Dialog.Header>
+				<Dialog.Title>{label} 애셋 선택</Dialog.Title>
+				<Dialog.Description>이 작업 공간에서 쓸 애셋을 고르세요.</Dialog.Description>
+			</Dialog.Header>
+			<div class="grid min-h-0 grid-cols-2 content-start gap-2 overflow-y-auto p-1">
+				{#each choices as row (row.id)}
+					<button type="button" class="grid content-start gap-1 rounded-md border p-2 text-left hover:bg-accent focus-visible:ring-2 aria-pressed:ring-2 aria-pressed:ring-primary"
+						aria-pressed={row.id === available?.id} disabled={stale} onclick={() => chosen = row}>
+						{#if row.kind === 'video'}
+							<video class="aspect-video w-full object-contain" src={url(row.ref)} muted playsinline preload="metadata" aria-hidden="true"></video>
+						{:else}
+							<img class="aspect-video w-full object-contain" src={url(row.ref)} loading="lazy" alt="" />
+						{/if}
+						<strong>{row.title}</strong>
+						<span class="text-2xs text-muted-foreground">출처 · {row.source}</span>
+						<span class="text-2xs text-muted-foreground">{[row.rights.license, row.rights.note].filter(Boolean).join(' · ')}</span>
+					</button>
+				{:else}
+					<p class="col-span-2 py-3">이 칸에 맞는 애셋이 없습니다.</p>
+				{/each}
+			</div>
+			<div class="grid gap-2">
+				{#if stale || (chosen && !available)}
+					<p role="status">목록이나 편집 중인 칸이 바뀌었습니다. 닫고 다시 고르세요.</p>
+				{:else if issue}
+					<Field.Error>{issue}</Field.Error>
+				{/if}
+				<Dialog.Footer>
+					<Button variant="outline" onclick={() => open = false}>취소</Button>
+					<Button disabled={stale || !available} onclick={confirm}>넣기</Button>
+				</Dialog.Footer>
+			</div>
+		</Dialog.Content>
+	</Dialog.Root>
+	{#if issue && !open}<Field.Error>{issue}</Field.Error>{/if}
+</Field.Field>
