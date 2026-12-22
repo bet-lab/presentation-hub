@@ -122,8 +122,9 @@ export function createExperimentService(hubRoot: string, writer: WriterPorts, po
 			const before = await headOf(tree);
 			try {
 				const saved = await save(tree, before);
-				followSave(name, before, saved.head);
+				// 실패한 저장의 head는 다른 쓰기가 만든 커밋일 수 있어 이력에 넣지 않는다.
 				if (saved.problem) throw new Error(saved.problem);
+				followSave(name, before, saved.head);
 			} catch (error) {
 				failures.set(name, await blockOf(tree) ?? { message: saveFailed, paths: [] });
 				throw error;

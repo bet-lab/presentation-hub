@@ -1,4 +1,5 @@
 /** 허브와 내용 모두 합성 Git이다. 명령, 자동 저장, 반영이 실제로 같은 쓰기 차례를 쓰는지 확인한다. */
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { mkdir, readFile, symlink, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -11,6 +12,21 @@ import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
 import { HUB } from '../helpers/build.ts';
 import { cleanAll } from '../helpers/clean-all.ts';
 import { contentRepo, gitIn } from '../helpers/content-repo.ts';
+
+// 저장 도중에만 생기는 경합을 만든다. 끼울 일이 없으면 실제 저장 그대로다.
+const during = vi.hoisted(() => ({ save: null as null | (() => Promise<void>) }));
+vi.mock('../../src/slices/content-landing/experiment-save.server.ts', async (load) => {
+	const original = await load<typeof import('../../src/slices/content-landing/experiment-save.server.ts')>();
+	return {
+		...original,
+		saveExperiment: ((target, expected, progress, message) => original.saveExperiment(target, expected, async (step, next) => {
+			const intrude = step === 'candidate' ? during.save : null;
+			if (intrude) during.save = null;
+			await intrude?.();
+			await progress?.(step, next);
+		}, message)) satisfies typeof original.saveExperiment
+	};
+});
 
 const origin = 'http://127.0.0.1:3678';
 const name = 'paper';
@@ -360,4 +376,29 @@ it('자동 저장이 막힌 까닭과 경로를 상태에 싣고, 로그에는 �
 	await writeFile(trialFile, 'third\n');
 	await vi.waitFor(() => expect(lines()).toHaveLength(3), { timeout: 20_000 });
 	expect(await server.run('status')).toMatchObject({ blocked: { paths: ['clone/'] } });
+});
+
+it('자동 저장 도중 다른 쓰기가 브랜치를 옮기면 그 커밋을 자동 저장으로 세지 않아 옛 커밋의 저장과 반영을 거절한다', async () => {
+	const { open, repo, liveFile, trialFile, here } = await fixture();
+	const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+	cleanup.push(async () => logged.mockRestore());
+	const server = open({ delayMs: 200 });
+	await server.take();
+	const before = await here();
+	// 자동 저장이 거절된 직후의 명령만 본다. 다음 자동 저장이 이력을 새로 시작하기 전에 같은 차례로 넣는다.
+	const results: Promise<unknown>[] = [];
+	const fromClient = AsyncLocalStorage.snapshot();
+	during.save = async () => {
+		const outside = (await repo.git('commit-tree', name + '^{tree}', '-p', name, '-m', '다른 쓰기')).trim();
+		await repo.git('update-ref', 'refs/heads/' + name, outside);
+		fromClient(() => {
+			results.push(server.land(before).then(({ status }) => status));
+			results.push(server.experiment(request({ ...before, action: 'save' })).then(({ status }) => status));
+		});
+	};
+	await writeFile(trialFile, 'mine\n');
+	await vi.waitFor(() => expect(results).toHaveLength(2), { timeout: 20_000 });
+	expect(await Promise.all(results)).toEqual([409, 409]);
+	expect(await readFile(liveFile, 'utf8')).toBe('before\n');
+	expect(await readFile(trialFile, 'utf8')).toBe('mine\n');
 });
