@@ -65,11 +65,24 @@ export function openTheme(root: string, id: string, checkCheckout: () => void) {
 	return {
 		css: css.text, tokens: tokens?.text,
 		write(plan: { css: string; tokens: string }) {
+			const files = [
+				{ path: tokensPath, before: tokens, after: plan.tokens, expected: tokens },
+				{ path: cssPath, before: css, after: plan.css, expected: css }
+			];
+			/** 결과가 그대로인 입력과 없었던 경로도 계획에 쓴 판과 맞아야 한다. */
+			function verifyInputs() {
+				for (const { path, expected } of files) {
+					const current = snapshot(path);
+					if (current?.text !== expected?.text || (current && expected &&
+						(!sameFile(current.stat, expected.stat) || current.stat.mode !== expected.stat.mode))) {
+						throw new Error(`파일이 바뀌었습니다. ${path}`);
+					}
+				}
+			}
 			verifyFolder();
-			const edits = [
-				{ path: tokensPath, before: tokens, after: plan.tokens },
-				{ path: cssPath, before: css, after: plan.css }
-			].filter(({ before, after }) => before?.text !== after);
+			verifyInputs();
+			const edits = files.filter(({ before, after }) => before?.text !== after);
+			if (!edits.length) return;
 			const scratch = join(folder, '.theme-fill');
 			try {
 				mkdirSync(scratch, { mode: 0o700 });
@@ -91,7 +104,8 @@ export function openTheme(root: string, id: string, checkCheckout: () => void) {
 				for (const edit of installed.reverse()) {
 					verifyStaging();
 					const stat = lstatSync(edit.path, { bigint: true });
-					if (!sameFile(stat, edit.stat) || stat.mtimeNs !== edit.stat.mtimeNs || stat.size !== edit.stat.size) {
+					if (!sameFile(stat, edit.stat) || stat.mode !== edit.stat.mode ||
+						stat.mtimeNs !== edit.stat.mtimeNs || stat.size !== edit.stat.size) {
 						throw new Error(`파일이 바뀌었습니다. ${edit.path}`);
 					}
 					if (edit.backup) renameSync(edit.backup, edit.path);
@@ -118,20 +132,20 @@ export function openTheme(root: string, id: string, checkCheckout: () => void) {
 					const mode = edit.before ? Number(edit.before.stat.mode & 0o777n) : 0o666;
 					const next = stage(`${index}-next`, edit.after, mode, Boolean(edit.before));
 					const backup = edit.before && stage(`${index}-before`, edit.before.text, mode, true);
-					return { ...edit, next, backup };
+					return { edit, next, backup };
 				});
-				for (const edit of ready) {
+				for (const { edit, next, backup } of ready) {
 					verifyStaging();
-					const current = snapshot(edit.path);
-					if (current?.text !== edit.before?.text || (current && edit.before && !sameFile(current.stat, edit.before.stat))) {
-						throw new Error(`파일이 바뀌었습니다. ${edit.path}`);
-					}
-					const stat = lstatSync(edit.next, { bigint: true });
-					if (edit.before) renameSync(edit.next, edit.path);
-					else linkSync(edit.next, edit.path);
-					installed.push({ path: edit.path, stat, backup: edit.backup ?? undefined });
-					if (!edit.before) unlinkSync(edit.next);
+					verifyInputs();
+					const stat = lstatSync(next, { bigint: true });
+					if (edit.before) renameSync(next, edit.path);
+					else linkSync(next, edit.path);
+					installed.push({ path: edit.path, stat, backup: backup ?? undefined });
+					if (!edit.before) unlinkSync(next);
+					edit.expected = { stat, text: edit.after };
 				}
+				verifyStaging();
+				verifyInputs();
 			} catch (error) {
 				try {
 					restore();
