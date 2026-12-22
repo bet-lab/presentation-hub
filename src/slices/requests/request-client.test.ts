@@ -1,0 +1,200 @@
+/** 같은 id를 복제한 덱과 다른 작업 공간, 늦게 도착한 답을 브라우저 경계에서 가른다. */
+import { afterEach, expect, it, vi } from 'vitest';
+import {
+	createRequestClient, formatRequest, requestPath, type RequestJson, type RequestState
+} from './index.ts';
+
+const id = 'ee3c728d-493a-4828-86ae-9865f13a3504';
+const tag = '"' + 'a'.repeat(64) + '"';
+const next = '"' + 'b'.repeat(64) + '"';
+const draft = { deck: 'book', target: { segment: 'first' }, text: '제목을 바꿔 주세요.' };
+const open: RequestJson = { id, at: '2026-12-21T13:45:32Z', target: draft.target, text: draft.text, status: 'open' };
+const done: RequestJson = { ...open, status: 'done', reply: '바꿨습니다.' };
+const row = (deck = 'book', request: RequestJson = open, etag = tag) => ({
+	file: requestPath(deck, id), deck, id, etag, request, raw: formatRequest(request), issues: []
+});
+const list = (requests: unknown[] = [], workspace: string | null = null, writable = true) =>
+	Response.json({ workspace, writable, requests });
+const file = (request: RequestJson, etag = tag, status = 200) => Response.json(request, { status, headers: { etag } });
+const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+function sourceEvents() {
+	const target = new EventTarget();
+	return Object.assign(target, {
+		readyState: 1, close: vi.fn(),
+		notice(value: unknown = { deck: 'book', id }) {
+			target.dispatchEvent(new MessageEvent('requests', { data: JSON.stringify(value) }));
+		}
+	});
+}
+
+function take<T>(replies: T[]) {
+	const reply = replies.shift();
+	if (!reply) throw new Error('준비한 응답보다 많이 호출했습니다.');
+	return reply;
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+function session(send: typeof fetch, workspace: string | null = null, source = sourceEvents()) {
+	const states: RequestState[] = [];
+	const request = vi.fn(send);
+	const client = createRequestClient({
+		workspace, base: '/hub', source, request, publish: (state) => states.push(state)
+	});
+	return { client, request, source, states, state: () => states[states.length - 1] };
+}
+
+it('구독과 재연결 때 최신 목록을 읽고, 같은 id를 가진 다른 덱의 행을 유지한다', async () => {
+	const replies = [list([row(), row('copy')]), list([row('book', done, next), row('copy')]), list([row('book', done, next)], null, false)];
+	const { client, source, request, state } = session(async () => take(replies));
+	client.start();
+	client.start();
+	expect(state().loading).toBe(true);
+	await tick();
+	const copy = state().requests[1];
+	expect(request.mock.calls[0][0]).toBe('/hub/api/requests');
+	for (const type of ['build', 'library', 'decks']) source.dispatchEvent(new Event(type));
+	source.notice({ id: 'wrong', deck: 'book' });
+	expect(request).toHaveBeenCalledTimes(1);
+	source.notice();
+	source.notice();
+	await tick();
+	expect(request).toHaveBeenCalledTimes(2);
+	expect(state().requests[0].request).toEqual(done);
+	expect(state().requests[1]).toBe(copy);
+	source.dispatchEvent(new Event('error'));
+	expect(state()).toMatchObject({ disconnected: true, writable: true });
+	source.dispatchEvent(new Event('open'));
+	await tick();
+	expect(state()).toMatchObject({ disconnected: false, writable: false, requests: [{ request: done }] });
+	client.dispose();
+	source.notice();
+	source.dispatchEvent(new Event('open'));
+	await tick();
+	expect(request).toHaveBeenCalledTimes(3);
+	expect(source.close).not.toHaveBeenCalled();
+});
+
+it('최신 알림 뒤에 끝난 첫 읽기와 다른 사본으로 전환한 뒤의 읽기를 버린다', async () => {
+	const first = Promise.withResolvers<Response>();
+	const late = Promise.withResolvers<Response>();
+	const replies = [first.promise, Promise.resolve(list([row('book', done, next)], 'paper')), late.promise];
+	const { client, request, source, states, state } = session(async () => take(replies), 'paper');
+	client.start();
+	source.notice();
+	await tick();
+	first.resolve(list([row()], 'paper'));
+	await tick();
+	expect(request.mock.calls[0][0]).toBe('/hub/api/w/paper/requests');
+	expect(state().requests[0]).toMatchObject({ workspace: 'paper', request: done });
+	const pending = client.refresh();
+	client.dispose();
+	const count = states.length;
+	late.resolve(list([row()], 'paper'));
+	await pending;
+	expect(states).toHaveLength(count);
+	expect(request.mock.calls[2][1]?.signal?.aborted).toBe(true);
+});
+
+it('직접 연 구독은 한 번만 닫고, 연결이 돌아오면 첫 읽기와 연결 사이에 빠진 요청을 채운다', async () => {
+	const events = sourceEvents();
+	const urls: string[] = [];
+	vi.stubGlobal('EventSource', function openEvents(url: string) { urls.push(url); return events; });
+	const publish = vi.fn();
+	const request = vi.fn<typeof fetch>().mockResolvedValueOnce(list([], 'paper')).mockResolvedValueOnce(list([row()], 'paper'));
+	const client = createRequestClient({ workspace: 'paper', request, publish });
+	client.start();
+	await tick();
+	events.dispatchEvent(new Event('open'));
+	await tick();
+	expect(urls).toEqual(['/w/paper/events']);
+	expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({ requests: [expect.objectContaining({ request: open })] }));
+	client.dispose();
+	client.dispose();
+	expect(events.close).toHaveBeenCalledTimes(1);
+});
+
+it('읽을 수 없는 줄의 원문과 대상 소실 진단을 보존하고 잘못된 목록으로 정상 판을 덮지 않는다', async () => {
+	const issue = { file: row().file, rule: 'request-target', path: '/target', message: '없는 제목' };
+	const bad = { file: 'library/requests/bad.json', deck: null, id: null, raw: '{', request: null, etag: tag };
+	const initial = [{ ...row(), issues: [issue] }, { ...bad, issues: [{ ...issue, file: bad.file }] }];
+	const replies = [list(initial), list([row()], 'paper'), list([{ ...row(), etag: 'W/' + tag }]),
+		list([{ ...row(), request: done }]), list([row(), row()]), list([row()])];
+	const { client, state } = session(async () => take(replies));
+	await client.refresh();
+	const before = state().requests;
+	expect(before).toMatchObject(initial);
+	for (let i = 0; i < 4; i++) {
+		await client.refresh();
+		expect(state().requests).toBe(before);
+		expect(state().error).toBeTruthy();
+		expect(state().writable).toBe(false);
+	}
+	await client.refresh();
+	expect(state()).toMatchObject({ error: null, writable: true, requests: [{ request: open, issues: [] }] });
+});
+
+it('작업 공간과 파일 경로를 고정하고 412 뒤에는 새 태그와 답만 읽는다', async () => {
+	const replies = [list([row()], 'paper'), Response.json({ message: '다른 답이 먼저 도착했습니다.' }, { status: 412 }),
+		list([row('book', done, next)], 'paper'), file(done, next)];
+	const { client, state, request } = session(async () => take(replies), 'paper');
+	await client.refresh();
+	const selected = state().requests[0];
+	const patch = { status: 'done' as const, reply: '쓰던 답' };
+	expect((await client.update({ ...selected, workspace: null }, patch)).ok).toBe(false);
+	expect((await client.update({ ...selected, deck: 'copy' }, patch)).ok).toBe(false);
+	expect(request).toHaveBeenCalledTimes(1);
+	expect(await client.update(selected, patch)).toMatchObject({ ok: false, status: 412, unknown: false });
+	const [url, options] = request.mock.calls[1];
+	expect(url).toBe('/hub/api/w/paper/requests/decks/book/' + id);
+	expect(options?.method).toBe('PUT');
+	expect(new Headers(options?.headers).get('if-match')).toBe(tag);
+	expect(JSON.parse(String(options?.body))).toEqual(patch);
+	expect(patch.reply).toBe('쓰던 답');
+	expect(state().requests[0]).toMatchObject({ etag: next, request: done });
+	expect(await client.read({ deck: 'book', id })).toEqual({ ok: true, request: done, etag: next });
+	expect(request).toHaveBeenCalledTimes(4);
+});
+
+it.each([null, 'W/' + tag, '*', '"short"'])('개별 GET에서 강한 태그가 없으면 응답을 거절한다 (%s)', async (etag) => {
+	const { client } = session(async () => Response.json(done, { headers: etag ? { etag } : {} }));
+	expect((await client.read({ deck: 'book', id })).ok).toBe(false);
+});
+
+it('다른 id와 중복 키, 깨진 UTF-8을 정상 요청으로 읽지 않는다', async () => {
+	const replies = [file({ ...open, id: '9a4e79b1-6065-49f0-8ef1-40492596ad74' }),
+		new Response(formatRequest(open).replace('"text"', '"te\\u0078t":"다른 글","text"'), { headers: { etag: tag } }),
+		new Response(new Uint8Array([255]), { headers: { etag: tag } })];
+	const { client } = session(async () => take(replies));
+	for (let i = 0; i < 3; i++) expect((await client.read({ deck: 'book', id })).ok).toBe(false);
+});
+
+it('읽기 전용과 저장 도중 인계된 사본에서는 쓰기를 막는다', async () => {
+	const replies = [list([], null, false), list(), Response.json({ message: '인계된 사본입니다.' }, { status: 403 })];
+	const { client, state, request } = session(async () => take(replies));
+	await client.refresh();
+	expect((await client.create(draft)).ok).toBe(false);
+	await client.refresh();
+	expect(await client.create(draft)).toMatchObject({ ok: false, status: 403, unknown: false });
+	expect(state().writable).toBe(false);
+	expect((await client.create(draft)).ok).toBe(false);
+	expect(request).toHaveBeenCalledTimes(3);
+});
+
+it.each(['분실', '불명', '태그 누락', '다른 글'])('새 요청 저장 결과가 %s이어도 POST를 되풀이하지 않는다', async (problem) => {
+	const body = { ...draft };
+	const { client, request, state } = session(async (_, init) => {
+		if (init?.method !== 'POST') return list();
+		if (problem === '분실') throw new TypeError('offline');
+		if (problem === '불명') return Response.json({ message: '확인 필요' }, { status: 503 });
+		if (problem === '태그 누락') return Response.json(open, { status: 201 });
+		return file({ ...open, text: '다른 글' }, tag, 201);
+	});
+	await client.refresh();
+	expect(await client.create(body)).toMatchObject({ ok: false, unknown: true });
+	expect(body).toEqual(draft);
+	await client.refresh();
+	expect(state().requests).toEqual([]);
+	expect(request.mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(1);
+});

@@ -6,3 +6,7 @@ export {
 	type RequestResult, type RequestScopeJson, type RequestTargetJson
 } from './request.wire.ts';
 export type { RequestTargetPorts } from './ports.ts';
+export {
+	createRequestClient, type RequestClient, type RequestClientOptions, type RequestState, type RequestRow,
+	type RequestDraft, type RequestChange, type RequestOutcome
+} from './request.client.ts';
