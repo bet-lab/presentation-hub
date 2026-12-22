@@ -228,7 +228,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 	const writes = createWriteService<CheckedCandidate>({ hubRoot, contentRoot }, {
 		readCheckout,
 		firstBuild: (): Promise<void> => live.read(async (active) => { await active.generations.current(); }),
-		validate: (commit) => validateWriteCandidate(candidate(commit)),
+		validate: (commit, referenceBase) => validateWriteCandidate(candidate(commit), referenceBase),
 		sync: syncPorts(env, { contentRoot, hubRoot }),
 		verifyReferenceMedia: (root, plan) => verifyReferenceMedia(root, plan, readCheckout),
 		library: {

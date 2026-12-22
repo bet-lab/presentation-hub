@@ -19,7 +19,7 @@ import { transferBlocked, transferDisabled, transferInTurn, transferRequest, tra
 import { collectInTurn, collectRequest, type VerifyReferenceMedia } from './collect-service.server.ts';
 import { createLibraryService } from './library-service.server.ts';
 import { rejectedThemeReview } from './theme-service.server.ts';
-import type { LibraryPorts, WritePorts as BaseWritePorts } from './ports.ts';
+import type { LibraryPorts, ValidateWrite, WritePorts as BaseWritePorts } from './ports.ts';
 import { prepareWriter, type WriterCheckout } from './writer-guard.server.ts';
 import { openWriteTransaction, type WriteTransaction } from './transaction.server.ts';
 import type { WriteReport } from './write.wire.ts';
@@ -192,9 +192,9 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 	};
 
 	/** 후보 검사 중 예외도 확인 실패다. 실패 원문에 포함될 수 있는 파일 내용이나 경로를 내보내지 않는다. */
-	const validate = async (commit: string) => {
+	const validate: ValidateWrite = async (commit, referenceBase) => {
 		try {
-			return await ports.validate(commit);
+			return await ports.validate(commit, referenceBase);
 		} catch {
 			return false;
 		}

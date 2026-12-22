@@ -63,6 +63,18 @@ export function readHubTokens(file: string, raw: unknown) {
 	return parse(file, hubTokens, raw);
 }
 
+const target = v.object({ item: source.entries.item, piece: source.entries.piece });
+
+/** 미완성 메타에서도 읽을 수 있는 출처는 원래 번호로 대조한다. 이 결과로 테마를 열거나 저장하지 않는다. */
+export function readableSources(raw: unknown) {
+	const list = v.safeParse(v.object({ sources: v.array(v.unknown()) }), raw);
+	if (!list.success) return [];
+	return list.output.sources.map((entry) => {
+		const parsed = v.safeParse(target, entry);
+		return parsed.success ? parsed.output : null;
+	});
+}
+
 /** 기본 테마와 메타가 없던 내용 테마는 읽을 때 파일을 만들지 않는다. */
 export function legacyTheme(id: string): ThemeMeta {
 	return { v: 1, id, name: id, status: 'adopted', sources: [], reinterpret: [] };

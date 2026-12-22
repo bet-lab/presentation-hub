@@ -17,6 +17,7 @@ import type { WriteReport } from './write.wire.ts';
 
 type ReadTarget = { path: string | null | CanvasTarget; themes: boolean };
 type Catalog = { library: LibraryFile[]; themes: LibraryFile[]; decks: LibraryFile[] };
+type Folder = { library: LibraryFile[]; root: string; decks: LibraryFile[] };
 type Opening = { tx: WriteTransaction; writer: WriterCheckout } | null | undefined;
 type Turn = (tx: WriteTransaction, live: WriterCheckout) => Promise<Response>;
 type Service = {
@@ -44,7 +45,7 @@ function rejected(result: Extract<LibraryResult<unknown>, { ok: false }>) {
 }
 
 /** 항목·묶음·테마의 쓰인 곳은 목록에만 싣고 개별 파일은 태그에 대응하는 원문만 보낸다. */
-function present(ports: LibraryPorts, files: Catalog, target: ReadTarget, writable: boolean) {
+async function present(ports: LibraryPorts, files: Catalog | Folder, target: ReadTarget, writable: boolean) {
 	const { path } = target;
 	const catalog = ports.read(files.library);
 	if (!catalog.ok && !target.themes) return rejected(catalog);
@@ -60,12 +61,18 @@ function present(ports: LibraryPorts, files: Catalog, target: ReadTarget, writab
 	}
 
 	const decks = deckThemes(files.decks, ports.themes);
-	const result = ports.themes.read([...files.library, ...files.themes], data?.items, decks);
+	const result = 'root' in files
+		? await ports.themes.readAt(files.root, files.library, data?.items, decks)
+		: ports.themes.read([...files.library, ...files.themes], data?.items, decks);
 	const { issues, usage, reasons } = result;
 	if (path) {
 		const row = result.themes.find((theme) => theme.path === path);
 		if (row) return serveTheme(row);
-		return issues.some((issue) => issue.file === path) ? rejected({ ok: false, issues }) : missing();
+		// 폴더나 파일이 링크라서 읽지 못한 테마도 진단한다. 다른 id의 오류는 무관하다.
+		const folder = path.slice(0, path.lastIndexOf('/'));
+		const broken = issues.some(({ file }) => file === path ||
+			('root' in files && (file === folder || file.startsWith(folder + '/'))));
+		return broken ? rejected({ ok: false, issues }) : missing();
 	}
 	const themes = result.themes.map(({ meta }) => meta);
 	const body = target.themes
@@ -77,10 +84,8 @@ function present(ports: LibraryPorts, files: Catalog, target: ReadTarget, writab
 async function fromFolder(ports: LibraryPorts, root: string, target: ReadTarget) {
 	const files = await ports.folder(root);
 	if (!files.ok) return rejected(files);
-	const themes = target.themes || !target.path ? await ports.themes.folder(root) : null;
-	if (themes && !themes.ok) return rejected(themes);
 	const decks = target.path ? [] : await deckFiles(root);
-	return present(ports, { library: files.value, themes: themes?.value ?? [], decks }, target, false);
+	return present(ports, { library: files.value, root, decks }, target, false);
 }
 
 async function committed(writer: WriterCheckout, head: string, target: ReadTarget): Promise<Catalog> {
@@ -162,20 +167,27 @@ export function createLibraryService(o: Service) {
 				if (current.problem) return paused();
 			}
 			// 다른 파일만 먼저 저장했으면 그 커밋의 까닭·묶음·진술로 다시 검사한다.
-			const files = await committed(writer, current.head, { themes, path });
+			const files = await readCatalogFiles(await bindCheckout(writer), current.head);
 			const source = (themes ? files.themes : files.library).find((file) => file.path === path);
 			const expected = themes ? themeTag(path, source?.bytes) : source && fileTag(source.bytes);
 			if (input.tag !== expected) return stale();
+			const before = [...files.library, ...files.themes];
 			const result = themes && target.id
-				? ports.themes.edit([...files.library, ...files.themes], target.id, input.bytes)
+				? ports.themes.edit(before, target.id, input.bytes)
 				: ports.edit(files.library, path, input.bytes);
 			if (!result.ok) return rejected(result);
 			if (result.value.path !== path) return invalid();
 			const report = await tx.save({
 				expected: current.head, changes: [{ path, bytes: result.value.bytes }],
 				message: (themes ? '테마 판정과 상태 저장 ' : target.collection === 'items' ? '참고 항목 판정과 즐겨찾기 저장 ' : '취향 진술 저장 ') + target.id,
-				validate: o.validate
+				validate: themes ? o.validate : (commit) => o.validate(commit, before)
 			});
+			// 거절 사유도 처음 고정한 판과 저장하려던 원문으로만 재현한다.
+			if (!themes && report.problem === 'invalid') {
+				const after = before.map((file) => file.path === path ? result.value : file);
+				const issues = ports.themes.introduced(before, after);
+				if (issues.length) return rejected({ ok: false, issues });
+			}
 			const response = o.complete(current.head, report, name);
 			if (response.ok) {
 				if (name === undefined) ports.changed();

@@ -3,7 +3,7 @@ import { lstat, readdir, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import { bindCheckout, type WriteTarget } from './checkout.server.ts';
 import { readCatalogFiles } from './committed-files.server.ts';
-import type { LibraryFile, LibraryResult, SourceIssue, ThemePorts } from './ports.ts';
+import type { LibraryFile, LibraryResult, ReferenceBase, SourceIssue, ThemePorts } from './ports.ts';
 import { regularFile } from './worktree.server.ts';
 import { decode, fileTag, responseHeaders } from './write-request.server.ts';
 import { uniqueLibraryFields } from './write-request.wire.ts';
@@ -33,11 +33,14 @@ export async function rejectedThemeReview(writer: WriteTarget, commit: string, p
 
 /** 항목 검사 오류는 매체 검사로 보낸다. 반영 거절에는 파일과 칸만 전하고 원문은 싣지 않는다. */
 export async function themeIssues(
-	ports: ThemePorts, root: string, source: LibraryResult<LibraryFile[]>, known: SourceIssue[], report?: (issue: string) => void
+	ports: ThemePorts, root: string, source: LibraryResult<LibraryFile[]>, known: SourceIssue[], report?: (issue: string) => void,
+	referenceBase?: ReferenceBase
 ): Promise<SourceIssue[]> {
 	if (!source.ok) return [];
 	const folder = await ports.folder(root);
-	const issues = folder.ok ? ports.read([...source.value, ...folder.value]).issues : folder.issues;
+	const files = folder.ok ? [...source.value, ...folder.value] : [];
+	const issues = !folder.ok ? folder.issues : referenceBase
+		? ports.introduced(referenceBase, files) : ports.read(files).issues;
 	const extra = issues.filter(({ file, path, rule }) =>
 		!known.some((problem) => problem.file === file && problem.path === path && problem.rule === rule));
 	for (const { file, path, rule } of extra) {

@@ -8,7 +8,7 @@ import { decodeLibraryJson } from '../../src/slices/references/index.server.ts';
 import { checkReference, formatReference, parseReference } from '../../src/slices/requests/index.ts';
 import { themePath, themeUsage, type ThemeMeta } from '../../src/slices/themes/index.ts';
 import {
-	editTheme, readThemeFolder, readThemes, readThemesAt, type ThemeFile, type ThemeResult
+	editTheme, introducedThemeIssues, readThemeFolder, readThemes, readThemesAt, type ThemeFile, type ThemeResult
 } from '../../src/slices/themes/index.server.ts';
 import { FIXTURE_CONTENT, HUB, tempDir } from '../helpers/build.ts';
 
@@ -143,6 +143,30 @@ it.each([
 	expect(editTheme(result, id, bytes('{"status":"adopted"}'), decodeLibraryJson).ok).toBe(false);
 });
 
+it('이전 판과 파일·칸·규칙이 같아도 진술의 잘못된 근거가 바뀌면 새 오류다', () => {
+	const name = 'library/statements/test.json';
+	const entry = (from: string) => [...library, file(name, {
+		id: 'test', v: 1, text: '축을 먼저 읽는다', basis: 'guess', from, state: 'open'
+	})];
+	const before = entry('theme:missing');
+	const after = entry('theme:another');
+	expect(readThemes(before, ports).issues).toEqual(readThemes(after, ports).issues);
+	expect(introducedThemeIssues(before, entry('theme:missing'), ports)).toEqual([]);
+	expect(introducedThemeIssues(before, after, ports)).toMatchObject([
+		{ file: name, path: '/from', rule: 'missing-theme' }
+	]);
+});
+
+it('아직 CSS가 없는 메타의 다른 칸이 깨져 있어도 이번에 끊긴 출처만 짚는다', () => {
+	const draft = file('themes/draft/theme.json', {
+		...meta, id: 'draft', sources: [{}, { item: site, took: '간격' }]
+	});
+	const item = library.find(({ path }) => path === 'library/items/' + site + '.json');
+	if (!item) throw new Error('참고 사이트 원문이 필요하다');
+	expect(introducedThemeIssues([draft, item], [draft], ports))
+		.toMatchObject([{ file: draft.path, path: '/sources/1/item', rule: 'theme-source' }]);
+});
+
 it('순환 계보와 끊긴 계보에 매달린 행을 제외한다. 입력 순서는 판정에 영향을 주지 않는다', () => {
 	const files = [
 		...library, ...theme('a', { derivedFrom: 'b' }), ...theme('b', { derivedFrom: 'c' }),
@@ -227,7 +251,18 @@ it('중복 경로와 중복 JSON 키, 잘못된 UTF-8, 빈 파일을 부재로 �
 		.toMatchObject([{ file: tokens, rule: 'duplicate-key' }]);
 });
 
+it('테마 뿌리의 안내 파일과 숨김·초안 폴더는 목록에서 뺀다. 유효한 이름 아래의 메타는 계속 검사한다', () => {
+	const ignored = ['README.md', '.DS_Store', '.gitkeep', '_draft/theme.css', '_draft/theme.json', '.work/theme.json'];
+	const files = [...library, ...theme(id), ...ignored.map((name) => file('themes/' + name, {}))];
+	const valid = readThemes(files, ports);
+	expect(valid.issues).toEqual([]);
+	expect(valid.themes.map((row) => row.meta.id)).toEqual(['default', id]);
+	expect(readThemes([...files, css('draft'), file('themes/draft/theme.json', {})], ports).issues)
+		.toContainEqual(expect.objectContaining({ file: 'themes/draft/theme.json', rule: 'theme-format' }));
+});
+
 it.each([
+	'themes/theme.json', 'themes/theme.css', 'themes/_draft/../theme.json', 'themes/.work/../theme.css',
 	'themes/../theme.json', 'themes/bad--x--y/theme.css', 'themes/a/b/theme.json', 'themes/a/Theme.json',
 	'themes/a\\b/theme.css', 'themes/default/theme.json', 'themes/default/theme.css', '/themes/a/theme.json',
 	'themes/only-meta/theme.json'
@@ -250,9 +285,11 @@ it('디스크의 링크는 따라가지 않는다. 읽지 못한 파일이 있�
 		await link(target, join(tmp.dir, 'themes/shared/theme.json'));
 		await symlink(target, join(tmp.dir, 'themes/linked/theme.json'));
 		await symlink(join(tmp.dir, 'themes/good'), join(tmp.dir, 'themes/alias'));
+		await symlink(target, join(tmp.dir, 'themes/README.md'));
+		await symlink(join(tmp.dir, 'themes/good'), join(tmp.dir, 'themes/_draft'));
 		const result = await readThemesAt(tmp.dir, ports);
 		expect(result.issues.map((problem) => problem.file)).toEqual([
-			'themes/alias', 'themes/linked/theme.json', 'themes/shared/theme.json'
+			'themes/README.md', 'themes/_draft', 'themes/alias', 'themes/linked/theme.json', 'themes/shared/theme.json'
 		]);
 		expect(result.themes.map((row) => row.meta.id)).toEqual(['default', 'good']);
 		expect((await readThemeFolder(tmp.dir)).ok).toBe(false);

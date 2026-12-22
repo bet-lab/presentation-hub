@@ -1,5 +1,5 @@
 /** 같은 쓰기 큐에서 고정한 후보 전체를 검사한다. 라이브와 인덱스는 건드리지 않는다. */
-export type ValidateWrite = (commit: string) => Promise<boolean>;
+export type ValidateWrite = (commit: string, referenceBase?: ReferenceBase) => Promise<boolean>;
 
 /** 조립부가 라이브 판정과 후보 검사를 연결한다. 다른 작업 공간을 고르는 포트는 없다. */
 export type WritePorts = {
@@ -11,6 +11,8 @@ export type WritePorts = {
 export type LibraryFile = { path: string; bytes: Uint8Array };
 export type MediaFile = { path: string; bytes: Uint8Array; mode: string };
 export type SourceIssue = { file: string; path: string; rule: string; message: string };
+/** 참고 한 파일을 고칠 때만 같은 큐에서 읽은 기준 판과 격리한 후보의 출처를 대조한다. */
+export type ReferenceBase = readonly LibraryFile[];
 export type LibraryResult<T> = { ok: true; value: T } | {
 	ok: false; issues: SourceIssue[];
 };
@@ -22,12 +24,14 @@ type ThemeRow = {
 	path: string;
 	bytes: Uint8Array | null;
 };
+type ThemeView = { themes: ThemeRow[]; issues: SourceIssue[]; reasons: JsonValue; usage: JsonValue };
+type UsageInputs = [items?: readonly { id: string; from?: string }[], decks?: readonly { id: string; theme: string }[]];
 export type ThemePorts = {
 	path(id: string): string | null;
 	folder(root: string): Promise<LibraryResult<LibraryFile[]>>;
-	read(
-		files: readonly LibraryFile[], items?: readonly { id: string; from?: string }[], decks?: readonly { id: string; theme: string }[]
-	): { themes: ThemeRow[]; issues: SourceIssue[]; reasons: JsonValue; usage: JsonValue };
+	read(files: readonly LibraryFile[], ...usage: UsageInputs): ThemeView;
+	introduced(before: ReferenceBase, after: readonly LibraryFile[]): SourceIssue[];
+	readAt(root: string, library: LibraryFile[], ...usage: UsageInputs): Promise<ThemeView>;
 	edit(files: readonly LibraryFile[], id: string, patch: Uint8Array): LibraryResult<LibraryFile>;
 };
 export type LibraryPorts = {
