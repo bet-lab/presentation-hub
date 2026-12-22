@@ -39,7 +39,7 @@ export async function bindExperiment(target: WriterCheckout): Promise<Checkout> 
 	return site;
 }
 
-/** prepare는 새 작업 사본에 의존성을 설치한다. resolving은 손상된 기록을 충돌 해결 중으로 세지 않고 실패해야 한다. */
+/** prepare는 새 작업 사본에 의존성을 설치하고 설치하지 못하면 false를 준다. resolving은 손상된 기록을 충돌 해결 중으로 세지 않고 실패해야 한다. */
 export type ExperimentOwnerPorts = WriterPorts & {
 	prepare(root: string): Promise<boolean>;
 	resolving(tree: WriterCheckout): Promise<boolean>;
@@ -303,7 +303,8 @@ export function createExperimentOwner(hubRoot: string, ports: ExperimentOwnerPor
 			const owner = raw === encoded(live, site, 'files', origin) ? 'files' : raw === encoded(live, site, 'hub', origin) ? 'hub' : null;
 			if (!owner && raw !== encoded(live, site, head.text, origin)) return { message: problem };
 			if (!owner && origin && (!request || head.text !== origin.commit.text)) {
-				return { message: '준비 중인 실험입니다. 처음 받은 커밋으로 다시 여세요.' };
+				return { message: '준비 중인 실험입니다. 공유 실험은 같은 이름의 hub try로, 동기화 충돌은 hub sync로, ' +
+					'보관본은 처음 실행한 hub restore 명령으로 다시 여세요.' };
 			}
 			if (!owner && !take) return { message: '준비 중인 실험입니다. 같은 이름으로 hub try를 다시 실행하세요.' };
 			if (owner && origin && origin.commit.text !== head.text && !await advances(site, origin.commit, head)) {
@@ -371,7 +372,8 @@ export function createExperimentOwner(hubRoot: string, ports: ExperimentOwnerPor
 					};
 					if (origin) await excludeLocalOutputs(site, preflight);
 					else preflight();
-					if (!await ports.prepare(root)) return { message: problem };
+					// 받은 커밋은 편집 도중의 원문일 수 있다. 설치되지 않아도 열어야 그 사본에서 고칠 수 있다.
+					if (!await ports.prepare(root) && !origin) return { message: problem };
 				}
 				await unique(live, root, name);
 				await recheckWriter(permitted);

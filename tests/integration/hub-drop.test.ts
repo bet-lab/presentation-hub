@@ -104,7 +104,9 @@ it('명령 판·출처·중복 필드·소유권·확인한 내용과 공유 커
 	expect((await preview(hub)).preview.owner).toBe('hub');
 	expect((await post(hub, { ...query, checkout: { ...checkout, commit } })).status).toBe(409);
 	await cli(hub, dir, 'try', name);
-	expect((await post(hub, { action: 'restore', ref, commit })).status).toBe(409);
+	const again = await post(hub, { action: 'restore', ref, commit });
+	expect(again.status).toBe(409);
+	expect(await again.json()).toMatchObject({ code: 'exists', message: expect.stringContaining(root + '에서 hub status') });
 	const restored = await preview(hub);
 	expect(restored.preview.owner).toBe('files');
 	await cli(hub, dir, 'drop', name, '--confirm', restored.preview.token, '--delete-remote', checkout.commit);

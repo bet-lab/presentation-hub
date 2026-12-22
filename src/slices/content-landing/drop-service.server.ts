@@ -3,7 +3,8 @@ import { gitText } from '../../platform/git.server.ts';
 import { bindCheckout, readHead } from './checkout.server.ts';
 import { commandRepositoryId } from './command-checkout.server.ts';
 import {
-	DROP_REQUEST_BYTES, DROP_RESPONSE_BYTES, readDropCommand, readDropCommandResponse, type DropCommandJson, type DropCommandResponseJson
+	DROP_REQUEST_BYTES, DROP_RESPONSE_BYTES, dropRef, readDropCommand, readDropCommandResponse,
+	type DropCommandJson, type DropCommandResponseJson
 } from './command-drop.wire.ts';
 import {
 	dropExperiment, dropPending, inspectDrop, nestedFolder, pendingReason, protectedDropRefs, readDropArchive, restoreDrop,
@@ -82,6 +83,12 @@ export async function dropInTurn(target: SyncTarget, command: DropCommandJson, e
 			const tree = await restoreDrop(live, ref, commit, experiments);
 			return reply({ state: 'restored', name: tree.name, commit });
 		} catch {
+			const name = dropRef(ref)?.name;
+			const open = name && await experiments.byName(live, name);
+			if (open && !('message' in open)) {
+				return reject('exists', `이름이 ${name}인 실험이 이미 열려 있어 덮지 않았습니다. ` + (open.owner === 'files'
+					? `작업 사본 ${open.root}에서 hub status로 확인하고 이어서 편집하세요.` : `hub try ${name} 명령으로 이어받으세요.`));
+			}
 			return reject('archive', '보관 이름과 커밋, 같은 이름의 작업 사본을 확인하세요.');
 		}
 	}

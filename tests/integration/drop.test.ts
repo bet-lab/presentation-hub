@@ -10,8 +10,9 @@ import {
 	type DropPorts
 } from '../../src/slices/content-landing/drop.server.ts';
 import { createExperimentOwner, prepareWriter } from '../../src/slices/content-landing/index.server.ts';
+import { ensureInstalled } from '../../src/slices/stage-build/index.server.ts';
 import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
-import { HUB, tempDir } from '../helpers/build.ts';
+import { HUB, quietLog, tempDir } from '../helpers/build.ts';
 
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -422,4 +423,35 @@ it('관리 등록이 없는 작업 공간에는 새 표시를 설치하지 않�
 	await expect(readFile(marker)).rejects.toMatchObject({ code: 'ENOENT' });
 	expect(await readFile(join(tree.root, 'deck'), 'utf8')).toBe('처음');
 	expect(events).toEqual([]);
+});
+
+it.each([
+	['닫지 않은 선언', '{"half":'],
+	['잠금 파일과 다른 선언', JSON.stringify({ private: true, dependencies: { 'd3-interpolate': '3.0.1' } })]
+])('편집 도중의 package.json(%s)도 원문 그대로 되살려 이어받고 다시 복원해도 그 뒤의 편집을 덮지 않는다', async (_, manifest) => {
+	vi.stubEnv('pnpm_config_offline', 'true');
+	const { hubRoot, tree, live, name, ports, inspect, drop } = await setup();
+	const file = join(tree.root, 'package.json');
+	await copyFile(join(HUB, 'examples/content/pnpm-lock.yaml'), join(tree.root, 'pnpm-lock.yaml'));
+	await writeFile(file, manifest);
+	const { ref, commit } = await drop((await inspect()).token);
+	const installs: boolean[] = [];
+	const owner = createExperimentOwner(hubRoot, {
+		readCheckout, resolving: async () => false,
+		prepare: async (root) => {
+			const installed = (await ensureInstalled(root, root, quietLog, true)) === null;
+			installs.push(installed);
+			return installed;
+		}
+	});
+	const restore = () => inWriteQueue(() => restoreDrop(live, ref, commit, { ...ports, createShared: owner.createShared }));
+	expect((await restore()).owner).toBe('hub');
+	expect(installs).toEqual([false]);
+	expect(await readFile(file, 'utf8')).toBe(manifest);
+	expect(await gitText(tree.root, ['status', '--porcelain'])).toBe('');
+	expect(await inWriteQueue(() => owner.take(live, name))).toMatchObject({ name, owner: 'files' });
+	await writeFile(file, '{"private":true}');
+	await expect(restore()).rejects.toThrow();
+	expect(await readFile(file, 'utf8')).toBe('{"private":true}');
+	expect((await inspect()).changes).toEqual(['package.json']);
 });
