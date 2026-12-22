@@ -46,6 +46,8 @@ type Entry = {
 	retryOnBuild?: boolean;
 };
 const checking = (input: string): BakeStatusJson => ({ state: 'checking', input, different: [] });
+// 동시에 다시 읽은 덱들이 서로 다른 I/O 차례에 끝날 때 목록 전체를 그때마다 청하지 않게 한다.
+const INPUT_NOTICE_MS = 50;
 
 /** 라이브 한 곳에만 감시·큐·판정을 둔다. 작업 공간은 세대 풀만 쓴다. */
 export function createLiveBakes(o: Options) {
@@ -71,20 +73,28 @@ export function createLiveBakes(o: Options) {
 	// 처음 읽는 도중에는 빠진 매체의 역색인이 아직 없다. 그동안 들어온 변경도 게시 전에 대조한다.
 	const observations = new Set<Set<string>>();
 	let notified = false;
+	let inputNotice: ReturnType<typeof setTimeout> | undefined;
 	const notice = (): Notice => ({ event: 'decks', data: { revision } });
-	const changed = () => {
+	const flushNotice = () => {
+		clearTimeout(inputNotice);
+		inputNotice = undefined;
+		if (closed || notified) return;
+		notified = true;
+		queueMicrotask(() => {
+			notified = false;
+			if (paused) rescan = true;
+			else if (!closed) o.publish(notice());
+		});
+	};
+	const changed = (deferInputNotice = false) => {
 		if (closed) return;
 		if (paused) {
 			rescan = true;
 			return;
 		}
 		revision = randomUUID();
-		if (notified) return;
-		notified = true;
-		queueMicrotask(() => {
-			notified = false;
-			if (!closed) o.publish(notice());
-		});
+		if (!deferInputNotice) flushNotice();
+		else if (!notified) inputNotice ??= setTimeout(flushNotice, INPUT_NOTICE_MS).unref();
 	};
 	const track = (work: Promise<void>) => {
 		pending.add(work);
@@ -189,7 +199,7 @@ export function createLiveBakes(o: Options) {
 	const queue = createBakeQueue({ run, onError: failure });
 
 	/** 같은 덱은 앞서 읽기 시작한 결과도 폐기한다. 다른 덱의 저장·실패는 이 덱의 대기 시간을 다시 시작하지 않는다. */
-	function refresh(id: string): Promise<void> {
+	function refresh(id: string, batch = false): Promise<void> {
 		if (closed) return Promise.resolve();
 		queue.cancel(id);
 		const old = entries.get(id);
@@ -212,11 +222,12 @@ export function createLiveBakes(o: Options) {
 			if (closed || reading.get(id) !== work) return;
 			if (stamp !== deckStamp(contentRoot, id) || current.lastBuild !== latest.lastBuild ||
 				source?.media.some((hash) => observed.has(hash))) {
-				void refresh(id);
+				void refresh(id, batch);
 				return;
 			}
 			remember(id, source, stamp);
-			changed();
+			if (!batch || !old || source?.state !== 'checking') changed();
+			else if (old.status.input !== source.input) changed(true);
 		}).catch((error: unknown) => {
 			if (reading.get(id) === work) failure(id, error);
 		}).finally(() => {
@@ -226,6 +237,8 @@ export function createLiveBakes(o: Options) {
 		if (old) changed();
 		return track(work);
 	}
+	/** 같은 변경에서 읽는 덱만 입력 갱신 알림을 함께 내보낸다. 각 굽기는 자기 입력이 확인되는 대로 예약한다. */
+	const refreshBatch = (ids: string[]) => ids.map((id) => refresh(id, ids.length > 1));
 
 	/** 열린 화면에도 저장소 변경을 알린다. 값이 달라진 덱만 판정을 거두고 큐에서 파일 해시까지 다시 본다. */
 	function checkPublications(): void {
@@ -255,7 +268,7 @@ export function createLiveBakes(o: Options) {
 		if (closed) return;
 		const ids = await allIds(current);
 		if (closed) return;
-		await Promise.all([...ids].map(refresh));
+		await Promise.all(refreshBatch([...ids]));
 		changed();
 	}
 	const report = (error: unknown) => console.error('자동 굽기 감시를 대조하지 못했다', error);
@@ -276,20 +289,21 @@ export function createLiveBakes(o: Options) {
 		settings: o, builderJs: o.builderJs, watchMode: o.watchMode,
 		onChange(change, affects) {
 			if (!change.build) return;
-			for (const [id, { source }] of entries) if (affects(source)) void refresh(id);
+			const ids: string[] = [];
+			for (const [id, { source }] of entries) if (affects(source)) ids.push(id);
+			refreshBatch(ids);
 		},
 		onBuild(event) {
 			if (event.ok) successfulBuilds++;
 			o.publish(buildNotice(event));
 			track(generations.current().then((current) => {
 				if (closed) return;
-				if (event.ok) {
-					for (const id of rejected) if (!reading.has(id)) void refresh(id);
-				}
+				const ids = event.ok ? [...rejected].filter((id) => !reading.has(id)) : [];
 				for (const [id, { source, retryOnBuild }] of entries) {
 					if (reading.has(id)) continue;
-					if (source.render !== renderKey(current, source) || (event.ok && (source.stageFailed || retryOnBuild))) void refresh(id);
+					if (source.render !== renderKey(current, source) || (event.ok && (source.stageFailed || retryOnBuild))) ids.push(id);
 				}
+				refreshBatch(ids);
 				changed();
 			}).catch(report));
 		}
@@ -374,6 +388,12 @@ export function createLiveBakes(o: Options) {
 			await initial;
 			// 파일 교체 전까지 앞 읽기·빌더·굽기의 자식과 검증을 모두 끝낸다. 취소로 잃은 예약은 재개할 때 되살린다.
 			paused = true;
+			// 아직 묶는 중인 이전 판의 알림은 인수 뒤의 한 번으로 대신한다. 반영이 취소되면 다시 읽는다.
+			if (inputNotice) {
+				clearTimeout(inputNotice);
+				inputNotice = undefined;
+				rescan = true;
+			}
 			for (const id of entries.keys()) queue.cancel(id);
 			await Promise.all([stage.pause(), queue.idle(), Promise.allSettled(readers)]);
 			while (pending.size) await Promise.allSettled(pending);
@@ -474,6 +494,7 @@ export function createLiveBakes(o: Options) {
 				closed = true;
 				clearInterval(publications);
 				clearTimeout(retry);
+				clearTimeout(inputNotice);
 				watch?.close();
 				await Promise.all([queue.close(), generations.close(), o.verifier.close(), ...pending, writing]);
 			})();

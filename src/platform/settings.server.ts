@@ -85,22 +85,21 @@ export const hubRootFrom = (file: string): string => {
 
 const isMissing = (error: unknown): boolean => error instanceof Error && 'code' in error && error.code === 'ENOENT';
 
-// 아직 없는 경로는 있는 가장 가까운 조상의 실제 경로에 나머지를 잇는다. 캐시 폴더는 처음엔 없다.
-// 없는 경로(ENOENT)만 건너뛴다. 권한 오류 같은 다른 실패는 삼키지 않고 던진다(쓸 수 없는 캐시를 늦게 알게 된다).
-const realPathLoose = (path: string): string => {
+// 캐시와 데이터 폴더는 처음엔 없을 수 있다. 없는 경로(ENOENT)만 가장 가까운 조상의 실제 경로에 잇는다.
+const realPathLoose = (path: string, kind: '캐시' | '데이터'): string => {
 	const rest: string[] = [];
 	let current = path;
 	for (;;) {
 		try {
 			// 게시 때의 비동기 realpath와 같이 디스크에 적힌 대소문자와 문자 조합을 쓴다.
 			const real = realpathSync.native(current);
-			if (!statSync(real).isDirectory()) throw new Error('캐시 경로가 폴더가 아니다');
+			if (!statSync(real).isDirectory()) throw new Error(`${kind} 경로가 폴더가 아니다`);
 			return join(real, ...rest.toReversed());
 		} catch (error) {
 			const parent = dirname(current);
 			// 끊긴 링크나 사라진 폴더를 거친 ..는 새로 만들 수 있는 꼬리가 아니다.
 			if (!isMissing(error) || parent === current || basename(current) === '..' || lstatSync(current, { throwIfNoEntry: false })) {
-				throw new Error(`캐시 경로를 풀지 못했다: ${current}`, { cause: error });
+				throw new Error(`${kind} 경로를 풀지 못했다: ${current}`, { cause: error });
 			}
 			rest.push(basename(current));
 			current = parent;
@@ -129,23 +128,39 @@ const userCacheHome = (env: NodeJS.ProcessEnv): string => {
 	return env.XDG_CACHE_HOME !== undefined && env.XDG_CACHE_HOME !== '' ? env.XDG_CACHE_HOME : join(homedir(), '.cache');
 };
 
-/** 링크를 풀기 전의 지정 경로. 굽기는 중간 링크까지 검사해야 하므로 이 경로부터 쓴다. */
-export const cacheDirPath = (env: NodeJS.ProcessEnv, cwd: string): string => {
-	const given = env.HUB_CACHE_DIR;
-	if (!given) return join(userCacheHome(env), 'presentation-hub');
+function configuredDirPath(given: string, cwd: string): string {
 	// resolve로 링크 뒤의 ..를 접으면 실제 대상도, 보호해야 할 중간 경로도 달라진다.
 	const path = isAbsolute(given) ? given : cwd + sep + given;
 	return path.split(sep).includes('..') ? path : resolve(path);
+}
+
+/** 링크를 풀기 전의 지정 경로. 굽기는 중간 링크까지 검사해야 하므로 이 경로부터 쓴다. */
+export const cacheDirPath = (env: NodeJS.ProcessEnv, cwd: string): string => {
+	const given = env.HUB_CACHE_DIR;
+	return given ? configuredDirPath(given, cwd) : join(userCacheHome(env), 'presentation-hub');
 };
 
 /** 허브의 캐시 폴더. HUB_CACHE_DIR 가 없으면 사용자 캐시 폴더 아래 presentation-hub/ 다. 상대 경로는 cwd 기준으로 푼다 */
-export const resolveCacheDir = (env: NodeJS.ProcessEnv, cwd: string): string => realPathLoose(cacheDirPath(env, cwd));
+export const resolveCacheDir = (env: NodeJS.ProcessEnv, cwd: string): string => realPathLoose(cacheDirPath(env, cwd), '캐시');
+
+/** 지정한 데이터 경로가 지금 가리키는 실제 폴더. 아직 만들지 않은 꼬리도 포함한다. */
+export const resolveDataDir = (path: string): string => realPathLoose(path, '데이터');
 
 /** 허브와 내용의 실제 경로 쌍마다 별도 데이터를 둔다. 지정 경로의 링크는 출력 보호 검사에서 푼다. */
 export function dataDirPath(
 	env: NodeJS.ProcessEnv, roots: Pick<HubSettings, 'hubRoot' | 'contentRoot'>, cwd = process.cwd()
 ): string {
-	if (env.HUB_DATA_DIR) return resolve(cwd, env.HUB_DATA_DIR);
+	const given = env.HUB_DATA_DIR;
+	if (given) {
+		if (isAbsolute(given)) return configuredDirPath(given, cwd);
+		// 허브에서 실행한 ../data는 허브 밖이다. 첫 이름 앞의 ..만 실행 폴더에 적용한다.
+		const parts = given.split(sep);
+		let base = cwd;
+		while (parts[0] === '' || parts[0] === '.' || parts[0] === '..') {
+			if (parts.shift() === '..') base = dirname(resolveDataDir(base));
+		}
+		return configuredDirPath(parts.join(sep), base);
+	}
 	const instance = createHash('sha256').update(JSON.stringify([roots.hubRoot, roots.contentRoot])).digest('hex');
 	if (process.platform === 'darwin') return join(homedir(), 'Library', 'Application Support', HUB_PACKAGE, 'instances', instance);
 	if (process.platform === 'win32') {

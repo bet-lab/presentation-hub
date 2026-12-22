@@ -182,7 +182,7 @@ const digest = v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/));
 const signatures = v.array(v.tuple([v.string(), digest]));
 const ManifestShape = v.object({
 	sceneInputs: v.optional(v.array(v.tuple([digest, v.array(v.string())]))),
-	signatures: v.optional(v.object({ player: digest, scenes: signatures, themes: signatures })),
+	signatures: v.optional(v.object({ player: digest, bake: digest, scenes: signatures, themes: signatures })),
 	id: v.string(),
 	player: v.object({ html: v.string(), js: v.string(), css: v.array(v.string()) }),
 	scenes: TableShape,

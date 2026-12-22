@@ -1,6 +1,8 @@
 import { chmod, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { defineConfig, type Plugin } from 'vite';
+import { bakeCode } from './src/slices/stage-build/bake-code.server.ts';
 
 // 내용 폴더의 .hub/ 링크로 node 를 앞에 붙이지 않고 바로 돌리는 파일. 첫 줄로 node 를 찾고 실행 권한을 가진다
 const EXECUTABLES = ['content-check.js', 'media-add.js', 'pdf.js', 'bake.js', 'hub.js'];
@@ -24,6 +26,7 @@ const executables = (): Plugin => ({
 // content-link.js 는 pnpm content:link, media-add.js 는 내용 폴더의 .hub/media-add 와 pnpm media:add, pdf.js 는 내용 폴더의
 // .hub/pdf 와 pnpm pdf, bake.js 는 .hub/bake 와 pnpm bake 다. auto-bake.js 는 허브가 띄우는 자동 굽기 자식이다. hub.js 는 package.json 의 hub 명령이다.
 export default defineConfig({
+	define: { __PH_BAKE_CODE__: JSON.stringify(await bakeCode(fileURLToPath(new URL('.', import.meta.url)))) },
 	build: {
 		ssr: true,
 		outDir: 'build',

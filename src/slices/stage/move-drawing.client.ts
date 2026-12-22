@@ -59,6 +59,9 @@ export type Showing = {
 	verdict: Verdict | null;
 };
 
+/** 다음과 이전은 직전 무대를 보존한다. 앞으로 재생하는 동안에만 시계가 흐른다. */
+export type MoveDirection = 'forward' | 'previous' | 'jump';
+
 /** 시작한 이동 하나. 재생 구동이 들고 있다가 그 이동의 프레임과 settle 을 넘긴다 */
 export type Move = {
 	/** 재생의 이동 번호 */
@@ -110,18 +113,20 @@ export type MoveDrawingOptions = {
 
 export type MoveDrawing = {
 	/**
-	 * 새 이동을 시작한다. 앞 이동의 일을 그만두게 한다. forward 는 그 이동이 앞으로 가는 이동(다음, 자동 진행)인지다. frame 은 그
-	 * 이동의 첫 프레임이고, 그리는 것은 돌려준 이동의 draw 다
+	 * 앞 이동의 일을 그만두고 주어진 방향으로 이동을 시작한다. frame은 첫 프레임이고 실제 그리기는 돌려준 이동의 draw가 맡는다.
 	 */
-	begin(showing: Showing, move: number, forward: boolean, frame: Frame): Move;
+	begin(showing: Showing, move: number, direction: MoveDirection, frame: Frame): Move;
 	/** 올린 구간을 모두 거둔다(load 가 장면을 올린다, 닫는다) */
 	clear(): void;
 	fit(): void;
 };
 
-/** 이동 하나에서 구간 하나를 불러오는 일. fresh 는 끝나면(한도를 넘겨 끝낸 것도) 채우고 promise 도 그때 끝난다. used 는 올렸거나 버렸는지다 */
+/** 문서에서 잠시 떼어 놓은 복구용 무대도 destroy 전까지 이 수에 든다. */
+const MAX_MOUNTED = 3;
+
+/** fresh는 불러온 결과다. 자리를 기다리는 동안에는 아직 쓰지 않은 결과이므로 새 이동이 이어받을 수 있다. */
 type Loading = {
-	readonly promise: Promise<Fresh>;
+	readonly consumed: PromiseWithResolvers<void>;
 	fresh: Fresh | undefined;
 	used: boolean;
 	owner: MoveWork;
@@ -132,7 +137,6 @@ type ThemeState = 'unknown' | 'applying' | 'known' | 'failed';
 /**
  * 이동 하나(재생의 이동 번호 하나)의 일. 같은 번호의 프레임은 이 일을 이어 간다. 이 이동의 테마 판정은 덱(Showing.verdict)에 두고,
  *   알림은 재생 구동이 끝 답(stop·stop-failed)마다 그 답 바로 앞에 보낸다.
- * - forward: 앞으로 가는 이동이다(다음, 자동 진행). 지금 구간의 CSS 움직임을 멈추지 않고 다시 흐르게 한다. 건너뛴 이동은 멈춘다.
  * - noticing: 이 이동의 테마 판정을 아직 기다리는 중이다. 답이 판정 뒤에 가도록 settle 을 기다리게 한다.
  * - painted: 이 이동의 프레임을 한 번이라도 다 그렸다. currentDrawn: 지금 구간을 이 이동에서 그렸다(처음 그릴 때는 입력이 같아도 그린다.
  *   기준 화면으로 가는 이동은 같은 입력의 그리기가 아직 끝나지 않았으면 다시 그리지 않고 그 그리기를 이어 기다린다).
@@ -148,8 +152,8 @@ type MoveWork = {
 	readonly chosen: ThemeName;
 	readonly job: Job;
 	readonly move: number;
-	readonly forward: boolean;
-	/** 실제 전환의 출발 구간. 컷은 도착 첫 준비를 기다릴 때만 직전 구간을 기억한다. */
+	readonly direction: MoveDirection;
+	/** 실제 전환의 출발 구간. 컷과 이전은 도착 첫 준비를 기다릴 때만 직전 구간을 기억한다. */
 	from: number | null;
 	/** 이웃을 벗어난 출발 무대는 도착 첫 준비 동안에만 문서 밖에 둔다. */
 	backup: { readonly index: number; restore(): void; discard(): void } | null;
@@ -218,7 +222,7 @@ const neighborError = (draw: SegmentDraw, error: unknown): Error =>
 function timingPhase(work: MoveWork, draw: SegmentDraw): TimingPhase {
 	const phase = draw.input.phase.name;
 	if (phase !== 'active') return phase;
-	if (!work.forward) return 'held';
+	if (work.direction !== 'forward') return 'held';
 	if (work.frame.t.value < 1) return 'active';
 	return work.answered === 'kept' ? 'dwelling' : 'settling';
 }
@@ -277,6 +281,8 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 			work.backup = null;
 			signal.removeEventListener('abort', discard);
 			screen.remove(index, segment);
+			// 이웃의 청크가 먼저 왔다면 자리가 생긴 이때 올린다. 새 이동이 이어받은 일은 건드리지 않는다.
+			if (!aborted(work) && [...work.loads.values()].some((load) => !load.used && load.fresh)) present(work);
 		};
 		work.backup = {
 			index,
@@ -284,6 +290,7 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 			restore() {
 				work.backup = null;
 				signal.removeEventListener('abort', discard);
+				dropLoads(work, () => false);
 				attach();
 				segment.placed.frame.setVisibility(new Visible());
 				try {
@@ -360,7 +367,7 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 	 * 거절은 어느 프레임의 약속이든 그 구간의 실패다. 맞추다 던지면 그 이동의 실패로 적는다(화면은 둔다)
 	 */
 	const track = (work: MoveWork, index: number, draw: SegmentDraw, segment: Segment, drawn: 'mounted' | 'updated' | 'kept'): Tracking => {
-		const flows = work.forward && work.morph === null && index === currentIndexOf(work);
+		const flows = work.direction === 'forward' && work.morph === null && index === currentIndexOf(work);
 		// 멈추려는 일이 맡은 구간은 멈출 때까지 맞춘 것이 아니다. 그 일이 그만둬지면 옛 시각으로 흐르고 있다. 이미 멈춰 둔 구간(남은
 		// 그리기 때문에 이어받았다)은 그 시각에 맞춘 그대로다. 맞추지 않은 것으로 두면 다음에 앞으로 갈 때 다시 맞추며 그 사이의 전환을 끝낸다
 		if (!flows && !segment.held) segment.aligned = false;
@@ -533,8 +540,10 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 		const i = draw.segment.index.value;
 		const loading = work.loads.get(i);
 		if (!loading || loading.used || !loading.fresh) return false;
-		loading.used = true;
 		const fresh = loading.fresh;
+		if (!('error' in fresh) && target.segments.size >= MAX_MOUNTED) return false;
+		loading.used = true;
+		loading.consumed.resolve();
 		if ('error' in fresh) {
 			failUnplaced(work, draw, fresh.error);
 			return false;
@@ -563,13 +572,9 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 		// 이 불러오기만 그만두게 하는 신호. 이동을 그만둘 때와 한도를 넘긴 때에 그만둔다. 다 불러온 뒤에도 이동을 그만두면 이 신호로
 		// 알려, 불러 두고 아직 올리지 않은 장면의 스타일을 뗀다(띄운 구간의 load)
 		const limit = new AbortController();
-		let end: (fresh: Fresh) => void = () => {};
-		const promise = new Promise<Fresh>((resolve) => {
-			end = resolve;
-		});
 		let cancelLimit = (): void => {};
 		const loading: Loading = {
-			promise, fresh: undefined, used: false, owner: work,
+			consumed: Promise.withResolvers<void>(), fresh: undefined, used: false, owner: work,
 			cancel: () => {
 				cancelLimit();
 				limit.abort();
@@ -584,7 +589,6 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 			if (fresh && 'prepared' in fresh && !limit.signal.aborted) record?.('loadMs');
 			cancelLimit();
 			loading.fresh = fresh;
-			end(fresh);
 			present(loading.owner);
 		};
 		cancelLimit = o.effects.after(LOAD_TIMEOUT_MS, () => {
@@ -601,6 +605,7 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 		for (const [index, loading] of work.loads) {
 			if (loading.used || loading.fresh === undefined || keep(index)) continue;
 			loading.used = true;
+			loading.consumed.resolve();
 			screen.drop(loading.fresh);
 		}
 	};
@@ -671,6 +676,7 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 		const index = currentIndexOf(work);
 		// 끝내 올리지 못한 장면은 도착할 때도 없다. 앞 화면을 숨기거나 같은 이동에서 다시 받지 않는다.
 		if (work.removed.has(index) && work.failure !== null) {
+			dropLoads(work, () => false);
 			trySettle(work);
 			return;
 		}
@@ -711,6 +717,27 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 		}
 		// 도착 청크가 없을 때 출발 구간만 leaving으로 놓으면 유일한 무대의 입력이 막힌다.
 		if (waitingForCurrent) return;
+		const wanted = new Set(work.draws.map((d) => d.segment.index.value));
+		const preserve = (segment: Segment): boolean => work.direction !== 'jump' &&
+			(segment.input.phase.name === 'active' || segment.input.phase.name === 'entering');
+		const needed = Number(needsCurrent) + Number(leaving !== undefined && !source);
+		if (kept && kept.segments.size + needed > MAX_MOUNTED) {
+			// 출발·도착의 mount 안에서도 셋을 넘기지 않는다. 다음·이전은 직전 무대를 복구할 수 있게 둔다.
+			for (const [i, segment] of kept.segments) {
+				if (kept.segments.size + needed <= MAX_MOUNTED) break;
+				if (wanted.has(i) || preserve(segment)) continue;
+				screen.remove(i, segment);
+			}
+			// 역방향 직후 다시 넘기면 다음 프레임의 숨은 이웃만 비울 수 있는 경우도 있다.
+			for (const draw of work.draws) {
+				if (kept.segments.size + needed <= MAX_MOUNTED) break;
+				const i = draw.segment.index.value;
+				const segment = kept.segments.get(i);
+				if (!segment || !(draw.visibility instanceof Hidden) || segment.input.phase.name !== 'idle') continue;
+				screen.remove(i, segment);
+				startLoad(work, draw);
+			}
+		}
 		// 도착 무대를 이미 미리 띄운 경우에도 출발 무대가 실제로 올라가야 기존 화면을 거둘 수 있다.
 		if (kept !== null && leaving && !source) {
 			const idle = new SegmentDraw(leaving.segment, leaving.input.withPhase(Phase.idle()), new Hidden(), leaving.pageFrame);
@@ -725,7 +752,6 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 			}
 			work.currentDrawn = true;
 		}
-		const wanted = new Set(work.draws.map((d) => d.segment.index.value));
 		let target: Screen;
 		if (kept === null) {
 			o.release();
@@ -733,11 +759,11 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 		} else {
 			target = kept;
 			target.chosen = showing.chosen;
-			// 컷과 겹칠 시한을 지난 연타는 출발 층이 없다. 도착 첫 준비가 남았을 때만 실제 보이던 무대를 기억한다.
-			const arriving = !work.painted && work.forward && !leaving ? target.segments.get(index) : undefined;
+			// 이전과 컷, 겹칠 시한을 지난 연타는 출발 층이 없다. 도착 첫 준비가 남았을 때만 실제 보이던 무대를 기억한다.
+			const arriving = !work.painted && !leaving ? target.segments.get(index) : undefined;
 			const waiting = arriving?.first === 'pending' || arriving?.preload === 'pending';
 			for (const [i, segment] of [...target.segments]) {
-				if (waiting && i !== index && (segment.input.phase.name === 'active' || segment.input.phase.name === 'entering')) {
+				if (waiting && i !== index && preserve(segment)) {
 					if (wanted.has(i)) work.from = i;
 					else {
 						const gate = work.tracks.get(index)?.gate;
@@ -773,7 +799,7 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 				// 그린다: 이어받으면 앞 그리기의 거절이 이 이동의 실패가 되고, 이 이동이 시작한 그리기가 없어 움직임이 도착까지 흐르지 않는다
 				// 앞으로 가는 이동이 같은 입력으로 다시 그려 앞 그리기를 대신했어도, 그 입력을 그린 update 가운데 끝나지 않은 것이 있으면
 				// (drawing) 이어 기다린다
-				const unfinished = !work.forward && same && (shown.first === 'pending' || shown.latest === 'pending' || shown.drawing.pending > 0);
+				const unfinished = work.direction !== 'forward' && same && (shown.first === 'pending' || shown.latest === 'pending' || shown.drawing.pending > 0);
 				if ((isCurrent && !work.currentDrawn && !unfinished) || !same) {
 					let result: void | Promise<void> = undefined;
 					let thrown: { readonly error: unknown } | null = null;
@@ -856,8 +882,9 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 			const segment = segmentLabel(work, i);
 			if (tracking !== undefined) {
 				for (const promise of tracking.pending) pendings.push({ segment, promise });
-			} else if (loading !== undefined && loading.fresh === undefined) {
-				pendings.push({ segment, promise: loading.promise.then(() => Promise.all(work.tracks.get(i)?.pending ?? [])) });
+			} else if (loading !== undefined && !loading.used) {
+				// 청크와 스타일이 도착해도 아직 자리가 없을 수 있다. 실제로 올린 뒤의 첫 준비까지 기다린다.
+				pendings.push({ segment, promise: loading.consumed.promise.then(() => Promise.all(work.tracks.get(i)?.pending ?? [])) });
 			}
 		}
 		void o.readiness.settle(work.job.move, pendings).then((result) => finish(work, result));
@@ -998,7 +1025,7 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 	};
 
 	return {
-		begin: (showing, move, forward, frame) => {
+		begin: (showing, move, direction, frame) => {
 			// 준비를 위해 이미 올린 화면의 거절은 교차로 처리했다. 올리지 못한 구간의 실패는 같은 이동의 도착에 넘긴다.
 			const failed = last !== null && last.morph !== null && last.showing === showing && last.move === move && !aborted(last)
 				? last.failure
@@ -1025,7 +1052,7 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 				chosen: showing.chosen,
 				job,
 				move,
-				forward,
+				direction,
 				frame,
 				draws: [],
 				themeState: 'unknown',

@@ -16,14 +16,14 @@ const needed = (path: string) => TrackedPath.parse('content', path) !== null ||
 	path.startsWith('decks/') || path.startsWith('media/derived/');
 
 /** 같은 빌더의 세대 키만 대조한다. 충돌 중에는 설치·빌드·감시를 새로 시작하지 않는다. */
-async function freeze(hubRoot: string, pin: PinnedExperiment, id: string) {
+async function freeze(hubRoot: string, pin: PinnedExperiment, id: string, bake: string) {
 	const dir = await mkdtemp(join(await realpath(tmpdir()), 'ph-workspace-read-'));
 	const close = () => rm(dir, { recursive: true, force: true });
 	try {
 		const root = join(dir, 'fixed');
 		if (await extractCandidate(pin.root, pin.commit, root, false, needed)) {
 			const snapshot = await captureSources(dir, hubRoot, root, []);
-			if ('files' in snapshot && await snapshotId({ hubRoot, snapshot }) === id) return { root, close };
+			if ('files' in snapshot && await snapshotId({ hubRoot, snapshot }, bake) === id) return { root, close };
 		}
 	} catch {
 		// 파일·객체를 확인하지 못해도 작업 사본을 대신 읽지 않는다.
@@ -40,8 +40,10 @@ export function createWorkspaceRead(hubRoot: string, contentRoot: string) {
 
 	async function frozen(current: GenerationsJson) {
 		const pin = source;
-		if (!pin || !current.generation || !await pin.valid().catch(() => false)) error(503, UNAVAILABLE);
-		const fixed = await (copy ??= freeze(hubRoot, pin, current.generation.manifest.id));
+		const manifest = current.generation?.manifest;
+		// 충돌 중에는 빌더를 다시 돌리지 않는다. 고정한 세대의 굽기 코드 서명으로 원본을 대조한다.
+		if (!pin || !manifest?.signatures || !await pin.valid().catch(() => false)) error(503, UNAVAILABLE);
+		const fixed = await (copy ??= freeze(hubRoot, pin, manifest.id, manifest.signatures.bake));
 		if (!fixed || !await pin.valid().catch(() => false)) error(503, UNAVAILABLE);
 		return fixed.root;
 	}

@@ -20,7 +20,7 @@ import { readFrame } from './frame.wire.ts';
 import { playKey } from './input.client.ts';
 import { deckRejectedJson, errorMessage, noticeJson, stopFailedJson, stopJson, type PlayerReplyJson } from './message.wire.ts';
 import type { ViewSource } from './mount.client.ts';
-import { createMoveDrawing, type Job, type Move, type Showing } from './move-drawing.client.ts';
+import { createMoveDrawing, type Job, type Move, type MoveDirection, type Showing } from './move-drawing.client.ts';
 import { settleFailureText } from './place.client.ts';
 import type { Readiness } from './ready.client.ts';
 import { SettleFailed, SettleTimedOut } from './ready.model.ts';
@@ -225,10 +225,10 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 	};
 
 	/**
-	 * 프레임 효과를 실행한다. 이동 번호가 바뀌면 새 이동을 시작한다(그 사건이 앞으로 가는 사건이었는지를 그 이동에 둔다).
+	 * 프레임 효과를 실행한다. 이동 번호가 바뀌면 새 이동을 시작한다(시계를 흐르게 할지와 직전 무대를 보존할지를 가르도록 이동 방향을 넘긴다).
 	 * 프레임의 값이 맞지 않으면 덱을 없애고 false 다
 	 */
-	const runFrame = (current: Session, json: FrameJson, forward: boolean, tick?: number): boolean => {
+	const runFrame = (current: Session, json: FrameJson, direction: MoveDirection, tick?: number): boolean => {
 		const frame = readFrame(json);
 		if (frame instanceof InvalidValue || stopAt(current.showing.plan, frame.stop) === null) {
 			fatal(current, `재생이 낸 프레임의 값이 맞지 않다: ${JSON.stringify(json)}`);
@@ -242,7 +242,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		if (move === null || move.number !== json.move || (move.morphing && !(frame.transition instanceof Transition))) {
 			const changed = move?.number !== json.move;
 			stopAuto();
-			move = drawing.begin(current.showing, json.move, forward, frame);
+			move = drawing.begin(current.showing, json.move, direction, frame);
 			current.move = move;
 			if (changed) o.watch.began(json.move);
 		}
@@ -260,13 +260,14 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 			return;
 		}
 		current.state = result.state;
-		// 앞으로 가는 사건: 다음, 자동 진행, 그 뒤의 tick. 그 밖(seek·처음·끝·앞)은 건너뛰기다
-		const forward = 'next' in event || 'autoDue' in event || 'tick' in event;
+		// 이전도 기준 시각에 멈추지만 다음과 마찬가지로 도착 첫 준비가 실패하면 직전 무대를 되살린다.
+		const direction: MoveDirection = 'next' in event || 'autoDue' in event || 'tick' in event
+			? 'forward' : 'prev' in event ? 'previous' : 'jump';
 		let drew = false;
 		for (const effect of result.effects) {
 			if (session !== current) return;
 			if ('frame' in effect) {
-				if (!runFrame(current, effect.frame, forward, 'tick' in event ? event.tick : undefined)) return;
+				if (!runFrame(current, effect.frame, direction, 'tick' in event ? event.tick : undefined)) return;
 				drew = true;
 			} else if ('settle' in effect) {
 				const move = current.move;
@@ -293,7 +294,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		if (session !== current) return;
 		// tick 은 앞으로 가는 동안만 넣는다: 다음·자동 진행이 프레임을 냈거나, tick 이 또 프레임을 냈다. 건너뛰면 멈춘다
 		if ('tick' in event) ticking = drew;
-		else if (drew) ticking = forward;
+		else if (drew) ticking = direction === 'forward';
 		schedule();
 	};
 

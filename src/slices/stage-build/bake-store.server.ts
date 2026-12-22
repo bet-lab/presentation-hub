@@ -3,6 +3,7 @@ import { createReadStream, lstatSync, readlinkSync, realpathSync, renameSync, sy
 import { lstat, mkdir, open, readdir, readFile, readlink, realpath, rename, rmdir, symlink, unlink, writeFile } from 'node:fs/promises';
 import { join, sep } from 'node:path';
 import * as v from 'valibot';
+import { resolveDataDir } from '../../platform/settings.server.ts';
 import { beginBakeWork, beginBakeWriter, finishBakeWriters, recoverBakeWork } from './bake-recovery.server.ts';
 import { publicationAvailable, withPublicationLock } from './bake-publish-lock.server.ts';
 import { checkSource, outsideSources } from './bake-output.server.ts';
@@ -126,17 +127,22 @@ function prefixOf(hubRoot: string, contentRoot: string, id: string): string {
 	return `.bake-${digest(JSON.stringify([hubRoot, contentRoot, id]))}-`;
 }
 
+// join은 링크 뒤의 ..를 먼저 접으므로 실제 데이터 폴더를 구한 뒤 덱 경로를 잇는다.
+const shelfDir = (dataDir: string, id: string) => join(resolveDataDir(dataDir), 'bakes', id);
+
 /** 원본과 캐시를 벗어난 실제 보관 폴더만 만들고 소유자를 고정한다. */
-async function shelf(input: BakeStoreInput): Promise<Shelf> {
+async function shelf(input: BakeStoreInput, create = true): Promise<Shelf> {
 	const { hubRoot, contentRoot, cacheDir, dataDir, id } = input;
 	if (!v.is(Name, id)) throw new Error('보관할 덱 id 가 잘못됐다');
 	const protectedPaths = [hubRoot, contentRoot, cacheDir, ...input.sources];
-	const data = await outsideSources(dataDir, protectedPaths);
+	const dir = shelfDir(dataDir, id);
+	// 중간 링크가 소스를 거쳤는지 지정 경로로 확인한다. 재확인 중에는 다른 저장소를 만들지 않는다.
+	const data = await outsideSources(dataDir, protectedPaths, undefined, create);
 	const bakes = join(data, 'bakes');
-	const dir = join(bakes, id);
+	if (join(bakes, id) !== dir) throw new Error('데이터 폴더가 바뀌었다');
 	for (const path of [bakes, dir]) {
 		checkSource(path, protectedPaths);
-		if (!await entry(path)) await mkdir(path, { recursive: true, mode: 0o700 });
+		if (create && !await entry(path)) await mkdir(path, { recursive: true, mode: 0o700 });
 		if (!(await lstat(path)).isDirectory() || await realpath(path) !== path) throw new Error(`보관 폴더가 바뀌었다: ${path}`);
 	}
 	// 소스 파일이 링크로 이 덱의 포인터나 보관본 안을 가리킬 수도 있다.
@@ -177,8 +183,8 @@ function fileStamp(path: string): string {
 export function publicationStamp(
 	{ dataDir, hubRoot, contentRoot }: Pick<BakeStoreInput, 'dataDir' | 'hubRoot' | 'contentRoot'>, id: string
 ): string {
-	const dir = join(dataDir, 'bakes', id);
 	try {
+		const dir = shelfDir(dataDir, id);
 		const pointer = join(dir, '.current');
 		const stamp = [fileStamp(pointer), ...aliases.map((alias) => fileStamp(join(dir, alias)))];
 		if (stamp[0]) {
@@ -190,7 +196,7 @@ export function publicationStamp(
 			stamp.push(name, fileStamp(root), fileStamp(latest), fileStamp(join(root, 'last-passed')));
 			for (const file of files) stamp.push(fileStamp(join(latest, file)));
 		}
-		return stamp.join('/');
+		return [dir, ...stamp].join('/');
 	} catch {
 		// 읽을 수 없는 동안에는 앞 판정을 쓸 수 없다. 복구되면 다시 다른 값이 된다.
 		return '';
@@ -294,7 +300,7 @@ export async function readBakeOutput(input: BakeStoreInput) {
 		const stamp = publicationStamp(input, input.id);
 		const unchanged = () => publicationStamp(input, input.id) === stamp;
 		const name = current(home);
-		if (!name || !stamp || !await checkAliases(home, false)) return null;
+		if (!name || !stamp || shelfDir(input.dataDir, input.id) !== home.dir || !await checkAliases(home, false)) return null;
 		const record = await readRecord(home, name);
 		if (!record || !sameInput(input, record)) return null;
 		if (passed(record) !== (await passedName(home, name) === name)) return null;
@@ -393,8 +399,8 @@ export async function withBakeStaging(
 		inode = (await lstat(staging)).ino;
 		work = beginBakeWork(home, job, root);
 		const result = await run(staging);
-		if (!result || !await isCurrent()) return null;
-		if (await realpath(staging) !== staging || (await lstat(staging)).ino !== inode || (await shelf(input)).dir !== home.dir) {
+		if (!result || !await isCurrent() || shelfDir(input.dataDir, input.id) !== home.dir) return null;
+		if (await realpath(staging) !== staging || (await lstat(staging)).ino !== inode || (await shelf(input, false)).dir !== home.dir) {
 			throw new Error('굽기 폴더가 바뀌었다');
 		}
 		const record = parseBakeCompletion({
@@ -439,7 +445,7 @@ export async function withBakeStaging(
 			}
 			await checkAliases(home, true);
 			// 마지막 판 확인과 교체 사이에 감시 콜백이 끼어들지 않게 한다.
-			if (!sameOutput() || current(home) !== previous || !unchanged()) return null;
+			if (!sameOutput() || current(home) !== previous || !unchanged() || shelfDir(input.dataDir, input.id) !== home.dir) return null;
 			if (!ownsLock()) {
 				input.onBusy?.();
 				return null;
