@@ -284,7 +284,8 @@ for (const [id, time] of [['layout-720', 3.5], ['layout-pdf', 1.5]] as const) {
 				const reference = document.createElement('canvas');
 				reference.width = video.videoWidth;
 				reference.height = video.videoHeight;
-				const context = reference.getContext('2d');
+				// Convert colors on the same path as the scene. Default canvases differ from it by one level.
+				const context = reference.getContext('2d', { willReadFrequently: true });
 				if (!context) throw new Error('Missing frame context');
 				context.drawImage(video, 0, 0);
 				const pixels = context.getImageData(0, 0, reference.width, reference.height).data;
