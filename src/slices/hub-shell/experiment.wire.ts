@@ -25,7 +25,7 @@ const result = v.union([
 	preview,
 	v.strictObject({ state: v.literal('created'), name }),
 	v.strictObject({ state: v.literal('restored'), name, commit }),
-	v.strictObject({ state: v.literal('updated') }),
+	v.strictObject({ state: v.literal('updated'), kept: v.optional(v.strictObject({ commit, files: count })) }),
 	v.strictObject({ state: v.picklist(['landed', 'unchanged']), commit }),
 	v.strictObject({ state: v.literal('dropped'), remote: v.picklist(['kept', 'deleted', 'failed']) })
 ]);

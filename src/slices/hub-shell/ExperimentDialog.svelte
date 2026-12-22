@@ -30,7 +30,7 @@
 		give: { title: '파일 편집자에게 인계', detail: '허브에서는 읽기만 할 수 있습니다. 파일 편집자는 작업 사본에서 편집을 이어갈 수 있습니다.' },
 		take: { title: '허브로 인수', detail: '파일 편집자의 자동 저장을 멈추고 허브에서 편집을 이어갑니다.' },
 		land: { title: '라이브에 합치기', detail: '두 커밋을 합친 결과가 검사를 통과하면 라이브에 반영합니다.' },
-		abort: { title: '따라잡기 중단', detail: '이번에 선택한 내용과 충돌 파일의 편집을 버리고 따라잡기 전의 실험으로 돌아갑니다.' }
+		abort: { title: '따라잡기 중단', detail: '이번에 고른 내용을 버리고 따라잡기 전의 실험으로 돌아갑니다. 충돌 파일을 직접 고쳤다면 그 내용은 따로 보관합니다.' }
 	};
 	type Confirmation = keyof typeof actions;
 	const lifeline = new AbortController();
@@ -124,7 +124,9 @@
 		} else {
 			const messages: Partial<Record<ExperimentCommand['action'], string>> = {
 				take: '허브가 편집 권한을 인수했습니다.', give: '파일 편집자에게 인계했습니다.',
-				abort: '따라잡기를 중단했습니다.', finish: '처음 두 커밋을 합쳐 저장했습니다.',
+				abort: '따라잡기를 중단했습니다.' + (result.state === 'updated' && result.kept
+					? ` 충돌 파일에서 고친 내용 ${result.kept.files}개는 커밋 ${result.kept.commit.slice(0, 9)}에 보관했습니다.` : ''),
+				finish: '처음 두 커밋을 합쳐 저장했습니다.',
 				resolve: '선택한 항목을 확정했습니다.', catchup: '라이브와 실험의 변경을 대조했습니다.'
 			};
 			const message = result.state === 'landed' ? '라이브에 반영했습니다.'

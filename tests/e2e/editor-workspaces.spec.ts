@@ -1,5 +1,5 @@
 /** 제품 빌드와 전용 Git에서 화면의 실험 관리·편집 인계·충돌·보관을 끝까지 실행한다. */
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, type Page } from '@playwright/test';
@@ -189,9 +189,16 @@ test('같은 덱의 충돌을 중단하고 재시작 뒤 다시 열어 항목별
 	await button(page, '라이브 따라잡기').click();
 	await expect(page.getByText('남은 충돌 1개')).toBeVisible(wait);
 	await expect(button(page, '라이브에 합치기')).toHaveCount(0);
+	const edited = (await readFile(join(work.root, DECK_FILE), 'utf8')) + '\n직접 고친 내용';
+	await writeFile(join(work.root, DECK_FILE), edited);
+	await button(page, '상태 다시 확인').click();
 	await button(page, '따라잡기 중단').click();
 	await button(page, '따라잡기 중단 확인').click();
+	const kept = page.getByText(/충돌 파일에서 고친 내용 1개는 커밋 [0-9a-f]{9}에 보관했습니다/);
+	await expect(kept).toBeVisible(wait);
 	await expect(button(page, '라이브 따라잡기')).toBeVisible(wait);
+	const commit = /커밋 ([0-9a-f]{9})/.exec(await kept.innerText())?.[1];
+	expect(await site.observe(work.root, 'show', commit + ':catchup-abort/' + DECK_FILE)).toBe(edited);
 	await site.cleanAt(work.root, ours);
 	await button(page, '라이브 따라잡기').click();
 	await expect(page.getByText('남은 충돌 1개')).toBeVisible(wait);

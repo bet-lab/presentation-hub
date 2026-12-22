@@ -124,9 +124,16 @@ it('실험과 라이브의 같은 덱을 고치고 재시작·인계·중단 후
 	await apply(hub, { action: 'give' });
 	await apply(hub, { action: 'take' });
 	expect((await post(hub, { action: 'abort', name }, conflict.tag)).status).toBe(412);
-	await apply(hub, { action: 'abort' });
+	expect(await apply(hub, { action: 'abort' })).toEqual({ state: 'updated' });
 	const work = gitIn(join(root + '.workspaces', name));
 	expect((await work('rev-parse', 'HEAD')).trim()).toBe(ours.body.commit);
+	expect(await work('status', '--porcelain')).toBe('');
+	await apply(hub, { action: 'catchup' });
+	const edited = JSON.stringify({ ...book, title: '직접 푼 제목' });
+	await writeFile(join(root + '.workspaces', name, path), edited);
+	const { kept } = await apply(hub, { action: 'abort' });
+	expect(kept).toEqual({ commit: expect.stringMatching(/^[0-9a-f]{40}$/), files: 1 });
+	expect(await work('show', kept.commit + ':catchup-abort/' + path)).toBe(edited);
 	expect(await work('status', '--porcelain')).toBe('');
 	await apply(hub, { action: 'catchup' });
 	const { tag, body: { items } } = await get(hub);

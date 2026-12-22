@@ -190,7 +190,7 @@ export function createBrowserExperiments(o: Service) {
 		if (result.problem === 'markers') return refused(409, '충돌 표시가 남아 있습니다. 실험 또는 라이브의 내용을 고르세요.');
 		if (result.problem) return refused(409, '따라잡기를 마치지 못했습니다. 파일과 남은 충돌을 다시 확인하세요.');
 		o.changed(name);
-		return reply({ state: 'updated' });
+		return reply({ state: 'updated', ...(result.kept && { kept: { commit: result.kept.commit, files: result.kept.paths.length } }) });
 	}
 
 	return async (request: Request) => {
