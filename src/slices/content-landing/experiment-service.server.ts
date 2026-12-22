@@ -13,7 +13,7 @@ import { mediaPending, runExperimentMedia, type MediaCommand, type ExperimentMed
 import { listShared, openShared, type SharedRef, type SyncMedia } from './sync-flow.server.ts';
 import { createExperimentOwner, type ManagedExperiment } from './experiment-owner.server.ts';
 import { reject, reply } from './experiment-request.server.ts';
-import { saveExperiment, saveProblem } from './experiment-save.server.ts';
+import { saveBlock, saveExperiment, saveFailed, type SaveBlock } from './experiment-save.server.ts';
 import { createExperimentWatch } from './experiment-watch.server.ts';
 import { openWriteTransaction } from './transaction.server.ts';
 import type { WriterCheckout, WriterPorts } from './writer-guard.server.ts';
@@ -97,6 +97,18 @@ export function createExperimentService(hubRoot: string, writer: WriterPorts, po
 		return seen === head || (trail?.at(-1) === head && trail.includes(seen));
 	}
 
+	const failures = new Map<string, SaveBlock>();
+	const logged = new Map<string, string>();
+	const blockOf = (tree: WriterCheckout) => saveBlock(tree).catch(() => null);
+	async function save(tree: ManagedExperiment, before: string) {
+		const saved = await saveExperiment(tree, before);
+		if (!saved.problem) {
+			failures.delete(tree.name);
+			logged.delete(tree.name);
+		}
+		return saved;
+	}
+
 	const watch = createExperimentWatch({
 		delayMs: ports.delayMs,
 		save: (name, signal) => schedule(signal, async (live) => {
@@ -108,11 +120,22 @@ export function createExperimentService(hubRoot: string, writer: WriterPorts, po
 			const report = await recover(tree);
 			if (signal.aborted || report?.active || report?.problem) return;
 			const before = await headOf(tree);
-			const saved = await saveExperiment(tree, before);
-			followSave(name, before, saved.head);
-			if (saved.problem) throw new Error(saveProblem(saved));
+			try {
+				const saved = await save(tree, before);
+				followSave(name, before, saved.head);
+				if (saved.problem) throw new Error(saved.problem);
+			} catch (error) {
+				failures.set(name, await blockOf(tree) ?? { message: saveFailed, paths: [] });
+				throw error;
+			}
 		}),
-		onError: () => console.error('실험 자동 저장에 실패했습니다. 권한과 작업 사본을 확인하세요.')
+		onError: (name) => {
+			const message = failures.get(name)?.message ?? '권한과 작업 사본을 확인하세요.';
+			// 풀릴 때까지 몇 초마다 다시 시도하므로 까닭이 바뀔 때만 적는다.
+			if (logged.get(name) === message) return;
+			logged.set(name, message);
+			console.error(`실험 ${name}의 자동 저장에 실패했습니다. ${message}`);
+		}
 	});
 
 	async function pause(tree: ManagedExperiment, pin?: PinnedExperiment) {
@@ -128,7 +151,7 @@ export function createExperimentService(hubRoot: string, writer: WriterPorts, po
 
 	async function forget(name: string) {
 		watch.stop(name);
-		trails.delete(name);
+		for (const known of [trails, failures, logged]) known.delete(name);
 		await ports.builds.forget?.(name);
 		await ports.builds.resume(name);
 	}
@@ -172,8 +195,8 @@ export function createExperimentService(hubRoot: string, writer: WriterPorts, po
 		if (report?.active || report?.problem) return { message: resolving };
 		const before = await headOf(tree);
 		if (checkout && !onlyAutosaved(tree.name, checkout.commit, before)) return { message: moved };
-		const saved = await saveExperiment(tree, before);
-		return saved.problem ? { message: saveProblem(saved) } : { commit: saved.head };
+		const saved = await save(tree, before);
+		return saved.problem ? { message: (await blockOf(tree))?.message ?? saveFailed } : { commit: saved.head };
 	}
 
 	async function status(tree: ManagedExperiment, report: CatchupReport | null, build: boolean) {
@@ -181,13 +204,20 @@ export function createExperimentService(hubRoot: string, writer: WriterPorts, po
 		const errors = build ? await ports.builds.errors(name).catch(() => ['작업 공간을 열지 못했습니다.']) : [];
 		// 파일 편집자의 미저장 변경은 진단만 한다. 일반 복구로 인덱스나 파일을 덮지 않는다.
 		const current = await (await openWriteTransaction(tree)).inspect();
+		const dirty = current.problem !== null;
+		let blocked: SaveBlock | null = null;
+		if (report?.problem) {
+			blocked = { message: catchupMessage(report, report.problem), paths: report.paths?.map(({ path }) => path) ?? [] };
+		} else if (dirty && !report?.active && !mediaPending(tree)) {
+			// 이미 풀린 까닭은 알리지 않는다. 다시 읽어도 까닭이 없으면 마지막 자동 저장이 남긴 일반 안내만 싣는다.
+			const last = failures.get(name);
+			blocked = await blockOf(tree) ?? (last?.message === saveFailed ? last : null);
+		}
 		return reply({
-			state: 'ready', branch, root, owner, commit: current.head, dirty: current.problem !== null,
+			state: 'ready', branch, root, owner, commit: current.head, dirty,
 			active: report?.active ?? false, unresolved: report?.unresolved ?? [], errors,
 			...(report?.edited ? { edited: report.edited } : {}),
-			...(report?.problem ? { blocked: {
-				message: catchupMessage(report, report.problem), paths: report.paths?.map(({ path }) => path) ?? []
-			} } : {})
+			...(blocked ? { blocked } : {})
 		});
 	}
 
@@ -251,8 +281,8 @@ export function createExperimentService(hubRoot: string, writer: WriterPorts, po
 
 		let commit = before;
 		if (command.action !== 'scenes' && command.action !== 'themes') {
-			const saved = await saveExperiment(tree, before);
-			if (saved.problem) return reject(saved.problem, saveProblem(saved));
+			const saved = await save(tree, before);
+			if (saved.problem) return reject(saved.problem, (await blockOf(tree))?.message ?? saveFailed);
 			commit = saved.head;
 		}
 		if (command.action === 'save') return reply({ state: 'updated', commit, active: false, unresolved: [] });

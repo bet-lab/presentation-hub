@@ -159,7 +159,12 @@ function conflicts(result: Extract<ExperimentCommandResponseJson, { state: 'read
 		console.log(`충돌 밖에서 바뀐 파일 ${result.edited.length}개 · 해결을 저장할 때 함께 담깁니다.`);
 		for (const path of result.edited) console.log('  ' + JSON.stringify(path));
 	}
-	if ('blocked' in result && result.blocked) return console.log(`멈춤 · ${clean(result.blocked.message)}`);
+	if ('blocked' in result && result.blocked) {
+		const { message, paths } = result.blocked;
+		console.log(`멈춤 · ${clean(message)}`);
+		for (const path of paths) if (!message.includes(path)) console.log('  ' + JSON.stringify(path));
+		return;
+	}
 	if (!result.active) return;
 	console.log(result.unresolved.length ? 'hub resolve로 항목을 확정하세요.' : 'hub save로 병합을 마치세요.');
 }

@@ -314,3 +314,50 @@ it('명령을 보내는 사이 허브가 자동 저장한 것만 있으면 저�
 	await server.send({ ...before, action: 'save' }, 409);
 	expect(await server.send({ ...after, action: 'save' })).toMatchObject({ state: 'updated', commit: await head() });
 });
+
+it('자동 저장이 막힌 까닭과 경로를 상태에 싣고, 로그에는 실험 이름과 함께 한 번만 적으며, 풀면 저장을 잇는다', async () => {
+	const { open, root, repo, trialFile } = await fixture();
+	const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+	cleanup.push(async () => logged.mockRestore());
+	const lines = () => logged.mock.calls.map(String).filter((line) => line.includes('자동 저장'));
+	const server = open({ delayMs: 50 });
+	await server.take();
+	const git = gitIn(root);
+	const saved = (text: string) => vi.waitFor(
+		async () => expect(await repo.git('show', name + ':article.txt')).toBe(text), { timeout: 20_000, interval: 50 }
+	);
+	const link = join(root, 'shortcut.txt');
+	await symlink('article.txt', link);
+	await writeFile(trialFile, 'first\n');
+	await vi.waitFor(() => expect(lines()).toHaveLength(1), { timeout: 20_000 });
+	expect(lines()[0]).toContain(name);
+	expect(lines()[0]).toContain('shortcut.txt');
+	expect(await server.run('status')).toMatchObject({
+		dirty: true, active: false, blocked: { message: expect.stringMatching(/밖으로 옮기.*: shortcut\.txt$/), paths: ['shortcut.txt'] }
+	});
+	expect(await server.run('save', 409)).toMatchObject({ code: 'invalid', message: expect.stringMatching(/: shortcut\.txt$/) });
+	// 다시 시도해도 까닭이 같으면 로그를 늘리지 않는다.
+	await new Promise((resolve) => setTimeout(resolve, 1000));
+	expect(lines()).toHaveLength(1);
+	await unlink(link);
+	await saved('first\n');
+	expect(await server.run('status')).not.toHaveProperty('blocked');
+
+	await writeFile(join(root, 'draft.txt'), 'staged only');
+	await git('add', 'draft.txt');
+	await unlink(join(root, 'draft.txt'));
+	await writeFile(trialFile, 'second\n');
+	await vi.waitFor(() => expect(lines()).toHaveLength(2), { timeout: 20_000 });
+	expect(await server.run('status')).toMatchObject({
+		blocked: { message: expect.stringContaining('git restore --staged .'), paths: ['draft.txt'] }
+	});
+	await git('restore', '--staged', '.');
+	await saved('second\n');
+
+	// 안에 다른 저장소가 있는 폴더는 파일 하나로 읽을 수 없다.
+	await mkdir(join(root, 'clone'));
+	await gitIn(join(root, 'clone'))('init', '-q');
+	await writeFile(trialFile, 'third\n');
+	await vi.waitFor(() => expect(lines()).toHaveLength(3), { timeout: 20_000 });
+	expect(await server.run('status')).toMatchObject({ blocked: { paths: ['clone/'] } });
+});

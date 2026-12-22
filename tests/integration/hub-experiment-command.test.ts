@@ -95,10 +95,10 @@ it('try는 이름만 보내고 실제 작업 사본과 화면 주소를 보인�
 	const status = await cli(['status']);
 	expect(status.code).toBe(0);
 	for (const detail of ['저장하지 않은', '컴파일 실패', 'a b', 'delete', commit]) expect(status.stdout).toContain(detail);
-	accept({ ...ready(), active: true, edited: ['밖 1'], blocked: { message: '스테이징을 푸세요', paths: [] } });
+	accept({ ...ready(), active: true, edited: ['밖 1'], blocked: { message: '스테이징을 푸세요', paths: ['초안 2'] } });
 	const blocked = await cli(['status']);
 	expect(blocked.code).toBe(0);
-	for (const detail of ['밖 1', '멈춤 · 스테이징을 푸세요']) expect(blocked.stdout).toContain(detail);
+	for (const detail of ['밖 1', '멈춤 · 스테이징을 푸세요', '초안 2']) expect(blocked.stdout).toContain(detail);
 	expect(blocked.stdout).not.toContain('hub save');
 	const repository = createHash('sha256').update(join(live, '.git')).digest('hex');
 	expect(calls[3]?.body).toEqual({ action: 'status', branch, checkout: { repository, commit } });

@@ -7,18 +7,19 @@ import { catchupActive } from './catchup-state.server.ts';
 import { readHead, type Checkout } from './checkout.server.ts';
 import { bindExperiment, confirmExperiment } from './experiment-owner.server.ts';
 import { rebuildIndex, reclaimIndexLock, stagedNotice } from './index-lock.server.ts';
-import { blobName, candidate, difference, readIndex, treeOf, type Tree } from './objects.server.ts';
+import { blobName, candidate, difference, readIndex, treeOf, visibleFiles, type Tree } from './objects.server.ts';
 import { report, stillCurrent, type WriteProgress } from './recovery.server.ts';
 import { compareDisk } from './worktree.server.ts';
 import { NoRecord } from './write.model.ts';
-import { ObjectName } from './write.values.ts';
+import { ObjectName, WritePath } from './write.values.ts';
 import type { FileChange, WriteReport } from './write.wire.ts';
 import { recheckWriter, type WriterCheckout } from './writer-guard.server.ts';
 
-/** 저장은 편집 중인 파일을 가리지 않으므로 external은 스테이징 때문일 때뿐이다. */
-export function saveProblem({ problem }: WriteReport): string {
-	return problem === 'external' ? stagedNotice : '작업 사본을 저장하지 못했습니다. 변경과 인덱스를 확인하세요.';
-}
+/** 명령의 거절과 상태 조회, 자동 저장의 로그가 함께 쓴다. */
+export type SaveBlock = { message: string; paths: string[] };
+
+/** 까닭을 더 좁히지 못했을 때의 안내다. */
+export const saveFailed = '작업 사본을 저장하지 못했습니다. 디스크 공간과 폴더 권한을 확인하고 hub save를 다시 실행하세요.';
 
 /** 소유 기록과 허가를 마지막으로 확인한다. 관리 표시가 없는 일반 Git은 저장할 수 없다. */
 function confirmSaver(site: Checkout) {
@@ -84,6 +85,38 @@ async function alignIndex(
 	const restored = await readIndex(site);
 	if (!restored || difference(restored, tree).length) return report(head, 'external');
 	return blocked(site, head);
+}
+
+const named = (paths: string[]) => paths.slice(0, 5).join(', ') + (paths.length > 5 ? ' 외 ' + (paths.length - 5) + '개' : '');
+
+/** 저장이 멈출 까닭을 읽기만 해서 찾는다. 저장과 같은 순서로 보며 인덱스와 파일을 바꾸지 않는다. */
+export async function saveBlock(target: WriterCheckout): Promise<SaveBlock | null> {
+	const site = await bindExperiment(target);
+	if (lstatSync(join(site.gitDir, 'index.lock'), { throwIfNoEntry: false })) {
+		return { message: '다른 Git 작업이 인덱스를 잠그고 있어 멈췄습니다. 그 작업을 마친 뒤 hub save를 실행하세요. ' +
+			'실행 중인 Git이 없으면 git rev-parse --git-path index.lock이 알려 주는 파일을 치우세요.', paths: [] };
+	}
+	const head = await readHead(site);
+	const tree = await treeOf(site, head);
+	if (lstatSync(join(site.gitDir, 'index'), { throwIfNoEntry: false })) {
+		const index = await readIndex(site);
+		const staged = index ? difference(index, tree) : [];
+		const previous = staged.length ? await previousTree(site, head) : null;
+		if (!index || (staged.length && !(previous && !difference(index, previous).length))) {
+			return { message: stagedNotice, paths: staged };
+		}
+	}
+	const disk = await compareDisk(site, tree);
+	if (!disk) {
+		const added = (await visibleFiles(site)).filter((path) => !tree.has(path));
+		const refused = added.filter((path) => !WritePath.parse(path));
+		const paths = refused.length ? refused : added;
+		return { message: '저장할 수 없는 이름이 있어 멈췄습니다. 다른 Git 저장소가 든 폴더는 작업 사본 밖으로 옮기고, ' +
+			'대소문자만 다른 이름은 바꾼 뒤 hub save를 실행하세요: ' + named(paths), paths };
+	}
+	const paths = disk.unsafe.map((path) => path.text);
+	return paths.length ? { message: '일반 파일로 읽을 수 없는 경로가 있어 저장하지 못했습니다. 링크와 너무 큰 파일은 ' +
+		'작업 사본 밖으로 옮기거나 일반 파일로 바꾼 뒤 hub save를 실행하세요: ' + named(paths), paths } : null;
 }
 
 /** 임시 인덱스가 읽어 둔 변경 이외의 경로나 바이트를 커밋에 넣지 않았는지 대조한다. */
