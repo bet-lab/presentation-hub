@@ -10,7 +10,7 @@ import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
 import { HUB, tempDir } from '../helpers/build.ts';
 import { builderBarrier } from '../helpers/builder-barrier.ts';
 import { cleanAll } from '../helpers/clean-all.ts';
-import { contentRepo, gitIn } from '../helpers/content-repo.ts';
+import { contentRepo, gitIn, setAsideExampleLibrary } from '../helpers/content-repo.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
 
 const cleanup: (() => Promise<void>)[] = [];
@@ -44,7 +44,7 @@ async function fixture() {
 	const { root, git } = repo;
 	const home = dirname(root);
 	const at = (path: string) => join(root, path);
-	if (await stat(at('library')).catch(() => null)) await rename(at('library'), join(home, 'examples'));
+	await setAsideExampleLibrary(repo);
 	// 검사는 예제 덱까지 그대로 실행하되 이 시험에서 장면을 따로 촬영하지 않는다.
 	await unlink(at('scenes/sample-card/preview.json'));
 	for (const part of ['items', 'sets', 'statements']) await mkdir(at('library/' + part), { recursive: true });
@@ -99,6 +99,7 @@ it('목록과 각 원문만 열고 주소·출처·태그·키·허용 칸을 �
 	const hub = await start();
 	const list = await fetch(hub.url + api);
 	expect(await list.json(), hub.output()).toMatchObject({
+		themeIssues: [],
 		writable: true, items: [site], sets: [{ id: 'sea' }], statements: [guess], reasons: { like: ['명료함'] }
 	});
 	expect(await get(hub, api + item)).toMatchObject({ tag: firstTag, text: source });

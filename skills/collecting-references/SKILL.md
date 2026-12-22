@@ -63,6 +63,13 @@ pnpm --dir "$HUB" ref:canvas "$CANVAS" --from site-coast --slug coast
 - The screen cannot save while you hold the experiment. For a person to record a judgment, open an experiment the hub owns, or live (`/library`) after landing. If another person's change shows up in the same file, compare the draft with the latest value and let the person choose. Never land just to open a screen.
 - Save drafts before leaving the reference screen. When your judgment and the other side's are opposite, press Save my draft (`내 초안 저장`), check the reasons that remain and finish with Save judgment (`판정 저장`). If notifications drop, wait for the reconnection. If the item was deleted and only the draft is left, copy the text you need first.
 
+## Find themes built from collected references
+
+- You can keep collecting unrelated references after saving an unfinished theme candidate with `hub save`. When you collect something again, preserve the pieces that themes and hub tokens already cite as sources. `[theme-source] themes/ink/theme.json#/sources/1/piece` means the piece of the second source cannot be found. Keep that piece, or correct the source first and collect again. Resolve every remaining error before `hub check` and `hub land`.
+- To build new candidates from a set, record `set:<id>` and `item:<id>/<piece>` for the chosen pieces and follow `presentation-hub-absorbing-themes`. For a deck that is already measured, read its saved measurements first.
+- Under a set's description, in Where this set is used (`이 묶음이 쓰인 곳`), or in an item's detail, in Where this item is used (`이 항목이 쓰인 곳`), click a theme name to open the theme grid of the same workspace. Compare the bar charts for the example set at `/themes?set=reading-patterns&theme=paper-register&other=night-field&view=pair&stop=3`. In an experiment, prefix the path with `/w/<name>`. Stop numbers in the address start at zero.
+- Open the sources under a picture to check the piece that was taken and the original's terms of use. In the large view (`크게 보기`), compare the reasons for each reinterpretation with the values applied. To tell someone which stop of which theme you mean, send `theme:<id>` together with the screen address. A person decides judgments, adoption and retirement. The screen cannot save while a file editor holds the checkout.
+
 ## When a run fails or the response is lost
 
 Run `hub status` in the same checkout first. Seeing some of the files does not mean the run succeeded. After approval, an interrupted run blocks this experiment's autosave, takeover, landing and removal. Follow [Recover a collection](references/recovery.md) before touching any file.

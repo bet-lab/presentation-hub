@@ -43,6 +43,11 @@ const open = async (contentRoot: string, id: string, scenes: SceneMetas): Promis
 	return opened;
 };
 
+/** 내장 덱도 내용 덱과 같은 파일 판독과 장면 칸 검사를 거친다. 내용 폴더를 훑거나 파일을 만들지 않는다. */
+export function openDeckText(deck: { id: string; text: string }, scenes: SceneMetaListJson): OpenDeckJson {
+	return readDeck(deck.text, { id: deck.id, scenes: readSceneMetas(scenes) });
+}
+
 /** 덱 하나를 연다. id 가 덱 id 꼴이 아니면 파일을 찾지 않는다 */
 export async function openDeck(o: { contentRoot: string; id: string; scenes: SceneMetaListJson }): Promise<OpenDeckJson> {
 	return open(o.contentRoot, o.id, readSceneMetas(o.scenes));

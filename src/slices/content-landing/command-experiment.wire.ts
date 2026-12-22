@@ -2,6 +2,8 @@
 import * as v from 'valibot';
 import { WritePath } from './write.values.ts';
 
+/** 명령 판 1의 이전 CLI는 확장 칸을 거절하므로 요청한 경우에만 출처 검사 결과를 덧붙인다. */
+export const THEME_CATALOG_HEADER = 'x-hub-theme-catalog';
 export const HUB_EXPERIMENT_PATH = '/api/hub/experiment';
 
 const Text = v.pipe(v.string(), v.nonEmpty());
@@ -92,7 +94,11 @@ const Response = v.variant('state', [
 	v.strictObject({ state: v.literal('scenes'), commit: Oid, scenes: v.array(Scene) }),
 	v.strictObject({
 		state: v.literal('themes'), commit: Oid, themes: v.array(Text),
-		themeErrors: v.array(v.strictObject({ theme: Text, rule: Text, message: Text }))
+		themeErrors: v.array(v.strictObject({ theme: Text, rule: Text, message: Text })),
+		catalog: v.exactOptional(v.strictObject({
+			statuses: v.array(v.strictObject({ id: Text, status: v.picklist(['adopted', 'candidate', 'retired']) })),
+			issues: v.array(v.strictObject({ file: Text, path: v.string(), rule: Text }))
+		}))
 	}),
 	problem('rejected'), problem('unknown')
 ]);

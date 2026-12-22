@@ -2,13 +2,13 @@
 export { createWriteService, type WriteStartup, type WritePorts } from './write-service.server.ts';
 export { writeSettings } from './test-resource.server.ts';
 export { isolateWriterHookProof } from './writer-route.server.ts';
-export type { ValidateWrite } from './ports.ts';
+export type { ReferenceBase, ValidateWrite } from './ports.ts';
 export { prepareWriter, type WriterCheckout, type WriterPorts, type WriterReadOnly, type WriterRoots } from './writer-guard.server.ts';
 export { openWriteTransaction, type WriteTransaction, type SaveFiles, type ResolveExternal } from './transaction.server.ts';
 export type { WriteTarget } from './checkout.server.ts';
 export type { WriteProgress } from './recovery.server.ts';
 export type { CommittedFile, FileChange, FileMode, WriteInspection, WriteReport } from './write.wire.ts';
-export { hubMain } from './command.server.ts';
+export { fileExperiment, hubMain } from './command.server.ts';
 export { commandCheckout, commandRepositoryId, type CommandCheckout } from './command-checkout.server.ts';
 export {
 	HUB_COMMAND_VERSION,
@@ -46,3 +46,4 @@ export type { CleanupOptions } from './cleanup-service.server.ts';
 export { collectReferences, resumeCollection, type CollectOptions, type CollectSnapshot } from './command-collect.server.ts';
 export type { CollectPlan } from './experiment-media.wire.ts';
 export { HUB_COLLECT_PATH, type CollectCommand } from './collect.wire.ts';
+export { checkedReferences, themeIssues } from './theme-service.server.ts';

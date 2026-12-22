@@ -107,6 +107,11 @@ test('반영으로 사라진 항목과 진술의 초안을 복사하고 버릴 �
 	const group = JSON.parse(await readFile(path, 'utf8'));
 	group.members = group.members.filter((member: { item: string }) => member.item !== asset);
 	await writeFile(path, JSON.stringify(group));
+	// 테마가 출처로 인용한 항목은 지울 수 없으므로 인용도 같은 실험에서 뺀다.
+	const themePath = join(proposed, 'themes/night-field/theme.json');
+	const theme = JSON.parse(await readFile(themePath, 'utf8'));
+	theme.sources = theme.sources.filter((source: { item: string }) => source.item !== asset);
+	await writeFile(themePath, JSON.stringify(theme));
 	await unlink(join(proposed, 'library/items/' + asset + '.json'));
 	await unlink(join(proposed, 'library/statements/image.json'));
 	await gitIn(proposed)('commit', '-qam', '항목과 진술 정리');

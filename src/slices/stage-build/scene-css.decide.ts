@@ -246,7 +246,7 @@ export function sceneCssProblems(
 		const collect = (tokens: readonly CssToken[]): void => {
 			for (const token of tokens) {
 				if (token instanceof CssWord) {
-					const unit = DIMENSION.exec(token.text)?.[1]?.toLowerCase();
+					const unit = DIMENSION.exec(token.numericText)?.[1]?.toLowerCase();
 					if (unit !== undefined && RELATIVE_UNITS.includes(unit) && !words.some((word) => word.text === token.text)) words.push(token);
 				} else if (token instanceof CssFunction) collect(token.args);
 				else if (token instanceof CssVar) collect(token.fallback ?? []);
@@ -274,7 +274,7 @@ export function sceneCssProblems(
 			const isFamilyPart =
 				token instanceof CssString ||
 				(token instanceof CssVar && (fontNames.has(token.name.text) || token.name.text.startsWith(SCENE_VAR_PREFIX))) ||
-				(token instanceof CssWord && !NUMERIC.test(token.text) && !FONT_NON_FAMILY_WORDS.includes(token.text.toLowerCase()));
+				(token instanceof CssWord && !NUMERIC.test(token.numericText) && !FONT_NON_FAMILY_WORDS.includes(token.text.toLowerCase()));
 			if (!isFamilyPart) break;
 			family.unshift(token);
 		}
@@ -348,7 +348,7 @@ export function sceneCssProblems(
 			if (!(token instanceof CssWord)) return false;
 			const lower = token.text.toLowerCase();
 			if (!shorthand) return lower !== 'none';
-			return !(ANIMATION_KEYWORDS.includes(lower) || TIME.test(token.text) || NUMERIC.test(token.text));
+			return !(ANIMATION_KEYWORDS.includes(lower) || TIME.test(token.numericText) || NUMERIC.test(token.numericText));
 		};
 		const nameText = (token: CssToken): string => (token instanceof CssString || token instanceof CssWord ? token.text : '');
 		const direct = tokens.filter(isName).map(nameText);

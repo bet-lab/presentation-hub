@@ -12,7 +12,7 @@ A question mark here marks an optional key. Omit it from the JSON name. Keep onl
 | `id` | Folder name, such as `year-review` or `talk-2` |
 | `title` | Nonblank string |
 | `canvas` | `{ "w": 1280, "h": 720 }` or `{ "w": 1280, "h": 800 }` |
-| `theme` | `default` or a theme folder ID. Use lowercase alphanumeric groups joined by hyphens and at most one `--` variant suffix, as in `brand--dark`. Opening checks syntax only. Inspect the rendered result for fallback to `default`. |
+| `theme` | `default` or a theme folder ID. Use lowercase alphanumeric groups joined by hyphens and at most one `--` variant suffix, as in `brand--dark`. Opening checks syntax only. `./.hub/check` does not check from this key that the theme exists either. Inspect the rendered result for fallback to `default`. |
 | `derivedFrom`? | Original deck ID when cloning a deck |
 | `pageFrame`? | Boolean, off by default |
 | `segments` | Array in presentation order. An empty array is valid but cannot play. |

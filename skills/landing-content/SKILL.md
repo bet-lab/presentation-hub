@@ -35,6 +35,37 @@ If unrelated edits block collection, the report gives a count and up to three pa
 
 After editing references, check the files and fields reported by `hub check`. If you remove a page, update members in `library/sets/` that point to it. If you remove a set, check statements scoped to it in `library/statements/`. For a taste canvas, match the piece order and image hashes in `index.html` to the item's `detail.pieces` and `media`. Keep `canvas.js` in the same folder. All original media and derivatives for the references must be available on this device.
 
+## Theme sources and status
+
+Follow `presentation-hub-absorbing-themes` to collect and measure references and build candidates. After publishing candidates with `hub land`, check their sources and reinterpretation in live and hand over the comparison address and reference strings. A person decides adoption and retirement.
+
+Read `commit` and each theme's `status` in `hub themes`. `ready` and `error` are build and check results. Adoption is in `themeStatus`: `candidate`, `adopted` or `retired`. Even when the command succeeds, check `issues` and each row's `errors`. `themeStatus` can be missing when a file is broken or the server is older. `hub themes` does not save files you are editing.
+
+At `/w/<name>/library/` in a workspace, find the themes and decks that use a set below its description, or that use an item in its large view. An item used both directly and through another item shows both routes in one row. Copy `theme:<id>` with Copy theme reference (`테마 참조 복사`). If some themes have errors, check the file and field first.
+
+The following is `themes/line-study/theme.json` for the hub's public example set `reading-patterns`. In a checkout without that set, substitute a real set, its items and pieces inside them. Put `theme.css` in the same folder and follow “Fill missing theme values” in `presentation-hub-authoring-scenes`.
+
+```json
+{
+  "v": 1,
+  "id": "line-study",
+  "name": "Read along the line",
+  "status": "candidate",
+  "set": "reading-patterns",
+  "sources": [
+    { "item": "deck-cellular-automata", "piece": "page-4", "took": "The reading order from the title into the two series" }
+  ],
+  "reinterpret": [
+    { "from": "Contrast between the two series", "how": "change", "ours": "Draw only one series in the accent color", "why": "The thing to compare is found at first glance" }
+  ]
+}
+```
+
+- `id` must match the folder name. With `set`, write at least one line each in `sources` and `reinterpret`. Omit `piece` if you did not pick one. A theme you designed yourself can leave out `set` and keep both lists empty. `library/hub-tokens.json` records sources and reinterpretation in the same format and holds only those two lists and an optional `v: 1`.
+- `how` is `take`, `change` or `drop`. Leave `ours` empty only on a `drop` line. A theme that branched from an earlier one names it in `derivedFrom`. Two themes must not name each other as parents.
+- An existing theme without `theme.json` reads as adopted with no sources. Reading it creates no file. When you make a candidate, write its status explicitly and keep the `marks` a person left and the existing evidence. Keep the files of a retired theme while a deck uses it.
+- `./.hub/check` resolves sources in the current folder, `hub check` in the saved version and `hub land` in the candidate merged with live. For `[theme-source] themes/line-study/theme.json#/sources/0/piece`, check the piece ID in the item that the first source points to. If the reference pieces changed on one side, reconcile both sides and check again.
+
 ## Add media
 
 1. In the file-editing experiment from `hub try`, confirm save and conflict status with `hub status`. Use `hub save` first to keep unrelated edits separate.

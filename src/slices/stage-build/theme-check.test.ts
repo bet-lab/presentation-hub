@@ -331,6 +331,49 @@ describe('theme-resource-name', () => {
 	});
 });
 
+describe('theme-font-face-duplicate', () => {
+	/** 글꼴 파일이 달라도 브라우저가 고르는 서술자가 같으면 구별할 수 없다. */
+	const face = (descriptors: string, file: string): string =>
+		'@font-face { font-family: plain__Split; src: url(' + file + '.woff2); ' + descriptors + ' }';
+
+	it.each([
+		['', 'font-weight: normal; font-style: NORMAL; font-stretch: normal; unicode-range: U+0-10ffff;'],
+		['font-weight: 400;', 'font-weight: normal; font-stretch: 100%;'],
+		['font-weight: 400;', 'font-weight: 400 400;'],
+		['font-weight: 4e2 /* 경계 */ 400.0;', 'font-weight: normal;'],
+		['font-weight: bold;', 'font-weight: 700 700;'],
+		['font-weight: bold;', 'font-weight: 300; font-weight: 700;'],
+		['font-width: condensed;', 'font-stretch: 75.0%;'],
+		['font-width: condensed;', 'font-stretch: 75% 75.0%;'],
+		['font-style: oblique 15deg;', 'font-style: OBLIQUE 15deg 15.0DEG;'],
+		['font-weight: 100 900; font-style: italic;', 'font-style: ITALIC; font-weight: 100  /* 폭 */ 900;'],
+		['unicode-range: U+00??, U+AC00-D7AF;', 'unicode-range: u+ac00-d7af,U+0-7f,U+0080-00ff;']
+	])('같은 선택 서술자의 두 줄을 알린다: %s / %s', (first, second) => {
+		const extra = face(first, 'a') + '\n' + face(second, 'b').replace('plain__Split', '"plain__spl\\69 t"');
+		const css = themeCss({ extra });
+		const found = errors(css);
+		expect(found.map((error) => error.rule)).toEqual(['theme-font-face-duplicate']);
+		const lines = css.split('\n');
+		for (const line of extra.split('\n')) expect(found[0]?.message).toContain((lines.indexOf(line) + 1) + '번째 줄');
+	});
+
+	it.each([
+		['font-weight: 400;', 'font-weight: 400 450;'],
+		['font-stretch: normal;', 'font-stretch: 100% 112.5%;'],
+		['font-style: oblique 15deg;', 'font-style: oblique 15deg 20deg;']
+	])('한쪽 끝만 같은 범위는 구별한다: %s / %s', (first, second) => {
+		expect(errors(themeCss({ extra: face(first, 'a') + face(second, 'b') }))).toEqual([]);
+	});
+
+	it('가족·굵기·기울기·폭이 다르거나 글자 범위를 나누면 받는다', () => {
+		const extra = [
+			'', 'font-weight: 700;', 'font-style: italic;', 'font-stretch: 75%;',
+			'unicode-range: U+00??;', 'unicode-range: U+AC00-D7AF;'
+		].map((value, i) => face(value, String(i))).join('\n');
+		expect(errors(themeCss({ extra }))).toEqual([]);
+	});
+});
+
 describe('theme-font-family', () => {
 	it.each([
 		['바로 적은 남의 가족', `${ROOT} .a { font-family: Pretendard, sans-serif; }`],
@@ -363,6 +406,19 @@ describe('theme-font-family', () => {
 });
 
 describe('theme-animation-name', () => {
+	it.each([
+		['\\31 s', '1s'], ['\\31s', '1s'], ['\\000031s', '1s'], ['\\32', '2'],
+		['-\\31 ms', '-1ms'], ['\\2d 2s', '-2s'], ['\\+2s', '+2s'], ['\\.5s', '.5s']
+	])('시간·횟수처럼 풀리는 이름 %s도 var()를 거쳐 선언을 확인한다', (escaped, name) => {
+		const found = errors(themeCss({ body: '--motion: ' + escaped + '; animation: 1s var(--motion);' }));
+		expect(found.map((error) => error.rule)).toEqual(['theme-animation-name']);
+		expect(found[0]?.message).toContain(name);
+	});
+
+	it('수로 시작하고 단위만 이스케이프한 시간은 이름이 아니다', () => {
+		expect(errors(themeCss({ body: 'animation: 1\\73  -2m\\73  3 plain__fade;' }))).toEqual([]);
+	});
+
 	it.each([
 		['바로 적은 남의 이름', `${ROOT} .a { animation-name: spin; }`],
 		['줄임 속성에서 이징·시간과 섞임', `${ROOT} .a { animation: 1s ease-in-out 2 alternate both spin; }`],

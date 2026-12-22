@@ -23,6 +23,7 @@ import {
 	routeDependencyImport,
 	routeImport
 } from './import-rule.decide.ts';
+import { scopeSceneLayers } from './scene-css.server.ts';
 import { CODE_FILE, dynamicPaths, scanCodeFile, sceneOfFile, workerQuery } from './scene-source.server.ts';
 import { composesSource, decodeSvgText, importRefs, importSource, inlineSvgText, refCandidates, valueRefs } from './style-refs.server.ts';
 
@@ -857,6 +858,8 @@ export function sceneGuard(o: SceneGuardOptions): SceneGuard {
 			});
 			// 끌어넣지 않고 남은 @import 는 실행 중에 바깥 스타일시트를 부른다(설계 10.1절)
 			root.walkAtRules(/^import$/i, (rule) => stopBuild(new ImportOutsideSceneRoot(scene, ImportSpec.of(rule.params))));
+			// @import가 풀린 뒤 한 장면이 소유한 스타일에만 건다. 공용 파일과 패키지의 독립 진입점은 소유 장면이 없다.
+			if (start.kind === 'scene' && scene.text !== '') scopeSceneLayers(root, scene);
 		}
 	};
 

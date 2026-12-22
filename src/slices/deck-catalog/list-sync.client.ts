@@ -92,11 +92,12 @@ export function createListSync(o: {
 }
 
 /**
- * 첫 읽기나 빌드로 판을 모른 채 목록을 청하면, 그 사이 처음 온 decks 알림은 응답의 판과 대조한다.
+ * 라이브는 첫 읽기나 빌드로 판을 모른 채 목록을 청하면, 그 사이 처음 온 decks 인사를 응답의 판과 대조한다.
+ * 작업 공간은 인사와 목록에 덱 판이 없다. 첫 decks부터 새로 청하고 성공한 요청의 판을 기억한다.
  * 다른 판이 또 오면 앞 응답을 기다리지 않고 바로 받는다. 빌드 없이 판정만 바뀔 때도 마찬가지다.
  * finished 는 마지막에 시작한 요청만 부른다. 판은 순서가 없는 문자열이라 대소를 견주지 않는다.
  */
-export function createRevisionSync() {
+export function createRevisionSync(source: 'live' | 'workspace' = 'live') {
 	let shown: string | undefined;
 	let pending: string | undefined;
 	let loading = false;
@@ -104,12 +105,15 @@ export function createRevisionSync() {
 	let greeted = false;
 
 	return {
+		/** 새 요청이 앞 요청과 그 사이 보류한 인사를 대신한다. */
 		started(revision?: string): void {
 			loading = true;
 			pending = revision;
 			deferred = undefined;
 		},
+		/** 지금 보거나 받고 있는 판과 달라 즉시 읽어야 하는지 답한다. */
 		changed(revision: string): boolean {
+			if (source === 'workspace') return revision !== (pending ?? shown);
 			// 첫 요청이 인사보다 먼저 실패해도 인사가 실패한 요청을 한 번 더 시작하지 않는다.
 			// 이미 인사를 받았다면 재접속이나 다음 저장 알림으로 다시 받을 수 있다.
 			const first = !greeted;
@@ -121,15 +125,17 @@ export function createRevisionSync() {
 			}
 			return revision !== (pending ?? deferred?.revision ?? shown);
 		},
+		/** 마지막 요청만 마친다. 응답으로 확인하지 못한 라이브 알림이 있으면 그 판을 돌려준다. */
 		finished(list: { revision?: string } | null): string | undefined {
 			const check = deferred;
+			const requested = pending;
 			deferred = undefined;
 			pending = undefined;
 			loading = false;
 			// 첫 인사만으로 실패한 첫 읽기를 반복하지 않는다. 나머지 알림은 판을 지정해 한 번 더 받는다.
 			if (list === null) return check?.greeting ? undefined : check?.revision;
 			if (check !== undefined && list.revision !== check.revision) return check.revision;
-			shown = list.revision;
+			shown = source === 'workspace' ? requested ?? shown : list.revision;
 			return undefined;
 		}
 	};

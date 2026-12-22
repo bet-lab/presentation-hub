@@ -39,13 +39,13 @@ export default defineConfig({
 				// 만드는 쪽과 읽는 쪽이 따로 적은 꼴과 표가 같은지 본다. build/ 없이 소스로 돌고, pnpm check 에 든다.
 				// 장면 선언(scene.ts)이 scene-kit 의 전체 면을 부르므로 .svelte.ts 를 읽을 플러그인을 건다.
 				// 세대를 실제로 빌드하는 시험이 있어 느리다.
-				// 슬라이스의 공개 면(index.ts)은 화면 컴포넌트도 내보내므로, 그 면을 읽으면 컴포넌트가 부르는 $hub-ui 와 SvelteKit 의
-				// $app/navigation·$app/state 도 읽힌다. $hub-ui 는 소스로 잇고, $app 의 둘은 부르거나 읽으면 던지는 대역으로 잇는다(계약 시험은
-				// 화면을 그리지 않는다)
+				// 공개 면(index.ts)이 내보내는 화면 컴포넌트도 함께 읽힌다. $hub-ui는 소스로 잇는다.
+				// 계약 시험은 화면을 그리지 않으므로 SvelteKit의 $app 모듈은 실제로 쓰면 실패하는 대역으로 잇는다.
 				plugins: [svelte({ configFile: false })],
 				resolve: {
 					alias: {
 						'$app/navigation': fileURLToPath(new URL('./tests/helpers/app-navigation.ts', import.meta.url)),
+						'$app/paths': fileURLToPath(new URL('./tests/helpers/app-paths.ts', import.meta.url)),
 						'$app/state': fileURLToPath(new URL('./tests/helpers/app-state.ts', import.meta.url)),
 						'$hub-ui': fileURLToPath(new URL('./src/hub-ui', import.meta.url))
 					}

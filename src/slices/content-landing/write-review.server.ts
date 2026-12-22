@@ -35,7 +35,7 @@ function visiblePath(path: string, testResources: boolean): boolean {
 		supportFile(path) ||
 		/^media\/meta\/[a-f0-9]{2}\/[a-f0-9]{64}\.json$/.test(path) ||
 		/^media\/derived\/[a-f0-9]{64}\/[a-z0-9-]+\.v[0-9]+\.[a-f0-9]{64}\.json$/.test(path) ||
-		path === 'package.json' || path === 'pnpm-lock.yaml' ||
+		path === 'library/hub-tokens.json' || path === 'package.json' || path === 'pnpm-lock.yaml' ||
 		(testResources && /^write-tests\/[a-z0-9-]{1,64}\.json$/.test(path));
 }
 

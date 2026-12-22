@@ -1,7 +1,8 @@
 /** 같은 참고를 격자·묶음·주소·복사로 다시 찾고 실제 매체와 장면을 확인한다. */
-import { readFile, rename, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { expect, type Locator, type Page } from '@playwright/test';
+import { setAsideExampleLibrary } from '../helpers/content-repo.ts';
 import { editScene } from '../helpers/hub-commands.ts';
 import { button, clipboard, DECK, detail, FOURTH, loaded, readOnly, SET, SITE, test, tile, TITLE } from '../helpers/library-e2e.ts';
 import { pixelChange } from '../helpers/png.ts';
@@ -240,10 +241,11 @@ test('작업 공간의 장면 그림은 같은 입력을 재사용하고 새 세
 });
 
 test('아직 수집하지 않은 종류마다 빈 탭에서 해당 수집 방법을 안내한다', async ({ page, library }) => {
-	const { root, git } = library.repo;
-	await rename(join(root, 'library'), join(dirname(root), 'saved-library'));
-	await git('commit', '-qam', '참고를 모으기 전');
+	await setAsideExampleLibrary(library.repo);
+	await library.repo.git('commit', '-qam', '참고를 모으기 전');
 	const hub = await library.start();
+	const list = await page.request.get(hub.url + '/api/library');
+	expect(await list.json()).toMatchObject({ items: [], themeIssues: [] });
 	await page.goto(hub.url + '/library');
 	await expect(page.getByRole('status').filter({ hasText: '아직 모은 참고가 없습니다.' })).toContainText('pnpm --dir <허브> ref:site <주소>');
 	const kind = page.getByRole('group', { name: '종류' });

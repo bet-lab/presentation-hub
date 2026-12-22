@@ -15,17 +15,19 @@ import { createWriteService, guardWorkspaceBuild, writeSettings } from '../../sl
 import { captureMedia } from '../../platform/capture-server.server.ts';
 import { createBakeVerifier, createThumbnails, type ReadThumbnail } from '../../slices/capture/index.server.ts';
 import { previewDeck } from '../../slices/scene-catalog/index.server.ts';
+import { specimenDeck, specimenDiagram } from '../../slices/themes/index.server.ts';
 import { expandDeck } from '../../slices/timeline/index.ts';
-import { checkPreview, deckSourcePaths, listDecks, openDeck, segmentMediaUses, type DeckListJson } from '../../slices/deck-catalog/index.server.ts';
+import { checkPreview, deckSourcePaths, listDecks, openDeck, openDeckText, segmentMediaUses, type DeckListJson } from '../../slices/deck-catalog/index.server.ts';
 import {
-	bakeCandidates, cleanupDeviceMedia, mediaSourcePaths, mediaTransferPlan, objectHomes, openMediaShelf, verifyExperimentMedia, verifyReferenceMedia,
+	bakeCandidates, cleanupDeviceMedia, mediaSourcePaths, mediaTransferPlan, objectHomes, openMediaShelf, withBuiltinSvg, verifyExperimentMedia, verifyReferenceMedia,
 	type MediaShelf
 } from '../../slices/media/index.server.ts';
 import {
 	buildErrors,
 	cardDocument,
 	cleanupGenerations,
-	deckCaptureDocument,
+	comparisonResponse,
+	type ComparisonPorts,
 	createGenerationPool,
 	createLiveBakes,
 	createPresenterCards,
@@ -125,10 +127,6 @@ export function card(o: DeckPageInput): Promise<Response> {
 	return deckPage(o, cardDocument);
 }
 
-export function capture(o: DeckPageInput, themes: string[]): Promise<Response> {
-	return deckPage(o, (p) => deckCaptureDocument(p, themes));
-}
-
 /** 작업 공간 화면의 레이아웃 값. 이름은 주소의 글이 아니라 문이 연 작업 공간의 이름이다 */
 export type WorkspaceShellJson = { workspace: { name: string }; generation: GenerationSummaryJson };
 
@@ -151,8 +149,8 @@ export type HubApp = {
 	present(id: string): Promise<Response>;
 	/** 발표자가 열었던 판의 카드. input을 생략한 주소는 지금 덱을 연다. */
 	card(id: string, inputs: string[]): Promise<Response>;
-	/** 라이브 덱의 캡처 문서. themes는 주소의 theme 값 전부이며, 생략하면 덱의 테마를 쓴다 */
-	capture(id: string, themes: string[]): Promise<Response>;
+	/** null은 견본 전용 주소다. 내용 덱은 id로 읽는다. */
+	capture(id: string | null, query: URLSearchParams, view: 'capture' | 'stops'): Promise<Response>;
 	/** 발표자 보기의 문서(presenter 모드). id 는 주소의 덱 id 다. 첫 빌드가 끝날 때까지 기다린다 */
 	presenter(id: string): Promise<Response>;
 	/**
@@ -192,7 +190,7 @@ export type HubApp = {
 	/** 작업 공간의 덱 카드의 문서 */
 	workspaceCard(name: string, id: string): Promise<Response>;
 	/** 작업 공간의 캡처 문서. 덱과 주소에서 고른 테마 모두 그 작업 공간의 세대로 검사한다 */
-	workspaceCapture(name: string, id: string, themes: string[]): Promise<Response>;
+	workspaceCapture(name: string, id: string | null, query: URLSearchParams, view: 'capture' | 'stops'): Promise<Response>;
 	/** 작업 공간의 발표자 보기의 문서 */
 	workspacePresenter(name: string, id: string): Promise<Response>;
 	/**
@@ -241,7 +239,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 	const writes = createWriteService<CheckedCandidate>({ hubRoot, contentRoot }, {
 		readCheckout,
 		firstBuild: (): Promise<void> => live.read(async (active) => { await active.generations.current(); }),
-		validate: (commit) => validateWriteCandidate(candidate(commit)),
+		validate: (commit, referenceBase) => validateWriteCandidate(candidate(commit), referenceBase),
 		sync: syncPorts(env, { contentRoot, hubRoot }),
 		verifyReferenceMedia: (root, plan) => verifyReferenceMedia(root, plan, readCheckout),
 		library: {
@@ -289,9 +287,15 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 	// 시작 복구를 먼저 기다리고, 세대와 실제 덱·관계 파일을 함께 읽는 구간만 반영과 직렬화한다.
 	const read = <T>(use: (snapshot: GenerationsJson, input: DocumentInput) => Promise<T>) =>
 		live.read((active) => active.read((snapshot) => use(snapshot, active.documentInput)));
+	const media = withBuiltinSvg(shelf, specimenDiagram);
 	const cards = createPresenterCards();
 	const pictures = createThumbnails({
-		cacheDir: settings.cacheDir, engine: settings.captureEngine, serveMedia: captureMedia(shelf.serve), verifyMedia: shelf.verified
+		cacheDir: settings.cacheDir, engine: settings.captureEngine, serveMedia: captureMedia(media.serve), verifyMedia: media.verified
+	});
+	const comparison = (contentRoot: string, scenes: ReturnType<typeof sceneMetasOf>): ComparisonPorts => ({
+		open: (id) => openDeckWithMedia({ contentRoot, id, scenes }, shelf),
+		specimen: (height) => openDeckText(specimenDeck(height, media.ref), scenes),
+		expand: (deck) => expandDeck(deck, scenes)
 	});
 	// 소스를 다시 확인할 때마다 새로 읽는다. 촬영이나 응답을 기다리는 동안에는 쓰기를 막지 않는다.
 	const thumbnail = (
@@ -301,11 +305,10 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		(document) => withSnapshot(async (snapshot, contentRoot) => {
 			const scenes = sceneMetasOf(snapshot);
 			return thumbnailSource(snapshot, target, new URL(request.url).searchParams, document, {
-				open: (id) => openDeckWithMedia({ contentRoot, id, scenes }, shelf),
+				...comparison(contentRoot, scenes),
 				preview: previewDeck,
-				expand: (deck) => expandDeck(deck, scenes),
 				hashes: (segment) => segmentMediaUses([segment], scenes).map(({ ref }) => ref.slice('media:'.length)),
-				hasMedia: shelf.verified
+				hasMedia: media.verified
 			});
 		});
 	/** 덱이나 매체 관계 파일을 읽는 구간을 세대와 함께 고정한다. */
@@ -342,7 +345,8 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		present: (id) => read((generations, input) => present({ contentRoot, generations, id, shelf, base: liveDeckBase(id) }, input)),
 		card: (id, inputs) => cards.serve(`${liveDeckBase(id)}/card`, inputs, () =>
 			read((generations) => card({ contentRoot, generations, id, shelf, base: liveDeckBase(id) }))),
-		capture: (id, themes) => read((generations) => capture({ contentRoot, generations, id, shelf, base: liveDeckBase(id) }, themes)),
+		capture: (id, query, view) => read((generations) =>
+			comparisonResponse(generations, id, query, view, comparison(contentRoot, sceneMetasOf(generations)))),
 		presenter: (id) => read((generations, input) =>
 			presenter({ contentRoot, generations, id, shelf, base: liveDeckBase(id) },
 				async (generation, deck) => ({ ...await input(generation, deck), cards }))),
@@ -352,7 +356,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		media: async (sha, range) => {
 			// 서버를 다시 띄우기 전에 연 탭과 문서를 거치지 않는 화면은 매체 요청으로만 안다.
 			await shelf.hold([{ ref: `media:${sha}`, pixels: false }]);
-			return shelf.serve(sha, range);
+			return media.serve(sha, range);
 		},
 		workspaces: () => listWorkspacesForBrowser(settings.contentRoot),
 		workspaceHome: async (name) => ({ name: (await requireWorkspace(gate, name)).name }),
@@ -367,8 +371,8 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 			present({ ...input, id, base: workspaceDeckBase(name, id) })),
 		workspaceCard: (name, id) => readWorkspace(name, (input) =>
 			card({ ...input, id, base: workspaceDeckBase(name, id) })),
-		workspaceCapture: (name, id, themes) => readWorkspace(name, (input) =>
-			capture({ ...input, id, base: workspaceDeckBase(name, id) }, themes)),
+		workspaceCapture: (name, id, query, view) => readWorkspace(name, ({ generations, contentRoot }) =>
+			comparisonResponse(generations, id, query, view, comparison(contentRoot, sceneMetasOf(generations)))),
 		workspacePresenter: (name, id) => readWorkspace(name, (input) =>
 			presenter({ ...input, id, base: workspaceDeckBase(name, id) })),
 		workspaceEvents: (name) => pool.events({ name }),

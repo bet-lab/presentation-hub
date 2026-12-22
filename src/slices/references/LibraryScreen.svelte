@@ -2,17 +2,18 @@
 <script lang="ts">
 	import { onMount, tick, untrack, type ComponentProps } from 'svelte';
 	import { SvelteURLSearchParams } from 'svelte/reactivity';
-	import { beforeNavigate } from '$app/navigation';
 	import XIcon from '@lucide/svelte/icons/x';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import type Library from './Library.svelte';
 	import { librarySession } from './library.svelte.ts';
-	import { watchHold, watchLibrary } from './library-events.client.ts';
+	import { keepDrafts } from './drafts.client.ts';
+	import { watchLibrary } from './library-events.client.ts';
 	import { panelEscape } from './keyboard.client.ts';
 	import { builtGeneration } from './screen.wire.ts';
 	import { tiles, marking, type Tile } from './browser.client.ts';
 	import { readFilters, matches, kinds, emptyText } from './filters.client.ts';
 	import { capture, sceneImage, tilePiece } from './pictures.client.ts';
+	import LibraryUsage from './LibraryUsage.svelte';
 	import LibraryDetail from './LibraryDetail.svelte';
 	import LibraryPicture from './LibraryPicture.svelte';
 	import Filters from './Filters.svelte';
@@ -52,12 +53,7 @@
 		untrack(() => session.open(id));
 	});
 
-	// 거르개, 묶음과 조각을 고르는 동안에는 같은 화면의 편집기가 살아 있다.
-	beforeNavigate(({ from, to, willUnload, type, cancel }) => {
-		if (!willUnload && from?.url.pathname === to?.url.pathname) return;
-		if (![...session.items.values(), ...session.statements.values()].some((editor) => editor.draft)) return;
-		if (type === 'leave' || !window.confirm('이동하면 저장하지 않은 초안이 사라집니다. 저장하지 않고 이동할까요?')) cancel();
-	});
+	keepDrafts(session);
 
 	// 다른 곳에서 지운 항목은 더 이상 선택하지 않는다. 초안 자체는 복사하거나 버릴 때까지 남긴다.
 	$effect(() => {
@@ -99,8 +95,7 @@
 				return true;
 			}
 		});
-		const release = watchHold(() => session.held, session.refresh);
-		return () => { stop(); release(); session.stop(); };
+		return () => { stop(); session.stop(); };
 	});
 
 	/** 한 동작에서 연관된 선택값도 함께 지운다. */
@@ -166,7 +161,7 @@
 	}
 
 	/** 복사 권한이 없으면 같은 참조 글을 직접 선택할 수 있게 남긴다. */
-	async function copy(target: { item: string; piece?: string } | { set: string }) {
+	async function copy(target: { item: string; piece?: string } | { set: string } | { theme: string }) {
 		const value = readers.format(target);
 		if (!value) { copied = '참조를 확인해 주세요.'; return; }
 		try {
@@ -226,6 +221,9 @@
 					<GroupView group={set} active={group?.id === set.id}
 						toggle={() => filter('set', group?.id === set.id ? null : set.id)}
 						copy={() => copy({ set: set.id })} />
+					{#if group?.id === set.id}
+						<LibraryUsage {data} target={{ set: set.id }} {copy} />
+					{/if}
 				{/each}
 				{#if visible.length}
 					<div bind:this={grid} aria-label="참고 목록" role="group" class={['library-grid grid gap-3', filters.dense && 'dense']}>
@@ -278,6 +276,7 @@
 						<LibraryDetail {item} {piece} {source} {api} canvasVersion={data.canvasVersions?.[item.id] ?? session.revision} {copy}
 							sheetNumber={query.get('sheet')} choose={(value, page) => update({ piece: value, sheet: page?.toString() ?? null })} />
 					{/key}
+					<LibraryUsage {data} target={{ item: item.id }} {copy} />
 					{#if editor}
 						{#key editor}<Judgment {item} {editor} reasons={data.reasons} />{/key}
 					{/if}

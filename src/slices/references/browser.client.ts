@@ -1,7 +1,7 @@
 /** 화면이 읽는 JSON. 묶음과 진술은 조립자가 연결한 취향 경계에서만 해석한다. */
 import { itemPieces, readItems, type LibraryItemJson, type ItemPatchJson } from './item.wire.ts';
 import { readReasons, reasonBook, type ReasonsJson } from './reasons.wire.ts';
-import { envelope } from './screen.wire.ts';
+import { envelope, readLinks } from './screen.wire.ts';
 import type { ReferenceTarget } from './ports.ts';
 
 /** 묶음의 각 자리는 같은 항목의 서로 다른 조각일 수도 있다. */
@@ -27,6 +27,7 @@ export type Catalog = {
 	items: LibraryItemJson[]; reasons: ReasonsJson; sets: Group[]; statements: (Statement & { tag: string })[];
 	writable: boolean; held: boolean;
 	canvasVersions?: Record<string, string>;
+	links: ReturnType<typeof readLinks>;
 };
 
 /** 같은 응답에서 읽은 항목, 조각, 묶음만 교차 참조하게 한다. */
@@ -61,7 +62,10 @@ export function readCatalog(raw: unknown, readers: Readers): Catalog | null {
 		if (!statement || statement.id !== item.id || !tag) return null;
 		statements.push({ ...statement, tag });
 	}
-	return { items, reasons: reasons.value, sets, statements, writable: files.writable, held: files.held, canvasVersions };
+	return {
+		items, reasons: reasons.value, sets, statements, writable: files.writable, held: files.held, canvasVersions,
+		links: readLinks(raw)
+	};
 }
 
 /** 소속과 관계없는 항목은 고유 id로, 묶음 안에서는 같은 항목의 각 자리를 따로 식별한다. */

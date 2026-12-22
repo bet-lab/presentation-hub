@@ -10,11 +10,12 @@ import { readCommandBody } from './command-response.server.ts';
 import { collectionNotice } from './command-status.server.ts';
 import { prepareDeck } from './command-deck.server.ts';
 import {
-	HUB_EXPERIMENT_PATH, readExperimentCommand, readExperimentCommandResponse, validDeckId,
+	HUB_EXPERIMENT_PATH, THEME_CATALOG_HEADER, readExperimentCommand, readExperimentCommandResponse, validDeckId,
 	type ExperimentCommandJson, type ExperimentCommandResponseJson
 } from './command-experiment.wire.ts';
 import { unfinished } from './experiment-media-files.server.ts';
 import { commandCheckout, landCommandFromCheckout } from './command-checkout.server.ts';
+import { bindCheckout, checkAnchor, readHead } from './checkout.server.ts';
 import {
 	HUB_COMMAND_VERSION,
 	HUB_COMMAND_VERSION_HEADER,
@@ -82,7 +83,8 @@ async function post(server: URL, path: string, command: LandCommandJson | Experi
 		headers: {
 			'content-type': 'application/json',
 			origin: server.origin,
-			[HUB_COMMAND_VERSION_HEADER]: HUB_COMMAND_VERSION
+			[HUB_COMMAND_VERSION_HEADER]: HUB_COMMAND_VERSION,
+			...('action' in command && command.action === 'themes' && { [THEME_CATALOG_HEADER]: '1' })
 		},
 		body: JSON.stringify(command)
 	});
@@ -134,6 +136,24 @@ type HubPorts = {
 };
 
 const clean = (text: string) => text.replace(/\p{Cc}/gu, ' ');
+
+/** 차례 8의 상태 조회로 편집 주체와 경로를 확인한다. 반환한 검사는 파일을 놓기 직전에 부른다. */
+export async function fileExperiment(cwd: string, env: NodeJS.ProcessEnv, raw?: string) {
+	const server = serverOrigin(raw ?? env.HUB_SERVER ?? DEFAULT_SERVER);
+	if (server.protocol !== 'http:' || server.hostname !== '127.0.0.1') {
+		throw new Error('같은 기기의 허브에 설정된 127.0.0.1 HTTP 주소로 실행하세요.');
+	}
+	const here = await commandCheckout(cwd, env).catch(() => null);
+	if (!here || here.root !== cwd) throw new Error('hub try로 받은 작업 사본의 뿌리에서 실행하세요.');
+	const result = await experiment(server, { action: 'status', branch: here.branch, checkout: here.checkout });
+	if (result.state !== 'ready' || result.owner !== 'files' || result.active || result.root !== here.root ||
+		result.branch !== here.branch || result.commit !== here.checkout.commit) {
+		throw new Error('충돌이 없는 파일 편집용 작업 사본에서 실행하세요.');
+	}
+	const site = await bindCheckout(here);
+	if ((await readHead(site)).text !== result.commit) throw new Error('작업 사본 커밋이 달라졌습니다.');
+	return () => checkAnchor(site);
+}
 
 async function experiment(server: URL, command: ExperimentCommandJson) {
 	await checkVersion(server);
@@ -213,12 +233,18 @@ function report(
 			}));
 			return 0;
 		case 'themes': {
-			const ids = new Set([...result.themes, ...result.themeErrors.map((e) => e.theme)]);
+			const { catalog, themeErrors } = result;
+			const statuses = new Map(catalog?.statuses.map(({ id, status }) => [id, status]));
+			for (const { file, path, rule } of catalog?.issues ?? []) {
+				const theme = /^themes\/([^/]+)\/theme\.json$/.exec(file)?.[1];
+				if (theme) themeErrors.push({ theme, rule, message: file + (path ? '#' + path : '') });
+			}
+			const ids = new Set([...result.themes, ...themeErrors.map((e) => e.theme)]);
 			const themes = Array.from(ids, (id) => {
 				const errors = result.themeErrors.filter((e) => e.theme === id);
-				return { id, status: errors.length ? 'error' : 'ready', errors };
+				return { id, status: errors.length ? 'error' : 'ready', themeStatus: statuses.get(id), errors };
 			});
-			console.log(JSON.stringify({ commit: result.commit, themes }));
+			console.log(JSON.stringify({ commit: result.commit, themes, issues: catalog?.issues }));
 			return 0;
 		}
 	}

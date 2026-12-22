@@ -56,6 +56,29 @@ it('본문 합계만 64 MiB인 작은 파일들을 나눠 읽는 동안 HEAD가 
 	}
 });
 
+it('여러 테마의 메타만 묶어 읽고 자산도 원래 경로 순서와 모드를 유지한다', async () => {
+	const { site, store, commit } = await fixture();
+	const asset = await store(Buffer.from('asset'));
+	const meta = Buffer.from('{"v":1}');
+	const json = await store(meta);
+	const head = await commit([
+		{ path: 'themes/a/theme.css', oid: asset },
+		{ path: 'themes/a/theme.json', oid: json },
+		{ path: 'themes/b/font.woff2', oid: asset, mode: '100755' },
+		{ path: 'themes/b/theme.json', oid: json }
+	]);
+	const read = vi.spyOn(git, 'gitBytes');
+	const result = await readTransferFiles(site, head);
+	const batches = read.mock.calls.filter(([, args]) => args[0] === 'cat-file' && args[1] !== '-t');
+	expect(batches.map(([, , options]) => options?.input)).toEqual([json + '\n' + json + '\n']);
+	expect(result.themes.map(({ path, mode, bytes }) => [path, mode, Buffer.from(bytes)])).toEqual([
+		['themes/a/theme.css', '100644', Buffer.alloc(0)],
+		['themes/a/theme.json', '100644', meta],
+		['themes/b/font.woff2', '100755', Buffer.alloc(0)],
+		['themes/b/theme.json', '100644', meta]
+	]);
+});
+
 it('전송할 단일 객체는 64 MiB까지 읽고 한 바이트라도 넘으면 거절한다', async () => {
 	const { site, store, commit } = await fixture();
 	const size = 64 * 1024 * 1024;

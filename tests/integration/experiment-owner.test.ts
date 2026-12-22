@@ -93,7 +93,10 @@ describe.each(['sha1', 'sha256'])('서버의 실험 소유권 %s', (format) => {
 		for (const [link, target] of [
 			['.hub/scene-kit', 'node_modules/@presentation-hub/scene-kit'], ['.hub/svelte', 'node_modules/svelte'],
 			['.agents/skills/presentation-hub-authoring-scenes', 'skills/authoring-scenes'],
-			['.claude/skills/presentation-hub-authoring-decks', 'skills/authoring-decks']
+			['.claude/skills/presentation-hub-authoring-decks', 'skills/authoring-decks'],
+			['.agents/skills/presentation-hub-absorbing-themes', 'skills/absorbing-themes'],
+			['.claude/skills/presentation-hub-absorbing-themes', 'skills/absorbing-themes'],
+			['.hub/skills/absorbing-themes/SKILL.md', 'skills/absorbing-themes/SKILL.md']
 		]) expect(await realpath(join(tree.root, link))).toBe(await realpath(join(HUB, target)));
 		await run(join(HUB, 'node_modules/.bin/svelte-check'), ['--tsconfig', './tsconfig.json'], { cwd: tree.root });
 		expect(await gitText(tree.root, ['status', '--porcelain'])).toBe('');

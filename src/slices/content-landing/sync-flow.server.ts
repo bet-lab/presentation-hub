@@ -12,7 +12,7 @@ export { listShared, type SharedRef, type SyncTarget } from './sync-refs.server.
 
 export type SyncObject = { sha256: string; size: number; type: string };
 export type SyncMedia = {
-	plan: (files: readonly MediaFile[], library: readonly MediaFile[], decks: readonly MediaFile[]) => SyncObject[];
+	plan: (files: readonly MediaFile[], library: readonly MediaFile[], decks: readonly MediaFile[], themes: readonly MediaFile[]) => SyncObject[];
 	download: (objects: readonly SyncObject[]) => Promise<void>;
 	upload: (objects: readonly SyncObject[]) => Promise<void>;
 	offline: (error: unknown) => boolean;
@@ -61,7 +61,7 @@ async function transfer(
 	let objects;
 	try {
 		const files = await readTransferFiles(site, commit);
-		objects = media.plan(files.media, files.library, files.decks);
+		objects = media.plan(files.media, files.library, files.decks, files.themes);
 	} catch {
 		return stop(at, direction, 'metadata', retry);
 	}

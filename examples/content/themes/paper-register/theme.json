@@ -1,0 +1,55 @@
+{
+	"v": 1,
+	"id": "paper-register",
+	"name": "종이 색인",
+	"status": "candidate",
+	"set": "reading-patterns",
+	"sources": [
+		{
+			"item": "deck-cellular-automata",
+			"piece": "page-4",
+			"took": "제목에서 축으로 이어지는 읽기 순서와 축보다 옅은 눈금선"
+		},
+		{
+			"item": "site-cellular-patterns",
+			"took": "같은 폭과 높이로 정렬한 비교 쌍"
+		},
+		{
+			"item": "taste-rule-30",
+			"piece": "generations",
+			"took": "기준을 고정한 채 한 줄씩 다음 상태를 읽는 순서"
+		}
+	],
+	"reinterpret": [
+		{
+			"from": "item:deck-cellular-automata/page-4. 1280×720에서 제목 x=88, 축 2px, 축과 눈금선은 명도로 구분한다.",
+			"how": "take",
+			"ours": "제목·출처는 왼쪽 기준을 공유하고 2px 축에 1px 보조선을 쓴다.",
+			"why": "첫 5초에 비교할 대상과 눈금을 차례로 찾도록 한다. 취향 진술 image의 가설을 같은 견본에서 확인할 수 있다."
+		},
+		{
+			"from": "item:site-cellular-patterns. 516px씩 두 장과 24px 간격.",
+			"how": "change",
+			"ours": "좌우 여백 64px, 12단 격자와 16px 단 간격.",
+			"why": "같은 비중으로 비교하되 발표 화면에서 글과 데이터에 폭을 더 준다."
+		},
+		{
+			"from": "item:deck-cellular-automata/page-4. 흰 바탕, 파랑과 주황의 선, Pretendard Regular 눈금에서 고정폭 숫자를 쓰지 않는다.",
+			"how": "change",
+			"ours": "미색 종이에 청록·황토 계열을 놓고 눈금에 tabular-nums를 건다. 적갈색은 큰 숫자와 강조 계열에 쓴다.",
+			"why": "눈금과 강조의 역할이 다르므로 차트를 읽을 때 같은 색의 두 의미를 추적할 필요가 없다."
+		},
+		{
+			"from": "item:deck-cellular-automata/page-4. Pretendard SemiBold 56px 제목, Regular 눈금과 본문.",
+			"how": "change",
+			"ours": "OFL Pretendard Bold 제목, Medium 본문·눈금. 표지 94px, 내용 제목 52px, 눈금 17px.",
+			"why": "한글을 읽는 청중에게 제목의 기준선을 또렷하게 하고, 작은 눈금도 종이색 위에서 획을 유지한다."
+		},
+		{
+			"from": "item:taste-rule-30/generations. 964×484 원본 그림과 캔버스 문구 및 PDF의 구획 표식.",
+			"how": "drop",
+			"ours": "",
+			"why": "줄을 순서대로 읽는 관계를 남기고 원본의 문구·이미지는 테마에서 재현하지 않는다."
+		}
+	]
+}

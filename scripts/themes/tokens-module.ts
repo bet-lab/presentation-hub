@@ -18,7 +18,8 @@ const HEADER = [
 
 const SIMPLE_VAR = /var\(\s*(--[A-Za-z0-9_-]+)\s*\)/g;
 
-const parse = (css: string): Root => {
+/** CSS 오류에 파일과 줄을 표시한다. */
+export const parseThemeCss = (css: string): Root => {
 	try {
 		return postcss.parse(css);
 	} catch (error) {
@@ -49,8 +50,8 @@ const quote = (text: string): string =>
  * 테마 CSS 글과 계약 이름 목록으로 tokens.ts 의 글을 만든다. 계약 이름을 열쇠로, var() 를 끝까지 푼 값을 갖는 상수
  * DEFAULT_THEME_TOKENS 하나를 계약의 차례로 내보낸다. 풀 수 없으면 ThemeTokensError 를 던진다.
  */
-export function themeTokensModule(css: string, names: readonly string[]): string {
-	const declared = declaredValues(parse(css));
+export function themeTokensModule(css: string, names: readonly string[], contentExport?: string): string {
+	const declared = declaredValues(parseThemeCss(css));
 	const missing = names.filter((name) => !declared.has(name));
 	if (missing.length > 0) throw new ThemeTokensError(`계약 이름을 선언하지 않았다: ${missing.join(', ')}`);
 
@@ -72,5 +73,8 @@ export function themeTokensModule(css: string, names: readonly string[]): string
 	};
 
 	const entries = names.map((name) => `\t${quote(name)}: ${quote(resolve(name, []))}`);
-	return [...HEADER, '', 'export const DEFAULT_THEME_TOKENS = {', entries.join(',\n'), '} as const;', ''].join('\n');
+	const header = contentExport === undefined
+		? HEADER
+		: [HEADER[0], '// 정본은 같은 폴더의 theme.css 이고, pnpm themes:fill 이 다시 만든다.', HEADER[2]];
+	return [...header, '', `export const ${contentExport ?? 'DEFAULT_THEME_TOKENS'} = {`, entries.join(',\n'), '} as const;', ''].join('\n');
 }
