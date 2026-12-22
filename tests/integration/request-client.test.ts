@@ -45,14 +45,13 @@ it('저장 응답을 잃어도 한 파일만 생기고, 열린 다른 탭은 요
 	const before = await publication();
 	const events = await subscribe(hub.url);
 	repo.close.push(events.close);
-	const posts: string[] = [];
+	const posts: [string, number][] = [];
 	const request: typeof fetch = async (url, init) => {
 		const headers = new Headers(init?.headers);
 		headers.set('origin', hub.url);
 		const response = await fetch(hub.url + url, { ...init, headers });
 		if (init?.method === 'POST') {
-			posts.push(String(url));
-			expect(response.status).toBe(201);
+			posts.push([String(url), response.status]);
 			await response.arrayBuffer();
 			throw new TypeError('응답 분실');
 		}
@@ -65,7 +64,7 @@ it('저장 응답을 잃어도 한 파일만 생기고, 열린 다른 탭은 요
 	const rows = () => states.at(-1)?.requests;
 	observer.start();
 	await author.refresh();
-	await expect.poll(() => rows(), { timeout: 10_000 }).toEqual([]);
+	await expect.poll(() => states.at(-1), { timeout: 10_000 }).toMatchObject({ writable: true, loading: false, requests: [] });
 	await expect.poll(() => events.received).toContain('decks');
 	const offset = events.received.length;
 	const draft = { deck: 'book', target: { segment: 'a' }, text: '제목의 띄어쓰기를 확인해 주세요.' };
@@ -80,7 +79,7 @@ it('저장 응답을 잃어도 한 파일만 생기고, 열린 다른 탭은 요
 	expect(current?.etag).not.toBe(saved.etag);
 	expect(await author.read({ deck: 'book', id: saved.id })).toEqual({ ok: true, request: current?.request, etag: current?.etag });
 	expect(await author.update(saved, { status: 'doing' })).toMatchObject({ ok: false, status: 412 });
-	expect(posts).toEqual(['/api/requests']);
+	expect(posts).toEqual([['/api/requests', 201]]);
 	expect(await publication()).toEqual(before);
 	expect(events.received.slice(offset)).toEqual(['requests', 'requests']);
 	expect(await readFile(join(repo.root, saved.file), 'utf8')).toBe(current?.raw);

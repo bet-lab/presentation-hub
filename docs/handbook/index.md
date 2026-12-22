@@ -77,7 +77,7 @@ catalog_schema: 1
 
 차례 9 D의 `src/routes/(hub)/(live)/library/`와 `src/routes/(hub)/w/[name]/library/`가 `references`의 `Library`, `taste`의 묶음·진술과 `requests`의 참조 글을 잇는다. `hub-shell`이 페이지와 명령 팔레트, 처음 여는 세대를 맡는다. `examples/content/library/`의 항목 다섯과 `reading-patterns` 묶음을 `tests/integration/public-library-example.test.ts`와 `tests/e2e/library.spec.ts`에서 확인한다. `tests/e2e/library-write.spec.ts`는 임시 Git 저장소에서 저장과 충돌을 확인한다.
 
-차례 12 A의 `src/apps/requests.server.ts`가 같은 판의 덱·장면·참고·테마를 요청 검사에 연결한다. `src/routes/api/requests/`와 `src/routes/api/w/[name]/requests/`는 목록과 파일별 저장을, `src/routes/api/hub/request/`는 차례 12 C의 [답하기 명령](operations.md#요청-파일과-답하기-서버)을 `content-landing`에 잇는다.
+차례 12 A의 `src/apps/requests.server.ts`가 같은 판의 덱·장면·참고·테마를 요청 검사에 연결한다. `src/routes/api/requests/`와 `src/routes/api/w/[name]/requests/`는 목록과 파일별 저장을, `src/routes/api/hub/request/`는 차례 12 C의 [답하기 명령](operations.md#요청-파일과-답하기-서버)을 `content-landing`에 잇는다. `src/slices/requests/request.client.ts`는 [작업 공간별 요청 구독](architecture.md#요청의-저장과-알림)과 조건부 저장을 맡고 `response.client.ts`는 응답과 파일 원문을 대조한다.
 
 <!-- handbook-filemap:start -->
 | 경로 패턴 | 책임 | 수정 trigger | 갱신 주체 |
