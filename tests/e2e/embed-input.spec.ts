@@ -33,6 +33,14 @@ async function playerFrame(page: Page): Promise<Frame> {
 	return frame;
 }
 
+/** 플레이어 문서가 지금까지 받은 deck 의 수. 아직 세지 않은 문서면 NaN 이다 */
+function decksReceived(player: Frame): Promise<number> {
+	return player.evaluate(() => {
+		const value: unknown = Reflect.get(window, '__received');
+		return typeof value === 'object' && value !== null ? Number(Reflect.get(value, 'decks')) : Number.NaN;
+	});
+}
+
 /** 화면 모드를 메뉴로 고르고, 메뉴가 닫힐 때까지 기다린다 */
 async function chooseMode(page: Page, label: '밝게' | '어둡게'): Promise<void> {
 	await page.getByTestId('embed-menu').click();
@@ -257,15 +265,15 @@ test('한글 입력 상태의 방향키가 플레이어에 한 번만 간다', a
 type Announced = { id: string; rename: boolean };
 
 test('플레이어 파일이 바뀐 세대가 오면 iframe 을 다시 띄운다', async ({ page }) => {
-	// 플레이어 문서가 받는 deck 의 수를 적는다
+	// 플레이어 문서가 받는 deck 의 수를 적는다. WebKit 은 iframe 의 빈 첫 문서가 쓰던 window 를 플레이어 문서가 이어 쓰므로, 하이드레이션이
+	// 플레이어 문서보다 이르면 한 window 에 이 스크립트가 두 번 돈다. 그때도 한 번 받은 것을 한 번으로 세도록 돈 차례마다 따로 센다
 	await page.addInitScript(() => {
 		if (window === window.top) return;
-		Object.assign(window, { __decks: 0 });
+		const received = { decks: 0 };
+		Object.assign(window, { __received: received });
 		addEventListener('message', (event) => {
 			const data: unknown = event.data;
-			if (typeof data === 'object' && data !== null && Reflect.get(data, 'type') === 'deck') {
-				Object.assign(window, { __decks: Number(Reflect.get(window, '__decks')) + 1 });
-			}
+			if (typeof data === 'object' && data !== null && Reflect.get(data, 'type') === 'deck') received.decks += 1;
 		});
 	});
 
@@ -321,13 +329,13 @@ test('플레이어 파일이 바뀐 세대가 오면 iframe 을 다시 띄운다
 	const player = await playerFrame(page);
 	await player.evaluate(() => Object.assign(window, { __mark: 'first-document' }));
 	const firstSrc = await stage(page).getAttribute('src');
-	expect(await player.evaluate(() => Reflect.get(window, '__decks'))).toBe(1);
+	expect(await decksReceived(player)).toBe(1);
 
 	// 플레이어 파일 이름이 같은 세대: 문서는 그대로 두고 덱만 다시 보낸다
 	const same = '0000000000000002';
 	announce({ id: same, rename: false });
 	await expect(page.getByTestId('embed-page')).toHaveAttribute('data-generation', same);
-	await expect.poll(() => player.evaluate(() => Reflect.get(window, '__decks'))).toBe(2);
+	await expect.poll(() => decksReceived(player)).toBe(2);
 	await expect(page.getByTestId('embed-stop')).toHaveAttribute('data-at', '0');
 	expect(await stage(page).getAttribute('src')).toBe(firstSrc);
 	expect(await player.evaluate(() => Reflect.get(window, '__mark'))).toBe('first-document');
@@ -338,7 +346,7 @@ test('플레이어 파일이 바뀐 세대가 오면 iframe 을 다시 띄운다
 	await expect(page.getByTestId('embed-page')).toHaveAttribute('data-generation', renamed);
 	await expect(stage(page)).toHaveAttribute('src', `/g/${renamed}/player.html`);
 	// 문서가 넘어가는 순간에 읽으면 던지므로, 그때는 「아직」으로 보고 다시 묻는다. 새 문서가 덱을 한 번 받은 뒤에 표시를 읽는다
-	await expect.poll(() => unlessNavigating(() => player.evaluate(() => Reflect.get(window, '__decks')))).toBe(1);
+	await expect.poll(() => unlessNavigating(() => decksReceived(player))).toBe(1);
 	expect(await player.evaluate(() => Reflect.get(window, '__mark') ?? null)).toBeNull();
 	await expect(page.getByTestId('embed-stop')).toHaveAttribute('data-at', '0');
 });
