@@ -39,6 +39,16 @@ function references(bytes: Uint8Array, found: Set<string>) {
 	}
 }
 
+/**
+ * 흡수하기 전의 자료는 형식을 정하지 않은 자리라 JSON으로 읽히지 않는 글도 있다. 글에 적힌 해시만 찾고 멈추지 않는다.
+ * 앞의 검사처럼 이스케이프를 풀고, UTF-16으로 저장한 글도 놓치지 않게 빈 바이트를 뺀다.
+ */
+function mentions(bytes: Buffer, found: Set<string>) {
+	const text = bytes.toString('latin1').replaceAll('\0', '')
+		.replace(/\\u([0-9a-f]{4})/gi, (_, code: string) => String.fromCharCode(parseInt(code, 16)));
+	for (const [, hash] of text.matchAll(/media:([a-f0-9]{64})/g)) found.add(hash);
+}
+
 /** 한 커밋의 본문을 묶어서 한 번에 읽는다. 순서·경계·해시가 하나라도 다르면 부분 결과를 쓰지 않는다. */
 async function contents(site: Checkout, tree: Tree) {
 	const entries = [...tree].filter(([path]) => /^media(\/(meta|derived)(\/|$)|$)/i.test(path) ||
@@ -60,12 +70,17 @@ async function contents(site: Checkout, tree: Tree) {
 	return files;
 }
 
-/** 동기화와 같은 판정으로 미사용 등록분과 모든 정책 판을 보호한다. 메타가 빠진 덱·항목도 고아로 세지 않는다. */
+/**
+ * 동기화와 같은 판정으로 미사용 등록분과 모든 정책 판을 보호한다. 메타가 빠진 덱·항목도 고아로 세지 않는다.
+ * 흡수하기 전의 자료가 가리키는 매체는 등록 기록이 없어도 남긴다.
+ */
 async function protectedMedia(site: Checkout, tree: Tree, plan: CleanupMediaPorts['plan']) {
 	const files = [];
 	const required = new Set<string>();
+	const mentioned = new Set<string>();
 	for (const file of await contents(site, tree)) {
-		if (!/^media(\/|$)/i.test(file.path)) references(file.bytes, required);
+		if (file.path.startsWith('library/inbox/')) mentions(file.bytes, mentioned);
+		else if (!/^media(\/|$)/i.test(file.path)) references(file.bytes, required);
 		else {
 			files.push(file);
 			const meta = /^media\/meta\/[0-9a-f]{2}\/([0-9a-f]{64})\.json$/.exec(file.path);
@@ -74,7 +89,7 @@ async function protectedMedia(site: Checkout, tree: Tree, plan: CleanupMediaPort
 	}
 	const hashes = new Set(plan(files).map(({ sha256 }) => sha256));
 	for (const hash of required) if (!hashes.has(hash)) throw uncertain();
-	return hashes;
+	return new Set([...hashes, ...mentioned]);
 }
 
 /** 커밋의 날짜로 기한을 짐작하지 않는다. 모르는 형식의 보관 ref는 영구 보존한다. */

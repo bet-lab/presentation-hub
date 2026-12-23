@@ -17,7 +17,7 @@ const boundary = now - 30 * 86_400_000;
 const old = boundary - 1_000;
 const deletedAt = new Date(now).toISOString();
 const hash = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
-type Files = Record<string, string>;
+type Files = Record<string, string | Buffer>;
 function write(path: string, bytes: string | Buffer) {
 	mkdirSync(dirname(path), { recursive: true });
 	writeFileSync(path, bytes);
@@ -160,6 +160,24 @@ it('보관 시각·커밋·미완 기록 중 하나라도 확정하지 못하면
 	expect(await run()).toEqual([]);
 	expect(await git('rev-parse', ref)).toBe(base);
 	expect(readFileSync(file.path)).toEqual(file.bytes);
+});
+
+it('흡수하기 전의 자료는 읽지 못하는 글이 있어도 정리하고, 글에 적힌 매체는 등록 기록이 없어도 남긴다', async () => {
+	const { device, commit, run, git } = await fixture();
+	const [plain, note, escaped, wide] = ['plain', 'note', 'escaped', 'wide'].map((label) => device(label));
+	const orphan = device('orphan');
+	await git('update-ref', 'refs/heads/inbox', await commit({
+		'library/inbox/README.md': '아직 옮기지 않은 자료',
+		'library/inbox/empty.json': '',
+		'library/inbox/broken.json': '{',
+		'library/inbox/tsconfig.json': '// 주석이 든 설정\n{ "a": "media:print" }',
+		'library/inbox/decks/deck-a.json': JSON.stringify({ image: 'media:' + plain.sha256 }),
+		'library/inbox/note.json': '{ "note": "원본 media:' + note.sha256 + ' 확인", ',
+		'library/inbox/escaped.json': '{"a":"\\u006dedia:' + escaped.sha256 + '"}',
+		'library/inbox/wide.json': Buffer.from('\ufeff{"a":"media:' + wide.sha256 + '"}', 'utf16le')
+	}));
+	expect((await run()).map(({ name }) => name)).toEqual([orphan.name]);
+	for (const file of [plain, note, escaped, wide]) expect(readFileSync(file.path)).toEqual(file.bytes);
 });
 
 it('참조를 다 읽지 못했거나 덱·항목에 메타가 빠졌으면 다른 매체와 만료 ref도 지우지 않는다', async () => {
