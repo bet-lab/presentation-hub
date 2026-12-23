@@ -201,6 +201,64 @@ describe('서비스 틀과 설치 스크립트', () => {
 		expect(await readFile(plist, 'utf8')).not.toContain('HUB_WRITER_HOOK_PROOF');
 	});
 
+	it('동기화 설정은 원격 이름과 매체 폴더를 함께 준 설치에만 기록하고, 빼고 다시 설치하면 걷는다', async () => {
+		const { ts, plist, checkout, install } = await installation();
+		const root = await checkout('hub');
+		const content = join(ts.home, 'content');
+		await mkdir(content);
+		// 서버는 링크를 거친 매체 폴더를 거절한다. 링크로 주어도 실제 폴더의 경로를 기록해야 한다
+		const store = join(ts.home, '매체 "a&b"');
+		await mkdir(store);
+		const alias = join(ts.home, 'store');
+		await symlink(store, alias);
+		const read = (xml: string) => ['HUB_SYNC_REMOTE', 'HUB_MEDIA_STORE'].map((key) =>
+			new RegExp(`<key>${key}</key>\\s*<string>([^<]*)</string>`).exec(xml)?.[1]);
+		const written = ['origin', realpathSync.native(store).replaceAll('&', '&amp;').replaceAll('"', '&quot;')];
+		const run = (...args: string[]) => {
+			const result = install(root, '--content', content, ...args);
+			expect(result.status, result.stderr).toBe(0);
+			return result.stdout;
+		};
+		const sync = ['--sync-remote', 'origin', '--media-store', alias];
+		expect(read(run(...sync, '--dry-run'))).toEqual(written);
+		await expect(stat(plist)).rejects.toMatchObject({ code: 'ENOENT' });
+		run(...sync);
+		expect(read(await readFile(plist, 'utf8'))).toEqual(written);
+		if (process.platform === 'darwin') {
+			const value = spawnSync('plutil', ['-extract', 'EnvironmentVariables.HUB_MEDIA_STORE', 'raw', '-o', '-', plist], { encoding: 'utf8' });
+			expect(value.status).toBe(0);
+			expect(value.stdout.trimEnd()).toBe(realpathSync.native(store));
+		}
+		run();
+		expect(await readFile(plist, 'utf8')).not.toMatch(/HUB_SYNC_REMOTE|HUB_MEDIA_STORE/);
+	});
+
+	it('동기화 설정이 맞지 않으면 아무것도 읽거나 바꾸지 않고 멈춘다', async () => {
+		const ts = await fakeTailscale({});
+		const [content, store] = ['content', 'store'].map((name) => join(ts.home, name));
+		await mkdir(content);
+		await mkdir(store);
+		const cases: [string, string[]][] = [
+			['함께 준다', ['--content', content, '--sync-remote', 'origin']],
+			['함께 준다', ['--content', content, '--media-store', store]],
+			// 빈 셸 변수를 그대로 넘긴 설치가 동기화 없이 조용히 끝나지 않아야 한다
+			['함께 준다', ['--content', content, '--sync-remote', '', '--media-store', '']],
+			['원격 이름', ['--content', content, '--sync-remote', '-origin', '--media-store', store]],
+			['원격 이름', ['--content', content, '--sync-remote', 'https://example.test/x.git', '--media-store', store]],
+			['매체 폴더가 없다', ['--content', content, '--sync-remote', 'origin', '--media-store', join(ts.home, 'missing')]],
+			['예제 내용', ['--sync-remote', 'origin', '--media-store', store]]
+		];
+		for (const [message, args] of cases) {
+			const r = runScript('install.sh', ['--name', 'probe', '--port', '18001', '--https-port', '18002', ...args, '--dry-run'], {
+				HOME: ts.home,
+				HUB_TAILSCALE: ts.bin
+			});
+			expect(r.status, args.join(' ')).toBe(1);
+			expect(r.stderr, args.join(' ')).toContain(message);
+		}
+		expect(await ts.calls()).toEqual([]);
+	});
+
 	it('plist 틀을 채우면 RunAtLoad·KeepAlive 가 참이고 HOST 가 127.0.0.1 이며 리포에 박힌 기기 경로가 없다', async () => {
 		// 리포의 ops 파일에는 기기의 경로와 테일넷 이름을 적지 않는다. 모두 설치할 때 받는다
 		for (const file of await readdir(OPS)) {
