@@ -266,6 +266,8 @@ test('외부 변경을 되돌리면 새로고침 없이 답할 수 있고, 답�
 	await expect(button(detail(page), '저장')).toBeDisabled();
 	await expect(written(page)).toHaveValue(reply);
 	expect(await git('rev-parse', 'HEAD')).toBe(before);
+	// 되돌린 직후의 조회가 한 번 실패해도 잠금이 풀렸는지 계속 본다.
+	await page.route('**/api/requests', (route) => route.fulfill({ status: 503, json: {} }), { times: 1 });
 	await writeFile(outside, original);
 	await expect(button(detail(page), '저장')).toBeEnabled({ timeout: 20_000 });
 	await button(detail(page), '저장').click();

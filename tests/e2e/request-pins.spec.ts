@@ -273,6 +273,8 @@ test('외부 변경을 되돌리면 새로고침 없이 영역을 고르고, 조
 	await page.goto(pins.url + demo);
 	await expect(entry(page)).toHaveAttribute('title', held, OPEN);
 	await expect(entry(page)).toBeDisabled();
+	// 되돌린 직후의 조회가 한 번 실패해도 잠금이 풀렸는지 계속 본다.
+	await page.route('**/api/requests', (route) => route.fulfill({ status: 503, json: {} }), { times: 1 });
 	await writeFile(outside, original);
 	await expect(entry(page)).toBeEnabled({ timeout: 20_000 });
 	await entry(page).click();

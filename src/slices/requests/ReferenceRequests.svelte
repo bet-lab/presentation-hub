@@ -17,7 +17,8 @@
 	let snapshot = $state.raw<RequestState>();
 	const drafts = new Map<string, ReferenceDraft>();
 	untrack(() => keepDrafts)({
-		get held() { return !snapshot?.error && snapshot?.held === true; },
+		// 커밋과 겹친 조회는 실패할 수 있다. 다시 읽을 때까지는 마지막 목록이 알린 잠금을 믿고 계속 확인한다.
+		get held() { return snapshot?.held === true; },
 		// 다른 작업 공간의 초안은 그곳을 떠날 때 이미 물었다.
 		get drafting() { return [...drafts.values()].some((draft) => draft.workspace === workspace && (draft.saving || !!draft.text.trim())); },
 		refresh: async () => client?.refresh()

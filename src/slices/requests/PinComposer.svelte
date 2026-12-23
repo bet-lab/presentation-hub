@@ -42,7 +42,8 @@
 	});
 	// 쓰던 핀은 dirty로 알려 편집기가 묻는다.
 	untrack(() => keepDrafts)({
-		get held() { return !listing?.error && listing?.held === true; },
+		// 커밋과 겹친 조회는 실패할 수 있다. 다시 읽을 때까지는 마지막 목록이 알린 잠금을 믿고 계속 확인한다.
+		get held() { return listing?.held === true; },
 		drafting: false,
 		refresh: async () => client?.refresh()
 	});

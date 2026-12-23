@@ -289,6 +289,8 @@ test('외부 변경을 되돌리면 참고와 테마의 요청 단추가 켜지�
 		// 첫 조회와 알림 연결 뒤의 조회까지 잠긴 응답을 받아야 되돌린 것을 우연히 읽지 않는다.
 		await expect.poll(async () => reads.length > 1 && (await (await reads.at(-1)?.response())?.json())?.held, { timeout: WAIT }).toBe(true);
 		await expect(button(page, name)).toBeDisabled();
+		// 되돌린 직후의 조회가 한 번 실패해도 잠금이 풀렸는지 계속 본다.
+		await page.route('**/api/requests', (route) => route.fulfill({ status: 503, json: {} }), { times: 1 });
 		await writeFile(outside, original);
 		await expect(button(page, name)).toBeEnabled({ timeout: WAIT });
 		await button(page, name).click();
