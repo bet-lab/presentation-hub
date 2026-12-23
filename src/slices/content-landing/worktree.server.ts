@@ -173,10 +173,11 @@ export async function compareDisk(
 	const paths = new Set([...head.keys(), ...other.keys(), ...await visibleFiles(site)].filter(only));
 	if (!distinctPaths(paths)) return null;
 	checkAnchor(site);
-	const judge = (path: WritePath, file: Image | typeof unsafe) => matches(site, file, head.get(path.text)) ? null :
-		{ file, expected: matches(site, file, other.get(path.text)) };
+	type Change = { file: Image | typeof unsafe; expected: boolean };
+	const judge = (path: WritePath, file: Image | typeof unsafe): Change | null =>
+		matches(site, file, head.get(path.text)) ? null : { file, expected: matches(site, file, other.get(path.text)) };
 	const disk = openDisk(site);
-	const seen: { path: WritePath; stat?: BigIntStats; change: ReturnType<typeof judge> }[] = [];
+	const seen: { path: WritePath; stat?: BigIntStats; change: Change | null }[] = [];
 	let since = performance.now();
 	for (const name of [...paths].sort()) {
 		const path = WritePath.parse(name);
