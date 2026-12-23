@@ -183,8 +183,8 @@ describe('buildGeneration', () => {
 			name: '매체 탐침',
 			kind: 'continuous',
 			fields: {
-				clip: { kind: 'media', label: '영상', pixels: false },
-				texture: { kind: 'media', label: '텍스처', pixels: true }
+				clip: { kind: 'media', label: '영상', description: null, pixels: false },
+				texture: { kind: 'media', label: '텍스처', description: null, pixels: true }
 			},
 			anchors: [],
 			beats: null,
@@ -192,7 +192,7 @@ describe('buildGeneration', () => {
 			continuable: false,
 			variantOf: null
 		});
-		expect(scenes.title?.meta).toMatchObject({ id: 'title', kind: 'slide', fields: { title: { kind: 'text', label: '제목' } } });
+		expect(scenes.title?.meta).toMatchObject({ id: 'title', kind: 'slide', fields: { title: { kind: 'text', label: '제목', description: null } } });
 		// 디스크의 manifest.json 도 같은 값이다
 		const onDisk = JSON.parse(await readFile(join(sharedBuild.dir, 'manifest.json'), 'utf8'));
 		for (const id of Object.keys(scenes)) expect(onDisk.scenes[id].meta, id).toEqual(scenes[id]?.meta);

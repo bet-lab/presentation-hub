@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { afterEach, expect, it, vi } from 'vitest';
-import { commandRepositoryId, createWriteService } from '../../src/slices/content-landing/index.server.ts';
+import { commandRepositoryId, createWriteService, HUB_COMMAND_VERSION } from '../../src/slices/content-landing/index.server.ts';
 import type { LiveListJson } from '../../src/slices/stage-build/index.server.ts';
 import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
 import { copyExampleContent, HUB } from '../helpers/build.ts';
@@ -81,7 +81,7 @@ async function setup(format: 'sha1' | 'sha256' = 'sha1', ignore = 'node_modules/
 	return { root, git, head, initial, draft, start, cli };
 }
 
-const headers = (hub: Pick<Hub, 'url'>) => ({ origin: hub.url, 'content-type': 'application/json', 'x-hub-command-version': '1' });
+const headers = (hub: Pick<Hub, 'url'>) => ({ origin: hub.url, 'content-type': 'application/json', 'x-hub-command-version': HUB_COMMAND_VERSION });
 const post = (hub: Hub, value: unknown, extra: Record<string, string> = {}) => fetch(hub.url + land, {
 	method: 'POST', headers: { ...headers(hub), ...extra }, body: typeof value === 'string' ? value : JSON.stringify(value)
 });
@@ -150,8 +150,8 @@ it('판·출처·닫힌 요청과 실제 작업 사본의 저장소 및 커밋�
 	const hub = await start();
 	const version = await fetch(hub.url + '/api/hub/command-version');
 	expect(version.headers.get('cache-control')).toContain('no-store');
-	expect(await version.json()).toEqual({ version: '1' });
-	const mismatch = await post(hub, { branch }, { 'x-hub-command-version': '2' });
+	expect(await version.json()).toEqual({ version: HUB_COMMAND_VERSION });
+	const mismatch = await post(hub, { branch }, { 'x-hub-command-version': '1' });
 	expect(mismatch.status).toBe(409);
 	expect(await mismatch.json()).toMatchObject({ state: 'rejected', code: 'version-mismatch' });
 	const remote = 'hub.test.ts.net:8443';

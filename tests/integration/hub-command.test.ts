@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { HUB, tempDir } from '../helpers/build.ts';
+import { HUB_COMMAND_VERSION } from '../../src/slices/content-landing/index.server.ts';
 
 const run = promisify(execFile);
 const HUB_COMMAND = join(HUB, 'build/hub.js');
@@ -69,7 +70,7 @@ type Seen = {
 };
 type Reply = (seen: Seen, response: ServerResponse) => void;
 const accept: Reply = (seen, response) => {
-	if (seen.path === VERSION) json(response, 200, { version: '1' });
+	if (seen.path === VERSION) json(response, 200, { version: HUB_COMMAND_VERSION });
 	else json(response, 200, { state: 'landed', head: HEAD });
 };
 
@@ -100,7 +101,7 @@ it('허브 폴더 밖의 실행 링크와 명시 주소에서 지정한 실험�
 			['GET', VERSION, null], ['POST', LAND, { branch: 'study/charts' }]
 		]);
 		expect(api.calls[1]?.headers).toMatchObject({
-			'content-type': 'application/json', 'x-hub-command-version': '1', origin: api.url
+			'content-type': 'application/json', 'x-hub-command-version': HUB_COMMAND_VERSION, origin: api.url
 		});
 	} finally {
 		await api.close();
@@ -147,7 +148,7 @@ it('실험을 지정하지 않은 바깥 폴더·라이브와 잘못된 분기 �
 
 it('판이 다른 서버나 쓰기 API가 없는 서버에는 조회만 한다', async () => {
 	for (const [status, body, message] of [
-		[200, { version: '2' }, '판이 다릅니다'],
+		[200, { version: '1' }, '판이 다릅니다'],
 		[404, { message: 'not found' }, 'CLI 판을 확인하지 못했습니다'],
 		[200, { version: 1 }, 'CLI 판을 확인하지 못했습니다']
 	] as const) {
