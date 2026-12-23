@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { lettersOf, litAt, sizeOf } from './letters.ts';
+import { lettersOf, litAt, sizeOf, wordsOf } from './letters.ts';
 
 // 핵심 질문의 글자 나누기, 진행도에서의 선명함, 길이에 맞춘 크기 단계를 값으로 본다.
 
@@ -16,6 +16,16 @@ describe('lettersOf', () => {
 	it('앞뒤의 빈칸은 버리고 사이의 빈칸은 글자로 둔다. 이어 붙이면 원래 문장이다', () => {
 		expect(lettersOf('  왜 그럴까  ')).toEqual(['왜', ' ', '그', '럴', '까']);
 		expect(lettersOf('   ')).toEqual([]);
+	});
+});
+
+describe('wordsOf', () => {
+	it('글자의 차례를 낱말마다 묶고 뒤의 빈칸은 앞 낱말에 둔다. 이으면 모든 글자가 한 번씩 차례대로 나온다', () => {
+		const letters = lettersOf('왜  그럴까 정말?');
+		const words = wordsOf(letters);
+		expect(words.map((word) => word.map((i) => letters[i]).join(''))).toEqual(['왜  ', '그럴까 ', '정말?']);
+		expect(words.flat()).toEqual(letters.map((_, i) => i));
+		expect(wordsOf([])).toEqual([]);
 	});
 });
 

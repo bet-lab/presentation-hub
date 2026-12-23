@@ -1,7 +1,7 @@
 <script lang="ts">
 	import type { SceneInput } from '@presentation-hub/scene-kit';
 	import { dotsOf } from './field.ts';
-	import { lettersOf, litAt, sizeOf } from './letters.ts';
+	import { lettersOf, litAt, sizeOf, wordsOf } from './letters.ts';
 
 	/** 점들이 도는 빠르기(도/초). 다섯 분에 한 바퀴다 */
 	const SPIN = 1.2;
@@ -14,6 +14,7 @@
 	const label = $derived(typeof props.label === 'string' ? props.label.trim() : '');
 	const question = $derived(typeof props.question === 'string' ? props.question.trim() : '');
 	const letters = $derived(lettersOf(question));
+	const words = $derived(wordsOf(letters));
 	const size = $derived(sizeOf(letters));
 	const centerX = $derived(canvas.width / 2 + SHIFT);
 	const centerY = $derived(canvas.height / 2);
@@ -38,13 +39,12 @@
 	</div>
 	<div class="statement">
 		{#if label !== ''}
-			<p class="label">{label}</p>
+			<p class="label"><span>{label}</span></p>
 		{/if}
 		<h2 class={size} aria-label={question}>
-			<span class="veil" aria-hidden="true"><span><span>{question}</span></span></span>
 			<span aria-hidden="true" data-progress-part="question"
-				>{#each letters as letter, i (i)}<span class="letter" style:--scene-lit={litAt(progress, i, letters.length)}
-						>{letter}</span
+				>{#each words as word, w (w)}<span class="word"
+						><span>{#each word as i (i)}<span class="letter" style:--scene-lit={litAt(progress, i, letters.length)}>{letters[i]}</span>{/each}</span></span
 					>{/each}</span
 			>
 		</h2>
@@ -110,31 +110,23 @@
 	}
 
 	/*
-	 * 글 뒤를 비우는 바탕. 줄마다 글의 너비만큼 바탕색을 깔고 가장자리를 번지게 한다. 같은 글을 같은 너비로 한 번 더 놓아 줄이 문장과
-	 * 같은 자리에서 바뀌고, 문장보다 뒤에 그려져 앞줄의 글자를 덮지 않는다. 이 글은 자리만 차지하고 칠하지 않는다. 투명한 색으로
-	 * 칠하면 PDF 의 글에 질문이 두 번 담긴다
+	 * 글 뒤를 비우는 바탕. 낱말마다 바탕색을 깔고 가장자리를 번지게 한다. 글은 바탕보다 앞에 그려, 이웃한 줄의 바탕이 글자를 덮지 않는다.
+	 * 낱말은 줄에서 나뉘지 않으므로(word-break: keep-all) 줄마다 바탕을 이어 칠하는 box-decoration-break: clone 이 필요 없다. 그것을
+	 * 쓰면 WebKit 이 줄의 길이를 고르게 맞추지 않는다
 	 */
-	.veil {
-		position: absolute;
-		inset: 0;
-		z-index: -1;
-	}
-
-	.veil > span > span {
-		visibility: hidden;
-	}
-
 	.label,
-	.veil > span {
+	.word {
 		background: var(--color-slide-bg);
 		box-shadow: 0 0 var(--scene-veil) var(--scene-veil) var(--color-slide-bg);
-		box-decoration-break: clone;
-		-webkit-box-decoration-break: clone;
+	}
+
+	.label > span,
+	.word > span {
+		position: relative;
 	}
 
 	.label,
 	h2 {
-		position: relative;
 		margin: 0;
 	}
 

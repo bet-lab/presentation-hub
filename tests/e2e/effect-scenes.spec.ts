@@ -124,6 +124,20 @@ for (const height of CANVASES) {
 	});
 }
 
+/**
+ * 아직 흐린 글자의 색과 글자 뒤에 실제로 칠해진 화소의 가장 낮은 대비. 글자를 한 자씩 나눠 axe 는 대비를 판정하지 못한다.
+ * 뒤를 비우는 바탕이 글자와 어긋나면 점이 글자 뒤로 비쳐 낮아진다
+ */
+async function dimContrast(page: Page, where: string): Promise<number> {
+	expect(new Set(await valuesOf(page, '.letter', '--scene-lit')), where).toEqual(new Set(['0']));
+	const colors = await valuesOf(page, '.letter', 'color');
+	const boxes = await boxesOf(page, '.letter');
+	const hidden = await page.addStyleTag({ content: '.ph-stage .letter { visibility: hidden !important; }' });
+	const png = await shot(page);
+	await hidden.evaluate((style) => { style.parentNode?.removeChild(style); });
+	return lowestContrast(png, colors, boxes);
+}
+
 test('key-question 은 글자가 나타나는 동안 줄이 움직이지 않고, 긴 질문도 넘치지 않는다', async ({ page }) => {
 	for (const height of CANVASES) {
 		await page.setViewportSize({ width: 1280, height });
@@ -144,17 +158,10 @@ test('key-question 은 글자가 나타나는 동안 줄이 움직이지 않고,
 		expect(seen[1]!.lit.filter((value) => value === 1).length).toBeGreaterThan(0);
 		expect(seen[1]!.lit.filter((value) => value === 1).length).toBeLessThan(seen[2]!.lit.filter((value) => value === 1).length);
 
-		// 여러 줄이고, 뒤를 비우는 바탕의 줄이 문장의 줄과 같은 자리다
-		const lines = linesOf(await boxesOf(page, '.letter', true));
-		const veil = linesOf(await boxesOf(page, '.veil > span', true));
-		expect(lines.length).toBeGreaterThan(1);
-		expect(veil).toHaveLength(lines.length);
-		for (const [i, line] of lines.entries()) {
-			for (const side of ['left', 'top', 'right', 'bottom'] as const) {
-				// 글자마다 나눈 글과 통째로 놓은 글은 WebKit 에서 줄의 끝이 1px 남짓 다르다. 바탕은 36px 를 번지게 깔아 덮는다
-				expect(Math.abs(line[side] - veil[i]![side]), `줄 ${i + 1} ${side}`).toBeLessThanOrEqual(2);
-			}
-		}
+		// 여러 줄에 놓인 글도 뒤가 비어 있다
+		expect(linesOf(await boxesOf(page, '.letter', true)).length).toBeGreaterThan(1);
+		await seek(page, 0);
+		expect(await dimContrast(page, `1280×${height}, 긴 질문`)).toBeGreaterThanOrEqual(3);
 	}
 });
 
@@ -172,19 +179,11 @@ test('key-question 의 질문은 접근성 트리에 제목 하나로 한 번만
 	expect(texts.filter((text) => [...text.trim()].length === 1 && SHORT_QUESTION.includes(text.trim()))).toEqual([]);
 });
 
-test('key-question 의 아직 흐린 글자는 세 테마에서 배경과의 대비가 3:1 이상이다', async ({ page, browserName }) => {
+test('key-question 의 아직 흐린 글자는 세 테마에서 배경과의 대비가 3:1 이상이다', async ({ page }) => {
 	for (const theme of THEMES) {
 		await openPresent(page, `plain-${theme}`);
-		expect(new Set(await valuesOf(page, '.letter', '--scene-lit')), theme).toEqual(new Set(['0']));
-		// 글자를 한 자씩 나눠 axe 는 대비를 판정하지 못하므로, 글자색과 글자 뒤에 실제로 칠해진 화소를 견준다
-		const colors = await valuesOf(page, '.letter', 'color');
-		const boxes = await boxesOf(page, '.letter');
-		expect(boxes, theme).toHaveLength([...SHORT_QUESTION].length);
-		// WebKit 은 이 짧은 질문에서 뒤를 비우는 바탕의 줄이 글과 다른 자리에서 바뀌어 점이 글자 뒤로 비친다. 그 엔진에서는
-		// 점도 감추고 바탕색과의 대비만 본다
-		const hidden = browserName === 'webkit' ? '.ph-stage .letter, .ph-stage .field' : '.ph-stage .letter';
-		await page.addStyleTag({ content: `${hidden} { visibility: hidden !important; }` });
-		expect(lowestContrast(await shot(page), colors, boxes), theme).toBeGreaterThanOrEqual(3);
+		await expect(page.locator('.ph-stage:not([inert]) .letter'), theme).toHaveCount([...SHORT_QUESTION].length);
+		expect(await dimContrast(page, theme), theme).toBeGreaterThanOrEqual(3);
 	}
 });
 

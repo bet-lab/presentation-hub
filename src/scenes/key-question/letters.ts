@@ -9,6 +9,17 @@ export function lettersOf(sentence: string): string[] {
 	return Array.from(segmenter.segment(sentence.trim()), ({ segment }) => segment);
 }
 
+/** 낱말마다 묶은 글자의 차례(index). 낱말 뒤의 빈칸은 그 낱말에 둔다 */
+export function wordsOf(letters: readonly string[]): number[][] {
+	const words: number[][] = [];
+	for (const [i, letter] of letters.entries()) {
+		const starts = i === 0 || (letter.trim() !== '' && letters[i - 1]?.trim() === '');
+		if (starts) words.push([i]);
+		else words.at(-1)?.push(i);
+	}
+	return words;
+}
+
 /** 함께 선명해지는 글자의 수. 물결이 이만큼의 폭으로 지나간다 */
 const WAVE = 6;
 
