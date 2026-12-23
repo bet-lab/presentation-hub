@@ -15,7 +15,7 @@ const FIRST = 'big-number';
 const FIRST_VALUE = '256';
 const examplePng = join(import.meta.dirname, 'present.spec.ts-snapshots', 'stop-1-chrome-linux.png');
 
-test('/scenes/ 에 허브의 기본 장면 아홉과 sample-card 가 보이고, 고르면 플레이어가 그 장면을 그린다', async ({ page }) => {
+test('/scenes/ 에 허브의 기본 장면 열둘과 sample-card 가 보이고, 고르면 플레이어가 그 장면을 그린다', async ({ page }) => {
 	test.setTimeout(90_000);
 	const response = await page.goto('/scenes/');
 	expect(response?.status()).toBe(200);
@@ -23,17 +23,20 @@ test('/scenes/ 에 허브의 기본 장면 아홉과 sample-card 가 보이고, 
 	await expect(items.locator('[data-scene-key]')).toHaveText([
 		'big-number',
 		'chart',
+		'comparison',
 		'free-layout',
 		'full-image',
+		'key-question',
 		'pan-board',
 		'placeholder',
 		'sample-card',
 		'section',
+		'timeline',
 		'title',
 		'two-column'
 	]);
 	await expect(page.getByTestId('build-error')).toHaveCount(0);
-	await expect(items.locator('[data-picture="drawn"] img')).toHaveCount(10, { timeout: 45_000 });
+	await expect(items.locator('[data-picture="drawn"] img')).toHaveCount(13, { timeout: 45_000 });
 	for (const item of await items.all()) {
 		const id = await item.getAttribute('data-scene-id');
 		const image = item.locator('img');
@@ -93,7 +96,7 @@ for (const fail of [false, true]) {
 		}
 		if (fail) await expect(page.getByTestId('scene-failure')).toContainText(FIRST);
 		else await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', FIRST);
-		await expect(items.locator('img')).toHaveCount(10);
+		await expect(items.locator('img')).toHaveCount(13);
 	});
 }
 
@@ -106,7 +109,7 @@ test('플레이어 문서를 받지 못해도 목록 그림은 15초 뒤에 청�
 	await page.clock.fastForward(6_000);
 	await expect(items.locator('img')).toHaveCount(0);
 	await page.clock.fastForward(9_000);
-	await expect(items.locator('img')).toHaveCount(10);
+	await expect(items.locator('img')).toHaveCount(13);
 	await expect(items.locator('img[src]').first()).toBeAttached();
 });
 
@@ -140,7 +143,7 @@ test('목록 그림 두 개가 느려도 다른 장면을 올리고 실패한 �
 		hold = false;
 		await Promise.all(held.map((route) => route.continue()));
 	}
-	await expect(items.locator('[data-picture="drawn"]')).toHaveCount(9, { timeout: 45_000 });
+	await expect(items.locator('[data-picture="drawn"]')).toHaveCount(12, { timeout: 45_000 });
 });
 
 test('화면 밖의 장면 그림은 목록을 스크롤해 보일 때 청한다', async ({ page }) => {
@@ -184,7 +187,7 @@ test('장면 그림 하나가 실패해도 그 단추로 같은 무대에 장면
 	);
 	await openScenes(page, '/scenes', FIRST);
 	const items = page.getByTestId('scene-item');
-	await expect(items.locator('[data-picture="drawn"]')).toHaveCount(9);
+	await expect(items.locator('[data-picture="drawn"]')).toHaveCount(12);
 	const chart = page.getByRole('button', { name: /차트.*chart/ });
 	await expect(chart.locator('[data-picture="failed"] svg')).toBeVisible();
 	await expect(chart).toHaveAccessibleDescription('미리보기를 그리지 못했습니다');
@@ -686,9 +689,10 @@ test('390px 폭에서 장면 화면이 가로로 넘치지 않는다', async ({ 
 		await expect(first.locator('[data-picture]')).toHaveCSS('width', '104px');
 		await expect(first.locator('[data-picture]')).toHaveCSS('height', '58.5px');
 		const top = (await first.boundingBox())?.y;
+		// 한 줄에 카드 셋이 놓인다. 넷째 카드부터 다음 줄이다
 		expect(top).toBe((await sceneItem(page, 'chart').boundingBox())?.y);
-		expect(top).toBe((await sceneItem(page, 'free-layout').boundingBox())?.y);
-		expect((await sceneItem(page, 'full-image').boundingBox())?.y).toBeGreaterThan(top ?? 0);
+		expect(top).toBe((await sceneItem(page, 'comparison').boundingBox())?.y);
+		expect((await sceneItem(page, 'free-layout').boundingBox())?.y).toBeGreaterThan(top ?? 0);
 		// 목록과 무대가 모두 화면 폭 안에 있다. 어긋나면 어느 상자의 어느 끝이 몇 px 인지 보인다
 		for (const testId of ['scene-list', 'scene-player']) {
 			const box = await page.getByTestId(testId).boundingBox();

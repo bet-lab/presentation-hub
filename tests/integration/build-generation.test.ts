@@ -87,19 +87,22 @@ beforeAll(async () => {
 });
 
 describe('buildGeneration', () => {
-	it('기본 예제 폴더를 빌드하면 manifest 에 허브의 기본 장면 아홉과 sample-card 가 있다', async () => {
+	it('기본 예제 폴더를 빌드하면 manifest 에 허브의 기본 장면 열둘과 sample-card 가 있다', async () => {
 		const example = await copyExampleContent();
 		cleanups.push(example.cleanup);
 		const result = await mustBuild(example.root, await newCache());
 		expect(Object.keys(result.manifest.scenes).sort()).toEqual([
 			'big-number',
 			'chart',
+			'comparison',
 			'free-layout',
 			'full-image',
+			'key-question',
 			'pan-board',
 			'placeholder',
 			'sample-card',
 			'section',
+			'timeline',
 			'title',
 			'two-column'
 		]);
@@ -161,9 +164,11 @@ describe('buildGeneration', () => {
 		expect(Object.keys(scenes).sort()).toEqual([
 			'big-number',
 			'chart',
+			'comparison',
 			'css-motion',
 			'free-layout',
 			'full-image',
+			'key-question',
 			'lerp-card',
 			'media-card',
 			'pan-board',
@@ -173,6 +178,7 @@ describe('buildGeneration', () => {
 			'raw-canvas',
 			'sample-card',
 			'section',
+			'timeline',
 			'title',
 			'two-column',
 			'webgl-probe'
@@ -457,21 +463,26 @@ describe('buildGeneration', () => {
 		expect(Object.keys(one.manifest.scenes).sort()).toEqual([
 			'big-number',
 			'chart',
+			'comparison',
 			'free-layout',
 			'full-image',
+			'key-question',
 			'pan-board',
 			'placeholder',
 			'sample-card',
 			'section',
+			'timeline',
 			'title',
 			'two-column'
 		]);
 		expect(Object.keys(two.manifest.scenes).sort()).toEqual([
 			'big-number',
 			'chart',
+			'comparison',
 			'css-motion',
 			'free-layout',
 			'full-image',
+			'key-question',
 			'lerp-card',
 			'media-card',
 			'pan-board',
@@ -481,6 +492,7 @@ describe('buildGeneration', () => {
 			'raw-canvas',
 			'sample-card',
 			'section',
+			'timeline',
 			'title',
 			'two-column',
 			'webgl-probe'
