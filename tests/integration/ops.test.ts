@@ -1,13 +1,14 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, realpathSync } from 'node:fs';
-import { chmod, mkdir, readdir, readFile, readlink, rename, stat, symlink, unlink, writeFile } from 'node:fs/promises';
+import { chmod, cp, mkdir, readdir, readFile, readlink, rename, stat, symlink, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { builderBarrier } from '../helpers/builder-barrier.ts';
 import { HUB, tempDir } from '../helpers/build.ts';
+import { gitIn } from '../helpers/content-repo.ts';
 import { copyFixtureContent } from '../helpers/content.ts';
 import { startHub } from '../helpers/hub.ts';
 
@@ -65,6 +66,14 @@ async function writeRecord(home: string, values: { port: number; httpsPort: numb
 	const state = join(home, 'Library/Application Support/presentation-hub/probe');
 	await mkdir(state, { recursive: true });
 	await writeFile(join(state, 'service.json'), `${JSON.stringify({ name: 'probe', ...values })}\n`);
+}
+
+/** 원격 origin 하나를 둔 빈 Git 저장소 */
+async function remoteRepo(root: string): Promise<string> {
+	await mkdir(root);
+	await gitIn(root)('init', '--quiet', '-b', 'main');
+	await gitIn(root)('remote', 'add', 'origin', root + '.git');
+	return root;
 }
 
 /** 이 허브 하나가 HTTPS 포트에서 대상 하나로 이어진 Serve 상태 */
@@ -204,8 +213,7 @@ describe('서비스 틀과 설치 스크립트', () => {
 	it('동기화 설정은 원격 이름과 매체 폴더를 함께 준 설치에만 기록하고, 빼고 다시 설치하면 걷는다', async () => {
 		const { ts, plist, checkout, install } = await installation();
 		const root = await checkout('hub');
-		const content = join(ts.home, 'content');
-		await mkdir(content);
+		const content = await remoteRepo(join(ts.home, 'content'));
 		// 서버는 링크를 거친 매체 폴더를 거절한다. 링크로 주어도 실제 폴더의 경로를 기록해야 한다
 		const store = join(ts.home, '매체 "a&b"');
 		await mkdir(store);
@@ -233,23 +241,40 @@ describe('서비스 틀과 설치 스크립트', () => {
 		expect(await readFile(plist, 'utf8')).not.toMatch(/HUB_SYNC_REMOTE|HUB_MEDIA_STORE/);
 	});
 
-	it('동기화 설정이 맞지 않으면 아무것도 읽거나 바꾸지 않고 멈춘다', async () => {
+	it('서버가 받지 않을 동기화 설정이면 까닭을 내고 아무것도 읽거나 바꾸지 않고 멈춘다', async () => {
 		const ts = await fakeTailscale({});
-		const [content, store] = ['content', 'store'].map((name) => join(ts.home, name));
-		await mkdir(content);
-		await mkdir(store);
+		const content = await remoteRepo(join(ts.home, 'content'));
+		const other = await remoteRepo(join(ts.home, 'other'));
+		const store = join(ts.home, 'store');
+		const dev = await remoteRepo(join(ts.home, 'dev'));
+		await gitIn(dev)('symbolic-ref', 'HEAD', 'refs/heads/dev');
+		for (const path of [store, join(store, 'media'), join(content, 'media')]) await mkdir(path);
+		const locked = [0o000, 0o500].map((mode) => ({ mode, path: join(ts.home, 'locked-' + mode.toString(8)) }));
+		for (const { path, mode } of locked) await mkdir(path, { mode });
+		const sync = (remote: string, folder: string) => ['--content', content, '--sync-remote', remote, '--media-store', folder];
 		const cases: [string, string[]][] = [
 			['함께 준다', ['--content', content, '--sync-remote', 'origin']],
 			['함께 준다', ['--content', content, '--media-store', store]],
 			// 빈 셸 변수를 그대로 넘긴 설치가 동기화 없이 조용히 끝나지 않아야 한다
-			['함께 준다', ['--content', content, '--sync-remote', '', '--media-store', '']],
-			['원격 이름', ['--content', content, '--sync-remote', '-origin', '--media-store', store]],
-			['원격 이름', ['--content', content, '--sync-remote', 'https://example.test/x.git', '--media-store', store]],
-			['매체 폴더가 없다', ['--content', content, '--sync-remote', 'origin', '--media-store', join(ts.home, 'missing')]],
+			['함께 준다', sync('', '')],
+			['--media-store 의 값이 빠졌다', ['--content', content, '--sync-remote', 'origin', '--media-store']],
+			['--sync-remote 의 값이 빠졌다', ['--content', content, '--sync-remote', '--media-store', store]],
+			['원격 이름', sync('-origin', store)],
+			['원격 이름', sync('https://example.test/x.git', store)],
+			["원격 'upstream' 을 쓸 수 없다", sync('upstream', store)],
+			['매체 폴더가 없다', sync('origin', join(ts.home, 'missing'))],
+			// 내용 폴더 안, 내용 폴더를 품은 폴더, 다른 Git 저장소, 디스크의 뿌리
+			...[join(content, 'media'), ts.home, other, '/'].map((folder): [string, string[]] => ['겹치지 않는 폴더', sync('origin', folder)]),
+			...locked.map(({ path }): [string, string[]] => ['읽고 쓸 수 없다(EACCES)', sync('origin', path)]),
+			// 서버는 저장소의 맨 위이고 main 을 체크아웃한 내용 폴더만 동기화한다
+			...[store, join(content, 'media')].map((folder): [string, string[]] => [
+				'맨 위 폴더가 아니다', ['--content', folder, '--sync-remote', 'origin', '--media-store', join(store, 'media')]
+			]),
+			['main 브랜치가 체크아웃돼 있지 않다', ['--content', dev, '--sync-remote', 'origin', '--media-store', store]],
 			['예제 내용', ['--sync-remote', 'origin', '--media-store', store]]
 		];
 		for (const [message, args] of cases) {
-			const r = runScript('install.sh', ['--name', 'probe', '--port', '18001', '--https-port', '18002', ...args, '--dry-run'], {
+			const r = runScript('install.sh', ['--dry-run', '--name', 'probe', '--port', '18001', '--https-port', '18002', ...args], {
 				HOME: ts.home,
 				HUB_TAILSCALE: ts.bin
 			});
@@ -257,6 +282,20 @@ describe('서비스 틀과 설치 스크립트', () => {
 			expect(r.stderr, args.join(' ')).toContain(message);
 		}
 		expect(await ts.calls()).toEqual([]);
+	});
+
+	it('동기화 설정 확인은 의존성을 설치하지 않은 체크아웃에서도 돈다', async () => {
+		const tmp = await tempDir('ph-sync-');
+		cleanups.push(tmp.cleanup);
+		const hub = join(tmp.dir, 'hub');
+		for (const path of ['package.json', 'scripts/verify-sync-settings.ts', 'src/platform', 'src/slices/media']) {
+			await cp(join(HUB, path), join(hub, path), { recursive: true });
+		}
+		const content = await remoteRepo(join(tmp.dir, 'content'));
+		const store = join(tmp.dir, 'store');
+		await mkdir(store);
+		const r = spawnSync(process.execPath, [join(hub, 'scripts/verify-sync-settings.ts'), content, hub, 'origin', store], { encoding: 'utf8' });
+		expect(r.status, r.stderr).toBe(0);
 	});
 
 	it('plist 틀을 채우면 RunAtLoad·KeepAlive 가 참이고 HOST 가 127.0.0.1 이며 리포에 박힌 기기 경로가 없다', async () => {
