@@ -308,6 +308,27 @@ test.describe('발표자 보기', () => {
 		await expectBoth(page, presenter, 4);
 	});
 
+	test('자리가 많아 띠가 모자라도 두 자리 번호가 한 줄에 선다', async ({ page }) => {
+		// 예제 덱에는 구간 안에 있는 두 자리 번호가 없다. 받은 문서의 자리만 열두 구간에 넷씩으로 바꾼다.
+		const stops = Array.from({ length: 48 }, (_, at) => ({ segment: Math.floor(at / 4), beat: at % 4, notes: null, beatNotes: null }));
+		await page.route(/\/decks\/pages\/presenter(\?.*)?$/, async (route) => {
+			const response = await route.fetch();
+			const body = (await response.text()).replace(/(id="ph-boot">)([^<]*)/, (_, open: string, boot: string) =>
+				`${open}${JSON.stringify({ ...JSON.parse(boot), stops })}`);
+			await route.fulfill({ response, body });
+		});
+		await page.setViewportSize({ width: 1280, height: 800 });
+		await page.goto(presenterUrl(TOKEN, 'pages'));
+		const buttons = page.locator('.ph-presenter-stop');
+		await expect(buttons).toHaveCount(stops.length);
+		const wrapped = await buttons.evaluateAll((all) => all.filter((stop) => {
+			const range = document.createRange();
+			range.selectNodeContents(stop);
+			return range.getClientRects().length > 1;
+		}).map((stop) => stop.textContent));
+		expect(wrapped).toEqual([]);
+	});
+
 	test('키보드만으로 발표자 보기를 걷는다: 단추마다 초점이 보이고, 자리 단추를 Enter 로 누르면 그 자리로 간다', async ({ page, browserName }) => {
 		// Safari(WebKit)는 Tab 이 단추를 건너뛰지 않게 Option+Tab 을 누른다
 		const tab = browserName === 'webkit' ? 'Alt+Tab' : 'Tab';
