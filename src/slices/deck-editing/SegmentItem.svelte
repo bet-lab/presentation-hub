@@ -1,8 +1,9 @@
 <script lang="ts">
-	import { createDraggable, PointerSensor } from '@dnd-kit/svelte';
+	import { createDraggable } from '@dnd-kit/svelte';
 	import GripVertical from '@lucide/svelte/icons/grip-vertical';
 	import Layers from '@lucide/svelte/icons/layers';
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
+	import { dragSensors } from './drag.client.ts';
 	import type { EditorPart, WatchPicture } from './editor.client.ts';
 	import { entrance, type Pictures, type Row } from './segment-list.client.ts';
 	import SegmentStop from './SegmentStop.svelte';
@@ -12,7 +13,7 @@
 		placement: 'before' | 'after' | null; onkey(event: KeyboardEvent, row: Row): void;
 	} = $props();
 	const drag = createDraggable({
-		sensors: [PointerSensor],
+		sensors: dragSensors,
 		get id() { return 'segment:' + row.id; },
 		get disabled() { return !view.writable; }
 	});
