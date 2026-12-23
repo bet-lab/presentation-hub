@@ -74,7 +74,7 @@ Node loads this file during the build. Keep DOM access and rendering in the rend
 
 Every field also accepts an optional `description`. The editor shows it under the field name and reads it to screen readers, so write one short sentence for the person filling in the deck. A list has no name of its own, so its description goes in the second argument and appears once above the items. `unit` is text shown at the end of a number input, such as `px`, `°` or `%`. The saved value stays a bare number. Descriptions and units must be nonempty strings. Leave them out when the label says enough.
 
-A `boolean` field accepts only `true` or `false`. A new list item or a newly selected variant case starts at `false`. Adding one to a scene that decks already use changes its fields, so raise `version` and fill it in `migrate`.
+A `boolean` field accepts only `true` or `false`. A new item in a list of booleans starts at `false`. A new field in a variant case starts at the value that `preview.json` gives for that case, or at `false` when it gives none. Adding one to a scene that decks already use changes its fields, so raise `version` and fill it in `migrate`.
 
 ```ts
 props: {

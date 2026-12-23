@@ -108,7 +108,7 @@
 	{/if}
 	{#if issue}<Field.Error>{issue}</Field.Error>{/if}
 	{#if adding && field.kind === 'media'}
-		<InspectorMedia {context} label={label + ' 추가'} kind={mediaKind(label, name)} value="" change={append} />
+		<InspectorMedia {context} label={label + ' 추가'} description={field.description} kind={mediaKind(label, name)} value="" change={append} />
 	{/if}
 	{#if index >= 0}
 		{#key slot}

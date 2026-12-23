@@ -323,6 +323,40 @@ test('켜기/끄기 칸은 마우스와 Space로 저장해 다시 열어도 남�
 	});
 });
 
+test('체크박스에 초점을 둔 채로도 되돌리고 다시 할 수 있다', async ({ page, controls }) => {
+	await controls.open((deck) => progressCard(controls.repo.root, deck));
+	for (const name of ['목표선 보이기', '이 구간만 쪽 틀 끄기']) {
+		const box = page.getByRole('checkbox', { name, exact: true });
+		await box.press('Space');
+		await expect(box).toBeChecked();
+		await box.press('ControlOrMeta+z');
+		await expect(box, name + ' 되돌리기').not.toBeChecked();
+		await box.press('ControlOrMeta+Shift+z');
+		await expect(box, name + ' 다시 하기').toBeChecked();
+	}
+});
+
+test('빈 매체 목록에 항목을 더할 때 무엇을 고를지 설명이 보인다', async ({ page, controls }) => {
+	const help = '표지에 놓을 그림입니다.';
+	await controls.open(async (deck) => {
+		const dir = join(controls.repo.root, 'scenes/picture-list');
+		await mkdir(dir, { recursive: true });
+		await writeFile(join(dir, 'scene.ts'), `
+			import { defineScene, list, media } from '@presentation-hub/scene-kit';
+			export default defineScene({
+				id: 'picture-list', version: 1, name: '그림 목록', kind: 'slide',
+				props: { pictures: list(media({ label: '그림', description: '${help}' })) }
+			});
+		`);
+		await writeFile(join(dir, 'Scene.svelte'), '<section>그림 목록</section>');
+		deck.segments = [{ id: 'pictures', scene: 'picture-list', sceneVersion: 1, seed: 1, props: { pictures: [] }, beats: [] }];
+	});
+	await expect(page.getByText(help)).toHaveCount(0);
+	await button(page, '추가').click();
+	await expect(page.getByText(help)).toBeVisible();
+	await controls.unchanged();
+});
+
 test('읽기 전용에서는 켜기/끄기와 수를 바꿀 수 없고 설명과 단위는 그대로 읽힌다', async ({ page, controls }) => {
 	await controls.open((deck) => progressCard(controls.repo.root, deck, true));
 	await page.route('**/api/decks/demo', async (route) => {
