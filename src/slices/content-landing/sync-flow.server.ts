@@ -4,7 +4,7 @@ import { readExperiment } from './land-merge.server.ts';
 import { landCommit, type LandPorts, type LandReport } from './land.server.ts';
 import { readTransferFiles } from './committed-files.server.ts';
 import type { MediaFile, RequestPorts } from './ports.ts';
-import { introducedRequestIssues } from './request-history.server.ts';
+import { introducedRequestIssues, issueLine } from './request-history.server.ts';
 import { bindSync, experimentName, tracking, type SharedRef, type SyncSite, type SyncTarget } from './sync-refs.server.ts';
 import { connect } from './sync-remote.server.ts';
 import { ObjectName } from './write.values.ts';
@@ -65,7 +65,7 @@ async function blockedRequests(
 	if (!readRequests) return files.requests.map(({ path }) => path);
 	const rows = await readRequests(null, files);
 	const issues = await introducedRequestIssues(files.requests, rows, readRequests, async () => ({ site, commit, base }));
-	return [...new Set(issues.map(({ file }) => file))];
+	return issues.map(issueLine);
 }
 
 /** 등록된 원본과 모든 정책 판의 파생본을 같은 커밋에서 읽는다. 작업 트리나 예제 폴더로 대체하지 않는다. */
@@ -78,7 +78,7 @@ async function transfer(
 		const files = await readTransferFiles(site, commit);
 		const blocked = await blockedRequests(site, media, files, commit, base);
 		if (blocked.length) {
-			// 보고서에는 정한 코드만 싣는다. 어느 요청인지는 서버 로그로 확인한다.
+			// 보고서에는 정한 코드만 싣는다. 어느 요청이 왜 막혔는지는 서버 로그로 확인한다.
 			console.error('대상을 확인하지 못한 요청이 있어 동기화를 멈췄습니다.', blocked.join(', '));
 			return stop(at, direction, 'requests', retry);
 		}

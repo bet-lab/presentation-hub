@@ -3,7 +3,7 @@ import { lstatSync, readdirSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { deckFiles } from './theme-service.server.ts';
 import type { LibraryFile, LibraryPorts, RequestFiles, RequestPorts, RequestRow, SourceIssue } from './ports.ts';
-import { introducedRequestIssues, type RequestHistory } from './request-history.server.ts';
+import { introducedRequestIssues, issueLine, type RequestHistory } from './request-history.server.ts';
 import { regularFile } from './worktree.server.ts';
 
 function readRequestFolder(contentRoot: string): LibraryFile[] {
@@ -54,8 +54,8 @@ export async function requestIssues(
 	if (known.length) return known;
 	const { requests, rows } = await ports.folder(null, root);
 	const issues = await introducedRequestIssues(requests, rows, ports.read, history);
-	for (const { file, path, rule } of issues) {
-		if (file.startsWith('decks/')) report?.('[' + rule + '] ' + file + (path ? '#' + path : ''));
+	for (const issue of issues) {
+		if (issue.file.startsWith('decks/')) report?.(issueLine(issue));
 	}
 	return issues;
 }

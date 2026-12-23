@@ -50,17 +50,22 @@ describe('sync status boundary', () => {
 		['fetch', 'fetch', 'manual', 'Git 원격에서 변경을 가져오지 못했습니다.'],
 		['download', 'transfer', 'manual', '매체를 받거나 무결성을 확인하지 못했습니다.'],
 		['download', 'offline', 'manual', '매체 저장소에 연결할 수 없어'],
+		['download', 'requests', 'manual', '대상을 확인하지 못한 요청이 있어 받지 않았습니다.'],
 		['land', 'validation', 'manual', '덱 검사 또는 빌드를 통과하지 못했습니다.'],
 		['land', 'recovery', 'recover', '라이브 작업 트리를 맞추는 중 멈췄습니다.'],
 		['conflict', 'experiment', 'manual', '충돌을 풀 실험을 만들지 못했습니다.'],
 		['upload', 'offline', 'manual', '매체 저장소에 연결할 수 없어 원격에 올리지 못했습니다.'],
+		['upload', 'requests', 'next', '대상을 확인하지 못한 요청이 있어 원격에 올리지 않았습니다.'],
 		['push', 'unknown', 'next', '올리기 결과를 확인하지 못했습니다.'],
 		['push', 'ahead', 'next', '원격에 새 변경이 생겼습니다.']
 	] satisfies [SyncReport['stage'], SyncReport['problem'], SyncReport['retry'], string][])(
 		'%s %s has a stage-specific explanation',
 		(stage, problem, retry, copy) => {
 			const report = { state: 'stopped', stage, problem, retry, experiment: null } satisfies SyncReport;
-			expect(syncExplanation(report)).toContain(copy);
+			// 서버가 보낸 까닭이 경계에서 'unknown'으로 바뀌지 않아야 그 설명이 나온다.
+			const received = readSyncSnapshot({ ...valid, sync: { ...ready, report } })?.sync?.report;
+			expect(received).toEqual(report);
+			expect(syncExplanation(received)).toContain(copy);
 		}
 	);
 });

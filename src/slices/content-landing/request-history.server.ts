@@ -11,6 +11,9 @@ import type { WriterPorts } from './writer-guard.server.ts';
 export type RequestHistory = { site: Checkout; commit: string; base: string | null };
 type Copy = { row: RequestRow; bytes: Uint8Array };
 
+/** 막은 요청과 까닭을 서버 로그와 검사 결과의 한 줄로 적는다. */
+export const issueLine = ({ file, path, rule }: SourceIssue) => '[' + rule + '] ' + file + (path ? '#' + path : '');
+
 const commitOf = (root: string, revision: string) =>
 	gitText(root, ['rev-parse', '--verify', '--quiet', '--end-of-options', revision + '^{commit}']);
 
@@ -48,7 +51,7 @@ function openVersions(site: Checkout, read: RequestPorts['read']) {
 }
 
 /**
- * 받을 쪽에 이미 있던 요청과, 대상이 있던 판이 이력에 한 번이라도 남은 요청은 통과시킨다. 까닭은 목록에만 보인다.
+ * 받을 쪽에 이미 있던 요청과, 요청 파일을 바꾼 커밋 가운데 대상이 있던 커밋이 남은 요청은 통과시킨다. 까닭은 목록에만 보인다.
  * 요청대로 구간을 지우거나 멈춤점을 옮긴 저장을 그 요청이 막지 않는다. 이력을 읽지 못하면 까닭이 있는 요청을 모두 돌려준다.
  */
 export async function introducedRequestIssues(
