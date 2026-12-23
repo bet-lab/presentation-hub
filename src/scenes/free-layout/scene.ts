@@ -32,7 +32,11 @@ const box = variant({
 			fill: color({ label: '채움' }),
 			stroke: color({ label: '선' })
 		},
-		video: { ...common, src: media({ label: '영상' }), alt: text({ label: '설명' }) }
+		video: {
+			...common,
+			src: media({ label: '영상' }),
+			alt: text({ label: '설명', description: '영상을 볼 수 없을 때 대신 읽는 글입니다.' })
+		}
 	}
 });
 
