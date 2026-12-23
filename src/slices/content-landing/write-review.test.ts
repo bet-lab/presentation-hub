@@ -1,6 +1,6 @@
-/** 판을 대조하는 규칙은 디스크나 시계 없이 확인한다. */
+/** 판을 대조하는 규칙과 겹친 조회를 모으는 규칙은 디스크 없이 확인한다. */
 import { expect, it } from 'vitest';
-import { reviewTag } from './write-review.server.ts';
+import { createReviewReader, notice, reviewTag } from './write-review.server.ts';
 import type { WriteInspection } from './write.wire.ts';
 
 /** 경로가 서로 다른 두 파일 중 하나는 삭제하고 하나는 실행 가능하게 바꾼다. */
@@ -83,4 +83,79 @@ it('공식 장면 진입점과 공용 코드, 테마 글꼴과 라이선스 파�
 		input.paths[0] = input.changes[0].path = path;
 		expect(reviewTag(input, false), path).toBeTruthy();
 	}
+});
+
+/** 쓰기 큐처럼 앞일이 끝난 뒤 하나씩 실행한다. 진단은 몇 번째인지를 답하므로 조회가 어느 결과를 받았는지 본문으로 안다. */
+function review(inspect: (scan: number) => Promise<void> = async () => {}) {
+	const scans: { began: number; ended: number }[] = [];
+	let tail: Promise<unknown> = Promise.resolve();
+	const queue = {
+		refused: false,
+		run<T>(job: () => Promise<T>) {
+			if (queue.refused) return Promise.reject(new Error('큐가 받지 않았다'));
+			const result = tail.then(job);
+			tail = result.catch(() => {});
+			return result;
+		}
+	};
+	const read = createReviewReader((job) => queue.run(job), async () => {
+		const scan = { began: performance.now(), ended: 0 };
+		const number = scans.push(scan);
+		try {
+			await inspect(number);
+		} finally {
+			scan.ended = performance.now();
+		}
+		return notice('clean', String(number));
+	});
+	return { scans, queue, answer: async () => (await read(null)).json() };
+}
+
+const answered = (scan: number) => notice('clean', String(scan)).body;
+
+it('진단이 파일을 읽기 시작한 뒤에 온 조회는 그 결과를 받지 않고 다음 진단 하나를 함께 기다린다', async () => {
+	const finish = Promise.withResolvers<void>();
+	const { scans, queue, answer } = review(async (scan) => { if (scan === 1) await finish.promise; });
+	const early = answer();
+	await expect.poll(() => scans.length, { timeout: 5000 }).toBe(1);
+	const late = [answer(), answer()];
+	finish.resolve();
+	// 타이머가 울릴 틈 없이 마이크로태스크만 비운다. 앞 진단은 끝났고 다음 진단은 아직 쉬고 있다.
+	await new Promise((done) => { process.nextTick(done); });
+	expect(scans[0].ended).toBeGreaterThan(0);
+	// 쉬는 동안 온 조회도 다음 진단에 합류하고, 다른 요청은 큐를 바로 쓸 수 있다.
+	late.push(answer());
+	await queue.run(async () => {});
+	expect(scans).toHaveLength(1);
+	expect(await early).toEqual(answered(1));
+	expect(await Promise.all(late)).toEqual([answered(2), answered(2), answered(2)]);
+	expect(scans).toHaveLength(2);
+	// 타이머는 1ms 안팎으로 이르게 울릴 수 있다.
+	expect(scans[1].began - scans[0].ended).toBeGreaterThan(490);
+});
+
+it('쓰기 큐에서 차례를 기다리는 진단에는 뒤에 온 조회도 합류한다', async () => {
+	const release = Promise.withResolvers<void>();
+	const { scans, queue, answer } = review();
+	const writing = queue.run(() => release.promise);
+	const early = answer();
+	// 첫 조회가 큐에 줄을 선 뒤에 온다.
+	await new Promise((done) => { setImmediate(done); });
+	const late = answer();
+	expect(scans).toHaveLength(0);
+	release.resolve();
+	await writing;
+	expect(await Promise.all([early, late])).toEqual([answered(1), answered(1)]);
+	expect(scans).toHaveLength(1);
+});
+
+it('진단이 실패하거나 시작하지 못해도 그 조회만 막히고 뒤에 온 조회는 새로 진단한다', async () => {
+	const { scans, queue, answer } = review(async (scan) => { if (scan === 1) throw new Error('읽지 못했다'); });
+	expect(await answer()).toMatchObject({ state: 'blocked' });
+	expect(await answer()).toEqual(answered(2));
+	queue.refused = true;
+	expect(await answer()).toMatchObject({ state: 'blocked' });
+	expect(scans).toHaveLength(2);
+	queue.refused = false;
+	expect(await answer()).toEqual(answered(3));
 });
