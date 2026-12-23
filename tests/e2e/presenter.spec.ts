@@ -43,6 +43,8 @@ const placeOf = (page: Page): Promise<number | null> =>
 	});
 
 const view = (presenter: Page) => presenter.locator('main.ph-presenter');
+const overviewButton = (presenter: Page) => presenter.getByRole('button', { name: '전체 보기', exact: true });
+const tiles = (presenter: Page) => presenter.locator('.ph-overview-tile');
 
 /** 발표자 보기가 발표 화면과 이어질 때까지 기다린다 */
 const linked = (presenter: Page): Promise<void> => expect(view(presenter)).toHaveAttribute('data-link', 'linked', LINK_WAIT);
@@ -318,7 +320,7 @@ test.describe('발표자 보기', () => {
 		await presenter.keyboard.press('ArrowRight');
 		await expectBoth(page, presenter, 1);
 		const names: string[] = [];
-		for (let i = 0; i < 3 + STOPS; i++) {
+		for (let i = 0; i < 4 + STOPS; i++) {
 			await presenter.keyboard.press(tab);
 			const focused = await presenter.evaluate(() => {
 				const el = document.activeElement;
@@ -330,8 +332,8 @@ test.describe('발표자 보기', () => {
 			expect(focused?.outline, `${focused?.name} 의 초점 테두리`).not.toBe('none');
 			names.push(focused?.name ?? '');
 		}
-		expect(names.slice(0, 3)).toEqual(['다시 재기', '이전', '다음']);
-		expect(names.slice(3).map((n) => /^자리 (\d+),/.exec(n)?.[1])).toEqual(Array.from({ length: STOPS }, (_, i) => String(i + 1)));
+		expect(names.slice(0, 4)).toEqual(['다시 재기', '이전', '다음', '전체 보기']);
+		expect(names.slice(4).map((n) => /^자리 (\d+),/.exec(n)?.[1])).toEqual(Array.from({ length: STOPS }, (_, i) => String(i + 1)));
 		// 마지막 자리 단추에 초점이 있다. 여섯째 자리 단추로 돌아가 Enter 로 누른다
 		await presenter.locator('.ph-presenter-stop[data-at="5"]').focus();
 		await presenter.keyboard.press('Enter');
@@ -340,6 +342,116 @@ test.describe('발표자 보기', () => {
 		await expectBoth(page, presenter, 0);
 		await presenter.keyboard.press('End');
 		await expectBoth(page, presenter, STOPS - 1);
+	});
+
+	test('전체 보기에서 고른 자리로 두 창이 함께 가고, 여닫아도 두 미리보기 문서는 다시 싣지 않는다', async ({ page }) => {
+		const errors = watchErrors(page);
+		await openStage(page);
+		const presenter = await openByKey(page);
+		const presenterErrors = watchErrors(presenter);
+		await framesShown(presenter);
+		let loads = 0;
+		presenter.on('framenavigated', () => { loads += 1; });
+		const toggle = overviewButton(presenter);
+		await toggle.click();
+		await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+		await expect(tiles(presenter)).toHaveCount(STOPS);
+		await expect(presenter.locator('.ph-presenter-now .ph-presenter-fit')).toBeHidden();
+		await expect(tiles(presenter).nth(0)).toBeFocused();
+		await expect(tiles(presenter).nth(0)).toHaveAttribute('aria-current', 'step');
+		await expect(tiles(presenter).nth(5).locator('img')).toBeVisible({ timeout: 45_000 });
+		// 여는 동안 발표 화면은 움직이지 않는다
+		await expectBoth(page, presenter, 0);
+		await tiles(presenter).nth(5).click();
+		await expectBoth(page, presenter, 5);
+		await expect(presenter.locator('.ph-overview')).toBeHidden();
+		await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+		await expect(toggle).toBeFocused();
+		await framesShown(presenter);
+		expect(loads).toBe(0);
+		expect([...errors, ...presenterErrors]).toEqual([]);
+	});
+
+	test('키보드만으로 전체 보기를 열고 고르고 닫는다. 방향키는 칸을 옮기고 PageDown 은 그대로 덱을 넘긴다', async ({ page, browserName }) => {
+		const tab = browserName === 'webkit' ? 'Alt+Tab' : 'Tab';
+		await openStage(page);
+		const presenter = await openByKey(page);
+		await presenter.bringToFront();
+		await presenter.keyboard.press('o');
+		const list = tiles(presenter);
+		await expect(list.nth(0)).toBeFocused();
+		await presenter.keyboard.press('ArrowRight');
+		await expect(list.nth(1)).toBeFocused();
+		// 한 줄에 놓인 칸 수는 창의 너비가 정한다. 바로 아래 칸은 왼쪽이 같고 더 낮다
+		await presenter.keyboard.press('ArrowDown');
+		const [above, below] = await Promise.all([list.nth(1).boundingBox(), presenter.locator('.ph-overview-tile:focus').boundingBox()]);
+		if (above === null || below === null) throw new Error('칸이 보이지 않는다');
+		expect(below.x).toBeCloseTo(above.x, 0);
+		expect(below.y).toBeGreaterThan(above.y);
+		await presenter.keyboard.press('ArrowUp');
+		await presenter.keyboard.press('End');
+		await expect(list.nth(STOPS - 1)).toBeFocused();
+		await expectBoth(page, presenter, 0);
+		// 칸은 탭으로 한 번만 지난다. 다음은 아래 줄의 단추다
+		await presenter.keyboard.press(tab);
+		await expect(presenter.getByRole('button', { name: '다음', exact: true })).toBeFocused();
+		await presenter.keyboard.press('Home');
+		await expect(list.nth(0)).toBeFocused();
+		await presenter.keyboard.press('PageDown');
+		await expectBoth(page, presenter, 1);
+		await expect(list.nth(1)).toHaveAttribute('aria-current', 'step');
+		await expect(list.nth(0)).toBeFocused();
+		for (let i = 0; i < 3; i++) await presenter.keyboard.press('ArrowRight');
+		await presenter.keyboard.press('Enter');
+		await expectBoth(page, presenter, 3);
+		await expect(presenter.locator('.ph-overview')).toBeHidden();
+		await presenter.locator('.ph-presenter-stop[data-at="6"]').focus();
+		await presenter.keyboard.press('o');
+		await expect(list.nth(3)).toBeFocused();
+		await presenter.keyboard.press('Escape');
+		await expect(presenter.locator('.ph-presenter-stop[data-at="6"]')).toBeFocused();
+		await expectBoth(page, presenter, 3);
+	});
+
+	test('그림을 받지 못한 칸은 번호와 노트로 보이고 그대로 고를 수 있으며, 다시 열면 그림을 다시 청한다', async ({ page, context }) => {
+		let fail = true;
+		await context.route('**/thumbnails/*', (route) => (fail ? route.fulfill({ status: 503, body: '' }) : route.continue()));
+		await openStage(page);
+		const presenter = await openByKey(page);
+		const failed = presenter.waitForResponse((response) => response.url().includes('/thumbnails/8?'));
+		await presenter.keyboard.press('o');
+		await failed;
+		const tile = tiles(presenter).nth(4);
+		await expect(tile.locator('.ph-overview-large')).toBeVisible();
+		await expect(tile.locator('.ph-overview-note')).toBeVisible();
+		await expect(presenter.locator('.ph-overview img')).toHaveCount(0);
+		await expect(presenter.getByRole('status')).toBeEmpty();
+		await tile.click();
+		await expectBoth(page, presenter, 4);
+		fail = false;
+		await presenter.keyboard.press('o');
+		await expect(tile.locator('img')).toBeVisible({ timeout: 45_000 });
+		await expect(tile.locator('.ph-overview-large')).toBeHidden();
+	});
+
+	test('전체 보기를 연 채 발표 화면이 사라지면 끊겼다고 알리고 고르지 못하게 하며, 다시 붙으면 되살린다', async ({ page, context }) => {
+		await openStage(page);
+		const presenter = await openByUrl(context);
+		await presenter.keyboard.press('o');
+		await page.goto('about:blank');
+		await expect(view(presenter)).toHaveAttribute('data-link', 'lost', LINK_WAIT);
+		await expect(presenter.getByRole('status')).toBeVisible();
+		await expect(presenter.getByRole('status')).toHaveText('발표 화면과 끊겼습니다. 다시 잇는 중입니다');
+		await expect(tiles(presenter).nth(2)).toHaveAttribute('aria-disabled', 'true');
+		await presenter.keyboard.press('ArrowRight');
+		await presenter.keyboard.press('Enter');
+		await expect(presenter.locator('.ph-overview')).toBeVisible();
+		await page.goto(stageUrl(TOKEN, 4));
+		await ready(page);
+		await linked(presenter);
+		await expect(tiles(presenter).nth(4)).toHaveAttribute('aria-current', 'step');
+		await presenter.keyboard.press('Enter');
+		await expectBoth(page, presenter, 1);
 	});
 
 	test('axe 로 본 발표자 보기에 serious·critical 위반이 없다', async ({ page }) => {
@@ -357,6 +469,27 @@ test.describe('발표자 보기', () => {
 				.flatMap((v) => v.nodes.map((node) => `${v.id} (${v.impact}): ${node.target.map(String).join(' ')}`));
 			expect.soft(serious, `자리 ${at + 1}`).toEqual([]);
 		}
+	});
+
+	test('axe 로 본 전체 보기에 serious·critical 위반이 없다. 그림이 없을 때와 있을 때를 모두 본다', async ({ page, context }) => {
+		const release = Promise.withResolvers<void>();
+		await context.route('**/thumbnails/*', async (route) => {
+			await release.promise;
+			await route.continue().catch(() => undefined);
+		});
+		await openStage(page, TOKEN, 1);
+		const presenter = await openByKey(page);
+		await presenter.keyboard.press('o');
+		const check = async (when: string): Promise<void> => {
+			const serious = (await axe(presenter))
+				.filter((v) => v.impact === 'serious' || v.impact === 'critical')
+				.flatMap((v) => v.nodes.map((node) => `${v.id} (${v.impact}): ${node.target.map(String).join(' ')}`));
+			expect.soft(serious, when).toEqual([]);
+		};
+		await check('그림 없음');
+		release.resolve();
+		await expect(presenter.locator('.ph-overview img')).toHaveCount(STOPS, { timeout: 60_000 });
+		await check('그림 있음');
 	});
 
 	for (const size of [
@@ -389,6 +522,23 @@ test.describe('발표자 보기', () => {
 			});
 		});
 	}
+
+	test('1440×900 의 전체 보기가 기준 이미지와 같다', async ({ page, context }, info: TestInfo) => {
+		// 그림은 썸네일 시험이 본다. 여기서는 번호와 글, 지금 자리와 초점의 배치만 본다
+		await context.route('**/thumbnails/*', (route) => route.fulfill({ status: 503, body: '' }));
+		await openStage(page, TOKEN, 1);
+		const presenter = await openByKey(page);
+		await presenter.keyboard.press('o');
+		await presenter.keyboard.press('ArrowRight');
+		await expect(tiles(presenter).nth(2)).toBeFocused();
+		await presenter.evaluate(() => document.fonts.ready.then(() => undefined));
+		await presenter.mouse.move(0, 0);
+		if (BASELINE_PLATFORM[info.project.name] !== process.platform) return;
+		await presenter.locator('.ph-presenter-clock').evaluate((el) => {
+			if (el instanceof HTMLElement) el.style.visibility = 'hidden';
+		});
+		await expect(presenter).toHaveScreenshot('presenter-overview-1440x900.png', { animations: 'disabled', maxDiffPixelRatio: 0.001 });
+	});
 });
 
 test('노트만 저장해도 재접속 인사에서 알리고 두 창을 다시 열 때 새 노트와 카드를 그린다', async ({ page, context }) => {

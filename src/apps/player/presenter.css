@@ -281,6 +281,169 @@ html[data-presenter] body {
 	font-size: 0.8125rem;
 }
 
+/*
+ * 전체 보기. 지금·다음·노트 자리를 덮는다. 덮인 구역은 자리를 지킨 채 감추고, 상태 글만 전체 보기의 이름 옆에 남긴다.
+ * 발표장은 어둡다. 밝은 그림이 한꺼번에 깔리므로 그림을 눌러 두고, 지금 자리와 가리킨 칸만 제 밝기로 보인다.
+ */
+.ph-presenter .ph-overview[hidden] {
+	display: none;
+}
+.ph-presenter[data-overview] :is(.ph-presenter-now, .ph-presenter-next, .ph-presenter-notes) {
+	visibility: hidden;
+}
+.ph-presenter[data-overview] .ph-presenter-now .ph-presenter-head {
+	justify-content: flex-start;
+}
+.ph-presenter[data-overview] .ph-presenter-status {
+	position: static;
+	max-width: none;
+	margin-left: 2.5rem;
+	padding: 0;
+	transform: none;
+	visibility: visible;
+	border: 0;
+	background: transparent;
+	color: var(--warning);
+	font-size: 0.8125rem;
+}
+.ph-presenter-step[aria-expanded='true'] {
+	background: var(--accent);
+}
+.ph-overview {
+	grid-area: 2 / 1 / 4 / -1;
+	display: grid;
+	grid-template-rows: auto minmax(0, 1fr);
+	gap: 0.625rem;
+	min-height: 0;
+}
+.ph-overview-list {
+	--ph-tile-gap: 0.75rem;
+	position: relative;
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
+	align-content: start;
+	gap: var(--ph-tile-gap);
+	margin: 0;
+	padding: 0;
+	overflow: hidden auto;
+	list-style: none;
+	scrollbar-width: thin;
+}
+/* 한 구간의 자리는 바탕이 이어져 한 묶음으로 보인다 */
+.ph-overview-item {
+	position: relative;
+	background: var(--sidebar);
+}
+.ph-overview-item[data-joined]::after {
+	content: '';
+	position: absolute;
+	inset: 0 auto 0 100%;
+	width: var(--ph-tile-gap);
+	background: inherit;
+}
+.ph-presenter .ph-overview-tile {
+	position: relative;
+	display: grid;
+	gap: 0.375rem;
+	width: 100%;
+	padding: 0.5rem;
+	border: 0;
+	border-radius: 0;
+	background: transparent;
+	text-align: left;
+}
+.ph-presenter .ph-overview-tile:hover {
+	background: var(--accent);
+}
+/* 이어지지 않은 동안에도 둘러볼 수 있다. 고르지 못하는 것은 상태 글과 흐린 칸으로 알린다 */
+.ph-presenter .ph-overview-tile[aria-disabled='true'] {
+	cursor: default;
+}
+.ph-overview-tile[aria-disabled='true'] > * {
+	opacity: 0.45;
+}
+.ph-overview-box {
+	position: relative;
+	aspect-ratio: var(--ph-canvas, 16 / 9);
+}
+/* 받을 그림이 없는 파일(구운 덱)에서는 그림 높이를 비워 두지 않는다 */
+.ph-overview[data-pictures='none'] .ph-overview-box {
+	height: 5.5rem;
+	aspect-ratio: auto;
+}
+.ph-overview-large {
+	font-size: 1.75rem;
+	font-weight: 600;
+	line-height: 1.2;
+	font-variant-numeric: tabular-nums;
+}
+.ph-overview-note {
+	position: absolute;
+	top: 2.75rem;
+	left: 0.5rem;
+	right: 0.5rem;
+	display: -webkit-box;
+	overflow: hidden;
+	color: var(--muted-foreground);
+	font-size: 0.8125rem;
+	line-height: 1.5;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 3;
+}
+.ph-overview[data-pictures='none'] .ph-overview-note {
+	-webkit-line-clamp: 2;
+}
+.ph-overview-image {
+	position: absolute;
+	inset: 0;
+	box-sizing: border-box;
+	width: 100%;
+	height: 100%;
+	border: 1px solid var(--stage-line);
+	filter: brightness(0.7);
+}
+.ph-overview-tile:is(:hover, :focus-visible, [aria-current]) .ph-overview-image {
+	filter: none;
+}
+.ph-overview-caption {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 0.5rem;
+	font-size: 0.8125rem;
+	font-variant-numeric: tabular-nums;
+}
+.ph-overview-number {
+	min-width: 1.5rem;
+	font-size: 0.9375rem;
+	font-weight: 600;
+}
+.ph-overview-where {
+	color: var(--muted-foreground);
+}
+/* 그림이 오기 전에는 큰 번호와 노트가 그 자리를 채운다. 그림이 오면 번호는 아래 글 줄로 내려간다 */
+.ph-overview-tile[data-picture] :is(.ph-overview-large, .ph-overview-note),
+.ph-overview-tile:not([data-picture]) .ph-overview-number {
+	visibility: hidden;
+}
+/* 지금 자리는 자리 띠와 같은 파랑, 초점은 흰 테두리다 */
+.ph-overview-tile[aria-current] .ph-overview-box {
+	outline: 3px solid var(--selected);
+	outline-offset: 2px;
+}
+.ph-overview-tile[aria-current] .ph-overview-number {
+	background: var(--selected);
+	color: var(--selected-foreground);
+	text-align: center;
+}
+.ph-overview-tile[aria-current] .ph-overview-large {
+	color: var(--selected);
+}
+.ph-presenter .ph-overview-tile:focus-visible {
+	outline: 2px solid var(--foreground);
+	outline-offset: -2px;
+}
+
 @media (prefers-reduced-motion: reduce) {
 	.ph-presenter-frame {
 		transition: none;

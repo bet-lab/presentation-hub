@@ -1,11 +1,14 @@
-import type { PresenterDeck, StopNotes } from './boot.model.ts';
+import type { PresenterDeck } from './boot.model.ts';
 import { createStopFrame, type ConnectFrame, type StopFrame } from './frame.client.ts';
 import { listenViewKeys } from './keys.client.ts';
+import { createOverview } from './overview.client.ts';
+import { beatsBySegment, beatText, button, element, stopLabel } from './parts.client.ts';
+import type { LoadPicture } from './pictures.client.ts';
 
 // 발표자 보기 화면. 발표 화면이 보낸 상태만 그린다: 지금 자리, 전체 자리 수, 경과 시간, 이어져 있는지. 스스로 자리를 정하지 않고,
 // 누른 단추와 키는 명령으로 보내기만 한다(발표 화면이 처리하고 새 상태로 답한다).
-// 화면은 머리 띠(덱 제목, 전체 위치, 경과 시간과 다시 재기), 지금 화면, 다음 화면, 노트, 자리 띠(정지 자리마다 단추), 이전·다음 단추와
-// 이음 상태다. 배치와 밝기는 플레이어 문서의 presenter.css 가 정한다.
+// 화면은 머리 띠(덱 제목, 전체 위치, 경과 시간과 다시 재기), 지금 화면, 다음 화면, 노트, 자리 띠(정지 자리마다 단추), 이전·다음·전체 보기
+// 단추와 이음 상태다. 전체 보기는 overview.client.ts 가 그린다. 배치와 밝기는 플레이어 문서의 presenter.css 가 정한다.
 // 경과 시간은 받은 값에 받은 뒤 지난 시간을 더해 그린다. 끊기면 마지막 값에서 멈춘다.
 
 /** 발표 화면이 보낸 상태(presenter-link 의 PresenterSnapshot 과 같은 꼴) */
@@ -17,6 +20,8 @@ export type LinkPort = { send(action: LinkAction, at?: number): void; close(): v
 export type ViewOptions = {
 	/** 허브가 이 문서와 지금 덱의 입력이 다른지 알린다. 돌려준 함수가 구독을 거둔다. */
 	watchInput?(notify: (different: boolean) => void): () => void;
+	/** 전체 보기의 그림을 받는다. 없으면(구운 덱) 번호와 글로 보인다 */
+	loadPicture?: LoadPicture | undefined;
 	/** 구운 덱이 주는 캡처 틀 연결. 없으면 허브의 카드 문서를 쓴다. */
 	connectFrame?: ConnectFrame;
 	/** 발표 화면과 잇는다. 상태를 받을 때마다 onState 를 부른다 */
@@ -47,9 +52,6 @@ const clockLabel = (ms: number): string => {
 	return [hours > 0 ? `${hours}시간` : '', minutes > 0 || hours > 0 ? `${minutes}분` : '', `${seconds}초`].filter((part) => part !== '').join(' ');
 };
 
-/** 그 자리가 구간 안 어디인지. 도착 화면은 「도착」, 멈춤점은 「멈춤 k / n」이다 */
-const beatText = (stop: StopNotes, beats: number): string => (stop.beat.value === 0 ? '도착' : `멈춤 ${stop.beat.value} / ${beats}`);
-
 type Parts = {
 	readonly main: HTMLElement;
 	readonly place: HTMLElement;
@@ -62,34 +64,13 @@ type Parts = {
 	readonly status: HTMLElement;
 	readonly prev: HTMLButtonElement;
 	readonly next: HTMLButtonElement;
+	readonly all: HTMLButtonElement;
+	/** 전체 보기가 덮는 것. 상태 글은 덮인 동안에도 읽히게 뺀다 */
+	readonly covered: readonly HTMLElement[];
+	readonly notesBox: HTMLElement;
 	readonly stops: readonly HTMLButtonElement[];
 	readonly nowFrame: HTMLElement;
 	readonly nextFrame: HTMLElement;
-};
-
-const element = <K extends keyof HTMLElementTagNameMap>(
-	doc: Document,
-	tag: K,
-	className: string,
-	text?: string
-): HTMLElementTagNameMap[K] => {
-	const made = doc.createElement(tag);
-	if (className !== '') made.className = className;
-	if (text !== undefined) made.textContent = text;
-	return made;
-};
-
-const button = (doc: Document, className: string, text: string): HTMLButtonElement => {
-	const made = element(doc, 'button', className, text);
-	made.type = 'button';
-	return made;
-};
-
-/** 구간마다 멈춤점 수 */
-const beatsBySegment = (deck: PresenterDeck): Map<number, number> => {
-	const beats = new Map<number, number>();
-	for (const stop of deck.stops) beats.set(stop.segment.value, Math.max(beats.get(stop.segment.value) ?? 0, stop.beat.value));
-	return beats;
 };
 
 /** 화면의 뼈대를 만든다. 값은 render 가 채운다 */
@@ -152,7 +133,8 @@ function build(root: HTMLElement, deck: PresenterDeck): Parts {
 	const steps = element(doc, 'div', 'ph-presenter-steps');
 	const prev = button(doc, 'ph-presenter-step', '이전');
 	const next = button(doc, 'ph-presenter-step', '다음');
-	steps.append(prev, next);
+	const all = button(doc, 'ph-presenter-step', '전체 보기');
+	steps.append(prev, next, all);
 	const strip = element(doc, 'ol', 'ph-presenter-strip');
 	const beats = beatsBySegment(deck);
 	const stops: HTMLButtonElement[] = [];
@@ -168,8 +150,7 @@ function build(root: HTMLElement, deck: PresenterDeck): Parts {
 		const go = button(doc, 'ph-presenter-stop', String(at + 1));
 		go.dataset.at = String(at);
 		go.dataset.beat = String(stop.beat.value);
-		// 이름은 단추에 보이는 수를 낱말로 품는다(보이는 글로 단추를 부르는 음성 조작이 닿는다)
-		go.setAttribute('aria-label', `자리 ${at + 1}, 구간 ${stop.segment.value + 1} ${beatText(stop, beats.get(stop.segment.value) ?? 0)}`);
+		go.setAttribute('aria-label', stopLabel(stop, at, beats));
 		entry.append(go);
 		group.append(entry);
 		stops.push(go);
@@ -178,7 +159,10 @@ function build(root: HTMLElement, deck: PresenterDeck): Parts {
 
 	main.append(bar, nowBox, nextBox, notesBox, nav);
 	root.append(main);
-	return { main, place, placeNow, clock, reset, where, nextWhere, notes, status, prev, next, stops, nowFrame, nextFrame };
+	const covered = [nowLabel, where, nowFit, nextBox, notesBox];
+	return {
+		main, place, placeNow, clock, reset, where, nextWhere, notes, status, prev, next, all, covered, notesBox, stops, nowFrame, nextFrame
+	};
 }
 
 /** 노트 글을 문단으로. 빈 줄이 문단을 가르고, 문단 안의 줄바꿈은 그대로 둔다 */
@@ -242,7 +226,7 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 
 	const whereText = (at: number): string => {
 		const stop = deck.stops[at];
-		return stop === undefined ? '' : `구간 ${stop.segment.value + 1} / ${segments} · ${beatText(stop, beats.get(stop.segment.value) ?? 0)}`;
+		return stop === undefined ? '' : `구간 ${stop.segment.value + 1} / ${segments} · ${beatText(stop, beats)}`;
 	};
 
 	const drawNotes = (at: number): void => {
@@ -312,9 +296,20 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		parts.next.disabled = !usable || state === null || state.at >= state.total - 1;
 		parts.reset.disabled = !usable;
 		for (const go of parts.stops) go.disabled = !usable;
+		overview.draw(state?.at ?? null, usable);
 		if (state !== null && state.at < deck.stops.length) drawPlace(state.at, deck.stops.length);
 		drawClock();
 	};
+
+	// 이미 서 있는 자리를 고르면 닫기만 한다. 명령을 보내면 발표 화면이 그 자리의 기준 화면으로 다시 서며 움직임이 끊긴다
+	const overview = createOverview(
+		{ root: parts.main, before: parts.notesBox, toggle: parts.all, covered: parts.covered },
+		deck,
+		(at) => {
+			if (at !== shownAt) send('goto', at);
+		},
+		o.loadPicture
+	);
 
 	const port = o.connect((state) => {
 		last = state;
@@ -347,7 +342,8 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		next: () => send('next'),
 		prev: () => send('prev'),
 		first: () => send('goto', 0),
-		last: () => send('goto', deck.stops.length - 1)
+		last: () => send('goto', deck.stops.length - 1),
+		overview
 	});
 	const stopTicking = o.every(250, drawClock);
 	draw();
@@ -360,6 +356,7 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		stopWatching?.();
 		stopTicking();
 		stopKeys();
+		overview.stop();
 		port.close();
 		nowFrame.close();
 		nextFrame.close();
