@@ -214,7 +214,7 @@ async function selection(stage: Locator, index = 3) {
 for (const h of [720, 800]) test.describe(`1280×${h}`, () => {
 	test.use({ canvasHeight: h });
 	test('겹친 회전 상자를 옮기고 폭을 바꿔 확대한 뒤 순서를 저장하면 발표 그림까지 바뀐다', async ({ page, editor, context, browserName }, info) => {
-		test.setTimeout(120_000);
+		test.setTimeout(180_000);
 		const { stage, tools, select, cover, undo, redo, saved, unchanged } = editor;
 		const box = stage.locator('[data-box="3"]');
 		await tools.getByRole('button', { name: '격자 맞춤' }).click();

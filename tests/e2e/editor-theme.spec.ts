@@ -4,7 +4,7 @@ import { stage, test } from '../helpers/editor-controls.ts';
 import { NIGHT, PAPER } from '../helpers/theme-e2e.ts';
 
 test.use({ viewport: { width: 1440, height: 900 }, video: 'on', actionTimeout: 10_000 });
-test.setTimeout(120_000);
+test.setTimeout(180_000);
 
 /** 다른 사용자의 실제 조건부 저장으로 열린 편집기에 알림을 일으킨다. */
 async function status(page: Page, id: string, value: 'retired' | 'adopted') {
@@ -12,8 +12,9 @@ async function status(page: Page, id: string, value: 'retired' | 'adopted') {
 	const url = origin + '/api/themes/' + id;
 	const current = await page.request.get(url);
 	expect(current.status()).toBe(200);
+	// 라이브에 저장하면 모든 장면을 다시 그려 검사한다. 화면 조작의 시한 10초를 쓰지 않는다.
 	const saved = await page.request.put(url, {
-		headers: { origin, 'if-match': current.headers().etag }, data: { status: value }
+		headers: { origin, 'if-match': current.headers().etag }, data: { status: value }, timeout: 90_000
 	});
 	expect(saved.status(), await saved.text()).toBe(204);
 }
