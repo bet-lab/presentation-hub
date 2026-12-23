@@ -259,14 +259,19 @@ it('응답을 잃은 뒤 같은 JSON이라도 바이트가 다르면 사용자 �
 	expect(tab.choice).not.toBe(choice);
 });
 
-it.each(['undo', 'setDeck'] as const)('서버에 닿지 못한 앞 묶음과 단절 중 %s는 재연결 때 마지막 결과만 저장한다', async (op) => {
+it.each([
+	['undo', '끊겨도'], ['setDeck', '끊겨도'], ['undo', '출발 판을 돌려줘도'], ['setDeck', '출발 판을 돌려줘도']
+] as const)('서버에 닿지 못한 앞 묶음과 단절 중 %s는 확인 조회가 %s 오류를 남기고 재연결 때 마지막 결과만 저장한다', async (op, check) => {
 	const tab = await opened();
-	tab.responses.push(new Error(), new Error(), revision(), saved('b'));
+	tab.responses.push(new Error(), check === '끊겨도' ? new Error() : revision(), revision(), saved('b'));
 	tab.save.confirm('move', deck('옮김'));
 	await tab.save.flush();
 	expect(tab.view).toMatchObject({ label: '저장 못 함', pending: 1 });
+	const { error } = tab.view;
+	expect(error).toBeTruthy();
 	tab.save.confirm(op, op === 'undo' ? deck() : deck('추가'));
 	await tab.save.flush();
+	expect(tab.view).toMatchObject({ label: '저장 못 함', pending: 2, error });
 	expect(tab.writes).toHaveLength(1);
 	await tab.save.retry();
 	expect(tab.view).toMatchObject({ label: '저장됨', pending: 0 });
@@ -407,6 +412,66 @@ it('거절을 알린 뒤에는 새로 고칠 때만 다시 보내고, 고친 것
 	tab.save.confirm('setProps', deck('고른 그림'));
 	await tab.save.flush();
 	expect(tab.writes[2]).toEqual([tag('a'), 'insert,setNotes,setProps', formatDeck(deck('고른 그림'))]);
+	expect(tab.view).toMatchObject({ label: '저장됨', pending: 0, error: null });
+});
+
+it.each(['보내는 동안', '거절을 알린 뒤'] as const)('%s 고쳤다가 거절된 내용으로 되돌리면 까닭을 남기고 사람이 다시 시도할 때만 보낸다', async (when) => {
+	const tab = await opened();
+	tab.responses.push(refused(422), revision(), saved('b'));
+	tab.save.confirm('insert', deck('없는 그림'));
+	const sending = tab.save.flush();
+	if (when === '거절을 알린 뒤') await sending;
+	tab.save.confirm('setProps', deck('고른 그림'));
+	tab.save.confirm('undo', deck('없는 그림'));
+	await sending;
+	await tab.save.flush();
+	expect(tab.view).toMatchObject({ label: '저장 못 함', pending: 3, error: '거절됨' });
+	expect(tab.writes).toHaveLength(1);
+	await tab.save.retry();
+	expect(tab.writes[1]).toEqual([tag('a'), 'insert,setProps,undo', formatDeck(deck('없는 그림'))]);
+	expect(tab.view).toMatchObject({ label: '저장됨', pending: 0, error: null });
+});
+
+it('거절된 내용도 저장된 판으로 되돌렸거나 다른 내용을 저장한 뒤에는 새로 보내 판정받는다', async () => {
+	const tab = await opened();
+	const image = deck('그림');
+	tab.responses.push(refused(422), refused(422), saved('b'), saved('c'));
+	tab.save.confirm('insert', image);
+	await tab.save.flush();
+	tab.save.confirm('undo', deck());
+	expect(tab.view).toMatchObject({ label: '저장됨', pending: 0, error: null });
+	tab.save.confirm('redo', image);
+	await tab.save.flush();
+	expect(tab.view).toMatchObject({ label: '저장 못 함', error: '거절됨' });
+	tab.save.confirm('setProps', deck('고른 그림'));
+	await tab.save.flush();
+	tab.save.confirm('undo', image);
+	await tab.save.flush();
+	expect(tab.writes).toEqual([
+		[tag('a'), 'insert', formatDeck(image)], [tag('a'), 'redo', formatDeck(image)],
+		[tag('a'), 'redo,setProps', formatDeck(deck('고른 그림'))], [tag('b'), 'undo', formatDeck(image)]
+	]);
+	expect(tab.view).toMatchObject({ label: '저장됨', pending: 0, error: null });
+});
+
+it.each(['잠긴', '잠기지 않은'] as const)('%s 409로 거절된 사이 고친 내용은 보낼 수 있을 때 합쳐서 한 번만 보낸다', async (state) => {
+	const tab = await opened();
+	const held = state === '잠긴';
+	tab.responses.push(refused(409), ...(held ? [locked(), revision(), revision()] : [revision()]), saved('b'));
+	tab.save.confirm('move', deck('앞'));
+	const sending = tab.save.flush();
+	tab.save.confirm('setDeck', deck('뒤'));
+	await tab.save.flush();
+	await sending;
+	if (held) {
+		expect(tab.view).toMatchObject({ label: '저장 못 함', writable: false, pending: 2 });
+		expect(tab.view.hold).toBeTruthy();
+		expect(tab.writes).toHaveLength(1);
+		await tab.save.probe();
+	}
+	expect(tab.writes).toEqual([
+		[tag('a'), 'move', formatDeck(deck('앞'))], [tag('a'), 'move,setDeck', formatDeck(deck('뒤'))]
+	]);
 	expect(tab.view).toMatchObject({ label: '저장됨', pending: 0, error: null });
 });
 
