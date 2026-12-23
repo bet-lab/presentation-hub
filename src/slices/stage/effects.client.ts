@@ -54,6 +54,26 @@ export function afterFrames(
 }
 
 /**
+ * 문서의 첫 프레임 둘을 기다리는 한도(ms). 이 기다림은 장면 불러오기 안에 들어가므로 불러오기의 한도(place.client.ts 의
+ * LOAD_TIMEOUT_MS)보다 짧아야 한다. 더 길면 첫 장면이 실패로 끝난다
+ */
+export const FIRST_FRAMES_MS = 5000;
+
+/**
+ * 문서의 프레임 둘이 지나면 끝난다. 숨은 문서에서는 바로 끝난다. 보이는데도 프레임이 오지 않는 문서(다른 출처의 페이지에 넣은 틀이 창
+ * 밖에 있을 때)에서는 한도에 끝난다
+ */
+export function firstFrames(effects: Pick<StageEffects, 'after' | 'frame' | 'hidden' | 'onVisibilityChange'>): Promise<void> {
+	const { promise, resolve } = Promise.withResolvers<void>();
+	const stopFrames = afterFrames(effects, 2, resolve);
+	const stopLimit = effects.after(FIRST_FRAMES_MS, resolve);
+	return promise.then(() => {
+		stopFrames();
+		stopLimit();
+	});
+}
+
+/**
  * 문서가 받는 중인 글꼴이 다 끝나면 끝난다. document.fonts.ready 와, 문서의 글꼴 목록에 남은 받는 중인 FontFace 가 모두 끝난 때
  * 가운데 먼저 오는 것이다. 테마는 한도 안에 오지 않은 글꼴의 @font-face 규칙을 떼고 그 FontFace 는 목록에서 빠지는데, Chrome 은 그
  * 받기가 끝날 때까지 document.fonts 의 status 를 loading 으로 두고 ready 를 끝내지 않는다(WebKit 은 loaded 로 바꾸고 끝낸다). 그래서

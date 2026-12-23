@@ -21,7 +21,7 @@ import {
 import { layoutReceipt, readLayoutCommand } from './free-layout.wire.ts';
 import { PreviewClose, PreviewConnect, PreviewRequest } from './preview.model.ts';
 import { createDeckPlayer, type DeckPlayer } from './deck-player.client.ts';
-import { afterFrames, documentEffects, type StageEffects } from './effects.client.ts';
+import { documentEffects, firstFrames, type StageEffects } from './effects.client.ts';
 import { createFrameTiming, type ReadFrameTiming } from './frame-timing.client.ts';
 import { ChangeProgress, Load, LoadRejected, ReplyTarget } from './load.model.ts';
 import {
@@ -543,7 +543,7 @@ function documentPlayer(
 	const effects = documentEffects(win, root.ownerDocument);
 	// Chrome은 문서의 첫 프레임이 나오기 전에 푼 그림을 화면에 쓰지 않고, 그릴 때 줄인 크기로 다시 푼다. 그러면 같은 그림의 화소가
 	// 달라진다. 바로 뜨는 구운 파일도 허브의 캡처 문서와 같은 화소를 내도록, 캡처 문서는 프레임 둘을 지난 뒤에 장면을 올린다.
-	const framed = mode instanceof CaptureMode ? new Promise<void>((done) => { afterFrames(effects, 2, done); }) : null;
+	const framed = mode instanceof CaptureMode ? firstFrames(effects) : null;
 	const player = createPlayer({
 		observeFrames,
 		root,

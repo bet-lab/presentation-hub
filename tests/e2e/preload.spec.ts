@@ -263,3 +263,18 @@ for (const [id, height] of [['wide', 720], ['tall', 800]] as const) {
 test('첫 화면에서 크게 줄여 보이는 그림도 두 완성본의 RGBA가 허브와 같다', async ({ browserName }, info) => {
 	await compareTransitionStops(info, browserName, hub.url, content.root, 'opening', 720, ['picture']);
 });
+
+// 보이는 문서인데도 프레임을 받지 못할 때가 있다(다른 페이지에 넣은 틀이 창 밖에 있을 때). 캡처 문서는 첫 프레임을 기다리지만 한도를
+// 넘기면 장면을 올려, 틀이 화면에 들어왔을 때 비어 있지 않다. Chrome은 그런 틀에도 프레임을 하나씩 줄 때가 있어 프레임을 막아 본다.
+test('프레임이 오지 않는 문서에서도 구운 파일의 첫 장면을 올린다', async ({ page }) => {
+	const work = await tempDir('ph-frameless-bake-');
+	try {
+		const { url } = await bake(work.dir, 'opening', 'inline', content.root);
+		await page.addInitScript(() => { window.requestAnimationFrame = () => 0; });
+		await page.goto(url + '#capture');
+		await expect(page.locator('.ph-stage img')).toHaveCount(1, { timeout: 12_000 });
+		expect(await page.evaluate(() => document.visibilityState)).toBe('visible');
+	} finally {
+		await work.cleanup();
+	}
+});
