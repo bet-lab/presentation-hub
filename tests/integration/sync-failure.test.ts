@@ -129,7 +129,7 @@ it('폴더 장애와 검사 실패는 라이브를 보존하고 브랜치 이동
 	const tip = await advance('새 내용');
 	const server = open();
 	await rename(store, store + '-offline');
-	expect(await server.run()).toMatchObject({ stage: 'download', problem: 'offline', retry: 'manual' });
+	expect(await server.run()).toMatchObject({ stage: 'download', problem: 'offline', retry: 'next' });
 	expect(await head()).toBe(base);
 	expect(JSON.stringify(await server.status())).not.toContain(store);
 	await rename(store + '-offline', store);
@@ -232,28 +232,101 @@ it('충돌 실험의 따라잡기 중에는 공유를 차단하고 해결을 반
 	expect(await bare('show', 'main:article.txt')).toBe('함께\n');
 });
 
+/** 예약한 시간과 신호를 붙잡아 두고, 시험이 정한 때에만 만료시킨다. */
+function manualClock() {
+	const ticks = new Map<() => void, number>();
+	return {
+		ticks,
+		clock: (ms: number, tick: () => void) => {
+			ticks.set(tick, ms);
+			return () => { ticks.delete(tick); };
+		},
+		expire: () => {
+			for (const tick of [...ticks.keys()]) {
+				ticks.delete(tick);
+				tick();
+			}
+		}
+	};
+}
+
 it('재시작해도 마지막 성공 시각과 수동 중단을 유지하고 명시적 재시도로만 다시 켠다', async () => {
-	const { open, store, advance, head, base } = await fixture();
+	const { open, policy, advance, head, base } = await fixture();
 	const first = open({ now: () => 12345 });
 	expect(await first.run()).toMatchObject({ state: 'synced' });
-	await rename(store, store + '-offline');
+	const remote = await advance('재개될 때까지 대기');
+	policy.valid = false;
 	expect(await first.run()).toMatchObject({ retry: 'manual' });
 	await first.close();
-	await rename(store + '-offline', store);
-	const remote = await advance('재개될 때까지 대기');
-	const clocks = new Set<() => void>();
-	const server = open({ clock: (_, tick) => {
-		clocks.add(tick);
-		return () => { clocks.delete(tick); };
-	} });
+	policy.valid = true;
+	const { ticks, clock } = manualClock();
+	const server = open({ clock });
 	await server.ready;
 	expect(await server.status()).toMatchObject({
-		sync: { lastSyncedAt: new Date(12345).toISOString(), report: { retry: 'manual', problem: 'offline' } }
+		sync: { lastSyncedAt: new Date(12345).toISOString(), report: { retry: 'manual', problem: 'validation' } }
 	});
-	expect(clocks.size).toBe(0);
+	expect(ticks.size).toBe(0);
 	expect(await head()).toBe(base);
 	expect(await server.run()).toMatchObject({ state: 'synced', head: remote });
-	expect(clocks.size).toBe(1);
+	expect(ticks.size).toBe(1);
+});
+
+it.each([
+	{ at: '가져오기', cut: 'remote', incoming: true, report: { state: 'stopped', stage: 'fetch', problem: 'fetch' } },
+	{ at: '매체 받기', cut: 'store', incoming: true, report: { state: 'stopped', stage: 'download', problem: 'offline' } },
+	{ at: '매체 올리기', cut: 'store', incoming: false, report: { state: 'unpublished', stage: 'upload', problem: 'offline' } }
+] as const)('$at 중 연결이 끊기면 알리고 저장은 받으며, 재시작한 뒤에도 주기마다 시도해 연결되면 손대지 않아도 끝낸다', async (
+	{ cut, incoming, report }
+) => {
+	const { open, config, advance, a, bare, base, first, head, ...repos } = await fixture();
+	const lost = incoming ? await advance('끊긴 동안 온 변경') : base;
+	const path = repos[cut];
+	let connected = false;
+	await rename(path, path + '-offline');
+	const { ticks, clock, expire } = manualClock();
+	// 받을 매체가 없는 회차는 저장소를 받기에서 먼저 연다. 올리기에서 처음 끊긴 상태만 받기를 통과시켜 만든다.
+	const media = incoming ? config.media : {
+		...config.media, download: async (objects: Parameters<typeof config.media.download>[0]) => {
+			if (connected) await config.media.download(objects);
+		}
+	};
+	const options = { clock, media, intervalMs: 300_000, quietMs: 5000 };
+	const failure = { sync: { running: false, report: { ...report, retry: 'next' } }, writeBlocked: false };
+	let server = open(options);
+	await server.ready;
+	/** 회차 하나를 만료로만 시작한다. 끝난 뒤에는 다음 주기 하나만 남는다. */
+	const round = async (expected: object) => {
+		expect([...ticks.values()]).toEqual([300_000]);
+		expire();
+		await expect.poll(server.status, { timeout: 10_000 }).toMatchObject(expected);
+		await expect.poll(() => [...ticks.values()]).toEqual([300_000]);
+	};
+	await round(failure);
+
+	const name = 'local';
+	expect((await server.experiment(post({ action: 'try', name }))).status).toBe(200);
+	const root = first + '.workspaces/' + name;
+	const here = async () => ({ branch: name, checkout: (await commandCheckout(root, process.env))?.checkout });
+	await writeFile(join(root, 'note.txt'), '끊긴 동안의 편집');
+	expect((await server.experiment(post({ action: 'save', ...await here() }))).status).toBe(200);
+	expect((await server.land(post(await here()))).status).toBe(200);
+	expect(await a('show', 'main:note.txt')).toBe('끊긴 동안의 편집');
+	const landed = await head();
+	await round(failure);
+	expect(await head()).toBe(landed);
+
+	await server.close();
+	expect(ticks.size).toBe(0);
+	server = open(options);
+	await server.ready;
+	expect(await server.status()).toMatchObject(failure);
+	await rename(path + '-offline', path);
+	connected = true;
+	await round({ sync: { running: false, report: { state: 'synced', retry: 'none' } } });
+	const tip = await head();
+	expect((await bare('rev-parse', 'main')).trim()).toBe(tip);
+	expect((await a('merge-base', landed, tip)).trim()).toBe(landed);
+	expect((await a('merge-base', lost, tip)).trim()).toBe(lost);
 });
 
 it('라이브에 바깥 수정이 남으면 새 공유 실험을 받지 않고 기존 실험의 저장은 계속한다', async () => {

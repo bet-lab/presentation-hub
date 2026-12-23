@@ -1,7 +1,7 @@
 /** 주기와 변경, 종료, 겹친 요청의 경합을 실제 대기 없이 일으킨다. */
 import { expect, it } from 'vitest';
 import { afterLiveChange } from './sync.decide.ts';
-import { AutomaticSync, LandBeforeSync, ManualSync, RecoverSync } from './sync.model.ts';
+import { AutomaticSync, LandBeforeSync, ManualSync, RecoverSync, WaitForConnection } from './sync.model.ts';
 import { createSyncSchedule, type ScheduledReport, type SyncSchedulePorts } from './sync-schedule.server.ts';
 import { ConflictExperiment, SyncDelay } from './sync.values.ts';
 
@@ -15,8 +15,9 @@ const conflict: ScheduledReport = {
 	state: 'stopped', stage: 'conflict', problem: 'merge', retry: 'land', head: first, remote: second, experiment: 'sync-21'
 };
 const offline: ScheduledReport = {
-	...synced, state: 'unpublished', stage: 'upload', problem: 'offline', retry: 'manual'
+	...synced, state: 'unpublished', stage: 'upload', problem: 'offline', retry: 'next'
 };
+const unreachable: ScheduledReport = { ...offline, state: 'stopped', stage: 'fetch', problem: 'fetch' };
 
 /** 단발 타이머를 만료 순으로 깨운다. run이 실제 전송을 시작한 시각과 마지막 성공 시각을 독립적으로 관찰한다. */
 function fixture(options: Partial<SyncSchedulePorts> = {}) {
@@ -126,13 +127,78 @@ it('회차 중 만료 후 또 바뀌면 앞 회차 종료 뒤에도 새 변경�
 	await schedule.close();
 });
 
-it('매체 저장소 오프라인과 가져오기 실패는 자동 중단하고 명시적인 재시도 성공 뒤에만 주기를 되살린다', async () => {
-	const fetch: ScheduledReport = { ...offline, state: 'stopped', stage: 'fetch', problem: 'fetch' };
-	const next = [synced, offline, fetch, synced];
+it('연결 실패가 이어지면 저장이 계속돼도 주기마다 한 번만 다시 시도하고 연결되면 스스로 끝낸다', async () => {
+	const download: ScheduledReport = { ...offline, state: 'stopped', stage: 'download' };
+	const next = [synced, unreachable, download, offline, synced];
+	const { schedule, advance, starts, ticks } = fixture({ run: async () => next.shift() ?? synced });
+	await schedule.manual();
+	const last = schedule.read()?.lastSyncedAt;
+	for (const failure of [unreachable, download, offline]) {
+		await advance(300_000);
+		expect(schedule.read()).toEqual({ report: failure, lastSyncedAt: last, running: false });
+		for (const head of [second, third]) {
+			schedule.changed(head);
+			schedule.landed('other', head);
+		}
+		expect(ticks.size).toBe(1);
+	}
+	expect(starts).toEqual([0, 300_000, 600_000, 900_000]);
+	await advance(299_999);
+	expect(schedule.read()?.report).toEqual(offline);
+	await advance(1);
+	expect(starts).toEqual([0, 300_000, 600_000, 900_000, 1_200_000]);
+	expect(schedule.read()).toEqual({ report: synced, lastSyncedAt: new Date(1_200_000).toISOString(), running: false });
+	schedule.changed(second);
+	await advance(5000);
+	expect(starts).toHaveLength(6);
+	await schedule.close();
+});
+
+it('다시 시도하는 회차 중의 저장은 실패하면 다음 주기를 기다리고 성공하면 조용해진 뒤 올린다', async () => {
+	for (const result of [unreachable, synced]) {
+		for (const elapsed of [1000, 60_000]) {
+			const gate = Promise.withResolvers<ScheduledReport>();
+			const { schedule, advance, starts } = fixture({
+				initial: { report: unreachable, lastSyncedAt: null }, run: () => gate.promise
+			});
+			await advance(300_000);
+			const active = schedule.manual();
+			schedule.changed(second);
+			await advance(elapsed);
+			gate.resolve(result);
+			await active;
+			const wait = result === synced ? Math.max(5000 - elapsed, 0) : 300_000;
+			if (wait) {
+				await advance(wait - 1);
+				expect(starts).toEqual([300_000]);
+			}
+			await advance(1);
+			expect(starts).toEqual([300_000, 300_000 + elapsed + wait]);
+			await schedule.close();
+		}
+	}
+});
+
+it('연결 실패로 끝난 채 다시 시작해도 첫 주기에 다시 시도한다', async () => {
+	for (const report of [unreachable, offline]) {
+		const { schedule, advance, starts } = fixture({ initial: { report, lastSyncedAt: null } });
+		await advance(299_999);
+		expect(starts).toEqual([]);
+		await advance(1);
+		expect(starts).toEqual([300_000]);
+		expect(schedule.read()?.report).toEqual(synced);
+		await schedule.close();
+	}
+});
+
+it('설정 오류와 검사 실패는 자동 중단하고 명시적인 재시도 성공 뒤에만 주기를 되살린다', async () => {
+	const setup: ScheduledReport = { ...unreachable, retry: 'manual' };
+	const invalid: ScheduledReport = { ...setup, stage: 'land', problem: 'validation' };
+	const next = [synced, setup, invalid, synced];
 	const { schedule, advance, starts } = fixture({ run: async () => next.shift() ?? synced });
 	await schedule.manual();
 	const last = schedule.read()?.lastSyncedAt;
-	for (const failure of [offline, fetch]) {
+	for (const failure of [setup, invalid]) {
 		await advance(1);
 		expect(await schedule.manual()).toEqual(failure);
 		schedule.changed(second);
@@ -199,6 +265,7 @@ it('관리 실험 이름을 그대로 대조한다. 경로와 비슷한 이름, 
 	if (!exact) throw new Error('관리 실험이 필요합니다.');
 	const wait = new LandBeforeSync(exact);
 	const manual = new ManualSync();
+	const offlineWait = new WaitForConnection();
 	let seed = 42;
 	for (let i = 0; i < 100; i++) {
 		seed = (seed * 16807) % 2147483647;
@@ -210,6 +277,7 @@ it('관리 실험 이름을 그대로 대조한다. 경로와 비슷한 이름, 
 	}
 	expect(afterLiveChange(wait, exact)).toBeInstanceOf(AutomaticSync);
 	expect(afterLiveChange(manual, exact)).toBe(manual);
+	expect(afterLiveChange(offlineWait, exact)).toBe(offlineWait);
 	expect(afterLiveChange(new RecoverSync(), null)).toBeInstanceOf(AutomaticSync);
 });
 

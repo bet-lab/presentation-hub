@@ -25,7 +25,7 @@
 		<key>HUB_DATA_DIR</key>
 		<string>@@DATA@@</string>
 		<key>PATH</key>
-		<string>@@PATH@@</string>@@HOOKPROOF@@
+		<string>@@PATH@@</string>@@SYNC@@@@HOOKPROOF@@
 	</dict>
 	<key>RunAtLoad</key>
 	<true/>

@@ -1,45 +1,21 @@
 import { randomUUID } from 'node:crypto';
 import { constants, type BigIntStats } from 'node:fs';
 import { link, lstat, mkdir, open, readdir, realpath, type FileHandle } from 'node:fs/promises';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { dirname, join, relative, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { gitText } from '../../platform/git.server.ts';
 import { deviceMediaDir, objectFile, objectsDir, tmpDir } from './homes.server.ts';
 import { ABANDONED_MS, finishPublish, removeTemporary, sweepTemporaries } from './leftover.server.ts';
 import type { MediaHash } from './media-hash.values.ts';
 import type { ReadCheckout } from './ports.ts';
+import { inspect, isError, pin, pinStoreFolder, same } from './store-root.server.ts';
 import {
 	checkedBytes, consume, MediaStoreUnavailable, storeHash, storeObject, type MediaObjectJson, type MediaStore
 } from './store.server.ts';
 
 const CHUNK = 256 * 1024;
-const isError = (error: unknown, code: string): boolean => error instanceof Error && 'code' in error && error.code === code;
-const same = (a: BigIntStats, b: BigIntStats): boolean => a.dev === b.dev && a.ino === b.ino;
 const unchanged = (a: BigIntStats, b: BigIntStats): boolean =>
 	same(a, b) && a.size === b.size && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs;
-
-async function inspect(path: string): Promise<BigIntStats | null> {
-	try {
-		return await lstat(path, { bigint: true });
-	} catch (error) {
-		if (isError(error, 'ENOENT')) return null;
-		throw error;
-	}
-}
-
-/** 뿌리와 그 위의 링크, 같은 이름으로 갈아 끼운 디렉터리를 거절한다. */
-async function pin(root: string): Promise<() => Promise<void>> {
-	if (!isAbsolute(root) || resolve(root) !== root || dirname(root) === root) throw new Error('매체 뿌리가 잘못됐습니다.');
-	const first = await lstat(root, { bigint: true });
-	const check = async () => {
-		const now = await lstat(root, { bigint: true });
-		if (!now.isDirectory() || !same(first, now) || await realpath(root) !== root) {
-			throw new Error('매체 뿌리가 달라졌습니다.');
-		}
-	};
-	await check();
-	return check;
-}
 
 /** 기기의 쓰기 허가는 호출자가 확인한다. 실제 Git 공용 폴더에만 연결하고 작업 트리와 예제로 대체하지 않는다. */
 export async function openDeviceMediaStore(contentRoot: string, readCheckout: ReadCheckout): Promise<MediaStore> {
@@ -70,13 +46,7 @@ export async function openDeviceMediaStore(contentRoot: string, readCheckout: Re
 /** 설정한 원격 폴더는 절대로 만들지 않는다. 마운트가 빠졌을 때 기기에 대신 쓰지 않는다. */
 export async function openFolderMediaStore(path: string): Promise<MediaStore> {
 	try {
-		const check = await pin(path);
-		// Git도 objects/<앞 두 자>를 사용한다. 설정을 잘못 가리킨 경우 그 안에 매체 파일을 섞지 않는다.
-		if (path.split(sep).includes('.git') || await inspect(join(path, '.git')) ||
-			(await inspect(join(path, 'HEAD')) && await inspect(join(path, 'objects')))) {
-			throw new Error('Git 저장소와 매체 저장소가 겹칩니다.');
-		}
-		return folder(path, path, check, true);
+		return folder(path, path, await pinStoreFolder(path), true);
 	} catch (error) {
 		throw MediaStoreUnavailable.from(error);
 	}

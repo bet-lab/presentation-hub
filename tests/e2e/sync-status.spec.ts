@@ -77,7 +77,7 @@ test('쓰기 중지와 충돌을 함께 보고 기존 변경 검토로 이동한
 });
 
 test('실패 단계, 최근 상태와 응답 분실을 표시하고 POST를 중복 전송하지 않는다', async ({ page }) => {
-	let report: object = { ...STOPPED, stage: 'download', problem: 'offline', retry: 'manual', experiment: '' };
+	let report: object = { ...STOPPED, stage: 'download', problem: 'offline', retry: 'next', experiment: '' };
 	let writes = 0;
 	let allowReply = () => {};
 	const gate = new Promise<void>((resolve) => { allowReply = resolve; });
@@ -97,6 +97,7 @@ test('실패 단계, 최근 상태와 응답 분실을 표시하고 POST를 중�
 	await button(page, '동기화 멈춤, 동기화 상태').click();
 	const panel = dialog(page);
 	await expect(panel.getByText('매체 저장소에 연결할 수 없어', { exact: false })).toBeVisible();
+	await expect(panel.getByText('다음 자동 동기화에서 다시 시도합니다.')).toBeVisible();
 	await expect(panel.locator('time')).toHaveAttribute('datetime', LAST_SYNC);
 	await button(page, '지금 동기화').click();
 	await expect(button(page, '동기화 중')).toBeDisabled();
