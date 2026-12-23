@@ -15,6 +15,7 @@ The workspace uses its own deck, scenes and themes. A limited number of workspac
 | First or last reference frame | | Home or End |
 | Toggle fullscreen | Use the lower-right control when available | F, or Esc to exit |
 | Open presenter view | | P |
+| Show or hide all stops in presenter view | | O |
 
 Advancing during travel completes the current move and starts the next. Use one finger on the stage away from interactive controls. Pinch zoom, vertical gestures and touches while zoomed in stay with the browser. Physical keys work across input languages. Held keys fire once. Ctrl, Cmd, Alt and focused controls retain their browser behavior. Move the pointer to reveal fullscreen controls. Browsers without fullscreen support, including iPhone Safari, omit the control.
 
@@ -41,7 +42,11 @@ Read `count`, `median`, `p95` and `max` in each series. Times are in millisecond
 
 Press P in the audience view. Retry using the upper-right button if popups are blocked. P reuses the existing window. Keep that window on the speaker's display. The same browser can also open `/decks/<id>/presenter#presenter&s=<token>` with the matching workspace prefix and audience token. Multiple controllers can share a session. Different tokens isolate separate presentations.
 
-The dark presenter view shows the title, current and next frames, position, notes, elapsed time and controls. Use navigation keys, previous/next buttons or a numbered stop. Space and Enter activate a focused button. The audience view determines the synchronized position. Controls disable during a disconnect and recover when the audience view returns. If the stop count changes, reload the presenter to match the audience view.
+The dark presenter view shows the title, current and next frames, position, notes, elapsed time and controls. Use navigation keys, previous/next buttons or a numbered stop. Space and Enter activate a focused button.
+
+To find a stop in a long deck, press O or select All stops (`전체 보기`). Every stop appears as a picture with its number, covering the frames and notes while the clock stays visible. Choose a stop to move both windows there. Choosing the current stop only closes the view. Arrow keys, Home and End move the focus, Enter or Space chooses, and Esc or O closes without moving. PageUp and PageDown still change the slide, so a clicker keeps working. Pictures load one at a time, only while the view is open. The first pass over a new version of the deck takes about half a second or more per stop, so open the view once before the talk and leave it open until the pictures you need appear. A stop without a picture shows its number and the first line of its notes. That happens before the picture arrives, when the deck changed after you opened the window, and in every baked presentation.
+
+The audience view determines the synchronized position. Controls disable during a disconnect and recover when the audience view returns. If the stop count changes, reload the presenter to match the audience view.
 
 A live save, even one that changes only notes, can show Deck changed (`덱이 바뀌었습니다`). If both windows still show the same version, they keep the existing frames and notes and you can continue presenting. When the windows show different versions, presenter controls stop sending navigation even if the stop counts match. This can happen when reopening one window or opening presenter view after a save. The hub keeps the most recent 32 presenter card documents across live decks for the current and next frames. Reopen both windows to use edits, or if the hub reports that this version's frames cannot load (`이 버전의 화면을 불러올 수 없습니다`) after a restart or eviction from that cache. Workspaces and baked presentations do not show this live-save notice.
 

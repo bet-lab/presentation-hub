@@ -128,7 +128,7 @@ F에서는 [참고에서 뽑은 애셋](operations.md#애셋을-뽑아-덱에-�
 
 **차례 12.** 편집기의 핀과 참고·애셋·테마 화면에서 고칠 곳을 짚어 [요청](domain.md#요청7단계)을 남기고, 라이브와 작업 공간의 요청 목록에서 답을 읽는다. 서버가 파일별로 작성과 답변을 저장한다. 실험 반영과 동기화도 [같은 대상 검사](architecture.md#요청의-저장과-알림)를 거친다. [답하기 명령과 스킬](operations.md#요청-파일과-답하기-서버)은 원래 작업 공간의 요청을 확인하고 답을 보낸다. 열린 화면은 새로고침 없이 답을 보여 준다. 허브가 에이전트를 띄우지는 않는다.
 
-차례 5–12는 모두 `main`에 있다. 차례마다 머지한 PR은 로드맵의 [짓는 차례](../superpowers/plans/2026-12-11-presentation-hub-roadmap.md#짓는-차례)에 적었다. 남은 것은 차례 13(8단계)이다. [구조와 불변식](architecture.md), [도메인 모델](domain.md), [검증](verification.md)은 현재 실재와 채택한 목표를 구분한다.
+차례 5–12는 모두 `main`에 있다. 차례마다 머지한 PR은 로드맵의 [짓는 차례](../superpowers/plans/2026-12-11-presentation-hub-roadmap.md#짓는-차례)에 적었다. 남은 것은 차례 13(8단계)이고, 그 가운데 발표자 보기의 전체 보기(작업 2)는 구현했다. [구조와 불변식](architecture.md), [도메인 모델](domain.md), [검증](verification.md)은 현재 실재와 채택한 목표를 구분한다.
 
 아직 결정하지 않은 열린 질문이 2가지 있다. 화면 공용 코드의 자리, 충돌을 푸는 절차, 구조 규칙의 세부, 쓰기가 끊기거나 겹칠 때의 상태, 역할 표가 패키지에 거는 범위는 2026-12-12에 [ADR-0017](../adr/0017-hub-ui-base.md), [ADR-0018](../adr/0018-catch-up-in-experiment.md), [ADR-0019](../adr/0019-structure-rule-details.md), [ADR-0020](../adr/0020-interrupted-write-boundaries.md), [ADR-0021](../adr/0021-role-table-scope-and-browser-wiring.md)로 정했다.
 
