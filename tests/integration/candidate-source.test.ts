@@ -123,4 +123,15 @@ it('이미 있는 파일은 덮어쓰지 않고, 읽다 만 Git을 남기지 않
 	await writeFile(join(dest, 'a.txt'), '먼저 있던 내용');
 	await expect(extractCandidate(root, oid, dest, false)).rejects.toMatchObject({ code: 'EEXIST' });
 	expect(await readFile(join(dest, 'a.txt'), 'utf8')).toBe('먼저 있던 내용');
+	// pgrep은 맞는 프로세스가 없을 때 1로 끝난다.
+	await expect(run('pgrep', ['-P', String(process.pid), '-f', 'cat-file'])).rejects.toMatchObject({ code: 1 });
+});
+
+it('목록을 읽은 뒤 Git을 띄우지 못하면 그 까닭을 던진다', async () => {
+	const { dir, root, dest, commit, shim } = await repo();
+	const oid = await commit();
+	const git = (await run('/usr/bin/which', ['git'])).stdout.trim();
+	await shim('[ "$1" = ls-tree ] && /bin/rm "$0"\nexec \'' + git + '\' "$@"');
+	vi.stubEnv('PATH', join(dir, 'bin'));
+	await expect(extractCandidate(root, oid, dest, false)).rejects.toMatchObject({ code: 'ENOENT', syscall: 'spawn git' });
 });

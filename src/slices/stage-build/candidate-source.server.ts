@@ -39,7 +39,7 @@ export async function extractCandidate(
 	}
 
 	const paths = new Set<string>();
-	const blobs = streamBlobs(root, env, files.map(({ blob }) => blob));
+	const blobs = await streamBlobs(root, env, files.map(({ blob }) => blob));
 	try {
 		for (const { path, blob, mode, resource } of files) {
 			const file = join(dest, path);
@@ -65,9 +65,11 @@ export async function extractCandidate(
 }
 
 /** 고른 순서대로 원문을 이어 보내는 Git 하나를 읽는다. 파일마다 Git을 띄우면 파일 수만큼 저장이 느려진다. */
-function streamBlobs(root: string, env: NodeJS.ProcessEnv, blobs: readonly string[]) {
+async function streamBlobs(root: string, env: NodeJS.ProcessEnv, blobs: readonly string[]) {
 	const child = spawn('git', ['cat-file', '--batch', '--buffer'], { cwd: root, env, stdio: ['pipe', 'pipe', 'ignore'] });
 	const succeeded = once(child, 'close').then(([code]) => code === 0, () => false);
+	// 뜨지 못하면 파이프가 없을 수도 있다. 쓰기 전에 그 까닭을 그대로 던진다.
+	await once(child, 'spawn');
 	// Git이 먼저 끝나 받지 못한 입력은 모자란 출력과 종료 코드로 드러난다.
 	child.stdin.on('error', () => undefined);
 	child.stdin.end(blobs.map((blob) => blob + '\n').join(''));
