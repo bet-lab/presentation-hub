@@ -1,6 +1,6 @@
-/** 판을 대조하는 규칙은 디스크나 시계 없이 확인한다. */
+/** 판을 대조하는 규칙과 겹친 조회를 모으는 규칙은 디스크 없이 확인한다. */
 import { expect, it } from 'vitest';
-import { reviewTag } from './write-review.server.ts';
+import { createReviewReader, notice, reviewTag } from './write-review.server.ts';
 import type { WriteInspection } from './write.wire.ts';
 
 /** 경로가 서로 다른 두 파일 중 하나는 삭제하고 하나는 실행 가능하게 바꾼다. */
@@ -83,4 +83,28 @@ it('공식 장면 진입점과 공용 코드, 테마 글꼴과 라이선스 파�
 		input.paths[0] = input.changes[0].path = path;
 		expect(reviewTag(input, false), path).toBeTruthy();
 	}
+});
+
+it('진단이 시작된 뒤에 온 조회는 그 결과를 받지 않고 다음 진단 하나를 함께 기다린다', async () => {
+	const old = notice('clean', '고치기 전');
+	const fresh = notice('clean', '고친 뒤');
+	const scans: PromiseWithResolvers<ReturnType<typeof notice>>[] = [];
+	const read = createReviewReader(() => {
+		const scan = Promise.withResolvers<ReturnType<typeof notice>>();
+		scans.push(scan);
+		return scan.promise;
+	});
+	const answer = async () => (await read(null)).json();
+	const started = (count: number) => expect.poll(() => scans.length, { timeout: 5000 }).toBe(count);
+	const early = answer();
+	await started(1);
+	// 첫 진단이 이미 파일을 읽었을 수 있다. 그 뒤에 고친 내용을 보려면 새 진단이 필요하다.
+	const late = [answer(), answer()];
+	scans[0].resolve(old);
+	expect(await early).toEqual(old.body);
+	const resting = answer();
+	await started(2);
+	scans[1].resolve(fresh);
+	expect(await Promise.all([...late, resting])).toEqual([fresh.body, fresh.body, fresh.body]);
+	expect(scans).toHaveLength(2);
 });

@@ -339,7 +339,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 	}
 
 	/** 쓰기 도중의 기록과 잠금을 중단으로 오인하지 않게 진단 전체를 한 차례에 읽는다. 복구나 반영 재개는 하지 않는다. */
-	const readReview = createReviewReader((tx) => inWriteQueue(async () => {
+	const readReview = createReviewReader((tx: WriteTransaction) => inWriteQueue(async () => {
 		const lock = lockMessage(target);
 		if (lock || landing.interrupted()) return blocked(lock);
 		return diagnose(tx, options.testResources);
