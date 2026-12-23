@@ -4,7 +4,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { PNG } from 'pngjs';
 import { bake, offline, ready } from '../helpers/baked-deck.ts';
 import { copyExampleContent, tempDir } from '../helpers/build.ts';
-import { putDeck } from '../helpers/decks.ts';
+import { deckJson, putDeck } from '../helpers/decks.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
 import { compareTransitionStops } from '../helpers/transition-stops.ts';
 
@@ -49,6 +49,11 @@ export default defineScene({ id: 'later', version: 1, name: '다음', kind: 'sli
 	await putDeck(content.root, 'wide', deck('wide', 720));
 	await putDeck(content.root, 'tall', deck('tall', 800));
 	await putDeck(content.root, 'broken', deck('broken', 720, '0'.repeat(64)));
+	// 너비 1,280px 그림을 단의 너비 528px로 줄여 첫 화면에 바로 올린다.
+	await putDeck(content.root, 'opening', deckJson({
+		id: 'opening', title: '첫 화면의 그림',
+		segments: [{ ...title('picture'), scene: 'two-column', props: { title: '그림', points: ['설명'], image: 'media:' + far, caption: '' } }]
+	}));
 	hub = await startHub({ content: content.root });
 });
 test.afterAll(async () => {
@@ -252,3 +257,9 @@ for (const [id, height] of [['wide', 720], ['tall', 800]] as const) {
 		await compareTransitionStops(info, browserName, hub.url, content.root, id, height, ['first', 'second', 'third', 'last']);
 	});
 }
+
+// 구운 파일은 통신 없이 바로 떠서 문서의 첫 프레임보다 먼저 그림을 풀 수 있다. Chrome은 그때 푼 그림을 쓰지 않고 화면에 그릴 때 줄인
+// 크기로 다시 풀어, 허브의 캡처와 화소가 달라진다.
+test('첫 화면에서 크게 줄여 보이는 그림도 두 완성본의 RGBA가 허브와 같다', async ({ browserName }, info) => {
+	await compareTransitionStops(info, browserName, hub.url, content.root, 'opening', 720, ['picture']);
+});

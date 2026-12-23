@@ -17,6 +17,43 @@ export type StageEffects = {
 };
 
 /**
+ * 프레임 count 개를 지나면 done 을 부른다. 숨은 문서에는 프레임이 오지 않으므로 바로 부르고, 기다리는 사이에 숨어도 그때 부른다.
+ * 돌려준 함수는 기다림을 거둔다
+ */
+export function afterFrames(
+	effects: Pick<StageEffects, 'frame' | 'hidden' | 'onVisibilityChange'>, count: number, done: () => void
+): () => void {
+	let over = false;
+	let cancelFrame = (): void => {};
+	const stopListening = effects.onVisibilityChange(() => {
+		if (effects.hidden()) finish();
+	});
+	const stop = (): void => {
+		if (over) return;
+		over = true;
+		cancelFrame();
+		stopListening();
+	};
+	function finish(): void {
+		if (over) return;
+		stop();
+		done();
+	}
+	const next = (left: number): void => {
+		if (left === 0 || effects.hidden()) {
+			finish();
+			return;
+		}
+		cancelFrame = effects.frame(() => {
+			cancelFrame = () => {};
+			next(left - 1);
+		});
+	};
+	next(count);
+	return stop;
+}
+
+/**
  * 문서가 받는 중인 글꼴이 다 끝나면 끝난다. document.fonts.ready 와, 문서의 글꼴 목록에 남은 받는 중인 FontFace 가 모두 끝난 때
  * 가운데 먼저 오는 것이다. 테마는 한도 안에 오지 않은 글꼴의 @font-face 규칙을 떼고 그 FontFace 는 목록에서 빠지는데, Chrome 은 그
  * 받기가 끝날 때까지 document.fonts 의 status 를 loading 으로 두고 ready 를 끝내지 않는다(WebKit 은 loaded 로 바꾸고 끝낸다). 그래서
