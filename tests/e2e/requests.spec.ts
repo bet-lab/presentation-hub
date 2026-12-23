@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, type Page } from '@playwright/test';
 import { BASELINE_PLATFORM, BASELINE_SHOTS } from '../helpers/baseline.ts';
+import { settled } from '../helpers/hub-screen.ts';
 import { button, tabTo, test } from '../helpers/library-e2e.ts';
 import { answer, area, asset, broken, lost, requestCommand, same, seedRequests, set, theme } from '../helpers/request-list-e2e.ts';
 
@@ -365,10 +366,7 @@ async function fits(page: Page) {
 
 /** 열린 층의 애니메이션 도중 대비를 재지 않고, 전체 위반 원문도 실행 결과에 남긴다. */
 async function checkAxe(page: Page, name: string) {
-	await page.evaluate(async () => {
-		const finite = document.getAnimations().filter((a) => a.effect?.getComputedTiming().endTime !== Infinity);
-		await Promise.allSettled(finite.map((animation) => animation.finished));
-	});
+	await settled(page);
 	const { violations } = await new AxeBuilder({ page }).analyze();
 	await test.info().attach('axe-' + name + '.json', { body: JSON.stringify(violations, null, 2), contentType: 'application/json' });
 	expect.soft(violations.filter(({ impact }) => impact === 'serious' || impact === 'critical'), name).toEqual([]);

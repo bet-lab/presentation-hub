@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, type Page, type Request } from '@playwright/test';
 import { gitIn } from '../helpers/content-repo.ts';
+import { settled } from '../helpers/hub-screen.ts';
 import { cli, restore, saveRequest } from '../helpers/library-requests.ts';
 import { button, clipboard, DECK, detail, FOURTH, judgment, SET, SITE, tabTo, test } from '../helpers/library-e2e.ts';
 import { NIGHT, PAPER, review, row, WAIT } from '../helpers/theme-e2e.ts';
@@ -35,10 +36,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
 				await start.click();
 				await expect(field(page)).toBeFocused();
 				await expect(page.locator('html')).toHaveClass(colorScheme === 'dark' ? /\bdark\b/ : /^(?!.*\bdark\b)/);
-				await page.evaluate(async () => {
-					const finite = document.getAnimations().filter((a) => a.effect?.getComputedTiming().endTime !== Infinity);
-					await Promise.allSettled(finite.map((a) => a.finished));
-				});
+				await settled(page);
 				const { violations } = await new AxeBuilder({ page }).options({ iframes: false }).analyze();
 				await info.attach('axe-' + name, { body: JSON.stringify(violations), contentType: 'application/json' });
 				expect.soft(violations.filter((v) => v.impact === 'serious' || v.impact === 'critical')

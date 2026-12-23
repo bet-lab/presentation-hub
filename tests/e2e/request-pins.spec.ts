@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, type Page } from '@playwright/test';
 import { BASELINE_PLATFORM, BASELINE_SHOTS } from '../helpers/baseline.ts';
+import { settled } from '../helpers/hub-screen.ts';
 import { outputPin, test } from '../helpers/request-pins.ts';
 import { button, loaded, tabTo } from '../helpers/library-e2e.ts';
 
@@ -334,10 +335,7 @@ test('편집기에 보이는 요청·답·핀은 발표와 캡처 문서, 오프
 
 /** 허브 관문과 같은 범위로 검사한다. 플레이어의 장면은 별도 문서이고 허브의 덮개·입력과 iframe 요소는 검사한다. */
 async function audit(page: Page, name: string) {
-	await page.evaluate(async () => {
-		const animations = document.getAnimations().filter((animation) => animation.effect?.getComputedTiming().endTime !== Infinity);
-		await Promise.all(animations.map((animation) => animation.finished.catch(() => undefined)));
-	});
+	await settled(page);
 	const { violations } = await new AxeBuilder({ page }).options({ iframes: false }).analyze();
 	await test.info().attach('axe-' + name, { body: JSON.stringify(violations), contentType: 'application/json' });
 	const errors = violations.filter((item) => item.impact === 'critical' || item.impact === 'serious');
