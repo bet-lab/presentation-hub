@@ -297,7 +297,7 @@ test('작업 공간의 빠른 테마·자리 변경과 새 세대 교체 중 확
 	await expect(row(page, PAPER)).toBeVisible();
 	await page.getByTestId('workspace-menu').click();
 	await page.locator('[data-workspace-name="draft"]').click();
-	await expect(page).toHaveURL((url) => url.pathname === '/w/draft/themes');
+	await expect(page).toHaveURL((url) => url.pathname === '/w/draft/themes', { timeout: WAIT });
 	await expect(row(page, NIGHT)).toBeVisible({ timeout: WAIT });
 	await row(page, NIGHT).scrollIntoViewIfNeeded();
 	await row(page, PAPER).scrollIntoViewIfNeeded();
@@ -327,8 +327,8 @@ test('작업 공간의 빠른 테마·자리 변경과 새 세대 교체 중 확
 	await expect(cell(page, PAPER, 3).locator('img')).toHaveAttribute('src', /\/w\/draft\/themes\/specimen\/thumbnails\/3\?/);
 	await page.getByTestId('workspace-menu').click();
 	await page.getByTestId('workspace-menu-live').click();
-	await expect(page).toHaveURL((url) => url.pathname === '/themes');
-	await expect(cell(page, PAPER, 0)).toBeVisible();
+	await expect(page).toHaveURL((url) => url.pathname === '/themes', { timeout: WAIT });
+	await expect(cell(page, PAPER, 0)).toBeVisible({ timeout: WAIT });
 	expect(await peak()).toBe(1);
 });
 

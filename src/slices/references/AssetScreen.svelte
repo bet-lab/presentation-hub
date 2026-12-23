@@ -70,7 +70,8 @@
 	onMount(() => {
 		connect();
 		void reload();
-		const settle = watchHold(() => !failure && catalog?.held === true, reload);
+		// 커밋과 겹친 조회는 실패할 수 있다. 다시 읽을 때까지는 마지막 목록이 알린 잠금을 믿고 계속 확인한다.
+		const settle = watchHold(() => catalog?.held === true, reload);
 		return () => { settle(); request?.abort(); events?.close(); };
 	});
 

@@ -131,7 +131,8 @@ export function comparisonSession(api: string, openEditor: OpenEditor) {
 
 	return {
 		get catalog() { return catalog; }, get problem() { return problem; },
-		get held() { return !problem && catalog?.held === true; },
+		/** 커밋과 겹친 조회는 실패할 수 있다. 다시 읽을 때까지는 마지막 목록이 알린 잠금을 믿고 계속 확인한다. */
+		get held() { return catalog?.held === true; },
 		get drafting() { return [...editors.values()].some((editor) => editor.draft); },
 		editor: (id: string) => editors.get(id), writable, open, refresh, stop: () => controller.abort()
 	};

@@ -5,6 +5,7 @@ import { expect, type Browser, type Page } from '@playwright/test';
 import { copyExampleContent } from '../helpers/build.ts';
 import { deckJson, putDeck } from '../helpers/decks.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
+import { hydrated, hydratedNarrow, settled } from '../helpers/hub-screen.ts';
 import { assetGrid, editorPictures, firstEditorScene } from '../helpers/hub-editing.ts';
 import { button, DECK, detail, FOURTH, loaded, tabTo, test, tile, TITLE } from '../helpers/library-e2e.ts';
 import { cell, firstGrid, PAPER, readyStage, sources } from '../helpers/theme-e2e.ts';
@@ -33,19 +34,6 @@ const palette = (page: Page) => page.getByRole('dialog', { name: '명령 팔레�
 const shortcuts = (page: Page) => page.getByRole('dialog', { name: '단축키' });
 const pictureState = (page: Page, id: string) => page.locator(`[data-deck-picture="${id}"] [data-picture]`);
 const row = (page: Page, id: string) => page.locator(`[data-testid="deck-row"][data-deck-id="${id}"]`);
-
-/**
- * 화면에서 끝이 있는 움직임(대화창이 열리는 움직임 등)이 모두 끝날 때까지 기다린다. 도중의 불투명도로 대비를 재지 않게 한다.
- * 끝없이 도는 움직임은 기다리지 않는다
- */
-const settled = (page: Page): Promise<void> =>
-	page.evaluate(async () => {
-		const finite = document.getAnimations().filter((animation) => animation.effect?.getComputedTiming().endTime !== Infinity);
-		await Promise.all(finite.map((animation) => animation.finished.catch(() => undefined)));
-	});
-
-/** 허브 틀의 하이드레이션이 끝날 때까지 기다린다(찾기 단추에 수정자 글자가 붙으면 끝난 것이다) */
-const hydrated = (page: Page): Promise<void> => expect(page.locator('[data-slot="sidebar"] [data-slot="kbd"]').first()).toBeVisible({ timeout: WAIT });
 
 /** 고른 밝기가 문서에 걸렸는지 본다 */
 const expectScheme = (page: Page, scheme: Scheme): Promise<void> =>
@@ -280,8 +268,7 @@ test('화면마다 밝게·어둡게, 대화창·메뉴·명령 팔레트를 연
 		await inContext(browser, baseURL, { scheme, viewport: NARROW }, async (page) => {
 			await test.step(`390px 폭의 사이드바 시트를 연 /decks · ${label}`, async () => {
 				await page.goto('/decks');
-				// 좁은 화면에서는 붙박이 사이드바가 없다(하이드레이션이 끝났다)
-				await expect(page.locator('[data-slot="sidebar-container"]')).toHaveCount(0);
+				await hydratedNarrow(page);
 				await expect(pictureState(page, 'demo')).toHaveAttribute('data-picture', 'drawn', { timeout: WAIT });
 				await page.getByRole('button', { name: '사이드바 펴기' }).click();
 				const sheet = page.getByRole('dialog').filter({ has: page.getByRole('link', { name: '장면' }) });

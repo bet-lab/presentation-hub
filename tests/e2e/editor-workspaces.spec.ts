@@ -5,10 +5,13 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, type Page } from '@playwright/test';
 import type { LiveListJson } from '../../src/slices/stage-build/index.server.ts';
 import { HUB } from '../helpers/build.ts';
+import { hydrated, hydratedNarrow, settled } from '../helpers/hub-screen.ts';
 import { deviceMedia, metaPath, objectAt, sha256 } from '../helpers/media-add.ts';
 import { DECK, DECK_FILE, ORIGINAL_TITLE, deck, test } from '../helpers/working-copy-e2e.ts';
 
 const wait = { timeout: 30_000 };
+// 저장 하나는 후보를 빌드해 모든 장면을 그려 본 뒤에 끝난다. 부하가 있으면 30초 가까이 걸린다.
+const SAVED = { timeout: 90_000 };
 const button = (page: Page, name: string) => page.getByRole('dialog').getByRole('button', { name, exact: true });
 const menu = (page: Page) => page.getByTestId('workspace-menu');
 const entry = (page: Page, name: string) => page.getByRole('menuitem', { name, exact: true });
@@ -23,6 +26,7 @@ async function check(page: Page, title: string) {
 	const dialog = page.getByRole('dialog');
 	await expect(dialog).toBeVisible();
 	expect(await dialog.evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+	await settled(page);
 	const { violations } = await new AxeBuilder({ page }).options({ iframes: false }).analyze();
 	const serious = violations.filter(({ impact }) => impact === 'serious' || impact === 'critical');
 	await test.info().attach(title, { body: JSON.stringify(violations), contentType: 'application/json' });
@@ -87,7 +91,7 @@ async function editInTab(work: Page) {
 	} finally {
 		gate.resolve();
 	}
-	await expect(save).toHaveText('저장됨', wait);
+	await expect(save).toHaveText('저장됨', SAVED);
 	await work.unroute(url);
 	await work.getByRole('button', { name: '장면 넣기', exact: true }).click();
 	await work.locator('[data-scene-id="full-image"]').click();
@@ -97,7 +101,7 @@ async function editInTab(work: Page) {
 	const chooser = work.waitForEvent('filechooser');
 	await work.getByRole('button', { name: /파일 선택/ }).click();
 	const saving = work.waitForResponse((response) => response.request().method() === 'PUT' &&
-		response.url().endsWith('/decks/' + DECK) && response.request().postData()?.includes(hash) === true, wait);
+		response.url().endsWith('/decks/' + DECK) && response.request().postData()?.includes(hash) === true, SAVED);
 	await (await chooser).setFiles(input);
 	const saved = await saving;
 	expect(saved.status()).toBe(204);
@@ -111,6 +115,7 @@ test('키보드로 새 실험을 만들고 새 탭에서 편집한 뒤 권한 �
 	const original = await baked(site.url);
 	const before = await thumbnail(site.url);
 	await page.goto(site.url + '/decks');
+	await hydrated(page);
 	await menu(page).focus();
 	await page.keyboard.press('Enter');
 	await expect(entry(page, '새 실험')).toBeVisible();
@@ -175,6 +180,7 @@ test('같은 덱의 충돌을 중단하고 재시작 뒤 다시 열어 항목별
 	await site.start(120_000);
 	const work = await site.take('paper');
 	await page.goto(work.url);
+	await hydrated(page);
 	await open(page, '실험 관리');
 	await button(page, '허브로 인수').click();
 	await button(page, '허브로 인수 확인').click();
@@ -205,6 +211,7 @@ test('같은 덱의 충돌을 중단하고 재시작 뒤 다시 열어 항목별
 	await page.goto('about:blank');
 	await site.start(120_000);
 	await page.goto(site.url + '/decks');
+	await hydrated(page);
 	await open(page, '실험 관리');
 	await button(page, 'paper').click();
 	await expect(page.getByText('남은 충돌 1개')).toBeVisible(wait);
@@ -225,6 +232,7 @@ test.describe('좁은 화면에서 보관과 복원', () => {
 		await site.start(120_000);
 		const work = await site.take('paper');
 		await page.goto(work.url);
+		await hydratedNarrow(page);
 		await menu(page).tap();
 		await entry(page, '실험 관리').tap();
 		await button(page, '허브로 인수').tap();

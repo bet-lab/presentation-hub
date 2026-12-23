@@ -52,12 +52,13 @@
 </script>
 
 <div class="min-w-0" bind:this={root}>
-	<button type="button" class="stop" data-stop={index} aria-label={label} aria-pressed={selected} onclick={select}>
+	<button type="button" class="stop" data-stop={index} aria-label={label} aria-pressed={selected} onclick={select}
+		title={pictures.state === 'saving' && !missing ? '저장 후 그림이 표시됩니다' : undefined}>
 		<span class="picture" data-picture style:aspect-ratio={canvas.w + ' / ' + canvas.h}>
 			{#if missing || failed}
 				<ImageOff size={14} aria-hidden="true" />
 			{:else if pictures.state === 'saving'}
-				<span title="저장 후 그림이 표시됩니다"><Clock size={14} aria-hidden="true" /></span>
+				<Clock size={14} aria-hidden="true" />
 			{:else if src}
 				{#key src}
 					<img {@attach receive(src)} alt="" loading="eager" fetchpriority="low" decoding="async"
@@ -80,6 +81,7 @@
 	.stop:hover { background: var(--accent); }
 	.stop[aria-pressed='true'] { border-color: var(--selected); }
 	button:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
-	.picture { position: relative; display: grid; place-items: center; width: 100%; background: var(--canvas); border: 1px solid var(--stage-line); overflow: hidden; }
+	/* 글을 쓰다가 누르면 칸을 떠나며 저장이 시작되어 그림이 시계로 바뀐다. 누른 요소가 사라지면 브라우저가 클릭을 버리므로 늘 단추를 누르게 한다. */
+	.picture { pointer-events: none; position: relative; display: grid; place-items: center; width: 100%; background: var(--canvas); border: 1px solid var(--stage-line); overflow: hidden; }
 	.picture img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 </style>

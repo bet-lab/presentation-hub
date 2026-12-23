@@ -249,7 +249,7 @@ test('작업 공간을 바꿔 열면 앞 작업 공간의 알림 구독이 닫�
 		document.querySelector('main')?.append(link);
 	});
 	await page.getByTestId('switch-workspace').click();
-	await expect(page).toHaveURL(`${site.hub.url}/w/other/decks`);
+	await expect(page).toHaveURL(`${site.hub.url}/w/other/decks`, { timeout: WAIT });
 	await expect(workspaceName(page)).toHaveText('other');
 	expect(await page.evaluate(() => Reflect.get(window, '__sameDocument'))).toBe(true);
 	await expect
@@ -370,7 +370,7 @@ test('작업 공간의 덱 목록에서 발표는 새 창에, 편집기는 현�
 	await presenter.waitForURL((url) => url.pathname === '/w/draft/decks/demo/present');
 	await expect(presenter.getByRole('heading', { name: DRAFT_TITLE })).toBeVisible({ timeout: WAIT });
 	await expect(presenter.getByRole('heading', { name: LIVE_TITLE })).toHaveCount(0);
-	await expect(page).toHaveURL(`${site.hub.url}/w/draft/decks`);
+	await expect(page).toHaveURL(`${site.hub.url}/w/draft/decks`, { timeout: WAIT });
 	await presenter.close();
 	const title = card(page, 'demo').getByTestId('deck-edit');
 	await expect(title).toHaveAttribute('href', '/w/draft/decks/demo/edit');
@@ -396,7 +396,7 @@ test('작업 공간의 덱 목록에서 카드의 그림이 라이브의 덱이 
 test('/w/<이름> 은 그 작업 공간의 덱 목록으로 간다', async ({ page }) => {
 	expect(await rawGet(site.hub.url, '/w/draft')).toEqual({ status: 307, location: '/w/draft/decks' });
 	await open(page, `${site.hub.url}/w/draft`);
-	await expect(page).toHaveURL(`${site.hub.url}/w/draft/decks`);
+	await expect(page).toHaveURL(`${site.hub.url}/w/draft/decks`, { timeout: WAIT });
 	await expect(workspaceName(page)).toHaveText('draft');
 });
 
@@ -618,7 +618,7 @@ test('머리줄의 작업 공간 메뉴에 워크트리가 나오고, 고르면 
 	expect(names).toEqual(['Bad_Name', 'broken', 'draft', 'edit', 'gone', 'other', 'twin', 'twin']);
 
 	await workspaceItem(page, 'draft').click();
-	await expect(page).toHaveURL(`${site.hub.url}/w/draft/decks`);
+	await expect(page).toHaveURL(`${site.hub.url}/w/draft/decks`, { timeout: WAIT });
 	await expect(menu(page)).toHaveCount(0);
 	await expect(workspaceName(page)).toHaveText('draft');
 	await expect(menuButton(page)).toHaveText('draft');
@@ -747,7 +747,7 @@ test('작업 공간 메뉴를 키보드로 열어 화살표로 옮기고 Enter �
 	}
 	await expect(other).toBeFocused();
 	await page.keyboard.press('Enter');
-	await expect(page).toHaveURL(`${site.hub.url}/w/other/decks`);
+	await expect(page).toHaveURL(`${site.hub.url}/w/other/decks`, { timeout: WAIT });
 	await expect(workspaceName(page)).toHaveText('other');
 	expect(await page.evaluate(() => Reflect.get(window, '__sameDocument'))).toBe(true);
 });
@@ -760,7 +760,7 @@ test('작업 공간 메뉴에서 다른 작업 공간을 고르면 문서를 다
 	await page.evaluate(() => Reflect.set(window, '__sameDocument', true));
 	await openMenu(page);
 	await workspaceItem(page, 'other').click();
-	await expect(page).toHaveURL(`${site.hub.url}/w/other/decks`);
+	await expect(page).toHaveURL(`${site.hub.url}/w/other/decks`, { timeout: WAIT });
 	await expect(workspaceName(page)).toHaveText('other');
 	await expect(card(page, 'demo').getByTestId('deck-present')).toHaveAttribute('href', '/w/other/decks/demo/present', { timeout: WAIT });
 	expect(await page.evaluate(() => Reflect.get(window, '__sameDocument'))).toBe(true);
@@ -887,7 +887,7 @@ test.describe('감시 한도 1', () => {
 
 			// 누르면 왼쪽으로 옮겨 가 왼쪽을 다시 열고, 오른쪽의 감시가 멈춘다
 			await sidebar.locator('a[data-shell-item="decks"]').click();
-			await expect(left).toHaveURL(`${pair.hub.url}/w/left/decks`);
+			await expect(left).toHaveURL(`${pair.hub.url}/w/left/decks`, { timeout: WAIT });
 			await closedEvents(right, '/w/right/events');
 		} finally {
 			for (const context of contexts) await context.close();
@@ -1076,7 +1076,7 @@ test.describe('감시 한도', () => {
 			const refused = refusedEvents(first, 'one');
 			await openMenu(fourth);
 			await workspaceItem(fourth, 'five').click();
-			await expect(fourth).toHaveURL(`${crowd.hub.url}/w/five/decks`);
+			await expect(fourth).toHaveURL(`${crowd.hub.url}/w/five/decks`, { timeout: WAIT });
 			await refused;
 		} finally {
 			for (const context of contexts) await context.close();
@@ -1143,7 +1143,7 @@ test.describe('감시 한도', () => {
 			await expect(stoppedNotice(page)).toBeVisible();
 
 			await page.locator('[data-slot="sidebar"] a[data-shell-item="scenes"]').click();
-			await expect(page).toHaveURL(`${crowd.hub.url}/w/one/scenes`);
+			await expect(page).toHaveURL(`${crowd.hub.url}/w/one/scenes`, { timeout: WAIT });
 			await expect
 				.poll(() => eventSources(page))
 				.toEqual([

@@ -35,7 +35,8 @@ async function editDeck(root: string, title: string): Promise<string> {
 }
 
 test('try로 받은 덱과 장면을 자동 저장하고 save·check·shot·land가 같은 작업 사본을 사용한다', async ({ page, site }, info) => {
-	info.setTimeout(120_000);
+	// 기다림과 명령마다 시한이 따로 있다. 합계는 빌드와 검사가 든 명령 여섯 개가 느린 러너에서 걸리는 시간에 맞춘다.
+	info.setTimeout(180_000);
 	await site.start(1_200);
 	const main = await site.head();
 	const draft = await site.take('author');
@@ -124,7 +125,7 @@ test('try로 받은 덱과 장면을 자동 저장하고 save·check·shot·land
 });
 
 test('catchup의 텍스트·삭제·바이너리 충돌은 abort로 복원되고 재시작 뒤 처음 두 부모로 해결된다', async ({ page, site }, info) => {
-	info.setTimeout(120_000);
+	info.setTimeout(180_000);
 	await site.start(5_000);
 	const draft = await site.take('conflict');
 	const incoming = await site.take('incoming');

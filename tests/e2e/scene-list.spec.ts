@@ -4,6 +4,7 @@ import { expect, test, type Frame, type Page, type Request, type Route } from '@
 import { copyExampleContent } from '../helpers/build.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
 import { unlessNavigating } from '../helpers/navigating.ts';
+import { press } from '../helpers/pointer.ts';
 
 // playwright.config.ts 의 서버는 기본 예제 내용(examples/content)을 가리킨다. 그 서버를 쓰는 시험은 내용을 고치지 않는다.
 // 장면을 고쳐 빌드를 일으키는 시험은 예제 내용을 리포 밖에 복사한 사본에 허브를 따로 띄운다.
@@ -125,8 +126,15 @@ test('목록 그림 두 개가 느려도 다른 장면을 올리고 실패한 �
 		expect(held).toHaveLength(2);
 		const first = held.shift();
 		if (!first) throw new Error('먼저 도착한 그림 요청이 없다');
+		// 누르고 있는 사이에 그 그림이 실패 표시로 바뀌어도 누른 장면을 고른다.
+		const slow = sceneItem(page, new URL(first.request().url()).pathname.split('/')[2]);
+		await expect(slow).toHaveAttribute('aria-pressed', 'false');
+		await press(page, slow.locator('[data-picture]'));
 		await first.abort();
+		await expect(slow.locator('[data-picture="failed"]')).toBeVisible();
 		await expect(items.locator('[data-picture="failed"]')).toHaveCount(1);
+		await page.mouse.up();
+		await expect(slow).toHaveAttribute('aria-pressed', 'true');
 		await expect.poll(() => held.length).toBe(2);
 	} finally {
 		hold = false;

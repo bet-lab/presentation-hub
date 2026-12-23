@@ -99,7 +99,9 @@ export function librarySession(api: string, readers: Readers) {
 	}
 
 	return {
-		get catalog() { return catalog; }, get held() { return !error && catalog?.held === true; },
+		get catalog() { return catalog; },
+		/** 커밋과 겹친 조회는 실패할 수 있다. 다시 읽을 때까지는 마지막 목록이 알린 잠금을 믿고 계속 확인한다. */
+		get held() { return catalog?.held === true; },
 		get drafting() { return [...items.values(), ...statements.values()].some((editor) => editor.draft); }, get error() { return error; }, get revision() { return revision; },
 		items, statements, open, stop, refresh
 	};
