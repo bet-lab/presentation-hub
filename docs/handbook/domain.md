@@ -586,7 +586,7 @@ type FieldJson =
 | `statements/<id>.json` | 진술 문장과 근거·상태를 담는다. 선택 칸 `scope`는 같은 판의 묶음이다. `from`이 항목 id라면 해당 항목이 있어야 한다. 발언 요지나 테마 이름도 적을 수 있다 |
 | `reasons.json` | 좋아요와 싫어요의 까닭을 `like`와 `dislike`에 따로 둔다. 파일이 없으면 양쪽이 빈 목록이다 |
 
-Finder가 만든 일반 파일 `.DS_Store`는 `library/` 바로 아래와 `items/`, `sets/`, `statements/`, `taste/`, `taste/<이름>/`에서만 목록과 검사에서 건너뛴다. 다른 숨김 파일, 링크나 같은 이름의 폴더까지 허용하지 않는다.
+Finder가 만든 일반 파일 `.DS_Store`는 `library/` 바로 아래와 `items/`, `sets/`, `statements/`, `taste/`, `taste/<이름>/`에서만 목록과 검사에서 건너뛴다. 작업 폴더에서 요청을 읽을 때는 `library/requests/`와 `decks/<덱 id>/requests/`에서도 건너뛴다. 다른 숨김 파일, 링크나 같은 이름의 폴더까지 허용하지 않는다.
 
 **조각과 참조 글.** `references`가 덱의 `palette`·`type`·`layout`·`chart`와 실제 쪽 번호 `page-1`부터의 조각, 취향 항목의 `detail.pieces`를 열거한다. 사이트·효과·애셋은 항목 전체만 가리킨다. 예를 들어 `item:deck-paper/page-1`은 `{ item: "deck-paper", piece: "page-1" }`이다. `requests`는 항목 전체·조각·묶음·테마를 각각 `item:<id>`, `item:<id>/<조각>`, `set:<id>`, `theme:<id>`로 읽고 쓴다. 글의 형식을 읽은 뒤 해당 판의 목록으로 대상이 있는지 확인한다. 이 단계에서는 요청이나 테마를 저장하지 않는다.
 
