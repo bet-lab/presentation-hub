@@ -6,8 +6,7 @@ export default defineScene({
 	name: '핵심 질문',
 	kind: 'slide',
 	props: {
-		// 비워 두면 질문만 놓인다
-		label: text({ label: '머리글' }),
+		label: text({ label: '머리글', description: '비워 두면 질문만 놓입니다.' }),
 		question: text({ label: '질문' })
 	},
 	beats: [1],

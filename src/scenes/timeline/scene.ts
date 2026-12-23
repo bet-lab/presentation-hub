@@ -13,9 +13,11 @@ export default defineScene({
 	kind: 'slide',
 	props: {
 		title: text({ label: '제목' }),
-		// 적은 차례대로 왼쪽부터 놓인다. 지금 표시는 지난 일의 마지막 항목 다음에 선다
-		items: list(variant({ label: '항목', tag: 'kind', cases: { done: { ...entry }, ahead: { ...entry } } })),
-		now: text({ label: '지금 표시' })
+		items: list(
+			variant({ label: '항목', tag: 'kind', cases: { done: { ...entry }, ahead: { ...entry } } }),
+			{ description: '적은 차례대로 왼쪽부터 놓입니다. ‘지금’ 표시는 마지막 지난 일 다음에 섭니다.' }
+		),
+		now: text({ label: '지금 표시 글' })
 	},
 	beats: [1],
 	beatDur: 1800

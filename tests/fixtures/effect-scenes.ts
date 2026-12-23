@@ -14,7 +14,7 @@ const RIGHT_PICTURE = picture('9a04f0d0027a98b9717c5a27a61fdf16320f3ee550c3dbeb0
 const NO_PICTURE = { kind: 'none' };
 
 export const LABEL = '오늘의 질문';
-export const SHORT_QUESTION = '규칙이 이렇게 단순한데 왜 결과는 예측할 수 없을까?';
+export const SHORT_QUESTION = '규칙은 이렇게 단순한데 왜 결과는 예측하기 어려울까?';
 export const LONG_QUESTION =
 	'이웃한 세 칸만 보고 다음 상태를 정하는 아주 짧은 규칙이 어떻게 무작위처럼 보이는 무늬를 끝없이 만들어 내며, 우리는 왜 그 결과를 미리 알 수 없을까?';
 const LONG_TITLE = '같은 모양의 짧은 규칙인데도 보는 칸의 수가 다르면 무늬가 전혀 다르게 자란다';
@@ -37,16 +37,16 @@ const comparison = (left: unknown, right: unknown) => ({
 const entry = (kind: 'done' | 'ahead', date: string, name: string, text: string) => ({ kind, date, name, text });
 export const SEVEN = [
 	entry('done', '1940년대', '자기를 베끼는 기계', '격자 위의 규칙으로 복제를 설명했다'),
-	entry('done', '1970', '생명 게임', '두 줄짜리 규칙이 잡지 칼럼으로 퍼졌다'),
+	entry('done', '1970', '생명 게임', '간단한 규칙 몇 개가 잡지 칼럼으로 퍼졌다'),
 	entry('done', '1983', '규칙 번호', '한 줄 규칙 256개에 번호가 붙었다'),
-	entry('done', '2004', '규칙 110', '무엇이든 계산할 수 있음이 증명됐다'),
+	entry('done', '2004', '규칙 110', '컴퓨터만큼 계산할 수 있다는 논문이 나왔다'),
 	entry('ahead', '다음 주', '전부 그려 보기', '256개를 한 장에 모아 비교한다'),
-	entry('ahead', '다음 달', '상태 늘리기', '켜짐과 꺼짐에 하나를 더한다'),
+	entry('ahead', '다음 달', '상태 늘리기', '켜짐과 꺼짐에 세 번째 상태를 더한다'),
 	entry('ahead', '내년', '두 줄로 넓히기', '이웃을 여덟 칸으로 늘려 본다')
 ];
 /** 지난 일 둘, 앞으로 할 일 둘 */
 export const FOUR = SEVEN.slice(2, 6);
-const timeline = (items: typeof SEVEN, title = '규칙에 번호가 붙고, 증명되기까지') => ({ title, items, now: '지금' });
+const timeline = (items: typeof SEVEN, title = '생명 게임에서 규칙 110의 증명까지') => ({ title, items, now: '지금' });
 
 type Segment = { scene: 'key-question' | 'comparison' | 'timeline'; props: unknown; beats: number[] };
 const question = (text: string, beats: number[]): Segment => ({ scene: 'key-question', props: { label: LABEL, question: text }, beats });

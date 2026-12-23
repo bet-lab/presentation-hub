@@ -4,7 +4,7 @@ const picture = (label: string) =>
 	variant({
 		label,
 		tag: 'kind',
-		cases: { none: {}, image: { src: media({ label: '그림' }), alt: text({ label: '대체 글' }) } }
+		cases: { none: {}, image: { src: media({ label: '그림' }), alt: text({ label: '대체 글', description: '그림을 볼 수 없을 때 대신 읽는 글입니다.' }) } }
 	});
 
 export default defineScene({
