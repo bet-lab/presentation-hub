@@ -90,7 +90,8 @@ async function transfer(
 		await media[direction](objects);
 		return null;
 	} catch (error) {
-		if (media.offline(error)) return stop(at, direction, 'offline');
+		// 저장소에 닿지 못한 라이브 회차는 스스로 다시 시도한다. 실험의 공유와 열기는 요청한 사람이 다시 시도한다.
+		if (media.offline(error)) return stop(at, direction, 'offline', at.experiment ? 'manual' : 'next');
 		return stop(at, direction, 'transfer', retry);
 	}
 }
@@ -126,7 +127,7 @@ async function synchronize<C extends { commit: string }>(
 		at.head = (await readHead(site)).text;
 		at.remote = await git.fetch();
 	} catch {
-		return stop(at, 'fetch', 'fetch');
+		return stop(at, 'fetch', 'fetch', 'next');
 	}
 	const problem = await transfer(site, ports.media, 'download', at.remote, at, at.head);
 	if (problem) return problem;
@@ -164,6 +165,7 @@ export async function syncMain<C extends { commit: string }>(target: SyncTarget,
 		const result = await synchronize(site, git, ports);
 		return result.problem === 'ahead' ? await synchronize(site, git, ports) : result;
 	} catch {
+		// 원격의 이름이나 주소 설정이 맞지 않는다. 연결하기 전에 멈췄으므로 설정을 고친 사람이 다시 시도한다.
 		return stop({ head: null, remote: null, experiment: null }, 'fetch', 'fetch');
 	}
 }

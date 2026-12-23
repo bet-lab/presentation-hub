@@ -95,7 +95,7 @@ it('쓰기 제한과 진단 예외는 실행을 닫고 최신 상태만 보여 �
 });
 
 it('충돌·복구 중에는 후속 조치가 표시되고, 원격 미게시만으로 기기 쓰기를 막지 않는다', async () => {
-	for (const retry of ['land', 'recover', 'manual'] as const) {
+	for (const retry of ['land', 'recover', 'next'] as const) {
 		const failure: ScheduledReport = retry === 'land'
 			? { ...synced, state: 'stopped', stage: 'conflict', problem: 'merge', retry, experiment: 'sync-21' }
 			: retry === 'recover'
@@ -109,10 +109,10 @@ it('충돌·복구 중에는 후속 조치가 표시되고, 원격 미게시만�
 		});
 		const handle = createSyncStatus(schedule, { writeBlocked: () => false });
 		const response = await handle(post());
-		expect(response.status).toBe(retry === 'manual' ? 200 : 409);
+		expect(response.status).toBe(retry === 'next' ? 200 : 409);
 		expect(await response.json()).toMatchObject({ sync: { report: { retry, experiment: failure.experiment } }, writeBlocked: false });
-		expect((await handle(post())).status).toBe(retry === 'manual' ? 200 : 409);
-		expect(schedule.read()?.report).toEqual(retry === 'manual' ? synced : failure);
+		expect((await handle(post())).status).toBe(retry === 'next' ? 200 : 409);
+		expect(schedule.read()?.report).toEqual(retry === 'next' ? synced : failure);
 		await schedule.close();
 	}
 });

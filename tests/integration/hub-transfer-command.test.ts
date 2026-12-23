@@ -95,7 +95,7 @@ it('중단·충돌·복구와 올리지 못한 커밋은 다음 행동을 구분
 		[{ state: 'disabled', stage: 'disabled', problem: null, retry: 'none', head: null, remote: null }, '설정'],
 		[{ state: 'stopped', stage: 'conflict', problem: 'merge', retry: 'land', experiment: 'sync-a' }, 'hub try sync-a'],
 		[{ state: 'stopped', stage: 'land', problem: 'recovery', retry: 'recover' }, '복구'],
-		[{ state: 'unpublished', stage: 'upload', problem: 'offline', retry: 'manual' }, '매체 저장소'],
+		[{ state: 'unpublished', stage: 'upload', problem: 'offline', retry: 'next' }, '매체 저장소'],
 		[{ state: 'unpublished', stage: 'push', problem: 'ahead', retry: 'next' }, '다음 동기화']
 	] as const;
 	for (const [report, message] of reports) {
