@@ -1,25 +1,25 @@
 import { describe, expect, it, vi } from 'vitest';
 import { applyEdit, type EditJson } from './edit.client.ts';
 import type { EditorPart, EditorView } from './editor.client.ts';
-import { beatNotes, changeProp, compatible, initialValue, mediaKind, numericInput, propAt, relatedMedia, sameItem, sameSelection, submit, themeOptions } from './inspector.client.ts';
+import { beatNotes, changeProp, compatible, initialValue, itemName, mediaKind, numericInput, propAt, relatedMedia, sameItem, sameSelection, submit, themeOptions } from './inspector.client.ts';
 import { readInspectorLibrary } from './inspector.wire.ts';
 import type { JsonValue } from './format.wire.ts';
 import type { FieldJson, SceneMetaJson } from './ports.ts';
 
-const width = { kind: 'number', label: '폭', min: Number.MIN_VALUE, max: 500, step: 0.5 } as const;
-const common = { width, appear: { kind: 'beat', label: '등장' } } as const;
+const width = { kind: 'number', label: '폭', description: null, unit: null, min: Number.MIN_VALUE, max: 500, step: 0.5 } as const;
+const common = { width, appear: { kind: 'beat', label: '등장', description: null } } as const;
 const ref = 'media:' + '1'.repeat(64);
 const box = {
-	kind: 'variant', tag: 'kind', label: '상자',
+	kind: 'variant', tag: 'kind', label: '상자', description: null,
 	cases: {
-		text: { ...common, 'a/b~c': { kind: 'text', label: '글' } },
-		image: { ...common, src: { kind: 'media', label: '그림', pixels: true } },
-		video: { ...common, src: { kind: 'media', label: '영상', pixels: false } }
+		text: { ...common, 'a/b~c': { kind: 'text', label: '글', description: null } },
+		image: { ...common, src: { kind: 'media', label: '그림', description: null, pixels: true } },
+		video: { ...common, src: { kind: 'media', label: '영상', description: null, pixels: false } }
 	}
 } satisfies FieldJson;
 const meta: SceneMetaJson = {
 	id: 'scene', version: 1, name: '장면', kind: 'continuous', beats: [0.3, 0.5], beatDur: 200, variantOf: null,
-	continuable: true, anchors: [], fields: { boxes: { kind: 'list', item: box } }
+	continuable: true, anchors: [], fields: { boxes: { kind: 'list', description: null, item: box } }
 };
 
 function fixture() {
@@ -99,6 +99,15 @@ describe('속성 패널의 검사와 이력 경계', () => {
 		const result = applyEdit(part.view.deck, part.actions.commit.mock.calls[0][0], part.view.generation.sceneMetas);
 		if (!result.ok) throw new Error(JSON.stringify(result.errors));
 		expect(result.deck.segments.map(({ source, pageFrame }) => [source, pageFrame])).toEqual([['출처', false], ['출처', undefined]]);
+	});
+
+	it('켜기/끄기 칸의 새 항목과 갈래 전환의 첫 값은 꺼짐이고, 목록 항목 이름은 켜짐과 꺼짐이다', () => {
+		const flag = { kind: 'boolean', label: '표시', description: null } as const;
+		expect(initialValue(flag, [true])).toBe(false);
+		const choice = { kind: 'variant', label: '상자', description: null, tag: 'kind', cases: { a: {}, b: { flag } } } as const;
+		expect(initialValue(choice, [], 'b', { kind: 'a' })).toEqual({ kind: 'b', flag: false });
+		expect(initialValue(choice, [], 'b', { kind: 'b', flag: true })).toEqual({ kind: 'b', flag: true });
+		expect([itemName(true, flag), itemName(false, flag)]).toEqual(['켜짐', '꺼짐']);
 	});
 
 	it('숫자 입력 도중인 값, 유효한 소수와 거절할 폭을 구분한다', () => {

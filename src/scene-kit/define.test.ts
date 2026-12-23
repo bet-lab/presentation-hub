@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { color, defineScene, list, media, number, select, text } from './index.ts';
+import { boolean, color, defineScene, list, media, number, select, text } from './index.ts';
 
 const base = {
 	id: 'panning-board',
@@ -132,6 +132,43 @@ describe('defineScene', () => {
 		expect(withField({ kind: 'select', options: ['left'] })).toThrow('label');
 		expect(withField({ kind: 'color' })).toThrow('label');
 		expect(withField({ kind: 'number' })).toThrow('label');
+	});
+
+	it('boolean 칸과 모든 칸의 설명, number 의 단위를 받고, 적지 않으면 열쇠를 두지 않는다', () => {
+		const def = defineScene({
+			...base,
+			props: {
+				shown: boolean({ label: '보이기' }),
+				goal: boolean({ label: '목표선', description: '막대 위에 선을 긋습니다.' }),
+				value: number({ label: '값', description: '지금 값입니다.', unit: '%' }),
+				steps: list(text({ label: '단계' }), { description: '위에서부터 보입니다.' }),
+				plain: list(boolean({ label: '항목' }))
+			}
+		});
+		expect(def.props.shown).toStrictEqual({ kind: 'boolean', label: '보이기' });
+		expect(def.props.goal).toStrictEqual({ kind: 'boolean', label: '목표선', description: '막대 위에 선을 긋습니다.' });
+		expect(def.props.value).toStrictEqual({ kind: 'number', label: '값', description: '지금 값입니다.', unit: '%' });
+		expect(def.props.steps).toStrictEqual({ kind: 'list', item: { kind: 'text', label: '단계' }, description: '위에서부터 보입니다.' });
+		expect(def.props.plain).toStrictEqual({ kind: 'list', item: { kind: 'boolean', label: '항목' } });
+	});
+
+	it('빈 설명과 빈 단위, 글이 아닌 값은 던진다', () => {
+		const withField = (field: unknown): (() => unknown) => () => loose({ ...base, props: { a: field } });
+		const kinds = [
+			{ kind: 'text', label: '글' }, { kind: 'media', label: '그림' }, { kind: 'beat', label: '등장' },
+			{ kind: 'boolean', label: '켜기' }, { kind: 'color', label: '색' }, { kind: 'number', label: '수' },
+			{ kind: 'select', label: '고르기', options: ['a'] }, { kind: 'list', item: { kind: 'text', label: '항목' } },
+			{ kind: 'variant', label: '갈래', tag: 'kind', cases: { one: {} } }
+		];
+		for (const field of kinds) {
+			expect(withField(field), field.kind).not.toThrow();
+			expect(withField({ ...field, description: '' }), field.kind).toThrow('description');
+			expect(withField({ ...field, description: 3 }), field.kind).toThrow('description');
+		}
+		expect(withField(number({ label: '수', unit: '' }))).toThrow('unit');
+		expect(withField({ kind: 'number', label: '수', unit: 3 })).toThrow('unit');
+		expect(withField(boolean({ label: '' }))).toThrow('label');
+		expect(withField(list(text({ label: '항목' }), { description: '' }))).toThrow('description');
 	});
 
 	it('number 칸의 min·max·step 은 유한한 수이고 min 은 max 를 넘지 않으며 step 은 0 보다 크다', () => {
