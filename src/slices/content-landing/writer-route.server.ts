@@ -35,23 +35,34 @@ const custom = { message: '훅 경로가 하나의 전역 설정으로 확인되
 const registration = { message: 'Git 설정에 pre-commit 훅이 따로 등록되었거나 실행 설정이 바뀌었습니다.' };
 const unverified = { message: '전역 core.hooksPath의 pre-commit 전달을 확인하지 못했습니다. 관리자가 훅과 의존 파일을 검토하고 전달 진단 후 서버를 다시 시작해 주세요.' };
 
-/** null은 Git 기본 경로다. 별도의 전달 경로를 지정하는 설정도 전역 전달의 증거를 무효화한다. */
-export async function hookRoute(root: string): Promise<GlobalHook | { message: string } | null> {
+/** 설정의 이름만으로 거절할 수 있는 것을 가린다. 따로 등록한 훅이 있을 때만 그 값을 읽는다. */
+export async function hookKeys(root: string): Promise<string[] | { message: string }> {
 	const keys = (await writerGit(root, 'config', '--name-only', '--null', '--list')).split('\0');
 	if (keys.some((key) => /^hook\.pre-commit\./i.test(key))) return registration;
 	if (keys.some((key) => /^hook\..*\.event$/.test(key))) {
 		const events = await writerGit(root, 'config', '--null', '--get-regexp', '^hook\\..*\\.event$');
 		if (events.split('\0').some((row) => row.endsWith('\npre-commit'))) return registration;
 	}
+	// 두 곳에서 정했거나 저장소별 전달 경로가 따로 있으면 전역 전달의 증거가 되지 않는다.
+	return keys.includes('core.hookspath') && keys.filter((key) => key.endsWith('hookspath')).length > 1 ? custom : keys;
+}
+
+/** null은 Git 기본 경로다. */
+export async function hookRoute(root: string): Promise<GlobalHook | { message: string } | null> {
+	const keys = await hookKeys(root);
+	if ('message' in keys) return keys;
 	if (!keys.includes('core.hookspath')) return null;
-	if (keys.some((key) => key !== 'core.hookspath' && key.endsWith('hookspath'))) return custom;
-	const paths = await writerGit(root, 'config', '--null', '--show-scope', '--show-origin', '--path', '--get-all', 'core.hooksPath');
-	const [scope, origin, dir, end, extra] = paths.split('\0');
+	// 서로의 답을 쓰지 않는 세 조회를 함께 한다. 모두 끝난 뒤 하나씩 읽을 때의 차례로 판단한다.
+	const paths = writerGit(root, 'config', '--null', '--show-scope', '--show-origin', '--path', '--get-all', 'core.hooksPath');
+	const found = writerGit(root, 'rev-parse', '--git-path', 'hooks/pre-commit');
+	const version = writerGit(root, '--version');
+	await Promise.allSettled([paths, found, version]);
+	const [scope, origin, dir, end, extra] = (await paths).split('\0');
 	if (scope !== 'global' || !origin.startsWith('file:') || !dir || !isAbsolute(dir) ||
 		resolve(dir) !== dir || /[\r\n]/.test(dir) || end !== '' || extra !== undefined) return custom;
 	const entry = join(dir, 'pre-commit');
-	if (await writerGit(root, 'rev-parse', '--git-path', 'hooks/pre-commit') !== entry + '\n') return custom;
-	return { entry, origin, version: await writerGit(root, '--version') };
+	if (await found !== entry + '\n') return custom;
+	return { entry, origin, version: await version };
 }
 
 /** 임시 폴더처럼 내용이 늘어나는 부모도 있다. 시각 대신 장치·inode·모드·소유자를 묶는다. */
