@@ -335,6 +335,42 @@ it('확인 도중 브랜치를 옮기면 이전 응답으로 훅이나 표시를
 	await committed(content.root);
 });
 
+it('허브·라이브·실험을 함께 읽고, 여러 곳이 틀려도 하나씩 읽을 때의 앞 사유를 알린다', async () => {
+	const root = await content.addWorktree('trial', 'trial');
+	const target = { ...roots, experiment: { root, branch: 'trial' } };
+	// 세 곳의 조회가 모두 시작돼야 첫 답이 나온다. 하나씩 기다리면 이 시험은 끝나지 않는다.
+	const started = new Set<string>();
+	const all = Promise.withResolvers<void>();
+	expect(await prepareWriter(target, {
+		readCheckout: async (folder) => {
+			started.add(folder);
+			if (started.size === 3) all.resolve();
+			await all.promise;
+			return readCheckout(folder);
+		}
+	})).toMatchObject({ root, branch: 'trial' });
+
+	let reading = 0;
+	const failing = (...folders: string[]) => ({
+		readCheckout: async (folder: string) => {
+			reading++;
+			try {
+				if (folders.includes(folder)) throw new Error('Git 실패');
+				return await readCheckout(folder);
+			} finally {
+				reading--;
+			}
+		}
+	});
+	for (const [folders, message] of [
+		[[hub.root, content.root, root], /^허브의 Git 최상위/], [[content.root, root], /^내용 폴더의/], [[root], /^실험 워크트리의/]
+	] as const) {
+		expect(await prepareWriter(target, failing(...folders), 'inspect')).toEqual({ message: expect.stringMatching(message) });
+		// 먼저 거절해도 시작한 조회를 남겨 두지 않는다
+		expect(reading).toBe(0);
+	}
+});
+
 it('등록을 확인하는 사이에 허브 밖에서 커밋해도 쓰기 권한이 사라진 것으로 보지 않는다', async () => {
 	const writer = await prepareWriter(roots, ports);
 	expect(writer).toMatchObject({ root: content.root });

@@ -45,13 +45,17 @@ export async function hookRoute(root: string): Promise<GlobalHook | { message: s
 	}
 	if (!keys.includes('core.hookspath')) return null;
 	if (keys.some((key) => key !== 'core.hookspath' && key.endsWith('hookspath'))) return custom;
-	const paths = await writerGit(root, 'config', '--null', '--show-scope', '--show-origin', '--path', '--get-all', 'core.hooksPath');
-	const [scope, origin, dir, end, extra] = paths.split('\0');
+	// 서로의 답을 쓰지 않는 세 조회를 함께 한다. 모두 끝난 뒤 하나씩 읽을 때의 차례로 판단한다.
+	const paths = writerGit(root, 'config', '--null', '--show-scope', '--show-origin', '--path', '--get-all', 'core.hooksPath');
+	const found = writerGit(root, 'rev-parse', '--git-path', 'hooks/pre-commit');
+	const version = writerGit(root, '--version');
+	await Promise.allSettled([paths, found, version]);
+	const [scope, origin, dir, end, extra] = (await paths).split('\0');
 	if (scope !== 'global' || !origin.startsWith('file:') || !dir || !isAbsolute(dir) ||
 		resolve(dir) !== dir || /[\r\n]/.test(dir) || end !== '' || extra !== undefined) return custom;
 	const entry = join(dir, 'pre-commit');
-	if (await writerGit(root, 'rev-parse', '--git-path', 'hooks/pre-commit') !== entry + '\n') return custom;
-	return { entry, origin, version: await writerGit(root, '--version') };
+	if (await found !== entry + '\n') return custom;
+	return { entry, origin, version: await version };
 }
 
 /** 임시 폴더처럼 내용이 늘어나는 부모도 있다. 시각 대신 장치·inode·모드·소유자를 묶는다. */
