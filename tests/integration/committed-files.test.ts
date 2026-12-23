@@ -79,6 +79,17 @@ it('여러 테마의 메타만 묶어 읽고 자산도 원래 경로 순서와 �
 	]);
 });
 
+it('요청 폴더에 커밋된 .DS_Store는 요청으로 읽지 않고, 다른 숨김 파일과 아래 폴더의 것은 그대로 돌려준다', async () => {
+	const { site, store, commit } = await fixture();
+	const oid = await store(Buffer.from('{}'));
+	const finder = ['decks/a/requests/.DS_Store', 'library/requests/.DS_Store'];
+	const files = ['decks/a/requests/.other', 'decks/a/requests/deep/.DS_Store', 'library/requests/x.json'];
+	const head = await commit([...finder, ...files].map((path) => ({ path, oid })));
+	for (const scope of ['all', 'requests'] as const) {
+		expect((await readTransferFiles(site, head, scope)).requests.map(({ path }) => path)).toEqual(files);
+	}
+});
+
 it('전송할 단일 객체는 64 MiB까지 읽고 한 바이트라도 넘으면 거절한다', async () => {
 	const { site, store, commit } = await fixture();
 	const size = 64 * 1024 * 1024;

@@ -13,6 +13,8 @@ const libraryPath = (path: string) => path === 'library' || path.startsWith('lib
 const themePath = (path: string) => path === 'themes' || path.startsWith('themes/');
 const scenePath = (path: string) => /^scenes\/[^/]+\/[^/]+$/.test(path);
 const requestPath = (path: string) => /^(?:library|decks\/[^/]+)\/requests(?:\/|$)/.test(path);
+/** 파일 관리자가 폴더를 열 때 남기는 파일은 요청이 아니다. 작업 폴더에서 읽을 때와 같은 자리만 건너뛴다. */
+const finderPath = (path: string) => /^(?:library|decks\/[^/]+)\/requests\/\.DS_Store$/.test(path);
 const mediaPath = (path: string) => /^media\/(meta|derived)(\/|$)/.test(path);
 const deckPath = (path: string) => /^decks\/[^/]+\/deck\.json$/.test(path);
 
@@ -93,7 +95,7 @@ export async function readTransferFiles(site: Checkout, commit: string, scope: '
 		(scope !== 'requests' && mediaPath(path)) || libraryPath(path) || themePath(path) ||
 		(scope !== 'library' && (deckPath(path) || requestPath(path) || scenePath(path))));
 	return {
-		requests: files.filter(({ path }) => requestPath(path)),
+		requests: files.filter(({ path }) => requestPath(path) && !finderPath(path)),
 		scenePaths: files.filter(({ path }) => scenePath(path)).map(({ path }) => path),
 		media: files.filter(({ path }) => mediaPath(path)),
 		themes: files.filter(({ path }) => themePath(path)),
