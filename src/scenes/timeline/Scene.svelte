@@ -42,6 +42,7 @@
 	<div
 		class="stage"
 		class:dense={items.length > 5}
+		style:--scene-width="calc({canvas.width}px - var(--layout-margin-left) - var(--layout-margin-right))"
 		style:--scene-span={track.span}
 		style:--scene-now={track.now}
 		style:--scene-head={head}
@@ -112,11 +113,12 @@
 
 	/* --scene-step 은 이웃한 두 점의 간격이다. 끝 항목의 글이 오른쪽 여백에서 끝나게 정한다 */
 	.stage {
+		--scene-width: 100%;
 		--scene-span: 1;
 		--scene-now: 0;
 		--scene-head: 0;
 		--scene-gap: var(--gap-md);
-		--scene-step: calc((100% + var(--scene-gap)) / var(--scene-span));
+		--scene-step: calc((var(--scene-width) + var(--scene-gap)) / var(--scene-span));
 		--scene-line: 4px;
 		--scene-thin: 2px;
 		--scene-stem: 64px;
@@ -297,7 +299,9 @@
 		background: var(--color-accent);
 	}
 
+	/* 지금 표시의 가운데에 놓되, 글이 길어도 좌우 여백을 넘지 않게 민다 */
 	.label {
+		--scene-from: calc(var(--scene-head) * var(--scene-step));
 		position: absolute;
 		top: var(--spacing-6);
 		left: 0;
@@ -306,7 +310,7 @@
 		line-height: var(--leading-snug);
 		white-space: nowrap;
 		color: color-mix(in srgb, var(--color-accent) calc(var(--scene-lit) * 100%), transparent);
-		transform: translateX(-50%);
+		transform: translateX(clamp(-1 * var(--scene-from), -50%, var(--scene-width) - var(--scene-from) - 100%));
 	}
 
 	.above .label {

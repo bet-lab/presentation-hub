@@ -56,6 +56,7 @@
 		height: 100%;
 		min-height: 0;
 		object-fit: contain;
-		object-position: left center;
+		/* 두 쪽 그림의 가로세로 비가 달라도 위 끝이 같은 높이에 놓인다 */
+		object-position: left top;
 	}
 </style>
