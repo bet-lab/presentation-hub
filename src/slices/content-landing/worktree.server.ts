@@ -1,10 +1,11 @@
 /** HEAD와 대조하는 작업 트리. 인덱스의 캐시·필터·시각에 기대지 않고 원문과 실행 비트를 읽는다. */
 import { randomUUID } from 'node:crypto';
 import {
-	closeSync, constants, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync,
+	closeSync, constants, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync,
 	renameSync, unlinkSync, writeFileSync, type BigIntStats
 } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
+import { setImmediate as turn } from 'node:timers/promises';
 import { GIT_BUFFER_LIMIT } from '../../platform/git.server.ts';
 import { checkAnchor, type Checkout } from './checkout.server.ts';
 import { blobName, visibleFiles, type Entry, type Tree } from './objects.server.ts';
@@ -14,6 +15,9 @@ import type { FileChange, FileMode } from './write.wire.ts';
 /** null은 파일의 부재다. 확인할 수 없는 파일과 구별한다. */
 type Image = { bytes: Uint8Array; mode: FileMode } | null;
 const unsafe = Symbol('확인할 수 없는 경로');
+
+/** 전체 대조는 서버를 이보다 오래 붙들지 않고 다른 요청에 차례를 준다. */
+const SLICE_MS = 10;
 
 /** 모든 차이를 분류한 뒤에만 복구하거나 확인받는다. */
 export type DiskChanges = {
@@ -60,12 +64,19 @@ export function locate(site: Checkout, path: WritePath, create: boolean): string
 	return join(dir, leaf);
 }
 
-/** 열린 파일도 검사해 이름 검사 뒤 링크나 장치로 바뀌면 읽거나 덮지 않는다. */
+/** 이름이 실제 파일 이름과 같은 일반 파일 하나를 읽는다. 없으면 null이다. */
 export function regularFile(file: string): Exclude<Image, null> | null {
 	const original = lstatSync(file, { throwIfNoEntry: false, bigint: true });
 	if (!original) return null;
-	if (!original.isFile() || original.nlink !== 1n || original.size > BigInt(GIT_BUFFER_LIMIT) ||
-		realpathSync.native(file).normalize('NFC') !== file.normalize('NFC')) throw new Error('일반 파일을 확인할 수 없습니다.');
+	if (realpathSync.native(file).normalize('NFC') !== file.normalize('NFC')) throw new Error('일반 파일을 확인할 수 없습니다.');
+	return readRegular(file, original);
+}
+
+/** 열린 파일도 검사해 이름 검사 뒤 링크나 장치로 바뀌면 읽거나 덮지 않는다. */
+function readRegular(file: string, original: BigIntStats): Exclude<Image, null> {
+	if (!original.isFile() || original.nlink !== 1n || original.size > BigInt(GIT_BUFFER_LIMIT)) {
+		throw new Error('일반 파일을 확인할 수 없습니다.');
+	}
 	const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
 	try {
 		const stat = fstatSync(fd, { bigint: true });
@@ -92,6 +103,59 @@ function readDisk(site: Checkout, path: WritePath): Image | typeof unsafe {
 	}
 }
 
+const statOf = (path: string) => lstatSync(path, { throwIfNoEntry: false, bigint: true });
+const unchanged = (before: BigIntStats, now: BigIntStats | undefined): boolean => now !== undefined &&
+	before.dev === now.dev && before.ino === now.ino && before.size === now.size &&
+	before.mtimeNs === now.mtimeNs && before.ctimeNs === now.ctimeNs;
+
+/**
+ * 대조 한 번이 함께 쓰는 폴더의 확인. 폴더를 처음 만날 때 실제로 있는 이름까지 읽어 두고, 파일마다 조상과 실제 이름을 다시 풀지 않는다.
+ * read는 확인할 수 없는 경로에서 던진다. still은 읽은 뒤로 파일과 그 위의 폴더가 모두 그대로인지 본다.
+ */
+function openDisk(site: Checkout) {
+	type Folder = { stat: BigIntStats; names: Set<string> };
+	const folders = new Map<string, Folder | null>();
+	const steady = new Map<string, boolean>();
+	const at = (name: string) => join(site.root, name);
+	const lists = ({ names }: Folder, name: string) => names.has(basename(name).normalize('NFC'));
+
+	/** 뿌리의 이름은 '.'이다. 없는 폴더는 null이다. */
+	function folder(name: string): Folder | null {
+		const cached = folders.get(name);
+		if (cached !== undefined) return cached;
+		const parent = name === '.' ? null : folder(dirname(name));
+		const stat = name === '.' || parent ? statOf(at(name)) : undefined;
+		if (stat && (!stat.isDirectory() || (parent && (!lists(parent, name) || statOf(at(join(name, '.git'))))))) {
+			throw new Error('작업 폴더를 확인할 수 없습니다.');
+		}
+		const found = stat ? { stat, names: new Set(readdirSync(at(name)).map((entry) => entry.normalize('NFC'))) } : null;
+		folders.set(name, found);
+		return found;
+	}
+
+	/** 항목이 늘거나 준 폴더도 달라진 것으로 본다. 그 아래에서 이름만 바뀐 폴더를 놓치지 않는다. */
+	function settled(name: string): boolean {
+		let same = steady.get(name);
+		if (same === undefined) {
+			const found = folders.get(name);
+			same = !!found && (name === '.' || settled(dirname(name))) && unchanged(found.stat, statOf(at(name)));
+			steady.set(name, same);
+		}
+		return same;
+	}
+
+	return {
+		read({ text }: WritePath): { stat: BigIntStats; image: Exclude<Image, null> } | null {
+			const parent = folder(dirname(text));
+			const stat = parent ? statOf(at(text)) : undefined;
+			if (!parent || !stat) return null;
+			if (!lists(parent, text)) throw new Error('일반 파일을 확인할 수 없습니다.');
+			return { stat, image: readRegular(at(text), stat) };
+		},
+		still: ({ text }: WritePath, stat: BigIntStats): boolean => settled(dirname(text)) && unchanged(stat, statOf(at(text)))
+	};
+}
+
 /** 파일이 없을 때에는 양쪽에서 모두 없어야 일치한다. */
 function matches(site: Checkout, file: Image | typeof unsafe, entry?: Entry): boolean {
 	if (file === unsafe) return false;
@@ -99,29 +163,47 @@ function matches(site: Checkout, file: Image | typeof unsafe, entry?: Entry): bo
 	return file.mode === entry.mode && blobName(site, file.bytes) === entry.oid;
 }
 
-/** 다른 끝에만 있는 파일도 살핀다. 무시 규칙 뒤에 숨은 추가 대상도 확인한다. only를 주면 그 밖의 경로는 읽지 않는다. */
+/**
+ * 다른 끝에만 있는 파일도 살핀다. 무시 규칙 뒤에 숨은 추가 대상도 확인한다. only를 주면 그 밖의 경로는 읽지 않는다.
+ * 읽는 동안에는 다른 요청에 차례를 주고, 마지막에는 쉬지 않고 모든 파일이 읽은 그대로인지 다시 본다. 결과는 끝난 순간의 차이다.
+ */
 export async function compareDisk(
 	site: Checkout, head: Tree, other: Tree = head, only: (path: string) => boolean = () => true
 ): Promise<DiskChanges | null> {
 	const paths = new Set([...head.keys(), ...other.keys(), ...await visibleFiles(site)].filter(only));
 	if (!distinctPaths(paths)) return null;
 	checkAnchor(site);
+	const judge = (path: WritePath, file: Image | typeof unsafe) => matches(site, file, head.get(path.text)) ? null :
+		{ file, expected: matches(site, file, other.get(path.text)) };
+	const disk = openDisk(site);
+	const seen: { path: WritePath; stat?: BigIntStats; change: ReturnType<typeof judge> }[] = [];
+	let since = performance.now();
+	for (const name of [...paths].sort()) {
+		const path = WritePath.parse(name);
+		if (!path) return null;
+		try {
+			const file = disk.read(path);
+			seen.push({ path, stat: file?.stat, change: judge(path, file && file.image) });
+		} catch {
+			seen.push({ path, change: judge(path, unsafe) });
+		}
+		if (performance.now() - since > SLICE_MS) {
+			await turn();
+			since = performance.now();
+		}
+	}
+	checkAnchor(site);
 	const different: WritePath[] = [];
 	const unknown: WritePath[] = [];
 	const unsafePaths: WritePath[] = [];
 	const changes: FileChange[] = [];
-	for (const name of [...paths].sort()) {
-		const path = WritePath.parse(name);
-		if (!path) return null;
-		const file = readDisk(site, path);
-		if (matches(site, file, head.get(name))) continue;
+	for (const { path, stat, change } of seen) {
+		const now = stat && disk.still(path, stat) ? change : judge(path, readDisk(site, path));
+		if (!now) continue;
 		different.push(path);
-		if (!matches(site, file, other.get(name))) unknown.push(path);
-		if (file === unsafe) {
-			unsafePaths.push(path);
-			continue;
-		}
-		changes.push(file ? { path: name, ...file } : { path: name, bytes: null });
+		if (!now.expected) unknown.push(path);
+		if (now.file === unsafe) unsafePaths.push(path);
+		else changes.push(now.file ? { path: path.text, ...now.file } : { path: path.text, bytes: null });
 	}
 	return { different, unknown, changes: unsafePaths.length ? [] : changes, unsafe: unsafePaths };
 }
