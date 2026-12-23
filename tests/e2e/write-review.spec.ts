@@ -1,5 +1,5 @@
-import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page, type Route } from '@playwright/test';
+import { axe } from '../helpers/hub-screen.ts';
 
 const ENDPOINT = '**/api/hub/write-review';
 const CLEAN = { state: 'clean', message: '', changes: [] };
@@ -153,6 +153,5 @@ test('복구 중지와 예제 쓰기 비활성은 동작 없이 표시되며 좁
 	await expect(page.getByRole('heading', { name: '라이브 변경 검토' })).toBeVisible();
 	const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
 	expect(overflow).toBe(0);
-	const axe = await new AxeBuilder({ page }).options({ iframes: false }).analyze();
-	expect(axe.violations.filter(({ impact }) => impact === 'critical' || impact === 'serious')).toEqual([]);
+	expect((await axe(page)).filter(({ impact }) => impact === 'critical' || impact === 'serious')).toEqual([]);
 });

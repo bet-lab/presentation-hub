@@ -2,9 +2,9 @@
 import { writeFile } from 'node:fs/promises';
 import { devNull } from 'node:os';
 import { dirname, join } from 'node:path';
-import AxeBuilder from '@axe-core/playwright';
 import { expect, type Page, type TestInfo } from '@playwright/test';
 import { webkit } from 'playwright';
+import { axe } from './hub-screen.ts';
 import { startHub } from './hub.ts';
 
 export const interval = 250;
@@ -90,7 +90,7 @@ export async function checkHistory(page: Page, url: string, info: TestInfo, entr
 		await page.screenshot({ path: info.outputPath(key + '.png'), animations: 'disabled' });
 		const overflow = await dialog.evaluate((el) => Math.max(document.documentElement.scrollWidth - innerWidth,
 			...[el, ...el.querySelectorAll('td')].map((item) => item.scrollWidth - item.clientWidth)));
-		const { violations } = await new AxeBuilder({ page }).options({ iframes: false }).analyze();
+		const violations = await axe(page);
 		await writeFile(info.outputPath(key + '.json'), JSON.stringify({
 			viewport, colorScheme, dpr: await page.evaluate(() => devicePixelRatio), dialog: await dialog.boundingBox(),
 			content: await (entries.length ? table : empty).boundingBox(), overflow, violations,
