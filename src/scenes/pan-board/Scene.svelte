@@ -107,7 +107,9 @@
 					{#if unread === key}
 						<div class="unread" data-media-unread></div>
 					{:else}
-						<video bind:this={video} width="640" height="360" muted loop playsinline preload="auto"></video>
+						<div class="screen">
+							<video bind:this={video} width="640" height="360" muted loop playsinline preload="auto"></video>
+						</div>
 					{/if}
 					<p class="caption">{caption}</p>
 				</li>
@@ -232,19 +234,42 @@
 	}
 
 	/* 읽지 못한 영상의 자리(.unread)는 영상이 놓일 크기 그대로 비워 둔다 */
-	video,
+	.screen,
 	.unread {
-		display: block;
 		flex: none;
 		width: 640px;
 		height: 360px;
 		border-radius: var(--radius-sm);
-		background: var(--color-slide-bg);
 	}
 
 	.unread {
 		box-sizing: border-box;
 		border: 1px solid var(--color-border);
+		background: var(--color-slide-bg);
+	}
+
+	/*
+		영상 뒤의 바탕은 영상 요소의 배경이 아니라 밑에 깔린 상자로 그린다. WebKit 은 영상 요소의 배경을 그리지 않을 때가 있어,
+		픽셀 경계에 걸친 영상의 가장자리가 같은 멈춤 화면에서도 달라진다
+	*/
+	.screen {
+		position: relative;
+	}
+
+	.screen::before {
+		content: '';
+		position: absolute;
+		inset: 0;
+		border-radius: inherit;
+		background: var(--color-slide-bg);
+	}
+
+	video {
+		position: relative;
+		display: block;
+		width: 100%;
+		height: 100%;
+		border-radius: inherit;
 	}
 
 	.caption {
