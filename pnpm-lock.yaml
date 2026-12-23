@@ -69,6 +69,9 @@ importers:
       '@axe-core/playwright':
         specifier: ^4.14.1
         version: 4.14.1(playwright-core@1.66.0)
+      '@dnd-kit/dom':
+        specifier: 0.5.4
+        version: 0.5.4
       '@dnd-kit/svelte':
         specifier: 0.5.4
         version: 0.5.4(svelte@5.61.0(@typescript-eslint/types@8.75.0))

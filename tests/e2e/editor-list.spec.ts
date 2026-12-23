@@ -258,6 +258,21 @@ for (const mode of ['끌기', '팔레트', '단추']) {
 	});
 }
 
+test('구간 제목과 장면은 오래 눌렀다 떼도 끌리지 않고 골라진다', async ({ page, site }) => {
+	await open(page, site);
+	// 끌기는 포인터를 옮겨야 시작한다. 화면이 바쁘면 짧게 눌러도 놓기가 늦게 전해진다.
+	const held = { delay: 500 };
+	await heading(page, 'b').click(held);
+	await expect(heading(page, 'b')).toHaveAttribute('aria-current', 'true');
+	await expect(button(page, '되돌리기')).toBeDisabled();
+	await button(page, '장면 넣기').click();
+	await page.getByRole('searchbox', { name: '장면 검색' }).fill('title');
+	const writing = nextWrite(page);
+	await page.locator('[data-editor-list] [data-scene-id="title"]').click(held);
+	const id = await added(page, 2);
+	await saved(page, site, { ...book, segments: book.segments.toSpliced(2, 0, inserted(await writing, id)) });
+});
+
 test('목록 폭을 기억하고 내용 패널을 접었다 펼쳐도 선택을 유지한다', async ({ page, site }) => {
 	await open(page, site);
 	const list = page.locator('[data-editor-list]');
