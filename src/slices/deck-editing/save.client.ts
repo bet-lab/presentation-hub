@@ -169,9 +169,11 @@ export function createDeckSave(port: SavePort) {
 			if (response.status >= 400 && response.status < 500 && response.status !== 412) {
 				const raw: unknown = await response.json().catch(() => null);
 				if (signal.aborted) return;
+				// 거절된 것은 보낸 묶음까지다. 그사이 더 고친 내용은 판정받지 않았으므로 알리지 않고 이어서 보낸다.
+				const revised = current.later !== null;
 				current = rejected(current);
 				if (response.status === 403) writable = false;
-				writeError = current instanceof SavedDeck ? null : readFailure(raw, '덱을 저장하지 못했습니다.');
+				writeError = current instanceof SavedDeck || (revised && writable) ? null : readFailure(raw, '덱을 저장하지 못했습니다.');
 				// 외부 변경으로 멈춘 409는 풀렸는지 되물을 수 있게 잠긴 곳을 읽는다. 다른 409는 오류를 남긴다.
 				if (response.status === 409) quiet = readRequested = true;
 				return;
@@ -283,8 +285,10 @@ export function createDeckSave(port: SavePort) {
 			writeError = null;
 		} else if (current instanceof SaveConflict) {
 			choice++;
-		} else if (!cancel) {
-			cancel = after(GATHER_MS, () => { void flush(); });
+		} else {
+			// 거절된 내용을 고쳤으면 까닭이 사라졌을 수 있다. 응답을 잃은 전송(Sent)은 원문을 확인할 때까지 그대로 둔다.
+			if (current instanceof Editing) writeError = null;
+			cancel ??= after(GATHER_MS, () => { void flush(); });
 		}
 		publish();
 		return true;

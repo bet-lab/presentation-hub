@@ -369,6 +369,59 @@ it('422와 작업 사본의 쓰기 중지 동안 입력을 보존하고 재확�
 	expect(tab.view.pending).toBe(0);
 });
 
+it.each(['먼저', '나중에'] as const)('거절된 묶음 뒤에 고친 내용은 답이 모으는 시간보다 %s 와도 누르지 않고 한 번 이어서 보낸다', async (order) => {
+	const tab = await opened();
+	const gate = Promise.withResolvers<Response>();
+	tab.responses.push(gate.promise, saved('b'));
+	tab.save.confirm('insert', deck('없는 그림'));
+	const sending = tab.save.flush();
+	tab.save.confirm('setProps', deck('고른 그림'));
+	const [gather] = tab.timers.keys();
+	if (order === '나중에') gather();
+	gate.resolve(refused(422));
+	await sending;
+	if (order === '먼저') {
+		expect(tab.view).toMatchObject({ label: '저장 중', pending: 2, error: null });
+		gather();
+		await tab.settled;
+	}
+	expect(tab.writes).toEqual([
+		[tag('a'), 'insert', formatDeck(deck('없는 그림'))], [tag('a'), 'insert,setProps', formatDeck(deck('고른 그림'))]
+	]);
+	expect(tab.view).toMatchObject({ label: '저장됨', pending: 0, error: null });
+});
+
+it('거절을 알린 뒤에는 새로 고칠 때만 다시 보내고, 고친 것도 거절되면 그 까닭을 알린다', async () => {
+	const tab = await opened();
+	tab.responses.push(refused(422), refused(413), saved('b'));
+	tab.save.confirm('insert', deck('없는 그림'));
+	await tab.save.flush();
+	await tab.save.flush();
+	expect(tab.view).toMatchObject({ label: '저장 못 함', pending: 1, error: '거절됨' });
+	expect(tab.writes).toHaveLength(1);
+	tab.save.confirm('setNotes', deck('아직 없는 그림'));
+	expect(tab.view).toMatchObject({ label: '저장 중', pending: 2, error: null });
+	await tab.save.flush();
+	expect(tab.view).toMatchObject({ label: '저장 못 함', pending: 2, error: '거절됨' });
+	expect(tab.writes).toHaveLength(2);
+	tab.save.confirm('setProps', deck('고른 그림'));
+	await tab.save.flush();
+	expect(tab.writes[2]).toEqual([tag('a'), 'insert,setNotes,setProps', formatDeck(deck('고른 그림'))]);
+	expect(tab.view).toMatchObject({ label: '저장됨', pending: 0, error: null });
+});
+
+it('쓰기 권한이 없어 거절되면 그사이 고친 것이 있어도 까닭을 알리고 다시 보내지 않는다', async () => {
+	const tab = await opened();
+	tab.responses.push(refused(403));
+	tab.save.confirm('move', deck('앞'));
+	const sending = tab.save.flush();
+	tab.save.confirm('setDeck', deck('뒤'));
+	await sending;
+	await tab.save.flush();
+	expect(tab.view).toMatchObject({ label: '저장 못 함', writable: false, pending: 2, error: '거절됨' });
+	expect(tab.writes).toHaveLength(1);
+});
+
 it.each(['GET', 'PUT', '타이머'])('작업 공간이나 덱을 바꿀 때 이전 %s의 늦은 결과는 화면을 갱신하지 않는다', async (phase) => {
 	const tab = await opened();
 	const gate = Promise.withResolvers<Response>();
