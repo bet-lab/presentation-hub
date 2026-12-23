@@ -54,6 +54,21 @@ function present<T>(read: () => T): T | undefined {
 	}
 }
 
+/** 뿌리 밖이나 없는 곳을 가리키는 테마 링크, 그리고 링크로 바꾼 테마 뿌리의 서명. 빌드가 거절한다 */
+const BROKEN_LINK = 'invalid';
+
+/** 링크의 서명. 사본으로 옮긴 대상 이름을 쓴다. 대상이 장면 뿌리 밖이거나 없는 장면 링크는 원본으로 세지 않는다. */
+function linkStamp(base: WatchChangeJson['base'], top: 'scenes' | 'themes', actual: string, file: string): string | undefined {
+	let real: string | null;
+	try {
+		const link = top === 'scenes' ? resolveLinkInsideSync(actual, file) : { path: file };
+		real = 'path' in link ? realpathSync.native(link.path) : null;
+	} catch { real = null; }
+	const target = sourceLinkTarget(base, top, actual, real);
+	if (target !== null) return 'link:' + target;
+	return top === 'themes' ? BROKEN_LINK : undefined;
+}
+
 /**
  * 사본을 만들 때와 같은 실제 파일과 링크만 본다. 폴더 시각은 무관한 형제 파일을 써도 달라진다.
  * 링크를 따라 폴더를 거듭 훑지 않는다. 대상은 제 경로에서, 링크는 사본으로 옮긴 대상 이름으로 대조한다.
@@ -65,7 +80,7 @@ function originals(root: string, base: WatchChangeJson['base']) {
 		const info = present(() => lstatSync(folder, { throwIfNoEntry: false }));
 		if (!info) continue;
 		if (info.isSymbolicLink()) {
-			if (top === 'themes') files.set(top, 'invalid');
+			if (top === 'themes') files.set(top, BROKEN_LINK);
 			continue;
 		}
 		const actual = present(() => realpathSync.native(folder));
@@ -77,14 +92,8 @@ function originals(root: string, base: WatchChangeJson['base']) {
 				const file = join(dir, entry.name);
 				if (entry.isDirectory()) visit(file, name);
 				else if (entry.isSymbolicLink()) {
-					let real: string | null;
-					try {
-						const link = top === 'scenes' ? resolveLinkInsideSync(actual, file) : { path: file };
-						real = 'path' in link ? realpathSync.native(link.path) : null;
-					} catch { real = null; }
-					const target = sourceLinkTarget(base, top, actual, real);
-					if (target !== null) files.set(name, 'link:' + target);
-					else if (top === 'themes') files.set(name, 'invalid');
+					const link = linkStamp(base, top, actual, file);
+					if (link) files.set(name, link);
 				} else if (entry.isFile()) {
 					const state = present(() => lstatSync(file, { bigint: true, throwIfNoEntry: false }));
 					if (state) files.set(name, sourceStamp(state));
@@ -115,19 +124,30 @@ export function sourceState(roots: BuildRequestJson): SourcePinJson[] {
 		[...originals(root, base)].map(([name, stamp]): SourcePinJson => [base, name, stamp]));
 }
 
+/** 링크 하나의 지금 서명. originals 가 적는 것과 같다. */
+function currentLink(root: string, base: WatchChangeJson['base'], path: string): string | undefined {
+	const file = join(root, path);
+	if (path === 'themes') return lstatSync(file).isSymbolicLink() ? BROKEN_LINK : undefined;
+	const top = path.startsWith('themes/') ? 'themes' : 'scenes';
+	return linkStamp(base, top, realpathSync.native(join(root, top)), file);
+}
+
 /**
  * 그 경로가 since(밀리초) 뒤로 그대로인지. 경로 하나만 봐서 알림이 몰려와도 원본을 거듭 훑지 않는다.
- * 서명을 아는 파일은 서명으로 견준다. 서명이 없는 이름(지운 파일, 저장이 잠깐 쓰는 임시 이름, 폴더, 링크)은 그 이름과 그것이 든 폴더의
- * 바뀐 시각으로 본다. 폴더에서 이름이 생기거나 사라지거나 옮겨지면 폴더의 시각도 바뀐다.
+ * 서명을 아는 파일은 서명으로 견준다. 링크와 서명이 없는 이름(지운 파일, 저장이 잠깐 쓰는 임시 이름, 폴더)은 그 이름과 그것이 든 폴더의
+ * 바뀐 시각으로 본다. 폴더에서 이름이 생기거나 사라지거나 옮겨지면 폴더의 시각도 바뀐다. 링크는 서명도 견준다. 감시 밖의 중간 링크가
+ * 바뀌면 가리키는 곳이 달라져도 링크 자신과 폴더의 시각은 그대로다. 알 수 없으면 던진다.
  */
 export function untouched(roots: BuildRequestJson, { base, path }: { base: SourcePinJson[0]; path: string }, stamp: string | undefined, since: number): boolean {
 	const root = sourceRoots(roots).find((source) => source.base === base)?.root;
 	if (!root) return false;
 	let at = join(root, path);
-	if (stamp && !stamp.startsWith('link:')) {
+	const link = stamp === BROKEN_LINK || stamp?.startsWith('link:');
+	if (stamp && !link) {
 		const file = present(() => statSync(at, { bigint: true, throwIfNoEntry: false }));
 		return file !== undefined && sourceStamp(file) === stamp;
 	}
+	if (link && currentLink(root, base, path) !== stamp) return false;
 	const own = present(() => lstatSync(at, { throwIfNoEntry: false }));
 	if (own && own.ctimeMs >= since) return false;
 	while (at !== root) {

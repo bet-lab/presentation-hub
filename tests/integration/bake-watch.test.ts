@@ -405,8 +405,12 @@ const perTick = (changes: BakeChangeJson[], ticks: number) => Array.from({ lengt
 	return changes.length - before;
 });
 
-it.skipIf(DEFAULT_WATCH_MODE !== 'native')('재귀 감시의 첫 대조 뒤에는 매체도 한 눈금에 전부 훑지 않고 나눠서 확인한다', async () => {
-	const files = Array.from({ length: 8 }, (_, i) => ('a' + i).repeat(32)).map((hash) => `media/meta/${hash.slice(0, 2)}/${hash}.json`);
+it.skipIf(DEFAULT_WATCH_MODE !== 'native').each<[string, (hash: string) => string]>([
+	['메타', (hash) => `media/meta/${hash.slice(0, 2)}/${hash}.json`],
+	['본문', (hash) => `${HOMES[1]}/${hash.slice(0, 2)}/${hash}`],
+	['파생 관계', (hash) => RELATION.replace(HASH, hash)]
+])('재귀 감시의 첫 대조 뒤에는 매체 %s도 한 눈금에 전부 훑지 않고 나눠서 확인한다', async (_what, at) => {
+	const files = Array.from({ length: 8 }, (_, i) => at(('a' + i).repeat(32)));
 	const { put, changes } = await silent(files);
 	for (const file of files) put(file, 'changed');
 	const found = perTick(changes, 240);

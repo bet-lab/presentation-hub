@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, unlinkSync, watch, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, unlinkSync, watch, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
@@ -120,9 +120,8 @@ it.each<[string, string, (path: string) => void, string | null]>([
 });
 
 it('알림 없이 바뀐 테마는 그 폴더를 가리키는 다른 이름으로도 알린다', async () => {
-	const fs = await vi.importActual<typeof import('node:fs')>('node:fs');
 	const { put, pass, changes, runs } = await fixture({
-		before: (path) => fs.symlinkSync(path('themes/plain'), path('themes/alias'), 'dir')
+		before: (path) => symlinkSync(path('themes/plain'), path('themes/alias'), 'dir')
 	});
 	put(CSS, 'saved');
 	await pass(2000);
@@ -175,7 +174,13 @@ it.each<[string, string[], (path: (name: string) => string) => void]>([
 		mkdirSync(path('scenes/two'));
 		writeFileSync(path('scenes/two/scene.ts'), 'saved');
 	}],
-	['폴더째 지운 장면', [LABEL, 'scenes/one'], (path) => rmSync(path('scenes/one'), { recursive: true })]
+	['폴더째 지운 장면', [LABEL, 'scenes/one'], (path) => rmSync(path('scenes/one'), { recursive: true })],
+	['테마 링크', ['themes/alias'], (path) => symlinkSync(path('themes/plain'), path('themes/alias'), 'dir')],
+	['끊긴 테마 링크', ['themes/broken'], (path) => symlinkSync('nowhere', path('themes/broken'))],
+	['링크로 바꾼 테마 뿌리', ['themes'], (path) => {
+		renameSync(path('themes'), path('../themes'));
+		symlinkSync(path('../themes'), path('themes'), 'dir');
+	}]
 ])('빌드가 시작된 뒤 늦게 온 %s의 알림은 다시 빌드하지 않는다', async (_what, names, save) => {
 	const { path, event, pass, changes, runs } = await fixture();
 	save(path);
@@ -213,6 +218,35 @@ it.each<[string, string, (path: (name: string) => string) => void]>([
 	await stage.generations.idle();
 	event(name);
 	await pass(0);
+	expect(runs()).toHaveLength(2);
+});
+
+it.each<[string, (path: (name: string) => string) => void, (path: (name: string) => string) => void]>([
+	['끊겼다 돌아온', (path) => symlinkSync(path('themes/plain'), path('../middle'), 'dir'), (path) => unlinkSync(path('../middle'))],
+	['이어졌다 다시 끊긴', () => {}, (path) => symlinkSync(path('themes/plain'), path('../middle'), 'dir')]
+])('빌드가 도는 사이 감시 밖의 중간 링크가 %s 테마 링크는 그 빌드가 끝난 뒤 다시 빌드한다', async (_what, before, during) => {
+	const { path, put, pass, changes, stage, hold, runs } = await fixture({
+		before: (path) => {
+			before(path);
+			symlinkSync(path('../middle'), path('themes/alias'), 'dir');
+		}
+	});
+	put(LABEL, 'one');
+	await sleep(50);
+	const release = hold();
+	vi.advanceTimersByTime(2000);
+	await expect.poll(() => runs().length, { timeout: 20_000 }).toBe(1);
+	changes.length = 0;
+	// 빌더가 이 사이를 읽었을 수 있는데, 링크 자신과 테마 폴더의 시각은 그대로다.
+	during(path);
+	vi.advanceTimersByTime(250);
+	rmSync(path('../middle'), { force: true });
+	before(path);
+	vi.advanceTimersByTime(250);
+	release();
+	await stage.generations.idle();
+	expect(changes.map((change) => change.path)).toEqual(['themes/alias', 'themes/alias']);
+	await pass(5000);
 	expect(runs()).toHaveLength(2);
 });
 
