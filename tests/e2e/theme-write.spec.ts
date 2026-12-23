@@ -374,6 +374,22 @@ test('알림 재연결 때 놓친 실제 판정을 읽고 다른 테마의 초�
 	}
 });
 
+test('502로 끝난 알림을 다시 열어 그사이의 판정과 그 뒤의 알림을 읽는다', async ({ page, library }) => {
+	test.setTimeout(90_000);
+	const hub = await library.start();
+	let broken = true;
+	await page.route(hub.url + '/events', (route) => broken ? route.fulfill({ status: 502, body: 'Bad Gateway' }) : route.fallback());
+	await page.goto(hub.url + screen);
+	await expect(note(page)).toBeEditable({ timeout: WAIT });
+	await otherWriter(page, '끊긴 사이 저장한 내용');
+	await expect(row(page, PAPER)).toContainText('후보');
+	broken = false;
+	await expect(row(page, PAPER)).toContainText('채택', { timeout: WAIT });
+	await expect(note(page)).toHaveValue('끊긴 사이 저장한 내용');
+	await otherWriter(page, '다시 이은 뒤 저장한 내용');
+	await expect(note(page)).toHaveValue('다시 이은 뒤 저장한 내용', { timeout: WAIT });
+});
+
 test('외부 변경으로 막힌 저장은 풀린 뒤 새로고침 없이 이어지고, 저장하지 않은 메모는 이동하기 전에 묻는다', async ({ page, library }) => {
 	test.setTimeout(180_000);
 	const { root, git } = library.repo;

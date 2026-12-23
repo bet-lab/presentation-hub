@@ -91,26 +91,39 @@
 	});
 
 	onMount(() => {
-		const events = openEvents(eventsUrl);
-		let connected = false;
+		let events: ReturnType<typeof openEvents>;
+		let retry: ReturnType<typeof setTimeout> | undefined;
+		// 첫 조회 뒤로 놓친 알림이 있을 수 있으면 연결이 열릴 때 다시 읽는다.
+		let missed = false;
 		let greeted = false;
 		const metadata = () => { revision++; void session.refresh(); };
 		const redraw = () => { metadata(); reload++; };
+		function connect() {
+			events = openEvents(eventsUrl);
+			events.addEventListener('library', metadata);
+			events.addEventListener('decks', redraw);
+			events.addEventListener('open', () => {
+				if (missed) redraw();
+				missed = true;
+			});
+			events.addEventListener('error', () => {
+				missed = true;
+				// 잠깐 끊긴 연결은 EventSource가 잇는다. 502처럼 끝난 연결만 새로 연다.
+				if (events.readyState !== EventSource.CLOSED) return;
+				events.close();
+				retry = setTimeout(connect, 3000);
+			});
+			events.addEventListener('build', (event) => {
+				const id = event instanceof MessageEvent && built(event.data);
+				if (!id) return;
+				latest = id;
+				if (greeted || id !== generation?.id) redraw();
+				greeted = true;
+			});
+		}
 		void session.refresh();
-		events.addEventListener('library', metadata);
-		events.addEventListener('decks', redraw);
-		events.addEventListener('open', () => {
-			if (connected) redraw();
-			connected = true;
-		});
-		events.addEventListener('build', (event) => {
-			const id = event instanceof MessageEvent && built(event.data);
-			if (!id) return;
-			latest = id;
-			if (greeted || id !== generation?.id) redraw();
-			greeted = true;
-		});
-		return () => { events.close(); session.stop(); };
+		connect();
+		return () => { clearTimeout(retry); events.close(); session.stop(); };
 	});
 
 	$effect(() => {
