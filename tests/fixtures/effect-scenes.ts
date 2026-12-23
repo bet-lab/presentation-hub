@@ -1,5 +1,7 @@
+import { createHash } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { PNG } from 'pngjs';
 
 // 효과 장면의 브라우저 시험(tests/e2e/effect-scenes.spec.ts)이 내용 폴더의 사본에 써 넣는 덱과 그 글. 글은 넘침과 줄 맞춤을 보려고
 // 길게 적은 것이 섞여 있다.
@@ -12,6 +14,21 @@ const picture = (src: string, alt: string) => ({ kind: 'image', src: `media:${sr
 const LEFT_PICTURE = picture('fffa7f97b54be645c45ec17f6dc9815413e777d6950e68372ca0dfcf6de50946', '좌우 대칭 무늬');
 const RIGHT_PICTURE = picture('9a04f0d0027a98b9717c5a27a61fdf16320f3ee550c3dbeb093bc268de8a73dc', '뒤섞인 무늬');
 const NO_PICTURE = { kind: 'none' };
+
+// 가로세로 비가 아주 다른 두 그림(8:1 과 1:1). 화면에서 화소로 찾을 수 있게 테마에 없는 한 색으로 칠한다
+export const WIDE_COLOR: [number, number, number] = [255, 0, 255];
+export const SQUARE_COLOR: [number, number, number] = [0, 255, 255];
+
+function solidPng(width: number, height: number, color: [number, number, number]): { sha256: string; bytes: Buffer } {
+	const img = new PNG({ width, height });
+	for (let at = 0; at < img.data.length; at += 4) img.data.set([...color, 255], at);
+	const bytes = PNG.sync.write(img);
+	return { sha256: createHash('sha256').update(bytes).digest('hex'), bytes };
+}
+const WIDE = solidPng(1600, 200, WIDE_COLOR);
+const SQUARE = solidPng(600, 600, SQUARE_COLOR);
+const WIDE_PICTURE = picture(WIDE.sha256, '넓은 그림');
+const SQUARE_PICTURE = picture(SQUARE.sha256, '정사각 그림');
 
 export const LABEL = '오늘의 질문';
 export const SHORT_QUESTION = '규칙은 이렇게 단순한데 왜 결과는 예측하기 어려울까?';
@@ -46,7 +63,7 @@ export const SEVEN = [
 ];
 /** 지난 일 둘, 앞으로 할 일 둘 */
 export const FOUR = SEVEN.slice(2, 6);
-const timeline = (items: typeof SEVEN, title = '생명 게임에서 규칙 110의 증명까지') => ({ title, items, now: '지금' });
+const timeline = (items: typeof SEVEN, title = '생명 게임에서 규칙 110의 증명까지', now = '지금') => ({ title, items, now });
 
 type Segment = { scene: 'key-question' | 'comparison' | 'timeline'; props: unknown; beats: number[] };
 const question = (text: string, beats: number[]): Segment => ({ scene: 'key-question', props: { label: LABEL, question: text }, beats });
@@ -76,12 +93,29 @@ const PICTURES: Segment[] = [
 ].map(([left, right]) => ({ scene: 'comparison', props: comparison(left, right), beats: [] }));
 /** 항목 넷과 일곱. 저마다 도착 화면과 진행도 0.5·1 */
 const LINES: Segment[] = [FOUR, SEVEN].map((items) => ({ scene: 'timeline', props: timeline(items), beats: [0.5, 1] }));
+/** 넓은 그림과 정사각 그림을 좌우에 놓고, 다음 자리에서 좌우를 바꾼다 */
+const UNEVEN: Segment[] = [
+	[WIDE_PICTURE, SQUARE_PICTURE],
+	[SQUARE_PICTURE, WIDE_PICTURE]
+].map(([left, right]) => ({ scene: 'comparison', props: comparison(left, right), beats: [] }));
+/** 모든 항목이 앞으로 할 일이고 지금 표시 글이 긴 타임라인. 도착 화면과 진행도 1 */
+const AHEAD: Segment[] = [
+	{ scene: 'timeline', props: timeline(FOUR.map((item) => ({ ...item, kind: 'ahead' })), undefined, '2026년 12월 24일 지금'), beats: [1] }
+];
 /** 예시 글의 세 장면. 질문과 타임라인은 도착 화면과 진행도 1 */
 const PLAIN: Segment[] = [
 	question(SHORT_QUESTION, [1]),
 	{ scene: 'comparison', props: comparison(LEFT_PICTURE, RIGHT_PICTURE), beats: [] },
 	{ scene: 'timeline', props: timeline(FOUR), beats: [1] }
 ];
+
+async function putMedia(root: string, { sha256, bytes }: { sha256: string; bytes: Buffer }): Promise<void> {
+	const prefix = sha256.slice(0, 2);
+	for (const folder of ['objects', 'meta']) await mkdir(join(root, 'media', folder, prefix), { recursive: true });
+	await writeFile(join(root, 'media/objects', prefix, sha256), bytes);
+	const meta = { sha256, size: bytes.length, type: 'image/png', source: '시험이 만든 단색 그림' };
+	await writeFile(join(root, 'media/meta', prefix, `${sha256}.json`), `${JSON.stringify(meta)}\n`);
+}
 
 async function putDeck(root: string, id: string, height: number, segments: Segment[], theme = 'default'): Promise<void> {
 	const deck = {
@@ -103,12 +137,16 @@ async function putDeck(root: string, id: string, height: number, segments: Segme
 	await writeFile(join(root, 'decks', id, 'deck.json'), `${JSON.stringify(deck, null, 2)}\n`);
 }
 
-/** 시험의 덱을 모두 내용 폴더 root 에 써 넣는다 */
+/** 시험의 덱과 그 덱이 쓰는 그림을 모두 내용 폴더 root 에 써 넣는다 */
 export async function writeEffectDecks(root: string): Promise<void> {
+	await putMedia(root, WIDE);
+	await putMedia(root, SQUARE);
 	for (const height of CANVASES) {
 		await putDeck(root, `rewind-${height}`, height, REWIND);
 		await putDeck(root, `pictures-${height}`, height, PICTURES);
 		await putDeck(root, `lines-${height}`, height, LINES);
+		await putDeck(root, `uneven-${height}`, height, UNEVEN);
+		await putDeck(root, `ahead-${height}`, height, AHEAD);
 	}
 	for (const theme of THEMES) await putDeck(root, `plain-${theme}`, 720, PLAIN, theme);
 	const unread = comparison(picture('0'.repeat(64), '없는 그림'), RIGHT_PICTURE);

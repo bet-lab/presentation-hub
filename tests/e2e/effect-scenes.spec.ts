@@ -2,9 +2,12 @@ import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
-import { repaintInPage } from '../../src/platform/capture-browser.server.ts';
-import { CANVASES, FOUR, LAST, LONG_QUESTION, SEVEN, SHORT_QUESTION, THEMES, writeEffectDecks } from '../fixtures/effect-scenes.ts';
+import { CANVASES, FOUR, LABEL, LAST, LONG_QUESTION, SEVEN, SHORT_QUESTION, SQUARE_COLOR, THEMES, WIDE_COLOR, writeEffectDecks } from '../fixtures/effect-scenes.ts';
 import { copyExampleContent, HUB } from '../helpers/build.ts';
+import {
+	axTextsOf, boxesOf, colorChanges, linesOf, lowestContrast, overlap, paintedBox, partsOf, press, ready, seek, shot, textLinesOf, textsOf,
+	valuesOf, type Box
+} from '../helpers/effect-scenes.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
 import { run } from '../helpers/hub-commands.ts';
 import { overflowsOf } from '../helpers/overflow.ts';
@@ -39,8 +42,6 @@ test.afterAll(async () => {
 	await cleanup?.();
 });
 
-const ready = (page: Page): Promise<void> => page.evaluate(() => window.__deck.ready());
-
 async function openCapture(page: Page, deck: string): Promise<void> {
 	await page.goto('about:blank');
 	await page.goto(`${hub.url}/decks/${deck}/capture`);
@@ -53,78 +54,6 @@ async function openPresent(page: Page, deck: string, at = 0): Promise<void> {
 	await page.goto(`${hub.url}/decks/${deck}/present#s=${TOKEN}&at=${at}`);
 	await ready(page);
 }
-
-const seek = (page: Page, at: number): Promise<void> =>
-	page.evaluate(async (stop) => {
-		await window.__deck.seek(stop);
-		await window.__deck.ready();
-	}, at);
-
-async function press(page: Page, key: 'ArrowRight' | 'ArrowLeft' | 'Home' | 'End', at: number): Promise<void> {
-	await page.keyboard.press(key);
-	await ready(page);
-	expect(page.url(), `${key} 뒤의 자리`).toMatch(new RegExp(`&at=${at}$`));
-}
-
-/** 다시 그리게 한 뒤 찍는다. 합성기가 앞 화면의 면을 다시 써 가장자리 화소가 달라지는 것을 걷는다 */
-async function shot(page: Page): Promise<Buffer> {
-	await page.evaluate(repaintInPage);
-	return page.screenshot();
-}
-
-/** 보이는 구간에서 진행도로 정해지는 부분의 이름, 자리, 불투명도 */
-const partsOf = (page: Page): Promise<string[]> =>
-	page.evaluate(() =>
-		[...document.querySelectorAll('.ph-stage:not([inert]) [data-progress-part]')].map((el) => {
-			const r = el.getBoundingClientRect();
-			const box = [r.x, r.y, r.width, r.height].map((n) => Math.round(n * 100) / 100);
-			return `${el.getAttribute('data-progress-part')} ${box.join(' ')} ${getComputedStyle(el).opacity}`;
-		})
-	);
-
-type Box = { left: number; top: number; right: number; bottom: number };
-
-/** 같은 높이에서 시작하는 상자들을 한 줄로 합친다 */
-const linesOf = (boxes: Box[]): Box[] =>
-	[...new Set(boxes.map((box) => Math.round(box.top)))].map((top) => {
-		const line = boxes.filter((box) => Math.round(box.top) === top);
-		return {
-			left: Math.min(...line.map((box) => box.left)),
-			top: Math.min(...line.map((box) => box.top)),
-			right: Math.max(...line.map((box) => box.right)),
-			bottom: Math.max(...line.map((box) => box.bottom))
-		};
-	});
-
-/** 보이는 구간에서 셀렉터에 맞는 요소의 자리. lines 면 인라인 상자의 줄마다의 자리다 */
-const boxesOf = (page: Page, selector: string, lines = false): Promise<Box[]> =>
-	page.evaluate(
-		({ selector, lines }) =>
-			[...document.querySelectorAll(`.ph-stage:not([inert]) ${selector}`)]
-				.flatMap((el) => (lines ? [...el.getClientRects()] : [el.getBoundingClientRect()]))
-				.map((r) => ({ left: r.left, top: r.top, right: r.right, bottom: r.bottom })),
-		{ selector, lines }
-	);
-
-/** 요소마다 계산된 스타일 속성의 값 */
-const valuesOf = (page: Page, selector: string, property: string): Promise<string[]> =>
-	page.evaluate(
-		({ selector, property }) =>
-			[...document.querySelectorAll(`.ph-stage:not([inert]) ${selector}`)].map((el) => getComputedStyle(el).getPropertyValue(property).trim()),
-		{ selector, property }
-	);
-
-/** 요소마다 글이 놓인 줄의 수 */
-const textLinesOf = (page: Page, selector: string): Promise<number[]> =>
-	page.evaluate(
-		(selector) =>
-			[...document.querySelectorAll(`.ph-stage:not([inert]) ${selector}`)].map((el) => {
-				const range = document.createRange();
-				range.selectNodeContents(el);
-				return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size;
-			}),
-		selector
-	);
 
 for (const height of CANVASES) {
 	test(`1280×${height} 에서 이전·건너뛰기·캡처·재생으로 닿은 화면이 기준 화면과 같다`, async ({ page }) => {
@@ -229,13 +158,42 @@ test('key-question 은 글자가 나타나는 동안 줄이 움직이지 않고,
 	}
 });
 
-test('key-question 의 질문은 접근성 트리에 제목 하나로 한 번만 나온다', async ({ page }) => {
+test('key-question 의 질문은 접근성 트리에 제목 하나로 한 번만 나온다', async ({ page, browserName }) => {
 	await openPresent(page, 'plain-default');
 	await expect(page.getByRole('heading', { name: SHORT_QUESTION, exact: true })).toHaveCount(1);
 	const tree = await page.locator('.ph-stage:not([inert])').ariaSnapshot();
 	expect(tree.split(SHORT_QUESTION), tree).toHaveLength(2);
 	// 글자 조각으로 나뉘어 읽히는 글이 없다
 	expect(tree).not.toMatch(/text: 규/);
+	// ariaSnapshot 은 제목 이름과 같은 자식 글을 줄여서 보이지 않으므로, Chromium 에서는 접근성 트리의 글 조각을 모두 본다
+	if (browserName !== 'chromium') return;
+	const texts = await axTextsOf(page);
+	expect(texts).toContain(LABEL);
+	expect(texts.filter((text) => [...text.trim()].length === 1 && SHORT_QUESTION.includes(text.trim()))).toEqual([]);
+});
+
+test('key-question 의 아직 흐린 글자는 세 테마에서 배경과의 대비가 3:1 이상이다', async ({ page, browserName }) => {
+	for (const theme of THEMES) {
+		await openPresent(page, `plain-${theme}`);
+		expect(new Set(await valuesOf(page, '.letter', '--scene-lit')), theme).toEqual(new Set(['0']));
+		// 글자를 한 자씩 나눠 axe 는 대비를 판정하지 못하므로, 글자색과 글자 뒤에 실제로 칠해진 화소를 견준다
+		const colors = await valuesOf(page, '.letter', 'color');
+		const boxes = await boxesOf(page, '.letter');
+		expect(boxes, theme).toHaveLength([...SHORT_QUESTION].length);
+		// WebKit 은 이 짧은 질문에서 뒤를 비우는 바탕의 줄이 글과 다른 자리에서 바뀌어 점이 글자 뒤로 비친다. 그 엔진에서는
+		// 점도 감추고 바탕색과의 대비만 본다
+		const hidden = browserName === 'webkit' ? '.ph-stage .letter, .ph-stage .field' : '.ph-stage .letter';
+		await page.addStyleTag({ content: `${hidden} { visibility: hidden !important; }` });
+		expect(lowestContrast(await shot(page), colors, boxes), theme).toBeGreaterThanOrEqual(3);
+	}
+});
+
+test('key-question 은 머무는 동안 뒤의 점이 돈다', async ({ page }) => {
+	await openPresent(page, 'plain-default');
+	// 건너뛰어 선 자리에서는 장면 시각이 멈춰 있다. 재생해 닿은 자리에 머문다
+	await press(page, 'ArrowRight', 1);
+	const first = await page.screenshot();
+	await expect.poll(async () => differingPixels(first, await page.screenshot())).toBeGreaterThan(100);
 });
 
 test('key-question 의 질문은 Chromium PDF 의 글에 쪽마다 한 번만 담긴다', async ({ browserName }) => {
@@ -276,6 +234,27 @@ test('comparison 은 한쪽 글이 길어도 두 쪽의 이름·설명·결론�
 	}
 });
 
+test('comparison 은 가로세로 비가 아주 다른 두 그림의 보이는 위 끝이 같은 높이다', async ({ page }) => {
+	for (const height of CANVASES) {
+		await page.setViewportSize({ width: 1280, height });
+		await openPresent(page, `uneven-${height}`);
+		// 정지 자리 0 은 넓은 그림이 왼쪽, 1 은 오른쪽이다
+		for (const at of [0, 1]) {
+			await seek(page, at);
+			const where = `1280×${height}, 자리 ${at}`;
+			const frames = await boxesOf(page, '.picture img');
+			const [wideFrame, squareFrame] = at === 0 ? frames : frames.reverse();
+			const png = await shot(page);
+			const wide = paintedBox(png, WIDE_COLOR);
+			const square = paintedBox(png, SQUARE_COLOR);
+			// 넓은 그림은 상자보다 낮게, 정사각 그림은 상자보다 좁게 그려진다
+			expect(wide.bottom - wide.top, where).toBeLessThan(wideFrame!.bottom - wideFrame!.top - 20);
+			expect(square.right - square.left, where).toBeLessThan(squareFrame!.right - squareFrame!.left - 20);
+			expect(Math.abs(wide.top - square.top), where).toBeLessThanOrEqual(1);
+		}
+	}
+});
+
 test('comparison 의 읽지 못한 그림은 캡처에서 실패하고, 발표에서는 빈 자리를 그린 뒤 준비된다', async ({ page }) => {
 	await expect(openCapture(page, 'unread-comparison')).rejects.toThrow('매체를 읽지 못했다');
 	await openPresent(page, 'unread-comparison');
@@ -288,24 +267,6 @@ test('comparison 의 읽지 못한 그림은 캡처에서 실패하고, 발표�
 	expect(box?.height).toBeGreaterThan(0);
 });
 
-/** 보이는 타임라인의 글이 놓인 자리. 항목마다 한 묶음이고 지금 표시의 글이 한 묶음이다 */
-const textsOf = (page: Page): Promise<Box[][]> =>
-	page.evaluate(() =>
-		[...document.querySelectorAll('.ph-stage:not([inert]) :is(.entry, .now .label)')].map((group) => {
-			const walker = document.createTreeWalker(group, NodeFilter.SHOW_TEXT);
-			const rects: DOMRect[] = [];
-			for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
-				const range = document.createRange();
-				range.selectNodeContents(node);
-				rects.push(...range.getClientRects());
-			}
-			return rects.filter((r) => r.width > 0).map((r) => ({ left: r.left, top: r.top, right: r.right, bottom: r.bottom }));
-		})
-	);
-
-const overlap = (a: Box, b: Box): boolean =>
-	Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.5 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5;
-
 test('timeline 은 지난 일만 선명해지고 선이 지금에 닿으며, 항목 넷과 일곱의 글이 겹치지 않는다', async ({ page }) => {
 	for (const height of CANVASES) {
 		await page.setViewportSize({ width: 1280, height });
@@ -317,6 +278,12 @@ test('timeline 은 지난 일만 선명해지고 선이 지금에 닿으며, 항
 			await seek(page, deckAt * 3);
 			const dim = await valuesOf(page, '.entry .name', 'color');
 			expect(new Set(dim).size, where).toBe(1);
+			// 앞으로의 선은 점선이다. 둘째 점과 셋째 점 사이를 화소로 따라가면 색이 되풀이해 바뀐다
+			const [ahead] = await boxesOf(page, '.ahead');
+			const [, from, to] = await boxesOf(page, '.dot');
+			const gap = Math.floor(to!.left) - Math.ceil(from!.right) - 4;
+			const changes = colorChanges(await shot(page), Math.floor((ahead!.top + ahead!.bottom) / 2), Math.ceil(from!.right) + 2, Math.floor(to!.left) - 2);
+			expect(changes, where).toBeGreaterThanOrEqual(Math.floor(gap / 14));
 
 			await seek(page, deckAt * 3 + 2);
 			expect(await overflowsOf(page.mainFrame(), height), where).toEqual([]);
@@ -325,6 +292,14 @@ test('timeline 은 지난 일만 선명해지고 선이 지금에 닿으며, 항
 			expect(names.slice(done), where).toEqual(dim.slice(done));
 			expect(new Set(names.slice(0, done)).size, where).toBe(1);
 			expect(names[0], where).not.toBe(dim[0]);
+			// 선이 자라는 중(진행도 0.5)에는 선의 끝이 지나간 항목만 선명하고, 아직 닿지 않은 지난 일은 흐리다
+			await seek(page, deckAt * 3 + 1);
+			const [growing] = await boxesOf(page, '.past');
+			const passed = (await boxesOf(page, '.dot')).slice(0, done).map((dot) => (dot.left + dot.right) / 2 < growing!.right);
+			expect(new Set(passed), where).toEqual(new Set([true, false]));
+			const halfway = await valuesOf(page, '.entry .name', 'color');
+			expect(halfway.slice(0, done), where).toEqual(passed.map((lit, i) => (lit ? names[i] : dim[i])));
+			await seek(page, deckAt * 3 + 2);
 
 			// 선의 끝이 지금 표시의 가운데이고, 지금은 마지막 지난 일과 다음 할 일의 한가운데다
 			const [line] = await boxesOf(page, '.past');
@@ -334,6 +309,9 @@ test('timeline 은 지난 일만 선명해지고 선이 지금에 닿으며, 항
 			const dots = (await boxesOf(page, '.dot')).map((dot) => (dot.left + dot.right) / 2);
 			// 점은 2px 줄기에 가운데를 맞춰 그 자리보다 1px 오른쪽이 가운데다
 			expect(Math.abs(center - (dots[done - 1]! + dots[done]!) / 2), where).toBeLessThanOrEqual(1.5);
+			// 짧은 지금 표시 글은 지금 점의 가운데에 놓인다
+			const [label] = await boxesOf(page, '.now .label');
+			expect(Math.abs((label!.left + label!.right) / 2 - center), where).toBeLessThanOrEqual(1);
 
 			const groups = await textsOf(page);
 			expect(groups, where).toHaveLength(items.length + 1);
@@ -345,6 +323,23 @@ test('timeline 은 지난 일만 선명해지고 선이 지금에 닿으며, 항
 					expect(hit, `${where}, 글 ${i + 1} ${JSON.stringify(box)}`).toBeUndefined();
 				}
 			}
+		}
+	}
+});
+
+test('timeline 의 긴 지금 표시 글은 앞으로 할 일만 있어도 좌우 여백 안에 놓인다', async ({ page }) => {
+	for (const height of CANVASES) {
+		await page.setViewportSize({ width: 1280, height });
+		await openPresent(page, `ahead-${height}`);
+		// 진행도 0 과 1
+		for (const at of [0, 1]) {
+			await seek(page, at);
+			const where = `1280×${height}, 자리 ${at}`;
+			const [left] = await valuesOf(page, '.timeline', 'padding-left');
+			const [right] = await valuesOf(page, '.timeline', 'padding-right');
+			const [label] = await boxesOf(page, '.now .label');
+			expect(label!.left, where).toBeGreaterThanOrEqual(Number.parseFloat(left!) - 0.5);
+			expect(label!.right, where).toBeLessThanOrEqual(1280 - Number.parseFloat(right!) + 0.5);
 		}
 	}
 });
