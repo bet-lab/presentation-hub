@@ -6,6 +6,7 @@ import { setAsideExampleLibrary } from '../helpers/content-repo.ts';
 import { editScene } from '../helpers/hub-commands.ts';
 import { button, clipboard, DECK, detail, FOURTH, loaded, readOnly, SET, SITE, test, tile, TITLE } from '../helpers/library-e2e.ts';
 import { pixelChange } from '../helpers/png.ts';
+import { press } from '../helpers/pointer.ts';
 
 const EFFECT = 'effect-life';
 const TASTE = 'taste-rule-30';
@@ -138,12 +139,21 @@ test('묶음이 지정한 캔버스 조각을 격리된 문서로 열고 다른 
 
 test('그림 하나가 실패해도 그 자리만 대체하고 나머지 그림과 크게 보기를 유지한다', async ({ page }) => {
 	const { media } = await (await page.request.get('/api/library/items/' + SITE)).json();
-	await page.route('**/media/' + media[0].slice(6), (route) => route.fulfill({ status: 404 }));
+	const slow = Promise.withResolvers<void>();
+	await page.route('**/media/' + media[0].slice(6), async (route) => {
+		await slow.promise;
+		await route.fulfill({ status: 404 });
+	});
 	await page.goto(FOURTH);
-	await expect(tile(page, SITE)).toContainText('그림을 불러오지 못했습니다.');
+	const site = tile(page, SITE);
 	await loaded(tile(page, DECK).locator('img'));
 	await loaded(detail(page).getByRole('img'));
-	await tile(page, SITE).click();
+	// 누르고 있는 사이에 그림이 글로 바뀌어도 누른 타일을 고른다.
+	await press(page, site.locator('img'));
+	slow.resolve();
+	await expect(site).toContainText('그림을 불러오지 못했습니다.');
+	await loaded(tile(page, DECK).locator('img'));
+	await page.mouse.up();
 	await expect(detail(page)).toContainText('그림을 불러오지 못했습니다.');
 	await tile(page, DECK).click();
 	await loaded(detail(page).getByRole('img'));

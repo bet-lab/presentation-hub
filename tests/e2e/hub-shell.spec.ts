@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { BASELINE_PLATFORM, BASELINE_SHOTS } from '../helpers/baseline.ts';
 import { assetGrid, editorPictures, firstEditorScene } from '../helpers/hub-editing.ts';
+import { hydrated, hydratedNarrow } from '../helpers/hub-screen.ts';
 import { button, DECK, detail, loaded, tabKey, tabTo, tile, TITLE } from '../helpers/library-e2e.ts';
 import { firstGrid, PAPER, row, stage } from '../helpers/theme-e2e.ts';
 
@@ -15,19 +16,16 @@ const table = (page: Page): Locator => page.getByRole('dialog', { name: '단축�
 const handle = (page: Page): Locator => page.getByRole('separator', { name: '사이드바 너비' });
 const sidebarBox = (page: Page): Locator => page.locator('[data-slot="sidebar-container"]');
 
-/** 페이지를 열고 하이드레이션이 끝날 때까지 기다린다(찾기 단추에 수정자 글자가 붙으면 끝난 것이다) */
+/** 페이지를 열고 하이드레이션이 끝날 때까지 기다린다 */
 async function open(page: Page, path: string): Promise<void> {
 	await page.goto(path);
-	await expect(page.locator('[data-slot="sidebar"] [data-slot="kbd"]').first()).toBeVisible();
+	await hydrated(page);
 }
 
-/**
- * 좁은 화면은 찾기 단추가 시트 안에 있어 보이지 않는다. 서버는 화면 폭을 모르고 붙박이 사이드바를 그리므로(CSS 가 가린다),
- * 그것이 없어지면 하이드레이션이 끝난 것이다
- */
+/** 좁은 화면에서 페이지를 열고 하이드레이션이 끝날 때까지 기다린다 */
 async function openNarrow(page: Page, path: string): Promise<void> {
 	await page.goto(path);
-	await expect(sidebarBox(page)).toHaveCount(0);
+	await hydratedNarrow(page);
 }
 
 /** 문서가 가로로 넘치지 않는다 */

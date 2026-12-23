@@ -239,7 +239,8 @@
 							<button type="button" data-entry={item.id} data-key={entry.member ? entry.key : undefined} tabindex={entry.key === focusKey ? 0 : -1}
 								aria-pressed={selected?.key === entry.key} onfocus={() => focused = entry.key}
 								onkeydown={(event) => navigate(event, index)} onclick={() => open(entry, true)}
-								class="flex min-w-0 flex-col overflow-hidden border border-border bg-card text-left hover:bg-muted aria-pressed:border-selected focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+								class="flex min-w-0 flex-col overflow-hidden border border-border bg-card text-left *:pointer-events-none hover:bg-muted aria-pressed:border-selected focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+								<!-- 누르고 있는 사이에 누른 요소가 바뀌면 브라우저가 클릭을 버린다. 그래서 누르는 대상은 단추 하나로 둔다. -->
 								<LibraryPicture src={sceneImage(item, source)} fallback={capture(item, entry.piece)} alt="" />
 								<span class="grid w-full min-w-0 gap-0.5 px-3 py-2">
 									<span class="text-muted-foreground">{[kinds[item.kind], item.tags[0]].filter(Boolean).join(' · ')}</span>

@@ -126,13 +126,20 @@ async function registered(list: string, tree: WriterCheckout): Promise<boolean> 
 	return matches[0][1] === 'HEAD ' + head.trimEnd();
 }
 
+/** 라이브와 실험을 같은 목록에서 확인한다. 서로 다른 때의 목록을 섞으면 그 사이에 바뀐 등록을 놓친다. */
+async function allRegistered(trees: WriterCheckout[]): Promise<boolean> {
+	const list = await git(trees[0].root, 'worktree', 'list', '--porcelain', '-z');
+	for (const tree of trees) if (!(await registered(list, tree))) return false;
+	return true;
+}
+
 /** 실험을 준비할 때 라이브에만 적용되는 설정이나 등록 변경도 놓치지 않는다. */
 async function checkTarget(trees: WriterCheckout[]): Promise<WriterReadOnly | null> {
-	const list = await git(trees[0].root, 'worktree', 'list', '--porcelain', '-z');
+	// 목록과 HEAD를 읽는 사이에 허브 밖의 커밋이 끼면 둘이 어긋난다. 등록이 달라진 것과 가르려고 새 목록으로 한 번 더 본다.
+	if (!(await allRegistered(trees)) && !(await allRegistered(trees))) {
+		return { message: '브랜치의 커밋과 이 브랜치를 쓰는 워크트리 한 곳을 확인하지 못했습니다.' };
+	}
 	for (const tree of trees) {
-		if (!(await registered(list, tree))) {
-			return { message: '브랜치의 커밋과 이 브랜치를 쓰는 워크트리 한 곳을 확인하지 못했습니다.' };
-		}
 		const path = await writerHookPath(tree.root, tree.commonDir);
 		if (typeof path !== 'string') return path;
 		if (!(await stillCurrent(tree, path))) {

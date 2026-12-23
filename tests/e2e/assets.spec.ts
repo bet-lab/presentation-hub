@@ -97,16 +97,25 @@ test('그림 한 장이 없어도 나머지 정보와 출처를 연다', async (
 	await expect(button(page, '다시 보기')).toBeEnabled();
 });
 
-test('외부 변경으로 잠긴 채 연 화면은 변경을 되돌리면 새로고침 없이 다시 뽑을 수 있다', async ({ page, library }) => {
+test('외부 변경으로 잠긴 채 연 화면은 변경을 되돌리거나 커밋하면 새로고침 없이 다시 뽑을 수 있다', async ({ page, library }) => {
+	test.setTimeout(120_000);
 	const outside = join(library.repo.root, 'decks/pages/deck.json');
 	const original = await readFile(outside, 'utf8');
+	const extract = button(page, '참고에서 뽑기');
 	const hub = await library.start();
 	await writeFile(outside, original + '\n');
 	await page.goto(hub.url + '/assets');
-	await expect(button(page, title)).toBeVisible();
-	await expect(button(page, '참고에서 뽑기')).toBeDisabled();
+	await expect(button(page, title)).toBeVisible({ timeout: 20_000 });
+	await expect(extract).toBeDisabled();
 	await writeFile(outside, original);
-	await expect(button(page, '참고에서 뽑기')).toBeEnabled();
+	await expect(extract).toBeEnabled({ timeout: 20_000 });
+	await writeFile(outside, original + '\n');
+	await expect(extract).toBeDisabled({ timeout: 20_000 });
+	// 커밋은 알림을 보내지 않고, 커밋과 겹친 조회는 실패할 수 있다. 한 번 실패해도 잠금이 풀렸는지 계속 본다.
+	await page.route('**/api/library', (route) => route.fulfill({ status: 503, json: {} }), { times: 1 });
+	await library.repo.git('commit', '-qam', '밖에서 커밋');
+	await expect(page.getByText('애셋 목록을 불러오지 못했습니다.')).toBeVisible({ timeout: 20_000 });
+	await expect(extract).toBeEnabled({ timeout: 20_000 });
 });
 
 test('그림을 뽑아 기존 덱에 넣고 새 탭과 되돌리기 뒤의 저장 파일을 대조한다', async ({ page, library, context }) => {

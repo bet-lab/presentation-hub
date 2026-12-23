@@ -137,7 +137,7 @@ test('작업 공간에서 원본과 변형의 입력을 맞추고, 각자 조작
 		await page.getByRole('button', { name: '비교로 돌아가기' }).click();
 		await expect(second.contentFrame().locator('h2')).toHaveText('에너지와 공간');
 		await page.locator('a[data-shell-item="decks"]:visible').first().click();
-		await expect(page).toHaveURL(hub.url + '/w/compare/decks');
+		await expect(page).toHaveURL(hub.url + '/w/compare/decks', { timeout: 30_000 });
 		await page.goBack();
 		await expect(page).toHaveURL(url + '--wide');
 		await expect(second).toHaveAttribute('data-mounted', 'sample-card--wide');

@@ -4,6 +4,7 @@ import {
 	article, book, button, first, heading, missing, open, order, roundTrip, saved, second, test
 } from './editor-list-fixture.ts';
 import { loaded } from '../helpers/library-e2e.ts';
+import { press } from '../helpers/pointer.ts';
 import { holdingRelay } from '../helpers/relay.ts';
 
 test.use({ viewport: { width: 1440, height: 900 } });
@@ -70,6 +71,22 @@ test('구간 그림이 느려도 두 장만 연결을 쓰고, 실패한 자리�
 	await loaded(pictures, 9);
 });
 
+test('글을 쓰다가 다른 구간의 그림을 누르면 그사이 저장이 시작되어 그림이 바뀌어도 그 구간으로 옮기고 쓴 글을 저장한다', async ({ page, site }) => {
+	await open(page, site);
+	const stop = page.locator('[data-stop-grid="b"] [data-stop]').first();
+	const picture = stop.locator('[data-picture]');
+	await loaded(picture.locator('img'));
+	await page.getByRole('radio', { name: '노트', exact: true }).click();
+	await page.getByRole('textbox', { name: '구간 노트', exact: true }).fill('누르기 직전까지 쓴 글');
+	await press(page, picture);
+	// 누를 때 칸을 떠나며 저장이 시작된다. 놓기 전에 그림 자리가 저장 표시로 바뀐다.
+	await expect(stop).toHaveAttribute('title', '저장 후 그림이 표시됩니다');
+	await expect(picture.locator('img')).toHaveCount(0);
+	await page.mouse.up();
+	await expect(heading(page, 'b')).toHaveAttribute('aria-current', 'true');
+	await saved(page, site, { ...book, segments: [{ ...first, notes: '누르기 직전까지 쓴 글' }, second, missing] });
+});
+
 test('스페이스로 집어 취소한 뒤 두 칸을 옮기고 한 번에 되돌리고 다시 실행한다', async ({ page, site }) => {
 	await open(page, site);
 	const source = heading(page, 'a');
@@ -94,6 +111,8 @@ test('스페이스로 집어 취소한 뒤 두 칸을 옮기고 한 번에 되�
 });
 
 test('Alt 방향키로 옮긴 뒤 돌아와 단추로 복제·삭제하고 키보드로도 삭제한다', async ({ page, site }) => {
+	// 저장과 새 탭 확인을 열 번 차례로 한다.
+	test.setTimeout(240_000);
 	await open(page, site);
 	const source = heading(page, 'b');
 	await source.press('Enter');
@@ -153,7 +172,8 @@ test('새 덱 대화창을 취소하면 초점이 돌아오고 빈 덱을 만들
 	await dialog.getByLabel('덱 id').fill('new-book');
 	await dialog.getByRole('button', { name: '만들기' }).click();
 	const blank = { ...book, id: 'new-book', title: '새 책', segments: [] };
-	await expect(page).toHaveURL((url) => url.pathname === '/decks/new-book/edit');
+	// 덱을 만드는 저장이 끝난 뒤에 옮긴다. 저장은 후보를 빌드해 모든 장면을 그려 본다.
+	await expect(page).toHaveURL((url) => url.pathname === '/decks/new-book/edit', { timeout: 45_000 });
 	const choice = page.locator('[data-editor-stage] [data-scene-id="title"]');
 	await expect(choice).toBeVisible();
 	await saved(page, site, blank);
@@ -176,7 +196,7 @@ test('표에서 복제한 덱은 첨부와 없는 장면도 보존하고 원본�
 	await expect(copy).toBeFocused();
 	await copy.click();
 	await dialog.getByRole('button', { name: '복제', exact: true }).click();
-	await expect(page).toHaveURL((url) => url.pathname === '/decks/book-copy/edit');
+	await expect(page).toHaveURL((url) => url.pathname === '/decks/book-copy/edit', { timeout: 45_000 });
 	await expect(page.locator('[data-group="c"]')).toContainText('장면 없음 · lost-scene');
 	const { segments, ...fields } = book;
 	await saved(page, site, { ...fields, id: 'book-copy', derivedFrom: 'book', segments });
@@ -255,6 +275,10 @@ test('목록 폭을 기억하고 내용 패널을 접었다 펼쳐도 선택을 
 	await expect.poll(width).toBe(changed);
 	await expect(heading(page, 'b')).toHaveAttribute('aria-current', 'true');
 	await expect(page.locator('[data-drawn-segment="b"]')).toBeVisible();
+	// 폭은 잠시 모았다가 저장된다. 그 전에 새로고침하면 남지 않는다.
+	await expect.poll(() => page.evaluate(() =>
+		Object.values<{ layout: number[] }>(JSON.parse(localStorage.getItem('paneforge:deck-editor') ?? '{}'))[0]?.layout
+	)).toEqual([25, 47, 28]);
 	await page.reload();
 	await expect(heading(page, 'b')).toHaveAttribute('aria-current', 'true');
 	await expect.poll(width).toBe(changed);

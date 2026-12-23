@@ -335,6 +335,31 @@ it('확인 도중 브랜치를 옮기면 이전 응답으로 훅이나 표시를
 	await committed(content.root);
 });
 
+it('등록을 확인하는 사이에 허브 밖에서 커밋해도 쓰기 권한이 사라진 것으로 보지 않는다', async () => {
+	const writer = await prepareWriter(roots, ports);
+	expect(writer).toMatchObject({ root: content.root });
+	const before = await git(content.root, 'rev-parse', 'HEAD');
+	// 워크트리 목록을 읽은 바로 다음, HEAD를 읽기 전에 커밋이 한 번 끼어든다.
+	const bin = join(process.env.HOME!, 'bin');
+	await mkdir(bin);
+	await writeFile(join(bin, 'git'), `#!/bin/sh
+set -eu
+export PATH="\${PATH#*:}"
+case " $* " in *" worktree list "*)
+	git "$@"
+	if mkdir "$HOME/moved" 2>/dev/null; then
+		next=$(git -C '${content.root}' -c user.name=hub-test -c user.email=hub-test@example.invalid commit-tree 'HEAD^{tree}' -p HEAD -m outside)
+		git -C '${content.root}' update-ref refs/heads/main "$next"
+	fi
+	exit 0
+esac
+exec git "$@"
+`, { mode: 0o755 });
+	vi.stubEnv('PATH', bin + ':' + process.env.PATH);
+	expect(await prepareWriter(roots, ports, 'inspect')).toEqual(writer);
+	expect(await git(content.root, 'log', '-1', '--format=%s %P')).toBe('outside ' + before);
+});
+
 /** 전역 훅·의존 파일·실행 흔적은 모두 시험 전용 HOME 안에 둔다. */
 async function forwarding() {
 	const home = process.env.HOME!;
