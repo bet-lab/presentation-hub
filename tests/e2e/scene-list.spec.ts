@@ -470,18 +470,28 @@ async function loadsAfterProbe(page: Page, player: Frame): Promise<number> {
 		frame?.contentWindow?.postMessage({ type: 'probe', id }, location.origin);
 	}, probe);
 	await arrived;
-	return Number(await player.evaluate(() => Reflect.get(window, '__loads')));
+	return loadsReceived(player);
+}
+
+/** 플레이어 문서가 지금까지 받은 load 의 수. 아직 세지 않은 문서면 NaN 이다 */
+function loadsReceived(player: Frame): Promise<number> {
+	return player.evaluate(() => {
+		const value: unknown = Reflect.get(window, '__received');
+		return typeof value === 'object' && value !== null ? Number(Reflect.get(value, 'loads')) : Number.NaN;
+	});
 }
 
 test('플레이어 파일이 바뀐 세대가 오면 새 문서가 다 읽힐 때까지 load 를 보내지 않고, 새 문서에 한 번 보낸다', async ({ page }) => {
-	// 플레이어 문서마다 받은 load 의 수와 마지막 probe 를 적는다
+	// 플레이어 문서마다 받은 load 의 수와 마지막 probe 를 적는다. WebKit 은 iframe 의 빈 첫 문서가 쓰던 window 를 플레이어 문서가 이어 쓰므로,
+	// 하이드레이션이 플레이어 문서보다 이르면 한 window 에 이 스크립트가 두 번 돈다. 돈 차례마다 따로 세고 마지막 차례의 수를 읽는다
 	await page.addInitScript(() => {
 		if (window === window.top) return;
-		Object.assign(window, { __loads: 0, __probe: null });
+		const received = { loads: 0 };
+		Object.assign(window, { __received: received, __probe: null });
 		addEventListener('message', (event) => {
 			const data: unknown = event.data;
 			if (typeof data !== 'object' || data === null) return;
-			if (Reflect.get(data, 'type') === 'load') Object.assign(window, { __loads: Number(Reflect.get(window, '__loads')) + 1 });
+			if (Reflect.get(data, 'type') === 'load') received.loads += 1;
 			if (Reflect.get(data, 'type') === 'probe') Object.assign(window, { __probe: Reflect.get(data, 'id') });
 		});
 	});
@@ -552,7 +562,7 @@ test('플레이어 파일이 바뀐 세대가 오면 새 문서가 다 읽힐 �
 	// 풀면 새 문서가 load 를 한 번 받고 그 장면을 그린다. 문서가 넘어가는 순간에 읽으면 던지므로, 그때는 「아직」으로 보고 다시 묻는다
 	release();
 	await expect.poll(() => unlessNavigating(() => player.evaluate(() => Reflect.get(window, '__mark') ?? null))).toBeNull();
-	await expect.poll(() => unlessNavigating(() => player.evaluate(() => Number(Reflect.get(window, '__loads'))))).toBe(1);
+	await expect.poll(() => unlessNavigating(() => loadsReceived(player))).toBe(1);
 	await expect(page.frameLocator('[data-testid="scene-player"]').locator('.value')).toHaveText(FIRST_VALUE);
 	expect(await loadsAfterProbe(page, player)).toBe(1);
 });
