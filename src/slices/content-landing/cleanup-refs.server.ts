@@ -3,7 +3,8 @@ import { devNull } from 'node:os';
 import { gitBytes, gitText } from '../../platform/git.server.ts';
 import { bindCheckout, type Checkout } from './checkout.server.ts';
 import { cleanWorktrees, readTips, type Tip } from './cleanup-refs-state.server.ts';
-import { blobName, treeOf, type Tree } from './objects.server.ts';
+import { readBodies } from './committed-files.server.ts';
+import { sizedTreeOf, type SizedEntry, type Tree } from './objects.server.ts';
 import type { MediaFile } from './ports.ts';
 import { experimentName } from './sync-refs.server.ts';
 import { ObjectName } from './write.values.ts';
@@ -41,40 +42,30 @@ function references(bytes: Uint8Array, found: Set<string>) {
 
 /**
  * 흡수하기 전의 자료는 형식을 정하지 않은 자리라 JSON으로 읽히지 않는 글도 있다. 글에 적힌 해시만 찾고 멈추지 않는다.
- * 앞의 검사처럼 이스케이프를 풀고, UTF-16으로 저장한 글도 놓치지 않게 빈 바이트를 뺀다.
+ * 앞의 검사처럼 이스케이프를 풀고, UTF-16으로 저장한 글도 놓치지 않게 빈 바이트를 뺀다. 해시를 대문자로 적었어도 찾는다.
  */
-function mentions(bytes: Buffer, found: Set<string>) {
-	const text = bytes.toString('latin1').replaceAll('\0', '')
+function mentions(bytes: Uint8Array, found: Set<string>) {
+	const text = new TextDecoder('latin1').decode(bytes).replaceAll('\0', '')
 		.replace(/\\u([0-9a-f]{4})/gi, (_, code: string) => String.fromCharCode(parseInt(code, 16)));
-	for (const [, hash] of text.matchAll(/media:([a-f0-9]{64})/g)) found.add(hash);
+	for (const [, hash] of text.matchAll(/media:([a-f0-9]{64})/gi)) found.add(hash.toLowerCase());
 }
 
-/** 한 커밋의 본문을 묶어서 한 번에 읽는다. 순서·경계·해시가 하나라도 다르면 부분 결과를 쓰지 않는다. */
-async function contents(site: Checkout, tree: Tree) {
-	const entries = [...tree].filter(([path]) => /^media(\/(meta|derived)(\/|$)|$)/i.test(path) ||
-		/^(decks|library|scenes|themes)\/.*\.json$/i.test(path));
-	if (!entries.length) return [];
-	const input = entries.map(([, entry]) => entry.oid + '\n').join('');
-	const batch = await gitBytes(site.root, ['cat-file', '--batch'], { input });
-	let offset = 0;
-	const files = entries.map(([path, entry]) => {
-		const end = batch.indexOf(10, offset);
-		const [oid, type, length, ...extra] = batch.toString('utf8', offset, end).split(' ');
-		if (end < 0 || extra.length || oid !== entry.oid || type !== 'blob' || !/^\d+$/.test(length)) throw uncertain();
-		const bytes = batch.subarray(end + 1, end + 1 + Number(length));
-		offset = end + 1 + bytes.length;
-		if (bytes.length !== Number(length) || batch[offset++] !== 10 || blobName(site, bytes) !== oid) throw uncertain();
-		return { path, mode: entry.mode, bytes };
-	});
-	if (offset !== batch.length) throw uncertain();
-	return files;
+/** 한 커밋에서 매체를 가리킬 수 있는 본문을 모두 읽는다. 이름에는 줄바꿈도 들 수 있다. 하나라도 읽지 못하면 부분 결과를 쓰지 않는다. */
+async function contents(site: Checkout, tree: Map<string, SizedEntry>) {
+	const chosen = [];
+	for (const [path, entry] of tree) {
+		if (!/^media(\/(meta|derived)(\/|$)|$)/i.test(path) && !/^(decks|library|scenes|themes)\/.*\.json$/is.test(path)) continue;
+		chosen.push({ file: { path, mode: entry.mode, bytes: new Uint8Array() }, entry });
+	}
+	await readBodies(site, chosen);
+	return chosen.map(({ file }) => file);
 }
 
 /**
  * 동기화와 같은 판정으로 미사용 등록분과 모든 정책 판을 보호한다. 메타가 빠진 덱·항목도 고아로 세지 않는다.
  * 흡수하기 전의 자료가 가리키는 매체는 등록 기록이 없어도 남긴다.
  */
-async function protectedMedia(site: Checkout, tree: Tree, plan: CleanupMediaPorts['plan']) {
+async function protectedMedia(site: Checkout, tree: Map<string, SizedEntry>, plan: CleanupMediaPorts['plan']) {
 	const files = [];
 	const required = new Set<string>();
 	const mentioned = new Set<string>();
@@ -140,7 +131,7 @@ async function reviewRefs(
 		if (!hashes) {
 			const id = ObjectName.parse(tip.commit, site.format);
 			if (!id) throw uncertain();
-			const tree = await treeOf(site, id);
+			const tree = await sizedTreeOf(site, id);
 			trees.set(tip.commit, tree);
 			hashes = await protectedMedia(site, tree, ports.plan);
 			media.set(tip.commit, hashes);

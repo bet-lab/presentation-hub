@@ -1,13 +1,14 @@
-/** 파일별 저장과 공유·동기화가 같은 Git 원문을 읽는다. 작업 트리, 인덱스, Git 필터는 쓰지 않는다. */
+/** 파일별 저장, 공유·동기화와 정리가 같은 Git 원문을 읽는다. 작업 트리, 인덱스, Git 필터는 쓰지 않는다. */
 import { GIT_BUFFER_LIMIT, gitBytes, gitText } from '../../platform/git.server.ts';
 import { checkAnchor, type Checkout } from './checkout.server.ts';
-import { blob, blobName, sizedTreeOf, type Entry } from './objects.server.ts';
+import { blob, blobName, sizedTreeOf, type SizedEntry } from './objects.server.ts';
 import { ObjectName } from './write.values.ts';
 import type { FileMode } from './write.wire.ts';
 
 /** 고정한 파일의 경로와 실행 비트도 메타 검사에 넘긴다. */
 type SourceFile = { path: string; bytes: Uint8Array; mode: FileMode };
-type BatchFile = { file: SourceFile; entry: Entry & { size: number }; header: string };
+type ChosenFile = { file: SourceFile; entry: SizedEntry };
+type BatchFile = ChosenFile & { header: string };
 
 /** 흡수하기 전의 자료를 둔 폴더는 읽지 않는다. 그 이름의 파일은 남겨 목록 검사가 거절하게 한다. */
 const libraryPath = (path: string) => path === 'library' || (path.startsWith('library/') && !path.startsWith('library/inbox/'));
@@ -44,22 +45,11 @@ async function readBatch(site: Checkout, entries: BatchFile[]): Promise<void> {
 	if (offset !== batch.length) throw new Error('파일 목록의 길이가 다릅니다.');
 }
 
-/** 같은 커밋의 순서대로 ASCII 헤더와 본문, 마지막 개행까지 한 번의 Git 출력 한도에 맞춘다. */
-async function readFiles(site: Checkout, commit: string, include: (path: string) => boolean): Promise<SourceFile[]> {
-	const id = ObjectName.parse(commit, site.format);
-	checkAnchor(site);
-	if (!id || await gitText(site.root, ['cat-file', '-t', id.text]) !== 'commit') throw new Error('파일을 읽을 커밋을 확인하세요.');
-	const tree = await sizedTreeOf(site, id);
-	const files: SourceFile[] = [];
-	const empty = new Uint8Array();
+/** 고른 순서대로 ASCII 헤더와 본문, 마지막 개행까지 한 번의 Git 출력 한도에 맞춰 나눠 읽는다. */
+export async function readBodies(site: Checkout, chosen: readonly ChosenFile[]): Promise<void> {
 	let entries: BatchFile[] = [];
 	let length = 0;
-	for (const [path, entry] of tree) {
-		if (!include(path)) continue;
-		// 트리 순서로 먼저 자리를 정한다. 장면과 글꼴, CSS 등은 경로와 모드만 검사한다.
-		const file: SourceFile = { path, mode: entry.mode, bytes: empty };
-		files.push(file);
-		if (scenePath(path) || (themePath(path) && !/^themes\/[^/]+\/theme\.json$/.test(path))) continue;
+	for (const { file, entry } of chosen) {
 		const header = entry.oid + ' blob ' + entry.size + '\n';
 		const size = header.length + entry.size + 1;
 		if (entries.length && length + size > GIT_BUFFER_LIMIT) {
@@ -71,6 +61,26 @@ async function readFiles(site: Checkout, commit: string, include: (path: string)
 		length += size;
 	}
 	if (entries.length) await readBatch(site, entries);
+}
+
+/** 고정한 커밋에서 고른 경로의 파일을 트리 순서대로 돌려준다. */
+async function readFiles(site: Checkout, commit: string, include: (path: string) => boolean): Promise<SourceFile[]> {
+	const id = ObjectName.parse(commit, site.format);
+	checkAnchor(site);
+	if (!id || await gitText(site.root, ['cat-file', '-t', id.text]) !== 'commit') throw new Error('파일을 읽을 커밋을 확인하세요.');
+	const tree = await sizedTreeOf(site, id);
+	const files: SourceFile[] = [];
+	const chosen: ChosenFile[] = [];
+	const empty = new Uint8Array();
+	for (const [path, entry] of tree) {
+		if (!include(path)) continue;
+		// 트리 순서로 먼저 자리를 정한다. 장면과 글꼴, CSS 등은 경로와 모드만 검사한다.
+		const file: SourceFile = { path, mode: entry.mode, bytes: empty };
+		files.push(file);
+		if (scenePath(path) || (themePath(path) && !/^themes\/[^/]+\/theme\.json$/.test(path))) continue;
+		chosen.push({ file, entry });
+	}
+	await readBodies(site, chosen);
 	checkAnchor(site);
 	return files;
 }

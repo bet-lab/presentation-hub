@@ -163,9 +163,10 @@ it('보관 시각·커밋·미완 기록 중 하나라도 확정하지 못하면
 });
 
 it('흡수하기 전의 자료는 읽지 못하는 글이 있어도 정리하고, 글에 적힌 매체는 등록 기록이 없어도 남긴다', async () => {
-	const { device, commit, run, git } = await fixture();
-	const [plain, note, escaped, wide] = ['plain', 'note', 'escaped', 'wide'].map((label) => device(label));
+	const { device, commit, run, git, base, archive } = await fixture();
+	const [plain, note, escaped, wide, upper, line] = ['plain', 'note', 'escaped', 'wide', 'upper', 'line'].map((label) => device(label));
 	const orphan = device('orphan');
+	const stale = await archive('stale', old, base);
 	await git('update-ref', 'refs/heads/inbox', await commit({
 		'library/inbox/README.md': '아직 옮기지 않은 자료',
 		'library/inbox/empty.json': '',
@@ -174,10 +175,25 @@ it('흡수하기 전의 자료는 읽지 못하는 글이 있어도 정리하고
 		'library/inbox/decks/deck-a.json': JSON.stringify({ image: 'media:' + plain.sha256 }),
 		'library/inbox/note.json': '{ "note": "원본 media:' + note.sha256 + ' 확인", ',
 		'library/inbox/escaped.json': '{"a":"\\u006dedia:' + escaped.sha256 + '"}',
-		'library/inbox/wide.json': Buffer.from('\ufeff{"a":"media:' + wide.sha256 + '"}', 'utf16le')
+		'library/inbox/wide.json': Buffer.from('\ufeff{"a":"media:' + wide.sha256 + '"}', 'utf16le'),
+		'library/inbox/upper.json': '{"a":"media:' + upper.sha256.toUpperCase() + '"}',
+		'library/inbox/two\nlines.json': '{"a":"media:' + line.sha256 + '"}'
+	}));
+	expect((await run()).map(({ name }) => name)).toEqual([stale, orphan.name]);
+	for (const file of [plain, note, escaped, wide, upper, line]) expect(readFileSync(file.path)).toEqual(file.bytes);
+});
+
+it('JSON의 합계가 Git에서 한 번에 읽을 한도를 넘으면 나눠 읽고, 뒤쪽 파일에 적힌 매체까지 남긴다', async () => {
+	const { device, commit, run, git } = await fixture();
+	const late = device('late');
+	const orphan = device('orphan');
+	const large = Buffer.alloc(40 * 1024 * 1024, ' ');
+	await git('update-ref', 'refs/heads/inbox', await commit({
+		'library/inbox/a.json': large,
+		'library/inbox/b.json': Buffer.concat([large, Buffer.from('{"a":"media:' + late.sha256 + '"}')])
 	}));
 	expect((await run()).map(({ name }) => name)).toEqual([orphan.name]);
-	for (const file of [plain, note, escaped, wide]) expect(readFileSync(file.path)).toEqual(file.bytes);
+	expect(readFileSync(late.path)).toEqual(late.bytes);
 });
 
 it('참조를 다 읽지 못했거나 덱·항목에 메타가 빠졌으면 다른 매체와 만료 ref도 지우지 않는다', async () => {
@@ -189,6 +205,7 @@ it('참조를 다 읽지 못했거나 덱·항목에 메타가 빠졌으면 다�
 		{ 'library/items/image-a.json': JSON.stringify({ data: [{ value: 'media:' + missing.sha256 }] }) },
 		{ 'decks/demo/deck.json': '{"a":"\\u006dedia:' + missing.sha256 + '","a":"hidden"}' },
 		{ 'decks/broken/deck.json': '{' },
+		{ 'decks/two\nlines/deck.json': JSON.stringify({ a: 'media:' + missing.sha256 }) },
 		{ ['media/derived/' + missing.sha256 + '/play.v1.' + other.sha256 + '.json']: '{}\n' },
 		{ [Object.keys(missing.meta)[0]]: JSON.stringify({ sha256: other.sha256, size: 10, type: 'image/jpeg' }) },
 		{ 'media/meta/aa/partial.json': '{}' }

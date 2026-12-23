@@ -10,6 +10,8 @@ import type { CommittedFile, FileChange, FileMode } from './write.wire.ts';
 export type Entry = { mode: FileMode; oid: string };
 /** 경로가 없으면 해당 트리에서 그 파일이 없다는 뜻이다. */
 export type Tree = Map<string, Entry>;
+/** 본문을 나눠 읽을 때는 객체의 바이트 수도 안다. */
+export type SizedEntry = Entry & { size: number };
 
 /** 잘린 목록과 손실 있는 UTF-8 변환을 허용하지 않는다. */
 async function records(site: Checkout, args: string[], index?: string): Promise<string[]> {
@@ -56,7 +58,7 @@ export function treeOf(site: Checkout, commit: ObjectName, only?: WritePath): Pr
 }
 
 /** 묶음별 Git 출력 길이를 계산할 때만 객체의 바이트 수가 필요하다. */
-export function sizedTreeOf(site: Checkout, commit: ObjectName) {
+export function sizedTreeOf(site: Checkout, commit: ObjectName): Promise<Map<string, SizedEntry>> {
 	return readTree(site, commit, undefined, (mode, oid, size) => ({ mode, oid, size }));
 }
 
