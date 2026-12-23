@@ -115,8 +115,9 @@ const unchanged = (before: BigIntStats, now: BigIntStats | undefined): boolean =
 function openDisk(site: Checkout) {
 	type Folder = { stat: BigIntStats; names: Set<string> };
 	const folders = new Map<string, Folder | null>();
-	const steady = new Map<string, boolean>();
+	const settled = new Map<string, Folder | null>();
 	const at = (name: string) => join(site.root, name);
+	const entries = (name: string) => new Set(readdirSync(at(name)).map((entry) => entry.normalize('NFC')));
 	const lists = ({ names }: Folder, name: string) => names.has(basename(name).normalize('NFC'));
 
 	/** 뿌리의 이름은 '.'이다. 없는 폴더는 null이다. */
@@ -128,20 +129,25 @@ function openDisk(site: Checkout) {
 		if (stat && (!stat.isDirectory() || (parent && (!lists(parent, name) || statOf(at(join(name, '.git'))))))) {
 			throw new Error('작업 폴더를 확인할 수 없습니다.');
 		}
-		const found = stat ? { stat, names: new Set(readdirSync(at(name)).map((entry) => entry.normalize('NFC'))) } : null;
+		const found = stat ? { stat, names: entries(name) } : null;
 		folders.set(name, found);
 		return found;
 	}
 
-	/** 항목이 늘거나 준 폴더도 달라진 것으로 본다. 그 아래에서 이름만 바뀐 폴더를 놓치지 않는다. */
-	function settled(name: string): boolean {
-		let same = steady.get(name);
-		if (same === undefined) {
-			const found = folders.get(name);
-			same = !!found && (name === '.' || settled(dirname(name))) && unchanged(found.stat, statOf(at(name)));
-			steady.set(name, same);
+	/** 끝에서 다시 본 폴더다. 항목이 늘거나 줄었으면 지금 있는 이름을 새로 읽는다. 폴더로 확인할 수 없으면 null이다. */
+	function settle(name: string): Folder | null {
+		const cached = settled.get(name);
+		if (cached !== undefined) return cached;
+		const before = folders.get(name);
+		const parent = name === '.' ? null : settle(dirname(name));
+		const stat = before && (name === '.' || (parent && lists(parent, name))) ? statOf(at(name)) : undefined;
+		let found: Folder | null = null;
+		if (before && stat?.isDirectory()) {
+			if (unchanged(before.stat, stat)) found = before;
+			else if (name === '.' || !statOf(at(join(name, '.git')))) found = { stat, names: entries(name) };
 		}
-		return same;
+		settled.set(name, found);
+		return found;
 	}
 
 	return {
@@ -152,7 +158,14 @@ function openDisk(site: Checkout) {
 			if (!lists(parent, text)) throw new Error('일반 파일을 확인할 수 없습니다.');
 			return { stat, image: readRegular(at(text), stat) };
 		},
-		still: ({ text }: WritePath, stat: BigIntStats): boolean => settled(dirname(text)) && unchanged(stat, statOf(at(text)))
+		still({ text }: WritePath, stat: BigIntStats): boolean {
+			try {
+				const parent = settle(dirname(text));
+				return !!parent && lists(parent, text) && unchanged(stat, statOf(at(text)));
+			} catch {
+				return false;
+			}
+		}
 	};
 }
 
@@ -165,7 +178,8 @@ function matches(site: Checkout, file: Image | typeof unsafe, entry?: Entry): bo
 
 /**
  * 다른 끝에만 있는 파일도 살핀다. 무시 규칙 뒤에 숨은 추가 대상도 확인한다. only를 주면 그 밖의 경로는 읽지 않는다.
- * 읽는 동안에는 다른 요청에 차례를 주고, 마지막에는 쉬지 않고 모든 파일이 읽은 그대로인지 다시 본다. 결과는 끝난 순간의 차이다.
+ * 읽는 동안에는 다른 요청에 차례를 주고, 마지막에는 쉬지 않고 모든 파일이 읽은 그대로인지 다시 본다.
+ * 결과는 끝난 순간의 차이다. 다만 추적하지 않는 파일의 목록은 시작할 때 한 번 읽으므로, 도는 동안 새로 생긴 파일은 다음 대조가 찾는다.
  */
 export async function compareDisk(
 	site: Checkout, head: Tree, other: Tree = head, only: (path: string) => boolean = () => true

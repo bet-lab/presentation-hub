@@ -1,11 +1,12 @@
 /** 저장 검사는 빌더가 읽는 것이 그대로일 때만 앞선 빌더의 답을 다시 쓴다. 답을 다시 써도 내용 검사는 후보마다 한다. */
 import { ChildProcess, execFile } from 'node:child_process';
-import { cp, mkdir, mkdtemp, readFile, rename, rm, utimes, writeFile } from 'node:fs/promises';
+import fs, { cp, mkdir, mkdtemp, readFile, rename, rm, utimes, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { validateWriteCandidate, withValidatedWriteCandidate } from '../../src/apps/hub-server/validate-write.server.ts';
-import { builderInputs, type BuildMemory } from '../../src/slices/stage-build/build-memory.server.ts';
+import { builderInputs, repeatable, type BuildMemory } from '../../src/slices/stage-build/build-memory.server.ts';
 import { HUB, tempDir } from '../helpers/build.ts';
 import { cleanAll } from '../helpers/clean-all.ts';
 import { deckJson } from '../helpers/decks.ts';
@@ -18,6 +19,10 @@ const themeFile = 'themes/house/theme.css';
 const segment = { id: 'first', scene: 'title', sceneVersion: 1, seed: 1, props: { title: '첫 장' }, beats: [] };
 const deck = (title: string, theme = 'default') =>
 	deckJson({ id: 'book', title, segments: [segment] }).replace('"theme": "default"', '"theme": "' + theme + '"');
+const picture = deckJson({
+	id: 'book', title: '그림',
+	segments: [{ ...segment, scene: 'full-image', props: { image: 'media:' + 'a'.repeat(64), caption: '없는 그림' } }]
+});
 const liked = JSON.stringify({ v: 1, like: ['명료함'], dislike: [] });
 
 async function repo() {
@@ -76,7 +81,8 @@ it('덱과 참고만 바꾼 후보는 빌더를 다시 띄우지 않고 내용 �
 
 	// 기억한 답으로도 이 후보의 덱·테마·참고를 그대로 거절한다.
 	for (const [path, text, issue] of [
-		[deckFile, deck('셋째', 'none'), '테마 none'], [deckFile, '{', 'deck.json'], [reasons, '{', 'reasons']
+		[deckFile, deck('셋째', 'none'), '테마 none'], [deckFile, '{', 'deck.json'], [reasons, '{', 'reasons'],
+		[deckFile, picture, '[media-missing]']
 	] as const) {
 		await put(path, text);
 		expect(await save(await commit()), path).toBe(false);
@@ -119,6 +125,54 @@ it('빌더가 읽는 파일이 하나라도 다르면 새로 빌드하고, 테�
 	await put('notes.md', '메모');
 	expect(await save(await commit()), issues.join()).toBe(true);
 	expect(builds()).toBe(5);
+
+	const manifest: unknown = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
+	await put('package.json', JSON.stringify({ ...Object(manifest), description: '다른 선언' }));
+	expect(await save(await commit()), issues.join()).toBe(true);
+	expect(builds()).toBe(6);
+}, 240_000);
+
+it('허브의 파일이 바뀌면 새로 빌드하고, 빌드하는 동안 바뀐 답은 기억하지 않는다', async () => {
+	const { put, commit, builds, memory, save, issues } = await repo();
+	const lstat = fs.lstat;
+	let version = () => 0;
+	fs.lstat = (async (...args: Parameters<typeof lstat>) => {
+		const info = await lstat(...args);
+		if (args[0] === join(HUB, 'build/builder.js') && typeof info.mtimeMs === 'bigint') {
+			Object.assign(info, { ctimeNs: BigInt(version()) });
+		}
+		return info;
+	}) as typeof lstat;
+	syncBuiltinESMExports();
+	onTestFinished(() => {
+		fs.lstat = lstat;
+		syncBuiltinESMExports();
+	});
+	await put(deckFile, deck('처음'));
+	const same = await commit();
+	expect(await save(same), issues.join()).toBe(true);
+	expect(await save(same), issues.join()).toBe(true);
+	expect(builds()).toBe(1);
+
+	const kept = memory.last;
+	version = builds;
+	expect(await save(same), issues.join()).toBe(true);
+	expect(builds()).toBe(2);
+	expect(memory.last).toBe(kept);
+	expect(await save(same), issues.join()).toBe(true);
+	expect(builds()).toBe(3);
+}, 240_000);
+
+it('패키지를 선언한 내용의 답은 기억하지 않는다', async () => {
+	const { root, put, commit, memory, save, issues } = await repo();
+	await put(deckFile, deck('처음'));
+	expect(await save(await commit()), issues.join()).toBe(true);
+	if (!memory.last) throw new Error('기억한 답이 없다');
+	const { generation } = memory.last;
+	expect(await repeatable(generation, root)).toBe(true);
+	const manifest: unknown = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
+	await put('package.json', JSON.stringify({ ...Object(manifest), dependencies: { sample: '1.0.0' } }));
+	expect(await repeatable(generation, root)).toBe(false);
 }, 180_000);
 
 it('장면이 있는 내용은 세대를 그려 보아야 하므로 저장마다 빌드한다', async () => {

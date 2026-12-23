@@ -7,7 +7,7 @@ import { openWriteTransaction } from '../../src/slices/content-landing/index.ser
 import { tempDir } from '../helpers/build.ts';
 import { gitIn } from '../helpers/content-repo.ts';
 
-const original = { openSync: fs.openSync, lstatSync: fs.lstatSync, realpathSync: fs.realpathSync };
+const original = { openSync: fs.openSync, lstatSync: fs.lstatSync, readFileSync: fs.readFileSync };
 afterEach(() => {
 	Object.assign(fs, original);
 	syncBuiltinESMExports();
@@ -27,7 +27,7 @@ async function setup(names: readonly string[]) {
 	await git('init', '-q', '--template=', '-b', 'main');
 	// 파일이 많은 커밋 뒤에 뒤에서 도는 정리가 임시 폴더를 지우는 동안 새 파일을 남긴다.
 	await git('config', 'maintenance.auto', 'false');
-	await git('add', '-A');
+	await git('add', '-Af');
 	await git('commit', '-qm', 'seed');
 	const tx = await openWriteTransaction({ root, commonDir: at('.git'), branch: 'main' });
 	/** 마지막 파일을 여는 순간에 바깥의 편집을 끼워 넣는다. 앞의 파일은 모두 읽은 뒤다. */
@@ -95,11 +95,50 @@ describe('라이브 전체 대조', () => {
 		expect(found.changes.map(({ bytes }) => bytes && Buffer.from(bytes).toString())).toEqual(['다른 원문']);
 	});
 
-	it('폴더 이름의 대소문자만 달라도 같은 파일로 보지 않는다', async () => {
-		const { at, tx } = await setup(files);
-		fs.renameSync(at('a'), at('A'));
-		fs.renameSync(at('b/three.txt'), at('b/THREE.txt'));
-		expect((await tx.inspect()).problem).toBe('external');
+	it('두 단계 위의 폴더를 링크로 바꿔도 그 아래를 차이로 낸다', async () => {
+		const { root, at, tx, during } = await setup([...files, 'x/y/deep.txt']);
+		const edited = during('z/last.txt', () => {
+			fs.renameSync(at('x'), join(dirname(root), 'x'));
+			fs.symlinkSync(join(dirname(root), 'x'), at('x'));
+		});
+		expect(await tx.inspect()).toMatchObject({ problem: 'external', paths: ['x/y/deep.txt'] });
+		edited();
+	});
+
+	// 무시 규칙에 든 추적 파일은 Git이 새 파일로 알리지 않아, 실제로 있는 이름을 봐야만 알 수 있다.
+	it.each<[string, string, string]>([['폴더', 'a', 'A'], ['파일', 'b/three.txt', 'b/THREE.txt']])(
+		'%s 이름의 대소문자만 달라도 같은 파일로 보지 않는다', async (_, from, to) => {
+			const { at, tx, during } = await setup([...files, '.gitignore']);
+			fs.writeFileSync(at('.gitignore'), 'a/\nb/\n');
+			await gitIn(at('.'))('commit', '-qam', 'ignore');
+			expect((await tx.inspect()).problem).toBeNull();
+			const edited = during('z/last.txt', () => fs.renameSync(at(from), at(to)));
+			expect((await tx.inspect()).problem).toBe('external');
+			edited();
+			expect((await tx.inspect()).problem).toBe('external');
+		}
+	);
+
+	it('차례를 넘긴 사이에 다른 일이 고친 파일을 찾고, 항목만 늘어난 폴더의 파일은 다시 읽지 않는다', async () => {
+		const names = Array.from({ length: 1500 }, (_, i) => `library/pages/${i % 3}/${i}.json`);
+		const { at, put, tx } = await setup(names);
+		const edited = at('library/pages/0/0.json');
+		let opened = 0;
+		let done = false;
+		fs.openSync = ((...args: Parameters<typeof fs.openSync>) => {
+			if (args[0] === edited && !opened) setImmediate(() => {
+				done = true;
+				fs.writeFileSync(edited, '다른 일이 고친 원문');
+				put('new.txt', '새 파일');
+			});
+			if (String(args[0]).endsWith('.json')) opened++;
+			return original.openSync(...args);
+		}) as typeof fs.openSync;
+		syncBuiltinESMExports();
+		const found = await tx.inspect();
+		expect(done).toBe(true);
+		expect(found).toMatchObject({ problem: 'external', paths: ['library/pages/0/0.json'] });
+		expect(opened).toBeLessThan(names.length + 10);
 	});
 
 	it('파일이 많아도 서버의 다른 일을 오래 막지 않고 폴더를 파일마다 다시 확인하지 않는다', async () => {

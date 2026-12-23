@@ -25,7 +25,7 @@ export async function verifyMedia(objects: readonly MediaObjectJson[], store: Me
 
 /**
  * 중단 뒤 다시 호출하면 온전히 놓인 파일을 건너뛴다. 마지막에는 건너뛴 것까지 목적지에서 다시 검증한다.
- * 이 서버가 이미 끝까지 읽었고 그 뒤로 바뀌지 않은 파일만 처음부터 뺀다.
+ * 이 서버가 이미 끝까지 읽었고 그 뒤로 바뀌지 않은 파일은 읽지 않는다. 옮기는 데 몇 분이 걸릴 수 있으므로 끝에서 한 번 더 그대로인지 본다.
  */
 async function transfer(objects: readonly MediaObjectJson[], from: MediaStore, to: Store): Promise<void> {
 	const all = unique(objects);
@@ -34,6 +34,9 @@ async function transfer(objects: readonly MediaObjectJson[], from: MediaStore, t
 		if (!await to.has(object.sha256)) await to.put(object, from.get(object));
 	}
 	await verifyMedia(plan, to);
+	if (!to.unchecked || !plan.length) return;
+	const pending = new Set(plan);
+	await verifyMedia(await to.unchecked(all.filter((object) => !pending.has(object))), to);
 }
 
 /** 고정한 원격 커밋을 반영하기 전에 호출한다. */

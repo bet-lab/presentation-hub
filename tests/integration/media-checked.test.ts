@@ -16,6 +16,7 @@ const plan: MediaObjectJson[] = contents.map((bytes) => ({
 const [first] = plan;
 let at: Record<'device' | 'remote', (object: MediaObjectJson) => string>;
 let checked: SyncChecked;
+let openStores: () => ReturnType<typeof openSyncStores>;
 let round: () => Promise<number>;
 let later: (ms: number) => void;
 
@@ -42,10 +43,11 @@ beforeEach(async () => {
 	checked = { device: new Map(), remote: new Map() };
 	vi.useFakeTimers({ toFake: ['Date'], now: Date.now() });
 	later = (ms) => { vi.setSystemTime(Date.now() + ms); };
+	openStores = () => openSyncStores({ contentRoot, hubRoot: join(dir, 'hub'), mediaFolder }, readCheckout, checked);
 	/** 서버의 회차처럼 저장소를 새로 열어 받고 올린다. 매체를 읽은 횟수를 돌려준다. */
 	round = async () => {
 		read.mockClear();
-		const stores = await openSyncStores({ contentRoot, hubRoot: join(dir, 'hub'), mediaFolder }, readCheckout, checked);
+		const stores = await openStores();
 		await downloadMedia(plan, stores);
 		await uploadMedia(plan, stores);
 		return read.mock.calls.length;
@@ -111,6 +113,25 @@ it('기기에서 정리한 매체를 커밋이 다시 가리키면 원격에서 
 	await expect(round()).rejects.toThrow('매체가 없습니다. ' + first.sha256);
 });
 
+it.each(['사라지면', '바뀌면'])('새 매체를 보내는 동안 앞서 확인한 매체가 %s 올리기를 거절한다', async (what) => {
+	await settle();
+	const bytes = Buffer.from('<svg><!--새 매체--></svg>');
+	const added = { sha256: createHash('sha256').update(bytes).digest('hex'), size: bytes.length, type: first.type };
+	await mkdir(dirname(at.device(added)), { recursive: true });
+	await writeFile(at.device(added), bytes);
+	const { device, remote } = await openStores();
+	const during = {
+		...device,
+		get: async function* (object: MediaObjectJson) {
+			if (what === '사라지면') await unlink(at.remote(first));
+			else await writeFile(at.remote(first), contents[1]);
+			yield* device.get(object);
+		}
+	};
+	await expect(uploadMedia([...plan, added], { device: during, remote })).rejects.toThrow(first.sha256);
+	expect(await readFile(at.remote(added))).toEqual(bytes);
+});
+
 it('같은 자리의 링크·이름이 둘인 파일과 링크로 바꾼 폴더는 같은 바이트여도 거절한다', async () => {
 	await settle();
 	const file = at.device(first);
@@ -133,15 +154,13 @@ it('같은 자리의 링크·이름이 둘인 파일과 링크로 바꾼 폴더�
 	await expect(round()).rejects.toThrow();
 });
 
-it('다른 커밋이 같은 해시에 크기나 형식을 다르게 적으면 확인한 매체로 보지 않는다', async () => {
+it.each([{ size: first.size + 1 }, { type: 'image/png' }])('다른 커밋이 같은 해시의 메타를 다르게 적으면 확인한 매체로 보지 않는다. %o', async (wrong) => {
 	await settle();
-	for (const wrong of [{ ...first, size: first.size + 1 }, { ...first, type: 'image/png' }]) {
-		plan[0] = wrong;
-		try {
-			await expect(round()).rejects.toThrow(first.sha256);
-		} finally {
-			plan[0] = first;
-		}
+	plan[0] = { ...first, ...wrong };
+	try {
+		await expect(round()).rejects.toThrow(first.sha256);
+	} finally {
+		plan[0] = first;
 	}
 });
 
