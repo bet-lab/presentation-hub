@@ -10,7 +10,6 @@ export default defineScene({
 		form: select({ label: '꼴', options: ['bar', 'line'] }),
 		categories: list(text({ label: '범주' })),
 		series: list(text({ label: '계열 이름' })),
-		// 계열마다 한 줄, 줄 안은 범주의 차례
-		values: list(list(number({ label: '값' })))
+		values: list(list(number({ label: '값' })), { description: '계열마다 한 줄이고, 줄 안의 값은 범주 순서입니다.' })
 	}
 });

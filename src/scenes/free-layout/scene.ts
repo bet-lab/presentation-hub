@@ -3,11 +3,11 @@ import {
 } from '@presentation-hub/scene-kit';
 
 const common = {
-	x: number({ label: '가로 위치' }),
-	y: number({ label: '세로 위치' }),
-	width: number({ label: '폭', min: Number.MIN_VALUE }),
-	height: number({ label: '높이', min: Number.MIN_VALUE }),
-	rotation: number({ label: '회전각' }),
+	x: number({ label: '가로 위치', unit: 'px' }),
+	y: number({ label: '세로 위치', unit: 'px' }),
+	width: number({ label: '폭', unit: 'px', min: Number.MIN_VALUE }),
+	height: number({ label: '높이', unit: 'px', min: Number.MIN_VALUE }),
+	rotation: number({ label: '회전각', unit: '°' }),
 	appear: beat({ label: '등장' })
 };
 
@@ -21,7 +21,11 @@ const box = variant({
 			color: color({ label: '글자색' }),
 			font: select({ label: '글꼴', options: THEME_FONT_FAMILY_NAMES })
 		},
-		image: { ...common, src: media({ label: '그림' }), alt: text({ label: '설명' }) },
+		image: {
+			...common,
+			src: media({ label: '그림' }),
+			alt: text({ label: '설명', description: '그림을 볼 수 없을 때 대신 읽는 글입니다.' })
+		},
 		shape: {
 			...common,
 			shape: select({ label: '모양', options: ['rect', 'ellipse'] }),
