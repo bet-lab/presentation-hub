@@ -48,7 +48,7 @@ A `beat` field stores an integer from 0 through this segment's `beats.length`. N
 
 In the scene list, choose a variant to compare it with its original using the original's preview and beats. Choose `변형만 열기` to inspect its own preview. To use the variant, set the segment's `scene` and `sceneVersion` and check its actual props, range and beats in the deck.
 
-The nine built-ins use version 1. Fields below are strings unless marked otherwise.
+The twelve built-ins use version 1. Fields below are strings unless marked otherwise.
 
 | Scene | Required props | Layout |
 | --- | --- | --- |
@@ -61,10 +61,23 @@ The nine built-ins use version 1. Fields below are strings unless marked otherwi
 | `pan-board` | `title`, `steps` (array of strings), `clip` (video media), `caption` | Continuous, splittable, beats at 0.2, 0.4, 0.6, 0.8 and 1 |
 | `free-layout` | `boxes` (array of tagged objects) | Position text, shapes, images and video and reveal them by stop |
 | `placeholder` | `name`, `note` | Reserve a scene still in development |
+| `key-question` | `label`, `question` | One question to put to the audience |
+| `comparison` | `title`, then `leftName`, `leftText`, `leftPicture` (tagged object), `leftConclusion`, `leftColor` (color) and the same five for `right` | Two options in matching rows |
+| `timeline` | `title`, `items` (array of tagged objects), `now` | Past and planned items along one line |
 
 In a pan board, the current step stands out by its number and a border on all sides. The text of neighboring steps is visible from the start, so order the steps so that reading ahead does no harm. After changing the theme, check in both the presentation and the smaller editor stage that numbers and text stand out from the card background.
 
 For a chart, use one row per series in category order. Two series over three categories need a matrix like `[[2, 4, 6], [3, 5, 7]]`. Missing cells in short rows stay blank. Empty `series` hides the legend. Bars include zero, lines follow the data extent, ticks use 1, 2 or 5 times powers of ten, and six theme colors cycle.
+
+### Effect scenes
+
+Use `two-column` when one side is text and the other a picture, `comparison` when both sides share a structure, and `free-layout` only when you have to place boxes yourself.
+
+- `key-question` places the whole question faintly from the start and sharpens its letters in order, so lines do not move. Leave `label` empty to show the question alone. It declares one beat at progress 1 lasting 2200 ms.
+- `comparison` starts the name, text, picture and conclusion of both sides at the same height. A picture is `{ "kind": "none" }` or `{ "kind": "image", "src": "media:…", "alt": "…" }`. It has no beats.
+- `timeline` lays items out left to right in the order written, alternating above and below the line. Each item is `{ "kind": "done", "date": "…", "name": "…", "text": "…" }` or the same with `"kind": "ahead"`. The `now` marker stands after the last done item. The line grows to it, done items sharpen as the line passes and planned ones stay dim. Keep four to seven items. It declares one beat at progress 1 lasting 1800 ms.
+
+A declared beat drives the scene list preview. A deck has to write its own, for example `"beats": [{ "at": 1 }]`. With `beats: []` the question stays faint and the timeline stays at its start.
 
 ### Position free-layout boxes
 
