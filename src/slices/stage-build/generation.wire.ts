@@ -845,10 +845,11 @@ export type PresenterDeckJson = { title: string; canvas: { w: 1280; h: 720 | 800
 
 /**
  * 발표자 보기 문서(presenter 모드)의 #ph-boot. 덱을 열었으면 덱의 제목·캔버스·정지 자리마다의 노트와, 지금 화면과 다음 화면을 그릴
- * 덱 카드의 문서 주소(frame, 같은 출처의 경로)를 싣고, 열지 못했으면 덱 파일에서 찾은 것을 싣는다. presenter-view 가 읽는다
+ * 덱 카드의 문서 주소(frame, 같은 출처의 경로)를 싣고, 열지 못했으면 덱 파일에서 찾은 것을 싣는다. presenter-view 가 읽는다.
+ * pictures 는 전체 보기가 쓰는 정지 자리 그림의 주소 틀이다. {at} 자리에 0부터 세는 자리 번호를 넣는다
  */
 export type PresenterBootJson =
-	| ({ mode: 'presenter'; frame: string } & PresenterDeckJson)
+	| ({ mode: 'presenter'; frame: string; pictures: string } & PresenterDeckJson)
 	| { mode: 'presenter'; errors: DeckIssueJson[] };
 
 /**
@@ -937,11 +938,13 @@ export function playerBoot(
 	};
 }
 
-/** 덱을 연 결과와 그 덱의 발표자 보기 덱, 덱 카드의 문서 주소로 만든 발표자 보기 문서의 부트 값 */
-export function presenterBoot(opened: OpenedDeckJson, deck: PresenterDeckJson | null, frame: string): PresenterBootJson {
+/** 덱을 연 결과와 그 덱의 발표자 보기 덱, 덱 카드의 문서 주소, 정지 자리 그림의 주소 틀로 만든 발표자 보기 문서의 부트 값 */
+export function presenterBoot(
+	opened: OpenedDeckJson, deck: PresenterDeckJson | null, frame: string, pictures: string
+): PresenterBootJson {
 	if (!opened.ok) return { mode: 'presenter', errors: opened.errors };
 	if (deck === null) throw new Error('연 덱의 발표자 보기 덱이 없다');
-	return { mode: 'presenter', title: deck.title, canvas: deck.canvas, stops: deck.stops, frame };
+	return { mode: 'presenter', title: deck.title, canvas: deck.canvas, stops: deck.stops, frame, pictures };
 }
 
 // HTML 의 스크립트 요소 안에서 뜻을 갖는 글자(<, >, &)와 JS 글에서 줄바꿈인 두 글자를 JSON 의 유니코드 이스케이프로 적는다.

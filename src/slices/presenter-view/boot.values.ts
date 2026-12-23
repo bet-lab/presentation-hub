@@ -68,6 +68,17 @@ export class NoteText {
 	}
 }
 
+/** 문서와 출처가 같은 절대 경로면 그 주소, 아니면 null */
+const ownPath = (raw: unknown, base: string): string | null => {
+	if (typeof raw !== 'string' || !raw.startsWith('/') || raw.startsWith('//')) return null;
+	try {
+		const url = new URL(raw, base);
+		return url.origin === new URL(base).origin ? url.href : null;
+	} catch {
+		return null;
+	}
+};
+
 /** 지금 화면과 다음 화면을 그릴 덱 카드의 문서 주소. 발표자 보기 문서와 출처가 같다 */
 export class FrameAddress {
 	declare private readonly nominal: void;
@@ -81,13 +92,31 @@ export class FrameAddress {
 	}
 
 	static parse(raw: unknown, base: string): FrameAddress | InvalidValue {
-		if (typeof raw !== 'string' || !raw.startsWith('/') || raw.startsWith('//')) return new InvalidValue();
-		try {
-			const url = new URL(raw, base);
-			return url.origin === new URL(base).origin ? new FrameAddress(url.href) : new InvalidValue();
-		} catch {
-			return new InvalidValue();
-		}
+		const href = ownPath(raw, base);
+		return href === null ? new InvalidValue() : new FrameAddress(href);
+	}
+}
+
+/**
+ * 정지 자리 그림의 주소 틀. 발표자 보기 문서와 출처가 같은 경로이고, 자리 번호(0부터)가 들어갈 곳을 {at} 으로 적는다.
+ * 문서를 만든 세대와 비교 입력이 들어 있어, 덱이 바뀌면 서버가 새 판의 그림 대신 409 로 답한다
+ */
+export class PictureAddress {
+	declare private readonly nominal: void;
+	private constructor(
+		private readonly before: string,
+		private readonly after: string
+	) {}
+
+	static parse(raw: unknown, base: string): PictureAddress | InvalidValue {
+		if (typeof raw !== 'string' || ownPath(raw, base) === null) return new InvalidValue();
+		const [before, after, ...more] = raw.split('{at}');
+		if (before === undefined || after === undefined || more.length > 0) return new InvalidValue();
+		return new PictureAddress(new URL(before, base).href, after);
+	}
+
+	of(at: number): string {
+		return this.before + String(at) + this.after;
 	}
 }
 
