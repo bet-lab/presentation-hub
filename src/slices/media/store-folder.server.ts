@@ -14,11 +14,18 @@ import {
 } from './store.server.ts';
 
 const CHUNK = 256 * 1024;
+const RECHECK_MS = 24 * 60 * 60 * 1000;
+// 시각을 초 단위로 적는 파일 시스템에서는 읽은 바로 뒤의 변경이 같은 시각을 가질 수 있다.
+const SETTLED_MS = 2000;
+
+/** 서버가 도는 동안 저장소 하나에서 끝까지 읽어 확인한 매체의 신원이다. 저장소를 회차마다 새로 열어도 이어서 쓴다. */
+export type CheckedMedia = Map<string, { type: string; info: BigIntStats; at: number }>;
+
 const unchanged = (a: BigIntStats, b: BigIntStats): boolean =>
 	same(a, b) && a.size === b.size && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs;
 
 /** 기기의 쓰기 허가는 호출자가 확인한다. 실제 Git 공용 폴더에만 연결하고 작업 트리와 예제로 대체하지 않는다. */
-export async function openDeviceMediaStore(contentRoot: string, readCheckout: ReadCheckout): Promise<MediaStore> {
+export async function openDeviceMediaStore(contentRoot: string, readCheckout: ReadCheckout, checked?: CheckedMedia) {
 	const checkRoot = await pin(contentRoot);
 	const checkout = await readCheckout(contentRoot);
 	if (!checkout) throw new Error('내용 리포의 작업 폴더가 아닙니다.');
@@ -40,13 +47,13 @@ export async function openDeviceMediaStore(contentRoot: string, readCheckout: Re
 		}
 	};
 	await check();
-	return folder(common, deviceMediaDir(common), check, false);
+	return folder(common, deviceMediaDir(common), check, false, checked);
 }
 
 /** 설정한 원격 폴더는 절대로 만들지 않는다. 마운트가 빠졌을 때 기기에 대신 쓰지 않는다. */
-export async function openFolderMediaStore(path: string): Promise<MediaStore> {
+export async function openFolderMediaStore(path: string, checked?: CheckedMedia) {
 	try {
-		return folder(path, path, await pinStoreFolder(path), true);
+		return folder(path, path, await pinStoreFolder(path), true, checked);
 	} catch (error) {
 		throw MediaStoreUnavailable.from(error);
 	}
@@ -75,7 +82,7 @@ async function* readFileBytes(file: FileHandle, object: MediaObjectJson, before:
 	if (!unchanged(before, await file.stat({ bigint: true }))) throw new Error(`읽는 동안 매체가 바뀌었습니다. ${object.sha256}`);
 }
 
-function folder(root: string, media: string, check: () => Promise<void>, remote: boolean): MediaStore {
+function folder(root: string, media: string, check: () => Promise<void>, remote: boolean, checked: CheckedMedia = new Map()) {
 	const objects = objectsDir(media);
 	const tmp = tmpDir(media);
 	const known = new Map<string, BigIntStats>();
@@ -148,12 +155,37 @@ function folder(root: string, media: string, check: () => Promise<void>, remote:
 			yield* checkedBytes(object, readFileBytes(file, object, before));
 			const after = await find(hash);
 			if (!after || !unchanged(before, after)) throw new Error(`읽는 동안 매체가 바뀌었습니다. ${hash.hex}`);
+			const at = Date.now();
+			if (at - Number(after.ctimeMs) > SETTLED_MS) checked.set(hash.hex, { type: object.type, info: after, at });
 		} catch (error) {
 			if (error instanceof Error && 'code' in error) throw unavailable(error);
 			throw error;
 		} finally {
 			await io(() => file.close());
 		}
+	}
+
+	/**
+	 * 앞서 끝까지 읽은 파일이 그 자리에 그대로 있는 것을 뺀다. 매체마다 폴더를 다시 풀지 않고 파일 상태만 한 번 본다.
+	 * 없거나 바뀐 것, 메타가 다른 것, 읽은 지 하루가 지난 것은 남기고 기억도 버린다. 순서는 받은 대로다.
+	 */
+	async function unchecked(plan: readonly MediaObjectJson[]): Promise<MediaObjectJson[]> {
+		if (!checked.size || !await directory(objects)) return [...plan];
+		const names = await readdir(objects, { withFileTypes: true });
+		const shards = new Set(names.filter((entry) => entry.isDirectory()).map(({ name }) => name));
+		const now = Date.now();
+		const settled = await Promise.all(plan.map(async ({ sha256, size, type }) => {
+			const hash = storeHash(sha256);
+			const known = checked.get(sha256);
+			if (!known || known.type !== type || known.info.size !== BigInt(size) || !shards.has(hash.head)) return false;
+			if (now < known.at || now - known.at >= RECHECK_MS) return false;
+			const info = await inspect(objectFile(objects, hash));
+			return !!info?.isFile() && info.nlink === 1n && unchanged(known.info, info);
+		}));
+		await directory(objects);
+		const rest = plan.filter((_, i) => !settled[i]);
+		for (const { sha256 } of rest) checked.delete(sha256);
+		return rest;
 	}
 
 	async function put(object: MediaObjectJson, bytes: AsyncIterable<Uint8Array>): Promise<void> {
@@ -226,10 +258,11 @@ function folder(root: string, media: string, check: () => Promise<void>, remote:
 		return result.sort();
 	}
 
-	return {
+	const store: MediaStore = {
 		has: (sha256) => io(async () => (await find(storeHash(sha256))) !== null),
 		get: (raw) => read(storeObject(raw)),
 		put: (raw, bytes) => io(() => put(storeObject(raw), bytes)),
 		list: () => io(list)
 	};
+	return { ...store, unchecked: (plan: readonly MediaObjectJson[]) => io(() => unchecked(plan)) };
 }
