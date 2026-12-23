@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { cp, mkdir, readdir, readFile, realpath, stat, symlink, unlink, writeFile } from 'node:fs/promises';
+import { copyFile, cp, mkdir, readdir, readFile, realpath, stat, symlink, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -21,6 +21,7 @@ const deck = deckJson({ id: 'book', title: '기록', segments: [segment] });
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
 	vi.unstubAllEnvs();
+	vi.restoreAllMocks();
 	for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
@@ -144,6 +145,32 @@ describe('쓰기 후보의 커밋 검사', { timeout: 180_000 }, () => {
 		await symlink('package.json', join(root, 'linked'));
 		expect(await check(await commit(), true)).toBe(false);
 		expect(await check(good, true)).toBe(true);
+	});
+
+	it('내용이 아니라 저장소나 기기의 문제로 사본을 준비하지 못하면 단계와 함께 오류의 종류도 서버에 남긴다', async () => {
+		const { dir, root, git, put, commit, input } = await repo();
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+		const logged = async (oid: string) => {
+			warn.mockClear();
+			expect(await validateWriteCandidate(input(oid, true))).toBe(false);
+			return warn.mock.calls.map((line) => line.join(' ')).filter((line) => line.startsWith('[content-landing]'));
+		};
+		const step = '[content-landing] validation failed: checkout';
+		await put(resource, '{');
+		expect(await logged(await commit())).toEqual([step]);
+		await put(resource, '{"title":"하나"}');
+		await put('다른 원문', '{"title":"둘째"}');
+		const good = await commit();
+		const [damaged, other] = await Promise.all([resource, '다른 원문'].map(async (path) => {
+			const oid = await git('rev-parse', 'HEAD:' + path);
+			return join(root, '.git/objects', oid.slice(0, 2), oid.slice(2));
+		}));
+		await unlink(damaged);
+		expect(await logged(good)).toEqual(['[content-landing] candidate failed: unknown', step]);
+		await copyFile(other, damaged);
+		expect(await logged(good)).toEqual(['[content-landing] candidate failed: unknown', step]);
+		vi.stubEnv('TMPDIR', join(dir, '없는 폴더'));
+		expect(await logged(good)).toEqual(['[content-landing] candidate failed: ENOENT', step]);
 	});
 
 	it('덱 JSON·장면 칸·정적 검사·컴파일·타입·미리보기·테마 오류 뒤 같은 원본의 성공과 콜백 예외 정리를 확인한다', async () => {

@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { error } from '@sveltejs/kit';
 import { snapshotId } from './builder.server.ts';
+import { failureKind } from './candidate-folder.server.ts';
 import { extractCandidate } from './candidate-source.server.ts';
 import { TrackedPath } from './generation.values.ts';
 import type { GenerationsJson } from './generation.wire.ts';
@@ -25,8 +26,9 @@ async function freeze(hubRoot: string, pin: PinnedExperiment, id: string, bake: 
 			const snapshot = await captureSources(dir, hubRoot, root, []);
 			if ('files' in snapshot && await snapshotId({ hubRoot, snapshot }, bake) === id) return { root, close };
 		}
-	} catch {
+	} catch (cause) {
 		// 파일·객체를 확인하지 못해도 작업 사본을 대신 읽지 않는다.
+		console.warn('따라잡기 전의 발표를 꺼내지 못했습니다.', failureKind(cause));
 	}
 	await close();
 	return null;
