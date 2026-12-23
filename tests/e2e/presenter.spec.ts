@@ -387,9 +387,13 @@ test.describe('발표자 보기', () => {
 		await expectBoth(page, presenter, 5);
 		await expect(presenter.locator('.ph-overview')).toBeHidden();
 		await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-		await expect(toggle).toBeFocused();
 		await framesShown(presenter);
 		expect(loads).toBe(0);
+		// 고른 뒤의 스페이스는 전체 보기를 다시 열지 않고 다음 자리로 간다
+		await expect(presenter.getByRole('button', { name: '다음', exact: true })).toBeFocused();
+		await presenter.keyboard.press('Space');
+		await expectBoth(page, presenter, 6);
+		await expect(presenter.locator('.ph-overview')).toBeHidden();
 		expect([...errors, ...presenterErrors]).toEqual([]);
 	});
 

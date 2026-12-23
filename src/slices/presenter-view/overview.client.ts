@@ -19,6 +19,8 @@ export type OverviewPlace = {
 	/** 이 요소 바로 뒤에 놓는다. 탭이 시계, 칸, 아래 줄 차례로 지난다 */
 	readonly before: HTMLElement;
 	readonly toggle: HTMLButtonElement;
+	/** 고른 뒤 초점을 둘 「다음」 단추 */
+	readonly next: HTMLButtonElement;
 	readonly covered: readonly HTMLElement[];
 };
 
@@ -28,7 +30,7 @@ const ID = 'ph-presenter-overview';
 const firstLine = (stop: StopNotes): string => (stop.beatNotes ?? stop.notes)?.text.trim().split('\n')[0]?.trim() ?? '';
 
 export function createOverview(place: OverviewPlace, deck: PresenterDeck, choose: (at: number) => void, load?: LoadPicture): Overview {
-	const { root, toggle } = place;
+	const { root, toggle, next } = place;
 	const doc = root.ownerDocument;
 	const beats = beatsBySegment(deck);
 	const panel = element(doc, 'section', 'ph-overview');
@@ -101,6 +103,10 @@ export function createOverview(place: OverviewPlace, deck: PresenterDeck, choose
 		to.focus({ preventScroll: !scroll });
 	};
 
+	const blur = (): void => {
+		if (doc.activeElement instanceof HTMLElement) doc.activeElement.blur();
+	};
+
 	/** 한 줄에 놓인 칸 수. 창의 너비를 따라 바뀌므로 그때그때 센다 */
 	const columns = (): number => {
 		const tops = Array.from(list.children, (item) => (item instanceof HTMLElement ? item.offsetTop : 0));
@@ -128,19 +134,26 @@ export function createOverview(place: OverviewPlace, deck: PresenterDeck, choose
 		line.open(from);
 	};
 
-	const close = (): void => {
+	/**
+	 * 고르지 않았으면 초점은 열기 전으로 돌아간다. 초점 없이 열었으면 없는 채로 둔다. 고른 뒤에는 「다음」으로 간다. 열기 전 단추로
+	 * 돌아가면 이어 누른 스페이스가 덱을 넘기지 않고 그 단추를 다시 누른다
+	 */
+	const shut = (picked: boolean): void => {
 		line?.close();
 		watching?.disconnect();
 		watching = null;
 		for (const part of place.covered) part.removeAttribute('inert');
 		delete root.dataset.overview;
-		// 덮은 구역을 되돌린 뒤, 칸을 감추기 전에 초점을 옮긴다. 감춘 요소는 초점을 받지 못하고, 초점이 든 칸을 감추면 초점이 문서로 떨어진다
-		const back = returnTo?.isConnected === true && !returnTo.matches(':disabled') ? returnTo : toggle;
-		back.focus({ preventScroll: true });
+		// 덮은 구역을 되돌린 뒤, 칸을 감추기 전에 초점을 옮긴다. 감춘 요소는 초점을 받지 못한다
+		const to = picked ? next : returnTo;
+		if (to?.isConnected === true && !to.matches(':disabled')) to.focus({ preventScroll: true });
+		else if (picked || to === null) blur();
+		else toggle.focus({ preventScroll: true });
 		returnTo = null;
 		panel.hidden = true;
 		toggle.setAttribute('aria-expanded', 'false');
 	};
+	const close = (): void => shut(false);
 
 	const isOpen = (): boolean => !panel.hidden;
 	const flip = (): void => (isOpen() ? close() : open());
@@ -170,7 +183,7 @@ export function createOverview(place: OverviewPlace, deck: PresenterDeck, choose
 		const tile = event.target instanceof Element ? event.target.closest('.ph-overview-tile') : null;
 		if (!(tile instanceof HTMLButtonElement) || !usable) return;
 		choose(Number(tile.dataset.at));
-		close();
+		shut(true);
 	};
 	toggle.addEventListener('click', onToggle);
 	list.addEventListener('click', onPick);

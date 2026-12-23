@@ -303,7 +303,7 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 
 	// 이미 서 있는 자리를 고르면 닫기만 한다. 명령을 보내면 발표 화면이 그 자리의 기준 화면으로 다시 서며 움직임이 끊긴다
 	const overview = createOverview(
-		{ root: parts.main, before: parts.notesBox, toggle: parts.all, covered: parts.covered },
+		{ root: parts.main, before: parts.notesBox, toggle: parts.all, next: parts.next, covered: parts.covered },
 		deck,
 		(at) => {
 			if (at !== shownAt) send('goto', at);

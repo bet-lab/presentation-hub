@@ -143,17 +143,43 @@ describe('전체 보기', () => {
 		expect(v.sent).toHaveLength(1);
 	});
 
-	it('닫으면 초점이 열기 전 자리로 돌아가고, 돌아갈 곳이 없으면 단추로 간다', () => {
+	it('고르지 않고 닫으면 초점이 열기 전 자리로 돌아간다. 초점 없이 열었으면 없는 채로 두어 스페이스가 덱을 넘긴다', () => {
 		const v = open();
 		const from = v.root.querySelectorAll<HTMLButtonElement>('.ph-presenter-stop')[4];
 		from?.focus();
 		v.key('KeyO');
 		v.key('KeyO');
 		expect(document.activeElement).toBe(from);
-		from?.blur();
+		from?.focus();
 		v.key('KeyO');
+		v.state({ connected: false });
 		v.key('Escape');
 		expect(document.activeElement).toBe(v.toggle);
+		v.state();
+		v.toggle.blur();
+		v.key('KeyO');
+		v.key('Escape');
+		expect(document.activeElement).toBe(document.body);
+		v.key('Space');
+		expect([v.panel.hidden, v.sent]).toEqual([true, [['next', undefined]]]);
+	});
+
+	it('고르면 초점이 「다음」으로 간다. 이어 누른 스페이스가 전체 보기를 다시 열거나 앞서 누른 자리로 돌아가지 않는다', () => {
+		const v = open();
+		const [, next] = v.root.querySelectorAll<HTMLButtonElement>('.ph-presenter-step');
+		for (const from of [v.toggle, v.q<HTMLButtonElement>('.ph-presenter-stop[data-at="4"]')]) {
+			from.focus();
+			v.key('KeyO');
+			v.tiles()[6]?.click();
+			expect(document.activeElement).toBe(next);
+		}
+		// 마지막 자리에서 열면 「다음」이 아직 꺼져 있다. 초점을 두지 않아야 스페이스가 덱을 넘긴다
+		v.state({ at: 7 });
+		v.toggle.focus();
+		v.key('KeyO');
+		v.tiles()[2]?.click();
+		expect(document.activeElement).toBe(document.body);
+		expect(v.sent).toEqual([['goto', 6], ['goto', 6], ['goto', 2]]);
 	});
 
 	it('이어지지 않은 동안에는 둘러볼 수만 있고, 연 채로 덱이 넘어가면 지금 자리 표시가 따라간다', () => {
