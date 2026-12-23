@@ -133,12 +133,12 @@ export function createOverview(place: OverviewPlace, deck: PresenterDeck, choose
 		watching?.disconnect();
 		watching = null;
 		for (const part of place.covered) part.removeAttribute('inert');
-		// 초점을 먼저 옮긴다. 초점이 든 칸을 감추면 초점이 문서로 떨어진다
+		delete root.dataset.overview;
+		// 덮은 구역을 되돌린 뒤, 칸을 감추기 전에 초점을 옮긴다. 감춘 요소는 초점을 받지 못하고, 초점이 든 칸을 감추면 초점이 문서로 떨어진다
 		const back = returnTo?.isConnected === true && !returnTo.matches(':disabled') ? returnTo : toggle;
 		back.focus({ preventScroll: true });
 		returnTo = null;
 		panel.hidden = true;
-		delete root.dataset.overview;
 		toggle.setAttribute('aria-expanded', 'false');
 	};
 
