@@ -1,11 +1,10 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import AxeBuilder from '@axe-core/playwright';
 import { expect, type Browser, type Page } from '@playwright/test';
 import { copyExampleContent } from '../helpers/build.ts';
 import { deckJson, putDeck } from '../helpers/decks.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
-import { hydrated, hydratedNarrow, settled } from '../helpers/hub-screen.ts';
+import { axe, hydrated, hydratedNarrow } from '../helpers/hub-screen.ts';
 import { assetGrid, editorPictures, firstEditorScene } from '../helpers/hub-editing.ts';
 import { button, DECK, detail, FOURTH, loaded, tabTo, test, tile, TITLE } from '../helpers/library-e2e.ts';
 import { cell, firstGrid, PAPER, readyStage, sources } from '../helpers/theme-e2e.ts';
@@ -44,10 +43,7 @@ const expectScheme = (page: Page, scheme: Scheme): Promise<void> =>
  * 모든 위반(낮은 등급 포함)은 name 으로 첨부해 둔다
  */
 async function expectNoSeriousViolations(page: Page, name: string): Promise<void> {
-	await settled(page);
-	// 플레이어 iframe 의 안(장면이 그린 내용)은 내용 리포의 것이라 허브 화면의 관문에서 빼고, iframe 요소 자체(이름, 숨김, 초점)만 본다
-	const result = await new AxeBuilder({ page }).options({ iframes: false }).analyze();
-	const found = result.violations.map((v) => ({
+	const found = (await axe(page)).map((v) => ({
 		rule: v.id,
 		impact: v.impact ?? 'unknown',
 		targets: v.nodes.map((node) => node.target.map(String).join(' '))

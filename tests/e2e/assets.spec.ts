@@ -1,12 +1,12 @@
 /** 공개 참고를 별도 Git으로 연다. 주소와 매체 선택만으로는 덱을 쓰지 않아야 한다. */
 import { readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import AxeBuilder from '@axe-core/playwright';
 import { expect, type Page } from '@playwright/test';
 import { inWriteQueue } from '../../src/platform/write-queue.server.ts';
 import { createExperimentOwner, prepareWriter } from '../../src/slices/content-landing/index.server.ts';
 import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
 import { HUB } from '../helpers/build.ts';
+import { axe, readsOf } from '../helpers/hub-screen.ts';
 import { button, DECK, SITE, test } from '../helpers/library-e2e.ts';
 import { setAsideExampleLibrary } from '../helpers/content-repo.ts';
 
@@ -17,8 +17,7 @@ test.use({ actionTimeout: 20_000 });
 
 /** 링크와 미디어를 실제로 그린 화면에서 심각한 접근성 오류를 검사한다. */
 async function accessible(page: Page) {
-	const report = await new AxeBuilder({ page }).options({ iframes: false }).analyze();
-	expect(report.violations.filter((item) => item.impact === 'serious' || item.impact === 'critical')).toEqual([]);
+	expect((await axe(page)).filter((item) => item.impact === 'serious' || item.impact === 'critical')).toEqual([]);
 }
 
 /** 폼에서 보이는 제목과 이름으로 저장하고 실제 서버의 응답과 주소를 읽는다. */
@@ -102,6 +101,7 @@ test('외부 변경으로 잠긴 채 연 화면은 변경을 되돌리거나 커
 	const outside = join(library.repo.root, 'decks/pages/deck.json');
 	const original = await readFile(outside, 'utf8');
 	const extract = button(page, '참고에서 뽑기');
+	const read = readsOf(page, '/api/library');
 	const hub = await library.start();
 	await writeFile(outside, original + '\n');
 	await page.goto(hub.url + '/assets');
@@ -113,6 +113,7 @@ test('외부 변경으로 잠긴 채 연 화면은 변경을 되돌리거나 커
 	await expect(extract).toBeDisabled({ timeout: 20_000 });
 	// 커밋은 알림을 보내지 않고, 커밋과 겹친 조회는 실패할 수 있다. 한 번 실패해도 잠금이 풀렸는지 계속 본다.
 	await page.route('**/api/library', (route) => route.fulfill({ status: 503, json: {} }), { times: 1 });
+	await read();
 	await library.repo.git('commit', '-qam', '밖에서 커밋');
 	await expect(page.getByText('애셋 목록을 불러오지 못했습니다.')).toBeVisible({ timeout: 20_000 });
 	await expect(extract).toBeEnabled({ timeout: 20_000 });

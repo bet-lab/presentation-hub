@@ -1,8 +1,8 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import AxeBuilder from '@axe-core/playwright';
 import { expect, type Page } from '@playwright/test';
 import type { ContentRepo } from '../helpers/content-repo.ts';
+import { axe } from '../helpers/hub-screen.ts';
 import { button, clipboard, judgment, SET, SITE, tabTo, test, tile } from '../helpers/library-e2e.ts';
 import { themeCss } from '../helpers/theme.ts';
 
@@ -29,8 +29,7 @@ async function theme(root: string, id: string, name: string, sources: string[]) 
 }
 
 async function accessibility(page: Page) {
-	const result = await new AxeBuilder({ page }).options({ iframes: false }).analyze();
-	expect(result.violations.filter(({ impact }) => impact === 'serious' || impact === 'critical')).toEqual([]);
+	expect((await axe(page)).filter(({ impact }) => impact === 'serious' || impact === 'critical')).toEqual([]);
 }
 
 test('공개 예제의 두 테마가 같은 묶음과 항목을 쓰고 직접·경유 경로는 서로 다르다', async ({ page }) => {

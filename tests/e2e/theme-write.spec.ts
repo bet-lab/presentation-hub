@@ -8,6 +8,7 @@ import { createExperimentOwner, prepareWriter } from '../../src/slices/content-l
 import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
 import { HUB } from '../helpers/build.ts';
 import { gitIn } from '../helpers/content-repo.ts';
+import { readsOf } from '../helpers/hub-screen.ts';
 import { button, test } from '../helpers/library-e2e.ts';
 import { differingPixels } from '../helpers/png.ts';
 import { choose, NIGHT, PAPER, review, row, WAIT } from '../helpers/theme-e2e.ts';
@@ -378,6 +379,7 @@ test('외부 변경으로 막힌 저장은 풀린 뒤 새로고침 없이 이어
 	const { root, git } = library.repo;
 	const outside = join(root, 'decks/pages/deck.json');
 	const original = await readFile(outside, 'utf8');
+	const read = readsOf(page, '/api/themes');
 	const hub = await library.start();
 	await page.goto(hub.url + screen);
 	await expect(note(page)).toBeEditable({ timeout: WAIT });
@@ -399,6 +401,7 @@ test('외부 변경으로 막힌 저장은 풀린 뒤 새로고침 없이 이어
 	await writeFile(outside, original + '\n');
 	await expect(note(page)).not.toBeEditable({ timeout: WAIT });
 	await page.route('**/api/themes', (route) => route.fulfill({ status: 503, json: { message: '현재 상태를 확인할 수 없습니다.' } }), { times: 1 });
+	await read();
 	await git('commit', '-qam', '밖에서 커밋');
 	await expect(page.getByText('테마 목록을 읽지 못했습니다.')).toBeVisible({ timeout: WAIT });
 	await expect(note(page)).toBeEditable({ timeout: WAIT });

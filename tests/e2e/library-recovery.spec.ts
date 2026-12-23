@@ -5,6 +5,7 @@ import { expect, type Page } from '@playwright/test';
 import { HUB } from '../helpers/build.ts';
 import { gitIn } from '../helpers/content-repo.ts';
 import { run } from '../helpers/hub-commands.ts';
+import { readsOf } from '../helpers/hub-screen.ts';
 import { button, clipboard, judgment, SITE, test, tile } from '../helpers/library-e2e.ts';
 
 const memo = (page: Page) => judgment(page).getByRole('textbox', { name: '메모' });
@@ -76,6 +77,7 @@ for (const how of ['되돌리고 다시 읽으면', '밖에서 커밋하면 저�
 		const { repo } = library;
 		const file = join(repo.root, 'library/items/' + SITE + '.json');
 		const original = await readFile(file, 'utf8');
+		const read = readsOf(page, '/api/library');
 		const hub = await library.start();
 		await page.goto(hub.url + address);
 		await memo(page).fill('막힌 동안의 초안');
@@ -93,6 +95,7 @@ for (const how of ['되돌리고 다시 읽으면', '밖에서 커밋하면 저�
 		} else {
 			// 커밋과 겹친 조회는 실패할 수 있다. 한 번 실패해도 잠금이 풀렸는지 계속 본다.
 			await page.route('**/api/library', (route) => route.fulfill({ status: 503, json: { message: '현재 상태를 확인할 수 없습니다.' } }), { times: 1 });
+			await read();
 			await repo.git('commit', '-qam', '밖에서 커밋');
 			await expect(page.getByText('현재 상태를 확인할 수 없습니다.')).toBeVisible({ timeout: 20_000 });
 		}

@@ -1,11 +1,10 @@
 /** 제품 빌드와 전용 Git에서 화면의 실험 관리·편집 인계·충돌·보관을 끝까지 실행한다. */
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import AxeBuilder from '@axe-core/playwright';
 import { expect, type Page } from '@playwright/test';
 import type { LiveListJson } from '../../src/slices/stage-build/index.server.ts';
 import { HUB } from '../helpers/build.ts';
-import { hydrated, hydratedNarrow, settled } from '../helpers/hub-screen.ts';
+import { axe, hydrated, hydratedNarrow } from '../helpers/hub-screen.ts';
 import { deviceMedia, metaPath, objectAt, sha256 } from '../helpers/media-add.ts';
 import { DECK, DECK_FILE, ORIGINAL_TITLE, deck, test } from '../helpers/working-copy-e2e.ts';
 
@@ -26,8 +25,7 @@ async function check(page: Page, title: string) {
 	const dialog = page.getByRole('dialog');
 	await expect(dialog).toBeVisible();
 	expect(await dialog.evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
-	await settled(page);
-	const { violations } = await new AxeBuilder({ page }).options({ iframes: false }).analyze();
+	const violations = await axe(page);
 	const serious = violations.filter(({ impact }) => impact === 'serious' || impact === 'critical');
 	await test.info().attach(title, { body: JSON.stringify(violations), contentType: 'application/json' });
 	expect(serious.map((v) => [v.id, v.nodes.map((n) => n.target)])).toEqual([]);
