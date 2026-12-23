@@ -7,7 +7,7 @@
 	import { Input } from '$hub-ui/ui/input/index.ts';
 	import { Skeleton } from '$hub-ui/ui/skeleton/index.ts';
 	import { createRequestClient, type KeepDrafts, type RequestRow, type RequestState } from './request.client.ts';
-	import { filters, listSearch, replyChanged, requestView, statusNames, targetName, type ReplyDraft } from './list.client.ts';
+	import { filters, listSearch, replyChanged, requestDay, requestView, statusNames, targetName, type ReplyDraft } from './list.client.ts';
 	import RequestListDetail from './RequestListDetail.svelte';
 
 	let { workspace, query, move, keepDrafts }: {
@@ -172,7 +172,7 @@
 										{#if request}
 											<span class="grid justify-items-end gap-0.5 text-right text-xs">
 												<span data-row-status={request.status} class="whitespace-nowrap rounded border bg-background px-1.5 py-0.5">{statusNames[request.status]}</span>
-												<time class="whitespace-nowrap tabular-nums text-muted-foreground" datetime={request.at}>{request.at.slice(5,10).replace('-', '.')}</time>
+												<time class="whitespace-nowrap tabular-nums text-muted-foreground" datetime={request.at}>{requestDay(request.at).slice(5).replace('-', '.')}</time>
 											</span>
 										{/if}
 									</button>

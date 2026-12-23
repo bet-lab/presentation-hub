@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { listSearch, requestView, targetHref, targetName } from './list.client.ts';
+import { listSearch, requestDay, requestView, targetHref, targetName } from './list.client.ts';
 import type { RequestRow } from './request.client.ts';
 import { requestPath, type RequestTargetJson } from './request.wire.ts';
 
@@ -27,6 +27,13 @@ it('덱과 참고에 같은 번호가 있어도 주소로 원래 행만 복원�
 	expect(requestView(rows, '?request=' + id + '&q=intro').ambiguous).toBe(true);
 	expect(requestView([demo], '?request=' + id).selected).toBe(demo);
 	expect(requestView([demo], listSearch('', copy)).selected).toBeUndefined();
+});
+
+it.each([
+	['2026-12-21T23:30:00.000Z', '2026-12-22'], ['2026-12-22T14:59:59Z', '2026-12-22'], ['2026-12-22T15:00:00Z', '2026-12-23'],
+	['2026-12-22T00:30:00+09:00', '2026-12-22']
+])('%s에 남긴 요청은 한국 날짜 %s로 보인다', (at, day) => {
+	expect(requestDay(at)).toBe(day);
 });
 
 it('미완료에는 열림과 진행 중만, 검색에는 답과 정규화한 한글도 들어간다', () => {

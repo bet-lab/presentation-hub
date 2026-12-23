@@ -5,6 +5,10 @@ import { formatReference, type RequestJson, type RequestTargetJson } from './req
 export const statusNames = { open: '열림', doing: '진행 중', done: '완료' };
 export const filters = { all: '전체', active: '미완료', ...statusNames };
 
+const day = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul', dateStyle: 'short' });
+/** 파일의 시각은 UTC라 앞의 열 글자만 쓰면 오전 9시 전에 남긴 요청이 전날로 보인다. 허브의 다른 화면처럼 한국 날짜로 바꾼다. */
+export const requestDay = (at: string) => day.format(new Date(at));
+
 /** row는 편집을 시작할 때의 판이다. 그 뒤 도착한 변경 위에 저장하지 않는다. */
 export type ReplyDraft = { row: RequestRow; status: RequestJson['status']; reply: string; saving: boolean; error: string };
 

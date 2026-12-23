@@ -3,7 +3,7 @@
 	import { resolve } from '$app/paths';
 	import { Button, buttonVariants } from '$hub-ui/ui/button/index.ts';
 	import { Textarea } from '$hub-ui/ui/textarea/index.ts';
-	import { statusNames, targetHref, targetName, type ReplyDraft } from './list.client.ts';
+	import { requestDay, statusNames, targetHref, targetName, type ReplyDraft } from './list.client.ts';
 	import type { RequestClient, RequestRow } from './request.client.ts';
 
 	let { row, client, writable, drafts, close }: {
@@ -58,7 +58,7 @@
 			</h3>
 			{#if row.request}
 				<p class="mt-1 text-xs text-muted-foreground" aria-live="polite">
-					{row.deck ?? '참고'} · {statusNames[row.request.status]} · <time datetime={row.request.at}>{row.request.at.slice(0, 10)}</time>
+					{row.deck ?? '참고'} · {statusNames[row.request.status]} · <time datetime={row.request.at}>{requestDay(row.request.at)}</time>
 				</p>
 			{/if}
 		</div>
