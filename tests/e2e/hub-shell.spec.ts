@@ -1,8 +1,10 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { assetGrid, editorPictures, firstEditorScene } from '../helpers/hub-editing.ts';
+import { hydrated, hydratedNarrow } from '../helpers/hub-screen.ts';
 import { button, DECK, detail, loaded, tabKey, tabTo, tile, TITLE } from '../helpers/library-e2e.ts';
 import { firstGrid, PAPER, row, stage } from '../helpers/theme-e2e.ts';
 
-// 허브 틀(사이드바, 머리줄, 명령 팔레트, 단축키 표, 어두운 모드 단추, 실패 알림). 공유 서버(예제 내용)의 덱·장면·참고·테마 화면을 연다.
+// 허브 틀(사이드바, 머리줄, 명령 팔레트, 단축키 표, 어두운 모드 단추, 실패 알림). 공유 서버의 덱·편집기·장면·참고·애셋·테마 화면을 연다.
 // 이 시험은 내용을 고치지 않는다. 사이드바 너비는 쿠키에, 고른 밝기는 localStorage 에 남으므로 시험마다 새 브라우저 문맥을 쓴다.
 
 const WIDE = { width: 1440, height: 900 };
@@ -13,19 +15,16 @@ const table = (page: Page): Locator => page.getByRole('dialog', { name: '단축�
 const handle = (page: Page): Locator => page.getByRole('separator', { name: '사이드바 너비' });
 const sidebarBox = (page: Page): Locator => page.locator('[data-slot="sidebar-container"]');
 
-/** 페이지를 열고 하이드레이션이 끝날 때까지 기다린다(찾기 단추에 수정자 글자가 붙으면 끝난 것이다) */
+/** 페이지를 열고 하이드레이션이 끝날 때까지 기다린다 */
 async function open(page: Page, path: string): Promise<void> {
 	await page.goto(path);
-	await expect(page.locator('[data-slot="sidebar"] [data-slot="kbd"]').first()).toBeVisible();
+	await hydrated(page);
 }
 
-/**
- * 좁은 화면은 찾기 단추가 시트 안에 있어 보이지 않는다. 서버는 화면 폭을 모르고 붙박이 사이드바를 그리므로(CSS 가 가린다),
- * 그것이 없어지면 하이드레이션이 끝난 것이다
- */
+/** 좁은 화면에서 페이지를 열고 하이드레이션이 끝날 때까지 기다린다 */
 async function openNarrow(page: Page, path: string): Promise<void> {
 	await page.goto(path);
-	await expect(sidebarBox(page)).toHaveCount(0);
+	await hydratedNarrow(page);
 }
 
 /** 문서가 가로로 넘치지 않는다 */
@@ -79,11 +78,12 @@ const visiblePictures = (page: Page): Promise<string[]> =>
 			.map((el) => el.getAttribute('data-picture') ?? '');
 	});
 
-for (const screen of ['decks', 'scenes', 'library', 'themes'] as const) {
+for (const screen of ['decks', 'scenes', 'library', 'themes', 'decks/demo/edit', 'assets'] as const) {
+	const image = screen === 'decks/demo/edit' ? 'editor' : screen;
 	test(`허브 화면 기준 이미지 /${screen} · 1440 밝게·어둡게, 1100, 1920`, async ({ browser, baseURL }, info) => {
 		test.setTimeout(180_000);
 		for (const shot of BASELINE_SHOTS) {
-			await test.step(`${screen}-${shot.name}`, async () => {
+			await test.step(`${image}-${shot.name}`, async () => {
 				const context = await browser.newContext({ baseURL, viewport: shot.viewport, colorScheme: shot.colorScheme });
 				try {
 					const page = await context.newPage();
@@ -102,6 +102,11 @@ for (const screen of ['decks', 'scenes', 'library', 'themes'] as const) {
 						await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'big-number');
 					} else if (screen === 'themes') {
 						await firstGrid(page);
+					} else if (screen === 'decks/demo/edit') {
+						await firstEditorScene(page);
+						await editorPictures(page);
+					} else if (screen === 'assets') {
+						await assetGrid(page);
 					} else {
 						await expect(tile(page, DECK)).toContainText(TITLE);
 						await expect(detail(page)).toHaveCount(0);
@@ -112,7 +117,7 @@ for (const screen of ['decks', 'scenes', 'library', 'themes'] as const) {
 					for (const frame of page.frames()) await frame.evaluate(() => document.fonts.ready.then(() => undefined));
 					// 기준 이미지는 그 이미지를 만든 플랫폼에서만 견준다. 다른 플랫폼에서는 글꼴과 래스터가 달라 이 단언만 건너뛴다
 					if (BASELINE_PLATFORM[info.project.name] !== process.platform) return;
-					await expect(page).toHaveScreenshot(`${screen}-${shot.name}.png`, { animations: 'disabled', caret: 'hide', maxDiffPixelRatio: 0.001 });
+					await expect(page).toHaveScreenshot(`${image}-${shot.name}.png`, { animations: 'disabled', caret: 'hide', maxDiffPixelRatio: 0.001 });
 				} finally {
 					await context.close();
 				}
@@ -125,7 +130,7 @@ test('390px 폭에서 가로로 넘치지 않고 사이드바가 시트로 바�
 	const context = await browser.newContext({ baseURL, viewport: NARROW });
 	try {
 		const page = await context.newPage();
-		for (const path of ['/decks', '/scenes', '/library', '/themes']) {
+		for (const path of ['/decks', '/scenes', '/library', '/themes', '/decks/demo/edit', '/assets']) {
 			// 좁은 화면에서는 붙박이 사이드바가 없다
 			await openNarrow(page, path);
 			if (path === '/library') {
@@ -137,6 +142,18 @@ test('390px 폭에서 가로로 넘치지 않고 사이드바가 시트로 바�
 				await expectNoHorizontalOverflow(page);
 				await button(panel, '크게 보기 닫기').click();
 				await expect(tile(page, DECK)).toBeFocused();
+			} else if (path === '/decks/demo/edit') {
+				await firstEditorScene(page);
+				// 작은 폭에서는 목록이 무대와 속성 아래에 있다. 보일 때 받는 그림까지 확인한다.
+				await page.locator('[data-stop="8"]').scrollIntoViewIfNeeded();
+				await editorPictures(page);
+			} else if (path === '/assets') {
+				await assetGrid(page);
+				await expectNoHorizontalOverflow(page);
+				await button(page, '규칙 90의 반복무늬').click();
+				const panel = page.getByRole('region', { name: /규칙 90의 반복무늬/ });
+				await expect(panel).toBeVisible();
+				await loaded(panel.getByRole('img'));
 			} else if (path === '/themes') {
 				for (const view of ['격자', '나란히']) {
 					await button(page, view).click();
@@ -220,19 +237,28 @@ test('키보드만으로 사이드바 → 페이지 → 동작 → 대화창 열
 
 		// 그림은 초점을 받지 않는다. 꼴 바꾸기 다음은 카드의 제목 링크다
 		await expect(page.locator('iframe')).toHaveCount(0);
-		const title = page.locator('[data-testid="deck-card"][data-deck-id="demo"]').getByRole('link');
+		const card = page.locator('[data-testid="deck-card"][data-deck-id="demo"]');
+		const title = card.getByTestId('deck-edit');
+		const present = card.getByTestId('deck-present');
 		await page.keyboard.press(tabKey(page));
 		await expect(title).toBeFocused();
+		await page.keyboard.press(tabKey(page));
+		await expect(present).toBeFocused();
 		const opened = context.waitForEvent('page');
 		await page.keyboard.press('Enter');
 		const presenter = await opened;
 		// 경로만 견준다. 발표 문서는 뜨자마자 제 자리를 해시에 적는다
 		await presenter.waitForURL((url) => url.pathname === '/decks/demo/present');
+		await expect(presenter.getByRole('heading', { name: '작은 규칙이 무늬가 되기까지' })).toBeVisible();
 		await presenter.close();
 		await expect(page).toHaveURL(/\/decks\?q=/);
+		await expect(present).toBeFocused();
+		await page.keyboard.press(tabKey(page, true));
 		await expect(title).toBeFocused();
-		await page.keyboard.press(tabKey(page));
-		expect(await page.evaluate(() => document.activeElement?.tagName)).not.toBe('IFRAME');
+		await page.keyboard.press('Enter');
+		await expect(page).toHaveURL((url) => url.pathname === '/decks/demo/edit');
+		await firstEditorScene(page);
+		expect(context.pages()).toHaveLength(1);
 	} finally {
 		await context.close();
 	}
@@ -357,18 +383,12 @@ test('⌘K·Ctrl+K 로 명령 팔레트를 열어 페이지와 덱으로 간다'
 		await expect(search).toBeFocused();
 		await page.keyboard.type('작은 규칙');
 		await expect(deck).toHaveAttribute('aria-selected', 'true');
-		const opened = context.waitForEvent('page');
 		await page.keyboard.press('Enter');
-		const presenter = await opened;
-		// 경로만 견준다. 발표 문서는 뜨자마자 제 자리를 해시(#s=…&at=0)에 적어, 새 창이 빨리 뜨면 시험이 주소를 보기 전에 해시가 붙는다
-		await presenter.waitForURL((url) => url.pathname === '/decks/demo/present');
-		expect(new URL(presenter.url()).pathname).toBe('/decks/demo/present');
-		// 허브의 창은 그 자리에 남는다
-		await expect(page).toHaveURL(/\/scenes$/);
+		await expect(page).toHaveURL((url) => url.pathname === '/decks/demo/edit');
 		await expect(palette(page)).toHaveCount(0);
+		await firstEditorScene(page);
+		expect(context.pages()).toHaveLength(1);
 
-		await presenter.close();
-		await page.bringToFront();
 		await page.keyboard.press('ControlOrMeta+k');
 		await expect(search).toBeFocused();
 		await page.keyboard.type('테마');

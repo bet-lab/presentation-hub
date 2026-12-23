@@ -1,0 +1,210 @@
+import { describe, expect, it } from 'vitest';
+import {
+	applyEdit, duplicateDeck, edit, formatDeck, openDeckText, redo, startHistory, undo, validateDeck,
+	type DeckJson, type EditHistory, type EditJson, type SceneMetaJson, type SegmentJson
+} from './index.ts';
+
+const scene: SceneMetaJson = {
+	id: 'board', name: '보드', version: 2, kind: 'continuous', continuable: true,
+	fields: { title: { kind: 'text', label: '제목' } }, anchors: [], beats: [0.3, 0.6, 1], beatDur: 700, variantOf: null
+};
+const scenes = { scenes: [
+	scene, { ...scene, id: 'board--night', version: 3, variantOf: 'board' },
+	{ ...scene, id: 'other', fields: { n: { kind: 'number', label: '수', min: 0, max: 1, step: null } } }
+] } satisfies { scenes: SceneMetaJson[] };
+const first: SegmentJson = {
+	id: 'a', scene: 'board', sceneVersion: 2, seed: 7, props: { title: '원래' },
+	beats: [{ at: 0.3, dur: 200, ease: 'ease', auto: 0, notes: '한 번만' }, { at: 0.6 }],
+	enter: { kind: 'wipe', extra: [null, { a: 1 }] }, part: 'pair', source: '출처'
+};
+const second: SegmentJson = { ...first, id: 'b', range: [0.6, 1], beats: [{ at: 1 }], enter: { kind: 'continue' } };
+const deck: DeckJson = {
+	id: 'deck', v: 1, title: '강', canvas: { w: 1280, h: 720 }, theme: 'day', segments: [first, second]
+};
+const clip = { deckId: deck.id, segments: [first] };
+const operations: EditJson[] = [
+	{ kind: 'insert', index: 2, id: 'c', scene: 'board', seed: 0xffffffff, props: { title: '미리보기' } },
+	{ kind: 'move', id: 'b', index: 0 },
+	{ kind: 'duplicate', index: 0, ids: ['copy'], parts: [], clip },
+	{ kind: 'remove', id: 'a' },
+	{ kind: 'split', id: 'a', at: 0.3, newId: 'c' },
+	{ kind: 'unlinkPart', id: 'b' },
+	{ kind: 'setProps', id: 'a', props: { title: '다른' } },
+	{ kind: 'swapScene', id: 'b', scene: 'board--night' },
+	{ kind: 'setBeats', id: 'b', beats: [{ at: 0.8, dur: 50, ease: 'ease', auto: 400, notes: '한 박자' }] },
+	{ kind: 'setRange', id: 'a', range: [0.1, 0.6] },
+	{ kind: 'setEnter', id: 'b', enter: { kind: 'morph', dur: 0, params: { size: 2 } } },
+	{ kind: 'setNotes', id: 'a', notes: '구간 노트' },
+	{ kind: 'setFrame', id: 'b', source: null, pageFrame: false },
+	{ kind: 'setDeck', title: '밤', canvas: { w: 1280, h: 800 }, theme: 'night', pageFrame: true }
+];
+
+const isSuccess = <T extends { ok: boolean }>(value: T): value is T & { ok: true } => value.ok;
+const accept = <T extends { ok: true } | { ok: false; errors: unknown }>(result: T) => {
+	if (!isSuccess(result)) throw new Error(JSON.stringify(result));
+	return result;
+};
+
+describe('한 동작의 적용과 역연산', () => {
+	for (const op of operations) {
+		it(`${op.kind}은 입력을 보존하고 역연산의 역연산으로 같은 바이트를 만든다`, () => {
+			const before = structuredClone({ deck, op });
+			const applied = accept(applyEdit(deck, op, scenes));
+			expect({ deck, op }).toStrictEqual(before);
+			expect(applied.deck).not.toEqual(deck);
+			expect(applyEdit(deck, op, scenes)).toEqual(applied);
+			const rolled = accept(applyEdit(applied.deck, applied.inverse, scenes));
+			expect(rolled.deck).toStrictEqual(deck);
+			expect(formatDeck(rolled.deck)).toBe(formatDeck(deck));
+			const replay = accept(applyEdit(rolled.deck, rolled.inverse, scenes));
+			expect(formatDeck(replay.deck)).toBe(formatDeck(applied.deck));
+			const history = accept(edit(startHistory(deck), op, scenes)).history;
+			expect(history.past).toHaveLength(1);
+			const restored = accept(undo(history, scenes)).history;
+			expect(restored.deck).toStrictEqual(deck);
+			expect(accept(redo(restored, scenes)).history).toStrictEqual(history);
+		});
+	}
+
+	it('새 구간은 기본 멈춤점·미리보기 내용·새 씨앗을 쓰고 이동하면 진입 전환도 따라간다', () => {
+		const added = accept(applyEdit(deck, {
+			kind: 'insert', index: 1, id: 'c', scene: 'board', seed: 22, props: { title: '한강' }
+		}, scenes));
+		expect(added.deck.segments[1]).toEqual({
+			id: 'c', scene: 'board', sceneVersion: 2, seed: 22, props: { title: '한강' }, beats: [{ at: 0.3 }, { at: 0.6 }, { at: 1 }]
+		});
+		const moved = accept(applyEdit(added.deck, { kind: 'move', id: 'a', index: 2 }, scenes));
+		expect(moved.deck.segments).toEqual([added.deck.segments[1], second, first]);
+	});
+
+	it('선택 값 삭제와 구간 노트는 멈춤점의 시간·노트에 손대지 않는다', () => {
+		const state = { ...deck, pageFrame: true, segments: [{ ...first, notes: '원래', pageFrame: false as const }, second] };
+		const edits: EditJson[] = [
+			{ kind: 'setRange', id: 'b', range: null }, { kind: 'setEnter', id: 'b', enter: null },
+			{ kind: 'setDeck', pageFrame: null }, { kind: 'setNotes', id: 'a', notes: null },
+			{ kind: 'setFrame', id: 'a', pageFrame: null, source: null }
+		];
+		let history = startHistory(state);
+		for (const op of edits) history = accept(edit(history, op, scenes)).history;
+		expect(history.deck).not.toHaveProperty('pageFrame');
+		const [a, b] = history.deck.segments;
+		for (const name of ['notes', 'source', 'pageFrame']) expect(a).not.toHaveProperty(name);
+		for (const name of ['source', 'range', 'enter']) expect(b).not.toHaveProperty(name);
+		expect(a?.beats).toStrictEqual(first.beats);
+		for (let i = 0; i < edits.length; i++) history = accept(undo(history, scenes)).history;
+		expect(history.deck).toStrictEqual(state);
+	});
+
+	it('덱을 다시 복제해도 직전 원본을 가리키고 중첩 값도 원본과 분리한다', () => {
+		const original = { ...deck, derivedFrom: 'older' };
+		const copy = accept(duplicateDeck(original, 'copy', scenes));
+		expect(copy.deck).toEqual({ ...deck, id: 'copy', derivedFrom: deck.id });
+		expect(copy.deck.segments[0]?.props).not.toBe(first.props);
+		expect(duplicateDeck(deck, deck.id, scenes).ok).toBe(false);
+		expect(duplicateDeck(deck, '../bad', scenes).ok).toBe(false);
+	});
+});
+
+describe('거절과 이력', () => {
+	const rejected: [EditJson, string][] = [
+		[{ kind: 'insert', index: 0, id: 'a', scene: 'board', seed: 1, props: first.props }, '/segments/1/id'],
+		[{ kind: 'move', id: 'a', index: 2 }, '/index'],
+		[{ kind: 'duplicate', index: 0, clip, ids: ['a'], parts: [] }, '/ids'],
+		[{ kind: 'remove', id: 'gone' }, '/id'],
+		[{ kind: 'split', id: 'a', at: 0.5, newId: 'c' }, '/segments/0/beats'],
+		[{ kind: 'unlinkPart', id: 'gone' }, '/id'],
+		[{ kind: 'setProps', id: 'a', props: { title: 2 } }, '/segments/0/props/title'],
+		[{ kind: 'swapScene', id: 'a', scene: 'other' }, '/segments/0/props/n'],
+		[{ kind: 'setBeats', id: 'b', beats: [{ at: 0.6 }] }, '/segments/1/beats/0'],
+		[{ kind: 'setRange', id: 'a', range: [0, 0.5] }, '/segments/0/beats/1'],
+		[{ kind: 'setEnter', id: 'a', enter: { kind: 'cut', dur: 1 } }, '/segments/0/enter/dur'],
+		[{ kind: 'setNotes', id: 'gone', notes: null }, '/id'],
+		[{ kind: 'setFrame', id: 'b', source: '  ' }, '/segments/0/source'],
+		[{ kind: 'setDeck', title: '  ' }, '/title']
+	];
+	for (const [op, path] of rejected) {
+		it(`${op.kind} 거절은 오류 자리를 알리고 다시 할 이력까지 지킨다`, () => {
+			const state = accept(edit(startHistory(deck), { kind: 'remove', id: 'b' }, scenes)).history;
+			const history = accept(undo(state, scenes)).history;
+			const copy = structuredClone(history);
+			const result = edit(history, op, scenes);
+			expect(result).toMatchObject({ ok: false, errors: expect.arrayContaining([expect.objectContaining({ path })]) });
+			expect(history).toStrictEqual(copy);
+			expect(accept(redo(history, scenes)).history).toEqual(state);
+		});
+	}
+
+	it('같은 판에서 출발한 두 명령의 늦은 역연산은 서로의 결과를 덮지 않는다', () => {
+		const a = accept(applyEdit(deck, { kind: 'remove', id: 'a' }, scenes));
+		const b = accept(applyEdit(deck, { kind: 'setNotes', id: 'a', notes: '새 내용' }, scenes));
+		const current = structuredClone(b.deck);
+		expect(applyEdit(b.deck, a.inverse, scenes)).toMatchObject({ ok: false, errors: [{ rule: 'stale-inverse' }] });
+		expect(b.deck).toStrictEqual(current);
+		const reopened = accept(openDeckText({ id: deck.id, text: formatDeck(b.deck) }, scenes));
+		expect(accept(applyEdit(reopened.deck, b.inverse, scenes)).deck).toStrictEqual(deck);
+		expect(applyEdit(a.deck, { kind: 'setNotes', id: 'a', notes: '늦은 입력' }, scenes))
+			.toMatchObject({ ok: false, errors: [{ rule: 'segment-not-found' }] });
+	});
+
+	it('뒤늦게 바뀐 입력 값이 이력에 남은 값까지 바꾸지 않는다', () => {
+		const props = { title: '확정' };
+		const original = structuredClone(deck);
+		const state = accept(edit(startHistory(original), { kind: 'setProps', id: 'a', props }, scenes)).history;
+		const source = original.segments[0];
+		if (!source) throw new Error('첫 구간이 없다');
+		source.props['title'] = '이전 초안 수정';
+		props.title = '다음 입력';
+		expect(state.deck.segments[0]?.props).toEqual({ title: '확정' });
+		expect(accept(undo(state, scenes)).history.deck).toStrictEqual(deck);
+	});
+
+	it('되돌린 뒤 새 연산을 확정할 때만 미래를 비운다', () => {
+		const start = startHistory(deck);
+		expect(undo(start, scenes).ok).toBe(false);
+		const next = accept(edit(start, { kind: 'remove', id: 'b' }, scenes)).history;
+		const previous = accept(undo(next, scenes)).history;
+		const branch = accept(edit(previous, { kind: 'setDeck', title: '갈래' }, scenes)).history;
+		expect(redo(branch, scenes).ok).toBe(false);
+		expect(previous.future).toHaveLength(1);
+	});
+
+	it('잘못된 멈춤점 순서·시간, 무한대와 장면 누락을 구별한다', () => {
+		for (const beats of [[{ at: 0.5 }, { at: 0.5 }], [{ at: 0.5, auto: -1 }], [{ at: Number.NaN }]]) {
+			expect(applyEdit(deck, { kind: 'setBeats', id: 'a', beats }, scenes).ok).toBe(false);
+		}
+		const missing = { ...first, id: 'gone', scene: 'gone', props: JSON.parse('{"__proto__":{"flag":1},"v":null}') };
+		const mixed = { ...deck, segments: [first, missing] };
+		const applied = accept(applyEdit(mixed, { kind: 'setNotes', id: 'a', notes: '수정' }, scenes));
+		expect(applied.warnings.map((warning) => warning.rule)).toEqual(['unknown-scene']);
+		const read = accept(openDeckText({ id: deck.id, text: formatDeck(applied.deck) }, scenes));
+		expect(read.deck.segments[1]).toStrictEqual(missing);
+		expect(validateDeck({ ...mixed, segments: [{ ...missing, props: { n: Infinity } }] }, { id: deck.id, scenes }).ok).toBe(false);
+	});
+});
+
+it('서로 다른 덱 길이와 위치에서 연속 이동을 전부 되돌리고 다시 하면 매 단계의 바이트가 같다', () => {
+	for (let size = 1; size <= 7; size++) {
+		const segments = Array.from({ length: size }, (_, index) => ({ ...first, id: String(index), seed: index }));
+		let state: EditHistory = startHistory({ ...deck, segments });
+		const snapshots = [formatDeck(state.deck)];
+		for (let from = 0; from < size; from++) {
+			for (let to = 0; to < size; to++) {
+				const order = state.deck.segments.slice();
+				const [moving] = order.splice(from, 1);
+				if (!moving) throw new Error('이동할 구간이 없다');
+				order.splice(to, 0, moving);
+				state = accept(edit(state, { kind: 'move', id: moving.id, index: to }, scenes)).history;
+				expect(state.deck.segments).toEqual(order);
+				snapshots.push(formatDeck(state.deck));
+			}
+		}
+		for (const before of snapshots.slice(0, -1).reverse()) {
+			state = accept(undo(state, scenes)).history;
+			expect(formatDeck(state.deck)).toBe(before);
+		}
+		for (const after of snapshots.slice(1)) {
+			state = accept(redo(state, scenes)).history;
+			expect(formatDeck(state.deck)).toBe(after);
+		}
+	}
+});

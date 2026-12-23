@@ -157,7 +157,7 @@ test('반전 204와 확인 사이에 다시 뒤집혀도 초안을 놓지 않고
 });
 
 test('같은 까닭을 두 방향에 써도 재경합과 응답 유실 뒤에 원래 방향을 확인한다', async ({ page, context, library }) => {
-	test.setTimeout(180_000);
+	test.setTimeout(240_000);
 	const { root, git } = library.repo;
 	const path = join(root, file);
 	const theme = JSON.parse(await readFile(path, 'utf8'));

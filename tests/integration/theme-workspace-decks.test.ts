@@ -30,7 +30,7 @@ async function listen(base: string, live = false) {
 	return events;
 }
 
-it('각 소유자의 덱만 변경하면 해당 공간에 decks를 한 번 보낸다. CSS 변경만 세대를 바꾼다', async () => {
+it('각 소유자의 덱만 변경하면 해당 공간에만 decks를 보낸다. 실험은 저장한 커밋도 알리고, CSS 변경만 세대를 바꾼다', async () => {
 	const repo = await contentRepo();
 	onTestFinished(repo.cleanup);
 	const home = dirname(repo.root);
@@ -52,7 +52,10 @@ it('각 소유자의 덱만 변경하면 해당 공간에 decks를 한 번 보�
 	expect((await fetch(hub.url + '/decks.json')).status, hub.output()).toBe(200);
 	const live = await listen(hub.url, true);
 	const path = 'decks/pages/deck.json';
-	const expected = [{ event: 'decks', data: { revision: expect.any(String) } }];
+	const notice = { event: 'decks', data: { revision: expect.any(String) } };
+	// 목록과 그림은 파일이 바뀔 때, HEAD를 읽는 편집기는 실험 저장이 커밋될 때 갱신한다.
+	const saved = { event: 'decks', data: { ...notice.data, saved: true } };
+	const expected = (name: string) => name === 'paper' ? [notice, saved] : [notice];
 	const streams = new Map<string, Awaited<ReturnType<typeof listen>>>();
 	const roots = { direct, paper: repo.root + '.workspaces/paper', managed: managed.root };
 	for (const name of Object.keys(roots)) {
@@ -81,7 +84,7 @@ it('각 소유자의 덱만 변경하면 해당 공간에 decks를 한 번 보�
 			await writeFile(join(root, path + '.part'), bytes);
 			await rename(join(root, path + '.part'), join(root, path));
 		}
-		await expect.poll(() => streams.get(name)?.(), { timeout: 10_000 }).toEqual(expected);
+		await expect.poll(() => streams.get(name)?.(), { timeout: 10_000 }).toEqual(expected(name));
 		const after = await stops();
 		expect(after.generation).toBe(before.generation);
 		expect(after.input).not.toBe(before.input);
@@ -93,9 +96,9 @@ it('각 소유자의 덱만 변경하면 해당 공간에 decks를 한 번 보�
 	const css = join(direct, 'themes/paper-register/theme.css');
 	await writeFile(css, (await readFile(css, 'utf8')) + '\n/* 덱 감시 대조 */\n');
 	await expect.poll(() => streams.get('direct')?.(), { timeout: 30_000 }).toEqual([
-		...expected, { event: 'build', data: expect.objectContaining({ ok: true }) }
+		...expected('direct'), { event: 'build', data: expect.objectContaining({ ok: true }) }
 	]);
-	expect(streams.get('paper')?.()).toEqual(expected);
-	expect(streams.get('managed')?.()).toEqual(expected);
+	expect(streams.get('paper')?.()).toEqual(expected('paper'));
+	expect(streams.get('managed')?.()).toEqual(expected('managed'));
 	expect(live()).toEqual([]);
 }, 120_000);

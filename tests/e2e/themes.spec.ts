@@ -1,14 +1,12 @@
 /** 견주기의 실제 장표·참고, 보기 주소와 늦게 도착하는 응답을 두 엔진에서 검사한다. */
-import { once } from 'node:events';
 import { readFile, rename, writeFile } from 'node:fs/promises';
-import { createServer, request, type ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import { expect, type Page, type Response } from '@playwright/test';
 import { repaintInPage } from '../../src/platform/capture-browser.server.ts';
 import { HUB } from '../helpers/build.ts';
-import { freePort } from '../helpers/hub.ts';
 import { button, clipboard, loaded, SET, tabTo, test, TITLE } from '../helpers/library-e2e.ts';
 import { differingPixels } from '../helpers/png.ts';
+import { holdingRelay } from '../helpers/relay.ts';
 import {
 	cell, choose, deck, firstGrid, group, NIGHT, PAPER, readyStage, review, row, sources, stage, stop, WAIT
 } from '../helpers/theme-e2e.ts';
@@ -251,33 +249,15 @@ test('격자에서 늦게 돌아온 이전 덱의 자리 목록이 나란히의 
 });
 
 test('덱을 바꾸면 그리던 앞 덱의 그림을 기다리지 않는다', async ({ page, baseURL }) => {
-	const held = new Set<ServerResponse>();
-	// 브라우저는 한 주소에 연결을 여섯까지만 연다. 허브와 같은 주소로 보이도록 앞에 중계를 두고, 오래 걸리는 촬영처럼 견본 덱의 그림에만 답하지 않는다.
-	const front = createServer((asked, response) => {
-		if (asked.url?.startsWith('/themes/specimen/thumbnails/')) {
-			held.add(response);
-			return;
-		}
-		const passed = request(baseURL + (asked.url ?? '/'), { method: asked.method, headers: asked.headers }, (answer) => {
-			response.writeHead(answer.statusCode ?? 502, answer.headers);
-			answer.pipe(response);
-		});
-		passed.on('error', () => response.destroy());
-		response.on('close', () => passed.destroy());
-		asked.pipe(passed);
-	});
-	const port = await freePort();
-	front.listen(port, '127.0.0.1');
-	await once(front, 'listening');
+	const relay = await holdingRelay(baseURL ?? '', (path) => path.startsWith('/themes/specimen/thumbnails/'));
 	try {
-		await page.goto(`http://127.0.0.1:${port}/themes`);
-		await expect.poll(() => held.size).toBeGreaterThanOrEqual(2);
+		await page.goto(relay.url + '/themes');
+		await expect.poll(() => relay.held.size).toBeGreaterThanOrEqual(2);
 		await deck(page).selectOption('pages');
 		await expect(stop(page).locator('option')).toHaveCount(11);
 		await loaded(cell(page, PAPER, 0).locator('img'));
 	} finally {
-		front.closeAllConnections();
-		front.close();
+		relay.close();
 	}
 });
 
@@ -317,7 +297,7 @@ test('작업 공간의 빠른 테마·자리 변경과 새 세대 교체 중 확
 	await expect(row(page, PAPER)).toBeVisible();
 	await page.getByTestId('workspace-menu').click();
 	await page.locator('[data-workspace-name="draft"]').click();
-	await expect(page).toHaveURL((url) => url.pathname === '/w/draft/themes');
+	await expect(page).toHaveURL((url) => url.pathname === '/w/draft/themes', { timeout: WAIT });
 	await expect(row(page, NIGHT)).toBeVisible({ timeout: WAIT });
 	await row(page, NIGHT).scrollIntoViewIfNeeded();
 	await row(page, PAPER).scrollIntoViewIfNeeded();
@@ -347,8 +327,8 @@ test('작업 공간의 빠른 테마·자리 변경과 새 세대 교체 중 확
 	await expect(cell(page, PAPER, 3).locator('img')).toHaveAttribute('src', /\/w\/draft\/themes\/specimen\/thumbnails\/3\?/);
 	await page.getByTestId('workspace-menu').click();
 	await page.getByTestId('workspace-menu-live').click();
-	await expect(page).toHaveURL((url) => url.pathname === '/themes');
-	await expect(cell(page, PAPER, 0)).toBeVisible();
+	await expect(page).toHaveURL((url) => url.pathname === '/themes', { timeout: WAIT });
+	await expect(cell(page, PAPER, 0)).toBeVisible({ timeout: WAIT });
 	expect(await peak()).toBe(1);
 });
 

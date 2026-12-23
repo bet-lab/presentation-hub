@@ -9,7 +9,7 @@ import { bindCheckout, readHead } from './checkout.server.ts';
 import { commandRepositoryId } from './command-checkout.server.ts';
 import type { ExperimentCommandJson, ExperimentCommandResponseJson } from './command-experiment.wire.ts';
 import { readCatalogFiles } from './committed-files.server.ts';
-import type { LibraryPorts, ThemePorts } from './ports.ts';
+import type { DeckSavePorts, LibraryPorts, ThemePorts } from './ports.ts';
 import type { LandCommandJson } from './command.wire.ts';
 import { unfinished } from './experiment-media-files.server.ts';
 import { mediaPending, runExperimentMedia, type MediaCommand, type ExperimentMediaPorts } from './experiment-media.server.ts';
@@ -82,7 +82,7 @@ function catchupResult(report: CatchupReport) {
 
 export function createExperimentService(
 	hubRoot: string, writer: WriterPorts, ports: ExperimentPorts, schedule: Schedule, cleanupHeld: () => readonly string[],
-	library?: Pick<LibraryPorts, 'workspaceChanged'>
+	library?: Pick<LibraryPorts, 'workspaceChanged'>, decks?: Pick<DeckSavePorts, 'workspaceChanged' | 'workspaceSaved'>
 ) {
 	const owner = createExperimentOwner(hubRoot, {
 		readCheckout: writer.readCheckout,
@@ -117,8 +117,12 @@ export function createExperimentService(
 		if (!saved.problem) {
 			failures.delete(tree.name);
 			logged.delete(tree.name);
-			if (saved.head !== before && saved.paths.some((path) =>
-				path.startsWith('library/') || /^themes\/[^/]+\/theme\.json$/.test(path))) library?.workspaceChanged(tree.name);
+			if (saved.head !== before) {
+				if (saved.paths.some((path) => path.startsWith('library/') || /^themes\/[^/]+\/theme\.json$/.test(path))) {
+					library?.workspaceChanged(tree.name);
+				}
+				if (saved.paths.some((path) => /^decks\/[^/]+\/deck\.json$/.test(path))) decks?.workspaceSaved(tree.name);
+			}
 		}
 		return saved;
 	}
@@ -277,10 +281,26 @@ export function createExperimentService(
 		const tree = await owner.take(live, name, 'files');
 		if ('message' in tree) return reject('experiment', tree.message);
 		await track(tree);
-		if (previous && !('message' in previous) && previous.owner === 'hub') library?.workspaceChanged(name);
+		if (previous && !('message' in previous) && previous.owner === 'hub') {
+			library?.workspaceChanged(name);
+			decks?.workspaceChanged(name);
+		}
 		const report = catchupActive(tree) ? await inspectCatchup(tree) : null;
 		if (report?.problem) return catchupResult(report);
 		return status(tree, report, false);
+	}
+
+	/** 브라우저와 명령 모두 같은 두 부모를 빌드 중지와 복구에 사용한다. */
+	async function catchup(tree: ManagedExperiment, commit: string, theirs: string) {
+		const site = await bindCheckout(tree);
+		return whilePaused(tree, () => startCatchup(tree, commit, theirs), {
+			root: tree.root, commit,
+			valid: async () => {
+				if ((await readHead(site)).text !== commit) return false;
+				const record = readRecord(site);
+				return record?.step === 'edit' && record.ours === commit && record.theirs === theirs;
+			}
+		});
 	}
 
 	async function apply(
@@ -326,15 +346,7 @@ export function createExperimentService(
 		if (command.action === 'save') return reply({ state: 'updated', commit, active: false, unresolved: [] });
 		if (command.action === 'catchup') {
 			const theirs = await headOf(live);
-			const site = await bindCheckout(tree);
-			return catchupResult(await whilePaused(tree, () => startCatchup(tree, commit, theirs), {
-				root: tree.root, commit,
-				valid: async () => {
-					if ((await readHead(site)).text !== commit) return false;
-					const record = readRecord(site);
-					return record?.step === 'edit' && record.ours === commit && record.theirs === theirs;
-				}
-			}));
+			return catchupResult(await catchup(tree, commit, theirs));
 		}
 		const input = command.action === 'shot'
 			? { action: command.action, deck: command.deck, stop: command.stop }
@@ -383,6 +395,6 @@ export function createExperimentService(
 
 	return {
 		start, apply, prepareLand, media, conflict, byName: owner.byName, createShared: owner.createShared,
-		recover, pause, track, forget, close: watch.close
+		take: owner.take, catchup, whilePaused, recover, pause, track, forget, close: watch.close
 	};
 }

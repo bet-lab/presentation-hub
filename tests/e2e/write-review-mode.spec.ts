@@ -1,9 +1,9 @@
 import { chmod, mkdir, readFile, stat, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import { cleanAll } from '../helpers/clean-all.ts';
 import { contentRepo } from '../helpers/content-repo.ts';
+import { axe } from '../helpers/hub-screen.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
 
 const endpoint = '/api/hub/write-review';
@@ -102,10 +102,10 @@ test('실제 라이브 GET과 화면에서 본문과 실행 권한을 대조하�
 				await expect(page.locator('html')).toHaveClass(colorScheme === 'dark' ? /\bdark\b/ : /^(?!.*\bdark\b)/);
 				const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
 				expect(overflow).toBe(0);
-				const axe = await new AxeBuilder({ page }).include('section[id$="-files"]').options({ iframes: false }).analyze();
-				const serious = axe.violations.filter(({ impact }) => impact === 'critical' || impact === 'serious');
+				const violations = await axe(page, 'section[id$="-files"]');
+				const serious = violations.filter(({ impact }) => impact === 'critical' || impact === 'serious');
 				await info.attach(`axe-${viewport.width}-${colorScheme}.json`, {
-					body: JSON.stringify(axe.violations), contentType: 'application/json'
+					body: JSON.stringify(violations), contentType: 'application/json'
 				});
 				expect(serious).toEqual([]);
 			}

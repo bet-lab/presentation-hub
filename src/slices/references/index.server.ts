@@ -6,3 +6,5 @@ export { collectEffect, type EffectCollection } from './effect.server.ts';
 export { changeItem, decodeLibraryJson, readReferences, withMediaUses } from './catalog.client.ts';
 export { collectCanvas, checkCanvases, serveCanvas } from './canvas.server.ts';
 export { planReferenceImport, type ReferenceImportOptions } from './import.server.ts';
+export { extractAsset } from './asset.server.ts';
+export { assetUsage, readAssetRequest } from './asset.wire.ts';

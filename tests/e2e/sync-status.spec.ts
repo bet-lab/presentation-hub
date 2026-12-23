@@ -1,5 +1,5 @@
-import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
+import { axe } from '../helpers/hub-screen.ts';
 
 const ENDPOINT = '**/api/hub/sync';
 const WRITE_REVIEW = '**/api/hub/write-review';
@@ -139,8 +139,7 @@ test('기록 탭을 키보드로 옮겨 다니고 긴 상대 이름을 폭 안�
 		const cell = node.closest('td');
 		return cell ? cell.scrollWidth - cell.clientWidth : -1;
 	})).toBe(0);
-	const axe = await new AxeBuilder({ page }).options({ iframes: false }).analyze();
-	expect(axe.violations.filter(({ impact }) => impact === 'critical' || impact === 'serious')).toEqual([]);
+	expect((await axe(page)).filter(({ impact }) => impact === 'critical' || impact === 'serious')).toEqual([]);
 
 	await history.focus();
 	await history.press('ArrowLeft');

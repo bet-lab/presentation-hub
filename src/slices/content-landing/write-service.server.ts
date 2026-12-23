@@ -17,9 +17,13 @@ import { createSyncSchedule, type SyncSchedule } from './sync-schedule.server.ts
 import { createSyncStatus } from './sync-status.server.ts';
 import { transferBlocked, transferDisabled, transferInTurn, transferRequest, transferUnknown, type SyncOptions } from './transfer-service.server.ts';
 import { collectInTurn, collectRequest, type VerifyReferenceMedia } from './collect-service.server.ts';
+import { createBrowserExperiments } from './browser-experiment.server.ts';
+import { createResourceAccess } from './resource-access.server.ts';
+import { createAssetService, type AssetPorts } from './asset-service.server.ts';
+import { createDeckService } from './deck-service.server.ts';
 import { createLibraryService } from './library-service.server.ts';
 import { rejectedThemeReview } from './theme-service.server.ts';
-import type { LibraryPorts, ValidateWrite, WritePorts as BaseWritePorts } from './ports.ts';
+import type { DeckSavePorts, LibraryPorts, ValidateWrite, WritePorts as BaseWritePorts } from './ports.ts';
 import { bindWriter, prepareWriter, recheckWriter, writerRefusal, type WriterCheckout } from './writer-guard.server.ts';
 import { openWriteTransaction, type WriteTransaction } from './transaction.server.ts';
 import type { WriteReport } from './write.wire.ts';
@@ -37,6 +41,8 @@ export type WritePorts<C extends { commit: string } = { commit: string }> = Base
 	experiments?: ExperimentPorts;
 	sync?: SyncOptions;
 	library?: LibraryPorts;
+	decks?: DeckSavePorts;
+	assets?: AssetPorts;
 	verifyReferenceMedia?: VerifyReferenceMedia;
 	cleanup?: CleanupOptions;
 };
@@ -115,7 +121,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 			if (!signal.aborted) throw new Error('자동 저장을 마치지 못했습니다.');
 		};
 		return authorized((_, writer) => save(writer), failed, failed, signal);
-	}, () => cleanup?.held() ?? [], ports.library);
+	}, () => cleanup?.held() ?? [], ports.library, ports.decks);
 	let history: SyncHistory | undefined;
 	let firstBuild = ports.firstBuild;
 	let schedule: SyncSchedule;
@@ -395,23 +401,40 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		});
 	};
 
-	const { library, themes } = createLibraryService({
-		ports: ports.library, openingWriter, contentRoot: roots.contentRoot, localOrigin: options.localOrigin,
-		interrupted: landing.interrupted,
-		inspectWriter: async () => {
-			const opened = await openingWriter;
-			if (!opened) return { message: disabledMessage };
-			// 조회는 시작 때 받은 권한만 다시 확인한다. 훅과 표시를 설치하거나 복구하지 않는다.
-			try {
-				await recheckWriter(opened.site);
-				return opened.writer;
-			} catch {
-				return { message: disabledMessage };
-			}
-		},
+	/** 조회는 시작 때 받은 권한만 다시 확인한다. 훅과 표시를 설치하거나 복구하지 않는다. */
+	const inspectWriter = async () => {
+		const opened = await openingWriter;
+		if (!opened) return { message: disabledMessage };
+		try {
+			await recheckWriter(opened.site);
+			return opened.writer;
+		} catch {
+			return { message: disabledMessage };
+		}
+	};
+
+	const browserExperiments = createBrowserExperiments({
+		openingWriter, experiments, localOrigin: options.localOrigin, library: ports.library, remote: ports.sync?.remote ?? null,
+		inspectWriter, interrupted: landing.interrupted,
+		authorize: (apply) => authorized(apply, () => readOnly('이 작업 공간은 읽기 전용입니다.'), uncertain),
+		storage: (live) => separateStorage(live, roots, ports.cleanup),
+		land: (tx, live, branch, commit, expected) => landing.apply({ branch }, live, tx, async () => ({ commit }), expected),
+		changed: (name) => {
+			ports.library?.workspaceChanged(name);
+			ports.decks?.workspaceChanged(name);
+		}
+	});
+
+	const access = createResourceAccess({
+		openingWriter, contentRoot: roots.contentRoot, localOrigin: options.localOrigin,
+		listWorkspaces: ports.listWorkspaces,
+		inspectWriter, interrupted: landing.interrupted,
 		byName: experiments?.byName, authorize: (apply) => authorized(apply, readOnly, uncertain),
 		validate, complete: (before, report, name) => name === undefined ? saved(before, report) : completed(report)
 	});
+	const { library, themes } = createLibraryService(access, ports.library, ports.assets);
+	const assets = createAssetService(access, ports.library, ports.assets);
+	const decks = createDeckService(access, ports.decks);
 
 	const close = async () => {
 		await ready;
@@ -421,5 +444,5 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		await ready;
 		return cleanup ? cleanup.runOnce() : 'skipped' as const;
 	};
-	return { ready, review, library, themes, testResource, commandVersion, land, experiment, transfer, collect, drop, sync, cleanupOnce, startPublication, close };
+	return { ready, review, library, themes, decks, assets, testResource, commandVersion, land, experiment, browserExperiments, transfer, collect, drop, sync, cleanupOnce, startPublication, close };
 }

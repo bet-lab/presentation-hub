@@ -1,6 +1,6 @@
 /** GET·조건부 편집·고정한 커밋·작업 폴더가 같은 항목과 묶음 검사를 사용한다. */
 import { themeIssues, type ReferenceBase } from '../slices/content-landing/index.server.ts';
-import { listDeckMedia } from '../slices/deck-catalog/index.server.ts';
+import { listDeckMedia } from './decks.server.ts';
 import { checkContentMedia, type ReadCheckout } from '../slices/media/index.server.ts';
 import { checkReference } from '../slices/requests/index.ts';
 import {

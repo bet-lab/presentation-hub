@@ -1,0 +1,113 @@
+/** 공개 가능한 덱과 첨부 파일만 넣은 일회용 Git 저장소에서 빌드한 허브를 실행한다. */
+import { copyFile, mkdir, writeFile } from 'node:fs/promises';
+import { devNull } from 'node:os';
+import { dirname, join } from 'node:path';
+import { webkit } from 'playwright';
+import { expect, test as base, type Page } from '@playwright/test';
+import type { DeckJson, SegmentJson } from '../../src/slices/deck-editing/index.ts';
+import { HUB, tempDir } from '../helpers/build.ts';
+import { gitIn } from '../helpers/content-repo.ts';
+import { startHub } from '../helpers/hub.ts';
+
+export const first: SegmentJson = { id: 'a', scene: 'title', sceneVersion: 1, seed: 11, props: { title: '처음' }, beats: [] };
+export const second: SegmentJson = {
+	...first, id: 'b', seed: 22, props: { title: '가운데' }, enter: { kind: 'fade' }, notes: '옮겨도 남을 글'
+};
+export const missing: SegmentJson = {
+	...first, id: 'c', scene: 'lost-scene', seed: 33, props: { title: '마지막', items: [1, 2] }
+};
+export const book: DeckJson = {
+	v: 1, id: 'book', title: '책', canvas: { w: 1280, h: 720 }, theme: 'default', segments: [first, second, missing]
+};
+export const article: DeckJson = {
+	...book, id: 'article', title: '글', segments: [{ ...first, id: 'opening', seed: 44, props: { title: '글의 시작' } }]
+};
+
+const format = (deck: DeckJson) => JSON.stringify(deck, null, 2) + '\n';
+type Site = { url: string; git: ReturnType<typeof gitIn> };
+
+export const test = base.extend<{ site: Site }>({
+	site: async ({ browserName }, use) => {
+		const { dir, cleanup } = await tempDir('ph-editor-list-');
+		try {
+			const root = join(dir, 'live');
+			for (const deck of [book, article]) {
+				const folder = join(root, 'decks', deck.id);
+				await mkdir(folder, { recursive: true });
+				await writeFile(join(folder, 'deck.json'), format(deck));
+			}
+			await writeFile(join(root, 'decks/book/notes.txt'), '부록');
+			for (const file of ['package.json', 'pnpm-lock.yaml']) {
+				await copyFile(join(HUB, 'examples/content', file), join(root, file));
+			}
+			await writeFile(join(root, '.gitignore'), 'node_modules/\n.hub/\n.agents/skills/\n.claude/skills/\n');
+			const git = gitIn(root);
+			await git('init', '-q', '-b', 'main');
+			await git('add', '-A');
+			await git('commit', '-qm', '책과 글');
+			const hub = await startHub({
+				content: root,
+				env: {
+					HOME: dir, XDG_CONFIG_HOME: dir, GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: '1',
+					PLAYWRIGHT_BROWSERS_PATH: dirname(dirname(webkit.executablePath())), HUB_CAPTURE_ENGINE: browserName,
+					HUB_AUTOSAVE_MS: '120000', pnpm_config_offline: 'true'
+				}
+			});
+			try {
+				await use({ url: hub.url, git });
+			} finally {
+				if (test.info().status !== test.info().expectedStatus) await test.info().attach('hub.log', { body: hub.output() });
+				await hub.close();
+			}
+		} finally {
+			await cleanup();
+		}
+	}
+});
+
+export const heading = (page: Page, id: string) => page.locator('[data-segment-id="' + id + '"]');
+export const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
+
+/** 화면의 제목 순서를 구간 id로 읽어 같은 제목의 복제본도 구별한다. */
+export async function order(page: Page, segments: SegmentJson[]) {
+	await expect.poll(() => page.locator('[data-segment-id]').evaluateAll((rows) =>
+		rows.map((row) => row.getAttribute('data-segment-id'))
+	)).toEqual(segments.map(({ id }) => id));
+}
+
+/** 편집기의 파일 읽기와 쓰기 권한 확인이 모두 끝날 때까지 기다린다. */
+export async function open(page: Page, site: Site, deck = book) {
+	await page.goto(site.url + '/decks/' + deck.id + '/edit');
+	await expect(page.locator('[data-deck-editor="' + deck.id + '"]')).toBeVisible({ timeout: 45_000 });
+	await order(page, deck.segments);
+	await expect(button(page, '장면 넣기')).toBeEnabled();
+}
+
+/** 저장 표시만으로 성공으로 보지 않는다. 커밋의 원문과 독립된 새 탭의 구간을 함께 읽는다. */
+export async function saved(page: Page, site: Site, deck: DeckJson) {
+	await order(page, deck.segments);
+	await expect(page.locator('[data-save-status]')).toHaveText('저장됨', { timeout: 90_000 });
+	const raw = await site.git('show', 'HEAD:decks/' + deck.id + '/deck.json');
+	await test.info().attach(deck.id + '.json', { body: raw, contentType: 'application/json' });
+	expect(raw).toBe(format(deck));
+	const tab = await page.context().newPage();
+	try {
+		await open(tab, site, deck);
+		await expect(button(tab, '되돌리기')).toBeDisabled();
+		for (const segment of deck.segments) {
+			await expect(heading(tab, segment.id)).toContainText(String(segment.props.title));
+		}
+	} finally {
+		await tab.close();
+		await page.bringToFront();
+	}
+}
+
+/** 새 탭 확인 뒤 원래 탭에서 단 한 번의 되돌리기로 원문을 회복한다. */
+export async function roundTrip(page: Page, site: Site, segments: SegmentJson[], before = book) {
+	await saved(page, site, { ...before, segments });
+	await page.keyboard.press('ControlOrMeta+z');
+	await saved(page, site, before);
+	await expect(button(page, '되돌리기')).toBeDisabled();
+	await expect(button(page, '다시 실행')).toBeEnabled();
+}

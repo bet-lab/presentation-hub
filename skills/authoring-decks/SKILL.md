@@ -5,7 +5,7 @@ description: Use when creating, editing, troubleshooting, presenting or exportin
 
 # Author a Presentation Hub deck
 
-Edit `decks/<id>/deck.json` in the content checkout. The hub reads this file. Its deck list and presentation views have no save action. Use the scene authoring skill for renderer code, prop declarations or theme CSS.
+Edit `decks/<id>/deck.json` in the content checkout, or edit the deck in the hub's browser editor. Both paths pass the same format and scene prop validation, and the hub writes the file in the same key order. Presentation views have no save action. Use the scene authoring skill for renderer code, prop declarations or theme CSS.
 
 To study the colors, typography or layout of another presentation, use `ref:deck` in the `presentation-hub-collecting-references` skill. Compare the measurements with the corresponding page images.
 
@@ -24,6 +24,7 @@ In a worktree you manage yourself, use `./.hub/media-add <file>...` and `./.hub/
 ## Choose the task
 
 - **Write or repair a deck.** Read [Deck format and diagnostics](references/format.md) for key order, the nine built-in scenes, free-layout boxes, charts, morph transitions and validation errors.
+- **Edit in the browser or resolve a changed deck.** Follow [Edit and verify a deck in the browser](references/editor.md) for editor addresses, saving, assets and HTTP 412 conflicts.
 - **Add an image or video, or restore missing files.** Follow [Media imports](references/media.md) before filling any media field.
 - **Rehearse, navigate by touch or connect presenter view.** See [Playback and workspaces](references/playback.md) for controls, frame timing, session links and recovery.
 - **Test a theme, capture a stop or deliver a file.** Follow [Capture, PDF and offline playback](references/exports.md) for manual exports and the live deck's automatic bake status. Both offline formats expose speaker notes to recipients.

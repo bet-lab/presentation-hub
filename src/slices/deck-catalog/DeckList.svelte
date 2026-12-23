@@ -1,5 +1,5 @@
 <!--
-	덱 목록 화면(/decks/). 읽기만 한다. 허브 틀의 본문 자리(<main>)에 조작부 줄과 목록을 그린다. 페이지 제목은 틀의 머리줄이 그린다.
+	덱 목록 화면(/decks/). 새 덱과 복제본을 만들고 편집 화면으로 연결한다. 허브 틀의 본문 자리(<main>)에 조작부 줄과 목록을 그린다. 페이지 제목은 틀의 머리줄이 그린다.
 	목록은 브라우저가 listUrl 에서 받는다. 300ms 안에 받으면 뼈대를 띄우지 않고, 넘으면 지금 꼴의 뼈대를 띄운다. 받지 못하면 실패
 	알림을 띄우고, 앞 목록이 없으면 목록 자리에 같은 문장과 다시 하기를 둔다. 겹친 받기는 마지막에 시작한 것의 결과만 쓴다.
 	목록의 꼴(?view=)과 거르개의 글(?q=)은 주소의 보기 상태이고 화면이 따로 들고 있지 않는다. 둘 다 load 가 읽지 않아 얕게 바꾼다.
@@ -14,6 +14,10 @@
 	import CircleAlertIcon from '@lucide/svelte/icons/circle-alert';
 	import { onDestroy, tick, untrack } from 'svelte';
 	import { beforeNavigate, invalidateAll } from '$app/navigation';
+	import { resolve } from '$app/paths';
+	import CreateDeck from './CreateDeck.svelte';
+	import { deckAccess } from './create-deck.client.ts';
+	import type { DeckCreation } from './ports.ts';
 	import { navigating } from '$app/state';
 	import { clearFailure, showFailure } from '$hub-ui/parts/failure-toast.ts';
 	import { Button } from '$hub-ui/ui/button/index.ts';
@@ -30,21 +34,21 @@
 	import { countText, filterList, readBuildGeneration, readDeckRevision, type DeckListJson, type DeckView } from './list.wire.ts';
 
 	let {
-		source = 'live',
 		listUrl,
 		eventsUrl,
+		creation,
 		presentUrl,
 		firstThumbnail,
 		view,
 		firstSkeleton = false,
 		generation
 	}: {
-		/** 라이브만 접속할 때 decks 인사를 보내고 목록에 판을 싣는다. */
-		source?: 'live' | 'workspace';
 		/** 덱 목록 JSON 의 주소 */
 		listUrl: string;
 		/** 빌드 알림(SSE)의 주소. 바뀌면 앞 구독을 닫고 새로 연다 */
 		eventsUrl: string;
+		/** 작업 공간의 이름이 없으면 라이브다. 라이브만 접속할 때 decks 인사를 보내고 목록에 판을 싣는다. */
+		creation: DeckCreation;
 		/** 덱의 발표 주소 */
 		presentUrl: (id: string) => string;
 		/** 작업 공간 접두사가 붙은 첫 자리 그림 주소 */
@@ -61,8 +65,26 @@
 	const DECKS_UNREADABLE = '덱 목록을 읽지 못했습니다.';
 
 	let list = $state<DeckListJson | null>(null);
-	const revisions = $derived(createRevisionSync(source));
-	const live = $derived(source === 'live');
+	const workspace = untrack(() => creation.workspace);
+	const live = workspace === undefined;
+	const revisions = createRevisionSync(live ? 'live' : 'workspace');
+	let dialog: CreateDeck;
+	let access = $state<boolean | null>();
+	let checking: AbortController | undefined;
+
+	/** 권한은 원본을 읽을 수 있는 덱이 없는 곳에서도 확인한다. */
+	function refreshAccess() {
+		checking?.abort();
+		checking = new AbortController();
+		const { signal } = checking;
+		const url = workspace === undefined ? resolve('/api/library') : resolve('/api/w/[name]/library', { name: workspace });
+		void deckAccess(url, signal).then((result) => {
+			if (!signal.aborted) access = result;
+		});
+	}
+
+	const duplicate = (id: string, opener: HTMLElement) => dialog.show(id, opener);
+	const actions = $derived({ workspace, presentUrl, duplicate: access ? duplicate : undefined });
 	// 라이브의 그림은 덱의 입력에만 묶는다. 작업 공간은 첫 자리만 고쳐도 목록의 요약과 세대가 같을 수 있다.
 	let pictureTurn = $state(0);
 	/** 작업 공간은 세대와 그림 차례를 함께 보내 감시가 멈춘 곳을 다시 열지 않는다. */
@@ -157,6 +179,7 @@
 
 	// 화면을 떠나면 제 실패 알림도 걷는다. 다른 화면에서는 그 알림의 다시 하기가 할 일이 없다
 	onDestroy(() => {
+		checking?.abort();
 		turns.stop();
 		sync.stop();
 		clearFailure(DECKS_UNREADABLE);
@@ -167,14 +190,24 @@
 		const events = new EventSource(eventsUrl);
 		let greeted = false;
 		let connected = false;
+		let interrupted = false;
+		const listeners = new AbortController();
+		const { signal } = listeners;
+		refreshAccess();
+		events.addEventListener('library', refreshAccess, { signal });
+		events.addEventListener('error', () => { interrupted = true; }, { signal });
 		events.addEventListener('open', () => {
-			// 작업 공간의 인사는 끊긴 동안 놓친 덱 변경을 알려주지 않는다. 같은 세대여도 한 번 읽는다.
-			if (connected && !live) {
-				greeted = false;
-				void load(listUrl, list !== null);
+			if (connected || interrupted) {
+				refreshAccess();
+				// 작업 공간의 인사는 끊긴 동안 놓친 덱 변경을 알려주지 않는다. 같은 세대여도 한 번 읽는다.
+				if (!live) {
+					greeted = false;
+					void load(listUrl, list !== null);
+				}
 			}
 			connected = true;
-		});
+			interrupted = false;
+		}, { signal });
 		events.addEventListener('build', (event: MessageEvent<string>) => {
 			const built = readBuildGeneration(event.data);
 			if (built === null) return;
@@ -182,19 +215,20 @@
 			greeted = true;
 			announced = built;
 			sync.built(built);
-		});
+		}, { signal });
 		events.addEventListener('decks', (event: MessageEvent<string>) => {
 			const revision = readDeckRevision(event.data);
 			if (revision === null) return;
 			// build와 decks 사이에 연결이 끊겼다면 재접속 인사는 이미 다른 세대의 판일 수 있다.
 			const changed = revisions.changed(revision);
 			if (changed || (loadingFor !== undefined && loadingFor !== announced)) void load(listUrl, list !== null, revision);
-		});
+		}, { signal });
 		watchEventsEnd(events, {
 			show: (notice) => showFailure(notice.message, notice.run, notice.action),
 			reload: () => location.reload()
 		});
 		return () => {
+			listeners.abort();
 			events.close();
 			clearFailure(EVENTS_ENDED);
 		};
@@ -217,14 +251,22 @@
 </script>
 
 <div class="flex min-w-0 flex-col" data-testid="deck-list" data-generation={generation ?? ''}>
-	<DeckToolbar {query} {form} {count} onquery={setQuery} onform={setForm} bind:element={toolbar} />
+	<DeckToolbar {query} {form} {count} onquery={setQuery} onform={setForm} bind:element={toolbar}
+		oncreate={access ? (opener) => dialog.show(null, opener) : undefined} />
+	<CreateDeck bind:this={dialog} ports={creation} writable={access === true} retry={refreshAccess} />
+	{#if access === null}
+		<div class="flex items-center gap-2 border-b px-page py-1 text-muted-foreground" role="status">
+			쓰기 권한을 확인하지 못했습니다.
+			<Button size="sm" variant="outline" onclick={refreshAccess}>다시 확인</Button>
+		</div>
+	{/if}
 
 	{#if list !== null && shown !== null}
 		{#if list.decks.length + list.unreadable.length === 0}
 			<div class={STATE} data-testid="deck-list-empty">
 				<p class="text-sm font-semibold text-balance">덱이 없습니다.</p>
 				<p class="max-w-md text-pretty text-muted-foreground">
-					내용 폴더의 <code class="font-mono text-2xs">decks/</code> 아래에 덱 폴더를 두면 여기에 보입니다.
+					{access ? '새 덱을 눌러 첫 덱을 만드세요.' : '내용 폴더의 decks/ 아래에 덱 폴더를 두면 여기에 보입니다.'}
 				</p>
 				<a
 					href={AUTHORING_GUIDE}
@@ -238,9 +280,9 @@
 				<p class="text-sm font-semibold text-balance">거르개에 맞는 덱이 없습니다.</p>
 			</div>
 		{:else if form === ListForm.TABLE}
-			<DeckTable list={shown} {presentUrl} />
+			<DeckTable list={shown} {...actions} />
 		{:else}
-			<DeckGrid list={shown} {presentUrl} {thumbnailUrl} {covered} />
+			<DeckGrid list={shown} {...actions} {thumbnailUrl} {covered} />
 		{/if}
 	{:else if skeleton}
 		<DeckSkeleton {form} {live} />

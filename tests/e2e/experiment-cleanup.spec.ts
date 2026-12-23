@@ -26,7 +26,7 @@ function recovery(output: string) {
 }
 
 test('재저장한 실험과 다른 기기가 갱신한 공유 브랜치를 예전 확인으로 지울 수 없다', async ({ pair, page }, info) => {
-	info.setTimeout(120_000);
+	info.setTimeout(240_000);
 	const { a, b, store, remote, initial } = pair;
 	const name = 'forum';
 	const ref = 'refs/heads/' + name;

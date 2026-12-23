@@ -38,12 +38,13 @@ export type LandReport = {
 
 /** 쓰기 큐에서 관리 실험의 저장과 라이브 쓰기 권한 확인을 마친 뒤 호출한다. root는 서버가 확인한 라이브 경로다. */
 export async function landBranch<C extends { commit: string }>(
-	{ root, branch, checkout }: { root: string; branch: string; checkout?: { commit: string } },
+	{ root, branch, checkout, expected }: { root: string; branch: string; checkout?: { commit: string }; expected?: string },
 	ports: LandPorts<C>
 ): Promise<LandReport> {
 	const live = await ports.tx.recover();
 	const start = { ...live, expected: live.head, source: null, commit: null };
 	if (live.problem !== null) return start;
+	if (expected !== undefined && expected !== live.head) return { ...start, problem: 'conflict' };
 	const source = await readExperiment(root, branch);
 	if (source === null) return { ...start, problem: 'branch' };
 	if (checkout !== undefined && checkout.commit !== source) return { ...start, source, problem: 'conflict' };

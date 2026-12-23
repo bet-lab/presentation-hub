@@ -1,7 +1,8 @@
 import { openBakeDeck } from '../open-deck.server.ts';
 import { THEME_CONTRACT, THEME_FONT_FAMILY_NAMES } from '../../scene-kit/core.ts';
 import { bake, bakePair, subsetFonts } from '../../slices/bake/index.server.ts';
-import { deckIdIssue, deckSourcePaths } from '../../slices/deck-catalog/index.server.ts';
+import { deckIdIssue } from '../../slices/deck-editing/index.server.ts';
+import { deckSourcePaths } from '../decks.server.ts';
 import { mediaSourcePaths, openMediaShelf } from '../../slices/media/index.server.ts';
 import { scanScenes } from '../../slices/scene-catalog/index.server.ts';
 import type { BakePorts } from '../../slices/stage-build/index.server.ts';

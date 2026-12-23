@@ -95,3 +95,8 @@ export async function readTransferFiles(site: Checkout, commit: string, scope: '
 		decks: files.filter(({ path }) => deckPath(path))
 	};
 }
+
+/** 복제할 덱에 속한 일반 파일과 실행 비트를 같은 커밋에서 가져온다. */
+export function readDeckFolder(site: Checkout, commit: string, id: string): Promise<SourceFile[]> {
+	return readFiles(site, commit, (path) => path.startsWith('decks/' + id + '/'));
+}

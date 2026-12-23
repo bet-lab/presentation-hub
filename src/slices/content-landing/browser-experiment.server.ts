@@ -1,0 +1,221 @@
+/** 화면의 확인과 실행을 한 판에 묶는다. 읽기는 복구·인수하지 않고 쓰기는 기존 허가 큐 안에서만 한다. */
+import { inWriteQueue } from '../../platform/write-queue.server.ts';
+import { browserCommand, type BrowserExperimentCommand } from './browser-experiment.wire.ts';
+import { abortCatchup, inspectCatchup, resolveCatchup, saveCatchup, type CatchupReport } from './catchup.server.ts';
+import { readRecord } from './catchup-state.server.ts';
+import { bindCheckout, type Checkout } from './checkout.server.ts';
+import { readDropCommandResponse, type DropCommandJson } from './command-drop.wire.ts';
+import { readLandCommandResponse } from './command.wire.ts';
+import { digest } from './drop-journal.server.ts';
+import { dropPending } from './drop.server.ts';
+import { dropInTurn } from './drop-service.server.ts';
+import { mediaPending } from './experiment-media.server.ts';
+import { confirmDropOwner, ownerRevision, type ManagedExperiment } from './experiment-owner.server.ts';
+import type { createExperimentService } from './experiment-service.server.ts';
+import type { LibraryPorts } from './ports.ts';
+import { experimentName } from './sync-refs.server.ts';
+import { openWriteTransaction, type WriteTransaction } from './transaction.server.ts';
+import { fieldCount } from './write-request.wire.ts';
+import { conditionalJson, fileTag, refused, responseHeaders, stale } from './write-request.server.ts';
+import type { WriterCheckout, WriterReadOnly } from './writer-guard.server.ts';
+
+type Turn = (tx: WriteTransaction, live: WriterCheckout) => Promise<Response>;
+type Service = {
+	openingWriter: Promise<{ tx: WriteTransaction } | null | undefined>;
+	inspectWriter(): Promise<WriterCheckout | WriterReadOnly>;
+	interrupted(): boolean;
+	authorize(apply: Turn): Promise<Response>;
+	localOrigin?: string;
+	experiments?: ReturnType<typeof createExperimentService>;
+	land(tx: WriteTransaction, live: WriterCheckout, branch: string, commit: string, expected: string): Promise<Response>;
+	storage(live: WriterCheckout): boolean;
+	remote: string | null;
+	library?: LibraryPorts;
+	changed(name: string): void;
+};
+
+const disabled = () => refused(403, '이 작업 공간은 읽기 전용입니다.');
+const blocked = () => refused(409, '라이브의 외부 변경이나 중단 기록을 먼저 확인하세요.');
+const unknown = () => refused(503, '처리 결과를 확인할 수 없습니다. 다시 실행하기 전에 현재 상태를 확인하세요.');
+const unavailable = () => refused(503, '실험 상태를 읽지 못했습니다. 잠시 후 다시 확인하세요.');
+const reply = (body: object, tag?: string) => Response.json(body, { headers: responseHeaders(tag) });
+const tagOf = (...parts: unknown[]) => fileTag(Buffer.from(JSON.stringify(parts)));
+
+/** 임의 파일의 이름이나 본문은 응답하지 않는다. 알려진 내용의 id, 나머지는 두 부모에 고정된 번호로 구별한다. */
+function label(path: string, index: number) {
+	const deck = /^decks\/([a-z0-9-]+)\/deck\.json$/.exec(path);
+	if (deck) return '덱 ' + deck[1];
+	const scene = /^(scenes|themes)\/([a-z0-9-]+)\/(Scene\.svelte|scene\.ts|theme\.css|theme\.json|preview\.json)$/.exec(path);
+	if (scene) return (scene[1] === 'scenes' ? '장면 ' : '테마 ') + scene[2] + ' · ' + scene[3];
+	return '항목 ' + (index + 1);
+}
+
+/** 같은 이름으로 복원해도 등록이 다르다. 해결 중 파일의 원문·실행 권한도 확인 뒤에 바뀔 수 있다. */
+async function inspectTree(home: Checkout, live: string, tree: ManagedExperiment) {
+	const site = await bindCheckout(tree);
+	const current = await (await openWriteTransaction(tree)).inspect();
+	const record = readRecord(site);
+	if (record === undefined || (current.problem && current.problem !== 'external')) return null;
+	const report = record && await inspectCatchup(tree);
+	if (report?.problem || (report && report.head !== current.head)) return null;
+	const registration = confirmDropOwner(home, site, tree);
+	const changes = current.changes.map(({ path, mode, bytes }) => [path, mode, bytes && fileTag(bytes)]);
+	if (record && current.paths.length !== changes.length) return null;
+	const revision = ownerRevision(home, tree.name);
+	const tag = tagOf(registration, revision, live, current.head, record, current.problem, changes);
+	const items = (report?.unresolved ?? []).map(({ path, kind }) => ({
+		path, id: digest(JSON.stringify([tag, path])), kind,
+		label: label(path, record?.items.findIndex((item) => item.path === path) ?? 0)
+	}));
+	const body = {
+		state: 'managed', name: tree.name, owner: tree.owner, commit: current.head, live,
+		dirty: !record && current.problem !== null,
+		parent: record?.theirs ?? null,
+		items: items.map(({ id, kind, label }) => ({ id, kind, label }))
+	};
+	return { registration, revision, tag, body, items };
+}
+
+/** 반영 거절 원문의 진단이나 경로가 화면 응답에 섞이지 않게 한다. */
+async function landed(response: Response) {
+	const result = readLandCommandResponse(await response.json());
+	if (!result || result.state === 'unknown') return unknown();
+	if (result.state === 'rejected') {
+		if (result.code === 'validation') return refused(422, '합친 내용이 검사를 통과하지 못했습니다. 라이브는 그대로입니다.');
+		if (result.code === 'conflict') return refused(409, '라이브와 충돌했습니다. 라이브 따라잡기로 해결한 뒤 다시 합치세요.');
+		return refused(response.status, '라이브에 합치지 못했습니다. 현재 커밋과 라이브 쓰기 상태를 확인하세요.');
+	}
+	return reply({ state: result.state, commit: result.head });
+}
+
+export function createBrowserExperiments(o: Service) {
+	const { experiments } = o;
+
+	/** 로컬 명령과 같은 보관 절차를 부르고 공개할 필드만 골라 돌려준다. */
+	async function drop(live: WriterCheckout, command: DropCommandJson) {
+		if (!experiments || !o.storage(live)) return refused(409, '보관에 필요한 저장 위치를 확인하세요.');
+		const response = await dropInTurn({ live, remote: o.remote }, command, experiments, o.library);
+		const result = readDropCommandResponse(await response.json());
+		if (!result || result.state === 'unknown') return unknown();
+		if (result.state === 'rejected') return refused(response.status, result.message);
+		return result;
+	}
+
+	/** 보관 목록을 다시 읽고 이전에 본 참조와 전체 커밋이 모두 맞아야 복원한다. */
+	async function catalog(live: WriterCheckout, base: string, restore?: { tag: string; archive: string }) {
+		const list = await drop(live, { action: 'archives' });
+		if (list instanceof Response) return list;
+		if (list.state !== 'archives') return unavailable();
+		const archives = list.archives.map(({ name, commit, archivedAt, ref }) => ({
+			name, commit, archivedAt, id: digest(JSON.stringify([ref, commit]))
+		}));
+		const tag = tagOf(base, archives);
+		if (!restore) return reply({ state: 'live', base, archives }, tag);
+		const archive = list.archives[archives.findIndex(({ id }) => id === restore.archive)];
+		if (!archive || tag !== restore.tag) return stale();
+		const result = await drop(live, { action: 'restore', ref: archive.ref, commit: archive.commit });
+		if (result instanceof Response) return result;
+		if (result.state !== 'restored') return unknown();
+		o.changed(result.name);
+		return reply(result);
+	}
+
+	type Input = { tag: string; command: BrowserExperimentCommand };
+	async function turn(tx: WriteTransaction, live: WriterCheckout, name: string | null, input?: Input) {
+		if (!experiments) return disabled();
+		const current = input ? await tx.recover() : await tx.inspect();
+		if (current.problem) return blocked();
+		const home = await bindCheckout(live);
+		const base = digest(JSON.stringify([home.identity, current.head]));
+		const command = input?.command;
+		if (command?.action === 'restore' && input) return catalog(live, base, { tag: input.tag, archive: command.archive });
+		if (name === null) return catalog(live, base);
+		if (!experimentName(name)) return disabled();
+		if (dropPending(live, name)) return refused(409, '중단된 보관 작업을 먼저 복구하세요.');
+		if (command?.action === 'create') {
+			if (base !== command.base) return stale();
+			const made = await experiments.take(live, name, 'hub', { live: current.head, previous: null });
+			if ('message' in made) return refused(409, '실험을 만들지 못했습니다. 이름이 겹치거나 준비가 끝나지 않았습니다.');
+			await experiments.track(made);
+			return reply({ state: 'created', name });
+		}
+		const tree = await experiments.byName(live, name);
+		if (!tree) return disabled();
+		if ('message' in tree || mediaPending(tree)) return refused(409, '진행 중인 작업과 실험 등록 상태를 확인하세요.');
+		if (input && (await experiments.recover(tree))?.problem) return unavailable();
+		const view = await inspectTree(home, current.head, tree);
+		if (!view) return unavailable();
+		if (!input || !command) return reply(view.body, view.tag);
+		if (view.tag !== input.tag) return stale();
+		const { commit, dirty, parent } = view.body;
+		if (command.action === 'take' || command.action === 'give') {
+			const owner = command.action === 'take' ? 'hub' : 'files';
+			if (owner === tree.owner || dirty) return refused(409, '파일 변경을 먼저 저장하고 편집 권한을 확인하세요.');
+			const result = await experiments.take(live, name, owner, {
+				live: current.head, previous: { registration: view.registration, revision: view.revision, commit }
+			});
+			if ('message' in result) return refused(409, '편집 권한을 넘기지 못했습니다. 파일과 소유권을 확인하세요.');
+			await experiments.track(result);
+			o.changed(name);
+			return reply({ state: 'updated' });
+		}
+		if (tree.owner !== 'hub') return disabled();
+		if (command.action === 'preview' || command.action === 'drop') {
+			const result = await drop(live, command.action === 'drop'
+				? { action: 'drop', name, checkout: null, token: command.token, remote: command.remote }
+				: { action: 'preview', name, checkout: null });
+			if (result instanceof Response) return result;
+			if (result.state === 'preview') {
+				const { unlanded, token, changes, commit: before, owner, live: main } = result.preview;
+				if (before !== commit || owner !== 'hub' || main !== current.head) return stale();
+				return reply({ state: 'preview', unlanded, token, changed: changes.length, remote: result.remote });
+			}
+			if (result.state === 'dropped') return reply({ state: 'dropped', remote: result.remote });
+			return unknown();
+		}
+		if (dirty) return refused(409, '실험의 파일 변경을 먼저 확인하세요.');
+		if (command.action === 'land' && !parent) return landed(await o.land(tx, live, name, commit, current.head));
+		let result: CatchupReport;
+		if (command.action === 'catchup' && !parent) {
+			result = await experiments.catchup(tree, commit, current.head);
+		} else if (command.action === 'abort' && parent) {
+			result = await experiments.whilePaused(tree, () => abortCatchup(tree));
+		} else if (command.action === 'finish' && parent && !view.items.length) {
+			result = await experiments.whilePaused(tree, () => saveCatchup(tree));
+		} else if (command.action === 'resolve' && parent) {
+			const item = view.items.find(({ id }) => id === command.item);
+			if (!item) return stale();
+			result = await experiments.whilePaused(tree, () => resolveCatchup(tree, { path: item.path, choice: command.choice }));
+		} else return refused(409, '따라잡기 상태와 아직 해결하지 않은 항목을 확인하세요.');
+		if (result.problem === 'markers') return refused(409, '충돌 표시가 남아 있습니다. 실험 또는 라이브의 내용을 고르세요.');
+		if (result.problem) return refused(409, '따라잡기를 마치지 못했습니다. 파일과 남은 충돌을 다시 확인하세요.');
+		o.changed(name);
+		return reply({ state: 'updated', ...(result.kept && { kept: { commit: result.kept.commit, files: result.kept.paths.length } }) });
+	}
+
+	return async (request: Request) => {
+		const query = new URL(request.url).searchParams;
+		if (request.method === 'GET' || request.method === 'HEAD') {
+			if (query.size && (query.size !== 1 || !query.has('name'))) return refused(400, '실험 이름만 지정하세요.');
+			const opened = await o.openingWriter;
+			if (!opened) return opened === null ? disabled() : unavailable();
+			return inWriteQueue(async () => {
+				if (o.interrupted()) return unavailable();
+				await opened.tx.inspect();
+				const live = await o.inspectWriter();
+				if ('message' in live) return disabled();
+				return turn(opened.tx, live, query.get('name'));
+			}).catch(unavailable);
+		}
+		if (request.method !== 'POST') return refused(405, '허용하지 않는 요청입니다.');
+		const site = request.headers.get('sec-fetch-site');
+		if (site !== null && site !== 'same-origin') return disabled();
+		if (query.size) return refused(400, '요청 주소를 확인하세요.');
+		const create = request.headers.has('if-none-match');
+		const input = await conditionalJson(request, 4096, o.localOrigin, create);
+		if (input instanceof Response) return input;
+		const command = browserCommand(input.text);
+		if (!command || fieldCount(input.text) !== Object.keys(command).length || create !== (command.action === 'create')) return refused(400, '실험과 작업을 확인하세요.');
+		return o.authorize((tx, live) => turn(tx, live, 'name' in command ? command.name : null, { tag: input.tag, command }));
+	};
+}

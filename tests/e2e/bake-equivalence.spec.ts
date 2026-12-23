@@ -245,7 +245,7 @@ test('HTML 둘째 자리의 준비가 실패해도 ZIP과 이후 자리를 검�
 	for (const view of ['deck-card', 'deck-row']) {
 		if (view === 'deck-row') await page.getByRole('radio', { name: '표로 보기' }).click();
 		const item = page.getByTestId(view).and(page.locator('[data-deck-id="demo"]'));
-		await expect(item.getByRole('link')).toHaveAccessibleDescription('검사 실패 다른 자리 5번 확인하지 못한 자리 2번');
+		await expect(item.getByTestId('deck-edit')).toHaveAccessibleDescription('검사 실패 다른 자리 5번 확인하지 못한 자리 2번');
 		await expect(item.getByText('확인하지 못한 자리 2번', { exact: true })).toBeVisible();
 	}
 });

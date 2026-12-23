@@ -2,7 +2,7 @@ import { rename, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { bakePorts } from '../../src/apps/cli/bake-ports.ts';
-import { listDecks } from '../../src/slices/deck-catalog/index.server.ts';
+import { listDecks } from '../../src/apps/decks.server.ts';
 import { readDeckList } from '../../src/slices/deck-catalog/list.wire.ts';
 import { bakeCandidates, objectHomes, openMediaShelf } from '../../src/slices/media/index.server.ts';
 import * as processes from '../../src/slices/stage-build/auto-bake-process.server.ts';

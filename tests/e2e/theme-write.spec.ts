@@ -8,6 +8,7 @@ import { createExperimentOwner, prepareWriter } from '../../src/slices/content-l
 import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
 import { HUB } from '../helpers/build.ts';
 import { gitIn } from '../helpers/content-repo.ts';
+import { readsOf } from '../helpers/hub-screen.ts';
 import { button, test } from '../helpers/library-e2e.ts';
 import { differingPixels } from '../helpers/png.ts';
 import { choose, NIGHT, PAPER, review, row, WAIT } from '../helpers/theme-e2e.ts';
@@ -374,11 +375,11 @@ test('알림 재연결 때 놓친 실제 판정을 읽고 다른 테마의 초�
 });
 
 test('외부 변경으로 막힌 저장은 풀린 뒤 새로고침 없이 이어지고, 저장하지 않은 메모는 이동하기 전에 묻는다', async ({ page, library }) => {
-	test.setTimeout(120_000);
+	test.setTimeout(180_000);
 	const { root, git } = library.repo;
 	const outside = join(root, 'decks/pages/deck.json');
 	const original = await readFile(outside, 'utf8');
-	const before = await git('rev-parse', 'HEAD');
+	const read = readsOf(page, '/api/themes');
 	const hub = await library.start();
 	await page.goto(hub.url + screen);
 	await expect(note(page)).toBeEditable({ timeout: WAIT });
@@ -395,6 +396,17 @@ test('외부 변경으로 막힌 저장은 풀린 뒤 새로고침 없이 이어
 	await writeFile(outside, original);
 	await expect(note(page)).toBeEditable({ timeout: WAIT });
 	await expect(note(page)).toHaveValue('막힌 동안의 메모');
+
+	// 허브 밖의 커밋은 알림이 없고, 커밋과 겹친 조회는 실패할 수 있다. 한 번 실패해도 잠금이 풀렸는지 계속 본다.
+	await writeFile(outside, original + '\n');
+	await expect(note(page)).not.toBeEditable({ timeout: WAIT });
+	await page.route('**/api/themes', (route) => route.fulfill({ status: 503, json: { message: '현재 상태를 확인할 수 없습니다.' } }), { times: 1 });
+	await read();
+	await git('commit', '-qam', '밖에서 커밋');
+	await expect(page.getByText('테마 목록을 읽지 못했습니다.')).toBeVisible({ timeout: WAIT });
+	await expect(note(page)).toBeEditable({ timeout: WAIT });
+	await expect(note(page)).toHaveValue('막힌 동안의 메모');
+	const before = await git('rev-parse', 'HEAD');
 
 	const questions: string[] = [];
 	let leave = false;

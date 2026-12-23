@@ -1,0 +1,141 @@
+/** HTTP의 덱 id와 조건을 파일 한 개 또는 새 덱 폴더 한 개의 저장으로 바꾼다. */
+import { lstatSync, realpathSync } from 'node:fs';
+import { join } from 'node:path';
+import { gitBytes, gitText } from '../../platform/git.server.ts';
+import { bindCheckout } from './checkout.server.ts';
+import { readDeckFolder } from './committed-files.server.ts';
+import { prepareDeckMedia } from './deck-media.server.ts';
+import { createDeckUploads } from './deck-upload.server.ts';
+import { validWorkspace } from './library.wire.ts';
+import type { DeckSavePorts } from './ports.ts';
+import type { Access, ResourceAccess } from './resource-access.server.ts';
+import { regularFile } from './worktree.server.ts';
+import { conditionalJson, decode, fileTag, invalid, refused, responseHeaders, stale } from './write-request.server.ts';
+import { uniqueLibraryFields } from './write-request.wire.ts';
+import type { FileChange } from './write.wire.ts';
+
+const missing = () => refused(404, '덱을 찾지 못했습니다.');
+const deckPath = (id: string) => 'decks/' + id + '/deck.json';
+
+const closed: Access = { writable: false, held: null };
+
+function present(bytes: Uint8Array | null, { writable, held }: Access) {
+	if (!bytes) return missing();
+	const headers = responseHeaders(fileTag(bytes));
+	headers.set('x-deck-writable', writable ? '1' : '0');
+	if (held) headers.set('x-deck-held', held);
+	return new Response(Buffer.from(bytes), { headers });
+}
+
+/** 인계한 사본·직접 만든 워크트리도 HEAD를 읽는다. Git 밖의 예제는 일반 파일만 연다. */
+async function readOnly(root: string, path: string) {
+	if (!lstatSync(join(root, '.git'), { throwIfNoEntry: false })) {
+		return present(regularFile(join(realpathSync.native(root), path))?.bytes ?? null, closed);
+	}
+	const entry = await gitText(root, ['ls-tree', '--full-tree', '-z', 'HEAD', '--', path]);
+	const [, oid, name] = /^100(?:644|755) blob ([0-9a-f]{40}|[0-9a-f]{64})\t([^\0]+)\0$/.exec(entry) ?? [];
+	if (!oid || name !== path) return missing();
+	return present(await gitBytes(root, ['cat-file', 'blob', oid]), closed);
+}
+
+/** 비어 있거나 Git에서 무시하는 파일만 든 폴더도 기존 덱의 자리다. */
+function available(root: string, id: string) {
+	const decks = join(root, 'decks');
+	const parent = lstatSync(decks, { throwIfNoEntry: false });
+	return !parent || (parent.isDirectory() && !lstatSync(join(decks, id), { throwIfNoEntry: false }));
+}
+
+/** 복제는 주소의 작업 공간 안에서만 한다. 클라이언트는 경로나 파일 목록을 지정할 수 없다. */
+function source(text: string, ports: DeckSavePorts) {
+	const raw: unknown = JSON.parse(text);
+	if (raw && typeof raw === 'object') {
+		const keys = Object.keys(raw);
+		if (keys.length === 1 && Object.hasOwn(raw, 'deck')) return null;
+		if (keys.length === 2 && 'from' in raw && typeof raw.from === 'string' && !ports.idIssue(raw.from) &&
+			'etag' in raw && typeof raw.etag === 'string') return { from: raw.from, tag: raw.etag };
+	}
+	return refused(400, '새 덱이나 복제할 원본과 태그를 확인해 주세요.');
+}
+
+/** 매체 전송은 쓰기 후보를 만들지 않는다. 최종 PUT이 덱과 매체를 한 후보로 검사·저장한다. */
+export function createDeckService(access: ResourceAccess, ports?: DeckSavePorts) {
+	const uploads = createDeckUploads(access);
+	return async (request: Request, { id, name, media }: { id: string; name?: string; media?: true }) => {
+		if (!ports || !validWorkspace(name) || ports.idIssue(id)) return missing();
+		const path = deckPath(id);
+		if (media) return ports.media ? uploads.receive(request, path, name) : missing();
+		if (request.method === 'GET' || request.method === 'HEAD') {
+			return access.read(name, {
+				readOnly: (root) => readOnly(root, path),
+				committed: async ({ tx, head }, access) => present((await tx.read(path, head)).bytes, access)
+			});
+		}
+		const create = request.method === 'POST';
+		if (!create && request.method !== 'PUT') return refused(405, '허용하지 않는 요청입니다.');
+		const input = await conditionalJson(request, 512 * 1024, access.localOrigin, create);
+		if (input instanceof Response) return input;
+		const key = request.headers.get('x-deck-media');
+		if (key !== null && (create || !/^[a-f0-9]{32}$/.test(key))) return refused(400, '매체 전송 번호를 확인해 주세요.');
+		if (!uniqueLibraryFields(input.text)) return refused(400, '중복된 칸이 없는 JSON을 입력해 주세요.');
+		const copy = create ? source(input.text, ports) : null;
+		if (copy instanceof Response) return copy;
+		const suffix = ports.summary(request.headers.get('x-deck-operations'));
+		if (suffix === null) return refused(400, '덱 편집 연산 이름을 확인해 주세요.');
+
+		return access.write(name, async (site) => {
+			const { writer, tx, head } = site;
+			if (create && !available(writer.root, id)) return stale();
+			const changes: FileChange[] = [];
+			let text = input.text;
+			if (copy) {
+				const files = await readDeckFolder(await bindCheckout(writer), head, copy.from);
+				const original = files.find((file) => file.path === deckPath(copy.from));
+				if (!original || fileTag(original.bytes) !== copy.tag) return stale();
+				const raw = decode(original.bytes);
+				if (raw === null || !uniqueLibraryFields(raw)) return invalid();
+				text = raw;
+				const prefix = 'decks/' + copy.from + '/';
+				for (const file of files) {
+					changes.push({ ...file, path: 'decks/' + id + '/' + file.path.slice(prefix.length) });
+				}
+			} else if (!create) {
+				const file = await tx.read(path, head);
+				if (!file.bytes || fileTag(file.bytes) !== input.tag) return stale();
+			}
+
+			const result = await ports.encode({ id, text, create, from: copy?.from }, name);
+			if (!result.ok) return Response.json({ message: '덱의 내용을 확인해 주세요.', issues: result.issues }, {
+				status: 422, headers: responseHeaders()
+			});
+			const tag = fileTag(result.bytes);
+			let message = '';
+			if (key !== null) {
+				if (!ports.media) return missing();
+				const files = uploads.take(key, path, name, input.tag);
+				if (files instanceof Response) return files;
+				if (request.signal.aborted) return invalid();
+				const prepared = await prepareDeckMedia(ports.media, site, { path, bytes: result.bytes }, files);
+				if (prepared instanceof Response) return prepared;
+				if (request.signal.aborted) return invalid();
+				changes.push(...prepared.changes);
+				message = prepared.message;
+			}
+			if (!create && tag === input.tag && !changes.length) return new Response(null, { status: 204, headers: responseHeaders(tag) });
+			const target = changes.find((file) => file.path === path);
+			if (target) target.bytes = result.bytes;
+			else changes.push({ path, bytes: result.bytes });
+			const action = copy ? '복제 (원본 ' + copy.from + ')' : create ? '생성' : '저장' + suffix;
+			const report = await tx.save({
+				expected: head, changes, message: '덱 ' + id + ' ' + action + message,
+				validate: async (commit) => await access.validate(commit) &&
+					(key === null || !request.signal.aborted) && (!create || available(writer.root, id))
+			});
+			// 후보를 검사하는 동안 외부에서 같은 이름의 빈 폴더를 만들어도 생성 조건이 깨진다.
+			if (create && report.problem === 'invalid' && !available(writer.root, id)) return stale();
+			const response = access.complete(head, report, name);
+			if (!response.ok) return response;
+			if (name !== undefined) ports.workspaceSaved(name);
+			return new Response(null, { status: create ? 201 : 204, headers: responseHeaders(tag) });
+		});
+	};
+}

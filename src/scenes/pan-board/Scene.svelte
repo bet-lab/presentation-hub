@@ -15,10 +15,10 @@
 	// 보드의 칸: 단계마다 한 칸, 영상이 있으면 끝에 한 칸. 진행도 0~1 이 첫 칸에서 끝 칸까지 옮겨 간다
 	const stations = $derived(steps.length + (src === '' ? 0 : 1));
 	const shown = $derived(Math.min(1, Math.max(0, progress)));
-	const pan = $derived(stations > 1 ? shown * (stations - 1) : 0);
+	// 띠의 자리를 논리 캔버스의 1/4px(칸 간격 600px 의 1/2400) 단위로 맞춘다. 멈추기 직전의 이동이 이보다 훨씬 작으면
+	// Chrome 이 띠를 다시 그리지 않아, 멈춘 화면의 글과 테두리가 한 프레임 앞의 자리에 남는다
+	const pan = $derived(stations > 1 ? Math.round(shown * (stations - 1) * 2400) / 2400 : 0);
 	const ticks = $derived(Array.from({ length: stations }, (_, i) => i));
-	/** 칸 i 가 보드의 첫 자리에 얼마나 가까운가(0~1) */
-	const nearness = (i: number): number => Math.max(0, 1 - Math.abs(pan - i));
 
 	// 영상 요소. 자리 표시로 바뀌어 영상이 내려가면 다시 null 이 된다
 	let video: HTMLVideoElement | null = $state(null);
@@ -94,10 +94,9 @@
 			{#each steps as step, i (i)}
 				<li
 					class="station step"
-					class:current={nearness(i) > 0.5}
+					class:current={Math.abs(pan - i) < 0.5}
 					data-progress-part="station-{i + 1}"
 					style:--scene-index={i}
-					style:opacity={0.4 + 0.6 * nearness(i)}
 				>
 					<span class="number">{String(i + 1).padStart(2, '0')}</span>
 					<span class="text">{step}</span>
@@ -108,7 +107,9 @@
 					{#if unread === key}
 						<div class="unread" data-media-unread></div>
 					{:else}
-						<video bind:this={video} width="640" height="360" muted loop playsinline preload="auto"></video>
+						<div class="screen">
+							<video bind:this={video} width="640" height="360" muted loop playsinline preload="auto"></video>
+						</div>
 					{/if}
 					<p class="caption">{caption}</p>
 				</li>
@@ -197,6 +198,9 @@
 	}
 
 	.step.current {
+		/* 굵어진 만큼 안쪽 여백을 줄여 글의 자리를 지킨다 */
+		padding: calc(var(--spacing-8) - 2px);
+		border-width: 4px;
 		border-color: var(--color-accent);
 	}
 
@@ -205,6 +209,10 @@
 		font-size: var(--font-size-lg);
 		font-weight: var(--font-weight-semibold);
 		font-variant-numeric: tabular-nums;
+		color: var(--color-text-primary);
+	}
+
+	.current .number {
 		color: var(--color-accent);
 	}
 
@@ -226,19 +234,42 @@
 	}
 
 	/* 읽지 못한 영상의 자리(.unread)는 영상이 놓일 크기 그대로 비워 둔다 */
-	video,
+	.screen,
 	.unread {
-		display: block;
 		flex: none;
 		width: 640px;
 		height: 360px;
 		border-radius: var(--radius-sm);
-		background: var(--color-slide-bg);
 	}
 
 	.unread {
 		box-sizing: border-box;
 		border: 1px solid var(--color-border);
+		background: var(--color-slide-bg);
+	}
+
+	/*
+		영상 뒤의 바탕은 영상 요소의 배경이 아니라 밑에 깔린 상자로 그린다. WebKit 은 영상 요소의 배경을 그리지 않을 때가 있어,
+		픽셀 경계에 걸친 영상의 가장자리가 같은 멈춤 화면에서도 달라진다
+	*/
+	.screen {
+		position: relative;
+	}
+
+	.screen::before {
+		content: '';
+		position: absolute;
+		inset: 0;
+		border-radius: inherit;
+		background: var(--color-slide-bg);
+	}
+
+	video {
+		position: relative;
+		display: block;
+		width: 100%;
+		height: 100%;
+		border-radius: inherit;
 	}
 
 	.caption {

@@ -53,6 +53,8 @@
 	},
 	"devDependencies": {
 		"@axe-core/playwright": "^4.14.1",
+		"@dnd-kit/dom": "0.5.4",
+		"@dnd-kit/svelte": "0.5.4",
 		"@eslint/js": "^10.0.1",
 		"@internationalized/date": "^3.12.4",
 		"@lucide/svelte": "^1.91.0",
@@ -72,6 +74,7 @@
 		"globals": "^17.15.0",
 		"jsdom": "^31.3.0",
 		"mode-watcher": "^1.1.0",
+		"paneforge": "^1.0.2",
 		"pdf-lib": "^1.17.1",
 		"pngjs": "^7.0.0",
 		"postcss-html": "^2.0.1",

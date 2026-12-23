@@ -1,0 +1,284 @@
+/** 공개 참고를 별도 Git으로 연다. 주소와 매체 선택만으로는 덱을 쓰지 않아야 한다. */
+import { readFile, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { expect, type Page } from '@playwright/test';
+import { inWriteQueue } from '../../src/platform/write-queue.server.ts';
+import { createExperimentOwner, prepareWriter } from '../../src/slices/content-landing/index.server.ts';
+import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
+import { HUB } from '../helpers/build.ts';
+import { axe, readsOf } from '../helpers/hub-screen.ts';
+import { button, DECK, SITE, test } from '../helpers/library-e2e.ts';
+import { setAsideExampleLibrary } from '../helpers/content-repo.ts';
+
+const saved = 'asset-rule-90';
+const title = '규칙 90의 반복무늬';
+const SAVE = 90_000;
+test.use({ actionTimeout: 20_000 });
+
+/** 링크와 미디어를 실제로 그린 화면에서 심각한 접근성 오류를 검사한다. */
+async function accessible(page: Page) {
+	expect((await axe(page)).filter((item) => item.impact === 'serious' || item.impact === 'critical')).toEqual([]);
+}
+
+/** 폼에서 보이는 제목과 이름으로 저장하고 실제 서버의 응답과 주소를 읽는다. */
+async function save(page: Page, slug: string, label: string) {
+	await page.getByRole('textbox', { name: '애셋 제목' }).fill(label);
+	await page.getByText('파일 이름 직접 정하기').click();
+	await page.getByRole('textbox', { name: '애셋 파일 이름' }).fill(slug);
+	const id = 'asset-' + slug;
+	const received = page.waitForResponse((r) => r.url().endsWith('/assets/' + id) && r.request().method() === 'POST', { timeout: SAVE });
+	await button(page, '애셋 저장').click();
+	const response = await received;
+	expect(response.status(), await response.text()).toBe(201);
+	await expect(page).toHaveURL((url) => url.searchParams.get('item') === id);
+	await expect(page.getByRole('heading', { name: label, exact: true })).toBeVisible();
+	return response.json();
+}
+
+test('공개 예제의 읽기 전용 목록에서 새로고침과 키보드 복귀, 원본과 사용처를 확인한다', async ({ page }) => {
+	await page.goto('/assets?item=' + saved);
+	const panel = page.getByRole('region', { name: new RegExp(title) });
+	await expect(panel).toBeVisible();
+	await expect(panel).toContainText('발표 허브에서 직접 만든 공개 자료');
+	await expect(panel).toContainText('같은 매체를 쓴 덱 · pages');
+	await expect(button(page, '참고에서 뽑기')).toBeDisabled();
+	await expect(button(page, '덱에 쓰기')).toBeDisabled();
+	await page.reload();
+	await expect(panel).toBeVisible();
+	await button(panel, '닫기').focus();
+	await page.keyboard.press('Escape');
+	const tile = button(page, title);
+	await expect(tile).toBeFocused();
+	const search = page.getByRole('searchbox', { name: '애셋 검색' });
+	await search.fill('없는 단어');
+	await expect(page.getByText('조건에 맞는 애셋이 없습니다.')).toBeVisible();
+	await search.fill('한 칸에서 시작하는 무늬');
+	await expect(tile).toBeVisible();
+	await tile.focus();
+	await page.keyboard.press('Enter');
+	await expect(panel).toBeVisible();
+	await accessible(page);
+	await page.emulateMedia({ colorScheme: 'dark' });
+	await accessible(page);
+	await panel.getByRole('link', { name: '한 칸에서 시작하는 무늬' }).click();
+	await expect(page).toHaveURL((url) => url.pathname === '/library' && url.searchParams.get('item') === DECK);
+});
+
+test('내용이 비어도 참고를 안내하고, 휴대폰에서 가로로 넘치지 않는다', async ({ page, library }) => {
+	await setAsideExampleLibrary(library.repo);
+	await library.repo.git('add', '-u');
+	await library.repo.git('commit', '-qm', '참고가 없는 덱');
+	const hub = await library.start();
+	await page.setViewportSize({ width: 390, height: 844 });
+	await page.goto(hub.url + '/assets');
+	await expect(page.getByText('아직 애셋이 없습니다.')).toBeVisible();
+	await button(page, '참고에서 뽑기').click();
+	await expect(page.getByText(/그림, 영상, 색이나 서체가 있는 참고가 없습니다/)).toBeVisible();
+	expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
+	await page.getByRole('link', { name: '참고 보기' }).click();
+	await expect(page).toHaveURL(hub.url + '/library');
+});
+
+test('그림 한 장이 없어도 나머지 정보와 출처를 연다', async ({ page, library }) => {
+	const { root, git } = library.repo;
+	const item = JSON.parse(await readFile(join(root, 'library/items/' + saved + '.json'), 'utf8'));
+	const missing = 'media:' + 'a'.repeat(64);
+	const broken = { ...item, id: 'asset-broken', title: '없는 그림', media: [missing], detail: { kind: 'image', value: missing } };
+	await writeFile(join(root, 'library/items/asset-broken.json'), JSON.stringify(broken));
+	await git('add', 'library/items/asset-broken.json');
+	await git('commit', '-qm', '그림이 없는 항목');
+	const hub = await library.start();
+	await page.goto(hub.url + '/assets');
+	await expect(page.getByText('매체를 불러오지 못했습니다.')).toBeVisible();
+	await expect(button(page, title)).toBeVisible();
+	await button(page, '없는 그림').click();
+	await expect(page.getByRole('heading', { name: '출처와 이용 조건' })).toBeVisible();
+	await expect(button(page, '다시 보기')).toBeEnabled();
+});
+
+test('외부 변경으로 잠긴 채 연 화면은 변경을 되돌리거나 커밋하면 새로고침 없이 다시 뽑을 수 있다', async ({ page, library }) => {
+	test.setTimeout(120_000);
+	const outside = join(library.repo.root, 'decks/pages/deck.json');
+	const original = await readFile(outside, 'utf8');
+	const extract = button(page, '참고에서 뽑기');
+	const read = readsOf(page, '/api/library');
+	const hub = await library.start();
+	await writeFile(outside, original + '\n');
+	await page.goto(hub.url + '/assets');
+	await expect(button(page, title)).toBeVisible({ timeout: 20_000 });
+	await expect(extract).toBeDisabled();
+	await writeFile(outside, original);
+	await expect(extract).toBeEnabled({ timeout: 20_000 });
+	await writeFile(outside, original + '\n');
+	await expect(extract).toBeDisabled({ timeout: 20_000 });
+	// 커밋은 알림을 보내지 않고, 커밋과 겹친 조회는 실패할 수 있다. 한 번 실패해도 잠금이 풀렸는지 계속 본다.
+	await page.route('**/api/library', (route) => route.fulfill({ status: 503, json: {} }), { times: 1 });
+	await read();
+	await library.repo.git('commit', '-qam', '밖에서 커밋');
+	await expect(page.getByText('애셋 목록을 불러오지 못했습니다.')).toBeVisible({ timeout: 20_000 });
+	await expect(extract).toBeEnabled({ timeout: 20_000 });
+});
+
+test('그림을 뽑아 기존 덱에 넣고 새 탭과 되돌리기 뒤의 저장 파일을 대조한다', async ({ page, library, context }) => {
+	test.setTimeout(180_000);
+	const hub = await library.start();
+	const { git } = library.repo;
+	const path = 'decks/pages/deck.json';
+	const image = async () => JSON.parse(await git('show', 'HEAD:' + path)).segments.find((s: { id: string }) => s.id === 'rule-90').props.image;
+	const before = await image();
+	const other = await context.newPage();
+	await other.goto(hub.url + '/assets');
+	await expect(button(other, title)).toBeVisible();
+	await page.goto(hub.url + '/library?item=' + SITE);
+	await page.getByRole('link', { name: '애셋 뽑기' }).click();
+	const width = page.getByRole('spinbutton', { name: '너비 (px)' });
+	await expect(width).toHaveValue('1280');
+	// 끌던 영역만 놓고 폼과 앞의 범위는 그대로 둔다.
+	const crop = page.locator('[data-crop]');
+	const area = await crop.boundingBox();
+	if (!area) throw new Error('자를 그림이 없습니다.');
+	await page.mouse.move(area.x + 20, area.y + 20);
+	await page.mouse.down();
+	await page.mouse.move(area.x + 90, area.y + 70, { steps: 4 });
+	await page.keyboard.press('Escape');
+	await page.mouse.up();
+	await expect(width).toHaveValue('1280');
+	const name = page.getByRole('textbox', { name: '애셋 파일 이름' });
+	await page.getByText('파일 이름 직접 정하기').click();
+	await name.fill('INVALID SLUG!');
+	await expect(page.getByText('쓸 수 없는 파일 이름입니다.')).toBeVisible();
+	await expect(name).toHaveAttribute('aria-invalid', 'true');
+	await width.fill('1281');
+	await expect(page.getByText('원본 안에서 영역을 선택하세요.')).toBeVisible();
+	await name.fill('');
+	await expect(name).toHaveAttribute('aria-invalid', 'false');
+	await page.getByText('파일 이름 직접 정하기').click();
+	await width.fill('320');
+	await page.getByRole('spinbutton', { name: '높이 (px)' }).fill('180');
+	await accessible(page);
+	const asset = await save(page, 'grid', '셀의 성장');
+	expect(asset.from).toBe(SITE);
+	await expect(button(other, '셀의 성장')).toBeVisible();
+	await page.getByRole('combobox', { name: '덱', exact: true }).selectOption('pages');
+	await page.getByRole('link', { name: '덱에 쓰기' }).click();
+	await expect(page).toHaveURL((url) => url.pathname === '/decks/pages/edit' && url.searchParams.get('asset') === 'asset-grid');
+	await page.locator('[data-segment-id="rule-90"]').click();
+	const picker = button(page, '애셋 선택');
+	// 키보드로 열기 직전의 초점이 Escape 뒤에도 같은 칸에 돌아와야 한다.
+	await expect(picker).toBeEnabled({ timeout: 30_000 });
+	await picker.focus();
+	await expect(picker).toBeFocused();
+	await page.keyboard.press('Enter');
+	const dialog = page.getByRole('dialog');
+	await expect(dialog.getByRole('button', { name: /셀의 성장/ })).toHaveAttribute('aria-pressed', 'true');
+	await page.keyboard.press('Escape');
+	await expect(picker).toBeFocused();
+	expect(await image()).toBe(before);
+	await picker.click();
+	await button(dialog, '넣기').click();
+	await expect.poll(image, { timeout: 60_000 }).toBe(asset.detail.value);
+	const editor = hub.url + '/decks/pages/edit?segment=rule-90';
+	await other.goto(editor);
+	const placed = other.locator('[data-drop-zone] img');
+	await expect(placed).toHaveAttribute('src', '/media/' + asset.detail.value.slice(6));
+	await page.bringToFront();
+	await page.locator('[data-segment-id="rule-90"]').focus();
+	await page.keyboard.press('Control+z');
+	await expect.poll(image, { timeout: 60_000 }).toBe(before);
+	await other.reload();
+	await expect(placed).toHaveAttribute('src', '/media/' + before.slice(6));
+});
+
+test('작업 공간에서 녹화·PDF·색·서체를 뽑고 라이브와 분리된 편집기 링크를 만든다', async ({ page, library }) => {
+	test.setTimeout(240_000);
+	const { repo } = library;
+	const initial = await repo.git('rev-parse', 'HEAD');
+	// 허브와 같은 격리된 홈을 쓰고 시험의 프로세스 환경은 바로 되돌린다.
+	const home = dirname(repo.root);
+	const prior = process.env;
+	try {
+		process.env = { ...prior, HOME: home, XDG_CONFIG_HOME: home };
+		await inWriteQueue(async () => {
+			const live = await prepareWriter({ contentRoot: repo.root, hubRoot: HUB }, { readCheckout });
+			if ('message' in live) throw new Error(live.message);
+			const owner = createExperimentOwner(HUB, { readCheckout, prepare: async () => true, resolving: async () => false });
+			const result = await owner.take(live, 'paper', 'hub');
+			if ('message' in result) throw new Error(result.message);
+		});
+	} finally {
+		process.env = prior;
+	}
+	const hub = await library.start();
+	const base = hub.url + '/w/paper';
+	await page.goto(base + '/assets');
+	await button(page, '참고에서 뽑기').click();
+	await page.getByRole('button', { name: /생명 게임의 세대 전환/ }).click();
+	await button(page, '녹화 구간').click();
+	await page.getByRole('spinbutton', { name: '시작 (초)' }).fill('0.5');
+	await page.getByRole('spinbutton', { name: '끝 (초)' }).fill('1.5');
+	const video = await save(page, 'motion', '움직임');
+	expect(video.detail.kind).toBe('video');
+	await page.getByRole('combobox', { name: '덱', exact: true }).selectOption('pages');
+	await expect(page.getByRole('link', { name: '덱에 쓰기' })).toHaveAttribute('href', '/w/paper/decks/pages/edit?asset=asset-motion');
+	await page.goto(base + '/library?item=' + DECK + '&piece=page-2');
+	await page.getByRole('link', { name: '애셋 뽑기' }).click();
+	await expect(page.getByRole('combobox', { name: 'PDF 쪽 번호' })).toHaveValue('2', { timeout: 30_000 });
+	const source = await (await page.request.get(hub.url + '/api/w/paper/library/items/' + DECK)).json();
+	const sheet = await save(page, 'sheet', '둘째 쪽');
+	expect(sheet.detail.value).toBe(source.detail.pages[1].image);
+	await page.goto(base + '/assets?from=' + SITE);
+	await button(page, '색').click();
+	await page.getByRole('button', { name: '#0072b2' }).click();
+	await page.getByRole('button', { name: '#ffffff' }).click();
+	const palette = await save(page, 'ink', '두 가지 색');
+	expect(palette.detail.value).toEqual(['#0072b2', '#ffffff']);
+	await expect(page.getByRole('link', { name: '덱에 쓰기' })).toHaveCount(0);
+	await page.goto(base + '/assets?from=' + SITE);
+	await button(page, '서체').click();
+	expect((await save(page, 'face', '표제 서체')).detail.value).toBe('Pretendard');
+	await button(page.getByRole('group', { name: '애셋 종류' }), '색').click();
+	await expect(page.locator('[data-asset]')).toHaveCount(1);
+	await expect(button(page, '두 가지 색')).toBeVisible();
+	await page.goto(hub.url + '/assets');
+	await expect(button(page, title)).toBeVisible();
+	await expect(page.locator('[data-asset]')).toHaveCount(1);
+	expect(await repo.git('rev-parse', 'HEAD')).toBe(initial);
+});
+
+test('입력 중 다른 탭에서 원본이 바뀌어도 이전 태그로 거절하고 확인 없이 초안을 버리지 않는다', async ({ page, library }) => {
+	test.setTimeout(180_000);
+	const hub = await library.start();
+	await page.goto(hub.url + '/assets?from=' + SITE + '&kind=font');
+	const field = page.getByRole('textbox', { name: '애셋 제목' });
+	await field.fill('글자');
+	await field.dispatchEvent('compositionstart');
+	await field.press('Enter');
+	await field.dispatchEvent('compositionend');
+	await expect(field).toHaveValue('글자');
+	await page.context().setOffline(true);
+	await expect(button(page, '다시 연결')).toBeVisible();
+	await expect(button(page, '애셋 저장')).toBeDisabled();
+	await page.context().setOffline(false);
+	await expect(button(page, '애셋 저장')).toBeEnabled();
+	await expect(field).toHaveValue('글자');
+	const path = hub.url + '/api/library/items/' + SITE;
+	const etag = (await page.request.get(path)).headers().etag;
+	// 라이브에 저장하면 모든 장면을 다시 그려 검사한다. 화면 조작의 시한이 아니라 이 파일의 저장 시한을 쓴다.
+	const change = await page.request.put(path, {
+		headers: { origin: hub.url, 'if-match': etag }, data: { favorite: true }, timeout: SAVE
+	});
+	expect(change.status()).toBe(204);
+	const reply = page.waitForResponse((r) => r.url().includes('/api/assets/'));
+	await button(page, '애셋 저장').click();
+	expect((await reply).status()).toBe(412);
+	await expect(page.getByRole('alert')).toContainText('원본이 바뀌었거나');
+	await expect(field).toHaveValue('글자');
+	const leaving = page.waitForEvent('dialog');
+	const click = page.getByRole('link', { name: '원본 보기' }).click();
+	await (await leaving).dismiss();
+	await click;
+	await expect(field).toHaveValue('글자');
+	page.once('dialog', (dialog) => dialog.accept());
+	await button(page, '원본 다시 읽기').click();
+	await expect(field).toHaveValue('');
+});

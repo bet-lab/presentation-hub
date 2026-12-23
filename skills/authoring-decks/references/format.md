@@ -13,7 +13,7 @@ A question mark here marks an optional key. Omit it from the JSON name. Keep onl
 | `title` | Nonblank string |
 | `canvas` | `{ "w": 1280, "h": 720 }` or `{ "w": 1280, "h": 800 }` |
 | `theme` | `default` or a theme folder ID. Use lowercase alphanumeric groups joined by hyphens and at most one `--` variant suffix, as in `brand--dark`. Opening checks syntax only. `./.hub/check` does not check from this key that the theme exists either. Inspect the rendered result for fallback to `default`. |
-| `derivedFrom`? | Original deck ID when cloning a deck |
+| `derivedFrom`? | ID of the deck this one was cloned from directly. Clone `a` to `b` and `b` to `c`, and `c` records `b`. |
 | `pageFrame`? | Boolean, off by default |
 | `segments` | Array in presentation order. An empty array is valid but cannot play. |
 
@@ -61,6 +61,8 @@ The nine built-ins use version 1. Fields below are strings unless marked otherwi
 | `pan-board` | `title`, `steps` (array of strings), `clip` (video media), `caption` | Continuous, splittable, beats at 0.2, 0.4, 0.6, 0.8 and 1 |
 | `free-layout` | `boxes` (array of tagged objects) | Position text, shapes, images and video and reveal them by stop |
 | `placeholder` | `name`, `note` | Reserve a scene still in development |
+
+In a pan board, the current step stands out by its number and a border on all sides. The text of neighboring steps is visible from the start, so order the steps so that reading ahead does no harm. After changing the theme, check in both the presentation and the smaller editor stage that numbers and text stand out from the card background.
 
 For a chart, use one row per series in category order. Two series over three categories need a matrix like `[[2, 4, 6], [3, 5, 7]]`. Missing cells in short rows stay blank. Empty `series` hides the legend. Bars include zero, lines follow the data extent, ticks use 1, 2 or 5 times powers of ten, and six theme colors cycle.
 

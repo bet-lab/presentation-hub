@@ -1,6 +1,6 @@
 import { join } from 'node:path';
-import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
+import { axe } from '../helpers/hub-screen.ts';
 
 // 같은 세대에서 판정이 바뀌는 순서와 응답이 도착하는 순서를 따로 정한다.
 const png = join(import.meta.dirname, 'present.spec.ts-snapshots', 'stop-1-chrome-linux.png');
@@ -68,7 +68,7 @@ test('같은 세대의 판정과 입력을 따로 반영하고 늦은 목록은 
 	});
 	await page.goto('/decks');
 	const demo = page.locator('[data-deck-id="demo"]');
-	const link = demo.getByRole('link');
+	const link = demo.getByTestId('deck-edit');
 	const status = demo.getByRole('status');
 	await expect(page.locator('[data-picture="drawn"]')).toHaveCount(2);
 	await expect(link).toHaveAccessibleDescription('검사 중');
@@ -138,11 +138,10 @@ for (const colorScheme of ['light', 'dark'] as const) {
 			const items = page.getByTestId(view);
 			const statuses = items.getByRole('status');
 			await expect(statuses).toHaveText([/다른 자리 1, 2, .*45번/, '발표 가능', '검사 중', '구간이 없습니다', '자리 표시가 남아 있습니다']);
-			await expect(items.first().getByRole('link')).toHaveAccessibleDescription(/검사 실패 다른 자리 .*45번/);
+			await expect(items.first().getByTestId('deck-edit')).toHaveAccessibleDescription(/검사 실패 다른 자리 .*45번/);
 			expect(await statuses.evaluateAll((nodes) => nodes.every((node) => node.scrollWidth <= node.clientWidth))).toBe(true);
 			expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
-			const { violations } = await new AxeBuilder({ page }).analyze();
-			expect(violations.filter((v) => v.impact === 'serious' || v.impact === 'critical')).toEqual([]);
+			expect((await axe(page)).filter((v) => v.impact === 'serious' || v.impact === 'critical')).toEqual([]);
 		}
 	});
 }
@@ -258,7 +257,7 @@ for (const change of ['세대', '입력']) {
 			new MutationObserver((records) => changes.push(...records.map((record) => record.type)))
 				.observe(el.parentElement ?? el, { subtree: true, childList: true, attributes: true, attributeFilter: ['src', 'data-picture'] });
 		});
-		const title = page.locator('[data-deck-id="demo"]').getByRole('link');
+		const title = page.locator('[data-deck-id="demo"]').getByTestId('deck-edit');
 		await title.focus();
 		try {
 			await expect.poll(() => requests.length).toBe(1);

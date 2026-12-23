@@ -1,6 +1,5 @@
 import { openedDeckMediaUses } from './media-refs.server.ts';
-import type { SceneMetaJson } from './ports.ts';
-import type { OpenDeckJson } from './read.server.ts';
+import type { OpenDeckJson, SceneMetaJson } from './ports.ts';
 import { describe, expect, it } from 'vitest';
 import { readDeckMediaRefs } from './media-refs.wire.ts';
 

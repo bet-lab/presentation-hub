@@ -1,7 +1,7 @@
-import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type BrowserContext, type Page, type Route, type TestInfo } from '@playwright/test';
 import type { DeckListJson } from '../../src/slices/deck-catalog/index.ts';
 import type { DeckWindow } from '../../src/slices/stage/index.ts';
+import { axe } from '../helpers/hub-screen.ts';
 
 // 발표자 보기(/decks/<id>/presenter). 발표 화면(/decks/<id>/present)이 정본이고, 발표자 보기는 받은 자리와 시간을 그린다. 허브에서는
 // 두 창이 세션 토큰을 이름에 넣은 BroadcastChannel 로 잇는다. 예제 덱(demo)은 정지 자리가 아홉이다.
@@ -352,9 +352,7 @@ test.describe('발표자 보기', () => {
 				await expectBoth(page, presenter, at);
 				await framesShown(presenter, true);
 			}
-			// 지금·다음 화면의 iframe 안은 덱의 내용이라 빼고, iframe 요소 자체만 본다
-			const result = await new AxeBuilder({ page: presenter }).options({ iframes: false }).analyze();
-			const serious = result.violations
+			const serious = (await axe(presenter))
 				.filter((v) => v.impact === 'serious' || v.impact === 'critical')
 				.flatMap((v) => v.nodes.map((node) => `${v.id} (${v.impact}): ${node.target.map(String).join(' ')}`));
 			expect.soft(serious, `자리 ${at + 1}`).toEqual([]);

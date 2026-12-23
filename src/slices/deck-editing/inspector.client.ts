@@ -1,0 +1,193 @@
+import { applyEdit, type EditJson } from './edit.client.ts';
+import type { BoxPick, EditorPart, EditorView } from './editor.client.ts';
+import type { JsonObject, JsonValue } from './format.wire.ts';
+import type { InspectorAsset, InspectorLibrary } from './inspector.wire.ts';
+import type { FieldJson } from './ports.ts';
+import { isJsonObject } from './props.values.ts';
+
+export type FieldPath = (string | number)[];
+export type Option = { value: string; label: string };
+export type InspectorContext = EditorPart & { library: InspectorLibrary | null; picked: BoxPick | null; pick(index: number): void };
+export type Change = (value: JsonValue, preview?: boolean) => string;
+export type MediaKind = 'image' | 'video' | 'either';
+
+export function sameSelection(start: EditorView, current: EditorView) {
+	return current.writable && start.writable && start.workspace === current.workspace &&
+		start.deck.id === current.deck.id && start.generation.id === current.generation.id &&
+		start.segment?.id === current.segment?.id && start.revision === current.revision;
+}
+
+/** 확정과 미리보기 모두 실제 덱 판독기로 검사한다. 같은 part의 다른 구간도 함께 보아야 한다. */
+export function submit({ view, actions }: EditorPart, op: EditJson, preview = false): string {
+	const current = actions.current();
+	if (!sameSelection(view, current)) return '선택이 바뀌었습니다. 다시 시도하세요.';
+	const result = applyEdit(current.deck, op, current.generation.sceneMetas);
+	if (!result.ok) {
+		const issue = result.errors[0];
+		return issue ? [issue.message, issue.path].filter(Boolean).join(' · ') : '값을 확인하세요.';
+	}
+	if (preview) {
+		// 빈 덱 또는 무대가 아직 연결되지 않은 때도 칸의 값은 유효하다.
+		if (current.target) actions.preview(op);
+		return '';
+	}
+	return actions.commit(op) ? '' : '변경을 적용할 수 없습니다.';
+}
+
+export function propAt(value: JsonValue, steps: FieldPath): JsonValue | undefined {
+	let found = value;
+	for (const step of steps) {
+		if (typeof step === 'number' && Array.isArray(found) && Object.hasOwn(found, step)) found = found[step];
+		else if (typeof step === 'string' && isJsonObject(found) && Object.hasOwn(found, step)) found = found[step];
+		else return undefined;
+	}
+	return found;
+}
+
+// 임의의 칸 이름은 '.'이나 '/'로 나눌 수 없다. 바뀐 경로만 복사한다.
+function replace(value: JsonValue, [head, ...rest]: FieldPath, next: JsonValue): JsonValue {
+	if (head === undefined) return next;
+	if (typeof head === 'number' && Array.isArray(value)) return value.with(head, replace(value[head], rest, next));
+	if (typeof head === 'string' && isJsonObject(value)) return { ...value, [head]: replace(value[head], rest, next) };
+	return value;
+}
+
+export function changeProp(part: EditorPart, path: FieldPath, value: JsonValue, preview = false) {
+	const current = part.actions.current();
+	const segment = current.segment;
+	if (!segment || !sameSelection(part.view, current) || propAt(segment.props, path) === undefined) {
+		return '편집하던 칸이 바뀌었습니다.';
+	}
+	const props = replace(segment.props, path, value);
+	if (!isJsonObject(props)) return '장면의 내용을 확인하세요.';
+	return submit(part, { kind: 'setProps', id: segment.id, props }, preview);
+}
+
+export function beatNotes(view: EditorView, index: number, notes: string): EditJson | null {
+	const segment = view.segment;
+	if (!segment?.beats[index]) return null;
+	const beats = segment.beats.map((beat, i) => {
+		if (i !== index) return beat;
+		const next = { ...beat };
+		if (notes) next.notes = notes;
+		else delete next.notes;
+		return next;
+	});
+	return { kind: 'setBeats', id: segment.id, beats };
+}
+
+export function themeOptions(library: InspectorLibrary, generation: EditorView['generation']): Option[] {
+	return (['adopted', 'candidate'] as const).flatMap((status) => library.themes
+		.filter((theme) => theme.status === status && Object.hasOwn(generation.themes, theme.id))
+		.map(({ id, name }) => ({ value: id, label: status === 'candidate' ? name + ' · 후보' : name })));
+}
+
+// media에는 px 판독 여부만 있다. 확실한 이름이 없으면 그림과 영상을 함께 제공한다.
+export function mediaKind(label: string, key: string, branch?: string): MediaKind {
+	if (/^(영상|동영상|비디오|video|clip)$/i.test(label)) return 'video';
+	if (/^(그림|사진|이미지|image|photo)$/i.test(label)) return 'image';
+	if (branch === 'video' || /^(video|clip)$/i.test(key)) return 'video';
+	if (branch === 'image' || /^(image|photo)$/i.test(key)) return 'image';
+	return 'either';
+}
+
+export function compatible(assets: InspectorAsset[], kind: MediaKind, preferred?: string) {
+	const rows = assets.filter((asset) => kind === 'either' || (asset.kind === 'video') === (kind === 'video'));
+	return rows.sort((a, b) => Number(b.id === preferred) - Number(a.id === preferred));
+}
+
+export function numericInput(raw: string, field: Extract<FieldJson, { kind: 'number' }>) {
+	const text = raw.trim();
+	if (/^[+-]?(?:\.?|(?:\d+\.?\d*|\.\d+)[eE][+-]?)$/.test(text)) return null;
+	if (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(text) || !Number.isFinite(Number(text))) return '유한한 수를 입력하세요.';
+	const value = Number(text);
+	if (field.min !== null && value < field.min) return field.min === Number.MIN_VALUE ? '0보다 큰 수를 입력하세요.' : field.min + ' 이상으로 입력하세요.';
+	if (field.max !== null && value > field.max) return field.max + ' 이하로 입력하세요.';
+	return value;
+}
+
+export function fieldName(field: FieldJson): string {
+	return field.kind === 'list' ? fieldName(field.item) : field.label;
+}
+
+/**
+ * 항목에는 id가 없다. 목록의 길이나 차례가 바뀌면 같은 번호에 다른 항목이 와 있을 수 있다.
+ * 길이가 바뀌었으면 앞쪽과 그 항목이 그대로이고 뒤에서 바뀐 것이 분명할 때만 같은 항목으로 본다.
+ */
+export function sameItem(before: JsonValue[], after: JsonValue[], index: number) {
+	const text = (items: JsonValue[]) => JSON.stringify(items);
+	if (before.length === after.length) {
+		// 내용을 고치면 목록에 든 값이 달라진다. 값은 그대로인데 이 자리만 다르면 차례가 바뀐 것이다.
+		const values = (items: JsonValue[]) => text(items.map((item) => JSON.stringify(item)).sort());
+		return text([before[index]]) === text([after[index]]) || values(before) !== values(after);
+	}
+	if (text(before.slice(0, index + 1)) !== text(after.slice(0, index + 1))) return false;
+	const rest = before.slice(index + 1);
+	// 같은 값이 이어지면 그 항목과 다음 항목 중 어느 쪽을 지웠는지 구별할 수 없다.
+	return after.length > before.length || text(after.slice(after.length - rest.length)) !== text(rest);
+}
+
+const names = new Map(Object.entries({
+	text: '글', image: '그림', shape: '도형', video: '영상', rect: '사각형', ellipse: '타원',
+	'--font-heading': '제목 글꼴', '--font-sans': '본문 글꼴', '--font-mono': '고정폭 글꼴',
+	'--color-text-primary': '기본 글자', '--color-text-secondary': '보조 글자', '--color-accent': '강조',
+	'--color-accent-muted': '옅은 강조', '--color-accent-light': '밝은 강조', '--color-text-muted': '흐린 글자',
+	'--color-slide-bg': '장면 바탕', '--color-surface': '표면', '--color-border': '테두리',
+	'--color-success': '성공', '--color-success-bg': '성공 바탕', '--color-danger': '오류', '--color-danger-bg': '오류 바탕'
+}));
+export const optionName = (name: string) => names.get(name) ?? name;
+
+export function itemName(item: JsonValue, field: FieldJson) {
+	if (Array.isArray(item)) return fieldName(field) + ' ' + item.length + '개';
+	if (isJsonObject(item) && field.kind === 'variant') {
+		const kind = String(item[field.tag]);
+		const text = Object.entries(field.cases[kind] ?? {}).find(([, child]) => child.kind === 'text');
+		if (text && item[text[0]]) return String(item[text[0]]).replace(/\s+/g, ' ');
+		return optionName(kind);
+	}
+	return field.kind === 'media' ? field.label : String(item) || fieldName(field);
+}
+
+/** 미리보기에서 해당 갈래에 맞는 초기값을 찾는다. 매체가 없으면 참조를 임의로 만들지 않는다. */
+export function initialValue(field: FieldJson, examples: JsonValue[] = [], branch?: string, previous?: JsonObject): JsonValue {
+	switch (field.kind) {
+		case 'list': return [];
+		case 'beat': return 0;
+		case 'text': return '';
+		case 'media': return examples.find((item) => typeof item === 'string') ?? '';
+		case 'number': return Math.min(field.max ?? Infinity, Math.max(field.min ?? -Infinity, field.min === Number.MIN_VALUE ? 1 : 0));
+		case 'color':
+		case 'select': return field.options[0];
+		case 'variant': {
+			const tag = branch ?? Object.keys(field.cases)[0];
+			const sample = examples.find((item): item is JsonObject => isJsonObject(item) && item[field.tag] === tag);
+			const value: JsonObject = { [field.tag]: tag };
+			const before = previous && field.cases[String(previous[field.tag])];
+			for (const [key, child] of Object.entries(field.cases[tag])) {
+				const keep = previous && before && Object.hasOwn(before, key) && before[key].kind === child.kind && child.kind !== 'media';
+				value[key] = keep ? previous[key] : sample && Object.hasOwn(sample, key) && child.kind !== 'beat'
+					? sample[key] : initialValue(child);
+			}
+			return value;
+		}
+	}
+}
+
+/** 글과 모양을 고른 때에도 같은 목록에서 쓸 매체 한 칸을 바로 보인다. 선택한 항목과 소유 항목을 구분한다. */
+export function relatedMedia(field: FieldJson, items: JsonValue[], selected: number, preferred?: InspectorAsset) {
+	if (field.kind !== 'variant') return null;
+	const active = items[selected];
+	if (!isJsonObject(active) || Object.values(field.cases[String(active[field.tag])]).some((child) => child.kind === 'media')) return null;
+	for (const [index, item] of items.entries()) {
+		if (!isJsonObject(item)) continue;
+		const branch = String(item[field.tag]);
+		for (const [key, child] of Object.entries(field.cases[branch])) {
+			const value = item[key];
+			if (child.kind !== 'media' || typeof value !== 'string') continue;
+			const kind = mediaKind(child.label, key, branch);
+			if (preferred && !compatible([preferred], kind).length) continue;
+			return { index, key, label: field.label + ' ' + (index + 1) + ' · ' + child.label, kind, value };
+		}
+	}
+	return null;
+}

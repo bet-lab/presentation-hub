@@ -1,0 +1,275 @@
+// 한 덱을 연 한 탭. 저장과 그리기는 같은 확정 이력을 읽지만 임시 그림은 저장 쪽에 보내지 않는다.
+import { openDeckText, validateDeck, type DeckIssueJson } from './deck.wire.ts';
+import { applyEdit, edit, redo, startHistory, undo, type EditHistory } from './edit.client.ts';
+import { formatDeck } from './format.wire.ts';
+import type { EditorActions, EditorPosition, EditorProps, EditorView } from './editor.client.ts';
+import { positionOf, samePosition, sameTarget, targetIn } from './editor-position.client.ts';
+import { createDeckPreview, type PreviewState, type PreviewTargetJson } from './preview.client.ts';
+import { createDeckMedia } from './media.client.ts';
+import { createDeckSave, type DeckSaveState, type SaveOperation } from './save.client.ts';
+
+export type EditorSnapshot = {
+	view: EditorView | null;
+	save: DeckSaveState;
+	canUndo: boolean;
+	canRedo: boolean;
+	drafting: boolean;
+};
+
+type Sources = Pick<EditorProps, 'generation' | 'previews' | 'library' | 'asset'>;
+type Options = Sources & Pick<EditorProps, 'id' | 'workspace' | 'position' | 'onposition'> & {
+	publish(state: EditorSnapshot): void;
+	focus(segment: string | null): void;
+	notify: EditorActions['notify'];
+	lost?: EditorActions['lost'];
+	request?: typeof fetch;
+};
+
+export function createEditorSession(options: Options) {
+	const { id, workspace, request = fetch } = options;
+	let uploaded = false;
+	const media = createDeckMedia((url, init) => {
+		if (init?.method === 'PUT' && new Headers(init.headers).has('x-deck-media')) uploaded = true;
+		return request(url, init);
+	});
+	let { generation, previews, library, asset, position } = options;
+	let history: EditHistory | null = null;
+	let warnings: DeckIssueJson[] = [];
+	let target: PreviewTargetJson | null = null;
+	let preview: PreviewState | null = null;
+	let bridge: ReturnType<typeof createDeckPreview> | null = null;
+	let save: DeckSaveState = { label: '저장 중', pending: 0, writable: false, conflict: null, hold: null, error: null };
+	let closed = false;
+	let temporary = false;
+	let revision = 0;
+	let confirming = false;
+	const drafts = new Set<symbol>();
+	const past: (PreviewTargetJson | null)[] = [];
+	const future: (PreviewTargetJson | null)[] = [];
+
+	const saving = createDeckSave({
+		id, workspace, request: media.request, format: formatDeck,
+		parse(text) {
+			const read = openDeckText({ id, text }, generation.sceneMetas);
+			return read.ok ? read.deck : null;
+		},
+		replace(deck) {
+			const checked = validateDeck(deck, { id, scenes: generation.sceneMetas });
+			const selected = history ? target : position;
+			const index = history?.deck.segments.findIndex((row) => row.id === selected?.segment);
+			history = startHistory(deck);
+			past.length = future.length = 0;
+			warnings = checked.ok ? checked.warnings : checked.errors;
+			show(targetIn(deck, selected, index));
+		},
+		publish(next) {
+			if (save.writable && !next.writable) {
+				revision++;
+				cancel();
+			}
+			save = next;
+			// 첫 임시 그림에는 아직 기기 매체가 없을 수 있다. 같은 참조라도 저장 확인 뒤 한 번 다시 읽는다.
+			if (uploaded && !confirming && save.label === '저장됨') {
+				uploaded = false;
+				if (history && target && !temporary) bridge?.show({ ...history.deck }, target);
+			}
+			if (!confirming) publish();
+		}
+	});
+
+	function current(): EditorView {
+		if (!history) throw new Error('열린 덱이 없습니다.');
+		const { deck } = history;
+		const segment = deck.segments.find((row) => row.id === target?.segment) ?? null;
+		return {
+			deck, segment, target, generation, previews, workspace, asset, writable: !closed && save.writable,
+			warnings, preview, revision, library, savedTag: saving.savedTag
+		};
+	}
+
+	function publish() {
+		if (closed) return;
+		options.publish({
+			view: history ? current() : null, save,
+			canUndo: save.writable && past.length > 0, canRedo: save.writable && future.length > 0,
+			drafting: drafts.size > 0
+		});
+	}
+
+	function show(next: PreviewTargetJson | null, focus = false) {
+		if (closed || !history) return;
+		temporary = false;
+		revision++;
+		target = next;
+		const requested = positionOf(history.deck, next);
+		if (!samePosition(requested, position)) {
+			position = requested;
+			options.onposition(requested);
+		}
+		if (next && bridge) bridge.show(history.deck, next);
+		else preview = null;
+		publish();
+		if (focus) options.focus(next?.segment ?? null);
+	}
+
+	function cancel() {
+		if (!temporary || closed) return;
+		temporary = false;
+		bridge?.cancel();
+	}
+
+	function notify(message: string) {
+		if (!closed) options.notify(message);
+	}
+
+	function accept(
+		result: ReturnType<typeof edit>, kind: SaveOperation,
+		next: PreviewTargetJson | null = target, focus = false
+	) {
+		if (!history || closed || !save.writable) return false;
+		if (!result.ok) {
+			cancel();
+			notify(result.errors.map(({ message }) => message).join(' '));
+			return false;
+		}
+		const { deck } = result.history;
+		if (formatDeck(history.deck) === formatDeck(deck)) {
+			cancel();
+			return false;
+		}
+		// confirm은 publish를 동기로 부른다. 새 덱과 선택까지 모두 맞춘 뒤에 알린다.
+		confirming = true;
+		try {
+			if (!saving.confirm(kind, deck)) {
+				cancel();
+				return false;
+			}
+		} finally {
+			confirming = false;
+		}
+		const index = history.deck.segments.findIndex((row) => row.id === target?.segment);
+		if (kind === 'undo') {
+			future.push(target);
+			next = past.pop() ?? null;
+		} else {
+			past.push(target);
+			if (kind === 'redo') next = future.pop() ?? null;
+			else future.length = 0;
+		}
+		history = result.history;
+		warnings = result.warnings;
+		show(targetIn(deck, next, index), focus);
+		return true;
+	}
+
+	const actions: EditorActions = {
+		current, notify, cancel,
+		freshId: () => crypto.randomUUID(),
+		draft() {
+			const key = Symbol('draft');
+			drafts.add(key);
+			publish();
+			return () => { if (drafts.delete(key)) publish(); };
+		},
+		lost(label, text) {
+			if (!closed) options.lost?.(label, text);
+		},
+		async media(file, signal) {
+			if (closed || !save.writable) return { ok: false, message: '이 덱은 읽기 전용입니다.' };
+			const selected = revision;
+			const result = await media.select(file, signal);
+			if (closed || signal?.aborted || selected !== revision) return { ok: false, message: '파일 선택을 취소했습니다.' };
+			return result;
+		},
+		select(wanted, focus) {
+			if (!history || closed || !history.deck.segments.some((row) => row.id === wanted.segment)) return;
+			const next = targetIn(history.deck, wanted);
+			if (!sameTarget(next, target)) show(next, focus);
+			else {
+				cancel();
+				if (focus) options.focus(wanted.segment);
+			}
+		},
+		commit(op, wanted, focus) {
+			if (closed || !history || !save.writable) return false;
+			return accept(edit(history, op, generation.sceneMetas), op.kind, wanted, focus);
+		},
+		preview(op, wanted = target ?? undefined) {
+			if (closed || !history || !bridge || !wanted || (op && !save.writable)) return false;
+			const result = op ? applyEdit(history.deck, op, generation.sceneMetas) : null;
+			if (result && !result.ok) {
+				cancel();
+				return false;
+			}
+			const deck = result?.deck ?? history.deck;
+			const next = targetIn(deck, wanted);
+			if (!next || next.segment !== wanted.segment) return false;
+			temporary = true;
+			bridge.preview(deck, next);
+			return true;
+		}
+	};
+
+	function disconnect() {
+		bridge?.dispose();
+		bridge = null;
+		preview = null;
+		temporary = false;
+	}
+
+	return {
+		actions, saving,
+		connect(frame: HTMLIFrameElement) {
+			if (closed) return;
+			disconnect();
+			const link = createDeckPreview({
+				frame, generation,
+				publish(state) {
+					if (closed || bridge !== link) return;
+					preview = state;
+					publish();
+				}
+			});
+			bridge = link;
+			if (history && target) link.show(history.deck, target);
+			return () => { if (bridge === link) disconnect(); };
+		},
+		retryPreview() { bridge?.retry(); },
+		update(sources: Sources) {
+			if (closed) return;
+			const changed = sources.generation.id !== generation.id;
+			if (!changed && sources.library === library && sources.asset === asset && sources.previews === previews) return;
+			({ generation, previews, library, asset } = sources);
+			if (changed) {
+				disconnect();
+				revision++;
+				if (history) {
+					const check = validateDeck(history.deck, { id, scenes: generation.sceneMetas });
+					warnings = check.ok ? check.warnings : check.errors;
+				}
+				// 저장을 보내는 중이면 조회가 그 뒤로 밀린다. 새 무대와 판 번호는 기다리지 않고 바로 알린다.
+				publish();
+				return saving.refresh('scenes');
+			}
+			publish();
+		},
+		navigate(next: EditorPosition | null) {
+			if (closed || samePosition(next, position)) return;
+			position = next;
+			if (history) show(targetIn(history.deck, next));
+		},
+		step(direction: 'undo' | 'redo', focus = false) {
+			if (!history || closed || !save.writable || !(direction === 'undo' ? past : future).length) return false;
+			return accept((direction === 'undo' ? undo : redo)(history, generation.sceneMetas), direction, target, focus);
+		},
+		dispose() {
+			closed = true;
+			revision++;
+			disconnect();
+			saving.dispose();
+			media.dispose();
+		}
+	};
+}
+
+export type EditorSession = ReturnType<typeof createEditorSession>;

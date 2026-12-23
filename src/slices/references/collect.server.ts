@@ -18,7 +18,7 @@ export function newFields(kind: 'deck' | 'site' | 'effect', title: string, media
 
 /** 같은 형식의 여러 쪽도 차례가 바뀌지 않았는지 원본 바이트와 대조한다. */
 export async function prepareMedia(
-	root: string, ports: ReferenceMediaPorts, inputs: (MediaInput & { type: string })[]
+	root: string, ports: Pick<ReferenceMediaPorts, 'prepare'>, inputs: (MediaInput & { type: string })[]
 ): Promise<MediaPlan> {
 	const plan = await ports.prepare(root, inputs.map(({ name, bytes }) => ({ name, bytes })));
 	if (plan.added.length !== inputs.length || inputs.some(({ name, bytes, type }, index) => {

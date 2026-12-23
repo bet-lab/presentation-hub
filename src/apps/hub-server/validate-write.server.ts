@@ -3,7 +3,7 @@ import { captureMedia } from '../../platform/capture-server.server.ts';
 import { captureScreens } from '../../slices/capture/index.server.ts';
 import type { ReferenceBase } from '../../slices/content-landing/index.server.ts';
 import { checkLibraryMedia } from '../library.server.ts';
-import { listDecks } from '../../slices/deck-catalog/index.server.ts';
+import { listDecks } from '../decks.server.ts';
 import { openMediaShelf } from '../../slices/media/index.server.ts';
 import { scanScenes } from '../../slices/scene-catalog/index.server.ts';
 import { checkScenes, overflowsInPage } from '../../slices/scene-check/index.server.ts';

@@ -1,0 +1,348 @@
+<script lang="ts">
+	/** 진행도와 전환은 자리만 고른다. 멈춤점은 놓을 때 한 번만 확정한다. */
+	import { onDestroy, tick } from 'svelte';
+	import { Slider } from 'bits-ui';
+	import { Button } from '$hub-ui/ui/button/index.ts';
+	import type { EditorPart, EditorView } from './editor.client.ts';
+	import TimelineSettings from './TimelineSettings.svelte';
+	import {
+		beatChange, beatRows, diagnostics, entrances, insertBeat, movedBeat, percent, replaceBeat,
+		sameLayout, sameSelection, splitAt, timelinePosition, timingWritable
+	} from './timeline-controls.client.ts';
+
+	let { view, actions }: EditorPart = $props();
+
+	/** index가 없는 조작은 아래 진행도 막대, 포인터가 없는 조작은 키보드로 집은 손잡이다. */
+	type Grab = {
+		start: EditorView;
+		node: HTMLElement;
+		index: number | null;
+		pointer: number | null;
+		/** 좌표 환산은 확대를 반영한 화면 폭으로, 크기가 바뀌었는지는 확대와 무관한 배치 폭으로 본다. */
+		width: number;
+		size: number;
+		left: number;
+		x: number;
+	};
+	let grab = $state.raw<Grab | null>(null);
+	let draft = $state<number | null>(null);
+	let axis = $state<HTMLDivElement>();
+	let track = $state<HTMLDivElement>();
+	let width = $state(0);
+	let recent = $state.raw<{ revision: number; index: number } | null>(null);
+	const segment = $derived(view.segment);
+	const target = $derived(view.target);
+	const transition = $derived(!!target && 't' in target);
+	const range = $derived(transition ? [0, 1] : segment?.range ?? [0, 1]);
+	const [from, to] = $derived(range);
+	const steps = $derived(Math.max(1, Math.round((to - from) * 1000)));
+	const position = $derived(segment && target ? timelinePosition(segment, target) : 0);
+	const value = $derived(grab?.index === null && draft !== null ? draft : position);
+	const sliderValue = $derived(to === from ? 0 : Math.round((value - from) / (to - from) * steps));
+	const available = $derived(timingWritable(view));
+	const scene = $derived(view.generation.sceneMetas.scenes.find(({ id }) => id === segment?.scene));
+	const beats = $derived(segment && grab?.index != null && draft !== null ?
+		replaceBeat(segment, grab.index, draft) : segment?.beats ?? []);
+	const { marks, rows } = $derived(beatRows(transition ? [] : beats, width, from, to));
+	const selected = $derived(recent?.revision === view.revision ? recent.index : beats.findIndex((beat) => beat.at === position));
+	const canAdd = $derived(available && !transition && segment && insertBeat(segment, position) !== null);
+	const canSplit = $derived(available && scene?.continuable && segment?.beats.some((beat) => beat.at === position));
+	const warnings = $derived(diagnostics(view));
+
+	/** 초점 이동을 기다릴 때 구간이나 자리가 바뀌면 새 선택을 가로채지 않는다. */
+	function focusBeat(index: number) {
+		const saved = actions.current();
+		recent = { revision: saved.revision, index };
+		void tick().then(() => {
+			if (!sameSelection(saved, actions.current())) return;
+			const handle = track?.querySelector<HTMLElement>('[data-beat="' + (index + 1) + '"]');
+			(handle ?? axis?.querySelector<HTMLElement>('[role="slider"]'))?.focus({ preventScroll: true });
+		});
+	}
+
+	/** 단추와 팔레트, B 단축키가 같은 덱과 같은 확정 진행도를 사용한다. */
+	export function addBeat(): void {
+		if (!segment || !canAdd || grab || !sameSelection(view, actions.current())) return;
+		const added = insertBeat(segment, position);
+		if (!added) return;
+		const { op, target } = beatChange(segment, added.beats, position);
+		if (actions.commit(op, target)) focusBeat(added.index);
+	}
+
+	/** 지우기 키가 구간 삭제로 전파되지 않도록 버튼과 키보드에서 같은 연산을 쓴다. */
+	function removeBeat(index: number) {
+		if (!available || !segment || grab || !beats[index] || !sameSelection(view, actions.current())) return;
+		const next = beats.filter((_, i) => i !== index);
+		const { op, target } = beatChange(segment, next, position);
+		if (actions.commit(op, target)) focusBeat(Math.min(index, next.length - 1));
+	}
+
+	/** 끝점도 멈춤점이면 나눈다. 새 뒤 구간의 목록 항목에 초점을 놓는다. */
+	function split() {
+		if (!segment || !canSplit || grab || !sameSelection(view, actions.current())) return;
+		const change = splitAt(segment, position, () => actions.freshId());
+		if (change) actions.commit(change.op, change.target, true);
+	}
+
+	/** 막대의 정수 눈금을 절대 진행도 또는 이징 전 전환 시간으로 되돌린다. */
+	function point(step: number) {
+		if (step <= 0) return from;
+		if (step >= steps) return to;
+		return Math.max(from, Math.min(to, Number((from + step * (to - from) / steps).toPrecision(14))));
+	}
+
+	/** 막대를 훑는 동안과 놓을 때 같은 종류의 자리를 보낸다. */
+	function at(segment: string, value: number) {
+		return transition ? { segment, t: value } : { segment, progress: value };
+	}
+
+	/** Slider가 키보드로 고른 한 눈금은 그 자리에서 바로 확정한다. */
+	function scrub(step: number) {
+		if (grab || !segment || !sameSelection(view, actions.current())) return;
+		const next = at(segment.id, point(step));
+		if (actions.preview(null, next)) actions.select(next);
+	}
+
+	/** 같은 포인터의 움직임만 받기 위해 문서 전체를 듣는 Slider보다 먼저 캡처한다. */
+	function begin(event: PointerEvent, index: number | null) {
+		event.stopPropagation();
+		if ((index === null && from === to) || event.button !== 0 || !event.isPrimary || !axis || grab || !sameSelection(view, actions.current())) return;
+		const node = event.currentTarget;
+		if (!(node instanceof HTMLElement)) return;
+		const rect = axis.getBoundingClientRect();
+		if (!rect.width) return;
+		event.preventDefault();
+		const focus = index === null ? axis.querySelector<HTMLElement>('[role="slider"]') : node;
+		focus?.focus({ preventScroll: true });
+		node.setPointerCapture(event.pointerId);
+		grab = { start: view, node, index, pointer: event.pointerId, width: rect.width, size: axis.clientWidth, left: rect.left, x: event.clientX };
+		if (index === null) drag(event);
+	}
+
+	/** 움직이는 동안 이력을 만들지 않으며 실제로 그릴 수 있는 값만 보여 준다. */
+	function preview(next: number) {
+		if (!grab || !segment || next === draft) return;
+		if (!sameLayout(grab.start, actions.current())) return cancel();
+		if (grab.index === null) {
+			if (actions.preview(null, at(segment.id, next))) draft = next;
+		} else if (available) {
+			const { op, target } = beatChange(segment, replaceBeat(segment, grab.index, next), position);
+			if (actions.preview(op, target)) draft = next;
+		}
+	}
+
+	/** 손잡이를 누른 위치와 중심의 차이를 유지해 클릭과 끌기를 구별한다. */
+	function drag(event: PointerEvent) {
+		if (!grab || event.pointerId !== grab.pointer || !segment) return;
+		if (!sameLayout(grab.start, actions.current())) return cancel();
+		const { index, left, width, x } = grab;
+		if (index === null) return preview(point(Math.round((event.clientX - left) / width * steps)));
+		if (!available || (draft === null && Math.abs(event.clientX - x) < 3)) return;
+		const start = segment.beats[index].at;
+		preview(movedBeat(segment, index, start + (event.clientX - x) / width * (to - from)));
+	}
+
+	/** 먼저 조작을 닫아 캡처 해제나 뒤늦은 pointerup이 같은 편집을 재실행하지 않게 한다. */
+	function release(active: Grab) {
+		grab = null;
+		draft = null;
+		if (active.pointer !== null && active.node.hasPointerCapture(active.pointer)) active.node.releasePointerCapture(active.pointer);
+	}
+
+	/** 취소 시 바뀐 선택의 새 미리보기는 건드리지 않는다. */
+	function cancel() {
+		if (!grab) return;
+		const active = grab;
+		release(active);
+		if (sameSelection(active.start, actions.current())) actions.cancel();
+	}
+
+	/** 원래 값으로 되돌아온 끌기는 이력 없이 끝내고, 움직이지 않은 누르기는 자리만 고른다. */
+	function finish() {
+		if (!grab || !segment || !sameLayout(grab.start, actions.current())) return cancel();
+		const { index } = grab;
+		const next = draft;
+		release(grab);
+		if (index === null) {
+			if (next === null) actions.cancel();
+			else actions.select(at(segment.id, next));
+		} else if (next === null) {
+			actions.select({ segment: segment.id, beat: index + 1 });
+		} else if (next === segment.beats[index].at) actions.cancel();
+		else move(index, next);
+	}
+
+	/** 단발 키 입력과 끌기 완료가 같은 연산 하나를 만든다. */
+	function move(index: number, next: number) {
+		if (!segment || !available || segment.beats[index].at === next) return;
+		const { op, target } = beatChange(segment, replaceBeat(segment, index, next), position);
+		if (actions.commit(op, target)) focusBeat(index);
+		else actions.cancel();
+	}
+
+	/** 포인터를 놓은 마지막 좌표도 반영한다. */
+	function end(event: PointerEvent) {
+		if (grab?.pointer !== event.pointerId) return;
+		drag(event);
+		finish();
+	}
+
+	/** 다른 손가락의 취소는 현재 조작에 영향을 주지 않는다. */
+	function lost(event: PointerEvent) {
+		if (grab?.pointer === event.pointerId) cancel();
+	}
+
+	/** 입력기나 대화창이 쓴 키는 받지 않는다. */
+	function escape(event: KeyboardEvent) {
+		if (!grab || event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+		event.preventDefault();
+		event.stopPropagation();
+		cancel();
+	}
+
+	/** 키보드로 집었으면 놓기 전까지 미리보기만 갱신한다. 방향키만 쓰면 한 번에 1%p다. */
+	function key(event: KeyboardEvent, index: number) {
+		const node = event.currentTarget;
+		if (!(node instanceof HTMLElement) || !segment || event.defaultPrevented) return;
+		if (event.isComposing || event.keyCode === 229) return event.stopPropagation();
+		if (!sameSelection(view, actions.current())) return;
+		if (event.key === 'Delete' || event.key === 'Backspace') {
+			event.preventDefault();
+			event.stopPropagation();
+			if (!event.repeat) removeBeat(index);
+			return;
+		}
+		if (event.metaKey || event.ctrlKey || event.altKey) return;
+		if (event.key === 'Escape') return escape(event);
+		if (event.key === 'Enter' || event.key === ' ') {
+			event.preventDefault();
+			if (event.repeat) return;
+			if (grab?.pointer === null && grab.index === index) finish();
+			else if (!grab && available) grab = { start: view, node, index, pointer: null, width, size: width, left: 0, x: 0 };
+			else if (!grab) actions.select({ segment: segment.id, beat: index + 1 });
+		} else if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
+			event.preventDefault();
+			if (!available || (grab && (grab.pointer !== null || grab.index !== index))) return;
+			const delta = event.key === 'ArrowLeft' || event.key === 'ArrowDown' ? -0.01 : 0.01;
+			const next = movedBeat(segment, index, beats[index].at + delta);
+			if (grab) preview(next);
+			else move(index, next);
+		}
+	}
+
+	$effect(() => {
+		if (grab && (!sameLayout(grab.start, view) || width !== grab.size)) cancel();
+	});
+	onDestroy(cancel);
+</script>
+
+<svelte:window onpointermove={drag} onpointerup={end} onpointercancel={lost} onkeydown={escape} onblur={cancel} />
+
+{#if segment && target}
+	<section class="min-w-0 shrink-0 border-t bg-background p-3 text-xs" aria-label="시간축" data-scrub data-value={value}>
+		<div class="flex flex-wrap items-center justify-between gap-x-2">
+			<h2 class="font-semibold">{transition ? '진입 전환' : '진행도와 멈춤점'}</h2>
+			<span class="text-muted-foreground tabular-nums">
+				{percent(value)} · {transition ? entrances.get(segment.enter?.kind ?? 'cut') ?? segment.enter?.kind : beats.length + '개'}
+			</span>
+		</div>
+		<div class="px-6" bind:this={track} data-timeline>
+			{#if !transition}
+				<div class="relative mt-1" style:height={rows * 46 + 'px'} role="group" aria-label="멈춤점 손잡이" data-handle-lane>
+					{#each marks as mark (mark.index)}
+						<button type="button" class="beat" class:dragging={grab?.index === mark.index}
+							style:left={mark.position + '%'} style:top={mark.row * 46 + 'px'}
+							aria-label={percent(mark.at) + ' 멈춤점'} aria-keyshortcuts="ArrowLeft ArrowRight Delete Space Enter Escape"
+							aria-pressed={selected === mark.index} data-beat={mark.index + 1} data-at={mark.at}
+							onkeydown={(event) => key(event, mark.index)}
+							onpointerdown={(event) => begin(event, mark.index)}
+							onlostpointercapture={lost} onblur={() => { if (grab?.index === mark.index) cancel(); }}
+							onclick={(event) => {
+								if (!event.detail && segment && !grab && sameSelection(view, actions.current())) {
+									actions.select({ segment: segment.id, beat: mark.index + 1 });
+								}
+							}}>
+							<span class="dot"></span><span class="text-2xs tabular-nums">{percent(mark.at)}</span>
+						</button>
+					{/each}
+				</div>
+			{/if}
+
+			<div bind:this={axis} bind:clientWidth={width} class="axis" data-axis
+				onpointerdowncapture={(event) => begin(event, null)} onlostpointercapture={lost}
+				onkeydowncapture={(event) => {
+					if (event.key === 'Escape') escape(event);
+					else if (grab || event.isComposing || event.keyCode === 229) event.stopPropagation();
+				}}>
+				<Slider.Root type="single" disabled={to === from} min={0} max={steps} step={1} value={sliderValue} thumbPositioning="exact"
+					onValueChange={scrub} class="slider relative flex h-8 items-center">
+					<span class="rail" aria-hidden="true"></span>
+					<Slider.Range class="fill" />
+					{#each marks as mark (mark.index)}
+						<span class="tick" style:left={mark.position + '%'} aria-hidden="true"></span>
+					{/each}
+					<Slider.Thumb index={0} aria-label={transition ? '전환 진행도' : '진행도'} aria-valuetext={percent(value)}
+						class="thumb size-7 rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" />
+				</Slider.Root>
+			</div>
+			<div class="flex justify-between text-2xs text-muted-foreground tabular-nums" aria-hidden="true">
+				<span>{percent(from)}</span><span>{percent(to)}</span>
+			</div>
+		</div>
+		<div class="mt-2 flex flex-wrap items-center gap-1" data-beat-actions>
+			{#if transition}
+				<Button variant="outline" size="sm" disabled={!!grab} onclick={() => actions.select({ segment: target.segment, beat: 0 })}>도착 화면</Button>
+				<TimelineSettings {view} {actions} mode="transition" disabled={!!grab || !available} />
+			{:else}
+				<Button variant="outline" size="sm" data-add-beat disabled={!canAdd || !!grab} onclick={addBeat}>멈춤점 추가</Button>
+				<TimelineSettings {view} {actions} mode="beat" index={selected} disabled={!!grab || !available || !beats[selected]} />
+				<Button variant="ghost" size="sm" disabled={!!grab || !available || !beats[selected]} onclick={() => removeBeat(selected)}>멈춤점 삭제</Button>
+				{#if scene?.continuable}
+					<Button variant="ghost" size="sm" disabled={!!grab || !canSplit} onclick={split}>여기서 나누기</Button>
+				{/if}
+				<TimelineSettings {view} {actions} mode="segment" disabled={!!grab || !view.writable} />
+				{#if view.deck.segments[0]?.id !== segment.id}
+					<Button variant="ghost" size="sm" disabled={!!grab} onclick={() => actions.select({ segment: target.segment, t: 0.5 })}>전환 보기</Button>
+				{/if}
+			{/if}
+		</div>
+		{#if grab?.index != null && beats[grab.index]}
+			<span class="sr-only" role="status">{percent(beats[grab.index].at)} 멈춤점 이동 중</span>
+		{/if}
+		{#if !scene || scene.version < segment.sceneVersion}
+			<p class="mt-1 break-all text-warning">{!scene ? '없는 장면' : '더 새 판이 필요한 장면'} · {segment.scene}</p>
+		{/if}
+		{#if transition && view.preview?.result?.transition?.actual === 'morph'}
+			<p class="mt-1 break-all text-muted-foreground">모핑으로 연결한 앵커 · {view.preview.result.transition.matched.join(', ')}</p>
+		{/if}
+		{#each warnings as warning (warning)}
+			<p class="mt-1 break-words text-warning" data-transition-warning>{warning}</p>
+		{/each}
+	</section>
+{/if}
+
+<style>
+	.beat {
+		position: absolute;
+		width: 44px;
+		height: 44px;
+		display: grid;
+		justify-items: center;
+		align-content: center;
+		transform: translateX(-50%);
+		touch-action: none;
+		user-select: none;
+		border-radius: var(--radius);
+	}
+	.beat:hover, .beat.dragging { background: var(--accent); }
+	.beat:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+	.dot { width: 0.5rem; height: 0.5rem; border: 1px solid var(--muted-foreground); border-radius: 50%; }
+	.beat[aria-pressed="true"] .dot, .beat.dragging .dot { background: var(--selected); border-color: var(--selected); }
+	.axis { position: relative; touch-action: none; }
+	.rail, .axis :global(.fill) { position: absolute; height: 0.25rem; border-radius: var(--radius); }
+	.rail { width: 100%; background: var(--muted); border: 1px solid var(--input); }
+	.axis :global(.fill) { background: var(--selected); }
+	.tick { width: 2px; height: 0.75rem; position: absolute; transform: translateX(-50%); background: var(--muted-foreground); pointer-events: none; }
+	.axis :global(.thumb) { z-index: 1; display: grid; place-items: center; }
+	.axis :global(.thumb)::after { content: ''; width: 0.875rem; height: 0.875rem; border: 2px solid var(--background); border-radius: 50%; background: var(--selected); }
+</style>

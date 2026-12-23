@@ -4,7 +4,7 @@ import { mkdir, readFile, readdir, readlink, realpath, rename, symlink, writeFil
 import { dirname, join } from 'node:path';
 import { afterEach, expect, it, vi, type TestContext } from 'vitest';
 import { bakePorts } from '../../src/apps/cli/bake-ports.ts';
-import { listDecks } from '../../src/slices/deck-catalog/index.server.ts';
+import { listDecks } from '../../src/apps/decks.server.ts';
 import * as child from '../../src/slices/stage-build/auto-bake-process.server.ts';
 import * as locks from '../../src/slices/stage-build/bake-publish-lock.server.ts';
 import * as builder from '../../src/slices/stage-build/builder-process.server.ts';

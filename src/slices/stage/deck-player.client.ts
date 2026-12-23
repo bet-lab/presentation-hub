@@ -22,6 +22,9 @@ import { deckRejectedJson, errorMessage, noticeJson, stopFailedJson, stopJson, t
 import type { ViewSource } from './mount.client.ts';
 import { createMoveDrawing, type Job, type Move, type MoveDirection, type Showing } from './move-drawing.client.ts';
 import { settleFailureText } from './place.client.ts';
+import { createPreviewDrawing } from './preview.client.ts';
+import type { LayoutCommandJson } from './free-layout.wire.ts';
+import type { PreviewRequest } from './preview.model.ts';
 import type { Readiness } from './ready.client.ts';
 import { SettleFailed, SettleTimedOut } from './ready.model.ts';
 import { settledJson } from './ready.wire.ts';
@@ -89,6 +92,8 @@ export type DeckPlayerOptions = {
 export type DeckPosition = { readonly at: number; readonly total: number; readonly time: number };
 
 export type DeckPlayer = {
+	preview(request: PreviewRequest): void;
+	layoutTool(command: LayoutCommandJson): Promise<boolean>;
 	/**
 	 * 새 deck. 번호는 플레이어가 이미 보았다. 처음 자리가 덱 밖이면 거절한다(허브가 보낸 deck). outside 가 first 면 거절하지 않고
 	 * 첫 자리에서 연다(주소의 해시로 받은 자리)
@@ -169,6 +174,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		begin: () => o.begin(),
 		release: () => o.release(),
 		transition: (report) => {
+			if (session === null) return editing.transition(report);
 			o.reply(report);
 			schedule();
 		},
@@ -176,7 +182,8 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		// 간다. 둘 다 answer 가 알림을 앞에 붙인다). 지난 덱의 결과면 답하지도 넣지도 않는다
 		settled: (showing, move, at, outcome) => {
 			const current = session;
-			if (current === null || current.showing !== showing) return;
+			if (current === null) return editing.settled(showing, move, outcome);
+			if (current.showing !== showing) return;
 			const text = settleFailureText(outcome);
 			if (text !== null) answer(showing, stopFailedJson(showing.message.seq, at, text));
 			if (outcome instanceof SettleFailed || outcome instanceof SettleTimedOut) o.watch.failed(at.value, outcome);
@@ -335,6 +342,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 	};
 
 	const forget = (): void => {
+		editing.reset();
 		drop();
 		o.watch.forgotten();
 	};
@@ -420,7 +428,11 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		feed({ seek: at }, opened);
 	};
 
+	const editing = createPreviewDrawing({ drawing, view: o.view, expand, reply: o.reply, cancel: () => o.begin() });
+
 	return {
+		preview: editing.draw,
+		layoutTool: editing.layoutTool,
 		open,
 		key: (press) => {
 			const current = session;
@@ -444,6 +456,6 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		},
 		forget,
 		clear: () => drawing.clear(),
-		fit: () => drawing.fit()
+		fit: () => { drawing.fit(); editing.fit(); }
 	};
 }

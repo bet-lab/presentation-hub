@@ -21,11 +21,12 @@
 			<Table.Header class="bg-muted **:data-[slot=skeleton]:bg-muted-foreground/30">
 				<Table.Row class="hover:bg-transparent">
 					<Table.Head class="{HEAD} pl-(--spacing-page)"><Skeleton class="h-2.5 w-10" /></Table.Head>
-					<Table.Head class="{HEAD} w-52"><Skeleton class="h-2.5 w-6" /></Table.Head>
+					<Table.Head class="{HEAD} w-36"><Skeleton class="h-2.5 w-6" /></Table.Head>
 					<Table.Head class="{HEAD} w-24"><Skeleton class="h-2.5 w-10" /></Table.Head>
-					<Table.Head class="{HEAD} w-28"><Skeleton class="h-2.5 w-8" /></Table.Head>
+					<Table.Head class="{HEAD} w-24"><Skeleton class="h-2.5 w-8" /></Table.Head>
 					<Table.Head class="{HEAD} w-16"><Skeleton class="ml-auto h-2.5 w-6" /></Table.Head>
-					<Table.Head class="{HEAD} w-16 pr-(--spacing-page)"><Skeleton class="ml-auto h-2.5 w-6" /></Table.Head>
+					<Table.Head class="{HEAD} w-16"><Skeleton class="ml-auto h-2.5 w-6" /></Table.Head>
+					<Table.Head class="{HEAD} w-32 pr-(--spacing-page)"><Skeleton class="h-2.5 w-8" /></Table.Head>
 				</Table.Row>
 			</Table.Header>
 			<Table.Body>
@@ -41,7 +42,8 @@
 						<Table.Cell class={CELL}><Skeleton class="h-3 w-14" /></Table.Cell>
 						<Table.Cell class={CELL}><Skeleton class="h-3 w-12" /></Table.Cell>
 						<Table.Cell class={CELL}><Skeleton class="ml-auto h-3 w-4" /></Table.Cell>
-						<Table.Cell class="{CELL} pr-(--spacing-page)"></Table.Cell>
+						<Table.Cell class={CELL}></Table.Cell>
+						<Table.Cell class="{CELL} pr-(--spacing-page)"><Skeleton class="h-3 w-16" /></Table.Cell>
 					</Table.Row>
 				{/each}
 			</Table.Body>
@@ -54,9 +56,9 @@
 						<div class="border-b bg-canvas p-pane">
 							<Skeleton class="aspect-video w-full rounded-none bg-muted-foreground/10 ring-1 ring-stage-line" />
 						</div>
-						<!-- 글 자리는 카드의 글(제목, 라이브의 판정, id, 덧붙인 값)과 같은 줄 높이와 간격으로 잡고, 막대는 줄 가운데에 둔다 -->
+						<!-- 글 자리는 카드의 글(제목, 라이브의 판정, id, 덧붙인 값)과 같은 줄 높이와 간격으로 잡고, 막대는 줄 가운데에 둔다. 제목 줄은 옆에 놓인 작은 단추만큼 높다 -->
 						<div class="flex min-w-0 flex-col gap-1 px-pane py-2">
-							<div class="flex h-lh items-center"><Skeleton class="h-3 w-3/5" /></div>
+							<div class="flex h-6 items-center"><Skeleton class="h-3 w-3/5" /></div>
 							{#if live}
 								<div class="flex h-lh items-center text-2xs"><Skeleton class="h-2.5 w-12" /></div>
 							{/if}

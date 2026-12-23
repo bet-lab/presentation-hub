@@ -19,5 +19,5 @@ export { contentTransferPlan, mediaTransferPlan, registeredObjects, type MediaFi
 export { downloadMedia, uploadMedia, verifyMedia } from './transfer.server.ts';
 export type { ReferenceMediaInput } from './ingest.server.ts';
 export {
-	prepareReferenceMedia, verifyReferenceMedia, readReferenceDocument, type PreparedReferenceMedia
+	prepareEditorMedia, prepareReferenceMedia, verifyReferenceMedia, readReferenceDocument, type PreparedReferenceMedia
 } from './reference.server.ts';

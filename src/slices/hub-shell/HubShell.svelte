@@ -14,8 +14,9 @@
 	import { pageAt } from './pages.values.ts';
 	import ShortcutTable from './ShortcutTable.svelte';
 	import ShellKeys from './ShellKeys.svelte';
-	import { ModifierKeyLabel, shortcutsOf } from './shortcuts.values.ts';
+	import { EDIT_SHORTCUTS, ModifierKeyLabel, shortcutsOf } from './shortcuts.values.ts';
 	import Sidebar from './Sidebar.svelte';
+	import { shareEditor } from './editor-commands.svelte.ts';
 	import { shareGeneration } from './first-generation.svelte.ts';
 	import { paletteScenesOf, type LayoutGeneration } from './shell-generation.wire.ts';
 	import type { ShellSettingsJson } from './shell-settings.wire.ts';
@@ -38,6 +39,7 @@
 		children: Snippet;
 	} = $props();
 
+	const editor = shareEditor();
 	const current = $derived(pageAt(page.route.id));
 	const summary = shareGeneration(() => generation);
 	const scenes = $derived(summary.current ? paletteScenesOf(summary.current) : []);
@@ -82,7 +84,7 @@
 	<ShellKeys {current} bind:paletteOpen bind:tableOpen />
 	<Sidebar {current} {workspace} {modifier} bind:width bind:resizing onfind={() => (paletteOpen = true)} />
 	<SidebarPart.Inset bind:ref={main} tabindex={-1} class="min-w-0">
-		<Header title={current?.label ?? ''} {workspace} themeErrors={summary.current?.themeErrors ?? []} {reviewAction} onreview={() => void review?.openFromSync()} onfallback={() => main?.focus()} />
+		<Header title={editor.active ? '덱 편집' : current?.label ?? ''} {workspace} themeErrors={summary.current?.themeErrors ?? []} {reviewAction} onreview={() => void review?.openFromSync()} onfallback={() => main?.focus()} />
 		{#if workspace === null}
 			<WriteReview bind:this={review} bind:reviewAction focusMain={() => main?.focus()} />
 		{/if}
@@ -91,4 +93,4 @@
 	</SidebarPart.Inset>
 </SidebarPart.Provider>
 
-<ShortcutTable bind:open={tableOpen} shortcuts={shortcutsOf(current)} {modifier} />
+<ShortcutTable bind:open={tableOpen} shortcuts={editor.active ? [...shortcutsOf(current), ...EDIT_SHORTCUTS] : shortcutsOf(current)} {modifier} />

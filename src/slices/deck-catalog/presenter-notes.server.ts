@@ -1,6 +1,5 @@
 // 발표자 보기가 그릴 덱의 노트. 연 덱의 글만 읽으므로 세대 없이 돈다.
-import type { DeckJson } from './format.wire.ts';
-import type { OpenDeckJson } from './read.server.ts';
+import type { DeckJson, OpenDeckJson } from './ports.ts';
 
 /**
  * 정지 자리 하나의 노트. segment 는 구간 번호(0부터), beat 는 그 구간 안의 자리(0 은 도착 화면, k 는 k 번째 멈춤점)다.

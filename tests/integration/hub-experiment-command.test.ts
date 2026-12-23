@@ -5,7 +5,7 @@ import { createServer, type ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
-import { openDeck } from '../../src/slices/deck-catalog/index.server.ts';
+import { openDeck } from '../../src/apps/decks.server.ts';
 import { HUB, tempDir } from '../helpers/build.ts';
 
 const fixture = await tempDir('ph-experiment-cli-');

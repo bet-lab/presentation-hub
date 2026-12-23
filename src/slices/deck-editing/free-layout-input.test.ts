@@ -1,0 +1,156 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { EditorView } from './editor.client.ts';
+import { bindLayoutTools } from './free-layout-input.client.ts';
+import type { LayoutCommandJson } from './free-layout.wire.ts';
+
+const generation = { id: 'a'.repeat(16), player: '', scenes: {}, themes: {}, sceneMetas: { scenes: [] } };
+const box = { x: 40, y: 60, width: 120, height: 80, rotation: 5, kind: 'shape', appear: 0, fill: '--color-accent' };
+const segment = { id: 'one', scene: 'free-layout', sceneVersion: 1, props: { boxes: [box] }, beats: [], seed: 1 };
+const layout = { width: 1280, height: 720, s: 1, ox: 0, oy: 0, batch: 2, dpr: 1.25 };
+const stamp = { generation: generation.id, document: 'b'.repeat(32), seq: 5, load: 4, segment: segment.id };
+const cleanup: (() => void)[] = [];
+
+afterEach(() => {
+	for (const dispose of cleanup.splice(0)) dispose();
+	document.body.replaceChildren();
+	vi.restoreAllMocks();
+	vi.useRealTimers();
+});
+
+function start() {
+	const frame = document.createElement('iframe');
+	const cover = document.createElement('div');
+	cover.dataset.slot = 'covered-frame-cover';
+	cover.tabIndex = 0;
+	document.body.append(frame, cover);
+	const source = frame.contentWindow;
+	if (!source) throw new Error('플레이어 창이 없다');
+	// 바깥은 125% 확대, 안쪽은 실제 무대가 보고한 배치다.
+	Object.defineProperties(source, {
+		innerWidth: { value: 1280 }, innerHeight: { value: 720 }, devicePixelRatio: { value: 1.25 }
+	});
+	vi.spyOn(frame, 'getBoundingClientRect').mockReturnValue(new DOMRect(40, 30, 1600, 900));
+	const commands: LayoutCommandJson[] = [];
+	vi.spyOn(source, 'postMessage').mockImplementation((command: LayoutCommandJson, origin: unknown) => {
+		expect(origin).toBe(location.origin);
+		commands.push(command);
+	});
+	let view: EditorView = {
+		deck: { id: 'small', v: 1, title: '작은 규칙', canvas: { w: 1280, h: 720 }, theme: 'default', segments: [segment] },
+		segment, target: { segment: segment.id, beat: 0 }, generation, writable: true, revision: 1,
+		previews: {}, warnings: [], library: 0, savedTag: null,
+		preview: { pending: false, error: null, result: { type: 'preview-drawn', ...stamp, layout,
+			at: 0, time: 0, progress: 0, warnings: [], transition: null } }
+	};
+	const commit = vi.fn(() => true), notify = vi.fn(), publish = vi.fn();
+	const tools = bindLayoutTools(frame, { commit, notify, current: () => view }, publish);
+	if (!tools) throw new Error('편집 도구가 없다');
+	cleanup.push(tools.dispose);
+	tools.sync(view);
+	const pointer = (type: string, dx = 0, id = 1) => {
+		const event = new MouseEvent(type, { clientX: 165 + dx, clientY: 155, button: 0, cancelable: true });
+		Object.assign(event, { isPrimary: id === 1, pointerId: id, pointerType: 'touch' });
+		cover.dispatchEvent(event);
+	};
+	function drop() {
+		pointer('pointerdown');
+		pointer('pointermove', 30);
+		pointer('pointerup', 50);
+		const last = commands.at(-1);
+		if (!last?.rect) throw new Error('놓을 자리 없음');
+		return { ...stamp, type: 'free-layout-drawn', batch: layout.batch, serial: last.serial };
+	}
+	const reply = (data: unknown, from: Window = source, origin = location.origin) =>
+		window.dispatchEvent(new MessageEvent('message', { source: from, origin, data }));
+	const update = (change: Partial<EditorView>) => { view = { ...view, ...change }; };
+	/** 편집 판이 바뀌면 새 그림이 올 때까지 앞 그림을 쓰지 않는다. */
+	const sync = (change: Partial<EditorView>) => { update(change); tools.sync(view); };
+	const { preview } = view;
+	return { frame, cover, commands, tools, pointer, drop, reply, commit, notify, publish, update, sync, preview };
+}
+
+describe('자유 배치 입력의 수명', () => {
+	it('같은 배치에서 맨 마지막 자리를 그린 뒤에만 한 번 확정한다', () => {
+		const h = start();
+		const good = h.drop();
+		h.reply(good, window);
+		h.reply(good, undefined, 'https://elsewhere.test');
+		for (const patch of [{ document: '0'.repeat(32) }, { generation: '1'.repeat(16) }, { serial: good.serial - 1 },
+			{ segment: 'two' }, { load: 2 }, { seq: 4 }, { batch: 1 }]) h.reply({ ...good, ...patch });
+		expect(h.commit).not.toHaveBeenCalled();
+		h.reply(good);
+		h.reply(good);
+		expect(h.commit).toHaveBeenCalledExactlyOnceWith({ kind: 'setProps', id: 'one', props: { boxes: [{ ...box, x: 80 }] } });
+	});
+	it('응답이 없어도 원위치로 돌아오고 늦은 응답과 다음 놓기를 구분한다', () => {
+		vi.useFakeTimers();
+		const h = start();
+		const late = h.drop();
+		vi.advanceTimersByTime(2001);
+		expect(h.notify).toHaveBeenCalledOnce();
+		expect(h.commands.at(-1)).toMatchObject({ pick: null, rect: null });
+		const next = h.drop();
+		h.reply(late);
+		expect(h.commit).not.toHaveBeenCalled();
+		h.reply(next);
+		expect(h.commit).toHaveBeenCalledOnce();
+	});
+	it('다른 손가락·한글 조합은 무시하고 덮개의 취소·초점 이동·캡처 상실을 복원한다', () => {
+		const h = start();
+		h.tools.choose(0);
+		const key = (key: string, isComposing = false) => h.cover.dispatchEvent(new KeyboardEvent('keydown', { key, isComposing }));
+		key('ArrowRight', true);
+		h.pointer('pointerdown', 0, 2);
+		h.pointer('pointerup', 60, 2);
+		expect(h.commands).toHaveLength(1);
+		for (const cancel of [() => key('Escape'), () => h.cover.blur(), () => h.pointer('pointercancel'),
+			() => h.pointer('lostpointercapture'), () => h.frame.dispatchEvent(new Event('load'))]) {
+			h.pointer('pointerdown');
+			h.pointer('pointermove', 10);
+			cancel();
+			h.pointer('pointerup', 50);
+			expect(h.commands.at(-1)).toMatchObject({ pick: 0, rect: null });
+		}
+		expect(h.commit).not.toHaveBeenCalled();
+		key('ArrowRight');
+		expect(h.commit).toHaveBeenCalledOnce();
+	});
+	it.each([{ workspace: 'other' }, { revision: 3 }, { writable: false }, { generation: { ...generation, id: 'c'.repeat(16) } },
+		{ target: { segment: 'one', t: 0.5 } }, { preview: null }])('응답 직전 판이 바뀌면 버린다 %j', (change) => {
+		const h = start();
+		const good = h.drop();
+		h.update(change);
+		h.reply(good);
+		expect(h.commit).not.toHaveBeenCalled();
+		expect(h.commands.at(-1)).toMatchObject({ pick: null, rect: null });
+	});
+	it('다시 그리는 동안 고른 상자는 새 그림이 온 뒤에 고르고 지금 보이지 않는 상자는 고르지 않는다', () => {
+		const h = start();
+		h.sync({ revision: 2, preview: null });
+		const sent = h.commands.length;
+		h.tools.choose(0);
+		expect(h.commands).toHaveLength(sent);
+		h.sync({ preview: h.preview });
+		expect(h.commands.at(-1)).toMatchObject({ pick: 0, rect: null });
+		h.tools.choose(1);
+		expect(h.commands.at(-1)).toMatchObject({ pick: null, rect: null });
+	});
+	it.each([{ writable: false }, { workspace: 'other' }])('기다리는 사이 편집할 수 없게 되거나 편집 대상이 바뀌면 고르지 않는다 %j', (change) => {
+		const h = start();
+		h.sync({ revision: 2, preview: null });
+		h.tools.choose(0);
+		h.sync(change);
+		const sent = h.commands.length;
+		h.sync({ writable: true, preview: h.preview });
+		expect(h.commands.slice(sent).filter(({ pick }) => pick !== null)).toEqual([]);
+	});
+	it.each(['pointermove', 'pointerup'])('끌거나 놓기를 기다리는 사이 구간이 바뀌면 앞 구간의 선택을 새 구간의 것으로 알리지 않는다 %s', (last) => {
+		const h = start();
+		h.tools.choose(0);
+		h.pointer('pointerdown');
+		h.pointer(last, 50);
+		h.publish.mockClear();
+		h.sync({ segment: { ...segment, id: 'two' }, target: { segment: 'two', beat: 0 }, preview: null });
+		expect(h.publish.mock.calls.map(([state]) => [state.segment, state.pick])).toEqual([['one', 0], ['two', null]]);
+	});
+});
