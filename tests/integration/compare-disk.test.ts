@@ -7,13 +7,13 @@ import { openWriteTransaction } from '../../src/slices/content-landing/index.ser
 import { tempDir } from '../helpers/build.ts';
 import { gitIn } from '../helpers/content-repo.ts';
 
-const original = { openSync: fs.openSync, lstatSync: fs.lstatSync, readFileSync: fs.readFileSync };
+const original = { openSync: fs.openSync, lstatSync: fs.lstatSync };
 afterEach(() => {
 	Object.assign(fs, original);
 	syncBuiltinESMExports();
 });
 
-async function setup(names: readonly string[]) {
+async function setup(names: readonly string[], ignored = '') {
 	const { dir, cleanup } = await tempDir('hub-compare-');
 	onTestFinished(cleanup);
 	const root = join(dir, 'live');
@@ -22,7 +22,7 @@ async function setup(names: readonly string[]) {
 		fs.mkdirSync(dirname(at(name)), { recursive: true });
 		fs.writeFileSync(at(name), text);
 	};
-	for (const name of names) put(name, 'seed ' + name);
+	for (const name of names) put(name, name === '.gitignore' ? ignored : 'seed ' + name);
 	const git = gitIn(root);
 	await git('init', '-q', '--template=', '-b', 'main');
 	// 파일이 많은 커밋 뒤에 뒤에서 도는 정리가 임시 폴더를 지우는 동안 새 파일을 남긴다.
@@ -74,12 +74,15 @@ describe('라이브 전체 대조', () => {
 			fs.renameSync(at('a'), join(dir, 'a'));
 			fs.symlinkSync(join(dir, 'a'), at('a'));
 		}],
-		['다른 저장소가 된 폴더', ({ at }) => fs.mkdirSync(at('a/.git'))]
-	])('확인한 폴더가 끝나기 전에 바뀌면 그 아래를 모두 차이로 낸다. %s', async (_, edit) => {
-		const { root, at, tx, during } = await setup(files);
+		['다른 저장소가 된 폴더', ({ at }) => fs.mkdirSync(at('a/.git'))],
+		['읽을 수 없게 된 폴더', ({ at }) => fs.chmodSync(at('a'), 0)]
+	])('확인한 폴더가 끝나기 전에 바뀌면 그 아래를 모두 확인할 수 없는 차이로 낸다. %s', async (_, edit) => {
+		const { root, at, tx, during } = await setup([...files, '.gitignore'], 'a/\n');
 		const edited = during('z/last.txt', () => edit({ at, dir: dirname(root) }));
-		expect(await tx.inspect()).toMatchObject({ problem: 'external', paths: ['a/one.txt', 'a/two.txt'] });
+		// 바뀐 원문이나 삭제로 내면 사람이 그대로 받아들일 수 있다.
+		expect(await tx.inspect()).toMatchObject({ problem: 'external', paths: ['a/one.txt', 'a/two.txt'], changes: [] });
 		edited();
+		if (!fs.lstatSync(at('a')).isSymbolicLink()) fs.chmodSync(at('a'), 0o755);
 	});
 
 	it('없던 파일과 폴더가 끝나기 전에 돌아오면 그 원문으로 다시 견준다', async () => {
@@ -101,16 +104,14 @@ describe('라이브 전체 대조', () => {
 			fs.renameSync(at('x'), join(dirname(root), 'x'));
 			fs.symlinkSync(join(dirname(root), 'x'), at('x'));
 		});
-		expect(await tx.inspect()).toMatchObject({ problem: 'external', paths: ['x/y/deep.txt'] });
+		expect(await tx.inspect()).toMatchObject({ problem: 'external', paths: ['x/y/deep.txt'], changes: [] });
 		edited();
 	});
 
 	// 무시 규칙에 든 추적 파일은 Git이 새 파일로 알리지 않아, 실제로 있는 이름을 봐야만 알 수 있다.
 	it.each<[string, string, string]>([['폴더', 'a', 'A'], ['파일', 'b/three.txt', 'b/THREE.txt']])(
 		'%s 이름의 대소문자만 달라도 같은 파일로 보지 않는다', async (_, from, to) => {
-			const { at, tx, during } = await setup([...files, '.gitignore']);
-			fs.writeFileSync(at('.gitignore'), 'a/\nb/\n');
-			await gitIn(at('.'))('commit', '-qam', 'ignore');
+			const { at, tx, during } = await setup([...files, '.gitignore'], 'a/\nb/\n');
 			expect((await tx.inspect()).problem).toBeNull();
 			const edited = during('z/last.txt', () => fs.renameSync(at(from), at(to)));
 			expect((await tx.inspect()).problem).toBe('external');
@@ -118,6 +119,13 @@ describe('라이브 전체 대조', () => {
 			expect((await tx.inspect()).problem).toBe('external');
 		}
 	);
+
+	it('폴더의 이름을 읽은 뒤 아직 읽지 않은 파일의 대소문자가 바뀌어도 같은 파일로 보지 않는다', async () => {
+		const { at, tx, during } = await setup([...files, '.gitignore'], 'a/\n');
+		const edited = during('a/one.txt', () => fs.renameSync(at('a/two.txt'), at('a/TWO.txt')));
+		expect(await tx.inspect()).toMatchObject({ problem: 'external', paths: ['a/two.txt'] });
+		edited();
+	});
 
 	it('차례를 넘긴 사이에 다른 일이 고친 파일을 찾고, 항목만 늘어난 폴더의 파일은 다시 읽지 않는다', async () => {
 		const names = Array.from({ length: 1500 }, (_, i) => `library/pages/${i % 3}/${i}.json`);
