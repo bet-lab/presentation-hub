@@ -205,7 +205,7 @@ export function createBrowserExperiments(o: Service) {
 				const live = await o.inspectWriter();
 				if ('message' in live) return disabled();
 				return turn(opened.tx, live, query.get('name'));
-			}).catch(unavailable);
+			}, request.signal).catch(unavailable);
 		}
 		if (request.method !== 'POST') return refused(405, '허용하지 않는 요청입니다.');
 		const site = request.headers.get('sec-fetch-site');

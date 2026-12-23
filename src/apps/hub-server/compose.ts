@@ -48,6 +48,7 @@ import {
 	stageScreen,
 	sweepCandidateFolders,
 	thumbnailSource,
+	type BuildMemory,
 	type CheckedCandidate,
 	type LiveListJson,
 	type ThumbnailTarget,
@@ -246,11 +247,12 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		mediaSourcePaths: (roots: { hubRoot: string; contentRoot: string }) => mediaSourcePaths(roots, readCheckout)
 	};
 	const candidate = (commit: string) => ({ hubRoot, contentRoot, commit, testResources: options.testResources });
+	const memory: BuildMemory = {};
 	const writes: HubApp['writes'] = createWriteService<CheckedCandidate>({ hubRoot, contentRoot }, {
 		readCheckout,
 		listWorkspaces,
 		firstBuild: (): Promise<void> => live.read(async (active) => { await active.generations.current(); }),
-		validate: (commit, referenceBase) => validateWriteCandidate(candidate(commit), referenceBase),
+		validate: (commit, referenceBase) => validateWriteCandidate({ ...candidate(commit), memory }, referenceBase),
 		sync: syncPorts(env, { contentRoot, hubRoot }),
 		verifyReferenceMedia: (root, plan) => verifyReferenceMedia(root, plan, readCheckout),
 		decks: {

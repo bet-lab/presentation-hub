@@ -1,7 +1,8 @@
 /** 빌드한 허브가 받은 HTTP 요청과 실제 Git의 원문·커밋·인덱스를 대조한다. */
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, unlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, it, vi } from 'vitest';
@@ -248,7 +249,8 @@ it.each(['저장', '반영'])('%s이 먼저 검사될 때 도중에 들어온 �
 it('허브 소유 실험의 저장을 마친 뒤 파일 편집권을 인계하고 이전 편집기의 늦은 저장을 거절한다', async () => {
 	const repo = await fixture();
 	const tree = await experiment(repo.root);
-	const { hub, barrier } = await blockedBuilder(repo);
+	const hub = await repo.start();
+	expect((await fetch(hub.url + '/decks.json')).status, hub.output()).toBe(200);
 	const base = '/api/w/paper/decks/';
 	const route = base + 'book';
 	const current = await get(hub, route);
@@ -270,12 +272,12 @@ it('허브 소유 실험의 저장을 마친 뒤 파일 편집권을 인계하�
 	const reader = stream.body?.getReader();
 	if (!reader || stream.status !== 200) throw new Error('실험의 알림을 열 수 없습니다.');
 	try {
-		const builds = await barrier.starts();
-		await barrier.hold();
 		const saved = save(hub, route, current.tag, { ...book, title: '실험만' });
-		await barrier.started(builds + 1);
+		// 앞의 복제가 받은 빌더의 답을 다시 쓰므로, 저장이 먼저 차례를 받은 것은 검사 사본이 생긴 것으로 안다.
+		await vi.waitFor(async () => expect((await readdir(tmpdir())).some((name) => name.startsWith(`ph-write-${hub.pid}-`))).toBe(true), {
+			timeout: 30_000, interval: 5
+		});
 		const handoff = post(hub, 'experiment', { action: 'try', name: 'paper' });
-		await barrier.open();
 		expect((await saved).status, hub.output()).toBe(204);
 		expect(await (await handoff).json()).toMatchObject({
 			owner: 'files', commit: (await gitIn(tree.root)('rev-parse', 'HEAD')).trim()

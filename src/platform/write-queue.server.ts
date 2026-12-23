@@ -7,12 +7,18 @@ type Turn = { active: boolean; pending?: Promise<void> };
 const running = new AsyncLocalStorage<Turn>();
 let tail = Promise.resolve();
 
-/** 한 요청에서 필요한 작업은 job 안에서 순서대로 기다린다. 자신을 뒤에 줄 세워 기다리면 끝나지 않는다. */
-export async function inWriteQueue<T>(job: () => Promise<T>): Promise<T> {
+/**
+ * 한 요청에서 필요한 작업은 job 안에서 순서대로 기다린다. 자신을 뒤에 줄 세워 기다리면 끝나지 않는다.
+ * unwanted는 조회에만 준다. 차례가 왔을 때 이미 끊긴 조회는 실행하지 않고 거절한다. 시작한 job은 끊겨도 끝까지 한다.
+ */
+export async function inWriteQueue<T>(job: () => Promise<T>, unwanted?: AbortSignal): Promise<T> {
 	const current = running.getStore();
 	if (current?.active || current?.pending) throw new Error('쓰기 큐에 다시 들어갈 수 없습니다.');
 	const entry: Turn = { active: true };
-	const result = tail.then(() => running.run(entry, job));
+	const result = tail.then(() => {
+		unwanted?.throwIfAborted();
+		return running.run(entry, job);
+	});
 	tail = result.then(finish, finish);
 	return result;
 

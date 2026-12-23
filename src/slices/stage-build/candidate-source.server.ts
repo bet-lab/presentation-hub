@@ -4,7 +4,7 @@ import { readBlobs } from '../../platform/git-blobs.server.ts';
 import { GIT_BUFFER_LIMIT, gitText } from '../../platform/git.server.ts';
 import { ContentPackageFile } from './generation.values.ts';
 
-type CandidateFile = { path: string; oid: string; size: number; mode: number };
+type CandidateFile = { path: string; oid: string; size: number; mode: string };
 
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 const oid = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
@@ -12,11 +12,12 @@ const testResource = (path: string) => path.split('/', 1)[0].toLowerCase() === '
 
 /**
  * 라이브의 인덱스·필터·훅과 Git의 대체 객체를 거치지 않고 트리의 일반 파일만 꺼낸다. 커밋에 받지 않는 내용이 있으면 null이다.
+ * 꺼낸 경로마다 커밋의 모드와 객체 이름을 Git이 준 순서로 돌려준다.
  * 기기에서 Git이나 파일을 다루지 못했거나 저장소의 원문이 없거나 이름과 다르면 그 까닭을 던진다.
  */
 export async function extractCandidate(
 	root: string, commit: string, dest: string, testResources: boolean, include?: (path: string) => boolean
-): Promise<Set<string> | null> {
+): Promise<Map<string, string> | null> {
 	if (!oid.test(commit)) return null;
 	// 다른 형식 저장소의 짧은 id나 커밋을 가리키는 태그를 통과시키지 않는다.
 	if (await gitText(root, ['rev-parse', '--verify', commit + '^{commit}']) !== commit) return null;
@@ -33,21 +34,20 @@ export async function extractCandidate(
 		if (size === 'BAD') throw new Error('파일의 원문을 읽지 못했습니다.');
 		// 저장과 반영도 받지 않는 크기다.
 		if (Number(size) > GIT_BUFFER_LIMIT) return null;
-		files.push({ path, oid: blob, size: Number(size), mode: mode === '100755' ? 0o755 : 0o644 });
+		files.push({ path, oid: blob, size: Number(size), mode });
 	}
 
-	const paths = new Set<string>();
 	for await (const batch of readBlobs(root, files)) {
 		for (const [{ path, mode }, bytes] of batch) {
 			if (!validJson(path, bytes)) return null;
 			const file = join(dest, path);
 			await mkdir(dirname(file), { recursive: true });
 			// 이름이 같은 파일로 풀리면 덮어쓰지 않고 실패한다.
-			await writeFile(file, bytes, { flag: 'wx', mode });
-			paths.add(path);
+			await writeFile(file, bytes, { flag: 'wx', mode: mode === '100755' ? 0o755 : 0o644 });
 		}
 	}
-	return ContentPackageFile.INSTALL_INPUTS.every((entry) => paths.has(entry.name)) ? paths : null;
+	const taken = new Map(files.map(({ path, oid, mode }) => [path, mode + ' ' + oid]));
+	return ContentPackageFile.INSTALL_INPUTS.every((entry) => taken.has(entry.name)) ? taken : null;
 }
 
 /** 매체의 메타와 관계 파일, 시험 자원은 검사가 읽기 전에 JSON인지 본다. 시험 자원은 제목 하나만 받는다. */

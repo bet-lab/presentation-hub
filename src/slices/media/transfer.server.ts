@@ -1,6 +1,8 @@
 import { checkedBytes, consume, storeObject, type MediaObjectJson, type MediaStore } from './store.server.ts';
 
-type Stores = { device: MediaStore; remote: MediaStore };
+/** 저장소의 연산은 넷 그대로다. 앞서 확인한 파일을 아는 폴더는 이번 계획에서 아직 볼 것만 골라 준다. */
+type Store = MediaStore & { unchecked?(plan: readonly MediaObjectJson[]): Promise<MediaObjectJson[]> };
+type Stores = { device: Store; remote: Store };
 
 /** 일부를 넣기 전에 목록 전체를 확정한다. 같은 포스터 등 여러 번 가리키는 바이트는 한 번만 보낸다. */
 function unique(objects: readonly MediaObjectJson[]): MediaObjectJson[] {
@@ -21,13 +23,20 @@ export async function verifyMedia(objects: readonly MediaObjectJson[], store: Me
 	for (const object of unique(objects)) await consume(checkedBytes(object, store.get(object)));
 }
 
-/** 중단 뒤 다시 호출하면 온전히 놓인 파일을 건너뛴다. 마지막에는 건너뛴 것까지 목적지에서 다시 검증한다. */
-async function transfer(objects: readonly MediaObjectJson[], from: MediaStore, to: MediaStore): Promise<void> {
-	const plan = unique(objects);
+/**
+ * 중단 뒤 다시 호출하면 온전히 놓인 파일을 건너뛴다. 마지막에는 건너뛴 것까지 목적지에서 다시 검증한다.
+ * 이 서버가 이미 끝까지 읽었고 그 뒤로 바뀌지 않은 파일은 읽지 않는다. 옮기는 데 몇 분이 걸릴 수 있으므로 끝에서 한 번 더 그대로인지 본다.
+ */
+async function transfer(objects: readonly MediaObjectJson[], from: MediaStore, to: Store): Promise<void> {
+	const all = unique(objects);
+	const plan = to.unchecked ? await to.unchecked(all) : all;
 	for (const object of plan) {
 		if (!await to.has(object.sha256)) await to.put(object, from.get(object));
 	}
 	await verifyMedia(plan, to);
+	if (!to.unchecked || !plan.length) return;
+	const pending = new Set(plan);
+	await verifyMedia(await to.unchecked(all.filter((object) => !pending.has(object))), to);
 }
 
 /** 고정한 원격 커밋을 반영하기 전에 호출한다. */
