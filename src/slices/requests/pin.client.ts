@@ -5,6 +5,11 @@ export type Region = RegionJson;
 export type Canvas = { w: number; h: number };
 export type Position = { segment: string; beat: number };
 export type PinTarget = Extract<RequestTargetJson, { segment: string } | { scene: string }>;
+/** 요청 목록의 상태 가운데 쓸 수 있는지를 정하는 칸이다. */
+type Access = { writable: boolean; held: boolean; loading: boolean; error: string | null };
+export type Saving = { writable: boolean; error: string | null; conflict: number | null; hold: string | null; label: string };
+/** `waits`는 목록과 덱 저장이 스스로 다시 확인하는 까닭이다. 보내기로 한 요청은 풀릴 때까지 기다린다. */
+type Block = { message: string; waits: boolean };
 type Segment = { id: string; scene: string; beats: { at: number }[]; range?: [number, number] };
 export type Layout = { s: number; ox: number; oy: number; width: number; height: number; dpr: number; batch: number };
 export type Picture = {
@@ -40,6 +45,27 @@ export function pinIssue(view: PinView, target: RequestTargetJson) {
 		workspace, decks: [view.deck], scenes: view.generation.sceneMetas.scenes.map(({ id }) => id),
 		items: [], sets: [], themes: []
 	})?.message ?? null;
+}
+
+/** 처음 읽는 동안에는 아직 모르므로 까닭을 대지 않는다. */
+export function pinLock(list: Access | undefined, save: Saving): Block | null {
+	if (!list || list.loading) return null;
+	if (list.error) return { message: list.error, waits: list.held };
+	if (list.writable && save.writable) return null;
+	return list.held || save.hold
+		? { message: '외부 변경을 확인한 뒤 남길 수 있습니다.', waits: true }
+		: { message: '이 작업 공간은 읽기 전용입니다.', waits: false };
+}
+
+/** 기다리면 풀릴 까닭보다 사람이 풀어야 하는 까닭을 먼저 알린다. */
+export function pinBlock(lock: Block | null, save: Saving, offline: boolean, draft: string | null): Block | null {
+	if (offline) return { message: '연결을 확인한 뒤 다시 시도해 주세요.', waits: false };
+	if (lock && !lock.waits) return lock;
+	// 덱 저장은 잠긴 까닭을 오류로도 알리지만, 풀리면 스스로 이어서 저장한다.
+	const failed = save.error === save.hold ? null : save.error;
+	const conflict = save.conflict !== null || (save.label === '저장 못 함' && !save.error);
+	const message = failed ?? (conflict ? '덱의 바깥 변경을 먼저 확인해 주세요.' : draft);
+	return message ? { message, waits: false } : lock;
 }
 
 /** 자리가 사라지면 선택하지 않는다. 편집기의 이웃 구간·가까운 번호 보정에 넘기지 않는다. */

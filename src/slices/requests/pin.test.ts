@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { adjust, atPin, dragPin, pinIssue, pointInPin, positionOfPin, projection, stopOf, type PinView } from './pin.client.ts';
+import {
+	adjust, atPin, dragPin, pinBlock, pinIssue, pinLock, pointInPin, positionOfPin, projection, stopOf, type PinView
+} from './pin.client.ts';
 
 const canvas = { w: 1280, h: 720 };
 const segment = { id: 'opening', scene: 'chart', beats: [{ at: 0.25 }, { at: 0.7 }] };
@@ -40,6 +42,45 @@ describe('편집기의 요청 대상', () => {
 		expect(positionOfPin(view, { scene: 'gone' })).toBeNull();
 		expect(pinIssue(view, { scene: 'image' })).toBeNull();
 		expect(positionOfPin(view, { scene: 'image' })).toBeNull();
+	});
+});
+
+describe('요청을 보낼 수 없는 까닭', () => {
+	const list = { writable: true, held: false, loading: false, error: null };
+	const save = { writable: true, error: null, conflict: null, hold: null, label: '저장됨' };
+	const hold = '외부 변경이 있어 저장을 잠시 멈췄습니다.';
+	const read = (change: object = {}, deck: object = {}, offline = false, draft: string | null = null) => {
+		const saving = { ...save, ...deck };
+		return pinBlock(pinLock({ ...list, ...change }, saving), saving, offline, draft);
+	};
+
+	it('막히지 않았거나 첫 목록을 읽는 중이면 까닭이 없다', () => {
+		expect(read()).toBeNull();
+		expect(read({}, { label: '저장 중' })).toBeNull();
+		expect(pinLock(undefined, save)).toBeNull();
+		expect(pinLock({ ...list, loading: true, writable: false }, save)).toBeNull();
+	});
+
+	it.each([
+		['서버가 답하지 못한 목록', { writable: false, held: true, error: '읽지 못함' }, {}, '읽지 못함'],
+		['외부 변경으로 잠긴 목록', { writable: false, held: true }, {}, '외부 변경을 확인한 뒤 남길 수 있습니다.'],
+		['잠겨서 쌓인 덱 편집', {}, { writable: false, hold, error: hold, label: '저장 못 함' }, '외부 변경을 확인한 뒤 남길 수 있습니다.']
+	])('스스로 다시 확인하는 까닭이면 기다린다: %s', (_, change, deck, message) => {
+		expect(read(change, deck)).toEqual({ message, waits: true });
+	});
+
+	const stuck: [string, Parameters<typeof read>, string][] = [
+		['연결 끊김', [{ writable: false, held: true }, {}, true], '연결을 확인한 뒤 다시 시도해 주세요.'],
+		['거절된 목록', [{ writable: false, error: '권한 없음' }], '권한 없음'],
+		['읽기 전용', [{ writable: false }], '이 작업 공간은 읽기 전용입니다.'],
+		['덱 저장 실패', [{ writable: false, held: true }, { error: '거절됨', label: '저장 못 함' }], '거절됨'],
+		['잠긴 동안의 덱 저장 실패', [{}, { writable: false, hold, error: '거절됨', label: '저장 못 함' }], '거절됨'],
+		['바깥 판과 충돌', [{}, { conflict: 1, label: '저장 못 함' }], '덱의 바깥 변경을 먼저 확인해 주세요.'],
+		['충돌한 판을 읽는 중', [{}, { label: '저장 못 함' }], '덱의 바깥 변경을 먼저 확인해 주세요.'],
+		['사라진 대상', [{ writable: false, held: true }, {}, false, '없는 구간'], '없는 구간']
+	];
+	it.each(stuck)('사람이 풀어야 하는 까닭이면 취소한다: %s', (_, input, message) => {
+		expect(read(...input)).toEqual({ message, waits: false });
 	});
 });
 

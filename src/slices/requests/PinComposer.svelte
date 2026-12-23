@@ -6,7 +6,10 @@
 	import * as Dialog from '$hub-ui/ui/dialog/index.ts';
 	import { Textarea } from '$hub-ui/ui/textarea/index.ts';
 	import { createRequestClient, type KeepDrafts, type OpenEvents, type RequestClient, type RequestState } from './request.client.ts';
-	import { atPin, pinIssue, pinLabel, positionOfPin, stopOf, type PinView, type Position, type PinTarget, type Region } from './pin.client.ts';
+	import {
+		atPin, pinBlock, pinIssue, pinLabel, pinLock, positionOfPin, stopOf,
+		type PinView, type Position, type PinTarget, type Region, type Saving
+	} from './pin.client.ts';
 	import PinOverlay from './PinOverlay.svelte';
 
 	let { view, address, keepDrafts, openEvents, save, offline, busy, select, flush, dirty, children }: {
@@ -17,7 +20,7 @@
 		};
 		keepDrafts: KeepDrafts;
 		openEvents: OpenEvents;
-		save: { writable: boolean; error: string | null; conflict: number | null; hold: string | null; label: string };
+		save: Saving;
 		offline: boolean;
 		busy: boolean;
 		select(position: Position): void;
@@ -62,8 +65,7 @@
 	const picture = $derived(!busy && stop && result && result.generation === view.generation.id &&
 		stop.segment === result.segment && result.progress === stop.at ? result : null);
 	const writable = $derived(!!listing?.writable && save.writable);
-	const locked = $derived(writable || !listing || listing.loading ? null :
-		listing.held || save.hold ? '외부 변경을 확인한 뒤 남길 수 있습니다.' : '이 작업 공간은 읽기 전용입니다.');
+	const lock = $derived(pinLock(listing, save));
 	const stageAllowed = $derived(!busy && writable && !!segment);
 	let target = $state.raw<PinTarget | null>(null);
 	let selecting = $state(false);
@@ -89,10 +91,8 @@
 		if (target) return 'segment' in target && !draftIssue && atPin(view, target) ? target.region : null;
 		return here && saved && 'segment' in saved.target ? saved.target.region : null;
 	});
-	const block = $derived(offline ? '연결을 확인한 뒤 다시 시도해 주세요.' :
-		listing?.error ?? locked ?? save.error ??
-			(save.label === '저장 못 함' || save.conflict !== null ? '덱의 바깥 변경을 먼저 확인해 주세요.' :
-				draftIssue ?? (target && 'segment' in target && target.region && !region ? '선택한 자리로 돌아가 주세요.' : null)));
+	const block = $derived(pinBlock(lock, save, offline,
+		draftIssue ?? (target && 'segment' in target && target.region && !region ? '선택한 자리로 돌아가 주세요.' : null)));
 
 	$effect(() => { dirty(!!text || sending !== null); });
 
@@ -189,11 +189,12 @@
 	// flush가 먼저 돌아와도 이미 실행 중인 PUT·재조회가 끝나 savedTag가 생기기 전에는 보내지 않는다.
 	$effect(() => {
 		if (sending !== 'waiting' || !target || !client) return;
-		if (block) {
+		if (block && !block.waits) {
 			sending = null;
+			failure = '요청을 보내지 않았습니다. 다시 시도해 주세요.';
 			return;
 		}
-		if (!view.savedTag) return;
+		if (block || !view.savedTag) return;
 		const current = client;
 		sending = 'posting';
 		void current.create({ deck, target, text }).then((outcome) => {
@@ -234,10 +235,10 @@
 			<Button variant="ghost" size="sm" onclick={cancel}>선택 취소</Button>
 		{:else}
 			<Button bind:ref={entry} variant="outline" size="sm" data-pin-entry disabled={!stageAllowed || !picture || active}
-				title={locked ?? (stop ? '이 자리에서 영역 선택' : '구간 도착이나 멈춤점을 먼저 고르세요.')} onclick={beginArea}>영역 선택</Button>
+				title={lock?.message ?? (stop ? '이 자리에서 영역 선택' : '구간 도착이나 멈춤점을 먼저 고르세요.')} onclick={beginArea}>영역 선택</Button>
 			<Menu.Root>
 				<Menu.Trigger bind:ref={trigger} class={buttonVariants({ variant: 'ghost', size: 'sm' })}
-					disabled={active || busy} aria-label="요청 남기기" title={locked} data-pin-menu>요청</Menu.Trigger>
+					disabled={active || busy} aria-label="요청 남기기" title={lock?.message} data-pin-menu>요청</Menu.Trigger>
 				<Menu.Content align="end" class="max-h-80 w-56" onCloseAutoFocus={(event) => {
 					if (active) event.preventDefault();
 				}}>
@@ -286,10 +287,12 @@
 					<Textarea id="pin-request-text" rows={2} class="max-h-56" bind:ref={field} bind:value={text} readonly={!!sending}
 						oncompositionstart={() => composing = true} oncompositionend={() => composing = false} />
 				</div>
-				{#if block || failure}
-					<p role="status" class="text-2xs break-words text-destructive" data-pin-error>{block ?? failure}</p>
-				{:else if sending}
-					<p role="status">{sending === 'waiting' ? '덱 저장을 기다리는 중입니다.' : '요청을 남기는 중입니다.'}</p>
+				{#if sending}
+					<p role="status">{sending === 'posting' ? '요청을 남기는 중입니다.' :
+						listing?.error ? '요청 목록을 다시 읽는 중입니다.' :
+							lock ? '외부 변경을 확인하면 이어서 남깁니다.' : '덱 저장을 기다리는 중입니다.'}</p>
+				{:else if block || failure}
+					<p role="status" class="text-2xs break-words text-destructive" data-pin-error>{block?.message ?? failure}</p>
 				{/if}
 				{#if uncertain}
 					<p class="text-2xs">이미 저장됐을 수 있습니다. 요청 목록에서 같은 글을 먼저 확인해 주세요.</p>

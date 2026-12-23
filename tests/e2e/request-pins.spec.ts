@@ -265,6 +265,62 @@ test('실제 저장 거절 후 글과 영역을 그대로 두고 수정한 요�
 	expect(await pins.git('rev-parse', 'HEAD^')).toBe(head);
 });
 
+test('덱 저장을 기다리던 요청은 목록 조회가 실패해도 기다렸다 보내고, 덱 저장이 실패하면 보내지 않았다고 알린다', async ({ page, pins }) => {
+	const saves: PromiseWithResolvers<number>[] = [Promise.withResolvers(), Promise.withResolvers()];
+	let saving = 0;
+	const posts: string[] = [];
+	page.on('request', (request) => { if (request.method() === 'POST') posts.push(new URL(request.url()).pathname); });
+	// 저장 응답을 시험이 정할 때까지 미뤄, 요청이 덱 저장을 기다리는 동안을 만든다.
+	await page.route('**/api/decks/demo', async (route) => {
+		if (route.request().method() !== 'PUT') return route.fallback();
+		const status = await saves[saving++].promise;
+		return status === 204 ? route.continue() : route.fulfill({ status, json: {} });
+	});
+	const composer = page.locator('[data-pin-composer]');
+	const status = composer.getByRole('status');
+	const waiting = '덱 저장을 기다리는 중입니다.';
+	try {
+		await page.goto(pins.url + demo);
+		await expect(entry(page)).toBeEnabled(OPEN);
+		await page.getByRole('radio', { name: '노트', exact: true }).click();
+		const notes = page.getByRole('textbox', { name: '구간 노트', exact: true });
+		await notes.fill('규칙을 먼저 읽고 표를 설명한다.');
+		await notes.blur();
+		await expect.poll(() => saving).toBe(1);
+		await entry(page).click();
+		await page.keyboard.press('Enter');
+		const text = '가운데 칸을 진하게 표시해 주세요.';
+		await field(page).fill(text);
+		await button(page, '남기기').click();
+		await expect(status).toHaveText(waiting);
+
+		// 다른 덱의 요청 알림으로 읽은 목록이 한 번 실패한다.
+		await page.route('**/api/requests', (route) => route.fulfill({ status: 503, json: {} }), { times: 1 });
+		const other = await page.request.post(pins.url + '/api/requests', {
+			headers: { Origin: pins.url }, data: { deck: 'pages', target: { segment: 'cover' }, text: '표지의 여백을 줄여 주세요.' }
+		});
+		expect(other.status()).toBe(201);
+		await expect(status).toHaveText('요청 목록을 다시 읽는 중입니다.', OPEN);
+		await expect(status).toHaveText(waiting, OPEN);
+
+		saves[0].resolve(500);
+		await expect(status).toContainText('저장 결과를 확인하지 못했습니다.', OPEN);
+		await page.locator('[data-save-banner]').getByRole('button', { name: '다시 시도', exact: true }).click();
+		await expect.poll(() => saving).toBe(2);
+		await expect(status).toHaveText('요청을 보내지 않았습니다. 다시 시도해 주세요.');
+		await expect(field(page)).toHaveValue(text);
+		await button(composer, '다시 시도').click();
+		await expect(status).toHaveText(waiting);
+		expect(posts).toEqual([]);
+
+		saves[1].resolve(204);
+		await expect(page.locator('[data-pin-request]')).toContainText(text, { timeout: 90_000 });
+		expect(posts).toEqual(['/api/requests']);
+	} finally {
+		for (const save of saves) save.resolve(500);
+	}
+});
+
 test('외부 변경을 되돌리면 새로고침 없이 영역을 고르고, 조정을 취소하면 쓰던 글과 앞의 영역으로 돌아간다', async ({ page, pins }) => {
 	const outside = join(pins.root, 'decks/pages/deck.json');
 	const original = await readFile(outside, 'utf8');
