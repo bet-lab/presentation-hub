@@ -140,19 +140,21 @@ it('Git이 실패로 끝나거나 뜨지 못하면 그 까닭을 던진다', asy
 	await expect(extractCandidate(root, oid, dest, false)).rejects.toMatchObject({ code: 'ENOENT', syscall: 'spawn git' });
 });
 
-it('충돌 중에 앞 발표를 꺼내지 못하면 오류의 종류만 서버에 남기고 작업 사본을 대신 읽지 않는다', async () => {
-	const { root } = await repo();
+// 없는 커밋을 물은 Git은 128로 끝나고, 시한을 넘긴 Git은 종료 코드 없이 신호로 끊긴다.
+it.each(['128', 'SIGTERM'])('충돌 중에 앞 발표를 꺼내지 못하면 오류의 종류(%s)만 서버에 남기고 작업 사본을 대신 읽지 않는다', async (kind) => {
+	const { root, shim } = await repo();
+	if (kind === 'SIGTERM') await shim('*rev-parse*', 'kill -TERM $$');
 	const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
 	const reader = createWorkspaceRead(HUB, root);
 	await reader.pause({ root, commit: '0'.repeat(40), valid: async () => true });
 	const manifest = {
-		id: '0123456789abcdef', player: { html: 'player.html', js: 'player.js', css: [] }, scenes: {}, themes: {}, signatures: { bake: '굽기' }
+		id: '0123456789abcdef', player: { html: 'player.html', js: 'player.js', css: [] }, scenes: {}, themes: {},
+		signatures: { player: '플레이어', bake: '굽기', scenes: [], themes: [] }
 	};
 	const use = vi.fn(async () => undefined);
 	await expect(reader.read({ generation: { dir: root, manifest, themeErrors: [] }, lastBuild: null }, true, use))
 		.rejects.toMatchObject({ status: 503 });
 	expect(use).not.toHaveBeenCalled();
-	// 없는 커밋을 물으면 Git은 128로 끝난다.
-	expect(warn.mock.calls).toEqual([['따라잡기 전의 발표를 꺼내지 못했습니다.', '128']]);
+	expect(warn.mock.calls).toEqual([['따라잡기 전의 발표를 꺼내지 못했습니다.', kind]]);
 	await reader.release();
 });
