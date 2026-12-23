@@ -29,7 +29,7 @@ const Report = v.strictObject({
 	stage: v.picklist(['disabled', 'fetch', 'download', 'land', 'conflict', 'upload', 'push', 'share', 'open', 'delete', 'done']),
 	problem: v.nullable(v.picklist([
 		'external', 'journal', 'conflict', 'invalid', 'branch', 'unrelated', 'merge', 'validation', 'prepare', 'apply', 'recovery',
-		'fetch', 'metadata', 'offline', 'transfer', 'experiment', 'changed', 'push', 'unknown', 'ahead'
+		'fetch', 'metadata', 'requests', 'offline', 'transfer', 'experiment', 'changed', 'push', 'unknown', 'ahead'
 	])),
 	retry: v.picklist(['none', 'next', 'manual', 'land', 'recover']),
 	head: v.nullable(Oid), remote: v.nullable(Oid), experiment: v.nullable(Name)

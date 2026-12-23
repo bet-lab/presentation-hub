@@ -31,7 +31,7 @@ export type SyncPorts<C extends { commit: string }> = {
 export type SyncReport = {
 	state: 'disabled' | 'synced' | 'stopped' | 'unpublished';
 	stage: 'disabled' | 'fetch' | 'download' | 'land' | 'conflict' | 'upload' | 'push' | 'share' | 'open' | 'delete' | 'done';
-	problem: LandReport['problem'] | 'fetch' | 'metadata' | 'offline' | 'transfer' | 'experiment' | 'changed' | 'push' | 'unknown' | 'ahead';
+	problem: LandReport['problem'] | 'fetch' | 'metadata' | 'requests' | 'offline' | 'transfer' | 'experiment' | 'changed' | 'push' | 'unknown' | 'ahead';
 	retry: 'none' | 'next' | 'manual' | 'land' | 'recover';
 	head: string | null;
 	remote: string | null;
@@ -58,13 +58,14 @@ function done(at: Observed): SyncReport {
 const liveHead = async (site: SyncSite) => (await readHead(site)).text;
 
 /** base는 이 커밋을 받을 쪽이 이미 가진 판이다. 요청을 읽을 줄 모르는 조립에서는 요청이 있는 커밋을 옮기지 않는다. */
-async function requestsAllowed(
+async function blockedRequests(
 	site: SyncSite, { readRequests }: SyncMedia, files: Awaited<ReturnType<typeof readTransferFiles>>, commit: string, base: string | null
 ) {
-	if (!files.requests.length) return true;
-	if (!readRequests) return false;
+	if (!files.requests.length) return [];
+	if (!readRequests) return files.requests.map(({ path }) => path);
 	const rows = await readRequests(null, files);
-	return !(await introducedRequestIssues(files.requests, rows, readRequests, async () => ({ site, commit, base }))).length;
+	const issues = await introducedRequestIssues(files.requests, rows, readRequests, async () => ({ site, commit, base }));
+	return [...new Set(issues.map(({ file }) => file))];
 }
 
 /** 등록된 원본과 모든 정책 판의 파생본을 같은 커밋에서 읽는다. 작업 트리나 예제 폴더로 대체하지 않는다. */
@@ -75,7 +76,12 @@ async function transfer(
 	let objects;
 	try {
 		const files = await readTransferFiles(site, commit);
-		if (!await requestsAllowed(site, media, files, commit, base)) return stop(at, direction, 'metadata', retry);
+		const blocked = await blockedRequests(site, media, files, commit, base);
+		if (blocked.length) {
+			// 보고서에는 정한 코드만 싣는다. 어느 요청인지는 서버 로그로 확인한다.
+			console.error('대상을 확인하지 못한 요청이 있어 동기화를 멈췄습니다.', blocked.join(', '));
+			return stop(at, direction, 'requests', retry);
+		}
 		objects = media.plan(files.media, files.library, files.decks, files.themes);
 	} catch {
 		return stop(at, direction, 'metadata', retry);

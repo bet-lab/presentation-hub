@@ -13,7 +13,7 @@ const reportSchema = v.object({
 	stage: v.picklist(['disabled', 'fetch', 'download', 'land', 'conflict', 'upload', 'push', 'share', 'open', 'delete', 'done']),
 	problem: v.fallback(v.nullable(v.picklist([
 		'external', 'journal', 'conflict', 'invalid', 'branch', 'unrelated', 'merge', 'validation', 'prepare',
-		'apply', 'recovery', 'fetch', 'metadata', 'offline', 'transfer', 'experiment', 'changed', 'push', 'unknown', 'ahead'
+		'apply', 'recovery', 'fetch', 'metadata', 'requests', 'offline', 'transfer', 'experiment', 'changed', 'push', 'unknown', 'ahead'
 	])), 'unknown'),
 	retry: v.picklist(['none', 'next', 'manual', 'land', 'recover']),
 	head: commit,

@@ -43,7 +43,8 @@ const USAGE = [
 	'  restore [<보관 ref> <보관 커밋>]',
 	'  hub pdf <덱 id> [--out <파일>] [--content <내용 폴더>] [--engine chromium|webkit]'
 ].join('\n');
-const LAND_TIMEOUT_MS = 5 * 60_000;
+// 반영과 답하기는 앞선 저장이 끝나기를 큐에서 기다린다.
+const QUEUED_TIMEOUT_MS = 5 * 60_000;
 const UNKNOWN = '라이브 HEAD와 허브의 쓰기 복구 상태를 확인하세요. 중단 원인을 없앤 뒤 같은 hub land 명령을 다시 실행하면 복구부터 진행합니다. 시작 복구가 막혔다면 서버를 다시 시작하세요.';
 
 const isLoopback = (url: URL) => ['127.0.0.1', '[::1]', 'localhost'].includes(url.hostname);
@@ -113,7 +114,7 @@ export async function collectionClient(raw?: string) {
 async function land(server: URL, command: LandCommandJson): Promise<number> {
 	await checkVersion(server);
 	// 버전 확인과 별개다. 클라이언트가 기다리기를 멈춰도 큐에 들어간 서버 작업은 계속될 수 있다.
-	const deadline = AbortSignal.timeout(LAND_TIMEOUT_MS);
+	const deadline = AbortSignal.timeout(QUEUED_TIMEOUT_MS);
 	try {
 		const response = await post(server, HUB_LAND_PATH, command, { signal: deadline });
 		const result = readLandCommandResponse(await response.json().catch(() => null));
@@ -319,7 +320,7 @@ export async function hubMain(args: string[], env: NodeJS.ProcessEnv, cwd: strin
 			if (!ports || first !== 'reply' || files.length !== (values.library ? 1 : 2)) throw new Error(USAGE);
 			return await replyToRequest(cwd, env, values.library ? null : files[0], files.at(-1) ?? '', values, ports.requests, {
 				checkVersion: () => checkVersion(server),
-				send: (command, ifMatch) => post(server, HUB_REQUEST_PATH, command, { ifMatch, signal: AbortSignal.timeout(60_000) })
+				send: (command, ifMatch) => post(server, HUB_REQUEST_PATH, command, { ifMatch, signal: AbortSignal.timeout(QUEUED_TIMEOUT_MS) })
 			});
 		}
 		if (action === 'drop' || action === 'restore') {

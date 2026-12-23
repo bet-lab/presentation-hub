@@ -98,7 +98,7 @@ it('모의 서버에서 판·경로·출처와 읽은 파일의 강한 태그, �
 		expect(result.code, result.output).toBe(0);
 		const common = {
 			branch: 'main', root: repo.root, deck: 'demo', id,
-			checkout: { commit: head, repository: createHash('sha256').update(join(repo.root, '.git')).digest('hex') }
+			repository: createHash('sha256').update(join(repo.root, '.git')).digest('hex')
 		};
 		const post = { method: 'POST', path: endpoint, origin: stub.url, version: '1' };
 		expect(stub.calls).toEqual([
@@ -111,14 +111,13 @@ it('모의 서버에서 판·경로·출처와 읽은 파일의 강한 태그, �
 	}
 });
 
-it('모의 서버에서 판이 다르거나 다른 요청·커밋·약한 태그가 오면 답을 보내지 않는다', async () => {
-	for (const [v, request, commit, etag] of [
-		['2', old, head, tag], ['1', { ...old, id: id.replace('1', '2') }, head, tag],
-		['1', old, 'a'.repeat(40), tag], ['1', old, head, 'W/' + tag], ['1', old, head, '"abc"']
+it('모의 서버에서 판이 다르거나 다른 요청·약한 태그가 오면 답을 보내지 않는다', async () => {
+	for (const [v, request, etag] of [
+		['2', old, tag], ['1', { ...old, id: id.replace('1', '2') }, tag], ['1', old, 'W/' + tag], ['1', old, '"abc"']
 	] as const) {
 		const stub = await intercept(({ path }, res) => {
 			if (path === version) return json(res, { version: v });
-			json(res, { state: 'read', head: commit, request }, 200, etag);
+			json(res, { state: 'read', head, request }, 200, etag);
 		});
 		try {
 			expect((await cli(stub.url, args)).code).toBe(1);
@@ -250,11 +249,12 @@ it('실제 허브를 켜고 덱과 라이브러리에 각각 한 번만 저장�
 });
 
 /** 실제 명령과 서버 사이에서만 멈춘다. 서버가 방금 보낸 답을 그대로 넘기거나 저장 직후 연결을 끊는다. */
-async function relay(url: string, afterRead: () => Promise<void>, loseReply = false) {
+async function relay(url: string, afterRead: () => Promise<void>, loseReply = false, beforeRead?: () => Promise<void>) {
 	return intercept(async ({ path, body, version, match }, res) => {
 		const headers = new Headers({ origin: url, 'content-type': 'application/json' });
 		if (typeof version === 'string') headers.set('x-hub-command-version', version);
 		if (match) headers.set('if-match', match);
+		if (body?.action === 'read') await beforeRead?.();
 		const response = await fetch(url + path, body ? { method: 'POST', headers, body: JSON.stringify(body) } : {});
 		const bytes = await response.text();
 		if (body?.action === 'read' && response.ok) await afterRead();
@@ -285,6 +285,37 @@ it('실제 허브에서 읽은 뒤 다른 명령이 먼저 답하면 거절하�
 			await proxy.close();
 		}
 	}
+});
+
+it('실제 허브에서 명령을 부른 뒤 다른 저장이 끝나 커밋이 달라져도 요청 파일이 그대로면 답한다', { timeout: 180_000 }, async () => {
+	const { hub, create, command, commit, git, root } = await liveHub();
+	const pin = await create('deck');
+	const other = await create('library');
+	const before = await commit();
+	const count = async () => Number((await git('rev-list', '--count', before + '..HEAD')).trim());
+	// 명령이 작업 사본을 확인한 뒤와 요청을 읽은 뒤에 한 번씩, 화면이나 다른 에이전트의 저장이 먼저 끝난다.
+	const between = async (status: string) => {
+		const at = await commit();
+		await command([...other.argv, '--status', status]);
+		expect(await commit()).not.toBe(at);
+	};
+	const answer = '저장을 기다렸다가 답합니다.';
+	for (const commits of [3, 5]) {
+		const proxy = await relay(hub.url, () => between('open'), false, () => between('doing'));
+		try {
+			// 두 번째는 같은 답이다. 새 커밋을 만들지 않고, 그 사이 달라진 HEAD를 저장 실패로 보지 않는다.
+			const result = await cli(proxy.url, [...pin.argv, '--reply', answer], root);
+			expect(result.code, result.output + hub.output()).toBe(0);
+			expect(result.output).toContain('HEAD ' + await commit());
+			expect(proxy.calls.map((c) => c.body?.action)).toEqual([undefined, 'read', 'reply']);
+		} finally {
+			await proxy.close();
+		}
+		expect(JSON.parse(await pin.raw())).toEqual({ ...pin.request, status: 'done', reply: answer });
+		expect(await count()).toBe(commits);
+	}
+	expect(JSON.parse(await other.raw())).toEqual({ ...other.request, status: 'open' });
+	expect(await git('status', '--porcelain')).toBe('');
 });
 
 it('실제 파일 편집용 실험에서만 상태를 바꾸고, 읽은 뒤 보관된 실험의 답이 라이브로 가지 않는다', { timeout: 180_000 }, async () => {

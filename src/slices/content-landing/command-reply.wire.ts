@@ -6,7 +6,7 @@ export const REPLY_BYTES = 64 * 1024;
 export type ReplyUpdate = { status: 'open' | 'doing' } | { status: 'done'; reply: string };
 export type ReplyCommandJson = {
 	branch: string;
-	checkout: { repository: string; commit: string };
+	repository: string;
 	root: string;
 	deck: string | null;
 	id: string;

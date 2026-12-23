@@ -64,13 +64,17 @@ export async function introducedRequestIssues(
 	async function settled(copy: Copy) {
 		const { file, id, request } = copy.row;
 		// 덱 폴더의 이름을 바꾸면 요청의 경로도 바뀐다. 발급한 id가 같으면 같은 요청이다.
-		const known = base ? (await at(base)).filter(({ row }) => row.file === file || (id !== null && row.id === id)) : [];
-		if (known.some((before) => same(before, copy))) return true;
-		if (!request) return false;
-		const log = await gitText(site.root, ['rev-list', '--reverse', commit, '--', file]);
+		const alike = async (version: string) => (await at(version))
+			.filter(({ row }) => row.file === file || (id !== null && row.id === id))
+			.filter((written) => same(written, copy));
+		if (base && (await alike(base)).length) return true;
+		if (!request || id === null) return false;
+		// 이름을 바꾸기 전의 폴더에서 남긴 커밋도 찾는다.
+		const log = await gitText(site.root, [
+			'--no-literal-pathspecs', 'rev-list', '--reverse', commit, '--', file, ':(glob)decks/*/requests/' + id + '.json'
+		]);
 		for (const version of log ? log.split('\n') : []) {
-			const written = (await at(version)).find(({ row }) => row.file === file);
-			if (written && !written.row.issues.length && same(written, copy)) return true;
+			if ((await alike(version)).some(({ row }) => !row.issues.length)) return true;
 		}
 		return false;
 	}

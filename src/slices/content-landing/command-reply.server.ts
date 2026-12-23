@@ -35,7 +35,10 @@ async function update({ status = 'done', reply, stdin = false }: Options): Promi
 	return { status, reply: text };
 }
 
-/** 읽기와 쓰기 사이에 달라진 파일은 갱신하지 않는다. 응답을 잃어도 답을 다시 보내지 않는다. */
+/**
+ * 읽기와 쓰기 사이에 달라진 요청 파일은 갱신하지 않는다. 그 사이 다른 파일이 저장돼 커밋만 달라진 것은 괜찮다.
+ * 응답을 잃어도 답을 다시 보내지 않는다.
+ */
 export async function replyToRequest(
 	cwd: string, env: NodeJS.ProcessEnv, deck: string | null, id: string,
 	options: Options, ports: ReplyPorts, client: Client
@@ -45,8 +48,8 @@ export async function replyToRequest(
 	const change = await update(options);
 	const here = await requestCheckout(cwd, env).catch(() => null);
 	if (!here || !validWorkspace(here.branch)) throw new Error('라이브 또는 hub try로 받은 파일 편집용 작업 사본에서 실행하세요.');
-	const { root, branch, checkout } = here;
-	const target = { root, branch, checkout, deck, id };
+	const { root, branch, checkout: { repository } } = here;
+	const target = { root, branch, repository, deck, id };
 	const command: ReplyCommandJson = { ...target, action: 'reply', ...change };
 	if (Buffer.byteLength(JSON.stringify(command)) > REPLY_BYTES) throw new Error(tooLarge);
 	await client.checkVersion();
@@ -67,16 +70,16 @@ export async function replyToRequest(
 	};
 
 	const current = await exchange({ ...target, action: 'read' });
-	if (current?.state !== 'read' || current.head !== checkout.commit) {
-		throw new Error('요청 파일과 커밋을 확인하지 못해 답을 보내지 않았습니다. 허브 서버와 작업 사본을 확인하세요.');
+	if (current?.state !== 'read') {
+		throw new Error('요청 파일을 확인하지 못해 답을 보내지 않았습니다. 허브 서버와 작업 사본을 확인하세요.');
 	}
 	const { at, text, target: subject } = current.request;
 	const expected = { id, at, text, target: subject, ...change };
 	const unchanged = isDeepStrictEqual(current.request, expected);
 	const saved = await exchange(command, current.etag);
-	if (saved?.state !== 'saved' || saved.head.length !== checkout.commit.length ||
-		(saved.head === current.head) !== unchanged || (saved.etag === current.etag) !== unchanged ||
-		!isDeepStrictEqual(saved.request, expected)) {
+	// 답이 달라졌으면 커밋도 달라야 한다. 같은 답이면 새 커밋이 없지만, 그 사이의 다른 저장으로 HEAD는 달라질 수 있다.
+	if (saved?.state !== 'saved' || (!unchanged && saved.head === current.head) ||
+		(saved.etag === current.etag) !== unchanged || !isDeepStrictEqual(saved.request, expected)) {
 		const hint = branch === 'main' ? '' : ' hub status로 실험 상태도 확인하세요.';
 		throw new Error(`저장 결과를 확인하지 못했습니다. 재전송하지 말고 ${branch}의 ${file}와 HEAD를 확인하세요.${hint}`);
 	}

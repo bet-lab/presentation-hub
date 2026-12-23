@@ -8,10 +8,7 @@ const change = v.strictObject(status);
 const source = {
 	branch: v.pipe(v.string(), v.maxLength(64), v.regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)),
 	root: v.pipe(v.string(), v.startsWith('/')),
-	checkout: v.strictObject({
-		repository: v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/)),
-		commit: v.pipe(v.string(), v.regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/))
-	}),
+	repository: v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/)),
 	deck, id: v.string()
 };
 const command = v.variant('action', [

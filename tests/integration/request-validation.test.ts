@@ -203,8 +203,7 @@ describe('작업 공간별 요청', { timeout: 150_000 }, () => {
 		const git = gitIn(tree.root);
 		const head = async () => (await git('rev-parse', 'HEAD')).trim();
 		const before = await head();
-		const checkout = { repository: commandRepositoryId(tree.commonDir), commit: before };
-		const input = { root: tree.root, branch: 'paper', checkout, deck: null, id };
+		const input = { root: tree.root, branch: 'paper', repository: commandRepositoryId(tree.commonDir), deck: null, id };
 		expect((await post(hub, 'request', { ...input, action: 'read' })).status).toBe(403);
 		const marker = join(tree.gitDir, 'hub-catchup.json');
 		await writeFile(marker, '중단', { flag: 'wx' });
@@ -217,7 +216,7 @@ describe('작업 공간별 요청', { timeout: 150_000 }, () => {
 		const command = { ...input, action: 'reply', ...answer };
 		for (const bad of [
 			{ ...command, root: repo.root }, { ...command, branch: 'main' },
-			{ ...command, checkout: { ...checkout, repository: '0'.repeat(64) } }
+			{ ...command, repository: '0'.repeat(64) }
 		]) expect((await post(hub, 'request', bad, tag!)).status).toBe(403);
 		expect(await head()).toBe(before);
 		expect(await readFile(join(tree.root, file), 'utf8')).toBe(raw);
@@ -245,30 +244,29 @@ describe('작업 공간별 요청', { timeout: 150_000 }, () => {
 		const root = repo.root + '.workspaces/paper';
 		const git = gitIn(root);
 		const head = async () => (await git('rev-parse', 'HEAD')).trim();
-		const checkout = { repository: commandRepositoryId(join(repo.root, '.git')), commit: await head() };
-		const command = { root, branch: 'paper', checkout, deck: null, id, action: 'reply', ...answer };
+		const repository = commandRepositoryId(join(repo.root, '.git'));
+		const before = await head();
+		const command = { root, branch: 'paper', repository, deck: null, id, action: 'reply', ...answer };
 		const journal = join((await git('rev-parse', '--absolute-git-dir')).trim(), 'hub-write.json');
 		await writeFile(journal, '중단', { flag: 'wx' });
 		const unknown = await post(hub, 'request', command, original.tag!);
 		expect(unknown.status).toBe(503);
 		expect(await unknown.json()).toMatchObject({ state: 'unknown' });
-		expect(await head()).toBe(checkout.commit);
+		expect(await head()).toBe(before);
 		expect(await readFile(journal, 'utf8')).toBe('중단');
 		await unlink(journal);
-		const stale = { ...command, checkout: { ...checkout, commit: repo.base } };
-		expect((await post(hub, 'request', stale, original.tag!)).status).toBe(409);
 		expect((await post(hub, 'request', command, original.tag!)).status).toBe(200);
 		const branch = '/api/w/paper/requests' + suffix;
 		const onBranch = await get(hub, branch);
 		expect(onBranch.value).toMatchObject(answer);
 		expect(await get(hub, path)).toEqual(original);
 		const liveAnswer = { ...answer, reply: '다른 답입니다.' };
-		const main = { ...command, ...liveAnswer, branch: 'main', root: repo.root, checkout: { ...checkout, commit: await repo.head() } };
+		const main = { ...command, ...liveAnswer, branch: 'main', root: repo.root };
 		expect((await post(hub, 'request', main, original.tag!)).status).toBe(200);
 		const updated = await get(hub, path);
 		expect(updated.value).toMatchObject(liveAnswer);
 		const previous = await live(hub, repo);
-		const result = await post(hub, 'land', { branch: 'paper', checkout: { ...checkout, commit: await head() } });
+		const result = await post(hub, 'land', { branch: 'paper', checkout: { repository, commit: await head() } });
 		expect(result.status).toBe(409);
 		expect(await result.json()).toMatchObject({ code: 'conflict' });
 		expect(await live(hub, repo)).toEqual(previous);
@@ -305,7 +303,9 @@ describe('작업 공간별 요청', { timeout: 150_000 }, () => {
 		await repo.bare('fetch', '-q', repo.second, 'main:main');
 		const hub = await repo.start(repo.root, undefined, { HUB_SYNC_REMOTE: 'origin', HUB_MEDIA_STORE: repo.store });
 		const before = await live(hub, repo);
-		expect(await cli(hub, repo.dir, 1, 'sync')).toContain('metadata');
+		// 매체 문제로 알리지 않는다. 어느 요청인지는 서버 로그에 남는다.
+		expect(await cli(hub, repo.dir, 1, 'sync')).toContain('(requests)');
+		expect(hub.output()).toContain(file);
 		expect(await live(hub, repo)).toEqual(before);
 		expect((await get(hub)).value.requests).toEqual([]);
 		expect((await repo.bare('rev-parse', 'main')).trim()).toBe((await repo.b('rev-parse', 'HEAD')).trim());
@@ -336,5 +336,27 @@ describe('작업 공간별 요청', { timeout: 150_000 }, () => {
 		expect((await repo.git('diff', '--name-only', before.head, 'HEAD')).trim()).toBe(file);
 		expect((await repo.bare('rev-parse', 'main')).trim()).toBe(await repo.head());
 		expect((await get(hub)).value.requests).toMatchObject([{ file, id, issues: [], request: record(id, { item: site.id }) }]);
+	});
+
+	it('라이브에 직접 커밋한 대상 없는 요청은 원격에 올리지 않고, 고치면 올린다', async () => {
+		const repo = await fixture();
+		const id = randomUUID();
+		const file = 'library/requests/' + id + '.json';
+		await put(repo.root, file, record(id, { item: 'site-lost' }));
+		await repo.git('add', file);
+		await repo.git('commit', '-qm', '없는 항목의 요청');
+		const remote = () => repo.bare('rev-parse', 'main').then((oid) => oid.trim());
+		const before = await remote();
+		const hub = await repo.start(repo.root, undefined, { HUB_SYNC_REMOTE: 'origin', HUB_MEDIA_STORE: repo.store });
+		expect(await cli(hub, repo.dir, 1, 'sync')).toContain('(requests)');
+		expect(hub.output()).toContain(file);
+		expect(await remote()).toBe(before);
+		// 요청을 남긴 뒤에 대상을 들였다. 그 판부터는 대상이 있다.
+		await cli(hub, repo.dir, 0, 'try', 'paper');
+		const root = repo.root + '.workspaces/paper';
+		await put(root, 'library/items/site-lost.json', { ...site, id: 'site-lost' });
+		await cli(hub, root, 0, 'land');
+		await cli(hub, repo.dir, 0, 'sync');
+		expect(await remote()).toBe(await repo.head());
 	});
 });

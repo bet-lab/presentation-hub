@@ -147,6 +147,26 @@ it('실험에서 남긴 요청대로 고친 판과 이름을 바꾼 덱을 반�
 	await put(renamed, 'decks/tome/deck.json', { ...next, id: 'tome' });
 	await cli(hub, renamed, 0, 'land');
 	expect((await live.list()).get(id)).toMatchObject({ file: 'decks/tome/requests/' + id + '.json', issues: [{ path: '/target/segment' }] });
+
+	// 한 실험에서 남기고 지우고 이름까지 바꾼 요청은 라이브에 온 적이 없다. 옛 폴더의 이력에서 대상이 있던 판을 찾는다.
+	await cli(hub, repo.dir, 0, 'try', 'chained');
+	const chained = repo.root + '.workspaces/chained';
+	const late = randomUUID();
+	await put(chained, 'decks/tome/requests/' + late + '.json', {
+		id: late, at: '2026-12-22T00:00:00.000Z', text: '지워 주세요.', target: { segment: 'second' }, status: 'open'
+	});
+	await cli(hub, chained, 0, 'save');
+	await put(chained, 'decks/tome/deck.json', { ...next, id: 'tome', segments: [segment('third')] });
+	await cli(hub, chained, 0, 'save');
+	await rename(join(chained, 'decks/tome'), join(chained, 'decks/volume'));
+	await put(chained, 'decks/volume/deck.json', { ...next, id: 'volume', segments: [segment('third')] });
+	await cli(hub, chained, 0, 'save');
+	await cli(hub, chained, 0, 'check');
+	await cli(hub, chained, 0, 'land');
+	const listed = await live.list();
+	for (const known of [id, late]) {
+		expect(listed.get(known)).toMatchObject({ file: 'decks/volume/requests/' + known + '.json', issues: [{ path: '/target/segment' }] });
+	}
 }, 180_000);
 
 it('대상을 지운 뒤에도 두 기기가 그 요청을 주고받는다', async () => {
@@ -174,8 +194,15 @@ it('대상을 지운 뒤에도 두 기기가 그 요청을 주고받는다', asy
 	const own = await live.ask({ segment: 'second', beat: 0.5 });
 	expect((await live.save({ ...next, segments: [segment('second')] }, 'setBeats')).status, hub.output()).toBe(204);
 	expect((await live.list()).get(own)?.issues).toHaveLength(1);
+	// 올리기 전에 덱의 이름까지 바꿨다. 원격에는 옛 경로로도 없던 요청이다.
+	await cli(hub, repo.dir, 0, 'try', 'renamed');
+	const renamed = repo.root + '.workspaces/renamed';
+	await rename(join(renamed, 'decks/book'), join(renamed, 'decks/tome'));
+	await put(renamed, 'decks/tome/deck.json', { ...next, id: 'tome', segments: [segment('second')] });
+	await cli(hub, renamed, 0, 'land');
 	await cli(hub, repo.dir, 0, 'sync');
 	expect((await repo.bare('rev-parse', 'main')).trim()).toBe(await repo.head());
+	expect((await live.list()).get(own)).toMatchObject({ file: 'decks/tome/requests/' + own + '.json', issues: [{ path: '/target/beat' }] });
 }, 180_000);
 
 it('명령으로 따라잡으면 그 실험을 연 화면의 세 목록이 다시 읽는다', async () => {

@@ -61,7 +61,6 @@ async function processFile(
 	if (creating && source) return stale();
 	if (!creating && !source) return missing();
 	if (tag && (!source || tag !== fileTag(source.bytes))) return stale();
-	if (command && command.checkout.commit !== head) return paused();
 	if (!patch) {
 		const rows = await ports.read(name ?? null, files);
 		const row = rows.find((entry) => entry.file === path);
@@ -92,9 +91,9 @@ async function processFile(
 
 /** 명령의 root는 서버가 고른 폴더와 대조할 때만 사용한다. CLI가 가리킨 폴더를 직접 열지 않는다. */
 async function commandSite(live: Site, command: RequestCommandJson, byName?: ExperimentOwner['byName']): Promise<Site | Response> {
-	const { branch, root, checkout } = command;
+	const { branch, root, repository } = command;
 	const { writer } = live;
-	if (checkout.repository !== commandRepositoryId(writer.commonDir)) return readOnly();
+	if (repository !== commandRepositoryId(writer.commonDir)) return readOnly();
 	if (branch === 'main') return root === writer.root && writer.branch === branch ? live : readOnly();
 	if (dropPending(writer, branch)) return paused();
 	const tree = await byName?.(writer, branch);

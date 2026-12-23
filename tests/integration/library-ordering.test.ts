@@ -3,7 +3,8 @@ import { cp, link, mkdir, readFile, symlink, unlink, writeFile } from 'node:fs/p
 import { dirname, join } from 'node:path';
 import { expect, it } from 'vitest';
 import { editLibrary, readLibrary, readLibraryFolder } from '../../src/apps/library.server.ts';
-import { tempDir } from '../helpers/build.ts';
+import { requestApi } from '../../src/apps/requests.server.ts';
+import { HUB, tempDir } from '../helpers/build.ts';
 import { contentRepo } from '../helpers/content-repo.ts';
 import { startHub } from '../helpers/hub.ts';
 
@@ -44,6 +45,28 @@ it('이름이 .DS_Store여도 링크와 디렉터리를 거절한다', async () 
 		}
 		await mkdir(file);
 		expect((await readLibraryFolder(tmp.dir)).ok).toBe(false);
+	} finally {
+		await tmp.cleanup();
+	}
+});
+
+it('요청 폴더의 .DS_Store는 요청으로 읽지 않고, 그 이름의 링크는 거절한다', async () => {
+	const tmp = await tempDir('ph-request-finder-');
+	const read = () => requestApi(HUB).folder(null, tmp.dir);
+	try {
+		const folders = ['decks/book/requests', 'library/requests'];
+		for (const folder of folders) {
+			await mkdir(join(tmp.dir, folder), { recursive: true });
+			await writeFile(join(tmp.dir, folder, '.DS_Store'), Uint8Array.of(0xff));
+		}
+		expect(await read()).toEqual({ requests: [], rows: [] });
+		const files = folders.map((folder) => folder + '/14901bed-10d1-45a3-9dfd-1fb2a3827302.json');
+		for (const file of files) await writeFile(join(tmp.dir, file), '{}');
+		expect((await read()).requests.map(({ path }) => path)).toEqual(files);
+		const finder = join(tmp.dir, folders[0], '.DS_Store');
+		await unlink(finder);
+		await symlink(join(tmp.dir, files[0]), finder);
+		await expect(read()).rejects.toThrow('일반 파일을 확인할 수 없습니다.');
 	} finally {
 		await tmp.cleanup();
 	}
