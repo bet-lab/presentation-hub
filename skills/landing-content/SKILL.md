@@ -86,7 +86,8 @@ Use each device's own hub. Both need the same content remote and media store con
 By default live sync runs five seconds after a change and every five minutes otherwise. The live header shows the last success and any reason for stopping. Sync now and `hub sync` join an active run.
 
 - **Conflict.** Open the named experiment with `hub try <name>`, resolve conflicts below and land it with `hub land`. Sync stays paused until that experiment lands.
-- **Fetch, validation or storage failure.** Fix the cause and run sync manually. If live writes are restricted, check review and recovery first. Local saving and landing can continue when only the remote is unavailable.
+- **Remote or media store unreachable.** Sync retries by itself on the next cycle, even after a server restart. Local saving and landing continue meanwhile and upload with that retry. Use Sync now or `hub sync` to retry immediately. If the notice persists, check the remote address and access, then the media store setting.
+- **Rejected remote setting (missing name or unsupported address form), received media or validation failure.** Fix the cause and run sync manually. If live writes are restricted, check review and recovery first.
 - **Upload failure.** Local commits remain. Ordinary live push failures retry next cycle. For a failed experiment share, inspect the rejection and commit before running `hub share` again in that experiment. Never blindly replay an uncertain request or overwrite the remote.
 
 ## Resolve conflicts

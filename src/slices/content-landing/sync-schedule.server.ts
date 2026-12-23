@@ -2,7 +2,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import * as v from 'valibot';
 import { afterLiveChange } from './sync.decide.ts';
-import { AutomaticSync, LandBeforeSync, ManualSync, RecoverSync, type SyncPolicy } from './sync.model.ts';
+import { AutomaticSync, LandBeforeSync, ManualSync, RecoverSync, WaitForConnection, type SyncPolicy } from './sync.model.ts';
 import { ConflictExperiment, SyncDelay } from './sync.values.ts';
 
 const commit = v.fallback(v.nullable(v.pipe(v.string(), v.regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/))), null);
@@ -78,7 +78,9 @@ function liveReport(result: ScheduledReport | null): ScheduledReport | null {
 /** 중단 이유를 모르거나 충돌 실험이 유효하지 않으면 자동 재시도하지 않는다. */
 function nextPolicy(report: ScheduledReport): SyncPolicy {
 	switch (report.retry) {
-		case 'none': case 'next': return new AutomaticSync();
+		case 'none': return new AutomaticSync();
+		case 'next':
+			return report.problem === 'fetch' || report.problem === 'offline' ? new WaitForConnection() : new AutomaticSync();
 		case 'recover': return new RecoverSync();
 		case 'land': {
 			const experiment = ConflictExperiment.parse(report.experiment);
@@ -140,8 +142,11 @@ export function createSyncSchedule(ports: SyncSchedulePorts): SyncSchedule {
 			}
 		}
 		running = undefined;
-		if (closed || !enabled || policy instanceof ManualSync || policy instanceof LandBeforeSync) clearTimers();
-		else if (change && !change.cancel) void start();
+		const stopped = closed || !enabled || policy instanceof ManualSync || policy instanceof LandBeforeSync;
+		// 연결을 기다리는 동안의 변경은 다음 주기의 회차가 함께 올린다.
+		if (stopped || policy instanceof WaitForConnection) clearTimers();
+		if (stopped) return result;
+		if (change && !change.cancel) void start();
 		else poll(policy instanceof RecoverSync && !recovering ? quiet : interval);
 		return result;
 	}
@@ -161,7 +166,7 @@ export function createSyncSchedule(ports: SyncSchedulePorts): SyncSchedule {
 	function changed(head?: string, landed: ConflictExperiment | null = null) {
 		if (closed || !enabled) return;
 		const next = afterLiveChange(policy, landed);
-		if (next instanceof LandBeforeSync || (next instanceof ManualSync && !running)) return;
+		if (next instanceof LandBeforeSync || ((next instanceof ManualSync || next instanceof WaitForConnection) && !running)) return;
 		if (next === policy && head && head === lastHead) return;
 		policy = next;
 		lastHead = head;

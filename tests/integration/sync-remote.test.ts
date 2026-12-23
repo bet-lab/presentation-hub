@@ -152,7 +152,7 @@ it('미설정이면 동기화와 모든 실험 연산을 끈다. 경로·옵션�
 	});
 	f.git('remote', 'set-url', '--add', '--push', 'origin', f.bare.root);
 	f.git('remote', 'set-url', '--add', '--push', 'origin', join(f.root, 'unreachable'));
-	expect(await f.sync()).toMatchObject({ stage: 'fetch', problem: 'fetch' });
+	expect(await f.sync()).toMatchObject({ stage: 'fetch', problem: 'fetch', retry: 'manual' });
 	expect(f.events).toEqual([]);
 	expect(create).not.toHaveBeenCalled();
 });
@@ -224,7 +224,7 @@ it('브랜치 이동 뒤 중단한 기록은 일반 반영 재개에서 복구�
 	expect(f.events).toEqual(['download', 'check ' + next, 'check ' + next, 'publish ' + next, 'download', 'upload']);
 });
 
-it('매체 올리기에 실패해도 이미 게시한 병합을 유지한다. 오프라인은 자동 중단하고 재시도 때 중복 게시하지 않는다', async () => {
+it('매체 올리기에 실패해도 이미 게시한 병합을 유지한다. 다음 회차에 다시 시도해도 중복 게시하지 않는다', async () => {
 	const f = await fixture();
 	const ours = f.change({ local: 'here' });
 	const theirs = f.other.change({ another: 'there' });
@@ -233,7 +233,7 @@ it('매체 올리기에 실패해도 이미 게시한 병합을 유지한다. �
 	f.media.upload = async () => { throw new RangeError('store offline'); };
 	const first = await f.sync();
 	const merged = f.head();
-	expect(first).toMatchObject({ state: 'unpublished', stage: 'upload', problem: 'offline', retry: 'manual', head: merged });
+	expect(first).toMatchObject({ state: 'unpublished', stage: 'upload', problem: 'offline', retry: 'next', head: merged });
 	expect(f.git('show', '-s', '--format=%P')).toBe(ours + ' ' + theirs);
 	expect(f.main()).toBe(theirs);
 	f.media.upload = async () => { throw new Error('bad bytes'); };
@@ -333,8 +333,10 @@ it.each(['sha1', 'sha256'])('%s 지정한 실험만 공유하고 다른 기기�
 	const share = () => inWriteQueue(() => shareExperiment(f.other.target, ref, f.media));
 	const received: string[] = [];
 	f.media.download = async objects => { received.push(...objects.map(item => item.sha256)); };
-	f.media.upload = async () => { throw new Error('bad bytes'); };
-	expect((await share()).stage).toBe('upload');
+	for (const [error, problem] of [[new Error('bad bytes'), 'transfer'], [new RangeError('store offline'), 'offline']] as const) {
+		f.media.upload = async () => { throw error; };
+		expect(await share()).toMatchObject({ stage: 'upload', problem, retry: 'manual' });
+	}
 	expect(f.refs()).toEqual(['refs/heads/main']);
 	const uploads: string[] = [];
 	f.media.upload = async objects => { uploads.push(...objects.map(item => item.sha256)); };
@@ -346,6 +348,10 @@ it.each(['sha1', 'sha256'])('%s 지정한 실험만 공유하고 다른 기기�
 	expect(received).toEqual([]);
 	const create = vi.fn(async ({ name, commit }) => { f.git('branch', name, commit); });
 	const open = () => inWriteQueue(() => openShared(f.target, ref, f.media, create));
+	const download = f.media.download;
+	f.media.download = async () => { throw new RangeError('store offline'); };
+	expect(await open()).toMatchObject({ stage: 'download', problem: 'offline', retry: 'manual' });
+	f.media.download = download;
 	expect(await open()).toMatchObject({ state: 'synced', head: commit });
 	expect(received).toEqual(['trial']);
 	expect(f.git('rev-parse', name)).toBe(commit);
@@ -405,7 +411,7 @@ it('fetch 실패는 라이브와 추적 ref를 보존한다. 원격 이름이 �
 	f.other.git('push', '-q', 'origin', 'main:refs/heads/later');
 	f.inject('if [ "$3" = fetch ]; then echo secret.invalid >&2; exit 1; fi');
 	const result = await f.sync();
-	expect(result).toMatchObject({ state: 'stopped', stage: 'fetch', problem: 'fetch', retry: 'manual' });
+	expect(result).toMatchObject({ state: 'stopped', stage: 'fetch', problem: 'fetch', retry: 'next' });
 	expect(JSON.stringify(result)).not.toContain('secret.invalid');
 	expect(f.git('rev-parse', 'refs/remotes/origin/main')).toBe(f.base);
 	expect(f.head()).toBe(f.base);
