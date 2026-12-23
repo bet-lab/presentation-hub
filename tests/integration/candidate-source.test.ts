@@ -79,7 +79,8 @@ it('빈 파일·끝 개행·Git 머리말처럼 생긴 본문·큰 이진 파일
 
 	const paths = await extractCandidate(root, oid, dest, false);
 
-	expect(paths).toEqual(new Set([...files.keys(), '도구/run.sh', 'package.json', 'pnpm-lock.yaml']));
+	expect(new Set(paths?.keys())).toEqual(new Set([...files.keys(), '도구/run.sh', 'package.json', 'pnpm-lock.yaml']));
+	expect(paths?.get('도구/run.sh')).toMatch(/^100755 [0-9a-f]{40}$/);
 	for (const [path, data] of files) expect((await readFile(join(dest, path))).equals(data), path).toBe(true);
 	expect((await stat(join(dest, '도구/run.sh'))).mode & 0o111).not.toBe(0);
 	expect((await stat(join(dest, '개행/끝.txt'))).mode & 0o111).toBe(0);
@@ -120,7 +121,8 @@ it.each(['없는', '깨진'])('원문이 %s 파일은 받지 않는 내용으로
 	await unlink(await objectOf('a.txt'));
 	if (state === '깨진') await writeFile(await objectOf('a.txt'), '압축된 객체가 아니다');
 	await expect(extractCandidate(root, oid, dest, false)).rejects.toThrow('파일의 원문을 읽지 못했습니다.');
-	expect(await extractCandidate(root, oid, dest, false, (path) => path !== 'a.txt')).toEqual(new Set(['package.json', 'pnpm-lock.yaml']));
+	const taken = await extractCandidate(root, oid, dest, false, (path) => path !== 'a.txt');
+	expect([...taken?.keys() ?? []]).toEqual(['package.json', 'pnpm-lock.yaml']);
 });
 
 it('저장소의 원문이 커밋한 이름과 다르면 길이가 같아도 꺼내지 않는다', async () => {

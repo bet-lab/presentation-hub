@@ -1,23 +1,24 @@
 import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { builderInputs, repeatable, type BuildMemory, type PinnedGeneration } from './build-memory.server.ts';
 import { runBuilder } from './builder-process.server.ts';
 import { failureKind, openCandidateFolder, removeCandidateFolder } from './candidate-folder.server.ts';
 import { extractCandidate } from './candidate-source.server.ts';
 import { checkCandidateContent, manifestToDraw } from './content-check.server.ts';
 import { TYPE_LINKS } from './content-link.server.ts';
 import { readSource } from './scene-source.server.ts';
-import type { BuiltGenerationJson, SourcePinJson } from './generation.wire.ts';
 import type { CandidatePorts } from './ports.ts';
 
 export type CandidateInput = {
 	hubRoot: string; contentRoot: string; commit: string; testResources: boolean;
 	report?: (issue: string) => void;
 	reportLibrary?: (issue: string) => void;
+	/** 통과 여부만 쓰는 저장 검사에만 준다. 앞선 답을 다시 쓰면 세대 폴더가 없어 게시하거나 그릴 수 없다. */
+	memory?: BuildMemory;
 };
 type Step = 'checkout' | 'install' | 'build' | 'theme' | 'deck' | 'media' | 'type' | 'scene';
 type Enter = (step: Step) => void;
-type PinnedGeneration = BuiltGenerationJson & { sourcePins: SourcePinJson[] };
-type BuiltCandidate = { dir: string; contentRoot: string; generation: PinnedGeneration; commonDir: string; paths: Set<string> };
+type BuiltCandidate = { dir: string; contentRoot: string; generation: PinnedGeneration; commonDir: string; paths: ReadonlyMap<string, string> };
 export type CheckedCandidate = {
 	commit: string;
 	contentRoot: string;
@@ -42,12 +43,16 @@ const defaultConfig = {
 async function build(
 	input: CandidateInput, dir: string, readCheckout: CandidatePorts['readCheckout'], enter: Enter
 ): Promise<BuiltCandidate | null> {
-	const { hubRoot, commit } = input;
+	const { hubRoot, commit, memory } = input;
 	const checkout = await readCheckout(input.contentRoot);
 	if (!checkout || checkout.commonDir === (await readCheckout(hubRoot))?.commonDir) return null;
 	const contentRoot = join(dir, 'content');
 	const paths = await extractCandidate(input.contentRoot, commit, contentRoot, input.testResources);
 	if (!paths) return null;
+	const candidate = { dir, contentRoot, commonDir: checkout.commonDir, paths };
+	const inputs = () => memory ? builderInputs(hubRoot, paths).catch(() => null) : null;
+	const key = await inputs();
+	if (key && memory?.last?.key === key) return { ...candidate, generation: memory.last.generation };
 
 	// 감시·게시를 시작하지 않는다. 처음부터 빈 설치 폴더와 캐시에 이 커밋의 잠금 파일로 빌드한다.
 	const roots = { hubRoot, contentRoot };
@@ -64,7 +69,9 @@ async function build(
 	}
 	if (!reply.sourcePins) return null;
 	const generation = { ...reply, sourcePins: reply.sourcePins };
-	return { dir, contentRoot, generation, commonDir: checkout.commonDir, paths };
+	// 빌드하는 동안 허브의 파일이 바뀌었으면 어느 판의 답인지 알 수 없다.
+	if (memory && key && await repeatable(generation, contentRoot) && await inputs() === key) memory.last = { key, generation };
+	return { ...candidate, generation };
 }
 
 /** 내용을 검사하기 전에 실패했다. 기기의 문제인지 가릴 수 있게 오류의 종류를 서버에 남긴다. */
@@ -105,7 +112,7 @@ async function inspect(
 	for (const { id } of listed.decks) {
 		deckDigests.set(id, (await readSource(join(contentRoot, 'decks', id, 'deck.json'))).digest);
 	}
-	for (const path of paths) {
+	for (const path of paths.keys()) {
 		if (path.startsWith('decks/') && path.endsWith('/deck.json') && !decks.has(path)) return [`덱 경로를 확인하세요. ${path}`];
 	}
 
