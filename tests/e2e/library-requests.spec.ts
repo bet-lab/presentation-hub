@@ -1,10 +1,9 @@
 /** 공개 예제의 참조 글, 요청 화면과 임시 Git에 실제로 남는 파일을 대조한다. */
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import AxeBuilder from '@axe-core/playwright';
 import { expect, type Page, type Request } from '@playwright/test';
 import { gitIn } from '../helpers/content-repo.ts';
-import { settled } from '../helpers/hub-screen.ts';
+import { axe, readsOf } from '../helpers/hub-screen.ts';
 import { cli, restore, saveRequest } from '../helpers/library-requests.ts';
 import { button, clipboard, DECK, detail, FOURTH, judgment, SET, SITE, tabTo, test } from '../helpers/library-e2e.ts';
 import { NIGHT, PAPER, review, row, WAIT } from '../helpers/theme-e2e.ts';
@@ -36,8 +35,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
 				await start.click();
 				await expect(field(page)).toBeFocused();
 				await expect(page.locator('html')).toHaveClass(colorScheme === 'dark' ? /\bdark\b/ : /^(?!.*\bdark\b)/);
-				await settled(page);
-				const { violations } = await new AxeBuilder({ page }).options({ iframes: false }).analyze();
+				const violations = await axe(page);
 				await info.attach('axe-' + name, { body: JSON.stringify(violations), contentType: 'application/json' });
 				expect.soft(violations.filter((v) => v.impact === 'serious' || v.impact === 'critical')
 					.map((v) => [v.id, v.nodes.map((node) => node.target)]), name).toEqual([]);
@@ -264,6 +262,21 @@ test('실험과 라이브를 함께 열어도 저장이 섞이지 않고 파일 
 	await live.close();
 });
 
+test('편집기와 참고·애셋·테마 화면은 요청 부품까지 알림 연결 하나로 듣는다', async ({ page, library }) => {
+	const hub = await library.start();
+	const lines: string[] = [];
+	page.on('request', (request) => { if (new URL(request.url()).pathname === '/events') lines.push(request.url()); });
+	for (const [path, ready] of [
+		['/decks/pages/edit', page.locator('[data-pin-entry]')], [FOURTH, button(page, make)], [assets, button(page, make)], [theme, button(page, change)]
+	] as const) {
+		lines.length = 0;
+		await page.goto(hub.url + path);
+		// 요청을 쓸 수 있으면 요청 부품도 목록을 읽고 알림을 듣기 시작한 뒤다.
+		await expect(ready).toBeEnabled({ timeout: WAIT });
+		expect(lines, path).toHaveLength(1);
+	}
+});
+
 test('외부 변경을 되돌리면 참고와 테마의 요청 단추가 켜지고, 쓰던 요청과 메모는 떠나기 전에 한 번만 묻는다', async ({ page, library }) => {
 	const outside = join(library.repo.root, 'decks/pages/deck.json');
 	const original = await readFile(outside, 'utf8');
@@ -276,6 +289,7 @@ test('외부 변경을 되돌리면 참고와 테마의 요청 단추가 켜지�
 	});
 	const reads: Request[] = [];
 	page.on('request', (request) => { if (new URL(request.url()).pathname === '/api/requests' && request.method() === 'GET') reads.push(request); });
+	const read = readsOf(page, '/api/requests');
 	const away = page.locator('[data-slot=sidebar]').getByRole('link', { name: '애셋', exact: true });
 	for (const [path, name, panel] of [[FOURTH, make, judgment(page)], [theme, change, review(page, NIGHT)]] as const) {
 		leave = false;
@@ -289,6 +303,7 @@ test('외부 변경을 되돌리면 참고와 테마의 요청 단추가 켜지�
 		await expect(button(page, name)).toBeDisabled();
 		// 되돌린 직후의 조회가 한 번 실패해도 잠금이 풀렸는지 계속 본다.
 		await page.route('**/api/requests', (route) => route.fulfill({ status: 503, json: {} }), { times: 1 });
+		await read();
 		await writeFile(outside, original);
 		await expect(button(page, name)).toBeEnabled({ timeout: WAIT });
 		await button(page, name).click();

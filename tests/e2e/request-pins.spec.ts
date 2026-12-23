@@ -1,10 +1,9 @@
 /** 편집 탭의 실제 무대, 요청 파일과 새 탭의 표시를 서로 대조한다. */
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import AxeBuilder from '@axe-core/playwright';
 import { expect, type Page } from '@playwright/test';
 import { BASELINE_PLATFORM, BASELINE_SHOTS } from '../helpers/baseline.ts';
-import { settled } from '../helpers/hub-screen.ts';
+import { axe, readsOf } from '../helpers/hub-screen.ts';
 import { outputPin, test } from '../helpers/request-pins.ts';
 import { button, loaded, tabTo } from '../helpers/library-e2e.ts';
 
@@ -266,16 +265,18 @@ test('실제 저장 거절 후 글과 영역을 그대로 두고 수정한 요�
 	expect(await pins.git('rev-parse', 'HEAD^')).toBe(head);
 });
 
-test('외부 변경을 되돌리면 새로고침 없이 영역을 고르고, 조정하다 버리기를 멈추면 방향키로 이어서 고친다', async ({ page, pins }) => {
+test('외부 변경을 되돌리면 새로고침 없이 영역을 고르고, 조정을 취소하면 쓰던 글과 앞의 영역으로 돌아간다', async ({ page, pins }) => {
 	const outside = join(pins.root, 'decks/pages/deck.json');
 	const original = await readFile(outside, 'utf8');
 	const held = '외부 변경을 확인한 뒤 남길 수 있습니다.';
+	const read = readsOf(page, '/api/requests');
 	await writeFile(outside, original + '\n');
 	await page.goto(pins.url + demo);
 	await expect(entry(page)).toHaveAttribute('title', held, OPEN);
 	await expect(entry(page)).toBeDisabled();
 	// 되돌린 직후의 조회가 한 번 실패해도 잠금이 풀렸는지 계속 본다.
 	await page.route('**/api/requests', (route) => route.fulfill({ status: 503, json: {} }), { times: 1 });
+	await read();
 	await writeFile(outside, original);
 	await expect(entry(page)).toBeEnabled({ timeout: 20_000 });
 	await entry(page).click();
@@ -286,13 +287,22 @@ test('외부 변경을 되돌리면 새로고침 없이 영역을 고르고, 조
 	await button(page, '영역 조정').click();
 	await expect(surface(page)).toBeFocused();
 	const { logical } = await measure(page);
-	await page.keyboard.press('Escape');
-	await button(page, '계속 작성').click();
-	await expect(page.getByRole('dialog')).toHaveCount(0);
-	await expect(surface(page)).toBeFocused();
 	await page.keyboard.press('ArrowRight');
 	await expect(pin(page)).toHaveAttribute('data-x', String(logical.x + 8));
+	await page.keyboard.press('Escape');
+	await expect(page.getByRole('dialog')).toHaveCount(0);
+	await expect(field(page)).toBeFocused();
+	await expect(field(page)).toHaveValue(text);
+	expect((await measure(page)).logical).toEqual(logical);
+	await button(page, '영역 조정').click();
+	await expect(surface(page)).toBeFocused();
+	await page.keyboard.press('ArrowRight');
 	await page.keyboard.press('Enter');
+	await expect(field(page)).toBeFocused();
+	expect((await measure(page)).logical.x).toBe(logical.x + 8);
+	// 글을 쓰는 중에는 버릴지 묻는다. 그만두면 글이 남는다.
+	await page.keyboard.press('Escape');
+	await button(page, '계속 작성').click();
 	await expect(field(page)).toBeFocused();
 
 	await writeFile(outside, original + '\n');
@@ -335,8 +345,7 @@ test('편집기에 보이는 요청·답·핀은 발표와 캡처 문서, 오프
 
 /** 허브 관문과 같은 범위로 검사한다. 플레이어의 장면은 별도 문서이고 허브의 덮개·입력과 iframe 요소는 검사한다. */
 async function audit(page: Page, name: string) {
-	await settled(page);
-	const { violations } = await new AxeBuilder({ page }).options({ iframes: false }).analyze();
+	const violations = await axe(page);
 	await test.info().attach('axe-' + name, { body: JSON.stringify(violations), contentType: 'application/json' });
 	const errors = violations.filter((item) => item.impact === 'critical' || item.impact === 'serious');
 	expect.soft(errors.map(({ id, nodes }) => [id, nodes.map((node) => node.target)]), name).toEqual([]);

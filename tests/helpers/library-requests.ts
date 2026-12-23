@@ -12,6 +12,8 @@ import { deviceMedia } from './media-add.ts';
 import { WAIT } from './theme-e2e.ts';
 
 type Target = { item: string; piece?: string } | { theme: string } | { set: string };
+/** 라이브 저장 하나마다 허브가 바뀐 판을 빌드하고 모든 장면을 그려 본 뒤에 답한다. */
+const SAVE = 90_000;
 
 /** CLI와 허브가 같은 임시 홈을 사용하도록 자식 프로세스에만 지정한다. */
 export async function cli(url: string, root: string, ...args: string[]) {
@@ -46,7 +48,7 @@ export async function saveRequest(page: Page, root: string, target: Target, text
 	const endpoint = url.origin + '/api' + prefix + '/requests';
 	const submit = button(page, '요청 남기기');
 	await tabTo(page, submit, 4);
-	const posted = page.waitForResponse((r) => r.request().method() === 'POST' && r.url() === endpoint, { timeout: WAIT });
+	const posted = page.waitForResponse((r) => r.request().method() === 'POST' && r.url() === endpoint, { timeout: SAVE });
 	await page.keyboard.press('Enter');
 	const response = await posted;
 	expect(response.status(), await response.text()).toBe(201);

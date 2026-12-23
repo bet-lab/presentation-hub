@@ -1,10 +1,9 @@
 /** 실제 요청 파일, 허브와 명령을 통해 요청 목록의 주소·초점·구독을 검증한다. */
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import AxeBuilder from '@axe-core/playwright';
 import { expect, type Page } from '@playwright/test';
 import { BASELINE_PLATFORM, BASELINE_SHOTS } from '../helpers/baseline.ts';
-import { settled } from '../helpers/hub-screen.ts';
+import { axe, readsOf } from '../helpers/hub-screen.ts';
 import { button, tabTo, test } from '../helpers/library-e2e.ts';
 import { answer, area, asset, broken, lost, requestCommand, same, seedRequests, set, theme } from '../helpers/request-list-e2e.ts';
 
@@ -20,8 +19,10 @@ const search = (page: Page) => page.getByRole('searchbox', { name: '요청 검�
 const status = (page: Page) => detail(page).getByRole('combobox', { name: '상태' });
 /** 도착한 답이 아니라 쓰고 있는 답. */
 const written = (page: Page) => detail(page).getByRole('textbox', { name: '답변' });
-/** 새 허브의 첫 화면은 세대를 짓고 요청의 대상을 모두 확인한 뒤에야 목록을 보인다. */
+/** 새 허브의 첫 화면은 세대를 짓고 요청의 대상을 모두 확인한 뒤에야 목록을 보인다. 대상 화면을 처음 열 때도 같다. */
 const OPEN = { timeout: 45_000 };
+/** 라이브 저장 하나마다 허브가 바뀐 판을 빌드하고 모든 장면을 그려 본 뒤에 답한다. */
+const SAVE = { timeout: 90_000 };
 /** 팔레트로 이동할 때는 입력에 초점이 오고 명령이 선택된 뒤 확정한다. */
 async function viaPalette(page: Page) {
 	await page.keyboard.press('ControlOrMeta+k');
@@ -59,7 +60,7 @@ test('키보드만으로 빈 목록에서 애셋 요청을 작성·취소·저�
 	await tabTo(page, button(composer, '요청 남기기'));
 	await page.keyboard.press('Enter');
 	const article = composer.getByRole('article');
-	await expect(article).toContainText(text, { timeout: 90_000 });
+	await expect(article).toContainText(text, SAVE);
 	await expect(start).toBeFocused();
 	const id = (await article.getAttribute('id'))?.replace(/^request-/, '');
 	expect(id).toBeTruthy();
@@ -119,7 +120,7 @@ test('두 덱과 참고에 같은 요청 번호가 있어도 상태·검색·선
 	await row(page, 'decks/demo').click();
 	await expect(target(page)).toHaveAttribute('href', '/decks/demo/edit?request=' + same);
 	await target(page).click();
-	await expect(page.locator(`[data-pin-request="${same}"]`)).toContainText('격자 가운데를 짚어 주세요.');
+	await expect(page.locator(`[data-pin-request="${same}"]`)).toContainText('격자 가운데를 짚어 주세요.', OPEN);
 	const region = page.locator('[data-request-region]');
 	for (const [key, value] of Object.entries(area)) await expect(region).toHaveAttribute('data-' + key, String(value));
 	await page.goBack();
@@ -137,7 +138,7 @@ test('두 덱과 참고에 같은 요청 번호가 있어도 상태·검색·선
 		const address = page.url();
 		await target(page).click();
 		await expect(page).toHaveURL(url + path);
-		await expect(page.locator(`[data-reference-request="${reference}"] #request-${id}`)).toBeVisible();
+		await expect(page.locator(`[data-reference-request="${reference}"] #request-${id}`)).toBeVisible(OPEN);
 		await page.goBack();
 		await expect(page).toHaveURL(address);
 		await expect(item).toBeFocused();
@@ -227,7 +228,7 @@ test('390px에서 진단과 정상 요청이 공존하고 줄 아래 원문과 �
 	await expect(target(page)).toHaveAttribute('href', '/assets?item=asset-rule-90&request=' + asset);
 	await fits(page);
 	await target(page).click();
-	await expect(page.locator('#request-' + asset)).toContainText('반복 단위를 표시해 주세요.');
+	await expect(page.locator('#request-' + asset)).toContainText('반복 단위를 표시해 주세요.', OPEN);
 	await page.goBack();
 	await expect(normal).toBeFocused();
 	await expect(normal).toHaveAttribute('aria-expanded', 'true');
@@ -243,11 +244,19 @@ test('외부 변경을 되돌리면 새로고침 없이 답할 수 있고, 답�
 	const outside = join(root, 'decks/pages/deck.json');
 	const original = await readFile(outside, 'utf8');
 	const before = await git('rev-parse', 'HEAD');
+	const read = readsOf(page, '/api/requests');
 	const { url } = await library.start();
-	await writeFile(outside, original + '\n');
+	// 바깥 커밋과 겹치면 첫 조회부터 실패할 수 있다. 그 까닭이 사라졌다는 알림은 오지 않는다.
+	let busy = true;
+	await page.route('**/api/requests', (route) => busy ? route.fulfill({ status: 503, json: {} }) : route.fallback());
 	await page.goto(url + '/requests');
 	const header = page.locator('[data-request-header]');
 	const held = '외부 변경을 확인하는 동안 읽기 전용입니다.';
+	await expect(button(page, '다시 읽기')).toBeVisible();
+	busy = false;
+	await expect(row(page, 'decks/demo')).toBeVisible(OPEN);
+	await writeFile(outside, original + '\n');
+	await page.reload();
 	await row(page, 'decks/demo').click();
 	await expect(header).toContainText(held);
 	await expect(button(page, '상태 변경')).toHaveCount(0);
@@ -269,10 +278,11 @@ test('외부 변경을 되돌리면 새로고침 없이 답할 수 있고, 답�
 	expect(await git('rev-parse', 'HEAD')).toBe(before);
 	// 되돌린 직후의 조회가 한 번 실패해도 잠금이 풀렸는지 계속 본다.
 	await page.route('**/api/requests', (route) => route.fulfill({ status: 503, json: {} }), { times: 1 });
+	await read();
 	await writeFile(outside, original);
 	await expect(button(detail(page), '저장')).toBeEnabled({ timeout: 20_000 });
 	await button(detail(page), '저장').click();
-	await expect(detail(page).getByRole('status')).toHaveText('저장했습니다.', { timeout: 90_000 });
+	await expect(detail(page).getByRole('status')).toHaveText('저장했습니다.', SAVE);
 	await expect(button(page, '상태 변경')).toBeFocused();
 	await expect(detail(page).locator('[data-request-reply]')).toHaveText(reply);
 	const file = 'decks/demo/requests/' + same + '.json';
@@ -281,7 +291,7 @@ test('외부 변경을 되돌리면 새로고침 없이 답할 수 있고, 답�
 });
 
 test('요청대로 고쳐 대상이 사라진 요청에도 답해 완료로 저장하고, 진단은 그대로 보인다', async ({ page, library }) => {
-	test.setTimeout(120_000);
+	test.setTimeout(180_000);
 	const { git } = library.repo;
 	await seedRequests(library.repo, true);
 	// 읽을 수 없는 요청 파일은 모든 쓰기를 막는다. 대상만 사라진 요청을 남긴다.
@@ -298,11 +308,30 @@ test('요청대로 고쳐 대상이 사라진 요청에도 답해 완료로 저�
 	const reply = '멈춤점을 앞으로 옮겼습니다.';
 	await written(page).fill(reply);
 	await button(detail(page), '저장').click();
-	await expect(detail(page).getByRole('status')).not.toBeEmpty({ timeout: 60_000 });
+	await expect(detail(page).getByRole('status')).not.toBeEmpty(SAVE);
 	await expect(detail(page).getByRole('status')).toHaveText('저장했습니다.');
 	await expect(detail(page).locator('[data-request-reply]')).toHaveText(reply);
 	await expect(issue).toContainText('멈춤점을 찾을 수 없다');
 	expect(JSON.parse(await git('show', 'HEAD:decks/demo/requests/' + lost + '.json'))).toMatchObject({ status: 'done', reply });
+});
+
+test('다른 곳에서 구간을 지우면 열어 둔 요청에도 새로고침 없이 까닭이 붙는다', async ({ page, library }) => {
+	test.setTimeout(180_000);
+	await seedRequests(library.repo);
+	const { url } = await library.start();
+	await page.goto(url + '/requests');
+	await row(page, 'decks/demo').click();
+	await expect(target(page)).toBeVisible();
+	const api = url + '/api/decks/demo';
+	const opened = await page.request.get(api);
+	const deck: { segments: { id: string }[] } = await opened.json();
+	const saved = await page.request.put(api, {
+		headers: { 'if-match': opened.headers().etag, origin: url }, ...SAVE,
+		data: { ...deck, segments: deck.segments.filter(({ id }) => id !== 'board-rules') }
+	});
+	expect(saved.status(), await saved.text()).toBe(204);
+	await expect(detail(page).locator('[data-request-issue]')).toContainText('구간을 찾을 수 없다');
+	await expect(target(page)).toHaveCount(0);
 });
 
 test('쓰던 답은 다른 줄과 거르개를 오가도 남고, 화면을 떠나기 전에 묻는다', async ({ page, library }) => {
@@ -364,10 +393,9 @@ async function fits(page: Page) {
 	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
 }
 
-/** 열린 층의 애니메이션 도중 대비를 재지 않고, 전체 위반 원문도 실행 결과에 남긴다. */
+/** 심각한 위반만 거르고, 전체 위반 원문도 실행 결과에 남긴다. */
 async function checkAxe(page: Page, name: string) {
-	await settled(page);
-	const { violations } = await new AxeBuilder({ page }).analyze();
+	const violations = await axe(page);
 	await test.info().attach('axe-' + name + '.json', { body: JSON.stringify(violations, null, 2), contentType: 'application/json' });
 	expect.soft(violations.filter(({ impact }) => impact === 'serious' || impact === 'critical'), name).toEqual([]);
 }
