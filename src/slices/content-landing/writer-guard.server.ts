@@ -143,7 +143,7 @@ async function registered(list: string, tree: WriterCheckout): Promise<boolean> 
 }
 
 /** 워크트리마다 함께 읽고 모두 끝나기를 기다린다. 답은 부르는 쪽이 라이브부터 차례로 꺼낸다. */
-async function together<T>(trees: WriterCheckout[], read: (tree: WriterCheckout) => Promise<T>): Promise<Promise<T>[]> {
+async function together<T>(trees: WriterCheckout[], read: (tree: WriterCheckout, at: number) => Promise<T>): Promise<Promise<T>[]> {
 	const answers = trees.map(read);
 	await Promise.allSettled(answers);
 	return answers;
@@ -162,19 +162,20 @@ async function checkTarget(trees: WriterCheckout[]): Promise<WriterReadOnly | nu
 	if (!(await allRegistered(trees)) && !(await allRegistered(trees))) {
 		return { message: '브랜치의 커밋과 이 브랜치를 쓰는 워크트리 한 곳을 확인하지 못했습니다.' };
 	}
-	for (const answer of await together(trees, checkHook)) {
-		const refused = await answer;
-		if (refused) return refused;
+	// 훅 설정을 모두 읽은 뒤에 마지막 조회를 함께 시작한다. 한쪽이 먼저 끝나 다른 쪽을 기다리는 동안 바뀐 것을 놓치지 않는다.
+	const hooks = await together(trees, (tree) => writerHookPath(tree.root, tree.commonDir));
+	const current = await together(trees, async (tree, at) => {
+		const path = await hooks[at];
+		return typeof path === 'string' && stillCurrent(tree, path);
+	});
+	for (const [at, hook] of hooks.entries()) {
+		const path = await hook;
+		if (typeof path !== 'string') return path;
+		if (!(await current[at])) {
+			return { message: 'Git 브랜치나 관리 경로가 바뀌었거나 pre-commit 훅이 확인한 경로 밖에 있습니다.' };
+		}
 	}
 	return null;
-}
-
-/** 이 워크트리에 적용되는 훅 설정을 읽은 뒤 위치와 브랜치를 마지막으로 대조한다. */
-async function checkHook(tree: WriterCheckout): Promise<WriterReadOnly | null> {
-	const path = await writerHookPath(tree.root, tree.commonDir);
-	if (typeof path !== 'string') return path;
-	if (await stillCurrent(tree, path)) return null;
-	return { message: 'Git 브랜치나 관리 경로가 바뀌었거나 pre-commit 훅이 확인한 경로 밖에 있습니다.' };
 }
 
 /** Git이 실제로 찾는 파일은 기본 경로 또는 관리자가 전달을 입증한 전역 훅이어야 한다. */

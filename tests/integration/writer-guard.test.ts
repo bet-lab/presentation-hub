@@ -1,7 +1,8 @@
 /** 허브와 내용 모두 예제의 임시 사본으로 만든다. 직접 커밋할 때는 훅을 끄는 시험용 gitIn을 쓰지 않는다. */
-import { execFile } from 'node:child_process';
+import { execFile, type ChildProcess } from 'node:child_process';
+import { tracingChannel } from 'node:diagnostics_channel';
 import { chmod, lstat, mkdir, readdir, readFile, readlink, rename, symlink, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createWriteService, prepareWriter, type WriterRoots } from '../../src/slices/content-landing/index.server.ts';
@@ -350,25 +351,66 @@ it('허브·라이브·실험을 함께 읽고, 여러 곳이 틀려도 하나�
 		}
 	})).toMatchObject({ root, branch: 'trial' });
 
-	let reading = 0;
 	const failing = (...folders: string[]) => ({
 		readCheckout: async (folder: string) => {
-			reading++;
-			try {
-				if (folders.includes(folder)) throw new Error('Git 실패');
-				return await readCheckout(folder);
-			} finally {
-				reading--;
-			}
+			if (folders.includes(folder)) throw new Error('Git 실패');
+			return readCheckout(folder);
 		}
 	});
 	for (const [folders, message] of [
 		[[hub.root, content.root, root], /^허브의 Git 최상위/], [[content.root, root], /^내용 폴더의/], [[root], /^실험 워크트리의/]
 	] as const) {
 		expect(await prepareWriter(target, failing(...folders), 'inspect')).toEqual({ message: expect.stringMatching(message) });
-		// 먼저 거절해도 시작한 조회를 남겨 두지 않는다
-		expect(reading).toBe(0);
 	}
+});
+
+/** 인자가 셸 패턴에 맞는 Git만 script를 먼저 거치게 한다. 시험이 직접 부르는 Git에도 적용된다. */
+async function slowGit(pattern: string, script = 'sleep 0.5') {
+	const real = (await run('/usr/bin/which', ['git'])).stdout.trim();
+	const bin = join(process.env.HOME!, 'bin');
+	await mkdir(bin, { recursive: true });
+	const shim = '#!/bin/sh\nreal=\'' + real + '\'\ncase "$*" in ' + pattern + ') ' + script + ';; esac\nexec "$real" "$@"\n';
+	await writeFile(join(bin, 'git'), shim, { mode: 0o755 });
+	vi.stubEnv('PATH', bin + delimiter + process.env.PATH);
+}
+
+/** 이 프로세스가 띄운 Git 가운데 아직 끝나지 않은 수를 센다. */
+function countGit(): () => number {
+	const running = new Set<ChildProcess>();
+	const spawns = tracingChannel<{ process: ChildProcess }>('child_process.spawn');
+	const seen = { start: ({ process: child }: { process: ChildProcess }) => {
+		running.add(child);
+		child.once('exit', () => running.delete(child));
+	} };
+	spawns.subscribe(seen);
+	cleanups.push(async () => { spawns.unsubscribe(seen); });
+	return () => running.size;
+}
+
+it.each([
+	['허브', '허브의 Git 최상위', '*trial*'], ['라이브', '라이브가 main', '*trial*'],
+	['라이브의 훅 설정', '훅 경로', '*"trial config "*'], ['같은 폴더의 훅 경로', '훅 경로', '*--version*']
+])('%s에서 거절해도 함께 시작한 Git이 모두 끝난 뒤에 답한다', async (place, message, slow) => {
+	const root = await content.addWorktree('trial', 'trial');
+	const target = { ...roots, experiment: { root, branch: 'trial' } };
+	expect(await prepareWriter(target, ports)).toMatchObject({ root, branch: 'trial' });
+	if (place === '허브') await rename(join(hub.root, '.git'), join(hub.root, '.git.saved'));
+	else if (place === '라이브') await git(content.root, 'switch', '-qc', 'other');
+	else await git(content.root, 'config', 'core.hooksPath', join(content.root, 'elsewhere'));
+	const running = countGit();
+	await slowGit(slow);
+	expect(await prepareWriter(target, ports, 'inspect')).toEqual({ message: expect.stringContaining(message) });
+	expect(running()).toBe(0);
+});
+
+it('라이브의 훅 설정을 읽는 사이에 실험의 훅 경로가 바뀌면 거절한다', async () => {
+	const root = await content.addWorktree('trial', 'trial');
+	const target = { ...roots, experiment: { root, branch: 'trial' } };
+	expect(await prepareWriter(target, ports)).toMatchObject({ root, branch: 'trial' });
+	await git(content.root, 'config', 'extensions.worktreeConfig', 'true');
+	// 라이브의 답이 늦는 동안 실험의 설정이 먼저 읽힌다. 실험의 마지막 조회가 그 뒤에 시작돼야 이 변경을 본다.
+	await slowGit('*"' + content.root + ' config --name-only"*', 'sleep 0.5; "$real" -C \'' + root + '\' config --worktree core.hooksPath /elsewhere');
+	expect(await prepareWriter(target, ports, 'inspect')).toEqual({ message: expect.stringContaining('훅') });
 });
 
 it('등록을 확인하는 사이에 허브 밖에서 커밋해도 쓰기 권한이 사라진 것으로 보지 않는다', async () => {

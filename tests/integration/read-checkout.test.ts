@@ -33,6 +33,14 @@ it('분리된 HEAD는 브랜치가 없고, 커밋이 없는 브랜치는 이름�
 	expect(await readCheckout(fresh)).toEqual({ commonDir: join(fresh, '.git'), branch: 'first' });
 });
 
+it('이름 끝의 전각 공백도 이름의 일부다. 커밋이 있는 브랜치와 없는 브랜치가 같다', async () => {
+	const branch = '초안\u3000';
+	expect(await readCheckout(await repo.addWorktree('wide', branch))).toEqual({ commonDir, branch });
+	const fresh = join(dirname(repo.root), 'fresh');
+	await repo.git('init', '-q', '-b', branch, fresh);
+	expect(await readCheckout(fresh)).toEqual({ commonDir: join(fresh, '.git'), branch });
+});
+
 it.each(['tag', 'branch'])('같은 이름의 태그나 HEAD라는 이름의 %s가 있어도 체크아웃한 브랜치를 준다', async (kind) => {
 	await repo.git('update-ref', 'refs/tags/main', 'HEAD');
 	await repo.git('update-ref', kind === 'tag' ? 'refs/tags/HEAD' : 'refs/heads/HEAD', 'HEAD');

@@ -93,7 +93,8 @@ const HEADS = 'refs/heads/';
  */
 const currentBranch = async (root: string): Promise<string | null> => {
 	try {
-		const ref = (await git(root, 'symbolic-ref', '--quiet', 'HEAD')).trim();
+		// 이름에는 유니코드 공백이 들 수 있어 git 이 붙인 줄바꿈만 뗀다
+		const ref = (await git(root, 'symbolic-ref', '--quiet', 'HEAD')).replace(/\n$/, '');
 		return ref.startsWith(HEADS) ? ref.slice(HEADS.length) : null;
 	} catch (cause) {
 		// --quiet 는 HEAD 가 브랜치를 가리키지 않으면 글 없이 1 로 끝난다. 그 밖의 실패는 읽지 못한 것이다
