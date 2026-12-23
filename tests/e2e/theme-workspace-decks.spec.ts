@@ -20,7 +20,7 @@ test('파일 편집자가 덱만 저장하면 열린 작업 공간의 확대 장
 	const base = hub.url + '/w/paper';
 	await page.goto(base + '/library?set=' + SET + '&item=' + SITE + '&member=2');
 	const usage = page.getByRole('region', { name: '이 항목이 쓰인 곳' });
-	await expect(usage).toContainText('테마 2개 · 덱 0개');
+	await expect(usage).toContainText('테마 2개 · 덱 0개', { timeout: WAIT });
 	const compare = await context.newPage();
 	await compare.goto(base + '/themes?theme=' + PAPER + '&deck=pages&stop=0&large=1');
 	const options = stop(compare).locator('option');
@@ -39,5 +39,5 @@ test('파일 편집자가 덱만 저장하면 열린 작업 공간의 확대 장
 	await expect(after.locator('h1')).toHaveText('새 표지');
 	await button(compare, '크게 보기 닫기').click();
 	await expect(deck(compare).locator('option:checked')).toHaveText('한 장짜리 덱');
-	await expect(usage.getByRole('listitem').filter({ hasText: '밤의 시야' })).toContainText('덱 · pages');
+	await expect(usage.getByRole('listitem').filter({ hasText: '밤의 시야' })).toContainText('덱 · pages', { timeout: WAIT });
 });

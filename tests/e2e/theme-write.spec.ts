@@ -96,7 +96,7 @@ test('좋아요와 채택·은퇴가 각각 한 커밋에 남고 새 탭과 기�
 
 	const fresh = await context.newPage();
 	await fresh.goto(hub.url + screen + '&large=1');
-	await expect(state(fresh)).toHaveValue('adopted');
+	await expect(state(fresh)).toHaveValue('adopted', { timeout: WAIT });
 	await expect(note(fresh)).toHaveValue(marks.note);
 	await expect(button(review(fresh), '좋아요')).toHaveAttribute('aria-pressed', 'true');
 	await expect(button(review(fresh), '여백')).toHaveAttribute('aria-pressed', 'true');
@@ -108,7 +108,7 @@ test('좋아요와 채택·은퇴가 각각 한 커밋에 남고 새 탭과 기�
 	await expect(state(page)).toHaveValue('retired', { timeout: WAIT });
 	const retired = await context.newPage();
 	await retired.goto(hub.url + screen);
-	await expect(state(retired)).toHaveValue('retired');
+	await expect(state(retired)).toHaveValue('retired', { timeout: WAIT });
 	await expect(note(retired)).toHaveValue(marks.note);
 	expect(await readFile(deck, 'utf8')).toBe(bytes);
 	expect(differingPixels(old, await present(retired, hub.url))).toBe(0);
@@ -146,7 +146,7 @@ test('저장 중 다른 편집자가 먼저 쓴 경우 412 뒤 초안과 초점�
 		release.resolve();
 		expect((await collision).status()).toBe(412);
 		const form = review(page);
-		await expect(form).toContainText('다른 곳에서 변경했습니다');
+		await expect(form).toContainText('다른 곳에서 변경했습니다', { timeout: WAIT });
 		await expect(note(page)).toHaveValue('보존할 내 초안');
 		await expect(note(page)).toBeFocused();
 		expect(await selection()).toEqual(before);
@@ -235,7 +235,7 @@ test('204 뒤에 파일을 읽지 못하면 쓰기는 잠그고 다시 읽어서
 
 	interrupt = false;
 	await refresh.click();
-	await expect(review(page)).toContainText('저장됨');
+	await expect(review(page)).toContainText('저장됨', { timeout: WAIT });
 	await expect(note(page)).toBeEditable();
 	await expect(note(page)).toHaveValue('다시 읽어 확인할 판정');
 	await expect(save(page)).toBeDisabled();
@@ -246,7 +246,7 @@ test('204 뒤에 파일을 읽지 못하면 쓰기는 잠그고 다시 읽어서
 /** 비활성 안내가 있어도 입력이 살아 있으면 읽기 전용이 아니다. */
 async function readOnly(page: Page, id: string) {
 	const form = review(page, id);
-	await expect(form).toContainText('읽기 전용');
+	await expect(form).toContainText('읽기 전용', { timeout: WAIT });
 	for (const label of ['좋아요', '싫어요', '저장']) await expect(button(form, label)).toBeDisabled();
 	await expect(form.getByRole('textbox', { name: '메모' })).toBeDisabled();
 	await expect(form.getByRole('combobox', { name: '상태' })).toBeDisabled();

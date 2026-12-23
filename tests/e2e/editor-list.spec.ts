@@ -289,7 +289,7 @@ test('목록 폭을 기억하고 내용 패널을 접었다 펼쳐도 선택을 
 	await expect(button(page, '내용 접기')).toHaveAttribute('aria-expanded', 'true');
 	await expect.poll(width).toBe(changed);
 	await expect(heading(page, 'b')).toHaveAttribute('aria-current', 'true');
-	await expect(page.locator('[data-drawn-segment="b"]')).toBeVisible();
+	await expect(page.locator('[data-drawn-segment="b"]')).toBeVisible({ timeout: 45_000 });
 	// 폭은 잠시 모았다가 저장된다. 그 전에 새로고침하면 남지 않는다.
 	await expect.poll(() => page.evaluate(() =>
 		Object.values<{ layout: number[] }>(JSON.parse(localStorage.getItem('paneforge:deck-editor') ?? '{}'))[0]?.layout

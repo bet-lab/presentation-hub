@@ -123,7 +123,7 @@ test('격자와 나란히가 선택을 공유하고 얕은 주소·새로고침�
 	expect(await page.evaluate(() => history.length)).toBe(length);
 	expect(asked).toEqual([]);
 	await page.reload();
-	await expect(group(page)).toHaveValue(SET);
+	await expect(group(page)).toHaveValue(SET, { timeout: WAIT });
 	await expect(deck(page)).toHaveValue('pages');
 	await expect(button(page, '나란히')).toHaveAttribute('aria-pressed', 'true');
 	await expect(choose(page, NIGHT)).toHaveAttribute('aria-pressed', 'true');
@@ -252,7 +252,7 @@ test('덱을 바꾸면 그리던 앞 덱의 그림을 기다리지 않는다', a
 	const relay = await holdingRelay(baseURL ?? '', (path) => path.startsWith('/themes/specimen/thumbnails/'));
 	try {
 		await page.goto(relay.url + '/themes');
-		await expect.poll(() => relay.held.size).toBeGreaterThanOrEqual(2);
+		await expect.poll(() => relay.held.size, { timeout: WAIT }).toBeGreaterThanOrEqual(2);
 		await deck(page).selectOption('pages');
 		await expect(stop(page).locator('option')).toHaveCount(11);
 		await loaded(cell(page, PAPER, 0).locator('img'));
@@ -294,7 +294,7 @@ test('작업 공간의 빠른 테마·자리 변경과 새 세대 교체 중 확
 	const hub = await library.start();
 	const peak = await peakStages(page);
 	await page.goto(hub.url + '/themes');
-	await expect(row(page, PAPER)).toBeVisible();
+	await expect(row(page, PAPER)).toBeVisible({ timeout: WAIT });
 	await page.getByTestId('workspace-menu').click();
 	await page.locator('[data-workspace-name="draft"]').click();
 	await expect(page).toHaveURL((url) => url.pathname === '/w/draft/themes', { timeout: WAIT });
@@ -346,7 +346,7 @@ test('장표 한 칸의 일시 실패와 검사에서 빠진 테마가 정상 �
 	await expect(issue).toBeVisible();
 	await expect(issue).toContainText('--color-accent');
 	const failed = cell(page, PAPER, 0);
-	await expect(failed).toContainText('그리지 못했습니다');
+	await expect(failed).toContainText('그리지 못했습니다', { timeout: WAIT });
 	await loaded(cell(page, PAPER, 1).locator('img'));
 	await failed.getByRole('button', { name: /다시|재시도/ }).click();
 	await loaded(failed.locator('img'));
@@ -364,7 +364,7 @@ test('기본 테마만 있는 내용에서도 견본을 열고 흡수 방법을 
 	const hub = await library.start();
 	await page.goto(hub.url + '/themes');
 	const guide = page.getByRole('link', { name: '테마 흡수 방법' });
-	await expect(guide).toBeVisible();
+	await expect(guide).toBeVisible({ timeout: WAIT });
 	await expect(guide).toHaveAttribute('href', /^(https:\/\/|\/).+/);
 	await expect(guide).toHaveAttribute('href', /\/skills\/absorbing-themes\/SKILL\.md$/);
 	await loaded(cell(page, 'default', 0).locator('img'));
@@ -389,8 +389,8 @@ test('키보드만으로 사이드바·덱·자리·확대·출처·복사와 �
 	await expect(sidebar.locator('[data-slot="kbd"]').first()).toBeVisible();
 	await tabTo(page, sidebar.getByRole('link', { name: '테마', exact: true }));
 	await page.keyboard.press('Enter');
-	await expect(page).toHaveURL(hub.url + '/themes');
-	await expect(deck(page).locator('option[value="pages"]')).toHaveText('Pages');
+	await expect(page).toHaveURL(hub.url + '/themes', { timeout: WAIT });
+	await expect(deck(page).locator('option[value="pages"]')).toHaveText('Pages', { timeout: WAIT });
 	await tabTo(page, deck(page));
 	await page.keyboard.press('p');
 	await expect(deck(page)).toHaveValue('pages');

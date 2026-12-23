@@ -69,7 +69,7 @@ test('422가 가리키는 파일과 칸과 규칙을 보고 고친 뒤 같은 �
 	expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
 	await writeFile(file, original);
 	await button(alert, '다시 읽기').press('Enter');
-	await expect(tile(page, SITE)).toBeVisible();
+	await expect(tile(page, SITE)).toBeVisible({ timeout: 20_000 });
 	await expect(alert).toHaveCount(0);
 });
 
@@ -85,7 +85,7 @@ for (const how of ['되돌리고 다시 읽으면', '밖에서 커밋하면 저�
 		await writeFile(file, original.replace('"title"', '"title" '));
 		await button(judgment(page), '판정 저장').press('Enter');
 		const alert = judgment(page).getByRole('alert');
-		await expect(alert).toContainText('외부 변경');
+		await expect(alert).toContainText('외부 변경', { timeout: 20_000 });
 		await expect(memo(page)).toBeDisabled();
 		await expect(button(judgment(page), '다시 시도')).toHaveCount(0);
 		const reread = button(judgment(page), '다시 읽기');

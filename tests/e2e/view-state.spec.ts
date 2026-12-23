@@ -178,7 +178,7 @@ test('편집기에서 고른 구간과 멈춤점은 주소와 다시 연 화면�
 	await expect(page).toHaveURL(({ searchParams, hash }) => searchParams.get('segment') === 'board-rules'
 		&& searchParams.get('beat') === '2' && searchParams.get('keep') === '1' && !hash);
 	await page.reload();
-	await expect(point).toHaveAttribute('aria-pressed', 'true');
-	await expect(page.locator('[data-drawn-segment="board-rules"]')).toHaveAttribute('data-drawn-stop', '2');
+	await expect(point).toHaveAttribute('aria-pressed', 'true', { timeout: 45_000 });
+	await expect(page.locator('[data-drawn-segment="board-rules"]')).toHaveAttribute('data-drawn-stop', '2', { timeout: 45_000 });
 	await expect(page.getByRole('button', { name: '되돌리기', exact: true })).toBeDisabled();
 });

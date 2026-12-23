@@ -5,7 +5,7 @@ import { copyExampleContent } from '../helpers/build.ts';
 import { deckJson, putDeck } from '../helpers/decks.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
 import { axe, hydrated, hydratedNarrow } from '../helpers/hub-screen.ts';
-import { assetGrid, editorPictures, firstEditorScene } from '../helpers/hub-editing.ts';
+import { assetGrid, drawn, editorPictures, firstEditorScene } from '../helpers/hub-editing.ts';
 import { button, DECK, detail, FOURTH, loaded, tabTo, test, tile, TITLE } from '../helpers/library-e2e.ts';
 import { cell, firstGrid, PAPER, readyStage, sources } from '../helpers/theme-e2e.ts';
 import { themeCss } from '../helpers/theme.ts';
@@ -319,7 +319,7 @@ test('편집기와 애셋의 두 밝기에서 키보드로 연 대화창·메뉴
 				const segment = page.locator('[data-segment-id="rule-30"]');
 				await tabTo(page, segment, 40, true);
 				await page.keyboard.press('Enter');
-				await expect(page.locator('[data-editor-stage] iframe')).toHaveAttribute('data-drawn-segment', 'rule-30');
+				await drawn(page, 'rule-30');
 				const choose = button(page, '애셋 선택');
 				await tabTo(page, choose);
 				await page.keyboard.press('Enter');

@@ -5,6 +5,7 @@ import { expect, type Page, type TestInfo } from '@playwright/test';
 import { PNG } from 'pngjs';
 import type { DeckJson } from '../../src/slices/deck-editing/index.ts';
 import { test } from '../helpers/editor-controls.ts';
+import { drawn } from '../helpers/hub-editing.ts';
 
 test.use({ viewport: { width: 1440, height: 900 }, video: 'on', actionTimeout: 10_000 });
 test.setTimeout(120_000);
@@ -72,7 +73,7 @@ for (const entry of [
 			expect(deck.segments).toEqual(changed ? entry.order.map((i) => original.segments[i]) : original.segments);
 			const row = tab.locator('[data-entry="' + entry.target + '"]');
 			await row.click();
-			await expect(tab.locator('[data-editor-stage] iframe')).toHaveAttribute('data-drawn-segment', entry.target);
+			await drawn(tab, entry.target);
 			const warning = tab.locator('[data-transition-warning]');
 			if (changed) {
 				await expect(row).toHaveAttribute('data-warning', entry.target);

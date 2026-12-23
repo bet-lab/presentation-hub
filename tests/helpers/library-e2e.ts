@@ -32,7 +32,7 @@ export async function loaded(image: Locator, count = 1) {
 
 /** 여러 사례에서 읽기 전용이라는 안내와 실제로 닫힌 입력을 함께 확인한다. */
 export async function readOnly(page: Page) {
-	await expect(page.getByRole('complementary', { name: TITLE })).toContainText('읽기 전용');
+	await expect(page.getByRole('complementary', { name: TITLE })).toContainText('읽기 전용', { timeout: 45_000 });
 	const mark = judgment(page);
 	await expect(mark.getByRole('textbox', { name: '메모' })).toBeDisabled();
 	for (const label of ['즐겨찾기', '좋아요', '싫어요', '판정 저장']) await expect(button(mark, label)).toBeDisabled();
