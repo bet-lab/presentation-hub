@@ -14,6 +14,7 @@ import {
 	type GenerationsJson,
 	type SourcePinJson
 } from './generation.wire.ts';
+import { createLostChanges } from './lost-changes.server.ts';
 import { affected, liveSourcePins, sourceChanges, type SourceUse } from './source-check.server.ts';
 import { serveGenerationFile } from './serve.server.ts';
 import { DEFAULT_WATCH_MODE, watchTree, type TreeWatch, type WatchMode } from './tree-watch.server.ts';
@@ -30,7 +31,7 @@ const BUILD_TIMEOUT_MS = 120_000;
 
 /**
  * 감시가 받은 변화 하나. path 는 감시를 건 폴더(허브의 src/, 내용 뿌리) 기준의 상대 경로이고, 이름 없이 온 알림은 null 이다.
- * build 는 그 변화로 빌드를 부르는지다
+ * build 는 세대에 드는 변화인지다. 그 변화로 빌드를 부르거나, 이미 시작한 빌드가 그 변화를 읽었다
  */
 export type WatchChangeJson = { base: 'hub-src' | 'content'; path: string | null; build: boolean };
 
@@ -114,6 +115,8 @@ export function createGenerationWatch(o: Options, startBlocked = false) {
 		const confirming = confirmAdopted;
 		confirmAdopted = false;
 		pendingHub = false;
+		// 빌더가 읽는 동안 바뀐 파일도 찾도록 띄우기 전에 잰다.
+		lost?.building();
 		const { reply, lingering } = await runBuilder(request, {
 			builderJs: o.builderJs,
 			timeoutMs: BUILD_TIMEOUT_MS,
@@ -152,17 +155,21 @@ export function createGenerationWatch(o: Options, startBlocked = false) {
 		}
 	});
 
-	/** 받은 변화를 알리고, 빌드를 부르는 변화면 차례에 넣는다. 빌드를 부르는지를 돌려준다 */
-	const changed = (base: 'hub-src' | 'content', filename: string | null): boolean => {
+	/**
+	 * 받은 변화를 알리고, 빌드를 부르는 변화면 차례에 넣는다. 차례에 넣었는지를 돌려준다.
+	 * read 는 마지막으로 시작한 빌드가 그 변화를 이미 읽었다는 뜻이다. 알리기만 하고 다시 빌드하지 않는다
+	 */
+	const changed = (base: 'hub-src' | 'content', filename: string | null, read = false): boolean => {
 		if (closed) return false;
 		// 이름 없이 오는 알림은 무엇이 바뀌었는지 모르므로 빌드한다
 		const build = filename === null || TrackedPath.parse(base, filename) !== null;
-		if (build && base === 'hub-src') pendingHub = true;
+		const due = build && !read;
+		if (due && base === 'hub-src') pendingHub = true;
 		if (paused) {
-			if (build && base === 'content') pendingContent = true;
+			if (due && base === 'content') pendingContent = true;
 			return false;
 		}
-		if (build) confirmAdopted = false;
+		if (due) confirmAdopted = false;
 		if (filename) missing?.delete(base + '/' + filename);
 		try {
 			const change = { base, path: filename, build };
@@ -170,8 +177,8 @@ export function createGenerationWatch(o: Options, startBlocked = false) {
 		} catch (error) {
 			console.error('감시의 변화를 알리다 실패했다', error);
 		}
-		if (build) queue.changed();
-		return build;
+		if (due) queue.changed();
+		return due;
 	};
 
 	const watchers: TreeWatch[] = [];
@@ -179,6 +186,10 @@ export function createGenerationWatch(o: Options, startBlocked = false) {
 	/** 훑어 견주는 감시가 건 막힘을 푼다(닫을 때) */
 	const holds: (() => void)[] = [];
 	const mode = o.watchMode ?? DEFAULT_WATCH_MODE;
+	// 훑어 견주는 감시는 스스로 모든 변화를 찾는다. 운영체제의 알림을 쓰는 감시만 빠진 알림을 메운다
+	const lost = mode === 'native'
+		? createLostChanges({ request, ready: () => !closed && !paused && queue.work() === null, changed })
+		: undefined;
 	const watchRoot = (base: 'hub-src' | 'content', dir: string): void => {
 		// 훑어 견주는 감시는 저장의 한가운데(파일을 자른 뒤 내용을 쓰기 전)를 볼 수 있다. 그 상태로 빌드하면 빈 파일을 읽거나,
 		// 다음 훑기가 다 쓴 파일을 또 찾아 같은 내용으로 한 번 더 빌드한다. 그래서 빌드를 부르는 변화를 받은 훑기가 있으면,
@@ -204,7 +215,9 @@ export function createGenerationWatch(o: Options, startBlocked = false) {
 			const watcher = watchTree(
 				dir, base, mode,
 				(path) => {
-					if (changed(base, path)) moved = true;
+					// 기다리는 빌드가 있으면 어차피 그 빌드가 읽는다. 원본을 다시 재지 않는다.
+					const read = path !== null && queue.work() !== 'waiting' && lost?.alreadyRead(base, path);
+					if (changed(base, path, read)) moved = true;
 				},
 				// 운영체제의 감시가 멈췄거나, 훑어 견주는 감시가 어떤 항목을 읽지 못했다(훑기는 이어 간다)
 				(error) => console.error(`감시 오류: ${base}`, error),
@@ -221,6 +234,7 @@ export function createGenerationWatch(o: Options, startBlocked = false) {
 	const start = () => {
 		watchRoot('hub-src', join(request.hubRoot, 'src'));
 		watchRoot('content', request.contentRoot);
+		if (lost) watchers.push(lost.watch());
 		const announce = o.onDeckChange;
 		if (!announce) return;
 		// 저장 도중의 잘라 쓰기와 폴더 교체에서 연달아 온 알림을 모은다. 따라잡기 때는 감시와 함께 끊는다.
@@ -312,6 +326,8 @@ export function createGenerationWatch(o: Options, startBlocked = false) {
 		adopt(next: BuiltGenerationJson, { live, folders }: { live: SourcePinJson[]; folders: FontNoticeFolderJson[] }) {
 			if (sourceChanges(request, live)().length) return null;
 			remember(next, live, folders);
+			// 허브가 쓴 파일이다. 앞 빌드의 상태와 견주면 저장할 때마다 한 번 더 빌드한다.
+			lost?.building(live);
 			lastBuild = buildEventOf({ ...next, ok: true });
 			confirmAdopted = pendingHub;
 			return lastBuild;

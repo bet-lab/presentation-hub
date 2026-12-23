@@ -109,6 +109,12 @@ function sourceRoots(roots: BuildRequestJson) {
 	] as const;
 }
 
+/** 지금 원본의 이름과 서명. 파일을 열지 않아 내용의 해시는 없다. 읽지 못한 폴더가 있으면 던진다. */
+export function sourceState(roots: BuildRequestJson): SourcePinJson[] {
+	return sourceRoots(roots).flatMap(({ base, root }) =>
+		[...originals(root, base)].map(([name, stamp]): SourcePinJson => [base, name, stamp]));
+}
+
 /** 경로를 열거나 읽던 중 외부에서 파일을 바꿨다면 감시에 넘긴다. 같은 파일의 입출력 장애는 복구가 필요하다. */
 export async function readLiveSource(path: string, follow = false) {
 	try {
@@ -143,17 +149,24 @@ export async function liveSourcePins(roots: BuildRequestJson, pins: SourcePinJso
 	return live.length === pins.length ? live : null;
 }
 
+/** 뿌리 하나의 이름과 서명 */
+function stampsOf(pins: SourcePinJson[], base: WatchChangeJson['base']) {
+	const stamps = new Map<string, string>();
+	for (const [from, path, stamp] of pins) if (from === base) stamps.set(path, stamp);
+	return stamps;
+}
+
 /** 직전 훑기가 아니라 빌더가 실제로 연 파일을 기준으로 한다. 사라진 경로와 새 경로도 감시와 같은 판정을 거친다. */
 export function sourceChanges(roots: BuildRequestJson, pins: SourcePinJson[]) {
 	const sources = sourceRoots(roots).map(({ base, root }) => {
-		const fixed = new Map<string, string>();
-		for (const [from, path, stamp] of pins) if (from === base) fixed.set(path, stamp);
+		const fixed = stampsOf(pins, base);
 		return { base, root, fixed, links: themeTargets(fixed) };
 	});
-	const compare = (): WatchChangeJson[] => {
+	/** 방금 잰 상태(sourceState)가 있으면 다시 훑지 않고 그것과 견준다. */
+	const compare = (now?: SourcePinJson[]): WatchChangeJson[] => {
 		const changes: WatchChangeJson[] = [];
 		for (const { base, root, fixed, links } of sources) {
-			const current = originals(root, base);
+			const current = now ? stampsOf(now, base) : originals(root, base);
 			const changed = new Set<string>();
 			for (const name of new Set([...fixed.keys(), ...current.keys()])) {
 				if (current.get(name) !== fixed.get(name)) changed.add(name);

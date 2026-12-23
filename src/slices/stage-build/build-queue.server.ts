@@ -17,6 +17,8 @@ export type BuildQueue = {
 	 * 기다리거나 막혀 있다)도 기다리는 빌드다. 닫은 뒤에는 기다리는 빌드를 시작하지 않으므로 도는 빌드만 기다린다
 	 */
 	idle(): Promise<void>;
+	/** 지금의 빌드. 도는 동안 또 바뀌어 기다리는 빌드가 있으면 waiting 이다. 둘 다 없으면(idle 이 바로 풀리는 때) null 이다 */
+	work(): 'waiting' | 'running' | null;
 	/** 차례를 멈추고, 도는 빌드가 끝날 때까지 기다린다. 막힘은 기다리지 않는다 */
 	close(): Promise<void>;
 };
@@ -99,6 +101,7 @@ export function createBuildQueue(o: { settleMs: number; run(): Promise<void> }):
 				if (busy()) idlers.push(resolve);
 				else resolve();
 			}),
+		work: () => (!busy() ? null : pending && !closed ? 'waiting' : 'running'),
 		close: async () => {
 			closed = true;
 			clearTimeout(timer);
