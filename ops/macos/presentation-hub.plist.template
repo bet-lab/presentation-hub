@@ -31,6 +31,9 @@
 	<true/>
 	<key>KeepAlive</key>
 	<true/>
+	<!-- 적지 않으면 macOS 가 서비스와 자식(Git, 빌더)의 CPU 와 디스크를 줄인다. 바쁜 기기에서는 사람이 기다리는 저장이 몇 배 느려진다 -->
+	<key>ProcessType</key>
+	<string>Interactive</string>
 	<key>StandardOutPath</key>
 	<string>@@LOG@@</string>
 	<key>StandardErrorPath</key>

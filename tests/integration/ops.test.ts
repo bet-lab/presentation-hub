@@ -298,7 +298,7 @@ describe('서비스 틀과 설치 스크립트', () => {
 		expect(r.status, r.stderr).toBe(0);
 	});
 
-	it('plist 틀을 채우면 RunAtLoad·KeepAlive 가 참이고 HOST 가 127.0.0.1 이며 리포에 박힌 기기 경로가 없다', async () => {
+	it('plist 틀을 채우면 RunAtLoad·KeepAlive 가 참이고 ProcessType 이 Interactive, HOST 가 127.0.0.1 이며 리포에 박힌 기기 경로가 없다', async () => {
 		// 리포의 ops 파일에는 기기의 경로와 테일넷 이름을 적지 않는다. 모두 설치할 때 받는다
 		for (const file of await readdir(OPS)) {
 			const text = await readFile(join(OPS, file), 'utf8');
@@ -320,6 +320,7 @@ describe('서비스 틀과 설치 스크립트', () => {
 			new RegExp(`<key>${key}</key>\\s*<string>([^<]*)</string>`).exec(plist)?.[1];
 		expect(plist).toMatch(/<key>RunAtLoad<\/key>\s*<true\/>/);
 		expect(plist).toMatch(/<key>KeepAlive<\/key>\s*<true\/>/);
+		expect(value('ProcessType')).toBe('Interactive');
 		expect(value('HOST')).toBe('127.0.0.1');
 		expect(value('PORT')).toBe('18001');
 		expect(value('Label')).toBe('dev.presentation-hub.probe');
