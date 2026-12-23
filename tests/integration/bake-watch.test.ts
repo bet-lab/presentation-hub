@@ -398,6 +398,22 @@ it('알림이 오지 않아도 매체 본문·메타·관계의 변경과 새 �
 	expect(errors).toEqual([]);
 });
 
+/** 250ms 눈금마다 새로 찾은 수 */
+const perTick = (changes: BakeChangeJson[], ticks: number) => Array.from({ length: ticks }, () => {
+	const before = changes.length;
+	vi.advanceTimersByTime(250);
+	return changes.length - before;
+});
+
+it.skipIf(DEFAULT_WATCH_MODE !== 'native')('재귀 감시의 첫 대조 뒤에는 매체도 한 눈금에 전부 훑지 않고 나눠서 확인한다', async () => {
+	const files = Array.from({ length: 8 }, (_, i) => ('a' + i).repeat(32)).map((hash) => `media/meta/${hash.slice(0, 2)}/${hash}.json`);
+	const { put, changes } = await silent(files);
+	for (const file of files) put(file, 'changed');
+	const found = perTick(changes, 240);
+	expect(changes).toHaveLength(8);
+	expect(Math.max(...found)).toBe(1);
+});
+
 it.skipIf(DEFAULT_WATCH_MODE !== 'native')('재귀 감시의 첫 대조 뒤에는 링크가 있는 덱을 눈금마다, 나머지 덱을 나눠서 확인한다', async () => {
 	const others = Array.from({ length: 8 }, (_, i) => `decks/other-${i}/deck.json`);
 	const { path, put, changes } = await silent([...others, 'target'], (at) => {
@@ -406,12 +422,11 @@ it.skipIf(DEFAULT_WATCH_MODE !== 'native')('재귀 감시의 첫 대조 뒤에�
 	});
 	for (const file of others) put(file, 'saved');
 	put('target', 'linked');
-	vi.advanceTimersByTime(250);
-	// 한 눈금에 전부 훑지 않는다.
+	const found = perTick(changes, 9);
 	expect(changes[0]).toEqual(DECK);
-	expect(changes.length).toBeLessThan(5);
-	vi.advanceTimersByTime(2000);
 	expect(changes).toHaveLength(9);
+	// 한 눈금에 전부 훑지 않는다.
+	expect(Math.max(...found)).toBeLessThan(5);
 	// 링크를 일반 파일로 바꾼 뒤에도 덱을 찾는다.
 	const file = path('decks/demo/deck.json');
 	unlinkSync(file);
