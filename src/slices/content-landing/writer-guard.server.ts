@@ -3,7 +3,7 @@ import { lstatSync } from 'node:fs';
 import { lstat, realpath } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { bindCheckout, checkAnchor, type Checkout, type WriteTarget } from './checkout.server.ts';
-import { writerGit as git, writerHookPath } from './writer-route.server.ts';
+import { hookKeys, writerGit as git, writerHookPath } from './writer-route.server.ts';
 import { hasWriterFiles, inspectWriterHook, installWriterHook, type WriterCheckout } from './writer-hook.server.ts';
 
 export type { WriterCheckout };
@@ -164,28 +164,33 @@ async function checkTarget(trees: WriterCheckout[]): Promise<WriterReadOnly | nu
 	}
 	// 훅 설정을 모두 읽은 뒤에 마지막 조회를 함께 시작한다. 한쪽이 먼저 끝나 다른 쪽을 기다리는 동안 바뀐 것을 놓치지 않는다.
 	const hooks = await together(trees, (tree) => writerHookPath(tree.root, tree.commonDir));
-	const current = await together(trees, async (tree, at) => {
+	const last = await together(trees, async (tree, at) => {
 		const path = await hooks[at];
-		return typeof path === 'string' && stillCurrent(tree, path);
+		return typeof path === 'string' ? changed(tree, path) : path;
 	});
-	for (const [at, hook] of hooks.entries()) {
-		const path = await hook;
-		if (typeof path !== 'string') return path;
-		if (!(await current[at])) {
-			return { message: 'Git 브랜치나 관리 경로가 바뀌었거나 pre-commit 훅이 확인한 경로 밖에 있습니다.' };
-		}
+	for (const found of last) {
+		const problem = await found;
+		if (problem) return problem;
 	}
 	return null;
 }
 
-/** Git이 실제로 찾는 파일은 기본 경로 또는 관리자가 전달을 입증한 전역 훅이어야 한다. */
-async function stillCurrent(tree: WriterCheckout, path: string): Promise<boolean> {
+/**
+ * Git이 실제로 찾는 파일은 기본 경로 또는 관리자가 전달을 입증한 전역 훅이어야 한다. 그 경로와 위치·브랜치, 따로 등록한
+ * 훅을 함께 다시 읽고 둘 다 끝난 뒤에 답한다.
+ */
+async function changed(tree: WriterCheckout, path: string): Promise<WriterReadOnly | null> {
 	const { root, commonDir, gitDir, branch } = tree;
-	const now = await git(
+	const keys = hookKeys(root);
+	const now = git(
 		root, 'rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir',
 		'--absolute-git-dir', '--git-path', 'hooks/pre-commit', '--symbolic-full-name', 'HEAD'
 	);
-	return now === [root, commonDir, gitDir, path, 'refs/heads/' + branch, ''].join('\n');
+	await Promise.allSettled([keys, now]);
+	const names = await keys;
+	if ('message' in names) return names;
+	if (await now === [root, commonDir, gitDir, path, 'refs/heads/' + branch, ''].join('\n')) return null;
+	return { message: 'Git 브랜치나 관리 경로가 바뀌었거나 pre-commit 훅이 확인한 경로 밖에 있습니다.' };
 }
 
 /**
