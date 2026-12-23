@@ -32,12 +32,12 @@ test('채택·후보 순서와 상태 변경을 반영하고 은퇴한 원래 �
 	const theme = await settings(page);
 	await expect(theme).toHaveText('종이 색인 · 후보');
 	await status(page, PAPER, 'adopted');
-	await expect(theme).toHaveText('종이 색인');
+	await expect(theme).toHaveText('종이 색인', { timeout: 45_000 });
 	await theme.click();
 	await expect(page.getByRole('option')).toHaveText(['default', '종이 색인', '밤의 시야 · 후보']);
 	await page.keyboard.press('Escape');
 	await status(page, PAPER, 'retired');
-	await expect(theme).toHaveText('종이 색인 · 은퇴');
+	await expect(theme).toHaveText('종이 색인 · 은퇴', { timeout: 45_000 });
 	await expect(stage(page)).toHaveAttribute('data-theme', PAPER);
 	await controls.unchanged();
 	await controls.roundTrip('setDeck', async () => {

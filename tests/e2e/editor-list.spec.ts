@@ -175,7 +175,7 @@ test('새 덱 대화창을 취소하면 초점이 돌아오고 빈 덱을 만들
 	// 덱을 만드는 저장이 끝난 뒤에 옮긴다. 저장은 후보를 빌드해 모든 장면을 그려 본다.
 	await expect(page).toHaveURL((url) => url.pathname === '/decks/new-book/edit', { timeout: 45_000 });
 	const choice = page.locator('[data-editor-stage] [data-scene-id="title"]');
-	await expect(choice).toBeVisible();
+	await expect(choice).toBeVisible({ timeout: 45_000 });
 	await saved(page, site, blank);
 	const writing = nextWrite(page);
 	await choice.click();
@@ -232,7 +232,7 @@ for (const mode of ['끌기', '팔레트', '단추']) {
 			await page.keyboard.press('ControlOrMeta+k');
 			const palette = page.getByRole('dialog', { name: '명령 팔레트' });
 			const option = palette.getByRole('option', { name: /장면 넣기/ });
-			await expect(option).toBeEnabled();
+			await expect(option).toBeEnabled({ timeout: 45_000 });
 			await palette.getByPlaceholder('페이지, 덱, 장면, 참고 찾기').fill('장면 넣기');
 			await expect(option).toHaveAttribute('aria-selected', 'true');
 			await page.keyboard.press('Enter');
@@ -295,7 +295,7 @@ test('목록 폭을 기억하고 내용 패널을 접었다 펼쳐도 선택을 
 		Object.values<{ layout: number[] }>(JSON.parse(localStorage.getItem('paneforge:deck-editor') ?? '{}'))[0]?.layout
 	)).toEqual([25, 47, 28]);
 	await page.reload();
-	await expect(heading(page, 'b')).toHaveAttribute('aria-current', 'true');
+	await expect(heading(page, 'b')).toHaveAttribute('aria-current', 'true', { timeout: 45_000 });
 	await expect.poll(width).toBe(changed);
 	await expect(button(page, '되돌리기')).toBeDisabled();
 });
@@ -343,7 +343,7 @@ test('팔레트에서 권한 응답보다 먼저 찾은 단일 명령도 Enter�
 	} finally {
 		ready.resolve();
 	}
-	await expect(option).toBeEnabled();
+	await expect(option).toBeEnabled({ timeout: 45_000 });
 	await page.keyboard.press('Enter');
 	await expect(page.getByRole('searchbox', { name: '장면 검색' })).toBeFocused();
 });

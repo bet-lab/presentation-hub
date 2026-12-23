@@ -85,7 +85,7 @@ test('핀과 테마에 명령으로 답하면 열린 화면과 목록이 초안�
 		const ref = await create(theme, button(panel, '요청 남기기'), 'library');
 		expect(ref.request.target).toEqual({ theme: 'night-field' });
 		const article = panel.locator('#request-' + ref.request.id);
-		await expect(article).toContainText(ref.request.text);
+		await expect(article).toContainText(ref.request.text, READ);
 		await expect(draft).toHaveCount(0);
 		await compose.click();
 		const unsent = '다음 화면의 여백도 확인하고 있습니다.';

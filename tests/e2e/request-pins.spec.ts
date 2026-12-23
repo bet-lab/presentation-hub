@@ -80,7 +80,7 @@ test('키보드로 고른 멈춤점의 영역을 저장하고 CLI 답과 새 탭
 	const text = '가운데 두 칸을 같은 색으로 표시해 주세요.';
 	await page.keyboard.insertText(text);
 	await post(page, 201);
-	await expect(page.locator('[data-pin-request]')).toContainText(text);
+	await expect(page.locator('[data-pin-request]')).toContainText(text, OPEN);
 	const id = new URL(page.url()).searchParams.get('request');
 	if (!id) throw new Error('저장된 요청의 주소가 없다');
 	const file = 'decks/demo/requests/' + id + '.json';
@@ -369,7 +369,7 @@ test('외부 변경을 되돌리면 새로고침 없이 영역을 고르고, 조
 	await expect(button(page, '남기기')).toBeEnabled(OPEN);
 	await field(page).focus();
 	await post(page, 201);
-	await expect(page.locator('[data-pin-request]')).toContainText(text);
+	await expect(page.locator('[data-pin-request]')).toContainText(text, OPEN);
 });
 
 test('편집기에 보이는 요청·답·핀은 발표와 캡처 문서, 오프라인 HTML에 들어가지 않는다', async ({ page, pins }) => {

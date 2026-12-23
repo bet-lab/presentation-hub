@@ -2,8 +2,9 @@
 import { expect, type Page } from '@playwright/test';
 import { copyFile, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { HUB } from '../helpers/build.ts';
 import { PNG } from 'pngjs';
+import { repaintInPage } from '../../src/platform/capture-browser.server.ts';
+import { HUB } from '../helpers/build.ts';
 import { button, select, stage, test } from '../helpers/editor-controls.ts';
 
 test.use({ viewport: { width: 1440, height: 900 }, video: 'on', actionTimeout: 10_000 });
@@ -88,10 +89,11 @@ test('구간 노트와 멈춤점 노트는 같은 묶음의 다른 구간을 바
 	}
 });
 
-/** 전환 중간 시각을 플레이어가 실제 그린 뒤 합성된 화면을 읽는다. */
+/** 전환 중간 시각을 플레이어가 실제 그린 뒤 합성된 화면을 읽는다. 지나온 시각에 따라 글자의 가장자리가 달리 합성되므로 다시 그리게 한다. */
 async function transitionImage(page: Page, opacity: string) {
 	const player = page.locator('[data-editor-stage] iframe');
 	await expect(player.contentFrame().locator('.ph-stage:not([inert])')).toHaveCSS('opacity', opacity);
+	await player.contentFrame().locator('body').evaluate(repaintInPage);
 	return PNG.sync.read(await player.screenshot()).data;
 }
 

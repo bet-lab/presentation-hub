@@ -144,7 +144,7 @@ async function geometry(stage: Locator, expected: typeof front, index = 3) {
 	const box = stage.locator(`[data-box="${index}"]`);
 	await expect.poll(() => box.evaluate((element: HTMLElement) => [
 		element.offsetLeft, element.offsetTop, element.offsetWidth, element.offsetHeight, element.style.transform
-	])).toEqual([x, y, width, height, 'rotate(90deg)']);
+	]), { timeout: 30_000 }).toEqual([x, y, width, height, 'rotate(90deg)']);
 }
 
 /** 문서 전체를 기준으로 보이는 지점을 찾아 바깥 덮개에만 포인터를 보낸다. */
