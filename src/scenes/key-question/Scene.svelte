@@ -41,7 +41,7 @@
 			<p class="label">{label}</p>
 		{/if}
 		<h2 class={size} aria-label={question}>
-			<span class="veil" aria-hidden="true"><span>{question}</span></span>
+			<span class="veil" aria-hidden="true"><span><span>{question}</span></span></span>
 			<span aria-hidden="true" data-progress-part="question"
 				>{#each letters as letter, i (i)}<span class="letter" style:--scene-lit={litAt(progress, i, letters.length)}
 						>{letter}</span
@@ -111,17 +111,21 @@
 
 	/*
 	 * 글 뒤를 비우는 바탕. 줄마다 글의 너비만큼 바탕색을 깔고 가장자리를 번지게 한다. 같은 글을 같은 너비로 한 번 더 놓아 줄이 문장과
-	 * 같은 자리에서 바뀌고, 문장보다 뒤에 그려져 앞줄의 글자를 덮지 않는다
+	 * 같은 자리에서 바뀌고, 문장보다 뒤에 그려져 앞줄의 글자를 덮지 않는다. 이 글은 자리만 차지하고 칠하지 않는다. 투명한 색으로
+	 * 칠하면 PDF 의 글에 질문이 두 번 담긴다
 	 */
 	.veil {
 		position: absolute;
 		inset: 0;
 		z-index: -1;
-		color: transparent;
+	}
+
+	.veil > span > span {
+		visibility: hidden;
 	}
 
 	.label,
-	.veil span {
+	.veil > span {
 		background: var(--color-slide-bg);
 		box-shadow: 0 0 var(--scene-veil) var(--scene-veil) var(--color-slide-bg);
 		box-decoration-break: clone;

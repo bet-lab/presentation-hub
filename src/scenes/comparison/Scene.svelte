@@ -37,7 +37,7 @@
 <!--
 	논리 캔버스 px 로 그린다. 제목은 제목 자리에 놓고, 그 아래를 두 단으로 나눈다. 두 쪽은 이름, 설명, 그림, 결론의 줄을 함께 써서
 	(subgrid) 한쪽 글이 길어도 같은 부분이 같은 높이에서 시작한다. 상자 없이 여백과 색으로만 가른다. 그림이 없으면 글을 한 단계 키워
-	남은 높이의 가운데에 놓는다. 진행도와 무관한 낱장이라 data-progress-part 를 달지 않는다
+	남은 높이의 가운데에 놓는다. 진행도와 무관한 슬라이드라 data-progress-part 를 달지 않는다
 -->
 <section class="comparison" style:width="{canvas.width}px" style:height="{canvas.height}px">
 	<h2>{title}</h2>
