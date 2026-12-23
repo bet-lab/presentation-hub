@@ -30,7 +30,10 @@ sync=0
 sync_remote=''
 media_store=''
 dry_run=0
-value() { [ $# -ge 2 ] || fail "$1 의 값이 빠졌다"; }
+# 다음 인자가 옵션이면 값을 빠뜨린 것이다. 그대로 받으면 그 뒤의 값을 모르는 인자라고 알리게 된다
+value() {
+	case "${2---}" in --*) fail "$1 의 값이 빠졌다" ;; esac
+}
 while [ $# -gt 0 ]; do
 	case "$1" in
 	--name) value "$@"; name=$2; shift 2 ;;

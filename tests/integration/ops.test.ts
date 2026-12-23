@@ -246,7 +246,11 @@ describe('서비스 틀과 설치 스크립트', () => {
 		const content = await remoteRepo(join(ts.home, 'content'));
 		const other = await remoteRepo(join(ts.home, 'other'));
 		const store = join(ts.home, 'store');
+		const dev = await remoteRepo(join(ts.home, 'dev'));
+		await gitIn(dev)('symbolic-ref', 'HEAD', 'refs/heads/dev');
 		for (const path of [store, join(store, 'media'), join(content, 'media')]) await mkdir(path);
+		const locked = [0o000, 0o500].map((mode) => ({ mode, path: join(ts.home, 'locked-' + mode.toString(8)) }));
+		for (const { path, mode } of locked) await mkdir(path, { mode });
 		const sync = (remote: string, folder: string) => ['--content', content, '--sync-remote', remote, '--media-store', folder];
 		const cases: [string, string[]][] = [
 			['함께 준다', ['--content', content, '--sync-remote', 'origin']],
@@ -254,13 +258,19 @@ describe('서비스 틀과 설치 스크립트', () => {
 			// 빈 셸 변수를 그대로 넘긴 설치가 동기화 없이 조용히 끝나지 않아야 한다
 			['함께 준다', sync('', '')],
 			['--media-store 의 값이 빠졌다', ['--content', content, '--sync-remote', 'origin', '--media-store']],
+			['--sync-remote 의 값이 빠졌다', ['--content', content, '--sync-remote', '--media-store', store]],
 			['원격 이름', sync('-origin', store)],
 			['원격 이름', sync('https://example.test/x.git', store)],
 			["원격 'upstream' 을 쓸 수 없다", sync('upstream', store)],
 			['매체 폴더가 없다', sync('origin', join(ts.home, 'missing'))],
 			// 내용 폴더 안, 내용 폴더를 품은 폴더, 다른 Git 저장소, 디스크의 뿌리
 			...[join(content, 'media'), ts.home, other, '/'].map((folder): [string, string[]] => ['겹치지 않는 폴더', sync('origin', folder)]),
-			['Git 저장소가 아니다', ['--content', store, '--sync-remote', 'origin', '--media-store', join(store, 'media')]],
+			...locked.map(({ path }): [string, string[]] => ['읽고 쓸 수 없다(EACCES)', sync('origin', path)]),
+			// 서버는 저장소의 맨 위이고 main 을 체크아웃한 내용 폴더만 동기화한다
+			...[store, join(content, 'media')].map((folder): [string, string[]] => [
+				'맨 위 폴더가 아니다', ['--content', folder, '--sync-remote', 'origin', '--media-store', join(store, 'media')]
+			]),
+			['main 브랜치가 체크아웃돼 있지 않다', ['--content', dev, '--sync-remote', 'origin', '--media-store', store]],
 			['예제 내용', ['--sync-remote', 'origin', '--media-store', store]]
 		];
 		for (const [message, args] of cases) {
