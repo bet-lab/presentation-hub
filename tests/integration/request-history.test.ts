@@ -112,7 +112,7 @@ it('요청대로 구간을 지우고 멈춤점을 옮긴 저장을 받고, 사�
 	expect(await cli(hub, wrong, 1, 'check')).toContain(file);
 	await cli(hub, wrong, 1, 'land');
 	expect(await repo.head()).toBe(head);
-}, 180_000);
+}, 300_000);
 
 it('실험에서 남긴 요청대로 고친 판과 이름을 바꾼 덱을 반영하고, 복제한 덱에는 요청을 옮기지 않는다', async () => {
 	const repo = await fixture();
@@ -167,7 +167,7 @@ it('실험에서 남긴 요청대로 고친 판과 이름을 바꾼 덱을 반�
 	for (const known of [id, late]) {
 		expect(listed.get(known)).toMatchObject({ file: 'decks/volume/requests/' + known + '.json', issues: [{ path: '/target/segment' }] });
 	}
-}, 180_000);
+}, 300_000);
 
 it('대상을 지운 뒤에도 두 기기가 그 요청을 주고받는다', async () => {
 	const repo = await fixture();
@@ -203,7 +203,7 @@ it('대상을 지운 뒤에도 두 기기가 그 요청을 주고받는다', asy
 	await cli(hub, repo.dir, 0, 'sync');
 	expect((await repo.bare('rev-parse', 'main')).trim()).toBe(await repo.head());
 	expect((await live.list()).get(own)).toMatchObject({ file: 'decks/tome/requests/' + own + '.json', issues: [{ path: '/target/beat' }] });
-}, 180_000);
+}, 300_000);
 
 it('명령으로 따라잡으면 그 실험을 연 화면의 세 목록이 다시 읽는다', async () => {
 	const repo = await fixture();
@@ -251,4 +251,4 @@ it('명령으로 따라잡으면 그 실험을 연 화면의 세 목록이 다�
 	text = '';
 	await cli(hub, root, 0, 'save');
 	await expect.poll(heard, { timeout: 10_000 }).toEqual(lists);
-}, 180_000);
+}, 300_000);

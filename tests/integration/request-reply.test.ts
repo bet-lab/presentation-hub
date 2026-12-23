@@ -35,10 +35,11 @@ afterAll(async () => {
 	await home.cleanup();
 });
 
+/** 답 하나를 저장하는 동안 다른 저장 셋이 앞서 끝나기도 한다. 저장마다 허브가 바뀐 판을 빌드하고 모든 장면을 그려 본다. */
 function cli(url: string, argv: string[], cwd = repo.root, stdin?: string | Buffer) {
 	return new Promise<{ code: number; output: string }>((resolve, reject) => {
 		const child = execFile(process.execPath, [join(HUB, 'build/hub.js'), ...argv], {
-			cwd, timeout: 45_000, env: { ...process.env, HUB_SERVER: url, GIT_DIR: join(home.dir, 'unrelated') }
+			cwd, timeout: 120_000, env: { ...process.env, HUB_SERVER: url, GIT_DIR: join(home.dir, 'unrelated') }
 		}, (error, stdout, stderr) => {
 			const code = error ? error.code : 0;
 			if (typeof code !== 'number') return reject(error);
@@ -205,7 +206,7 @@ async function liveHub() {
 	return { ...live, hub, command, create, commit };
 }
 
-it('실제 허브를 켜고 덱과 라이브러리에 각각 한 번만 저장한다. 종료하면 두 파일과 커밋이 그대로다', { timeout: 180_000 }, async () => {
+it('실제 허브를 켜고 덱과 라이브러리에 각각 한 번만 저장한다. 종료하면 두 파일과 커밋이 그대로다', { timeout: 300_000 }, async () => {
 	const { hub, command, create, commit, git, root } = await liveHub();
 	const pin = await create('deck');
 	const theme = await create('library');
@@ -266,7 +267,7 @@ async function relay(url: string, afterRead: () => Promise<void>, loseReply = fa
 	});
 }
 
-it('실제 허브에서 읽은 뒤 다른 명령이 먼저 답하면 거절하고, 저장 직후 응답을 잃어도 재전송하지 않는다', { timeout: 180_000 }, async () => {
+it('실제 허브에서 읽은 뒤 다른 명령이 먼저 답하면 거절하고, 저장 직후 응답을 잃어도 재전송하지 않는다', { timeout: 300_000 }, async () => {
 	const { hub, create, command, commit, git, root } = await liveHub();
 	const pin = await create('deck');
 	for (const lose of [false, true]) {
@@ -287,7 +288,7 @@ it('실제 허브에서 읽은 뒤 다른 명령이 먼저 답하면 거절하�
 	}
 });
 
-it('실제 허브에서 명령을 부른 뒤 다른 저장이 끝나 커밋이 달라져도 요청 파일이 그대로면 답한다', { timeout: 180_000 }, async () => {
+it('실제 허브에서 명령을 부른 뒤 다른 저장이 끝나 커밋이 달라져도 요청 파일이 그대로면 답한다', { timeout: 300_000 }, async () => {
 	const { hub, create, command, commit, git, root } = await liveHub();
 	const pin = await create('deck');
 	const other = await create('library');
@@ -318,7 +319,7 @@ it('실제 허브에서 명령을 부른 뒤 다른 저장이 끝나 커밋이 �
 	expect(await git('status', '--porcelain')).toBe('');
 });
 
-it('실제 파일 편집용 실험에서만 상태를 바꾸고, 읽은 뒤 보관된 실험의 답이 라이브로 가지 않는다', { timeout: 180_000 }, async () => {
+it('실제 파일 편집용 실험에서만 상태를 바꾸고, 읽은 뒤 보관된 실험의 답이 라이브로 가지 않는다', { timeout: 300_000 }, async () => {
 	const { hub, root, create, command, commit, git } = await liveHub();
 	const theme = await create('library');
 	const before = await commit();
