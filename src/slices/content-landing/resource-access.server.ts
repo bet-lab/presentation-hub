@@ -85,8 +85,8 @@ export function createResourceAccess(o: Service) {
 		return reader.committed({ writer: tree, tx, head: inspection.head }, { writable: held === null, held });
 	}
 
-	/** GET은 복구나 인수를 하지 않는다. 훅이 사라진 라이브도 처음 고정한 핸들로 읽는다. */
-	async function read(name: string | undefined, reader: Reader) {
+	/** GET은 복구나 인수를 하지 않는다. 훅이 사라진 라이브도 처음 고정한 핸들로 읽는다. 기다리다 끊긴 요청은 읽지 않는다. */
+	async function read({ signal }: Request, name: string | undefined, reader: Reader) {
 		const opened = await o.openingWriter;
 		if (opened === undefined) return unavailable();
 		return inWriteQueue(async () => {
@@ -95,7 +95,7 @@ export function createResourceAccess(o: Service) {
 			const response = await inspect(opened, name, reader);
 			if (revision) response.headers.set('X-Hub-Event-Revision', revision);
 			return response;
-		}).catch(unavailable);
+		}, signal).catch(unavailable);
 	}
 
 	async function write(name: string | undefined, apply: (site: Site) => Promise<Response>) {

@@ -65,7 +65,7 @@ export function createDeckService(access: ResourceAccess, ports?: DeckSavePorts)
 		const path = deckPath(id);
 		if (media) return ports.media ? uploads.receive(request, path, name) : missing();
 		if (request.method === 'GET' || request.method === 'HEAD') {
-			return access.read(name, {
+			return access.read(request, name, {
 				readOnly: (root) => readOnly(root, path),
 				committed: async ({ tx, head }, access) => present((await tx.read(path, head)).bytes, access)
 			});

@@ -124,7 +124,7 @@ export function createRequestService(access: ResourceAccess, ports?: RequestPort
 		if (id !== undefined && !path) return missing();
 		const workspace = name ?? null;
 		if (request.method === 'GET' || request.method === 'HEAD') {
-			return access.read(name, {
+			return access.read(request, name, {
 				readOnly: async (root) => {
 					const { requests, rows } = await ports.folder(workspace, root);
 					return show(workspace, { writable: false, held: null }, path, requests, rows);
