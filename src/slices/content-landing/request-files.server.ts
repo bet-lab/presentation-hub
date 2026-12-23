@@ -18,8 +18,8 @@ function readRequestFolder(contentRoot: string): LibraryFile[] {
 	}
 	function read(path: string) {
 		for (const entry of entries(path)) {
-			// 파일 관리자가 폴더를 열 때 남기는 파일은 요청이 아니다.
-			if (entry.name === '.DS_Store' && entry.isFile()) continue;
+			// 파일 관리자가 폴더를 열 때 남기는 파일과 빈 폴더를 커밋하려고 둔 파일은 요청이 아니다.
+			if ((entry.name === '.DS_Store' || entry.name === '.gitkeep') && entry.isFile()) continue;
 			const file = path + '/' + entry.name;
 			const source = regularFile(join(root, file));
 			if (!source) throw new Error('요청을 읽는 동안 파일이 달라졌습니다.');

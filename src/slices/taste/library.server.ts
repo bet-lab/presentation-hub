@@ -38,10 +38,10 @@ export function collectLibrary<Catalog extends { targets: readonly PieceListJson
 		const { path } = file;
 		if (paths.has(path)) issues.push(issue(path, 'library-duplicate', '같은 경로가 둘이다'));
 		paths.add(path);
-		if (/^library\/(?:sets\/|statements\/)?\.DS_Store$/.test(path)) continue;
+		if (/^library\/(?:sets\/|statements\/)?\.(?:DS_Store|gitkeep)$/.test(path)) continue;
 		if (path.startsWith('library/sets/')) groups.push(file);
 		else if (path.startsWith('library/statements/')) sentences.push(file);
-		else if (!itemFile(file) && !/^library\/(?:taste\/|requests\/|hub-tokens\.json$|\.gitkeep$)/.test(path)) {
+		else if (!itemFile(file) && !/^library\/(?:taste\/|requests\/|hub-tokens\.json$)/.test(path)) {
 			issues.push(issue(path, 'library-path', '라이브러리의 파일 경로를 확인한다'));
 		}
 	}
@@ -121,17 +121,17 @@ export async function readLibraryFolder(contentRoot: string): Promise<LibraryRes
 	const issues: TasteIssueJson[] = [];
 	const root = await realpath(contentRoot).catch(() => null);
 	if (!root) return { ok: false, issues: [issue('library', 'library-read', '내용 폴더를 읽지 못했다')] };
-	/** 캔버스에는 이름 폴더 한 단계만 더 둔다. 예약한 요청 폴더의 내용은 읽지 않는다. */
+	/** 캔버스에는 이름 폴더 한 단계만 더 둔다. 요청 폴더와 흡수하기 전의 자료를 둔 폴더의 내용은 읽지 않는다. */
 	async function visit(folder: string, path: string): Promise<void> {
 		const file = join(folder, path);
 		try {
 			const stat = await lstat(file);
-			// 이미 허용한 폴더에서 Finder가 만든 일반 파일만 건너뛴다. 링크는 같은 이름이어도 거절한다.
-			if (stat.isFile() && stat.nlink === 1 && path.endsWith('/.DS_Store')) return;
+			// 이미 허용한 폴더에서 Finder가 만든 파일과 빈 폴더를 커밋하려고 둔 파일만 건너뛴다. 링크는 같은 이름이어도 거절한다.
+			if (stat.isFile() && stat.nlink === 1 && /\/\.(?:DS_Store|gitkeep)$/.test(path)) return;
 			const directory = /^library(?:\/(?:items|sets|statements|taste(?:\/[a-z0-9]+(?:-[a-z0-9]+)*)?))?$/;
 			if (stat.isDirectory() && directory.test(path)) {
 				for (const entry of await readdir(file, { withFileTypes: true })) {
-					if (path === 'library' && entry.isDirectory() && entry.name === 'requests') continue;
+					if (path === 'library' && entry.isDirectory() && (entry.name === 'requests' || entry.name === 'inbox')) continue;
 					await visit(folder, path + '/' + entry.name);
 				}
 			} else if (stat.isFile()) files.push({ path, bytes: await readRegular(file) });

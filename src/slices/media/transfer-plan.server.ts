@@ -12,6 +12,8 @@ export type MediaFileJson = { path: string; bytes: Uint8Array; mode: string };
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 const metaPath = /^media\/meta\/([0-9a-f]{2})\/([0-9a-f]{64})\.json$/;
 const relationPath = /^media\/derived\/([0-9a-f]{64})\/([^/]+)$/;
+/** 파일 관리자가 폴더를 열 때 남기는 파일과 빈 폴더를 커밋하려고 둔 파일. */
+const extraPath = /^media\/(?:meta|derived)\/\.(?:DS_Store|gitkeep)$/;
 
 /** 정본에 없는 칸과 중복 키를 거절한다. 출처는 기존 그림·영상 예제만 허용한다. */
 function metadata(text: string, hash: string): MediaObjectJson {
@@ -50,6 +52,7 @@ export function mediaTransferPlan(files: readonly MediaFileJson[], originals?: r
 	for (const { path, mode, bytes } of files) {
 		if (mode !== '100644' || seen.has(path)) throw new Error('매체 파일 모드나 중복 경로를 확인하세요.');
 		seen.add(path);
+		if (extraPath.test(path)) continue;
 		const text = decoder.decode(bytes);
 		const meta = metaPath.exec(path);
 		if (meta && meta[2].startsWith(meta[1])) {

@@ -57,7 +57,7 @@ export function referenceInputs(files: readonly { path: string; bytes: Uint8Arra
 			continue;
 		}
 		seen.add(path);
-		if (path === 'library/items/.DS_Store') continue;
+		if (/^library\/items\/\.(?:DS_Store|gitkeep)$/.test(path)) continue;
 		if (path !== REASONS_PATH && !isItemFile(path)) {
 			issues.push(issue(path, '', 'item-file', '항목 경로는 library/items/<종류>-<이름>.json이어야 한다.'));
 			continue;

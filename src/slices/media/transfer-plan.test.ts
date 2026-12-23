@@ -64,6 +64,18 @@ describe('고정한 커밋의 매체 전송 목록', () => {
 		]) expect(() => mediaTransferPlan([invalid])).toThrow();
 	});
 
+	it('매체 폴더 바로 아래의 .DS_Store와 .gitkeep은 기록으로 읽지 않는다. 아래 폴더나 다른 이름은 거절한다', () => {
+		const names = ['.DS_Store', '.gitkeep'];
+		const under = (folder: string) => names.map((name) => file(folder + name, ''));
+		const extras = [...under('media/meta/'), ...under('media/derived/')];
+		expect(mediaTransferPlan([...extras, video, poster, posterLink])).toEqual(mediaTransferPlan([video, poster, posterLink]));
+		for (const invalid of [
+			...under('media/'), ...under('media/meta/aa/'), ...under(`media/derived/${hash('a')}/`), file('media/meta/.other', ''),
+			{ ...extras[0], mode: '120000' }
+		]) expect(() => mediaTransferPlan([video, invalid]), invalid.path).toThrow();
+		expect(() => mediaTransferPlan([extras[0], extras[0]])).toThrow();
+	});
+
 	it('중복·누락·알 수 없는 역할·형식이 다른 역할·잘못된 정책 판과 관계 내용을 거절한다', () => {
 		for (const invalid of [
 			[video, video], [video, posterLink], [poster, posterLink], [video, poster, posterLink, posterLink],

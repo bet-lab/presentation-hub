@@ -120,7 +120,7 @@ export function createExperimentService(
 			logged.delete(tree.name);
 			if (saved.head !== before) {
 				notifyRequests(requests, saved.paths, tree.name);
-				if (saved.paths.some((path) => (path.startsWith('library/') && !path.startsWith('library/requests/')) ||
+				if (saved.paths.some((path) => /^library\/(?!(?:requests|inbox)\/)/.test(path) ||
 					/^themes\/[^/]+\/theme\.json$/.test(path))) library?.workspaceChanged(tree.name);
 				if (saved.paths.some((path) => /^decks\/[^/]+\/deck\.json$/.test(path))) decks?.workspaceSaved(tree.name);
 			}

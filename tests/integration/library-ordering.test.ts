@@ -1,5 +1,5 @@
-/** Finder가 남긴 일반 파일과 판정 저장을 실제 내용 폴더와 공개 예제로 확인한다. */
-import { cp, link, mkdir, readFile, symlink, unlink, writeFile } from 'node:fs/promises';
+/** 내용이 아닌 파일과 폴더, 판정 저장을 실제 내용 폴더와 공개 예제로 확인한다. */
+import { cp, link, mkdir, readFile, rename, symlink, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { expect, it } from 'vitest';
 import { editLibrary, readLibrary, readLibraryFolder } from '../../src/apps/library.server.ts';
@@ -8,34 +8,36 @@ import { HUB, tempDir } from '../helpers/build.ts';
 import { contentRepo } from '../helpers/content-repo.ts';
 import { startHub } from '../helpers/hub.ts';
 
-const finder = ['library', 'library/items', 'library/sets', 'library/statements', 'library/taste', 'library/taste/rule-30']
-	.map((folder) => ({ path: folder + '/.DS_Store', bytes: Uint8Array.of(0xff) }));
+/** Finder가 폴더를 열 때 남기는 파일과 빈 폴더를 커밋하려고 두는 파일. */
+const names = ['.DS_Store', '.gitkeep'];
+const extras = ['library', 'library/items', 'library/sets', 'library/statements', 'library/taste', 'library/taste/rule-30']
+	.flatMap((folder) => names.map((name) => ({ path: folder + '/' + name, bytes: Uint8Array.of(0xff) })));
 
-it('작업 폴더와 커밋에서 정해진 위치의 .DS_Store만 건너뛴다', async () => {
-	const tmp = await tempDir('ph-library-finder-');
+it('작업 폴더와 커밋에서 정해진 위치의 .DS_Store와 .gitkeep만 건너뛴다', async () => {
+	const tmp = await tempDir('ph-library-extras-');
 	try {
-		for (const { path, bytes } of finder) {
+		for (const { path, bytes } of extras) {
 			const file = join(tmp.dir, path);
 			await mkdir(dirname(file), { recursive: true });
 			await writeFile(file, bytes);
 		}
 		expect(await readLibraryFolder(tmp.dir)).toEqual({ ok: true, value: [] });
-		expect(readLibrary(finder)).toEqual(readLibrary([]));
-		expect(readLibrary([...finder, finder[1]]).ok).toBe(false);
-		for (const path of [
-			'library/.ds_store', 'library/items/.DS_Store.tmp', 'library/sets/.other', 'library/other/.DS_Store',
-			'library/items/deeper/.DS_Store', 'library/taste/a/deeper/.DS_Store', 'library/taste/../.DS_Store'
-		]) expect(readLibrary([{ path, bytes: Buffer.from('{}') }]).ok, path).toBe(false);
+		expect(readLibrary(extras)).toEqual(readLibrary([]));
+		expect(readLibrary([...extras, extras[1]]).ok).toBe(false);
+		for (const path of ['library/sets/.other', ...names.flatMap((name) => [
+			'library/' + name.toUpperCase(), 'library/items/' + name + '.tmp', 'library/other/' + name,
+			'library/items/deeper/' + name, 'library/taste/a/deeper/' + name, 'library/taste/../' + name
+		])]) expect(readLibrary([{ path, bytes: Buffer.from('{}') }]).ok, path).toBe(false);
 	} finally {
 		await tmp.cleanup();
 	}
 });
 
-it('이름이 .DS_Store여도 링크와 디렉터리를 거절한다', async () => {
-	const tmp = await tempDir('ph-library-finder-links-');
+it.each(names)('이름이 %s여도 링크와 디렉터리를 거절한다', async (name) => {
+	const tmp = await tempDir('ph-library-extra-links-');
 	try {
 		const outside = join(tmp.dir, 'original');
-		const file = join(tmp.dir, 'library/items/.DS_Store');
+		const file = join(tmp.dir, 'library/items', name);
 		await writeFile(outside, '{}');
 		await mkdir(dirname(file), { recursive: true });
 		for (const make of [symlink, link]) {
@@ -50,22 +52,52 @@ it('이름이 .DS_Store여도 링크와 디렉터리를 거절한다', async () 
 	}
 });
 
-it('요청 폴더의 .DS_Store는 요청으로 읽지 않고, 그 이름의 링크는 거절한다', async () => {
-	const tmp = await tempDir('ph-request-finder-');
+it('흡수하기 전의 자료를 둔 library/inbox 폴더는 읽지 않고, 그 이름의 파일과 링크는 거절한다', async () => {
+	const tmp = await tempDir('ph-library-inbox-');
+	const read = async () => {
+		const files = await readLibraryFolder(tmp.dir);
+		return files.ok && readLibrary(files.value).ok;
+	};
+	try {
+		const inbox = join(tmp.dir, 'library/inbox');
+		await mkdir(join(inbox, 'decks/원본 그림'), { recursive: true });
+		for (const file of ['README.md', '.other', 'decks/deck-a.json', 'decks/원본 그림/1.png']) await writeFile(join(inbox, file), '{');
+		expect(await readLibraryFolder(tmp.dir)).toEqual({ ok: true, value: [] });
+		const aside = join(tmp.dir, 'aside');
+		await rename(inbox, aside);
+		await symlink(aside, inbox);
+		expect(await read()).toBe(false);
+		await unlink(inbox);
+		await writeFile(inbox, '{}');
+		expect(await read()).toBe(false);
+		await unlink(inbox);
+		expect(await read()).toBe(true);
+		for (const path of ['library/inboxes', 'library/items/inbox']) {
+			await mkdir(join(tmp.dir, path), { recursive: true });
+			expect(await read(), path).toBe(false);
+			await rename(join(tmp.dir, path), join(aside, path.replaceAll('/', '-')));
+		}
+	} finally {
+		await tmp.cleanup();
+	}
+});
+
+it.each(names)('요청 폴더의 %s는 요청으로 읽지 않고, 그 이름의 링크는 거절한다', async (name) => {
+	const tmp = await tempDir('ph-request-extra-');
 	const read = () => requestApi(HUB).folder(null, tmp.dir);
 	try {
 		const folders = ['decks/book/requests', 'library/requests'];
 		for (const folder of folders) {
 			await mkdir(join(tmp.dir, folder), { recursive: true });
-			await writeFile(join(tmp.dir, folder, '.DS_Store'), Uint8Array.of(0xff));
+			await writeFile(join(tmp.dir, folder, name), Uint8Array.of(0xff));
 		}
 		expect(await read()).toEqual({ requests: [], rows: [] });
 		const files = folders.map((folder) => folder + '/14901bed-10d1-45a3-9dfd-1fb2a3827302.json');
 		for (const file of files) await writeFile(join(tmp.dir, file), '{}');
 		expect((await read()).requests.map(({ path }) => path)).toEqual(files);
-		const finder = join(tmp.dir, folders[0], '.DS_Store');
-		await unlink(finder);
-		await symlink(join(tmp.dir, files[0]), finder);
+		const extra = join(tmp.dir, folders[0], name);
+		await unlink(extra);
+		await symlink(join(tmp.dir, files[0]), extra);
 		await expect(read()).rejects.toThrow('일반 파일을 확인할 수 없습니다.');
 	} finally {
 		await tmp.cleanup();
@@ -110,8 +142,12 @@ it('판정 후 제목만 바꾼 판이 병합되고 같은 태그로 같은 값�
 	const at = join(root, path);
 	try {
 		await unlink(join(root, 'scenes/sample-card/preview.json'));
-		for (const file of finder) await writeFile(join(root, file.path), file.bytes);
-		await git('add', '-f', ...finder.map((file) => file.path));
+		const others = [...extras, { path: 'library/inbox/decks/deck-a.json', bytes: Buffer.from('{') }];
+		for (const { path, bytes } of others) {
+			await mkdir(dirname(join(root, path)), { recursive: true });
+			await writeFile(join(root, path), bytes);
+		}
+		await git('add', '-f', ...others.map(({ path }) => path));
 		await git('commit', '-qam', '공개 예제');
 		await cp(join(root, 'media/objects'), join(root, '.git/hub/media/objects'), { recursive: true });
 		const original = await readFile(at, 'utf8');

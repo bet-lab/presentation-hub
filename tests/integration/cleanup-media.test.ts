@@ -96,7 +96,7 @@ it.each(['sha1', 'sha256'])('모든 로컬·원격 추적 브랜치와 보관 re
 	const other = join(dir, 'other folder', expired.name);
 	write(other, expired.bytes);
 	touch(other, old);
-	await git('update-ref', 'refs/heads/team/draft.1', await commit(local.meta));
+	await git('update-ref', 'refs/heads/team/draft.1', await commit({ ...local.meta, 'media/meta/.gitkeep': '' }));
 	await git('update-ref', 'refs/remotes/other/group/v1.0', await commit(remote.meta));
 	await git('symbolic-ref', 'refs/remotes/other/HEAD', 'refs/remotes/other/group/v1.0');
 	const active = await archive('recent', boundary + 1, await commit({
