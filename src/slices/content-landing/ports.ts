@@ -22,7 +22,7 @@ export type LibraryResult<T> = { ok: true; value: T } | LibraryFailure;
 type LibraryFailure = {
 	ok: false; issues: SourceIssue[];
 };
-type JsonValue = string | number | boolean | null | readonly JsonValue[] | { [key: string]: JsonValue };
+export type JsonValue = string | number | boolean | null | readonly JsonValue[] | { [key: string]: JsonValue };
 export type CanvasTarget = { slug: string; file: string; url: string };
 /** 메타는 도메인이 검사한다. 저장 경계에서는 경로와 원문만 대조한다. */
 type ThemeRow = {
@@ -84,4 +84,37 @@ export type DeckSavePorts = {
 	workspaceChanged(name: string): void;
 	/** 감시가 이미 알린 파일을 커밋했다. 파일을 읽는 목록은 넘기고, 커밋을 읽는 편집기만 다시 읽는다. */
 	workspaceSaved(name: string): void;
+};
+
+/** 요청 파일의 경로와 응답 본문은 요청 슬라이스의 파일 해석기로 검사한다. */
+export type ReplyPorts = {
+	requestPath(deck: string | null, id: string): string | null;
+	readRequest(file: string, raw: JsonValue): { ok: false } | {
+		ok: true;
+		value: { id: string; at: string; target: JsonValue; text: string; status: string; reply?: string };
+	};
+};
+
+/** 저장소가 정한 파일과 경로만 넘긴다. 대상과 상태의 해석은 requests가 맡는다. */
+export type RequestFiles = {
+	requests: readonly LibraryFile[];
+	library: readonly LibraryFile[];
+	themes: readonly LibraryFile[];
+	decks: readonly LibraryFile[];
+	scenePaths: readonly string[];
+};
+export type RequestChange = { target: JsonValue; text: string } | { status: 'open' | 'doing' | 'done'; reply?: string };
+type RequestBody = { id: string; at: string; text: string; target: JsonValue; status: string; reply?: string };
+export type RequestRow = { file: string; deck: string | null; id: string | null; request: RequestBody | null; issues: SourceIssue[] };
+export type RequestPorts = {
+	path(deck: string | null, id: string): string | null;
+	location(path: string): { deck: string | null; id: string } | null;
+	read(workspace: string | null, files: RequestFiles): Promise<RequestRow[]>;
+	change(workspace: string | null, files: RequestFiles, file: string, patch: RequestChange): Promise<
+		{ ok: true; request: RequestBody; bytes: Uint8Array | null } | { ok: false; issues: SourceIssue[] }
+	>;
+	folder(workspace: string | null, root: string): Promise<{ requests: readonly LibraryFile[]; rows: RequestRow[] }>;
+	changed(target: { deck: string | null; id: string }): void;
+	workspaceChanged(name: string, target: { deck: string | null; id: string }): void;
+	workspaceListChanged(name: string): void;
 };

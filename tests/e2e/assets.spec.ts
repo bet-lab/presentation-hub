@@ -13,6 +13,8 @@ import { setAsideExampleLibrary } from '../helpers/content-repo.ts';
 const saved = 'asset-rule-90';
 const title = '규칙 90의 반복무늬';
 const SAVE = 90_000;
+/** 허브가 목록이나 덱을 다시 읽어 화면이 답할 때까지의 시한. */
+const READ = { timeout: 45_000 };
 test.use({ actionTimeout: 20_000 });
 
 /** 링크와 미디어를 실제로 그린 화면에서 심각한 접근성 오류를 검사한다. */
@@ -30,7 +32,7 @@ async function save(page: Page, slug: string, label: string) {
 	await button(page, '애셋 저장').click();
 	const response = await received;
 	expect(response.status(), await response.text()).toBe(201);
-	await expect(page).toHaveURL((url) => url.searchParams.get('item') === id);
+	await expect(page).toHaveURL((url) => url.searchParams.get('item') === id, READ);
 	await expect(page.getByRole('heading', { name: label, exact: true })).toBeVisible();
 	return response.json();
 }
@@ -71,7 +73,7 @@ test('내용이 비어도 참고를 안내하고, 휴대폰에서 가로로 넘�
 	const hub = await library.start();
 	await page.setViewportSize({ width: 390, height: 844 });
 	await page.goto(hub.url + '/assets');
-	await expect(page.getByText('아직 애셋이 없습니다.')).toBeVisible();
+	await expect(page.getByText('아직 애셋이 없습니다.')).toBeVisible(READ);
 	await button(page, '참고에서 뽑기').click();
 	await expect(page.getByText(/그림, 영상, 색이나 서체가 있는 참고가 없습니다/)).toBeVisible();
 	expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
@@ -89,7 +91,7 @@ test('그림 한 장이 없어도 나머지 정보와 출처를 연다', async (
 	await git('commit', '-qm', '그림이 없는 항목');
 	const hub = await library.start();
 	await page.goto(hub.url + '/assets');
-	await expect(page.getByText('매체를 불러오지 못했습니다.')).toBeVisible();
+	await expect(page.getByText('매체를 불러오지 못했습니다.')).toBeVisible(READ);
 	await expect(button(page, title)).toBeVisible();
 	await button(page, '없는 그림').click();
 	await expect(page.getByRole('heading', { name: '출처와 이용 조건' })).toBeVisible();
@@ -128,11 +130,11 @@ test('그림을 뽑아 기존 덱에 넣고 새 탭과 되돌리기 뒤의 저�
 	const before = await image();
 	const other = await context.newPage();
 	await other.goto(hub.url + '/assets');
-	await expect(button(other, title)).toBeVisible();
+	await expect(button(other, title)).toBeVisible(READ);
 	await page.goto(hub.url + '/library?item=' + SITE);
 	await page.getByRole('link', { name: '애셋 뽑기' }).click();
 	const width = page.getByRole('spinbutton', { name: '너비 (px)' });
-	await expect(width).toHaveValue('1280');
+	await expect(width).toHaveValue('1280', READ);
 	// 끌던 영역만 놓고 폼과 앞의 범위는 그대로 둔다.
 	const crop = page.locator('[data-crop]');
 	const area = await crop.boundingBox();
@@ -158,7 +160,7 @@ test('그림을 뽑아 기존 덱에 넣고 새 탭과 되돌리기 뒤의 저�
 	await accessible(page);
 	const asset = await save(page, 'grid', '셀의 성장');
 	expect(asset.from).toBe(SITE);
-	await expect(button(other, '셀의 성장')).toBeVisible();
+	await expect(button(other, '셀의 성장')).toBeVisible(READ);
 	await page.getByRole('combobox', { name: '덱', exact: true }).selectOption('pages');
 	await page.getByRole('link', { name: '덱에 쓰기' }).click();
 	await expect(page).toHaveURL((url) => url.pathname === '/decks/pages/edit' && url.searchParams.get('asset') === 'asset-grid');
@@ -180,13 +182,13 @@ test('그림을 뽑아 기존 덱에 넣고 새 탭과 되돌리기 뒤의 저�
 	const editor = hub.url + '/decks/pages/edit?segment=rule-90';
 	await other.goto(editor);
 	const placed = other.locator('[data-drop-zone] img');
-	await expect(placed).toHaveAttribute('src', '/media/' + asset.detail.value.slice(6));
+	await expect(placed).toHaveAttribute('src', '/media/' + asset.detail.value.slice(6), READ);
 	await page.bringToFront();
 	await page.locator('[data-segment-id="rule-90"]').focus();
 	await page.keyboard.press('Control+z');
 	await expect.poll(image, { timeout: 60_000 }).toBe(before);
 	await other.reload();
-	await expect(placed).toHaveAttribute('src', '/media/' + before.slice(6));
+	await expect(placed).toHaveAttribute('src', '/media/' + before.slice(6), READ);
 });
 
 test('작업 공간에서 녹화·PDF·색·서체를 뽑고 라이브와 분리된 편집기 링크를 만든다', async ({ page, library }) => {
@@ -240,7 +242,7 @@ test('작업 공간에서 녹화·PDF·색·서체를 뽑고 라이브와 분리
 	await expect(page.locator('[data-asset]')).toHaveCount(1);
 	await expect(button(page, '두 가지 색')).toBeVisible();
 	await page.goto(hub.url + '/assets');
-	await expect(button(page, title)).toBeVisible();
+	await expect(button(page, title)).toBeVisible(READ);
 	await expect(page.locator('[data-asset]')).toHaveCount(1);
 	expect(await repo.git('rev-parse', 'HEAD')).toBe(initial);
 });

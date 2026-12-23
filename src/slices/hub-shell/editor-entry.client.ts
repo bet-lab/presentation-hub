@@ -29,7 +29,7 @@ export function leavingEditor(dirty: boolean, navigation: {
 	return dirty && !navigation.willUnload && navigation.from?.url.pathname !== navigation.to?.url.pathname;
 }
 
-type Events = EventTarget & { readonly readyState: number; close(): void };
+export type Events = EventTarget & { readonly readyState: number; close(): void };
 type Watch = {
 	source: Events;
 	browser: EventTarget;

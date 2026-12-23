@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test, type Frame, type Page, type Route } from '@playwright/test';
+import { drawn } from '../helpers/hub-editing.ts';
 import { unlessNavigating } from '../helpers/navigating.ts';
 
 // 플레이어를 덮개 아래 넣은 시험용 페이지(/test-pages/embed). 공유 서버(예제 내용)의 demo 덱을 편다.
@@ -344,7 +345,7 @@ test('플레이어 파일이 바뀐 세대가 오면 iframe 을 다시 띄운다
 
 test('편집 무대를 누른 뒤 단축키 표를 닫으면 허브 덮개에 초점이 돌아온다', async ({ page }) => {
 	await page.goto('/decks/demo/edit');
-	await expect(stage(page)).toHaveAttribute('data-drawn-segment', 'board-rules');
+	await drawn(page, 'board-rules');
 	await clickStage(page);
 	const cover = page.locator('[data-editor-stage] [data-slot="covered-frame-cover"]');
 	await expect(cover).toBeFocused();

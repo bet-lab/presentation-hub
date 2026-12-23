@@ -424,6 +424,15 @@ const rejected = (errors: DeckIssueJson[]): ReadDeckResult => ({ ok: false, erro
  * 꼴을 본 뒤 장면 메타로 검사한다. 받은 글은 바꾸지 않으며, 돌려주는 덱은 지금 판이다.
  */
 export function readDeck(text: string, o: { id: string; scenes: SceneMetas; steps?: UpgradeSteps | undefined }): ReadDeckResult {
+	return checkShape(readDeckShape(text, o), o.scenes);
+}
+
+export function parseDeck(json: unknown, o: { id: string; scenes: SceneMetas; steps?: UpgradeSteps | undefined }): ReadDeckResult {
+	return checkShape(parseDeckShape(json, o), o.scenes);
+}
+
+/** 요청 대상을 읽을 때는 장면 코드를 실행하지 않고 판과 덱의 꼴, 폴더 id까지 확인한다. */
+export function readDeckShape(text: string, o: { id: string; steps?: UpgradeSteps | undefined }): ReadDeckResult {
 	let json: unknown;
 	try {
 		json = JSON.parse(text);
@@ -431,10 +440,10 @@ export function readDeck(text: string, o: { id: string; scenes: SceneMetas; step
 		const reason = error instanceof SyntaxError ? error.message : '';
 		return rejected([issue('deck-shape', [], `JSON 으로 읽을 수 없다. ${reason}`.trim())]);
 	}
-	return parseDeck(json, o);
+	return parseDeckShape(json, o);
 }
 
-export function parseDeck(json: unknown, o: { id: string; scenes: SceneMetas; steps?: UpgradeSteps | undefined }): ReadDeckResult {
+function parseDeckShape(json: unknown, o: { id: string; steps?: UpgradeSteps | undefined }): ReadDeckResult {
 	if (!isJsonObject(json)) return rejected([issue('deck-shape', [], '덱 파일은 JSON 객체 하나다')]);
 	const doc = DeckDocument.parse(json);
 	if (doc instanceof InvalidValue) return rejected([issue('deck-shape', ['v'], `판(v)은 0 이상의 정수다. 지금 판은 ${CURRENT} 이다`)]);
@@ -457,9 +466,14 @@ export function parseDeck(json: unknown, o: { id: string; scenes: SceneMetas; st
 		errors.push(issue('deck-shape', ['id'], `덱 id "${parsed.output.id}" 가 폴더 이름 "${o.id}" 와 다르다. 둘을 같게 둔다`));
 	}
 	if (!parsed.success || errors.length > 0) return rejected(errors);
-	const checked = checkDeck(deckOf(parsed.output), o.scenes);
+	return { ok: true, deck: parsed.output, warnings: [] };
+}
+
+function checkShape(shape: ReadDeckResult, scenes: SceneMetas): ReadDeckResult {
+	if (!shape.ok) return shape;
+	const checked = checkDeck(deckOf(shape.deck), scenes);
 	if (checked instanceof DeckRejected) return rejected(checked.errors.map(errorJson));
-	if (checked instanceof DeckAccepted) return { ok: true, deck: parsed.output, warnings: checked.warnings.map(warningJson) };
+	if (checked instanceof DeckAccepted) return { ok: true, deck: shape.deck, warnings: checked.warnings.map(warningJson) };
 	const unreachable: never = checked;
 	return unreachable;
 }

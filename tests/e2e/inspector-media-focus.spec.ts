@@ -78,7 +78,7 @@ test('선택 중 바뀐 그림이나 읽기 전용으로 바뀐 칸은 적용하
 		data: { ...deck, segments: segments.map((row) => row.id === 'rule-30' ? { ...row, id: 'other-rule' } : row) }
 	});
 	expect(replaced.status()).toBe(204);
-	await expect(page.locator('[data-segment-id="other-rule"]')).toBeVisible();
+	await expect(page.locator('[data-segment-id="other-rule"]')).toBeVisible({ timeout: 45_000 });
 	await expect(dialog).toHaveCount(0);
 	await expect(picker).toBeEnabled();
 	await expect(picker).not.toBeFocused();

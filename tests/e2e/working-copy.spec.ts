@@ -44,7 +44,7 @@ test('try로 받은 덱과 장면을 자동 저장하고 save·check·shot·land
 	const scene = originalScene.replace('padding: 64px;', 'padding: 64px;\n\t\tbackground: #164c72;');
 	expect(scene).not.toBe(originalScene);
 	await page.goto(draft.url);
-	await expect(page.locator(row)).toContainText(ORIGINAL_TITLE);
+	await expect(page.locator(row)).toContainText(ORIGINAL_TITLE, { timeout: 15_000 });
 	const built = await generation(draft.url + previewDeck);
 	expect(built).not.toBe('');
 

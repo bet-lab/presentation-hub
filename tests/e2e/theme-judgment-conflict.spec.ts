@@ -94,7 +94,8 @@ test('412 뒤 판정부터 저장하고 다른 창의 은퇴와 메모를 살린
 });
 
 test('반전 204와 확인 사이에 다시 뒤집혀도 초안을 놓지 않고 까닭만 따로 저장한다', async ({ page, context, library }) => {
-	test.setTimeout(180_000);
+	// 라이브 저장이 다섯 번 든다. CI의 WebKit에서 174초까지 걸렸다
+	test.setTimeout(240_000);
 	const hub = await library.start();
 	const other = await context.newPage();
 	const { git } = library.repo;

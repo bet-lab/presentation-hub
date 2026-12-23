@@ -15,3 +15,4 @@ export {
 } from './preview.client.ts';
 export type { EditorProps, EditorPosition, EditorCommand } from './editor.client.ts';
 export { default as Editor } from './Editor.svelte';
+export { provideEditorPins } from './editor-pins.svelte.ts';

@@ -10,7 +10,7 @@
 		sameLayout, sameSelection, splitAt, timelinePosition, timingWritable
 	} from './timeline-controls.client.ts';
 
-	let { view, actions }: EditorPart = $props();
+	let { view, actions, scrubbing = $bindable(false) }: EditorPart & { scrubbing?: boolean } = $props();
 
 	/** index가 없는 조작은 아래 진행도 막대, 포인터가 없는 조작은 키보드로 집은 손잡이다. */
 	type Grab = {
@@ -233,7 +233,8 @@
 	$effect(() => {
 		if (grab && (!sameLayout(grab.start, view) || width !== grab.size)) cancel();
 	});
-	onDestroy(cancel);
+	$effect(() => { scrubbing = grab !== null; });
+	onDestroy(() => { cancel(); scrubbing = false; });
 </script>
 
 <svelte:window onpointermove={drag} onpointerup={end} onpointercancel={lost} onkeydown={escape} onblur={cancel} />

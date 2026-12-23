@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { BASELINE_PLATFORM, BASELINE_SHOTS } from '../helpers/baseline.ts';
 import { assetGrid, editorPictures, firstEditorScene } from '../helpers/hub-editing.ts';
 import { hydrated, hydratedNarrow } from '../helpers/hub-screen.ts';
 import { button, DECK, detail, loaded, tabKey, tabTo, tile, TITLE } from '../helpers/library-e2e.ts';
@@ -54,17 +55,6 @@ async function recordKeys(page: Page): Promise<() => Promise<{ key: string; prev
 			return Array.isArray(value) ? value.splice(0) : [];
 		});
 }
-
-/** 저장해 둔 기준 이미지를 만든 플랫폼. 프로젝트마다 하나다(발표 화면의 기준 이미지와 같다) */
-const BASELINE_PLATFORM: Record<string, string> = { chrome: 'linux', webkit: 'darwin' };
-
-/** 허브 화면의 기준 이미지를 찍는 창의 크기와 밝기. 이름은 기준 이미지 파일 이름의 뒷부분이다 */
-const BASELINE_SHOTS = [
-	{ name: '1440-light', viewport: WIDE, colorScheme: 'light' },
-	{ name: '1440-dark', viewport: WIDE, colorScheme: 'dark' },
-	{ name: '1100-light', viewport: { width: 1100, height: 800 }, colorScheme: 'light' },
-	{ name: '1920-light', viewport: { width: 1920, height: 1080 }, colorScheme: 'light' }
-] as const;
 
 /** 덱 목록 화면에서 그림 자리가 화면에 보이는 카드의 상태(data-picture). 위에 붙은 조작부 줄에 가린 부분은 보이지 않는 것으로 친다 */
 const visiblePictures = (page: Page): Promise<string[]> =>

@@ -3,7 +3,8 @@ import { readHead } from './checkout.server.ts';
 import { readExperiment } from './land-merge.server.ts';
 import { landCommit, type LandPorts, type LandReport } from './land.server.ts';
 import { readTransferFiles } from './committed-files.server.ts';
-import type { MediaFile } from './ports.ts';
+import type { MediaFile, RequestPorts } from './ports.ts';
+import { introducedRequestIssues, issueLine } from './request-history.server.ts';
 import { bindSync, experimentName, tracking, type SharedRef, type SyncSite, type SyncTarget } from './sync-refs.server.ts';
 import { connect } from './sync-remote.server.ts';
 import { ObjectName } from './write.values.ts';
@@ -12,6 +13,7 @@ export { listShared, type SharedRef, type SyncTarget } from './sync-refs.server.
 
 export type SyncObject = { sha256: string; size: number; type: string };
 export type SyncMedia = {
+	readRequests?: RequestPorts['read'];
 	plan: (files: readonly MediaFile[], library: readonly MediaFile[], decks: readonly MediaFile[], themes: readonly MediaFile[]) => SyncObject[];
 	download: (objects: readonly SyncObject[]) => Promise<void>;
 	upload: (objects: readonly SyncObject[]) => Promise<void>;
@@ -29,7 +31,7 @@ export type SyncPorts<C extends { commit: string }> = {
 export type SyncReport = {
 	state: 'disabled' | 'synced' | 'stopped' | 'unpublished';
 	stage: 'disabled' | 'fetch' | 'download' | 'land' | 'conflict' | 'upload' | 'push' | 'share' | 'open' | 'delete' | 'done';
-	problem: LandReport['problem'] | 'fetch' | 'metadata' | 'offline' | 'transfer' | 'experiment' | 'changed' | 'push' | 'unknown' | 'ahead';
+	problem: LandReport['problem'] | 'fetch' | 'metadata' | 'requests' | 'offline' | 'transfer' | 'experiment' | 'changed' | 'push' | 'unknown' | 'ahead';
 	retry: 'none' | 'next' | 'manual' | 'land' | 'recover';
 	head: string | null;
 	remote: string | null;
@@ -53,14 +55,33 @@ function done(at: Observed): SyncReport {
 	return { ...at, state: 'synced', stage: 'done', problem: null, retry: 'none' };
 }
 
+const liveHead = async (site: SyncSite) => (await readHead(site)).text;
+
+/** base는 이 커밋을 받을 쪽이 이미 가진 판이다. 요청을 읽을 줄 모르는 조립에서는 요청이 있는 커밋을 옮기지 않는다. */
+async function blockedRequests(
+	site: SyncSite, { readRequests }: SyncMedia, files: Awaited<ReturnType<typeof readTransferFiles>>, commit: string, base: string | null
+) {
+	if (!files.requests.length) return [];
+	if (!readRequests) return files.requests.map(({ path }) => path);
+	const rows = await readRequests(null, files);
+	const issues = await introducedRequestIssues(files.requests, rows, readRequests, async () => ({ site, commit, base }));
+	return issues.map(issueLine);
+}
+
 /** 등록된 원본과 모든 정책 판의 파생본을 같은 커밋에서 읽는다. 작업 트리나 예제 폴더로 대체하지 않는다. */
 async function transfer(
-	site: SyncSite, media: SyncMedia, direction: 'download' | 'upload', commit: string, at: Observed
+	site: SyncSite, media: SyncMedia, direction: 'download' | 'upload', commit: string, at: Observed, base: string | null
 ): Promise<SyncReport | null> {
 	const retry = direction === 'upload' && !at.experiment ? 'next' : 'manual';
 	let objects;
 	try {
 		const files = await readTransferFiles(site, commit);
+		const blocked = await blockedRequests(site, media, files, commit, base);
+		if (blocked.length) {
+			// 보고서에는 정한 코드만 싣는다. 어느 요청이 왜 막혔는지는 서버 로그로 확인한다.
+			console.error('대상을 확인하지 못한 요청이 있어 동기화를 멈췄습니다.', blocked.join(', '));
+			return stop(at, direction, 'requests', retry);
+		}
 		objects = media.plan(files.media, files.library, files.decks, files.themes);
 	} catch {
 		return stop(at, direction, 'metadata', retry);
@@ -78,7 +99,8 @@ async function transfer(
 async function upload(
 	site: SyncSite, git: Connection, media: SyncMedia, at: Observed & { head: string }
 ): Promise<SyncReport> {
-	const problem = await transfer(site, media, 'upload', at.head, at);
+	// 공유한 실험을 나중에 받을 쪽은 라이브다. main은 원격이 이미 가진 판과 견준다.
+	const problem = await transfer(site, media, 'upload', at.head, at, at.experiment ? await liveHead(site) : at.remote);
 	if (problem) return problem;
 	const name = at.experiment ?? 'main';
 	const retry = at.experiment ? 'manual' : 'next';
@@ -106,7 +128,7 @@ async function synchronize<C extends { commit: string }>(
 	} catch {
 		return stop(at, 'fetch', 'fetch');
 	}
-	const problem = await transfer(site, ports.media, 'download', at.remote, at);
+	const problem = await transfer(site, ports.media, 'download', at.remote, at, at.head);
 	if (problem) return problem;
 	let report: LandReport;
 	try {
@@ -182,7 +204,7 @@ export async function openShared(
 		const local = await readExperiment(site.root, name);
 		const install = local === null ? create : resume;
 		if (at.remote !== commit || !install) return stop(at, 'open', 'changed');
-		const problem = await transfer(site, media, 'download', commit, at);
+		const problem = await transfer(site, media, 'download', commit, at, await liveHead(site));
 		if (problem) return problem;
 		if ((await tracking(site)).get(name) !== commit || await readExperiment(site.root, name) !== local) {
 			return stop(at, 'open', 'changed');

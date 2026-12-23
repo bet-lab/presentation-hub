@@ -7,6 +7,7 @@ import { createEditorSession, type EditorSnapshot } from './editor-session.clien
 
 type Controls = {
 	root(): HTMLElement | undefined;
+	locked(): boolean;
 	focus(id: string | null): void;
 	insert(): void;
 	addBeat(): void;
@@ -19,6 +20,14 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 	let lost = $state.raw<{ label: string; text: string }[]>([]);
 	let offline = $state(false);
 	let dirty = false;
+	let pinDraft = false;
+	/** 칸을 떠나지 않은 글과 쓰던 핀도 아직 저장되지 않았다. */
+	function updateDirty() {
+		const changed = pinDraft || !!snapshot && (snapshot.save.pending > 0 || snapshot.drafting);
+		if (dirty === changed) return;
+		dirty = changed;
+		read().ondirty?.(dirty);
+	}
 	let disposed = false;
 	const initial = read();
 	let decks = initial.decks;
@@ -44,17 +53,12 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 			if (disposed) return;
 			if (state.view?.revision !== snapshot?.view?.revision) notice = '';
 			snapshot = state;
-			// 칸을 떠나지 않은 글도 아직 저장되지 않았다.
-			const changed = state.save.pending > 0 || state.drafting;
-			if (dirty !== changed) {
-				dirty = changed;
-				read().ondirty?.(dirty);
-			}
+			updateDirty();
 		}
 	});
 
 	function run(name: EditorCommand) {
-		if (disposed || !snapshot?.view) return;
+		if (disposed || !snapshot?.view || (name !== 'save' && controls.locked())) return;
 		if (name === 'undo' || name === 'redo') {
 			session.step(name, !!document.activeElement?.closest('[data-editor-list]'));
 		} else if (name === 'save') {
@@ -96,7 +100,7 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 
 	$effect(() => {
 		const root = controls.root();
-		if (root) return bindEditorKeys(root, session, run);
+		if (root) return bindEditorKeys(root, session, run, controls.locked);
 	});
 
 	$effect(() => {
@@ -164,6 +168,7 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 
 	return {
 		session, run,
+		pinDirty(value: boolean) { pinDraft = value; updateDirty(); },
 		get snapshot() { return snapshot; },
 		get offline() { return offline; },
 		get notice() { return notice; },

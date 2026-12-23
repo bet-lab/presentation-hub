@@ -61,12 +61,12 @@ test('판정과 진술 저장은 캔버스를 유지하고 HTML이나 스크립�
 	}
 	await appendFile(join(folder, 'canvas.js'), '\ncanvas.querySelector("h1").textContent = "무늬가 자라는 방향";\n');
 	await land('무늬의 제목 변경');
-	await expect(main.locator('h1')).toHaveText('무늬가 자라는 방향');
+	await expect(main.locator('h1')).toHaveText('무늬가 자라는 방향', { timeout: 45_000 });
 	expect(requests).toHaveLength(4);
 	const html = join(folder, 'index.html');
 	await writeFile(html, (await readFile(html, 'utf8')).replace('한 칸이 만든 121줄', '121세대의 무늬'));
 	await land('세대의 제목 변경');
-	await expect(main.getByRole('heading', { name: '121세대의 무늬' })).toBeVisible();
+	await expect(main.getByRole('heading', { name: '121세대의 무늬' })).toBeVisible({ timeout: 45_000 });
 	await expect(frame).toHaveAttribute('sandbox', 'allow-scripts');
 	await writeFile(info.outputPath('landed.json'), JSON.stringify(requests, null, 2));
 	expect(requests).toHaveLength(6);

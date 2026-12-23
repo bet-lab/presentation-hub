@@ -3,7 +3,9 @@ import { join } from 'node:path';
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
 import * as git from '../../src/platform/git.server.ts';
 import { bindCheckout } from '../../src/slices/content-landing/checkout.server.ts';
-import { readLibraryFiles, readTransferFiles } from '../../src/slices/content-landing/committed-files.server.ts';
+import {
+	readCatalogFiles, readLibraryFiles, readTransferFiles
+} from '../../src/slices/content-landing/committed-files.server.ts';
 import { tempDir } from '../helpers/build.ts';
 
 afterEach(() => { vi.restoreAllMocks(); });
@@ -77,6 +79,41 @@ it('여러 테마의 메타만 묶어 읽고 자산도 원래 경로 순서와 �
 		['themes/b/font.woff2', '100755', Buffer.alloc(0)],
 		['themes/b/theme.json', '100644', meta]
 	]);
+});
+
+it('요청 폴더에 커밋된 .DS_Store와 .gitkeep은 요청으로 읽지 않고, 다른 숨김 파일과 아래 폴더의 것은 그대로 돌려준다', async () => {
+	const { site, store, commit } = await fixture();
+	const oid = await store(Buffer.from('{}'));
+	const extras = ['decks/a/requests', 'library/requests'].flatMap((folder) => [folder + '/.DS_Store', folder + '/.gitkeep']);
+	const files = [
+		'decks/a/requests/.other', 'decks/a/requests/deep/.DS_Store', 'decks/a/requests/deep/.gitkeep', 'library/requests/x.json'
+	];
+	const head = await commit([...extras, ...files].map((path) => ({ path, oid })));
+	for (const scope of ['all', 'requests'] as const) {
+		expect((await readTransferFiles(site, head, scope)).requests.map(({ path }) => path)).toEqual(files);
+	}
+});
+
+it('커밋의 library/inbox 폴더는 목록·전송·요청 어느 쪽에서도 읽지 않고, 그 이름의 파일은 그대로 돌려준다', async () => {
+	const { site, store, commit, run } = await fixture();
+	const oid = await store(Buffer.from('{}'));
+	const inbox = await store(Buffer.from('흡수하기 전의 자료'));
+	const files = ['library/inboxes/a.json', 'library/items/inbox/a.json', 'library/items/site-a.json'];
+	/** 어느 읽기로도 같은 목록이 나와야 한다. */
+	async function expectPaths(head: string, expected: string[]) {
+		const results = [await readLibraryFiles(site, head), (await readCatalogFiles(site, head)).library];
+		for (const scope of ['all', 'library', 'requests'] as const) results.push((await readTransferFiles(site, head, scope)).library);
+		for (const result of results) expect(result.map(({ path }) => path)).toEqual(expected);
+	}
+	const head = await commit([
+		{ path: 'library/inbox/README.md', oid: inbox }, { path: 'library/inbox/decks/deck-a.json', oid: inbox },
+		...files.map((path) => ({ path, oid }))
+	]);
+	const read = vi.spyOn(git, 'gitBytes');
+	await expectPaths(head, files);
+	expect(read.mock.calls.filter(([, args, options]) => args[0] === 'cat-file' && (args.join(' ') + options?.input).includes(inbox))).toEqual([]);
+	await run('rm', '-r', '-q', '--cached', 'library/inbox');
+	await expectPaths(await commit([{ path: 'library/inbox', oid }]), ['library/inbox', ...files]);
 });
 
 it('전송할 단일 객체는 64 MiB까지 읽고 한 바이트라도 넘으면 거절한다', async () => {

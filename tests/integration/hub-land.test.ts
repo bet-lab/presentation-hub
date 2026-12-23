@@ -178,7 +178,7 @@ it('판·출처·닫힌 요청과 실제 작업 사본의 저장소 및 커밋�
 		expect(await res.json()).toMatchObject({ state: 'rejected', code });
 	}
 	await hub.close();
-	expect(await cli(hub, draft)).toMatchObject({ code: 1, output: expect.stringContaining('서버가 켜져') });
+	expect(await cli(hub, draft)).toMatchObject({ code: 1, output: expect.stringContaining('허브 서버를 켜고') });
 	expect(await head()).toBe(initial);
 });
 

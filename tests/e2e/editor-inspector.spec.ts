@@ -2,9 +2,11 @@
 import { expect, type Page } from '@playwright/test';
 import { copyFile, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { HUB } from '../helpers/build.ts';
 import { PNG } from 'pngjs';
+import { repaintInPage } from '../../src/platform/capture-browser.server.ts';
+import { HUB } from '../helpers/build.ts';
 import { button, select, stage, test } from '../helpers/editor-controls.ts';
+import { pixelChange } from '../helpers/png.ts';
 
 test.use({ viewport: { width: 1440, height: 900 }, video: 'on', actionTimeout: 10_000 });
 test.setTimeout(150_000);
@@ -88,11 +90,18 @@ test('구간 노트와 멈춤점 노트는 같은 묶음의 다른 구간을 바
 	}
 });
 
-/** 전환 중간 시각을 플레이어가 실제 그린 뒤 합성된 화면을 읽는다. */
+/**
+ * 전환 중간 시각을 플레이어가 실제 그린 뒤 합성된 화면을 읽는다. 지나온 시각에 따라 글자의 가장자리가 한 단계 달리 합성되므로
+ * 다시 그리게 한다. 낡은 그림을 보이는 결함까지 걷지 않도록 다시 그리기 전후의 밝기 차이에는 상한을 둔다.
+ */
 async function transitionImage(page: Page, opacity: string) {
 	const player = page.locator('[data-editor-stage] iframe');
 	await expect(player.contentFrame().locator('.ph-stage:not([inert])')).toHaveCSS('opacity', opacity);
-	return PNG.sync.read(await player.screenshot()).data;
+	const before = await player.screenshot();
+	await player.contentFrame().locator('body').evaluate(repaintInPage);
+	const image = await player.screenshot();
+	expect(pixelChange(before, image).channel).toBeLessThanOrEqual(4);
+	return PNG.sync.read(image).data;
 }
 
 test('전환 훑기를 되감은 그림은 같고 종류와 시간을 함께 적용하면 한 번 저장한다', async ({ page, controls }) => {

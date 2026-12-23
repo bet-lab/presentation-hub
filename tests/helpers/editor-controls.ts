@@ -7,6 +7,7 @@ import { sha256 } from './media-add.ts';
 import type { DeckJson, SaveOperation } from '../../src/slices/deck-editing/index.ts';
 import type { ContentRepo } from './content-repo.ts';
 import { putDeck } from './decks.ts';
+import { drawn } from './hub-editing.ts';
 import type { Hub } from './hub.ts';
 
 const file = 'decks/demo/deck.json';
@@ -19,7 +20,7 @@ export { button };
 /** 선택 표시와 플레이어가 응답한 구간을 함께 기다린다. */
 export async function select(page: Page, id: string) {
 	await page.locator('[data-segment-id="' + id + '"]').click();
-	await expect(page.locator('[data-editor-stage] iframe')).toHaveAttribute('data-drawn-segment', id, wait);
+	await drawn(page, id);
 }
 
 /** 새 창의 GET, 원래 창의 PUT과 실제 Git 바이트를 별개로 읽는다. */
@@ -59,7 +60,7 @@ class Controls {
 		expect(got.status(), this.hub?.output()).toBe(200);
 		expect(got.headers().etag).toBe(JSON.stringify(sha256(Buffer.from(expected))));
 		await expect(tab.locator('[data-save-status]')).toHaveText('저장됨', wait);
-		await expect(tab.locator('[data-editor-stage] iframe')).toHaveAttribute('data-drawn-segment', /.+/, wait);
+		await drawn(tab, /.+/);
 		await expect(button(tab, '되돌리기')).toBeDisabled();
 	}
 

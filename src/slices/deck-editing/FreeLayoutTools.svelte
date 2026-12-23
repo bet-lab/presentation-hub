@@ -8,7 +8,9 @@
 	import { bindLayoutTools, drawing } from './free-layout-input.client.ts';
 	import type { Rect } from './free-layout.wire.ts';
 
-	let { view, actions, frame, picked = $bindable() }: EditorPart & { frame: HTMLIFrameElement; picked: BoxPick | null } = $props();
+	let { view, actions, frame, blocked, picked = $bindable(), busy = $bindable(false) }: EditorPart & {
+		frame: HTMLIFrameElement; blocked: boolean; picked: BoxPick | null; busy?: boolean;
+	} = $props();
 	let controls = $state.raw<ReturnType<typeof bindLayoutTools>>(null);
 	let selection = $state.raw<{ pick: number | null; rect: Rect | null; grid: boolean }>({ pick: null, rect: null, grid: false });
 	const result = $derived(drawing(view));
@@ -21,14 +23,14 @@
 	$effect(() => {
 		const element = frame;
 		const commands = actions;
-		const binding = untrack(() => bindLayoutTools(element, commands, (next) => {
+		const binding = blocked ? null : untrack(() => bindLayoutTools(element, commands, (next) => {
 			const { segment } = next;
 			// 무대에서 고른 상자가 바뀔 때만 속성 목록에 알린다. 선택을 푼 것은 목록을 옮기지 않는다.
 			if (segment && next.pick !== null && next.pick !== selection.pick) picked = { segment, index: next.pick, by: 'stage' };
 			selection = next;
-		}));
+		}, (value) => busy = value));
 		controls = binding;
-		return () => binding?.dispose();
+		return () => { binding?.dispose(); busy = false; };
 	});
 	$effect(() => {
 		const next = view, binding = controls;

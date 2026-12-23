@@ -6,13 +6,14 @@
 /** 페이지 id. 사이드바의 아이콘과 페이지별 단축키 표가 이 이름으로 잇는다 */
 export class PageId {
 	declare private readonly nominal: void;
-	private constructor(readonly name: 'decks' | 'scenes' | 'themes' | 'library' | 'assets') {}
+	private constructor(readonly name: 'decks' | 'scenes' | 'themes' | 'library' | 'assets' | 'requests') {}
 
 	static readonly DECKS = new PageId('decks');
 	static readonly SCENES = new PageId('scenes');
 	static readonly LIBRARY = new PageId('library');
 	static readonly ASSETS = new PageId('assets');
 	static readonly THEMES = new PageId('themes');
+	static readonly REQUESTS = new PageId('requests');
 }
 
 /** 지금 경로 이름이 route 이거나 그 아래인지 */
@@ -21,25 +22,27 @@ const under = (routeId: string, route: string): boolean => routeId === route || 
 /** 라이브 화면의 경로 이름(SvelteKit 의 route id). 화면 파일이 이것을 resolve() 에 넣어 링크를 짓는다 */
 export class LiveRoute {
 	declare private readonly nominal: void;
-	private constructor(readonly id: '/(hub)/(live)/decks' | '/(hub)/(live)/scenes' | '/(hub)/(live)/themes' | '/(hub)/(live)/library' | '/(hub)/(live)/assets') {}
+	private constructor(readonly id: '/(hub)/(live)/decks' | '/(hub)/(live)/scenes' | '/(hub)/(live)/themes' | '/(hub)/(live)/library' | '/(hub)/(live)/assets' | '/(hub)/(live)/requests') {}
 
 	static readonly DECKS = new LiveRoute('/(hub)/(live)/decks');
 	static readonly SCENES = new LiveRoute('/(hub)/(live)/scenes');
 	static readonly LIBRARY = new LiveRoute('/(hub)/(live)/library');
 	static readonly ASSETS = new LiveRoute('/(hub)/(live)/assets');
 	static readonly THEMES = new LiveRoute('/(hub)/(live)/themes');
+	static readonly REQUESTS = new LiveRoute('/(hub)/(live)/requests');
 }
 
 /** 작업 공간 화면의 경로 이름. 화면 파일이 이것과 작업 공간의 이름(매개변수 name)을 resolve() 에 넣어 링크를 짓는다 */
 export class WorkspaceRoute {
 	declare private readonly nominal: void;
-	private constructor(readonly id: '/(hub)/w/[name]/decks' | '/(hub)/w/[name]/scenes' | '/(hub)/w/[name]/themes' | '/(hub)/w/[name]/library' | '/(hub)/w/[name]/assets') {}
+	private constructor(readonly id: '/(hub)/w/[name]/decks' | '/(hub)/w/[name]/scenes' | '/(hub)/w/[name]/themes' | '/(hub)/w/[name]/library' | '/(hub)/w/[name]/assets' | '/(hub)/w/[name]/requests') {}
 
 	static readonly DECKS = new WorkspaceRoute('/(hub)/w/[name]/decks');
 	static readonly SCENES = new WorkspaceRoute('/(hub)/w/[name]/scenes');
 	static readonly LIBRARY = new WorkspaceRoute('/(hub)/w/[name]/library');
 	static readonly ASSETS = new WorkspaceRoute('/(hub)/w/[name]/assets');
 	static readonly THEMES = new WorkspaceRoute('/(hub)/w/[name]/themes');
+	static readonly REQUESTS = new WorkspaceRoute('/(hub)/w/[name]/requests');
 }
 
 /** 페이지의 경로 이름 둘. 라이브 화면의 것과 작업 공간 화면의 것이다 */
@@ -55,6 +58,7 @@ export class PageRoute {
 	static readonly LIBRARY = new PageRoute(LiveRoute.LIBRARY, WorkspaceRoute.LIBRARY);
 	static readonly ASSETS = new PageRoute(LiveRoute.ASSETS, WorkspaceRoute.ASSETS);
 	static readonly THEMES = new PageRoute(LiveRoute.THEMES, WorkspaceRoute.THEMES);
+	static readonly REQUESTS = new PageRoute(LiveRoute.REQUESTS, WorkspaceRoute.REQUESTS);
 
 	/** 지금 경로 이름이 이 페이지(라이브나 작업 공간)이거나 그 아래인지. 경로 이름이 없으면(맞는 라우트가 없는 오류 화면) 아니다 */
 	holds(routeId: string | null): boolean {
@@ -77,8 +81,9 @@ export const SCENES = new HubPage(PageId.SCENES, '장면', PageRoute.SCENES);
 export const LIBRARY = new HubPage(PageId.LIBRARY, '참고', PageRoute.LIBRARY);
 export const ASSETS = new HubPage(PageId.ASSETS, '애셋', PageRoute.ASSETS);
 export const THEMES = new HubPage(PageId.THEMES, '테마', PageRoute.THEMES);
+export const REQUESTS = new HubPage(PageId.REQUESTS, '요청', PageRoute.REQUESTS);
 
-export const PAGES: readonly HubPage[] = [DECKS, SCENES, LIBRARY, ASSETS, THEMES];
+export const PAGES: readonly HubPage[] = [DECKS, SCENES, LIBRARY, ASSETS, THEMES, REQUESTS];
 
 /** 경로 이름이 가리키는 페이지. 목록에 없으면 null 이다 */
 export const pageAt = (routeId: string | null): HubPage | null => PAGES.find((page) => page.route.holds(routeId)) ?? null;

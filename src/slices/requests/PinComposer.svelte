@@ -1,0 +1,369 @@
+<script lang="ts">
+	import { onMount, tick, untrack, type Snippet } from 'svelte';
+	import { resolve } from '$app/paths';
+	import { Button, buttonVariants } from '$hub-ui/ui/button/index.ts';
+	import * as Menu from '$hub-ui/ui/dropdown-menu/index.ts';
+	import * as Dialog from '$hub-ui/ui/dialog/index.ts';
+	import { Textarea } from '$hub-ui/ui/textarea/index.ts';
+	import { createRequestClient, type KeepDrafts, type OpenEvents, type RequestClient, type RequestState } from './request.client.ts';
+	import {
+		atPin, pinBlock, pinIssue, pinLabel, pinLock, positionOfPin, stopOf,
+		type PinView, type Position, type PinTarget, type Region, type Saving
+	} from './pin.client.ts';
+	import PinOverlay from './PinOverlay.svelte';
+
+	let { view, address, keepDrafts, openEvents, save, offline, busy, select, flush, dirty, children }: {
+		view: PinView;
+		address: {
+			get(name: string): string | null;
+			set(name: string, value: string | null, options: { shallow: boolean }): Promise<void>;
+		};
+		keepDrafts: KeepDrafts;
+		openEvents: OpenEvents;
+		save: Saving;
+		offline: boolean;
+		busy: boolean;
+		select(position: Position): void;
+		flush(): Promise<void>;
+		dirty(value: boolean): void;
+		children: Snippet<[{
+			active: boolean; expanded: boolean; side: Snippet; tools: Snippet; overlay: Snippet<[HTMLIFrameElement | null]>;
+		}]>;
+	} = $props();
+
+	// 편집기와 같은 수명이다. URL에서 선택만 바뀌거나 답을 받아도 초안과 이력은 그대로 둔다.
+	const workspace = $derived(view.workspace ?? null);
+	const deck = $derived(view.deck.id);
+	let listing = $state.raw<RequestState>();
+	let client: RequestClient | undefined;
+	onMount(() => {
+		client = createRequestClient({ workspace, openEvents, publish: (next) => listing = next });
+		client.start();
+		return () => {
+			client?.dispose();
+			client = undefined;
+		};
+	});
+	// 쓰던 핀은 dirty로 알려 편집기가 묻는다.
+	untrack(() => keepDrafts)({
+		// 커밋과 겹쳐 실패한 조회도 잠긴 것으로 온다. 풀려도 알림이 없으므로 풀릴 때까지 확인한다.
+		get held() { return listing?.held === true; },
+		drafting: false,
+		refresh: async () => client?.refresh()
+	});
+
+	const id = $derived(address.get('request'));
+	const rows = $derived(listing?.requests.filter((row) => row.workspace === workspace && row.deck === deck) ?? []);
+	const row = $derived(id === null ? undefined : rows.find((item) => item.id === id));
+	const saved = $derived(row?.request);
+	const issue = $derived(row?.issues[0]?.message ?? (saved ? pinIssue(view, saved.target) : null));
+	const position = $derived(saved && !issue ? positionOfPin(view, saved.target) : null);
+	const here = $derived(saved && !issue && atPin(view, saved.target));
+	const segment = $derived(view.segment);
+	const stop = $derived(stopOf(view));
+	const result = $derived(view.preview?.result);
+	const picture = $derived(!busy && stop && result && result.generation === view.generation.id &&
+		stop.segment === result.segment && result.progress === stop.at ? result : null);
+	const writable = $derived(!!listing?.writable && save.writable);
+	const lock = $derived(pinLock(listing, save));
+	const stageAllowed = $derived(!busy && writable && !!segment);
+	let target = $state.raw<PinTarget | null>(null);
+	let selecting = $state(false);
+	let text = $state('');
+	let composing = $state(false);
+	let failure = $state('');
+	let sending = $state<'waiting' | 'posting' | null>(null);
+	let uncertain = $state(false);
+	let dialog = $state(false);
+	let entry = $state<HTMLButtonElement | null>(null);
+	let trigger = $state<HTMLButtonElement | null>(null);
+	let field = $state<HTMLTextAreaElement | null>(null);
+	let details = $state<HTMLElement>();
+	let opened: string | null = null;
+	let area = $state(false);
+	/** 쓰던 요청의 영역을 다시 잡기 전의 값이다. 조정을 취소하면 글을 둔 채 이 영역으로 돌아간다. */
+	let before = $state.raw<Region | null>(null);
+
+	const active = $derived(target !== null);
+	const writing = $derived(active && !selecting);
+	const draftIssue = $derived(target && pinIssue(view, target));
+	const region = $derived.by(() => {
+		if (target) return 'segment' in target && !draftIssue && atPin(view, target) ? target.region : null;
+		return here && saved && 'segment' in saved.target ? saved.target.region : null;
+	});
+	const block = $derived(pinBlock(lock, save, offline,
+		draftIssue ?? (target && 'segment' in target && target.region && !region ? '선택한 자리로 돌아가 주세요.' : null)));
+
+	$effect(() => { dirty(!!text || sending !== null); });
+
+	// 주소를 처음 열었을 때만 이동한다. SSE로 답이 도착해도 사용자가 고른 다른 자리를 빼앗지 않는다.
+	$effect(() => {
+		if (active || busy || !listing || listing.loading || listing.error || opened === id) return;
+		opened = id;
+		if (id === null) return;
+		const next = position;
+		untrack(() => {
+			if (next && !here) select(next);
+			void tick().then(() => {
+				if (details?.parentElement) details.parentElement.scrollTop = 0;
+			});
+		});
+	});
+
+	function show(next: string | null) {
+		void address.set('request', next, { shallow: true });
+	}
+
+	function begin(next: PinTarget) {
+		if (!stageAllowed || active) return;
+		area = 'segment' in next && !!next.region;
+		selecting = area;
+		target = next;
+		if (!area) focusField();
+	}
+
+	function beginArea() {
+		if (!picture || !stop) return;
+		const previous = here && saved && 'segment' in saved.target ? saved.target.region : null;
+		const box = previous ?? { x: 314, y: 188, w: 540, h: 254 };
+		begin({ segment: stop.segment, ...(stop.beat !== undefined && { beat: stop.beat }), region: box });
+	}
+
+	function change(box: Region) {
+		if (target && 'segment' in target) target = { ...target, region: box };
+	}
+
+	function focusField() {
+		void tick().then(() => {
+			const panel = field?.closest('[data-editor-details]');
+			if (panel) panel.scrollTop = 0;
+			field?.focus();
+		});
+	}
+
+	function adjustArea() {
+		before = region ?? null;
+		selecting = true;
+	}
+
+	function endSelection() {
+		selecting = false;
+		before = null;
+		focusField();
+	}
+
+	function complete() {
+		if (region && picture && selecting) endSelection();
+	}
+
+	function clear() {
+		dialog = false;
+		text = failure = '';
+		uncertain = composing = selecting = false;
+		before = null;
+		sending = null;
+		target = null;
+		void tick().then(() => {
+			const origin = area && entry && !entry.disabled ? entry : trigger;
+			origin?.focus({ preventScroll: true });
+		});
+	}
+
+	function cancel() {
+		if (sending === 'posting') return;
+		sending = null;
+		if (selecting && before) {
+			change(before);
+			endSelection();
+		} else if (text) dialog = true;
+		else clear();
+	}
+
+	function submit() {
+		if (!target || !client || !writing || !text.trim() || composing || sending || block || uncertain) return;
+		failure = '';
+		sending = 'waiting';
+		if (!view.savedTag) void flush();
+	}
+
+	// flush가 먼저 돌아와도 이미 실행 중인 PUT·재조회가 끝나 savedTag가 생기기 전에는 보내지 않는다.
+	$effect(() => {
+		if (sending !== 'waiting' || !target || !client) return;
+		if (block && !block.waits) {
+			sending = null;
+			failure = '요청을 보내지 않았습니다. 다시 시도해 주세요.';
+			return;
+		}
+		if (block || !view.savedTag) return;
+		const current = client;
+		sending = 'posting';
+		void current.create({ deck, target, text }).then((outcome) => {
+			if (client !== current) return;
+			sending = null;
+			if (!outcome.ok) {
+				failure = outcome.message;
+				uncertain = outcome.unknown;
+				focusField();
+				return;
+			}
+			clear();
+			show(outcome.request.id);
+		});
+	});
+
+	function keys(event: KeyboardEvent) {
+		if (!active || dialog || event.defaultPrevented || event.isComposing || event.keyCode === 229 || composing) return;
+		// 메뉴의 닫힘 애니메이션이 끝나기 전에 작성 칸으로 초점이 넘어올 수 있다.
+		if (event.target === field && (event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+			event.preventDefault();
+			submit();
+		} else if (event.key === 'Escape' &&
+			!document.querySelector(':is([role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"]):not([data-state="closed"]):not([hidden])')) {
+			event.preventDefault();
+			event.stopPropagation();
+			cancel();
+		}
+	}
+</script>
+
+<svelte:window onkeydown={keys} />
+
+{#snippet tools()}
+	<div class="flex flex-wrap items-center gap-1" data-pin-tools>
+		{#if selecting}
+			<Button variant="outline" size="sm" onclick={complete} disabled={!picture || !region}>영역 확정</Button>
+			<Button variant="ghost" size="sm" onclick={cancel}>선택 취소</Button>
+		{:else}
+			<Button bind:ref={entry} variant="outline" size="sm" data-pin-entry disabled={!stageAllowed || !picture || active}
+				title={lock?.message ?? (stop ? '이 자리에서 영역 선택' : '구간 도착이나 멈춤점을 먼저 고르세요.')} onclick={beginArea}>영역 선택</Button>
+			<Menu.Root>
+				<Menu.Trigger bind:ref={trigger} class={buttonVariants({ variant: 'ghost', size: 'sm' })}
+					disabled={active || busy} aria-label="요청 남기기" title={lock?.message} data-pin-menu>요청</Menu.Trigger>
+				<Menu.Content align="end" class="max-h-80 w-56" onCloseAutoFocus={(event) => {
+					if (active) event.preventDefault();
+				}}>
+					{#if segment}
+						{@const current = segment}
+						{#if stop?.beat !== undefined}
+							{@const beat = stop.beat}
+							<Menu.Item disabled={!stageAllowed} onSelect={() => begin({ segment: current.id, beat })}>멈춤점 요청</Menu.Item>
+						{/if}
+						<Menu.Item disabled={!stageAllowed} onSelect={() => begin({ segment: current.id })}>구간 요청</Menu.Item>
+						<Menu.Item disabled={!stageAllowed || !!pinIssue(view, { scene: current.scene })}
+							onSelect={() => begin({ scene: current.scene })}>장면 요청</Menu.Item>
+					{/if}
+					{#if rows.length}
+						<Menu.Separator />
+						<Menu.Label>이 덱의 요청 {rows.length}개</Menu.Label>
+						{#each rows as item (item.file)}
+							<Menu.Item disabled={!item.id} onSelect={() => show(item.id)}>
+								<span class="truncate">{item.request?.text ?? item.file}</span>
+							</Menu.Item>
+						{/each}
+					{/if}
+				</Menu.Content>
+			</Menu.Root>
+		{/if}
+	</div>
+{/snippet}
+
+{#snippet overlay(frame: HTMLIFrameElement | null)}
+	{#if picture && region}
+		<PinOverlay {frame} {picture} canvas={view.deck.canvas} {region} {selecting} {change} {complete} />
+	{/if}
+{/snippet}
+
+{#snippet side()}
+	{#if writing && target}
+		<div class="border-b bg-background p-3" data-pin-side>
+			<form class="grid gap-2 rounded-md border bg-popover p-3 text-popover-foreground shadow-md"
+				aria-labelledby="pin-composer-title" data-pin-composer onsubmit={(event) => { event.preventDefault(); submit(); }}>
+				<div>
+					<h3 id="pin-composer-title" class="font-semibold">요청 남기기</h3>
+					<p class="text-2xs break-all text-muted-foreground" data-pin-target>{pinLabel(target)}</p>
+				</div>
+				<div class="grid gap-1">
+					<label for="pin-request-text">요청 내용</label>
+					<Textarea id="pin-request-text" rows={2} class="max-h-56" bind:ref={field} bind:value={text} readonly={!!sending}
+						oncompositionstart={() => composing = true} oncompositionend={() => composing = false} />
+				</div>
+				{#if sending}
+					<p role="status">{sending === 'posting' ? '요청을 남기는 중입니다.' :
+						listing?.error ? '요청 목록을 다시 읽는 중입니다.' :
+							lock ? '외부 변경을 확인하면 이어서 남깁니다.' : '덱 저장을 기다리는 중입니다.'}</p>
+				{:else if block || failure}
+					<p role="status" class="text-2xs break-words text-destructive" data-pin-error>{block?.message ?? failure}</p>
+				{/if}
+				{#if uncertain}
+					<p class="text-2xs">이미 저장됐을 수 있습니다. 요청 목록에서 같은 글을 먼저 확인해 주세요.</p>
+					<Button variant="outline" size="sm" onclick={() => void client?.refresh()}>목록 다시 읽기</Button>
+					{#each rows.filter((item) => item.request?.text === text) as match (match.file)}
+						<p class="break-words text-2xs">{match.request && pinLabel(match.request.target)} · {match.request?.at}</p>
+					{:else}
+						{#if !listing?.error}<Button size="sm" variant="outline" onclick={() => uncertain = false}>같은 글이 없어 다시 작성</Button>{/if}
+					{/each}
+				{/if}
+				{#if target && 'segment' in target && target.region && !region && !draftIssue}
+					{@const original = positionOfPin(view, target)}
+					{#if original}<Button size="sm" variant="outline" onclick={() => select(original)}>표시한 자리로</Button>{/if}
+				{/if}
+				<div class="flex flex-wrap justify-end gap-1">
+					{#if area && region}<Button size="sm" variant="ghost" disabled={!!sending || uncertain} onclick={adjustArea}>영역 조정</Button>{/if}
+					<Button size="sm" variant="ghost" disabled={sending === 'posting'} onclick={cancel}>취소</Button>
+					<Button size="sm" type="submit" disabled={!!block || !text.trim() || !!sending || uncertain}>{failure ? '다시 시도' : '남기기'}</Button>
+				</div>
+			</form>
+		</div>
+	{:else if id !== null && !active}
+		<section class="grid gap-2 border-b bg-background p-3 break-words" aria-label="선택한 요청" bind:this={details} data-pin-request={id}>
+			<div class="flex items-center justify-between gap-1">
+				<h3 class="font-semibold">요청{saved ? saved.status === 'done' ? ' · 완료' : saved.status === 'doing' ? ' · 진행 중' : ' · 열림' : ''}</h3>
+				<Button size="sm" variant="ghost" onclick={() => show(null)}>닫기</Button>
+			</div>
+			{#if !listing || listing.loading}<p role="status">요청을 읽는 중입니다.</p>
+			{:else if issue || (!saved && !listing.error)}<p role="status" class="text-warning">{issue ?? '이 덱에서 요청을 찾을 수 없습니다.'}</p>{/if}
+			{#if saved}
+				<p class="text-2xs break-all text-muted-foreground" data-pin-target>{pinLabel(saved.target)}</p>
+				<p class="whitespace-pre-wrap [overflow-wrap:anywhere]">{saved.text}</p>
+				{#if !here && position}
+					{@const place = position}
+					<Button size="sm" variant="outline" disabled={busy} onclick={() => select(place)}>표시한 자리로</Button>
+				{:else if !issue && !position && 'scene' in saved.target}
+					<a class="underline" href={workspace === null
+						? resolve(`/(hub)/(live)/scenes?scene=${encodeURIComponent(saved.target.scene)}`)
+						: resolve(`/(hub)/w/[name]/scenes?scene=${encodeURIComponent(saved.target.scene)}`, { name: workspace })}>장면 열기</a>
+				{/if}
+				<div aria-live="polite">
+					{#if saved.status === 'done'}
+						<h4 class="font-semibold">답변</h4>
+						<p class="whitespace-pre-wrap [overflow-wrap:anywhere]" data-pin-reply>{saved.reply}</p>
+					{/if}
+				</div>
+			{/if}
+		</section>
+	{/if}
+	{#if listing?.error || listing?.disconnected}
+		<div class="flex flex-wrap items-center gap-1 border-b p-3">
+			<p class="text-warning" role="status">{listing.error ?? '요청 알림 연결이 끊겼습니다.'}</p>
+			<Button size="sm" variant="outline" onclick={() => void client?.refresh()}>요청 다시 읽기</Button>
+		</div>
+	{/if}
+{/snippet}
+
+{@render children({ tools, side, overlay, active, expanded: writing || (!active && id !== null) })}
+
+<Dialog.Root bind:open={dialog}>
+	<Dialog.Content showCloseButton={false} onCloseAutoFocus={(event) => {
+		event.preventDefault();
+		if (writing) focusField();
+	}}>
+		<Dialog.Header>
+			<Dialog.Title>작성한 요청을 버릴까요?</Dialog.Title>
+			<Dialog.Description>요청을 남기지 않고 작성을 끝냅니다.</Dialog.Description>
+		</Dialog.Header>
+		<Dialog.Footer>
+			<Dialog.Close class={buttonVariants({ variant: 'outline' })}>계속 작성</Dialog.Close>
+			<Button variant="destructive" onclick={clear}>버리기</Button>
+		</Dialog.Footer>
+	</Dialog.Content>
+</Dialog.Root>

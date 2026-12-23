@@ -114,7 +114,9 @@ describe('참고 라이브러리의 고정 판', { timeout: 120_000 }, () => {
 	it('일괄 읽기는 작업 파일·인덱스·HEAD가 달라져도 지정한 판의 원문만 돌려준다. 파일 읽기는 링크를 거절한다', async () => {
 		const { a, first, base } = await syncRepos();
 		const site = await bindCheckout({ root: first, branch: 'main', commonDir: join(first, '.git') });
-		expect(await readLibraryFiles(site, base)).toEqual([]);
+		// 첫 커밋의 뼈대에는 빈 폴더를 지키는 파일과 흡수하기 전의 자료가 있다. 그 자료는 읽지 않는다.
+		const keep = 'library/items/.gitkeep';
+		expect((await readLibraryFiles(site, base)).map(({ path }) => path)).toEqual([keep]);
 		const raw = JSON.stringify(item, null, 2) + '\n';
 		await put(first, itemPath, raw);
 		expect(await readLibraryFolder(relative(process.cwd(), first))).toEqual({
@@ -130,8 +132,8 @@ describe('참고 라이브러리의 고정 판', { timeout: 120_000 }, () => {
 		await a('add', itemPath);
 		await put(first, itemPath, '작업 파일');
 		const files = await readLibraryFiles(site, head);
-		expect(files.map(({ path }) => path)).toEqual([itemPath, setPath]);
-		expect(files[0].bytes).toEqual(Buffer.from(raw));
+		expect(files.map(({ path }) => path)).toEqual([keep, itemPath, setPath]);
+		expect(files[1].bytes).toEqual(Buffer.from(raw));
 		expect(readLibrary(files).ok).toBe(true);
 		await expect(readLibraryFiles(site, 'HEAD')).rejects.toThrow();
 		await expect(readLibraryFiles(site, (await a('rev-parse', 'HEAD^{tree}')).trim())).rejects.toThrow();

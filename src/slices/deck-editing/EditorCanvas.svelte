@@ -1,5 +1,7 @@
 <script lang="ts">
-	import { untrack } from 'svelte';
+	import { Hand } from '@lucide/svelte';
+	import type { PinPanel } from './editor-pins.svelte.ts';
+	import { tick, untrack } from 'svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import CoveredFrame from '$hub-ui/parts/CoveredFrame.svelte';
 	import type { BoxPick, EditorView } from './editor.client.ts';
@@ -10,7 +12,12 @@
 	import Timeline from './Timeline.svelte';
 	import FreeLayoutTools from './FreeLayoutTools.svelte';
 
-	let { session, view, save, offline, picked = $bindable() }: {
+	let { session, view, save, offline, pins, picked = $bindable(), interactive = $bindable(false),
+		scrubbing = $bindable(false), layoutBusy = $bindable(false) }: {
+		pins: PinPanel;
+		interactive?: boolean;
+		scrubbing?: boolean;
+		layoutBusy?: boolean;
 		session: EditorSession;
 		view: EditorView;
 		save: DeckSaveState;
@@ -25,6 +32,33 @@
 	const size = $derived(view.deck.canvas);
 	const result = $derived(view.preview?.result);
 
+	let trigger = $state<HTMLButtonElement | null>(null);
+	const blocked = $derived(pins.active || interactive);
+
+	// 상호작용 중에는 플레이어 문서로 초점이 넘어간다. 두 문서에서 같은 종료 키를 받는다.
+	$effect(() => {
+		if (!interactive) return;
+		const player = frame?.contentWindow;
+		if (!player || !result) {
+			interactive = false;
+			return;
+		}
+		function exit(event: KeyboardEvent) {
+			if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+			if (document.querySelector(':is([role="dialog"],[role="menu"]):not([data-state="closed"])')) return;
+			event.preventDefault();
+			event.stopPropagation();
+			interactive = false;
+			void tick().then(() => trigger?.focus());
+		}
+		window.addEventListener('keydown', exit);
+		player.addEventListener('keydown', exit);
+		return () => {
+			window.removeEventListener('keydown', exit);
+			player.removeEventListener('keydown', exit);
+		};
+	});
+
 	export function addBeat() {
 		timeline?.addBeat();
 	}
@@ -38,10 +72,18 @@
 </script>
 
 <section class="flex min-h-full min-w-0 flex-col bg-canvas" aria-label="무대" data-editor-stage>
-	<div class="flex justify-between gap-2 border-b bg-background px-3 py-2.5">
+	<div class="stage-title flex flex-wrap items-center justify-between gap-1 border-b bg-background px-3 py-2">
 		<h2 class="font-semibold">무대</h2>
 		{#if segment}
-			<span class="text-2xs tabular-nums text-muted-foreground">구간 {index + 1} / {view.deck.segments.length}</span>
+			<span class="count mr-auto text-2xs tabular-nums text-muted-foreground">구간 {index + 1} / {view.deck.segments.length}</span>
+			<div class="flex flex-wrap items-center gap-1">
+				{@render pins.tools()}
+				<Button bind:ref={trigger} variant="ghost" size="icon-sm" aria-label="상호작용 모드"
+					title={interactive ? '상호작용 끝내기 (Esc)' : '상호작용 모드'} aria-pressed={interactive}
+					disabled={!result || pins.active || scrubbing || layoutBusy} onclick={() => interactive = !interactive}>
+					<Hand aria-hidden="true" />
+				</Button>
+			</div>
 		{/if}
 	</div>
 	<div class="stage-body my-auto w-full">
@@ -52,14 +94,21 @@
 			{/each}
 			<div class="relative overflow-hidden border border-stage-line" style:aspect-ratio={size.w + '/' + size.h} data-canvas-wrap>
 				{#key view.generation.id}
-					<CoveredFrame
-						bind:frame
-						src={view.generation.player}
-						title={view.deck.title}
-						label="편집 무대"
-						class="size-full"
-						frameData={{ 'data-drawn-stop': result?.at.toString(), 'data-drawn-segment': result?.segment }}
-					/>
+					<!-- 비율 상자의 테두리를 뺀 뒤 두 덮개와 그림이 같은 원점과 높이를 쓴다. -->
+					<div class="relative size-full">
+						<div class="absolute inset-0" inert={pins.active}>
+							<CoveredFrame
+								{interactive}
+								bind:frame
+								src={view.generation.player}
+								title={view.deck.title}
+								label="편집 무대"
+								class="size-full"
+								frameData={{ 'data-drawn-stop': result?.at.toString(), 'data-drawn-segment': result?.segment }}
+							/>
+						</div>
+						{#if !interactive}{@render pins.overlay(frame)}{/if}
+					</div>
 				{/key}
 			</div>
 			{#if view.preview?.error}
@@ -73,15 +122,19 @@
 		{/if}
 	</div>
 	{#if segment}
-		{#if frame && segment.scene === 'free-layout'}
-			<div class="border-t bg-background px-3 py-2">
-				<FreeLayoutTools {view} actions={session.actions} {frame} bind:picked />
-			</div>
-		{/if}
-		<Timeline {view} actions={session.actions} bind:this={timeline} />
+		<div inert={blocked} class="shrink-0">
+			{#if frame && segment.scene === 'free-layout'}
+				<div class="border-t bg-background px-3 py-2">
+					<FreeLayoutTools {blocked} bind:busy={layoutBusy} {view} actions={session.actions} {frame} bind:picked />
+				</div>
+			{/if}
+			<Timeline {view} actions={session.actions} bind:this={timeline} bind:scrubbing />
+		</div>
 	{/if}
 </section>
 
 <style>
+	section { container-type: inline-size; }
+	@container (max-width: 21rem) { .count { display: none; } }
 	.stage-body { padding: clamp(0.75rem, 2vw, 2rem); }
 </style>

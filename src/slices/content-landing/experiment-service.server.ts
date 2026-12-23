@@ -9,7 +9,8 @@ import { bindCheckout, readHead } from './checkout.server.ts';
 import { commandRepositoryId } from './command-checkout.server.ts';
 import type { ExperimentCommandJson, ExperimentCommandResponseJson } from './command-experiment.wire.ts';
 import { readCatalogFiles } from './committed-files.server.ts';
-import type { DeckSavePorts, LibraryPorts, ThemePorts } from './ports.ts';
+import { notifyRequests } from './request-notices.server.ts';
+import type { DeckSavePorts, LibraryPorts, RequestPorts, ThemePorts } from './ports.ts';
 import type { LandCommandJson } from './command.wire.ts';
 import { unfinished } from './experiment-media-files.server.ts';
 import { mediaPending, runExperimentMedia, type MediaCommand, type ExperimentMediaPorts } from './experiment-media.server.ts';
@@ -82,7 +83,7 @@ function catchupResult(report: CatchupReport) {
 
 export function createExperimentService(
 	hubRoot: string, writer: WriterPorts, ports: ExperimentPorts, schedule: Schedule, cleanupHeld: () => readonly string[],
-	library?: Pick<LibraryPorts, 'workspaceChanged'>, decks?: Pick<DeckSavePorts, 'workspaceChanged' | 'workspaceSaved'>
+	library?: Pick<LibraryPorts, 'workspaceChanged'>, decks?: Pick<DeckSavePorts, 'workspaceChanged' | 'workspaceSaved'>, requests?: RequestPorts
 ) {
 	const owner = createExperimentOwner(hubRoot, {
 		readCheckout: writer.readCheckout,
@@ -118,13 +119,20 @@ export function createExperimentService(
 			failures.delete(tree.name);
 			logged.delete(tree.name);
 			if (saved.head !== before) {
-				if (saved.paths.some((path) => path.startsWith('library/') || /^themes\/[^/]+\/theme\.json$/.test(path))) {
-					library?.workspaceChanged(tree.name);
-				}
+				notifyRequests(requests, saved.paths, tree.name);
+				if (saved.paths.some((path) => /^library\/(?!(?:requests|inbox)\/)/.test(path) ||
+					/^themes\/[^/]+\/theme\.json$/.test(path))) library?.workspaceChanged(tree.name);
 				if (saved.paths.some((path) => /^decks\/[^/]+\/deck\.json$/.test(path))) decks?.workspaceSaved(tree.name);
 			}
 		}
 		return saved;
+	}
+
+	/** 인계와 따라잡기는 파일과 커밋을 한꺼번에 바꾼다. 그 실험을 연 화면이 모두 다시 읽게 한다. */
+	function listsChanged(name: string) {
+		library?.workspaceChanged(name);
+		decks?.workspaceChanged(name);
+		requests?.workspaceListChanged(name);
 	}
 
 	const watch = createExperimentWatch({
@@ -281,10 +289,7 @@ export function createExperimentService(
 		const tree = await owner.take(live, name, 'files');
 		if ('message' in tree) return reject('experiment', tree.message);
 		await track(tree);
-		if (previous && !('message' in previous) && previous.owner === 'hub') {
-			library?.workspaceChanged(name);
-			decks?.workspaceChanged(name);
-		}
+		if (previous && !('message' in previous) && previous.owner === 'hub') listsChanged(name);
 		const report = catchupActive(tree) ? await inspectCatchup(tree) : null;
 		if (report?.problem) return catchupResult(report);
 		return status(tree, report, false);
@@ -301,6 +306,12 @@ export function createExperimentService(
 				return record?.step === 'edit' && record.ours === commit && record.theirs === theirs;
 			}
 		});
+	}
+
+	/** 화면에서 시작한 따라잡기는 부른 쪽이 알린다. 명령으로 한 따라잡기만 여기서 알린다. */
+	function caughtUp(name: string, report: CatchupReport) {
+		if (!report.problem) listsChanged(name);
+		return catchupResult(report);
 	}
 
 	async function apply(
@@ -330,9 +341,9 @@ export function createExperimentService(
 		}
 		if (command.action === 'status') return status(tree, report, true);
 		if (report?.active) {
-			if (command.action === 'abort') return catchupResult(await whilePaused(tree, () => abortCatchup(tree)));
-			if (command.action === 'resolve') return catchupResult(await whilePaused(tree, () => resolveCatchup(tree, command)));
-			if (command.action === 'save') return catchupResult(await whilePaused(tree, () => saveCatchup(tree)));
+			if (command.action === 'abort') return caughtUp(tree.name, await whilePaused(tree, () => abortCatchup(tree)));
+			if (command.action === 'resolve') return caughtUp(tree.name, await whilePaused(tree, () => resolveCatchup(tree, command)));
+			if (command.action === 'save') return caughtUp(tree.name, await whilePaused(tree, () => saveCatchup(tree)));
 			return reject('active', resolving);
 		}
 		if (command.action === 'abort' || command.action === 'resolve') return reject('inactive', '진행 중인 따라잡기가 없습니다.');
@@ -346,7 +357,7 @@ export function createExperimentService(
 		if (command.action === 'save') return reply({ state: 'updated', commit, active: false, unresolved: [] });
 		if (command.action === 'catchup') {
 			const theirs = await headOf(live);
-			return catchupResult(await catchup(tree, commit, theirs));
+			return caughtUp(tree.name, await catchup(tree, commit, theirs));
 		}
 		const input = command.action === 'shot'
 			? { action: command.action, deck: command.deck, stop: command.stop }

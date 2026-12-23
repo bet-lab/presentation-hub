@@ -1,0 +1,470 @@
+/** 편집 탭의 실제 무대, 요청 파일과 새 탭의 표시를 서로 대조한다. */
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { expect, type Page } from '@playwright/test';
+import { BASELINE_PLATFORM, BASELINE_SHOTS } from '../helpers/baseline.ts';
+import { axe, readsOf } from '../helpers/hub-screen.ts';
+import { outputPin, test } from '../helpers/request-pins.ts';
+import { button, loaded, tabTo } from '../helpers/library-e2e.ts';
+
+test.use({ viewport: { width: 1440, height: 900 } });
+// 라이브 저장 하나마다 허브가 바뀐 판을 빌드하고 모든 장면을 그려 본다.
+test.describe.configure({ timeout: 180_000 });
+if (process.env.PH_PIN_VIDEO) test.use({ video: { mode: 'on', size: { width: 1440, height: 900 } } });
+
+const entry = (page: Page) => page.locator('[data-pin-entry]');
+const surface = (page: Page) => page.locator('[data-pin-input]');
+const field = (page: Page) => page.getByRole('textbox', { name: '요청 내용' });
+const pin = (page: Page) => page.locator('[data-request-region]');
+const demo = '/decks/demo/edit?segment=board-rules&beat=2';
+const tall = '/decks/tall/edit?segment=shape&beat=0';
+/** 새 허브의 첫 편집기는 세대를 짓고 무대를 올린 뒤에야 핀을 연다. 알림을 받거나 잠금을 다시 볼 때도 허브가 요청을 모두 읽어 답할 때까지 기다린다. */
+const OPEN = { timeout: 45_000 };
+
+/** 플레이어가 실제로 그린 면과 허브의 핀을 같은 창의 CSS 좌표로 읽는다. */
+async function measure(page: Page) {
+	return pin(page).evaluate((node) => {
+		const frame = document.querySelector<HTMLIFrameElement>('[data-canvas-wrap] iframe');
+		const stage = frame?.contentDocument?.querySelector('.ph-stage:not([inert])');
+		if (!stage || !frame?.contentWindow) throw new Error('표시한 무대가 없다');
+		const f = frame.getBoundingClientRect(), s = stage.getBoundingClientRect();
+		const scaleX = f.width / frame.contentWindow.innerWidth, scaleY = f.height / frame.contentWindow.innerHeight;
+		const { x, y, w, h } = (node as HTMLElement).dataset;
+		return {
+			logical: { x: Number(x), y: Number(y), w: Number(w), h: Number(h) },
+			stage: { x: f.x + s.x * scaleX, y: f.y + s.y * scaleY, w: s.width * scaleX, h: s.height * scaleY },
+			frame: f.toJSON(), shown: node.getBoundingClientRect().toJSON(), dpr: devicePixelRatio
+		};
+	});
+}
+
+/** 새로 그린 무대의 네 변과 핀을 비교한다. 파일의 논리 값은 그대로 비교한다. */
+async function aligned(page: Page, height: number) {
+	await expect(pin(page)).toBeVisible(OPEN);
+	await expect.poll(async () => {
+		const { stage, shown, logical } = await measure(page);
+		return Math.max(
+			Math.abs(shown.left - (stage.x + stage.w * logical.x / 1280)),
+			Math.abs(shown.top - (stage.y + stage.h * logical.y / height)),
+			Math.abs(shown.right - (stage.x + stage.w * (logical.x + logical.w) / 1280)),
+			Math.abs(shown.bottom - (stage.y + stage.h * (logical.y + logical.h) / height))
+		);
+	}).toBeCloseTo(0, 1);
+	const result = await measure(page);
+	await test.info().attach('geometry', { body: JSON.stringify(result), contentType: 'application/json' });
+	return result;
+}
+
+/** 쓰기 응답과 뒤따르는 화면 갱신을 별도로 확인한다. */
+async function post(page: Page, status: number) {
+	const response = page.waitForResponse((res) => res.request().method() === 'POST' && new URL(res.url()).pathname === '/api/requests');
+	await page.keyboard.press('Control+Enter');
+	const result = await response;
+	await test.info().attach('post-' + status, { body: await result.body(), contentType: 'application/json' });
+	expect(result.status()).toBe(status);
+}
+
+test('키보드로 고른 멈춤점의 영역을 저장하고 CLI 답과 새 탭에서 같은 자리를 확인한다', async ({ page, pins }) => {
+	await page.goto(pins.url + demo);
+	await expect(entry(page)).toBeEnabled(OPEN);
+	await tabTo(page, entry(page));
+	await page.keyboard.press('Enter');
+	await expect(surface(page)).toBeFocused();
+	const start = (await measure(page)).logical;
+	await page.keyboard.press('ArrowRight');
+	await page.keyboard.press('Shift+ArrowUp');
+	const region = { ...start, x: start.x + 8, h: start.h - 8 };
+	expect((await aligned(page, 720)).logical).toEqual(region);
+	await page.keyboard.press('Enter');
+	await expect(field(page)).toBeFocused();
+	const text = '가운데 두 칸을 같은 색으로 표시해 주세요.';
+	await page.keyboard.insertText(text);
+	await post(page, 201);
+	await expect(page.locator('[data-pin-request]')).toContainText(text, OPEN);
+	const id = new URL(page.url()).searchParams.get('request');
+	if (!id) throw new Error('저장된 요청의 주소가 없다');
+	const file = 'decks/demo/requests/' + id + '.json';
+	const saved = JSON.parse(await pins.file(file));
+	expect(saved.target).toEqual({ segment: 'board-rules', beat: 0.4, region });
+	expect(await pins.git('diff', '--name-only', 'HEAD^')).toBe(file);
+	const second = await page.context().newPage();
+	await second.goto(pins.url + '/decks/demo/edit?request=' + id);
+	await expect(second.locator('[data-stop-grid="board-rules"] [data-stop="2"]')).toHaveAttribute('aria-pressed', 'true', OPEN);
+	await expect(second.locator('[data-scrub]')).toHaveAttribute('data-value', '0.4');
+	expect((await aligned(second, 720)).logical).toEqual(region);
+	await second.locator('[data-stop-grid="board-rules"] [data-stop="1"]').click();
+	await expect(pin(second)).toHaveCount(0);
+	const reply = '두 칸의 색을 맞췄습니다.';
+	await pins.reply('demo', id, reply);
+	for (const tab of [page, second]) await expect(tab.locator('[data-pin-reply]')).toHaveText(reply, OPEN);
+	await expect(second.locator('[data-scrub]')).toHaveAttribute('data-value', '0.2');
+	await expect(pin(second)).toHaveCount(0);
+	await button(second, '표시한 자리로').click();
+	expect((await aligned(second, 720)).logical).toEqual(region);
+	expect(JSON.parse(await pins.file(file))).toEqual({ ...saved, status: 'done', reply });
+});
+
+test('취소한 끌기와 버린 초안은 편집 이력과 Git을 그대로 둔다', async ({ page, pins }) => {
+	const head = await pins.git('rev-parse', 'HEAD');
+	const writes: string[] = [];
+	page.on('request', (request) => {
+		if (['PUT', 'POST', 'DELETE'].includes(request.method())) writes.push(request.url());
+	});
+	await page.goto(pins.url + tall);
+	const select = page.getByRole('combobox', { name: '상자 선택' });
+	const interact = button(page, '상호작용 모드');
+	await expect(select).toBeEnabled(OPEN);
+	await interact.click();
+	await expect(entry(page)).toBeDisabled();
+	await page.keyboard.press('Escape');
+	await expect(interact).toBeFocused();
+	await select.selectOption('0');
+	const chosen = page.frameLocator('[data-canvas-wrap] iframe').locator('[data-layout-selection]');
+	await expect(chosen).toBeVisible();
+	const box = await chosen.boundingBox();
+	if (!box) throw new Error('자유 배치의 상자가 없다');
+	const x = Math.round(box.x + box.width / 2), y = Math.round(box.y + box.height / 2);
+	await page.mouse.move(x, y);
+	await page.mouse.down();
+	await page.mouse.move(x + 32, y + 24, { steps: 4 });
+	await expect(entry(page)).toBeDisabled();
+	await page.keyboard.press('Escape');
+	await page.mouse.up();
+	await entry(page).click();
+	await expect(surface(page)).toBeFocused();
+	await expect(interact).toBeDisabled();
+	await expect(chosen).toHaveCount(0);
+	await expect(page.locator('[aria-label="상자 선택"]')).toBeDisabled();
+	const before = (await aligned(page, 800)).logical;
+	await page.mouse.move(x, y);
+	await page.mouse.down();
+	await page.mouse.move(x + 80, y + 45, { steps: 5 });
+	expect((await measure(page)).logical).not.toEqual(before);
+	await page.keyboard.press('Escape');
+	await page.mouse.up();
+	await expect(surface(page)).toBeFocused();
+	expect((await measure(page)).logical).toEqual(before);
+	await page.keyboard.press('Enter');
+	await expect(field(page)).toBeFocused();
+	const draft = '표시한 영역의 색을 바꿀까요?';
+	await page.keyboard.insertText(draft);
+	await page.keyboard.press('Escape');
+	await expect(page.getByRole('dialog')).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(field(page)).toBeFocused();
+	await expect(field(page)).toHaveValue(draft);
+	await page.keyboard.press('Escape');
+	await tabTo(page, button(page, '버리기'));
+	await page.keyboard.press('Enter');
+	await expect(entry(page)).toBeFocused();
+	await expect(select).toBeEnabled();
+	await expect(pin(page)).toHaveCount(0);
+	await expect(button(page, '되돌리기')).toBeDisabled();
+	expect(writes).toEqual([]);
+	expect(await pins.git('status', '--porcelain')).toBe('');
+	expect(await pins.git('rev-parse', 'HEAD')).toBe(head);
+});
+
+test.describe('16:10과 기기 배율 2', () => {
+	test.use({ deviceScaleFactor: 2 });
+
+	test('여백에서 시작하면 무시하고 모서리까지 끈 소수 영역을 도착 화면에 보존한다', async ({ page, pins }) => {
+		await page.goto(pins.url + tall);
+		await entry(page).click();
+		await expect(surface(page)).toBeFocused();
+		const wrap = page.locator('[data-canvas-wrap]');
+		const original = await wrap.evaluate((node) => node.style.aspectRatio);
+		const start = await aligned(page, 800);
+		expect(start.dpr).toBe(2);
+		// 기본 편집 칸은 덱 비율을 따른다. 바깥 칸만 늘려 양 축의 빈 띠에서 누르는 경우를 만든다.
+		for (const axis of ['x', 'y'] as const) {
+			await wrap.evaluate((node, ratio) => node.style.aspectRatio = ratio, axis === 'x' ? '3 / 1' : '1 / 1');
+			await expect.poll(async () => {
+				const { stage, frame } = await measure(page);
+				return stage[axis] - frame[axis];
+			}).toBeGreaterThan(0);
+			const { frame, stage } = await aligned(page, 800);
+			const x = axis === 'x' ? (frame.x + stage.x) / 2 : frame.x + frame.width / 2;
+			const y = axis === 'y' ? (frame.y + stage.y) / 2 : frame.y + frame.height / 2;
+			await page.mouse.click(x, y);
+			expect((await measure(page)).logical).toEqual(start.logical);
+			await expect(surface(page)).toBeFocused();
+			await page.keyboard.press('ArrowRight');
+			expect((await measure(page)).logical.x).toBe(start.logical.x + 8);
+			await page.keyboard.press('ArrowLeft');
+		}
+		await wrap.evaluate((node, ratio) => node.style.aspectRatio = ratio, original);
+		await expect.poll(async () => (await measure(page)).stage).toEqual(start.stage);
+		const { stage } = await aligned(page, 800);
+		const x = Math.round(stage.x + stage.w * 0.88), y = Math.round(stage.y + stage.h * 0.83);
+		await page.mouse.move(x, y);
+		await page.mouse.down();
+		await page.mouse.move(stage.x - 8, stage.y - 8, { steps: 8 });
+		await page.mouse.up();
+		await expect(field(page)).toBeFocused();
+		const drawn = await aligned(page, 800);
+		expect(drawn.logical.x).toBe(0);
+		expect(drawn.logical.y).toBe(0);
+		expect(drawn.shown.right).toBeCloseTo(x, 1);
+		expect(drawn.shown.bottom).toBeCloseTo(y, 1);
+		await button(page, '영역 조정').click();
+		await expect(surface(page)).toBeFocused();
+		await page.mouse.move(Math.round(stage.x + 40), Math.round(stage.y + 40));
+		await page.mouse.down();
+		await page.mouse.move(stage.x + stage.w + 8, stage.y + stage.h + 8, { steps: 6 });
+		await page.mouse.up();
+		await expect(field(page)).toBeFocused();
+		const { logical } = await aligned(page, 800);
+		expect(logical.x + logical.w).toBe(1280);
+		expect(logical.y + logical.h).toBe(800);
+		expect(Object.values(logical).some((value) => !Number.isInteger(value))).toBe(true);
+		const draft = '그림의 오른쪽 아래를 더 분명하게 해 주세요.';
+		await field(page).fill(draft);
+		for (const viewport of [{ width: 1100, height: 800 }, { width: 1920, height: 1080 }, { width: 390, height: 844 }]) {
+			await page.setViewportSize(viewport);
+			const resized = await aligned(page, 800);
+			expect(resized.frame.width).not.toBe(start.frame.width);
+			expect(resized.logical).toEqual(logical);
+			await expect(field(page)).toHaveValue(draft);
+			expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
+		}
+		await field(page).focus();
+		await post(page, 201);
+		await expect(page.locator('[data-pin-request]')).toContainText(draft);
+		const id = new URL(page.url()).searchParams.get('request');
+		const saved = JSON.parse(await pins.file('decks/tall/requests/' + id + '.json'));
+		expect(saved.target).toEqual({ segment: 'shape', region: logical });
+		const second = await page.context().newPage();
+		await second.goto(pins.url + '/decks/tall/edit?request=' + id);
+		expect((await aligned(second, 800)).logical).toEqual(logical);
+	});
+});
+
+test('실제 저장 거절 후 글과 영역을 그대로 두고 수정한 요청 한 건만 쓴다', async ({ page, pins }) => {
+	const head = await pins.git('rev-parse', 'HEAD');
+	await page.goto(pins.url + demo);
+	await entry(page).click();
+	await expect(surface(page)).toBeFocused();
+	await page.keyboard.press('Shift+ArrowRight');
+	await page.keyboard.press('Enter');
+	const { logical } = await aligned(page, 720);
+	const large = '영역의 무늬를 설명해 주세요.\n'.repeat(1800);
+	await field(page).fill(large);
+	await post(page, 413);
+	await expect(page.locator('[data-pin-error]')).toBeVisible();
+	await expect(field(page)).toBeFocused();
+	expect((await field(page).inputValue()) === large).toBe(true);
+	expect((await aligned(page, 720)).logical).toEqual(logical);
+	expect(await pins.git('rev-parse', 'HEAD')).toBe(head);
+	expect(await pins.git('status', '--porcelain')).toBe('');
+	const short = '영역의 무늬를 설명해 주세요.';
+	await field(page).fill(short);
+	await post(page, 201);
+	await expect(page.locator('[data-pin-request]')).toContainText(short);
+	expect((await aligned(page, 720)).logical).toEqual(logical);
+	expect(await pins.git('rev-parse', 'HEAD^')).toBe(head);
+});
+
+test('덱 저장을 기다리던 요청은 목록 조회가 실패해도 기다렸다 보내고, 덱 저장이 실패하면 보내지 않았다고 알린다', async ({ page, pins }) => {
+	const saves: PromiseWithResolvers<number>[] = [Promise.withResolvers(), Promise.withResolvers()];
+	let saving = 0;
+	const posts: string[] = [];
+	page.on('request', (request) => { if (request.method() === 'POST') posts.push(new URL(request.url()).pathname); });
+	// 저장 응답을 시험이 정할 때까지 미뤄, 요청이 덱 저장을 기다리는 동안을 만든다.
+	await page.route('**/api/decks/demo', async (route) => {
+		if (route.request().method() !== 'PUT') return route.fallback();
+		const status = await saves[saving++].promise;
+		return status === 204 ? route.continue() : route.fulfill({ status, json: {} });
+	});
+	const composer = page.locator('[data-pin-composer]');
+	const status = composer.getByRole('status');
+	const waiting = '덱 저장을 기다리는 중입니다.';
+	try {
+		await page.goto(pins.url + demo);
+		await expect(entry(page)).toBeEnabled(OPEN);
+		await page.getByRole('radio', { name: '노트', exact: true }).click();
+		const notes = page.getByRole('textbox', { name: '구간 노트', exact: true });
+		await notes.fill('규칙을 먼저 읽고 표를 설명한다.');
+		await notes.blur();
+		await expect.poll(() => saving).toBe(1);
+		await entry(page).click();
+		await page.keyboard.press('Enter');
+		const text = '가운데 칸을 진하게 표시해 주세요.';
+		await field(page).fill(text);
+		await button(page, '남기기').click();
+		await expect(status).toHaveText(waiting);
+
+		// 다른 덱의 요청 알림으로 읽은 목록이 한 번 실패한다.
+		await page.route('**/api/requests', (route) => route.fulfill({ status: 503, json: {} }), { times: 1 });
+		const other = await page.request.post(pins.url + '/api/requests', {
+			headers: { Origin: pins.url }, data: { deck: 'pages', target: { segment: 'cover' }, text: '표지의 여백을 줄여 주세요.' }
+		});
+		expect(other.status()).toBe(201);
+		await expect(status).toHaveText('요청 목록을 다시 읽는 중입니다.', OPEN);
+		await expect(status).toHaveText(waiting, OPEN);
+
+		saves[0].resolve(500);
+		await expect(status).toContainText('저장 결과를 확인하지 못했습니다.', OPEN);
+		await page.locator('[data-save-banner]').getByRole('button', { name: '다시 시도', exact: true }).click();
+		await expect.poll(() => saving).toBe(2);
+		await expect(status).toHaveText('요청을 보내지 않았습니다. 다시 시도해 주세요.');
+		await expect(field(page)).toHaveValue(text);
+		await button(composer, '다시 시도').click();
+		await expect(status).toHaveText(waiting);
+		expect(posts).toEqual([]);
+
+		saves[1].resolve(204);
+		await expect(page.locator('[data-pin-request]')).toContainText(text, { timeout: 90_000 });
+		expect(posts).toEqual(['/api/requests']);
+	} finally {
+		for (const save of saves) save.resolve(500);
+	}
+});
+
+test('외부 변경을 되돌리면 새로고침 없이 영역을 고르고, 조정을 취소하면 쓰던 글과 앞의 영역으로 돌아간다', async ({ page, pins }) => {
+	const outside = join(pins.root, 'decks/pages/deck.json');
+	const original = await readFile(outside, 'utf8');
+	const held = '외부 변경을 확인한 뒤 남길 수 있습니다.';
+	const read = readsOf(page, '/api/requests');
+	await writeFile(outside, original + '\n');
+	await page.goto(pins.url + demo);
+	await expect(entry(page)).toHaveAttribute('title', held, OPEN);
+	await expect(entry(page)).toBeDisabled();
+	// 되돌린 직후의 조회가 한 번 실패해도 잠금이 풀렸는지 계속 본다.
+	await page.route('**/api/requests', (route) => route.fulfill({ status: 503, json: {} }), { times: 1 });
+	await read();
+	await writeFile(outside, original);
+	await expect(entry(page)).toBeEnabled(OPEN);
+	await entry(page).click();
+	await expect(surface(page)).toBeFocused();
+	await page.keyboard.press('Enter');
+	const text = '가운데 칸의 색을 맞춰 주세요.';
+	await field(page).fill(text);
+	await button(page, '영역 조정').click();
+	await expect(surface(page)).toBeFocused();
+	const { logical } = await measure(page);
+	await page.keyboard.press('ArrowRight');
+	await expect(pin(page)).toHaveAttribute('data-x', String(logical.x + 8));
+	await page.keyboard.press('Escape');
+	await expect(page.getByRole('dialog')).toHaveCount(0);
+	await expect(field(page)).toBeFocused();
+	await expect(field(page)).toHaveValue(text);
+	expect((await measure(page)).logical).toEqual(logical);
+	await button(page, '영역 조정').click();
+	await expect(surface(page)).toBeFocused();
+	await page.keyboard.press('ArrowRight');
+	await page.keyboard.press('Enter');
+	await expect(field(page)).toBeFocused();
+	expect((await measure(page)).logical.x).toBe(logical.x + 8);
+	// 글을 쓰는 중에는 버릴지 묻는다. 그만두면 글이 남는다.
+	await page.keyboard.press('Escape');
+	await button(page, '계속 작성').click();
+	await expect(field(page)).toBeFocused();
+
+	await writeFile(outside, original + '\n');
+	await expect(page.locator('[data-pin-error]')).toHaveText(held, OPEN);
+	await expect(button(page, '남기기')).toBeDisabled();
+	await expect(field(page)).toHaveValue(text);
+	await writeFile(outside, original);
+	await expect(button(page, '남기기')).toBeEnabled(OPEN);
+	await field(page).focus();
+	await post(page, 201);
+	await expect(page.locator('[data-pin-request]')).toContainText(text, OPEN);
+});
+
+test('편집기에 보이는 요청·답·핀은 발표와 캡처 문서, 오프라인 HTML에 들어가지 않는다', async ({ page, pins }) => {
+	const { id, text, reply } = outputPin;
+	await page.goto(pins.url + '/decks/pages/edit?request=' + id);
+	await expect(page.locator('[data-pin-request]')).toContainText(text, OPEN);
+	await expect(page.locator('[data-pin-reply]')).toHaveText(reply);
+	await expect(pin(page)).toBeVisible(OPEN);
+	const player = await page.context().newPage();
+	const reads: string[] = [];
+	player.on('request', (request) => {
+		if (new URL(request.url()).pathname.includes('/requests')) reads.push(request.url());
+	});
+	const markers = [id, text, reply, 'data-request-region', 'data-pin-request'];
+	for (const mode of ['present', 'capture', 'inline']) {
+		const baked = mode === 'inline' ? await pins.bake('pages') : null;
+		if (baked) await player.context().setOffline(true);
+		const response = await player.goto(baked?.href ?? pins.url + '/decks/pages/' + mode);
+		if (!baked) expect(response?.status()).toBe(200);
+		const source = baked ? await readFile(baked, 'utf8') : await response?.text();
+		if (!source) throw new Error(mode + ' 원문이 없다');
+		await player.evaluate(() => window.__deck.ready());
+		await expect(player.locator('.ph-stage:not([inert])')).toContainText('세포 자동자를 알린 세 편의 글');
+		const html = await player.content();
+		expect(markers.filter((value) => source.includes(value) || html.includes(value)), mode).toEqual([]);
+	}
+	expect(reads).toEqual([]);
+});
+
+/** 허브 관문과 같은 범위로 검사한다. 플레이어의 장면은 별도 문서이고 허브의 덮개·입력과 iframe 요소는 검사한다. */
+async function audit(page: Page, name: string) {
+	const violations = await axe(page);
+	await test.info().attach('axe-' + name, { body: JSON.stringify(violations), contentType: 'application/json' });
+	const errors = violations.filter((item) => item.impact === 'critical' || item.impact === 'serious');
+	expect.soft(errors.map(({ id, nodes }) => [id, nodes.map((node) => node.target)]), name).toEqual([]);
+}
+
+for (const colorScheme of ['light', 'dark'] as const) {
+	test.describe(colorScheme, () => {
+		test.use({ colorScheme });
+		test('핀 메뉴, 선택, 입력, 버리기와 명령 팔레트의 접근성과 초점', async ({ page, pins }) => {
+			await page.goto(pins.url + demo);
+			await expect(entry(page)).toBeEnabled(OPEN);
+			await expect(page.locator('html')).toHaveClass(colorScheme === 'dark' ? /\bdark\b/ : /^(?!.*\bdark\b)/);
+			await audit(page, 'editor');
+			await page.keyboard.press('ControlOrMeta+k');
+			await expect(page.getByRole('dialog', { name: '명령 팔레트' })).toBeVisible();
+			await audit(page, 'palette');
+			await page.keyboard.press('Escape');
+			await expect(page.getByRole('dialog')).toHaveCount(0);
+			const menu = button(page, '요청 남기기');
+			await tabTo(page, menu);
+			await page.keyboard.press('Enter');
+			await expect(page.getByRole('menuitem')).toHaveText(['멈춤점 요청', '구간 요청', '장면 요청']);
+			await audit(page, 'menu');
+			await page.keyboard.press('Escape');
+			await expect(menu).toBeFocused();
+			await tabTo(page, entry(page), 1, true);
+			await page.keyboard.press('Enter');
+			await expect(surface(page)).toBeFocused();
+			await audit(page, 'select');
+			await page.keyboard.press('Enter');
+			await expect(field(page)).toBeFocused();
+			await page.keyboard.insertText('그림에 설명을 더해 주세요.');
+			await audit(page, 'draft');
+			await page.keyboard.press('Escape');
+			await expect(page.getByRole('dialog', { name: '작성한 요청을 버릴까요?' })).toBeVisible();
+			await audit(page, 'discard');
+			await page.keyboard.press('Escape');
+			await expect(field(page)).toBeFocused();
+		});
+	});
+}
+
+test('허브 화면 기준 이미지 /decks/tall/edit 핀 작성 · 1440 밝게·어둡게, 1100, 1920', async ({ browser, pins }, info) => {
+	for (const { name, viewport, colorScheme } of BASELINE_SHOTS) {
+		await test.step('pin-' + name, async () => {
+			const context = await browser.newContext({ viewport, colorScheme });
+			try {
+				const page = await context.newPage();
+				await page.goto(pins.url + tall);
+				await expect(page.locator('html')).toHaveClass(colorScheme === 'dark' ? /\bdark\b/ : /^(?!.*\bdark\b)/);
+				await entry(page).click();
+				await expect(surface(page)).toBeFocused();
+				await page.keyboard.press('Enter');
+				await field(page).fill('이 자리에 도형의 이름을 적어 주세요.');
+				await aligned(page, 800);
+				await loaded(page.locator('[data-editor-list] [data-stop] [data-picture] img'));
+				for (const frame of page.frames()) await frame.evaluate(() => document.fonts.ready.then(() => undefined));
+				// 기준 이미지는 그 이미지를 만든 플랫폼에서만 견준다
+				if (BASELINE_PLATFORM[info.project.name] !== process.platform) return;
+				await expect(page).toHaveScreenshot(`pin-${name}.png`, { animations: 'disabled', caret: 'hide', maxDiffPixelRatio: 0.001 });
+			} finally {
+				await context.close();
+			}
+		});
+	}
+});

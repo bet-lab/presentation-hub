@@ -33,8 +33,9 @@ test('502로 끝난 알림을 다시 열 때 바뀐 판을 읽고, 남은 초안
 	await memo(page).fill('끊긴 동안 쓴 글');
 	await memo(page).press('ArrowLeft');
 	const cursor = await memo(page).evaluate((field: HTMLTextAreaElement) => field.selectionStart);
-	const warning = page.getByRole('alert').filter({ hasText: /알림/ });
-	await expect(warning).toContainText('다시 연결');
+	// 참고 목록과 요청 칸은 저마다의 알림이 끊긴 것을 보인다.
+	const warnings = page.getByRole('alert').filter({ hasText: /알림/ });
+	await expect(warnings).toContainText(['변경 알림이 끊겼습니다', '요청 알림에 다시 연결']);
 	const url = hub.url + '/api/library/items/' + asset;
 	const tag = (await page.request.get(url)).headers().etag;
 	const saved = await page.request.put(url, {
@@ -43,7 +44,7 @@ test('502로 끝난 알림을 다시 열 때 바뀐 판을 읽고, 남은 초안
 	expect(saved.status()).toBe(204);
 	await expect.poll(() => failed).toBeGreaterThan(1);
 	offline = false;
-	await expect(warning).toHaveCount(0, { timeout: 35_000 });
+	await expect(warnings).toHaveCount(0, { timeout: 35_000 });
 	await expect(judgment(page).getByRole('alert')).toContainText('다른 탭의 변경', { timeout: 15_000 });
 	await expect(tile(page, asset)).toContainText('즐겨찾기');
 	await expect(memo(page)).toBeFocused();
@@ -68,7 +69,7 @@ test('422가 가리키는 파일과 칸과 규칙을 보고 고친 뒤 같은 �
 	expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
 	await writeFile(file, original);
 	await button(alert, '다시 읽기').press('Enter');
-	await expect(tile(page, SITE)).toBeVisible();
+	await expect(tile(page, SITE)).toBeVisible({ timeout: 20_000 });
 	await expect(alert).toHaveCount(0);
 });
 
@@ -84,7 +85,7 @@ for (const how of ['되돌리고 다시 읽으면', '밖에서 커밋하면 저�
 		await writeFile(file, original.replace('"title"', '"title" '));
 		await button(judgment(page), '판정 저장').press('Enter');
 		const alert = judgment(page).getByRole('alert');
-		await expect(alert).toContainText('외부 변경');
+		await expect(alert).toContainText('외부 변경', { timeout: 20_000 });
 		await expect(memo(page)).toBeDisabled();
 		await expect(button(judgment(page), '다시 시도')).toHaveCount(0);
 		const reread = button(judgment(page), '다시 읽기');

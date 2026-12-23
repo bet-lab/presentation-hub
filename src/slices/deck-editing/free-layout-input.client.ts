@@ -24,7 +24,7 @@ const unchanged = (box: Rect, rect: Rect) =>
 	box.x === rect.x && box.y === rect.y && box.width === rect.width && box.height === rect.height;
 
 /** 허브가 잡은 포인터 하나만 쓴다. 새 그림·배치·문서나 편집 판이 오면 진행 중인 손을 놓는다. */
-export function bindLayoutTools(frame: HTMLIFrameElement, actions: Pick<EditorActions, 'current' | 'commit' | 'notify'>, publish: (state: State) => void) {
+export function bindLayoutTools(frame: HTMLIFrameElement, actions: Pick<EditorActions, 'current' | 'commit' | 'notify'>, publish: (state: State) => void, busy?: (value: boolean) => void) {
 	const cover = frame.parentElement?.querySelector<HTMLElement>('[data-slot="covered-frame-cover"]');
 	const host = frame.ownerDocument.defaultView;
 	if (!cover || !host) return null;
@@ -45,7 +45,10 @@ export function bindLayoutTools(frame: HTMLIFrameElement, actions: Pick<EditorAc
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const visible = () => view.segment && picture ? shownBoxes(view.segment, picture.progress) : [];
 	const selected = () => visible().find(({ index }) => index === pick)?.box;
-	const show = (rect: Rect | null = null) => publish({ segment: view.segment?.id, pick, grid, rect });
+	function show(rect: Rect | null = null) {
+		busy?.(!!(drag || pending));
+		publish({ segment: view.segment?.id, pick, grid, rect });
+	}
 	function send(rect: Rect | null = null, clear = false) {
 		if (!picture || !page || page !== frame.contentDocument) return null;
 		const command = layoutMessage(picture, ++serial, clear ? null : pick, rect, !clear && grid);
@@ -165,7 +168,10 @@ export function bindLayoutTools(frame: HTMLIFrameElement, actions: Pick<EditorAc
 		const previous = pick;
 		choose(hit.index);
 		const box = selected();
-		if (box) drag = { ...hit, ...p, pointer: event.pointerId, box, previous };
+		if (box) {
+			drag = { ...hit, ...p, pointer: event.pointerId, box, previous };
+			busy?.(true);
+		}
 	}, options);
 
 	function move(event: PointerEvent) {
@@ -208,6 +214,7 @@ export function bindLayoutTools(frame: HTMLIFrameElement, actions: Pick<EditorAc
 		const { rect } = pending;
 		clearTimeout(timer);
 		pending = null;
+		busy?.(false);
 		commit(rect);
 	}, options);
 

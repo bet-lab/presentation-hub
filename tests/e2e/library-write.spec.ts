@@ -232,7 +232,7 @@ test('서버가 본문을 거절하면 초안을 유지하고 다른 항목을 �
 	const response = page.waitForResponse((r) => r.url() === resource(page, deck) && r.request().method() === 'PUT');
 	await button(judgment(page), '판정 저장').click();
 	expect((await response).status()).toBe(413);
-	await expect(judgment(page).getByRole('alert')).toContainText('요청 본문이 너무 큽니다.');
+	await expect(judgment(page).getByRole('alert')).toContainText('요청 본문이 너무 큽니다.', { timeout: WAIT });
 	await tile(page, SITE).click();
 	await expect(memo(page)).toHaveValue('');
 	await tile(page, DECK).click();

@@ -11,14 +11,16 @@
 	import { capture, mediaUrl, pageNumber, recording, sceneImage, type SceneSource } from './pictures.client.ts';
 	import { label } from './readings.client.ts';
 
-	let { item, piece, sheetNumber, choose, copy, source, api, canvasVersion, writable }: {
+	let { requests, item, piece, sheetNumber, choose, copy, source, api, canvasVersion, writable }: {
+		requests?: import('svelte').Snippet<[{ item: string; piece?: string }, boolean]>;
 		item: LibraryItemJson; piece?: string; sheetNumber: string | null; choose: (value: string, page?: number) => void;
 		copy: (target: { item: string; piece?: string }) => void; source: SceneSource; api: string; canvasVersion: string | number; writable?: boolean;
 	} = $props();
 	const deck = $derived(item.kind === 'deck' ? item.detail : undefined);
 	const page = $derived(pageNumber(item, piece, sheetNumber));
 	const sheet = $derived(deck?.pages[page - 1]);
-	const pieces = $derived(itemPieces(item).filter((name) => item.kind !== 'deck' || !name.startsWith('page-')));
+	const targets = $derived(itemPieces(item));
+	const pieces = $derived(targets.filter((name) => item.kind !== 'deck' || !name.startsWith('page-')));
 	const selected = $derived(piece && pieces.includes(piece) ? piece : pieces[0]);
 	let overlay = $state(false);
 	let captureIndex = $state(0);
@@ -94,6 +96,24 @@
 			<Button variant="outline" onclick={() => copy({ item: item.id, piece: selected })}>조각 참조 복사</Button>
 		{/if}
 	</div>
+	{#if requests}
+		{#if targets.length}
+			<label class="flex min-w-0 items-center gap-2">요청 대상
+				<select aria-label="요청 대상" class="h-7 min-w-0 max-w-full rounded-md border border-input bg-background px-2 focus-visible:ring-2 focus-visible:ring-ring"
+					value={piece ?? ''} onchange={(event) => choose(event.currentTarget.value, deck && page > 1 ? page : undefined)}>
+					<option value="">항목 전체</option>
+					{#each targets as id (id)}
+						<option value={id}>{item.kind !== 'deck' ? id : id.startsWith('page-') ? id.slice(5) + '쪽' : label(id)}</option>
+					{/each}
+				</select>
+			</label>
+		{/if}
+		{#if piece === undefined || targets.includes(piece)}
+			{@render requests(piece ? { item: item.id, piece } : { item: item.id }, !!writable)}
+		{:else}
+			<p role="alert">이 조각을 찾을 수 없습니다.</p>
+		{/if}
+	{/if}
 	<details>
 		<summary class="cursor-pointer font-medium">출처와 이용 조건</summary>
 		<div class="space-y-1 py-1 text-muted-foreground">

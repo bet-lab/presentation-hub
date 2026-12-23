@@ -148,15 +148,17 @@ it('매체 저장소 오프라인과 가져오기 실패는 자동 중단하고 
 	await schedule.close();
 });
 
-it('원격 미게시와 응답 분실은 성공 시각을 바꾸지 않고 다음 회차에서 다시 시도한다', async () => {
+it('원격 미게시와 막힌 요청, 응답 분실은 성공 시각을 바꾸지 않고 다음 회차에서 다시 시도한다', async () => {
+	const blocked: ScheduledReport = { ...offline, problem: 'requests', retry: 'next' };
 	const failure: ScheduledReport = { ...offline, stage: 'push', problem: 'unknown', retry: 'next' };
-	const next = [synced, failure, failure];
+	const next = [synced, blocked, failure];
 	const { schedule, advance, starts } = fixture({ run: async () => next.shift() ?? synced });
 	await schedule.manual();
 	await advance(300_000);
-	expect(schedule.read()).toEqual({ running: false, report: failure, lastSyncedAt: new Date(0).toISOString() });
+	expect(schedule.read()).toEqual({ running: false, report: blocked, lastSyncedAt: new Date(0).toISOString() });
 	schedule.changed(second);
 	await advance(5000);
+	expect(schedule.read()).toEqual({ running: false, report: failure, lastSyncedAt: new Date(0).toISOString() });
 	await advance(300_000);
 	expect(starts).toEqual([0, 300_000, 305_000, 605_000]);
 	expect(schedule.read()?.report).toEqual(synced);

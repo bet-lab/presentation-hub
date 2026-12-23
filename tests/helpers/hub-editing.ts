@@ -3,6 +3,10 @@ import { button, loaded } from './library-e2e.ts';
 
 const wait = { timeout: 45_000 };
 
+/** 플레이어가 그 구간을 그렸다고 답할 때까지 기다린다. 처음 여는 창에서는 장면 코드와 매체를 받는 동안을 포함한다. */
+export const drawn = (page: Page, id: string | RegExp) =>
+	expect(page.locator('[data-editor-stage] iframe')).toHaveAttribute('data-drawn-segment', id, wait);
+
 /** 첫 구간의 선택, 무대가 응답한 위치, 실제로 그린 제목과 속성 칸이 일치해야 한다. */
 export async function firstEditorScene(page: Page) {
 	const editor = page.locator('[data-deck-editor="demo"]');
@@ -10,7 +14,7 @@ export async function firstEditorScene(page: Page) {
 	await expect(editor.locator('[data-segment-id]')).toHaveCount(4);
 	await expect(editor.locator('[data-stop="0"]')).toHaveAttribute('aria-pressed', 'true');
 	const frame = editor.locator('[data-editor-stage] iframe');
-	await expect(frame).toHaveAttribute('data-drawn-segment', 'board-rules', wait);
+	await drawn(page, 'board-rules');
 	await expect(frame).toHaveAttribute('data-drawn-stop', '0');
 	const title = '작은 규칙이 무늬가 되기까지';
 	const scene = frame.contentFrame().locator('.ph-stage:not([inert])');

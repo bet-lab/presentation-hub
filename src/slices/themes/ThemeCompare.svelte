@@ -21,7 +21,9 @@
 	import ThemeReview from './ThemeReview.svelte';
 	import Reinterpretation from './Reinterpretation.svelte';
 
-	let { eventsUrl, move, query, generation, pending, refresh, openEditor, keepDrafts, watchPicture, format, readDirectory, Sources }: PageProps<Book> = $props();
+	let {
+		eventsUrl, move, query, generation, pending, refresh, openEditor, keepDrafts, openEvents, watchPicture, format, readDirectory, requests, Sources
+	}: PageProps<Book> = $props();
 	const prefix = $derived(eventsUrl.slice(0, eventsUrl.lastIndexOf('/')));
 	const session = untrack(() => comparisonSession('/api' + prefix + '/themes', openEditor));
 	untrack(() => keepDrafts)(session);
@@ -89,26 +91,39 @@
 	});
 
 	onMount(() => {
-		const events = new EventSource(eventsUrl);
-		let connected = false;
+		let events: ReturnType<typeof openEvents>;
+		let retry: ReturnType<typeof setTimeout> | undefined;
+		// 첫 조회 뒤로 놓친 알림이 있을 수 있으면 연결이 열릴 때 다시 읽는다.
+		let missed = false;
 		let greeted = false;
 		const metadata = () => { revision++; void session.refresh(); };
 		const redraw = () => { metadata(); reload++; };
+		function connect() {
+			events = openEvents(eventsUrl);
+			events.addEventListener('library', metadata);
+			events.addEventListener('decks', redraw);
+			events.addEventListener('open', () => {
+				if (missed) redraw();
+				missed = true;
+			});
+			events.addEventListener('error', () => {
+				missed = true;
+				// 잠깐 끊긴 연결은 EventSource가 잇는다. 502처럼 끝난 연결만 새로 연다.
+				if (events.readyState !== EventSource.CLOSED) return;
+				events.close();
+				retry = setTimeout(connect, 3000);
+			});
+			events.addEventListener('build', (event) => {
+				const id = event instanceof MessageEvent && built(event.data);
+				if (!id) return;
+				latest = id;
+				if (greeted || id !== generation?.id) redraw();
+				greeted = true;
+			});
+		}
 		void session.refresh();
-		events.addEventListener('library', metadata);
-		events.addEventListener('decks', redraw);
-		events.addEventListener('open', () => {
-			if (connected) redraw();
-			connected = true;
-		});
-		events.addEventListener('build', (event: MessageEvent<string>) => {
-			const id = built(event.data);
-			if (!id) return;
-			latest = id;
-			if (greeted || id !== generation?.id) redraw();
-			greeted = true;
-		});
-		return () => { events.close(); session.stop(); };
+		connect();
+		return () => { clearTimeout(retry); events.close(); session.stop(); };
 	});
 
 	$effect(() => {
@@ -153,6 +168,7 @@
 
 	function update(patch: Record<string, string | null>) {
 		const next = new SvelteURLSearchParams(query);
+		if ('theme' in patch && patch.theme !== params.get('theme')) next.delete('request');
 		for (const [key, value] of Object.entries(patch)) {
 			if (value) next.set(key, value);
 			else next.delete(key);
@@ -370,6 +386,11 @@
 					{#key selected.id}
 						<ThemeReview theme={selected} reasons={catalog.reasons} {editor} writable={session.writable(selected.id) && !errorFor(selected.id)} />
 					{/key}
+					{#if !params.has('request') || params.get('theme') === selected.id}
+						<div class="mt-3">{@render requests({ theme: selected.id }, catalog.writable && !session.problem)}</div>
+					{:else}
+						<p role="alert">요청의 테마를 찾을 수 없습니다.</p>
+					{/if}
 					<p class="mt-2 text-xs text-muted-foreground" data-usage>쓰는 덱 · {used.map((link) => decks.find((d) => d.id === link.id)?.title || link.id).join(', ') || '없음'}</p>
 				</div>
 			</div>

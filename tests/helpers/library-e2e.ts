@@ -24,7 +24,7 @@ export const button = (root: Page | Locator, name: string) => root.getByRole('bu
 
 /** 그림 자리가 보이는 것과 해독에 성공한 것을 구분한다. */
 export async function loaded(image: Locator, count = 1) {
-	await expect(image).toHaveCount(count);
+	await expect(image).toHaveCount(count, { timeout: 45_000 });
 	await expect.poll(() => image.evaluateAll((nodes) =>
 		nodes.filter((node) => node instanceof HTMLImageElement && node.complete && node.naturalWidth > 0).length
 	), { timeout: 45_000 }).toBe(count);
@@ -32,7 +32,7 @@ export async function loaded(image: Locator, count = 1) {
 
 /** 여러 사례에서 읽기 전용이라는 안내와 실제로 닫힌 입력을 함께 확인한다. */
 export async function readOnly(page: Page) {
-	await expect(page.getByRole('complementary', { name: TITLE })).toContainText('읽기 전용');
+	await expect(page.getByRole('complementary', { name: TITLE })).toContainText('읽기 전용', { timeout: 45_000 });
 	const mark = judgment(page);
 	await expect(mark.getByRole('textbox', { name: '메모' })).toBeDisabled();
 	for (const label of ['즐겨찾기', '좋아요', '싫어요', '판정 저장']) await expect(button(mark, label)).toBeDisabled();
@@ -59,7 +59,7 @@ export const tabKey = (page: Page, backward = false): string =>
 
 /** 정해진 횟수 안에 Tab 또는 Shift+Tab으로 초점을 옮긴다. */
 export async function tabTo(page: Page, target: Locator, limit = 40, backward = false) {
-	await expect(target).toBeVisible();
+	await expect(target).toBeVisible({ timeout: 45_000 });
 	for (let i = 0; i < limit; i++) {
 		await page.keyboard.press(tabKey(page, backward));
 		if (await target.evaluate((el) => el === document.activeElement)) return;

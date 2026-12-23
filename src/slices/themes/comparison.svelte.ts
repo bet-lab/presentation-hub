@@ -146,8 +146,11 @@ export type PageProps<Book extends Directory> = {
 	eventsUrl: string; query: string; move: (search: `?${string}`) => Promise<void>;
 	generation: { id: string | null; scenes: string[]; themeErrors: { theme: string; message: string }[] } | null;
 	pending: boolean; refresh: () => Promise<void>; openEditor: OpenEditor;
-	keepDrafts: (session: ReturnType<typeof comparisonSession>) => void;
+	keepDrafts: (session: { readonly held: boolean; readonly drafting: boolean; refresh: () => Promise<unknown> }) => void;
+	/** 같은 주소를 듣는 다른 부품과 연결 하나를 나눠 쓴다. */
+	openEvents: (url: string) => EventTarget & { readonly readyState: number; close(): void };
 	watchPicture: WatchPicture; readDirectory: (raw: unknown) => Book | null; format: (target: unknown) => string | null;
+	requests: import('svelte').Snippet<[{ theme: string }, boolean]>;
 	Sources: import('svelte').Component<{
 		theme: ThemeMeta; directory: Book | null; format: (target: unknown) => string | null;
 		source: { id: string | null; scenes: string[]; prefix: string; revision: number };

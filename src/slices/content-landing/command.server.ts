@@ -7,6 +7,9 @@ import type { CollectCommand } from './collect.wire.ts';
 import { drop, restore } from './command-drop.server.ts';
 import { HUB_DROP_PATH, type DropCommandJson } from './command-drop.wire.ts';
 import { readCommandBody } from './command-response.server.ts';
+import { replyToRequest } from './command-reply.server.ts';
+import { HUB_REQUEST_PATH, type ReplyCommandJson } from './command-reply.wire.ts';
+import type { ReplyPorts } from './ports.ts';
 import { collectionNotice } from './command-status.server.ts';
 import { prepareDeck } from './command-deck.server.ts';
 import {
@@ -33,12 +36,15 @@ const USAGE = [
 	'  try <이름> | save | land [<브랜치>] | catchup [--abort]',
 	'  resolve <작업 사본 기준 경로> [--ours|--theirs] [--force]',
 	'  status | check | scenes | themes | deck new <덱 id> | shot <덱 id> [정지 자리, 0부터]',
+	'  request reply <덱 id> <요청 id> | request reply --library <요청 id>',
+	'    [--status done] (--reply <답> | --stdin) 또는 --status doing|open',
 	'  sync | share | shared | media add <파일...>',
 	'  drop [이름] [--preview | --confirm <토큰> [--delete-remote <원격 커밋>]]',
 	'  restore [<보관 ref> <보관 커밋>]',
 	'  hub pdf <덱 id> [--out <파일>] [--content <내용 폴더>] [--engine chromium|webkit]'
 ].join('\n');
-const LAND_TIMEOUT_MS = 5 * 60_000;
+// 반영과 답하기는 앞선 저장이 끝나기를 큐에서 기다린다.
+const QUEUED_TIMEOUT_MS = 5 * 60_000;
 const UNKNOWN = '라이브 HEAD와 허브의 쓰기 복구 상태를 확인하세요. 중단 원인을 없앤 뒤 같은 hub land 명령을 다시 실행하면 복구부터 진행합니다. 시작 복구가 막혔다면 서버를 다시 시작하세요.';
 
 const isLoopback = (url: URL) => ['127.0.0.1', '[::1]', 'localhost'].includes(url.hostname);
@@ -63,7 +69,7 @@ async function checkVersion(server: URL): Promise<void> {
 			signal: AbortSignal.timeout(5_000)
 		});
 	} catch {
-		throw new Error(`허브에 연결하지 못했습니다 (${server.origin}). 서버가 켜져 있는지 확인하세요.`);
+		throw new Error(`허브에 연결하지 못했습니다 (${server.origin}). 허브 서버를 켜고 주소를 확인하세요.`);
 	}
 	const version = response.status === 200 ? await readCommandBody(response, 4096, readCommandVersion).catch(() => null) : null;
 	if (version === null) {
@@ -74,7 +80,11 @@ async function checkVersion(server: URL): Promise<void> {
 	}
 }
 
-async function post(server: URL, path: string, command: LandCommandJson | ExperimentCommandJson | TransferCommandJson | DropCommandJson | CollectCommand, signal?: AbortSignal) {
+async function post(
+	server: URL, path: string,
+	command: LandCommandJson | ExperimentCommandJson | TransferCommandJson | DropCommandJson | CollectCommand | ReplyCommandJson,
+	{ signal, ifMatch }: { signal?: AbortSignal; ifMatch?: string } = {}
+) {
 	return fetch(new URL(path, server), {
 		method: 'POST',
 		signal: signal ?? null,
@@ -84,6 +94,7 @@ async function post(server: URL, path: string, command: LandCommandJson | Experi
 			'content-type': 'application/json',
 			origin: server.origin,
 			[HUB_COMMAND_VERSION_HEADER]: HUB_COMMAND_VERSION,
+			...(ifMatch && { 'if-match': ifMatch }),
 			...('action' in command && command.action === 'themes' && { [THEME_CATALOG_HEADER]: '1' })
 		},
 		body: JSON.stringify(command)
@@ -103,9 +114,9 @@ export async function collectionClient(raw?: string) {
 async function land(server: URL, command: LandCommandJson): Promise<number> {
 	await checkVersion(server);
 	// 버전 확인과 별개다. 클라이언트가 기다리기를 멈춰도 큐에 들어간 서버 작업은 계속될 수 있다.
-	const deadline = AbortSignal.timeout(LAND_TIMEOUT_MS);
+	const deadline = AbortSignal.timeout(QUEUED_TIMEOUT_MS);
 	try {
-		const response = await post(server, HUB_LAND_PATH, command, deadline);
+		const response = await post(server, HUB_LAND_PATH, command, { signal: deadline });
 		const result = readLandCommandResponse(await response.json().catch(() => null));
 		deadline.throwIfAborted();
 		if (response.status === 200 && result?.state === 'landed') {
@@ -130,6 +141,7 @@ async function land(server: URL, command: LandCommandJson): Promise<number> {
 }
 
 type HubPorts = {
+	requests: ReplyPorts;
 	prepareMedia: PrepareMedia;
 	emptyDeck: (id: string) => string;
 	pdf: (args: string[]) => Promise<number>;
@@ -255,13 +267,15 @@ function parse(args: string[]) {
 		args, allowPositionals: true, tokens: true,
 		options: {
 			server: { type: 'string' }, help: { type: 'boolean', short: 'h' },
+			library: { type: 'boolean' }, status: { type: 'string' }, reply: { type: 'string' }, stdin: { type: 'boolean' },
 			preview: { type: 'boolean' }, confirm: { type: 'string' }, 'delete-remote': { type: 'string' },
 			abort: { type: 'boolean' }, ours: { type: 'boolean' }, theirs: { type: 'boolean' }, force: { type: 'boolean' }
 		}
 	});
 	const [action, first, second, ...extra] = positionals;
 	const options = tokens.filter((token) => token.kind === 'option');
-	if (options.length !== Object.keys(values).length || (extra.length && action !== 'media') ||
+	if (options.length !== Object.keys(values).length || (extra.length && action !== 'media' && action !== 'request') ||
+		(action !== 'request' && (values.library || values.status !== undefined || values.reply !== undefined || values.stdin)) ||
 		(action !== 'drop' && (values.preview || values.confirm !== undefined || values['delete-remote'] !== undefined)) ||
 		(values.preview && values.confirm !== undefined) || (values['delete-remote'] !== undefined && values.confirm === undefined) ||
 		(values.abort && action !== 'catchup') || (values.ours && values.theirs) ||
@@ -301,6 +315,13 @@ export async function hubMain(args: string[], env: NodeJS.ProcessEnv, cwd: strin
 		}
 		if (server.protocol !== 'http:' || server.hostname !== '127.0.0.1') {
 			throw new Error('같은 기기의 허브에 설정된 127.0.0.1 HTTP 주소로 실행하세요.');
+		}
+		if (action === 'request') {
+			if (!ports || first !== 'reply' || files.length !== (values.library ? 1 : 2)) throw new Error(USAGE);
+			return await replyToRequest(cwd, env, values.library ? null : files[0], files.at(-1) ?? '', values, ports.requests, {
+				checkVersion: () => checkVersion(server),
+				send: (command, ifMatch) => post(server, HUB_REQUEST_PATH, command, { ifMatch, signal: AbortSignal.timeout(QUEUED_TIMEOUT_MS) })
+			});
 		}
 		if (action === 'drop' || action === 'restore') {
 			const client = {

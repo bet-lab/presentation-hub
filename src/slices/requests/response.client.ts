@@ -1,0 +1,134 @@
+/** 목록과 개별 파일의 HTTP 응답. 요청 본문과 경로는 저장 때와 같은 파일 판독기로 확인한다. */
+import * as v from 'valibot';
+import {
+	formatRequest, parseRequestPath, readRequest, requestPath,
+	type RequestIssueJson, type RequestJson, type RequestLocationJson, type RequestTargetJson
+} from './request.wire.ts';
+
+export type RequestRow = {
+	workspace: string | null;
+	file: string;
+	deck: string | null;
+	id: string | null;
+	etag: string;
+	raw: string;
+	request: RequestJson | null;
+	issues: RequestIssueJson[];
+};
+export type RequestDraft = { deck: string | null; target: RequestTargetJson; text: string };
+export type RequestChange = { status: 'open' | 'doing' } | { status: 'done'; reply: string };
+export type RequestOutcome =
+	| { ok: true; request: RequestJson; etag: string }
+	| { ok: false; status: number; message: string; issues: RequestIssueJson[]; unknown: boolean };
+
+const nullableName = v.nullable(v.string());
+const tag = v.pipe(v.string(), v.regex(/^"[a-f0-9]{64}"$/));
+const issue = v.object({ file: v.string(), path: v.string(), rule: v.string(), message: v.string() });
+const error = v.object({ message: v.string(), issues: v.optional(v.array(issue), []) });
+const location = v.strictObject({ deck: nullableName, id: v.string() });
+const listing = v.object({
+	workspace: nullableName, writable: v.boolean(), held: v.boolean(),
+	requests: v.array(v.object({
+		file: v.string(), deck: nullableName, id: nullableName, etag: tag, raw: v.string(),
+		request: v.unknown(), issues: v.array(issue)
+	}))
+});
+
+/** 문자열 안의 콜론을 빼고 세면 JSON.parse가 같은 이름의 칸을 하나로 합쳤는지 알 수 있다. */
+function fields(text: string) {
+	let count = 0;
+	let quoted = false;
+	for (let i = 0; i < text.length; i++) {
+		if (quoted && text[i] === '\\') i++;
+		else if (text[i] === '"') quoted = !quoted;
+		else if (!quoted && text[i] === ':') count++;
+	}
+	return count;
+}
+
+function json(text: string): unknown {
+	const raw: unknown = JSON.parse(text);
+	if (fields(text) !== fields(JSON.stringify(raw))) throw new Error('요청 파일에 중복된 칸이 있습니다.');
+	return raw;
+}
+
+async function body(response: Response) {
+	const bytes = await response.arrayBuffer();
+	return json(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes));
+}
+
+export function requestNotice(data: string) {
+	try {
+		const item = v.parse(location, json(data));
+		return requestPath(item.deck, item.id);
+	} catch {
+		return null;
+	}
+}
+
+/** 해석이 안 되는 파일은 서버의 원문과 진단을 함께 보존한다. 대상만 없어진 줄은 본문도 남긴다. */
+function readRow(workspace: string | null, row: v.InferOutput<typeof listing>['requests'][number]): RequestRow | null {
+	const { file, deck, id, raw, issues } = row;
+	const path = parseRequestPath(file);
+	if ((path?.deck ?? null) !== deck || (path?.id ?? null) !== id || issues.some((problem) => problem.file !== file)) return null;
+	if (row.request === null && issues.length) return { ...row, workspace, request: null };
+	const request = readRequest(file, json(raw));
+	const listed = readRequest(file, row.request);
+	if (!request.ok || !listed.ok || formatRequest(request.value) !== formatRequest(listed.value)) return null;
+	return { ...row, workspace, request: request.value };
+}
+
+/** 요청 id 1개가 여러 덱에 있을 수 있다. 바뀌지 않은 줄은 열려 있는 답과 초점을 위해 그대로 돌려준다. */
+export async function readList(response: Response, workspace: string | null, previous: readonly RequestRow[]) {
+	const data = v.parse(listing, await body(response));
+	if (data.workspace !== workspace) return null;
+	const old = new Map(previous.map((row) => [row.file, row]));
+	const seen = new Set<string>();
+	const requests: RequestRow[] = [];
+	for (const raw of data.requests) {
+		const row = readRow(workspace, raw);
+		if (!row || seen.has(row.file)) return null;
+		seen.add(row.file);
+		const before = old.get(row.file);
+		requests.push(before && before.etag === row.etag && before.raw === row.raw &&
+			JSON.stringify(before.issues) === JSON.stringify(row.issues) ? before : row);
+	}
+	const same = previous.length === requests.length && requests.every((row, i) => previous[i] === row);
+	return { writable: data.writable, held: data.held, requests: same ? previous : requests };
+}
+
+export function failure(message: string, status = 0, unknown = false, issues: RequestIssueJson[] = []) {
+	return { ok: false as const, message, status, unknown, issues };
+}
+
+export async function problem(response: Response, writing: boolean) {
+	const parsed = v.safeParse(error, await body(response).catch(() => null));
+	const unknown = writing && response.status >= 500;
+	const fallback = unknown ? '저장 결과를 확인할 수 없습니다. 요청 목록을 확인해 주세요.' : '요청을 처리하지 못했습니다.';
+	return parsed.success
+		? failure(parsed.output.message, response.status, unknown, parsed.output.issues)
+		: failure(fallback, response.status, unknown);
+}
+
+/** POST는 서버가 발급한 id·시각을 받는다. PUT에서는 원래 글·대상과 보낸 상태·답도 함께 대조한다. */
+export async function outcome(
+	response: Response, address: RequestLocationJson | RequestDraft, sent?: { body: string; old?: RequestJson }
+) {
+	const etag = response.headers.get('etag');
+	if (!v.is(tag, etag)) return null;
+	const raw = await body(response);
+	const id = 'id' in address ? address.id : v.parse(v.object({ id: v.string() }), raw).id;
+	const file = requestPath(address.deck, id);
+	if (!file) return null;
+	const result = readRequest(file, raw);
+	if (!result.ok) return null;
+	const request = result.value;
+	if (sent) {
+		const input = v.parse(v.record(v.string(), v.unknown()), json(sent.body));
+		const expected = readRequest(file, sent.old
+			? { id, at: sent.old.at, target: sent.old.target, text: sent.old.text, ...input }
+			: { id, at: request.at, target: input.target, text: input.text, status: 'open' });
+		if (!expected.ok || formatRequest(expected.value) !== formatRequest(request)) return null;
+	}
+	return { ok: true as const, request, etag };
+}
