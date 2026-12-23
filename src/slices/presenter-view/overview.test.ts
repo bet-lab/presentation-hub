@@ -173,13 +173,54 @@ describe('전체 보기', () => {
 			v.tiles()[6]?.click();
 			expect(document.activeElement).toBe(next);
 		}
-		// 마지막 자리에서 열면 「다음」이 아직 꺼져 있다. 초점을 두지 않아야 스페이스가 덱을 넘긴다
+		expect(v.sent).toEqual([['goto', 6], ['goto', 6]]);
+	});
+
+	it('마지막 자리에서 고르면 「다음」이 켜질 때 초점이 간다. 그사이 다른 곳에 둔 초점은 옮기지 않는다', () => {
+		const v = open();
+		const [prev, next] = v.root.querySelectorAll<HTMLButtonElement>('.ph-presenter-step');
+		const pickFromLast = (): void => {
+			v.state({ at: 7 });
+			v.toggle.focus();
+			v.key('KeyO');
+			v.tiles()[2]?.click();
+			expect([next?.disabled, document.activeElement]).toEqual([true, document.body]);
+		};
+		pickFromLast();
+		// 같은 자리의 상태가 다시 와도 「다음」은 꺼져 있다
 		v.state({ at: 7 });
-		v.toggle.focus();
-		v.key('KeyO');
-		v.tiles()[2]?.click();
 		expect(document.activeElement).toBe(document.body);
-		expect(v.sent).toEqual([['goto', 6], ['goto', 6], ['goto', 2]]);
+		v.state({ at: 2 });
+		expect(document.activeElement).toBe(next);
+		// 한 번 옮긴 뒤에는 다시 옮기지 않는다
+		next?.blur();
+		v.state({ at: 3 });
+		expect(document.activeElement).toBe(document.body);
+		pickFromLast();
+		prev?.focus();
+		v.state({ at: 2 });
+		expect(document.activeElement).toBe(prev);
+		prev?.blur();
+		v.state({ at: 3 });
+		expect(document.activeElement).toBe(document.body);
+	});
+
+	it('마우스로 열었으면 닫은 뒤의 스페이스가 덱을 넘기고, 키보드로 열었으면 초점이 단추로 돌아간다', () => {
+		const v = open();
+		const click = (detail: number): boolean => {
+			// Chrome 은 마우스로 누른 단추에 초점을 준다
+			v.toggle.focus();
+			return v.toggle.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail }));
+		};
+		click(1);
+		expect([v.panel.hidden, v.focused()]).toEqual([false, '2']);
+		v.key('Escape');
+		expect(document.activeElement).toBe(document.body);
+		v.key('Space');
+		expect([v.panel.hidden, v.sent]).toEqual([true, [['next', undefined]]]);
+		click(0);
+		v.key('Escape');
+		expect(document.activeElement).toBe(v.toggle);
 	});
 
 	it('이어지지 않은 동안에는 둘러볼 수만 있고, 연 채로 덱이 넘어가면 지금 자리 표시가 따라간다', () => {
@@ -198,6 +239,15 @@ describe('전체 보기', () => {
 		expect(v.sent).toEqual([]);
 		v.state({ at: 3 });
 		expect(v.tiles().every((tile) => tile.getAttribute('aria-disabled') === 'false')).toBe(true);
+	});
+
+	it('발표 화면이 이 창에 없는 자리에 있어도 끝 칸에 초점을 두어 키보드로 둘러볼 수 있다', () => {
+		const v = open();
+		v.state({ at: 11, total: 12 });
+		v.key('KeyO');
+		expect([v.focused(), v.tiles().map((tile) => tile.tabIndex)]).toEqual(['7', [-1, -1, -1, -1, -1, -1, -1, 0]]);
+		v.key('ArrowLeft');
+		expect(v.focused()).toBe('6');
 	});
 
 	it('그림은 연 동안에만 받고, 온 자리에만 놓는다', async () => {

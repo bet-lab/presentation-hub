@@ -394,6 +394,13 @@ test.describe('발표자 보기', () => {
 		await presenter.keyboard.press('Space');
 		await expectBoth(page, presenter, 6);
 		await expect(presenter.locator('.ph-overview')).toBeHidden();
+		// 마우스로 열었다가 고르지 않고 닫은 뒤에도 같다
+		await toggle.click();
+		await expect(tiles(presenter).nth(6)).toBeFocused();
+		await presenter.keyboard.press('Escape');
+		await presenter.keyboard.press('Space');
+		await expectBoth(page, presenter, 7);
+		await expect(presenter.locator('.ph-overview')).toBeHidden();
 		expect([...errors, ...presenterErrors]).toEqual([]);
 	});
 
@@ -436,6 +443,16 @@ test.describe('발표자 보기', () => {
 		await presenter.keyboard.press('Escape');
 		await expect(presenter.locator('.ph-presenter-stop[data-at="6"]')).toBeFocused();
 		await expectBoth(page, presenter, 3);
+		// 마지막 자리에서는 「다음」이 꺼져 있다. 앞자리를 고르면 켜지는 대로 초점이 간다
+		await presenter.keyboard.press('End');
+		await expectBoth(page, presenter, STOPS - 1);
+		await presenter.keyboard.press('o');
+		await presenter.keyboard.press('Home');
+		await presenter.keyboard.press('Enter');
+		await expectBoth(page, presenter, 0);
+		await expect(presenter.getByRole('button', { name: '다음', exact: true })).toBeFocused();
+		await presenter.keyboard.press('Enter');
+		await expectBoth(page, presenter, 1);
 	});
 
 	test('그림을 받지 못한 칸은 번호와 노트로 보이고 그대로 고를 수 있으며, 다시 열면 그림을 다시 청한다', async ({ page, context }) => {

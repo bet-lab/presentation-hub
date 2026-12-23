@@ -52,6 +52,8 @@ export function createOverview(place: OverviewPlace, deck: PresenterDeck, choose
 	/** 탭으로 닿는 칸. 화살표가 옮긴다 */
 	let cursor = 0;
 	let returnTo: HTMLElement | null = null;
+	/** 고른 뒤 「다음」으로 옮기지 못한 초점이 남았는지. 마지막 자리에서 고르면 새 자리의 상태가 와야 「다음」이 켜진다 */
+	let owed = false;
 
 	const buildTile = (stop: StopNotes, at: number): void => {
 		const item = element(doc, 'li', 'ph-overview-item');
@@ -115,6 +117,7 @@ export function createOverview(place: OverviewPlace, deck: PresenterDeck, choose
 	};
 
 	const open = (): void => {
+		owed = false;
 		returnTo = doc.activeElement instanceof HTMLElement && doc.activeElement !== doc.body ? doc.activeElement : null;
 		if (tiles.length === 0) deck.stops.forEach(buildTile);
 		mark();
@@ -122,7 +125,8 @@ export function createOverview(place: OverviewPlace, deck: PresenterDeck, choose
 		panel.hidden = false;
 		root.dataset.overview = '';
 		toggle.setAttribute('aria-expanded', 'true');
-		const from = current ?? 0;
+		// 발표 화면의 판이 달라 자리가 이 창보다 많으면 끝 칸에 둔다. 초점을 받는 칸이 없으면 키보드로 둘러볼 수 없다
+		const from = Math.max(0, Math.min(current ?? 0, tiles.length - 1));
 		focusTile(from, false);
 		// 앞 줄도 함께 보이게 한 줄 위부터 보인다. 줄이 중간에서 잘리지 않는다
 		tiles[Math.max(0, from - columns())]?.scrollIntoView({ block: 'start' });
@@ -149,11 +153,19 @@ export function createOverview(place: OverviewPlace, deck: PresenterDeck, choose
 		if (to?.isConnected === true && !to.matches(':disabled')) to.focus({ preventScroll: true });
 		else if (picked || to === null) blur();
 		else toggle.focus({ preventScroll: true });
+		owed = picked && doc.activeElement !== next;
 		returnTo = null;
 		panel.hidden = true;
 		toggle.setAttribute('aria-expanded', 'false');
 	};
 	const close = (): void => shut(false);
+
+	/** 「다음」이 켜지면 남은 초점을 옮긴다. 그사이 다른 곳에 놓인 초점은 빼앗지 않는다 */
+	const settle = (): void => {
+		if (!owed || next.disabled) return;
+		owed = false;
+		if (doc.activeElement === null || doc.activeElement === doc.body) next.focus({ preventScroll: true });
+	};
 
 	const isOpen = (): boolean => !panel.hidden;
 	const flip = (): void => (isOpen() ? close() : open());
@@ -175,8 +187,10 @@ export function createOverview(place: OverviewPlace, deck: PresenterDeck, choose
 		focusTile(to[step], true);
 	};
 
-	const onToggle = (event: Event): void => {
+	const onToggle = (event: MouseEvent): void => {
 		event.preventDefault();
+		// 마우스나 손가락으로 눌렀으면 단추에 초점을 남기지 않는다. 남기면 닫은 뒤의 스페이스가 덱을 넘기지 않고 전체 보기를 다시 연다
+		if (event.detail > 0) toggle.blur();
 		flip();
 	};
 	const onPick = (event: Event): void => {
@@ -191,6 +205,7 @@ export function createOverview(place: OverviewPlace, deck: PresenterDeck, choose
 	return {
 		isOpen, toggle: flip, close, move,
 		draw: (at, canChoose) => {
+			settle();
 			if (at === current && canChoose === usable) return;
 			current = at;
 			usable = canChoose;
