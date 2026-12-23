@@ -358,27 +358,64 @@ it('이름 없는 알림과 운영체제 오류는 대조를 청하고 감시가
 	await observe(() => put('decks/demo/deck.json', 'again'), DECK);
 });
 
-it.skipIf(DEFAULT_WATCH_MODE !== 'native')('재귀 감시의 첫 대조 뒤에는 링크가 있는 덱만 주기적으로 확인한다', async () => {
+/** 알림이 하나도 오지 않게 하고 감시의 눈금만 앞당긴다. 감시를 건 직후의 대조는 지난 뒤에 돌려준다. */
+async function silent(existing: string[], prepare?: (path: (name: string) => string) => void) {
 	vi.useFakeTimers();
 	onTestFinished(() => { vi.useRealTimers(); });
-	const { path, put, changes } = await fixture('native', ['decks/direct/deck.json', 'target'], (at) => {
+	const from = vi.mocked(watch).mock.results.length;
+	const made = await fixture('native', existing, prepare);
+	for (const { type, value } of vi.mocked(watch).mock.results.slice(from)) if (type === 'return') value.removeAllListeners('change');
+	vi.advanceTimersByTime(500);
+	return made;
+}
+
+it('알림이 오지 않아도 덱의 저장·추가·삭제를 2초 안에 한 번씩 찾는다', async () => {
+	const decks = Array.from({ length: 9 }, (_, i) => `decks/deck-${i}/deck.json`);
+	const { path, put, changes, errors } = await silent(decks);
+	put(decks[8], 'saved');
+	put('decks/demo/deck.json', 'new');
+	unlinkSync(path(decks[0]));
+	vi.advanceTimersByTime(2000);
+	expect(changes).toHaveLength(3);
+	expect(changes).toEqual(expect.arrayContaining([DECK, { kind: 'deck', id: 'deck-0' }, { kind: 'deck', id: 'deck-8' }]));
+	vi.advanceTimersByTime(60_000);
+	expect(changes).toHaveLength(3);
+	expect(errors).toEqual([]);
+});
+
+it('알림이 오지 않아도 매체 본문·메타·관계의 변경과 새 관계를 1분 안에 한 번씩 찾는다', async () => {
+	const { put, changes, errors } = await silent([META, RELATION, ...HOMES.map((home) => `${home}/${FILE}`)]);
+	for (const file of [META, RELATION, `${HOMES[0]}/${FILE}`, `${HOMES[2]}/${FILE}`]) {
+		changes.length = 0;
+		put(file, 'changed');
+		vi.advanceTimersByTime(60_000);
+		expect(changes).toEqual([MEDIA]);
+	}
+	changes.length = 0;
+	put(RELATION.replace(HASH, OTHER));
+	vi.advanceTimersByTime(60_000);
+	expect(changes).toEqual([{ kind: 'media', hash: OTHER }]);
+	expect(errors).toEqual([]);
+});
+
+it.skipIf(DEFAULT_WATCH_MODE !== 'native')('재귀 감시의 첫 대조 뒤에는 링크가 있는 덱을 눈금마다, 나머지 덱을 나눠서 확인한다', async () => {
+	const others = Array.from({ length: 8 }, (_, i) => `decks/other-${i}/deck.json`);
+	const { path, put, changes } = await silent([...others, 'target'], (at) => {
 		mkdirSync(at('decks/demo'));
 		symlinkSync(at('target'), at('decks/demo/deck.json'));
 	});
-	const handle = lastWatch();
-	vi.advanceTimersByTime(500);
-	put('decks/direct/deck.json', 'direct');
+	for (const file of others) put(file, 'saved');
 	put('target', 'linked');
-	vi.advanceTimersByTime(500);
-	expect(changes).toEqual([DECK]);
-	// 링크를 일반 파일로 바꾸는 알림을 받으면 다음 눈금부터 이 덱도 훑지 않는다.
+	vi.advanceTimersByTime(250);
+	// 한 눈금에 전부 훑지 않는다.
+	expect(changes[0]).toEqual(DECK);
+	expect(changes.length).toBeLessThan(5);
+	vi.advanceTimersByTime(2000);
+	expect(changes).toHaveLength(9);
+	// 링크를 일반 파일로 바꾼 뒤에도 덱을 찾는다.
 	const file = path('decks/demo/deck.json');
 	unlinkSync(file);
 	writeFileSync(file, 'normal');
-	handle.emit('change', 'rename', 'demo/deck.json');
-	expect(changes).toEqual([DECK, DECK]);
-	changes.length = 0;
-	writeFileSync(file, 'again');
-	vi.advanceTimersByTime(500);
-	expect(changes).toEqual([]);
+	vi.advanceTimersByTime(2000);
+	expect(changes.slice(9)).toEqual([DECK]);
 });
