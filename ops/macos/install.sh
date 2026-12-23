@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # 허브를 macOS 사용자 LaunchAgent 로 띄우고, 테일넷 전용 HTTPS 주소(Tailscale Serve)에 잇는다.
 #
-#   ops/macos/install.sh --name <이름> --port <포트> --https-port <포트> [--checkout <경로>] [--content <경로>] [--dry-run]
+#   ops/macos/install.sh --name <이름> --port <포트> --https-port <포트> [--checkout <경로>] [--content <경로>]
+#     [--sync-remote <원격 이름> --media-store <경로>] [--dry-run]
 #
 # 하는 일: 체크아웃의 Node 판 확인 → Serve 의 HTTPS 포트가 비었는지 확인 → pnpm install·build → plist 를 쓰고
 # launchctl bootstrap → 그 HTTPS 포트 하나만 Serve 에 더함 → 프로세스와 HTTPS 응답을 확인하고 주소를 낸다.
@@ -25,16 +26,25 @@ port=''
 https_port=''
 checkout=''
 content=''
+sync=0
+sync_remote=''
+media_store=''
 dry_run=0
+# 다음 인자가 옵션이면 값을 빠뜨린 것이다. 그대로 받으면 그 뒤의 값을 모르는 인자라고 알리게 된다
+value() {
+	case "${2---}" in --*) fail "$1 의 값이 빠졌다" ;; esac
+}
 while [ $# -gt 0 ]; do
 	case "$1" in
-	--name) name=${2-}; shift 2 ;;
-	--port) port=${2-}; shift 2 ;;
-	--https-port) https_port=${2-}; shift 2 ;;
-	--checkout) checkout=${2-}; shift 2 ;;
-	--content) content=${2-}; shift 2 ;;
+	--name) value "$@"; name=$2; shift 2 ;;
+	--port) value "$@"; port=$2; shift 2 ;;
+	--https-port) value "$@"; https_port=$2; shift 2 ;;
+	--checkout) value "$@"; checkout=$2; shift 2 ;;
+	--content) value "$@"; content=$2; shift 2 ;;
+	--sync-remote) value "$@"; sync=1; sync_remote=$2; shift 2 ;;
+	--media-store) value "$@"; sync=1; media_store=$2; shift 2 ;;
 	--dry-run) dry_run=1; shift ;;
-	*) fail "모르는 인자: $1 (--name, --port, --https-port, --checkout, --content, --dry-run)" ;;
+	*) fail "모르는 인자: $1 (--name, --port, --https-port, --checkout, --content, --sync-remote, --media-store, --dry-run)" ;;
 	esac
 done
 [ -n "$name" ] || fail '--name 이 필요하다'
@@ -47,6 +57,12 @@ check_port --https-port "$https_port"
 [ -f "$checkout/.node-version" ] || fail "체크아웃에 .node-version 이 없다: $checkout"
 [ -n "$content" ] || content="$checkout/examples/content"
 [ -d "$content" ] || fail "내용 폴더가 아니다: $content"
+
+# 원격만 있고 매체 폴더가 없으면 서버가 회차마다 멈춘다
+if [ "$sync" = 1 ]; then
+	if [ -z "$sync_remote" ] || [ -z "$media_store" ]; then fail '동기화하려면 --sync-remote 와 --media-store 를 함께 준다'; fi
+	[ -d "$media_store" ] || fail "매체 폴더가 없다. 서버는 이 폴더를 만들지 않으므로 먼저 만들거나 연결한다: $media_store"
+fi
 
 # 서비스가 실행할 Node 는 .node-version 과 같은 판이어야 한다. 링크를 푼 실제 경로를 plist 에 적어, 패키지 관리자가
 # node 링크를 다른 판으로 옮겨도 서비스가 조용히 다른 판으로 돌지 않게 한다
@@ -65,8 +81,15 @@ checkout_arg=$checkout
 content_arg=$content
 checkout=$(physical_dir "$checkout_arg")
 content=$(physical_dir "$content_arg")
-if [ "$dry_run" = 1 ] || [ "$content" -ef "$checkout/examples/content" ] || [ "$content" -ef "$checkout" ]; then
-	writer_hook_proof=''
+example=0
+if [ "$content" -ef "$checkout/examples/content" ] || [ "$content" -ef "$checkout" ]; then example=1; fi
+if [ "$dry_run" = 1 ] || [ "$example" = 1 ]; then writer_hook_proof=''; fi
+if [ "$sync" = 1 ]; then
+	[ "$example" = 0 ] || fail '예제 내용은 동기화하지 않는다. --content 에 따로 둔 내용 저장소를 준다'
+	# 서버는 링크를 거친 폴더를 거절한다
+	media_store=$(physical_dir "$media_store")
+	# 서버가 받지 않을 설정이면 회차마다 멈추는 서비스를 띄우지 않고 여기서 까닭을 낸다
+	"$node_real" "$here/../../scripts/verify-sync-settings.ts" "$content" "$checkout" "$sync_remote" "$media_store" || exit 1
 fi
 
 pnpm_cmd=${HUB_PNPM:-$(command -v pnpm || true)}
@@ -138,15 +161,16 @@ done
 render_plist() {
 	printf '%s' "$writer_hook_proof" |
 	LABEL="$label" NODE_BIN="$node_real" CHECKOUT="$checkout" PORT="$port" CONTENT="$content" CACHE="$cache" DATA="$data" \
-		SERVICE_PATH="$service_path" LOG="$log" "$node_real" -e '
+		SERVICE_PATH="$service_path" LOG="$log" SYNC_REMOTE="$sync_remote" MEDIA_STORE="$media_store" "$node_real" -e '
 		const { readFileSync } = require("node:fs");
 		const proof = readFileSync(0, "utf8");
 		const xml = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+		// 받지 않은 설정은 빈 값으로도 적지 않는다
+		const optional = (name, value) => value ? "\n\t\t<key>" + name + "</key>\n\t\t<string>" + xml(value) + "</string>" : "";
 		const values = { LABEL: "LABEL", NODE: "NODE_BIN", CHECKOUT: "CHECKOUT", PORT: "PORT", CONTENT: "CONTENT", CACHE: "CACHE", DATA: "DATA", PATH: "SERVICE_PATH", LOG: "LOG" };
 		const out = readFileSync(process.argv[1], "utf8").replace(/@@([A-Z]+)@@/g, (whole, key) => {
-			if (key === "HOOKPROOF") return proof
-				? "\n\t\t<key>HUB_WRITER_HOOK_PROOF</key>\n\t\t<string>" + xml(proof) + "</string>"
-				: "";
+			if (key === "SYNC") return optional("HUB_SYNC_REMOTE", process.env.SYNC_REMOTE) + optional("HUB_MEDIA_STORE", process.env.MEDIA_STORE);
+			if (key === "HOOKPROOF") return optional("HUB_WRITER_HOOK_PROOF", proof);
 			if (!(key in values)) throw new Error("틀에 모르는 자리가 있다: " + whole);
 			return xml(process.env[values[key]] ?? "");
 		});
