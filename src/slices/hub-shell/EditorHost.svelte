@@ -7,7 +7,7 @@
 	import { currentEditor, type EditorAction, type EntryProps } from './editor-commands.svelte.ts';
 	import { leavingEditor, positionSearch, readPosition, watchEditor, type Position } from './editor-entry.client.ts';
 
-	let { id, workspace, eventsUrl, Editor, screen, watchPicture }: EntryProps<G, P> = $props();
+	let { id, workspace, eventsUrl, openEvents, Editor, screen, watchPicture }: EntryProps<G, P> = $props();
 	const editor = currentEditor();
 	const url = $derived(page.shallow?.url ?? page.url);
 	let current = $state.raw(untrack(() => screen));
@@ -34,7 +34,7 @@
 	$effect(() => {
 		void retry;
 		return watchEditor({
-			source: new EventSource(eventsUrl), browser: window,
+			source: openEvents(eventsUrl), browser: window,
 			known: () => current?.generation.id,
 			refresh: async () => { await refreshAll(); await tick(); },
 			changed: (kind) => { changes[kind]++; },

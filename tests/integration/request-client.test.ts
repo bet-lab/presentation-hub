@@ -58,7 +58,7 @@ it('저장 응답을 잃어도 한 파일만 생기고, 열린 다른 탭은 요
 		return response;
 	};
 	const states: RequestState[] = [];
-	const observer = createRequestClient({ workspace: null, source: events.source, request, publish: (state) => states.push(state) });
+	const observer = createRequestClient({ workspace: null, openEvents: () => events.source, request, publish: (state) => states.push(state) });
 	const author = createRequestClient({ workspace: null, request, publish: () => {} });
 	repo.close.push(async () => { observer.dispose(); author.dispose(); });
 	const rows = () => states.at(-1)?.requests;
@@ -119,7 +119,7 @@ it('실험을 인계하고 인수하면 열린 요청 목록의 쓰기 권한이
 	const offset = live.received.length;
 	const states: RequestState[] = [];
 	const client = createRequestClient({
-		workspace: name, source: branch.source, publish: (state) => states.push(state),
+		workspace: name, openEvents: () => branch.source, publish: (state) => states.push(state),
 		request: (url, init) => {
 			const requestHeaders = new Headers(init?.headers);
 			requestHeaders.set('origin', hub.url);

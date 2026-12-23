@@ -10,7 +10,7 @@ export type { RequestChange, RequestDraft, RequestOutcome, RequestRow };
 export type RequestState = {
 	workspace: string | null;
 	writable: boolean;
-	/** 외부 변경 때문에 잠시 잠겼다. 풀려도 알림이 오지 않는다. */
+	/** 외부 변경이나 실패한 조회 때문에 잠시 잠겼다. 풀려도 알림이 오지 않는다. */
 	held: boolean;
 	loading: boolean;
 	disconnected: boolean;
@@ -22,12 +22,14 @@ export type RequestState = {
 export type KeepDrafts = (session: { readonly held: boolean; readonly drafting: boolean; refresh: () => Promise<unknown> }) => void;
 
 type RequestSource = EventTarget & { readonly readyState: number; close(): void };
+/** 알림 연결을 얻는다. 화면이 이미 같은 주소를 듣고 있으면 그 연결을 나눠 쓰는 함수를 배선이 고른다. */
+export type OpenEvents = (url: string) => RequestSource;
 export type RequestClientOptions = {
 	workspace: string | null;
 	publish(state: RequestState): void;
 	base?: string;
 	eventsUrl?: string;
-	source?: RequestSource;
+	openEvents?: OpenEvents;
 	request?: typeof fetch;
 };
 export type RequestClient = {
@@ -44,9 +46,12 @@ const uncertain = '저장 결과를 확인할 수 없습니다. 다시 보내기
 const invalid = '요청 경로와 파일을 확인해 주세요.';
 const closed = '이 작업 공간의 요청 보기가 끝났습니다.';
 
+// 줄에 붙는 까닭은 요청 파일이 아니라 대상이 정한다. 덱·참고·테마나 장면이 바뀌면 같은 요청의 까닭도 달라진다.
+const targets = ['decks', 'library', 'build'];
+
 /** 최초 접속과 재접속 모두 연결이 열리기 전에 지나간 알림을 목록 조회로 보충한다. */
 export function createRequestClient(options: RequestClientOptions): RequestClient {
-	const { workspace, publish, base = '', request = fetch } = options;
+	const { workspace, publish, base = '', request = fetch, openEvents = (url) => new EventSource(url) } = options;
 	const valid = workspace === null || (typeof workspace === 'string' && workspace.length <= 64 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(workspace));
 	const scope = workspace === null ? '' : '/w/' + encodeURIComponent(valid ? workspace : '');
 	const collection = base + '/api' + scope + '/requests';
@@ -77,7 +82,7 @@ export function createRequestClient(options: RequestClientOptions): RequestClien
 			const response = await request(collection, { cache: 'no-store', redirect: 'error', signal: current.signal });
 			if (response.status !== 200) {
 				const error = await problem(response, false);
-				if (!current.signal.aborted) show({ loading: false, writable: false, error: error.message });
+				if (!current.signal.aborted) show({ loading: false, writable: false, held: state.held || response.status >= 500, error: error.message });
 				return;
 			}
 			const list = await readList(response, workspace, state.requests);
@@ -87,7 +92,7 @@ export function createRequestClient(options: RequestClientOptions): RequestClien
 				show({ ...list, loading: false, error: null });
 			}
 		} catch {
-			if (!current.signal.aborted) show({ loading: false, writable: false, error: readError });
+			if (!current.signal.aborted) show({ loading: false, writable: false, held: true, error: readError });
 		}
 	}
 
@@ -101,6 +106,12 @@ export function createRequestClient(options: RequestClientOptions): RequestClien
 			void refresh();
 		});
 	}
+	/** 남긴 요청이 없으면 달라질 까닭도 없다. 구독할 때의 인사는 연결이 열릴 때 읽은 목록에 이미 들어 있다. */
+	function targetChanged(event: Event) {
+		if (!state.loading && !state.requests.length) return;
+		if ('lastEventId' in event && String(event.lastEventId).startsWith('greeting:')) return;
+		notice(event);
+	}
 	function connected() {
 		if (state.disconnected) show({ disconnected: false });
 		void refresh();
@@ -111,13 +122,14 @@ export function createRequestClient(options: RequestClientOptions): RequestClien
 		events.removeEventListener('error', disconnected);
 		events.removeEventListener('requests', notice);
 		if (workspace !== null) events.removeEventListener('request-list', notice);
-		if (!options.source) events.close();
+		for (const type of targets) events.removeEventListener(type, targetChanged);
+		events.close();
 		events = undefined;
 	}
 	function disconnected() {
 		show({ disconnected: true });
-		// 일시적인 끊김은 EventSource가 재접속한다. 영구 종료된 자체 연결만 다시 연다.
-		if (!disposed() && !options.source && events?.readyState === 2) {
+		// 일시적인 끊김은 EventSource가 재접속한다. 영구 종료된 연결만 다시 연다.
+		if (!disposed() && events?.readyState === 2) {
 			detach();
 			retry = setTimeout(connect, 3000);
 		}
@@ -125,11 +137,12 @@ export function createRequestClient(options: RequestClientOptions): RequestClien
 	function connect() {
 		if (disposed()) return;
 		try {
-			events = options.source ?? new EventSource(eventsUrl);
+			events = openEvents(eventsUrl);
 			events.addEventListener('open', connected);
 			events.addEventListener('error', disconnected);
 			events.addEventListener('requests', notice);
 			if (workspace !== null) events.addEventListener('request-list', notice);
+			for (const type of targets) events.addEventListener(type, targetChanged);
 		} catch {
 			show({ disconnected: true });
 		}

@@ -1,3 +1,5 @@
+import { openEvents, type Events } from './shared-events.client.ts';
+
 /** 알림을 받는 동안만 연결과 두 타이머를 소유한다. 브라우저의 자동 재연결과 겹치지 않게 한다. */
 export function watchLibrary(url: string, handlers: {
 	initial: Promise<string | null | undefined>;
@@ -5,7 +7,7 @@ export function watchLibrary(url: string, handlers: {
 	reload(): void;
 	build(data: string): boolean;
 }) {
-	let current: EventSource | undefined;
+	let current: Events | undefined;
 	let retry: number | undefined;
 	let queued: number | undefined;
 	let interrupted = false;
@@ -22,7 +24,7 @@ export function watchLibrary(url: string, handlers: {
 	}
 
 	function connect() {
-		const source = new EventSource(url);
+		const source = openEvents(url);
 		current = source;
 		source.addEventListener('open', () => {
 			if (current !== source) return;
@@ -46,21 +48,22 @@ export function watchLibrary(url: string, handlers: {
 			delay = Math.min(delay * 2, 30_000);
 		});
 		// 인사보다 실제 알림이 먼저 올 수 있다. 첫 조회와 구독의 판이 같은 인사만 생략한다.
-		const changed = (event: MessageEvent<string>) => {
+		const changed = (event: Event) => {
 			if (current !== source) return;
-			if (!event.lastEventId?.startsWith('greeting:')) return schedule();
+			const id = event instanceof MessageEvent ? event.lastEventId : '';
+			if (!id.startsWith('greeting:')) return schedule();
 			if (comparing) void handlers.initial.then((revision) => {
 				if (!comparing || current !== source) return;
 				comparing = false;
-				if (!revision || event.lastEventId !== 'greeting:' + revision) schedule();
+				if (!revision || id !== 'greeting:' + revision) schedule();
 			});
 		};
 		source.addEventListener('library', changed);
 		source.addEventListener('decks', changed);
-		source.addEventListener('build', (event: MessageEvent<string>) => {
+		source.addEventListener('build', (event) => {
 			if (current !== source) return;
 			// 작업 공간의 첫 빌드가 실패하면 그 알림이 인사를 대신할 수 있다. 구독 전 저장도 확인한다.
-			if (handlers.build(event.data) || comparing) changed(event);
+			if (handlers.build(event instanceof MessageEvent ? event.data : '') || comparing) changed(event);
 		});
 	}
 

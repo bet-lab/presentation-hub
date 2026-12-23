@@ -22,7 +22,7 @@
 	import Reinterpretation from './Reinterpretation.svelte';
 
 	let {
-		eventsUrl, move, query, generation, pending, refresh, openEditor, keepDrafts, watchPicture, format, readDirectory, requests, Sources
+		eventsUrl, move, query, generation, pending, refresh, openEditor, keepDrafts, openEvents, watchPicture, format, readDirectory, requests, Sources
 	}: PageProps<Book> = $props();
 	const prefix = $derived(eventsUrl.slice(0, eventsUrl.lastIndexOf('/')));
 	const session = untrack(() => comparisonSession('/api' + prefix + '/themes', openEditor));
@@ -91,7 +91,7 @@
 	});
 
 	onMount(() => {
-		const events = new EventSource(eventsUrl);
+		const events = openEvents(eventsUrl);
 		let connected = false;
 		let greeted = false;
 		const metadata = () => { revision++; void session.refresh(); };
@@ -103,8 +103,8 @@
 			if (connected) redraw();
 			connected = true;
 		});
-		events.addEventListener('build', (event: MessageEvent<string>) => {
-			const id = built(event.data);
+		events.addEventListener('build', (event) => {
+			const id = event instanceof MessageEvent && built(event.data);
 			if (!id) return;
 			latest = id;
 			if (greeted || id !== generation?.id) redraw();

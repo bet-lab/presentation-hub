@@ -7,11 +7,11 @@
 	type Screen = PageProps<Book>;
 	let { Requests, workspace, ...props }: Omit<Screen, 'requests'> & {
 		workspace: string | null;
-		Requests: Component<{ workspace: string | null; query: string; keepDrafts: Screen['keepDrafts']; children: Snippet<[Screen['requests']]> }>;
+		Requests: Component<{ workspace: string | null; query: string; keepDrafts: Screen['keepDrafts']; openEvents: Screen['openEvents']; children: Snippet<[Screen['requests']]> }>;
 	} = $props();
 </script>
 
-<Requests {workspace} keepDrafts={props.keepDrafts} query={props.query}>
+<Requests {workspace} keepDrafts={props.keepDrafts} openEvents={props.openEvents} query={props.query}>
 	{#snippet children(requests)}
 		{#key props.eventsUrl}
 			<ThemeCompare {...props} {requests} />

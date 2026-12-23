@@ -5,17 +5,18 @@
 	import * as Menu from '$hub-ui/ui/dropdown-menu/index.ts';
 	import * as Dialog from '$hub-ui/ui/dialog/index.ts';
 	import { Textarea } from '$hub-ui/ui/textarea/index.ts';
-	import { createRequestClient, type KeepDrafts, type RequestClient, type RequestState } from './request.client.ts';
+	import { createRequestClient, type KeepDrafts, type OpenEvents, type RequestClient, type RequestState } from './request.client.ts';
 	import { atPin, pinIssue, pinLabel, positionOfPin, stopOf, type PinView, type Position, type PinTarget, type Region } from './pin.client.ts';
 	import PinOverlay from './PinOverlay.svelte';
 
-	let { view, address, keepDrafts, save, offline, busy, select, flush, dirty, children }: {
+	let { view, address, keepDrafts, openEvents, save, offline, busy, select, flush, dirty, children }: {
 		view: PinView;
 		address: {
 			get(name: string): string | null;
 			set(name: string, value: string | null, options: { shallow: boolean }): Promise<void>;
 		};
 		keepDrafts: KeepDrafts;
+		openEvents: OpenEvents;
 		save: { writable: boolean; error: string | null; conflict: number | null; hold: string | null; label: string };
 		offline: boolean;
 		busy: boolean;
@@ -33,7 +34,7 @@
 	let listing = $state.raw<RequestState>();
 	let client: RequestClient | undefined;
 	onMount(() => {
-		client = createRequestClient({ workspace, publish: (next) => listing = next });
+		client = createRequestClient({ workspace, openEvents, publish: (next) => listing = next });
 		client.start();
 		return () => {
 			client?.dispose();
@@ -42,7 +43,7 @@
 	});
 	// 쓰던 핀은 dirty로 알려 편집기가 묻는다.
 	untrack(() => keepDrafts)({
-		// 커밋과 겹친 조회는 실패할 수 있다. 다시 읽을 때까지는 마지막 목록이 알린 잠금을 믿고 계속 확인한다.
+		// 커밋과 겹쳐 실패한 조회도 잠긴 것으로 온다. 풀려도 알림이 없으므로 풀릴 때까지 확인한다.
 		get held() { return listing?.held === true; },
 		drafting: false,
 		refresh: async () => client?.refresh()
@@ -78,6 +79,8 @@
 	let details = $state<HTMLElement>();
 	let opened: string | null = null;
 	let area = $state(false);
+	/** 쓰던 요청의 영역을 다시 잡기 전의 값이다. 조정을 취소하면 글을 둔 채 이 영역으로 돌아간다. */
+	let before = $state.raw<Region | null>(null);
 
 	const active = $derived(target !== null);
 	const writing = $derived(active && !selecting);
@@ -138,17 +141,26 @@
 		});
 	}
 
+	function adjustArea() {
+		before = region ?? null;
+		selecting = true;
+	}
+
+	function endSelection() {
+		selecting = false;
+		before = null;
+		focusField();
+	}
+
 	function complete() {
-		if (region && picture && selecting) {
-			selecting = false;
-			focusField();
-		}
+		if (region && picture && selecting) endSelection();
 	}
 
 	function clear() {
 		dialog = false;
 		text = failure = '';
 		uncertain = composing = selecting = false;
+		before = null;
 		sending = null;
 		target = null;
 		void tick().then(() => {
@@ -160,7 +172,10 @@
 	function cancel() {
 		if (sending === 'posting') return;
 		sending = null;
-		if (text) dialog = true;
+		if (selecting && before) {
+			change(before);
+			endSelection();
+		} else if (text) dialog = true;
 		else clear();
 	}
 
@@ -290,7 +305,7 @@
 					{#if original}<Button size="sm" variant="outline" onclick={() => select(original)}>표시한 자리로</Button>{/if}
 				{/if}
 				<div class="flex flex-wrap justify-end gap-1">
-					{#if area && region}<Button size="sm" variant="ghost" disabled={!!sending || uncertain} onclick={() => selecting = true}>영역 조정</Button>{/if}
+					{#if area && region}<Button size="sm" variant="ghost" disabled={!!sending || uncertain} onclick={adjustArea}>영역 조정</Button>{/if}
 					<Button size="sm" variant="ghost" disabled={sending === 'posting'} onclick={cancel}>취소</Button>
 					<Button size="sm" type="submit" disabled={!!block || !text.trim() || !!sending || uncertain}>{failure ? '다시 시도' : '남기기'}</Button>
 				</div>
@@ -338,7 +353,6 @@
 	<Dialog.Content showCloseButton={false} onCloseAutoFocus={(event) => {
 		event.preventDefault();
 		if (writing) focusField();
-		else if (selecting) document.querySelector<HTMLElement>('[data-pin-input]')?.focus({ preventScroll: true });
 	}}>
 		<Dialog.Header>
 			<Dialog.Title>작성한 요청을 버릴까요?</Dialog.Title>

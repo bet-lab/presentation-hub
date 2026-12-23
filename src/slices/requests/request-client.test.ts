@@ -40,7 +40,7 @@ function session(send: typeof fetch, workspace: string | null = null, source = s
 	const states: RequestState[] = [];
 	const request = vi.fn(send);
 	const client = createRequestClient({
-		workspace, base: '/hub', source, request, publish: (state) => states.push(state)
+		workspace, base: '/hub', openEvents: () => source, request, publish: (state) => states.push(state)
 	});
 	return { client, request, source, states, state: () => states[states.length - 1] };
 }
@@ -54,7 +54,7 @@ it('구독과 재연결 때 최신 목록을 읽고, 같은 id를 가진 다른 
 	await tick();
 	const copy = state().requests[1];
 	expect(request.mock.calls[0][0]).toBe('/hub/api/requests');
-	for (const type of ['build', 'library', 'decks', 'request-list']) source.dispatchEvent(new Event(type));
+	source.dispatchEvent(new Event('request-list'));
 	source.notice({ id: 'wrong', deck: 'book' });
 	expect(request).toHaveBeenCalledTimes(1);
 	source.notice();
@@ -73,7 +73,28 @@ it('구독과 재연결 때 최신 목록을 읽고, 같은 id를 가진 다른 
 	source.dispatchEvent(new Event('open'));
 	await tick();
 	expect(request).toHaveBeenCalledTimes(3);
-	expect(source.close).not.toHaveBeenCalled();
+	expect(source.close).toHaveBeenCalledTimes(1);
+});
+
+it.each(['decks', 'library', 'build'])('%s가 바뀌면 남긴 요청의 까닭을 다시 읽고, 구독할 때의 인사로는 읽지 않는다', async (type) => {
+	const issue = { file: row().file, rule: 'request-target', path: '/target', message: '없는 구간' };
+	const replies = [list([row()]), list([{ ...row(), issues: [issue] }]), list([row()])];
+	const { client, source, request, state } = session(async () => take(replies));
+	client.start();
+	await tick();
+	source.dispatchEvent(new MessageEvent(type, { data: '{}', lastEventId: 'greeting:first' }));
+	await tick();
+	expect(request).toHaveBeenCalledTimes(1);
+	source.dispatchEvent(new MessageEvent(type, { data: '{}', lastEventId: 'gone' }));
+	await tick();
+	expect(state().requests[0].issues).toEqual([issue]);
+	source.dispatchEvent(new MessageEvent(type, { data: '{}', lastEventId: 'back' }));
+	await tick();
+	expect(state().requests[0].issues).toEqual([]);
+	client.dispose();
+	source.dispatchEvent(new MessageEvent(type, { data: '{}', lastEventId: 'later' }));
+	await tick();
+	expect(request).toHaveBeenCalledTimes(3);
 });
 
 it('열린 실험은 요청 파일이 없어도 인계 알림에 서버의 쓰기 권한을 다시 확인한다', async () => {
@@ -115,7 +136,7 @@ it('최신 알림 뒤에 끝난 첫 읽기와 다른 사본으로 전환한 뒤�
 	expect(request.mock.calls[2][1]?.signal?.aborted).toBe(true);
 });
 
-it('직접 연 구독은 한 번만 닫고, 연결이 돌아오면 첫 읽기와 연결 사이에 빠진 요청을 채운다', async () => {
+it('나눠 쓸 연결을 받지 않으면 직접 열고 한 번만 닫으며, 연결이 돌아오면 첫 읽기와 연결 사이에 빠진 요청을 채운다', async () => {
 	const events = sourceEvents();
 	const urls: string[] = [];
 	vi.stubGlobal('EventSource', function openEvents(url: string) { urls.push(url); return events; });
@@ -278,6 +299,24 @@ it('외부 변경으로 거절되면 사유는 그대로 전하고 목록을 다
 	expect(request).toHaveBeenCalledTimes(3);
 });
 
+it('서버가 답하지 못한 조회는 잠긴 것으로 두어 다시 읽게 하고, 거절된 조회는 그대로 둔다', async () => {
+	const replies = [
+		() => list([row()]), () => Response.json({}, { status: 503 }), () => list([row()]),
+		() => { throw new TypeError('연결 끊김'); }, () => list([row()]), () => Response.json({}, { status: 403 })
+	];
+	const { client, state } = session(async () => take(replies)());
+	client.start();
+	await tick();
+	for (const held of [true, true, false]) {
+		await client.refresh();
+		expect(state()).toMatchObject({ held, writable: false, error: expect.any(String), requests: [{ id }] });
+		if (!held) break;
+		await client.refresh();
+		expect(state()).toMatchObject({ held: false, writable: true, error: null });
+	}
+	client.dispose();
+});
+
 it('대상이 사라진 요청에는 답을 보내고, 읽을 수 없는 파일에는 보내지 않는다', async () => {
 	const issue = { file: row().file, rule: 'request-target', path: '/target', message: '없는 구간' };
 	const damaged = { ...row('copy'), request: null, raw: '{', issues: [{ ...issue, file: row('copy').file }] };
@@ -294,7 +333,7 @@ it('대상이 사라진 요청에는 답을 보내고, 읽을 수 없는 파일�
 	expect(state().requests[0]).toMatchObject({ request: done, issues: [issue] });
 });
 
-it('끝난 자체 연결만 다시 열고 그 사이 화면을 닫으면 재접속을 취소한다', async () => {
+it('끝난 연결만 다시 열고 그 사이 화면을 닫으면 재접속을 취소한다', async () => {
 	vi.useFakeTimers();
 	try {
 		const first = sourceEvents();

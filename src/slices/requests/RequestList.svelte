@@ -37,7 +37,7 @@
 		};
 	});
 	untrack(() => keepDrafts)({
-		// 커밋과 겹친 조회는 실패할 수 있다. 다시 읽을 때까지는 마지막 목록이 알린 잠금을 믿고 계속 확인한다.
+		// 커밋과 겹쳐 실패한 조회도 잠긴 것으로 온다. 풀려도 알림이 없으므로 풀릴 때까지 확인한다.
 		get held() { return listing?.held === true; },
 		get drafting() { return [...drafts.values()].some(replyChanged); },
 		refresh: () => client.refresh()

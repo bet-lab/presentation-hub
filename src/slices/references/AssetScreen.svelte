@@ -6,6 +6,7 @@
 	import { assetCatalog, kinds, type AssetCatalog } from './asset-screen.client.ts';
 	import { panelEscape } from './keyboard.client.ts';
 	import { watchHold } from './library-events.client.ts';
+	import { openEvents, type Events } from './shared-events.client.ts';
 	import AssetPicture from './AssetPicture.svelte';
 	import AssetDetail from './AssetDetail.svelte';
 	import ExtractAsset from './ExtractAsset.svelte';
@@ -18,7 +19,7 @@
 	let failure = $state('');
 	let disconnected = $state(false);
 	let request: AbortController | undefined;
-	let events: EventSource | undefined;
+	let events: Events | undefined;
 	let message = $state('');
 	const query = $derived(new SvelteURLSearchParams(search));
 	const from = $derived(query.get('from'));
@@ -59,7 +60,7 @@
 
 	function connect() {
 		events?.close();
-		events = new EventSource(eventsUrl);
+		events = openEvents(eventsUrl);
 		events.addEventListener('decks', reload);
 		events.addEventListener('library', reload);
 		events.addEventListener('error', () => disconnected = true);

@@ -1,6 +1,6 @@
 import { createContext, type Component } from 'svelte';
 import { provideExperimentGuard } from './experiment-guard.svelte.ts';
-import type { Position } from './editor-entry.client.ts';
+import type { Events, Position } from './editor-entry.client.ts';
 
 export const EDIT_ACTIONS = [
 	{ name: 'insert', label: '장면 넣기' },
@@ -48,6 +48,8 @@ export type EntryProps<G extends { id: string }, P> = {
 	id: string;
 	workspace?: string;
 	eventsUrl: string;
+	/** 같은 주소를 듣는 요청 부품과 연결 하나를 나눠 쓴다. */
+	openEvents: (url: string) => Events;
 	screen: { generation: G; previews: P } | null;
 	watchPicture: WatchPicture;
 	Editor: Component<{
