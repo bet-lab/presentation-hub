@@ -18,6 +18,7 @@ import {
 import { openDeck } from '../../src/apps/decks.server.ts';
 import type { FieldJson as DeckFieldJson, SceneMetaJson as DeckSceneMetaJson } from '../../src/slices/deck-catalog/index.server.ts';
 import type { FieldJson as EditFieldJson, SceneMetaJson as EditSceneMetaJson } from '../../src/slices/deck-editing/index.ts';
+import { optionName } from '../../src/slices/deck-editing/inspector.client.ts';
 import { readExperimentCommandResponse, type ExperimentCommandResponseJson } from '../../src/slices/content-landing/index.server.ts';
 import { sceneMetasOf as checkedMetasOf } from '../../src/slices/scene-check/check.wire.ts';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
@@ -163,6 +164,29 @@ describe('장면 메타 계약', () => {
 			'grid',
 			'boxes'
 		]);
+	});
+
+	it('허브 장면에서 고르는 값은 편집기에서 모두 우리말 이름으로 보인다', () => {
+		/** 메뉴에 나오는 값. 갈래가 하나인 variant 는 고를 것이 없다 */
+		const choices = (field: KitFieldJson): string[] => {
+			switch (field.kind) {
+				case 'select':
+				case 'color':
+					return [...field.options];
+				case 'list':
+					return choices(field.item);
+				case 'variant': {
+					const names = Object.keys(field.cases);
+					return [...(names.length > 1 ? names : []), ...Object.values(field.cases).flatMap((fields) => Object.values(fields)).flatMap(choices)];
+				}
+				default:
+					return [];
+			}
+		};
+		const hub = Object.entries(declared).filter(([path]) => path.startsWith('../../src/scenes/')).map(([, def]) => sceneMeta(def));
+		const seen = hub.flatMap((meta) => Object.values(meta.fields).flatMap(choices).map((value) => ({ scene: meta.id, value })));
+		expect(seen).toContainEqual({ scene: 'free-layout', value: 'ellipse' });
+		expect(seen.filter(({ value }) => optionName(value) === value)).toEqual([]);
 	});
 
 	it('적지 않은 열쇠는 빠지지 않고 null·false·빈 배열·800 으로 채워진다', () => {

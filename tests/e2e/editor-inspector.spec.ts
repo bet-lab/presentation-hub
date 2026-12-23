@@ -23,7 +23,7 @@ test('미완성 수와 잘못된 수를 구분하고 중첩 목록의 숫자와 
 	});
 	// 목록의 설명은 바깥 목록의 머리에만 붙는다. 안쪽 목록의 순서 칸에는 없다.
 	const order = page.getByRole('combobox', { name: '값 순서', exact: true });
-	await expect(order.first()).toHaveAccessibleDescription('계열마다 한 줄이고, 줄 안의 값은 범주 순서입니다.');
+	await expect(order.first()).toHaveAccessibleDescription('계열마다 한 줄씩 쓰고, 값은 범주 순서대로 적습니다.');
 	await expect(order.nth(1)).toHaveAccessibleDescription('');
 	const number = page.locator('[data-number="values"]');
 	await number.fill('-');
