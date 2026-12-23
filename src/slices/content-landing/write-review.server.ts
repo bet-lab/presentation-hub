@@ -114,10 +114,13 @@ export async function diagnose(tx: WriteTransaction, testResources: boolean) {
 }
 
 /**
- * 겹친 요청은 아직 시작하지 않은 진단에만 모은다. 시작한 진단은 요청이 오기 전에 파일을 읽었을 수 있으므로, 그 뒤에 온 요청은
- * 다음 진단을 함께 기다린다. 앞 진단이 끝나고 쉬는 동안에는 쓰기 큐를 점유하지 않는다.
+ * 겹친 요청은 아직 파일을 읽지 않은 진단에만 모은다. 쓰기 큐에서 차례를 기다리는 진단도 여기에 든다. 읽기 시작한 진단은 요청이
+ * 오기 전의 파일을 읽었을 수 있으므로, 그 뒤에 온 요청은 다음 진단을 함께 기다린다. 앞 진단이 끝나고 쉬는 동안에는 큐를 점유하지 않는다.
  */
-export function createReviewReader<Target>(inspect: (target: Target) => ReturnType<typeof diagnose>) {
+export function createReviewReader<Target>(
+	inTurn: (job: () => ReturnType<typeof diagnose>) => ReturnType<typeof diagnose>,
+	inspect: (target: Target) => ReturnType<typeof diagnose>
+) {
 	let last = 0;
 	let latest: Promise<unknown> | undefined;
 	let waiting: ReturnType<typeof diagnose> | undefined;
@@ -125,14 +128,18 @@ export function createReviewReader<Target>(inspect: (target: Target) => ReturnTy
 		await previous;
 		const pause = last + 500 - performance.now();
 		if (pause > 0) await delay(pause);
-		waiting = undefined;
-		const result = await inspect(target).catch(() => blocked());
+		const result = await inTurn(() => {
+			waiting = undefined;
+			return inspect(target);
+		}).catch(() => blocked());
 		last = performance.now();
 		return result;
 	};
 	return async (target: Target) => {
-		latest = waiting ??= read(target, latest);
-		const { body, tag } = await waiting;
+		const scan = latest = waiting ??= read(target, latest);
+		const { body, tag } = await scan;
+		// 큐에 들어가지 못한 진단은 시작하지 않고 끝난다. 그 결과에 뒤의 요청이 계속 모이지 않게 한다.
+		if (waiting === scan) waiting = undefined;
 		return Response.json(body, { headers: responseHeaders(tag) });
 	};
 }
