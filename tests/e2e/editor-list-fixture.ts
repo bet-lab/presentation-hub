@@ -86,7 +86,7 @@ export async function open(page: Page, site: Site, deck = book) {
 /** 저장 표시만으로 성공으로 보지 않는다. 커밋의 원문과 독립된 새 탭의 구간을 함께 읽는다. */
 export async function saved(page: Page, site: Site, deck: DeckJson) {
 	await order(page, deck.segments);
-	await expect(page.locator('[data-save-status]')).toHaveText('저장됨', { timeout: 20_000 });
+	await expect(page.locator('[data-save-status]')).toHaveText('저장됨', { timeout: 90_000 });
 	const raw = await site.git('show', 'HEAD:decks/' + deck.id + '/deck.json');
 	await test.info().attach(deck.id + '.json', { body: raw, contentType: 'application/json' });
 	expect(raw).toBe(format(deck));

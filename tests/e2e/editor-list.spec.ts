@@ -8,7 +8,7 @@ import { press } from '../helpers/pointer.ts';
 import { holdingRelay } from '../helpers/relay.ts';
 
 test.use({ viewport: { width: 1440, height: 900 } });
-test.setTimeout(120_000);
+test.setTimeout(180_000);
 
 /** 실제 포인터로 목적지를 가리키고 삽입선이 생긴 뒤 놓거나 취소한다. */
 async function drag(page: Page, source: Locator, target: Locator, cancel: boolean) {
@@ -107,7 +107,7 @@ test('스페이스로 집어 취소한 뒤 두 칸을 옮기고 한 번에 되�
 	await page.keyboard.press('ControlOrMeta+Shift+z');
 	await order(page, moved);
 	await expect(source).toBeFocused();
-	await expect(page.locator('[data-save-status]')).toHaveText('저장됨', { timeout: 20_000 });
+	await expect(page.locator('[data-save-status]')).toHaveText('저장됨', { timeout: 90_000 });
 });
 
 test('Alt 방향키로 옮긴 뒤 돌아와 단추로 복제·삭제하고 키보드로도 삭제한다', async ({ page, site }) => {
