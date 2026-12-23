@@ -772,6 +772,37 @@ test('작업 공간 메뉴에서 다른 작업 공간을 고르면 문서를 다
 		]);
 });
 
+test('작업 공간 목록이 늦게 와도 메뉴에서 누를 수 있는 줄은 자리가 바뀌지 않는다', async ({ page }) => {
+	await page.setViewportSize(WIDE);
+	await open(page, `${site.hub.url}/w/draft/decks`);
+	const release = Promise.withResolvers<void>();
+	await page.route('**/workspaces.json', async (route) => { await release.promise; await route.continue(); });
+	const place = (item: Locator) => item.evaluate((el: HTMLElement) => el.offsetTop);
+	const items = menu(page).getByRole('menuitem');
+	await menuButton(page).click();
+	await expect(menu(page).getByText('작업 공간 목록을 불러오는 중입니다.', { exact: true })).toBeVisible();
+	// 목록 위에 있는 라이브 줄만 먼저 보인다. 목록 아래의 줄은 목록과 함께 나온다
+	await expect(items).toHaveText(['라이브']);
+	const live = await place(liveItem(page));
+	release.resolve();
+	await expect(workspaceItem(page, 'draft')).toBeVisible();
+	await expect(menu(page).getByRole('menuitem', { name: '실험 관리', exact: true })).toBeVisible();
+	expect(await place(liveItem(page))).toBe(live);
+	await menu(page).getByRole('menuitem', { name: '새 실험', exact: true }).click();
+	await expect(page.getByRole('dialog', { name: '새 실험', exact: true })).toBeVisible();
+
+	// 실험 창을 닫고 다시 열면 앞의 목록을 쓰지 않는다. 그사이 실험이 늘거나 줄었을 수 있다
+	await page.keyboard.press('Escape');
+	await expect(menuButton(page)).toBeFocused();
+	const again = Promise.withResolvers<void>();
+	await page.unrouteAll({ behavior: 'wait' });
+	await page.route('**/workspaces.json', async (route) => { await again.promise; await route.continue(); });
+	await page.keyboard.press('Enter');
+	await expect(items).toHaveText(['라이브']);
+	again.resolve();
+	await expect(workspaceItem(page, 'other')).toBeVisible();
+});
+
 test('작업 공간 목록을 받지 못하면 메뉴가 그 사실과 다시 하기를 보이고, 다시 하기로 다시 받는다', async ({ page }) => {
 	await page.setViewportSize(WIDE);
 	await open(page, `${site.hub.url}/decks`);
