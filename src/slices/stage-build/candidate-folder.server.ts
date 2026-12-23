@@ -7,6 +7,11 @@ import { join } from 'node:path';
 const OWNER = 'hub-owner.json';
 const code = (error: unknown) => error instanceof Error && 'code' in error ? error.code : null;
 
+/** 오류 문구에는 경로가 들 수 있어 서버 기록에는 종류만 남긴다. 시한을 넘긴 명령은 코드 없이 신호로 끝난다. */
+export function failureKind(error: unknown): string {
+	return String(code(error) ?? (error instanceof Error && 'signal' in error ? error.signal : null) ?? 'unknown');
+}
+
 /** 이름만 같거나 표식까지 복사한 폴더, 다른 사용자·기기·실행 환경의 폴더는 이 값을 다시 만들 수 없다. */
 function proof(dir: string, pid: number): string | null {
 	const info = lstatSync(dir, { bigint: true });

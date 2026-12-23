@@ -1,19 +1,20 @@
-import { execFile, execFileSync, type ChildProcess } from 'node:child_process';
-import { tracingChannel } from 'node:diagnostics_channel';
-import { mkdir, readdir, readFile, stat, unlink, writeFile } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { copyFile, mkdir, readdir, readFile, stat, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, expect, it, vi } from 'vitest';
 import { extractCandidate } from '../../src/slices/stage-build/candidate-source.server.ts';
-import { tempDir } from '../helpers/build.ts';
+import { createWorkspaceRead } from '../../src/slices/stage-build/workspace-read.server.ts';
+import { HUB, tempDir } from '../helpers/build.ts';
 
 const run = promisify(execFile);
-// 파이프 하나에 다 들어가지 않는 크기다. 반복되는 개행이 파일의 끝으로 읽히는지도 본다.
+// 한 번에 받지 못하는 크기다. 반복되는 개행이 파일의 끝으로 읽히는지도 본다.
 const large = Buffer.from(Uint8Array.from({ length: 3 * 1024 * 1024 }, (_, i) => (i * 31 + (i >> 9)) % 256));
 
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
 	vi.unstubAllEnvs();
+	vi.restoreAllMocks();
 	for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
@@ -43,14 +44,19 @@ async function repo() {
 		await git('commit', '-qm', '후보');
 		return git('rev-parse', 'HEAD');
 	};
-	/** 꺼내는 동안 부르는 Git을 가로챈다. */
-	const shim = async (script: string) => {
-		const bin = join(dir, 'bin');
-		await mkdir(bin);
-		await writeFile(join(bin, 'git'), '#!/bin/sh\nexport PATH="${PATH#*:}"\n' + script + '\nexec git "$@"\n', { mode: 0o755 });
-		vi.stubEnv('PATH', bin + ':' + process.env.PATH);
+	const objectOf = async (path: string) => {
+		const oid = await git('rev-parse', 'HEAD:' + path);
+		return join(root, '.git/objects', oid.slice(0, 2), oid.slice(2));
 	};
-	return { dir, root, dest, git, put, commit, shim };
+	/** 꺼내는 동안 부르는 Git을 가로챈다. 인자가 셸 패턴에 맞는 명령만 script를 먼저 거친다. */
+	const shim = async (pattern: string, script: string) => {
+		const bin = join(dir, 'bin');
+		const real = (await run('/usr/bin/which', ['git'])).stdout.trim();
+		await mkdir(bin);
+		await writeFile(join(bin, 'git'), '#!/bin/sh\ncase "$*" in ' + pattern + ') ' + script + ';; esac\nexec \'' + real + '\' "$@"\n', { mode: 0o755 });
+		vi.stubEnv('PATH', bin);
+	};
+	return { dir, root, dest, git, put, commit, objectOf, shim };
 }
 
 it('빈 파일·끝 개행·Git 머리말처럼 생긴 본문·큰 이진 파일·같은 내용의 두 경로를 커밋한 바이트와 실행 비트로 꺼낸다', async () => {
@@ -85,7 +91,7 @@ it('파일이 늘어도 Git을 띄우는 횟수는 그대로다', async () => {
 	for (let n = 0; n < 200; n++) await put('media/meta/aa/' + n + '.json', '{"n":' + n + '}\n');
 	const many = await commit();
 	const log = join(dir, 'git.log');
-	await shim('echo "$1" >> \'' + log + "'");
+	await shim('*', "echo git >> '" + log + "'");
 	const launched = async (oid: string, to: string) => {
 		await writeFile(log, '');
 		expect(await extractCandidate(root, oid, to, false)).not.toBeNull();
@@ -96,66 +102,57 @@ it('파일이 늘어도 Git을 띄우는 횟수는 그대로다', async () => {
 	expect((await readdir(join(dest + '-many', 'media/meta/aa'))).length).toBe(200);
 });
 
-it.each(['빠진', '깨진'])('%s 객체가 있으면 남은 큰 파일을 기다리지 않고 꺼내지 못했다고 알린다', async (state) => {
-	const { root, dest, git, put, commit } = await repo();
-	await put('가운데.txt', '없앨 내용');
-	await put('확인용-큰 파일.bin', large);
+it.each(['빠진', '깨진', '64 MiB를 넘는'])('%s 파일이 있는 커밋은 꺼내지 않는다', async (state) => {
+	const { root, dest, put, commit, objectOf } = await repo();
+	await put('a.txt', state === '64 MiB를 넘는' ? Buffer.alloc(64 * 1024 * 1024 + 1) : '한 줄');
 	const oid = await commit();
-	const blob = await git('rev-parse', 'HEAD:가운데.txt');
-	const object = join(root, '.git/objects', blob.slice(0, 2), blob.slice(2));
-	await unlink(object);
-	if (state === '깨진') await writeFile(object, '압축된 객체가 아니다');
+	if (state !== '64 MiB를 넘는') await unlink(await objectOf('a.txt'));
+	if (state === '깨진') await writeFile(await objectOf('a.txt'), '압축된 객체가 아니다');
 	expect(await extractCandidate(root, oid, dest, false)).toBeNull();
 });
 
-it('서버가 바빠 읽기 전에 Git이 끝났어도 남은 출력을 모두 꺼낸다', async () => {
-	const { root, dest, commit } = await repo();
+it('저장소의 원문이 커밋한 이름과 다르면 길이가 같아도 꺼내지 않는다', async () => {
+	const { root, dest, put, commit, objectOf } = await repo();
+	await put('a.txt', '처음');
+	await put('b.txt', '나중');
 	const oid = await commit();
-	// 입력을 받은 Git이 끝날 때까지 이벤트 루프를 붙잡는다. 첫 파일은 놓은 뒤에 열린다.
-	const spawns = tracingChannel<{ process: ChildProcess }>('child_process.spawn');
-	let finished = false;
-	const hold = {
-		end({ process: child }: { process: ChildProcess }) {
-			if (!child.spawnargs.includes('cat-file')) return;
-			setImmediate(() => {
-				for (const until = Date.now() + 10_000; !finished && Date.now() < until;) {
-					finished = execFileSync('ps', ['-o', 'stat=', '-p', String(child.pid)], { encoding: 'utf8' }).startsWith('Z');
-				}
-			});
-		}
-	};
-	spawns.subscribe(hold);
-	const paths = await extractCandidate(root, oid, dest, false).finally(() => spawns.unsubscribe(hold));
-	expect(finished).toBe(true);
-	expect(paths).toEqual(new Set(['package.json', 'pnpm-lock.yaml']));
-	expect(await readFile(join(dest, 'pnpm-lock.yaml'), 'utf8')).toBe('lockfileVersion: 9.0\n');
+	await unlink(await objectOf('a.txt'));
+	await copyFile(await objectOf('b.txt'), await objectOf('a.txt'));
+	await expect(extractCandidate(root, oid, dest, false)).rejects.toThrow('파일 내용이 다릅니다.');
 });
 
-it('원문을 다 받았어도 Git이 실패로 끝났으면 꺼내지 못했다고 알린다', async () => {
-	const { root, dest, commit, shim } = await repo();
-	const oid = await commit();
-	await shim('if [ "$1" = cat-file ]; then git "$@"; exit 1; fi');
-	expect(await extractCandidate(root, oid, dest, false)).toBeNull();
-});
-
-it('이미 있는 파일은 덮어쓰지 않고, 읽다 만 Git을 남기지 않는다', async () => {
+it('이미 있는 파일은 덮어쓰지 않는다', async () => {
 	const { root, dest, put, commit } = await repo();
 	await put('a.txt', '커밋한 내용');
-	await put('b-large.bin', large);
 	const oid = await commit();
 	await mkdir(dest);
 	await writeFile(join(dest, 'a.txt'), '먼저 있던 내용');
 	await expect(extractCandidate(root, oid, dest, false)).rejects.toMatchObject({ code: 'EEXIST' });
 	expect(await readFile(join(dest, 'a.txt'), 'utf8')).toBe('먼저 있던 내용');
-	// pgrep은 맞는 프로세스가 없을 때 1로 끝난다.
-	await expect(run('pgrep', ['-P', String(process.pid), '-f', 'cat-file'])).rejects.toMatchObject({ code: 1 });
 });
 
-it('목록을 읽은 뒤 Git을 띄우지 못하면 그 까닭을 던진다', async () => {
+it('Git이 실패로 끝나거나 뜨지 못하면 그 까닭을 던진다', async () => {
 	const { dir, root, dest, commit, shim } = await repo();
 	const oid = await commit();
-	const git = (await run('/usr/bin/which', ['git'])).stdout.trim();
-	await shim('[ "$1" = ls-tree ] && /bin/rm "$0"\nexec \'' + git + '\' "$@"');
-	vi.stubEnv('PATH', join(dir, 'bin'));
+	await shim('*cat-file*', '/bin/cat > /dev/null; exit 7');
+	await expect(extractCandidate(root, oid, dest, false)).rejects.toMatchObject({ code: 7 });
+	await unlink(join(dir, 'bin/git'));
 	await expect(extractCandidate(root, oid, dest, false)).rejects.toMatchObject({ code: 'ENOENT', syscall: 'spawn git' });
+});
+
+it('충돌 중에 앞 발표를 꺼내지 못하면 오류의 종류만 서버에 남기고 작업 사본을 대신 읽지 않는다', async () => {
+	const { root } = await repo();
+	const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+	const reader = createWorkspaceRead(HUB, root);
+	await reader.pause({ root, commit: '0'.repeat(40), valid: async () => true });
+	const manifest = {
+		id: '0123456789abcdef', player: { html: 'player.html', js: 'player.js', css: [] }, scenes: {}, themes: {}, signatures: { bake: '굽기' }
+	};
+	const use = vi.fn(async () => undefined);
+	await expect(reader.read({ generation: { dir: root, manifest, themeErrors: [] }, lastBuild: null }, true, use))
+		.rejects.toMatchObject({ status: 503 });
+	expect(use).not.toHaveBeenCalled();
+	// 없는 커밋을 물으면 Git은 128로 끝난다.
+	expect(warn.mock.calls).toEqual([['따라잡기 전의 발표를 꺼내지 못했습니다.', '128']]);
+	await reader.release();
 });

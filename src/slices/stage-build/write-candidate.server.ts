@@ -1,7 +1,7 @@
 import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { runBuilder } from './builder-process.server.ts';
-import { openCandidateFolder, removeCandidateFolder } from './candidate-folder.server.ts';
+import { failureKind, openCandidateFolder, removeCandidateFolder } from './candidate-folder.server.ts';
 import { extractCandidate } from './candidate-source.server.ts';
 import { checkCandidateContent, manifestToDraw } from './content-check.server.ts';
 import { TYPE_LINKS } from './content-link.server.ts';
@@ -67,15 +67,21 @@ async function build(
 	return { dir, contentRoot, generation, commonDir: checkout.commonDir, paths };
 }
 
+/** 내용을 검사하기 전에 실패했다. 기기의 문제인지 가릴 수 있게 오류의 종류를 서버에 남긴다. */
+function unprepared(error: unknown): null {
+	console.warn('[content-landing] candidate failed: ' + failureKind(error));
+	return null;
+}
+
 /** 목록 조회는 미완성 덱이 있거나 테마 일부가 거절된 세대도 읽는다. 사본은 콜백 안에서만 쓴다. */
 export async function withBuiltCandidate<T>(
 	input: CandidateInput, readCheckout: CandidatePorts['readCheckout'], use: (built: BuiltCandidate) => Promise<T>,
 	enter: Enter = () => undefined
 ): Promise<T | null> {
-	const dir = await openCandidateFolder().catch(() => null);
+	const dir = await openCandidateFolder().catch(unprepared);
 	if (!dir) return null;
 	try {
-		const built = await build(input, dir, readCheckout, enter).catch(() => null);
+		const built = await build(input, dir, readCheckout, enter).catch(unprepared);
 		return built ? await use(built) : null;
 	} finally {
 		await removeCandidateFolder(dir);
