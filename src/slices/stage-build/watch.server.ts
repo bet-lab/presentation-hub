@@ -215,7 +215,7 @@ export function createGenerationWatch(o: Options, startBlocked = false) {
 			const watcher = watchTree(
 				dir, base, mode,
 				(path) => {
-					// 기다리는 빌드가 있으면 어차피 그 빌드가 읽는다. 원본을 다시 재지 않는다.
+					// 기다리는 빌드가 있으면 어차피 그 빌드가 읽는다.
 					const read = path !== null && queue.work() !== 'waiting' && lost?.alreadyRead(base, path);
 					if (changed(base, path, read)) moved = true;
 				},

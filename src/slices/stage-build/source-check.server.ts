@@ -1,5 +1,5 @@
 import { lstatSync, readdirSync, realpathSync, statSync } from 'node:fs';
-import { join, sep } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 import { resolveLinkInsideSync } from '../../platform/resolve-link.server.ts';
 import { ContentPackageFile, TrackedPath } from './generation.values.ts';
 import type { BuildRequestJson, FontNoticeFolderJson, SourcePinJson } from './generation.wire.ts';
@@ -113,6 +113,30 @@ function sourceRoots(roots: BuildRequestJson) {
 export function sourceState(roots: BuildRequestJson): SourcePinJson[] {
 	return sourceRoots(roots).flatMap(({ base, root }) =>
 		[...originals(root, base)].map(([name, stamp]): SourcePinJson => [base, name, stamp]));
+}
+
+/**
+ * 그 경로가 since(밀리초) 뒤로 그대로인지. 경로 하나만 봐서 알림이 몰려와도 원본을 거듭 훑지 않는다.
+ * 서명을 아는 파일은 서명으로 견준다. 서명이 없는 이름(지운 파일, 저장이 잠깐 쓰는 임시 이름, 폴더, 링크)은 그 이름과 그것이 든 폴더의
+ * 바뀐 시각으로 본다. 폴더에서 이름이 생기거나 사라지거나 옮겨지면 폴더의 시각도 바뀐다.
+ */
+export function untouched(roots: BuildRequestJson, { base, path }: { base: SourcePinJson[0]; path: string }, stamp: string | undefined, since: number): boolean {
+	const root = sourceRoots(roots).find((source) => source.base === base)?.root;
+	if (!root) return false;
+	let at = join(root, path);
+	if (stamp && !stamp.startsWith('link:')) {
+		const file = present(() => statSync(at, { bigint: true, throwIfNoEntry: false }));
+		return file !== undefined && sourceStamp(file) === stamp;
+	}
+	const own = present(() => lstatSync(at, { throwIfNoEntry: false }));
+	if (own && own.ctimeMs >= since) return false;
+	while (at !== root) {
+		at = dirname(at);
+		// 폴더째 지웠으면 남아 있는 가장 가까운 폴더를 본다.
+		const folder = present(() => statSync(at, { throwIfNoEntry: false }));
+		if (folder) return folder.ctimeMs < since;
+	}
+	return false;
 }
 
 /** 경로를 열거나 읽던 중 외부에서 파일을 바꿨다면 감시에 넘긴다. 같은 파일의 입출력 장애는 복구가 필요하다. */

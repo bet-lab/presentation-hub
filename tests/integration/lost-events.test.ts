@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, unlinkSync, watch, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { sourceState } from '../../src/slices/stage-build/source-check.server.ts';
 import type { WatchMode } from '../../src/slices/stage-build/tree-watch.server.ts';
@@ -51,13 +52,15 @@ async function fixture(o: { watchMode?: WatchMode; before?(path: (name: string) 
 	mkdirSync(join(tmp.dir, 'hub/src'), { recursive: true });
 	o.before?.(path);
 	const log = join(tmp.dir, 'runs');
+	const gate = join(tmp.dir, 'gate');
 	const builderJs = join(tmp.dir, 'builder.mjs');
 	writeFileSync(builderJs, [
 		"import { appendFileSync, existsSync, readFileSync } from 'node:fs';",
 		`const files = ${JSON.stringify([LABEL, CSS, 'scenes/two/scene.ts', 'package.json', 'pnpm-lock.yaml'].map((name) => [name, path(name)]))};`,
-		"process.stdin.resume().on('end', () => {",
+		"process.stdin.resume().on('end', async () => {",
 		"\tconst seen = files.map(([name, file]) => [name, existsSync(file) ? readFileSync(file, 'utf8') : null]);",
 		`\tappendFileSync(${JSON.stringify(log)}, JSON.stringify(Object.fromEntries(seen)) + '\\n');`,
+		`\twhile (existsSync(${JSON.stringify(gate)})) await new Promise((resolve) => setTimeout(resolve, 10));`,
 		"\tprocess.stdout.write('{\"ok\":false,\"errors\":[]}\\n');",
 		'});'
 	].join('\n'));
@@ -82,6 +85,11 @@ async function fixture(o: { watchMode?: WatchMode; before?(path: (name: string) 
 		path, put, pass, changes, settings, stage,
 		/** 첫 빌드 뒤에 돈 빌드들이 읽은 내용 */
 		runs: () => runs().slice(first),
+		/** 다음 빌드가 원본을 읽은 뒤 답하지 않고 기다리게 한다. 돌려준 것을 부르면 답한다 */
+		hold: () => {
+			writeFileSync(gate, '');
+			return () => rmSync(gate);
+		},
 		/** 운영체제의 알림이 온다 */
 		event: (name: string) => {
 			for (const handle of handles) if (!handle.closed && handle.target === settings.contentRoot.replace(/\/$/, '')) handle.listener('change', name);
@@ -157,6 +165,57 @@ it('알림이 제때 온 저장과 빌드가 시작된 뒤 늦게 온 알림은 
 	expect(runs().map((run) => run[LABEL])).toEqual(['on time', 'late', 'again']);
 });
 
+it.each<[string, string[], (path: (name: string) => string) => void]>([
+	['지운 파일', [LABEL], (path) => unlinkSync(path(LABEL))],
+	['임시 파일에 쓰고 이름을 바꾼 저장', [LABEL + '.tmp.1', LABEL], (path) => {
+		writeFileSync(path(LABEL + '.tmp.1'), 'saved');
+		renameSync(path(LABEL + '.tmp.1'), path(LABEL));
+	}],
+	['새 장면 폴더', ['scenes/two', 'scenes/two/scene.ts'], (path) => {
+		mkdirSync(path('scenes/two'));
+		writeFileSync(path('scenes/two/scene.ts'), 'saved');
+	}],
+	['폴더째 지운 장면', [LABEL, 'scenes/one'], (path) => rmSync(path('scenes/one'), { recursive: true })]
+])('빌드가 시작된 뒤 늦게 온 %s의 알림은 다시 빌드하지 않는다', async (_what, names, save) => {
+	const { path, event, pass, changes, runs } = await fixture();
+	save(path);
+	await sleep(50);
+	await pass(2000);
+	expect(runs()).toHaveLength(1);
+	changes.length = 0;
+	for (const name of names) event(name);
+	await pass(5000);
+	expect(runs()).toHaveLength(1);
+	// 자동 굽기에는 여전히 알린다.
+	expect(changes.map((change) => change.path)).toEqual(names);
+});
+
+it.each<[string, string, (path: (name: string) => string) => void]>([
+	['생겼다 사라진 파일', LABEL + '.tmp.1', (path) => {
+		writeFileSync(path(LABEL + '.tmp.1'), 'gone');
+		unlinkSync(path(LABEL + '.tmp.1'));
+	}],
+	['옮겼다 되돌린 폴더', 'scenes/one', (path) => {
+		renameSync(path('scenes/one'), path('away'));
+		renameSync(path('away'), path('scenes/one'));
+	}],
+	['안에 빈 폴더가 생긴 폴더', 'scenes/one', (path) => mkdirSync(path('scenes/one/empty'))]
+])('빌드가 도는 사이 %s의 알림은 그 빌드가 끝난 뒤에 와도 빌드한다', async (_what, name, touch) => {
+	const { path, put, event, pass, stage, hold, runs } = await fixture();
+	put(LABEL, 'one');
+	await sleep(50);
+	const release = hold();
+	vi.advanceTimersByTime(2000);
+	await expect.poll(() => runs().length, { timeout: 20_000 }).toBe(1);
+	// 빌더가 이 사이를 읽었을 수 있는데, 끝난 뒤의 파일은 크기와 시각이 빌드 앞과 같다.
+	touch(path);
+	release();
+	await stage.generations.idle();
+	event(name);
+	await pass(0);
+	expect(runs()).toHaveLength(2);
+});
+
 it('폴더의 알림은 안의 파일이 그대로여도 빌드한다', async () => {
 	const { path, event, pass, runs } = await fixture();
 	mkdirSync(path('scenes/empty'));
@@ -171,13 +230,16 @@ it('폴더의 알림은 안의 파일이 그대로여도 빌드한다', async ()
 });
 
 it('빌드가 도는 동안 알림 없이 바뀐 파일도 그 빌드가 끝난 뒤 찾는다', async () => {
-	const { put, event, pass, stage, runs } = await fixture();
+	const { put, event, pass, stage, hold, runs } = await fixture();
 	put(LABEL, 'one');
+	const release = hold();
 	event(LABEL);
 	// 기다리는 빌드가 있는 동안 본 상태는 세지 않는다.
 	vi.advanceTimersByTime(5000);
 	await expect.poll(() => runs().length, { timeout: 20_000 }).toBe(1);
+	// 빌더는 읽기를 마쳤고 아직 답하지 않았다.
 	put(LABEL, 'two');
+	release();
 	await stage.generations.idle();
 	await pass(2000);
 	expect(runs().map((run) => run[LABEL])).toEqual(['one', 'two']);
@@ -191,6 +253,9 @@ it('반영으로 받아들인 세대의 파일은 다시 빌드하지 않고 그
 	await pass(5000);
 	expect(changes).toEqual([]);
 	stage.checkpoint();
+	// 파일과 덱을 다시 읽느라 받아들이기까지 시간이 걸려도 그사이에 끼어들지 않는다.
+	await pass(5000);
+	expect(changes).toEqual([]);
 	const live = sourceState(settings).map(([base, name, stamp]): [typeof base, string, string, string] => [base, name, stamp, 'digest']);
 	const manifest = { id: '0'.repeat(16), sceneInputs: [] } as unknown as Parameters<typeof stage.adopt>[0]['manifest'];
 	expect(stage.adopt({ dir: '', manifest, themeErrors: [] }, { live, folders: [] })).toMatchObject({ ok: true });
