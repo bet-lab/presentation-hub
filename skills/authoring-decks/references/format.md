@@ -42,7 +42,7 @@ Use milliseconds from 0 through 9007199254740991 for durations and waits. Beat t
 
 ## Choose and populate a scene
 
-Read `scenes/<id>/scene.ts` for a custom scene. Supply strings for `text`, original `media:<64 lowercase hex digits>` references for `media`, finite numbers within declared bounds for `number`, theme color names such as `--color-accent` for `color`, an exact option for `select`, and arrays of the declared item type for `list`.
+Read `scenes/<id>/scene.ts` for a custom scene. A field's `description` says what to put in it and a number's `unit` says what the number measures. Store the number alone, without the unit. Supply strings for `text`, original `media:<64 lowercase hex digits>` references for `media`, finite numbers within declared bounds for `number`, `true` or `false` for `boolean`, theme color names such as `--color-accent` for `color`, an exact option for `select`, and arrays of the declared item type for `list`.
 
 A `beat` field stores an integer from 0 through this segment's `beats.length`. Number 0 is arrival at the start of the range. With `range: [0.1, 1]` and beats at 0.17 and 0.83, number 2 means progress 0.83. Count again for each segment. A `variant` field stores the discriminator and exactly the fields of its selected case.
 
@@ -107,6 +107,6 @@ Use the reported JSON pointer. For example, `/segments/1/beats/0` means the firs
 | `deck-version-newer` | Open with a compatible hub. Reading does not rewrite the file. |
 | `beat-order`, `beat-out-of-range`, `beat-at-range-start` | Sort, remove duplicates and keep beats strictly after arrival within the range. |
 | `duplicate-segment-id` | Rename the later duplicate. |
-| `prop-field` | Supply all and only the declared fields. Check types, bounds and the indicated list item. |
+| `prop-field` | Supply all and only the declared fields. Check types, bounds and the indicated list item. A `boolean` field takes `true` or `false`, not `0`, `"true"` or `null`. |
 
 Two warnings allow opening but skip prop checks. For `unknown-scene` restore the scene or correct its ID. For `scene-version-newer` install a compatible scene. The player shows an error in that segment alone. Matching versions get strict prop checks. Older props pass through the scene's migration once on a copy at mount. A failed migration affects only that segment. Update the saved props and version together before baking.

@@ -4,7 +4,7 @@
 
 > **한눈에**
 >
-> 이 문서의 모델은 짓는 차례 1–12로 구현되어 `main`에 있고, 값과 규칙의 정본은 코드다. 덱의 형식은 덱을 다루는 슬라이스의 스키마와 `scene-kit`이 정한다. 아직 구현하지 않은 것(차례 13)은 승인된 설계 문서(`docs/superpowers/specs/2026-12-11-presentation-hub-design.md`)와 실행 로드맵이 정본이다. 정지 자리, 기준 시각, 이어 가기와 모핑의 선언 짝은 `timeline`에, 재생 규칙(키와 시계가 정지 자리 사이를 어떻게 옮기는지)은 `playback`에, 장면 판 옮기기와 무대가 띄우는 구간 셋, 전환의 모양과 모핑 합성은 `stage`에 구현되어 그쪽이 정본이다. 테마 정적 검사와 장면 정적 검사(금지 API, 장면 CSS)의 규칙은 `stage-build`에, 장면을 그려 보는 검사의 규칙은 `scene-check`에, 기본 테마의 값은 `src/themes/default/theme.css`에 구현되어 그쪽이 정본이다. 테마 메타데이터와 쓰인 곳의 계산은 `themes`에 있다. 이 문서는 각 필드의 의미와 규칙의 근거를 정리한다.
+> 이 문서의 모델은 짓는 차례 1–12로 구현되어 `main`에 있고, 값과 규칙의 정본은 코드다. 덱의 형식은 덱을 다루는 슬라이스의 스키마와 `scene-kit`이 정한다. 차례 13 가운데 칸 선언 넓히기(켜기/끄기, 설명, 단위)도 들어왔다. 아직 구현하지 않은 것(차례 13의 효과 장면과 발표자 보기의 전체 보기)은 승인된 설계 문서(`docs/superpowers/specs/2026-12-11-presentation-hub-design.md`)와 실행 로드맵이 정본이다. 정지 자리, 기준 시각, 이어 가기와 모핑의 선언 짝은 `timeline`에, 재생 규칙(키와 시계가 정지 자리 사이를 어떻게 옮기는지)은 `playback`에, 장면 판 옮기기와 무대가 띄우는 구간 셋, 전환의 모양과 모핑 합성은 `stage`에 구현되어 그쪽이 정본이다. 테마 정적 검사와 장면 정적 검사(금지 API, 장면 CSS)의 규칙은 `stage-build`에, 장면을 그려 보는 검사의 규칙은 `scene-check`에, 기본 테마의 값은 `src/themes/default/theme.css`에 구현되어 그쪽이 정본이다. 테마 메타데이터와 쓰인 곳의 계산은 `themes`에 있다. 이 문서는 각 필드의 의미와 규칙의 근거를 정리한다.
 
 ## 주요 용어
 
@@ -177,7 +177,7 @@ scenes/<장면 id>/
 `scene.ts`는 `defineScene`으로 장면을 선언한다. 선언에 포함되는 항목은 다음과 같다.
 
 - **식별 정보.** id, 버전(`version`), 표시 이름, 분류(`continuous` 또는 `slide`). 분류는 라이브러리 필터링에만 쓰며 엔진은 구분하지 않는다.
-- **필드 스키마(`props`).** 편집기는 이 선언으로 입력 UI를 자동 생성하고 검증 규칙도 여기서 얻는다. 필드의 종류는 아래 표의 여덟이다. 미디어 필드 중 장면 코드가 픽셀을 직접 읽거나 WebGL 텍스처로 올리는 필드는 `pixels: true`로 표시한다. 필드는 `props` 표에 열거되는 제 열쇠로 적는다. 프로토타입에 열거되는 열쇠가 있는 표, 열거되지 않게 둔 필드, `__proto__`라는 필드 이름은 거절한다.
+- **필드 스키마(`props`).** 편집기는 이 선언으로 입력 UI를 자동 생성하고 검증 규칙도 여기서 얻는다. 필드의 종류는 아래 표의 아홉이다. 모든 필드는 선택 항목으로 설명(`description`)을 받고, 수 필드는 단위(`unit`)도 받는다. 둘은 비어 있지 않은 문자열이어야 하고 편집기의 입력 화면에서만 쓴다. 덱 파일과 값의 검사에는 들어가지 않는다. 미디어 필드 중 장면 코드가 픽셀을 직접 읽거나 WebGL 텍스처로 올리는 필드는 `pixels: true`로 표시한다. 필드는 `props` 표에 열거되는 제 열쇠로 적는다. 프로토타입에 열거되는 열쇠가 있는 표, 열거되지 않게 둔 필드, `__proto__`라는 필드 이름은 거절한다.
 - **앵커(`anchors`).** 모핑 전환에서 짝을 맞출 요소 이름 목록이다. 각 이름은 비어 있지 않아야 하고 서로 겹치지 않아야 한다. DOM 장면은 선언한 이름을 HTML 요소의 `data-anchor`에 단다. 명령형 장면은 `MountedScene.collectAnchor?(name)`으로 그 시점의 `SceneAnchor`를 돌려주고, 그림이 없거나 따로 떼기 어려우면 `null`을 돌려준다.
 - **기본 멈춤점과 `beatDur`.** 새 구간 생성 시 적용할 기본 멈춤점과, 멈춤점에 이동 시간이 생략됐을 때 쓸 기본 이동 시간이다. `beatDur`는 0보다 크고 `Number.MAX_SAFE_INTEGER` 이하의 ms다. 장면의 판(`version`)은 1 이상의 안전한 정수(`Number.MAX_SAFE_INTEGER` 이하)다. 만드는 쪽(`defineScene`, 빌더)과 읽는 쪽이 같은 범위를 본다.
 - **`continuable`.** 구간 분할 후 '이어 가기' 전환으로 재진입할 수 있는지 여부다. `boolean`이다. `false`인 장면의 구간에 이어 가기를 걸면 짝이 맞지 않는 전환이 된다.
@@ -187,11 +187,12 @@ scenes/<장면 id>/
 | 필드 | 선언 | 덱의 `props`에 들어가는 값 |
 | --- | --- | --- |
 | 글 | `text({ label })` | 문자열 |
+| 켜기/끄기 | `boolean({ label })` | `true`나 `false`. `0`, `"true"`, `null`은 받지 않는다. 새 목록 항목과 갈래를 바꿔 새로 생긴 칸은 `false`로 시작한다 |
 | 미디어 | `media({ label, pixels? })` | `media:<sha256 64자>` 참조 |
-| 수 | `number({ label, min?, max?, step? })` | 유한한 수. `min`과 `max`를 적었으면 그 사이여야 한다. `step`은 편집기가 값을 올리고 내리는 폭이고 검증에는 쓰지 않는다. `min`은 `max`보다 클 수 없고 `step`은 0보다 커야 한다 |
+| 수 | `number({ label, min?, max?, step?, unit? })` | 유한한 수. `min`과 `max`를 적었으면 그 사이여야 한다. `step`은 편집기가 값을 올리고 내리는 폭이고 검증에는 쓰지 않는다. `min`은 `max`보다 클 수 없고 `step`은 0보다 커야 한다 |
 | 색 | `color({ label })` | 테마의 색 역할 이름 하나(`--color-accent` 같은 것). 고를 수 있는 이름은 `scene-kit`의 `THEME_COLOR_NAMES`다. 장면은 그 이름을 `var()`에 넣어 쓴다 |
 | 고르기 | `select({ label, options })` | `options`에 적은 문자열 가운데 하나. `options`는 하나 이상이고 겹치지 않아야 한다 |
-| 목록 | `list(item)` | 배열. 항목마다 `item` 필드의 값이다. 목록이나 갈래를 중첩할 수 있다 |
+| 목록 | `list(item, { description? })` | 배열. 목록은 이름이 없어 설명을 둘째 인자로 받는다. 항목마다 `item` 필드의 값이다. 목록이나 갈래를 중첩할 수 있다 |
 | 등장 자리 | `beat({ label })` | 구간 도착은 0, 첫 멈춤점은 1인 정수. 마지막 번호는 구간의 `beats.length`다 |
 | 갈래 | `variant({ label, tag, cases })` | `tag`로 지정한 열쇠의 문자열로 `cases`에서 한 갈래를 고른 객체. 판별 열쇠와 선택한 갈래의 칸을 모두 적는다 |
 
@@ -216,14 +217,15 @@ type SceneMetaJson = {
 };
 
 type FieldJson =
-  | { kind: 'text'; label: string }
-  | { kind: 'media'; label: string; pixels: boolean }
-  | { kind: 'list'; item: FieldJson }
-  | { kind: 'beat'; label: string }
-  | { kind: 'variant'; label: string; tag: string; cases: Record<string, Record<string, FieldJson>> }
-  | { kind: 'number'; label: string; min: number | null; max: number | null; step: number | null }
-  | { kind: 'color'; label: string; options: string[] } // THEME_COLOR_NAMES
-  | { kind: 'select'; label: string; options: string[] };
+  | { kind: 'text'; label: string; description: string | null }
+  | { kind: 'media'; label: string; description: string | null; pixels: boolean }
+  | { kind: 'list'; description: string | null; item: FieldJson }
+  | { kind: 'beat'; label: string; description: string | null }
+  | { kind: 'boolean'; label: string; description: string | null }
+  | { kind: 'variant'; label: string; description: string | null; tag: string; cases: Record<string, Record<string, FieldJson>> }
+  | { kind: 'number'; label: string; description: string | null; unit: string | null; min: number | null; max: number | null; step: number | null }
+  | { kind: 'color'; label: string; description: string | null; options: string[] } // THEME_COLOR_NAMES
+  | { kind: 'select'; label: string; description: string | null; options: string[] };
 ```
 
 장면은 프레임워크와 무관한 모듈이다. `mount(target, input)`을 내보내고, `mount`는 `update(input)`과 `destroy()`를 돌려준다. 엔진은 장면을 mount한 뒤 입력이 바뀔 때마다 `update`를 부르고, 구간이 무대에서 빠지면 `destroy`를 부른다. Svelte 컴포넌트로 쓴 장면(`Scene.svelte`)은 `scene-kit`의 어댑터가 이 계약으로 감싼다. canvas나 WebGL 장면은 Svelte 없이 세 함수를 직접 구현할 수 있다.
@@ -410,7 +412,7 @@ type FieldJson =
 ### 편집기의 선택과 입력
 
 - **자리.** 편집 주소의 `segment`는 구간 id이고 `beat`는 그 구간 안의 번호다. 도착이 0, 첫 멈춤점이 1이다. 예를 들어 `?segment=path-first&beat=1`은 해당 구간의 첫 멈춤점이다. 덱 전체 정지 자리 번호와 구분한다. 두 멈춤점 사이를 훑으면 주소에는 오른쪽 자리, 전환을 훑으면 도착 구간의 0을 남긴다. 정확한 중간 진행도와 전환 시각은 이 탭에서만 쓴다. 구간을 지우면 그 자리에 온 구간을, 마지막 구간이었다면 앞 구간을 고른다.
-- **확정.** 선택과 미리보기는 이력을 만들지 않는다. 끌기를 놓으면 한 번, 취소하면 0번이다. 입력 칸은 장면 메타에서 만든다. 숫자를 쓰는 중의 부호나 소수점과 범위를 벗어난 수를 구분하고 유효한 값만 확정한다. 구간과 멈춤점의 노트, 덱 설정은 장면 `props`와 별도로 편집한다. 칸을 떠나거나 `Enter`를 누르기 전의 글은 초안이다. 초안은 처음 쓴 구간의 것이고 다른 구간에 확정하지 않는다. 쓰는 동안 같은 칸이 다른 곳에서 바뀌면 어느 쪽을 쓸지 사람이 고른다. 멈춤점이나 전환의 시간 칸을 비우면 그 값을 파일에서 빼고 기본값을 쓴다. 멈춤점은 이웃을 지나칠 수 없으며 손잡이를 옮겨도 훑던 위치를 유지한다.
+- **확정.** 선택과 미리보기는 이력을 만들지 않는다. 끌기를 놓으면 한 번, 취소하면 0번이다. 입력 칸은 장면 메타에서 만든다. 설명은 칸 이름 아래에 늘 보이고 목록의 설명은 목록 머리에 한 번만 둔다. 단위는 수 칸 끝에 붙는 글이고 수를 읽는 데는 쓰지 않는다. 둘 다 입력 칸의 접근성 설명에 잇는다. 설명이 있는 칸은 속성 패널에서 한 줄을 모두 쓴다. 켜기/끄기는 「글과 모양」 묶음의 체크박스이고 누르는 즉시 확정하며, 저장이 거절되면 보이는 값을 되돌린다. 숫자를 쓰는 중의 부호나 소수점과 범위를 벗어난 수를 구분하고 유효한 값만 확정한다. 구간과 멈춤점의 노트, 덱 설정은 장면 `props`와 별도로 편집한다. 칸을 떠나거나 `Enter`를 누르기 전의 글은 초안이다. 초안은 처음 쓴 구간의 것이고 다른 구간에 확정하지 않는다. 쓰는 동안 같은 칸이 다른 곳에서 바뀌면 어느 쪽을 쓸지 사람이 고른다. 멈춤점이나 전환의 시간 칸을 비우면 그 값을 파일에서 빼고 기본값을 쓴다. 멈춤점은 이웃을 지나칠 수 없으며 손잡이를 옮겨도 훑던 위치를 유지한다.
 - **자유 배치.** 위에 그린 상자부터 고르고 가려진 상자는 목록에서 고른다. 무대와 속성의 상자 목록은 같은 상자를 고른다. 지금 자리에 아직 나타나지 않은 상자는 속성에서만 고를 수 있다. 네 모서리로 크기를 바꿀 때 회전한 상자도 맞은편 꼭짓점을 고정한다. 격자 맞춤은 논리 좌표 8px 단위다. 무대의 `Delete`와 `Backspace`는 고른 상자만 지우며, 고른 상자가 없을 때 구간을 대신 지우지 않는다. 순서를 바꿔도 회전·등장 번호·테마 토큰과 매체 참조를 보존한다. 확정한 상자 목록은 `setProps` 한 번으로 되돌릴 수 있다.
 - **그림과 영상.** `media` 필드의 `pixels`는 픽셀을 읽을지 정하는 값이다. 종류 선언이 없어 `inspector.client.ts`의 `mediaKind`가 명확한 칸 이름을 먼저 보고, 다음으로 갈래와 키를 본다. 그림 칸은 그림과 SVG, 영상 칸은 영상을 보여 준다. 불분명한 칸에서는 양쪽 모두 고를 수 있다. 파일 선택은 브라우저가 준 형식으로 먼저 거르고 서버에서 [원본 바이트를 판정](architecture.md#덱과-매체를-함께-저장하기)한다. 확장자나 표시 이름으로 서버 형식을 정하지 않는다.
 
