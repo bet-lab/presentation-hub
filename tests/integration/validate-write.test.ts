@@ -166,6 +166,7 @@ describe('쓰기 후보의 커밋 검사', { timeout: 180_000 }, () => {
 			return join(root, '.git/objects', oid.slice(0, 2), oid.slice(2));
 		}));
 		await unlink(damaged);
+		expect(await logged(good)).toEqual(['[content-landing] candidate failed: unknown', step]);
 		await copyFile(other, damaged);
 		expect(await logged(good)).toEqual(['[content-landing] candidate failed: unknown', step]);
 		vi.stubEnv('TMPDIR', join(dir, '없는 폴더'));

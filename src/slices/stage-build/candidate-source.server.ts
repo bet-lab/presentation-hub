@@ -12,7 +12,7 @@ const testResource = (path: string) => path.split('/', 1)[0].toLowerCase() === '
 
 /**
  * 라이브의 인덱스·필터·훅과 Git의 대체 객체를 거치지 않고 트리의 일반 파일만 꺼낸다. 커밋에 받지 않는 내용이 있으면 null이다.
- * 기기에서 Git이나 파일을 다루지 못했거나 저장소의 원문이 이름과 다르면 그 까닭을 던진다.
+ * 기기에서 Git이나 파일을 다루지 못했거나 저장소의 원문이 없거나 이름과 다르면 그 까닭을 던진다.
  */
 export async function extractCandidate(
 	root: string, commit: string, dest: string, testResources: boolean, include?: (path: string) => boolean
@@ -24,12 +24,15 @@ export async function extractCandidate(
 	if (entries.pop() !== '') return null;
 	const files: CandidateFile[] = [];
 	for (const entry of entries) {
-		// 없거나 깨진 객체는 크기가 숫자로 나오지 않는다. 저장과 반영이 받지 않는 큰 파일도 여기서 거른다.
-		const [, mode, blob, size, path] = /^(100644|100755) blob ([0-9a-f]+) +(\d+)\t(.+)$/s.exec(entry) ?? [];
-		if (!path || !blob || !oid.test(blob) || Number(size) > GIT_BUFFER_LIMIT || path.includes('\\')) return null;
+		const [, mode, blob, size, path] = /^(100644|100755) blob ([0-9a-f]+) +(\d+|BAD)\t(.+)$/s.exec(entry) ?? [];
+		if (!path || !blob || !oid.test(blob) || path.includes('\\')) return null;
 		if (path.split('/').some((part) => !part || /^(?:\.|\.\.|\.git|\.hub|node_modules)$/i.test(part))) return null;
 		if (include && !include(path)) continue;
 		if (testResource(path) && (!testResources || !/^write-tests\/[a-z0-9-]{1,64}\.json$/.test(path))) return null;
+		// Git은 없거나 깨진 객체의 크기를 BAD로 적는다. 내용이 아니라 저장소의 문제다.
+		if (size === 'BAD') throw new Error('파일의 원문을 읽지 못했습니다.');
+		// 저장과 반영도 받지 않는 크기다.
+		if (Number(size) > GIT_BUFFER_LIMIT) return null;
 		files.push({ path, oid: blob, size: Number(size), mode: mode === '100755' ? 0o755 : 0o644 });
 	}
 

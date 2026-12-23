@@ -95,20 +95,32 @@ it('파일이 늘어도 Git을 띄우는 횟수는 그대로다', async () => {
 	const launched = async (oid: string, to: string) => {
 		await writeFile(log, '');
 		expect(await extractCandidate(root, oid, to, false)).not.toBeNull();
-		return (await readFile(log, 'utf8')).trim().split('\n').length;
+		return (await readFile(log, 'utf8')).split('\n').length - 1;
 	};
 	const before = await launched(few, dest + '-few');
+	expect(before).toBeGreaterThan(0);
 	expect(await launched(many, dest + '-many')).toBe(before);
 	expect((await readdir(join(dest + '-many', 'media/meta/aa'))).length).toBe(200);
 });
 
-it.each(['빠진', '깨진', '64 MiB를 넘는'])('%s 파일이 있는 커밋은 꺼내지 않는다', async (state) => {
+it('저장이 받는 가장 큰 파일은 꺼내고, 한 바이트라도 크면 꺼내지 않는다', async () => {
+	const { root, dest, put, commit } = await repo();
+	const limit = 64 * 1024 * 1024;
+	await put('a.bin', Buffer.alloc(limit));
+	expect(await extractCandidate(root, await commit(), dest, false)).not.toBeNull();
+	expect((await stat(join(dest, 'a.bin'))).size).toBe(limit);
+	await put('a.bin', Buffer.alloc(limit + 1));
+	expect(await extractCandidate(root, await commit(), dest + '-over', false)).toBeNull();
+});
+
+it.each(['없는', '깨진'])('원문이 %s 파일은 받지 않는 내용으로 돌려주지 않고 까닭을 던진다. 고르지 않았으면 막지 않는다', async (state) => {
 	const { root, dest, put, commit, objectOf } = await repo();
-	await put('a.txt', state === '64 MiB를 넘는' ? Buffer.alloc(64 * 1024 * 1024 + 1) : '한 줄');
+	await put('a.txt', '한 줄');
 	const oid = await commit();
-	if (state !== '64 MiB를 넘는') await unlink(await objectOf('a.txt'));
+	await unlink(await objectOf('a.txt'));
 	if (state === '깨진') await writeFile(await objectOf('a.txt'), '압축된 객체가 아니다');
-	expect(await extractCandidate(root, oid, dest, false)).toBeNull();
+	await expect(extractCandidate(root, oid, dest, false)).rejects.toThrow('파일의 원문을 읽지 못했습니다.');
+	expect(await extractCandidate(root, oid, dest, false, (path) => path !== 'a.txt')).toEqual(new Set(['package.json', 'pnpm-lock.yaml']));
 });
 
 it('저장소의 원문이 커밋한 이름과 다르면 길이가 같아도 꺼내지 않는다', async () => {
