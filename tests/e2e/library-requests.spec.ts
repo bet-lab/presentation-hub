@@ -47,7 +47,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
 /** 복사한 주소가 작성기에 표시되고 화면의 대상이 될 때까지 기다린다. */
 async function address(page: Page, calls: string[], reference: string) {
 	await expect.poll(() => calls.at(-1)).toBe(reference);
-	await expect(page.getByRole('region', { name: reference + ' 요청', exact: true })).toContainText(reference);
+	await expect(page.getByRole('region', { name: reference + ' 요청', exact: true })).toContainText(reference, { timeout: WAIT });
 }
 
 test('키보드로 묶음을 복사하고 취소한 글을 되살려 한 번만 저장한다', async ({ page, library }) => {
@@ -217,6 +217,8 @@ test('크기 제한으로 거절된 글은 그 쪽에만 남고 고쳐서 다시
 });
 
 test('실험과 라이브를 함께 열어도 저장이 섞이지 않고 파일 인수 뒤 403에서 글을 보존한다', async ({ page, library }) => {
+	// 실험을 만들고 버렸다가 되살린 뒤에 저장하고, 편집권을 넘기는 명령까지 기다린다.
+	test.setTimeout(300_000);
 	const { repo } = library;
 	const initial = await repo.git('rev-parse', 'HEAD');
 	const hub = await library.start();

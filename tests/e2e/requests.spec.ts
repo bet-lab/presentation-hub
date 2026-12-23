@@ -19,7 +19,10 @@ const search = (page: Page) => page.getByRole('searchbox', { name: '요청 검�
 const status = (page: Page) => detail(page).getByRole('combobox', { name: '상태' });
 /** 도착한 답이 아니라 쓰고 있는 답. */
 const written = (page: Page) => detail(page).getByRole('textbox', { name: '답변' });
-/** 새 허브의 첫 화면은 세대를 짓고 요청의 대상을 모두 확인한 뒤에야 목록을 보인다. 대상 화면을 처음 열 때도 같다. */
+/**
+ * 새 허브의 첫 화면은 세대를 짓고 요청의 대상을 모두 확인한 뒤에야 목록을 보인다. 대상 화면을 처음 열 때도 같다.
+ * 다시 열거나 알림을 받은 화면도 허브가 Git과 대상을 다시 읽어 답할 때까지 기다린다.
+ */
 const OPEN = { timeout: 45_000 };
 /** 라이브 저장 하나마다 허브가 바뀐 판을 빌드하고 모든 장면을 그려 본 뒤에 답한다. */
 const SAVE = { timeout: 90_000 };
@@ -76,9 +79,9 @@ test('키보드만으로 빈 목록에서 애셋 요청을 작성·취소·저�
 	await tabTo(page, target(page));
 	await page.keyboard.press('Enter');
 	await expect(page).toHaveURL(url + '/assets?item=asset-rule-90&request=' + id);
-	await expect(article).toContainText(text);
+	await expect(article).toContainText(text, OPEN);
 	await page.goBack();
-	await expect(item).toBeFocused();
+	await expect(item).toBeFocused(OPEN);
 	await expect(search(page)).toHaveValue('두 줄');
 	await page.keyboard.press('Escape');
 	await expect(detail(page)).toHaveCount(0);
@@ -112,7 +115,7 @@ test('두 덱과 참고에 같은 요청 번호가 있어도 상태·검색·선
 	await page.reload();
 	await expect(page).toHaveURL((u) => u.searchParams.get('request') === same && u.searchParams.get('deck') === 'pages');
 	await expect(search(page)).toHaveValue('두 번째 줄');
-	await expect(detail(page).locator('[data-request-reply]')).toHaveText(answer);
+	await expect(detail(page).locator('[data-request-reply]')).toHaveText(answer, OPEN);
 	await expect(row(page, 'decks/pages')).toHaveAttribute('aria-current', 'true');
 	await search(page).fill('이름이 없는 곳');
 	await expect(page.getByText('조건에 맞는 요청이 없습니다.')).toBeVisible();
@@ -124,7 +127,7 @@ test('두 덱과 참고에 같은 요청 번호가 있어도 상태·검색·선
 	const region = page.locator('[data-request-region]');
 	for (const [key, value] of Object.entries(area)) await expect(region).toHaveAttribute('data-' + key, String(value));
 	await page.goBack();
-	await expect(row(page, 'decks/demo')).toBeFocused();
+	await expect(row(page, 'decks/demo')).toBeFocused(OPEN);
 	for (const [id, destination, reference] of [
 		[same, '/library?item=deck-cellular-automata&piece=page-1', 'item:deck-cellular-automata/page-1'],
 		[set, '/library?set=reading-patterns', 'set:reading-patterns'],
@@ -141,13 +144,14 @@ test('두 덱과 참고에 같은 요청 번호가 있어도 상태·검색·선
 		await expect(page.locator(`[data-reference-request="${reference}"] #request-${id}`)).toBeVisible(OPEN);
 		await page.goBack();
 		await expect(page).toHaveURL(address);
-		await expect(item).toBeFocused();
+		await expect(item).toBeFocused(OPEN);
 		await expect(target(page)).toHaveAttribute('href', path);
 	}
 });
 
 test('실험에 도착한 답은 같은 번호의 라이브 행을 바꾸지 않고, 미완료에서 빠지는 행의 초점은 검색으로 간다', async ({ page, library, context }) => {
-	test.setTimeout(180_000);
+	// 실험을 만들고 실험과 라이브에 한 번씩 답한다. 라이브의 답은 모든 장면을 그려 본 뒤에 저장된다.
+	test.setTimeout(300_000);
 	const { repo } = library;
 	await seedRequests(repo);
 	const { url } = await library.start();
@@ -161,7 +165,7 @@ test('실험에 도착한 답은 같은 번호의 라이브 행을 바꾸지 않
 	await expect(detail(page)).toContainText('열림', OPEN);
 	await page.getByTestId('workspace-menu').click();
 	const experiment = page.locator('[data-workspace-name="read-list"]');
-	await expect(experiment).toHaveAttribute('href', '/w/read-list/requests?q=' + encodeURIComponent('격자') + '&status=active');
+	await expect(experiment).toHaveAttribute('href', '/w/read-list/requests?q=' + encodeURIComponent('격자') + '&status=active', OPEN);
 	await experiment.click();
 	await expect(page).toHaveURL((u) => u.pathname === '/w/read-list/requests' && !u.searchParams.has('request'));
 	await expect(row(page, 'decks/demo')).toBeVisible(OPEN);
@@ -172,12 +176,12 @@ test('실험에 도착한 답은 같은 번호의 라이브 행을 바꾸지 않
 	await expect(target(page)).toHaveAttribute('href', '/w/read-list/decks/demo/edit?request=' + same);
 	await expect(button(page, '상태 변경')).toHaveCount(0);
 	await page.reload();
-	await expect(detail(page)).toContainText('열림');
+	await expect(detail(page)).toContainText('열림', OPEN);
 	await tabTo(page, target(page));
 	const work = join(repo.root + '.workspaces', 'read-list');
 	const reply = '실험에서 격자를 나눴습니다.';
 	await requestCommand(repo, url, work, 'request', 'reply', 'demo', same, '--reply', reply);
-	await expect(row(page, 'decks/demo')).toHaveCount(0);
+	await expect(row(page, 'decks/demo')).toHaveCount(0, OPEN);
 	await expect(search(page)).toBeFocused();
 	await button(page, '완료').click();
 	await row(page, 'decks/demo').click();
@@ -187,19 +191,19 @@ test('실험에 도착한 답은 같은 번호의 라이브 행을 바꾸지 않
 	await page.getByTestId('workspace-menu').click();
 	await page.getByTestId('workspace-menu-live').click();
 	await expect(page).toHaveURL((u) => u.pathname === '/requests' && u.searchParams.get('status') === 'done');
-	await expect(page.getByText('조건에 맞는 요청이 없습니다.')).toBeVisible();
+	await expect(page.getByText('조건에 맞는 요청이 없습니다.')).toBeVisible(OPEN);
 	await button(page, '전체').click();
 	await row(page, 'decks/demo').click();
 	await expect(detail(page)).toContainText('열림');
 	await tabTo(page, target(page));
 	await requestCommand(repo, url, repo.root, 'request', 'reply', 'demo', same, '--reply', '라이브의 답입니다.');
-	await expect(detail(page).locator('[data-request-reply]')).toHaveText('라이브의 답입니다.');
+	await expect(detail(page).locator('[data-request-reply]')).toHaveText('라이브의 답입니다.', OPEN);
 	await expect(target(page)).toBeFocused();
-	await expect(row(live, 'decks/demo')).toHaveCount(0);
+	await expect(row(live, 'decks/demo')).toHaveCount(0, OPEN);
 });
 
 test('390px에서 진단과 정상 요청이 공존하고 줄 아래 원문과 대상을 열어도 가로로 넘치지 않는다', async ({ page, library }) => {
-	test.setTimeout(90_000);
+	test.setTimeout(180_000);
 	const { repo } = library;
 	await seedRequests(repo, true);
 	const { url } = await library.start();
@@ -219,7 +223,7 @@ test('390px에서 진단과 정상 요청이 공존하고 줄 아래 원문과 �
 	await expect(detail(page).locator('[data-request-raw]')).toHaveJSProperty('textContent', broken);
 	await expect(button(page, '상태 변경')).toHaveCount(0);
 	await page.reload();
-	await expect(detail(page).locator('[data-request-raw]')).toHaveJSProperty('textContent', broken);
+	await expect(detail(page).locator('[data-request-raw]')).toHaveJSProperty('textContent', broken, OPEN);
 	await expect(target(page)).toHaveCount(0);
 	await fits(page);
 	const normal = row(page, 'library', asset);
@@ -230,7 +234,7 @@ test('390px에서 진단과 정상 요청이 공존하고 줄 아래 원문과 �
 	await target(page).click();
 	await expect(page.locator('#request-' + asset)).toContainText('반복 단위를 표시해 주세요.', OPEN);
 	await page.goBack();
-	await expect(normal).toBeFocused();
+	await expect(normal).toBeFocused(OPEN);
 	await expect(normal).toHaveAttribute('aria-expanded', 'true');
 	await fits(page);
 	await normal.click();
@@ -238,7 +242,8 @@ test('390px에서 진단과 정상 요청이 공존하고 줄 아래 원문과 �
 });
 
 test('외부 변경을 되돌리면 새로고침 없이 답할 수 있고, 답하는 중에 다시 잠기면 글을 두었다가 이어서 저장한다', async ({ page, library }) => {
-	test.setTimeout(180_000);
+	// 잠금이 풀렸는지는 5초마다 다시 읽어 안다. 세 번 풀리기를 기다리고 한 번 저장한다.
+	test.setTimeout(300_000);
 	const { root, git } = library.repo;
 	await seedRequests(library.repo);
 	const outside = join(root, 'decks/pages/deck.json');
@@ -252,7 +257,7 @@ test('외부 변경을 되돌리면 새로고침 없이 답할 수 있고, 답�
 	await page.goto(url + '/requests');
 	const header = page.locator('[data-request-header]');
 	const held = '외부 변경을 확인하는 동안 읽기 전용입니다.';
-	await expect(button(page, '다시 읽기')).toBeVisible();
+	await expect(button(page, '다시 읽기')).toBeVisible(OPEN);
 	busy = false;
 	await expect(row(page, 'decks/demo')).toBeVisible(OPEN);
 	await writeFile(outside, original + '\n');
@@ -261,7 +266,7 @@ test('외부 변경을 되돌리면 새로고침 없이 답할 수 있고, 답�
 	await expect(header).toContainText(held);
 	await expect(button(page, '상태 변경')).toHaveCount(0);
 	await writeFile(outside, original);
-	await expect(button(page, '상태 변경')).toBeEnabled({ timeout: 20_000 });
+	await expect(button(page, '상태 변경')).toBeEnabled(OPEN);
 	await expect(header).not.toContainText('읽기 전용');
 
 	await button(page, '상태 변경').click();
@@ -271,7 +276,7 @@ test('외부 변경을 되돌리면 새로고침 없이 답할 수 있고, 답�
 	await written(page).fill(reply);
 	await writeFile(outside, original + '\n');
 	await button(detail(page), '저장').click();
-	await expect(detail(page).getByRole('status')).toContainText('외부 변경', { timeout: 20_000 });
+	await expect(detail(page).getByRole('status')).toContainText('외부 변경', OPEN);
 	await expect(header).toContainText(held);
 	await expect(button(detail(page), '저장')).toBeDisabled();
 	await expect(written(page)).toHaveValue(reply);
@@ -280,7 +285,7 @@ test('외부 변경을 되돌리면 새로고침 없이 답할 수 있고, 답�
 	await page.route('**/api/requests', (route) => route.fulfill({ status: 503, json: {} }), { times: 1 });
 	await read();
 	await writeFile(outside, original);
-	await expect(button(detail(page), '저장')).toBeEnabled({ timeout: 20_000 });
+	await expect(button(detail(page), '저장')).toBeEnabled(OPEN);
 	await button(detail(page), '저장').click();
 	await expect(detail(page).getByRole('status')).toHaveText('저장했습니다.', SAVE);
 	await expect(button(page, '상태 변경')).toBeFocused();
@@ -330,7 +335,7 @@ test('다른 곳에서 구간을 지우면 열어 둔 요청에도 새로고침 
 		data: { ...deck, segments: deck.segments.filter(({ id }) => id !== 'board-rules') }
 	});
 	expect(saved.status(), await saved.text()).toBe(204);
-	await expect(detail(page).locator('[data-request-issue]')).toContainText('구간을 찾을 수 없다');
+	await expect(detail(page).locator('[data-request-issue]')).toContainText('구간을 찾을 수 없다', OPEN);
 	await expect(target(page)).toHaveCount(0);
 });
 
@@ -375,7 +380,7 @@ test('쓰던 답은 다른 줄과 거르개를 오가도 남고, 화면을 떠�
 
 	const other = '먼저 도착한 답입니다.';
 	await requestCommand(repo, url, repo.root, 'request', 'reply', 'demo', same, '--reply', other);
-	await expect(row(page, 'decks/demo')).toHaveCount(0);
+	await expect(row(page, 'decks/demo')).toHaveCount(0, OPEN);
 	await button(page, '전체').click();
 	await row(page, 'decks/demo').click();
 	await expect(detail(page).locator('[data-request-reply]')).toHaveText(other);
@@ -404,7 +409,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
 	test.describe('요청 접근성 · ' + colorScheme, () => {
 		test.use({ colorScheme, viewport: { width: 1440, height: 900 } });
 		test('첫 목록·답·단축키·작업 공간 메뉴·명령 팔레트의 axe serious와 critical이 없다', async ({ page, library }) => {
-			test.setTimeout(90_000);
+			test.setTimeout(180_000);
 			await seedRequests(library.repo, true);
 			const { url } = await library.start();
 			await page.goto(url + '/requests');

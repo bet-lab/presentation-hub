@@ -18,7 +18,7 @@ const field = (page: Page) => page.getByRole('textbox', { name: '요청 내용' 
 const pin = (page: Page) => page.locator('[data-request-region]');
 const demo = '/decks/demo/edit?segment=board-rules&beat=2';
 const tall = '/decks/tall/edit?segment=shape&beat=0';
-/** 새 허브의 첫 편집기는 세대를 짓고 무대를 올린 뒤에야 핀을 연다. */
+/** 새 허브의 첫 편집기는 세대를 짓고 무대를 올린 뒤에야 핀을 연다. 알림을 받거나 잠금을 다시 볼 때도 허브가 요청을 모두 읽어 답할 때까지 기다린다. */
 const OPEN = { timeout: 45_000 };
 
 /** 플레이어가 실제로 그린 면과 허브의 핀을 같은 창의 CSS 좌표로 읽는다. */
@@ -96,7 +96,7 @@ test('키보드로 고른 멈춤점의 영역을 저장하고 CLI 답과 새 탭
 	await expect(pin(second)).toHaveCount(0);
 	const reply = '두 칸의 색을 맞췄습니다.';
 	await pins.reply('demo', id, reply);
-	for (const tab of [page, second]) await expect(tab.locator('[data-pin-reply]')).toHaveText(reply);
+	for (const tab of [page, second]) await expect(tab.locator('[data-pin-reply]')).toHaveText(reply, OPEN);
 	await expect(second.locator('[data-scrub]')).toHaveAttribute('data-value', '0.2');
 	await expect(pin(second)).toHaveCount(0);
 	await button(second, '표시한 자리로').click();
@@ -278,7 +278,7 @@ test('외부 변경을 되돌리면 새로고침 없이 영역을 고르고, 조
 	await page.route('**/api/requests', (route) => route.fulfill({ status: 503, json: {} }), { times: 1 });
 	await read();
 	await writeFile(outside, original);
-	await expect(entry(page)).toBeEnabled({ timeout: 20_000 });
+	await expect(entry(page)).toBeEnabled(OPEN);
 	await entry(page).click();
 	await expect(surface(page)).toBeFocused();
 	await page.keyboard.press('Enter');
@@ -306,11 +306,11 @@ test('외부 변경을 되돌리면 새로고침 없이 영역을 고르고, 조
 	await expect(field(page)).toBeFocused();
 
 	await writeFile(outside, original + '\n');
-	await expect(page.locator('[data-pin-error]')).toHaveText(held, { timeout: 20_000 });
+	await expect(page.locator('[data-pin-error]')).toHaveText(held, OPEN);
 	await expect(button(page, '남기기')).toBeDisabled();
 	await expect(field(page)).toHaveValue(text);
 	await writeFile(outside, original);
-	await expect(button(page, '남기기')).toBeEnabled({ timeout: 20_000 });
+	await expect(button(page, '남기기')).toBeEnabled(OPEN);
 	await field(page).focus();
 	await post(page, 201);
 	await expect(page.locator('[data-pin-request]')).toContainText(text);

@@ -9,6 +9,8 @@ import { HUB } from '../helpers/build.ts';
 import { gitIn } from '../helpers/content-repo.ts';
 import { button, test } from '../helpers/library-e2e.ts';
 
+/** 답을 알린 뒤 화면마다 목록을 다시 읽는다. 허브는 Git과 요청의 대상을 모두 확인한 뒤에야 답한다. */
+const READ = { timeout: 45_000 };
 const disk = (root: string, file: string) => readFile(join(root, file), 'utf8');
 const row = (page: Page, id: string) => page.locator(`[data-request-select="${id}"]`);
 const answer = (page: Page, id: string) => page.locator(`[data-request-detail="${id}"] [data-request-reply]`);
@@ -33,8 +35,8 @@ async function version(url: string) {
 }
 
 test('핀과 테마에 명령으로 답하면 열린 화면과 목록이 초안과 발표 판을 유지하며 사본별로 갱신된다', async ({ library, page, browser }) => {
-	// 요청 셋을 남기고 답하는 저장마다 허브가 바뀐 판을 빌드하고 모든 장면을 그려 본다.
-	test.setTimeout(300_000);
+	// 요청 둘을 남기고 세 번 답한다. 저장마다 허브가 바뀐 판을 빌드하고 모든 장면을 그려 본다.
+	test.setTimeout(420_000);
 	const { root, git } = library.repo;
 	const home = dirname(root);
 	const { url } = await library.start();
@@ -102,8 +104,8 @@ test('핀과 테마에 명령으로 답하면 열린 화면과 목록이 초안�
 
 		const first = '제목을 한 줄로 줄였습니다.';
 		await reply(root, pin, first);
-		await expect(page.locator('[data-pin-reply]')).toHaveText(first);
-		await expect(answer(list, pin.request.id)).toHaveText(first);
+		await expect(page.locator('[data-pin-reply]')).toHaveText(first, READ);
+		await expect(answer(list, pin.request.id)).toHaveText(first, READ);
 		await expect(pending).toHaveValue('편집 중인 답');
 		await expect(button(detail, '저장')).toBeDisabled();
 		await expect(row(list, ref.request.id)).toContainText('열림');
@@ -111,8 +113,8 @@ test('핀과 테마에 명령으로 답하면 열린 화면과 목록이 초안�
 		await row(list, ref.request.id).click();
 		const second = '제목과 본문 사이를 넓혔습니다.';
 		await reply(root, ref, second);
-		await expect(article).toContainText(second);
-		await expect(answer(list, ref.request.id)).toHaveText(second);
+		await expect(article).toContainText(second, READ);
+		await expect(answer(list, ref.request.id)).toHaveText(second, READ);
 		await expect(draft).toHaveValue(unsent);
 		await expect(page.locator('[data-pin-reply]')).toHaveText(first);
 
@@ -129,7 +131,7 @@ test('핀과 테마에 명령으로 답하면 열린 화면과 목록이 초안�
 		await reply(work, pin, isolated);
 		await expect(row(branch, pin.request.id)).toContainText('열림');
 		offline = false;
-		await expect(answer(branch, pin.request.id)).toHaveText(isolated);
+		await expect(answer(branch, pin.request.id)).toHaveText(isolated, READ);
 		await expect(branch.locator('[data-request-offline]')).toHaveCount(0);
 		await expect(row(branch, ref.request.id)).toContainText('열림');
 		await expect(page.locator('[data-pin-reply]')).toHaveText(first);
