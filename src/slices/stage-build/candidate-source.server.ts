@@ -70,6 +70,8 @@ async function streamBlobs(root: string, env: NodeJS.ProcessEnv, blobs: readonly
 	const succeeded = once(child, 'close').then(([code]) => code === 0, () => false);
 	// 뜨지 못하면 파이프가 없을 수도 있다. 쓰기 전에 그 까닭을 그대로 던진다.
 	await once(child, 'spawn');
+	// Git이 먼저 끝나면 Node는 듣는 곳이 없는 출력을 흘려 버린다. 첫 파일을 여는 동안에도 남도록 바로 듣는다.
+	child.stdout.on('readable', () => undefined);
 	// Git이 먼저 끝나 받지 못한 입력은 모자란 출력과 종료 코드로 드러난다.
 	child.stdin.on('error', () => undefined);
 	child.stdin.end(blobs.map((blob) => blob + '\n').join(''));

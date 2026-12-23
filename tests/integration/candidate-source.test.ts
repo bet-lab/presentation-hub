@@ -1,4 +1,5 @@
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync, type ChildProcess } from 'node:child_process';
+import { tracingChannel } from 'node:diagnostics_channel';
 import { mkdir, readdir, readFile, stat, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
@@ -105,6 +106,29 @@ it.each(['빠진', '깨진'])('%s 객체가 있으면 남은 큰 파일을 기�
 	await unlink(object);
 	if (state === '깨진') await writeFile(object, '압축된 객체가 아니다');
 	expect(await extractCandidate(root, oid, dest, false)).toBeNull();
+});
+
+it('서버가 바빠 읽기 전에 Git이 끝났어도 남은 출력을 모두 꺼낸다', async () => {
+	const { root, dest, commit } = await repo();
+	const oid = await commit();
+	// 입력을 받은 Git이 끝날 때까지 이벤트 루프를 붙잡는다. 첫 파일은 놓은 뒤에 열린다.
+	const spawns = tracingChannel<{ process: ChildProcess }>('child_process.spawn');
+	let finished = false;
+	const hold = {
+		end({ process: child }: { process: ChildProcess }) {
+			if (!child.spawnargs.includes('cat-file')) return;
+			setImmediate(() => {
+				for (const until = Date.now() + 10_000; !finished && Date.now() < until;) {
+					finished = execFileSync('ps', ['-o', 'stat=', '-p', String(child.pid)], { encoding: 'utf8' }).startsWith('Z');
+				}
+			});
+		}
+	};
+	spawns.subscribe(hold);
+	const paths = await extractCandidate(root, oid, dest, false).finally(() => spawns.unsubscribe(hold));
+	expect(finished).toBe(true);
+	expect(paths).toEqual(new Set(['package.json', 'pnpm-lock.yaml']));
+	expect(await readFile(join(dest, 'pnpm-lock.yaml'), 'utf8')).toBe('lockfileVersion: 9.0\n');
 });
 
 it('원문을 다 받았어도 Git이 실패로 끝났으면 꺼내지 못했다고 알린다', async () => {
