@@ -1,5 +1,6 @@
 import { describe, expect, expectTypeOf, it } from 'vitest';
 import {
+	boolean,
 	CANVASES,
 	color,
 	defineScene,
@@ -40,6 +41,9 @@ describe('sceneMeta', () => {
 		expectTypeOf<Label['show']>().toEqualTypeOf<number>();
 		expectTypeOf<Extract<Label['style'], { kind: 'line' }>['dash']>().toEqualTypeOf<'short' | 'long'>();
 		const meta = sceneMeta({ ...base, props: fields });
+		const toggles = { shown: boolean({ label: '보이기' }), marks: list(boolean({ label: '표시' })) };
+		expectTypeOf<core.PropsOf<typeof toggles>>().toEqualTypeOf<{ shown: boolean; marks: boolean[] }>();
+		expect(sceneMeta({ ...base, props: toggles }).fields.marks).toMatchObject({ kind: 'list', item: { kind: 'boolean' } });
 		style.cases.solid.tone.label = '수정';
 		expect(meta.fields.items).toMatchObject({ item: { cases: {
 			label: { style: { cases: { solid: { tone: { label: '색' } } } } }
@@ -52,7 +56,7 @@ describe('sceneMeta', () => {
 			version: 1,
 			name: '패닝 보드',
 			kind: 'continuous',
-			fields: { title: { kind: 'text', label: '제목' } },
+			fields: { title: { kind: 'text', label: '제목', description: null } },
 			anchors: [],
 			beats: null,
 			beatDur: 800,
@@ -77,7 +81,10 @@ describe('sceneMeta', () => {
 					ratio: number({ label: '비율' }),
 					tone: color({ label: '강조색' }),
 					side: select({ label: '자리', options: ['left', 'right'] }),
-					alpha: text({ label: '처음' })
+					alpha: text({ label: '처음' }),
+					shown: boolean({ label: '보이기', description: '막대를 보입니다.' }),
+					percent: number({ label: '비율', unit: '%' }),
+					marks: list(boolean({ label: '표시' }), { description: '차례대로 켭니다.' })
 				}
 			})
 		);
@@ -90,18 +97,27 @@ describe('sceneMeta', () => {
 			'ratio',
 			'tone',
 			'side',
-			'alpha'
+			'alpha',
+			'shown',
+			'percent',
+			'marks'
 		]);
 		expect(meta.fields).toEqual({
-			zeta: { kind: 'text', label: '끝' },
-			photo: { kind: 'media', label: '사진', pixels: false },
-			texture: { kind: 'media', label: '텍스처', pixels: true },
-			panels: { kind: 'list', item: { kind: 'list', item: { kind: 'media', label: '패널', pixels: false } } },
-			count: { kind: 'number', label: '개수', min: 1, max: 12, step: 1 },
-			ratio: { kind: 'number', label: '비율', min: null, max: null, step: null },
-			tone: { kind: 'color', label: '강조색', options: [...THEME_COLOR_NAMES] },
-			side: { kind: 'select', label: '자리', options: ['left', 'right'] },
-			alpha: { kind: 'text', label: '처음' }
+			zeta: { kind: 'text', label: '끝', description: null },
+			photo: { kind: 'media', label: '사진', description: null, pixels: false },
+			texture: { kind: 'media', label: '텍스처', description: null, pixels: true },
+			panels: {
+				kind: 'list', description: null,
+				item: { kind: 'list', description: null, item: { kind: 'media', label: '패널', description: null, pixels: false } }
+			},
+			count: { kind: 'number', label: '개수', description: null, unit: null, min: 1, max: 12, step: 1 },
+			ratio: { kind: 'number', label: '비율', description: null, unit: null, min: null, max: null, step: null },
+			tone: { kind: 'color', label: '강조색', description: null, options: [...THEME_COLOR_NAMES] },
+			side: { kind: 'select', label: '자리', description: null, options: ['left', 'right'] },
+			alpha: { kind: 'text', label: '처음', description: null },
+			shown: { kind: 'boolean', label: '보이기', description: '막대를 보입니다.' },
+			percent: { kind: 'number', label: '비율', description: null, unit: '%', min: null, max: null, step: null },
+			marks: { kind: 'list', description: '차례대로 켭니다.', item: { kind: 'boolean', label: '표시', description: null } }
 		});
 	});
 
@@ -125,7 +141,7 @@ describe('sceneMeta', () => {
 			version: 3,
 			name: '패닝 보드',
 			kind: 'slide',
-			fields: { title: { kind: 'text', label: '제목' } },
+			fields: { title: { kind: 'text', label: '제목', description: null } },
 			anchors: ['intro', 'detail'],
 			beats: [0.5, 1],
 			beatDur: 600,
@@ -164,8 +180,8 @@ describe('sceneMeta', () => {
 		const meta = sceneMeta({ ...base, props: { constructor: text({ label: '만든이' }), toString: text({ label: '글' }) } });
 		expect(Object.keys(meta.fields)).toEqual(['constructor', 'toString']);
 		expect(JSON.parse(JSON.stringify(meta)).fields).toEqual({
-			constructor: { kind: 'text', label: '만든이' },
-			toString: { kind: 'text', label: '글' }
+			constructor: { kind: 'text', label: '만든이', description: null },
+			toString: { kind: 'text', label: '글', description: null }
 		});
 	});
 });
@@ -191,6 +207,7 @@ describe('scene-kit 의 두 면', () => {
 				'THEME_CONTRACT',
 				'THEME_FONT_FAMILY_NAMES',
 				'beat',
+				'boolean',
 				'color',
 				'configureMedia',
 				'defineScene',

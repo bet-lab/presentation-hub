@@ -9,6 +9,7 @@ import { syncRepos } from '../helpers/sync-repos.ts';
 import { gitIn } from '../helpers/content-repo.ts';
 import { deviceMedia, metaPath, objectAt, sha256 } from '../helpers/media-add.ts';
 import { book, fixture, path } from './deck-save-fixture.ts';
+import { HUB_COMMAND_VERSION } from '../../src/slices/content-landing/index.server.ts';
 
 const name = 'paper';
 const api = '/api/experiments';
@@ -74,7 +75,7 @@ it('화면과 같은 기기 명령의 경계, 읽기 전용, 권한 인계 뒤 �
 	for (const route of ['experiment', 'drop']) {
 		const response = await fetch(hub.url + '/api/hub/' + route, {
 			method: 'POST', headers: { origin: hub.url, 'sec-fetch-site': 'same-origin',
-				'content-type': 'application/json', 'x-hub-command-version': '1' },
+				'content-type': 'application/json', 'x-hub-command-version': HUB_COMMAND_VERSION },
 			body: JSON.stringify(route === 'experiment' ? { action: 'try', name } : { action: 'archives' })
 		});
 		expect(response.status).toBe(403);

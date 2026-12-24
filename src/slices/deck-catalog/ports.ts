@@ -10,14 +10,18 @@ export type DeckReader = {
 
 /** 장면이 선언한 칸. 적지 않은 열쇠는 빠지지 않고 null·false 로 채워져 있다 */
 export type FieldJson =
-	| { kind: 'text'; label: string }
-	| { kind: 'media'; label: string; pixels: boolean }
-	| { kind: 'list'; item: FieldJson }
-	| { kind: 'beat'; label: string }
-	| { kind: 'variant'; label: string; tag: string; cases: Record<string, Record<string, FieldJson>> }
-	| { kind: 'number'; label: string; min: number | null; max: number | null; step: number | null }
-	| { kind: 'color'; label: string; options: string[] }
-	| { kind: 'select'; label: string; options: string[] };
+	| { kind: 'text'; label: string; description: string | null }
+	| { kind: 'media'; label: string; description: string | null; pixels: boolean }
+	| { kind: 'list'; description: string | null; item: FieldJson }
+	| { kind: 'beat'; label: string; description: string | null }
+	| { kind: 'variant'; label: string; description: string | null; tag: string; cases: Record<string, Record<string, FieldJson>> }
+	| {
+		kind: 'number'; label: string; description: string | null; unit: string | null;
+		min: number | null; max: number | null; step: number | null;
+	}
+	| { kind: 'boolean'; label: string; description: string | null }
+	| { kind: 'color'; label: string; description: string | null; options: string[] }
+	| { kind: 'select'; label: string; description: string | null; options: string[] };
 
 /** 장면 메타 하나. fields 의 열쇠 차례는 선언한 차례다 */
 export type SceneMetaJson = {

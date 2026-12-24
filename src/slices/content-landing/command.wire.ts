@@ -1,7 +1,7 @@
 import * as v from 'valibot';
 
 // CLI와 서버는 요청과 응답의 계약이 바뀔 때 이 판을 함께 올린다.
-export const HUB_COMMAND_VERSION = '1';
+export const HUB_COMMAND_VERSION = '2';
 export const HUB_COMMAND_VERSION_PATH = '/api/hub/command-version';
 export const HUB_COMMAND_VERSION_HEADER = 'x-hub-command-version';
 export const HUB_LAND_PATH = '/api/hub/land';

@@ -4,8 +4,11 @@ import { copyFile, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { PNG } from 'pngjs';
 import { repaintInPage } from '../../src/platform/capture-browser.server.ts';
+import type { DeckJson } from '../../src/slices/deck-editing/index.ts';
+import { BASELINE_PLATFORM } from '../helpers/baseline.ts';
 import { HUB } from '../helpers/build.ts';
 import { button, select, stage, test } from '../helpers/editor-controls.ts';
+import { axe } from '../helpers/hub-screen.ts';
 import { pixelChange } from '../helpers/png.ts';
 
 test.use({ viewport: { width: 1440, height: 900 }, video: 'on', actionTimeout: 10_000 });
@@ -19,6 +22,10 @@ test('미완성 수와 잘못된 수를 구분하고 중첩 목록의 숫자와 
 			beats: []
 		}];
 	});
+	// 목록의 설명은 바깥 목록의 머리에만 붙는다. 안쪽 목록의 순서 칸에는 없다.
+	const order = page.getByRole('combobox', { name: '값 순서', exact: true });
+	await expect(order.first()).toHaveAccessibleDescription('계열마다 한 줄씩 쓰고, 값은 범주 순서대로 적습니다.');
+	await expect(order.nth(1)).toHaveAccessibleDescription('');
 	const number = page.locator('[data-number="values"]');
 	await number.fill('-');
 	await expect(number).toHaveAttribute('aria-invalid', 'false');
@@ -235,4 +242,169 @@ test('변형은 같은 묶음에 함께 적용되고 떼기는 선택한 구간�
 	await talk.evaluate(async () => { await window.__deck.seek(6); await window.__deck.ready(); });
 	expect(before.equals(PNG.sync.read(await talk.screenshot()).data)).toBe(true);
 	await talk.close();
+});
+
+const GOAL = '목표 자리에 세로선을 긋습니다.';
+const DONE = '지금까지 끝낸 비율입니다.';
+
+/** 켜기/끄기, 설명, 단위를 쓰는 진행률 카드를 내용에 짓고, 덱을 그 구간 하나로 바꾼다. */
+async function progressCard(root: string, deck: DeckJson, showGoal = false) {
+	const dir = join(root, 'scenes/progress-card');
+	await mkdir(dir, { recursive: true });
+	await writeFile(join(dir, 'scene.ts'), `
+		import { boolean, defineScene, number, text } from '@presentation-hub/scene-kit';
+		export default defineScene({
+			id: 'progress-card', version: 1, name: '진행률 카드', kind: 'slide',
+			props: {
+				name: text({ label: '이름' }),
+				value: number({ label: '값', unit: '%', min: 0, max: 100, description: '${DONE}' }),
+				showGoal: boolean({ label: '목표선 보이기', description: '${GOAL}' }),
+				goal: number({ label: '목표', unit: '%', min: 0, max: 100 })
+			}
+		});
+	`);
+	await writeFile(join(dir, 'Scene.svelte'), `
+		<script lang="ts">
+			import type { SceneInput } from '@presentation-hub/scene-kit';
+			let { props, canvas }: SceneInput = $props();
+		</script>
+		<section style:width="{canvas.width}px" style:height="{canvas.height}px">
+			<h2>{props.name}</h2>
+			<p>{props.value}%</p>
+			<div class="bar">
+				<span style:width="{props.value}%"></span>
+				{#if props.showGoal === true}<i class="goal" style:left="{props.goal}%"></i>{/if}
+			</div>
+		</section>
+		<style>
+			section { box-sizing: border-box; display: grid; align-content: center; gap: 24px; padding: 96px; background: var(--color-slide-bg); color: var(--color-text-primary); }
+			h2, p { margin: 0; font-size: 56px; }
+			.bar { position: relative; height: 32px; background: var(--color-surface); }
+			span { display: block; height: 100%; background: var(--color-accent); }
+			i { position: absolute; top: -16px; bottom: -16px; width: 4px; background: var(--color-text-primary); }
+		</style>
+	`);
+	deck.segments = [{
+		id: 'progress', scene: 'progress-card', sceneVersion: 1, seed: 1,
+		props: { name: '설계 검토', value: 60, showGoal, goal: 80 }, beats: []
+	}];
+}
+
+test('켜기/끄기 칸은 마우스와 Space로 저장해 다시 열어도 남고, 설명과 단위를 읽어 준다', async ({ page, controls }) => {
+	await controls.open((deck) => progressCard(controls.repo.root, deck));
+	const goal = page.getByRole('checkbox', { name: '목표선 보이기', exact: true });
+	const value = page.getByRole('textbox', { name: '값', exact: true });
+	await expect(goal).not.toBeChecked();
+	await expect(goal).toHaveAccessibleDescription(GOAL);
+	await expect(value).toHaveAccessibleDescription(DONE + ' %');
+	await expect(page.getByRole('textbox', { name: '목표', exact: true })).toHaveAccessibleDescription('%');
+	const saved = (expected: boolean) => async (tab: Page, deck: DeckJson) => {
+		expect(deck.segments[0].props.showGoal).toBe(expected);
+		await expect(tab.getByRole('checkbox', { name: '목표선 보이기' })).toBeChecked({ checked: expected });
+		await expect(stage(tab).locator('.goal')).toHaveCount(expected ? 1 : 0);
+	};
+	// 마우스로 켠 것은 되돌리기 한 번으로 돌아온다
+	await controls.roundTrip('setProps', () => page.getByText('목표선 보이기', { exact: true }).click(),
+		(tab, deck, changed) => saved(changed)(tab, deck));
+	await expect(goal).not.toBeChecked();
+	await controls.save('setProps', () => goal.press('Space'), saved(true));
+	await controls.save('setProps', () => goal.click(), saved(false));
+	// 단위는 칸에 보일 뿐이고 수를 읽는 데는 쓰지 않는다
+	await value.fill('75%');
+	await expect(page.getByText('유한한 수를 입력하세요.')).toBeVisible();
+	await expect(value).toHaveAccessibleDescription(DONE + ' % 유한한 수를 입력하세요.');
+	await value.press('Escape');
+	await expect(value).toHaveValue('60');
+	await controls.save('setProps', async () => {
+		await value.fill('75');
+		await value.press('Enter');
+	}, async (tab, deck) => {
+		expect(deck.segments[0].props.value).toBe(75);
+		await expect(tab.getByRole('textbox', { name: '값', exact: true })).toHaveValue('75');
+	});
+});
+
+test('체크박스에 초점을 둔 채로도 되돌리고 다시 할 수 있다', async ({ page, controls }) => {
+	await controls.open((deck) => progressCard(controls.repo.root, deck));
+	for (const name of ['목표선 보이기', '이 구간만 쪽 틀 끄기']) {
+		const box = page.getByRole('checkbox', { name, exact: true });
+		await box.press('Space');
+		await expect(box).toBeChecked();
+		await box.press('ControlOrMeta+z');
+		await expect(box, name + ' 되돌리기').not.toBeChecked();
+		await box.press('ControlOrMeta+Shift+z');
+		await expect(box, name + ' 다시 하기').toBeChecked();
+	}
+});
+
+test('빈 매체 목록에 항목을 더할 때 무엇을 고를지 설명이 보인다', async ({ page, controls }) => {
+	const help = '표지에 놓을 그림입니다.';
+	await controls.open(async (deck) => {
+		const dir = join(controls.repo.root, 'scenes/picture-list');
+		await mkdir(dir, { recursive: true });
+		await writeFile(join(dir, 'scene.ts'), `
+			import { defineScene, list, media } from '@presentation-hub/scene-kit';
+			export default defineScene({
+				id: 'picture-list', version: 1, name: '그림 목록', kind: 'slide',
+				props: { pictures: list(media({ label: '그림', description: '${help}' })) }
+			});
+		`);
+		await writeFile(join(dir, 'Scene.svelte'), '<section>그림 목록</section>');
+		deck.segments = [{ id: 'pictures', scene: 'picture-list', sceneVersion: 1, seed: 1, props: { pictures: [] }, beats: [] }];
+	});
+	await expect(page.getByText(help)).toHaveCount(0);
+	await button(page, '추가').click();
+	await expect(page.getByText(help)).toBeVisible();
+	await controls.unchanged();
+});
+
+test('읽기 전용에서는 켜기/끄기와 수를 바꿀 수 없고 설명과 단위는 그대로 읽힌다', async ({ page, controls }) => {
+	await controls.open((deck) => progressCard(controls.repo.root, deck, true));
+	await page.route('**/api/decks/demo', async (route) => {
+		const response = await route.fetch();
+		await route.fulfill({ response, headers: { ...response.headers(), 'x-deck-writable': '0' } });
+	});
+	await page.reload();
+	await expect(page.locator('[data-inspector]').getByText('읽기 전용', { exact: true })).toBeVisible();
+	const goal = page.getByRole('checkbox', { name: '목표선 보이기' });
+	await expect(goal).toBeChecked();
+	await expect(goal).toBeDisabled();
+	await expect(goal).toHaveAccessibleDescription(GOAL);
+	const value = page.getByRole('textbox', { name: '값', exact: true });
+	await expect(value).toHaveAttribute('readonly', '');
+	await expect(value).toHaveAccessibleDescription(DONE + ' %');
+	await controls.unchanged();
+	// 화면은 덱을 몇 번 이어 읽는다. 남은 읽기가 닫히는 허브에 걸리지 않게 가로채기를 걷는다
+	await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
+/** 시스템의 밝기를 바꾸고 허브가 따라온 것을 본다. */
+async function scheme(page: Page, name: 'light' | 'dark') {
+	await page.emulateMedia({ colorScheme: name });
+	await expect(page.locator('html')).toHaveClass(name === 'dark' ? /\bdark\b/ : /^(?!.*\bdark\b)/);
+}
+
+test('켜기/끄기, 설명, 단위가 있는 속성 패널은 두 밝기에서 axe serious·critical 이 0 이다', async ({ page, controls }) => {
+	await controls.open((deck) => progressCard(controls.repo.root, deck, true));
+	await expect(page.getByRole('checkbox', { name: '목표선 보이기' })).toBeChecked();
+	for (const name of ['light', 'dark'] as const) {
+		await scheme(page, name);
+		const serious = (await axe(page, '[data-inspector]'))
+			.filter((v) => v.impact === 'serious' || v.impact === 'critical')
+			.map((v) => v.id + ' ' + v.nodes.map((node) => node.target.join(' ')).join(', '));
+		expect(serious, name).toEqual([]);
+	}
+});
+
+test('켜기/끄기, 설명, 단위가 있는 속성 패널의 모양이 기준 이미지와 같다', async ({ page, controls }, info) => {
+	if (BASELINE_PLATFORM[info.project.name] !== process.platform) return;
+	await controls.open((deck) => progressCard(controls.repo.root, deck, true));
+	await expect(page.getByRole('checkbox', { name: '목표선 보이기' })).toBeChecked();
+	await page.evaluate(() => document.fonts.ready);
+	for (const name of ['light', 'dark'] as const) {
+		await scheme(page, name);
+		await expect(page.locator('[data-inspector]')).toHaveScreenshot(`inspector-fields-${name}.png`, {
+			animations: 'disabled', caret: 'hide', maxDiffPixelRatio: 0.001
+		});
+	}
 });

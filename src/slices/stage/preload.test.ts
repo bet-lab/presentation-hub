@@ -19,8 +19,8 @@ describe('구간의 조건부 매체 준비', () => {
 		const props = SceneProps.parse({ label: two, items: [[one], [one, '다른 글']] });
 		if (!(props instanceof SceneProps)) throw new Error('시험 입력이 틀렸다');
 		expect(segmentMedia({
-			label: { kind: 'text', label: '설명' },
-			items: { kind: 'list', item: { kind: 'list', item: { kind: 'media', label: '그림', pixels: false } } }
+			label: { kind: 'text', label: '설명', description: null },
+			items: { kind: 'list', description: null, item: { kind: 'list', description: null, item: { kind: 'media', label: '그림', description: null, pixels: false } } }
 		}, props)).toEqual([one]);
 	});
 

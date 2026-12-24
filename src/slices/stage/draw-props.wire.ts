@@ -69,6 +69,9 @@ export function drawProps(
 					break;
 				case 'text':
 					if (typeof raw === 'string') return raw;
+					break;
+				case 'boolean':
+					if (typeof raw === 'boolean') return raw;
 			}
 		}
 		errors.push(`${path} 의 값이 칸 선언과 맞지 않는다`);
