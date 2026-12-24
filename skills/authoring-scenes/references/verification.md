@@ -35,7 +35,7 @@ The corresponding frames of the same theme and canvas must match pixel for pixel
 | --- | --- |
 | `rewind-mismatch` | Look for state that persists after a visit, such as a maximum progress, a latched flag or an appended list. Recompute from the current inputs. |
 | `path-mismatch` | Check direct jumps and first visits from above. Remove assumptions about first progress, earlier layout measurements or setup done during an intermediate frame. |
-| `canvas-overflow` | Use measured positions and text dimensions to resize or reposition content on both canvases. Clip intentional offstage motion within a wrapper. Leave enough room for all text, including text hidden by ellipsis. |
+| `canvas-overflow` | Use measured positions and text dimensions to resize or reposition content on both canvases. Put text that is cropped on purpose in its own clipping box, apart from the scene's outer box. Leave enough room for all text, including text hidden by ellipsis. |
 | `preview-media-missing` | Check the original media reference, local bytes, format and read permissions. Reimport the original and use its printed reference. |
 | `render-failed` | Check every preview field, thrown errors, aborted or failed `/g/` or `/media/` requests, bad image bytes, video errors and unresolved readiness. A video request that the browser drops itself while looking for the index of the file is not reported. |
 
@@ -45,8 +45,9 @@ The checker waits for images from `src`, `srcset` and picture sources. Lazy imag
 
 ## Read overflow measurements
 
-The stage canvas bounds every visible element, including multiple roots and SVG. A clipping ancestor with non-visible overflow exempts a descendant's position from measurement. Hidden or collapsed elements skip position and text checks. Descendants explicitly made visible count again.
+The stage canvas bounds every visible element, including multiple roots and SVG. A clipping ancestor with non-visible overflow exempts a descendant's position from measurement, but not its text at the canvas edge (see the first item below). Hidden or collapsed elements skip position and text checks. Descendants explicitly made visible count again.
 
+- An outermost clipping box that covers the whole canvas counts as the edge of the stage, not as an intended window. Text inside it fails when only part of it shows because the canvas edge cuts it by more than 1 px. A smaller clipping box inside it, such as a card, cuts the text first, so text in a card that runs off the canvas fails and text cropped by a box within the canvas passes. Text entirely off the canvas, text with zero opacity, SVG text and elements without text are not reported.
 - Ordinary inline text fragments use their full width and a centered vertical band as tall as the larger of line height and font size, capped at the font box. Normal line height uses the full box. Zoom scales the measurement. Positioned inline elements, replaced elements, inline blocks and inline flex boxes use their entire boxes.
 - Text uses its containing block even inside inline tags. Horizontal overflow over 1 px fails. SVG text is outside this check. With visible vertical overflow, all lines must fit, with up to half a font size of extra glyph height tolerated.
 - For vertical clipping, each text band must fit inside the padding edges within 1 px. Check top padding, neighboring elements, large numerals, mixed-size units and zoom. Decoration or spare line spacing crossing the edge may still pass.

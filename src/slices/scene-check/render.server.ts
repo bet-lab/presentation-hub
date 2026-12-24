@@ -32,6 +32,7 @@ import type { PngCodec } from './png.server.ts';
  * 문서 안에서 돈다. 보이는 구간의 장면이 넘치는 곳을 요소마다 한 줄로 돌려준다. 기준은 보이는 무대(.ph-stage)가 장면에 내준
  * 상자(.ph-theme)다. 그 아래 모든 요소(맨 위 요소 여럿과 그 자손, SVG 요소도)는 캔버스 밖으로 나가지 않으며, 글을 담은 블록은
  * 제 상자 밖으로 글이 넘치지 않는다. 일부러 잘라 보이는 창(overflow 가 visible 이 아닌 조상) 안의 요소는 자리를 재지 않고 글만
+ * 본다. 다만 가장 바깥의 자르는 상자가 캔버스를 다 덮으면 창이 아니라 무대와 같은 틀이라, 그 안의 글은 캔버스 가장자리에서 잘리는지도
  * 본다. 보이지 않는 요소(visibility 가 hidden·collapse)는 재지 않고, 글 속 인라인 조각은 세로로 글자 상자의 가운데 띠만 캔버스에
  * 들면 된다. 세로로 잘라 내는 블록의 글도 같은 띠가 잘라 내는 가장자리 안에 드는지로 본다. 자리는 논리 캔버스 px 로 잰다.
  * 기준 상자가 없거나 캔버스 크기가 아니면 장면이 아니라 허브의 결함이라, 그 까닭을 글 하나로 돌려준다(그 캔버스의 render-failed)
@@ -145,6 +146,55 @@ export const overflowsInPage = ({ w, h }: { w: number; h: number }): string | st
 		range.selectNodeContents(node);
 		return [...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0);
 	};
+	/** 요소와 그 조상의 불투명도를 모두 곱한 값 */
+	const opacityOf = (el: Element): number => {
+		let opacity = 1;
+		for (let p: Element | null = el; p !== null && p !== root; p = p.parentElement) opacity *= Number(getComputedStyle(p).opacity);
+		return opacity;
+	};
+	/**
+	 * 틀 안에서 캔버스 가장자리에 걸려 일부만 보이는 글의 자리. 걸리지 않으면 null 이다. 틀은 글을 자르는 상자 가운데 가장 바깥에 있고
+	 * 캔버스를 다 덮는 것이다. 틀 안의 요소는 자리를 재지 않는다. 밖에서 기다리는 도형과 그림, 가장자리에 걸친 장식이 있기 때문이다.
+	 * 글은 일부만 보이면 읽을 수 없어 따로 잰다. 틀 안에 따로 둔 자르는 상자는 의도한 창이라, 글을 그 창으로 먼저 자르고 남은 자리로
+	 * 본다. 창이 캔버스 안에 있으면 남은 자리도 캔버스 안이다. 글이 모두 캔버스 밖에 있으면 기다리는 글이고, 투명한 글은 보이지 않는다.
+	 * 세로는 띠(band)로 재고, 네 가장자리 모두 반올림에 1px 를 둔다
+	 */
+	const cutAtEdge = (el: HTMLElement, nodes: readonly Text[]): string | null => {
+		const windows: { edges: ReturnType<typeof at>; x: boolean; y: boolean }[] = [];
+		for (let p: Element | null = el; p !== null && p !== root; p = p.parentElement) {
+			const { overflowX, overflowY } = getComputedStyle(p);
+			if (overflowX !== 'visible' || overflowY !== 'visible') windows.push({ edges: at(p), x: overflowX !== 'visible', y: overflowY !== 'visible' });
+		}
+		const frame = windows.pop()?.edges;
+		if (frame === undefined || frame.left > 0.5 || frame.top > 0.5 || frame.right < w - 0.5 || frame.bottom < h - 0.5) return null;
+		const whole = !upright(el);
+		const parts = nodes.flatMap((node) => {
+			const holder = node.parentElement ?? el;
+			if (opacityOf(holder) < 0.01) return [];
+			const style = getComputedStyle(holder);
+			return fragmentsOf(node).map((rect) => {
+				const part = {
+					left: (rect.left - box.left) / scale,
+					right: (rect.right - box.left) / scale,
+					...band(rect, style, whole, holder.currentCSSZoom)
+				};
+				for (const { edges, x, y } of windows) {
+					if (x) [part.left, part.right] = [Math.max(part.left, edges.left), Math.min(part.right, edges.right)];
+					if (y) [part.top, part.bottom] = [Math.max(part.top, edges.top), Math.min(part.bottom, edges.bottom)];
+				}
+				return part;
+			});
+		}).filter((part) => part.right - part.left > 1 && part.bottom - part.top > 1);
+		const shows = parts.some((part) => part.left < w - 1 && part.right > 1 && part.top < h - 1 && part.bottom > 1);
+		const cut = parts.some((part) => part.left < -1 || part.right > w + 1 || part.top < -1 || part.bottom > h + 1);
+		if (!shows || !cut) return null;
+		return place({
+			left: round(Math.min(...parts.map((part) => part.left))),
+			top: round(Math.min(...parts.map((part) => part.top))),
+			right: round(Math.max(...parts.map((part) => part.right))),
+			bottom: round(Math.max(...parts.map((part) => part.bottom)))
+		});
+	};
 	/** 계산된 rotate 값을 변형 함수로 적은 것. 그 값은 「각」, 「축 이름 각」, 「x y z 각」 가운데 하나다 */
 	const spinOf = (rotate: string): string => {
 		const spin = rotate.split(' ');
@@ -201,6 +251,8 @@ export const overflowsInPage = ({ w, h }: { w: number; h: number }): string | st
 		return lines;
 	};
 	for (const [el, nodes] of texts) {
+		const edge = cutAtEdge(el, nodes);
+		if (edge !== null) problems.push(`${name(el)} 의 글이 캔버스(${w}×${h}) 가장자리에서 잘린다(${edge})`);
 		if (el.clientWidth <= 0) continue;
 		const style = getComputedStyle(el);
 		const fontSize = Number.parseFloat(style.fontSize);
