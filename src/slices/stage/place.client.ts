@@ -1,5 +1,6 @@
 import { Detail } from './deck.values.ts';
 import { SceneName } from './scene-input.values.ts';
+import { giveEffect, HELD_MEDIA } from './held-style.client.ts';
 import type { SceneChunks } from './load.model.ts';
 import { errorMessage, readSceneModule, sceneIdOfModule, type SceneModule } from './message.wire.ts';
 import type { MountedSceneModule, StageFrame } from './mount.client.ts';
@@ -45,11 +46,23 @@ export const sameSceneOrThrow = (module: SceneModule, name: SceneName): void => 
 	}
 };
 
-/** 장면 스타일을 걸고 다 읽히기를 기다린다. 기다리는 동안 그 일을 그만두면(signal) 바로 떼고 null 을 돌려준다 */
+/** 스타일 하나가 읽히기를 기다려 효력을 준다. 그 사이 뗀 링크에는 시트가 없다 */
+const readStyle = async (o: PlaceOptions, link: HTMLLinkElement): Promise<void> => {
+	await o.styleLoaded(link);
+	if (link.sheet !== null) giveEffect(link.sheet);
+};
+
+/**
+ * 장면 스타일을 걸고 다 읽히기를 기다린다. 기다리는 동안 그 일을 그만두면(signal) 바로 떼고 null 을 돌려준다. 여러 구간의 스타일을 함께
+ * 받으므로 효력을 막아 걸고 저마다 읽히는 대로 효력을 준다. 그러지 않으면 WebKit 이 옆 구간의 스타일을 받는 동안 지금 구간의 스타일을
+ * 쓰지 않는다(held-style.client.ts). Chrome 은 효력 없는 스타일을 가장 늦게 받으므로 받는 순위를 올려 둔다
+ */
 const attachStyles = async (o: PlaceOptions, scene: SceneChunks, signal: AbortSignal): Promise<HTMLLinkElement[] | null> => {
 	const links = scene.css.map((url) => {
 		const link = o.doc.createElement('link');
 		link.rel = 'stylesheet';
+		link.media = HELD_MEDIA;
+		link.fetchPriority = 'high';
 		link.href = url.href;
 		link.dataset.sceneStyle = scene.name.text;
 		o.doc.head.append(link);
@@ -64,7 +77,7 @@ const attachStyles = async (o: PlaceOptions, scene: SceneChunks, signal: AbortSi
 	});
 	signal.addEventListener('abort', onAbort, { once: true });
 	try {
-		return await Promise.race([Promise.all(links.map((link) => o.styleLoaded(link))).then(() => links), cancelled]);
+		return await Promise.race([Promise.all(links.map((link) => readStyle(o, link))).then(() => links), cancelled]);
 	} catch (error) {
 		detachLinks(links);
 		throw error;

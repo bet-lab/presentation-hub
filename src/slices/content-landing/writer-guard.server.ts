@@ -3,7 +3,7 @@ import { lstatSync } from 'node:fs';
 import { lstat, realpath } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { bindCheckout, checkAnchor, type Checkout, type WriteTarget } from './checkout.server.ts';
-import { writerGit as git, writerHookPath } from './writer-route.server.ts';
+import { hookKeys, writerGit as git, writerHookPath } from './writer-route.server.ts';
 import { hasWriterFiles, inspectWriterHook, installWriterHook, type WriterCheckout } from './writer-hook.server.ts';
 
 export type { WriterCheckout };
@@ -88,9 +88,8 @@ async function defaultExample(hub: string): Promise<string | null> {
 }
 
 /** 워크트리 최상위·공용 경로를 다시 대조한다. .git을 다른 곳에 연결한 일반 폴더와 줄바꿈으로 모호한 경로는 제외한다. */
-async function gitDirectory(root: string, commonDir: string): Promise<string | null> {
-	const paths = await git(root, 'rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir', '--absolute-git-dir');
-	const [top, common, gitDir, end, extra] = paths.split('\n');
+async function gitDirectory(root: string, commonDir: string, paths: Promise<string>): Promise<string | null> {
+	const [top, common, gitDir, end, extra] = (await paths).split('\n');
 	if (top !== root || common !== commonDir || !gitDir || end !== '' || extra !== undefined) return null;
 	if (await realpath(commonDir) !== commonDir || await realpath(gitDir) !== gitDir) return null;
 	const dotGit = join(root, '.git');
@@ -100,18 +99,35 @@ async function gitDirectory(root: string, commonDir: string): Promise<string | n
 	return primary || linked ? gitDir : null;
 }
 
+/**
+ * 폴더 하나의 Git을 미리 읽는다. 저장 하나가 이 파일의 검사를 열 번 넘게 하므로, 허브·라이브·실험을 하나씩 기다리면 그
+ * 시간이 저장 시간의 대부분이 된다. 답은 prepareWriter가 하나씩 읽을 때와 같은 차례로 꺼내 판단한다. 그래서 여러 곳이
+ * 함께 틀려도 알리는 사유가 달라지지 않는다. 앞에서 거절하면 뒤의 답은 쓰지 않으므로, 실패한 조회도 settled가 받아 둔다.
+ */
+function readAhead(root: string, branch: string | null, ports: WriterPorts) {
+	const paths = git(root, 'rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir', '--absolute-git-dir');
+	const found = ports.readCheckout(root);
+	const gitDir = found.then((site) => site && gitDirectory(root, site.commonDir, paths));
+	// 허브는 위치만 대조한다. 내용의 두 워크트리는 읽은 위치에 묶는다.
+	const anchor = Promise.all([found, gitDir]).then(([site, dir]) => {
+		if (!site || !dir || branch === null) throw new Error('묶을 워크트리가 없습니다.');
+		return bindCheckout({ root, commonDir: site.commonDir, branch, gitDir: dir });
+	});
+	return { root, found, gitDir, anchor, settled: Promise.allSettled([paths, found, gitDir, anchor]) };
+}
+
 /** 허브와 다른 내용 리포에서 기대한 브랜치가 확인된 경우에만 관리 경로를 넘긴다. */
-async function checkout(root: string, branch: string, hubCommon: string, ports: WriterPorts): Promise<WriterCheckout | WriterReadOnly> {
-	const found = await ports.readCheckout(root);
+async function checkout(ahead: ReturnType<typeof readAhead>, branch: string, hubCommon: string): Promise<WriterCheckout | WriterReadOnly> {
+	const found = await ahead.found;
 	if (!found) return { message: '내용 폴더가 Git 워크트리의 최상위가 아닙니다.' };
 	const { commonDir } = found;
 	if (commonDir === hubCommon) return { message: '허브와 같은 Git 리포지토리에는 쓸 수 없습니다.' };
 	if (found.branch !== branch) {
 		return { message: branch === 'main' ? '라이브가 main 브랜치를 쓰지 않습니다.' : '실험의 브랜치가 다릅니다.' };
 	}
-	const gitDir = await gitDirectory(root, commonDir);
+	const gitDir = await ahead.gitDir;
 	if (!gitDir) return { message: 'Git 워크트리의 관리 디렉터리 연결을 확인하지 못했습니다.' };
-	return { root, branch, commonDir, gitDir };
+	return { root: ahead.root, branch, commonDir, gitDir };
 }
 
 /** .git 파일만 복사한 폴더, 브랜치가 바뀌거나 두 번 체크아웃된 경우를 제외한다. HEAD 값이 가리키는 객체도 읽어 본다. */
@@ -126,10 +142,17 @@ async function registered(list: string, tree: WriterCheckout): Promise<boolean> 
 	return matches[0][1] === 'HEAD ' + head.trimEnd();
 }
 
+/** 워크트리마다 함께 읽고 모두 끝나기를 기다린다. 답은 부르는 쪽이 라이브부터 차례로 꺼낸다. */
+async function together<T>(trees: WriterCheckout[], read: (tree: WriterCheckout, at: number) => Promise<T>): Promise<Promise<T>[]> {
+	const answers = trees.map(read);
+	await Promise.allSettled(answers);
+	return answers;
+}
+
 /** 라이브와 실험을 같은 목록에서 확인한다. 서로 다른 때의 목록을 섞으면 그 사이에 바뀐 등록을 놓친다. */
 async function allRegistered(trees: WriterCheckout[]): Promise<boolean> {
 	const list = await git(trees[0].root, 'worktree', 'list', '--porcelain', '-z');
-	for (const tree of trees) if (!(await registered(list, tree))) return false;
+	for (const found of await together(trees, (tree) => registered(list, tree))) if (!(await found)) return false;
 	return true;
 }
 
@@ -139,24 +162,35 @@ async function checkTarget(trees: WriterCheckout[]): Promise<WriterReadOnly | nu
 	if (!(await allRegistered(trees)) && !(await allRegistered(trees))) {
 		return { message: '브랜치의 커밋과 이 브랜치를 쓰는 워크트리 한 곳을 확인하지 못했습니다.' };
 	}
-	for (const tree of trees) {
-		const path = await writerHookPath(tree.root, tree.commonDir);
-		if (typeof path !== 'string') return path;
-		if (!(await stillCurrent(tree, path))) {
-			return { message: 'Git 브랜치나 관리 경로가 바뀌었거나 pre-commit 훅이 확인한 경로 밖에 있습니다.' };
-		}
+	// 훅 설정을 모두 읽은 뒤에 마지막 조회를 함께 시작한다. 한쪽이 먼저 끝나 다른 쪽을 기다리는 동안 바뀐 것을 놓치지 않는다.
+	const hooks = await together(trees, (tree) => writerHookPath(tree.root, tree.commonDir));
+	const last = await together(trees, async (tree, at) => {
+		const path = await hooks[at];
+		return typeof path === 'string' ? changed(tree, path) : path;
+	});
+	for (const found of last) {
+		const problem = await found;
+		if (problem) return problem;
 	}
 	return null;
 }
 
-/** Git이 실제로 찾는 파일은 기본 경로 또는 관리자가 전달을 입증한 전역 훅이어야 한다. */
-async function stillCurrent(tree: WriterCheckout, path: string): Promise<boolean> {
+/**
+ * Git이 실제로 찾는 파일은 기본 경로 또는 관리자가 전달을 입증한 전역 훅이어야 한다. 그 경로와 위치·브랜치, 따로 등록한
+ * 훅을 함께 다시 읽고 둘 다 끝난 뒤에 답한다.
+ */
+async function changed(tree: WriterCheckout, path: string): Promise<WriterReadOnly | null> {
 	const { root, commonDir, gitDir, branch } = tree;
-	const now = await git(
+	const keys = hookKeys(root);
+	const now = git(
 		root, 'rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir',
 		'--absolute-git-dir', '--git-path', 'hooks/pre-commit', '--symbolic-full-name', 'HEAD'
 	);
-	return now === [root, commonDir, gitDir, path, 'refs/heads/' + branch, ''].join('\n');
+	await Promise.allSettled([keys, now]);
+	const names = await keys;
+	if ('message' in names) return names;
+	if (await now === [root, commonDir, gitDir, path, 'refs/heads/' + branch, ''].join('\n')) return null;
+	return { message: 'Git 브랜치나 관리 경로가 바뀌었거나 pre-commit 훅이 확인한 경로 밖에 있습니다.' };
 }
 
 /**
@@ -167,11 +201,15 @@ export async function prepareWriter(
 	roots: WriterRoots, ports: WriterPorts, mode: 'install' | 'inspect' | { confirmExperiment: () => void } = 'install'
 ): Promise<WriterCheckout | WriterReadOnly> {
 	let checking = '허브의 Git 최상위와 공용 디렉터리';
+	// 설정한 경로로 미리 읽는다. 실제 경로가 설정과 다르면 아래에서 그 답을 쓰지 않고 거절한다.
+	const hubAhead = readAhead(resolve(roots.hubRoot), null, ports);
+	const liveAhead = readAhead(resolve(roots.contentRoot), 'main', ports);
+	const trialAhead = roots.experiment && readAhead(resolve(roots.experiment.root), roots.experiment.branch, ports);
 	try {
 		const hubRoot = await realpath(roots.hubRoot);
 		if (hubRoot !== resolve(roots.hubRoot)) return { message: '설정한 허브 경로가 링크로 바뀌었습니다.' };
-		const hub = await ports.readCheckout(hubRoot);
-		const hubDir = hub && await gitDirectory(hubRoot, hub.commonDir);
+		const hub = await hubAhead.found;
+		const hubDir = await hubAhead.gitDir;
 		if (!hub || !hubDir) {
 			return { message: '허브의 Git 최상위와 공용 디렉터리를 확인하지 못했습니다.' };
 		}
@@ -181,14 +219,14 @@ export async function prepareWriter(
 		const content = await realpath(roots.contentRoot);
 		if (content === example) return { message: '허브의 기본 예제는 읽기 전용입니다.' };
 		if (content !== resolve(roots.contentRoot)) return { message: '설정한 내용 경로가 링크로 바뀌었습니다.' };
-		const live = await checkout(content, 'main', hub.commonDir, ports);
+		const live = await checkout(liveAhead, 'main', hub.commonDir);
 		if ('message' in live) return live;
 
 		checking = '라이브 워크트리의 등록과 커밋';
-		const anchors = [await bindCheckout(live)];
+		const anchors = [await liveAhead.anchor];
 		const trees = [live];
 		let target = live;
-		if (roots.experiment) {
+		if (roots.experiment && trialAhead) {
 			checking = '실험 워크트리의 Git 관리 경로';
 			const { branch } = roots.experiment;
 			const root = await realpath(roots.experiment.root);
@@ -196,12 +234,12 @@ export async function prepareWriter(
 			if (root === example || root === live.root || branch === 'main') {
 				return { message: '실험은 라이브와 별도인 내용 워크트리여야 합니다.' };
 			}
-			const trial = await checkout(root, branch, hub.commonDir, ports);
+			const trial = await checkout(trialAhead, branch, hub.commonDir);
 			if ('message' in trial) return trial;
 			if (trial.commonDir !== live.commonDir || trial.gitDir === live.gitDir) {
 				return { message: '실험이 라이브와 같은 내용 리포지토리의 다른 워크트리가 아닙니다.' };
 			}
-			anchors.push(await bindCheckout(trial));
+			anchors.push(await trialAhead.anchor);
 			trees.push(trial);
 			target = trial;
 		}
@@ -226,5 +264,8 @@ export async function prepareWriter(
 	} catch (error) {
 		const detail = error instanceof Error && 'code' in error ? ' (' + String(error.code) + ')' : '';
 		return { message: checking + ' 확인에 실패했습니다' + detail + '.' };
+	} finally {
+		// 앞에서 거절해도 미리 시작한 조회가 끝난 뒤에 돌려준다. 부른 쪽이 폴더를 옮기거나 지우는 동안 Git이 돌지 않는다.
+		await Promise.all([hubAhead.settled, liveAhead.settled, trialAhead?.settled]);
 	}
 }
