@@ -173,9 +173,12 @@ function atPoint({ on, stage, scale }: At, askCanvas: AskCanvas | null, x: numbe
 			return { element: named, object: { name, id, from, data: readData(named), rect: logical(named.getBoundingClientRect()), code: codeOf(named, target), named: true } };
 		}
 		if (element instanceof HTMLCanvasElement) {
-			const object = offered(mounted, (x - stage.x) / scale, (y - stage.y) / scale);
+			const given = (dx: number, dy: number): SceneObject | null => offered(mounted, (x + dx - stage.x) / scale, (y + dy - stage.y) / scale);
+			let object = given(0, 0);
+			const drawn = object === null ? askCanvas?.(element, x, y) ?? 'clear' : 'clear';
+			// 속을 가를 수 없는 그림에서도 장면이 내놓은 것은 곁까지 살핀다
+			if (drawn === 'unknown') for (const [dx, dy] of NEAR) object ??= given(dx, dy);
 			if (object) return labelled({ on, rect: { x: object.rect.x, y: object.rect.y, w: object.rect.width, h: object.rect.height }, code: codeOf(element, target) }, object);
-			const drawn = askCanvas?.(element, x, y) ?? 'clear';
 			if (drawn === 'clear') continue;
 			if (typeof drawn === 'string') return drawn;
 			const { label, code, text } = drawn;

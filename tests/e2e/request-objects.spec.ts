@@ -74,7 +74,7 @@ const MARKS = `<script lang="ts">
 	}
 </style>
 `;
-/** WebGL 로 그린 판 하나. 그 안은 들여다볼 수 없으므로 장면이 제 px 로 답한다 */
+/** WebGL 로 그린 판 하나. 그린 것을 버퍼에 남겨도 그 안은 들여다볼 수 없으므로 장면이 제 px 로 답한다 */
 const PANEL = `<script lang="ts">
 	import { useObjectAt, type SceneInput } from '@presentation-hub/scene-kit';
 
@@ -85,7 +85,7 @@ const PANEL = `<script lang="ts">
 	useObjectAt((x, y) => (x >= rect.x && x < rect.x + rect.width && y >= rect.y && y < rect.y + rect.height
 		? { name: '판', id: 1, data: { 폭: rect.width }, from: '/title', rect } : null));
 	$effect(() => {
-		const gl = picture?.getContext('webgl');
+		const gl = picture?.getContext('webgl', { preserveDrawingBuffer: true });
 		if (!gl) return;
 		gl.enable(gl.SCISSOR_TEST);
 		gl.scissor(rect.x, canvas.height - rect.y - rect.height, rect.width, rect.height);
@@ -237,6 +237,10 @@ test('WebGL 로 그린 그림에서는 장면이 내놓은 물체를 고르고, 
 	const picture = shown(page).locator('canvas');
 	await hover(page, await at(picture, 0.6, 0.65), '판 1');
 	await page.mouse.move(...await at(picture, 0.2, 0.2));
+	await expect(label(page)).toHaveCount(0);
+	// 둘레를 조금 벗어난 곳을 짚어도 글이나 도형처럼 곁의 것을 고른다
+	await hover(page, await at(picture, 638 / 1280, 0.65), '판 1');
+	await page.mouse.move(...await at(picture, 620 / 1280, 0.65));
 	await expect(label(page)).toHaveCount(0);
 	await page.mouse.click(...await at(picture, 0.6, 0.65));
 	await expect(facts(page)).toContainText(`gl-panel/Scene.svelte ${lineOf(PANEL, '<canvas')}번째 줄`, OPEN);
