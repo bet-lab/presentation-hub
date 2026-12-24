@@ -1,0 +1,6 @@
+{
+	"sha256": "742a4b0bb67a6814fb9cb755768c9b5869494eb40b6d095c0bd664a3ed14309e",
+	"size": 49423,
+	"type": "video/mp4",
+	"source": "Self-made. scripts/examples/make-still-move.ts draws this two-second move between the two pictures"
+}

@@ -1,5 +1,8 @@
+import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { appendFile, cp, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { promisify } from 'node:util';
 import { expect, test } from '@playwright/test';
 import { PNG } from 'pngjs';
 import { THEME_CONTRACT } from '../../src/scene-kit/core.ts';
@@ -9,7 +12,7 @@ import { HUB, quietLog, tempDir } from '../helpers/build.ts';
 import { addFixtureScene, copyFixtureContent, type FixtureContent } from '../helpers/content.ts';
 import { deckJson, putDeck } from '../helpers/decks.ts';
 import { checkScenes, editScene, hubCheck, linkContent, type Run } from '../helpers/hub-commands.ts';
-import { PROBE_IMAGE } from '../helpers/media.ts';
+import { PROBE_IMAGE, PROBE_VIDEO } from '../helpers/media.ts';
 import { copySkillContent, skillsWithExamples, skillTsconfigs } from '../helpers/skill-content.ts';
 import { HUB_THEME_CONTRACT } from '../helpers/theme.ts';
 
@@ -53,6 +56,7 @@ const GOOD_SCENES = [
 	'small-title',
 	'srcset-card',
 	'svg-board',
+	'tail-clip',
 	'zoom-cards'
 ];
 const HUB_SCENES = ['big-number', 'chart', 'free-layout', 'full-image', 'pan-board', 'placeholder', 'section', 'title', 'two-column'];
@@ -485,6 +489,62 @@ async function writeImageScenes(root: string): Promise<void> {
 	await writeImageScene(root, 'lazy-card', '<img bind:this={img} src={image} loading="lazy" alt="" width="240" height="240" />', 'useHold, ', LAZY_HOLD);
 }
 
+/**
+ * 영상 하나의 첫 프레임을 보이는 장면(tail-clip)과 그 영상을 복사본에 쓰고, 영상의 sha256 을 돌려준다. 영상은 색인(moov)이 파일 끝에
+ * 있고 무대가 통째로 받는 크기(512 KiB)보다 크다. 화면 녹화와 여러 인코더의 MP4 가 이 꼴이다. Chrome 은 앞에서부터 받던 요청을 스스로
+ * 끊고 끝의 색인을 따로 청한다. 영상 데이터와 색인 사이를 빈 상자(free)로 벌려도 프레임의 자리는 그대로라 같은 영상이다.
+ * indexed 가 거짓이면 그 색인을 잘라 낸다. 앞부분은 같지만 읽지 못하는 영상이다
+ */
+async function writeClipScene(root: string, indexed: boolean): Promise<string> {
+	const probe = PROBE_VIDEO.slice('media:'.length);
+	const plain = join(root, 'plain.mp4');
+	await promisify(execFile)('ffmpeg', ['-loglevel', 'error', '-i', join(root, 'media/objects', probe.slice(0, 2), probe), '-c', 'copy', '-f', 'mp4', plain]);
+	const bytes = await readFile(plain);
+	await rm(plain);
+	const index = bytes.indexOf('moov') - 4;
+	if (index < bytes.indexOf('mdat')) throw new Error('색인이 영상 데이터보다 앞에 있다');
+	const gap = Buffer.alloc(1024 * 1024);
+	gap.writeUInt32BE(gap.length, 0);
+	gap.write('free', 4, 'latin1');
+	const movie = Buffer.concat([bytes.subarray(0, index), gap, ...(indexed ? [bytes.subarray(index)] : [])]);
+	const hash = createHash('sha256').update(movie).digest('hex');
+	const head = hash.slice(0, 2);
+	for (const folder of ['objects', 'meta']) await mkdir(join(root, 'media', folder, head), { recursive: true });
+	await writeFile(join(root, 'media/objects', head, hash), movie);
+	const meta = { sha256: hash, type: 'video/mp4', size: movie.length, source: '시험용 영상의 색인을 끝에 둔 것' };
+	await writeFile(join(root, 'media/meta', head, `${hash}.json`), `${JSON.stringify(meta)}\n`);
+	const dir = join(root, 'scenes/tail-clip');
+	await mkdir(dir, { recursive: true });
+	await writeFile(
+		join(dir, 'scene.ts'),
+		`import { defineScene, media } from '@presentation-hub/scene-kit';\n\nexport default defineScene({ id: 'tail-clip', version: 1, name: 'tail-clip', kind: 'slide', props: { clip: media({ label: '영상' }) } });\n`
+	);
+	await writeFile(join(dir, 'preview.json'), `${JSON.stringify({ clip: `media:${hash}` })}\n`);
+	await writeFile(
+		join(dir, 'Scene.svelte'),
+		`<script lang="ts">
+	import { followClip, mediaReady, mediaUrl, useHold, type SceneInput } from '@presentation-hub/scene-kit';
+
+	let { props, mode }: SceneInput = $props();
+
+	const hold = useHold();
+	const src = $derived(typeof props.clip === 'string' ? mediaUrl(props.clip) : '');
+	let video: HTMLVideoElement | null = $state(null);
+
+	$effect(() => {
+		if (video === null) return;
+		const clip = followClip(video, src);
+		hold(mediaReady(clip.read, mode).then(() => {}));
+		return () => clip.stop();
+	});
+</script>
+
+<video bind:this={video} muted playsinline preload="auto" width="640" height="360"></video>
+`
+	);
+	return hash;
+}
+
 const allowedVar = (): string => {
 	const name = THEME_CONTRACT.find((n) => n.startsWith('--color-'));
 	if (name === undefined) throw new Error('테마 계약에 색 변수가 없다');
@@ -545,6 +605,7 @@ const good = once(async () => {
 	await writeScene(content.root, 'clip-cards', CLIP_CARDS);
 	await writeScene(content.root, 'zoom-cards', ZOOM_CARDS);
 	await writeImageScenes(content.root);
+	await writeClipScene(content.root, true);
 	await linkContent(content.root);
 	return content.root;
 });
@@ -569,7 +630,7 @@ async function keepImages(output: string): Promise<Kept[]> {
  * 그려 보면 걸리는 내용. 시험용 내용의 복사본에 위반 장면(rewind-break, overflow, path-break, missing-media, return-middle,
  * revisit-end, sibling-note, revealed-note, wide-label, nested-title, trim-title, padding-title, flat-title, short-title,
  * turned-title, missing-background)과 글이 잘리는 상자를 모은 장면(cut-cards), 캔버스 위로 잘리는 인라인 조각을 모은 장면
- * (edge-runs), 키워서 글이 잘리는 상자를 모은 장면(zoom-cuts)을 넣고,
+ * (edge-runs), 키워서 글이 잘리는 상자를 모은 장면(zoom-cuts), 색인이 잘린 영상을 둔 장면(tail-clip)을 넣고,
  * media-card·srcset-card·lazy-card 가 가리키는 그림의 바이트를 그림이 아닌 것으로 바꾸고, lerp-card 와 css-motion 의 미리보기를 틀린 값으로
  * 바꾼다. 타입 오류는 두지 않는다(그려 보는 실패만으로 끝 판정이 실패하는지 본다)
  */
@@ -603,6 +664,7 @@ const bad = once(async () => {
 	const brokenPng = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('그림이 아니다\n')]);
 	await writeFile(join(content.root, 'media/objects', PROBE_HEX.slice(0, 2), PROBE_HEX), brokenPng);
 	await writeImageScenes(content.root);
+	await writeClipScene(content.root, false);
 	// 장면의 칸 선언과 맞지 않는 미리보기(글 칸에 수, 선언에 없는 열쇠)와 값이 null 인 미리보기
 	await writeFile(join(content.root, 'scenes/lerp-card/preview.json'), '{ "title": 3, "subtitle": "둘째 줄" }\n');
 	await writeFile(join(content.root, 'scenes/css-motion/preview.json'), 'null\n');
@@ -1062,6 +1124,15 @@ test.describe('pnpm check:scenes', () => {
 		const found = of(failuresOf(ran.output), 'missing-background');
 		expect(found.map((failure) => [failure.rule, failure.canvas])).toEqual(CANVASES.map((canvas) => ['render-failed', canvas]));
 		for (const failure of found) expect(failure.message).toContain(`받지 못한 파일(404): /media/${'f'.repeat(64)}`);
+	});
+
+	test('색인이 파일 끝에 있는 영상은 Chrome 이 첫 요청을 스스로 끊어도 통과하고, 색인이 잘려 읽지 못하는 영상은 render-failed', async () => {
+		const good = await goodScenes();
+		expect(of(failuresOf(good.output), 'tail-clip'), good.output).toEqual([]);
+		expect(drawnOf(good.output)).toContain('tail-clip');
+		// 끊긴 요청을 세지 않아도 읽지 못한 영상은 영상의 오류로 걸린다
+		const found = of(failuresOf((await badScenes()).output), 'tail-clip');
+		expect(found.map((failure) => [failure.rule, failure.canvas])).toEqual(CANVASES.map((canvas) => ['render-failed', canvas]));
 	});
 
 	test('스킬 예제 장면이 check:scenes 를 통과한다', async () => {

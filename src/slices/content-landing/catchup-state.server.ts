@@ -17,10 +17,13 @@ import type { WriterCheckout } from './writer-guard.server.ts';
 /** 관리 디렉터리는 호출자가 검증한 그 실험의 실제 경로다. */
 const pathOf = (site: Pick<WriterCheckout, 'gitDir'>) => join(site.gitDir, 'hub-catchup.json');
 
+/** 원문 묶음은 저장도 남긴다. 그 묶음을 따라잡기가 이어 갈지 일반 복구가 이어 갈지는 이 기록의 유무로 가린다. */
+export const catchupRecorded = (site: Pick<WriterCheckout, 'gitDir'>): boolean => !!lstatSync(pathOf(site), { throwIfNoEntry: false });
+
 /** 감시·빌드 쪽의 빠른 차단 판단이다. 읽기 실패와 링크도 진행 중으로 본다. */
 export function catchupActive(site: Pick<WriterCheckout, 'gitDir'>): boolean {
 	try {
-		return !!lstatSync(pathOf(site), { throwIfNoEntry: false }) || pendingRestore(site);
+		return catchupRecorded(site) || pendingRestore(site);
 	} catch {
 		return true;
 	}

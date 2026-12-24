@@ -7,7 +7,7 @@ import {
 import { basename, dirname, join } from 'node:path';
 import { setImmediate as turn } from 'node:timers/promises';
 import { GIT_BUFFER_LIMIT } from '../../platform/git.server.ts';
-import { checkAnchor, type Checkout } from './checkout.server.ts';
+import { checkAnchor, REPLACED_TRIES, type Checkout } from './checkout.server.ts';
 import { blobName, visibleFiles, type Entry, type Tree } from './objects.server.ts';
 import { WritePath } from './write.values.ts';
 import type { FileChange, FileMode } from './write.wire.ts';
@@ -70,6 +70,23 @@ export function regularFile(file: string): Exclude<Image, null> | null {
 	if (!original) return null;
 	if (realpathSync.native(file).normalize('NFC') !== file.normalize('NFC')) throw new Error('일반 파일을 확인할 수 없습니다.');
 	return readRegular(file, original);
+}
+
+/**
+ * Git이 새 파일로 통째로 바꾸는 인덱스만 이것으로 읽는다. 읽는 사이에 이름이 다른 파일을 가리키게 됐으면 그 파일을 처음부터 같은
+ * 기준으로 다시 읽는다. 바뀐 내용은 호출자가 처음 읽은 판과 대조해 알아낸다. 사람이 고치는 내용 파일은 읽는 사이에 바뀐 것부터가
+ * 외부 편집이므로 regularFile에서 멈춘다.
+ */
+export function replacedFile(file: string): ReturnType<typeof regularFile> {
+	for (let left = REPLACED_TRIES; ; left--) {
+		const before = statOf(file);
+		try {
+			return regularFile(file);
+		} catch (error) {
+			const now = statOf(file);
+			if (left === 1 || (before ? before.nlink !== 0n && unchanged(before, now) : !now)) throw error;
+		}
+	}
 }
 
 /** 열린 파일도 검사해 이름 검사 뒤 링크나 장치로 바뀌면 읽거나 덮지 않는다. */

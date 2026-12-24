@@ -166,6 +166,19 @@ it.each(['kill-first', 'kill-take', 'kill-install'])('%s 직후 버리기는 전
 	expect(readFileSync(join(dir, 'a'), 'utf8')).toBe('seed');
 });
 
+it('끊긴 버리기가 꺼내 둔 검토본은 그 자리에 HEAD의 파일이 있어도 지우지 않고, 자리를 비우면 되돌린다', async () => {
+	const { file, read, run, pending, gitDir, recover } = await fixture();
+	const taken = join(gitDir, 'hub-restore', 'old-0');
+	writeFileSync(file('a'), 'reviewed');
+	run('kill-take');
+	writeFileSync(file('a'), 'seed');
+	expect((await recover()).problem).toBe('journal');
+	expect([read('a'), readFileSync(taken, 'utf8')]).toEqual(['seed', 'reviewed']);
+	unlinkSync(file('a'));
+	expect((await recover()).problem).toBe('external');
+	expect([read('a'), pending()]).toEqual(['reviewed', false]);
+});
+
 it.each(['kill-lock', 'kill-index', 'kill-take', 'kill-install'])('%s 뒤 저장을 중복 커밋 없이 마치며 자신이 남긴 잠금만 회수한다', async (race) => {
 	const { run, read, recover, git, gitDir, journal } = await fixture();
 	run(race, 'save');

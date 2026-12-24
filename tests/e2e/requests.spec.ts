@@ -3,7 +3,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, type Page } from '@playwright/test';
 import { BASELINE_PLATFORM, BASELINE_SHOTS } from '../helpers/baseline.ts';
-import { axe, readsOf } from '../helpers/hub-screen.ts';
+import { axe, onNextWrite, readsOf } from '../helpers/hub-screen.ts';
 import { button, tabTo, test } from '../helpers/library-e2e.ts';
 import { answer, area, asset, broken, lost, requestCommand, same, seedRequests, set, theme } from '../helpers/request-list-e2e.ts';
 
@@ -274,7 +274,7 @@ test('외부 변경을 되돌리면 새로고침 없이 답할 수 있고, 답�
 	await status(page).selectOption('done');
 	const reply = '가운데 칸에 표시했습니다.';
 	await written(page).fill(reply);
-	await writeFile(outside, original + '\n');
+	await onNextWrite(page, () => writeFile(outside, original + '\n'));
 	await button(detail(page), '저장').click();
 	await expect(detail(page).getByRole('status')).toContainText('외부 변경', OPEN);
 	await expect(header).toContainText(held);
