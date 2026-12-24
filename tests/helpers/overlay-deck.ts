@@ -65,7 +65,8 @@ export async function putOverlayDecks(root: string): Promise<void> {
 		segment('columns', 'two-column', columns, {
 			...narrow,
 			adjust: [
-				{ at: '/points/1', text: '왼쪽에는 줄무늬가 생기고 오른쪽에는 무질서가 남는다', size: 30, weight: 700 },
+				// 이 글꼴이 싣는 굵기다. 없는 굵기는 브라우저가 획을 부풀려 그려 발표 화면과 PDF 의 획 두께가 다르다
+				{ at: '/points/1', text: '왼쪽에는 줄무늬가 생기고 오른쪽에는 무질서가 남는다', size: 30, weight: 300 },
 				{ at: '/image', width: 300 },
 				{ at: '1/2', tag: 'div', of: 1, cols: [2, 1] }
 			]
