@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { ObjectDeck } from './annotation.client.ts';
-import { FLOW, deckBoot, fakePlayback, flush, lastInput, passFrames, start, ticks, type Harness } from './deck-player-harness.client.ts';
+import {
+	FLOW, GEN, abs, deckBoot, deferred, fakePlayback, fakeScene, flush, labelledMotions, lastInput, passFrames, start, ticks, updatingScene, type Harness
+} from './deck-player-harness.client.ts';
 import type { TimelineJson } from './ports.ts';
 
 // 발표 화면에서 앱의 주석 도구가 켜져 있는 동안의 재생. 도구로 물체를 고르는 사이 그림이 바뀌지 않게 세워 두고, 끄면 멈춘 데서 잇는다.
@@ -11,10 +13,10 @@ const tap = (code: string): void => {
 const time = (h: Harness): number => lastInput(h, 'a')?.time ?? NaN;
 
 /** 발표 문서를 첫 자리에서 열고, 도구를 맡는 쪽이 받는 창구를 함께 준다 */
-async function presenting(timeline: TimelineJson = FLOW): Promise<{ h: Harness; deck: ObjectDeck }> {
+async function presenting(timeline: TimelineJson = FLOW, more: Pick<Parameters<typeof start>[0] & {}, 'motions' | 'chunks'> = {}): Promise<{ h: Harness; deck: ObjectDeck }> {
 	const given: ObjectDeck[] = [];
 	const h = start({
-		boot: deckBoot('present'), heldFrames: true, playback: fakePlayback({ flowing: true }), expandDeck: () => timeline,
+		boot: deckBoot('present'), heldFrames: true, playback: fakePlayback({ flowing: true }), expandDeck: () => timeline, ...more,
 		objects: {
 			answer: () => Promise.resolve(null), check: () => {},
 			stand: (deck) => {
@@ -95,6 +97,74 @@ describe('그림을 세워 두기', () => {
 		await pass(h, 3);
 		// 첫 프레임이 때를 잡으므로 세 번째 프레임은 400ms 를 간 자리다
 		expect(h.playback.frames.at(-1)).toMatchObject({ stop: 1, t: 0.5, time: 0.4 });
+	});
+
+	it('CSS 움직임도 닿은 자리의 장면 시각에 함께 멈추고, 끄면 그 시각에서 다시 흐른다', async () => {
+		const m = labelledMotions();
+		const { h, deck } = await presenting(FLOW, { motions: m.motions });
+		tap('ArrowRight');
+		await flush();
+		await pass(h, 2);
+		m.take('a');
+		// 가는 동안 켜면 닿을 때까지는 흐른다
+		deck.freeze(true);
+		await pass(h, 1);
+		expect(m.take('a')).toEqual([]);
+		await pass(h, 5);
+		const at = `currentTime=${time(h) * 1000}`;
+		expect(m.take('a')).toEqual(['a:spin.pause', `a:spin.${at}`, `a:still.${at}`]);
+		await pass(h, 5);
+		expect(m.take('a')).toEqual([]);
+		deck.freeze(false);
+		expect(m.take('a')).toEqual(['a:spin.play']);
+
+		// 켜 둔 채 건너뛰어 멈춘 자리의 움직임은 끈 뒤에도 멈춰 있다
+		deck.freeze(true);
+		tap('ArrowLeft');
+		await passFrames(h);
+		deck.freeze(false);
+		expect(m.take('a')).not.toContain('a:spin.play');
+	});
+
+	it('멈춘 뒤에 끝난 그리기가 건 움직임도 같은 시각에 멈춘다', async () => {
+		const [m, late] = [labelledMotions(), deferred<void>()];
+		let slow = false;
+		const chunks = { [abs(`${GEN}/scenes/a.js`)]: updatingScene(() => (slow ? late.promise : undefined)), [abs(`${GEN}/scenes/b.js`)]: fakeScene('b') };
+		const { h, deck } = await presenting(FLOW, { motions: m.motions, chunks });
+		tap('ArrowRight');
+		await flush();
+		await pass(h, 6);
+		slow = true;
+		await pass(h, 2);
+		m.take('a');
+		deck.freeze(true);
+		expect(deck.standing()?.id).toBe('s1');
+		const held = m.take('a');
+		expect(held).toContain('a:spin.pause');
+		late.resolve();
+		await flush();
+		expect(m.take('a').slice(-held.length)).toEqual(held);
+	});
+
+	it('켜 둔 채 같은 구간의 다음 자리로 넘기면 멈춘 시각에서 이어 흐르고, 닿으면 다시 멈춘다', async () => {
+		const m = labelledMotions();
+		const { h, deck } = await presenting({ ...FLOW, stops: FLOW.stops.map((stop) => ({ ...stop, segment: 0 })) }, { motions: m.motions });
+		tap('ArrowRight');
+		await flush();
+		await pass(h, 8);
+		deck.freeze(true);
+		const stopped = time(h);
+		await pass(h, 20);
+		m.take('a');
+		tap('ArrowRight');
+		await flush();
+		await pass(h, 1);
+		expect(time(h)).toBeCloseTo(stopped + 0.2);
+		expect(m.take('a')).toContain('a:spin.play');
+		await pass(h, 10);
+		expect(h.remembered.at(-1)).toBe(2);
+		expect(time(h)).toBeLessThan(stopped + 2);
+		expect(m.take('a').at(-1)).toBe(`a:still.currentTime=${time(h) * 1000}`);
 	});
 
 	it('켜 둔 동안 때가 된 자동 진행은 끌 때 넘어간다', async () => {

@@ -161,6 +161,19 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 	const clock = (): number => (clocked = o.effects.now() - away);
 	/** 닿은 자리에 세워 두었는지 */
 	const resting = (): boolean => frozen && session !== null && session.settled;
+	/** 세워 둔 이동. 장면 시각과 CSS 움직임이 함께 멈춰 있다 */
+	let rested: Move | null = null;
+	/** 지금 이동을 세울 때면 세우고, 풀 때면 멈춘 데서 잇는다. 그사이 시작한 새 이동은 움직임을 스스로 맞춘다 */
+	const rest = (): void => {
+		const move = resting() ? session?.move ?? null : null;
+		if (move === rested) return;
+		if (rested !== null) {
+			away = o.effects.now() - clocked;
+			if (rested === session?.move) rested.rest(false);
+		}
+		move?.rest(true);
+		rested = move;
+	};
 	let stopListening: (() => void) | null = null;
 
 	/**
@@ -233,6 +246,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 	 * 프레임을 거둔다
 	 */
 	const schedule = (): void => {
+		rest();
 		if (session === null || !ticking || session.move?.preparing() || o.effects.hidden() || resting()) {
 			stopTicks();
 			return;
@@ -467,7 +481,6 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		freeze: (on) => {
 			if (frozen === on) return;
 			frozen = on;
-			if (!on) away = o.effects.now() - clocked;
 			schedule();
 			const go = overdue;
 			overdue = null;
