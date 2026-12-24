@@ -89,12 +89,14 @@ it('반올림한 높이보다 긴 채움도 실제 쪽 끝에 못 미치면 내�
 	const doc = await PDFDocument.create();
 	const page = doc.addPage([595, 842]);
 	const color = rgb(0, 0, 0);
-	page.drawRectangle({ width: 595, height: 842, color });
+	// 1/32pt는 약 0.067px다. PDF를 만든 도구가 좌표를 반올림해 남긴 틈으로 보고 전면으로 센다.
+	page.drawRectangle({ y: 1 / 32, width: 595, height: 842 - 1 / 32, color });
 	// 1/16pt는 약 0.134px다. 아래 틈이 남지만 도형은 PNG 높이 1811px보다 크다.
 	page.drawRectangle({ y: 1 / 16, width: 595, height: 842 - 1 / 16, color });
 	page.drawText('ABC', { x: 60, y: 722, size: 24, color: rgb(1, 1, 1) });
 	const input = await extractPdf(await doc.save());
 	const [sheet] = input.extraction.pages;
+	expect(sheet.background).toBe('#000000');
 	expect(sheet.fills[1].box.height).toBeGreaterThan(sheet.height);
 	const { measurements: { layout, palette }, overlays } = await measurePdf(input);
 	expect(layout?.margins?.left.value).toBe(0);
