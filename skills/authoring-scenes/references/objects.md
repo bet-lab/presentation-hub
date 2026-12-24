@@ -63,6 +63,8 @@ useObjectAt((x, y) => {
 
 `x` and `y` are logical pixels from the top left of the scene. Return the frontmost visible thing in the last drawing, or `null`. `rect` holds the `x`, `y`, `width` and `height` of its visible outline in the same units.
 
+Answer only for the WebGL picture. The hub looks first at the text, shapes and 2D canvases in front of it. Give an HTML or SVG label that stands on a thing the same `data-object` and `data-object-id` as the thing. Otherwise a click on the label is sent as its text.
+
 ## Fix object-name findings
 
 The render check never asks for a name. It stops a name that would point the reader at the wrong thing. It looks at the default theme on the 1280 × 720 canvas at progress 0, 0.5 and 1, and saves no screenshot.

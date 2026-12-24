@@ -102,6 +102,51 @@ const PANEL = `<script lang="ts">
 	}
 </style>
 `;
+/** 그 판 앞에 글과 2D 캔버스를 겹친 그림. 캔버스의 네모 셋은 이름을 붙인 것, 붙이지 않은 것, 붙이지 않고 옅게 칠한 것이다 */
+const LAYERS = `<script lang="ts">
+	import { drawObject, type SceneInput } from '@presentation-hub/scene-kit';
+	import Panel from '../gl-panel/Scene.svelte';
+
+	let input: SceneInput = $props();
+	let marks: HTMLCanvasElement | null = $state(null);
+
+	$effect(() => {
+		const context = marks?.getContext('2d');
+		if (!context) return;
+		context.fillStyle = '#d55e00';
+		drawObject(context, { name: '표시', id: 1 }, () => context.fillRect(660, 420, 40, 40));
+		context.fillRect(760, 420, 40, 40);
+		context.fillStyle = 'rgb(0 0 0 / 30%)';
+		context.fillRect(860, 420, 40, 40);
+	});
+</script>
+
+<div>
+	<Panel {...input} />
+	<p>눈금</p>
+	<canvas bind:this={marks} width={input.canvas.width} height={input.canvas.height}></canvas>
+</div>
+
+<style>
+	div {
+		position: relative;
+	}
+
+	p,
+	canvas {
+		position: absolute;
+		top: 0;
+		left: 0;
+	}
+
+	p {
+		top: 520px;
+		left: 840px;
+		margin: 0;
+		font-size: 40px;
+	}
+</style>
+`;
 /** 그 글이 적힌 줄 번호 */
 const lineOf = (code: string, text: string): number => code.split('\n').findIndex((line) => line.includes(text)) + 1;
 const NAMED = join(HUB, 'skills/authoring-scenes/examples/scenes/named-bars');
@@ -109,7 +154,7 @@ const NAMED = join(HUB, 'skills/authoring-scenes/examples/scenes/named-bars');
 test.use({
 	own: {
 		async fill(root: string) {
-			for (const [id, name, code] of [['plain-marks', '이름 없는 그림', MARKS], ['gl-panel', '입체 그림', PANEL]]) {
+			for (const [id, name, code] of [['plain-marks', '이름 없는 그림', MARKS], ['gl-panel', '입체 그림', PANEL], ['gl-layers', '겹친 그림', LAYERS]]) {
 				const scene = join(root, 'scenes', id);
 				await mkdir(scene);
 				await writeFile(join(scene, 'scene.ts'),
@@ -123,7 +168,8 @@ test.use({
 				id: 'objects', title: '누를 그림', segments: [
 					{ id: 'bars', scene: 'named-bars', sceneVersion: 1, seed: 1, beats: [], props: { title: '세션마다 이어진 발표', labels: ['오전', '점심', '오후', '저녁'], values: [2, 6, 8, 3] } },
 					{ id: 'marks', scene: 'plain-marks', sceneVersion: 1, seed: 1, beats: [], props: { title: '이름 없는 그림' } },
-					{ id: 'panel', scene: 'gl-panel', sceneVersion: 1, seed: 1, beats: [], props: { title: '판 하나' } }
+					{ id: 'panel', scene: 'gl-panel', sceneVersion: 1, seed: 1, beats: [], props: { title: '판 하나' } },
+					{ id: 'layers', scene: 'gl-layers', sceneVersion: 1, seed: 1, beats: [], props: { title: '겹친 판' } }
 				]
 			}));
 		}
@@ -246,6 +292,18 @@ test('WebGL 로 그린 그림에서는 장면이 내놓은 물체를 고르고, 
 	await expect(facts(page)).toContainText(`gl-panel/Scene.svelte ${lineOf(PANEL, '<canvas')}번째 줄`, OPEN);
 	await expect(facts(page)).toContainText('320');
 	expect(await region(page)).toEqual([640, 400, 320, 200]);
+});
+
+test('WebGL 그림 앞에 2D 캔버스를 겹치면 앞에 보이는 것부터 고르고, 뒤의 물체에는 그것을 그린 캔버스의 줄을 싣는다', async ({ page, pins }) => {
+	await page.goto(pins.url + '/decks/objects/edit?segment=layers');
+	await expect(entry(page)).toBeEnabled(OPEN);
+	await entry(page).click();
+	const spot = (x: number, y: number) => at(shown(page).locator('canvas').last(), x / 1280, y / 720);
+	for (const [x, y, name] of [[680, 440, '표시 1'], [780, 440, '사각형'], [880, 440, '판 1'], [870, 550, '글'], [700, 560, '판 1']] as const) {
+		await hover(page, await spot(x, y), name);
+	}
+	await page.mouse.click(...await spot(700, 560));
+	await expect(facts(page)).toContainText(`gl-panel/Scene.svelte ${lineOf(PANEL, '<canvas')}번째 줄`, OPEN);
 });
 
 test('발표 화면은 주석 도구가 켜져 있는 동안에만 물체의 자리에 요소를 세우고, 끄면 남기지 않는다', async ({ page, pins }) => {

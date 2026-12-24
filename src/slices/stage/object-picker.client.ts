@@ -4,7 +4,7 @@
 import { recordCanvases, type CanvasFound } from './canvas-record.client.ts';
 import { createCodeLines } from './code-line.client.ts';
 import type { MountedSceneModule } from './mount.client.ts';
-import { CALLERS, findObject, type AskCanvas, type Found, type ObjectStage } from './object.client.ts';
+import { CALLERS, findObject, type Canvases, type Found, type ObjectStage } from './object.client.ts';
 import type { CodePlace, FoundObject } from './object.wire.ts';
 import { discardFrame, removePlaced } from './place.client.ts';
 import { canvasesIn } from './webgl.client.ts';
@@ -74,24 +74,37 @@ export function createObjectPicker(win: Window, fetchMap: (url: string) => Promi
 		last?.stop.abort();
 	};
 
-	/** 보이는 캔버스의 네모를 size 로 옮겨 그 화소의 진하기를 읽는다 */
-	const alphas = (canvas: HTMLCanvasElement, box: readonly [x: number, y: number, w: number, h: number], size: number): readonly number[] => {
-		if (probe === null) return [];
-		Object.assign(probe.canvas, { width: size, height: size });
-		probe.drawImage(canvas, ...box, 0, 0, size, size);
-		const { data } = probe.getImageData(0, 0, size, size);
-		return Array.from({ length: size * size }, (_, i) => data[i * 4 + 3]);
+	/** 보이는 캔버스의 네모를 w×h 로 옮겨 그 화소를 읽는다 */
+	const pixels = (canvas: HTMLCanvasElement, box: readonly [x: number, y: number, w: number, h: number], w: number, h: number): Uint8ClampedArray => {
+		if (probe === null) return new Uint8ClampedArray();
+		Object.assign(probe.canvas, { width: w, height: h });
+		probe.drawImage(canvas, ...box, 0, 0, w, h);
+		return probe.getImageData(0, 0, w, h).data;
 	};
-	/** 그 점 둘레에 그린 것이 있는지 */
-	const inked = (canvas: HTMLCanvasElement, x: number, y: number, reach: number): boolean => {
+	/** 그 점 둘레에 그린 것이 있는지와, 그 점을 다 가렸는지 */
+	const inked = (canvas: HTMLCanvasElement, x: number, y: number, reach: number): { readonly near: boolean; readonly solid: boolean } => {
 		const r = Math.ceil(reach), size = r * 2 + 1;
-		return alphas(canvas, [Math.floor(x) - r, Math.floor(y) - r, size, size], size)
-			.some((alpha, i) => alpha >= FAINT && Math.hypot((i % size) - r, Math.floor(i / size) - r) <= Math.max(reach, 0.5));
+		const data = pixels(canvas, [Math.floor(x) - r, Math.floor(y) - r, size, size], size, size);
+		const alphas = Array.from({ length: data.length / 4 }, (_, i) => data[i * 4 + 3]);
+		return {
+			near: alphas.some((alpha, i) => alpha >= FAINT && Math.hypot((i % size) - r, Math.floor(i / size) - r) <= Math.max(reach, 0.5)),
+			solid: alphas[r * size + r] > 255 - FAINT
+		};
 	};
-	/** 2D 로 그린 캔버스인지. 컨텍스트가 아직 없는 캔버스에 물으면 새로 생겨 장면이 다른 종류를 쓰지 못하므로, 그린 것이 있을 때만 묻는다 */
+	/** 알아낸 캔버스의 종류. 컨텍스트가 한 번 생기면 바뀌지 않는다 */
+	const kinds = new WeakMap<HTMLCanvasElement, boolean>();
+	/** 그린 것이 있는 캔버스에만 부른다. 컨텍스트가 아직 없는 캔버스에 물으면 새로 생겨 장면이 다른 종류를 쓰지 못한다 */
+	const is2D = (canvas: HTMLCanvasElement): boolean => {
+		const known = kinds.get(canvas) ?? canvas.getContext('2d') !== null;
+		kinds.set(canvas, known);
+		return known;
+	};
 	const flat = (canvas: HTMLCanvasElement): boolean => {
+		const { width, height } = canvas;
 		try {
-			return alphas(canvas, [0, 0, canvas.width, canvas.height], 64).some((alpha) => alpha > 0) && canvas.getContext('2d') !== null;
+			// 반으로 줄이면 이웃한 화소가 섞여 가는 선도 빠지지 않는다
+			return kinds.get(canvas) ??
+				(new Uint32Array(pixels(canvas, [0, 0, width, height], Math.ceil(width / 2), Math.ceil(height / 2)).buffer).some((pixel) => pixel !== 0) && is2D(canvas));
 		} catch {
 			return false;
 		}
@@ -137,14 +150,15 @@ export function createObjectPicker(win: Window, fetchMap: (url: string) => Promi
 		return { ...place, nth: of > 1 ? nth : null, of: of > 1 ? of : null, by };
 	};
 
-	const askCanvas = (on: ObjectStage): AskCanvas => (canvas, x, y) => {
+	const askCanvas = (on: ObjectStage): Canvases['ask'] => (canvas, x, y) => {
 		const at = pixelAt(canvas, x, y);
 		if (at === null) return 'unknown';
 		const reach = REACH * at.across;
+		let ink: ReturnType<typeof inked>;
 		try {
-			if (!inked(canvas, at.x, at.y, reach)) return 'clear';
-			// 그린 것이 있는 캔버스라 컨텍스트가 이미 있다. 2D 가 아니면 새로 만들지 않고 null 을 준다
-			if (canvas.getContext('2d') === null) return 'unknown';
+			ink = inked(canvas, at.x, at.y, reach);
+			if (!ink.near) return 'clear';
+			if (!is2D(canvas)) return 'unknown';
 		} catch {
 			return 'unknown';
 		}
@@ -154,7 +168,7 @@ export function createObjectPicker(win: Window, fetchMap: (url: string) => Promi
 		if (!found) return 'unknown';
 		const { kind, text, label, box } = found;
 		return {
-			kind, text, label, code: codeAt(found),
+			kind, text, label, solid: ink.solid, code: codeAt(found),
 			box: new DOMRect(at.shown.x + box.x / at.across, at.shown.y + box.y / at.down, box.width / at.across, box.height / at.down)
 		};
 	};
@@ -176,7 +190,7 @@ export function createObjectPicker(win: Window, fetchMap: (url: string) => Promi
 	};
 
 	return {
-		find: (on, x, y) => findObject(on, askCanvas(on), x, y),
+		find: (on, x, y) => findObject(on, { ask: askCanvas(on), flat }, x, y),
 		prepare,
 		warm: async (on) => {
 			if (canvasesIn(on.segment.placed.frame.target).some(flat)) await prepare(on);

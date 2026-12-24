@@ -12,12 +12,17 @@ import type { Segment } from './segment-screen.client.ts';
 
 /** 물체를 고를 그림 한 장. 지금 화면에 선 구간이고, props 는 장면 판으로 옮기기 전에 덱 파일에 적힌 값이다 */
 export type ObjectStage = { readonly segment: Segment; readonly id: string; readonly scene: string; readonly props: JsonValue; readonly canvas: LogicalCanvas };
-/** 캔버스에서 찾은 것. 둘레는 문서의 CSS px 다 */
+/** 캔버스에서 찾은 것. 둘레는 문서의 CSS px 다. solid 면 그 점을 다 가려 뒤가 보이지 않는다 */
 export type CanvasObject = {
 	readonly kind: string; readonly text: string | null; readonly label: ObjectLabel | null; readonly box: DOMRect; readonly code: FoundObject['code'];
+	readonly solid: boolean;
 };
-/** clear 는 그 점에 그린 것이 없어 뒤가 보인다, later 는 채비를 마친 뒤 다시 물어야 한다, unknown 은 무엇인지 가를 수 없다 */
-export type AskCanvas = (canvas: HTMLCanvasElement, x: number, y: number) => CanvasObject | 'clear' | 'later' | 'unknown';
+export type Canvases = {
+	/** clear 는 그 점에 그린 것이 없어 뒤가 보인다, later 는 채비를 마친 뒤 다시 물어야 한다, unknown 은 무엇인지 가를 수 없다 */
+	ask(canvas: HTMLCanvasElement, x: number, y: number): CanvasObject | 'clear' | 'later' | 'unknown';
+	/** 2D 로 그린 캔버스인지. 아직 그린 것이 없어 알 수 없으면 false 다 */
+	flat(canvas: HTMLCanvasElement): boolean;
+};
 /** element 는 그 물체의 요소다. 캔버스에 그린 것에는 요소가 없다 */
 export type Found = { readonly object: FoundObject; readonly element: Element | null };
 
@@ -158,14 +163,25 @@ function offered(mounted: MountedSceneModule, x: number, y: number): SceneObject
 	}
 }
 
-function atPoint({ on, stage, scale }: At, askCanvas: AskCanvas | null, x: number, y: number): Found | null | 'later' | 'unknown' {
+/**
+ * 장면이 objectAt 으로 내놓은 물체를 이 캔버스가 그렸다고 볼지. 장면은 어느 캔버스인지 말하지 않는다. 2D 로 그린 것은 허브가 찾으므로, 뒤에
+ * 2D 가 아닌 캔버스가 있으면 그쪽이 그린 것이다. clear 는 이 캔버스가 그 점에 그린 것이 없다는 뜻이고 behind 는 뒤에 겹친 캔버스다
+ */
+function owns(canvas: HTMLCanvasElement, clear: boolean, behind: readonly HTMLCanvasElement[], flat: Canvases['flat']): boolean {
+	if (behind.length === 0 || (!clear && !flat(canvas))) return true;
+	return behind.every(flat) && !(clear && flat(canvas));
+}
+
+function atPoint({ on, stage, scale }: At, { ask, flat }: Canvases, x: number, y: number): Found | null | 'later' | 'unknown' {
 	const { mounted, frame: { target } } = on.segment.placed;
+	const inside = (element: Element): boolean => element !== target && target.contains(element) && seen(element);
 	const logical = (box: DOMRect): FoundObject['rect'] => {
 		const [w, h] = [Math.max(THIN, box.width / scale), Math.max(THIN, box.height / scale)];
 		return { x: (box.x + box.width / 2 - stage.x) / scale - w / 2, y: (box.y + box.height / 2 - stage.y) / scale - h / 2, w, h };
 	};
-	for (const element of target.ownerDocument.elementsFromPoint(x, y)) {
-		if (element === target || !target.contains(element) || !seen(element)) continue;
+	const elements = target.ownerDocument.elementsFromPoint(x, y);
+	for (const [i, element] of elements.entries()) {
+		if (!inside(element)) continue;
 		const named = element.closest('[data-object]');
 		const name = named?.getAttribute('data-object')?.trim();
 		if (named && name && target.contains(named)) {
@@ -173,21 +189,25 @@ function atPoint({ on, stage, scale }: At, askCanvas: AskCanvas | null, x: numbe
 			return { element: named, object: { name, id, from, data: readData(named), rect: logical(named.getBoundingClientRect()), code: codeOf(named, target), named: true } };
 		}
 		if (element instanceof HTMLCanvasElement) {
+			const drawn = ask(element, x, y);
+			if (drawn === 'later') return drawn;
+			const found = typeof drawn === 'string' ? null : { ...drawn, rect: logical(drawn.box) };
+			if (found?.label) return labelled({ on, rect: found.rect, code: found.code }, found.label);
 			const given = (dx: number, dy: number): SceneObject | null => offered(mounted, (x + dx - stage.x) / scale, (y + dy - stage.y) / scale);
 			let object = given(0, 0);
-			const drawn = object === null ? askCanvas?.(element, x, y) ?? 'clear' : 'clear';
 			// 속을 가를 수 없는 그림에서도 장면이 내놓은 것은 곁까지 살핀다
 			if (drawn === 'unknown') for (const [dx, dy] of NEAR) object ??= given(dx, dy);
-			if (object) return labelled({ on, rect: { x: object.rect.x, y: object.rect.y, w: object.rect.width, h: object.rect.height }, code: codeOf(element, target) }, object);
-			if (drawn === 'clear') continue;
-			if (typeof drawn === 'string') return drawn;
-			const { label, code, text } = drawn;
-			const rect = logical(drawn.box);
-			if (label) return labelled({ on, rect, code }, label);
+			if (object && owns(element, drawn === 'clear', elements.slice(i + 1).filter((one) => one instanceof HTMLCanvasElement).filter(inside), flat)) {
+				return labelled({ on, rect: { x: object.rect.x, y: object.rect.y, w: object.rect.width, h: object.rect.height }, code: codeOf(element, target) }, object);
+			}
+			if (drawn === 'unknown') return drawn;
+			// 이름 없는 것이 옅게 겹쳤으면 비쳐 보이는 물체를 고른다
+			if (found === null || (object && !found.solid)) continue;
+			const { text, rect, code } = found;
 			return {
 				element: null,
 				object: {
-					name: drawn.kind, id: null, named: false, rect, code, from: textPlace(on.props, text),
+					name: found.kind, id: null, named: false, rect, code, from: textPlace(on.props, text),
 					data: text === null ? {} : { text: short(line(text)) }
 				}
 			};
@@ -209,13 +229,13 @@ function atPoint({ on, stage, scale }: At, askCanvas: AskCanvas | null, x: numbe
 }
 
 /** 화면의 한 점(문서의 CSS px)에서 맨 앞에 보이는 물체. 숨은 앞뒤 구간은 보지 않는다. 상자는 곁에 다른 물체가 없을 때만 고른다 */
-export function findObject(on: ObjectStage, askCanvas: AskCanvas, x: number, y: number): Found | null | 'later' {
+export function findObject(on: ObjectStage, canvases: Canvases, x: number, y: number): Found | null | 'later' {
 	const stage = on.segment.placed.frame.target.getBoundingClientRect();
 	const at = { on, stage, scale: stage.width / on.canvas.width };
 	let box: Found | null = null;
 	for (const [i, [dx, dy]] of NEAR.entries()) {
 		// 캔버스는 스스로 둘레를 살핀다
-		const found = atPoint(at, i === 0 ? askCanvas : null, x + dx, y + dy);
+		const found = atPoint(at, i === 0 ? canvases : { ...canvases, ask: () => 'clear' }, x + dx, y + dy);
 		if (found === 'later') return found;
 		if (found === 'unknown') return null;
 		if (found === null) continue;
