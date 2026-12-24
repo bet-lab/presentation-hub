@@ -1,9 +1,11 @@
 import type { MountedScene, SceneInput } from '@presentation-hub/scene-kit/core';
-import { InvalidPixelRatio, InvalidViewSize, PixelRatio, Scale, ViewSize, type LogicalCanvas } from './canvas.values.ts';
+import { InvalidPixelRatio, InvalidViewSize, PixelRatio, Scale, ViewSize, type Fit, type LogicalCanvas } from './canvas.values.ts';
 import { Fraction, ThemeName } from './deck.values.ts';
 import type { NoTheme } from './deck.model.ts';
-import { fitCanvas } from './fit.decide.ts';
-import type { SceneModule } from './message.wire.ts';
+import { fitCanvas, fitScene } from './fit.decide.ts';
+import type { MissingValueJson, SceneModule } from './message.wire.ts';
+import { createOverlayLayer } from './overlay.client.ts';
+import type { SegmentOverlay } from './overlay.model.ts';
 import { createPageFrameLayer } from './page-frame.client.ts';
 import { EnteringLayer, Hidden, LeavingLayer, type NoPageFrame, type PageFrame, type Shown } from './segment.model.ts';
 
@@ -47,9 +49,37 @@ export function stagePlacement(view: ViewSource, canvas: LogicalCanvas) {
 	};
 }
 
+export type StageFrameOptions = {
+	root: HTMLElement;
+	view: ViewSource;
+	/** 덱의 비율. 무대와 쪽 틀의 크기다 */
+	canvas: LogicalCanvas;
+	/** 장면이 받는 크기(segment.decide.ts 의 inputOf 가 정한 것) */
+	scene: LogicalCanvas;
+	theme: ThemeName | NoTheme;
+	overlay: SegmentOverlay;
+	/** 장면이 스스로 화면을 바꿔 걸지 못한 값(missing)이 달라지면 부른다 */
+	changed?(): void;
+};
+
 export type StageFrame = {
-	/** 장면을 mount 하는 자리. 무대 뿌리의 하나뿐인 자식인 테마 뿌리(.ph-theme)이고 논리 캔버스 px 크기다 */
+	/** 무대 뿌리(.ph-stage). 덱의 논리 캔버스 px 크기다 */
+	readonly stage: HTMLElement;
+	/** 장면이 받는 크기 */
+	readonly scene: LogicalCanvas;
+	/** 장면의 px 이 무대에서 갖는 배율과 자리. 무대와 비율이 같은 장면은 배율 1 에 제자리다 */
+	readonly within: Fit;
+	/**
+	 * 장면을 mount 하는 자리이고 장면이 받는 px 크기다. 무대 뿌리의 하나뿐인 자식인 테마 뿌리(.ph-theme)이고, 만든 비율이 무대와 다른
+	 * 장면이면 그 안에 비율을 지켜 줄여 가운데에 둔 상자(.ph-fit)다
+	 */
 	target: HTMLElement;
+	/** 장면을 처음 그리거나 update 한 바로 뒤에 부른다. 덧씌운 값을 걸 요소를 다시 찾고, 줄여 놓은 장면의 여백을 장면의 바탕색으로 맞춘다 */
+	sync(): void;
+	/** 덧씌운 값이 부른 글꼴을 다 읽으면 끝난다 */
+	settled(): Promise<void>;
+	/** 지금 화면에서 걸지 못한 덧씌운 값 */
+	missing(): readonly MissingValueJson[];
 	/** 창 크기가 바뀌면 다시 맞춘다 */
 	fit(): void;
 	/**
@@ -73,14 +103,10 @@ export type StageFrame = {
  * 무대 뿌리(.ph-stage) 바로 아래 하나뿐인 자식이 테마 뿌리(.ph-theme)다. 테마 뿌리는 무대를 꽉 채우는 같은 상자이고
  * (절대 위치라 장면의 배치 기준과 여백 접힘이 무대 뿌리 바로 아래와 같다), 물려주는 속성은 걸지 않는다.
  * 테마 뿌리의 자식은 장면이 그린 것뿐이다. 쪽 틀을 건 무대라면 테마 뿌리의 그림자 트리에 장면 위로 겹친 쪽 틀 층(.ph-page-frame)이 든다.
+ * 만든 비율이 무대와 다른 장면이면 테마 뿌리의 자식은 상자(.ph-fit) 하나이고 장면은 그 안에 그린다. 쪽 틀은 그때도 테마 뿌리에 남는다.
  * 테마는 테마 뿌리의 data-theme 에만 단다. NoTheme 이면 달지 않는다(테마를 싣지 않은 load, 테마를 걸지 못한 load·덱).
  */
-export function createStageFrame(
-	root: HTMLElement,
-	view: ViewSource,
-	canvas: LogicalCanvas,
-	theme: ThemeName | NoTheme
-): StageFrame {
+export function createStageFrame({ root, view, canvas, scene, theme, overlay, changed }: StageFrameOptions): StageFrame {
 	const doc = root.ownerDocument;
 	// 플레이어 문서 자체가 무대의 고정된 창이다. 절대 위치의 무대를 이 안에서만 자른다.
 	// overflow: hidden은 창 밖 단추가 초점을 받을 때 안쪽을 스크롤하므로 clip을 쓴다.
@@ -97,15 +123,17 @@ export function createStageFrame(
 	stage.style.height = `${canvas.height}px`;
 	stage.style.overflow = 'hidden';
 	stage.style.transformOrigin = '0 0';
-	const target = doc.createElement('div');
-	target.className = 'ph-theme';
-	target.style.position = 'absolute';
-	target.style.left = '0';
-	target.style.top = '0';
-	target.style.width = '100%';
-	target.style.height = '100%';
-	if (theme instanceof ThemeName) target.dataset.theme = theme.text;
-	stage.append(target);
+	const themeRoot = doc.createElement('div');
+	themeRoot.className = 'ph-theme';
+	themeRoot.style.position = 'absolute';
+	themeRoot.style.left = '0';
+	themeRoot.style.top = '0';
+	themeRoot.style.width = '100%';
+	themeRoot.style.height = '100%';
+	if (theme instanceof ThemeName) themeRoot.dataset.theme = theme.text;
+	stage.append(themeRoot);
+	const within = fitScene(scene, canvas);
+	const target = scene.is(canvas) ? themeRoot : createFitBox(themeRoot, scene, within);
 	// 창을 다시 맞추면 같은 진행도에서 새 기기 픽셀 격자에 맞춰 다시 그린다.
 	let placed: ReturnType<typeof stagePlacement> = null;
 	let layer: EnteringLayer | LeavingLayer | null = null;
@@ -163,14 +191,50 @@ export function createStageFrame(
 		stage.style.zIndex = layer === null ? '' : String(layer.order.value);
 		stage.toggleAttribute('inert', shown instanceof Hidden || shown instanceof LeavingLayer);
 	};
-	const pageFrame = createPageFrameLayer(target);
+	const pageFrame = createPageFrameLayer(themeRoot);
 	fit();
 	root.append(stage);
+	// 테마의 값을 읽어야 하므로 문서에 붙인 뒤에 건다
+	const values = createOverlayLayer({ root: themeRoot, target, theme, overlay, changed: () => changed?.() });
 	return {
-		target, fit, setVisibility, setPageFrame: (frame) => pageFrame.set(frame),
+		stage, scene, within, target, fit, setVisibility, setPageFrame: (frame) => pageFrame.set(frame),
+		sync: () => {
+			values.sync();
+			if (target !== themeRoot) themeRoot.style.background = backgroundOf(target);
+		},
+		settled: () => values.settled(),
+		missing: () => values.missing(),
 		remove: () => {
+			values.remove();
 			stage.removeEventListener('play', pauseHidden, true);
 			stage.remove();
 		}
 	};
+}
+
+/** 만든 크기의 상자를 비율을 지켜 줄여 테마 뿌리의 가운데에 둔다 */
+function createFitBox(themeRoot: HTMLElement, scene: LogicalCanvas, { scale, offset }: Fit): HTMLElement {
+	const box = themeRoot.ownerDocument.createElement('div');
+	box.className = 'ph-fit';
+	box.style.position = 'absolute';
+	box.style.left = '0';
+	box.style.top = '0';
+	box.style.width = `${scene.width}px`;
+	box.style.height = `${scene.height}px`;
+	box.style.overflow = 'hidden';
+	box.style.transformOrigin = '0 0';
+	box.style.transform = `translate(${offset.x}px, ${offset.y}px) scale(${scale.value})`;
+	themeRoot.append(box);
+	return box;
+}
+
+/** 줄여 놓은 장면의 여백에 칠할 색. 장면의 첫 요소나 그 첫 자식이 칠한 불투명한 바탕색이고, 없으면 테마의 슬라이드 바탕색이다 */
+function backgroundOf(target: HTMLElement): string {
+	const first = target.firstElementChild;
+	for (const element of [first, first?.firstElementChild]) {
+		const color = element ? getComputedStyle(element).backgroundColor : '';
+		// 불투명하지 않은 색은 rgba(…) 나 「/ 투명도」로 적힌다
+		if (color !== '' && color !== 'transparent' && !/^rgba\(|\//.test(color)) return color;
+	}
+	return 'var(--color-slide-bg)';
 }

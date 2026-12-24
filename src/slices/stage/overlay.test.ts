@@ -1,0 +1,319 @@
+// 무대 틀에 덧씌운 값을 건다. 값이 없는 틀은 전과 같고, 값은 장면의 인라인 스타일과 자식 순서를 고치지 않고 걸린다.
+// 실제 엔진에서 놓이는 자리와 크기는 e2e(overlay-values.spec.ts)가 본다.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { LogicalCanvas } from './canvas.values.ts';
+import { NoTheme } from './deck.model.ts';
+import { SegmentIndex, ThemeName } from './deck.values.ts';
+import { readAdjust, readDeckType } from './deck-plan.wire.ts';
+import { createStageFrame, type StageFrame } from './mount.client.ts';
+import { SegmentOverlay } from './overlay.model.ts';
+import { InvalidValue, SceneProps } from './scene-input.values.ts';
+
+const THEME = `.ph-theme[data-theme="paper"] {
+	--font-sans: paper__body, sans-serif; --font-heading: paper__title, serif; --font-mono: monospace;
+	--font-size-base: 24px; --font-size-5xl: 64px; --font-size-xs: clamp(10px, 1em, 20px);
+	--font-weight-title: 600; --color-slide-bg: rgb(250, 240, 230); font-family: var(--font-sans); }`;
+
+const must = <T>(value: T | InvalidValue): T => {
+	if (value instanceof InvalidValue) throw new Error('시험의 값이 맞지 않다');
+	return value;
+};
+const canvas = (height: number): LogicalCanvas => {
+	const value = LogicalCanvas.parse(1280, height);
+	if (!(value instanceof LogicalCanvas)) throw new Error('캔버스 크기');
+	return value;
+};
+const view = { innerWidth: 1280, innerHeight: 800, devicePixelRatio: 1 };
+
+type Case = {
+	deck?: number;
+	scene?: number;
+	theme?: string | null;
+	type?: unknown;
+	adjust?: Record<string, unknown>[];
+	props?: Record<string, unknown>;
+	html?: string;
+	changed?: () => void;
+};
+
+/** 틀 하나를 세우고 장면 자리에 html 을 그린 뒤 값을 건다 */
+function open({ deck = 720, scene = deck, theme = 'paper', type, adjust, props = {}, html = '', changed }: Case): StageFrame {
+	const overlay = new SegmentOverlay(
+		must(SegmentIndex.parse(3)),
+		type === undefined ? null : must(readDeckType(type)),
+		adjust === undefined ? [] : must(readAdjust(adjust)),
+		must(SceneProps.parse(props))
+	);
+	const frame = createStageFrame({
+		root: document.body, view, canvas: canvas(deck), scene: canvas(scene),
+		theme: theme === null ? new NoTheme() : must(ThemeName.parse(theme)), overlay, changed
+	});
+	frames.push(frame);
+	frame.target.innerHTML = html;
+	frame.sync();
+	return frame;
+}
+
+const frames: StageFrame[] = [];
+const at = (id: string): HTMLElement => {
+	const element = document.getElementById(id);
+	if (element === null) throw new Error(`요소가 없다: ${id}`);
+	return element;
+};
+const css = (id: string): CSSStyleDeclaration => getComputedStyle(at(id));
+const themeRoot = (frame: StageFrame): HTMLElement => {
+	const root = frame.stage.firstElementChild;
+	if (!(root instanceof HTMLElement) || root.className !== 'ph-theme') throw new Error('테마 뿌리가 없다');
+	return root;
+};
+
+let families: string[] = [];
+beforeEach(() => {
+	families = ['paper__body', '"paper__title"', 'other__body'];
+	const style = document.createElement('style');
+	style.textContent = THEME;
+	document.head.append(style);
+	Object.defineProperty(document, 'fonts', {
+		configurable: true,
+		value: { forEach: (each: (face: unknown) => void) => { for (const family of families) each({ family, status: 'loaded', loaded: Promise.resolve() }); } }
+	});
+});
+afterEach(() => {
+	for (const frame of frames.splice(0)) frame.remove();
+	document.head.replaceChildren();
+	document.body.replaceChildren();
+	Reflect.deleteProperty(document, 'fonts');
+	vi.restoreAllMocks();
+	expect(document.adoptedStyleSheets).toHaveLength(0);
+});
+
+describe('값이 없는 틀', () => {
+	it('상자도 감시도 스타일시트도 두지 않고 테마 뿌리를 고치지 않는다', () => {
+		const watch = vi.spyOn(MutationObserver.prototype, 'observe');
+		const frame = open({ html: '<h1 id="a">제목</h1>' });
+		expect(frame.target).toBe(themeRoot(frame));
+		expect(frame.scene).toEqual(canvas(720));
+		expect(themeRoot(frame).getAttribute('style')).toBe('position: absolute; left: 0px; top: 0px; width: 100%; height: 100%;');
+		expect(watch).not.toHaveBeenCalled();
+		expect(document.adoptedStyleSheets).toHaveLength(0);
+		expect(at('a').outerHTML).toBe('<h1 id="a">제목</h1>');
+		expect(frame.missing()).toEqual([]);
+	});
+});
+
+describe('만든 비율이 다른 구간', () => {
+	const inner = (frame: StageFrame): string => {
+		const { width, height, transform, overflow } = frame.target.style;
+		return [frame.target.className, width, height, transform, overflow].join(' | ');
+	};
+
+	it('16:9 로 만든 구간은 16:10 무대의 가운데에 제 크기로 선다', () => {
+		const frame = open({ deck: 800, scene: 720 });
+		expect(frame.target.parentElement).toBe(themeRoot(frame));
+		expect(inner(frame)).toBe('ph-fit | 1280px | 720px | translate(0px, 40px) scale(1) | hidden');
+		expect(frame.stage.style.height).toBe('800px');
+	});
+
+	it('16:10 으로 만든 구간은 16:9 무대에 비율을 지켜 줄여 넣는다', () => {
+		expect(inner(open({ deck: 720, scene: 800 }))).toBe('ph-fit | 1280px | 800px | translate(64px) scale(0.9) | hidden');
+	});
+
+	it('남는 여백은 장면이 칠한 불투명한 바탕색이고, 없으면 테마의 슬라이드 바탕색이다', () => {
+		const color = (html: string): string => themeRoot(open({ deck: 800, scene: 720, html })).style.background;
+		expect(color('<main style="background: rgb(1, 2, 3)"></main>')).toBe('rgb(1, 2, 3)');
+		expect(color('<main><section style="background: rgb(4, 5, 6)"></section></main>')).toBe('rgb(4, 5, 6)');
+		expect(color('<main style="background: rgba(1, 2, 3, 0.5)"></main>')).toBe('var(--color-slide-bg)');
+	});
+});
+
+describe('덱 전체 글자', () => {
+	const variable = (frame: StageFrame, name: string): string => themeRoot(frame).style.getPropertyValue(name);
+
+	it('배율은 테마의 글자 크기 단계에 곱하고, px 이 아닌 값은 calc 로 곱한다', () => {
+		const frame = open({ type: { scale: 1.1 } });
+		expect(variable(frame, '--font-size-base')).toBe('26.4px');
+		expect(variable(frame, '--font-size-5xl')).toBe('70.4px');
+		expect(variable(frame, '--font-size-xs')).toBe('calc((clamp(10px, 1em, 20px)) * 1.1)');
+		// 테마가 정의하지 않은 단계에는 값을 만들지 않는다
+		expect(variable(frame, '--font-size-7xl')).toBe('');
+		expect(variable(frame, '--font-sans')).toBe('');
+	});
+
+	it('제목과 본문의 글꼴·굵기를 테마의 변수에 건다. 본문 굵기는 글자에도 건다', () => {
+		const frame = open({ type: { title: { font: 'body', weight: 700 }, body: { font: 'title', weight: 300 } } });
+		expect(variable(frame, '--font-heading')).toBe('"paper__body", paper__body, sans-serif');
+		expect(variable(frame, '--font-weight-title')).toBe('700');
+		expect(variable(frame, '--font-sans')).toBe('"paper__title", paper__body, sans-serif');
+		expect(['--font-weight-body', '--font-weight-normal', 'font-weight'].map((name) => variable(frame, name))).toEqual(['300', '300', '300']);
+		expect(frame.missing()).toEqual([]);
+	});
+
+	it('제목과 본문의 역할을 서로 바꿔도 테마의 값을 쓴다', () => {
+		const frame = open({ type: { title: { font: 'sans' }, body: { font: 'heading' } } });
+		expect(variable(frame, '--font-heading')).toBe('paper__body, sans-serif');
+		expect(variable(frame, '--font-sans')).toBe('paper__title, serif');
+	});
+
+	it('테마에 없는 글꼴은 걸지 않고 알린다. 굵기는 건다', () => {
+		const frame = open({ type: { body: { font: 'nowhere', weight: 500 } } });
+		expect(variable(frame, '--font-sans')).toBe('');
+		expect(variable(frame, '--font-weight-body')).toBe('500');
+		expect(frame.missing()).toEqual([{ segment: null, item: null, font: 'nowhere' }]);
+	});
+
+	it('테마 없이 그린 무대에서는 가족을 찾지 못한 것이다', () => {
+		expect(open({ theme: null, type: { scale: 2, title: { font: 'title' } } }).missing()).toEqual([{ segment: null, item: null, font: 'title' }]);
+	});
+});
+
+describe('요소에 거는 값', () => {
+	it('글꼴·크기·굵기·정렬·자리·폭을 장면보다 앞서 건다. 장면의 스타일과 자식 순서는 그대로다', () => {
+		const html = '<main id="m"><h1 id="a" style="font-size: 10px; width: 5px">제목</h1><p id="b">본문</p></main>';
+		const frame = open({
+			html, props: { title: '제목' },
+			adjust: [{ at: '/title', font: 'body', size: 64, weight: 700, align: 'center', move: [12, -4], width: 480 }]
+		});
+		const style = css('a');
+		expect([style.fontFamily, style.fontSize, style.fontWeight, style.textAlign]).toEqual(['paper__body, paper__body, sans-serif', '64px', '700', 'center']);
+		expect([style.translate, style.width, style.maxWidth]).toEqual(['12px -4px', '480px', 'none']);
+		expect(at('a').getAttribute('style')).toBe('font-size: 10px; width: 5px');
+		expect([...at('m').children].map((child) => child.id)).toEqual(['a', 'b']);
+		expect(css('b').fontSize).not.toBe('64px');
+		expect(frame.missing()).toEqual([]);
+	});
+
+	it('글꼴의 역할은 테마의 변수를 따른다', () => {
+		open({ html: '<h1 id="a">제목</h1>', props: { title: '제목' }, adjust: [{ at: '/title', font: 'mono' }] });
+		expect(css('a').fontFamily).toBe('monospace');
+	});
+
+	it('칸 전체, 목록의 항목, 자식 차례 순으로 덮는다. 적은 차례와는 무관하다', () => {
+		open({
+			html: '<li id="a">가</li><li id="b">나</li>', props: { points: ['가', '나'] },
+			adjust: [
+				{ at: '2', tag: 'li', size: 50 },
+				{ at: '/points/1', text: '나', size: 40, weight: 700 },
+				{ at: '/points', size: 30, weight: 300, align: 'right' }
+			]
+		});
+		expect([css('a').fontSize, css('a').fontWeight, css('a').textAlign]).toEqual(['30px', '300', 'right']);
+		expect([css('b').fontSize, css('b').fontWeight, css('b').textAlign]).toEqual(['50px', '700', 'right']);
+	});
+
+	it('글을 직접 갖지 않은 묶음에 준 글자 값은 그 안의 글에 모두 건다', () => {
+		open({
+			html: '<main id="m"><p id="a">가 <b id="b">나</b></p><div id="c"><span id="d">다</span></div><img id="e"></main>',
+			adjust: [{ at: '1', tag: 'main', size: 40, align: 'center' }]
+		});
+		expect(['a', 'b', 'd'].map((id) => css(id).fontSize)).toEqual(['40px', '40px', '40px']);
+		expect(at('m').matches('[data-ph-value]') && at('c').matches('[data-ph-value]')).toBe(true);
+		expect(['m', 'c'].map((id) => css(id).textAlign)).toEqual(['center', 'center']);
+		expect(css('m').fontSize).not.toBe('40px');
+		expect(at('e').hasAttribute('data-ph-value')).toBe(false);
+	});
+
+	it('두 단의 비율과 좌우 바꾸기는 묶음과 그 첫 자식에 건다', () => {
+		open({ html: '<div id="g"><p id="l">왼쪽</p><p id="r">오른쪽</p></div>', adjust: [{ at: '1', tag: 'div', cols: [2, 1], swap: true }] });
+		expect(css('g').gridTemplateColumns).toBe('minmax(0px, 2fr) minmax(0px, 1fr)');
+		expect([css('l').order, css('r').order]).toEqual(['1', '0']);
+	});
+
+	it('문장 안의 조각을 옮기거나 폭을 주면 상자로 바꿔야 값이 듣는다. 그림과 상자는 그대로 둔다', () => {
+		open({
+			html: '<p><span id="s">조각</span></p><img id="i"><div id="d">상자</div>',
+			adjust: [{ at: '1/1', tag: 'span', move: [1, 2] }, { at: '2', tag: 'img', width: 40 }, { at: '3', tag: 'div', width: 40 }]
+		});
+		expect(['s', 'i', 'd'].map((id) => css(id).display)).toEqual(['inline-block', 'inline', 'block']);
+	});
+
+	it('가로로 늘어선 묶음의 자식은 늘거나 줄지 않게 해야 폭이 듣는다', () => {
+		open({
+			html: '<div style="display: flex"><p id="a" style="flex: 1">가</p></div><div style="display: flex; flex-direction: column"><p id="b" style="flex: 1">나</p></div>',
+			adjust: [{ at: '1/1', tag: 'p', width: 300 }, { at: '2/1', tag: 'p', width: 300 }]
+		});
+		expect([css('a').flexGrow, css('b').flexGrow]).toEqual(['0', '1']);
+	});
+});
+
+describe('다시 찾기', () => {
+	const props = { titles: ['하나', '둘'] };
+	const adjust = [{ at: '/titles', size: 60 }];
+
+	it('진행도를 바꾸며 새로 생긴 요소에도 바로 건다. 걸리지 않게 된 요소에서는 표시를 뗀다', () => {
+		const frame = open({ html: '<h1 id="a">하나</h1>', props, adjust });
+		const first = at('a');
+		frame.target.innerHTML = '<h1 id="b">둘</h1>';
+		frame.sync();
+		expect(css('b').fontSize).toBe('60px');
+		at('b').textContent = '다른 글';
+		frame.target.append(first);
+		frame.sync();
+		expect(at('b').hasAttribute('data-ph-value')).toBe(false);
+		expect(css('a').fontSize).toBe('60px');
+	});
+
+	it('장면이 나중에 스스로 바꾼 것은 감시가 알려 다시 걸고, 걸지 못한 값이 달라졌으면 알린다', async () => {
+		const changed = vi.fn();
+		const frame = open({ html: '<h1 id="a">하나</h1>', props, adjust, changed });
+		expect(frame.missing()).toEqual([]);
+		at('a').textContent = '';
+		await Promise.resolve();
+		expect(frame.missing()).toEqual([{ segment: 3, item: 0, font: null }]);
+		at('a').append('둘');
+		await Promise.resolve();
+		expect(css('a').fontSize).toBe('60px');
+		expect(changed).toHaveBeenCalledTimes(2);
+		at('a').dataset.other = 'x';
+		at('a').style.opacity = '0.5';
+		await Promise.resolve();
+		expect(changed).toHaveBeenCalledTimes(2);
+	});
+
+	it('화면의 요소와 글이 그대로면 다시 읽지 않는다', () => {
+		const frame = open({ html: '<h1 id="a">하나</h1>', props, adjust });
+		const read = vi.spyOn(Node.prototype, 'childNodes', 'get');
+		at('a').style.opacity = '0.5';
+		frame.sync();
+		expect(read).not.toHaveBeenCalled();
+		at('a').textContent = '둘';
+		frame.sync();
+		expect(read).toHaveBeenCalled();
+	});
+
+	it('찾지 못한 값과 테마에 없는 글꼴을 항목의 번호로 알린다', () => {
+		const frame = open({
+			html: '<h1 id="a">하나</h1>', props,
+			adjust: [{ at: '/titles/0', font: 'nowhere', size: 40 }, { at: '/titles/1', size: 60 }, { at: '1', tag: 'p', size: 60 }]
+		});
+		expect(css('a').fontSize).toBe('40px');
+		expect(frame.missing()).toEqual([
+			{ segment: 3, item: 0, font: 'nowhere' }, { segment: 3, item: 1, font: null }, { segment: 3, item: 2, font: null }
+		]);
+	});
+
+	it('같은 문서에 선 두 틀의 값이 섞이지 않는다', () => {
+		open({ html: '<h1 id="a">하나</h1>', props, adjust });
+		open({ html: '<h1 id="b">하나</h1>', props, adjust: [{ at: '/titles', size: 30 }] });
+		expect([css('a').fontSize, css('b').fontSize]).toEqual(['60px', '30px']);
+	});
+});
+
+describe('준비', () => {
+	it('덧씌운 값이 부른 글꼴을 다 읽을 때까지 기다리고, 읽지 못해도 끝난다', async () => {
+		const loading = Promise.withResolvers<void>();
+		const other = Promise.withResolvers<void>();
+		const face = (family: string, promise: Promise<void>) => ({ family, status: 'loading', loaded: promise });
+		Object.defineProperty(document, 'fonts', {
+			configurable: true,
+			value: { forEach: (each: (face: unknown) => void) => { each(face('paper__body', loading.promise)); each(face('other__body', other.promise)); } }
+		});
+		const frame = open({ html: '<h1>하나</h1>', props: { title: '하나' }, adjust: [{ at: '/title', font: 'body' }] });
+		const done = vi.fn();
+		void frame.settled().then(done);
+		await new Promise((resolve) => setTimeout(resolve));
+		expect(done).not.toHaveBeenCalled();
+		loading.reject(new Error('글꼴을 받지 못했다'));
+		await new Promise((resolve) => setTimeout(resolve));
+		expect(done).toHaveBeenCalled();
+	});
+});

@@ -3,7 +3,7 @@ import { Phase, type Mode, type Progress, type SceneTime } from './scene-input.v
 import type { DeckPlan, StopPlan } from './deck.model.ts';
 import { StageInput } from './load.model.ts';
 import { Hidden, MorphEnter, SegmentDraw, Transition, Visible, type Frame, type SegmentPlan, type Shown, type TransitionLook } from './segment.model.ts';
-import { continueSource, transitionLook } from './transition.decide.ts';
+import { continueSource, fitMismatch, sceneCanvas, transitionLook } from './transition.decide.ts';
 
 // 한 프레임에서 띄울 구간 셋(설계 6.4절)과 구간마다의 phase·입력, 그리고 구간마다 어떻게 보일지를 정한다.
 
@@ -16,9 +16,9 @@ const firstStop = (plan: DeckPlan, segment: SegmentPlan): StopPlan | null => sto
 /** 구간의 마지막 정지 자리. 정지 자리가 없는 구간이면 null 이다 */
 const lastStop = (plan: DeckPlan, segment: SegmentPlan): StopPlan | null => stopsOf(plan, segment).at(-1) ?? null;
 
-/** 구간의 입력. 장면이 받는 캔버스는 여기서만 정한다: 만든 모양을 그대로 두는 구간이면 만든 비율, 아니면 덱의 비율이다 */
+/** 구간의 입력. 장면이 받는 캔버스는 여기서만 정한다 */
 const inputOf = (plan: DeckPlan, segment: SegmentPlan, progress: Progress, time: SceneTime, phase: Phase, mode: Mode): StageInput =>
-	new StageInput(progress, time, segment.props, phase, mode, segment.seed, segment.kept ?? plan.canvas);
+	new StageInput(progress, time, segment.props, phase, mode, segment.seed, sceneCanvas(plan, segment));
 
 /**
  * 프레임 하나에서 띄울 구간과 그 입력, 모습. 프레임의 정지 자리가 속한 구간(지금 구간)과 그 앞뒤 구간, 전환 중이면 나가는 구간까지를 덱
@@ -27,10 +27,10 @@ const inputOf = (plan: DeckPlan, segment: SegmentPlan, progress: Progress, time:
  *   구간이라 idle 이다.
  * - 지금 구간의 진행도는 진행도 포트로 얻은 progress, 시각은 프레임의 time 이다. 지금 구간보다 앞의 구간은 그 구간의 마지막 정지
  *   자리의, 뒤의 구간은 첫 정지 자리(도착 화면)의 기준 화면(그 자리의 진행도와 기준 시각)이다. 정지 자리가 없는 구간은 띄우지 않는다.
- *   모핑 후보가 있으면 전환 내내 두 기준 화면을 고정한다. 그 밖의 전환은 그리는 쪽이 나가는 구간의 시각을 leavingInput 으로 맞춘다.
+ *   모핑 후보가 있고 두 구간을 화면에 맞춘 방식이 같으면 전환 내내 두 기준 화면을 고정한다. 그 밖의 전환은 그리는 쪽이 나가는 구간의 시각을 leavingInput 으로 맞춘다.
  * - 모습: 전환이 없으면 지금 구간만 다 보인다. 전환 중이면 나가는 구간과 들어오는 구간을 겹쳐 놓는다. 겹치는 모양은 들어오는 구간의
  *   전환이 정하고(transition.decide.ts), 그 t 는 프레임의 전환 t 를 들어오는 구간의 이징으로 굽힌(bend) 값이다. 이어 가기의 원본은
- *   덱을 편 쪽이 짝지은 구간과 씨앗을 견주어 가린다. 미리 띄운 구간은 숨긴다. bend 는 전환 중인 프레임에서만, 한 번 부른다.
+ *   덱을 편 쪽이 짝지은 구간과 씨앗과 화면에 맞춘 방식을 견주어 가린다. 미리 띄운 구간은 숨긴다. bend 는 전환 중인 프레임에서만, 한 번 부른다.
  * - mode 는 그 문서가 그리는 화면이다: 허브 화면에 넣은 플레이어(embed)는 편집 화면(edit), 발표 주소는 present, 캡처 화면은 capture.
  *   모든 구간이 같은 mode 를 받는다.
  * - 쪽 틀: 구간마다 입력을 얻은 정지 자리의 쪽 틀이다(지금 구간은 프레임의 정지 자리, 앞뒤 구간은 기준 화면의 정지 자리). 구간에
@@ -53,7 +53,8 @@ export function frameSegments(plan: DeckPlan, frame: Frame, progress: Progress, 
 			const phase = leaving === null ? Phase.active() : Phase.entering();
 			const shown: Shown = look === null ? new Visible() : look.entering;
 			const { enter } = segment.entrance;
-			const reference = look !== null && enter instanceof MorphEnter && enter.candidates.length > 0 ? firstStop(plan, segment) : null;
+			const morphs = look !== null && leaving !== null && enter instanceof MorphEnter && enter.candidates.length > 0 && fitMismatch(plan, leaving, segment) === null;
+			const reference = morphs ? firstStop(plan, segment) : null;
 			const input = inputOf(plan, segment, reference?.progress ?? progress, reference?.time ?? frame.time, phase, mode);
 			draws.push(new SegmentDraw(segment, input, shown, reference?.pageFrame ?? stop.pageFrame));
 			continue;

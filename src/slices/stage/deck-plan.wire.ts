@@ -304,7 +304,7 @@ const readChoice = (raw: unknown): FontChoice | InvalidValue => {
 };
 
 /** 덱 전체 글자를 읽는다. 적지 않은 덱이면 null 이다 */
-function readDeckType(raw: unknown): DeckType | null | InvalidValue {
+export function readDeckType(raw: unknown): DeckType | null | InvalidValue {
 	if (raw === undefined) return null;
 	if (!isRecordWith(raw, ['scale', 'title', 'body'])) return new InvalidValue();
 	const { read, wrong } = reader(raw);
