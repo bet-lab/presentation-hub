@@ -1,5 +1,7 @@
-import { describe, expect, it } from 'vitest';
-import { reachesEdge } from './picture-edge.client.ts';
+import { describe, expect, it, vi } from 'vitest';
+import type { EditorView } from './editor.client.ts';
+import { formatDeck, type DeckJson, type SegmentJson } from './format.wire.ts';
+import { edgeSegments, reachesEdge } from './picture-edge.client.ts';
 
 type Rgb = readonly [number, number, number];
 type Box = readonly [x: number, y: number, w: number, h: number];
@@ -32,5 +34,104 @@ describe('위나 아래 끝까지 찬 그림', () => {
 		['끝에 닿은 선이 폭의 3%를 넘는다', picture(WHITE, [[[100, 0, 10, 90], BLUE]]), true]
 	])('%s', (_, image, expected) => {
 		expect(reachesEdge(image)).toBe(expected);
+	});
+});
+
+const generation = 'a'.repeat(16);
+const tag = '"' + 'c'.repeat(64) + '"';
+const segment = (id: string, beats: number[] = [], more: Partial<SegmentJson> = {}): SegmentJson =>
+	({ id, scene: 'text', sceneVersion: 1, seed: 1, props: { title: id }, beats: beats.map((at) => ({ at })), ...more });
+
+function open(segments: SegmentJson[], h: 720 | 800 = 720): EditorView {
+	const deck: DeckJson = { v: 1, id: 'demo', title: '덱', canvas: { w: 1280, h }, theme: 'default', segments };
+	return {
+		deck, segment: null, target: null, warnings: [], preview: null, writable: true, savedTag: tag, revision: 1, library: 0, previews: {},
+		generation: { id: generation, player: '', scenes: {}, themes: {}, sceneMetas: { scenes: [{
+			id: 'text', name: '제목', kind: 'slide', version: 1, fields: { title: { kind: 'text', label: '제목', description: null } },
+			anchors: [], beats: [], beatDur: 500, continuable: false, variantOf: null
+		}] } }
+	};
+}
+
+type Image = ReturnType<typeof picture>;
+/** 정지 자리마다 줄 그림. 없는 자리는 실패한 그림이다 */
+function server(view: EditorView, images: (Image | null | Promise<Image>)[]) {
+	const asked: number[] = [];
+	const request = vi.fn<typeof fetch>(async (input, init) => {
+		const url = String(input);
+		if (url.includes('/stops?')) return Response.json({ generation, input: 'b'.repeat(64), stops: images.length });
+		if (!url.includes('/thumbnails/')) return new Response(formatDeck(view.deck), { headers: { etag: tag } });
+		const stop = Number(/thumbnails\/(\d+)/.exec(url)?.[1]);
+		asked.push(stop);
+		const gone = new Promise<never>((_, reject) => {
+			init?.signal?.addEventListener('abort', () => { reject(new DOMException('', 'AbortError')); });
+		});
+		const image = await Promise.race([Promise.resolve(images[stop]), gone]);
+		return image ? new Response(String(stop)) : new Response('', { status: 503 });
+	});
+	const read = async (blob: Blob) => {
+		const image = await images[Number(await blob.text())];
+		if (!image) throw new Error('그림이 없다');
+		return image;
+	};
+	return { asked, tools: { request, read } };
+}
+const plain = () => picture(WHITE);
+const filled = () => picture(WHITE, [[[200, 0, 120, 100], BLUE]]);
+
+describe('끝까지 찬 구간 찾기', () => {
+	it('고른 구간의 멈춤점을 모두 읽고 하나라도 끝에 닿은 구간을 낸다', async () => {
+		const view = open([segment('a'), segment('b', [0.5, 1]), segment('c'), segment('gone', [], { scene: 'gone' })]);
+		const { tools, asked } = server(view, [plain(), plain(), filled(), plain(), filled(), null]);
+		const progress = vi.fn();
+		const found = await edgeSegments(view, { ids: ['a', 'b', 'gone'], signal: new AbortController().signal, progress }, tools);
+		// 장면이 없는 구간은 그림이 없으니 읽지 않는다
+		expect(found).toEqual({ complete: true, ids: ['b'] });
+		expect(asked).toEqual([0, 1, 2, 3]);
+		expect(progress.mock.calls).toEqual([[0, 4], [1, 4], [2, 4], [3, 4], [4, 4]]);
+	});
+
+	it('그림 하나를 읽지 못하면 나머지를 그만 읽고 다 읽지 못했다고 알린다', async () => {
+		const view = open([segment('a', [0.2, 0.4, 0.6, 0.8]), segment('b')]);
+		const { tools, asked } = server(view, [filled(), null, plain(), plain(), plain(), plain()]);
+		const found = await edgeSegments(view, { ids: ['a', 'b'], signal: new AbortController().signal, progress: vi.fn() }, tools);
+		expect(found.complete).toBe(false);
+		expect(asked.length).toBeLessThan(6);
+	});
+
+	it('저장한 파일이 화면의 덱과 다르면 그림을 읽지 않는다', async () => {
+		const view = open([segment('a')]);
+		const { tools, asked } = server(open([segment('b')]), [plain()]);
+		expect(await edgeSegments(view, { ids: ['a'], signal: new AbortController().signal, progress: vi.fn() }, tools))
+			.toEqual({ complete: false, ids: [] });
+		expect(asked).toEqual([]);
+	});
+
+	it('거두면 받던 요청을 끊고 두 장보다 많이 한꺼번에 청하지 않는다', async () => {
+		const view = open([segment('a', [0.2, 0.4, 0.6])]);
+		const { tools, asked } = server(view, Array.from({ length: 4 }, () => new Promise<Image>(() => undefined)));
+		const controller = new AbortController();
+		const search = edgeSegments(view, { ids: ['a'], signal: controller.signal, progress: vi.fn() }, tools);
+		await vi.waitFor(() => { expect(asked).toEqual([0, 1]); });
+		controller.abort();
+		expect(await search).toEqual({ complete: false, ids: [] });
+		expect(asked).toEqual([0, 1]);
+	});
+
+	describe('모양 그대로 가운데에 놓은 구간은 장면의 자리만 본다', () => {
+		const made = { canvas: { w: 1280, h: 720 } } as const;
+		// 320×200 그림에서 장면은 위에서 10줄 내려온 180줄이다
+		const footer: [Box, Rgb][] = [[[20, 187, 4, 6], DARK], [[26, 189, 4, 6], DARK], [[32, 187, 4, 6], DARK], [[300, 188, 4, 5], DARK]];
+		it.each([
+			['여백만 있으면 닿지 않는다', [], []],
+			['장면의 끝까지 찼으면 닿는다', [[[200, 10, 120, 80], BLUE]], ['a']],
+			['여백에 걸친 쪽 번호와 출처 줄은 보지 않는다', footer, []],
+			['출처 줄이 걸쳐도 그 옆이 찼으면 닿는다', [[[200, 100, 60, 90], BLUE], ...footer], ['a']]
+		] satisfies [string, [Box, Rgb][], string[]][])('%s', async (_, boxes, ids) => {
+			const view = open([segment('a', [], made)], 800);
+			const { tools } = server(view, [picture(WHITE, boxes, 200)]);
+			expect(await edgeSegments(view, { ids: ['a'], signal: new AbortController().signal, progress: vi.fn() }, tools))
+				.toEqual({ complete: true, ids });
+		});
 	});
 });
