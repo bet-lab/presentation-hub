@@ -49,6 +49,20 @@ const WAITS = {
 `
 };
 
+/** 판 1로 적은 구간의 값을 옮기다가 던지는 장면 */
+const BAD_MIGRATE = {
+	'scene.ts': `import { defineScene } from '@presentation-hub/scene-kit';\n\nexport default defineScene({\n\tid: 'bad-migrate', version: 2, name: '옮기지 못하는 장면', kind: 'slide', props: {},\n\tmigrate: () => { throw new Error('옛 값을 읽을 수 없다'); }\n});\n`,
+	'preview.json': '{}\n',
+	'Scene.svelte': `<script lang="ts">
+	import type { SceneInput } from '@presentation-hub/scene-kit';
+
+	let { canvas }: SceneInput = $props();
+</script>
+
+<div style:width="{canvas.width}px" style:height="{canvas.height}px"></div>
+`
+};
+
 const text = (value: string, over: object = {}) =>
 	({ kind: 'text', x: 80, y: 80, width: 600, height: 120, rotation: 0, appear: 0, text: value, font: '--font-sans', color: '--color-text-primary', ...over });
 const segment = (id: string, scene: string, props: object, over: object = {}) => ({ id, scene, sceneVersion: 1, seed: 1, props, beats: [], ...over });
@@ -65,7 +79,7 @@ const places = (report: DeckCheckJson) => report.issues.map(({ level, rule, segm
 test.beforeAll(async ({ browserName }, info) => {
 	test.skip(info.project.name !== 'chrome', `덱 검사는 Chrome으로 그린다(${browserName} 프로젝트에서는 돌리지 않는다)`);
 	content = await copyExampleContent();
-	for (const [id, files] of [['stuck-half', STUCK], ['waits-outside', WAITS]] as const) {
+	for (const [id, files] of [['stuck-half', STUCK], ['waits-outside', WAITS], ['bad-migrate', BAD_MIGRATE]] as const) {
 		const scene = join(content.root, 'scenes', id);
 		await mkdir(scene, { recursive: true });
 		for (const [name, source] of Object.entries(files)) await writeFile(join(scene, name), source);
@@ -121,6 +135,24 @@ test('준비하지 못한 멈춤점만 오류로 적고 그 뒤와 이웃 구간
 		['warning', 'overflow', 3, 1, '/props/boxes/0/text']
 	]);
 	expect(report).toMatchObject({ stops: 5, drawn: 4 });
+	expect(code).toBe(1);
+});
+
+test('장면 대신 안내 상자가 그려지는 구간은 오류로 적고 이웃 구간은 그려 본다', async () => {
+	const spill = segment('after', 'free-layout', { boxes: [text('밖으로 나간 글', { x: 1200 })] });
+	await put(content!.root, 'older', [
+		segment('before', 'free-layout', { boxes: [text('밖으로 나간 글', { x: 1200 })] }),
+		segment('old', 'bad-migrate', {}, { beats: [{ at: 1 }] }),
+		spill
+	]);
+	const { code, report } = await check('older');
+	expect(places(report), JSON.stringify(report.issues)).toEqual([
+		['warning', 'overflow', 1, 1, '/props/boxes/0/text'],
+		['error', 'scene-not-migrated', 2, null, '/props'],
+		['warning', 'overflow', 3, 1, '/props/boxes/0/text']
+	]);
+	expect(report.issues[1]?.message).toBe('장면 bad-migrate 를 그리지 못했습니다. 옮기는 함수(migrate)가 던졌다: 옛 값을 읽을 수 없다');
+	expect(report).toMatchObject({ stops: 4, drawn: 2 });
 	expect(code).toBe(1);
 });
 

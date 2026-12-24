@@ -7,7 +7,7 @@ type SegmentJson = { id: string; scene: string; props: Table; beats: unknown[]; 
 export type MissingValueJson = { segment: number | null; item: number | null; font: string | null };
 /** 그려 본 자리 하나의 결과. at 은 덱 전체에서 0부터 센 자리다 */
 export type DrawnStopJson = { at: number } & (
-	{ ok: true; findings: string[]; missing: MissingValueJson[] } | { ok: false; message: string }
+	{ ok: true; findings: string[]; missing: MissingValueJson[]; unmigrated?: string } | { ok: false; message: string }
 );
 
 const isTable = (value: unknown): value is Table => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -77,6 +77,24 @@ function writtenAt(segment: SegmentJson | undefined, finding: string): string | 
 }
 
 /**
+ * 그려 본 수와 그려 보지 못한 자리의 줄. documents 는 그리려던 문서마다의 자리다. 안내 상자로 그린 자리는 까닭을 따로 적으므로
+ * 어느 쪽에도 세지 않는다
+ */
+export function stopTally(
+	stops: readonly { segment: number }[], documents: readonly (readonly number[])[], drawn: readonly DrawnStopJson[]
+): { drawn: number; findings: DeckFindingJson[] } {
+	const findings: DeckFindingJson[] = [];
+	const left = documents.reduce((sum, indices) => sum + indices.length, 0) - drawn.length;
+	if (left > 0) {
+		findings.push({
+			level: 'error', rule: 'stops-not-drawn', segment: null, stop: null, path: null,
+			message: `멈춤점 ${left}개를 그려 보지 못했습니다. 잇달아 준비하지 못한 멈춤점을 먼저 고치고 다시 검사하세요.`
+		});
+	}
+	return { drawn: drawn.filter((stop) => stop.ok && stop.unmigrated === undefined).length, findings };
+}
+
+/**
  * 그려 본 자리에서 찾은 것을 구간과 그 구간의 멈춤점으로 옮긴다. stops 는 자리마다의 구간 번호이고, known 은 덱을 읽을 때 이미 알린
  * 항목의 경로다. 덧씌운 값은 구간의 멈춤점을 모두 그렸는데 어디에서도 걸리지 않았을 때만 잃은 것으로 본다
  */
@@ -87,11 +105,16 @@ export function drawnFindings(
 	const found: DeckFindingJson[] = [];
 	const lost = new Map<string, number>();
 	const fonts = new Set<string>();
+	const boxes = new Map<number, string>();
 	for (const stop of drawn) {
 		const segment = stops[stop.at]?.segment ?? 0;
 		const place = { segment, stop: stop.at - stops.findIndex((other) => other.segment === segment) };
 		if (!stop.ok) {
 			found.push({ level: 'error', rule: 'stop-not-ready', message: `이 멈춤점을 준비하지 못했습니다. ${stop.message}`, path: null, ...place });
+			continue;
+		}
+		if (stop.unmigrated !== undefined) {
+			boxes.set(segment, stop.unmigrated);
 			continue;
 		}
 		for (const message of stop.findings) {
@@ -104,6 +127,9 @@ export function drawnFindings(
 			if (font !== null) fonts.add(JSON.stringify([item === null ? null : segment, item, font]));
 			else if (item !== null) lost.set(`${segment} ${item}`, (lost.get(`${segment} ${item}`) ?? 0) + 1);
 		}
+	}
+	for (const [segment, message] of boxes) {
+		found.push({ level: 'error', rule: 'scene-not-migrated', message, segment, stop: null, path: '/props' });
 	}
 	for (const [key, times] of lost) {
 		const [segment = 0, item = 0] = key.split(' ').map(Number);

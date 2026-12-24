@@ -7,7 +7,7 @@ import { buildGeneration } from './builder.server.ts';
 import { isInstalled } from './content-package.server.ts';
 import { findContent } from './content-target.server.ts';
 import {
-	drawnFindings, mediaPath, onlySegment, segmentsOf, type DrawnStopJson, type ExpandDeckForCheck
+	drawnFindings, mediaPath, onlySegment, segmentsOf, stopTally, type DrawnStopJson, type ExpandDeckForCheck
 } from './deck-check-stops.server.ts';
 import { deckCheckJson, deckCheckText, placeOf, type DeckFindingJson } from './deck-check.wire.ts';
 import {
@@ -210,14 +210,9 @@ async function checkOpened(
 		generationDir: built.dir, generationId: built.manifest.id, canvas, stops: plan.stops.length, documents, ...roots
 	});
 	findings.push(...drawnFindings(deck, plan.stops, drawn, new Set(warnings.map(({ path }) => path))));
-	const left = documents.reduce((sum, { indices }) => sum + indices.length, 0) - drawn.length;
-	if (left > 0) {
-		findings.push({
-			level: 'error', rule: 'stops-not-drawn', segment: null, stop: null, path: null,
-			message: `멈춤점 ${left}개를 그려 보지 못했습니다. 잇달아 준비하지 못한 멈춤점을 먼저 고치고 다시 검사하세요.`
-		});
-	}
-	return { ...checked, drawn: drawn.filter(({ ok }) => ok).length };
+	const tally = stopTally(plan.stops, documents.map(({ indices }) => indices), drawn);
+	findings.push(...tally.findings);
+	return { ...checked, drawn: tally.drawn };
 }
 
 const writtenStops = (segments: ReturnType<typeof segmentsOf>): number =>

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { drawnFindings, stopTally, type DrawnStopJson } from './deck-check-stops.server.ts';
 import { deckCheckJson, deckCheckText, deckIssueLines, type DeckFindingJson } from './deck-check.wire.ts';
 
 const SEGMENTS = [
@@ -74,6 +75,23 @@ describe('덱 검사의 보고', () => {
 
 	it('그려 보지 않은 멈춤점이 있으면 첫 줄에 그려 본 수를 적는다', () => {
 		expect(deckCheckText(report([], { drawn: 0 }))).toEqual(['덱 talk · 구간 2개 · 멈춤점 4개 · 그려 본 멈춤점 0개', '오류 0개 · 경고 0개']);
+	});
+});
+
+describe('안내 상자로 그려진 구간', () => {
+	const box = '장면 bad-migrate 를 그리지 못했습니다. 옮기는 함수(migrate)가 던졌다: 깨졌다';
+	const stops = [{ segment: 0 }, { segment: 1 }, { segment: 1 }, { segment: 2 }];
+	const ok = (at: number): DrawnStopJson => ({ at, ok: true, findings: [], missing: [] });
+	const drawn = [ok(0), { ...ok(1), unmigrated: box }, { ...ok(2), unmigrated: box }, ok(3)];
+
+	it('구간마다 오류 한 줄로 적는다', () => {
+		expect(drawnFindings({ segments: [{}, {}, {}] }, stops, drawn, new Set())).toEqual([
+			{ level: 'error', rule: 'scene-not-migrated', message: box, segment: 1, stop: null, path: '/props' }
+		]);
+	});
+
+	it('그려 본 수에 넣지 않고, 그려 보지 못했다는 줄도 덧붙이지 않는다', () => {
+		expect(stopTally(stops, [[0], [1, 2], [3]], drawn)).toEqual({ drawn: 2, findings: [] });
 	});
 });
 
