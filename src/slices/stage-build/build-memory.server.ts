@@ -17,10 +17,11 @@ export type BuildMemory = Map<string, RememberedAnswer>;
 const LIMIT = 8;
 
 /**
- * 빌더와 타입 검사, 그려 보는 검사가 열지 않는 파일. 저장이 늘 바꾸는 폴더만 넣고, 쓰임을 모르는 파일은 읽는 것으로 친다. 빌더는
- * 장면·테마·꾸러미 선언만 연다(captureSources). 매체의 원본은 장면의 미리보기가 쓸 수 있다.
+ * 빌더와 타입 검사, 그려 보는 검사가 열지 않는 파일. 저장이 늘 바꾸는 것만 넣고, 쓰임을 모르는 파일은 읽는 것으로 친다. 빌더는
+ * 장면·테마·꾸러미 선언만 연다(captureSources). 테마 폴더에서도 출처와 판정을 적은 theme.json은 열지 않는다(TrackedPath). 매체의
+ * 원본은 장면의 미리보기가 쓸 수 있다.
  */
-const UNREAD = /^(?:decks|library|media(?!\/objects\/)|write-tests)\//;
+const UNREAD = /^(?:(?:decks|library|media(?!\/objects\/)|write-tests)\/|themes\/[^/]+\/theme\.json$)/;
 const HUB_FILES = ['build/builder.js', 'package.json', 'pnpm-lock.yaml', 'tsconfig.json', 'node_modules/.modules.yaml'];
 
 /**
