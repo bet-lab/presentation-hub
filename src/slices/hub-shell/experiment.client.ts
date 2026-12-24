@@ -27,11 +27,14 @@ export async function loadExperiment(url: string, name: string | null, signal: A
 	return { error: unreadable };
 }
 
+// 실험을 만들거나 반영하는 요청은 앞선 저장과 검사를 기다린다. CLI와 같은 시간을 기다린다.
+const COMMAND_TIMEOUT_MS = 30 * 60_000;
+
 /** 응답이 끊겨도 같은 명령을 되풀이하지 않는다. */
 export async function changeExperiment(url: string, command: ExperimentCommand, tag: string) {
 	try {
 		const response = await fetch(url, {
-			...options, method: 'POST', signal: AbortSignal.timeout(300_000),
+			...options, method: 'POST', signal: AbortSignal.timeout(COMMAND_TIMEOUT_MS),
 			headers: { 'content-type': 'application/json', ...(command.action === 'create' ? { 'if-none-match': '*' } : { 'if-match': tag }) },
 			body: JSON.stringify(command)
 		});

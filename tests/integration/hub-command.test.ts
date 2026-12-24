@@ -206,7 +206,10 @@ it('연결 단절, 5xx, 비정상 응답, 리디렉션 뒤 POST를 반복하지 
 		(_, response) => { response.destroy(); },
 		(_, response) => json(response, 500, { state: 'unknown', code: 'recovery-needed', message: '복구가 필요합니다.' }),
 		(_, response) => json(response, 200, { state: 'landed' }),
-		(_, response) => { response.writeHead(307, { location: '/unexpected' }).end(); }
+		(_, response) => { response.writeHead(307, { location: '/unexpected' }).end(); },
+		(_, response) => {
+			response.writeHead(302, { location: '/unexpected', 'content-type': 'application/json' }).end(JSON.stringify({ state: 'landed', head: HEAD }));
+		}
 	];
 	for (const reply of replies) {
 		const api = await server((seen, response) => (seen.path === VERSION ? accept : reply)(seen, response));
@@ -214,6 +217,8 @@ it('연결 단절, 5xx, 비정상 응답, 리디렉션 뒤 POST를 반복하지 
 			const result = await cli(['land', 'study/charts'], fixture.dir, { HUB_SERVER: api.url });
 			expect(result.code).toBe(1);
 			expect(result.stderr).toContain('라이브 HEAD와 허브의 쓰기 복구 상태를 확인');
+			// 돌려보낸 답은 성공처럼 보이는 본문도 읽지 않는다
+			expect(result.stderr).not.toContain('HTTP 30');
 			expect(api.calls.map(({ method, path }) => [method, path])).toEqual([['GET', VERSION], ['POST', LAND]]);
 		} finally {
 			await api.close();
@@ -221,23 +226,78 @@ it('연결 단절, 5xx, 비정상 응답, 리디렉션 뒤 POST를 반복하지 
 	}
 });
 
-it('반영 응답의 5분 시한이 지나면 한 번만 보내고 미확정 상태와 재개 방법을 알린다', async () => {
+/** AbortSignal.timeout이 받은 시한을 적고, 명령을 기다리는 30분만 곧 끝나게 줄인다. */
+async function shortDeadline() {
 	const hook = join(fixture.dir, 'deadline.mjs');
 	await writeFile(hook, `
 		const timeout = AbortSignal.timeout.bind(AbortSignal);
-		AbortSignal.timeout = (ms) => timeout(ms === 300_000 ? 100 : ms);
+		AbortSignal.timeout = (ms) => timeout(ms === 1_800_000 ? 100 : ms);
 	`);
+	return '--import=' + pathToFileURL(hook).href;
+}
+
+it('반영 응답의 30분 시한이 지나면 한 번만 보내고 미확정 상태와 재개 방법을 알린다', async () => {
+	const NODE_OPTIONS = await shortDeadline();
 	const api = await server((seen, response) => {
 		if (seen.path === VERSION) accept(seen, response);
-		else setTimeout(() => accept(seen, response), 600);
 	});
 	try {
-		const result = await cli(['land', 'study/charts'], fixture.dir, { HUB_SERVER: api.url, NODE_OPTIONS: '--import=' + pathToFileURL(hook).href });
+		const result = await cli(['land', 'study/charts'], fixture.dir, { HUB_SERVER: api.url, NODE_OPTIONS });
 		expect(result.code).toBe(1);
-		expect(result.stderr).toContain('5분');
+		expect(result.stderr).toContain('30분');
+		expect(result.stderr).toContain('아직 처리 중');
 		expect(result.stderr).toContain('같은 hub land');
 		expect(result.stderr).toContain('서버를 다시 시작');
 		expect(api.calls.map(({ path }) => path)).toEqual([VERSION, LAND]);
+	} finally {
+		await api.close();
+	}
+});
+
+it('검사와 목록·촬영도 30분까지 기다리고, 지나면 서버가 아직 처리 중일 수 있다는 것과 확인할 명령을 알린다', async () => {
+	const NODE_OPTIONS = await shortDeadline();
+	const trial = join(fixture.dir, 'trial');
+	await git(live, 'worktree', 'add', '-b', 'trial', trial);
+	const api = await server((seen, response) => {
+		if (seen.path === VERSION) accept(seen, response);
+	});
+	try {
+		for (const args of [['check'], ['scenes'], ['themes'], ['shot', 'book']]) {
+			api.calls.length = 0;
+			const result = await cli(args, trial, { HUB_SERVER: api.url, NODE_OPTIONS });
+			expect(result.code).toBe(1);
+			expect(result.stderr).toContain('30분');
+			expect(result.stderr).toContain('아직 처리 중');
+			expect(result.stderr).toContain('hub status');
+			expect(api.calls.map(({ method }) => method)).toEqual(['GET', 'POST']);
+		}
+	} finally {
+		await api.close();
+	}
+});
+
+it('fetch가 응답 머리말을 기다리는 시한보다 오래 걸려도 명령의 답을 받는다', async () => {
+	// 실제 시한은 5분이다. 명령을 보낼 때 그 시한만 0.1초로 줄인다
+	const hook = join(fixture.dir, 'headers.mjs');
+	await writeFile(hook, `
+		const send = globalThis.fetch;
+		await send('data:,');
+		const at = Symbol.for('undici.globalDispatcher.2');
+		const Agent = globalThis[at].constructor;
+		globalThis.fetch = (url, options) => {
+			if (options?.method === 'POST') globalThis[at] = new Agent({ headersTimeout: 100 });
+			return send(url, options);
+		};
+	`);
+	const api = await server((seen, response) => {
+		if (seen.path === VERSION) accept(seen, response);
+		else setTimeout(() => accept(seen, response), 2_500);
+	});
+	try {
+		const result = await cli(['land', 'study/charts'], fixture.dir, {
+			HUB_SERVER: api.url, NODE_OPTIONS: '--import=' + pathToFileURL(hook).href
+		});
+		expect(result).toEqual({ code: 0, stdout: expect.stringContaining(HEAD), stderr: '' });
 	} finally {
 		await api.close();
 	}
