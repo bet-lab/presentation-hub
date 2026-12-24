@@ -42,7 +42,7 @@ Keep this configuration, and keep type-only imports inside `scenes/` as well. A 
 
 ## Lay out the files
 
-Inside `scenes/<id>/` put `scene.ts`, exactly one of `Scene.svelte` and `mount.ts`, and optionally `preview.json` containing the props object itself. Avoid device paths. The hub ignores incomplete or invalidly named folders during discovery. Put shared code in `scenes/_shared/`. Reserve `title`, `section`, `two-column`, `big-number`, `chart`, `full-image`, `pan-board`, `placeholder` and `free-layout` for the built-ins.
+Inside `scenes/<id>/` put `scene.ts`, exactly one of `Scene.svelte` and `mount.ts`, and optionally `preview.json` containing the props object itself. Avoid device paths. The hub ignores incomplete or invalidly named folders during discovery. Put shared code in `scenes/_shared/`. Reserve `title`, `section`, `two-column`, `big-number`, `chart`, `full-image`, `pan-board`, `placeholder`, `free-layout`, `key-question`, `comparison` and `timeline` for the built-ins.
 
 ```ts
 import { defineScene, list, media, text } from '@presentation-hub/scene-kit';

@@ -25,7 +25,7 @@ In a worktree you manage yourself, use `./.hub/media-add <file>...` and `./.hub/
 
 ## Choose the task
 
-- **Write or repair a deck.** Read [Deck format and diagnostics](references/format.md) for key order, the nine built-in scenes, free-layout boxes, charts, morph transitions and validation errors.
+- **Write or repair a deck.** Read [Deck format and diagnostics](references/format.md) for key order, the twelve built-in scenes, free-layout boxes, charts, morph transitions and validation errors.
 - **Edit in the browser or resolve a changed deck.** Follow [Edit and verify a deck in the browser](references/editor.md) for editor addresses, saving, assets and HTTP 412 conflicts.
 - **Add an image or video, or restore missing files.** Follow [Media imports](references/media.md) before filling any media field.
 - **Rehearse, navigate by touch or connect presenter view.** See [Playback and workspaces](references/playback.md) for controls, frame timing, session links and recovery.
