@@ -1,7 +1,7 @@
 /** 편집자가 쓰는 작업 사본은 읽기만 한다. 서버는 실험의 Git 객체·브랜치와 인덱스만 갱신한다. */
 import { lstatSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
-import { gitText, moveBranch } from '../../platform/git.server.ts';
+import { moveBranch } from '../../platform/git.server.ts';
 import { writeInTurn } from '../../platform/write-queue.server.ts';
 import { catchupActive } from './catchup-state.server.ts';
 import { readHead, type Checkout } from './checkout.server.ts';
@@ -9,7 +9,7 @@ import { bindExperiment, confirmExperiment } from './experiment-owner.server.ts'
 import {
 	indexLocked, indexSnapshot, indexStaysLocked, lockWait, rebuildIndex, reclaimIndexLock, sameIndex, stagedNotice
 } from './index-lock.server.ts';
-import { blobName, candidate, difference, readIndex, treeOf, visibleFiles, type Tree } from './objects.server.ts';
+import { blobName, candidate, difference, onlyParent, readIndex, treeOf, visibleFiles, type Tree } from './objects.server.ts';
 import { report, stillCurrent, type WriteProgress } from './recovery.server.ts';
 import { compareDisk, publishFile, regularFile } from './worktree.server.ts';
 import { NoRecord } from './write.model.ts';
@@ -81,9 +81,8 @@ const recordText = (from: string, to: string) => JSON.stringify({ from, to });
 async function interruptedTree(site: Checkout, head: ObjectName): Promise<Tree | null> {
 	const file = regularFile(recordOf(site));
 	if (!file) return null;
-	const [id, parent, extra] = (await gitText(site.root, ['rev-list', '--parents', '-n', '1', head.text])).split(' ');
-	const from = ObjectName.parse(parent, site.format);
-	return from && !extra && Buffer.from(file.bytes).toString('utf8') === recordText(from.text, id) ? treeOf(site, from) : null;
+	const from = await onlyParent(site, head);
+	return from && Buffer.from(file.bytes).toString('utf8') === recordText(from.text, head.text) ? treeOf(site, from) : null;
 }
 
 /** 인덱스가 HEAD와 같아졌으면 끊긴 저장도 끝난 것이다. 기록이 남으면 그 뒤의 스테이징을 끊긴 저장으로 잘못 읽는다. */

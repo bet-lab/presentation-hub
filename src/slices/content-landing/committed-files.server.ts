@@ -85,3 +85,8 @@ export async function readTransferFiles(site: Checkout, commit: string, scope: '
 export function readDeckFolder(site: Checkout, commit: string, id: string): Promise<SourceFile[]> {
 	return readFiles(site, commit, (path) => path.startsWith('decks/' + id + '/') && !requestPath(path));
 }
+
+/** 지운 덱을 되돌릴 때는 요청과 제작 기록까지 그 폴더의 모든 파일이 필요하다. */
+export function readWholeDeck(site: Checkout, commit: string, id: string): Promise<SourceFile[]> {
+	return readFiles(site, commit, (path) => path.startsWith('decks/' + id + '/'));
+}

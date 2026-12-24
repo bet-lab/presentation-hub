@@ -121,6 +121,12 @@ export async function advances(site: Checkout, from: ObjectName, to: ObjectName)
 	}
 }
 
+/** 부모가 하나인 커밋의 그 부모다. 첫 커밋과 합친 커밋은 null이다. */
+export async function onlyParent(site: Checkout, commit: ObjectName): Promise<ObjectName | null> {
+	const [, parent, extra] = (await gitText(site.root, ['rev-list', '--parents', '-n', '1', commit.text])).split(' ');
+	return extra ? null : ObjectName.parse(parent, site.format);
+}
+
 /** 제한된 변경만 반영한 커밋을 만든다. 실 인덱스와 브랜치는 그대로다. */
 export async function candidate(
 	site: Checkout, parent: ObjectName, before: Tree, changes: readonly FileChange[], message: string

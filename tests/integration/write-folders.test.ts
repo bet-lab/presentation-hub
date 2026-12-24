@@ -171,6 +171,34 @@ it.each(['무시된 파일', '별도 폴더', '무시된 링크', '미추적 파
 	else if (kind !== '별도 폴더') expect(f.read(local)).toBe('mine');
 });
 
+it.each(['시작 전', 'file', 'index'])('Finder 파일은 %s 생겨도 사라지는 덱 폴더와 함께 지운다', async when => {
+	const nested = 'decks/book/notes/one.txt';
+	const finder = ['decks/book/.DS_Store', 'decks/book/notes/.DS_Store'];
+	const f = await setup({ '.gitignore': rules + '.DS_Store\n', [nested]: 'note', 'decks/other/deck.json': 'other' });
+	const apply = await f.proposal({ [deck]: null, [nested]: null });
+	const open = () => { for (const name of [...finder, 'decks/other/.DS_Store']) f.put(name, 'Finder'); };
+	if (when === '시작 전') open();
+	const result = await apply(async step => { if (step === when) open(); });
+	expect(result).toMatchObject({ problem: null, paths: [deck, nested] });
+	expect(existsSync(f.file('decks/book'))).toBe(false);
+	expect(f.read('decks/other/.DS_Store')).toBe('Finder');
+	expect(existsSync(f.journal)).toBe(false);
+	expect(await f.git('status', '--porcelain')).toBe('');
+});
+
+it.each(['폴더', '링크'])('이름만 .DS_Store인 %s는 Finder 파일로 보지 않는다', async kind => {
+	const f = await setup({ '.gitignore': rules + '.DS_Store\n' });
+	const apply = await f.proposal({ [deck]: null });
+	const local = f.file('decks/book/.DS_Store');
+	if (kind === '폴더') mkdirSync(local);
+	else symlinkSync(f.file('.gitignore'), local);
+	expect((await apply()).problem).toBe('conflict');
+	expect(await f.head()).toBe(f.expected);
+	expect(f.read(deck)).toBe('old');
+	expect(existsSync(local)).toBe(true);
+	expect(existsSync(f.journal)).toBe(false);
+});
+
 it('덱 파일 삭제 직후 생긴 로컬 파일을 인덱스 교체 전에 확인하고 기록을 보존한다', async () => {
 	const f = await setup();
 	const apply = await f.proposal({ [deck]: null });
