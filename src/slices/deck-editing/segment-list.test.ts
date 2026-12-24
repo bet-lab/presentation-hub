@@ -215,7 +215,7 @@ describe('메뉴로 담기', () => {
 		expect(JSON.parse(written.mock.calls[0]?.[0].split('\n')[1] ?? '').segments).toHaveLength(2);
 		expect(part.commit).not.toHaveBeenCalled();
 		chooseAll(part.actions, ['a', 'B', 'D', 'gone']);
-		expect(part.actions.choose).toHaveBeenCalledExactlyOnceWith(['a', 'B', 'D', 'gone'], { segment: 'B', beat: 0 }, true);
+		expect(part.actions.choose).toHaveBeenCalledExactlyOnceWith(['a', 'B', 'D', 'gone'], undefined, true);
 		part.view.chosen = ['B', 'D'];
 		vi.stubGlobal('navigator', { platform: 'Win32', clipboard: { writeText: written } });
 		expect(await clipSelection(part, false)).toMatchObject({ message: '구간 2개를 복사했습니다. Ctrl+V로 붙여넣으세요.', all: null });

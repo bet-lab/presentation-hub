@@ -110,12 +110,12 @@ export async function clipSelection({ view, actions }: EditorPart, cut: boolean)
 	return clipped;
 }
 
-/** 이어진 구간을 모두 고른다. 그사이 없어진 구간은 빠진다. */
+/** 이어진 구간을 모두 고른다. 그사이 없어진 구간은 빠지고, 지금 구간이 그대로면 보던 멈춤점을 둔다. */
 export function chooseAll(actions: EditorActions, ids: readonly string[]) {
 	const { deck, segment } = actions.current();
 	const rows = deck.segments.filter(({ id }) => ids.includes(id));
 	const at = rows.find(({ id }) => id === segment?.id) ?? rows[0];
-	if (at) actions.choose(ids, { segment: at.id, beat: 0 }, true);
+	if (at) actions.choose(ids, at.id === segment?.id ? undefined : { segment: at.id, beat: 0 }, true);
 }
 
 /** id는 집은 줄이고 ids는 함께 움직이는 묶음이다 */

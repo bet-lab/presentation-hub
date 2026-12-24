@@ -651,3 +651,33 @@ test('지금 구간이 아닌 줄의 ⋯로 연 메뉴는 그 줄에 펼침을 �
 	await expect(heading(page, 'p')).toBeFocused();
 	await chosen(page, ['p', 'q', 'r'], 'r');
 });
+
+test('고른 것만 바꾸면 보던 멈춤점과 주소를 둔다', async ({ page, site }) => {
+	// q와 s에만 멈춤점을 하나씩 둔다
+	const deck = { ...outline, segments: outline.segments.map((row) =>
+		row.id === 'q' || row.id === 's' ? { ...row, beats: [{ at: 0.5 }] } : row) };
+	const api = site.url + '/api/decks/outline';
+	const current = await page.request.get(api);
+	const written = await page.request.put(api, {
+		headers: { origin: site.url, 'if-match': current.headers().etag ?? '' }, data: deck
+	});
+	expect(written.status()).toBe(204);
+	await open(page, site, deck);
+	await heading(page, 'p').click();
+	await heading(page, 'r').click({ modifiers: ['Shift'] });
+	await page.locator('[data-stop-grid="q"] [data-stop]').nth(1).click();
+	await expect(page).toHaveURL(/\?segment=q&beat=1$/);
+	await heading(page, 'p').click({ modifiers: ['ControlOrMeta'] });
+	await chosen(page, ['q', 'r'], 'q');
+	await expect(page).toHaveURL(/\?segment=q&beat=1$/);
+	await expect(heading(page, 'q')).toBeFocused();
+
+	await page.locator('[data-stop-grid="s"] [data-stop]').nth(1).click();
+	await chosen(page, ['s'], 's');
+	await heading(page, 's').focus();
+	await page.keyboard.press('ControlOrMeta+c');
+	await button(page, '모두 고르기').click();
+	await chosen(page, ['s', 't'], 's');
+	await expect(page).toHaveURL(/\?segment=s&beat=1$/);
+	await expect(heading(page, 's')).toBeFocused();
+});

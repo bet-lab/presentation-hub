@@ -63,7 +63,8 @@
 		const now = actions.current();
 		const next = pickRow(now, shown, row.id, anchor, by);
 		anchor = next.anchor;
-		actions.choose(next.ids, { segment: next.now, beat: 0 }, true);
+		// 지금 구간이 그대로면 보던 멈춤점을 둔다
+		actions.choose(next.ids, next.now === now.segment?.id ? undefined : { segment: next.now, beat: 0 }, true);
 		if (by !== 'one') speech = `구간 ${next.ids.length}개를 골랐습니다.`;
 	}
 
