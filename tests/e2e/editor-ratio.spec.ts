@@ -98,6 +98,38 @@ test('찾는 중에 취소하거나 덱을 고치면 비율을 바꾸지 않는�
 	await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
+test('찾는 동안 다른 손이 덱을 저장하면 비율을 바꾸지 않고 저장도 충돌하지 않는다', async ({ page, controls }) => {
+	const { release, count } = await hold(page);
+	await controls.open(edgeDeck);
+	await settings(page);
+	await radio(ratio(page), '16:10').click();
+	await expect.poll(count).toBe(4);
+	// 이 탭이 새 덱을 받기 전에 그림의 답이 먼저 온다
+	let reload = () => {};
+	const late = new Promise<void>((done) => { reload = done; });
+	await page.route('**/api/decks/demo', async (route) => {
+		if (route.request().method() === 'GET') await late;
+		await route.fallback();
+	});
+	const origin = new URL(page.url()).origin;
+	const api = origin + '/api/decks/demo';
+	const opened = await page.request.get(api);
+	const theirs: DeckJson = { ...await opened.json(), title: '다른 손이 저장한 제목' };
+	const saved = await page.request.put(api, { headers: { 'if-match': opened.headers().etag, origin }, data: theirs });
+	expect(saved.status(), await saved.text()).toBe(204);
+	release();
+	await expect(page.getByText('찾는 동안 덱이 바뀌었습니다. 다시 누르세요.')).toBeVisible(wait);
+	await expect(searching(page)).toHaveCount(0);
+	reload();
+	await expect(page.getByRole('textbox', { name: '덱 제목' })).toHaveValue(theirs.title, wait);
+	await expect(radio(ratio(page), '16:9')).toBeChecked();
+	await expect(page.locator('[data-save-banner]')).toHaveCount(0);
+	await controls.unchanged();
+	const file: DeckJson = JSON.parse(await readFile(join(controls.repo.root, 'decks/demo/deck.json'), 'utf8'));
+	expect(file).toEqual(theirs);
+	await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
 test('그림을 다 읽지 못하면 모두 모양 그대로 두고 알린다', async ({ page, controls }) => {
 	await page.route('**/decks/demo/thumbnails/1?*', (route) => route.fulfill({ status: 503 }));
 	await controls.open(edgeDeck);

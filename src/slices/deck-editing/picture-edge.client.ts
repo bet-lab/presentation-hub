@@ -81,12 +81,13 @@ function sceneOnly(image: Picture, { canvas: made }: SegmentJson, deck: DeckJson
 
 /**
  * ids 가운데 끝까지 찬 구간. 모든 멈춤점의 그림을 읽었을 때만 complete가 true다. 하나라도 읽지 못하면 결과를 쓸 수 없어 나머지를 그만 읽는다.
+ * changed는 읽는 동안 밖에서 덱이나 장면이 바뀌어 읽지 못한 것이다.
  * 저장한 파일의 그림을 읽으므로 view는 저장을 끝낸 것이어야 한다
  */
 export async function edgeSegments(
 	view: EditorView, options: { ids: readonly string[]; signal: AbortSignal; progress(done: number, total: number): void },
 	{ request = fetch, read = readPixels }: Tools = {}
-): Promise<{ complete: boolean; ids: string[] }> {
+): Promise<{ complete: boolean; changed: boolean; ids: string[] }> {
 	const { rows, count } = segmentRows(view);
 	const stops = rows.filter((row) => options.ids.includes(row.id) && !row.missing).flatMap(({ id, first, segment }) =>
 		Array.from({ length: 1 + segment.beats.length }, (_, beat) => ({ id, segment, index: first + beat })));
@@ -96,12 +97,16 @@ export async function edgeSegments(
 	let done = 0;
 	options.progress(done, stops.length);
 	const pictures = await readPictures(view, count, signal, request);
-	if (pictures.state !== 'ready') return { complete: false, ids: [] };
+	if (pictures.state !== 'ready') return { complete: false, changed: pictures.state === 'failed' && !!pictures.stale, ids: [] };
+	let changed = false;
 	const waiting = stops.values();
 	const take = async () => {
 		for (const { id, segment, index } of waiting) {
 			const response = await request(pictures.url(index), { signal });
-			if (!response.ok) throw new Error('그림을 받지 못했습니다.');
+			if (!response.ok) {
+				changed ||= response.status === 409;
+				throw new Error('그림을 받지 못했습니다.');
+			}
 			const image = await read(await response.blob());
 			signal.throwIfAborted();
 			if (reachesEdge(sceneOnly(image, segment, view.deck.canvas))) found.add(id);
@@ -112,5 +117,5 @@ export async function edgeSegments(
 		halt.abort();
 		return false;
 	});
-	return { complete, ids: rows.filter(({ id }) => found.has(id)).map(({ id }) => id) };
+	return { complete, changed, ids: rows.filter(({ id }) => found.has(id)).map(({ id }) => id) };
 }
