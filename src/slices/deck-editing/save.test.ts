@@ -917,3 +917,98 @@ it('잠긴 동안 되물어도 보고 있던 충돌의 선택은 무효가 되�
 	await tab.save.overwrite(tab.choice);
 	expect(tab.writes[1]).toEqual([tag('c'), 'move', formatDeck(deck('내 글'))]);
 });
+
+it.each([
+	['응답이 503이고 서버가 뒤에 마저 저장했으면', () => refused(503), 'b'], ['응답이 503이고 저장되지 않았으면', () => refused(503), 'a'],
+	['응답을 잃었고 저장되지 않았으면', () => new Error(), 'a']
+] as const)('저장 %s 조회가 되살아난 뒤 누르지 않아도 남은 편집까지 저장한다', async (_, answer, after) => {
+	const tab = await opened();
+	tab.responses.push(answer(), refused(503));
+	tab.save.confirm('move', deck('앞'));
+	await tab.save.flush();
+	expect(tab.view).toMatchObject({ label: '저장 못 함', pending: 1 });
+	tab.save.confirm('setDeck', deck('뒤'));
+	await tab.save.flush();
+
+	// 읽지 못하는 동안에는 되묻기만 하고 아무것도 보내거나 다시 그리지 않는다.
+	const { length } = tab.views;
+	for (const failure of [refused(503), new Error(), refused(500)]) {
+		tab.responses.push(failure);
+		await tab.save.probe();
+	}
+	expect(tab.writes).toHaveLength(1);
+	expect(tab.views).toHaveLength(length);
+	expect(tab.calls).toHaveLength(6);
+
+	const now = after === 'b' ? deck('앞') : deck();
+	tab.responses.push(revision(after, now), revision(after, now), saved('c'));
+	await tab.save.probe();
+	expect(tab.writes.slice(1)).toEqual([[tag(after), after === 'b' ? 'setDeck' : 'move,setDeck', formatDeck(deck('뒤'))]]);
+	expect(tab.view).toEqual({ label: '저장됨', writable: true, pending: 0, conflict: null, hold: null, error: null });
+	const { length: calls } = tab.calls;
+	await tab.save.probe();
+	expect(tab.calls).toHaveLength(calls);
+});
+
+it('처음 열 때 실패한 조회도 서버가 돌아오면 스스로 열고, 되묻는 사이 다시 실패하면 계속 묻는다', async () => {
+	const tab = editor();
+	tab.responses.push(refused(503));
+	await tab.save.refresh();
+	expect(tab.view.error).toBe('거절됨');
+	tab.responses.push(revision(), refused(503));
+	await tab.save.probe();
+	expect(tab.history).toEqual([]);
+	tab.responses.push(revision(), revision());
+	await tab.save.probe();
+	expect(tab.history).toEqual([deck()]);
+	expect(tab.view).toMatchObject({ label: '저장됨', error: null });
+});
+
+it('조회가 되살아나도 거절된 내용과 권한 거절, 고르지 않은 충돌은 스스로 보내지 않는다', async () => {
+	for (const answer of [refused(422), refused(403)]) {
+		const tab = await opened();
+		tab.responses.push(answer);
+		if (answer.status === 403) tab.responses.push(revision());
+		tab.save.confirm('setDeck', deck('내 글'));
+		await tab.save.flush();
+		const { error } = tab.view;
+		tab.responses.splice(0);
+		tab.responses.push(refused(503));
+		await tab.save.refresh();
+		tab.responses.push(revision(), revision());
+		await tab.save.probe();
+		expect(tab.view).toMatchObject({ label: '저장 못 함', pending: 1, error });
+		expect(tab.writes).toHaveLength(1);
+	}
+
+	const tab = await opened();
+	const outside = deck('밖');
+	tab.responses.push(refused(412), refused(503));
+	tab.save.confirm('setDeck', deck('내 글'));
+	await tab.save.flush();
+	tab.responses.push(revision('c', outside), revision('c', outside));
+	await tab.save.probe();
+	expect(tab.view.conflict).not.toBeNull();
+	expect(tab.writes).toHaveLength(1);
+	// 같은 출발 판이 돌아와도 412를 받은 편집은 다시 고르게 한다.
+	const same = await opened();
+	same.responses.push(refused(412), refused(503));
+	same.save.confirm('setDeck', deck('내 글'));
+	await same.save.flush();
+	same.responses.push(revision(), revision());
+	await same.save.probe();
+	expect(same.view.conflict).not.toBeNull();
+	expect(same.writes).toHaveLength(1);
+});
+
+it('조회 권한이 거절되면 되묻기를 멈춘다', async () => {
+	const tab = await opened();
+	tab.responses.push(refused(503));
+	await tab.save.refresh();
+	tab.responses.push(refused(403), refused(403));
+	await tab.save.probe();
+	const { length } = tab.calls;
+	expect(tab.view).toMatchObject({ writable: false, error: '거절됨' });
+	await tab.save.probe();
+	expect(tab.calls).toHaveLength(length);
+});

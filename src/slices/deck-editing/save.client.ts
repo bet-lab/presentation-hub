@@ -66,6 +66,8 @@ export function createDeckSave(port: SavePort) {
 	let writable = false;
 	let held: DeckHold | null = null;
 	let probing = false;
+	/** 마지막 조회가 서버 오류나 응답 유실로 끝났다. 거절과 달리 저절로 풀릴 수 있어 probe가 다시 묻는다. */
+	let unread = false;
 	let quiet = false;
 	let cancel: (() => void) | null = null;
 	let running = false;
@@ -110,10 +112,12 @@ export function createDeckSave(port: SavePort) {
 	/** 뒤늦은 GET은 읽는 도중 확정된 연산도 대조한다. 더 새 알림이 있으면 그 조회로 넘긴다. */
 	async function read(address: string) {
 		readRequested = false;
+		const recovered = unread;
 		try {
 			const response = await request(address, { cache: 'no-store', redirect: 'error', signal });
 			if (signal.aborted || readRequested) return;
 			if (response.status !== 200) {
+				unread = response.status >= 500;
 				if (response.status === 403) {
 					writable = false;
 					held = null;
@@ -126,6 +130,7 @@ export function createDeckSave(port: SavePort) {
 			if (signal.aborted || readRequested) return;
 			const file = readRevision(bytes, response.headers, port);
 			if (!file) {
+				unread = false;
 				readError = READ_FAILED;
 				return;
 			}
@@ -134,8 +139,8 @@ export function createDeckSave(port: SavePort) {
 			let next = open ? file.saved : reconcile(before, file.saved, file.original);
 			// 412 뒤 같은 태그로 되돌아왔어도 저장을 확인하기 전에는 다시 선택한다.
 			if (sceneChange || (stale && next instanceof Sent)) next = changedOutside(next, file.saved);
-			// 같은 출발 판이 남아 있다. 재시도할 때만 앞 묶음과 단절 중 편집을 합친다.
-			if (retryRequested && next instanceof Sent && file.writable) next = rejected(next);
+			// 같은 출발 판이 남아 있으니 앞 묶음은 저장되지 않았다. 재시도하거나 못 읽던 판을 다시 읽었을 때만 단절 중 편집과 합쳐 보낸다.
+			if ((retryRequested || recovered) && next instanceof Sent && file.writable) next = rejected(next);
 			if (next instanceof SaveConflict) choice++;
 			if (next instanceof Sent) writeError = UNKNOWN_WRITE;
 			// 잠긴 동안의 거절은 잠긴 까닭이 대신 알린다. 풀렸을 때 사람이 누르지 않아도 이어서 보낸다.
@@ -146,10 +151,13 @@ export function createDeckSave(port: SavePort) {
 			writable = file.writable;
 			held = file.held;
 			readError = null;
-			stale = sceneChange = false;
+			unread = stale = sceneChange = false;
 			if (replace) port.replace(file.deck);
 		} catch {
-			if (!signal.aborted && !readRequested) readError = READ_FAILED;
+			if (!signal.aborted && !readRequested) {
+				unread = true;
+				readError = READ_FAILED;
+			}
 		} finally {
 			if (!readRequested) {
 				discard = null;
@@ -246,19 +254,20 @@ export function createDeckSave(port: SavePort) {
 	}
 
 	/**
-	 * 외부 변경은 허브 밖에서 풀리므로 알림이 오지 않는다. 잠긴 동안에만 화면을 흔들지 않고 물어보고,
-	 * 판이나 잠긴 곳이 달라졌을 때만 보통 조회로 넘긴다.
+	 * 외부 변경은 허브 밖에서 풀리고, 끊긴 저장은 서버가 스스로 복구하므로 알림이 오지 않는다. 잠겼거나 읽지 못한 동안에만
+	 * 화면을 흔들지 않고 물어보고, 판이나 잠긴 곳이 달라졌거나 다시 읽을 수 있을 때만 보통 조회로 넘긴다.
 	 */
 	async function probe() {
-		if (!url || !held || running || probing || signal.aborted) return;
+		if (!url || !(held || unread) || running || probing || signal.aborted) return;
 		probing = true;
 		try {
 			const response = await request(url, { cache: 'no-store', redirect: 'error', signal });
 			void response.body?.cancel().catch(() => undefined);
-			if (response.status !== 200 || (!readError && readHold(response.headers) === held && response.headers.get('etag') === remote())) return;
+			const same = !readError && readHold(response.headers) === held && response.headers.get('etag') === remote();
+			if (unread ? response.status >= 500 : response.status !== 200 || same) return;
 			await refresh();
 		} catch {
-			// 연결이 끊긴 때는 재연결이 조회를 맡는다.
+			// 아직 연결되지 않았다. 다음 주기나 재연결이 다시 묻는다.
 		} finally {
 			probing = false;
 		}
