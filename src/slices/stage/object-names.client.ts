@@ -1,7 +1,7 @@
 // 장면이 물체에 붙인 이름이 저마다 물체 하나를 가리키는지 본다. 틀린 이름은 수정 요청이 엉뚱한 물체나 덱의 엉뚱한 값을 말하게 하므로 장면
 // 검사에서 막는다. 이름을 붙이지 않은 장면에는 볼 것이 없다. 캡처 문서에서만 쓰고, 보이는 그림이 붙이는 이름을 그대로 모은다.
 import type { ObjectLabel } from '@presentation-hub/scene-kit/core';
-import { covers, OBJECT, opaque } from './canvas-record.client.ts';
+import { clipping, covers, OBJECT, opaque } from './canvas-record.client.ts';
 import { deckPlace, labelData, seen, writtenData, type ObjectStage } from './object.client.ts';
 import { canvasesIn } from './webgl.client.ts';
 
@@ -54,28 +54,49 @@ export function namingProblems(labels: readonly NamedLabel[]): string[] {
 	return problems;
 }
 
-/** 이 문서의 2D 캔버스가 비워지거나 불투명한 바탕으로 덮일 때마다 알린다. 크기를 적으면 같은 값이어도 비워진다 */
+/**
+ * 이 문서의 2D 캔버스가 비워지거나 불투명한 바탕으로 덮일 때마다 알린다. 오려 낸 자리 안에서만 지우거나 칠하면 그 밖의 그림은 남아 있다.
+ * 크기를 적으면 같은 값이어도 비워진다
+ */
 function onWipe(wiped: (canvas: HTMLCanvasElement) => void): void {
+	const clips = new WeakMap<HTMLCanvasElement, ReturnType<typeof clipping>>();
+	const clipOf = (canvas: HTMLCanvasElement): ReturnType<typeof clipping> => {
+		const clip = clips.get(canvas) ?? clipping();
+		clips.set(canvas, clip);
+		return clip;
+	};
+	const whole = (context: CanvasRenderingContext2D, area: readonly unknown[]): boolean => !clipOf(context.canvas).on() && covers(context, area);
 	const { clearRect, fillRect, reset } = CanvasRenderingContext2D.prototype;
 	Object.assign(CanvasRenderingContext2D.prototype, {
 		clearRect(this: CanvasRenderingContext2D, ...area: Parameters<typeof clearRect>): void {
-			if (covers(this, area)) wiped(this.canvas);
+			if (whole(this, area)) wiped(this.canvas);
 			clearRect.apply(this, area);
 		},
 		fillRect(this: CanvasRenderingContext2D, ...area: Parameters<typeof fillRect>): void {
-			if (opaque(this) && covers(this, area)) wiped(this.canvas);
+			if (opaque(this) && whole(this, area)) wiped(this.canvas);
 			fillRect.apply(this, area);
 		},
 		reset(this: CanvasRenderingContext2D): void {
+			clips.delete(this.canvas);
 			wiped(this.canvas);
 			reset.call(this);
 		}
 	});
+	for (const name of ['save', 'restore', 'clip'] as const) {
+		const run = CanvasRenderingContext2D.prototype[name];
+		Object.assign(CanvasRenderingContext2D.prototype, {
+			[name](this: CanvasRenderingContext2D, ...args: unknown[]): void {
+				clipOf(this.canvas).follow(name);
+				Reflect.apply(run, this, args);
+			}
+		});
+	}
 	for (const name of ['width', 'height'] as const) {
 		const size = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, name);
 		Object.defineProperty(HTMLCanvasElement.prototype, name, {
 			...size,
 			set(this: HTMLCanvasElement, next: unknown) {
+				clips.delete(this);
 				wiped(this);
 				size?.set?.call(this, next);
 			}

@@ -79,6 +79,20 @@ export function covers(context: Context, [x, y, w, h]: readonly unknown[]): bool
 	return b === 0 && c === 0 && left <= 0.5 && top <= 0.5 && right >= context.canvas.width - 0.5 && bottom >= context.canvas.height - 0.5;
 }
 
+/** 오려 낸(clip) 자리 안에만 칠하는 중인지 본다. 부른 명령의 이름을 차례로 받아 save 와 restore 를 따라간다 */
+export function clipping(): { follow(name: string): void; on(): boolean } {
+	let layers = [false];
+	return {
+		follow: (name) => {
+			if (name === 'reset') layers = [false];
+			else if (name === 'save') layers.push(layers.at(-1) ?? false);
+			else if (name === 'restore' && layers.length > 1) layers.pop();
+			else if (name === 'clip') layers[layers.length - 1] = true;
+		},
+		on: () => layers.at(-1) ?? false
+	};
+}
+
 /** 지금 칠하면 앞의 그림을 다 가리는가. 반투명한 색은 rgba( 나 / 로 적힌다 */
 export const opaque = ({ globalAlpha, globalCompositeOperation, fillStyle }: Context): boolean =>
 	globalAlpha === 1 && globalCompositeOperation === 'source-over' && typeof fillStyle === 'string' && !/^rgba|\//.test(fillStyle);
@@ -87,22 +101,20 @@ export const opaque = ({ globalAlpha, globalCompositeOperation, fillStyle }: Con
 function watch(canvas: HTMLCanvasElement, context: Context, copy: (source: unknown) => unknown): Watched {
 	const log: Log = { steps: [], from: 0, attributes: context.getContextAttributes() };
 	let path: { name: string; args: readonly unknown[] }[] = [];
-	let clipped = [false];
+	const clip = clipping();
 	const labels: Named[] = [];
 	const restart = (): void => {
 		log.steps = [];
 		log.from = 0;
 		path = [];
-		clipped = [false];
+		clip.follow('reset');
 	};
-	const whole = (args: readonly unknown[]): boolean => !clipped.at(-1) && covers(context, args);
+	const whole = (args: readonly unknown[]): boolean => !clip.on() && covers(context, args);
 	const note = (name: string, args: readonly unknown[]): void => {
 		if (name === 'reset') return restart();
+		clip.follow(name);
 		if (name === 'beginPath') path = [];
 		else if (/To$|^(?:rect|roundRect|arc|ellipse|closePath)$/.test(name) && path.length < 64) path.push({ name, args });
-		else if (name === 'save') clipped.push(clipped.at(-1) ?? false);
-		else if (name === 'restore' && clipped.length > 1) clipped.pop();
-		else if (name === 'clip') clipped[clipped.length - 1] = true;
 		const kept = args.map(copy);
 		const run = (to: Context): void => void Reflect.apply(Reflect.get(CanvasRenderingContext2D.prototype, name), to, kept);
 		if (name === 'clearRect') {

@@ -661,14 +661,22 @@ const NAMED_HTML = `<h1 data-object-from="/title" style="position:absolute;top:4
 
 /**
  * 이름이 틀린 장면. 캔버스에는 이름이 빈 바탕과 번호 없이 여러 번 붙인 이름이 처음부터 있고, 같은 번호의 다른 값은 끝에서만 나온다.
+ * 칸마다 오려 내고 바탕을 다 칠하는데, 앞 칸의 그림은 그대로 보이므로 그 이름도 함께 견줘야 한다.
  * 요소에는 덱에 없는 자리를 적었다. 하나는 이름 없이 자리만 적은 것이다
  */
 const MISNAMED_DRAW = `		drawObject(context, { name: ' ' }, box(0, 0, canvas.width, canvas.height));
-		context.fillStyle = '#a8dadc';
 		for (const [i, value] of props.values.entries()) {
+			context.save();
+			context.beginPath();
+			context.rect(100 + 300 * i, 180, 200, 400);
+			context.clip();
+			context.fillStyle = '#f1faee';
+			context.fillRect(0, 0, canvas.width, canvas.height);
+			context.fillStyle = '#a8dadc';
 			drawObject(context, { name: '창문' }, box(120 + 300 * i, 200, 160, 160));
 			const [id, amount] = progress < 1 ? [i + 1, value] : [1, value + i];
 			drawObject(context, { name: '막대', id, data: { 값: amount } }, box(120 + 300 * i, 400, 160, 160));
+			context.restore();
 		}`;
 const MISNAMED_HTML = `<h1 data-object-from="/titel" style="position:absolute;top:40px;left:80px;margin:0;font-size:48px">{props.title}</h1>
 <p data-object="칩" data-object-id="4" data-object-from="/values/3" style="position:absolute;top:600px;left:120px;margin:0;font-size:24px">{props.values.length}</p>`;
