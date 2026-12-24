@@ -417,6 +417,38 @@ test('만든 비율이 다른 덱의 화면 맞춤과 덱 설정의 두 밝기�
 	}
 });
 
+test('무대에서 고른 요소와 단 비율, 고친 요소 목록의 두 밝기에서 axe serious·critical 이 0 이다', async ({ browser, library }) => {
+	test.setTimeout(120_000);
+	const { root, git } = library.repo;
+	const deck: { segments: { id: string; adjust?: object[] }[] } = JSON.parse(await readFile(join(root, 'decks/demo/deck.json'), 'utf8'));
+	for (const segment of deck.segments) if (segment.id === 'rule-30') segment.adjust = [{ at: '/title', size: 60 }, { at: '/nothing', size: 20 }];
+	await putDeck(root, 'demo', JSON.stringify(deck, null, 2) + '\n');
+	await git('add', '-A');
+	await git('commit', '-qm', '고친 요소가 있는 덱');
+	const hub = await library.start();
+	for (const [scheme, label] of SCHEMES) {
+		await inContext(browser, hub.url, { scheme, viewport: WIDE }, async (page) => {
+			await test.step(`고른 요소 · ${label}`, async () => {
+				await page.goto('/decks/demo/edit');
+				await hydrated(page);
+				await expectScheme(page, scheme);
+				await firstEditorScene(page);
+				await page.locator('[data-segment-id="rule-30"]').click();
+				await drawn(page, 'rule-30');
+				const list = page.locator('[data-adjust-list]');
+				await list.locator('summary').click();
+				await expect(list).toContainText('이 멈춤점에 없음');
+				// 고친 요소의 이름을 누르면 무대에서 그 요소를 고른다. 자판만으로 고르는 길이다
+				await list.getByRole('button', { name: /글자 크기 60px/ }).press('Enter');
+				await expect(page.locator('[data-element-box]')).toBeVisible();
+				await expect(page.locator('[data-element-panel]')).toBeVisible();
+				await expect(page.locator('[data-column-split]')).toBeVisible();
+				await expectNoSeriousViolations(page, 'editor-element-' + scheme);
+			});
+		});
+	}
+});
+
 test('테마 격자·나란히·확대·출처·메뉴와 명령 팔레트의 두 밝기에서 axe serious·critical 이 0 이다', async ({ browser, baseURL }) => {
 	test.setTimeout(180_000);
 	for (const [scheme, label] of SCHEMES) {
