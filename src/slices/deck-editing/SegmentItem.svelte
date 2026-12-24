@@ -50,8 +50,9 @@
 				<span class="text-2xs tabular-nums text-muted-foreground">{row.index + 1}</span>
 				<span class="min-w-0 flex-1 truncate font-medium">{row.title}</span>
 			</button>
+			<!-- 방향키로 지금 구간을 바꾸므로 Tab은 지금 구간의 메뉴에만 멈춘다 -->
 			<button type="button" class="more absolute inset-y-0 right-1.5 my-auto grid size-7 place-items-center rounded-md text-muted-foreground hover:bg-background hover:text-foreground"
-				aria-label={row.title + ' 메뉴'} aria-haspopup="menu" aria-expanded={menuOpen} title="구간 메뉴"
+				tabindex={selected ? 0 : -1} aria-label={row.title + ' 메뉴'} aria-haspopup="menu" aria-expanded={menuOpen} title="구간 메뉴"
 				onclick={(event) => menu(event.currentTarget, row)}><Ellipsis size={16} aria-hidden="true" /></button>
 		</h3>
 		{#if row.missing || issues.length}
