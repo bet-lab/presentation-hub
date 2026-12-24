@@ -4,7 +4,8 @@ import type { EditorCommand } from './editor.client.ts';
 import type { EditorSession } from './editor-session.client.ts';
 
 const layer = '[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"],[data-slot="command"]';
-const editable = 'input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="textbox"]';
+// 체크박스에는 쓰는 중인 글이 없다. 켜고 끈 것을 바로 되돌릴 수 있게 편집기의 키를 받는다.
+const editable = 'input:not([type="checkbox"]),textarea,select,[contenteditable]:not([contenteditable="false"]),[role="textbox"]';
 
 // 주소에 선택이 남는다. 이 탭에서 문서를 새로 읽을 때만 같은 조작부로 초점을 되돌린다.
 const places = [

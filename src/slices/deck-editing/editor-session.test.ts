@@ -10,7 +10,7 @@ import type { PreviewGenerationJson, PreviewMessageJson } from './preview.client
 const generation: PreviewGenerationJson = {
 	id: '0123456789abcdef', player: '/g/0123456789abcdef/player.html', themes: {}, scenes: {},
 	sceneMetas: { scenes: [{
-		id: 'map', version: 1, name: '지도', kind: 'continuous', fields: { label: { kind: 'text', label: '지명' } },
+		id: 'map', version: 1, name: '지도', kind: 'continuous', fields: { label: { kind: 'text', label: '지명', description: null } },
 		anchors: [], beats: [0.2, 0.4], beatDur: 500, continuable: true, variantOf: null
 	}] }
 };

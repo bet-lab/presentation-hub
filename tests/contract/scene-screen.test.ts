@@ -11,13 +11,13 @@ const scanContract: Same<ScanResult, ListScenesResult> = true;
 const screenContract: Same<SceneScreenJson['generation'], StageScreenJson['generation']> = true;
 const checkContract: Same<typeof checkPreview, CheckPreview> = true;
 
-const number: FieldJson = { kind: 'number', label: '수', min: 0, max: 10, step: null };
+const number: FieldJson = { kind: 'number', label: '수', description: null, unit: null, min: 0, max: 10, step: null };
 const scene = (id: string, preview: unknown, item: FieldJson = number) => {
 	const variantOf = id.includes('--') ? id.split('--')[0] ?? null : null;
 	const meta: SceneMetaJson = {
 		id, name: '수 목록', version: variantOf ? 2 : 1, variantOf, kind: 'slide',
 		anchors: [], continuable: false, beatDur: 800, beats: variantOf ? [1] : [0.17, 1],
-		fields: { values: { kind: 'list', item } }
+		fields: { values: { kind: 'list', description: null, item } }
 	};
 	return { js: id + '.js', css: [], preview, meta };
 };

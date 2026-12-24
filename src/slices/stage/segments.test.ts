@@ -1114,7 +1114,7 @@ describe('앞뒤 구간의 준비와 실패', () => {
 			};
 			const h = start({ timeline });
 			const b = {
-				id: 'b', version: 1, name: '뒤', kind: 'slide', fields: { clip: { kind: 'media', pixels: false, label: '영상' } },
+				id: 'b', version: 1, name: '뒤', kind: 'slide', fields: { clip: { kind: 'media', pixels: false, label: '영상', description: null } },
 				anchors: [], beats: null, beatDur: 0, continuable: false, variantOf: null
 			};
 			h.send({ ...deckMessage(1, 0), sceneMetas: { scenes: [b] } });

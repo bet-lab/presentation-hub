@@ -68,6 +68,8 @@ function checkField(name: string, field: Field): void {
 		throw new Error(`장면 정의가 올바르지 않다: ${name} ${why}`);
 	};
 	if (typeof field !== 'object' || field === null) bad('는 칸 선언이 아니다');
+	const isText = (value: unknown): boolean => typeof value === 'string' && value !== '';
+	if (field.description !== undefined && !isText(field.description)) bad('의 description 은 비지 않은 글이다');
 	if (field.kind === 'list') {
 		if (typeof field.item !== 'object' || field.item === null) bad('는 item 칸이 있어야 한다');
 		checkField(`${name}[]`, field.item);
@@ -87,12 +89,14 @@ function checkField(name: string, field: Field): void {
 		}
 		case 'beat':
 		case 'text':
+		case 'boolean':
 		case 'color':
 			break;
 		case 'media':
 			if (field.pixels !== undefined && typeof field.pixels !== 'boolean') bad('의 pixels 는 boolean 이다');
 			break;
 		case 'number':
+			if (field.unit !== undefined && !isText(field.unit)) bad('의 unit 은 비지 않은 글이다');
 			if (field.min !== undefined && !isFiniteNumber(field.min)) bad('의 min 은 유한한 수다');
 			if (field.max !== undefined && !isFiniteNumber(field.max)) bad('의 max 는 유한한 수다');
 			if (field.min !== undefined && field.max !== undefined && field.min > field.max) bad('의 min 이 max 보다 크다');

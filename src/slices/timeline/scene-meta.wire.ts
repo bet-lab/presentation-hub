@@ -9,14 +9,18 @@ import { AnchorName, SceneId } from './segment.values.ts';
 
 /** 장면이 선언한 칸. 적지 않은 열쇠는 빠지지 않고 null·false 로 채워져 있다 */
 export type FieldJson =
-	| { kind: 'text'; label: string }
-	| { kind: 'media'; label: string; pixels: boolean }
-	| { kind: 'list'; item: FieldJson }
-	| { kind: 'beat'; label: string }
-	| { kind: 'variant'; label: string; tag: string; cases: Record<string, Record<string, FieldJson>> }
-	| { kind: 'number'; label: string; min: number | null; max: number | null; step: number | null }
-	| { kind: 'color'; label: string; options: string[] }
-	| { kind: 'select'; label: string; options: string[] };
+	| { kind: 'text'; label: string; description: string | null }
+	| { kind: 'media'; label: string; description: string | null; pixels: boolean }
+	| { kind: 'list'; description: string | null; item: FieldJson }
+	| { kind: 'beat'; label: string; description: string | null }
+	| { kind: 'variant'; label: string; description: string | null; tag: string; cases: Record<string, Record<string, FieldJson>> }
+	| {
+		kind: 'number'; label: string; description: string | null; unit: string | null;
+		min: number | null; max: number | null; step: number | null;
+	}
+	| { kind: 'boolean'; label: string; description: string | null }
+	| { kind: 'color'; label: string; description: string | null; options: string[] }
+	| { kind: 'select'; label: string; description: string | null; options: string[] };
 
 /** 장면 메타 하나. fields 의 열쇠 차례는 선언한 차례다 */
 export type SceneMetaJson = {
@@ -51,24 +55,30 @@ const Cases = v.custom<Record<string, Record<string, FieldJson>>>((raw) =>
 	)
 );
 
+// 적지 않은 설명과 단위는 null 이다
+const Words = v.nullable(NonEmpty);
+
 const FieldShape: v.GenericSchema<unknown> = v.variant('kind', [
-	v.strictObject({ kind: v.literal('text'), label: NonEmpty }),
-	v.strictObject({ kind: v.literal('media'), label: NonEmpty, pixels: v.boolean() }),
-	v.strictObject({ kind: v.literal('list'), item: v.lazy(() => FieldShape) }),
-	v.strictObject({ kind: v.literal('beat'), label: NonEmpty }),
+	v.strictObject({ kind: v.literal('text'), label: NonEmpty, description: Words }),
+	v.strictObject({ kind: v.literal('media'), label: NonEmpty, description: Words, pixels: v.boolean() }),
+	v.strictObject({ kind: v.literal('list'), description: Words, item: v.lazy(() => FieldShape) }),
+	v.strictObject({ kind: v.literal('beat'), label: NonEmpty, description: Words }),
+	v.strictObject({ kind: v.literal('boolean'), label: NonEmpty, description: Words }),
 	v.pipe(
-		v.strictObject({ kind: v.literal('variant'), label: NonEmpty, tag: NonEmpty, cases: Cases }),
+		v.strictObject({ kind: v.literal('variant'), label: NonEmpty, description: Words, tag: NonEmpty, cases: Cases }),
 		v.check(({ tag, cases }) => tag !== '__proto__' && Object.values(cases).every((fields) => !Object.hasOwn(fields, tag)))
 	),
 	v.pipe(v.strictObject({
 		kind: v.literal('number'),
 		label: NonEmpty,
+		description: Words,
+		unit: Words,
 		min: v.nullable(Finite),
 		max: v.nullable(Finite),
 		step: v.nullable(v.pipe(Finite, v.gtValue(0)))
 	}), v.check(({ min, max }) => min === null || max === null || min <= max)),
 	v.strictObject({
-		kind: v.picklist(['color', 'select']), label: NonEmpty,
+		kind: v.picklist(['color', 'select']), label: NonEmpty, description: Words,
 		options: v.pipe(v.array(NonEmpty), v.minLength(1), v.check((items) => new Set(items).size === items.length))
 	})
 ]);

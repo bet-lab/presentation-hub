@@ -16,7 +16,7 @@ const scene: SceneMetaJson = {
 };
 const metas = { scenes: [
 	scene, { ...scene, id: 'board--dark', variantOf: 'board' },
-	{ ...scene, id: 'other', fields: { title: { kind: 'text', label: '제목' } } }
+	{ ...scene, id: 'other', fields: { title: { kind: 'text', label: '제목', description: null } } }
 ] } satisfies { scenes: SceneMetaJson[] };
 const segment: SegmentJson = {
 	id: 'one', scene: 'board', sceneVersion: 1, seed: 7, props: {},

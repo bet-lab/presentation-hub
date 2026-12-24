@@ -6,11 +6,11 @@ import {
 
 const scene: SceneMetaJson = {
 	id: 'board', name: '보드', version: 2, kind: 'continuous', continuable: true,
-	fields: { title: { kind: 'text', label: '제목' } }, anchors: [], beats: [0.3, 0.6, 1], beatDur: 700, variantOf: null
+	fields: { title: { kind: 'text', label: '제목', description: null } }, anchors: [], beats: [0.3, 0.6, 1], beatDur: 700, variantOf: null
 };
 const scenes = { scenes: [
 	scene, { ...scene, id: 'board--night', version: 3, variantOf: 'board' },
-	{ ...scene, id: 'other', fields: { n: { kind: 'number', label: '수', min: 0, max: 1, step: null } } }
+	{ ...scene, id: 'other', fields: { n: { kind: 'number', label: '수', description: null, unit: null, min: 0, max: 1, step: null } } }
 ] } satisfies { scenes: SceneMetaJson[] };
 const first: SegmentJson = {
 	id: 'a', scene: 'board', sceneVersion: 2, seed: 7, props: { title: '원래' },

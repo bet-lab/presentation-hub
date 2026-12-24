@@ -25,8 +25,8 @@ const FILE = 'scene-passes.txt';
 function manifestOf(change: Partial<{ player: string; card: string; ink: string; title: string; media: string }> = {}): ManifestJson {
 	const { player = 'p', card = 'c', ink = 'i', title = '처음', media } = change;
 	const fields = media
-		? Object.fromEntries([['image', { kind: 'media', label: '그림', pixels: false }]])
-		: Object.fromEntries([['title', { kind: 'text', label: '제목' }]]);
+		? Object.fromEntries([['image', { kind: 'media', label: '그림', description: null, pixels: false }]])
+		: Object.fromEntries([['title', { kind: 'text', label: '제목', description: null }]]);
 	const scene = (id: string) => ({
 		js: id + '.js', css: [], preview: Object.fromEntries([media ? ['image', media] : ['title', title]]),
 		meta: { id, version: 1, name: id, kind: 'slide', fields, anchors: [], beats: null, beatDur: 600, continuable: false, variantOf: null }

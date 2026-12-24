@@ -13,12 +13,13 @@ export type {
 	TextField,
 	MediaField,
 	NumberField,
+	BooleanField,
 	ColorField,
 	SelectField,
 	ListField,
 	AnyListField
 } from './fields.ts';
-export { text, media, number, color, select, list, variant, beat } from './fields.ts';
+export { text, media, number, boolean, color, select, list, variant, beat } from './fields.ts';
 export type { MediaResolver } from './media.ts';
 export { configureMedia, mediaUrl } from './media.ts';
 export { followClip, type Clip } from './clip.ts';

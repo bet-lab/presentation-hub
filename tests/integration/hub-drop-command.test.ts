@@ -6,6 +6,7 @@ import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
 import { HUB } from '../helpers/build.ts';
 import { contentRepo, gitIn } from '../helpers/content-repo.ts';
 import { run } from '../helpers/hub-commands.ts';
+import { HUB_COMMAND_VERSION } from '../../src/slices/content-landing/index.server.ts';
 
 const repo = await contentRepo();
 const name = 'art-3';
@@ -50,7 +51,7 @@ afterAll(async () => {
 	await repo.cleanup();
 });
 beforeEach(() => {
-	version = '1';
+	version = HUB_COMMAND_VERSION;
 	calls.length = 0;
 	reply = (res, command) => {
 		if (command.action === 'preview') json(res, { state: 'preview', preview, remote });
@@ -68,7 +69,7 @@ it('현재 실험의 쓰는 주체·미저장 파일·미반영 수와 별도 �
 		'--delete-remote ' + remote, 'hub restore', 'Git이 무시']) expect(result.output).toContain(text);
 	expect(calls[0]).toMatchObject({ url: '/api/hub/command-version', method: 'GET' });
 	const body = { action: 'preview', name, checkout };
-	expect(calls[1]).toEqual({ url: '/api/hub/drop', method: 'POST', origin, version: '1', body });
+	expect(calls[1]).toEqual({ url: '/api/hub/drop', method: 'POST', origin, version: HUB_COMMAND_VERSION, body });
 	expect((await cli(['drop'])).code).toBe(1);
 	expect(posts()).toEqual([body, body]);
 	expect(JSON.stringify(calls)).not.toContain(root);
@@ -143,7 +144,7 @@ it('다른 기기·버전 불일치·대상 없는 실행·잘못된 옵션과 �
 	]) expect((await cli(args, repo.root)).code).toBe(1);
 	for (const args of [['drop', '--preview'], ['restore']]) expect((await cli(args, cwd, 'https://else.ts.net')).code).toBe(1);
 	expect(calls).toEqual([]);
-	for (version of ['2', 'duplicate', '1'.repeat(5000)]) {
+	for (version of ['1', 'duplicate', '1'.repeat(5000)]) {
 		expect((await cli(['drop', '--confirm', token])).code).toBe(1);
 	}
 	expect(posts()).toHaveLength(0);
