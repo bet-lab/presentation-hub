@@ -292,6 +292,12 @@ test('매체를 확인하는 동안 노트를 쓰고 있으면 구간만 넣고,
 
 test('매체를 확인하는 동안 연 설정 창과 새로 고른 구간은 두고, 집은 구간은 내려놓는다', async ({ page, controls }) => {
 	const { rows, count, current, paste } = await heldPaste(page, controls);
+	/** 덱에 든 그림은 다시 묻지 않으므로 넣은 구간을 되돌린다. 매체 확인은 저장이 끝나야 답하므로 저장도 기다린다. */
+	const undo = async (steps: number) => {
+		for (let step = 0; step < steps; step++) await button(page, '되돌리기').click();
+		await expect(rows).toHaveCount(count);
+		await expect(page.locator('[data-save-status]')).toHaveText('저장됨', { timeout: 60_000 });
+	};
 
 	let release = await paste();
 	await button(page, '구간 설정').click();
@@ -306,19 +312,21 @@ test('매체를 확인하는 동안 연 설정 창과 새로 고른 구간은 �
 	await button(page, '구간 설정').click();
 	await expect(from).toHaveValue('0.25');
 	await page.keyboard.press('Escape');
+	await undo(2);
 
 	release = await paste();
 	await select(page, 'board-rules');
 	release();
-	await expect(rows).toHaveCount(count + 2);
+	await expect(rows).toHaveCount(count + 1);
 	await expect(current).toHaveAttribute('data-segment-id', 'board-rules');
+	await undo(1);
 
 	release = await paste();
 	await page.locator('[data-segment-id="local-rule"]').press('Space');
 	await page.keyboard.press('ArrowDown');
 	await expect(page.locator('[data-drop]')).toHaveCount(1);
 	release();
-	await expect(rows).toHaveCount(count + 3);
+	await expect(rows).toHaveCount(count + 1);
 	await expect(page.locator('[data-drop]')).toHaveCount(0);
 	await expect(page.getByText('이동을 취소했습니다.')).toBeAttached();
 	await expect(current).toHaveAttribute('data-segment-id', 'local-rule');

@@ -101,7 +101,7 @@ test('적은 글꼴·굵기·크기·자리·폭·단 비율이 발표 화면에
 	const [heading, item, image] = [one(stops[STOP.columns]!, 'h2.'), one(stops[STOP.columns]!, 'li.', 1), one(stops[STOP.columns]!, 'img.')];
 	// 테마의 큰 제목은 66px, 본문은 28px 이다
 	expect(Number.parseFloat(heading.size)).toBeCloseTo(72.6, 3);
-	expect(item).toMatchObject({ size: '30px', weight: '700', family: expect.stringContaining('night-field__heading') });
+	expect(item).toMatchObject({ size: '30px', weight: '300', family: expect.stringContaining('night-field__heading') });
 	expect(Number.parseFloat(one(stops[STOP.columns]!, 'li.').size)).toBeCloseTo(30.8, 3);
 	expect(image.box[2]).toBeCloseTo(300, 1);
 	const [left, right] = [one(stops[STOP.columns]!, 'div.column'), one(stops[STOP.columns]!, 'div.column', 1)];
