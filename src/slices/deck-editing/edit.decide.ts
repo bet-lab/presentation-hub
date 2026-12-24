@@ -2,7 +2,7 @@
 import type { PartName, SegmentId } from './deck-id.values.ts';
 import { PartSegment, Unset, type Segment } from './deck.model.ts';
 import {
-	CannotSplit, Changed, Duplicate, Insert, InvalidCopies, InvalidParts, MixedFit, MoveSegments, NoCanvas, NoPart, NotABeat,
+	CannotSplit, Changed, Duplicate, DuplicateRedrawn, Insert, InvalidCopies, InvalidParts, MixedFit, MoveSegments, NoCanvas, NoPart, NotABeat,
 	OtherScene, OutsideDeck, Remove, RepeatedSegment, Restore, SegmentGone, SegmentsGone, SetAdjust, SetBeats, SetCanvas, SetDeck, SetEnter, SetFit,
 	SetFrame, SetNotes, SetProps, SetRange, Split, SpreadAdjust, SwapScene, UnlinkPart, WrongShift, type Edit, type Entry, type Refusal, type Revision
 } from './edit.model.ts';
@@ -39,7 +39,7 @@ function copiedRows(deck: Revision, op: Duplicate): Fields[] | InvalidCopies | I
 		const copied = original.asCopy(next, name ? renamed.get(name.text) ?? null : null);
 		const { made } = segment.body;
 		if ((made instanceof Unset ? clip.canvas : made.canvas).equals(deck.canvas)) return copied.madeOnDeck();
-		return made instanceof Unset ? copied.madeOn(clip.canvas, op.redraw) : copied;
+		return made instanceof Unset ? copied.madeOn(clip.canvas, op instanceof DuplicateRedrawn) : copied;
 	});
 }
 

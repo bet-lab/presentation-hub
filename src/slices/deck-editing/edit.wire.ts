@@ -2,7 +2,7 @@
 import * as v from 'valibot';
 import { InvalidValue, PartName, SceneId, SegmentId } from './deck-id.values.ts';
 import {
-	CannotSplit, Duplicate, Insert, InvalidCopies, InvalidParts, MixedFit, MoveSegments, NoCanvas, NoPart, NotABeat,
+	CannotSplit, Duplicate, DuplicateRedrawn, Insert, InvalidCopies, InvalidParts, MixedFit, MoveSegments, NoCanvas, NoPart, NotABeat,
 	OtherScene, OutsideDeck, Remove, RepeatedSegment, Restore, SegmentGone, SegmentsGone, SetAdjust, SetBeats, SetCanvas, SetDeck, SetEnter, SetFit,
 	SetFrame, SetNotes, SetProps, SetRange, Split, SpreadAdjust, SwapScene, UnlinkPart, WrongShift, type Edit, type Refusal, type Revision
 } from './edit.model.ts';
@@ -118,7 +118,7 @@ export function readEdit(
 		case 'duplicate': {
 			const clip = readClip(op.clip);
 			if ('errors' in clip) return clip;
-			return new Duplicate(op.index, clip, op.ids, op.parts, op.redraw === true);
+			return new (op.redraw ? DuplicateRedrawn : Duplicate)(op.index, clip, op.ids, op.parts);
 		}
 		case 'move': return new MoveSegments(op.ids, op.index);
 		case 'remove': return new Remove(op.ids);

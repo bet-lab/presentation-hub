@@ -24,15 +24,20 @@ export function copyText({ deck, chosen, workspace }: EditorView) {
 /** 담은 결과의 알림. all은 이어진 구간을 일부만 담았을 때 모두 고르면 고를 구간이다. */
 export type Clipped = { message: string; all: string[] | null };
 
+/** 이어진 구간을 일부만 골랐으면 그 묶음의 구간 전부다. */
+export function partlyChosen({ segments }: DeckJson, chosen: readonly string[]) {
+	const left = new Set(segments.flatMap(({ id, part }) => part === undefined || chosen.includes(id) ? [] : [part]));
+	const taken = new Set(segments.flatMap(({ id, part }) => part !== undefined && chosen.includes(id) ? [part] : []));
+	return segments.filter(({ part }) => part !== undefined && left.has(part) && taken.has(part)).map(({ id }) => id);
+}
+
 /** 클립보드에 쓸 글과 다 쓴 뒤의 알림. 붙일 수 없는 크기면 담지 않는 까닭을, 담을 것이 없으면 null을 돌려준다. */
 export function clipChosen(view: EditorView, cut: boolean): (Clipped & { text: string }) | string | null {
 	const text = copyText(view);
 	if (!text) return null;
 	if (text.length > LIMIT) return `구간이 너무 커서 ${cut ? '잘라내지' : '복사하지'} 않았습니다. 나누어 담으세요.`;
-	const { deck: { segments }, chosen } = view;
-	const left = new Set(segments.flatMap(({ id, part }) => part === undefined || chosen.includes(id) ? [] : [part]));
-	const taken = new Set(segments.flatMap(({ id, part }) => part !== undefined && chosen.includes(id) ? [part] : []));
-	const linked = segments.filter(({ part }) => part !== undefined && left.has(part) && taken.has(part)).map(({ id }) => id);
+	const { deck, chosen } = view;
+	const linked = partlyChosen(deck, chosen);
 	return {
 		text, all: linked.length ? [...new Set([...chosen, ...linked])] : null,
 		message: `구간 ${chosen.length}개를 ${cut ? '잘라냈습니다' : '복사했습니다'}. ${shortcut('V')}로 붙여넣으세요.` +

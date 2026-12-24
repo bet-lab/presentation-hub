@@ -9,6 +9,7 @@
 	import EditorPanels from './EditorPanels.svelte';
 	import EditorCanvas from './EditorCanvas.svelte';
 	import SegmentList from './SegmentList.svelte';
+	import SegmentSend from './SegmentSend.svelte';
 	import Inspector from './Inspector.svelte';
 
 	let props: EditorProps = $props();
@@ -18,20 +19,23 @@
 	let layoutBusy = $state(false);
 	let root = $state<HTMLElement>();
 	let list = $state<ReturnType<typeof SegmentList>>();
+	let sender = $state<ReturnType<typeof SegmentSend>>();
 	let canvas = $state<ReturnType<typeof EditorCanvas>>();
 	let picked = $state.raw<BoxPick | null>(null);
+	/** 없으면 비어 있는 덱의 장면 검색으로 간다. */
+	function focus(id: string | null) {
+		void tick().then(() => {
+			if (!root?.isConnected || (actions.current().segment?.id ?? null) !== id) return;
+			if (id) list?.focusSegment(id);
+			else root.querySelector<HTMLElement>('[data-editor-stage] [data-scene-browser] input')?.focus();
+		});
+	}
 	const tab = openEditorTab(() => props, {
 		root: () => root,
 		locked: () => interactive || !!root?.querySelector('[data-pin-active]'),
 		addBeat: () => canvas?.addBeat(),
 		insert: () => list?.openInsert(),
-		focus(id) {
-			void tick().then(() => {
-				if (!root?.isConnected || (actions.current().segment?.id ?? null) !== id) return;
-				if (id) list?.focusSegment(id);
-				else root.querySelector<HTMLElement>('[data-editor-stage] [data-scene-browser] input')?.focus();
-			});
-		}
+		focus
 	});
 	const snapshot = $derived(tab.snapshot);
 	const view = $derived(snapshot?.view);
@@ -50,7 +54,7 @@
 			<div bind:this={root} class="min-w-0" data-deck-editor={view.deck.id}>
 				<EditorPanels {snapshot} offline={tab.offline} step={tab.run} pinActive={pins.active} pinExpanded={pins.expanded}>
 					{#snippet outline()}
-						<SegmentList {view} {actions} watchPicture={props.watchPicture} bind:this={list} />
+						<SegmentList {view} {actions} watchPicture={props.watchPicture} send={(way) => sender?.open(way)} bind:this={list} />
 					{/snippet}
 					{#snippet stage()}
 						{#if tab.notice}
@@ -76,6 +80,8 @@
 						<div inert={pins.active}><Inspector {view} {actions} regions={pins.regions} bind:picked /></div>
 					{/snippet}
 				</EditorPanels>
+				<SegmentSend {view} {actions} save={snapshot.save} requests={pins.requests} bind:this={sender}
+					closed={(moved) => moved ? focus(actions.current().segment?.id ?? null) : list?.returnToMenu()} />
 			</div>
 		{/snippet}
 	</Composer>

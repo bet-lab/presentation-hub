@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { DeckJson, SegmentJson } from './format.wire.ts';
-import { formatDeck } from './format.wire.ts';
+import type { ClipJson } from './edit.client.ts';
+import { formatDeck, type DeckJson, type SegmentJson } from './format.wire.ts';
 import { createEditorSession } from './editor-session.client.ts';
 import type { PreviewGenerationJson } from './preview.client.ts';
 import {
@@ -36,10 +36,9 @@ afterEach(() => { for (const stop of stops.splice(0)) stop(); });
 function hub(...decks: DeckJson[]) {
 	const files = new Map(decks.map((deck) => [deck.id, formatDeck(deck)]));
 	const calls: { method: string; path: string; body: string; headers: Headers }[] = [];
-	const state = {
-		writable: true, held: '',
-		fault: null as ((call: { method: string; path: string }, act: () => Response) => Response | Promise<Response> | null) | null
-	};
+	const state: {
+		writable: boolean; held: string; fault: ((call: { method: string; path: string }, act: () => Response) => Response | null) | null;
+	} = { writable: true, held: '', fault: null };
 	const reply = (body: string | null, status: number, headers: Record<string, string> = {}) => new Response(body, { status, headers });
 	const request = async (input: RequestInfo | URL, init: RequestInit = {}) => {
 		const path = String(input);
@@ -58,14 +57,14 @@ function hub(...decks: DeckJson[]) {
 				return reply(null, 204, { etag: tagOf(body) });
 			}
 			const { to, from, deck } = JSON.parse(body);
-			const sides = [[id, headers.get('if-match'), 'from'], [to.id, to.etag, 'to']] as const;
-			const changed = sides.filter(([name, tag]) => tagOf(files.get(name) ?? '') !== tag).map(([, , side]) => side);
+			const sides = [{ side: 'from', name: id, tag: headers.get('if-match') }, { side: 'to', name: to.id, tag: to.etag }];
+			const changed = sides.filter(({ name, tag }) => tagOf(files.get(name) ?? '') !== tag).map(({ side }) => side);
 			if (changed.length) return Response.json({ changed, message: '그 사이 덱이 바뀌어 옮기지 않았습니다.' }, { status: 412 });
 			files.set(id, formatDeck(from));
 			files.set(to.id, formatDeck(deck));
 			return Response.json({ commit: 'c'.repeat(40), from: { etag: tagOf(formatDeck(from)) }, to: { etag: tagOf(formatDeck(deck)) } });
 		};
-		return await state.fault?.({ method, path }, act) ?? act();
+		return state.fault?.({ method, path }, act) ?? act();
 	};
 	const read = (id: string): DeckJson => JSON.parse(files.get(id) ?? '{}');
 	/** 다른 탭에서 노트를 고친다. */
@@ -139,7 +138,7 @@ describe('받는 덱', () => {
 });
 
 describe('받는 덱의 새 내용', () => {
-	const clip = { deckId: 'from', canvas: { w: 1280 as const, h: 800 as const }, segments: from().segments.slice(0, 3) };
+	const clip: ClipJson = { deckId: 'from', canvas: { w: 1280, h: 800 }, segments: from().segments.slice(0, 3) };
 	const put = (deck: DeckJson, place: Parameters<typeof receive>[2]['place'], redraw = false) =>
 		receive({ deck, tag: '' }, clip, { place, redraw, freshId }, scenes);
 
