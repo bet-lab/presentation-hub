@@ -112,7 +112,7 @@ A successful continuation fades away the intervening slide to reveal the earlier
 
 ## Override type and layout
 
-These keys change how one deck or one segment looks while the scene and the theme stay as they are. Presentation, presenter view, capture, PDF, offline files and thumbnails all draw them. Changing the deck canvas in the editor writes the segment `canvas` for you. No editor screen writes the other values yet, so edit the file. The editor keeps them when you change something else. Older hubs reject a deck that contains them. Leave a key out when it changes nothing.
+These keys change how one deck or one segment looks while the scene and the theme stay as they are. Presentation, presenter view, capture, PDF, offline files and thumbnails all draw them. The editor writes the deck canvas, the segment `canvas` and `type`. See [Change the deck shape and type](editor.md#change-the-deck-shape-and-type). No editor screen writes `adjust` yet, so edit the file for that. The editor keeps them when you change something else. Older hubs reject a deck that contains them. Leave a key out when it changes nothing.
 
 ```jsonc
 {
