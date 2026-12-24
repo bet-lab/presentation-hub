@@ -268,6 +268,11 @@ describe('같은 장면에 퍼뜨리기', () => {
 		expect(adjusts(changed)).toEqual([deck.segments[0]?.adjust, [open], [open], [...two, open]]);
 		expect(adjusts(apply(changed, { kind: 'spreadAdjust', id: 'a', ids: ['b', 'c', 'd'], place, values: null })))
 			.toEqual([deck.segments[0]?.adjust, undefined, undefined, two]);
+		// 같은 차례라도 태그가 다르면 다른 요소다
+		const heading: AdjustJson[] = [{ at: '1/2', tag: 'h2', size: 60 }];
+		const other = deckOf([lined('a'), lined('b', { adjust: heading })]);
+		expect(spread(other, ['b'], place, null)[1]).toEqual(heading);
+		expect(spread(other, ['b'], place)[1]).toEqual([open]);
 	});
 
 	it('이어진 구간에는 하나만 골라도 함께 적는다', () => {

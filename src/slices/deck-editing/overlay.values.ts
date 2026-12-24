@@ -293,7 +293,7 @@ export class Adjustments {
 	}
 
 	/** 그 요소에 이미 적은 항목 */
-	private sameElement({ place: from }: Spread, place: Item, props: Props): readonly Item[] {
+	private sameElement({ place: from, values }: Spread, place: Item, props: Props): readonly Item[] {
 		const path = pathOf(place.at);
 		if (path !== null) {
 			return this.items.filter((item) => {
@@ -303,11 +303,12 @@ export class Adjustments {
 			});
 		}
 		const there = this.items.filter((item) => item.at === place.at);
-		const open = there.filter((item) => item.text === undefined);
+		const tagged = there.filter((item) => item.tag?.toLowerCase() === place.tag?.toLowerCase());
+		// 글이 없는 항목은 한 차례에 하나만 적을 수 있다. 값을 적을 때는 태그가 달라도 그것을 바꾼다
+		const open = (values === null ? tagged : there).filter((item) => item.text === undefined);
 		if (open.length > 0) return open;
 		// 멈춤점마다 다른 요소가 같은 차례에 놓일 수 있다. 하나로 좁혀지지 않으면 이 요소의 값이라고 하지 않는다
-		const alike = there.filter((item) =>
-			item.tag?.toLowerCase() === place.tag?.toLowerCase() && (item.of === undefined || from.of === undefined || item.of === from.of));
+		const alike = tagged.filter((item) => item.of === undefined || from.of === undefined || item.of === from.of);
 		return alike.length === 1 ? alike : [];
 	}
 
