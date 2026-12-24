@@ -126,6 +126,30 @@ describe('그림을 세워 두기', () => {
 		expect(m.take('a')).not.toContain('a:spin.play');
 	});
 
+	it('그리지 못해 되돌려 멈춰 둔 화면은 켰다 꺼도 다시 흐르지 않는다', async () => {
+		const m = labelledMotions();
+		let broken = false;
+		const chunks = {
+			[abs(`${GEN}/scenes/a.js`)]: updatingScene(() => {
+				if (!broken) return;
+				broken = false;
+				return Promise.reject(new Error('그리지 못했다'));
+			}),
+			[abs(`${GEN}/scenes/b.js`)]: fakeScene('b')
+		};
+		const { h, deck } = await presenting({ ...FLOW, stops: FLOW.stops.map((stop) => ({ ...stop, segment: 0 })) }, { motions: m.motions, chunks });
+		tap('ArrowRight');
+		await flush();
+		await pass(h, 2);
+		expect(m.take('a')).toContain('a:spin.play');
+		broken = true;
+		await pass(h, 8);
+		expect(m.take('a')).toContain('a:spin.pause');
+		deck.freeze(true);
+		deck.freeze(false);
+		expect(m.take('a')).not.toContain('a:spin.play');
+	});
+
 	it('멈춘 뒤에 끝난 그리기가 건 움직임도 같은 시각에 멈춘다', async () => {
 		const [m, late] = [labelledMotions(), deferred<void>()];
 		let slow = false;

@@ -436,11 +436,11 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 		screen.flow(segment);
 	};
 
-	/** 닿은 자리를 세워 두거나 푼다. 건너뛰어 멈춰 있던 구간은 풀어도 흐르지 않는다 */
+	/** 닿은 자리를 세워 두거나 푼다. 건너뛰거나 그리지 못해 되돌려서 멈춰 있던 구간은 풀어도 흐르지 않는다 */
 	const rest = (work: MoveWork, on: boolean): void => {
 		work.rested = on;
 		for (const segment of screen.current()?.segments.values() ?? []) {
-			if (work.flowing.has(segment)) (on ? screen.hold : screen.flow)(segment);
+			if (work.flowing.has(segment) && segment !== work.restored) (on ? screen.hold : screen.flow)(segment);
 		}
 	};
 
