@@ -421,6 +421,7 @@ it.each([
 	['대화창이 열려 있', () => opened('dialog')],
 	['메뉴가 열려 있', () => opened('menu')],
 	['목록 상자가 열려 있', () => opened('listbox')],
+	['구간을 집고 있', () => { document.body.append(document.createElement('ol')); document.body.lastElementChild?.setAttribute('data-lifted', ''); }],
 	['편집이 잠겨 있', null]
 ])('매체 확인이 끝난 때에 %s으면 구간만 넣고 고른 구간과 초점을 둔다', async (_, act) => {
 	let locked = false;

@@ -197,7 +197,7 @@
 <svelte:window onkeydowncapture={escape} ononline={() => { if (source.state === 'failed') retry++; }} />
 
 <DragDropProvider {onDragStart} {onDragMove} {onDragEnd}>
-	<section class="outline-panel min-w-0 bg-background" aria-labelledby={uid + '-title'} data-editor-list bind:this={panel}>
+	<section class="outline-panel min-w-0 bg-background" aria-labelledby={uid + '-title'} data-editor-list data-lifted={lifted ? '' : undefined} bind:this={panel}>
 		<div class="border-b px-3 py-2.5">
 			<div class="mb-2 flex items-center justify-between gap-2">
 				<h2 id={uid + '-title'} class="font-semibold">구간</h2>
