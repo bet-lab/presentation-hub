@@ -1,7 +1,9 @@
 import type { BoxJson, LettersJson } from './element-tool.wire.ts';
 import type { StageFrame } from './mount.client.ts';
 import { ownFamilyName } from './overlay.client.ts';
-import { hasOwnText, keyOf, leavesOf, readScreen, valueAt, type ScreenReading, type Seen } from './overlay-find.client.ts';
+import {
+	contentTexts, hasOwnText, leavesOf, readScreen, textKeys, valueAt, type ScreenReading, type Seen, type TextKeys
+} from './overlay-find.client.ts';
 import type { SceneProps } from './scene-input.values.ts';
 
 // 무대의 요소를 고르고 잰다. 자리와 길이는 장면이 받는 캔버스의 px 로 낸다.
@@ -31,12 +33,14 @@ export function readSight(target: Element, props: SceneProps): Sight {
 	const screen = readScreen(target);
 	const seen = new Map(screen.all.map((one) => [one.element, one]));
 	const seenOf = (element: Element | null): Seen | null => (element === null ? null : seen.get(element) ?? null);
-	const texts = new Set(leavesOf(props.entries).flatMap((leaf) => (leaf.isNumber ? [] : leaf.keys)));
-	const keys = new Map<Seen, string>();
-	const fullKey = (one: Seen): string => {
-		const key = keys.get(one) ?? keyOf(one.full);
-		keys.set(one, key);
-		return key;
+	const written = leavesOf(props.entries).filter((leaf) => !leaf.isNumber);
+	const texts = new Set(written.flatMap((leaf) => leaf.keys));
+	const content = contentTexts(written);
+	const keys = new Map<Seen, TextKeys>();
+	const keysOf = (one: Seen): TextKeys => {
+		const known = keys.get(one) ?? textKeys(one.full);
+		keys.set(one, known);
+		return known;
 	};
 
 	/** 장면이 이 요소에 글이나 수 하나의 칸을 적어 두었는지 */
@@ -55,7 +59,7 @@ export function readSight(target: Element, props: SceneProps): Sight {
 		for (let at = chunk; !at.declares; ) {
 			const outer = seenOf(at.element.parentElement);
 			if (outer === null) break;
-			if (isField(outer) || (texts.has(fullKey(outer)) && fullKey(outer) !== fullKey(chunk))) return outer;
+			if (isField(outer) || content.showsOther(keysOf(outer), keysOf(chunk).full)) return outer;
 			at = outer;
 		}
 		return chunk;
@@ -71,7 +75,7 @@ export function readSight(target: Element, props: SceneProps): Sight {
 		}
 	}
 	const wordsOf = (one: Seen): string =>
-		(hasOwnText(one) || isField(one) || texts.has(fullKey(one)) ? one.full : one.children.map(wordsOf).filter((text) => text !== '').join(' ')).replace(/\s+/g, ' ').trim();
+		(hasOwnText(one) || isField(one) || texts.has(keysOf(one).full) ? one.full : one.children.map(wordsOf).filter((text) => text !== '').join(' ')).replace(/\s+/g, ' ').trim();
 	return { screen, choices: [...choices.values()], seenOf, wordsOf };
 }
 

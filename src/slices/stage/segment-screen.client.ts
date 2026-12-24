@@ -277,7 +277,9 @@ export function createSegmentScreen(o: SegmentScreenOptions): SegmentScreen {
 			watch('first', () => {
 				frame.sync();
 				const { ready } = mounted;
-				return adjust.length === 0 && plan.typography === null ? ready : Promise.resolve(ready).then(() => frame.settled());
+				// 비율만 다른 구간도 장면이 준비를 마치며 칠한 바탕을 여백에 옮긴다
+				const plain = adjust.length === 0 && plan.typography === null && draw.input.canvas.is(plan.canvas);
+				return plain ? ready : Promise.resolve(ready).then(() => frame.settled());
 			});
 			if (refs.length > 0) {
 				// 이웃과 함께 올라올 수 있는 구간의 선언만 본다. 그 구간을 불러오거나 매체를 받지 않는다.

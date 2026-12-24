@@ -1,4 +1,5 @@
 /** 편집 탭 한 곳의 덱 저장. 알림은 GET을 요청할 뿐, 확인되지 않은 태그로 PUT하지 않는다. */
+import { readDeckShape } from './deck.wire.ts';
 import type { DeckJson } from './format.wire.ts';
 import {
 	confirmed, creationBody, deckUrl, fitsRequest, readFailure, readHold, readRevision, saveView, writeHeaders,
@@ -230,7 +231,7 @@ export function createDeckSave(port: SavePort) {
 					continue;
 				}
 				if (readError || writeError || refused() || !writable || cancel || !(current instanceof Editing)) break;
-				current = new Sent(current.base, current.draft, null);
+				current = new Sent(current.base, current.draft, null, current.origin);
 				publish();
 				await write(url, current);
 			}
@@ -297,8 +298,17 @@ export function createDeckSave(port: SavePort) {
 	function overwrite(approved: number) {
 		if (signal.aborted || !writable || approved !== approval() || !(current instanceof SaveConflict)) return;
 		// 정규화한 결과가 같아도 사용자가 고른 원격 판이 그대로인지 서버에서 검사한다.
-		current = new Editing(current.remote, current.draft);
+		current = new Editing(current.remote, current.draft, current.base);
 		return flush();
+	}
+
+	/** 덮어쓰면 사라지는 것을 셀 두 판. 지금 확인을 받는 충돌이 아니면 내주지 않는다. */
+	function outside(approved: number) {
+		if (signal.aborted || approved !== approval() || !(current instanceof SaveConflict)) return null;
+		// 그사이 장면이 바뀌어도 읽히도록 꼴만 본다.
+		const before = readDeckShape(current.base.body.text, { id: port.id });
+		const after = readDeckShape(current.remote.body.text, { id: port.id });
+		return before.ok && after.ok ? { before: before.deck, after: after.deck } : null;
 	}
 
 	/** 이력에서 확정된 연산만 호출자가 전달한다. 잘못된 대상은 화면 이력에도 적용하지 않는다. */
@@ -326,7 +336,7 @@ export function createDeckSave(port: SavePort) {
 	}
 
 	return {
-		refresh, retry, probe, confirm, flush, reload, overwrite, dispose,
+		refresh, retry, probe, confirm, flush, reload, overwrite, outside, dispose,
 		/** 복제할 때 사용하는 원본 태그다. 편집 중이거나 새 판을 확인할 수 없으면 내주지 않는다. */
 		get savedTag() {
 			return !signal.aborted && !running && !readError && current instanceof SavedDeck ? current.tag.text : null;

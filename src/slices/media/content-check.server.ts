@@ -1,6 +1,7 @@
 /** 반영과 작업 사본의 검사에서는 재생할 한 판을 고르지 않고 관계에 적힌 모든 매체를 확인한다. */
-import { lstat, readFile, readdir } from 'node:fs/promises';
-import { join, relative } from 'node:path';
+import { lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join, relative } from 'node:path';
 import { runSeveral } from '../../platform/run-several.server.ts';
 import type { MediaCheckJson } from './check.server.ts';
 import { readRelationName } from './derived.wire.ts';
@@ -75,32 +76,11 @@ async function hasFile(homes: string[], hash: string) {
 	return false;
 }
 
-/** 덱과 참고 항목이 공유한 원본은 한 번만 검사하고 진단은 각각의 사용처로 돌려준다. */
-export async function checkContentMedia(
-	roots: { contentRoot: string; hubRoot: string }, decks: DeckMediaJson, library: Library, ports: { readCheckout: ReadCheckout }
-) {
-	const uses = new Map<string, Use[]>();
-	/** 매체를 한 번만 읽더라도 어느 파일에서 고칠지 잃지 않는다. */
-	function add(hash: string, use: Use) {
-		const locations = uses.get(hash) ?? [];
-		locations.push(use);
-		uses.set(hash, locations);
-	}
-	for (const deck of decks.decks) {
-		for (const { sha256, segment } of deck.media) add(sha256, {
-			kind: 'deck', deck: deck.id, segment, at: { file: `decks/${deck.id}/deck.json`, path: segment ?? '' }
-		});
-	}
-	const items = library.ok ? library.value.items : [];
-	for (const { id, media } of items) {
-		media.forEach((ref, i) => add(ref.slice('media:'.length), {
-			kind: 'item', at: { file: `library/items/${id}.json`, path: `/media/${i}` }
-		}));
-	}
+/** 원본 하나와 그 관계에 적힌 매체를 모두 확인한다. 저장 검사와 붙여 넣기 전의 확인이 함께 쓴다. */
+function mediaChecker(roots: { contentRoot: string; hubRoot: string }, ports: { readCheckout: ReadCheckout }) {
 	const shelf = openMediaShelf(roots, ports);
 	const verified = new Map<string, string>();
 	let homes: string[] | undefined;
-	/** 원본 하나와 그 관계에 적힌 매체를 모두 확인한다. */
 	async function check([sha, locations]: [string, Use[]]): Promise<Found> {
 		const found: Found = { issues: [], missing: [], derived: [] };
 		/** 누락된 덱 매체는 기존 명령의 덱·구간·역할 진단을 쓴다. 항목은 JSON 포인터를 유지한다. */
@@ -147,6 +127,32 @@ export async function checkContentMedia(
 		}
 		return found;
 	}
+	return { check, verified };
+}
+
+/** 덱과 참고 항목이 공유한 원본은 한 번만 검사하고 진단은 각각의 사용처로 돌려준다. */
+export async function checkContentMedia(
+	roots: { contentRoot: string; hubRoot: string }, decks: DeckMediaJson, library: Library, ports: { readCheckout: ReadCheckout }
+) {
+	const uses = new Map<string, Use[]>();
+	/** 매체를 한 번만 읽더라도 어느 파일에서 고칠지 잃지 않는다. */
+	function add(hash: string, use: Use) {
+		const locations = uses.get(hash) ?? [];
+		locations.push(use);
+		uses.set(hash, locations);
+	}
+	for (const deck of decks.decks) {
+		for (const { sha256, segment } of deck.media) add(sha256, {
+			kind: 'deck', deck: deck.id, segment, at: { file: `decks/${deck.id}/deck.json`, path: segment ?? '' }
+		});
+	}
+	const items = library.ok ? library.value.items : [];
+	for (const { id, media } of items) {
+		media.forEach((ref, i) => add(ref.slice('media:'.length), {
+			kind: 'item', at: { file: `library/items/${id}.json`, path: `/media/${i}` }
+		}));
+	}
+	const { check, verified } = mediaChecker(roots, ports);
 	const checked = await runSeveral([...uses], TOGETHER, check);
 	const issues = [...(library.ok ? [] : library.issues), ...checked.flatMap((found) => found.issues)];
 	// 누락·훼손은 위에서 /media 위치에 보고했다. 용도는 바이트까지 확인한 원본과만 대조한다.
@@ -163,4 +169,25 @@ export async function checkContentMedia(
 		unreadable: decks.unreadable,
 		missing: checked.flatMap((found) => found.missing), derived: checked.flatMap((found) => found.derived)
 	};
+}
+
+/** 커밋에서 읽은 매체 파일만 펼쳐 저장 검사와 같이 판정하고, 덱에 넣으면 저장이 거절될 원본을 고른다. */
+export async function unusableDeckMedia(
+	files: readonly MediaFileJson[], hashes: readonly string[], hubRoot: string, ports: { readCheckout: ReadCheckout }
+): Promise<string[]> {
+	const contentRoot = await mkdtemp(join(tmpdir(), 'hub-media-'));
+	try {
+		for (const { path, bytes, mode } of files) {
+			await mkdir(dirname(join(contentRoot, path)), { recursive: true });
+			await writeFile(join(contentRoot, path), bytes, { flag: 'wx', mode: mode === '100644' ? 0o644 : 0o755 });
+		}
+		const { check } = mediaChecker({ contentRoot, hubRoot }, ports);
+		const unusable = await runSeveral(hashes, TOGETHER, async (sha) => {
+			const { issues, missing, derived } = await check([sha, [{ kind: 'deck', deck: '', segment: null, at: { file: '', path: '' } }]]);
+			return issues.length || missing.length || derived.length ? [sha] : [];
+		});
+		return unusable.flat();
+	} finally {
+		await rm(contentRoot, { recursive: true, force: true });
+	}
 }

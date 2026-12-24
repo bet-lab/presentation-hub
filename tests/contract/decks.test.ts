@@ -13,6 +13,7 @@ import { deckMessage } from '../../src/slices/scene-catalog/index.ts';
 import { readExpanderInput, readHubMessage, readPlan } from '../../src/slices/stage/index.ts';
 import { expandDeck, type JsonValue } from '../../src/slices/timeline/index.ts';
 import { tempDir } from '../helpers/build.ts';
+import { REJECT_PATHS } from '../helpers/refused-decks.ts';
 
 const DECKS = fileURLToPath(new URL('./decks/', import.meta.url));
 
@@ -117,7 +118,8 @@ describe('덱 계약', () => {
 			if (!result.ok) throw new Error(id);
 			expect(formatDeck(result.deck), id).toBe(text);
 			const copied = duplicateDeck(result.deck, 'copy', scenes);
-			expect(copied, id).toEqual({ ...result, deck: { ...result.deck, id: 'copy', derivedFrom: id } });
+			const title = result.deck.title + ' 사본';
+			expect(copied, id).toEqual({ ...result, deck: { ...result.deck, id: 'copy', title, derivedFrom: id } });
 		}
 		for (const { name, deck, folder } of reject) {
 			const opened = await openDeck({ contentRoot: content.dir, id: folder, scenes });
@@ -153,54 +155,12 @@ describe('덱 계약', () => {
 		}
 	});
 
-	it('덧씌운 값의 잘못은 그 값의 자리를 짚어 거절한다', async () => {
-		const adjust = '/segments/0/adjust';
-		const places: Record<string, string> = {
-			'type-empty': '/type',
-			'type-not-object': '/type',
-			'type-unknown-key': '/type/color',
-			'type-scale-too-large': '/type/scale',
-			'type-title-empty': '/type/title',
-			'type-body-empty': '/type/body',
-			'type-font-with-theme-id': '/type/title/font',
-			'type-weight-not-integer': '/type/body/weight',
-			'segment-canvas-4-3': '/segments/0/canvas/h',
-			'segment-canvas-unknown-fit': '/segments/0/canvas/fit',
-			'segment-canvas-unknown-key': '/segments/0/canvas/scale',
-			'adjust-not-array': adjust,
-			'adjust-empty': adjust,
-			'adjust-too-many': adjust,
-			'adjust-missing-at': `${adjust}/0/at`,
-			'adjust-empty-at': `${adjust}/0/at`,
-			'adjust-pointer-escape': `${adjust}/0/at`,
-			'adjust-child-from-zero': `${adjust}/0/at`,
-			'adjust-child-without-tag': `${adjust}/0/tag`,
-			'adjust-pointer-with-tag': `${adjust}/0/tag`,
-			'adjust-pointer-with-of': `${adjust}/0/of`,
-			'adjust-of-zero': `${adjust}/0/of`,
-			'adjust-blank-text': `${adjust}/0/text`,
-			'adjust-long-text': `${adjust}/0/text`,
-			'adjust-same-place': `${adjust}/1`,
-			'adjust-same-place-and-text': `${adjust}/1`,
-			'adjust-no-value': `${adjust}/0`,
-			'adjust-unknown-key': `${adjust}/0/color`,
-			'adjust-font-name': `${adjust}/0/font`,
-			'adjust-size-too-small': `${adjust}/0/size`,
-			'adjust-size-overflow': `${adjust}/0/size`,
-			'adjust-weight-too-large': `${adjust}/0/weight`,
-			'adjust-unknown-align': `${adjust}/0/align`,
-			'adjust-move-too-far': `${adjust}/0/move/1`,
-			'adjust-move-one-number': `${adjust}/0/move/1`,
-			'adjust-width-zero': `${adjust}/0/width`,
-			'adjust-cols-too-large': `${adjust}/0/cols/0`,
-			'adjust-swap-false': `${adjust}/0/swap`
-		};
-		const overlaid = reject.filter(({ name }) => /^deck-shape--(?:type|segment-canvas|adjust)-/.test(name));
-		const found = overlaid.map(({ name, deck, folder }) => {
-			const read = validateDeck(deck, { id: folder, scenes });
-			return [name.slice('deck-shape--'.length), read.ok ? null : read.errors.map((error) => error.path).join(' ')];
+	it('거절할 덱마다 뜻한 자리 하나를 짚는다', async () => {
+		const found = (await readCollection('reject')).map(({ name, text }) => {
+			const read = openDeckText({ id: name.replace('--', '-'), text }, scenes);
+			return [name, read.ok ? null : read.errors.map(({ path }) => path)];
 		});
-		expect(Object.fromEntries(found)).toEqual(places);
+		expect(Object.fromEntries(found)).toEqual(REJECT_PATHS);
 	});
 
 	it('덧씌운 값이 내용에 없는 칸을 가리키거나 이어진 구간끼리 다르면 경고만 한다', async () => {

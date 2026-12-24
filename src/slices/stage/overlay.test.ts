@@ -124,6 +124,18 @@ describe('만든 비율이 다른 구간', () => {
 		expect(color('<main><section style="background: rgb(4, 5, 6)"></section></main>')).toBe('rgb(4, 5, 6)');
 		expect(color('<main style="background: rgba(1, 2, 3, 0.5)"></main>')).toBe('var(--color-slide-bg)');
 	});
+
+	it('여백의 색은 장면을 덮는 요소에서만 읽고, 장면이 준비를 마치며 칠한 바탕도 읽는다', async () => {
+		vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+			const [left, top, right, bottom] = this.id === 'badge' ? [40, 80, 130, 110] : [0, 40, 1280, 760];
+			return { left, top, right, bottom, x: left, y: top, width: right - left, height: bottom - top, toJSON: () => ({}) };
+		});
+		const frame = open({ deck: 800, scene: 720, html: '<main id="m"><b id="badge" style="background: rgb(200, 60, 0)">새 소식</b></main>' });
+		expect(themeRoot(frame).style.background).toBe('var(--color-slide-bg)');
+		at('m').style.background = 'rgb(7, 8, 9)';
+		await frame.settled();
+		expect(themeRoot(frame).style.background).toBe('rgb(7, 8, 9)');
+	});
 });
 
 describe('덱 전체 글자', () => {
@@ -224,6 +236,30 @@ describe('요소에 거는 값', () => {
 			adjust: [{ at: '1/1', tag: 'span', move: [1, 2] }, { at: '2', tag: 'img', width: 40 }, { at: '3', tag: 'div', width: 40 }]
 		});
 		expect(['s', 'i', 'd'].map((id) => css(id).display)).toEqual(['inline-block', 'inline', 'block']);
+	});
+
+	it('문장 안의 조각에 준 정렬은 같은 글만 담은 가장 가까운 상자가 맡는다. 다른 글과 함께 든 상자는 그대로 둔다', () => {
+		open({
+			html: '<h2 id="h"><span id="a"><span id="w">질문</span></span></h2><p id="p"><span id="n">이름</span> 뒤의 글</p>',
+			props: { question: '질문', name: '이름' },
+			adjust: [{ at: '/question', align: 'right' }, { at: '/name', align: 'center' }]
+		});
+		expect([css('h').textAlign, css('w').display]).toEqual(['right', 'inline']);
+		expect(at('p').hasAttribute('data-ph-value')).toBe(false);
+	});
+
+	it('조각에 폭도 주었으면 제 상자 안에서 맞추고, 바깥 상자에 따로 준 정렬이 먼저다', () => {
+		const html = '<h2 id="h"><span id="w">질문</span></h2>';
+		const props = { question: '질문' };
+		open({ html, props, adjust: [{ at: '/question', align: 'right', width: 300 }] });
+		expect([css('w').textAlign, css('w').display, at('h').hasAttribute('data-ph-value')]).toEqual(['right', 'inline-block', false]);
+		frames.splice(0).forEach((frame) => frame.remove());
+		const frame = open({ html, props, adjust: [{ at: '1', tag: 'h2', align: 'center' }, { at: '/question', align: 'right' }] });
+		expect(css('h').textAlign).toBe('center');
+		// 화면이 바뀌어 다시 걸어도 같다
+		at('w').textContent = '질문';
+		frame.sync();
+		expect(css('h').textAlign).toBe('center');
 	});
 
 	it('가로로 늘어선 묶음의 자식은 늘거나 줄지 않게 해야 폭이 듣는다', () => {
@@ -375,6 +411,20 @@ describe('잠깐 거는 다른 목록', () => {
 		await Promise.resolve();
 		expect(marks).not.toHaveBeenCalled();
 		watch.disconnect();
+	});
+
+	it('조각의 정렬을 맡은 상자도 값을 뺀 만큼 따라 바뀌고, 되돌리면 표시가 남지 않는다', () => {
+		const pick = { html: '<h2 id="h"><span id="w">질문</span></h2>', props: { question: '질문' } };
+		const sides = (): boolean[] => ['w', 'h'].map((id) => css(id).textAlign === 'right');
+		const alone = open({ ...pick, adjust: [{ at: '/question', align: 'right' }] });
+		expect(sides()).toEqual([true, true]);
+		expect(alone.values.peek((hide) => { hide(() => true); return sides(); })).toEqual([false, false]);
+		expect(sides()).toEqual([true, true]);
+		alone.remove();
+		const wide = open({ ...pick, adjust: [{ at: '/question', width: 300 }, { at: '1/1', tag: 'span', align: 'right' }] });
+		expect(sides()).toEqual([true, false]);
+		expect(wide.values.peek((hide) => { hide(({ index }) => index === 0); return sides(); })).toEqual([true, true]);
+		expect([sides(), at('h').hasAttribute('data-ph-value')]).toEqual([[true, false], false]);
 	});
 });
 

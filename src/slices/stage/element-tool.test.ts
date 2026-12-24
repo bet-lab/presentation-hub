@@ -152,6 +152,16 @@ describe('고르기', () => {
 		expect(await pick(5, 5)).toMatchObject({ place: { at: '/question' }, text: '가 나', box: { x: 0, y: 0, w: 200, h: 40 } });
 	});
 
+	it('강조 표시를 걷어 내고 쪼개 그린 글도 온 글을 고른다. 번호 옆에 통째로 그린 글은 그 글이다', async () => {
+		const { pick } = open(
+			'<p data-box="0 0 400 40"><i data-box="0 0 90 40">핵심</i> <i data-box="100 0 90 40">값</i></p>'
+			+ '<div data-box="0 100 400 40"><b data-box="0 100 40 40">1</b><h3 data-box="50 100 300 40">제목</h3></div>',
+			{ lead: '**핵심** 값', titles: ['제목'] }
+		);
+		expect(await pick(10, 10)).toMatchObject({ name: '글', text: '핵심 값', place: { at: '1', tag: 'p', of: 1 } });
+		expect(await pick(60, 110)).toMatchObject({ name: '소제목', text: '제목', place: { at: '/titles/0', text: '제목' } });
+	});
+
 	it('장면이 자리를 적은 요소는 글 속에 있어도 그대로 고른다. 그 안의 조각은 그 요소로 올린다', async () => {
 		const { pick } = open(
 			'<p data-box="0 0 300 80">약 <b data-box="50 0 90 80" data-object-from="/value"><i data-box="50 0 30 80">7</i><i data-box="80 0 30 80">2</i></b> 퍼센트</p>', { value: 72 }

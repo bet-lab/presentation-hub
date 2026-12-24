@@ -1,6 +1,7 @@
 import { onMount, untrack } from 'svelte';
 import { toast } from 'svelte-sonner';
 import { clearFailure, showFailure } from '$hub-ui/parts/failure-toast.ts';
+import { hideResult, showWorking } from '$hub-ui/parts/result-toast.ts';
 import type { EditorCommand, EditorProps } from './editor.client.ts';
 import { bindEditorKeys } from './editor-keys.client.ts';
 import { createEditorSession, type EditorSnapshot } from './editor-session.client.ts';
@@ -12,6 +13,15 @@ type Controls = {
 	insert(): void;
 	addBeat(): void;
 };
+
+/** 붙여 넣기 전의 매체 확인이 0.4초를 넘길 때만 진행을 알린다. */
+function checking() {
+	const timer = setTimeout(() => showWorking('deck-paste', '그림을 확인하는 중입니다.'), 400);
+	return () => {
+		clearTimeout(timer);
+		hideResult('deck-paste');
+	};
+}
 
 /** 사본과 덱 id에 묶여 있다. 조회·저장 중에도 컴포넌트와 편집 중인 칸은 유지한다. */
 export function openEditorTab(read: () => EditorProps, controls: Controls) {
@@ -100,7 +110,7 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 
 	$effect(() => {
 		const root = controls.root();
-		if (root) return bindEditorKeys(root, session, run, controls.locked);
+		if (root) return bindEditorKeys(root, session, run, controls.locked, checking);
 	});
 
 	$effect(() => {
