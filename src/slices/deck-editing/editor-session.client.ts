@@ -181,8 +181,9 @@ export function createEditorSession(options: Options) {
 		history = result.history;
 		warnings = result.warnings;
 		const landed = landing(deck, next, index);
-		// 고른 자리를 두고 새 구간만 넣었으면 편집하던 것은 그대로다. 열어 둔 설정 창과 확인 중인 파일이 이어진다.
-		show(landed, focus, kind === 'duplicate' && sameTarget(landed, target));
+		// 새 구간만 넣었거나 비율과 맞춤만 바꿨고 고른 자리가 같으면 편집하던 것은 그대로다. 열어 둔 설정 창과 확인 중인 파일이 이어진다.
+		const beside = kind === 'duplicate' || kind === 'setCanvas' || kind === 'setFit';
+		show(landed, focus, beside && sameTarget(landed, target));
 		return true;
 	}
 

@@ -285,9 +285,16 @@ describe('저장 판과 정지 자리의 결합', () => {
 		expect(await readPictures({ ...view, savedTag: null }, 3, controller.signal, request)).toEqual({ state: 'saving' });
 		expect(request).not.toHaveBeenCalled();
 		for (const read of [
-			reply(base, tag, 2), reply(base, tag, 3, 'e'.repeat(16)), reply(base, 'different'),
+			reply(base, tag, 2), reply(base, tag, 3, 'e'.repeat(16)),
 			reply({ ...base, title: '같은 주소의 다른 덱' }), vi.fn<typeof fetch>().mockRejectedValue(new Error('연결 끊김'))
 		]) expect(await readPictures(view, 3, controller.signal, read)).toEqual({ state: 'failed' });
+		// 밖에서 덱이나 장면이 바뀐 것은 따로 알린다
+		for (const read of [
+			reply(base, 'different'), reply(base, 'different', 2),
+			vi.fn<typeof fetch>().mockResolvedValue(new Response('', { status: 409 }))
+		]) {
+			expect(await readPictures(view, 3, controller.signal, read)).toEqual({ state: 'failed', stale: true });
+		}
 		controller.abort();
 		expect(await readPictures(view, 3, controller.signal, request)).toEqual({ state: 'failed' });
 		expect(request).toHaveBeenCalledTimes(1);

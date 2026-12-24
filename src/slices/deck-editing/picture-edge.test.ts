@@ -54,20 +54,20 @@ function open(segments: SegmentJson[], h: 720 | 800 = 720): EditorView {
 }
 
 type Image = ReturnType<typeof picture>;
-/** 정지 자리마다 줄 그림. 없는 자리는 실패한 그림이다 */
-function server(view: EditorView, images: (Image | null | Promise<Image>)[]) {
+/** 정지 자리마다 줄 그림. 없는 자리는 missing 상태로 답한다 */
+function server(view: EditorView, images: (Image | null | Promise<Image>)[], { missing = 503, stops = 200, etag = tag } = {}) {
 	const asked: number[] = [];
 	const request = vi.fn<typeof fetch>(async (input, init) => {
 		const url = String(input);
-		if (url.includes('/stops?')) return Response.json({ generation, input: 'b'.repeat(64), stops: images.length });
-		if (!url.includes('/thumbnails/')) return new Response(formatDeck(view.deck), { headers: { etag: tag } });
+		if (url.includes('/stops?')) return Response.json({ generation, input: 'b'.repeat(64), stops: images.length }, { status: stops });
+		if (!url.includes('/thumbnails/')) return new Response(formatDeck(view.deck), { headers: { etag } });
 		const stop = Number(/thumbnails\/(\d+)/.exec(url)?.[1]);
 		asked.push(stop);
 		const gone = new Promise<never>((_, reject) => {
 			init?.signal?.addEventListener('abort', () => { reject(new DOMException('', 'AbortError')); });
 		});
 		const image = await Promise.race([Promise.resolve(images[stop]), gone]);
-		return image ? new Response(String(stop)) : new Response('', { status: 503 });
+		return image ? new Response(String(stop)) : new Response('', { status: missing });
 	});
 	const read = async (blob: Blob) => {
 		const image = await images[Number(await blob.text())];
@@ -86,24 +86,39 @@ describe('끝까지 찬 구간 찾기', () => {
 		const progress = vi.fn();
 		const found = await edgeSegments(view, { ids: ['a', 'b', 'gone'], signal: new AbortController().signal, progress }, tools);
 		// 장면이 없는 구간은 그림이 없으니 읽지 않는다
-		expect(found).toEqual({ complete: true, ids: ['b'] });
+		expect(found).toEqual({ complete: true, changed: false, ids: ['b'] });
 		expect(asked).toEqual([0, 1, 2, 3]);
 		expect(progress.mock.calls).toEqual([[0, 4], [1, 4], [2, 4], [3, 4], [4, 4]]);
 	});
 
-	it('그림 하나를 읽지 못하면 나머지를 그만 읽고 다 읽지 못했다고 알린다', async () => {
+	it.each([
+		['503이면 다 읽지 못했다고', 503, false],
+		['409면 읽는 동안 덱이 바뀌었다고', 409, true]
+	])('그림 하나가 %s 알리고 나머지를 그만 읽는다', async (_, missing, changed) => {
 		const view = open([segment('a', [0.2, 0.4, 0.6, 0.8]), segment('b')]);
-		const { tools, asked } = server(view, [filled(), null, plain(), plain(), plain(), plain()]);
+		const { tools, asked } = server(view, [filled(), null, plain(), plain(), plain(), plain()], { missing });
 		const found = await edgeSegments(view, { ids: ['a', 'b'], signal: new AbortController().signal, progress: vi.fn() }, tools);
-		expect(found.complete).toBe(false);
+		expect(found).toMatchObject({ complete: false, changed });
 		expect(asked.length).toBeLessThan(6);
+	});
+
+	it.each([
+		['저장 표가 다르면 덱이 바뀐 것이다', { etag: '"' + 'd'.repeat(64) + '"' }, true],
+		['정지 자리가 409면 덱이 바뀐 것이다', { stops: 409 }, true],
+		['정지 자리가 503이면 읽지 못한 것이다', { stops: 503 }, false]
+	])('시작할 때 %s', async (_, answers, changed) => {
+		const view = open([segment('a')]);
+		const { tools, asked } = server(view, [plain()], answers);
+		expect(await edgeSegments(view, { ids: ['a'], signal: new AbortController().signal, progress: vi.fn() }, tools))
+			.toEqual({ complete: false, changed, ids: [] });
+		expect(asked).toEqual([]);
 	});
 
 	it('저장한 파일이 화면의 덱과 다르면 그림을 읽지 않는다', async () => {
 		const view = open([segment('a')]);
 		const { tools, asked } = server(open([segment('b')]), [plain()]);
 		expect(await edgeSegments(view, { ids: ['a'], signal: new AbortController().signal, progress: vi.fn() }, tools))
-			.toEqual({ complete: false, ids: [] });
+			.toEqual({ complete: false, changed: false, ids: [] });
 		expect(asked).toEqual([]);
 	});
 
@@ -114,7 +129,7 @@ describe('끝까지 찬 구간 찾기', () => {
 		const search = edgeSegments(view, { ids: ['a'], signal: controller.signal, progress: vi.fn() }, tools);
 		await vi.waitFor(() => { expect(asked).toEqual([0, 1]); });
 		controller.abort();
-		expect(await search).toEqual({ complete: false, ids: [] });
+		expect(await search).toEqual({ complete: false, changed: false, ids: [] });
 		expect(asked).toEqual([0, 1]);
 	});
 
@@ -131,7 +146,7 @@ describe('끝까지 찬 구간 찾기', () => {
 			const view = open([segment('a', [], made)], 800);
 			const { tools } = server(view, [picture(WHITE, boxes, 200)]);
 			expect(await edgeSegments(view, { ids: ['a'], signal: new AbortController().signal, progress: vi.fn() }, tools))
-				.toEqual({ complete: true, ids });
+				.toEqual({ complete: true, changed: false, ids });
 		});
 	});
 });

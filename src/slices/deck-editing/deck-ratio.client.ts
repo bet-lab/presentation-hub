@@ -72,7 +72,9 @@ export function createDeckRatio({ current, commit, saved, regions, publish, tell
 		check();
 		if (running !== own) return;
 		cancel();
-		finish(result?.complete ? result.ids : null);
+		// 새 덱을 받기 전에도 서버는 바뀐 것을 안다. 옛 덱에 적용하면 저장이 충돌한다
+		if (result?.changed) tell(CHANGED);
+		else finish(result?.complete ? result.ids : null);
 	}
 
 	function change(ratio: Ratio) {

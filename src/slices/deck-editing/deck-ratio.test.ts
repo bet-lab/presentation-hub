@@ -26,7 +26,7 @@ function open({ canvas = wide, segments = [row('a'), row('b'), row('c')], region
 	let history: EditHistory = startHistory(deck);
 	const { promise, resolve } = Promise.withResolvers<Found>();
 	const find = vi.fn<Find>(answer ?? (async (_, { signal }) => Promise.race([promise, new Promise<Found>((stop) => {
-		signal.addEventListener('abort', () => { stop({ complete: false, ids: [] }); });
+		signal.addEventListener('abort', () => { stop({ complete: false, changed: false, ids: [] }); });
 	})])));
 	const step = (result: ReturnType<typeof edit>) => {
 		if (!result.ok) throw new Error(JSON.stringify(result.errors));
@@ -48,7 +48,7 @@ function open({ canvas = wide, segments = [row('a'), row('b'), row('c')], region
 	const saved = vi.fn(async () => saves);
 	const ratio = createDeckRatio({ current: view, commit, saved, regions: () => regions, publish, tell, find });
 	return {
-		ratio, commit, publish, tell, find, saved, found: (ids: string[], complete = true) => { resolve({ complete, ids }); },
+		ratio, commit, publish, tell, find, saved, found: (ids: string[], complete = true, changed = false) => { resolve({ complete, changed, ids }); },
 		get deck() { return history.deck; }, original: formatDeck(deck),
 		edit: (op: EditJson) => step(edit(history, op, scenes)),
 		undo: () => step(undo(history, scenes)), redo: () => step(redo(history, scenes))
@@ -144,7 +144,7 @@ describe('찾는 중', () => {
 	it.each([
 		['90초 안에 다 읽지 못하면', {}, async () => { await vi.advanceTimersByTimeAsync(90_000); }],
 		['저장하지 못했으면', { saves: false }, async () => { await vi.advanceTimersByTimeAsync(0); }],
-		['그림 하나를 읽지 못했으면', { find: async () => ({ complete: false, ids: ['b'] }) }, async () => { await vi.advanceTimersByTimeAsync(0); }]
+		['그림 하나를 읽지 못했으면', { find: async () => ({ complete: false, changed: false, ids: ['b'] }) }, async () => { await vi.advanceTimersByTimeAsync(0); }]
 	] satisfies [string, Parameters<typeof open>[0], () => Promise<void>][])('%s 모두 모양 그대로 바꾸고 알린다', async (_, options, wait) => {
 		const t = open(options);
 		t.ratio.change('16:10');
@@ -171,6 +171,21 @@ describe('찾는 중', () => {
 		await vi.advanceTimersByTimeAsync(0);
 		expect(t.commit).not.toHaveBeenCalled();
 		expect(t.deck.canvas).toEqual(wide);
+		expect(t.tell).toHaveBeenCalledExactlyOnceWith(CHANGED);
+	});
+
+	it.each([
+		['비율을 바꾸지 않는다', { canvas: wide }, (t: ReturnType<typeof open>) => { t.ratio.change('16:10'); }],
+		['구간마다 맞춤도 바꾸지 않는다', { canvas: tall, segments: [row('a', { canvas: wide })] }, (t: ReturnType<typeof open>) => { t.ratio.fit('each'); }]
+	])('읽는 동안 바깥에서 덱이 바뀌었으면 %s', async (_, options, act) => {
+		const t = open(options);
+		act(t);
+		await vi.waitFor(() => { expect(t.find).toHaveBeenCalledOnce(); });
+		t.found([], false, true);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(t.commit).not.toHaveBeenCalled();
+		expect(formatDeck(t.deck)).toBe(t.original);
+		expect(t.publish).toHaveBeenLastCalledWith(null);
 		expect(t.tell).toHaveBeenCalledExactlyOnceWith(CHANGED);
 	});
 

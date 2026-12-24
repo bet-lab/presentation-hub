@@ -98,6 +98,120 @@ test('찾는 중에 취소하거나 덱을 고치면 비율을 바꾸지 않는�
 	await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
+test('찾는 동안 다른 손이 덱을 저장하면 비율을 바꾸지 않고 저장도 충돌하지 않는다', async ({ page, controls }) => {
+	const { release, count } = await hold(page);
+	await controls.open(edgeDeck);
+	await settings(page);
+	await radio(ratio(page), '16:10').click();
+	await expect.poll(count).toBe(4);
+	// 이 탭이 새 덱을 받기 전에 그림의 답이 먼저 온다
+	let reload = () => {};
+	const late = new Promise<void>((done) => { reload = done; });
+	await page.route('**/api/decks/demo', async (route) => {
+		if (route.request().method() === 'GET') await late;
+		await route.fallback();
+	});
+	const origin = new URL(page.url()).origin;
+	const api = origin + '/api/decks/demo';
+	const opened = await page.request.get(api);
+	const theirs: DeckJson = { ...await opened.json(), title: '다른 손이 저장한 제목' };
+	const saved = await page.request.put(api, { headers: { 'if-match': opened.headers().etag, origin }, data: theirs, timeout: 90_000 });
+	expect(saved.status(), await saved.text()).toBe(204);
+	release();
+	await expect(page.getByText('찾는 동안 덱이 바뀌었습니다. 다시 누르세요.')).toBeVisible(wait);
+	await expect(searching(page)).toHaveCount(0);
+	reload();
+	await expect(page.getByRole('textbox', { name: '덱 제목' })).toHaveValue(theirs.title, wait);
+	await expect(radio(ratio(page), '16:9')).toBeChecked();
+	await expect(page.locator('[data-save-banner]')).toHaveCount(0);
+	await controls.unchanged();
+	const file: DeckJson = JSON.parse(await readFile(join(controls.repo.root, 'decks/demo/deck.json'), 'utf8'));
+	expect(file).toEqual(theirs);
+	await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
+test('찾는 동안 연 설정 창과 적던 값은 비율이 바뀐 뒤에도 남고 저장된다', async ({ page, controls }) => {
+	const { release, count } = await hold(page);
+	await controls.open(edgeDeck);
+	await settings(page);
+	await radio(ratio(page), '16:10').click();
+	await expect.poll(count).toBe(4);
+	await button(page, '구간 설정').click();
+	const dialog = page.getByRole('dialog', { name: '구간 설정' });
+	await dialog.getByLabel('범위 시작').fill('0.1');
+	await controls.save('setCanvas', async () => { release(); }, (_, deck) => {
+		expect(deck.canvas.h).toBe(800);
+		return Promise.resolve();
+	});
+	await expect(dialog.getByLabel('범위 시작')).toHaveValue('0.1');
+	await controls.save('setRange', () => button(dialog, '범위 적용').click(), (_, deck) => {
+		expect(deck.segments[0]?.range).toEqual([0.1, 1]);
+		return Promise.resolve();
+	});
+	await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
+test('찾는 동안 그리던 요청 영역도 어긋날 수 있는 자리로 센다', async ({ page, controls }) => {
+	const { release, count } = await hold(page);
+	await controls.open(edgeDeck);
+	await settings(page);
+	await radio(ratio(page), '16:10').click();
+	await expect.poll(count).toBe(4);
+	await button(page, '영역 선택').click();
+	await expect(button(page, '영역 확정')).toBeEnabled();
+	await controls.save('setCanvas', async () => {
+		release();
+		await expect(page.getByText('열린 요청 1건의 자리가 어긋날 수 있습니다.')).toBeVisible(wait);
+	}, (_, deck) => {
+		expect(deck.canvas.h).toBe(800);
+		return Promise.resolve();
+	});
+	await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
+test('단추가 꺼지거나 사라지면 초점은 옆이나 고른 단추로 간다', async ({ page, controls }) => {
+	const { release, count } = await hold(page);
+	await controls.open(async (deck) => {
+		await edgeDeck(deck);
+		deck.type = { scale: 1.45 };
+	});
+	await settings(page);
+	const [smaller, larger, reset] = ['전체 글자 작게', '전체 글자 크게', '테마 값으로'].map((name) => button(page, name));
+	const press = async (target: Locator) => {
+		await target.focus();
+		await page.keyboard.press('Enter');
+	};
+	await press(larger);
+	await expect(larger).toBeDisabled();
+	await expect(smaller).toBeFocused();
+	await press(reset);
+	await expect(reset).toBeDisabled();
+	await expect(larger).toBeFocused();
+	await smaller.focus();
+	for (let left = 6; left; left--) await page.keyboard.press('Enter');
+	await expect(smaller).toBeDisabled();
+	await expect(larger).toBeFocused();
+	await expect(page.locator('[data-save-status]')).toHaveText('저장됨', wait);
+
+	// 다른 탭에 다녀오면 비율 칸이 새로 그려진다
+	const away = async () => {
+		await radio(page.locator('[data-inspector]'), '노트').click();
+		await settings(page);
+		await button(searching(page), '취소').focus();
+	};
+	await press(radio(ratio(page), '16:10'));
+	await expect.poll(count).toBeGreaterThanOrEqual(4);
+	await away();
+	await page.keyboard.press('Enter');
+	await expect(radio(ratio(page), '16:9')).toBeFocused();
+	await press(radio(ratio(page), '16:10'));
+	await away();
+	release();
+	await expect(radio(ratio(page), '16:10')).toBeChecked(wait);
+	await expect(radio(ratio(page), '16:10')).toBeFocused();
+	await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
 test('그림을 다 읽지 못하면 모두 모양 그대로 두고 알린다', async ({ page, controls }) => {
 	await page.route('**/decks/demo/thumbnails/1?*', (route) => route.fulfill({ status: 503 }));
 	await controls.open(edgeDeck);
