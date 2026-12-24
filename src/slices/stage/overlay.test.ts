@@ -298,6 +298,86 @@ describe('다시 찾기', () => {
 	});
 });
 
+describe('잠깐 거는 다른 목록', () => {
+	const html = '<h1 id="a">하나</h1><p id="b">둘</p>';
+	const props = { title: '하나', note: '둘' };
+	const items = (...adjust: Record<string, unknown>[]) => must(readAdjust(adjust));
+	const hush = (): boolean => document.adoptedStyleSheets.some((sheet) => [...sheet.cssRules].some((rule) => rule.cssText.includes('transition-duration')));
+
+	it('덱의 값 대신 걸고, null 이면 덱의 값으로 돌아온다. 걸지 못한 값은 덱의 것만 센다', () => {
+		const frame = open({ html, props, adjust: [{ at: '/title', size: 60 }, { at: '/none', size: 20 }] });
+		frame.values.wear(items({ at: '/note', size: 30 }, { at: '/gone', size: 30 }));
+		expect([css('a').fontSize === '60px', css('b').fontSize]).toEqual([false, '30px']);
+		expect(at('a').hasAttribute('data-ph-value')).toBe(false);
+		expect(frame.missing()).toEqual([{ segment: 3, item: 1, font: null }]);
+		frame.values.wear([]);
+		expect(css('b').fontSize).not.toBe('30px');
+		frame.values.wear(null);
+		expect(css('a').fontSize).toBe('60px');
+		expect(at('b').hasAttribute('data-ph-value')).toBe(false);
+		expect(hush()).toBe(false);
+	});
+
+	it('값이 없는 틀에도 걸고, 거두면 표시도 감시도 스타일시트도 남지 않는다', async () => {
+		const frame = open({ html, props });
+		const before = frame.stage.outerHTML;
+		const stop = vi.spyOn(MutationObserver.prototype, 'disconnect');
+		frame.values.wear(items({ at: '/title', size: 60, move: [3, 4] }));
+		expect([css('a').fontSize, css('a').translate]).toEqual(['60px', '3px 4px']);
+		// 거는 동안 장면이 스스로 그린 글도 따라간다
+		at('a').textContent = '';
+		at('b').textContent = '하나';
+		await Promise.resolve();
+		expect(css('b').fontSize).toBe('60px');
+		at('a').textContent = '하나';
+		at('b').textContent = '둘';
+		frame.values.wear(null);
+		expect(frame.stage.outerHTML).toBe(before);
+		expect(document.adoptedStyleSheets).toHaveLength(0);
+		expect(stop).toHaveBeenCalledTimes(1);
+		at('a').textContent = '둘';
+		frame.sync();
+		expect(frame.stage.innerHTML).not.toContain('data-ph-value');
+	});
+
+	it('거둔 틀에는 걸지 않는다', () => {
+		const frame = open({ html, props });
+		frame.remove();
+		frame.values.wear(items({ at: '/title', size: 60 }));
+		expect(document.adoptedStyleSheets).toHaveLength(0);
+	});
+
+	it('건 값과 그 요소를 덮는 차례로 낸다. 장면이 바꾼 화면을 먼저 받아들인다', () => {
+		const frame = open({ html, props, adjust: [{ at: '1', tag: 'h1', of: 1, size: 60 }, { at: '/title', size: 50 }] });
+		const worn = () => frame.values.worn().map(({ index, seen }) => [index, ...seen.map(({ element }) => element.id)]);
+		expect(worn()).toEqual([[1, 'a'], [0, 'a']]);
+		at('a').textContent = '';
+		at('b').textContent = '하나';
+		expect(worn()).toEqual([[1, 'b'], [0, 'a']]);
+	});
+
+	it('값을 빼고 읽은 뒤 되돌린다. 그동안만 전환을 끄고, 표시는 고치지 않는다', async () => {
+		const frame = open({ html, props, adjust: [{ at: '1', tag: 'h1', of: 1, size: 60 }, { at: '/title', size: 50 }, { at: '/note', size: 20 }] });
+		const marks = vi.fn();
+		const watch = new MutationObserver(marks);
+		watch.observe(frame.stage, { attributes: true, childList: true, subtree: true });
+		const sizes = (): string[] => ['a', 'b'].map((id) => css(id).fontSize);
+		const read = frame.values.peek((hide) => {
+			hide(({ index }) => index === 0);
+			const without = [...sizes(), hush()];
+			hide(() => true);
+			return [without, [sizes().includes('50px'), sizes().includes('20px'), hush()]];
+		});
+		expect(read).toEqual([['50px', '20px', true], [false, false, true]]);
+		expect([...sizes(), hush()]).toEqual(['60px', '20px', false]);
+		expect(() => frame.values.peek((hide) => { hide(() => true); throw new Error('재다가 실패했다'); })).toThrow('재다가 실패했다');
+		expect([...sizes(), hush()]).toEqual(['60px', '20px', false]);
+		await Promise.resolve();
+		expect(marks).not.toHaveBeenCalled();
+		watch.disconnect();
+	});
+});
+
 describe('준비', () => {
 	it('덧씌운 값이 부른 글꼴을 다 읽을 때까지 기다리고, 읽지 못해도 끝난다', async () => {
 		const loading = Promise.withResolvers<void>();

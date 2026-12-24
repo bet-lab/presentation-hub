@@ -2,9 +2,10 @@ import { THEME_CONTRACT } from '@presentation-hub/scene-kit/core';
 import type { NoTheme } from './deck.model.ts';
 import { ThemeName } from './deck.values.ts';
 import type { MissingValueJson } from './message.wire.ts';
-import { createFinder, hasOwnText, readScreen, type Seen } from './overlay-find.client.ts';
+import { createFinder, hasOwnText, readScreen, type FindAdjusted, type Seen } from './overlay-find.client.ts';
 import { FieldPlace, type Adjustment, type DeckType, type FontChoice, type SegmentOverlay } from './overlay.model.ts';
 import type { FontName, TypeScale } from './overlay.values.ts';
+import type { SceneProps } from './scene-input.values.ts';
 
 // 테마 위에 덧씌운 값을 무대 틀 하나에 건다. 덱 전체 글자는 테마 뿌리의 변수로, 요소의 값은 요소에 단 표시와 스타일시트 하나로 건다.
 // 장면의 인라인 스타일과 자식 순서는 고치지 않는다. 요소에 걸 값이 없으면 표시도 감시도 스타일시트도 두지 않는다.
@@ -14,9 +15,22 @@ export type OverlayLayer = {
 	sync(): void;
 	/** 건 값이 부른 글꼴을 다 읽으면 끝난다. 읽지 못한 글꼴도 끝난 것이다 */
 	settled(): Promise<void>;
-	/** 지금 화면에서 걸지 못한 값 */
+	/** 지금 화면에서 걸지 못한 덱의 값 */
 	missing(): readonly MissingValueJson[];
 	remove(): void;
+} & OverlayProbe;
+
+/** 목록의 항목 하나와 지금 그 값을 건 요소. index 는 목록에서의 차례다 */
+export type Worn = { readonly index: number; readonly item: Adjustment; readonly seen: readonly Seen[] };
+
+/** 요소 도구가 값을 바꿔 걸고 재는 길. 쓰지 않으면 틀은 덱의 값만 건 채 그대로다 */
+export type OverlayProbe = {
+	/** 지금 건 목록. 뒤의 것이 앞의 것을 덮는 차례다. 장면이 바꾼 화면이 있으면 먼저 다시 찾아 건다 */
+	worn(): readonly Worn[];
+	/** 덱의 값 대신 이 목록을 건다. null 이면 덱의 값으로 돌린다. 장면이 건 전환을 움직이지 않는다 */
+	wear(adjust: readonly Adjustment[] | null): void;
+	/** hide 가 고른 항목의 값을 빼 가며 읽고, 끝나면 되돌린다. 한 차례 안에서 끝나 화면에는 보이지 않는다 */
+	peek<T>(read: (hide: (skip: (worn: Worn) => boolean) => void) => T): T;
 };
 
 export type OverlayOptions = {
@@ -127,9 +141,29 @@ function boxKind(element: Element): BoxKind {
 	};
 }
 
+/** 목록 하나를 거는 데 드는 것. 찾는 규칙과 테마의 글꼴은 목록마다 한 번만 읽는다 */
+type Wearing = {
+	readonly adjust: readonly Adjustment[];
+	readonly find: FindAdjusted;
+	readonly ordered: readonly { readonly item: Adjustment; readonly index: number }[];
+	readonly families: readonly (string | null)[];
+};
+
+function wearing(doc: Document, theme: ThemeName | NoTheme, adjust: readonly Adjustment[], props: SceneProps): Wearing {
+	return {
+		adjust,
+		find: createFinder(adjust, props),
+		ordered: adjust.map((item, index) => ({ item, index })).sort((a, b) => rankOf(a.item) - rankOf(b.item) || a.index - b.index),
+		families: adjust.map(({ font }) => {
+			if (font === null) return null;
+			return font.isRole() ? `var(--font-${font.text})` : ownFamily(doc, theme, font, 'var(--font-sans)');
+		})
+	};
+}
+
 export function createOverlayLayer(o: OverlayOptions): OverlayLayer {
 	const { overlay, target } = o;
-	const { adjust, props } = overlay;
+	const { props } = overlay;
 	const doc = target.ownerDocument;
 	const segment = overlay.segment?.value ?? null;
 	const deckMissing = overlay.typography === null ? [] : wearType(o, overlay.typography);
@@ -146,28 +180,17 @@ export function createOverlayLayer(o: OverlayOptions): OverlayLayer {
 		});
 		await Promise.all(loading);
 	};
-	if (adjust.length === 0 || props === null) {
-		return {
-			sync: () => {},
-			settled: overlay.typography === null ? () => Promise.resolve() : settled,
-			missing: () => deckMissing,
-			remove: () => {}
-		};
-	}
 
 	const view = doc.defaultView ?? window;
-	const find = createFinder(adjust, props);
-	const ordered = adjust.map((item, index) => ({ item, index })).sort((a, b) => rankOf(a.item) - rankOf(b.item) || a.index - b.index);
-	const families = adjust.map(({ font }) => {
-		if (font === null) return null;
-		return font.isRole() ? `var(--font-${font.text})` : ownFamily(doc, o.theme, font, 'var(--font-sans)');
-	});
-	const fontMissing = adjust.map(({ font }, index) => (font !== null && families[index] === null ? font.text : null));
+	const own = overlay.adjust.length === 0 || props === null ? null : wearing(doc, o.theme, overlay.adjust, props);
+	/** 지금 건 목록. 걸 값이 없으면 null 이고, 표시도 감시도 스타일시트도 두지 않는다 */
+	let on = own;
+	let sheet: CSSStyleSheet | null = null;
+	let observer: MutationObserver | null = null;
+	let removed = false;
 
 	serial += 1;
 	const frame = serial;
-	const sheet = new view.CSSStyleSheet();
-	doc.adoptedStyleSheets = [...doc.adoptedStyleSheets, sheet];
 	const names = new WeakMap<Element, string>();
 	let count = 0;
 	const nameOf = (element: Element): string => {
@@ -178,6 +201,7 @@ export function createOverlayLayer(o: OverlayOptions): OverlayLayer {
 	const kinds = new WeakMap<Element, BoxKind>();
 	let marked: ReadonlySet<Element> = new Set();
 	let css = '';
+	let worn: readonly Worn[] = [];
 	let missing: readonly MissingValueJson[] = [];
 
 	const write = (looks: ReadonlyMap<Element, Declarations>): void => {
@@ -190,18 +214,18 @@ export function createOverlayLayer(o: OverlayOptions): OverlayLayer {
 		}).join('\n');
 		if (next === css) return;
 		css = next;
-		sheet.replaceSync(css);
+		sheet?.replaceSync(css);
 	};
 
-	const apply = (): void => {
-		const found = find(readScreen(target));
+	/** 항목의 값을 요소마다 모은다 */
+	const looksOf = (items: readonly Worn[]): ReadonlyMap<Element, Declarations> => {
 		const looks = new Map<Element, Declarations>();
 		const put = (element: Element, name: string, value: string): void => {
 			looks.set(element, (looks.get(element) ?? new Map<string, string>()).set(name, value));
 		};
-		for (const { item, index } of ordered) {
-			const family = families[index] ?? null;
-			for (const seen of found[index] ?? []) {
+		for (const { item, index, seen: elements } of items) {
+			const family = on?.families[index] ?? null;
+			for (const seen of elements) {
 				const { element } = seen;
 				for (const text of textsOf(seen, item)) {
 					if (family !== null) put(text.element, 'font-family', family);
@@ -228,6 +252,13 @@ export function createOverlayLayer(o: OverlayOptions): OverlayLayer {
 				if (item.swap !== null && first !== undefined) put(first.element, 'order', '1');
 			}
 		}
+		return looks;
+	};
+
+	const apply = (): void => {
+		const found = on?.find(readScreen(target)) ?? [];
+		worn = on?.ordered.map(({ item, index }) => ({ index, item, seen: found[index] ?? [] })) ?? [];
+		const looks = looksOf(worn);
 		for (const element of marked) if (!looks.has(element)) element.removeAttribute(MARK);
 		for (const element of looks.keys()) {
 			if (element.getAttribute(MARK) !== nameOf(element)) element.setAttribute(MARK, nameOf(element));
@@ -239,34 +270,83 @@ export function createOverlayLayer(o: OverlayOptions): OverlayLayer {
 			if (!kinds.has(element) && (look.has('width') || look.has('translate'))) kinds.set(element, boxKind(element));
 		}
 		write(looks);
-		missing = adjust.flatMap((_, item) => [
+		// 다른 목록을 건 동안에도 걸지 못한 값은 덱의 것을 알린다
+		if (on === own) missing = own === null ? [] : own.adjust.flatMap(({ font }, item) => [
 			...(found[item]?.length ? [] : [{ segment, item, font: null }]),
-			...(fontMissing[item] ? [{ segment, item, font: fontMissing[item] }] : [])
+			...(font !== null && own.families[item] === null ? [{ segment, item, font: font.text }] : [])
 		]);
 	};
-
-	let observer: MutationObserver | null = null;
-	const sync = (): void => {
-		if (observer !== null) {
-			if (observer.takeRecords().length > 0) apply();
-			return;
-		}
-		observer = new view.MutationObserver(() => {
-			const before = JSON.stringify(missing);
-			apply();
-			if (JSON.stringify(missing) !== before) o.changed();
-		});
-		observer.observe(target, { childList: true, characterData: true, subtree: true, attributeFilter: ['data-object-from'] });
+	const refresh = (): void => {
+		const before = JSON.stringify(missing);
 		apply();
+		if (JSON.stringify(missing) !== before) o.changed();
+	};
+
+	const attach = (): void => {
+		if (observer !== null) return;
+		sheet = new view.CSSStyleSheet();
+		doc.adoptedStyleSheets = [...doc.adoptedStyleSheets, sheet];
+		observer = new view.MutationObserver(refresh);
+		observer.observe(target, { childList: true, characterData: true, subtree: true, attributeFilter: ['data-object-from'] });
+	};
+	const detach = (): void => {
+		if (observer === null) return;
+		observer.disconnect();
+		doc.adoptedStyleSheets = doc.adoptedStyleSheets.filter((other) => other !== sheet);
+		observer = null;
+		sheet = null;
 	};
 
 	return {
-		sync,
-		settled,
+		sync: () => {
+			if (on === null) return;
+			if (observer === null) {
+				attach();
+				apply();
+			} else if (observer.takeRecords().length > 0) apply();
+		},
+		settled: () => (on === null && overlay.typography === null ? Promise.resolve() : settled()),
 		missing: () => [...deckMissing, ...missing],
 		remove: () => {
-			observer?.disconnect();
-			doc.adoptedStyleSheets = doc.adoptedStyleSheets.filter((other) => other !== sheet);
-		}
+			removed = true;
+			detach();
+		},
+		worn: () => {
+			if (observer !== null && observer.takeRecords().length > 0) refresh();
+			return worn;
+		},
+		wear: (adjust) => {
+			if (removed || props === null) return;
+			const next = adjust === null || (own === null && adjust.length === 0) ? own : wearing(doc, o.theme, adjust, props);
+			if (next === on) return;
+			on = next;
+			if (next !== null) attach();
+			withoutTransitions(doc, refresh);
+			if (next === null) detach();
+		},
+		peek: (read) => withoutTransitions(doc, () => {
+			try {
+				return read((skip) => write(looksOf(worn.filter((one) => !skip(one)))));
+			} finally {
+				write(looksOf(worn));
+			}
+		})
 	};
+}
+
+/**
+ * run 동안 문서의 CSS 전환을 끈다. 끄지 않으면 값을 걷고 되돌릴 때마다 장면이 건 전환이 시작돼, 중간값을 읽고 화면이 움직인다. 도는
+ * 전환을 끊지 않게 전환할 속성은 두고 길이만 없앤다
+ */
+function withoutTransitions<T>(doc: Document, run: () => T): T {
+	const still = new (doc.defaultView ?? window).CSSStyleSheet();
+	still.replaceSync('*, *::before, *::after { transition-duration: 0s !important; transition-delay: 0s !important }');
+	doc.adoptedStyleSheets = [...doc.adoptedStyleSheets, still];
+	try {
+		return run();
+	} finally {
+		// 되돌린 값으로 스타일을 계산해 둔 뒤에 켠다. 켜면서 계산하면 그 차이만큼 전환이 시작된다
+		void doc.documentElement.getBoundingClientRect();
+		doc.adoptedStyleSheets = doc.adoptedStyleSheets.filter((other) => other !== still);
+	}
 }
