@@ -76,7 +76,7 @@
 				change={(title, preview) => submit(part, { kind: 'setDeck', title: String(title) }, preview)} />
 			<InspectorChoice label="캔버스" disabled={!view.writable} value={String(view.deck.canvas.h)}
 				options={[{ value: '720', label: '1280 × 720' }, { value: '800', label: '1280 × 800' }]}
-				choose={(height) => submit(part, { kind: 'setDeck', canvas: { w: 1280, h: height === '720' ? 720 : 800 } })} />
+				choose={(height) => submit(part, { kind: 'setCanvas', canvas: { w: 1280, h: height === '720' ? 720 : 800 }, redraw: [] })} />
 			<InspectorChoice label="테마" name="theme" options={themes} disabled={!view.writable || !library}
 				value={view.deck.theme} fallback={currentTheme?.status === 'retired' ? currentTheme.name + ' · 은퇴' : view.deck.theme}
 				choose={(theme) => themes.some((entry) => entry.value === theme) && actions.current().library === view.library

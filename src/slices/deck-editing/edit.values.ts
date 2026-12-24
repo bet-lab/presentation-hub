@@ -1,6 +1,6 @@
 // 구간 원본은 판독한 열쇠를 그대로 간직한다. 바꾼 열쇠만 덧씌운 뒤 온 덱을 공통 판독기로 다시 본다.
 import { InvalidValue, type PartName, type SegmentId } from './deck-id.values.ts';
-import type { Position, Progress, ProgressRange } from './progress.values.ts';
+import type { Canvas, Position, Progress, ProgressRange } from './progress.values.ts';
 
 export class Slot {
 	declare private readonly nominal: void;
@@ -27,6 +27,21 @@ export class Fields {
 
 	withSegments(rows: readonly Fields[]): Fields {
 		return new Fields({ ...this.data, segments: rows.map((row) => row.data) });
+	}
+
+	/** 덱의 비율 */
+	onCanvas(canvas: Canvas): Fields {
+		return this.with(new Fields({ canvas: { w: canvas.width, h: canvas.height } }));
+	}
+
+	/** 덱과 다른 비율로 만든 구간. 덱의 비율로 다시 그리면 fit 을 적는다 */
+	madeOn(canvas: Canvas, redraw: boolean): Fields {
+		return this.with(new Fields({ canvas: { w: canvas.width, h: canvas.height, ...(redraw ? { fit: 'redraw' } : {}) } }));
+	}
+
+	/** 덱의 비율로 만든 구간 */
+	madeOnDeck(): Fields {
+		return this.with(new Fields({ canvas: null }));
 	}
 
 	asCopy(id: SegmentId, part: PartName | null): Fields {

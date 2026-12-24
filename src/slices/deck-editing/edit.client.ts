@@ -4,7 +4,7 @@ import { parseDeck, readSceneMetas, revision, type DeckIssueJson } from './deck.
 import { decideEdit } from './edit.decide.ts';
 import { Changed } from './edit.model.ts';
 import { readEdit, refusalJson } from './edit.wire.ts';
-import { formatDeck, type BeatJson, type DeckJson, type JsonObject, type SegmentJson, type TransitionJson } from './format.wire.ts';
+import { formatDeck, type BeatJson, type DeckJson, type DeckTypeJson, type JsonObject, type SegmentJson, type TransitionJson } from './format.wire.ts';
 import type { SceneMetaListJson } from './ports.ts';
 
 export type ClipJson = { deckId: string; segments: SegmentJson[] };
@@ -21,7 +21,9 @@ export type EditJson =
 	| { kind: 'setEnter'; id: string; enter: TransitionJson | null }
 	| { kind: 'setNotes'; id: string; notes: string | null }
 	| { kind: 'setFrame'; id: string; source?: string | null; pageFrame?: false | null }
-	| { kind: 'setDeck'; title?: string; canvas?: DeckJson['canvas']; theme?: string; pageFrame?: boolean | null };
+	| { kind: 'setCanvas'; canvas: DeckJson['canvas']; redraw: string[] }
+	| { kind: 'setFit'; keep: string[]; redraw: string[] }
+	| { kind: 'setDeck'; title?: string; theme?: string; pageFrame?: boolean | null; type?: DeckTypeJson | null };
 
 export type InverseJson = { kind: 'restore'; deck: Readonly<Record<string, unknown>>; expected: string };
 type Failure = { ok: false; errors: DeckIssueJson[] };

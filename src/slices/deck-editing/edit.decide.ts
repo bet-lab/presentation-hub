@@ -1,10 +1,10 @@
 // 선택·끌기는 여기까지 오지 않는다. 한 번 확정한 변경은 이전 판과 함께 하나의 후보가 된다.
-import type { PartName } from './deck-id.values.ts';
-import { PartSegment, type Segment } from './deck.model.ts';
+import type { PartName, SegmentId } from './deck-id.values.ts';
+import { PartSegment, Unset, type Segment } from './deck.model.ts';
 import {
-	CannotSplit, Changed, Duplicate, Insert, InvalidCopies, InvalidParts, MoveSegment, NoPart, NotABeat,
-	OutsideDeck, Remove, Restore, SegmentGone, SetBeats, SetDeck, SetEnter, SetFrame, SetNotes, SetProps,
-	SetRange, Split, SwapScene, UnlinkPart, type Edit, type Refusal, type Revision
+	CannotSplit, Changed, Duplicate, Insert, InvalidCopies, InvalidParts, MixedFit, MoveSegment, NoCanvas, NoPart, NotABeat,
+	OutsideDeck, Remove, RepeatedSegment, Restore, SegmentGone, SetBeats, SetCanvas, SetDeck, SetEnter, SetFit, SetFrame, SetNotes,
+	SetProps, SetRange, Split, SwapScene, UnlinkPart, type Edit, type Entry, type Refusal, type Revision
 } from './edit.model.ts';
 import { Fields } from './edit.values.ts';
 import { Position } from './progress.values.ts';
@@ -37,11 +37,63 @@ function copiedRows(deck: Revision, op: Duplicate): Fields[] | InvalidCopies | I
 	});
 }
 
+/** 고른 구간과 그 자리. 없거나 두 번 고른 구간이 있으면 거절한다 */
+function chosen(deck: Revision, ids: readonly SegmentId[]): (readonly [Entry, Position])[] | SegmentGone | RepeatedSegment {
+	const rows = Position.each(deck.entries);
+	const found: (readonly [Entry, Position])[] = [];
+	for (const id of ids) {
+		const row = rows.find(([entry]) => entry.segment.body.id.equals(id));
+		if (!row) return new SegmentGone(id);
+		if (found.includes(row)) return new RepeatedSegment(id);
+		found.push(row);
+	}
+	return found;
+}
+
+/** 고른 구간 가운데 그 구간 자신이거나 그 구간과 이어진 것. 없으면 null */
+const pickedWith = (picked: readonly (readonly [Entry, Position])[], entry: Entry): Entry | null =>
+	picked.map(([one]) => one).find((one) => {
+		const part = partOf(one.segment);
+		return one === entry || (part !== null && part.text === partOf(entry.segment)?.text);
+	}) ?? null;
+
+/** 구간마다 만든 비율을 적는다. 새 비율로 만든 구간은 적을 것이 없다 */
+function onCanvas(deck: Revision, op: SetCanvas): Fields | SegmentGone | RepeatedSegment {
+	const redraw = chosen(deck, op.redraw);
+	if (!Array.isArray(redraw)) return redraw;
+	const rows = deck.entries.map((entry) => {
+		const { made } = entry.segment.body;
+		const canvas = made instanceof Unset ? deck.canvas : made.canvas;
+		return canvas.equals(op.canvas) ? entry.original.madeOnDeck() : entry.original.madeOn(canvas, pickedWith(redraw, entry) !== null);
+	});
+	return deck.original.onCanvas(op.canvas).withSegments(rows);
+}
+
+function fitted(deck: Revision, op: SetFit): Fields | SegmentGone | RepeatedSegment | NoCanvas | MixedFit {
+	const picked = chosen(deck, [...op.keep, ...op.redraw]);
+	if (!Array.isArray(picked)) return picked;
+	const keep = picked.slice(0, op.keep.length);
+	const redraw = picked.slice(op.keep.length);
+	for (const [entry, at] of picked) {
+		if (entry.segment.body.made instanceof Unset) return new NoCanvas(at);
+		if (pickedWith(keep, entry) && pickedWith(redraw, entry)) return new MixedFit(at);
+	}
+	return deck.original.withSegments(deck.entries.map((entry) => {
+		const { made } = entry.segment.body;
+		return made instanceof Unset || !pickedWith(picked, entry) ? entry.original : entry.original.madeOn(made.canvas, pickedWith(redraw, entry) !== null);
+	}));
+}
+
 /** 적용과 되돌리기 모두 입력을 바꾸지 않는다. 반환된 후보는 판독기를 통과해야 확정된다. */
 export function decideEdit(deck: Revision, op: Edit | Restore, scenes: SceneMetas): Changed | Refusal {
 	const inverse = new Restore(deck.original);
 	if (op instanceof Restore) return new Changed(op.original, inverse);
 	if (op instanceof SetDeck) return new Changed(deck.original.with(op.change), inverse);
+
+	if (op instanceof SetCanvas || op instanceof SetFit) {
+		const next = op instanceof SetCanvas ? onCanvas(deck, op) : fitted(deck, op);
+		return next instanceof Fields ? new Changed(next, inverse) : next;
+	}
 
 	const rows = deck.entries.map((entry) => entry.original);
 	const changed = (next: Fields[]): Changed => new Changed(deck.original.withSegments(next), inverse);

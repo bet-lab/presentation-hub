@@ -148,7 +148,7 @@ describe('덱 편집 탭', () => {
 			{ kind: 'setEnter', id: 'a', enter: { kind: 'cut' } },
 			{ kind: 'setNotes', id: 'tail', notes: '설명' },
 			{ kind: 'setFrame', id: 'tail', source: '발표 자료', pageFrame: false },
-			{ kind: 'setDeck', title: '우리 도시', canvas: { w: 1280, h: 800 } }
+			{ kind: 'setDeck', title: '우리 도시' }, { kind: 'setCanvas', canvas: { w: 1280, h: 800 }, redraw: [] }
 		];
 		for (const [index, op] of operations.entries()) {
 			expect(t.actions.commit(op), op.kind).toBe(true);

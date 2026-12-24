@@ -2,12 +2,12 @@
 import * as v from 'valibot';
 import { InvalidValue, PartName, SceneId, SegmentId } from './deck-id.values.ts';
 import {
-	CannotSplit, Duplicate, Insert, InvalidCopies, InvalidParts, MoveSegment, NoPart, NotABeat,
-	OutsideDeck, Remove, Restore, SegmentGone, SetBeats, SetDeck, SetEnter, SetFrame, SetNotes, SetProps,
+	CannotSplit, Duplicate, Insert, InvalidCopies, InvalidParts, MixedFit, MoveSegment, NoCanvas, NoPart, NotABeat,
+	OutsideDeck, Remove, RepeatedSegment, Restore, SegmentGone, SetBeats, SetCanvas, SetDeck, SetEnter, SetFit, SetFrame, SetNotes, SetProps,
 	SetRange, Split, SwapScene, UnlinkPart, type Edit, type Refusal, type Revision
 } from './edit.model.ts';
 import { Fields, Slot } from './edit.values.ts';
-import { Progress } from './progress.values.ts';
+import { Canvas, Progress } from './progress.values.ts';
 import type { SceneMetas } from './scene-meta.model.ts';
 
 type Errors = { ok: false; errors: { rule: string; path: string; message: string }[] };
@@ -21,6 +21,9 @@ export function refusalJson(refused: Refusal): Errors {
 	if (refused instanceof NotABeat) return fail('not-a-beat', `/segments/${refused.at.index}/beats`, '나눌 위치가 이 구간의 멈춤점에 없다');
 	if (refused instanceof InvalidParts) return fail('invalid-part', '/part', '원래 묶음과 겹치지 않는 새 이름을 묶음마다 하나씩 준다');
 	if (refused instanceof InvalidCopies) return fail('invalid-copy', '/ids', '복사할 구간마다 원본과 다른 새 id를 하나씩 준다');
+	if (refused instanceof RepeatedSegment) return fail('repeated-segment', '/ids', `같은 구간을 두 번 골랐다. ${refused.id.text}`);
+	if (refused instanceof NoCanvas) return fail('no-canvas', `/segments/${refused.at.index}/canvas`, '덱과 같은 비율로 만든 구간이라 맞춤을 고를 수 없다');
+	if (refused instanceof MixedFit) return fail('mixed-fit', `/segments/${refused.at.index}/canvas`, '이어진 구간은 맞춤을 한 가지로 고른다');
 	const unreachable: never = refused;
 	return unreachable;
 }
@@ -28,6 +31,11 @@ export function refusalJson(refused: Refusal): Errors {
 const target = v.pipe(v.unknown(), v.transform(SegmentId.parse), v.custom<SegmentId>((value) => value instanceof SegmentId));
 const place = v.pipe(v.unknown(), v.transform(Slot.parse), v.custom<Slot>((value) => value instanceof Slot));
 const part = v.pipe(v.unknown(), v.transform(PartName.parse), v.custom<PartName>((value) => value instanceof PartName));
+const canvas = v.pipe(
+	v.strictObject({ w: v.unknown(), h: v.unknown() }),
+	v.transform(({ w, h }) => Canvas.parse(w, h)),
+	v.custom<Canvas>((value) => value instanceof Canvas)
+);
 const required = v.nonOptional(v.unknown());
 const action = v.variant('kind', [
 	v.strictObject({ kind: v.literal('insert'), id: target, index: place, scene: v.string(), seed: required, props: required }),
@@ -47,9 +55,11 @@ const action = v.variant('kind', [
 	v.strictObject({ kind: v.literal('setNotes'), id: target, notes: required }),
 	v.strictObject({ kind: v.literal('setFrame'), id: target, source: v.optional(required), pageFrame: v.optional(required) }),
 	v.strictObject({
-		kind: v.literal('setDeck'), title: v.optional(required), canvas: v.optional(required),
-		theme: v.optional(required), pageFrame: v.optional(required)
+		kind: v.literal('setDeck'), title: v.optional(required), theme: v.optional(required),
+		pageFrame: v.optional(required), type: v.optional(required)
 	}),
+	v.strictObject({ kind: v.literal('setCanvas'), canvas, redraw: v.array(target) }),
+	v.strictObject({ kind: v.literal('setFit'), keep: v.array(target), redraw: v.array(target) }),
 	v.strictObject({ kind: v.literal('restore'), deck: v.record(v.string(), required), expected: v.string() })
 ]);
 
@@ -104,6 +114,8 @@ export function readEdit(
 		case 'setEnter': return new SetEnter(op.id, new Fields({ enter: op.enter }));
 		case 'setNotes': return new SetNotes(op.id, new Fields({ notes: op.notes }));
 		case 'setFrame': return new SetFrame(op.id, new Fields({ source: op.source }), new Fields({ pageFrame: op.pageFrame }));
-		case 'setDeck': return new SetDeck(new Fields({ title: op.title, canvas: op.canvas, theme: op.theme, pageFrame: op.pageFrame }));
+		case 'setDeck': return new SetDeck(new Fields({ title: op.title, theme: op.theme, pageFrame: op.pageFrame, type: op.type }));
+		case 'setCanvas': return new SetCanvas(op.canvas, op.redraw);
+		case 'setFit': return new SetFit(op.keep, op.redraw);
 	}
 }
