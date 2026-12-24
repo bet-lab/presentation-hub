@@ -14,6 +14,7 @@ export { baseManifest, checkCandidate, withCheckedCandidate, type CandidateInput
 export { authorCandidate, type AuthoringCommand, type AuthoringResult } from './authoring.server.ts';
 export { ensureInstalled } from './content-package.server.ts';
 export { contentLinkMain } from './content-link.server.ts';
+export { deckCheckMain, type DeckCheckPorts, type DrawDeckStops } from './deck-check-command.server.ts';
 export { embedTestPage, type OpenDeck } from './embed-page.server.ts';
 export { createGenerationPool, type GenerationPool } from './generation-pool.server.ts';
 export type { ManifestJson } from './generation.values.ts';
