@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { comparisonInput } from './comparison-input.server.ts';
 import {
 	deckIsMissing, isJsonValue, missingDeckText, noGenerationText, readOpenedDeck,
 	type DerivedMediaJson, type GenerationsJson, type OpenedDeckJson
@@ -22,11 +22,6 @@ export function generationIssue(query: URLSearchParams, id: string): Issue | nul
 	if (versions.length > 1) return invalid(400, '세대는 하나만 지정합니다.');
 	if (versions.length && versions[0] !== id) return invalid(409, '세대가 바뀌었습니다.');
 	return null;
-}
-
-/** 덱 목록의 input은 주소 구별용이다. 비교에서는 테마를 덮기 전 덱 전체와 파생본 표를 별도로 고정한다. */
-function inputOf(id: string | null, opened: OpenedDeckJson, derived: DerivedMediaJson) {
-	return createHash('sha256').update(JSON.stringify([id, opened, derived])).digest('hex');
 }
 
 /** null은 견본 전용 경로에서만 받는다. 같은 이름의 내용 덱을 찾거나 없을 때 대신 열지 않는다. */
@@ -55,7 +50,7 @@ export async function openComparison(
 	const inputs = query.getAll('comparison');
 	if (inputs.length > 1) return invalid(400, '견주기 입력은 하나만 지정합니다.');
 	const { derived } = source;
-	if (inputs.length && inputs[0] !== inputOf(id, opened, derived)) return invalid(409, '견줄 덱이 바뀌었습니다.');
+	if (inputs.length && inputs[0] !== comparisonInput(id, opened, derived)) return invalid(409, '견줄 덱이 바뀌었습니다.');
 	return { opened, derived, dropped: source.dropped ?? [] };
 }
 
@@ -83,7 +78,7 @@ export async function comparisonResponse(
 	const timeline = ports.expand(opened.deck);
 	if ('errors' in timeline) return failure(invalid(422, timeline.errors.map((e) => e.message).join('\n')));
 	return Response.json({
-		title: opened.deck.title, canvas: timeline.canvas, stops: timeline.stops.length, generation, input: inputOf(id, opened, derived),
+		title: opened.deck.title, canvas: timeline.canvas, stops: timeline.stops.length, generation, input: comparisonInput(id, opened, derived),
 		dropped
 	}, { headers: { 'cache-control': 'no-store' } });
 }

@@ -7,14 +7,14 @@ import {
 import { readRecord } from './catchup-state.server.ts';
 import { bindCheckout, readHead } from './checkout.server.ts';
 import { commandRepositoryId } from './command-checkout.server.ts';
-import type { ExperimentCommandJson, ExperimentCommandResponseJson } from './command-experiment.wire.ts';
-import { readCatalogFiles } from './committed-files.server.ts';
+import type { ExperimentCommandJson } from './command-experiment.wire.ts';
 import { notifyRequests } from './request-notices.server.ts';
 import type { DeckSavePorts, LibraryPorts, RequestPorts, ThemePorts } from './ports.ts';
 import type { LandCommandJson } from './command.wire.ts';
 import { unfinished } from './experiment-media-files.server.ts';
 import { mediaPending, runExperimentMedia, type MediaCommand, type ExperimentMediaPorts } from './experiment-media.server.ts';
 import { listShared, openShared, type SharedRef, type SyncMedia } from './sync-flow.server.ts';
+import { authoringJob, type Author, type AuthoringJob } from './experiment-authoring.server.ts';
 import { createExperimentOwner, experimentRefusal, type ManagedExperiment } from './experiment-owner.server.ts';
 import { reject, reply } from './experiment-request.server.ts';
 import {
@@ -26,11 +26,9 @@ import { indexLocked } from './index-lock.server.ts';
 import { openWriteTransaction } from './transaction.server.ts';
 import type { WriterCheckout, WriterPorts } from './writer-guard.server.ts';
 
-type AuthoringCommand = { action: 'check' | 'scenes' | 'themes' } | { action: 'shot'; deck: string; stop: number };
-type AuthoringResult = Exclude<ExperimentCommandResponseJson, { state: 'ready' | 'updated' }>;
 export type ExperimentPorts = {
 	prepare(root: string): Promise<boolean>;
-	authoring(commit: string, command: AuthoringCommand): Promise<AuthoringResult>;
+	authoring: Author;
 	builds: {
 		pause(name: string, pin?: PinnedExperiment): Promise<void>;
 		resume(name: string): Promise<void>;
@@ -304,9 +302,10 @@ export function createExperimentService(
 		return catchupResult(report);
 	}
 
+	/** 검사·촬영·목록은 저장까지만 하고 할 일을 돌려준다. 부른 쪽이 쓰기 차례를 내준 뒤에 실행한다. */
 	async function apply(
 		live: WriterCheckout, command: ExperimentCommandJson, source?: SharedSource, themes?: ThemePorts
-	): Promise<Response> {
+	): Promise<Response | AuthoringJob> {
 		if (dropPending(live, command.action === 'try' ? command.name : command.branch)) return reject('pending', dropping);
 		if (command.action === 'try') return take(live, command.name, source);
 		const { checkout, branch } = command;
@@ -349,23 +348,7 @@ export function createExperimentService(
 			const theirs = await headOf(live);
 			return caughtUp(tree.name, await catchup(tree, commit, theirs));
 		}
-		const input = command.action === 'shot'
-			? { action: command.action, deck: command.deck, stop: command.stop }
-			: { action: command.action };
-		try {
-			const result = await ports.authoring(commit, input);
-			if (themes && command.action === 'themes' && result.state === 'themes' && result.commit === commit) {
-				const files = await readCatalogFiles(await bindCheckout(tree), commit);
-				const catalog = themes.read([...files.library, ...files.themes]);
-				return reply({ ...result, catalog: {
-					statuses: catalog.themes.map(({ meta }) => ({ id: meta.id, status: meta.status })),
-					issues: catalog.issues.map(({ file, path, rule }) => ({ file, path, rule }))
-				} });
-			}
-			return reply(result, result.state === 'rejected' ? 422 : 200);
-		} catch {
-			return reply({ state: 'rejected', code: 'authoring', commit, message: '저장한 커밋을 열지 못했습니다.' }, 422);
-		}
+		return authoringJob(ports.authoring, command, { live, commit, base: await headOf(live) }, themes);
 	}
 
 	/** 매체 명령만 미완 기록을 다시 연다. 충돌 기록과 겹치면 어느 쪽도 자동으로 복구하지 않는다. */

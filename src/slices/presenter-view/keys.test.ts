@@ -8,14 +8,19 @@ afterEach(() => {
 	document.body.replaceChildren();
 });
 
-/** 문서의 키를 듣고, 부른 동작의 이름을 차례로 모은다 */
-function listen(): string[] {
+/** 문서의 키를 듣고, 부른 동작의 이름을 차례로 모은다. open 이면 전체 보기를 연 채로 시작한다 */
+function listen(open = false): string[] {
 	const calls: string[] = [];
+	const flip = (name: string) => (): void => {
+		open = name === 'toggle' && !open;
+		calls.push(name);
+	};
 	stop = listenViewKeys(document, {
 		next: () => calls.push('next'),
 		prev: () => calls.push('prev'),
 		first: () => calls.push('first'),
-		last: () => calls.push('last')
+		last: () => calls.push('last'),
+		overview: { isOpen: () => open, toggle: flip('toggle'), close: flip('close'), move: (step) => calls.push(`칸 ${step}`) }
 	});
 	return calls;
 }
@@ -81,6 +86,47 @@ describe('발표자 보기의 키', () => {
 		down('Enter', {}, go);
 		down('ArrowRight', {}, go);
 		expect(calls).toEqual(['next']);
+	});
+
+	it('O 는 전체 보기를 열고 닫고, 열려 있지 않을 때 Escape 는 건드리지 않는다', () => {
+		const calls = listen();
+		expect(down('Escape').defaultPrevented).toBe(false);
+		down('KeyO');
+		down('KeyO', { repeat: true });
+		up('KeyO');
+		down('KeyO');
+		up('KeyO');
+		expect(calls).toEqual(['toggle', 'toggle']);
+	});
+
+	it('전체 보기를 연 동안 방향키와 Home·End 는 칸을 옮기고, PageDown·PageUp 은 그대로 덱을 넘기며, Escape 는 닫는다', () => {
+		const calls = listen(true);
+		for (const code of ['ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp', 'Home', 'End', 'PageDown', 'PageUp', 'Escape', 'ArrowRight']) {
+			expect(down(code).defaultPrevented, code).toBe(true);
+			up(code);
+		}
+		expect(calls).toEqual(['칸 right', '칸 left', '칸 down', '칸 up', '칸 first', '칸 last', 'next', 'prev', 'close', 'next']);
+	});
+
+	it('전체 보기에서 방향키를 누르고 있으면 칸을 이어서 지나고, 넘기는 키는 그때도 한 번만 넘긴다', () => {
+		const calls = listen(true);
+		down('ArrowRight');
+		down('ArrowRight', { repeat: true });
+		down('PageDown');
+		down('PageDown', { repeat: true });
+		expect(calls).toEqual(['칸 right', '칸 right', 'next']);
+	});
+
+	it('전체 보기에서 스페이스와 엔터는 덱을 넘기지 않는다. 단추 밖이면 초점을 칸으로 되돌리고, 누르고 있는 엔터는 단추를 되풀이해 누르지 않는다', () => {
+		const calls = listen(true);
+		down('Space');
+		down('Enter');
+		expect(calls).toEqual(['칸 here', '칸 here']);
+		const go = document.createElement('button');
+		document.body.append(go);
+		expect(down('Enter', {}, go).defaultPrevented).toBe(false);
+		expect(down('Enter', { repeat: true }, go).defaultPrevented).toBe(true);
+		expect(calls).toHaveLength(2);
 	});
 
 	it('돌려준 함수를 부르면 더 듣지 않는다', () => {
