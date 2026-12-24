@@ -134,18 +134,29 @@ export function landing({ deck: { segments } }: EditorView, { id, ids }: MoveLif
 	return segments.filter((row) => !ids.includes(row.id)).indexOf(over) + (index > from ? 1 : 0);
 }
 
-/** 묶음을 한 칸 옮길 때 넘어갈 줄 */
-export const neighbor = ({ deck: { segments } }: EditorView, ids: readonly string[], step: number) => step < 0
-	? segments.findIndex(({ id }) => ids.includes(id)) - 1
-	: segments.findLastIndex(({ id }) => ids.includes(id)) + 1;
+type Shown = readonly { id: string }[];
 
-/** 집은 채 한 칸 움직일 줄. 함께 집은 다른 줄은 건너뛰고 집은 줄은 제자리로 친다. 더 없으면 null이다. */
-export function nextStep({ deck: { segments } }: EditorView, { id, ids }: MoveLift, from: number, step: number) {
+/** 그 자리에서 step 쪽으로 처음 만나는, 검색에 가려지지 않았고 wanted에 맞는 줄. 더 없으면 null이다. */
+function seek(segments: Shown, shown: Shown, from: number, step: number, wanted: (id: string) => boolean) {
 	for (let index = from + step; segments[index]; index += step) {
-		const row = segments[index];
-		if (row && (row.id === id || !ids.includes(row.id))) return index;
+		const id = segments[index]?.id ?? '';
+		if (wanted(id) && shown.some((row) => row.id === id)) return index;
 	}
 	return null;
+}
+
+/** 묶음을 한 칸 옮길 때 넘어갈 줄. 더 없으면 -1이다. */
+export function neighbor({ deck: { segments } }: EditorView, ids: readonly string[], step: number, shown: Shown = segments) {
+	const moving = (row: { id: string }) => ids.includes(row.id);
+	const edge = step < 0 ? segments.findIndex(moving) : segments.findLastIndex(moving);
+	return seek(segments, shown, edge, step, (id) => !ids.includes(id)) ?? -1;
+}
+
+/** 집은 채 한 칸 움직일 줄. 함께 집은 다른 줄은 건너뛰고 집은 줄은 제자리로 친다. 더 없으면 null이다. */
+export function nextStep(
+	{ deck: { segments } }: EditorView, { id, ids }: MoveLift, from: number, step: number, shown: Shown = segments
+) {
+	return seek(segments, shown, from, step, (row) => row === id || !ids.includes(row));
 }
 
 /** 줄을 눌러 고를 것. 검색으로 가려진 구간은 넣지 않는다. anchor는 이어서 고를 때 처음 고른 구간이다. */

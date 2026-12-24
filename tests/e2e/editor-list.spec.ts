@@ -681,3 +681,22 @@ test('고른 것만 바꾸면 보던 멈춤점과 주소를 둔다', async ({ pa
 	await expect(page).toHaveURL(/\?segment=s&beat=1$/);
 	await expect(heading(page, 's')).toBeFocused();
 });
+
+test('검색하는 동안 키보드로 옮기면 보이는 줄만 건너간다', async ({ page, site }) => {
+	await open(page, site, outline);
+	const search = page.getByRole('searchbox', { name: '구간 검색' });
+	await heading(page, 'r').click();
+	await search.fill('구간');
+	await order(page, [p, q, r, u]);
+	await heading(page, 'r').focus();
+	await page.keyboard.press('Space');
+	await page.keyboard.press('ArrowDown');
+	await expect(page.locator('[data-segment-index="5"]')).toHaveAttribute('data-drop', 'after');
+	await page.keyboard.press('Space');
+	await order(page, [p, q, u, r]);
+	await expect(heading(page, 'r')).toBeFocused();
+	await page.keyboard.press('Alt+ArrowUp');
+	await order(page, [p, q, r, u]);
+	await search.fill('');
+	await order(page, [p, q, s, t, r, u]);
+});

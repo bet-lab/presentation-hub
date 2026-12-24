@@ -293,3 +293,11 @@ describe('저장 판과 정지 자리의 결합', () => {
 		expect(request).toHaveBeenCalledTimes(1);
 	});
 });
+
+it('검색에 가려진 줄은 키보드 이동에서 건너뛴다', () => {
+	const { view } = lettered('abcde', 'c');
+	const shown = [...'ace'].map((id) => ({ id }));
+	const lift = liftRow(view, 'c');
+	expect([neighbor(view, lift.ids, -1, shown), neighbor(view, lift.ids, 1, shown)]).toEqual([0, 4]);
+	expect([nextStep(view, lift, 2, 1, shown), nextStep(view, lift, 2, -1, shown), nextStep(view, lift, 4, 1, shown)]).toEqual([4, 0, null]);
+});

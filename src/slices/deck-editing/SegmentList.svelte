@@ -239,9 +239,9 @@
 		}
 		if (event.altKey && !keyboard) {
 			const lift = liftRow(view, row.id);
-			drop({ view: actions.current(), actions }, lift, neighbor(view, lift.ids, step));
+			drop({ view: actions.current(), actions }, lift, neighbor(view, lift.ids, step, shown));
 		} else if (keyboard && position !== null && lifted?.kind === 'move') {
-			const next = entries.rows[nextStep(view, lifted, position, step) ?? -1];
+			const next = entries.rows[nextStep(view, lifted, position, step, shown) ?? -1];
 			if (next) {
 				position = next.index;
 				speech = ((landing(view, lifted, position) ?? position) + 1) + '번째 자리';
