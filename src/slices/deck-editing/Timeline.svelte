@@ -205,6 +205,7 @@
 		const node = event.currentTarget;
 		if (!(node instanceof HTMLElement) || !segment || event.defaultPrevented) return;
 		if (event.isComposing || event.keyCode === 229) return event.stopPropagation();
+		if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.code === 'KeyD') return event.preventDefault();
 		if (!sameSelection(view, actions.current())) return;
 		if (event.key === 'Delete' || event.key === 'Backspace') {
 			event.preventDefault();
@@ -256,6 +257,7 @@
 							aria-label={percent(mark.at) + ' 멈춤점'} aria-keyshortcuts="ArrowLeft ArrowRight Delete Space Enter Escape"
 							aria-pressed={selected === mark.index} data-beat={mark.index + 1} data-at={mark.at}
 							onkeydown={(event) => key(event, mark.index)}
+							oncut={(event) => event.preventDefault()}
 							onpointerdown={(event) => begin(event, mark.index)}
 							onlostpointercapture={lost} onblur={() => { if (grab?.index === mark.index) cancel(); }}
 							onclick={(event) => {

@@ -223,7 +223,10 @@ export function bindLayoutTools(frame: HTMLIFrameElement, actions: Pick<EditorAc
 		commit(rect);
 	}, options);
 
+	// 무대에서는 ⌘X와 ⌘D가 구간을 대신 잘라 내거나 복제하지 않는다.
+	cover.addEventListener('cut', (event) => event.preventDefault(), options);
 	cover.addEventListener('keydown', (event) => {
+		if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.code === 'KeyD') return event.preventDefault();
 		if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.metaKey || event.ctrlKey) return;
 		if (event.key === 'Delete' || event.key === 'Backspace') {
 			// 무대에서는 고른 상자만 지운다. 고른 상자가 없거나 그림이 바뀌는 중이라고 구간을 대신 지우지 않는다.

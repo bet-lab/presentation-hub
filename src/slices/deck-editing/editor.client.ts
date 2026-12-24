@@ -27,6 +27,8 @@ export type EditorProps = {
 export type EditorView = {
 	deck: DeckJson;
 	segment: SegmentJson | null;
+	/** 함께 고른 구간의 id. 덱 차례이고, 지금 구간이 있으면 늘 그것을 담는다 */
+	chosen: string[];
 	target: PreviewTargetJson | null;
 	generation: PreviewGenerationJson;
 	previews: Record<string, JsonObject>;
@@ -41,7 +43,10 @@ export type EditorView = {
 };
 
 export type EditorActions = {
+	/** 고른 구간 밖으로 가면 그 하나로 준다. 안에서 옮기면 고른 것을 둔다 */
 	select(target: PreviewTargetJson, focus?: boolean): void;
+	/** 함께 고를 구간을 바꾼다. 덱에 없는 id는 버리고 지금 구간은 늘 넣는다 */
+	choose(ids: readonly string[], target?: PreviewTargetJson, focus?: boolean): void;
 	commit(op: EditJson, target?: PreviewTargetJson, focus?: boolean): boolean;
 	preview(op: EditJson | null, target?: PreviewTargetJson): boolean;
 	cancel(): void;

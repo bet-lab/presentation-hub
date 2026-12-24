@@ -90,7 +90,7 @@ it('저장 전 취소와 다시 실행, 전송 도중 삭제, 응답 분실 뒤�
 	saving.confirm('redo', again.history.deck);
 	const pending = saving.flush();
 	await started.promise;
-	const removed = edit(again.history, { kind: 'remove', id: 'a' }, scenes);
+	const removed = edit(again.history, { kind: 'remove', ids: ['a'] }, scenes);
 	if (!removed.ok) throw new Error(JSON.stringify(removed.errors));
 	saving.confirm('remove', removed.history.deck);
 	resume.resolve();

@@ -188,7 +188,7 @@ describe('덱 계약', () => {
 			{ kind: 'setProps', id: 'kept', props: { ...kept.props, title: '계절별 강수량' } },
 			{ kind: 'setNotes', id: 'kept', notes: '새 노트' },
 			{ kind: 'setDeck', theme: 'night-field' },
-			{ kind: 'move', id: 'kept', index: 2 },
+			{ kind: 'move', ids: ['kept'], index: 2 },
 			{ kind: 'duplicate', clip, index: 1, ids: ['copied'], parts: [] },
 			{ kind: 'duplicate', clip: { ...clip, deckId: 'other-deck' }, index: 3, ids: ['pasted'], parts: [] }
 		];
@@ -211,7 +211,7 @@ describe('덱 계약', () => {
 	it('이어 갈 원본을 뒤로 옮기면 경고가 붙고 되돌리면 정지 자리와 짝을 되찾는다', async () => {
 		const opened = await openDeck({ contentRoot: content.dir, id: 'nine-stops', scenes });
 		if (!opened.ok) throw new Error(JSON.stringify(opened.errors));
-		const moved = applyEdit(opened.deck, { kind: 'move', id: 'river-a', index: 3 }, scenes);
+		const moved = applyEdit(opened.deck, { kind: 'move', ids: ['river-a'], index: 3 }, scenes);
 		if (!moved.ok) throw new Error(JSON.stringify(moved.errors));
 		expect(moved.deck.segments[2]).toMatchObject({ id: 'river-b', enter: { kind: 'continue' } });
 		expect(projectDeck(moved.deck).segments[2]).toMatchObject({ continueFrom: null, warnings: [expect.stringContaining('river')] });

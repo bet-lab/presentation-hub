@@ -19,9 +19,11 @@ export type ItemShift = { insert: number } | { remove: number } | { move: [numbe
 export type ListShift = { at: string } & ItemShift;
 export type EditJson =
 	| { kind: 'insert'; index: number; id: string; scene: string; seed: number; props: JsonObject }
-	| { kind: 'move'; id: string; index: number }
+	/** index는 묶음을 뺀 목록에서 묶음의 첫 구간이 놓일 자리다. 묶음은 덱에 있던 차례를 지킨다 */
+	| { kind: 'move'; ids: string[]; index: number }
 	| { kind: 'duplicate'; index: number; ids: string[]; parts: string[]; clip: ClipJson }
-	| { kind: 'remove' | 'unlinkPart'; id: string }
+	| { kind: 'remove'; ids: string[] }
+	| { kind: 'unlinkPart'; id: string }
 	| { kind: 'split'; id: string; at: number; newId: string; part?: string }
 	| { kind: 'setProps'; id: string; props: JsonObject; list?: ListShift }
 	| { kind: 'swapScene'; id: string; scene: string }

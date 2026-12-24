@@ -369,7 +369,7 @@ it('값이 없는 덱에서는 어떤 편집도 덧씌운 값의 열쇠를 만�
 		{ kind: 'setProps', id: 'a', props: content({ points: ['B', 'C'] }), list: { at: points, remove: 0 } },
 		{ kind: 'swapScene', id: 'a', scene: 'lines--night' }, { kind: 'setAdjust', id: 'a', adjust: [] },
 		{ kind: 'spreadAdjust', id: 'a', ids: ['b'], place: { at: '/title' }, values: null },
-		{ kind: 'setDeck', theme: 'night' }, { kind: 'setNotes', id: 'c', notes: '노트' }, { kind: 'move', id: 'c', index: 0 }
+		{ kind: 'setDeck', theme: 'night' }, { kind: 'setNotes', id: 'c', notes: '노트' }, { kind: 'move', ids: ['c'], index: 0 }
 	];
 	for (const op of ops) expect(formatDeck(apply(deck, op)), op.kind).not.toMatch(/"(?:adjust|type|fit)"/);
 });

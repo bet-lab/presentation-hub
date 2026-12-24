@@ -24,9 +24,9 @@ const deck: DeckJson = {
 const clip = { deckId: deck.id, segments: [first] };
 const operations: EditJson[] = [
 	{ kind: 'insert', index: 2, id: 'c', scene: 'board', seed: 0xffffffff, props: { title: '미리보기' } },
-	{ kind: 'move', id: 'b', index: 0 },
+	{ kind: 'move', ids: ['b'], index: 0 },
 	{ kind: 'duplicate', index: 0, ids: ['copy'], parts: [], clip },
-	{ kind: 'remove', id: 'a' },
+	{ kind: 'remove', ids: ['a'] },
 	{ kind: 'split', id: 'a', at: 0.3, newId: 'c' },
 	{ kind: 'unlinkPart', id: 'b' },
 	{ kind: 'setProps', id: 'a', props: { title: '다른' } },
@@ -75,7 +75,7 @@ describe('한 동작의 적용과 역연산', () => {
 		expect(added.deck.segments[1]).toEqual({
 			id: 'c', scene: 'board', sceneVersion: 2, seed: 22, props: { title: '한강' }, beats: [{ at: 0.3 }, { at: 0.6 }, { at: 1 }]
 		});
-		const moved = accept(applyEdit(added.deck, { kind: 'move', id: 'a', index: 2 }, scenes));
+		const moved = accept(applyEdit(added.deck, { kind: 'move', ids: ['a'], index: 2 }, scenes));
 		expect(moved.deck.segments).toEqual([added.deck.segments[1], second, first]);
 	});
 
@@ -118,9 +118,9 @@ describe('한 동작의 적용과 역연산', () => {
 describe('거절과 이력', () => {
 	const rejected: [EditJson, string][] = [
 		[{ kind: 'insert', index: 0, id: 'a', scene: 'board', seed: 1, props: first.props }, '/segments/1/id'],
-		[{ kind: 'move', id: 'a', index: 2 }, '/index'],
+		[{ kind: 'move', ids: ['a'], index: 2 }, '/index'],
 		[{ kind: 'duplicate', index: 0, clip, ids: ['a'], parts: [] }, '/ids'],
-		[{ kind: 'remove', id: 'gone' }, '/id'],
+		[{ kind: 'remove', ids: ['a', 'gone'] }, '/ids'],
 		[{ kind: 'split', id: 'a', at: 0.5, newId: 'c' }, '/segments/0/beats'],
 		[{ kind: 'unlinkPart', id: 'gone' }, '/id'],
 		[{ kind: 'setProps', id: 'a', props: { title: 2 } }, '/segments/0/props/title'],
@@ -134,7 +134,7 @@ describe('거절과 이력', () => {
 	];
 	for (const [op, path] of rejected) {
 		it(`${op.kind} 거절은 오류 자리를 알리고 다시 할 이력까지 지킨다`, () => {
-			const state = accept(edit(startHistory(deck), { kind: 'remove', id: 'b' }, scenes)).history;
+			const state = accept(edit(startHistory(deck), { kind: 'remove', ids: ['b'] }, scenes)).history;
 			const history = accept(undo(state, scenes)).history;
 			const copy = structuredClone(history);
 			const result = edit(history, op, scenes);
@@ -145,7 +145,7 @@ describe('거절과 이력', () => {
 	}
 
 	it('같은 판에서 출발한 두 명령의 늦은 역연산은 서로의 결과를 덮지 않는다', () => {
-		const a = accept(applyEdit(deck, { kind: 'remove', id: 'a' }, scenes));
+		const a = accept(applyEdit(deck, { kind: 'remove', ids: ['a'] }, scenes));
 		const b = accept(applyEdit(deck, { kind: 'setNotes', id: 'a', notes: '새 내용' }, scenes));
 		const current = structuredClone(b.deck);
 		expect(applyEdit(b.deck, a.inverse, scenes)).toMatchObject({ ok: false, errors: [{ rule: 'stale-inverse' }] });
@@ -171,7 +171,7 @@ describe('거절과 이력', () => {
 	it('되돌린 뒤 새 연산을 확정할 때만 미래를 비운다', () => {
 		const start = startHistory(deck);
 		expect(undo(start, scenes).ok).toBe(false);
-		const next = accept(edit(start, { kind: 'remove', id: 'b' }, scenes)).history;
+		const next = accept(edit(start, { kind: 'remove', ids: ['b'] }, scenes)).history;
 		const previous = accept(undo(next, scenes)).history;
 		const branch = accept(edit(previous, { kind: 'setDeck', title: '갈래' }, scenes)).history;
 		expect(redo(branch, scenes).ok).toBe(false);
@@ -192,6 +192,36 @@ describe('거절과 이력', () => {
 	});
 });
 
+describe('여러 구간의 옮기기와 지우기', () => {
+	const five: DeckJson = { ...deck, segments: [...'abcde'].map((id, seed) => ({ ...first, id, seed })) };
+	const names = (state: DeckJson) => state.segments.map(({ id }) => id).join('');
+
+	it.each([
+		[['b', 'd'], 0, 'bdace'], [['d', 'b'], 0, 'bdace'], [['b', 'd'], 3, 'acebd'], [['b', 'd'], 1, 'abdce'], [['a', 'b', 'c', 'd', 'e'], 0, 'abcde']
+	])('%j 묶음을 %i번 자리에 덱의 차례대로 놓는다', (ids, index, wanted) => {
+		expect(names(accept(applyEdit(five, { kind: 'move', ids, index }, scenes)).deck)).toBe(wanted);
+	});
+
+	it('여러 구간을 지운 것도 이력 한 칸이고 되돌리면 처음 바이트다', () => {
+		const { history } = accept(edit(startHistory(five), { kind: 'remove', ids: ['c', 'a'] }, scenes));
+		expect(names(history.deck)).toBe('bde');
+		expect(history.past).toHaveLength(1);
+		expect(formatDeck(accept(undo(history, scenes)).history.deck)).toBe(formatDeck(five));
+	});
+
+	const refused: [EditJson, string][] = [
+		[{ kind: 'move', ids: ['b', 'd'], index: 4 }, '/index'],
+		[{ kind: 'move', ids: ['b', 'gone'], index: 0 }, '/ids'], [{ kind: 'remove', ids: ['a', 'gone', 'lost'] }, '/ids'],
+		[{ kind: 'move', ids: [], index: 0 }, '/ids'], [{ kind: 'remove', ids: [] }, '/ids'],
+		[{ kind: 'move', ids: ['a', 'a'], index: 0 }, '/ids'], [{ kind: 'remove', ids: ['a', 'a'] }, '/ids']
+	];
+	it.each(refused)('%j은 하나도 바꾸지 않고 거절한다', (op, path) => {
+		const state = startHistory(five);
+		expect(edit(state, op, scenes)).toMatchObject({ ok: false, errors: [{ path }] });
+		expect(state).toStrictEqual(startHistory(five));
+	});
+});
+
 it('서로 다른 덱 길이와 위치에서 연속 이동을 전부 되돌리고 다시 하면 매 단계의 바이트가 같다', () => {
 	for (let size = 1; size <= 7; size++) {
 		const segments = Array.from({ length: size }, (_, index) => ({ ...first, id: String(index), seed: index }));
@@ -203,7 +233,7 @@ it('서로 다른 덱 길이와 위치에서 연속 이동을 전부 되돌리�
 				const [moving] = order.splice(from, 1);
 				if (!moving) throw new Error('이동할 구간이 없다');
 				order.splice(to, 0, moving);
-				state = accept(edit(state, { kind: 'move', id: moving.id, index: to }, scenes)).history;
+				state = accept(edit(state, { kind: 'move', ids: [moving.id], index: to }, scenes)).history;
 				expect(state.deck.segments).toEqual(order);
 				snapshots.push(formatDeck(state.deck));
 			}
