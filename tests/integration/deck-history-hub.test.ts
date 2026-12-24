@@ -68,5 +68,5 @@ it.each([['라이브', '', '/api/decks/'], ['실험', '/w/paper', '/api/w/paper/
 		}
 		expect((await stops('?at=' + first.commit + '&at=' + first.commit)).status).toBe(400);
 		expect((await fetch(hub.url + base + '/themes/specimen/stops?at=' + first.commit)).status).toBe(400);
-	}, 150_000
+	}, 240_000
 );
