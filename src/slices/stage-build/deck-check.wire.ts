@@ -60,9 +60,12 @@ function merged(findings: readonly DeckFindingJson[]): DeckFindingJson[] {
 	return [...groups.values()].map(({ first, more }) => more ? { ...first, message: `${first.message} · 외 멈춤점 ${more}개` } : first);
 }
 
+/** 그려 보지 못했다는 줄은 앞의 오류를 가리키므로 멈춤점의 오류 뒤에 둔다 */
+const stopOrder = ({ rule, stop }: DeckFindingJson): number => rule === 'stops-not-drawn' ? Number.MAX_SAFE_INTEGER : stop ?? -1;
+
 /** 덱 전체의 문제, 구간 차례, 구간 안에서는 오류와 멈춤점 차례로 늘어놓는다 */
 const byPlace = (a: DeckFindingJson, b: DeckFindingJson): number =>
-	(a.segment ?? -1) - (b.segment ?? -1) || Number(a.level === 'warning') - Number(b.level === 'warning') || (a.stop ?? -1) - (b.stop ?? -1);
+	(a.segment ?? -1) - (b.segment ?? -1) || Number(a.level === 'warning') - Number(b.level === 'warning') || stopOrder(a) - stopOrder(b);
 
 export function deckCheckJson(o: {
 	deck: string; segments: readonly SegmentNameJson[]; stops: number; drawn: number; findings: readonly DeckFindingJson[];

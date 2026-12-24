@@ -83,14 +83,20 @@ function writtenAt(segment: SegmentJson | undefined, finding: string): string | 
 export function stopTally(
 	stops: readonly { segment: number }[], documents: readonly (readonly number[])[], drawn: readonly DrawnStopJson[]
 ): { drawn: number; findings: DeckFindingJson[] } {
+	const seen = new Set(drawn.map(({ at }) => at));
 	const findings: DeckFindingJson[] = [];
-	const left = documents.reduce((sum, indices) => sum + indices.length, 0) - drawn.length;
-	if (left > 0) {
-		findings.push({
-			level: 'error', rule: 'stops-not-drawn', segment: null, stop: null, path: null,
-			message: `멈춤점 ${left}개를 그려 보지 못했습니다. 잇달아 준비하지 못한 멈춤점을 먼저 고치고 다시 검사하세요.`
-		});
+	const notDrawn = (segment: number | null, message: string): void => {
+		findings.push({ level: 'error', rule: 'stops-not-drawn', segment, stop: null, path: null, message });
+	};
+	let unopened = 0;
+	for (const indices of documents) {
+		const left = indices.filter((at) => !seen.has(at)).length;
+		if (left === indices.length) unopened += left;
+		else if (left > 0) {
+			notDrawn(stops[indices[0] ?? 0]?.segment ?? 0, `이 구간의 정지 자리 ${left}개를 그려 보지 못했습니다. 앞의 오류를 먼저 고치고 다시 검사하세요.`);
+		}
 	}
+	if (unopened > 0) notDrawn(null, `정지 자리 ${unopened}개를 그려 보지 못했습니다. 잇달아 실패한 구간을 먼저 고치고 다시 검사하세요.`);
 	return { drawn: drawn.filter((stop) => stop.ok && stop.unmigrated === undefined).length, findings };
 }
 

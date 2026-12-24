@@ -95,6 +95,32 @@ describe('안내 상자로 그려진 구간', () => {
 	});
 });
 
+describe('그려 보지 못한 자리', () => {
+	const stops = [0, 0, 0, 1, 2, 2, 3].map((segment) => ({ segment }));
+	const drawn: DrawnStopJson[] = [{ at: 0, ok: false, message: 'ready-timeout' }, { at: 3, ok: true, findings: [], missing: [] }];
+	const line = (segment: number | null, message: string) =>
+		({ level: 'error', rule: 'stops-not-drawn', segment, stop: null, path: null, message });
+
+	it('열어 본 구간은 구간마다 적고, 열어 보지 못한 구간은 덱 전체의 한 줄로 묶는다', () => {
+		expect(stopTally(stops, [[0, 1, 2], [3], [4, 5], [6]], drawn)).toEqual({
+			drawn: 1,
+			findings: [
+				line(0, '이 구간의 정지 자리 2개를 그려 보지 못했습니다. 앞의 오류를 먼저 고치고 다시 검사하세요.'),
+				line(null, '정지 자리 3개를 그려 보지 못했습니다. 잇달아 실패한 구간을 먼저 고치고 다시 검사하세요.')
+			]
+		});
+	});
+
+	it('구간의 줄은 그 구간에서 준비하지 못한 화면의 오류 뒤에 둔다', () => {
+		const made = report([
+			finding({ level: 'error', rule: 'stops-not-drawn', message: '그려 보지 못했습니다' }),
+			finding({ level: 'error', rule: 'stop-not-ready', message: '준비하지 못했습니다', stop: 0 }),
+			finding({ message: '넘친다', stop: 1 })
+		]);
+		expect(made.issues.map(({ rule }) => rule)).toEqual(['stop-not-ready', 'stops-not-drawn', 'overflow']);
+	});
+});
+
 describe('읽지 못한 덱의 줄', () => {
 	const wrong = (n: number) => ({ rule: 'prop-field', path: `/segments/2/props/points/${n}`, message: '글이어야 한다' });
 

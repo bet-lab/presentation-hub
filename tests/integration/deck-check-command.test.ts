@@ -140,14 +140,15 @@ describe('덱 검사 명령의 본체', { timeout: 120_000 }, () => {
 		await put('stuck', [title('one'), title('two', { beats: [{ at: 0.5 }, { at: 1 }] }), title('three'), title('four')]);
 		const ran = await run(['stuck'], async () => [
 			{ at: 0, ok: true, findings: [], missing: [] },
-			...[1, 2, 3].map((at) => ({ at, ok: false as const, message: `ready-timeout ${at}` }))
+			{ at: 1, ok: false, message: 'ready-timeout 1' }
 		]);
 		expect(ran.code).toBe(1);
 		expect(ran.out.split('\n')).toEqual([
 			'덱 stuck · 구간 4개 · 멈춤점 6개 · 그려 본 멈춤점 1개',
-			expect.stringMatching(/^오류 · 덱 전체 · 멈춤점 2개를 그려 보지 못했습니다\./),
-			...[1, 2, 3].map((n) => `오류 · 2번 「제목 two」 · 멈춤점 ${n} · 이 멈춤점을 준비하지 못했습니다. ready-timeout ${n}`),
-			'오류 4개 · 경고 0개', ''
+			expect.stringMatching(/^오류 · 덱 전체 · 정지 자리 2개를 그려 보지 못했습니다\. 잇달아 실패한 구간을/),
+			'오류 · 2번 「제목 two」 · 멈춤점 1 · 이 멈춤점을 준비하지 못했습니다. ready-timeout 1',
+			expect.stringMatching(/^오류 · 2번 「제목 two」 · 이 구간의 정지 자리 2개를 그려 보지 못했습니다\./),
+			'오류 3개 · 경고 0개', ''
 		]);
 	});
 

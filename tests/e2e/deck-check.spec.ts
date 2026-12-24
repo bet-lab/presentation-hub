@@ -31,6 +31,13 @@ const STUCK = {
 `
 };
 
+/** 도착 화면(진행도 0)의 준비 약속을 끝내지 않는 장면 */
+const STUCK_START = {
+	...STUCK,
+	'scene.ts': STUCK['scene.ts'].replace("id: 'stuck-half'", "id: 'stuck-start'").replace('중간에', '도착에서'),
+	'Scene.svelte': STUCK['Scene.svelte'].replace('progress === 0.5', 'progress === 0')
+};
+
 /** 끝 진행도까지 투명한 채로 캔버스 밖에서 기다리다가 들어오는 글이 있는 장면 */
 const WAITS = {
 	'scene.ts': `import { defineScene } from '@presentation-hub/scene-kit';\n\nexport default defineScene({ id: 'waits-outside', version: 1, name: '밖에서 기다리는 글', kind: 'slide', props: {} });\n`,
@@ -79,7 +86,7 @@ const places = (report: DeckCheckJson) => report.issues.map(({ level, rule, segm
 test.beforeAll(async ({ browserName }, info) => {
 	test.skip(info.project.name !== 'chrome', `덱 검사는 Chrome으로 그린다(${browserName} 프로젝트에서는 돌리지 않는다)`);
 	content = await copyExampleContent();
-	for (const [id, files] of [['stuck-half', STUCK], ['waits-outside', WAITS], ['bad-migrate', BAD_MIGRATE]] as const) {
+	for (const [id, files] of [['stuck-half', STUCK], ['stuck-start', STUCK_START], ['waits-outside', WAITS], ['bad-migrate', BAD_MIGRATE]] as const) {
 		const scene = join(content.root, 'scenes', id);
 		await mkdir(scene, { recursive: true });
 		for (const [name, source] of Object.entries(files)) await writeFile(join(scene, name), source);
@@ -155,6 +162,24 @@ test('장면 대신 안내 상자가 그려지는 구간은 오류로 적고 이
 	expect(report).toMatchObject({ stops: 4, drawn: 2 });
 	expect(code).toBe(1);
 });
+
+// 문서는 늘 자리 0에서 열리고 둘째 구간도 미리 그려, 첫째와 둘째 구간의 도착은 문서를 새로 열 때마다 다시 실패한다
+for (const number of [1, 2]) {
+	test(`${number}번 구간의 도착이 준비되지 않으면 그 도착만 준비 실패로 적고 뒤 구간까지 그려 본다`, async () => {
+		const segments: unknown[] = [title('첫 장'), segment('last', 'free-layout', { boxes: [text('밖으로 나간 글', { x: 1200 })] })];
+		segments.splice(number - 1, 0, segment('stuck', 'stuck-start', {}, { beats: [{ at: 0.5 }, { at: 1 }] }));
+		await put(content!.root, `stuck-${number}`, segments);
+		const { code, report } = await check(`stuck-${number}`);
+		expect(places(report), JSON.stringify(report.issues)).toEqual([
+			['error', 'stop-not-ready', number, 1, null],
+			['error', 'stops-not-drawn', number, null, null],
+			['warning', 'overflow', 3, 1, '/props/boxes/0/text']
+		]);
+		expect(report.issues[1]?.message).toContain('이 구간의 정지 자리 2개를 그려 보지 못했습니다.');
+		expect(report).toMatchObject({ stops: 5, drawn: 2 });
+		expect(code).toBe(1);
+	});
+}
 
 test('그리다가 중단해도 브라우저와 임시 폴더를 남기지 않는다', async () => {
 	// 함께 도는 다른 시험의 브라우저 폴더와 섞이지 않게 임시 폴더를 따로 준다
