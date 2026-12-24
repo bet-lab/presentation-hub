@@ -68,6 +68,23 @@ Declare even initially hidden media in `media` fields, including nested lists an
 
 For capture, `free-layout` keeps images attached while awaiting `decode()` and reveals text and images together. It seeks visible videos and copies the requested frame to canvas for consistent PNG and PDF output. Create that canvas context with `{ willReadFrequently: true }`: WebKit's default canvas can draw the same frame with channel values one level apart, which fails the bake comparison. If a `<video>` itself is captured, do not give it a CSS background. WebKit sometimes skips that background, so edge pixels can differ between the hub and the baked files. Paint the color on a separate box under the video, as `pan-board` does. Failed media rejects capture readiness.
 
+## Rest on stills and move with a clip
+
+Use this for a camera move between two pictures, such as from a whole site to one building. The audience looks longest at a stop, so show a sharp still there and play the clip only on the way. Copy the bundled `examples/scenes/still-move/` folder into `scenes/`, then replace the three media references in its `preview.json` with your own imports.
+
+- Match the first and last frames of the clip to the stills in content, crop and aspect ratio. Compare both pairs before using them, because a generated clip can drift from the pictures it was given. The clip can have a lower resolution than the stills.
+- Mark the clip's transfer function as sRGB before importing it, with the command below. Chrome and WebKit on macOS draw a clip marked BT.709, or not marked at all, lighter than a still with the same values. In one test gray 161 showed as 172, so the whole picture changed brightness at both ends of the move. Frames extracted from the file match the still, so judge the colors on the presentation screen.
+- Give the move one beat with `"at": 1`, `"ease": "linear"` and `"dur"` equal to the length of the clip in milliseconds. Set `beatDur` in `scene.ts` to the same length and put any easing into the clip itself. An eased beat drifts away from the clip, which then has to seek while it plays.
+- Put several moves in a row into one scene that takes a list of stills and clips, with one beat per move. A second segment would open on its own arrival and repeat the last picture.
+- Keep the clip hidden while a still covers it, as the example does. A frame left underneath tints the edge pixels of the still.
+- Moving back cuts straight to the first still. If the clip cannot be read during a talk, the first still stays until the last one covers it. In capture the unread clip rejects readiness, so `hub check` reports it.
+
+This rewrites the mark of an H.264 clip without encoding it again. It assumes the BT.709 color matrix, which HD tools normally write. The playback file made on import keeps the mark.
+
+```sh
+ffmpeg -i move.mp4 -c copy -bsf:v h264_metadata=colour_primaries=1:transfer_characteristics=13:matrix_coefficients=1 move-srgb.mp4
+```
+
 ## Diagnose stalled capture
 
 Open `/decks/<id>/capture` and call `await window.__deck.ready()`. Inspect current, previous and next segment IDs. A hidden segment can fail the PDF page currently being captured.
