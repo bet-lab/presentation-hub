@@ -46,6 +46,9 @@ const deckFile = 'decks/book/deck.json';
 const deck = (title: string) => deckJson({
 	id: 'book', title, segments: [{ id: 'first', scene: 'title', sceneVersion: 1, seed: 1, props: { title }, beats: [] }]
 });
+const verdictFile = 'themes/ink/theme.json';
+const verdict = (change: object = {}) =>
+	JSON.stringify({ v: 1, id: 'ink', name: '먹', status: 'candidate', sources: [], reinterpret: [], ...change });
 const note = 'scenes/_shared/note.ts';
 const combos = (scenes: string[], themes: string[]) =>
 	scenes.flatMap((scene) => themes.flatMap((theme) => ['720', '800'].map((height) => [scene, theme, height].join(' ')))).sort();
@@ -119,14 +122,15 @@ async function repo() {
 
 const nothing = { passed: true, builds: 0, types: 0, drawn: [] };
 
-it('장면이 있는 내용에서 덱·참고·매체의 메타만 바꾼 저장은 빌더도 타입 검사도 브라우저도 띄우지 않는다', async () => {
+it('장면이 있는 내용에서 덱·참고·테마의 판정·매체의 메타만 바꾼 저장은 빌더도 타입 검사도 브라우저도 띄우지 않는다', async () => {
 	const { put, scene, commit, save, restart, issues, root } = await repo();
 	await scene('card');
 	// 스킬이 적은 설정을 쓰고, 장면 밖에 덱을 읽는 도구가 있는 내용이다
 	await put('tsconfig.json', await readFile(join(FIXTURE_CONTENT, 'tsconfig.json')));
 	await put('library/inbox/tools/list.mjs', "import book from '../../../decks/book/deck.json' with { type: 'json' };\n");
 	await put(deckFile, deck('처음'));
-	expect(await save(await commit()), issues.join()).toEqual({ passed: true, builds: 1, types: 1, drawn: combos(['card'], ['default']) });
+	await put('themes/ink/theme.css', themeCss('ink'));
+	expect(await save(await commit()), issues.join()).toEqual({ passed: true, builds: 1, types: 1, drawn: combos(['card'], ['default', 'ink']) });
 	const { opened } = chrome;
 	await put(deckFile, deck('둘째'));
 	await put('library/reasons.json', JSON.stringify({ v: 1, like: ['명료함'], dislike: [] }));
@@ -134,6 +138,13 @@ it('장면이 있는 내용에서 덱·참고·매체의 메타만 바꾼 저장
 	const hash = PROBE_IMAGE.slice('media:'.length);
 	const meta = 'media/meta/' + hash.slice(0, 2) + '/' + hash + '.json';
 	await put(meta, await readFile(join(FIXTURE_CONTENT, meta)));
+	expect(await save(await commit()), issues.join()).toEqual(nothing);
+	// 테마의 판정을 처음 적을 때, 고칠 때, 지울 때
+	await put(verdictFile, verdict());
+	expect(await save(await commit()), issues.join()).toEqual(nothing);
+	await put(verdictFile, verdict({ status: 'adopted', marks: { note: '제목이 또렷하다' } }));
+	expect(await save(await commit()), issues.join()).toEqual(nothing);
+	await rm(join(root, verdictFile));
 	expect(await save(await commit()), issues.join()).toEqual(nothing);
 
 	// 서버를 다시 켠 뒤의 첫 저장은 덱 목록과 테마를 보려고 한 번 빌드한다
@@ -144,10 +155,15 @@ it('장면이 있는 내용에서 덱·참고·매체의 메타만 바꾼 저장
 	expect(await save(await commit()), issues.join()).toEqual(nothing);
 	expect(chrome.opened).toBe(opened);
 
-	// 건너뛰어도 이 후보의 덱은 거절한다
+	// 건너뛰어도 이 후보의 덱과 판정은 거절한다
 	await put(deckFile, deck('다섯째').replace('"theme": "default"', '"theme": "none"'));
 	expect(await save(await commit())).toEqual({ ...nothing, passed: false });
 	expect(issues.join()).toContain('테마 none');
+	await put(deckFile, deck('다섯째'));
+	await put(verdictFile, verdict({ status: '보류' }));
+	expect(await save(await commit())).toEqual({ ...nothing, passed: false });
+	expect(issues.join()).toContain('[theme-format] ' + verdictFile + '#/status');
+	await rm(join(root, verdictFile));
 	// 앞 판의 장면을 지운 저장은 달라진 것이다
 	await put(deckFile, deck('여섯째'));
 	await commit();
