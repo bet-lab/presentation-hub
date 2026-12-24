@@ -10,7 +10,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { inWriteQueue } from '../../src/platform/write-queue.server.ts';
 import { startCatchup } from '../../src/slices/content-landing/catchup.server.ts';
 import {
-	createExperimentOwner, createWriteService, openWriteTransaction, prepareWriter, type WriteProgress
+	createExperimentOwner, createWriteService, HUB_COMMAND_VERSION, openWriteTransaction, prepareWriter, type WriteProgress
 } from '../../src/slices/content-landing/index.server.ts';
 import { createRecoverySchedule } from '../../src/slices/content-landing/recovery-schedule.server.ts';
 import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
@@ -97,7 +97,7 @@ async function fixture() {
 		};
 		const land = async (branch: string) => service.land(new Request(origin + '/api/hub/land', {
 			method: 'POST', body: JSON.stringify({ branch }),
-			headers: { origin, 'content-type': 'application/json', 'x-hub-command-version': '1' }
+			headers: { origin, 'content-type': 'application/json', 'x-hub-command-version': HUB_COMMAND_VERSION }
 		}));
 		return { ...service, review, put, land };
 	};
