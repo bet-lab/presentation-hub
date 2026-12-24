@@ -17,7 +17,7 @@ const move = (over: Partial<PickedJson> = {}, at: [number, number] = [0, 0], nea
 describe('옮기기', () => {
 	it('정수 px 로 옮기고, 지금 옮긴 자리에서 이어 간다', () => {
 		expect(dragTo(move(), { x: 30.4, y: -12.6 }, false)).toMatchObject({
-			patch: { move: [30, -13] }, box: { x: 130.4, y: 187.4, w: 300, h: 40 }, guides: { x: null, y: null }
+			patch: { move: [30, -13] }, guides: { x: null, y: null }
 		});
 		expect(dragTo(move({}, [5, 7]), { x: 30, y: 1 }, false).patch).toEqual({ move: [35, 8] });
 	});
@@ -31,7 +31,7 @@ describe('옮기기', () => {
 	});
 
 	it('Shift 는 더 많이 끈 한 방향으로만 옮기고, 멈춘 방향으로는 붙지 않는다', () => {
-		expect(dragTo(move(), { x: 40, y: 138 }, true)).toMatchObject({ patch: { move: [0, 140] }, box: { x: 100, y: 340 }, guides: { x: null, y: 360 } });
+		expect(dragTo(move(), { x: 40, y: 138 }, true)).toMatchObject({ patch: { move: [0, 140] }, guides: { x: null, y: 360 } });
 		expect(dragTo(move({ lines: { x: [], y: [201] } }), { x: 50, y: 3 }, true)).toMatchObject({ patch: { move: [50, 0] }, guides: { y: null } });
 	});
 
@@ -50,7 +50,7 @@ describe('옮기기', () => {
 describe('폭', () => {
 	const width = (over: Partial<PickedJson> = {}): Drag => ({ kind: 'width', from: picked(over), near: 6 });
 	it('끈 거리를 요소의 단위로 나눠 폭에 더하고, 오른쪽 끝이 선에 붙는다', () => {
-		expect(dragTo(width({ unit: 0.5 }), { x: 30, y: 90 }, false)).toMatchObject({ patch: { width: 360 }, box: { x: 100, w: 330 } });
+		expect(dragTo(width({ unit: 0.5 }), { x: 30, y: 90 }, false)).toMatchObject({ patch: { width: 360 } });
 		expect(dragTo(width(), { x: 236, y: 0 }, false)).toMatchObject({ patch: { width: 540 }, guides: { x: 640, y: null } });
 	});
 	it('20px 보다 좁히지 않고, 처음 폭이면 값을 지운다', () => {

@@ -1,5 +1,5 @@
 // 무대에서 끈 거리를 덧씌울 값으로 바꾼다. 화면 px가 아니라 장면의 px로 셈한다.
-import type { BoxJson, ColumnsJson, PickedJson } from './element-tool.wire.ts';
+import type { ColumnsJson, PickedJson } from './element-tool.wire.ts';
 import type { AdjustPatch } from './overlay.client.ts';
 
 /** near는 붙는 거리다(화면 5px에 해당하는 장면 px). 0이면 붙지 않는다 */
@@ -9,8 +9,8 @@ export type Drag = { near: number } & (
 	| { kind: 'columns'; from: ColumnsJson }
 );
 export type Guides = { x: number | null; y: number | null };
-/** patch의 null은 장면이 정한 값으로 돌아온 것이다. split은 옮긴 단 경계의 x다 */
-export type Dragged = { patch: AdjustPatch; box: BoxJson; guides: Guides; split: number | null };
+/** patch의 null은 장면이 정한 값으로 돌아온 것이다. split은 옮긴 단 경계의 x다. 옮긴 뒤의 상자는 무대가 실제로 걸어 보고 답한다 */
+export type Dragged = { patch: AdjustPatch; guides: Guides; split: number | null };
 
 export const MOVE_LIMIT = 1280;
 export const WIDTH_LIMIT = 1280;
@@ -53,7 +53,7 @@ function moveBy(from: PickedJson, move: readonly [number, number], near: number,
 	const to = { x: across ? by.x + (x?.by ?? 0) : 0, y: down ? by.y + (y?.by ?? 0) : 0 };
 	const next = shifted(from, move, to);
 	return {
-		patch: { move: next[0] || next[1] ? next : null }, box: { ...box, x: box.x + to.x, y: box.y + to.y },
+		patch: { move: next[0] || next[1] ? next : null },
 		guides: { x: x?.line ?? null, y: y?.line ?? null }, split: null
 	};
 }
@@ -63,23 +63,23 @@ function widen({ box, lines, unit, width }: PickedJson, near: number, by: number
 	const now = width?.now ?? 0;
 	const next = clamp(Math.round(now + (by + (hit?.by ?? 0)) / unit), NARROW, WIDTH_LIMIT);
 	return {
-		patch: { width: next === width?.without ? null : next }, box: { ...box, w: box.w + (next - now) * unit },
+		patch: { width: next === width?.without ? null : next },
 		guides: { x: hit?.line ?? null, y: null }, split: null
 	};
 }
 
-function splitBy({ box, split, widths, base }: ColumnsJson, near: number, by: number): Dragged {
+function splitBy({ split, widths, base }: ColumnsJson, near: number, by: number): Dragged {
 	const [left, right] = widths;
 	const sum = left + right;
 	const raw = clamp((left + by) / sum * 100, 15, 85);
 	const first = Math.round((near > 0 ? STICKY.find((step) => Math.abs(step - raw) < 1.2) ?? raw : raw) * 10) / 10;
 	return {
 		patch: { cols: Math.abs(first / 100 - shareOf(base)) < 0.0006 ? null : [first, Math.round((100 - first) * 10) / 10] },
-		box, guides: { x: null, y: null }, split: split + first / 100 * sum - left
+		guides: { x: null, y: null }, split: split + first / 100 * sum - left
 	};
 }
 
-/** 끈 자리에서 걸 값과 화면에 보일 상자. straight면 더 많이 옮긴 한 방향으로만 옮긴다 */
+/** 끈 자리에서 걸 값과 화면에 보일 선. straight면 더 많이 옮긴 한 방향으로만 옮긴다 */
 export function dragTo(drag: Drag, by: { x: number; y: number }, straight: boolean): Dragged {
 	if (drag.kind === 'move') return moveBy(drag.from, drag.move, drag.near, by, straight);
 	return drag.kind === 'width' ? widen(drag.from, drag.near, by.x) : splitBy(drag.from, drag.near, by.x);
