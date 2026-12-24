@@ -195,7 +195,9 @@ test('그리다가 중단해도 브라우저와 임시 폴더를 남기지 않�
 		expect((await readdir(temp)).some((name) => name.startsWith('ph-deck-check-'))).toBe(true);
 		child.kill('SIGINT');
 		expect(await ended).toBe(130);
-		await expect.poll(() => readdir(temp), { timeout: 10_000 }).toEqual([]);
+		// Linux에서는 강제로 끝낸 Chrome의 소켓 폴더와 Node의 node-compile-cache가 남는다. 명령의 결함이 아니므로 명령이 만든 것만 본다
+		const made = async () => (await readdir(temp)).filter((name) => /^(ph-deck-check-|playwright_chromiumdev_profile-)/.test(name));
+		await expect.poll(made, { timeout: 10_000 }).toEqual([]);
 		const { output } = await run('ps', ['-axo', 'command='], HUB);
 		expect(output.split('\n').filter((line) => line.includes(temp))).toEqual([]);
 	} finally {
