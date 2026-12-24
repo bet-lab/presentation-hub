@@ -1,6 +1,7 @@
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { dirname, extname, isAbsolute, join, relative, sep } from 'node:path';
 import { generationsDir } from './builder.server.ts';
+import { comparisonInput } from './comparison-input.server.ts';
 import { holdGeneration } from './generation-use.server.ts';
 import { GenerationId, InvalidGenerationId } from './generation.values.ts';
 import {
@@ -225,7 +226,9 @@ export function deckCaptureDocument(o: DeckDocumentInput, captureThemes: readonl
 /**
  * 발표자 보기의 문서(/decks/<id>/presenter)의 답. 발표 주소와 같은 404·503 갈림 뒤에 지금 세대의 플레이어 문서를 presenter 모드로
  * 낸다. deck 은 deck-catalog 의 presenterDeck 이 연 덱에서 지은 제목·캔버스·노트이고, frame 은 지금 화면과 다음 화면을 그릴 덱 카드의
- * 문서 주소다. 라이브에서는 노트와 같은 세대·덱·파생본으로 카드까지 짓고 그 주소에 입력 판을 싣는다.
+ * 문서 주소다. source 는 덱과 함께 고른 파생본이다. 입력 판과 카드 보관함이 함께 온 라이브에서는 노트와 같은 세대·덱·파생본으로 카드까지
+ * 짓고 그 주소에 입력 판을 싣는다. thumbnails 는 전체 보기가 그림을 받을 이 덱의 썸네일 주소다. 이 문서의 세대와 비교 입력을 함께 적어,
+ * 덱이나 세대가 바뀐 뒤에는 새 판의 그림 대신 409 를 받는다.
  * 덱을 읽지 못했으면 그 까닭을 싣는다
  */
 export async function presenterDocument(o: {
@@ -233,7 +236,8 @@ export async function presenterDocument(o: {
 	opened: OpenedDeckJson;
 	deck: PresenterDeckJson | null;
 	frame: string;
-	live?: { input?: string; derived: DerivedMediaJson; cards: ReturnType<typeof createPresenterCards> };
+	thumbnails: { id: string; path: string };
+	source: { input?: string; derived: DerivedMediaJson; cards?: ReturnType<typeof createPresenterCards> };
 }): Promise<Response> {
 	const opened = readOpenedDeck(o.opened);
 	if (opened === null) throw new Error('덱을 연 결과의 꼴이 맞지 않다');
@@ -244,14 +248,16 @@ export async function presenterDocument(o: {
 	const { manifest, dir } = generation;
 	await keepDocument(dir, manifest.id);
 	const template = await readFile(join(dir, manifest.player.html), 'utf8');
+	const { input, cards } = o.source;
+	const derived = readDerivedMedia(o.source.derived);
+	if (derived === null) throw new Error('파생본 표의 꼴이 맞지 않다');
 	let frame = o.frame;
-	if (o.live?.input !== undefined && opened.ok) {
-		const derived = readDerivedMedia(o.live.derived);
-		if (derived === null) throw new Error('파생본 표의 꼴이 맞지 않다');
-		frame += '?input=' + encodeURIComponent(o.live.input);
-		o.live.cards.remember(frame, withBoot(template, manifest.id, playerBoot('capture', generation, opened, derived)));
+	if (input !== undefined && cards !== undefined && opened.ok) {
+		frame += '?input=' + encodeURIComponent(input);
+		cards.remember(frame, withBoot(template, manifest.id, playerBoot('capture', generation, opened, derived)));
 	}
-	const html = withBoot(template, manifest.id, presenterBoot(opened, o.deck, frame));
+	const pictures = `${o.thumbnails.path}/{at}?generation=${manifest.id}&comparison=${comparisonInput(o.thumbnails.id, opened, derived)}`;
+	const html = withBoot(template, manifest.id, presenterBoot(opened, o.deck, frame, pictures));
 	return htmlResponse(opened.ok ? withTitle(html, `발표자 보기 · ${opened.deck.title}`) : html);
 }
 

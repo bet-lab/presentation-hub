@@ -225,6 +225,14 @@ test('저장 후 어느 창부터 갱신해도 판이 다르면 알리고 두 �
 			await save(deck('고침'));
 			await expect(status).toContainText('발표 화면과 이 창을 다시 열면');
 			await expect(notes).toHaveText('처음');
+			// 이 창의 판이 지나갔으므로 새 판의 그림 대신 번호로 보인다
+			const refused = view.waitForResponse('**/thumbnails/*');
+			await view.keyboard.press('o');
+			expect((await refused).status()).toBe(409);
+			await expect(status).toBeVisible();
+			await expect(view.locator('.ph-overview-tile .ph-overview-large')).toHaveText(['1', '2', '3']);
+			await expect(view.locator('.ph-overview img')).toHaveCount(0);
+			await view.keyboard.press('Escape');
 			// 옛 판이 같은 동안에는 양쪽의 입력을 한 번씩 처리한다.
 			await Promise.all([page.keyboard.press('ArrowRight'), view.keyboard.press('ArrowRight')]);
 			await expect(page).toHaveURL(/&at=2$/);
@@ -237,8 +245,19 @@ test('저장 후 어느 창부터 갱신해도 판이 다르면 알리고 두 �
 			await expect(notes).toHaveText('고침');
 			await expectMismatch(view);
 			await view.keyboard.press('ArrowRight');
+			// 전체 보기에서도 고르지 못한다. 까닭은 그 위에 그대로 보인다
+			await view.keyboard.press('o');
+			await expect(status).toBeVisible();
+			await expect(status).toHaveText(mismatch);
+			// aria-disabled 인 단추는 Playwright 가 켜질 때까지 기다린다. 그대로 누른다
+			await view.locator('.ph-overview-tile[data-at="2"]').click({ force: true });
+			await expect(view.locator('.ph-overview')).toBeVisible();
 			await page.reload();
 			await matched();
+			await expect(page).toHaveURL(/&at=0$/);
+			await view.locator('.ph-overview-tile[data-at="1"]').click();
+			await expect(page).toHaveURL(/&at=1$/);
+			await view.keyboard.press('Home');
 			await expect(page).toHaveURL(/&at=0$/);
 
 			// 이번에는 그림만 고치고 발표 화면을 먼저 갱신한다.

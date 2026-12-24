@@ -186,7 +186,7 @@ describe('/decks/<id>/presenter', () => {
 		const html = await res.text();
 		expect(html).toMatch(/<head>\s*<base href="\/g\/[0-9a-f]{16}\/">/);
 		const boot = record(bootOf(html));
-		expect(Object.keys(boot).sort()).toEqual(['canvas', 'frame', 'mode', 'stops', 'title']);
+		expect(Object.keys(boot).sort()).toEqual(['canvas', 'frame', 'mode', 'pictures', 'stops', 'title']);
 		const index: LiveListJson = await (await fetch(hub.url + '/decks.json')).json();
 		const input = index.decks.find((deck) => deck.id === 'demo')?.bake.input;
 		expect(input).toMatch(/^[0-9a-f]{64}$/);
