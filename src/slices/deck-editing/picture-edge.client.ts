@@ -1,7 +1,7 @@
 // 그림이 화면의 위나 아래 끝까지 찬 구간을 목록과 같은 작은 그림에서 찾는다. 그런 구간을 만든 모양 그대로 가운데에 놓으면 끊긴 자리가 보인다.
 import type { EditorView } from './editor.client.ts';
 import type { DeckJson, SegmentJson } from './format.wire.ts';
-import { readPictures, segmentRows } from './segment-list.client.ts';
+import { isStale, readPictures, segmentRows } from './segment-list.client.ts';
 
 type Picture = Pick<ImageData, 'width' | 'height' | 'data'>;
 
@@ -81,7 +81,7 @@ function sceneOnly(image: Picture, { canvas: made }: SegmentJson, deck: DeckJson
 
 /**
  * ids 가운데 끝까지 찬 구간. 모든 멈춤점의 그림을 읽었을 때만 complete가 true다. 하나라도 읽지 못하면 결과를 쓸 수 없어 나머지를 그만 읽는다.
- * changed는 읽는 동안 밖에서 덱이나 장면이 바뀌어 읽지 못한 것이다.
+ * changed는 읽는 동안 밖에서 덱이나 장면이 바뀌거나 덱이 지워져 읽지 못한 것이다.
  * 저장한 파일의 그림을 읽으므로 view는 저장을 끝낸 것이어야 한다
  */
 export async function edgeSegments(
@@ -104,7 +104,7 @@ export async function edgeSegments(
 		for (const { id, segment, index } of waiting) {
 			const response = await request(pictures.url(index), { signal });
 			if (!response.ok) {
-				changed ||= response.status === 409;
+				changed ||= isStale(response);
 				throw new Error('그림을 받지 못했습니다.');
 			}
 			const image = await read(await response.blob());

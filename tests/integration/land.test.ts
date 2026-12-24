@@ -453,3 +453,19 @@ it.each(['external', 'journal'] as const)('복구 전후의 HEAD가 다르거나
 	expect(await resumeLand(interrupted, f.ports)).toMatchObject({ head: f.source, problem: 'recovery' });
 	expect(decisions).toEqual(['interrupted', 'interrupted']);
 });
+
+it('실험의 거절에는 검사의 줄을 스무 줄까지 싣고, 라이브러리의 줄은 파일과 칸까지만 한 번 싣는다. 동기화에는 라이브러리의 줄만 싣는다', async () => {
+	const f = fixture();
+	f.ports.withCandidate = async (_, _use, reportLibrary, report) => {
+		reportLibrary('[library-field] library/items/a.json#/title');
+		report?.('[library-field] library/items/a.json#/title 원문이 든 글');
+		for (let n = 1; n <= 25; n += 1) report?.(`덱 talk · ${n}번 구간 · 까닭`);
+		return false;
+	};
+	const { issues = [], problem } = await landBranch({ root: f.root, branch }, f.ports);
+	expect(problem).toBe('validation');
+	expect(issues).toHaveLength(21);
+	expect(issues.slice(0, 2)).toEqual(['[library-field] library/items/a.json#/title', '덱 talk · 1번 구간 · 까닭']);
+	expect(issues.at(-1)).toBe('외 6줄이 더 있습니다. 실험에서 hub check로 보세요.');
+	expect((await landCommit({ root: f.root, source: f.source }, f.ports)).issues).toEqual(['[library-field] library/items/a.json#/title']);
+});

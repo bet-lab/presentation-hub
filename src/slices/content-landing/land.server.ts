@@ -19,14 +19,16 @@ type Apply = () => Promise<boolean | 'interrupted' | 'unmoved'>;
 /** tx는 권한이 있는 라이브에 묶인다. 두 콜백은 인자를 보존하고, 성공할 때에만 한 번씩 호출해 끝까지 기다린다. */
 export type LandPorts<C extends { commit: string }> = {
 	tx: Transaction;
-	withCandidate: (commit: string, use: (candidate: C) => Promise<void>, reportLibrary: (issue: string) => void) => Promise<boolean>;
+	withCandidate: (
+		commit: string, use: (candidate: C) => Promise<void>, reportLibrary: (issue: string) => void, report?: (issue: string) => void
+	) => Promise<boolean>;
 	/** external은 커밋·파일·인덱스를 맞춘 직후 다른 저장이 들어와 게시를 새 빌드에 넘긴 경우다. */
 	publish: (candidate: C, apply: Apply, expected?: string) => Promise<boolean | 'external'>;
 };
 
 /** 서버 응답용 자료. recovery면 head는 마지막 관찰값일 뿐이다. 같은 라이브의 다음 쓰기 전에 이 자료로 복구한다. */
 export type LandReport = {
-	/** 라이브러리의 파일·칸 진단만 담는다. 빌더 오류와 파일 원문은 전달하지 않는다. */
+	/** 동기화에는 라이브러리의 파일·칸 진단만, 실험을 합칠 때는 덱과 장면의 진단도 담는다. 빌더가 낸 글과 파일 원문은 전달하지 않는다. */
 	issues?: string[];
 	expected: string;
 	head: string;
@@ -48,7 +50,7 @@ export async function landBranch<C extends { commit: string }>(
 	const source = await readExperiment(root, branch);
 	if (source === null) return { ...start, problem: 'branch' };
 	if (checkout !== undefined && checkout.commit !== source) return { ...start, source, problem: 'conflict' };
-	return land(root, live.head, source, ports);
+	return land(root, live.head, source, ports, true);
 }
 
 /** 동기화가 확인한 전체 OID로만 부른다. 요청에서 받은 이름이나 경로로 대체하지 않는다. */
@@ -63,7 +65,7 @@ export async function landCommit<C extends { commit: string }>(
 
 /** 두 OID를 고정한 뒤의 공통 경로. 이미 들어 있는 변경은 다시 검사하거나 알리지 않는다. */
 async function land<C extends { commit: string }>(
-	root: string, expected: string, source: string, ports: LandPorts<C>
+	root: string, expected: string, source: string, ports: LandPorts<C>, detailed = false
 ): Promise<LandReport> {
 	const merged = await mergeCommits({ root, ours: expected, theirs: source });
 	const report = { expected, head: expected, source, paths: [], ...merged };
@@ -90,7 +92,7 @@ async function land<C extends { commit: string }>(
 			return { ...report, ...result };
 		}
 		return reconcile({ ...report, ...result }, ports.tx);
-	});
+	}, detailed);
 	// 게시 콜백이 false로 닫힌 뒤에만 호출자가 권한 거절을 응답할 수 있다.
 	if (refusal) throw refusal;
 	return outcome;
@@ -141,9 +143,21 @@ export async function resumeLand<C extends { commit: string }>(pending: LandRepo
 	return result.problem === null && result.head === pending.expected ? { ...result, problem: 'apply' } : result;
 }
 
+/** 응답 한 번에 싣는 줄 수의 한도. */
+const DETAIL_LINES = 20;
+
+/** 라이브러리의 진단은 파일과 칸까지만 전한다. 원문이 든 글로 한 번 더 온 같은 진단은 뺀다. */
+function withDetails(library: string[], details: string[]): string[] {
+	const others = details.filter((line) => !library.some((issue) => line.startsWith(issue)));
+	if (!others.length) return library;
+	const lines = [...library, ...others];
+	const more = lines.length - DETAIL_LINES;
+	return more > 0 ? [...lines.slice(0, DETAIL_LINES), `외 ${more}줄이 더 있습니다. 실험에서 hub check로 보세요.`] : lines;
+}
+
 /** 검사와 세대 준비에 성공해야 apply를 연다. 적용과 게시 사이의 오류를 검사 거절로 덮지 않는다. */
 async function activate<C extends { commit: string }>(
-	report: LandReport, commit: string, ports: LandPorts<C>, apply: () => Promise<LandReport>
+	report: LandReport, commit: string, ports: LandPorts<C>, apply: () => Promise<LandReport>, detailed = false
 ): Promise<LandReport> {
 	const resuming = report.problem === 'recovery';
 	let outcome: LandReport = resuming ? report : { ...report, problem: 'validation' };
@@ -180,8 +194,10 @@ async function activate<C extends { commit: string }>(
 		}
 	};
 	try {
-		const issues: string[] = [];
-		await ports.withCandidate(commit, use, (issue) => issues.push(issue));
+		const library: string[] = [];
+		const details: string[] = [];
+		await ports.withCandidate(commit, use, (issue) => library.push(issue), detailed ? (issue) => details.push(issue) : undefined);
+		const issues = withDetails(library, details);
 		if (checking && !resuming && issues.length) outcome.issues = issues;
 	} catch {
 		// 마지막으로 끝난 단계에 따라 검사 거절, 게시 준비 실패, 적용 뒤 복구를 구분한다.

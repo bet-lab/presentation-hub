@@ -9,13 +9,15 @@ import { failureKind, openCandidateFolder, removeCandidateFolder } from './candi
 import { extractCandidate } from './candidate-source.server.ts';
 import { checkCandidateContent, manifestToDraw } from './content-check.server.ts';
 import { TYPE_LINKS } from './content-link.server.ts';
+import { deckIssueLines } from './deck-check.wire.ts';
 import { readSource } from './scene-source.server.ts';
 import { typesStayInScenes } from './type-inputs.server.ts';
 import type { CandidatePorts, SceneCheckInputJson } from './ports.ts';
 
 export type CandidateInput = {
 	hubRoot: string; contentRoot: string; commit: string; testResources: boolean;
-	report?: (issue: string) => void;
+	/** brief는 실험 밖으로 전해도 되는 줄이다. 빌더가 낸 글에는 소스가 섞일 수 있어 규칙과 장면·테마 이름까지만 담는다. */
+	report?: (issue: string, brief: string) => void;
 	reportLibrary?: (issue: string) => void;
 	/** 이 커밋을 받을 쪽이 이미 가진 판. 주면 그 판에서 달라진 것만 타입을 검사하고 그린다. 없으면 모두 본다. */
 	base?: string;
@@ -92,7 +94,10 @@ async function build(
 	if (lingering) await lingering.gone();
 	if (!reply.ok) {
 		if (reply.errors.some(({ rule }) => rule === 'install-failed')) enter('install');
-		for (const e of reply.errors) input.report?.(`[${e.rule}]${e.scene ? ' ' + e.scene : ''} ${e.message}`);
+		for (const e of reply.errors) {
+			const brief = `[${e.rule}]${e.scene ? ' ' + e.scene : ''}`;
+			input.report?.(`${brief} ${e.message}`, brief);
+		}
 		return null;
 	}
 	if (!reply.sourcePins) return null;
@@ -144,16 +149,23 @@ export async function withBuiltCandidate<T>(
 	}
 }
 
+type Issue = string | { line: string; brief: string };
+
 async function inspect(
 	input: CandidateInput, built: BuiltCandidate, ports: CandidatePorts, enter: Enter
-): Promise<string[] | ReadonlyMap<string, string>> {
+): Promise<Issue[] | ReadonlyMap<string, string>> {
 	const { hubRoot, reportLibrary } = input;
 	const { dir, contentRoot, generation, commonDir, paths, unchanged } = built;
 	enter('theme');
-	if (generation.themeErrors.length) return generation.themeErrors.map((e) => `[${e.rule}] 테마 ${e.theme} ${e.message}`);
+	if (generation.themeErrors.length) {
+		return generation.themeErrors.map((e) => {
+			const brief = `[${e.rule}] 테마 ${e.theme}`;
+			return { line: `${brief} ${e.message}`, brief };
+		});
+	}
 	enter('deck');
 	const listed = await ports.listDecks(contentRoot, { ...generation, manifest: manifestToDraw(generation) });
-	if (listed.unreadable.length) return listed.unreadable.map(({ id }) => `덱 ${id}의 deck.json을 확인하세요.`);
+	if (listed.unreadable.length) return listed.unreadable.flatMap(({ id, errors }) => deckIssueLines(id, errors));
 	const missing = listed.decks.filter((deck) => !Object.hasOwn(generation.manifest.themes, deck.theme));
 	if (missing.length) return missing.map(({ id, theme }) => `덱 ${id}의 테마 ${theme}를 찾을 수 없습니다.`);
 	// 목록이 건너뛰는 잘못된 폴더 이름의 deck.json도 검사 성공으로 치지 않는다.
@@ -191,7 +203,10 @@ async function checked<T>(
 	const result = await withBuiltCandidate(pinned, ports.readCheckout, async (built) => {
 		const digests = await inspect(pinned, built, ports, enter).catch(() => ['내용 검사를 마치지 못했습니다.']);
 		if (!Array.isArray(digests)) return { value: await use(built, digests) };
-		for (const issue of digests) pinned.report?.(issue);
+		for (const issue of digests) {
+			const { line, brief } = typeof issue === 'string' ? { line: issue, brief: issue } : issue;
+			pinned.report?.(line, brief);
+		}
 		return null;
 	}, enter, answerOnly);
 	// 상세 진단은 같은 기기의 명령에만 돌려준다. 서버에는 검사 단계만 기록한다.

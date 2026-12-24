@@ -1,5 +1,5 @@
 /** 덱의 화면 비율과 구간의 맞춤, 덱 전체 글자를 바꾼 결과를 저장된 파일과 새 창에서 본다. */
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, type Locator, type Page } from '@playwright/test';
 import { HUB } from '../helpers/build.ts';
@@ -73,7 +73,7 @@ test('찾는 중에 취소하거나 덱을 고치면 비율을 바꾸지 않는�
 	const stop = button(searching(page), '취소');
 	await expect(searching(page)).toContainText(/그림이 화면 끝에 닿는 구간을 찾는 중입니다\.\s*0\/2/);
 	// 목록의 그림 둘과 찾기의 그림 둘
-	await expect.poll(count).toBe(4);
+	await expect.poll(count, wait).toBe(4);
 	await expect(next).toBeDisabled();
 	await expect(stop).toBeFocused();
 	await page.keyboard.press('Enter');
@@ -103,7 +103,7 @@ test('찾는 동안 다른 손이 덱을 저장하면 비율을 바꾸지 않고
 	await controls.open(edgeDeck);
 	await settings(page);
 	await radio(ratio(page), '16:10').click();
-	await expect.poll(count).toBe(4);
+	await expect.poll(count, wait).toBe(4);
 	// 이 탭이 새 덱을 받기 전에 그림의 답이 먼저 온다
 	let reload = () => {};
 	const late = new Promise<void>((done) => { reload = done; });
@@ -130,12 +130,27 @@ test('찾는 동안 다른 손이 덱을 저장하면 비율을 바꾸지 않고
 	await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
+test('찾는 동안 덱이 지워지면 비율을 바꾸지 않는다', async ({ page, controls }) => {
+	const { release, count } = await hold(page);
+	await controls.open(edgeDeck);
+	await settings(page);
+	await radio(ratio(page), '16:10').click();
+	await expect.poll(count, wait).toBe(4);
+	await rm(join(controls.repo.root, 'decks/demo/deck.json'));
+	release();
+	await expect(page.getByText('찾는 동안 덱이 바뀌었습니다. 다시 누르세요.')).toBeVisible(wait);
+	await expect(searching(page)).toHaveCount(0);
+	await expect(radio(ratio(page), '16:9')).toBeChecked();
+	await controls.unchanged();
+	await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
 test('찾는 동안 연 설정 창과 적던 값은 비율이 바뀐 뒤에도 남고 저장된다', async ({ page, controls }) => {
 	const { release, count } = await hold(page);
 	await controls.open(edgeDeck);
 	await settings(page);
 	await radio(ratio(page), '16:10').click();
-	await expect.poll(count).toBe(4);
+	await expect.poll(count, wait).toBe(4);
 	await button(page, '구간 설정').click();
 	const dialog = page.getByRole('dialog', { name: '구간 설정' });
 	await dialog.getByLabel('범위 시작').fill('0.1');
@@ -156,7 +171,7 @@ test('찾는 동안 그리던 요청 영역도 어긋날 수 있는 자리로 �
 	await controls.open(edgeDeck);
 	await settings(page);
 	await radio(ratio(page), '16:10').click();
-	await expect.poll(count).toBe(4);
+	await expect.poll(count, wait).toBe(4);
 	await button(page, '영역 선택').click();
 	await expect(button(page, '영역 확정')).toBeEnabled();
 	await controls.save('setCanvas', async () => {
