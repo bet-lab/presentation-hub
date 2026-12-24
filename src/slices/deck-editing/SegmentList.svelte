@@ -1,10 +1,12 @@
 <script lang="ts">
-	import { tick, untrack } from 'svelte';
+	import { onDestroy, tick, untrack } from 'svelte';
+	import { DragDropManager } from '@dnd-kit/dom';
 	import { DragDropProvider, DragOverlay, type DragDropEventHandlers } from '@dnd-kit/svelte';
 	import Copy from '@lucide/svelte/icons/copy';
 	import Trash from '@lucide/svelte/icons/trash-2';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import { Input } from '$hub-ui/ui/input/index.ts';
+	import { dragPlugins } from './drag.client.ts';
 	import type { EditorPart, WatchPicture } from './editor.client.ts';
 	import { onApple } from './editor-clipboard.client.ts';
 	import {
@@ -32,6 +34,9 @@
 	let speech = $state('');
 	let menuOpen = $state(false);
 	let menuAt = $state.raw<{ x: number; y: number } | HTMLElement | null>(null);
+	// 공급자가 스스로 만든 관리자는 기본 플러그인으로 먼저 한 번 돈다
+	const manager = new DragDropManager({ plugins: dragPlugins });
+	onDestroy(() => manager.destroy());
 	/** 이어서 고를 때 처음 고른 구간 */
 	let anchor: string | null = null;
 	const touch = '[@media(hover:none)]:min-h-11 [@media(hover:none)]:min-w-11';
@@ -233,7 +238,7 @@
 
 <svelte:window onkeydowncapture={escape} ononline={() => { if (source.state === 'failed') retry++; }} />
 
-<DragDropProvider {onDragStart} {onDragMove} {onDragEnd}>
+<DragDropProvider {manager} plugins={dragPlugins} {onDragStart} {onDragMove} {onDragEnd}>
 	<section class="outline-panel min-w-0 bg-background" aria-labelledby={uid + '-title'} data-editor-list bind:this={panel}>
 		<div class="border-b px-3 py-2.5">
 			<div class="mb-2 flex items-center justify-between gap-2">

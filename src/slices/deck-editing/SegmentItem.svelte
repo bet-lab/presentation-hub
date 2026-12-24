@@ -43,7 +43,7 @@
 		oncontextmenu={(event) => { event.preventDefault(); menu({ x: event.clientX, y: event.clientY }, row); }}>
 		<h3 class="relative">
 			<button type="button" class="heading flex w-full items-center gap-2 pr-10 pl-3 text-left hover:bg-accent"
-				class:cursor-grab={view.writable} class:touch-none={view.writable} data-segment-id={row.id}
+				class:cursor-grab={view.writable} class:touch-none={view.writable} data-segment-id={row.id} tabindex="0"
 				aria-current={selected ? 'true' : undefined} aria-pressed={chosen} aria-describedby={instruction}
 				title={row.title + ' · ' + row.scene} onclick={(event) => pick(event, row)}
 				onmousedown={keepSelection} onkeydown={(event) => onkey(event, row)} {@attach view.writable ? drag.attach : undefined}>
