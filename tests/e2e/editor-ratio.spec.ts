@@ -178,6 +178,7 @@ test('화면의 자리를 가리키는 열린 요청이 있으면 비율을 바�
 			await writeFile(join(dir, pin.id + '.json'), JSON.stringify(pin));
 		}
 	});
+	const original = await controls.repo.git('show', 'HEAD:decks/demo/deck.json');
 	await settings(page);
 	await controls.save('setCanvas', async () => {
 		await radio(ratio(page), '16:10').click();
@@ -186,6 +187,12 @@ test('화면의 자리를 가리키는 열린 요청이 있으면 비율을 바�
 		expect(deck.canvas.h).toBe(800);
 		return Promise.resolve();
 	});
+	// 비율 단추에 초점이 있어도 단축키 한 번으로 모두 돌아온다
+	await controls.save('undo', () => page.keyboard.press('ControlOrMeta+z'), (_, deck) => {
+		expect(deck.canvas).toEqual(wide);
+		return Promise.resolve();
+	});
+	expect(await controls.repo.git('show', 'HEAD:decks/demo/deck.json')).toBe(original);
 });
 
 test('읽기 전용에서는 비율과 맞춤, 덱 전체 글자를 바꿀 수 없다', async ({ page, controls }) => {
