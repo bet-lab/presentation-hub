@@ -114,7 +114,7 @@ it('참고 항목과 덱이 같은 매체를 쓰면 문서 두 개를 쓴 덱의
 	}
 });
 
-it('여러 매체를 함께 확인해도 문제는 덱과 항목에 적힌 차례로 알린다', async () => {
+it('여러 매체를 함께 확인해도 문제는 덱과 항목에 적힌 차례로 알린다. 참고를 읽지 못한 문제가 있으면 그것부터 적는다', async () => {
 	const { root } = await machine('order');
 	const put = async (path: string, data: string | Uint8Array) => {
 		await mkdir(dirname(path), { recursive: true });
@@ -129,17 +129,20 @@ it('여러 매체를 함께 확인해도 문제는 덱과 항목에 적힌 차�
 		await put(objectAt(deviceMedia(root), hash), size > 2_000 ? altered(bytes) : bytes);
 		if (size > 2_000) await put(metaAt(root, hash), JSON.stringify({ sha256: hash, size: bytes.length, type: 'image/png' }));
 	}
-	const result = await checkContentMedia(
+	const check = (library: Parameters<typeof checkContentMedia>[2]) => checkContentMedia(
 		{ contentRoot: root, hubRoot: base },
 		{ decks: [{ id: 'one', media: hashes.map((hash, i) => ({ sha256: hash, segment: 'part-' + i })) }], unreadable: [] },
-		{ ok: true, mediaUses: [], value: { items: [{ id: 'all', media: hashes.map((hash) => 'media:' + hash) }] } },
-		{ readCheckout }
+		library, { readCheckout }
 	);
-	expect(result.issues.map(({ path, rule }) => path + ' ' + rule)).toEqual([
+	const listed = ({ issues }: Awaited<ReturnType<typeof check>>) => issues.map(({ path, rule }) => path + ' ' + rule);
+	const result = await check({ ok: true, mediaUses: [], value: { items: [{ id: 'all', media: hashes.map((hash) => 'media:' + hash) }] } });
+	expect(listed(result)).toEqual([
 		'part-0 media-missing', '/media/0 media-missing', 'part-1 media-missing', '/media/1 media-missing',
 		...[2, 3, 4, 5].map((i) => `/media/${i} media-meta-missing`)
 	]);
 	expect(result.missing.map(({ segment }) => segment)).toEqual(['part-2', 'part-3', 'part-4', 'part-5']);
+	const unread = { file: 'library/items/all.json', path: '/title', rule: 'missing', message: '제목이 없다' };
+	expect(listed(await check({ ok: false, issues: [unread] }))).toEqual(['/title missing', 'part-0 media-missing', 'part-1 media-missing']);
 });
 
 it('참조와 등록 메타가 사라진 온전한 문서만 정리하고 훼손된 문서와 출처 불명 파일은 남긴다', async () => {
