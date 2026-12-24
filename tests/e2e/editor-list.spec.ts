@@ -553,3 +553,59 @@ test.describe('손가락 화면', () => {
 		await expect(heading(page, added)).toBeFocused();
 	});
 });
+
+test('스페이스로 줄을 집고 있는 동안에는 지우기·잘라내기·복제를 받지 않는다', async ({ page, site }) => {
+	await open(page, site, outline);
+	const list = page.locator('[data-editor-list]');
+	await heading(page, 'p').click();
+	await heading(page, 'u').focus();
+	await page.keyboard.press('Space');
+	await expect(list).toHaveAttribute('data-lifted', '');
+	for (const key of ['Backspace', 'ControlOrMeta+x', 'ControlOrMeta+d']) await page.keyboard.press(key);
+	await order(page, outline.segments);
+	await expect(list).toHaveAttribute('data-lifted', '');
+	await page.keyboard.press('Escape');
+	await expect(button(page, '되돌리기')).toBeDisabled();
+});
+
+test('초점이 있는 줄이 고른 것이 아니면 그 줄에 지우기·담기·복제를 한다', async ({ page, site, browserName }) => {
+	await open(page, site, outline);
+	const search = page.getByRole('searchbox', { name: '구간 검색' });
+	// ⌘클릭으로 뺀 줄에는 초점이 남지 않는다
+	await heading(page, 'p').click();
+	await heading(page, 'r').click({ modifiers: ['Shift'] });
+	await heading(page, 'p').click({ modifiers: ['ControlOrMeta'] });
+	await expect(heading(page, 'r')).toBeFocused();
+	await page.keyboard.press('Backspace');
+	await order(page, [p, s, t, u]);
+	await page.keyboard.press('ControlOrMeta+z');
+	await order(page, outline.segments);
+
+	// 검색에 가려진 s 대신 초점이 있는 q를 지운다
+	await heading(page, 's').click();
+	await search.fill('구간 2');
+	await order(page, [q]);
+	await search.press(browserName === 'webkit' ? 'Alt+Tab' : 'Tab');
+	await expect(heading(page, 'q')).toBeFocused();
+	await page.keyboard.press('Backspace');
+	await order(page, [p, r, s, t, u]);
+
+	await heading(page, 'p').click();
+	await heading(page, 'u').focus();
+	await page.keyboard.press('ControlOrMeta+x');
+	await order(page, [p, r, s, t]);
+	await expect(page.getByText(/^구간 1개를 잘라냈습니다\./)).toBeVisible();
+	await page.keyboard.press('ControlOrMeta+v');
+	await expect(page.locator('[data-segment-id]').last()).toContainText('구간 6');
+
+	await heading(page, 'p').click();
+	await heading(page, 'r').focus();
+	await page.keyboard.press('ControlOrMeta+c');
+	await chosen(page, ['r'], 'r');
+	await heading(page, 's').focus();
+	await page.keyboard.press('ControlOrMeta+d');
+	await expect.poll(async () => (await ids(page)).length).toBe(6);
+	const rows = await ids(page);
+	expect(rows.toSpliced(3, 1).slice(0, 4)).toEqual(['p', 'r', 's', 't']);
+	await chosen(page, [rows[3] ?? ''], rows[3] ?? '');
+});

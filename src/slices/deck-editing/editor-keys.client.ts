@@ -58,6 +58,15 @@ export function bindEditorKeys(
 		return !occupied(at);
 	}
 
+	const lifted = () => !!document.querySelector('[data-lifted]');
+
+	/** 초점이 있는 줄이 고른 것에 없으면 그 줄을 먼저 고른다. 검색에 가려진 구간이 대신 지워지지 않는다. */
+	function focused() {
+		const id = document.activeElement?.closest<HTMLElement>('[data-segment-id]')?.dataset.segmentId;
+		if (id && !actions.current().chosen.includes(id)) actions.choose([id], { segment: id, beat: 0 });
+		return actions.current();
+	}
+
 	/** 자판의 글자가 아니라 자리로 본다. 한글 입력 중에는 같은 키가 'ㄴ'으로 온다. */
 	function saves(event: KeyboardEvent) {
 		const at = event.target;
@@ -84,7 +93,7 @@ export function bindEditorKeys(
 				run(event.shiftKey ? 'redo' : 'undo');
 			} else if (event.code === 'KeyD' && !event.shiftKey && !window.getSelection()?.toString()) {
 				event.preventDefault();
-				if (!event.repeat) duplicateSelection({ view: actions.current(), actions });
+				if (!event.repeat && !lifted()) duplicateSelection({ view: focused(), actions });
 			}
 		} else if (event.key === 'Escape') {
 			actions.cancel();
@@ -95,15 +104,19 @@ export function bindEditorKeys(
 		} else if (!event.shiftKey && !event.repeat && (event.key === 'Delete' || event.key === 'Backspace') &&
 			at instanceof Element && at.closest('[data-segment-id],[data-slot="covered-frame-cover"]')) {
 			event.preventDefault();
-			removeSelection({ view: actions.current(), actions });
+			if (!lifted()) removeSelection({ view: focused(), actions });
 		}
 	}, { signal });
 
 	// 두 단축키와 브라우저 편집 메뉴가 같은 입력을 보낸다. 비동기 읽기 권한을 요구하지 않는다.
 	const take = (event: ClipboardEvent) => {
 		const cut = event.type === 'cut';
-		const view = actions.current();
-		if (!accepts(event) || !event.clipboardData || window.getSelection()?.toString() || (cut && !view.writable)) return;
+		if (!accepts(event) || !event.clipboardData || window.getSelection()?.toString() || (cut && !actions.current().writable)) return;
+		if (cut && lifted()) {
+			event.preventDefault();
+			return;
+		}
+		const view = focused();
 		const taken = clipChosen(view, cut);
 		if (!taken) return;
 		event.preventDefault();
@@ -150,7 +163,7 @@ export function bindEditorKeys(
 			return;
 		}
 		const waited = untouched(pressed, view) || (!!arrived && untouched(arrived, view));
-		if (!waited || document.querySelector('[data-lifted]') || occupied(document.activeElement ?? document.body)) {
+		if (!waited || lifted() || occupied(document.activeElement ?? document.body)) {
 			if (!actions.commit(op)) return;
 		} else {
 			if (!placeSegments(actions, op)) return;
