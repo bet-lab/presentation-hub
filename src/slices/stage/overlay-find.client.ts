@@ -11,7 +11,7 @@ export type Seen = {
 	readonly tag: string;
 	readonly own: string;
 	readonly full: string;
-	/** 이 요소가 보이는 칸. 장면이 그 요소나 가장 가까운 조상에 data-part-from 으로 적은 자리다 */
+	/** 이 요소가 보이는 칸. 장면이 그 요소나 가장 가까운 조상에 data-object-from 으로 적은 자리다 */
 	readonly from: Pointer | null;
 	/** 그 자리를 이 요소에 직접 적었다 */
 	readonly declares: boolean;
@@ -30,7 +30,7 @@ export function readScreen(root: Element): ScreenReading {
 	const all: Seen[] = [];
 	const visit = (element: Element, outer: Pointer | null): Seen => {
 		const place = all.length;
-		const attribute = element.getAttribute('data-part-from');
+		const attribute = element.getAttribute('data-object-from');
 		const path = attribute === null ? null : FieldPath.parse(attribute);
 		const from = path instanceof FieldPath ? path.parts : outer;
 		const tag = element.localName.toLowerCase();

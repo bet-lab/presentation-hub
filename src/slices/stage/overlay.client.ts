@@ -256,7 +256,7 @@ export function createOverlayLayer(o: OverlayOptions): OverlayLayer {
 			apply();
 			if (JSON.stringify(missing) !== before) o.changed();
 		});
-		observer.observe(target, { childList: true, characterData: true, subtree: true, attributeFilter: ['data-part-from'] });
+		observer.observe(target, { childList: true, characterData: true, subtree: true, attributeFilter: ['data-object-from'] });
 		apply();
 	};
 

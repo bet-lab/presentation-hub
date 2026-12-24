@@ -120,9 +120,9 @@ describe('칸의 자리로 찾기', () => {
 	});
 });
 
-describe('data-part-from', () => {
+describe('data-object-from', () => {
 	it('장면이 적은 자리가 글보다 먼저다', () => {
-		const html = '<p id="t">96</p><strong id="n" data-part-from="/value">37</strong><img id="i" data-part-from="/image">';
+		const html = '<p id="t">96</p><strong id="n" data-object-from="/value">37</strong><img id="i" data-object-from="/image">';
 		const props = { value: '96', image: 'media:x', note: '96' };
 		expect(found(html, props, { at: '/value' }, { at: '/image' })).toEqual([['n'], ['i']]);
 		// 자리를 적은 칸을 빼면 남은 글은 하나뿐이라 가릴 수 있다
@@ -130,18 +130,18 @@ describe('data-part-from', () => {
 	});
 
 	it('목록 칸 전체는 그 안의 자리를 적은 요소를 모두 고른다', () => {
-		const html = '<div id="a" data-part-from="/boxes/0">글</div><div id="b" data-part-from="/boxes/1"><p id="p">글</p></div>';
+		const html = '<div id="a" data-object-from="/boxes/0">글</div><div id="b" data-object-from="/boxes/1"><p id="p">글</p></div>';
 		const props = { boxes: [{ text: '글' }, { text: '글' }] };
 		expect(found(html, props, { at: '/boxes' }, { at: '/boxes/1', text: '글' }, { at: '/boxes/1/text' })).toEqual([['a', 'b'], ['b'], ['p']]);
 	});
 
 	it('항목이 옮겨졌으면 옮겨진 자리를 적은 요소를 고른다', () => {
-		const html = '<div id="a" data-part-from="/boxes/0">새 글</div><div id="b" data-part-from="/boxes/1">글</div>';
+		const html = '<div id="a" data-object-from="/boxes/0">새 글</div><div id="b" data-object-from="/boxes/1">글</div>';
 		expect(found(html, { boxes: [{ text: '새 글' }, { text: '글' }] }, { at: '/boxes/0', text: '글' })).toEqual([['b']]);
 	});
 
 	it('자리를 잘못 적은 요소는 적지 않은 것으로 본다', () => {
-		expect(found('<p id="p" data-part-from="title">제목</p>', { title: '제목' }, { at: '/title' })).toEqual([['p']]);
+		expect(found('<p id="p" data-object-from="title">제목</p>', { title: '제목' }, { at: '/title' })).toEqual([['p']]);
 	});
 });
 
