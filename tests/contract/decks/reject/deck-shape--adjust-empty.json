@@ -1,0 +1,25 @@
+{
+  "v": 1,
+  "id": "deck-shape-adjust-empty",
+  "title": "덧씌운 값",
+  "canvas": {
+    "w": 1280,
+    "h": 720
+  },
+  "theme": "default",
+  "segments": [
+    {
+      "id": "a",
+      "scene": "quote-card",
+      "sceneVersion": 1,
+      "seed": 11,
+      "props": {
+        "quote": "물은 낮은 곳으로 흐른다",
+        "accent": "--color-accent",
+        "align": "center"
+      },
+      "beats": [],
+      "adjust": []
+    }
+  ]
+}
