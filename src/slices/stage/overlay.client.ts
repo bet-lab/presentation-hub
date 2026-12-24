@@ -2,7 +2,7 @@ import { THEME_CONTRACT } from '@presentation-hub/scene-kit/core';
 import type { NoTheme } from './deck.model.ts';
 import { ThemeName } from './deck.values.ts';
 import type { MissingValueJson } from './message.wire.ts';
-import { createFinder, hasOwnText, readScreen, type Seen } from './overlay-find.client.ts';
+import { createFinder, hasOwnText, keyOf, readScreen, type Seen } from './overlay-find.client.ts';
 import { FieldPlace, type Adjustment, type DeckType, type FontChoice, type SegmentOverlay } from './overlay.model.ts';
 import type { FontName, TypeScale } from './overlay.values.ts';
 
@@ -115,16 +115,33 @@ function textsOf(seen: Seen, { place }: Adjustment): readonly Seen[] {
 /** 덮는 차례: 칸 전체, 목록의 항목, 자식 차례. 같으면 파일에 적은 차례다 */
 const rankOf = ({ place }: Adjustment): number => (place instanceof FieldPlace ? place.path.parts.length : Number.MAX_SAFE_INTEGER);
 
-/** 폭과 옮긴 자리가 듣지 않는 까닭. 글 속의 조각은 상자가 아니고, 가로로 늘어선 묶음의 자식은 제 폭보다 묶음의 셈을 따른다 */
-type BoxKind = { readonly inline: boolean; readonly inRow: boolean };
+/** 폭과 옮긴 자리, 정렬이 듣지 않는 까닭. 글 속의 조각은 상자가 아니고, 가로로 늘어선 묶음의 자식은 제 폭보다 묶음의 셈을 따른다 */
+type BoxKind = {
+	readonly inline: boolean;
+	readonly inRow: boolean;
+	/** 글 속 조각의 줄을 맞추는 상자. 그 글만 담은 가장 가까운 상자이고, 없으면 null 이다 */
+	readonly lineBox: Element | null;
+};
 
-function boxKind(element: Element): BoxKind {
-	if (!(element instanceof HTMLElement)) return { inline: false, inRow: false };
+/** 가장 바깥은 장면을 그리는 자리다 */
+function boxKind(element: Element, target: Element): BoxKind {
+	if (!(element instanceof HTMLElement)) return { inline: false, inRow: false, lineBox: null };
 	const parent = element.parentElement && getComputedStyle(element.parentElement);
+	const inline = getComputedStyle(element).display === 'inline' && !element.matches(REPLACED);
 	return {
-		inline: getComputedStyle(element).display === 'inline' && !element.matches(REPLACED),
-		inRow: parent !== null && /flex$/.test(parent.display) && !parent.flexDirection.startsWith('column')
+		inline, inRow: parent !== null && /flex$/.test(parent.display) && !parent.flexDirection.startsWith('column'),
+		lineBox: inline ? lineBoxOf(element, target) : null
 	};
+}
+
+const holdsOnly = (box: Element, piece: Element): boolean =>
+	box.contains(piece) && keyOf(box.textContent ?? '') === keyOf(piece.textContent ?? '');
+
+function lineBoxOf(piece: Element, target: Element): Element | null {
+	for (let at = piece.parentElement; at !== null && at !== target && holdsOnly(at, piece); at = at.parentElement) {
+		if (getComputedStyle(at).display !== 'inline') return at;
+	}
+	return null;
 }
 
 export function createOverlayLayer(o: OverlayOptions): OverlayLayer {
@@ -181,10 +198,15 @@ export function createOverlayLayer(o: OverlayOptions): OverlayLayer {
 	let missing: readonly MissingValueJson[] = [];
 
 	const write = (looks: ReadonlyMap<Element, Declarations>): void => {
+		for (const element of marked) if (!looks.has(element)) element.removeAttribute(MARK);
+		for (const element of looks.keys()) {
+			if (element.getAttribute(MARK) !== nameOf(element)) element.setAttribute(MARK, nameOf(element));
+		}
+		marked = new Set(looks.keys());
 		const next = [...looks].map(([element, look]) => {
 			const kind = kinds.get(element);
 			const values = [...look];
-			if (kind?.inline) values.push(['display', 'inline-block']);
+			if (kind?.inline && (look.has('width') || look.has('translate'))) values.push(['display', 'inline-block']);
 			if (kind?.inRow && look.has('width')) values.push(['flex', 'none']);
 			return `[${MARK}="${nameOf(element)}"] { ${values.map(([name, value]) => `${name}: ${value} !important`).join('; ')} }`;
 		}).join('\n');
@@ -199,6 +221,8 @@ export function createOverlayLayer(o: OverlayOptions): OverlayLayer {
 		const put = (element: Element, name: string, value: string): void => {
 			looks.set(element, (looks.get(element) ?? new Map<string, string>()).set(name, value));
 		};
+		/** 정렬을 준 요소와 그 정렬. 덮는 차례다 */
+		const aligned: [Element, string][] = [];
 		for (const { item, index } of ordered) {
 			const family = families[index] ?? null;
 			for (const seen of found[index] ?? []) {
@@ -211,6 +235,7 @@ export function createOverlayLayer(o: OverlayOptions): OverlayLayer {
 				if (item.align !== null) {
 					// 정렬은 글을 담은 상자가 정한다. 사이에 낀 상자가 제 정렬을 가질 수 있다
 					put(element, 'text-align', item.align.name);
+					aligned.push([element, item.align.name]);
 					if (!hasOwnText(seen)) {
 						for (const inside of descendants(seen).filter(hasText)) put(inside.element, 'text-align', item.align.name);
 					}
@@ -228,16 +253,26 @@ export function createOverlayLayer(o: OverlayOptions): OverlayLayer {
 				if (item.swap !== null && first !== undefined) put(first.element, 'order', '1');
 			}
 		}
-		for (const element of marked) if (!looks.has(element)) element.removeAttribute(MARK);
-		for (const element of looks.keys()) {
-			if (element.getAttribute(MARK) !== nameOf(element)) element.setAttribute(MARK, nameOf(element));
-		}
-		marked = new Set(looks.keys());
+		/** 줄은 상자가 맞추므로 글 속의 조각에 준 정렬은 그 상자에 건다. 상자에 따로 준 정렬은 덮지 않는다 */
+		const lend = (): void => {
+			const lent = new Set<Element>();
+			for (const [element, side] of aligned) {
+				const box = kinds.get(element)?.lineBox ?? null;
+				if (box === null || looks.get(element)?.has('width') || !holdsOnly(box, element)) continue;
+				if (looks.get(box)?.has('text-align') && !lent.has(box)) continue;
+				put(box, 'text-align', side);
+				lent.add(box);
+			}
+		};
+		const measure = (element: Element): void => {
+			if (!kinds.has(element)) kinds.set(element, boxKind(element, target));
+		};
+		lend();
 		write(looks);
 		// 값을 건 뒤에 읽는다. 걸기 전에 스타일을 계산하게 하면 장면이 건 전환이 원래 값에서부터 움직인다
-		for (const [element, look] of looks) {
-			if (!kinds.has(element) && (look.has('width') || look.has('translate'))) kinds.set(element, boxKind(element));
-		}
+		for (const [element, look] of looks) if (look.has('width') || look.has('translate')) measure(element);
+		for (const [element] of aligned) measure(element);
+		lend();
 		write(looks);
 		missing = adjust.flatMap((_, item) => [
 			...(found[item]?.length ? [] : [{ segment, item, font: null }]),

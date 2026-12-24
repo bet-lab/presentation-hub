@@ -100,10 +100,18 @@ describe('한 동작의 적용과 역연산', () => {
 	it('덱을 다시 복제해도 직전 원본을 가리키고 중첩 값도 원본과 분리한다', () => {
 		const original = { ...deck, derivedFrom: 'older' };
 		const copy = accept(duplicateDeck(original, 'copy', scenes));
-		expect(copy.deck).toEqual({ ...deck, id: 'copy', derivedFrom: deck.id });
+		expect(copy.deck).toEqual({ ...deck, id: 'copy', title: deck.title + ' 사본', derivedFrom: deck.id });
 		expect(copy.deck.segments[0]?.props).not.toBe(first.props);
 		expect(duplicateDeck(deck, deck.id, scenes).ok).toBe(false);
 		expect(duplicateDeck(deck, '../bad', scenes).ok).toBe(false);
+	});
+
+	it.each([
+		['발표', '발표 사본'], ['발표 사본', '발표 사본 2'], ['발표 사본 2', '발표 사본 3'], ['발표 사본 9', '발표 사본 10'],
+		['사본', '사본 사본']
+	])('「%s」의 사본 제목은 「%s」', (title, copied) => {
+		const source = { ...deck, title };
+		expect(accept(duplicateDeck(source, 'copy', scenes)).deck.title).toBe(copied);
 	});
 });
 

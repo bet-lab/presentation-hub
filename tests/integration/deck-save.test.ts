@@ -129,9 +129,9 @@ it('빈 덱 생성과 복제는 새 폴더만 쓰고 중첩 파일의 실행 비
 	expect(copies.map((response) => response.status).sort(), hub.output()).toEqual([201, 412]);
 	const copy = await get(hub, api + 'copy');
 	expect(copies.find((response) => response.ok)?.headers.get('etag')).toBe(copy.tag);
-	expect(JSON.parse(copy.text)).toEqual({ ...book, id: 'copy', derivedFrom: 'book' });
+	expect(JSON.parse(copy.text)).toEqual({ ...book, id: 'copy', title: '책 사본', derivedFrom: 'book' });
 	expect((await get(hub)).text).toBe(original);
-	expect(await list(hub)).toEqual([['article', '책', 1], ['blank', '책', 0], ['book', '책', 1], ['copy', '책', 1]]);
+	expect(await list(hub)).toEqual([['article', '책', 1], ['blank', '책', 0], ['book', '책', 1], ['copy', '책 사본', 1]]);
 	await mkdir(join(root, 'decks/other'));
 	expect((await create(hub, 'other', from)).status).toBe(412);
 	expect(await readFile(join(root, 'decks/copy/notes/appendix.dat'))).toEqual(binary);
@@ -265,7 +265,7 @@ it('허브 소유 실험의 저장을 마친 뒤 파일 편집권을 인계하�
 	}
 	const from = { from: 'book', etag: current.tag };
 	expect((await create(hub, 'copy', from, '*', base)).status, hub.output()).toBe(201);
-	expect(JSON.parse((await get(hub, base + 'copy')).text)).toEqual({ ...book, id: 'copy', derivedFrom: 'book' });
+	expect(JSON.parse((await get(hub, base + 'copy')).text)).toEqual({ ...book, id: 'copy', title: '책 사본', derivedFrom: 'book' });
 	expect((await fetch(hub.url + api + 'copy')).status).toBe(404);
 	expect(await readFile(join(tree.root, 'decks/copy/notes/appendix.dat'))).toEqual(binary);
 	const stream = await fetch(hub.url + '/w/paper/events', { signal: AbortSignal.timeout(90_000) });
@@ -294,7 +294,7 @@ it('허브 소유 실험의 저장을 마친 뒤 파일 편집권을 인계하�
 	const after = await get(hub, route);
 	expect(after.writable).toBe('0');
 	expect(after.text).toContain('실험만');
-	expect(await list(hub, '/w/paper/decks.json')).toEqual([['article', '책', 1], ['book', '실험만', 1], ['copy', '책', 1]]);
+	expect(await list(hub, '/w/paper/decks.json')).toEqual([['article', '책', 1], ['book', '실험만', 1], ['copy', '책 사본', 1]]);
 	expect(await list(hub)).toEqual([['article', '책', 1], ['book', '책', 1]]);
 	await writeFile(join(tree.root, path), format({ ...book, title: '작업 중' }));
 	expect(await get(hub, route)).toEqual(after);

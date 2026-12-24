@@ -1036,3 +1036,47 @@ it('조회 권한이 거절되면 되묻기를 멈춘다', async () => {
 	await tab.save.probe();
 	expect(tab.calls).toHaveLength(length);
 });
+
+it('바깥 변경이 거듭돼도 덮어쓰기가 버릴 것은 내 편집이 출발한 판부터 센다', async () => {
+	const tab = await opened();
+	const left = (after: string, before = '처음') => ({ before: deck(before), after: deck(after) });
+	tab.save.confirm('setDeck', deck('내 제목'));
+	tab.responses.push(revision('b', deck('바깥 1')));
+	await tab.save.refresh();
+	const first = tab.choice;
+	expect(tab.save.outside(first)).toEqual(left('바깥 1'));
+	tab.save.confirm('move', deck('더 고침'));
+	tab.responses.push(revision('c', deck('바깥 2')));
+	await tab.save.refresh();
+	expect(tab.save.outside(first)).toBeNull();
+	expect(tab.save.outside(tab.choice)).toEqual(left('바깥 2'));
+	// 덮어쓰기를 골라도 저장을 확인하기 전까지는 처음 판이 남는다. 412와 422 모두 그렇다.
+	tab.responses.push(refused(412), revision('d', deck('바깥 3')));
+	await tab.save.overwrite(tab.choice);
+	expect(tab.save.outside(tab.choice)).toEqual(left('바깥 3'));
+	tab.responses.push(refused(422));
+	await tab.save.overwrite(tab.choice);
+	tab.responses.push(revision('e', deck('바깥 4')));
+	await tab.save.refresh();
+	expect(tab.save.outside(tab.choice)).toEqual(left('바깥 4'));
+	tab.responses.push(saved('f'));
+	await tab.save.overwrite(tab.choice);
+	// 저장을 확인한 뒤의 편집은 그 판에서 출발한다.
+	tab.save.confirm('setDeck', deck('다음 편집'));
+	tab.responses.push(revision('1', deck('바깥 5')));
+	await tab.save.refresh();
+	expect(tab.save.outside(tab.choice)).toEqual(left('바깥 5', '더 고침'));
+});
+
+it('저장을 보낸 동안 바깥이 바뀌어도 보낸 편집이 출발한 판부터 센다', async () => {
+	const tab = await opened();
+	const gate = Promise.withResolvers<Response>();
+	tab.responses.push(gate.promise);
+	tab.save.confirm('move', deck('보냄'));
+	const writing = tab.save.flush();
+	tab.save.confirm('setDeck', deck('보낸 뒤'));
+	tab.responses.push(revision('b', deck('바깥')));
+	gate.resolve(refused(412));
+	await writing;
+	expect(tab.save.outside(tab.choice)).toEqual({ before: deck(), after: deck('바깥') });
+});

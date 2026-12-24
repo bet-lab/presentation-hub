@@ -1,7 +1,7 @@
 /** 편집 탭의 File과 빌드한 서버를 연결해 실제 Git과 기기 매체 폴더에서 한 저장의 범위를 본다. */
 import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
@@ -391,4 +391,59 @@ it('기기에 바이트를 둔 뒤 후보를 검사하는 중에 PUT을 취소�
 	expect(await git('ls-tree', '-r', 'HEAD', 'media')).toBe('');
 	expect(existsSync(join(root, 'media'))).toBe(false);
 	expect(await git('status', '--porcelain')).toBe('');
+}, 120_000);
+
+/** 붙여 넣기 전에 편집기가 묻는 경계다. */
+const asking = (send: typeof fetch, route: string, refs: string[]) =>
+	send(route + '/media?' + refs.map((ref) => 'ref=' + ref).join('&'));
+
+it('실험에만 등록한 매체는 라이브에 없다고 답하고 저장도 거절하며, 실험에는 있다고 답하고 저장한다', async () => {
+	const { send, hub, git, route, head } = await fixture(true);
+	const bytes = await readFile(join(HUB, 'tests/fixtures/media/dot.png'));
+	const hash = sha256(bytes);
+	const media = createDeckMedia(send);
+	await media.select(new File([new Uint8Array(bytes)], 'dot.png'));
+	const text = formatDeck({ ...book, segments: [image(hash)] });
+	expect((await media.request(route, put(text))).status, hub.output()).toBe(204);
+	media.dispose();
+
+	const live = await asking(send, url, [hash]);
+	expect(live.status, hub.output()).toBe(200);
+	expect(live.headers.get('cache-control')).toBe('no-store');
+	expect(await live.json()).toEqual({ missing: [hash] });
+	const before = await head();
+	expect((await send(url, put(text))).status).toBe(422);
+	expect(await head()).toBe(before);
+	const experiment = await asking(send, route, [hash, 'f'.repeat(64)]);
+	expect(await experiment.json(), hub.output()).toEqual({ missing: ['f'.repeat(64)] });
+	const again = formatDeck({ ...book, segments: [image(hash), { ...image(hash), id: 'again' }] });
+	expect((await send(route, put(again, text))).status, hub.output()).toBe(204);
+
+	for (const refs of [[], Array<string>(65).fill(hash), [hash.toUpperCase()], ['media:' + hash]]) {
+		expect((await asking(send, url, refs)).status).toBe(400);
+	}
+	expect((await asking(send, '/api/decks/none', [hash])).status).toBe(404);
+	expect(await git('status', '--porcelain')).toBe('');
+}, 120_000);
+
+it('내용 리포가 함께 담은 매체 바이트는 기기에 없어도 있다고 답한다', async () => {
+	const { send, hub, git, root } = await fixture();
+	const bytes = await readFile(join(HUB, 'tests/fixtures/media/dot.png'));
+	const picture = await sharp(bytes).resize(7, 7).png().toBuffer();
+	const hash = sha256(picture);
+	const media = createDeckMedia(send);
+	await media.select(new File([new Uint8Array(picture)], 'dot.png'));
+	expect((await media.request(url, put(formatDeck({ ...book, segments: [image(hash)] })))).status, hub.output()).toBe(204);
+	media.dispose();
+	const hashes = (await git('ls-tree', '-r', '--name-only', 'HEAD', 'media/meta')).trim().split('\n')
+		.map((file) => file.slice(-69, -5));
+	for (const object of hashes) {
+		const target = join(root, 'media/objects', object.slice(0, 2), object);
+		await mkdir(join(target, '..'), { recursive: true });
+		await rename(objectAt(deviceMedia(root), object), target);
+	}
+	expect(await (await asking(send, url, [hash])).json()).toEqual({ missing: [hash] });
+	await git('add', '-A', 'media/objects');
+	await git('commit', '-qm', '매체 바이트도 담는다');
+	expect(await (await asking(send, url, [hash])).json(), hub.output()).toEqual({ missing: [] });
 }, 120_000);

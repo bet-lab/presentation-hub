@@ -1,10 +1,11 @@
 import { AnnotationMode, OPS, Util, type PDFDocumentProxy, type PDFPageProxy, type PageViewport } from 'pdfjs-dist/legacy/build/pdf.mjs';
-import { coversPage } from './measure.values.ts';
-import { bounds, finite, intersect, paths, rectangle, region, segment, type Matrix } from './pdf-geometry.server.ts';
+import { laid, type Cover } from './pdf-background.server.ts';
+import { bounds, covers, fillsPage, finite, intersect, paths, rectangle, region, segment, type Matrix } from './pdf-geometry.server.ts';
 import { move, showText, textState } from './pdf-text.server.ts';
 import type { PdfPage } from './pdf.server.ts';
 
 const FILL = new Set([OPS.fill, OPS.eoFill, OPS.fillStroke, OPS.eoFillStroke, OPS.closeFillStroke, OPS.closeEOFillStroke, OPS.rawFillPath]);
+const EVEN_ODD = new Set([OPS.eoFill, OPS.eoFillStroke, OPS.closeEOFillStroke]);
 const STROKE = new Set([OPS.stroke, OPS.closeStroke, OPS.fillStroke, OPS.eoFillStroke, OPS.closeFillStroke, OPS.closeEOFillStroke]);
 
 function rgb(value: string) {
@@ -14,8 +15,12 @@ function rgb(value: string) {
 
 type Visibility = Awaited<ReturnType<PDFDocumentProxy['getOptionalContentConfig']>>;
 
-export async function operators(page: PDFPageProxy, viewport: PageViewport, visible: Visibility): Promise<PdfPage> {
+/** 쪽의 글·도형·그림. cover는 쪽을 덮는 면을 모두 얹은 결과이고, 그런 면이 없으면 null이다. */
+export async function operators(
+	page: PDFPageProxy, viewport: PageViewport, visible: Visibility
+): Promise<{ content: PdfPage; cover: Cover | null }> {
 	const { width, height, transform } = viewport;
+	const sheet = { x: 0, y: 0, width, height };
 	const result: PdfPage = {
 		page: page.pageNumber, width: 1280, height: Math.round(height), aspectRatio: width / height,
 		texts: [], fills: [], lines: [], images: [], background: null
@@ -23,20 +28,31 @@ export async function operators(page: PDFPageProxy, viewport: PageViewport, visi
 	const { fnArray, argsArray } = await page.getOperatorList({ annotationMode: AnnotationMode.DISABLE });
 	if (fnArray.length > 200_000) throw new Error('PDF 한 쪽의 연산이 20만 개를 넘습니다.');
 	let state = {
-		matrix: transform, clip: { x: 0, y: 0, width, height },
+		matrix: transform, clip: sheet,
 		fill: '#000000', stroke: '#000000', fillAlpha: 1, strokeAlpha: 1, lineWidth: 1,
-		text: textState(), mask: false
+		// open은 자르기가 쪽을 가리지 않는 동안만 참이다. mixed는 혼합 모드, soft는 부드러운 마스크가 걸렸다는 뜻이다.
+		text: textState(), hidden: false, open: true, mixed: false, soft: false
 	};
 	const stack: (typeof state)[] = [];
 	const marked: boolean[] = [];
-	let clipping = false, largest = 0, textLength = 0;
+	let clipping = 0, textLength = 0, sized = false;
+	// 맨 아래는 흰 종이다. 그룹 안의 면은 빈 종이에 따로 얹고, 그룹이 끝나면 바깥에 한 번에 얹는다.
+	let paper: Cover = { color: '#ffffff', alpha: 1, sure: true };
+	const outer: Cover[] = [];
+	const lay = (above: Cover | null) => {
+		// 그림·무늬·그라데이션(null)과 섞인 색은 셈하지 않는다. 그린 쪽에서 확인한다(pdf-render).
+		paper = !above || state.mixed || state.soft ? { ...paper, sure: false } : laid(paper, { ...above, alpha: above.alpha * state.fillAlpha });
+	};
 	const save = () => {
 		if (stack.length >= 256) throw new Error('PDF의 변환 중첩이 너무 깊습니다.');
 		stack.push({ ...state, text: { ...state.text } });
 	};
 	const form = (matrix?: Matrix, box?: Matrix) => {
 		if (matrix) state.matrix = Util.transform(state.matrix, matrix).map(finite);
-		if (box) state.clip = intersect(state.clip, bounds(rectangle(state.matrix, box[0], box[1], box[2], box[3])));
+		if (!box) return;
+		const edges = rectangle(state.matrix, box[0], box[1], box[2], box[3]);
+		state.open &&= covers([edges], sheet, false);
+		state.clip = intersect(state.clip, bounds(edges));
 	};
 	const font = (name: string, size: number) => {
 		state.text.font = page.commonObjs.get(name);
@@ -51,13 +67,15 @@ export async function operators(page: PDFPageProxy, viewport: PageViewport, visi
 	for (let i = 0; i < fnArray.length; i++) {
 		const op = fnArray[i], args = argsArray[i] ?? [];
 		const { matrix, clip, text } = state;
-		const show = !state.mask && (marked.at(-1) ?? true);
-		const fill = show && state.fillAlpha > 0 ? state.fill : '';
+		const show = !state.hidden && (marked.at(-1) ?? true);
+		const filling = show && state.fillAlpha > 0;
+		const fill = filling ? state.fill : '';
 		const stroke = show && state.strokeAlpha > 0 ? state.stroke : '';
 		const image = (placement: Matrix) => {
-			if (!show || !state.fillAlpha) return;
-			const part = region(rectangle(placement, 0, 0, 1, 1), clip);
-			if (part) result.images.push(part);
+			const part = filling && region(rectangle(placement, 0, 0, 1, 1), clip);
+			if (!part) return;
+			result.images.push(part);
+			if (state.open && fillsPage(sheet, part.area)) lay(null);
 			limit();
 		};
 		switch (op) {
@@ -65,7 +83,12 @@ export async function operators(page: PDFPageProxy, viewport: PageViewport, visi
 			case OPS.beginGroup: {
 				save();
 				const group = args[0];
-				state.mask ||= !!group.smask;
+				state.hidden ||= !!group.smask || !state.fillAlpha;
+				// 그룹 안은 불투명도 1과 보통 혼합으로 새로 시작한다. 바깥의 값은 그룹을 통째로 얹을 때 걸린다.
+				state.fillAlpha = state.strokeAlpha = 1;
+				state.mixed = state.soft = false;
+				outer.push(paper);
+				paper = { color: '#ffffff', alpha: 0, sure: true };
 				// 그룹의 행렬은 바로 뒤 paintFormXObjectBegin에서 한 번만 곱한다.
 				if (group.bbox) {
 					form(group.matrix, group.bbox);
@@ -75,8 +98,14 @@ export async function operators(page: PDFPageProxy, viewport: PageViewport, visi
 			}
 			case OPS.paintFormXObjectBegin: save(); form(args[0], args[1]); break;
 			case OPS.restore:
-			case OPS.endGroup:
 			case OPS.paintFormXObjectEnd: state = stack.pop() ?? state; break;
+			case OPS.endGroup: {
+				const group = paper;
+				state = stack.pop() ?? state;
+				paper = outer.pop() ?? paper;
+				if (group.alpha || !group.sure) lay(group);
+				break;
+			}
 			case OPS.beginMarkedContent:
 			case OPS.beginMarkedContentProps:
 				marked.push((marked.at(-1) ?? true) && (args[0] !== 'OC' || visible.isVisible(args[1])));
@@ -87,8 +116,10 @@ export async function operators(page: PDFPageProxy, viewport: PageViewport, visi
 			case OPS.setGState:
 				for (const [key, value] of args[0]) {
 					if (key === 'LW') state.lineWidth = finite(value);
-					if (key === 'ca') state.fillAlpha = finite(value);
-					if (key === 'CA') state.strokeAlpha = finite(value);
+					if (key === 'ca') state.fillAlpha = Math.min(1, Math.max(0, finite(value)));
+					if (key === 'CA') state.strokeAlpha = Math.min(1, Math.max(0, finite(value)));
+					if (key === 'BM') state.mixed = value !== 'source-over';
+					if (key === 'SMask') state.soft = !!value;
 					if (key === 'Font') font(value[0], value[1]);
 				}
 				break;
@@ -100,19 +131,18 @@ export async function operators(page: PDFPageProxy, viewport: PageViewport, visi
 			case OPS.setStrokeColorN:
 			case OPS.setStrokeTransparent: state.stroke = ''; break;
 			case OPS.clip:
-			case OPS.eoClip: clipping = true; break;
+			case OPS.eoClip: clipping = op; break;
 			case OPS.constructPath: {
 				const [paint, [data], extents] = args;
 				if (data && show && paint !== OPS.endPath) {
-					for (const path of paths(data, matrix)) {
-						if (fill && FILL.has(paint)) {
+					const shapes = paths(data, matrix);
+					let whole = false;
+					for (const path of shapes) {
+						if (filling && FILL.has(paint)) {
 							const part = region(path, clip);
 							if (part) {
-								result.fills.push({ ...part, color: fill });
-								if (part.area > largest && coversPage(viewport, part.area)) {
-									largest = part.area;
-									result.background = fill;
-								}
+								if (fill) result.fills.push({ ...part, color: fill });
+								whole ||= fillsPage(sheet, part.area);
 								limit();
 							}
 						}
@@ -124,11 +154,16 @@ export async function operators(page: PDFPageProxy, viewport: PageViewport, visi
 							}
 						}
 					}
+					sized ||= whole && !!fill;
+					// 구멍이 있거나 잘린 면은 바탕을 바꾸지 않는다. 비거나 잘린 자리로 아래의 색이 보인다.
+					if (whole && state.open && covers(shapes, sheet, EVEN_ODD.has(paint))) lay(fill ? { color: fill, alpha: 1, sure: true } : null);
 				}
 				if (clipping) {
 					if (extents) form(undefined, extents);
 					else state.clip = { x: 0, y: 0, width: 0, height: 0 };
-					clipping = false;
+					// 쪽을 덮는 사각형보다 훨씬 복잡한 경로는 풀어 보지 않는다.
+					state.open &&= !!extents && data.length < 1000 && covers(paths(data, matrix), sheet, clipping === OPS.eoClip);
+					clipping = 0;
 				}
 				break;
 			}
@@ -163,6 +198,7 @@ export async function operators(page: PDFPageProxy, viewport: PageViewport, visi
 				}
 				break;
 			}
+			case OPS.shadingFill: if (filling && state.open) lay(null); break;
 			case OPS.paintImageXObject:
 			case OPS.paintInlineImageXObject:
 			case OPS.paintImageMaskXObject:
@@ -182,5 +218,5 @@ export async function operators(page: PDFPageProxy, viewport: PageViewport, visi
 			}
 		}
 	}
-	return result;
+	return { content: result, cover: sized ? paper : null };
 }

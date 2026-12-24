@@ -6,6 +6,7 @@ import type { EditorPosition } from './editor.client.ts';
 import { createEditorSession, type EditorSnapshot } from './editor-session.client.ts';
 import { formatDeck, type DeckJson } from './format.wire.ts';
 import type { PreviewGenerationJson, PreviewMessageJson } from './preview.client.ts';
+import { sameSelection } from './timeline-controls.client.ts';
 
 const generation: PreviewGenerationJson = {
 	id: '0123456789abcdef', player: '/g/0123456789abcdef/player.html', themes: {}, scenes: {},
@@ -332,4 +333,223 @@ it('선택한 목록 단추는 같은 탭에서 한 번만 초점을 되찾고 �
 	other.blur();
 	bind()();
 	expect(document.activeElement).toBe(document.body);
+});
+
+const photo = (digit: string) => 'media:' + digit.repeat(64);
+
+/** 다른 작업 공간의 실험에서 복사한, 그림을 가진 구간 하나다. */
+function foreign(id: string, ref: string, workspace: unknown = 'paper', origin: unknown = location.origin) {
+	return 'presentation-hub/segments@1\n' + JSON.stringify({
+		deckId: 'other', origin, workspace,
+		segments: [{ id, scene: 'missing', sceneVersion: 1, seed: 1, props: { image: ref }, beats: [] }]
+	});
+}
+
+function paste(text: string) {
+	const event = new Event('paste', { bubbles: true, cancelable: true });
+	Object.defineProperty(event, 'clipboardData', { value: { getData: () => text } });
+	document.body.dispatchEvent(event);
+}
+
+async function pasting(workspace?: string, locked = () => false) {
+	const t = tab(null, workspace);
+	await t.open();
+	const root = document.createElement('div');
+	document.body.append(root);
+	const busy = vi.fn();
+	const unbind = bindEditorKeys(root, t, vi.fn(), locked, () => {
+		busy('start');
+		return () => busy('stop');
+	});
+	stops.push(unbind);
+	const images = () => t.view.deck.segments.map((row) => row.props.image ?? row.id);
+	const asked = () => t.requests.map(({ url }) => url).filter((url) => url.includes('/media?'));
+	const answer = (missing: string[]) => new Response(JSON.stringify({ missing }));
+	return { ...t, unbind, busy, images, asked, answer, get view() { return t.view; } };
+}
+
+it('복사한 글은 허브 주소와 작업 공간을 싣고, 둘 다 같은 것과 이 덱·이 탭의 그림은 묻지 않고 바로 붙인다', async () => {
+	const t = await pasting('paper');
+	expect(copyText(t.view)).toContain('"origin":"' + location.origin + '"');
+	expect(copyText(t.view)).toContain('"workspace":"paper"');
+	paste(foreign('x', photo('1')));
+	expect(t.view.deck.segments).toHaveLength(3);
+	t.unbind();
+	const known = await pasting();
+	expect(copyText(known.view)).toContain('"workspace":null');
+	paste(foreign('x', photo('1'), null));
+	expect(known.view.deck.segments).toHaveLength(3);
+	paste(foreign('y', photo('1')));
+	expect(known.view.deck.segments).toHaveLength(4);
+	const chosen = await known.actions.media(new File(['그림'], 'a.png'));
+	if (!chosen.ok) throw new Error(chosen.message);
+	paste(foreign('z', chosen.ref));
+	expect(known.view.deck.segments).toHaveLength(5);
+	expect([...t.asked(), ...known.asked()]).toEqual([]);
+});
+
+it.each([
+	['다른 허브 주소에서', 'http://127.0.0.1:9'],
+	['허브 주소 없이', undefined]
+])('%s 복사한 구간은 작업 공간이 같아도 그림이 있는지 묻는다', async (_, origin) => {
+	const t = await pasting();
+	const value = JSON.parse(foreign('x', photo('7'), null).split('\n')[1]);
+	t.responses.push(t.answer([]));
+	paste('presentation-hub/segments@1\n' + JSON.stringify({ ...value, origin }));
+	await vi.waitFor(() => expect(t.images()).toEqual(['a', photo('7'), 'b']));
+	expect(t.asked()).toEqual(['/api/decks/demo/media?ref=' + photo('7').slice(6)]);
+});
+
+/** 확인을 기다리는 동안 사용자가 옮겨 가는 자리다. */
+function focused<T extends HTMLElement>(element: T) {
+	element.tabIndex = 0;
+	document.body.append(element);
+	element.focus();
+	return element;
+}
+
+/** 열린 대화창·메뉴·목록 상자다. 초점은 옮기지 않는다. */
+function opened(role: string) {
+	const element = document.createElement('div');
+	element.setAttribute('role', role);
+	document.body.append(element);
+}
+
+it.each([
+	['입력 칸에 쓰는 중', () => { focused(document.createElement('textarea')); }],
+	['한글 조합 중', () => { window.dispatchEvent(new CompositionEvent('compositionstart')); }],
+	['대화창이 열려 있', () => opened('dialog')],
+	['메뉴가 열려 있', () => opened('menu')],
+	['목록 상자가 열려 있', () => opened('listbox')],
+	['편집이 잠겨 있', null]
+])('매체 확인이 끝난 때에 %s으면 구간만 넣고 고른 구간과 초점을 둔다', async (_, act) => {
+	let locked = false;
+	const t = await pasting(undefined, () => locked);
+	const reply = Promise.withResolvers<Response>();
+	t.responses.push(reply.promise);
+	paste(foreign('x', photo('8')));
+	await vi.waitFor(() => expect(t.asked()).toHaveLength(1));
+	if (act) act();
+	else locked = true;
+	const at = document.activeElement;
+	const before = t.view;
+	reply.resolve(t.answer([]));
+	await vi.waitFor(() => expect(t.images()).toEqual(['a', photo('8'), 'b']));
+	expect(t.view.segment?.id).toBe('a');
+	// 열어 둔 설정 창과 애셋 선택창은 이것으로 제가 편집하던 자리가 그대로인지 본다.
+	expect(sameSelection(before, t.view)).toBe(true);
+	expect(t.focus).not.toHaveBeenCalled();
+	expect(document.activeElement).toBe(at);
+});
+
+it('고른 구간을 두고 넣은 붙여넣기는 확인 중인 파일을 끊지 않는다', async () => {
+	const t = await pasting();
+	const reply = Promise.withResolvers<Response>();
+	t.responses.push(reply.promise);
+	paste(foreign('x', photo('8')));
+	await vi.waitFor(() => expect(t.asked()).toHaveLength(1));
+	focused(document.createElement('textarea'));
+	const reading = Promise.withResolvers<ArrayBuffer>();
+	const file = new File(['그림'], 'a.png');
+	vi.spyOn(file, 'arrayBuffer').mockReturnValue(reading.promise);
+	const chosen = t.actions.media(file);
+	reply.resolve(t.answer([]));
+	await vi.waitFor(() => expect(t.images()).toEqual(['a', photo('8'), 'b']));
+	reading.resolve(new TextEncoder().encode('그림').buffer);
+	expect(await chosen).toMatchObject({ ok: true });
+});
+
+it.each<[string, (t: Awaited<ReturnType<typeof pasting>>) => void, string]>([
+	['다른 구간을 골랐', (t) => t.actions.select({ segment: 'b', beat: 0 }), 'b'],
+	['같은 구간의 다른 자리로 갔', (t) => t.actions.select({ segment: 'a', beat: 2 }), 'a'],
+	['덱을 고쳤', (t) => { t.actions.commit({ kind: 'setNotes', id: 'a', notes: '새 노트' }); }, 'a']
+])('확인을 기다리는 동안 %s으면 구간만 넣고 그 자리를 둔다', async (_, act, kept) => {
+	const t = await pasting();
+	const replies = [Promise.withResolvers<Response>(), Promise.withResolvers<Response>()];
+	t.responses.push(...replies.map(({ promise }) => promise));
+	paste(foreign('x', photo('3')));
+	paste(foreign('y', photo('4')));
+	act(t);
+	const before = t.view;
+	for (const { resolve } of replies) resolve(t.answer([]));
+	await vi.waitFor(() => expect(t.images()).toEqual(['a', photo('3'), photo('4'), 'b']));
+	expect(t.view.segment?.id).toBe(kept);
+	expect(t.view.target).toEqual(before.target);
+	expect(t.focus).not.toHaveBeenCalled();
+});
+
+it('가만히 기다렸으면 확인한 뒤 넣은 구간을 고르고 목록으로 초점을 옮긴다', async () => {
+	const t = await pasting();
+	t.responses.push(t.answer([]));
+	paste(foreign('x', photo('9')));
+	await vi.waitFor(() => expect(t.images()).toEqual(['a', photo('9'), 'b']));
+	const id = t.view.deck.segments[1].id;
+	expect(t.view.segment?.id).toBe(id);
+	expect(t.focus).toHaveBeenCalledWith(id);
+});
+
+it('앞의 것이 들어가 골라진 뒤에 누른 붙여넣기는 아직 기다리는 것의 뒤에 넣는다', async () => {
+	const t = await pasting();
+	const first = Promise.withResolvers<Response>();
+	const second = Promise.withResolvers<Response>();
+	t.responses.push(first.promise, second.promise);
+	paste(foreign('x', photo('3')));
+	paste(foreign('y', photo('4')));
+	first.resolve(t.answer([]));
+	await vi.waitFor(() => expect(t.asked()).toHaveLength(2));
+	expect(t.view.segment?.id).toBe(t.view.deck.segments[1].id);
+	paste(foreign('z', 'media-none'));
+	second.resolve(t.answer([]));
+	await vi.waitFor(() => expect(t.images()).toEqual(['a', photo('3'), photo('4'), 'media-none', 'b']));
+});
+
+it.each([
+	['없는', [photo('2').slice(6)], '이 작업 공간에 없는 그림이나 영상이 1개 있어 붙여넣지 않았습니다. 원래 작업 공간을 라이브에 먼저 반영하거나 그 파일을 여기에 다시 넣으세요.'],
+	['확인하지 못한', null, '그림이 이 작업 공간에 있는지 확인하지 못해 붙여넣지 않았습니다. 다시 붙여넣으세요.']
+])('%s 그림이 있으면 붙이지 않고 알리며, 알림은 뒤따른 붙여넣기에 지워지지 않는다', async (_, missing, message) => {
+	const t = await pasting();
+	const reply = Promise.withResolvers<Response>();
+	t.responses.push(reply.promise);
+	paste(foreign('x', photo('2')));
+	paste(foreign('y', 'media-none'));
+	expect(t.view.deck.segments).toHaveLength(2);
+	await vi.waitFor(() => expect(t.asked()).toEqual(['/api/decks/demo/media?ref=' + photo('2').slice(6)]));
+	reply.resolve(missing ? t.answer(missing) : new Response(null, { status: 503 }));
+	await vi.waitFor(() => expect(t.notify).toHaveBeenCalledWith(message));
+	expect(t.images()).toEqual(['a', 'media-none', 'b']);
+	expect(t.notify.mock.invocationCallOrder[0]).toBeGreaterThan(t.focus.mock.invocationCallOrder.at(-1) ?? 0);
+	expect(t.busy.mock.calls.flat()).toEqual(['start', 'stop']);
+});
+
+it('기다리는 동안의 붙여넣기는 누른 때의 선택 뒤에 차례대로 넣고, 선택이 사라졌으면 지금 선택 뒤에 넣는다', async () => {
+	const t = await pasting();
+	const first = Promise.withResolvers<Response>();
+	t.responses.push(first.promise, t.answer([]));
+	paste(foreign('x', photo('3')));
+	paste(foreign('y', photo('4')));
+	t.actions.select({ segment: 'b', beat: 0 });
+	first.resolve(t.answer([]));
+	await vi.waitFor(() => expect(t.images()).toEqual(['a', photo('3'), photo('4'), 'b']));
+	const late = Promise.withResolvers<Response>();
+	t.responses.push(late.promise);
+	t.actions.select({ segment: 'b', beat: 0 });
+	paste(foreign('z', photo('5')));
+	t.actions.commit({ kind: 'remove', id: 'b' });
+	t.actions.select({ segment: 'a', beat: 0 });
+	late.resolve(t.answer([]));
+	await vi.waitFor(() => expect(t.images()).toEqual(['a', photo('5'), photo('3'), photo('4')]));
+});
+
+it('확인을 기다리던 붙여넣기는 탭을 떠나면 버린다', async () => {
+	const t = await pasting();
+	const reply = Promise.withResolvers<Response>();
+	t.responses.push(reply.promise);
+	paste(foreign('x', photo('6')));
+	await vi.waitFor(() => expect(t.asked()).toHaveLength(1));
+	t.unbind();
+	expect(t.requests.at(-1)?.init.signal?.aborted).toBe(true);
+	reply.resolve(t.answer([]));
+	await new Promise((resolve) => setTimeout(resolve));
+	expect(t.view.deck.segments).toHaveLength(2);
+	expect(t.notify).not.toHaveBeenCalled();
 });

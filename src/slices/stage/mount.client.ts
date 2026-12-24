@@ -196,13 +196,20 @@ export function createStageFrame({ root, view, canvas, scene, theme, overlay, ch
 	root.append(stage);
 	// 테마의 값을 읽어야 하므로 문서에 붙인 뒤에 건다
 	const values = createOverlayLayer({ root: themeRoot, target, theme, overlay, changed: () => changed?.() });
+	const paintMargin = (): void => {
+		if (target !== themeRoot) themeRoot.style.background = backgroundOf(target);
+	};
 	return {
 		stage, scene, within, target, fit, setVisibility, setPageFrame: (frame) => pageFrame.set(frame),
 		sync: () => {
 			values.sync();
-			if (target !== themeRoot) themeRoot.style.background = backgroundOf(target);
+			paintMargin();
 		},
-		settled: () => values.settled(),
+		settled: () => {
+			// 준비를 마치며 바탕을 칠하는 장면이 있다
+			paintMargin();
+			return values.settled();
+		},
 		missing: () => values.missing(),
 		remove: () => {
 			values.remove();
@@ -228,13 +235,19 @@ function createFitBox(themeRoot: HTMLElement, scene: LogicalCanvas, { scale, off
 	return box;
 }
 
-/** 줄여 놓은 장면의 여백에 칠할 색. 장면의 첫 요소나 그 첫 자식이 칠한 불투명한 바탕색이고, 없으면 테마의 슬라이드 바탕색이다 */
+/** 줄여 놓은 장면의 여백에 칠할 색. 장면을 덮는 첫 요소나 그 첫 자식이 칠한 불투명한 바탕색이고, 없으면 테마의 슬라이드 바탕색이다 */
 function backgroundOf(target: HTMLElement): string {
 	const first = target.firstElementChild;
 	for (const element of [first, first?.firstElementChild]) {
-		const color = element ? getComputedStyle(element).backgroundColor : '';
+		const color = element && covers(element, target) ? getComputedStyle(element).backgroundColor : '';
 		// 불투명하지 않은 색은 rgba(…) 나 「/ 투명도」로 적힌다
 		if (color !== '' && color !== 'transparent' && !/^rgba\(|\//.test(color)) return color;
 	}
 	return 'var(--color-slide-bg)';
+}
+
+/** 작은 꼬리표나 카드의 색을 장면의 바탕으로 읽지 않는다 */
+function covers(element: Element, box: Element): boolean {
+	const [a, b] = [element.getBoundingClientRect(), box.getBoundingClientRect()];
+	return a.left <= b.left + 1 && a.top <= b.top + 1 && a.right >= b.right - 1 && a.bottom >= b.bottom - 1;
 }

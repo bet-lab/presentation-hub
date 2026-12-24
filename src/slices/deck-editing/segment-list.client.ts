@@ -15,17 +15,22 @@ export type Row = {
 	segment: SegmentJson;
 };
 
+/** 목록과 확인 창이 구간을 부르는 말. 제목도 첫 상자의 글도 없으면 null이다 */
+export function segmentLabel({ props }: SegmentJson) {
+	const box: unknown = Array.isArray(props.boxes) ? props.boxes[0] : undefined;
+	const label = box && typeof box === 'object' && 'text' in box ? box.text : null;
+	return [props.title, label].find((value): value is string => typeof value === 'string' && !!value.trim()) ?? null;
+}
+
 /** 덱의 원래 순서로 그림 주소를 부여한 뒤 검색한다. 시간과 전환의 짝은 무대에서 받는다. */
 export function segmentRows({ deck, generation }: EditorView) {
 	const names = new Map(generation.sceneMetas.scenes.map((meta) => [meta.id, meta.name]));
 	let count = 0;
 	const rows = deck.segments.map((segment, index): Row => {
-		const { id, props } = segment;
+		const { id } = segment;
 		const first = count;
 		count += 1 + segment.beats.length;
-		const box: unknown = Array.isArray(props.boxes) ? props.boxes[0] : undefined;
-		const label = box && typeof box === 'object' && 'text' in box ? box.text : null;
-		const title = [props.title, label].find((value): value is string => typeof value === 'string' && !!value.trim()) ?? id;
+		const title = segmentLabel(segment) ?? id;
 		return { id, title, index, first, segment, missing: !names.has(segment.scene), scene: names.get(segment.scene) ?? segment.scene };
 	});
 	return { rows, count };
