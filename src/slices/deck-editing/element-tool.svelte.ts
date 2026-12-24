@@ -27,7 +27,6 @@ const HOVER_MS = 300;
 const NUDGE_MS = 600;
 const LETTERS = ['font', 'size', 'weight', 'align'] as const;
 const NO_LETTERS = { font: null, size: null, weight: null, align: null } as const;
-const NO_VALUES = { ...NO_LETTERS, move: null, width: null, cols: null, swap: null } as const;
 const NO_GUIDES: Guides = { x: null, y: null };
 const MOVED = '요소를 다시 확인하는 중입니다. 잠시 뒤에 다시 시도하세요.';
 
@@ -262,6 +261,7 @@ export function createElementTool(actions: EditorActions) {
 		const issue = JSON.stringify(next) === JSON.stringify(now.segment.adjust ?? null) ? '' :
 			submit({ view: now, actions }, { kind: 'setAdjust', id: now.segment.id, adjust: next });
 		const { deck } = actions.current();
+		const isKnown = now.deck === trusted;
 		if (deck === now.deck) cancel();
 		else {
 			// 걸어 본 값을 걷지 않고 새 그림을 기다린다. 먼저 걷으면 옛 자리로 한 번 튄다
@@ -269,7 +269,7 @@ export function createElementTool(actions: EditorActions) {
 			ticking = 0;
 			attempt = null;
 			worn = false;
-			trusted = deck;
+			trusted = isKnown ? deck : null;
 		}
 		return issue;
 	}
@@ -299,6 +299,16 @@ export function createElementTool(actions: EditorActions) {
 		return save(next.length ? next : null);
 	}
 
+	/** 덱에 적힌 항목 하나를 지운다. 고른 요소의 것이 아니어도 된다 */
+	function remove(place: AdjustPlace): string {
+		settle();
+		const items = actions.current().segment?.adjust;
+		const item = find(items, place);
+		if (!editable || !items || !item) return MOVED;
+		const next = items.filter((one) => one !== item);
+		return save(next.length ? next : null);
+	}
+
 	// ---------- 끌기와 화살표 ----------
 
 	function release() {
@@ -312,7 +322,7 @@ export function createElementTool(actions: EditorActions) {
 	/** 끌기를 시작한다. 고른 요소를 아직 재는 중이거나 옮겨지지 않는 요소면 거짓이다 */
 	function grab(kind: Drag['kind'], near: number): boolean {
 		if (hold || !editable || !picture || asked || isFree() || actions.current().deck !== trusted) return false;
-		let drag: Drag | null = null;
+		let drag: Drag | null;
 		if (kind === 'columns') drag = columns && { kind, from: columns, near };
 		else if (kind === 'width') drag = picked?.width ? { kind, from: picked, near } : null;
 		else drag = picked?.shift ? { kind, from: picked, move: own?.move ?? [0, 0], near } : null;
@@ -436,7 +446,7 @@ export function createElementTool(actions: EditorActions) {
 				asked = 0;
 			};
 		},
-		sync, pick, up, choose, clear, leave, change, cancel, reset, grab, drag, drop, nudge, settle,
+		sync, pick, up, choose, clear, leave, change, cancel, reset, remove, grab, drag, drop, nudge, settle,
 		point(at: Point) {
 			hoverNext = at;
 			if (!hoverAsked) point();

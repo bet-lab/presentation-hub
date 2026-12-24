@@ -1,0 +1,87 @@
+// 덧씌운 값을 적는 글과, 같은 장면의 다른 구간에 퍼뜨리는 편집.
+import { describe, expect, it } from 'vitest';
+import { applyEdit } from './edit.client.ts';
+import type { EditorView } from './editor.client.ts';
+import { changedCount, elementLine, itemName, lackOf, spreadEdit, twinsOf, valueTexts } from './element-summary.client.ts';
+import type { PickedJson } from './element-tool.wire.ts';
+import type { AdjustJson } from './format.wire.ts';
+import type { SceneMetaJson } from './ports.ts';
+import { segmentReference } from './segment-reference.client.ts';
+
+const text = { kind: 'text', label: '제목', description: null } as const;
+const meta: SceneMetaJson = {
+	id: 'steps', version: 1, name: '장면', kind: 'slide', beats: [], beatDur: 200, variantOf: null, continuable: false, anchors: [],
+	fields: { title: text, points: { kind: 'list', description: null, item: { ...text, label: '요점' } }, image: { kind: 'media', label: '그림', description: null, pixels: true } }
+};
+const letters = { family: 'body', size: 56, weight: 400, align: 'left' } as const;
+const picked: PickedJson = {
+	place: { at: '/points/0', text: '가' }, list: { at: '/points', shown: 1 }, own: 0, all: null, name: '목록 항목', text: '가', top: false,
+	box: { x: 0, y: 0, w: 1, h: 1 }, unit: 1, shift: null, lines: { x: [], y: [] }, letters: { now: { ...letters, size: 40 }, without: letters, scene: letters },
+	width: { now: 300, without: 548 }, aligns: true, warn: []
+};
+
+function open(adjust?: AdjustJson[]): EditorView {
+	const row = (id: string, over: object = {}) => ({
+		id, scene: 'steps', sceneVersion: 1, seed: 1, beats: [], props: { title: '제목 ' + id, points: ['가', '나'], image: 'media:' + '1'.repeat(64) }, ...over
+	});
+	const segments = [row('z'), row('a', { part: 'p', ...(adjust && { adjust }) }), row('b', { part: 'p', ...(adjust && { adjust }) }), row('c'), row('d', { sceneVersion: 2 }), row('e')];
+	return {
+		deck: { v: 1, id: 'demo', title: '덱', theme: 'default', canvas: { w: 1280, h: 720 }, segments }, segment: segments[1] ?? null, chosen: ['a'],
+		target: { segment: 'a', beat: 0 }, generation: { id: '1'.repeat(16), player: '', scenes: {}, themes: {}, sceneMetas: { scenes: [meta] } }, previews: {},
+		writable: true, warnings: [], revision: 1, library: 1, savedTag: null, preview: {
+			pending: false, error: null, result: {
+				type: 'preview-drawn', generation: '1'.repeat(16), document: '2'.repeat(32), seq: 1, load: 1, segment: 'a', at: 0, progress: 0, time: 0, transition: null,
+				warnings: [], layout: { batch: 1, s: 1, ox: 0, oy: 0, width: 1280, height: 720, dpr: 1 }
+			}
+		}
+	};
+}
+
+describe('값을 적는 글', () => {
+	it('바꾼 값만 적고, 처음 값을 알면 덧붙인다', () => {
+		expect(valueTexts({ at: '/title', font: 'sans', weight: 700, size: 40, align: 'center', move: [12, 0], width: 480, cols: [2, 1], swap: true }, String, { size: 56 }))
+			.toEqual(['글꼴 본문 글꼴', '굵기 700', '글자 크기 40px(장면 56px)', '정렬 가운데', '가로 이동 12px', '폭 480px', '단 비율 2:1', '좌우 바꿈']);
+		expect(valueTexts(undefined, String)).toEqual([]);
+	});
+
+	it('참조는 지금 구간 아래에 요소의 이름과 자리, 바꾼 값을 한 줄로 더한다', () => {
+		const line = elementLine(picked, { at: '/points/0', text: '가', size: 40, move: [12, 0] }, { at: '/points', weight: 700 });
+		expect(line).toBe('  요소 「가」 · 목록 항목 · /points/0 · 굵기 700, 글자 크기 40px(장면 56px), 가로 이동 12px');
+		expect(elementLine({ ...picked, text: '', name: '그림', place: { at: '/image' } }, undefined, undefined)).toBe('  요소 그림 · /image');
+		const lines = segmentReference(open(), 'http://hub/edit', line).split('\n');
+		expect(lines.slice(2)).toEqual(['  http://hub/edit?segment=a&beat=0', line, '']);
+	});
+
+	it('목록에서는 적어 둔 글, 칸의 지금 글, 칸의 이름, 태그의 이름 차례로 부른다', () => {
+		const view = open();
+		expect(([
+			{ at: '/points/1', text: '옛 글' }, { at: '/title' }, { at: '/points' }, { at: '/image' }, { at: '1/2', tag: 'img' }, { at: '1/2', tag: 'div' }, { at: '1/2', tag: 'div', cols: [1, 2] }
+		] satisfies AdjustJson[]).map((item) => itemName(view, item))).toEqual(['옛 글', '제목 a', '요점 칸의 글 모두', '그림', '그림', '묶음', '두 단']);
+	});
+
+	it('지금 그림에 없는 값과 테마에 없는 글꼴을 가려 적는다. 퍼뜨린 자식 차례의 값은 세지 않는다', () => {
+		const view = { ...open([{ at: '/points/0', size: 40 }, { at: '1/2', tag: 'div', size: 40 }, { at: '/title', font: 'gone' }]), missing: [
+			{ segment: 1, item: 0, font: null }, { segment: 1, item: 1, font: null }, { segment: 1, item: 2, font: 'gone' }, { segment: 0, item: 0, font: null }
+		] };
+		expect([0, 1, 2, 3].map((index) => lackOf(view, index))).toEqual(['이 멈춤점에 없음', '', '이 테마에 없는 글꼴', '']);
+		expect(lackOf({ ...view, preview: { pending: true, result: null, error: null } }, 0)).toBe('');
+	});
+});
+
+describe('같은 장면에 적용', () => {
+	it('이어진 구간과 판이 다른 구간을 빼고 적고, 값이 달라진 구간을 센다', () => {
+		const item = { at: '/points/0', text: '가', size: 40 };
+		const view = open([item]);
+		expect(twinsOf(view)).toEqual(['z', 'c', 'e']);
+		const op = spreadEdit(view, picked, false, item);
+		const result = op && applyEdit(view.deck, op, { scenes: [meta] });
+		if (!result?.ok) throw new Error(JSON.stringify(result));
+		expect(result.deck.segments.map(({ adjust }) => adjust?.[0]?.size)).toEqual([40, 40, 40, 40, undefined, 40]);
+		expect(changedCount(view.deck, result.deck)).toBe(3);
+	});
+
+	it('값이 없는 요소면 다른 구간에서 지우고, 「모두」면 칸 전체를 적는다', () => {
+		expect(spreadEdit(open(), picked, false, undefined)).toMatchObject({ place: picked.place, values: null });
+		expect(spreadEdit(open(), picked, true, { at: '/points', weight: 700 })).toMatchObject({ place: { at: '/points' }, values: { weight: 700 } });
+	});
+});

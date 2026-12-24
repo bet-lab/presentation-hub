@@ -63,7 +63,7 @@ export function bindEditorKeys(
 	}
 
 	/**
-	 * 시간축이나 자유 배치 도구에 초점이 있거나 상자를 고른 채다. 이때의 ⌘X와 ⌘D는 구간을 보고 누른 것이 아니므로 받아서 버린다.
+	 * 시간축이나 자유 배치 도구에 초점이 있거나 무대에서 상자나 요소를 고른 채다. 이때의 ⌘X, ⌘D, ⌫는 구간을 보고 누른 것이 아니므로 받아서 버린다.
 	 * 초점이 목록의 줄에 있으면 구간의 일이다.
 	 */
 	function elsewhere() {
@@ -111,7 +111,7 @@ export function bindEditorKeys(
 		} else if (!event.shiftKey && !event.repeat && (event.key === 'Delete' || event.key === 'Backspace') &&
 			at instanceof Element && at.closest('[data-segment-id],[data-slot="covered-frame-cover"]')) {
 			event.preventDefault();
-			if (actions.current().writable && !lifted()) removeSelection({ view: focused(), actions });
+			if (actions.current().writable && !lifted() && !elsewhere()) removeSelection({ view: focused(), actions });
 		}
 	}, { signal });
 

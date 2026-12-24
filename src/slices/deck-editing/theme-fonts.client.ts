@@ -5,7 +5,8 @@ export type ThemeFamily = { name: string; label: string; weights: number[] };
 /** heading·body·mono는 역할마다 첫 가족의 name이다. 테마가 싣지 않는 글꼴이면 null이다 */
 export type ThemeFonts = { families: ThemeFamily[]; heading: string | null; body: string | null; mono: string | null };
 
-const STEPS = [100, 200, 300, 400, 500, 600, 700, 800, 900];
+/** 가족을 모를 때 고르게 하는 굵기 */
+export const EVERY_WEIGHT = [100, 200, 300, 400, 500, 600, 700, 800, 900];
 // 덱의 font가 받는 이름의 꼴. 이 꼴이 아닌 가족은 골라도 덱에 적을 수 없다
 const NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const ROLE_LABELS = new Map([['body', '본문 글꼴'], ['heading', '제목 글꼴']]);
@@ -14,13 +15,14 @@ const WEIGHT_LABELS = new Map([
 	[600, '조금 굵게'], [700, '굵게'], [800, '더 굵게'], [900, '아주 굵게']
 ]);
 
-const labelOf = (name: string): string =>
+/** 가족의 이름을 화면에 보이는 꼴로 적는다 */
+export const fontLabel = (name: string): string =>
 	ROLE_LABELS.get(name) ?? name.split('-').map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(' ');
 
 const weightsOf = (descriptor: string): number[] => {
 	const [low = 400, high = low] = descriptor.trim().split(/\s+/).filter(Boolean)
 		.map((word) => (word === 'normal' ? 400 : word === 'bold' ? 700 : Number(word)));
-	return low === high ? [low] : STEPS.filter((step) => step >= low && step <= high);
+	return low === high ? [low] : EVERY_WEIGHT.filter((step) => step >= low && step <= high);
 };
 
 /** 테마 CSS에서 그 테마의 가족과 역할의 글꼴을 읽는다 */
@@ -56,7 +58,7 @@ export function themeFonts(css: string, theme: string): ThemeFonts {
 		return name !== null && weights.has(name) ? name : null;
 	};
 	return {
-		families: [...weights].map(([name, steps]) => ({ name, label: labelOf(name), weights: [...steps].sort((a, b) => a - b) })),
+		families: [...weights].map(([name, steps]) => ({ name, label: fontLabel(name), weights: [...steps].sort((a, b) => a - b) })),
 		heading: first('--font-heading'), body: first('--font-sans'), mono: first('--font-mono')
 	};
 }

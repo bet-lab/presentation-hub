@@ -6,10 +6,9 @@
 	import Scissors from '@lucide/svelte/icons/scissors';
 	import Trash from '@lucide/svelte/icons/trash-2';
 	import { showFailure } from '$hub-ui/parts/failure-toast.ts';
-	import { showResult } from '$hub-ui/parts/result-toast.ts';
 	import * as DropdownMenu from '$hub-ui/ui/dropdown-menu/index.ts';
 	import { onApple, shortcut } from './editor-clipboard.client.ts';
-	import { showClipped } from './editor-tab.svelte.ts';
+	import { copyReference, showClipped } from './editor-tab.svelte.ts';
 	import type { EditorPart } from './editor.client.ts';
 	import { clipSelection, duplicateSelection, removeSelection } from './segment-list.client.ts';
 	import { segmentReference } from './segment-reference.client.ts';
@@ -31,15 +30,6 @@
 		if (typeof result === 'string') showFailure(result, () => void take(cut, from));
 		else if (result) showClipped(actions, result);
 	}
-
-	async function refer(text = segmentReference(actions.current(), location.origin + location.pathname)) {
-		try {
-			await navigator.clipboard.writeText(text);
-			showResult('참조를 복사했습니다. 에이전트 대화에 붙여넣으세요.', { id: 'deck-clip' });
-		} catch {
-			showFailure('참조를 클립보드에 담지 못했습니다.', () => void refer(text));
-		}
-	}
 </script>
 
 <DropdownMenu.Root bind:open>
@@ -58,7 +48,7 @@
 			</DropdownMenu.Item>
 		</DropdownMenu.Group>
 		<DropdownMenu.Separator />
-		<DropdownMenu.Item class={item} onSelect={onAimed(() => refer())}><ClipboardCopy aria-hidden="true" />에이전트용 참조 복사</DropdownMenu.Item>
+		<DropdownMenu.Item class={item} onSelect={onAimed(() => copyReference(segmentReference(actions.current(), location.origin + location.pathname)))}><ClipboardCopy aria-hidden="true" />에이전트용 참조 복사</DropdownMenu.Item>
 		<DropdownMenu.Separator />
 		<DropdownMenu.Item class={item} variant="destructive" disabled={!view.writable} onSelect={onAimed(() => removeSelection(part()))}>
 			<Trash aria-hidden="true" />삭제<DropdownMenu.Shortcut>{onApple() ? '⌫' : 'Del'}</DropdownMenu.Shortcut>

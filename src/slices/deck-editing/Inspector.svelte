@@ -4,10 +4,14 @@
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as Field from '$hub-ui/ui/field/index.ts';
 	import * as ToggleGroup from '$hub-ui/ui/toggle-group/index.ts';
+	import AdjustList from './AdjustList.svelte';
+	import ColumnPanel from './ColumnPanel.svelte';
 	import { createDeckRatio, type RatioSearch } from './deck-ratio.client.ts';
 	import DeckRatio from './DeckRatio.svelte';
 	import DeckType from './DeckType.svelte';
 	import type { BoxPick, EditorPart } from './editor.client.ts';
+	import type { ElementTool } from './element-tool.svelte.ts';
+	import ElementPanel from './ElementPanel.svelte';
 	import { beatNotes, submit, themeOptions } from './inspector.client.ts';
 	import { readInspectorLibrary, type InspectorLibrary } from './inspector.wire.ts';
 	import InspectorFields from './InspectorFields.svelte';
@@ -15,7 +19,9 @@
 	import InspectorInput from './InspectorInput.svelte';
 	import SegmentFit from './SegmentFit.svelte';
 
-	let { view, actions, regions, picked = $bindable() }: EditorPart & { regions: number; picked: BoxPick | null } = $props();
+	let { view, actions, regions, tool, undo, picked = $bindable() }: EditorPart & {
+		regions: number; tool: ElementTool; undo(): void; picked: BoxPick | null;
+	} = $props();
 	const part = $derived({ view, actions });
 	const segment = $derived(view.segment);
 	const scene = $derived(view.generation.sceneMetas.scenes.find((item) => item.id === segment?.scene));
@@ -120,6 +126,9 @@
 							}} />
 					{/each}
 				{:else}
+					<ElementPanel {view} {actions} {tool} {undo} />
+					{#if segment.scene !== 'free-layout'}<ColumnPanel {tool} />{/if}
+					<AdjustList {view} {tool} />
 					<div class="grid gap-1">
 						<h2 class="font-semibold">{scene?.name ?? segment.scene}</h2>
 						{#if segment.part}

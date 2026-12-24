@@ -10,11 +10,14 @@
 	import EditorConflict from './EditorConflict.svelte';
 	import SceneBrowser from './SceneBrowser.svelte';
 	import Timeline from './Timeline.svelte';
+	import ElementLayer from './ElementLayer.svelte';
+	import type { ElementTool } from './element-tool.svelte.ts';
 	import FreeLayoutTools from './FreeLayoutTools.svelte';
 
-	let { session, view, save, offline, pins, picked = $bindable(), interactive = $bindable(false),
+	let { session, view, save, offline, pins, tool, picked = $bindable(), interactive = $bindable(false),
 		scrubbing = $bindable(false), layoutBusy = $bindable(false) }: {
 		pins: PinPanel;
+		tool: ElementTool;
 		interactive?: boolean;
 		scrubbing?: boolean;
 		layoutBusy?: boolean;
@@ -34,6 +37,13 @@
 
 	let trigger = $state<HTMLButtonElement | null>(null);
 	const blocked = $derived(pins.active || interactive);
+	/** 자유 배치에서 상자 도구가 고른 상자 */
+	let box = $state<number | null>(null);
+
+	$effect(() => {
+		const next = view, paused = blocked || scrubbing, chosen = box;
+		untrack(() => tool.sync(next, paused, chosen));
+	});
 
 	// 상호작용 중에는 플레이어 문서로 초점이 넘어간다. 두 문서에서 같은 종료 키를 받는다.
 	$effect(() => {
@@ -106,6 +116,7 @@
 								class="size-full"
 								frameData={{ 'data-drawn-stop': result?.at.toString(), 'data-drawn-segment': result?.segment }}
 							/>
+							{#if frame}<ElementLayer {view} actions={session.actions} {frame} {tool} />{/if}
 						</div>
 						{#if !interactive}{@render pins.overlay(frame)}{/if}
 					</div>
@@ -125,7 +136,7 @@
 		<div inert={blocked} class="shrink-0">
 			{#if frame && segment.scene === 'free-layout'}
 				<div class="border-t bg-background px-3 py-2">
-					<FreeLayoutTools {blocked} bind:busy={layoutBusy} {view} actions={session.actions} {frame} bind:picked />
+					<FreeLayoutTools {blocked} bind:busy={layoutBusy} {view} actions={session.actions} {frame} bind:picked bind:box />
 				</div>
 			{/if}
 			<Timeline {view} actions={session.actions} bind:this={timeline} bind:scrubbing />
