@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync } from 'node:fs';
 import { mkdir, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { setTimeout as pause } from 'node:timers/promises';
 import { describe, expect, it } from 'vitest';
 import { HUB } from '../helpers/build.ts';
 import { gitIn } from '../helpers/content-repo.ts';
@@ -199,9 +200,18 @@ describe('덱 삭제와 되돌리기', { timeout: 150_000 }, () => {
 			expect(state(), kind).toEqual(present);
 			await rm(at(name), { recursive: true });
 		}
-		// Git에 보이는 새 파일과 링크로 바뀐 덱 폴더도 지우지 않는다.
+		// 이름은 어디서 만들었든 완성형 한글로 알린다.
+		const draft = at('메모.local'.normalize('NFD'));
+		await writeFile(draft, '초안');
+		const named = await remove(hub, 'book', tag);
+		expect([named.status, await named.json()]).toEqual([
+			409, { message: '덱 폴더에 허브가 모르는 파일이 있어 지우지 않았습니다: ' + '메모.local'.normalize('NFC') }
+		]);
+		await rm(draft);
+		// Git에 보이는 새 파일은 다른 저장처럼 외부 변경으로 멈춘다. 링크로 바뀐 덱 폴더도 지우지 않는다.
 		await writeFile(at('memo.txt'), '커밋하지 않은 메모');
-		expect((await remove(hub, 'book', tag)).status).toBe(409);
+		const external = await remove(hub, 'book', tag);
+		expect([external.status, await external.json()]).toEqual([409, { message: '외부 변경이나 중단 기록을 먼저 확인해 주세요.' }]);
 		expect(readFileSync(at('memo.txt'), 'utf8')).toBe('커밋하지 않은 메모');
 		await rm(at('memo.txt'));
 		await rename(join(repo.root, 'decks/book'), join(outside, 'book'));
@@ -221,6 +231,54 @@ describe('덱 삭제와 되돌리기', { timeout: 150_000 }, () => {
 		expect((await restore(hub, 'book', commit)).status, hub.output()).toBe(201);
 		expect(state().files).toEqual(expected.files);
 		expect(readFileSync(join(outside, 'keep.txt'), 'utf8')).toBe('바깥 파일');
+	});
+
+	it.each([['라이브', live, '/decks.json'], ['실험', paper, '/w/paper/decks.json']])('%s에서 목록이 실은 태그 뒤에 저장된 판은 지우지 않는다', async (_, base, route) => {
+		const repo = await stocked();
+		const root = base === paper ? (await experiment(repo.root)).root : repo.root;
+		const hub = await repo.start();
+		const listed = async () => {
+			const { decks } = await (await fetch(hub.url + route)).json();
+			return decks.find(({ id }: { id: string }) => id === 'book').tag;
+		};
+		const etag = async () => (await fetch(hub.url + base + 'book')).headers.get('etag');
+		const tag = await listed();
+		expect(tag).toBe(tagOf(original));
+		expect(tag).toBe(await etag());
+		const edited = { ...book, title: '고친 책' };
+		const saving = save(hub, 'book', tag, edited, base);
+		// 저장이 쓰기 차례를 잡으면 같은 덱을 읽는 요청이 기다린다.
+		await expect.poll(() => Promise.race([etag().then(() => '읽음'), pause(300, '기다림')]), { timeout: 60_000, interval: 20 }).toBe('기다림');
+		const during = await remove(hub, 'book', tag, base);
+		expect((await saving).status, hub.output()).toBe(204);
+		const after = await remove(hub, 'book', tag, base);
+		for (const response of [during, after]) {
+			expect([response.status, await response.json()]).toEqual([412, { message: '그 사이 덱이 바뀌었습니다. 목록을 확인하고 다시 지워 주세요.' }]);
+		}
+		expect(await gitIn(root)('show', 'HEAD:' + path)).toBe(format(edited));
+		expect(readFileSync(join(root, path), 'utf8')).toBe(format(edited));
+		expect(await listed()).toBe(tagOf(format(edited)));
+		expect(await etag()).toBe(tagOf(format(edited)));
+	});
+
+	it('한글 이름을 풀어 적은 파일과 폴더를 커밋한 덱도 지우고 되돌린다', async () => {
+		const repo = await fixture();
+		const name = '첨부 자료/그림 설명.txt'.normalize('NFD');
+		const file = join(repo.root, 'decks/book', name);
+		await mkdir(dirname(file));
+		await writeFile(file, '설명');
+		await repo.git('add', '-A');
+		await repo.git('commit', '-qm', '한글 이름의 첨부');
+		// macOS의 Git은 이름을 완성형으로 바꾸어 커밋하고 Linux의 Git은 그대로 커밋한다.
+		const entries = await repo.git('ls-tree', '-r', '-z', 'HEAD', 'decks/book');
+		const hub = await repo.start();
+		expect(await ids(hub)).toEqual(['article', 'book']);
+		const commit = await removed(hub, 'book', tagOf(original));
+		expect(existsSync(join(repo.root, 'decks/book'))).toBe(false);
+		expect((await restore(hub, 'book', commit)).status, hub.output()).toBe(201);
+		expect(await repo.git('ls-tree', '-r', '-z', 'HEAD', 'decks/book')).toBe(entries);
+		expect(readFileSync(file, 'utf8')).toBe('설명');
+		expect(await repo.git('status', '--porcelain')).toBe('');
 	});
 
 	it('이 덱을 지운 커밋이 아니거나 같은 이름의 덱이 있으면 되돌리지 않는다', async () => {
