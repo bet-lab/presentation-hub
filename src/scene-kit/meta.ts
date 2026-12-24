@@ -5,15 +5,19 @@ import { THEME_COLOR_NAMES } from './theme-contract.ts';
 // 장면 메타: 장면 선언에서 JSON 으로 옮길 수 있는 부분. 빌더가 세대 목록에 싣고, 덱 검사와 편집기가 읽는다.
 // 이 파일이 꼴의 정본이다. 적지 않은 열쇠를 빼지 않고 null·false·빈 배열로 채워, 읽는 쪽이 열쇠의 유무를 가르지 않게 한다.
 export type FieldJson =
-	| { kind: 'text'; label: string }
-	| { kind: 'media'; label: string; pixels: boolean }
-	| { kind: 'list'; item: FieldJson }
-	| { kind: 'beat'; label: string }
-	| { kind: 'variant'; label: string; tag: string; cases: Record<string, Record<string, FieldJson>> }
-	| { kind: 'number'; label: string; min: number | null; max: number | null; step: number | null }
+	| { kind: 'text'; label: string; description: string | null }
+	| { kind: 'media'; label: string; description: string | null; pixels: boolean }
+	| { kind: 'list'; description: string | null; item: FieldJson }
+	| { kind: 'beat'; label: string; description: string | null }
+	| { kind: 'variant'; label: string; description: string | null; tag: string; cases: Record<string, Record<string, FieldJson>> }
+	| {
+		kind: 'number'; label: string; description: string | null; unit: string | null;
+		min: number | null; max: number | null; step: number | null;
+	}
+	| { kind: 'boolean'; label: string; description: string | null }
 	// options 는 고를 수 있는 색 이름이다(THEME_COLOR_NAMES)
-	| { kind: 'color'; label: string; options: string[] }
-	| { kind: 'select'; label: string; options: string[] };
+	| { kind: 'color'; label: string; description: string | null; options: string[] }
+	| { kind: 'select'; label: string; description: string | null; options: string[] };
 
 export type SceneMetaJson = {
 	id: string;
@@ -38,31 +42,36 @@ const fieldsJson = (fields: Fields): Record<string, FieldJson> =>
 
 /** 선택 항목은 명시적인 값으로 채우고, 목록과 갈래에서는 모든 선언을 싣는다. */
 function fieldJson(field: Field): FieldJson {
-	if (field.kind === 'list') return { kind: 'list', item: fieldJson(field.item) };
+	const description = field.description ?? null;
+	if (field.kind === 'list') return { kind: 'list', description, item: fieldJson(field.item) };
 	switch (field.kind) {
 		case 'variant':
 			return {
-				kind: 'variant', label: field.label, tag: field.tag,
+				kind: 'variant', label: field.label, description, tag: field.tag,
 				cases: Object.fromEntries(Object.entries(field.cases).map(([key, fields]) => [key, fieldsJson(fields)]))
 			};
 		case 'beat':
-			return { kind: 'beat', label: field.label };
+			return { kind: 'beat', label: field.label, description };
 		case 'text':
-			return { kind: 'text', label: field.label };
+			return { kind: 'text', label: field.label, description };
 		case 'media':
-			return { kind: 'media', label: field.label, pixels: field.pixels ?? false };
+			return { kind: 'media', label: field.label, description, pixels: field.pixels ?? false };
 		case 'number':
 			return {
 				kind: 'number',
 				label: field.label,
+				description,
+				unit: field.unit ?? null,
 				min: field.min ?? null,
 				max: field.max ?? null,
 				step: field.step ?? null
 			};
+		case 'boolean':
+			return { kind: 'boolean', label: field.label, description };
 		case 'color':
-			return { kind: 'color', label: field.label, options: [...THEME_COLOR_NAMES] };
+			return { kind: 'color', label: field.label, description, options: [...THEME_COLOR_NAMES] };
 		case 'select':
-			return { kind: 'select', label: field.label, options: [...field.options] };
+			return { kind: 'select', label: field.label, description, options: [...field.options] };
 	}
 }
 

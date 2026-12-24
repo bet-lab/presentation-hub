@@ -7,6 +7,7 @@ import { promisify } from 'node:util';
 import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
 import { openDeck } from '../../src/apps/decks.server.ts';
 import { HUB, tempDir } from '../helpers/build.ts';
+import { HUB_COMMAND_VERSION } from '../../src/slices/content-landing/index.server.ts';
 
 const fixture = await tempDir('ph-experiment-cli-');
 const live = join(fixture.dir, 'content folder');
@@ -62,7 +63,7 @@ beforeAll(async () => {
 });
 beforeEach(() => {
 	calls.length = 0;
-	version = '1';
+	version = HUB_COMMAND_VERSION;
 	accept(ready());
 });
 afterAll(async () => {
@@ -89,7 +90,7 @@ it('try는 이름만 보내고 실제 작업 사본과 화면 주소를 보인�
 	expect(tried.stdout).toContain(origin + '/w/charts/');
 	expect(calls[0]).toMatchObject({ method: 'GET', url: '/api/hub/command-version' });
 	expect(calls[1]).toEqual({
-		method: 'POST', url: '/api/hub/experiment', version: '1', origin, body: { action: 'try', name: branch }
+		method: 'POST', url: '/api/hub/experiment', version: HUB_COMMAND_VERSION, origin, body: { action: 'try', name: branch }
 	});
 	accept({
 		...ready(), dirty: true, errors: ['컴파일 실패'], active: true, unresolved: [{ path: 'a b', kind: 'delete' }],
@@ -136,7 +137,7 @@ it('따라잡기의 충돌과 해결·중단·저장을 구분하고 선택한 �
 it('조회는 메타와 테마 오류를 JSON에 싣고 검사와 촬영은 저장 후 고정한 커밋을 보인다', async () => {
 	const scene = {
 		id: 'title--dark', name: '제목', version: 1, kind: 'slide', anchors: [], variantOf: 'title',
-		fields: { constructor: { kind: 'list', item: { kind: 'text', label: '줄' } } },
+		fields: { constructor: { kind: 'list', description: null, item: { kind: 'text', label: '줄', description: null } } },
 		beats: [0.5, 1], beatDur: 600, continuable: false
 	};
 	accept({ state: 'scenes', commit, scenes: [scene] });
@@ -175,10 +176,10 @@ it('다른 기기, 잘못된 명령·옵션·경로 및 주 작업 사본에서�
 });
 
 it('판 불일치·오류·끊긴 응답에서는 재요청하지 않는다', async () => {
-	version = '2';
+	version = '1';
 	expect((await cli(['save'])).stderr).toContain('판이 다릅니다');
 	expect(calls).toHaveLength(1);
-	version = '1';
+	version = HUB_COMMAND_VERSION;
 	accept({ state: 'rejected', code: 'bad', message: '검사 거절', commit }, 422);
 	const rejected = await cli(['check']);
 	expect(rejected.stderr).toContain(commit);

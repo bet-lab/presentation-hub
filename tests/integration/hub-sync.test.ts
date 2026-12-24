@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
-import { commandCheckout } from '../../src/slices/content-landing/index.server.ts';
+import { commandCheckout, HUB_COMMAND_VERSION } from '../../src/slices/content-landing/index.server.ts';
 import { HUB } from '../helpers/build.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
 import { run } from '../helpers/hub-commands.ts';
@@ -20,7 +20,7 @@ async function cli(hub: Hub, cwd: string, ...args: string[]) {
 /** 전송 프로토콜 도중 프로세스를 재시작하는 시험에서만 명령을 한 단계씩 보낸다. */
 async function command(hub: Hub, body: object, path = 'transfer') {
 	return fetch(hub.url + '/api/hub/' + path, {
-		method: 'POST', headers: { origin: hub.url, 'content-type': 'application/json', 'x-hub-command-version': '1' },
+		method: 'POST', headers: { origin: hub.url, 'content-type': 'application/json', 'x-hub-command-version': HUB_COMMAND_VERSION },
 		body: JSON.stringify(body)
 	});
 }

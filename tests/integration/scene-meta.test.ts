@@ -17,7 +17,7 @@ const meta = (id: string): Record<string, unknown> => ({
 	version: 1,
 	name: id,
 	kind: 'slide',
-	fields: { title: { kind: 'text', label: '제목' } },
+	fields: { title: { kind: 'text', label: '제목', description: null } },
 	anchors: [],
 	beats: null,
 	beatDur: 800,

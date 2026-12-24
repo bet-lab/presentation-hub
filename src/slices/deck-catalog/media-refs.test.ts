@@ -78,9 +78,9 @@ describe('openedDeckMediaUses', () => {
 		const scene = {
 			id: 'grid', name: '그림', version: 1, kind: 'slide', anchors: [], beats: [], beatDur: 300, continuable: false, variantOf: null,
 			fields: {
-				caption: { kind: 'text', label: '글' },
-				image: { kind: 'media', label: '그림', pixels: false },
-				textures: { kind: 'list', item: { kind: 'list', item: { kind: 'media', label: '무늬', pixels: true } } }
+				caption: { kind: 'text', label: '글', description: null },
+				image: { kind: 'media', label: '그림', description: null, pixels: false },
+				textures: { kind: 'list', description: null, item: { kind: 'list', description: null, item: { kind: 'media', label: '무늬', description: null, pixels: true } } }
 			}
 		} satisfies SceneMetaJson;
 		const common = { scene: 'grid', sceneVersion: 1, seed: 1, beats: [] };

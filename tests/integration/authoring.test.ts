@@ -62,7 +62,7 @@ describe('저장한 커밋으로 작성 명령 실행', { timeout: 120_000 }, ()
 			state: 'scenes', commit: saved, scenes: expect.arrayContaining([
 				expect.objectContaining({ id: 'pan-board', beats: [0.2, 0.4, 0.6, 0.8, 1] }),
 				expect.objectContaining({
-					id: variant, variantOf: 'title', beats: [0.5, 1], fields: { title: { kind: 'text', label: '제목' } }
+					id: variant, variantOf: 'title', beats: [0.5, 1], fields: { title: { kind: 'text', label: '제목', description: null } }
 				})
 			])
 		});

@@ -30,14 +30,18 @@ const Command = v.variant('action', [
 
 // 세대 목록의 장면 메타. 원래의 선언 순서와 constructor 같은 입력 이름도 보존한다.
 type FieldJson =
-	| { kind: 'text'; label: string }
-	| { kind: 'media'; label: string; pixels: boolean }
-	| { kind: 'list'; item: FieldJson }
-	| { kind: 'beat'; label: string }
-	| { kind: 'variant'; label: string; tag: string; cases: Record<string, Record<string, FieldJson>> }
-	| { kind: 'number'; label: string; min: number | null; max: number | null; step: number | null }
-	| { kind: 'color'; label: string; options: string[] }
-	| { kind: 'select'; label: string; options: string[] };
+	| { kind: 'text'; label: string; description: string | null }
+	| { kind: 'media'; label: string; description: string | null; pixels: boolean }
+	| { kind: 'list'; description: string | null; item: FieldJson }
+	| { kind: 'beat'; label: string; description: string | null }
+	| { kind: 'variant'; label: string; description: string | null; tag: string; cases: Record<string, Record<string, FieldJson>> }
+	| {
+		kind: 'number'; label: string; description: string | null; unit: string | null;
+		min: number | null; max: number | null; step: number | null;
+	}
+	| { kind: 'boolean'; label: string; description: string | null }
+	| { kind: 'color'; label: string; description: string | null; options: string[] }
+	| { kind: 'select'; label: string; description: string | null; options: string[] };
 const Finite = v.pipe(v.number(), v.finite());
 const Cases = v.custom<Record<string, Record<string, FieldJson>>>((raw) =>
 	typeof raw === 'object' && raw !== null && !Array.isArray(raw) && Object.keys(raw).length > 0 &&
@@ -47,20 +51,23 @@ const Cases = v.custom<Record<string, Record<string, FieldJson>>>((raw) =>
 	)
 );
 
+const Words = v.nullable(Text);
 const Field: v.GenericSchema<FieldJson> = v.variant('kind', [
-	v.strictObject({ kind: v.literal('text'), label: Text }),
-	v.strictObject({ kind: v.literal('media'), label: Text, pixels: v.boolean() }),
-	v.strictObject({ kind: v.literal('list'), item: v.lazy(() => Field) }),
-	v.strictObject({ kind: v.literal('beat'), label: Text }),
+	v.strictObject({ kind: v.literal('text'), label: Text, description: Words }),
+	v.strictObject({ kind: v.literal('media'), label: Text, description: Words, pixels: v.boolean() }),
+	v.strictObject({ kind: v.literal('list'), description: Words, item: v.lazy(() => Field) }),
+	v.strictObject({ kind: v.literal('beat'), label: Text, description: Words }),
+	v.strictObject({ kind: v.literal('boolean'), label: Text, description: Words }),
 	v.pipe(
-		v.strictObject({ kind: v.literal('variant'), label: Text, tag: Text, cases: Cases }),
+		v.strictObject({ kind: v.literal('variant'), label: Text, description: Words, tag: Text, cases: Cases }),
 		v.check(({ tag, cases }) => tag !== '__proto__' && Object.values(cases).every((fields) => !Object.hasOwn(fields, tag)))
 	),
 	v.strictObject({
-		kind: v.literal('number'), label: Text, min: v.nullable(Finite), max: v.nullable(Finite), step: v.nullable(Finite)
+		kind: v.literal('number'), label: Text, description: Words, unit: Words,
+		min: v.nullable(Finite), max: v.nullable(Finite), step: v.nullable(Finite)
 	}),
-	v.strictObject({ kind: v.literal('color'), label: Text, options: v.array(Text) }),
-	v.strictObject({ kind: v.literal('select'), label: Text, options: v.array(Text) })
+	v.strictObject({ kind: v.literal('color'), label: Text, description: Words, options: v.array(Text) }),
+	v.strictObject({ kind: v.literal('select'), label: Text, description: Words, options: v.array(Text) })
 ]);
 const Fields = v.custom<Record<string, FieldJson>>((raw) =>
 	typeof raw === 'object' && raw !== null && !Array.isArray(raw) && Object.values(raw).every((item) => v.is(Field, item))

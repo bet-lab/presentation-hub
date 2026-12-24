@@ -63,14 +63,18 @@ export type BuildRequestJson = { hubRoot: string; contentRoot: string; cacheDir:
  * 적지 않은 열쇠는 빠지지 않고 null·false·[] 로 채워져 있다.
  */
 export type FieldJson =
-	| { kind: 'text'; label: string }
-	| { kind: 'media'; label: string; pixels: boolean }
-	| { kind: 'list'; item: FieldJson }
-	| { kind: 'beat'; label: string }
-	| { kind: 'variant'; label: string; tag: string; cases: Record<string, Record<string, FieldJson>> }
-	| { kind: 'number'; label: string; min: number | null; max: number | null; step: number | null }
-	| { kind: 'color'; label: string; options: string[] }
-	| { kind: 'select'; label: string; options: string[] };
+	| { kind: 'text'; label: string; description: string | null }
+	| { kind: 'media'; label: string; description: string | null; pixels: boolean }
+	| { kind: 'list'; description: string | null; item: FieldJson }
+	| { kind: 'beat'; label: string; description: string | null }
+	| { kind: 'variant'; label: string; description: string | null; tag: string; cases: Record<string, Record<string, FieldJson>> }
+	| {
+		kind: 'number'; label: string; description: string | null; unit: string | null;
+		min: number | null; max: number | null; step: number | null;
+	}
+	| { kind: 'boolean'; label: string; description: string | null }
+	| { kind: 'color'; label: string; description: string | null; options: string[] }
+	| { kind: 'select'; label: string; description: string | null; options: string[] };
 
 /** 장면 메타. 세대 목록의 scenes[<id>].meta 에 실린다. fields 의 열쇠 차례는 선언한 차례다 */
 export type SceneMetaJson = {
@@ -123,27 +127,33 @@ const Cases = v.custom<Record<string, Record<string, FieldJson>>>((raw) =>
 	)
 );
 
+// 적지 않은 설명과 단위는 null 이다
+const Words = v.nullable(NonEmpty);
+
 const FieldShape: v.GenericSchema<FieldJson> = v.variant('kind', [
-	v.strictObject({ kind: v.literal('text'), label: NonEmpty }),
-	v.strictObject({ kind: v.literal('media'), label: NonEmpty, pixels: v.boolean() }),
-	v.strictObject({ kind: v.literal('list'), item: v.lazy(() => FieldShape) }),
-	v.strictObject({ kind: v.literal('beat'), label: NonEmpty }),
+	v.strictObject({ kind: v.literal('text'), label: NonEmpty, description: Words }),
+	v.strictObject({ kind: v.literal('media'), label: NonEmpty, description: Words, pixels: v.boolean() }),
+	v.strictObject({ kind: v.literal('list'), description: Words, item: v.lazy(() => FieldShape) }),
+	v.strictObject({ kind: v.literal('beat'), label: NonEmpty, description: Words }),
+	v.strictObject({ kind: v.literal('boolean'), label: NonEmpty, description: Words }),
 	v.pipe(
-		v.strictObject({ kind: v.literal('variant'), label: NonEmpty, tag: NonEmpty, cases: Cases }),
+		v.strictObject({ kind: v.literal('variant'), label: NonEmpty, description: Words, tag: NonEmpty, cases: Cases }),
 		v.check(({ tag, cases }) => tag !== '__proto__' && Object.values(cases).every((fields) => !Object.hasOwn(fields, tag)))
 	),
 	v.pipe(
 		v.strictObject({
 			kind: v.literal('number'),
 			label: NonEmpty,
+			description: Words,
+			unit: Words,
 			min: v.nullable(Finite),
 			max: v.nullable(Finite),
 			step: v.nullable(v.pipe(Finite, v.gtValue(0)))
 		}),
 		v.check((field) => field.min === null || field.max === null || field.min <= field.max)
 	),
-	v.strictObject({ kind: v.literal('color'), label: NonEmpty, options: OptionsShape }),
-	v.strictObject({ kind: v.literal('select'), label: NonEmpty, options: OptionsShape })
+	v.strictObject({ kind: v.literal('color'), label: NonEmpty, description: Words, options: OptionsShape }),
+	v.strictObject({ kind: v.literal('select'), label: NonEmpty, description: Words, options: OptionsShape })
 ]);
 
 // 0 초과 1 이하로 늘고, 비지 않았으면 1 로 끝난다

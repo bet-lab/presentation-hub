@@ -6,11 +6,11 @@ import {
 
 const scenes: SceneMetaListJson = { scenes: [
 	{
-		id: 'pan', version: 1, name: '지도', kind: 'continuous', fields: { label: { kind: 'text', label: '지명' } },
+		id: 'pan', version: 1, name: '지도', kind: 'continuous', fields: { label: { kind: 'text', label: '지명', description: null } },
 		anchors: [], beats: null, beatDur: 500, continuable: true, variantOf: null
 	},
 	{
-		id: 'pan--night', version: 3, name: '밤', kind: 'slide', fields: { label: { kind: 'text', label: '지명' } },
+		id: 'pan--night', version: 3, name: '밤', kind: 'slide', fields: { label: { kind: 'text', label: '지명', description: null } },
 		anchors: [], beats: null, beatDur: 500, continuable: false, variantOf: 'pan'
 	}
 ] };
@@ -75,7 +75,7 @@ describe('나누기와 묶음 편집', () => {
 
 	it('현재 구간마다 다른 멈춤점 수로 등장 번호를 검사하고 한 곳만 잘못돼도 전체 연산을 거절한다', () => {
 		const withBeat = { scenes: scenes.scenes.map((meta) => ({
-			...meta, fields: { ...meta.fields, show: { kind: 'beat' as const, label: '등장' } }
+			...meta, fields: { ...meta.fields, show: { kind: 'beat' as const, label: '등장', description: null } }
 		})) };
 		const original = { ...three, segments: three.segments.map((s) => ({ ...s, props: { ...s.props, show: 1 } })) };
 		const history = startHistory(original);
