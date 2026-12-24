@@ -293,7 +293,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		const answer = await authorized<Response | AuthoringJob>((tx, writer) => experiments.apply(writer, command, sync?.remote ? {
 			remote: sync.remote, media: sync.media, ready: async () => (await tx.recover()).problem === null
 		} : undefined, themes), experimentDisabled, experimentUnknown);
-		return answer instanceof Response ? answer : authoring.run(answer, request.signal);
+		return answer instanceof Response ? answer : authoring.run(answer, request);
 	};
 
 	/** 수동 sync는 일정이 내부에서 큐를 열므로 여기서 다시 줄 세우지 않는다. */

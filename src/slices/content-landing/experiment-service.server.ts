@@ -348,7 +348,7 @@ export function createExperimentService(
 			const theirs = await headOf(live);
 			return caughtUp(tree.name, await catchup(tree, commit, theirs));
 		}
-		return authoringJob(ports.authoring, command, { tree, commit, base: await headOf(live) }, themes);
+		return authoringJob(ports.authoring, command, { live, commit, base: await headOf(live) }, themes);
 	}
 
 	/** 매체 명령만 미완 기록을 다시 연다. 충돌 기록과 겹치면 어느 쪽도 자동으로 복구하지 않는다. */

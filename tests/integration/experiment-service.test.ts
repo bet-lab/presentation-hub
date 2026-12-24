@@ -5,7 +5,10 @@ import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { link, mkdir, readFile, symlink, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { afterEach, expect, it, vi } from 'vitest';
+import { libraryApi } from '../../src/apps/hub-server/library-api.server.ts';
 import { inWriteQueue } from '../../src/platform/write-queue.server.ts';
 import {
 	commandCheckout, createExperimentOwner, createWriteService, HUB_COMMAND_VERSION, HUB_COMMAND_VERSION_HEADER,
@@ -77,6 +80,7 @@ async function fixture() {
 	const open = (overrides: Partial<ExperimentPorts> = {}) => {
 		const writes = createWriteService(roots, {
 			readCheckout, validate: async () => true,
+			library: { ...libraryApi, eventRevision: () => '', workspaceEventRevision: () => undefined, changed() {}, workspaceChanged() {} },
 			experiments: {
 				delayMs: 120_000, prepare: async () => true,
 				builds: {
@@ -232,6 +236,9 @@ it('검사는 한 번에 하나씩 하고, 기다리다 끊긴 요청과 서버�
 	const second = server.run('check');
 	// 두 요청 모두 저장은 마치고 검사 차례만 기다린다.
 	await vi.waitFor(async () => expect((await here()).checkout.commit).not.toBe(before), { timeout: 20_000 });
+	// 기다리는 사이에 메모리를 회수해도 요청이 끊긴 것을 알아야 한다. 요청의 신호만 붙들면 끊김이 전달되지 않는다.
+	setFlagsFromString('--expose-gc');
+	runInNewContext('gc')();
 	gone.abort();
 	expect(held.calls).toHaveLength(1);
 	held.calls[0].finish();
@@ -248,6 +255,41 @@ it('검사는 한 번에 하나씩 하고, 기다리다 끊긴 요청과 서버�
 	expect(await second).toMatchObject({ state: 'checked', commit });
 	expect((await last).status).toBe(503);
 	expect(held.calls).toHaveLength(2);
+}, 60_000);
+
+it('테마 목록은 만드는 사이에 실험을 버려도 시작할 때의 커밋에서 읽어 돌려준다', async () => {
+	const { open, root, here } = await fixture();
+	const started = Promise.withResolvers<void>(), built = Promise.withResolvers<void>();
+	cleanup.push(async () => built.resolve());
+	const server = open({
+		authoring: async (commit) => {
+			started.resolve();
+			await built.promise;
+			return { state: 'themes', commit, themes: [], themeErrors: [] };
+		}
+	});
+	await server.take();
+	await mkdir(join(root, 'themes/draft'), { recursive: true });
+	await writeFile(join(root, 'themes/draft/theme.json'), '{}');
+	await server.run('save');
+	const saved = await here();
+	const listed = server.experiment(request({ ...saved, action: 'themes' }, HUB_EXPERIMENT_PATH, { 'x-hub-theme-catalog': '1' }));
+	await started.promise;
+
+	const drop = async (command: object) => {
+		const response = await server.drop(request({ name, checkout: null, ...command }, HUB_DROP_PATH));
+		expect(response.status).toBe(200);
+		return response.json();
+	};
+	const { preview } = await drop({ action: 'preview' });
+	await drop({ action: 'drop', token: preview.token, remote: null });
+	expect(existsSync(root)).toBe(false);
+	built.resolve();
+	const response = await listed;
+	expect(await response.json()).toMatchObject({
+		state: 'themes', commit: saved.checkout.commit, catalog: { issues: [{ file: 'themes/draft/theme.json' }] }
+	});
+	expect(response.status).toBe(200);
 }, 60_000);
 
 it('스테이징에만 있는 원문 때문에 저장이 멈추면 보존하는 법과 푸는 명령을 알리고, 그대로 하면 저장된다', async () => {
