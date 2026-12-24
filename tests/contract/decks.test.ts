@@ -117,7 +117,8 @@ describe('덱 계약', () => {
 			if (!result.ok) throw new Error(id);
 			expect(formatDeck(result.deck), id).toBe(text);
 			const copied = duplicateDeck(result.deck, 'copy', scenes);
-			expect(copied, id).toEqual({ ...result, deck: { ...result.deck, id: 'copy', derivedFrom: id } });
+			const title = result.deck.title + ' 사본';
+			expect(copied, id).toEqual({ ...result, deck: { ...result.deck, id: 'copy', title, derivedFrom: id } });
 		}
 		for (const { name, deck, folder } of reject) {
 			const opened = await openDeck({ contentRoot: content.dir, id: folder, scenes });

@@ -3,13 +3,13 @@ import { lstatSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { gitBytes, gitText } from '../../platform/git.server.ts';
 import { bindCheckout } from './checkout.server.ts';
-import { readDeckFolder } from './committed-files.server.ts';
+import { readDeckFolder, readMediaFiles } from './committed-files.server.ts';
 import { prepareDeckMedia } from './deck-media.server.ts';
 import { createDeckRemoval } from './deck-removal.server.ts';
 import { createDeckUploads } from './deck-upload.server.ts';
 import { available } from './deleted-decks.server.ts';
 import { validWorkspace } from './library.wire.ts';
-import type { DeckSavePorts, RequestPorts } from './ports.ts';
+import type { DeckSavePorts, EditorMediaPorts, RequestPorts } from './ports.ts';
 import type { Access, ResourceAccess } from './resource-access.server.ts';
 import { regularFile } from './worktree.server.ts';
 import { conditionalJson, decode, fileTag, invalid, refused, responseHeaders, stale } from './write-request.server.ts';
@@ -46,6 +46,22 @@ async function readOnly(root: string, path: string) {
 	return present(await gitBytes(root, ['cat-file', 'blob', oid]), closed);
 }
 
+/** 붙여 넣을 구간의 매체 가운데 이 작업 공간에 넣을 수 없는 것을 저장 전에 알려 준다. */
+function presence(access: ResourceAccess, media: EditorMediaPorts, request: Request, path: string, name?: string) {
+	const refs = new URL(request.url).searchParams.getAll('ref');
+	if (!refs.length || refs.length > 64 || !refs.every((ref) => /^[a-f0-9]{64}$/.test(ref))) {
+		return refused(400, '확인할 매체를 1개에서 64개까지 적어 주세요.');
+	}
+	return access.read(request, name, {
+		readOnly: async () => refused(403, '읽기 전용입니다.'),
+		async committed({ writer, tx, head }) {
+			if (!(await tx.read(path, head)).bytes) return absent();
+			const files = await readMediaFiles(await bindCheckout(writer), head, refs);
+			return Response.json({ missing: await media.unusable(writer.commonDir, files, refs) }, { headers: responseHeaders() });
+		}
+	});
+}
+
 /** 복제와 되돌리기는 주소의 작업 공간 안에서만 한다. 클라이언트는 경로나 파일 목록을 지정할 수 없다. */
 function source(text: string, ports: DeckSavePorts) {
 	const raw: unknown = JSON.parse(text);
@@ -66,7 +82,11 @@ export function createDeckService(access: ResourceAccess, ports?: DeckSavePorts,
 	return async (request: Request, { id, name, media }: { id: string; name?: string; media?: true }) => {
 		if (!ports || !removal || !validWorkspace(name) || ports.idIssue(id)) return missing();
 		const path = deckPath(id);
-		if (media) return ports.media ? uploads.receive(request, path, name) : missing();
+		if (media) {
+			if (!ports.media) return missing();
+			return request.method === 'GET' || request.method === 'HEAD'
+				? presence(access, ports.media, request, path, name) : uploads.receive(request, path, name);
+		}
 		if (request.method === 'GET' || request.method === 'HEAD') {
 			return access.read(request, name, {
 				readOnly: (root) => readOnly(root, path),

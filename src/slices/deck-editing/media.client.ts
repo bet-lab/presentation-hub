@@ -6,22 +6,33 @@ const CHUNK = 512 * 1024;
 const LIMIT = 128 * 1024 * 1024;
 const TICKET = 'x-deck-media';
 
+/** 구간의 내용에 든 글을 깊이와 관계없이 모은다. 노트나 열쇠는 보지 않는다. */
+function contentStrings(segments: readonly unknown[]) {
+	const found = new Set<string>();
+	for (const segment of segments) {
+		if (!isJsonObject(segment)) continue;
+		const values = [segment.props];
+		for (let value = values.pop(); value !== undefined; value = values.pop()) {
+			if (typeof value === 'string') found.add(value);
+			else if (value && typeof value === 'object') {
+				for (const child of Object.values(value)) values.push(child);
+			}
+		}
+	}
+	return found;
+}
+
+export const mediaRefs = (segments: readonly unknown[]) =>
+	new Set([...contentStrings(segments)].filter((text) => /^media:[0-9a-f]{64}$/.test(text)));
+
 /** 구간을 지우거나 되돌린 경우, 노트나 열쇠에 같은 글이 남아 있어도 파일을 보내지 않는다. */
 export function pendingFiles(text: string, selected: ReadonlyMap<string, File>) {
 	const deck: unknown = JSON.parse(text);
 	const files = new Map<string, File>();
 	if (!isJsonObject(deck) || !Array.isArray(deck.segments)) return files;
-	for (const segment of deck.segments) {
-		if (!isJsonObject(segment)) continue;
-		const values = [segment.props];
-		for (let value = values.pop(); value !== undefined; value = values.pop()) {
-			if (typeof value === 'string') {
-				const file = selected.get(value);
-				if (file) files.set(value, file);
-			} else if (value && typeof value === 'object') {
-				for (const child of Object.values(value)) values.push(child);
-			}
-		}
+	for (const value of contentStrings(deck.segments)) {
+		const file = selected.get(value);
+		if (file) files.set(value, file);
 	}
 	return files;
 }
@@ -115,5 +126,8 @@ export function createDeckMedia(send: typeof fetch = fetch) {
 		selected.clear();
 	}
 
-	return { select, request, dispose };
+	/** 이 탭에서 골라 다음 저장에 실을 파일인지 본다. */
+	const chosen = (ref: string) => selected.has(ref);
+
+	return { select, request, chosen, dispose };
 }

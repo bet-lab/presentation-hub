@@ -72,9 +72,14 @@ export type DeckMediaPorts = {
 		files: { path: string; text: string }[];
 	}>;
 };
+/** 덱 편집기는 저장할 때의 전송에 더해 붙여 넣기 전의 확인도 한다. */
+export type EditorMediaPorts = DeckMediaPorts & {
+	/** 커밋의 매체 파일만으로 저장 검사와 같이 판정해, 덱에 넣을 수 없는 원본 해시를 돌려준다. */
+	unusable(commonDir: string, files: readonly MediaFile[], hashes: readonly string[]): Promise<string[]>;
+};
 /** 매체를 받지 않는 조립에서도 기존 저장과 복제는 그대로 쓴다. */
 export type DeckSavePorts = {
-	media?: DeckMediaPorts;
+	media?: EditorMediaPorts;
 	summary(operations: string | null): string | null;
 	idIssue(id: string): DeckIssue | null;
 	encode(input: { id: string; text: string; create: boolean; from?: string }, name?: string): Promise<

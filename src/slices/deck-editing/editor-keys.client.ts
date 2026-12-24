@@ -1,5 +1,5 @@
 // 대화창, 글 입력, 사이드바와 키보드 끌기가 먼저 소비한 키는 편집기로 되돌리지 않는다.
-import { copyText, pastedEdit } from './editor-clipboard.client.ts';
+import { copyText, pastedEdit, unknownMedia } from './editor-clipboard.client.ts';
 import type { EditorCommand } from './editor.client.ts';
 import type { EditorSession } from './editor-session.client.ts';
 
@@ -33,19 +33,28 @@ function keepFocus(root: HTMLElement, signal: AbortSignal) {
 	} catch { /* 탭 저장소에 접근할 수 없는 환경에서는 브라우저에 맡긴다. */ }
 }
 
-export function bindEditorKeys(root: HTMLElement, session: EditorSession, run: (name: EditorCommand) => void, locked = () => false) {
+/** checking은 매체를 확인하는 동안을 알리고, 돌려준 함수가 그 끝을 알린다. */
+export function bindEditorKeys(
+	root: HTMLElement, session: EditorSession, run: (name: EditorCommand) => void, locked = () => false,
+	checking: () => () => void = () => () => undefined
+) {
 	const { actions } = session;
 	const events = new AbortController();
 	const { signal } = events;
 	let composing = false;
 	keepFocus(root, signal);
 
+	/** 입력 칸에서 쓰는 중이거나, 대화창·메뉴·목록 상자가 열려 있거나, 편집이 잠긴 때다. */
+	function occupied(at: Element) {
+		return locked() || composing || !!at.closest(editable) || !!at.closest(layer) ||
+			!!document.querySelector(':is(' + layer + '):not([data-state="closed"]):not([hidden])');
+	}
+
 	function accepts(event: Event) {
 		const at = event.target;
-		if (locked() || event.defaultPrevented || composing || !(at instanceof Element)) return false;
+		if (event.defaultPrevented || !(at instanceof Element)) return false;
 		if (!root.contains(at) && at !== document.body && at !== document.documentElement) return false;
-		return !at.closest(editable) && !at.closest(layer) &&
-			!document.querySelector(':is(' + layer + '):not([data-state="closed"]):not([hidden])');
+		return !occupied(at);
 	}
 
 	/** 자판의 글자가 아니라 자리로 본다. 한글 입력 중에는 같은 키가 'ㄴ'으로 온다. */
@@ -94,14 +103,73 @@ export function bindEditorKeys(root: HTMLElement, session: EditorSession, run: (
 		event.clipboardData.setData('text/plain', text);
 		event.preventDefault();
 	}, { signal });
+	// 매체를 확인하느라 밀린 붙여넣기는 누른 차례대로 넣는다.
+	let queue = Promise.resolve();
+	let waiting = 0;
+	// 어느 구간 뒤에 넣으라던 것이 이제 어느 구간 뒤인지 잇따라 적는다.
+	const placed = new Map<string | null, string>();
+	let refused = '';
+
+	/**
+	 * 누를 때 고른 구간 뒤에 넣는다. 같은 자리를 누른 앞의 것이 있으면 그 뒤이고, 그 구간이 사라졌으면 지금 고른 구간 뒤다.
+	 * 기다리는 사이 다른 일을 시작했으면 넣기만 하고 고른 구간과 초점은 둔다.
+	 */
+	function insert(text: string, after: string | null) {
+		const view = actions.current();
+		if (!view.writable) {
+			refused = '저장이 잠겨 붙여넣지 않았습니다. 다시 붙여넣으세요.';
+			return;
+		}
+		let end = after;
+		for (let next = placed.get(end); next !== undefined; next = placed.get(end)) end = next;
+		const op = pastedEdit(text, { ...view, segment: view.deck.segments.find((row) => row.id === end) ?? view.segment }, actions.freshId);
+		if (!op || typeof op === 'string') {
+			refused = op ?? '';
+			return;
+		}
+		const elsewhere = occupied(document.activeElement ?? document.body);
+		if (elsewhere ? actions.commit(op) : actions.commit(op, { segment: op.ids[0], beat: 0 }, true)) {
+			const last = op.ids.at(-1) ?? '';
+			placed.set(after, last).set(end, last);
+		}
+	}
+
+	function later(text: string, hashes: readonly string[], after: string | null) {
+		waiting++;
+		queue = queue.then(async () => {
+			if (hashes.length) {
+				const done = checking();
+				const problem = await session.mediaProblem(hashes, signal);
+				done();
+				if (problem) {
+					refused = problem;
+					return;
+				}
+			}
+			if (!signal.aborted) insert(text, after);
+		}).finally(() => {
+			if (--waiting) return;
+			// 뒤에 넣은 구간이 안내를 지우므로 밀린 것을 다 넣은 뒤에 알린다.
+			if (refused && !signal.aborted) actions.notify(refused);
+			placed.clear();
+			refused = '';
+		});
+	}
+
 	window.addEventListener('paste', (event) => {
 		if (!accepts(event) || !event.clipboardData) return;
 		const view = actions.current();
 		if (!view.writable) return;
-		const op = pastedEdit(event.clipboardData.getData('text/plain'), view, actions.freshId);
+		const text = event.clipboardData.getData('text/plain');
+		const op = pastedEdit(text, view, actions.freshId);
 		if (op === null) return;
 		event.preventDefault();
-		if (typeof op === 'string') actions.notify(op);
+		if (typeof op === 'string') {
+			actions.notify(op);
+			return;
+		}
+		const hashes = unknownMedia(text, op.clip.segments, view, session.chosen);
+		if (hashes.length || waiting) later(text, hashes, view.segment?.id ?? null);
 		else actions.commit(op, { segment: op.ids[0], beat: 0 }, true);
 	}, { signal });
 	return () => events.abort();

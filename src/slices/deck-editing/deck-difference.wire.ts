@@ -1,0 +1,65 @@
+// 두 덱에서 달라진 것. 덮어쓰기 확인 창처럼 브라우저가 쓰고 서버의 비교 화면도 함께 쓸 수 있게 순수 함수로 둔다.
+
+/** DeckJson을 그대로 받는다. wire 파일은 같은 슬라이스의 wire를 import할 수 없어 견주는 데 쓰는 칸만 적는다 */
+type Deck = { segments: readonly { id: string }[] };
+
+export type DeckSetting = 'title' | 'canvas' | 'theme' | 'derivedFrom' | 'pageFrame' | 'type';
+export type DeckDifference = { added: string[]; removed: string[]; changed: string[]; moved: string[]; settings: DeckSetting[] };
+
+/** 덱 파일의 차례와 확인 창에 적는 이름 */
+const SETTINGS = new Map<DeckSetting, string>([
+	['title', '덱 제목'], ['canvas', '캔버스'], ['theme', '테마'], ['derivedFrom', '원본 덱'],
+	['pageFrame', '쪽 번호와 출처 표시'], ['type', '덱 전체 글자']
+]);
+const LINES = 5;
+
+/** 열쇠를 적은 차례만 다른 값은 같은 글이 된다 */
+const canonical = (value: unknown) => JSON.stringify(value, (_, entry: unknown) =>
+	entry && typeof entry === 'object' && !Array.isArray(entry)
+		? Object.fromEntries(Object.entries(entry).sort(([a], [b]) => (a < b ? -1 : 1))) : entry);
+
+const longer = (kept: number[], run: number[]) => (run.length > kept.length ? run : kept);
+
+/** 앞 덱의 번호를 뒤 덱의 차례로 받아, 가장 긴 오름차순 줄에 들지 못한 번호를 고른다 */
+function outOfOrder(order: number[]) {
+	const runs: number[][] = [];
+	for (const at of order) runs.push([...runs.filter((run) => (run.at(-1) ?? at) < at).reduce(longer, []), at]);
+	const kept = new Set(runs.reduce(longer, []));
+	return new Set(order.filter((at) => !kept.has(at)));
+}
+
+/** 구간을 id로 견준다. 앞이 늘거나 줄어 번호만 밀린 구간은 옮긴 것으로 세지 않는다 */
+export function deckDifference(before: Deck, after: Deck): DeckDifference {
+	const old = new Map(before.segments.map((segment, at) => [segment.id, { at, segment }]));
+	const ids = new Set(after.segments.map(({ id }) => id));
+	const stayed = after.segments.flatMap((segment) => {
+		const from = old.get(segment.id);
+		return from ? [{ id: segment.id, at: from.at, changed: canonical(from.segment) !== canonical(segment) }] : [];
+	});
+	const moved = outOfOrder(stayed.map(({ at }) => at));
+	return {
+		added: after.segments.filter(({ id }) => !old.has(id)).map(({ id }) => id),
+		removed: before.segments.filter(({ id }) => !ids.has(id)).map(({ id }) => id),
+		changed: stayed.filter((row) => row.changed).map(({ id }) => id),
+		moved: stayed.filter(({ at }) => moved.has(at)).map(({ id }) => id),
+		// type처럼 아직 덱 형식에 없는 칸도 이름으로 견준다
+		settings: [...SETTINGS.keys()].filter((key) => canonical(Reflect.get(before, key)) !== canonical(Reflect.get(after, key)))
+	};
+}
+
+/** 확인 창에 적는 말. 구간 하나에 한 줄이고 다섯 줄 뒤는 수만 센다 */
+export function differenceLines(found: DeckDifference, name: (id: string) => string) {
+	const moved = new Set(found.moved);
+	const changed = new Set(found.changed);
+	const line = (word: string) => (id: string) => '「' + name(id) + '」 ' + word;
+	const lines = [
+		...found.changed.map((id) => line(moved.has(id) ? '고침 · 옮김' : '고침')(id)),
+		...found.added.map(line('더함')),
+		...found.removed.map(line('뺌')),
+		...found.moved.filter((id) => !changed.has(id)).map(line('옮김'))
+	];
+	return {
+		lines: lines.slice(0, LINES), more: Math.max(0, lines.length - LINES),
+		settings: found.settings.map((key) => SETTINGS.get(key)).join(' · ')
+	};
+}
