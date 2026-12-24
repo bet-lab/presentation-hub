@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { PNG } from 'pngjs';
 import { repaintInPage } from '../../src/platform/capture-browser.server.ts';
 import type { DeckJson } from '../../src/slices/deck-editing/index.ts';
+import { BASELINE_PLATFORM } from '../helpers/baseline.ts';
 import { HUB } from '../helpers/build.ts';
 import { button, select, stage, test } from '../helpers/editor-controls.ts';
 import { axe } from '../helpers/hub-screen.ts';
@@ -395,7 +396,8 @@ test('켜기/끄기, 설명, 단위가 있는 속성 패널은 두 밝기에서 
 	}
 });
 
-test('켜기/끄기, 설명, 단위가 있는 속성 패널의 모양이 기준 이미지와 같다', async ({ page, controls }) => {
+test('켜기/끄기, 설명, 단위가 있는 속성 패널의 모양이 기준 이미지와 같다', async ({ page, controls }, info) => {
+	if (BASELINE_PLATFORM[info.project.name] !== process.platform) return;
 	await controls.open((deck) => progressCard(controls.repo.root, deck, true));
 	await expect(page.getByRole('checkbox', { name: '목표선 보이기' })).toBeChecked();
 	await page.evaluate(() => document.fonts.ready);
