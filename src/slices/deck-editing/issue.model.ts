@@ -1,5 +1,5 @@
 // 덱을 읽다가 찾은 것: 판 옮기기의 거절, 검사의 오류와 경고, 검사의 결과.
-import type { SceneId, SegmentId } from './deck-id.values.ts';
+import type { PartName, SceneId, SegmentId } from './deck-id.values.ts';
 import type { Position, ProgressRange } from './progress.values.ts';
 import type { PropPath } from './props.values.ts';
 import type { Field } from './scene-meta.model.ts';
@@ -123,7 +123,36 @@ export class SceneVersionNewer {
 	) {}
 }
 
-export type DeckWarning = UnknownScene | SceneVersionNewer;
+/** 덧씌운 값이 가리키는 칸이나 항목이 내용에 없다. 그 값은 걸리지 않는다 */
+export class AdjustedFieldMissing {
+	declare private readonly nominal: void;
+	constructor(
+		readonly segment: Position,
+		readonly item: Position
+	) {}
+}
+
+/** 같은 part 의 앞 구간(before)과 그리는 비율이 다르다. 이어지는 자리에서 화면이 튄다 */
+export class PartCanvasDiffers {
+	declare private readonly nominal: void;
+	constructor(
+		readonly segment: Position,
+		readonly before: Position,
+		readonly part: PartName
+	) {}
+}
+
+/** 같은 part 의 앞 구간(before)과 덧씌운 값이 다르다. 이어지는 자리에서 화면이 튄다 */
+export class PartAdjustDiffers {
+	declare private readonly nominal: void;
+	constructor(
+		readonly segment: Position,
+		readonly before: Position,
+		readonly part: PartName
+	) {}
+}
+
+export type DeckWarning = UnknownScene | SceneVersionNewer | AdjustedFieldMissing | PartCanvasDiffers | PartAdjustDiffers;
 
 // ---------- 검사의 결과 ----------
 

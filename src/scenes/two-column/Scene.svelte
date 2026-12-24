@@ -68,9 +68,9 @@
 			{#if image !== ''}
 				<figure>
 					{#if unread === key}
-						<div class="unread" data-media-unread></div>
+						<div class="unread" data-media-unread data-object-from="/image"></div>
 					{:else}
-						<img bind:this={picture} src={image} alt="" width="964" height="484" />
+						<img bind:this={picture} src={image} alt="" width="964" height="484" data-object-from="/image" />
 					{/if}
 					<figcaption>{caption}</figcaption>
 				</figure>

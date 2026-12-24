@@ -2,6 +2,7 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test, type Page, type TestInfo } from '@playwright/test';
 import { PNG } from 'pngjs';
+import type { DeckWindow } from '../../src/slices/stage/index.ts';
 import { copyExampleContent, HUB, isFile, tempDir } from '../helpers/build.ts';
 import { cleanAll } from '../helpers/clean-all.ts';
 import { matchVideoColor } from '../helpers/color.ts';
@@ -23,7 +24,7 @@ import { drawPdf, pageText, pixelDifference, readPdf, type PdfPage, type PixelDi
 
 declare global {
 	interface Window {
-		__deck: { ready(): Promise<void>; seek(at: number): Promise<void>; stops(): number };
+		__deck: DeckWindow;
 	}
 }
 

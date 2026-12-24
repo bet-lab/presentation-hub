@@ -17,7 +17,9 @@ const deckList = v.object({ decks: v.array(v.object({ id: deckId, title: v.strin
 const position = v.object({
 	stops: v.pipe(v.number(), v.safeInteger(), v.minValue(0)),
 	generation: v.pipe(v.string(), v.nonEmpty()), input: v.pipe(v.string(), v.nonEmpty()),
-	canvas: v.object({ w: v.literal(1280), h: v.picklist([720, 800]) })
+	canvas: v.object({ w: v.literal(1280), h: v.picklist([720, 800]) }),
+	/** 덱 전체 글자 설정이 있어 빼고 그린 덱 */
+	withoutType: v.exactOptional(v.literal(true))
 });
 
 export type Positions = v.InferOutput<typeof position>;

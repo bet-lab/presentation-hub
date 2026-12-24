@@ -234,6 +234,19 @@ export class TransitionName {
 	}
 }
 
+/**
+ * 테마 위에 덧씌운 값 하나(덱의 type, 구간의 canvas, adjust 의 항목). 꼴은 읽는 경계가 보았고, 무엇에 어떻게 거는지는 무대가 정하므로
+ * 받은 객체를 그대로 둔다
+ */
+export class Overlaid {
+	declare private readonly nominal: void;
+	private constructor(readonly json: JsonObject) {}
+
+	static parse(raw: unknown): Overlaid | InvalidValue {
+		return isObject(raw) ? new Overlaid(raw) : new InvalidValue();
+	}
+}
+
 /** 전환의 매개변수. 무엇이 드는지는 전환을 그리는 쪽이 정한다 */
 export class TransitionParams {
 	declare private readonly nominal: void;

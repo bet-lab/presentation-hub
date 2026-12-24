@@ -19,6 +19,10 @@ export class LogicalCanvas {
 		if (width !== 1280 || (height !== 720 && height !== 800)) return new InvalidCanvas();
 		return new LogicalCanvas(width, height);
 	}
+
+	is(other: LogicalCanvas): boolean {
+		return this.height === other.height;
+	}
 }
 
 export class InvalidViewSize {

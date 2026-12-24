@@ -199,7 +199,7 @@ test('표에서 복제한 덱은 첨부와 없는 장면도 보존하고 원본�
 	await expect(page).toHaveURL((url) => url.pathname === '/decks/book-copy/edit', { timeout: 45_000 });
 	await expect(page.locator('[data-group="c"]')).toContainText('장면 없음 · lost-scene');
 	const { segments, ...fields } = book;
-	await saved(page, site, { ...fields, id: 'book-copy', derivedFrom: 'book', segments });
+	await saved(page, site, { ...fields, id: 'book-copy', title: '책 사본', derivedFrom: 'book', segments });
 	expect(await site.git('show', 'HEAD:decks/book-copy/notes.txt')).toBe('부록');
 	expect(await site.git('diff', 'HEAD^', 'HEAD', '--', 'decks/book')).toBe('');
 });

@@ -14,7 +14,7 @@
 -->
 <section class="big-number" style:width="{canvas.width}px" style:height="{canvas.height}px">
 	<p class="figure">
-		<span class="value">{value}</span>
+		<span class="value" data-object-from="/value">{value}</span>
 		{#if unit !== ''}
 			<span class="unit">{unit}</span>
 		{/if}

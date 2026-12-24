@@ -5,6 +5,7 @@ import { expect, type Page, type Route } from '@playwright/test';
 import type { DeckJson } from '../../src/slices/deck-editing/index.ts';
 import { gitIn } from '../helpers/content-repo.ts';
 import { source, tag, test, type Site } from '../helpers/editor-save.ts';
+import { axe } from '../helpers/hub-screen.ts';
 
 const api = '/api/decks/demo';
 const match = '**' + api;
@@ -15,6 +16,12 @@ test.describe.configure({ timeout: 180_000 });
 const button = (page: Page, name: string) => page.locator('[data-deck-editor]').getByRole('button', { name, exact: true });
 /** 머리줄은 전송 중인 연산도 저장 전으로 표시해야 한다. */
 const status = (page: Page) => page.locator('[data-save-status]');
+const overwriting = (page: Page) => page.getByRole('dialog', { name: '바깥 판을 덮어쓸까요?' });
+/** 배너에서 확인 창을 열고 덮어쓴다. */
+async function overwrite(page: Page) {
+	await button(page, '덮어쓰기').click();
+	await overwriting(page).getByRole('button', { name: '덮어쓰기' }).click();
+}
 /** 구간의 제목이 같아도 각 구간의 순서와 정지 자리를 구별한다. */
 const rows = (page: Page) => page.locator('[data-segment-id]');
 
@@ -148,6 +155,16 @@ test('412 뒤 다시 읽기를 취소하면 편집을 보존하고 확인하면 
 	await site.check(theirs, 'setDeck');
 
 	const dialog = page.getByRole('dialog', { name: '바깥 판을 다시 읽을까요?' });
+	// 창을 띄운 사이 연결이 끊기면 그 단추는 누를 수 없다. 초점은 저장 상태로 간다.
+	await button(page, '다시 읽기').click();
+	await page.evaluate(() => window.dispatchEvent(new Event('offline')));
+	await dialog.getByRole('button', { name: '취소' }).click();
+	await expect(status(page)).toBeFocused();
+	const again = page.waitForResponse((r) => new URL(r.url()).pathname === api && r.request().method() === 'GET', wait);
+	await page.evaluate(() => window.dispatchEvent(new Event('online')));
+	await again;
+	await expect(page.locator('[data-save-banner]')).toContainText('내 편집을 보존했습니다.', wait);
+
 	await button(page, '다시 읽기').click();
 	await dialog.getByRole('button', { name: '취소' }).click();
 	await expect(button(page, '다시 읽기')).toBeFocused();
@@ -169,13 +186,93 @@ test('덮어쓰기 도중 다시 바뀌면 또 412로 막고 재선택한 최신
 	const second = { ...site.original, title: '다른 탭의 두 번째 편집' };
 	await conflict(page, other, site.original, mine, first, () => rename(page, mine.title));
 	await site.check(first, 'setDeck');
-	await conflict(page, other, first, mine, second, () => button(page, '덮어쓰기').click());
+	await conflict(page, other, first, mine, second, () => overwrite(page));
 	await site.check(second, 'setDeck', 'setDeck');
-	await write(page, second, () => button(page, '덮어쓰기').click());
+	await write(page, second, () => overwrite(page));
 	await site.check(mine, 'setDeck', 'setDeck', 'setDeck');
 	await expect(other.getByRole('textbox', { name: '덱 제목' })).toHaveValue(mine.title, wait);
 	await saved(other);
 	await expect(button(other, '되돌리기')).toBeDisabled();
+});
+
+/** 제목 장면 구간의 제목을 고친 덱이다. */
+function retitled(deck: DeckJson, id: string, title: string): DeckJson {
+	return { ...deck, segments: deck.segments.map((row) => (row.id === id ? { ...row, props: { ...row.props, title } } : row)) };
+}
+
+/** 오른쪽 내용 칸에서 구간 제목을 고쳐 저장까지 기다린다. */
+async function segmentTitle(page: Page, before: DeckJson, id: string, title: string) {
+	await page.locator('[data-segment-id="' + id + '"]').click();
+	const field = page.getByRole('textbox', { name: '제목', exact: true });
+	await field.fill(title);
+	await write(page, before, () => field.press('Enter'));
+}
+
+test('연결이 끊긴 사이 저장한 것은 덮어쓰기 전에 이름으로 보이고, 확인한 때에만 한 번 저장한다', async ({ site, page, context, browser }) => {
+	const away = await browser.newContext();
+	try {
+		const other = await away.newPage();
+		await titles(page, site);
+		await open(other, site);
+		const mine = { ...site.original, title: '나의 무늬' };
+		await context.setOffline(true);
+		await rename(page, mine.title);
+		const first = retitled(site.original, 'local-rule', '다른 탭의 규칙');
+		await segmentTitle(other, site.original, 'local-rule', '다른 탭의 규칙');
+		const puts: Route[] = [];
+		await context.setOffline(false);
+		await expect(page.locator('[data-save-banner]')).toContainText('바깥에서 바뀜', wait);
+		await page.route(match, (route) => {
+			if (route.request().method() === 'PUT') puts.push(route);
+			return route.continue();
+		});
+
+		await button(page, '덮어쓰기').click();
+		const dialog = overwriting(page);
+		await expect(dialog).toContainText('다른 곳에서 저장한 아래 내용이 사라집니다.');
+		await expect(dialog.getByRole('listitem')).toHaveText(['「다른 탭의 규칙」 고침']);
+		await expect(dialog).not.toContainText('덱 설정');
+		expect((await axe(page)).filter(({ impact }) => impact === 'serious' || impact === 'critical')).toEqual([]);
+		// 창을 띄운 사이 다시 바뀌면 옛 목록으로는 덮어쓰지 않는다.
+		const second = { ...first, title: '다른 탭의 제목' };
+		await other.getByRole('radio', { name: '덱 설정' }).click();
+		await write(other, first, () => rename(other, second.title));
+		await expect(dialog).toContainText('판이 바뀌었습니다. 취소하고 다시 확인해 주세요.', wait);
+		await expect(dialog.getByRole('button', { name: '덮어쓰기' })).toBeDisabled();
+		// 새 판을 다 읽으면 배너의 단추가 새로 생긴다. 창을 닫으면 그 단추로 돌아간다.
+		await expect(page.locator('[data-save-banner]')).toContainText('바깥에서 바뀜', wait);
+		await dialog.getByRole('button', { name: '취소' }).click();
+		await expect(button(page, '덮어쓰기')).toBeFocused();
+
+		await button(page, '덮어쓰기').click();
+		await expect(dialog.getByRole('listitem')).toHaveText(['「다른 탭의 규칙」 고침']);
+		await expect(dialog).toContainText('덱 설정: 덱 제목');
+		expect(puts).toHaveLength(0);
+		await write(page, second, () => dialog.getByRole('button', { name: '덮어쓰기' }).click());
+		await expect(status(page)).toBeFocused();
+		expect(puts).toHaveLength(1);
+		await site.check(mine, 'setProps', 'setDeck', 'setDeck');
+	} finally {
+		await away.close();
+	}
+});
+
+test('바깥에서 덱의 내용이 그대로면 덮어쓰기 창은 내 편집을 저장한다고 적는다', async ({ site, page, context }) => {
+	await titles(page, site);
+	const mine = { ...site.original, title: '나의 무늬' };
+	await context.setOffline(true);
+	await rename(page, mine.title);
+	// 내용은 같고 들여쓰기만 다른 판을 허브 밖에서 커밋한다.
+	await writeFile(join(site.root, 'decks/demo/deck.json'), JSON.stringify(site.original) + '\n');
+	await gitIn(site.root)('commit', '-qam', '들여쓰기');
+	await context.setOffline(false);
+	await expect(page.locator('[data-save-banner]')).toContainText('바깥에서 바뀜', wait);
+	await button(page, '덮어쓰기').click();
+	await expect(overwriting(page)).toContainText('바깥에서 덱의 내용은 바뀌지 않았습니다. 내 편집을 저장합니다.');
+	await expect(overwriting(page).getByRole('listitem')).toHaveCount(0);
+	await overwriting(page).getByRole('button', { name: '덮어쓰기' }).click();
+	await saved(page);
+	expect(await readFile(join(site.root, 'decks/demo/deck.json'), 'utf8')).toBe(source(mine));
 });
 
 test('외부 파일 때문에 409로 멈추면 초안과 실패 알림을 남기고 파일을 치우면 누르지 않아도 한 번만 저장한다', async ({ site, page }) => {

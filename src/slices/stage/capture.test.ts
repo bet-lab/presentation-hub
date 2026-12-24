@@ -543,11 +543,11 @@ describe('캡처 창구: 같은 자리로 다시 가기', () => {
 });
 
 describe('캡처 창구를 창에 둔다', () => {
-	it('창의 __deck 에 stops·seek·ready 를 둔다', async () => {
+	it('창의 __deck 에 stops·seek·ready·missing 을 둔다', async () => {
 		const h = start();
 		const win: Record<string, unknown> = {};
 		installDeckWindow(win, h.deck);
 		expect(win.__deck).toBe(h.deck);
-		expect(Object.keys(h.deck).sort()).toEqual(['ready', 'seek', 'stops']);
+		expect(Object.keys(h.deck).sort()).toEqual(['missing', 'ready', 'seek', 'stops']);
 	});
 });
