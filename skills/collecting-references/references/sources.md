@@ -20,7 +20,7 @@ A deck has 1 to 256 pages. The original and the extracted JSON are limited to 64
 
 Compare the page images with the measurement lines and check margins, titles, columns and charts. In the deck's color, type, layout and chart summaries, `source` tells PDF information (`pdf`), image analysis (`image`) and values a person set (`manual`) apart. `spread` is the difference between the largest and smallest value for numbers. For categories it is the share of pages that differ from the representative value.
 
-A page that is only a picture gets estimated colors, margins and areas. Its text is not recognized. Never read a missing measurement as 0. Vector margins and areas are measured before the page height is rounded. A PNG is read in whole pixels down to its last row. A background that covers the whole page is left out of margins and ordinary fills.
+A page that is only a picture gets estimated colors, margins and areas. Its text is not recognized. Never read a missing measurement as 0. Vector margins and areas are measured before the page height is rounded. A PNG is read in whole pixels down to its last row. A background that covers the whole page is left out of margins and ordinary fills. When several shapes cover the page, the background color is the one painted last, blended with the color beneath it if it is translucent.
 
 ## Measure a deck again
 

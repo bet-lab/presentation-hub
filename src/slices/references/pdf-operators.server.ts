@@ -12,6 +12,15 @@ function rgb(value: string) {
 	return value.toLowerCase();
 }
 
+/** 아래 색 위에 불투명도를 적용해 칠한 색. */
+function painted(below: string, color: string, alpha: number): string {
+	const mixed = [1, 3, 5].map((at) => {
+		const [under, over] = [below, color].map((hex) => parseInt(hex.slice(at, at + 2), 16));
+		return Math.round(under + (over - under) * Math.min(1, alpha)).toString(16).padStart(2, '0');
+	});
+	return '#' + mixed.join('');
+}
+
 type Visibility = Awaited<ReturnType<PDFDocumentProxy['getOptionalContentConfig']>>;
 
 export async function operators(page: PDFPageProxy, viewport: PageViewport, visible: Visibility): Promise<PdfPage> {
@@ -29,7 +38,7 @@ export async function operators(page: PDFPageProxy, viewport: PageViewport, visi
 	};
 	const stack: (typeof state)[] = [];
 	const marked: boolean[] = [];
-	let clipping = false, largest = 0, textLength = 0;
+	let clipping = false, textLength = 0;
 	const save = () => {
 		if (stack.length >= 256) throw new Error('PDF의 변환 중첩이 너무 깊습니다.');
 		stack.push({ ...state, text: { ...state.text } });
@@ -109,10 +118,8 @@ export async function operators(page: PDFPageProxy, viewport: PageViewport, visi
 							const part = region(path, clip);
 							if (part) {
 								result.fills.push({ ...part, color: fill });
-								if (part.area > largest && coversPage(viewport, part.area)) {
-									largest = part.area;
-									result.background = fill;
-								}
+								// 쪽 전체를 덮는 면은 넓이가 모두 같다. 나중에 칠한 면이 위에 놓이고, 맨 아래는 흰 종이다.
+								if (coversPage(viewport, part.area)) result.background = painted(result.background ?? '#ffffff', fill, state.fillAlpha);
 								limit();
 							}
 						}

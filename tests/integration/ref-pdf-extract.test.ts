@@ -155,6 +155,28 @@ it('같은 줄의 색과 기준점 이동을 구별하고 보이지 않는 글·
 	expect(page.fills).toEqual([{ color: '#00ff00', area: 45000, box: { x: 100, y: 370, width: 300, height: 150 } }]);
 });
 
+it('쪽 전체를 덮는 면이 여럿이면 맨 위에 칠해진 색을 바탕으로 적는다', async () => {
+	const doc = await PDFDocument.create();
+	const cover = (page: ReturnType<typeof doc.addPage>, [r, g, b]: [number, number, number], opacity = 1) =>
+		page.drawRectangle({ x: 0, y: 0, width: 640, height: 360, color: rgb(r / 255, g / 255, b / 255), opacity });
+	const white: [number, number, number] = [255, 255, 255];
+	const dark = doc.addPage([640, 360]);
+	for (const color of [white, [17, 24, 39], white, [2, 6, 23], [2, 6, 23]] as const) cover(dark, [...color]);
+	dark.drawRectangle({ x: 80, y: 80, width: 200, height: 100, color: rgb(1, 1, 1) });
+	const light = doc.addPage([640, 360]);
+	cover(light, [2, 6, 23]);
+	cover(light, white);
+	// 검은 면을 20%로 덮으면 흰 바탕은 #cccccc가 된다. 아래에 칠한 면이 없으면 흰 종이 위에 놓인다.
+	const veiled = doc.addPage([640, 360]);
+	cover(veiled, white);
+	cover(veiled, [0, 0, 0], 0.2);
+	cover(doc.addPage([640, 360]), [0, 0, 0], 0.2);
+	const { extraction: { pages }, pngs } = await extractPdf(await doc.save());
+	expect(pages.map(({ background }) => background)).toEqual(['#020617', '#ffffff', '#cccccc', '#cccccc']);
+	expect(pngs.map((png) => pixel(read(png), 0, 0))).toEqual(['020617ff', 'ffffffff', 'ccccccff', 'ccccccff']);
+	expect(pages[0].fills).toHaveLength(6);
+});
+
 it('PDF가 아니거나 잘린 파일, 크기·쪽 수를 초과하는 자료는 일부 결과도 돌려주지 않는다', async () => {
 	await expect(extractPdf(new Uint8Array())).rejects.toThrow('PDF');
 	await expect(extractPdf(Buffer.from('%PDF-1.7\nwrong\n%%EOF'))).rejects.toThrow();
