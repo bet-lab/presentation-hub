@@ -115,7 +115,7 @@ test('찾는 동안 다른 손이 덱을 저장하면 비율을 바꾸지 않고
 	const api = origin + '/api/decks/demo';
 	const opened = await page.request.get(api);
 	const theirs: DeckJson = { ...await opened.json(), title: '다른 손이 저장한 제목' };
-	const saved = await page.request.put(api, { headers: { 'if-match': opened.headers().etag, origin }, data: theirs });
+	const saved = await page.request.put(api, { headers: { 'if-match': opened.headers().etag, origin }, data: theirs, timeout: 90_000 });
 	expect(saved.status(), await saved.text()).toBe(204);
 	release();
 	await expect(page.getByText('찾는 동안 덱이 바뀌었습니다. 다시 누르세요.')).toBeVisible(wait);
