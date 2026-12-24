@@ -112,7 +112,7 @@ A successful continuation fades away the intervening slide to reveal the earlier
 
 ## Override type and layout
 
-These keys change how one deck or one segment looks while the scene and the theme stay as they are. Presentation, presenter view, capture, PDF, offline files and thumbnails all draw them. No editor screen writes them yet, so edit the file. The editor keeps them when you change something else. Older hubs reject a deck that contains them. Leave a key out when it changes nothing.
+These keys change how one deck or one segment looks while the scene and the theme stay as they are. Presentation, presenter view, capture, PDF, offline files and thumbnails all draw them. Changing the deck canvas in the editor writes the segment `canvas` for you. No editor screen writes the other values yet, so edit the file. The editor keeps them when you change something else. Older hubs reject a deck that contains them. Leave a key out when it changes nothing.
 
 ```jsonc
 {
@@ -136,8 +136,12 @@ These keys change how one deck or one segment looks while the scene and the them
 
 Point at an element in one of two ways.
 
-- **By prop.** `at` is a JSON pointer inside the segment's `props`, such as `/title` or `/points/1`. The hub finds the element that shows that text. A list or an object covers all text inside it. For a list item also write `text`, the first 80 characters it shows, and the value follows the item when the list is reordered. **When you edit the wording of a list item, update `text` in the same change.** Omit `tag` and `of`.
+- **By prop.** `at` is a JSON pointer inside the segment's `props`, such as `/title` or `/points/1`. The hub finds the element that shows that text. A list or an object covers all text inside it. For a list item also write `text`, the first 80 characters it shows, and the value follows the item when the list is reordered. Omit `tag` and `of`.
 - **By position.** `at` is the order of children from the scene root, counting from 1, such as `1/2/1`. Write `tag`, the number `of` siblings with that tag under the same parent, and `text` if the element shows any. With `text` but without `of`, the hub searches by text alone. Use this for elements with no prop, such as a column wrapper or a label the scene writes itself.
+
+In the editor, values follow their element. Reordering, adding or deleting a list item renumbers `at` and drops the values of a deleted item, and rewording updates `text`. Swapping the scene keeps values written by prop and drops values written by position. A file edit has no such help. **In the same change, update `at` when you reorder list items, update `text` when you reword one, and delete the entry when you delete the item.** Keep `at` with `text` unique afterwards. After you replace a segment's `scene` in the file, delete its entries written by position.
+
+To change the deck canvas in the file, handle every segment too. Write the old canvas as `canvas` on segments that have none, and remove `canvas` from segments whose shape now matches the deck.
 
 The hub leaves a value out rather than guess. That happens when the same text appears in several places, or when the tag, count or text no longer matches. List what was left out at a stop with `window.__deck.missing()` in the [capture document](exports.md#preview-a-theme-or-capture-an-exact-frame). Give segments that share a `part` the same `canvas` and `adjust`. A `morph` or `continue` between segments drawn at different shapes becomes a crossfade.
 
