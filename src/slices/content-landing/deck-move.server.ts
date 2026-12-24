@@ -24,14 +24,19 @@ export async function moveSegments(
 	] as const;
 
 	return access.write(name, async ({ tx, head }) => {
-		const changed = [];
-		for (const { side, path, tag } of sides) {
-			const { bytes } = await tx.read(path, head);
-			if (!bytes || fileTag(bytes) !== tag) changed.push(side);
-		}
-		if (changed.length) return Response.json({ changed, message: '그 사이 덱이 바뀌어 옮기지 않았습니다.' }, {
-			status: 412, headers: responseHeaders()
-		});
+		/** 화면이 읽은 판과 다른 덱을 답한다. 커밋을 주지 않으면 지금 HEAD에서 읽는다. */
+		const changedIn = async (commit?: string) => {
+			const changed = [];
+			for (const { side, path, tag } of sides) {
+				const { bytes } = await tx.read(path, commit);
+				if (!bytes || fileTag(bytes) !== tag) changed.push(side);
+			}
+			return changed.length ? Response.json({ changed, message: '그 사이 덱이 바뀌어 옮기지 않았습니다.' }, {
+				status: 412, headers: responseHeaders()
+			}) : null;
+		};
+		const old = await changedIn(head);
+		if (old) return old;
 
 		const changes: (FileChange & { bytes: Uint8Array })[] = [];
 		const issues = [];
@@ -51,6 +56,9 @@ export async function moveSegments(
 			expected: head, changes, validate: access.validate,
 			message: '덱 ' + id + ' 구간 ' + count + '개 이동' + (undo ? ' 되돌리기' : '') + ' (받은 덱 ' + to.id + ')'
 		});
+		// 후보를 검사하는 동안 허브 밖에서 커밋했다. 지금 HEAD를 읽지 못하면 여느 저장처럼 답한다.
+		const late = report.problem === 'conflict' && report.head === head ? await changedIn().catch(() => null) : null;
+		if (late) return late;
 		const failed = saveProblem(access, head, report, name, '내용 검사를 통과하지 못해 구간을 옮기지 않았습니다.');
 		if (failed) return failed;
 		if (name !== undefined) ports.workspaceSaved(name);

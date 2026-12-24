@@ -226,6 +226,33 @@ describe('이동의 거절', { timeout: 120_000 }, () => {
 	});
 });
 
+describe('검사하는 동안 허브 밖에서 커밋한 이동', { timeout: 60_000 }, () => {
+	it.each([
+		['받는 덱', [other], ['to']], ['원본', [path], ['from']], ['두 덱', [path, other], ['from', 'to']]
+	])('%s이 바뀌었으면 어느 덱인지 답하고 그 커밋을 그대로 둔다', async (_, files, changed) => {
+		const repo = await stocked();
+		const { send, checks } = await open(repo);
+		checks.run = async () => {
+			for (const file of files) await writeFile(join(repo.root, file), format({ ...(file === path ? before.from : before.to), title: '밖' }));
+			await repo.git('commit', '-qam', '밖에서 고친 덱');
+			return true;
+		};
+		expect(await send(body(after))).toEqual([412, { changed, message: '그 사이 덱이 바뀌어 옮기지 않았습니다.' }]);
+		expect((await repo.git('log', '-1', '--format=%s')).trim()).toBe('밖에서 고친 덱');
+		expect((await state(repo.root)).status).toBe('');
+	});
+
+	it('다른 파일만 바뀌었으면 어느 덱도 적지 않는다', async () => {
+		const repo = await stocked();
+		const { send, checks } = await open(repo);
+		checks.run = async () => {
+			await repo.git('commit', '-q', '--allow-empty', '-m', '다른 커밋');
+			return true;
+		};
+		expect(await send(body(after))).toEqual([412, { message: '내용이 바뀌었습니다. 최신 내용을 다시 확인해 주세요.' }]);
+	});
+});
+
 describe('실험의 이동', { timeout: 60_000 }, () => {
 	it('옮긴 요청 하나에 저장을 한 번만 알리고, 거절하면 알리지 않는다', async () => {
 		const repo = await stocked();
