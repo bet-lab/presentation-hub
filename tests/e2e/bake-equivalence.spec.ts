@@ -100,7 +100,10 @@ test('200px 글자가 든 덱도 다시 그린 세 문서의 RGBA 가 같다', a
 	info.setTimeout(100_000);
 	const request = input(baseURL, 'demo', info.outputPath('evidence'));
 	// position:fixed 로 얹으면 GPU 래스터로도 화면이 같아 시험이 되지 않는다
-	const large = '<div style="position:absolute;left:80px;top:200px;z-index:99999;font:700 200px/300px sans-serif;color:#007872">60% 가나</div>';
+	const large = '<div style="position:absolute;left:80px;top:60px;z-index:99999;font:700 200px/300px sans-serif;color:#007872">60% 가나</div>' +
+		// 2D 캔버스는 문서의 래스터와 따로 GPU 로 그려진다
+		'<canvas id="large-text" width="1280" height="300" style="position:absolute;left:0;top:380px;z-index:99999"></canvas>' +
+		`<script>{const c=document.getElementById('large-text').getContext('2d');c.fillStyle='#007872';c.font='700 200px sans-serif';c.fillText('60% 가나',80,220)}</script>`;
 	const htmlPath = join(work.dir, '큰 글자.html');
 	await writeFile(htmlPath, await readFile(request.htmlPath, 'utf8') + large);
 	const zipPath = join(work.dir, '큰 글자.zip');

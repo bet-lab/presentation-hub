@@ -8,10 +8,14 @@ export type WithPage = <T>(canvas: Canvas, run: (page: Page) => Promise<T>) => P
  * 촬영용 Chrome 의 실행 옵션. 장면 검사·썸네일·PDF 를 찍는 브라우저와 굽기 검증기가 함께 쓴다. 같은 문서를 다시 그려도 화소가 같게 한다.
  * - `--disable-gpu-rasterization`: macOS 의 Chrome 은 약 162px 보다 큰 글자를 GPU 로 그려 그릴 때마다 가장자리가 한 단계씩 다르다.
  *   문서의 래스터만 CPU 로 돌리고 WebGL 과 합성은 그대로 둔다.
+ * - `--disable-accelerated-2d-canvas`: 2D 캔버스는 위 옵션과 따로 GPU 로 그려져, 캔버스에 쓴 큰 글자에도 같은 차이가 난다. 이것도 CPU 로 돌린다.
  * - `--disable-partial-raster`: CPU 래스터는 바뀐 사각형만 다시 그려 앞 그림에 이어 붙인다. 그러면 둥근 모서리처럼 반쯤 칠한 화소가
  *   처음부터 그린 그림과 다를 수 있어, 바뀐 타일을 통째로 다시 그리게 한다.
  */
-export const CAPTURE_CHROME: LaunchOptions = { channel: 'chrome', args: ['--disable-gpu-rasterization', '--disable-partial-raster'] };
+export const CAPTURE_CHROME: LaunchOptions = {
+	channel: 'chrome',
+	args: ['--disable-gpu-rasterization', '--disable-accelerated-2d-canvas', '--disable-partial-raster']
+};
 
 export function createCaptureBrowser(engine: 'chromium' | 'webkit') {
 	let opening: Promise<Browser> | undefined;
