@@ -72,6 +72,15 @@ describe('저장한 커밋으로 작성 명령 실행', { timeout: 120_000 }, ()
 		});
 		expect(await run(latest, { action: 'scenes' })).toMatchObject({ state: 'rejected', commit: latest, code: 'build-failed' });
 		expect(await run(saved, { action: 'check' })).toMatchObject({ state: 'checked', commit: saved, errors: [expect.stringContaining('broken')] });
+		await put('themes/broken/theme.css', themeCss('broken'));
+		await put(file, (await readFile(join(sample, 'scene.ts'), 'utf8')).replace("'sample-card'", "'title--compact', variantOf: 'title'"));
+		const wrong = (title: unknown) => ({ id: `s${String(title)}`, scene: 'title', sceneVersion: 1, seed: 1, props: { title }, beats: [] });
+		await putDeck(root, 'book', deckJson({ id: 'book', title: '제목', segments: ['하나', 2, 3, 4, 5, 6, 7].map(wrong) }));
+		const checked = await run(await commit(), { action: 'check' });
+		const lines = checked.state === 'checked' ? checked.errors : [];
+		expect(lines).toHaveLength(6);
+		expect(lines[0]).toBe('덱 book · 2번 구간 · /props/title · 이 칸의 값은 글(문자열)이어야 한다');
+		expect(lines[5]).toBe('덱 book · 외 1건은 hub deck check book로 보세요.');
 		expect(await readdir(join(root, 'themes/ink'))).toEqual(['theme.css']);
 	});
 

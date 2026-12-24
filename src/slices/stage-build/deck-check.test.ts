@@ -1,0 +1,99 @@
+import { describe, expect, it } from 'vitest';
+import { deckCheckJson, deckCheckText, deckIssueLines, type DeckFindingJson } from './deck-check.wire.ts';
+
+const SEGMENTS = [
+	{ id: 'cover', title: '표지', scene: 'title' },
+	{ id: 'points', title: '규칙은 두 줄이다', scene: 'two-column' }
+];
+const finding = (over: Partial<DeckFindingJson>): DeckFindingJson => ({
+	level: 'warning', rule: 'overflow', message: '글이 넘친다', segment: 1, stop: null, path: null, ...over
+});
+const report = (findings: DeckFindingJson[], over: object = {}) =>
+	deckCheckJson({ deck: 'talk', segments: SEGMENTS, stops: 4, drawn: 4, findings, ...over });
+
+describe('덱 검사의 보고', () => {
+	it('구간이 있는 문제에는 번호와 이름, 칸과 멈춤점을 적고 덱 전체의 문제에는 구간을 적지 않는다', () => {
+		const made = report([
+			finding({ stop: 1 }),
+			finding({ level: 'error', rule: 'prop-field', message: '글이어야 한다', path: '/props/points/1' }),
+			finding({ level: 'error', rule: 'theme-missing', message: '테마가 없습니다', segment: null, path: '/theme' })
+		]);
+		expect(deckCheckText(made)).toEqual([
+			'덱 talk · 구간 2개 · 멈춤점 4개',
+			'오류 · 덱 전체 · /theme · 테마가 없습니다',
+			'오류 · 2번 「규칙은 두 줄이다」 · /props/points/1 · 글이어야 한다',
+			'경고 · 2번 「규칙은 두 줄이다」 · 멈춤점 2 · 글이 넘친다',
+			'오류 2개 · 경고 1개'
+		]);
+		expect(made.issues[1]).toEqual({
+			level: 'error', rule: 'prop-field', message: '글이어야 한다', path: '/props/points/1', stop: null,
+			segment: { number: 2, id: 'points', title: '규칙은 두 줄이다', scene: 'two-column' }
+		});
+		expect(made.issues[0]?.segment).toBeNull();
+		expect(made.issues[2]?.stop).toBe(2);
+	});
+
+	it('같은 구간의 여러 멈춤점에서 나온 같은 문제는 첫 멈춤점에 한 번만 적는다', () => {
+		const made = report([
+			finding({ stop: 0 }), finding({ stop: 1 }), finding({ stop: 2 }),
+			finding({ stop: 1, message: '다른 글이 넘친다' }),
+			finding({ stop: 1, segment: 0 })
+		]);
+		expect(made.issues.map(({ segment, stop, message }) => [segment?.number, stop, message])).toEqual([
+			[1, 2, '글이 넘친다'],
+			[2, 1, '글이 넘친다 · 외 멈춤점 2개'],
+			[2, 2, '다른 글이 넘친다']
+		]);
+	});
+
+	it('잰 자리만 다른 문제는 key로 묶고, 한 멈춤점에 둘이면 둘 다 남긴다', () => {
+		const made = report([
+			finding({ stop: 0, message: 'p 가 나간다(왼쪽 1)', key: 'p' }), finding({ stop: 0, message: 'p 가 나간다(왼쪽 9)', key: 'p' }),
+			finding({ stop: 1, message: 'p 가 나간다(왼쪽 2)', key: 'p' }), finding({ stop: 1, message: 'p 가 나간다(왼쪽 8)', key: 'p' })
+		]);
+		expect(made.issues.map(({ message }) => message)).toEqual([
+			'p 가 나간다(왼쪽 1) · 외 멈춤점 1개', 'p 가 나간다(왼쪽 9) · 외 멈춤점 1개'
+		]);
+	});
+
+	it('이름과 까닭의 줄바꿈과 제어 문자는 한 줄에 빈칸으로 찍고 JSON에는 그대로 둔다', () => {
+		const title = '첫 줄\n둘째\u001b[31m 줄';
+		const made = report([finding({ message: '까닭\r\n하나', segment: 0 })], { segments: [{ id: 'cover', title, scene: 'title' }] });
+		expect(deckCheckText(made)[1]).toBe('경고 · 1번 「첫 줄 둘째 [31m 줄」 · 까닭  하나');
+		expect(made.issues[0]?.segment?.title).toBe(title);
+	});
+
+	it('긴 이름은 줄에서만 자르고, 이름이 없는 구간은 번호만 적는다', () => {
+		const long = '가'.repeat(60);
+		const made = report([finding({ segment: 0 }), finding({ segment: 1 })], {
+			segments: [{ id: 'a', title: long, scene: 'title' }, { id: '', title: '', scene: '' }]
+		});
+		expect(deckCheckText(made).slice(1, 3)).toEqual([`경고 · 1번 「${'가'.repeat(40)}…」 · 글이 넘친다`, '경고 · 2번 구간 · 글이 넘친다']);
+		expect(made.issues[0]?.segment?.title).toBe(long);
+	});
+
+	it('그려 보지 않은 멈춤점이 있으면 첫 줄에 그려 본 수를 적는다', () => {
+		expect(deckCheckText(report([], { drawn: 0 }))).toEqual(['덱 talk · 구간 2개 · 멈춤점 4개 · 그려 본 멈춤점 0개', '오류 0개 · 경고 0개']);
+	});
+});
+
+describe('읽지 못한 덱의 줄', () => {
+	const wrong = (n: number) => ({ rule: 'prop-field', path: `/segments/2/props/points/${n}`, message: '글이어야 한다' });
+
+	it('구간 번호는 경로에서 읽어 1부터 세고, 덱 전체의 문제는 구간을 적지 않는다', () => {
+		expect(deckIssueLines('talk', [
+			wrong(1), { rule: 'deck-shape', path: '', message: 'JSON 으로\n읽을 수 없다' }, { rule: 'deck-shape', path: '/theme', message: '글이어야 한다' }
+		])).toEqual([
+			'덱 talk · 3번 구간 · /props/points/1 · 글이어야 한다',
+			'덱 talk · JSON 으로 읽을 수 없다',
+			'덱 talk · /theme · 글이어야 한다'
+		]);
+	});
+
+	it('덱마다 다섯 줄까지 적고 나머지는 덱 검사로 보낸다', () => {
+		const lines = deckIssueLines('talk', Array.from({ length: 8 }, (_, n) => wrong(n)));
+		expect(lines).toHaveLength(6);
+		expect(lines.at(-1)).toBe('덱 talk · 외 3건은 hub deck check talk로 보세요.');
+		expect(deckIssueLines('talk', Array.from({ length: 5 }, (_, n) => wrong(n)))).toHaveLength(5);
+	});
+});
