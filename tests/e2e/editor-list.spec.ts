@@ -632,7 +632,7 @@ test('메뉴를 연 사이 대상이 바깥에서 지워지면 메뉴를 닫고,
 	await heading(page, 'r').click({ button: 'right' });
 	await expect(menu(page)).toBeVisible();
 	await write({ ...outline, title: '바뀐 차례', segments: [p, r, s, t, u] });
-	await expect(page.getByTitle('바뀐 차례', { exact: true })).toHaveCount(1);
+	await expect(page.locator('[data-deck-editor] h2[title="바뀐 차례"]')).toBeVisible();
 	await expect(menu(page)).toBeVisible();
 });
 
