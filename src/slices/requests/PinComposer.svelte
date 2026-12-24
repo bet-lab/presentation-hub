@@ -27,7 +27,7 @@
 		flush(): Promise<void>;
 		dirty(value: boolean): void;
 		children: Snippet<[{
-			active: boolean; expanded: boolean; side: Snippet; tools: Snippet; overlay: Snippet<[HTMLIFrameElement | null]>;
+			active: boolean; expanded: boolean; regions: number; side: Snippet; tools: Snippet; overlay: Snippet<[HTMLIFrameElement | null]>;
 		}]>;
 	} = $props();
 
@@ -54,6 +54,8 @@
 
 	const id = $derived(address.get('request'));
 	const rows = $derived(listing?.requests.filter((row) => row.workspace === workspace && row.deck === deck) ?? []);
+	const regions = $derived(rows.filter(({ request }) => request && request.status !== 'done' &&
+		'segment' in request.target && request.target.region).length);
 	const row = $derived(id === null ? undefined : rows.find((item) => item.id === id));
 	const saved = $derived(row?.request);
 	const issue = $derived(row?.issues[0]?.message ?? (saved ? pinIssue(view, saved.target) : null));
@@ -350,7 +352,7 @@
 	{/if}
 {/snippet}
 
-{@render children({ tools, side, overlay, active, expanded: writing || (!active && id !== null) })}
+{@render children({ tools, side, overlay, active, regions, expanded: writing || (!active && id !== null) })}
 
 <Dialog.Root bind:open={dialog}>
 	<Dialog.Content showCloseButton={false} onCloseAutoFocus={(event) => {

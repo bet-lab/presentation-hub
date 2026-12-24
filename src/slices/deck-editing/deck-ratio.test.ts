@@ -45,7 +45,7 @@ function open({ canvas = wide, segments = [row('a'), row('b'), row('c')], region
 	});
 	const publish = vi.fn();
 	const tell = vi.fn();
-	const saved = vi.fn(async (_: AbortSignal) => saves);
+	const saved = vi.fn(async () => saves);
 	const ratio = createDeckRatio({ current: view, commit, saved, regions: () => regions, publish, tell, find });
 	return {
 		ratio, commit, publish, tell, find, saved, found: (ids: string[], complete = true) => { resolve({ complete, ids }); },
