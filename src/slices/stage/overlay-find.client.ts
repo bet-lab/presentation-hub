@@ -21,7 +21,7 @@ export type Seen = {
 /** 장면 자리 안의 요소. 문서 차례다 */
 export type ScreenReading = { readonly children: readonly Seen[]; readonly all: readonly Seen[] };
 
-type Pointer = readonly string[];
+export type Pointer = readonly string[];
 
 const SILENT = new Set(['style', 'script', 'template']);
 
@@ -66,13 +66,13 @@ export const hasOwnText = (seen: Seen): boolean => seen.own.trim() !== '';
 // ---------- 내용 ----------
 
 /** 내용의 글이나 수 하나. keys 는 그 글을 견주는 꼴이고, 여러 줄이면 온 글 다음에 줄마다 하나씩 둔다 */
-type Leaf = { readonly path: Pointer; readonly text: string; readonly isNumber: boolean; readonly keys: readonly string[] };
+export type Leaf = { readonly path: Pointer; readonly text: string; readonly isNumber: boolean; readonly keys: readonly string[] };
 
 /** 화면의 글과 내용의 글을 견주는 꼴. 장면은 글을 낱말이나 글자로 쪼개 그리므로 빈칸은 보지 않는다 */
-const keyOf = (text: string): string => text.replace(/\s+/g, '');
+export const keyOf = (text: string): string => text.replace(/\s+/g, '');
 const linesOf = (text: string): string[] => (text.includes('\n') ? [text, ...text.split('\n')] : [text]);
 
-const leavesOf = (value: unknown, path: Pointer = []): Leaf[] => {
+export const leavesOf = (value: unknown, path: Pointer = []): Leaf[] => {
 	if (typeof value === 'string' || typeof value === 'number') {
 		const text = String(value);
 		const keys = [...new Set(linesOf(text).map(keyOf))].filter((key) => key !== '');
@@ -82,7 +82,7 @@ const leavesOf = (value: unknown, path: Pointer = []): Leaf[] => {
 	return Object.entries(value).flatMap(([name, child]) => leavesOf(child, [...path, name]));
 };
 
-const valueAt = (props: SceneProps, path: Pointer): unknown =>
+export const valueAt = (props: SceneProps, path: Pointer): unknown =>
 	path.reduce<unknown>(
 		(value, name) => (typeof value === 'object' && value !== null && Object.hasOwn(value, name) ? Reflect.get(value, name) : undefined),
 		props.entries
@@ -91,11 +91,11 @@ const valueAt = (props: SceneProps, path: Pointer): unknown =>
 const covers = (outer: Pointer, inner: Pointer): boolean => outer.every((name, index) => inner[index] === name);
 const sameOwner = (a: Pointer | null, b: Pointer | null): boolean => (a === null || b === null ? a === b : a.length === b.length && covers(a, b));
 /** 값에 든 글 가운데 하나, 또는 그 글의 한 줄이 적어 둔 글인지 */
-const mentions = (value: unknown, wanted: ElementText): boolean =>
+export const mentions = (value: unknown, wanted: ElementText): boolean =>
 	leavesOf(value).some((leaf) => linesOf(leaf.text).some((line) => ElementText.of(line)?.text === wanted.text));
 
 /** 그 자리에서 가장 안쪽 목록의 번호가 놓인 토막. 목록 안이 아니면 -1 이다 */
-const listStep = (props: SceneProps, path: Pointer): number =>
+export const listStep = (props: SceneProps, path: Pointer): number =>
 	path.findLastIndex((name, index) => /^\d+$/.test(name) && Array.isArray(valueAt(props, path.slice(0, index))));
 
 /** 두 자리가 같은 목록의 같은 칸인지 */
@@ -105,7 +105,7 @@ const sameList = (props: SceneProps, a: Pointer, b: Pointer): boolean => {
 };
 
 /** 적어 둔 자리가 지금 가리키는 칸. 목록의 항목이고 그 번호의 글이 달라졌으면 같은 목록에서 그 글의 하나뿐인 항목이다 */
-function currentPath(props: SceneProps, { path, text }: FieldPlace): Pointer | null {
+export function currentPath(props: SceneProps, { path, text }: FieldPlace): Pointer | null {
 	const here = valueAt(props, path.parts);
 	const step = text === null ? -1 : listStep(props, path.parts);
 	if (text === null || step === -1) return here === undefined ? null : path.parts;
@@ -142,7 +142,7 @@ type Sought =
 	| null;
 
 /** 구간 하나의 찾는 함수. props 는 그 구간이 그리는 내용이고 한 번만 읽는다 */
-export function createFinder(adjust: readonly Adjustment[], props: SceneProps): FindAdjusted {
+export function createFinder(adjust: readonly Pick<Adjustment, 'place'>[], props: SceneProps): FindAdjusted {
 	const leaves = leavesOf(props.entries);
 	const contentKeys = new Set(leaves.flatMap((leaf) => leaf.keys));
 	const texts = new Set(leaves.filter((leaf) => !leaf.isNumber).flatMap((leaf) => leaf.keys));
