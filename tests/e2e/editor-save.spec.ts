@@ -215,11 +215,14 @@ test('연결이 끊긴 동안 첫 저장이 실패해도 뒤의 이동까지 재
 	await titles(page, site);
 	const title = '다시 연결한 무늬';
 	const [first, second, ...rest] = site.original.segments;
-	// 끊기는 순간의 조회가 실패하면 판을 몰라 PUT을 보내지 않는다. 보낸 저장이 실패하는 길을 보려고 그동안의 조회에는 연 덱으로 답한다.
+	// 끊기는 순간의 조회가 실패하면 판을 몰라 PUT을 보내지 않는다. 보낸 저장이 실패하는 길을 보려고 첫 PUT이 나갈 때까지의 조회에만 연 덱으로 답한다.
 	const opened = await page.request.get(site.url + api);
 	expect(opened.headers()).toMatchObject({ etag: tag(site.original), 'x-deck-writable': '1' });
-	const reads = (route: Route) => route.request().method() === 'GET' ? route.fulfill({ response: opened }) : route.fallback();
-	await page.route(match, reads);
+	let sent = false;
+	await page.route(match, (route) => {
+		sent ||= route.request().method() === 'PUT';
+		return sent ? route.fallback() : route.fulfill({ response: opened });
+	});
 	await context.setOffline(true);
 	try {
 		await expect(page.locator('[data-save-banner]')).toContainText('연결 끊김');
@@ -232,7 +235,6 @@ test('연결이 끊긴 동안 첫 저장이 실패해도 뒤의 이동까지 재
 		await expect(rows(page).first()).toHaveAttribute('data-segment-id', second.id);
 		await site.check(site.original);
 	} finally {
-		await page.unroute(match, reads);
 		await context.setOffline(false);
 	}
 	await saved(page);
