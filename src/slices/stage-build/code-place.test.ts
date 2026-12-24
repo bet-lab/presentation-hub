@@ -28,18 +28,20 @@ describe('markCode', () => {
 		''
 	].join('\n');
 
-	it('요소마다 적힌 파일과 줄을 달고 줄은 더하지 않는다. 이미 적은 요소와 글 속의 태그는 그대로 둔다', async () => {
+	it('요소마다 적힌 파일과 줄, 칸을 달고 줄은 더하지 않는다. 이미 적은 요소와 글 속의 태그는 그대로 둔다', async () => {
 		const code = await marked('content/scenes/names/Scene.svelte', scene) ?? '';
 		expect([...code.matchAll(/<(\w+) data-code="([^"]*)"/g)].map(([, tag, place]) => [tag, place])).toEqual([
-			['ul', 'scenes/names/Scene.svelte:5'], ['li', 'scenes/names/Scene.svelte:6'], ['li', 'scenes/names/Scene.svelte:6'],
-			['svg', 'scenes/names/Scene.svelte:9'], ['circle', 'scenes/names/Scene.svelte:9'], ['i', '직접 적은 것']
+			['ul', 'scenes/names/Scene.svelte:5:1'], ['li', 'scenes/names/Scene.svelte:6:30'], ['li', 'scenes/names/Scene.svelte:6:45'],
+			['svg', 'scenes/names/Scene.svelte:9:1'], ['circle', 'scenes/names/Scene.svelte:9:6'], ['i', '직접 적은 것']
 		]);
 		expect(withoutMarks(code)).toBe(withoutMarks(scene));
 		expect(code.split('\n')).toHaveLength(scene.split('\n').length);
+		// 글 앞에 BOM 을 둔 파일도 같은 자리에 단다
+		expect(await marked('content/scenes/names/Scene.svelte', `\uFEFF${scene}`)).toBe(code);
 	});
 
 	it('허브에 든 장면은 hub/ 로 시작하는 이름으로 적고, 허브의 부품과 설치한 패키지에는 달지 않는다', async () => {
-		expect(await marked('hub/src/scenes/title/Scene.svelte', '<h1>제목</h1>')).toBe('<h1 data-code="hub/src/scenes/title/Scene.svelte:1">제목</h1>');
+		expect(await marked('hub/src/scenes/title/Scene.svelte', '<h1>제목</h1>')).toBe('<h1 data-code="hub/src/scenes/title/Scene.svelte:1:1">제목</h1>');
 		expect(await marked('hub/src/slices/stage/Presenter.svelte', '<h1>제목</h1>')).toBeNull();
 		expect(await marked('content/node_modules/kit/Box.svelte', '<h1>제목</h1>')).toBeNull();
 	});

@@ -5,7 +5,7 @@ import { basename, dirname, relative, resolve } from 'node:path';
 import type { Warning } from 'svelte/compiler';
 import type { InlineConfig, Plugin } from 'vite';
 
-/** 요소가 적힌 자리. 값은 `<파일>:<줄>` 이다 */
+/** 요소가 적힌 자리. 값은 `<파일>:<줄>:<칸>` 이다. 한 줄에 적은 요소들은 칸으로 가른다 */
 const CODE = 'data-code';
 /** 자리를 다는 폴더. 허브 화면의 부품과 설치한 패키지는 고칠 장면이 아니다 */
 const SCENES = /^(?:content|hub\/src\/scenes)\/(?!node_modules\/)/;
@@ -59,14 +59,16 @@ export async function markCode(dir: string, marked: Map<string, string>): Promis
 		enforce: 'pre',
 		transform: {
 			filter: { id: /\.svelte$/ },
-			handler(code, id) {
+			handler(source, id) {
 				const file = relative(dir, id).replaceAll('\\', '/');
 				if (!SCENES.test(file)) return null;
+				// 컴파일러는 BOM 을 떼고 자리를 센다
+				const code = source.replace(/^\uFEFF/, '');
 				let text = '', from = 0, line = 1;
 				for (const { name, start } of elements(parse(code, { modern: true }).fragment)) {
 					line += code.slice(from, start).split('\n').length - 1;
 					const at = start + 1 + name.length;
-					text += `${code.slice(from, at)} ${CODE}="${fileName(file)}:${line}"`;
+					text += `${code.slice(from, at)} ${CODE}="${fileName(file)}:${line}:${start - code.lastIndexOf('\n', start - 1)}"`;
 					from = at;
 				}
 				text += code.slice(from);

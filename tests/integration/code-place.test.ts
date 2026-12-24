@@ -61,10 +61,10 @@ it('세대의 청크에는 장면 파일의 줄이 있고 곁에 원문을 뺀 �
 	if (!made.ok) throw new Error(JSON.stringify(made.errors));
 	const js = made.manifest.scenes['sample-card']?.js ?? '';
 	const code = await readFile(join(made.dir, js), 'utf8');
-	for (const line of [4, 5, 6, 7, 8]) expect(code).toContain(`data-code="scenes/sample-card/Scene.svelte:${line}"`);
+	for (const line of [4, 5, 6, 7, 8]) expect(code).toContain(`data-code="scenes/sample-card/Scene.svelte:${line}:`);
 	expect(code).not.toContain('sourceMappingURL');
 	const title = await readFile(join(made.dir, made.manifest.scenes.title?.js ?? ''), 'utf8');
-	expect(title).toMatch(/data-code="hub\/src\/scenes\/title\/Scene\.svelte:\d+"/);
+	expect(title).toMatch(/data-code="hub\/src\/scenes\/title\/Scene\.svelte:\d+:\d+"/);
 	const { sources, sourcesContent } = JSON.parse(await readFile(join(made.dir, `${js}.map`), 'utf8'));
 	expect(sources).toContain('scenes/sample-card/Scene.svelte');
 	expect(sourcesContent ?? []).toEqual([]);

@@ -11,9 +11,9 @@ const OTHERS = /^(?:hub\/(?!src\/scenes\/)|node_modules\/|[^/]*$|\0)/;
 const FRAME = /(https?:\/\/.+?):(\d+):(\d+)\)?$/;
 const DIGITS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 
-/** `<파일>:<줄>` 을 자리로 읽는다. 장면의 파일이 아니면 null 이다 */
+/** `<파일>:<줄>` 을 자리로 읽는다. 뒤에 붙은 칸은 버린다. 장면의 파일이 아니면 null 이다 */
 export function codePlace(text: string): CodePlace | null {
-	const [, file, line] = /^(.+):(\d+)$/.exec(text) ?? [];
+	const [, file, line] = /^(.+?):(\d+)(?::\d+)?$/.exec(text) ?? [];
 	return file && !OTHERS.test(file) ? { file, line: Number(line) } : null;
 }
 

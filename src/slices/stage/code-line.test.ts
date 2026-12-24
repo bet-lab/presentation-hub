@@ -20,7 +20,9 @@ function lines(maps: Record<string, unknown>) {
 
 describe('codePlace', () => {
 	it('내용 리포의 파일과 허브에 든 장면의 파일만 고칠 자리로 읽는다', () => {
-		expect(codePlace('scenes/load/Scene.svelte:12')).toEqual({ file: 'scenes/load/Scene.svelte', line: 12 });
+		for (const text of ['scenes/load/Scene.svelte:12', 'scenes/load/Scene.svelte:12:7']) {
+			expect(codePlace(text), text).toEqual({ file: 'scenes/load/Scene.svelte', line: 12 });
+		}
 		expect(codePlace('hub/src/scenes/title/Scene.svelte:3')).toEqual({ file: 'hub/src/scenes/title/Scene.svelte', line: 3 });
 		for (const other of ['hub/src/slices/stage/fit.client.ts:3', 'node_modules/three/build/three.module.js:9', 'index.js:1', '\0rolldown/runtime.js:1', 'scenes/load/Scene.svelte', '']) {
 			expect(codePlace(other), other).toBeNull();
