@@ -364,7 +364,7 @@ test('서버가 복구 기록 때문에 503을 보내면 항목별 초안을 그
 	await expect(button(judgment(page), '판정 저장')).toBeDisabled();
 	await unlink(journal);
 	await button(judgment(page), '다시 읽기').click();
-	await expect(button(judgment(page), '판정 저장')).toBeEnabled();
+	await expect(button(judgment(page), '판정 저장')).toBeEnabled({ timeout: WAIT });
 	await expect(banner).toHaveCount(0);
 	await expect(memo(page)).toHaveValue('덱의 초안');
 	await tile(page, SITE).click();

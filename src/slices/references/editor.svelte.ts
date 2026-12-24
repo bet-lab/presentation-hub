@@ -13,7 +13,8 @@ export type FilePort<T, P> = {
 	parse(raw: unknown): T | null;
 	prepare?(base: T, draft: P, latest: T): Submission<T, P>;
 	writable(): boolean;
-	saved(): void;
+	/** 목록과 쓰기 권한을 다시 읽는다. 「다시 읽기」는 그 조회가 끝나기를 기다린다. */
+	saved(): Promise<unknown> | void;
 	signal: AbortSignal;
 	/** 응답을 잃었을 때만, 새 판에 전송한 칸이 이미 반영되었는지 검사한다. */
 	confirmed?(actual: T, sent: P): boolean;
@@ -130,8 +131,10 @@ export function createEditor<T, P>(port: FilePort<T, P>) {
 	/** 「다시 읽기」는 파일을 다시 읽는다. 쓰기가 잠겼으면 그것만으로는 풀리지 않으므로 목록과 쓰기 권한부터 읽는다. 초안은 그대로 둔다. */
 	async function reload() {
 		if (saving || verifying) return;
-		if (port.writable()) await refresh();
-		else port.saved();
+		const mine = sequence;
+		if (!port.writable()) await port.saved();
+		// 목록을 읽었으면 이 파일도 새로 읽기 시작했다. 목록을 읽지 못했어도 파일은 읽는다.
+		if (mine === sequence) await refresh();
 	}
 
 	/** 충돌일 때는 사용자가 화면에서 확인한 판과 지금 비교 중인 판이 같아야 한다. */
@@ -164,7 +167,7 @@ export function createEditor<T, P>(port: FilePort<T, P>) {
 		if (signal.aborted) return;
 		verifying = true;
 		await refresh();
-		if (!signal.aborted) port.saved();
+		if (!signal.aborted) void port.saved();
 	}
 
 	return {

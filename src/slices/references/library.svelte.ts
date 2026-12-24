@@ -31,7 +31,7 @@ export function librarySession(api: string, readers: Readers) {
 	function port(path: string) {
 		return {
 			url: api + '/' + path, signal: controller.signal, writable: () => writable(),
-			saved: () => void refresh()
+			saved: refresh
 		};
 	}
 

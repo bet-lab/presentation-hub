@@ -204,7 +204,7 @@ test('응답만 잃은 저장을 다시 확인해 중복 커밋을 막고 전송
 	expect(JSON.parse(await disk(root)).marks.note).toBe('전송 전에 끊긴 초안');
 });
 
-test('204 뒤에 파일을 읽지 못하면 쓰기는 잠그고 다시 읽어서 저장을 확인한다', async ({ page, library }) => {
+test('204 뒤에 파일과 목록을 읽지 못하면 쓰기는 잠그고 한 번 다시 읽어서 저장을 확인한다', async ({ page, library }) => {
 	test.setTimeout(90_000);
 	const { root, git } = library.repo;
 	const hub = await library.start();
@@ -217,12 +217,15 @@ test('204 뒤에 파일을 읽지 못하면 쓰기는 잠그고 다시 읽어서
 		else if (writes && interrupt) return route.abort();
 		return route.continue();
 	});
+	await page.route(hub.url + '/api/themes', (route) => writes && interrupt ? route.abort() : route.continue());
 	await note(page).fill('다시 읽어 확인할 판정');
 	const response = page.waitForResponse((r) => r.url() === hub.url + api && r.request().method() === 'PUT');
 	await save(page).click();
 	expect((await response).status()).toBe(204);
 	const refresh = button(review(page), '다시 읽기');
+	const banner = page.getByRole('alert').filter({ hasText: '테마 목록을 읽지 못했습니다.' });
 	await expect(refresh).toBeEnabled();
+	await expect(banner).toHaveCount(1, { timeout: WAIT });
 	await expect(save(page)).toBeDisabled();
 	await expect(note(page)).not.toBeEditable();
 	await expect(note(page)).toHaveValue('다시 읽어 확인할 판정');
@@ -232,6 +235,7 @@ test('204 뒤에 파일을 읽지 못하면 쓰기는 잠그고 다시 읽어서
 	interrupt = false;
 	await refresh.click();
 	await expect(review(page)).toContainText('저장됨', { timeout: WAIT });
+	await expect(banner).toHaveCount(0);
 	await expect(note(page)).toBeEditable();
 	await expect(note(page)).toHaveValue('다시 읽어 확인할 판정');
 	await expect(save(page)).toBeDisabled();

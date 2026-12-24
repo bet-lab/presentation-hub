@@ -15,7 +15,7 @@ type FileEditor = {
 
 export type OpenEditor = (port: {
 	url: string; signal: AbortSignal; parse: (raw: unknown) => ThemeMeta | null;
-	writable: () => boolean; saved: () => void; confirmed: (actual: ThemeMeta, sent: ThemePatch) => boolean;
+	writable: () => boolean; saved: () => Promise<unknown>; confirmed: (actual: ThemeMeta, sent: ThemePatch) => boolean;
 }) => FileEditor;
 
 /** 파일 편집기는 한 번 보낸 변경을, 테마는 까닭까지 포함한 사용자의 원래 선택을 기억한다. */
@@ -109,7 +109,7 @@ export function comparisonSession(api: string, openEditor: OpenEditor) {
 		if (!editor) {
 			editor = themeEditor(openEditor({
 				url: api + '/' + encodeURIComponent(id), signal, confirmed,
-				writable: () => writable(id), saved: () => void refresh(),
+				writable: () => writable(id), saved: refresh,
 				parse: (raw) => catalog ? readTheme(id, raw, catalog.reasons) : null
 			}));
 			editors.set(id, editor);
