@@ -4,7 +4,7 @@ import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
 import * as git from '../../src/platform/git.server.ts';
 import { bindCheckout } from '../../src/slices/content-landing/checkout.server.ts';
 import {
-	readCatalogFiles, readLibraryFiles, readTransferFiles
+	readCatalogFiles, readLibraryFiles, readMediaFiles, readTransferFiles
 } from '../../src/slices/content-landing/committed-files.server.ts';
 import { tempDir } from '../helpers/build.ts';
 
@@ -114,6 +114,19 @@ it('커밋의 library/inbox 폴더는 목록·전송·요청 어느 쪽에서도
 	expect(read.mock.calls.filter(([, args, options]) => args[0] === 'cat-file' && (args.join(' ') + options?.input).includes(inbox))).toEqual([]);
 	await run('rm', '-r', '-q', '--cached', 'library/inbox');
 	await expectPaths(await commit([{ path: 'library/inbox', oid }]), ['library/inbox', ...files]);
+});
+
+it('해시를 얻지 못하는 관계 파일이 있어도 물은 원본의 메타와 관계만 읽는다', async () => {
+	const { site, store, commit } = await fixture();
+	const oid = await store(Buffer.from('{}'));
+	const [asked, derived, other] = ['a', 'b', 'c'].map((digit) => digit.repeat(64));
+	const meta = (hash: string) => 'media/meta/' + hash.slice(0, 2) + '/' + hash + '.json';
+	const relations = ['media/derived/' + asked + '/notes.txt', 'media/derived/' + asked + '/webp.v1.' + derived + '.json'];
+	const head = await commit([
+		'decks/a/deck.json', 'library/items/a.json', 'media/meta/readme', meta(other), meta(asked), meta(derived), ...relations
+	].map((path) => ({ path, oid })));
+	const files = await readMediaFiles(site, head, [asked]);
+	expect(files.map(({ path }) => path)).toEqual([...relations, meta(asked), meta(derived)]);
 });
 
 it('전송할 단일 객체는 64 MiB까지 읽고 한 바이트라도 넘으면 거절한다', async () => {

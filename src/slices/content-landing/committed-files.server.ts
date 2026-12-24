@@ -86,10 +86,12 @@ export async function readMediaFiles(site: Checkout, commit: string, hashes: rea
 	const originals = new Set(hashes);
 	const relations = await readFiles(site, commit, (path) =>
 		path.startsWith('media/derived/') && originals.has(path.split('/')[2] ?? ''));
-	// 관계 파일 이름의 끝이 파생본의 해시다.
-	const wanted = new Set([...hashes, ...relations.map(({ path }) => /\.([0-9a-f]{64})\.json$/.exec(path)?.[1] ?? '')]);
-	const objects = await readFiles(site, commit, (path) =>
-		wanted.has(/^media\/(?:meta|objects)\/[0-9a-f]{2}\/([0-9a-f]{64})(?:\.json)?$/.exec(path)?.[1] ?? ''));
+	// 관계 파일 이름의 끝이 파생본의 해시다. 그 꼴이 아닌 이름에서는 얻지 못한다.
+	const wanted = new Set([...hashes, ...relations.flatMap(({ path }) => /\.([0-9a-f]{64})\.json$/.exec(path)?.[1] ?? [])]);
+	const objects = await readFiles(site, commit, (path) => {
+		const hash = /^media\/(?:meta|objects)\/[0-9a-f]{2}\/([0-9a-f]{64})(?:\.json)?$/.exec(path)?.[1];
+		return hash !== undefined && wanted.has(hash);
+	});
 	return [...relations, ...objects];
 }
 
