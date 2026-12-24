@@ -74,13 +74,13 @@ test.beforeAll(async ({ browserName }, info) => {
 test.beforeEach(() => test.setTimeout(180_000));
 test.afterAll(() => content?.cleanup());
 
-test('넘치지 않는 덱은 모든 멈춤점을 그려 보고 경고 없이 끝난다', async () => {
-	for (const [deck, stops] of [['demo', 9], ['pages', 11]] as const) {
+for (const [deck, stops] of [['demo', 9], ['pages', 11]] as const) {
+	test(`넘치지 않는 예제 덱 ${deck}은 모든 멈춤점을 그려 보고 경고 없이 끝난다`, async () => {
 		const { code, report } = await check(deck);
 		expect(report).toMatchObject({ stops, drawn: stops, issues: [] });
 		expect(code).toBe(0);
-	}
-});
+	});
+}
 
 test('넘친 글과 걸지 못한 값을 맞는 구간, 멈춤점과 칸에 적는다', async () => {
 	// 둘째 구간의 글은 둘째 멈춤점에서 나타난다. 셋째 구간은 16:10으로 만들어 줄여 놓았고, 만든 비율의 아래쪽(720~800)은 안에 든다
