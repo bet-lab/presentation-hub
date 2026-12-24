@@ -234,9 +234,32 @@ describe('글을 따라가기', () => {
 		expect(follow([order], { points: ['A', 'C', 'C'] })).toEqual([{ ...order, text: 'C' }]);
 	});
 
+	it('자식 차례의 글이 놓인 항목이 옮겨졌으면 적힌 차례가 낡았으므로 형제 수를 빼고 글로만 찾게 한다', () => {
+		const order: AdjustJson = { at: '1/2', text: 'B', tag: 'p', of: 3, size: 20 };
+		const found: AdjustJson = { at: '1/2', text: 'B', tag: 'p', size: 20 };
+		const deck = deckOf([lined('a', { props: content({ title: 'B' }), adjust: [order] })]);
+		const moves: [string[], ListShift][] = [
+			[['A', 'C', 'B'], { at: '/points', move: [1, 2] }],
+			[['D', 'A', 'B', 'C'], { at: '/points', insert: 0 }],
+			[['B', 'C'], { at: '/points', remove: 0 }]
+		];
+		const set = (from: DeckJson, title: string, next: string[], list?: ListShift) =>
+			apply(from, { kind: 'setProps', id: 'a', props: content({ title, points: next }), ...(list && { list }) });
+		for (const [next, list] of moves) {
+			const changed = set(deck, 'B', next, list);
+			expect(adjusts(changed)).toEqual([[found]]);
+			// 이어 제목만 고쳐도 글을 둔다
+			expect(adjusts(set(changed, '새 제목', next))).toEqual([[found]]);
+		}
+		// 뒤의 항목만 지워 번호가 그대로면 차례는 낡지 않았다
+		expect(adjusts(set(deck, 'B', ['A', 'B'], { at: '/points', remove: 2 }))).toEqual([[order]]);
+		// 옮기며 글도 함께 고쳤으면 새 글이다
+		const renamed = set(deck, 'N', ['A', 'C', 'N'], { at: '/points', move: [1, 2] });
+		expect(adjusts(renamed)).toEqual([[{ ...found, text: 'N' }]]);
+	});
+
 	it('자식 차례의 글이 그대로이거나, 그 글의 항목을 지웠거나, 차례만으로 가릴 수 없으면 적힌 그대로 둔다', () => {
 		const order: AdjustJson = { at: '1/2', text: 'B', tag: 'p', of: 3, size: 20 };
-		expect(follow([order], { points: ['X', 'A', 'B', 'C'] }, { at: points, insert: 0 })).toEqual([order]);
 		expect(follow([order], { title: '다른 제목' })).toEqual([order]);
 		expect(follow([order], { points: ['A', 'C'] }, { at: points, remove: 1 })).toEqual([order]);
 		const open: AdjustJson = { at: '1/2', text: 'B', tag: 'p', size: 20 };

@@ -192,15 +192,27 @@ function followField(item: Item, path: Path, change: PropsChange): Item | null |
 /**
  * 자식 차례로 적은 항목은 차례를 두고 글만 따라간다. 그 글이던 칸이 모두 같은 새 글이 되었으면 새 글이다. 일부만 바뀌었거나 비웠으면
  * 어느 칸의 요소인지 알 수 없다. 옛 글을 남기면 그 글을 보이는 다른 요소에 걸리므로, 글을 빼고 차례와 형제 수로 찾게 한다. 형제 수를
- * 적지 않았거나 같은 차례에 적은 값이 또 있으면(alone) 차례만으로 가릴 수 없어 그대로 둔다
+ * 적지 않았거나 같은 차례에 적은 값이 또 있으면(alone) 차례만으로 가릴 수 없어 그대로 둔다.
+ * 그 글의 항목이 옮겨졌으면 적힌 차례가 낡았으므로, 글을 두고 형제 수를 빼 글로만 찾게 한다
  */
 function followOrder(item: Item, change: PropsChange, alone: boolean): Item {
 	if (item.text === undefined) return item;
 	const wanted = plain(item.text);
-	const texts = textSpots(change.before, wanted).map((spot) => change.textAfter(spot));
-	if (texts.every((text) => text === null) || texts.every((text) => text === wanted)) return item;
+	const spots = textSpots(change.before, wanted);
+	const texts = spots.map((spot) => change.textAfter(spot));
 	const [first] = texts;
-	if (first && texts.every((text) => text === first)) return withText(item, first);
+	const renamed = first && first !== wanted && texts.every((text) => text === first) ? withText(item, first) : null;
+	const stale = spots.some(({ path }) => {
+		const next = change.moved(path);
+		return next && !samePath(next, path);
+	});
+	if (stale) {
+		const next = { ...(renamed ?? item) };
+		delete next.of;
+		return next;
+	}
+	if (renamed) return renamed;
+	if (texts.every((text) => text === null) || texts.every((text) => text === wanted)) return item;
 	return alone && item.of !== undefined ? withText(item, '') : item;
 }
 
