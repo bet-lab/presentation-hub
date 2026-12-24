@@ -118,7 +118,7 @@ it('분할·이동·되돌리기를 덱 알림으로 다른 탭이 읽고 자기
 	const changed = await listen(repo, hub);
 	author.change({ kind: 'insert', index: 1, id: 'b', scene: 'steps-path', seed: 9, props: { title: '두 걸음', steps: ['앞', '뒤'] } });
 	author.change({ kind: 'split', id: 'b', at: 0.5, newId: 'c', part: 'steps' });
-	author.change({ kind: 'move', id: 'b', index: 0 });
+	author.change({ kind: 'move', ids: ['b'], index: 0 });
 	const local = author.history;
 	expect(author.save.savedTag).toBeNull();
 	await author.save.flush();
@@ -206,7 +206,7 @@ it('덱을 저장하는 사이 명령으로 답해도 편집 이력과 발표 �
 	const raw = await readFile(join(repo.root, file), 'utf8');
 	expect(JSON.parse(raw)).toEqual({ ...pin, status: 'done', reply });
 
-	author.change({ kind: 'remove', id: 'a' });
+	author.change({ kind: 'remove', ids: ['a'] });
 	await author.save.flush();
 	expect(author.puts, hub.output()).toEqual([204, 204]);
 	expect(author.state.pending).toBe(0);

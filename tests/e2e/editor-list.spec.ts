@@ -1,7 +1,7 @@
 /** 목록에서 확정한 한 동작이 새 탭과 커밋에 그대로 보이고 한 번에 되돌아가는지 확인한다. */
 import { expect, type Locator, type Page, type Request } from '@playwright/test';
 import {
-	article, book, button, first, heading, missing, open, order, roundTrip, saved, second, test
+	article, book, button, first, heading, missing, open, order, outline, roundTrip, saved, second, test
 } from './editor-list-fixture.ts';
 import { deckMenu, deckMenuItem, pressDeckMenu } from '../helpers/deck-menu.ts';
 import { loaded } from '../helpers/library-e2e.ts';
@@ -349,4 +349,210 @@ test('팔레트에서 권한 응답보다 먼저 찾은 단일 명령도 Enter�
 	await expect(option).toBeEnabled({ timeout: 45_000 });
 	await page.keyboard.press('Enter');
 	await expect(page.getByRole('searchbox', { name: '장면 검색' })).toBeFocused();
+});
+
+/** 고른 줄은 눌린 것으로, 지금 줄은 현재로 알린다. */
+async function chosen(page: Page, ids: string[], now: string) {
+	const read = (selector: string) => page.locator('[data-segment-id]' + selector)
+		.evaluateAll((rows) => rows.map((row) => row.getAttribute('data-segment-id')));
+	await expect.poll(() => read('[aria-pressed="true"]')).toEqual(ids);
+	expect(await read('[aria-current="true"]')).toEqual([now]);
+	const count = page.locator('[data-list-count]');
+	if (ids.length > 1) await expect(count).toContainText(ids.length + '개 고름');
+	else await expect(count).not.toContainText('고름');
+}
+
+const ids = (page: Page) => page.locator('[data-segment-id]').evaluateAll((rows) => rows.map((row) => row.getAttribute('data-segment-id') ?? ''));
+const menu = (page: Page) => page.getByRole('menu', { name: '구간 메뉴' });
+const [p, q, r, s, t, u] = outline.segments;
+
+test('셋을 이어서 골라 ⌘D로 복제하고 한 번에 되돌린다. 하나씩 더하고 빼며 Esc와 검색은 하나로 줄인다', async ({ page, site }) => {
+	await open(page, site, outline);
+	await heading(page, 'p').click();
+	await heading(page, 'r').click({ modifiers: ['Shift'] });
+	await chosen(page, ['p', 'q', 'r'], 'r');
+	expect(await page.evaluate(() => window.getSelection()?.toString())).toBe('');
+	await page.keyboard.press('ControlOrMeta+d');
+	await expect.poll(async () => (await ids(page)).length).toBe(9);
+	const rows = await ids(page);
+	expect(rows.toSpliced(3, 3)).toEqual(outline.segments.map(({ id }) => id));
+	await chosen(page, rows.slice(3, 6), rows[3] ?? '');
+	await expect(heading(page, rows[3] ?? '')).toBeFocused();
+	await page.keyboard.press('ControlOrMeta+z');
+	await order(page, outline.segments);
+	await chosen(page, ['r'], 'r');
+
+	await page.locator('[data-stop-grid="t"] [data-stop]').first().click({ modifiers: ['ControlOrMeta'] });
+	await heading(page, 'p').click({ modifiers: ['ControlOrMeta'] });
+	await chosen(page, ['p', 'r', 't'], 'p');
+	await heading(page, 'p').click({ modifiers: ['ControlOrMeta'] });
+	await chosen(page, ['r', 't'], 'r');
+	await page.locator('[data-stop-grid="t"] [data-stop]').first().click();
+	await chosen(page, ['r', 't'], 't');
+	await heading(page, 't').focus();
+	await page.keyboard.press('Escape');
+	await chosen(page, ['t'], 't');
+	await page.keyboard.press('Shift+ArrowUp');
+	await page.keyboard.press('Shift+ArrowUp');
+	await chosen(page, ['r', 's', 't'], 'r');
+	await expect(heading(page, 'r')).toBeFocused();
+	await page.keyboard.press('Shift+ArrowDown');
+	await chosen(page, ['s', 't'], 's');
+	await page.keyboard.press('ArrowDown');
+	await chosen(page, ['t'], 't');
+
+	// 검색에 가려진 구간은 고른 것에 남지 않는다
+	await page.keyboard.press('Shift+ArrowUp');
+	const search = page.getByRole('searchbox', { name: '구간 검색' });
+	await search.pressSequentially('구간');
+	await chosen(page, ['s'], 's');
+	await search.fill('구간');
+	await order(page, [p, q, r, u]);
+	await heading(page, 'p').click({ modifiers: ['ControlOrMeta'] });
+	await heading(page, 'u').click({ modifiers: ['Shift'] });
+	await chosen(page, ['p', 'q', 'r', 'u'], 'u');
+	await search.fill('');
+	await chosen(page, ['u'], 'u');
+	await expect(button(page, '되돌리기')).toBeDisabled();
+});
+
+test('메뉴로 잘라 내 다른 자리에 붙이고, 이어진 구간의 일부를 복사하면 모두 고를 수 있다', async ({ page, site, browserName }) => {
+	if (browserName === 'chromium') await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+	await open(page, site, outline);
+	await heading(page, 'p').click();
+	await heading(page, 'q').click({ modifiers: ['Shift'] });
+	await heading(page, 'q').click({ button: 'right' });
+	await expect(menu(page)).toContainText('구간 2개');
+	await expect(menu(page).getByRole('menuitem')).toHaveText([/^복제/, /^복사/, /^잘라내기/, '에이전트용 참조 복사', /^삭제/]);
+	await menu(page).getByRole('menuitem', { name: /^잘라내기/ }).click();
+	await order(page, [r, s, t, u]);
+	await expect(page.getByText(/^구간 2개를 잘라냈습니다\. .+로 붙여넣으세요\.$/)).toBeVisible();
+	await expect(menu(page)).toHaveCount(0);
+	await expect(heading(page, 'r')).toBeFocused();
+	await heading(page, 'u').press('Enter');
+	await page.keyboard.press('ControlOrMeta+v');
+	await expect.poll(async () => (await ids(page)).length).toBe(6);
+	const added = (await ids(page)).slice(4);
+	await chosen(page, added, added[0] ?? '');
+	await saved(page, site, { ...outline, segments: [r, s, t, u, { ...p, id: added[0] ?? '' }, { ...q, id: added[1] ?? '' }] });
+	expect(await site.git('log', '-1', '--format=%s')).toContain('remove, duplicate');
+
+	// 고르지 않은 줄에서 열면 그 줄을 고른다
+	await heading(page, 's').hover();
+	await page.locator('[data-group="s"]').getByRole('button', { name: '이어진 장면 메뉴' }).click();
+	await chosen(page, ['s'], 's');
+	await expect(menu(page)).not.toContainText('구간 1개');
+	await menu(page).getByRole('menuitem', { name: /^복사/ }).click();
+	await expect(page.getByText(/이어진 구간 2개 가운데 일부입니다\.$/)).toBeVisible();
+	await button(page, '모두 고르기').click();
+	await chosen(page, ['s', 't'], 's');
+	await expect(heading(page, 's')).toBeFocused();
+	await page.keyboard.press('ControlOrMeta+c');
+	await expect(page.getByText(/^구간 2개를 복사했습니다\. .+로 붙여넣으세요\.$/)).toBeVisible();
+	await expect(button(page, '모두 고르기')).toHaveCount(0);
+
+	await page.keyboard.press('Shift+F10');
+	if (!await menu(page).isVisible()) await heading(page, 's').click({ button: 'right' });
+	await menu(page).getByRole('menuitem', { name: '에이전트용 참조 복사' }).click();
+	await expect(page.getByText('참조를 복사했습니다. 에이전트 대화에 붙여넣으세요.')).toBeVisible();
+	await page.getByRole('radio', { name: '노트', exact: true }).click();
+	const notes = page.getByRole('textbox', { name: '구간 노트', exact: true });
+	await notes.press('ControlOrMeta+v');
+	await expect(notes).toHaveValue('덱 「차례」 (decks/outline/deck.json)\n' +
+		'- 2번 「이어진 장면」 · 장면 title · segments[1] · id s\n  ' + site.url + '/decks/outline/edit?segment=s&beat=0\n' +
+		'- 3번 「이어진 장면」 · 장면 title · segments[2] · id t\n  ' + site.url + '/decks/outline/edit?segment=t&beat=0\n');
+	// 입력 칸의 단축키는 브라우저가 받는다
+	await notes.selectText();
+	await page.evaluate(() => {
+		for (const type of ['keydown', 'cut']) window.addEventListener(type, (event) => {
+			if (type === 'cut' || (event instanceof KeyboardEvent && event.code === 'KeyD')) Reflect.set(window, type + 'Prevented', event.defaultPrevented);
+			if (type === 'keydown') event.preventDefault();
+		});
+	});
+	await notes.press('ControlOrMeta+d');
+	expect(await page.evaluate(() => Reflect.get(window, 'keydownPrevented'))).toBe(false);
+	await notes.dispatchEvent('cut');
+	expect(await page.evaluate(() => Reflect.get(window, 'cutPrevented'))).toBe(false);
+	expect(await ids(page)).toHaveLength(6);
+});
+
+test('고른 구간을 끌거나 스페이스로 집으면 함께 옮기고, 고르지 않은 줄은 그 하나만 옮긴다', async ({ page, site }) => {
+	await open(page, site, outline);
+	await heading(page, 'q').click();
+	await heading(page, 'r').click({ modifiers: ['Shift'] });
+	await heading(page, 'u').click({ modifiers: ['ControlOrMeta'] });
+	const from = await heading(page, 'u').boundingBox();
+	const to = await heading(page, 'p').boundingBox();
+	if (!from || !to) throw new Error('끌 자리를 찾지 못했다');
+	await page.mouse.move(from.x + 80, from.y + from.height / 2);
+	await page.mouse.down();
+	await page.mouse.move(to.x + 80, to.y + to.height / 2, { steps: 20 });
+	await expect(page.locator('[data-drop]')).toHaveCount(1);
+	await expect(page.getByText('구간 3개', { exact: true })).toBeVisible();
+	await page.mouse.up();
+	await order(page, [q, r, u, p, s, t]);
+	await chosen(page, ['q', 'r', 'u'], 'u');
+	await page.keyboard.press('ControlOrMeta+z');
+	await order(page, outline.segments);
+
+	await heading(page, 'p').click();
+	await heading(page, 'q').click({ modifiers: ['Shift'] });
+	await page.keyboard.press('Space');
+	await page.keyboard.press('ArrowDown');
+	await page.keyboard.press('ArrowDown');
+	await expect(page.locator('[data-segment-index="3"]')).toHaveAttribute('data-drop', 'after');
+	await page.keyboard.press('Space');
+	await order(page, [r, s, p, q, t, u]);
+	await page.keyboard.press('Alt+ArrowUp');
+	await order(page, [r, p, q, s, t, u]);
+	await chosen(page, ['p', 'q'], 'q');
+	await heading(page, 'u').focus();
+	await page.keyboard.press('Alt+ArrowUp');
+	await order(page, [r, p, q, s, u, t]);
+	await chosen(page, ['u'], 'u');
+	await saved(page, site, { ...outline, segments: [r, p, q, s, u, t] });
+});
+
+test('마지막 구간을 지우면 앞 구간으로, 여럿을 지우면 다음 구간으로 가고 모두 지우면 장면 검색으로 간다', async ({ page, site }) => {
+	await open(page, site, outline);
+	await heading(page, 'u').click();
+	await heading(page, 'u').focus();
+	await page.keyboard.press('Backspace');
+	await expect(heading(page, 't')).toBeFocused();
+	await chosen(page, ['t'], 't');
+	await heading(page, 'q').click();
+	await heading(page, 'r').click({ modifiers: ['Shift'] });
+	await page.keyboard.press('Delete');
+	await order(page, [p, s, t]);
+	await expect(heading(page, 's')).toBeFocused();
+	await heading(page, 'p').click();
+	await heading(page, 't').click({ modifiers: ['Shift'] });
+	await heading(page, 't').click({ button: 'right' });
+	await menu(page).getByRole('menuitem', { name: /^삭제/ }).click();
+	await order(page, []);
+	await expect(menu(page)).toHaveCount(0);
+	await expect(page.locator('[data-editor-stage] [data-scene-browser] input')).toBeFocused();
+});
+
+test.describe('손가락 화면', () => {
+	test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+	test('⋯ 단추와 메뉴의 줄은 44px 이상이고, 메뉴로 복제한다', async ({ page, site }) => {
+		await open(page, site, outline);
+		const more = page.locator('[data-group="q"]').getByRole('button', { name: '구간 2 메뉴' });
+		await expect(more).toHaveCSS('opacity', '1');
+		for (const target of [more, button(page, '장면 넣기'), button(page, '구간 복제'), button(page, '구간 삭제')]) {
+			const box = await target.boundingBox();
+			expect(Math.min(box?.width ?? 0, box?.height ?? 0)).toBeGreaterThanOrEqual(44);
+		}
+		await more.tap();
+		await expect(menu(page)).toHaveCSS('outline-style', 'none');
+		const rows = menu(page).getByRole('menuitem');
+		await expect(rows).toHaveCount(5);
+		await expect.poll(() => rows.evaluateAll((items) => Math.min(...items.map((item) => item.getBoundingClientRect().height)))).toBeGreaterThanOrEqual(44);
+		await rows.filter({ hasText: '복제' }).tap();
+		await expect.poll(async () => (await ids(page)).length).toBe(7);
+		const [, , added = ''] = await ids(page);
+		await chosen(page, [added], added);
+		await expect(heading(page, added)).toBeFocused();
+	});
 });

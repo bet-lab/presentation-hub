@@ -1,10 +1,12 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { applyEdit, type EditJson } from './edit.client.ts';
 import type { EditorPart, EditorView } from './editor.client.ts';
 import { formatDeck, type DeckJson } from './format.wire.ts';
 import {
-	afterSelection, destination, drop, duplicateSelection, entrance, insertScene, matchesSearch, readPictures, segmentRows
+	afterSelection, chooseAll, clipSelection, destination, drop, duplicateSelection, entrance, insertScene, landing, liftRow, matchesSearch,
+	neighbor, nextStep, pickRow, readPictures, removeSelection, segmentRows
 } from './segment-list.client.ts';
+import { segmentReference } from './segment-reference.client.ts';
 
 const generation = 'a'.repeat(16);
 const input = 'b'.repeat(64);
@@ -19,7 +21,8 @@ const base: DeckJson = {
 
 function setup(deck = structuredClone(base)) {
 	const view: EditorView = {
-		deck, segment: deck.segments[0] ?? null, target: deck.segments.length ? { segment: 'first', beat: 0 } : null,
+		deck, segment: deck.segments[0] ?? null, chosen: deck.segments.slice(0, 1).map(({ id }) => id),
+		target: deck.segments.length ? { segment: 'first', beat: 0 } : null,
 		warnings: [], preview: null, writable: true, savedTag: tag, revision: 1, library: 0,
 		generation: { id: generation, player: '', scenes: {}, themes: {}, sceneMetas: { scenes: [{
 			id: 'text', name: '제목', kind: 'slide', version: 1, fields: { title: { kind: 'text', label: '제목', description: null } },
@@ -35,7 +38,7 @@ function setup(deck = structuredClone(base)) {
 		return true;
 	});
 	const part: EditorPart = { view, actions: {
-		commit, select: vi.fn(), current: () => view, cancel: vi.fn(), notify: vi.fn(), preview: () => false,
+		commit, select: vi.fn(), choose: vi.fn(), current: () => view, cancel: vi.fn(), notify: vi.fn(), preview: () => false,
 		freshId: () => 'new', media: async () => ({ ok: false, message: '매체 없음' }),
 		draft: () => () => undefined, lost: vi.fn()
 	} };
@@ -73,18 +76,18 @@ describe('목록과 편집기의 경계', () => {
 
 	it('끄는 동안 판·권한이 바뀌었거나 놓은 곳이 그대로면 쓰지 않는다', () => {
 		const part = setup();
-		const moving = { id: 'first', kind: 'move', revision: 1 } as const;
+		const moving = { id: 'first', ids: ['first'], kind: 'move', revision: 1 } as const;
 		part.view.writable = false;
 		expect(drop(part, moving, 1)).toBe(false);
 		expect(insertScene(part, 'text', 1)).toBe(false);
 		expect(duplicateSelection(part)).toBe(false);
 		part.view.writable = true;
 		for (const index of [-1, 0, 2, NaN]) expect(drop(part, moving, index)).toBe(false);
-		expect(drop(part, { ...moving, id: 'gone' }, 1)).toBe(false);
+		expect(drop(part, { ...moving, id: 'gone', ids: ['gone'] }, 1)).toBe(false);
 		expect(part.commit).not.toHaveBeenCalled();
 		expect(drop(part, moving, 1)).toBe(true);
 		expect(drop(part, moving, 0)).toBe(false);
-		expect(part.commit).toHaveBeenCalledExactlyOnceWith({ kind: 'move', id: 'first', index: 1 }, { segment: 'first', beat: 0 }, true);
+		expect(part.commit).toHaveBeenCalledExactlyOnceWith({ kind: 'move', ids: ['first'], index: 1 }, { segment: 'first', beat: 0 }, true);
 	});
 
 	it('실제 목록 영역을 벗어난 놓기는 취소하고 장면 삽입은 같은 행의 위·아래를 구별한다', () => {
@@ -98,7 +101,7 @@ describe('목록과 편집기의 경계', () => {
 		expect(destination(lift, list, { x: 10, y: 60 })).toBeNull();
 		expect(destination(lift, list, { x: 30, y: 60 })).toBe(1);
 		expect(destination(lift, list, { x: 30, y: 90 })).toBe(2);
-		expect(destination({ ...lift, kind: 'move' }, list, { x: 30, y: 90 })).toBe(1);
+		expect(destination({ ...lift, kind: 'move', ids: ['text'] }, list, { x: 30, y: 90 })).toBe(1);
 		const part = setup();
 		expect(drop(part, lift, 2)).toBe(true);
 		expect(part.view.deck.segments[2]?.scene).toBe('text');
@@ -117,6 +120,146 @@ describe('목록과 편집기의 경계', () => {
 		view.generation.id = 'd'.repeat(16);
 		expect(entrance(view, row).warning).toBe('');
 	});
+});
+
+/** 이름이 한 글자인 구간들. 대문자는 한 묶음으로 이어져 있다. */
+function lettered(names: string, chosen: string) {
+	const row = base.segments[0];
+	if (!row) throw new Error('첫 구간이 없다');
+	const part = setup({ ...base, segments: [...names].map((id, seed) => ({
+		...row, id, seed, props: { title: id }, part: id === id.toUpperCase() ? 'linked' : undefined
+	})) });
+	const { view } = part;
+	view.chosen = [...chosen];
+	view.segment = view.deck.segments.find(({ id }) => id === chosen.at(-1)) ?? null;
+	return { ...part, order: () => view.deck.segments.map(({ id }) => id).join('') };
+}
+
+describe('여러 구간을 고르고 옮기기', () => {
+	const rows = (names: string) => [...names].map((id) => ({ id }));
+
+	it.each([
+		['b', 'abcde', 'd', 'b', 'range', 'bcd', 'd', 'b'],
+		['bcd', 'abcde', 'a', 'b', 'range', 'ab', 'a', 'b'],
+		['c', 'abcde', 'e', 'b', 'range', 'cde', 'e', 'c'],
+		['b', 'abcde', 'd', null, 'toggle', 'bd', 'd', 'd'],
+		['bd', 'abcde', 'd', 'd', 'toggle', 'b', 'b', 'b'],
+		['bcd', 'abcde', 'b', 'b', 'toggle', 'cd', 'd', 'd'],
+		['b', 'abcde', 'b', 'b', 'toggle', 'b', 'b', 'b'],
+		['bcd', 'abcde', 'c', 'b', 'one', 'c', 'c', 'c'],
+		// 검색에 b가 가려졌다
+		['b', 'ace', 'e', 'b', 'range', 'e', 'e', 'e'],
+		['b', 'ace', 'e', 'b', 'toggle', 'e', 'e', 'e'],
+		['a', 'ace', 'e', 'a', 'range', 'ace', 'e', 'a']
+	] as const)('%s를 고른 채 보이는 %s에서 %s를 누르면(처음 %s, %s) %s를 고른다', (chosen, shown, id, anchor, by, ids, now, next) => {
+		const { view } = lettered('abcde', chosen);
+		expect(pickRow(view, rows(shown), id, anchor, by)).toEqual({ ids: [...ids], now, anchor: next });
+	});
+
+	it.each([
+		['bd', 'b', 0, 'bdace'], ['bd', 'b', 2, 'acbde'], ['bd', 'd', 4, 'acebd'], ['bd', 'd', 2, 'abdce'], ['bd', 'b', 3, null], ['bd', 'c', 0, 'cabde']
+	])('%s를 고르고 %s를 집어 %i번 줄에 놓으면 %s가 된다', (chosen, id, index, wanted) => {
+		const part = lettered('abcde', chosen);
+		const lift = liftRow(part.view, id);
+		expect(lift.ids).toEqual(chosen.includes(id) ? [...chosen] : [id]);
+		expect(landing(part.view, lift, index) === null).toBe(wanted === null);
+		expect(drop(part, lift, index)).toBe(wanted !== null);
+		expect(part.order()).toBe(wanted ?? 'abcde');
+	});
+
+	it('한 칸 옮기기는 묶음 전체의 바로 바깥 줄을 넘고, 집은 채 움직이면 함께 집은 다른 줄을 건너뛴다', () => {
+		const { view } = lettered('abcde', 'bcd');
+		const lift = liftRow(view, 'c');
+		expect([neighbor(view, lift.ids, -1), neighbor(view, lift.ids, 1)]).toEqual([0, 4]);
+		expect([nextStep(view, lift, 2, 1), nextStep(view, lift, 4, -1), nextStep(view, lift, 2, -1)]).toEqual([4, 2, 0]);
+		expect([nextStep(view, lift, 4, 1), nextStep(view, lift, 0, -1)]).toEqual([null, null]);
+	});
+
+	it.each([['c', 'd'], ['e', 'd'], ['bd', 'e'], ['de', 'c'], ['abcde', null]])('%s를 지우면 %s로 간다', (chosen, next) => {
+		const part = lettered('abcde', chosen);
+		expect(removeSelection(part)).toBe(true);
+		expect(part.commit).toHaveBeenCalledExactlyOnceWith(
+			{ kind: 'remove', ids: [...chosen] }, next === null ? undefined : { segment: next, beat: 0 }, true
+		);
+	});
+
+	it('여럿을 복제하면 마지막 구간 뒤에 놓고 새 구간을 모두 고르며, 함께 고른 묶음끼리만 잇는다', () => {
+		const part = lettered('aBcDe', 'BD');
+		let count = 0;
+		part.actions.freshId = () => 'new-' + count++;
+		expect(duplicateSelection(part)).toBe(true);
+		const ids = part.view.deck.segments.map(({ id }) => id);
+		const added = ids.slice(4, 6);
+		expect(ids).toEqual(['a', 'B', 'c', 'D', ...added, 'e']);
+		expect(part.actions.choose).toHaveBeenCalledExactlyOnceWith(added);
+		const [first, second] = part.view.deck.segments.slice(4, 6);
+		expect(first?.part).toBe(second?.part);
+		expect(first?.part).not.toBe('linked');
+	});
+});
+
+describe('메뉴로 담기', () => {
+	const written = vi.fn<(text: string) => Promise<void>>();
+	const clipboard = () => {
+		written.mockReset().mockResolvedValue(undefined);
+		vi.stubGlobal('navigator', { platform: 'MacIntel', clipboard: { writeText: written } });
+	};
+	afterEach(() => { vi.unstubAllGlobals(); });
+
+	it('복사는 덱을 두고 몇 개인지 알리며, 이어진 구간의 일부면 모두 고를 구간을 준다', async () => {
+		clipboard();
+		const part = lettered('aBcDe', 'aB');
+		expect(await clipSelection(part, false)).toMatchObject({
+			message: '구간 2개를 복사했습니다. ⌘V로 붙여넣으세요. 이어진 구간 2개 가운데 일부입니다.', all: ['a', 'B', 'D']
+		});
+		expect(JSON.parse(written.mock.calls[0]?.[0].split('\n')[1] ?? '').segments).toHaveLength(2);
+		expect(part.commit).not.toHaveBeenCalled();
+		chooseAll(part.actions, ['a', 'B', 'D', 'gone']);
+		expect(part.actions.choose).toHaveBeenCalledExactlyOnceWith(['a', 'B', 'D', 'gone'], { segment: 'B', beat: 0 }, true);
+		part.view.chosen = ['B', 'D'];
+		vi.stubGlobal('navigator', { platform: 'Win32', clipboard: { writeText: written } });
+		expect(await clipSelection(part, false)).toMatchObject({ message: '구간 2개를 복사했습니다. Ctrl+V로 붙여넣으세요.', all: null });
+	});
+
+	it('잘라내기는 다 쓴 뒤에만 지운다. 쓰지 못했거나 그사이 덱이 바뀌었거나 읽기 전용이면 지우지 않는다', async () => {
+		clipboard();
+		const part = lettered('abcde', 'bc');
+		written.mockRejectedValueOnce(new Error('막힘'));
+		expect(await clipSelection(part, true)).toBe('클립보드에 담지 못해 구간을 지우지 않았습니다.');
+		written.mockImplementationOnce(async () => { part.view.deck = { ...part.view.deck, title: '다른 제목' }; });
+		expect(await clipSelection({ ...part, view: { ...part.view } }, true)).toMatchObject({ message: expect.stringContaining('지우지는 않았습니다.') });
+		part.view.writable = false;
+		expect(await clipSelection(part, true)).toBeNull();
+		expect(written).toHaveBeenCalledTimes(2);
+		expect(part.commit).not.toHaveBeenCalled();
+		part.view.writable = true;
+		expect(await clipSelection(part, true)).toMatchObject({ message: '구간 2개를 잘라냈습니다. ⌘V로 붙여넣으세요.', all: null });
+		expect(part.order()).toBe('ade');
+	});
+
+	it('붙일 수 없는 크기면 담지도 지우지도 않고 알린다', async () => {
+		clipboard();
+		const part = lettered('ab', 'a');
+		const [row] = part.view.deck.segments;
+		if (row) row.props = { title: '가'.repeat(1024 * 1024) };
+		expect(await clipSelection(part, true)).toBeNull();
+		expect(part.actions.notify).toHaveBeenCalledExactlyOnceWith('구간이 너무 커서 잘라내지 않았습니다. 나누어 담으세요.');
+		expect(written).not.toHaveBeenCalled();
+		expect(part.commit).not.toHaveBeenCalled();
+	});
+});
+
+it('참조는 덱 파일과 실험, 구간의 번호·이름·장면·자리와 지금 연 편집 주소를 적는다', () => {
+	const { view } = setup();
+	view.chosen = ['first', 'next'];
+	expect(segmentReference(view, 'https://hub.example/decks/demo/edit')).toBe(`덱 「새로운 규칙」 (decks/demo/deck.json)
+- 1번 「처음」 · 장면 text · segments[0] · id first
+  https://hub.example/decks/demo/edit?segment=first&beat=0
+- 2번 「끝」 · 장면 gone · segments[1] · id next
+  https://hub.example/decks/demo/edit?segment=next&beat=0
+`);
+	view.workspace = 'draft';
+	expect(segmentReference(view, 'https://hub.example/w/draft/decks/demo/edit')).toContain('(decks/demo/deck.json, 실험 draft)\n');
 });
 
 describe('저장 판과 정지 자리의 결합', () => {

@@ -1,9 +1,11 @@
 import { openDeckText } from './deck.wire.ts';
-import { copySegments } from './edit.client.ts';
-import type { EditorPart, EditorView } from './editor.client.ts';
+import { copySegments, type EditJson } from './edit.client.ts';
+import { clipChosen, placeClip, type Clipped } from './editor-clipboard.client.ts';
+import type { EditorActions, EditorPart, EditorView } from './editor.client.ts';
 import { formatDeck, type SegmentJson } from './format.wire.ts';
 import { deckUrl } from './save-api.wire.ts';
 import { readPositions } from './segment-list.wire.ts';
+import { segmentTitle } from './segment-title.wire.ts';
 
 export type Row = {
 	id: string;
@@ -15,23 +17,16 @@ export type Row = {
 	segment: SegmentJson;
 };
 
-/** 목록과 확인 창이 구간을 부르는 말. 제목도 첫 상자의 글도 없으면 null이다 */
-export function segmentLabel({ props }: SegmentJson) {
-	const box: unknown = Array.isArray(props.boxes) ? props.boxes[0] : undefined;
-	const label = box && typeof box === 'object' && 'text' in box ? box.text : null;
-	return [props.title, label].find((value): value is string => typeof value === 'string' && !!value.trim()) ?? null;
-}
-
 /** 덱의 원래 순서로 그림 주소를 부여한 뒤 검색한다. 시간과 전환의 짝은 무대에서 받는다. */
 export function segmentRows({ deck, generation }: EditorView) {
-	const names = new Map(generation.sceneMetas.scenes.map((meta) => [meta.id, meta.name]));
+	const metas = new Map(generation.sceneMetas.scenes.map((meta) => [meta.id, meta]));
 	let count = 0;
 	const rows = deck.segments.map((segment, index): Row => {
 		const { id } = segment;
 		const first = count;
 		count += 1 + segment.beats.length;
-		const title = segmentLabel(segment) ?? id;
-		return { id, title, index, first, segment, missing: !names.has(segment.scene), scene: names.get(segment.scene) ?? segment.scene };
+		const meta = metas.get(segment.scene);
+		return { id, title: segmentTitle(segment, meta), index, first, segment, missing: !meta, scene: meta?.name ?? segment.scene };
 	});
 	return { rows, count };
 }
@@ -72,30 +67,113 @@ export function afterSelection(view: EditorView) {
 	return index < 0 ? view.deck.segments.length : index + 1;
 }
 
-export function duplicateSelection({ view, actions }: EditorPart) {
-	if (!view.writable || !view.segment) return false;
-	const copied = copySegments(view.deck, [view.segment.id]);
-	if (!copied.ok) return false;
-	const id = actions.freshId();
-	return actions.commit(
-		{ kind: 'duplicate', clip: copied.clip, index: afterSelection(view), ids: [id], parts: [] },
-		{ segment: id, beat: 0 }, true
-	);
+/** 놓은 구간들을 고르고 첫 구간으로 간다. */
+export function placeSegments(actions: EditorActions, op: EditJson & { kind: 'duplicate' }) {
+	if (!actions.commit(op, { segment: op.ids[0], beat: 0 }, true)) return false;
+	actions.choose(op.ids);
+	return true;
 }
 
-export type Lift = {
-	kind: 'move' | 'insert';
-	id: string;
-	revision: number;
-};
+/** 고른 것의 마지막 구간 뒤에 놓는다. */
+export function duplicateSelection({ view, actions }: EditorPart) {
+	const copied = view.writable && copySegments(view.deck, view.chosen);
+	if (!copied || !copied.ok) return false;
+	const last = view.deck.segments.findIndex(({ id }) => id === view.chosen.at(-1));
+	return placeSegments(actions, placeClip(view.deck, copied.clip, last + 1, actions.freshId));
+}
+
+/** 지운 자리의 다음 구간으로 가고, 없으면 앞 구간으로 간다. */
+export function removeSelection({ view, actions }: EditorPart, ids: readonly string[] = view.chosen) {
+	if (!view.writable || !ids.length) return false;
+	const { segments } = view.deck;
+	const next = segments[segments.findLastIndex(({ id }) => ids.includes(id)) + 1] ?? segments.findLast(({ id }) => !ids.includes(id));
+	return actions.commit({ kind: 'remove', ids: [...ids] }, next && { segment: next.id, beat: 0 }, true);
+}
+
+/**
+ * 메뉴에서 담는다. 클립보드에 다 쓴 것을 확인한 뒤에만 지운다. 그사이 덱이 바뀌었으면 담은 것과 달라졌을 수 있어 지우지 않는다.
+ * 클립보드에 쓰지 못했으면 그 까닭을 돌려준다. 담을 수 없는 구간이면 편집기의 안내로 알린다.
+ */
+export async function clipSelection({ view, actions }: EditorPart, cut: boolean): Promise<Clipped | string | null> {
+	const clipped = view.writable || !cut ? clipChosen(view, cut) : null;
+	if (typeof clipped === 'string') actions.notify(clipped);
+	if (!clipped || typeof clipped === 'string') return null;
+	try {
+		await navigator.clipboard.writeText(clipped.text);
+	} catch {
+		return cut ? '클립보드에 담지 못해 구간을 지우지 않았습니다.' : '클립보드에 담지 못했습니다.';
+	}
+	const now = actions.current();
+	if (cut && (now.deck !== view.deck || !removeSelection({ view: now, actions }, view.chosen))) {
+		return { message: `구간 ${view.chosen.length}개를 복사했습니다. 그사이 덱이 바뀌어 지우지는 않았습니다.`, all: null };
+	}
+	return clipped;
+}
+
+/** 이어진 구간을 모두 고른다. 그사이 없어진 구간은 빠진다. */
+export function chooseAll(actions: EditorActions, ids: readonly string[]) {
+	const { deck, segment } = actions.current();
+	const rows = deck.segments.filter(({ id }) => ids.includes(id));
+	const at = rows.find(({ id }) => id === segment?.id) ?? rows[0];
+	if (at) actions.choose(ids, { segment: at.id, beat: 0 }, true);
+}
+
+/** id는 집은 줄이고 ids는 함께 움직이는 묶음이다 */
+type MoveLift = { kind: 'move'; id: string; ids: readonly string[]; revision: number };
+export type Lift = { kind: 'insert'; id: string; revision: number } | MoveLift;
+
+/** 고른 줄을 집으면 고른 것이 함께, 고르지 않은 줄을 집으면 그 하나만 움직인다. */
+export const liftRow = ({ chosen, revision }: EditorView, id: string): MoveLift =>
+	({ kind: 'move', id, ids: chosen.includes(id) ? chosen : [id], revision });
+
+/** 가리킨 줄에 놓을 때 묶음을 뺀 목록에서의 자리. 집은 줄보다 아래면 그 뒤, 위면 그 앞이다. 묶음 안을 가리키면 null이다. */
+export function landing({ deck: { segments } }: EditorView, { id, ids }: MoveLift, index: number) {
+	const from = segments.findIndex((row) => row.id === id);
+	const over = segments[index];
+	if (from < 0 || !over || ids.includes(over.id)) return null;
+	return segments.filter((row) => !ids.includes(row.id)).indexOf(over) + (index > from ? 1 : 0);
+}
+
+/** 묶음을 한 칸 옮길 때 넘어갈 줄 */
+export const neighbor = ({ deck: { segments } }: EditorView, ids: readonly string[], step: number) => step < 0
+	? segments.findIndex(({ id }) => ids.includes(id)) - 1
+	: segments.findLastIndex(({ id }) => ids.includes(id)) + 1;
+
+/** 집은 채 한 칸 움직일 줄. 함께 집은 다른 줄은 건너뛰고 집은 줄은 제자리로 친다. 더 없으면 null이다. */
+export function nextStep({ deck: { segments } }: EditorView, { id, ids }: MoveLift, from: number, step: number) {
+	for (let index = from + step; segments[index]; index += step) {
+		const row = segments[index];
+		if (row && (row.id === id || !ids.includes(row.id))) return index;
+	}
+	return null;
+}
+
+/** 줄을 눌러 고를 것. 검색으로 가려진 구간은 넣지 않는다. anchor는 이어서 고를 때 처음 고른 구간이다. */
+export function pickRow(
+	{ chosen, segment }: EditorView, shown: readonly { id: string }[], id: string, anchor: string | null,
+	by: 'one' | 'toggle' | 'range'
+) {
+	const ids = shown.map((row) => row.id);
+	const kept = chosen.filter((row) => ids.includes(row));
+	if (by === 'range') {
+		const start = [anchor, segment?.id].find((row) => !!row && kept.includes(row)) ?? id;
+		const [from, to] = [ids.indexOf(start), ids.indexOf(id)];
+		return { ids: ids.slice(Math.min(from, to), Math.max(from, to) + 1), now: id, anchor: start };
+	}
+	if (by === 'one' || !kept.includes(id)) return { ids: by === 'one' ? [id] : [...kept, id], now: id, anchor: id };
+	const rest = kept.filter((row) => row !== id);
+	if (!rest.length) return { ids: kept, now: id, anchor: id };
+	// 지금 구간을 뺐으면 가까운 고른 구간으로 간다
+	const near = rest.find((row) => ids.indexOf(row) > ids.indexOf(id)) ?? rest.at(-1) ?? id;
+	const now = segment && rest.includes(segment.id) ? segment.id : near;
+	return { ids: rest, now, anchor: now };
+}
 
 export function drop({ view, actions }: EditorPart, lift: Lift, index: number) {
 	if (!view.writable || lift.revision !== view.revision || !Number.isSafeInteger(index) || index < 0) return false;
-	const { id } = lift;
-	if (lift.kind === 'insert') return insertScene({ view, actions }, id, index);
-	const from = view.deck.segments.findIndex((item) => item.id === id);
-	if (from < 0 || from === index || index >= view.deck.segments.length) return false;
-	return actions.commit({ kind: 'move', id, index }, { segment: id, beat: 0 }, true);
+	if (lift.kind === 'insert') return insertScene({ view, actions }, lift.id, index);
+	const at = landing(view, lift, index);
+	return at !== null && actions.commit({ kind: 'move', ids: [...lift.ids], index: at }, { segment: lift.id, beat: 0 }, true);
 }
 
 /** 구간 이동의 목적지는 뺀 뒤의 차례다. 새 장면은 가리킨 구간의 위·아래 중 가까운 틈에 넣는다. */
