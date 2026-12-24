@@ -1,8 +1,5 @@
 /** 라이브 쓰기의 유일한 진입점. 브라우저가 저장소, 워크트리, 변경 목록을 고르지 못하게 한다. */
-import { lstatSync } from 'node:fs';
-import { join } from 'node:path';
 import { error } from '@sveltejs/kit';
-import { gitText } from '../../platform/git.server.ts';
 import { inWriteQueue } from '../../platform/write-queue.server.ts';
 import { THEME_CATALOG_HEADER } from './command-experiment.wire.ts';
 import { createCleanupService, separateStorage, type CleanupOptions } from './cleanup-service.server.ts';
@@ -29,6 +26,8 @@ import type { DeckSavePorts, LibraryPorts, RequestPorts, ValidateWrite, WritePor
 import { bindWriter, prepareWriter, recheckWriter, writerRefusal, type WriterCheckout } from './writer-guard.server.ts';
 import { openWriteTransaction, type WriteTransaction } from './transaction.server.ts';
 import type { WriteReport } from './write.wire.ts';
+import { createRecoverySchedule, type RecoveryResult } from './recovery-schedule.server.ts';
+import { allLeftovers, leftoverRecords, lockMessage, pendingRecord, standingLock } from './write-blocks.server.ts';
 import { blocked, createReviewReader, diagnose, notice, reviewTag } from './write-review.server.ts';
 import { conditionalJson, fileTag, invalid, refused, responseHeaders, stale } from './write-request.server.ts';
 import { reviewAction, singleStringField } from './write-request.wire.ts';
@@ -58,38 +57,12 @@ export type WriteStartup = { startBlocked?: true };
 const uncertain = () => refused(503, '저장 결과를 확인할 수 없습니다. 현재 상태를 다시 확인해 주세요.');
 const paused = () => refused(409, '외부 변경이나 중단 기록을 먼저 확인해 주세요.');
 
-/** 연결 워크트리의 인덱스는 개별 폴더에, 브랜치의 잠금은 공용 폴더에 있다. 조회로 잠금을 풀지 않는다. */
-function lockMessage(writer: WriterCheckout | undefined): string | undefined {
-	if (!writer) return;
-	try {
-		if (lstatSync(join(writer.gitDir, 'index.lock'), { throwIfNoEntry: false })) {
-			return 'Git 인덱스가 잠겨 있습니다(index.lock). 잠금을 지우지 말고 Git 작업이 끝난 뒤 다시 확인하세요.';
-		}
-		if (lstatSync(join(writer.commonDir, 'refs/heads/main.lock'), { throwIfNoEntry: false })) {
-			return '라이브 브랜치가 잠겨 있습니다(main.lock). 잠금을 지우지 말고 Git 작업이 끝난 뒤 다시 확인하세요.';
-		}
-	} catch {
-		return 'Git 잠금을 확인할 수 없습니다. 운영자에게 확인을 요청하세요.';
-	}
-}
-
 /** 검증 거절과 판 경합을 구분한다. 성공 후 파일과 검토 상태는 새 GET으로 읽는다. */
 function completed(report: WriteReport): Response {
 	if (report.problem === null) return new Response(null, { status: 204, headers: responseHeaders() });
 	if (report.problem === 'invalid') return invalid();
 	if (report.problem === 'conflict') return stale();
 	return paused();
-}
-
-/** 중단 뒤 훅 설정이 달라지면 복구 권한도 사라진다. 그때는 기록의 유무만 보고, 기록을 해석하거나 고치지 않는다. */
-async function pendingRecord(root: string): Promise<boolean> {
-	// 상위 리포에 든 일반 폴더(기본 예제 등)는 상위 리포의 중단 기록을 공유하지 않는다.
-	const marker = lstatSync(join(root, '.git'), { throwIfNoEntry: false });
-	if (!marker) return false;
-	if (!marker.isFile() && !marker.isDirectory()) return true;
-	const gitDir = await gitText(root, ['rev-parse', '--absolute-git-dir']);
-	// 버리기는 브랜치를 옮기지 않아 복구 폴더만 남을 수 있다. 깨진 링크도 중단 흔적으로 본다.
-	return ['hub-write.json', 'hub-restore'].some((name) => lstatSync(join(gitDir, name), { throwIfNoEntry: false }));
 }
 
 /** 오류 코드에도 사용자 경로나 다른 값이 들어올 수 있다. 운영 로그에는 고정한 분류만 남긴다. */
@@ -156,7 +129,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 			return { tx, writer, site };
 		} catch {
 			// 복구할 기록을 배제할 수 있을 때만 기존 읽기 경로를 연다. 확인하지 못한 파일에는 쓰지 않는다.
-			if (mode === 'inspect' || await pendingRecord(roots.contentRoot) || lockMessage(writer)) return undefined;
+			if (mode === 'inspect' || await pendingRecord(roots.contentRoot) || await standingLock(writer)) return undefined;
 			console.warn('[content-landing] read-only: unsupported-checkout');
 			disabledMessage = 'Git 파일을 확인할 수 없어 읽기만 허용합니다. 링크·서브모듈과 폴더 읽기 권한을 확인하세요.';
 			return null;
@@ -204,6 +177,8 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 			localOrigin: options.localOrigin,
 			writeBlocked: async () => !tx || landing.interrupted() || (await tx.inspect()).problem !== null
 		});
+		// 읽기 전용이거나 시작 복구를 마치지 못했으면 다시 시도하지 않는다.
+		if (tx) retries.check();
 		return tx;
 	});
 	const ready = startup.then((tx): WriteStartup => tx === undefined ? { startBlocked: true } : {});
@@ -266,12 +241,24 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 				// 미완료 기록이나 게시 대기가 남으면 단순 거절로 답하지 않는다.
 				return landing.interrupted() || await pendingRecord(roots.contentRoot) ? unknown() : disabled(message);
 			}
-		}).catch(unknown);
+		}).catch(unknown).finally(() => retries.check());
 	}
+
+	/** 라이브부터 마친다. 게시가 끊긴 반영은 authorized가 먼저 이어 가며, 매번 다시 빌드하므로 기록까지 남았을 때만 서두른다. */
+	const retries = createRecoverySchedule({
+		left: () => target ? [...allLeftovers(target), ...(landing.interrupted() ? ['landing'] : [])].join('\n') : '',
+		recover: () => authorized<RecoveryResult>(async (tx, live) => {
+			if (await pendingRecord(roots.contentRoot)) {
+				const { problem } = await tx.recover();
+				if (problem) return problem === 'journal' ? 'person' : 'retry';
+			}
+			return await experiments?.retry(live) ?? 'retry';
+		}, () => 'person', () => target && leftoverRecords(target.gitDir).length ? 'retry' : 'person')
+	});
 
 	const write = (apply: (tx: WriteTransaction, recovery: WriteReport, writer: WriterCheckout) => Promise<Response>) =>
 		authorized(async (tx, writer) => {
-			const lock = lockMessage(writer);
+			const lock = await standingLock(writer);
 			if (lock) return refused(await pendingRecord(roots.contentRoot) ? 503 : 409, lock);
 			const recovery = await tx.recover();
 			if (recovery.problem !== null && recovery.problem !== 'external') return paused();
@@ -340,7 +327,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 
 	/** 쓰기 도중의 기록과 잠금을 중단으로 오인하지 않게 진단 전체를 한 차례에 읽는다. 복구나 반영 재개는 하지 않는다. */
 	const readReview = createReviewReader(inWriteQueue, async (tx: WriteTransaction) => {
-		const lock = lockMessage(target);
+		const lock = await standingLock(target);
 		if (lock || landing.interrupted()) return blocked(lock);
 		return diagnose(tx, options.testResources);
 	});
@@ -445,7 +432,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 
 	const close = async () => {
 		await ready;
-		await Promise.all([schedule.close(), experiments?.close(), cleanup?.close()]);
+		await Promise.all([schedule.close(), retries.close(), experiments?.close(), cleanup?.close()]);
 	};
 	const cleanupOnce = async () => {
 		await ready;

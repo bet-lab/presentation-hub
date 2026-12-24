@@ -64,13 +64,14 @@ export async function cancelUnmoved(
 ): Promise<WriteReport> {
 	const head = await readHead(site);
 	if (head.text !== record.from.text || !owns() || !sameIndex(site, index)) return report(head, 'conflict');
-	const disk = await compareDisk(site, before, after);
-	if (!disk || disk.changes.length !== disk.different.length) return report(head, 'conflict');
 	await recheckWriter(site);
 	return withIndexLock(site, async (held) => {
+		// 잠금을 기다리는 동안에도 파일이 바뀔 수 있어 잠금 안에서 읽는다.
+		const disk = await compareDisk(site, before, after);
 		const current = await readHead(site);
 		confirmWriter(site);
-		if (current.text === record.from.text && held() && sameIndex(site, index) && owns()) {
+		if (disk && disk.changes.length === disk.different.length &&
+			current.text === record.from.text && held() && sameIndex(site, index) && owns()) {
 			unlinkSync(journalFile(site));
 		}
 		return report(current, 'conflict');

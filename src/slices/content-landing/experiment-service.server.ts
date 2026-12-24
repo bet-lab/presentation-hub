@@ -17,8 +17,10 @@ import { mediaPending, runExperimentMedia, type MediaCommand, type ExperimentMed
 import { listShared, openShared, type SharedRef, type SyncMedia } from './sync-flow.server.ts';
 import { createExperimentOwner, experimentRefusal, type ManagedExperiment } from './experiment-owner.server.ts';
 import { reject, reply } from './experiment-request.server.ts';
-import { indexLocked, recoverSave, saveBlock, saveExperiment, saveFailed, type SaveBlock } from './experiment-save.server.ts';
+import { recoverSave, saveBlock, saveExperiment, saveFailed, type SaveBlock } from './experiment-save.server.ts';
+import { createExperimentRecovery } from './experiment-recovery.server.ts';
 import { createExperimentWatch } from './experiment-watch.server.ts';
+import { indexLocked } from './index-lock.server.ts';
 import { openWriteTransaction } from './transaction.server.ts';
 import type { WriterCheckout, WriterPorts } from './writer-guard.server.ts';
 
@@ -200,29 +202,7 @@ export function createExperimentService(
 		return null;
 	}
 
-	async function start(live: WriterCheckout) {
-		for (const tree of await owner.list(live)) {
-			try {
-				if (dropPending(live, tree.name)) {
-					await pause(tree);
-					continue;
-				}
-				// 파일 사본은 작업자의 변경을 그대로 둔다. 허브가 파일을 쓰다가 끊긴 실험만 일반 복구한다.
-				if (tree.owner === 'hub' && !mediaPending(tree) && !catchupActive(tree)) {
-					const tx = await openWriteTransaction(tree);
-					if ((await tx.inspect()).problem === 'journal' && (await tx.recover()).problem !== null) {
-						await pause(tree);
-						continue;
-					}
-				}
-				if (mediaPending(tree) || !await recover(tree)) await track(tree);
-			} catch {
-				// 한 실험의 기록을 읽지 못해도 다른 실험의 자동 저장은 복원한다.
-				await pause(tree);
-				console.error('실험 복구를 마치지 못해 해당 작업 사본의 감시를 중지했습니다.');
-			}
-		}
-	}
+	const recovery = createExperimentRecovery({ list: owner.list, pause, track, recover });
 
 	/** 일반 저장으로 따라잡기를 끝내지 않는다. 명시적인 save만 두 부모를 확정할 수 있다. */
 	async function prepareLand(live: WriterCheckout, command: LandCommandJson) {
@@ -405,7 +385,7 @@ export function createExperimentService(
 	}
 
 	return {
-		start, apply, prepareLand, media, conflict, byName: owner.byName, createShared: owner.createShared,
+		start: recovery.start, retry: recovery.retry, apply, prepareLand, media, conflict, byName: owner.byName, createShared: owner.createShared,
 		take: owner.take, catchup, whilePaused, recover, pause, track, forget, close: watch.close
 	};
 }

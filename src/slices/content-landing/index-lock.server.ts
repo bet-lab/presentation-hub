@@ -1,10 +1,13 @@
 /** Git이 쓰는 워크트리별 index.lock을 독점해 판정한 인덱스만 교체한다. */
 import { randomUUID } from 'node:crypto';
-import { chmodSync, linkSync, lstatSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, linkSync, lstatSync, readFileSync, renameSync, unlinkSync, writeFileSync, type Stats } from 'node:fs';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { gitBytes, withTemporaryIndex } from '../../platform/git.server.ts';
 import { checkAnchor, type Checkout } from './checkout.server.ts';
-import { regularFile } from './worktree.server.ts';
+import { sameEntries } from './index-image.server.ts';
+import { replacedFile } from './worktree.server.ts';
+import { recheckWriter, type WriterCheckout } from './writer-guard.server.ts';
 import type { ObjectName } from './write.values.ts';
 
 /** 작업 사본의 스테이징을 만나 멈춘 때의 안내다. 풀면 인덱스가 HEAD와 같아져 같은 명령을 이을 수 있다. */
@@ -12,17 +15,50 @@ export const stagedNotice = '작업 사본에 스테이징된 변경이 있어 �
 	'git diff --cached로 내용을 확인하고, 스테이징에만 있는 파일은 git show :<경로>로 작업 사본 밖에 따로 저장하세요. ' +
 	'그 뒤 git restore --staged . 로 스테이징을 풀고 다시 실행하세요.';
 
+/**
+ * git status는 파일을 대조하는 동안 잠금을 쥔다. 파일 수백 개에 수십 ms이고, 기기가 바쁘면 그 열 배도 걸린다. 그보다 훨씬 오래가는
+ * 잠금은 커밋 편집기를 열어 두었거나 죽은 Git이 남긴 것이라 더 기다려도 풀리지 않는다. 쓰기 큐의 다음 요청도 함께 기다리므로 2초에서
+ * 멈추고, 이미 2초 넘게 남아 있던 잠금은 기다리지 않는다.
+ */
+const LOCK_WAIT_MS = 2000;
+
+/** 한 번 기다리기 시작한 때부터 센다. 잠깐 쉬고 다시 볼 만하면 true, 그만둘 때면 false다. */
+export function lockWait(): (lock: Stats | undefined) => Promise<boolean> {
+	const until = performance.now() + LOCK_WAIT_MS;
+	return async (lock) => {
+		if (performance.now() >= until || (lock && Date.now() - lock.mtimeMs >= LOCK_WAIT_MS)) return false;
+		await delay(10);
+		return true;
+	};
+}
+
+const lockAt = ({ gitDir }: Pick<WriterCheckout, 'gitDir'>) => lstatSync(join(gitDir, 'index.lock'), { throwIfNoEntry: false });
+export const indexLocked = (site: Pick<WriterCheckout, 'gitDir'>): boolean => !!lockAt(site);
+
+/** 잠깐 잡힌 잠금은 풀릴 때까지 기다린다. 그래도 남아 있으면 true다. 기다린 뒤에는 앞선 판정을 다시 해야 한다. */
+export async function staysLocked(find: () => Stats | undefined, wait = lockWait()): Promise<boolean> {
+	for (let lock = find(); lock; lock = find()) if (!await wait(lock)) return true;
+	return false;
+}
+
+export const indexStaysLocked = (site: Pick<WriterCheckout, 'gitDir'>, wait?: ReturnType<typeof lockWait>) =>
+	staysLocked(() => lockAt(site), wait);
+
 /** 인덱스를 처음 읽은 뒤 별도 Git이 넣은 변경은 기록이 없는 복구에서도 덮지 않는다. */
 export function indexSnapshot(site: Checkout): Buffer | null {
 	checkAnchor(site);
-	const image = regularFile(join(site.gitDir, 'index'));
+	const image = replacedFile(join(site.gitDir, 'index'));
 	return image ? Buffer.from(image.bytes) : null;
 }
 
-/** Git의 stage 0 목록에 보이지 않는 플래그와 충돌 단계도 원래 바이트 전체로 비교한다. */
+/**
+ * 조회가 갱신한 파일 시각은 스테이징이 아니므로 다르게 보지 않는다. Git의 stage 0 목록에 보이지 않는 플래그와 충돌 단계까지 그 밖의
+ * 내용은 모두 비교한다. 바이트로만 비교하고 처음부터 다시 판정하면 시각만 바뀐 것과 숨긴 플래그를 구별하지 못해 플래그를 지운다.
+ */
 export function sameIndex(site: Checkout, expected: Buffer | null): boolean {
 	const current = indexSnapshot(site);
-	return current === null ? expected === null : expected !== null && current.equals(expected);
+	if (current === null || expected === null) return current === expected;
+	return current.equals(expected) || sameEntries(current, expected, site.format);
 }
 
 /** 이름만 같은 다른 프로세스의 잠금은 만지지 않는다. 양쪽이 이 호출의 같은 inode여야 한다. */
@@ -58,7 +94,10 @@ export function reclaimIndexLock(site: Checkout): void {
 	unlinkSync(owner);
 }
 
-/** 게시 직전에도 소유권을 확인한다. Git의 배타 생성과 같은 규칙으로 잠그며 기존 잠금은 거절한다. */
+/**
+ * 게시 직전에도 소유권을 확인한다. Git의 배타 생성과 같은 규칙으로 잠근다. 먼저 잡힌 잠금은 잠깐 기다려 보고, 그래도 남으면 거절한다.
+ * 기다리는 동안 권한이 바뀔 수 있으므로 잡은 뒤에 다시 확인한다. 인덱스·브랜치·파일의 판정은 모두 run 안에 있다.
+ */
 export async function withIndexLock<T>(site: Checkout, run: (held: () => boolean) => Promise<T>): Promise<T> {
 	checkAnchor(site);
 	const name = 'hub-index-owner-' + process.pid + '-' + randomUUID();
@@ -72,7 +111,16 @@ export async function withIndexLock<T>(site: Checkout, run: (held: () => boolean
 	};
 	const held = () => ours() && owns(lock, owner);
 	try {
-		linkSync(owner, lock);
+		let waited = false;
+		for (const wait = lockWait(); ; waited = true) {
+			try {
+				linkSync(owner, lock);
+				break;
+			} catch (error) {
+				if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST') || !await wait(lockAt(site))) throw error;
+			}
+		}
+		if (waited) await recheckWriter(site);
 		return await run(held);
 	} finally {
 		if (held()) unlinkSync(lock);
@@ -93,7 +141,7 @@ export function installIndex(site: Checkout, candidate: string, expected: Buffer
 
 /**
  * 커밋의 인덱스를 따로 만든 뒤, 잠금 안에서 known이 지금 인덱스를 다시 읽어 허락할 때만 바꾼다.
- * 상태 조회가 갱신한 파일 시각은 스테이징이 아니므로 바이트가 아니라 known의 판정을 따른다.
+ * 앞서 읽은 인덱스와 대조하지 않고 known의 판정을 따른다.
  * installed는 바꾼 뒤에도 잠금을 쥔 채 실행한다. 중단 기록은 여기서 지워야 잠금보다 오래 남지 않는다.
  */
 export function rebuildIndex(
