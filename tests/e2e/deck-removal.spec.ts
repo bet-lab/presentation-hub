@@ -1,6 +1,7 @@
 /** 덱 목록에서 지운 덱이 커밋과 화면에서 함께 사라지고, 되돌리면 바이트 그대로 돌아오는지 확인한다. */
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { setTimeout as pause } from 'node:timers/promises';
 import { expect, type Page, type Route } from '@playwright/test';
 import { article, book, button, first, open, saved, test } from './editor-list-fixture.ts';
 import { deckMenu, deckMenuItem } from '../helpers/deck-menu.ts';
@@ -39,6 +40,60 @@ async function hold(page: Page, answer: (route: Route) => Promise<void>) {
 	return { seen, release };
 }
 
+/** 덱 다섯을 보이고, 삭제와 되돌리기에는 곧바로 성공으로 답한다. 알림의 자리와 시간만 보는 시험이 쓴다. */
+async function five(page: Page, url: string) {
+	const titles = ['하나', '둘', '셋', '넷', '다섯'];
+	const gone = new Set<string>();
+	const restored: string[] = [];
+	await page.route('**/decks.json', async (route) => {
+		const response = await route.fetch();
+		const index = await response.json();
+		const decks = titles.map((title, i) => ({ ...index.decks[0], id: 'deck-' + (i + 1), title })).filter(({ id }) => !gone.has(id));
+		await route.fulfill({ response, json: { ...index, decks } });
+	});
+	await page.route(DECK_API, async (route) => {
+		const id = new URL(route.request().url()).pathname.split('/').at(-1) ?? '';
+		if (route.request().method() === 'DELETE') {
+			gone.add(id);
+			return route.fulfill({ json: { commit: 'c'.repeat(40) } });
+		}
+		if (route.request().method() !== 'POST') return route.fallback();
+		gone.delete(id);
+		restored.push(id);
+		return route.fulfill({ status: 201, headers: { etag: '"' + 'a'.repeat(64) + '"' } });
+	});
+	await page.goto(url + '/decks');
+	await expect(deck(page, 'deck-1')).toBeVisible(WAIT);
+	await expect(button(page, '새 덱')).toBeEnabled(WAIT);
+	return { titles, restored };
+}
+
+/** 다섯을 이어서 지우고 알림을 펼쳐, 맨 처음 지운 덱을 되돌린다. */
+async function undoFirst(page: Page, url: string, use: 'hover' | 'tap') {
+	const { titles, restored } = await five(page, url);
+	for (const title of titles) {
+		if (use === 'hover') await remove(page, title);
+		else {
+			// 마우스로 누르면 남은 포인터의 자리 때문에 뒤이은 터치가 알림을 펼치지 못한다. 휴대폰처럼 터치만 쓴다.
+			await deckMenu(page, title).tap();
+			await page.getByRole('menuitem', { name: '삭제', exact: true }).tap();
+		}
+		await expect(toast(page, `「${title}」 덱을 지웠습니다`)).toHaveCount(1);
+	}
+	const toasts = titles.map((title) => toast(page, `「${title}」 덱을 지웠습니다`));
+	await toasts[4][use]();
+	const { height } = page.viewportSize() ?? { height: 0 };
+	await expect.poll(async () => {
+		const boxes = await Promise.all(toasts.map((one) => one.getByRole('button', { name: '되돌리기' }).boundingBox()));
+		// 먼저 지운 덱의 단추가 위에 있고, 겹치거나 화면 밖으로 나가지 않는다.
+		return boxes.every((box, i) => box && box.y >= 0 && box.y + box.height <= (boxes[i + 1]?.y ?? height));
+	}).toBe(true);
+	await toasts[0].getByRole('button', { name: '되돌리기' })[use === 'tap' ? 'tap' : 'click']();
+	await expect(deck(page, 'deck-1')).toBeVisible(WAIT);
+	expect(restored).toEqual(['deck-1']);
+	await expect(page.locator('[data-deck-menu]')).toHaveCount(1);
+}
+
 test('지우면 답을 기다리지 않고 카드가 빠지고, 되돌리면 같은 바이트로 돌아온다', async ({ page, site }) => {
 	const before = await site.git('ls-tree', '-r', 'HEAD', 'decks/book');
 	const held = await hold(page, (route) => route.continue());
@@ -49,13 +104,23 @@ test('지우면 답을 기다리지 않고 카드가 빠지고, 되돌리면 같
 	await expect(deckMenu(page, '글')).toBeFocused();
 	await expect.poll(() => held.seen, WAIT).toEqual(['/api/decks/book']);
 
-	// 지우는 중에 온 목록이 그 덱을 다시 보이지 않는다.
+	// 지우는 중에 온 목록이 그 덱을 다시 보이지 않는다. 서버가 덱 파일만 지운 순간의 목록에는 읽지 못한 덱으로 실린다.
+	await page.route('**/decks.json', async (route) => {
+		const response = await route.fetch();
+		const index = await response.json();
+		const errors = [{ rule: 'deck-not-found', path: '', message: '덱 파일이 없습니다.' }];
+		await route.fulfill({ response, json: {
+			...index, decks: index.decks.filter(({ id }: { id: string }) => id !== 'book'), unreadable: [{ id: 'book', errors }]
+		} });
+	});
 	const other = join((await site.git('rev-parse', '--show-toplevel')).trim(), 'decks/article/deck.json');
 	await writeFile(other, (await readFile(other, 'utf8')).replace('"title": "글"', '"title": "고친 글"'));
 	await site.git('commit', '-qam', '글의 제목');
 	await expect(deck(page, 'article')).toContainText('고친 글', LANDED);
 	await expect(deck(page, 'book')).toHaveCount(0);
+	await expect(page.getByText('덱 1개', { exact: true })).toBeVisible();
 
+	await page.unroute('**/decks.json');
 	held.release();
 	await expect(toast(page, '「책」 덱을 지웠습니다')).toBeVisible(LANDED);
 	await expect(toast(page, '지우는 중')).toHaveCount(0);
@@ -100,6 +165,33 @@ test('거절되면 까닭을 알리고 줄이 돌아오며, 답이 끊기면 다
 	expect(await site.git('ls-tree', '-r', 'HEAD', 'decks/book')).toBe('');
 	await expect(row).toHaveCount(0);
 	expect(lost.seen).toEqual(['/api/decks/book']);
+});
+
+test('지우기 전에 다른 탭이 저장한 덱은 지우지 않고, 새 목록으로 본 판은 지운다', async ({ page, site }) => {
+	const asked: string[] = [];
+	page.on('request', (request) => { if (DECK_API.test(request.url())) asked.push(request.method()); });
+	await list(page, site.url);
+	const address = site.url + '/api/decks/book';
+	const edited = JSON.stringify({ ...book, title: '고친 책' }, null, 2) + '\n';
+	const etag = (await fetch(address)).headers.get('etag') ?? '';
+	const saving = fetch(address, {
+		method: 'PUT', body: edited, headers: { origin: site.url, 'content-type': 'application/json', 'if-match': etag }
+	});
+	// 저장이 쓰기 차례를 잡으면 같은 덱을 읽는 요청이 기다린다.
+	await expect.poll(() => Promise.race([
+		fetch(address, { method: 'HEAD' }).then(() => '읽음'), pause(300, '기다림')
+	]), { ...WAIT, intervals: [20] }).toBe('기다림');
+	await remove(page, '책');
+	await expect(deck(page, 'book')).toHaveCount(0);
+	await expect(toast(page, '「책」: 그 사이 덱이 바뀌었습니다. 목록을 확인하고 다시 지워 주세요.')).toBeVisible(LANDED);
+	expect((await saving).status).toBe(204);
+	await expect(deck(page, 'book')).toContainText('고친 책');
+	expect(await site.git('show', 'HEAD:decks/book/deck.json')).toBe(edited);
+	expect(asked).toEqual(['DELETE']);
+
+	await remove(page, '고친 책');
+	await expect(toast(page, '「고친 책」 덱을 지웠습니다')).toBeVisible(LANDED);
+	expect(await site.git('ls-tree', '-r', 'HEAD', 'decks/book')).toBe('');
 });
 
 test('지운 덱을 연 편집기는 저장을 멈추고 알리며, 되돌아오면 그동안의 편집을 이어 저장한다', async ({ page, site, context }) => {
@@ -166,6 +258,28 @@ test('키보드로 메뉴를 열어 지우면 다음 카드, 앞 카드, 새 덱
 	await expect(page.locator('[data-deck-menu]')).toHaveCount(2, WAIT);
 });
 
+test('덱 다섯을 이어서 지워도 알림을 펼치면 맨 처음 덱까지 되돌릴 수 있다', async ({ page, site }) => {
+	await undoFirst(page, site.url, 'hover');
+});
+
+test('다른 탭을 보는 동안에는 되돌릴 시간이 흐르지 않는다', async ({ page, site }) => {
+	await page.clock.install();
+	await five(page, site.url);
+	await remove(page, '하나');
+	const notice = toast(page, '「하나」 덱을 지웠습니다');
+	await expect(notice).toBeVisible();
+	const hide = (hidden: boolean) => page.evaluate((value) => {
+		Object.defineProperty(document, 'hidden', { configurable: true, get: () => value });
+		document.dispatchEvent(new Event('visibilitychange'));
+	}, hidden);
+	await hide(true);
+	await page.clock.fastForward(60_000);
+	await expect(notice).toBeVisible();
+	await hide(false);
+	await page.clock.fastForward(31_000);
+	await expect(notice).toHaveCount(0);
+});
+
 test.describe('휴대폰 폭', () => {
 	test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
 
@@ -190,5 +304,9 @@ test.describe('휴대폰 폭', () => {
 		expect((await undo.boundingBox())?.height).toBeGreaterThanOrEqual(44);
 		await undo.tap();
 		await expect(deck(page, 'book')).toBeVisible(LANDED);
+	});
+
+	test('덱 다섯을 이어서 지우고 알림을 눌러 펼치면 맨 처음 덱까지 되돌릴 수 있다', async ({ page, site }) => {
+		await undoFirst(page, site.url, 'tap');
 	});
 });
