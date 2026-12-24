@@ -31,13 +31,15 @@ async function edgeDeck(deck: DeckJson) {
 /** 그림을 붙든다. 목록이 받아 둔 그림은 찾기가 캐시에서 읽을 수 있어, 덱을 열기 전에 걸어 목록의 요청도 함께 붙든다 */
 async function hold(page: Page) {
 	let release = () => {};
+	let count = 0;
 	const held = new Promise<void>((done) => { release = done; });
-	await page.route('**/api/decks/demo/thumbnails/*?*', async (route) => {
+	await page.route('**/decks/demo/thumbnails/*?*', async (route) => {
+		count++;
 		await held;
 		// 취소한 요청은 이어 보낼 수 없다
 		await route.continue().catch(() => undefined);
 	});
-	return release;
+	return { release, count: () => count };
 }
 
 test('화면 비율을 바꾸면 끝까지 찬 구간만 다시 그리고, 되돌리기 한 번에 처음 파일이다', async ({ page, controls }) => {
@@ -48,7 +50,7 @@ test('화면 비율을 바꾸면 끝까지 찬 구간만 다시 그리고, 되�
 		expect(deck.canvas).toEqual({ w: 1280, h: changed ? 800 : 720 });
 		expect(made(deck)).toEqual(changed ? { 'local-rule': wide, whole: { ...wide, fit: 'redraw' } } : {});
 		// 목록의 그림도 덱의 새 비율로 다시 찍는다
-		const picture = tab.locator('[data-segment-id="whole"] [data-picture] img');
+		const picture = tab.locator('[data-editor-list] [data-stop="1"] [data-picture] img');
 		await loaded(picture);
 		expect(await picture.evaluate((image: HTMLImageElement) => Math.round(1280 * image.naturalHeight / image.naturalWidth)))
 			.toBe(changed ? 800 : 720);
@@ -63,13 +65,15 @@ test('화면 비율을 바꾸면 끝까지 찬 구간만 다시 그리고, 되�
 });
 
 test('찾는 중에 취소하거나 덱을 고치면 비율을 바꾸지 않는다', async ({ page, controls }) => {
-	const release = await hold(page);
+	const { release, count } = await hold(page);
 	await controls.open(edgeDeck);
 	await settings(page);
 	const next = radio(ratio(page), '16:10');
 	await next.click();
 	const stop = button(searching(page), '취소');
-	await expect(searching(page)).toContainText('그림이 화면 끝에 닿는 구간을 찾는 중입니다.');
+	await expect(searching(page)).toContainText(/그림이 화면 끝에 닿는 구간을 찾는 중입니다\.\s*0\/2/);
+	// 목록의 그림 둘과 찾기의 그림 둘
+	await expect.poll(count).toBe(4);
 	await expect(next).toBeDisabled();
 	await expect(stop).toBeFocused();
 	await page.keyboard.press('Enter');
@@ -95,7 +99,7 @@ test('찾는 중에 취소하거나 덱을 고치면 비율을 바꾸지 않는�
 });
 
 test('그림을 다 읽지 못하면 모두 모양 그대로 두고 알린다', async ({ page, controls }) => {
-	await page.route('**/api/decks/demo/thumbnails/1?*', (route) => route.fulfill({ status: 503 }));
+	await page.route('**/decks/demo/thumbnails/1?*', (route) => route.fulfill({ status: 503 }));
 	await controls.open(edgeDeck);
 	await settings(page);
 	await controls.save('setCanvas', async () => {
