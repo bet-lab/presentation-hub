@@ -2,7 +2,7 @@
 
 ## Preview a theme or capture an exact frame
 
-Open `/decks/<id>/capture?theme=brand--dark`. For a workspace prefix the path with `/w/<worktree>`. Omit the query to use the deck theme. Capture opens the first stop at scale 1 and ignores hash navigation, keyboard input and auto advance.
+Open `/decks/<id>/capture?theme=brand--dark`. For a workspace prefix the path with `/w/<worktree>`. Omit the query to use the deck theme. With `theme` in the address, even the deck's own, the hub leaves out the deck's `type` so that themes can be compared. Omit the query to see the deck as it is presented. Capture opens the first stop at scale 1 and ignores hash navigation, keyboard input and auto advance.
 
 Use one available, valid theme from that workspace's build. Presentation can fall back to `default`. Capture rejects an unavailable or invalid theme, an empty value or repeated parameters with 400. Missing decks (404) and missing generations (503) take precedence. A rejected deck can still return an error screen after the explicit theme check. Responses use `no-store`.
 

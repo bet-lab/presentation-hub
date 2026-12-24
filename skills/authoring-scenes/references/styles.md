@@ -35,6 +35,15 @@ Use contract tokens for shared design choices and `--scene-*` properties for sce
 | `scene-font-face` | Define fonts in the theme and consume its tokens. |
 | `relative-unit` | Use logical pixels or stage percentages. Replace viewport and font-relative units, including `vw`, `vh`, `vmin`, `vmax`, `vi`, `vb`, `svh`, `lvh`, `dvh`, `em`, `rem`, `rex` and `rlh`. |
 
+### Let a deck override your type
+
+A deck can change the type of the whole deck and lay a size, weight, alignment, position or width over a single element. The hub does this from outside, so a scene needs no code for it. Two habits make it reliable.
+
+- Take sizes, weights and families from theme tokens such as `--font-title-large`, `--font-size-lg`, `--font-weight-title`, `--font-weight-body` and `--font-heading`. A number written in the scene ignores the deck's `type`.
+- Put `data-object-from` with a JSON pointer into the props on elements whose prop cannot be recognized by its text, such as a picture, a clip or a number that counts up. For example, `<img data-object-from="/image" …>` and `<strong data-object-from="/values/{i}">`. The hub matches text on screen with the props by itself, so a title or a list item needs no mark. The mark covers everything inside the element until an inner element declares its own.
+
+A property that the scene changes inline as progress moves stops moving once a deck overrides it. Animate a wrapper instead when both should work.
+
 ### Fix scene-css-global
 
 Keep styles within the scene. The checker examines Svelte's emitted selectors.
