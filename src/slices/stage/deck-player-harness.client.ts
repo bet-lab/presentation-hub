@@ -182,6 +182,8 @@ export type Harness = {
 	frames(): number;
 	/** 기다리는 프레임을 모두 부른다(프레임 하나가 지났다) */
 	frame(): void;
+	/** 창 크기를 바꾸고 알린다 */
+	resize(width: number, height: number): void;
 	/** 시계를 ms 만큼 옮긴다 */
 	advance(ms: number): void;
 	/** 문서를 숨기거나 다시 보이고, 가시성을 듣는 쪽에 알린다 */
@@ -248,20 +250,19 @@ afterEach(() => {
 /** 시험 문서와 수동 시계로 무대를 열고 시험이 끝나면 닫는다. */
 export function start(o: HarnessOptions = {}): Harness {
 	const listeners = new Set<(event: PlayerMessageEvent) => void>();
+	const resizeListeners = new Set<(event: PlayerMessageEvent) => void>();
+	const listenersOf = (type: 'message' | 'resize') => (type === 'message' ? listeners : resizeListeners);
 	const replies: unknown[] = [];
 	const parent = { postMessage: (message: unknown) => replies.push(message) };
+	const view = { innerWidth: 1280, innerHeight: 800 };
 	const win: PlayerWindow = {
 		parent,
 		location: { href: BASE, origin: ORIGIN },
-		innerWidth: 1280,
-		innerHeight: 800,
+		get innerWidth() { return view.innerWidth; },
+		get innerHeight() { return view.innerHeight; },
 		devicePixelRatio: 1,
-		addEventListener: (type: 'message' | 'resize', listener: (event: PlayerMessageEvent) => void) => {
-			if (type === 'message') listeners.add(listener);
-		},
-		removeEventListener: (type: 'message' | 'resize', listener: (event: PlayerMessageEvent) => void) => {
-			if (type === 'message') listeners.delete(listener);
-		}
+		addEventListener: (type: 'message' | 'resize', listener: (event: PlayerMessageEvent) => void) => listenersOf(type).add(listener),
+		removeEventListener: (type: 'message' | 'resize', listener: (event: PlayerMessageEvent) => void) => listenersOf(type).delete(listener)
 	};
 	const root = document.createElement('div');
 	document.body.append(root);
@@ -398,6 +399,10 @@ export function start(o: HarnessOptions = {}): Harness {
 				frame.live = false;
 				frame.done();
 			}
+		},
+		resize: (innerWidth, innerHeight) => {
+			Object.assign(view, { innerWidth, innerHeight });
+			for (const listener of [...resizeListeners]) listener({ data: null, origin: ORIGIN, source: null });
 		},
 		advance: (ms) => {
 			now += ms;
