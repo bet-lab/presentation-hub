@@ -84,17 +84,19 @@
 		color: var(--color-text-primary);
 	}
 
+	/* 글이 남은 높이보다 길면 아래로만 넘친다. 가운데에 두면 위로도 넘쳐 제목을 덮는다 */
 	.sides {
 		display: grid;
 		grid-template-columns: repeat(2, minmax(0, 1fr));
 		grid-template-rows: repeat(3, auto);
-		align-content: center;
+		align-content: safe center;
 		column-gap: var(--gap-xl);
 		min-height: 0;
 	}
 
+	/* 그림은 글에 밀려도 알아볼 크기(120px)로 남는다 */
 	.sides.pictured {
-		grid-template-rows: auto auto minmax(0, 1fr) auto;
+		grid-template-rows: auto auto minmax(calc(120px + var(--gap-md)), 1fr) auto;
 		align-content: stretch;
 	}
 
