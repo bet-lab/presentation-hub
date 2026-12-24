@@ -182,6 +182,15 @@ test('외부 파일 때문에 409로 멈추면 초안과 실패 알림을 남기
 	await titles(page, site);
 	const note = join(site.root, 'outline.md');
 	const title = '검토 후 이어서 저장할 무늬';
+	// 조회가 먼저 잠긴 것을 알면 제목을 고칠 수 없어 PUT이 나가지 않는다. 첫 PUT까지는 조회에 잠기지 않았다고 답한다.
+	let sent = false;
+	await page.route(match, async (route) => {
+		if (route.request().method() === 'PUT') sent = true;
+		if (sent) return route.continue();
+		const response = await route.fetch();
+		const { 'x-deck-held': _, ...headers } = response.headers();
+		await route.fulfill({ response, headers: { ...headers, 'x-deck-writable': '1' } });
+	});
 	await writeFile(note, '바깥에서 작성한 글');
 	const [blocked] = await Promise.all([nextPut(page), rename(page, title)]);
 	expect(blocked.status()).toBe(409);
@@ -205,6 +214,11 @@ test('연결이 끊긴 동안 첫 저장이 실패해도 뒤의 이동까지 재
 	await titles(page, site);
 	const title = '다시 연결한 무늬';
 	const [first, second, ...rest] = site.original.segments;
+	// 끊기는 순간의 조회가 실패하면 판을 몰라 PUT을 보내지 않는다. 보낸 저장이 실패하는 길을 보려고 그동안의 조회에는 연 덱으로 답한다.
+	const opened = await page.request.get(site.url + api);
+	expect(opened.headers()).toMatchObject({ etag: tag(site.original), 'x-deck-writable': '1' });
+	const reads = (route: Route) => route.request().method() === 'GET' ? route.fulfill({ response: opened }) : route.fallback();
+	await page.route(match, reads);
 	await context.setOffline(true);
 	try {
 		await expect(page.locator('[data-save-banner]')).toContainText('연결 끊김');
@@ -217,6 +231,7 @@ test('연결이 끊긴 동안 첫 저장이 실패해도 뒤의 이동까지 재
 		await expect(rows(page).first()).toHaveAttribute('data-segment-id', second.id);
 		await site.check(site.original);
 	} finally {
+		await page.unroute(match, reads);
 		await context.setOffline(false);
 	}
 	await saved(page);

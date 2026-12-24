@@ -76,6 +76,7 @@ async function listen(repo: Repo, hub: Hub) {
 	repo.close.push(() => reader.cancel());
 	let buffer = '';
 	let revision = '';
+	let notice = '';
 	const next = async (expected: 'decks' | 'requests' = 'decks') => {
 		for (;;) {
 			const end = buffer.indexOf('\n\n');
@@ -90,7 +91,10 @@ async function listen(repo: Repo, hub: Hub) {
 			if (!event) continue;
 			const value = JSON.parse(event[2]);
 			if (event[1] === 'requests') {
+				// 파일 감시는 이미 알린 요청을 늦게 한 번 더 알릴 수 있다.
+				if (expected === 'decks' && event[2] === notice) continue;
 				expect(expected).toBe('requests');
+				notice = event[2];
 				return value;
 			}
 			expect(value).toEqual({ revision: expect.any(String) });
