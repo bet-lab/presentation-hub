@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { tick } from 'svelte';
 	import { Minus, Plus, RotateCcw } from '@lucide/svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as Field from '$hub-ui/ui/field/index.ts';
@@ -50,22 +51,35 @@
 		if (next !== null) issue = change({ scale: next });
 	}
 	const round = '[@media(hover:none)]:size-11';
+	let smaller = $state<HTMLButtonElement | null>(null);
+	let larger = $state<HTMLButtonElement | null>(null);
+
+	/** 누른 단추가 꺼지면 초점이 문서로 빠지므로 next로 옮긴다. 초점 없이 누른 때는 그대로 둔다. */
+	async function press(button: HTMLElement, next: HTMLElement | null, act: () => void) {
+		const held = document.activeElement === button;
+		act();
+		await tick();
+		if (held && button.matches(':disabled')) next?.focus();
+	}
 </script>
 
 <section class="grid gap-2 border-t pt-3" aria-labelledby={uid + '-title'} data-deck-type>
 	<div class="flex items-center">
 		<h3 id={uid + '-title'} class="mr-auto font-semibold">덱 전체 글자</h3>
 		<Button variant="ghost" size="sm" class="[@media(hover:none)]:h-11" disabled={!type || !view.writable}
-			onclick={() => { issue = submit({ view, actions }, { kind: 'setDeck', type: null }); }}><RotateCcw aria-hidden="true" />테마 값으로</Button>
+			onclick={(event) => press(event.currentTarget, larger, () => { issue = submit({ view, actions }, { kind: 'setDeck', type: null }); })}>
+			<RotateCcw aria-hidden="true" />테마 값으로</Button>
 	</div>
 	<div class="grid gap-1">
 		<span class="font-medium">크기</span>
 		<div class="flex w-fit items-center rounded-md border border-input" role="group" aria-label="전체 글자 크기">
-			<Button variant="ghost" size="icon" class={round} aria-label="전체 글자 작게" disabled={!view.writable || scaleStep(scale, -1) === null}
-				onclick={() => step(-1)}><Minus aria-hidden="true" /></Button>
+			<Button bind:ref={smaller} variant="ghost" size="icon" class={round} aria-label="전체 글자 작게"
+				disabled={!view.writable || scaleStep(scale, -1) === null}
+				onclick={(event) => press(event.currentTarget, larger, () => step(-1))}><Minus aria-hidden="true" /></Button>
 			<output class="w-12 text-center tabular-nums">{Math.round(scale * 100)}%</output>
-			<Button variant="ghost" size="icon" class={round} aria-label="전체 글자 크게" disabled={!view.writable || scaleStep(scale, 1) === null}
-				onclick={() => step(1)}><Plus aria-hidden="true" /></Button>
+			<Button bind:ref={larger} variant="ghost" size="icon" class={round} aria-label="전체 글자 크게"
+				disabled={!view.writable || scaleStep(scale, 1) === null}
+				onclick={(event) => press(event.currentTarget, smaller, () => step(1))}><Plus aria-hidden="true" /></Button>
 		</div>
 	</div>
 	{#if failed}

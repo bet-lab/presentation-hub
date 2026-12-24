@@ -169,6 +169,49 @@ test('찾는 동안 그리던 요청 영역도 어긋날 수 있는 자리로 �
 	await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
+test('단추가 꺼지거나 사라지면 초점은 옆이나 고른 단추로 간다', async ({ page, controls }) => {
+	const { release, count } = await hold(page);
+	await controls.open(async (deck) => {
+		await edgeDeck(deck);
+		deck.type = { scale: 1.45 };
+	});
+	await settings(page);
+	const [smaller, larger, reset] = ['전체 글자 작게', '전체 글자 크게', '테마 값으로'].map((name) => button(page, name));
+	const press = async (target: Locator) => {
+		await target.focus();
+		await page.keyboard.press('Enter');
+	};
+	await press(larger);
+	await expect(larger).toBeDisabled();
+	await expect(smaller).toBeFocused();
+	await press(reset);
+	await expect(reset).toBeDisabled();
+	await expect(larger).toBeFocused();
+	await smaller.focus();
+	for (let left = 6; left; left--) await page.keyboard.press('Enter');
+	await expect(smaller).toBeDisabled();
+	await expect(larger).toBeFocused();
+	await expect(page.locator('[data-save-status]')).toHaveText('저장됨', wait);
+
+	// 다른 탭에 다녀오면 비율 칸이 새로 그려진다
+	const away = async () => {
+		await radio(page.locator('[data-inspector]'), '노트').click();
+		await settings(page);
+		await button(searching(page), '취소').focus();
+	};
+	await press(radio(ratio(page), '16:10'));
+	await expect.poll(count).toBeGreaterThanOrEqual(4);
+	await away();
+	await page.keyboard.press('Enter');
+	await expect(radio(ratio(page), '16:9')).toBeFocused();
+	await press(radio(ratio(page), '16:10'));
+	await away();
+	release();
+	await expect(radio(ratio(page), '16:10')).toBeChecked(wait);
+	await expect(radio(ratio(page), '16:10')).toBeFocused();
+	await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
 test('그림을 다 읽지 못하면 모두 모양 그대로 두고 알린다', async ({ page, controls }) => {
 	await page.route('**/decks/demo/thumbnails/1?*', (route) => route.fulfill({ status: 503 }));
 	await controls.open(edgeDeck);

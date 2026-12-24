@@ -52,7 +52,9 @@
 				<span role="status">그림이 화면 끝에 닿는 구간을 찾는 중입니다.</span>
 				{#if search.total}<span class="tabular-nums whitespace-nowrap">{search.done}/{search.total}</span>{/if}
 			</p>
-			<Button bind:ref={stop} variant="outline" size="sm" class="[@media(hover:none)]:h-11" onclick={ratio.cancel}>취소</Button>
+			<!-- 다른 탭에 다녀와 이 칸을 새로 그렸으면 돌아갈 곳이 비어 있다. -->
+			<Button bind:ref={stop} variant="outline" size="sm" class="[@media(hover:none)]:h-11" onclick={ratio.cancel}
+				onfocus={() => origin ??= root?.querySelector<HTMLElement>('[data-ratio]') ?? null}>취소</Button>
 		</div>
 	{/if}
 	{#if fit}
