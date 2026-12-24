@@ -7,7 +7,9 @@ import { PNG } from 'pngjs';
 import { repaintInPage } from '../../src/platform/capture-browser.server.ts';
 import { createBakeVerifier } from '../../src/slices/capture/index.server.ts';
 import { runAutoBake } from '../../src/slices/stage-build/index.server.ts';
-import { ARRIVALS, IMAGE_ALT, MEDIA_MISSING, ORIGINAL_SHA, SCENE, SOURCE, TITLE, VIDEO_SHA, writeLayoutDecks } from '../fixtures/free-layout/decks.ts';
+import {
+	ARRIVALS, IMAGE_ALT, MEDIA_MISSING, ORIGINAL_SHA, SCENE, SOURCE, SUBJECT, TITLE, VIDEO_SHA, writeLayoutDecks
+} from '../fixtures/free-layout/decks.ts';
 import { HUB, tempDir } from '../helpers/build.ts';
 import { matchVideoColor } from '../helpers/color.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
@@ -354,6 +356,22 @@ test('capture paints the layout together when the image arrives after the text',
 	expect(change.channel).toBeLessThanOrEqual(4);
 });
 
+// Capture draws the video frame on a canvas and presentation shows the video itself, so check both.
+for (const mode of ['capture', 'present'] as const) {
+	test(`${mode} shows what lies behind the transparent pixels and empty bands of media`, async ({ page }) => {
+		await page.setViewportSize({ width: 1280, height: 720 });
+		await open(page, '/decks/see-through/' + mode);
+		await page.evaluate(() => window.__deck.ready());
+		const png = await snapshot(page);
+		const behind = [0, 114, 178];
+		expect(sampleRgb(png, { x: 350, y: 200, w: 100, h: 100 }), 'opaque half of the picture').toEqual(SUBJECT);
+		expect(sampleRgb(png, { x: 150, y: 200, w: 100, h: 100 }), 'transparent half of the picture').toEqual(behind);
+		expect(sampleRgb(png, { x: 250, y: 110, w: 100, h: 20 }), 'band above the picture').toEqual(behind);
+		expect(matchVideoColor(sampleRgb(png, { x: 850, y: 250, w: 100, h: 100 })).color, 'video frame').not.toBe('other');
+		expect(sampleRgb(png, { x: 850, y: 110, w: 100, h: 40 }), 'band above the video').toEqual(behind);
+	});
+}
+
 test('missing image rejects capture and leaves a placeholder in presentation', async ({ page }) => {
 	await open(page, '/decks/missing-image/capture');
 	const failure = await page.evaluate(() => window.__deck.ready().then(
@@ -363,7 +381,9 @@ test('missing image rejects capture and leaves a placeholder in presentation', a
 	await open(page, '/decks/missing-image/present');
 	await page.evaluate(() => window.__deck.ready());
 	await expect(stageOf(page).getByText(TITLE, { exact: true })).toBeVisible();
-	await expect(stageOf(page).locator('[data-media-unread]')).toBeVisible();
+	const placeholder = stageOf(page).locator('[data-media-unread]');
+	await expect(placeholder).toBeVisible();
+	await expect(placeholder, 'only an unread medium is filled with the surface color').toHaveCSS('background-color', 'rgb(244, 244, 245)');
 	const missing = await page.request.get(hub.url + '/media/' + MEDIA_MISSING);
 	expect(missing.status()).toBe(404);
 });
