@@ -401,8 +401,9 @@ test('셋을 이어서 골라 ⌘D로 복제하고 한 번에 되돌린다. 하�
 	// 검색에 가려진 구간은 고른 것에 남지 않는다
 	await page.keyboard.press('Shift+ArrowUp');
 	const search = page.getByRole('searchbox', { name: '구간 검색' });
-	await search.pressSequentially('구간');
-	await chosen(page, ['s'], 's');
+	await search.pressSequentially('구간 2');
+	await expect(search).toHaveValue('구간 2');
+	await order(page, [q]);
 	await search.fill('구간');
 	await order(page, [p, q, r, u]);
 	await heading(page, 'p').click({ modifiers: ['ControlOrMeta'] });

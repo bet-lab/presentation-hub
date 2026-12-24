@@ -39,6 +39,11 @@
 	// 공급자가 스스로 만든 관리자는 기본 플러그인으로 먼저 한 번 돈다
 	const manager = new DragDropManager({ plugins: dragPlugins });
 	onDestroy(() => manager.destroy());
+	/** 고른 것을 먼저 줄인다. 검색어를 먼저 바꾸면 아래 효과가 첫 글자를 지운다. */
+	function search(value: string) {
+		actions.choose([]);
+		filter = value;
+	}
 	/** 이어서 고를 때 처음 고른 구간 */
 	let anchor: string | null = null;
 	const touch = '[@media(hover:none)]:min-h-11 [@media(hover:none)]:min-w-11';
@@ -260,7 +265,7 @@
 				<h2 id={uid + '-title'} class="font-semibold">구간</h2>
 				<span class="text-2xs tabular-nums text-muted-foreground" data-list-count>{#if view.chosen.length > 1}<strong class="font-semibold text-foreground">{view.chosen.length}개 고름</strong>{/if}{view.chosen.length > 1 ? ' · ' : ''}{entries.rows.length}구간 · {entries.count}자리</span>
 			</div>
-			<Input type="search" aria-label="구간 검색" placeholder="구간 검색" bind:value={filter} oninput={() => actions.choose([])} />
+			<Input type="search" aria-label="구간 검색" placeholder="구간 검색" bind:value={() => filter, search} />
 		</div>
 		<div>
 			{#if inserting}
