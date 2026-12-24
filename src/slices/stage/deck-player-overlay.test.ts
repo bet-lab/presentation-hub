@@ -109,6 +109,26 @@ describe('만든 비율이 다른 구간', () => {
 		expect(mounted.get('b')?.className).toBe('ph-theme');
 	});
 
+	it('값이 하나도 없어도 장면이 준비를 마치며 칠한 바탕을 여백에 칠한다', async () => {
+		const loaded = deferred<void>();
+		const plain = titled('a');
+		const late = {
+			...plain,
+			mount: (target: HTMLElement, input: Input) => ({
+				...plain.mount(target, input),
+				ready: loaded.promise.then(() => { target.firstElementChild?.setAttribute('style', 'background: rgb(7, 8, 9)'); })
+			})
+		};
+		const h = start({ chunks: { ...chunks, [abs(`${GEN}/scenes/a.js`)]: late }, expandDeck: () => deck({}, kept) });
+		h.send(deckMessage(1, { at: 0 }));
+		await passFrames(h);
+		expect(stops(h.replies)).toEqual([]);
+		loaded.resolve();
+		await passFrames(h);
+		expect(stops(h.replies)).toEqual([{ type: 'stop', seq: 1, at: 0 }]);
+		expect(themeRoot(h.root).style.background).toBe('rgb(7, 8, 9)');
+	});
+
 	/** 구간 1 로 넘어가는 첫 프레임까지 그린 뒤의 전환 보고 */
 	const crossed = async (timeline: TimelineJson): Promise<unknown> => {
 		const h = start({ heldFrames: true, chunks, playback: fakePlayback({ flowing: true }), expandDeck: () => timeline });

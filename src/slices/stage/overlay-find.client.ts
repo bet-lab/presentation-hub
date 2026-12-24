@@ -70,6 +70,8 @@ type Leaf = { readonly path: Pointer; readonly text: string; readonly isNumber: 
 
 /** 화면의 글과 내용의 글을 견주는 꼴. 장면은 글을 낱말이나 글자로 쪼개 그리므로 빈칸은 보지 않는다 */
 export const keyOf = (text: string): string => text.replace(/\s+/g, '');
+/** 쪼개 그린 글을 알아보는 꼴. 장면은 강조 표시와 괄호를 걷어 내고 그리고 목록의 글 앞에 번호를 붙이므로, 기호와 앞 번호를 뺀다 */
+const plainOf = (key: string): string => key.replace(/[^\p{L}\p{N}]+/gu, '').replace(/^\p{N}+(?=\p{L})/u, '') || key;
 const linesOf = (text: string): string[] => (text.includes('\n') ? [text, ...text.split('\n')] : [text]);
 
 const leavesOf = (value: unknown, path: Pointer = []): Leaf[] => {
@@ -132,6 +134,9 @@ const groupBy = (screen: ScreenReading, key: (seen: Seen) => string): ReadonlyMa
 	return groups;
 };
 
+/** 요소가 직접 가진 글, 안의 글 전체와 그것을 견주는 두 꼴 */
+type Keys = { readonly own: string; readonly full: string; readonly plain: string };
+
 /** 화면을 읽은 것에서 항목마다 값을 걸 요소를 찾는다. 항목의 차례이고, 찾지 못한 항목은 빈 목록이다. 요소는 문서 차례다 */
 export type FindAdjusted = (screen: ScreenReading) => readonly (readonly Seen[])[];
 
@@ -145,6 +150,13 @@ type Sought =
 export function createFinder(adjust: readonly Adjustment[], props: SceneProps): FindAdjusted {
 	const leaves = leavesOf(props.entries);
 	const contentKeys = new Set(leaves.flatMap((leaf) => leaf.keys));
+	const contentPlain = new Set([...contentKeys].map(plainOf));
+	/** 요소가 통째로 보이는 글이 key 가 아닌 내용의 다른 글인지 */
+	const showsOther = ({ full, plain }: Keys, key: string): boolean => {
+		if (full !== key && contentKeys.has(full)) return true;
+		const wanted = plainOf(key);
+		return plain !== wanted && plain.includes(wanted) && contentPlain.has(plain);
+	};
 	const texts = new Set(leaves.filter((leaf) => !leaf.isNumber).flatMap((leaf) => leaf.keys));
 	const sought = adjust.map(({ place }): Sought => {
 		if (!(place instanceof FieldPlace)) return { order: place, inContent: place.text !== null && mentions(props.entries, place.text) };
@@ -153,21 +165,24 @@ export function createFinder(adjust: readonly Adjustment[], props: SceneProps): 
 	});
 
 	return (screen) => {
-		const keys = new Map(screen.all.map((seen) => [seen, { own: keyOf(seen.own), full: keyOf(seen.full) }]));
-		const keysOf = (seen: Seen) => keys.get(seen) ?? { own: '', full: '' };
+		const keys = new Map(screen.all.map((seen): [Seen, Keys] => {
+			const full = keyOf(seen.full);
+			return [seen, { own: keyOf(seen.own), full, plain: plainOf(full) }];
+		}));
+		const keysOf = (seen: Seen): Keys => keys.get(seen) ?? { own: '', full: '', plain: '' };
 		const byOwn = groupBy(screen, (seen) => keysOf(seen).own);
 		const byFull = groupBy(screen, (seen) => keysOf(seen).full);
 		const declaring = screen.all.filter((seen) => seen.declares);
-		/** 요소마다, 그 요소를 품은 요소가 통째로 보이는 내용의 글. 장면이 칸의 자리를 따로 적은 요소에서는 새로 센다 */
-		const around = new Map<Seen, readonly string[]>();
+		/** 요소마다, 그 요소를 품고 내용의 글 하나를 통째로 보이는 요소의 글. 장면이 칸의 자리를 따로 적은 요소에서는 새로 센다 */
+		const around = new Map<Seen, readonly Keys[]>();
 		for (const seen of screen.all) {
-			const { full } = keysOf(seen);
+			const text = keysOf(seen);
 			const outer = around.get(seen) ?? [];
-			const next = contentKeys.has(full) ? [...outer, full] : outer;
+			const next = contentKeys.has(text.full) || contentPlain.has(text.plain) ? [...outer, text] : outer;
 			for (const child of seen.children) around.set(child, sameOwner(child.from, seen.from) ? next : []);
 		}
 		/** 내용의 다른 글을 쪼개 그린 조각인지 */
-		const isPiece = (seen: Seen, key: string): boolean => (around.get(seen) ?? []).some((text) => text !== key);
+		const isPiece = (seen: Seen, key: string): boolean => (around.get(seen) ?? []).some((text) => showsOther(text, key));
 
 		/** 장면이 적은 자리 가운데 그 칸을 품은 가장 안쪽 것. 그 칸의 글은 그 요소 안에만 있다 */
 		const owner = (path: Pointer): Pointer | null =>
@@ -178,11 +193,10 @@ export function createFinder(adjust: readonly Adjustment[], props: SceneProps): 
 
 		/** 그 글을 보이는 요소. 직접 가진 글을 먼저 견주고, 없으면 안의 글 전체가 같은 가장 안쪽 요소다 */
 		const showing = (key: string, scope: Pointer | null): readonly Seen[] => {
-			const own = (byOwn.get(key) ?? []).filter((seen) => {
-				const { full } = keysOf(seen);
-				// 안의 글까지 이으면 내용의 다른 글인 요소는 그 글을 쪼개 보이는 것이다
-				return sameOwner(seen.from, scope) && (full === key || !contentKeys.has(full)) && !isPiece(seen, key);
-			});
+			// 안의 글까지 이으면 내용의 다른 글인 요소는 그 글을 쪼개 보이는 것이다
+			const own = (byOwn.get(key) ?? []).filter(
+				(seen) => sameOwner(seen.from, scope) && !showsOther(keysOf(seen), key) && !isPiece(seen, key)
+			);
 			if (own.length > 0) return own;
 			return (byFull.get(key) ?? []).filter(
 				(seen) => sameOwner(seen.from, scope) && !seen.children.some((child) => keysOf(child).full === key) && !isPiece(seen, key)
