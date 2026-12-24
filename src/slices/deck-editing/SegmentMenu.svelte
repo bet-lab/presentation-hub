@@ -14,14 +14,16 @@
 	import { clipSelection, duplicateSelection, removeSelection } from './segment-list.client.ts';
 	import { segmentReference } from './segment-reference.client.ts';
 
-	let { view, actions, open = $bindable(), at, restore }: EditorPart & {
-		open: boolean; at: { x: number; y: number } | HTMLElement | null; restore(): void;
+	let { view, actions, open = $bindable(), at, aimed, restore }: EditorPart & {
+		open: boolean; at: { x: number; y: number } | HTMLElement | null; aimed(): boolean; restore(): void;
 	} = $props();
 	const anchor = $derived(!at || at instanceof HTMLElement ? at : {
 		getBoundingClientRect: () => DOMRect.fromRect({ x: at.x, y: at.y })
 	});
 	const item = '[@media(hover:none)]:min-h-11';
 	const part = () => ({ view: actions.current(), actions });
+	/** 연 때의 대상이 아니면 명령을 버린다. */
+	const onAimed = (command: () => unknown) => () => { if (aimed()) command(); };
 
 	/** 다시 할 때도 처음 담으려던 구간만 다룬다. */
 	async function take(cut: boolean, from = part()) {
@@ -45,20 +47,20 @@
 		onCloseAutoFocus={(event) => { event.preventDefault(); restore(); }}>
 		<DropdownMenu.Group>
 			{#if view.chosen.length > 1}<DropdownMenu.GroupHeading>구간 {view.chosen.length}개</DropdownMenu.GroupHeading>{/if}
-			<DropdownMenu.Item class={item} disabled={!view.writable} onSelect={() => duplicateSelection(part())}>
+			<DropdownMenu.Item class={item} disabled={!view.writable} onSelect={onAimed(() => duplicateSelection(part()))}>
 				<CopyPlus aria-hidden="true" />복제<DropdownMenu.Shortcut>{shortcut('D')}</DropdownMenu.Shortcut>
 			</DropdownMenu.Item>
-			<DropdownMenu.Item class={item} onSelect={() => void take(false)}>
+			<DropdownMenu.Item class={item} onSelect={onAimed(() => take(false))}>
 				<Copy aria-hidden="true" />복사<DropdownMenu.Shortcut>{shortcut('C')}</DropdownMenu.Shortcut>
 			</DropdownMenu.Item>
-			<DropdownMenu.Item class={item} disabled={!view.writable} onSelect={() => void take(true)}>
+			<DropdownMenu.Item class={item} disabled={!view.writable} onSelect={onAimed(() => take(true))}>
 				<Scissors aria-hidden="true" />잘라내기<DropdownMenu.Shortcut>{shortcut('X')}</DropdownMenu.Shortcut>
 			</DropdownMenu.Item>
 		</DropdownMenu.Group>
 		<DropdownMenu.Separator />
-		<DropdownMenu.Item class={item} onSelect={() => void refer()}><ClipboardCopy aria-hidden="true" />에이전트용 참조 복사</DropdownMenu.Item>
+		<DropdownMenu.Item class={item} onSelect={onAimed(() => refer())}><ClipboardCopy aria-hidden="true" />에이전트용 참조 복사</DropdownMenu.Item>
 		<DropdownMenu.Separator />
-		<DropdownMenu.Item class={item} variant="destructive" disabled={!view.writable} onSelect={() => removeSelection(part())}>
+		<DropdownMenu.Item class={item} variant="destructive" disabled={!view.writable} onSelect={onAimed(() => removeSelection(part()))}>
 			<Trash aria-hidden="true" />삭제<DropdownMenu.Shortcut>{onApple() ? '⌫' : 'Del'}</DropdownMenu.Shortcut>
 		</DropdownMenu.Item>
 	</DropdownMenu.Content>

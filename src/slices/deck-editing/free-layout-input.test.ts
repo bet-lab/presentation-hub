@@ -169,3 +169,14 @@ describe('자유 배치 입력의 수명', () => {
 		expect(h.publish.mock.calls.map(([state]) => [state.segment, state.pick])).toEqual([['one', 0], ['two', null]]);
 	});
 });
+
+it('덮개에서는 잘라 내기와 ⌘D를 받아 막아 구간 단축키로 넘기지 않는다', () => {
+	const h = start();
+	const events = [new Event('cut', { cancelable: true }), ...[{ metaKey: true }, { ctrlKey: true }].map((modifier) =>
+		new KeyboardEvent('keydown', { key: 'd', code: 'KeyD', cancelable: true, ...modifier }))];
+	for (const event of events) {
+		h.cover.dispatchEvent(event);
+		expect(event.defaultPrevented).toBe(true);
+	}
+	expect(h.commit).not.toHaveBeenCalled();
+});

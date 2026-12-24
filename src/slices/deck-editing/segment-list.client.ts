@@ -67,6 +67,31 @@ export function afterSelection(view: EditorView) {
 	return index < 0 ? view.deck.segments.length : index + 1;
 }
 
+const layer = '[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"],[data-slot="command"]';
+// 체크박스에는 쓰는 중인 글이 없다. 켜고 끈 것을 바로 되돌릴 수 있게 편집기의 키를 받는다.
+const editable = 'input:not([type="checkbox"]),textarea,select,[contenteditable]:not([contenteditable="false"]),[role="textbox"]';
+
+/** 대화창·메뉴·목록 상자 안이다. */
+export const layered = (at: Element) => !!at.closest(layer);
+
+/** 입력 칸에서 쓰는 중이거나, 대화창·메뉴·목록 상자가 열려 있다. */
+export const writing = (at: Element) => !!at.closest(editable) || layered(at) ||
+	!!document.querySelector(':is(' + layer + '):not([data-state="closed"]):not([hidden])');
+
+export const lifted = () => !!document.querySelector('[data-lifted]');
+
+/**
+ * 늦게 끝난 일이 고른 구간과 초점을 옮겨도 되는지 본다. then 가운데 하나에서 고른 것과 편집하던 것이 지금도 그대로이고,
+ * 구간을 집거나 다른 일을 시작하지 않았다. 함께 고른 구간만 바꾸면 판은 오르지 않는다.
+ */
+export function untouched(now: EditorView, ...then: (EditorView | null)[]) {
+	const focus = document.activeElement;
+	// 닫히는 중인 메뉴에 남은 초점은 다른 일이 아니다
+	const at = !focus || focus.closest('[role="menu"][data-state="closed"]') ? document.body : focus;
+	return then.some((view) => view?.revision === now.revision && view.chosen.join() === now.chosen.join()) &&
+		!lifted() && !writing(at);
+}
+
 /** 놓은 구간들을 고르고 첫 구간으로 간다. */
 export function placeSegments(actions: EditorActions, op: EditJson & { kind: 'duplicate' }) {
 	if (!actions.commit(op, { segment: op.ids[0], beat: 0 }, true)) return false;
@@ -82,12 +107,12 @@ export function duplicateSelection({ view, actions }: EditorPart) {
 	return placeSegments(actions, placeClip(view.deck, copied.clip, last + 1, actions.freshId));
 }
 
-/** 지운 자리의 다음 구간으로 가고, 없으면 앞 구간으로 간다. */
-export function removeSelection({ view, actions }: EditorPart, ids: readonly string[] = view.chosen) {
+/** 지운 자리의 다음 구간으로 가고, 없으면 앞 구간으로 간다. stay면 고른 것과 초점을 둔다. */
+export function removeSelection({ view, actions }: EditorPart, ids: readonly string[] = view.chosen, stay = false) {
 	if (!view.writable || !ids.length) return false;
 	const { segments } = view.deck;
 	const next = segments[segments.findLastIndex(({ id }) => ids.includes(id)) + 1] ?? segments.findLast(({ id }) => !ids.includes(id));
-	return actions.commit({ kind: 'remove', ids: [...ids] }, next && { segment: next.id, beat: 0 }, true);
+	return actions.commit({ kind: 'remove', ids: [...ids] }, stay || !next ? undefined : { segment: next.id, beat: 0 }, !stay);
 }
 
 /**
@@ -104,18 +129,18 @@ export async function clipSelection({ view, actions }: EditorPart, cut: boolean)
 		return cut ? '클립보드에 담지 못해 구간을 지우지 않았습니다.' : '클립보드에 담지 못했습니다.';
 	}
 	const now = actions.current();
-	if (cut && (now.deck !== view.deck || !removeSelection({ view: now, actions }, view.chosen))) {
+	if (cut && (now.deck !== view.deck || !removeSelection({ view: now, actions }, view.chosen, !untouched(now, view)))) {
 		return { message: `구간 ${view.chosen.length}개를 복사했습니다. 그사이 덱이 바뀌어 지우지는 않았습니다.`, all: null };
 	}
 	return clipped;
 }
 
-/** 이어진 구간을 모두 고른다. 그사이 없어진 구간은 빠진다. */
+/** 이어진 구간을 모두 고른다. 그사이 없어진 구간은 빠지고, 지금 구간이 그대로면 보던 멈춤점을 둔다. */
 export function chooseAll(actions: EditorActions, ids: readonly string[]) {
 	const { deck, segment } = actions.current();
 	const rows = deck.segments.filter(({ id }) => ids.includes(id));
 	const at = rows.find(({ id }) => id === segment?.id) ?? rows[0];
-	if (at) actions.choose(ids, { segment: at.id, beat: 0 }, true);
+	if (at) actions.choose(ids, at.id === segment?.id ? undefined : { segment: at.id, beat: 0 }, true);
 }
 
 /** id는 집은 줄이고 ids는 함께 움직이는 묶음이다 */
@@ -134,18 +159,29 @@ export function landing({ deck: { segments } }: EditorView, { id, ids }: MoveLif
 	return segments.filter((row) => !ids.includes(row.id)).indexOf(over) + (index > from ? 1 : 0);
 }
 
-/** 묶음을 한 칸 옮길 때 넘어갈 줄 */
-export const neighbor = ({ deck: { segments } }: EditorView, ids: readonly string[], step: number) => step < 0
-	? segments.findIndex(({ id }) => ids.includes(id)) - 1
-	: segments.findLastIndex(({ id }) => ids.includes(id)) + 1;
+type Shown = readonly { id: string }[];
 
-/** 집은 채 한 칸 움직일 줄. 함께 집은 다른 줄은 건너뛰고 집은 줄은 제자리로 친다. 더 없으면 null이다. */
-export function nextStep({ deck: { segments } }: EditorView, { id, ids }: MoveLift, from: number, step: number) {
+/** 그 자리에서 step 쪽으로 처음 만나는, 검색에 가려지지 않았고 wanted에 맞는 줄. 더 없으면 null이다. */
+function seek(segments: Shown, shown: Shown, from: number, step: number, wanted: (id: string) => boolean) {
 	for (let index = from + step; segments[index]; index += step) {
-		const row = segments[index];
-		if (row && (row.id === id || !ids.includes(row.id))) return index;
+		const id = segments[index]?.id ?? '';
+		if (wanted(id) && shown.some((row) => row.id === id)) return index;
 	}
 	return null;
+}
+
+/** 묶음을 한 칸 옮길 때 넘어갈 줄. 더 없으면 -1이다. */
+export function neighbor({ deck: { segments } }: EditorView, ids: readonly string[], step: number, shown: Shown = segments) {
+	const moving = (row: { id: string }) => ids.includes(row.id);
+	const edge = step < 0 ? segments.findIndex(moving) : segments.findLastIndex(moving);
+	return seek(segments, shown, edge, step, (id) => !ids.includes(id)) ?? -1;
+}
+
+/** 집은 채 한 칸 움직일 줄. 함께 집은 다른 줄은 건너뛰고 집은 줄은 제자리로 친다. 더 없으면 null이다. */
+export function nextStep(
+	{ deck: { segments } }: EditorView, { id, ids }: MoveLift, from: number, step: number, shown: Shown = segments
+) {
+	return seek(segments, shown, from, step, (row) => row === id || !ids.includes(row));
 }
 
 /** 줄을 눌러 고를 것. 검색으로 가려진 구간은 넣지 않는다. anchor는 이어서 고를 때 처음 고른 구간이다. */

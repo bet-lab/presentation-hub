@@ -8,6 +8,7 @@
 	import { Input } from '$hub-ui/ui/input/index.ts';
 	import { dragPlugins } from './drag.client.ts';
 	import type { EditorPart, WatchPicture } from './editor.client.ts';
+	import type { DeckJson } from './format.wire.ts';
 	import { onApple } from './editor-clipboard.client.ts';
 	import {
 		destination, drop, duplicateSelection, landing, liftRow, matchesSearch, neighbor, nextStep, pickRow, readPictures, removeSelection,
@@ -34,9 +35,17 @@
 	let speech = $state('');
 	let menuOpen = $state(false);
 	let menuAt = $state.raw<{ x: number; y: number } | HTMLElement | null>(null);
+	/** 메뉴를 연 줄과 그때의 덱·고른 구간. 메뉴는 이 대상에만 건다. */
+	let menuFrom = $state.raw<{ row: string; chosen: string; deck: DeckJson } | null>(null);
+	const aimed = () => actions.current().chosen.join() === menuFrom?.chosen;
 	// 공급자가 스스로 만든 관리자는 기본 플러그인으로 먼저 한 번 돈다
 	const manager = new DragDropManager({ plugins: dragPlugins });
 	onDestroy(() => manager.destroy());
+	/** 고른 것을 먼저 줄인다. 검색어를 먼저 바꾸면 아래 효과가 첫 글자를 지운다. */
+	function search(value: string) {
+		actions.choose([]);
+		filter = value;
+	}
 	/** 이어서 고를 때 처음 고른 구간 */
 	let anchor: string | null = null;
 	const touch = '[@media(hover:none)]:min-h-11 [@media(hover:none)]:min-w-11';
@@ -54,7 +63,8 @@
 		const now = actions.current();
 		const next = pickRow(now, shown, row.id, anchor, by);
 		anchor = next.anchor;
-		actions.choose(next.ids, { segment: next.now, beat: 0 }, true);
+		// 지금 구간이 그대로면 보던 멈춤점을 둔다
+		actions.choose(next.ids, next.now === now.segment?.id ? undefined : { segment: next.now, beat: 0 }, true);
 		if (by !== 'one') speech = `구간 ${next.ids.length}개를 골랐습니다.`;
 	}
 
@@ -66,7 +76,8 @@
 			return;
 		}
 		anchor = row.id;
-		if (beat === undefined) actions.choose([row.id], { segment: row.id, beat: 0 });
+		// WebKit은 누른 단추에 초점을 두지 않는다
+		if (beat === undefined) actions.choose([row.id], { segment: row.id, beat: 0 }, true);
 		else actions.select({ segment: row.id, beat });
 	}
 
@@ -74,8 +85,22 @@
 		// 손가락으로 길게 누르면 집은 뒤에 오른쪽 누르기가 이어서 온다
 		if (lifted) return;
 		if (!view.chosen.includes(row.id)) actions.choose([row.id], { segment: row.id, beat: 0 });
+		const { chosen, deck } = actions.current();
+		menuFrom = { row: row.id, chosen: chosen.join(), deck };
 		menuAt = at;
 		void tick().then(() => { menuOpen = true; });
+	}
+
+	// 바깥에서 지우거나 되돌려 대상이 달라졌으면 메뉴를 닫는다.
+	$effect(() => {
+		if (menuOpen && view.chosen.join() !== menuFrom?.chosen) menuOpen = false;
+	});
+
+	/** 덱과 고른 것이 그대로면 메뉴를 연 줄로, 바뀌었으면 지금 구간으로 초점을 돌린다. */
+	function leaveMenu() {
+		const now = actions.current();
+		const id = now.deck === menuFrom?.deck && aimed() ? menuFrom.row : now.segment?.id;
+		if (id) focusSegment(id);
 	}
 
 	// 고르기·훑기는 같은 판의 촬영 요청을 다시 시작하지 않는다.
@@ -215,9 +240,9 @@
 		}
 		if (event.altKey && !keyboard) {
 			const lift = liftRow(view, row.id);
-			drop({ view: actions.current(), actions }, lift, neighbor(view, lift.ids, step));
+			drop({ view: actions.current(), actions }, lift, neighbor(view, lift.ids, step, shown));
 		} else if (keyboard && position !== null && lifted?.kind === 'move') {
-			const next = entries.rows[nextStep(view, lifted, position, step) ?? -1];
+			const next = entries.rows[nextStep(view, lifted, position, step, shown) ?? -1];
 			if (next) {
 				position = next.index;
 				speech = ((landing(view, lifted, position) ?? position) + 1) + '번째 자리';
@@ -252,7 +277,7 @@
 				<h2 id={uid + '-title'} class="font-semibold">구간</h2>
 				<span class="text-2xs tabular-nums text-muted-foreground" data-list-count>{#if view.chosen.length > 1}<strong class="font-semibold text-foreground">{view.chosen.length}개 고름</strong>{/if}{view.chosen.length > 1 ? ' · ' : ''}{entries.rows.length}구간 · {entries.count}자리</span>
 			</div>
-			<Input type="search" aria-label="구간 검색" placeholder="구간 검색" bind:value={filter} oninput={() => actions.choose([])} />
+			<Input type="search" aria-label="구간 검색" placeholder="구간 검색" bind:value={() => filter, search} />
 		</div>
 		<div>
 			{#if inserting}
@@ -264,7 +289,7 @@
 				{#each shown as row (row.id)}
 					<SegmentItem {view} {actions} {row} pictures={source} {watchPicture} retry={() => retry++}
 						instruction={uid + '-keys'} moving={lifted?.kind === 'move' && lifted.ids.includes(row.id)} placement={mark(row)} {onkey}
-						chosen={view.chosen.includes(row.id)} {pick} menu={openMenu} menuOpen={menuOpen && view.segment?.id === row.id} />
+						chosen={view.chosen.includes(row.id)} {pick} menu={openMenu} menuOpen={menuOpen && menuFrom?.row === row.id} />
 				{:else}
 					<li class="p-3 text-muted-foreground" class:bg-accent={position === 0}>
 						{entries.count ? '검색에 맞는 구간이 없습니다.' : '아직 구간이 없습니다.'}
@@ -282,7 +307,7 @@
 		</div>
 		<p class="sr-only" id={uid + '-keys'}>Shift와 위아래 방향키로 이어서 고릅니다.{view.writable ? ' 스페이스로 집고 위아래 방향키로 옮긴 뒤 스페이스로 놓습니다. Esc로 취소합니다.' : ''}</p>
 		<p class="sr-only" role="status">{speech}</p>
-		<SegmentMenu {view} {actions} bind:open={menuOpen} at={menuAt} restore={() => { if (view.segment) focusSegment(view.segment.id); }} />
+		<SegmentMenu {view} {actions} bind:open={menuOpen} at={menuAt} {aimed} restore={leaveMenu} />
 	</section>
 	<DragOverlay dropAnimation={null}>
 		{#snippet children(item)}

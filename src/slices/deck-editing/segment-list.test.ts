@@ -215,7 +215,7 @@ describe('메뉴로 담기', () => {
 		expect(JSON.parse(written.mock.calls[0]?.[0].split('\n')[1] ?? '').segments).toHaveLength(2);
 		expect(part.commit).not.toHaveBeenCalled();
 		chooseAll(part.actions, ['a', 'B', 'D', 'gone']);
-		expect(part.actions.choose).toHaveBeenCalledExactlyOnceWith(['a', 'B', 'D', 'gone'], { segment: 'B', beat: 0 }, true);
+		expect(part.actions.choose).toHaveBeenCalledExactlyOnceWith(['a', 'B', 'D', 'gone'], undefined, true);
 		part.view.chosen = ['B', 'D'];
 		vi.stubGlobal('navigator', { platform: 'Win32', clipboard: { writeText: written } });
 		expect(await clipSelection(part, false)).toMatchObject({ message: '구간 2개를 복사했습니다. Ctrl+V로 붙여넣으세요.', all: null });
@@ -291,5 +291,35 @@ describe('저장 판과 정지 자리의 결합', () => {
 		controller.abort();
 		expect(await readPictures(view, 3, controller.signal, request)).toEqual({ state: 'failed' });
 		expect(request).toHaveBeenCalledTimes(1);
+	});
+});
+
+it('검색에 가려진 줄은 키보드 이동에서 건너뛴다', () => {
+	const { view } = lettered('abcde', 'c');
+	const shown = [...'ace'].map((id) => ({ id }));
+	const lift = liftRow(view, 'c');
+	expect([neighbor(view, lift.ids, -1, shown), neighbor(view, lift.ids, 1, shown)]).toEqual([0, 4]);
+	expect([nextStep(view, lift, 2, 1, shown), nextStep(view, lift, 2, -1, shown), nextStep(view, lift, 4, 1, shown)]).toEqual([4, 0, null]);
+});
+
+describe('늦게 끝난 메뉴의 잘라내기', () => {
+	afterEach(() => {
+		vi.unstubAllGlobals();
+		document.body.replaceChildren();
+	});
+	const add = (html: string) => { document.body.innerHTML = html; document.querySelector<HTMLElement>('[tabindex],input')?.focus(); };
+
+	it.each([
+		['다른 구간을 골랐으면', (view: EditorView) => { view.chosen = ['d']; view.revision++; }, false],
+		['글을 쓰기 시작했으면', () => add('<input>'), false],
+		['대화창을 열었으면', () => add('<div role="dialog"></div>'), false],
+		['구간을 집었으면', () => add('<div data-lifted></div>'), false],
+		['닫히는 중인 메뉴에 초점이 남았을 뿐이면', () => add('<div role="menu" data-state="closed"><div tabindex="0"></div></div>'), true]
+	])('%s 지우기만 하는지 가린다', async (_, meanwhile, move) => {
+		const part = lettered('abcde', 'b');
+		vi.stubGlobal('navigator', { platform: 'MacIntel', clipboard: { writeText: async () => meanwhile(part.view) } });
+		expect(await clipSelection({ ...part, view: { ...part.view } }, true)).toMatchObject({ message: expect.stringContaining('잘라냈습니다') });
+		expect(part.commit).toHaveBeenCalledExactlyOnceWith(
+			{ kind: 'remove', ids: ['b'] }, move ? { segment: 'c', beat: 0 } : undefined, move);
 	});
 });
