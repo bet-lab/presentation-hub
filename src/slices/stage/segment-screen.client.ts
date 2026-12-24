@@ -8,13 +8,13 @@ import type { RecordTime } from './frame-timing.client.ts';
 import { errorMessage, sceneInputJson } from './message.wire.ts';
 import { sceneMedia, type MediaResolver } from './media.client.ts';
 import { migrateSegment } from './migrate.client.ts';
-import { createStageFrame, mountSceneModule, type MountedSceneModule, type ViewSource } from './mount.client.ts';
+import { createStageFrame, mountSceneModule, type MountedSceneModule, type StageFrame, type ViewSource } from './mount.client.ts';
 import { detachLinks, discardFrame, prepareScene, removePlaced, sameSceneOrThrow, type Placed, type Prepared } from './place.client.ts';
 import { segmentMedia } from './deck-plan.wire.ts';
 import type { SceneMetaListJson, TimelineJson } from './ports.ts';
 import { createPreloads } from './preload.client.ts';
 import { missingBox, unmigratedBox } from './scene-box.client.ts';
-import type { SegmentDraw } from './segment.model.ts';
+import { Hidden, type SegmentDraw } from './segment.model.ts';
 
 // 덱 길이 화면에 띄운 구간들. 구간마다 무대 틀(.ph-stage > .ph-theme)이 하나다. 구간을 불러오고(장면 청크와 장면 스타일) 올리고
 // 거두며, 구간의 CSS 움직임을 그 구간의 시각에 멈추거나 흐르게 한다. 어느 구간을 언제 올리고 무엇을 기다릴지는 이동 그리기
@@ -55,9 +55,12 @@ export type Watcher = { readonly owner: object; changed(): void; prepared(): voi
  *   앞으로 가는 이동이 흐르게 하는 동안에는 바꾸지 않는다(잇단 앞으로 가는 이동에서 다시 맞추지 않는다)
  * - seen: 이 구간이 본 @keyframes 애니메이션. 올릴 때와 update 할 때마다 그때의 움직임 목록을 더한다. 끝나서 목록에서 빠진 유한
  *   애니메이션도 기준 화면에서 맞추려는 것이다(animations.client.ts). 구간을 내리면 버린다
+ * - copy: 같은 장면을 지금 입력(input)으로 하나 더 올릴 숨은 틀을 만든다. 캔버스에 그린 물체를 찾을 때만 쓰고(object-picker.client.ts),
+ *   부른 쪽이 거둔다. 상자로 그린 구간에는 없다
  */
 export type Segment = {
 	readonly placed: Placed;
+	readonly copy: (() => { readonly frame: StageFrame; mount(signal: AbortSignal): MountedSceneModule }) | null;
 	readonly media: AbortController;
 	input: StageInput;
 	readonly props: SceneProps;
@@ -215,11 +218,12 @@ export function createSegmentScreen(o: SegmentScreenOptions): SegmentScreen {
 		const owner = new AbortController();
 		const meta = metas.scenes.find((item) => item.id === draw.segment.scene.text);
 		const refs = meta && typeof fresh !== 'string' && props instanceof SceneProps ? segmentMedia(meta.fields, props) : [];
-		const placed = (mounted: MountedSceneModule, links: readonly HTMLLinkElement[], shown: SceneProps): Segment => {
+		const placed = (mounted: MountedSceneModule, links: readonly HTMLLinkElement[], shown: SceneProps, copy: Segment['copy'] = null): Segment => {
 			// 쪽 틀은 장면(또는 장면 대신 놓은 상자)을 올린 뒤에 그 위로 얹는다
 			frame.setPageFrame(draw.pageFrame);
 			const segment: Segment = {
 				placed: { mounted, frame, links },
+				copy,
 				media: owner,
 				input: draw.input,
 				props: shown,
@@ -287,20 +291,24 @@ export function createSegmentScreen(o: SegmentScreenOptions): SegmentScreen {
 			detachLinks(fresh.links);
 			return placed(unmigratedBox(frame.target, draw.segment.scene.text, props.error), [], draw.input.props);
 		}
+		const start = (target: HTMLElement, signal: AbortSignal, input: StageInput): MountedSceneModule => media.using(signal, () =>
+			mountSceneModule(target, fresh.module, sceneInputJson(input.withProps(props)), media.resolve, (m) => sameSceneOrThrow(m, draw.segment.scene))
+		);
 		let mounted: MountedSceneModule;
 		try {
-			const start = () => media.using(owner.signal, () =>
-				mountSceneModule(frame.target, fresh.module, sceneInputJson(draw.input.withProps(props)), media.resolve, (m) =>
-					sameSceneOrThrow(m, draw.segment.scene)
-				)
-			);
-			mounted = refs.length > 0 ? preload.draw(frame.target, draw.input.phase, start, true) : start();
+			const first = () => start(frame.target, owner.signal, draw.input);
+			mounted = refs.length > 0 ? preload.draw(frame.target, draw.input.phase, first, true) : first();
 		} catch (error) {
 			owner.abort();
 			discardFrame(frame, fresh.links);
 			throw error;
 		}
-		return placed(mounted, fresh.links, props);
+		const segment = placed(mounted, fresh.links, props, () => {
+			const hidden = createStageFrame(o.root, o.view, draw.input.canvas, theme);
+			hidden.setVisibility(new Hidden());
+			return { frame: hidden, mount: (signal) => start(hidden.target, signal, segment.input) };
+		});
+		return segment;
 	};
 
 	const hold = (segment: Segment): void => {

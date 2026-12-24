@@ -235,6 +235,8 @@ type HarnessOptions = {
 	boot?: Record<string, unknown>;
 	/** 문서를 전체화면에 넣을 수 있는 브라우저인지. 없으면 넣을 수 있다 */
 	fullscreenSupported?: boolean;
+	/** 그림 속 물체를 고르는 길. 없으면 구운 문서처럼 고를 수 없다 */
+	objects?: PlayerOptions['objects'];
 };
 
 export let cleanup: Array<() => void> = [];
@@ -290,6 +292,7 @@ export function start(o: HarnessOptions = {}): Harness {
 	let readTiming: ReadFrameTiming | undefined;
 	const player = createPlayer({
 		observeFrames: (read) => { readTiming = read; },
+		objects: o.objects,
 		root,
 		win,
 		mode: boot.mode,
