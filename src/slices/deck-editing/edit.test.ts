@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-	applyEdit, duplicateDeck, edit, formatDeck, openDeckText, redo, startHistory, undo, validateDeck,
+	applyEdit, copySegments, duplicateDeck, edit, formatDeck, openDeckText, redo, startHistory, undo, validateDeck,
 	type DeckJson, type EditHistory, type EditJson, type SceneMetaJson, type SegmentJson
 } from './index.ts';
 
@@ -112,6 +112,45 @@ describe('한 동작의 적용과 역연산', () => {
 	])('「%s」의 사본 제목은 「%s」', (title, copied) => {
 		const source = { ...deck, title };
 		expect(accept(duplicateDeck(source, 'copy', scenes)).deck.title).toBe(copied);
+	});
+});
+
+describe('비율이 다른 덱으로 복사하기', () => {
+	const wide = { w: 1280, h: 720 } as const;
+	const tall = { w: 1280, h: 800 } as const;
+	const at = (id: string, canvas: DeckJson['canvas'], segments: SegmentJson[] = []): DeckJson => ({ ...deck, id, canvas, segments });
+	const plain: SegmentJson = { ...first, part: undefined };
+	/** from의 구간을 모두 to에 붙이고 새로 붙은 구간을 돌려준다. */
+	const paste = (from: DeckJson, to: DeckJson, redraw?: true) => {
+		const { clip } = accept(copySegments(from, from.segments.map(({ id }) => id)));
+		const ids = clip.segments.map((_, index) => to.id + '-' + index);
+		return accept(applyEdit(to, { kind: 'duplicate', index: 0, ids, parts: [], clip, ...(redraw && { redraw }) }, scenes)).deck;
+	};
+
+	it('만든 비율이 받는 덱과 다르면 적고, 원래 비율의 덱으로 돌아오면 지운다', () => {
+		const moved = paste(at('tall', tall, [plain]), at('wide', wide));
+		expect(moved.segments[0]?.canvas).toEqual(tall);
+		expect(paste(moved, at('back', tall)).segments[0]).not.toHaveProperty('canvas');
+	});
+
+	it('다른 비율로 만든 구간을 그 비율의 덱에 붙이면 비율을 지운다', () => {
+		const from = at('tall', tall, [{ ...plain, canvas: { ...wide, fit: 'redraw' } }]);
+		expect(paste(from, at('wide', wide)).segments[0]).not.toHaveProperty('canvas');
+	});
+
+	it('다시 그리기는 비율을 새로 적은 구간에만 붙이고, 전부터 적혀 있던 맞춤은 그대로 둔다', () => {
+		const from = at('wide', wide, [plain, { ...plain, id: 'kept', canvas: tall }]);
+		const to = at('other', tall);
+		expect(paste(from, to, true).segments.map(({ canvas }) => canvas)).toEqual([{ ...wide, fit: 'redraw' }, undefined]);
+		const same = at('same', wide);
+		expect(paste(from, same, true).segments.map(({ canvas }) => canvas)).toEqual([undefined, tall]);
+		const drawn = at('drawn', wide, [{ ...plain, canvas: { ...tall, fit: 'redraw' } }]);
+		expect(paste(drawn, same).segments[0]?.canvas).toEqual({ ...tall, fit: 'redraw' });
+	});
+
+	it('비율이 없는 옛 글은 붙이는 덱과 같은 비율로 본다', () => {
+		const op: EditJson = { kind: 'duplicate', index: 0, ids: ['copy'], parts: [], clip: { deckId: 'old', segments: [plain] } };
+		expect(accept(applyEdit(at('tall', tall), op, scenes)).deck.segments[0]).not.toHaveProperty('canvas');
 	});
 });
 

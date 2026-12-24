@@ -12,7 +12,8 @@ export type AdjustPlace = Pick<AdjustJson, 'at' | 'text' | 'tag' | 'of'>;
 /** 덧씌울 값 부분 */
 export type AdjustValues = Omit<AdjustJson, keyof AdjustPlace>;
 
-export type ClipJson = { deckId: string; segments: SegmentJson[] };
+/** canvas는 복사한 덱의 비율이다. 없으면 붙이는 덱과 같다고 본다 */
+export type ClipJson = { deckId: string; canvas?: DeckJson['canvas']; segments: SegmentJson[] };
 /** 목록에서 끼우거나 빼거나 옮긴 항목. move는 [지금 번호, 뺀 뒤에 넣을 번호]다 */
 export type ItemShift = { insert: number } | { remove: number } | { move: [number, number] };
 /** 목록 하나에서 끼우거나 빼거나 옮긴 항목. at은 목록의 자리(/points)다 */
@@ -21,7 +22,8 @@ export type EditJson =
 	| { kind: 'insert'; index: number; id: string; scene: string; seed: number; props: JsonObject }
 	/** index는 묶음을 뺀 목록에서 묶음의 첫 구간이 놓일 자리다. 묶음은 덱에 있던 차례를 지킨다 */
 	| { kind: 'move'; ids: string[]; index: number }
-	| { kind: 'duplicate'; index: number; ids: string[]; parts: string[]; clip: ClipJson }
+	/** redraw는 붙이는 덱과 비율이 달라 만든 비율을 새로 적는 구간을 덱의 비율로 다시 그린다 */
+	| { kind: 'duplicate'; index: number; ids: string[]; parts: string[]; clip: ClipJson; redraw?: true }
 	| { kind: 'remove'; ids: string[] }
 	| { kind: 'unlinkPart'; id: string }
 	| { kind: 'split'; id: string; at: number; newId: string; part?: string }
@@ -49,7 +51,7 @@ export function copySegments(deck: DeckJson, ids: readonly string[]): { ok: true
 	if (!ids.length || selected.size !== ids.length || segments.length !== ids.length) {
 		return { ok: false, errors: [{ rule: 'invalid-selection', path: '/ids', message: '덱에서 복사할 구간을 겹치지 않게 고른다' }] };
 	}
-	const clip: ClipJson = JSON.parse(JSON.stringify({ deckId: deck.id, segments }));
+	const clip: ClipJson = JSON.parse(JSON.stringify({ deckId: deck.id, canvas: deck.canvas, segments }));
 	return { ok: true, clip };
 }
 
@@ -59,7 +61,9 @@ export function applyEdit(deck: DeckJson, op: EditJson | InverseJson, scenes: Sc
 	const source = parseDeck(deck, { id: deck.id, scenes: metas });
 	if (!source.ok) return source;
 	const command = readEdit(op, metas, (clip) => {
-		const copied = parseDeck({ ...source.deck, id: clip.deckId, segments: clip.segments }, { id: clip.deckId, scenes: metas });
+		const copied = parseDeck({
+			...source.deck, id: clip.deckId, canvas: clip.canvas ?? source.deck.canvas, segments: clip.segments
+		}, { id: clip.deckId, scenes: metas });
 		return copied.ok ? revision(copied.deck) : copied;
 	}, (expected) => expected === formatDeck(source.deck));
 	if ('errors' in command) return command;

@@ -15,7 +15,10 @@ const partOf = (segment: Segment): PartName | null => segment instanceof PartSeg
 const partsIn = (deck: Revision): PartName[] =>
 	deck.entries.flatMap(({ segment }) => segment instanceof PartSegment ? [segment.part] : []);
 
-/** 복사한 묶음의 첫 등장 순서로 새 이름을 하나씩 쓴다. 서로 다른 묶음을 한 이름으로 합치지 않는다. */
+/**
+ * 복사한 묶음의 첫 등장 순서로 새 이름을 하나씩 쓴다. 서로 다른 묶음을 한 이름으로 합치지 않는다.
+ * 만든 비율은 받는 덱과 다를 때만 적고, 전부터 적혀 있던 맞춤은 그대로 둔다.
+ */
 function copiedRows(deck: Revision, op: Duplicate): Fields[] | InvalidCopies | InvalidParts {
 	const { clip, ids, parts } = op;
 	const originalIds = new Set(clip.entries.map(({ segment }) => segment.body.id.text));
@@ -33,7 +36,10 @@ function copiedRows(deck: Revision, op: Duplicate): Fields[] | InvalidCopies | I
 		const next = ids[index];
 		if (!next) throw new Error('복사할 구간 수와 새 id 수가 다르다');
 		const name = partOf(segment);
-		return original.asCopy(next, name ? renamed.get(name.text) ?? null : null);
+		const copied = original.asCopy(next, name ? renamed.get(name.text) ?? null : null);
+		const { made } = segment.body;
+		if ((made instanceof Unset ? clip.canvas : made.canvas).equals(deck.canvas)) return copied.madeOnDeck();
+		return made instanceof Unset ? copied.madeOn(clip.canvas, op.redraw) : copied;
 	});
 }
 

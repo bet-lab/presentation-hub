@@ -52,7 +52,8 @@ const action = v.variant('kind', [
 	v.strictObject({ kind: v.literal('move'), ids: targets, index: place }),
 	v.strictObject({
 		kind: v.literal('duplicate'), index: place, ids: v.array(target), parts: v.array(part),
-		clip: v.strictObject({ deckId: v.string(), segments: v.array(required) })
+		clip: v.strictObject({ deckId: v.string(), canvas: v.optional(required), segments: v.array(required) }),
+		redraw: v.optional(v.literal(true))
 	}),
 	v.strictObject({ kind: v.literal('remove'), ids: targets }),
 	v.strictObject({ kind: v.literal('split'), id: target, at: v.number(), newId: target, part: v.optional(part) }),
@@ -85,7 +86,7 @@ const action = v.variant('kind', [
 export function readEdit(
 	input: unknown,
 	scenes: SceneMetas,
-	readClip: (clip: { deckId: string; segments: unknown[] }) => Revision | Errors,
+	readClip: (clip: { deckId: string; canvas?: unknown; segments: unknown[] }) => Revision | Errors,
 	matches: (expected: string) => boolean
 ): Edit | Restore | Errors {
 	const parsed = v.safeParse(action, input);
@@ -117,7 +118,7 @@ export function readEdit(
 		case 'duplicate': {
 			const clip = readClip(op.clip);
 			if ('errors' in clip) return clip;
-			return new Duplicate(op.index, clip, op.ids, op.parts);
+			return new Duplicate(op.index, clip, op.ids, op.parts, op.redraw === true);
 		}
 		case 'move': return new MoveSegments(op.ids, op.index);
 		case 'remove': return new Remove(op.ids);

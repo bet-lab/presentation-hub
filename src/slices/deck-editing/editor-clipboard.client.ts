@@ -48,6 +48,12 @@ export function placeClip(deck: DeckJson, clip: ClipJson, index: number, freshId
 	return { kind: 'duplicate', clip, index, ids: clip.segments.map(freshId), parts } satisfies EditJson;
 }
 
+/** 붙이는 덱과 비율이 달라 만든 비율을 새로 적을 구간의 새 id */
+export function otherRatio({ canvas }: DeckJson, { clip, ids }: EditJson & { kind: 'duplicate' }) {
+	if (!clip.canvas || clip.canvas.h === canvas.h) return [];
+	return ids.filter((_, index) => !clip.segments[index]?.canvas);
+}
+
 /** 붙이기 전에 이 작업 공간에 있는지 물어야 하는 매체 해시. 같은 허브의 같은 작업 공간의 것, 이 덱의 것, 이 탭에서 고른 것은 묻지 않는다. */
 export function unknownMedia(text: string, segments: readonly SegmentJson[], view: EditorView, chosen: (ref: string) => boolean) {
 	const value: unknown = JSON.parse(text.slice(prefix.length));
@@ -86,11 +92,11 @@ export function pastedEdit(text: string, view: EditorView, freshId: () => string
 	}
 	if (!isJsonObject(value) || typeof value.deckId !== 'string') return '복사한 덱을 알 수 없습니다.';
 	const { deck, generation } = view;
-	const read = validateDeck({ ...deck, id: value.deckId, segments: value.segments }, {
+	const read = validateDeck({ ...deck, id: value.deckId, canvas: value.canvas ?? deck.canvas, segments: value.segments }, {
 		id: value.deckId, scenes: generation.sceneMetas
 	});
 	if (!read.ok) return read.errors[0]?.message ?? '붙여넣을 수 없는 구간입니다.';
-	const { segments, id: deckId } = read.deck;
+	const { segments, canvas, id: deckId } = read.deck;
 	if (!segments.length) return '복사한 구간이 없습니다.';
-	return placeClip(deck, { deckId, segments }, deck.segments.findIndex((row) => row.id === after) + 1, freshId);
+	return placeClip(deck, { deckId, canvas, segments }, deck.segments.findIndex((row) => row.id === after) + 1, freshId);
 }

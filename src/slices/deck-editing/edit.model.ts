@@ -32,13 +32,15 @@ export class MoveSegments {
 	constructor(readonly ids: readonly SegmentId[], readonly at: Slot) {}
 }
 
+/** redraw 는 만든 비율을 새로 적는 구간을 덱의 비율로 다시 그린다 */
 export class Duplicate {
 	declare private readonly nominal: void;
 	constructor(
 		readonly at: Slot,
 		readonly clip: Revision,
 		readonly ids: readonly SegmentId[],
-		readonly parts: readonly PartName[]
+		readonly parts: readonly PartName[],
+		readonly redraw: boolean
 	) {}
 }
 

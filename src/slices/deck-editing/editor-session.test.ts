@@ -491,6 +491,24 @@ async function pasting(workspace?: string, locked = () => false) {
 	return { ...t, unbind, busy, images, asked, answer, get view() { return t.view; } };
 }
 
+it('비율이 다른 덱에서 복사한 구간은 만든 비율을 적어 붙이고, 비율이 없는 옛 글도 받는다', async () => {
+	const t = tab();
+	await t.open(read({ ...original, canvas: { w: 1280, h: 800 } }));
+	const text = copyText(t.view)?.replace('"deckId":"demo"', '"deckId":"other"');
+	if (!text) throw new Error('선택한 구간이 없다');
+	const wide = tab();
+	await wide.open();
+	const place = (source: string) => {
+		const op = pastedEdit(source, wide.view, wide.actions.freshId);
+		if (!op || typeof op === 'string') throw new Error('붙이지 못했다');
+		expect(wide.actions.commit(op, { segment: op.ids[0], beat: 0 })).toBe(true);
+		return wide.view.segment?.canvas;
+	};
+	expect(place(text)).toEqual({ w: 1280, h: 800 });
+	expect(place(text.replace(/"canvas":\{[^}]*\},/, ''))).toBeUndefined();
+	expect(typeof pastedEdit(text.replace('"h":800', '"h":801'), wide.view, wide.actions.freshId)).toBe('string');
+});
+
 it('복사한 글은 허브 주소와 작업 공간을 싣고, 둘 다 같은 것과 이 덱·이 탭의 그림은 묻지 않고 바로 붙인다', async () => {
 	const t = await pasting('paper');
 	expect(copyText(t.view)).toContain('"origin":"' + location.origin + '"');
@@ -509,6 +527,24 @@ it('복사한 글은 허브 주소와 작업 공간을 싣고, 둘 다 같은 �
 	paste(foreign('z', chosen.ref));
 	expect(known.view.deck.segments).toHaveLength(5);
 	expect([...t.asked(), ...known.asked()]).toEqual([]);
+});
+
+it('비율이 달라 만든 비율을 새로 적은 구간을 붙였을 때만 그 구간을 알린다', async () => {
+	const t = await pasting('paper');
+	const pasted = vi.fn();
+	t.unbind();
+	stops.push(bindEditorKeys(document.body, t, vi.fn(), () => false, undefined, undefined, pasted));
+	const tall = (id: string, canvas?: object) => foreign(id, photo('1'), 'paper').replace('"segments"', '"canvas":{"w":1280,"h":800},"segments"')
+		.replace('"beats"', (canvas ? '"canvas":' + JSON.stringify(canvas) + ',' : '') + '"beats"');
+	paste(tall('x'));
+	expect(pasted).toHaveBeenCalledExactlyOnceWith([t.view.segment?.id], { w: 1280, h: 800 });
+	expect(t.view.segment?.canvas).toEqual({ w: 1280, h: 800 });
+	paste(tall('y', { w: 1280, h: 720 }));
+	paste(foreign('z', photo('1')));
+	expect(pasted).toHaveBeenCalledOnce();
+	paste(tall('w').replace('"workspace":"paper"', '"workspace":"other"').replace(photo('1'), photo('8')));
+	t.responses.push(t.answer([]));
+	await vi.waitFor(() => expect(pasted).toHaveBeenCalledTimes(2));
 });
 
 it.each([
