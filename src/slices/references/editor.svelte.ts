@@ -127,9 +127,11 @@ export function createEditor<T, P>(port: FilePort<T, P>) {
 		}
 	}
 
-	/** 쓰기가 잠기면 파일만 다시 읽어서는 풀리지 않는다. 목록과 쓰기 권한부터 읽으며 초안은 그대로 둔다. */
-	function reload() {
-		if (!saving && !verifying) port.saved();
+	/** 「다시 읽기」는 파일을 다시 읽는다. 쓰기가 잠겼으면 그것만으로는 풀리지 않으므로 목록과 쓰기 권한부터 읽는다. 초안은 그대로 둔다. */
+	async function reload() {
+		if (saving || verifying) return;
+		if (port.writable()) await refresh();
+		else port.saved();
 	}
 
 	/** 충돌일 때는 사용자가 화면에서 확인한 판과 지금 비교 중인 판이 같아야 한다. */

@@ -39,6 +39,16 @@ export const choose = (page: Page, id: string) => page.locator(`[data-choose="${
 export const review = (page: Page, id = PAPER) => page.locator(`[data-review="${id}"]`);
 export const cell = (page: Page, id: string, at: number) => row(page, id).locator(`[data-stop="${at}"]`);
 
+/**
+ * 판정을 쓸 수 있고 출처 그림까지 실린 화면을 연다. 출처는 참고 목록이 도착한 뒤에 실리고, 그때 줄이 높아져 아래의 판정 칸과
+ * 요청 단추가 밀린다. 누르는 도중에 밀리면 클릭이 사라지므로, 화면을 열자마자 누르는 시험은 이 함수로 연다.
+ */
+export async function openReview(page: Page, url: string, id = PAPER) {
+	await page.goto(url);
+	await expect(review(page, id).getByRole('textbox', { name: '메모' })).toBeEditable({ timeout: WAIT });
+	await expect(sources(page, id).getByRole('button').first()).toBeVisible({ timeout: WAIT });
+}
+
 /** 선택 표시만 바뀌고 이전 무대가 남은 경우를 잡는다. */
 export async function readyStage(page: Page, id: string, at: number) {
 	await expect(stop(page)).toHaveValue(String(at));

@@ -3,17 +3,14 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, type Page } from '@playwright/test';
 import { button, test } from '../helpers/library-e2e.ts';
-import { choose, NIGHT, PAPER, review, WAIT } from '../helpers/theme-e2e.ts';
+import { choose, NIGHT, openReview, PAPER, review, WAIT } from '../helpers/theme-e2e.ts';
 
 const file = 'themes/' + PAPER + '/theme.json';
 const note = (page: Page) => review(page).getByRole('textbox', { name: '메모' });
 const vote = (page: Page, label: string) => button(review(page), label);
 const state = (page: Page) => review(page).getByRole('combobox', { name: '상태' });
 
-async function open(page: Page, url: string) {
-	await page.goto(url + '/themes?view=pair&theme=' + PAPER);
-	await expect(note(page)).toBeEditable({ timeout: WAIT });
-}
+const open = (page: Page, url: string) => openReview(page, url + '/themes?view=pair&theme=' + PAPER);
 
 async function saveOther(page: Page, memo: string) {
 	await note(page).fill(memo);
