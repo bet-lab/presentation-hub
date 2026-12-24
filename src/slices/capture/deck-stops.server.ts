@@ -1,6 +1,6 @@
 import { withCaptureBrowser } from '../../platform/capture-browser.server.ts';
 import { startCaptureServer } from '../../platform/capture-server.server.ts';
-import { drawInOrder, type DeckStopJson, type MissingJson } from './deck-stops.decide.ts';
+import { drawInOrder, type DeckStopJson, type MissingJson } from './deck-stop-order.server.ts';
 import type { InspectScreen, ServeMedia } from './ports.ts';
 import { takeStops } from './stops.server.ts';
 

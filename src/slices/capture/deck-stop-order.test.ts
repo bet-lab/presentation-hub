@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { drawInOrder, type DeckStopJson, type DrawAttempt } from './deck-stops.decide.ts';
+import { drawInOrder, type DeckStopJson, type DrawAttempt } from './deck-stop-order.server.ts';
 
 const drew = (at: number): DeckStopJson => ({ at, ok: true, findings: [], missing: [] });
 
