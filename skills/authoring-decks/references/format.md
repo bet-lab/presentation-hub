@@ -76,6 +76,8 @@ Give every box a `kind`, upper-left `x` and `y`, positive `width` and `height` i
 | `shape` | `shape` (`rect` or `ellipse`), `fill` and `stroke` |
 | `image` or `video` | `src` with the original media reference and `alt` describing it |
 
+A picture or video keeps its proportions inside its box and has no background of its own. Transparent pixels and the space left over show the boxes behind it. To tuck a title behind a building, list the text box first, then an image box with the building cut out.
+
 The gallery starts at arrival and uses default beats at 0.17, 0.83 and 1. Write those beats into the segment to use them in a deck. A video appears at the frame for its scene time and plays muted. Captures and PDF pages use the frame at the stop.
 
 ## Choose the transition and timeline

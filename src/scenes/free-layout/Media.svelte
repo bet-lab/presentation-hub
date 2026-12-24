@@ -117,7 +117,6 @@
 		width: 100%;
 		height: 100%;
 		object-fit: contain;
-		background: var(--color-surface);
 	}
 
 	/* 첫 탐색 중에는 배경을 그대로 보인다. 캡처에서는 캔버스만 인쇄한다. */
@@ -130,8 +129,10 @@
 		inset: 0;
 	}
 
+	/* 읽지 못한 매체의 자리만 칠한다. 읽은 그림과 영상에 바탕을 주면 배경을 오려 낸 그림이 뒤에 놓인 글을 가린다. */
 	[data-media-unread] {
 		box-sizing: border-box;
 		border: 1px solid var(--color-border);
+		background: var(--color-surface);
 	}
 </style>
