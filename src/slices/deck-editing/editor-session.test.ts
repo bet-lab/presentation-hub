@@ -350,13 +350,13 @@ function paste(text: string) {
 	document.body.dispatchEvent(event);
 }
 
-async function pasting(workspace?: string) {
+async function pasting(workspace?: string, locked = () => false) {
 	const t = tab(null, workspace);
 	await t.open();
 	const root = document.createElement('div');
 	document.body.append(root);
 	const busy = vi.fn();
-	const unbind = bindEditorKeys(root, t, vi.fn(), () => false, () => {
+	const unbind = bindEditorKeys(root, t, vi.fn(), locked, () => {
 		busy('start');
 		return () => busy('stop');
 	});
@@ -397,6 +397,70 @@ it.each([
 	paste('presentation-hub/segments@1\n' + JSON.stringify({ ...value, origin }));
 	await vi.waitFor(() => expect(t.images()).toEqual(['a', photo('7'), 'b']));
 	expect(t.asked()).toEqual(['/api/decks/demo/media?ref=' + photo('7').slice(6)]);
+});
+
+/** 확인을 기다리는 동안 사용자가 옮겨 가는 자리다. */
+function focused<T extends HTMLElement>(element: T) {
+	element.tabIndex = 0;
+	document.body.append(element);
+	element.focus();
+	return element;
+}
+
+/** 열린 대화창·메뉴·목록 상자다. 초점은 옮기지 않는다. */
+function opened(role: string) {
+	const element = document.createElement('div');
+	element.setAttribute('role', role);
+	document.body.append(element);
+}
+
+it.each([
+	['입력 칸에 쓰는 중', () => { focused(document.createElement('textarea')); }],
+	['한글 조합 중', () => { window.dispatchEvent(new CompositionEvent('compositionstart')); }],
+	['대화창이 열려 있', () => opened('dialog')],
+	['메뉴가 열려 있', () => opened('menu')],
+	['목록 상자가 열려 있', () => opened('listbox')],
+	['편집이 잠겨 있', null]
+])('매체 확인이 끝난 때에 %s으면 구간만 넣고 고른 구간과 초점을 둔다', async (_, act) => {
+	let locked = false;
+	const t = await pasting(undefined, () => locked);
+	const reply = Promise.withResolvers<Response>();
+	t.responses.push(reply.promise);
+	paste(foreign('x', photo('8')));
+	await vi.waitFor(() => expect(t.asked()).toHaveLength(1));
+	if (act) act();
+	else locked = true;
+	const at = document.activeElement;
+	reply.resolve(t.answer([]));
+	await vi.waitFor(() => expect(t.images()).toEqual(['a', photo('8'), 'b']));
+	expect(t.view.segment?.id).toBe('a');
+	expect(t.focus).not.toHaveBeenCalled();
+	expect(document.activeElement).toBe(at);
+});
+
+it('가만히 기다렸으면 확인한 뒤 넣은 구간을 고르고 목록으로 초점을 옮긴다', async () => {
+	const t = await pasting();
+	t.responses.push(t.answer([]));
+	paste(foreign('x', photo('9')));
+	await vi.waitFor(() => expect(t.images()).toEqual(['a', photo('9'), 'b']));
+	const id = t.view.deck.segments[1].id;
+	expect(t.view.segment?.id).toBe(id);
+	expect(t.focus).toHaveBeenCalledWith(id);
+});
+
+it('앞의 것이 들어가 골라진 뒤에 누른 붙여넣기는 아직 기다리는 것의 뒤에 넣는다', async () => {
+	const t = await pasting();
+	const first = Promise.withResolvers<Response>();
+	const second = Promise.withResolvers<Response>();
+	t.responses.push(first.promise, second.promise);
+	paste(foreign('x', photo('3')));
+	paste(foreign('y', photo('4')));
+	first.resolve(t.answer([]));
+	await vi.waitFor(() => expect(t.asked()).toHaveLength(2));
+	expect(t.view.segment?.id).toBe(t.view.deck.segments[1].id);
+	paste(foreign('z', 'media-none'));
+	second.resolve(t.answer([]));
+	await vi.waitFor(() => expect(t.images()).toEqual(['a', photo('3'), photo('4'), 'media-none', 'b']));
 });
 
 it.each([
