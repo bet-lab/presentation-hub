@@ -67,7 +67,8 @@ describe('덱 검사 명령의 본체', { timeout: 120_000 }, () => {
 		vi.unstubAllEnvs();
 		expect(ran).toEqual({ code: 0, out: '덱 demo · 구간 4개 · 정지 자리 9개 · 그려 본 정지 자리 0개\n오류 0개 · 경고 0개\n', err: '' });
 		expect(await files()).toEqual(before);
-		expect(await readdir(temp.dir)).toEqual([]);
+		// Linux에서는 패키지 관리자를 부른 Node가 제 컴파일 캐시를 여기에 둔다. 명령이 만든 것이 아니다
+		expect((await readdir(temp.dir)).filter((name) => name !== 'node-compile-cache')).toEqual([]);
 		await temp.cleanup();
 	});
 
