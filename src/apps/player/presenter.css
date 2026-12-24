@@ -236,6 +236,7 @@ html[data-presenter] body {
 	padding: 0 0.5rem;
 	font-size: 0.875rem;
 	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
 }
 .ph-presenter-stop:not([data-beat='0']) {
 	min-width: 1.75rem;
