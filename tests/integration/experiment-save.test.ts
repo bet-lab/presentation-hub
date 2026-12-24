@@ -8,7 +8,7 @@ import { devNull } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { inWriteQueue } from '../../src/platform/write-queue.server.ts';
-import { recoverSave, saveBlock, saveExperiment } from '../../src/slices/content-landing/experiment-save.server.ts';
+import { indexBusy, recoverSave, saveBlock, saveExperiment } from '../../src/slices/content-landing/experiment-save.server.ts';
 import { createExperimentWatch } from '../../src/slices/content-landing/experiment-watch.server.ts';
 import { prepareWriter, type WriterRoots, type WriteProgress } from '../../src/slices/content-landing/index.server.ts';
 import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
@@ -185,15 +185,15 @@ it('다른 쓰기가 앞서면 이전 HEAD로 옮기지 않고 낯선 인덱스�
 	expect(state()).toEqual(before);
 });
 
-it.each(formats)('%s 이동 직후 인덱스 잠금 오류가 나도 편집자가 취소한 변경을 다시 살리지 않는다', async (format) => {
+it.each(formats)('%s 이동 직후 다른 Git이 인덱스를 잠가 멈춰도 편집자가 취소한 변경을 다시 살리지 않는다', async (format) => {
 	const { seed, file, save, git, head, index } = await fixture(format);
 	const lock = index + '.lock';
 	writeFileSync(file('story'), 'first');
-	await expect(save(seed, async (step) => {
+	expect(await save(seed, async (step) => {
 		if (step !== 'moved') return;
 		writeFileSync(lock, 'busy');
 		writeFileSync(file('story'), 'seed');
-	})).rejects.toThrow();
+	})).toMatchObject({ problem: 'external', block: { message: indexBusy } });
 	expect(readFileSync(lock, 'utf8')).toBe('busy');
 	const first = head();
 	expect(git('show', 'HEAD:story')).toBe('first');
@@ -389,7 +389,7 @@ it.each(formats)('%s 먼저 잡힌 인덱스 잠금이 있으면 해제한 뒤 �
 	writeFileSync(file('story'), 'busy');
 	const before = state();
 	writeFileSync(index + '.lock', 'other');
-	await expect(save()).rejects.toThrow();
+	expect(await save()).toMatchObject({ problem: 'external', block: { message: indexBusy } });
 	expect(state()).toEqual(before);
 	expect(readFileSync(index + '.lock', 'utf8')).toBe('other');
 	unlinkSync(index + '.lock');

@@ -17,8 +17,12 @@ import { mediaPending, runExperimentMedia, type MediaCommand, type ExperimentMed
 import { listShared, openShared, type SharedRef, type SyncMedia } from './sync-flow.server.ts';
 import { createExperimentOwner, experimentRefusal, type ManagedExperiment } from './experiment-owner.server.ts';
 import { reject, reply } from './experiment-request.server.ts';
-import { indexLocked, recoverSave, saveBlock, saveExperiment, saveFailed, type SaveBlock } from './experiment-save.server.ts';
+import {
+	indexBusy, recoverSave, saveBlock, saveExperiment, saveFailed, type SaveBlock, type SaveReport
+} from './experiment-save.server.ts';
+import { createExperimentRecovery } from './experiment-recovery.server.ts';
 import { createExperimentWatch } from './experiment-watch.server.ts';
+import { indexLocked } from './index-lock.server.ts';
 import { openWriteTransaction } from './transaction.server.ts';
 import type { WriterCheckout, WriterPorts } from './writer-guard.server.ts';
 
@@ -112,6 +116,13 @@ export function createExperimentService(
 	const failures = new Map<string, SaveBlock>();
 	const logged = new Map<string, string>();
 	const blockOf = (tree: WriterCheckout) => saveBlock(tree).catch(() => null);
+	/** 저장이 멈춘 까닭을 찾아 상태 조회에도 남긴다. 지금 읽어서 보이지 않으면 저장하는 동안에 보인 까닭을 쓴다. */
+	async function stopped(tree: ManagedExperiment, saved?: SaveReport): Promise<SaveBlock> {
+		const block = await blockOf(tree) ?? saved?.block ?? { message: saveFailed, paths: [] };
+		failures.set(tree.name, block);
+		return block;
+	}
+
 	/** 파일 편집자의 저장은 미완성 자료도 보존한다. 목록이 읽을 파일이 바뀌면 해당 실험에만 알린다. */
 	async function save(tree: ManagedExperiment, before: string) {
 		const saved = await saveExperiment(tree, before);
@@ -146,13 +157,14 @@ export function createExperimentService(
 			const report = await recover(tree);
 			if (signal.aborted || report?.active || report?.problem) return;
 			const before = await headOf(tree);
+			let saved: SaveReport | undefined;
 			try {
-				const saved = await save(tree, before);
+				saved = await save(tree, before);
 				// 실패한 저장의 head는 다른 쓰기가 만든 커밋일 수 있어 이력에 넣지 않는다.
 				if (saved.problem) throw new Error(saved.problem);
 				followSave(name, before, saved.head);
 			} catch (error) {
-				failures.set(name, await blockOf(tree) ?? { message: saveFailed, paths: [] });
+				await stopped(tree, saved);
 				throw error;
 			}
 		}),
@@ -200,29 +212,7 @@ export function createExperimentService(
 		return null;
 	}
 
-	async function start(live: WriterCheckout) {
-		for (const tree of await owner.list(live)) {
-			try {
-				if (dropPending(live, tree.name)) {
-					await pause(tree);
-					continue;
-				}
-				// 파일 사본은 작업자의 변경을 그대로 둔다. 허브가 파일을 쓰다가 끊긴 실험만 일반 복구한다.
-				if (tree.owner === 'hub' && !mediaPending(tree) && !catchupActive(tree)) {
-					const tx = await openWriteTransaction(tree);
-					if ((await tx.inspect()).problem === 'journal' && (await tx.recover()).problem !== null) {
-						await pause(tree);
-						continue;
-					}
-				}
-				if (mediaPending(tree) || !await recover(tree)) await track(tree);
-			} catch {
-				// 한 실험의 기록을 읽지 못해도 다른 실험의 자동 저장은 복원한다.
-				await pause(tree);
-				console.error('실험 복구를 마치지 못해 해당 작업 사본의 감시를 중지했습니다.');
-			}
-		}
-	}
+	const recovery = createExperimentRecovery({ list: owner.list, pause, track, recover });
 
 	/** 일반 저장으로 따라잡기를 끝내지 않는다. 명시적인 save만 두 부모를 확정할 수 있다. */
 	async function prepareLand(live: WriterCheckout, command: LandCommandJson) {
@@ -238,7 +228,7 @@ export function createExperimentService(
 		const before = await headOf(tree);
 		if (checkout && !onlyAutosaved(tree.name, checkout.commit, before)) return { message: moved };
 		const saved = await save(tree, before);
-		return saved.problem ? { message: (await blockOf(tree))?.message ?? saveFailed } : { commit: saved.head };
+		return saved.problem ? { message: (await stopped(tree, saved)).message } : { commit: saved.head };
 	}
 
 	async function status(tree: ManagedExperiment, report: CatchupReport | null, build: boolean) {
@@ -251,9 +241,9 @@ export function createExperimentService(
 		if (report?.problem) {
 			blocked = { message: catchupMessage(report, report.problem), paths: report.paths?.map(({ path }) => path) ?? [] };
 		} else if ((dirty || indexLocked(tree)) && !report?.active && !mediaPending(tree)) {
-			// 이미 풀린 까닭은 알리지 않는다. 다시 읽어도 까닭이 없으면 마지막 자동 저장이 남긴 일반 안내만 싣는다.
+			// 이미 풀린 까닭은 알리지 않는다. 다시 읽어서 찾을 수 없는 까닭만 마지막 저장이 남긴 것을 싣는다.
 			const last = failures.get(name);
-			blocked = await blockOf(tree) ?? (last?.message === saveFailed ? last : null);
+			blocked = await blockOf(tree) ?? (last && [saveFailed, indexBusy].includes(last.message) ? last : null);
 		}
 		return reply({
 			state: 'ready', branch, root, owner, commit: current.head, dirty,
@@ -351,7 +341,7 @@ export function createExperimentService(
 		let commit = before;
 		if (command.action !== 'scenes' && command.action !== 'themes') {
 			const saved = await save(tree, before);
-			if (saved.problem) return reject(saved.problem, (await blockOf(tree))?.message ?? saveFailed);
+			if (saved.problem) return reject(saved.problem, (await stopped(tree, saved)).message);
 			commit = saved.head;
 		}
 		if (command.action === 'save') return reply({ state: 'updated', commit, active: false, unresolved: [] });
@@ -405,7 +395,7 @@ export function createExperimentService(
 	}
 
 	return {
-		start, apply, prepareLand, media, conflict, byName: owner.byName, createShared: owner.createShared,
+		start: recovery.start, retry: recovery.retry, apply, prepareLand, media, conflict, byName: owner.byName, createShared: owner.createShared,
 		take: owner.take, catchup, whilePaused, recover, pause, track, forget, close: watch.close
 	};
 }

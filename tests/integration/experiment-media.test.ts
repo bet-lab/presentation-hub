@@ -369,7 +369,7 @@ it('실제 브랜치 이동 직후 인덱스 잠금으로 중단돼도 같은 �
 		'#!/bin/sh', 'test "$1" = committed || exit 0', 'dir=$(git rev-parse --absolute-git-dir) || exit 1',
 		'test -f "$dir/hub-media-add.json" && touch "$dir/index.lock"', ''
 	].join('\n'), { mode: 0o700 });
-	await expect(add([source])).rejects.toThrow(/잠겨/);
+	await expect(add([source])).rejects.toThrow(/같은 파일로 hub media add를 다시 실행/);
 	const head = await git('rev-parse', 'HEAD');
 	expect(await git('rev-parse', 'HEAD^')).toBe(seed);
 	expect(mediaPending(tree)).toBe(true);

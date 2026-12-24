@@ -6,7 +6,9 @@ import { writeInTurn } from '../../platform/write-queue.server.ts';
 import { catchupActive } from './catchup-state.server.ts';
 import { readHead, type Checkout } from './checkout.server.ts';
 import { bindExperiment, confirmExperiment } from './experiment-owner.server.ts';
-import { rebuildIndex, reclaimIndexLock, stagedNotice } from './index-lock.server.ts';
+import {
+	indexLocked, indexSnapshot, indexStaysLocked, lockWait, rebuildIndex, reclaimIndexLock, sameIndex, stagedNotice
+} from './index-lock.server.ts';
 import { blobName, candidate, difference, readIndex, treeOf, visibleFiles, type Tree } from './objects.server.ts';
 import { report, stillCurrent, type WriteProgress } from './recovery.server.ts';
 import { compareDisk, publishFile, regularFile } from './worktree.server.ts';
@@ -18,8 +20,15 @@ import { recheckWriter, type WriterCheckout } from './writer-guard.server.ts';
 /** 명령의 거절과 상태 조회, 자동 저장의 로그가 함께 쓴다. */
 export type SaveBlock = { message: string; paths: string[] };
 
+/** 저장하는 동안에만 보인 까닭은 보고에 싣는다. 그 뒤에 파일과 인덱스를 다시 읽어서는 찾을 수 없다. */
+export type SaveReport = WriteReport & { block?: SaveBlock };
+
 /** 까닭을 더 좁히지 못했을 때의 안내다. */
 export const saveFailed = '작업 사본을 저장하지 못했습니다. 디스크 공간과 폴더 권한을 확인하고 hub save를 다시 실행하세요.';
+
+/** 판정을 되풀이하는 동안 방해가 그치지 않았을 때의 안내다. */
+export const indexBusy = '다른 Git 작업이 인덱스를 계속 잠그거나 바꾸고 있어 멈췄습니다. 그 작업을 마친 뒤 hub save를 실행하세요.';
+const busy = (head: ObjectName): SaveReport => ({ ...report(head, 'external'), block: { message: indexBusy, paths: [] } });
 
 /** 소유 기록과 허가를 마지막으로 확인한다. 관리 표시가 없는 일반 Git은 저장할 수 없다. */
 function confirmSaver(site: Checkout) {
@@ -29,27 +38,35 @@ function confirmSaver(site: Checkout) {
 	}
 }
 
-export const indexLocked = ({ gitDir }: Pick<WriterCheckout, 'gitDir'>) =>
-	!!lstatSync(join(gitDir, 'index.lock'), { throwIfNoEntry: false });
+/** 판정이 끝날 때마다 인덱스가 바뀌는 일은 다른 Git이 쉬지 않고 쓸 때뿐이다. 그때는 쓰기 큐를 놓고 다음 저장에 맡긴다. */
+const JUDGE_LIMIT = 10;
 
-/** 다른 Git이 인덱스를 쓰는 동안에는 저장을 시작하지 않는다. */
-function checkWriter(site: Checkout) {
-	confirmSaver(site);
-	if (indexLocked(site)) {
-		throw new Error('실험의 Git 인덱스가 잠겨 있습니다.');
+/**
+ * 다른 Git이 인덱스를 쓰는 동안의 판정으로는 저장하지 않는다. 판정하는 사이에 잠갔거나 이미 바꾸고 풀었으면 처음부터 다시 판정한다.
+ * 판정과 다음 단계 사이에는 기다리는 일이 없어야 한다. 끝내 판정하지 못하면 unsettled를 돌려준다.
+ */
+async function whileUnlocked<T>(site: Checkout, judge: () => Promise<T>, unsettled: T): Promise<T> {
+	const wait = lockWait();
+	for (let left = JUDGE_LIMIT; left > 0 && !await indexStaysLocked(site, wait); left--) {
+		const index = indexSnapshot(site);
+		const result = await judge();
+		confirmSaver(site);
+		// 잠금부터 본다. 그 뒤에 잠근 Git이 인덱스를 바꾸면 다음 비교에서 드러난다.
+		if (!indexLocked(site) && sameIndex(site, index)) return result;
 	}
+	return unsettled;
 }
 
 /** 작업 트리를 맞추던 기록은 이 경로에서 처리하지 않는다. 파일 편집과 무관한 HEAD 변경도 거절한다. */
 const undisturbed = async (site: Checkout, expected: ObjectName) =>
 	await stillCurrent(site, expected, new NoRecord()) && !catchupActive(site);
 
-async function blocked(site: Checkout, expected: ObjectName): Promise<WriteReport | null> {
+async function blocked(site: Checkout, expected: ObjectName): Promise<SaveReport | null> {
 	if (!await undisturbed(site, expected)) {
 		const current = await readHead(site);
 		return report(current, current.text === expected.text ? 'journal' : 'conflict');
 	}
-	checkWriter(site);
+	confirmSaver(site);
 	return null;
 }
 
@@ -80,14 +97,17 @@ function clearRecord(site: Checkout) {
  */
 async function alignIndex(
 	site: Checkout, head: ObjectName, tree: Tree, before?: Tree, progress?: WriteProgress
-): Promise<WriteReport | null> {
-	await recheckWriter(site);
-	checkWriter(site);
-	const index = await readIndex(site);
-	if (index && !difference(index, tree).length) {
-		const stop = await blocked(site, head);
-		if (!stop) clearRecord(site);
-		return stop;
+): Promise<SaveReport | null> {
+	const { aligned, denied } = await whileUnlocked(site, async () => {
+		await recheckWriter(site);
+		const index = await readIndex(site);
+		const aligned = !!index && !difference(index, tree).length;
+		return { aligned, denied: aligned ? await blocked(site, head) : null };
+	}, { aligned: false, denied: busy(head) });
+	if (denied) return denied;
+	if (aligned) {
+		clearRecord(site);
+		return null;
 	}
 	const previous = before ?? await interruptedTree(site, head);
 	const known = async () => {
@@ -116,14 +136,14 @@ async function alignIndex(
 
 /**
  * 끊긴 저장의 잠금과 인덱스만 마무리하고 새 커밋은 만들지 않는다. 그 뒤의 편집은 다음 저장의 몫이다.
- * 사용자가 스테이징한 변경이나 다른 Git의 잠금은 그대로 두며, 그 까닭은 saveBlock이 알린다.
+ * 사용자가 스테이징한 변경이나 풀리지 않는 다른 Git의 잠금은 그대로 두며, 그 까닭은 saveBlock이 알린다.
  */
 export async function recoverSave(target: WriterCheckout): Promise<void> {
 	if (!indexLocked(target) && !regularFile(recordOf(target))) return;
 	await writeInTurn(async () => {
 		const site = await bindExperiment(target);
 		reclaimIndexLock(site);
-		if (indexLocked(site) || !regularFile(recordOf(site))) return;
+		if (!regularFile(recordOf(site))) return;
 		const head = await readHead(site);
 		await alignIndex(site, head, await treeOf(site, head));
 	});
@@ -134,7 +154,7 @@ const named = (paths: string[]) => paths.slice(0, 5).join(', ') + (paths.length 
 /** 저장이 멈출 까닭을 읽기만 해서 찾는다. 저장과 같은 순서로 보며 인덱스와 파일을 바꾸지 않는다. */
 export async function saveBlock(target: WriterCheckout): Promise<SaveBlock | null> {
 	const site = await bindExperiment(target);
-	if (indexLocked(site)) {
+	if (await indexStaysLocked(site)) {
 		return { message: '다른 Git 작업이 인덱스를 잠그고 있어 멈췄습니다. 그 작업을 마친 뒤 hub save를 실행하세요. ' +
 			'실행 중인 Git이 없으면 git rev-parse --git-path index.lock이 알려 주는 파일을 치우세요.', paths: [] };
 	}
@@ -179,7 +199,7 @@ function matches(site: Checkout, before: Tree, after: Tree, changes: FileChange[
 export function saveExperiment(
 	target: WriterCheckout, expected: string, progress?: WriteProgress,
 	message?: (before: Tree, changes: readonly FileChange[]) => string
-): Promise<WriteReport> {
+): Promise<SaveReport> {
 	return writeInTurn(async () => {
 		if (target.branch === 'main' || target.gitDir === target.commonDir || ('owner' in target && target.owner !== 'files')) {
 			throw new Error('파일 편집용 실험만 저장할 수 있습니다.');
@@ -207,11 +227,11 @@ export function saveExperiment(
 		if (message) await progress?.('candidate', next.text);
 		else await progress?.('candidate');
 		// 파일은 여기서 다시 읽지 않는다. 그동안의 편집은 다음 저장의 몫이다.
-		await recheckWriter(site);
-		checkWriter(site);
-		const index = await readIndex(site);
-		if (!index || difference(index, before).length) return report(head, 'external');
-		const changed = await blocked(site, head);
+		const changed = await whileUnlocked(site, async () => {
+			await recheckWriter(site);
+			const index = await readIndex(site);
+			return !index || difference(index, before).length ? report(head, 'external') : blocked(site, head);
+		}, busy(head));
 		if (changed) return changed;
 		publishFile(site, recordOf(site), Buffer.from(recordText(head.text, next.text)), 0o600, () => {
 			confirmSaver(site);
