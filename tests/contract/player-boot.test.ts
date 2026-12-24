@@ -14,6 +14,7 @@ import type { DerivedMediaJson } from '../../src/slices/media/index.server.ts';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
 import {
 	buildGeneration,
+	comparisonResponse,
 	createPresenterCards,
 	playerDocument,
 	presenterDocument,
@@ -29,6 +30,7 @@ import type { BootJson } from '../../src/slices/stage/index.ts';
 import { Boot, BootDeck, CaptureMode, DeckUnopened, PresentMode } from '../../src/slices/stage/boot.model.ts';
 import { readBoot } from '../../src/slices/stage/boot.wire.ts';
 import { MediaHash } from '../../src/slices/stage/canvas.values.ts';
+import { expandDeck } from '../../src/slices/timeline/index.ts';
 import { copyExampleContent, HUB, quietLog, tempDir } from '../helpers/build.ts';
 import { HUB_THEME_CONTRACT } from '../helpers/theme.ts';
 
@@ -118,7 +120,7 @@ describe('플레이어 문서의 부트 값 계약', () => {
 		const never = async (): Promise<Response> => { throw new Error('최신 덱을 다시 열었다'); };
 		const presenter = await presenterDocument({
 			generations: { generation: built, lastBuild: null }, opened, deck: presenterDeck(opened),
-			frame: path, live: { input, derived: handed(DERIVED), cards }
+			frame: path, thumbnails: { id: 'pages', path: '/decks/pages/thumbnails' }, source: { input, derived: handed(DERIVED), cards }
 		});
 		expect(JSON.parse(bootText(await presenter.text()))).toMatchObject({ frame: path + '?input=' + input });
 		const expected = await playerDocument({ generation: built, mode: 'capture', opened, derived: handed(DERIVED) });
@@ -152,7 +154,7 @@ describe('플레이어 문서의 부트 값 계약', () => {
 		expect(opened.ok, JSON.stringify(opened)).toBe(true);
 		if (!opened.ok) return;
 		const deck = presenterDeck(opened);
-		const res = await presenterDocument({ generations: { generation: built, lastBuild: null }, opened, deck, frame: '/decks/pages/card' });
+		const res = await presenterDocument({ generations: { generation: built, lastBuild: null }, opened, deck, frame: '/decks/pages/card', thumbnails: { id: 'pages', path: '/decks/pages/thumbnails' }, source: { derived: [] } });
 		const read = readPresenterBoot(bootText(await res.text()), 'https://hub.test/decks/pages/presenter');
 		if (!(read instanceof PresenterDeck)) throw new Error('발표자 보기가 부트 값을 받지 않는다');
 		expect(read.title.text).toBe(opened.deck.title);
@@ -164,11 +166,33 @@ describe('플레이어 문서의 부트 값 계약', () => {
 		expect(read.stops.some((s) => s.beatNotes?.text.startsWith('칼럼의 첫 쪽에서') === true)).toBe(true);
 	});
 
+	it('발표자 보기 문서의 그림 주소는 그 문서의 세대와 견주기가 내는 입력을 싣고, 발표자 보기와 무대가 모두 받는다', async () => {
+		const opened = await open('pages');
+		const generations = { generation: built, lastBuild: null };
+		const written = async (path: string, derived: DerivedMediaJson): Promise<string> => bootText(await (await presenterDocument({
+			generations, opened, deck: presenterDeck(opened), frame: '/decks/pages/card', thumbnails: { id: 'pages', path }, source: { derived: handed(derived) }
+		})).text());
+		const text = await written('/w/draft/decks/pages/thumbnails', DERIVED);
+		const read = readPresenterBoot(text, 'https://hub.test/w/draft/decks/pages/presenter');
+		if (!(read instanceof PresenterDeck) || read.pictures === null) throw new Error('발표자 보기가 그림 주소를 받지 않는다');
+		const address = new URL(read.pictures.of(3));
+		expect(address.origin + address.pathname).toBe('https://hub.test/w/draft/decks/pages/thumbnails/3');
+		// 견주기의 자리 수 응답이 내는 입력과 같은 값이어야 썸네일이 그 문서의 판만 낸다
+		const stops = await comparisonResponse(generations, 'pages', new URLSearchParams(), 'stops', {
+			open: async () => ({ opened, derived: handed(DERIVED) }),
+			expand: (deck) => expandDeck(deck, sceneMetasOf(generations))
+		});
+		expect(Object.fromEntries(address.searchParams)).toEqual({ generation: built.manifest.id, comparison: (await stops.json()).input });
+		expect(await written('/w/draft/decks/pages/thumbnails', [])).not.toBe(text);
+		// 플레이어 문서는 어느 모드든 무대가 먼저 부트 값을 읽는다
+		expect(readBoot(text, 'https://hub.test/w/draft/decks/pages/presenter')).toBeInstanceOf(Boot);
+	});
+
 	it('열지 못한 덱의 발표자 보기 문서는 덱 파일에서 찾은 것을 그대로 싣는다', async () => {
 		const opened = await open('broken');
 		expect(opened.ok).toBe(false);
 		if (opened.ok) return;
-		const res = await presenterDocument({ generations: { generation: built, lastBuild: null }, opened, deck: null, frame: '/decks/broken/card' });
+		const res = await presenterDocument({ generations: { generation: built, lastBuild: null }, opened, deck: null, frame: '/decks/broken/card', thumbnails: { id: 'broken', path: '/decks/broken/thumbnails' }, source: { derived: [] } });
 		const read = readPresenterBoot(bootText(await res.text()), 'https://hub.test/decks/broken/presenter');
 		if (!(read instanceof PresenterUnopened)) throw new Error('열지 못한 덱을 실은 부트 값이 아니다');
 		expect(read.issues.map((i) => ({ rule: i.rule.text, path: i.path.text, message: i.message.text }))).toEqual(opened.errors);

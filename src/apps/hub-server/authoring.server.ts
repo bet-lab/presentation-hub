@@ -13,13 +13,16 @@ import { withValidatedWriteCandidate } from './validate-write.server.ts';
 
 export type { AuthoringCommand, AuthoringResult };
 
-/** 검사 때 고정한 공용 폴더에서 매체 바이트를 찾고, 덱과 파생본 관계는 검사한 사본에서만 읽는다. */
+/**
+ * 쓰기 큐 밖에서 부른다. 검사 때 고정한 공용 폴더에서 매체 바이트를 찾고, 덱과 파생본 관계는 검사한 사본에서만 읽는다.
+ * base는 견줄 라이브의 커밋이다. 주지 않으면 그때그때의 main이다.
+ */
 export function runAuthoring(
-	input: CandidateInput & Pick<HubSettings, 'cacheDir' | 'captureEngine'>, command: AuthoringCommand
+	input: CandidateInput & Pick<HubSettings, 'cacheDir' | 'captureEngine'>, command: AuthoringCommand, base?: string
 ): Promise<AuthoringResult> {
 	return authorCandidate(input, command, {
 		readCheckout,
-		withValidated: withValidatedWriteCandidate,
+		withValidated: (candidate, use) => withValidatedWriteCandidate(candidate, use, undefined, base),
 		forShot: ({ contentRoot, commonDir }, scenes) => {
 			const shelf = openMediaShelf({ contentRoot, hubRoot: input.hubRoot }, { readCheckout: async () => ({ commonDir, branch: null }) });
 			return {
