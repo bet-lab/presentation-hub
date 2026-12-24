@@ -6,6 +6,7 @@ import { createCleanupService, separateStorage, type CleanupOptions } from './cl
 import { recoverDrops } from './drop.server.ts';
 import { dropBlocked, dropDisabled, dropInTurn, dropRequest, dropUnknown, storageBlocked } from './drop-service.server.ts';
 import { experimentDisabled, experimentRequest, experimentUnknown } from './experiment-request.server.ts';
+import { createAuthoringTurns, type AuthoringJob } from './experiment-authoring.server.ts';
 import { createExperimentService, type ExperimentPorts } from './experiment-service.server.ts';
 import { commandVersion, createLanding, landDisabled, landRequest, landUnknown, type LandingPorts } from './land-service.server.ts';
 import { syncMain } from './sync-flow.server.ts';
@@ -100,6 +101,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		};
 		return authorized((_, writer) => save(writer), failed, failed, signal);
 	}, () => cleanup?.held() ?? [], ports.library, ports.decks, ports.requests);
+	const authoring = createAuthoringTurns();
 	let history: SyncHistory | undefined;
 	let firstBuild = ports.firstBuild;
 	let schedule: SyncSchedule;
@@ -288,9 +290,10 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		if (!experiments) return experimentDisabled();
 		const sync = ports.sync;
 		const themes = request.headers.get(THEME_CATALOG_HEADER) === '1' ? ports.library?.themes : undefined;
-		return authorized((tx, writer) => experiments.apply(writer, command, sync?.remote ? {
+		const answer = await authorized<Response | AuthoringJob>((tx, writer) => experiments.apply(writer, command, sync?.remote ? {
 			remote: sync.remote, media: sync.media, ready: async () => (await tx.recover()).problem === null
 		} : undefined, themes), experimentDisabled, experimentUnknown);
+		return answer instanceof Response ? answer : authoring.run(answer, request);
 	};
 
 	/** 수동 sync는 일정이 내부에서 큐를 열므로 여기서 다시 줄 세우지 않는다. */
@@ -436,6 +439,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 	const { requests, requestReply } = createRequestService(access, ports.requests, experiments?.byName);
 
 	const close = async () => {
+		authoring.close();
 		await ready;
 		await Promise.all([schedule.close(), retries.close(), experiments?.close(), cleanup?.close()]);
 	};
