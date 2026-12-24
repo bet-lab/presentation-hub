@@ -108,6 +108,13 @@ const PLAIN: Segment[] = [
 	{ scene: 'comparison', props: comparison(LEFT_PICTURE, RIGHT_PICTURE), beats: [] },
 	{ scene: 'timeline', props: timeline(FOUR), beats: [1] }
 ];
+/** 화면에 다 담기지 않는 긴 글. 두 줄 제목 아래에 그림 없는 두 안, 왼쪽에만 그림이 있는 두 안, 설명이 긴 타임라인을 차례로 놓는다 */
+const TOO_LONG = '같은 규칙을 처음부터 다시 돌려도 한 칸만 달라지면 전혀 다른 무늬가 자라는 까닭을 차례로 설명한다. '.repeat(5).trim();
+const SPILL: Segment[] = [
+	{ scene: 'comparison', props: { ...comparison(NO_PICTURE, NO_PICTURE), leftText: TOO_LONG }, beats: [] },
+	{ scene: 'comparison', props: { ...comparison(LEFT_PICTURE, NO_PICTURE), leftText: TOO_LONG }, beats: [] },
+	{ scene: 'timeline', props: timeline(FOUR.map((item) => ({ ...item, text: TOO_LONG.slice(0, 160) })), LONG_TITLE), beats: [] }
+];
 
 async function putMedia(root: string, { sha256, bytes }: { sha256: string; bytes: Buffer }): Promise<void> {
 	const prefix = sha256.slice(0, 2);
@@ -147,6 +154,7 @@ export async function writeEffectDecks(root: string): Promise<void> {
 		await putDeck(root, `lines-${height}`, height, LINES);
 		await putDeck(root, `uneven-${height}`, height, UNEVEN);
 		await putDeck(root, `ahead-${height}`, height, AHEAD);
+		for (const theme of THEMES) await putDeck(root, `spill-${theme}-${height}`, height, SPILL, theme);
 	}
 	for (const theme of THEMES) await putDeck(root, `plain-${theme}`, 720, PLAIN, theme);
 	const unread = comparison(picture('0'.repeat(64), '없는 그림'), RIGHT_PICTURE);

@@ -327,6 +327,27 @@ test('timeline 은 지난 일만 선명해지고 선이 지금에 닿으며, 항
 	}
 });
 
+test('comparison 과 timeline 은 글이 담기지 않을 만큼 길어도 제목을 덮지 않고, 넘침으로 드러난다', async ({ page }) => {
+	for (const theme of THEMES) {
+		for (const height of CANVASES) {
+			await page.setViewportSize({ width: 1280, height });
+			await openPresent(page, `spill-${theme}-${height}`);
+			for (const [at, body] of ['.side > *', '.side > *', '.entry > p'].entries()) {
+				await seek(page, at);
+				const where = `${theme}, 1280×${height}, 자리 ${at}`;
+				expect(await overflowsOf(page.mainFrame(), height), where).not.toEqual([]);
+				const [title] = await boxesOf(page, 'h2');
+				const tops = (await boxesOf(page, body)).map((box) => box.top);
+				expect(Math.min(...tops), where).toBeGreaterThanOrEqual(title!.bottom - 0.5);
+			}
+			// 글에 밀려도 그림은 알아볼 크기로 남는다
+			await seek(page, 1);
+			const [frame] = await boxesOf(page, '.picture img');
+			expect(frame!.bottom - frame!.top, `${theme}, 1280×${height}`).toBeGreaterThanOrEqual(119.5);
+		}
+	}
+});
+
 test('timeline 의 긴 지금 표시 글은 앞으로 할 일만 있어도 좌우 여백 안에 놓인다', async ({ page }) => {
 	for (const height of CANVASES) {
 		await page.setViewportSize({ width: 1280, height });
