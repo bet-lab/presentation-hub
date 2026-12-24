@@ -319,3 +319,49 @@ test('발표 화면은 주석 도구가 켜져 있는 동안에만 물체의 자
 	await expect.poll(flowing).toBe(6);
 	expect(await page.locator('.ph-stage [data-testid]').count()).toBe(0);
 });
+
+test('장면이 주석 도구를 위해 스스로 물체를 찾으면, 허브가 세운 요소를 보지 않은 채 찾아 둘레가 깜빡이지 않는다', async ({ page, pins }) => {
+	await page.goto(pins.url + '/decks/objects/present');
+	await page.evaluate(() => window.__deck.ready());
+	// 장면의 코드처럼 도구보다 먼저 듣고, 맨 앞이 글이면 제 요소를 거둔다
+	await page.evaluate(() => {
+		let own: HTMLElement | null = null;
+		window.addEventListener('pointermove', ({ clientX, clientY }) => {
+			const [top] = document.elementsFromPoint(clientX, clientY).filter((element) => element !== own);
+			own?.remove();
+			if (!document.documentElement.hasAttribute('data-t3code-annotation-tool') || top.localName === 'p') return;
+			own = document.createElement('창문');
+			own.append(document.createElement('i'));
+			Object.assign(own.style, { position: 'fixed', inset: '0', zIndex: '1' });
+			document.querySelector('.ph-stage:not([inert]) section')?.append(own);
+		}, true);
+	});
+	await page.keyboard.press('ArrowRight');
+	const picture = page.locator('.ph-stage:not([inert]) section canvas').first();
+	await expect(picture).toBeVisible(OPEN);
+	await page.evaluate(() => window.__deck.ready());
+	const [x, y] = await at(picture, 250 / 600, 0.6);
+	/** 마우스를 조금씩 움직이는 동안 도구가 고를 요소 */
+	const picked = async (): Promise<string[]> => {
+		const names: string[] = [];
+		for (const dx of [0, 1, 2, 3, 4]) {
+			await page.mouse.move(x + dx, y);
+			names.push(await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.localName ?? '', [x + dx, y]));
+		}
+		return names;
+	};
+	const always = (name: string) => expect(async () => expect(await picked()).toEqual(Array(5).fill(name))).toPass(OPEN);
+
+	await page.evaluate(() => document.documentElement.setAttribute('data-t3code-annotation-tool', 'select'));
+	// 보이지 않는 글이 덮은 자리에서 장면은 아무것도 내놓지 않는다. 허브가 찾은 것이 그대로 있어야 한다
+	const cover = await picture.evaluateHandle((canvas) => {
+		const text = document.createElement('p');
+		text.textContent = '지난 제목';
+		Object.assign(text.style, { position: 'fixed', inset: '0', opacity: '0' });
+		canvas.parentElement?.append(text);
+		return text;
+	});
+	await always('사각형');
+	await cover.evaluate((text) => text.remove());
+	await always('창문');
+});

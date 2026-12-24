@@ -160,6 +160,11 @@ export function standObjects(win: Window, picker: ObjectPicker, deck: ObjectDeck
 		if (last !== null) over(last);
 	};
 
+	// 장면의 코드가 이 도구를 위해 마우스 아래를 스스로 찾기도 한다. 그때 허브가 세운 요소가 맨 앞에 있으면 장면은 없을 때와 다른 답을 내고,
+	// 허브는 그 답을 보고 비켜서, 마우스를 움직일 때마다 둘레가 깜빡인다. 그래서 장면이 보기 전에 치웠다가, 장면이 본 뒤에 세운다
+	const hide = (): void => {
+		if (hover !== null) hover.element.style.pointerEvents = 'none';
+	};
 	const move = (event: PointerEvent): Look | null | 'later' => {
 		last = { x: event.clientX, y: event.clientY };
 		return over(last);
@@ -193,28 +198,42 @@ export function standObjects(win: Window, picker: ObjectPicker, deck: ObjectDeck
 			if (!noted.has(element)) note(element, element.getAttribute('data-code') ?? '');
 		}
 	};
+	// 장면의 코드 다음에, 도구보다 먼저 듣는다. 도구는 켜질 때 듣기 시작하므로 꺼져 있는 동안에만 다시 건다. 도구가 꺼져 있으면 속성 하나만
+	// 보고 돌아간다
+	const listen = (): void => {
+		unlisten();
+		win.addEventListener('pointermove', move, true);
+		win.addEventListener('pointerdown', press, true);
+	};
+	const unlisten = (): void => {
+		win.removeEventListener('pointermove', move, true);
+		win.removeEventListener('pointerdown', press, true);
+	};
 	// 도구가 켜지면 그림을 세우고 바로 채비해 둔다. 꺼지면 바로 거둔다. 남은 요소가 장면이 받을 첫 클릭을 가로채지 않게 한다
 	const watch = new MutationObserver(() => {
 		const on = root.hasAttribute(TOOL);
 		deck.freeze(on);
 		setAside(on);
-		if (on) void prepare(deck.standing(), 'warm');
-		else clear();
+		if (on) return void prepare(deck.standing(), 'warm');
+		clear();
+		listen();
 	});
 	watch.observe(root, { attributes: true, attributeFilter: [TOOL] });
-	// 도구보다 먼저 들어야 하므로 처음부터 걸어 둔다. 도구가 꺼져 있으면 속성 하나만 보고 돌아간다
-	win.addEventListener('pointermove', move, true);
-	win.addEventListener('pointerdown', press, true);
+	win.addEventListener('pointermove', hide, true);
+	win.addEventListener('pointerdown', hide, true);
+	listen();
 	return {
-		// 마우스를 둔 채 키로 넘기면 그 아래의 물체가 바뀐다. 알림은 재생이 멈추기 바로 앞에 오므로 그 차례가 끝난 뒤에 본다
-		arrived: () => queueMicrotask(() => {
-			if (root.hasAttribute(TOOL)) void prepare(deck.standing(), 'warm');
-		}),
+		arrived: () => {
+			if (!root.hasAttribute(TOOL)) return listen();
+			// 마우스를 둔 채 키로 넘기면 그 아래의 물체가 바뀐다. 알림은 재생이 멈추기 바로 앞에 오므로 그 차례가 끝난 뒤에 본다
+			queueMicrotask(() => void prepare(deck.standing(), 'warm'));
+		},
 		close: () => {
 			watch.disconnect();
 			setAside(false);
-			win.removeEventListener('pointermove', move, true);
-			win.removeEventListener('pointerdown', press, true);
+			unlisten();
+			win.removeEventListener('pointermove', hide, true);
+			win.removeEventListener('pointerdown', hide, true);
 			clear();
 		}
 	};
