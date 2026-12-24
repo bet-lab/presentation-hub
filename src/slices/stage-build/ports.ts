@@ -101,7 +101,12 @@ export type CandidatePorts = {
 /** timeline이 계산한 정지 그림에 필요한 값만 읽는다. at은 초이고 segment는 구간 번호다. */
 export type ExpandThumbnail = (deck: JsonValue) => {
 	canvas: { w: number; h: number };
-	segments: { scene: string; sceneVersion: number; seed: number; props: JsonValue; range: [number, number] }[];
+	/** 덧씌운 값(type, canvas, adjust)은 적은 덱에만 있다. */
+	type?: JsonValue;
+	segments: {
+		scene: string; sceneVersion: number; seed: number; props: JsonValue; range: [number, number];
+		canvas?: JsonValue; adjust?: JsonValue;
+	}[];
 	stops: { segment: number; progress: number; at: number; pageFrame: { page: number; source: string | null } | null }[];
 } | { errors: { message: string }[] };
 /** 기본 멈춤점을 넣은 한 구간짜리 덱이다. 촬영은 도착 자리에서 한다. */

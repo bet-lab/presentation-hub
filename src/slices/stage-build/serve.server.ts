@@ -152,14 +152,20 @@ async function deckDocument(o: DeckDocumentInput & { mode: PlayerModeJson; captu
 	return htmlResponse(o.mode === 'present' && opened.ok ? withTitle(html, opened.deck.title) : html);
 }
 
-/** 없는 덱은 호출부가 먼저 걸러낸다. 거절된 덱도 주소로 지정한 테마는 검사한다. */
+/**
+ * 없는 덱은 호출부가 먼저 걸러낸다. 거절된 덱도 주소로 지정한 테마는 검사한다. 테마를 지정하면 덱 전체 글자 설정을 뺀다. 남겨 두면
+ * 테마마다 다른 글꼴과 굵기가 보이지 않는다.
+ */
 export function withCaptureTheme(generation: BuiltGenerationJson, opened: OpenedDeckJson, themes: readonly string[]): OpenedDeckJson | { issue: string } {
 	const theme = themes[0] ?? (opened.ok ? opened.deck.theme : undefined);
 	if (themes.length > 1 || theme === '') return { issue: '캡처할 테마 id를 하나만 지정한다' };
 	if (theme === undefined) return opened;
 	const issue = captureThemeIssue(generation, theme);
 	if (issue !== null) return { issue };
-	return opened.ok ? { ...opened, deck: { ...opened.deck, theme } } : opened;
+	if (!opened.ok || themes.length === 0) return opened;
+	const deck: typeof opened.deck = { ...opened.deck, theme };
+	delete deck.type;
+	return { ...opened, deck };
 }
 
 export function captureThemeIssue(generation: BuiltGenerationJson, theme: string): string | null {

@@ -56,7 +56,7 @@ function captureInputs(
 	const segments = positions.map((position) => {
 		const segment = timeline.segments[position];
 		if (!segment) throw new Error('정지 자리의 구간이 없다');
-		const { scene, sceneVersion, seed, props, range } = segment;
+		const { scene, sceneVersion, seed, props, range, canvas, adjust } = segment;
 		const code = codes.get(scene) ?? null;
 		// 없는 장면은 무대가 안내 상자를 그리므로 그 속성에서 매체를 읽지 않는다.
 		if (code !== null) {
@@ -73,7 +73,7 @@ function captureInputs(
 		const beatProgress = meta && Object.values(meta.fields).some(usesBeat)
 			? stops.filter((point) => point.segment === position).map((point) => point.progress)
 			: undefined;
-		return { code, scene, sceneVersion, seed, props, range, beatProgress };
+		return { code, scene, sceneVersion, seed, props, range, beatProgress, canvas, adjust };
 	});
 	const frames = points.map((point) => point ? {
 		segment: positions.indexOf(point.segment), progress: point.progress, time: point.at, frame: point.pageFrame
@@ -138,7 +138,7 @@ export async function thumbnailSource(
 		if (!(await ports.hasMedia(play)) || (poster !== null && !(await ports.hasMedia(poster)))) return invalid(422, '매체를 찾을 수 없습니다.');
 	}
 	const signature = createHash('sha256').update(JSON.stringify({
-		player: signatures.player, segments, frames, media, theme, canvas: timeline.canvas, offset: index - first,
+		player: signatures.player, segments, frames, media, theme, canvas: timeline.canvas, offset: index - first, type: timeline.type,
 		// 판을 옮기며 더한 매체가 촬영 범위 밖 구간에서 고른 파생본을 쓸 수 있다.
 		derived: cacheable ? undefined : derived
 	})).digest('hex');
