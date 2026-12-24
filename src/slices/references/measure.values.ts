@@ -10,9 +10,9 @@ export type VectorPage = {
 	lines: readonly Segment[]; fills: readonly Painted[]; images: readonly { box: Box; area: number }[]
 };
 
-/** 쪽 경계에서 자른 뒤 실제로 칠한 면적을 반올림 전 쪽 면적과 견준다. */
+/** 쪽 경계에서 자른 뒤 실제로 칠한 면적을 반올림 전 쪽 면적과 견준다. PDF를 만든 도구가 좌표를 반올림해 남긴 0.1px까지의 틈은 덮은 것으로 본다. */
 export function coversPage({ width, height }: Pick<Box, 'width' | 'height'>, area: number): boolean {
-	return area >= width * height * (1 - 1e-6);
+	return area >= width * (height - 0.1);
 }
 
 export class PrintedPage {
