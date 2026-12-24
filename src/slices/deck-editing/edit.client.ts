@@ -13,8 +13,10 @@ export type AdjustPlace = Pick<AdjustJson, 'at' | 'text' | 'tag' | 'of'>;
 export type AdjustValues = Omit<AdjustJson, keyof AdjustPlace>;
 
 export type ClipJson = { deckId: string; segments: SegmentJson[] };
-/** 목록 하나에서 끼우거나 빼거나 옮긴 항목. at은 목록의 자리(/points)이고, move는 [지금 번호, 뺀 뒤에 넣을 번호]다 */
-export type ListShift = { at: string } & ({ insert: number } | { remove: number } | { move: [number, number] });
+/** 목록에서 끼우거나 빼거나 옮긴 항목. move는 [지금 번호, 뺀 뒤에 넣을 번호]다 */
+export type ItemShift = { insert: number } | { remove: number } | { move: [number, number] };
+/** 목록 하나에서 끼우거나 빼거나 옮긴 항목. at은 목록의 자리(/points)다 */
+export type ListShift = { at: string } & ItemShift;
 export type EditJson =
 	| { kind: 'insert'; index: number; id: string; scene: string; seed: number; props: JsonObject }
 	| { kind: 'move'; id: string; index: number }

@@ -63,6 +63,16 @@ describe('속성 패널의 검사와 이력 경계', () => {
 		expect(propAt({}, ['toString'])).toBeUndefined();
 	});
 
+	it('목록에서 옮긴 항목을 칸의 자리와 함께 넘기고, 다른 칸은 list 를 적지 않는다', () => {
+		const part = fixture();
+		const first = propAt(part.view.segment?.props ?? {}, ['boxes', 0]) ?? null;
+		expect(changeProp(part, ['boxes'], [first, first], false, { insert: 1 })).toBe('');
+		expect(part.actions.commit).toHaveBeenLastCalledWith(expect.objectContaining({ list: { at: '/boxes', insert: 1 } }));
+		expect(changeProp(part, ['boxes', 0, 'a/b~c'], '글')).toBe('');
+		expect(part.actions.commit.mock.lastCall?.[0]).not.toHaveProperty('list');
+		expect(changeProp(part, ['boxes'], [first, first], false, { remove: 0 })).toContain('/list');
+	});
+
 	it('다른 구간에 없는 등장 번호와 잘못된 폭은 미리보기와 저장 모두 거절하고 경로를 알린다', () => {
 		const part = fixture();
 		expect(changeProp(part, ['boxes', 0, 'appear'], 2)).toContain('/segments/1/props/boxes/0/appear');
