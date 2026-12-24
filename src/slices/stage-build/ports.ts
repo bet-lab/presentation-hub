@@ -92,7 +92,7 @@ export type CandidatePorts = {
 	listScenes: ListScenes;
 	listDecks(contentRoot: string, generation: { manifest: SceneCheckInputJson['manifest'] }): Promise<{
 		decks: { id: string; theme: string }[];
-		unreadable: { id: string }[];
+		unreadable: { id: string; errors: { rule: string; path: string; message: string }[] }[];
 	}>;
 	checkMedia(roots: { hubRoot: string; contentRoot: string }, commonDir: string): Promise<MediaCheckJson>;
 	checkScenes(input: SceneCheckInputJson, commonDir: string): Promise<SceneCheckJson>;

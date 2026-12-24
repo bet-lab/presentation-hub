@@ -87,7 +87,7 @@ it('덱과 참고만 바꾼 후보는 빌더를 다시 띄우지 않고 내용 �
 
 	// 기억한 답으로도 이 후보의 덱·테마·참고를 그대로 거절한다.
 	for (const [path, text, issue] of [
-		[deckFile, deck('셋째', 'none'), '테마 none'], [deckFile, '{', 'deck.json'], [reasons, '{', 'reasons'],
+		[deckFile, deck('셋째', 'none'), '테마 none'], [deckFile, '{', '덱 book · JSON'], [reasons, '{', 'reasons'],
 		[deckFile, picture, '[media-missing]']
 	] as const) {
 		await put(path, text);
