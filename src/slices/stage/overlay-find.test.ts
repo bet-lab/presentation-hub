@@ -154,6 +154,39 @@ describe('칸의 자리로 찾기', () => {
 		expect(found(html, { points: ['공통', '다름', '공통'] }, { at: '/points/0' }, { at: '/points/2' })).toEqual([[], []]);
 	});
 
+	it('제목과 한 항목의 글이 같으면, 같은 목록의 다른 항목이 놓인 자리에서 센 요소가 그 항목이고 남은 하나가 제목이다', () => {
+		const props = { title: '같음', points: ['다름', '같음', '셋째'] };
+		const html = '<h1 id="t">같음</h1><ul><li id="a">다름</li><li id="b">같음</li><li id="c">셋째</li></ul>';
+		const places = [{ at: '/title' }, { at: '/points/1', text: '같음' }, { at: '/points' }];
+		expect(found(html, props, ...places)).toEqual([['t'], ['b'], ['a', 'b', 'c']]);
+		// 항목이 자리를 옮겨도 옮겨 간 항목을 따라간다
+		expect(found('<h1 id="t">같음</h1><ul><li id="b">같음</li><li id="a">다름</li></ul>', { title: '같음', points: ['같음', '다름'] }, ...places)).toEqual([['t'], ['b'], ['b', 'a']]);
+		// 제목이 아직 서지 않았으면 제목은 없다
+		expect(found('<ul><li id="a">다름</li><li id="b">같음</li></ul>', props, ...places)).toEqual([[], ['b'], ['a', 'b']]);
+		// 그 항목이 아직 서지 않은 멈춤점. 다른 항목과 꼴이 다른 요소는 그 목록의 항목이 아니다
+		expect(found('<h1 id="t">같음</h1><ul><li id="a">다름</li></ul>', props, ...places)).toEqual([['t'], [], ['a']]);
+		// 견줄 항목이 하나도 없으면 제목인지 항목인지 모른다
+		expect(found('<h1 id="t">같음</h1>', props, ...places)).toEqual([[], [], []]);
+	});
+
+	it('한 항목의 두 칸이 같은 글이면 다른 항목의 같은 칸이 놓인 자리로 가린다', () => {
+		const steps = [{ title: '같음', note: '같음' }, { title: '고르기', note: '둘째 주' }];
+		const html = '<ol><li><b id="a">같음</b><i id="b">같음</i></li><li><b id="c">고르기</b><i id="d">둘째 주</i></li></ol>';
+		expect(found(html, { steps }, { at: '/steps/0/title' }, { at: '/steps/0/note' }, { at: '/steps/0' })).toEqual([['a'], ['b'], ['a', 'b']]);
+	});
+
+	it('다른 항목이 놓인 자리로 가릴 수 없으면 걸지 않는다', () => {
+		const both = [{ at: '/title' }, { at: '/points/1' }];
+		// 두 단으로 나눠 놓은 목록은 항목 번호의 차이와 놓인 자리의 차이가 다르다
+		const grid = '<h1>같음</h1><div><p>가</p><p>같음</p></div><div><p>나</p><p>다</p></div>';
+		expect(found(grid, { title: '같음', points: ['가', '같음', '나', '다'] }, ...both)).toEqual([[], []]);
+		// 다른 항목의 글도 되풀이되면 견줄 자리가 없다
+		expect(found('<h1>같음</h1><p>가</p><p>같음</p><p>가</p>', { title: '같음', points: ['가', '같음', '가'] }, ...both)).toEqual([[], []]);
+		// 두 목록이 한 요소를 저마다 제 항목이라고 하면 어느 쪽인지 모른다
+		const shared = '<div><p>같음</p><p>가</p></div><div><p>나</p></div>';
+		expect(found(shared, { labels: ['같음', '가'], names: ['같음', '나'] }, { at: '/labels/0' }, { at: '/names/0' })).toEqual([[], []]);
+	});
+
 	it('줄바꿈이 든 글은 한 요소에 담겨도, 한 줄씩 나뉘어도 찾는다', () => {
 		const props = { title: '첫 줄\n둘째 줄' };
 		expect(found('<h1 id="h">첫 줄<br id="r">둘째 줄</h1>', props, { at: '/title' })).toEqual([['h']]);
@@ -170,7 +203,9 @@ describe('칸의 자리로 찾기', () => {
 	});
 
 	it('수를 담은 칸은 그 수를 그대로 보이는 요소를 찾는다', () => {
-		expect(found('<b id="a">12</b><b id="b">30</b>', { values: [12, 30], x: 12 }, { at: '/values/1' }, { at: '/values/0' })).toEqual([['b'], []]);
+		expect(found('<b id="a">12</b><b id="b">30</b>', { values: [12, 30], x: 12 }, { at: '/values/1' }, { at: '/values/0' })).toEqual([['b'], ['a']]);
+		// 좌표로만 쓰는 수는 보이는 요소가 없다
+		expect(found('<b id="a">12</b><b id="b">30</b>', { values: [12, 30], x: 12 }, { at: '/x' })).toEqual([[]]);
 		// 글의 칸은 화면에 보이지 않는 수와 겹쳐도 찾는다
 		expect(found('<b id="a">12</b>', { label: '12', x: 12 }, { at: '/label' })).toEqual([['a']]);
 	});

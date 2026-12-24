@@ -199,6 +199,9 @@ export function createFinder(adjust: readonly Pick<Adjustment, 'place'>[], props
 	const leaves = leavesOf(props.entries);
 	const content = contentTexts(leaves);
 	const texts = new Set(leaves.filter((leaf) => !leaf.isNumber).flatMap((leaf) => leaf.keys));
+	/** 글마다 그 글이 든 칸의 수 */
+	const uses = new Map<string, number>();
+	for (const key of leaves.flatMap((leaf) => leaf.keys)) uses.set(key, (uses.get(key) ?? 0) + 1);
 	const sought = adjust.map(({ place }): Sought => {
 		if (!(place instanceof FieldPlace)) return { order: place, inContent: place.text !== null && mentions(props.entries, place.text) };
 		const target = currentPath(props, place);
@@ -241,7 +244,7 @@ export function createFinder(adjust: readonly Pick<Adjustment, 'place'>[], props
 			);
 		};
 
-		/** 그 글을 보이는 요소 가운데 target 안의 칸을 보이는 것. 같은 글이 다른 칸에도 있으면 한 목록에서 수와 꼴이 같을 때만 차례로 짝짓는다 */
+		/** 그 글을 보이는 요소 가운데 target 안의 칸을 보이는 것. 같은 글이 다른 칸에도 있으면 요소가 놓인 자리로 가리고, 가리지 못하면 걸지 않는다 */
 		const showingIn = (target: Pointer, leaf: Leaf, key: string): readonly Seen[] => {
 			const scope = owner(leaf.path);
 			const elements = showing(key, scope);
@@ -251,10 +254,38 @@ export function createFinder(adjust: readonly Pick<Adjustment, 'place'>[], props
 			// 좌표처럼 화면에 보이지 않는 수와 겹친 글은, 그 수까지 보인다고 할 만큼 요소가 많지 않으면 그 수를 빼고 센다
 			const shown = leaf.isNumber || elements.length > written.length ? same : written;
 			if (shown.every((other) => covers(target, other.path))) return elements;
-			if (elements.length !== shown.length || !shown.every((other) => sameList(props, leaf.path, other.path))) return [];
+			const spots = new Map(elements.map((seen): [Seen, Spot] => [seen, spotOf(seen)]));
 			// 한 항목을 두 곳에 보여 수가 우연히 맞은 것이면 놓인 꼴이 다르다
-			if (new Set(elements.map(shapeOf)).size > 1) return [];
-			return elements.filter((_, index) => covers(target, shown[index]?.path ?? []));
+			const [first = [], ...rest] = spots.values();
+			if (elements.length === shown.length && shown.every((other) => sameList(props, leaf.path, other.path)) && rest.every((spot) => sameShape(spot, first)))
+				return elements.filter((_, index) => covers(target, shown[index]?.path ?? []));
+			// 목록의 항목은 같은 목록의 다른 항목에서 번호의 차이만큼 떨어져 선 요소다
+			const rows = shown.map(({ path }) => ({ path, near: neighbours(path, scope) }));
+			const claimed = new Map<Seen, Pointer>();
+			const left: typeof rows = [];
+			for (const row of rows) {
+				const [seen, more] = elements.filter((one) => row.near.length > 0 && row.near.every(({ gap, spot }) => isApart(spots.get(one) ?? [], spot, gap)));
+				if (!seen || more) left.push(row);
+				else if (claimed.has(seen)) return [];
+				else claimed.set(seen, row.path);
+			}
+			const mine = [...claimed].flatMap(([seen, path]) => (covers(target, path) ? [seen] : []));
+			const free = elements.filter((seen) => !claimed.has(seen));
+			// 남은 요소가 모두 목록의 다른 항목과 다른 꼴로 놓였으면, 그 항목은 지금 화면에 없는 것이다
+			const open = left.filter(({ near }) => free.some((seen) => near.every(({ spot }) => sameShape(spots.get(seen) ?? [], spot))));
+			return open.length === free.length && open.every(({ path }) => covers(target, path)) ? [...mine, ...free] : mine;
+		};
+
+		/** 같은 목록에서 글이 하나뿐인 다른 항목마다, 그 항목에서 이 칸까지의 번호 차이와 그 항목이 놓인 자리 */
+		const neighbours = (path: Pointer, scope: Pointer | null): readonly { readonly gap: number; readonly spot: Spot }[] => {
+			const step = listStep(props, path);
+			return leaves.flatMap((other) => {
+				const [key = ''] = other.whole;
+				const gap = Number(path[step]) - Number(other.path[step]);
+				if (gap === 0 || uses.get(key) !== 1 || !sameList(props, path, other.path)) return [];
+				const [only, more] = showing(key, scope);
+				return only && !more ? [{ gap, spot: spotOf(only) }] : [];
+			});
 		};
 
 		const byField = (target: Pointer, inside: readonly Leaf[]): readonly Seen[] => {
@@ -303,11 +334,21 @@ export function createFinder(adjust: readonly Pick<Adjustment, 'place'>[], props
 	};
 }
 
-/** 바깥에서 그 요소까지의 태그. 한 목록의 항목은 같은 꼴로 놓인다 */
-function shapeOf({ element }: Seen): string {
-	const tags: string[] = [];
-	for (let at: Element | null = element; at !== null; at = at.parentElement) tags.push(at.localName);
-	return tags.join(' ');
+/** 요소가 놓인 자리. 그 요소에서 바깥까지 단계마다 태그와, 형제 가운데 몇째인지다 */
+type Spot = readonly { readonly tag: string; readonly nth: number }[];
+function spotOf({ element }: Seen): Spot {
+	const steps: { tag: string; nth: number }[] = [];
+	for (let at: Element | null = element; at !== null; at = at.parentElement) {
+		steps.push({ tag: at.localName, nth: [...(at.parentElement?.children ?? [])].indexOf(at) });
+	}
+	return steps;
+}
+/** 단계마다 태그가 같은지. 한 목록의 항목은 같은 꼴로 놓인다 */
+const sameShape = (a: Spot, b: Spot): boolean => a.length === b.length && a.every(({ tag }, index) => b[index]?.tag === tag);
+/** 같은 꼴로 놓인 두 자리가 한 단계에서만 gap 만큼 떨어졌는지 */
+function isApart(a: Spot, b: Spot, gap: number): boolean {
+	const gaps = a.map(({ nth }, index) => nth - (b[index]?.nth ?? 0)).filter((one) => one !== 0);
+	return sameShape(a, b) && gaps.length === 1 && gaps[0] === gap;
 }
 
 /** 두 글이 숫자만 다른지 */
