@@ -17,7 +17,7 @@ export type ObjectDeck = { standing(): ObjectStage | null; freeze(on: boolean): 
 /** 물체 하나의 자리에 세운 요소. 앞뒤 구간이 함께 붙어 있으므로 어느 무대의 것인지까지 본다 */
 type Stand = { readonly stage: Element; readonly key: string; readonly element: HTMLElement };
 type Point = { readonly x: number; readonly y: number };
-/** 마우스 아래에서 찾은 것. direct 는 도구가 직접 고를 장면의 요소다 */
+/** 마우스 아래에서 찾은 것. direct 는 도구가 직접 고를 장면의 요소다. 글과 도형이거나, 장면이 이 도구를 위해 제 이름으로 세운 것이다 */
 type Look = { readonly on: ObjectStage; readonly stage: Element; readonly found: Found; readonly direct: Element | null };
 
 /** 대화에 실을 글. 모르는 칸은 적지 않는다 */
@@ -98,11 +98,13 @@ export function standObjects(win: Window, picker: ObjectPicker, deck: ObjectDeck
 		const stage = on?.segment.placed.frame.target.parentElement;
 		const found = on && stage && picker.find(on, x, y);
 		if (!on || !stage || !found) return null;
+		// HTML 에 없는 태그는 장면이 물체를 고르게 하려고 스스로 세운 것이다. 그 이름과 자료가 더 많이 말한다
+		const own = top instanceof HTMLUnknownElement && !top.hasAttribute('data-code');
 		if (found === 'later') {
 			void prepare(on, 'prepare');
-			return found;
+			return own ? null : found;
 		}
-		return { on, stage, found, direct: !found.object.named && found.element === top && top?.hasAttribute('data-code') ? top : null };
+		return { on, stage, found, direct: own || (!found.object.named && found.element === top && top?.hasAttribute('data-code')) ? top : null };
 	};
 	/** 마우스 아래 물체의 자리에 요소를 세운다 */
 	const over = (point: Point): Look | null | 'later' => {
