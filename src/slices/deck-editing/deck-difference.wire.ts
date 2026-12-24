@@ -28,8 +28,9 @@ function outOfOrder(order: number[]) {
 	return new Set(order.filter((at) => !kept.has(at)));
 }
 
-/** 구간을 id로 견준다. 앞이 늘거나 줄어 번호만 밀린 구간은 옮긴 것으로 세지 않는다 */
-export function deckDifference(before: Deck, after: Deck): DeckDifference {
+/** 구간을 id로 견준다. 앞이 늘거나 줄어 번호만 밀린 구간은 옮긴 것으로 세지 않는다. 앞 덱이 없으면 모두 더한 구간이다 */
+export function deckDifference(before: Deck | null, after: Deck): DeckDifference {
+	if (!before) return { added: after.segments.map(({ id }) => id), removed: [], changed: [], moved: [], settings: [] };
 	const old = new Map(before.segments.map((segment, at) => [segment.id, { at, segment }]));
 	const ids = new Set(after.segments.map(({ id }) => id));
 	const stayed = after.segments.flatMap((segment) => {
@@ -45,6 +46,23 @@ export function deckDifference(before: Deck, after: Deck): DeckDifference {
 		// type처럼 아직 덱 형식에 없는 칸도 이름으로 견준다
 		settings: [...SETTINGS.keys()].filter((key) => canonical(Reflect.get(before, key)) !== canonical(Reflect.get(after, key)))
 	};
+}
+
+const isDeck = (raw: unknown): raw is Deck =>
+	typeof raw === 'object' && raw !== null && 'segments' in raw && Array.isArray(raw.segments) &&
+	raw.segments.every((segment: unknown) => typeof segment === 'object' && segment !== null && 'id' in segment && typeof segment.id === 'string');
+
+/** 이력의 원문은 지금 형식보다 오래됐을 수 있다. 구간의 id까지만 확인하고, 읽을 수 없는 원문이 있으면 견주지 않는다 */
+export function textDifference(before: string | null, after: string): DeckDifference | null {
+	const decks = [before ?? after, after].map((text): unknown => {
+		try {
+			return JSON.parse(text);
+		} catch {
+			return null;
+		}
+	});
+	const [old, now] = decks;
+	return isDeck(old) && isDeck(now) ? deckDifference(before === null ? null : old, now) : null;
 }
 
 /** 확인 창에 적는 말. 구간 하나에 한 줄이고 다섯 줄 뒤는 수만 센다 */

@@ -1,6 +1,6 @@
 /** 덮어쓰기가 버릴 내용을 말하는 두 덱의 견주기를 공개 함수로 확인한다. */
 import { expect, it } from 'vitest';
-import { deckDifference, differenceLines, type DeckDifference } from './deck-difference.wire.ts';
+import { deckDifference, differenceLines, textDifference, type DeckDifference } from './deck-difference.wire.ts';
 import type { DeckJson, SegmentJson } from './format.wire.ts';
 
 const segment = (id: string, title = id): SegmentJson => ({ id, scene: 'title', sceneVersion: 1, seed: 1, props: { title }, beats: [] });
@@ -41,6 +41,22 @@ it('덱 설정은 덱 파일의 차례대로 이름만 적고, 열쇠 차례만 
 
 it('같은 덱이면 모두 비었다', () => {
 	expect(deckDifference(deck(a, b), structuredClone(deck(a, b)))).toEqual(none);
+});
+
+it('앞 덱이 없으면 모든 구간을 더한 것이고 설정은 바뀐 것이 없다', () => {
+	expect(deckDifference(null, deck(b, a))).toEqual({ ...none, added: ['b', 'a'] });
+	expect(deckDifference(null, deck())).toEqual(none);
+});
+
+it('원문끼리 견줄 때 지금 형식에 없는 값은 견주고, 어느 쪽이든 덱의 꼴로 읽을 수 없으면 null이다', () => {
+	const now = JSON.stringify(deck(a, b));
+	expect(textDifference(null, now)).toEqual({ ...none, added: ['a', 'b'] });
+	const old = JSON.stringify({ v: 0, title: '책', canvas: { w: 1280, h: 720 }, theme: 'default', old: true, segments: [{ id: 'a' }] });
+	expect(textDifference(old, now)).toEqual({ ...none, added: ['b'], changed: ['a'] });
+	for (const bad of ['', '<<<<<<<', 'null', '[]', '{}', '{"segments":{}}', '{"segments":[null]}', '{"segments":[{"id":1}]}']) {
+		expect(textDifference(bad, now), bad).toBeNull();
+		expect(textDifference(now, bad), bad).toBeNull();
+	}
 });
 
 it('확인 창의 줄은 구간마다 하나씩 다섯 줄까지이고 나머지는 수만 센다', () => {
