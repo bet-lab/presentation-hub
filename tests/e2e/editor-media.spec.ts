@@ -5,7 +5,7 @@ import { expect, type Page, type Route } from '@playwright/test';
 import { PNG } from 'pngjs';
 import type { DeckJson } from '../../src/slices/deck-editing/index.ts';
 import { HUB } from '../helpers/build.ts';
-import { button, select, stage, test } from '../helpers/editor-controls.ts';
+import { button, select, stage, test, type Controls } from '../helpers/editor-controls.ts';
 import { loaded } from '../helpers/library-e2e.ts';
 import { deviceMedia, metaPath, objectAt, sha256 } from '../helpers/media-add.ts';
 
@@ -220,16 +220,15 @@ test('실험에만 있는 그림이 든 구간은 라이브에 붙이지 않고,
 	expect(asked).toHaveLength(1);
 });
 
-test('매체를 확인하는 동안 노트를 쓰고 있으면 구간만 넣고, 가만히 기다렸으면 넣은 구간을 고른다', async ({ page, controls }) => {
+/**
+ * 그림을 쓰는 구간을 덱에서 빼고, 다른 작업 공간에서 복사한 그 구간을 실제 클립보드에 담는다. 붙일 때 매체가 있는지 묻는다.
+ * paste는 local-rule 뒤에 붙여 넣고 매체 확인을 붙잡은 뒤, 그 확인을 놓아주는 함수를 돌려준다.
+ */
+async function heldPaste(page: Page, controls: Controls) {
 	let pasted: DeckJson['segments'][number] | undefined;
-	// 그림을 쓰는 구간을 덱에서 빼면, 그 구간을 붙일 때 매체가 있는지 묻는다.
 	await controls.open((deck) => { pasted = deck.segments.splice(2, 1)[0]; });
-	const { git } = controls.repo;
 	const rows = page.locator('[data-segment-id]');
 	const ids = () => rows.evaluateAll((elements) => elements.map((element) => element.getAttribute('data-segment-id')));
-	const current = page.locator('[data-segment-id][aria-current="true"]');
-	const before = await ids();
-	// 다른 작업 공간에서 복사한 글을 실제 클립보드에 담는다.
 	await page.evaluate((text) => {
 		const area = document.body.appendChild(document.createElement('textarea'));
 		area.id = 'copied';
@@ -248,39 +247,87 @@ test('매체를 확인하는 동안 노트를 쓰고 있으면 구간만 넣고,
 		await gate.promise;
 		await route.continue();
 	});
-	/** 구간 하나를 고르고 붙여 넣은 뒤 매체 확인을 붙잡는다. */
 	const paste = async () => {
 		const asked = gates.length;
 		await select(page, 'local-rule');
 		await page.locator('[data-segment-id="local-rule"]').press('ControlOrMeta+v');
 		await expect.poll(() => gates.length).toBe(asked + 1);
+		return () => gates[asked].resolve();
 	};
+	return { rows, ids, count: await rows.count(), current: page.locator('[data-segment-id][aria-current="true"]'), paste };
+}
 
-	await paste();
-	gates[0].resolve();
-	await expect(rows).toHaveCount(before.length + 1);
+test('매체를 확인하는 동안 노트를 쓰고 있으면 구간만 넣고, 가만히 기다렸으면 넣은 구간을 고른다', async ({ page, controls }) => {
+	const { rows, ids, count, current, paste } = await heldPaste(page, controls);
+	const { git } = controls.repo;
+
+	let release = await paste();
+	release();
+	await expect(rows).toHaveCount(count + 1);
 	const added = (await ids())[2] ?? '';
 	await expect(current).toHaveAttribute('data-segment-id', added);
 	await expect(page.locator('[data-segment-id="' + added + '"]')).toBeFocused();
 	await button(page, '되돌리기').click();
-	await expect(rows).toHaveCount(before.length);
+	await expect(rows).toHaveCount(count);
 	await expect(page.locator('[data-save-status]')).toHaveText('저장됨', { timeout: 60_000 });
 
-	await paste();
+	release = await paste();
 	await page.getByRole('radio', { name: '노트', exact: true }).click();
 	const note = page.getByRole('textbox', { name: '구간 노트', exact: true });
 	await note.fill('확인을 기다리며 쓰는 글');
-	gates[1].resolve();
-	await expect(rows).toHaveCount(before.length + 1);
+	release();
+	await expect(rows).toHaveCount(count + 1);
 	await expect(current).toHaveAttribute('data-segment-id', 'local-rule');
 	await expect(note).toBeFocused();
 	await expect(note).toHaveValue('확인을 기다리며 쓰는 글');
 	// 이어서 누른 ⌫와 B는 쓰던 칸의 것이다.
 	await note.press('Backspace');
 	await note.press('b');
-	await expect(rows).toHaveCount(before.length + 1);
+	await expect(rows).toHaveCount(count + 1);
 	await note.press('Tab');
 	await expect.poll(async () => (JSON.parse(await git('show', 'HEAD:decks/demo/deck.json')) as DeckJson).segments
 		.map(({ scene, notes }) => [scene, notes?.startsWith('확인을 기다리며') ?? false]), { timeout: 60_000 }
 	).toEqual([['pan-board', false], ['title', true], ['two-column', false], ['pan-board', false]]);
+});
+
+test('매체를 확인하는 동안 연 설정 창과 새로 고른 구간은 두고, 집은 구간은 내려놓는다', async ({ page, controls }) => {
+	const { rows, count, current, paste } = await heldPaste(page, controls);
+	/** 덱에 든 그림은 다시 묻지 않으므로 넣은 구간을 되돌린다. 매체 확인은 저장이 끝나야 답하므로 저장도 기다린다. */
+	const undo = async (steps: number) => {
+		for (let step = 0; step < steps; step++) await button(page, '되돌리기').click();
+		await expect(rows).toHaveCount(count);
+		await expect(page.locator('[data-save-status]')).toHaveText('저장됨', { timeout: 60_000 });
+	};
+
+	let release = await paste();
+	await button(page, '구간 설정').click();
+	const settings = page.getByRole('dialog', { name: '구간 설정' });
+	const from = settings.getByLabel('범위 시작');
+	await from.fill('0.25');
+	release();
+	await expect(rows).toHaveCount(count + 1);
+	await expect(from).toHaveValue('0.25');
+	await button(page, '범위 적용').click();
+	await expect(settings).toBeHidden();
+	await button(page, '구간 설정').click();
+	await expect(from).toHaveValue('0.25');
+	await page.keyboard.press('Escape');
+	await undo(2);
+
+	release = await paste();
+	await select(page, 'board-rules');
+	release();
+	await expect(rows).toHaveCount(count + 1);
+	await expect(current).toHaveAttribute('data-segment-id', 'board-rules');
+	await undo(1);
+
+	release = await paste();
+	await page.locator('[data-segment-id="local-rule"]').press('Space');
+	await page.keyboard.press('ArrowDown');
+	await expect(page.locator('[data-drop]')).toHaveCount(1);
+	release();
+	await expect(rows).toHaveCount(count + 1);
+	await expect(page.locator('[data-drop]')).toHaveCount(0);
+	await expect(page.getByText('이동을 취소했습니다.')).toBeAttached();
+	await expect(current).toHaveAttribute('data-segment-id', 'local-rule');
 });

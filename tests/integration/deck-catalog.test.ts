@@ -10,6 +10,7 @@ import { formatDeck } from '../../src/slices/deck-editing/index.server.ts';
 import { listDecks, openDeck } from '../../src/apps/decks.server.ts';
 import type { DeckIssueJson, SceneMetaListJson } from '../../src/slices/deck-catalog/index.server.ts';
 import { tempDir } from '../helpers/build.ts';
+import { REJECT_PATHS } from '../helpers/refused-decks.ts';
 
 const DECKS = fileURLToPath(new URL('../contract/decks/', import.meta.url));
 
@@ -24,87 +25,10 @@ const folderOf = (name: string): string => name.replace('--', '-');
 
 const issueRules = (issues: DeckIssueJson[]): string[] => [...new Set(issues.map((i) => i.rule))];
 
-/**
- * reject/ 의 덱마다 걸려야 할 자리(JSON 포인터). 규칙 이름만 보면 뜻한 검사가 아닌 다른 꼴 오류로 거절돼도 통과하므로,
- * 모음의 덱마다 뜻한 까닭 하나의 자리를 적는다. 모음에 덱을 더하면 여기도 더한다
- */
-const REJECT_PATHS: Record<string, string[]> = {
-	'beat-at-range-start--at-zero': ['/segments/0/beats/0'],
-	'beat-order--descending': ['/segments/0/beats/1'],
-	'beat-order--repeated': ['/segments/0/beats/1'],
-	'beat-out-of-range--before-range-start': ['/segments/0/beats/0'],
-	'beat-out-of-range--past-range-end': ['/segments/0/beats/1'],
-	'deck-shape--bad-deck-id': ['/id'],
-	'deck-shape--bad-derived-from': ['/derivedFrom'],
-	'deck-shape--bad-scene-id': ['/segments/0/scene'],
-	'deck-shape--beat-at-above-one': ['/segments/0/beats/0/at'],
-	'deck-shape--beat-missing-at': ['/segments/0/beats/0/at'],
-	'deck-shape--beat-not-object': ['/segments/0/beats/0'],
-	'deck-shape--beat-notes-not-string': ['/segments/0/beats/0/notes'],
-	'deck-shape--beat-unknown-key': ['/segments/0/beats/0/wait'],
-	'deck-shape--beats-not-array': ['/segments/0/beats'],
-	'deck-shape--blank-source': ['/segments/0/source'],
-	'deck-shape--blank-title': ['/title'],
-	'deck-shape--canvas-4-3': ['/canvas/h'],
-	'deck-shape--canvas-not-object': ['/canvas'],
-	'deck-shape--canvas-unknown-key': ['/canvas/dpi'],
-	'deck-shape--canvas-width': ['/canvas/w'],
-	'deck-shape--cut-with-duration': ['/segments/1/enter/dur'],
-	'deck-shape--deck-unknown-key': ['/subtitle'],
-	'deck-shape--dur-too-long': ['/segments/0/beats/0/dur'],
-	'deck-shape--empty-ease': ['/segments/0/beats/0/ease'],
-	'deck-shape--empty-part': ['/segments/0/part'],
-	'deck-shape--empty-segment-id': ['/segments/0/id'],
-	'deck-shape--empty-title': ['/title'],
-	'deck-shape--empty-transition-kind': ['/segments/0/enter/kind'],
-	'deck-shape--enter-not-object': ['/segments/0/enter'],
-	'deck-shape--id-differs-from-folder': ['/id'],
-	'deck-shape--known-transition-negative-dur': ['/segments/0/enter/dur'],
-	'deck-shape--missing-title': ['/title'],
-	'deck-shape--negative-auto': ['/segments/0/beats/0/auto'],
-	'deck-shape--negative-dur': ['/segments/0/beats/0/dur'],
-	'deck-shape--not-json': [''],
-	'deck-shape--not-object': [''],
-	'deck-shape--notes-not-string': ['/segments/0/notes'],
-	'deck-shape--number-overflow': ['/segments/0/props/scale'],
-	'deck-shape--page-frame-not-boolean': ['/pageFrame'],
-	'deck-shape--params-nested-too-deep': ['/segments/0/enter/params/tree'],
-	'deck-shape--props-nested-too-deep': ['/segments/0/props/tree'],
-	'deck-shape--props-not-object': ['/segments/0/props'],
-	'deck-shape--range-length': ['/segments/0/range/1'],
-	'deck-shape--range-reversed': ['/segments/0/range'],
-	'deck-shape--scene-version-zero': ['/segments/0/sceneVersion'],
-	'deck-shape--seed-negative': ['/segments/0/seed'],
-	'deck-shape--seed-not-integer': ['/segments/0/seed'],
-	'deck-shape--seed-out-of-range': ['/segments/0/seed'],
-	'deck-shape--segment-not-object': ['/segments/0'],
-	'deck-shape--segment-page-frame-true': ['/segments/0/pageFrame'],
-	'deck-shape--segments-not-array': ['/segments'],
-	'deck-shape--source-not-string': ['/segments/0/source'],
-	'deck-shape--theme-two-variants': ['/theme'],
-	'deck-shape--title-not-string': ['/title'],
-	'deck-shape--transition-missing-kind': ['/segments/0/enter/kind'],
-	'deck-shape--transition-params-not-object': ['/segments/0/enter/params'],
-	'deck-shape--transition-unknown-key': ['/segments/0/enter/speed'],
-	'deck-shape--unknown-key': ['/segments/0/beat'],
-	'deck-shape--unknown-transition-negative-dur': ['/segments/0/enter/dur'],
-	'deck-shape--unknown-transition-nested-too-deep': ['/segments/0/enter/edge'],
-	'deck-shape--unknown-transition-number-overflow': ['/segments/0/enter/edge/soft/1'],
-	'deck-shape--version-missing': ['/v'],
-	'deck-shape--version-not-integer': ['/v'],
-	'deck-shape--version-string': ['/v'],
-	'deck-shape--version-zero': ['/v'],
-	'deck-version-newer--v2': ['/v'],
-	'duplicate-segment-id--same-id-twice': ['/segments/1/id'],
-	'prop-field--bad-media-ref': ['/segments/0/props/backdrop'],
-	'prop-field--boolean-not-boolean': ['/segments/0/props/goal'],
-	'prop-field--list-not-array': ['/segments/0/props/tiles'],
-	'prop-field--missing-field': ['/segments/0/props/align'],
-	'prop-field--number-above-max': ['/segments/0/props/values/1'],
-	'prop-field--text-not-string': ['/segments/0/props/title'],
-	'prop-field--unknown-field': ['/segments/0/props/subtitle'],
-	'prop-field--wrong-color': ['/segments/0/props/accent'],
-	'prop-field--wrong-select': ['/segments/0/props/align']
+/** 열리지만 경고가 붙는 덱과 그 규칙 */
+const WARNED: Record<string, string[]> = {
+	'unknown-scene': ['unknown-scene'],
+	'overlay-warnings': ['adjust-field-missing', 'part-canvas-differs', 'part-adjust-differs']
 };
 
 let scenes: SceneMetaListJson;
@@ -139,8 +63,7 @@ describe('openDeck', () => {
 			expect(opened, name).toMatchObject({ ok: true });
 			if (!opened.ok) continue;
 			expect(opened.deck.id, name).toBe(name);
-			// 경고는 없는 장면을 가리키는 덱에만 있다
-			expect(issueRules(opened.warnings), name).toEqual(name === 'unknown-scene' ? ['unknown-scene'] : []);
+			expect(issueRules(opened.warnings), name).toEqual(WARNED[name] ?? []);
 			// 읽기는 파일의 바이트를 바꾸지 않는다
 			expect(await readFile(join(root.dir, 'decks', name, 'deck.json'), 'utf8'), name).toBe(text);
 		}
@@ -163,7 +86,7 @@ describe('openDeck', () => {
 			covered.add(rule);
 		}
 		// 자리를 적은 덱과 모음의 덱이 같다
-		expect(Object.keys(REJECT_PATHS).sort()).toEqual(reject.map(({ name }) => name));
+		expect(Object.keys(REJECT_PATHS).sort()).toEqual(reject.map(({ name }) => name).sort());
 		// 파일로 둘 수 있는 거절 규칙을 모음이 모두 쓴다
 		expect([...covered].sort()).toEqual([
 			'beat-at-range-start',

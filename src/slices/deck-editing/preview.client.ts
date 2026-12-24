@@ -25,7 +25,7 @@ type Options = {
 };
 
 /** 테두리 없는 iframe의 내용 영역 CSS px를 논리 좌표로 바꾼다. 음수 원점과 소수점은 보존한다. */
-export function logicalPoint({ s, ox, oy }: PreviewLayoutJson, u: number, v: number) {
+export function logicalPoint({ s, ox, oy }: Pick<PreviewLayoutJson, 's' | 'ox' | 'oy'>, u: number, v: number) {
 	return { x: (u - ox) / s, y: (v - oy) / s };
 }
 
@@ -134,6 +134,8 @@ export function createDeckPreview({ frame, generation, publish, timeoutMs = 20_0
 			return;
 		}
 		if (reply.document !== document || reply.load !== load) return;
+		// 걸지 못한 덧씌운 값을 보일 자리는 아직 없다
+		if (reply.type === 'values-missing') return;
 		if (reply.type === 'preview-layout') {
 			if (reply.layout.batch <= batch) return;
 			batch = reply.layout.batch;

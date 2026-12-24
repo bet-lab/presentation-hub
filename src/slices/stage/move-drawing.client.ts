@@ -1,5 +1,5 @@
 import type { Motions } from './animations.client.ts';
-import { Detail, Fraction, ThemeName, type FontTimeout, type StopIndex } from './deck.values.ts';
+import { Detail, Fraction, SegmentIndex, ThemeName, type FontTimeout, type StopIndex } from './deck.values.ts';
 import { InvalidValue, Phase, type Mode, type Progress, type SceneProps } from './scene-input.values.ts';
 import { stopAt } from './deck.decide.ts';
 import { NoTheme, type DeckMessage, type DeckPlan, type ThemeNotice } from './deck.model.ts';
@@ -7,7 +7,7 @@ import type { StageEffects } from './effects.client.ts';
 import type { FrameTiming, RecordTime, TimingPhase } from './frame-timing.client.ts';
 import { readMoveProgress } from './frame.wire.ts';
 import type { StageInput } from './load.model.ts';
-import { errorMessage, type TransitionJson } from './message.wire.ts';
+import { errorMessage, type MissingValueJson, type TransitionJson } from './message.wire.ts';
 import type { ViewSource } from './mount.client.ts';
 import { LOAD_TIMEOUT_MS } from './place.client.ts';
 import type { PendingScene, Readiness } from './ready.client.ts';
@@ -18,7 +18,7 @@ import { ContinueEnter, EnteringLayer, Hidden, LeavingLayer, MorphEnter, NoSourc
 import { createSegmentScreen, type Fresh, type Screen, type Segment } from './segment-screen.client.ts';
 import { createThemeStyles } from './theme.client.ts';
 import { prepareAnchors, type AnchorTransition } from './transition.client.ts';
-import { continueSource } from './transition.decide.ts';
+import { continueSource, fitMismatch } from './transition.decide.ts';
 
 declare const __PH_MORPH__: boolean;
 declare const __PH_CONTINUE__: boolean;
@@ -116,6 +116,8 @@ export type MoveDrawingOptions = {
 	placed(showing: Showing, move: number): void;
 	/** 실제 전환을 정했다. 허브에 진단을 보내고 대기했던 재생 틱을 다시 건다. */
 	transition(report: TransitionJson): void;
+	/** 장면이 스스로 화면을 바꿔 걸지 못한 덧씌운 값(missing)이 달라졌다 */
+	valuesChanged?(): void;
 };
 
 export type MoveDrawing = {
@@ -125,6 +127,8 @@ export type MoveDrawing = {
 	begin(showing: Showing, move: number, direction: MoveDirection, frame: Frame): Move;
 	/** 편집 중인 덱에서 실제로 올린 구간만 돌려준다. */
 	placed(showing: Showing, index: number): Segment | undefined;
+	/** 지금 구간의 화면에서 걸지 못한 덧씌운 값. 올린 지금 구간이 없으면 비어 있다 */
+	missing(): readonly MissingValueJson[];
 	/** 올린 구간을 모두 거둔다(load 가 장면을 올린다, 닫는다) */
 	clear(): void;
 	fit(): void;
@@ -262,7 +266,8 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 		resolver: o.resolver,
 		importChunk: (url) => o.importChunk(url),
 		styleLoaded: (link) => o.styleLoaded(link),
-		motions: (root) => o.motions(root)
+		motions: (root) => o.motions(root),
+		valuesChanged: () => o.valuesChanged?.()
 	});
 	const themes = createThemeStyles({
 		doc,
@@ -702,7 +707,7 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 		if ('prepared' in fresh) fresh.claim();
 		try {
 			const record = o.timing?.start(draw.segment.scene.text, timingPhase(work, draw));
-			const segment = screen.mount(draw, 'prepared' in fresh ? fresh.prepared : fresh.missing, work.theme, work.showing.timeline, work.showing.metas, record);
+			const segment = screen.mount(draw, 'prepared' in fresh ? fresh.prepared : fresh.missing, work.theme, work.showing.plan, work.showing.timeline, work.showing.metas, record);
 			record?.('drawMs');
 			if (stale && screen.shows(i, stale)) {
 				if (work.direction === 'jump') screen.remove(i, stale);
@@ -1152,16 +1157,19 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 		const seq = showing.message.seq.value;
 		if ((typeof __PH_CONTINUE__ === 'undefined' || __PH_CONTINUE__) && enter instanceof ContinueEnter) {
 			const fallback = continueSource(showing.plan, segment) instanceof NoSource;
+			const { continueFrom } = segment.entrance;
+			const refit = continueFrom instanceof SegmentIndex ? fitMismatch(showing.plan, continueFrom, segment)?.text : undefined;
 			o.transition({
 				type: 'transition', seq, move, segment: planned.id, requested: 'continue', actual: fallback ? 'crossfade' : 'continue',
-				matched: [], excluded: [], reason: fallback ? planned.warnings[0] ?? '이어 갈 원본과 씨앗이 맞지 않는다' : null
+				matched: [], excluded: [], reason: fallback ? refit ?? planned.warnings[0] ?? '이어 갈 원본과 씨앗이 맞지 않는다' : null
 			});
 		}
 		if ((typeof __PH_MORPH__ === 'undefined' || __PH_MORPH__) && enter instanceof MorphEnter) {
-			if (enter.candidates.length === 0) {
+			const refit = fitMismatch(showing.plan, frame.transition.from, segment);
+			if (refit !== null || enter.candidates.length === 0) {
 				o.transition({
 					type: 'transition', seq, move, segment: planned.id, requested: 'morph', actual: 'crossfade',
-					matched: [], excluded: [], reason: '공통으로 선언한 앵커가 없다'
+					matched: [], excluded: [], reason: refit?.text ?? '공통으로 선언한 앵커가 없다'
 				});
 				return null;
 			}
@@ -1239,6 +1247,10 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 		placed: (showing, index) => {
 			const current = screen.current();
 			return current?.message === showing.message ? current.segments.get(index) : undefined;
+		},
+		missing: () => {
+			const segment = last === null ? undefined : screen.current()?.segments.get(currentIndexOf(last));
+			return segment?.placed.frame.missing() ?? [];
 		},
 		clear: () => {
 			last = null;

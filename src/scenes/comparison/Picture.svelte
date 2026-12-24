@@ -2,7 +2,7 @@
 	import { tick } from 'svelte';
 	import { mediaReady, mediaUrl, useHold, type SceneInput } from '@presentation-hub/scene-kit';
 
-	let { src, alt, mode }: { src: string; alt: string; mode: SceneInput['mode'] } = $props();
+	let { src, alt, from, mode }: { src: string; alt: string; from: string; mode: SceneInput['mode'] } = $props();
 	const hold = useHold();
 
 	const url = $derived(mediaUrl(src));
@@ -43,9 +43,9 @@
 </script>
 
 {#if unread === key}
-	<div data-media-unread role="img" aria-label={alt}></div>
+	<div data-media-unread role="img" aria-label={alt} data-object-from={from}></div>
 {:else}
-	<img bind:this={picture} src={url} {alt} />
+	<img bind:this={picture} src={url} {alt} data-object-from={from} />
 {/if}
 
 <style>

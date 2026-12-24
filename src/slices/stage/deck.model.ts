@@ -3,6 +3,7 @@ import type { LogicalCanvas } from './canvas.values.ts';
 import type { DeckSource, Detail, FieldName, KeyCode, SegmentIndex, StopIndex, ThemeName } from './deck.values.ts';
 import type { ChunkUrl, LoadSeq, Progress, SceneName, SceneTime } from './scene-input.values.ts';
 import type { NoReplyTarget, SceneChunks } from './load.model.ts';
+import type { DeckType } from './overlay.model.ts';
 import type { NoPageFrame, PageFrame, SegmentPlan } from './segment.model.ts';
 
 // 허브 화면이 플레이어에 보내는 deck·key·theme 과 읽지 못한 deck 의 거절, 편 덱의 정지 자리, 테마를 건 결과.
@@ -120,7 +121,9 @@ export class DeckPlan {
 		readonly canvas: LogicalCanvas,
 		readonly theme: ThemeName,
 		readonly segments: readonly SegmentPlan[],
-		readonly stops: readonly StopPlan[]
+		readonly stops: readonly StopPlan[],
+		/** 덱 전체 글자. 적지 않은 덱이면 null 이다 */
+		readonly typography: DeckType | null
 	) {}
 }
 

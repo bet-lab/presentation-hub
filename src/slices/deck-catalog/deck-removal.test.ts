@@ -3,7 +3,7 @@ import { attachList, removeDeck } from './deck-removal.svelte.ts';
 import type { DeckRemoval } from './ports.ts';
 
 const { showFailure, showResult } = vi.hoisted(() => ({
-	showFailure: vi.fn<(message: string, retry: () => void) => void>(),
+	showFailure: vi.fn<(message: string, retry: () => void, action?: string, id?: string) => void>(),
 	showResult: vi.fn<(message: string, options?: { action?: { run(): void } }) => void>()
 }));
 vi.mock('$hub-ui/parts/failure-toast.ts', () => ({ showFailure }));
@@ -62,4 +62,12 @@ it('두 덱이 같은 까닭으로 실패해도 덱마다 이름을 적어 따�
 	ports.restoreDeckFile.mockClear();
 	for (const [, retry] of showFailure.mock.calls) retry();
 	expect(ports.restoreDeckFile.mock.calls.map(([{ id }]) => id)).toEqual(['one', 'two']);
+});
+
+it('제목이 같은 두 사본의 실패도 하나로 합치지 않는다', async () => {
+	const ports = removal();
+	ports.deleteDeckFile.mockResolvedValue({ ok: false, message: reason });
+	for (const id of ['copy', 'copy-2']) await removeDeck({ id, name: '책 사본', etag, ports });
+	const notices = showFailure.mock.calls.map(([message, , , id]) => id ?? message);
+	expect(new Set(notices).size).toBe(2);
 });

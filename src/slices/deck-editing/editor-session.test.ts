@@ -6,6 +6,7 @@ import type { EditorPosition } from './editor.client.ts';
 import { createEditorSession, type EditorSnapshot } from './editor-session.client.ts';
 import { formatDeck, type DeckJson } from './format.wire.ts';
 import type { PreviewGenerationJson, PreviewMessageJson } from './preview.client.ts';
+import { sameSelection } from './timeline-controls.client.ts';
 
 const generation: PreviewGenerationJson = {
 	id: '0123456789abcdef', player: '/g/0123456789abcdef/player.html', themes: {}, scenes: {},
@@ -420,6 +421,7 @@ it.each([
 	['대화창이 열려 있', () => opened('dialog')],
 	['메뉴가 열려 있', () => opened('menu')],
 	['목록 상자가 열려 있', () => opened('listbox')],
+	['구간을 집고 있', () => { document.body.append(document.createElement('ol')); document.body.lastElementChild?.setAttribute('data-lifted', ''); }],
 	['편집이 잠겨 있', null]
 ])('매체 확인이 끝난 때에 %s으면 구간만 넣고 고른 구간과 초점을 둔다', async (_, act) => {
 	let locked = false;
@@ -431,11 +433,50 @@ it.each([
 	if (act) act();
 	else locked = true;
 	const at = document.activeElement;
+	const before = t.view;
 	reply.resolve(t.answer([]));
 	await vi.waitFor(() => expect(t.images()).toEqual(['a', photo('8'), 'b']));
 	expect(t.view.segment?.id).toBe('a');
+	// 열어 둔 설정 창과 애셋 선택창은 이것으로 제가 편집하던 자리가 그대로인지 본다.
+	expect(sameSelection(before, t.view)).toBe(true);
 	expect(t.focus).not.toHaveBeenCalled();
 	expect(document.activeElement).toBe(at);
+});
+
+it('고른 구간을 두고 넣은 붙여넣기는 확인 중인 파일을 끊지 않는다', async () => {
+	const t = await pasting();
+	const reply = Promise.withResolvers<Response>();
+	t.responses.push(reply.promise);
+	paste(foreign('x', photo('8')));
+	await vi.waitFor(() => expect(t.asked()).toHaveLength(1));
+	focused(document.createElement('textarea'));
+	const reading = Promise.withResolvers<ArrayBuffer>();
+	const file = new File(['그림'], 'a.png');
+	vi.spyOn(file, 'arrayBuffer').mockReturnValue(reading.promise);
+	const chosen = t.actions.media(file);
+	reply.resolve(t.answer([]));
+	await vi.waitFor(() => expect(t.images()).toEqual(['a', photo('8'), 'b']));
+	reading.resolve(new TextEncoder().encode('그림').buffer);
+	expect(await chosen).toMatchObject({ ok: true });
+});
+
+it.each<[string, (t: Awaited<ReturnType<typeof pasting>>) => void, string]>([
+	['다른 구간을 골랐', (t) => t.actions.select({ segment: 'b', beat: 0 }), 'b'],
+	['같은 구간의 다른 자리로 갔', (t) => t.actions.select({ segment: 'a', beat: 2 }), 'a'],
+	['덱을 고쳤', (t) => { t.actions.commit({ kind: 'setNotes', id: 'a', notes: '새 노트' }); }, 'a']
+])('확인을 기다리는 동안 %s으면 구간만 넣고 그 자리를 둔다', async (_, act, kept) => {
+	const t = await pasting();
+	const replies = [Promise.withResolvers<Response>(), Promise.withResolvers<Response>()];
+	t.responses.push(...replies.map(({ promise }) => promise));
+	paste(foreign('x', photo('3')));
+	paste(foreign('y', photo('4')));
+	act(t);
+	const before = t.view;
+	for (const { resolve } of replies) resolve(t.answer([]));
+	await vi.waitFor(() => expect(t.images()).toEqual(['a', photo('3'), photo('4'), 'b']));
+	expect(t.view.segment?.id).toBe(kept);
+	expect(t.view.target).toEqual(before.target);
+	expect(t.focus).not.toHaveBeenCalled();
 });
 
 it('가만히 기다렸으면 확인한 뒤 넣은 구간을 고르고 목록으로 초점을 옮긴다', async () => {

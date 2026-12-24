@@ -42,6 +42,7 @@ import {
 import { bakedMediaResolver, derivedMediaResolver } from './media.client.ts';
 import { createStageFrame, mountSceneModule, type MountedSceneModule, type StageFrame } from './mount.client.ts';
 import type { Job } from './move-drawing.client.ts';
+import { SegmentOverlay } from './overlay.model.ts';
 import {
 	answerSettle,
 	detachLinks,
@@ -195,7 +196,8 @@ export function createPlayer(o: PlayerOptions): Player {
 	// 캡처 창구는 덱 길에 건너뛰기를 시키고, 덱 길은 덱과 이동에 생긴 일을 창구에 알린다
 	const capture = createCaptureWindow({
 		stops: () => decks.position()?.total ?? 0,
-		seek: (at) => decks.seek(at)
+		seek: (at) => decks.seek(at),
+		missing: () => decks.missing()
 	});
 	// 모드마다 다른 행동(시작, 해시, 키, 오류 화면). 덱 길이 알리는 일을 먼저 받고 캡처 창구에 넘긴다
 	const page = createDeckDocument({
@@ -328,7 +330,10 @@ export function createPlayer(o: PlayerOptions): Player {
 			release();
 			decks.clear();
 			reveal();
-			const frame = createStageFrame(o.root, o.win, load.input.canvas, outcome.theme);
+			const { canvas } = load.input;
+			const frame = createStageFrame({
+				root: o.root, view: o.win, canvas, scene: canvas, theme: outcome.theme, overlay: SegmentOverlay.none()
+			});
 			const { mounted, input } = mountOrRemove(frame, prepared, load);
 			const mine: Placed = { mounted, frame, links: prepared.links };
 			placed = mine;

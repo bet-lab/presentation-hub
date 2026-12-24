@@ -27,3 +27,9 @@ export function fitCanvas(canvas: LogicalCanvas, view: ViewSize, ratio: PixelRat
 		Offset.of(onGrid((view.width - canvas.width * scale) / 2), onGrid((view.height - canvas.height * scale) / 2))
 	);
 }
+
+/** 만든 비율이 무대와 다른 장면이 무대 안에 놓이는 배율과 자리. 비율을 지켜 줄이고 가운데에 둔다. 비율이 같으면 제자리다 */
+export function fitScene(scene: LogicalCanvas, canvas: LogicalCanvas): Fit {
+	const scale = Math.min(canvas.width / scene.width, canvas.height / scene.height);
+	return new Fit(Scale.of(scale), Offset.of((canvas.width - scene.width * scale) / 2, (canvas.height - scene.height * scale) / 2));
+}

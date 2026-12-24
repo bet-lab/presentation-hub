@@ -146,10 +146,17 @@ export type PreviewResultJson = PreviewStamp & {
 	type: 'preview-drawn'; segment: string; at: number; progress: number; time: number;
 	warnings: { segment: string; message: string }[]; transition: TransitionJson | null; layout: PreviewLayoutJson;
 };
+/**
+ * 지금 화면에서 걸지 못한 덧씌운 값. segment 는 구간의 번호이고 null 이면 덱의 type 이다. item 은 adjust 의 번호다. 테마에 없는 글꼴이면
+ * font 에 그 이름을 적는다
+ */
+export type MissingValueJson = { segment: number | null; item: number | null; font: string | null };
 export type PreviewReplyJson =
 	| (PreviewAddress & { type: 'preview-ready'; document: string })
 	| (PreviewStamp & { type: 'preview-failed'; message: string })
 	| (PreviewStamp & { type: 'preview-layout'; layout: PreviewLayoutJson })
+	/** 걸지 못한 덧씌운 값이 앞에 알린 것과 다르다(처음에는 빈 것으로 친다). 그대로면 다시 보내지 않으므로 받는 쪽은 마지막 것을 지금 상태로 본다 */
+	| (PreviewStamp & { type: 'values-missing'; missing: MissingValueJson[] })
 	| PreviewResultJson;
 
 export function previewStamp({ generation, document, seq, load }: PreviewRequest): PreviewStamp {

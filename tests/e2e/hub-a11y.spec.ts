@@ -2,7 +2,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { expect, type Browser, type Page } from '@playwright/test';
 import { copyExampleContent } from '../helpers/build.ts';
-import { deckMenu } from '../helpers/deck-menu.ts';
+import { pressDeckMenu } from '../helpers/deck-menu.ts';
 import { deckJson, putDeck } from '../helpers/decks.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
 import { axe, hydrated, hydratedNarrow } from '../helpers/hub-screen.ts';
@@ -337,7 +337,7 @@ test('편집기와 애셋의 두 밝기에서 키보드로 연 대화창·메뉴
 				await hydrated(page);
 				await expectScheme(page, scheme);
 				await expect(pictureState(page, 'demo')).toHaveAttribute('data-picture', 'drawn', { timeout: WAIT });
-				await deckMenu(page, '작은 규칙이 만드는 무늬').press('Enter');
+				await pressDeckMenu(page, '작은 규칙이 만드는 무늬');
 				await expect(page.getByRole('menuitem', { name: '삭제', exact: true })).toBeEnabled();
 				await expectNoSeriousViolations(page, 'decks-menu-' + scheme);
 			});
@@ -357,7 +357,7 @@ test('편집기와 애셋의 두 밝기에서 키보드로 연 대화창·메뉴
 				await expect(menu).toBeFocused();
 				await page.keyboard.press('ControlOrMeta+k');
 				await expect(palette(page).getByRole('option', { name: '애셋', exact: true })).toBeVisible();
-				await expect(palette(page).getByRole('option', { name: /규칙 90의 반복무늬/ })).toBeVisible();
+				await expect(palette(page).getByRole('option', { name: /규칙 90의 반복무늬/ })).toBeVisible({ timeout: WAIT });
 				await expectNoSeriousViolations(page, 'assets-palette-' + scheme);
 				await page.keyboard.press('Escape');
 				await expect(menu).toBeFocused();

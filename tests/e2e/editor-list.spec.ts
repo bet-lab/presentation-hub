@@ -3,7 +3,7 @@ import { expect, type Locator, type Page, type Request } from '@playwright/test'
 import {
 	article, book, button, first, heading, missing, open, order, roundTrip, saved, second, test
 } from './editor-list-fixture.ts';
-import { deckMenu, deckMenuItem } from '../helpers/deck-menu.ts';
+import { deckMenu, deckMenuItem, pressDeckMenu } from '../helpers/deck-menu.ts';
 import { loaded } from '../helpers/library-e2e.ts';
 import { press } from '../helpers/pointer.ts';
 import { holdingRelay } from '../helpers/relay.ts';
@@ -189,7 +189,7 @@ test('표에서 복제한 덱은 첨부와 없는 장면도 보존하고 원본�
 	await page.goto(site.url + '/decks');
 	await page.getByRole('radio', { name: '표로 보기' }).click();
 	const menu = deckMenu(page, '책');
-	await menu.press('Enter');
+	await pressDeckMenu(page, '책');
 	const copy = page.getByRole('menuitem', { name: '복제', exact: true });
 	await expect(copy).toBeEnabled({ timeout: 45_000 });
 	await copy.press('Enter');

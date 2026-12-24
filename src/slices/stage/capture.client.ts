@@ -1,5 +1,6 @@
 import { DeckFileProblem, type PlayerFault } from './deck.model.ts';
 import { issuesText } from './error-screen.client.ts';
+import type { MissingValueJson } from './message.wire.ts';
 import { SETTLE_TIMEOUT_MS } from './ready.client.ts';
 import { SettleFailed, type SettleTimedOut } from './ready.model.ts';
 
@@ -9,6 +10,7 @@ import { SettleFailed, type SettleTimedOut } from './ready.model.ts';
 //   않는다(ready 가 기다린다).
 // - ready(): 지금 이동의 준비됨을 기다린다. 그 이동이 닿으면 끝나고, 이미 닿았으면 바로 끝난다. 기다리는 사이 더 새 이동이 오면 그
 //   이동을 이어 기다린다(앞 이동의 준비됨은 취소되어 답이 없다).
+// - missing(): 지금 구간의 화면에서 걸지 못한 덧씌운 값. 다 걸었거나 연 덱이 없으면 비어 있다.
 // 거절은 모두 Error 이고 name 이 까닭의 이름, message 가 한국어 글이다:
 // - no-deck: 연 덱이 없다(아직 열지 않았다, load 가 덱을 내렸다, 플레이어를 닫았다). embed 문서에서 허브가 다른 deck 을 보내 덱을
 //   갈아 끼워도 앞 덱을 내린 것이라, 그때 기다리던 seek·ready 는 이 이름으로 끝난다.
@@ -27,6 +29,7 @@ export type DeckWindow = {
 	stops(): number;
 	seek(at: number): Promise<void>;
 	ready(): Promise<void>;
+	missing(): readonly MissingValueJson[];
 };
 
 /** 재생 구동이 지금 덱과 그 이동에 생긴 일을 알리는 곳. 알림은 늘 지금 덱과 가장 새 이동의 것이다 */
@@ -55,6 +58,8 @@ export type CaptureOptions = {
 	stops(): number;
 	/** 덱 안의 자리 at 으로 건너뛰게 한다. 재생에 넣었으면 true 다 */
 	seek(at: number): boolean;
+	/** 지금 구간의 화면에서 걸지 못한 덧씌운 값 */
+	missing(): readonly MissingValueJson[];
 };
 
 type Waiter = { resolve(): void; reject(error: Error): void };
@@ -150,7 +155,8 @@ export function createCaptureWindow(o: CaptureOptions): { window: DeckWindow; wa
 					else if (ended === true) resolve();
 					else if (ended !== null) reject(ended);
 					else waiting.push({ resolve, reject });
-				})
+				}),
+			missing: () => (none === null ? o.missing() : [])
 		},
 		watch: {
 			opened: () => {
