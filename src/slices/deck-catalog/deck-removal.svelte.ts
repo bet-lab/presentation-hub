@@ -39,8 +39,10 @@ function check({ workspace, ports }: Target) {
 	void (reload ? reload() : ports.openList());
 }
 
-/** 여러 덱이 같은 까닭으로 실패해도 알림이 하나로 합쳐지지 않게 이름을 앞에 적는다. */
-const failure = (name: string, reason: string) => `「${name}」: ${reason}`;
+/** 여러 덱이 같은 까닭으로 실패해도 어느 덱인지 알 수 있게 이름을 앞에 적고, 제목이 같은 덱의 알림도 따로 남긴다. */
+function fail(target: Target, reason: string, run: () => void, action?: string) {
+	showFailure(`「${target.name}」: ${reason}`, run, action, 'deck-failure:' + keyOf(target));
+}
 
 /** 확인 창 없이 목록에서 먼저 뺀다. 화면이 본 판의 태그를 보내, 그 뒤에 저장된 판은 서버가 지우지 않는다. */
 export async function removeDeck(target: Target): Promise<void> {
@@ -57,7 +59,7 @@ export async function removeDeck(target: Target): Promise<void> {
 		await reload?.();
 		hidden.delete(key);
 		hideResult(notice);
-		showFailure(failure(name, result.message), () => check(target), '목록 확인');
+		fail(target, result.message, () => check(target), '목록 확인');
 		return;
 	}
 	hidden.set(key, { done: true });
@@ -77,7 +79,7 @@ async function restoreDeck(target: Target, commit: string): Promise<void> {
 	await reload?.();
 	if (!result.ok) {
 		hideResult(notice);
-		showFailure(failure(name, result.message), () => void restoreDeck(target, commit));
+		fail(target, result.message, () => void restoreDeck(target, commit));
 	} else if (reload) hideResult(notice);
 	else showResult(`「${name}」 덱을 되돌렸습니다.`, { id: notice });
 }

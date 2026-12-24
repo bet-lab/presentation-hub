@@ -32,7 +32,7 @@
 		<DropdownMenu.Trigger>
 			{#snippet child({ props })}
 				<Button {...props} bind:ref={menu} variant="ghost" size="icon-sm" class="text-muted-foreground {TOUCH}"
-					aria-label={name + ' 메뉴'} data-deck-menu={id}>
+					disabled={!duplicate && !remove} aria-label={name + ' 메뉴'} data-deck-menu={id}>
 					<EllipsisIcon aria-hidden="true" />
 				</Button>
 			{/snippet}
