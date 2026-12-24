@@ -21,9 +21,9 @@ const sides = { left: '같은 설명', right: '같은 설명', values: [60, 35],
 type Content = typeof sides;
 type Edit = Partial<Content> & { shift?: ItemShift };
 
-/** 내용을 차례로 고친 뒤, 처음에 요소 하나에 적은 값이 걸리는 요소의 id */
-function hits(draw: (props: Content) => string, place: AdjustJson, ...edits: Edit[]): string[] {
-	let props = sides;
+/** start 의 내용을 차례로 고친 뒤, 처음에 요소 하나에 적은 값이 걸리는 요소의 id */
+function hitsFrom(start: Partial<Content>, draw: (props: Content) => string, place: AdjustJson, ...edits: Edit[]): string[] {
+	let props = { ...sides, ...start };
 	let deck: DeckJson = {
 		id: 'deck', v: 1, title: '덱', canvas: { w: 1280, h: 720 }, theme: 'day',
 		segments: [{ id: 'a', scene: 'two', sceneVersion: 1, seed: 1, props, beats: [{ at: 1 }], adjust: [place] }]
@@ -38,11 +38,14 @@ function hits(draw: (props: Content) => string, place: AdjustJson, ...edits: Edi
 	}
 	const root = document.createElement('div');
 	root.innerHTML = draw(props);
-	const adjust = readAdjust(deck.segments[0]?.adjust);
+	// 지운 항목의 값은 함께 지워진다
+	if (!deck.segments[0]?.adjust) return [];
+	const adjust = readAdjust(deck.segments[0].adjust);
 	const content = SceneProps.parse(props);
 	if (adjust instanceof InvalidValue || content instanceof InvalidValue) throw new Error('시험의 값이 틀렸다');
 	return createFinder(adjust, content)(readScreen(root)).flatMap((found) => found.map(({ element }) => element.id));
 }
+const hits = (draw: (props: Content) => string, place: AdjustJson, ...edits: Edit[]): string[] => hitsFrom({}, draw, place, ...edits);
 
 describe('같은 글이 두 칸에 있을 때 자식 차례로 적은 값', () => {
 	const draw = ({ left, right }: Content) =>
@@ -94,8 +97,52 @@ describe('목록의 항목을 옮긴 뒤 같은 글의 다른 칸을 고칠 때 
 		expect(hits(draw, place, edit, retitled)).toEqual([id]);
 	});
 
-	it('옮긴 항목의 글을 비우거나 고치면 다른 항목에 걸리지 않는다', () => {
-		expect(hits(draw, place, moved, { points: ['가', '나', ''] })).toEqual([]);
-		expect(hits(draw, place, moved, { points: ['가', '나', '끝'] })).toEqual([]);
+	it('옮긴 항목의 글을 고치거나 비워도 그 항목에 남는다', () => {
+		expect(hits(draw, place, moved, { points: ['가', '나', '끝'] })).toEqual(['p2']);
+		expect(hits(draw, place, moved, { points: ['가', '나', ''] })).toEqual(['p2']);
 	});
+});
+
+describe('한 목록에 같은 글의 항목이 여럿일 때 자식 차례로 적은 값', () => {
+	const draw = ({ left, title, points }: Content) =>
+		`<ol><li id="left">${left}</li></ol><h2 id="title">${title}</h2><ul>${points.map((point, index) => `<li id="p${index}">${point}</li>`).join('')}</ul>`;
+	const at = (index: number, of: number): AdjustJson => ({ at: `3/${index + 1}`, tag: 'li', of, text: '결론', size: 40 });
+
+	it('그 항목을 지우면 값도 지운다. 같은 글의 다른 항목에 옮겨붙지 않는다', () => {
+		expect(hitsFrom({ points: ['결론', '나', '결론'] }, draw, at(0, 3), { points: ['나', '결론'], shift: { remove: 0 } })).toEqual([]);
+		expect(hitsFrom({ points: ['결론', '결론', '나'] }, draw, at(0, 3), { points: ['결론', '나'], shift: { remove: 0 } })).toEqual([]);
+	});
+
+	it('같은 글의 다른 항목을 옮긴 뒤 그 항목을 고쳐도 남는다', () => {
+		expect(hitsFrom({ points: ['결론', '나', '결론'] }, draw, at(0, 3),
+			{ points: ['결론', '결론', '나'], shift: { move: [2, 1] } }, { points: ['끝', '결론', '나'] })).toEqual(['p0']);
+	});
+
+	it('앞에 끼운 항목에 같은 글을 적어도 남는다', () => {
+		expect(hitsFrom({ points: ['결론', '나'] }, draw, at(0, 2),
+			{ points: ['', '결론', '나'], shift: { insert: 0 } }, { points: ['결론', '결론', '나'] })).toEqual(['p1']);
+	});
+
+	it('앞 항목을 지운 뒤 그 항목을 고쳐도 남는다', () => {
+		expect(hitsFrom({ points: ['가', '결론', '나', '결론'] }, draw, at(1, 4),
+			{ points: ['결론', '나', '결론'], shift: { remove: 0 } }, { points: ['끝', '나', '결론'] })).toEqual(['p0']);
+	});
+
+	it('같은 글의 두 항목을 맞바꾸거나 앞 항목이 뒤로 가도 그 항목을 따라간다', () => {
+		expect(hitsFrom({ points: ['결론', '결론', '나'] }, draw, at(0, 3), { points: ['결론', '결론', '나'], shift: { move: [0, 1] } })).toEqual(['p1']);
+		expect(hitsFrom({ points: ['나', '결론', '결론'] }, draw, at(1, 3), { points: ['결론', '결론', '나'], shift: { move: [0, 2] } })).toEqual(['p0']);
+	});
+
+	it('다른 칸의 요소에 적은 값은 같은 글의 항목을 옮긴 뒤 그 칸을 고쳐도 남는다', () => {
+		const left: AdjustJson = { at: '1/1', tag: 'li', of: 1, text: '결론', size: 40 };
+		expect(hitsFrom({ left: '결론' }, draw, left, { points: ['가', '나', '결론'], shift: { move: [1, 2] } }, { left: '왼쪽' })).toEqual(['left']);
+	});
+});
+
+it('묶음 안에 그린 항목은 어느 항목인지 가릴 수 없으므로, 옮기거나 지운 뒤에는 글로만 찾는다', () => {
+	const draw = ({ title, points }: Content) =>
+		`<h2 id="title">${title}</h2><ul>${points.map((point, index) => `<li><b id="p${index}">${point}</b></li>`).join('')}</ul>`;
+	const place: AdjustJson = { at: '2/2/1', tag: 'b', of: 1, text: '결론', size: 40 };
+	expect(hits(draw, place, { points: ['가', '나', '결론'], shift: { move: [1, 2] } }, { title: '새 제목' })).toEqual(['p2']);
+	expect(hits(draw, place, { points: ['가', '나'], shift: { remove: 1 } })).toEqual([]);
 });
