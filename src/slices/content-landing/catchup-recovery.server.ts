@@ -118,7 +118,7 @@ async function align(
 		if (!disk || !await unchanged(site, head, record)) return null;
 		confirmExperiment(site);
 		const unknown = disk.unknown.filter((path) => !leave(path.text));
-		if (!resumeRestore(site, head.text, raw, to, unknown, scope)) return null;
+		if (!resumeRestore(site, head.text, raw, { tree: to, other: from }, unknown, scope)) return null;
 	}
 	const disk = await snapshot(site, view, to, moved, only);
 	if (!disk) return null;
@@ -149,7 +149,7 @@ async function align(
 		if (!await unchanged(site, head, record)) throw new Error('따라잡기 기록이 달라졌습니다.');
 		confirmExperiment(site);
 	};
-	if (!await replaceBatch(site, head.text, raw, to, pending, verify, afterFile)) return null;
+	if (!await replaceBatch(site, head.text, raw, { tree: to, other: from }, pending, verify, afterFile)) return null;
 	return end;
 }
 

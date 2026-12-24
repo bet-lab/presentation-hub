@@ -5,6 +5,7 @@ import {
 	type LandCommandJson, type LandCommandResponseJson
 } from './command.wire.ts';
 import { landBranch, resumeLand, type LandPorts, type LandReport } from './land.server.ts';
+import type { RecoveryResult } from './recovery-schedule.server.ts';
 import type { WriteTransaction } from './transaction.server.ts';
 import type { WriterCheckout } from './writer-guard.server.ts';
 import { decode, jsonHeaders, limitedBody, responseHeaders } from './write-request.server.ts';
@@ -83,15 +84,18 @@ export function createLanding<C extends { commit: string }>(
 	/** 원격에서 받은 커밋의 미완 게시도 다음 쓰기 전에 같은 복구 절차를 거친다. */
 	const interruptedLand = (report: LandReport, branch?: string) => { pending = { report, branch }; };
 
-	const resume = async (tx: WriteTransaction) => {
+	/** 마쳤으면 null이다. 옮긴 브랜치에서 아직 적용할 수 없으면 후보를 다시 빌드하지 않는다. */
+	const resume = async (tx: WriteTransaction): Promise<RecoveryResult | null> => {
 		const interrupted = pending;
-		if (!interrupted) return true;
-		if (!ports) return false;
+		if (!interrupted) return null;
+		if (!ports) return 'person';
+		const left = (await tx.inspect()).head === interrupted.report.expected ? null : await tx.prepareRecovery();
+		if (left) return left;
 		const report = await resumeLand(interrupted.report, { ...ports, tx });
-		if (report.problem === 'recovery') return false;
+		if (report.problem === 'recovery') return 'retry';
 		if (interrupted.branch && report.problem === null) landed?.(interrupted.branch, report.head);
 		pending = undefined;
-		return true;
+		return null;
 	};
 
 	const apply = async (command: LandCommandJson, writer: WriterCheckout, tx: WriteTransaction, prepareLand = ports?.prepareLand, expected?: string) => {
