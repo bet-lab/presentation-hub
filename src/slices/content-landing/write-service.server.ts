@@ -26,7 +26,7 @@ import type { DeckSavePorts, LibraryPorts, RequestPorts, ValidateWrite, WritePor
 import { bindWriter, prepareWriter, recheckWriter, writerRefusal, type WriterCheckout } from './writer-guard.server.ts';
 import { openWriteTransaction, type WriteTransaction } from './transaction.server.ts';
 import type { WriteReport } from './write.wire.ts';
-import { createRecoverySchedule, type RecoveryResult } from './recovery-schedule.server.ts';
+import { createRecoverySchedule, type RecoveryResult, type RecoverySchedulePorts } from './recovery-schedule.server.ts';
 import { allLeftovers, leftoverRecords, lockMessage, pendingRecord, standingLock } from './write-blocks.server.ts';
 import { blocked, createReviewReader, diagnose, notice, reviewTag } from './write-review.server.ts';
 import { conditionalJson, fileTag, invalid, refused, responseHeaders, stale } from './write-request.server.ts';
@@ -47,6 +47,7 @@ export type WritePorts<C extends { commit: string } = { commit: string }> = Base
 	requests?: RequestPorts;
 	verifyReferenceMedia?: VerifyReferenceMedia;
 	cleanup?: CleanupOptions;
+	recoveryClock?: RecoverySchedulePorts['clock'];
 };
 type Options = { testResources: boolean; localOrigin?: string; building?: boolean };
 
@@ -213,7 +214,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 	/** 모든 변경은 같은 큐에 한 번만 들어온다. 미완 반영에는 일반 복구보다 먼저 검사와 게시까지 묶은 복구가 필요하다. */
 	async function authorized<T>(
 		apply: (tx: WriteTransaction, writer: WriterCheckout) => Promise<T>,
-		disabled: (message: string) => T, unknown: () => T, signal?: AbortSignal
+		disabled: (message: string) => T, unknown: (left?: RecoveryResult) => T, signal?: AbortSignal
 	): Promise<T> {
 		const opened = await openingWriter;
 		if (opened === undefined) return unknown();
@@ -230,7 +231,9 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 				// 설치는 처음 한 번으로 끝낸다. 실험 저장과 미완 반영 재개에도 시작 때 고정한 자격이 필요하다.
 				await recheckWriter(site);
 				if (landing.interrupted()) {
-					if (!await landing.resume(tx)) return unknown();
+					// 잠금이 남아 있으면 후보를 다시 빌드해도 적용할 수 없다.
+					const left = await standingLock(writer) ? 'retry' : await landing.resume(tx);
+					if (left) return unknown(left);
 					await recheckWriter(site);
 				}
 				return await apply(tx, writer);
@@ -241,19 +244,21 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 				// 미완료 기록이나 게시 대기가 남으면 단순 거절로 답하지 않는다.
 				return landing.interrupted() || await pendingRecord(roots.contentRoot) ? unknown() : disabled(message);
 			}
-		}).catch(unknown).finally(() => retries.check());
+		}).catch(() => unknown()).finally(() => retries.check());
 	}
 
-	/** 라이브부터 마친다. 게시가 끊긴 반영은 authorized가 먼저 이어 가며, 매번 다시 빌드하므로 기록까지 남았을 때만 서두른다. */
+	/** 라이브부터 마친다. 게시가 끊긴 반영은 authorized가 먼저 이어 가며, 다시 빌드하므로 사람을 기다리지 않는 기록이 남았을 때만 서두른다. */
 	const retries = createRecoverySchedule({
+		clock: ports.recoveryClock,
 		left: () => target ? [...allLeftovers(target), ...(landing.interrupted() ? ['landing'] : [])].join('\n') : '',
 		recover: () => authorized<RecoveryResult>(async (tx, live) => {
 			if (await pendingRecord(roots.contentRoot)) {
 				const { problem } = await tx.recover();
 				if (problem) return problem === 'journal' ? 'person' : 'retry';
 			}
-			return await experiments?.retry(live) ?? 'retry';
-		}, () => 'person', () => target && leftoverRecords(target.gitDir).length ? 'retry' : 'person')
+			// 버리는 중이거나 목록에서 빠진 작업 사본의 기록은 여기서 이어 갈 수 없다.
+			return await experiments?.retry(live) ?? 'person';
+		}, () => 'person', (left) => left !== 'person' && target && leftoverRecords(target.gitDir).length ? 'retry' : 'person')
 	});
 
 	const write = (apply: (tx: WriteTransaction, recovery: WriteReport, writer: WriterCheckout) => Promise<Response>) =>

@@ -150,14 +150,21 @@ it.each(['스테이징', 'assume-unchanged', 'skip-worktree', 'intent-to-add', '
 	}
 );
 
-it.each(['스테이징', 'assume-unchanged', 'skip-worktree'])(
+it.each(['스테이징', '이름 바꾸기', 'assume-unchanged', 'skip-worktree'])(
 	'파일을 바꾸는 동안 들어온 %s은 인덱스를 덮지 않고 기록과 함께 남긴다', async (edit) => {
 		const repo = fixture();
 		let edited: Buffer | undefined;
 		const result = await repo.save(async (step, path) => {
 			if (step !== 'file' || path !== 'b.txt') return;
-			if (edit === '스테이징') repo.stage();
-			else repo.git('update-index', '--' + edit, 'other.txt');
+			if (edit === '스테이징') {
+				repo.stage();
+			} else if (edit === '이름 바꾸기') {
+				// 항목 수도 이름의 길이도 그대로다.
+				repo.git('update-index', '--force-remove', 'other.txt');
+				repo.stage('othes.txt');
+			} else {
+				repo.git('update-index', '--' + edit, 'other.txt');
+			}
 			edited = readFileSync(repo.index);
 		});
 		expect(result.problem).not.toBeNull();

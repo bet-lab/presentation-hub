@@ -950,6 +950,30 @@ it.each([
 	expect(tab.calls).toHaveLength(calls);
 });
 
+it.each([
+	['응답과 확인 조회가 모두 503이고', () => refused(503), 1], ['응답과 확인 조회를 모두 잃었고', () => new Error(), 1],
+	['응답이 503이고', () => refused(503), 0], ['응답을 잃었고', () => new Error(), 0]
+] as const)('저장 %s 다시 읽을 때 잠겨 있던 편집도 풀리면 누르지 않아도 한 번 이어서 저장한다', async (_, failure, unread) => {
+	const tab = await opened();
+	tab.responses.push(failure(), ...(unread ? [failure(), locked()] : []), locked());
+	tab.save.confirm('setDeck', deck('내 글'));
+	await tab.save.flush();
+	if (unread) await tab.save.probe();
+	expect(tab.view).toMatchObject({ label: '저장 못 함', writable: false, pending: 1 });
+	expect(tab.view.error).toBe(tab.view.hold);
+	tab.responses.push(locked());
+	await tab.save.probe();
+	expect(tab.writes).toHaveLength(1);
+
+	tab.responses.push(revision(), revision(), saved('b'));
+	await tab.save.probe();
+	expect(tab.writes).toEqual(['a', 'a'].map((digit) => [tag(digit), 'setDeck', formatDeck(deck('내 글'))]));
+	expect(tab.view).toEqual({ label: '저장됨', writable: true, pending: 0, conflict: null, hold: null, error: null });
+	const { length } = tab.calls;
+	await tab.save.probe();
+	expect(tab.calls).toHaveLength(length);
+});
+
 it('처음 열 때 실패한 조회도 서버가 돌아오면 스스로 열고, 되묻는 사이 다시 실패하면 계속 묻는다', async () => {
 	const tab = editor();
 	tab.responses.push(refused(503));

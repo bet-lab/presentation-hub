@@ -1,5 +1,5 @@
 /** 끊긴 실험 쓰기를 시작할 때는 모두, 그 뒤에는 기록이 남은 것만 다시 마무리한다. */
-import { catchupActive } from './catchup-state.server.ts';
+import { catchupRecorded } from './catchup-state.server.ts';
 import type { CatchupReport } from './catchup.wire.ts';
 import { dropPending } from './drop-journal.server.ts';
 import { mediaPending } from './experiment-media-files.server.ts';
@@ -18,11 +18,16 @@ type Ports = {
 };
 
 export function createExperimentRecovery(ports: Ports) {
-	/** 파일 사본은 작업자의 변경을 그대로 둔다. 허브가 파일을 쓰다가 끊긴 실험만 일반 복구한다. */
+	/**
+	 * 파일 사본은 작업자의 변경을 그대로 둔다. 허브가 파일을 쓰다가 끊긴 실험만 일반 복구한다. 외부 편집만 남았으면 기록은 다 거둔 것이다.
+	 * 처음부터 기록 없이 외부 편집이 있던 실험과 똑같이 연다.
+	 */
 	async function recoverWrite(tree: ManagedExperiment) {
-		if (tree.owner !== 'hub' || mediaPending(tree) || catchupActive(tree)) return null;
+		if (tree.owner !== 'hub' || mediaPending(tree) || catchupRecorded(tree)) return null;
 		const tx = await openWriteTransaction(tree);
-		return (await tx.inspect()).problem === 'journal' ? (await tx.recover()).problem : null;
+		if ((await tx.inspect()).problem !== 'journal') return null;
+		const { problem } = await tx.recover();
+		return problem === 'external' ? null : problem;
 	}
 
 	async function start(live: WriterCheckout) {

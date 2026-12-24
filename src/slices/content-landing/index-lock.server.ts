@@ -22,12 +22,14 @@ export const stagedNotice = '작업 사본에 스테이징된 변경이 있어 �
  */
 const LOCK_WAIT_MS = 2000;
 
-/** 한 번 기다리기 시작한 때부터 센다. 잠깐 쉬고 다시 볼 만하면 true, 그만둘 때면 false다. */
+/** 여기서 쉰 시간만 센다. 기다리는 사이에 호출자가 판정하느라 쓴 시간은 넣지 않는다. 잠깐 쉬고 다시 볼 만하면 true, 그만둘 때면 false다. */
 export function lockWait(): (lock: Stats | undefined) => Promise<boolean> {
-	const until = performance.now() + LOCK_WAIT_MS;
+	let left = LOCK_WAIT_MS;
 	return async (lock) => {
-		if (performance.now() >= until || (lock && Date.now() - lock.mtimeMs >= LOCK_WAIT_MS)) return false;
+		if (left <= 0 || (lock && Date.now() - lock.mtimeMs >= LOCK_WAIT_MS)) return false;
+		const from = performance.now();
 		await delay(10);
+		left -= performance.now() - from;
 		return true;
 	};
 }

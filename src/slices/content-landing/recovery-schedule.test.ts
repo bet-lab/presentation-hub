@@ -50,20 +50,24 @@ it('남은 기록이 없으면 타이머를 걸지 않고, 남으면 간격을 �
 	await schedule.close();
 });
 
-it('같은 기록의 다른 요청은 시도를 앞당기지 않고, 새 기록이 생기면 처음 간격으로 돌아간다', async () => {
+it('같은 기록의 다른 요청은 시도를 앞당기거나 미루지 않고, 새 기록이 생기면 처음 간격으로 돌아간다', async () => {
 	const { state, schedule, starts, ticks, advance } = fixture();
 	state.left = 'first';
 	schedule.check();
 	await advance(1750);
 	expect(starts).toEqual([250, 750, 1750]);
-	for (let i = 0; i < 5; i++) schedule.check();
+	for (let i = 0; i < 5; i++) {
+		schedule.check();
+		await advance(300);
+	}
 	expect(ticks.size).toBe(1);
-	await advance(1000);
 	expect(starts).toHaveLength(3);
+	await advance(500);
+	expect(starts).toEqual([250, 750, 1750, 3750]);
 	state.left = 'second';
 	schedule.check();
 	await advance(250);
-	expect(starts).toEqual([250, 750, 1750, 3000]);
+	expect(starts).toEqual([250, 750, 1750, 3750, 4000]);
 	await schedule.close();
 });
 
@@ -72,7 +76,12 @@ it('사람이 풀 상태는 1분에 한 번만 다시 보고, 풀리면 멈춘�
 	const { state, schedule, starts, ticks, advance } = fixture(async () => result);
 	state.left = 'staged';
 	schedule.check();
-	await advance(120_250);
+	await advance(250);
+	// 다른 저장이 끝날 때마다 신호가 와도 간격은 그대로다.
+	for (let i = 0; i < 12; i++) {
+		schedule.check();
+		await advance(10_000);
+	}
 	expect(starts).toEqual([250, 60_250, 120_250]);
 	result = 'retry';
 	state.left = '';

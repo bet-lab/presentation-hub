@@ -24,7 +24,7 @@ async function fixture(format = 'sha1') {
 	const file = (path: string) => join(root, path);
 	const git = (...args: string[]) => execFileSync('git', args, { cwd: root, env, encoding: 'utf8' }).replace(/\n$/, '');
 	git('init', '-q', '-b', 'main', '--object-format=' + format);
-	for (const path of ['a.txt', 'b.txt', 'other.txt']) writeFileSync(file(path), 'seed');
+	for (const path of ['a.txt', 'b.txt', 'other.txt']) writeFileSync(file(path), path);
 	git('add', '--all');
 	git('commit', '-qm', 'seed');
 	const site = await bindCheckout({ root, commonDir: file('.git'), gitDir: file('.git'), branch: 'main' });
@@ -118,9 +118,13 @@ it.each(['sha1', 'sha256'].flatMap((format) => ['2', '3', '4'].map((version) => 
 		expect(readFileSync(index).equals(clean)).toBe(false);
 		expect(sameIndex(site, clean)).toBe(true);
 
+		const [a, b] = ['a.txt', 'b.txt'].map((path) => git('rev-parse', 'HEAD:' + path));
 		for (const edit of [
 			() => git('update-index', '--assume-unchanged', 'a.txt'), () => git('update-index', '--skip-worktree', 'a.txt'),
-			() => git('update-index', '--chmod=+x', 'a.txt'), () => git('update-index', '--force-remove', 'a.txt'), stage
+			() => git('update-index', '--chmod=+x', 'a.txt'), () => git('update-index', '--force-remove', 'a.txt'), stage,
+			// 항목 수와 순서가 그대로인 스테이징이다. 원문 하나만 바뀌거나 길이가 같은 이름 하나만 바뀐다.
+			() => git('update-index', '--cacheinfo', '100644', b, 'a.txt'),
+			() => git('update-index', '--force-remove', 'a.txt', '--add', '--cacheinfo', '100644', a, '0.txt')
 		]) {
 			edit();
 			expect(sameIndex(site, clean), String(edit)).toBe(false);
@@ -129,6 +133,22 @@ it.each(['sha1', 'sha256'].flatMap((format) => ['2', '3', '4'].map((version) => 
 		}
 	}
 );
+
+it('v4 인덱스의 긴 이름을 앞 이름과 줄여 적든 통째로 적든 항목이 같으면 같다', async () => {
+	const { git, file, index, site } = await fixture();
+	const names = ['1', '2'].map((end) => 'a'.repeat(150) + end);
+	for (const name of names) writeFileSync(file(name), name);
+	git('add', '--all');
+	git('update-index', '--index-version', '4');
+	const before = indexSnapshot(site);
+	// 읽기용 위치표의 단위마다 앞 이름을 통째로 지우고 다시 적는다. 지울 길이가 128을 넘어 두 바이트로 적힌다.
+	git('-c', 'index.threads=9', '-c', 'index.recordOffsetTable=true', 'update-index', '--force-write-index');
+	expect(readFileSync(index).equals(before ?? Buffer.alloc(0))).toBe(false);
+	expect(git('ls-files', 'a*')).toBe(['a.txt', ...names].join('\n'));
+	expect(sameIndex(site, before)).toBe(true);
+	git('update-index', '--force-remove', names[1]);
+	expect(sameIndex(site, before)).toBe(false);
+});
 
 /** Git이 만들지 않는 인덱스도 끝의 해시까지 맞춰 만든다. */
 function sealed(body: Buffer): Buffer {

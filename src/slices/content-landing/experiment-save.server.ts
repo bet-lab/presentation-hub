@@ -6,7 +6,9 @@ import { writeInTurn } from '../../platform/write-queue.server.ts';
 import { catchupActive } from './catchup-state.server.ts';
 import { readHead, type Checkout } from './checkout.server.ts';
 import { bindExperiment, confirmExperiment } from './experiment-owner.server.ts';
-import { indexLocked, indexStaysLocked, lockWait, rebuildIndex, reclaimIndexLock, stagedNotice } from './index-lock.server.ts';
+import {
+	indexLocked, indexSnapshot, indexStaysLocked, lockWait, rebuildIndex, reclaimIndexLock, sameIndex, stagedNotice
+} from './index-lock.server.ts';
 import { blobName, candidate, difference, readIndex, treeOf, visibleFiles, type Tree } from './objects.server.ts';
 import { report, stillCurrent, type WriteProgress } from './recovery.server.ts';
 import { compareDisk, publishFile, regularFile } from './worktree.server.ts';
@@ -29,18 +31,23 @@ function confirmSaver(site: Checkout) {
 	}
 }
 
+/** 판정이 끝날 때마다 인덱스가 바뀌는 일은 다른 Git이 쉬지 않고 쓸 때뿐이다. 그때는 쓰기 큐를 놓고 다음 저장에 맡긴다. */
+const JUDGE_LIMIT = 10;
+
 /**
- * 다른 Git이 인덱스를 쓰는 동안의 판정으로는 저장하지 않는다. 판정하는 사이에 잠겼으면 풀린 뒤 처음부터 다시 판정한다.
+ * 다른 Git이 인덱스를 쓰는 동안의 판정으로는 저장하지 않는다. 판정하는 사이에 잠갔거나 이미 바꾸고 풀었으면 처음부터 다시 판정한다.
  * 판정과 다음 단계 사이에는 기다리는 일이 없어야 한다.
  */
 async function whileUnlocked<T>(site: Checkout, judge: () => Promise<T>): Promise<T> {
 	const wait = lockWait();
-	while (!await indexStaysLocked(site, wait)) {
+	for (let left = JUDGE_LIMIT; left > 0 && !await indexStaysLocked(site, wait); left--) {
+		const index = indexSnapshot(site);
 		const result = await judge();
 		confirmSaver(site);
-		if (!indexLocked(site)) return result;
+		// 잠금부터 본다. 그 뒤에 잠근 Git이 인덱스를 바꾸면 다음 비교에서 드러난다.
+		if (!indexLocked(site) && sameIndex(site, index)) return result;
 	}
-	throw new Error('실험의 Git 인덱스가 잠겨 있습니다.');
+	throw new Error('실험의 Git 인덱스가 잠겨 있거나 계속 바뀝니다.');
 }
 
 /** 작업 트리를 맞추던 기록은 이 경로에서 처리하지 않는다. 파일 편집과 무관한 HEAD 변경도 거절한다. */

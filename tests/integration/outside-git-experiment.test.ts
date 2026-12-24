@@ -102,25 +102,46 @@ it.each(['처음', 'candidate'])('%s에 잠금을 쥔 Git이 기다리는 동안
 	expect(readFileSync(repo.file('story'), 'utf8')).toBe('edit');
 });
 
-it('인덱스를 읽은 직후에 잠근 Git이 스테이징을 넣어도 그 앞의 판정으로 커밋하지 않는다', async () => {
+/** 허브의 인덱스 조회가 답을 낸 뒤, 허브가 그 답을 쓰기 전에 끼어드는 다른 Git이다. */
+function afterReading(live: string, script: string) {
+	const bin = join(live, '../bin');
+	mkdirSync(bin);
+	writeFileSync(join(bin, 'git'), [
+		'#!/bin/sh', 'PATH=${PATH#*:}', 'git "$@"', 'code=$?', 'case "$*" in *"ls-files --stage"*)', script, ';; esac', 'exit $code', ''
+	].join('\n'), { mode: 0o700 });
+	vi.stubEnv('PATH', bin + ':' + process.env.PATH);
+}
+
+it.each(['판정이 끝난 뒤에', '판정이 끝나기 전에'])(
+	'인덱스를 읽은 직후에 잠근 Git이 %s 스테이징을 넣고 풀어도 그 앞의 판정으로 커밋하지 않는다', async (when) => {
+		const repo = await fixture();
+		writeFileSync(repo.file('story'), 'edit');
+		const after = repo.staged();
+		const armed = join(repo.live, '../armed');
+		const release = `mv '${repo.lock}' '${repo.index}'`;
+		afterReading(repo.live, `if mv '${armed}' '${repo.lock}' 2>/dev/null; then\n` +
+			(when === '판정이 끝난 뒤에' ? `(sleep 0.7; ${release}) </dev/null >/dev/null 2>&1 &` : release) + '\nfi');
+		const result = await repo.save(async (step) => { if (step === 'candidate') writeFileSync(armed, after); });
+		expect(existsSync(armed)).toBe(false);
+		expect(result).toMatchObject({ head: repo.seed, problem: 'external' });
+		expect(repo.git('rev-parse', 'HEAD')).toBe(repo.seed);
+		expect(readFileSync(repo.index)).toEqual(after);
+		expect(existsSync(join(repo.target.gitDir, 'hub-save.json'))).toBe(false);
+	}
+);
+
+it('판정할 때마다 다른 Git이 인덱스를 바꾸면 저장하지 않고 멈추고, 그치면 다음 저장에서 마친다', async () => {
 	const repo = await fixture();
 	writeFileSync(repo.file('story'), 'edit');
-	const after = repo.staged();
-	const bin = join(repo.live, '../bin');
-	const armed = join(bin, 'armed');
-	mkdirSync(bin);
-	// 허브의 인덱스 조회가 답을 낸 뒤, 허브가 그 답을 쓰기 전에 다른 Git이 잠근다.
-	writeFileSync(join(bin, 'git'), [
-		'#!/bin/sh', 'PATH=${PATH#*:}', 'git "$@"', 'code=$?',
-		'case "$*" in *"ls-files --stage"*) if mv "$ARMED" "$LOCK" 2>/dev/null; then',
-		'(sleep 0.7; mv "$LOCK" "${LOCK%.lock}") </dev/null >/dev/null 2>&1 &', 'fi;; esac', 'exit $code', ''
-	].join('\n').replaceAll('$ARMED', armed).replaceAll('${LOCK%.lock}', repo.index).replaceAll('$LOCK', repo.lock), { mode: 0o700 });
-	vi.stubEnv('PATH', bin + ':' + process.env.PATH);
-	const result = await repo.save(async (step) => { if (step === 'candidate') writeFileSync(armed, after); });
-	expect(existsSync(armed)).toBe(false);
-	expect(result).toMatchObject({ head: repo.seed, problem: 'external' });
+	const busy = join(repo.live, '../busy');
+	const flip = `git -C '${repo.root}' update-index`;
+	afterReading(repo.live, `if test -f '${busy}'; then\n${flip} --assume-unchanged other\n` +
+		`if test -s '${busy}'; then ${flip} --no-assume-unchanged other; : > '${busy}'; else echo on > '${busy}'; fi\nfi`);
+	await expect(repo.save(async (step) => { if (step === 'candidate') writeFileSync(busy, ''); })).rejects.toThrow('바뀝니다');
 	expect(repo.git('rev-parse', 'HEAD')).toBe(repo.seed);
-	expect(readFileSync(repo.index)).toEqual(after);
+	unlinkSync(busy);
+	expect((await repo.save()).problem).toBeNull();
+	expect(repo.git('show', 'HEAD:story')).toBe('edit');
 });
 
 it('잠금을 기다리는 동안 쓰기 허가가 바뀌면 잠금을 얻어도 인덱스를 판정하지 않는다', async () => {

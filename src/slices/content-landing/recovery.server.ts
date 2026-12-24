@@ -205,6 +205,27 @@ export async function discard(
 }
 
 /**
+ * 사람이 스테이징이나 파일을 정리하기 전에는 recover를 불러도 끝나지 않는 상태인지, recover와 같은 기준으로 읽기만 해서 가린다. 끊긴 반영은
+ * 후보를 다시 빌드한 뒤에야 recover를 부르므로 그 앞에서 묻는다. false라고 해서 복구가 끝난다는 뜻은 아니다.
+ */
+export async function awaitsPerson(site: Checkout): Promise<boolean> {
+	const head = await readHead(site);
+	const record = journalAt(site);
+	if (record instanceof NoRecord) return (await inspect(site)).problem === 'external';
+	const pair = record instanceof WriteRecord ? await endpoints(site, head, record) : null;
+	if (!(record instanceof WriteRecord) || !pair) return true;
+	const { tree, other } = pair;
+	if (foreignIndex(site, await readIndex(site), tree, other)) return true;
+	const disk = await compareDisk(site, tree, other);
+	if (!disk) return true;
+	// 파일을 바꾸다 끊겼으면 recover가 먼저 되돌린다. 그때 없거나 낯선 파일이 허브의 것인지는 원문 묶음과 대조해야 알 수 있다.
+	const replacing = pendingRestore(site);
+	const action = decideRecovery(head, record, disk.different, replacing ? [] : disk.unknown);
+	if (replacing || !(action instanceof FinishWrite)) return action instanceof PreserveRecord;
+	return !await keepsIgnored(site, other, tree, disk.different.map((path) => path.text)) || !checkDeletedDecks(site, record, tree);
+}
+
+/**
  * 시작 때와 매 쓰기 전에 실행한다. expected가 있으면 방금 옮긴 그 커밋과 기록만 마무리한다.
  * 후보를 만드는 중 바뀐 다른 기록은 이 요청에서 건드리지 않는다.
  */
