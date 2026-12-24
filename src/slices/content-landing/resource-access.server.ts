@@ -9,7 +9,7 @@ import type { ExperimentOwner } from './experiment-owner.server.ts';
 import { inspectWorkspaceHold } from './experiment-service.server.ts';
 import type { ValidateWrite, WritePorts } from './ports.ts';
 import { openWriteTransaction, type WriteTransaction } from './transaction.server.ts';
-import { refused } from './write-request.server.ts';
+import { refused, uncertain } from './write-request.server.ts';
 import type { WriterCheckout, WriterReadOnly } from './writer-guard.server.ts';
 import type { WriteReport } from './write.wire.ts';
 
@@ -43,6 +43,17 @@ const missing = () => refused(404, '작업 공간을 찾지 못했습니다.');
 const unavailable = () => refused(503, '현재 상태를 확인할 수 없습니다.');
 
 export type ResourceAccess = ReturnType<typeof createResourceAccess>;
+
+/** 브랜치를 옮긴 뒤의 문제는 저장하지 않았다고 답할 수 없다. 저장을 마쳤으면 null이다. */
+export function saveProblem(
+	access: ResourceAccess, head: string, report: WriteReport, name: string | undefined, rejected: string
+): Response | null {
+	if (report.problem === 'journal' || (report.problem && report.head !== head)) return uncertain();
+	if (report.problem === 'invalid') return refused(422, rejected);
+	const response = access.complete(head, report, name);
+	return response.ok ? null : response;
+}
+
 export function createResourceAccess(o: Service) {
 	/** 목록에서 열 수 있다고 확인한 폴더만 읽는다. 주소의 이름으로 폴더를 만들지 않는다. */
 	async function workspace(name: string) {
