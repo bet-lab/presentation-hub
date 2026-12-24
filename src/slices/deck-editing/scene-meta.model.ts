@@ -20,6 +20,11 @@ export class NumberField {
 	constructor(readonly bounds: NumberBounds) {}
 }
 
+/** 켜기/끄기 칸. 값은 true 나 false 다 */
+export class BooleanField {
+	declare private readonly nominal: void;
+}
+
 /** 색 칸. 값은 고를 수 있는 테마 색 이름 하나다 */
 export class ColorField {
 	declare private readonly nominal: void;
@@ -59,7 +64,8 @@ export class VariantField {
 	) {}
 }
 
-export type Field = BeatField | VariantField | TextField | MediaField | NumberField | ColorField | SelectField | ListField;
+export type Field =
+	| BeatField | VariantField | TextField | MediaField | NumberField | BooleanField | ColorField | SelectField | ListField;
 
 /** 장면이 선언한 칸 하나와 그 이름 */
 export class DeclaredField {

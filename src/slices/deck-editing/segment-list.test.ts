@@ -22,7 +22,7 @@ function setup(deck = structuredClone(base)) {
 		deck, segment: deck.segments[0] ?? null, target: deck.segments.length ? { segment: 'first', beat: 0 } : null,
 		warnings: [], preview: null, writable: true, savedTag: tag, revision: 1, library: 0,
 		generation: { id: generation, player: '', scenes: {}, themes: {}, sceneMetas: { scenes: [{
-			id: 'text', name: '제목', kind: 'slide', version: 1, fields: { title: { kind: 'text', label: '제목' } },
+			id: 'text', name: '제목', kind: 'slide', version: 1, fields: { title: { kind: 'text', label: '제목', description: null } },
 			anchors: [], beats: [0.5], beatDur: 500, continuable: false, variantOf: null
 		}] } },
 		previews: { text: { title: '다음 제목' } }

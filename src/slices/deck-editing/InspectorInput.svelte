@@ -2,14 +2,15 @@
 	import { onDestroy, untrack } from 'svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as Field from '$hub-ui/ui/field/index.ts';
+	import * as InputGroup from '$hub-ui/ui/input-group/index.ts';
 	import { Input } from '$hub-ui/ui/input/index.ts';
 	import { Textarea } from '$hub-ui/ui/textarea/index.ts';
 	import type { EditorPart } from './editor.client.ts';
 	import { numericInput, type Change } from './inspector.client.ts';
 	import type { FieldJson } from './ports.ts';
 
-	let { part, label, value, change, multiline = false, number, name, shared = false }: {
-		part: EditorPart; label: string; value: string | number; change: Change; multiline?: boolean;
+	let { part, label, value, change, multiline = false, number, name, description, shared = false }: {
+		part: EditorPart; label: string; value: string | number; change: Change; multiline?: boolean; description?: string | null;
 		number?: Extract<FieldJson, { kind: 'number' }>; name?: string;
 		/** 덱 전체의 값이라 구간을 바꿔도 같은 칸이다. */
 		shared?: boolean;
@@ -29,6 +30,8 @@
 	const shown = $derived(draft ?? text);
 	const drafting = $derived(draft !== null);
 	const writable = $derived(part.view.writable);
+	/** 입력 칸 끝에 보이기만 한다. 수를 읽을 때는 쓰지 않는다. */
+	const unit = $derived(number?.unit);
 	/** 쓰는 동안 다른 곳에서 이 칸을 바꿨다. 어느 쪽을 남길지는 사람이 고른다. */
 	const moved = $derived(draft !== null && text !== origin && text !== draft);
 	const mine = () => !gone && (shared || part.view.segment?.id === owner);
@@ -123,7 +126,8 @@
 		}
 	}
 	const described = $derived(
-		[issue && '-error', moved ? '-moved' : drafting && !writable && '-held'].filter(Boolean).map((end) => id + end).join(' ') || undefined
+		[description && '-description', unit && '-unit', issue && '-error', moved ? '-moved' : drafting && !writable && '-held']
+			.filter(Boolean).map((end) => id + end).join(' ') || undefined
 	);
 	const handlers = {
 		oninput: input, onblur: leave, onkeydown: key,
@@ -139,9 +143,16 @@
 
 <Field.Field class="min-w-0 gap-1" data-invalid={issue ? true : undefined}>
 	<Field.Label for={id}>{label}</Field.Label>
+	{#if description}<Field.Description id={id + '-description'}>{description}</Field.Description>{/if}
 	{#if multiline}
 		<Textarea {id} bind:ref={field} data-field={name} rows={2} class="min-h-16 resize-y" value={shown} readonly={!writable}
 			aria-invalid={!!issue} aria-describedby={described} {...handlers} />
+	{:else if unit}
+		<InputGroup.Root class="h-8">
+			<InputGroup.Input {id} bind:ref={field} data-field={name} data-number={name} class="h-full min-w-0" value={shown}
+				readonly={!writable} inputmode="decimal" aria-invalid={!!issue} aria-describedby={described} {...handlers} />
+			<InputGroup.Addon align="inline-end"><InputGroup.Text id={id + '-unit'}>{unit}</InputGroup.Text></InputGroup.Addon>
+		</InputGroup.Root>
 	{:else}
 		<Input {id} bind:ref={field} data-field={name} data-number={number ? name : undefined} class="h-8" value={shown} readonly={!writable}
 			inputmode={number ? 'decimal' : undefined} aria-invalid={!!issue} aria-describedby={described} {...handlers} />

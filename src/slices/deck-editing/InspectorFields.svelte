@@ -1,8 +1,10 @@
 <script lang="ts">
+	import * as Field from '$hub-ui/ui/field/index.ts';
 	import InspectorChoice from './InspectorChoice.svelte';
 	import InspectorInput from './InspectorInput.svelte';
 	import InspectorList from './InspectorList.svelte';
 	import InspectorMedia from './InspectorMedia.svelte';
+	import InspectorToggle from './InspectorToggle.svelte';
 	import { changeProp, initialValue, mediaKind, optionName, relatedMedia, type FieldPath, type InspectorContext } from './inspector.client.ts';
 	import type { JsonObject, JsonValue } from './format.wire.ts';
 	import type { FieldJson } from './ports.ts';
@@ -18,7 +20,7 @@
 	const update = (path: FieldPath) => (value: JsonValue, preview = false) => changeProp(context, path, value, preview);
 	const groupNames = [
 		{ id: 'list', title: '', kinds: ['list', 'variant'] },
-		{ id: 'text', title: '글과 모양', kinds: ['text', 'color', 'select'] },
+		{ id: 'text', title: '글과 모양', kinds: ['text', 'color', 'select', 'boolean'] },
 		{ id: 'media', title: '', kinds: ['media'] },
 		{ id: 'number', title: '수치와 등장', kinds: ['number', 'beat'] }
 	];
@@ -29,7 +31,7 @@
 		{@const entries = Object.entries(declarations).filter(([, field]) => section.kinds.includes(field.kind))}
 		{#if section.id === 'media' && related}
 			{#key related.index}
-				<InspectorMedia {context} label={related.label} kind={related.kind} value={related.value}
+				<InspectorMedia {context} label={related.label} description={related.description} kind={related.kind} value={related.value}
 					change={update([...path.slice(0, -1), related.index, related.key])} />
 			{/key}
 		{/if}
@@ -38,7 +40,7 @@
 				{#if section.title}<h3 class="font-semibold">{section.title}</h3>{/if}
 				<div class="fields">
 					{#each entries as [key, field] (key)}
-						<div class="min-w-0" class:wide={!['color','select','number','beat'].includes(field.kind)}>
+						<div class="min-w-0" class:wide={field.description !== null || !['color','select','number','beat'].includes(field.kind)}>
 							{@render single(field, key, object[key], [...path, key], samples.flatMap((sample) => Object.hasOwn(sample, key) ? [sample[key]] : []), branch)}
 						</div>
 					{/each}
@@ -52,7 +54,7 @@
 	{@const change = update(path)}
 	{#if field.kind === 'list' && Array.isArray(value)}
 		{@const samples = examples.flatMap((example) => Array.isArray(example) ? example : [])}
-		<InspectorList {context} {name} field={field.item} items={value} examples={samples} {change}>
+		<InspectorList {context} {name} description={field.description} field={field.item} items={value} examples={samples} {change}>
 			{#snippet children(index)}
 				{@render single(field.item, name, value[index], [...path, index], samples, branch, relatedMedia(field.item, value, index, preferred))}
 			{/snippet}
@@ -61,24 +63,28 @@
 		{@const tag = String(value[field.tag])}
 		{@const variants = Object.keys(field.cases)}
 		{#if variants.length > 1}
-			<InspectorChoice label={field.label + ' 종류'} {name} value={tag} {disabled}
+			<InspectorChoice label={field.label + ' 종류'} description={field.description} {name} value={tag} {disabled}
 				options={variants.map((value) => ({ value, label: optionName(value) }))}
 				choose={(next) => change(initialValue(field, examples, next, value))} />
+		{:else if field.description}
+			<Field.Description>{field.description}</Field.Description>
 		{/if}
 		{#key tag}
 			{@render group(field.cases[tag], value, path, examples.filter(isJsonObject).filter((item) => item[field.tag] === tag), tag, related)}
 		{/key}
 	{:else if field.kind === 'text' && typeof value === 'string'}
-		<InspectorInput part={context} label={field.label} {name} {value} {change} multiline={value.includes('\n') || name === 'text' || name === 'description' || name === 'note'} />
+		<InspectorInput part={context} label={field.label} description={field.description} {name} {value} {change} multiline={value.includes('\n') || name === 'text' || name === 'description' || name === 'note'} />
 	{:else if field.kind === 'number' && typeof value === 'number'}
-		<InspectorInput part={context} label={field.label} {name} {value} {change} number={field} />
+		<InspectorInput part={context} label={field.label} description={field.description} {name} {value} {change} number={field} />
 	{:else if field.kind === 'media' && typeof value === 'string'}
-		<InspectorMedia {context} label={field.label} kind={mediaKind(field.label, name, branch)} {value} {change} />
+		<InspectorMedia {context} label={field.label} description={field.description} kind={mediaKind(field.label, name, branch)} {value} {change} />
+	{:else if field.kind === 'boolean' && typeof value === 'boolean'}
+		<InspectorToggle label={field.label} description={field.description} {name} {value} {change} {disabled} />
 	{:else if field.kind === 'select' || field.kind === 'color'}
-		<InspectorChoice label={field.label} {name} value={String(value)} {disabled}
+		<InspectorChoice label={field.label} description={field.description} {name} value={String(value)} {disabled}
 			options={field.options.map((option) => ({ value: option, label: optionName(option) }))} choose={(next) => change(next)} />
 	{:else if field.kind === 'beat'}
-		<InspectorChoice label={field.label} {name} value={String(value)} {disabled}
+		<InspectorChoice label={field.label} description={field.description} {name} value={String(value)} {disabled}
 			options={[{ value: '0', label: '도착' }, ...beats.map((_, i) => ({ value: String(i + 1), label: '멈춤점 ' + (i + 1) }))]}
 			choose={(next) => change(Number(next))} />
 	{/if}
