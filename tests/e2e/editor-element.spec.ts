@@ -343,6 +343,7 @@ test('자유 배치에서는 상자 도구로 고른 글 상자의 글꼴과 정
 	const props = await preview('free-layout');
 	const boxes = props.boxes.map((one: object) => ({ ...one, appear: 0 }));
 	await controls.open((deck) => {
+		deck.theme = 'night-field';
 		deck.segments = [{ id: 'boxes', scene: 'free-layout', sceneVersion: 1, seed: 1, props: { boxes }, beats: [] }];
 	});
 	const at = await middle(said(page, TITLE));
@@ -363,6 +364,11 @@ test('자유 배치에서는 상자 도구로 고른 글 상자의 글꼴과 정
 	}, async (tab, deck) => {
 		expect(adjust(deck, 'boxes')).toEqual([{ at: '/boxes/0', text: TITLE, size: 48, align: 'center' }]);
 		await expect(said(tab, TITLE)).toHaveCSS('font-size', '48px');
+	});
+	const family = await said(page, TITLE).evaluate((node) => getComputedStyle(node).fontFamily);
+	await controls.save('setAdjust', () => choose(page, '글꼴', '본문 글꼴'), async (tab, deck) => {
+		expect(adjust(deck, 'boxes')).toEqual([expect.objectContaining({ at: '/boxes/0', size: 48, font: expect.any(String) })]);
+		await expect(said(tab, TITLE)).not.toHaveCSS('font-family', family);
 	});
 	// 그림 상자를 고르면 글의 칸이 남지 않는다
 	await page.locator('[data-slot="free-layout-tools"] select').first().selectOption({ index: 4 });
