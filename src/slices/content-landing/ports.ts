@@ -71,6 +71,8 @@ export type DeckMediaPorts = {
 		added: { name: string; ref: string; type: string; size: number }[];
 		files: { path: string; text: string }[];
 	}>;
+	/** 커밋의 매체 파일만으로 저장 검사와 같이 판정해, 덱에 넣을 수 없는 원본 해시를 돌려준다. */
+	unusable(commonDir: string, files: readonly MediaFile[], hashes: readonly string[]): Promise<string[]>;
 };
 /** 매체를 받지 않는 조립에서도 기존 저장과 복제는 그대로 쓴다. */
 export type DeckSavePorts = {

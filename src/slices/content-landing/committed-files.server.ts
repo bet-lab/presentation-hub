@@ -81,6 +81,18 @@ export async function readTransferFiles(site: Checkout, commit: string, scope: '
 	};
 }
 
+/** 붙여 넣기 전에 묻는 원본의 메타·관계와 내용 리포가 함께 담은 바이트를 같은 커밋에서 읽는다. */
+export async function readMediaFiles(site: Checkout, commit: string, hashes: readonly string[]): Promise<SourceFile[]> {
+	const originals = new Set(hashes);
+	const relations = await readFiles(site, commit, (path) =>
+		path.startsWith('media/derived/') && originals.has(path.split('/')[2] ?? ''));
+	// 관계 파일 이름의 끝이 파생본의 해시다.
+	const wanted = new Set([...hashes, ...relations.map(({ path }) => /\.([0-9a-f]{64})\.json$/.exec(path)?.[1] ?? '')]);
+	const objects = await readFiles(site, commit, (path) =>
+		wanted.has(/^media\/(?:meta|objects)\/[0-9a-f]{2}\/([0-9a-f]{64})(?:\.json)?$/.exec(path)?.[1] ?? ''));
+	return [...relations, ...objects];
+}
+
 /** 복제할 덱에 속한 일반 파일과 실행 비트를 같은 커밋에서 가져온다. 요청은 원본 덱에 남긴 일이라 사본에 넣지 않는다. */
 export function readDeckFolder(site: Checkout, commit: string, id: string): Promise<SourceFile[]> {
 	return readFiles(site, commit, (path) => path.startsWith('decks/' + id + '/') && !requestPath(path));

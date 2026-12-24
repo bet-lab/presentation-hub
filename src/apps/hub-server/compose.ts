@@ -25,7 +25,7 @@ import { deckSourcePaths, listDecks, openDeck } from '../decks.server.ts';
 import { committedDeckHashes, segmentMediaUses, type DeckListJson } from '../../slices/deck-catalog/index.server.ts';
 import {
 	bakeCandidates, cleanupDeviceMedia, mediaSourcePaths, mediaTransferPlan, objectHomes, openMediaShelf, withBuiltinSvg, verifyExperimentMedia, verifyReferenceMedia,
-	ENCODING, prepareEditorMedia, type MediaShelf
+	ENCODING, prepareEditorMedia, unusableDeckMedia, type MediaShelf
 } from '../../slices/media/index.server.ts';
 import {
 	buildErrors,
@@ -261,7 +261,11 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 				hashes: committedDeckHashes,
 				prepare: (contentDir, commonDir, inputs) => prepareEditorMedia(
 					{ contentDir, commonDir, hubRoot, inputs, encoding: ENCODING }, { readCheckout, report: () => {} }
-				)
+				),
+				// 저장 검사(validate-write)와 같이 그 저장소의 기기 매체 폴더에서 바이트를 찾는다.
+				unusable: (commonDir, files, hashes) => unusableDeckMedia(files, hashes, hubRoot, {
+					readCheckout: async () => ({ commonDir, branch: null })
+				})
 			},
 			...deckSaveApi(
 				async () => sceneMetasOf(await live.read((active) => active.generations.current())),
