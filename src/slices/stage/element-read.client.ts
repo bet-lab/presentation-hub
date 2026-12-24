@@ -1,6 +1,6 @@
 import type { BoxJson, LettersJson, ShiftJson } from './element-tool.wire.ts';
 import type { StageFrame } from './mount.client.ts';
-import { isInline, ownFamilyName } from './overlay.client.ts';
+import { isInline, ownFamilyName, sideOf } from './overlay.client.ts';
 import {
 	contentTexts, hasOwnText, leavesOf, readScreen, textKeys, valueAt, type ScreenReading, type Seen, type TextKeys
 } from './overlay-find.client.ts';
@@ -212,13 +212,13 @@ export function firstText(seen: Seen, ruler: Ruler): Element | null {
 	return null;
 }
 
-export function lettersOf({ theme }: StageFrame, element: Element): LettersJson {
+export function lettersOf({ target, theme }: StageFrame, element: Element): LettersJson {
 	const css = getComputedStyle(element);
 	const [start, end] = css.direction === 'rtl' ? (['right', 'left'] as const) : (['left', 'right'] as const);
 	const align = css.textAlign.replace(/^-(?:webkit|moz)-/, '');
 	return {
 		family: ownFamilyName(element.ownerDocument, theme, css.fontFamily), size: hundredths(Number.parseFloat(css.fontSize)), weight: Number(css.fontWeight),
-		align: align === 'center' || align === 'left' || align === 'right' ? align : align === 'end' ? end : start
+		align: sideOf(element, target) ?? (align === 'center' || align === 'left' || align === 'right' ? align : align === 'end' ? end : start)
 	};
 }
 

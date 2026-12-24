@@ -100,8 +100,19 @@ export function createElementTool(frame: StageFrame): ElementTool {
 			lines: { x: linesAlong(boxes.map(({ x, w }) => [x, w]), scene.width), y: linesAlong(boxes.map(({ y, h }) => [y, h]), scene.height) },
 			letters: now.letters && without.letters && plain && { now: now.letters, without: without.letters, scene: plain },
 			width: now.width === null || without.width === null ? null : { now: now.width, without: without.width },
+			aligns: now.width !== null && now.letters !== null && doesAlign(seen, placed.place, now.letters.align, ruler),
 			warn
 		};
+	};
+
+	/** 지금과 다른 쪽으로 맞춰 보아 글이 움직이는지 */
+	const doesAlign = (seen: Seen, place: PlaceJson, side: 'left' | 'center' | 'right', ruler: Ruler): boolean => {
+		const adjust = readAdjust([{ ...place, align: side === 'right' ? 'left' : 'right' }]);
+		const [item] = adjust instanceof InvalidValue ? [] : adjust;
+		if (item === undefined) return false;
+		const starts = (): readonly number[] => textLines(seen.element, ruler).map(({ x }) => x);
+		const before = starts();
+		return values.trying(seen, item, starts).some((x, line) => Math.abs(x - (before[line] ?? x)) > 0.5);
 	};
 
 	const columnsOf = (content: SceneProps, screen: Sight, ruler: Ruler, element: Element | null, worn: readonly Worn[]): ColumnsJson | null => {

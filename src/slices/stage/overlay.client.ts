@@ -31,6 +31,8 @@ export type OverlayProbe = {
 	wear(adjust: readonly Adjustment[] | null): void;
 	/** hide 가 고른 항목의 값을 빼 가며 읽고, 끝나면 되돌린다. 한 차례 안에서 끝나 화면에는 보이지 않는다 */
 	peek<T>(read: (hide: (skip: (worn: Worn) => boolean) => void) => T): T;
+	/** 지금 건 값에 항목 하나를 더 얹어 읽고, 끝나면 되돌린다 */
+	trying<T>(seen: Seen, item: Adjustment, read: () => T): T;
 };
 
 export type OverlayOptions = {
@@ -145,7 +147,31 @@ type BoxKind = {
 	readonly inRow: boolean;
 	/** 글 속 조각의 줄을 맞추는 상자. 그 글만 담은 가장 가까운 상자이고, 없으면 null 이다 */
 	readonly lineBox: Element | null;
+	/** 줄을 맞추는 상자가 글 폭만큼만 놓였으면 그 상자를 부모 안에서 옮기는 속성 */
+	readonly self: SelfAlign['name'] | null;
 };
+
+export type SelfAlign = { readonly name: 'justify-self' | 'align-self'; readonly side: 'left' | 'center' | 'right' };
+
+/**
+ * 격자나 세로 묶음 안에 글 폭만큼만 놓인 상자인지와, 지금 어느 쪽에 놓였는지. 그런 상자는 안의 글을 맞춰도 움직일 자리가 없다. 늘여 놓은 상자는
+ * null 이다. 그 상자를 옮기면 바탕과 테두리가 글 폭으로 줄어든다
+ */
+export function selfAlignOf(element: Element): SelfAlign | null {
+	if (!(element instanceof HTMLElement) || element.parentElement === null) return null;
+	const css = getComputedStyle(element);
+	const parent = getComputedStyle(element.parentElement);
+	const inGrid = parent.display.endsWith('grid');
+	const inColumn = parent.display.endsWith('flex') && parent.flexDirection.startsWith('column');
+	if ((!inGrid && !inColumn) || css.position === 'absolute' || css.position === 'fixed') return null;
+	const name = inGrid ? 'justify-self' : 'align-self';
+	const own = css.getPropertyValue(name);
+	const value = own === '' || own === 'auto' ? parent.getPropertyValue(inGrid ? 'justify-items' : 'align-items') : own;
+	if (value === '' || /^(?:legacy$|normal|stretch)/.test(value)) return null;
+	if (value.includes('center')) return { name, side: 'center' };
+	const isEnd = /end$/.test(value) !== (parent.direction === 'rtl');
+	return { name, side: value.includes('right') || (isEnd && !value.includes('left')) ? 'right' : 'left' };
+}
 
 /** 글 속에 놓여 제 상자가 없는 요소인지 */
 export const isInline = (element: Element): boolean =>
@@ -153,14 +179,22 @@ export const isInline = (element: Element): boolean =>
 
 /** 가장 바깥은 장면을 그리는 자리다. 장면이 요소나 그 부모를 숨겨 두었으면 어떤 상자인지 아직 알 수 없어 null 이다 */
 function boxKind(element: Element, target: Element): BoxKind | null {
-	if (!(element instanceof HTMLElement)) return { inline: false, inRow: false, lineBox: null };
+	if (!(element instanceof HTMLElement)) return { inline: false, inRow: false, lineBox: null, self: null };
 	const parent = element.parentElement && getComputedStyle(element.parentElement);
 	if (getComputedStyle(element).display === 'none' || parent?.display === 'none') return null;
 	const inline = isInline(element);
+	const lineBox = inline ? lineBoxOf(element, target) : null;
+	const box = inline ? lineBox : element;
 	return {
 		inline, inRow: parent !== null && /flex$/.test(parent.display) && !parent.flexDirection.startsWith('column'),
-		lineBox: inline ? lineBoxOf(element, target) : null
+		lineBox, self: box && (selfAlignOf(box)?.name ?? null)
 	};
+}
+
+/** 요소의 줄이 놓인 쪽. 글 폭만큼만 놓인 상자가 아니면 null 이고, 그때는 글의 정렬이 그 쪽이다 */
+export function sideOf(element: Element, target: Element): SelfAlign['side'] | null {
+	const box = isInline(element) ? lineBoxOf(element, target) : element;
+	return box && (selfAlignOf(box)?.side ?? null);
 }
 
 const holdsOnly = (box: Element, piece: Element): boolean =>
@@ -296,11 +330,20 @@ export function createOverlayLayer(o: OverlayOptions): OverlayLayer {
 		}
 		// 줄은 상자가 맞추므로 글 속의 조각에 준 정렬은 그 상자에 건다. 상자에 따로 준 정렬은 덮지 않는다
 		const lent = new Set<Element>();
+		/** 글 폭만큼만 놓인 상자는 안의 글이 움직일 자리가 없어 상자를 함께 옮긴다 */
+		const shiftBox = (box: Element, self: SelfAlign['name'] | null | undefined, side: string): void => {
+			if (self == null) return;
+			const rtl = box.parentElement !== null && getComputedStyle(box.parentElement).direction === 'rtl';
+			put(box, self, side === 'center' ? side : (side === 'left') === rtl ? 'end' : 'start');
+		};
 		for (const [element, side] of aligned) {
-			const box = kinds.get(element)?.lineBox ?? null;
+			const kind = kinds.get(element);
+			const box = kind?.lineBox ?? null;
+			if (box === null) shiftBox(element, kind?.self, side);
 			if (box === null || looks.get(element)?.has('width') || !holdsOnly(box, element)) continue;
 			if (looks.get(box)?.has('text-align') && !lent.has(box)) continue;
 			put(box, 'text-align', side);
+			shiftBox(box, kind?.self, side);
 			lent.add(box);
 		}
 		return looks;
@@ -349,19 +392,25 @@ export function createOverlayLayer(o: OverlayOptions): OverlayLayer {
 		if (JSON.stringify(missing) !== before) o.changed();
 	};
 
-	const attach = (): void => {
-		if (observer !== null) return;
+	const addSheet = (): void => {
 		sheet = new view.CSSStyleSheet();
 		doc.adoptedStyleSheets = [...doc.adoptedStyleSheets, sheet];
+	};
+	const dropSheet = (): void => {
+		doc.adoptedStyleSheets = doc.adoptedStyleSheets.filter((other) => other !== sheet);
+		sheet = null;
+	};
+	const attach = (): void => {
+		if (observer !== null) return;
+		addSheet();
 		observer = new view.MutationObserver(refresh);
 		observer.observe(target, { childList: true, characterData: true, subtree: true, attributeFilter: ['data-object-from'] });
 	};
 	const detach = (): void => {
 		if (observer === null) return;
 		observer.disconnect();
-		doc.adoptedStyleSheets = doc.adoptedStyleSheets.filter((other) => other !== sheet);
 		observer = null;
-		sheet = null;
+		dropSheet();
 	};
 
 	return {
@@ -397,6 +446,19 @@ export function createOverlayLayer(o: OverlayOptions): OverlayLayer {
 				return read((skip) => write(looksOf(worn.filter((one) => !skip(one)))));
 			} finally {
 				dress();
+			}
+		}),
+		trying: (seen, item, read) => withoutTransitions(doc, () => {
+			const bare = sheet === null;
+			if (bare) addSheet();
+			try {
+				const kind = kinds.get(seen.element) ?? boxKind(seen.element, target);
+				if (kind !== null) kinds.set(seen.element, kind);
+				write(looksOf([...worn, { index: -1, item, seen: [seen] }]));
+				return read();
+			} finally {
+				dress();
+				if (bare) dropSheet();
 			}
 		})
 	};

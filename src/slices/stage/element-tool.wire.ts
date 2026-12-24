@@ -63,6 +63,8 @@ export type PickedJson = {
 	readonly letters: { readonly now: LettersJson; readonly without: LettersJson; readonly scene: LettersJson } | null;
 	/** 도형 안의 요소처럼 폭이 듣지 않으면 null 이다 */
 	readonly width: { readonly now: number; readonly without: number } | null;
+	/** 정렬을 바꾸면 글이 움직이는지. 글 폭만큼만 놓여 옮길 자리가 없는 요소는 거짓이다 */
+	readonly aligns: boolean;
 	readonly warn: readonly ElementWarningJson[];
 };
 

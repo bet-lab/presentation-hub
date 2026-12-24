@@ -97,7 +97,13 @@ beforeEach(() => {
 		configurable: true,
 		value(this: Range) {
 			const holder = this.startContainer.parentElement;
-			return (holder?.dataset.lines?.split(';') ?? [holder?.dataset.box]).map((line) => rect(readBox(line) ?? [0, 0, 0, 0]));
+			const { textAlign = '', justifySelf = '' } = holder ? getComputedStyle(holder) : {};
+			// data-room 은 글이 상자 안에서, data-gap 은 상자가 부모 안에서 옮겨 갈 수 있는 거리다
+			const start = (textAlign === 'right' ? Number(holder?.dataset.room ?? 0) : 0) + (justifySelf === 'end' ? Number(holder?.dataset.gap ?? 0) : 0);
+			return (holder?.dataset.lines?.split(';') ?? [holder?.dataset.box]).map((line) => {
+				const [x, y, w, h] = readBox(line) ?? [0, 0, 0, 0];
+				return rect([x + start, y, w, h]);
+			});
 		}
 	});
 });
@@ -208,6 +214,19 @@ describe('고르기', () => {
 		const { pick } = open('<div style="transform: matrix(0, 2, -2, 0, 5, 5)"><div style="scale: 1.5"><p style="transform: matrix(9, 0, 0, 9, 0, 0)" data-box="0 0 300 40">글</p></div></div>');
 		vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(100);
 		expect(await pick(5, 5)).toMatchObject({ unit: 3, width: { now: 100 } });
+	});
+
+	it('정렬이 듣는지는 다른 쪽으로 맞춰 보고 안다. 글 폭만큼만 놓인 상자는 놓인 쪽이 지금의 정렬이다', async () => {
+		const { look } = open(`
+			<div><p data-box="0 0 400 40" data-room="300">넓은 글</p></div>
+			<div style="display: flex"><p data-box="0 50 90 40">가로</p></div>
+			<div style="display: grid; justify-items: start"><p data-box="0 100 90 40" data-gap="300">머리글</p></div>
+			<div style="display: grid; justify-items: center"><p data-box="0 150 90 40" data-gap="300">가운데</p></div>`,
+			{ wide: '넓은 글', row: '가로', label: '머리글', middle: '가운데' }, [{ at: '/label', align: 'right' }]);
+		expect(await look({ at: '/wide' })).toMatchObject({ aligns: true, letters: { now: { align: 'left' } } });
+		expect(await look({ at: '/row' })).toMatchObject({ aligns: false });
+		expect(await look({ at: '/label' })).toMatchObject({ aligns: true, letters: { now: { align: 'right' }, without: { align: 'left' }, scene: { align: 'left' } } });
+		expect(await look({ at: '/middle' })).toMatchObject({ aligns: true, letters: { now: { align: 'center' } } });
 	});
 
 	it('도형 안에 놓은 HTML 의 값 1 에는 도형의 배율도 든다', async () => {

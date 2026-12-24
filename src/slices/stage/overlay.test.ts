@@ -6,6 +6,7 @@ import { NoTheme } from './deck.model.ts';
 import { SegmentIndex, ThemeName } from './deck.values.ts';
 import { readAdjust, readDeckType } from './deck-plan.wire.ts';
 import { createStageFrame, type StageFrame } from './mount.client.ts';
+import { readScreen } from './overlay-find.client.ts';
 import { SegmentOverlay } from './overlay.model.ts';
 import { InvalidValue, SceneProps } from './scene-input.values.ts';
 
@@ -260,6 +261,32 @@ describe('요소에 거는 값', () => {
 		at('w').textContent = '질문';
 		frame.sync();
 		expect(css('h').textAlign).toBe('center');
+	});
+
+	it('글 폭만큼만 놓인 상자는 정렬을 주면 부모 안에서 함께 옮긴다. 늘여 놓은 상자와 가로로 늘어선 자식은 그대로 둔다', () => {
+		const html = `
+			<div style="display: grid; justify-items: start"><p id="label"><span>머리글</span></p><p id="own" style="justify-self: center">제 자리</p></div>
+			<div style="display: grid; justify-items: stretch"><p id="wide">늘인 글</p></div>
+			<div style="display: flex; flex-direction: column; align-items: flex-end"><p id="column">세로</p><p id="full" style="align-self: stretch">늘임</p></div>
+			<div style="display: flex; align-items: center"><p id="row">가로</p></div>
+			<div style="display: grid; justify-items: start; direction: rtl"><p id="rtl">방향</p></div>`;
+		const props = { label: '머리글', own: '제 자리', wide: '늘인 글', column: '세로', full: '늘임', row: '가로', rtl: '방향' };
+		open({ html, props, adjust: Object.keys(props).map((name) => ({ at: `/${name}`, align: name === 'column' ? 'left' : 'right' })) });
+		const self = (id: string, name: string): string => css(id).getPropertyValue(name);
+		expect(['label', 'own', 'wide', 'rtl'].map((id) => self(id, 'justify-self'))).toEqual(['end', 'end', 'auto', 'start']);
+		expect(['column', 'full', 'row'].map((id) => self(id, 'align-self'))).toEqual(['start', 'stretch', 'auto']);
+		expect(css('label').textAlign).toBe('right');
+	});
+
+	it('정렬을 얹어 읽은 뒤 되돌린다. 값이 없던 틀에는 표시도 감시도 스타일시트도 남지 않는다', () => {
+		const { target, values } = open({ html: '<div style="display: grid; justify-items: start"><p id="a">글</p></div>', props: { a: '글' } });
+		const [seen] = readScreen(target).all.filter(({ element }) => element.id === 'a');
+		const [item] = must(readAdjust([{ at: '/a', align: 'right' }]));
+		if (!seen || !item) throw new Error('얹을 값이 없다');
+		expect(values.trying(seen, item, () => css('a').getPropertyValue('justify-self'))).toBe('end');
+		expect(css('a').getPropertyValue('justify-self')).toBe('auto');
+		expect(document.adoptedStyleSheets).toHaveLength(0);
+		expect(document.querySelector('[data-ph-value]')).toBeNull();
 	});
 
 	it('가로로 늘어선 묶음의 자식은 늘거나 줄지 않게 해야 폭이 듣는다', () => {
