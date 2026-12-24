@@ -4,14 +4,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { Browser, BrowserContext } from '@playwright/test';
-import { within } from '../../platform/capture-browser.server.ts';
+import { CAPTURE_CHROME, within } from '../../platform/capture-browser.server.ts';
 import { isInvalidBakeArchive, unpackBake } from './bake-archive.server.ts';
 import { compareFrames, type BakeComparison, type BakeComparisonInput, type BakeVersion } from './bake-comparison.server.ts';
 import { bakeScreen, captureFailure, type BakeSource } from './bake-screen.server.ts';
 
 /** 판정·해독·촬영 조건이 바뀌면 올린다. 엔진과 실제 브라우저 판은 별도로 대조한다. */
 // v2의 archive 기록만으로는 형식 오류와 일시적인 해제 실패를 구별할 수 없다.
-const COMPARATOR = 'bake-rgba-v3';
+// v3의 화면 차이에는 Chrome이 그릴 때마다 다르게 그린 것이 섞여 있어 다시 대조한다.
+const COMPARATOR = 'bake-rgba-v4';
 
 /** 서버는 재시작 때 version을 대조하고 종료 때 close를 기다린다. 취소된 비교의 결과는 게시하지 않는다. */
 export type BakeVerifier = {
@@ -124,7 +125,7 @@ export function createBakeVerifier(engine: BakeVersion['engine']): BakeVerifier 
 	/** 서버 기동에서는 Playwright를 읽지 않는다. 죽은 브라우저는 다음 검사에서 다시 띄운다. */
 	const launch = async () => {
 		const { chromium, webkit } = await import('@playwright/test');
-		const browser = await (engine === 'webkit' ? webkit.launch() : chromium.launch({ channel: 'chrome' }));
+		const browser = await (engine === 'webkit' ? webkit.launch() : chromium.launch(CAPTURE_CHROME));
 		browser.once('disconnected', () => { opening = undefined; });
 		return browser;
 	};
