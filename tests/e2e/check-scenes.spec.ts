@@ -383,9 +383,9 @@ ${boxes.map(([name, style, inside]) => `\t<div class="${name}" style="position:a
 `;
 
 /**
- * 캔버스 가장자리에 걸려 일부만 보이는 글 여섯. 오른쪽으로 나간 한 줄(.right), 첫 줄만 보이고 둘째 줄은 캔버스 아래에 있는 두 줄
+ * 캔버스 가장자리에 걸려 일부만 보이는 글 여덟. 오른쪽으로 나간 한 줄(.right), 첫 줄만 보이고 둘째 줄은 캔버스 아래에 있는 두 줄
  * (.below), 흐리게 보이는 글(.faint), 캔버스 밖으로 나간 카드 안의 글(.card), 폭이 0 인 자리에 걸어 둔 이름표(.label), 위로 나간 90°
- * 돌린 글(.turned)
+ * 돌린 글(.turned), 캔버스를 덮으며 자르는 상자를 한 겹 더 두른 글(.inner), 자리를 정하지 않아 글을 자르지 못하는 상자 안의 글(.loose)
  */
 const EDGE_CUTS = framed([
 	['right', 'top:80px;left:1200px', '기온 변화와 수요'],
@@ -393,22 +393,32 @@ const EDGE_CUTS = framed([
 	['faint', 'top:200px;left:-60px;opacity:0.4', '기온 변화'],
 	['card', 'top:320px;left:1100px;width:400px;height:80px;overflow:hidden;border-radius:12px', '기온 변화와 수요'],
 	['label', 'top:440px;left:1240px;width:0', '이름표'],
-	['turned', 'top:-20px;left:600px;rotate:90deg', '기온 변화']
+	['turned', 'top:-20px;left:600px;rotate:90deg', '기온 변화'],
+	['layer', 'inset:0;overflow:hidden', '<div class="inner" style="position:absolute;top:520px;left:1200px">기온 변화와 수요</div>'],
+	['stand', 'top:600px;left:0', '<div style="overflow:hidden;width:200px;height:20px"><div class="loose" style="position:absolute;top:0;left:-60px">기온 변화</div></div>']
 ]);
 
 /**
  * 캔버스 가장자리에 걸치거나 밖에 있어도 통과하는 것들. 밖에서 기다리는 글(.waiting), 투명해서 보이지 않는 글(.unseen)과 투명한 상자
- * 안의 글(.veiled), 따로 둔 자르는 상자로 일부러 잘라 보이는 글(.ticker), 도형(.dot), 위 끝과 오른쪽 끝에 붙인 글(.top, .side). 위
- * 끝에 붙인 제목은 글자 상자가 줄 상자보다 커서 위로 조금 나가지만 글자는 잘리지 않는다
+ * 안의 글(.veiled), 따로 둔 자르는 상자(.ticker)나 clip-path(.cutout)로 일부러 잘라 보이는 글, 도형(.dot), 뒤의 빈칸만 나간 글(.blanks),
+ * 가장자리에 붙인 글(.top, .side). 위 끝에 붙인 제목은 글자 상자가 줄 상자보다 커서 위로 조금 나가지만 글자는 잘리지 않는다. 1 배나 0 도로
+ * 적은 변형(.same, .still), 좁은 줄 높이(.tight), 90° 돌린 이름표(.spun), 세로쓰기(.tall)로 붙인 글도 같다
  */
 const EDGE_BLEED = framed([
 	['waiting', 'top:80px;left:1400px', '기온 변화와 수요'],
 	['unseen', 'top:160px;left:1200px;opacity:0', '기온 변화와 수요'],
 	['veiled', 'top:240px;left:1200px;opacity:0', '<span>기온 변화와 수요</span>'],
-	['ticker', 'inset:0;overflow:hidden', '<div style="position:absolute;top:320px;left:1200px">기온 변화와 수요</div>'],
+	['ticker', 'top:320px;left:0;right:0;height:56px;overflow:hidden', '<div style="position:absolute;left:1200px">기온 변화와 수요</div>'],
+	['cutout', 'top:560px;left:-200px;clip-path:inset(0 0 0 200px)', '기온 변화와 수요의 관계'],
 	['dot', 'top:400px;left:1200px;width:200px;height:200px;border-radius:50%;background:navy', ''],
+	['blanks', 'top:480px;left:1000px;white-space:pre', "합계 12{' '.repeat(60)}"],
 	['top', 'top:0;left:80px;font-size:64px;line-height:1.1', '기온 변화'],
-	['side', 'top:640px;right:0', '기온 변화']
+	['same', 'top:0;left:480px;font-size:64px;line-height:1.1;scale:1', '기온 변화'],
+	['still', 'top:0;left:880px;font-size:64px;line-height:1.1;rotate:0deg', '기온 변화'],
+	['side', 'top:640px;right:0', '기온 변화'],
+	['tight', 'bottom:0;left:480px;font-size:96px;line-height:0.9', 'DEMAND'],
+	['spun', 'top:120px;left:0;font-size:64px;line-height:1;transform:rotate(-90deg) translateX(-100%);transform-origin:left top', 'Revenue'],
+	['tall', 'top:120px;right:-4px;font-size:64px;line-height:1.2;writing-mode:vertical-rl', 'Revenue']
 ]);
 
 /** 줄 높이가 글자 크기와 같은(64px) 너비 400px 의 잘라 내는 상자 */
@@ -1040,7 +1050,9 @@ test.describe('pnpm check:scenes', () => {
 				// 카드는 글을 제 안에서 보이고, 그 카드가 캔버스 밖으로 나가 글이 잘린다
 				['card', String.raw`왼쪽 1100, 위 [\d.]+, 오른쪽 1[3-4]\d\d`],
 				['label', '왼쪽 1240, '],
-				['turned', String.raw`왼쪽 [\d.]+, 위 -\d`]
+				['turned', String.raw`왼쪽 [\d.]+, 위 -\d`],
+				['inner', '왼쪽 1200, '],
+				['loose', '왼쪽 -60, ']
 			]) {
 				expect(failure.message).toMatch(new RegExp(String.raw`div\.${name} 의 글이 캔버스\(1280×(?:720|800)\) 가장자리에서 잘린다\(${place}`));
 			}
