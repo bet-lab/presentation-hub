@@ -155,6 +155,16 @@ test('412 뒤 다시 읽기를 취소하면 편집을 보존하고 확인하면 
 	await site.check(theirs, 'setDeck');
 
 	const dialog = page.getByRole('dialog', { name: '바깥 판을 다시 읽을까요?' });
+	// 창을 띄운 사이 연결이 끊기면 그 단추는 누를 수 없다. 초점은 저장 상태로 간다.
+	await button(page, '다시 읽기').click();
+	await page.evaluate(() => window.dispatchEvent(new Event('offline')));
+	await dialog.getByRole('button', { name: '취소' }).click();
+	await expect(status(page)).toBeFocused();
+	const again = page.waitForResponse((r) => new URL(r.url()).pathname === api && r.request().method() === 'GET', wait);
+	await page.evaluate(() => window.dispatchEvent(new Event('online')));
+	await again;
+	await expect(page.locator('[data-save-banner]')).toContainText('내 편집을 보존했습니다.', wait);
+
 	await button(page, '다시 읽기').click();
 	await dialog.getByRole('button', { name: '취소' }).click();
 	await expect(button(page, '다시 읽기')).toBeFocused();
@@ -229,9 +239,10 @@ test('연결이 끊긴 사이 저장한 것은 덮어쓰기 전에 이름으로 
 		await write(other, first, () => rename(other, second.title));
 		await expect(dialog).toContainText('판이 바뀌었습니다. 취소하고 다시 확인해 주세요.', wait);
 		await expect(dialog.getByRole('button', { name: '덮어쓰기' })).toBeDisabled();
+		// 새 판을 다 읽으면 배너의 단추가 새로 생긴다. 창을 닫으면 그 단추로 돌아간다.
+		await expect(page.locator('[data-save-banner]')).toContainText('바깥에서 바뀜', wait);
 		await dialog.getByRole('button', { name: '취소' }).click();
 		await expect(button(page, '덮어쓰기')).toBeFocused();
-		await expect(page.locator('[data-save-banner]')).toContainText('바깥에서 바뀜');
 
 		await button(page, '덮어쓰기').click();
 		await expect(dialog.getByRole('listitem')).toHaveText(['「다른 탭의 규칙」 고침']);
