@@ -1,0 +1,212 @@
+/** 그림 속 물체를 실제로 눌러 고른 요청을 파일까지 대조한다. 발표 화면에서는 T3 Code의 주석 도구가 읽을 요소를 본다. */
+import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { expect, type Locator, type Page } from '@playwright/test';
+import { HUB } from '../helpers/build.ts';
+import { deckJson, putDeck } from '../helpers/decks.ts';
+import { button } from '../helpers/library-e2e.ts';
+import { test } from '../helpers/request-pins.ts';
+
+test.use({ viewport: { width: 1440, height: 900 } });
+// 라이브 저장 하나마다 허브가 바뀐 판을 빌드하고 모든 장면을 그려 본다.
+test.describe.configure({ timeout: 180_000 });
+const OPEN = { timeout: 45_000 };
+
+/** 이름을 붙이지 않은 그림. 제목은 글자마다 나눠 담고, 캔버스의 사각형 셋은 한 줄이 그린 뒤 반쯤 지운다 */
+const MARKS = `<script lang="ts">
+	import type { SceneInput } from '@presentation-hub/scene-kit';
+
+	let { props, canvas }: SceneInput = $props();
+	let picture: HTMLCanvasElement | null = $state(null);
+
+	$effect(() => {
+		const context = picture?.getContext('2d');
+		if (!context) return;
+		context.clearRect(0, 0, 600, 300);
+		context.fillStyle = '#0072b2';
+		for (const x of [0, 200, 400]) context.fillRect(x, 100, 100, 200);
+		context.globalCompositeOperation = 'destination-out';
+		context.fillStyle = 'rgb(0 0 0 / 50%)';
+		context.fillRect(0, 0, 600, 300);
+		context.globalCompositeOperation = 'source-over';
+	});
+</script>
+
+<section style:width="{canvas.width}px" style:height="{canvas.height}px">
+	<h2>
+		{#each String(props.title) as letter, i (i)}<span>{letter}</span>{/each}
+	</h2>
+	<canvas bind:this={picture} width="600" height="300"></canvas>
+	<svg viewBox="0 0 200 200" width="200" height="200"><circle cx="100" cy="100" r="80" /></svg>
+</section>
+
+<style>
+	section {
+		padding: 40px;
+	}
+
+	h2 {
+		width: max-content;
+		margin: 0 0 40px;
+		font-size: 40px;
+	}
+
+	canvas {
+		display: block;
+	}
+</style>
+`;
+/** 그 글이 적힌 줄 번호 */
+const lineOf = (code: string, text: string): number => code.split('\n').findIndex((line) => line.includes(text)) + 1;
+const NAMED = join(HUB, 'skills/authoring-scenes/examples/scenes/named-bars');
+
+test.use({
+	own: {
+		async fill(root: string) {
+			const scene = join(root, 'scenes/plain-marks');
+			await mkdir(scene);
+			await writeFile(join(scene, 'scene.ts'),
+				"import { defineScene, text } from '@presentation-hub/scene-kit';\n\nexport default defineScene({\n\tid: 'plain-marks', version: 1, name: '이름 없는 그림', kind: 'slide', props: { title: text({ label: '제목' }) }\n});\n");
+			await writeFile(join(scene, 'Scene.svelte'), MARKS);
+			// 미리보기가 없으면 저장할 때 그려 보지 않는다
+			await cp(NAMED, join(root, 'scenes/named-bars'), { recursive: true });
+			await rm(join(root, 'scenes/named-bars/preview.json'));
+			await putDeck(root, 'objects', deckJson({
+				id: 'objects', title: '누를 그림', segments: [
+					{ id: 'bars', scene: 'named-bars', sceneVersion: 1, seed: 1, beats: [], props: { title: '세션마다 이어진 발표', labels: ['오전', '점심', '오후', '저녁'], values: [2, 6, 8, 3] } },
+					{ id: 'marks', scene: 'plain-marks', sceneVersion: 1, seed: 1, beats: [], props: { title: '이름 없는 그림' } }
+				]
+			}));
+		}
+	}
+});
+
+const shown = (page: Page): Locator => page.frameLocator('[data-canvas-wrap] iframe').locator('.ph-stage:not([inert])');
+const label = (page: Page) => page.locator('[data-pin-object]');
+const facts = (page: Page) => page.locator('[data-pin-object-data]');
+const entry = (page: Page) => page.locator('[data-pin-entry]');
+
+/** 그림 안의 점. 가로와 세로는 0에서 1까지의 비율이다 */
+async function at(picture: Locator, x: number, y: number): Promise<[number, number]> {
+	const box = await picture.boundingBox();
+	if (!box) throw new Error('그림이 없다');
+	return [box.x + box.width * x, box.y + box.height * y];
+}
+
+/** 처음 물을 때는 찾을 채비가 끝나지 않았을 수 있다. 사람이 하듯 마우스를 조금씩 움직이며 둘레를 기다린다 */
+async function hover(page: Page, [x, y]: [number, number], name: string) {
+	await expect(async () => {
+		await page.mouse.move(x - 1, y);
+		await page.mouse.move(x, y);
+		await expect(label(page)).toHaveText(name, { timeout: 1000 });
+	}).toPass(OPEN);
+}
+
+test('편집 화면에서 누른 물체의 이름·번호·자료와 그린 줄이 요청 파일에 남고, 끌어서 고르면 영역만 남는다', async ({ page, pins }) => {
+	await page.goto(pins.url + '/decks/objects/edit?segment=marks');
+	await expect(entry(page)).toBeEnabled(OPEN);
+	await entry(page).click();
+	const [canvas, title] = [shown(page).locator('canvas'), shown(page).locator('h2')];
+	await expect(canvas).toBeVisible();
+
+	// 이름을 붙이지 않은 그림은 그린 줄과 몇 번째인지로 가리킨다
+	await hover(page, await at(canvas, 250 / 600, 0.6), '사각형');
+	await page.mouse.down();
+	await page.mouse.up();
+	await expect(facts(page)).toContainText(`plain-marks/Scene.svelte ${lineOf(MARKS, 'context.fillRect')}번째 줄 (3개 중 2번째)`, OPEN);
+	// 다시 잡다가 그만두면 고른 물체로 돌아가고, 끌어서 잡으면 물체가 아니라 그 영역을 가리킨다
+	await button(page, '영역 조정').click();
+	await expect(facts(page)).toHaveCount(0);
+	await button(page, '선택 취소').click();
+	await expect(facts(page)).toContainText('(3개 중 2번째)');
+	await button(page, '영역 조정').click();
+	const [from, to] = [await at(canvas, 0.1, 0.1), await at(canvas, 0.9, 0.9)];
+	await page.mouse.move(...from);
+	await page.mouse.down();
+	await page.mouse.move(...to, { steps: 4 });
+	await page.mouse.up();
+	await expect(page.getByRole('textbox', { name: '요청 내용' })).toBeFocused();
+	await expect(facts(page)).toHaveCount(0);
+	await expect(label(page)).not.toBeVisible();
+	await button(page, '취소').click();
+
+	await entry(page).click();
+	await hover(page, await at(title, 0.5, 0.5), '글');
+	await page.mouse.down();
+	await page.mouse.up();
+	await expect(facts(page)).toContainText('이름 없는 그림', OPEN);
+	await expect(facts(page)).toContainText(`plain-marks/Scene.svelte ${lineOf(MARKS, '<h2>')}번째 줄`);
+	await expect(facts(page)).not.toContainText('개 중');
+	await button(page, '취소').click();
+
+	await page.goto(pins.url + '/decks/objects/edit?segment=bars');
+	await expect(entry(page)).toBeEnabled(OPEN);
+	await entry(page).click();
+	const bars = shown(page).locator('canvas');
+	await hover(page, await at(bars, 5 / 8, 0.8), 'bar 3');
+	await page.mouse.down();
+	await page.mouse.up();
+	await expect(facts(page)).toContainText('오후', OPEN);
+	const text = '이 막대만 연한 색으로 바꿔 주세요.';
+	await page.keyboard.insertText(text);
+	const posted = page.waitForResponse((res) => res.request().method() === 'POST' && new URL(res.url()).pathname === '/api/requests');
+	await page.keyboard.press('Control+Enter');
+	expect((await posted).status()).toBe(201);
+	await expect(page.locator('[data-pin-request]')).toContainText(text, OPEN);
+	const id = new URL(page.url()).searchParams.get('request');
+	const { target } = JSON.parse(await pins.file(`decks/objects/requests/${id}.json`));
+	const source = await readFile(join(NAMED, 'Scene.svelte'), 'utf8');
+	expect(target).toEqual({
+		segment: 'bars', region: { x: expect.any(Number), y: expect.any(Number), w: expect.any(Number), h: expect.any(Number) },
+		object: {
+			name: 'bar', id: '3', data: { label: '오후', value: '8' }, from: '/values/2',
+			code: { file: 'scenes/named-bars/Scene.svelte', line: lineOf(source, 'drawObject(context'), nth: 3, of: 4 }
+		}
+	});
+	// 둘레는 그 막대의 자리다
+	const [frame, box, picture] = [await shown(page).boundingBox(), target.region, await bars.boundingBox()];
+	if (!frame || !picture) throw new Error('그림이 없다');
+	const scale = frame.width / 1280;
+	expect(box.x * scale + frame.x).toBeCloseTo(picture.x + picture.width * (2.2 / 4), -1);
+	expect(box.w * scale).toBeCloseTo(picture.width * (0.6 / 4), -1);
+	expect(box.h * scale).toBeCloseTo(picture.height, -1);
+
+	// 새 탭에서 열어도 같은 물체를 두르고 자료를 보인다
+	const second = await page.context().newPage();
+	await second.goto(pins.url + '/decks/objects/edit?request=' + id);
+	await expect(label(second)).toHaveText('bar 3', OPEN);
+	await expect(facts(second)).toContainText('오후');
+});
+
+test('발표 화면은 주석 도구가 켜져 있는 동안에만 물체의 자리에 요소를 세우고, 끄면 남기지 않는다', async ({ page, pins }) => {
+	await page.goto(pins.url + '/decks/objects/present');
+	await page.evaluate(() => window.__deck.ready());
+	const canvas = page.locator('.ph-stage:not([inert]) canvas');
+	const spot = await at(canvas, 5 / 8, 0.8);
+	const under = () => page.evaluate(([x, y]) => {
+		const element = document.elementFromPoint(x, y);
+		return { tag: element?.localName, id: element?.id, note: element?.getAttribute('data-testid') };
+	}, spot);
+	const tool = (value: string | null) => page.evaluate((name) => {
+		if (name === null) document.documentElement.removeAttribute('data-t3code-annotation-tool');
+		else document.documentElement.setAttribute('data-t3code-annotation-tool', name);
+	}, value);
+	const size = () => page.evaluate(() => document.querySelectorAll('*').length);
+
+	const before = await size();
+	await page.mouse.move(...spot);
+	expect((await under()).tag).toBe('canvas');
+	await tool('select');
+	await expect(async () => {
+		await page.mouse.move(spot[0] - 1, spot[1]);
+		await page.mouse.move(...spot);
+		expect(await under()).toMatchObject({ tag: 'bar', id: '3' });
+	}).toPass(OPEN);
+	expect(JSON.parse((await under()).note ?? '')).toMatchObject({
+		name: 'bar', id: '3', data: { label: '오후', value: '8' }, from: '/values/2', segment: 'bars', scene: 'named-bars',
+		code: { file: 'scenes/named-bars/Scene.svelte' }
+	});
+	await tool(null);
+	await expect.poll(async () => (await under()).tag).toBe('canvas');
+	await expect.poll(size).toBe(before);
+});
