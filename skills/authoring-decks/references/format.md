@@ -112,7 +112,7 @@ A successful continuation fades away the intervening slide to reveal the earlier
 
 ## Override type and layout
 
-These keys change how one deck or one segment looks while the scene and the theme stay as they are. Presentation, presenter view, capture, PDF, offline files and thumbnails all draw them. The editor writes the deck canvas, the segment `canvas` and `type`. See [Change the deck shape and type](editor.md#change-the-deck-shape-and-type). No editor screen writes `adjust` yet, so edit the file for that. The editor keeps them when you change something else. Older hubs reject a deck that contains them. Leave a key out when it changes nothing.
+These keys change how one deck or one segment looks while the scene and the theme stay as they are. Presentation, presenter view, capture, PDF, offline files and thumbnails all draw them. The editor writes all of them. See [Change the deck shape and type](editor.md#change-the-deck-shape-and-type) and [Adjust one element](editor.md#adjust-one-element). The editor keeps them when you change something else. Older hubs reject a deck that contains them. Leave a key out when it changes nothing.
 
 ```jsonc
 {
@@ -131,7 +131,7 @@ These keys change how one deck or one segment looks while the scene and the them
 - **Deck type.** Write `scale` (0.5 to 2), `title` and `body` in this order, each with `font` then `weight`. `scale` multiplies the theme's `--font-size-*` steps. Sizes and weights that a scene writes as numbers do not follow.
 - **Fonts.** Use a role (`heading`, `sans` or `mono`) or a family the deck's theme ships, without the theme ID, such as `pretendard`. A family the theme lacks is not applied.
 - **Segment canvas.** When it differs from the deck canvas, the hub draws the segment in its own shape, scales it down and centers it. Page number and citation stay at deck size. Add `"fit": "redraw"` to draw the scene at the deck canvas instead.
-- **Element values.** Write each item as `at`, `text`, `tag`, `of`, `font`, `size`, `weight`, `align`, `move`, `width`, `cols`, `swap`, with at least one value from `font` on. `size` is 4 to 400, `weight` 100 to 900, `move` is `[x, y]` within 2560 either way and `width` is 1 to 2560, all in pixels of the segment's canvas. `align` is `left`, `center` or `right`. A segment takes up to 100 items, and `at` with `text` must be unique.
+- **Element values.** Write each item as `at`, `text`, `tag`, `of`, `font`, `size`, `weight`, `align`, `move`, `width`, `cols`, `swap`, with at least one value from `font` on. `size` is 4 to 400, `weight` 100 to 900, `move` is `[x, y]` within 2560 either way and `width` is 1 to 2560, all in pixels of the segment's canvas. `align` is `left`, `center` or `right`. It also moves a box that is only as wide as its text inside a grid or a vertical flex. A segment takes up to 100 items, and `at` with `text` must be unique.
 - **Columns.** `cols` sets the width ratio of two columns, 1 to 99 each, and works only on a CSS grid. `swap` accepts only `true` and puts the first column last. It does not swap the widths, so reverse `cols` as well.
 
 Point at an element in one of two ways.
