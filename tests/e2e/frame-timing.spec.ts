@@ -77,8 +77,24 @@ async function play(page: Page, url: string) {
 	return result;
 }
 
-for (const height of [720, 800]) {
-	test('demo 9자리 왕복과 장면별 시간 1280×' + height, async ({ page, browser }, info) => {
+/** 원본에 글자·요소의 값과 만든 비율을 덧씌운다. 이어지는 두 구간은 같은 값을 갖는다 */
+function dress(deck: { type?: object; segments: { canvas?: object; adjust?: object[]; scene: string }[] }) {
+	deck.type = { scale: 1.05, body: { weight: 500 } };
+	for (const segment of deck.segments) {
+		segment.canvas = { w: 1280, h: 720 };
+		segment.adjust = [{ at: '/title', size: 44, weight: 700, move: [4, 0] }];
+		if (segment.scene === 'pan-board') segment.adjust.push({ at: '/steps', weight: 600 }, { at: '/clip', move: [12, 0] });
+	}
+}
+
+const runs = [
+	{ height: 720, dressed: false },
+	{ height: 800, dressed: false },
+	{ height: 800, dressed: true }
+];
+for (const { height, dressed } of runs) {
+	const name = `1280x${height}${dressed ? '-adjust' : ''}`;
+	test(`demo 9자리 왕복과 장면별 시간 ${name}`, async ({ page, browser }, info) => {
 		test.setTimeout(90_000);
 		const canvas = { width: 1280, height };
 		await page.setViewportSize(canvas);
@@ -91,15 +107,20 @@ for (const height of [720, 800]) {
 				const file = join(content.root, 'decks/demo/deck.json');
 				const deck = JSON.parse(await readFile(file, 'utf8'));
 				deck.canvas.h = height;
+				if (dressed) dress(deck);
 				await writeFile(file, JSON.stringify(deck));
 			}
 			const hub = content && await startHub({ content: content.root });
 			try {
 				const result = await play(page, (hub?.url ?? '') + '/decks/demo/present');
 				await expect(page.locator('.ph-stage:not([inert]) .ph-theme')).toHaveCSS('height', height + 'px');
+				if (dressed) {
+					await expect(page.locator('.ph-stage:not([inert]) .ph-fit h2')).toHaveCSS('font-size', '44px');
+					expect(await page.evaluate(() => window.__deck.missing())).toEqual([]);
+				}
 				expect(errors).toEqual([]);
 				const engine = info.project.name;
-				const file = info.outputPath('frame-timing-' + engine + '-1280x' + height + '.json');
+				const file = info.outputPath(`frame-timing-${engine}-${name}.json`);
 				await writeFile(file, JSON.stringify({ engine, version: browser.version(), canvas, ...result }, null, 2) + '\n');
 				await info.attach('frame-timing', { path: file, contentType: 'application/json' });
 			} finally {

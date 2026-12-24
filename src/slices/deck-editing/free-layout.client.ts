@@ -27,6 +27,16 @@ export function shownBoxes(segment: Pick<SegmentJson, 'props' | 'beats'>, progre
 	});
 }
 
+/**
+ * 구간의 장면이 받는 크기와, 그 장면이 무대에 놓인 배율과 자리. 만든 모양을 그대로 두는 구간이면 줄여서 가운데에 놓인다.
+ * stage 의 fitScene 과 같은 식이다(tests/contract/free-layout-tools.test.ts 가 대조한다)
+ */
+export function sceneSpace(deck: { w: number; h: number }, { canvas }: Pick<SegmentJson, 'canvas'>) {
+	const { w, h } = canvas && canvas.fit === undefined ? canvas : deck;
+	const s = Math.min(deck.w / w, deck.h / h);
+	return { w, h, s, ox: (deck.w - w * s) / 2, oy: (deck.h - h * s) / 2 };
+}
+
 function rotate({ x, y }: Point, degrees: number): Point {
 	const angle = (degrees % 360) * Math.PI / 180;
 	return { x: x * Math.cos(angle) - y * Math.sin(angle), y: x * Math.sin(angle) + y * Math.cos(angle) };

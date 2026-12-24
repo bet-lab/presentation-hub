@@ -29,8 +29,7 @@ type Screen = {
 
 /** 한 장면의 원점과 배율, 실제로 달린 이름을 한 번만 읽는다. 이름에는 CSS 선택자에 쓸 수 없는 글자도 들어간다. */
 export function readScreen({ frame }: Placed): Screen | null {
-	const stage = frame.target.parentElement;
-	if (!stage) return null;
+	const { stage } = frame;
 	const bounds = stage.getBoundingClientRect();
 	const width = stage.clientWidth || Number.parseFloat(stage.style.width);
 	const height = stage.clientHeight || Number.parseFloat(stage.style.height);
@@ -46,7 +45,8 @@ export function readScreen({ frame }: Placed): Screen | null {
 	return { stage, width, height, bounds, scaleX: bounds.width / width, scaleY: bounds.height / height, nodes };
 }
 
-function captureCanvas(screen: Screen, anchor: SceneAnchor, rect: MorphRect, target: HTMLElement): Picture | string {
+/** rect 는 무대 좌표의 자리이고, 장면은 제 좌표로 잰 size 만큼을 그린다 */
+function captureCanvas(screen: Screen, anchor: SceneAnchor, rect: MorphRect, size: { width: number; height: number }, target: HTMLElement): Picture | string {
 	const css = getComputedStyle(target);
 	if (css.display === 'none' || css.visibility !== 'visible' || css.opacity === '0' || css.contentVisibility === 'hidden') {
 		return '장면 자체가 보이지 않는다';
@@ -62,7 +62,7 @@ function captureCanvas(screen: Screen, anchor: SceneAnchor, rect: MorphRect, tar
 	if (canvas.width !== width || canvas.height !== height) return '그림이 버퍼 크기를 벗어났다';
 	const context = canvas.getContext('2d');
 	if (!context) return '그림을 담을 버퍼가 없다';
-	context.scale(width / rect.width, height / rect.height);
+	context.scale(width / size.width, height / size.height);
 	try {
 		const result: unknown = anchor.draw(context);
 		if (result !== undefined) {
@@ -99,8 +99,10 @@ export function capture(placed: Placed, screen: Screen, name: string): Picture |
 		if (elements.length + (anchor ? 1 : 0) > 1) return '같은 이름의 앵커가 여럿이다';
 		if (anchor) {
 			const { x, y, width, height } = anchor.rect;
-			const rect = visibleRect(screen, MorphRect.parse(x, y, width, height));
-			return typeof rect === 'string' ? rect : captureCanvas(screen, anchor, rect, placed.frame.target);
+			// 장면은 제 좌표로 답한다. 무대에 줄여 놓은 장면이면 무대 좌표로 옮긴다
+			const { scale: { value: s }, offset } = placed.frame.within;
+			const rect = visibleRect(screen, MorphRect.parse(offset.x + x * s, offset.y + y * s, width * s, height * s));
+			return typeof rect === 'string' ? rect : captureCanvas(screen, anchor, rect, { width, height }, placed.frame.target);
 		}
 		const source = elements[0];
 		if (!source) return '앵커가 없다';

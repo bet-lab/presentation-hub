@@ -1,0 +1,137 @@
+{
+  "v": 1,
+  "id": "overlay-values",
+  "title": "덧씌운 값",
+  "canvas": {
+    "w": 1280,
+    "h": 800
+  },
+  "theme": "default",
+  "pageFrame": true,
+  "type": {
+    "scale": 1.1,
+    "title": {
+      "font": "heading",
+      "weight": 700
+    },
+    "body": {
+      "font": "pretendard",
+      "weight": 400
+    }
+  },
+  "segments": [
+    {
+      "id": "kept",
+      "scene": "bar-chart",
+      "sceneVersion": 3,
+      "seed": 3,
+      "props": {
+        "title": "월별 강수량",
+        "values": [
+          12,
+          30,
+          18
+        ],
+        "scale": 1,
+        "backdrop": "media:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      },
+      "beats": [
+        {
+          "at": 0.5
+        },
+        {
+          "at": 1
+        }
+      ],
+      "source": "기상청 기후통계, 2024",
+      "canvas": {
+        "w": 1280,
+        "h": 720
+      },
+      "adjust": [
+        {
+          "at": "/title",
+          "font": "heading",
+          "size": 64,
+          "weight": 700,
+          "align": "center"
+        },
+        {
+          "at": "/values",
+          "size": 20
+        },
+        {
+          "at": "/values/1",
+          "text": "30",
+          "weight": 700,
+          "move": [
+            12,
+            -8.5
+          ]
+        },
+        {
+          "at": "1/2/1",
+          "tag": "img",
+          "of": 3,
+          "move": [
+            12,
+            0
+          ],
+          "width": 480
+        },
+        {
+          "at": "1/2",
+          "tag": "div",
+          "of": 2,
+          "cols": [
+            2,
+            1
+          ],
+          "swap": true
+        },
+        {
+          "at": "2",
+          "text": "강수량(mm)",
+          "tag": "p",
+          "font": "pretendard"
+        }
+      ]
+    },
+    {
+      "id": "redrawn",
+      "scene": "quote-card",
+      "sceneVersion": 1,
+      "seed": 11,
+      "props": {
+        "quote": "물은 낮은 곳으로 흐른다",
+        "accent": "--color-accent",
+        "align": "center"
+      },
+      "beats": [],
+      "pageFrame": false,
+      "canvas": {
+        "w": 1280,
+        "h": 720,
+        "fit": "redraw"
+      },
+      "adjust": [
+        {
+          "at": "/quote",
+          "size": 4
+        }
+      ]
+    },
+    {
+      "id": "plain",
+      "scene": "quote-card",
+      "sceneVersion": 1,
+      "seed": 11,
+      "props": {
+        "quote": "물은 낮은 곳으로 흐른다",
+        "accent": "--color-accent",
+        "align": "center"
+      },
+      "beats": []
+    }
+  ]
+}

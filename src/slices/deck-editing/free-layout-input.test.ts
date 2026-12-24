@@ -82,6 +82,21 @@ describe('자유 배치 입력의 수명', () => {
 		h.reply(good);
 		expect(h.commit).toHaveBeenCalledExactlyOnceWith({ kind: 'setProps', id: 'one', props: { boxes: [{ ...box, x: 80 }] } });
 	});
+	it('만든 모양을 그대로 두는 구간에서는 줄여 놓은 배율과 자리로 좌표를 푼다', () => {
+		const h = start();
+		// 16:9 덱의 16:10 구간은 0.9 배로 줄어 왼쪽에서 64px 떨어진 자리에 놓인다. 누른 자리 (100, 100)은 구간의 (40, 111.1)이다
+		h.sync({ revision: 2, segment: { ...segment, canvas: { w: 1280, h: 800 }, props: { boxes: [{ ...box, x: 20, y: 640 - 80 }, { ...box, x: 20, rotation: 0 }] } } });
+		h.pointer('pointerdown');
+		h.pointer('pointermove', 90);
+		const [moved] = h.commands.slice(-1);
+		expect(moved).toMatchObject({ pick: 1, rect: { y: 60 } });
+		expect(moved?.rect?.x).toBeCloseTo(20 + 90 / 1.25 / 0.9, 6);
+		h.cover.blur();
+		// 상자는 덱의 720 이 아니라 구간의 800 까지 내려간다
+		h.tools.choose(0);
+		for (let i = 0; i < 20; i++) h.cover.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', shiftKey: true }));
+		expect(h.commit).toHaveBeenLastCalledWith(expect.objectContaining({ props: { boxes: [expect.objectContaining({ y: 570 }), expect.anything()] } }));
+	});
 	it('응답이 없어도 원위치로 돌아오고 늦은 응답과 다음 놓기를 구분한다', () => {
 		vi.useFakeTimers();
 		const h = start();

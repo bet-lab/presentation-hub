@@ -1,5 +1,5 @@
-import { Scale } from './canvas.values.ts';
-import { Fraction, SegmentIndex, StackOrder } from './deck.values.ts';
+import { Scale, type LogicalCanvas } from './canvas.values.ts';
+import { Detail, Fraction, SegmentIndex, StackOrder } from './deck.values.ts';
 import type { DeckPlan } from './deck.model.ts';
 import {
 	ContinueEnter,
@@ -27,16 +27,27 @@ declare const __PH_CROSS__: boolean;
 // 않으므로 같은 t 로 다시 가면(되감기, 건너뛰기) 같은 모습이다. 구간의 무대는 불투명한 바탕을 가지므로 위에 쌓인 구간이 다 보이면 아래
 // 구간은 보이지 않는다.
 
+/** 장면이 받는 캔버스. 만든 모양을 그대로 두는 구간이면 만든 비율, 아니면 덱의 비율이다 */
+export const sceneCanvas = (plan: DeckPlan, segment: SegmentPlan): LogicalCanvas => segment.kept ?? plan.canvas;
+
+/** 두 구간을 같은 그림으로 이을 수 없는 까닭. 화면에 맞춘 방식이 같으면 null 이다 */
+export function fitMismatch(plan: DeckPlan, from: SegmentIndex, to: SegmentPlan): Detail | null {
+	const source = plan.segments.find((candidate) => candidate.index.is(from));
+	return source === undefined || sceneCanvas(plan, source).is(sceneCanvas(plan, to))
+		? null
+		: Detail.of('화면 맞춤이 다른 구간이라 교차로 재생합니다');
+}
+
 /**
- * 이어 가기의 원본 구간. 덱을 편 쪽이 짝지은 원본이 있고 그 구간과 씨앗이 같을 때만 원본이다. 씨앗이 다르면 같은 장면이라도 앞부분의
- * 마지막 화면이 그대로 나오지 않으므로 짝이 맞지 않는 것으로 본다
+ * 이어 가기의 원본 구간. 덱을 편 쪽이 짝지은 원본이 있고 그 구간과 씨앗과 화면에 맞춘 방식이 같을 때만 원본이다. 어느 하나라도 다르면
+ * 같은 장면이라도 앞부분의 마지막 화면이 그대로 나오지 않으므로 짝이 맞지 않는 것으로 본다
  */
 export function continueSource(plan: DeckPlan, segment: SegmentPlan): SegmentIndex | NoSource {
 	if (typeof __PH_CONTINUE__ !== 'undefined' && !__PH_CONTINUE__) return new NoSource();
 	const from = segment.entrance.continueFrom;
 	if (from instanceof NoSource) return from;
 	const source = plan.segments.find((candidate) => candidate.index.is(from));
-	return source !== undefined && source.seed.value === segment.seed.value ? from : new NoSource();
+	return source !== undefined && source.seed.value === segment.seed.value && fitMismatch(plan, from, segment) === null ? from : new NoSource();
 }
 
 /**

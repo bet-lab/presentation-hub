@@ -105,9 +105,9 @@
 			{#if src !== ''}
 				<li class="station clip" style:--scene-index={steps.length}>
 					{#if unread === key}
-						<div class="unread" data-media-unread></div>
+						<div class="unread" data-media-unread data-object-from="/clip"></div>
 					{:else}
-						<div class="screen">
+						<div class="screen" data-object-from="/clip">
 							<video bind:this={video} width="640" height="360" muted loop playsinline preload="auto"></video>
 						</div>
 					{/if}
