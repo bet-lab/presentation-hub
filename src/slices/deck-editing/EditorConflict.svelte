@@ -13,14 +13,17 @@
 	type Asked = { number: number; overwrite: ReturnType<typeof differenceLines> | null };
 	let asked = $state.raw<Asked>({ number: 0, overwrite: null });
 	let open = $state(false);
-	let opener: HTMLElement | null = null;
+	// 바깥 판을 다시 읽으면 배너와 단추가 새로 그려진다. 창을 닫을 때는 누른 요소가 아니라 지금 있는 단추로 돌아간다.
+	let reloader = $state<HTMLButtonElement | null>(null);
+	let overwriter = $state<HTMLButtonElement | null>(null);
 	const moved = $derived(open && asked.number !== save.conflict);
 	const lost = $derived(asked.overwrite && (asked.overwrite.lines.length > 0 || !!asked.overwrite.settings));
 
 	function restore(event: Event) {
 		event.preventDefault();
 		void tick().then(() => {
-			const element = opener?.isConnected ? opener : document.getElementById('editor-save-status');
+			const opener = asked.overwrite ? overwriter : reloader;
+			const element = opener && !opener.disabled ? opener : document.getElementById('editor-save-status');
 			element?.focus({ preventScroll: true });
 		});
 	}
@@ -37,8 +40,7 @@
 		});
 	}
 
-	function ask(number: number, overwrite: Asked['overwrite'], event: Event) {
-		opener = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
+	function ask(number: number, overwrite: Asked['overwrite']) {
 		asked = { number, overwrite };
 		open = true;
 	}
@@ -67,11 +69,11 @@
 		{#if save.conflict !== null}
 			{@const number = save.conflict}
 			<div class="flex flex-wrap gap-1">
-				<Button variant="outline" size="sm" disabled={offline} onclick={(event) => ask(number, null, event)}>
+				<Button bind:ref={reloader} variant="outline" size="sm" disabled={offline} onclick={() => ask(number, null)}>
 					다시 읽기
 				</Button>
-				<Button variant="outline" size="sm" disabled={offline || !save.writable}
-					onclick={(event) => { const found = overwritten(number); if (found) ask(number, found, event); }}>
+				<Button bind:ref={overwriter} variant="outline" size="sm" disabled={offline || !save.writable}
+					onclick={() => { const found = overwritten(number); if (found) ask(number, found); }}>
 					덮어쓰기
 				</Button>
 			</div>
