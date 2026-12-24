@@ -304,6 +304,22 @@ test('편집기와 애셋의 두 밝기에서 키보드로 연 대화창·메뉴
 				await expectNoSeriousViolations(page, 'editor-palette-' + scheme);
 				await page.keyboard.press('Escape');
 				await expect(first).toBeFocused();
+
+				await page.keyboard.press('Shift+ArrowDown');
+				await expect(page.locator('[data-segment-id][aria-pressed="true"]')).toHaveCount(2);
+				await expect(page.locator('[data-list-count]')).toContainText('2개 고름');
+				await expectNoSeriousViolations(page, 'editor-chosen-' + scheme);
+				const now = page.locator('[data-segment-id][aria-current="true"]');
+				await tabTo(page, page.locator('[data-group]').filter({ has: now }).getByRole('button', { name: / 메뉴$/ }));
+				await page.keyboard.press('Enter');
+				await expect(page.getByRole('menu', { name: '구간 메뉴' })).toContainText('구간 2개');
+				await expectNoSeriousViolations(page, 'editor-segment-menu-' + scheme);
+				await page.keyboard.press('Escape');
+				await expect(page.getByRole('menu')).toHaveCount(0);
+				await expect(now).toBeFocused();
+				await page.keyboard.press('Escape');
+				await page.keyboard.press('ArrowUp');
+				await expect(first).toBeFocused();
 			});
 
 			await test.step(`구간 설정과 애셋 선택 · ${label}`, async () => {

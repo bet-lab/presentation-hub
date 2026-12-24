@@ -2,9 +2,9 @@
 import type { PartName, SegmentId } from './deck-id.values.ts';
 import { PartSegment, Unset, type Segment } from './deck.model.ts';
 import {
-	CannotSplit, Changed, Duplicate, Insert, InvalidCopies, InvalidParts, MixedFit, MoveSegment, NoCanvas, NoPart, NotABeat,
-	OtherScene, OutsideDeck, Remove, RepeatedSegment, Restore, SegmentGone, SetAdjust, SetBeats, SetCanvas, SetDeck, SetEnter, SetFit, SetFrame, SetNotes,
-	SetProps, SetRange, Split, SpreadAdjust, SwapScene, UnlinkPart, WrongShift, type Edit, type Entry, type Refusal, type Revision
+	CannotSplit, Changed, Duplicate, Insert, InvalidCopies, InvalidParts, MixedFit, MoveSegments, NoCanvas, NoPart, NotABeat,
+	OtherScene, OutsideDeck, Remove, RepeatedSegment, Restore, SegmentGone, SegmentsGone, SetAdjust, SetBeats, SetCanvas, SetDeck, SetEnter, SetFit,
+	SetFrame, SetNotes, SetProps, SetRange, Split, SpreadAdjust, SwapScene, UnlinkPart, WrongShift, type Edit, type Entry, type Refusal, type Revision
 } from './edit.model.ts';
 import { Fields } from './edit.values.ts';
 import { Position } from './progress.values.ts';
@@ -127,6 +127,20 @@ export function decideEdit(deck: Revision, op: Edit | Restore, scenes: SceneMeta
 		return changed(rows.slice(0, op.at.index).concat(added, rows.slice(op.at.index)));
 	}
 
+	if (op instanceof MoveSegments || op instanceof Remove) {
+		const picked: Fields[] = [];
+		const rest: Fields[] = [];
+		for (const { segment, original } of deck.entries) {
+			(op.ids.some((id) => id.equals(segment.body.id)) ? picked : rest).push(original);
+		}
+		if (picked.length !== op.ids.length) {
+			return new SegmentsGone(op.ids.filter((id) => !deck.entries.some(({ segment }) => id.equals(segment.body.id))));
+		}
+		if (op instanceof Remove) return changed(rest);
+		if (op.at.index > rest.length) return new OutsideDeck();
+		return changed(rest.toSpliced(op.at.index, 0, ...picked));
+	}
+
 	const target = Position.each(deck.entries).find(([entry]) => entry.segment.body.id.equals(op.id));
 	if (!target) return new SegmentGone(op.id);
 	const [{ segment, original }, at] = target;
@@ -136,13 +150,7 @@ export function decideEdit(deck: Revision, op: Edit | Restore, scenes: SceneMeta
 		return Array.isArray(next) ? changed(next) : next;
 	}
 	if (op instanceof SetProps && op.list && !op.list.fits(segment.body.props, op.props)) return new WrongShift();
-	if (op instanceof MoveSegment) {
-		if (op.at.index >= rows.length) return new OutsideDeck();
-		rows.splice(at.index, 1);
-		rows.splice(op.at.index, 0, original);
-	} else if (op instanceof Remove) {
-		rows.splice(at.index, 1);
-	} else if (op instanceof UnlinkPart) {
+	if (op instanceof UnlinkPart) {
 		if (!part) return new NoPart(at);
 		rows[at.index] = original.unlinked();
 	} else if (op instanceof Split) {

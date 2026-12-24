@@ -1,7 +1,7 @@
 // 한 덱을 연 한 탭. 저장과 그리기는 같은 확정 이력을 읽지만 임시 그림은 저장 쪽에 보내지 않는다.
 import { openDeckText, validateDeck, type DeckIssueJson } from './deck.wire.ts';
 import { applyEdit, edit, redo, startHistory, undo, type EditHistory } from './edit.client.ts';
-import { formatDeck } from './format.wire.ts';
+import { formatDeck, type DeckJson } from './format.wire.ts';
 import type { EditorActions, EditorPosition, EditorProps, EditorView } from './editor.client.ts';
 import { positionOf, samePosition, sameTarget, targetIn } from './editor-position.client.ts';
 import { mediaProblem } from './editor-clipboard.client.ts';
@@ -38,6 +38,7 @@ export function createEditorSession(options: Options) {
 	let history: EditHistory | null = null;
 	let warnings: DeckIssueJson[] = [];
 	let target: PreviewTargetJson | null = null;
+	let chosen: string[] = [];
 	let preview: PreviewState | null = null;
 	let bridge: ReturnType<typeof createDeckPreview> | null = null;
 	let save: DeckSaveState = { label: '저장 중', pending: 0, writable: false, conflict: null, hold: null, error: null };
@@ -64,7 +65,7 @@ export function createEditorSession(options: Options) {
 			history = startHistory(deck);
 			past.length = future.length = 0;
 			warnings = checked.ok ? checked.warnings : checked.errors;
-			show(targetIn(deck, selected, index));
+			show(landing(deck, selected, index));
 		},
 		publish(next) {
 			if (save.writable && !next.writable) {
@@ -87,7 +88,7 @@ export function createEditorSession(options: Options) {
 		const { deck } = history;
 		const segment = deck.segments.find((row) => row.id === target?.segment) ?? null;
 		return {
-			deck, segment, target, generation, previews, workspace, asset, writable: !closed && save.writable,
+			deck, segment, chosen, target, generation, previews, workspace, asset, writable: !closed && save.writable,
 			warnings, preview, revision, library, savedTag: saving.savedTag
 		};
 	}
@@ -101,11 +102,27 @@ export function createEditorSession(options: Options) {
 		});
 	}
 
+	/** 지금 구간이 없어졌는데 함께 고른 것이 남았으면 그 안에 머문다. 고르지 않은 이웃을 대신 고르면 다음 지우기가 그 이웃을 지운다. */
+	function landing(deck: DeckJson, wanted: PreviewTargetJson | null, index?: number) {
+		const ids = deck.segments.map((row) => row.id);
+		const left = ids.filter((row) => chosen.includes(row));
+		const near = left.find((row) => ids.indexOf(row) >= (index ?? 0)) ?? left.at(-1);
+		return targetIn(deck, near && !(wanted && ids.includes(wanted.segment)) ? { segment: near, beat: 0 } : wanted, index);
+	}
+
+	/** 덱에 있는 것만 덱 차례로 적는다. 지금 구간이 그 밖이면 지금 구간 하나다. */
+	function keep(deck: DeckJson, ids: readonly string[]) {
+		const now = target?.segment;
+		const rows = deck.segments.map((row) => row.id).filter((row) => ids.includes(row));
+		chosen = now === undefined || rows.includes(now) ? rows : [now];
+	}
+
 	function show(next: PreviewTargetJson | null, focus = false, kept = false) {
 		if (closed || !history) return;
 		temporary = false;
 		if (!kept) revision++;
 		target = next;
+		keep(history.deck, chosen);
 		const requested = positionOf(history.deck, next);
 		if (!samePosition(requested, position)) {
 			position = requested;
@@ -163,7 +180,7 @@ export function createEditorSession(options: Options) {
 		}
 		history = result.history;
 		warnings = result.warnings;
-		const landed = targetIn(deck, next, index);
+		const landed = landing(deck, next, index);
 		// 새 구간만 넣었거나 비율과 맞춤만 바꿨고 고른 자리가 같으면 편집하던 것은 그대로다. 열어 둔 설정 창과 확인 중인 파일이 이어진다.
 		const beside = kind === 'duplicate' || kind === 'setCanvas' || kind === 'setFit';
 		show(landed, focus, beside && sameTarget(landed, target));
@@ -212,6 +229,20 @@ export function createEditorSession(options: Options) {
 				cancel();
 				if (focus) options.focus(wanted.segment);
 			}
+		},
+		choose(ids, wanted, focus) {
+			if (!history || closed) return;
+			const { deck } = history;
+			const next = wanted && deck.segments.some((row) => row.id === wanted.segment) ? targetIn(deck, wanted) : target;
+			chosen = next ? [...ids, next.segment] : [];
+			if (!sameTarget(next, target)) {
+				show(next, focus);
+				return;
+			}
+			cancel();
+			keep(deck, chosen);
+			publish();
+			if (focus) options.focus(next?.segment ?? null);
 		},
 		commit(op, wanted, focus) {
 			if (closed || !history || !save.writable) return false;

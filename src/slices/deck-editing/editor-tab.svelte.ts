@@ -1,10 +1,12 @@
 import { onMount, untrack } from 'svelte';
 import { toast } from 'svelte-sonner';
 import { clearFailure, showFailure } from '$hub-ui/parts/failure-toast.ts';
-import { hideResult, showWorking } from '$hub-ui/parts/result-toast.ts';
-import type { EditorCommand, EditorProps } from './editor.client.ts';
+import { hideResult, showResult, showWorking } from '$hub-ui/parts/result-toast.ts';
+import type { Clipped } from './editor-clipboard.client.ts';
+import type { EditorActions, EditorCommand, EditorProps } from './editor.client.ts';
 import { bindEditorKeys } from './editor-keys.client.ts';
 import { createEditorSession, type EditorSnapshot } from './editor-session.client.ts';
+import { chooseAll } from './segment-list.client.ts';
 
 type Controls = {
 	root(): HTMLElement | undefined;
@@ -21,6 +23,11 @@ function checking() {
 		clearTimeout(timer);
 		hideResult('deck-paste');
 	};
+}
+
+/** 클립보드에 담은 것을 알린다. 이어진 구간을 일부만 담았으면 모두 고를 수 있게 한다. */
+export function showClipped(actions: EditorActions, { message, all }: Clipped) {
+	showResult(message, { id: 'deck-clip', ...(all && { action: { label: '모두 고르기', run: () => chooseAll(actions, all) } }) });
 }
 
 /** 사본과 덱 id에 묶여 있다. 조회·저장 중에도 컴포넌트와 편집 중인 칸은 유지한다. */
@@ -103,6 +110,7 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 			clearInterval(timer);
 			events.abort();
 			session.dispose();
+			hideResult('deck-clip');
 			if (failure) clearFailure(failure);
 			if (dirty) read().ondirty?.(false);
 		};
@@ -110,7 +118,7 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 
 	$effect(() => {
 		const root = controls.root();
-		if (root) return bindEditorKeys(root, session, run, controls.locked, checking);
+		if (root) return bindEditorKeys(root, session, run, controls.locked, checking, (result) => showClipped(session.actions, result));
 	});
 
 	$effect(() => {
