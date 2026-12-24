@@ -2,6 +2,7 @@ import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startCaptureServer } from '../../platform/capture-server.server.ts';
+import { runSeveral } from '../../platform/run-several.server.ts';
 import { hubRootFrom } from '../../platform/settings.server.ts';
 import {
 	CanvasOverflow,
@@ -67,20 +68,6 @@ async function mediaFindings(drawable: Drawable, hasMedia: HasMedia): Promise<Fi
 		}
 	}
 	return found;
-}
-
-/** 일을 차례대로 꺼내 CONCURRENCY 개씩 함께 돌린다. 결과는 받은 차례다 */
-async function pooled<T>(jobs: readonly (() => Promise<T>)[]): Promise<T[]> {
-	const results: T[] = [];
-	let next = 0;
-	const worker = async (): Promise<void> => {
-		for (let at = next++; at < jobs.length; at = next++) {
-			const job = jobs[at];
-			if (job !== undefined) results[at] = await job();
-		}
-	};
-	await Promise.all(Array.from({ length: Math.min(CONCURRENCY, jobs.length) }, worker));
-	return results;
 }
 
 type Drawing = { drawable: Drawable; canvas: Canvas; theme: ThemeName; deck: DeckJson };
@@ -220,16 +207,14 @@ export async function checkScenes(
 			serveMedia: ports.serveMedia
 		});
 		try {
-			const drawn = await pooled(
-				toDraw.map(({ drawable, canvas, deck }) => async (): Promise<Finding[]> => {
-					try {
-						const url = server.add(await ports.captureDocument(deck));
-						return findingsOf(await render(url, canvas, png, ports.captureScreens, drawable.progress));
-					} catch (error) {
-						return [new RenderFailed(canvas, Detail.of(`캡처 문서를 만들지 못했다: ${reasonOf(error)}`))];
-					}
-				})
-			);
+			const drawn = await runSeveral(toDraw, CONCURRENCY, async ({ drawable, canvas, deck }): Promise<Finding[]> => {
+				try {
+					const url = server.add(await ports.captureDocument(deck));
+					return findingsOf(await render(url, canvas, png, ports.captureScreens, drawable.progress));
+				} catch (error) {
+					return [new RenderFailed(canvas, Detail.of(`캡처 문서를 만들지 못했다: ${reasonOf(error)}`))];
+				}
+			});
 			toDraw.forEach(({ drawable, theme }, at) => {
 				byScene.get(drawable.scene.text)?.push(new Checked(drawable.scene, drawn[at] ?? [], theme));
 			});
