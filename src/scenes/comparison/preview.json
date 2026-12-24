@@ -1,0 +1,21 @@
+{
+	"title": "한 칸 더 보면 무늬가 달라진다",
+	"leftName": "규칙 90",
+	"leftText": "왼쪽과 오른쪽 칸만 본다. 둘의 상태가 다르면 켜진다.",
+	"leftPicture": {
+		"kind": "image",
+		"src": "media:fffa7f97b54be645c45ec17f6dc9815413e777d6950e68372ca0dfcf6de50946",
+		"alt": "큰 삼각형 안에 작은 삼각형이 되풀이되는 좌우 대칭 무늬"
+	},
+	"leftConclusion": "끝까지 예측할 수 있다",
+	"leftColor": "--color-text-secondary",
+	"rightName": "규칙 30",
+	"rightText": "가운데 칸까지 본다. 여덟 가지 경우 중 넷에서 켜지는 것은 같다.",
+	"rightPicture": {
+		"kind": "image",
+		"src": "media:9a04f0d0027a98b9717c5a27a61fdf16320f3ee550c3dbeb093bc268de8a73dc",
+		"alt": "왼쪽에는 비스듬한 줄이 나란하고 오른쪽에는 크고 작은 삼각형이 뒤섞인 무늬"
+	},
+	"rightConclusion": "직접 돌려 봐야 알 수 있다",
+	"rightColor": "--color-accent"
+}
