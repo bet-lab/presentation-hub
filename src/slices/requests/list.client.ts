@@ -1,5 +1,6 @@
 /** 목록은 서버가 판독한 행만 사용한다. 주소는 다른 작업 공간의 파일을 읽는 데 쓰지 않는다. */
 import type { RequestRow } from './request.client.ts';
+import { objectName } from './object.values.ts';
 import { formatReference, type RequestJson, type RequestTargetJson } from './request.wire.ts';
 
 export const statusNames = { open: '열림', doing: '진행 중', done: '완료' };
@@ -19,9 +20,10 @@ export function replyChanged({ row, status, reply, saving }: ReplyDraft) {
 export function targetName(target: RequestTargetJson) {
 	if ('scene' in target) return '장면 ' + target.scene;
 	if (!('segment' in target)) return formatReference(target);
-	const { segment, beat, region } = target;
+	const { segment, beat, region, object } = target;
 	const parts = ['구간 ' + segment];
 	if (beat !== undefined) parts.push(`멈춤점 ${beat}`);
+	if (object) parts.push(objectName(object));
 	if (region) parts.push(`영역 ${region.x}, ${region.y} · ${region.w} × ${region.h}`);
 	return parts.join(' · ');
 }
