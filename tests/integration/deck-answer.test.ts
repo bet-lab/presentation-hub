@@ -114,7 +114,10 @@ it.each<[Kind, object, object]>([
 
 	// 옮긴 직후 다른 프로세스가 그 위에 커밋했다.
 	checks.run = async () => true;
-	const git = (...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
+	const git = (...args: string[]) => execFileSync('git', [
+		// CI 기기에는 커밋 작성자 설정이 없다.
+		'-c', 'user.name=hub-test', '-c', 'user.email=hub-test@example.invalid', ...args
+	], { cwd: root, encoding: 'utf8' }).trim();
 	let next = '';
 	expect(await afterMove(send, () => {
 		next = git('commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', '다른 커밋');
