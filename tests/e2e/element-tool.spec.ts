@@ -18,16 +18,19 @@ declare global {
 	}
 }
 
-/** 모든 요소에 1초 전환을 건 장면. 도형 안의 글은 두 배로, 카드는 절반으로 그린다 */
+/** 모든 요소에 1초 전환을 건 장면. 도형 안의 글은 두 배로, 카드는 절반으로 그리고, 바닥의 글은 비스듬히 눕힌다 */
 const SCENE = {
 	'scene.ts': `import { defineScene, list, text } from '@presentation-hub/scene-kit';
 
 export default defineScene({
 	id: 'element-lab', version: 1, name: '요소 시험', kind: 'slide',
-	props: { title: text({ label: '제목' }), points: list(text({ label: '목록' })), axis: text({ label: '축' }), card: text({ label: '카드' }) }
+	props: {
+		title: text({ label: '제목' }), points: list(text({ label: '목록' })), axis: text({ label: '축' }), card: text({ label: '카드' }),
+		floor: text({ label: '바닥' })
+	}
 });
 `,
-	'preview.json': '{ "title": "제목", "points": ["하나", "둘"], "axis": "축", "card": "카드" }\n',
+	'preview.json': '{ "title": "제목", "points": ["하나", "둘"], "axis": "축", "card": "카드", "floor": "바닥" }\n',
 	'Scene.svelte': `<script lang="ts">
 	import type { SceneInput } from '@presentation-hub/scene-kit';
 
@@ -42,10 +45,16 @@ export default defineScene({
 			{#each points as point, i (i)}<li id="point-{i}">{point}</li>{/each}
 		</ul>
 		<div class="side">
-			<svg viewBox="0 0 200 100" width="400" height="200" id="chart"><rect width="200" height="100" fill="none" stroke="currentColor" /><text id="axis" x="60.3" y="50" font-size="12">{props.axis}</text></svg>
+			<svg viewBox="0 0 200 100" width="400" height="200" id="chart">
+				<rect width="200" height="100" fill="none" stroke="currentColor" /><text id="axis" x="60.3" y="50" font-size="12">{props.axis}</text>
+				<g transform="rotate(-90 20 90)"><text id="rise" x="20" y="90" font-size="10">세로축</text></g>
+				<text id="parts" x="120" y="80" font-size="10"><tspan>120%</tspan><tspan dx="4">등급</tspan></text>
+				<foreignObject x="120" y="8" width="70" height="20"><p id="inside">도형 속의 글</p></foreignObject>
+			</svg>
 			<div class="half"><p id="card">{props.card} <b>강조</b></p></div>
 		</div>
 	</div>
+	<div class="floor"><p id="floor">{props.floor}</p></div>
 </section>
 
 <style>
@@ -57,11 +66,13 @@ export default defineScene({
 	ul { margin: 0; padding: 0; list-style: none; }
 	li { width: 500.5px; font-size: 20px; line-height: 1.4; }
 	.half { width: 800px; transform: scale(0.5); transform-origin: 0 0; }
+	.floor { width: 400px; margin: 40px 0 0 500px; transform: matrix(0.7, 0.35, -0.7, 0.35, 0, 0); transform-origin: 0 0; }
 	p { margin: 0; font-size: 40px; }
+	#inside { font-size: 10px; }
 </style>
 `
 };
-const PROPS = { title: '덧씌운 값을 재는 장', points: ['칸 전체와 항목의 값을 함께 가진 글', '칸 전체의 값만 가진 글'], axis: '가로축', card: '절반으로 줄인 글' };
+const PROPS = { title: '덧씌운 값을 재는 장', points: ['칸 전체와 항목의 값을 함께 가진 글', '칸 전체의 값만 가진 글'], axis: '가로축', card: '절반으로 줄인 글', floor: '바닥에 눕힌 글' };
 
 let content: Awaited<ReturnType<typeof copyExampleContent>>;
 let hub: Hub;
@@ -166,12 +177,17 @@ const near = (box: PickedJson['box'], expected: PickedJson['box']): void => {
 	for (const key of ['x', 'y', 'w', 'h'] as const) expect(Math.abs(box[key] - expected[key]), `${key} ${JSON.stringify([box, expected])}`).toBeLessThanOrEqual(0.5);
 };
 
-for (const [segment, fit] of [['kept', { s: 0.9, ox: 64, oy: 0 }], ['redrawn', { s: 1, ox: 0, oy: 0 }]] as const) {
+const FITS = [['kept', { s: 0.9, ox: 64, oy: 0 }], ['redrawn', { s: 1, ox: 0, oy: 0 }]] as const;
+
+for (const [segment, fit] of FITS) {
 	test(`${segment}: 누른 요소의 상자가 실제로 놓인 자리와 같다`, async ({ page }) => {
 		await connect(page);
 		const drawn = await draw(page, { segment, beat: 0 });
 		expect(drawn.layout.s).toBeCloseTo(1000 / 1280);
-		for (const [id, name, unit] of [['title', '제목', 1], ['point-1', '목록 항목', 1], ['axis', '도형 안의 글', 2], ['card', '글', 0.5]] as const) {
+		for (const [id, name, unit] of [
+			['title', '제목', 1], ['point-1', '목록 항목', 1], ['axis', '도형 안의 글', 2], ['rise', '도형 안의 글', 2], ['parts', '도형 안의 글', 2],
+			['inside', '글', 2], ['card', '글', 0.5], ['floor', '글', 0.783]
+		] as const) {
 			const expected = await boxOf(page, id, drawn, fit);
 			const picked = await pickAt(page, expected.x + 3, expected.y + expected.h / 2);
 			expect(picked).toMatchObject({ name, unit });
@@ -189,6 +205,31 @@ for (const [segment, fit] of [['kept', { s: 0.9, ox: 64, oy: 0 }], ['redrawn', {
 		expect(Math.abs((result?.split ?? 0) - (columns.x + 660))).toBeLessThanOrEqual(0.5);
 	});
 }
+
+test('끈 거리를 옮긴 자리의 값으로 바꿔 걸면 줄이거나 돌리거나 눕힌 글도 그만큼 움직인다', async ({ page }) => {
+	await connect(page);
+	for (const [segment, fit] of FITS) {
+		const drawn = await draw(page, { segment, beat: 0 });
+		const html = () => player(page).evaluate(() => document.querySelector('.ph-stage:not([inert])')?.outerHTML);
+		const plain = await html();
+		for (const id of ['title', 'point-1', 'axis', 'rise', 'parts', 'inside', 'card', 'floor']) {
+			const at = await boxOf(page, id, drawn, fit);
+			const { shift, place } = await pickAt(page, at.x + 3, at.y + at.h / 2);
+			if (!shift) throw new Error(`옮길 수 없다: ${id}`);
+			const { x: [a, b], y: [c, d] } = shift;
+			// 걸어 볼 때는 덱의 값을 모두 바꿔 걸므로, 옮기지 않은 자리도 같은 길로 잰다
+			const boxAt = async (move: readonly number[]): Promise<PickedJson['box']> => {
+				const answer = await ask(page, { act: 'try', adjust: [{ ...place, move }] });
+				if (!answer || !('box' in answer) || !answer.box) throw new Error(`옮긴 상자가 없다: ${id}`);
+				return answer.box;
+			};
+			const from = await boxAt([0, 0]);
+			near(await boxAt([(40 * d - 25 * c) / (a * d - b * c), (25 * a - 40 * b) / (a * d - b * c)]), { ...from, x: from.x + 40, y: from.y + 25 });
+			await ask(page, { act: 'try', adjust: null });
+		}
+		expect(await html()).toBe(plain);
+	}
+});
 
 test('값을 빼고 재거나 바꿔 거는 동안 전환이 시작되지 않고, 재는 값은 중간값이 아니다', async ({ page }) => {
 	await connect(page);
@@ -233,14 +274,6 @@ test('값이 없는 구간에도 걸어 보고, 새 그림과 창 크기가 바�
 	const plain = await frame.evaluate(() => [document.querySelector('.ph-stage:not([inert])')?.outerHTML, document.adoptedStyleSheets.length]);
 	const now = () => frame.evaluate(() => [document.querySelector('.ph-stage:not([inert])')?.outerHTML, document.adoptedStyleSheets.length]);
 
-	// 옮긴 거리는 그 요소의 단위로 걸린다. 두 배로 그린 도형 안에서는 10 이 20px 이다
-	for (const place of [{ at: '/axis' }, { at: '/card' }]) {
-		const { picked } = await look(page, place.at === '/axis' ? place : { at: '1/2/2/2/1', tag: 'p' });
-		if (!picked) throw new Error('고른 것이 없다');
-		const moved = await ask(page, { act: 'try', adjust: [{ ...picked.place, move: [10, 0] }] });
-		if (!moved || !('box' in moved) || !moved.box) throw new Error('옮긴 상자가 없다');
-		expect(Math.abs(moved.box.x - picked.box.x - 10 * picked.unit)).toBeLessThanOrEqual(0.1);
-	}
 	const { columns } = await look(page, null);
 	await ask(page, { act: 'try', adjust: [{ ...columns?.place, cols: [1, 3], swap: true }] });
 	const swapped = (await look(page, null)).columns;

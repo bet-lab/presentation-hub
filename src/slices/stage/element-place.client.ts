@@ -1,14 +1,14 @@
 import { readPlace } from './deck-plan.wire.ts';
 import type { PlaceJson } from './element-tool.wire.ts';
 import {
-	createFinder, hasOwnText, keyOf, leavesOf, listStep, mentions, valueAt, type Pointer, type ScreenReading, type Seen
+	createFinder, keyOf, leavesOf, listStep, mentions, valueAt, type Pointer, type ScreenReading, type Seen
 } from './overlay-find.client.ts';
 import { ElementText } from './overlay.values.ts';
 import { InvalidValue, type SceneProps } from './scene-input.values.ts';
 
 // 화면의 요소에서 덱에 적을 자리를 만든다. 값을 걸 때 쓰는 찾기로 되짚어, 그 요소 하나만 나오는 자리만 쓴다.
 
-/** 요소의 자리. 글 목록의 항목이면 그 목록의 자리와, 지금 그 목록의 글을 보이는 다른 요소도 낸다 */
+/** 요소의 자리. 글 목록의 항목이면 그 목록의 자리와, 지금 그 목록의 다른 항목을 보이는 요소도 낸다 */
 export type PlacedElement = {
 	readonly place: PlaceJson;
 	readonly list: { readonly at: string; readonly others: readonly Element[] } | null;
@@ -37,33 +37,38 @@ function orderPlace(screen: ScreenReading, { element, tag }: Seen): PlaceJson {
 	return { at: steps.join('/'), tag, of: row.filter((other) => other.localName.toLowerCase() === tag).length };
 }
 
-/** 이 요소 하나만 가리키는 자리. 장면이 적어 둔 자리, 글이 하나뿐인 칸, 자식 차례의 순서로 만들고, 가리킬 수 없으면 null 이다 */
-export function placeOf(screen: ScreenReading, seen: Seen, props: SceneProps): PlacedElement | null {
+/** 글이나 수의 목록에 든 항목의 칸인지 */
+const isListed = (props: SceneProps, path: Pointer): boolean =>
+	path.length > 1 && listStep(props, path) === path.length - 1 && typeof valueAt(props, path) !== 'object';
+
+/**
+ * 이 요소 하나만 가리키는 자리. 장면이 적어 둔 자리, 글이 하나뿐인 칸, 자식 차례의 순서로 만들고, 가리킬 수 없으면 null 이다. isText 는
+ * 묶음이나 그림이 아니라 글 하나를 보이는 요소인지다
+ */
+export function placeOf(screen: ScreenReading, seen: Seen, props: SceneProps, isText: boolean): PlacedElement | null {
 	const keys = [keyOf(seen.own), keyOf(seen.full)];
-	const leaves = leavesOf(props.entries).filter((leaf) => !leaf.isNumber && leaf.keys.some((key) => keys.includes(key)));
-	const order = orderPlace(screen, seen);
-	const places = [
-		...(seen.declares && seen.from !== null ? [fieldPlace(props, seen.from, seen.full)] : []),
-		...leaves.map(({ path }) => fieldPlace(props, path, seen.full)),
-		// 묶음의 글은 멈춤점마다 안의 글이 나타나며 달라지므로 적지 않는다
-		...(hasOwnText(seen) ? [withText(order, ElementText.of(seen.full))] : []),
-		order
+	const paths = [
+		...(seen.declares && seen.from !== null ? [seen.from] : []),
+		...leavesOf(props.entries).filter((leaf) => !leaf.isNumber && leaf.keys.some((key) => keys.includes(key))).map(({ path }) => path)
 	];
-	const lists = [...new Set(
-		leaves.filter(({ path }) => path.length > 1 && listStep(props, path) === path.length - 1).map(({ path }) => pointer(path.slice(0, -1)))
-	)];
+	const order = orderPlace(screen, seen);
+	const fields = paths.map((path) => fieldPlace(props, path, seen.full));
+	// 글이면 그 글을 함께 적어, 다음 멈춤점에 같은 자리에 선 다른 글에 걸리지 않게 한다. 묶음의 글은 안의 글이 나타나며 달라지므로 적지 않는다
+	const places = [...fields, isText ? withText(order, ElementText.of(seen.full)) : order];
+	const lists = [...new Set(paths.filter((path) => isText && isListed(props, path)).map((path) => pointer(path.slice(0, -1))))];
 	const read = [...places, ...lists.map((at): PlaceJson => ({ at }))].flatMap((json) => {
 		const place = readPlace(json);
 		return place instanceof InvalidValue ? [] : [{ json, place }];
 	});
-	const found = createFinder(read, props)(screen);
-	const mine = (index: number): boolean => found[index]?.some(({ element }) => element === seen.element) ?? false;
-	const place = read.find(({ json }, index) => places.includes(json) && found[index]?.length === 1 && mine(index));
+	const all = createFinder(read, props)(screen);
+	const found = read.flatMap(({ json }, index) => {
+		const elements = (all[index] ?? []).map(({ element }) => element);
+		return elements.includes(seen.element) ? [{ json, elements }] : [];
+	});
+	const place = found.find(({ json, elements }) => places.includes(json) && elements.length === 1);
 	if (place === undefined) return null;
-	const list = read.findIndex(({ json }, index) => !places.includes(json) && mine(index));
-	const at = read[list]?.json.at;
-	return {
-		place: place.json,
-		list: at === undefined ? null : { at, others: (found[list] ?? []).flatMap(({ element }) => (element === seen.element ? [] : [element])) }
-	};
+	const list = found.find(({ json }) => !places.includes(json));
+	// 여러 줄인 글을 줄마다 그린 것처럼, 한 항목을 요소 여럿으로 보일 수 있다
+	const same = new Set(found.flatMap(({ json, elements }) => (fields.includes(json) ? elements : [])).concat(seen.element));
+	return { place: place.json, list: list === undefined ? null : { at: list.json.at, others: list.elements.filter((element) => !same.has(element)) } };
 }

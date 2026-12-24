@@ -57,7 +57,7 @@ export function createElementTool(frame: StageFrame): ElementTool {
 
 	const describe = (content: SceneProps, screen: Sight, ruler: Ruler, seen: Seen, worn: readonly Worn[]): PickedJson | null => {
 		const { element } = seen;
-		const placed = placeOf(screen.screen, seen, content);
+		const placed = placeOf(screen.screen, seen, content, screen.isText(seen));
 		if (placed === null) return null;
 		const { others, texts, pictures } = around(screen, ruler, element);
 		const text = firstText(seen, ruler);
@@ -95,18 +95,18 @@ export function createElementTool(frame: StageFrame): ElementTool {
 			list: list && { at: list.at, shown: list.others.filter(ruler.isShown).length },
 			own: own?.index ?? null,
 			all: worn.find(({ item: { place } }) => place instanceof FieldPlace && place.text === null && pointer(place.path.parts) === list?.at)?.index ?? null,
-			name: nameOf(seen), text: screen.wordsOf(seen), top: groupOf(target, ruler, element) === null,
-			box: ruler.boxOf(element), unit: ruler.unitOf(element),
+			name: nameOf(screen, seen), text: screen.wordsOf(seen), top: groupOf(target, ruler, element) === null,
+			box: ruler.boxOf(element), unit: ruler.unitOf(element), shift: ruler.shiftOf(element),
 			lines: { x: linesAlong(boxes.map(({ x, w }) => [x, w]), scene.width), y: linesAlong(boxes.map(({ y, h }) => [y, h]), scene.height) },
 			letters: now.letters && without.letters && plain && { now: now.letters, without: without.letters, scene: plain },
-			width: { now: now.width, without: without.width },
+			width: now.width === null || without.width === null ? null : { now: now.width, without: without.width },
 			warn
 		};
 	};
 
 	const columnsOf = (content: SceneProps, screen: Sight, ruler: Ruler, element: Element | null, worn: readonly Worn[]): ColumnsJson | null => {
 		const seen = screen.seenOf(columnsNear(target, screen, ruler, element));
-		const placed = seen && placeOf(screen.screen, seen, content);
+		const placed = seen && placeOf(screen.screen, seen, content, screen.isText(seen));
 		const tracks = seen && tracksOf(seen.element, ruler);
 		if (!placed || !tracks) return null;
 		const { element: grid } = seen;

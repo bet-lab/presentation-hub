@@ -34,13 +34,16 @@ export type LettersJson = {
 	readonly align: 'left' | 'center' | 'right';
 };
 
+/** 옮긴 자리의 가로 1 과 세로 1 이 캔버스에서 옮기는 거리 [가로, 세로]. 돌리거나 기울인 묶음 안에서는 값의 가로가 화면의 가로가 아니다 */
+export type ShiftJson = { readonly x: readonly [number, number]; readonly y: readonly [number, number] };
+
 export type ElementWarningJson = 'outside' | 'overlap' | 'pushes';
 
 /** 고른 요소. own 과 all 은 지금 건 목록에서의 차례이고, try 로 건 목록이 있으면 그 목록의 차례다 */
 export type PickedJson = {
 	/** 이 요소 하나만 가리키는 자리 */
 	readonly place: PlaceJson;
-	/** 글 목록의 항목이면 목록의 자리와, 지금 화면에 함께 보이는 다른 항목의 수 */
+	/** 글 목록의 항목이면 목록의 자리와, 그 목록의 다른 항목을 지금 보이는 요소의 수 */
 	readonly list: { readonly at: string; readonly shown: number } | null;
 	/** 이 요소의 항목과 목록 칸 전체의 항목이 몇 번째인지 */
 	readonly own: number | null;
@@ -50,13 +53,16 @@ export type PickedJson = {
 	/** 더 올라갈 묶음이 없다 */
 	readonly top: boolean;
 	readonly box: BoxJson;
-	/** 요소에 건 값 1 이 캔버스의 몇 px 인지 */
+	/** 요소에 건 폭 1 이 캔버스의 몇 px 인지 */
 	readonly unit: number;
+	/** 끈 거리를 옮긴 자리의 값으로 바꾸는 데 쓴다. 옮겨지지 않는 요소면 null 이다 */
+	readonly shift: ShiftJson | null;
 	/** 끌 때 붙을 자리 */
 	readonly lines: { readonly x: readonly number[]; readonly y: readonly number[] };
 	/** without 은 own 을 뺀 값이고 scene 은 요소에 덧씌운 값을 모두 뺀 값이다 */
 	readonly letters: { readonly now: LettersJson; readonly without: LettersJson; readonly scene: LettersJson } | null;
-	readonly width: { readonly now: number; readonly without: number };
+	/** 도형 안의 요소처럼 폭이 듣지 않으면 null 이다 */
+	readonly width: { readonly now: number; readonly without: number } | null;
 	readonly warn: readonly ElementWarningJson[];
 };
 

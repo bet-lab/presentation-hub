@@ -69,6 +69,13 @@ const readBox = (text: string | null | undefined): [number, number, number, numb
 };
 const boxOf = (element: Element) => readBox(element.getAttribute('data-box'));
 const rect = ([x, y, w, h]: [number, number, number, number]): DOMRect => new DOMRect(10 + x * SCALE, 20 + y * SCALE, w * SCALE, h * SCALE);
+/** 옮긴 자리만큼 상자도 옮긴다. data-lean 은 가로 1 이 옮기는 x y 와 세로 1 이 옮기는 x y 다. 글 속의 조각은 옮겨지지 않는다 */
+function moved(element: Element, [x, y, w, h]: [number, number, number, number]): [number, number, number, number] {
+	const { display, translate } = getComputedStyle(element);
+	const [dx = 0, dy = 0] = display === 'inline' && element instanceof HTMLElement ? [] : translate.split(' ').map((part) => Number.parseFloat(part) || 0);
+	const [a = 1, b = 0, c = 0, d = 1] = element.getAttribute('data-lean')?.split(' ').map(Number) ?? [];
+	return [x + dx * a + dy * c, y + dx * b + dy * d, w, h];
+}
 
 beforeEach(() => {
 	const style = document.createElement('style');
@@ -79,7 +86,7 @@ beforeEach(() => {
 		value: { forEach: (each: (face: unknown) => void) => { for (const family of ['paper__body', 'paper__title']) each({ family, status: 'loaded', loaded: Promise.resolve() }); } }
 	});
 	vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
-		return this.className === 'ph-theme' ? rect([0, 0, 1280, 720]) : rect(boxOf(this) ?? [0, 0, 0, 0]);
+		return this.className === 'ph-theme' ? rect([0, 0, 1280, 720]) : rect(moved(this, boxOf(this) ?? [0, 0, 0, 0]));
 	});
 	vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (this: HTMLElement) {
 		// 폭을 걸면 상자도 그 폭이 된다
@@ -158,8 +165,19 @@ describe('고르기', () => {
 			+ '<div data-box="0 100 400 40"><b data-box="0 100 40 40">1</b><h3 data-box="50 100 300 40">제목</h3></div>',
 			{ lead: '**핵심** 값', titles: ['제목'] }
 		);
-		expect(await pick(10, 10)).toMatchObject({ name: '글', text: '핵심 값', place: { at: '1', tag: 'p', of: 1 } });
+		expect(await pick(10, 10)).toMatchObject({ name: '글', text: '핵심 값', place: { at: '/lead' } });
 		expect(await pick(60, 110)).toMatchObject({ name: '소제목', text: '제목', place: { at: '/titles/0', text: '제목' } });
+	});
+
+	it('어느 칸인지 모르는 쪼갠 글도 묶음이 아니라 글이다. 자식 차례와 그 글을 적어, 같은 자리에 선 다른 글에는 걸리지 않는다', async () => {
+		const props = { lead: '핵심 값', note: '핵심 값', next: '다음 글' };
+		const { pick } = open('<div data-box="0 0 400 40"><i data-box="0 0 90 40">핵심</i> <i data-box="100 0 90 40">값</i></div>', props);
+		const place = { at: '1', tag: 'div', of: 1, text: '핵심 값' };
+		expect(await pick(10, 10)).toMatchObject({ name: '글', text: '핵심 값', place });
+		closeAll();
+		const { frame } = open('<div id="a" data-box="0 0 400 40"><i>다음</i> <i>글</i></div>', { ...props, lead: '새 글', note: '새 글' }, [{ ...place, size: 90 }]);
+		expect(frame.missing()).toHaveLength(1);
+		expect(getComputedStyle(at('a')).fontSize).toBe('20px');
 	});
 
 	it('장면이 자리를 적은 요소는 글 속에 있어도 그대로 고른다. 그 안의 조각은 그 요소로 올린다', async () => {
@@ -175,9 +193,14 @@ describe('고르기', () => {
 
 	it('SVG 의 글은 도형보다 먼저 고르고, 값 1 이 캔버스의 몇 px 인지 함께 낸다', async () => {
 		Object.defineProperty(SVGGraphicsElement.prototype, 'getScreenCTM', { configurable: true, value: () => ({ a: 0, b: 0.75 }) });
-		const { pick } = open('<svg data-box="0 0 600 300"><g data-box="0 0 90 30"><text data-box="10 0 80 30" x="4">축 <tspan data-box="40 0 40 30">이름</tspan></text></g><path/></svg>');
-		expect(await pick(50, 10)).toMatchObject({ name: '도형 안의 글', text: '축 이름', unit: 1.5, place: { at: '1/1/1', tag: 'text', of: 1, text: '축 이름' }, width: { now: 53.33 } });
-		expect(await pick(300, 200)).toMatchObject({ name: '도형', unit: 1, place: { at: '1', tag: 'svg', of: 1 } });
+		const { pick, up } = open(`<svg data-box="0 0 600 300"><g data-box="0 0 90 30"><text data-box="10 0 80 30" x="4">축 <tspan data-box="40 0 40 30">이름</tspan></text></g>
+			<text data-box="200 0 80 30"><tspan data-box="200 0 40 30">120%</tspan><tspan data-box="240 0 40 30">등급</tspan></text><path/></svg>`, { value: '120%' });
+		expect(await pick(50, 10)).toMatchObject({ name: '도형 안의 글', text: '축 이름', unit: 1.5, place: { at: '1/1/1', tag: 'text', of: 1, text: '축 이름' } });
+		// 조각만으로 이루어진 글도 온 글이다. 조각에는 옮긴 자리가 걸리지 않는다
+		expect(await pick(205, 10)).toMatchObject({ name: '도형 안의 글', text: '120%등급', place: { at: '1/2', tag: 'text', of: 1, text: '120%등급' } });
+		expect(await pick(300, 200)).toMatchObject({ name: '도형', unit: 1, place: { at: '1', tag: 'svg', of: 1 }, width: { now: 600 } });
+		// 도형 안의 요소에는 폭이 듣지 않는다
+		for (const act of [() => pick(50, 10), up]) expect((await act())?.width).toBeNull();
 		Reflect.deleteProperty(SVGGraphicsElement.prototype, 'getScreenCTM');
 	});
 
@@ -185,6 +208,35 @@ describe('고르기', () => {
 		const { pick } = open('<div style="transform: matrix(0, 2, -2, 0, 5, 5)"><div style="scale: 1.5"><p style="transform: matrix(9, 0, 0, 9, 0, 0)" data-box="0 0 300 40">글</p></div></div>');
 		vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(100);
 		expect(await pick(5, 5)).toMatchObject({ unit: 3, width: { now: 100 } });
+	});
+
+	it('도형 안에 놓은 HTML 의 값 1 에는 도형의 배율도 든다', async () => {
+		Object.defineProperty(SVGGraphicsElement.prototype, 'getScreenCTM', { configurable: true, value: () => ({ a: 2, b: 0 }) });
+		const { pick } = open('<svg><foreignObject><div style="scale: 1.5"><p data-box="0 0 300 40">글</p></div></foreignObject></svg>');
+		expect(await pick(5, 5)).toMatchObject({ unit: 6 });
+		Reflect.deleteProperty(SVGGraphicsElement.prototype, 'getScreenCTM');
+	});
+
+	it('옮긴 자리의 가로 1 과 세로 1 이 캔버스에서 옮기는 거리를 낸다. 재고 나면 스타일은 그대로다', async () => {
+		Object.defineProperty(SVGGraphicsElement.prototype, 'getScreenCTM', { configurable: true, value: () => null });
+		const { pick, look, frame } = open(
+			`<p data-box="0 0 90 40" data-lean="0 1 -1 0" style="color: red">돌린 글</p><p data-box="0 50 90 40" data-lean="0.7 0.35 -0.7 0.35">기울인 글</p>
+			<p data-box="0 100 90 40">옮긴 글</p><p data-box="0 150 90 40" data-lean="0 0 0 0">옮겨지지 않는 글</p>
+			<svg data-box="0 200 90 40"><text data-box="0 200 90 40" data-lean="2 0 0 2">두 배</text></svg><b data-box="0 250 90 40">글 속의 조각</b>`,
+			{ note: '옮긴 글' }, [{ at: '/note', move: [30, 5] }]
+		);
+		const drawn = frame.target.innerHTML;
+		const shiftAt = async (y: number) => (await pick(45, y))?.shift;
+		expect(await shiftAt(20)).toEqual({ x: [0, 1], y: [-1, 0] });
+		expect(await shiftAt(70)).toEqual({ x: [0.7, 0.35], y: [-0.7, 0.35] });
+		// 이미 옮겨 놓은 요소도 지금 자리에서가 아니라 처음 자리에서 잰다
+		expect(await shiftAt(120)).toEqual({ x: [1, 0], y: [0, 1] });
+		expect((await look({ at: '/note' }))?.box).toMatchObject({ x: 30, y: 105 });
+		expect(await shiftAt(170)).toBeNull();
+		expect(await shiftAt(220)).toEqual({ x: [2, 0], y: [0, 2] });
+		expect(await shiftAt(270)).toEqual({ x: [1, 0], y: [0, 1] });
+		expect(frame.target.innerHTML).toBe(drawn);
+		Reflect.deleteProperty(SVGGraphicsElement.prototype, 'getScreenCTM');
 	});
 
 	it('이름은 요소의 종류로 짓는다', async () => {
@@ -240,6 +292,11 @@ describe('자리로 고르기', () => {
 	it('함께 보이는 같은 목록의 다른 항목을 센다', async () => {
 		const { pick } = open('<li data-box="0 0 90 20">하나</li><li data-box="0 30 90 20">둘</li>', props);
 		expect(await pick(5, 5)).toMatchObject({ name: '목록 항목', list: { at: '/titles', shown: 1 } });
+	});
+
+	it('장면이 자리를 적은 항목도 칸 전체의 값을 알아본다. 보이는 글이 내용과 달라도 같다', async () => {
+		const { pick } = open('<h1 data-box="0 0 90 20" data-object-from="/titles/0">핵심(값)</h1>', { titles: ['*핵심* 값', '둘'] }, [{ at: '/titles', size: 77 }]);
+		expect(await pick(5, 5)).toMatchObject({ list: { at: '/titles', shown: 0 }, own: null, all: 0, letters: { now: { size: 77 }, scene: { size: 20 } } });
 	});
 
 	it('덱이 읽지 못하는 자리에는 답하지 않는다', async () => {
@@ -391,6 +448,14 @@ describe('단 묶음', () => {
 		expect(await pair('<p>셋째</p>')).toBe(false);
 		expect(await pair('<p style="opacity: 0">자리는 차지한다</p>')).toBe(false);
 		expect(await open(grid('600px 340px', '<p>하나</p><p style="opacity: 0">숨음</p>')).columns()).toMatchObject({ pair: false });
+	});
+
+	it('장면이 자식의 단을 정해 놓았으면 차례를 바꿔도 그대로라 좌우를 바꿀 수 없다', async () => {
+		for (const [left, right] of [['1', '2'], ['1 / -1', 'auto'], ['auto', '1']] as const) {
+			const { columns } = open(grid('600px 340px', `<p style="grid-column: ${left}">왼쪽</p><p style="grid-column: ${right}">오른쪽</p>`));
+			expect((await columns())?.pair, `${left} | ${right}`).toBe(false);
+			closeAll();
+		}
 	});
 
 	it('비율과 좌우를 바꾼 묶음은 제 항목과 값을 뺀 폭을 함께 낸다', async () => {

@@ -147,13 +147,16 @@ type BoxKind = {
 	readonly lineBox: Element | null;
 };
 
+/** 글 속에 놓여 제 상자가 없는 요소인지 */
+export const isInline = (element: Element): boolean =>
+	element instanceof HTMLElement && getComputedStyle(element).display === 'inline' && !element.matches(REPLACED);
+
 /** 가장 바깥은 장면을 그리는 자리다. 장면이 요소나 그 부모를 숨겨 두었으면 어떤 상자인지 아직 알 수 없어 null 이다 */
 function boxKind(element: Element, target: Element): BoxKind | null {
 	if (!(element instanceof HTMLElement)) return { inline: false, inRow: false, lineBox: null };
 	const parent = element.parentElement && getComputedStyle(element.parentElement);
-	const { display } = getComputedStyle(element);
-	if (display === 'none' || parent?.display === 'none') return null;
-	const inline = display === 'inline' && !element.matches(REPLACED);
+	if (getComputedStyle(element).display === 'none' || parent?.display === 'none') return null;
+	const inline = isInline(element);
 	return {
 		inline, inRow: parent !== null && /flex$/.test(parent.display) && !parent.flexDirection.startsWith('column'),
 		lineBox: inline ? lineBoxOf(element, target) : null
