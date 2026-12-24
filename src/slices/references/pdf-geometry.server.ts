@@ -54,19 +54,38 @@ function trim(input: Point[], axis: keyof Point, edge: number, sign: 1 | -1): Po
 	return out;
 }
 
+/** 다각형 넓이의 두 배. 부호는 도는 방향이다. */
+function twice(points: Point[]): number {
+	let sum = 0;
+	for (let i = 0; i < points.length; i++) {
+		const p = points[i], q = points[(i + 1) % points.length];
+		sum += p.x * q.y - p.y * q.x;
+	}
+	return sum;
+}
+
 export function region(points: Point[], clip: PdfBox): PdfImage | null {
 	if (!clip.width || !clip.height || points.length < 3) return null;
 	let polygon = trim(points, 'x', clip.x, 1);
 	polygon = trim(polygon, 'x', clip.x + clip.width, -1);
 	polygon = trim(polygon, 'y', clip.y, 1);
 	polygon = trim(polygon, 'y', clip.y + clip.height, -1);
-	let twice = 0;
-	for (let i = 0; i < polygon.length; i++) {
-		const p = polygon[i], q = polygon[(i + 1) % polygon.length];
-		twice += p.x * q.y - p.y * q.x;
-	}
-	const area = Math.abs(twice) / 2;
+	const area = Math.abs(twice(polygon)) / 2;
 	return area > 0 ? { area, box: bounds(polygon) } : null;
+}
+
+/** 바탕색을 정할 때 쪽을 덮었다고 보는 넓이. 바탕을 쪽보다 1~2px 작게 그리는 도구가 있어, 도형을 잴 때(coversPage)보다 너그럽다. */
+export function fillsPage(page: PdfBox, area: number): boolean {
+	return area > page.width * page.height * 0.99;
+}
+
+/** 경로가 구멍 없이 쪽을 덮는가. 쪽에 걸친 하위 경로가 둘 이상이면, 모두 같은 방향으로 도는 nonzero일 때만 구멍이 없다고 본다. */
+export function covers(shapes: Point[][], page: PdfBox, evenOdd: boolean): boolean {
+	const parts = shapes.flatMap((shape) => {
+		const area = region(shape, page)?.area;
+		return area ? [{ whole: fillsPage(page, area), turn: Math.sign(twice(shape)) }] : [];
+	});
+	return parts.some(({ whole }) => whole) && (parts.length === 1 || (!evenOdd && parts.every(({ turn }) => turn === parts[0].turn)));
 }
 
 export function segment(a: Point, b: Point, matrix: Matrix, clip: PdfBox, width: number, color: string): PdfLine | null {
