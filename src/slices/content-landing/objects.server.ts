@@ -109,7 +109,7 @@ export async function readCommitted(site: Checkout, head: ObjectName, name: stri
 }
 
 /** 같은 줄기의 전진만 허용한다. 건너뛴 커밋 수와 병합 부모 수에는 기대지 않는다. */
-export async function advances(site: Checkout, from: ObjectName, to: ObjectName): Promise<boolean> {
+export async function advances(site: Pick<Checkout, 'root'>, from: ObjectName, to: ObjectName): Promise<boolean> {
 	if (from.text === to.text || await gitText(site.root, ['cat-file', '-t', to.text]) !== 'commit' ||
 		await gitText(site.root, ['cat-file', '-t', from.text]) !== 'commit') return false;
 	try {
@@ -117,6 +117,17 @@ export async function advances(site: Checkout, from: ObjectName, to: ObjectName)
 		return true;
 	} catch (error) {
 		if (error instanceof Error && 'code' in error && error.code === 1) return false;
+		throw error;
+	}
+}
+
+/** 주소로 받은 커밋이 지금 커밋이거나 그 조상인지 본다. 저장소에 없는 이름은 이력에도 없다. */
+export async function inHistory(site: Pick<Checkout, 'root'>, commit: ObjectName, head: ObjectName): Promise<boolean> {
+	try {
+		return commit.text === head.text || await advances(site, commit, head);
+	} catch (error) {
+		// Git은 저장소에 없는 객체의 종류를 물으면 128로 끝난다.
+		if (error instanceof Error && 'code' in error && error.code === 128) return false;
 		throw error;
 	}
 }

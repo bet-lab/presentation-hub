@@ -5,6 +5,7 @@ import { moveBranch } from '../../platform/git.server.ts';
 import { writeInTurn } from '../../platform/write-queue.server.ts';
 import { catchupActive } from './catchup-state.server.ts';
 import { readHead, type Checkout } from './checkout.server.ts';
+import { FILES_TITLE } from './deck-history.wire.ts';
 import { bindExperiment, confirmExperiment } from './experiment-owner.server.ts';
 import {
 	indexLocked, indexSnapshot, indexStaysLocked, lockWait, rebuildIndex, reclaimIndexLock, sameIndex, stagedNotice
@@ -217,7 +218,7 @@ export function saveExperiment(
 		const stop = await blocked(site, head);
 		if (stop) return stop;
 		// 매체를 더한 저장은 실제 담을 파일과 원문을 대조한 뒤에만 원래 이름을 메시지에 넣는다.
-		const subject = message?.(before, disk.changes) ?? '실험 작업 사본 저장';
+		const subject = message?.(before, disk.changes) ?? FILES_TITLE;
 		if (!disk.changes.length) return report(head, null);
 
 		const next = await candidate(site, head, before, disk.changes, subject);

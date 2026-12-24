@@ -1,0 +1,113 @@
+/** 덱 하나의 이력을 커밋에서 읽는다. 작업 트리와 인덱스는 보지 않는다. */
+import { lstatSync } from 'node:fs';
+import { join } from 'node:path';
+import { readBlobs, sizedBlobs } from '../../platform/git-blobs.server.ts';
+import { gitBytes, gitText } from '../../platform/git.server.ts';
+import { versionPage, type DeckSave } from './deck-history.wire.ts';
+import { inHistory } from './objects.server.ts';
+import type { DeckSavePorts } from './ports.ts';
+import { unavailable, type ResourceAccess } from './resource-access.server.ts';
+import { decode, fileTag, refused, responseHeaders } from './write-request.server.ts';
+import { ObjectName } from './write.values.ts';
+
+/** 작업 공간의 폴더와 그때의 HEAD다. 커밋은 바뀌지 않으므로 이 뒤의 읽기는 저장과 겹쳐도 된다. */
+type Place = { root: string; head: string };
+
+const LOG = [
+	'log', '--raw', '--no-abbrev', '--no-renames', '-z', '--format=%H%x00%P%x00%ct%x00%s',
+	// 한쪽 부모와 같은 합치기는 그 부모의 저장이 이미 보이므로, 양쪽과 다를 때만 첫 부모의 원문과 함께 받는다.
+	'--diff-merges=combined'
+];
+/** 합치기에서 한쪽만 남긴 덱도 다른 쪽의 저장을 모두 보이고, 같은 초에 저장해도 부모가 자식보다 먼저 오지 않는다. */
+const WHOLE = ['--full-history', '--date-order'];
+
+/** 일반 파일이 아닌 deck.json은 덱이 아니다. */
+const fileOf = (mode: string, oid: string) => mode === '100644' || mode === '100755' ? oid : null;
+
+/** 이 덱 파일을 바꾼 커밋을 새것부터 준다. */
+async function deckSaves(root: string, from: string, id: string, walk = WHOLE): Promise<DeckSave[]> {
+	const output = await gitBytes(root, [...LOG, ...walk, from, '--', 'decks/' + id + '/deck.json']);
+	// 커밋 제목은 허브 밖에서 온 글이라 UTF-8이 아닐 수 있다.
+	const rows = new TextDecoder().decode(output)
+		.matchAll(/([0-9a-f]{40,64})\0([0-9a-f ]*)\0(\d+)\0([^\0]*)\0(?:\0?\n?(:+)([^\0:]+)\0[^\0]+\0)?/g);
+	return [...rows].flatMap(([, commit, parents, time, title, colons, raw]) => {
+		if (!raw) return [];
+		// 콜론은 견준 부모의 수다. 부모마다의 모드와 결과의 모드 뒤에 같은 차례의 이름이 온다.
+		const fields = raw.split(' ');
+		const files = Array.from({ length: colons.length + 1 }, (_, i) => fileOf(fields[i], fields[colons.length + 1 + i]));
+		return [{
+			commit, at: Number(time) * 1000, title, parents: parents.split(' ').length,
+			before: files[0], after: files[colons.length]
+		}];
+	});
+}
+
+/** 같은 원문을 두 번 읽지 않는다. UTF-8이 아닌 원문은 태그만 있다. */
+async function textsOf(root: string, names: readonly string[]) {
+	const texts = new Map<string, { tag: string; text: string | null }>();
+	for await (const batch of readBlobs(root, await sizedBlobs(root, names))) {
+		for (const [{ oid }, bytes] of batch) texts.set(oid, { tag: fileTag(bytes), text: decode(bytes) });
+	}
+	return texts;
+}
+
+/** Git 저장소가 아닌 내용 폴더에는 이력이 없다. */
+async function placeOf(root: string): Promise<Place | null> {
+	if (!lstatSync(join(root, '.git'), { throwIfNoEntry: false })) return null;
+	return { root, head: await gitText(root, ['rev-parse', '--verify', 'HEAD^{commit}']) };
+}
+
+/** 이 덱을 바꾼 커밋이고 지금 이력에 있을 때만 그 판의 원문을 준다. 주소로 다른 실험이나 다른 파일을 읽을 수 없다. */
+async function versionBytes({ root, head }: Place, id: string, commit: string): Promise<Buffer | null> {
+	const [current, name] = [head, commit].map((text) => ObjectName.parse(text, head.length === 40 ? 'sha1' : 'sha256'));
+	if (!current || !name || !await inHistory({ root }, name, current)) return null;
+	const [save] = await deckSaves(root, name.text, id, ['--no-walk']);
+	return save?.after ? gitBytes(root, ['cat-file', 'blob', save.after]) : null;
+}
+
+/** 그림은 작업 공간의 폴더에서 지난 판을 연다. 이 덱의 판이 아니면 null이다. */
+export async function deckVersionText(root: string, id: string, commit: string): Promise<string | null> {
+	const place = await placeOf(root);
+	const bytes = place && await versionBytes(place, id, commit);
+	return bytes && decode(bytes);
+}
+
+const missing = () => refused(404, '이 덱의 이력에 없는 판입니다.');
+
+export function createDeckHistory(access: ResourceAccess, ports: DeckSavePorts) {
+	/** 쓰기 차례에서는 볼 폴더와 커밋만 정하고 나온다. 긴 이력을 읽는 동안 저장이 기다리지 않는다. */
+	async function locate(request: Request, name?: string) {
+		const found: { place: Place | null } = { place: null };
+		const response = await access.read(request, name, {
+			async readOnly(root) {
+				found.place = await placeOf(root);
+				return new Response(null);
+			},
+			async committed({ writer, head }) {
+				found.place = { root: writer.root, head };
+				return new Response(null);
+			}
+		});
+		return response.ok ? found : response;
+	}
+
+	return async (request: Request, id: string, { name, commit }: { name?: string; commit?: string }): Promise<Response> => {
+		if (request.method !== 'GET' && request.method !== 'HEAD') return refused(405, '허용하지 않는 요청입니다.');
+		const found = await locate(request, name);
+		if (found instanceof Response) return found;
+		const { place } = found;
+		try {
+			if (commit !== undefined) {
+				const bytes = place && await versionBytes(place, id, commit);
+				return bytes ? new Response(new Uint8Array(bytes), { headers: responseHeaders(fileTag(bytes)) }) : missing();
+			}
+			const page = await versionPage(
+				place ? await deckSaves(place.root, place.head, id) : [], new URL(request.url).searchParams.get('before') ?? undefined,
+				(names) => textsOf(place?.root ?? '', names), ports.difference
+			);
+			return page ? Response.json(page, { headers: responseHeaders() }) : missing();
+		} catch {
+			return unavailable();
+		}
+	};
+}
