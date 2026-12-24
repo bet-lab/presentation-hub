@@ -18,7 +18,7 @@ import {
 	type BuildOutcome,
 	type Rejection
 } from './build.model.ts';
-import { GenerationId, InvalidGenerationId, type JsonValue, type ManifestJson, type ThemeErrorJson } from './generation.values.ts';
+import { GenerationId, InvalidGenerationId, type DrawingSignaturesJson, type JsonValue, type ManifestJson, type ThemeErrorJson } from './generation.values.ts';
 import {
 	SceneCssFontForeign,
 	SceneCssFontUnresolved,
@@ -53,7 +53,8 @@ type ScanNotes = { skipped?: SkippedJson[] };
 export type SourcePinJson = [base: 'hub-src' | 'content', path: string, stamp: string, digest?: string];
 /** 검사한 글꼴의 실제 폴더와 이곳의 고지를 함께 내보내는 테마. */
 export type FontNoticeFolderJson = [base: 'hub-src' | 'content', folder: string, theme: string];
-export type BuildJson = (({ ok: true; sourcePins?: SourcePinJson[]; fontNoticeFolders?: FontNoticeFolderJson[] } & BuiltGenerationJson) | { ok: false; errors: BuildErrorJson[] }) & ScanNotes;
+/** drawing 은 방금 묶은 세대에만 있다. 캐시에서 찾은 세대는 묶기 전의 모듈을 모른다. */
+export type BuildJson = (({ ok: true; sourcePins?: SourcePinJson[]; fontNoticeFolders?: FontNoticeFolderJson[]; drawing?: DrawingSignaturesJson } & BuiltGenerationJson) | { ok: false; errors: BuildErrorJson[] }) & ScanNotes;
 export type BuildRequestJson = { hubRoot: string; contentRoot: string; cacheDir: string; isolatedInstall?: boolean };
 
 /**
@@ -197,6 +198,7 @@ const BuildShape = v.variant('ok', [
 	v.object({
 		skipped, ok: v.literal(true), dir: v.string(), manifest: ManifestShape, themeErrors: v.array(ThemeErrorShape),
 		sourcePins: v.exactOptional(v.array(v.union([v.strictTuple([...sourcePin, digest]), v.strictTuple(sourcePin)]))),
+		drawing: v.exactOptional(v.object({ player: digest, scenes: signatures })),
 		fontNoticeFolders: v.optional(v.array(v.tuple([v.picklist(['hub-src', 'content']), v.string(), v.string()])))
 	}),
 	v.object({ skipped, ok: v.literal(false), errors: v.array(ErrorShape) })
@@ -618,6 +620,7 @@ export function toBuildJson(
 			ok: true,
 			dir: outcome.generation.dir.text,
 			sourcePins, fontNoticeFolders,
+			...(outcome.drawing && { drawing: outcome.drawing.json }),
 			manifest: outcome.generation.manifest.json,
 			themeErrors: themeErrors.map((error) => ({ ...error, message: buildMessage(error.message, scope) }))
 		};
@@ -705,7 +708,9 @@ export function themeUrls(
  * 지금 세대의 장면 메타. 덱 검사와 편집기가 장면의 칸과 멈춤점을 이것으로 읽는다.
  * 아직 성공한 세대가 없으면 빈 목록이다. 차례는 stageScreen 과 같이 id 순이다.
  */
-export function sceneMetasOf(current: GenerationsJson): SceneMetaListJson {
+export function sceneMetasOf(
+	current: Pick<GenerationsJson, 'lastBuild'> & { generation: { manifest: ManifestJson; dir?: string | null; themeErrors?: ThemeErrorJson[] } | null }
+): SceneMetaListJson {
 	const generation = current.generation;
 	if (generation === null) return { scenes: [] };
 	const scenes = Object.entries(generation.manifest.scenes)

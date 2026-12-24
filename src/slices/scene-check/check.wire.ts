@@ -54,6 +54,8 @@ export type ManifestJson = {
 	player: { html: string; js: string; css: string[] };
 	scenes: Record<string, { js: string; css: string[]; preview: Json; meta: { [key: string]: Json } }>;
 	themes: Record<string, { css: string; fonts: string[] }>;
+	/** 그림을 정하는 것의 서명: 허브의 묶는 코드(bake), 테마, 플레이어와 장면의 코드. 빌더가 방금 묶은 세대에만 있다 */
+	drawing?: { bake: string; themes: [string, string][]; player: string; scenes: [string, string][] };
 };
 
 /**

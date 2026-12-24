@@ -29,6 +29,7 @@ import {
 	type SceneCheckJson
 } from './check.wire.ts';
 import { findingsOf } from './compare.decide.ts';
+import { drawingInput, passKey, type PassRecord } from './passed.server.ts';
 import { loadPngCodec, type PngCodec } from './png.server.ts';
 import type { CaptureDocument, CaptureScreens, ExpandDeck, HasMedia, ServeMedia } from './ports.ts';
 import { render } from './render.server.ts';
@@ -36,7 +37,13 @@ import { render } from './render.server.ts';
 // 그려 보는 검사의 실행. 세대의 장면을 미리보기로 실제 브라우저에 그려, 같은 진행도가 늘 같은 화면인지(되감기와 여러 길)와 캔버스를
 // 넘치는 곳이 없는지를 본다.
 
-export type ScenePorts = { expandDeck: ExpandDeck; hasMedia: HasMedia; serveMedia: ServeMedia; captureDocument: CaptureDocument; captureScreens: CaptureScreens };
+export type ScenePorts = {
+	expandDeck: ExpandDeck; hasMedia: HasMedia; serveMedia: ServeMedia; captureDocument: CaptureDocument; captureScreens: CaptureScreens;
+	/** 이미 통과한 그림을 알려 주는 창구. 없으면 모두 그린다(사람이 전부 다시 보려고 부르는 명령) */
+	passed?: PassedPorts;
+};
+/** before는 이 내용을 받을 쪽이 이미 가진 세대의 목록이다. 읽지 못하면 null이다 */
+export type PassedPorts = { record: PassRecord; browser(): Promise<string>; before(): Promise<ManifestJson | null> };
 
 /** 실패한 화면을 남기는 폴더(허브 뿌리 기준). 리포가 무시한다. 검사를 돌릴 때마다 비우고 다시 쓴다 */
 const REPORT_DIR = ['reports', 'check-scenes'];
@@ -74,6 +81,48 @@ async function pooled<T>(jobs: readonly (() => Promise<T>)[]): Promise<T[]> {
 	};
 	await Promise.all(Array.from({ length: Math.min(CONCURRENCY, jobs.length) }, worker));
 	return results;
+}
+
+type Drawing = { drawable: Drawable; canvas: Canvas; theme: ThemeName; deck: DeckJson };
+
+/** 받을 쪽의 세대에서 같은 장면·테마·캔버스를 그릴 때의 입력. 그 세대에서 그릴 수 없으면 null이다 */
+function inputBefore(before: ManifestJson, { drawable, canvas, theme }: Drawing): string | null {
+	const read = readScene(before, drawable.scene.text);
+	return read instanceof Skipped || read instanceof Checked ? null : drawingInput(before, deckOf(read, canvas, theme.text));
+}
+
+/**
+ * 통과한 기록이 있거나 받을 쪽이 이미 가진 그림을 뺀다. 받을 쪽이 가진 그림은 이번에 그려 본 것이 아니라 기록하지 않는다.
+ * keep 은 그려서 찾은 것이 없는 그림을 기록한다. 그리는 사이에 브라우저의 판이 바뀌었으면 어느 판이 통과했는지 몰라 남기지 않는다
+ */
+async function notPassed(all: readonly Drawing[], manifest: ManifestJson, ports: PassedPorts | undefined): Promise<{
+	rest: Drawing[]; keep(clean: readonly Drawing[]): Promise<void>;
+}> {
+	const inputs = new Map(all.map((drawing) => [drawing, drawingInput(manifest, drawing.deck)]));
+	const everything = { rest: [...all], keep: async () => undefined };
+	if (!ports || all.length === 0) return everything;
+	const browser = await ports.browser().catch(() => null);
+	if (browser === null) return everything;
+	const keyOf = (drawing: Drawing): string | null => {
+		const input = inputs.get(drawing) ?? null;
+		return input === null ? null : passKey(browser, input);
+	};
+	const recorded = await ports.record.read();
+	let rest = all.filter((drawing) => !recorded.has(keyOf(drawing) ?? ''));
+	const before = rest.length > 0 ? await ports.before().catch(() => null) : null;
+	if (before !== null) {
+		rest = rest.filter((drawing) => {
+			const input = inputs.get(drawing) ?? null;
+			return input === null || inputBefore(before, drawing) !== input;
+		});
+	}
+	return {
+		rest,
+		keep: async (clean) => {
+			if (await ports.browser().catch(() => null) !== browser) return;
+			await ports.record.add(clean.map(keyOf).filter((key) => key !== null));
+		}
+	};
 }
 
 /** 찾은 것에 남길 화면: 견준 두 화면(어긋난 화면과 기준), 또는 넘친 화면 */
@@ -120,6 +169,7 @@ async function saveScreens(results: readonly SceneResult[], codec: PngCodec | nu
  * 세대의 장면을 그려 본다. scenes 는 볼 장면의 id 이고 결과도 그 차례다. 미리보기(preview.json)가 있는 장면마다 미리보기 props 로
  * 세대의 테마마다 한 구간짜리 덱을 만들어 두 캔버스(1280×720, 1280×800)에서 진행도 0·0.5·1 을 찍는다. 미리보기가 없는 장면은 skipped 에 적는다.
  * 미리보기가 가리키는 매체는 그리기 전에 확인하고, 없거나 읽지 못하면 그 장면은 그리지 않는다.
+ * ports.passed 가 있으면 이미 통과한 그림은 다시 그리지 않고 통과로 친다. 매체는 그때도 확인한다.
  * 실패한 화면은 허브의 reports/check-scenes/ 에 PNG 로 남긴다. 장면 하나가 실패해도 나머지를 끝까지 본다.
  * Chrome 을 띄우지 못하면(Playwright 나 Chrome 이 없다) 던진다
  */
@@ -131,7 +181,7 @@ export async function checkScenes(
 	const themes = [ThemeName.DEFAULT, ...Object.keys(o.manifest.themes)
 		.filter((id) => id !== ThemeName.DEFAULT.text).sort().map(ThemeName.of)];
 	const byScene = new Map<string, SceneResult[]>();
-	const toDraw: { drawable: Drawable; canvas: Canvas; theme: ThemeName; deck: DeckJson }[] = [];
+	const all: Drawing[] = [];
 	for (const id of o.scenes) {
 		const read = readScene(o.manifest, id);
 		if (read instanceof Skipped || read instanceof Checked) {
@@ -153,12 +203,13 @@ export async function checkScenes(
 				if (problems.length > 0) {
 					const failure = new RenderFailed(canvas, Detail.of(problems.map((p) => p.text).join('; ')));
 					results.push(new Checked(read.scene, [failure], theme));
-				} else toDraw.push({ drawable: read, canvas, theme, deck });
+				} else all.push({ drawable: read, canvas, theme, deck });
 			}
 		}
 	}
 
 	// 한 장면·테마·캔버스의 일을 마치면 실패에 딸린 화면만 남긴다.
+	const { rest: toDraw, keep } = await notPassed(all, o.manifest, ports.passed);
 	let codec: PngCodec | null = null;
 	if (toDraw.length > 0) {
 		const png = await loadPngCodec();
@@ -182,6 +233,7 @@ export async function checkScenes(
 			toDraw.forEach(({ drawable, theme }, at) => {
 				byScene.get(drawable.scene.text)?.push(new Checked(drawable.scene, drawn[at] ?? [], theme));
 			});
+			await keep(toDraw.filter((_, at) => drawn[at]?.length === 0));
 		} finally {
 			await server.close();
 		}
