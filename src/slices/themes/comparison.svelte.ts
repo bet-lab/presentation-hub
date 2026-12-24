@@ -10,12 +10,12 @@ type FileEditor = {
 	readonly editable: boolean; readonly saving: boolean; readonly saved: boolean;
 	readonly failure: string; readonly readError: string;
 	change: (patch: ThemePatch | null) => void;
-	refresh: () => Promise<void>; reload: () => void; discard: () => void; submit: (approved?: string) => Promise<void>;
+	refresh: () => Promise<void>; reload: () => Promise<void>; discard: () => void; submit: (approved?: string) => Promise<void>;
 };
 
 export type OpenEditor = (port: {
 	url: string; signal: AbortSignal; parse: (raw: unknown) => ThemeMeta | null;
-	writable: () => boolean; saved: () => void; confirmed: (actual: ThemeMeta, sent: ThemePatch) => boolean;
+	writable: () => boolean; saved: () => Promise<unknown>; confirmed: (actual: ThemeMeta, sent: ThemePatch) => boolean;
 }) => FileEditor;
 
 /** 파일 편집기는 한 번 보낸 변경을, 테마는 까닭까지 포함한 사용자의 원래 선택을 기억한다. */
@@ -73,11 +73,15 @@ function themeEditor(file: FileEditor) {
 		get partial() { return partial; }, get split() { return !!plan?.split; },
 		get failure() { return mismatch ? '저장 뒤 다시 읽은 값이 달라졌습니다.' : file.failure; },
 		get readError() { return file.readError; },
-		change, discard, submit, reload: () => file.reload(),
+		change, discard, submit,
 		async refresh() {
 			// 저장 도중 온 알림은 submit의 확인 GET과 그 뒤의 목록 갱신이 처리한다.
 			if (file.saving) return;
 			await file.refresh();
+			verify();
+		},
+		async reload() {
+			await file.reload();
 			verify();
 		}
 	};
@@ -105,7 +109,7 @@ export function comparisonSession(api: string, openEditor: OpenEditor) {
 		if (!editor) {
 			editor = themeEditor(openEditor({
 				url: api + '/' + encodeURIComponent(id), signal, confirmed,
-				writable: () => writable(id), saved: () => void refresh(),
+				writable: () => writable(id), saved: refresh,
 				parse: (raw) => catalog ? readTheme(id, raw, catalog.reasons) : null
 			}));
 			editors.set(id, editor);
