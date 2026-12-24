@@ -17,6 +17,7 @@
 	toastOptions={{
 		classes: {
 			toast: "cn-toast",
+			actionButton: "[@media(hover:none)]:h-11!",
 		},
 	}}
 	{...restProps}

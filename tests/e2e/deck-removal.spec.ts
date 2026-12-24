@@ -47,7 +47,7 @@ test('지우면 답을 기다리지 않고 카드가 빠지고, 되돌리면 같
 	await expect(deck(page, 'book')).toHaveCount(0);
 	await expect(toast(page, '「책」 덱을 지우는 중입니다')).toBeVisible();
 	await expect(deckMenu(page, '글')).toBeFocused();
-	await expect.poll(() => held.seen).toEqual(['/api/decks/book']);
+	await expect.poll(() => held.seen, WAIT).toEqual(['/api/decks/book']);
 
 	// 지우는 중에 온 목록이 그 덱을 다시 보이지 않는다.
 	const other = join((await site.git('rev-parse', '--show-toplevel')).trim(), 'decks/article/deck.json');
@@ -65,6 +65,8 @@ test('지우면 답을 기다리지 않고 카드가 빠지고, 되돌리면 같
 
 	await button(page, '되돌리기').click();
 	await expect(deck(page, 'book')).toBeVisible(LANDED);
+	// 목록은 커밋을 보고 먼저 바뀔 수 있다. 작업 폴더와 인덱스는 답이 온 뒤에 견준다.
+	await expect(toast(page, '되돌리는 중')).toHaveCount(0, LANDED);
 	expect(await site.git('ls-tree', '-r', 'HEAD', 'decks/book')).toBe(before);
 	expect(await site.git('show', 'HEAD:decks/article/deck.json')).toContain('고친 글');
 	expect(await site.git('status', '--porcelain')).toBe('');
@@ -114,8 +116,10 @@ test('지운 덱을 연 편집기는 저장을 멈추고 알리며, 되돌아오
 	const banner = editor.locator('[data-save-banner]');
 	await expect(banner).toContainText('덱이 지워졌습니다. 되돌리면 이어서 편집할 수 있습니다.', WAIT);
 	await expect(banner.getByRole('button', { name: '덮어쓰기' })).toHaveCount(0);
-	await editor.getByRole('textbox', { name: '덱 제목' }).fill('이어 쓴 글');
-	await editor.getByRole('textbox', { name: '덱 제목' }).press('Enter');
+	await editor.getByRole('radio', { name: '덱 설정' }).click();
+	const title = editor.getByRole('textbox', { name: '덱 제목' });
+	await title.fill('이어 쓴 글');
+	await title.press('Enter');
 	await expect(editor.locator('[data-save-status]')).toHaveAttribute('data-pending', '1');
 	await expect(editor.locator('[data-save-status]')).toHaveText('저장 못 함');
 	// 편집을 모아 보내는 시간이 지나도 없는 덱에 저장하지 않는다.
@@ -152,6 +156,7 @@ test('키보드로 메뉴를 열어 지우면 다음 카드, 앞 카드, 새 덱
 	await expect(deckMenu(page, front)).toBeFocused();
 
 	await page.keyboard.press('Enter');
+	await expect(page.getByRole('menuitem', { name: '복제', exact: true })).toBeFocused();
 	await page.keyboard.press('End');
 	await expect(removal).toBeFocused();
 	await page.keyboard.press('Enter');
@@ -181,7 +186,9 @@ test.describe('휴대폰 폭', () => {
 		await items.last().tap();
 		await expect(deck(page, 'book')).toHaveCount(0);
 		await expect(toast(page, '「책」 덱을 지웠습니다')).toBeVisible(LANDED);
-		await button(page, '되돌리기').tap();
+		const undo = button(page, '되돌리기');
+		expect((await undo.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+		await undo.tap();
 		await expect(deck(page, 'book')).toBeVisible(LANDED);
 	});
 });
