@@ -130,6 +130,27 @@ test('찾는 동안 다른 손이 덱을 저장하면 비율을 바꾸지 않고
 	await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
+test('찾는 동안 연 설정 창과 적던 값은 비율이 바뀐 뒤에도 남고 저장된다', async ({ page, controls }) => {
+	const { release, count } = await hold(page);
+	await controls.open(edgeDeck);
+	await settings(page);
+	await radio(ratio(page), '16:10').click();
+	await expect.poll(count).toBe(4);
+	await button(page, '구간 설정').click();
+	const dialog = page.getByRole('dialog', { name: '구간 설정' });
+	await dialog.getByLabel('범위 시작').fill('0.1');
+	await controls.save('setCanvas', async () => { release(); }, (_, deck) => {
+		expect(deck.canvas.h).toBe(800);
+		return Promise.resolve();
+	});
+	await expect(dialog.getByLabel('범위 시작')).toHaveValue('0.1');
+	await controls.save('setRange', () => button(dialog, '범위 적용').click(), (_, deck) => {
+		expect(deck.segments[0]?.range).toEqual([0.1, 1]);
+		return Promise.resolve();
+	});
+	await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
 test('그림을 다 읽지 못하면 모두 모양 그대로 두고 알린다', async ({ page, controls }) => {
 	await page.route('**/decks/demo/thumbnails/1?*', (route) => route.fulfill({ status: 503 }));
 	await controls.open(edgeDeck);

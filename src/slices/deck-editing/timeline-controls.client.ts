@@ -22,12 +22,13 @@ export function sameSelection(start: EditorView, current: EditorView) {
 		start.generation.id === current.generation.id && start.writable === current.writable;
 }
 
-/** 임시 그림을 기다릴 때는 직전 문서가 사라졌다고 보지 않는다. 그림 순번은 훑을 때마다 달라진다. */
+/** 임시 그림을 기다릴 때는 직전 문서가 사라졌다고 보지 않는다. 그림 순번은 훑을 때마다 달라진다. 비율이나 맞춤이 바뀌면 끌던 손은 놓는다. */
 export function sameLayout(start: EditorView, current: EditorView) {
 	const before = start.preview?.result;
 	const after = current.preview?.result;
-	return sameSelection(start, current) && (!before || !after ||
-		(before.document === after.document && before.layout.batch === after.layout.batch));
+	return sameSelection(start, current) && start.deck.canvas.h === current.deck.canvas.h &&
+		start.segment?.canvas?.fit === current.segment?.canvas?.fit &&
+		(!before || !after || (before.document === after.document && before.layout.batch === after.layout.batch));
 }
 
 /** 장면이 없거나 더 새 판으로 작성된 구간은 명시적으로 장면을 교체하기 전까지 보존한다. */

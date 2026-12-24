@@ -6,7 +6,7 @@ import type { EditorPosition } from './editor.client.ts';
 import { createEditorSession, type EditorSnapshot } from './editor-session.client.ts';
 import { formatDeck, type DeckJson } from './format.wire.ts';
 import type { PreviewGenerationJson, PreviewMessageJson } from './preview.client.ts';
-import { sameSelection } from './timeline-controls.client.ts';
+import { sameLayout, sameSelection } from './timeline-controls.client.ts';
 
 const generation: PreviewGenerationJson = {
 	id: '0123456789abcdef', player: '/g/0123456789abcdef/player.html', themes: {}, scenes: {},
@@ -126,6 +126,27 @@ describe('덱 편집 탭', () => {
 		expect(t.view.deck).toEqual(original);
 		expect(t.step('redo')).toBe(true);
 		expect(t.state.save.pending).toBe(0);
+	});
+
+	it('늦게 적용되는 비율과 맞춤은 열어 둔 설정 창과 확인 중인 파일을 두고, 끌던 손만 놓는다', async () => {
+		const t = tab();
+		await t.open();
+		for (const op of [
+			{ kind: 'setCanvas', canvas: { w: 1280, h: 800 }, redraw: [] },
+			{ kind: 'setFit', keep: [], redraw: ['a'] }
+		] satisfies EditJson[]) {
+			const before = t.view;
+			const reading = Promise.withResolvers<ArrayBuffer>();
+			const file = new File(['그림'], 'a.png');
+			vi.spyOn(file, 'arrayBuffer').mockReturnValue(reading.promise);
+			const chosen = t.actions.media(file);
+			expect(t.actions.commit(op), op.kind).toBe(true);
+			reading.resolve(new TextEncoder().encode('그림').buffer);
+			expect(await chosen, op.kind).toMatchObject({ ok: true });
+			expect(sameSelection(before, t.view), op.kind).toBe(true);
+			// 장면의 자리가 달라져 끌던 좌표는 더 쓸 수 없다
+			expect(sameLayout(before, t.view), op.kind).toBe(false);
+		}
 	});
 
 	it('열네 가지 확정 동작은 저장에 한 번씩 들어가고 같은 횟수만큼 되돌리면 처음 덱이다', async () => {
