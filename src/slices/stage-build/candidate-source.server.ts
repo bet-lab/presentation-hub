@@ -2,9 +2,13 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { readBlobs } from '../../platform/git-blobs.server.ts';
 import { GIT_BUFFER_LIMIT, gitText } from '../../platform/git.server.ts';
+import { runSeveral } from '../../platform/run-several.server.ts';
 import { ContentPackageFile } from './generation.values.ts';
 
 type CandidateFile = { path: string; oid: string; size: number; mode: string };
+
+/** 함께 쓰는 파일의 수. 저장할 때마다 내용의 모든 파일을 꺼내므로 하나씩 쓰면 기기가 바쁠수록 저장이 늦어진다. */
+const TOGETHER = 8;
 
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 const oid = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
@@ -38,13 +42,12 @@ export async function extractCandidate(
 	}
 
 	for await (const batch of readBlobs(root, files)) {
-		for (const [{ path, mode }, bytes] of batch) {
-			if (!validJson(path, bytes)) return null;
-			const file = join(dest, path);
-			await mkdir(dirname(file), { recursive: true });
-			// 이름이 같은 파일로 풀리면 덮어쓰지 않고 실패한다.
-			await writeFile(file, bytes, { flag: 'wx', mode: mode === '100755' ? 0o755 : 0o644 });
-		}
+		if (!batch.every(([{ path }, bytes]) => validJson(path, bytes))) return null;
+		const folders = new Set(batch.map(([{ path }]) => dirname(join(dest, path))));
+		await runSeveral([...folders], TOGETHER, (folder) => mkdir(folder, { recursive: true }));
+		// 이름이 같은 파일로 풀리면 덮어쓰지 않고 실패한다.
+		await runSeveral(batch, TOGETHER, ([{ path, mode }, bytes]) =>
+			writeFile(join(dest, path), bytes, { flag: 'wx', mode: mode === '100755' ? 0o755 : 0o644 }));
 	}
 	const taken = new Map(files.map(({ path, oid, mode }) => [path, mode + ' ' + oid]));
 	return ContentPackageFile.INSTALL_INPUTS.every((entry) => taken.has(entry.name)) ? taken : null;
