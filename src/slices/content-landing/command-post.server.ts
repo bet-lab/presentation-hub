@@ -10,7 +10,7 @@ import { HUB_COMMAND_VERSION, HUB_COMMAND_VERSION_HEADER, type LandCommandJson }
 
 type Command = LandCommandJson | ExperimentCommandJson | TransferCommandJson | DropCommandJson | CollectCommand | ReplyCommandJson;
 
-// 앞선 저장이 끝나기를 큐에서 기다린 뒤 제 검사도 마쳐야 답이 온다. 장면이 많은 내용을 처음 검사하면 몇 분이 걸린다.
+// 앞선 저장과 검사가 끝나기를 기다린 뒤 제 검사도 마쳐야 답이 온다. 장면이 많은 내용을 처음 검사하면 몇 분이 걸린다.
 export const COMMAND_WAIT_MINUTES = 30;
 export const commandDeadline = () => AbortSignal.timeout(COMMAND_WAIT_MINUTES * 60_000);
 

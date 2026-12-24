@@ -4,6 +4,7 @@ import { NotPresenter, PresenterBootRejected, PresenterUnopened } from './boot.m
 import { connectBakedFrame } from './baked-frame.client.ts';
 import { readBakedPresenter, readPresenterBoot } from './boot.wire.ts';
 import { watchDeckInput } from './input.client.ts';
+import { fetchPictures } from './pictures.client.ts';
 import { showUnopened } from './unopened.client.ts';
 import { startView, type LinkPort, type LinkState, type ViewOptions } from './view.client.ts';
 
@@ -32,7 +33,8 @@ export function startPresenterView(root: HTMLElement, win: Window, o: PresenterV
 	}
 	const close = startView(root, boot, {
 		...viewOptions(win, o),
-		watchInput: (notify) => watchDeckInput(win, boot.frame, notify)
+		watchInput: (notify) => watchDeckInput(win, boot.frame, notify),
+		loadPicture: boot.pictures === null ? undefined : fetchPictures(win, boot.pictures)
 	});
 	win.addEventListener('pagehide', (event) => {
 		if (!event.persisted) close();
