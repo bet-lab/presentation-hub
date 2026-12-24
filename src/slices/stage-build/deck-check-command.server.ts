@@ -182,6 +182,12 @@ async function checkOpened(
 	const media = await mediaErrors(roots, read.deck, segments, ports);
 	const skipped = new Set(media.undrawable);
 	const findings: DeckFindingJson[] = [...theme, ...media.errors];
+	if (segments.length === 0) {
+		findings.push({
+			level: 'error', rule: 'no-segments', segment: null, stop: null, path: '/segments',
+			message: '구간이 하나도 없어 발표할 수 없습니다. 구간을 넣으세요.'
+		});
+	}
 	for (const { rule, path, message } of warnings) {
 		const place = placeOf(path);
 		if (UNPLAYABLE.has(rule) && place.segment !== null) skipped.add(place.segment);

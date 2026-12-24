@@ -92,6 +92,15 @@ describe('덱 검사 명령의 본체', { timeout: 120_000 }, () => {
 		});
 	});
 
+	it('구간이 없는 덱은 발표할 수 없으니 오류로 적고 1로 끝난다', async () => {
+		await put('empty', []);
+		expect(await run(['empty'])).toEqual({
+			code: 1, err: '',
+			out: '덱 empty · 구간 0개 · 정지 자리 0개\n오류 · 덱 전체 · /segments · 구간이 하나도 없어 발표할 수 없습니다. 구간을 넣으세요.\n오류 1개 · 경고 0개\n'
+		});
+		expect(JSON.parse((await run(['empty', '--no-draw', '--json'])).out).issues).toMatchObject([{ rule: 'no-segments', path: '/segments' }]);
+	});
+
 	it('없는 덱과 읽을 수 없는 덱은 1로 끝난다', async () => {
 		expect(await run(['nope'])).toMatchObject({ code: 1, out: expect.stringMatching(/^오류 · 덱 전체 · 덱 파일이 없다/m) });
 		await putDeck(root, 'broken', '{');
