@@ -148,11 +148,11 @@ export type Player = {
 	/** 발표 주소의 해시와 발표자 보기를 잇는 쪽에 내는 면 */
 	readonly linkSource: LinkSource;
 	/**
-	 * 배선이 해시의 자리(없으면 null), 해시에 자리를 적는 함수, 발표자 보기를 여는 함수를 넘겨 시작한다. 발표 문서는 그 자리에서
-	 * 부트 값의 덱을 열고 캡처 문서는 첫 자리에서 연다. embed 문서는 할 일이 없다(부모 창의 메시지를 기다린다). 발표자 보기 문서도
-	 * 할 일이 없다
+	 * 배선이 해시의 자리(없으면 null), 해시에 자리를 적는 함수, 발표자 보기를 여는 함수, 발표 시계가 이미 흐른 시간(ms)을 넘겨
+	 * 시작한다. 발표 문서는 그 자리에서 부트 값의 덱을 열고 캡처 문서는 첫 자리에서 연다. embed 문서는 할 일이 없다(부모 창의
+	 * 메시지를 기다린다). 발표자 보기 문서도 할 일이 없다
 	 */
-	start(initialAt: number | null, remember: RememberPlace, openPresenter: OpenPresenter): void;
+	start(initialAt: number | null, remember: RememberPlace, openPresenter: OpenPresenter, elapsedMs?: number): void;
 };
 
 /** 문서 모드에 맞는 입력과 무대를 연다. close로 대기와 듣기를 거둔다. */
@@ -485,7 +485,7 @@ export function createPlayer(o: PlayerOptions): Player {
 		},
 		deck: capture.window,
 		linkSource: page.linkSource,
-		start: (initialAt, remember, openPresenter) => page.start(initialAt, remember, openPresenter)
+		start: (initialAt, remember, openPresenter, elapsedMs) => page.start(initialAt, remember, openPresenter, elapsedMs)
 	};
 }
 
@@ -626,7 +626,7 @@ export type BakedBootJson = { data: BakedDeckDataJson; media: BakedMediaJson };
 /** 구운 덱에서 발표 화면만 세션과 키를 열고, 발표자 창과 그 안의 캡처 틀은 각자 받는 일만 한다. */
 type BakedPlayerPorts = PlayerPorts & {
 	role: 'stage' | 'presenter';
-	linkStage(source: LinkSource): { initialAt: number | null; publish: RememberPlace; openPresenter: OpenPresenter };
+	linkStage(source: LinkSource): { initialAt: number | null; initialElapsedMs: number; publish: RememberPlace; openPresenter: OpenPresenter };
 	showPresenter(data: unknown): void;
 	serveFrame(deck: DeckWindow): void;
 };
@@ -651,5 +651,5 @@ export function startBakedPlayer(root: HTMLElement, win: Window, scenes: BootSce
 		return;
 	}
 	const link = ports.linkStage(player.linkSource);
-	player.start(link.initialAt, link.publish, link.openPresenter);
+	player.start(link.initialAt, link.publish, link.openPresenter, link.initialElapsedMs);
 }

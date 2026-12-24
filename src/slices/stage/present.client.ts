@@ -47,8 +47,11 @@ export type DeckDocument = {
 	readonly watch: DeckWatch;
 	/** 발표 주소의 해시와 발표자 보기를 잇는 쪽에 내는 면 */
 	readonly linkSource: LinkSource;
-	/** 배선이 해시의 자리(없으면 null), 해시에 자리를 적는 함수, 발표자 보기를 여는 함수를 넘겨 시작한다. 한 번만 받는다 */
-	start(initialAt: number | null, remember: RememberPlace, openPresenter: OpenPresenter): void;
+	/**
+	 * 배선이 해시의 자리(없으면 null), 해시에 자리를 적는 함수, 발표자 보기를 여는 함수, 발표 시계가 이미 흐른 시간(ms)을 넘겨
+	 * 시작한다. 한 번만 받는다
+	 */
+	start(initialAt: number | null, remember: RememberPlace, openPresenter: OpenPresenter, elapsedMs?: number): void;
 	close(): void;
 };
 
@@ -147,7 +150,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 				else if (order.at !== undefined) o.decks.seek(order.at);
 			}
 		},
-		start: (initialAt, rememberPlace, open) => {
+		start: (initialAt, rememberPlace, open, elapsedMs = 0) => {
 			if (started) return;
 			started = true;
 			const deck = mode.deck;
@@ -158,7 +161,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 			const hashed = presenting && initialAt !== null ? StopIndex.parse(initialAt) : StopIndex.first();
 			const at = hashed instanceof InvalidValue ? StopIndex.first() : hashed;
 			if (presenting) {
-				clockFrom = o.effects.now();
+				clockFrom = o.effects.now() - elapsedMs;
 				remember = rememberPlace;
 				screen = o.fullscreen.supported() ? createFullscreenControl({ root: o.root, effects: o.effects, fullscreen: o.fullscreen }) : null;
 				openPresenter = () => {
