@@ -2,11 +2,7 @@
 import { clipChosen, pastedEdit, unknownMedia, type Clipped } from './editor-clipboard.client.ts';
 import type { EditorCommand, EditorView } from './editor.client.ts';
 import type { EditorSession } from './editor-session.client.ts';
-import { duplicateSelection, placeSegments, removeSelection } from './segment-list.client.ts';
-
-const layer = '[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"],[data-slot="command"]';
-// 체크박스에는 쓰는 중인 글이 없다. 켜고 끈 것을 바로 되돌릴 수 있게 편집기의 키를 받는다.
-const editable = 'input:not([type="checkbox"]),textarea,select,[contenteditable]:not([contenteditable="false"]),[role="textbox"]';
+import { duplicateSelection, layered, lifted, placeSegments, removeSelection, untouched, writing } from './segment-list.client.ts';
 
 // 주소에 선택이 남는다. 이 탭에서 문서를 새로 읽을 때만 같은 조작부로 초점을 되돌린다.
 const places = [
@@ -45,20 +41,15 @@ export function bindEditorKeys(
 	let composing = false;
 	keepFocus(root, signal);
 
-	/** 입력 칸에서 쓰는 중이거나, 대화창·메뉴·목록 상자가 열려 있거나, 편집이 잠긴 때다. */
-	function occupied(at: Element) {
-		return locked() || composing || !!at.closest(editable) || !!at.closest(layer) ||
-			!!document.querySelector(':is(' + layer + '):not([data-state="closed"]):not([hidden])');
-	}
+	/** 글을 조합하는 중이거나 편집이 잠긴 때다. */
+	const held = () => locked() || composing;
 
 	function accepts(event: Event) {
 		const at = event.target;
 		if (event.defaultPrevented || !(at instanceof Element)) return false;
 		if (!root.contains(at) && at !== document.body && at !== document.documentElement) return false;
-		return !occupied(at);
+		return !held() && !writing(at);
 	}
-
-	const lifted = () => !!document.querySelector('[data-lifted]');
 
 	/** 초점이 있는 줄이 고른 것에 없으면 그 줄을 먼저 고른다. 검색에 가려진 구간이 대신 지워지지 않는다. */
 	function focused() {
@@ -71,7 +62,7 @@ export function bindEditorKeys(
 	function saves(event: KeyboardEvent) {
 		const at = event.target;
 		return (event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.code === 'KeyS' &&
-			!event.defaultPrevented && at instanceof Element && !at.closest(layer) &&
+			!event.defaultPrevented && at instanceof Element && !layered(at) &&
 			(root.contains(at) || at === document.body || at === document.documentElement);
 	}
 
@@ -140,8 +131,6 @@ export function bindEditorKeys(
 	const placed = new Map<string | null, string>();
 	// 밀린 것을 넣으며 그 구간을 고른 때의 화면이다.
 	let arrived: EditorView | null = null;
-	/** 그때 고른 것과 편집하던 것이 지금도 그대로다. 함께 고른 구간만 바꾸면 판은 오르지 않는다. */
-	const untouched = (then: EditorView, now: EditorView) => then.revision === now.revision && then.chosen.join() === now.chosen.join();
 	let refused = '';
 
 	/**
@@ -162,8 +151,7 @@ export function bindEditorKeys(
 			refused = op ?? '';
 			return;
 		}
-		const waited = untouched(pressed, view) || (!!arrived && untouched(arrived, view));
-		if (!waited || lifted() || occupied(document.activeElement ?? document.body)) {
+		if (held() || !untouched(view, pressed, arrived)) {
 			if (!actions.commit(op)) return;
 		} else {
 			if (!placeSegments(actions, op)) return;

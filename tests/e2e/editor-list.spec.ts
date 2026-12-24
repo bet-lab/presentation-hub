@@ -700,3 +700,33 @@ test('검색하는 동안 키보드로 옮기면 보이는 줄만 건너간다',
 	await search.fill('');
 	await order(page, [p, q, s, t, r, u]);
 });
+
+test('메뉴 잘라내기가 늦게 끝나면 그사이 고른 구간과 초점을 두고, 기다렸으면 다음 구간으로 간다', async ({ page, site }) => {
+	await open(page, site, outline);
+	// 클립보드 쓰기를 붙잡아 둔다
+	await page.evaluate(() => {
+		navigator.clipboard.writeText = () => new Promise<void>((done) => { Reflect.set(window, 'release', done); });
+	});
+	const release = () => page.evaluate(() => Reflect.get(window, 'release')());
+	const cut = async (id: string) => {
+		await heading(page, id).click({ button: 'right' });
+		await menu(page).getByRole('menuitem', { name: /^잘라내기/ }).click();
+		await expect(menu(page)).toHaveCount(0);
+	};
+	await cut('p');
+	await heading(page, 'u').click();
+	await heading(page, 'u').focus();
+	await release();
+	await order(page, [q, r, s, t, u]);
+	await chosen(page, ['u'], 'u');
+	await expect(heading(page, 'u')).toBeFocused();
+
+	// 떨어진 둘을 잘라 내면 마지막 것의 다음 구간으로 간다
+	await heading(page, 'q').click();
+	await heading(page, 's').click({ modifiers: ['ControlOrMeta'] });
+	await cut('s');
+	await release();
+	await order(page, [r, t, u]);
+	await chosen(page, ['t'], 't');
+	await expect(heading(page, 't')).toBeFocused();
+});

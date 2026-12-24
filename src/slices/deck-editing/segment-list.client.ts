@@ -67,6 +67,31 @@ export function afterSelection(view: EditorView) {
 	return index < 0 ? view.deck.segments.length : index + 1;
 }
 
+const layer = '[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"],[data-slot="command"]';
+// 체크박스에는 쓰는 중인 글이 없다. 켜고 끈 것을 바로 되돌릴 수 있게 편집기의 키를 받는다.
+const editable = 'input:not([type="checkbox"]),textarea,select,[contenteditable]:not([contenteditable="false"]),[role="textbox"]';
+
+/** 대화창·메뉴·목록 상자 안이다. */
+export const layered = (at: Element) => !!at.closest(layer);
+
+/** 입력 칸에서 쓰는 중이거나, 대화창·메뉴·목록 상자가 열려 있다. */
+export const writing = (at: Element) => !!at.closest(editable) || layered(at) ||
+	!!document.querySelector(':is(' + layer + '):not([data-state="closed"]):not([hidden])');
+
+export const lifted = () => !!document.querySelector('[data-lifted]');
+
+/**
+ * 늦게 끝난 일이 고른 구간과 초점을 옮겨도 되는지 본다. then 가운데 하나에서 고른 것과 편집하던 것이 지금도 그대로이고,
+ * 구간을 집거나 다른 일을 시작하지 않았다. 함께 고른 구간만 바꾸면 판은 오르지 않는다.
+ */
+export function untouched(now: EditorView, ...then: (EditorView | null)[]) {
+	const focus = document.activeElement;
+	// 닫히는 중인 메뉴에 남은 초점은 다른 일이 아니다
+	const at = !focus || focus.closest('[role="menu"][data-state="closed"]') ? document.body : focus;
+	return then.some((view) => view?.revision === now.revision && view.chosen.join() === now.chosen.join()) &&
+		!lifted() && !writing(at);
+}
+
 /** 놓은 구간들을 고르고 첫 구간으로 간다. */
 export function placeSegments(actions: EditorActions, op: EditJson & { kind: 'duplicate' }) {
 	if (!actions.commit(op, { segment: op.ids[0], beat: 0 }, true)) return false;
@@ -82,12 +107,12 @@ export function duplicateSelection({ view, actions }: EditorPart) {
 	return placeSegments(actions, placeClip(view.deck, copied.clip, last + 1, actions.freshId));
 }
 
-/** 지운 자리의 다음 구간으로 가고, 없으면 앞 구간으로 간다. */
-export function removeSelection({ view, actions }: EditorPart, ids: readonly string[] = view.chosen) {
+/** 지운 자리의 다음 구간으로 가고, 없으면 앞 구간으로 간다. stay면 고른 것과 초점을 둔다. */
+export function removeSelection({ view, actions }: EditorPart, ids: readonly string[] = view.chosen, stay = false) {
 	if (!view.writable || !ids.length) return false;
 	const { segments } = view.deck;
 	const next = segments[segments.findLastIndex(({ id }) => ids.includes(id)) + 1] ?? segments.findLast(({ id }) => !ids.includes(id));
-	return actions.commit({ kind: 'remove', ids: [...ids] }, next && { segment: next.id, beat: 0 }, true);
+	return actions.commit({ kind: 'remove', ids: [...ids] }, stay || !next ? undefined : { segment: next.id, beat: 0 }, !stay);
 }
 
 /**
@@ -104,7 +129,7 @@ export async function clipSelection({ view, actions }: EditorPart, cut: boolean)
 		return cut ? '클립보드에 담지 못해 구간을 지우지 않았습니다.' : '클립보드에 담지 못했습니다.';
 	}
 	const now = actions.current();
-	if (cut && (now.deck !== view.deck || !removeSelection({ view: now, actions }, view.chosen))) {
+	if (cut && (now.deck !== view.deck || !removeSelection({ view: now, actions }, view.chosen, !untouched(now, view)))) {
 		return { message: `구간 ${view.chosen.length}개를 복사했습니다. 그사이 덱이 바뀌어 지우지는 않았습니다.`, all: null };
 	}
 	return clipped;
