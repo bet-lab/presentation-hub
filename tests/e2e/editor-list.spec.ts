@@ -609,3 +609,28 @@ test('초점이 있는 줄이 고른 것이 아니면 그 줄에 지우기·담�
 	expect(rows.toSpliced(3, 1).slice(0, 4)).toEqual(['p', 'r', 's', 't']);
 	await chosen(page, [rows[3] ?? ''], rows[3] ?? '');
 });
+
+test('메뉴를 연 사이 대상이 바깥에서 지워지면 메뉴를 닫고, 고른 것이 같으면 그대로 둔다', async ({ page, site }) => {
+	await open(page, site, outline);
+	const api = site.url + '/api/decks/outline';
+	/** 다른 편집자의 저장 */
+	async function write(deck: typeof outline) {
+		const current = await page.request.get(api);
+		const written = await page.request.put(api, {
+			headers: { origin: site.url, 'if-match': current.headers().etag ?? '' }, data: deck
+		});
+		expect(written.status()).toBe(204);
+	}
+	await heading(page, 'q').click({ button: 'right' });
+	await expect(menu(page)).toBeVisible();
+	await write({ ...outline, segments: [p, r, s, t, u] });
+	await order(page, [p, r, s, t, u]);
+	await expect(menu(page)).toHaveCount(0);
+	await chosen(page, ['r'], 'r');
+
+	await heading(page, 'r').click({ button: 'right' });
+	await expect(menu(page)).toBeVisible();
+	await write({ ...outline, title: '바뀐 차례', segments: [p, r, s, t, u] });
+	await expect(page.getByTitle('바뀐 차례', { exact: true })).toHaveCount(1);
+	await expect(menu(page)).toBeVisible();
+});

@@ -34,6 +34,8 @@
 	let speech = $state('');
 	let menuOpen = $state(false);
 	let menuAt = $state.raw<{ x: number; y: number } | HTMLElement | null>(null);
+	/** 메뉴를 연 때의 고른 구간. 메뉴는 이 대상에만 건다. */
+	let menuOn = '';
 	// 공급자가 스스로 만든 관리자는 기본 플러그인으로 먼저 한 번 돈다
 	const manager = new DragDropManager({ plugins: dragPlugins });
 	onDestroy(() => manager.destroy());
@@ -74,9 +76,15 @@
 		// 손가락으로 길게 누르면 집은 뒤에 오른쪽 누르기가 이어서 온다
 		if (lifted) return;
 		if (!view.chosen.includes(row.id)) actions.choose([row.id], { segment: row.id, beat: 0 });
+		menuOn = actions.current().chosen.join();
 		menuAt = at;
 		void tick().then(() => { menuOpen = true; });
 	}
+
+	// 바깥에서 지우거나 되돌려 대상이 달라졌으면 메뉴를 닫는다.
+	$effect(() => {
+		if (menuOpen && view.chosen.join() !== menuOn) menuOpen = false;
+	});
 
 	// 고르기·훑기는 같은 판의 촬영 요청을 다시 시작하지 않는다.
 	$effect(() => {
@@ -282,7 +290,8 @@
 		</div>
 		<p class="sr-only" id={uid + '-keys'}>Shift와 위아래 방향키로 이어서 고릅니다.{view.writable ? ' 스페이스로 집고 위아래 방향키로 옮긴 뒤 스페이스로 놓습니다. Esc로 취소합니다.' : ''}</p>
 		<p class="sr-only" role="status">{speech}</p>
-		<SegmentMenu {view} {actions} bind:open={menuOpen} at={menuAt} restore={() => { if (view.segment) focusSegment(view.segment.id); }} />
+		<SegmentMenu {view} {actions} bind:open={menuOpen} at={menuAt} aimed={() => actions.current().chosen.join() === menuOn}
+			restore={() => { if (view.segment) focusSegment(view.segment.id); }} />
 	</section>
 	<DragOverlay dropAnimation={null}>
 		{#snippet children(item)}
