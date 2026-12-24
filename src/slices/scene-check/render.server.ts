@@ -3,6 +3,7 @@ import {
 	CanvasOverflow,
 	Drawn,
 	Jumped,
+	ObjectsMisnamed,
 	RenderFailed,
 	Returned,
 	Revisited,
@@ -282,10 +283,17 @@ export const overflowsInPage = ({ w, h }: { w: number; h: number }): string | st
 	return problems;
 };
 
-/** 검사할 세 진행도는 중간에 끼어든 기본 멈춤점을 건너뛴다. 걷기와 건너뛰기는 서로 다른 문서에서 시작한다. 그리기 실패는 그 장면의 그 캔버스에서만 센다. */
-export async function render(url: string, canvas: Canvas, codec: PngCodec, capture: CaptureScreens, stops: readonly number[]): Promise<Rendering> {
+/**
+ * 검사할 세 진행도는 중간에 끼어든 기본 멈춤점을 건너뛴다. 걷기와 건너뛰기는 서로 다른 문서에서 시작한다. 그리기 실패는 그 장면의 그
+ * 캔버스에서만 센다. names 가 켜지면 걸어서 닿은 화면마다 물체의 이름도 보고, 같은 잘못은 처음 나온 화면에서 한 번만 적는다
+ */
+export async function render(
+	url: string, canvas: Canvas, codec: PngCodec, capture: CaptureScreens, stops: readonly number[], names = false
+): Promise<Rendering> {
 	const shots: Shot[] = [];
 	const overflows: CanvasOverflow[] = [];
+	const misnamed: ObjectsMisnamed[] = [];
+	const told = new Set<string>();
 	const draw = async (path: [number, Route][]): Promise<void> => {
 		const result = await capture({
 			url,
@@ -295,7 +303,7 @@ export async function render(url: string, canvas: Canvas, codec: PngCodec, captu
 				const progress = Progress.STEPS[at];
 				const index = progress && stops.indexOf(progress.value);
 				if (index === undefined || index < 0) throw new Error('검사할 진행도의 정지 자리가 없다');
-				return { at: index, inspect: route instanceof Walked };
+				return { at: index, inspect: route instanceof Walked, names: names && route instanceof Walked };
 			})
 		});
 		if (!result.ok) {
@@ -308,12 +316,15 @@ export async function render(url: string, canvas: Canvas, codec: PngCodec, captu
 			const screen = codec.decode(frame.png);
 			shots.push(new Shot(progress, route, screen));
 			if (frame.findings.length > 0) overflows.push(new CanvasOverflow(canvas, progress, screen, frame.findings.map((line) => Detail.of(line))));
+			const wrong = frame.misnamed.filter((line) => !told.has(line));
+			for (const line of wrong) told.add(line);
+			if (wrong.length > 0) misnamed.push(new ObjectsMisnamed(canvas, progress, wrong.map((line) => Detail.of(line))));
 		}
 	};
 	try {
 		await draw([[0, new Walked()], [1, new Walked()], [2, new Walked()], [1, new Rewound()], [0, new Rewound()]]);
 		await draw([[2, new Jumped()], [0, new Rewound()], [2, new Revisited()], [1, new Returned()]]);
-		return new Drawn(canvas, shots, overflows);
+		return new Drawn(canvas, shots, overflows, misnamed);
 	} catch (error) {
 		return new RenderFailed(canvas, Detail.of(error instanceof Error ? error.message : String(error)));
 	}

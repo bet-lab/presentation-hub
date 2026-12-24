@@ -51,6 +51,7 @@ const GOOD_SCENES = [
 	'lazy-card',
 	'lerp-card',
 	'media-card',
+	'named-marks',
 	'progress-part',
 	'sample-card',
 	'small-title',
@@ -545,6 +546,78 @@ async function writeClipScene(root: string, indexed: boolean): Promise<string> {
 	return hash;
 }
 
+/**
+ * 물체에 이름을 붙인 장면을 쓴다. draw 는 2D 캔버스에 그리는 줄, html 은 캔버스 위에 둔 요소다. 덱에는 제목과 값 셋이 있다.
+ * 그림은 늘 한 차례에 두 번 그린다(그리는 효과가 그 뒤 효과가 고친 값을 읽는다)
+ */
+async function writeNamedScene(root: string, id: string, draw: string, html: string): Promise<void> {
+	await writeScene(
+		root,
+		id,
+		`<script lang="ts">
+	import { drawObject, type SceneInput } from '@presentation-hub/scene-kit';
+
+	let { props, canvas, progress }: SceneInput<{ title: string; values: number[] }> = $props();
+	let board: HTMLCanvasElement;
+	let inked = $state(false);
+
+	$effect(() => {
+		board.width = canvas.width;
+		board.height = canvas.height;
+		const context = board.getContext('2d');
+		if (context === null) return;
+		context.fillStyle = inked ? '#1d3557' : '#ffffff';
+		const box = (x: number, y: number, w: number, h: number) => (): void => context.fillRect(x, y, w, h);
+${draw}
+	});
+
+	$effect(() => {
+		inked = true;
+	});
+</script>
+
+<canvas bind:this={board} style="display:block"></canvas>
+${html}
+`
+	);
+	const dir = join(root, 'scenes', id);
+	await writeFile(
+		join(dir, 'scene.ts'),
+		`import { defineScene, list, number, text } from '@presentation-hub/scene-kit';\n\nexport default defineScene({ id: '${id}', version: 1, name: '${id}', kind: 'slide', props: { title: text({ label: '제목' }), values: list(number({ label: '값' })) } });\n`
+	);
+	await writeFile(join(dir, 'preview.json'), `${JSON.stringify({ title: '달마다 쓴 전기', values: [30, 50, 40] })}\n`);
+}
+
+/**
+ * 이름이 저마다 물체 하나를 가리키는 장면. 하나뿐인 물체는 번호 없이, 여럿인 것은 번호와 값으로 부르고, 막대 하나를 둘로 나눠 그린다.
+ * 값은 진행도를 따라 자라므로 화면마다 다르다. 이름 없이 덱의 자리만 적은 제목과, 보이지 않아 보지 않는 틀린 이름표도 있다
+ */
+const NAMED_DRAW = `		drawObject(context, { name: '땅' }, box(80, 640, 900, 8));
+		for (const [i, value] of props.values.entries()) {
+			const grown = Math.round(value * progress);
+			const label = { name: '막대', id: i + 1, data: { 값: grown }, from: \`/values/\${i}\` };
+			drawObject(context, label, box(120 + 300 * i, 640 - 8 * grown, 160, 8 * grown));
+			drawObject(context, { name: '막대', id: i + 1 }, box(120 + 300 * i, 632 - 8 * grown, 160, 6));
+		}`;
+const NAMED_HTML = `<h1 data-object-from="/title" style="position:absolute;top:40px;left:80px;margin:0;font-size:48px">{props.title}</h1>
+{#each props.values as value, i (i)}
+	<p data-object="칩" data-object-id={i + 1} data-object-from="/values/{i}" style="position:absolute;top:660px;left:{120 + 300 * i}px;margin:0;font-size:24px">{value}</p>
+{/each}
+<p data-object="칩" style="position:absolute;top:660px;left:1000px;margin:0;visibility:hidden">숨긴 칩</p>`;
+
+/**
+ * 이름이 틀린 장면. 캔버스에는 번호 없이 여러 번 붙인 이름과 빈 이름이 처음부터 있고, 같은 번호의 다른 값은 끝에서만 나온다.
+ * 요소에는 덱에 없는 자리를 적었다. 하나는 이름 없이 자리만 적은 것이다
+ */
+const MISNAMED_DRAW = `		for (const [i, value] of props.values.entries()) {
+			drawObject(context, { name: '창문' }, box(120 + 300 * i, 200, 160, 160));
+			const [id, amount] = progress < 1 ? [i + 1, value] : [1, value + i];
+			drawObject(context, { name: '막대', id, data: { 값: amount } }, box(120 + 300 * i, 400, 160, 160));
+		}
+		drawObject(context, { name: ' ' }, box(1000, 200, 80, 80));`;
+const MISNAMED_HTML = `<h1 data-object-from="/titel" style="position:absolute;top:40px;left:80px;margin:0;font-size:48px">{props.title}</h1>
+<p data-object="칩" data-object-id="4" data-object-from="/values/3" style="position:absolute;top:600px;left:120px;margin:0;font-size:24px">{props.values.length}</p>`;
+
 const allowedVar = (): string => {
 	const name = THEME_CONTRACT.find((n) => n.startsWith('--color-'));
 	if (name === undefined) throw new Error('테마 계약에 색 변수가 없다');
@@ -606,6 +679,7 @@ const good = once(async () => {
 	await writeScene(content.root, 'zoom-cards', ZOOM_CARDS);
 	await writeImageScenes(content.root);
 	await writeClipScene(content.root, true);
+	await writeNamedScene(content.root, 'named-marks', NAMED_DRAW, NAMED_HTML);
 	await linkContent(content.root);
 	return content.root;
 });
@@ -630,7 +704,7 @@ async function keepImages(output: string): Promise<Kept[]> {
  * 그려 보면 걸리는 내용. 시험용 내용의 복사본에 위반 장면(rewind-break, overflow, path-break, missing-media, return-middle,
  * revisit-end, sibling-note, revealed-note, wide-label, nested-title, trim-title, padding-title, flat-title, short-title,
  * turned-title, missing-background)과 글이 잘리는 상자를 모은 장면(cut-cards), 캔버스 위로 잘리는 인라인 조각을 모은 장면
- * (edge-runs), 키워서 글이 잘리는 상자를 모은 장면(zoom-cuts), 색인이 잘린 영상을 둔 장면(tail-clip)을 넣고,
+ * (edge-runs), 키워서 글이 잘리는 상자를 모은 장면(zoom-cuts), 색인이 잘린 영상을 둔 장면(tail-clip), 물체의 이름이 틀린 장면(wrong-names)을 넣고,
  * media-card·srcset-card·lazy-card 가 가리키는 그림의 바이트를 그림이 아닌 것으로 바꾸고, lerp-card 와 css-motion 의 미리보기를 틀린 값으로
  * 바꾼다. 타입 오류는 두지 않는다(그려 보는 실패만으로 끝 판정이 실패하는지 본다)
  */
@@ -665,6 +739,7 @@ const bad = once(async () => {
 	await writeFile(join(content.root, 'media/objects', PROBE_HEX.slice(0, 2), PROBE_HEX), brokenPng);
 	await writeImageScenes(content.root);
 	await writeClipScene(content.root, false);
+	await writeNamedScene(content.root, 'wrong-names', MISNAMED_DRAW, MISNAMED_HTML);
 	// 장면의 칸 선언과 맞지 않는 미리보기(글 칸에 수, 선언에 없는 열쇠)와 값이 null 인 미리보기
 	await writeFile(join(content.root, 'scenes/lerp-card/preview.json'), '{ "title": 3, "subtitle": "둘째 줄" }\n');
 	await writeFile(join(content.root, 'scenes/css-motion/preview.json'), 'null\n');
@@ -1133,6 +1208,30 @@ test.describe('pnpm check:scenes', () => {
 		// 끊긴 요청을 세지 않아도 읽지 못한 영상은 영상의 오류로 걸린다
 		const found = of(failuresOf((await badScenes()).output), 'tail-clip');
 		expect(found.map((failure) => [failure.rule, failure.canvas])).toEqual(CANVASES.map((canvas) => ['render-failed', canvas]));
+	});
+
+	test('물체에 붙인 이름은 기본 테마의 1280x720 에서만 보고, 틀린 것마다 처음 나온 진행도에서 한 번 object-name 으로 알린다', async () => {
+		const found = of(failuresOf((await badScenes()).output), 'wrong-names');
+		expect(found).toEqual([
+			{
+				rule: 'object-name', scene: 'wrong-names', canvas: '1280x720',
+				message: [
+					'진행도 0: 이름이 빈 물체가 있다. 이름을 적거나 이름표를 뗀다',
+					'물체 「창문」: 같은 이름이 여럿인데 번호가 없는 것이 있다. 물체마다 다른 번호를 붙인다',
+					'이름 없는 물체: 적은 자리 /titel 에 덱의 값이 없다',
+					'물체 「칩」 4번: 적은 자리 /values/3 에 덱의 값이 없다'
+				].join('; ')
+			},
+			{
+				rule: 'object-name', scene: 'wrong-names', canvas: '1280x720',
+				message: '진행도 1: 물체 「막대」 1번: 같은 번호에 다른 값을 적었다(값 30, 51). 다른 물체면 번호를 달리 붙인다'
+			}
+		]);
+		// 한 차례에 두 번 그린 그림, 나눠 그린 물체, 화면마다 달라지는 값, 보이지 않는 이름표는 걸리지 않는다
+		const good = await goodScenes();
+		expect(good.code, good.output).toBe(0);
+		expect(drawnOf(good.output)).toContain('named-marks');
+		expect(of(failuresOf(good.output), 'named-marks')).toEqual([]);
 	});
 
 	test('스킬 예제 장면이 check:scenes 를 통과한다', async () => {

@@ -38,7 +38,7 @@ vi.mock(import('../../src/slices/capture/index.server.ts'), async (original) => 
 		const [, theme] = /"theme":"([\w-]+)"/.exec(text) ?? [];
 		const [, height] = /"canvas":\{"w":1280,"h":(\d+)\}/.exec(text) ?? [];
 		if (!steps.at(0)?.inspect) chrome.drawn.push([scene, theme, height].join(' '));
-		return { ok: true, shots: steps.map(() => ({ png, findings: text.includes('넘치는 글') ? ['글이 넘친다'] : [] })) };
+		return { ok: true, shots: steps.map(() => ({ png, findings: text.includes('넘치는 글') ? ['글이 넘친다'] : [], misnamed: [] })) };
 	}
 }));
 
