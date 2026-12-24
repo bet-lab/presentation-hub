@@ -34,6 +34,9 @@ const MOVED = '요소를 다시 확인하는 중입니다. 잠시 뒤에 다시 
 let serial = 0;
 
 const isSame = (a: AdjustPlace, b: AdjustPlace): boolean => a.at === b.at && a.text === b.text && a.tag === b.tag && a.of === b.of;
+/** 자리만 남긴다. 무대는 값이 undefined인 칸도 적힌 것으로 보고 거절하므로 없는 칸은 싣지 않는다 */
+const placeOnly = ({ at, text, tag, of }: AdjustPlace): PlaceJson =>
+	({ at, ...(text !== undefined && { text }), ...(tag !== undefined && { tag }), ...(of !== undefined && { of }) });
 const find = (list: readonly AdjustJson[] | undefined, place: AdjustPlace | null) => place ? list?.find((item) => isSame(item, place)) : undefined;
 const hasLetters = (item: AdjustJson | undefined): boolean => LETTERS.some((key) => item?.[key] !== undefined);
 
@@ -78,7 +81,8 @@ export function createElementTool(actions: EditorActions) {
 	/** 답을 받은 때의 덱이나 그 뒤에 이 도구가 저장한 덱. 지금 덱이 이것이 아니면 다시 고를 때까지 값을 쓰지 않는다 */
 	let trusted: DeckJson | null = null;
 	let wanted: Wanted | null = null;
-	let wantedIn: DeckJson | null = null;
+	/** 자유 배치에서 상자 도구가 고른 글 상자의 칸. 무대는 그 칸을 그린 상자의 자리로 답할 수 있어 wanted와 따로 둔다 */
+	let boxAt: string | null = null;
 	/** 답을 받기 전에 그림이 바뀌면 새 그림에서 다시 할 일 */
 	let intent: Point | 'up' | null = null;
 	/** 찾지 못했을 때 이어서 찾아볼 자리 */
@@ -111,14 +115,15 @@ export function createElementTool(actions: EditorActions) {
 		clearTimeout(askTimer);
 		asked = send(act);
 		// 무대가 읽지 못하는 자리에는 답이 없다
-		if (asked) askTimer = setTimeout(() => answered(null, null), WAIT_MS);
+		if (asked) askTimer = setTimeout(() => answered(null), WAIT_MS);
 	}
 	function forget() {
 		picked = live = wanted = ownPlace = null;
 		whole = false;
 		others = [];
 	}
-	function answered(next: PickedJson | null, grid: ColumnsJson | null) {
+	/** grid가 없으면 답을 받지 못한 것이다. 고르기만 그만두고 단 묶음은 둔다 */
+	function answered(next: PickedJson | null, grid?: ColumnsJson | null) {
 		clearTimeout(askTimer);
 		asked = 0;
 		const other = next ? undefined : others.shift();
@@ -132,8 +137,10 @@ export function createElementTool(actions: EditorActions) {
 		again = choosing = false;
 		intent = null;
 		trusted = view?.deck ?? null;
-		columns = grid;
-		columnPlace = adjust[grid?.own ?? -1] ?? null;
+		if (grid !== undefined) {
+			columns = grid;
+			columnPlace = adjust[grid?.own ?? -1] ?? null;
+		}
 		if (!next || !view) forget();
 		else {
 			if (!same) whole = startsWithList(next, adjust);
@@ -142,7 +149,6 @@ export function createElementTool(actions: EditorActions) {
 			live = null;
 			ownPlace = adjust[next.own ?? -1] ?? null;
 			wanted = { place: next.place, list: next.list?.at ?? null, size: lengthOf(view, next.list?.at ?? null) };
-			wantedIn = view.deck;
 			if (climb) up();
 		}
 		if (attempt && !worn && !asked) wear();
@@ -150,15 +156,17 @@ export function createElementTool(actions: EditorActions) {
 	/** 새 그림에서는 무대가 고른 것을 잊는다. 하려던 일이 있으면 그것을 하고, 아니면 같은 요소를 다시 고른다 */
 	function look() {
 		if (intent && intent !== 'up') {
-			ask({ act: 'pick', ...intent });
+			ask({ act: 'pick', x: intent.x, y: intent.y });
 			return;
 		}
 		others = [];
 		again = !!picked;
+		// 앞 멈춤점에는 없던 상자도 다시 찾는다
+		if (boxAt !== null) wanted ??= { place: { at: boxAt }, list: null, size: null };
 		if (wanted && view) {
 			const { place, list, size } = wanted;
-			// 내용 칸에서 그 글을 고치면 적어 둔 글이 낡는다. 목록의 길이가 그대로면 그 번호가 같은 글이다
-			if (place.text !== undefined && wantedIn !== view.deck && lengthOf(view, list) === size) others.push({ ...place, text: undefined });
+			// 내용 칸에서 그 글을 적는 동안과 고친 뒤에는 적어 둔 글이 낡는다. 목록의 길이가 그대로면 그 번호가 같은 글이다
+			if (place.text !== undefined && lengthOf(view, list) === size) others.push(placeOnly({ ...place, text: undefined }));
 			// 멈춤점마다 차례로 서는 글은 지금 보이는 글이 이어받는다
 			if (whole && list !== null) others.push({ at: list });
 		}
@@ -171,7 +179,7 @@ export function createElementTool(actions: EditorActions) {
 		intent = at;
 		others = [];
 		again = false;
-		if (picture) ask({ act: 'pick', ...at });
+		if (picture) ask({ act: 'pick', x: at.x, y: at.y });
 	}
 	function up() {
 		settle();
@@ -181,11 +189,10 @@ export function createElementTool(actions: EditorActions) {
 		if (picture) ask({ act: 'up' });
 	}
 	/** 덱에 적힌 항목의 요소를 고른다 */
-	function choose({ at, text, tag, of }: AdjustPlace) {
+	function choose(place: AdjustPlace) {
 		if (paused || isFree()) return;
 		forget();
-		wanted = { place: { at, text, tag, of }, list: null, size: null };
-		wantedIn = view?.deck ?? null;
+		wanted = { place: placeOnly(place), list: null, size: null };
 		intent = null;
 		if (picture) look();
 	}
@@ -203,7 +210,7 @@ export function createElementTool(actions: EditorActions) {
 		hoverAsked = 0;
 		const next = hoverNext;
 		hoverNext = null;
-		if (next && !dragging && !paused && !isFree()) hoverAsked = send({ act: 'hover', ...next });
+		if (next && !dragging && !paused && !isFree()) hoverAsked = send({ act: 'hover', x: next.x, y: next.y });
 		if (hoverAsked) hoverTimer = setTimeout(point, HOVER_MS);
 	}
 	function leave() {
@@ -388,7 +395,7 @@ export function createElementTool(actions: EditorActions) {
 		paused = stopped;
 		if (elsewhere) {
 			forget();
-			columns = columnPlace = null;
+			columns = columnPlace = boxAt = null;
 		}
 		if (elsewhere || preview?.error) {
 			intent = null;
@@ -407,9 +414,9 @@ export function createElementTool(actions: EditorActions) {
 		const item: unknown = Array.isArray(boxes) && box !== null ? boxes[box] : null;
 		const isText = !!item && typeof item === 'object' && 'kind' in item && item.kind === 'text';
 		const at = isText ? `/boxes/${box}/text` : null;
-		if ((wanted?.place.at ?? null) === at) return false;
+		if (boxAt === at) return false;
+		boxAt = at;
 		forget();
-		if (at !== null) wanted = { place: { at }, list: null, size: null };
 		return true;
 	}
 

@@ -193,6 +193,6 @@
 
 <style>
 	@media (hover: none) {
-		.element :global([data-slot='select-trigger']) { height: 2.75rem; }
+		.element :global(:is([data-slot='select-trigger'], [data-slot='input-group'])) { height: 2.75rem; }
 	}
 </style>

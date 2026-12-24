@@ -30,7 +30,11 @@ function open(adjust?: AdjustJson[]) {
 	const source = frame.contentWindow;
 	if (!source) throw new Error('틀이 없다');
 	const sent: ElementCommandJson[] = [];
-	vi.spyOn(source, 'postMessage').mockImplementation((command: ElementCommandJson) => { sent.push(command); });
+	vi.spyOn(source, 'postMessage').mockImplementation((command: ElementCommandJson) => {
+		// 무대는 값이 undefined인 칸이 든 자리를 거절한다
+		expect(command).toStrictEqual(JSON.parse(JSON.stringify(command)));
+		sent.push(command);
+	});
 	const segment = (id: string) => ({
 		id, scene: 'steps', sceneVersion: 1, seed: 1, props: { title: '제목', points: ['가', '나', '다'] }, beats: [{ at: 1 }], ...(adjust && { adjust })
 	});
@@ -68,10 +72,10 @@ function open(adjust?: AdjustJson[]) {
 		source, origin: location.origin, data: { ...to, type: 'element-state', ...data }
 	}));
 	const answer = (next: PickedJson | null, grid: ColumnsJson | null = null) => reply({ picked: next, columns: grid });
-	const redraw = () => {
+	const redraw = (box: number | null = null) => {
 		seq++;
 		drawn = drawing();
-		sync();
+		sync(false, box);
 	};
 	sync();
 	answer(null);
@@ -104,6 +108,19 @@ afterEach(() => {
 	document.body.replaceChildren();
 	vi.restoreAllMocks();
 	vi.useRealTimers();
+});
+
+// 무대는 모르는 칸이 든 말을 버린다. 부르는 쪽이 자리에 다른 값을 함께 실어도 좌표만 보낸다
+it('가리키고 고를 때는 좌표만 보낸다', () => {
+	const h = open();
+	const at = { x: 3, y: 4, scale: 0.5 };
+	h.tool.point(at);
+	expect(h.sent.at(-1)).not.toHaveProperty('scale');
+	h.tool.pick(at);
+	expect(h.sent.at(-1)).not.toHaveProperty('scale');
+	h.redraw();
+	expect(h.sent.at(-1)).toMatchObject({ act: 'pick', x: 3, y: 4 });
+	expect(h.sent.at(-1)).not.toHaveProperty('scale');
 });
 
 describe('시작하는 쪽', () => {
@@ -159,8 +176,10 @@ describe('고르기', () => {
 
 	it('무대가 답하지 않으면 2초 뒤에 그만둔다', () => {
 		const h = open();
+		h.pick(null, columns);
 		h.tool.pick({ x: 1, y: 1 });
 		vi.advanceTimersByTime(2000);
+		expect(h.tool.columns).toEqual(columns);
 		expect(h.tool.holding).toBe(false);
 	});
 
@@ -172,12 +191,30 @@ describe('고르기', () => {
 		h.redraw();
 		expect(h.sent.at(-1)).toMatchObject({ act: 'look', place: { at: '/points/1', text: '나' } });
 		h.answer(null);
-		expect(h.sent.at(-1)).toMatchObject({ act: 'look', place: { at: '/points/1', text: undefined } });
+		expect(h.sent.at(-1)).toHaveProperty('place', { at: '/points/1' });
 		h.answer(null);
 		expect(h.sent.at(-1)).toMatchObject({ act: 'look', place: { at: '/points' } });
 		h.answer(point({ place: { at: '/points/0', text: '가' }, text: '가' }));
 		expect(h.tool.whole).toBe(true);
 		expect(h.tool.picked?.text).toBe('가');
+	});
+
+	it('내용 칸에 글을 적는 동안의 그림에서도 고른 채로 남는다. 덱은 아직 그대로다', () => {
+		const h = open();
+		h.pick(point());
+		h.redraw();
+		h.answer(null);
+		expect(h.sent.at(-1)).toHaveProperty('place', { at: '/points/1' });
+		h.answer(point({ place: { at: '/points/1', text: '나무' }, text: '나무' }));
+		expect(h.tool.picked?.text).toBe('나무');
+	});
+
+	it('고친 요소의 목록에서 고르면 그 항목의 자리만 묻는다', () => {
+		const h = open([{ at: '/points/1', text: '나', size: 40 }]);
+		h.tool.choose({ at: '/points/1', text: '나' });
+		expect(h.sent.at(-1)).toHaveProperty('place', { at: '/points/1', text: '나' });
+		h.answer(point({ own: 0 }));
+		expect(h.tool.own?.size).toBe(40);
 	});
 
 	it('가리킨 자리는 답을 받은 뒤 마지막 것 하나만 다시 묻는다', () => {
@@ -350,6 +387,27 @@ describe('끌기', () => {
 		vi.advanceTimersByTime(100);
 		expect([h.commit.mock.calls.length, h.draft.mock.calls.length]).toEqual([1, 1]);
 		expect(h.adjust).toEqual([{ at: '/title', move: [6, 15] }]);
+	});
+
+	it('자유 배치에서는 상자 도구가 고른 글 상자를 따라간다. 무대가 상자의 자리로 답해도 다시 묻지 않고, 안 보이던 상자는 다음 그림에서 찾는다', () => {
+		const h = open();
+		h.replace((deck) => ({ ...deck, segments: deck.segments.map((row) => ({
+			...row, scene: 'free-layout', props: { boxes: [{ kind: 'text', text: '글' }, { kind: 'image' }, { kind: 'text', text: '끝' }] }
+		})) }));
+		h.redraw(0);
+		expect(h.sent.at(-1)).toMatchObject({ act: 'look', place: { at: '/boxes/0/text' } });
+		h.answer(picked({ place: { at: '/boxes/0', text: '글' }, text: '글' }));
+		const { length } = h.sent;
+		h.sync(false, 0);
+		expect([h.sent.length, h.tool.picked?.text]).toEqual([length, '글']);
+		h.sync(false, 1);
+		expect(h.tool.picked).toBeNull();
+		h.sync(false, 2);
+		h.answer(null);
+		h.sync(false, 2);
+		expect(h.sent.at(-1)).toMatchObject({ act: 'look', place: { at: '/boxes/2/text' } });
+		h.redraw(2);
+		expect(h.sent.at(-1)).toMatchObject({ act: 'look', seq: 3, place: { at: '/boxes/2/text' } });
 	});
 
 	it('핀을 찍거나 시간축을 훑으면 걸어 본 것을 걷고 고른 요소는 기억한다', () => {
