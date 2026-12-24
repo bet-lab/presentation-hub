@@ -5,8 +5,8 @@ import { hideResult, showResult, showWorking } from '$hub-ui/parts/result-toast.
 import { sourceTag } from './create-deck.client.ts';
 import type { DeckRemoval } from './ports.ts';
 
-/** 서버가 후보를 검사하는 시간까지 기다린다. */
-const WAIT_MS = 120_000;
+/** 앞선 저장이 끝나기를 기다리는 시간까지 넣는다. */
+const TAG_MS = 60_000;
 
 type Hidden = { done: boolean };
 type Target = { id: string; name: string; url: string; workspace?: string; ports: DeckRemoval };
@@ -50,9 +50,8 @@ export async function removeDeck(target: Target): Promise<void> {
 	const notice = 'deck-removal:' + key;
 	hidden.set(key, { done: false });
 	showWorking(notice, `「${name}」 덱을 지우는 중입니다`);
-	const signal = AbortSignal.timeout(WAIT_MS);
-	const etag = await sourceTag(url, signal);
-	const result = etag ? await ports.deleteDeckFile({ id, workspace, etag, signal })
+	const etag = await sourceTag(url, AbortSignal.timeout(TAG_MS));
+	const result = etag ? await ports.deleteDeckFile({ id, workspace, etag })
 		: { ok: false as const, message: '덱을 확인하지 못해 지우지 않았습니다.' };
 	const reload = lists.get(spaceOf(workspace));
 	if (!result.ok) {
@@ -74,7 +73,7 @@ async function restoreDeck(target: Target, commit: string): Promise<void> {
 	const { id, name, workspace, ports } = target;
 	const notice = 'deck-restore:' + keyOf(target);
 	showWorking(notice, `「${name}」 덱을 되돌리는 중입니다`);
-	const result = await ports.restoreDeckFile({ id, workspace, commit, signal: AbortSignal.timeout(WAIT_MS) });
+	const result = await ports.restoreDeckFile({ id, workspace, commit });
 	hidden.delete(keyOf(target));
 	const reload = lists.get(spaceOf(workspace));
 	await reload?.();

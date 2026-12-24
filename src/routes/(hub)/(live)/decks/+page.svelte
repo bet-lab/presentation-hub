@@ -7,6 +7,8 @@
 	import { LiveDeckList } from '../../../../slices/deck-catalog/index.ts';
 	import { createViewState, currentGeneration } from '../../../../slices/hub-shell/index.ts';
 
+	/** 삭제와 되돌리기는 화면을 떠나도 잇는다. 서버가 후보를 검사하는 시간까지 기다린다. */
+	const CHECK_MS = 120_000;
 	const summary = currentGeneration();
 
 	const scope = $derived({ signal: getAbortSignal() });
@@ -26,7 +28,11 @@
 		createDeckFile: (input) => createDeckFile({ ...input, signal: scope.signal }),
 		openEditor: (id) => goto(resolve('/(hub)/(live)/decks/[id]/edit', { id }))
 	}}
-	removal={{ deleteDeckFile, restoreDeckFile, openList: () => goto(resolve('/(hub)/(live)/decks')) }}
+	removal={{
+		deleteDeckFile: (input) => deleteDeckFile({ ...input, signal: AbortSignal.timeout(CHECK_MS) }),
+		restoreDeckFile: (input) => restoreDeckFile({ ...input, signal: AbortSignal.timeout(CHECK_MS) }),
+		openList: () => goto(resolve('/(hub)/(live)/decks'))
+	}}
 	presentUrl={(id) => resolve('/decks/[id]/present', { id })}
 	firstThumbnail={(id) => resolve('/decks/[id]/thumbnails/[stop]', { stop: '0', id })}
 	{view}

@@ -99,10 +99,10 @@ export type DeckCreation = {
 
 /** 목록에서 덱을 지우고 되돌린다. openList는 다른 화면에 있을 때 목록을 연다. */
 export type DeckRemoval = {
-	deleteDeckFile(input: { id: string; workspace?: string; etag: string; signal: AbortSignal }): Promise<
+	deleteDeckFile(input: { id: string; workspace?: string; etag: string }): Promise<
 		{ ok: true; commit: string } | { ok: false; message: string }
 	>;
-	restoreDeckFile(input: { id: string; workspace?: string; commit: string; signal: AbortSignal }): Promise<
+	restoreDeckFile(input: { id: string; workspace?: string; commit: string }): Promise<
 		{ ok: true; etag: string } | { ok: false; message: string }
 	>;
 	openList(): Promise<void>;
