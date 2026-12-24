@@ -269,6 +269,18 @@ describe('요소에 거는 값', () => {
 		});
 		expect([css('a').flexGrow, css('b').flexGrow]).toEqual(['0', '1']);
 	});
+
+	it('숨은 채 찾은 요소는 장면이 보일 때 상자를 다시 읽는다', () => {
+		const frame = open({
+			html: '<p><span id="s" style="display: none">조각</span></p><div id="row" style="display: none"><p id="c" style="flex: 1">가</p></div>',
+			adjust: [{ at: '1/1', tag: 'span', move: [1, 2] }, { at: '2/1', tag: 'p', width: 300 }]
+		});
+		expect(css('s').display).toBe('none');
+		at('s').style.display = '';
+		at('row').style.display = 'flex';
+		frame.sync();
+		expect([css('s').display, css('c').flexGrow]).toEqual(['inline-block', '0']);
+	});
 });
 
 describe('다시 찾기', () => {

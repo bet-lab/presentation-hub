@@ -147,11 +147,13 @@ type BoxKind = {
 	readonly lineBox: Element | null;
 };
 
-/** 가장 바깥은 장면을 그리는 자리다 */
-function boxKind(element: Element, target: Element): BoxKind {
+/** 가장 바깥은 장면을 그리는 자리다. 장면이 요소나 그 부모를 숨겨 두었으면 어떤 상자인지 아직 알 수 없어 null 이다 */
+function boxKind(element: Element, target: Element): BoxKind | null {
 	if (!(element instanceof HTMLElement)) return { inline: false, inRow: false, lineBox: null };
 	const parent = element.parentElement && getComputedStyle(element.parentElement);
-	const inline = getComputedStyle(element).display === 'inline' && !element.matches(REPLACED);
+	const { display } = getComputedStyle(element);
+	if (display === 'none' || parent?.display === 'none') return null;
+	const inline = display === 'inline' && !element.matches(REPLACED);
 	return {
 		inline, inRow: parent !== null && /flex$/.test(parent.display) && !parent.flexDirection.startsWith('column'),
 		lineBox: inline ? lineBoxOf(element, target) : null
@@ -226,6 +228,8 @@ export function createOverlayLayer(o: OverlayOptions): OverlayLayer {
 		return name;
 	};
 	const kinds = new WeakMap<Element, BoxKind>();
+	/** 상자를 아직 읽지 못한 요소 */
+	let unread: readonly Element[] = [];
 	const marked = new Set<Element>();
 	let css = '';
 	let worn: readonly Worn[] = [];
@@ -310,15 +314,26 @@ export function createOverlayLayer(o: OverlayOptions): OverlayLayer {
 		write(looks);
 	};
 
+	/** 상자를 읽어 폭과 정렬을 맞춘다. 장면이 숨긴 요소는 남겨 두었다가 보일 때 읽는다 */
+	const readBoxes = (): void => {
+		const hidden = unread.filter((element) => {
+			const kind = boxKind(element, target);
+			if (kind !== null) kinds.set(element, kind);
+			return kind === null;
+		});
+		if (hidden.length === unread.length) return;
+		unread = hidden;
+		dress();
+	};
+
 	const apply = (): void => {
 		const found = on?.find(readScreen(target)) ?? [];
 		worn = on?.ordered.map(({ item, index }) => ({ index, item, seen: found[index] ?? [] })) ?? [];
 		dress();
 		// 상자는 값을 건 뒤에 읽는다. 걸기 전에 스타일을 계산하게 하면 장면이 건 전환이 원래 값에서부터 움직인다
 		const boxed = worn.filter(({ item }) => item.width !== null || item.move !== null || item.align !== null);
-		const unread = boxed.flatMap(({ seen }) => seen.map(({ element }) => element)).filter((element) => !kinds.has(element));
-		for (const element of unread) kinds.set(element, boxKind(element, target));
-		if (unread.length > 0) dress();
+		unread = boxed.flatMap(({ seen }) => seen.map(({ element }) => element)).filter((element) => !kinds.has(element));
+		readBoxes();
 		// 다른 목록을 건 동안에도 걸지 못한 값은 덱의 것을 알린다
 		if (on === own) missing = own === null ? [] : own.adjust.flatMap(({ font }, item) => [
 			...(found[item]?.length ? [] : [{ segment, item, font: null }]),
@@ -353,6 +368,7 @@ export function createOverlayLayer(o: OverlayOptions): OverlayLayer {
 				attach();
 				apply();
 			} else if (observer.takeRecords().length > 0) apply();
+			else readBoxes();
 		},
 		settled: () => (on === null && overlay.typography === null ? Promise.resolve() : settled()),
 		missing: () => [...deckMissing, ...missing],
