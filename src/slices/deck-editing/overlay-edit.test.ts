@@ -183,9 +183,9 @@ describe('목록의 항목을 따라가기', () => {
 
 	it('항목의 갈래가 바뀌어 없는 칸을 가리키는 값도 항목을 따라 옮기고 항목과 함께 지운다', () => {
 		const gone: AdjustJson = { at: '/boxes/0/text', size: 40 };
-		const before = { boxes: [{ kind: 'image' }, { kind: 'text', text: 'B' }] };
-		const [image, words] = before.boxes;
-		if (!image || !words) throw new Error('시험의 값이 틀렸다');
+		const image: JsonObject = { kind: 'image' };
+		const words: JsonObject = { kind: 'text', text: 'B' };
+		const before = { boxes: [image, words] };
 		expect(follow([gone], { boxes: [words, image] }, { at: '/boxes', move: [0, 1] }, before)).toEqual([{ at: '/boxes/1/text', size: 40 }]);
 		expect(follow([gone], { boxes: [words] }, { at: '/boxes', remove: 0 }, before)).toBeUndefined();
 		expect(follow([gone], { boxes: [words, image, words] }, { at: '/boxes', insert: 0 }, before)).toEqual([{ at: '/boxes/1/text', size: 40 }]);
