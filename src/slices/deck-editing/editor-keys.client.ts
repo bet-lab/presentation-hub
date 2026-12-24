@@ -114,7 +114,7 @@ export function bindEditorKeys(
 
 	/**
 	 * 누를 때 고른 구간 뒤에 넣는다. 같은 자리를 누른 앞의 것이 있으면 그 뒤이고, 그 구간이 사라졌으면 지금 고른 구간 뒤다.
-	 * 기다리는 사이 다른 일을 시작했거나 다른 것을 고르거나 고쳤으면 넣기만 하고 고른 구간과 초점은 둔다.
+	 * 기다리는 사이 다른 일을 시작했거나 다른 것을 고르거나 고치거나 집었으면 넣기만 하고 고른 구간과 초점은 둔다.
 	 */
 	function insert(text: string, pressed: EditorView) {
 		const view = actions.current();
@@ -131,7 +131,7 @@ export function bindEditorKeys(
 			return;
 		}
 		const waited = view.revision === pressed.revision || view.revision === arrived;
-		if (!waited || occupied(document.activeElement ?? document.body)) {
+		if (!waited || document.querySelector('[data-lifted]') || occupied(document.activeElement ?? document.body)) {
 			if (!actions.commit(op)) return;
 		} else {
 			if (!actions.commit(op, { segment: op.ids[0], beat: 0 }, true)) return;
