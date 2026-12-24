@@ -38,6 +38,8 @@ Use the following `tsconfig.json` so type checking resolves the host packages an
 }
 ```
 
+Keep this configuration, and keep type-only imports inside `scenes/` as well. A save that changes only decks, references or media metadata then skips the type check and the scene drawings. Otherwise every save repeats the type check.
+
 ## Lay out the files
 
 Inside `scenes/<id>/` put `scene.ts`, exactly one of `Scene.svelte` and `mount.ts`, and optionally `preview.json` containing the props object itself. Avoid device paths. The hub ignores incomplete or invalidly named folders during discovery. Put shared code in `scenes/_shared/`. Reserve `title`, `section`, `two-column`, `big-number`, `chart`, `full-image`, `pan-board`, `placeholder`, `free-layout`, `key-question`, `comparison` and `timeline` for the built-ins.

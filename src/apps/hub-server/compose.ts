@@ -251,13 +251,14 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		readCheckout, deckSourcePaths,
 		mediaSourcePaths: (roots: { hubRoot: string; contentRoot: string }) => mediaSourcePaths(roots, readCheckout)
 	};
-	const candidate = (commit: string) => ({ hubRoot, contentRoot, commit, testResources: options.testResources });
-	const memory: BuildMemory = {};
+	// 저장·명령·반영이 빌더의 답과 통과한 그림의 기록을 함께 쓴다
+	const memory: BuildMemory = new Map();
+	const candidate = (commit: string) => ({ hubRoot, contentRoot, commit, testResources: options.testResources, memory, cacheDir });
 	const writes: HubApp['writes'] = createWriteService<CheckedCandidate>({ hubRoot, contentRoot }, {
 		readCheckout,
 		listWorkspaces,
 		firstBuild: (): Promise<void> => live.read(async (active) => { await active.generations.current(); }),
-		validate: (commit, referenceBase) => validateWriteCandidate({ ...candidate(commit), memory }, referenceBase),
+		validate: (commit, referenceBase) => validateWriteCandidate(candidate(commit), referenceBase),
 		sync: syncPorts(env, { contentRoot, hubRoot }),
 		verifyReferenceMedia: (root, plan) => verifyReferenceMedia(root, plan, readCheckout),
 		decks: {
@@ -295,7 +296,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		},
 		experiments: {
 			prepare: async (root) => (await ensureInstalled(root, root, () => {}, true)) === null,
-			authoring: (commit, command) => runAuthoring({ ...candidate(commit), cacheDir, captureEngine: settings.captureEngine }, command),
+			authoring: (commit, command) => runAuthoring({ ...candidate(commit), captureEngine: settings.captureEngine }, command),
 			delayMs: autoSaveDelay(env),
 			verifyMediaAdd: (root, plan) => verifyExperimentMedia(root, plan, readCheckout),
 			builds: {

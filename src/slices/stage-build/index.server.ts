@@ -10,7 +10,7 @@ export type { BuildLog, SingleFileJson } from './builder.server.ts';
 export { builderMain, runBuilder, runBuilderProcess, type BuilderRun } from './builder-process.server.ts';
 export { checkScenesMain, contentCheckMain } from './content-check.server.ts';
 export { sweepCandidateFolders } from './candidate-folder.server.ts';
-export { withCheckedCandidate, type CandidateInput, type CheckedCandidate } from './write-candidate.server.ts';
+export { baseManifest, checkCandidate, withCheckedCandidate, type CandidateInput, type CheckedCandidate } from './write-candidate.server.ts';
 export { authorCandidate, type AuthoringCommand, type AuthoringResult } from './authoring.server.ts';
 export { ensureInstalled } from './content-package.server.ts';
 export { contentLinkMain } from './content-link.server.ts';
@@ -51,6 +51,7 @@ export {
 } from './pdf-command.server.ts';
 export { captureDocument, cardDocument, createPresenterCards, deckCaptureDocument, playerDocument, presentDocument, presenterDocument, serveGenerationFile } from './serve.server.ts';
 export type {
+	CandidatePorts,
 	CheckPreview,
 	CheckMedia,
 	CheckScenes,

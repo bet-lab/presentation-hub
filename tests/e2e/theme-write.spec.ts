@@ -8,7 +8,7 @@ import { createExperimentOwner, prepareWriter } from '../../src/slices/content-l
 import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
 import { HUB } from '../helpers/build.ts';
 import { gitIn } from '../helpers/content-repo.ts';
-import { readsOf } from '../helpers/hub-screen.ts';
+import { onNextWrite, readsOf } from '../helpers/hub-screen.ts';
 import { button, test } from '../helpers/library-e2e.ts';
 import { differingPixels } from '../helpers/png.ts';
 import { choose, NIGHT, PAPER, review, row, WAIT } from '../helpers/theme-e2e.ts';
@@ -400,7 +400,7 @@ test('외부 변경으로 막힌 저장은 풀린 뒤 새로고침 없이 이어
 	await page.goto(hub.url + screen);
 	await expect(note(page)).toBeEditable({ timeout: WAIT });
 	await note(page).fill('막힌 동안의 메모');
-	await writeFile(outside, original + '\n');
+	await onNextWrite(page, () => writeFile(outside, original + '\n'));
 	await save(page).click();
 	const alert = review(page).getByRole('alert');
 	await expect(alert).toContainText('외부 변경', { timeout: WAIT });

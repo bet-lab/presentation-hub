@@ -34,7 +34,7 @@ it('승인 직후와 설치 직후의 별도 편집을 먼저 알리고, 편집�
 		import { subscribe } from 'node:diagnostics_channel';
 		const resume = process.argv.includes('--resume');
 		let count = 0;
-		subscribe(resume ? 'undici:request:create' : 'undici:request:headers', ({ request, response }) => {
+		subscribe(resume ? 'http.client.request.created' : 'http.client.response.finish', ({ request, response }) => {
 			if (request.path === '/api/hub/collect' && (resume || response.statusCode === 200) && ++count === 2) process.exit(89);
 		});
 	`);

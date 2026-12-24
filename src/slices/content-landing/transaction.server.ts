@@ -6,7 +6,10 @@ import { bindWriter, confirmWriter, recheckWriter } from './writer-guard.server.
 import { checkDeletedDecks } from './deleted-decks.server.ts';
 import { keepsIgnored } from './ignore-rules.server.ts';
 import { advances, blobName, candidate, difference, readCommitted, readIndex, treeOf, type Tree } from './objects.server.ts';
-import { cancelUnmoved, discard, inspect, recordWrite, recover, report, stillCurrent, type WriteProgress } from './recovery.server.ts';
+import {
+	cancelUnmoved, discard, inspect, prepareRecovery, recordWrite, recover, report, stillCurrent, type WriteProgress
+} from './recovery.server.ts';
+import type { RecoveryResult } from './recovery-schedule.server.ts';
 import { indexSnapshot, sameIndex } from './index-lock.server.ts';
 import { compareDisk, distinctPaths, sameChanges } from './worktree.server.ts';
 import { NoRecord, WriteRecord } from './write.model.ts';
@@ -31,6 +34,7 @@ export type ResolveExternal = SaveFiles & { action: 'accept' | 'discard' };
 export type WriteTransaction = {
 	read(path: string, commit?: string): Promise<CommittedFile>;
 	inspect(): Promise<WriteInspection>;
+	prepareRecovery(): Promise<RecoveryResult | null>;
 	recover(): Promise<WriteReport>;
 	save(input: SaveFiles): Promise<WriteReport>;
 	apply(input: { expected: string; commit: string }): Promise<WriteReport>;
@@ -169,6 +173,10 @@ export async function openWriteTransaction(target: WriteTarget, progress?: Write
 			return readCommitted(site, head, path);
 		},
 		inspect: () => inspect(site),
+		prepareRecovery: () => writeInTurn(async () => {
+			await recheckWriter(site);
+			return prepareRecovery(site);
+		}),
 		recover: () => writeInTurn(async () => {
 			await recheckWriter(site);
 			return recover(site, progress);

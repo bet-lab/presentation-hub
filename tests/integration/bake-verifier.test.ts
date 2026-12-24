@@ -75,6 +75,25 @@ it('늦은 요청 오류는 요청을 시작한 자리로 돌리고 응답이 �
 	expect(report.checks).toHaveLength(15);
 });
 
+// Chrome 은 색인이 파일 끝에 있는 영상을 열 때 첫 요청을 스스로 끊는다. 실제로 끊는 것은 tests/e2e/check-scenes.spec.ts 의 tail-clip 이 본다
+it.for([
+	{ type: 'media', why: 'net::ERR_ABORTED', ok: true },
+	{ type: 'media', why: 'net::ERR_CONNECTION_RESET', ok: false },
+	{ type: 'image', why: 'net::ERR_ABORTED', ok: false }
+])('$type 요청이 $why 로 끝나면 통과 여부는 $ok 다', async ({ type, why, ok }) => {
+	const { hub, run } = setup();
+	const request = { resourceType: () => type, failure: () => ({ errorText: why }) };
+	hub.settle.mockImplementation(async (stop) => {
+		if (stop === 0) { hub.emit('request', request); hub.emit('requestfailed', request); }
+		return 3;
+	});
+	const report = await run();
+	expect(report.ok).toBe(ok);
+	expect(report.failures.map(({ format, phase, message }) => ({ format, phase, message }))).toEqual(
+		ok ? [] : [{ format: 'hub', phase: 'request', message: `끊긴 요청(${why}): ${type}` }]
+	);
+});
+
 it('열지 못한 문서는 자리 번호 없이 중단하고 어느 문서도 이동하지 않는다', async () => {
 	const { inline, hub, folder, run } = setup();
 	inline.goto.mockRejectedValueOnce(new Error('열기 실패'));

@@ -41,7 +41,7 @@ describe('참고 모으기 명령', { timeout: 120_000 }, () => {
 		await writeFile(stop, `
 			import { subscribe } from 'node:diagnostics_channel';
 			let count = 0;
-			subscribe('undici:request:headers', ({ request, response }) => {
+			subscribe('http.client.response.finish', ({ request, response }) => {
 				if (request.path === '/api/hub/collect' && response.statusCode === 200 && ++count === 2) process.exit(89);
 			});
 		`);

@@ -633,11 +633,20 @@ describe('빌드 결과의 themeErrors', () => {
 			['content', 'themes/ink', 'link:_base']
 		];
 		const fontNoticeFolders = [['content', 'themes/_fonts', 'ink']];
-		const input = { ok: true, dir, manifest, themeErrors, sourcePins, fontNoticeFolders };
+		const drawing = { player: 'b'.repeat(64), scenes: [['title', 'c'.repeat(64)]] };
+		const input = { ok: true, dir, manifest, themeErrors, sourcePins, fontNoticeFolders, drawing };
 		const reply = readBuildJson(input);
 		if (!reply?.ok) throw new Error('빌더의 답을 읽지 못했다');
 		expect(reply.sourcePins).toEqual(sourcePins);
 		expect(reply.fontNoticeFolders).toEqual(fontNoticeFolders);
+		expect(reply.drawing).toEqual(drawing);
+		for (const wrong of [{ ...drawing, player: 'b' }, { ...drawing, scenes: [['title', null]] }, { player: drawing.player }]) {
+			expect(readBuildJson({ ...input, drawing: wrong })).toBeNull();
+		}
+		// 세대 목록에 적혀 있어도 읽지 않는다
+		const written = { ...manifest, signatures: { player: 'a'.repeat(64), bake: 'a'.repeat(64), scenes: [], themes: [], drawing } };
+		expect(readManifestJson(written)?.signatures).not.toHaveProperty('drawing');
+		expect(buildEventOf(reply)).not.toHaveProperty('drawing');
 		expect(readBuildJson({ ...input, fontNoticeFolders: [['unknown', 'x', 'y']] })).toBeNull();
 		expect(reply.manifest).not.toHaveProperty('fontNoticeFolders');
 		expect(buildEventOf(reply)).not.toHaveProperty('fontNoticeFolders');

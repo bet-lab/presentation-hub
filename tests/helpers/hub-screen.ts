@@ -61,3 +61,18 @@ export function readsOf(page: Page, path: string): () => Promise<void> {
 	page.on('requestfailed', (request) => { open.delete(request); });
 	return () => expect.poll(() => open.size, { timeout: 20_000 }).toBe(0);
 }
+
+/**
+ * 화면이 다음에 보내는 쓰기 요청이 허브에 닿기 직전에 `change`를 한다. 허브는 바깥 변경을 곧바로 알아채 화면의 저장 단추를 잠그므로,
+ * 누르기 전에 바꾸면 저장을 보내지 못할 때가 있다. 보낸 저장이 막히는 것을 보는 시험은 이것으로 순서를 정한다
+ */
+export async function onNextWrite(page: Page, change: () => Promise<void>): Promise<void> {
+	let waiting = true;
+	await page.route('**/api/**', async (route) => {
+		if (waiting && !['GET', 'HEAD'].includes(route.request().method())) {
+			waiting = false;
+			await change();
+		}
+		await route.fallback();
+	});
+}
