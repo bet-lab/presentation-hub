@@ -168,7 +168,7 @@ export function segmentTitle(segment: SegmentJson, meta: SceneMetaJson | undefin
 **파일.**
 - 형식: `deck-editing/{format,deck,edit}.wire.ts`, `deck-catalog/ports.ts`, `timeline/{deck.wire,plan.model,plan.wire,expand.decide}.ts`, `stage/{deck-plan.wire,deck.model,segment.model,segment.decide,ports}.ts`, `tests/contract/decks/{accept,reject}`.
 - 그리기: `stage/{mount,segment-screen,player,morph-capture,morph,place,transition,preview,ready,page-frame}.client.ts`. 만들기 `stage/overlay.client.ts`(값 걸기)와 `stage/overlay-find.client.ts`(요소 찾기).
-- 그 밖: `stage-build/thumbnail.server.ts`(서명), 테마 비교 화면, 굽기의 글꼴 추리기, `src/scenes/*/Scene.svelte`의 `data-part-from`, `docs/handbook/{domain,architecture,verification}.md`, `skills/authoring-decks`, `skills/authoring-scenes`.
+- 그 밖: `stage-build/thumbnail.server.ts`(서명), 테마 비교 화면, 굽기의 글꼴 추리기, `src/scenes/*/Scene.svelte`의 `data-object-from`, `docs/handbook/{domain,architecture,verification}.md`, `skills/authoring-decks`, `skills/authoring-scenes`.
 
 **형식의 계약.**
 
@@ -214,13 +214,13 @@ export type MissingValueJson = { segment: number | null; item: number | null; fo
 - 모핑은 `frame.target.parentElement` 대신 `frame.stage`를 읽는다. 두 구간의 맞춘 방식이 다르면 교차로 바꾸고 전환 경고에 「화면 맞춤이 다른 구간이라 교차로 재생합니다」를 적는다. 후보를 비교할 때도 이 판정이 먼저다.
 - 덱 전체 글자는 `.ph-theme`의 변수로 건다. `--font-size-*`는 테마의 값을 읽어 곱하고 px이 아니면 `calc()`로 곱한다. 본문 굵기는 `--font-weight-body`, `--font-weight-normal`, `font-weight` 셋에 건다.
 - 요소 값은 장면의 요소에 표시 속성을 달고 구성한 스타일시트(`adoptedStyleSheets`) 하나에 `!important`로 건다. 장면의 인라인 스타일과 자식 순서는 고치지 않는다. 한 요소에 걸리는 값은 칸 전체 → 목록의 항목 → 자식 차례 순으로 덮는다. 글자 값은 고른 요소가 글을 직접 갖지 않으면 그 아래 글에 모두 건다. `move`는 `translate` 속성, `cols`는 `grid-template-columns: minmax(0, Afr) minmax(0, Bfr)`, `swap`은 `order`다.
-- 찾는 차례와 판정은 설계 6.3의 표다. 글은 요소가 직접 가진 글을 먼저 견주고, 없으면 안의 글 전체가 같은 가장 안쪽 요소를 쓴다. 줄바꿈이 든 글은 그 가운데 한 줄만 보이는 요소도 맞는다. 내용의 여러 자리에 같은 글이 있으면, 모두 한 목록에 있고 요소의 수도 같을 때만 화면 차례로 짝짓고 아니면 걸지 않는다. `data-part-from`이 있으면 글보다 먼저다.
+- 찾는 차례와 판정은 설계 6.3의 표다. 글은 요소가 직접 가진 글을 먼저 견주고, 없으면 안의 글 전체가 같은 가장 안쪽 요소를 쓴다. 줄바꿈이 든 글은 그 가운데 한 줄만 보이는 요소도 맞는다. 내용의 여러 자리에 같은 글이 있으면, 모두 한 목록에 있고 요소의 수도 같을 때만 화면 차례로 짝짓고 아니면 걸지 않는다. `data-object-from`이 있으면 글보다 먼저다.
 - 장면을 처음 그린 뒤와 진행도를 바꾼 뒤에는 그 자리에서 바로 다시 찾아 건다. 장면이 나중에 바꾼 것은 `MutationObserver`(자식, 글자, 하위 전체)가 알린다. 값이 없는 구간에는 감시도 스타일시트도 만들지 않는다. 준비 신호는 값을 걸고 그 값이 부른 글꼴을 읽은 뒤에 낸다.
 - 글꼴 이름은 덱의 테마가 싣는 가족 `<테마 id>__<이름>`으로 찾는다. 테마에 없으면 걸지 않고 `missing`에 넣는다. 다른 테마의 CSS를 부르지 않는다.
 - `missing`은 편집 화면에는 다른 답과 같은 표식을 붙인 메시지 `values-missing`으로 보내고(앞에 보낸 것과 다를 때만), 캡처 문서에는 `window.__deck.missing()`으로 내놓는다. 발표 화면에는 아무것도 그리거나 보내지 않는다.
 - 작은 그림의 서명에 `type`, `canvas`, `adjust`를 넣는다. 셋이 모두 없으면 서명이 전과 같아야 이미 찍은 그림을 다시 찍지 않는다.
 - 굽기는 덧씌운 글꼴과 굵기를 빼지 않는다. 테마 비교는 덱의 `type`을 빼고 그리고, `type`이 있던 덱이면 「덱 전체 글자 설정은 빼고 견줍니다」를 적는다.
-- 기본 장면은 그림과 큰 숫자를 그리는 요소에 `data-part-from`을 단다: `full-image`와 `two-column`의 그림 `/image`, `pan-board`의 영상 `/clip`, `big-number`의 숫자 `/value`. 자유 배치는 상자마다 `/boxes/<번호>`를 단다. 뜻은 「이 요소가 보이는 값이 `props`의 어디인가」이고, 그림 속 물체를 고르는 기능이 읽는 속성과 같다.
+- 기본 장면은 그림과 큰 숫자를 그리는 요소에 `data-object-from`을 단다: `full-image`와 `two-column`의 그림 `/image`, `pan-board`의 영상 `/clip`, `big-number`의 숫자 `/value`. 자유 배치는 상자마다 `/boxes/<번호>`를 단다. 뜻은 「이 요소가 보이는 값이 `props`의 어디인가」이고, 그림 속 물체를 고르는 기능이 읽는 속성과 같다.
 
 - [ ] 형식의 계약 시험을 먼저 쓴다. 받을 덱: 세 값을 모두 쓴 덱, 덱과 같은 `canvas`. 거절할 덱: 설계 6.1이 적은 까닭마다 하나. 세 판독기가 같은 판정을 내고, 새 값이 없는 기존 받을 덱은 `formatDeck`의 바이트가 전과 같다.
 - [ ] 요소 찾기의 단위 시험을 쓴다. 설계 6.3 표의 줄마다, 8절 「요소 찾기」에 적은 경우마다 하나씩이다. 항목 하나를 빼고 다른 하나를 더해 수가 그대로인 경우와 같은 글이 둘인 경우에는 걸리지 않아야 한다.
