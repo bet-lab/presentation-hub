@@ -196,3 +196,4 @@ export type DeckCheckJson = {
 - 이동한 구간을 가리키던 요청 파일을 함께 옮기기.
 - `hub deck check`가 여러 덱을 한 번에 검사하기.
 - 의존성이 설치되지 않은 내용에서 설치 중에 명령에만 SIGTERM이 가면 작은 임시 폴더가 남는다.
+- `hub check`, `hub land`와 `hub deck check --no-draw`는 옛 판 구간의 `migrate`가 던지거나 칸을 잃는 것을 알지 못한다. `migrate`는 브라우저에서 그릴 때만 돈다. `--no-draw`는 이런 구간을 견주지 않았다고도 말하지 않는다. 테마 오류가 있으면 그리지 않으므로 테마를 고친 뒤에야 나온다.
