@@ -34,6 +34,8 @@ async function stocked() {
 	return { ...repo, put, initial: await repo.head() };
 }
 
+type Stocked = Awaited<ReturnType<typeof stocked>>;
+
 /** Git을 거치지 않고 이름·모드·바이트와 링크 자체를 읽는다. */
 function image(root: string): unknown {
 	const stat = lstatSync(root, { throwIfNoEntry: false });
@@ -221,6 +223,31 @@ describe('덱 삭제와 되돌리기', { timeout: 150_000 }, () => {
 		expect((await restore(hub, 'book', commit)).status, hub.output()).toBe(201);
 		expect(state().files).toEqual(expected.files);
 		expect(readFileSync(join(outside, 'keep.txt'), 'utf8')).toBe('바깥 파일');
+	});
+
+	it.each([
+		['링크', async ({ root, git }: Stocked) => {
+			await symlink('NOTES.md', join(root, 'decks/book/linked'));
+			await git('add', 'decks/book/linked');
+		}],
+		['하위 모듈', async ({ root, git, initial }: Stocked) => {
+			await mkdir(join(root, 'decks/book/module'));
+			await git('update-index', '--add', '--cacheinfo', '160000,' + initial + ',decks/book/module');
+		}]
+	])('일반 파일이 아닌 항목(%s)을 덱 폴더에 커밋했으면 읽기만 허용하고 지우지 않는다', async (_, add) => {
+		const repo = await stocked();
+		await add(repo);
+		await repo.git('commit', '-qm', '일반 파일이 아닌 항목');
+		const head = await repo.head();
+		const hub = await repo.start();
+		const state = () => ({ files: image(join(repo.root, 'decks')), index: readFileSync(join(repo.root, '.git/index')) });
+		const expected = state();
+		const response = await remove(hub, 'book', tagOf(original));
+		expect([response.status, await response.json()], hub.output()).toEqual([
+			403, { message: expect.stringContaining('읽기만 허용합니다. 링크·서브모듈') }
+		]);
+		expect(state()).toEqual(expected);
+		expect(await repo.head()).toBe(head);
 	});
 
 	it('이 덱을 지운 커밋이 아니거나 같은 이름의 덱이 있으면 되돌리지 않는다', async () => {
