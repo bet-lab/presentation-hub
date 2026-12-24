@@ -687,8 +687,11 @@ async function keyed(names: string, writable = true) {
 	const row = document.createElement('button');
 	row.dataset.segmentId = 'a';
 	const field = document.createElement('input');
+	root.innerHTML = [...names].map((id) => `<li data-segment-index><button data-segment-id="${id}"></button><button data-stop="${id}"></button></li>`).join('')
+		+ '<section data-scrub><button id="slider"></button></section><div data-slot="free-layout-tools"><button id="snap"></button></div>';
 	root.append(row, field);
 	document.body.append(root);
+	const focus = (selector: string) => root.querySelector<HTMLElement>(selector)?.focus();
 	const clipped = vi.fn();
 	stops.push(bindEditorKeys(root, t, vi.fn(), () => false, undefined, clipped));
 	const press = (init: KeyboardEventInit, at: Element = row) =>
@@ -701,7 +704,7 @@ async function keyed(names: string, writable = true) {
 		return event.defaultPrevented;
 	};
 	return {
-		...t, field, clipped, press, clip, held: () => held, order: () => t.view.deck.segments.map(({ id }) => id).join(''),
+		...t, root, field, clipped, press, clip, focus, held: () => held, order: () => t.view.deck.segments.map(({ id }) => id).join(''),
 		get view() { return t.view; }, get state() { return t.state; }
 	};
 }
@@ -784,10 +787,62 @@ it('Esc는 지금 구간 하나로 줄인다. 입력 칸, 글 고르기, Shift�
 it('읽기 전용이면 복사만 하고 복제·잘라내기·지우기는 아무 일도 하지 않는다', async () => {
 	const t = await keyed('abc', false);
 	t.actions.choose(['a', 'b']);
+	// 초점이 고르지 않은 줄에 있어도 보던 자리를 옮기지 않는다
+	t.focus('[data-segment-id="c"]');
 	expect(t.press(duplicate)).toBe(true);
 	expect(t.clip('cut')).toBe(false);
-	t.press({ key: 'Delete' });
+	t.press({ key: 'Delete' }, document.activeElement ?? undefined);
 	expect(t.order()).toBe('abc');
+	expect(t.view.chosen).toEqual(['a', 'b']);
+	t.focus('input');
 	expect(t.clip('copy')).toBe(true);
 	expect(t.clipped).toHaveBeenCalledOnce();
+});
+
+it('초점이 줄 안의 그림이나 단추에 있어도 그 줄의 구간을 담고 자르고 복제한다', async () => {
+	const t = await keyed('abcde');
+	t.actions.choose(['b'], { segment: 'b', beat: 0 });
+	t.focus('[data-stop="d"]');
+	t.clip('cut');
+	expect(t.order()).toBe('abce');
+	t.actions.choose(['b'], { segment: 'b', beat: 0 });
+	t.focus('[data-stop="e"]');
+	t.clip('copy');
+	expect(t.view.chosen).toEqual(['e']);
+	t.focus('[data-stop="a"]');
+	t.press(duplicate);
+	expect(t.view.deck.segments.map(({ id }) => id).toSpliced(1, 1)).toEqual([...'abce']);
+});
+
+it('시간축이나 자유 배치 도구에 초점이 있거나 상자를 고른 채면 ⌘X와 ⌘D는 구간에 닿지 않는다. 목록의 줄에서는 구간의 일이다', async () => {
+	const t = await keyed('abc');
+	const untouched = () => {
+		expect([t.clip('cut'), t.press(duplicate)]).toEqual([true, true]);
+		expect(t.order()).toBe('abc');
+	};
+	for (const id of ['#slider', '#snap']) {
+		t.focus(id);
+		untouched();
+	}
+	const tools = t.root.querySelector('[data-slot="free-layout-tools"]');
+	tools?.setAttribute('data-picked', '0');
+	t.focus('input');
+	t.field.blur();
+	untouched();
+	t.focus('[data-segment-id="a"]');
+	t.clip('cut');
+	expect(t.order()).toBe('bc');
+});
+
+it('⌘X를 누르고 있으면 처음 한 번만 자르고, 구간을 집고 있는 동안에는 담지도 않는다', async () => {
+	const t = await keyed('abc');
+	const x = { code: 'KeyX', metaKey: true };
+	expect(t.press(x)).toBe(false);
+	expect(t.press({ ...x, repeat: true })).toBe(true);
+	expect(t.press({ ...x, repeat: true }, t.field)).toBe(false);
+	t.root.setAttribute('data-lifted', '');
+	t.focus('[data-segment-id="b"]');
+	expect(t.clip('copy')).toBe(true);
+	expect(t.clipped).not.toHaveBeenCalled();
+	expect(t.view.chosen).toEqual(['a']);
 });
