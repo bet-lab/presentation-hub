@@ -54,8 +54,6 @@
 
 	const id = $derived(address.get('request'));
 	const rows = $derived(listing?.requests.filter((row) => row.workspace === workspace && row.deck === deck) ?? []);
-	const regions = $derived(rows.filter(({ request }) => request && request.status !== 'done' &&
-		'segment' in request.target && request.target.region).length);
 	const row = $derived(id === null ? undefined : rows.find((item) => item.id === id));
 	const saved = $derived(row?.request);
 	const issue = $derived(row?.issues[0]?.message ?? (saved ? pinIssue(view, saved.target) : null));
@@ -70,6 +68,9 @@
 	const lock = $derived(pinLock(listing, save));
 	const stageAllowed = $derived(!busy && writable && !!segment);
 	let target = $state.raw<PinTarget | null>(null);
+	// 쓰는 중인 요청의 영역도 비율이 바뀌면 어긋난다. 작성 칸은 늘 새 요청을 만들어 저장된 것과 겹쳐 세지 않는다.
+	const regions = $derived(rows.filter(({ request }) => request && request.status !== 'done' &&
+		'segment' in request.target && request.target.region).length + (target && 'segment' in target && target.region ? 1 : 0));
 	let selecting = $state(false);
 	let text = $state('');
 	let composing = $state(false);

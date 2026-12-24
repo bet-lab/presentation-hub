@@ -151,6 +151,24 @@ test('찾는 동안 연 설정 창과 적던 값은 비율이 바뀐 뒤에도 �
 	await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
+test('찾는 동안 그리던 요청 영역도 어긋날 수 있는 자리로 센다', async ({ page, controls }) => {
+	const { release, count } = await hold(page);
+	await controls.open(edgeDeck);
+	await settings(page);
+	await radio(ratio(page), '16:10').click();
+	await expect.poll(count).toBe(4);
+	await button(page, '영역 선택').click();
+	await expect(button(page, '영역 확정')).toBeEnabled();
+	await controls.save('setCanvas', async () => {
+		release();
+		await expect(page.getByText('열린 요청 1건의 자리가 어긋날 수 있습니다.')).toBeVisible(wait);
+	}, (_, deck) => {
+		expect(deck.canvas.h).toBe(800);
+		return Promise.resolve();
+	});
+	await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
 test('그림을 다 읽지 못하면 모두 모양 그대로 두고 알린다', async ({ page, controls }) => {
 	await page.route('**/decks/demo/thumbnails/1?*', (route) => route.fulfill({ status: 503 }));
 	await controls.open(edgeDeck);
