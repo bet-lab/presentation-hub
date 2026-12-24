@@ -15,6 +15,8 @@ Leave live `main` untouched. On the hub device, run `hub try <name>` and edit fi
 
 Use `hub deck new forum` to create a deck, then fill the empty segment list in `decks/forum/deck.json`. Existing folders are protected.
 
+To delete a deck, remove its whole folder in the experiment and land that change. People can also choose `삭제` from the ⋯ menu in the browser's deck list. That commits the removal at once, including requests and `record.md`, and offers `되돌리기` for 30 seconds. Imported media stays in both cases. The browser refuses when the folder holds an uncommitted file and names it.
+
 - Import originals with `hub media add cover.png`. The import also saves pending edits. Put the returned `media:<sha256>` in the appropriate prop. To continue on another device, run `hub share` here, then `hub sync` and `hub shared` there. Confirm the name and commit before opening the experiment there with `hub try <name>`.
 - Run `hub check` and `hub shot forum 0` for a deck named `forum`. Each saves first. Compare both commit IDs and inspect the PNG. Run `hub land` to validate the merge with live. Existing presentation windows keep their original version.
 - For conflicts, follow “Resolve conflicts” in `presentation-hub-landing-content`. Previews may show the previous deck or return 503 until you finish. For removal, stop editing and review the pending paths and unlanded commits with `hub drop <name> --preview`. Deleting a shared branch needs separate confirmation. Use `hub restore` to list local archives. Follow “Archive and restore an experiment” in the same skill.
