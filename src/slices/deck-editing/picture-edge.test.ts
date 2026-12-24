@@ -45,7 +45,7 @@ const segment = (id: string, beats: number[] = [], more: Partial<SegmentJson> = 
 function open(segments: SegmentJson[], h: 720 | 800 = 720): EditorView {
 	const deck: DeckJson = { v: 1, id: 'demo', title: '덱', canvas: { w: 1280, h }, theme: 'default', segments };
 	return {
-		deck, segment: null, target: null, warnings: [], preview: null, writable: true, savedTag: tag, revision: 1, library: 0, previews: {},
+		deck, segment: null, chosen: [], target: null, warnings: [], preview: null, writable: true, savedTag: tag, revision: 1, library: 0, previews: {},
 		generation: { id: generation, player: '', scenes: {}, themes: {}, sceneMetas: { scenes: [{
 			id: 'text', name: '제목', kind: 'slide', version: 1, fields: { title: { kind: 'text', label: '제목', description: null } },
 			anchors: [], beats: [], beatDur: 500, continuable: false, variantOf: null
