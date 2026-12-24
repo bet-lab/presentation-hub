@@ -300,10 +300,11 @@ it('앞 판의 커밋과 읽는 파일을 비교한다. 더하기·지우기·�
 		await expect(committedFiles(root, revision), revision).rejects.toThrow();
 	}
 
-	// 읽지 않는 폴더의 자료는 달라도 된다. 미리보기가 쓸 수 있는 원본과 이름만 비슷한 폴더는 읽는 것이다
+	// 읽지 않는 폴더의 자료와 테마의 판정은 달라도 된다. 미리보기가 쓸 수 있는 원본, 이름만 비슷한 폴더, 테마의 다른 파일은 읽는 것이다
 	for (const [path, same] of [
 		[deckFile, true], ['library/a.json', true], ['media/meta/a.json', true], ['write-tests/a.json', true], ['library/tool.mjs', true],
 		['media/objects/ab/' + 'ab'.repeat(32), false], ['designs/a.json', false], ['library', false],
+		['themes/house/theme.json', true], ['themes/house/fonts/theme.json', false], ['themes/house/theme2.json', false],
 		['scenes/a/new.ts', false], ['tsconfig.json', false], ['.gitattributes', false]
 	] as const) {
 		await put(path, '새 내용');
