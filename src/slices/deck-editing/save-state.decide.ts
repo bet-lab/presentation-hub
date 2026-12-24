@@ -8,16 +8,18 @@ function join(first: SaveBatch, last: SaveBatch | null) {
 }
 
 /** 보낼 차이까지 되돌렸으면 원래 파일의 공백·키 순서도 건드리지 않는다. */
-function edits(base: SavedDeck, draft: SaveBatch): SavedDeck | Editing {
-	return draft.body.text === base.body.text ? base : new Editing(base, draft);
+function edits(base: SavedDeck, draft: SaveBatch, origin = base): SavedDeck | Editing {
+	return draft.body.text === base.body.text ? base : new Editing(base, draft, origin);
 }
 
 /** 충돌 중에는 계속 편집해도 선택을 생략하지 않는다. */
 export function appendEdit(current: SaveState, next: SaveBatch): SaveState {
 	if (current instanceof SavedDeck) return edits(current, next);
-	if (current instanceof Editing) return edits(current.base, join(current.draft, next));
-	if (current instanceof Sent) return new Sent(current.base, current.batch, current.later ? join(current.later, next) : next);
-	if (current instanceof SaveConflict) return new SaveConflict(current.remote, join(current.draft, next));
+	if (current instanceof Editing) return edits(current.base, join(current.draft, next), current.origin);
+	if (current instanceof Sent) {
+		return new Sent(current.base, current.batch, current.later ? join(current.later, next) : next, current.origin);
+	}
+	if (current instanceof SaveConflict) return new SaveConflict(current.remote, join(current.draft, next), current.base);
 	const exhaustive: never = current;
 	return exhaustive;
 }
@@ -30,8 +32,9 @@ export function accepted(sent: Sent, saved: SavedDeck): SavedDeck | Editing {
 /** 파일 또는 장면 변경을 확인했다. 저장되지 않은 내용이 있으면 두 선택을 모두 열어 둔다. */
 export function changedOutside(current: SaveState, remote: SavedDeck): SavedDeck | SaveConflict {
 	if (current instanceof SavedDeck) return remote;
-	if (current instanceof Sent) return new SaveConflict(remote, join(current.batch, current.later));
-	if (current instanceof Editing || current instanceof SaveConflict) return new SaveConflict(remote, current.draft);
+	if (current instanceof Sent) return new SaveConflict(remote, join(current.batch, current.later), current.origin);
+	if (current instanceof Editing) return new SaveConflict(remote, current.draft, current.origin);
+	if (current instanceof SaveConflict) return new SaveConflict(remote, current.draft, current.base);
 	const exhaustive: never = current;
 	return exhaustive;
 }
@@ -46,5 +49,5 @@ export function reconcile(current: SaveState, remote: SavedDeck, original: SaveT
 
 /** 거절되거나 재확인한 출발 판에 쓴 흔적이 없다. 뒤의 입력이 있으면 마지막 결과만 다시 보낸다. */
 export function rejected(sent: Sent) {
-	return sent.later ? edits(sent.base, join(sent.batch, sent.later)) : new Editing(sent.base, sent.batch);
+	return sent.later ? edits(sent.base, join(sent.batch, sent.later), sent.origin) : new Editing(sent.base, sent.batch, sent.origin);
 }
