@@ -368,6 +368,30 @@ for (const kind of ['push', 'zoom', 'crossfade', 'morph']) {
 	});
 }
 
+test('옆 장면의 스타일이 늦어도 지금 장면은 제 스타일로 서고 CSS 움직임이 기준 시각에 멈춘다', async ({ page }) => {
+	const late = Promise.withResolvers<void>();
+	await page.route('**/title-*.css', async (route) => {
+		await late.promise;
+		await route.continue();
+	});
+	try {
+		const asked = page.waitForRequest('**/title-*.css');
+		await page.goto(hub.url + '/decks/reject-active-cut/present#s=0123456789abcdef0123456789abcdef&at=1');
+		await asked;
+		const orbit = page.locator('.orbit');
+		const look = () => orbit.evaluate((el) => {
+			const animation = el.getAnimations()[0];
+			return [getComputedStyle(el).position, animation?.currentTime, animation?.playState];
+		});
+		await expect.poll(look).toEqual(['absolute', 0, 'paused']);
+		late.resolve();
+		await page.evaluate(() => window.__deck.ready());
+		expect(await look()).toEqual(['absolute', 0, 'paused']);
+	} finally {
+		late.resolve();
+	}
+});
+
 for (const [name, id, key] of [
 	['컷으로 넘긴', 'reject-active-cut', 'ArrowRight'], ['이전으로 돌아간', 'reject-active-back', 'ArrowLeft']
 ] as const) {
