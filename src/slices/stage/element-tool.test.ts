@@ -284,6 +284,13 @@ describe('재기', () => {
 		expect(await pick(5, 5)).toMatchObject({ own: 0, all: null, letters: { now: { size: 40 }, without: { size: 30 }, scene: { size: 20 } } });
 	});
 
+	it('묶음에 건 값을 물려받은 글도 모두 뺀 값을 따로 낸다. 제 항목이 없으면 제 값을 뺀 값은 지금 값이다', async () => {
+		const { look } = open('<div data-box="0 0 400 400"><h1 data-box="0 0 90 20">제목</h1><p id="b" data-box="0 30 90 20">글</p></div><p data-box="0 500 90 20">밖</p>', {}, [{ at: '1', tag: 'div', align: 'center', size: 30 }]);
+		const letters = async (at: string, tag: string) => (await look({ at, tag }))?.letters;
+		expect(await letters('1/2', 'p')).toMatchObject({ now: { size: 30, align: 'center' }, without: { size: 30, align: 'center' }, scene: { size: 20, align: 'left' } });
+		expect(await letters('2', 'p')).toMatchObject({ now: { size: 20 }, without: { size: 20 }, scene: { size: 20 } });
+	});
+
 	it('묶음의 글자 값은 안의 보이는 첫 글에서 읽는다', async () => {
 		const { look } = open('<div data-box="0 0 400 400"><p data-box="0 0 90 20" style="opacity: 0; font-size: 11px">숨은 글</p><p data-box="0 30 90 20" style="font-size: 33px">첫 글</p></div>');
 		expect((await look({ at: '1', tag: 'div' }))?.letters?.now.size).toBe(33);

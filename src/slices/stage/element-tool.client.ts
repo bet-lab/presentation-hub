@@ -76,7 +76,9 @@ export function createElementTool(frame: StageFrame): ElementTool {
 			gone = rest.filter((one) => one.lines.some(isOutside)).map(({ other }) => other);
 		}
 
-		const { without, plain, pushes } = worn.length === 0 ? { without: now, plain: now.letters, pushes: false } : values.peek((hide) => {
+		// 글자 값은 그 글을 품은 요소에서만 온다. 다른 요소에 건 값뿐이면 빼고 잴 것이 없다
+		const isPlain = mine.length === 0 && !worn.some((one) => one.seen.some((found) => found.element.contains(text)));
+		const { without, plain, pushes } = isPlain ? { without: now, plain: now.letters, pushes: false } : values.peek((hide) => {
 			if (own !== null) hide((one) => one === own);
 			const without = own === null ? now : { letters: letters(), width: widthOf(element, ruler) };
 			if (gone.length > 0) hide((one) => mine.includes(one));
