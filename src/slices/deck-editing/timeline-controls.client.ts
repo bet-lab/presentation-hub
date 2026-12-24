@@ -1,7 +1,7 @@
 /** 확정된 편집기 값에서 시간축의 좌표와 다음 사용자 입력을 만든다. 덱 검사는 공통 편집 연산이 맡는다. */
 import type { EditJson } from './edit.client.ts';
 import type { EditorView } from './editor.client.ts';
-import type { BeatJson, SegmentJson, TransitionJson } from './format.wire.ts';
+import type { BeatJson, DeckJson, SegmentJson, TransitionJson } from './format.wire.ts';
 import type { PreviewTargetJson } from './preview.client.ts';
 
 /** 전환은 앞 구간이 있는 경우에만 들어오는 구간의 상대 시간으로 읽는다. */
@@ -9,6 +9,11 @@ export function timelinePosition(segment: SegmentJson, target: PreviewTargetJson
 	if ('t' in target) return target.t;
 	if ('progress' in target) return target.progress;
 	return segment.beats[target.beat - 1]?.at ?? segment.range?.[0] ?? 0;
+}
+
+/** 장면을 바꾸며 뗀 값의 수. 이어진 구간에 함께 적은 값은 한 번만 센다 */
+export function droppedValues(before: DeckJson, after: DeckJson): number {
+	return Math.max(0, ...before.segments.map(({ adjust }, index) => (adjust?.length ?? 0) - (after.segments[index]?.adjust?.length ?? 0)));
 }
 
 /** 같은 구간으로 돌아온 경우에도 그 사이 일어난 선택·세대·편집권 변경을 넘지 않는다. */

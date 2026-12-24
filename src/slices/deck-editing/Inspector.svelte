@@ -1,15 +1,21 @@
 <script lang="ts">
+	import { onDestroy, untrack } from 'svelte';
+	import { showResult } from '$hub-ui/parts/result-toast.ts';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as Field from '$hub-ui/ui/field/index.ts';
 	import * as ToggleGroup from '$hub-ui/ui/toggle-group/index.ts';
+	import { createDeckRatio, type RatioSearch } from './deck-ratio.client.ts';
+	import DeckRatio from './DeckRatio.svelte';
+	import DeckType from './DeckType.svelte';
 	import type { BoxPick, EditorPart } from './editor.client.ts';
 	import { beatNotes, submit, themeOptions } from './inspector.client.ts';
 	import { readInspectorLibrary, type InspectorLibrary } from './inspector.wire.ts';
 	import InspectorFields from './InspectorFields.svelte';
 	import InspectorChoice from './InspectorChoice.svelte';
 	import InspectorInput from './InspectorInput.svelte';
+	import SegmentFit from './SegmentFit.svelte';
 
-	let { view, actions, picked = $bindable() }: EditorPart & { picked: BoxPick | null } = $props();
+	let { view, actions, regions, picked = $bindable() }: EditorPart & { regions: number; picked: BoxPick | null } = $props();
 	const part = $derived({ view, actions });
 	const segment = $derived(view.segment);
 	const scene = $derived(view.generation.sceneMetas.scenes.find((item) => item.id === segment?.scene));
@@ -26,6 +32,17 @@
 	const space = $derived(view.workspace);
 	const version = $derived(view.library);
 	let issue = $state('');
+	// 찾는 동안 다른 탭을 봐도 이어지게 덱 설정 칸이 아니라 여기서 맡는다.
+	let search = $state.raw<RatioSearch | null>(null);
+	const ratio = untrack(() => createDeckRatio({
+		current: actions.current, commit: actions.commit, saved: actions.saved, regions: () => regions,
+		publish: (next) => { search = next; }, tell: showResult
+	}));
+	$effect(() => {
+		void view.deck;
+		ratio.check();
+	});
+	onDestroy(ratio.cancel);
 	$effect(() => {
 		void version;
 		void retry;
@@ -74,9 +91,7 @@
 			<h2 class="font-semibold">덱 설정</h2>
 			<InspectorInput {part} shared label="덱 제목" value={view.deck.title}
 				change={(title, preview) => submit(part, { kind: 'setDeck', title: String(title) }, preview)} />
-			<InspectorChoice label="캔버스" disabled={!view.writable} value={String(view.deck.canvas.h)}
-				options={[{ value: '720', label: '1280 × 720' }, { value: '800', label: '1280 × 800' }]}
-				choose={(height) => submit(part, { kind: 'setDeck', canvas: { w: 1280, h: height === '720' ? 720 : 800 } })} />
+			<DeckRatio deck={view.deck} writable={view.writable} {ratio} {search} />
 			<InspectorChoice label="테마" name="theme" options={themes} disabled={!view.writable || !library}
 				value={view.deck.theme} fallback={currentTheme?.status === 'retired' ? currentTheme.name + ' · 은퇴' : view.deck.theme}
 				choose={(theme) => themes.some((entry) => entry.value === theme) && actions.current().library === view.library
@@ -90,6 +105,7 @@
 				쪽 번호와 출처 표시
 			</label>
 			{#if issue}<Field.Error>{issue}</Field.Error>{/if}
+			<DeckType {view} {actions} />
 		{:else if segment}
 			{#key segment.id}
 				{#if section === 'notes'}
@@ -110,6 +126,7 @@
 							<p class="text-2xs text-muted-foreground">내용과 출처는 같은 묶음의 구간에 함께 적용됩니다.</p>
 						{/if}
 					</div>
+					<SegmentFit {view} {actions} />
 					{#if scene && scene.version === segment.sceneVersion}
 						{#key scene.id}
 							<InspectorFields {context} fields={scene.fields} props={segment.props} example={view.previews[scene.id]} />

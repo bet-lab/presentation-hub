@@ -371,6 +371,36 @@ test('편집기와 애셋의 두 밝기에서 키보드로 연 대화창·메뉴
 	}
 });
 
+test('만든 비율이 다른 덱의 화면 맞춤과 덱 설정의 두 밝기에서 axe serious·critical 이 0 이다', async ({ browser, library }) => {
+	test.setTimeout(120_000);
+	const { root, git } = library.repo;
+	const deck: { canvas: object; type?: object; segments: { canvas?: object }[] } =
+		JSON.parse(await readFile(join(root, 'decks/demo/deck.json'), 'utf8'));
+	for (const segment of deck.segments) segment.canvas = deck.canvas;
+	deck.canvas = { w: 1280, h: 800 };
+	deck.type = { scale: 1.1 };
+	await putDeck(root, 'demo', JSON.stringify(deck, null, 2) + '\n');
+	await git('add', '-A');
+	await git('commit', '-qm', '만든 비율이 다른 덱');
+	const hub = await library.start();
+	for (const [scheme, label] of SCHEMES) {
+		await inContext(browser, hub.url, { scheme, viewport: WIDE }, async (page) => {
+			await test.step(`화면 맞춤과 덱 설정 · ${label}`, async () => {
+				await page.goto('/decks/demo/edit');
+				await hydrated(page);
+				await expectScheme(page, scheme);
+				await firstEditorScene(page);
+				await expect(page.locator('[data-segment-fit]').getByRole('radio', { name: '모양 그대로' })).toBeChecked();
+				await expectNoSeriousViolations(page, 'editor-segment-fit-' + scheme);
+				await page.locator('[data-inspector]').getByRole('radio', { name: '덱 설정', exact: true }).click();
+				await expect(page.locator('[data-ratio-fit]')).toBeVisible();
+				await expect(page.getByLabel('제목 글꼴')).toBeEnabled();
+				await expectNoSeriousViolations(page, 'editor-deck-settings-' + scheme);
+			});
+		});
+	}
+});
+
 test('테마 격자·나란히·확대·출처·메뉴와 명령 팔레트의 두 밝기에서 axe serious·critical 이 0 이다', async ({ browser, baseURL }) => {
 	test.setTimeout(180_000);
 	for (const [scheme, label] of SCHEMES) {

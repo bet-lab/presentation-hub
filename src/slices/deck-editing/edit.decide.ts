@@ -1,10 +1,10 @@
 // 선택·끌기는 여기까지 오지 않는다. 한 번 확정한 변경은 이전 판과 함께 하나의 후보가 된다.
-import type { PartName } from './deck-id.values.ts';
-import { PartSegment, type Segment } from './deck.model.ts';
+import type { PartName, SegmentId } from './deck-id.values.ts';
+import { PartSegment, Unset, type Segment } from './deck.model.ts';
 import {
-	CannotSplit, Changed, Duplicate, Insert, InvalidCopies, InvalidParts, MoveSegment, NoPart, NotABeat,
-	OutsideDeck, Remove, Restore, SegmentGone, SetBeats, SetDeck, SetEnter, SetFrame, SetNotes, SetProps,
-	SetRange, Split, SwapScene, UnlinkPart, type Edit, type Refusal, type Revision
+	CannotSplit, Changed, Duplicate, Insert, InvalidCopies, InvalidParts, MixedFit, MoveSegment, NoCanvas, NoPart, NotABeat,
+	OtherScene, OutsideDeck, Remove, RepeatedSegment, Restore, SegmentGone, SetAdjust, SetBeats, SetCanvas, SetDeck, SetEnter, SetFit, SetFrame, SetNotes,
+	SetProps, SetRange, Split, SpreadAdjust, SwapScene, UnlinkPart, WrongShift, type Edit, type Entry, type Refusal, type Revision
 } from './edit.model.ts';
 import { Fields } from './edit.values.ts';
 import { Position } from './progress.values.ts';
@@ -37,11 +37,86 @@ function copiedRows(deck: Revision, op: Duplicate): Fields[] | InvalidCopies | I
 	});
 }
 
+/** 고른 구간과 그 자리. 없거나 두 번 고른 구간이 있으면 거절한다 */
+function chosen(deck: Revision, ids: readonly SegmentId[]): (readonly [Entry, Position])[] | SegmentGone | RepeatedSegment {
+	const rows = Position.each(deck.entries);
+	const found: (readonly [Entry, Position])[] = [];
+	for (const id of ids) {
+		const row = rows.find(([entry]) => entry.segment.body.id.equals(id));
+		if (!row) return new SegmentGone(id);
+		if (found.includes(row)) return new RepeatedSegment(id);
+		found.push(row);
+	}
+	return found;
+}
+
+/** 고른 구간 가운데 그 구간 자신이거나 그 구간과 이어진 것. 없으면 null */
+const pickedWith = (picked: readonly (readonly [Entry, Position])[], entry: Entry): Entry | null =>
+	picked.map(([one]) => one).find((one) => {
+		const part = partOf(one.segment);
+		return one === entry || (part !== null && part.text === partOf(entry.segment)?.text);
+	}) ?? null;
+
+/** 구간마다 만든 비율을 적는다. 새 비율로 만든 구간은 적을 것이 없다 */
+function onCanvas(deck: Revision, op: SetCanvas): Fields | SegmentGone | RepeatedSegment {
+	const redraw = chosen(deck, op.redraw);
+	if (!Array.isArray(redraw)) return redraw;
+	const rows = deck.entries.map((entry) => {
+		const { made } = entry.segment.body;
+		const canvas = made instanceof Unset ? deck.canvas : made.canvas;
+		return canvas.equals(op.canvas) ? entry.original.madeOnDeck() : entry.original.madeOn(canvas, pickedWith(redraw, entry) !== null);
+	});
+	return deck.original.onCanvas(op.canvas).withSegments(rows);
+}
+
+function fitted(deck: Revision, op: SetFit): Fields | SegmentGone | RepeatedSegment | NoCanvas | MixedFit {
+	const picked = chosen(deck, [...op.keep, ...op.redraw]);
+	if (!Array.isArray(picked)) return picked;
+	const keep = picked.slice(0, op.keep.length);
+	const redraw = picked.slice(op.keep.length);
+	for (const [entry, at] of picked) {
+		if (entry.segment.body.made instanceof Unset) return new NoCanvas(at);
+		if (pickedWith(keep, entry) && pickedWith(redraw, entry)) return new MixedFit(at);
+	}
+	return deck.original.withSegments(deck.entries.map((entry) => {
+		const { made } = entry.segment.body;
+		return made instanceof Unset || !pickedWith(picked, entry) ? entry.original : entry.original.madeOn(made.canvas, pickedWith(redraw, entry) !== null);
+	}));
+}
+
+/** 내용과 장면이 바뀌면 덧씌운 값도 같은 요소를 따라간다. 이어진 구간은 내용이 하나라 고른 구간의 내용에서 견준다 */
+function rewritten({ segment, original }: Entry, from: Segment, op: SetProps | SwapScene | SetAdjust): Fields {
+	const { props, adjust } = segment.body;
+	if (op instanceof SetAdjust) return original.with(op.change);
+	if (op instanceof SwapScene) return original.with(op.change).withAdjust(adjust.keptIn(props));
+	return original.withProps(op.props).withAdjust(adjust.follow(from.body.props, op.props, op.list));
+}
+
+/** 받는 구간마다 그 요소의 값만 바꾼다 */
+function spreadRows(deck: Revision, from: readonly [Entry, Position], op: SpreadAdjust): Fields[] | SegmentGone | RepeatedSegment | OtherScene {
+	const to = chosen(deck, op.to);
+	if (!Array.isArray(to)) return to;
+	const { scene, sceneVersion, props } = from[0].segment.body;
+	for (const [{ segment: { body } }, at] of to) {
+		if (!body.scene.equals(scene) || !body.sceneVersion.equals(sceneVersion)) return new OtherScene(at);
+	}
+	return deck.entries.map((entry) => {
+		if (!pickedWith(to, entry)) return entry.original;
+		const { body } = entry.segment;
+		return entry.original.withAdjust(pickedWith([from], entry) ? body.adjust.accept(op.spread, props) : body.adjust.receive(op.spread, props, body.props));
+	});
+}
+
 /** 적용과 되돌리기 모두 입력을 바꾸지 않는다. 반환된 후보는 판독기를 통과해야 확정된다. */
 export function decideEdit(deck: Revision, op: Edit | Restore, scenes: SceneMetas): Changed | Refusal {
 	const inverse = new Restore(deck.original);
 	if (op instanceof Restore) return new Changed(op.original, inverse);
 	if (op instanceof SetDeck) return new Changed(deck.original.with(op.change), inverse);
+
+	if (op instanceof SetCanvas || op instanceof SetFit) {
+		const next = op instanceof SetCanvas ? onCanvas(deck, op) : fitted(deck, op);
+		return next instanceof Fields ? new Changed(next, inverse) : next;
+	}
 
 	const rows = deck.entries.map((entry) => entry.original);
 	const changed = (next: Fields[]): Changed => new Changed(deck.original.withSegments(next), inverse);
@@ -56,6 +131,11 @@ export function decideEdit(deck: Revision, op: Edit | Restore, scenes: SceneMeta
 	if (!target) return new SegmentGone(op.id);
 	const [{ segment, original }, at] = target;
 	const part = partOf(segment);
+	if (op instanceof SpreadAdjust) {
+		const next = spreadRows(deck, target, op);
+		return Array.isArray(next) ? changed(next) : next;
+	}
+	if (op instanceof SetProps && op.list && !op.list.fits(segment.body.props, op.props)) return new WrongShift();
 	if (op instanceof MoveSegment) {
 		if (op.at.index >= rows.length) return new OutsideDeck();
 		rows.splice(at.index, 1);
@@ -73,12 +153,16 @@ export function decideEdit(deck: Revision, op: Edit | Restore, scenes: SceneMeta
 		const group = part ?? op.part;
 		if (!group || (!part && partsIn(deck).some((other) => other.text === group.text))) return new InvalidParts();
 		rows.splice(at.index, 1, ...original.split(segment.body.range, op.at, boundary[1], op.next, group));
-	} else if (op instanceof SetProps || op instanceof SwapScene || op instanceof SetFrame) {
+	} else if (op instanceof SetProps || op instanceof SwapScene || op instanceof SetAdjust || op instanceof SetFrame) {
 		for (const [entry, position] of Position.each(deck.entries)) {
 			const selected = position.index === at.index;
 			if (!selected && (!part || partOf(entry.segment)?.text !== part.text)) continue;
-			const shared = entry.original.with(op instanceof SetFrame ? op.shared : op.change);
-			rows[position.index] = op instanceof SetFrame && selected ? shared.with(op.local) : shared;
+			if (op instanceof SetFrame) {
+				const shared = entry.original.with(op.shared);
+				rows[position.index] = selected ? shared.with(op.local) : shared;
+			} else {
+				rows[position.index] = rewritten(entry, segment, op);
+			}
 		}
 	} else if (op instanceof SetBeats || op instanceof SetRange || op instanceof SetEnter || op instanceof SetNotes) {
 		rows[at.index] = original.with(op.change);
