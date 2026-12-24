@@ -52,7 +52,7 @@
 				<PanelRight aria-hidden="true" />
 			</Button>
 		{/if}
-		{#if !save.writable && label !== '저장 중'}
+		{#if save.readOnly}
 			<span class="shrink-0 text-2xs text-muted-foreground">읽기 전용</span>
 		{/if}
 		<div id="editor-save-status" role="status" tabindex="-1" data-save-status data-pending={save.pending}

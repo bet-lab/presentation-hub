@@ -76,7 +76,7 @@
 			<ToggleGroup.Item class="h-8 flex-1 aria-checked:bg-accent aria-checked:font-semibold" value="notes" disabled={!segment}>노트</ToggleGroup.Item>
 			<ToggleGroup.Item class="h-8 flex-1 aria-checked:bg-accent aria-checked:font-semibold" value="deck">덱 설정</ToggleGroup.Item>
 		</ToggleGroup.Root>
-		{#if !view.writable}<span class="text-muted-foreground">읽기 전용</span>{/if}
+		{#if view.readOnly}<span class="text-muted-foreground">읽기 전용</span>{/if}
 		{#if failed}
 			<div role="status">테마와 애셋 목록을 읽지 못했습니다.
 				<Button size="sm" variant="outline" onclick={() => retry++}>다시 읽기</Button>

@@ -35,6 +35,8 @@ export type EditorView = {
 	workspace?: string;
 	asset?: string;
 	writable: boolean;
+	/** 화면에 「읽기 전용」이라고 적을 때다. 잠깐 막힌 동안에는 쓸 수 없어도 거짓이다 */
+	readOnly: boolean;
 	warnings: DeckIssueJson[];
 	preview: PreviewState | null;
 	revision: number;

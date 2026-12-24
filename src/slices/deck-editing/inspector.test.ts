@@ -34,7 +34,7 @@ function fixture() {
 			segments: [segment, { ...segment, id: 'b', beats: [{ at: 1 }] }]
 		},
 		segment, chosen: [segment.id], generation: { id: 'v1', scenes: {}, player: '', themes: { default: { css: '', fonts: [] } }, sceneMetas: { scenes: [meta] } },
-		asset: 'asset-2', library: 1, revision: 3, target: { segment: 'a', beat: 0 }, writable: true,
+		asset: 'asset-2', library: 1, revision: 3, target: { segment: 'a', beat: 0 }, writable: true, readOnly: false,
 		previews: {}, preview: null, warnings: [], savedTag: null
 	};
 	const actions = {

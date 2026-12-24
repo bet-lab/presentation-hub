@@ -820,7 +820,7 @@ describe('다른 덱과 함께 바꾸는 요청', () => {
 		const after = { ...before, segments: before.segments.filter(({ id }) => id !== 'c' && id !== 'd') };
 		expect(move.send).toHaveBeenCalledExactlyOnceWith({ tag: tag('a'), before, after });
 		expect(t.state).toMatchObject({ canUndo: false, canRedo: false, save: { label: '저장 중', pending: 1, writable: false, error: null } });
-		expect(t.view).toMatchObject({ writable: false, savedTag: null });
+		expect(t.view).toMatchObject({ writable: false, readOnly: false, savedTag: null });
 		expect(t.actions.commit({ kind: 'setDeck', title: '끼어듦' })).toBe(false);
 		await t.saving.refresh();
 		expect(t.requests).toHaveLength(1);
@@ -919,6 +919,7 @@ describe('다른 덱과 함께 바꾸는 요청', () => {
 		await refused('undo');
 		expect(t.step('undo')).toBe(true);
 		await t.open(read(letters('abcde'), 'a', false));
+		expect(t.view).toMatchObject({ writable: false, readOnly: true });
 		await refused();
 		expect(ids()).toBe('abcde');
 	});

@@ -157,7 +157,7 @@ export function createDeckSave(port: SavePort) {
 		const hold = held && (held === 'live' && port.workspace !== undefined ? '라이브에 ' : '') + HELD;
 		const locked = !writable && current && !(current instanceof SavedDeck) ? hold ?? READ_ONLY : null;
 		const view = saveView(current, { writable, hold }, readError ?? writeError ?? refused() ?? locked, approval());
-		port.publish(transferring ? { ...view, label: '저장 중', writable: false, pending: 1 } : view);
+		port.publish(transferring ? { ...view, label: '저장 중', writable: false, readOnly: false, pending: 1 } : view);
 	}
 
 	/** 타이머가 이미 끝났거나 해제된 경우에도 안전하다. */

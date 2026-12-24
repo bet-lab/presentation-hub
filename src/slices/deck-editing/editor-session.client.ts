@@ -41,7 +41,7 @@ export function createEditorSession(options: Options) {
 	let chosen: string[] = [];
 	let preview: PreviewState | null = null;
 	let bridge: ReturnType<typeof createDeckPreview> | null = null;
-	let save: DeckSaveState = { label: '저장 중', pending: 0, writable: false, conflict: null, hold: null, error: null };
+	let save: DeckSaveState = { label: '저장 중', pending: 0, writable: false, readOnly: false, conflict: null, hold: null, error: null };
 	let closed = false;
 	let temporary = false;
 	let revision = 0;
@@ -88,7 +88,8 @@ export function createEditorSession(options: Options) {
 		const { deck } = history;
 		const segment = deck.segments.find((row) => row.id === target?.segment) ?? null;
 		return {
-			deck, segment, chosen, target, generation, previews, workspace, asset, writable: !closed && save.writable,
+			deck, segment, chosen, target, generation, previews, workspace, asset,
+			writable: !closed && save.writable, readOnly: save.readOnly,
 			warnings, preview, revision, library, savedTag: saving.savedTag
 		};
 	}

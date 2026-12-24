@@ -101,7 +101,7 @@ async function opened() {
 	const tab = editor();
 	tab.responses.push(revision());
 	await tab.save.refresh();
-	expect(tab.view).toEqual({ label: '저장됨', pending: 0, conflict: null, writable: true, hold: null, error: null });
+	expect(tab.view).toEqual({ label: '저장됨', pending: 0, conflict: null, writable: true, readOnly: false, hold: null, error: null });
 	return tab;
 }
 
@@ -839,7 +839,7 @@ it('외부 변경으로 409가 오면 잠긴 까닭을 알리고, 풀린 것을 
 	tab.responses.push(revision(), revision(), saved('b'));
 	await tab.save.probe();
 	expect(tab.writes.map(([match]) => match)).toEqual([tag('a'), tag('a')]);
-	expect(tab.view).toEqual({ label: '저장됨', writable: true, pending: 0, conflict: null, hold: null, error: null });
+	expect(tab.view).toEqual({ label: '저장됨', writable: true, readOnly: false, pending: 0, conflict: null, hold: null, error: null });
 	const { length: calls } = tab.calls;
 	await tab.save.probe();
 	expect(tab.calls).toHaveLength(calls);
@@ -944,7 +944,7 @@ it.each([
 	tab.responses.push(revision(after, now), revision(after, now), saved('c'));
 	await tab.save.probe();
 	expect(tab.writes.slice(1)).toEqual([[tag(after), after === 'b' ? 'setDeck' : 'move,setDeck', formatDeck(deck('뒤'))]]);
-	expect(tab.view).toEqual({ label: '저장됨', writable: true, pending: 0, conflict: null, hold: null, error: null });
+	expect(tab.view).toEqual({ label: '저장됨', writable: true, readOnly: false, pending: 0, conflict: null, hold: null, error: null });
 	const { length: calls } = tab.calls;
 	await tab.save.probe();
 	expect(tab.calls).toHaveLength(calls);
@@ -968,7 +968,7 @@ it.each([
 	tab.responses.push(revision(), revision(), saved('b'));
 	await tab.save.probe();
 	expect(tab.writes).toEqual(['a', 'a'].map((digit) => [tag(digit), 'setDeck', formatDeck(deck('내 글'))]));
-	expect(tab.view).toEqual({ label: '저장됨', writable: true, pending: 0, conflict: null, hold: null, error: null });
+	expect(tab.view).toEqual({ label: '저장됨', writable: true, readOnly: false, pending: 0, conflict: null, hold: null, error: null });
 	const { length } = tab.calls;
 	await tab.save.probe();
 	expect(tab.calls).toHaveLength(length);
@@ -1196,7 +1196,7 @@ it('다른 요청이 덱을 바꾸는 동안 편집과 조회를 미루고, 새 
 	const { save } = tab;
 	const move = transfer(tab);
 	expect(move.sent).toEqual([tag('a')]);
-	expect(tab.view).toMatchObject({ label: '저장 중', pending: 1, writable: false, conflict: null, error: null, hold: null });
+	expect(tab.view).toMatchObject({ label: '저장 중', pending: 1, writable: false, readOnly: false, conflict: null, error: null, hold: null });
 	expect(save.savedTag).toBeNull();
 	expect(save.confirm('setDeck', deck('끼어듦'))).toBe(false);
 	// 서버의 알림과 재연결, 저장 단축키가 답보다 먼저 온다.
@@ -1213,7 +1213,7 @@ it('다른 요청이 덱을 바꾸는 동안 편집과 조회를 미루고, 새 
 	expect(move.applied).toBe(1);
 	expect(tab.calls).toHaveLength(2);
 	expect(tab.history).toEqual([deck()]);
-	expect(tab.view).toEqual({ label: '저장됨', pending: 0, conflict: null, writable: true, hold: null, error: null });
+	expect(tab.view).toEqual({ label: '저장됨', pending: 0, conflict: null, writable: true, readOnly: false, hold: null, error: null });
 	expect(tab.views.filter(({ error }) => error)).toEqual([]);
 	// 다음 편집은 새 판에서 출발하고, 옮긴 결과까지 되돌리면 보낼 것이 없다.
 	tab.responses.push(saved('c'));
@@ -1267,7 +1267,7 @@ it('결과를 모르는 요청 뒤에는 서버의 판을 읽을 때까지 저�
 		const from = tab.views.length;
 		move.gate.resolve(null);
 		await expect.poll(() => tab.calls.length).toBe(2);
-		expect(tab.view).toMatchObject({ label: '저장 중', pending: 1, writable: false, error: null });
+		expect(tab.view).toMatchObject({ label: '저장 중', pending: 1, writable: false, readOnly: false, error: null });
 		expect(tab.save.savedTag).toBeNull();
 		expect(tab.save.confirm('setNotes', deck('그사이 편집'))).toBe(false);
 		if (answer instanceof Error) gate.reject(answer);
@@ -1304,7 +1304,7 @@ it('저장한 판이 아니거나 쓸 수 없으면 요청을 시작하지 않�
 	expect(await start()).toBe(false);
 	tab.responses.push(revision('c', deck('뺀 뒤'), '0'));
 	await tab.save.retry();
-	expect(tab.view).toMatchObject({ label: '저장됨', writable: false });
+	expect(tab.view).toMatchObject({ label: '저장됨', writable: false, readOnly: true });
 	expect(await start()).toBe(false);
 	expect(await editor().save.transfer(deck(), never)).toBe(false);
 });

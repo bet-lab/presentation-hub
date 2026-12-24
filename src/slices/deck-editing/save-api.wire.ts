@@ -98,6 +98,8 @@ export function readFailure(raw: unknown, fallback: string) {
 export type DeckSaveState = {
 	label: '저장됨' | '저장 중' | '저장 못 함';
 	writable: boolean;
+	/** 화면에 「읽기 전용」이라고 적을 때다. 다른 덱과 함께 저장하느라 잠시 막은 동안은 아니다. */
+	readOnly: boolean;
 	pending: number;
 	conflict: number | null;
 	/** 잠시 잠긴 까닭이다. 풀리면 새로고침 없이 이어서 저장한다. */
@@ -113,6 +115,6 @@ export function saveView(
 		current instanceof Sent ? current.batch.steps.length + (current.later?.steps.length ?? 0) : current.draft.steps.length;
 	return {
 		label: error || current instanceof SaveConflict ? '저장 못 함' : current instanceof SavedDeck ? '저장됨' : '저장 중',
-		...access, pending, conflict: choice, error
+		...access, readOnly: current !== null && !access.writable, pending, conflict: choice, error
 	};
 }
