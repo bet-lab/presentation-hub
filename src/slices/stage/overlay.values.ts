@@ -1,6 +1,6 @@
 import { InvalidValue } from './scene-input.values.ts';
 
-// 테마 위에 덧씌운 값의 값들. 범위는 덱을 읽는 두 판독기(deck-editing·timeline 의 overlay.wire.ts)와 같다.
+// 테마 위에 덧씌운 값의 값들. 범위는 덱을 읽는 두 판독기(deck-editing·timeline 의 deck.wire.ts)와 같다.
 
 const numberIn = (raw: unknown, min: number, max: number): raw is number =>
 	typeof raw === 'number' && Number.isFinite(raw) && raw >= min && raw <= max;
