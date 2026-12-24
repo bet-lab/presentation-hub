@@ -12,5 +12,6 @@
 </script>
 
 <ModeWatcher />
-<Toaster containerAriaLabel="알림" closeButtonAriaLabel="알림 닫기" />
+<!-- 가려진 알림의 단추는 누를 수 없다. 여덟은 휴대폰 화면(390×844)에 펼쳐도 모두 들어가는 수다 -->
+<Toaster containerAriaLabel="알림" closeButtonAriaLabel="알림 닫기" visibleToasts={8} pauseWhenPageIsHidden />
 {@render children()}
