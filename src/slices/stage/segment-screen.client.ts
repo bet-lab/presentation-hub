@@ -2,13 +2,14 @@ import { drawProps } from './draw-props.wire.ts';
 import { holdMotions, noteMotions, resumeMotions, type Motion, type Motions } from './animations.client.ts';
 import type { ThemeName } from './deck.values.ts';
 import { InvalidValue, SceneProps, type Phase } from './scene-input.values.ts';
-import type { DeckMessage, NoTheme } from './deck.model.ts';
+import type { DeckMessage, DeckPlan, NoTheme } from './deck.model.ts';
 import type { StageInput } from './load.model.ts';
 import type { RecordTime } from './frame-timing.client.ts';
 import { errorMessage, sceneInputJson } from './message.wire.ts';
 import { sceneMedia, type MediaResolver } from './media.client.ts';
 import { migrateSegment } from './migrate.client.ts';
 import { createStageFrame, mountSceneModule, type MountedSceneModule, type StageFrame, type ViewSource } from './mount.client.ts';
+import { SegmentOverlay } from './overlay.model.ts';
 import { detachLinks, discardFrame, prepareScene, removePlaced, sameSceneOrThrow, type Placed, type Prepared } from './place.client.ts';
 import { segmentMedia } from './deck-plan.wire.ts';
 import type { SceneMetaListJson, TimelineJson } from './ports.ts';
@@ -95,6 +96,8 @@ export type SegmentScreenOptions = {
 	importChunk(url: string): Promise<unknown>;
 	styleLoaded(link: HTMLLinkElement): Promise<void>;
 	motions(root: HTMLElement): Motions;
+	/** 장면이 스스로 화면을 바꿔 걸지 못한 덧씌운 값이 달라졌다 */
+	valuesChanged(): void;
 };
 
 export type SegmentScreen = {
@@ -116,10 +119,11 @@ export type SegmentScreen = {
 	drop(fresh: Fresh): void;
 	/**
 	 * 이 구간을 이 프레임에 올린다. 장면을 올리기 전에 그 구간의 props 를 장면 판으로 옮기고, 옮긴 props 로 mount 한다. 옮기지 못하면
-	 * 장면을 올리지 않고(스타일도 뗀다) 까닭을 적은 상자를 놓는다. mount 가 던지면 무대 틀과 스타일을 거두고 던진다
+	 * 장면을 올리지 않고(스타일도 뗀다) 까닭을 적은 상자를 놓는다. mount 가 던지면 무대 틀과 스타일을 거두고 던진다. 덧씌운 값은 장면을
+	 * 처음 그린 그 차례에 걸고, 첫 그리기는 그 값이 부른 글꼴까지 읽어야 끝난다. 장면 대신 놓은 상자에는 요소의 값을 걸지 않는다
 	 */
-	mount(draw: SegmentDraw, fresh: Prepared | string, theme: ThemeName | NoTheme, timeline: TimelineJson, metas: SceneMetaListJson, record?: RecordTime): Segment;
-	/** 같은 청크의 다른 구간과 구분해 장면을 갱신한다 */
+	mount(draw: SegmentDraw, fresh: Prepared | string, theme: ThemeName | NoTheme, plan: DeckPlan, timeline: TimelineJson, metas: SceneMetaListJson, record?: RecordTime): Segment;
+	/** 같은 청크의 다른 구간과 구분해 장면을 갱신하고, 바뀐 화면에 덧씌운 값을 다시 건다 */
 	update(segment: Segment, input: StageInput): void | Promise<void>;
 	/** 구간이 지금 건 @keyframes 애니메이션을 그 구간의 기억에 더한다. 구간을 올리거나 update 할 때마다 부른다 */
 	note(segment: Segment): void;
@@ -211,9 +215,14 @@ export function createSegmentScreen(o: SegmentScreenOptions): SegmentScreen {
 	};
 
 	/** 장면 판을 옮겨 올린다. mount가 던지면 틀을 거둔다. */
-	const mount = (draw: SegmentDraw, fresh: Prepared | string, theme: ThemeName | NoTheme, timeline: TimelineJson, metas: SceneMetaListJson, record?: RecordTime): Segment => {
+	const mount = (draw: SegmentDraw, fresh: Prepared | string, theme: ThemeName | NoTheme, plan: DeckPlan, timeline: TimelineJson, metas: SceneMetaListJson, record?: RecordTime): Segment => {
 		const props = typeof fresh === 'string' ? draw.input.props : migrated(fresh.module, draw, timeline);
-		const frame = createStageFrame(o.root, o.view, draw.input.canvas, theme);
+		const adjust = typeof fresh !== 'string' && props instanceof SceneProps ? draw.segment.adjust : [];
+		const look = {
+			root: o.root, view: o.view, canvas: plan.canvas, scene: draw.input.canvas, theme,
+			overlay: new SegmentOverlay(draw.segment.index, plan.typography, adjust, props instanceof SceneProps ? props : null)
+		};
+		const frame = createStageFrame({ ...look, changed: () => o.valuesChanged() });
 		frame.setVisibility(draw.visibility);
 		const owner = new AbortController();
 		const meta = metas.scenes.find((item) => item.id === draw.segment.scene.text);
@@ -269,7 +278,13 @@ export function createSegmentScreen(o: SegmentScreenOptions): SegmentScreen {
 					}
 				);
 			};
-			watch('first', () => mounted.ready);
+			watch('first', () => {
+				frame.sync();
+				const { ready } = mounted;
+				// 비율만 다른 구간도 장면이 준비를 마치며 칠한 바탕을 여백에 옮긴다
+				const plain = adjust.length === 0 && plan.typography === null && draw.input.canvas.is(plan.canvas);
+				return plain ? ready : Promise.resolve(ready).then(() => frame.settled());
+			});
 			if (refs.length > 0) {
 				// 이웃과 함께 올라올 수 있는 구간의 선언만 본다. 그 구간을 불러오거나 매체를 받지 않는다.
 				// 이웃의 판을 옮겨야 하면 실제 주소는 아직 모르므로 공유할 수 있게 둔다.
@@ -304,9 +319,16 @@ export function createSegmentScreen(o: SegmentScreenOptions): SegmentScreen {
 			throw error;
 		}
 		const segment = placed(mounted, fresh.links, props, () => {
-			const hidden = createStageFrame(o.root, o.view, draw.input.canvas, theme);
+			const hidden = createStageFrame(look);
 			hidden.setVisibility(new Hidden());
-			return { frame: hidden, mount: (signal) => start(hidden.target, signal, segment.input) };
+			return {
+				frame: hidden,
+				mount: (signal) => {
+					const again = start(hidden.target, signal, segment.input);
+					hidden.sync();
+					return again;
+				}
+			};
 		});
 		return segment;
 	};
@@ -349,9 +371,14 @@ export function createSegmentScreen(o: SegmentScreenOptions): SegmentScreen {
 		load,
 		drop,
 		mount,
-		update: (segment, input) => preload.draw(segment.placed.frame.target, input.phase, () => media.using(segment.media.signal, () =>
-			segment.placed.mounted.update(sceneInputJson(input.withProps(segment.props)))
-		)),
+		update: (segment, input) => {
+			const { frame, mounted } = segment.placed;
+			const drawn = preload.draw(frame.target, input.phase, () => media.using(segment.media.signal, () =>
+				mounted.update(sceneInputJson(input.withProps(segment.props)))
+			));
+			frame.sync();
+			return drawn;
+		},
 		note,
 		hold,
 		flow

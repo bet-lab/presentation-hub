@@ -18,7 +18,7 @@ import type { FrameTiming } from './frame-timing.client.ts';
 import { Transition } from './segment.model.ts';
 import { readFrame } from './frame.wire.ts';
 import { playKey } from './input.client.ts';
-import { deckRejectedJson, errorMessage, noticeJson, stopFailedJson, stopJson, type PlayerReplyJson } from './message.wire.ts';
+import { deckRejectedJson, errorMessage, noticeJson, stopFailedJson, stopJson, type MissingValueJson, type PlayerReplyJson } from './message.wire.ts';
 import type { ViewSource } from './mount.client.ts';
 import { createMoveDrawing, type Job, type Move, type MoveDirection, type Showing } from './move-drawing.client.ts';
 import { settleFailureText } from './place.client.ts';
@@ -118,6 +118,8 @@ export type DeckPlayer = {
 	seek(at: number): boolean;
 	/** 지금 덱에서 선 자리. 연 덱이 없으면 null 이다 */
 	position(): DeckPosition | null;
+	/** 지금 구간의 화면에서 걸지 못한 덧씌운 값 */
+	missing(): readonly MissingValueJson[];
 	theme(change: ThemeChange): void;
 	/** 지금 덱을 없앤다(load 나 거절이 왔다, 닫는다). tick·자동 진행의 대기·가시성 듣기를 거둔다. 화면은 그대로 둔다 */
 	forget(): void;
@@ -225,6 +227,9 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		},
 		placed: (showing, move) => {
 			if (session?.showing === showing) o.watch.placed(move);
+		},
+		valuesChanged: () => {
+			if (session === null) editing.valuesChanged();
 		}
 	});
 
@@ -500,6 +505,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		},
 		seek,
 		position: () => (session === null ? null : { at: session.place.value, total: session.showing.plan.stops.length, time: session.time }),
+		missing: () => drawing.missing(),
 		// 고른 테마를 바꾸고 지금 자리(가는 중이면 가던 자리)로 건너뛰어 그 테마로 다시 그린다. key·theme 에는 번호가 없어 덱의 seq 로 답한다
 		theme: (change) => {
 			const current = session;

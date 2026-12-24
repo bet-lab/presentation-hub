@@ -298,7 +298,7 @@ it('실험에서 만든 새 덱과 폴더 복제는 실험에만 남고 인계�
 	const copied = await createDeckFile(input);
 	const copy = await tab(repo, request, { id: 'copy', workspace });
 	expect(copied).toEqual({ ok: true, etag: copy.save.savedTag });
-	expect(copy.history.deck).toEqual({ ...book, id: 'copy', derivedFrom: 'book' });
+	expect(copy.history.deck).toEqual({ ...book, id: 'copy', title: '책 사본', derivedFrom: 'book' });
 	expect(await readFile(join(tree.root, 'decks/copy/notes/appendix.dat'))).toEqual(binary);
 	expect((await createDeckFile(input)).ok).toBe(false);
 	expect((await post(hub, 'experiment', { action: 'try', name: workspace })).status).toBe(200);

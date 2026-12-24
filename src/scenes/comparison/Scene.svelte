@@ -19,6 +19,7 @@
 			name: textOf(props.leftName),
 			text: textOf(props.leftText),
 			picture: pictureOf(props.leftPicture),
+			from: '/leftPicture/src',
 			conclusion: textOf(props.leftConclusion),
 			color: textOf(props.leftColor)
 		},
@@ -26,6 +27,7 @@
 			name: textOf(props.rightName),
 			text: textOf(props.rightText),
 			picture: pictureOf(props.rightPicture),
+			from: '/rightPicture/src',
 			conclusion: textOf(props.rightConclusion),
 			color: textOf(props.rightColor)
 		}
@@ -49,7 +51,7 @@
 				{#if pictured}
 					<div class="picture">
 						{#if side.picture !== null}
-							<Picture src={side.picture.src} alt={side.picture.alt} {mode} />
+							<Picture src={side.picture.src} alt={side.picture.alt} from={side.from} {mode} />
 						{/if}
 					</div>
 				{/if}

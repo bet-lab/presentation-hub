@@ -70,12 +70,18 @@ export type SegmentPlanJson = {
 	continueFrom: number | null;
 	morphCandidates: string[];
 	warnings: string[];
+	/** 구간을 만든 비율. 적지 않은 구간에는 없다 */
+	canvas?: { [key: string]: JsonValue };
+	/** 요소마다 덧씌운 값. 적지 않은 구간에는 없다 */
+	adjust?: { [key: string]: JsonValue }[];
 };
 
 /** 펴 놓은 덱. 정지 자리는 덱 차례이고 번호(0부터)로 가린다 */
 export type TimelineJson = {
 	canvas: { w: 1280; h: 720 | 800 };
 	theme: string;
+	/** 덱 전체 글자. 적지 않은 덱에는 없다 */
+	type?: { [key: string]: JsonValue };
 	segments: SegmentPlanJson[];
 	stops: StopJson[];
 };

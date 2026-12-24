@@ -30,8 +30,11 @@ async function loadPdfJs(): Promise<PdfJs> {
 
 const pdfjs = (): Promise<PdfJs> => (loaded ??= loadPdfJs());
 
+/** 글 조각 하나의 글, 쪽의 왼쪽에서 잰 시작 자리와 글자 크기. 자리와 크기는 CSS px(0.75pt)이다 */
+export type PdfRun = { text: string; x: number; size: number };
+
 /** 쪽 하나: 크기(pt)와 그 쪽에서 뽑은 글 조각들(빈 조각은 뺀다) */
-export type PdfPage = { width: number; height: number; text: string[] };
+export type PdfPage = { width: number; height: number; text: string[]; runs: PdfRun[] };
 
 /** PDF 의 문서 정보·XMP와 쪽들 */
 export async function readPdf(bytes: Uint8Array): Promise<{
@@ -51,8 +54,12 @@ export async function readPdf(bytes: Uint8Array): Promise<{
 			const page = await doc.getPage(at);
 			const view = page.getViewport({ scale: 1 });
 			const content = await page.getTextContent();
-			const text = content.items.flatMap((item) => ('str' in item && item.str.trim() !== '' ? [item.str] : []));
-			pages.push({ width: view.width, height: view.height, text });
+			const runs = content.items.flatMap((item): PdfRun[] => {
+				if (!('str' in item) || item.str.trim() === '') return [];
+				const [, , c, d, x] = item.transform;
+				return [{ text: item.str, x: x / 0.75, size: Math.hypot(c, d) / 0.75 }];
+			});
+			pages.push({ width: view.width, height: view.height, text: runs.map(({ text }) => text), runs });
 		}
 		return { title, metadata: { info, xmp: meta.metadata?.getRaw() ?? null }, pages };
 	} finally {

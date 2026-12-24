@@ -221,6 +221,8 @@ test.use({
 					{ id: 'bars', scene: 'named-bars', sceneVersion: 1, seed: 1, beats: [], props: { title: '세션마다 이어진 발표', labels: ['오전', '점심', '오후', '저녁'], values: [2, 6, 8, 3] } },
 					{ id: 'marks', scene: 'plain-marks', sceneVersion: 1, seed: 1, beats: [], props: { title: '이름 없는 그림' } },
 					{ id: 'panel', scene: 'gl-panel', sceneVersion: 1, seed: 1, beats: [], props: { title: '판 하나' } },
+					{ id: 'panel-tall', scene: 'gl-panel', sceneVersion: 1, seed: 1, beats: [], props: { title: '판 하나' }, canvas: { w: 1280, h: 800 } },
+					{ id: 'bars-tall', scene: 'named-bars', sceneVersion: 1, seed: 1, beats: [], props: { title: '세션마다 이어진 발표', labels: ['오전', '점심', '오후', '저녁'], values: [2, 6, 8, 3] }, canvas: { w: 1280, h: 800 } },
 					{ id: 'layers', scene: 'gl-layers', sceneVersion: 1, seed: 1, beats: [], props: { title: '겹친 판' } },
 					{ id: 'covered', scene: 'gl-covered', sceneVersion: 1, seed: 1, beats: [], props: { title: '보이는 글' } }
 				]
@@ -329,22 +331,40 @@ test('편집 화면에서 누른 물체의 이름·번호·자료와 그린 줄�
 	await expect(facts(second)).toContainText('오후');
 });
 
-test('WebGL 로 그린 그림에서는 장면이 내놓은 물체를 고르고, 그 밖은 영역만 잡는다', async ({ page, pins }) => {
-	await page.goto(pins.url + '/decks/objects/edit?segment=panel');
+test('WebGL 로 그린 그림에서는 장면이 내놓은 물체를 고르고, 만든 비율로 줄여 놓은 구간에서도 덱의 캔버스로 둘레를 적는다', async ({ page, pins }) => {
+	// 1280×800 으로 만든 장면은 0.9 로 줄어 가로 64px 안쪽에 놓인다
+	for (const [segment, shrink, left] of [['panel', 1, 0], ['panel-tall', 0.9, 64]] as const) {
+		await page.goto(`${pins.url}/decks/objects/edit?segment=${segment}`);
+		await expect(entry(page)).toBeEnabled(OPEN);
+		await entry(page).click();
+		const picture = shown(page).locator('canvas');
+		await hover(page, await at(picture, 0.6, 0.65), '판 1');
+		await page.mouse.move(...await at(picture, 0.2, 0.2));
+		await expect(label(page)).toHaveCount(0);
+		// 둘레를 조금 벗어난 곳을 짚어도 글이나 도형처럼 곁의 것을 고른다
+		await hover(page, await at(picture, 638 / 1280, 0.65), '판 1');
+		await page.mouse.move(...await at(picture, 620 / 1280, 0.65));
+		await expect(label(page)).toHaveCount(0);
+		await page.mouse.click(...await at(picture, 0.6, 0.65));
+		await expect(facts(page)).toContainText(`gl-panel/Scene.svelte ${lineOf(PANEL, '<canvas')}번째 줄`, OPEN);
+		await expect(facts(page)).toContainText('320');
+		const box = [left + 640 * shrink, 400 * shrink, 320 * shrink, 200 * shrink];
+		for (const [i, side] of (await region(page)).entries()) expect(side, `${segment} ${i}`).toBeCloseTo(box[i], 3);
+	}
+
+	await page.goto(pins.url + '/decks/objects/edit?segment=bars-tall');
 	await expect(entry(page)).toBeEnabled(OPEN);
 	await entry(page).click();
-	const picture = shown(page).locator('canvas');
-	await hover(page, await at(picture, 0.6, 0.65), '판 1');
-	await page.mouse.move(...await at(picture, 0.2, 0.2));
-	await expect(label(page)).toHaveCount(0);
-	// 둘레를 조금 벗어난 곳을 짚어도 글이나 도형처럼 곁의 것을 고른다
-	await hover(page, await at(picture, 638 / 1280, 0.65), '판 1');
-	await page.mouse.move(...await at(picture, 620 / 1280, 0.65));
-	await expect(label(page)).toHaveCount(0);
-	await page.mouse.click(...await at(picture, 0.6, 0.65));
-	await expect(facts(page)).toContainText(`gl-panel/Scene.svelte ${lineOf(PANEL, '<canvas')}번째 줄`, OPEN);
-	await expect(facts(page)).toContainText('320');
-	expect(await region(page)).toEqual([640, 400, 320, 200]);
+	const bars = shown(page).locator('canvas');
+	await hover(page, await at(bars, 5 / 8, 0.8), 'bar 3');
+	await page.mouse.click(...await at(bars, 5 / 8, 0.8));
+	await expect(facts(page)).toContainText('오후', OPEN);
+	const [frame, drawn, [x, , w, h]] = [await shown(page).boundingBox(), await bars.boundingBox(), await region(page)];
+	if (!frame || !drawn) throw new Error('그림이 없다');
+	const scale = frame.width / 1280;
+	expect(x * scale + frame.x).toBeCloseTo(drawn.x + drawn.width * (2.2 / 4), -1);
+	expect(w * scale).toBeCloseTo(drawn.width * (0.6 / 4), -1);
+	expect(h * scale).toBeCloseTo(drawn.height, -1);
 });
 
 test('WebGL 그림 앞에 2D 캔버스를 겹치면 앞에 보이는 것부터 고르고, 뒤의 물체에는 그것을 그린 캔버스의 줄을 싣는다', async ({ page, pins }) => {

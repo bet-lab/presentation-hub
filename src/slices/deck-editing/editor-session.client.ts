@@ -4,8 +4,10 @@ import { applyEdit, edit, redo, startHistory, undo, type EditHistory } from './e
 import { formatDeck } from './format.wire.ts';
 import type { EditorActions, EditorPosition, EditorProps, EditorView } from './editor.client.ts';
 import { positionOf, samePosition, sameTarget, targetIn } from './editor-position.client.ts';
+import { mediaProblem } from './editor-clipboard.client.ts';
 import { createDeckPreview, type PreviewState, type PreviewTargetJson } from './preview.client.ts';
 import { createDeckMedia } from './media.client.ts';
+import { deckUrl } from './save-api.wire.ts';
 import { createDeckSave, type DeckSaveState, type SaveOperation } from './save.client.ts';
 
 export type EditorSnapshot = {
@@ -96,10 +98,10 @@ export function createEditorSession(options: Options) {
 		});
 	}
 
-	function show(next: PreviewTargetJson | null, focus = false) {
+	function show(next: PreviewTargetJson | null, focus = false, kept = false) {
 		if (closed || !history) return;
 		temporary = false;
-		revision++;
+		if (!kept) revision++;
 		target = next;
 		const requested = positionOf(history.deck, next);
 		if (!samePosition(requested, position)) {
@@ -158,7 +160,9 @@ export function createEditorSession(options: Options) {
 		}
 		history = result.history;
 		warnings = result.warnings;
-		show(targetIn(deck, next, index), focus);
+		const landed = targetIn(deck, next, index);
+		// 고른 자리를 두고 새 구간만 넣었으면 편집하던 것은 그대로다. 열어 둔 설정 창과 확인 중인 파일이 이어진다.
+		show(landed, focus, kind === 'duplicate' && sameTarget(landed, target));
 		return true;
 	}
 
@@ -218,7 +222,9 @@ export function createEditorSession(options: Options) {
 	}
 
 	return {
-		actions, saving,
+		actions, saving, chosen: media.chosen,
+		mediaProblem: (hashes: readonly string[], signal: AbortSignal) =>
+			mediaProblem(deckUrl({ id, workspace }) ?? '', hashes, request, signal),
 		connect(frame: HTMLIFrameElement) {
 			if (closed) return;
 			disconnect();

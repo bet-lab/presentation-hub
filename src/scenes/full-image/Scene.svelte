@@ -54,9 +54,9 @@
 	<div class="frame">
 		{#if image !== ''}
 			{#if unread === key}
-				<div class="unread" data-media-unread></div>
+				<div class="unread" data-media-unread data-object-from="/image"></div>
 			{:else}
-				<img bind:this={picture} src={image} alt="" />
+				<img bind:this={picture} src={image} alt="" data-object-from="/image" />
 			{/if}
 		{/if}
 	</div>

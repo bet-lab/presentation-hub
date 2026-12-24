@@ -1,7 +1,8 @@
-import type { Scale } from './canvas.values.ts';
+import type { LogicalCanvas, Scale } from './canvas.values.ts';
 import type { AnchorName, EaseName, Fraction, PageNumber, SegmentIndex, SourceText, StackOrder, StopIndex } from './deck.values.ts';
 import type { SceneName, SceneProps, SceneTime, Seed } from './scene-input.values.ts';
 import type { StageInput } from './load.model.ts';
+import type { Adjustment } from './overlay.model.ts';
 
 // 무대가 띄우는 구간. 편 덱의 구간 하나와 그 구간으로 들어오는 전환, 무대가 그리는 한 장면(프레임), 그 프레임에서 구간마다 줄 입력과
 // 어떻게 보일지, 그 구간 위에 그리는 쪽 틀이다.
@@ -64,7 +65,7 @@ export class Entrance {
 	) {}
 }
 
-/** 편 덱의 구간 하나: 번호, 장면, 그 구간의 props·seed, 그 구간으로 들어오는 전환 */
+/** 편 덱의 구간 하나: 번호, 장면, 그 구간의 props·seed, 그 구간으로 들어오는 전환, 모양을 그대로 두는 비율과 요소마다 덧씌운 값 */
 export class SegmentPlan {
 	declare private readonly nominal: void;
 	constructor(
@@ -72,7 +73,10 @@ export class SegmentPlan {
 		readonly scene: SceneName,
 		readonly props: SceneProps,
 		readonly seed: Seed,
-		readonly entrance: Entrance
+		readonly entrance: Entrance,
+		/** 모양을 그대로 두는 구간을 만든 비율. 덱의 비율로 그리는 구간이면 null 이다 */
+		readonly kept: LogicalCanvas | null,
+		readonly adjust: readonly Adjustment[]
 	) {}
 }
 

@@ -115,10 +115,10 @@ function opaque(element: Element, target: Element): boolean {
 }
 
 /**
- * 이름 없는 요소가 그 점에 보이는 것의 종류. 상자, 그리고 칠하지 않은 글 상자에서 글자가 없는 자리는 weak 다. 무대를 다 덮는 상자는 물체가
- * 아니라 바탕이고, 그 색이 불투명하면(cover) 그 뒤에는 보이는 것이 없다
+ * 이름 없는 요소가 그 점에 보이는 것의 종류. 상자, 그리고 칠하지 않은 글 상자에서 글자가 없는 자리는 weak 다. 장면의 자리를 다 덮는
+ * 상자는 물체가 아니라 바탕이고, 그 색이 불투명하면(cover) 그 뒤에는 보이는 것이 없다
  */
-function kind(element: Element, target: Element, stage: DOMRect, x: number, y: number): { readonly name: string; readonly weak: boolean } | 'cover' | null {
+function kind(element: Element, target: Element, x: number, y: number): { readonly name: string; readonly weak: boolean } | 'cover' | null {
 	if (element instanceof HTMLImageElement || element.localName === 'image') return { name: '그림', weak: false };
 	if (element instanceof HTMLVideoElement) return { name: '영상', weak: false };
 	const style = getComputedStyle(element);
@@ -130,8 +130,8 @@ function kind(element: Element, target: Element, stage: DOMRect, x: number, y: n
 	const painted = style.backgroundImage !== 'none' || !CLEAR.test(style.backgroundColor) ||
 		[style.borderTopWidth, style.borderRightWidth, style.borderBottomWidth, style.borderLeftWidth].some((edge) => parseFloat(edge) > 0);
 	if (text) return { name: '글', weak: !painted && !onText(element, x, y) };
-	const { width, height } = element.getBoundingClientRect();
-	if (width >= stage.width - 1 && height >= stage.height - 1) return opaque(element, target) ? 'cover' : null;
+	const [{ width, height }, whole] = [element.getBoundingClientRect(), target.getBoundingClientRect()];
+	if (width >= whole.width - 1 && height >= whole.height - 1) return opaque(element, target) ? 'cover' : null;
 	return painted ? { name: BOX, weak: true } : null;
 }
 
@@ -211,7 +211,7 @@ function owns(canvas: HTMLCanvasElement, clear: boolean, behind: readonly HTMLCa
 /** 그 점에서 맨 앞에 보이는 물체. elements 는 그 점에 겹친 요소로, 앞의 것부터다 */
 function atPoint(at: At, canvases: Canvases, x: number, y: number, elements = document.elementsFromPoint(x, y)): Found | null | 'later' | 'unknown' {
 	const [{ on, stage, scale }, { ask, flat, veils }] = [at, canvases];
-	const { mounted, frame: { target } } = on.segment.placed;
+	const { mounted, frame: { target, within: { scale: { value: shrink }, offset } } } = on.segment.placed;
 	const inside = (element: Element): boolean => element !== target && target.contains(element) && seen(element);
 	const logical = (box: DOMRect): FoundObject['rect'] => {
 		const [w, h] = [Math.max(THIN, box.width / scale), Math.max(THIN, box.height / scale)];
@@ -231,7 +231,9 @@ function atPoint(at: At, canvases: Canvases, x: number, y: number, elements = do
 			if (drawn === 'later') return drawn;
 			const found = typeof drawn === 'string' ? null : { ...drawn, rect: logical(drawn.box) };
 			if (found?.label) return labelled({ on, rect: found.rect, code: found.code }, found.label);
-			const given = (dx: number, dy: number): SceneObject | null => offered(mounted, (x + dx - stage.x) / scale, (y + dy - stage.y) / scale);
+			// 장면은 제 px 로 묻고 답한다. 만든 비율을 지켜 줄여 놓은 장면이면 덱의 px 과 다르다
+			const given = (dx: number, dy: number): SceneObject | null =>
+				offered(mounted, ((x + dx - stage.x) / scale - offset.x) / shrink, ((y + dy - stage.y) / scale - offset.y) / shrink);
 			let object = given(0, 0);
 			if (drawn === 'clear' && object === null) {
 				// 뒤에서 무엇을 찾았으면, 비어 보이는 이 캔버스가 화면에서는 그것을 가렸을지 가려 본다
@@ -244,7 +246,9 @@ function atPoint(at: At, canvases: Canvases, x: number, y: number, elements = do
 			// 속을 가를 수 없는 그림에서도 장면이 내놓은 것은 곁까지 살핀다
 			if (drawn === 'unknown') for (const [dx, dy] of NEAR) object ??= given(dx, dy);
 			if (object && owns(element, drawn === 'clear', rest.filter((one) => one instanceof HTMLCanvasElement).filter(inside), flat)) {
-				return labelled({ on, rect: { x: object.rect.x, y: object.rect.y, w: object.rect.width, h: object.rect.height }, code: codeOf(element, target) }, object);
+				const { rect } = object;
+				const within = { x: rect.x * shrink + offset.x, y: rect.y * shrink + offset.y, w: rect.width * shrink, h: rect.height * shrink };
+				return labelled({ on, rect: within, code: codeOf(element, target) }, object);
 			}
 			if (drawn === 'unknown') return drawn;
 			// 이름 없는 것이 옅게 겹쳤으면 비쳐 보이는 물체를 고른다
@@ -258,7 +262,7 @@ function atPoint(at: At, canvases: Canvases, x: number, y: number, elements = do
 				}
 			};
 		}
-		const plain = kind(element, target, stage, x, y);
+		const plain = kind(element, target, x, y);
 		if (plain === null) continue;
 		if (plain === 'cover') return null;
 		if (plain.weak && plain.name !== BOX) {
@@ -281,7 +285,7 @@ function atPoint(at: At, canvases: Canvases, x: number, y: number, elements = do
 
 /** 화면의 한 점(문서의 CSS px)에서 맨 앞에 보이는 물체. 숨은 앞뒤 구간은 보지 않는다 */
 export function findObject(on: ObjectStage, canvases: Canvases, x: number, y: number): Found | null | 'later' {
-	const stage = on.segment.placed.frame.target.getBoundingClientRect();
+	const stage = on.segment.placed.frame.stage.getBoundingClientRect();
 	const at = { on, stage, scale: stage.width / on.canvas.width };
 	let weak: Found | null = null;
 	for (const [i, [dx, dy]] of NEAR.entries()) {

@@ -15,6 +15,7 @@ A question mark here marks an optional key. Omit it from the JSON name. Keep onl
 | `theme` | `default` or a theme folder ID. Use lowercase alphanumeric groups joined by hyphens and at most one `--` variant suffix, as in `brand--dark`. Opening checks syntax only. `./.hub/check` does not check from this key that the theme exists either. Inspect the rendered result for fallback to `default`. |
 | `derivedFrom`? | ID of the deck this one was cloned from directly. Clone `a` to `b` and `b` to `c`, and `c` records `b`. |
 | `pageFrame`? | Boolean, off by default |
+| `type`? | Type for the whole deck. See [Override type and layout](#override-type-and-layout). |
 | `segments` | Array in presentation order. An empty array is valid but cannot play. |
 
 **Segment**
@@ -33,6 +34,8 @@ A question mark here marks an optional key. Omit it from the JSON name. Keep onl
 | `notes`? | Presenter text for all stops in the segment. Blank text counts as absent. |
 | `source`? | Nonblank citation. Omit when unused. |
 | `pageFrame`? | Only `false` is valid here. It hides both overlays on this segment. |
+| `canvas`? | Shape this segment was made for, `{ "w": 1280, "h": 720 }` or `{ "w": 1280, "h": 800 }`, with an optional `"fit": "redraw"` |
+| `adjust`? | Values laid over single elements. See [Override type and layout](#override-type-and-layout). |
 
 **Beat**
 
@@ -107,6 +110,37 @@ Without a shared anchor declaration, `morph` immediately uses an ordinary crossf
 
 A successful continuation fades away the intervening slide to reveal the earlier reference frame. Each arrival still counts as a stop. Reference time in seconds is the sum of beat travel times so far for this part divided by 1000. Without a part, count only this segment. Arrivals, transitions, waits and unrelated slides contribute zero. A seek restores that time. During forward playback and dwell, ambient motion follows elapsed time. Only progress-driven content must match after a seek.
 
+## Override type and layout
+
+These keys change how one deck or one segment looks while the scene and the theme stay as they are. Presentation, presenter view, capture, PDF, offline files and thumbnails all draw them. No editor screen writes them yet, so edit the file. The editor keeps them when you change something else. Older hubs reject a deck that contains them. Leave a key out when it changes nothing.
+
+```jsonc
+{
+  "type": { "scale": 1.1, "title": { "font": "heading", "weight": 700 }, "body": { "weight": 500 } },
+  "segments": [{
+    "canvas": { "w": 1280, "h": 720 },
+    "adjust": [
+      { "at": "/title", "size": 72, "move": [40, -30] },
+      { "at": "/points/1", "text": "The second reason", "weight": 700 },
+      { "at": "1/2", "tag": "div", "of": 1, "cols": [2, 1], "swap": true }
+    ]
+  }]
+}
+```
+
+- **Deck type.** Write `scale` (0.5 to 2), `title` and `body` in this order, each with `font` then `weight`. `scale` multiplies the theme's `--font-size-*` steps. Sizes and weights that a scene writes as numbers do not follow.
+- **Fonts.** Use a role (`heading`, `sans` or `mono`) or a family the deck's theme ships, without the theme ID, such as `pretendard`. A family the theme lacks is not applied.
+- **Segment canvas.** When it differs from the deck canvas, the hub draws the segment in its own shape, scales it down and centers it. Page number and citation stay at deck size. Add `"fit": "redraw"` to draw the scene at the deck canvas instead.
+- **Element values.** Write each item as `at`, `text`, `tag`, `of`, `font`, `size`, `weight`, `align`, `move`, `width`, `cols`, `swap`, with at least one value from `font` on. `size` is 4 to 400, `weight` 100 to 900, `move` is `[x, y]` within 2560 either way and `width` is 1 to 2560, all in pixels of the segment's canvas. `align` is `left`, `center` or `right`. A segment takes up to 100 items, and `at` with `text` must be unique.
+- **Columns.** `cols` sets the width ratio of two columns, 1 to 99 each, and works only on a CSS grid. `swap` accepts only `true` and puts the first column last. It does not swap the widths, so reverse `cols` as well.
+
+Point at an element in one of two ways.
+
+- **By prop.** `at` is a JSON pointer inside the segment's `props`, such as `/title` or `/points/1`. The hub finds the element that shows that text. A list or an object covers all text inside it. For a list item also write `text`, the first 80 characters it shows, and the value follows the item when the list is reordered. **When you edit the wording of a list item, update `text` in the same change.** Omit `tag` and `of`.
+- **By position.** `at` is the order of children from the scene root, counting from 1, such as `1/2/1`. Write `tag`, the number `of` siblings with that tag under the same parent, and `text` if the element shows any. With `text` but without `of`, the hub searches by text alone. Use this for elements with no prop, such as a column wrapper or a label the scene writes itself.
+
+The hub leaves a value out rather than guess. That happens when the same text appears in several places, or when the tag, count or text no longer matches. List what was left out at a stop with `window.__deck.missing()` in the [capture document](exports.md#preview-a-theme-or-capture-an-exact-frame). Give segments that share a `part` the same `canvas` and `adjust`. A `morph` or `continue` between segments drawn at different shapes becomes a crossfade.
+
 ## Check the footer
 
 The player overlays the frame. Keep scene content above `--layout-margin-bottom`. The theme sets `align`, `bottom`, `font-size` and `color` under `--layout-page-number-` and `--layout-source-`. The default puts the number at lower right and citation at lower left. Shorten long citations that wrap upward. Inspect edge-to-edge content and disable the frame locally if needed. Each split gets its own number. Without a deck frame, citations remain in the file and stay hidden.
@@ -124,4 +158,6 @@ Use the reported JSON pointer. For example, `/segments/1/beats/0` means the firs
 | `duplicate-segment-id` | Rename the later duplicate. |
 | `prop-field` | Supply all and only the declared fields. Check types, bounds and the indicated list item. A `boolean` field takes `true` or `false`, not `0`, `"true"` or `null`. |
 
-Two warnings allow opening but skip prop checks. For `unknown-scene` restore the scene or correct its ID. For `scene-version-newer` install a compatible scene. The player shows an error in that segment alone. Matching versions get strict prop checks. Older props pass through the scene's migration once on a copy at mount. A failed migration affects only that segment. Update the saved props and version together before baking.
+Three warnings report overrides and still open the deck. `adjust-field-missing` points at an item whose prop or list entry is gone. Correct `at` or delete the item. `part-canvas-differs` and `part-adjust-differs` mean that a segment looks different from the previous one with the same `part`, so the picture jumps where they meet. Copy the values across.
+
+Two more warnings allow opening but skip prop checks. For `unknown-scene` restore the scene or correct its ID. For `scene-version-newer` install a compatible scene. The player shows an error in that segment alone. Matching versions get strict prop checks. Older props pass through the scene's migration once on a copy at mount. A failed migration affects only that segment. Update the saved props and version together before baking.

@@ -344,6 +344,7 @@
 	{#if catalog && themes.every((theme) => theme.id === 'default')}
 		<p>기본 테마만 있습니다. <a class="underline underline-offset-4" href="https://github.com/bet-lab/presentation-hub/blob/main/skills/absorbing-themes/SKILL.md">테마 흡수 방법</a></p>
 	{/if}
+	{#if info?.withoutType}<p class="text-muted-foreground" data-without-type>덱 전체 글자 설정은 빼고 견줍니다.</p>{/if}
 	<div bind:clientWidth={width} class="min-w-0">
 		{#if !catalog || (!info && !failure)}
 			{#if !session.problem}<p role="status">테마를 준비하고 있습니다.</p>{/if}

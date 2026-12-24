@@ -24,7 +24,7 @@ export async function select(page: Page, id: string) {
 }
 
 /** 새 창의 GET, 원래 창의 PUT과 실제 Git 바이트를 별개로 읽는다. */
-class Controls {
+export class Controls {
 	hub?: Hub;
 	private readonly puts: Request[] = [];
 	private count = 0;

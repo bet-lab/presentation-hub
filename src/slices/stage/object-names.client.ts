@@ -16,7 +16,7 @@ export type NamedLabel = {
 	readonly held: boolean;
 };
 
-/** objectAt 으로 내놓은 물체는 이만큼 띄워 물어 모은다(논리 px) */
+/** objectAt 으로 내놓은 물체는 이만큼 띄워 물어 모은다(장면의 px) */
 const GRID = 40;
 
 /** 같은 값끼리 모은다 */
@@ -126,7 +126,7 @@ export function watchNames(standing: () => ObjectStage | null): () => string[] {
 		drawing.delete(canvas);
 		drawn.delete(canvas);
 	});
-	const read = ({ segment: { placed: { frame: { target }, mounted } }, props, canvas }: ObjectStage): readonly NamedLabel[] => {
+	const read = ({ segment: { placed: { frame: { target, scene }, mounted } }, props }: ObjectStage): readonly NamedLabel[] => {
 		const held = (from: string | null): boolean => from === null || deckPlace(props, from) !== null;
 		const labelled = ({ name, id, data = {}, from }: ObjectLabel): NamedLabel =>
 			({ name: name.trim(), id: id === undefined ? null : String(id), data: labelData(data), from: from ?? null, held: held(from ?? null) });
@@ -138,8 +138,8 @@ export function watchNames(standing: () => ObjectStage | null): () => string[] {
 		drawn = new WeakMap();
 		// 같은 물체를 여러 점에서 만나므로 한 번만 센다
 		const met = new Map<string, NamedLabel>();
-		for (let y = GRID / 2; y < canvas.height; y += GRID) {
-			for (let x = GRID / 2; x < canvas.width; x += GRID) {
+		for (let y = GRID / 2; y < scene.height; y += GRID) {
+			for (let x = GRID / 2; x < scene.width; x += GRID) {
 				const object = mounted.objectAt?.(x, y);
 				if (!object) continue;
 				const label = labelled(object);

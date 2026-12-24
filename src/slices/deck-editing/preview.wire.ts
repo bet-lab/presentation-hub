@@ -17,6 +17,7 @@ export type PreviewMessageJson =
 
 const text = v.pipe(v.string(), v.nonEmpty());
 const counter = v.pipe(v.number(), v.safeInteger(), v.minValue(1));
+const number = v.pipe(v.number(), v.safeInteger(), v.minValue(0));
 const finite = v.pipe(v.number(), v.finite());
 const positive = v.pipe(v.number(), v.finite(), v.gtValue(0));
 const address = {
@@ -36,8 +37,12 @@ const shape = v.variant('type', [
 	v.object({ type: v.literal('preview-failed'), ...stamp, message: text }),
 	v.object({ type: v.literal('preview-layout'), ...stamp, layout }),
 	v.object({
+		type: v.literal('values-missing'), ...stamp,
+		missing: v.array(v.object({ segment: v.nullable(number), item: v.nullable(number), font: v.nullable(text) }))
+	}),
+	v.object({
 		type: v.literal('preview-drawn'), ...stamp, layout, segment: text,
-		at: v.pipe(v.number(), v.safeInteger(), v.minValue(0)), progress: v.pipe(v.number(), v.minValue(0), v.maxValue(1)),
+		at: number, progress: v.pipe(v.number(), v.minValue(0), v.maxValue(1)),
 		time: v.pipe(v.number(), v.finite(), v.minValue(0)), transition: v.nullable(transition),
 		warnings: v.array(v.object({ segment: text, message: text }))
 	})

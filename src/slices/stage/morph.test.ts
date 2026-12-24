@@ -6,6 +6,7 @@ import { composeMorph } from './morph.client.ts';
 import { enteringOpacity } from './morph.decide.ts';
 import { MorphRect, MorphTitle } from './morph.values.ts';
 import { createStageFrame } from './mount.client.ts';
+import { SegmentOverlay } from './overlay.model.ts';
 import type { Placed } from './place.client.ts';
 import { InvalidValue } from './scene-input.values.ts';
 import { Hidden } from './segment.model.ts';
@@ -21,14 +22,19 @@ function names(...raw: string[]): AnchorName[] {
 const half = Fraction.one().through(0, 2);
 const view = { innerWidth: 640, innerHeight: 500, devicePixelRatio: 2 };
 
-function scene(collectAnchor?: (name: string) => SceneAnchor | null): Placed {
-	const canvas = LogicalCanvas.parse(1280, 720);
+const canvasOf = (height: number): LogicalCanvas => {
+	const canvas = LogicalCanvas.parse(1280, height);
 	if (!(canvas instanceof LogicalCanvas)) throw new Error('캔버스 크기');
-	const frame = createStageFrame(document.body, view, canvas, ThemeName.fallback());
+	return canvas;
+};
+
+function scene(collectAnchor?: (name: string) => SceneAnchor | null, made = 720): Placed {
+	const canvas = canvasOf(720);
+	const frame = createStageFrame({
+		root: document.body, view, canvas, scene: canvasOf(made), theme: ThemeName.fallback(), overlay: SegmentOverlay.none()
+	});
 	// 창 맞춤과 바깥 요소의 배율까지 합친 화면 좌표
-	const stage = frame.target.parentElement;
-	if (!stage) throw new Error('무대가 없다');
-	stage.getBoundingClientRect = () => new DOMRect(10, 70, 320, 360);
+	frame.stage.getBoundingClientRect = () => new DOMRect(10, 70, 320, 360);
 	return { frame, mounted: { collectAnchor, update() {}, destroy() {} }, links: [] };
 }
 
@@ -223,6 +229,20 @@ it('DOM과 명령형을 한 짝으로 쓸 수 있다. 무대 자체가 숨긴 �
 	expect(hide).toHaveBeenCalledOnce();
 	expect(source.style.opacity).toBe('');
 	second.close();
+});
+
+it('줄여 놓은 장면이 제 좌표로 답한 사각형은 무대의 자리로 옮기고, 그림은 장면의 크기로 그린다', () => {
+	const drawn = { rect: { x: 100, y: 10, width: 80, height: 40 }, draw: vi.fn(), hide: () => () => {} };
+	const [a, b] = [scene(() => drawn, 800), scene(() => drawn, 800)];
+	const result = composeMorph(a, b, names('panel'));
+	result.draw(half);
+	const box = layer().querySelector<HTMLElement>('canvas')?.parentElement;
+	// 16:9 무대의 16:10 장면은 0.9 배로 줄어 왼쪽에서 64px 떨어진 자리에 놓인다
+	expect(box?.style.transform).toContain('translate(154px, 9px)');
+	expect([box?.style.width, box?.style.height]).toEqual(['72px', '36px']);
+	// 무대 1px 이 화면에서 0.25 × 0.5 CSS px, 화면 배율은 2 다. 버퍼는 72 × 36 의 자리에 맞고 장면은 80 × 40 을 그린다
+	expect(scale).toHaveBeenLastCalledWith(36 / 80, 36 / 40);
+	result.close();
 });
 
 it('합성층을 올리지 못하면 확정한 모든 짝의 가림을 되돌리고 한 번씩만 제외한다', () => {

@@ -95,7 +95,7 @@ export function standObjects(win: Window, picker: ObjectPicker, deck: ObjectDeck
 		const mine = new Set<Element>([...waiting.keys(), ...[...kept, ...(hover ? [hover] : [])].map(({ element }) => element)]);
 		const top = doc.elementsFromPoint(x, y).find((element) => !mine.has(element));
 		const on = top?.closest(TOOL_BAR) ? null : deck.standing();
-		const stage = on?.segment.placed.frame.target.parentElement;
+		const stage = on?.segment.placed.frame.stage;
 		const found = on && stage && picker.find(on, x, y);
 		if (!on || !stage || !found) return null;
 		// 장면의 코드가 물체를 고르게 하려고 제 이름으로 세운 요소다. 그 이름과 자료가 더 많이 말한다. 브라우저는 하이픈이 든 이름을 모르는
@@ -181,20 +181,20 @@ export function standObjects(win: Window, picker: ObjectPicker, deck: ObjectDeck
 		const seen = move(event);
 		if (event.button !== 0) return;
 		const on = deck.standing();
-		const target = on?.segment.placed.frame.target;
+		const frame = on?.segment.placed.frame;
 		if (hover !== null) kept.add(hover);
-		else if (seen === 'later' && on && target?.parentElement) {
+		else if (seen === 'later' && on && frame) {
 			const element = build(doc, '물체');
 			waiting.set(element, { on, point: { x: event.clientX, y: event.clientY } });
 			element.setAttribute(NOTE, JSON.stringify({ segment: on.id, scene: on.scene }));
-			target.parentElement.append(element);
+			frame.stage.append(element);
 			fit(element, { x: 0, y: 0, w: on.canvas.width, h: on.canvas.height }, on);
 		} else if (seen !== null && seen !== 'later' && seen.direct) {
 			const { direct, found: { object } } = seen;
 			// 장면이 제 이름으로 세운 요소에 적어 둔 글은 그대로 보낸다
 			if (direct.hasAttribute('data-code') || noted.has(direct) || !direct.hasAttribute(NOTE)) note(direct, noteOf(object, seen.on));
 		// 사각형 도구로 두른 요소와, 물체가 없는 자리에서 도구가 고른 요소에는 코드의 줄만 적는다. 먼저 누른 요소의 글은 덮지 않는다
-		} else for (const element of target?.querySelectorAll('[data-code]') ?? []) {
+		} else for (const element of frame?.target.querySelectorAll('[data-code]') ?? []) {
 			if (!noted.has(element)) note(element, element.getAttribute('data-code') ?? '');
 		}
 	};

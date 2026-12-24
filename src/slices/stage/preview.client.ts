@@ -14,8 +14,8 @@ import type { Move, MoveDrawing, Showing } from './move-drawing.client.ts';
 import { settleFailureText } from './place.client.ts';
 import type { SettleResult } from './ready.model.ts';
 import { InvalidValue, Progress } from './scene-input.values.ts';
-import { ContinueEnter, NoSource, Transition, type Frame } from './segment.model.ts';
-import { continueSource } from './transition.decide.ts';
+import { ContinueEnter, MorphEnter, NoSource, Transition, type Frame } from './segment.model.ts';
+import { continueSource, fitMismatch } from './transition.decide.ts';
 
 type Selection = { frame: Frame; progress: Progress };
 type Drawing = {
@@ -68,6 +68,11 @@ function select({ timeline }: Showing, target: PreviewRequest): Selection | Deta
 function warnings(showing: Showing, report: TransitionJson | null): { segment: string; message: string }[] {
 	const issues = showing.timeline.segments.flatMap(({ id, warnings }, index) => {
 		const segment = showing.plan.segments[index];
+		// 이을 두 구간을 화면에 맞춘 방식이 다르면 짝을 볼 것 없이 교차다
+		const enter = segment?.entrance.enter;
+		const from = enter instanceof MorphEnter ? showing.plan.segments[index - 1]?.index : segment?.entrance.continueFrom;
+		const refit = segment && from && !(from instanceof NoSource) ? fitMismatch(showing.plan, from, segment) : null;
+		if (refit) return [{ segment: id, message: refit.text }];
 		if (!warnings.length && segment?.entrance.enter instanceof ContinueEnter && continueSource(showing.plan, segment) instanceof NoSource) {
 			return [{ segment: id, message: '이어 갈 원본과 씨앗이 맞지 않는다' }];
 		}
@@ -89,6 +94,18 @@ export function createPreviewDrawing(o: PreviewOptions) {
 	let batch = 0;
 	let serial = 0;
 	let restore: (() => void) | null = null;
+	/** 편집기에 마지막으로 알린, 걸지 못한 덧씌운 값. 처음에는 빈 것으로 친다 */
+	let told = '[]';
+
+	/** 그림을 낸 뒤에 걸지 못한 값이 앞에 알린 것과 다르면 알린다 */
+	function tell(): void {
+		if (!active?.ready) return;
+		const missing = [...o.drawing.missing()];
+		const text = JSON.stringify(missing);
+		if (text === told) return;
+		told = text;
+		o.reply({ type: 'values-missing', ...previewStamp(active.request), missing });
+	}
 
 	/** 무대가 가진 원래 입력을 보존하고, 한 프레임에서 상자와 손잡이를 같은 기하로 그린다. */
 	async function layoutTool(command: LayoutCommandJson): Promise<boolean> {
@@ -113,7 +130,7 @@ export function createPreviewDrawing(o: PreviewOptions) {
 		}
 		const props = pick === null && !grid ? input.props : {
 			...input.props, boxes: rect ? boxes.map((box, i) => i === pick ? { ...box, ...rect } : box) : boxes,
-			[Symbol.for('presentation-hub.free-layout-tool')]: { pick, grid, scale: layout.s, serial: command.serial }
+			[Symbol.for('presentation-hub.free-layout-tool')]: { pick, grid, scale: layout.s * segment.placed.frame.within.scale.value, serial: command.serial }
 		};
 		// 자유 배치의 update는 기하 변경에 매체를 다시 열지 않고 Svelte DOM을 동기로 맞춘다.
 		const { mounted } = segment.placed;
@@ -165,6 +182,7 @@ export function createPreviewDrawing(o: PreviewOptions) {
 			at: frame.stop.value, progress: progress.value, time: frame.time.seconds,
 			warnings: warnings(current, report), transition, layout
 		});
+		tell();
 	}
 
 	/** 새 판은 한 번만 펴고, 그 판을 지정한 후속 요청에만 응한다. */
@@ -215,7 +233,8 @@ export function createPreviewDrawing(o: PreviewOptions) {
 		draw,
 		layoutTool,
 		objectSpot,
-		reset() { clearTool(); showing = null; active = null; layout = null; },
+		valuesChanged: tell,
+		reset() { clearTool(); showing = null; active = null; layout = null; told = '[]'; },
 		fit() {
 			if (!showing || !active) return;
 			const last = layout;

@@ -24,6 +24,7 @@
 			class:shape={box.kind === 'shape'}
 			class:ellipse={box.kind === 'shape' && box.shape === 'ellipse'}
 			data-box={index}
+			data-object-from="/boxes/{index}"
 			data-layout-serial={tool?.pick === index ? tool.serial : undefined}
 			data-kind={box.kind}
 			data-progress-part={box.appear > 0 && box.kind !== 'video' ? `box-${index}` : undefined}
