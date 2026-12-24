@@ -76,7 +76,8 @@
 			return;
 		}
 		anchor = row.id;
-		if (beat === undefined) actions.choose([row.id], { segment: row.id, beat: 0 });
+		// WebKit은 누른 단추에 초점을 두지 않는다
+		if (beat === undefined) actions.choose([row.id], { segment: row.id, beat: 0 }, true);
 		else actions.select({ segment: row.id, beat });
 	}
 

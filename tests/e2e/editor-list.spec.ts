@@ -555,14 +555,14 @@ test.describe('손가락 화면', () => {
 	});
 });
 
-test('스페이스로 줄을 집고 있는 동안에는 지우기·잘라내기·복제를 받지 않는다', async ({ page, site }) => {
+test('스페이스로 줄을 집고 있는 동안에는 지우기·담기·복제를 받지 않는다', async ({ page, site }) => {
 	await open(page, site, outline);
 	const list = page.locator('[data-editor-list]');
 	await heading(page, 'p').click();
 	await heading(page, 'u').focus();
 	await page.keyboard.press('Space');
 	await expect(list).toHaveAttribute('data-lifted', '');
-	for (const key of ['Backspace', 'ControlOrMeta+x', 'ControlOrMeta+d']) await page.keyboard.press(key);
+	for (const key of ['Backspace', 'ControlOrMeta+x', 'ControlOrMeta+c', 'ControlOrMeta+d']) await page.keyboard.press(key);
 	await order(page, outline.segments);
 	await expect(list).toHaveAttribute('data-lifted', '');
 	await page.keyboard.press('Escape');
@@ -609,6 +609,27 @@ test('초점이 있는 줄이 고른 것이 아니면 그 줄에 지우기·담�
 	const rows = await ids(page);
 	expect(rows.toSpliced(3, 1).slice(0, 4)).toEqual(['p', 'r', 's', 't']);
 	await chosen(page, [rows[3] ?? ''], rows[3] ?? '');
+
+	// 줄 안의 멈춤점 그림에 초점이 있어도 검색에 가려진 구간이 아니라 그 줄이다
+	await heading(page, 's').click();
+	await search.fill('구간 1');
+	await page.locator('[data-stop-grid="p"] [data-stop]').focus();
+	await page.keyboard.press('ControlOrMeta+x');
+	await search.fill('');
+	await expect.poll(() => ids(page)).toEqual(rows.slice(1));
+});
+
+test('⌘X를 누르고 있어도 고른 구간만 자른다. 줄을 누르면 초점도 그 줄에 있다', async ({ page, site }) => {
+	await open(page, site, outline);
+	await heading(page, 'q').click();
+	await expect(heading(page, 'q')).toBeFocused();
+	await page.keyboard.down('ControlOrMeta');
+	for (let i = 0; i < 3; i++) await page.keyboard.down('x');
+	await page.keyboard.up('x');
+	await page.keyboard.up('ControlOrMeta');
+	await order(page, [p, r, s, t, u]);
+	await page.keyboard.press('ControlOrMeta+v');
+	await expect.poll(async () => (await ids(page)).length).toBe(6);
 });
 
 test('메뉴를 연 사이 대상이 바깥에서 지워지면 메뉴를 닫고, 고른 것이 같으면 그대로 둔다', async ({ page, site }) => {

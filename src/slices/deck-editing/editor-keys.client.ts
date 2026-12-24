@@ -30,6 +30,10 @@ function keepFocus(root: HTMLElement, signal: AbortSignal) {
 	} catch { /* 탭 저장소에 접근할 수 없는 환경에서는 브라우저에 맡긴다. */ }
 }
 
+/** 그 자리를 품은 줄의 구간. 줄 안의 멈춤점 그림과 단추도 그 줄이다. */
+const rowAt = (at: Element | null) =>
+	at?.closest('[data-segment-index]')?.querySelector<HTMLElement>('[data-segment-id]')?.dataset.segmentId;
+
 /** checking은 매체를 확인하는 동안을 알리고, 돌려준 함수가 그 끝을 알린다. clipped는 클립보드에 담은 것을 알린다. */
 export function bindEditorKeys(
 	root: HTMLElement, session: EditorSession, run: (name: EditorCommand) => void, locked = () => false,
@@ -53,9 +57,18 @@ export function bindEditorKeys(
 
 	/** 초점이 있는 줄이 고른 것에 없으면 그 줄을 먼저 고른다. 검색에 가려진 구간이 대신 지워지지 않는다. */
 	function focused() {
-		const id = document.activeElement?.closest<HTMLElement>('[data-segment-id]')?.dataset.segmentId;
+		const id = rowAt(document.activeElement);
 		if (id && !actions.current().chosen.includes(id)) actions.choose([id], { segment: id, beat: 0 });
 		return actions.current();
+	}
+
+	/**
+	 * 시간축이나 자유 배치 도구에 초점이 있거나 상자를 고른 채다. 이때의 ⌘X와 ⌘D는 구간을 보고 누른 것이 아니므로 받아서 버린다.
+	 * 초점이 목록의 줄에 있으면 구간의 일이다.
+	 */
+	function elsewhere() {
+		const at = document.activeElement;
+		return !rowAt(at) && (!!at?.closest('[data-scrub],[data-slot="free-layout-tools"]') || !!root.querySelector('[data-picked]'));
 	}
 
 	/** 자판의 글자가 아니라 자리로 본다. 한글 입력 중에는 같은 키가 'ㄴ'으로 온다. */
@@ -84,7 +97,10 @@ export function bindEditorKeys(
 				run(event.shiftKey ? 'redo' : 'undo');
 			} else if (event.code === 'KeyD' && !event.shiftKey && !window.getSelection()?.toString()) {
 				event.preventDefault();
-				if (!event.repeat && !lifted()) duplicateSelection({ view: focused(), actions });
+				if (!event.repeat && actions.current().writable && !lifted() && !elsewhere()) duplicateSelection({ view: focused(), actions });
+			} else if (event.code === 'KeyX' && event.repeat) {
+				// 누르고 있는 동안 다음 구간까지 잇따라 잘리지 않게 한다. 키를 막으면 cut이 오지 않는다.
+				event.preventDefault();
 			}
 		} else if (event.key === 'Escape') {
 			actions.cancel();
@@ -95,7 +111,7 @@ export function bindEditorKeys(
 		} else if (!event.shiftKey && !event.repeat && (event.key === 'Delete' || event.key === 'Backspace') &&
 			at instanceof Element && at.closest('[data-segment-id],[data-slot="covered-frame-cover"]')) {
 			event.preventDefault();
-			if (!lifted()) removeSelection({ view: focused(), actions });
+			if (actions.current().writable && !lifted()) removeSelection({ view: focused(), actions });
 		}
 	}, { signal });
 
@@ -103,7 +119,7 @@ export function bindEditorKeys(
 	const take = (event: ClipboardEvent) => {
 		const cut = event.type === 'cut';
 		if (!accepts(event) || !event.clipboardData || window.getSelection()?.toString() || (cut && !actions.current().writable)) return;
-		if (cut && lifted()) {
+		if (lifted() || (cut && elsewhere())) {
 			event.preventDefault();
 			return;
 		}

@@ -557,7 +557,7 @@ test.describe('400×200 축소 그림', () => {
 	});
 });
 
-test('상자나 멈춤점에 초점이 있으면 ⌘X와 ⌘D가 구간을 잘라 내거나 복제하지 않는다', async ({ page, editor }) => {
+test('상자를 고른 채거나 시간축에 초점이 있으면 ⌘X와 ⌘D가 구간을 잘라 내거나 복제하지 않는다', async ({ page, editor }) => {
 	const { stage, cover, select, undo, unchanged } = editor;
 	const rows = page.locator('[data-segment-id]');
 	const keys = async () => {
@@ -574,10 +574,17 @@ test('상자나 멈춤점에 초점이 있으면 ⌘X와 ⌘D가 구간을 잘�
 	await keys();
 	await expect(select).toHaveValue('3');
 	await expect(stage.locator('[data-box]')).toHaveCount(5);
-	await page.locator('[data-beat="1"]').focus();
+	// 도구 단추를 누른 뒤에도 상자를 고른 채다. WebKit 은 누른 단추에 초점을 두지 않는다
+	await page.getByRole('button', { name: '격자 맞춤' }).click();
 	await keys();
+	await expect(select).toHaveValue('3');
+	for (const place of [page.locator('[data-beat="1"]'), page.getByRole('slider', { name: '진행도' })]) {
+		await place.focus();
+		await keys();
+	}
 	// 목록의 줄에서는 구간을 복제하고 잘라 낸다
-	await rows.focus();
+	await rows.click();
+	await expect(rows).toBeFocused();
 	await page.keyboard.press('ControlOrMeta+d');
 	await expect(rows).toHaveCount(2);
 	await undo.click();
