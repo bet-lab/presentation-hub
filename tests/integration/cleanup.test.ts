@@ -11,7 +11,7 @@ import { thumbnailCache } from '../../src/slices/capture/thumbnail-cache.server.
 import { dropExperiment, inspectDrop, type DropPorts } from '../../src/slices/content-landing/drop.server.ts';
 import {
 	commandCheckout, createExperimentOwner, createWriteService, HUB_DROP_PATH, openWriteTransaction,
-	prepareWriter, saveExperiment, type CleanupOptions
+	prepareWriter, saveExperiment, type CleanupOptions, HUB_COMMAND_VERSION
 } from '../../src/slices/content-landing/index.server.ts';
 import { cleanupDeviceMedia, mediaTransferPlan } from '../../src/slices/media/index.server.ts';
 import { cleanupGenerations } from '../../src/slices/stage-build/index.server.ts';
@@ -23,7 +23,7 @@ const origin = 'http://127.0.0.1:3155';
 const name = 'research';
 const day = 86_400_000;
 const request = (body: object) => new Request(origin + HUB_DROP_PATH, {
-	method: 'POST', headers: { origin, 'content-type': 'application/json', 'x-hub-command-version': '1' },
+	method: 'POST', headers: { origin, 'content-type': 'application/json', 'x-hub-command-version': HUB_COMMAND_VERSION },
 	body: JSON.stringify(body)
 });
 

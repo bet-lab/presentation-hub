@@ -8,6 +8,7 @@ import { afterAll, beforeAll, expect, it, onTestFinished, vi } from 'vitest';
 import { HUB, tempDir } from '../helpers/build.ts';
 import { contentRepo, gitIn, type ContentRepo } from '../helpers/content-repo.ts';
 import { startHub } from '../helpers/hub.ts';
+import { HUB_COMMAND_VERSION } from '../../src/slices/content-landing/index.server.ts';
 
 const home = await tempDir('ph-reply-home-');
 const version = '/api/hub/command-version';
@@ -90,7 +91,7 @@ function json(res: ServerResponse, body: unknown, status = 200, etag = tag) {
 
 it('모의 서버에서 판·경로·출처와 읽은 파일의 강한 태그, 작업 사본의 실제 경로를 대조한다', async () => {
 	const stub = await intercept(({ path, body }, res) => {
-		if (path === version) return json(res, { version: '1' });
+		if (path === version) return json(res, { version: HUB_COMMAND_VERSION });
 		if (body?.action === 'read') return json(res, { state: 'read', head, request: old });
 		json(res, { state: 'saved', head: 'b'.repeat(40), request: { ...old, status: 'done', reply: '답' } }, 200, tag.replaceAll('a', 'b'));
 	});
@@ -101,7 +102,7 @@ it('모의 서버에서 판·경로·출처와 읽은 파일의 강한 태그, �
 			branch: 'main', root: repo.root, deck: 'demo', id,
 			repository: createHash('sha256').update(join(repo.root, '.git')).digest('hex')
 		};
-		const post = { method: 'POST', path: endpoint, origin: stub.url, version: '1' };
+		const post = { method: 'POST', path: endpoint, origin: stub.url, version: HUB_COMMAND_VERSION };
 		expect(stub.calls).toEqual([
 			{ method: 'GET', path: version, body: null },
 			{ ...post, body: { ...common, action: 'read' } },
@@ -114,7 +115,8 @@ it('모의 서버에서 판·경로·출처와 읽은 파일의 강한 태그, �
 
 it('모의 서버에서 판이 다르거나 다른 요청·약한 태그가 오면 답을 보내지 않는다', async () => {
 	for (const [v, request, etag] of [
-		['2', old, tag], ['1', { ...old, id: id.replace('1', '2') }, tag], ['1', old, 'W/' + tag], ['1', old, '"abc"']
+		['1', old, tag], [HUB_COMMAND_VERSION, { ...old, id: id.replace('1', '2') }, tag],
+		[HUB_COMMAND_VERSION, old, 'W/' + tag], [HUB_COMMAND_VERSION, old, '"abc"']
 	] as const) {
 		const stub = await intercept(({ path }, res) => {
 			if (path === version) return json(res, { version: v });
@@ -122,7 +124,7 @@ it('모의 서버에서 판이 다르거나 다른 요청·약한 태그가 오�
 		});
 		try {
 			expect((await cli(stub.url, args)).code).toBe(1);
-			expect(stub.calls.map((c) => c.path)).toEqual(v === '2' ? [version] : [version, endpoint]);
+			expect(stub.calls.map((c) => c.path)).toEqual(v === '1' ? [version] : [version, endpoint]);
 		} finally {
 			await stub.close();
 		}
@@ -132,7 +134,7 @@ it('모의 서버에서 판이 다르거나 다른 요청·약한 태그가 오�
 it('모의 서버의 412와 불명·누락·다른 답을 구별하고 재전송하지 않는다', async () => {
 	for (const status of [412, 503, 200, 0, 'stale'] as const) {
 		const stub = await intercept(({ path, body }, res) => {
-			if (path === version) return json(res, { version: '1' });
+			if (path === version) return json(res, { version: HUB_COMMAND_VERSION });
 			if (body?.action === 'read') return json(res, { state: 'read', head, request: old });
 			if (!status) return void res.destroy();
 			if (status === 'stale') return json(res, { state: 'saved', head, request: { ...old, status: 'done', reply: '답' } });

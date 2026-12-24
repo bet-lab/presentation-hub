@@ -96,6 +96,7 @@ const REJECT_PATHS: Record<string, string[]> = {
 	'deck-version-newer--v2': ['/v'],
 	'duplicate-segment-id--same-id-twice': ['/segments/1/id'],
 	'prop-field--bad-media-ref': ['/segments/0/props/backdrop'],
+	'prop-field--boolean-not-boolean': ['/segments/0/props/goal'],
 	'prop-field--list-not-array': ['/segments/0/props/tiles'],
 	'prop-field--missing-field': ['/segments/0/props/align'],
 	'prop-field--number-above-max': ['/segments/0/props/values/1'],

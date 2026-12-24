@@ -65,6 +65,25 @@ describe('그릴 때 푸는 멈춤점 번호', () => {
 		expect(timeline).toEqual(original);
 	});
 
+	it('켜기/끄기 칸은 등장 번호 곁에서도 갈래 안에서도 그대로 그려지고, 다른 값은 칸 경로와 함께 거절한다', () => {
+		const scene = {
+			...declaration,
+			props: {
+				shown: { kind: 'boolean', label: '보이기' },
+				boxes: { kind: 'list', item: {
+					kind: 'variant', label: '상자', tag: 'role',
+					cases: { label: { appear: { kind: 'beat', label: '등장' }, bold: { kind: 'boolean', label: '굵게' } } }
+				} }
+			}
+		};
+		const input = { shown: false, boxes: [{ role: 'label', appear: 1, bold: true }] };
+		expect(drawProps(scene, input, () => [0, 0.5])).toEqual({
+			props: { shown: false, boxes: [{ role: 'label', appear: 0.5, bold: true }] }
+		});
+		const wrong = drawProps(scene, { shown: 'true', boxes: [{ role: 'label', appear: 0, bold: 0 }] }, () => [0]);
+		expect(wrong).toEqual({ error: 'props.shown 의 값이 칸 선언과 맞지 않는다; props.boxes[0].bold 의 값이 칸 선언과 맞지 않는다' });
+	});
+
 	it('load 는 기본 멈춤점을 쓰며 없는 번호는 항목 경로와 함께 거절한다', async () => {
 		const mounts: unknown[] = [];
 		const h = start({ chunks: { [chunk]: { ...fakeScene('a', mounts), scene: declaration } } });

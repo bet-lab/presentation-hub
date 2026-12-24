@@ -6,6 +6,7 @@ import { expect, type Page, type TestInfo } from '@playwright/test';
 import { webkit } from 'playwright';
 import { axe } from './hub-screen.ts';
 import { startHub } from './hub.ts';
+import { HUB_COMMAND_VERSION } from '../../src/slices/content-landing/index.server.ts';
 
 export const interval = 250;
 export const retention = 5_000;
@@ -32,7 +33,7 @@ export async function transfer(
 	cursor: { branch: string; checkout: { repository: string; commit: string }; token: string }
 ) {
 	const reply = await fetch(url + '/api/hub/transfer', {
-		method: 'POST', headers: { origin: url, 'content-type': 'application/json', 'x-hub-command-version': '1' },
+		method: 'POST', headers: { origin: url, 'content-type': 'application/json', 'x-hub-command-version': HUB_COMMAND_VERSION },
 		body: JSON.stringify({ action, ...cursor })
 	});
 	expect(await reply.json()).toEqual({ state: 'media-ready' });

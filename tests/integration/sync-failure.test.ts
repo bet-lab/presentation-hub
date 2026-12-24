@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { syncPorts } from '../../src/apps/hub-server/sync-media.server.ts';
 import {
-	commandCheckout, createWriteService, readTransferCommandResponse, type SyncOptions
+	commandCheckout, createWriteService, readTransferCommandResponse, type SyncOptions, HUB_COMMAND_VERSION
 } from '../../src/slices/content-landing/index.server.ts';
 import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
 import { HUB } from '../helpers/build.ts';
@@ -13,7 +13,7 @@ import { gitIn } from '../helpers/content-repo.ts';
 import { syncRepos } from '../helpers/sync-repos.ts';
 
 const origin = 'http://127.0.0.1:3075';
-const headers = { origin, 'content-type': 'application/json', 'x-hub-command-version': '1' };
+const headers = { origin, 'content-type': 'application/json', 'x-hub-command-version': HUB_COMMAND_VERSION };
 const syncUrl = origin + '/api/hub/sync';
 
 /** 요청에 폴더를 넣을 수 없다. 브랜치와 체크아웃 식별자만 전달한다. */

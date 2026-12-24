@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { expect, it } from 'vitest';
 import { gitText } from '../../src/platform/git.server.ts';
 import {
-	commandCheckout, HUB_DROP_PATH, readDropCommandResponse
+	commandCheckout, HUB_DROP_PATH, readDropCommandResponse, HUB_COMMAND_VERSION
 } from '../../src/slices/content-landing/index.server.ts';
 import { HUB } from '../helpers/build.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
@@ -38,7 +38,7 @@ async function cli(hub: Hub, cwd: string, ...args: string[]) {
 
 async function post(hub: Hub, body: object | string, headers: Record<string, string> = {}) {
 	return fetch(hub.url + HUB_DROP_PATH, {
-		method: 'POST', headers: { origin: hub.url, 'content-type': 'application/json', 'x-hub-command-version': '1', ...headers },
+		method: 'POST', headers: { origin: hub.url, 'content-type': 'application/json', 'x-hub-command-version': HUB_COMMAND_VERSION, ...headers },
 		body: typeof body === 'string' ? body : JSON.stringify(body)
 	});
 }
@@ -61,7 +61,7 @@ it('명령 판·출처·중복 필드·소유권·확인한 내용과 공유 커
 	const here = await commandCheckout(root, process.env);
 	if (!here) throw new Error('실험을 열 수 없습니다.');
 	const { checkout } = here;
-	expect((await post(hub, query, { 'x-hub-command-version': '2' })).status).toBe(409);
+	expect((await post(hub, query, { 'x-hub-command-version': '1' })).status).toBe(409);
 	expect((await post(hub, query, { 'sec-fetch-site': 'same-origin' })).status).toBe(403);
 	expect((await post(hub, query, { origin: 'https://elsewhere.invalid' })).status).toBe(403);
 	expect((await post(hub, '{"action":"preview","name":"report","checkout":null,"checkout":null}')).status).toBe(400);

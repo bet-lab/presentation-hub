@@ -14,7 +14,7 @@ const SCENES = readSceneMetas({
 			version: 2,
 			name: '인용 카드',
 			kind: 'slide',
-			fields: { quote: { kind: 'text', label: '인용' } },
+			fields: { quote: { kind: 'text', label: '인용', description: null } },
 			anchors: [],
 			beats: null,
 			beatDur: 800,
