@@ -13,8 +13,12 @@ const scene: SceneMetaJson = {
 };
 const text = { kind: 'text', label: '글', description: null } as const;
 const list = (item: SceneMetaJson['fields'][string]) => ({ kind: 'list', description: null, item }) as const;
-/** 글 목록과, 안에 목록을 둔 목록이 있는 장면 */
-const lines: SceneMetaJson = { ...scene, id: 'lines', fields: { title: text, points: list(text), groups: list(list(text)) } };
+const number = { kind: 'number', label: '값', description: null, unit: null, min: null, max: null, step: null } as const;
+const box = { kind: 'variant', label: '상자', description: null, tag: 'kind', cases: { text: { text }, image: {} } } as const;
+/** 글 목록과 안에 목록을 둔 목록, 수 목록, 항목마다 갈래가 있는 목록이 있는 장면 */
+const lines: SceneMetaJson = {
+	...scene, id: 'lines', fields: { title: text, points: list(text), groups: list(list(text)), values: list(number), boxes: list(box) }
+};
 const scenes = { scenes: [scene, lines, { ...lines, id: 'lines--night' }] };
 
 const segment = (id: string, more: Partial<SegmentJson> = {}): SegmentJson =>
@@ -103,7 +107,8 @@ describe('덱 전체 글자', () => {
 	});
 });
 
-const content = (more: JsonObject = {}): JsonObject => ({ title: '제목', points: ['A', 'B', 'C'], groups: [['가', '나'], ['다', '라']], ...more });
+const content = (more: JsonObject = {}): JsonObject =>
+	({ title: '제목', points: ['A', 'B', 'C'], groups: [['가', '나'], ['다', '라']], values: [], boxes: [], ...more });
 const lined = (id: string, more: Partial<SegmentJson> = {}): SegmentJson => segment(id, { scene: 'lines', props: content(), ...more });
 const adjusts = (deck: DeckJson) => deck.segments.map(({ adjust }) => adjust);
 /** 그 값만 있는 구간의 내용을 바꾼 뒤 남은 값. 되돌리기는 apply 가 본다 */
@@ -176,6 +181,16 @@ describe('목록의 항목을 따라가기', () => {
 		expect(follow([onB('/points/1'), stale], { points: ['B', 'B'] }, { at: points, remove: 0 }, { points: ['A', 'B', 'B'] })).toEqual([onB('/points/0')]);
 	});
 
+	it('항목의 갈래가 바뀌어 없는 칸을 가리키는 값도 항목을 따라 옮기고 항목과 함께 지운다', () => {
+		const gone: AdjustJson = { at: '/boxes/0/text', size: 40 };
+		const before = { boxes: [{ kind: 'image' }, { kind: 'text', text: 'B' }] };
+		const [image, words] = before.boxes;
+		if (!image || !words) throw new Error('시험의 값이 틀렸다');
+		expect(follow([gone], { boxes: [words, image] }, { at: '/boxes', move: [0, 1] }, before)).toEqual([{ at: '/boxes/1/text', size: 40 }]);
+		expect(follow([gone], { boxes: [words] }, { at: '/boxes', remove: 0 }, before)).toBeUndefined();
+		expect(follow([gone], { boxes: [words, image, words] }, { at: '/boxes', insert: 0 }, before)).toEqual([{ at: '/boxes/1/text', size: 40 }]);
+	});
+
 	it('목록 안의 목록도 바깥 번호와 안쪽 번호를 저마다 따라간다', () => {
 		const inner: AdjustJson = { at: '/groups/1/0', text: '다', size: 30 };
 		expect(follow([inner], { groups: [['다', '라']] }, { at: '/groups', remove: 0 })).toEqual([{ ...inner, at: '/groups/0/0' }]);
@@ -207,14 +222,34 @@ describe('글을 따라가기', () => {
 			{ title: '다\n다' }, undefined, { title: '가\n나' })).toEqual([{ at: '/title', text: '다', size: 50, weight: 700 }]);
 	});
 
-	it('자식 차례는 그 글이던 칸이 바뀌고 같은 글이 남지 않았을 때만 글을 고친다', () => {
+	it('자식 차례는 그 글이던 칸이 새 글이 되면 글을 따라가고, 어느 칸의 요소인지 알 수 없게 되면 글을 빼고 차례와 형제 수만 남긴다', () => {
 		const order: AdjustJson = { at: '1/2', text: 'B', tag: 'p', of: 3, size: 20 };
+		const placed: AdjustJson = { at: '1/2', tag: 'p', of: 3, size: 20 };
 		expect(follow([order], { points: ['A', '새 글', 'C'] })).toEqual([{ ...order, text: '새 글' }]);
-		expect(follow([order], { points: ['A', '새 글', 'C'] }, undefined, { title: 'B' })).toEqual([order]);
+		// 같은 글이던 칸 하나만 바뀌었거나 비웠다
+		expect(follow([order], { points: ['A', '새 글', 'C'] }, undefined, { title: 'B' })).toEqual([placed]);
+		expect(follow([order], { points: ['A', 'C'] }, { at: points, remove: 1 }, { title: 'B' })).toEqual([placed]);
+		expect(follow([order], { points: ['A', '', 'C'] })).toEqual([placed]);
+		// 새 글이 다른 칸의 글과 같아도 따라간다
+		expect(follow([order], { points: ['A', 'C', 'C'] })).toEqual([{ ...order, text: 'C' }]);
+	});
+
+	it('자식 차례의 글이 그대로이거나, 그 글의 항목을 지웠거나, 차례만으로 가릴 수 없으면 적힌 그대로 둔다', () => {
+		const order: AdjustJson = { at: '1/2', text: 'B', tag: 'p', of: 3, size: 20 };
 		expect(follow([order], { points: ['X', 'A', 'B', 'C'] }, { at: points, insert: 0 })).toEqual([order]);
-		expect(follow([order], { points: ['A', '', 'C'] })).toEqual([order]);
 		expect(follow([order], { title: '다른 제목' })).toEqual([order]);
 		expect(follow([order], { points: ['A', 'C'] }, { at: points, remove: 1 })).toEqual([order]);
+		const open: AdjustJson = { at: '1/2', text: 'B', tag: 'p', size: 20 };
+		expect(follow([open], { points: ['A', '', 'C'] })).toEqual([open]);
+		// 멈춤점마다 다른 요소가 같은 차례에 선다
+		const other: AdjustJson = { ...order, text: 'X', weight: 700 };
+		expect(follow([order, other], { points: ['A', '', 'C'] })).toEqual([order, other]);
+	});
+
+	it('자식 차례의 글이 수 칸의 수와 우연히 같으면 그 수를 고쳐도 그대로다', () => {
+		const tick: AdjustJson = { at: '1/4', text: '60', tag: 'span', of: 5, weight: 700 };
+		expect(follow([tick], { values: [100, 35] }, undefined, { values: [60, 35] })).toEqual([tick]);
+		expect(follow([tick], { values: [100, 35], title: '70' }, undefined, { values: [60, 35], title: '60' })).toEqual([{ ...tick, text: '70' }]);
 	});
 
 	it('이어진 구간의 값도 함께 따라간다', () => {
@@ -273,6 +308,25 @@ describe('같은 장면에 퍼뜨리기', () => {
 		const other = deckOf([lined('a'), lined('b', { adjust: heading })]);
 		expect(spread(other, ['b'], place, null)[1]).toEqual(heading);
 		expect(spread(other, ['b'], place)[1]).toEqual([open]);
+	});
+
+	it('같은 차례에 적은 값이라도 저마다 다른 칸의 글이면 다른 요소로 보고 남긴다', () => {
+		const place = { at: '1/2', text: 'B', tag: 'p', of: 3 };
+		const open = { at: '1/2', tag: 'p', size: 44 };
+		// 멈춤점마다 다른 요소가 같은 차례에 선 이어진 구간. C 는 B 와 다른 요소다
+		const other: AdjustJson[] = [{ ...place, text: 'C', weight: 700 }];
+		const pair = deckOf([lined('a', { part: 'pair', adjust: other }), lined('b', { part: 'pair', adjust: other })]);
+		expect(spread(pair, ['b'], place, null)).toEqual([other, other]);
+		expect(spread(pair, ['b'], place)).toEqual([[...other, { ...place, size: 44 }], [...other, { ...place, size: 44 }]]);
+		// 받는 구간에서 항목이 옮겨져 적힌 차례가 낡았다. 값은 글을 따라 셋째 항목에 걸린다
+		const moved: AdjustJson[] = [{ ...place, text: 'X', weight: 700 }];
+		const stale = deckOf([lined('a'), lined('b', { props: content({ points: ['새것', 'W', 'X'] }), adjust: moved })]);
+		expect(spread(stale, ['b'], place)[1]).toEqual([...moved, open]);
+		expect(spread(stale, ['b'], place, null)[1]).toEqual(moved);
+		// 같은 칸의 글이면 그 요소다
+		const same = deckOf([lined('a'), lined('b', { props: content({ points: ['W', 'X', 'Y'] }), adjust: moved })]);
+		expect(spread(same, ['b'], place)[1]).toEqual([open]);
+		expect(spread(same, ['b'], place, null)[1]).toBeUndefined();
 	});
 
 	it('이어진 구간에는 하나만 골라도 함께 적는다', () => {
