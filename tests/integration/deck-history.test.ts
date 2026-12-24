@@ -1,7 +1,7 @@
 /** 덱의 판을 실제 Git 이력에서 읽는다. 갈라졌다 합친 이력은 커밋한 때와 부모를 정해 재현한다. */
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, rm, symlink, unlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
@@ -230,6 +230,79 @@ describe('덱의 판', { timeout: 60_000 }, () => {
 		expect((await get('book', { commit: inside })).status).toBe(404);
 		expect((await get('book', { name: 'paper', commit: later })).status).toBe(404);
 		expect((await get('book', { name: 'none' })).status).toBe(404);
+	});
+
+	it('양쪽이 같은 내용으로 고친 덱을 합친 뒤 곧 되돌려도 맨 위는 지금 덱이다', async () => {
+		const { git, root, save, start } = await fixture();
+		const [old, changed] = ['0', '고침'].map((title) => deck('book', segment('a', title)));
+		const made = await save('덱 book 생성', 0, { [file('book')]: old });
+		await git('checkout', '-qb', 'paper');
+		const e = await save('덱 book 저장', 1000, { [file('book')]: changed });
+		await git('checkout', '-q', 'main');
+		const l = await save('덱 book 저장', 1100, { [file('book')]: changed });
+		await dated(root, 1200, 'merge', '-q', '-m', 'Merge content changes', 'paper');
+		const back = await save('덱 book 저장', 1300, { [file('book')]: old });
+		const { versions } = await (await start()).list('book');
+		expect(versions.map(({ commit, count, tag }) => [commit, count, tag])).toEqual([
+			[back, 1, tagOf(old)], [l, 1, tagOf(changed)], [e, 1, tagOf(changed)], [made, 1, tagOf(old)]
+		]);
+	});
+
+	it('다른 브랜치의 저장은 앞 판의 원문이 같고 때가 이어져도 한 묶음이 되지 않는다', async () => {
+		const { git, root, save, start } = await fixture();
+		const book = (title: string) => ({ [file('book')]: deck('book', segment('a', title)) });
+		const made = await save('덱 book 생성', 0, book('0'));
+		await git('checkout', '-qb', 'paper');
+		await save('덱 book 저장', 1000, book('실험'));
+		await save('덱 book 저장', 1100, book('0'));
+		await git('checkout', '-q', 'main');
+		const l = await save('덱 book 저장', 1200, book('라이브'));
+		await dated(root, 3000, 'merge', '-q', '-m', 'Merge content changes', 'paper');
+		const { versions } = await (await start()).list('book');
+		expect(versions.map(({ commit, kind, count, from }) => [commit, kind, count, from]).slice(1)).toEqual([
+			[l, 'save', 1, at(1200)], [made, 'create', 1, at(0)]
+		]);
+		expect(versions[0]).toMatchObject({ kind: 'merge', count: 1, difference: { ...none, changed: ['a'] } });
+	});
+
+	it('한쪽만 고친 덱을 합치면서 다시 고친 커밋도 합치기이고, 뒤에 이어진 바깥 커밋과 묶이지 않는다', async () => {
+		const { git, root, save, start } = await fixture();
+		const book = (title: string) => ({ [file('book')]: deck('book', segment('a', title)) });
+		const made = await save('덱 book 생성', 0, book('0'));
+		await git('checkout', '-qb', 'paper');
+		const e = await save('덱 book 저장', 1000, book('실험'));
+		await git('checkout', '-q', 'main');
+		await save('덱 article 생성', 1100, { [file('article')]: deck('article') });
+		await git('checkout', '-q', 'paper');
+		await git('merge', '-q', '--no-commit', '--no-ff', 'main');
+		const merged = await save('Merge live into experiment', 1200, book('합치며 고침'));
+		expect((await git('rev-parse', 'HEAD^2')).trim()).not.toBe('');
+		await git('checkout', '-q', 'main');
+		await dated(root, 1200, 'merge', '-q', '--ff-only', 'paper');
+		const outside = await save('허브 밖에서 변경한 내용 반영', 1300, book('바깥'));
+		const { versions } = await (await start()).list('book');
+		expect(versions.map(({ commit, kind, count }) => [commit, kind, count])).toEqual([
+			[outside, 'other', 1], [merged, 'merge', 1], [e, 'save', 1], [made, 'create', 1]
+		]);
+	});
+
+	it('남긴 쪽과 실행 권한만 다른 합치기도 맨 위에 있고 버린 쪽과 견준다', async () => {
+		const { git, root, save, start } = await fixture();
+		const book = (title: string) => ({ [file('book')]: deck('book', segment('a', title)) });
+		const made = await save('덱 book 생성', 0, book('0'));
+		await git('checkout', '-qb', 'paper');
+		const e = await save('덱 book 저장', 1000, book('실험'));
+		await git('checkout', '-q', 'main');
+		const l = await save('덱 book 저장', 2000, book('라이브'));
+		await git('checkout', '-q', 'paper');
+		await git('merge', '-q', '-s', 'ours', '--no-commit', 'main');
+		await chmod(join(root, file('book')), 0o755);
+		const merged = await save('Merge live into experiment', 3000, {});
+		await git('checkout', '-q', 'main');
+		await dated(root, 3000, 'merge', '-q', '--ff-only', 'paper');
+		const { versions } = await (await start()).list('book');
+		expect(versions.map(({ commit }) => commit)).toEqual([merged, l, e, made]);
+		expect(versions[0]).toMatchObject({ kind: 'merge', tag: tagOf(book('실험')[file('book')]), difference: { ...none, changed: ['a'] } });
 	});
 
 	it('허브 밖에서 만든 읽을 수 없는 판과 링크, 깨진 제목이 있어도 나머지를 준다', async () => {

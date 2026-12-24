@@ -14,12 +14,12 @@ const difference = (before: string | null, after: string): DeckDifference | null
 	return before.split('=')[0] === after.split('=')[0] ? none : { ...none, changed: [before + '>' + after] };
 };
 
-type Row = { minute: number; text: string | null; title?: string; parents?: number };
+type Row = { minute: number; text: string | null; title?: string; merge?: boolean };
 
 /** 오래된 것부터 적은 한 줄기의 저장을 Git이 주는 차례(새것부터)로 바꾼다. */
 function line(rows: Row[]): DeckSave[] {
-	return rows.map(({ minute, text, title = '덱 book 저장', parents = 1 }, i) => ({
-		commit: 'c' + i, at: minute * MINUTE, title, parents, before: rows[i - 1]?.text ?? null, after: text
+	return rows.map(({ minute, text, title = '덱 book 저장', merge = false }, i) => ({
+		commit: 'c' + i, parent: 'c' + (i - 1), at: minute * MINUTE, title, merge, before: rows[i - 1]?.text ?? null, after: text
 	})).reverse();
 }
 
@@ -42,13 +42,13 @@ it.each([
 	['허브 밖에서 변경한 내용 반영', 'other'], ['덱 book 저장소 정리', 'other'], ['덱 제목을 고침', 'other'], ['덱 삭제', 'other'],
 	['Merge content changes', 'other'], ['', 'other']
 ])('부모가 하나인 커밋의 제목 「%s」은 %s이다', (title, kind) => {
-	expect(saveKind({ title, parents: 1 })).toBe(kind);
-	expect(saveKind({ title, parents: 2 })).toBe('merge');
+	expect(saveKind({ title, merge: false })).toBe(kind);
+	expect(saveKind({ title, merge: true })).toBe('merge');
 });
 
 it('쓰는 쪽이 쓰는 말은 저마다 다른 종류로 읽힌다', () => {
-	for (const [kind, word] of Object.entries(DECK_ACTIONS)) expect(saveKind({ title: '덱 book ' + word, parents: 1 })).toBe(kind);
-	for (const title of [FILES_TITLE, MEDIA_TITLE, KEPT_TITLE]) expect(saveKind({ title, parents: 1 }), title).toBe('files');
+	for (const [kind, word] of Object.entries(DECK_ACTIONS)) expect(saveKind({ title: '덱 book ' + word, merge: false })).toBe(kind);
+	for (const title of [FILES_TITLE, MEDIA_TITLE, KEPT_TITLE]) expect(saveKind({ title, merge: false }), title).toBe('files');
 });
 
 it('같은 종류의 저장은 10분까지 이어 묶고, 넘거나 종류가 바뀌면 나눈다', async () => {
@@ -75,13 +75,13 @@ it('시계를 되돌린 뒤의 저장도 10분 안에서만 묶고, 처음 때�
 });
 
 it('이동과 삭제, 합치기는 이어져도 묶지 않고, 지운 판에는 태그와 차이가 없다', async () => {
-	const twice = (title: string, parents?: number) => versions([
-		{ minute: 0, text: 'a', title: '덱 book 생성' }, { minute: 1, text: 'b', title, parents }, { minute: 2, text: 'c', title, parents }
+	const twice = (title: string, merge?: boolean) => versions([
+		{ minute: 0, text: 'a', title: '덱 book 생성' }, { minute: 1, text: 'b', title, merge }, { minute: 2, text: 'c', title, merge }
 	]);
 	for (const title of ['덱 book 구간 1개 이동 (받은 덱 article)', '덱 book 구간 1개 이동 되돌리기 (받은 덱 article)', '덱 book 삭제 되돌리기']) {
 		expect(await twice(title), title).toHaveLength(3);
 	}
-	expect(await twice('Merge content changes', 2)).toHaveLength(3);
+	expect(await twice('Merge content changes', true)).toHaveLength(3);
 	expect(await twice('덱 book 저장')).toHaveLength(2);
 	expect(await versions([
 		{ minute: 0, text: 'a' }, { minute: 1, text: null, title: '덱 book 삭제' }, { minute: 2, text: 'a', title: '덱 book 삭제 되돌리기' }
@@ -95,13 +95,18 @@ it('허브 밖에서 지운 저장은 앞뒤의 저장과 묶지 않아 지우�
 	expect((await versions(rows))?.map(({ commit, tag }) => [commit, tag])).toEqual([['c3', '"c"'], ['c2', ''], ['c1', '"b"']]);
 });
 
-it('나란히 간 두 줄기의 저장은 시각이 이어져도 묶지 않고 저마다 앞 판과 견준다', async () => {
-	const save = (commit: string, minute: number, before: string, after: string): DeckSave =>
-		({ commit, at: minute * MINUTE, title: '덱 book 저장', parents: 1, before, after });
-	const found = await page([save('l2', 4, 'l1', 'l2'), save('e1', 3, 'base', 'e1'), save('l1', 2, 'base', 'l1')]).result;
-	expect(found?.versions.map(({ commit, count, difference }) => [commit, count, difference?.changed])).toEqual([
-		['l2', 1, ['l1>l2']], ['e1', 1, ['base>e1']], ['l1', 1, ['base>l1']]
-	]);
+it('나란히 간 두 줄기의 저장은 시각과 원문이 이어져도 묶지 않고 저마다 앞 판과 견준다', async () => {
+	const save = (commit: string, parent: string, minute: number, before: string, after: string): DeckSave =>
+		({ commit, parent, at: minute * MINUTE, title: '덱 book 저장', merge: false, before, after });
+	const shown = async (saves: DeckSave[]) =>
+		(await page(saves).result)?.versions.map(({ commit, count, difference }) => [commit, count, difference?.changed]);
+	expect(await shown([
+		save('l2', 'l1', 4, 'l1', 'l2'), save('e1', 'made', 3, 'base', 'e1'), save('l1', 'made', 2, 'base', 'l1')
+	])).toEqual([['l2', 1, ['l1>l2']], ['e1', 1, ['base>e1']], ['l1', 1, ['base>l1']]]);
+	// e2는 바탕으로 되돌린 저장이고, l1은 그와 같은 원문에서 시작했을 뿐이다.
+	expect(await shown([
+		save('l1', 'made', 4, 'base', 'l1'), save('e2', 'e1', 3, 'e1', 'base'), save('e1', 'made', 2, 'base', 'e1')
+	])).toEqual([['l1', 1, ['base>l1']]]);
 });
 
 it('고쳤다가 되돌린 묶음만 뺀다. 읽을 수 없거나 견줌이 보지 못하는 칸만 달라진 판은 남긴다', async () => {
@@ -134,7 +139,7 @@ it('30묶음씩 이어 읽으면 빠지거나 겹치는 판이 없고, 뺀 묶�
 	const seen = [first, second, third].flatMap((one) => one?.versions.map(({ commit }) => commit));
 	expect(seen).toEqual(saves.map(({ commit }) => commit).filter((commit) => !undone.has(commit)));
 	// 그 사이 새 저장이 와도 이어 읽는 자리는 같다.
-	const later = [{ ...saves[0], commit: 'new', at: saves[0].at + 1, before: saves[0].after, after: 'new' }, ...saves];
+	const later = [{ ...saves[0], commit: 'new', parent: saves[0].commit, at: saves[0].at + 1, before: saves[0].after, after: 'new' }, ...saves];
 	expect(await page(later, first?.more ?? '').result).toEqual(second);
 });
 

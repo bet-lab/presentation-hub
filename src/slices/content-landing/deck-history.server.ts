@@ -27,29 +27,34 @@ const WHOLE = ['--simplify-merges', '--date-order'];
 /** 일반 파일이 아닌 deck.json은 덱이 아니다. */
 const fileOf = (mode: string, oid: string) => mode === '100644' || mode === '100755' ? oid : null;
 
-/** 이 덱 파일을 바꾼 커밋을 새것부터 준다. */
-async function deckSaves(root: string, from: string, id: string, walk = WHOLE): Promise<DeckSave[]> {
+/** 이 덱 파일을 바꾼 커밋을 새것부터 준다. 합치기는 덱이 다른 부모마다 하나씩이다. */
+async function deckRows(root: string, from: string, id: string, walk: readonly string[]): Promise<Omit<DeckSave, 'merge'>[]> {
 	const file = 'decks/' + id + '/deck.json';
 	const output = await gitBytes(root, [...LOG, ...walk, from, '--', file]);
-	const saves = new Map<string, DeckSave>();
 	// 커밋 제목은 허브 밖에서 온 글이라 UTF-8이 아닐 수 있다.
 	const rows = new TextDecoder().decode(output)
 		.matchAll(/([0-9a-f]{40,64})\0([0-9a-f ]*)\0(\d+)\0([^\0]*)\0((?:[\0\n]*:[^\0]+\0[^\0]+\0)*)/g);
-	for (const [, commit, names, time, title, files] of rows) {
+	return [...rows].flatMap(([, commit, parent, time, title, files]) => {
 		// deck.json이 폴더이면 그 안의 파일이 온다. 덱 파일의 줄만 읽는다.
 		const [raw] = [...files.matchAll(/:([^\0]+)\0([^\0]+)\0/g)].filter(([, , path]) => path === file);
-		if (!raw) continue;
-		const known = saves.get(commit);
-		if (known) {
-			// 양쪽 부모와 모두 다른 합치기다. 첫 부모와 견준 것을 그대로 두고, Git이 이력을 줄이며 뺀 부모도 센다.
-			known.parents = Math.max(known.parents, 2);
-			continue;
-		}
+		if (!raw) return [];
 		const [mode, nextMode, oid, next] = raw[1].split(' ');
-		saves.set(commit, {
-			commit, at: Number(time) * 1000, title, parents: names.split(' ').length,
-			before: fileOf(mode, oid), after: fileOf(nextMode, next)
-		});
+		return [{ commit, parent, at: Number(time) * 1000, title, before: fileOf(mode, oid), after: fileOf(nextMode, next) }];
+	});
+}
+
+async function deckSaves({ root, head }: Place, id: string): Promise<DeckSave[]> {
+	const [rows, names] = await Promise.all([
+		deckRows(root, head, id, WHOLE),
+		// 줄인 이력에는 덱을 바꾸지 않은 쪽의 부모가 빠져 있다. 합치기인지는 줄이지 않은 이력에서 본다.
+		gitText(root, ['rev-list', '--merges', head])
+	]);
+	const merges = new Set(names.split('\n'));
+	const saves = new Map<string, DeckSave>();
+	for (const row of rows) {
+		const known = saves.get(row.commit);
+		// 양쪽 부모와 모두 다른 합치기는 첫 부모와 견준다. 그쪽과 실행 권한만 다르면 버린 쪽과 견준다.
+		if (!known || known.before === known.after) saves.set(row.commit, { ...row, merge: merges.has(row.commit) });
 	}
 	return [...saves.values()];
 }
@@ -73,8 +78,8 @@ async function placeOf(root: string): Promise<Place | null> {
 async function versionBytes({ root, head }: Place, id: string, commit: string): Promise<Buffer | null> {
 	const [current, name] = [head, commit].map((text) => ObjectName.parse(text, head.length === 40 ? 'sha1' : 'sha256'));
 	if (!current || !name || !await inHistory({ root }, name, current)) return null;
-	const [save] = await deckSaves(root, name.text, id, ['--no-walk']);
-	return save?.after ? gitBytes(root, ['cat-file', 'blob', save.after]) : null;
+	const [row] = await deckRows(root, name.text, id, ['--no-walk']);
+	return row?.after ? gitBytes(root, ['cat-file', 'blob', row.after]) : null;
 }
 
 /** 그림은 작업 공간의 폴더에서 지난 판을 연다. 이 덱의 판이 아니면 null이다. */
@@ -114,7 +119,7 @@ export function createDeckHistory(access: ResourceAccess, ports: DeckSavePorts) 
 				return bytes ? new Response(new Uint8Array(bytes), { headers: responseHeaders(fileTag(bytes)) }) : missing();
 			}
 			const page = await versionPage(
-				place ? await deckSaves(place.root, place.head, id) : [], new URL(request.url).searchParams.get('before') ?? undefined,
+				place ? await deckSaves(place, id) : [], new URL(request.url).searchParams.get('before') ?? undefined,
 				(names) => textsOf(place?.root ?? '', names), ports.difference
 			);
 			return page ? Response.json(page, { headers: responseHeaders() }) : missing();

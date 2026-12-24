@@ -24,18 +24,20 @@ export const KEPT_TITLE = '실험 작업 사본 보관';
 const FILE_TITLES = new Set([FILES_TITLE, MEDIA_TITLE, KEPT_TITLE]);
 
 /**
- * 덱 파일을 바꾼 커밋 하나다. before와 after는 앞 판과 이 커밋의 원문 이름이고, 덱이 없으면 null이다. 합치기의 앞 판은 버린 쪽이고,
- * 양쪽 모두와 다르면 첫 부모다.
+ * 덱 파일을 바꾼 커밋 하나다. parent는 이 덱을 바꾼 바로 앞 커밋이고, 처음 커밋과 합치기에서는 어느 커밋의 이름도 아니다. before와
+ * after는 앞 판과 이 커밋의 원문 이름이고, 덱이 없으면 null이다. 합치기의 앞 판은 버린 쪽이고, 양쪽 모두와 다르면 첫 부모다.
  */
-export type DeckSave = { commit: string; at: number; title: string; parents: number; before: string | null; after: string | null };
+export type DeckSave = {
+	commit: string; parent: string; at: number; title: string; merge: boolean; before: string | null; after: string | null;
+};
 type Text = { tag: string; text: string | null };
 
 const PAGE = 30;
 const GAP = 10 * 60_000;
 const ALONE = new Set<VersionKind>(['move', 'unmove', 'delete', 'undelete', 'merge']);
 
-export function saveKind({ title, parents }: Pick<DeckSave, 'title' | 'parents'>): VersionKind {
-	if (parents > 1) return 'merge';
+export function saveKind({ title, merge }: Pick<DeckSave, 'title' | 'merge'>): VersionKind {
+	if (merge) return 'merge';
 	if (FILE_TITLES.has(title)) return 'files';
 	const action = /^덱 [a-z0-9-]+ (?:구간 \d+개 )?(.+?)(?: \(.*\))?$/.exec(title)?.[1];
 	for (const kind of ['save', 'create', 'copy', 'move', 'unmove', 'delete', 'undelete'] as const) {
@@ -44,7 +46,7 @@ export function saveKind({ title, parents }: Pick<DeckSave, 'title' | 'parents'>
 	return 'other';
 }
 
-/** 새것부터 받아 그대로 묶는다. 나란히 간 브랜치의 저장이 사이에 끼면 앞 저장의 결과에서 시작하지 않으므로 묶지 않는다. */
+/** 새것부터 받아 그대로 묶는다. 나란히 간 브랜치의 저장은 원문이 같아도 바로 앞 커밋이 아니므로 묶지 않는다. */
 function grouped(saves: readonly DeckSave[]) {
 	const groups: { kind: VersionKind; saves: DeckSave[] }[] = [];
 	for (const save of saves) {
@@ -53,7 +55,7 @@ function grouped(saves: readonly DeckSave[]) {
 		const next = group?.saves.at(-1);
 		// 기기의 시계를 되돌리면 뒤 저장의 때가 앞설 수 있다.
 		if (group && next && group.kind === kind && !ALONE.has(kind) && Math.abs(next.at - save.at) <= GAP &&
-			next.after !== null && save.after !== null && next.before === save.after) group.saves.push(save);
+			next.after !== null && save.after !== null && next.parent === save.commit) group.saves.push(save);
 		else groups.push({ kind, saves: [save] });
 	}
 	return groups;
