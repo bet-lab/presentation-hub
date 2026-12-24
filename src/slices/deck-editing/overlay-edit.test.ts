@@ -352,6 +352,13 @@ describe('같은 장면에 퍼뜨리기', () => {
 		expect(spread(same, ['b'], place, null)[1]).toBeUndefined();
 	});
 
+	it('글이 없는 요소는 원본의 빈 글 칸을 제 자리로 보지 않는다', () => {
+		const place = { at: '1/2', tag: 'p', of: 3 };
+		const deck = deckOf([lined('a', { props: content({ title: '' }) }), lined('b', { adjust: [{ ...place, text: 'B', weight: 700 }] })]);
+		expect(spread(deck, ['b'], place)[1]).toEqual([{ at: '1/2', tag: 'p', size: 44 }]);
+		expect(spread(deck, ['b'], place, null)[1]).toBeUndefined();
+	});
+
 	it('이어진 구간에는 하나만 골라도 함께 적는다', () => {
 		const deck = deckOf([lined('a', { part: 'own' }), lined('b', { part: 'pair' }), lined('c', { part: 'pair' }), lined('d', { part: 'own' })]);
 		const place = { at: '/points/1', text: 'B' };

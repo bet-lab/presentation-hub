@@ -53,9 +53,9 @@ const spotsOf = (props: Props, text: string, path: Path = []): Spot[] => {
 	if (typeof value !== 'object' || value === null || path.length > MAX_NESTING) return [];
 	return Object.keys(value).flatMap((key) => spotsOf(props, text, [...path, key]));
 };
-/** 자식 차례로 적은 글이 놓인 글 칸. 장면이 만든 수(축의 눈금)는 수 칸의 수와 우연히 같을 수 있어 수 칸은 세지 않는다 */
+/** 자식 차례로 적은 글이 놓인 글 칸. 장면이 만든 수(축의 눈금)는 수 칸의 수와 우연히 같을 수 있어 수 칸은 세지 않는다. 빈 글은 놓인 칸이 없다 */
 const textSpots = (props: Props, text: string): Spot[] =>
-	spotsOf(props, plain(text)).filter(({ path }) => typeof valueAt(props, path) === 'string');
+	plain(text) === '' ? [] : spotsOf(props, plain(text)).filter(({ path }) => typeof valueAt(props, path) === 'string');
 /** 두 글이 저마다 다른 칸에 놓였는지. 어느 칸인지 모르는 글이 있으면 다르다고 하지 않는다 */
 const apart = (a: readonly Spot[], b: readonly Spot[]): boolean =>
 	a.length > 0 && b.length > 0 &&
