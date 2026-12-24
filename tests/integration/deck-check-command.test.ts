@@ -1,7 +1,6 @@
 // 덱 검사 명령(hub deck check)의 본체. 실제 빌더로 예제 내용의 복사본을 빌드하고 덱은 배선이 쓰는 함수로 연다. 그려 보는 일은 가짜에
 // 맡긴다(브라우저가 필요 없다). 실제 화면에서 넘친 글과 걸지 못한 값은 e2e(tests/e2e/deck-check.spec.ts)가 본다.
 import { readdir, readFile, stat, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -11,7 +10,7 @@ import { segmentTitle } from '../../src/slices/deck-editing/index.server.ts';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
 import { deckCheckMain, type DrawDeckStops } from '../../src/slices/stage-build/index.server.ts';
 import { expandDeck } from '../../src/slices/timeline/index.ts';
-import { HUB, copyExampleContent } from '../helpers/build.ts';
+import { HUB, copyExampleContent, tempDir } from '../helpers/build.ts';
 import { gitIn } from '../helpers/content-repo.ts';
 import { deckJson, putDeck } from '../helpers/decks.ts';
 import { HUB_THEME_CONTRACT } from '../helpers/theme.ts';
@@ -51,7 +50,6 @@ const put = (id: string, segments: unknown[], over: object = {}) =>
 /** 문서의 부트 값(#ph-boot)에 실은 덱의 구간 */
 const segmentsIn = (html: string): { scene: string; beats: unknown[]; part?: string }[] =>
 	JSON.parse(/<script type="application\/json" id="ph-boot">(.*?)<\/script>/s.exec(html)?.[1] ?? '{}').deck.segments;
-const leftovers = async (): Promise<string[]> => (await readdir(tmpdir())).filter((name) => name.startsWith('ph-deck-check-'));
 
 describe('덱 검사 명령의 본체', { timeout: 120_000 }, () => {
 	it('문제가 없는 덱은 0으로 끝나고 내용 폴더에 아무것도 남기지 않는다', async () => {
@@ -63,11 +61,14 @@ describe('덱 검사 명령의 본체', { timeout: 120_000 }, () => {
 			...(await readdir(root, { recursive: true })).filter((path) => !path.startsWith('.git')).toSorted()
 		];
 		const before = await files();
-		const temp = await leftovers();
+		const temp = await tempDir('deck-check-test-');
+		vi.stubEnv('TMPDIR', temp.dir);
 		const ran = await run(['demo', '--no-draw']);
+		vi.unstubAllEnvs();
 		expect(ran).toEqual({ code: 0, out: '덱 demo · 구간 4개 · 멈춤점 9개 · 그려 본 멈춤점 0개\n오류 0개 · 경고 0개\n', err: '' });
 		expect(await files()).toEqual(before);
-		expect((await leftovers()).filter((name) => !temp.includes(name))).toEqual([]);
+		expect(await readdir(temp.dir)).toEqual([]);
+		await temp.cleanup();
 	});
 
 	it('틀린 칸과 없는 장면은 구간 번호와 칸을 적고 1로 끝난다', async () => {

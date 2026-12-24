@@ -1,7 +1,7 @@
 // 덱 검사 명령(hub deck check)을 프로세스로 돌려 실제 화면에서 찾은 문제가 맞는 구간과 멈춤점에 적히는지 본다.
 // 명령이 스스로 Chrome을 띄워 그리므로 시험의 page는 쓰지 않는다. 덱의 값과 종료 코드는 통합 시험이 본다.
 import { spawn } from 'node:child_process';
-import { mkdir, readdir, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
@@ -125,15 +125,23 @@ test('준비하지 못한 멈춤점만 오류로 적고 그 뒤와 이웃 구간
 });
 
 test('그리다가 중단해도 브라우저와 임시 폴더를 남기지 않는다', async () => {
-	const temp = async () => (await readdir(tmpdir())).filter((name) => /^(ph-deck-check-|playwright_chromiumdev_profile-)/.test(name));
-	const before = await temp();
-	const child = spawn(process.execPath, [COMMAND, 'deck', 'check', 'pages', '--content', content!.root], { cwd: HUB, stdio: 'ignore' });
-	const ended = new Promise<number | null>((resolve) => child.once('close', resolve));
-	// 브라우저가 뜬 뒤에 끊는다
-	await expect.poll(async () => (await temp()).filter((name) => !before.includes(name) && name.startsWith('playwright')).length, { timeout: 60_000 }).toBe(1);
-	child.kill('SIGINT');
-	expect(await ended).toBe(130);
-	await expect.poll(async () => (await temp()).filter((name) => !before.includes(name)), { timeout: 10_000 }).toEqual([]);
-	const { output } = await run('ps', ['-axo', 'ppid=,command='], HUB);
-	expect(output.split('\n').filter((line) => line.trim().startsWith(`${child.pid} `))).toEqual([]);
+	// 함께 도는 다른 시험의 브라우저 폴더와 섞이지 않게 임시 폴더를 따로 준다
+	const temp = await mkdtemp(join(tmpdir(), 'deck-check-spec-'));
+	try {
+		const child = spawn(process.execPath, [COMMAND, 'deck', 'check', 'pages', '--content', content!.root], {
+			cwd: HUB, stdio: 'ignore', env: { ...process.env, TMPDIR: temp }
+		});
+		const ended = new Promise<number | null>((resolve) => child.once('close', resolve));
+		const browser = async () => (await readdir(temp)).some((name) => name.startsWith('playwright_chromiumdev_profile-'));
+		// 브라우저가 뜬 뒤에 끊는다
+		await expect.poll(browser, { timeout: 60_000 }).toBe(true);
+		expect((await readdir(temp)).some((name) => name.startsWith('ph-deck-check-'))).toBe(true);
+		child.kill('SIGINT');
+		expect(await ended).toBe(130);
+		await expect.poll(() => readdir(temp), { timeout: 10_000 }).toEqual([]);
+		const { output } = await run('ps', ['-axo', 'command='], HUB);
+		expect(output.split('\n').filter((line) => line.includes(temp))).toEqual([]);
+	} finally {
+		await rm(temp, { recursive: true, force: true });
+	}
 });
