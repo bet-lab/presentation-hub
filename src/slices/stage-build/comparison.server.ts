@@ -71,6 +71,7 @@ export async function comparisonResponse(
 	const timeline = ports.expand(opened.deck);
 	if ('errors' in timeline) return failure(invalid(422, timeline.errors.map((e) => e.message).join('\n')));
 	return Response.json({
-		title: opened.deck.title, canvas: timeline.canvas, stops: timeline.stops.length, generation, input: comparisonInput(id, opened, derived)
+		title: opened.deck.title, canvas: timeline.canvas, stops: timeline.stops.length, generation, input: comparisonInput(id, opened, derived),
+		...(timeline.type !== undefined && { withoutType: true })
 	}, { headers: { 'cache-control': 'no-store' } });
 }

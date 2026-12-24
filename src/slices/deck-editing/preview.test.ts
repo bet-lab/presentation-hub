@@ -80,6 +80,7 @@ describe('편집기 창의 미리보기', () => {
 		h.reply(good);
 		h.reply({ ...good, type: 'preview-failed', message: '늦은 실패' });
 		h.reply({ ...good, time: 5 });
+		h.reply({ type: 'values-missing', seq: good.seq, generation: id, document: good.document, load: good.load, missing: [{ segment: 0, item: 0, font: null }] });
 		expect(h.states.at(-1)?.result).toEqual(good);
 		h.bridge.preview(deck, { segment: 'one', progress: 0.6 });
 		const old = h.result();

@@ -224,7 +224,8 @@ describe('편집기의 덱 미리보기', () => {
 		const transition = { type: 'transition', seq: 3, move: 2, segment: 'a', requested: 'morph', actual: 'morph',
 			matched: ['title'], excluded: [{ name: 'photo', reason: '그림 없음' }], reason: null };
 		const drawn = { type: 'preview-drawn', ...stamp, layout, at: 2, segment: 'a', time: 2.25, progress: 0.6, warnings: [], transition };
-		for (const reply of [drawn, { type: 'preview-layout', ...stamp, layout }, { type: 'preview-failed', ...stamp, message: '오류' }]) {
+		for (const reply of [drawn, { type: 'preview-layout', ...stamp, layout }, { type: 'preview-failed', ...stamp, message: '오류' },
+			{ type: 'values-missing', ...stamp, missing: [{ segment: 0, item: 2, font: null }, { segment: null, item: null, font: 'none' }] }]) {
 			expect(readPreviewReply(reply)).toEqual(reply);
 		}
 		for (const patch of [{ seq: 4 }, { segment: 'b' }, { actual: 'continue' }, { matched: ['photo'] }, { reason: '오류' }]) {

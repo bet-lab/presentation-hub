@@ -1,6 +1,7 @@
 import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
+import type { DeckWindow } from '../../src/slices/stage/index.ts';
 import { HUB, isFile } from '../helpers/build.ts';
 import { cleanAll } from '../helpers/clean-all.ts';
 import { contentRepo, gitIn, type ContentRepo } from '../helpers/content-repo.ts';
@@ -18,7 +19,7 @@ import { PROBE_IMAGE, PROBE_VIDEO } from '../helpers/media.ts';
 
 declare global {
 	interface Window {
-		__deck: { ready(): Promise<void>; seek(at: number): Promise<void>; stops(): number };
+		__deck: DeckWindow;
 	}
 }
 

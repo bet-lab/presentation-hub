@@ -93,6 +93,10 @@ export class Canvas {
 		if (width !== 1280 || (height !== 720 && height !== 800)) return new InvalidValue();
 		return new Canvas(width, height);
 	}
+
+	equals(other: Canvas): boolean {
+		return this.width === other.width && this.height === other.height;
+	}
 }
 
 /** 목록 안의 자리(0부터). 검사가 찾은 자리를 파일의 JSON 포인터로 옮길 때 쓴다 */

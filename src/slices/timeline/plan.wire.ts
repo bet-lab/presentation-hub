@@ -26,7 +26,7 @@ import {
 	type Timeline
 } from './plan.model.ts';
 import { Fraction, InvalidValue, Progress } from './progress.values.ts';
-import { EaseName, type JsonValue } from './segment.values.ts';
+import { EaseName, type JsonObject, type JsonValue } from './segment.values.ts';
 
 // ---------- 꼴 ----------
 
@@ -61,12 +61,18 @@ export type SegmentPlanJson = {
 	/** 바로 앞 구간과 공통으로 선언한 모핑 후보. 실제 그림은 무대가 확인한다 */
 	morphCandidates: string[];
 	warnings: string[];
+	/** 구간을 만든 비율. 적지 않은 구간에는 없다 */
+	canvas?: JsonObject;
+	/** 요소마다 덧씌운 값. 적지 않은 구간에는 없다 */
+	adjust?: JsonObject[];
 };
 
 /** 펴 놓은 덱. 정지 자리는 덱 차례이고 번호(0부터)로 가린다 */
 export type TimelineJson = {
 	canvas: { w: 1280; h: 720 | 800 };
 	theme: string;
+	/** 덱 전체 글자. 적지 않은 덱에는 없다 */
+	type?: JsonObject;
 	segments: SegmentPlanJson[];
 	stops: StopJson[];
 };
@@ -135,7 +141,9 @@ const segmentJson = (plan: SegmentPlan): SegmentPlanJson => {
 			ease: enter.move.ease.text,
 			params: enter.params instanceof Unset ? null : enter.params.json
 		},
-		...pairingJson(plan)
+		...pairingJson(plan),
+		...(body.canvas instanceof Unset ? {} : { canvas: body.canvas.json }),
+		...(body.adjust.length === 0 ? {} : { adjust: body.adjust.map((item) => item.json) })
 	};
 };
 
@@ -158,10 +166,11 @@ const stopJson = (stop: Stop): StopJson => ({
 
 /** 펴 놓은 덱을 JSON 으로 쓴다 */
 export function timelineJson(timeline: Timeline): TimelineJson {
-	const { canvas, theme } = timeline.deck;
+	const { canvas, theme, typography } = timeline.deck;
 	return {
 		canvas: { w: canvas.width, h: canvas.height },
 		theme: theme.text,
+		...(typography instanceof Unset ? {} : { type: typography.json }),
 		segments: timeline.segments.map(segmentJson),
 		stops: timeline.stops.map(stopJson)
 	};

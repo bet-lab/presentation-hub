@@ -42,7 +42,7 @@ export function deckDifference(before: Deck, after: Deck): DeckDifference {
 		removed: before.segments.filter(({ id }) => !ids.has(id)).map(({ id }) => id),
 		changed: stayed.filter((row) => row.changed).map(({ id }) => id),
 		moved: stayed.filter(({ at }) => moved.has(at)).map(({ id }) => id),
-		// type처럼 아직 덱 형식에 없는 칸도 이름으로 견준다
+		// Deck은 구간만 적은 꼴이라 덱의 설정은 이름으로 읽는다
 		settings: [...SETTINGS.keys()].filter((key) => canonical(Reflect.get(before, key)) !== canonical(Reflect.get(after, key)))
 	};
 }

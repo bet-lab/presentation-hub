@@ -1,5 +1,5 @@
 import type { EditorActions, EditorView } from './editor.client.ts';
-import { dragBox, hitBox, shownBoxes, type Box, type Hit } from './free-layout.client.ts';
+import { dragBox, hitBox, sceneSpace, shownBoxes, type Box, type Hit } from './free-layout.client.ts';
 import { layoutMessage, readLayoutReceipt, sameLayout, type LayoutCommandJson, type Rect } from './free-layout.wire.ts';
 import { logicalPoint, type PreviewResultJson } from './preview.client.ts';
 
@@ -145,16 +145,18 @@ export function bindLayoutTools(frame: HTMLIFrameElement, actions: Pick<EditorAc
 
 	/** 125% 등 바깥 확대와 스크롤은 매번 iframe의 현재 내용 영역을 기준으로 푼다. */
 	function point(event: PointerEvent, inside: boolean) {
-		if (!picture) return null;
+		if (!picture || !view.segment) return null;
 		const bounds = frame.getBoundingClientRect();
 		if (!bounds.width || !bounds.height) return null;
 		const layout = picture.layout;
 		const sx = bounds.width / layout.width, sy = bounds.height / layout.height;
-		const { x, y } = logicalPoint(layout, (event.clientX - bounds.left) / sx, (event.clientY - bounds.top) / sy);
-		const { w, h } = view.deck.canvas;
+		const at = logicalPoint(layout, (event.clientX - bounds.left) / sx, (event.clientY - bounds.top) / sy);
+		const space = sceneSpace(view.deck.canvas, view.segment);
+		const { x, y } = logicalPoint(space, at.x, at.y);
+		const { w, h } = space;
 		if (inside && (x < 0 || y < 0 || x > w || y > h)) return null;
 		return { x: Math.min(w, Math.max(0, x)), y: Math.min(h, Math.max(0, y)), width: bounds.width, height: bounds.height,
-			radius: (event.pointerType === 'touch' ? 20 : 12) / (layout.s * Math.min(sx, sy)) };
+			radius: (event.pointerType === 'touch' ? 20 : 12) / (layout.s * space.s * Math.min(sx, sy)) };
 	}
 
 	cover.addEventListener('pointerdown', (event) => {
@@ -183,9 +185,9 @@ export function bindLayoutTools(frame: HTMLIFrameElement, actions: Pick<EditorAc
 			return;
 		}
 		if (drag.pointer !== event.pointerId) return;
-		if (!p || p.width !== drag.width || p.height !== drag.height) return cancel();
+		if (!p || !view.segment || p.width !== drag.width || p.height !== drag.height) return cancel();
 		const delta = { x: p.x - drag.x, y: p.y - drag.y };
-		const rect = dragBox(drag.box, drag.corner, delta, grid, view.deck.canvas);
+		const rect = dragBox(drag.box, drag.corner, delta, grid, sceneSpace(view.deck.canvas, view.segment));
 		const command = send(rect);
 		if (!command) return cancel();
 		show(rect);
@@ -233,18 +235,19 @@ export function bindLayoutTools(frame: HTMLIFrameElement, actions: Pick<EditorAc
 		if (!fresh()) return;
 		const held = drag || pending;
 		const box = selected();
+		const space = view.segment && sceneSpace(view.deck.canvas, view.segment);
 		if (event.key === 'Escape' && (held || box)) {
 			if (held) cancel();
 			else choose(null);
 		} else if (!held && (event.key === 'Enter' || event.key === ' ')) {
 			choose(visible().at(-1)?.index ?? null);
-		} else if (box && !held && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
+		} else if (box && space && !held && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
 			const step = (event.shiftKey ? 10 : grid ? 8 : 1);
 			const x = event.key === 'ArrowLeft' ? -step : event.key === 'ArrowRight' ? step : 0;
 			const y = event.key === 'ArrowUp' ? -step : event.key === 'ArrowDown' ? step : 0;
 			const { width, height } = box;
 			commit(event.altKey ? { x: box.x, y: box.y, width: Math.max(1, width + x), height: Math.max(1, height + y) }
-				: dragBox(box, null, { x, y }, grid, view.deck.canvas));
+				: dragBox(box, null, { x, y }, grid, space));
 		} else return;
 		event.preventDefault();
 		event.stopPropagation();

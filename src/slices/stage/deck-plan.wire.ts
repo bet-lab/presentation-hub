@@ -7,6 +7,22 @@ import { InvalidCanvas, LogicalCanvas, MediaHash } from './canvas.values.ts';
 import { AnchorName, Detail, EaseName, PageNumber, SegmentIndex, SourceText, ThemeName } from './deck.values.ts';
 import { InvalidValue, Progress, SceneName, SceneProps, SceneTime, Seed } from './scene-input.values.ts';
 import { DeckFileProblem, DeckPlan, PlanRejected, StopPlan } from './deck.model.ts';
+import { Adjustment, ColumnSwap, DeckType, FieldPlace, FontChoice, OrderPlace } from './overlay.model.ts';
+import {
+	ChildOrder,
+	ColumnShares,
+	ElementText,
+	ElementWidth,
+	FieldPath,
+	FontName,
+	FontSize,
+	FontWeight,
+	Shift,
+	SiblingCount,
+	TagName,
+	TextAlign,
+	TypeScale
+} from './overlay.values.ts';
 import {
 	ContinueEnter,
 	CrossfadeEnter,
@@ -191,6 +207,8 @@ export function segmentMedia(fields: SceneMetaJson['fields'], props: SceneProps)
 export type ExpandedDeckJson = {
 	readonly canvas: { readonly w: number; readonly h: number };
 	readonly theme: string;
+	/** 덱 전체 글자 */
+	readonly type?: unknown;
 	readonly segments: readonly {
 		readonly scene: string;
 		readonly seed: number;
@@ -198,6 +216,10 @@ export type ExpandedDeckJson = {
 		readonly enter: { readonly kind: string; readonly ease: string };
 		readonly continueFrom: number | null;
 		readonly morphCandidates: readonly string[];
+		/** 구간을 만든 비율 */
+		readonly canvas?: unknown;
+		/** 요소마다 덧씌운 값 */
+		readonly adjust?: unknown;
 	}[];
 	readonly stops: readonly {
 		readonly segment: number;
@@ -252,6 +274,110 @@ function readContinueFrom(raw: unknown, at: number): SegmentIndex | NoSource | I
 	return source instanceof InvalidValue || source.value >= at ? new InvalidValue() : source;
 }
 
+// ---------- 편 덱에 실린 덧씌운 값 ----------
+
+// 덱 파일을 읽는 두 판독기가 이미 까닭과 함께 거절했으므로 여기서는 맞는지만 가린다. 같은 덱을 거절하는지는 계약 시험이 본다
+
+const MAX_ITEMS = 100;
+
+/** keys 만 적은 객체. 적은 것이 하나도 없으면 값이 아니다 */
+const isRecordWith = (raw: unknown, keys: readonly string[]): raw is Record<string, unknown> => {
+	if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return false;
+	const own = Object.keys(raw);
+	return own.length > 0 && own.every((key) => keys.includes(key));
+};
+
+/** 적지 않은 열쇠는 null 로, 틀린 값은 wrong 에 세어 읽는다 */
+const reader = (raw: Readonly<Record<string, unknown>>) => {
+	let wrong = false;
+	return {
+		wrong: () => wrong,
+		read: <T>(key: string, parse: (value: unknown) => T | InvalidValue): T | null => {
+			if (!Object.hasOwn(raw, key)) return null;
+			const parsed = parse(raw[key]);
+			if (!(parsed instanceof InvalidValue)) return parsed;
+			wrong = true;
+			return null;
+		}
+	};
+};
+
+const readChoice = (raw: unknown): FontChoice | InvalidValue => {
+	if (!isRecordWith(raw, ['font', 'weight'])) return new InvalidValue();
+	const { read, wrong } = reader(raw);
+	const choice = new FontChoice(read('font', FontName.parse), read('weight', FontWeight.parse));
+	return wrong() ? new InvalidValue() : choice;
+};
+
+/** 덱 전체 글자를 읽는다. 적지 않은 덱이면 null 이다 */
+export function readDeckType(raw: unknown): DeckType | null | InvalidValue {
+	if (raw === undefined) return null;
+	if (!isRecordWith(raw, ['scale', 'title', 'body'])) return new InvalidValue();
+	const { read, wrong } = reader(raw);
+	const type = new DeckType(read('scale', TypeScale.parse), read('title', readChoice), read('body', readChoice));
+	return wrong() ? new InvalidValue() : type;
+}
+
+/** 모양을 그대로 두는 구간을 만든 비율. 적지 않았거나 덱의 비율로 다시 그리는 구간이면 null 이다 */
+function readKeptShape(raw: unknown): LogicalCanvas | null | InvalidValue {
+	if (raw === undefined) return null;
+	if (!isRecordWith(raw, ['w', 'h', 'fit'])) return new InvalidValue();
+	const canvas = LogicalCanvas.parse(raw.w, raw.h);
+	if (canvas instanceof InvalidCanvas || (Object.hasOwn(raw, 'fit') && raw.fit !== 'redraw')) return new InvalidValue();
+	return raw.fit === 'redraw' ? null : canvas;
+}
+
+const LOOKS = ['font', 'size', 'weight', 'align', 'move', 'width', 'cols', 'swap'];
+
+const readAdjustment = (raw: unknown): Adjustment | InvalidValue => {
+	if (!isRecordWith(raw, ['at', 'text', 'tag', 'of', ...LOOKS]) || !LOOKS.some((key) => Object.hasOwn(raw, key))) return new InvalidValue();
+	const { read, wrong } = reader(raw);
+	const text = read('text', ElementText.parse);
+	const tag = read('tag', TagName.parse);
+	const siblings = read('of', SiblingCount.parse);
+	const path = FieldPath.parse(raw.at);
+	const order = ChildOrder.parse(raw.at);
+	let place: FieldPlace | OrderPlace;
+	if (path instanceof FieldPath) {
+		if (tag !== null || siblings !== null) return new InvalidValue();
+		place = new FieldPlace(path, text);
+	} else {
+		if (order instanceof InvalidValue || tag === null) return new InvalidValue();
+		place = new OrderPlace(order, tag, siblings, text);
+	}
+	const item = new Adjustment(
+		place,
+		read('font', FontName.parse),
+		read('size', FontSize.parse),
+		read('weight', FontWeight.parse),
+		read('align', TextAlign.parse),
+		read('move', Shift.parse),
+		read('width', ElementWidth.parse),
+		read('cols', ColumnShares.parse),
+		read('swap', (swap) => (swap === true ? new ColumnSwap() : new InvalidValue()))
+	);
+	return wrong() ? new InvalidValue() : item;
+};
+
+/** 요소마다 덧씌운 값을 읽는다. 적지 않은 구간이면 빈 목록이다 */
+export function readAdjust(raw: unknown): readonly Adjustment[] | InvalidValue {
+	if (raw === undefined) return [];
+	if (!Array.isArray(raw) || raw.length === 0 || raw.length > MAX_ITEMS) return new InvalidValue();
+	const items: Adjustment[] = [];
+	const seen = new Set<string>();
+	for (const one of raw) {
+		const item = readAdjustment(one);
+		if (item instanceof InvalidValue) return item;
+		const place = JSON.stringify([one.at, one.text ?? null]);
+		if (seen.has(place)) return new InvalidValue();
+		seen.add(place);
+		items.push(item);
+	}
+	return items;
+}
+
+// ---------- 편 덱을 읽기 ----------
+
 /** 펴지 못한 덱. 규칙 이름, 덱 안의 자리(JSON Pointer), 사람이 읽는 글 */
 export type ExpandRejectedJson = {
 	readonly errors: readonly { readonly rule: string; readonly path: string; readonly message: string }[];
@@ -284,6 +410,7 @@ export function readPlan(result: ExpandedDeckJson | ExpandRejectedJson): DeckPla
 	};
 	const canvas = read('canvas', LogicalCanvas.parse(result.canvas.w, result.canvas.h));
 	const theme = read('theme', ThemeName.parse(result.theme));
+	const type = read('type', readDeckType(result.type));
 	// 구간마다 한 번 읽는다. 장면과 props·seed, 들어오는 전환은 구간에 두고, 정지 자리는 그 구간을 가리킨다
 	const segments: (SegmentPlan | null)[] = result.segments.map((segment, i) => {
 		const index = SegmentIndex.parse(i);
@@ -294,9 +421,11 @@ export function readPlan(result: ExpandedDeckJson | ExpandRejectedJson): DeckPla
 		const enter = read(`segments.${i}.enter.kind`, readEnter(segment.enter.kind, candidates ?? []));
 		const ease = read(`segments.${i}.enter.ease`, EaseName.parse(segment.enter.ease));
 		const continueFrom = read(`segments.${i}.continueFrom`, readContinueFrom(segment.continueFrom, i));
+		const kept = read(`segments.${i}.canvas`, readKeptShape(segment.canvas));
+		const adjust = read(`segments.${i}.adjust`, readAdjust(segment.adjust));
 		if (index instanceof InvalidValue || scene === null || props === null || seed === null) return null;
-		if (candidates === null || enter === null || ease === null || continueFrom === null) return null;
-		return new SegmentPlan(index, scene, props, seed, new Entrance(enter, ease, continueFrom));
+		if (candidates === null || enter === null || ease === null || continueFrom === null || adjust === null) return null;
+		return new SegmentPlan(index, scene, props, seed, new Entrance(enter, ease, continueFrom), kept, adjust);
 	});
 	const stops: StopPlan[] = [];
 	result.stops.forEach((stop, i) => {
@@ -316,5 +445,5 @@ export function readPlan(result: ExpandedDeckJson | ExpandRejectedJson): DeckPla
 	if (canvas === null || theme === null || wrong.length > 0 || planned.length !== segments.length) {
 		return new PlanRejected(Detail.of(`펴 놓은 덱의 값이 맞지 않다: ${[...new Set(wrong)].join(', ')}`));
 	}
-	return new DeckPlan(canvas, theme, planned, stops);
+	return new DeckPlan(canvas, theme, planned, stops, type);
 }
