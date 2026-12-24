@@ -65,7 +65,7 @@ describe('덱 검사 명령의 본체', { timeout: 120_000 }, () => {
 		vi.stubEnv('TMPDIR', temp.dir);
 		const ran = await run(['demo', '--no-draw']);
 		vi.unstubAllEnvs();
-		expect(ran).toEqual({ code: 0, out: '덱 demo · 구간 4개 · 멈춤점 9개 · 그려 본 멈춤점 0개\n오류 0개 · 경고 0개\n', err: '' });
+		expect(ran).toEqual({ code: 0, out: '덱 demo · 구간 4개 · 정지 자리 9개 · 그려 본 정지 자리 0개\n오류 0개 · 경고 0개\n', err: '' });
 		expect(await files()).toEqual(before);
 		expect(await readdir(temp.dir)).toEqual([]);
 		await temp.cleanup();
@@ -76,7 +76,7 @@ describe('덱 검사 명령의 본체', { timeout: 120_000 }, () => {
 		const wrong = await run(['wrong', '--no-draw']);
 		expect(wrong.code).toBe(1);
 		expect(wrong.out.split('\n').slice(0, 3)).toEqual([
-			'덱 wrong · 구간 2개 · 멈춤점 2개 · 그려 본 멈춤점 0개',
+			'덱 wrong · 구간 2개 · 정지 자리 2개 · 그려 본 정지 자리 0개',
 			'오류 · 2번 「제목」 · /props/title · 이 칸의 값은 글(문자열)이어야 한다',
 			'오류 1개 · 경고 0개'
 		]);
@@ -144,9 +144,9 @@ describe('덱 검사 명령의 본체', { timeout: 120_000 }, () => {
 		]);
 		expect(ran.code).toBe(1);
 		expect(ran.out.split('\n')).toEqual([
-			'덱 stuck · 구간 4개 · 멈춤점 6개 · 그려 본 멈춤점 1개',
+			'덱 stuck · 구간 4개 · 정지 자리 6개 · 그려 본 정지 자리 1개',
 			expect.stringMatching(/^오류 · 덱 전체 · 정지 자리 2개를 그려 보지 못했습니다\. 잇달아 실패한 구간을/),
-			'오류 · 2번 「제목 two」 · 멈춤점 1 · 이 멈춤점을 준비하지 못했습니다. ready-timeout 1',
+			'오류 · 2번 「제목 two」 · 도착 · 이 화면을 준비하지 못했습니다. ready-timeout 1',
 			expect.stringMatching(/^오류 · 2번 「제목 two」 · 이 구간의 정지 자리 2개를 그려 보지 못했습니다\./),
 			'오류 3개 · 경고 0개', ''
 		]);
@@ -157,7 +157,7 @@ describe('덱 검사 명령의 본체', { timeout: 120_000 }, () => {
 		const asked: Request[] = [];
 		const media = await run(['media'], async (o) => { asked.push(o); return clean(o); });
 		expect(media.code).toBe(1);
-		expect(media.out).toContain('덱 media · 구간 2개 · 멈춤점 2개 · 그려 본 멈춤점 1개\n오류 · 2번 「그림」 · /props/image · 이 기기에 매체 파일이 없고');
+		expect(media.out).toContain('덱 media · 구간 2개 · 정지 자리 2개 · 그려 본 정지 자리 1개\n오류 · 2번 「그림」 · /props/image · 이 기기에 매체 파일이 없고');
 		expect(asked[0]?.documents.map(({ indices }) => indices)).toEqual([[0]]);
 		await put('theme', [title('one')], { theme: 'absent' });
 		expect(await run(['theme'])).toMatchObject({ code: 1, out: expect.stringContaining('오류 · 덱 전체 · /theme · 테마 absent를 찾지 못했습니다') });
@@ -177,11 +177,11 @@ describe('덱 검사 명령의 본체', { timeout: 120_000 }, () => {
 		]);
 		expect(ran.code, ran.out + ran.err).toBe(0);
 		expect(ran.out.split('\n')).toEqual([
-			'덱 warned · 구간 2개 · 멈춤점 3개',
+			'덱 warned · 구간 2개 · 정지 자리 3개',
 			expect.stringMatching(/^경고 · 덱 전체 · \/type\/title\/font · 테마에 없는 글꼴 이름이라 .*gothic/),
 			expect.stringMatching(/^경고 · 2번 「제목 two」 · \/enter · 장면 title 은 이어 가기/),
 			expect.stringMatching(/^경고 · 2번 「제목 two」 · \/adjust\/1 · 덧씌운 값을 걸 요소를/),
-			'경고 · 2번 「제목 two」 · 멈춤점 1 · /props/title · h1 「제목 two」 가 캔버스(1280×720) 밖으로 나간다(왼쪽 1) · 외 멈춤점 1개',
+			'경고 · 2번 「제목 two」 · 도착 · /props/title · h1 「제목 two」 가 캔버스(1280×720) 밖으로 나간다(왼쪽 1) · 외 1곳',
 			'오류 0개 · 경고 4개', ''
 		]);
 	});

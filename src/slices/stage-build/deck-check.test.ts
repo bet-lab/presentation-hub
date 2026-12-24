@@ -20,10 +20,10 @@ describe('덱 검사의 보고', () => {
 			finding({ level: 'error', rule: 'theme-missing', message: '테마가 없습니다', segment: null, path: '/theme' })
 		]);
 		expect(deckCheckText(made)).toEqual([
-			'덱 talk · 구간 2개 · 멈춤점 4개',
+			'덱 talk · 구간 2개 · 정지 자리 4개',
 			'오류 · 덱 전체 · /theme · 테마가 없습니다',
 			'오류 · 2번 「규칙은 두 줄이다」 · /props/points/1 · 글이어야 한다',
-			'경고 · 2번 「규칙은 두 줄이다」 · 멈춤점 2 · 글이 넘친다',
+			'경고 · 2번 「규칙은 두 줄이다」 · 멈춤점 1 · 글이 넘친다',
 			'오류 2개 · 경고 1개'
 		]);
 		expect(made.issues[1]).toEqual({
@@ -31,7 +31,16 @@ describe('덱 검사의 보고', () => {
 			segment: { number: 2, id: 'points', title: '규칙은 두 줄이다', scene: 'two-column' }
 		});
 		expect(made.issues[0]?.segment).toBeNull();
-		expect(made.issues[2]?.stop).toBe(2);
+		expect(made.issues[2]?.stop).toBe(1);
+	});
+
+	it('멈춤점은 편집기의 번호로 부른다. 0은 도착이고 1부터 멈춤점이다', () => {
+		const made = report([finding({ stop: 0 }), finding({ stop: 2, message: '아래가 넘친다' })]);
+		expect(made.issues.map(({ stop }) => stop)).toEqual([0, 2]);
+		expect(deckCheckText(made).slice(1, 3)).toEqual([
+			'경고 · 2번 「규칙은 두 줄이다」 · 도착 · 글이 넘친다',
+			'경고 · 2번 「규칙은 두 줄이다」 · 멈춤점 2 · 아래가 넘친다'
+		]);
 	});
 
 	it('같은 구간의 여러 멈춤점에서 나온 같은 문제는 첫 멈춤점에 한 번만 적는다', () => {
@@ -41,9 +50,9 @@ describe('덱 검사의 보고', () => {
 			finding({ stop: 1, segment: 0 })
 		]);
 		expect(made.issues.map(({ segment, stop, message }) => [segment?.number, stop, message])).toEqual([
-			[1, 2, '글이 넘친다'],
-			[2, 1, '글이 넘친다 · 외 멈춤점 2개'],
-			[2, 2, '다른 글이 넘친다']
+			[1, 1, '글이 넘친다'],
+			[2, 0, '글이 넘친다 · 외 2곳'],
+			[2, 1, '다른 글이 넘친다']
 		]);
 	});
 
@@ -53,7 +62,7 @@ describe('덱 검사의 보고', () => {
 			finding({ stop: 1, message: 'p 가 나간다(왼쪽 2)', key: 'p' }), finding({ stop: 1, message: 'p 가 나간다(왼쪽 8)', key: 'p' })
 		]);
 		expect(made.issues.map(({ message }) => message)).toEqual([
-			'p 가 나간다(왼쪽 1) · 외 멈춤점 1개', 'p 가 나간다(왼쪽 9) · 외 멈춤점 1개'
+			'p 가 나간다(왼쪽 1) · 외 1곳', 'p 가 나간다(왼쪽 9) · 외 1곳'
 		]);
 	});
 
@@ -73,8 +82,9 @@ describe('덱 검사의 보고', () => {
 		expect(made.issues[0]?.segment?.title).toBe(long);
 	});
 
-	it('그려 보지 않은 멈춤점이 있으면 첫 줄에 그려 본 수를 적는다', () => {
-		expect(deckCheckText(report([], { drawn: 0 }))).toEqual(['덱 talk · 구간 2개 · 멈춤점 4개 · 그려 본 멈춤점 0개', '오류 0개 · 경고 0개']);
+	it('그려 보지 않은 정지 자리가 있으면 첫 줄에 그려 본 수를 적는다', () => {
+		expect(deckCheckText(report([], { drawn: 0 })))
+			.toEqual(['덱 talk · 구간 2개 · 정지 자리 4개 · 그려 본 정지 자리 0개', '오류 0개 · 경고 0개']);
 	});
 });
 

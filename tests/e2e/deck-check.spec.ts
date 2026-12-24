@@ -104,7 +104,7 @@ for (const [deck, stops] of [['demo', 9], ['pages', 11]] as const) {
 }
 
 test('넘친 글과 걸지 못한 값을 맞는 구간, 멈춤점과 칸에 적는다', async () => {
-	// 둘째 구간의 글은 둘째 멈춤점에서 나타난다. 셋째 구간은 16:10으로 만들어 줄여 놓았고, 만든 비율의 아래쪽(720~800)은 안에 든다
+	// 둘째 구간의 글은 첫 멈춤점에서 나타난다. 셋째 구간은 16:10으로 만들어 줄여 놓았고, 만든 비율의 아래쪽(720~800)은 안에 든다
 	await put(content!.root, 'spills', [
 		title('첫 장'),
 		segment('boxes', 'free-layout', { boxes: [text('안에 있는 글'), text('밖으로 나간 글', { x: 1200, appear: 1 })] }, { beats: [{ at: 1 }] }),
@@ -113,8 +113,8 @@ test('넘친 글과 걸지 못한 값을 맞는 구간, 멈춤점과 칸에 적�
 	]);
 	const { code, report } = await check('spills');
 	expect(places(report), JSON.stringify(report.issues)).toEqual([
-		['warning', 'overflow', 2, 2, '/props/boxes/1/text'],
-		['warning', 'overflow', 3, 1, '/props/boxes/1/text'],
+		['warning', 'overflow', 2, 1, '/props/boxes/1/text'],
+		['warning', 'overflow', 3, 0, '/props/boxes/1/text'],
 		['warning', 'adjust-not-applied', 4, null, '/adjust/1']
 	]);
 	expect(report.issues[0]?.message).toContain('캔버스(1280×720)');
@@ -126,7 +126,7 @@ test('넘친 글과 걸지 못한 값을 맞는 구간, 멈춤점과 칸에 적�
 test('투명한 채로 밖에서 기다리는 글은 알리지 않고, 나타난 멈춤점에서 나간 글은 담은 상자 말고 그 글만 알린다', async () => {
 	await put(content!.root, 'waits', [segment('waits', 'waits-outside', {}, { beats: [{ at: 0.5 }, { at: 1 }] })]);
 	const { report } = await check('waits');
-	expect(places(report), JSON.stringify(report.issues)).toEqual([['warning', 'overflow', 1, 3, null]]);
+	expect(places(report), JSON.stringify(report.issues)).toEqual([['warning', 'overflow', 1, 2, null]]);
 	expect(report.issues[0]?.message).toContain('걸쳐서 나타나는 글');
 });
 
@@ -138,8 +138,8 @@ test('준비하지 못한 멈춤점만 오류로 적고 그 뒤와 이웃 구간
 	]);
 	const { code, report } = await check('stuck');
 	expect(places(report), JSON.stringify(report.issues)).toEqual([
-		['error', 'stop-not-ready', 2, 2, null],
-		['warning', 'overflow', 3, 1, '/props/boxes/0/text']
+		['error', 'stop-not-ready', 2, 1, null],
+		['warning', 'overflow', 3, 0, '/props/boxes/0/text']
 	]);
 	expect(report).toMatchObject({ stops: 5, drawn: 4 });
 	expect(code).toBe(1);
@@ -154,9 +154,9 @@ test('장면 대신 안내 상자가 그려지는 구간은 오류로 적고 이
 	]);
 	const { code, report } = await check('older');
 	expect(places(report), JSON.stringify(report.issues)).toEqual([
-		['warning', 'overflow', 1, 1, '/props/boxes/0/text'],
+		['warning', 'overflow', 1, 0, '/props/boxes/0/text'],
 		['error', 'scene-not-migrated', 2, null, '/props'],
-		['warning', 'overflow', 3, 1, '/props/boxes/0/text']
+		['warning', 'overflow', 3, 0, '/props/boxes/0/text']
 	]);
 	expect(report.issues[1]?.message).toBe('장면 bad-migrate 를 그리지 못했습니다. 옮기는 함수(migrate)가 던졌다: 옛 값을 읽을 수 없다');
 	expect(report).toMatchObject({ stops: 4, drawn: 2 });
@@ -171,9 +171,9 @@ for (const number of [1, 2]) {
 		await put(content!.root, `stuck-${number}`, segments);
 		const { code, report } = await check(`stuck-${number}`);
 		expect(places(report), JSON.stringify(report.issues)).toEqual([
-			['error', 'stop-not-ready', number, 1, null],
+			['error', 'stop-not-ready', number, 0, null],
 			['error', 'stops-not-drawn', number, null, null],
-			['warning', 'overflow', 3, 1, '/props/boxes/0/text']
+			['warning', 'overflow', 3, 0, '/props/boxes/0/text']
 		]);
 		expect(report.issues[1]?.message).toContain('이 구간의 정지 자리 2개를 그려 보지 못했습니다.');
 		expect(report).toMatchObject({ stops: 5, drawn: 2 });

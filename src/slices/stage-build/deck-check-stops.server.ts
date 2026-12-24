@@ -116,7 +116,7 @@ export function drawnFindings(
 		const segment = stops[stop.at]?.segment ?? 0;
 		const place = { segment, stop: stop.at - stops.findIndex((other) => other.segment === segment) };
 		if (!stop.ok) {
-			found.push({ level: 'error', rule: 'stop-not-ready', message: `이 멈춤점을 준비하지 못했습니다. ${stop.message}`, path: null, ...place });
+			found.push({ level: 'error', rule: 'stop-not-ready', message: `이 화면을 준비하지 못했습니다. ${stop.message}`, path: null, ...place });
 			continue;
 		}
 		if (stop.unmigrated !== undefined) {
@@ -143,7 +143,7 @@ export function drawnFindings(
 		if (times < stops.filter((stop) => stop.segment === segment).length || known.has(`/segments/${segment}${path}/at`)) continue;
 		found.push({
 			level: 'warning', rule: 'adjust-not-applied', segment, stop: null, path,
-			message: '덧씌운 값을 걸 요소를 이 구간의 어느 멈춤점에서도 찾지 못했습니다. 화면에는 테마의 값이 보입니다. at을 고치거나 이 항목을 지우세요.'
+			message: '덧씌운 값을 걸 요소를 이 구간의 어느 화면에서도 찾지 못했습니다. 화면에는 테마의 값이 보입니다. at을 고치거나 이 항목을 지우세요.'
 		});
 	}
 	for (const key of fonts) {

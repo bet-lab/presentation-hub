@@ -1,6 +1,6 @@
 // 덱 검사(hub deck check)가 내는 보고의 꼴과 글. hub check 와 hub land 가 읽지 못한 덱을 알리는 줄도 여기서 짓는다.
 
-/** --json 이 내는 꼴이다. drawn 은 그려 본 멈춤점의 수다 */
+/** --json 이 내는 꼴이다. stops 는 도착을 넣은 정지 자리의 수이고 drawn 은 그 가운데 그려 본 수다 */
 export type DeckCheckJson = {
 	deck: string;
 	segments: number;
@@ -12,7 +12,7 @@ export type DeckCheckJson = {
 		message: string;
 		/** number 는 1부터다. 덱 전체의 문제는 null 이다 */
 		segment: { number: number; id: string; title: string; scene: string } | null;
-		/** 구간 안의 멈춤점 차례. 1부터다 */
+		/** 편집기의 멈춤점 번호. 0은 도착이고 1부터 멈춤점이다. 구간 전체의 문제는 null 이다 */
 		stop: number | null;
 		/** 구간(없으면 덱)에서 시작하는 JSON 포인터 */
 		path: string | null;
@@ -21,7 +21,7 @@ export type DeckCheckJson = {
 
 export type SegmentNameJson = { id: string; title: string; scene: string };
 
-/** 찾은 것 하나. segment 와 stop 은 0부터 센다. 멈춤점마다 잰 값이 달라 글이 다른 같은 문제는 key 로 묶는다 */
+/** 찾은 것 하나. segment 와 stop 은 0부터 센다(stop 0 은 도착이다). 멈춤점마다 잰 값이 달라 글이 다른 같은 문제는 key 로 묶는다 */
 export type DeckFindingJson = {
 	level: 'error' | 'warning';
 	rule: string;
@@ -57,7 +57,7 @@ function merged(findings: readonly DeckFindingJson[]): DeckFindingJson[] {
 		if (group) group.more += 1;
 		else groups.set(`${nth} ${same}`, { first: finding, more: 0 });
 	}
-	return [...groups.values()].map(({ first, more }) => more ? { ...first, message: `${first.message} · 외 멈춤점 ${more}개` } : first);
+	return [...groups.values()].map(({ first, more }) => more ? { ...first, message: `${first.message} · 외 ${more}곳` } : first);
 }
 
 /** 그려 보지 못했다는 줄은 앞의 오류를 가리키므로 멈춤점의 오류 뒤에 둔다 */
@@ -82,7 +82,7 @@ export function deckCheckJson(o: {
 				segment: segment === null ? null : {
 					number: segment + 1, id: named?.id ?? '', title: named?.title ?? '', scene: named?.scene ?? ''
 				},
-				stop: stop === null ? null : stop + 1,
+				stop,
 				path
 			};
 		})
@@ -102,13 +102,13 @@ export function deckCheckText(report: DeckCheckJson): string[] {
 	const count = (level: 'error' | 'warning') => report.issues.filter((issue) => issue.level === level).length;
 	return [
 		[
-			`덱 ${report.deck}`, `구간 ${report.segments}개`, `멈춤점 ${report.stops}개`,
-			...(report.drawn < report.stops ? [`그려 본 멈춤점 ${report.drawn}개`] : [])
+			`덱 ${report.deck}`, `구간 ${report.segments}개`, `정지 자리 ${report.stops}개`,
+			...(report.drawn < report.stops ? [`그려 본 정지 자리 ${report.drawn}개`] : [])
 		].join(' · '),
 		...report.issues.map((issue) => [
 			issue.level === 'error' ? '오류' : '경고',
 			nameOf(issue.segment),
-			...(issue.stop === null ? [] : [`멈춤점 ${issue.stop}`]),
+			...(issue.stop === null ? [] : [issue.stop === 0 ? '도착' : `멈춤점 ${issue.stop}`]),
 			...(issue.path === null ? [] : [issue.path]),
 			issue.message
 		].join(' · ')),
