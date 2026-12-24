@@ -148,7 +148,7 @@ describe('저장 판과 정지 자리의 결합', () => {
 		// 밖에서 덱이나 장면이 바뀐 것은 따로 알린다
 		for (const read of [
 			reply(base, 'different'), reply(base, 'different', 2),
-			vi.fn<typeof fetch>().mockResolvedValue(new Response('', { status: 409 }))
+			vi.fn<typeof fetch>(async () => new Response('', { status: 409 })), vi.fn<typeof fetch>(async () => new Response('', { status: 404 }))
 		]) {
 			expect(await readPictures(view, 3, controller.signal, read)).toEqual({ state: 'failed', stale: true });
 		}

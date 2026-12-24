@@ -55,12 +55,12 @@ function open(segments: SegmentJson[], h: 720 | 800 = 720): EditorView {
 
 type Image = ReturnType<typeof picture>;
 /** 정지 자리마다 줄 그림. 없는 자리는 missing 상태로 답한다 */
-function server(view: EditorView, images: (Image | null | Promise<Image>)[], { missing = 503, stops = 200, etag = tag } = {}) {
+function server(view: EditorView, images: (Image | null | Promise<Image>)[], { missing = 503, stops = 200, file = 200, etag = tag } = {}) {
 	const asked: number[] = [];
 	const request = vi.fn<typeof fetch>(async (input, init) => {
 		const url = String(input);
 		if (url.includes('/stops?')) return Response.json({ generation, input: 'b'.repeat(64), stops: images.length }, { status: stops });
-		if (!url.includes('/thumbnails/')) return new Response(formatDeck(view.deck), { headers: { etag } });
+		if (!url.includes('/thumbnails/')) return new Response(formatDeck(view.deck), { status: file, headers: { etag } });
 		const stop = Number(/thumbnails\/(\d+)/.exec(url)?.[1]);
 		asked.push(stop);
 		const gone = new Promise<never>((_, reject) => {
@@ -93,7 +93,8 @@ describe('끝까지 찬 구간 찾기', () => {
 
 	it.each([
 		['503이면 다 읽지 못했다고', 503, false],
-		['409면 읽는 동안 덱이 바뀌었다고', 409, true]
+		['409면 읽는 동안 덱이 바뀌었다고', 409, true],
+		['404면 읽는 동안 덱이 바뀌었다고', 404, true]
 	])('그림 하나가 %s 알리고 나머지를 그만 읽는다', async (_, missing, changed) => {
 		const view = open([segment('a', [0.2, 0.4, 0.6, 0.8]), segment('b')]);
 		const { tools, asked } = server(view, [filled(), null, plain(), plain(), plain(), plain()], { missing });
@@ -105,6 +106,10 @@ describe('끝까지 찬 구간 찾기', () => {
 	it.each([
 		['저장 표가 다르면 덱이 바뀐 것이다', { etag: '"' + 'd'.repeat(64) + '"' }, true],
 		['정지 자리가 409면 덱이 바뀐 것이다', { stops: 409 }, true],
+		['정지 자리가 422이고 다른 판이 저장됐으면 덱이 바뀐 것이다', { stops: 422, etag: '"other"' }, true],
+		['정지 자리가 422이고 덱이 지워졌으면 덱이 바뀐 것이다', { stops: 422, file: 404 }, true],
+		['정지 자리가 404면 덱이 바뀐 것이다', { stops: 404 }, true],
+		['정지 자리가 422여도 저장한 판이 그대로면 읽지 못한 것이다', { stops: 422 }, false],
 		['정지 자리가 503이면 읽지 못한 것이다', { stops: 503 }, false]
 	])('시작할 때 %s', async (_, answers, changed) => {
 		const view = open([segment('a')]);
