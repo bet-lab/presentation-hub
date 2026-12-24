@@ -1,5 +1,5 @@
 <!--
-	덱 목록 화면(/decks/). 새 덱과 복제본을 만들고 편집 화면으로 연결한다. 허브 틀의 본문 자리(<main>)에 조작부 줄과 목록을 그린다. 페이지 제목은 틀의 머리줄이 그린다.
+	덱 목록 화면(/decks/). 새 덱과 복제본을 만들고 덱을 지우며 편집 화면으로 연결한다. 허브 틀의 본문 자리(<main>)에 조작부 줄과 목록을 그린다. 페이지 제목은 틀의 머리줄이 그린다.
 	목록은 브라우저가 listUrl 에서 받는다. 300ms 안에 받으면 뼈대를 띄우지 않고, 넘으면 지금 꼴의 뼈대를 띄운다. 받지 못하면 실패
 	알림을 띄우고, 앞 목록이 없으면 목록 자리에 같은 문장과 다시 하기를 둔다. 겹친 받기는 마지막에 시작한 것의 결과만 쓴다.
 	목록의 꼴(?view=)과 거르개의 글(?q=)은 주소의 보기 상태이고 화면이 따로 들고 있지 않는다. 둘 다 load 가 읽지 않아 얕게 바꾼다.
@@ -17,7 +17,8 @@
 	import { resolve } from '$app/paths';
 	import CreateDeck from './CreateDeck.svelte';
 	import { deckAccess } from './create-deck.client.ts';
-	import type { DeckCreation } from './ports.ts';
+	import { attachList, isHidden, removeDeck, settleOnLoad } from './deck-removal.svelte.ts';
+	import type { DeckCreation, DeckRemoval } from './ports.ts';
 	import { navigating } from '$app/state';
 	import { clearFailure, showFailure } from '$hub-ui/parts/failure-toast.ts';
 	import { Button } from '$hub-ui/ui/button/index.ts';
@@ -37,6 +38,7 @@
 		listUrl,
 		eventsUrl,
 		creation,
+		removal,
 		presentUrl,
 		firstThumbnail,
 		view,
@@ -49,6 +51,7 @@
 		eventsUrl: string;
 		/** 작업 공간의 이름이 없으면 라이브다. 라이브만 접속할 때 decks 인사를 보내고 목록에 판을 싣는다. */
 		creation: DeckCreation;
+		removal: DeckRemoval;
 		/** 덱의 발표 주소 */
 		presentUrl: (id: string) => string;
 		/** 작업 공간 접두사가 붙은 첫 자리 그림 주소 */
@@ -64,8 +67,10 @@
 	const AUTHORING_GUIDE = 'https://github.com/bet-lab/presentation-hub/blob/main/skills/authoring-decks/SKILL.md';
 	const DECKS_UNREADABLE = '덱 목록을 읽지 못했습니다.';
 
-	let list = $state<DeckListJson | null>(null);
+	let received = $state<DeckListJson | null>(null);
 	const workspace = untrack(() => creation.workspace);
+	/** 지우는 덱을 먼저 뺀다. 개수와 거르개, 빈 목록의 안내도 그 덱을 세지 않는다. */
+	const list = $derived(received && { ...received, decks: received.decks.filter(({ id }) => !isHidden(id, workspace)) });
 	const live = workspace === undefined;
 	const revisions = createRevisionSync(live ? 'live' : 'workspace');
 	let dialog: CreateDeck;
@@ -83,8 +88,21 @@
 		});
 	}
 
+	const deckUrl = (id: string) => workspace === undefined ? resolve('/api/decks/[id]', { id })
+		: resolve('/api/w/[name]/decks/[id]', { name: workspace, id });
 	const duplicate = (id: string, opener: HTMLElement) => dialog.show(id, opener);
-	const actions = $derived({ workspace, presentUrl, duplicate: access ? duplicate : undefined });
+
+	/** 카드가 사라지기 전에 이웃을 찾아 둔다. 다음 덱, 앞 덱, 새 덱 단추의 차례로 초점을 옮긴다. */
+	async function remove(id: string, name: string, menu: HTMLElement) {
+		const menus = [...document.querySelectorAll<HTMLElement>('[data-deck-menu]')];
+		const at = menus.indexOf(menu);
+		const next = menus[at + 1] ?? menus[at - 1] ?? toolbar?.querySelector<HTMLElement>('[data-new-deck]');
+		void removeDeck({ id, name, url: deckUrl(id), workspace, ports: removal });
+		await tick();
+		next?.focus();
+	}
+
+	const actions = $derived({ workspace, presentUrl, ...(access && { duplicate, remove }) });
 	// 라이브의 그림은 덱의 입력에만 묶는다. 작업 공간은 첫 자리만 고쳐도 목록의 요약과 세대가 같을 수 있다.
 	let pictureTurn = $state(0);
 	/** 작업 공간은 세대와 그림 차례를 함께 보내 감시가 멈춘 곳을 다시 열지 않는다. */
@@ -119,6 +137,7 @@
 		if (!current()) return;
 		loadingFor = announced;
 		revisions.started(revision);
+		const settle = settleOnLoad();
 		// fetch 는 창에 묶인 함수라 그대로 넘겨 다른 this 로 부르면 던진다. 감싸서 넘긴다
 		const pending = loadDeckList({ url, fetch: (input) => fetch(input, { signal: request.signal }) });
 		const reveal = (): void => {
@@ -136,7 +155,8 @@
 		} else {
 			// 실패하거나 뒤늦은 응답은 앞 그림을 그대로 둔다. 새 세대는 주소 자체가 바뀐다.
 			if (!live && list !== null && (announced === undefined || announced === generation)) pictureTurn += 1;
-			list = got;
+			received = got;
+			settle();
 			failed = false;
 			clearFailure(DECKS_UNREADABLE);
 		}
@@ -150,6 +170,8 @@
 		const url = listUrl;
 		untrack(() => void load(url, false));
 	});
+
+	$effect(() => attachList(workspace, () => load(listUrl, list !== null)));
 
 	// 이 화면이 떠 있는 동안 시작을 들은 이동의 수. 거르개를 치는 얕은 이동도, 갔다가 되돌아오거나 같은 주소로 가는 이동도 센다. 이동이
 	// 시작되면 돌고 있던 레이아웃 다시 읽기의 결과가 버려진다. 앞 이동이 끝나기 전에 겹쳐 시작된 이동(느린 페이지 이동 중에 누른

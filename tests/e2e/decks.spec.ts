@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { expect, test, type Locator, type Page, type Request } from '@playwright/test';
 import sharp from 'sharp';
 import { copyExampleContent } from '../helpers/build.ts';
+import { deckMenu, deckMenuItem } from '../helpers/deck-menu.ts';
 import { putDeck } from '../helpers/decks.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
 
@@ -116,7 +117,10 @@ for (const form of ['카드', '표']) {
 		const item = form === '표' ? row(page, 'demo') : card(page, 'demo');
 		await expectDeckLinks(item, 'demo');
 		await expect(page.getByRole('button', { name: '새 덱' })).toBeDisabled();
-		await expect(item.getByRole('button', { name: DEMO_TITLE + ' 복제' })).toBeDisabled();
+		await expect(await deckMenuItem(page, DEMO_TITLE, '복제', item)).toBeDisabled();
+		await expect(page.getByRole('menuitem', { name: '삭제', exact: true })).toBeDisabled();
+		await page.keyboard.press('Escape');
+		await expect(deckMenu(item, DEMO_TITLE)).toBeFocused();
 		const title = item.getByTestId('deck-edit');
 		await expect(title).toHaveText(DEMO_TITLE);
 		await expect(title).toHaveAccessibleName(DEMO_TITLE);

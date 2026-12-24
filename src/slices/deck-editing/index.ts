@@ -7,7 +7,7 @@ export {
 	applyEdit, copySegments, edit, redo, startHistory, undo,
 	type ClipJson, type EditHistory, type EditJson, type InverseJson
 } from './edit.client.ts';
-export { createDeckSave, createDeckFile, type DeckSaveState, type SaveOperation } from './save.client.ts';
+export { createDeckSave, createDeckFile, deleteDeckFile, restoreDeckFile, type DeckSaveState, type SaveOperation } from './save.client.ts';
 export {
 	createDeckPreview, logicalPoint, projectPoint, readPreviewReply,
 	type PreviewGenerationJson, type PreviewTargetJson, type PreviewState, type PreviewResultJson,
