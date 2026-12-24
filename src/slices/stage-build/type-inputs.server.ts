@@ -4,8 +4,10 @@ import { join, posix } from 'node:path';
 import * as v from 'valibot';
 
 const inScenes = v.pipe(
-	v.string(), v.regex(/^(?:\.\/)?(?:scenes|\.hub)(?:\/|$)/), v.check((path) => !path.split('/').includes('..'))
+	v.string(), v.regex(/^(?:\.\/)?(?:scenes|\.hub)(?:\/[^\\]*)?$/), v.check((path) => !path.split('/').includes('..'))
 );
+// '#kit/*'처럼 *가 한 조각 전체인 별칭. '#*'이면 '#../decks/a.json'의 앞 두 점이 폴더를 올라가는데 글에서는 다른 이름으로 보인다.
+const alias = v.pipe(v.string(), v.regex(/^[^*]+(?:\/\*)?$/));
 // ESNext, DOM.Iterable, vite/client처럼 내용의 파일을 가리키지 않는 이름
 const name = v.pipe(v.string(), v.regex(/^@?\w[\w.-]*(?:\/\w[\w.-]*)*$/));
 const absent = v.optional(v.undefined());
@@ -14,7 +16,7 @@ const absent = v.optional(v.undefined());
 const SceneConfig = v.strictObject({
 	$schema: v.optional(v.string()), include: v.array(inScenes), exclude: v.optional(v.unknown()), files: v.optional(v.array(inScenes)),
 	compilerOptions: v.optional(v.objectWithRest(
-		{ paths: v.optional(v.record(v.string(), v.array(inScenes))), baseUrl: absent, rootDirs: absent, typeRoots: absent },
+		{ paths: v.optional(v.record(alias, v.array(inScenes))), baseUrl: absent, rootDirs: absent, typeRoots: absent },
 		v.union([v.boolean(), name, v.array(name)])
 	))
 });
@@ -23,16 +25,29 @@ const PackageWithoutAliases = v.object({ imports: absent, exports: absent });
 
 // 폴더를 불러오면 그 안의 package.json이 읽을 파일을 정한다.
 const SOURCE = /^scenes(?=\/).*(?:\.(?:[cm]?[jt]sx?|svelte)|\/package\.json)$/is;
-// 따옴표 안에서 . 이나 .. 조각이 든 경로와 세 조각 이상인 절대 경로. 더 짧으면 '/초' 같은 글일 때가 많다.
-const PATHS = /['"`]((?:[^'"`\n]*\/)?\.{1,2}(?:\/[^'"`\n]*)?|(?:\/[^'"`\s/]+){3,})['"`]/g;
 
-// '\x2e\x2e/'나 '..\/'처럼 이스케이프로 적은 점과 빗금
-const ESCAPED = /\\(?:(?:x|u00|u\{0*)(2[ef])\}?|([./]))/gi;
-const plain = (text: string) => text.replace(ESCAPED, (_, code?: string, sign?: string) => sign ?? (code?.toLowerCase() === '2e' ? '.' : '/'));
+// 문자열에 이스케이프로 적은 글자. 줄 끝의 \는 다음 줄로 이어 적는 표시라 지운다.
+const ESCAPED = /\\(?:x([\da-f]{2})|u([\da-f]{4})|u\{0*([\da-f]{1,5})\}|\r\n|([^]))/gi;
+const decoded = (text: string) => text.replace(ESCAPED, (_, x?: string, u?: string, long?: string, sign = '') => {
+	const code = x ?? u ?? long;
+	return code === undefined ? sign.replace(/[\n\r\u2028\u2029]/, '') : String.fromCodePoint(Number.parseInt(code, 16));
+});
 
-/** 소스에 적힌 경로가 모두 scenes/ 안을 가리킨다. 불러오는 경로인지는 가리지 않는다. */
-const staysInScenes = (path: string, text: string) => [...plain(text).matchAll(PATHS)].every(([, to]) =>
-	posix.join(to.startsWith('.') ? posix.dirname(path) : '', to, '/').startsWith('scenes/'));
+// 더 짧은 절대 경로는 '/초' 같은 글일 때가 많다.
+const ABSOLUTE = /^(?:\/[^\s/]+){3,}$/;
+// 폴더를 올라가는 두 점. 앞이 무엇이든 본다. 줄임표(...)는 아니다.
+const CLIMB = /(?<!\.)\.\.(?:\/|$)/;
+const RELATIVE = /^\.\.?(?:\/|$)/;
+
+/**
+ * 소스에 적힌 경로가 모두 scenes/ 안을 가리킨다. 따옴표로 나눈 토막마다 보고, 불러오는 경로인지는 가리지 않는다. 폴더를 올라가는
+ * 토막은 상대 경로일 때만 어디에 닿는지 안다. 별칭이나 패키지 이름 뒤에서 올라가면 알 수 없다. 타입스크립트는 \도 /로 읽는다.
+ */
+const staysInScenes = (path: string, text: string) => decoded(text).split(/['"`]/).every((part) => {
+	const to = part.replaceAll('\\', '/');
+	if (ABSOLUTE.test(part)) return false;
+	return !CLIMB.test(to) || (RELATIVE.test(to) && posix.join(posix.dirname(path), to).startsWith('scenes/'));
+});
 
 /**
  * 타입 검사가 내용에서 scenes/의 파일만 읽는다. 장면은 다른 폴더의 소스나 JSON도 타입으로 불러올 수 있는데, 타입만 부르는 것은 빌더가

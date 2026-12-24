@@ -208,8 +208,8 @@ it('타입 검사가 scenes/ 안에 머무는지 본다. 설정이나 장면이 
 	const component = (code: string) => ({ 'scenes/card/Scene.svelte': `<script lang="ts">\n\t${code}\n</script>\n<p>don't</p>` });
 	const usual: Record<string, string> = {
 		...tsconfig({}), 'package.json': '{"name":"library","type":"module"}',
-		...component("import { note } from '../_shared/note.ts';\n\tconst unit = '/ 10 m/s', say = '1/2... 끝.';"),
-		'scenes/_shared/note.ts': "import size from './size.json';\nexport const note = 'media:' + size + '..';",
+		...component("import { note } from '../_shared/note.ts';\n\tconst unit = '/ 10 m/s', per = '/m/s', say = '1/2... 끝.', more = '더 보기...', tex = '\\\\alpha\\\\beta\\\\gamma';"),
+		'scenes/_shared/note.ts': 'import size from "../_shared/size.json";\nexport const note = `../_shared/` + size;',
 		// 장면 밖의 도구는 무엇을 불러오든 타입 검사에 들지 않는다
 		'library/inbox/list.mjs': "import book from '../../decks/book/deck.json' with { type: 'json' };", 'ops/run.ts': "import '../library/inbox/list.mjs';"
 	};
@@ -224,13 +224,22 @@ it('타입 검사가 scenes/ 안에 머무는지 본다. 설정이나 장면이 
 	]) expect(await at(changed), JSON.stringify(changed)).toBe(true);
 	const outside: Record<string, string>[] = [
 		component("import type book from '../../decks/book/deck.json';"), component('type Shape = import("../../ops/shape.ts").Shape;'),
-		component("import type { Snippet } from 'svelte/../../decks/book/deck.json';"), component("import type book from '/Users/me/content/decks/book/deck';"),
-		component("import type book from '\\x2e\\x2E\\x2f..\\u{2f}decks/book/deck.json';"), component("import type book from '..\\/..\\u002Fdecks/book/deck.json';"),
-		{ 'scenes/new.ts': "export * from '../library/a.ts';" }, { 'Scenes/new.ts': "export * from '../library/a.ts';" },
+		component("import type { Snippet } from 'svelte/../../decks/book/deck.json';"), component("import type book from '/content/book/deck';"),
+		component("import type book from '\\x2e\\x2E/.\\x2e/decks/book/deck.json';"), component("import type book from '..\\/..\\u002Fdecks/book/deck.json';"),
+		component("import type book from '.\\u{2E}/.\\u{0000002e}/decks/book/deck.json';"),
+		component("import type book from '..\\\\..\\\\decks\\\\book\\\\deck.json';"), component("import type book from '..\\x5c..\\u005Cdecks/book/deck.json';"),
+		...['\n', '\r\n', '\r', '\u2028', '\u2029'].map((end) => component(`import type book from '../\\${end}../decks/book/deck.json';`)),
+		component("import type book from '.\\./\\.\\./decks/book/deck.json';"), component("export * from '../../scenes';"),
+		...['#kit', 'scenes/a/b'].map((alias) => ({
+			...options({ paths: { [alias + '/*']: ['./scenes/_shared/*'] } }), ...component(`import type book from '${alias}/../../decks/book/deck.json';`)
+		})),
+		component("import type book from '#../decks/book/deck.json';"), component("// '하나'에서 ../../decks/book/deck.json 을 읽는다"),
+		{ 'scenes/new.ts': "export * from '../library/a.ts';" }, { 'Scenes/new.ts': "export * from '../library/a.ts';" }, { 'scenes/new.ts': "import type { a } from '..';" },
 		{ 'scenes/kit/package.json': '{"types":"../../library/shape.ts"}' },
-		tsconfig({ include: ['scenes/**/*.ts', 'library/**/*.ts'] }), tsconfig({ include: ['scenes/../decks/**/*.json'] }), tsconfig({ include: ['**/*.ts'] }),
+		tsconfig({ include: ['scenes/**/*.ts', 'library/**/*.ts'] }), tsconfig({ include: ['scenes/../decks/**/*.json'] }), tsconfig({ include: ['scenes/x\\..\\..\\decks/**/*.json'] }), tsconfig({ include: ['**/*.ts'] }),
 		tsconfig({ include: undefined }), tsconfig({ files: ['ops/run.ts'] }), tsconfig({ extends: './ops/tsconfig.json' }), tsconfig({ references: [{ path: 'ops' }] }),
-		options({ paths: { '#decks/*': ['./decks/*'] } }), options({ baseUrl: 'library' }), options({ rootDirs: ['scenes', 'decks'] }), options({ typeRoots: ['library'] }),
+		options({ paths: { '#decks/*': ['./decks/*'] } }), ...['#*', 'kit.*', '*/kit/*'].map((alias) => options({ paths: { [alias]: ['./scenes/*'] } })),
+		options({ baseUrl: 'library' }), options({ rootDirs: ['scenes', 'decks'] }), options({ typeRoots: ['library'] }),
 		options({ types: ['./library/shape'] }), options({ types: ['x/../../library/shape'] }), options({ moduleSuffixes: ['/../../library/shape', ''] }),
 		{ 'tsconfig.json': JSON.stringify(config) + '}' }, { 'package.json': '{"imports":{"#decks/*":"./decks/*"}}' }, { 'package.json': '{"name":"book","exports":{"./*":"./*"}}' }
 	];

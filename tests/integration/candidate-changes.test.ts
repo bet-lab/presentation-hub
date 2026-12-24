@@ -190,14 +190,13 @@ it('바뀐 장면과 새 테마에 걸리는 그림만 그린다. 검사한 것�
 	await writeFile(join(cacheDir, 'scene-passes.txt'), 'x'.repeat(500));
 	expect((await land(themed)).drawn).toHaveLength(14);
 
-	// 꾸러미의 선언만 다르면 타입을 다시 검사하고, 잠금 파일이 다르면 어느 그림에나 닿을 수 있어 모두 다시 그린다
+	// package.json은 장면을 묶는 법을 바꿀 수 있고 잠금 파일은 어느 그림에나 닿을 수 있어, 둘 다 달라지면 모두 다시 그린다
+	const all = { passed: true, builds: 1, types: 1, drawn: combos(['one', 'two', 'three'], ['default', 'ink', 'sky']) };
 	const manifest: unknown = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
 	await put('package.json', JSON.stringify({ ...Object(manifest), description: '다른 선언' }));
-	expect(await save(await commit()), issues.join()).toEqual({ passed: true, builds: 1, types: 1, drawn: [] });
+	expect(await save(await commit()), issues.join()).toEqual(all);
 	for (const file of ['package.json', 'pnpm-lock.yaml']) await put(file, await readFile(join(FIXTURE_CONTENT, file)));
-	expect(await save(await commit()), issues.join()).toEqual({
-		passed: true, builds: 1, types: 1, drawn: combos(['one', 'two', 'three'], ['default', 'ink', 'sky'])
-	});
+	expect(await save(await commit()), issues.join()).toEqual(all);
 }, 300_000);
 
 it('실패한 장면은 검사할 때마다 다시 그려 거절한다. 그 실험의 덱은 저장되지만 라이브에는 닿지 않는다', async () => {

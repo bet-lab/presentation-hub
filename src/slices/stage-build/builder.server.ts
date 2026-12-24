@@ -17,7 +17,8 @@ import {
 	ThemeOutsideRoot,
 	type Rejection
 } from './build.model.ts';
-import { drawingCode, withoutFolders } from './drawing-code.server.ts';
+import { drawingCodes, withoutFolders } from './drawing-code.server.ts';
+import { scopeClass } from './drawing-style.server.ts';
 import { installGeneration } from './generation-files.server.ts';
 import { withGenerationJob } from './generation-use.server.ts';
 import { checkContentPackage, declaredPackages, ensureInstalled } from './content-package.server.ts';
@@ -359,7 +360,7 @@ async function viteConfig(ctx: ViteContext, rejected: Rejection[]): Promise<Inli
 				// 내용이 설치한 패키지의 컴포넌트는 rootDir 밖이라 절대 경로로 온다.
 				compilerOptions: {
 					...SCENE_COMPILER_OPTIONS, rootDir: dirname(ctx.prepared.snapshot.hub),
-					cssHash: ({ hash, filename }) => 'svelte-' + hash(withoutFolders(filename, folders))
+					cssHash: ({ filename }) => scopeClass(withoutFolders(filename, folders))
 				},
 				// .svelte.ts 모듈은 플러그인이 컴파일 직전에 환경에서 dev를 다시 정한다.
 				dynamicCompileOptions: ({ filename }) => ({ ...SCENE_COMPILER_OPTIONS, ...sceneDynamicOptions(filename) })
@@ -448,15 +449,15 @@ type Collected = { digests: Map<string, string>; code: Map<string, string | null
 const collectPlugin = (playerHtml: string, folders: readonly string[], into: Collected): Plugin => ({
 	name: 'presentation-hub:collect-generation',
 	generateBundle(_options, bundle) {
+		const drawingCode = drawingCodes(this, bundle, folders);
 		for (const item of Object.values(bundle)) {
 			if (item.type !== 'chunk' || !item.isEntry) continue;
+			const css = cssOf(bundle, item.fileName);
 			into.digests.set(item.fileName, outputDigest(bundle, item.fileName));
-			into.code.set(item.fileName, drawingCode(this, bundle, item, folders));
+			into.code.set(item.fileName, drawingCode(item, css));
 			const sceneId = sceneIdOfFacade(item.facadeModuleId);
-			if (sceneId !== null) into.scenes.set(sceneId, { js: item.fileName, css: cssOf(bundle, item.fileName) });
-			else if (item.facadeModuleId === playerHtml) {
-				into.player = { html: PLAYER_HTML, js: item.fileName, css: cssOf(bundle, item.fileName) };
-			}
+			if (sceneId !== null) into.scenes.set(sceneId, { js: item.fileName, css });
+			else if (item.facadeModuleId === playerHtml) into.player = { html: PLAYER_HTML, js: item.fileName, css };
 		}
 	}
 });

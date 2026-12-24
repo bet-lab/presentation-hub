@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { chmod, cp, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
-import { join, relative, sep } from 'node:path';
+import { dirname, join, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { builtinEnvironments } from 'vitest/runtime';
@@ -352,6 +352,69 @@ describe('buildGeneration', () => {
 		expect(new Map(edited.manifest.signatures?.scenes).get('title')).not.toBe(new Map(first.manifest.signatures?.scenes).get('title'));
 		expect(changedDrawings(first.manifest, edited.manifest)).toEqual(['sample-card']);
 		expect(edited.manifest.signatures?.drawing?.player).toBe(first.manifest.signatures?.drawing?.player);
+	});
+
+	it('코드가 그대로여도 package.json이 묶는 법을 바꾸면 그 파일에 걸리는 장면의 서명이 달라진다', async () => {
+		const { root } = await newContent();
+		const put = async (path: string, text: string) => {
+			await mkdir(dirname(join(root, path)), { recursive: true });
+			await writeFile(join(root, path), text);
+		};
+		const marks = (exports: object) => put('vendor/marks/package.json', JSON.stringify({ name: 'marks', version: '1.0.0', type: 'module', exports }));
+		await marks({ './a': './a.js', './b': './b.js' });
+		for (const name of ['a', 'b']) await put(`vendor/marks/${name}.js`, `export const mark = '${name}';\n`);
+		const manifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
+		const declared = { ...manifest, dependencies: { ...manifest.dependencies, marks: 'file:./vendor/marks' } };
+		await put('package.json', JSON.stringify(declared));
+		await install(root, ['--lockfile-only', '--offline', '--no-frozen-lockfile']);
+		const scene = 'scenes/sample-card/Scene.svelte';
+		await put(scene, (await readFile(join(root, scene), 'utf8')).replace(
+			'<script lang="ts">', "<script lang=\"ts\">\n\timport { mark as a } from 'marks/a';\n\timport { mark as b } from 'marks/b';"
+		) + '\n<b>{a}{b}</b>\n');
+		const { manifest: first } = await mustBuild(root, await newCache());
+
+		// 이름 둘이 가리키는 파일만 맞바꾸고, 다른 장면 하나의 폴더에만 선언을 둔다
+		await marks({ './a': './b.js', './b': './a.js' });
+		await put('scenes/lerp-card/package.json', '{"type":"module","sideEffects":false}');
+		const { manifest: swapped } = await mustBuild(root, await newCache());
+		expect(changedDrawings(first, swapped).toSorted()).toEqual(['lerp-card', 'sample-card']);
+
+		// 내용의 선언은 내용의 모든 장면에 닿고 허브의 장면에는 닿지 않는다
+		await put('package.json', JSON.stringify({ ...declared, sideEffects: false }));
+		const { manifest: bare } = await mustBuild(root, await newCache());
+		expect(changedDrawings(swapped, bare).toSorted()).toEqual((await readdir(join(root, 'scenes'))).toSorted());
+		expect(bare.signatures?.drawing?.player).toBe(first.signatures?.drawing?.player);
+	});
+
+	it('다른 장면 때문에 함께 쓰는 컴포넌트의 스타일이 나뉘고 차례가 뒤집혀도 고치지 않은 장면의 서명은 그대로다', async () => {
+		const { root } = await newContent();
+		const shared = join(root, 'scenes/_shared');
+		await mkdir(shared);
+		await writeFile(join(shared, 'Badge.svelte'), '<b class="badge">표</b>\n<style>.badge { padding: 4px }</style>\n');
+		await writeFile(join(shared, 'Frame.svelte'), '<i class="frame">틀</i>\n<style>.frame { margin: 2px }</style>\n');
+		const card = join(root, 'scenes/sample-card');
+		const using = async (id: string, names: string[]) => {
+			const dir = join(root, 'scenes', id);
+			await cp(card, dir, { recursive: true });
+			await writeFile(join(dir, 'scene.ts'), (await readFile(join(card, 'scene.ts'), 'utf8')).replace("'sample-card'", `'${id}'`));
+			await writeFile(join(dir, 'Scene.svelte'), (await readFile(join(card, 'Scene.svelte'), 'utf8')).replace(
+				'<script lang="ts">', '<script lang="ts">\n' + names.map((name) => `\timport ${name} from '../_shared/${name}.svelte';\n`).join('')
+			) + names.map((name) => `<${name} />\n`).join(''));
+		};
+		await using('both-one', ['Badge', 'Frame']);
+		await using('both-two', ['Frame', 'Badge']);
+		const style = async ({ manifest, dir }: Built) => {
+			const files = await Promise.all((manifest.scenes['both-two']?.css ?? []).map((file) => readFile(join(dir, file), 'utf8')));
+			return { count: files.length, order: files.join('').match(/\.(?:badge|frame)\b/g) };
+		};
+		const first = await mustBuild(root, await newCache());
+		// 한 파일에 묶이면 다른 장면이 부르는 차례를 따르고, 하나만 쓰는 장면이 생겨 나뉘면 제가 부르는 차례를 따른다
+		await using('only-badge', ['Badge']);
+		const more = await mustBuild(root, await newCache());
+		const before = await style(first);
+		expect(before.order).toEqual(['.badge', '.frame']);
+		expect(await style(more)).toEqual({ count: before.count + 1, order: ['.frame', '.badge'] });
+		expect(changedDrawings(first.manifest, more.manifest)).toEqual(['only-badge']);
 	});
 
 	it('테마 파일만 고쳐도 세대 id 가 달라지고, 새 세대의 manifest.themes.plain.css 가 가리키는 파일에 고친 값이 있다', async () => {

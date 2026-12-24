@@ -40,9 +40,9 @@ beforeAll(async () => {
 });
 afterAll(fixture.cleanup);
 
-async function cli(args: string[], cwd = fixture.dir, env: NodeJS.ProcessEnv = {}) {
+async function cli(args: string[], cwd = fixture.dir, env: NodeJS.ProcessEnv = {}, file = command) {
 	try {
-		const { stdout, stderr } = await run(command, args, {
+		const { stdout, stderr } = await run(file, args, {
 			cwd,
 			env: { ...gitEnv, HUB_SERVER: undefined, ...env },
 			timeout: 15_000
@@ -292,6 +292,29 @@ it('동기화·공유·보관·버리기·요청 답하기도 서버가 답하�
 			expect(result.stderr).toContain('확인하지 못');
 			expect(api.calls.map(({ method }) => method)).toEqual(['GET', 'POST']);
 		}
+	} finally {
+		await api.close();
+	}
+});
+
+it('매체 등록과 레퍼런스 수집도 서버가 답하지 않으면 30분에 끝나고 이어 갈 방법을 알린다', async () => {
+	const NODE_OPTIONS = await shortDeadline();
+	const trial = join(fixture.dir, 'media');
+	await git(live, 'worktree', 'add', '-b', 'media', trial);
+	const api = await server((seen, response) => {
+		if (seen.path === VERSION) accept(seen, response);
+	});
+	const env = { HUB_SERVER: api.url, NODE_OPTIONS };
+	try {
+		const added = await cli(['media', 'add', 'photo.png'], trial, env);
+		expect(added.code).toBe(1);
+		expect(added.stderr).toMatch(/확인하지 못.*같은 파일로 hub media add/);
+		expect(api.calls.map(({ body }) => body)).toMatchObject([null, { action: 'media-begin' }, { action: 'media-cancel' }]);
+		api.calls.length = 0;
+		const collected = await cli([join(HUB, 'build/ref.js'), 'deck', 'talk.pdf'], trial, env, process.execPath);
+		expect(collected.code).toBe(1);
+		expect(collected.stderr).toMatch(/확인하지 못.*hub status/);
+		expect(api.calls.map(({ body }) => body)).toMatchObject([null, { action: 'snapshot' }]);
 	} finally {
 		await api.close();
 	}
