@@ -41,7 +41,7 @@
 </script>
 
 <DropdownMenu.Root bind:open>
-	<DropdownMenu.Content class="w-56 outline-none" align="start" customAnchor={anchor} aria-label="구간 메뉴" data-segment-menu
+	<DropdownMenu.Content class="w-56 outline-none" align="start" collisionPadding={8} customAnchor={anchor} aria-label="구간 메뉴" data-segment-menu
 		onCloseAutoFocus={(event) => { event.preventDefault(); restore(); }}>
 		<DropdownMenu.Group>
 			{#if view.chosen.length > 1}<DropdownMenu.GroupHeading>구간 {view.chosen.length}개</DropdownMenu.GroupHeading>{/if}
