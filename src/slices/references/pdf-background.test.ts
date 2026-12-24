@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { laid, seenBackground, type Cover } from './pdf-background.decide.ts';
+import { laid, seenBackground, type Cover } from './pdf-background.server.ts';
 
 const cover = (color: string, alpha = 1, sure = true): Cover => ({ color, alpha, sure });
 

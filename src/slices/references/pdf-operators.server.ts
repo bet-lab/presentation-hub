@@ -1,7 +1,6 @@
 import { AnnotationMode, OPS, Util, type PDFDocumentProxy, type PDFPageProxy, type PageViewport } from 'pdfjs-dist/legacy/build/pdf.mjs';
-import { coversPage } from './measure.values.ts';
-import { laid, type Cover } from './pdf-background.decide.ts';
-import { bounds, covers, finite, intersect, paths, rectangle, region, segment, type Matrix } from './pdf-geometry.server.ts';
+import { laid, type Cover } from './pdf-background.server.ts';
+import { bounds, covers, fillsPage, finite, intersect, paths, rectangle, region, segment, type Matrix } from './pdf-geometry.server.ts';
 import { move, showText, textState } from './pdf-text.server.ts';
 import type { PdfPage } from './pdf.server.ts';
 
@@ -40,9 +39,9 @@ export async function operators(
 	// 맨 아래는 흰 종이다. 그룹 안의 면은 빈 종이에 따로 얹고, 그룹이 끝나면 바깥에 한 번에 얹는다.
 	let paper: Cover = { color: '#ffffff', alpha: 1, sure: true };
 	const outer: Cover[] = [];
-	const lay = (above: Cover) => {
-		// 섞인 색은 셈하지 않는다. 그린 쪽에서 확인한다(pdf-render).
-		paper = state.mixed || state.soft ? { ...paper, sure: false } : laid(paper, { ...above, alpha: above.alpha * state.fillAlpha });
+	const lay = (above: Cover | null) => {
+		// 그림·무늬·그라데이션(null)과 섞인 색은 셈하지 않는다. 그린 쪽에서 확인한다(pdf-render).
+		paper = !above || state.mixed || state.soft ? { ...paper, sure: false } : laid(paper, { ...above, alpha: above.alpha * state.fillAlpha });
 	};
 	const save = () => {
 		if (stack.length >= 256) throw new Error('PDF의 변환 중첩이 너무 깊습니다.');
@@ -69,12 +68,14 @@ export async function operators(
 		const op = fnArray[i], args = argsArray[i] ?? [];
 		const { matrix, clip, text } = state;
 		const show = !state.hidden && (marked.at(-1) ?? true);
-		const fill = show && state.fillAlpha > 0 ? state.fill : '';
+		const filling = show && state.fillAlpha > 0;
+		const fill = filling ? state.fill : '';
 		const stroke = show && state.strokeAlpha > 0 ? state.stroke : '';
 		const image = (placement: Matrix) => {
-			if (!show || !state.fillAlpha) return;
-			const part = region(rectangle(placement, 0, 0, 1, 1), clip);
-			if (part) result.images.push(part);
+			const part = filling && region(rectangle(placement, 0, 0, 1, 1), clip);
+			if (!part) return;
+			result.images.push(part);
+			if (state.open && fillsPage(sheet, part.area)) lay(null);
 			limit();
 		};
 		switch (op) {
@@ -137,11 +138,11 @@ export async function operators(
 					const shapes = paths(data, matrix);
 					let whole = false;
 					for (const path of shapes) {
-						if (fill && FILL.has(paint)) {
+						if (filling && FILL.has(paint)) {
 							const part = region(path, clip);
 							if (part) {
-								result.fills.push({ ...part, color: fill });
-								whole ||= coversPage(sheet, part.area);
+								if (fill) result.fills.push({ ...part, color: fill });
+								whole ||= fillsPage(sheet, part.area);
 								limit();
 							}
 						}
@@ -153,9 +154,9 @@ export async function operators(
 							}
 						}
 					}
-					sized ||= whole;
+					sized ||= whole && !!fill;
 					// 구멍이 있거나 잘린 면은 바탕을 바꾸지 않는다. 비거나 잘린 자리로 아래의 색이 보인다.
-					if (whole && state.open && covers(shapes, sheet, EVEN_ODD.has(paint))) lay({ color: fill, alpha: 1, sure: true });
+					if (whole && state.open && covers(shapes, sheet, EVEN_ODD.has(paint))) lay(fill ? { color: fill, alpha: 1, sure: true } : null);
 				}
 				if (clipping) {
 					if (extents) form(undefined, extents);
@@ -197,6 +198,7 @@ export async function operators(
 				}
 				break;
 			}
+			case OPS.shadingFill: if (filling && state.open) lay(null); break;
 			case OPS.paintImageXObject:
 			case OPS.paintInlineImageXObject:
 			case OPS.paintImageMaskXObject:

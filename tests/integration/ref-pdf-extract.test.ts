@@ -2,7 +2,7 @@ import {
 	PDFDocument, PDFName, PDFOperator, PDFOperatorNames, StandardFonts, TextRenderingMode, beginText, clip, closePath, degrees,
 	drawObject, endPath, endText, fill, lineTo, moveTo, popGraphicsState, pushGraphicsState, rectangle, rgb, scale,
 	setFillingRgbColor, setFontAndSize, setGraphicsState, setTextMatrix, setTextRenderingMode, setTextRise, showText, translate,
-	type PDFPage
+	type PDFObject, type PDFPage
 } from 'pdf-lib';
 import { PNG } from 'pngjs';
 import { expect, it } from 'vitest';
@@ -265,6 +265,48 @@ it('바탕으로 칠한 면이 그림이나 다른 면에 다 가려지면 쪽 �
 	framed.pushOperators(setFillingRgbColor(0, 0, 0.4), WHOLE, rectangle(200, 100, 240, 160), PDFOperator.of(PDFOperatorNames.FillEvenOdd));
 	const { extraction: { pages } } = await extractPdf(await doc.save());
 	expect(pages.map(({ background }) => background)).toEqual(['#ff00aa', '#000066', '#000066']);
+});
+
+it('그림이나 그라데이션, 무늬가 바탕을 덮으면 그 위의 카드를 바탕색으로 적지 않는다', async () => {
+	const navy = [0, 0, 0.4];
+	const shading = (doc: PDFDocument) => doc.context.obj({
+		ShadingType: 2, ColorSpace: 'DeviceRGB', Coords: [0, 0, 640, 0], Extend: [true, true],
+		Function: { FunctionType: 2, Domain: [0, 1], C0: navy, C1: navy, N: 1 }
+	});
+	const resource = (page: PDFPage, kind: string, value: PDFObject) => page.node.Resources()?.set(PDFName.of(kind), page.doc.context.obj({ P0: value }));
+	const covers: ((doc: PDFDocument, page: PDFPage) => PDFOperator[])[] = [
+		(doc, page) => [
+			scale(640, 360), drawObject(page.node.newXObject('Photo', doc.context.register(doc.context.stream(Uint8Array.of(0, 0, 102), {
+				Type: 'XObject', Subtype: 'Image', Width: 1, Height: 1, BitsPerComponent: 8, ColorSpace: 'DeviceRGB'
+			}))))
+		],
+		(doc, page) => {
+			resource(page, 'Shading', shading(doc));
+			return [PDFOperator.of(PDFOperatorNames.ShadingFill, [PDFName.of('P0')])];
+		},
+		(doc, page) => {
+			resource(page, 'Pattern', doc.context.obj({ PatternType: 2, Shading: shading(doc) }));
+			return [
+				PDFOperator.of(PDFOperatorNames.NonStrokingColorspace, [PDFName.of('Pattern')]),
+				PDFOperator.of(PDFOperatorNames.NonStrokingColorN, [PDFName.of('P0')]), WHOLE, fill()
+			];
+		}
+	];
+	// 흰 카드가 쪽 넓이의 24%를 덮지만 둘레에는 남색만 보인다.
+	const card = [popGraphicsState(), pushGraphicsState(), setFillingRgbColor(1, 1, 1), rectangle(40, 40, 280, 200), fill()];
+	expect(await backgrounds(covers.map((cover) => (doc, page) => [...cover(doc, page), ...card]))).toEqual(['#000066', '#000066', '#000066']);
+});
+
+it('쪽보다 조금 작게 그린 바탕 면도 쪽을 덮은 것으로 본다', async () => {
+	const gray = setFillingRgbColor(0.9, 0.9, 0.9);
+	expect(await backgrounds([
+		// 왼쪽에만 약 1.2px, 네 변에 0.6px씩 흰 종이가 남는다.
+		() => [gray, rectangle(0.62, 0, 640, 360), fill()],
+		() => [gray, rectangle(0.3, 0.3, 639.4, 359.4), fill()],
+		() => [rectangle(0.3, 0.3, 639.4, 359.4), clip(), endPath(), gray, WHOLE, fill()],
+		// 쪽 넓이의 4%를 남긴 면은 종이 위에 놓인 판이다.
+		() => [gray, rectangle(5, 5, 630, 350), fill()]
+	])).toEqual(['#e6e6e6', '#e6e6e6', '#e6e6e6', '#ffffff']);
 });
 
 it('PDF가 아니거나 잘린 파일, 크기·쪽 수를 초과하는 자료는 일부 결과도 돌려주지 않는다', async () => {

@@ -1,4 +1,3 @@
-import { coversPage } from './measure.values.ts';
 import type { PdfBox, PdfImage, PdfLine } from './pdf.server.ts';
 
 export type Matrix = ArrayLike<number>;
@@ -75,11 +74,16 @@ export function region(points: Point[], clip: PdfBox): PdfImage | null {
 	return area > 0 ? { area, box: bounds(polygon) } : null;
 }
 
-/** 경로가 쪽을 빈틈없이 덮는가. 쪽에 걸친 하위 경로가 둘 이상이면, 모두 같은 방향으로 도는 nonzero일 때만 구멍이 없다고 본다. */
+/** 바탕색을 정할 때 쪽을 덮었다고 보는 넓이. 바탕을 쪽보다 1~2px 작게 그리는 도구가 있어, 도형을 잴 때(coversPage)보다 너그럽다. */
+export function fillsPage(page: PdfBox, area: number): boolean {
+	return area > page.width * page.height * 0.99;
+}
+
+/** 경로가 구멍 없이 쪽을 덮는가. 쪽에 걸친 하위 경로가 둘 이상이면, 모두 같은 방향으로 도는 nonzero일 때만 구멍이 없다고 본다. */
 export function covers(shapes: Point[][], page: PdfBox, evenOdd: boolean): boolean {
 	const parts = shapes.flatMap((shape) => {
 		const area = region(shape, page)?.area;
-		return area ? [{ whole: coversPage(page, area), turn: Math.sign(twice(shape)) }] : [];
+		return area ? [{ whole: fillsPage(page, area), turn: Math.sign(twice(shape)) }] : [];
 	});
 	return parts.some(({ whole }) => whole) && (parts.length === 1 || (!evenOdd && parts.every(({ turn }) => turn === parts[0].turn)));
 }

@@ -1,7 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import { dirname, join, sep } from 'node:path';
 import { AnnotationMode, getDocument, PDFWorker, type PDFDocumentProxy, type PDFPageProxy, type PageViewport } from 'pdfjs-dist/legacy/build/pdf.mjs';
-import { seenBackground, type Cover } from './pdf-background.decide.ts';
+import { seenBackground, type Cover } from './pdf-background.server.ts';
 import { operators } from './pdf-operators.server.ts';
 import type { ExtractedPdf, PdfPage } from './pdf.server.ts';
 
