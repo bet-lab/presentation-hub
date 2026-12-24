@@ -143,9 +143,9 @@ export function createThumbnails(o: {
 		if ('status' in input) return fail(input.status, input.message);
 		const version = await readWhileActive(signal, browser.version);
 		if (version === null || signal.aborted) return changed();
-		// 입력 서명에 잡히지 않는 촬영 절차가 바뀌면 thumbnail-v1의 판을 올린다.
+		// 입력 서명에 잡히지 않는 촬영 절차가 바뀌면 thumbnail-v2의 판을 올린다.
 		const key = input.cacheable
-			? createHash('sha256').update(JSON.stringify(['thumbnail-v1', version, input.signature])).digest('hex')
+			? createHash('sha256').update(JSON.stringify(['thumbnail-v2', version, input.signature])).digest('hex')
 			: Symbol();
 		const current: Current = {
 			invalid: Promise.withResolvers<null>(),
