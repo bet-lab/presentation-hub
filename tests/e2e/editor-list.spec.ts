@@ -635,3 +635,19 @@ test('메뉴를 연 사이 대상이 바깥에서 지워지면 메뉴를 닫고,
 	await expect(page.getByTitle('바뀐 차례', { exact: true })).toHaveCount(1);
 	await expect(menu(page)).toBeVisible();
 });
+
+test('지금 구간이 아닌 줄의 ⋯로 연 메뉴는 그 줄에 펼침을 알리고, 닫으면 그 줄로 돌아간다', async ({ page, site }) => {
+	await open(page, site, outline);
+	await heading(page, 'p').click();
+	await heading(page, 'r').click({ modifiers: ['Shift'] });
+	await heading(page, 'p').hover();
+	const more = page.locator('[data-group="p"] [aria-haspopup="menu"]');
+	await more.click();
+	await expect(menu(page)).toBeVisible();
+	await expect(more).toHaveAttribute('aria-expanded', 'true');
+	await expect(page.locator('[data-editor-list] [aria-haspopup="menu"][aria-expanded="true"]')).toHaveCount(1);
+	await page.keyboard.press('Escape');
+	await expect(menu(page)).toHaveCount(0);
+	await expect(heading(page, 'p')).toBeFocused();
+	await chosen(page, ['p', 'q', 'r'], 'r');
+});

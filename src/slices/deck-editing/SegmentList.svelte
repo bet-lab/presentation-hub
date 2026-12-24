@@ -8,6 +8,7 @@
 	import { Input } from '$hub-ui/ui/input/index.ts';
 	import { dragPlugins } from './drag.client.ts';
 	import type { EditorPart, WatchPicture } from './editor.client.ts';
+	import type { DeckJson } from './format.wire.ts';
 	import { onApple } from './editor-clipboard.client.ts';
 	import {
 		destination, drop, duplicateSelection, landing, liftRow, matchesSearch, neighbor, nextStep, pickRow, readPictures, removeSelection,
@@ -34,8 +35,9 @@
 	let speech = $state('');
 	let menuOpen = $state(false);
 	let menuAt = $state.raw<{ x: number; y: number } | HTMLElement | null>(null);
-	/** 메뉴를 연 때의 고른 구간. 메뉴는 이 대상에만 건다. */
-	let menuOn = '';
+	/** 메뉴를 연 줄과 그때의 덱·고른 구간. 메뉴는 이 대상에만 건다. */
+	let menuFrom = $state.raw<{ row: string; chosen: string; deck: DeckJson } | null>(null);
+	const aimed = () => actions.current().chosen.join() === menuFrom?.chosen;
 	// 공급자가 스스로 만든 관리자는 기본 플러그인으로 먼저 한 번 돈다
 	const manager = new DragDropManager({ plugins: dragPlugins });
 	onDestroy(() => manager.destroy());
@@ -81,15 +83,23 @@
 		// 손가락으로 길게 누르면 집은 뒤에 오른쪽 누르기가 이어서 온다
 		if (lifted) return;
 		if (!view.chosen.includes(row.id)) actions.choose([row.id], { segment: row.id, beat: 0 });
-		menuOn = actions.current().chosen.join();
+		const { chosen, deck } = actions.current();
+		menuFrom = { row: row.id, chosen: chosen.join(), deck };
 		menuAt = at;
 		void tick().then(() => { menuOpen = true; });
 	}
 
 	// 바깥에서 지우거나 되돌려 대상이 달라졌으면 메뉴를 닫는다.
 	$effect(() => {
-		if (menuOpen && view.chosen.join() !== menuOn) menuOpen = false;
+		if (menuOpen && view.chosen.join() !== menuFrom?.chosen) menuOpen = false;
 	});
+
+	/** 덱과 고른 것이 그대로면 메뉴를 연 줄로, 바뀌었으면 지금 구간으로 초점을 돌린다. */
+	function leaveMenu() {
+		const now = actions.current();
+		const id = now.deck === menuFrom?.deck && aimed() ? menuFrom.row : now.segment?.id;
+		if (id) focusSegment(id);
+	}
 
 	// 고르기·훑기는 같은 판의 촬영 요청을 다시 시작하지 않는다.
 	$effect(() => {
@@ -277,7 +287,7 @@
 				{#each shown as row (row.id)}
 					<SegmentItem {view} {actions} {row} pictures={source} {watchPicture} retry={() => retry++}
 						instruction={uid + '-keys'} moving={lifted?.kind === 'move' && lifted.ids.includes(row.id)} placement={mark(row)} {onkey}
-						chosen={view.chosen.includes(row.id)} {pick} menu={openMenu} menuOpen={menuOpen && view.segment?.id === row.id} />
+						chosen={view.chosen.includes(row.id)} {pick} menu={openMenu} menuOpen={menuOpen && menuFrom?.row === row.id} />
 				{:else}
 					<li class="p-3 text-muted-foreground" class:bg-accent={position === 0}>
 						{entries.count ? '검색에 맞는 구간이 없습니다.' : '아직 구간이 없습니다.'}
@@ -295,8 +305,7 @@
 		</div>
 		<p class="sr-only" id={uid + '-keys'}>Shift와 위아래 방향키로 이어서 고릅니다.{view.writable ? ' 스페이스로 집고 위아래 방향키로 옮긴 뒤 스페이스로 놓습니다. Esc로 취소합니다.' : ''}</p>
 		<p class="sr-only" role="status">{speech}</p>
-		<SegmentMenu {view} {actions} bind:open={menuOpen} at={menuAt} aimed={() => actions.current().chosen.join() === menuOn}
-			restore={() => { if (view.segment) focusSegment(view.segment.id); }} />
+		<SegmentMenu {view} {actions} bind:open={menuOpen} at={menuAt} {aimed} restore={leaveMenu} />
 	</section>
 	<DragOverlay dropAnimation={null}>
 		{#snippet children(item)}
