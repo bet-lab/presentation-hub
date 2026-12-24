@@ -6,7 +6,7 @@
 	import { deckDifference, differenceLines } from './deck-difference.wire.ts';
 	import type { EditorSession } from './editor-session.client.ts';
 	import type { DeckSaveState } from './save.client.ts';
-	import { segmentLabel } from './segment-list.client.ts';
+	import { segmentTitle } from './segment-title.wire.ts';
 
 	let { save, session, offline }: { save: DeckSaveState; session: EditorSession; offline: boolean } = $props();
 	/** overwrite가 null이면 다시 읽기를 확인한다. 닫히는 동안 말이 바뀌지 않게 닫아도 남긴다. */
@@ -25,7 +25,7 @@
 		});
 	}
 
-	/** 덮어쓰면 사라지는 구간과 설정. 제목도 글도 없는 구간은 장면 이름으로 부른다. */
+	/** 덮어쓰면 사라지는 구간과 설정 */
 	function overwritten(number: number) {
 		const sides = session.saving.outside(number);
 		if (!sides) return null;
@@ -33,8 +33,7 @@
 		const scenes = session.actions.current().generation.sceneMetas.scenes;
 		return differenceLines(deckDifference(before, after), (id) => {
 			const segment = [...after.segments, ...before.segments].find((row) => row.id === id);
-			if (!segment) return id;
-			return segmentLabel(segment) ?? scenes.find((scene) => scene.id === segment.scene)?.name ?? segment.scene;
+			return segment ? segmentTitle(segment, scenes.find((scene) => scene.id === segment.scene)) : id;
 		});
 	}
 
