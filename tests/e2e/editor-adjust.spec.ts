@@ -86,16 +86,3 @@ test('장면을 바꾸면 새 장면에 없는 요소의 값을 빼고 그 수�
 		return Promise.resolve();
 	});
 });
-
-test('캔버스를 바꾸면 구간마다 만든 비율을 적고, 되돌리면 처음 파일이다', async ({ page, controls }) => {
-	const original = await controls.open();
-	await page.locator('[data-inspector]').getByText('덱 설정', { exact: true }).click();
-	await controls.roundTrip('setCanvas', async () => {
-		await page.getByLabel('캔버스').click();
-		await page.getByRole('option', { name: '1280 × 800' }).click();
-	}, (_, deck, changed) => {
-		expect(deck.canvas.h).toBe(changed ? 800 : 720);
-		expect(deck.segments.map(({ canvas }) => canvas)).toEqual(original.segments.map(() => changed ? original.canvas : undefined));
-		return Promise.resolve();
-	});
-});

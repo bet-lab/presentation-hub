@@ -2,7 +2,7 @@
 	import { tick } from 'svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as ToggleGroup from '$hub-ui/ui/toggle-group/index.ts';
-	import { fitState, madeWith, ratioName, RATIOS, type createDeckRatio, type FitWay, type Ratio, type RatioSearch } from './deck-ratio.client.ts';
+	import { fitState, madeWith, ratioName, RATIOS, type createDeckRatio, type FitWay, type RatioSearch } from './deck-ratio.client.ts';
 	import type { DeckJson } from './format.wire.ts';
 
 	let { deck, writable, ratio, search }: {
@@ -39,7 +39,10 @@
 	<div class="grid gap-1" data-ratio>
 		<span class="font-medium">화면 비율</span>
 		<ToggleGroup.Root type="single" variant="outline" class="w-full" aria-label="화면 비율" disabled={!writable || !!search}
-			bind:value={() => now, (next) => { if (next) run('[data-ratio]', () => ratio.change(next as Ratio)); }}>
+			bind:value={() => now, (next) => {
+				const picked = RATIOS.find((name) => name === next);
+				if (picked) run('[data-ratio]', () => ratio.change(picked));
+			}}>
 			{#each RATIOS as value (value)}<ToggleGroup.Item {value} class={item}>{value}</ToggleGroup.Item>{/each}
 		</ToggleGroup.Root>
 	</div>
