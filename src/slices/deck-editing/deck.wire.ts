@@ -638,6 +638,31 @@ export function openDeckText(deck: { id: string; text: string }, scenes: unknown
 	return readerFor(scenes)(deck);
 }
 
+/**
+ * 지난 판을 지금의 장면 선언으로 연다. 그 뒤에 칸이 바뀌어 읽을 수 없는 구간은 빼고 그 id를 준다. id를 적지 않은 구간은 빈 글이다.
+ * 구간 밖의 잘못은 그대로 알린다. read가 null을 주면 이 덱의 판이 아니다.
+ */
+export async function openDeckVersion(deck: { id: string; read(): Promise<string | null> }, scenes: unknown) {
+	const open = readerFor(scenes);
+	const wrong = deckIdIssue(deck.id);
+	let text = wrong ? null : await deck.read();
+	const dropped: string[] = [];
+	while (text !== null) {
+		const opened = open({ id: deck.id, text });
+		const errors = opened.ok ? [] : opened.errors;
+		const bad = new Set(errors.flatMap(({ path }) => /^\/segments\/(\d+)/.exec(path)?.[1] ?? []).map(Number));
+		if (!bad.size) return { opened, dropped };
+		const raw: { segments: unknown[] } = JSON.parse(text);
+		for (const at of [...bad].sort((a, b) => a - b)) {
+			const segment = raw.segments[at];
+			dropped.push(isJsonObject(segment) && typeof segment.id === 'string' ? segment.id : '');
+		}
+		// 하나를 빼면 남은 구간을 처음으로 끝까지 검사하므로 거듭 연다.
+		text = JSON.stringify({ ...raw, segments: raw.segments.filter((_, at) => !bad.has(at)) });
+	}
+	return { opened: rejected([wrong ?? issue('deck-not-found', [], '이 덱의 이력에 없는 판이다')]), dropped };
+}
+
 export function validateDeck(raw: unknown, o: { id: string; scenes: unknown }): OpenDeckJson {
 	return parseDeck(raw, { id: o.id, scenes: readSceneMetas(o.scenes) });
 }

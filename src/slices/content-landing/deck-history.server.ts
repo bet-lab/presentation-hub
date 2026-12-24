@@ -69,7 +69,7 @@ async function versionBytes({ root, head }: Place, id: string, commit: string): 
 export async function deckVersionText(root: string, id: string, commit: string): Promise<string | null> {
 	const place = await placeOf(root);
 	const bytes = place && await versionBytes(place, id, commit);
-	return bytes && decode(bytes);
+	return bytes && bytes.toString('utf8');
 }
 
 const missing = () => refused(404, '이 덱의 이력에 없는 판입니다.');
