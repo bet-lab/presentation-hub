@@ -1,7 +1,8 @@
 /** 다른 Git의 잠금과 겹친 쓰기 서비스의 응답과, 끊긴 쓰기를 요청 없이 이어 가는 복구를 실제 Git에서 확인한다. */
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { tracingChannel } from 'node:diagnostics_channel';
+import { existsSync, renameSync, writeFileSync } from 'node:fs';
 import { mkdir, readdir, readFile, rename, rm, symlink, unlink, utimes, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -281,19 +282,49 @@ it('끊긴 실험의 기록도 라이브 쓰기가 끝난 뒤 스스로 마무�
 	expect(await at.repo.git('status', '--porcelain')).toBe('');
 });
 
-it('시작할 때 잠금에 막힌 실험의 기록도 잠금을 치우면 요청 없이 마무리한다', async () => {
+it('시작할 때 잠금에 막힌 실험의 기록도 사람을 기다리는 것보다 자주 다시 보고, 잠금을 치우면 요청 없이 마무리한다', async () => {
 	const at = await fixture();
 	const [tree] = await takeExperiments(at, [['paper', 'files']]);
 	const record = await interrupt(tree);
 	const lock = join(tree.gitDir, 'index.lock');
 	await writeFile(lock, '다른 작업');
 	await utimes(lock, new Date(), new Date(Date.now() - 60_000));
-	expect(await at.start().ready).toEqual({});
+	const clock = handClock();
+	expect(await at.start({ recoveryClock: clock.start }).ready).toEqual({});
+	await clock.next();
+	expect(clock.waits).toEqual([250, 500]);
 	expect(existsSync(record)).toBe(true);
 	expect(await readFile(lock, 'utf8')).toBe('다른 작업');
 	await unlink(lock);
-	await settled(record);
+	await clock.next();
+	expect([clock.idle, existsSync(record)]).toEqual([true, false]);
 	expect(await gitIn(tree.root)('status', '--porcelain')).toBe('');
+});
+
+it('매체를 더하다 끊긴 실험과 충돌을 푸는 중인 실험의 기록은 그 명령을 기다리며 스스로 다시 시도하지 않는다', async () => {
+	const at = await fixture();
+	const [adding, resolving] = await takeExperiments(at, [['adding', 'files'], ['resolving', 'files']]);
+	const mine = gitIn(resolving.root);
+	await writeFile(join(resolving.root, 'write-tests/a.json'), '{"title":"실험"}');
+	await mine('commit', '-qm', '실험의 편집', 'write-tests/a.json');
+	await writeFile(at.file('write-tests/a.json'), '{"title":"라이브"}');
+	await at.repo.git('commit', '-qm', '라이브의 편집', 'write-tests/a.json');
+	const [ours, theirs] = [(await mine('rev-parse', 'HEAD')).trim(), await at.head()];
+	expect(await inWriteQueue(() => startCatchup(resolving, ours, theirs))).toMatchObject({ active: true });
+	const records = [await interrupt(adding), join(adding.gitDir, 'hub-media-add.json'), join(resolving.gitDir, 'hub-catchup.json')];
+	await writeFile(records[1], '더하던 매체');
+	const before = await Promise.all(records.map((path) => readFile(path, 'utf8')));
+	const clock = handClock();
+	const service = at.start({ recoveryClock: clock.start });
+	expect(await service.ready).toEqual({});
+	expect((await service.put('둘째')).status).toBe(204);
+	expect([clock.idle, clock.waits]).toEqual([true, []]);
+	expect(await Promise.all(records.map((path) => readFile(path, 'utf8')))).toEqual(before);
+	// 매체를 더하는 명령이 제 기록을 거두면 함께 끊긴 저장은 여기서 이어 간다.
+	await unlink(records[1]);
+	expect((await service.put('셋째')).status).toBe(204);
+	await clock.next();
+	expect([clock.idle, clock.waits, records.map((path) => existsSync(path))]).toEqual([true, [250], [false, false, true]]);
 });
 
 it('실험에 사람이 풀 기록만 남으면 1분 뒤에 다시 보고, 시작할 때 멈춘 실험은 마치는 대로 감시와 빌드를 연다', async () => {
@@ -480,6 +511,50 @@ it('옮긴 브랜치에 밖에서 고친 파일이 있으면 끊긴 반영의 �
 	await at.repo.git('checkout', '-q', 'HEAD', '--', 'write-tests/a.json');
 	await clock.next();
 	expect([state.built, clock.idle, existsSync(at.record)]).toEqual([2, true, false]);
+});
+
+/** 허브가 원문을 꺼내고 새 파일을 놓은 뒤 마지막 대조로 Git을 부르는 순간, 편집기가 같은 파일을 한 번 저장한다. */
+function saveWhileReplacing({ file }: Fixture, save: () => void) {
+	const trace = tracingChannel('child_process.spawn');
+	const editor = {
+		start() {
+			if (!existsSync(file('.git/hub-restore/old-0'))) return;
+			trace.unsubscribe(editor);
+			save();
+		}
+	};
+	trace.subscribe(editor);
+	cleanups.push(async () => { trace.unsubscribe(editor); });
+}
+
+it.each(['새 파일로 바꿔 놓은', '제자리에 쓴'])('반영이 파일을 바꾸는 도중에 같은 파일에 %s 외부 편집이 있으면 후보를 다시 빌드하지 않고, 정리하면 한 번 빌드해 마친다', async (how) => {
+	const at = await fixture();
+	const { state, ports } = await landing(at);
+	const clock = handClock();
+	const service = at.start({ landing: ports, recoveryClock: clock.start });
+	await service.ready;
+	const path = at.file('write-tests/a.json');
+	const mine = '{"title":"밖에서 저장"}';
+	saveWhileReplacing(at, () => {
+		if (how === '제자리에 쓴') return writeFileSync(path, mine);
+		writeFileSync(at.file('.git/swap'), mine);
+		renameSync(at.file('.git/swap'), path);
+	});
+	expect((await service.land('idea')).status).toBe(503);
+	const kept = async () => [await readFile(path, 'utf8'), (await readdir(at.file('.git/hub-restore'))).sort(), existsSync(at.record)];
+	const both = [mine, ['old-0', 'plan.json'], true];
+	expect(await kept()).toEqual(both);
+	await clock.next();
+	expect((await service.put('둘째')).status).toBe(503);
+	await clock.next();
+	expect([state.built, clock.waits]).toEqual([1, [250, 60_000, 60_000]]);
+	expect(await kept()).toEqual(both);
+
+	await at.repo.git('checkout', '-q', 'HEAD', '--', 'write-tests/a.json');
+	await clock.next();
+	expect([state.built, clock.idle, existsSync(at.record), existsSync(at.file('.git/hub-restore'))]).toEqual([2, true, false, false]);
+	expect([await at.repo.git('status', '--porcelain'), await readFile(path, 'utf8')]).toEqual(['', '{"title":"실험"}']);
+	expect(await service.review()).toMatchObject({ state: 'clean' });
 });
 
 it('파일까지 다 옮기고 게시만 끊긴 반영도 요청 없이 이어 가되, 매번 빌드하므로 1분에 한 번만 시도한다', async () => {

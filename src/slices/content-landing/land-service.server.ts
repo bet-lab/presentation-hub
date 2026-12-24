@@ -84,12 +84,13 @@ export function createLanding<C extends { commit: string }>(
 	/** 원격에서 받은 커밋의 미완 게시도 다음 쓰기 전에 같은 복구 절차를 거친다. */
 	const interruptedLand = (report: LandReport, branch?: string) => { pending = { report, branch }; };
 
-	/** 마쳤으면 null이다. 옮긴 브랜치에서 사람이 먼저 정리할 것이 있으면 적용할 수 없으므로 후보를 다시 빌드하지 않는다. */
+	/** 마쳤으면 null이다. 옮긴 브랜치에서 아직 적용할 수 없으면 후보를 다시 빌드하지 않는다. */
 	const resume = async (tx: WriteTransaction): Promise<RecoveryResult | null> => {
 		const interrupted = pending;
 		if (!interrupted) return null;
 		if (!ports) return 'person';
-		if ((await tx.inspect()).head !== interrupted.report.expected && await tx.awaitsPerson()) return 'person';
+		const left = (await tx.inspect()).head === interrupted.report.expected ? null : await tx.prepareRecovery();
+		if (left) return left;
 		const report = await resumeLand(interrupted.report, { ...ports, tx });
 		if (report.problem === 'recovery') return 'retry';
 		if (interrupted.branch && report.problem === null) landed?.(interrupted.branch, report.head);

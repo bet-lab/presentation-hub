@@ -1,7 +1,7 @@
 /** 실험의 저장과 따라잡기도 다른 Git의 조회와 겹친다. 라이브와 실험 모두 실제 워크트리다. */
 import { execFileSync } from 'node:child_process';
 import {
-	existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, utimesSync, writeFileSync
+	existsSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, utimesSync, writeFileSync
 } from 'node:fs';
 import { devNull, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,11 +9,11 @@ import { expect, it, onTestFinished, vi } from 'vitest';
 import { inWriteQueue } from '../../src/platform/write-queue.server.ts';
 import { startCatchup } from '../../src/slices/content-landing/catchup.server.ts';
 import { bindExperiment } from '../../src/slices/content-landing/experiment-owner.server.ts';
-import { recoverSave, saveBlock, saveExperiment } from '../../src/slices/content-landing/experiment-save.server.ts';
+import { indexBusy, recoverSave, saveBlock, saveExperiment } from '../../src/slices/content-landing/experiment-save.server.ts';
 import { withIndexLock } from '../../src/slices/content-landing/index-lock.server.ts';
 import { prepareWriter, type WriteProgress } from '../../src/slices/content-landing/index.server.ts';
 import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
-import { holdLock, outsideStatus } from '../helpers/outside-git.ts';
+import { gitAfterReading, holdLock, keepFlipping, outsideStatus } from '../helpers/outside-git.ts';
 
 const env = {
 	PATH: process.env.PATH, GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: '1', GIT_OPTIONAL_LOCKS: '0',
@@ -47,7 +47,7 @@ async function fixture() {
 	const seed = git('rev-parse', 'HEAD');
 	const file = (path: string) => join(root, path);
 	const index = join(target.gitDir, 'index');
-	const save = (progress?: WriteProgress) => inWriteQueue(() => saveExperiment(target, seed, progress));
+	const save = (progress?: WriteProgress, expected = seed) => inWriteQueue(() => saveExperiment(target, expected, progress));
 	/** 내용은 그대로 두고 시각만 바꿔 다음 조회가 인덱스를 다시 쓰게 한다. */
 	const refresh = async () => {
 		const before = readFileSync(index);
@@ -63,7 +63,7 @@ async function fixture() {
 		writeFileSync(index, before);
 		return after;
 	};
-	return { live, run, root, target, git, seed, file, index, lock: index + '.lock', save, refresh, staged };
+	return { dir, live, run, root, target, git, seed, file, index, lock: index + '.lock', save, refresh, staged };
 }
 
 it.each(['처음', 'candidate', 'moved'])('%s에 다른 Git이 인덱스를 잠깐 잠그거나 갱신해도 실험을 저장한다', async (at) => {
@@ -102,25 +102,15 @@ it.each(['처음', 'candidate'])('%s에 잠금을 쥔 Git이 기다리는 동안
 	expect(readFileSync(repo.file('story'), 'utf8')).toBe('edit');
 });
 
-/** 허브의 인덱스 조회가 답을 낸 뒤, 허브가 그 답을 쓰기 전에 끼어드는 다른 Git이다. */
-function afterReading(live: string, script: string) {
-	const bin = join(live, '../bin');
-	mkdirSync(bin);
-	writeFileSync(join(bin, 'git'), [
-		'#!/bin/sh', 'PATH=${PATH#*:}', 'git "$@"', 'code=$?', 'case "$*" in *"ls-files --stage"*)', script, ';; esac', 'exit $code', ''
-	].join('\n'), { mode: 0o700 });
-	vi.stubEnv('PATH', bin + ':' + process.env.PATH);
-}
-
 it.each(['판정이 끝난 뒤에', '판정이 끝나기 전에'])(
 	'인덱스를 읽은 직후에 잠근 Git이 %s 스테이징을 넣고 풀어도 그 앞의 판정으로 커밋하지 않는다', async (when) => {
 		const repo = await fixture();
 		writeFileSync(repo.file('story'), 'edit');
 		const after = repo.staged();
-		const armed = join(repo.live, '../armed');
+		const armed = join(repo.dir, 'armed');
 		const release = `mv '${repo.lock}' '${repo.index}'`;
-		afterReading(repo.live, `if mv '${armed}' '${repo.lock}' 2>/dev/null; then\n` +
-			(when === '판정이 끝난 뒤에' ? `(sleep 0.7; ${release}) </dev/null >/dev/null 2>&1 &` : release) + '\nfi');
+		vi.stubEnv('PATH', gitAfterReading(repo.dir, `if mv '${armed}' '${repo.lock}' 2>/dev/null; then\n` +
+			(when === '판정이 끝난 뒤에' ? `(sleep 0.7; ${release}) </dev/null >/dev/null 2>&1 &` : release) + '\nfi'));
 		const result = await repo.save(async (step) => { if (step === 'candidate') writeFileSync(armed, after); });
 		expect(existsSync(armed)).toBe(false);
 		expect(result).toMatchObject({ head: repo.seed, problem: 'external' });
@@ -130,18 +120,25 @@ it.each(['판정이 끝난 뒤에', '판정이 끝나기 전에'])(
 	}
 );
 
-it('판정할 때마다 다른 Git이 인덱스를 바꾸면 저장하지 않고 멈추고, 그치면 다음 저장에서 마친다', async () => {
+it.each(['처음', 'candidate', 'moved'])('%s부터 판정할 때마다 다른 Git이 인덱스를 바꾸면 까닭을 보고하고 멈추며, 그치면 다음 저장에서 마친다', async (at) => {
 	const repo = await fixture();
+	const record = join(repo.target.gitDir, 'hub-save.json');
 	writeFileSync(repo.file('story'), 'edit');
-	const busy = join(repo.live, '../busy');
-	const flip = `git -C '${repo.root}' update-index`;
-	afterReading(repo.live, `if test -f '${busy}'; then\n${flip} --assume-unchanged other\n` +
-		`if test -s '${busy}'; then ${flip} --no-assume-unchanged other; : > '${busy}'; else echo on > '${busy}'; fi\nfi`);
-	await expect(repo.save(async (step) => { if (step === 'candidate') writeFileSync(busy, ''); })).rejects.toThrow('바뀝니다');
-	expect(repo.git('rev-parse', 'HEAD')).toBe(repo.seed);
-	unlinkSync(busy);
-	expect((await repo.save()).problem).toBeNull();
+	const other = keepFlipping(repo.dir, repo.root, 'other');
+	vi.stubEnv('PATH', other.PATH);
+	if (at === '처음') other.start();
+	const stopped = await repo.save(async (step) => { if (step === at) other.start(); });
+	const head = repo.git('rev-parse', 'HEAD');
+	expect(stopped).toEqual({ head, paths: [], problem: 'external', block: { message: indexBusy, paths: [] } });
+	// 브랜치를 옮긴 뒤에 멈췄으면 커밋과 기록이 남는다. 그치기 전의 복구는 기록을 지우지 않는다.
+	expect([head !== repo.seed, existsSync(record)]).toEqual([at === 'moved', at === 'moved']);
+	await inWriteQueue(() => recoverSave(repo.target));
+	expect(existsSync(record)).toBe(at === 'moved');
+	other.stop();
+	await inWriteQueue(() => recoverSave(repo.target));
+	expect((await repo.save(undefined, head)).problem).toBeNull();
 	expect(repo.git('show', 'HEAD:story')).toBe('edit');
+	expect([repo.git('rev-parse', 'HEAD^'), repo.git('status', '--porcelain'), existsSync(record)]).toEqual([repo.seed, '', false]);
 });
 
 it('잠금을 기다리는 동안 쓰기 허가가 바뀌면 잠금을 얻어도 인덱스를 판정하지 않는다', async () => {
@@ -173,13 +170,13 @@ it('끊긴 저장의 인덱스는 잠깐 잡힌 잠금이 풀리면 마무리하
 	const repo = await fixture();
 	const { target, lock, git } = repo;
 	writeFileSync(repo.file('story'), 'edit');
-	await expect(repo.save(async (step) => {
+	expect(await repo.save(async (step) => {
 		if (step !== 'moved') return;
 		writeFileSync(lock, '다른 작업');
 		utimesSync(lock, new Date(), new Date(Date.now() - 60_000));
-	})).rejects.toThrow('잠겨');
+	})).toMatchObject({ problem: 'external', block: { message: indexBusy } });
 	const record = join(target.gitDir, 'hub-save.json');
-	await expect(inWriteQueue(() => recoverSave(target))).rejects.toThrow('잠겨');
+	await inWriteQueue(() => recoverSave(target));
 	expect(existsSync(record)).toBe(true);
 	expect(readFileSync(lock, 'utf8')).toBe('다른 작업');
 	unlinkSync(lock);

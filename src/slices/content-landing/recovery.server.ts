@@ -8,8 +8,9 @@ import { keepsIgnored } from './ignore-rules.server.ts';
 import { advances, blob, difference, readIndex, treeOf, type Tree } from './objects.server.ts';
 import { confirmWriter, recheckWriter } from './writer-guard.server.ts';
 import { decideRecovery } from './recovery.decide.ts';
+import type { RecoveryResult } from './recovery-schedule.server.ts';
 import { indexSnapshot, installIndex, reclaimIndexLock, sameIndex, withIndexLock } from './index-lock.server.ts';
-import { pendingRestore, replaceBatch, resumeRestore } from './restore-batch.server.ts';
+import { pendingRestore, replaceBatch, resumeRestore, type Sides } from './restore-batch.server.ts';
 import { compareDisk, publishFile, regularFile, sameChanges } from './worktree.server.ts';
 import {
 	BrokenRecord, CancelWrite, CheckIndex, FinishWrite, NoRecord, PreserveRecord, ReviewChanges, WriteRecord,
@@ -108,8 +109,12 @@ export async function inspect(site: Checkout): Promise<WriteInspection> {
 	return { ...report(head, paths.length ? 'external' : null, paths), changes: disk.changes };
 }
 
-/** 기록에 든 두 커밋의 실제 차이를 다시 계산한다. 한 경로의 누락이나 중복도 허용하지 않는다. */
-async function endpoints(site: Checkout, head: ObjectName, record: WriteRecord): Promise<{ tree: Tree; other: Tree } | null> {
+/** 기록에 든 두 커밋의 실제 차이를 다시 계산한다. 한 경로의 누락이나 중복도 허용하지 않는다. 기록이 없으면 양쪽 모두 HEAD다. */
+async function endpoints(site: Checkout, head: ObjectName, record: WriteRecord | NoRecord): Promise<Sides | null> {
+	if (record instanceof NoRecord) {
+		const tree = await treeOf(site, head);
+		return { tree, other: tree };
+	}
 	if (head.text !== record.from.text && head.text !== record.to.text) return null;
 	try {
 		if (!await advances(site, record.from, record.to)) return null;
@@ -149,7 +154,26 @@ async function restore(
 		await progress('file', path);
 		confirmWriter(site);
 	});
-	return replaceBatch(site, head.text, raw, tree, pending, verify, afterFile);
+	return replaceBatch(site, head.text, raw, { tree, other }, pending, verify, afterFile);
+}
+
+/**
+ * 파일을 바꾸다 끊겼으면 바꾸기 전으로 되돌린다. 다 되돌렸거나 되돌릴 것이 없으면 null이다. person은 스테이징이나 낯선 파일이 막고 있어
+ * 사람이 정리해야 한다는 뜻이다.
+ */
+async function undoReplacement(
+	site: Checkout, head: ObjectName, sides: Sides, record: WriteRecord | NoRecord, index: Buffer | null
+): Promise<RecoveryResult | null> {
+	if (!pendingRestore(site)) return null;
+	await recheckWriter(site);
+	const raw = record instanceof WriteRecord ? encodeRecord(record) : null;
+	const scope = record instanceof WriteRecord ? new Set(record.paths.map((path) => path.text)) : undefined;
+	if (scope && foreignIndex(site, await readIndex(site), sides.tree, sides.other)) return 'person';
+	const disk = await compareDisk(site, sides.tree, sides.other);
+	if (!disk || (scope && disk.different.some((path) => !scope.has(path.text)))) return 'person';
+	if (!await stillCurrent(site, head, record) || !sameIndex(site, index)) return 'retry';
+	confirmWriter(site);
+	return resumeRestore(site, head.text, raw, sides, disk.unknown, scope) ? null : 'person';
 }
 
 /** 사라진 인덱스는 재생성할 수 있다. 두 커밋에 없는 인덱스가 실제로 남았을 때만 막는다. */
@@ -205,24 +229,26 @@ export async function discard(
 }
 
 /**
- * 사람이 스테이징이나 파일을 정리하기 전에는 recover를 불러도 끝나지 않는 상태인지, recover와 같은 기준으로 읽기만 해서 가린다. 끊긴 반영은
- * 후보를 다시 빌드한 뒤에야 recover를 부르므로 그 앞에서 묻는다. false라고 해서 복구가 끝난다는 뜻은 아니다.
+ * 끊긴 반영은 후보를 다시 빌드한 뒤에야 recover를 부른다. 빌드해도 적용할 수 없는 동안 되풀이하지 않게, 후보 없이도 할 수 있는 되돌리기를
+ * 먼저 마치고 나머지는 recover와 같은 기준으로 읽기만 해서 가린다. null이면 빌드해도 된다. 그렇다고 복구가 끝난다는 뜻은 아니다.
  */
-export async function awaitsPerson(site: Checkout): Promise<boolean> {
+export async function prepareRecovery(site: Checkout): Promise<RecoveryResult | null> {
 	const head = await readHead(site);
 	const record = journalAt(site);
-	if (record instanceof NoRecord) return (await inspect(site)).problem === 'external';
-	const pair = record instanceof WriteRecord ? await endpoints(site, head, record) : null;
-	if (!(record instanceof WriteRecord) || !pair) return true;
+	const pair = record instanceof BrokenRecord ? null : await endpoints(site, head, record);
+	if (record instanceof BrokenRecord || !pair) return 'person';
 	const { tree, other } = pair;
-	if (foreignIndex(site, await readIndex(site), tree, other)) return true;
+	const stopped = await undoReplacement(site, head, pair, record, indexSnapshot(site));
+	if (stopped) return stopped;
+	if (record instanceof NoRecord) return (await inspect(site)).problem === 'external' ? 'person' : null;
+	if (foreignIndex(site, await readIndex(site), tree, other)) return 'person';
 	const disk = await compareDisk(site, tree, other);
-	if (!disk) return true;
-	// 파일을 바꾸다 끊겼으면 recover가 먼저 되돌린다. 그때 없거나 낯선 파일이 허브의 것인지는 원문 묶음과 대조해야 알 수 있다.
-	const replacing = pendingRestore(site);
-	const action = decideRecovery(head, record, disk.different, replacing ? [] : disk.unknown);
-	if (replacing || !(action instanceof FinishWrite)) return action instanceof PreserveRecord;
-	return !await keepsIgnored(site, other, tree, disk.different.map((path) => path.text)) || !checkDeletedDecks(site, record, tree);
+	if (!disk) return 'person';
+	const action = decideRecovery(head, record, disk.different, disk.unknown);
+	if (action instanceof PreserveRecord) return 'person';
+	if (!(action instanceof FinishWrite)) return null;
+	const paths = disk.different.map((path) => path.text);
+	return await keepsIgnored(site, other, tree, paths) && checkDeletedDecks(site, record, tree) ? null : 'person';
 }
 
 /**
@@ -233,23 +259,11 @@ export async function recover(site: Checkout, progress?: WriteProgress, expected
 	const head = await readHead(site);
 	const record = journalAt(site);
 	if (expected && (head.text !== expected.to.text || !sameRecord(site, expected))) return report(head, 'conflict');
-	if (record instanceof BrokenRecord) return report(head, 'journal');
-	const pair = record instanceof WriteRecord ? await endpoints(site, head, record) : null;
-	if (record instanceof WriteRecord && !pair) return report(head, 'journal');
-	const tree = pair?.tree ?? await treeOf(site, head);
-	const other = pair?.other ?? tree;
+	const pair = record instanceof BrokenRecord ? null : await endpoints(site, head, record);
+	if (record instanceof BrokenRecord || !pair) return report(head, 'journal');
+	const { tree, other } = pair;
 	const snapshot = indexSnapshot(site);
-	if (pendingRestore(site)) {
-		await recheckWriter(site);
-		const raw = record instanceof WriteRecord ? encodeRecord(record) : null;
-		const scope = record instanceof WriteRecord ? new Set(record.paths.map((p) => p.text)) : undefined;
-		if (scope && foreignIndex(site, await readIndex(site), tree, other)) return report(head, 'journal');
-		const now = await compareDisk(site, tree, other);
-		if (!now || (scope && now.different.some((p) => !scope.has(p.text))) ||
-			!await stillCurrent(site, head, record) || !sameIndex(site, snapshot)) return report(head, 'journal');
-		confirmWriter(site);
-		if (!resumeRestore(site, head.text, raw, tree, now.unknown, scope)) return report(head, 'journal');
-	}
+	if (await undoReplacement(site, head, pair, record, snapshot)) return report(head, 'journal');
 	const disk = await compareDisk(site, tree, other);
 	if (!disk) return report(head, record instanceof WriteRecord ? 'journal' : 'external');
 	const paths = disk.different.map((path) => path.text);

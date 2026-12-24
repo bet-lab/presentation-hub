@@ -11,10 +11,12 @@ import {
 	commandCheckout, createExperimentOwner, createWriteService, HUB_COMMAND_VERSION, HUB_COMMAND_VERSION_HEADER,
 	HUB_DROP_PATH, HUB_EXPERIMENT_PATH, HUB_LAND_PATH, inspectCatchup, prepareWriter, readExperimentCommandResponse, type ExperimentPorts
 } from '../../src/slices/content-landing/index.server.ts';
+import { indexBusy } from '../../src/slices/content-landing/experiment-save.server.ts';
 import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
 import { HUB } from '../helpers/build.ts';
 import { cleanAll } from '../helpers/clean-all.ts';
 import { contentRepo, gitIn } from '../helpers/content-repo.ts';
+import { keepFlipping } from '../helpers/outside-git.ts';
 
 // 저장 도중에만 생기는 경합을 만든다. 끼울 일이 없으면 실제 저장 그대로다.
 const during = vi.hoisted(() => ({ save: null as null | (() => Promise<void>) }));
@@ -426,6 +428,36 @@ it('저장할 변경이 없어도 다른 Git이 남긴 인덱스 잠금을 상�
 	expect(existsSync(lock)).toBe(true);
 	await unlink(lock);
 	expect(await server.run('status')).not.toHaveProperty('blocked');
+});
+
+it('다른 Git이 인덱스를 쉬지 않고 바꾸면 저장과 반영의 거절, 상태, 자동 저장의 로그가 같은 까닭을 알리고, 그치면 저장한다', async () => {
+	const { open, repo, root, trialFile, file } = await fixture();
+	const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+	cleanup.push(async () => logged.mockRestore());
+	const first = open();
+	await first.take();
+	await writeFile(trialFile, 'edited');
+	const other = keepFlipping(dirname(repo.root), root, 'package.json');
+	vi.stubEnv('PATH', other.PATH);
+	other.start();
+	const message = indexBusy;
+	expect(await first.run('save', 409)).toMatchObject({ code: 'external', message });
+	expect(await first.run('status')).toMatchObject({ dirty: true, blocked: { message, paths: [] } });
+	const landing = await first.land();
+	expect(landing.status).toBe(409);
+	expect(await landing.json()).toMatchObject({ message });
+	await first.close();
+
+	// 새로 연 서버는 편집 알림을 기다리지 않고 첫 자동 저장을 예약한다.
+	const next = open({ delayMs: 50 });
+	const lines = () => logged.mock.calls.map(String).filter((line) => line.includes('자동 저장'));
+	await vi.waitFor(() => expect(lines()).toHaveLength(1), { timeout: 40_000, interval: 50 });
+	expect(lines()[0]).toContain(message);
+	expect(await next.run('status')).toMatchObject({ dirty: true, blocked: { message, paths: [] } });
+	expect(lines()).toHaveLength(1);
+	other.stop();
+	await vi.waitFor(async () => expect(await repo.git('show', name + ':' + file)).toBe('edited'), { timeout: 20_000, interval: 50 });
+	expect(await next.run('status')).not.toHaveProperty('blocked');
 });
 
 it('자동 저장 도중 다른 쓰기가 브랜치를 옮기면 그 커밋을 자동 저장으로 세지 않아 옛 커밋의 저장과 반영을 거절한다', async () => {
