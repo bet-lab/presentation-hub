@@ -392,7 +392,7 @@ describe('끌기', () => {
 	it('자유 배치에서는 상자 도구가 고른 글 상자를 따라간다. 무대가 상자의 자리로 답해도 다시 묻지 않고, 안 보이던 상자는 다음 그림에서 찾는다', () => {
 		const h = open();
 		h.replace((deck) => ({ ...deck, segments: deck.segments.map((row) => ({
-			...row, scene: 'free-layout', props: { boxes: [{ kind: 'text', text: '글' }, { kind: 'image' }, { kind: 'text', text: '끝' }] }
+			...row, scene: 'free-layout', props: { boxes: [{ kind: 'text', text: '글' }, { kind: 'image', text: '' }, { kind: 'text', text: '끝' }] }
 		})) }));
 		h.redraw(0);
 		expect(h.sent.at(-1)).toMatchObject({ act: 'look', place: { at: '/boxes/0/text' } });
