@@ -15,6 +15,12 @@ Originals and derivatives have `media/meta/<first-two-hex-digits>/<sha256>.json`
 
 Media bytes live in a device store shared across the content worktrees. For another manually linked worktree on a different device, import the identical original bytes there. A renamed file gives the same reference. Keep any new metadata and relation files if the encoder or policy changes the output. The deck reference stays the same.
 
+## Check that a picture is large enough
+
+A picture looks soft when the screen needs more pixels than it has. The width it needs is its placed width in logical pixels × the screen width ÷ the canvas width × the largest zoom. A picture that fills a 1280-pixel canvas on a 3840-pixel screen needs 3840 pixels, and 7680 if the scene zooms in to 2×. Enlarge only the pictures that fall short, usually the few that a scene zooms into, and note it in the deck's `record.md`.
+
+When a clip starts or ends on a still of the same picture, set its color mark before importing it. Follow “Rest on stills and move with a clip” in the `presentation-hub-authoring-scenes` skill.
+
 ## Interpret import results
 
 The importer checks bytes. Accepted images are PNG, JPEG, WebP, AVIF, GIF and standalone SVG. Videos are MP4, WebM or MOV with a decodable video track. Audio-only files, 3GP and SVG inside HTML fail. A missing or unsupported input prevents the batch from importing. Check any reported conflicting metadata, corrupt bytes, escaping links or non-directory path components. Existing conflicting files stay untouched. Failure exits 1 and usage errors exit 2.
