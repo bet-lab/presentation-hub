@@ -57,6 +57,7 @@ export type BootJson =
 			canvas: { w: number; h: number };
 			stops: { segment: number; beat: number; notes: string | null; beatNotes: string | null }[];
 			frame: string;
+			pictures?: string;
 	  }
 	| { mode: 'presenter'; fontTimeoutMs?: number; errors: BootIssueJson[] };
 
@@ -230,7 +231,7 @@ const readUnopened = (raw: unknown): DeckUnopened | InvalidValue => {
 const MODE_NAMES = new Set(['embed', 'present', 'capture', 'presenter']);
 const COMMON_KEYS = ['mode', 'fontTimeoutMs'];
 /** 발표자 보기 문서의 덱 꼴의 열쇠(presenter-view 의 부트 값) */
-const PRESENTER_DECK_KEYS = ['title', 'canvas', 'stops', 'frame'];
+const PRESENTER_DECK_KEYS = ['title', 'canvas', 'stops', 'frame', 'pictures'];
 
 /** 모드마다 받는 열쇠. 덱을 싣는 모드는 errors 가 있으면 오류 꼴, 없으면 덱 꼴이다. 발표 문서의 덱 꼴만 presenter와 input을 더 받는다 */
 const keysOf = (mode: unknown, raw: Record<string, unknown>): Set<string> => {
