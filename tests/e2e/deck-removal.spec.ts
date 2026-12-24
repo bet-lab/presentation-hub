@@ -274,6 +274,8 @@ test('다른 탭을 보는 동안에는 되돌릴 시간이 흐르지 않는다'
 	}, hidden);
 	await hide(true);
 	await page.clock.fastForward(60_000);
+	// 시간이 다 된 알림도 걷히는 움직임 동안에는 보인다. 그 움직임이 끝날 때까지 더 보낸다.
+	await page.clock.runFor(2_000);
 	await expect(notice).toBeVisible();
 	await hide(false);
 	await page.clock.fastForward(31_000);
