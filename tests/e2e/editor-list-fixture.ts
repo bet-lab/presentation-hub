@@ -25,7 +25,7 @@ export const article: DeckJson = {
 /** 여러 구간을 다루는 덱. 넷째와 다섯째는 한 묶음으로 이어져 있다. */
 export const outline: DeckJson = {
 	...book, id: 'outline', title: '차례', segments: ['p', 'q', 'r', 's', 't', 'u'].map((id, index) => ({
-		...first, id, seed: 50 + index, props: { title: id === 's' || id === 't' ? '이어진 구간' : '구간 ' + (index + 1) },
+		...first, id, seed: 50 + index, props: { title: id === 's' || id === 't' ? '이어진 장면' : '구간 ' + (index + 1) },
 		...((id === 's' || id === 't') && { part: 'pair' })
 	}))
 };

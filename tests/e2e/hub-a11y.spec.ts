@@ -316,7 +316,7 @@ test('편집기와 애셋의 두 밝기에서 키보드로 연 대화창·메뉴
 				await expectNoSeriousViolations(page, 'editor-segment-menu-' + scheme);
 				await page.keyboard.press('Escape');
 				await expect(page.getByRole('menu')).toHaveCount(0);
-				await tabTo(page, now, 4, true);
+				await expect(now).toBeFocused();
 				await page.keyboard.press('Escape');
 				await page.keyboard.press('ArrowUp');
 				await expect(first).toBeFocused();

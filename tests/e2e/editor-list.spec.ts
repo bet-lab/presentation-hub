@@ -403,7 +403,7 @@ test('셋을 이어서 골라 ⌘D로 복제하고 한 번에 되돌린다. 하�
 	const search = page.getByRole('searchbox', { name: '구간 검색' });
 	await search.pressSequentially('구간');
 	await chosen(page, ['s'], 's');
-	await search.fill('구간 ');
+	await search.fill('구간');
 	await order(page, [p, q, r, u]);
 	await heading(page, 'p').click({ modifiers: ['ControlOrMeta'] });
 	await heading(page, 'u').click({ modifiers: ['Shift'] });
@@ -432,11 +432,11 @@ test('메뉴로 잘라 내 다른 자리에 붙이고, 이어진 구간의 일�
 	const added = (await ids(page)).slice(4);
 	await chosen(page, added, added[0] ?? '');
 	await saved(page, site, { ...outline, segments: [r, s, t, u, { ...p, id: added[0] ?? '' }, { ...q, id: added[1] ?? '' }] });
-	expect(await site.git('log', '-1', '--format=%s')).toContain('차례');
+	expect(await site.git('log', '-1', '--format=%s')).toContain('remove, duplicate');
 
 	// 고르지 않은 줄에서 열면 그 줄을 고른다
 	await heading(page, 's').hover();
-	await page.locator('[data-group="s"]').getByRole('button', { name: '이어진 구간 메뉴' }).click();
+	await page.locator('[data-group="s"]').getByRole('button', { name: '이어진 장면 메뉴' }).click();
 	await chosen(page, ['s'], 's');
 	await expect(menu(page)).not.toContainText('구간 1개');
 	await menu(page).getByRole('menuitem', { name: /^복사/ }).click();
@@ -456,8 +456,8 @@ test('메뉴로 잘라 내 다른 자리에 붙이고, 이어진 구간의 일�
 	const notes = page.getByRole('textbox', { name: '구간 노트', exact: true });
 	await notes.press('ControlOrMeta+v');
 	await expect(notes).toHaveValue('덱 「차례」 (decks/outline/deck.json)\n' +
-		'- 2번 「이어진 구간」 · 장면 title · segments[1] · id s\n  ' + site.url + '/decks/outline/edit?segment=s&beat=0\n' +
-		'- 3번 「이어진 구간」 · 장면 title · segments[2] · id t\n  ' + site.url + '/decks/outline/edit?segment=t&beat=0\n');
+		'- 2번 「이어진 장면」 · 장면 title · segments[1] · id s\n  ' + site.url + '/decks/outline/edit?segment=s&beat=0\n' +
+		'- 3번 「이어진 장면」 · 장면 title · segments[2] · id t\n  ' + site.url + '/decks/outline/edit?segment=t&beat=0\n');
 	// 입력 칸의 단축키는 브라우저가 받는다
 	await notes.selectText();
 	await page.evaluate(() => {
