@@ -82,4 +82,6 @@ The hub sends a plain region instead of guessing in these cases.
 - `object-fit` keeps the proportions of a canvas whose shape differs from its box.
 - The copy draws a different picture from the one on screen, because the scene does not depend on its inputs alone.
 
-While the annotation tool is on, the picture stands still so that the thing stays under the pointer.
+Elements with `pointer-events: none` are skipped, and the thing behind them is picked. Use that property only on decoration.
+
+While the annotation tool is on, scene time and CSS animations stand still so that the thing stays under the pointer.
