@@ -182,8 +182,10 @@ export function standObjects(win: Window, picker: ObjectPicker, deck: ObjectDeck
 			target.parentElement.append(element);
 			fit(element, { x: 0, y: 0, w: on.canvas.width, h: on.canvas.height }, on);
 		} else if (seen !== null && seen !== 'later' && seen.direct) note(seen.direct, noteOf(seen.found.object, seen.on));
-		// 사각형 도구로 두른 요소와, 물체가 없는 자리에서 도구가 고른 요소에는 코드의 줄만 적는다
-		else for (const element of target?.querySelectorAll('[data-code]') ?? []) note(element, element.getAttribute('data-code') ?? '');
+		// 사각형 도구로 두른 요소와, 물체가 없는 자리에서 도구가 고른 요소에는 코드의 줄만 적는다. 먼저 누른 요소의 글은 덮지 않는다
+		else for (const element of target?.querySelectorAll('[data-code]') ?? []) {
+			if (!noted.has(element)) note(element, element.getAttribute('data-code') ?? '');
+		}
 	};
 	// 도구가 켜지면 그림을 세우고 바로 채비해 둔다. 꺼지면 바로 거둔다. 남은 요소가 장면이 받을 첫 클릭을 가로채지 않게 한다
 	const watch = new MutationObserver(() => {

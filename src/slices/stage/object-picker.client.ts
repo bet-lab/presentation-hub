@@ -14,6 +14,7 @@ export type ObjectSpot = { readonly on: ObjectStage; readonly x: number; readonl
 export type ObjectPicker = {
 	/** 그 점의 물체. later 면 prepare 가 끝난 뒤 다시 묻는다 */
 	find(on: ObjectStage, x: number, y: number): Found | null | 'later';
+	/** 거절하지 않는다. 채비하지 못한 그림에서는 캔버스에 그린 것을 모르는 것으로 둔다 */
 	prepare(on: ObjectStage): Promise<void>;
 	/** 묻기 전에 미리 채비한다. 2D 로 그린 캔버스가 없으면 아무 일도 하지 않는다 */
 	warm(on: ObjectStage): Promise<void>;
@@ -165,7 +166,7 @@ export function createObjectPicker(win: Window, fetchMap: (url: string) => Promi
 		const stop = new AbortController();
 		const next: Copy = {
 			of: drawnFrom(on), stop, twins: null,
-			prepared: raise(on, stop.signal).then((twins) => { next.twins = twins; })
+			prepared: raise(on, stop.signal).catch((): Twins => new Map()).then((twins) => { next.twins = twins; })
 		};
 		copy = next;
 		on.segment.media.signal.addEventListener('abort', () => {

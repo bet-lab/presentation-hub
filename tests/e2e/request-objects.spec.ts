@@ -12,14 +12,19 @@ test.use({ viewport: { width: 1440, height: 900 } });
 test.describe.configure({ timeout: 180_000 });
 const OPEN = { timeout: 45_000 };
 
-/** 이름을 붙이지 않은 그림. 제목은 글자마다 나눠 담고, 캔버스의 사각형 셋은 한 줄이 그린 뒤 반쯤 지운다 */
+/**
+ * 이름을 붙이지 않은 그림. 제목은 글자마다 나눠 담고, 캔버스의 사각형 셋은 한 줄이 그린 뒤 반쯤 지운다. 원은 한 줄에 둘씩 세 번 그리고
+ * CSS 로 움직인다. 아직 크기가 없는 캔버스도 있다
+ */
 const MARKS = `<script lang="ts">
 	import type { SceneInput } from '@presentation-hub/scene-kit';
 
 	let { props, canvas }: SceneInput = $props();
 	let picture: HTMLCanvasElement | null = $state(null);
+	let unsized: HTMLCanvasElement | null = $state(null);
 
 	$effect(() => {
+		unsized?.getContext('2d')?.fillRect(0, 0, 1, 1);
 		const context = picture?.getContext('2d');
 		if (!context) return;
 		context.clearRect(0, 0, 600, 300);
@@ -37,7 +42,10 @@ const MARKS = `<script lang="ts">
 		{#each String(props.title) as letter, i (i)}<span>{letter}</span>{/each}
 	</h2>
 	<canvas bind:this={picture} width="600" height="300"></canvas>
-	<svg viewBox="0 0 200 200" width="200" height="200"><circle cx="100" cy="100" r="80" /></svg>
+	<svg viewBox="0 0 300 100" width="300" height="100">
+		{#each [50, 150, 250] as x (x)}<circle cx={x} cy="25" r="20" /><circle cx={x} cy="75" r="20" />{/each}
+	</svg>
+	<canvas bind:this={unsized} width="0" height="0"></canvas>
 </section>
 
 <style>
@@ -53,6 +61,16 @@ const MARKS = `<script lang="ts">
 
 	canvas {
 		display: block;
+	}
+
+	circle {
+		animation: breathe 2s infinite alternate;
+	}
+
+	@keyframes breathe {
+		to {
+			opacity: 0.6;
+		}
 	}
 </style>
 `;
@@ -106,7 +124,7 @@ test('편집 화면에서 누른 물체의 이름·번호·자료와 그린 줄�
 	await page.goto(pins.url + '/decks/objects/edit?segment=marks');
 	await expect(entry(page)).toBeEnabled(OPEN);
 	await entry(page).click();
-	const [canvas, title] = [shown(page).locator('canvas'), shown(page).locator('h2')];
+	const [canvas, title] = [shown(page).locator('canvas').first(), shown(page).locator('h2')];
 	await expect(canvas).toBeVisible();
 
 	// 이름을 붙이지 않은 그림은 그린 줄과 몇 번째인지로 가리킨다
@@ -209,4 +227,25 @@ test('발표 화면은 주석 도구가 켜져 있는 동안에만 물체의 자
 	await tool(null);
 	await expect.poll(async () => (await under()).tag).toBe('canvas');
 	await expect.poll(size).toBe(before);
+
+	// 앞으로 가서 닿은 그림은 도구를 켜 둔 동안 CSS 움직임까지 멈춘다
+	const flowing = () => page.locator('.ph-stage:not([inert]) circle').evaluateAll((circles) =>
+		circles.flatMap((circle) => circle.getAnimations()).filter(({ playState }) => playState === 'running').length);
+	await page.keyboard.press('ArrowRight');
+	await expect.poll(flowing).toBe(6);
+	await tool('select');
+	await expect.poll(flowing, OPEN).toBe(0);
+	// 도구가 직접 고르는 요소에는 누른 물체를 적고, 그 뒤 빈 곳을 눌러도 남긴다
+	const circles = page.locator('.ph-stage:not([inert]) circle');
+	await page.mouse.click(...await at(circles.nth(3), 0.5, 0.5));
+	const pressed = await circles.nth(3).getAttribute('data-testid');
+	expect(JSON.parse(pressed ?? '')).toEqual({
+		name: '원', code: { file: 'scenes/plain-marks/Scene.svelte', line: lineOf(MARKS, '<circle'), nth: 2, of: 3 }, segment: 'marks', scene: 'plain-marks'
+	});
+	await page.mouse.click(...await at(page.locator('.ph-stage:not([inert]) section'), 0.98, 0.98));
+	expect(await circles.nth(1).getAttribute('data-testid')).toMatch(/plain-marks\/Scene\.svelte:\d+/);
+	expect(await circles.nth(3).getAttribute('data-testid')).toBe(pressed);
+	await tool(null);
+	await expect.poll(flowing).toBe(6);
+	expect(await page.locator('.ph-stage [data-testid]').count()).toBe(0);
 });

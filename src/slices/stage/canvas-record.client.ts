@@ -79,6 +79,10 @@ export function covers(context: Context, [x, y, w, h]: readonly unknown[]): bool
 	return b === 0 && c === 0 && left <= 0.5 && top <= 0.5 && right >= context.canvas.width - 0.5 && bottom >= context.canvas.height - 0.5;
 }
 
+/** 지금 칠하면 앞의 그림을 다 가리는가. 반투명한 색은 rgba( 나 / 로 적힌다 */
+export const opaque = ({ globalAlpha, globalCompositeOperation, fillStyle }: Context): boolean =>
+	globalAlpha === 1 && globalCompositeOperation === 'source-over' && typeof fillStyle === 'string' && !/^rgba|\//.test(fillStyle);
+
 /** 캔버스 하나의 명령을 적기 시작한다. 그리는 일은 그대로 한다 */
 function watch(canvas: HTMLCanvasElement, context: Context, copy: (source: unknown) => unknown): Watched {
 	const log: Log = { steps: [], from: 0, attributes: context.getContextAttributes() };
@@ -126,8 +130,7 @@ function watch(canvas: HTMLCanvasElement, context: Context, copy: (source: unkno
 			paint: { stack: new Error().stack ?? '', kind, text: name.endsWith('Text') ? String(args[0]) : null, named: labels.at(-1) ?? null, backdrop }
 		});
 		// 불투명한 바탕을 다시 깔았으면 그 앞의 그림은 보이지 않는다
-		if (backdrop && context.globalAlpha === 1 && context.globalCompositeOperation === 'source-over' &&
-			typeof context.fillStyle === 'string' && context.fillStyle.startsWith('#')) log.from = log.steps.length - 1;
+		if (backdrop && opaque(context)) log.from = log.steps.length - 1;
 	};
 
 	const own: string[] = [];
@@ -375,11 +378,16 @@ export function recordCanvases(root: Element) {
 			// 견줄 것은 화면의 캔버스와 같은 설정으로 그린다. 다른 길로 그리면 가장자리와 줄여 그린 그림의 화소가 달라진다
 			const [again, one, other] = log ? [canvasOf(width, height, log.attributes), canvasOf(width, height), canvasOf(width, height)] : [];
 			if (!log || !again || !one || !other || copied > COPIES || shown.width !== width || shown.height !== height) return () => false;
-			for (const { run } of log.steps) run(again);
-			one.drawImage(again.canvas, 0, 0);
-			other.drawImage(shown, 0, 0);
-			const apart = differences(one.getImageData(0, 0, width, height).data, other.getImageData(0, 0, width, height).data, width, height);
-			return (x, y) => !apart.has(Math.floor(y / TILE) * Math.ceil(width / TILE) + Math.floor(x / TILE));
+			try {
+				for (const { run } of log.steps) run(again);
+				one.drawImage(again.canvas, 0, 0);
+				other.drawImage(shown, 0, 0);
+				const apart = differences(one.getImageData(0, 0, width, height).data, other.getImageData(0, 0, width, height).data, width, height);
+				return (x, y) => !apart.has(Math.floor(y / TILE) * Math.ceil(width / TILE) + Math.floor(x / TILE));
+			} catch {
+				// 크기가 0 이거나 화소를 읽지 못하는 캔버스다
+				return () => false;
+			}
 		},
 		/** 점 (x, y) 에서 reach 안의 가장 가까운 것. 겹친 자리에서는 맨 위에 보이는 것이다 */
 		find(canvas: HTMLCanvasElement, x: number, y: number, reach: number): CanvasFound | null {
