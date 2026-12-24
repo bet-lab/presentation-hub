@@ -79,10 +79,10 @@ describe('덱 수 문장', () => {
 	});
 });
 
-describe('캔버스', () => {
-	it('폭×높이로 적는다', () => {
-		expect(canvasText({ w: 1280, h: 720 })).toBe('1280×720');
-		expect(canvasText({ w: 1280, h: 800 })).toBe('1280×800');
+describe('화면 비율', () => {
+	it('덱 설정과 같은 말로 적는다', () => {
+		expect(canvasText({ w: 1280, h: 720 })).toBe('16:9');
+		expect(canvasText({ w: 1280, h: 800 })).toBe('16:10');
 	});
 });
 

@@ -1,7 +1,7 @@
 /** 확정된 편집기 값에서 시간축의 좌표와 다음 사용자 입력을 만든다. 덱 검사는 공통 편집 연산이 맡는다. */
 import type { EditJson } from './edit.client.ts';
 import type { EditorView } from './editor.client.ts';
-import type { BeatJson, SegmentJson, TransitionJson } from './format.wire.ts';
+import type { BeatJson, DeckJson, SegmentJson, TransitionJson } from './format.wire.ts';
 import type { PreviewTargetJson } from './preview.client.ts';
 
 /** 전환은 앞 구간이 있는 경우에만 들어오는 구간의 상대 시간으로 읽는다. */
@@ -11,18 +11,24 @@ export function timelinePosition(segment: SegmentJson, target: PreviewTargetJson
 	return segment.beats[target.beat - 1]?.at ?? segment.range?.[0] ?? 0;
 }
 
+/** 장면을 바꾸며 뗀 값의 수. 이어진 구간에 함께 적은 값은 한 번만 센다 */
+export function droppedValues(before: DeckJson, after: DeckJson): number {
+	return Math.max(0, ...before.segments.map(({ adjust }, index) => (adjust?.length ?? 0) - (after.segments[index]?.adjust?.length ?? 0)));
+}
+
 /** 같은 구간으로 돌아온 경우에도 그 사이 일어난 선택·세대·편집권 변경을 넘지 않는다. */
 export function sameSelection(start: EditorView, current: EditorView) {
 	return start.revision === current.revision && start.segment?.id === current.segment?.id &&
 		start.generation.id === current.generation.id && start.writable === current.writable;
 }
 
-/** 임시 그림을 기다릴 때는 직전 문서가 사라졌다고 보지 않는다. 그림 순번은 훑을 때마다 달라진다. */
+/** 임시 그림을 기다릴 때는 직전 문서가 사라졌다고 보지 않는다. 그림 순번은 훑을 때마다 달라진다. 비율이나 맞춤이 바뀌면 끌던 손은 놓는다. */
 export function sameLayout(start: EditorView, current: EditorView) {
 	const before = start.preview?.result;
 	const after = current.preview?.result;
-	return sameSelection(start, current) && (!before || !after ||
-		(before.document === after.document && before.layout.batch === after.layout.batch));
+	return sameSelection(start, current) && start.deck.canvas.h === current.deck.canvas.h &&
+		start.segment?.canvas?.fit === current.segment?.canvas?.fit &&
+		(!before || !after || (before.document === after.document && before.layout.batch === after.layout.batch));
 }
 
 /** 장면이 없거나 더 새 판으로 작성된 구간은 명시적으로 장면을 교체하기 전까지 보존한다. */

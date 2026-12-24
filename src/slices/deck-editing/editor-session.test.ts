@@ -6,7 +6,7 @@ import type { EditorPosition } from './editor.client.ts';
 import { createEditorSession, type EditorSnapshot } from './editor-session.client.ts';
 import { formatDeck, type DeckJson } from './format.wire.ts';
 import type { PreviewGenerationJson, PreviewMessageJson, PreviewTargetJson } from './preview.client.ts';
-import { sameSelection } from './timeline-controls.client.ts';
+import { sameLayout, sameSelection } from './timeline-controls.client.ts';
 
 const generation: PreviewGenerationJson = {
 	id: '0123456789abcdef', player: '/g/0123456789abcdef/player.html', themes: {}, scenes: {},
@@ -128,6 +128,27 @@ describe('덱 편집 탭', () => {
 		expect(t.state.save.pending).toBe(0);
 	});
 
+	it('늦게 적용되는 비율과 맞춤은 열어 둔 설정 창과 확인 중인 파일을 두고, 끌던 손만 놓는다', async () => {
+		const t = tab();
+		await t.open();
+		for (const op of [
+			{ kind: 'setCanvas', canvas: { w: 1280, h: 800 }, redraw: [] },
+			{ kind: 'setFit', keep: [], redraw: ['a'] }
+		] satisfies EditJson[]) {
+			const before = t.view;
+			const reading = Promise.withResolvers<ArrayBuffer>();
+			const file = new File(['그림'], 'a.png');
+			vi.spyOn(file, 'arrayBuffer').mockReturnValue(reading.promise);
+			const chosen = t.actions.media(file);
+			expect(t.actions.commit(op), op.kind).toBe(true);
+			reading.resolve(new TextEncoder().encode('그림').buffer);
+			expect(await chosen, op.kind).toMatchObject({ ok: true });
+			expect(sameSelection(before, t.view), op.kind).toBe(true);
+			// 장면의 자리가 달라져 끌던 좌표는 더 쓸 수 없다
+			expect(sameLayout(before, t.view), op.kind).toBe(false);
+		}
+	});
+
 	it('열네 가지 확정 동작은 저장에 한 번씩 들어가고 같은 횟수만큼 되돌리면 처음 덱이다', async () => {
 		const t = tab();
 		const [scene] = generation.sceneMetas.scenes;
@@ -149,13 +170,13 @@ describe('덱 편집 탭', () => {
 			{ kind: 'setEnter', id: 'a', enter: { kind: 'cut' } },
 			{ kind: 'setNotes', id: 'tail', notes: '설명' },
 			{ kind: 'setFrame', id: 'tail', source: '발표 자료', pageFrame: false },
-			{ kind: 'setDeck', title: '우리 도시', canvas: { w: 1280, h: 800 } }
+			{ kind: 'setDeck', title: '우리 도시' }, { kind: 'setCanvas', canvas: { w: 1280, h: 800 }, redraw: [] }
 		];
 		for (const [index, op] of operations.entries()) {
 			expect(t.actions.commit(op), op.kind).toBe(true);
 			expect(t.state.save.pending).toBe(index + 1);
 		}
-		expect(t.view.deck.segments.at(-1)).toEqual(original.segments[1]);
+		expect(t.view.deck.segments.at(-1)).toEqual({ ...original.segments[1], canvas: original.canvas });
 		t.responses.push(saved('b'));
 		await t.saving.flush();
 		expect(t.requests).toHaveLength(2);
@@ -244,6 +265,38 @@ describe('덱 편집 탭', () => {
 		expect(t.snapshots).toHaveLength(count);
 		expect(t.view.deck.title).toBe(original.title);
 		expect(t.actions.commit({ kind: 'remove', ids: ['b'] })).toBe(false);
+	});
+
+	it('저장이 끝나기를 기다리면 미룬 저장을 바로 보내고, 저장하지 못했거나 거두면 기다리지 않는다', async () => {
+		const t = tab();
+		const { signal } = new AbortController();
+		await t.open();
+		expect(await t.actions.saved(signal)).toBe(true);
+		expect(t.requests).toHaveLength(1);
+		const slow = Promise.withResolvers<Response>();
+		t.responses.push(slow.promise);
+		t.actions.commit({ kind: 'setDeck', title: '새 제목' });
+		const done = vi.fn();
+		const waiting = t.actions.saved(signal).then(done);
+		await vi.waitFor(() => { expect(t.requests).toHaveLength(2); });
+		expect(done).not.toHaveBeenCalled();
+		slow.resolve(saved('b'));
+		await waiting;
+		expect(done).toHaveBeenCalledWith(true);
+		// 응답을 잃고 다시 읽지도 못하면 저장하지 못한 것이다
+		t.responses.push(Promise.reject(new Error('연결 끊김')), Promise.reject(new Error('연결 끊김')));
+		t.actions.commit({ kind: 'setDeck', title: '또 다른 제목' });
+		expect(await t.actions.saved(signal)).toBe(false);
+		const late = Promise.withResolvers<Response>();
+		t.responses.push(late.promise);
+		void t.saving.retry();
+		const controller = new AbortController();
+		const stopped = t.actions.saved(controller.signal);
+		controller.abort();
+		expect(await stopped).toBe(false);
+		const left = t.actions.saved(signal);
+		t.dispose();
+		expect(await left).toBe(false);
 	});
 
 	it('다른 덱의 단독 구간은 새 묶음, 같은 덱의 단독 구간은 독립 복사로 붙인다', async () => {

@@ -97,6 +97,17 @@ describe('자유 배치 입력의 수명', () => {
 		for (let i = 0; i < 20; i++) h.cover.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', shiftKey: true }));
 		expect(h.commit).toHaveBeenLastCalledWith(expect.objectContaining({ props: { boxes: [expect.objectContaining({ y: 570 }), expect.anything()] } }));
 	});
+	it('겹치는 차례를 바꾸거나 상자를 지우면 어느 상자였는지 함께 넘긴다', () => {
+		const h = start();
+		const [back, front] = [{ ...box, x: 1 }, { ...box, x: 2 }];
+		h.sync({ revision: 2, segment: { ...segment, props: { boxes: [back, front] } } });
+		h.tools.choose(0);
+		h.tools.layer(1);
+		expect(h.commit).toHaveBeenLastCalledWith({ kind: 'setProps', id: 'one', props: { boxes: [front, back] }, list: { at: '/boxes', move: [0, 1] } });
+		h.tools.choose(1);
+		h.cover.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete' }));
+		expect(h.commit).toHaveBeenLastCalledWith({ kind: 'setProps', id: 'one', props: { boxes: [back] }, list: { at: '/boxes', remove: 1 } });
+	});
 	it('응답이 없어도 원위치로 돌아오고 늦은 응답과 다음 놓기를 구분한다', () => {
 		vi.useFakeTimers();
 		const h = start();

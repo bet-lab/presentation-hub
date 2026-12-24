@@ -4,10 +4,19 @@ import { parseDeck, readSceneMetas, revision, type DeckIssueJson } from './deck.
 import { decideEdit } from './edit.decide.ts';
 import { Changed } from './edit.model.ts';
 import { readEdit, refusalJson } from './edit.wire.ts';
-import { formatDeck, type BeatJson, type DeckJson, type JsonObject, type SegmentJson, type TransitionJson } from './format.wire.ts';
+import { formatDeck, type AdjustJson, type BeatJson, type DeckJson, type DeckTypeJson, type JsonObject, type SegmentJson, type TransitionJson } from './format.wire.ts';
 import type { SceneMetaListJson } from './ports.ts';
 
+/** 요소를 가리키는 부분 */
+export type AdjustPlace = Pick<AdjustJson, 'at' | 'text' | 'tag' | 'of'>;
+/** 덧씌울 값 부분 */
+export type AdjustValues = Omit<AdjustJson, keyof AdjustPlace>;
+
 export type ClipJson = { deckId: string; segments: SegmentJson[] };
+/** 목록에서 끼우거나 빼거나 옮긴 항목. move는 [지금 번호, 뺀 뒤에 넣을 번호]다 */
+export type ItemShift = { insert: number } | { remove: number } | { move: [number, number] };
+/** 목록 하나에서 끼우거나 빼거나 옮긴 항목. at은 목록의 자리(/points)다 */
+export type ListShift = { at: string } & ItemShift;
 export type EditJson =
 	| { kind: 'insert'; index: number; id: string; scene: string; seed: number; props: JsonObject }
 	/** index는 묶음을 뺀 목록에서 묶음의 첫 구간이 놓일 자리다. 묶음은 덱에 있던 차례를 지킨다 */
@@ -16,14 +25,18 @@ export type EditJson =
 	| { kind: 'remove'; ids: string[] }
 	| { kind: 'unlinkPart'; id: string }
 	| { kind: 'split'; id: string; at: number; newId: string; part?: string }
-	| { kind: 'setProps'; id: string; props: JsonObject }
+	| { kind: 'setProps'; id: string; props: JsonObject; list?: ListShift }
 	| { kind: 'swapScene'; id: string; scene: string }
 	| { kind: 'setBeats'; id: string; beats: BeatJson[] }
 	| { kind: 'setRange'; id: string; range: [number, number] | null }
 	| { kind: 'setEnter'; id: string; enter: TransitionJson | null }
 	| { kind: 'setNotes'; id: string; notes: string | null }
 	| { kind: 'setFrame'; id: string; source?: string | null; pageFrame?: false | null }
-	| { kind: 'setDeck'; title?: string; canvas?: DeckJson['canvas']; theme?: string; pageFrame?: boolean | null };
+	| { kind: 'setAdjust'; id: string; adjust: AdjustJson[] | null }
+	| { kind: 'spreadAdjust'; id: string; ids: string[]; place: AdjustPlace; values: AdjustValues | null }
+	| { kind: 'setCanvas'; canvas: DeckJson['canvas']; redraw: string[] }
+	| { kind: 'setFit'; keep: string[]; redraw: string[] }
+	| { kind: 'setDeck'; title?: string; theme?: string; pageFrame?: boolean | null; type?: DeckTypeJson | null };
 
 export type InverseJson = { kind: 'restore'; deck: Readonly<Record<string, unknown>>; expected: string };
 type Failure = { ok: false; errors: DeckIssueJson[] };

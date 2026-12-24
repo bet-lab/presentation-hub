@@ -60,6 +60,8 @@ export type EditorActions = {
 	preview(op: EditJson | null, target?: PreviewTargetJson): boolean;
 	cancel(): void;
 	current(): EditorView;
+	/** 미룬 저장을 바로 보내고 끝나기를 기다린다. 저장하지 못하거나 기다리기를 거두면 false다. */
+	saved(signal: AbortSignal): Promise<boolean>;
 	freshId(): string;
 	media(file: File, signal?: AbortSignal): Promise<{ ok: true; ref: string } | { ok: false; message: string }>;
 	notify(message: string): void;

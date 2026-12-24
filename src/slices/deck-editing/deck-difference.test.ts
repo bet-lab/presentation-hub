@@ -48,6 +48,6 @@ it('확인 창의 줄은 구간마다 하나씩 다섯 줄까지이고 나머지
 		changed: ['a', 'b'], added: ['c', 'd'], removed: ['e'], moved: ['a', 'f', 'g'], settings: ['title', 'canvas']
 	};
 	expect(differenceLines(found, (id) => id.toUpperCase())).toEqual({
-		lines: ['「A」 고침 · 옮김', '「B」 고침', '「C」 더함', '「D」 더함', '「E」 뺌'], more: 2, settings: '덱 제목 · 캔버스'
+		lines: ['「A」 고침 · 옮김', '「B」 고침', '「C」 더함', '「D」 더함', '「E」 뺌'], more: 2, settings: '덱 제목 · 화면 비율'
 	});
 });

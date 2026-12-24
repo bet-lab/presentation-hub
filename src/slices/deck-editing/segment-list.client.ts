@@ -225,7 +225,8 @@ export function destination(lift: Lift, node: HTMLElement, point: { x: number; y
 	return lift.kind === 'insert' && node.hasAttribute('data-empty') ? 0 : null;
 }
 
-export type Pictures = { state: 'loading' | 'saving' | 'failed' } | { state: 'ready'; url(index: number): string };
+/** stale은 밖에서 덱이나 장면이 바뀌어 읽지 못한 것이다 */
+export type Pictures = { state: 'loading' | 'saving' } | { state: 'failed'; stale?: true } | { state: 'ready'; url(index: number): string };
 
 /** 저장 중에는 서버의 같은 번호가 다른 구간일 수 있다. 세대와 덱 판을 대조하고 촬영 입력까지 고정한다. */
 export async function readPictures(
@@ -235,17 +236,21 @@ export async function readPictures(
 	if (!savedTag) return { state: 'saving' };
 	const api = deckUrl({ id: deck.id, ...(workspace === undefined ? {} : { workspace }) });
 	const failed = { state: 'failed' } as const;
+	const stale = { state: 'failed', stale: true } as const;
 	if (!api) return failed;
 	const path = api.slice('/api'.length);
 	const query = '?generation=' + encodeURIComponent(generation.id);
 	const options = { signal, cache: 'no-store' } as const;
 	try {
 		const response = await request(path + '/stops' + query, options);
-		if (!response.ok) return failed;
+		if (!response.ok) return response.status === 409 ? stale : failed;
 		const input = readPositions(await response.json(), generation.id, count);
-		if (!input || signal.aborted) return failed;
+		if (signal.aborted) return failed;
+		// 정지 자리의 수가 달라 읽지 못한 것도 밖에서 덱이 바뀐 까닭일 수 있어 판부터 본다
 		const file = await request(api, options);
-		if (!file.ok || file.headers.get('etag') !== savedTag) return failed;
+		if (!file.ok) return failed;
+		if (file.headers.get('etag') !== savedTag) return stale;
+		if (!input) return failed;
 		const opened = openDeckText({ id: deck.id, text: await file.text() }, generation.sceneMetas);
 		if (signal.aborted || !opened.ok || formatDeck(opened.deck) !== formatDeck(deck)) return failed;
 		return { state: 'ready', url: (index) => path + '/thumbnails/' + index + query + '&comparison=' + input };
