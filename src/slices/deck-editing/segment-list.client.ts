@@ -131,10 +131,12 @@ export async function readPictures(
 		const response = await request(path + '/stops' + query, options);
 		if (!response.ok) return response.status === 409 ? stale : failed;
 		const input = readPositions(await response.json(), generation.id, count);
-		if (!input || signal.aborted) return failed;
+		if (signal.aborted) return failed;
+		// 정지 자리의 수가 달라 읽지 못한 것도 밖에서 덱이 바뀐 까닭일 수 있어 판부터 본다
 		const file = await request(api, options);
 		if (!file.ok) return failed;
 		if (file.headers.get('etag') !== savedTag) return stale;
+		if (!input) return failed;
 		const opened = openDeckText({ id: deck.id, text: await file.text() }, generation.sceneMetas);
 		if (signal.aborted || !opened.ok || formatDeck(opened.deck) !== formatDeck(deck)) return failed;
 		return { state: 'ready', url: (index) => path + '/thumbnails/' + index + query + '&comparison=' + input };
