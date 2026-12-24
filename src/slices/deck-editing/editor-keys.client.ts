@@ -91,7 +91,7 @@ export function bindEditorKeys(
 			at instanceof Element && at.closest('[data-segment-id],[data-slot="covered-frame-cover"]')) {
 			event.preventDefault();
 			const { segment, writable } = actions.current();
-			if (writable && segment) actions.commit({ kind: 'remove', id: segment.id }, undefined, true);
+			if (writable && segment) actions.commit({ kind: 'remove', ids: [segment.id] }, undefined, true);
 		}
 	}, { signal });
 

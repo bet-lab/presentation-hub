@@ -221,7 +221,7 @@
 			<Button variant="ghost" size="icon" aria-label="구간 복제" title="구간 복제" disabled={!view.writable || !view.segment}
 				onclick={() => duplicateSelection({ view: actions.current(), actions })}><Copy aria-hidden="true" /></Button>
 			<Button variant="ghost" size="icon" aria-label="구간 삭제" title="구간 삭제" disabled={!view.writable || !view.segment}
-				onclick={() => view.segment && actions.commit({ kind: 'remove', id: view.segment.id }, undefined, true)}><Trash aria-hidden="true" /></Button>
+				onclick={() => view.segment && actions.commit({ kind: 'remove', ids: [view.segment.id] }, undefined, true)}><Trash aria-hidden="true" /></Button>
 		</div>
 		<p class="sr-only" id={uid + '-keys'}>스페이스로 집고 위아래 방향키로 옮긴 뒤 스페이스로 놓습니다. Esc로 취소합니다.</p>
 		<p class="sr-only" role="status">{speech}</p>

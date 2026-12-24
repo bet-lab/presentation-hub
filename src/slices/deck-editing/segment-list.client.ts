@@ -95,7 +95,7 @@ export function drop({ view, actions }: EditorPart, lift: Lift, index: number) {
 	if (lift.kind === 'insert') return insertScene({ view, actions }, id, index);
 	const from = view.deck.segments.findIndex((item) => item.id === id);
 	if (from < 0 || from === index || index >= view.deck.segments.length) return false;
-	return actions.commit({ kind: 'move', id, index }, { segment: id, beat: 0 }, true);
+	return actions.commit({ kind: 'move', ids: [id], index }, { segment: id, beat: 0 }, true);
 }
 
 /** 구간 이동의 목적지는 뺀 뒤의 차례다. 새 장면은 가리킨 구간의 위·아래 중 가까운 틈에 넣는다. */

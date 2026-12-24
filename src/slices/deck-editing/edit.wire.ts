@@ -2,8 +2,8 @@
 import * as v from 'valibot';
 import { InvalidValue, PartName, SceneId, SegmentId } from './deck-id.values.ts';
 import {
-	CannotSplit, Duplicate, Insert, InvalidCopies, InvalidParts, MoveSegment, NoPart, NotABeat,
-	OutsideDeck, Remove, Restore, SegmentGone, SetBeats, SetDeck, SetEnter, SetFrame, SetNotes, SetProps,
+	CannotSplit, Duplicate, Insert, InvalidCopies, InvalidParts, MoveSegments, NoPart, NotABeat,
+	OutsideDeck, Remove, Restore, SegmentGone, SegmentsGone, SetBeats, SetDeck, SetEnter, SetFrame, SetNotes, SetProps,
 	SetRange, Split, SwapScene, UnlinkPart, type Edit, type Refusal, type Revision
 } from './edit.model.ts';
 import { Fields, Slot } from './edit.values.ts';
@@ -15,6 +15,9 @@ const fail = (rule: string, path: string, message: string): Errors => ({ ok: fal
 
 export function refusalJson(refused: Refusal): Errors {
 	if (refused instanceof SegmentGone) return fail('segment-not-found', '/id', `구간을 찾을 수 없다. ${refused.id.text}`);
+	if (refused instanceof SegmentsGone) {
+		return fail('segment-not-found', '/ids', `구간을 찾을 수 없다. ${refused.ids.map(({ text }) => text).join(', ')}`);
+	}
 	if (refused instanceof OutsideDeck) return fail('invalid-position', '/index', '구간을 놓을 자리가 덱 밖이다');
 	if (refused instanceof NoPart) return fail('no-part', `/segments/${refused.at.index}/part`, '이미 묶음에서 떨어져 있는 구간이다');
 	if (refused instanceof CannotSplit) return fail('cannot-split', `/segments/${refused.at.index}/scene`, '이어 가기를 선언한 장면만 나눌 수 있다');
@@ -26,17 +29,18 @@ export function refusalJson(refused: Refusal): Errors {
 }
 
 const target = v.pipe(v.unknown(), v.transform(SegmentId.parse), v.custom<SegmentId>((value) => value instanceof SegmentId));
+const targets = v.pipe(v.array(target), v.minLength(1), v.check((ids) => new Set(ids.map(({ text }) => text)).size === ids.length));
 const place = v.pipe(v.unknown(), v.transform(Slot.parse), v.custom<Slot>((value) => value instanceof Slot));
 const part = v.pipe(v.unknown(), v.transform(PartName.parse), v.custom<PartName>((value) => value instanceof PartName));
 const required = v.nonOptional(v.unknown());
 const action = v.variant('kind', [
 	v.strictObject({ kind: v.literal('insert'), id: target, index: place, scene: v.string(), seed: required, props: required }),
-	v.strictObject({ kind: v.literal('move'), id: target, index: place }),
+	v.strictObject({ kind: v.literal('move'), ids: targets, index: place }),
 	v.strictObject({
 		kind: v.literal('duplicate'), index: place, ids: v.array(target), parts: v.array(part),
 		clip: v.strictObject({ deckId: v.string(), segments: v.array(required) })
 	}),
-	v.strictObject({ kind: v.literal('remove'), id: target }),
+	v.strictObject({ kind: v.literal('remove'), ids: targets }),
 	v.strictObject({ kind: v.literal('split'), id: target, at: v.number(), newId: target, part: v.optional(part) }),
 	v.strictObject({ kind: v.literal('unlinkPart'), id: target }),
 	v.strictObject({ kind: v.literal('setProps'), id: target, props: required }),
@@ -90,8 +94,8 @@ export function readEdit(
 			if ('errors' in clip) return clip;
 			return new Duplicate(op.index, clip, op.ids, op.parts);
 		}
-		case 'move': return new MoveSegment(op.id, op.index);
-		case 'remove': return new Remove(op.id);
+		case 'move': return new MoveSegments(op.ids, op.index);
+		case 'remove': return new Remove(op.ids);
 		case 'split': {
 			const at = Progress.parse(op.at);
 			if (at instanceof InvalidValue) return fail('not-a-beat', '/at', '나눌 진행도는 0 이상 1 이하다');

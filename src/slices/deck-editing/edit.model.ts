@@ -20,9 +20,9 @@ export class Insert {
 	constructor(readonly at: Slot, readonly segment: Fields) {}
 }
 
-export class MoveSegment {
+export class MoveSegments {
 	declare private readonly nominal: void;
-	constructor(readonly id: SegmentId, readonly at: Slot) {}
+	constructor(readonly ids: readonly SegmentId[], readonly at: Slot) {}
 }
 
 export class Duplicate {
@@ -37,7 +37,7 @@ export class Duplicate {
 
 export class Remove {
 	declare private readonly nominal: void;
-	constructor(readonly id: SegmentId) {}
+	constructor(readonly ids: readonly SegmentId[]) {}
 }
 
 export class Split {
@@ -90,7 +90,7 @@ export class SetDeck {
 	constructor(readonly change: Fields) {}
 }
 
-export type Edit = Insert | MoveSegment | Duplicate | Remove | Split | UnlinkPart | SetProps | SwapScene
+export type Edit = Insert | MoveSegments | Duplicate | Remove | Split | UnlinkPart | SetProps | SwapScene
 	| SetBeats | SetRange | SetEnter | SetNotes | SetFrame | SetDeck;
 
 /** 역연산은 이전 판의 열쇠와 순서를 복구한다. 복구할 때도 현재 장면 메타로 다시 검사한다. */
@@ -107,6 +107,12 @@ export class Changed {
 export class SegmentGone {
 	declare private readonly nominal: void;
 	constructor(readonly id: SegmentId) {}
+}
+
+/** 함께 다룰 구간 가운데 덱에 없는 것 */
+export class SegmentsGone {
+	declare private readonly nominal: void;
+	constructor(readonly ids: readonly SegmentId[]) {}
 }
 
 export class OutsideDeck {
@@ -136,4 +142,4 @@ export class InvalidCopies {
 	declare private readonly nominal: void;
 }
 
-export type Refusal = SegmentGone | OutsideDeck | NoPart | CannotSplit | NotABeat | InvalidParts | InvalidCopies;
+export type Refusal = SegmentGone | SegmentsGone | OutsideDeck | NoPart | CannotSplit | NotABeat | InvalidParts | InvalidCopies;

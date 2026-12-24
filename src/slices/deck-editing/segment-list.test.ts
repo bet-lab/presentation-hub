@@ -84,7 +84,7 @@ describe('목록과 편집기의 경계', () => {
 		expect(part.commit).not.toHaveBeenCalled();
 		expect(drop(part, moving, 1)).toBe(true);
 		expect(drop(part, moving, 0)).toBe(false);
-		expect(part.commit).toHaveBeenCalledExactlyOnceWith({ kind: 'move', id: 'first', index: 1 }, { segment: 'first', beat: 0 }, true);
+		expect(part.commit).toHaveBeenCalledExactlyOnceWith({ kind: 'move', ids: ['first'], index: 1 }, { segment: 'first', beat: 0 }, true);
 	});
 
 	it('실제 목록 영역을 벗어난 놓기는 취소하고 장면 삽입은 같은 행의 위·아래를 구별한다', () => {

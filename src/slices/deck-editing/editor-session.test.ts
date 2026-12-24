@@ -71,13 +71,13 @@ describe('덱 편집 탭', () => {
 		t.actions.select({ segment: 'b', t: 0.5 });
 		t.navigate({ segment: 'b', beat: 0 });
 		expect(t.view.target).toEqual({ segment: 'b', t: 0.5 });
-		expect(t.actions.commit({ kind: 'remove', id: 'b' }, undefined, true)).toBe(true);
+		expect(t.actions.commit({ kind: 'remove', ids: ['b'] }, undefined, true)).toBe(true);
 		expect(t.focus).toHaveBeenCalledWith('a');
 		expect(t.step('undo')).toBe(true);
 		expect(t.view.target).toEqual({ segment: 'b', t: 0.5 });
 		expect(t.view.warnings[0].rule).toBe('unknown-scene');
 		t.step('redo');
-		t.actions.commit({ kind: 'remove', id: 'a' });
+		t.actions.commit({ kind: 'remove', ids: ['a'] });
 		expect(t.view.target).toBeNull();
 		expect(t.onposition).toHaveBeenLastCalledWith(null);
 		t.step('undo');
@@ -109,7 +109,7 @@ describe('덱 편집 탭', () => {
 		expect(messages.at(-1)).toMatchObject({ input: { deck: original }, target: { segment: 'a', beat: 0 } });
 		expect(t.actions.commit({ ...op, props: { label: 1 } })).toBe(false);
 		expect(t.notify).toHaveBeenCalledOnce();
-		expect(t.actions.commit({ kind: 'move', id: 'a', index: 0 })).toBe(false);
+		expect(t.actions.commit({ kind: 'move', ids: ['a'], index: 0 })).toBe(false);
 		expect(t.state.canUndo).toBe(false);
 		expect(t.state.save.pending).toBe(0);
 		expect(t.actions.commit(op)).toBe(true);
@@ -136,9 +136,9 @@ describe('덱 편집 탭', () => {
 		await t.update({ generation: { ...generation, id: 'b'.repeat(16), sceneMetas }, previews: {}, library: 0 });
 		const operations: EditJson[] = [
 			{ kind: 'insert', index: 1, id: 'c', scene: 'map', seed: 7, props: { label: '순천' } },
-			{ kind: 'move', id: 'c', index: 0 },
+			{ kind: 'move', ids: ['c'], index: 0 },
 			{ kind: 'duplicate', clip: { deckId: 'demo', segments: [original.segments[0]] }, index: 1, ids: ['copy'], parts: [] },
-			{ kind: 'remove', id: 'copy' },
+			{ kind: 'remove', ids: ['copy'] },
 			{ kind: 'split', id: 'a', at: 0.2, newId: 'tail' },
 			{ kind: 'unlinkPart', id: 'tail' },
 			{ kind: 'setProps', id: 'a', props: { label: '평창' } },
@@ -242,7 +242,7 @@ describe('덱 편집 탭', () => {
 		await request;
 		expect(t.snapshots).toHaveLength(count);
 		expect(t.view.deck.title).toBe(original.title);
-		expect(t.actions.commit({ kind: 'remove', id: 'b' })).toBe(false);
+		expect(t.actions.commit({ kind: 'remove', ids: ['b'] })).toBe(false);
 	});
 
 	it('다른 덱의 단독 구간은 새 묶음, 같은 덱의 단독 구간은 독립 복사로 붙인다', async () => {
@@ -494,7 +494,7 @@ it('기다리는 동안의 붙여넣기는 누른 때의 선택 뒤에 차례대
 	t.responses.push(late.promise);
 	t.actions.select({ segment: 'b', beat: 0 });
 	paste(foreign('z', photo('5')));
-	t.actions.commit({ kind: 'remove', id: 'b' });
+	t.actions.commit({ kind: 'remove', ids: ['b'] });
 	t.actions.select({ segment: 'a', beat: 0 });
 	late.resolve(t.answer([]));
 	await vi.waitFor(() => expect(t.images()).toEqual(['a', photo('5'), photo('3'), photo('4')]));
