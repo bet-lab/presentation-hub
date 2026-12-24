@@ -3,6 +3,7 @@ import { dirname, join } from 'node:path';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { CANVASES, FOUR, LABEL, LAST, LONG_QUESTION, SEVEN, SHORT_QUESTION, SQUARE_COLOR, THEMES, WIDE_COLOR, writeEffectDecks } from '../fixtures/effect-scenes.ts';
+import { overflowsInPage } from '../../src/slices/scene-check/index.server.ts';
 import { copyExampleContent, HUB } from '../helpers/build.ts';
 import {
 	axTextsOf, boxesOf, colorChanges, linesOf, lowestContrast, overlap, paintedBox, partsOf, press, ready, seek, shot, textLinesOf, textsOf,
@@ -335,7 +336,7 @@ test('comparison 과 timeline 은 글이 담기지 않을 만큼 길어도 제�
 			for (const [at, body] of ['.side > *', '.side > *', '.entry > p'].entries()) {
 				await seek(page, at);
 				const where = `${theme}, 1280×${height}, 자리 ${at}`;
-				expect(await overflowsOf(page.mainFrame(), height), where).not.toEqual([]);
+				expect(await page.evaluate(overflowsInPage, { w: 1280, h: height }), where).not.toEqual([]);
 				const [title] = await boxesOf(page, 'h2');
 				const tops = (await boxesOf(page, body)).map((box) => box.top);
 				expect(Math.min(...tops), where).toBeGreaterThanOrEqual(title!.bottom - 0.5);
@@ -344,6 +345,22 @@ test('comparison 과 timeline 은 글이 담기지 않을 만큼 길어도 제�
 			await seek(page, 1);
 			const [frame] = await boxesOf(page, '.picture img');
 			expect(frame!.bottom - frame!.top, `${theme}, 1280×${height}`).toBeGreaterThanOrEqual(119.5);
+		}
+	}
+});
+
+test('timeline 의 설명은 제목 바로 아래까지 쓰고, 거기에 담기면 넘침이 아니다', async ({ page }) => {
+	for (const theme of THEMES) {
+		for (const height of CANVASES) {
+			await page.setViewportSize({ width: 1280, height });
+			await openPresent(page, `snug-${theme}-${height}`);
+			for (const at of [0, 1]) {
+				await seek(page, at);
+				const where = `${theme}, 1280×${height}, 자리 ${at}`;
+				expect(await page.evaluate(overflowsInPage, { w: 1280, h: height }), where).toEqual([]);
+				const [title] = await boxesOf(page, 'h2');
+				expect(Math.min(...(await boxesOf(page, '.entry > p')).map((box) => box.top)), where).toBeGreaterThanOrEqual(title!.bottom - 0.5);
+			}
 		}
 	}
 });
