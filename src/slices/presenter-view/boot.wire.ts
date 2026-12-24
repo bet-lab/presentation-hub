@@ -17,6 +17,7 @@ import {
 	InvalidValue,
 	IssueText,
 	NoteText,
+	PictureAddress,
 	SegmentIndex
 } from './boot.values.ts';
 
@@ -25,7 +26,7 @@ export type PresenterStopJson = { segment: number; beat: number; notes: string |
 
 /**
  * 발표자 보기 문서의 부트 값. 덱을 열었으면 덱 제목, 논리 캔버스, 정지 자리마다의 노트, 지금 화면과 다음 화면을 그릴 덱 카드의 문서
- * 주소(frame, 같은 출처의 경로)다. 열지 못했으면 덱 파일에서 찾은 것(하나 이상)이다. 글꼴 한도(fontTimeoutMs)는 무대의 것이라 보지 않고
+ * 주소(frame, 같은 출처의 경로)다. pictures 는 전체 보기가 받을 정지 자리 그림의 주소 틀이고, 없으면 번호로 보인다. 열지 못했으면 덱 파일에서 찾은 것(하나 이상)이다. 글꼴 한도(fontTimeoutMs)는 무대의 것이라 보지 않고
  * 받기만 한다. 꼴에 없는 열쇠는 거절한다
  */
 export type PresenterBootJson =
@@ -36,6 +37,7 @@ export type PresenterBootJson =
 			canvas: { w: 1280; h: 720 | 800 };
 			stops: PresenterStopJson[];
 			frame: string;
+			pictures?: string;
 	  }
 	| { mode: 'presenter'; fontTimeoutMs?: number; errors: { rule: string; path: string; message: string }[] };
 
@@ -120,14 +122,15 @@ export function readPresenterBoot(
 	if (parsed === null || !isRecord(parsed.value) || parsed.value.mode !== 'presenter') return new NotPresenter();
 	const raw = parsed.value;
 	const wrong: FieldName[] = [];
-	const keys = new Set('errors' in raw ? [...COMMON_KEYS, 'errors'] : [...COMMON_KEYS, ...DECK_KEYS]);
+	const keys = new Set('errors' in raw ? [...COMMON_KEYS, 'errors'] : [...COMMON_KEYS, ...DECK_KEYS, 'pictures']);
 	for (const key of Object.keys(raw)) if (!keys.has(key)) wrong.push(FieldName.of(key));
 	if ('errors' in raw) {
 		const unopened = readUnopened(raw.errors);
 		if (unopened instanceof InvalidValue) wrong.push(FieldName.of('errors'));
 		return wrong.length > 0 || unopened instanceof InvalidValue ? new PresenterBootRejected(wrong) : unopened;
 	}
-	return readDeck(raw, FrameAddress.parse(raw.frame, base), wrong);
+	const pictures = 'pictures' in raw ? PictureAddress.parse(raw.pictures, base) : null;
+	return readDeck(raw, FrameAddress.parse(raw.frame, base), pictures, wrong);
 }
 
 /** 구운 덱은 따로 카드 문서의 주소를 싣지 않는다. */
@@ -137,11 +140,13 @@ export type BakedPresenterJson = Pick<Extract<PresenterBootJson, { title: string
 export function readBakedPresenter(data: unknown, base: string): PresenterDeck | PresenterBootRejected {
 	if (!isRecord(data)) return new PresenterBootRejected([FieldName.of('presenter')]);
 	const wrong = Object.keys(data).filter((key) => !DECK_KEYS.includes(key) || key === 'frame').map(FieldName.of);
-	return readDeck(data, FrameAddress.baked(base), wrong);
+	return readDeck(data, FrameAddress.baked(base), null, wrong);
 }
 
-/** 출처를 확인한 틀의 주소와 함께, 두 형식 모두 같은 제목·캔버스·노트 계약을 적용한다. */
-function readDeck(raw: Record<string, unknown>, frame: FrameAddress | InvalidValue, wrong: FieldName[]): PresenterDeck | PresenterBootRejected {
+/** 출처를 확인한 틀과 그림의 주소와 함께, 두 형식 모두 같은 제목·캔버스·노트 계약을 적용한다. */
+function readDeck(
+	raw: Record<string, unknown>, frame: FrameAddress | InvalidValue, pictures: PictureAddress | null | InvalidValue, wrong: FieldName[]
+): PresenterDeck | PresenterBootRejected {
 	for (const key of DECK_KEYS) if (key !== 'frame' && !(key in raw)) wrong.push(FieldName.of(key));
 	const title = DeckTitle.parse(raw.title);
 	const canvas = CanvasShape.parse(raw.canvas);
@@ -149,8 +154,9 @@ function readDeck(raw: Record<string, unknown>, frame: FrameAddress | InvalidVal
 	if (title instanceof InvalidValue) wrong.push(FieldName.of('title'));
 	if (canvas instanceof InvalidValue) wrong.push(FieldName.of('canvas'));
 	if (frame instanceof InvalidValue) wrong.push(FieldName.of('frame'));
-	if (title instanceof InvalidValue || canvas instanceof InvalidValue || frame instanceof InvalidValue || wrong.length > 0) {
+	if (pictures instanceof InvalidValue) wrong.push(FieldName.of('pictures'));
+	if (title instanceof InvalidValue || canvas instanceof InvalidValue || frame instanceof InvalidValue || pictures instanceof InvalidValue || wrong.length > 0) {
 		return new PresenterBootRejected([...new Map(wrong.map((f) => [f.text, f])).values()]);
 	}
-	return new PresenterDeck(title, canvas, stops, frame);
+	return new PresenterDeck(title, canvas, stops, frame, pictures);
 }

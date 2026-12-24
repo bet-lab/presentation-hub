@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { NotPresenter, PresenterBootRejected, PresenterDeck, PresenterUnopened } from './boot.model.ts';
-import { readPresenterBoot } from './boot.wire.ts';
+import { readBakedPresenter, readPresenterBoot } from './boot.wire.ts';
 
 const BASE = 'https://hub.test/decks/demo/presenter';
 
@@ -36,6 +36,24 @@ describe('발표자 보기의 부트 값', () => {
 			[0, 1, '구간 노트', '멈춤점 노트'],
 			[1, 0, null, null]
 		]);
+	});
+
+	it('그림의 주소 틀은 같은 출처의 경로와 자리 번호가 들어갈 곳 하나를 갖고, 없으면 그림이 없다', () => {
+		const read = readPresenterBoot(deck({ pictures: '/w/a%20b/decks/demo/thumbnails/{at}?generation=1a&comparison=2b' }), BASE);
+		if (!(read instanceof PresenterDeck)) throw new Error('덱을 읽어야 한다');
+		expect(read.pictures?.of(12)).toBe('https://hub.test/w/a%20b/decks/demo/thumbnails/12?generation=1a&comparison=2b');
+		const without = readPresenterBoot(deck(), BASE);
+		expect(without instanceof PresenterDeck && without.pictures).toBeNull();
+		for (const pictures of ['https://elsewhere.test/{at}', '//elsewhere.test/{at}', '/no-place', '/{at}/{at}', null]) {
+			expect(rejectedFields(deck({ pictures }))).toEqual(['pictures']);
+		}
+	});
+
+	it('구운 덱의 값에는 그림 주소를 받지 않는다', () => {
+		const read = readBakedPresenter({ title: '덱', canvas: { w: 1280, h: 720 }, stops: [], pictures: '/x/{at}' }, 'file:///deck.html');
+		expect(read instanceof PresenterBootRejected && read.fields.map((f) => f.text)).toEqual(['pictures']);
+		const plain = readBakedPresenter({ title: '덱', canvas: { w: 1280, h: 720 }, stops: [] }, 'file:///deck.html');
+		expect(plain instanceof PresenterDeck && plain.pictures).toBeNull();
 	});
 
 	it('글꼴 한도는 받기만 한다', () => {
