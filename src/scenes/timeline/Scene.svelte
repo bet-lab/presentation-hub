@@ -225,7 +225,6 @@
 		transform-origin: bottom;
 	}
 
-	/* 높이는 줄기 끝에서 무대 끝까지다. 글이 그보다 길면 마지막 글의 상자가 줄어 넘침 검사에 걸리고, 위쪽 항목이 제목을 덮지 않는다 */
 	.entry {
 		position: absolute;
 		top: calc(50% + var(--scene-stem));
@@ -233,12 +232,13 @@
 		display: flex;
 		flex-direction: column;
 		width: 100%;
-		max-height: calc(50% - var(--scene-stem));
 	}
 
+	/* 제목 바로 아래까지 쓴다. 글이 그보다 길면 마지막 글의 상자가 줄어, 제목을 덮는 대신 넘침 검사에 걸린다 */
 	.above .entry {
 		top: auto;
 		bottom: calc(50% + var(--scene-stem));
+		max-height: calc(50% - var(--scene-stem) + var(--layout-title-gap));
 	}
 
 	/* 보이지 않는 그림자. 색이 바뀔 때 다시 그리는 자리를 글자보다 넓혀, 앞 색의 가장자리 화소가 남지 않게 한다 */

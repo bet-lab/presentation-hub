@@ -115,6 +115,15 @@ const SPILL: Segment[] = [
 	{ scene: 'comparison', props: { ...comparison(LEFT_PICTURE, NO_PICTURE), leftText: TOO_LONG }, beats: [] },
 	{ scene: 'timeline', props: timeline(FOUR.map((item) => ({ ...item, text: TOO_LONG.slice(0, 160) })), LONG_TITLE), beats: [] }
 ];
+/** 두 줄 제목과 선 사이에 빠듯하게 담기는 타임라인. 항목 넷의 설명은 테마의 글 크기에 맞춘 길이로, 일곱의 설명은 24자로 놓는다 */
+const snug = (theme: string): Segment[] => [
+	{ items: FOUR, length: theme === 'night-field' ? 40 : 60 },
+	{ items: SEVEN, length: 24 }
+].map(({ items, length }) => ({
+	scene: 'timeline',
+	props: timeline(items.map((item) => ({ ...item, date: '1983', name: '규칙 번호', text: TOO_LONG.slice(0, length).trim() })), LONG_TITLE),
+	beats: []
+}));
 
 async function putMedia(root: string, { sha256, bytes }: { sha256: string; bytes: Buffer }): Promise<void> {
 	const prefix = sha256.slice(0, 2);
@@ -154,7 +163,10 @@ export async function writeEffectDecks(root: string): Promise<void> {
 		await putDeck(root, `lines-${height}`, height, LINES);
 		await putDeck(root, `uneven-${height}`, height, UNEVEN);
 		await putDeck(root, `ahead-${height}`, height, AHEAD);
-		for (const theme of THEMES) await putDeck(root, `spill-${theme}-${height}`, height, SPILL, theme);
+		for (const theme of THEMES) {
+			await putDeck(root, `spill-${theme}-${height}`, height, SPILL, theme);
+			await putDeck(root, `snug-${theme}-${height}`, height, snug(theme), theme);
+		}
 	}
 	for (const theme of THEMES) await putDeck(root, `plain-${theme}`, 720, PLAIN, theme);
 	const unread = comparison(picture('0'.repeat(64), '없는 그림'), RIGHT_PICTURE);
