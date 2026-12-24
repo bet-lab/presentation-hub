@@ -1,0 +1,129 @@
+// 덱 검사가 멈춤점을 그려 보는 길. 구간마다 그 구간만 그리는 문서를 지어, 이웃 구간의 실패가 그 구간의 것으로 세어지지 않게 한다.
+import type { DeckFindingJson } from './deck-check.wire.ts';
+import type { JsonValue } from './generation.values.ts';
+
+type Table = Record<string, unknown>;
+type SegmentJson = { id: string; scene: string; props: Table; beats: unknown[]; adjust: unknown[]; raw: Table };
+export type MissingValueJson = { segment: number | null; item: number | null; font: string | null };
+/** 그려 본 자리 하나의 결과. at 은 덱 전체에서 0부터 센 자리다 */
+export type DrawnStopJson = { at: number } & (
+	{ ok: true; findings: string[]; missing: MissingValueJson[] } | { ok: false; message: string }
+);
+
+const isTable = (value: unknown): value is Table => typeof value === 'object' && value !== null && !Array.isArray(value);
+const items = (value: unknown): unknown[] => Array.isArray(value) ? value : [];
+const text = (value: unknown): string => typeof value === 'string' ? value : '';
+
+/** 덱의 구간들. 꼴이 틀려 열지 못한 덱에서도 이름과 수를 알리도록 읽을 수 있는 칸만 읽는다 */
+export function segmentsOf(deck: unknown): SegmentJson[] {
+	return items(isTable(deck) ? deck.segments : null).map((value) => {
+		const raw = isTable(value) ? value : {};
+		return {
+			id: text(raw.id), scene: text(raw.scene), props: isTable(raw.props) ? raw.props : {},
+			beats: items(raw.beats), adjust: items(raw.adjust), raw
+		};
+	});
+}
+
+/** 어느 장면 목록에도 없는 id. 무대는 이 구간에 안내 상자만 그리고 아무것도 불러오지 않는다 */
+const BLANK_SCENE = 'deck-check-blank';
+/** 그릴 때만 쓰는 칸 */
+const DRAWN_ONLY = new Set(['canvas', 'adjust', 'enter']);
+
+/**
+ * only 구간만 그리는 덱. 나머지는 자리와 멈춤점만 남긴다. 앞 구간의 이동 시간이 기준 시각에 들어가므로, 적지 않은 dur 는 원래 장면의
+ * 값(beatDur)으로 채운다. 자리 번호, 쪽 번호와 기준 시각이 원래 덱과 같다
+ */
+export function onlySegment<T extends Table>(deck: T, only: number, beatDur: (scene: string) => number | undefined): T {
+	const segments = segmentsOf(deck).map(({ raw, scene, beats }, index) => {
+		if (index === only) return raw;
+		const rest = Object.fromEntries(Object.entries(raw).filter(([key]) => !DRAWN_ONLY.has(key)));
+		const dur = beatDur(scene);
+		return {
+			...rest, scene: BLANK_SCENE, sceneVersion: 1, props: {},
+			beats: dur === undefined ? beats : beats.map((beat) => isTable(beat) ? { dur, ...beat } : beat)
+		};
+	});
+	return { ...deck, segments };
+}
+
+const pointer = (steps: readonly (string | number)[]): string =>
+	steps.map((step) => `/${String(step).replaceAll('~', '~0').replaceAll('/', '~1')}`).join('');
+
+/** 맞는 글이 든 칸들의 경로 */
+function placesOf(value: unknown, matches: (text: string) => boolean, at: (string | number)[]): string[] {
+	if (typeof value === 'string') return matches(value) ? [pointer(at)] : [];
+	if (Array.isArray(value)) return value.flatMap((item, index) => placesOf(item, matches, [...at, index]));
+	return isTable(value) ? Object.entries(value).flatMap(([key, item]) => placesOf(item, matches, [...at, key])) : [];
+}
+
+export const mediaPath = (segment: SegmentJson | undefined, sha256: string): string | null =>
+	placesOf(segment?.props, (value) => value === `media:${sha256}`, ['props'])[0] ?? null;
+
+/** 화면에서 넘친 글이 적힌 칸. 한 칸으로 정해지지 않으면 null 이다 */
+function writtenAt(segment: SegmentJson | undefined, finding: string): string | null {
+	const shown = /「(.+?)(…?)」/s.exec(finding);
+	if (!segment || !shown?.[1]) return null;
+	const [, words, cut] = shown;
+	const matches = (value: string): boolean => {
+		const line = value.trim().replace(/\s+/g, ' ');
+		return cut ? line.startsWith(words ?? '') : line === words;
+	};
+	const places = [
+		...placesOf(segment.props, matches, ['props']),
+		...segment.adjust.flatMap((item, index) => isTable(item) ? placesOf(item.text, matches, ['adjust', index, 'text']) : [])
+	];
+	return places.length === 1 ? places[0] ?? null : null;
+}
+
+/**
+ * 그려 본 자리에서 찾은 것을 구간과 그 구간의 멈춤점으로 옮긴다. stops 는 자리마다의 구간 번호이고, known 은 덱을 읽을 때 이미 알린
+ * 항목의 경로다. 덧씌운 값은 구간의 멈춤점을 모두 그렸는데 어디에서도 걸리지 않았을 때만 잃은 것으로 본다
+ */
+export function drawnFindings(
+	deck: unknown, stops: readonly { segment: number }[], drawn: readonly DrawnStopJson[], known: ReadonlySet<string>
+): DeckFindingJson[] {
+	const segments = segmentsOf(deck);
+	const found: DeckFindingJson[] = [];
+	const lost = new Map<string, number>();
+	const fonts = new Set<string>();
+	for (const stop of drawn) {
+		const segment = stops[stop.at]?.segment ?? 0;
+		const place = { segment, stop: stop.at - stops.findIndex((other) => other.segment === segment) };
+		if (!stop.ok) {
+			found.push({ level: 'error', rule: 'stop-not-ready', message: `이 멈춤점을 준비하지 못했습니다. ${stop.message}`, path: null, ...place });
+			continue;
+		}
+		for (const message of stop.findings) {
+			found.push({
+				level: 'warning', rule: 'overflow', message, key: message.replace(/\([^()]*\)$/, ''),
+				path: writtenAt(segments[segment], message), ...place
+			});
+		}
+		for (const { item, font } of stop.missing) {
+			if (font !== null) fonts.add(JSON.stringify([item === null ? null : segment, item, font]));
+			else if (item !== null) lost.set(`${segment} ${item}`, (lost.get(`${segment} ${item}`) ?? 0) + 1);
+		}
+	}
+	for (const [key, times] of lost) {
+		const [segment = 0, item = 0] = key.split(' ').map(Number);
+		const path = `/adjust/${item}`;
+		if (times < stops.filter((stop) => stop.segment === segment).length || known.has(`/segments/${segment}${path}/at`)) continue;
+		found.push({
+			level: 'warning', rule: 'adjust-not-applied', segment, stop: null, path,
+			message: '덧씌운 값을 걸 요소를 이 구간의 어느 멈춤점에서도 찾지 못했습니다. 화면에는 테마의 값이 보입니다. at을 고치거나 이 항목을 지우세요.'
+		});
+	}
+	for (const key of fonts) {
+		const [segment, item, font]: [number | null, number | null, string] = JSON.parse(key);
+		const message = `테마에 없는 글꼴 이름이라 테마의 글꼴로 보입니다(${font}). 테마에 있는 글꼴로 바꾸세요.`;
+		const paths = segment === null
+			? placesOf(isTable(deck) ? deck.type : null, (value) => value === font, ['type'])
+			: [`/adjust/${item}/font`];
+		for (const path of paths) found.push({ level: 'warning', rule: 'font-missing', segment, stop: null, path, message });
+	}
+	return found;
+}
+
+export type ExpandDeckForCheck<Scenes> = (deck: JsonValue, scenes: Scenes) =>
+	{ segments: { warnings: string[] }[]; stops: { segment: number }[] } | { errors: { rule: string; path: string; message: string }[] };

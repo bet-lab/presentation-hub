@@ -1,10 +1,10 @@
 import { randomBytes } from 'node:crypto';
-import { mkdir, mkdtemp, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { hubRootFrom, resolveCacheDir } from '../../platform/settings.server.ts';
+import { resolveCacheDir } from '../../platform/settings.server.ts';
 import { buildGeneration } from './builder.server.ts';
+import { findContent } from './content-target.server.ts';
 import { deckCanvas, sceneMetasOf, type DerivedMediaJson, type OpenedDeckJson, type SceneMetaListJson } from './generation.wire.ts';
 import type { ListScenes, ThemeContractJson } from './ports.ts';
 import { captureThemeIssue, playerDocument } from './serve.server.ts';
@@ -21,8 +21,6 @@ const USAGE = [
 	'--content 가 없으면 허브의 예제 내용(examples/content), --out 이 없으면 허브 캐시의 exports/<덱 id>.pdf 에 쓴다.',
 	'--engine webkit 은 WebKit 이 찍은 화면을 깐 그림 PDF 다(두 엔진의 결과를 견주는 데만 쓴다).'
 ].join('\n');
-
-const EXAMPLE_CONTENT = ['examples', 'content'];
 
 export type PdfEngineJson = 'chromium' | 'webkit';
 
@@ -97,13 +95,6 @@ const readArgs = (given: readonly string[]): Args | null => {
 	const [deck] = decks;
 	if (deck === undefined || decks.length !== 1 || (engine !== 'chromium' && engine !== 'webkit')) return null;
 	return { deck, content: options.get('--content') ?? null, out: options.get('--out') ?? null, engine };
-};
-
-/** 작업 폴더의 .hub/pdf 가 이 모듈로 가면 그 폴더의 실제 경로(내용 폴더에서 링크로 불렀다), 아니면 null */
-const linkedFolder = async (cwd: string, self: string): Promise<string | null> => {
-	const real = await realpath(cwd);
-	const linked = await realpath(join(real, '.hub', 'pdf')).catch(() => null);
-	return linked !== null && linked === (await realpath(self)) ? real : null;
 };
 
 /** 같은 폴더의 임시 파일에 다 쓴 뒤 이름을 바꾼다. 도중에 멈춰도 반쯤 쓴 PDF 가 그 자리에 남지 않는다 */
@@ -202,13 +193,8 @@ export async function pdfMain(
 		process.stderr.write(`${USAGE}\n`);
 		return 2;
 	}
-	const self = fileURLToPath(moduleUrl);
-	const hubRoot = hubRootFrom(self);
-	const linked = await linkedFolder(cwd, self);
-	const base = linked ?? (env.INIT_CWD !== undefined && env.INIT_CWD !== '' ? env.INIT_CWD : cwd);
-	const given = read.content !== null ? resolve(base, read.content) : (linked ?? join(hubRoot, ...EXAMPLE_CONTENT));
-	const contentRoot = await realpath(given).catch(() => null);
-	if (contentRoot === null || !(await stat(contentRoot)).isDirectory()) {
+	const { hubRoot, base, given, contentRoot } = await findContent({ content: read.content, env, cwd, moduleUrl });
+	if (contentRoot === null) {
 		process.stderr.write(`내용 폴더가 없다: ${given}\n${USAGE}\n`);
 		return 2;
 	}

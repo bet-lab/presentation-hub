@@ -1,0 +1,139 @@
+// 덱 검사 명령(hub deck check)을 프로세스로 돌려 실제 화면에서 찾은 문제가 맞는 구간과 멈춤점에 적히는지 본다.
+// 명령이 스스로 Chrome을 띄워 그리므로 시험의 page는 쓰지 않는다. 덱의 값과 종료 코드는 통합 시험이 본다.
+import { spawn } from 'node:child_process';
+import { mkdir, readdir, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { expect, test } from '@playwright/test';
+import type { DeckCheckJson } from '../../src/slices/stage-build/deck-check.wire.ts';
+import { copyExampleContent, HUB } from '../helpers/build.ts';
+import { putDeck } from '../helpers/decks.ts';
+import { run } from '../helpers/hub-commands.ts';
+
+const COMMAND = join(HUB, 'build/hub.js');
+let content: { root: string; cleanup(): Promise<void> } | undefined;
+
+/** 준비 약속을 끝내지 않는 장면. 진행도 0.5에서만 멈춘다 */
+const STUCK = {
+	'scene.ts': `import { defineScene } from '@presentation-hub/scene-kit';\n\nexport default defineScene({ id: 'stuck-half', version: 1, name: '중간에 멈추는 장면', kind: 'slide', props: {} });\n`,
+	'preview.json': '{}\n',
+	'Scene.svelte': `<script lang="ts">
+	import { useHold, type SceneInput } from '@presentation-hub/scene-kit';
+
+	let { canvas, progress }: SceneInput = $props();
+	const hold = useHold();
+	$effect(() => {
+		if (progress === 0.5) hold(new Promise<void>(() => {}));
+	});
+</script>
+
+<div style:width="{canvas.width}px" style:height="{canvas.height}px">{progress}</div>
+`
+};
+
+/** 끝 진행도까지 투명한 채로 캔버스 밖에서 기다리다가 들어오는 글이 있는 장면 */
+const WAITS = {
+	'scene.ts': `import { defineScene } from '@presentation-hub/scene-kit';\n\nexport default defineScene({ id: 'waits-outside', version: 1, name: '밖에서 기다리는 글', kind: 'slide', props: {} });\n`,
+	'preview.json': '{}\n',
+	'Scene.svelte': `<script lang="ts">
+	import type { SceneInput } from '@presentation-hub/scene-kit';
+
+	let { canvas, progress }: SceneInput = $props();
+	const shown = $derived(progress === 1);
+</script>
+
+<div style:position="relative" style:width="{canvas.width}px" style:height="{canvas.height}px">
+	<p style:position="absolute" style:top="100px" style:width="300px" style:left={shown ? '100px' : '1500px'} style:opacity={shown ? 1 : 0}>들어오는 글</p>
+	<div style:position="absolute" style:top="200px" style:width="300px" style:left="1100px" style:opacity={shown ? 1 : 0}><p>걸쳐서 나타나는 글</p></div>
+</div>
+`
+};
+
+const text = (value: string, over: object = {}) =>
+	({ kind: 'text', x: 80, y: 80, width: 600, height: 120, rotation: 0, appear: 0, text: value, font: '--font-sans', color: '--color-text-primary', ...over });
+const segment = (id: string, scene: string, props: object, over: object = {}) => ({ id, scene, sceneVersion: 1, seed: 1, props, beats: [], ...over });
+const title = (id: string, over: object = {}) => segment(id, 'title', { title: id }, over);
+const put = (root: string, id: string, segments: unknown[]) =>
+	putDeck(root, id, JSON.stringify({ v: 1, id, title: id, canvas: { w: 1280, h: 720 }, theme: 'default', segments }));
+
+const check = async (deck: string) => {
+	const ran = await run(process.execPath, [COMMAND, 'deck', 'check', deck, '--json', '--content', content!.root], HUB);
+	return { code: ran.code, report: JSON.parse(ran.output) as DeckCheckJson };
+};
+const places = (report: DeckCheckJson) => report.issues.map(({ level, rule, segment: at, stop, path }) => [level, rule, at?.number, stop, path]);
+
+test.beforeAll(async ({ browserName }, info) => {
+	test.skip(info.project.name !== 'chrome', `덱 검사는 Chrome으로 그린다(${browserName} 프로젝트에서는 돌리지 않는다)`);
+	content = await copyExampleContent();
+	for (const [id, files] of [['stuck-half', STUCK], ['waits-outside', WAITS]] as const) {
+		const scene = join(content.root, 'scenes', id);
+		await mkdir(scene, { recursive: true });
+		for (const [name, source] of Object.entries(files)) await writeFile(join(scene, name), source);
+	}
+});
+test.beforeEach(() => test.setTimeout(180_000));
+test.afterAll(() => content?.cleanup());
+
+test('넘치지 않는 덱은 모든 멈춤점을 그려 보고 경고 없이 끝난다', async () => {
+	for (const [deck, stops] of [['demo', 9], ['pages', 11]] as const) {
+		const { code, report } = await check(deck);
+		expect(report).toMatchObject({ stops, drawn: stops, issues: [] });
+		expect(code).toBe(0);
+	}
+});
+
+test('넘친 글과 걸지 못한 값을 맞는 구간, 멈춤점과 칸에 적는다', async () => {
+	// 둘째 구간의 글은 둘째 멈춤점에서 나타난다. 셋째 구간은 16:10으로 만들어 줄여 놓았고, 만든 비율의 아래쪽(720~800)은 안에 든다
+	await put(content!.root, 'spills', [
+		title('첫 장'),
+		segment('boxes', 'free-layout', { boxes: [text('안에 있는 글'), text('밖으로 나간 글', { x: 1200, appear: 1 })] }, { beats: [{ at: 1 }] }),
+		segment('tall', 'free-layout', { boxes: [text('안에 드는 글', { y: 705 }), text('아래로 나간 글', { y: 780 })] }, { canvas: { w: 1280, h: 800 } }),
+		title('넷째', { adjust: [{ at: '/title', size: 60 }, { at: '9', tag: 'img', width: 200 }] })
+	]);
+	const { code, report } = await check('spills');
+	expect(places(report), JSON.stringify(report.issues)).toEqual([
+		['warning', 'overflow', 2, 2, '/props/boxes/1/text'],
+		['warning', 'overflow', 3, 1, '/props/boxes/1/text'],
+		['warning', 'adjust-not-applied', 4, null, '/adjust/1']
+	]);
+	expect(report.issues[0]?.message).toContain('캔버스(1280×720)');
+	expect(report.issues[1]?.message).toContain('캔버스(1280×800)');
+	expect(report).toMatchObject({ stops: 5, drawn: 5 });
+	expect(code).toBe(0);
+});
+
+test('투명한 채로 밖에서 기다리는 글은 알리지 않고, 나타난 멈춤점에서 나간 글은 담은 상자 말고 그 글만 알린다', async () => {
+	await put(content!.root, 'waits', [segment('waits', 'waits-outside', {}, { beats: [{ at: 0.5 }, { at: 1 }] })]);
+	const { report } = await check('waits');
+	expect(places(report), JSON.stringify(report.issues)).toEqual([['warning', 'overflow', 1, 3, null]]);
+	expect(report.issues[0]?.message).toContain('걸쳐서 나타나는 글');
+});
+
+test('준비하지 못한 멈춤점만 오류로 적고 그 뒤와 이웃 구간은 이어서 그려 본다', async () => {
+	await put(content!.root, 'stuck', [
+		title('첫 장'),
+		segment('stuck', 'stuck-half', {}, { beats: [{ at: 0.5 }, { at: 1 }] }),
+		segment('last', 'free-layout', { boxes: [text('밖으로 나간 글', { x: 1200 })] })
+	]);
+	const { code, report } = await check('stuck');
+	expect(places(report), JSON.stringify(report.issues)).toEqual([
+		['error', 'stop-not-ready', 2, 2, null],
+		['warning', 'overflow', 3, 1, '/props/boxes/0/text']
+	]);
+	expect(report).toMatchObject({ stops: 5, drawn: 4 });
+	expect(code).toBe(1);
+});
+
+test('그리다가 중단해도 브라우저와 임시 폴더를 남기지 않는다', async () => {
+	const temp = async () => (await readdir(tmpdir())).filter((name) => /^(ph-deck-check-|playwright_chromiumdev_profile-)/.test(name));
+	const before = await temp();
+	const child = spawn(process.execPath, [COMMAND, 'deck', 'check', 'pages', '--content', content!.root], { cwd: HUB, stdio: 'ignore' });
+	const ended = new Promise<number | null>((resolve) => child.once('close', resolve));
+	// 브라우저가 뜬 뒤에 끊는다
+	await expect.poll(async () => (await temp()).filter((name) => !before.includes(name) && name.startsWith('playwright')).length, { timeout: 60_000 }).toBe(1);
+	child.kill('SIGINT');
+	expect(await ended).toBe(130);
+	await expect.poll(async () => (await temp()).filter((name) => !before.includes(name)), { timeout: 10_000 }).toEqual([]);
+	const { output } = await run('ps', ['-axo', 'ppid=,command='], HUB);
+	expect(output.split('\n').filter((line) => line.trim().startsWith(`${child.pid} `))).toEqual([]);
+});

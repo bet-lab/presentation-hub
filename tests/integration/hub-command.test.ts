@@ -173,6 +173,22 @@ it('꺼진 서버에서는 연결 오류로 종료한다', async () => {
 	expect(api.calls).toEqual([]);
 });
 
+it('거절한 까닭의 줄을 나눠 찍고 그 밖의 제어 문자는 빈칸으로 바꾼다', async () => {
+	const message = '검사를 통과하지 못했습니다.\n덱 talk · 3번 구간 · /props/title · 글\u001b[31m이어야 한다';
+	const api = await server((seen, response) => seen.path === VERSION
+		? json(response, 200, { version: HUB_COMMAND_VERSION })
+		: json(response, 422, { state: 'rejected', code: 'validation', message }));
+	try {
+		const result = await cli(['--server', api.url, 'land', 'study/charts']);
+		expect(result.code).toBe(1);
+		expect(result.stderr).toBe(
+			'hub: 반영 요청이 거절됐습니다 (422). 검사를 통과하지 못했습니다.\n덱 talk · 3번 구간 · /props/title · 글 [31m이어야 한다\n'
+		);
+	} finally {
+		await api.close();
+	}
+});
+
 it('Tailnet 주소에서는 실험을 명시하고 루프백 밖의 HTTP는 거절한다', async () => {
 	const tailnet = await cli(['land'], subfolder, { HUB_SERVER: 'https://hub.test.ts.net' });
 	expect(tailnet.code).toBe(1);
