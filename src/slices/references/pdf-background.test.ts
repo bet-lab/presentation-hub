@@ -51,8 +51,9 @@ describe('그린 쪽에서 확인한 바탕색', () => {
 		expect(seenBackground(cover('#ffffff'), card)).toBe('#ffffff');
 	});
 
-	it('셈한 색이 보이지 않으면 둘레의 절반을 넘는 색을 적고, 그런 색이 없으면 셈한 색을 둔다', () => {
+	it('셈한 색이 보이지 않으면 둘레에서 가장 흔한 색을 적는다', () => {
 		expect(seenBackground(cover('#ffffff'), page((x) => x < 60 ? NAVY : RED))).toBe('#000066');
-		expect(seenBackground(cover('#ffffff'), page((x, y) => [(x * 5) % 200, (y * 9) % 200, 90]))).toBe('#ffffff');
+		// 사진처럼 둘레의 절반을 차지한 색이 없어도 쪽에 보이는 색을 적는다.
+		expect(seenBackground(cover('#ffffff'), page((x, y) => x % 3 === 1 ? NAVY : [(x * 5) % 200, (y * 9) % 200, 90]))).toBe('#000066');
 	});
 });

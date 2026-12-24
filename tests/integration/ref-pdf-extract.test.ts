@@ -247,11 +247,12 @@ it('불투명도 0으로 놓은 그룹의 글과 면은 읽지 않는다', async
 	expect(pages[0].fills).toHaveLength(1);
 });
 
-it('바탕으로 칠한 면이 그림이나 다른 면에 다 가려지면 쪽 둘레를 차지한 색을, 그런 색이 없으면 칠한 색을 적는다', async () => {
+it('바탕으로 칠한 면이 그림이나 다른 면에 다 가려지면 쪽 둘레에서 가장 흔한 색을 적는다', async () => {
 	const doc = await PDFDocument.create();
-	const noise = new PNG({ width: 64, height: 36 });
-	for (let i = 0; i < noise.data.length; i += 4) noise.data.set([(i * 37) % 256, (i * 91) % 256, (i * 53) % 256, 255], i);
-	const photo = await doc.embedPng(PNG.sync.write(noise));
+	// 어느 색도 둘레의 절반을 넘지 않는 그림. 남색이 가장 넓다.
+	const stripes = new PNG({ width: 20, height: 1 });
+	for (let x = 0; x < 20; x++) stripes.data.set(x < 8 ? [0, 0, 102, 255] : x < 14 ? [200, 0, 0, 255] : [0, 120, 0, 255], x * 4);
+	const photo = await doc.embedPng(PNG.sync.write(stripes));
 	const whole = { x: 0, y: 0, width: 640, height: 360 };
 	for (const picture of [await doc.embedPng(swatch()), photo]) {
 		const page = doc.addPage([640, 360]);
@@ -263,7 +264,7 @@ it('바탕으로 칠한 면이 그림이나 다른 면에 다 가려지면 쪽 �
 	framed.drawImage(photo, whole);
 	framed.pushOperators(setFillingRgbColor(0, 0, 0.4), WHOLE, rectangle(200, 100, 240, 160), PDFOperator.of(PDFOperatorNames.FillEvenOdd));
 	const { extraction: { pages } } = await extractPdf(await doc.save());
-	expect(pages.map(({ background }) => background)).toEqual(['#ff00aa', '#ffffff', '#000066']);
+	expect(pages.map(({ background }) => background)).toEqual(['#ff00aa', '#000066', '#000066']);
 });
 
 it('PDF가 아니거나 잘린 파일, 크기·쪽 수를 초과하는 자료는 일부 결과도 돌려주지 않는다', async () => {

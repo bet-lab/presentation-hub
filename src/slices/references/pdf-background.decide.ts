@@ -18,7 +18,7 @@ type Drawing = { width: number; height: number; data: ArrayLike<number> };
 /**
  * 그리기 명령에서 셈한 바탕색을 그린 쪽에서 확인한다. 둘레의 10%를 넘게 보이거나, 테두리를 두른 쪽처럼 안쪽에서 넓이의 10%를 넘게
  * 보이면 셈한 색이 맞다. 셈하지 않은 면이 있으면(sure가 거짓) 안쪽의 같은 색은 카드일 수 있어 넓이의 절반을 넘어야 한다.
- * 보이지 않으면 둘레의 절반을 넘는 색이 바탕이고, 사진이나 그라데이션이 덮어 그런 색도 없으면 셈한 색을 둔다.
+ * 보이지 않으면 그림을 잴 때처럼(measurePicture) 둘레에서 가장 흔한 색을 바탕으로 삼는다.
  */
 export function seenBackground({ color, sure }: Cover, { width, height, data }: Drawing): string {
 	const [red = 0, green = 0, blue = 0] = channels(color);
@@ -39,7 +39,5 @@ export function seenBackground({ color, sure }: Cover, { width, height, data }: 
 	}
 	if (edge * 10 > around || area * (sure ? 10 : 2) > width * height) return color;
 	const [common] = [...edges].reduce((most, next) => next[1] > most[1] ? next : most, [0, 0]);
-	const near = (key: number) => [16, 8, 0].every((shift) => Math.abs((key >> shift & 255) - (common >> shift & 255)) <= 8);
-	const share = [...edges].reduce((sum, [key, count]) => near(key) ? sum + count : sum, 0);
-	return share * 2 > around ? '#' + common.toString(16).padStart(6, '0') : color;
+	return '#' + common.toString(16).padStart(6, '0');
 }
