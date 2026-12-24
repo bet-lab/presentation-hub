@@ -250,6 +250,7 @@ export type CanvasRecord = ReturnType<typeof recordCanvases>;
 /** root 안의 캔버스에 내린 명령을 적기 시작한다. 장면을 올리기 전에 부르고, 첫 그리기가 끝나면 stop 한다 */
 export function recordCanvases(root: Element) {
 	const watched = new Map<HTMLCanvasElement, Watched>();
+	const deep = new WeakMap<HTMLCanvasElement, WebGLRenderingContext | WebGL2RenderingContext>();
 	const copies = new WeakMap<object, { mark: unknown; count: number; canvas: HTMLCanvasElement }>();
 	const layers = new WeakMap<HTMLCanvasElement, Context>();
 	const boxes = new WeakMap<Paint, Box | null>();
@@ -291,6 +292,7 @@ export function recordCanvases(root: Element) {
 		if (context instanceof CanvasRenderingContext2D && !watched.has(this) && (!this.isConnected || root.contains(this))) {
 			watched.set(this, watch(this, context, copy));
 		}
+		if (context instanceof WebGLRenderingContext || context instanceof WebGL2RenderingContext) deep.set(this, context);
 		return context;
 	});
 
@@ -382,6 +384,11 @@ export function recordCanvases(root: Element) {
 		/** 적은 그리기가 부른 자리 */
 		stacks(): ReadonlySet<string> {
 			return new Set([...watched.values()].flatMap(({ log }) => log.steps.flatMap(({ paint }) => (paint ? [paint.named?.stack ?? paint.stack] : []))));
+		},
+		/** 화면에 낸 뒤에는 그린 것을 읽을 수 없는 캔버스인지. WebGL 은 preserveDrawingBuffer 를 켜지 않으면 화면에 낸 다음 버퍼를 비운다 */
+		fades(canvas: HTMLCanvasElement): boolean {
+			const context = deep.get(canvas);
+			return context !== undefined && context.getContextAttributes()?.preserveDrawingBuffer !== true;
 		},
 		/** 적은 그대로 다시 그린 것이 화면의 캔버스와 같은 자리에서만 참이다 */
 		agrees(canvas: HTMLCanvasElement, shown: HTMLCanvasElement): (x: number, y: number) => boolean {

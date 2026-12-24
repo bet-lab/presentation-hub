@@ -102,7 +102,7 @@ const PANEL = `<script lang="ts">
 	}
 </style>
 `;
-/** 그 판 앞에 글과 2D 캔버스를 겹친 그림. 캔버스의 네모 셋은 이름을 붙인 것, 붙이지 않은 것, 붙이지 않고 옅게 칠한 것이다 */
+/** 그 판 앞에 글보다 넓은 글 상자와 2D 캔버스를 겹친 그림. 캔버스의 네모 셋은 이름을 붙인 것, 붙이지 않은 것, 붙이지 않고 옅게 칠한 것이다 */
 const LAYERS = `<script lang="ts">
 	import { drawObject, type SceneInput } from '@presentation-hub/scene-kit';
 	import Panel from '../gl-panel/Scene.svelte';
@@ -141,9 +141,60 @@ const LAYERS = `<script lang="ts">
 
 	p {
 		top: 520px;
-		left: 840px;
+		left: 700px;
+		width: 240px;
 		margin: 0;
 		font-size: 40px;
+	}
+</style>
+`;
+/**
+ * 글 셋 가운데 둘을 가린 그림. 하나는 무대를 다 덮은 막이, 하나는 WebGL 로 칠한 판이 가린다. 장면은 물체를 내놓지 않고 그린 것을 버퍼에
+ * 남기지도 않아, 화면에 보이는 판을 읽으면 비어 있다. 보이는 글의 앞에는 투명한 사각형과 아직 아무것도 그리지 않은 캔버스가 있다
+ */
+const COVERED = `<script lang="ts">
+	import type { SceneInput } from '@presentation-hub/scene-kit';
+
+	let { props, canvas }: SceneInput = $props();
+	let picture: HTMLCanvasElement | null = $state(null);
+
+	$effect(() => {
+		const gl = picture?.getContext('webgl');
+		gl?.clearColor(0, 0.45, 0.7, 1);
+		gl?.clear(gl.COLOR_BUFFER_BIT);
+	});
+</script>
+
+<div style:width="{canvas.width}px" style:height="{canvas.height}px">
+	<p style:top="400px">막이 가린 글</p>
+	<svg width={canvas.width} height={canvas.height}></svg>
+	<p>판이 가린 글</p>
+	<p style:top="200px">{props.title}</p>
+	<canvas bind:this={picture} width={canvas.width} height="200"></canvas>
+	<svg width={canvas.width} height={canvas.height}><rect width="100%" height="100%" fill="transparent" /></svg>
+	<canvas width={canvas.width} height={canvas.height}></canvas>
+</div>
+
+<style>
+	div {
+		position: relative;
+	}
+
+	p,
+	svg,
+	canvas {
+		position: absolute;
+		top: 0;
+		left: 0;
+	}
+
+	p {
+		margin: 0;
+		font-size: 80px;
+	}
+
+	svg:first-of-type {
+		background: #fff;
 	}
 </style>
 `;
@@ -154,7 +205,8 @@ const NAMED = join(HUB, 'skills/authoring-scenes/examples/scenes/named-bars');
 test.use({
 	own: {
 		async fill(root: string) {
-			for (const [id, name, code] of [['plain-marks', '이름 없는 그림', MARKS], ['gl-panel', '입체 그림', PANEL], ['gl-layers', '겹친 그림', LAYERS]]) {
+			for (const [id, name, code] of [['plain-marks', '이름 없는 그림', MARKS], ['gl-panel', '입체 그림', PANEL], ['gl-layers', '겹친 그림', LAYERS],
+				['gl-covered', '가린 그림', COVERED]]) {
 				const scene = join(root, 'scenes', id);
 				await mkdir(scene);
 				await writeFile(join(scene, 'scene.ts'),
@@ -169,7 +221,8 @@ test.use({
 					{ id: 'bars', scene: 'named-bars', sceneVersion: 1, seed: 1, beats: [], props: { title: '세션마다 이어진 발표', labels: ['오전', '점심', '오후', '저녁'], values: [2, 6, 8, 3] } },
 					{ id: 'marks', scene: 'plain-marks', sceneVersion: 1, seed: 1, beats: [], props: { title: '이름 없는 그림' } },
 					{ id: 'panel', scene: 'gl-panel', sceneVersion: 1, seed: 1, beats: [], props: { title: '판 하나' } },
-					{ id: 'layers', scene: 'gl-layers', sceneVersion: 1, seed: 1, beats: [], props: { title: '겹친 판' } }
+					{ id: 'layers', scene: 'gl-layers', sceneVersion: 1, seed: 1, beats: [], props: { title: '겹친 판' } },
+					{ id: 'covered', scene: 'gl-covered', sceneVersion: 1, seed: 1, beats: [], props: { title: '보이는 글' } }
 				]
 			}));
 		}
@@ -299,11 +352,28 @@ test('WebGL 그림 앞에 2D 캔버스를 겹치면 앞에 보이는 것부터 �
 	await expect(entry(page)).toBeEnabled(OPEN);
 	await entry(page).click();
 	const spot = (x: number, y: number) => at(shown(page).locator('canvas').last(), x / 1280, y / 720);
-	for (const [x, y, name] of [[680, 440, '표시 1'], [780, 440, '사각형'], [880, 440, '판 1'], [870, 550, '글'], [700, 560, '판 1']] as const) {
+	for (const [x, y, name] of [[680, 440, '표시 1'], [780, 440, '사각형'], [880, 440, '판 1'], [730, 550, '글'], [900, 550, '판 1']] as const) {
 		await hover(page, await spot(x, y), name);
 	}
-	await page.mouse.click(...await spot(700, 560));
+	await page.mouse.click(...await spot(900, 550));
 	await expect(facts(page)).toContainText(`gl-panel/Scene.svelte ${lineOf(PANEL, '<canvas')}번째 줄`, OPEN);
+});
+
+test('막이나 WebGL 그림이 가린 것은 답하지 않고, 투명한 도형과 빈 캔버스의 뒤에 보이는 것은 고른다', async ({ page, pins }) => {
+	await page.goto(pins.url + '/decks/objects/edit?segment=covered');
+	await expect(entry(page)).toBeEnabled(OPEN);
+	await entry(page).click();
+	const blank = shown(page).locator('canvas').last();
+	const spot = (x: number, y: number) => at(blank, x / 1280, y / 720);
+	await hover(page, await spot(100, 260), '글');
+	for (const y of [460, 60]) {
+		await page.mouse.click(...await spot(100, y));
+		await expect(page.getByRole('textbox', { name: '요청 내용' })).toBeFocused(OPEN);
+		await expect(facts(page)).toHaveCount(0);
+		await button(page, '영역 조정').click();
+	}
+	// 장면은 그 캔버스에 나중에 WebGL 로도 그릴 수 있다
+	expect(await blank.evaluate((canvas: HTMLCanvasElement) => canvas.getContext('webgl') !== null)).toBe(true);
 });
 
 test('발표 화면은 주석 도구가 켜져 있는 동안에만 물체의 자리에 요소를 세우고, 끄면 남기지 않는다', async ({ page, pins }) => {

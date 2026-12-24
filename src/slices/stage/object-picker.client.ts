@@ -20,8 +20,9 @@ export type ObjectPicker = {
 	warm(on: ObjectStage): Promise<void>;
 	release(): void;
 };
-/** 보이는 캔버스마다 복사본에서 찾는 함수. 자리는 캔버스 px 다 */
-type Twins = ReadonlyMap<HTMLCanvasElement, (x: number, y: number, reach: number) => CanvasFound | null>;
+/** 보이는 캔버스의 짝. find 는 복사본에서 찾는 함수이고 자리는 캔버스 px 다. fades 면 화면에 낸 뒤에는 그린 것을 읽을 수 없다 */
+type Twin = { readonly fades: boolean; find(x: number, y: number, reach: number): CanvasFound | null };
+type Twins = ReadonlyMap<HTMLCanvasElement, Twin>;
 /** of 는 이 복사본이 그린 구간과 입력, 그때의 창이다. twins 는 채비를 마칠 때까지 null 이다 */
 type Copy = { readonly of: readonly unknown[]; readonly stop: AbortController; readonly prepared: Promise<void>; twins: Twins | null };
 
@@ -99,15 +100,26 @@ export function createObjectPicker(win: Window, fetchMap: (url: string) => Promi
 		kinds.set(canvas, known);
 		return known;
 	};
-	const flat = (canvas: HTMLCanvasElement): boolean => {
+	/** 캔버스 어딘가에 그린 것이 있는지. 반으로 줄이면 이웃한 화소가 섞여 가는 선도 빠지지 않는다 */
+	const drew = (canvas: HTMLCanvasElement): boolean => {
 		const { width, height } = canvas;
+		return new Uint32Array(pixels(canvas, [0, 0, width, height], Math.ceil(width / 2), Math.ceil(height / 2)).buffer).some((pixel) => pixel !== 0);
+	};
+	const flat = (canvas: HTMLCanvasElement): boolean => {
 		try {
-			// 반으로 줄이면 이웃한 화소가 섞여 가는 선도 빠지지 않는다
-			return kinds.get(canvas) ??
-				(new Uint32Array(pixels(canvas, [0, 0, width, height], Math.ceil(width / 2), Math.ceil(height / 2)).buffer).some((pixel) => pixel !== 0) && is2D(canvas));
+			return kinds.get(canvas) ?? (drew(canvas) && is2D(canvas));
 		} catch {
 			return false;
 		}
+	};
+	const veils = (on: ObjectStage): Canvases['veils'] => (canvas) => {
+		try {
+			if (kinds.get(canvas) || drew(canvas)) return false;
+		} catch {
+			return true;
+		}
+		const twins = current(on)?.twins;
+		return twins ? twins.get(canvas)?.fades ?? true : 'later';
 	};
 
 	/** 숨은 복사본을 올려 그리는 명령을 적는다. 올리지 못했거나 화면의 캔버스와 짝이 맞지 않으면 빈 표다 */
@@ -134,7 +146,7 @@ export function createObjectPicker(win: Window, fetchMap: (url: string) => Promi
 		if (signal.aborted || shown.length !== again.length) return new Map();
 		return new Map(shown.map((canvas, i) => {
 			const agrees = record.agrees(again[i], canvas);
-			return [canvas, (x, y, reach) => (agrees(x, y) ? record.find(again[i], x, y, reach) : null)];
+			return [canvas, { fades: record.fades(again[i]), find: (x, y, reach) => (agrees(x, y) ? record.find(again[i], x, y, reach) : null) }];
 		}));
 	}
 
@@ -164,7 +176,7 @@ export function createObjectPicker(win: Window, fetchMap: (url: string) => Promi
 		}
 		const twins = current(on)?.twins;
 		if (!twins) return 'later';
-		const found = twins.get(canvas)?.(at.x, at.y, reach);
+		const found = twins.get(canvas)?.find(at.x, at.y, reach);
 		if (!found) return 'unknown';
 		const { kind, text, label, box } = found;
 		return {
@@ -190,7 +202,7 @@ export function createObjectPicker(win: Window, fetchMap: (url: string) => Promi
 	};
 
 	return {
-		find: (on, x, y) => findObject(on, { ask: askCanvas(on), flat }, x, y),
+		find: (on, x, y) => findObject(on, { ask: askCanvas(on), flat, veils: veils(on) }, x, y),
 		prepare,
 		warm: async (on) => {
 			if (canvasesIn(on.segment.placed.frame.target).some(flat)) await prepare(on);
