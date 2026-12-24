@@ -266,6 +266,76 @@ describe('덱 편집 탭', () => {
 	});
 });
 
+const letters = (names: string): DeckJson => ({
+	...original, segments: [...names].map((id, seed) => ({ ...original.segments[1], id, seed, enter: undefined }))
+});
+
+describe('함께 고른 구간', () => {
+	it('덱 차례로 알리고, 고른 것 안에서 옮기면 그대로이며 밖으로 가면 그 하나로 준다', async () => {
+		const t = tab();
+		await t.open(read(letters('abcde')));
+		expect(t.view.chosen).toEqual(['a']);
+		t.actions.choose(['d', 'b', 'gone', 'b'], { segment: 'd', beat: 0 }, true);
+		expect(t.view.chosen).toEqual(['b', 'd']);
+		expect(t.state.view?.chosen).toEqual(['b', 'd']);
+		expect(t.view.segment?.id).toBe('d');
+		expect(t.focus).toHaveBeenCalledExactlyOnceWith('d');
+		expect(t.onposition).toHaveBeenLastCalledWith({ segment: 'd', beat: 0 });
+		t.actions.select({ segment: 'd', progress: 0.5 });
+		t.actions.select({ segment: 'b', beat: 0 });
+		expect(t.view.chosen).toEqual(['b', 'd']);
+		t.actions.choose(['c']);
+		expect(t.view.chosen).toEqual(['b', 'c']);
+		t.actions.choose([]);
+		expect(t.view.chosen).toEqual(['b']);
+		t.actions.choose(['a', 'b']);
+		t.navigate({ segment: 'e', beat: 0 });
+		expect(t.view.chosen).toEqual(['e']);
+		expect(t.state.canUndo).toBe(false);
+	});
+
+	it('셋을 고르고 되돌리기로 하나가 없어지면 둘이 남고, 되돌린 자리가 고른 것 밖이면 그 하나다', async () => {
+		const t = tab();
+		await t.open(read(letters('abde')));
+		const clip = { deckId: 'demo', segments: [letters('b').segments[0]] };
+		const add = () => t.actions.commit({ kind: 'duplicate', clip, index: 2, ids: ['c'], parts: [] }, { segment: 'c', beat: 0 });
+		for (const [from, left] of [['b', ['a', 'b']], ['e', ['e']]] as const) {
+			t.actions.select({ segment: from, beat: 0 });
+			expect(add()).toBe(true);
+			t.actions.choose(['a', 'b', 'c']);
+			expect(t.view.chosen).toEqual(['a', 'b', 'c']);
+			expect(t.step('undo')).toBe(true);
+			expect(t.view.chosen).toEqual(left);
+		}
+	});
+
+	it('바깥 판에서 지금 구간이 없어지면 고르지 않은 이웃이 아니라 고른 것 가운데 남은 구간으로 간다', async () => {
+		const t = tab();
+		await t.open(read(letters('abcde')));
+		t.actions.choose(['a', 'b', 'e'], { segment: 'b', beat: 0 });
+		await t.open(read(letters('acde'), 'b'));
+		expect(t.view.chosen).toEqual(['a', 'e']);
+		expect(t.view.segment?.id).toBe('e');
+		await t.open(read(letters('acd'), 'c'));
+		expect(t.view.chosen).toEqual(['a']);
+		expect(t.view.segment?.id).toBe('a');
+	});
+
+	it('바깥 판에서 모두 없어지면 지금 구간 하나이고, 옮긴 뒤에는 새 차례로 적는다', async () => {
+		const t = tab();
+		await t.open(read(letters('abcde')));
+		t.actions.choose(['b', 'c'], { segment: 'c', beat: 0 });
+		t.actions.commit({ kind: 'move', ids: ['c'], index: 0 });
+		expect(t.view.chosen).toEqual(['c', 'b']);
+		t.step('undo');
+		expect(t.view.chosen).toEqual(['b', 'c']);
+		await t.open(read(letters('ade'), 'b'));
+		expect(t.view.chosen).toEqual([t.view.segment?.id]);
+		await t.open(read(letters(''), 'c'));
+		expect(t.view.chosen).toEqual([]);
+	});
+});
+
 it('입력 칸, 한글 조합, 팔레트와 사이드바 밖에서만 키를 쓴다. 해제한 화면은 듣지 않는다', async () => {
 	const t = tab();
 	await t.open();

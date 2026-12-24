@@ -19,7 +19,8 @@ const base: DeckJson = {
 
 function setup(deck = structuredClone(base)) {
 	const view: EditorView = {
-		deck, segment: deck.segments[0] ?? null, target: deck.segments.length ? { segment: 'first', beat: 0 } : null,
+		deck, segment: deck.segments[0] ?? null, chosen: deck.segments.slice(0, 1).map(({ id }) => id),
+		target: deck.segments.length ? { segment: 'first', beat: 0 } : null,
 		warnings: [], preview: null, writable: true, savedTag: tag, revision: 1, library: 0,
 		generation: { id: generation, player: '', scenes: {}, themes: {}, sceneMetas: { scenes: [{
 			id: 'text', name: '제목', kind: 'slide', version: 1, fields: { title: { kind: 'text', label: '제목', description: null } },
@@ -35,7 +36,7 @@ function setup(deck = structuredClone(base)) {
 		return true;
 	});
 	const part: EditorPart = { view, actions: {
-		commit, select: vi.fn(), current: () => view, cancel: vi.fn(), notify: vi.fn(), preview: () => false,
+		commit, select: vi.fn(), choose: vi.fn(), current: () => view, cancel: vi.fn(), notify: vi.fn(), preview: () => false,
 		freshId: () => 'new', media: async () => ({ ok: false, message: '매체 없음' }),
 		draft: () => () => undefined, lost: vi.fn()
 	} };
