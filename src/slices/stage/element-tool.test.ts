@@ -63,10 +63,11 @@ const at = (id: string): HTMLElement => {
 	if (element === null) throw new Error(`요소가 없다: ${id}`);
 	return element;
 };
-const boxOf = (element: Element): [number, number, number, number] | null => {
-	const [x, y, w, h] = element.getAttribute('data-box')?.split(' ').map(Number) ?? [];
+const readBox = (text: string | null | undefined): [number, number, number, number] | null => {
+	const [x, y, w, h] = text?.split(' ').map(Number) ?? [];
 	return x === undefined || y === undefined || w === undefined || h === undefined ? null : [x, y, w, h];
 };
+const boxOf = (element: Element) => readBox(element.getAttribute('data-box'));
 const rect = ([x, y, w, h]: [number, number, number, number]): DOMRect => new DOMRect(10 + x * SCALE, 20 + y * SCALE, w * SCALE, h * SCALE);
 
 beforeEach(() => {
@@ -89,8 +90,7 @@ beforeEach(() => {
 		configurable: true,
 		value(this: Range) {
 			const holder = this.startContainer.parentElement;
-			const lines = holder?.dataset.lines?.split(';') ?? [holder?.dataset.box ?? '0 0 0 0'];
-			return lines.map((line) => rect(line.split(' ').map(Number) as [number, number, number, number]));
+			return (holder?.dataset.lines?.split(';') ?? [holder?.dataset.box]).map((line) => rect(readBox(line) ?? [0, 0, 0, 0]));
 		}
 	});
 });
@@ -332,7 +332,7 @@ describe('경고', () => {
 		expect(await warn(html)).toEqual([]);
 		vi.spyOn(Range.prototype, 'getClientRects').mockImplementation(function (this: Range) {
 			const pushed = getComputedStyle(at('one')).translate === '0px 1px';
-			return this.startContainer.parentElement?.id === 'two' && !pushed ? [rect([0, 600, 90, 40])] as unknown as DOMRectList : plain.call(this);
+			return this.startContainer.parentElement?.id === 'two' && !pushed ? Object.assign([rect([0, 600, 90, 40])], { item: () => null }) : plain.call(this);
 		});
 		expect(await warn(html)).toEqual(['pushes']);
 	});
