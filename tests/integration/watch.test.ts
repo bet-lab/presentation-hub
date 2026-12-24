@@ -27,9 +27,9 @@ type Watch = {
 	next(from: number, match?: (e: BuildEventJson) => boolean): Promise<BuildEventJson>;
 	/**
 	 * 빌드를 부르지 않는 파일(내용 뿌리의 . 으로 시작하는 파일)을 하나 쓰고, 감시가 그 변화를 받을 때까지 기다린다.
-	 * 감시는 변화를 일어난 차례대로 받으므로, 돌아오면 그 앞의 변화도 다 받았다
+	 * 감시는 변화를 일어난 차례대로 받으므로, 돌아오면 그 앞의 변화도 다 받았다. 재귀 감시의 알림이 빠지면 다시 쓰고 참을 준다
 	 */
-	fence(): Promise<void>;
+	fence(): Promise<boolean>;
 	/** 감시가 내용 뿌리의 path 가 바뀌었다고 처음 알릴 때, 그 알림 안에서 run 을 한 번 부른다 */
 	onceChanged(path: string, run: () => void): void;
 	/** 기다리는 빌드도 도는 빌드도 없을 때까지 기다린다. 감시가 아직 받지 못한 변화는 모른다(그것까지 보려면 settled) */
@@ -89,15 +89,27 @@ async function watch(o: {
 	let fences = 0;
 	/**
 	 * 내용 뿌리에 표지 파일을 쓰고 감시가 그 변화를 받을 때까지 기다린다. 내용 뿌리의 감시만 보므로, 허브 소스 쪽
-	 * 감시가 앞서 쓴 변화를 받았는지는 말하지 않는다
+	 * 감시가 앞서 쓴 변화를 받았는지는 말하지 않는다. 표지의 알림이 한 번이라도 빠졌으면 참이다
 	 */
-	const fence = async (): Promise<void> => {
+	const fence = async (): Promise<boolean> => {
 		fences += 1;
 		const name = `.ph-fence-${fences}`;
 		const from = changes.length;
 		await writeFile(join(o.contentRoot, name), '');
-		await until(`감시가 ${name} 을 받기`, () => changes.slice(from).find((c) => c.path === name));
+		let again = Date.now() + LOST_MS;
+		let lost = false;
+		await until(`감시가 ${name} 을 받기`, () => {
+			const found = changes.slice(from).find((c) => c.path === name);
+			if (!found && Date.now() > again) {
+				// 세대에 들지 않는 파일의 알림이 빠지면 허브도 찾지 않는다. 다시 써서 알림을 부른다
+				writeFileSync(join(o.contentRoot, name), '');
+				again = Date.now() + LOST_MS;
+				lost = true;
+			}
+			return found;
+		});
 		await rm(join(o.contentRoot, name), { force: true });
+		return lost;
 	};
 	const idle = async (): Promise<void> => {
 		let done = false;
@@ -107,7 +119,11 @@ async function watch(o: {
 		await until('빌드가 다 끝나는 것', () => (done ? true : undefined));
 	};
 	const settled = async (): Promise<void> => {
-		await fence();
+		const lost = await fence();
+		await idle();
+		if (!lost) return;
+		// 앞선 변화의 알림도 빠졌을 수 있다. 허브가 그 변화를 스스로 찾아 빌드할 때까지 기다린다
+		await sleep(LOST_MS);
 		await idle();
 	};
 	return {
@@ -143,6 +159,9 @@ const currentId = async (gens: Generations): Promise<string | null> =>
 	(await gens.current()).generation?.manifest.id ?? null;
 
 const SAMPLE = 'scenes/sample-card/Scene.svelte';
+
+/** 재귀 감시의 알림이 빠졌다고 보기까지. 허브가 빠진 알림을 스스로 찾는 시간(lost-changes.server.ts, 1.5초)보다 길다 */
+const LOST_MS = 3000;
 
 /** 프로세스에 신호 0 을 보낸 결과. 보낼 수 있으면 'sent', 아니면 오류 코드 */
 const probe = (pid: number): string => {

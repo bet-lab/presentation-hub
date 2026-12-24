@@ -64,32 +64,40 @@ function identity(root: string, gitDir: string, commonDir: string): string {
 }
 
 /** 파일을 놓는 마지막 순간에도 동기적으로 확인한다. Git 명령 뒤의 await 틈을 줄인다. */
-export function checkAnchor(site: Checkout): void {
+export function checkAnchor(site: Omit<Checkout, 'format'>): void {
 	if (identity(site.root, site.gitDir, site.commonDir) !== site.identity ||
 		pointer(join(site.gitDir, 'HEAD')) !== 'ref: ' + site.ref) throw new Error('쓰기 대상이 달라졌습니다.');
 	const index = statNamed(join(site.gitDir, 'index'));
 	if (index && (!index.isFile() || index.nlink !== 1n)) throw new Error('워크트리 인덱스가 일반 파일이 아닙니다.');
 }
 
-/** 다른 뿌리, 분리된 HEAD, 지시한 브랜치 밖의 참조와 알 수 없는 객체 형식을 거절한다. */
-export async function readHead(site: Checkout): Promise<ObjectName> {
+/** 다른 뿌리, 분리된 HEAD, 지시한 브랜치 밖의 참조와 알 수 없는 객체 형식을 거절한다. Git에 묻기 앞뒤로 실제 파일도 대조한다. */
+async function readSite(site: Omit<Checkout, 'format'>): Promise<{ format: string; head: ObjectName }> {
 	checkAnchor(site);
 	const [root, admin, common, format, raw, ref, ...extra] = (await gitText(site.root, [
 		'rev-parse', '--path-format=absolute', '--show-toplevel', '--absolute-git-dir', '--git-common-dir',
 		'--show-object-format', 'HEAD', '--symbolic-full-name', 'HEAD'
 	])).split('\n');
-	const head = ObjectName.parse(raw, site.format);
+	const head = ObjectName.parse(raw, format);
 	if (extra.length || root !== site.root || admin !== site.gitDir || common !== site.commonDir ||
-		format !== site.format || ref !== site.ref || !head) throw new Error('쓰기 대상이 달라졌습니다.');
+		ref !== site.ref || !head) throw new Error('쓰기 대상이 달라졌습니다.');
 	checkAnchor(site);
+	return { format, head };
+}
+
+/** 고정한 워크트리의 지금 커밋을 읽는다. 위치나 브랜치, 객체 형식이 달라졌으면 읽지 않는다. */
+export async function readHead(site: Checkout): Promise<ObjectName> {
+	const { format, head } = await readSite(site);
+	if (format !== site.format) throw new Error('쓰기 대상이 달라졌습니다.');
 	return head;
 }
 
-/** 허가받은 실제 위치와 브랜치에 고정한다. 허브와 같은 리포인지 등의 허가 판단은 이 호출 전에 끝낸다. */
+/**
+ * 허가받은 실제 위치와 브랜치에 고정한다. 허브와 같은 리포인지 등의 허가 판단은 이 호출 전에 끝낸다. 호출자가 확인한
+ * 관리 디렉터리를 넘기면 그 값에 묶은 뒤 한 번의 조회로 위치·브랜치·커밋을 함께 대조한다.
+ */
 export async function bindCheckout({ root, commonDir, branch, gitDir }: WriteTarget): Promise<Checkout> {
-	const [admin, format] = (await gitText(root, ['rev-parse', '--absolute-git-dir', '--show-object-format'])).split('\n');
-	if (!admin || !format || (gitDir !== undefined && gitDir !== admin)) throw new Error('Git 폴더가 다릅니다.');
-	const site = { root, commonDir, gitDir: admin, ref: 'refs/heads/' + branch, format, identity: identity(root, admin, commonDir) };
-	await readHead(site);
-	return site;
+	const admin = gitDir ?? await gitText(root, ['rev-parse', '--absolute-git-dir']);
+	const site = { root, commonDir, gitDir: admin, ref: 'refs/heads/' + branch, identity: identity(root, admin, commonDir) };
+	return { ...site, format: (await readSite(site)).format };
 }

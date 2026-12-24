@@ -1,5 +1,5 @@
 import { Detail } from './deck.values.ts';
-import type { StageEffects } from './effects.client.ts';
+import { afterFrames, type StageEffects } from './effects.client.ts';
 import { errorMessage } from './message.wire.ts';
 import { SettleCancelled, SettleFailed, SettleTimedOut, Settled, type SettleResult } from './ready.model.ts';
 
@@ -52,30 +52,16 @@ export function createReadiness(effects: StageEffects): Readiness {
 		return new Promise((resolve) => {
 			let finished = false;
 			let cancelTimer = (): void => {};
-			let cancelFrame = (): void => {};
-			let stopListening = (): void => {};
+			let cancelFrames = (): void => {};
 			const entry = { move, cancel: () => finish(new SettleCancelled()) };
 			function finish(result: SettleResult): void {
 				if (finished) return;
 				finished = true;
 				waiting.delete(entry);
 				cancelTimer();
-				cancelFrame();
-				stopListening();
+				cancelFrames();
 				resolve(result);
 			}
-			/** 남은 프레임을 하나씩 기다린다. 문서가 숨어 있으면 더 기다리지 않는다 */
-			const frames = (left: number): void => {
-				if (finished) return;
-				if (left === 0 || effects.hidden()) {
-					finish(new Settled());
-					return;
-				}
-				cancelFrame = effects.frame(() => {
-					cancelFrame = () => {};
-					frames(left - 1);
-				});
-			};
 			waiting.add(entry);
 			const remaining = new Set(pending);
 			let phase = '문서의 글꼴';
@@ -95,10 +81,7 @@ export function createReadiness(effects: StageEffects): Readiness {
 					() => {
 						if (finished) return;
 						phase = '프레임 둘';
-						stopListening = effects.onVisibilityChange(() => {
-							if (effects.hidden()) finish(new Settled());
-						});
-						frames(2);
+						cancelFrames = afterFrames(effects, 2, () => finish(new Settled()));
 					},
 					(error: unknown) => finish(new SettleFailed(Detail.of(errorMessage(error)), Detail.of(`문서의 글꼴: ${errorMessage(error)}`)))
 				);
