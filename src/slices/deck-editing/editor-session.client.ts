@@ -98,10 +98,10 @@ export function createEditorSession(options: Options) {
 		});
 	}
 
-	function show(next: PreviewTargetJson | null, focus = false) {
+	function show(next: PreviewTargetJson | null, focus = false, kept = false) {
 		if (closed || !history) return;
 		temporary = false;
-		revision++;
+		if (!kept) revision++;
 		target = next;
 		const requested = positionOf(history.deck, next);
 		if (!samePosition(requested, position)) {
@@ -160,7 +160,9 @@ export function createEditorSession(options: Options) {
 		}
 		history = result.history;
 		warnings = result.warnings;
-		show(targetIn(deck, next, index), focus);
+		const landed = targetIn(deck, next, index);
+		// 고른 자리를 두고 새 구간만 넣었으면 편집하던 것은 그대로다. 열어 둔 설정 창과 확인 중인 파일이 이어진다.
+		show(landed, focus, kind === 'duplicate' && sameTarget(landed, target));
 		return true;
 	}
 
