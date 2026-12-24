@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import { expect, type Page, type Route } from '@playwright/test';
 import { article, book, button, first, open, saved, test } from './editor-list-fixture.ts';
-import { deckMenu, deckMenuItem } from '../helpers/deck-menu.ts';
+import { deckMenu, deckMenuItem, pressDeckMenu } from '../helpers/deck-menu.ts';
 
 const WAIT = { timeout: 45_000 };
 // 삭제와 되돌리기도 저장처럼 후보를 빌드해 남은 덱의 모든 장면을 그려 본다.
@@ -234,7 +234,7 @@ test('키보드로 메뉴를 열어 지우면 다음 카드, 앞 카드, 새 덱
 	const [front, back] = ids.map((id) => id === book.id ? book.title : article.title);
 	const removal = page.getByRole('menuitem', { name: '삭제', exact: true });
 
-	await deckMenu(page, back).press('Enter');
+	await pressDeckMenu(page, back);
 	await expect(removal).toBeEnabled();
 	await page.keyboard.press('Escape');
 	await expect(deckMenu(page, back)).toBeFocused();
