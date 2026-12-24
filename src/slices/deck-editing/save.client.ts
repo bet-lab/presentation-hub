@@ -76,6 +76,11 @@ export function createDeckSave(port: SavePort) {
 	let discard: SaveConflict | null = null;
 	let readError: string | null = null;
 	let writeError: string | null = null;
+	/**
+	 * 바로 앞에서 거절된 내용과 까닭. 저장에 성공하거나 출발 판이 바뀌거나 사람이 다시 시도하면 잊는다.
+	 * final이 아니면 같은 내용을 한 번 더 보낼 수 있다.
+	 */
+	let refusal: { text: string; message: string; final: boolean } | null = null;
 	let choice = 0;
 
 	/** 조회 중이거나 실패해 원격 판을 알 수 없으면 예전 확인을 받지 않는다. */
@@ -83,12 +88,17 @@ export function createDeckSave(port: SavePort) {
 		return !running && !readError && current instanceof SaveConflict ? choice : null;
 	}
 
+	/** 거절은 그 내용에 대한 판정이다. 고치면 보낼 수 있고, 되돌려 같은 내용이 되면 보내지 않고 까닭을 다시 알린다. */
+	function refused() {
+		return refusal?.final && current instanceof Editing && current.draft.body.text === refusal.text ? refusal.message : null;
+	}
+
 	/** 저장 대기 중에 쓰기 권한이 바뀌어도 입력과 오류는 남긴다. */
 	function publish() {
 		if (signal.aborted) return;
 		const hold = held && (held === 'live' && port.workspace !== undefined ? '라이브에 ' : '') + HELD;
 		const locked = !writable && current && !(current instanceof SavedDeck) ? hold ?? READ_ONLY : null;
-		port.publish(saveView(current, { writable, hold }, readError ?? writeError ?? locked, approval()));
+		port.publish(saveView(current, { writable, hold }, readError ?? writeError ?? refused() ?? locked, approval()));
 	}
 
 	/** 타이머가 이미 끝났거나 해제된 경우에도 안전하다. */
@@ -129,7 +139,7 @@ export function createDeckSave(port: SavePort) {
 			if (next instanceof SaveConflict) choice++;
 			if (next instanceof Sent) writeError = UNKNOWN_WRITE;
 			// 잠긴 동안의 거절은 잠긴 까닭이 대신 알린다. 풀렸을 때 사람이 누르지 않아도 이어서 보낸다.
-			else if (retryRequested || before !== next || file.held) writeError = null;
+			else if (retryRequested || before !== next || file.held) writeError = refusal = null;
 			if (retryRequested) stopTimer();
 			const replace = open || (next instanceof SavedDeck && (sceneChange || (before instanceof SavedDeck && before !== next)));
 			current = next;
@@ -153,7 +163,7 @@ export function createDeckSave(port: SavePort) {
 		const body = sent.batch.body;
 		if (!fitsRequest(body.text)) {
 			current = rejected(sent);
-			writeError = TOO_LARGE;
+			refusal = { text: body.text, message: TOO_LARGE, final: true };
 			return;
 		}
 		try {
@@ -164,16 +174,25 @@ export function createDeckSave(port: SavePort) {
 			if (signal.aborted || !(current instanceof Sent)) return;
 			if (response.status === 204 && tag) {
 				current = accepted(current, new SavedDeck(tag, body));
+				refusal = null;
 				return;
 			}
 			if (response.status >= 400 && response.status < 500 && response.status !== 412) {
 				const raw: unknown = await response.json().catch(() => null);
 				if (signal.aborted) return;
 				current = rejected(current);
-				if (response.status === 403) writable = false;
-				writeError = current instanceof SavedDeck ? null : readFailure(raw, '덱을 저장하지 못했습니다.');
-				// 외부 변경으로 멈춘 409는 풀렸는지 되물을 수 있게 잠긴 곳을 읽는다. 다른 409는 오류를 남긴다.
+				const message = readFailure(raw, '덱을 저장하지 못했습니다.');
+				if (response.status === 403) {
+					// 내용이 아니라 권한에 대한 거절이다. 더 고친 것이 있어도 보내지 않는다.
+					writable = false;
+					writeError = current instanceof SavedDeck ? null : message;
+					return;
+				}
+				// 409는 내용이 아니라 폴더가 잠겼다는 거절이다. 잠긴 곳을 읽어 풀리기를 기다린다. 읽는 사이에 이미 풀렸으면
+				// 같은 내용을 한 번 더 보내고, 그래도 409면 여느 거절처럼 까닭을 남긴다.
 				if (response.status === 409) quiet = readRequested = true;
+				// 거절된 것은 보낸 묶음까지다. 그사이 내용이 달라졌으면 알리지 않고 이어서 보낸다.
+				refusal = { text: body.text, message, final: response.status !== 409 || refusal?.text === body.text };
 				return;
 			}
 			stale = response.status === 412;
@@ -201,7 +220,7 @@ export function createDeckSave(port: SavePort) {
 					await read(url);
 					continue;
 				}
-				if (readError || writeError || !writable || cancel || !(current instanceof Editing)) break;
+				if (readError || writeError || refused() || !writable || cancel || !(current instanceof Editing)) break;
 				current = new Sent(current.base, current.draft, null);
 				publish();
 				await write(url, current);

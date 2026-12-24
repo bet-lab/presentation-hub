@@ -1,8 +1,10 @@
-import { rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import type { FullConfig } from '@playwright/test';
 import { afterEach, expect, it, vi } from 'vitest';
 import { HUB, tempDir } from '../helpers/build.ts';
 import { isE2eCache } from '../helpers/e2e-server.ts';
+import teardown from '../helpers/e2e-teardown.ts';
 
 // 브라우저 시험이 함께 쓰는 서버의 환경. 셸에서 물려받은 내용 폴더와 캐시 폴더를 쓰지 않는지 설정을 읽어 본다.
 // Playwright 는 서버의 환경을 { ...process.env, ...webServer.env } 로 만든다.
@@ -85,4 +87,27 @@ it('물려받은 캐시 값이 시험이 만든 폴더가 아니면 OS 임시 �
 	expect(made).not.toBe('/Users/someone/Library/Caches/presentation-hub');
 	expect(isE2eCache(made)).toBe(true);
 	expect(server?.env?.HUB_CACHE_DIR).toBe(made);
+});
+
+it('브라우저 시험이 끝나면 공유 서버의 캐시를 지우고, 자동 굽기가 남긴 비교 그림은 시험 산출물 폴더에 둔다', async () => {
+	const output = await tempDir('ph-output-');
+	cleanups.push(output.cleanup);
+	const config = { projects: [{ outputDir: output.dir }] } as FullConfig;
+	const picture = join('bake-diagnostics', 'pages', '0123abcd', 'inline-9-compare-x1y2z3', 'diff.png');
+	vi.stubEnv('PH_E2E_DATA', '');
+
+	// 그림이 없는 실행은 산출물 폴더에 아무것도 더하지 않는다
+	for (const pictures of [[], [picture]]) {
+		const cache = await tempDir('ph-e2e-cache-');
+		cleanups.push(cache.cleanup);
+		vi.stubEnv('PH_E2E_CACHE', cache.dir);
+		for (const file of pictures) {
+			await mkdir(dirname(join(cache.dir, file)), { recursive: true });
+			await writeFile(join(cache.dir, file), '차이');
+		}
+		await teardown(config);
+		await expect(stat(cache.dir)).rejects.toMatchObject({ code: 'ENOENT' });
+		expect(await readdir(output.dir)).toEqual(pictures.length ? ['bake-diagnostics'] : []);
+	}
+	expect(await readFile(join(output.dir, picture), 'utf8')).toBe('차이');
 });
