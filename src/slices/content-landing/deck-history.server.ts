@@ -15,31 +15,43 @@ type Place = { root: string; head: string };
 
 const LOG = [
 	'log', '--raw', '--no-abbrev', '--no-renames', '-z', '--format=%H%x00%P%x00%ct%x00%s',
-	// 한쪽 부모와 같은 합치기는 그 부모의 저장이 이미 보이므로, 양쪽과 다를 때만 첫 부모의 원문과 함께 받는다.
-	'--diff-merges=combined'
+	// 합치기는 덱이 달라진 부모마다 한 번씩 나온다.
+	'--diff-merges=separate'
 ];
-/** 합치기에서 한쪽만 남긴 덱도 다른 쪽의 저장을 모두 보이고, 같은 초에 저장해도 부모가 자식보다 먼저 오지 않는다. */
-const WHOLE = ['--full-history', '--date-order'];
+/**
+ * 양쪽의 저장을 모두 보인다. 합치기는 양쪽이 저마다 고친 덱을 합친 것만 남는다. 그래서 충돌에서 한쪽을 버린 합치기도 보이고, 맨 위의
+ * 판이 늘 지금의 덱이다. 같은 초에 저장해도 부모가 자식보다 먼저 오지 않는다.
+ */
+const WHOLE = ['--simplify-merges', '--date-order'];
 
 /** 일반 파일이 아닌 deck.json은 덱이 아니다. */
 const fileOf = (mode: string, oid: string) => mode === '100644' || mode === '100755' ? oid : null;
 
 /** 이 덱 파일을 바꾼 커밋을 새것부터 준다. */
 async function deckSaves(root: string, from: string, id: string, walk = WHOLE): Promise<DeckSave[]> {
-	const output = await gitBytes(root, [...LOG, ...walk, from, '--', 'decks/' + id + '/deck.json']);
+	const file = 'decks/' + id + '/deck.json';
+	const output = await gitBytes(root, [...LOG, ...walk, from, '--', file]);
+	const saves = new Map<string, DeckSave>();
 	// 커밋 제목은 허브 밖에서 온 글이라 UTF-8이 아닐 수 있다.
 	const rows = new TextDecoder().decode(output)
-		.matchAll(/([0-9a-f]{40,64})\0([0-9a-f ]*)\0(\d+)\0([^\0]*)\0(?:\0?\n?(:+)([^\0:]+)\0[^\0]+\0)?/g);
-	return [...rows].flatMap(([, commit, parents, time, title, colons, raw]) => {
-		if (!raw) return [];
-		// 콜론은 견준 부모의 수다. 부모마다의 모드와 결과의 모드 뒤에 같은 차례의 이름이 온다.
-		const fields = raw.split(' ');
-		const files = Array.from({ length: colons.length + 1 }, (_, i) => fileOf(fields[i], fields[colons.length + 1 + i]));
-		return [{
-			commit, at: Number(time) * 1000, title, parents: parents.split(' ').length,
-			before: files[0], after: files[colons.length]
-		}];
-	});
+		.matchAll(/([0-9a-f]{40,64})\0([0-9a-f ]*)\0(\d+)\0([^\0]*)\0((?:[\0\n]*:[^\0]+\0[^\0]+\0)*)/g);
+	for (const [, commit, names, time, title, files] of rows) {
+		// deck.json이 폴더이면 그 안의 파일이 온다. 덱 파일의 줄만 읽는다.
+		const [raw] = [...files.matchAll(/:([^\0]+)\0([^\0]+)\0/g)].filter(([, , path]) => path === file);
+		if (!raw) continue;
+		const known = saves.get(commit);
+		if (known) {
+			// 양쪽 부모와 모두 다른 합치기다. 첫 부모와 견준 것을 그대로 두고, Git이 이력을 줄이며 뺀 부모도 센다.
+			known.parents = Math.max(known.parents, 2);
+			continue;
+		}
+		const [mode, nextMode, oid, next] = raw[1].split(' ');
+		saves.set(commit, {
+			commit, at: Number(time) * 1000, title, parents: names.split(' ').length,
+			before: fileOf(mode, oid), after: fileOf(nextMode, next)
+		});
+	}
+	return [...saves.values()];
 }
 
 /** 같은 원문을 두 번 읽지 않는다. UTF-8이 아닌 원문은 태그만 있다. */

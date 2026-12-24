@@ -1,11 +1,13 @@
 /** 커밋의 목록을 판으로 묶고 나눠 읽는 규칙을 가짜 원문으로 확인한다. Git에서 읽는 일은 통합 시험이 본다. */
 import { expect, it } from 'vitest';
-import { DECK_ACTIONS, FILES_TITLE, saveKind, versionPage, type DeckDifference, type DeckSave } from './deck-history.wire.ts';
+import {
+	DECK_ACTIONS, FILES_TITLE, KEPT_TITLE, MEDIA_TITLE, saveKind, versionPage, type DeckDifference, type DeckSave
+} from './deck-history.wire.ts';
 
 const MINUTE = 60_000;
 const none = { added: [], removed: [], changed: [], moved: [], settings: [] };
 
-/** 원문은 이름이 곧 내용이다. 「?」가 든 원문은 읽을 수 없고, 「=」 뒤가 다른 원문은 달라진 것이 없다. */
+/** 원문은 이름이 곧 내용이다. 「?」가 든 원문은 읽을 수 없고, 「=」 뒤가 다른 원문은 견줌이 다른 것을 보지 못한다. */
 const difference = (before: string | null, after: string): DeckDifference | null => {
 	if (before?.includes('?') || after.includes('?')) return null;
 	if (before === null) return { ...none, added: ['a'] };
@@ -46,7 +48,7 @@ it.each([
 
 it('쓰는 쪽이 쓰는 말은 저마다 다른 종류로 읽힌다', () => {
 	for (const [kind, word] of Object.entries(DECK_ACTIONS)) expect(saveKind({ title: '덱 book ' + word, parents: 1 })).toBe(kind);
-	expect(saveKind({ title: FILES_TITLE, parents: 1 })).toBe('files');
+	for (const title of [FILES_TITLE, MEDIA_TITLE, KEPT_TITLE]) expect(saveKind({ title, parents: 1 }), title).toBe('files');
 });
 
 it('같은 종류의 저장은 10분까지 이어 묶고, 넘거나 종류가 바뀌면 나눈다', async () => {
@@ -60,6 +62,15 @@ it('같은 종류의 저장은 10분까지 이어 묶고, 넘거나 종류가 �
 		{ commit: 'c4', tag: '"e"', at: 31 * MINUTE + 1, from: 31 * MINUTE + 1, count: 1, kind: 'save', difference: { ...none, changed: ['d>e'] } },
 		{ commit: 'c3', tag: '"d"', at: 21 * MINUTE, from: MINUTE, count: 3, kind: 'save', difference: { ...none, changed: ['a>d'] } },
 		{ commit: 'c0', tag: '"a"', at: 0, from: 0, count: 1, kind: 'create', difference: { ...none, added: ['a'] } }
+	]);
+});
+
+it('시계를 되돌린 뒤의 저장도 10분 안에서만 묶고, 처음 때가 마지막 때보다 늦지 않다', async () => {
+	expect((await versions([
+		{ minute: 100, text: 'a', title: '덱 book 생성' },
+		{ minute: 120, text: 'b' }, { minute: 118, text: 'c' }, { minute: 2, text: 'd' }
+	]))?.map(({ commit, at, from, count }) => [commit, at / MINUTE, from / MINUTE, count])).toEqual([
+		['c3', 2, 2, 1], ['c2', 118, 118, 2], ['c0', 100, 100, 1]
 	]);
 });
 
@@ -93,20 +104,26 @@ it('나란히 간 두 줄기의 저장은 시각이 이어져도 묶지 않고 �
 	]);
 });
 
-it('고쳤다가 되돌린 묶음은 빼고, 읽을 수 없는 원문이 있는 묶음은 차이 없이 남긴다', async () => {
+it('고쳤다가 되돌린 묶음만 뺀다. 읽을 수 없거나 견줌이 보지 못하는 칸만 달라진 판은 남긴다', async () => {
 	expect((await versions([
 		{ minute: 0, text: 'a', title: '덱 book 생성' },
-		{ minute: 20, text: 'b' }, { minute: 21, text: 'a=2' },
+		{ minute: 20, text: 'b' }, { minute: 21, text: 'a' },
 		{ minute: 40, text: '?' }, { minute: 60, text: 'c' }, { minute: 80, text: 'c=2' }
 	]))?.map(({ commit, tag, difference }) => [commit, tag, difference])).toEqual([
-		['c4', '"c"', null], ['c3', '"?"', null], ['c0', '"a"', { ...none, added: ['a'] }]
+		['c5', '"c=2"', none], ['c4', '"c"', null], ['c3', '"?"', null], ['c0', '"a"', { ...none, added: ['a'] }]
 	]);
 });
 
 it('30묶음씩 이어 읽으면 빠지거나 겹치는 판이 없고, 뺀 묶음은 수에 들지 않는다', async () => {
-	// 앞 묶음과 같은 원문이 셋마다 하나씩 낀다.
-	const rows = Array.from({ length: 105 }, (_, i) => ({ minute: i * 20, text: 't' + (i - (i % 3 === 2 ? 1 : 0)) + '=' + i }));
-	const saves = line(rows);
+	// 고쳤다가 곧 되돌린 묶음이 셋마다 하나씩 낀다.
+	const undone = new Set<string>();
+	const rows = Array.from({ length: 105 }, (_, i) => i % 3 === 2
+		? [{ minute: i * 20, text: 'x' + i }, { minute: i * 20 + 1, text: 't' + (i - 1) }]
+		: [{ minute: i * 20, text: 't' + i }]);
+	rows.flat().forEach((_, i) => {
+		if (i % 4 > 1) undone.add('c' + i);
+	});
+	const saves = line(rows.flat());
 	const { result, read } = page(saves);
 	const first = await result;
 	expect(first?.versions).toHaveLength(30);
@@ -115,7 +132,7 @@ it('30묶음씩 이어 읽으면 빠지거나 겹치는 판이 없고, 뺀 묶�
 	const third = await page(saves, second?.more ?? '').result;
 	expect([second?.versions.length, third?.versions.length, third?.more]).toEqual([30, 10, null]);
 	const seen = [first, second, third].flatMap((one) => one?.versions.map(({ commit }) => commit));
-	expect(seen).toEqual(saves.filter((_, i) => (saves.length - 1 - i) % 3 !== 2).map(({ commit }) => commit));
+	expect(seen).toEqual(saves.map(({ commit }) => commit).filter((commit) => !undone.has(commit)));
 	// 그 사이 새 저장이 와도 이어 읽는 자리는 같다.
 	const later = [{ ...saves[0], commit: 'new', at: saves[0].at + 1, before: saves[0].after, after: 'new' }, ...saves];
 	expect(await page(later, first?.more ?? '').result).toEqual(second);

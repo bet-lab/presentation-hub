@@ -1,7 +1,7 @@
 /** 덱의 판을 실제 Git 이력에서 읽는다. 갈라졌다 합친 이력은 커밋한 때와 부모를 정해 재현한다. */
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, symlink, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
@@ -169,21 +169,49 @@ describe('덱의 판', { timeout: 60_000 }, () => {
 		expect(row(caught)).toMatchObject({ kind: 'merge', count: 1, difference: { ...none, changed: ['z'] } });
 		expect(versions.reduce((sum, { count }) => sum + count, 0)).toBe(6);
 
-		// 갈라진 두 저장 가운데 한쪽만 남겨 합치면 합치기는 새 판이 아니지만, 버린 쪽의 저장도 이력에 남는다.
-		await git('checkout', '-qb', 'other');
-		const theirs = await save('실험 작업 사본 저장', 1000, book('theirs', 'l1'));
-		await git('checkout', '-q', 'main');
-		const ours = await save('덱 book 저장', 1000, book('ours', 'l1'));
-		await dated(root, 1001, 'merge', '-q', '-s', 'ours', '-m', 'Merge content changes', 'other');
-		expect(commits(await list('book')).slice(0, 3).toSorted()).toEqual([theirs, ours, e3].toSorted());
-
 		// 실험에서만 고친 덱을 합친 라이브에는 그 저장이 그대로 보이고 합치기는 끼지 않는다.
 		await git('checkout', '-qb', 'third');
-		const only = await save('실험 작업 사본 저장', 2000, book('ours', 'only'));
+		const only = await save('실험 작업 사본 저장', 2000, book('e3', 'only'));
 		await git('checkout', '-q', 'main');
 		await save('덱 article 생성', 2001, { [file('article')]: deck('article') });
 		await dated(root, 2002, 'merge', '-q', '-m', 'Merge content changes', 'third');
 		expect((await list('book')).versions[0]).toMatchObject({ commit: only, kind: 'files' });
+	});
+
+	it.each(['ours', 'theirs', 'deleted'])('갈라진 덱의 한쪽만 남긴 합치기(%s)는 맨 위에 지금 덱의 판으로 보이고 버린 쪽과 견준다', async (kept) => {
+		const { root, git, save, start } = await fixture();
+		const book = (a: string, z: string) => deck('book', segment('a', a), segment('z', z));
+		const made = await save('덱 book 생성', 0, { [file('book')]: book('0', '0') });
+		await git('checkout', '-qb', 'paper');
+		const experiment = book('실험', '0');
+		// 버린 쪽의 저장이 남긴 쪽보다 늦어도 맨 위는 합친 판이다.
+		const e = await save('실험 작업 사본 저장', kept === 'theirs' ? 2000 : 1000, { [file('book')]: experiment });
+		await git('checkout', '-q', 'main');
+		const live = book('0', '라이브');
+		const l = await save(kept === 'deleted' ? '덱 book 삭제' : '덱 book 저장', kept === 'theirs' ? 1000 : 2000, {
+			[file('book')]: kept === 'deleted' ? null : live
+		});
+		// 허브의 따라잡기처럼 실험에서 라이브를 합치며 파일 하나를 고르고, 라이브는 그대로 앞당긴다.
+		await git('checkout', '-q', 'paper');
+		await dated(root, 3000, 'merge', '-q', '-s', 'ours', '-m', 'Merge live into experiment', 'main');
+		if (kept === 'theirs') {
+			await writeFile(join(root, file('book')), live);
+			await git('add', file('book'));
+			await dated(root, 3000, 'commit', '-q', '--amend', '-m', 'Merge live into experiment');
+		}
+		const merged = (await git('rev-parse', 'HEAD')).trim();
+		await git('checkout', '-q', 'main');
+		await dated(root, 3000, 'merge', '-q', '--ff-only', 'paper');
+		const { list, get } = await start();
+		const { versions } = await list('book');
+		const now = kept === 'theirs' ? live : experiment;
+		expect(await readFile(join(root, file('book')), 'utf8')).toBe(now);
+		expect(versions.map(({ commit }) => commit)).toEqual(kept === 'theirs' ? [merged, e, l, made] : [merged, l, e, made]);
+		expect(versions[0]).toMatchObject({
+			kind: 'merge', tag: tagOf(now), count: 1,
+			difference: kept === 'deleted' ? { ...none, added: ['a', 'z'] } : { ...none, changed: ['a', 'z'] }
+		});
+		expect(await (await get('book', { commit: merged })).text()).toBe(now);
 	});
 
 	it('조상이 아닌 커밋은 읽지 않고, 실험의 이력은 그 실험의 HEAD에서 읽는다', async () => {
@@ -217,11 +245,16 @@ describe('덱의 판', { timeout: 60_000 }, () => {
 		await git('add', '-A');
 		const linked = await dated(root, 3000, 'commit', '-qm', '링크');
 		await unlink(join(root, file('book')));
+		// deck.json이 폴더이면 그 안의 파일을 덱의 판으로 내주지 않는다.
+		const inside = file('book') + '/note.txt';
+		const folder = [await save('폴더로 바꿈', 3100, { [inside]: '하나' }), await save('폴더 안을 고침', 3200, { [inside]: '둘' })];
+		await rm(join(root, file('book')), { recursive: true });
 		const fixed = await save('덱 book 저장', 4000, { [file('book')]: deck('book', segment('b')) });
 		const { list, get } = await start();
+		for (const commit of folder) expect((await get('book', { commit })).status).toBe(404);
 		const { versions } = await list('book');
 		expect(versions.map(({ commit, tag, kind, difference }) => [commit, tag !== '', kind, difference === null])).toEqual([
-			[fixed, true, 'save', false], [linked, false, 'other', true], [bytes, true, 'other', true],
+			[fixed, true, 'save', false], [folder[0], false, 'other', true], [linked, false, 'other', true], [bytes, true, 'other', true],
 			[marked, true, 'other', true], [made, true, 'create', false]
 		]);
 		expect((await get('book', { commit: linked })).status).toBe(404);
@@ -248,7 +281,7 @@ describe('덱의 판', { timeout: 60_000 }, () => {
 		await mkdir(bin);
 		await writeFile(join(bin, 'git'), [
 			'#!/bin/sh',
-			`case " $* " in *" --full-history "*) : > '${bin}/reading'; while [ ! -e '${bin}/go' ]; do sleep 0.05; done;; esac`,
+			`case " $* " in *" --simplify-merges "*) : > '${bin}/reading'; while [ ! -e '${bin}/go' ]; do sleep 0.05; done;; esac`,
 			`PATH='${path}' exec git "$@"`, ''
 		].join('\n'), { mode: 0o755 });
 		vi.stubEnv('PATH', bin + ':' + path);
