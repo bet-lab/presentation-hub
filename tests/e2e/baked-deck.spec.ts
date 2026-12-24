@@ -227,6 +227,15 @@ for (const mode of ['inline', 'folder'] as const) {
 			await presenter.keyboard.press('End');
 			await at(page, 8, presenter);
 			await expect(presenter.locator('.ph-presenter-next .ph-presenter-frame')).toHaveAttribute('data-state', 'end', TIME);
+			// 구운 덱에는 정지 자리의 그림이 없다. 번호와 노트 첫 줄로 고른다
+			await presenter.getByRole('button', { name: '전체 보기', exact: true }).click();
+			const tile = presenter.getByRole('button', { name: /^자리 5, 구간 2 도착, / });
+			await expect(tile.locator('.ph-overview-large')).toBeVisible();
+			await expect(tile.locator('.ph-overview-note')).toContainText('칸은 이웃만 본다');
+			await expect(presenter.locator('.ph-overview img')).toHaveCount(0);
+			await tile.click();
+			await at(page, 4, presenter);
+			await preview(presenter, 'now', TITLE);
 			check();
 		});
 

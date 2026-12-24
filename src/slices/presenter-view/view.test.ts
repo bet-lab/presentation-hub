@@ -87,14 +87,15 @@ function open() {
 		return found;
 	};
 	const stops = (): HTMLButtonElement[] => [...root.querySelectorAll<HTMLButtonElement>('.ph-presenter-stop')];
-	const [prev, next] = [...root.querySelectorAll<HTMLButtonElement>('.ph-presenter-step')];
-	if (prev === undefined || next === undefined) throw new Error('이전·다음 단추가 없다');
+	const [prev, next, all] = [...root.querySelectorAll<HTMLButtonElement>('.ph-presenter-step')];
+	if (prev === undefined || next === undefined || all === undefined) throw new Error('이전·다음·전체 보기 단추가 없다');
 	return {
 		root,
 		sent,
 		life,
 		prev,
 		next,
+		all,
 		q,
 		stops,
 		changed: (different: boolean) => changed?.(different),
@@ -259,7 +260,7 @@ describe('발표자 보기 화면', () => {
 		v.changed(false);
 		expect(v.link()).toBe('stale');
 		expect(v.text('.ph-presenter-status')).toBe('이 버전의 화면을 불러올 수 없습니다. 두 창을 다시 열어 주세요.');
-		expect([...v.root.querySelectorAll('button')].every((b) => b.disabled)).toBe(true);
+		expect([...v.root.querySelectorAll('button')].filter((b) => b !== v.all).every((b) => b.disabled)).toBe(true);
 		v.key('ArrowRight');
 		v.next.click();
 		v.q<HTMLButtonElement>('.ph-presenter-reset').click();
