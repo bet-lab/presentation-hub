@@ -2,7 +2,7 @@
 import type { DeckIssueJson } from './deck.wire.ts';
 import type { EditJson } from './edit.client.ts';
 import type { DeckJson, JsonObject, SegmentJson } from './format.wire.ts';
-import type { PreviewGenerationJson, PreviewState, PreviewTargetJson } from './preview.client.ts';
+import type { MissingValueJson, PreviewGenerationJson, PreviewState, PreviewTargetJson } from './preview.client.ts';
 
 export type EditorPosition = { segment: string; beat: number };
 export type EditorCommand = 'insert' | 'undo' | 'redo' | 'save' | 'addBeat';
@@ -37,6 +37,8 @@ export type EditorView = {
 	writable: boolean;
 	warnings: DeckIssueJson[];
 	preview: PreviewState | null;
+	/** 덧씌운 값 가운데 지금 그림에서 걸지 못한 것 */
+	missing?: readonly MissingValueJson[];
 	revision: number;
 	library: number;
 	savedTag: string | null;

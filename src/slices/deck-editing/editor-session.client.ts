@@ -5,7 +5,7 @@ import { formatDeck, type DeckJson } from './format.wire.ts';
 import type { EditorActions, EditorPosition, EditorProps, EditorView } from './editor.client.ts';
 import { positionOf, samePosition, sameTarget, targetIn } from './editor-position.client.ts';
 import { mediaProblem } from './editor-clipboard.client.ts';
-import { createDeckPreview, type PreviewState, type PreviewTargetJson } from './preview.client.ts';
+import { createDeckPreview, type MissingValueJson, type PreviewState, type PreviewTargetJson } from './preview.client.ts';
 import { createDeckMedia } from './media.client.ts';
 import { deckUrl } from './save-api.wire.ts';
 import { createDeckSave, type DeckSaveState, type SaveOperation } from './save.client.ts';
@@ -40,6 +40,7 @@ export function createEditorSession(options: Options) {
 	let target: PreviewTargetJson | null = null;
 	let chosen: string[] = [];
 	let preview: PreviewState | null = null;
+	let missing: readonly MissingValueJson[] = [];
 	let bridge: ReturnType<typeof createDeckPreview> | null = null;
 	let save: DeckSaveState = { label: '저장 중', pending: 0, writable: false, conflict: null, hold: null, error: null };
 	let closed = false;
@@ -89,7 +90,7 @@ export function createEditorSession(options: Options) {
 		const segment = deck.segments.find((row) => row.id === target?.segment) ?? null;
 		return {
 			deck, segment, chosen, target, generation, previews, workspace, asset, writable: !closed && save.writable,
-			warnings, preview, revision, library, savedTag: saving.savedTag
+			warnings, preview, missing, revision, library, savedTag: saving.savedTag
 		};
 	}
 
@@ -268,6 +269,7 @@ export function createEditorSession(options: Options) {
 		bridge?.dispose();
 		bridge = null;
 		preview = null;
+		missing = [];
 		temporary = false;
 	}
 
@@ -283,6 +285,11 @@ export function createEditorSession(options: Options) {
 				publish(state) {
 					if (closed || bridge !== link) return;
 					preview = state;
+					publish();
+				},
+				missed(next) {
+					if (closed || bridge !== link) return;
+					missing = next;
 					publish();
 				}
 			});
