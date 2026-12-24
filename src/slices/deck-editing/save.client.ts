@@ -125,7 +125,7 @@ export function createDeckSave(port: SavePort) {
 	let quiet = false;
 	let cancel: (() => void) | null = null;
 	let running = false;
-	/** 다른 요청이 이 덱을 바꾸는 중이다. running과 함께 켜져 조회와 저장이 끝난 뒤로 밀린다. */
+	/** 다른 요청이 이 덱을 바꾸는 중이다. running과 함께 켜져 조회와 저장이 끝난 뒤로 밀리고, 결과를 모르면 다시 읽을 때까지 남는다. */
 	let transferring = false;
 	let readRequested = false;
 	let sceneChange = false;
@@ -372,7 +372,7 @@ export function createDeckSave(port: SavePort) {
 
 	/** 확인한 판 그대로이고 보내거나 읽는 것이 없을 때만 그 태그를 준다. */
 	function settled() {
-		return !signal.aborted && !running && !readError && current instanceof SavedDeck ? current.tag.text : null;
+		return !signal.aborted && !running && !transferring && !readError && current instanceof SavedDeck ? current.tag.text : null;
 	}
 
 	/**
@@ -391,11 +391,15 @@ export function createDeckSave(port: SavePort) {
 			// 보낸 요청의 결과를 모른다. 태그를 받지 못한 때와 같이 서버의 판을 확인한다.
 		}
 		if (signal.aborted) return false;
-		running = transferring = false;
+		running = false;
 		if (!next) {
+			// 옮겨졌는지 모르는 동안의 편집은 읽고 나면 충돌이 된다. 조회를 마친 뒤에 연다.
 			await refresh();
+			transferring = false;
+			publish();
 			return false;
 		}
+		transferring = false;
 		current = next;
 		refusal = null;
 		accept?.();

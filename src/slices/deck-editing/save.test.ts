@@ -1252,6 +1252,36 @@ it.each(['null', '틀린 태그', '예외'])('요청이 %s로 끝나면 서버�
 	}
 });
 
+it('결과를 모르는 요청 뒤에는 서버의 판을 읽을 때까지 저장 중이고 편집을 받지 않는다', async () => {
+	const after = deck('뺀 뒤');
+	for (const [answer, history, view] of [
+		[revision(), [deck()], { label: '저장됨', writable: true, error: null }],
+		[revision('b', after), [deck(), after], { label: '저장됨', writable: true, error: null }],
+		[refused(503), [deck()], { label: '저장 못 함', error: '거절됨' }],
+		[new Error('끊김'), [deck()], { label: '저장 못 함', error: '덱과 판 정보를 다시 읽지 못했습니다.' }]
+	] as const) {
+		const tab = await opened();
+		const gate = Promise.withResolvers<Response>();
+		tab.responses.push(gate.promise);
+		const move = transfer(tab);
+		const from = tab.views.length;
+		move.gate.resolve(null);
+		await expect.poll(() => tab.calls.length).toBe(2);
+		expect(tab.view).toMatchObject({ label: '저장 중', pending: 1, writable: false, error: null });
+		expect(tab.save.savedTag).toBeNull();
+		expect(tab.save.confirm('setNotes', deck('그사이 편집'))).toBe(false);
+		if (answer instanceof Error) gate.reject(answer);
+		else gate.resolve(answer);
+		expect(await move.result).toBe(false);
+		expect(tab.view).toMatchObject({ pending: 0, conflict: null, ...view });
+		expect(tab.history).toEqual(history);
+		// 답이 온 뒤에 한 번에 바뀐다
+		const seen = tab.views.slice(from).map(({ label, writable }) => label + writable);
+		expect(new Set(seen.slice(0, -1))).toEqual(new Set(['저장 중false']));
+		expect(tab.writes).toEqual([]);
+	}
+});
+
 it('저장한 판이 아니거나 쓸 수 없으면 요청을 시작하지 않고, 도는 동안 또 시작하지 않는다', async () => {
 	const tab = await opened();
 	const never = async () => { throw new Error('보내면 안 된다'); };
