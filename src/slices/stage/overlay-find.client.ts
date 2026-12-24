@@ -1,5 +1,5 @@
 import { FieldPlace, type Adjustment, type OrderPlace } from './overlay.model.ts';
-import { ElementText, FieldPath } from './overlay.values.ts';
+import { ElementText, FieldPath, withoutUnseen } from './overlay.values.ts';
 import type { SceneProps } from './scene-input.values.ts';
 
 // 덧씌운 값이 걸릴 요소를 찾는다. 화면의 글을 구간의 내용(props)과 견주므로 화면의 자리가 밀려도 따라간다. 엉뚱한 요소에 걸릴 수
@@ -65,11 +65,26 @@ export const hasOwnText = (seen: Seen): boolean => seen.own.trim() !== '';
 
 // ---------- 내용 ----------
 
-/** 내용의 글이나 수 하나. keys 는 그 글을 견주는 꼴이고, 여러 줄이면 온 글 다음에 줄마다 하나씩 둔다 */
-export type Leaf = { readonly path: Pointer; readonly text: string; readonly isNumber: boolean; readonly keys: readonly string[] };
+/** 글 하나를 견주는 꼴. 적은 그대로가 먼저이고, 장면이 걷어 낼 표시가 있으면 그것을 뺀 꼴이 뒤에 온다 */
+type Forms = readonly string[];
 
-/** 화면의 글과 내용의 글을 견주는 꼴. 장면은 글을 낱말이나 글자로 쪼개 그리므로 빈칸은 보지 않는다 */
-export const keyOf = (text: string): string => text.replace(/\s+/g, '');
+/** 내용의 글이나 수 하나. whole 은 온 글, lines 는 여러 줄인 글의 줄마다, keys 는 그 꼴 모두다 */
+export type Leaf = {
+	readonly path: Pointer;
+	readonly text: string;
+	readonly isNumber: boolean;
+	readonly whole: Forms;
+	readonly lines: readonly Forms[];
+	readonly keys: readonly string[];
+};
+
+/** 화면의 글과 내용의 글을 견주는 꼴. 장면은 글을 낱말이나 글자로 쪼개 그리고 보이지 않는 글자를 끼우므로, 빈칸과 함께 보지 않는다 */
+export const keyOf = (text: string): string => withoutUnseen(text).replace(/\s+/g, '');
+/** 장면이 그리지 않고 걷어 내는 표시를 뺀 글: **강조**, [강조], {강조}, $수식$. $5 나 ~5% 처럼 짝이 없는 기호는 글이다 */
+const bareOf = (text: string): string =>
+	text.replace(/\$([^$]+)\$/g, (_, formula: string) => formula.replace(/[_^{}~]/g, ''))
+		.replace(/\*\*(.+?)\*\*/gs, '$1').replace(/\[([^\]]+)\]|\{([^}]+)\}/g, '$1$2');
+const formsOf = (text: string, bare: string): Forms => [...new Set([keyOf(text), keyOf(bare)])].filter((key) => key !== '');
 /** 쪼개 그린 글을 알아보는 꼴. 장면은 강조 표시와 괄호를 걷어 내고 그리고 목록의 글 앞에 번호를 붙이므로, 기호와 앞 번호를 뺀다 */
 const plainOf = (key: string): string => key.replace(/[^\p{L}\p{N}]+/gu, '').replace(/^\p{N}+(?=\p{L})/u, '') || key;
 const linesOf = (text: string): string[] => (text.includes('\n') ? [text, ...text.split('\n')] : [text]);
@@ -77,8 +92,12 @@ const linesOf = (text: string): string[] => (text.includes('\n') ? [text, ...tex
 export const leavesOf = (value: unknown, path: Pointer = []): Leaf[] => {
 	if (typeof value === 'string' || typeof value === 'number') {
 		const text = String(value);
-		const keys = [...new Set(linesOf(text).map(keyOf))].filter((key) => key !== '');
-		return keys.length === 0 ? [] : [{ path, text, isNumber: typeof value === 'number', keys }];
+		const bare = bareOf(text);
+		const whole = formsOf(text, bare);
+		if (whole.length === 0) return [];
+		const bareLines = bare.split('\n');
+		const lines = bareLines.length === 1 ? [] : text.split('\n').map((line, index) => formsOf(line, bareLines[index] ?? ''));
+		return [{ path, text, isNumber: typeof value === 'number', whole, lines, keys: [...new Set([whole, ...lines].flat())] }];
 	}
 	if (typeof value !== 'object' || value === null) return [];
 	return Object.entries(value).flatMap(([name, child]) => leavesOf(child, [...path, name]));
@@ -243,9 +262,9 @@ export function createFinder(adjust: readonly Pick<Adjustment, 'place'>[], props
 			const direct = [...chosen];
 			for (const leaf of inside) {
 				if (direct.some(({ from }) => from !== null && covers(from, leaf.path))) continue;
-				const [whole = '', ...lines] = leaf.keys;
-				const found = showingIn(target, leaf, whole);
-				for (const seen of found.length > 0 ? found : lines.flatMap((line) => showingIn(target, leaf, line))) chosen.add(seen);
+				const shownAs = (forms: Forms): readonly Seen[] => forms.map((key) => showingIn(target, leaf, key)).find((seen) => seen.length > 0) ?? [];
+				const found = shownAs(leaf.whole);
+				for (const seen of found.length > 0 ? found : leaf.lines.flatMap(shownAs)) chosen.add(seen);
 			}
 			return chosen.size < 2 ? [...chosen] : screen.all.filter((seen) => chosen.has(seen));
 		};
@@ -266,10 +285,10 @@ export function createFinder(adjust: readonly Pick<Adjustment, 'place'>[], props
 			if (text === null) return here !== null && (kept || place.siblings === null) ? [here] : [];
 
 			const written = (seen: Seen, part: 'own' | 'full'): boolean => ElementText.of(seen[part])?.text === text.text;
+			if (here !== null && (kept || place.siblings === null) && (written(here, 'own') || written(here, 'full'))) return [here];
 			const tagged = screen.all.filter((seen) => seen.tag === place.tag.text);
 			const own = tagged.filter((seen) => written(seen, 'own'));
 			const same = own.length > 0 ? own : tagged.filter((seen) => written(seen, 'full') && !seen.children.some((child) => written(child, 'full')));
-			if (here !== null && same.includes(here) && (same.length === 1 || kept || place.siblings === null)) return [here];
 			// 그 자리의 글이 숫자만 바뀐 것이면, 옮겨진 것인지 올라가는 숫자인지 가릴 수 없다
 			if (same.length === 1) return here !== null && kept && digitsApart(here.full, text.text) ? [] : same;
 			if (same.length > 1 || here === null || !kept) return [];
