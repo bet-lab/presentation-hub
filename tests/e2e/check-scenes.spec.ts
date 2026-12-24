@@ -43,6 +43,7 @@ const GOOD_SCENES = [
 	'clip-cards',
 	'clip-titles',
 	'css-motion',
+	'edge-bleed',
 	'edge-box',
 	'edge-label',
 	'edge-normal',
@@ -371,6 +372,56 @@ const EDGE_RUNS = `<span class="bare" style="font-size:96px;line-height:48px">�
 <div style="position:absolute;top:-40px;left:900px;visibility:hidden;font-size:48px"><span class="revived" style="visibility:visible">수요</span></div>
 `;
 
+/** 가장 바깥에 캔버스를 덮으며 자르는 상자를 둔 장면. 그 안의 상자는 [이름, 자리와 꾸밈, 내용]마다 하나다 */
+const framed = (boxes: readonly (readonly [name: string, style: string, inside: string])[]): string => `<script lang="ts">
+	import type { SceneInput } from '@presentation-hub/scene-kit';
+
+	let { canvas }: SceneInput = $props();
+</script>
+
+<main style="position:relative;overflow:hidden;width:{canvas.width}px;height:{canvas.height}px;font-size:40px;line-height:56px;white-space:nowrap">
+${boxes.map(([name, style, inside]) => `\t<div class="${name}" style="position:absolute;${style}">${inside}</div>\n`).join('')}</main>
+`;
+
+/**
+ * 캔버스 가장자리에 걸려 일부만 보이는 글 여덟. 오른쪽으로 나간 한 줄(.right), 첫 줄만 보이고 둘째 줄은 캔버스 아래에 있는 두 줄
+ * (.below), 흐리게 보이는 글(.faint), 캔버스 밖으로 나간 카드 안의 글(.card), 폭이 0 인 자리에 걸어 둔 이름표(.label), 위로 나간 90°
+ * 돌린 글(.turned), 캔버스를 덮으며 자르는 상자를 한 겹 더 두른 글(.inner), 자리를 정하지 않아 글을 자르지 못하는 상자 안의 글(.loose)
+ */
+const EDGE_CUTS = framed([
+	['right', 'top:80px;left:1200px', '기온 변화와 수요'],
+	['below', 'bottom:-56px;left:80px', '첫째 줄<br />둘째 줄'],
+	['faint', 'top:200px;left:-60px;opacity:0.4', '기온 변화'],
+	['card', 'top:320px;left:1100px;width:400px;height:80px;overflow:hidden;border-radius:12px', '기온 변화와 수요'],
+	['label', 'top:440px;left:1240px;width:0', '이름표'],
+	['turned', 'top:-20px;left:600px;rotate:90deg', '기온 변화'],
+	['layer', 'inset:0;overflow:hidden', '<div class="inner" style="position:absolute;top:520px;left:1200px">기온 변화와 수요</div>'],
+	['stand', 'top:600px;left:0', '<div style="overflow:hidden;width:200px;height:20px"><div class="loose" style="position:absolute;top:0;left:-60px">기온 변화</div></div>']
+]);
+
+/**
+ * 캔버스 가장자리에 걸치거나 밖에 있어도 통과하는 것들. 밖에서 기다리는 글(.waiting), 투명해서 보이지 않는 글(.unseen)과 투명한 상자
+ * 안의 글(.veiled), 따로 둔 자르는 상자(.ticker)나 clip-path(.cutout)로 일부러 잘라 보이는 글, 도형(.dot), 뒤의 빈칸만 나간 글(.blanks),
+ * 가장자리에 붙인 글(.top, .side). 위 끝에 붙인 제목은 글자 상자가 줄 상자보다 커서 위로 조금 나가지만 글자는 잘리지 않는다. 1 배나 0 도로
+ * 적은 변형(.same, .still), 좁은 줄 높이(.tight), 90° 돌린 이름표(.spun), 세로쓰기(.tall)로 붙인 글도 같다
+ */
+const EDGE_BLEED = framed([
+	['waiting', 'top:80px;left:1400px', '기온 변화와 수요'],
+	['unseen', 'top:160px;left:1200px;opacity:0', '기온 변화와 수요'],
+	['veiled', 'top:240px;left:1200px;opacity:0', '<span>기온 변화와 수요</span>'],
+	['ticker', 'top:320px;left:0;right:0;height:56px;overflow:hidden', '<div style="position:absolute;left:1200px">기온 변화와 수요</div>'],
+	['cutout', 'top:560px;left:-200px;clip-path:inset(0 0 0 200px)', '기온 변화와 수요의 관계'],
+	['dot', 'top:400px;left:1200px;width:200px;height:200px;border-radius:50%;background:navy', ''],
+	['blanks', 'top:480px;left:1000px;white-space:pre', "합계 12{' '.repeat(60)}"],
+	['top', 'top:0;left:80px;font-size:64px;line-height:1.1', '기온 변화'],
+	['same', 'top:0;left:480px;font-size:64px;line-height:1.1;scale:1', '기온 변화'],
+	['still', 'top:0;left:880px;font-size:64px;line-height:1.1;rotate:0deg', '기온 변화'],
+	['side', 'top:640px;right:0', '기온 변화'],
+	['tight', 'bottom:0;left:480px;font-size:96px;line-height:0.9', 'DEMAND'],
+	['spun', 'top:120px;left:0;font-size:64px;line-height:1;transform:rotate(-90deg) translateX(-100%);transform-origin:left top', 'Revenue'],
+	['tall', 'top:120px;right:-4px;font-size:64px;line-height:1.2;writing-mode:vertical-rl', 'Revenue']
+]);
+
 /** 줄 높이가 글자 크기와 같은(64px) 너비 400px 의 잘라 내는 상자 */
 const TIGHT_CLIP = 'width:400px;overflow:hidden;font-size:64px;line-height:1';
 
@@ -677,6 +728,8 @@ const good = once(async () => {
 	await writeScene(content.root, 'edge-label', edgeTitle(0, NAVY_WORDS));
 	await writeScene(content.root, 'edge-normal', edgeTitle(0, '기온 변화와 에너지 수요'));
 	await writeScene(content.root, 'edge-box', edgeTitle(20, NAVY_WORDS));
+	// 가장 바깥 상자가 캔버스를 덮으며 자르는 장면에서 보이지 않는 글, 따로 둔 창 안의 글, 글이 아닌 것은 가장자리에 걸쳐도 된다
+	await writeScene(content.root, 'edge-bleed', EDGE_BLEED);
 	// 세로로 잘라 내는 상자도 글이 다 보이면 통과한다
 	await writeScene(content.root, 'clip-titles', CLIP_TITLES);
 	await writeScene(content.root, 'clip-cards', CLIP_CARDS);
@@ -708,7 +761,8 @@ async function keepImages(output: string): Promise<Kept[]> {
  * 그려 보면 걸리는 내용. 시험용 내용의 복사본에 위반 장면(rewind-break, overflow, path-break, missing-media, return-middle,
  * revisit-end, sibling-note, revealed-note, wide-label, nested-title, trim-title, padding-title, flat-title, short-title,
  * turned-title, missing-background)과 글이 잘리는 상자를 모은 장면(cut-cards), 캔버스 위로 잘리는 인라인 조각을 모은 장면
- * (edge-runs), 키워서 글이 잘리는 상자를 모은 장면(zoom-cuts), 색인이 잘린 영상을 둔 장면(tail-clip), 물체의 이름이 틀린 장면(wrong-names)을 넣고,
+ * (edge-runs), 캔버스를 덮으며 자르는 상자 안에서 캔버스 가장자리에 잘리는 글을 모은 장면(edge-cuts), 키워서 글이 잘리는 상자를 모은
+ * 장면(zoom-cuts), 색인이 잘린 영상을 둔 장면(tail-clip), 물체의 이름이 틀린 장면(wrong-names)을 넣고,
  * media-card·srcset-card·lazy-card 가 가리키는 그림의 바이트를 그림이 아닌 것으로 바꾸고, lerp-card 와 css-motion 의 미리보기를 틀린 값으로
  * 바꾼다. 타입 오류는 두지 않는다(그려 보는 실패만으로 끝 판정이 실패하는지 본다)
  */
@@ -736,6 +790,7 @@ const bad = once(async () => {
 	}
 	await writeScene(content.root, 'cut-cards', CUT_CARDS);
 	await writeScene(content.root, 'edge-runs', EDGE_RUNS);
+	await writeScene(content.root, 'edge-cuts', EDGE_CUTS);
 	await writeScene(content.root, 'zoom-cuts', ZOOM_CUTS);
 	// 머리는 PNG 인데 그 뒤가 그림이 아닌 바이트. 형식은 머리에서 읽으므로 매체로 나가지만 브라우저는 그리지 못한다
 	// (머리부터 받는 형식이 아닌 바이트는 없는 매체다. 그 갈래는 missing-media 가 본다)
@@ -1059,6 +1114,32 @@ test.describe('pnpm check:scenes', () => {
 				expect(failure.message).toMatch(new RegExp(`span\\.${name} 가 캔버스\\(1280×\\d+\\) 밖으로 나간다\\(왼쪽 \\d+, 위 -\\d`));
 			}
 		}
+	});
+
+	test('가장 바깥 상자가 캔버스를 덮으며 자르는 장면에서도 캔버스 가장자리에 걸려 일부만 보이는 글은 canvas-overflow, 밖에서 기다리는 글과 투명한 글, 따로 둔 창 안의 글, 도형은 통과', async () => {
+		const found = of(failuresOf((await badScenes()).output), 'edge-cuts');
+		expect(found.map((failure) => [failure.rule, failure.canvas, failure.message.split(':')[0]])).toEqual(
+			CANVASES.flatMap((canvas) => ['진행도 0', '진행도 0.5', '진행도 1'].map((at) => ['canvas-overflow', canvas, at]))
+		);
+		for (const failure of found) {
+			for (const [name, place] of [
+				['right', String.raw`왼쪽 1200, 위 [\d.]+, 오른쪽 1[3-9]\d\d`],
+				['below', String.raw`왼쪽 80, 위 (?:6[67]|7[45])\d`],
+				['faint', '왼쪽 -60, '],
+				// 카드는 글을 제 안에서 보이고, 그 카드가 캔버스 밖으로 나가 글이 잘린다
+				['card', String.raw`왼쪽 1100, 위 [\d.]+, 오른쪽 1[3-4]\d\d`],
+				['label', '왼쪽 1240, '],
+				['turned', String.raw`왼쪽 [\d.]+, 위 -\d`],
+				['inner', '왼쪽 1200, '],
+				['loose', '왼쪽 -60, ']
+			]) {
+				expect(failure.message).toMatch(new RegExp(String.raw`div\.${name} 의 글이 캔버스\(1280×(?:720|800)\) 가장자리에서 잘린다\(${place}`));
+			}
+		}
+		const good = await goodScenes();
+		expect(good.code, good.output).toBe(0);
+		expect(drawnOf(good.output)).toContain('edge-bleed');
+		expect(of(failuresOf(good.output), 'edge-bleed')).toEqual([]);
 	});
 
 	test('인라인 태그 안의 글이 잘리거나 줄 하나도 다 들지 않는 상자에서 잘리는 글은 canvas-overflow', async () => {

@@ -33,6 +33,7 @@ import type { PngCodec } from './png.server.ts';
  * 문서 안에서 돈다. 보이는 구간의 장면이 넘치는 곳을 요소마다 한 줄로 돌려준다. 기준은 보이는 무대(.ph-stage)가 장면에 내준
  * 상자(.ph-theme)다. 그 아래 모든 요소(맨 위 요소 여럿과 그 자손, SVG 요소도)는 캔버스 밖으로 나가지 않으며, 글을 담은 블록은
  * 제 상자 밖으로 글이 넘치지 않는다. 일부러 잘라 보이는 창(overflow 가 visible 이 아닌 조상) 안의 요소는 자리를 재지 않고 글만
+ * 본다. 다만 캔버스를 다 덮는 자르는 상자는 창이 아니라 무대와 같은 틀이라, 그 안의 글은 캔버스 가장자리에서 잘리는지도
  * 본다. 보이지 않는 요소(visibility 가 hidden·collapse)는 재지 않고, 글 속 인라인 조각은 세로로 글자 상자의 가운데 띠만 캔버스에
  * 들면 된다. 세로로 잘라 내는 블록의 글도 같은 띠가 잘라 내는 가장자리 안에 드는지로 본다. 자리는 논리 캔버스 px 로 잰다.
  * 기준 상자가 없거나 캔버스 크기가 아니면 장면이 아니라 허브의 결함이라, 그 까닭을 글 하나로 돌려준다(그 캔버스의 render-failed)
@@ -64,24 +65,57 @@ export const overflowsInPage = ({ w, h }: { w: number; h: number }): string | st
 	// 보이지 않는 요소(계산된 visibility 가 hidden·collapse)는 자리도 글도 재지 않는다. 글 너비를 재려고 숨겨 둔 요소가 그렇다.
 	// visibility 는 물려받는 값이라 요소마다 제 값을 본다: 숨긴 조상 안에서 visible 로 되돌린 자손은 잰다
 	const unseen = (el: Element): boolean => ['hidden', 'collapse'].includes(getComputedStyle(el).visibility);
+	const crops = (el: Element): boolean => {
+		const { overflowX, overflowY } = getComputedStyle(el);
+		return overflowX !== 'visible' || overflowY !== 'visible';
+	};
 	// 조상 찾기는 기준 상자에서 멈춘다. 무대 자체가 잘라 보이는 것은 장면이 일부러 잘라 보이는 창이 아니다
 	const cropped = (el: Element): boolean => {
-		for (let p = el.parentElement; p !== null && p !== root; p = p.parentElement) {
-			const style = getComputedStyle(p);
-			if (style.overflowX !== 'visible' || style.overflowY !== 'visible') return true;
-		}
+		for (let p = el.parentElement; p !== null && p !== root; p = p.parentElement) if (crops(p)) return true;
 		return false;
 	};
-	// 돌리거나 늘인 상자와 세로쓰기 안에서는 화면에 놓인 높이가 글의 세로가 아니다. 변형이 없거나 옮기기만 하는(translate) 요소와
-	// 그 조상이 모두 그럴 때만 곧게 선 것으로 본다
-	const upright = (el: Element): boolean => {
-		for (let p: Element | null = el; p !== null && p !== root; p = p.parentElement) {
-			const style = getComputedStyle(p);
-			if (style.rotate !== 'none' || style.scale !== 'none' || style.writingMode !== 'horizontal-tb') return false;
-			if (style.transform !== 'none' && !style.transform.startsWith('matrix(1, 0, 0, 1,')) return false;
-		}
-		return true;
+	/** 계산된 rotate 값을 변형 함수로 적은 것. 그 값은 「각」, 「축 이름 각」, 「x y z 각」 가운데 하나다 */
+	const spinOf = (rotate: string): string => {
+		const spin = rotate.split(' ');
+		const angle = spin.at(-1) ?? '0deg';
+		const [axis = 'z', y = '0', z = '0'] = spin;
+		if (spin.length === 1) return `rotate(${angle})`;
+		if (spin.length === 2) return `rotate${axis.toUpperCase()}(${angle})`;
+		return `rotate3d(${axis}, ${y}, ${z}, ${angle})`;
 	};
+	/**
+	 * 요소 하나에 걸린 변형. rotate, scale, transform 을 브라우저가 거는 차례로 곱한 것이다. 평면의 값(각 하나, 배율 둘 이하)은 평면의
+	 * 함수로 적어, 곱한 행렬이 평면인지(is2D)가 값 그대로 남게 한다
+	 */
+	const ownTurn = (style: CSSStyleDeclaration): DOMMatrix => {
+		const [sx = '1', sy = sx, sz] = style.scale.split(' ');
+		const parts = [
+			style.rotate === 'none' ? '' : spinOf(style.rotate),
+			style.scale === 'none' ? '' : sz === undefined ? `scale(${sx}, ${sy})` : `scale3d(${sx}, ${sy}, ${sz})`,
+			style.transform === 'none' ? '' : style.transform
+		].filter((part) => part !== '');
+		return parts.length === 0 ? new DOMMatrix() : new DOMMatrix(parts.join(' '));
+	};
+	// 변형은 상자 하나로 놓이는 요소에만 걸린다. 상자를 만들지 않는 요소(display: contents)와 줄을 따라 놓이는 인라인 상자(inline,
+	// inline list-item, ruby, ruby-text)에 적은 rotate·scale·transform 은 계산된 값에는 남지만 화면에 걸리지 않는다
+	const FLOWED = ['inline', 'contents', 'inline list-item', 'ruby', 'ruby-text'];
+	/** 요소와 그 조상(기준 상자 아래)의 변형을 모두 곱한 것. 변형이 걸리지 않는 조상(FLOWED)의 값은 곱하지 않는다 */
+	const turnOf = (el: Element): DOMMatrix => {
+		const chain: Element[] = [];
+		for (let p: Element | null = el; p !== null && p !== root; p = p.parentElement) {
+			if (!FLOWED.includes(getComputedStyle(p).display)) chain.unshift(p);
+		}
+		return chain.reduce((matrix, p) => matrix.multiply(ownTurn(getComputedStyle(p))), new DOMMatrix());
+	};
+	/** 가로쓰기한 글을 돌리거나 뒤집지 않고 옮기거나 늘이고 줄이기만 했으면 그 배율(가로, 세로). 아니면 null 이다 */
+	const stretchOf = (el: Element): readonly [number, number] | null => {
+		const m = turnOf(el);
+		const level = getComputedStyle(el).writingMode === 'horizontal-tb' && m.m34 === 0 && Math.max(Math.abs(m.b), Math.abs(m.c)) < 1e-3;
+		return level && m.a > 0 && m.d > 0 ? [m.a, m.d] : null;
+	};
+	// 돌리거나 늘인 상자와 세로쓰기 안에서는 화면에 놓인 높이가 글의 세로가 아니다. 변형을 모두 곱한 결과가 옮기기뿐이면 곧게 선
+	// 것이다. 1 배(scale: 1)나 0 도로 적은 변형, 서로 지우는 변형도 그렇다
+	const upright = (el: Element): boolean => stretchOf(el)?.every((by) => Math.abs(by - 1) < 1e-3) ?? false;
 	// 글자 상자(인라인 조각이나 글 마디가 한 줄에서 차지하는 상자) 하나에서 꼭 보여야 하는 세로 띠. 글자 상자는 글꼴이 정해 줄
 	// 상자보다 위아래로 조금 크다(64px 글자에 76px. 줄 70.4px 이면 위아래로 3px 씩 나간다). 줄 높이를 정한 글은 줄 높이와 글자 크기
 	// 가운데 큰 것만큼의 가운데 띠가 보이면 글자가 잘리지 않은 것으로 본다. 줄 높이가 normal 이면 줄 상자가 곧 글자 상자라 전부가
@@ -140,49 +174,96 @@ export const overflowsInPage = ({ w, h }: { w: number; h: number }): string | st
 		while (holder !== null && holder !== root && inline(holder)) holder = holder.parentElement;
 		if (holder instanceof HTMLElement && holder !== root) texts.set(holder, [...(texts.get(holder) ?? []), node]);
 	}
-	/** 글 마디가 화면에 놓인 글자 상자들(줄마다 하나 이상) */
-	const fragmentsOf = (node: Text): DOMRect[] => {
+	/** 글 마디(의 한 토막)가 화면에 놓인 글자 상자들(줄마다 하나 이상) */
+	const fragmentsOf = (node: Text, from = 0, to = node.length): DOMRect[] => {
 		const range = document.createRange();
-		range.selectNodeContents(node);
+		range.setStart(node, from);
+		range.setEnd(node, to);
 		return [...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0);
 	};
-	/** 계산된 rotate 값을 변형 함수로 적은 것. 그 값은 「각」, 「축 이름 각」, 「x y z 각」 가운데 하나다 */
-	const spinOf = (rotate: string): string => {
-		const spin = rotate.split(' ');
-		const angle = spin.at(-1) ?? '0deg';
-		const [axis = 'z', y = '0', z = '0'] = spin;
-		if (spin.length === 1) return `rotate(${angle})`;
-		if (spin.length === 2) return `rotate${axis.toUpperCase()}(${angle})`;
-		return `rotate3d(${axis}, ${y}, ${z}, ${angle})`;
+	/** 요소와 그 조상의 불투명도를 모두 곱한 값 */
+	const opacityOf = (el: Element): number => {
+		let opacity = 1;
+		for (let p: Element | null = el; p !== null && p !== root; p = p.parentElement) opacity *= Number(getComputedStyle(p).opacity);
+		return opacity;
 	};
 	/**
-	 * 요소 하나에 걸린 변형. rotate, scale, transform 을 브라우저가 거는 차례로 곱한 것이다. 평면의 값(각 하나, 배율 둘 이하)은 평면의
-	 * 함수로 적어, 곱한 행렬이 평면인지(is2D)가 값 그대로 남게 한다
+	 * 글을 자르는 의도한 창들. 글을 담은 블록에서 시작해 자리를 정하는 상자(containing block)를 따라 올라간다. 그 줄에 없는 조상과 인라인
+	 * 상자의 overflow 는 글을 자르지 않는다. offsetParent 는 zoom 이 달라지는 조상에서도 멈춰, 그 상자는 창으로 보고 지나친다. 캔버스를
+	 * 다 덮는 상자는 창이 아니라 틀이라 뺀다. clip-path 로 오려 낸 글이면 모양을 셈하지 않고 null 을 돌려준다
 	 */
-	const ownTurn = (style: CSSStyleDeclaration): DOMMatrix => {
-		const [sx = '1', sy = sx, sz] = style.scale.split(' ');
-		const parts = [
-			style.rotate === 'none' ? '' : spinOf(style.rotate),
-			style.scale === 'none' ? '' : sz === undefined ? `scale(${sx}, ${sy})` : `scale3d(${sx}, ${sy}, ${sz})`,
-			style.transform === 'none' ? '' : style.transform
-		].filter((part) => part !== '');
-		return parts.length === 0 ? new DOMMatrix() : new DOMMatrix(parts.join(' '));
+	const windowsOf = (el: Element): { box: Element; edges: ReturnType<typeof at>; x: boolean; y: boolean }[] | null => {
+		const windows = [];
+		for (let p: Element | null = el, next: Element | null; p !== null && p !== root && root.contains(p); p = next) {
+			const { display, position, clipPath, overflowX, overflowY } = getComputedStyle(p);
+			next = position === 'absolute' && p instanceof HTMLElement ? p.offsetParent : p.parentElement;
+			if (FLOWED.includes(display)) continue;
+			if (clipPath !== 'none') return null;
+			const edges = at(p), x = overflowX !== 'visible', y = overflowY !== 'visible';
+			const frame = edges.left <= 0.5 && edges.top <= 0.5 && edges.right >= w - 0.5 && edges.bottom >= h - 0.5;
+			if ((x || y) && !frame) windows.push({ box: p, edges, x, y });
+		}
+		return windows;
 	};
-	// 변형은 상자 하나로 놓이는 요소에만 걸린다. 상자를 만들지 않는 요소(display: contents)와 줄을 따라 놓이는 인라인 상자(inline,
-	// inline list-item, ruby, ruby-text)에 적은 rotate·scale·transform 은 계산된 값에는 남지만 화면에 걸리지 않는다
-	const FLOWED = ['inline', 'contents', 'inline list-item', 'ruby', 'ruby-text'];
+	/**
+	 * 틀 안에서 캔버스 가장자리에 걸려 일부만 보이는 글의 자리. 걸리지 않으면 null 이다. 틀은 캔버스를 다 덮는 자르는 상자다. 틀 안의
+	 * 요소는 자리를 재지 않는다. 밖에서 기다리는 도형과 그림, 가장자리에 걸친 장식이 있기 때문이다. 글은 일부만 보이면 읽을 수 없어
+	 * 따로 잰다. 가장 바깥의 자르는 조상이 글을 실제로 자르는 창이면 보지 않는다. 그 안쪽에 따로 둔 창으로는 글을 먼저 자르고 남은
+	 * 자리로 본다. 창이 캔버스 안에 있으면 남은 자리도 캔버스 안이다. 글이 모두 캔버스 밖에 있으면 기다리는 글이고, 투명한 글은 보이지
+	 * 않는다. 글은 낱말마다 재서 빈칸이 나간 것은 세지 않는다. 곧게 서거나 줄이고 키우기만 한 글의 세로는 띠(band)로 재고, 블록에 바로
+	 * 쓴 글은 블록 상자 안쪽만 본다. 상자가 캔버스 안에 있으면 줄 높이를 좁게 잡은 글자의 상자가 조금 나가도 글자는 보인다. 돌린 글과
+	 * 세로쓰기는 글자 상자의 여백이 어느 쪽으로 가는지 알 수 없어, 네 변을 글자 크기의 1/4 씩 안으로 들여 잰다. 네 가장자리 모두 반올림에
+	 * 1px 를 둔다
+	 */
+	const cutAtEdge = (el: HTMLElement, nodes: readonly Text[]): string | null => {
+		let outermost: Element | null = null;
+		for (let p: Element | null = el; p !== null && p !== root; p = p.parentElement) if (crops(p)) outermost = p;
+		const windows = windowsOf(el);
+		if (outermost === null || windows === null || windows.some((window) => window.box === outermost)) return null;
+		const m = turnOf(el);
+		const [, taller] = stretchOf(el) ?? [];
+		const own = at(el);
+		const inOwn = taller !== undefined && own.bottom > own.top;
+		const parts = nodes.flatMap((node) => {
+			const holder = node.parentElement ?? el;
+			if (opacityOf(holder) < 0.01) return [];
+			const style = getComputedStyle(holder);
+			const size = holder.currentCSSZoom * (taller ?? Math.sqrt(Math.abs(m.a * m.d - m.b * m.c)));
+			const margin = taller === undefined ? Number.parseFloat(style.fontSize) * size / 4 : 0;
+			const limits = inOwn && holder === el ? [...windows, { edges: own, x: false, y: true }] : windows;
+			return [...node.data.matchAll(/\S+/g)].flatMap(({ index, 0: word }) => fragmentsOf(node, index, index + word.length)).map((rect) => {
+				const kept = band(rect, style, taller === undefined, size);
+				const part = {
+					left: (rect.left - box.left) / scale + margin,
+					right: (rect.right - box.left) / scale - margin,
+					top: kept.top + margin,
+					bottom: kept.bottom - margin
+				};
+				for (const { edges, x, y } of limits) {
+					if (x) [part.left, part.right] = [Math.max(part.left, edges.left), Math.min(part.right, edges.right)];
+					if (y) [part.top, part.bottom] = [Math.max(part.top, edges.top), Math.min(part.bottom, edges.bottom)];
+				}
+				return part;
+			});
+		}).filter((part) => part.right - part.left > 1 && part.bottom - part.top > 1);
+		const shows = parts.some((part) => part.left < w - 1 && part.right > 1 && part.top < h - 1 && part.bottom > 1);
+		const cut = parts.some((part) => part.left < -1 || part.right > w + 1 || part.top < -1 || part.bottom > h + 1);
+		if (!shows || !cut) return null;
+		return place({
+			left: round(Math.min(...parts.map((part) => part.left))),
+			top: round(Math.min(...parts.map((part) => part.top))),
+			right: round(Math.max(...parts.map((part) => part.right))),
+			bottom: round(Math.max(...parts.map((part) => part.bottom)))
+		});
+	};
 	// 돌리거나 늘인 상자는 화면에서 줄 사이가 달라지고(0.4 배로 줄인 48px 줄은 19.2px 떨어진다), 한 줄의 조각도 줄 방향으로 갈수록
 	// 위아래로 어긋난다(10도 돌린 줄은 100px 마다 17px). 그래서 그 상자와 조상(기준 상자 아래)의 변형을 거꾸로 걸어, 변형하기 전의
 	// 세로 자리(at)를 잰다. 옮기는 양과 변형의 중심은 두 자리 사이의 거리를 바꾸지 않아 보지 않는다. 화면의 상자는 변형한 네모를 두른
-	// 상자라 그 가운데가 변형하기 전 네모의 가운데이고, 그 점을 잰다. 변형이 걸리지 않는 조상(FLOWED)의 값은 곱하지 않는다. 곱한
-	// 변형이 모두 평면의 것이고 거꾸로 걸 수 있으면 그 자리는 정확하다(flat). 입체로 돌리거나 원근을 건 변형은 평면의 성분만 거꾸로
-	// 걸어 어림이고, 거꾸로 걸 수 없는 변형(넓이를 0 으로 만든다)은 화면의 자리 그대로 둔다
+	// 상자라 그 가운데가 변형하기 전 네모의 가운데이고, 그 점을 잰다. 곱한 변형이 모두 평면의 것이고 거꾸로 걸 수 있으면
+	// 그 자리는 정확하다(flat). 입체로 돌리거나 원근을 건 변형은 평면의 성분만 거꾸로 걸어 어림이고, 거꾸로 걸 수 없는 변형(넓이를
+	// 0 으로 만든다)은 화면의 자리 그대로 둔다
 	const unturned = (el: Element): { flat: boolean; at: (rect: DOMRect) => number } => {
-		const chain: Element[] = [];
-		for (let p: Element | null = el; p !== null && p !== root; p = p.parentElement) {
-			if (!FLOWED.includes(getComputedStyle(p).display)) chain.unshift(p);
-		}
-		const m = chain.reduce((matrix, p) => matrix.multiply(ownTurn(getComputedStyle(p))), new DOMMatrix());
+		const m = turnOf(el);
 		const det = m.a * m.d - m.b * m.c;
 		if (Math.abs(det) < 1e-6) return { flat: false, at: (rect) => rect.top + rect.height / 2 };
 		return { flat: m.is2D, at: (rect) => (m.a * (rect.top + rect.height / 2) - m.b * (rect.left + rect.width / 2)) / det };
@@ -202,6 +283,8 @@ export const overflowsInPage = ({ w, h }: { w: number; h: number }): string | st
 		return lines;
 	};
 	for (const [el, nodes] of texts) {
+		const edge = cutAtEdge(el, nodes);
+		if (edge !== null) problems.push(`${name(el)} 의 글이 캔버스(${w}×${h}) 가장자리에서 잘린다(${edge})`);
 		if (el.clientWidth <= 0) continue;
 		const style = getComputedStyle(el);
 		const fontSize = Number.parseFloat(style.fontSize);
