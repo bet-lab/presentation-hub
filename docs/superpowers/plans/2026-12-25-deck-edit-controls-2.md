@@ -163,10 +163,11 @@ type Picked = {
 	list: { at: string; shown: number } | null;   // 글 목록의 항목이면 목록의 자리와, 지금 화면에 함께 보이는 다른 항목의 수
 	own: number | null; all: number | null;    // 이 요소의 항목과 목록 칸 전체의 항목이 adjust의 몇 번째인지
 	name: string; text: string; top: boolean;  // 「제목」 같은 이름, 지금 글, 더 올라갈 묶음이 없는지
-	box: Box; unit: number;                    // unit은 값 1이 캔버스의 몇 px인지. SVG 안의 요소만 1이 아닐 수 있다
+	box: Box; unit: number;                    // unit은 요소에 건 폭 1이 캔버스의 몇 px인지. 폭에만 쓴다
+	shift: { x: [number, number]; y: [number, number] } | null;   // move의 가로 1과 세로 1이 캔버스에서 옮기는 거리. 옮겨지지 않는 요소면 null
 	lines: { x: number[]; y: number[] };       // 끌 때 붙을 자리
 	letters: { now: Letters; without: Letters; scene: Letters } | null;   // without은 own을 뺀 값, scene은 덧씌운 값을 모두 뺀 값
-	width: { now: number; without: number };
+	width: { now: number; without: number } | null;   // 도형 안의 요소처럼 폭이 듣지 않으면 null
 	warn: ('outside' | 'overlap' | 'pushes')[];
 };
 type Columns = {
@@ -181,6 +182,7 @@ type Columns = {
 - **고르는 것.** 글을 직접 가진 요소와 그림·영상·캔버스·SVG를 고른다. 글 속의 짧은 강조와 `tspan`은 그 글 덩어리로 올려 잡는다. 보이지 않는 것(`display: none`, `visibility: hidden`, 불투명도 0.05 미만)은 뺀다. 누른 자리에서 2px 안에 든 것 가운데 가장 작은 상자를 고르고, 그림은 글보다 뒤로 친다.
 - **위로.** `up`은 크기가 같은 껍데기(1px 안)를 건너뛴 바로 위 묶음이다. `pick`이 앞의 `pick`과 같은 요소에 닿으면 `up`과 같고, 맨 위에서는 처음 요소로 돌아온다. 다시 그리면 이 기억은 없어진다.
 - **자리.** 요소에 적힌 `data-object-from`, 글이 하나뿐인 칸, 자식 차례의 순서로 만든다. 만든 자리로 다시 찾아(`createFinder`) 정확히 그 요소만 나올 때만 쓰고, 아니면 다음 방법으로 간다. 목록의 항목이면 `text`를 함께 적는다. 글이 없는 묶음에는 `text`를 적지 않는다.
+- **끈 거리.** 캔버스에서 (dx, dy)만큼 옮기려면 `shift`가 `x: [a, b]`, `y: [c, d]`일 때 `move`를 `(dx·d − dy·c)/(a·d − b·c)`, `(dy·a − dx·b)/(a·d − b·c)`만큼 바꾼다. 장면이 돌리거나 기울이거나 키운 묶음 안의 요소와 SVG 안의 요소가 모두 이 셈을 따른다.
 - **이름.** `h1`·`h2` 제목, `h3`·`h4` 소제목, `p` 글, `li` 목록 항목, `ul`·`ol` 목록, `figcaption` 설명 글, `img`·`canvas` 그림, `video` 영상, `svg` 도형, SVG의 `text` 도형 안의 글, `td` 표의 칸, `th` 표의 머리 칸, `table` 표, `figure` 그림 묶음이다. 그 밖에는 글을 직접 가졌으면 글, 아니면 묶음이다.
 - **단 묶음.** 폭 480px 이상이고 40px 이상인 단이 정확히 둘인 그리드다. 고른 요소를 품은 가장 가까운 것이 먼저이고, 없으면 문서 차례의 첫 것이다. 절대 위치가 아니고 보이는 자식이 둘이면 `pair`다.
 - **재기.** `without`과 `scene`은 그 값을 뺀 목록을 잠깐 걸어 읽고 되돌린다. 읽는 동안 장면의 CSS 전환을 끄고, 켜기 전에 스타일을 한 번 계산하게 한다. 같은 프레임 안에서 끝나야 하고 화면이 바뀌거나 애니메이션이 시작되면 안 된다. 묶음의 글자 값은 안의 첫 글에서 읽는다.
@@ -230,7 +232,7 @@ export function dragTo(drag: Drag, by: { x: number; y: number }, straight: boole
 - **다시 그린 뒤.** 값을 저장하거나 멈춤점을 옮기면 같은 자리로 `look`을 보낸다. 「모두」였는데 그 글이 없으면 같은 칸의 보이는 글을 고른다. 없으면 놓는다.
 - 윤곽선은 `--selected`(고른 것 2px, 가리킨 것 1px에 투명도 35%, 바깥 2px), 붙는 선은 `--destructive` 1px이다. 새 토큰을 만들지 않는다.
 
-- [ ] 끌기 셈의 시험을 쓴다: 붙기, Shift, 처음 값으로 돌아오면 `null`, SVG의 `unit`, 단의 범위와 붙는 비율.
+- [ ] 끌기 셈의 시험을 쓴다: 붙기, Shift, 처음 값으로 돌아오면 `null`, 돌리거나 키운 묶음 안의 `shift`, 폭의 `unit`, 단의 범위와 붙는 비율.
 - [ ] 상태의 시험을 쓴다: 시작하는 쪽(이 글만·모두)의 네 경우, 다른 구간으로 간 뒤 늦게 온 답, 끄는 중의 바깥 변경과 되돌리기. 값은 저장되지 않고 화면은 덱의 값으로 돌아온다.
 - [ ] e2e를 쓴다: 제목을 눌러 크기와 굵기를 바꾸고 다시 열어도 같다. 끌어 옮긴 뒤 ⌘Z 한 번에 돌아온다. 멈춤점마다 바뀌는 제목을 키우면 다음 멈춤점에서도 같다. 두 단의 비율과 좌우를 바꾼다. 같은 장면에 적용한다. 요소를 고른 채 ⌫를 눌러도 구간 수가 그대로다. 자유 배치 글 상자의 글꼴을 바꾼다. 읽기 전용, 휴대폰 폭, Chrome과 WebKit.
 - [ ] 구현한다. Handbook과 스킬을 맞추고 push한다.
