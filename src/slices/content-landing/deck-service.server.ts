@@ -5,6 +5,7 @@ import { gitBytes, gitText } from '../../platform/git.server.ts';
 import { bindCheckout } from './checkout.server.ts';
 import { readDeckFolder, readMediaFiles } from './committed-files.server.ts';
 import { prepareDeckMedia } from './deck-media.server.ts';
+import { moveSegments } from './deck-move.server.ts';
 import { createDeckRemoval } from './deck-removal.server.ts';
 import { createDeckUploads } from './deck-upload.server.ts';
 import { available } from './deleted-decks.server.ts';
@@ -79,7 +80,7 @@ function source(text: string, ports: DeckSavePorts) {
 export function createDeckService(access: ResourceAccess, ports?: DeckSavePorts, requests?: RequestPorts) {
 	const uploads = createDeckUploads(access);
 	const removal = ports && createDeckRemoval(access, ports, requests);
-	return async (request: Request, { id, name, media }: { id: string; name?: string; media?: true }) => {
+	return async (request: Request, { id, name, media, move }: { id: string; name?: string; media?: true; move?: true }) => {
 		if (!ports || !removal || !validWorkspace(name) || ports.idIssue(id)) return missing();
 		const path = deckPath(id);
 		if (media) {
@@ -87,6 +88,7 @@ export function createDeckService(access: ResourceAccess, ports?: DeckSavePorts,
 			return request.method === 'GET' || request.method === 'HEAD'
 				? presence(access, ports.media, request, path, name) : uploads.receive(request, path, name);
 		}
+		if (move) return request.method === 'POST' ? moveSegments(access, ports, request, id, name) : refused(405, '허용하지 않는 요청입니다.');
 		if (request.method === 'GET' || request.method === 'HEAD') {
 			return access.read(request, name, {
 				readOnly: (root) => readOnly(root, path),

@@ -12,10 +12,11 @@ import { createWriteService } from '../../src/slices/content-landing/index.serve
 import { deckSaveApi } from '../../src/slices/deck-editing/index.server.ts';
 import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
 import { HUB } from '../helpers/build.ts';
-import { book, fixture, format, original } from './deck-save-fixture.ts';
+import { article, book, fixture, format, original } from './deck-save-fixture.ts';
 
 const origin = 'https://hub.example';
-const tag = '"' + createHash('sha256').update(original).digest('hex') + '"';
+const tagOf = (text: string) => '"' + createHash('sha256').update(text).digest('hex') + '"';
+const tag = tagOf(original);
 const requests = {
 	저장: () => ({
 		method: 'PUT', body: format({ ...book, title: '고친 책' }), headers: { 'if-match': tag }
@@ -23,6 +24,13 @@ const requests = {
 	삭제: () => ({ method: 'DELETE', headers: { 'if-match': tag } }),
 	'삭제 되돌리기': (removal: string) => ({
 		method: 'POST', body: JSON.stringify({ undelete: removal }), headers: { 'if-none-match': '*' }
+	}),
+	이동: () => ({
+		method: 'POST', headers: { 'if-match': tag },
+		body: JSON.stringify({
+			to: { id: 'article', etag: tagOf(format(article)) }, count: 1, undo: false,
+			from: { ...book, segments: [] }, deck: { ...article, segments: [...article.segments, { ...book.segments[0], id: 'b' }] }
+		})
 	})
 };
 type Kind = keyof typeof requests;
@@ -48,7 +56,7 @@ async function open(kind: Kind) {
 		const { headers, ...init } = requests[kind](removal);
 		const response = await service.decks(new Request(origin + '/api/decks/book', {
 			...init, headers: { origin, 'content-type': 'application/json', ...headers }
-		}), { id: 'book' });
+		}), { id: 'book', ...(kind === '이동' && { move: true }) });
 		expect(response.headers.get('cache-control')).toBe('no-store');
 		expect(response.headers.get('etag')).toBeNull();
 		return { status: response.status, ...await response.json() };
@@ -90,7 +98,8 @@ const uncertain = { status: 503, message: '저장 결과를 확인할 수 없습
 it.each<[Kind, object, object]>([
 	['저장', refused, stale],
 	['삭제', { status: 422, message: '내용 검사를 통과하지 못해 덱을 지우지 않았습니다.' }, uncertain],
-	['삭제 되돌리기', { status: 422, message: '내용 검사를 통과하지 못해 덱을 되돌리지 않았습니다.' }, uncertain]
+	['삭제 되돌리기', { status: 422, message: '내용 검사를 통과하지 못해 덱을 되돌리지 않았습니다.' }, uncertain],
+	['이동', { status: 422, message: '내용 검사를 통과하지 못해 구간을 옮기지 않았습니다.' }, uncertain]
 ])('%s의 답은 브랜치를 옮기기 전의 거절과 옮긴 뒤의 문제를 구분한다', async (kind, invalid, moved) => {
 	const { root, head, checks, send, stray } = await open(kind);
 	const start = await head();
@@ -114,7 +123,7 @@ it.each<[Kind, object, object]>([
 	expect(await head()).toBe(next);
 }, 60_000);
 
-it.each<[Kind, object]>([['저장', paused], ['삭제', uncertain], ['삭제 되돌리기', uncertain]])(
+it.each<[Kind, object]>([['저장', paused], ['삭제', uncertain], ['삭제 되돌리기', uncertain], ['이동', uncertain]])(
 	'%s 도중 브랜치를 옮긴 뒤 모르는 파일이 생겼을 때의 답', async (kind, expected) => {
 		const { head, send, stray } = await open(kind);
 		const start = await head();
