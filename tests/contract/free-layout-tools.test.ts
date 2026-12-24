@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { LogicalCanvas } from '../../src/slices/stage/canvas.values.ts';
+import { fitScene } from '../../src/slices/stage/fit.decide.ts';
+import { sceneSpace } from '../../src/slices/deck-editing/free-layout.client.ts';
 import { layoutMessage, readLayoutReceipt, type LayoutCommandJson } from '../../src/slices/deck-editing/free-layout.wire.ts';
 import { readLayoutCommand, layoutReceipt, type LayoutReceiptJson } from '../../src/slices/stage/free-layout.wire.ts';
 
@@ -14,6 +17,19 @@ describe('자유 배치 도구와 무대', () => {
 		for (const pick of [0, null]) {
 			const clear = layoutMessage(target, 8, pick, null, false);
 			expect(readLayoutCommand(clear)).toEqual(clear);
+		}
+	});
+	it('만든 비율이 다른 구간을 놓는 배율과 자리를 편집기와 무대가 같게 셈한다', () => {
+		const stage = (h: 720 | 800): LogicalCanvas => {
+			const canvas = LogicalCanvas.parse(1280, h);
+			if (canvas instanceof LogicalCanvas) return canvas;
+			throw new Error('캔버스 크기');
+		};
+		for (const deck of [720, 800] as const) for (const made of [720, 800] as const) {
+			const space = sceneSpace({ w: 1280, h: deck }, { canvas: { w: 1280, h: made } });
+			const { scale, offset } = fitScene(stage(made), stage(deck));
+			expect(space).toEqual({ w: 1280, h: made, s: scale.value, ox: offset.x, oy: offset.y });
+			expect(sceneSpace({ w: 1280, h: deck }, { canvas: { w: 1280, h: made, fit: 'redraw' } })).toEqual({ w: 1280, h: deck, s: 1, ox: 0, oy: 0 });
 		}
 	});
 	it('늦은 판·영역을 벗어난 값·저장 속성의 주입과 기존 미리보기 답은 거른다', () => {
