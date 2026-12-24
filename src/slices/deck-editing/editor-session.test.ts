@@ -154,7 +154,7 @@ describe('덱 편집 탭', () => {
 			expect(t.actions.commit(op), op.kind).toBe(true);
 			expect(t.state.save.pending).toBe(index + 1);
 		}
-		expect(t.view.deck.segments.at(-1)).toEqual(original.segments[1]);
+		expect(t.view.deck.segments.at(-1)).toEqual({ ...original.segments[1], canvas: original.canvas });
 		t.responses.push(saved('b'));
 		await t.saving.flush();
 		expect(t.requests).toHaveLength(2);

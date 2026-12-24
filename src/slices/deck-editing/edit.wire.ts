@@ -3,11 +3,13 @@ import * as v from 'valibot';
 import { InvalidValue, PartName, SceneId, SegmentId } from './deck-id.values.ts';
 import {
 	CannotSplit, Duplicate, Insert, InvalidCopies, InvalidParts, MixedFit, MoveSegment, NoCanvas, NoPart, NotABeat,
-	OutsideDeck, Remove, RepeatedSegment, Restore, SegmentGone, SetBeats, SetCanvas, SetDeck, SetEnter, SetFit, SetFrame, SetNotes, SetProps,
-	SetRange, Split, SwapScene, UnlinkPart, type Edit, type Refusal, type Revision
+	OtherScene, OutsideDeck, Remove, RepeatedSegment, Restore, SegmentGone, SetAdjust, SetBeats, SetCanvas, SetDeck, SetEnter, SetFit, SetFrame, SetNotes, SetProps,
+	SetRange, Split, SpreadAdjust, SwapScene, UnlinkPart, WrongShift, type Edit, type Refusal, type Revision
 } from './edit.model.ts';
 import { Fields, Slot } from './edit.values.ts';
+import { ListShift, Spread } from './overlay.values.ts';
 import { Canvas, Progress } from './progress.values.ts';
+import { Props } from './props.values.ts';
 import type { SceneMetas } from './scene-meta.model.ts';
 
 type Errors = { ok: false; errors: { rule: string; path: string; message: string }[] };
@@ -24,6 +26,8 @@ export function refusalJson(refused: Refusal): Errors {
 	if (refused instanceof RepeatedSegment) return fail('repeated-segment', '/ids', `같은 구간을 두 번 골랐다. ${refused.id.text}`);
 	if (refused instanceof NoCanvas) return fail('no-canvas', `/segments/${refused.at.index}/canvas`, '덱과 같은 비율로 만든 구간이라 맞춤을 고를 수 없다');
 	if (refused instanceof MixedFit) return fail('mixed-fit', `/segments/${refused.at.index}/canvas`, '이어진 구간은 맞춤을 한 가지로 고른다');
+	if (refused instanceof OtherScene) return fail('other-scene', `/segments/${refused.at.index}/scene`, '장면과 장면 판이 같은 구간에만 값을 적용한다');
+	if (refused instanceof WrongShift) return fail('list-mismatch', '/list', '끼우거나 빼거나 옮긴 항목이 새 내용의 목록과 맞지 않는다');
 	const unreachable: never = refused;
 	return unreachable;
 }
@@ -36,6 +40,8 @@ const canvas = v.pipe(
 	v.transform(({ w, h }) => Canvas.parse(w, h)),
 	v.custom<Canvas>((value) => value instanceof Canvas)
 );
+const shift = v.pipe(v.unknown(), v.transform(ListShift.parse), v.custom<ListShift>((value) => value instanceof ListShift));
+const props = v.pipe(v.unknown(), v.transform(Props.parse), v.custom<Props>((value) => value instanceof Props));
 const required = v.nonOptional(v.unknown());
 const action = v.variant('kind', [
 	v.strictObject({ kind: v.literal('insert'), id: target, index: place, scene: v.string(), seed: required, props: required }),
@@ -47,7 +53,16 @@ const action = v.variant('kind', [
 	v.strictObject({ kind: v.literal('remove'), id: target }),
 	v.strictObject({ kind: v.literal('split'), id: target, at: v.number(), newId: target, part: v.optional(part) }),
 	v.strictObject({ kind: v.literal('unlinkPart'), id: target }),
-	v.strictObject({ kind: v.literal('setProps'), id: target, props: required }),
+	v.strictObject({ kind: v.literal('setProps'), id: target, props, list: v.optional(shift) }),
+	v.strictObject({ kind: v.literal('setAdjust'), id: target, adjust: v.nullable(v.array(required)) }),
+	v.strictObject({
+		kind: v.literal('spreadAdjust'), id: target, ids: v.array(target),
+		place: v.strictObject({ at: v.string(), text: v.optional(v.string()), tag: v.optional(v.string()), of: v.optional(v.number()) }),
+		values: v.nullable(v.strictObject({
+			font: v.optional(required), size: v.optional(required), weight: v.optional(required), align: v.optional(required),
+			move: v.optional(required), width: v.optional(required), cols: v.optional(required), swap: v.optional(required)
+		}))
+	}),
 	v.strictObject({ kind: v.literal('swapScene'), id: target, scene: v.string() }),
 	v.strictObject({ kind: v.literal('setBeats'), id: target, beats: required }),
 	v.strictObject({ kind: v.literal('setRange'), id: target, range: required }),
@@ -108,7 +123,9 @@ export function readEdit(
 			return new Split(op.id, at, op.newId, op.part ?? null);
 		}
 		case 'unlinkPart': return new UnlinkPart(op.id);
-		case 'setProps': return new SetProps(op.id, new Fields({ props: op.props }));
+		case 'setProps': return new SetProps(op.id, op.props, op.list ?? null);
+		case 'setAdjust': return new SetAdjust(op.id, new Fields({ adjust: op.adjust?.length ? op.adjust : null }));
+		case 'spreadAdjust': return new SpreadAdjust(op.id, op.ids, Spread.of(op.place, op.values));
 		case 'setBeats': return new SetBeats(op.id, new Fields({ beats: op.beats }));
 		case 'setRange': return new SetRange(op.id, new Fields({ range: op.range }));
 		case 'setEnter': return new SetEnter(op.id, new Fields({ enter: op.enter }));

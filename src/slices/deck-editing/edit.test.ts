@@ -37,7 +37,8 @@ const operations: EditJson[] = [
 	{ kind: 'setNotes', id: 'a', notes: '구간 노트' },
 	{ kind: 'setFrame', id: 'b', source: null, pageFrame: false },
 	{ kind: 'setDeck', title: '밤', theme: 'night', pageFrame: true, type: { scale: 1.2, title: { weight: 700 } } },
-	{ kind: 'setCanvas', canvas: { w: 1280, h: 800 }, redraw: ['a'] }
+	{ kind: 'setCanvas', canvas: { w: 1280, h: 800 }, redraw: ['a'] },
+	{ kind: 'setAdjust', id: 'a', adjust: [{ at: '/title', size: 40 }] }
 ];
 
 const isSuccess = <T extends { ok: boolean }>(value: T): value is T & { ok: true } => value.ok;
