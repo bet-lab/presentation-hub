@@ -99,10 +99,10 @@ function projectDeck(deck: DeckJson) {
 const kinds = (field: FieldJson): string[] => (field.kind === 'list' ? ['list', ...kinds(field.item)] : [field.kind]);
 
 describe('덱 계약', () => {
-	it('decks/scenes.json 은 칸 여섯 종류, 두 분류, 이어 가기 장면, 판이 1 보다 큰 장면을 쓴다', () => {
+	it('decks/scenes.json 은 칸 일곱 종류, 두 분류, 이어 가기 장면, 판이 1 보다 큰 장면을 쓴다', () => {
 		expect(scenes.scenes.map((s) => s.id)).toEqual(scenes.scenes.map((s) => s.id).sort());
 		const used = new Set(scenes.scenes.flatMap((s) => Object.values(s.fields).flatMap(kinds)));
-		expect([...used].sort()).toEqual(['color', 'list', 'media', 'number', 'select', 'text']);
+		expect([...used].sort()).toEqual(['boolean', 'color', 'list', 'media', 'number', 'select', 'text']);
 		expect(new Set(scenes.scenes.map((s) => s.kind))).toEqual(new Set(['continuous', 'slide']));
 		expect(scenes.scenes.some((s) => s.continuable)).toBe(true);
 		expect(scenes.scenes.some((s) => s.version > 1)).toBe(true);

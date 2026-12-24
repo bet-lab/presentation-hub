@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, expect, it, vi } from 'vitest';
 import { inWriteQueue } from '../../src/platform/write-queue.server.ts';
-import { landCommit, openWriteTransaction, prepareWriter, type LandPorts } from '../../src/slices/content-landing/index.server.ts';
+import { landCommit, openWriteTransaction, prepareWriter, type LandPorts, HUB_COMMAND_VERSION } from '../../src/slices/content-landing/index.server.ts';
 import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
 import { HUB } from '../helpers/build.ts';
 import { builderBarrier } from '../helpers/builder-barrier.ts';
@@ -18,7 +18,7 @@ afterEach(() => cleanAll(cleanup.splice(0).reverse()));
 
 const land = (hub: Hub, branch = 'proposal') => fetch(hub.url + '/api/hub/land', {
 	method: 'POST', body: JSON.stringify({ branch }),
-	headers: { origin: hub.url, 'content-type': 'application/json', 'x-hub-command-version': '1' }
+	headers: { origin: hub.url, 'content-type': 'application/json', 'x-hub-command-version': HUB_COMMAND_VERSION }
 });
 
 async function list(hub: Hub) {

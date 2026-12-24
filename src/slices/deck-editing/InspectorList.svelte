@@ -8,11 +8,12 @@
 	import type { JsonValue } from './format.wire.ts';
 	import type { FieldJson } from './ports.ts';
 
-	let { context, field, items, examples, change, children, name }: {
+	let { context, field, items, examples, change, children, name, description }: {
 		context: InspectorContext; field: FieldJson; items: JsonValue[]; examples: JsonValue[];
-		change: Change; children: Snippet<[number]>; name: string;
+		change: Change; children: Snippet<[number]>; name: string; description?: string | null;
 	} = $props();
 	const { view, actions } = $derived(context);
+	const id = $props.id();
 	const label = $derived(fieldName(field));
 	let selected = $state(0);
 	// 자유 배치의 상자 목록은 무대에서 고른 상자를 따라간다.
@@ -86,16 +87,18 @@
 
 <div class="grid min-w-0 gap-2" data-field-group="list">
 	{#if items.length}
-		<InspectorChoice label={label + ' 순서'} value={String(index)} {options} name="list" onkeydown={arrows} choose={(v) => choose(Number(v))} />
+		<InspectorChoice label={label + ' 순서'} {description} value={String(index)} {options} name="list" onkeydown={arrows}
+			choose={(v) => choose(Number(v))} />
 	{:else}
 		<p class="font-medium">{label} 목록이 비어 있습니다.</p>
+		{#if description}<Field.Description {id}>{description}</Field.Description>{/if}
 	{/if}
 	<div class="flex flex-wrap gap-1">
 		<Button size="sm" variant="outline" disabled={!view.writable || index <= 0} onclick={() => move(index - 1)}>위로</Button>
 		<Button size="sm" variant="outline" disabled={!view.writable || index >= items.length - 1} onclick={() => move(index + 1)}>아래로</Button>
 		<Button size="sm" variant="outline" disabled={!view.writable || items.length < 2}
 			aria-pressed={moving} onkeydown={arrows} onblur={cancel} onclick={grab}>{moving ? '놓기' : '순서 이동'}</Button>
-		<Button size="sm" variant="outline" disabled={!view.writable}
+		<Button size="sm" variant="outline" disabled={!view.writable} aria-describedby={!items.length && description ? id : undefined}
 			onclick={() => field.kind === 'media' ? adding = !adding : append(initialValue(field, examples))}>{adding ? '취소' : '추가'}</Button>
 		<Button size="sm" variant="ghost" disabled={!view.writable || index < 0}
 			onclick={() => write(items.filter((_, i) => index !== i), index)}>삭제</Button>
@@ -105,7 +108,7 @@
 	{/if}
 	{#if issue}<Field.Error>{issue}</Field.Error>{/if}
 	{#if adding && field.kind === 'media'}
-		<InspectorMedia {context} label={label + ' 추가'} kind={mediaKind(label, name)} value="" change={append} />
+		<InspectorMedia {context} label={label + ' 추가'} description={field.description} kind={mediaKind(label, name)} value="" change={append} />
 	{/if}
 	{#if index >= 0}
 		{#key slot}

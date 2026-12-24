@@ -11,13 +11,13 @@ const SCENES = readSceneMetas({
 			name: '모든 칸',
 			kind: 'continuous',
 			fields: {
-				title: { kind: 'text', label: '제목' },
-				photo: { kind: 'media', label: '사진', pixels: false },
-				count: { kind: 'number', label: '개수', min: 0, max: 10, step: 1 },
-				ratio: { kind: 'number', label: '비율', min: null, max: null, step: null },
-				accent: { kind: 'color', label: '강조색', options: COLORS },
-				align: { kind: 'select', label: '정렬', options: ['left', 'right'] },
-				grid: { kind: 'list', item: { kind: 'list', item: { kind: 'number', label: '값', min: -1, max: null, step: null } } }
+				title: { kind: 'text', label: '제목', description: null },
+				photo: { kind: 'media', label: '사진', description: null, pixels: false },
+				count: { kind: 'number', label: '개수', description: null, unit: null, min: 0, max: 10, step: 1 },
+				ratio: { kind: 'number', label: '비율', description: null, unit: null, min: null, max: null, step: null },
+				accent: { kind: 'color', label: '강조색', description: null, options: COLORS },
+				align: { kind: 'select', label: '정렬', description: null, options: ['left', 'right'] },
+				grid: { kind: 'list', description: null, item: { kind: 'list', description: null, item: { kind: 'number', label: '값', description: null, unit: null, min: -1, max: null, step: null } } }
 			},
 			anchors: [],
 			beats: [0.5, 1],
@@ -149,6 +149,29 @@ describe('장면 칸(prop-field)', () => {
 		for (const [over, path] of cases) expect(issues(props(over)), JSON.stringify(over)).toEqual([['prop-field', path]]);
 	});
 
+	it('켜기/끄기 칸은 true 와 false 만 받고 비슷한 값을 바꿔 읽지 않는다', () => {
+		const scenes = readSceneMetas({ scenes: [{
+			id: 'toggle', version: 1, name: '켜기', kind: 'slide',
+			fields: {
+				on: { kind: 'boolean', label: '보이기', description: null },
+				marks: { kind: 'list', description: null, item: { kind: 'boolean', label: '표시', description: '하나씩 켭니다.' } }
+			},
+			anchors: [], beats: null, beatDur: 800, continuable: false, variantOf: null
+		}] });
+		const read = (props: Record<string, unknown>) => {
+			const deck = { v: 1, id: 'sample', title: '덱', canvas: { w: 1280, h: 720 }, theme: 'default',
+				segments: [{ id: 'one', scene: 'toggle', sceneVersion: 1, seed: 0, props, beats: [] }] };
+			const result = readDeck(JSON.stringify(deck), { id: 'sample', scenes });
+			return result.ok ? [] : result.errors.map(({ path, message }) => [path, message]);
+		};
+		expect(read({ on: true, marks: [false, true] })).toEqual([]);
+		expect(read({ on: false, marks: [] })).toEqual([]);
+		for (const on of [0, 1, 'true', 'false', '', null]) {
+			expect(read({ on, marks: [] }), JSON.stringify(on)).toEqual([['/segments/0/props/on', '이 칸의 값은 true 나 false 여야 한다']]);
+		}
+		expect(read({ on: true, marks: [true, 0] }).map(([path]) => path)).toEqual(['/segments/0/props/marks/1']);
+	});
+
 	it('결함이 아주 많아도 던지지 않고 모두 답한다', () => {
 		// 결함 200000 개: 함수 인자로 펼치면 인자 수의 한도를 넘는다
 		const grid = [Array.from({ length: 200000 }, () => -5)];
@@ -175,20 +198,20 @@ describe('장면 칸(prop-field)', () => {
 });
 
 describe('선택한 갈래의 칸과 구간 안의 등장 번호', () => {
-	const beat = { kind: 'beat', label: '등장' };
-	const field = { kind: 'variant', label: '상자', tag: 'role', cases: {
+	const beat = { kind: 'beat', label: '등장', description: null };
+	const field = { kind: 'variant', label: '상자', description: null, tag: 'role', cases: {
 		text: {
-			show: beat, body: { kind: 'text', label: '글' },
-			width: { kind: 'number', label: '폭', min: Number.MIN_VALUE, max: null, step: null },
-			font: { kind: 'select', label: '글꼴', options: ['--font-heading'] },
-			ink: { kind: 'color', label: '색', options: COLORS }
+			show: beat, body: { kind: 'text', label: '글', description: null },
+			width: { kind: 'number', label: '폭', description: null, unit: null, min: Number.MIN_VALUE, max: null, step: null },
+			font: { kind: 'select', label: '글꼴', description: null, options: ['--font-heading'] },
+			ink: { kind: 'color', label: '색', description: null, options: COLORS }
 		},
-		constructor: { src: { kind: 'media', label: '매체', pixels: false } },
-		group: { items: { kind: 'list', item: { kind: 'variant', tag: 'style', label: '모양', cases: { dot: { show: beat } } } } }
+		constructor: { src: { kind: 'media', label: '매체', description: null, pixels: false } },
+		group: { items: { kind: 'list', description: null, item: { kind: 'variant', tag: 'style', label: '모양', description: null, cases: { dot: { show: beat } } } } }
 	} };
 	const scenes = readSceneMetas({ scenes: [{
 		id: 'every-field', version: 1, name: '상자', kind: 'slide',
-		fields: { boxes: { kind: 'list', item: field } }, beats: [0.17, 0.83, 1],
+		fields: { boxes: { kind: 'list', description: null, item: field } }, beats: [0.17, 0.83, 1],
 		anchors: [], beatDur: 800, variantOf: null, continuable: false
 	}] });
 	const text = { role: 'text', show: 1, body: '글', width: 0.5, font: '--font-heading', ink: COLORS[0] };

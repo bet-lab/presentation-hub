@@ -10,7 +10,7 @@ import { run } from '../helpers/hub-commands.ts';
 import { inWriteQueue } from '../../src/platform/write-queue.server.ts';
 import { readTransferCommand } from '../../src/slices/content-landing/command-transfer.wire.ts';
 import { runExperimentMedia } from '../../src/slices/content-landing/experiment-media.server.ts';
-import { createExperimentOwner, prepareWriter } from '../../src/slices/content-landing/index.server.ts';
+import { createExperimentOwner, prepareWriter, HUB_COMMAND_VERSION } from '../../src/slices/content-landing/index.server.ts';
 import { verifyExperimentMedia } from '../../src/slices/media/index.server.ts';
 import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
 import { deviceMedia, metaPath, objectAt, sha256 } from '../helpers/media-add.ts';
@@ -51,7 +51,7 @@ beforeAll(async () => {
 });
 beforeEach(() => {
 	calls.length = 0;
-	version = '1';
+	version = HUB_COMMAND_VERSION;
 	accept({ state: 'sync', report: synced });
 });
 afterAll(async () => {
@@ -68,7 +68,7 @@ it('라이브 동기화와 공유 목록은 사본 없이 실행하고 전송할
 	expect(result.output).toContain(saved);
 	expect(calls[0]).toMatchObject({ method: 'GET', url: '/api/hub/command-version' });
 	expect(calls[1]).toEqual({
-		method: 'POST', url: '/api/hub/transfer', version: '1', origin, body: { action: 'sync' }
+		method: 'POST', url: '/api/hub/transfer', version: HUB_COMMAND_VERSION, origin, body: { action: 'sync' }
 	});
 	const experiments = [{ name: 'my-scenes', commit: saved }];
 	accept({ state: 'shared', experiments });
@@ -120,7 +120,7 @@ it('불명확한 응답과 버전 불일치에서 자동 전송하거나 거절�
 	expect((await cli(['shared'])).code).toBe(1);
 	reply = (res) => { res.destroy(); };
 	expect((await cli(['share'])).code).toBe(1);
-	version = '2';
+	version = '1';
 	expect((await cli(['media', 'add', 'x.png'])).output).toContain('판이 다릅니다');
 	expect(calls.filter((c) => c.method === 'POST')).toHaveLength(5);
 });

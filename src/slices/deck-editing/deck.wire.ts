@@ -64,7 +64,7 @@ import {
 import { Adjustments } from './overlay.values.ts';
 import { Canvas, Millis, Progress, ProgressRange, Seed, type Position } from './progress.values.ts';
 import { Choices, FieldName, NumberBounds, isJsonObject, MAX_NESTING, Props, scanValue, TransitionParams, type JsonObject, type JsonValue, type PropPath } from './props.values.ts';
-import { CanContinue, CannotContinue, BeatField, VariantField, ColorField, ListField, MediaField, NumberField, SelectField, TextField, DeclaredField, SceneMeta, SceneMetas, VariantCase, type Field } from './scene-meta.model.ts';
+import { CanContinue, CannotContinue, BeatField, BooleanField, VariantField, ColorField, ListField, MediaField, NumberField, SelectField, TextField, DeclaredField, SceneMeta, SceneMetas, VariantCase, type Field } from './scene-meta.model.ts';
 import { DECK_UPGRADES, upgradeDeck } from './upgrade.decide.ts';
 import { DeckDocument, DeckVersion, SceneVersion } from './version.values.ts';
 
@@ -468,6 +468,7 @@ const fieldNeeds = (field: Field): string => {
 		return `판별 열쇠 "${field.tag.text}" 로 갈래를 고르는 객체여야 한다. 판별값은 다음 가운데 하나다: ${field.cases.map((c) => c.name.text).join(', ')}`;
 	}
 	if (field instanceof TextField) return '글(문자열)이어야 한다';
+	if (field instanceof BooleanField) return 'true 나 false 여야 한다';
 	if (field instanceof MediaField) return 'media:<소문자 16진수 64자> 꼴의 매체 참조여야 한다';
 	if (field instanceof ListField) return '배열이어야 한다';
 	if (field instanceof NumberField) {
@@ -648,13 +649,17 @@ const Table = v.custom<Record<string, unknown>>((input) => typeof input === 'obj
 
 // 열쇠는 적힌 것만 받는다. 모르는 열쇠가 있으면 만든 쪽과 읽는 쪽의 판이 어긋난 것이다
 type FieldShapeOut =
-	| { kind: 'text'; label: string }
-	| { kind: 'media'; label: string; pixels: boolean }
-	| { kind: 'list'; item: FieldShapeOut }
-	| { kind: 'beat'; label: string }
-	| { kind: 'variant'; label: string; tag: string; cases: Record<string, Record<string, FieldShapeOut>> }
-	| { kind: 'number'; label: string; min: number | null; max: number | null; step: number | null }
-	| { kind: 'color' | 'select'; label: string; options: string[] };
+	| { kind: 'text'; label: string; description: string | null }
+	| { kind: 'media'; label: string; description: string | null; pixels: boolean }
+	| { kind: 'list'; description: string | null; item: FieldShapeOut }
+	| { kind: 'beat'; label: string; description: string | null }
+	| { kind: 'variant'; label: string; description: string | null; tag: string; cases: Record<string, Record<string, FieldShapeOut>> }
+	| {
+		kind: 'number'; label: string; description: string | null; unit: string | null;
+		min: number | null; max: number | null; step: number | null;
+	}
+	| { kind: 'boolean'; label: string; description: string | null }
+	| { kind: 'color' | 'select'; label: string; description: string | null; options: string[] };
 
 // record 는 constructor·prototype 열쇠를 잃을 수 있다. 표의 제 열쇠를 그대로 읽고 안쪽 선언도 엄격하게 본다.
 const Cases = v.custom<Record<string, Record<string, FieldShapeOut>>>((raw) =>
@@ -665,23 +670,29 @@ const Cases = v.custom<Record<string, Record<string, FieldShapeOut>>>((raw) =>
 	)
 );
 
+// 적지 않은 설명과 단위는 null 이다
+const Words = v.nullable(NonEmpty);
+
 const FieldShape: v.GenericSchema<FieldShapeOut> = v.variant('kind', [
-	v.strictObject({ kind: v.literal('text'), label: NonEmpty }),
-	v.strictObject({ kind: v.literal('media'), label: NonEmpty, pixels: v.boolean() }),
-	v.strictObject({ kind: v.literal('list'), item: v.lazy(() => FieldShape) }),
-	v.strictObject({ kind: v.literal('beat'), label: NonEmpty }),
+	v.strictObject({ kind: v.literal('text'), label: NonEmpty, description: Words }),
+	v.strictObject({ kind: v.literal('media'), label: NonEmpty, description: Words, pixels: v.boolean() }),
+	v.strictObject({ kind: v.literal('list'), description: Words, item: v.lazy(() => FieldShape) }),
+	v.strictObject({ kind: v.literal('beat'), label: NonEmpty, description: Words }),
+	v.strictObject({ kind: v.literal('boolean'), label: NonEmpty, description: Words }),
 	v.pipe(
-		v.strictObject({ kind: v.literal('variant'), label: NonEmpty, tag: NonEmpty, cases: Cases }),
+		v.strictObject({ kind: v.literal('variant'), label: NonEmpty, description: Words, tag: NonEmpty, cases: Cases }),
 		v.check(({ tag, cases }) => tag !== '__proto__' && Object.values(cases).every((fields) => !Object.hasOwn(fields, tag)))
 	),
 	v.strictObject({
 		kind: v.literal('number'),
 		label: NonEmpty,
+		description: Words,
+		unit: Words,
 		min: v.nullable(Finite),
 		max: v.nullable(Finite),
 		step: v.nullable(v.pipe(Finite, v.gtValue(0)))
 	}),
-	v.strictObject({ kind: v.picklist(['color', 'select']), label: NonEmpty, options: Options })
+	v.strictObject({ kind: v.picklist(['color', 'select']), label: NonEmpty, description: Words, options: Options })
 ]);
 
 const SceneMetaShape = v.strictObject({
@@ -715,6 +726,8 @@ const fieldOf = (raw: FieldShapeOut): Field => {
 			return new MediaField();
 		case 'beat':
 			return new BeatField();
+		case 'boolean':
+			return new BooleanField();
 		case 'variant':
 			return new VariantField(
 				FieldName.of(raw.tag),

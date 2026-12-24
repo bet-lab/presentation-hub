@@ -64,8 +64,8 @@ const entry = (preview: Json, fields: { [key: string]: Json } = {}, id = 'card')
 	meta: meta(id, fields)
 });
 
-const TEXT = { kind: 'text', label: '제목' };
-const MEDIA = { kind: 'media', label: '그림', pixels: false };
+const TEXT = { kind: 'text', label: '제목', description: null };
+const MEDIA = { kind: 'media', label: '그림', description: null, pixels: false };
 
 function drawable(preview: Json, fields: { [key: string]: Json } = {}): Drawable {
 	const read = readScene(manifestOf({ card: entry(preview, fields) }), 'card');
@@ -131,11 +131,11 @@ describe('readScene', () => {
 	it('칸의 값이 선언과 맞지 않으면 그리지 않고 그 자리와 값을 적는다', () => {
 		const fields = {
 			title: TEXT,
-			size: { kind: 'number', label: '크기', min: 1, max: 9, step: null },
-			tone: { kind: 'select', label: '결', options: ['warm', 'cool'] },
-			ink: { kind: 'color', label: '색', options: ['text', 'accent'] },
-			points: { kind: 'list', item: TEXT },
-			rows: { kind: 'list', item: TEXT }
+			size: { kind: 'number', label: '크기', description: null, unit: null, min: 1, max: 9, step: null },
+			tone: { kind: 'select', label: '결', description: null, options: ['warm', 'cool'] },
+			ink: { kind: 'color', label: '색', description: null, options: ['text', 'accent'] },
+			points: { kind: 'list', description: null, item: TEXT },
+			rows: { kind: 'list', description: null, item: TEXT }
 		};
 		const good = { title: '점', size: 9, tone: 'cool', ink: 'accent', points: ['하나', '둘'], rows: [] };
 		expect(whyNot(good, fields)).toEqual([]);
@@ -152,8 +152,23 @@ describe('readScene', () => {
 		expect(whyNot({ ...good, size: 0 }, fields)).toHaveLength(1);
 	});
 
+	it('켜기/끄기 칸의 미리보기는 true 나 false 만 받는다', () => {
+		const fields = {
+			on: { kind: 'boolean', label: '보이기', description: null },
+			marks: { kind: 'list', description: null, item: { kind: 'boolean', label: '표시', description: null } }
+		};
+		expect(whyNot({ on: false, marks: [true] }, fields)).toEqual([]);
+		for (const on of [0, 'true', null]) {
+			const found = whyNot({ on, marks: [] }, fields);
+			expect(found, JSON.stringify(on)).toHaveLength(1);
+			expect(found[0]).toContain('on');
+			expect(found[0]).toContain('true 나 false');
+		}
+		expect(whyNot({ on: true, marks: [1] }, fields)[0]).toContain('marks[0]');
+	});
+
 	it('매체 칸의 값은 여기서 보지 않는다(매체 확인이 참조 꼴과 있는지를 본다). 매체를 담을 목록이 배열이 아니면 그리지 않는다', () => {
-		const fields = { image: MEDIA, shots: { kind: 'list', item: MEDIA } };
+		const fields = { image: MEDIA, shots: { kind: 'list', description: null, item: MEDIA } };
 		expect(whyNot({ image: 'media:짧다', shots: [`media:${HASH_A}`] }, fields)).toEqual([]);
 		expect(whyNot({ image: `media:${HASH_A}`, shots: `media:${HASH_A}` }, fields)).toHaveLength(1);
 	});
@@ -173,7 +188,7 @@ describe('previewMedia', () => {
 		const found = previewMedia(
 			drawable(
 				{ title: `media:${HASH_B}`, image: `media:${HASH_A}`, shots: [`media:${HASH_B}`, `media:${HASH_A}`] },
-				{ title: TEXT, image: MEDIA, shots: { kind: 'list', item: MEDIA } }
+				{ title: TEXT, image: MEDIA, shots: { kind: 'list', description: null, item: MEDIA } }
 			)
 		);
 		expect(found.map((one) => (one instanceof MediaHash ? one.hex : one.what.text))).toEqual([HASH_A, HASH_B]);
@@ -181,7 +196,7 @@ describe('previewMedia', () => {
 
 	it('매체 칸의 값이 참조(media:<sha256>) 꼴이 아니면 읽지 못한 것으로 적고, 어느 칸인지 말한다', () => {
 		const found = previewMedia(
-			drawable({ image: 'cat.png', shots: [3] }, { image: MEDIA, shots: { kind: 'list', item: MEDIA } })
+			drawable({ image: 'cat.png', shots: [3] }, { image: MEDIA, shots: { kind: 'list', description: null, item: MEDIA } })
 		);
 		expect(found).toHaveLength(2);
 		expect(found.every((one) => one instanceof PreviewMediaUnreadable)).toBe(true);
@@ -310,10 +325,10 @@ describe('sceneCheckJson', () => {
 
 describe('갈래가 있는 미리보기', () => {
 	const boxes = {
-		kind: 'list', item: {
-			kind: 'variant', label: '상자', tag: 'role', cases: {
+		kind: 'list', description: null, item: {
+			kind: 'variant', label: '상자', description: null, tag: 'role', cases: {
 				text: { src: TEXT },
-				clip: { src: MEDIA, show: { kind: 'list', item: { kind: 'beat', label: '등장' } } }
+				clip: { src: MEDIA, show: { kind: 'list', description: null, item: { kind: 'beat', label: '등장', description: null } } }
 			}
 		}
 	};

@@ -22,6 +22,7 @@ import { Position, type Canvas } from './progress.values.ts';
 import { PropPath, type Props, type FieldName, type PropValue } from './props.values.ts';
 import {
 	BeatField,
+	BooleanField,
 	VariantField,
 	type DeclaredField,
 	ColorField,
@@ -81,6 +82,7 @@ const valueErrors = (field: Field, value: PropValue, body: SegmentBody, segment:
 	}
 	if (field instanceof BeatField) return value.isBeat(body.beats) ? [] : [new WrongPropValue(segment, path, field)];
 	if (field instanceof TextField) return value.isText() ? [] : [new WrongPropValue(segment, path, field)];
+	if (field instanceof BooleanField) return value.isBoolean() ? [] : [new WrongPropValue(segment, path, field)];
 	if (field instanceof MediaField) return value.isMediaRef() ? [] : [new WrongPropValue(segment, path, field)];
 	if (field instanceof NumberField) return field.bounds.admits(value) ? [] : [new WrongPropValue(segment, path, field)];
 	if (field instanceof ColorField || field instanceof SelectField) {

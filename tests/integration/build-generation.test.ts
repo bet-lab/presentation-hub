@@ -98,19 +98,22 @@ beforeAll(async () => {
 });
 
 describe('buildGeneration', () => {
-	it('기본 예제 폴더를 빌드하면 manifest 에 허브의 기본 장면 아홉과 sample-card 가 있다', async () => {
+	it('기본 예제 폴더를 빌드하면 manifest 에 허브의 기본 장면 열둘과 sample-card 가 있다', async () => {
 		const example = await copyExampleContent();
 		cleanups.push(example.cleanup);
 		const result = await mustBuild(example.root, await newCache());
 		expect(Object.keys(result.manifest.scenes).sort()).toEqual([
 			'big-number',
 			'chart',
+			'comparison',
 			'free-layout',
 			'full-image',
+			'key-question',
 			'pan-board',
 			'placeholder',
 			'sample-card',
 			'section',
+			'timeline',
 			'title',
 			'two-column'
 		]);
@@ -172,9 +175,11 @@ describe('buildGeneration', () => {
 		expect(Object.keys(scenes).sort()).toEqual([
 			'big-number',
 			'chart',
+			'comparison',
 			'css-motion',
 			'free-layout',
 			'full-image',
+			'key-question',
 			'lerp-card',
 			'media-card',
 			'pan-board',
@@ -184,6 +189,7 @@ describe('buildGeneration', () => {
 			'raw-canvas',
 			'sample-card',
 			'section',
+			'timeline',
 			'title',
 			'two-column',
 			'webgl-probe'
@@ -194,8 +200,8 @@ describe('buildGeneration', () => {
 			name: '매체 탐침',
 			kind: 'continuous',
 			fields: {
-				clip: { kind: 'media', label: '영상', pixels: false },
-				texture: { kind: 'media', label: '텍스처', pixels: true }
+				clip: { kind: 'media', label: '영상', description: null, pixels: false },
+				texture: { kind: 'media', label: '텍스처', description: null, pixels: true }
 			},
 			anchors: [],
 			beats: null,
@@ -203,7 +209,7 @@ describe('buildGeneration', () => {
 			continuable: false,
 			variantOf: null
 		});
-		expect(scenes.title?.meta).toMatchObject({ id: 'title', kind: 'slide', fields: { title: { kind: 'text', label: '제목' } } });
+		expect(scenes.title?.meta).toMatchObject({ id: 'title', kind: 'slide', fields: { title: { kind: 'text', label: '제목', description: null } } });
 		// 디스크의 manifest.json 도 같은 값이다
 		const onDisk = JSON.parse(await readFile(join(sharedBuild.dir, 'manifest.json'), 'utf8'));
 		for (const id of Object.keys(scenes)) expect(onDisk.scenes[id].meta, id).toEqual(scenes[id]?.meta);
@@ -594,21 +600,26 @@ describe('buildGeneration', () => {
 		expect(Object.keys(one.manifest.scenes).sort()).toEqual([
 			'big-number',
 			'chart',
+			'comparison',
 			'free-layout',
 			'full-image',
+			'key-question',
 			'pan-board',
 			'placeholder',
 			'sample-card',
 			'section',
+			'timeline',
 			'title',
 			'two-column'
 		]);
 		expect(Object.keys(two.manifest.scenes).sort()).toEqual([
 			'big-number',
 			'chart',
+			'comparison',
 			'css-motion',
 			'free-layout',
 			'full-image',
+			'key-question',
 			'lerp-card',
 			'media-card',
 			'pan-board',
@@ -618,6 +629,7 @@ describe('buildGeneration', () => {
 			'raw-canvas',
 			'sample-card',
 			'section',
+			'timeline',
 			'title',
 			'two-column',
 			'webgl-probe'
