@@ -37,7 +37,7 @@
 				</Button>
 			{/snippet}
 		</DropdownMenu.Trigger>
-		<DropdownMenu.Content align="end" class="w-32" onCloseAutoFocus={(event) => { if (picked) event.preventDefault(); }}>
+		<DropdownMenu.Content align="end" class="w-32 outline-none" onCloseAutoFocus={(event) => { if (picked) event.preventDefault(); }}>
 			<DropdownMenu.Item class={TOUCH} disabled={!duplicate} onSelect={() => pick((opener) => duplicate?.(id, opener))}>복제</DropdownMenu.Item>
 			{#if tag}
 				<DropdownMenu.Separator />

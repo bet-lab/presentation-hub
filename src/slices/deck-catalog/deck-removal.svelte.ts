@@ -49,7 +49,7 @@ export async function removeDeck(target: Target): Promise<void> {
 	if (hidden.has(key)) return;
 	const notice = 'deck-removal:' + key;
 	hidden.set(key, { done: false });
-	showWorking(notice, `「${name}」 덱을 지우는 중입니다`);
+	showWorking(notice, `「${name}」 덱을 지우는 중입니다.`);
 	const result = await ports.deleteDeckFile({ id, workspace, etag });
 	const reload = lists.get(spaceOf(workspace));
 	if (!result.ok) {
@@ -61,7 +61,7 @@ export async function removeDeck(target: Target): Promise<void> {
 		return;
 	}
 	hidden.set(key, { done: true });
-	showResult(`「${name}」 덱을 지웠습니다`, {
+	showResult(`「${name}」 덱을 지웠습니다.`, {
 		id: notice, action: { label: '되돌리기', run: () => void restoreDeck(target, result.commit) }
 	});
 	await reload?.();
@@ -70,7 +70,7 @@ export async function removeDeck(target: Target): Promise<void> {
 async function restoreDeck(target: Target, commit: string): Promise<void> {
 	const { id, name, workspace, ports } = target;
 	const notice = 'deck-restore:' + keyOf(target);
-	showWorking(notice, `「${name}」 덱을 되돌리는 중입니다`);
+	showWorking(notice, `「${name}」 덱을 되돌리는 중입니다.`);
 	const result = await ports.restoreDeckFile({ id, workspace, commit });
 	hidden.delete(keyOf(target));
 	const reload = lists.get(spaceOf(workspace));
@@ -79,5 +79,5 @@ async function restoreDeck(target: Target, commit: string): Promise<void> {
 		hideResult(notice);
 		showFailure(failure(name, result.message), () => void restoreDeck(target, commit));
 	} else if (reload) hideResult(notice);
-	else showResult(`「${name}」 덱을 되돌렸습니다`, { id: notice });
+	else showResult(`「${name}」 덱을 되돌렸습니다.`, { id: notice });
 }
