@@ -1,0 +1,331 @@
+/** 고른 구간을 다른 덱으로 보내고 되돌린 결과를 두 덱의 커밋과 화면에서 본다. */
+import { expect, type Locator, type Page } from '@playwright/test';
+import { article, button, heading, open, order, outline, test, type Site } from './editor-list-fixture.ts';
+import { drawn } from '../helpers/hub-editing.ts';
+import { tabTo } from '../helpers/library-e2e.ts';
+import type { DeckJson } from '../../src/slices/deck-editing/index.ts';
+
+test.use({ viewport: { width: 1440, height: 900 }, actionTimeout: 15_000 });
+test.setTimeout(240_000);
+
+/** 저장 하나에 빌드와 그려 보는 검사가 든다. */
+const SAVE = { timeout: 90_000 };
+/** 바쁜 기기에서는 덱 하나를 읽는 데도 몇 초가 걸린다. */
+const READ = { timeout: 30_000 };
+/** 비율과 테마, 덱 전체 글자가 모두 다른 덱이다. */
+const tall: DeckJson = {
+	...article, id: 'tall', title: '글', canvas: { w: 1280, h: 800 }, theme: 'plain', type: { scale: 1.2 }
+};
+/** 비율만 다른 덱이다. 보낸 구간의 모양을 견준다. */
+const high: DeckJson = { ...article, id: 'high', title: '높은 화면', canvas: { w: 1280, h: 800 } };
+const asked = (segment: string) => JSON.stringify({
+	id: '83581f51-61ad-4ac4-b882-201a8342c816', at: '2026-12-22T01:00:00.000Z', status: 'open', target: { segment }, text: '제목을 줄여 주세요.'
+});
+test.use({
+	more: { decks: [tall, high], themes: ['plain'], files: { 'decks/outline/requests/83581f51-61ad-4ac4-b882-201a8342c816.json': asked('q') } }
+});
+
+const dialog = (page: Page) => page.getByRole('dialog', { name: /다른 덱으로 보내기$/ });
+const more = (page: Page, title: string) => button(page, title + ' 메뉴');
+const deckRow = (page: Page, text: string) => dialog(page).locator('label').filter({ hasText: text });
+const place = (page: Page) => dialog(page).getByRole('combobox', { name: '놓을 자리' });
+const go = (page: Page, word: '복사' | '이동') => button(dialog(page).locator('[data-slot="dialog-footer"]'), word);
+const toasts = (page: Page) => page.locator('[data-sonner-toast]');
+const toast = (page: Page, text: string) => toasts(page).filter({ hasText: text });
+const ids = (deck: DeckJson) => deck.segments.map(({ id }) => id);
+const titles = (deck: DeckJson) => deck.segments.map(({ props }) => props.title);
+
+/** 고른 구간의 메뉴에서 창을 열고 받는 덱을 고른다. article과 tall은 제목이 같아 id로 가린다. */
+async function openSend(page: Page, way: '복사' | '이동', id: string) {
+	const now = page.locator('[data-segment-id][aria-current="true"]');
+	await now.click({ button: 'right' });
+	await page.getByRole('menuitem', { name: `다른 덱으로 ${way}…` }).click();
+	await expect(dialog(page).getByRole('radio', { name: way, exact: true })).toBeChecked();
+	await deckRow(page, id).click();
+	await expect(place(page)).toBeEnabled(READ);
+}
+
+async function pickTwo(page: Page) {
+	await heading(page, 'q').click();
+	await heading(page, 'r').click({ modifiers: ['Shift'] });
+	await expect(page.locator('[data-segment-id][aria-pressed="true"]')).toHaveCount(2);
+}
+
+const raw = (site: Site, id: string, at = 'HEAD') => site.git('show', `${at}:decks/${id}/deck.json`);
+const deck = async (site: Site, id: string): Promise<DeckJson> => JSON.parse(await raw(site, id));
+const head = async (site: Site) => (await site.git('rev-parse', 'HEAD')).trim();
+
+test('둘을 옮기는 동안 창이 닫히지 않고, 커밋 하나로 두 덱이 바뀌며, 되돌리기로 두 파일이 처음 바이트가 된다', async ({ page, site }) => {
+	const start = await head(site);
+	const before = [await raw(site, 'outline'), await raw(site, 'article')];
+	await open(page, site, outline);
+	await pickTwo(page);
+	await openSend(page, '이동', 'article');
+	await expect(dialog(page)).toContainText('구간 2개를 다른 덱으로 보내기');
+	await expect(dialog(page)).toContainText('열린 요청 1건은 원래 덱에 남습니다.');
+	await expect(dialog(page)).not.toContainText('받는 덱은 16:');
+	let release = () => {};
+	const held = new Promise<void>((done) => { release = done; });
+	await page.route('**/api/decks/outline/move', async (route) => { await held; await route.continue(); });
+	await go(page, '이동').click();
+	await expect(button(dialog(page), '이동 중')).toBeVisible();
+	await page.keyboard.press('Escape');
+	await page.mouse.click(5, 5);
+	await expect(button(dialog(page), '취소')).toBeDisabled();
+	await expect(dialog(page)).toBeVisible();
+	await expect(page.getByText('읽기 전용')).toHaveCount(0);
+	release();
+	await expect(toast(page, '구간 2개를 「글」 덱으로 이동했습니다.')).toBeVisible(SAVE);
+	await expect(dialog(page)).toHaveCount(0);
+	await expect(heading(page, 's')).toBeFocused();
+	await expect(heading(page, 's')).toHaveAttribute('aria-current', 'true');
+	await order(page, outline.segments.filter(({ id }) => id !== 'q' && id !== 'r'));
+	expect((await site.git('log', '--format=%P', start + '..HEAD')).trim()).toBe(start);
+	expect((await site.git('diff', '--name-only', start, 'HEAD')).trim().split('\n')).toEqual(['decks/article/deck.json', 'decks/outline/deck.json']);
+	const received = await deck(site, 'article');
+	expect(titles(received)).toEqual(['글의 시작', '구간 2', '구간 3']);
+	expect(ids(received)).not.toEqual(expect.arrayContaining(['q']));
+
+	await button(toasts(page).first(), '되돌리기').click();
+	await expect(toast(page, '되돌렸습니다.')).toBeVisible(SAVE);
+	await order(page, outline.segments);
+	expect([await raw(site, 'outline'), await raw(site, 'article')]).toEqual(before);
+	await expect(button(page, '되돌리기')).toBeDisabled();
+	await expect(button(page, '다시 실행')).toBeEnabled();
+});
+
+test('옮긴 뒤 ⌘Z로 돌아온 구간은 받는 덱에 남았다고 알리고, 다시 실행하면 그 알림을 걷고, 받는 덱에서 지운다', async ({ page, site }) => {
+	const before = await raw(site, 'article');
+	await open(page, site, outline);
+	await pickTwo(page);
+	await openSend(page, '이동', 'article');
+	await go(page, '이동').click();
+	const sent = toast(page, '이동했습니다.');
+	const left = toast(page, '되돌린 구간이 「글」 덱에도 남아 있습니다.');
+	await expect(sent).toBeVisible(SAVE);
+	await page.keyboard.press('ControlOrMeta+z');
+	await expect(left).toBeVisible();
+	await expect(sent).toHaveCount(0);
+	await order(page, outline.segments);
+	await page.keyboard.press('ControlOrMeta+Shift+z');
+	await expect(left).toHaveCount(0);
+	await page.keyboard.press('ControlOrMeta+z');
+	await expect(left).toBeVisible();
+	await button(left, '받는 덱에서 지우기').click();
+	await expect(toast(page, '「글」 덱에서 지웠습니다.')).toBeVisible(SAVE);
+	expect(await raw(site, 'article')).toBe(before);
+	expect(await deck(site, 'outline')).toEqual(outline);
+
+	await openSend(page, '이동', 'article');
+	await go(page, '이동').click();
+	await expect(sent).toBeVisible(SAVE);
+	await page.getByRole('link', { name: '덱', exact: true }).first().click();
+	await expect(page).toHaveURL(/\/decks\/?$/);
+	await expect(sent).toHaveCount(0);
+});
+
+test('자리를 고르는 사이 받는 덱이 바뀌면 보내지 않고 자리를 다시 고르게 하고, 덱 열기는 새 구간을 연다', async ({ page, site }) => {
+	await open(page, site, outline);
+	await heading(page, 'q').click();
+	await openSend(page, '복사', 'article');
+	await expect(dialog(page)).not.toContainText('원래 덱에 남습니다');
+	await place(page).click();
+	await expect(page.getByRole('option')).toHaveText(['맨 앞', '맨 뒤']);
+	await page.keyboard.press('Escape');
+	await deckRow(page, '책').click();
+	await expect(place(page)).toBeEnabled(READ);
+	await place(page).click();
+	await page.getByRole('option', { name: '1번 「처음」 뒤' }).click();
+	const url = site.url + '/api/decks/book';
+	const file = await page.request.get(url);
+	const next: DeckJson = await file.json();
+	next.segments.shift();
+	const put = await page.request.put(url, {
+		data: JSON.stringify(next), headers: { 'If-Match': file.headers().etag ?? '', Origin: site.url, 'Content-Type': 'application/json', 'X-Deck-Operations': 'remove' }
+	});
+	expect(put.status()).toBe(204);
+	const kept = await raw(site, 'book');
+	await go(page, '복사').click();
+	await expect(dialog(page).getByRole('alert')).toHaveText('받는 덱이 그 사이 바뀌었습니다. 놓을 자리를 확인하고 다시 누르세요.');
+	await expect(place(page)).toHaveText('자리를 고르세요');
+	await expect(deckRow(page, '책')).toContainText('2구간');
+	await expect(go(page, '복사')).toBeDisabled();
+	expect(await raw(site, 'book')).toBe(kept);
+	await place(page).click();
+	await page.getByRole('option', { name: '맨 앞' }).click();
+	await go(page, '복사').click();
+	const sent = toast(page, '구간 1개를 「책」 덱으로 복사했습니다.');
+	await expect(sent).toBeVisible(SAVE);
+	const [added] = (await deck(site, 'book')).segments;
+	expect(added?.props.title).toBe('구간 2');
+	await button(sent, '덱 열기').click();
+	await expect(page.locator('[data-deck-editor="book"]')).toBeVisible(SAVE);
+	await expect(heading(page, added?.id ?? '')).toHaveAttribute('aria-current', 'true');
+});
+
+/** 무대에서 제목이 장면 상자 안에 놓인 자리와 크기. 상자는 만든 비율로 줄인 틀이고 없으면 무대 전체다. */
+async function shape(page: Page) {
+	const stage = page.frameLocator('[data-editor-stage] iframe').locator('.ph-stage:not([inert])');
+	const title = stage.getByRole('heading', { name: '구간 2' });
+	await expect(title).toBeVisible(SAVE);
+	return title.evaluate((node) => {
+		const box = node.closest('.ph-fit') ?? node.closest('.ph-theme');
+		if (!box) throw new Error('장면 상자가 없다');
+		const [a, b] = [node.getBoundingClientRect(), box.getBoundingClientRect()];
+		return { ratio: b.width / b.height, x: (a.x - b.x) / b.width, y: (a.y - b.y) / b.height, w: a.width / b.width, h: a.height / b.height };
+	});
+}
+
+test('비율이 다른 덱으로 복사하면 모양이 같고, 붙여 넣은 구간은 알림에서 다시 그리며, 복사는 편집기를 떠나도 되돌린다', async ({ page, site }) => {
+	const before = await raw(site, 'high');
+	await open(page, site, outline);
+	await heading(page, 'q').click();
+	await drawn(page, 'q');
+	const here = await shape(page);
+	await openSend(page, '복사', 'tall');
+	await expect(dialog(page)).toContainText('받는 덱은 16:10입니다');
+	await expect(dialog(page).getByRole('radio', { name: '모양 그대로' })).toBeChecked();
+	await expect(dialog(page)).toContainText('글꼴과 색은 받는 덱의 테마(plain)로 바뀝니다.');
+	await expect(dialog(page)).toContainText('덱 전체 글자의 크기, 글꼴, 굵기는 받는 덱의 설정을 따릅니다.');
+	await deckRow(page, '높은 화면').click();
+	await expect(place(page)).toBeEnabled(READ);
+	await expect(dialog(page)).toContainText('받는 덱은 16:10입니다');
+	await expect(dialog(page)).not.toContainText('따릅니다.');
+	await go(page, '복사').click();
+	const sent = toast(page, '복사했습니다.');
+	await expect(sent).toBeVisible(SAVE);
+	const added = (await deck(site, 'high')).segments.at(-1);
+	expect(added?.canvas).toEqual({ w: 1280, h: 720 });
+
+	const tab = await page.context().newPage();
+	await tab.goto(`${site.url}/decks/high/edit?segment=${added?.id}&beat=0`);
+	await drawn(tab, added?.id ?? '');
+	const there = await shape(tab);
+	expect(here.ratio).toBeCloseTo(16 / 9, 2);
+	for (const key of ['ratio', 'x', 'y', 'w', 'h'] as const) expect(there[key], key).toBeCloseTo(here[key], 2);
+	await tab.close();
+
+	await page.getByRole('link', { name: '덱', exact: true }).first().click();
+	await expect(page).toHaveURL(/\/decks\/?$/);
+	await button(sent, '되돌리기').click();
+	await expect(toast(page, '되돌렸습니다.')).toBeVisible(SAVE);
+	expect(await raw(site, 'high')).toBe(before);
+
+	await open(page, site, outline);
+	await heading(page, 'q').press('Enter');
+	await page.keyboard.press('ControlOrMeta+c');
+	await expect(toast(page, '복사했습니다.')).toBeVisible();
+	await open(page, site, tall);
+	await heading(page, 'opening').press('Enter');
+	await page.keyboard.press('ControlOrMeta+v');
+	const pasted = toast(page, '16:9로 만든 구간이라 모양 그대로 가운데에 놓았습니다.');
+	await expect(pasted).toBeVisible();
+	await button(pasted, '다시 그리기').click();
+	await expect(page.locator('[data-save-status]')).toHaveText('저장됨', SAVE);
+	await expect.poll(async () => (await deck(site, 'tall')).segments.at(-1)?.canvas, SAVE).toEqual({ w: 1280, h: 720, fit: 'redraw' });
+});
+
+/** 덱의 답에서 쓰기 권한만 바꾼다. */
+const lock = (page: Page, id: string) => page.route('**/api/decks/' + id, async (route) => {
+	const response = await route.fetch();
+	await route.fulfill({ response, headers: { ...response.headers(), 'x-deck-writable': '0' } });
+});
+
+test('읽기 전용 덱에서는 복사만 되고, 받는 덱이 읽기 전용이면 까닭을 적는다', async ({ page, site }) => {
+	await lock(page, 'outline');
+	await lock(page, 'book');
+	await page.goto(site.url + '/decks/outline/edit');
+	await expect(page.locator('[data-deck-editor="outline"]')).toBeVisible(SAVE);
+	await order(page, outline.segments);
+	await heading(page, 's').click();
+	await heading(page, 's').click({ button: 'right' });
+	await expect(page.getByRole('menuitem', { name: '다른 덱으로 이동…' })).toHaveAttribute('aria-disabled', 'true');
+	await page.getByRole('menuitem', { name: '다른 덱으로 복사…' }).click();
+	await expect(dialog(page).getByRole('radio', { name: '이동', exact: true })).toBeDisabled();
+	await expect(dialog(page)).toContainText('이어진 구간 2개 가운데 일부입니다.');
+	await deckRow(page, '책').click();
+	await expect(dialog(page).getByRole('alert')).toHaveText('받는 덱은 읽기 전용입니다.', READ);
+	await expect(go(page, '복사')).toBeDisabled();
+	await dialog(page).getByRole('searchbox', { name: '덱 검색' }).fill('artic');
+	await expect(dialog(page).getByRole('radiogroup', { name: '받는 덱' }).getByRole('radio')).toHaveCount(2);
+	await deckRow(page, 'article').click();
+	await go(page, '복사').click();
+	await expect(toast(page, '「글」 덱으로 복사했습니다.')).toBeVisible(SAVE);
+	const received = await deck(site, 'article');
+	expect(titles(received)).toEqual(['글의 시작', '이어진 장면']);
+	expect(['pair', undefined]).not.toContain(received.segments.at(-1)?.part);
+	await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
+test('키보드만으로 창을 열어 보내고, 닫으면 메뉴를 연 단추로 돌아간다', async ({ page, site }) => {
+	await open(page, site, outline);
+	await heading(page, 'p').press('Enter');
+	const menu = more(page, '구간 1');
+	await expect(menu).toBeEnabled();
+	await menu.press('Enter');
+	await expect(page.getByRole('menu', { name: '구간 메뉴' })).toBeVisible();
+	const item = page.getByRole('menuitem', { name: '다른 덱으로 이동…' });
+	for (let i = 0; i < 8 && !await item.evaluate((node) => node === document.activeElement); i++) await page.keyboard.press('ArrowDown');
+	await page.keyboard.press('Enter');
+	await expect(dialog(page)).toBeVisible();
+	await expect.poll(() => dialog(page).evaluate((node) => node.contains(document.activeElement))).toBe(true);
+	await page.keyboard.press('Escape');
+	await expect(dialog(page)).toHaveCount(0);
+	await expect(menu).toBeFocused();
+
+	await page.keyboard.press('Enter');
+	await expect(item).toBeVisible();
+	for (let i = 0; i < 8 && !await item.evaluate((node) => node === document.activeElement); i++) await page.keyboard.press('ArrowDown');
+	await page.keyboard.press('Enter');
+	await tabTo(page, dialog(page).getByRole('searchbox', { name: '덱 검색' }));
+	await page.keyboard.type('책');
+	await tabTo(page, dialog(page).getByRole('radio', { name: /^책/ }));
+	await page.keyboard.press('Space');
+	await expect(place(page)).toBeEnabled(READ);
+	await tabTo(page, place(page));
+	await page.keyboard.press('Enter');
+	await page.keyboard.press('Home');
+	await page.keyboard.press('Enter');
+	await expect(place(page)).toHaveText('맨 앞');
+	await tabTo(page, go(page, '이동'));
+	await page.keyboard.press('Enter');
+	await expect(toast(page, '구간 1개를 「책」 덱으로 이동했습니다.')).toBeVisible(SAVE);
+	await expect(heading(page, 'q')).toBeFocused();
+	expect(titles(await deck(site, 'book'))).toEqual(['구간 1', '처음', '가운데', '마지막']);
+});
+
+test.describe('휴대폰 폭', () => {
+	test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+	test('창과 알림이 화면 안에 들고 손가락으로 누를 크기다', async ({ page, site }) => {
+		await open(page, site, outline);
+		await heading(page, 'q').click();
+		await openSend(page, '이동', 'tall');
+		await expect(dialog(page)).toContainText('받는 덱은 16:10입니다');
+		const inside = async (target: Locator) => {
+			const box = await target.boundingBox();
+			if (!box) throw new Error('보이지 않는다');
+			expect(box.x).toBeGreaterThanOrEqual(0);
+			expect(box.x + box.width).toBeLessThanOrEqual(390);
+			expect(box.y + box.height).toBeLessThanOrEqual(844);
+			return box;
+		};
+		await inside(dialog(page));
+		expect(await dialog(page).evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+		expect(await page.evaluate(() => matchMedia('(hover: none)').matches)).toBe(true);
+		const tapped = async (target: Locator) => expect(Math.round((await target.boundingBox())?.height ?? 0)).toBeGreaterThanOrEqual(44);
+		// 덱 줄과 창 가운데는 스크롤하는 칸 안에 있다
+		for (const row of await dialog(page).locator('label').filter({ has: page.locator('input[type=radio]') }).all()) await tapped(row);
+		for (const target of [...await dialog(page).getByRole('radio', { name: /^(복사|이동|모양 그대로|다시 그리기)$/ }).all(), place(page)]) await tapped(target);
+		for (const target of [go(page, '이동'), button(dialog(page), '취소'), button(dialog(page), '닫기')]) {
+			await inside(target);
+			await tapped(target);
+		}
+		await go(page, '이동').click();
+		const sent = toast(page, '이동했습니다.');
+		await expect(sent).toBeVisible(SAVE);
+		// 미끄러져 들어오는 동안에는 아직 화면 밖이다
+		await expect(async () => { await inside(sent); }).toPass({ timeout: 10_000 });
+		for (const name of ['되돌리기', '덱 열기']) await inside(button(sent, name));
+	});
+});
