@@ -245,23 +245,28 @@ test('발표 화면은 주석 도구가 켜져 있는 동안에만 물체의 자
 	await page.mouse.click(...await at(page.locator('.ph-stage:not([inert]) section'), 0.98, 0.98));
 	expect(await circles.nth(1).getAttribute('data-testid')).toMatch(/plain-marks\/Scene\.svelte:\d+/);
 	expect(await circles.nth(3).getAttribute('data-testid')).toBe(pressed);
-	// 장면이 도구를 위해 제 이름으로 세운 요소가 있으면 그 요소를 고르게 두고, 그 아래를 그린 줄만 적는다
+	// 장면이 도구를 위해 제 이름으로 세운 요소가 있으면 그 요소를 고르게 둔다. 자료를 적어 두지 않았으면 그 아래를 그린 줄을 적는다
 	const picture = page.locator('.ph-stage:not([inert]) canvas').first();
 	const spot2 = await at(picture, 250 / 600, 0.6);
-	await page.mouse.move(...spot2);
-	expect(await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.localName, spot2)).toBe('사각형');
-	await picture.evaluate((element) => {
-		const own = Object.assign(document.createElement('창문'), { id: '2층' });
-		own.append(document.createElement('i'));
-		Object.assign(own.style, { position: 'absolute', inset: '0', zIndex: '1' });
-		element.parentElement?.append(own);
-	});
-	await page.mouse.click(...spot2);
-	expect(await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.outerHTML, spot2)).toMatch(/^<창문 id="2층"/);
-	expect(JSON.parse(await page.locator('창문').getAttribute('data-testid') ?? '')).toMatchObject({
-		name: '사각형', code: { file: 'scenes/plain-marks/Scene.svelte', line: lineOf(MARKS, 'context.fillRect'), nth: 2, of: 3 }
-	});
-	await page.locator('창문').evaluate((element) => element.remove());
+	for (const [name, told] of [['창문', null], ['window-2', '2층 창문']] as const) {
+		await page.mouse.move(...spot2);
+		expect(await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.localName, spot2)).toBe('사각형');
+		await picture.evaluate((element, [name, told]) => {
+			const own = document.createElement(name);
+			if (told !== null) own.setAttribute('data-testid', told);
+			own.append(document.createElement('i'));
+			Object.assign(own.style, { position: 'absolute', inset: '0', zIndex: '1' });
+			element.parentElement?.append(own);
+		}, [name, told] as const);
+		await page.mouse.click(...spot2);
+		expect(await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.localName, spot2)).toBe(name);
+		const note = await page.locator(name).getAttribute('data-testid') ?? '';
+		if (told !== null) expect(note).toBe(told);
+		else expect(JSON.parse(note)).toMatchObject({
+			name: '사각형', code: { file: 'scenes/plain-marks/Scene.svelte', line: lineOf(MARKS, 'context.fillRect'), nth: 2, of: 3 }
+		});
+		await page.locator(name).evaluate((element) => element.remove());
+	}
 	await tool(null);
 	await expect.poll(flowing).toBe(6);
 	expect(await page.locator('.ph-stage [data-testid]').count()).toBe(0);
