@@ -122,7 +122,7 @@
 		</p>
 	{/if}
 	{#if editor?.readError}
-		<p role="alert" class="mt-3">{editor.readError} <Button variant="outline" onclick={() => editor?.refresh()}>다시 읽기</Button></p>
+		<p role="alert" class="mt-3">{editor.readError} <Button variant="outline" onclick={() => editor?.reload()}>다시 읽기</Button></p>
 	{:else if editor?.remote}
 		{@const other = editor.remote}
 		<p role="alert" class="mt-3 wrap-anywhere">다른 곳에서 변경했습니다. {editor.failure} 서버 값 · {describe(other.value)}</p>

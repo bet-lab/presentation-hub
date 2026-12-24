@@ -17,7 +17,7 @@
 	<p role="status">저장 중</p>
 {:else if editor.readError}
 	<p role="alert">{editor.readError}</p>
-	<Button variant="outline" onclick={() => editor.refresh()}>다시 읽기</Button>
+	<Button variant="outline" onclick={() => editor.reload()}>다시 읽기</Button>
 {:else if editor.remote}
 	{@const other = editor.remote}
 	<p role="alert">{editor.failure || '다른 곳에서 변경했습니다.'} 서버 값은 {describe(other.value)}입니다.</p>

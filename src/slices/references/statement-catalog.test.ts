@@ -9,12 +9,16 @@ const readers: Readers = {
 	statement: (id, raw) => raw && typeof raw === 'object' && 'text' in raw && typeof raw.text === 'string'
 		? { id, text: raw.text, basis: 'guess', state: 'open' } : null
 };
+const item = {
+	v: 1, id: 'site-day', title: '낮', kind: 'site', tags: [], media: [],
+	collected: { at: '2026-12-22T00:00:00Z', how: '직접 제작' }, rights: { note: '직접 제작' }
+};
 const tag = (n: number) => '"' + n.toString(16).padStart(64, '0') + '"';
 
-function listing(count = 1, version = 1) {
+function listing(count = 1, version = 1, items: unknown[] = []) {
 	const statements = Array.from({ length: count }, (_, i) => ({ id: 's-' + i, text: '진술 ' + (version + i) }));
 	return {
-		items: [], sets: [], writable: true, reasons: { v: 1, like: [], dislike: [] }, statements,
+		items, sets: [], writable: true, reasons: { v: 1, like: [], dislike: [] }, statements,
 		statementTags: statements.map(({ id }, i) => ({ id, tag: tag(version + i) })).reverse()
 	};
 }
@@ -29,6 +33,8 @@ function fixture() {
 	};
 	return { request, session, load };
 }
+
+const broken = () => Response.json({ message: '현재 상태를 확인할 수 없습니다.' }, { status: 503 });
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
@@ -125,5 +131,64 @@ it('412 뒤 개별 재조회가 끝나기 전에는 목록으로 잠금을 풀�
 	await load(listing(0));
 	expect(session.statements.get('s-0')).toBe(editor);
 	expect(editor.draft).toEqual({ text: '내 수정' });
+	expect(request.mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(1);
+});
+
+it('다시 읽기는 파일만 읽고, 목록까지 읽지 못해 잠겼으면 목록부터 읽어 초안을 그대로 둔 채 푼다', async () => {
+	const { session, request, load } = fixture();
+	const url = api + '/items/site-day';
+	const list = listing(0, 1, [item]);
+	const down = new Set<unknown>();
+	await load(list);
+	request.mockImplementation(async (at) => down.has(at) ? broken()
+		: at === api ? Response.json(list) : Response.json(item, { headers: { etag: tag(1) } }));
+	session.open(item.id);
+	const editor = session.items.get(item.id);
+	assert.isDefined(editor);
+	await vi.waitFor(() => expect(editor.editable).toBe(true));
+	editor.change({ marks: { note: '쓰던 메모' } });
+
+	for (const { lost, read } of [{ lost: [url], read: [url] }, { lost: [api, url], read: [api, url] }]) {
+		for (const at of lost) down.add(at);
+		await session.refresh();
+		await editor.refresh();
+		expect(editor.readError).toBe('현재 상태를 확인할 수 없습니다.');
+		expect(editor.editable).toBe(!lost.includes(api));
+
+		down.clear();
+		request.mockClear();
+		await editor.reload();
+		await vi.waitFor(() => {
+			expect(editor.editable).toBe(true);
+			expect(editor.readError).toBe('');
+		});
+		expect(request.mock.calls.map(([at]) => at)).toEqual(read);
+		expect(editor.draft).toEqual({ marks: { note: '쓰던 메모' } });
+	}
+});
+
+it('목록은 아직 읽지 못해도 파일이 돌아왔으면 다시 읽기로 저장을 확인하고, 목록까지 돌아오면 잠금도 푼다', async () => {
+	const { session, request, load } = fixture();
+	await load();
+	const editor = session.statements.get('s-0');
+	assert.isDefined(editor);
+	editor.change({ text: '저장한 글' });
+	request.mockResolvedValueOnce(new Response(null, { status: 204 })).mockImplementation(async () => broken());
+	await editor.submit();
+	await vi.waitFor(() => expect(session.error).toBe('현재 상태를 확인할 수 없습니다.'));
+	expect(editor.readError).toBe('현재 상태를 확인할 수 없습니다.');
+	expect(editor.saved).toBe(false);
+
+	let list = broken;
+	request.mockImplementation(async (url) =>
+		url === api ? list() : Response.json({ text: '저장한 글' }, { headers: { etag: tag(2) } }));
+	for (const back of [false, true]) {
+		if (back) list = () => Response.json({ ...listing(1, 2), statements: [{ id: 's-0', text: '저장한 글' }] });
+		await editor.reload();
+		await vi.waitFor(() => expect(editor.editable).toBe(back));
+		expect(editor.readError).toBe('');
+		expect(editor.saved).toBe(true);
+		expect(editor.draft).toBeNull();
+	}
 	expect(request.mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(1);
 });
