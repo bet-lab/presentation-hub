@@ -333,3 +333,105 @@ it('선택한 목록 단추는 같은 탭에서 한 번만 초점을 되찾고 �
 	bind()();
 	expect(document.activeElement).toBe(document.body);
 });
+
+const photo = (digit: string) => 'media:' + digit.repeat(64);
+
+/** 다른 작업 공간의 실험에서 복사한, 그림을 가진 구간 하나다. */
+function foreign(id: string, ref: string, workspace: unknown = 'paper') {
+	return 'presentation-hub/segments@1\n' + JSON.stringify({
+		deckId: 'other', workspace, segments: [{ id, scene: 'missing', sceneVersion: 1, seed: 1, props: { image: ref }, beats: [] }]
+	});
+}
+
+function paste(text: string) {
+	const event = new Event('paste', { bubbles: true, cancelable: true });
+	Object.defineProperty(event, 'clipboardData', { value: { getData: () => text } });
+	document.body.dispatchEvent(event);
+}
+
+async function pasting(workspace?: string) {
+	const t = tab(null, workspace);
+	await t.open();
+	const root = document.createElement('div');
+	document.body.append(root);
+	const busy = vi.fn();
+	const unbind = bindEditorKeys(root, t, vi.fn(), () => false, () => {
+		busy('start');
+		return () => busy('stop');
+	});
+	stops.push(unbind);
+	const images = () => t.view.deck.segments.map((row) => row.props.image ?? row.id);
+	const asked = () => t.requests.map(({ url }) => url).filter((url) => url.includes('/media?'));
+	const answer = (missing: string[]) => new Response(JSON.stringify({ missing }));
+	return { ...t, unbind, busy, images, asked, answer, get view() { return t.view; } };
+}
+
+it('복사한 글은 작업 공간을 싣고, 같은 작업 공간의 것과 이 덱·이 탭의 그림은 묻지 않고 바로 붙인다', async () => {
+	const t = await pasting('paper');
+	expect(copyText(t.view)).toContain('"workspace":"paper"');
+	paste(foreign('x', photo('1')));
+	expect(t.view.deck.segments).toHaveLength(3);
+	t.unbind();
+	const known = await pasting();
+	expect(copyText(known.view)).toContain('"workspace":null');
+	paste(foreign('x', photo('1'), null));
+	expect(known.view.deck.segments).toHaveLength(3);
+	paste(foreign('y', photo('1')));
+	expect(known.view.deck.segments).toHaveLength(4);
+	const chosen = await known.actions.media(new File(['그림'], 'a.png'));
+	if (!chosen.ok) throw new Error(chosen.message);
+	paste(foreign('z', chosen.ref));
+	expect(known.view.deck.segments).toHaveLength(5);
+	expect([...t.asked(), ...known.asked()]).toEqual([]);
+});
+
+it.each([
+	['없는', [photo('2').slice(6)], '이 작업 공간에 없는 그림이나 영상이 1개 있어 붙여넣지 않았습니다. 원래 작업 공간을 라이브에 먼저 반영하거나 그 파일을 여기에 다시 넣으세요.'],
+	['확인하지 못한', null, '그림이 이 작업 공간에 있는지 확인하지 못해 붙여넣지 않았습니다. 다시 붙여넣으세요.']
+])('%s 그림이 있으면 붙이지 않고 알리며, 알림은 뒤따른 붙여넣기에 지워지지 않는다', async (_, missing, message) => {
+	const t = await pasting();
+	const reply = Promise.withResolvers<Response>();
+	t.responses.push(reply.promise);
+	paste(foreign('x', photo('2')));
+	paste(foreign('y', 'media-none'));
+	expect(t.view.deck.segments).toHaveLength(2);
+	await vi.waitFor(() => expect(t.asked()).toEqual(['/api/decks/demo/media?ref=' + photo('2').slice(6)]));
+	reply.resolve(missing ? t.answer(missing) : new Response(null, { status: 503 }));
+	await vi.waitFor(() => expect(t.notify).toHaveBeenCalledWith(message));
+	expect(t.images()).toEqual(['a', 'media-none', 'b']);
+	expect(t.notify.mock.invocationCallOrder[0]).toBeGreaterThan(t.focus.mock.invocationCallOrder.at(-1) ?? 0);
+	expect(t.busy.mock.calls.flat()).toEqual(['start', 'stop']);
+});
+
+it('기다리는 동안의 붙여넣기는 누른 때의 선택 뒤에 차례대로 넣고, 선택이 사라졌으면 지금 선택 뒤에 넣는다', async () => {
+	const t = await pasting();
+	const first = Promise.withResolvers<Response>();
+	t.responses.push(first.promise, t.answer([]));
+	paste(foreign('x', photo('3')));
+	paste(foreign('y', photo('4')));
+	t.actions.select({ segment: 'b', beat: 0 });
+	first.resolve(t.answer([]));
+	await vi.waitFor(() => expect(t.images()).toEqual(['a', photo('3'), photo('4'), 'b']));
+	const late = Promise.withResolvers<Response>();
+	t.responses.push(late.promise);
+	t.actions.select({ segment: 'b', beat: 0 });
+	paste(foreign('z', photo('5')));
+	t.actions.commit({ kind: 'remove', id: 'b' });
+	t.actions.select({ segment: 'a', beat: 0 });
+	late.resolve(t.answer([]));
+	await vi.waitFor(() => expect(t.images()).toEqual(['a', photo('5'), photo('3'), photo('4')]));
+});
+
+it('확인을 기다리던 붙여넣기는 탭을 떠나면 버린다', async () => {
+	const t = await pasting();
+	const reply = Promise.withResolvers<Response>();
+	t.responses.push(reply.promise);
+	paste(foreign('x', photo('6')));
+	await vi.waitFor(() => expect(t.asked()).toHaveLength(1));
+	t.unbind();
+	expect(t.requests.at(-1)?.init.signal?.aborted).toBe(true);
+	reply.resolve(t.answer([]));
+	await new Promise((resolve) => setTimeout(resolve));
+	expect(t.view.deck.segments).toHaveLength(2);
+	expect(t.notify).not.toHaveBeenCalled();
+});

@@ -162,3 +162,60 @@ test('내용 폴더에 없는 예시 그림 때문에 저장이 거절돼도 고
 		await page.unroute('**' + api, hold);
 	}
 });
+
+/** 작업 공간 메뉴에서 새 실험을 만든다. */
+async function experiment(page: Page, url: string, name: string) {
+	await page.goto(url + '/decks');
+	await page.getByTestId('workspace-menu').click();
+	await page.getByRole('menuitem', { name: '새 실험', exact: true }).click();
+	await page.getByRole('textbox', { name: '실험 이름' }).fill(name);
+	await button(page, '실험 만들기').click();
+	await expect(page.getByRole('link', { name: '새 탭에서 열기' })).toBeVisible({ timeout: 60_000 });
+}
+
+test('실험에만 있는 그림이 든 구간은 라이브에 붙이지 않고, 같은 덱의 붙여넣기는 묻지 않는다', async ({ page, controls }) => {
+	await controls.open();
+	const { git } = controls.repo;
+	const url = controls.hub?.url ?? '';
+	const work = await page.context().newPage();
+	await experiment(work, url, 'paper');
+	await work.goto(url + '/w/paper/decks/demo/edit');
+	await expect(work.locator('[data-save-status]')).toHaveText('저장됨', { timeout: 60_000 });
+	await select(work, 'rule-30');
+	const photo = new PNG({ width: 64, height: 36 });
+	for (let i = 0; i < photo.data.length; i += 4) photo.data.set([12, 86, 124, 255], i);
+	const picker = work.waitForEvent('filechooser');
+	await work.locator('[data-drop-zone]').press('Enter');
+	const uploading = work.waitForResponse((r) => r.request().method() === 'PUT' && r.url().endsWith('/api/w/paper/decks/demo'), { timeout: 90_000 });
+	await (await picker).setFiles({ name: '실험.png', mimeType: 'image/png', buffer: PNG.sync.write(photo) });
+	expect((await uploading).status()).toBe(204);
+	await work.locator('[data-segment-id="rule-30"]').press('Enter');
+	await work.keyboard.press('ControlOrMeta+c');
+
+	const asked: string[] = [];
+	page.on('request', (request) => { if (request.url().includes('/media?')) asked.push(request.url()); });
+	const rows = page.locator('[data-segment-id]');
+	const count = await rows.count();
+	const before = await git('rev-parse', 'HEAD');
+	await page.bringToFront();
+	await select(page, 'rule-30');
+	await page.keyboard.press('ControlOrMeta+v');
+	await expect(page.getByRole('status').filter({ hasText: '이 작업 공간에 없는 그림이나 영상이 1개 있어 붙여넣지 않았습니다.' })).toBeVisible();
+	expect(asked).toHaveLength(1);
+	await expect(rows).toHaveCount(count);
+	expect(await git('rev-parse', 'HEAD')).toBe(before);
+	// 막힌 뒤의 다른 편집은 그대로 저장된다.
+	await page.getByRole('radio', { name: '덱 설정' }).click();
+	const title = page.getByRole('textbox', { name: '덱 제목' });
+	await title.fill('붙여넣기 뒤의 제목');
+	await title.press('Enter');
+	await expect.poll(() => git('show', 'HEAD:decks/demo/deck.json'), { timeout: 90_000 }).toContain('붙여넣기 뒤의 제목');
+	await expect(page.locator('[data-save-status]')).toHaveText('저장됨', { timeout: 30_000 });
+
+	await select(page, 'rule-30');
+	await page.locator('[data-segment-id="rule-30"]').press('Enter');
+	await page.keyboard.press('ControlOrMeta+c');
+	await page.keyboard.press('ControlOrMeta+v');
+	await expect(rows).toHaveCount(count + 1);
+	expect(asked).toHaveLength(1);
+});
