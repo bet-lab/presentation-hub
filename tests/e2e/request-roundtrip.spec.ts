@@ -8,6 +8,7 @@ import type { RequestJson } from '../../src/slices/requests/index.ts';
 import { HUB } from '../helpers/build.ts';
 import { gitIn } from '../helpers/content-repo.ts';
 import { button, test } from '../helpers/library-e2e.ts';
+import { NIGHT, openReview } from '../helpers/theme-e2e.ts';
 
 /** 답을 알린 뒤 화면마다 목록을 다시 읽는다. 허브는 Git과 요청의 대상을 모두 확인한 뒤에야 답한다. */
 const READ = { timeout: 45_000 };
@@ -76,7 +77,7 @@ test('핀과 테마에 명령으로 답하면 열린 화면과 목록이 초안�
 	const list = await browser.newPage();
 	const branch = await browser.newPage();
 	try {
-		await theme.goto(url + '/themes?theme=night-field');
+		await openReview(theme, url + '/themes?theme=' + NIGHT, NIGHT);
 		const panel = theme.locator('[data-reference-request="theme:night-field"]');
 		const compose = button(panel, '이 테마 고쳐 줘');
 		await compose.click();
