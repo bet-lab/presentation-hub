@@ -208,7 +208,7 @@ it('그룹의 불투명도, 소프트 마스크, 혼합 모드로 섞인 면은 
 		Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 640, 360], Resources: { ExtGState: { Solid: { ca: 1 } } },
 		Group: { S: 'Transparency', CS: 'DeviceRGB', I: true }
 	}));
-	const state = (doc: PDFDocument, page: PDFPage, values: Parameters<typeof doc.context.obj>[0]) =>
+	const state = (doc: PDFDocument, page: PDFPage, values: NonNullable<Parameters<typeof doc.context.stream>[1]>) =>
 		setGraphicsState(page.node.newExtGState('State', doc.context.register(doc.context.obj(values))));
 	// 그룹 안에서 불투명도를 1로 다시 정해도 그룹 전체가 20%로 놓인다.
 	const veil = (contents: string) => (doc: PDFDocument, page: PDFPage) =>
