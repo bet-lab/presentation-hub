@@ -583,3 +583,116 @@ it('확인을 기다리던 붙여넣기는 탭을 떠나면 버린다', async ()
 	expect(t.view.deck.segments).toHaveLength(2);
 	expect(t.notify).not.toHaveBeenCalled();
 });
+
+/** 편집기 키를 듣는 탭과 목록의 줄 하나. 클립보드는 이벤트가 든 것만 쓴다. */
+async function keyed(names: string, writable = true) {
+	const t = tab();
+	await t.open(read(letters(names), 'a', writable));
+	const root = document.createElement('div');
+	const row = document.createElement('button');
+	row.dataset.segmentId = 'a';
+	const field = document.createElement('input');
+	root.append(row, field);
+	document.body.append(root);
+	const clipped = vi.fn();
+	stops.push(bindEditorKeys(root, t, vi.fn(), () => false, undefined, clipped));
+	const press = (init: KeyboardEventInit, at: Element = row) =>
+		!at.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }));
+	let held = '';
+	const clip = (type: 'copy' | 'cut', keep = true, at: Element = row) => {
+		const event = new Event(type, { bubbles: true, cancelable: true });
+		Object.defineProperty(event, 'clipboardData', { value: { setData: (_: string, text: string) => { if (keep) held = text; }, getData: () => held } });
+		at.dispatchEvent(event);
+		return event.defaultPrevented;
+	};
+	return {
+		...t, field, clipped, press, clip, held: () => held, order: () => t.view.deck.segments.map(({ id }) => id).join(''),
+		get view() { return t.view; }, get state() { return t.state; }
+	};
+}
+const duplicate = { code: 'KeyD', metaKey: true };
+
+it('여러 구간의 복제와 붙여넣기는 고른 것의 마지막 뒤에 놓고 새 구간을 고르며 한 번에 되돌린다', async () => {
+	const t = await keyed('abcde');
+	t.actions.choose(['b', 'd'], { segment: 'b', beat: 0 });
+	expect(t.press(duplicate)).toBe(true);
+	const ids = t.view.deck.segments.map(({ id }) => id);
+	expect(ids.toSpliced(4, 2)).toEqual([...'abcde']);
+	expect(t.view.chosen).toEqual(ids.slice(4, 6));
+	expect(t.view.segment?.id).toBe(ids[4]);
+	t.step('undo');
+	expect(t.order()).toBe('abcde');
+	expect(t.view.chosen).toEqual(['b']);
+	t.actions.choose(['a', 'c'], { segment: 'c', beat: 0 });
+	expect(t.clip('copy')).toBe(true);
+	expect(t.clipped).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ message: expect.stringContaining('구간 2개를 복사했습니다.') }));
+	t.actions.choose(['b', 'd'], { segment: 'b', beat: 0 });
+	paste(t.held());
+	expect(t.view.chosen).toEqual(t.view.deck.segments.slice(4, 6).map(({ id }) => id));
+	t.step('undo');
+	expect(t.order()).toBe('abcde');
+});
+
+it('잘라내기는 담은 구간을 모두 지우고, 담지 못했으면 지우지 않는다', async () => {
+	const t = await keyed('abcde');
+	t.actions.choose(['b', 'c'], { segment: 'c', beat: 0 });
+	expect(t.clip('cut', false)).toBe(true);
+	expect(t.order()).toBe('abcde');
+	expect(t.notify).toHaveBeenCalledExactlyOnceWith('클립보드에 담지 못해 구간을 지우지 않았습니다.');
+	expect(t.clipped).not.toHaveBeenCalled();
+	expect(t.clip('cut')).toBe(true);
+	expect(t.order()).toBe('ade');
+	expect(t.view.chosen).toEqual(['d']);
+	expect(JSON.parse(t.held().split('\n')[1]).segments.map(({ id }: { id: string }) => id)).toEqual(['b', 'c']);
+	t.step('undo');
+	expect(t.order()).toBe('abcde');
+});
+
+it('되돌리기나 바깥 판으로 없어진 구간을 고르고 있었어도 ⌘D·⌘X·⌫는 화면에 고른 것만 다룬다', async () => {
+	const t = await keyed('abcde');
+	t.actions.choose(['b', 'c'], { segment: 'b', beat: 0 });
+	t.press(duplicate);
+	t.step('undo');
+	expect(t.view.chosen).toEqual(['b']);
+	expect(t.press({ key: 'Backspace' })).toBe(true);
+	expect(t.order()).toBe('acde');
+	t.step('undo');
+	await t.saving.flush();
+	t.actions.choose(['a', 'b', 'c'], { segment: 'b', beat: 0 });
+	t.responses.push(read(letters('cde'), 'b'));
+	await t.saving.refresh();
+	expect(t.view.chosen).toEqual(['c']);
+	t.clip('cut');
+	expect(t.order()).toBe('de');
+	expect(t.view.chosen).toEqual(['d']);
+	t.press(duplicate);
+	expect(t.view.deck.segments).toHaveLength(3);
+});
+
+it('Esc는 지금 구간 하나로 줄인다. 입력 칸, 글 고르기, Shift를 더한 키는 브라우저에 맡긴다', async () => {
+	const t = await keyed('abc');
+	t.actions.choose(['a', 'b', 'c'], { segment: 'b', beat: 0 });
+	expect(t.press(duplicate, t.field)).toBe(false);
+	expect(t.press({ ...duplicate, shiftKey: true })).toBe(false);
+	expect([t.clip('cut', true, t.field), t.clip('copy', true, t.field)]).toEqual([false, false]);
+	const words = document.createElement('p');
+	words.textContent = '골라 둔 글';
+	document.body.append(words);
+	window.getSelection()?.selectAllChildren(words);
+	expect([t.press(duplicate), t.clip('cut'), t.clip('copy')]).toEqual([false, false, false]);
+	window.getSelection()?.removeAllRanges();
+	expect(t.order()).toBe('abc');
+	t.press({ key: 'Escape' });
+	expect(t.view.chosen).toEqual(['b']);
+});
+
+it('읽기 전용이면 복사만 하고 복제·잘라내기·지우기는 아무 일도 하지 않는다', async () => {
+	const t = await keyed('abc', false);
+	t.actions.choose(['a', 'b']);
+	expect(t.press(duplicate)).toBe(true);
+	expect(t.clip('cut')).toBe(false);
+	t.press({ key: 'Delete' });
+	expect(t.order()).toBe('abc');
+	expect(t.clip('copy')).toBe(true);
+	expect(t.clipped).toHaveBeenCalledOnce();
+});
