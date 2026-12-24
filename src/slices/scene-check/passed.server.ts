@@ -4,7 +4,7 @@ import { lstat, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promi
 import { join } from 'node:path';
 import type { DeckJson, ManifestJson } from './check.wire.ts';
 
-/** 검사의 규칙이나 촬영 순서, 화면을 비교하는 방법을 바꾸면 올린다. 앞 판의 검사로 통과한 기록을 쓰지 않는다. */
+/** 검사의 규칙이나 촬영용 브라우저의 실행 옵션, 촬영 순서, 화면을 비교하는 방법을 바꾸면 올린다. 앞 판의 검사로 통과한 기록을 쓰지 않는다. */
 export const CHECK_VERSION = 'scene-check-v1';
 
 /** 통과한 기록. 쓰기를 검사하는 서버만 준다. */
