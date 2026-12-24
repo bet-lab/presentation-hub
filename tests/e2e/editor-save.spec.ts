@@ -188,8 +188,9 @@ test('외부 파일 때문에 409로 멈추면 초안과 실패 알림을 남기
 		if (route.request().method() === 'PUT') sent = true;
 		if (sent) return route.continue();
 		const response = await route.fetch();
-		const { 'x-deck-held': _, ...headers } = response.headers();
-		await route.fulfill({ response, headers: { ...headers, 'x-deck-writable': '1' } });
+		const headers: Record<string, string> = { ...response.headers(), 'x-deck-writable': '1' };
+		delete headers['x-deck-held'];
+		await route.fulfill({ response, headers });
 	});
 	await writeFile(note, '바깥에서 작성한 글');
 	const [blocked] = await Promise.all([nextPut(page), rename(page, title)]);
