@@ -1,5 +1,5 @@
 /** 쓰기 허가를 받을 때의 워크트리와 실제로 바꿀 워크트리가 같은지 확인한다. */
-import { lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { lstatSync, readFileSync, realpathSync, type BigIntStats } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { gitText } from '../../platform/git.server.ts';
 import { ObjectName } from './write.values.ts';
@@ -24,10 +24,24 @@ function directory(path: string): string {
 	return stat.dev + ':' + stat.ino;
 }
 
+/** 이름이 다른 파일로 바뀌는 순간을 잇달아 만나도 끝낼 횟수다. 쉬지 않고 바꿔도 한 번에 걸리는 비율은 Linux에서 5%쯤이다. */
+export const REPLACED_TRIES = 10;
+
+/**
+ * Git은 인덱스와 HEAD를 새 파일로 통째로 바꾼다. 이름을 찾은 뒤 상태를 읽기 전에 바뀌면 이름을 잃은 옛 파일의 상태가 오고,
+ * 그 링크 수는 0이다. 이름은 이미 새 파일을 가리키므로 다시 읽는다. 새 파일의 검사는 호출자가 똑같이 한다.
+ */
+export function statNamed(path: string): BigIntStats | undefined {
+	for (let left = REPLACED_TRIES; ; left--) {
+		const stat = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+		if (stat?.nlink !== 0n || left === 1) return stat;
+	}
+}
+
 /** 연결된 워크트리의 등록 파일은 링크가 아닌 작은 일반 파일이다. */
 function pointer(path: string): string {
-	const stat = lstatSync(path);
-	if (!stat.isFile() || stat.size > 8192 || stat.nlink !== 1) throw new Error('Git 등록 파일을 확인할 수 없습니다.');
+	const stat = statNamed(path);
+	if (!stat?.isFile() || stat.size > 8192n || stat.nlink !== 1n) throw new Error('Git 등록 파일을 확인할 수 없습니다.');
 	return readFileSync(path, 'utf8').replace(/\n$/, '');
 }
 
@@ -53,8 +67,8 @@ function identity(root: string, gitDir: string, commonDir: string): string {
 export function checkAnchor(site: Omit<Checkout, 'format'>): void {
 	if (identity(site.root, site.gitDir, site.commonDir) !== site.identity ||
 		pointer(join(site.gitDir, 'HEAD')) !== 'ref: ' + site.ref) throw new Error('쓰기 대상이 달라졌습니다.');
-	const index = lstatSync(join(site.gitDir, 'index'), { throwIfNoEntry: false });
-	if (index && (!index.isFile() || index.nlink !== 1)) throw new Error('워크트리 인덱스가 일반 파일이 아닙니다.');
+	const index = statNamed(join(site.gitDir, 'index'));
+	if (index && (!index.isFile() || index.nlink !== 1n)) throw new Error('워크트리 인덱스가 일반 파일이 아닙니다.');
 }
 
 /** 다른 뿌리, 분리된 HEAD, 지시한 브랜치 밖의 참조와 알 수 없는 객체 형식을 거절한다. Git에 묻기 앞뒤로 실제 파일도 대조한다. */

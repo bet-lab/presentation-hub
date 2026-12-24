@@ -5,7 +5,7 @@ import { expect, type Page } from '@playwright/test';
 import { HUB } from '../helpers/build.ts';
 import { gitIn } from '../helpers/content-repo.ts';
 import { run } from '../helpers/hub-commands.ts';
-import { readsOf } from '../helpers/hub-screen.ts';
+import { onNextWrite, readsOf } from '../helpers/hub-screen.ts';
 import { button, clipboard, judgment, SITE, test, tile } from '../helpers/library-e2e.ts';
 
 const memo = (page: Page) => judgment(page).getByRole('textbox', { name: '메모' });
@@ -82,7 +82,7 @@ for (const how of ['되돌리고 다시 읽으면', '밖에서 커밋하면 저�
 		const hub = await library.start();
 		await page.goto(hub.url + address);
 		await memo(page).fill('막힌 동안의 초안');
-		await writeFile(file, original.replace('"title"', '"title" '));
+		await onNextWrite(page, () => writeFile(file, original.replace('"title"', '"title" ')));
 		await button(judgment(page), '판정 저장').press('Enter');
 		const alert = judgment(page).getByRole('alert');
 		await expect(alert).toContainText('외부 변경', { timeout: 20_000 });

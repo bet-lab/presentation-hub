@@ -8,7 +8,7 @@ import * as v from 'valibot';
 import { checkAnchor, type Checkout } from './checkout.server.ts';
 import { confirmWriter, recheckWriter } from './writer-guard.server.ts';
 import { ownerGone } from './index-lock.server.ts';
-import { blobName, type Tree } from './objects.server.ts';
+import { blobName, type Entry, type Tree } from './objects.server.ts';
 import { distinctPaths, locate, regularFile } from './worktree.server.ts';
 import { ObjectName, WritePath } from './write.values.ts';
 import type { FileChange, FileMode } from './write.wire.ts';
@@ -29,6 +29,8 @@ type Item = v.InferOutput<typeof item>;
 type Manifest = v.InferOutput<typeof manifest>;
 /** HEAD에서 실제 blob까지 모두 읽은 뒤 넘겨받는 한 경로다. */
 export type Replacement = { change: FileChange; target: { bytes: Uint8Array; mode: FileMode } | null };
+/** tree는 HEAD의 파일이고 other는 바꾸기 전 커밋의 파일이다. 커밋을 옮기지 않는 버리기에서는 둘이 같다. */
+export type Sides = { tree: Tree; other: Tree };
 
 /** 워크트리마다 독립적이다. 진단과 GET은 유무만 본다. */
 const folder = (site: Pick<Checkout, 'gitDir'>) => join(site.gitDir, 'hub-restore');
@@ -83,6 +85,12 @@ function matches(path: string, site: Checkout, oid: string, mode: number): boole
 	return !!image && blobName(site, image.bytes) === oid && (lstatSync(path).mode & 0o777) === mode;
 }
 
+/** 원문과 실행 비트가 커밋의 항목과 같으면 그 파일은 없어도 Git에서 다시 꺼낼 수 있다. */
+function committed(path: string, site: Checkout, entry: Entry | undefined): boolean {
+	const image = regularFile(path);
+	return !!image && !!entry && image.mode === entry.mode && blobName(site, image.bytes) === entry.oid;
+}
+
 /** 게시와 되돌리기 모두 비어 있는 이름만 얻는다. 강제 종료 뒤 같은 inode의 두 이름이 남아도 재개된다. */
 function put(source: string, file: string): boolean {
 	const id = inode(source);
@@ -120,7 +128,7 @@ function replace(site: Checkout, entry: Item, i: number, reviewed: FileChange): 
 }
 
 /** 중단 시에도 허브가 게시한 그 파일만 회수한다. 회수 순간 새로 들어온 판은 먼저 원래 이름으로 돌려놓는다. */
-function undo(site: Checkout, tree: Tree, entry: Item, i: number): boolean {
+function undo(site: Checkout, { tree, other }: Sides, entry: Item, i: number): boolean {
 	checkAnchor(site);
 	const path = WritePath.parse(entry.path);
 	if (!path) return false;
@@ -141,7 +149,11 @@ function undo(site: Checkout, tree: Tree, entry: Item, i: number): boolean {
 			else if (!put(taken, file)) return false;
 		}
 	}
-	return !stat(old) || put(old, file);
+	if (!stat(old) || put(old, file)) return true;
+	// 사람이 그 자리를 이미 HEAD의 판으로 정리했다. 확보한 원문도 앞 커밋에 있으면 돌려놓을 것이 없다.
+	if (!committed(file, site, target) || !committed(old, site, other.get(entry.path))) return false;
+	unlinkSync(old);
+	return true;
 }
 
 /** 확정한 뒤에는 목록에서 분리하고, 이 요청이 쓴 이름만 정리한다. */
@@ -162,13 +174,13 @@ function retire(site: Checkout, dir: string, plan: Manifest): void {
 }
 
 /** 한 파일에서 다른 편집과 겹쳐도 나머지 원문 복원을 계속한다. 겹친 양쪽은 기록과 함께 보류한다. */
-function rollback(site: Checkout, tree: Tree, plan: Manifest): boolean {
+function rollback(site: Checkout, sides: Sides, plan: Manifest): boolean {
 	if (directory(folder(site)) !== plan.directory) return false;
 	const { files } = plan;
 	let restored = true;
 	for (let i = files.length - 1; i >= 0; i--) {
 		try {
-			if (!undo(site, tree, files[i], i)) restored = false;
+			if (!undo(site, sides, files[i], i)) restored = false;
 		} catch {
 			restored = false;
 		}
@@ -178,7 +190,9 @@ function rollback(site: Checkout, tree: Tree, plan: Manifest): boolean {
 }
 
 /** 시작 때 원래 워크트리, HEAD, 중단 기록과 게시 대상을 다시 확인한다. 불명확한 사본에는 쓰지 않는다. */
-export function resumeRestore(site: Checkout, head: string, record: string | null, tree: Tree, unknown: readonly WritePath[], scope?: Set<string>): boolean {
+export function resumeRestore(
+	site: Checkout, head: string, record: string | null, sides: Sides, unknown: readonly WritePath[], scope?: Set<string>
+): boolean {
 	checkAnchor(site);
 	const dir = folder(site);
 	const info = stat(dir);
@@ -196,7 +210,7 @@ export function resumeRestore(site: Checkout, head: string, record: string | nul
 	const plan = parsed.output;
 	if (plan.identity !== site.identity || plan.directory !== directory(dir) || plan.head !== head || plan.record !== record ||
 		(plan.pid !== process.pid && !ownerGone(plan.pid)) || !distinctPaths(plan.files.map((f) => f.path)) ||
-		!plan.files.length || plan.files.some((f) => (scope && !scope.has(f.path)) || tree.has(f.path) !== !!f.next ||
+		!plan.files.length || plan.files.some((f) => (scope && !scope.has(f.path)) || sides.tree.has(f.path) !== !!f.next ||
 			(f.before ? !ObjectName.parse(f.before.oid, site.format) : !f.next))) return false;
 	// 중단된 이름 변경의 빈자리와 link 직후의 두 이름 외에는 낯선 파일을 하나라도 만나면 모두 보류한다.
 	if (scope) {
@@ -209,12 +223,12 @@ export function resumeRestore(site: Checkout, head: string, record: string | nul
 				!stat(originals[0]) && !stat(originals[2])) return false;
 		}
 	}
-	return rollback(site, tree, plan);
+	return rollback(site, sides, plan);
 }
 
 /** 모든 출력을 준비한 뒤 전체를 한 번 더 판정한다. 마지막 확인에 실패하거나 예외가 나면 묶음째 되돌린다. */
 export async function replaceBatch(
-	site: Checkout, head: string, record: string | null, tree: Tree, changes: Replacement[],
+	site: Checkout, head: string, record: string | null, sides: Sides, changes: Replacement[],
 	verify: (completed: boolean) => Promise<boolean>, progress?: (path: string) => Promise<void>
 ): Promise<boolean> {
 	checkAnchor(site);
@@ -256,7 +270,7 @@ export async function replaceBatch(
 			// 쓰기 권한까지 잃었다면 되돌리기도 권한을 회복한 뒤의 복구에 맡긴다.
 			await recheckWriter(site);
 			confirmWriter(site);
-			rollback(site, tree, plan);
+			rollback(site, sides, plan);
 		} else if (stat(dir)) retire(site, dir, plan);
 	}
 }

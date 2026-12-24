@@ -37,7 +37,7 @@ The corresponding frames of the same theme and canvas must match pixel for pixel
 | `path-mismatch` | Check direct jumps and first visits from above. Remove assumptions about first progress, earlier layout measurements or setup done during an intermediate frame. |
 | `canvas-overflow` | Use measured positions and text dimensions to resize or reposition content on both canvases. Clip intentional offstage motion within a wrapper. Leave enough room for all text, including text hidden by ellipsis. |
 | `preview-media-missing` | Check the original media reference, local bytes, format and read permissions. Reimport the original and use its printed reference. |
-| `render-failed` | Check every preview field, thrown errors, aborted or failed `/g/` or `/media/` requests, bad image bytes, video errors and unresolved readiness. |
+| `render-failed` | Check every preview field, thrown errors, aborted or failed `/g/` or `/media/` requests, bad image bytes, video errors and unresolved readiness. A video request that the browser drops itself while looking for the index of the file is not reported. |
 
 Use only paths printed by the current run. The hub's `reports/check-scenes/` directory is refreshed when rendering runs. Failed builds or browser launch failures can leave earlier PNGs. Names include scene, canvas, rule and progress percentage, with numeric suffixes for collisions. A finding from a content theme starts its message with `테마 <id>: ` and its PNG name starts with the theme ID, as in `<theme-id>-<scene>-<canvas>-<rule>-<progress-percent>.png`. Default-theme findings and problems that do not depend on a theme have neither prefix. Compare mismatch images to their `-reference.png` partners. Rendering and missing-preview-media errors may have no screenshot.
 

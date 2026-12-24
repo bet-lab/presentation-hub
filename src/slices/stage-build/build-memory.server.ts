@@ -1,17 +1,26 @@
-/** 저장 검사가 마지막 빌더의 답을 기억한다. 빌더가 읽는 것이 모두 그대로인 후보에서만 다시 쓴다. */
+/** 쓰기 검사가 최근 빌더의 답을 기억한다. 빌더가 읽는 것이 모두 그대로인 후보에서만 다시 쓴다. */
 import { createHash } from 'node:crypto';
-import { lstat, readdir } from 'node:fs/promises';
+import { lstat, readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { gitText } from '../../platform/git.server.ts';
 import { declaredPackages } from './content-package.server.ts';
+import type { DrawingSignaturesJson } from './generation.values.ts';
 import type { BuiltGenerationJson, SourcePinJson } from './generation.wire.ts';
 
-export type PinnedGeneration = BuiltGenerationJson & { sourcePins: SourcePinJson[] };
-/** 세대 폴더는 후보와 함께 지워졌다. 답의 목록만 다시 쓸 수 있다. */
-export type BuildMemory = { last?: { key: string; generation: PinnedGeneration } };
+export type PinnedGeneration = BuiltGenerationJson & { sourcePins: SourcePinJson[]; drawing?: DrawingSignaturesJson };
+/** 세대 폴더는 후보와 함께 지워졌다. 답의 목록만 다시 쓸 수 있어 폴더는 담지 않는다. */
+export type RememberedAnswer = Omit<PinnedGeneration, 'dir'>;
+/** 열쇠마다의 답. 나중에 쓴 것이 뒤에 온다. */
+export type BuildMemory = Map<string, RememberedAnswer>;
 
-// 빌더는 장면·테마·꾸러미 선언만 연다(captureSources). 저장이 늘 바꾸는 폴더만 빼고, 쓰임을 모르는 파일은 모두 열쇠에 넣는다.
-const UNREAD = /^(?:decks|library|media|write-tests)\//;
+// 라이브와 여러 실험을 번갈아 고쳐도 서로의 답을 밀어내지 않을 만큼 둔다.
+const LIMIT = 8;
+
+/**
+ * 빌더와 타입 검사, 그려 보는 검사가 열지 않는 파일. 저장이 늘 바꾸는 폴더만 넣고, 쓰임을 모르는 파일은 읽는 것으로 친다. 빌더는
+ * 장면·테마·꾸러미 선언만 연다(captureSources). 매체의 원본은 장면의 미리보기가 쓸 수 있다.
+ */
+const UNREAD = /^(?:decks|library|media(?!\/objects\/)|write-tests)\//;
 const HUB_FILES = ['build/builder.js', 'package.json', 'pnpm-lock.yaml', 'tsconfig.json', 'node_modules/.modules.yaml'];
 
 /**
@@ -23,7 +32,7 @@ export async function builderInputs(hubRoot: string, files: ReadonlyMap<string, 
 	const below = await readdir(src, { recursive: true });
 	const hub = [src, ...below.sort().map((name) => join(src, name)), ...HUB_FILES.map((name) => join(hubRoot, name))];
 	const stats = await Promise.all(hub.map(async (path) => [path, await identity(path)]));
-	const content = [...files].filter(([path]) => !UNREAD.test(path));
+	const content = readFiles(files);
 	const commit = await gitText(hubRoot, ['rev-parse', 'HEAD']);
 	return createHash('sha256').update(JSON.stringify([commit, stats, content])).digest('hex');
 }
@@ -38,9 +47,57 @@ async function identity(path: string): Promise<string | null> {
 	}
 }
 
-/** 그려 볼 장면이나 설치할 패키지가 있으면 뒤의 검사가 세대나 설치 폴더를 읽는다. 테마에 걸린 답도 남기지 않는다. */
-export async function repeatable(generation: PinnedGeneration, contentRoot: string): Promise<boolean> {
-	return !generation.themeErrors.length &&
-		!generation.sourcePins.some(([base, path]) => base === 'content' && path.startsWith('scenes/')) &&
+/** 내용의 커밋에서 이 검사들이 읽는 파일. 차례는 Git이 준 그대로다. */
+const readFiles = (files: ReadonlyMap<string, string>) => [...files].filter(([path]) => !UNREAD.test(path));
+
+/** 두 커밋에서 읽는 파일의 경로·모드·객체가 모두 같다. 더한 것, 지운 것, 옮긴 것이 하나라도 있으면 다르다. */
+export const sameInputs = (a: ReadonlyMap<string, string>, b: ReadonlyMap<string, string>) =>
+	JSON.stringify(readFiles(a)) === JSON.stringify(readFiles(b));
+
+/** 앞 판의 커밋과 그 트리. 작업 트리는 보지 않는다. 읽지 못하면 던진다. 링크와 서브모듈도 그 모드로 적는다. */
+export async function committedFiles(root: string, revision: string): Promise<{ commit: string; files: Map<string, string> }> {
+	const commit = await gitText(root, ['rev-parse', '--verify', '--end-of-options', revision + '^{commit}']);
+	const entries = (await gitText(root, ['ls-tree', '--full-tree', '-rz', commit])).split('\0');
+	if (entries.pop() !== '') throw new Error('앞 판의 파일 목록이 끊겼습니다.');
+	const files = new Map(entries.map((entry): [string, string] => {
+		const [, mode, oid, path] = /^(\d{6}) \w+ ([0-9a-f]+)\t(.+)$/s.exec(entry) ?? [];
+		if (!mode || !oid || !path) throw new Error('앞 판의 파일 목록을 읽지 못했습니다.');
+		return [path, mode + ' ' + oid];
+	}));
+	return { commit, files };
+}
+
+/**
+ * 설치할 패키지의 내용이 package.json과 잠금 파일로 정해진다. 레지스트리의 패키지는 잠금 파일의 무결성 값이 정한다.
+ * 내용 폴더 안의 패키지나 패치를 설치하면 decks·library·media의 파일도 빌드에 들어올 수 있으므로 그런 내용은 늘 새로 검사한다.
+ */
+export async function lockedPackages(contentRoot: string): Promise<boolean> {
+	const files = await Promise.all(['package.json', 'pnpm-lock.yaml'].map((name) => readFile(join(contentRoot, name), 'utf8')));
+	return !files.some((text) => /\b(?:file|link|portal|workspace|directory|path):|patchedDependencies/.test(text));
+}
+
+/** 그려 볼 장면도 설치할 패키지도 없으면 뒤의 검사가 세대와 설치 폴더를 읽지 않는다. */
+export async function needsNoFolder(answer: RememberedAnswer, contentRoot: string): Promise<boolean> {
+	return !answer.sourcePins.some(([base, path]) => base === 'content' && path.startsWith('scenes/')) &&
 		!(await declaredPackages(contentRoot)).length;
+}
+
+export function recall(memory: BuildMemory, key: string): RememberedAnswer | undefined {
+	const answer = memory.get(key);
+	if (answer) {
+		memory.delete(key);
+		memory.set(key, answer);
+	}
+	return answer;
+}
+
+/** 테마에 걸린 답은 남기지 않는다. */
+export function remember(memory: BuildMemory, key: string, { manifest, themeErrors, sourcePins, drawing }: PinnedGeneration): void {
+	if (themeErrors.length) return;
+	memory.delete(key);
+	memory.set(key, { manifest, themeErrors, sourcePins, drawing });
+	for (const old of memory.keys()) {
+		if (memory.size <= LIMIT) return;
+		memory.delete(old);
+	}
 }

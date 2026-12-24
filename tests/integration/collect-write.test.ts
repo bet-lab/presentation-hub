@@ -16,6 +16,26 @@ import { gitIn } from '../helpers/content-repo.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
 import { run } from '../helpers/hub-commands.ts';
 
+// 수집 명령을 보내고 받는 사이에 끼어든다. 그 밖의 요청은 실제 서버로 그대로 간다
+type Sent = Record<string, unknown>;
+const wire = vi.hoisted((): { before(command: Sent): Promise<void>; after(command: Sent, response: Response): Promise<void> } => ({
+	before: async () => {},
+	after: async () => {}
+}));
+vi.mock(import('../../src/slices/content-landing/command-post.server.ts'), async (original) => {
+	const actual = await original();
+	return {
+		...actual,
+		post: async (server, path, command, options) => {
+			const sent = path === HUB_COLLECT_PATH ? { ...command } : {};
+			await wire.before(sent);
+			const response = await actual.post(server, path, command, options);
+			await wire.after(sent, response);
+			return response;
+		}
+	};
+});
+
 const name = 'reference';
 const path = 'library/items/site-day.json';
 const collected = { at: '2026-12-22T00:00:00Z', how: '직접 제작' };
@@ -35,7 +55,6 @@ async function fixture(delay = 120_000) {
 	const { dir, cleanup } = await tempDir('ph-collect-write-');
 	const close: (() => Promise<void>)[] = [];
 	onTestFinished(async () => {
-		vi.unstubAllGlobals();
 		try { await cleanAll([...close.reverse(), cleanup]); }
 		finally { vi.unstubAllEnvs(); }
 	});
@@ -115,26 +134,20 @@ it('기기 매체와 파생 관계, 두 항목과 캔버스, 묶음을 한 번�
 
 /** 실제 서버가 승인한 뒤 CLI에 돌아가는 응답만 끊는다. 작업 사본은 여전히 승인 직전 그대로다. */
 async function interrupt(options: Parameters<typeof collectReferences>[0], plan: CollectPlan) {
-	const send = fetch;
-	let token = '';
-	vi.stubGlobal('fetch', async (url: URL, init?: RequestInit) => {
-		const response = await send(url, init);
-		if (url.pathname === HUB_COLLECT_PATH && typeof init?.body === 'string') {
-			const command = JSON.parse(init.body);
-			if (command.action === 'seal' && response.ok) {
-				token = command.token;
-				await response.body?.cancel();
-				throw new Error('응답 유실');
-			}
-		}
-		return response;
-	});
+	let token: unknown = '';
+	const { after } = wire;
+	wire.after = async (command, response) => {
+		if (command.action !== 'seal' || !response.ok) return;
+		token = command.token;
+		await response.body?.cancel();
+		throw new Error('응답 유실');
+	};
 	try {
 		await expect(collectReferences(options, async () => plan)).rejects.toThrow(/resume/);
 		expect(token).toMatch(/^[a-f0-9]{32}$/);
-		return token;
+		return String(token);
 	} finally {
-		vi.unstubAllGlobals();
+		wire.after = after;
 	}
 }
 
@@ -357,13 +370,9 @@ it('설치 후 저장 전에 인덱스가 잠기면 기존 항목과 인덱스�
 	const { options, root, gitDir, head } = await fixture();
 	const first = await collectReferences(options, async () => single('낮'));
 	const lock = join(gitDir, 'index.lock');
-	const send = fetch;
-	vi.stubGlobal('fetch', async (url: URL, init?: RequestInit) => {
-		if (url.pathname === HUB_COLLECT_PATH && typeof init?.body === 'string' && JSON.parse(init.body).action === 'finish') {
-			await writeFile(lock, '');
-		}
-		return send(url, init);
-	});
+	const { before } = wire;
+	onTestFinished(() => { wire.before = before; });
+	wire.before = async ({ action }) => { if (action === 'finish') await writeFile(lock, ''); };
 	await expect(collectReferences(options, async () => single('밤', true))).rejects.toThrow();
 	expect(existsSync(lock)).toBe(true);
 	await unlink(lock);

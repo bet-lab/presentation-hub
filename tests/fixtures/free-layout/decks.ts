@@ -1,6 +1,8 @@
 /** Isolated decks using the approved layout B and color-coded video for a visible seek oracle. */
-import { cp, mkdir } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { cp, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { PNG } from 'pngjs';
 import { FIXTURE_CONTENT, HUB } from '../../helpers/build.ts';
 import { deckJson, putDeck } from '../../helpers/decks.ts';
 import { PROBE_VIDEO } from '../../helpers/media.ts';
@@ -34,6 +36,20 @@ const segments = [
 	{ ...segment, id: 'slice', range: [0.42, 0.97], beats: [{ at: 0.57, dur: 0 }, { at: 0.91, dur: 0 }, { at: 0.97, dur: 0 }] }
 ];
 
+/** The opaque half of the cut-out picture. It differs from the shape behind it and from the surface color. */
+export const SUBJECT = [90, 160, 60] as const;
+
+/** A 2:1 picture with the background cut out: the left half is transparent and the right half is one color. */
+function cutout(): Buffer {
+	const picture = new PNG({ width: 200, height: 100 });
+	for (let y = 0; y < picture.height; y++) {
+		for (let x = picture.width / 2; x < picture.width; x++) {
+			picture.data.set([...SUBJECT, 255], (y * picture.width + x) * 4);
+		}
+	}
+	return PNG.sync.write(picture);
+}
+
 /** Installs layout decks and failure inputs in the temporary content root. */
 export async function writeLayoutDecks(root: string): Promise<void> {
 	const examples = join(HUB, 'examples/content');
@@ -63,6 +79,24 @@ export async function writeLayoutDecks(root: string): Promise<void> {
 		const clips = Array.from({ length: count }, (_, i) => ({ ...original, x: 50 + 240 * i, width: 220, appear: i % 2 }));
 		await putDeck(root, id, deckJson({ id, title: TITLE, segments: [{ ...segments[0], props: { boxes: clips } }] }));
 	}
+
+	// A shape behind each medium fills the same box. Both boxes are taller than their media, so empty bands remain.
+	const picture = cutout();
+	const sha = createHash('sha256').update(picture).digest('hex');
+	await mkdir(join(root, 'media/meta', sha.slice(0, 2)), { recursive: true });
+	await mkdir(join(root, 'media/objects', sha.slice(0, 2)), { recursive: true });
+	await writeFile(join(root, 'media/meta', sha.slice(0, 2), sha + '.json'), JSON.stringify({ sha256: sha, size: picture.length, type: 'image/png' }));
+	await writeFile(join(root, 'media/objects', sha.slice(0, 2), sha), picture);
+	const layered = [
+		{ x: 100, y: 100, width: 400, height: 300, kind: 'image', src: `media:${sha}`, alt: 'cut-out picture' },
+		{ x: 700, y: 100, width: 400, height: 400, kind: 'video', src: PROBE_VIDEO, alt: 'video' }
+	].flatMap(({ kind, src, alt, ...place }) => [
+		{ kind: 'shape', ...place, rotation: 0, appear: 0, shape: 'rect', fill: '--color-accent', stroke: '--color-accent' },
+		{ kind, ...place, rotation: 0, appear: 0, src, alt }
+	]);
+	await putDeck(root, 'see-through', deckJson({
+		id: 'see-through', title: TITLE, segments: [{ id: 'layered', scene: SCENE, sceneVersion: 1, seed: 1, beats: [], props: { boxes: layered } }]
+	}));
 
 	const imageBoxes = boxes.map((box) => box.kind === 'image' ? { ...box, src: `media:${MEDIA_MISSING}` } : box);
 	const badFields = boxes.map((box) => box.kind === 'image' ? { ...box, width: 0 } : box);

@@ -2,18 +2,19 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { hubRootFrom } from '../../platform/settings.server.ts';
 import { transfer, type PrepareMedia } from './command-transfer.server.ts';
-import { HUB_TRANSFER_PATH, type TransferCommandJson } from './command-transfer.wire.ts';
+import { HUB_TRANSFER_PATH } from './command-transfer.wire.ts';
 import type { CollectCommand } from './collect.wire.ts';
 import { drop, restore } from './command-drop.server.ts';
 import { HUB_DROP_PATH, type DropCommandJson } from './command-drop.wire.ts';
 import { readCommandBody } from './command-response.server.ts';
 import { replyToRequest } from './command-reply.server.ts';
-import { HUB_REQUEST_PATH, type ReplyCommandJson } from './command-reply.wire.ts';
+import { HUB_REQUEST_PATH } from './command-reply.wire.ts';
 import type { ReplyPorts } from './ports.ts';
 import { collectionNotice } from './command-status.server.ts';
 import { prepareDeck } from './command-deck.server.ts';
+import { COMMAND_WAIT_MINUTES, commandDeadline, post } from './command-post.server.ts';
 import {
-	HUB_EXPERIMENT_PATH, THEME_CATALOG_HEADER, readExperimentCommand, readExperimentCommandResponse, validDeckId,
+	HUB_EXPERIMENT_PATH, readExperimentCommand, readExperimentCommandResponse, validDeckId,
 	type ExperimentCommandJson, type ExperimentCommandResponseJson
 } from './command-experiment.wire.ts';
 import { unfinished } from './experiment-media-files.server.ts';
@@ -21,7 +22,6 @@ import { commandCheckout, landCommandFromCheckout } from './command-checkout.ser
 import { bindCheckout, checkAnchor, readHead } from './checkout.server.ts';
 import {
 	HUB_COMMAND_VERSION,
-	HUB_COMMAND_VERSION_HEADER,
 	HUB_COMMAND_VERSION_PATH,
 	HUB_LAND_PATH,
 	readCommandVersion,
@@ -43,8 +43,6 @@ const USAGE = [
 	'  restore [<보관 ref> <보관 커밋>]',
 	'  hub pdf <덱 id> [--out <파일>] [--content <내용 폴더>] [--engine chromium|webkit]'
 ].join('\n');
-// 반영과 답하기는 앞선 저장이 끝나기를 큐에서 기다린다.
-const QUEUED_TIMEOUT_MS = 5 * 60_000;
 const UNKNOWN = '라이브 HEAD와 허브의 쓰기 복구 상태를 확인하세요. 중단 원인을 없앤 뒤 같은 hub land 명령을 다시 실행하면 복구부터 진행합니다. 시작 복구가 막혔다면 서버를 다시 시작하세요.';
 
 const isLoopback = (url: URL) => ['127.0.0.1', '[::1]', 'localhost'].includes(url.hostname);
@@ -80,27 +78,6 @@ async function checkVersion(server: URL): Promise<void> {
 	}
 }
 
-async function post(
-	server: URL, path: string,
-	command: LandCommandJson | ExperimentCommandJson | TransferCommandJson | DropCommandJson | CollectCommand | ReplyCommandJson,
-	{ signal, ifMatch }: { signal?: AbortSignal; ifMatch?: string } = {}
-) {
-	return fetch(new URL(path, server), {
-		method: 'POST',
-		signal: signal ?? null,
-		redirect: 'error',
-		cache: 'no-store',
-		headers: {
-			'content-type': 'application/json',
-			origin: server.origin,
-			[HUB_COMMAND_VERSION_HEADER]: HUB_COMMAND_VERSION,
-			...(ifMatch && { 'if-match': ifMatch }),
-			...('action' in command && command.action === 'themes' && { [THEME_CATALOG_HEADER]: '1' })
-		},
-		body: JSON.stringify(command)
-	});
-}
-
 /** 수집 CLI도 hub와 같은 출처·명령 판·리디렉션 정책으로만 전송한다. */
 export async function collectionClient(raw?: string) {
 	const server = serverOrigin(raw ?? DEFAULT_SERVER);
@@ -114,7 +91,7 @@ export async function collectionClient(raw?: string) {
 async function land(server: URL, command: LandCommandJson): Promise<number> {
 	await checkVersion(server);
 	// 버전 확인과 별개다. 클라이언트가 기다리기를 멈춰도 큐에 들어간 서버 작업은 계속될 수 있다.
-	const deadline = AbortSignal.timeout(QUEUED_TIMEOUT_MS);
+	const deadline = commandDeadline();
 	try {
 		const response = await post(server, HUB_LAND_PATH, command, { signal: deadline });
 		const result = readLandCommandResponse(await response.json().catch(() => null));
@@ -134,7 +111,7 @@ async function land(server: URL, command: LandCommandJson): Promise<number> {
 		}
 		console.error([`hub: 반영 결과를 확인하지 못했습니다 (HTTP ${response.status}).`, detail, UNKNOWN].filter(Boolean).join(' '));
 	} catch {
-		const message = deadline.aborted ? '반영 응답을 5분 동안 기다렸습니다. 서버가 아직 처리 중일 수 있습니다.' : '반영 응답을 받지 못했습니다.';
+		const message = deadline.aborted ? `반영 응답을 ${COMMAND_WAIT_MINUTES}분 동안 기다렸습니다. 서버가 아직 처리 중일 수 있습니다.` : '반영 응답을 받지 못했습니다.';
 		console.error(`hub: ${message} ${UNKNOWN}`);
 	}
 	return 1;
@@ -170,9 +147,13 @@ export async function fileExperiment(cwd: string, env: NodeJS.ProcessEnv, raw?: 
 async function experiment(server: URL, command: ExperimentCommandJson) {
 	await checkVersion(server);
 	const uncertain = '실험의 상태를 확인하지 못했습니다. hub status로 확인하세요.';
-	const response = await post(server, HUB_EXPERIMENT_PATH, command).catch(() => null);
+	const deadline = commandDeadline();
+	const response = await post(server, HUB_EXPERIMENT_PATH, command, { signal: deadline }).catch(() => null);
+	const result = response && readExperimentCommandResponse(await response.json().catch(() => null));
+	if (deadline.aborted) {
+		throw new Error(`응답을 ${COMMAND_WAIT_MINUTES}분 동안 기다렸습니다. 서버가 아직 처리 중일 수 있습니다. hub status로 작업 사본을 확인한 뒤 같은 명령을 다시 실행하세요.`);
+	}
 	if (!response) throw new Error(uncertain);
-	const result = readExperimentCommandResponse(await response.json().catch(() => null));
 	if (result && 'message' in result) {
 		const detail = [clean(result.message), result.commit].filter(Boolean).join(' ');
 		if (result.state === 'rejected' && response.status >= 400 && response.status < 500) {
@@ -320,7 +301,7 @@ export async function hubMain(args: string[], env: NodeJS.ProcessEnv, cwd: strin
 			if (!ports || first !== 'reply' || files.length !== (values.library ? 1 : 2)) throw new Error(USAGE);
 			return await replyToRequest(cwd, env, values.library ? null : files[0], files.at(-1) ?? '', values, ports.requests, {
 				checkVersion: () => checkVersion(server),
-				send: (command, ifMatch) => post(server, HUB_REQUEST_PATH, command, { ifMatch, signal: AbortSignal.timeout(QUEUED_TIMEOUT_MS) })
+				send: (command, ifMatch) => post(server, HUB_REQUEST_PATH, command, { ifMatch })
 			});
 		}
 		if (action === 'drop' || action === 'restore') {

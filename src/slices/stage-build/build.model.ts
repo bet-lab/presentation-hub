@@ -1,6 +1,7 @@
 import type {
 	ApiName,
 	Detail,
+	DrawingSignatures,
 	FsPath,
 	GenerationId,
 	ImportSpec,
@@ -25,7 +26,7 @@ export class Generation {
 
 export class Built {
 	declare private readonly nominal: void;
-	constructor(readonly generation: Generation) {}
+	constructor(readonly generation: Generation, readonly drawing?: DrawingSignatures) {}
 }
 
 // ---------- 거절. 경우마다 클래스다 ----------

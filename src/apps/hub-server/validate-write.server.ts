@@ -6,12 +6,15 @@ import { checkContent } from '../requests.server.ts';
 import { listDecks } from '../decks.server.ts';
 import { openMediaShelf } from '../../slices/media/index.server.ts';
 import { scanScenes } from '../../slices/scene-catalog/index.server.ts';
-import { checkScenes, overflowsInPage } from '../../slices/scene-check/index.server.ts';
+import { checkScenes, createPassRecord, overflowsInPage } from '../../slices/scene-check/index.server.ts';
 import {
+	baseManifest,
 	captureDocument,
+	checkCandidate,
 	sceneMetasOf,
 	withCheckedCandidate,
 	type CandidateInput,
+	type CandidatePorts,
 	type CheckedCandidate
 } from '../../slices/stage-build/index.server.ts';
 import { expandDeck } from '../../slices/timeline/index.ts';
@@ -19,34 +22,42 @@ import { readCheckout } from '../../slices/workspaces/index.server.ts';
 
 const sharedMedia = (commonDir: string) => ({ readCheckout: async () => ({ commonDir, branch: null }) });
 
-/** 쓰기 큐 안에서 부른다. 검사한 세대와 사본은 use가 끝날 때까지만 살아 있다. base는 이 커밋을 받을 쪽이 이미 가진 판이다. */
-export function withValidatedWriteCandidate(
-	input: CandidateInput, use: (candidate: CheckedCandidate) => Promise<void>,
-	referenceBase?: ReferenceBase, base = 'refs/heads/main'
-): Promise<boolean> {
-	return withCheckedCandidate(input, {
+/** 매체 이력과 장면은 같은 앞 판(base)에 대어 본다. 바뀌지 않은 것은 그 판에서 이미 통과했다. */
+function candidatePorts(input: CandidateInput & { base: string }, referenceBase?: ReferenceBase): CandidatePorts {
+	return {
 		readCheckout,
 		listScenes: scanScenes,
 		listDecks: (contentRoot, generation) =>
 			listDecks({ contentRoot, scenes: sceneMetasOf({ generation, lastBuild: null }) }),
 		checkMedia: (roots, commonDir) => checkContent(
-			() => requestHistory(input.contentRoot, readCheckout, input.commit, base),
+			() => requestHistory(input.contentRoot, readCheckout, input.commit, input.base),
 			roots, sharedMedia(commonDir), input.reportLibrary, referenceBase
 		),
 		checkScenes: (o, commonDir) => {
 			const shelf = openMediaShelf(o, sharedMedia(commonDir));
-			return withCaptureBrowser('chromium', (withPage) => checkScenes({ ...o, saveReport: false }, {
+			return withCaptureBrowser('chromium', (withPage, browser) => checkScenes({ ...o, saveReport: false }, {
 				expandDeck,
 				captureScreens: (request) => captureScreens(request, withPage, overflowsInPage),
 				hasMedia: shelf.verified,
 				serveMedia: captureMedia(shelf.serve),
-				captureDocument: (deck) => captureDocument({ generationDir: o.generationDir, manifest: o.manifest, deck })
+				captureDocument: (deck) => captureDocument({ generationDir: o.generationDir, manifest: o.manifest, deck }),
+				passed: { record: createPassRecord(input.cacheDir), browser, before: () => baseManifest(input, readCheckout) }
 			}));
 		}
-	}, use);
+	};
 }
 
-/** 저장은 바로 앞 커밋에 이어진다. 라이브와 실험 모두 그 사본의 앞 판과 견준다. */
-export function validateWriteCandidate(input: CandidateInput, referenceBase?: ReferenceBase): Promise<boolean> {
-	return withValidatedWriteCandidate(input, async () => {}, referenceBase, input.commit + '^1').catch(() => false);
+/** 쓰기 큐 안에서 부른다. 검사한 세대와 사본은 use가 끝날 때까지만 살아 있다. base는 이 커밋을 받을 쪽이 이미 가진 판이다. */
+export function withValidatedWriteCandidate(
+	input: CandidateInput, use: (candidate: CheckedCandidate) => Promise<void>,
+	referenceBase?: ReferenceBase, base = 'refs/heads/main'
+): Promise<boolean> {
+	const from = { ...input, base };
+	return withCheckedCandidate(from, candidatePorts(from, referenceBase), use);
+}
+
+/** 저장은 바로 앞 커밋에 이어진다. 라이브와 실험 모두 그 사본의 앞 판에서 바뀐 것만 다시 본다. */
+export async function validateWriteCandidate(input: CandidateInput, referenceBase?: ReferenceBase): Promise<boolean> {
+	const from = { ...input, base: input.commit + '^1' };
+	return checkCandidate(from, candidatePorts(from, referenceBase)).catch(() => false);
 }

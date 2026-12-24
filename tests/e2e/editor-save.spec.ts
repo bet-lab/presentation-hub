@@ -269,10 +269,13 @@ test('204 응답만 잃으면 보낸 원문을 다시 읽어 전송 중 추가�
 		await expect(status(page)).toHaveText('저장 중');
 		await rows(page).first().press('Alt+ArrowDown');
 		await expect(status(page)).toHaveAttribute('data-pending', '2');
-		const read = page.waitForResponse((r) => r.url() === site.url + api && r.request().method() === 'GET', wait);
+		// 조회하는 사이에 덱 알림이 오면 편집기는 그 응답을 읽지 않고 다시 조회한다. Chrome은 읽지 않은 응답을 끝내지 않으므로 끝까지 받은 조회를 본다.
+		const read = page.waitForEvent('requestfinished', {
+			predicate: (r) => r.url() === site.url + api && r.method() === 'GET', ...wait
+		});
 		const next = nextPut(page);
 		release.resolve();
-		expect(await (await read).text()).toBe(source(first));
+		expect(await (await (await read).response())?.text()).toBe(source(first));
 		const response = await next;
 		expect(response.status()).toBe(204);
 		expect(response.request().postData()).toBe(source(final));
