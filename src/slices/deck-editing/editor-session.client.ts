@@ -4,8 +4,10 @@ import { applyEdit, edit, redo, startHistory, undo, type EditHistory } from './e
 import { formatDeck } from './format.wire.ts';
 import type { EditorActions, EditorPosition, EditorProps, EditorView } from './editor.client.ts';
 import { positionOf, samePosition, sameTarget, targetIn } from './editor-position.client.ts';
+import { mediaProblem } from './editor-clipboard.client.ts';
 import { createDeckPreview, type PreviewState, type PreviewTargetJson } from './preview.client.ts';
 import { createDeckMedia } from './media.client.ts';
+import { deckUrl } from './save-api.wire.ts';
 import { createDeckSave, type DeckSaveState, type SaveOperation } from './save.client.ts';
 
 export type EditorSnapshot = {
@@ -218,7 +220,9 @@ export function createEditorSession(options: Options) {
 	}
 
 	return {
-		actions, saving,
+		actions, saving, chosen: media.chosen,
+		mediaProblem: (hashes: readonly string[], signal: AbortSignal) =>
+			mediaProblem(deckUrl({ id, workspace }) ?? '', hashes, request, signal),
 		connect(frame: HTMLIFrameElement) {
 			if (closed) return;
 			disconnect();

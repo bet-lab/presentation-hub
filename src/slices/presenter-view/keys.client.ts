@@ -4,17 +4,32 @@
 // 초점을 잃으면 누른 키의 기록을 비운다(macOS 는 Cmd 를 누른 동안 놓은 키의 keyup 을 보내지 않는다).
 // Ctrl·Meta·Alt 가 붙은 누름은 브라우저의 단축키라 건드리지 않는다. 단추에 초점이 있을 때 스페이스와 엔터는 그 단추의 것이다.
 // 방향키는 단추에 초점이 있어도 덱을 넘긴다(자리 띠의 단추를 누른 뒤에도 방향키로 이어 넘긴다).
+// O 는 전체 보기를 열고 닫는다. 열려 있는 동안 방향키와 Home·End 는 칸의 초점만 옮기고 덱은 넘기지 않으며, Escape 는 닫는다. PageDown 과
+// PageUp 은 그때도 덱을 넘긴다(발표용 리모컨이 이 키를 쓴다). 방향키를 누르고 있으면 칸을 이어서 지난다.
 
-export type ViewKeys = { next(): void; prev(): void; first(): void; last(): void };
+/** 전체 보기에서 초점을 옮길 곳. here 는 옮기지 않고 초점을 칸으로 되돌린다 */
+export type TileStep = 'left' | 'right' | 'up' | 'down' | 'first' | 'last' | 'here';
+export type OverviewKeys = { isOpen(): boolean; toggle(): void; close(): void; move(step: TileStep): void };
+export type ViewKeys = { next(): void; prev(): void; first(): void; last(): void; overview: OverviewKeys };
 
 const NEXT = new Set(['ArrowRight', 'ArrowDown', 'PageDown', 'Space']);
 const PREV = new Set(['ArrowLeft', 'ArrowUp', 'PageUp']);
 const CONTROL_KEYS = new Set(['Space', 'Enter', 'NumpadEnter']);
+const TILE_STEPS = new Map<string, TileStep>([
+	['ArrowLeft', 'left'], ['ArrowRight', 'right'], ['ArrowUp', 'up'], ['ArrowDown', 'down'],
+	['Home', 'first'], ['End', 'last'], ['Space', 'here'], ['Enter', 'here'], ['NumpadEnter', 'here']
+]);
 const OWN_KEYS = 'input, textarea, select, button, a[href], [contenteditable]:not([contenteditable="false"])';
 
 const fromControl = (target: EventTarget | null): boolean => target instanceof Element && target.closest(OWN_KEYS) !== null;
 
 const actionOf = (code: string, o: ViewKeys): (() => void) | null => {
+	if (code === 'KeyO') return o.overview.toggle;
+	if (o.overview.isOpen()) {
+		if (code === 'Escape') return o.overview.close;
+		const step = TILE_STEPS.get(code);
+		if (step !== undefined) return () => o.overview.move(step);
+	}
 	if (NEXT.has(code)) return o.next;
 	if (PREV.has(code)) return o.prev;
 	if (code === 'Home') return o.first;
@@ -27,12 +42,17 @@ export function listenViewKeys(doc: Document, o: ViewKeys): () => void {
 	const held = new Set<string>();
 	const down = (event: KeyboardEvent): void => {
 		if (event.ctrlKey || event.metaKey || event.altKey) return;
-		if (CONTROL_KEYS.has(event.code) && fromControl(event.target)) return;
+		if (CONTROL_KEYS.has(event.code) && fromControl(event.target)) {
+			// 엔터를 누르고 있으면 브라우저가 단추를 되풀이해 누른다. 전체 보기를 연 엔터가 칸까지 고르지 않게 막는다
+			if (event.repeat && event.code !== 'Space') event.preventDefault();
+			return;
+		}
 		const action = actionOf(event.code, o);
 		if (action === null) return;
 		// 받는 키의 기본 동작(쪽 굴리기)은 되풀이되는 누름에서도 막는다
 		event.preventDefault();
-		if (event.repeat || held.has(event.code)) return;
+		const browsing = o.overview.isOpen() && event.code.startsWith('Arrow');
+		if (!browsing && (event.repeat || held.has(event.code))) return;
 		held.add(event.code);
 		action();
 	};
