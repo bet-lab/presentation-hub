@@ -17,7 +17,7 @@ import {
 import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
 import { quietLog, tempDir } from '../helpers/build.ts';
 import { startHub } from '../helpers/hub.ts';
-import { clip, deviceMedia, metaAt, metaPath, objectAt, sha256 } from '../helpers/media-add.ts';
+import { clip, deviceMedia, fakeMedia, metaAt, metaPath, objectAt, PNG_HEAD, sha256 } from '../helpers/media-add.ts';
 
 let base: string;
 let cleanup: () => Promise<void>;
@@ -112,6 +112,34 @@ it('참고 항목과 덱이 같은 매체를 쓰면 문서 두 개를 쓴 덱의
 		expect((await check([])).issues).toMatchObject([{ file, path: '/media/' + i, rule: 'media-missing' }]);
 		await writeFile(path, doc.bytes);
 	}
+});
+
+it('여러 매체를 함께 확인해도 문제는 덱과 항목에 적힌 차례로 알린다', async () => {
+	const { root } = await machine('order');
+	const put = async (path: string, data: string | Uint8Array) => {
+		await mkdir(dirname(path), { recursive: true });
+		await writeFile(path, data);
+	};
+	// 앞에 적힌 큰 그림은 끝까지 읽어야 훼손을 안다. 뒤에 적힌 것은 메타가 없어 바로 안다.
+	const hashes: string[] = [];
+	for (const size of [24_000_000, 12_000_000, 2_000, 2_000, 2_000, 2_000]) {
+		const bytes = fakeMedia(PNG_HEAD, size);
+		const hash = sha256(bytes);
+		hashes.push(hash);
+		await put(objectAt(deviceMedia(root), hash), size > 2_000 ? altered(bytes) : bytes);
+		if (size > 2_000) await put(metaAt(root, hash), JSON.stringify({ sha256: hash, size: bytes.length, type: 'image/png' }));
+	}
+	const result = await checkContentMedia(
+		{ contentRoot: root, hubRoot: base },
+		{ decks: [{ id: 'one', media: hashes.map((hash, i) => ({ sha256: hash, segment: 'part-' + i })) }], unreadable: [] },
+		{ ok: true, mediaUses: [], value: { items: [{ id: 'all', media: hashes.map((hash) => 'media:' + hash) }] } },
+		{ readCheckout }
+	);
+	expect(result.issues.map(({ path, rule }) => path + ' ' + rule)).toEqual([
+		'part-0 media-missing', '/media/0 media-missing', 'part-1 media-missing', '/media/1 media-missing',
+		...[2, 3, 4, 5].map((i) => `/media/${i} media-meta-missing`)
+	]);
+	expect(result.missing.map(({ segment }) => segment)).toEqual(['part-2', 'part-3', 'part-4', 'part-5']);
 });
 
 it('참조와 등록 메타가 사라진 온전한 문서만 정리하고 훼손된 문서와 출처 불명 파일은 남긴다', async () => {

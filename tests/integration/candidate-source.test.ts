@@ -145,6 +145,25 @@ it('이미 있는 파일은 덮어쓰지 않는다', async () => {
 	expect(await readFile(join(dest, 'a.txt'), 'utf8')).toBe('먼저 있던 내용');
 });
 
+it('쓰지 못한 파일이 있으면 함께 쓰던 파일까지 모두 끝난 뒤에 실패한다', async () => {
+	const { root, dest, put, commit } = await repo();
+	for (let n = 0; n < 24; n++) await put('b/' + n + '.bin', large);
+	await put('a.txt', '커밋한 내용');
+	const oid = await commit();
+	await mkdir(dest);
+	await writeFile(join(dest, 'a.txt'), '먼저 있던 내용');
+	await expect(extractCandidate(root, oid, dest, false)).rejects.toMatchObject({ code: 'EEXIST' });
+	/** 실패한 뒤에 부른 쪽은 폴더를 지운다. 그때 늦게 쓰는 파일이 있으면 폴더가 남는다. */
+	const written = async () => {
+		const names = await readdir(join(dest, 'b'));
+		return Promise.all(names.sort().map(async (name) => [name, (await stat(join(dest, 'b', name))).size]));
+	};
+	const before = await written();
+	await new Promise((resolve) => setTimeout(resolve, 200));
+	expect(await written()).toEqual(before);
+	expect(before.every(([, size]) => size === large.length)).toBe(true);
+});
+
 it('Git이 실패로 끝나거나 뜨지 못하면 그 까닭을 던진다', async () => {
 	const { dir, root, dest, commit, shim } = await repo();
 	const oid = await commit();
