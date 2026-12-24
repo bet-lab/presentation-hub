@@ -6,7 +6,7 @@ import { gitIn } from '../helpers/content-repo.ts';
 import { axe, readsOf } from '../helpers/hub-screen.ts';
 import { cli, restore, saveRequest } from '../helpers/library-requests.ts';
 import { button, clipboard, DECK, detail, FOURTH, judgment, SET, SITE, tabTo, test } from '../helpers/library-e2e.ts';
-import { NIGHT, PAPER, review, row, WAIT } from '../helpers/theme-e2e.ts';
+import { NIGHT, openReview, PAPER, review, row, WAIT } from '../helpers/theme-e2e.ts';
 
 const ASSET = 'asset-rule-90';
 const make = '이런 장면 만들어 줘';
@@ -29,7 +29,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
 		test('참고·묶음·애셋·테마 작성기를 열어도 심각한 접근성 위반이 없다', async ({ page, library }, info) => {
 			const hub = await library.start();
 			for (const [name, path] of [['page', FOURTH], ['set', set], ['asset', assets], ['theme', theme]]) {
-				await page.goto(hub.url + path);
+				await (path === theme ? openReview(page, hub.url + path, NIGHT) : page.goto(hub.url + path));
 				const start = button(page, path === theme ? change : make);
 				await expect(start).toBeEnabled({ timeout: WAIT });
 				await start.click();
@@ -141,7 +141,7 @@ test('두 탭에서 테마 요청과 CLI 답변을 새로고침 없이 읽고 �
 	const { repo } = library;
 	const hub = await library.start();
 	const calls = await clipboard(page);
-	await page.goto(hub.url + theme);
+	await openReview(page, hub.url + theme, NIGHT);
 	await row(page, NIGHT).getByRole('button', { name: /참조 복사$/ }).click();
 	await address(page, calls, 'theme:' + NIGHT);
 	const memo = review(page, NIGHT).getByRole('textbox', { name: '메모' });
