@@ -135,6 +135,13 @@
 		if (lifted && (!view.writable || lifted.revision !== view.revision)) finish(null);
 	});
 
+	// 매체를 확인하느라 밀린 붙여넣기는 고른 것을 두고 구간만 넣는다. 놓을 자리의 차례가 밀리므로 집은 것을 내려놓는다.
+	const segmentCount = $derived(view.deck.segments.length);
+	$effect(() => {
+		void segmentCount;
+		untrack(() => finish(null));
+	});
+
 	function finish(at: number | null) {
 		const start = lifted;
 		const restore = origin;
@@ -239,7 +246,7 @@
 <svelte:window onkeydowncapture={escape} ononline={() => { if (source.state === 'failed') retry++; }} />
 
 <DragDropProvider {manager} plugins={dragPlugins} {onDragStart} {onDragMove} {onDragEnd}>
-	<section class="outline-panel min-w-0 bg-background" aria-labelledby={uid + '-title'} data-editor-list bind:this={panel}>
+	<section class="outline-panel min-w-0 bg-background" aria-labelledby={uid + '-title'} data-editor-list data-lifted={lifted ? '' : undefined} bind:this={panel}>
 		<div class="border-b px-3 py-2.5">
 			<div class="mb-2 flex items-center justify-between gap-2">
 				<h2 id={uid + '-title'} class="font-semibold">구간</h2>

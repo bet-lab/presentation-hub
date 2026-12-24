@@ -1,6 +1,6 @@
 // 대화창, 글 입력, 사이드바와 키보드 끌기가 먼저 소비한 키는 편집기로 되돌리지 않는다.
 import { clipChosen, pastedEdit, unknownMedia, type Clipped } from './editor-clipboard.client.ts';
-import type { EditorCommand } from './editor.client.ts';
+import type { EditorCommand, EditorView } from './editor.client.ts';
 import type { EditorSession } from './editor-session.client.ts';
 import { duplicateSelection, placeSegments, removeSelection } from './segment-list.client.ts';
 
@@ -125,14 +125,19 @@ export function bindEditorKeys(
 	let waiting = 0;
 	// 어느 구간 뒤에 넣으라던 것이 이제 어느 구간 뒤인지 잇따라 적는다.
 	const placed = new Map<string | null, string>();
+	// 밀린 것을 넣으며 그 구간을 고른 때의 화면이다.
+	let arrived: EditorView | null = null;
+	/** 그때 고른 것과 편집하던 것이 지금도 그대로다. 함께 고른 구간만 바꾸면 판은 오르지 않는다. */
+	const untouched = (then: EditorView, now: EditorView) => then.revision === now.revision && then.chosen.join() === now.chosen.join();
 	let refused = '';
 
 	/**
 	 * 누를 때 고른 것의 마지막 구간 뒤에 넣는다. 같은 자리를 누른 앞의 것이 있으면 그 뒤이고, 그 구간이 사라졌으면 지금 고른 구간 뒤다.
-	 * 기다리는 사이 다른 일을 시작했으면 넣기만 하고 고른 구간과 초점은 둔다.
+	 * 기다리는 사이 다른 일을 시작했거나 다른 것을 고르거나 고치거나 집었으면 넣기만 하고 고른 구간과 초점은 둔다.
 	 */
-	function insert(text: string, after: string | null) {
+	function insert(text: string, pressed: EditorView) {
 		const view = actions.current();
+		const after = pressed.chosen.at(-1) ?? null;
 		if (!view.writable) {
 			refused = '저장이 잠겨 붙여넣지 않았습니다. 다시 붙여넣으세요.';
 			return;
@@ -144,14 +149,18 @@ export function bindEditorKeys(
 			refused = op ?? '';
 			return;
 		}
-		const elsewhere = occupied(document.activeElement ?? document.body);
-		if (elsewhere ? actions.commit(op) : placeSegments(actions, op)) {
-			const last = op.ids.at(-1) ?? '';
-			placed.set(after, last).set(end, last);
+		const waited = untouched(pressed, view) || (!!arrived && untouched(arrived, view));
+		if (!waited || document.querySelector('[data-lifted]') || occupied(document.activeElement ?? document.body)) {
+			if (!actions.commit(op)) return;
+		} else {
+			if (!placeSegments(actions, op)) return;
+			arrived = actions.current();
 		}
+		const last = op.ids.at(-1) ?? '';
+		placed.set(after, last).set(end, last);
 	}
 
-	function later(text: string, hashes: readonly string[], after: string | null) {
+	function later(text: string, hashes: readonly string[], pressed: EditorView) {
 		waiting++;
 		queue = queue.then(async () => {
 			if (hashes.length) {
@@ -163,7 +172,7 @@ export function bindEditorKeys(
 					return;
 				}
 			}
-			if (!signal.aborted) insert(text, after);
+			if (!signal.aborted) insert(text, pressed);
 		}).finally(() => {
 			if (--waiting) return;
 			// 뒤에 넣은 구간이 안내를 지우므로 밀린 것을 다 넣은 뒤에 알린다.
@@ -186,7 +195,7 @@ export function bindEditorKeys(
 			return;
 		}
 		const hashes = unknownMedia(text, op.clip.segments, view, session.chosen);
-		if (hashes.length || waiting) later(text, hashes, view.chosen.at(-1) ?? null);
+		if (hashes.length || waiting) later(text, hashes, view);
 		else placeSegments(actions, op);
 	}, { signal });
 	return () => events.abort();
