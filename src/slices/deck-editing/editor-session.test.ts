@@ -5,7 +5,7 @@ import { copyText, pastedEdit } from './editor-clipboard.client.ts';
 import type { EditorPosition } from './editor.client.ts';
 import { createEditorSession, type EditorSnapshot } from './editor-session.client.ts';
 import { formatDeck, type DeckJson } from './format.wire.ts';
-import type { PreviewGenerationJson, PreviewMessageJson } from './preview.client.ts';
+import type { PreviewGenerationJson, PreviewMessageJson, PreviewTargetJson } from './preview.client.ts';
 import { sameSelection } from './timeline-controls.client.ts';
 
 const generation: PreviewGenerationJson = {
@@ -737,4 +737,141 @@ it('읽기 전용이면 복사만 하고 복제·잘라내기·지우기는 아�
 	expect(t.order()).toBe('abc');
 	expect(t.clip('copy')).toBe(true);
 	expect(t.clipped).toHaveBeenCalledOnce();
+});
+
+describe('다른 덱과 함께 바꾸는 요청', () => {
+	/** 덱 abcde에서 c와 d를 골라 둔 탭이다. */
+	async function moving() {
+		const t = tab();
+		await t.open(read(letters('abcde')));
+		t.actions.choose(['c', 'd'], { segment: 'd', beat: 0 });
+		const begin = (change: EditJson | 'undo' = { kind: 'remove', ids: ['c', 'd'] }, target?: PreviewTargetJson) => {
+			const gate = Promise.withResolvers<string | null>();
+			const send = vi.fn((_: { tag: string; before: DeckJson; after: DeckJson }) => gate.promise);
+			return { gate, send, result: t.actions.transfer(change, send, target) };
+		};
+		return { t, begin, ids: () => t.view.deck.segments.map(({ id }) => id).join('') };
+	}
+
+	it('답보다 먼저 온 알림이 있어도 이력 한 칸이 되고, 되돌리기 한 번에 구간이 돌아오며 다시 하기로 빠진다', async () => {
+		const { t, begin, ids } = await moving();
+		const move = begin();
+		const before = letters('abcde');
+		const after = { ...before, segments: before.segments.filter(({ id }) => id !== 'c' && id !== 'd') };
+		expect(move.send).toHaveBeenCalledExactlyOnceWith({ tag: tag('a'), before, after });
+		expect(t.state).toMatchObject({ canUndo: false, canRedo: false, save: { label: '저장 중', pending: 1, writable: false, error: null } });
+		expect(t.view).toMatchObject({ writable: false, savedTag: null });
+		expect(t.actions.commit({ kind: 'setDeck', title: '끼어듦' })).toBe(false);
+		await t.saving.refresh();
+		expect(t.requests).toHaveLength(1);
+		expect(ids()).toBe('abcde');
+		t.responses.push(read(after, 'b'));
+		move.gate.resolve(tag('b'));
+		expect(await move.result).toBe(true);
+		await vi.waitFor(() => expect(t.view.savedTag).toBe(tag('b')));
+		expect(t.requests).toHaveLength(2);
+		expect(ids()).toBe('abe');
+		expect(t.view.chosen).toEqual(['e']);
+		expect(t.state).toMatchObject({ canUndo: true, canRedo: false, save: { label: '저장됨', pending: 0, writable: true } });
+
+		expect(t.step('undo')).toBe(true);
+		expect(t.view.deck).toEqual(before);
+		expect(t.view.segment?.id).toBe('d');
+		t.responses.push(saved('c'));
+		await t.saving.flush();
+		const put = t.requests[2].init;
+		expect([put.method, new Headers(put.headers).get('if-match'), put.body]).toEqual(['PUT', tag('b'), formatDeck(before)]);
+		expect(t.step('redo')).toBe(true);
+		expect(ids()).toBe('abe');
+		expect(t.step('redo')).toBe(false);
+	});
+
+	it('답을 받은 뒤의 화면은 새 덱과 새 태그를 함께 보이고, 이력까지 맞은 뒤에 편집을 연다', async () => {
+		const { t, begin } = await moving();
+		const move = begin();
+		const start = t.snapshots.length;
+		move.gate.resolve(tag('b'));
+		await move.result;
+		const after = t.snapshots.slice(start);
+		expect(after.at(-1)).toMatchObject({ canUndo: true, save: { label: '저장됨' } });
+		for (const { view, canUndo } of after) {
+			expect([view?.deck.segments.length, view?.savedTag, view?.writable]).toEqual([3, tag('b'), canUndo]);
+		}
+	});
+
+	it('실패하면 덱과 이력, 고른 구간이 그대로이고 서버의 판을 확인한다', async () => {
+		const { t, begin } = await moving();
+		t.actions.commit({ kind: 'setNotes', id: 'a', notes: '앞의 편집' });
+		t.responses.push(saved('b'));
+		await t.saving.flush();
+		const { deck, chosen, target } = t.view;
+		const move = begin();
+		t.responses.push(read(deck, 'b'));
+		move.gate.resolve(null);
+		expect(await move.result).toBe(false);
+		expect(t.requests).toHaveLength(3);
+		expect(t.view).toMatchObject({ savedTag: tag('b'), chosen, target, writable: true });
+		expect(t.view.deck).toBe(deck);
+		expect(t.state).toMatchObject({ canUndo: true, canRedo: false });
+		expect(t.step('undo')).toBe(true);
+		expect(t.view.deck).toEqual(letters('abcde'));
+	});
+
+	it('함께 되돌리는 요청은 이력의 마지막 칸을 되돌린 것으로 옮기고, 실패하면 그 칸을 남긴다', async () => {
+		const { t, begin, ids } = await moving();
+		const move = begin(undefined, { segment: 'b', beat: 0 });
+		move.gate.resolve(tag('b'));
+		await move.result;
+		expect(t.view.segment?.id).toBe('b');
+		const moved = t.view.deck;
+		const failed = begin('undo');
+		t.responses.push(read(moved, 'b'));
+		failed.gate.resolve(null);
+		expect(await failed.result).toBe(false);
+		expect(t.state).toMatchObject({ canUndo: true, canRedo: false });
+		expect(ids()).toBe('abe');
+
+		const back = begin('undo');
+		expect(back.send).toHaveBeenCalledExactlyOnceWith({ tag: tag('b'), before: moved, after: letters('abcde') });
+		back.gate.resolve(tag('a'));
+		expect(await back.result).toBe(true);
+		expect(t.view.deck).toEqual(letters('abcde'));
+		expect(t.view.segment?.id).toBe('d');
+		expect(t.state).toMatchObject({ canUndo: false, canRedo: true, save: { label: '저장됨', pending: 0 } });
+		expect(t.requests).toHaveLength(2);
+		expect(t.step('redo')).toBe(true);
+		expect(ids()).toBe('abe');
+	});
+
+	it('보낼 수 없는 편집, 저장하지 않은 편집, 되돌릴 것 없는 이력에서는 보내지 않는다', async () => {
+		const { t, begin, ids } = await moving();
+		const refused = async (change?: EditJson | 'undo') => {
+			const { send, result } = begin(change);
+			expect(await result).toBe(false);
+			expect(send).not.toHaveBeenCalled();
+		};
+		await refused('undo');
+		await refused({ kind: 'remove', ids: ['gone'] });
+		expect(t.notify).toHaveBeenCalledOnce();
+		await refused({ kind: 'move', ids: ['a'], index: 0 });
+		t.actions.commit({ kind: 'setDeck', title: '저장 전' });
+		await refused();
+		await refused('undo');
+		expect(t.step('undo')).toBe(true);
+		await t.open(read(letters('abcde'), 'a', false));
+		await refused();
+		expect(ids()).toBe('abcde');
+	});
+
+	it('답을 기다리다 떠난 탭은 늦은 성공을 이력이나 주소에 반영하지 않는다', async () => {
+		const { t, begin, ids } = await moving();
+		const move = begin();
+		const [count, position] = [t.snapshots.length, t.onposition.mock.calls.length];
+		t.dispose();
+		move.gate.resolve(tag('b'));
+		expect(await move.result).toBe(false);
+		expect(t.snapshots).toHaveLength(count);
+		expect(t.onposition).toHaveBeenCalledTimes(position);
+		expect(ids()).toBe('abcde');
+	});
 });

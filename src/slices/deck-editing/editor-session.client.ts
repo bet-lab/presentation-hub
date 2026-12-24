@@ -141,32 +141,25 @@ export function createEditorSession(options: Options) {
 		if (!closed) options.notify(message);
 	}
 
-	function accept(
-		result: ReturnType<typeof edit>, kind: SaveOperation,
-		next: PreviewTargetJson | null = target, focus = false
-	) {
-		if (!history || closed || !save.writable) return false;
+	/** 거절된 연산과 덱을 바꾸지 않는 연산은 저장하거나 이력에 남기지 않는다. */
+	function changed(result: ReturnType<typeof edit>) {
+		if (!history || closed || !save.writable) return null;
 		if (!result.ok) {
 			cancel();
 			notify(result.errors.map(({ message }) => message).join(' '));
-			return false;
+			return null;
 		}
-		const { deck } = result.history;
-		if (formatDeck(history.deck) === formatDeck(deck)) {
+		if (formatDeck(history.deck) === formatDeck(result.history.deck)) {
 			cancel();
-			return false;
+			return null;
 		}
-		// confirm은 publish를 동기로 부른다. 새 덱과 선택까지 모두 맞춘 뒤에 알린다.
-		confirming = true;
-		try {
-			if (!saving.confirm(kind, deck)) {
-				cancel();
-				return false;
-			}
-		} finally {
-			confirming = false;
-		}
-		const index = history.deck.segments.findIndex((row) => row.id === target?.segment);
+		return result;
+	}
+
+	/** 저장 쪽이 받아들인 결과를 이력과 선택에 적는다. */
+	function record(result: NonNullable<ReturnType<typeof changed>>, kind: SaveOperation, next: PreviewTargetJson | null = target, focus = false) {
+		const { deck } = result.history;
+		const index = history?.deck.segments.findIndex((row) => row.id === target?.segment);
 		if (kind === 'undo') {
 			future.push(target);
 			next = past.pop() ?? null;
@@ -180,6 +173,22 @@ export function createEditorSession(options: Options) {
 		const landed = landing(deck, next, index);
 		// 고른 자리를 두고 새 구간만 넣었으면 편집하던 것은 그대로다. 열어 둔 설정 창과 확인 중인 파일이 이어진다.
 		show(landed, focus, kind === 'duplicate' && sameTarget(landed, target));
+	}
+
+	function accept(result: ReturnType<typeof edit>, kind: SaveOperation, next?: PreviewTargetJson | null, focus?: boolean) {
+		const ready = changed(result);
+		if (!ready) return false;
+		// confirm은 publish를 동기로 부른다. 새 덱과 선택까지 모두 맞춘 뒤에 알린다.
+		confirming = true;
+		try {
+			if (!saving.confirm(kind, ready.history.deck)) {
+				cancel();
+				return false;
+			}
+		} finally {
+			confirming = false;
+		}
+		record(ready, kind, next, focus);
 		return true;
 	}
 
@@ -228,6 +237,16 @@ export function createEditorSession(options: Options) {
 		commit(op, wanted, focus) {
 			if (closed || !history || !save.writable) return false;
 			return accept(edit(history, op, generation.sceneMetas), op.kind, wanted, focus);
+		},
+		async transfer(change, send, wanted, focus) {
+			if (closed || !history || (change === 'undo' && !past.length)) return false;
+			const { sceneMetas } = generation;
+			const before = history.deck;
+			const kind = change === 'undo' ? change : change.kind;
+			const ready = changed(change === 'undo' ? undo(history, sceneMetas) : edit(history, change, sceneMetas));
+			if (!ready) return false;
+			const after = ready.history.deck;
+			return saving.transfer(after, (tag) => send({ tag, before, after }), () => record(ready, kind, wanted, focus));
 		},
 		preview(op, wanted = target ?? undefined) {
 			if (closed || !history || !bridge || !wanted || (op && !save.writable)) return false;

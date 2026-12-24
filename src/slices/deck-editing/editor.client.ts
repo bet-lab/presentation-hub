@@ -48,6 +48,15 @@ export type EditorActions = {
 	/** 함께 고를 구간을 바꾼다. 덱에 없는 id는 버리고 지금 구간은 늘 넣는다 */
 	choose(ids: readonly string[], target?: PreviewTargetJson, focus?: boolean): void;
 	commit(op: EditJson, target?: PreviewTargetJson, focus?: boolean): boolean;
+	/**
+	 * 다른 덱과 함께 바꾸는 요청 하나로 이 덱을 고친다. 저장한 판에서만 시작하고, 도는 동안에는 편집할 수 없다.
+	 * send가 after를 저장한 새 태그를 주면 change가 이력 한 칸이 된다. 'undo'는 이력의 마지막 칸을 되돌린다.
+	 * null을 주면 이력을 두고 서버의 판을 다시 읽는다. after와 다른 판의 태그를 주면 다음 저장이 그 판을 덮으므로 주지 않는다.
+	 */
+	transfer(
+		change: EditJson | 'undo', send: (at: { tag: string; before: DeckJson; after: DeckJson }) => Promise<string | null>,
+		target?: PreviewTargetJson, focus?: boolean
+	): Promise<boolean>;
 	preview(op: EditJson | null, target?: PreviewTargetJson): boolean;
 	cancel(): void;
 	current(): EditorView;
