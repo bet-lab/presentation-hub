@@ -1,6 +1,6 @@
 /** 한 문서의 열기·탐색·촬영. 세 문서가 각각 이 수명 안에서 모든 자리를 순서대로 방문한다. */
 import type { Page, Request } from '@playwright/test';
-import { mediaProblems, repaintInPage, within } from '../../platform/capture-browser.server.ts';
+import { droppedByVideo, mediaProblems, repaintInPage, within } from '../../platform/capture-browser.server.ts';
 import { decodeFrame, type BakeComparisonInput, type BakeFailure } from './bake-comparison.server.ts';
 import { settleInPage, STOP_LIMIT } from './stops.server.ts';
 
@@ -50,7 +50,7 @@ export function bakeScreen(page: Page, source: BakeSource, input: BakeComparison
 	const opening = (request: Request) =>
 		phase === 'open' && request.resourceType() === 'document' && request.url().split('#')[0] === url.split('#')[0];
 	page.on('requestfailed', (request) => {
-		if (opening(request)) return;
+		if (opening(request) || droppedByVideo(request)) return;
 		fail('request', `끊긴 요청(${request.failure()?.errorText ?? '까닭 모름'}): ${request.resourceType()}`, requested.get(request));
 	});
 	page.on('response', (response) => {

@@ -141,6 +141,13 @@ export async function within<T>(work: Promise<T>, ms: number, what: string): Pro
 	}
 }
 
+/**
+ * 브라우저가 스스로 끊은 영상 요청인지. Chrome 은 색인이 파일 끝에 있는 MP4 를 열 때 앞에서부터 받던 요청을 끊고 끝부분을 따로 청한다.
+ * 파일을 받지 못한 것이 아니다. 읽지 못한 영상은 mediaProblems 가 영상의 오류로 찾는다
+ */
+export const droppedByVideo = (request: { resourceType(): string; failure(): { errorText: string } | null }): boolean =>
+	request.resourceType() === 'media' && request.failure()?.errorText === 'net::ERR_ABORTED';
+
 /** 받지 못한 파일과 페이지 오류를 problems 에 적는다. 캡처 창구는 받지 못한 테마 스타일·글꼴·매체를 알리지 않으므로 요청을 직접 듣는다 */
 export function watchPage(page: Page, problems: string[]): void {
 	page.on('pageerror', (error) => problems.push(`페이지 오류: ${error.message}`));
@@ -150,7 +157,7 @@ export function watchPage(page: Page, problems: string[]): void {
 		}
 	});
 	page.on('requestfailed', (request) => {
-		if (isOurs(request.url())) problems.push(`끊긴 요청(${request.failure()?.errorText ?? '까닭 모름'}): ${new URL(request.url()).pathname}`);
+		if (isOurs(request.url()) && !droppedByVideo(request)) problems.push(`끊긴 요청(${request.failure()?.errorText ?? '까닭 모름'}): ${new URL(request.url()).pathname}`);
 	});
 }
 
