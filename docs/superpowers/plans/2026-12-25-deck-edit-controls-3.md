@@ -60,8 +60,13 @@ export function moveDecks(input: DeckAddress & {
 // save.client.ts. 저장기를 잡아 둔 채 다른 요청이 이 덱을 바꾼다. send가 새 태그를 주면 deck이 저장된 판이 되고, null이면 서버에서 다시 읽는다
 transfer(deck: DeckJson, send: (tag: string) => Promise<string | null>): Promise<boolean>;
 
-// editor.client.ts. 성공하면 change가 이력 한 칸이 된다. 'undo'는 이력의 마지막 칸을 되돌린다
-EditorActions.transfer(change: EditJson | 'undo', send: (at: { tag: string; before: DeckJson; after: DeckJson }) => Promise<string | null>): Promise<boolean>;
+// editor.client.ts. 성공하면 change가 이력 한 칸이 된다. 되돌릴 때는 이동하기 전의 원본을 to로 받아, 이력의 마지막 칸을 되돌린 덱이 그것과 같을 때만 보낸다
+export type UndoMove = { kind: 'undo'; to: DeckJson };
+export type Transferred = 'done' | 'failed' | 'changed' | 'reset';   // changed는 뒤에 고친 것이 있어서, reset은 이력이 비워져서 보내지 않은 것이다
+EditorActions.transfer(
+	change: EditJson | UndoMove, send: (at: { tag: string; before: DeckJson; after: DeckJson }) => Promise<string | null>,
+	target?: PreviewTargetJson, focus?: boolean
+): Promise<Transferred>;
 ```
 
 **결정.**

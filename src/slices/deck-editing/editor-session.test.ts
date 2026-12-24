@@ -805,13 +805,15 @@ describe('다른 덱과 함께 바꾸는 요청', () => {
 		const t = tab();
 		await t.open(read(letters('abcde')));
 		t.actions.choose(['c', 'd'], { segment: 'd', beat: 0 });
-		const begin = (change: EditJson | 'undo' = { kind: 'remove', ids: ['c', 'd'] }, target?: PreviewTargetJson) => {
+		const begin = (change: Parameters<typeof t.actions.transfer>[0] = { kind: 'remove', ids: ['c', 'd'] }, target?: PreviewTargetJson) => {
 			const gate = Promise.withResolvers<string | null>();
 			const send = vi.fn<Parameters<typeof t.actions.transfer>[1]>(() => gate.promise);
 			return { gate, send, result: t.actions.transfer(change, send, target) };
 		};
 		return { t, begin, ids: () => t.view.deck.segments.map(({ id }) => id).join('') };
 	}
+
+	const back = { kind: 'undo', to: letters('abcde') } as const;
 
 	it('답보다 먼저 온 알림이 있어도 이력 한 칸이 되고, 되돌리기 한 번에 구간이 돌아오며 다시 하기로 빠진다', async () => {
 		const { t, begin, ids } = await moving();
@@ -827,7 +829,7 @@ describe('다른 덱과 함께 바꾸는 요청', () => {
 		expect(ids()).toBe('abcde');
 		t.responses.push(read(after, 'b'));
 		move.gate.resolve(tag('b'));
-		expect(await move.result).toBe(true);
+		expect(await move.result).toBe('done');
 		await vi.waitFor(() => expect(t.view.savedTag).toBe(tag('b')));
 		expect(t.requests).toHaveLength(2);
 		expect(ids()).toBe('abe');
@@ -868,7 +870,7 @@ describe('다른 덱과 함께 바꾸는 요청', () => {
 		const move = begin();
 		t.responses.push(read(deck, 'b'));
 		move.gate.resolve(null);
-		expect(await move.result).toBe(false);
+		expect(await move.result).toBe('failed');
 		expect(t.requests).toHaveLength(3);
 		expect(t.view).toMatchObject({ savedTag: tag('b'), chosen, target, writable: true });
 		expect(t.view.deck).toBe(deck);
@@ -884,17 +886,17 @@ describe('다른 덱과 함께 바꾸는 요청', () => {
 		await move.result;
 		expect(t.view.segment?.id).toBe('b');
 		const moved = t.view.deck;
-		const failed = begin('undo');
+		const failed = begin(back);
 		t.responses.push(read(moved, 'b'));
 		failed.gate.resolve(null);
-		expect(await failed.result).toBe(false);
+		expect(await failed.result).toBe('failed');
 		expect(t.state).toMatchObject({ canUndo: true, canRedo: false });
 		expect(ids()).toBe('abe');
 
-		const back = begin('undo');
-		expect(back.send).toHaveBeenCalledExactlyOnceWith({ tag: tag('b'), before: moved, after: letters('abcde') });
-		back.gate.resolve(tag('a'));
-		expect(await back.result).toBe(true);
+		const undone = begin(back);
+		expect(undone.send).toHaveBeenCalledExactlyOnceWith({ tag: tag('b'), before: moved, after: letters('abcde') });
+		undone.gate.resolve(tag('a'));
+		expect(await undone.result).toBe('done');
 		expect(t.view.deck).toEqual(letters('abcde'));
 		expect(t.view.segment?.id).toBe('d');
 		expect(t.state).toMatchObject({ canUndo: false, canRedo: true, save: { label: '저장됨', pending: 0 } });
@@ -905,23 +907,58 @@ describe('다른 덱과 함께 바꾸는 요청', () => {
 
 	it('보낼 수 없는 편집, 저장하지 않은 편집, 되돌릴 것 없는 이력에서는 보내지 않는다', async () => {
 		const { t, begin, ids } = await moving();
-		const refused = async (change?: EditJson | 'undo') => {
+		const refused = async (change?: Parameters<typeof begin>[0], reason = 'failed') => {
 			const { send, result } = begin(change);
-			expect(await result).toBe(false);
+			expect(await result).toBe(reason);
 			expect(send).not.toHaveBeenCalled();
 		};
-		await refused('undo');
+		await refused(back, 'reset');
 		await refused({ kind: 'remove', ids: ['gone'] });
 		expect(t.notify).toHaveBeenCalledOnce();
 		await refused({ kind: 'move', ids: ['a'], index: 0 });
 		t.actions.commit({ kind: 'setDeck', title: '저장 전' });
 		await refused();
-		await refused('undo');
+		await refused({ kind: 'undo', to: letters('abcde') });
 		expect(t.step('undo')).toBe(true);
 		await t.open(read(letters('abcde'), 'a', false));
 		expect(t.view).toMatchObject({ writable: false, readOnly: true });
 		await refused();
 		expect(ids()).toBe('abcde');
+	});
+
+	it('함께 되돌리려던 이동 뒤에 다른 칸이 쌓였으면 덱과 태그가 같아도 보내지 않고, 다시 이동까지 되돌리면 보낸다', async () => {
+		const { t, begin, ids } = await moving();
+		const move = begin();
+		move.gate.resolve(tag('b'));
+		await move.result;
+		const moved = t.view.deck;
+		t.actions.commit({ kind: 'setDeck', pageFrame: true });
+		t.actions.commit({ kind: 'setDeck', pageFrame: null });
+		expect([t.view.deck, t.view.savedTag]).toEqual([moved, tag('b')]);
+		const refused = begin(back);
+		expect(await refused.result).toBe('changed');
+		expect(refused.send).not.toHaveBeenCalled();
+		expect(ids()).toBe('abe');
+		expect(t.notify).not.toHaveBeenCalled();
+		t.step('undo');
+		t.step('undo');
+		const undone = begin(back);
+		expect(undone.send).toHaveBeenCalledExactlyOnceWith({ tag: tag('b'), before: moved, after: letters('abcde') });
+		undone.gate.resolve(tag('a'));
+		expect(await undone.result).toBe('done');
+	});
+
+	it('이동한 뒤 장면이 다시 지어져 이력이 새로 시작했으면 뒤에 고친 것과 구별해 답한다', async () => {
+		const { t, begin } = await moving();
+		const move = begin();
+		move.gate.resolve(tag('b'));
+		await move.result;
+		t.responses.push(read(t.view.deck, 'b'));
+		await t.update({ generation: { ...generation, id: 'fedcba9876543210' }, previews: {}, library: 0 });
+		expect(t.view.savedTag).toBe(tag('b'));
+		const refused = begin(back);
+		expect(await refused.result).toBe('reset');
+		expect(refused.send).not.toHaveBeenCalled();
 	});
 
 	it('답을 기다리다 떠난 탭은 늦은 성공을 이력이나 주소에 반영하지 않는다', async () => {
@@ -930,7 +967,7 @@ describe('다른 덱과 함께 바꾸는 요청', () => {
 		const [count, position] = [t.snapshots.length, t.onposition.mock.calls.length];
 		t.dispose();
 		move.gate.resolve(tag('b'));
-		expect(await move.result).toBe(false);
+		expect(await move.result).toBe('failed');
 		expect(t.snapshots).toHaveLength(count);
 		expect(t.onposition).toHaveBeenCalledTimes(position);
 		expect(ids()).toBe('abcde');

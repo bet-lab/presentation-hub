@@ -259,14 +259,19 @@ export function createEditorSession(options: Options) {
 			return accept(edit(history, op, generation.sceneMetas), op.kind, wanted, focus);
 		},
 		async transfer(change, send, wanted, focus) {
-			if (closed || !history || (change === 'undo' && !past.length)) return false;
+			if (closed || !history) return 'failed';
 			const { sceneMetas } = generation;
 			const before = history.deck;
-			const kind = change === 'undo' ? change : change.kind;
-			const ready = changed(change === 'undo' ? undo(history, sceneMetas) : edit(history, change, sceneMetas));
-			if (!ready) return false;
+			const undoing = change.kind === 'undo';
+			if (undoing && !past.length) return 'reset';
+			const result = undoing ? undo(history, sceneMetas) : edit(history, change, sceneMetas);
+			// 뒤의 편집을 되돌리면 받는 덱에서만 구간이 빠진다. 저장된 태그는 내용이 같으면 같아 이것으로만 가린다.
+			if (undoing && result.ok && formatDeck(result.history.deck) !== formatDeck(change.to)) return 'changed';
+			const ready = changed(result);
+			if (!ready) return 'failed';
 			const after = ready.history.deck;
-			return saving.transfer(after, (tag) => send({ tag, before, after }), () => record(ready, kind, wanted, focus));
+			const done = await saving.transfer(after, (tag) => send({ tag, before, after }), () => record(ready, change.kind, wanted, focus));
+			return done ? 'done' : 'failed';
 		},
 		preview(op, wanted = target ?? undefined) {
 			if (closed || !history || !bridge || !wanted || (op && !save.writable)) return false;

@@ -44,6 +44,14 @@ export type EditorView = {
 	savedTag: string | null;
 };
 
+/** 함께 되돌릴 이동. to는 이동하기 전의 이 덱이다 */
+export type UndoMove = { kind: 'undo'; to: DeckJson };
+/**
+ * 다른 덱과 함께 바꾼 결과. changed와 reset은 되돌리려던 이동이 이력의 마지막 칸이 아니라 보내지 않은 것이다.
+ * changed는 그 뒤에 다른 칸이 쌓인 것이고, reset은 바깥 변경이나 새로 지은 장면으로 이력이 비워진 것이다.
+ */
+export type Transferred = 'done' | 'failed' | 'changed' | 'reset';
+
 export type EditorActions = {
 	/** 고른 구간 밖으로 가면 그 하나로 준다. 안에서 옮기면 고른 것을 둔다 */
 	select(target: PreviewTargetJson, focus?: boolean): void;
@@ -52,13 +60,13 @@ export type EditorActions = {
 	commit(op: EditJson, target?: PreviewTargetJson, focus?: boolean): boolean;
 	/**
 	 * 다른 덱과 함께 바꾸는 요청 하나로 이 덱을 고친다. 저장한 판에서만 시작하고, 도는 동안에는 편집할 수 없다.
-	 * send가 after를 저장한 새 태그를 주면 change가 이력 한 칸이 된다. 'undo'는 이력의 마지막 칸을 되돌린다.
+	 * send가 after를 저장한 새 태그를 주면 change가 이력 한 칸이 된다. 되돌릴 때는 이력의 마지막 칸을 되돌린 덱이 to와 같아야 보낸다.
 	 * null을 주면 이력을 두고 서버의 판을 다시 읽는다. after와 다른 판의 태그를 주면 다음 저장이 그 판을 덮으므로 주지 않는다.
 	 */
 	transfer(
-		change: EditJson | 'undo', send: (at: { tag: string; before: DeckJson; after: DeckJson }) => Promise<string | null>,
+		change: EditJson | UndoMove, send: (at: { tag: string; before: DeckJson; after: DeckJson }) => Promise<string | null>,
 		target?: PreviewTargetJson, focus?: boolean
-	): Promise<boolean>;
+	): Promise<Transferred>;
 	preview(op: EditJson | null, target?: PreviewTargetJson): boolean;
 	cancel(): void;
 	current(): EditorView;
