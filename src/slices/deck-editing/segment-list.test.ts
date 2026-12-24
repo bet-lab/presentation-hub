@@ -40,7 +40,7 @@ function setup(deck = structuredClone(base)) {
 	const part: EditorPart = { view, actions: {
 		commit, select: vi.fn(), choose: vi.fn(), current: () => view, cancel: vi.fn(), notify: vi.fn(), preview: () => false,
 		freshId: () => 'new', media: async () => ({ ok: false, message: '매체 없음' }),
-		draft: () => () => undefined, lost: vi.fn()
+		draft: () => () => undefined, lost: vi.fn(), transfer: vi.fn()
 	} };
 	return { ...part, commit };
 }

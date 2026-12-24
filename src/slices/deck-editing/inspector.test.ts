@@ -40,7 +40,7 @@ function fixture() {
 	const actions = {
 		current: vi.fn(() => view), commit: vi.fn<(op: EditJson) => boolean>(() => true), preview: vi.fn(() => true),
 		media: vi.fn(), freshId: vi.fn(), select: vi.fn(), choose: vi.fn(), cancel: vi.fn(), notify: vi.fn(),
-		draft: vi.fn(() => () => undefined), lost: vi.fn()
+		draft: vi.fn(() => () => undefined), lost: vi.fn(), transfer: vi.fn()
 	};
 	return { view, actions } satisfies EditorPart;
 }

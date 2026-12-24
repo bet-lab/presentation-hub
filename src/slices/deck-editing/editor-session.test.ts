@@ -747,7 +747,7 @@ describe('다른 덱과 함께 바꾸는 요청', () => {
 		t.actions.choose(['c', 'd'], { segment: 'd', beat: 0 });
 		const begin = (change: EditJson | 'undo' = { kind: 'remove', ids: ['c', 'd'] }, target?: PreviewTargetJson) => {
 			const gate = Promise.withResolvers<string | null>();
-			const send = vi.fn((_: { tag: string; before: DeckJson; after: DeckJson }) => gate.promise);
+			const send = vi.fn<Parameters<typeof t.actions.transfer>[1]>(() => gate.promise);
 			return { gate, send, result: t.actions.transfer(change, send, target) };
 		};
 		return { t, begin, ids: () => t.view.deck.segments.map(({ id }) => id).join('') };

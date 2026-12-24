@@ -2,12 +2,12 @@
 import { readDeckShape } from './deck.wire.ts';
 import type { DeckJson } from './format.wire.ts';
 import {
-	confirmed, creationBody, deckUrl, fitsRequest, readFailure, readHold, readRevision, saveView, writeHeaders,
+	confirmed, creationBody, deckUrl, fitsRequest, readFailure, readHold, readRevision, savedAs, saveView, writeHeaders,
 	type DeckAddress, type DeckCodec, type DeckHold, type DeckSaveState, type DeckSource
 } from './save-api.wire.ts';
 import { accepted, appendEdit, changedOutside, reconcile, rejected } from './save-state.decide.ts';
 import { Editing, SaveConflict, SavedDeck, Sent, type SaveState } from './save-state.model.ts';
-import { SaveTag, SaveText, type SaveOperation } from './save-state.values.ts';
+import { SaveTag, type SaveOperation } from './save-state.values.ts';
 
 export type { DeckSaveState, SaveOperation };
 
@@ -382,12 +382,11 @@ export function createDeckSave(port: SavePort) {
 	async function transfer(deck: DeckJson, send: (tag: string) => Promise<string | null>, accept?: () => void) {
 		const tag = settled();
 		if (tag === null || !writable || deck.id !== port.id) return false;
-		const body = new SaveText(port.format(deck));
 		running = transferring = true;
 		publish();
-		let next: SaveTag | null = null;
+		let next: SavedDeck | null = null;
 		try {
-			next = SaveTag.parse(await send(tag));
+			next = savedAs(await send(tag), deck, port);
 		} catch {
 			// 보낸 요청의 결과를 모른다. 태그를 받지 못한 때와 같이 서버의 판을 확인한다.
 		}
@@ -397,7 +396,7 @@ export function createDeckSave(port: SavePort) {
 			await refresh();
 			return false;
 		}
-		current = new SavedDeck(next, body);
+		current = next;
 		refusal = null;
 		accept?.();
 		void run();

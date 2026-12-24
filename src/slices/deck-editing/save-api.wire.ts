@@ -26,6 +26,12 @@ export function confirmed<D extends { id: string }>(op: SaveOperation, deck: D, 
 	return step && deck.id === port.id ? new SaveBatch([step], new SaveText(port.format(deck))) : null;
 }
 
+/** 이 덱을 함께 바꾼 다른 요청의 답에서 새 판을 읽는다. 태그가 없으면 결과를 모르는 것이다. */
+export function savedAs<D extends { id: string }>(raw: string | null, deck: D, port: DeckCodec<D>) {
+	const tag = SaveTag.parse(raw);
+	return tag && new SavedDeck(tag, new SaveText(port.format(deck)));
+}
+
 /** 허브 밖의 변경 때문에 저장이 잠긴 곳이다. 실험은 라이브가 잠겨도 함께 멈춘다. */
 export type DeckHold = 'live' | 'experiment';
 
