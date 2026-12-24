@@ -5,10 +5,11 @@ import { openDeckVersion } from '../slices/deck-editing/index.server.ts';
 import type { MediaShelf } from '../slices/media/index.server.ts';
 import type { SceneMetaListJson } from '../slices/stage-build/index.server.ts';
 
+/** checkout은 이력을 읽을 작업 폴더다. 따라잡기의 충돌을 푸는 동안 contentRoot는 커밋에서 꺼낸 사본이라 이력이 없다. */
 export async function openVersionWithMedia(
-	o: { contentRoot: string; id: string; commit: string; scenes: SceneMetaListJson }, shelf: MediaShelf
+	o: { checkout: string; contentRoot: string; id: string; commit: string; scenes: SceneMetaListJson }, shelf: MediaShelf
 ) {
-	const { opened, dropped } = await openDeckVersion({ id: o.id, read: () => deckVersionText(o.contentRoot, o.id, o.commit) }, o.scenes);
+	const { opened, dropped } = await openDeckVersion({ id: o.id, read: () => deckVersionText(o.checkout, o.id, o.commit) }, o.scenes);
 	const derived = await shelf.derived({ contentRoot: o.contentRoot, uses: openedDeckMediaUses(opened, o.scenes) });
 	return { opened, derived, dropped };
 }

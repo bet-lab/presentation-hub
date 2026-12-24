@@ -338,30 +338,30 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 	const pictures = createThumbnails({
 		cacheDir: settings.cacheDir, engine: settings.captureEngine, serveMedia: captureMedia(media.serve), verifyMedia: media.verified
 	});
-	const comparison = (contentRoot: string, scenes: ReturnType<typeof sceneMetasOf>): ComparisonPorts => ({
+	const comparison = (contentRoot: string, scenes: ReturnType<typeof sceneMetasOf>, checkout = contentRoot): ComparisonPorts => ({
 		open: (id) => openDeckWithMedia({ contentRoot, id, scenes }, shelf),
-		openVersion: (id, commit) => openVersionWithMedia({ contentRoot, id, commit, scenes }, shelf),
+		openVersion: (id, commit) => openVersionWithMedia({ checkout, contentRoot, id, commit, scenes }, shelf),
 		specimen: (height) => openDeckText(specimenDeck(height, media.ref), scenes),
 		expand: (deck) => expandDeck(deck, scenes)
 	});
 	// 소스를 다시 확인할 때마다 새로 읽는다. 촬영이나 응답을 기다리는 동안에는 쓰기를 막지 않는다.
 	const thumbnail = (
 		request: Request, target: ThumbnailTarget,
-		withSnapshot: <T>(use: (snapshot: GenerationsJson, root: string) => Promise<T>) => Promise<T>
+		withSnapshot: <T>(use: (snapshot: GenerationsJson, root: string) => Promise<T>) => Promise<T>, checkout?: string
 	): ReadThumbnail =>
 		(document) => withSnapshot(async (snapshot, contentRoot) => {
 			const scenes = sceneMetasOf(snapshot);
 			return thumbnailSource(snapshot, target, new URL(request.url).searchParams, document, {
-				...comparison(contentRoot, scenes),
+				...comparison(contentRoot, scenes, checkout),
 				preview: previewDeck,
 				hashes: (segment) => segmentMediaUses([segment], scenes).map(({ ref }) => ref.slice('media:'.length)),
 				hasMedia: media.verified
 			});
 		});
 	/** 덱이나 매체 관계 파일을 읽는 구간을 세대와 함께 고정한다. */
-	const readWorkspace = async <T>(name: string, use: (input: Omit<DeckPageInput, 'id' | 'base'>) => Promise<T>) => {
+	const readWorkspace = async <T>(name: string, use: (input: Omit<DeckPageInput, 'id' | 'base'>, checkout: string) => Promise<T>) => {
 		const opened = await requireWorkspace(gate, name);
-		return pool.read(opened, (generations, contentRoot) => use({ contentRoot, generations, shelf }));
+		return pool.read(opened, (generations, contentRoot) => use({ contentRoot, generations, shelf }, opened.path));
 	};
 	/** 작업 공간을 열고, 파일을 읽지 않는 화면에 지금 세대만 준다. */
 	const openWorkspace = async (name: string): Promise<{ name: string; generations: GenerationsJson }> => {
@@ -374,7 +374,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		workspaceThumbnail: (name, request, target) => pictures.serve(request, {
 			async open(signal, fromList) {
 				const opened = await requireWorkspace(gate, name, { signal, watchedOnly: fromList });
-				return thumbnail(request, target, (use) => pool.read(opened, use));
+				return thumbnail(request, target, (use) => pool.read(opened, use), opened.path);
 			}
 		}),
 		editorStage: () => live.read(async (active) => editorScreen(await active.generations.current(), checkPreview)),
@@ -420,8 +420,8 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 			present({ ...input, id, base: workspaceDeckBase(name, id) })),
 		workspaceCard: (name, id) => readWorkspace(name, (input) =>
 			card({ ...input, id, base: workspaceDeckBase(name, id) })),
-		workspaceCapture: (name, id, query, view) => readWorkspace(name, ({ generations, contentRoot }) =>
-			comparisonResponse(generations, id, query, view, comparison(contentRoot, sceneMetasOf(generations)))),
+		workspaceCapture: (name, id, query, view) => readWorkspace(name, ({ generations, contentRoot }, checkout) =>
+			comparisonResponse(generations, id, query, view, comparison(contentRoot, sceneMetasOf(generations), checkout))),
 		workspacePresenter: (name, id) => readWorkspace(name, (input) =>
 			presenter({ ...input, id, base: workspaceDeckBase(name, id) })),
 		workspaceEvents: (name) => pool.events({ name }),
