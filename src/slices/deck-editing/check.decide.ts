@@ -1,6 +1,7 @@
-// 읽기·쓰기에 공통인 덱 검사. 멈춤점 차례, range 안, range[0] 과 같은 멈춤점, 구간 id 겹침, 장면 칸을 본다.
-import { PartSegment, StandaloneSegment, type Beat, type Deck, type Segment, type SegmentBody } from './deck.model.ts';
+// 읽기·쓰기에 공통인 덱 검사. 멈춤점 차례, range 안, range[0] 과 같은 멈춤점, 구간 id 겹침, 장면 칸, 덧씌운 값을 본다.
+import { KeptShape, PartSegment, StandaloneSegment, type Beat, type Deck, type Segment, type SegmentBody } from './deck.model.ts';
 import {
+	AdjustedFieldMissing,
 	BeatAtRangeStart,
 	BeatOrder,
 	BeatOutOfRange,
@@ -8,6 +9,8 @@ import {
 	DeckRejected,
 	DuplicateSegmentId,
 	MissingProp,
+	PartAdjustDiffers,
+	PartCanvasDiffers,
 	SceneVersionNewer,
 	UnknownProp,
 	UnknownScene,
@@ -15,7 +18,7 @@ import {
 	type DeckError,
 	type DeckWarning
 } from './issue.model.ts';
-import { Position } from './progress.values.ts';
+import { Position, type Canvas } from './progress.values.ts';
 import { PropPath, type Props, type FieldName, type PropValue } from './props.values.ts';
 import {
 	BeatField,
@@ -120,17 +123,46 @@ const sceneFindings = (body: SegmentBody, scenes: SceneMetas, segment: Position)
 	return propErrors(body, segment, body.props, scene.fields);
 };
 
+/** 덧씌운 값이 가리키는 칸이 내용에 있는지. 낮은 판의 구간은 옮긴 뒤의 칸을 알 수 없어 보지 않는다 */
+const adjustWarnings = (body: SegmentBody, scenes: SceneMetas, segment: Position): DeckWarning[] => {
+	const scene = scenes.find(body.scene);
+	if (scene !== null && body.sceneVersion.isOlderThan(scene.version)) return [];
+	return body.adjust.missingIn(body.props).map((item) => new AdjustedFieldMissing(segment, item));
+};
+
+/** 이어진 구간은 같은 part 의 바로 앞 구간과 같은 비율, 같은 값으로 그려야 화면이 튀지 않는다 */
+const partWarnings = (deck: Deck): DeckWarning[] => {
+	const drawnOn = (body: SegmentBody): Canvas => (body.made instanceof KeptShape ? body.made.canvas : deck.canvas);
+	const last = new Map<string, readonly [SegmentBody, Position]>();
+	return Position.each(deck.segments).flatMap(([segment, at]) => {
+		if (!(segment instanceof PartSegment)) return [];
+		const { body, part } = segment;
+		const before = last.get(part.text);
+		last.set(part.text, [body, at]);
+		if (before === undefined) return [];
+		const [other, place] = before;
+		return [
+			...(drawnOn(body).equals(drawnOn(other)) ? [] : [new PartCanvasDiffers(at, place, part)]),
+			...(body.adjust.equals(other.adjust) ? [] : [new PartAdjustDiffers(at, place, part)])
+		];
+	});
+};
+
 /** 덱을 장면 메타로 검사한다. 오류가 하나라도 있으면 거절하고, 없으면 경고와 함께 받는다 */
 export function checkDeck(deck: Deck, scenes: SceneMetas): DeckAccepted | DeckRejected {
 	const bodies = Position.each(deck.segments.map(bodyOf));
 	const found: (DeckError | DeckWarning)[] = [
-		...bodies.flatMap(([body, at]) => [...beatErrors(body, at), ...sceneFindings(body, scenes, at)]),
-		...duplicateIds(bodies)
+		...bodies.flatMap(([body, at]) => [...beatErrors(body, at), ...sceneFindings(body, scenes, at), ...adjustWarnings(body, scenes, at)]),
+		...duplicateIds(bodies),
+		...partWarnings(deck)
 	];
 	const errors: DeckError[] = [];
 	const warnings: DeckWarning[] = [];
 	for (const item of found) {
-		if (item instanceof UnknownScene || item instanceof SceneVersionNewer) warnings.push(item);
+		if (
+			item instanceof UnknownScene || item instanceof SceneVersionNewer || item instanceof AdjustedFieldMissing ||
+			item instanceof PartCanvasDiffers || item instanceof PartAdjustDiffers
+		) warnings.push(item);
 		else errors.push(item);
 	}
 	return errors.length === 0 ? new DeckAccepted(warnings) : new DeckRejected(errors);

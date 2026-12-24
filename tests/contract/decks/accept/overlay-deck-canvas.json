@@ -1,0 +1,50 @@
+{
+  "v": 1,
+  "id": "overlay-deck-canvas",
+  "title": "덧씌운 값",
+  "canvas": {
+    "w": 1280,
+    "h": 720
+  },
+  "theme": "default",
+  "type": {
+    "body": {
+      "weight": 300
+    }
+  },
+  "segments": [
+    {
+      "id": "same",
+      "scene": "quote-card",
+      "sceneVersion": 1,
+      "seed": 11,
+      "props": {
+        "quote": "물은 낮은 곳으로 흐른다",
+        "accent": "--color-accent",
+        "align": "center"
+      },
+      "beats": [],
+      "canvas": {
+        "w": 1280,
+        "h": 720
+      }
+    },
+    {
+      "id": "same-redraw",
+      "scene": "quote-card",
+      "sceneVersion": 1,
+      "seed": 11,
+      "props": {
+        "quote": "물은 낮은 곳으로 흐른다",
+        "accent": "--color-accent",
+        "align": "center"
+      },
+      "beats": [],
+      "canvas": {
+        "w": 1280,
+        "h": 720,
+        "fit": "redraw"
+      }
+    }
+  ]
+}

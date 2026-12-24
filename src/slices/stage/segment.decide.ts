@@ -16,8 +16,9 @@ const firstStop = (plan: DeckPlan, segment: SegmentPlan): StopPlan | null => sto
 /** 구간의 마지막 정지 자리. 정지 자리가 없는 구간이면 null 이다 */
 const lastStop = (plan: DeckPlan, segment: SegmentPlan): StopPlan | null => stopsOf(plan, segment).at(-1) ?? null;
 
+/** 구간의 입력. 장면이 받는 캔버스는 여기서만 정한다: 만든 모양을 그대로 두는 구간이면 만든 비율, 아니면 덱의 비율이다 */
 const inputOf = (plan: DeckPlan, segment: SegmentPlan, progress: Progress, time: SceneTime, phase: Phase, mode: Mode): StageInput =>
-	new StageInput(progress, time, segment.props, phase, mode, segment.seed, plan.canvas);
+	new StageInput(progress, time, segment.props, phase, mode, segment.seed, segment.kept ?? plan.canvas);
 
 /**
  * 프레임 하나에서 띄울 구간과 그 입력, 모습. 프레임의 정지 자리가 속한 구간(지금 구간)과 그 앞뒤 구간, 전환 중이면 나가는 구간까지를 덱

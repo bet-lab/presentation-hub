@@ -1,4 +1,4 @@
-// 읽을 때의 검사: 멈춤점 차례, range 안, range[0] 과 같은 멈춤점, 구간 id 겹침, 장면 칸.
+// 읽을 때의 검사: 멈춤점 차례, range 안, range[0] 과 같은 멈춤점, 구간 id 겹침, 장면 칸, 덧씌운 값이 가리키는 칸.
 import { describe, expect, it } from 'vitest';
 import { readDeck, readSceneMetas } from './deck.wire.ts';
 
@@ -50,6 +50,37 @@ const issues = (...segments: unknown[]) => {
 };
 
 const props = (over: Record<string, unknown>) => segment({ props: { ...PROPS, ...over } });
+
+describe('덧씌운 값', () => {
+	const missing = (adjust: Record<string, unknown>[], over: Record<string, unknown> = {}) => {
+		const deck = { v: 1, id: 'sample', title: '덱', canvas: { w: 1280, h: 720 }, theme: 'default',
+			segments: [segment({ props: { ...PROPS, ...over }, adjust: adjust.map((item) => ({ ...item, size: 40 })) })] };
+		const read = readDeck(JSON.stringify(deck), { id: 'sample', scenes: SCENES });
+		if (!read.ok) throw new Error(JSON.stringify(read.errors));
+		return read.warnings.map((warning) => `${warning.rule} ${warning.path}`);
+	};
+
+	it('내용에 있는 칸과 항목, 자식 차례는 받는다', () => {
+		expect(missing([{ at: '/title' }, { at: '/grid' }, { at: '/grid/0/1', text: '4' }, { at: '9/9', tag: 'p' }])).toEqual([]);
+	});
+
+	it('내용에 없는 칸이나 항목이면 경고한다', () => {
+		expect(missing([{ at: '/heading' }, { at: '/grid/2' }, { at: '/grid/0/1/0' }])).toEqual([
+			'adjust-field-missing /segments/0/adjust/0/at',
+			'adjust-field-missing /segments/0/adjust/1/at',
+			'adjust-field-missing /segments/0/adjust/2/at'
+		]);
+	});
+
+	it('목록의 항목은 적어 둔 글을 따라가고, 그 글의 항목이 없거나 가릴 수 없으면 경고한다', () => {
+		const grid = [[5, 7]];
+		expect(missing([{ at: '/grid/0/3', text: '7' }], { grid })).toEqual([]);
+		expect(missing([{ at: '/grid/0/0', text: '4' }], { grid })).toEqual(['adjust-field-missing /segments/0/adjust/0/at']);
+		expect(missing([{ at: '/grid/0/1', text: '7' }], { grid: [[7, 5, 7]] })).toEqual(['adjust-field-missing /segments/0/adjust/0/at']);
+		// 목록이 아닌 칸은 글을 고쳐도 그 칸이다
+		expect(missing([{ at: '/title', text: '옛 제목' }])).toEqual([]);
+	});
+});
 
 describe('멈춤점', () => {
 	it('range 안에서 늘어나는 멈춤점과 빈 멈춤점은 받는다', () => {

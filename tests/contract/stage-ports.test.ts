@@ -118,4 +118,42 @@ describe('무대의 포트 계약', () => {
 			expect(readPlan(broken), JSON.stringify(pageFrame)).toMatchObject({ detail: { text: expect.stringContaining('stops.1.pageFrame') } });
 		}
 	});
+
+	it('덧씌운 값은 적은 덱에만 실리고, 무대는 덱 판독기가 거절하는 값을 똑같이 거절한다', async () => {
+		const metas: unknown = JSON.parse(await readFile(join(DECKS, 'scenes.json'), 'utf8'));
+		const expanded = async (id: string) => {
+			const input = readExpanderInput(JSON.parse(await readFile(join(DECKS, 'accept', `${id}.json`), 'utf8')), metas);
+			if (!('deck' in input)) throw new Error(input.detail.text);
+			const timeline = expandPort(input.deck, input.scenes);
+			if ('errors' in timeline) throw new Error(JSON.stringify(timeline.errors));
+			return { timeline, deck: input.deck };
+		};
+		const plain = (await expanded('nine-stops')).timeline;
+		expect(plain).not.toHaveProperty('type');
+		for (const segment of plain.segments) expect(Object.keys(segment)).not.toEqual(expect.arrayContaining(['canvas']));
+		for (const segment of plain.segments) expect(Object.keys(segment)).not.toEqual(expect.arrayContaining(['adjust']));
+
+		const { timeline, deck } = await expanded('overlay-values');
+		expect(timeline).toMatchObject({ type: JSON.parse(JSON.stringify(deck)).type });
+		const plan = readPlan(timeline);
+		if ('detail' in plan) throw new Error(plan.detail.text);
+		expect(plan.typography).toMatchObject({ scale: { value: 1.1 }, title: { font: { text: 'heading' }, weight: { value: 700 } } });
+		// 만든 모양을 그대로 두는 구간만 제 비율을 갖는다
+		expect(plan.segments.map((segment) => segment.kept?.height ?? null)).toEqual([720, null, null]);
+		expect(plan.segments.map((segment) => segment.adjust.length)).toEqual([6, 1, 0]);
+
+		const rejected = (await readdir(join(DECKS, 'reject'))).filter((name) => /^deck-shape--(?:type|segment-canvas|adjust)-/.test(name));
+		expect(rejected.length).toBeGreaterThan(30);
+		for (const name of rejected) {
+			const broken = JSON.parse(await readFile(join(DECKS, 'reject', name), 'utf8'));
+			const [first, ...rest] = timeline.segments;
+			if (!first) throw new Error('구간이 없다');
+			const { canvas, adjust } = broken.segments[0];
+			const at = canvas !== undefined ? 'segments.0.canvas' : adjust !== undefined ? 'segments.0.adjust' : 'type';
+			const sent = at === 'type'
+				? { ...timeline, type: broken.type }
+				: { ...timeline, segments: [{ ...first, ...(canvas === undefined ? { adjust } : { canvas }) }, ...rest] };
+			expect(readPlan(sent), name).toMatchObject({ detail: { text: `펴 놓은 덱의 값이 맞지 않다: ${at}` } });
+		}
+	});
 });

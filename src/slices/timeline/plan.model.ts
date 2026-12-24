@@ -5,6 +5,7 @@ import type {
 	AnchorName,
 	Canvas,
 	EaseName,
+	Overlaid,
 	PartName,
 	Props,
 	SceneId,
@@ -114,7 +115,11 @@ export class SegmentBody {
 		readonly range: ProgressRange,
 		readonly beats: readonly Beat[],
 		readonly enter: Enter,
-		readonly frame: SegmentFrame
+		readonly frame: SegmentFrame,
+		/** 구간을 만든 비율 */
+		readonly canvas: Overlaid | Unset,
+		/** 요소마다 덧씌운 값 */
+		readonly adjust: readonly Overlaid[]
 	) {}
 }
 
@@ -153,6 +158,8 @@ export class Deck {
 		readonly canvas: Canvas,
 		readonly theme: ThemeId,
 		readonly frame: DeckFrame,
+		/** 덱 전체 글자 */
+		readonly typography: Overlaid | Unset,
 		readonly segments: readonly Segment[]
 	) {}
 }

@@ -24,11 +24,13 @@ import {
 	Cut,
 	Deck,
 	Fade,
+	KeptShape,
 	ManualBeat,
 	Morph,
 	Move,
 	PartSegment,
 	Push,
+	Redrawn,
 	SegmentBody,
 	StandaloneSegment,
 	UnknownTransition,
@@ -40,6 +42,7 @@ import {
 	type UpgradeSteps
 } from './deck.model.ts';
 import {
+	AdjustedFieldMissing,
 	BeatAtRangeStart,
 	BeatOrder,
 	BeatOutOfRange,
@@ -49,6 +52,8 @@ import {
 	DuplicateSegmentId,
 	MissingProp,
 	NoUpgradePath,
+	PartAdjustDiffers,
+	PartCanvasDiffers,
 	SceneVersionNewer,
 	UnknownProp,
 	UnknownScene,
@@ -56,6 +61,7 @@ import {
 	type DeckError,
 	type DeckWarning
 } from './issue.model.ts';
+import { Adjustments } from './overlay.values.ts';
 import { Canvas, Millis, Progress, ProgressRange, Seed, type Position } from './progress.values.ts';
 import { Choices, FieldName, NumberBounds, isJsonObject, MAX_NESTING, Props, scanValue, TransitionParams, type JsonObject, type JsonValue, type PropPath } from './props.values.ts';
 import { CanContinue, CannotContinue, BeatField, VariantField, ColorField, ListField, MediaField, NumberField, SelectField, TextField, DeclaredField, SceneMeta, SceneMetas, VariantCase, type Field } from './scene-meta.model.ts';
@@ -78,6 +84,120 @@ const issue = (rule: string, steps: readonly (string | number)[], message: strin
 	path: pointer(steps),
 	message
 });
+
+// ---------- 덧씌운 값의 꼴 ----------
+
+// 테마 위에 덧씌운 값: 덱 전체 글자(type), 구간을 만든 비율(canvas), 요소마다의 값(adjust). timeline 의 deck.wire.ts도 같은 꼴을 적는다.
+// 두 판독기가 같은 덱을 같은 자리에서 거절하는지는 계약 시험의 덱 모음이 본다
+
+// 덧씌울 값. 파일에 적는 차례다
+const LOOKS = ['font', 'size', 'weight', 'align', 'move', 'width', 'cols', 'swap'] as const;
+const MAX_ITEMS = 100;
+
+const between = (min: number, max: number, message: string) => v.pipe(v.number(message), v.minValue(min, message), v.maxValue(max, message));
+
+const FONT = '글꼴(font)은 heading·sans·mono 이거나 덱의 테마가 싣는 가족 이름이다. 가족 이름은 테마 id 없이 소문자·숫자 덩어리를 하이픈으로 잇는다';
+const FontShape = v.pipe(v.string(FONT), v.regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, FONT));
+const WEIGHT = '굵기(weight)는 100 이상 900 이하의 정수다';
+const WeightShape = v.pipe(between(100, 900, WEIGHT), v.integer(WEIGHT));
+
+const filled = <T extends object>(message: string) => v.check<T, string>((value) => Object.keys(value).length > 0, message);
+
+const ChoiceShape = (key: 'title' | 'body') => {
+	const message = `type 의 ${key} 는 font·weight 가운데 하나 이상을 적은 객체다. 바꿀 것이 없으면 열쇠를 지운다`;
+	return v.pipe(v.strictObject({ font: v.optional(FontShape), weight: v.optional(WeightShape) }, message), filled(message));
+};
+
+const TYPE = '덱 전체 글자(type)는 scale·title·body 가운데 하나 이상을 적은 객체다. 바꿀 것이 없으면 열쇠를 지운다';
+/** 덱의 type */
+const TypeShape = v.pipe(
+	v.strictObject(
+		{
+			scale: v.optional(between(0.5, 2, '글자 크기 배율(scale)은 0.5 이상 2 이하의 수다')),
+			title: v.optional(ChoiceShape('title')),
+			body: v.optional(ChoiceShape('body'))
+		},
+		TYPE
+	),
+	filled(TYPE)
+);
+
+/** 구간의 canvas */
+const SegmentCanvasShape = v.strictObject(
+	{
+		w: v.literal(1280, '캔버스 폭(w)은 1280 이다'),
+		h: v.picklist([720, 800], '캔버스 높이(h)는 720 이나 800 이다'),
+		fit: v.optional(v.literal('redraw', 'fit 에는 redraw 만 적는다(덱의 비율로 다시 그린다). 만든 모양을 그대로 두려면 열쇠를 지운다'))
+	},
+	'구간의 canvas 는 { "w": 1280, "h": 720 또는 800 } 이고, 덱의 비율로 다시 그리면 "fit": "redraw" 를 더한다'
+);
+
+const AT = 'at 은 칸의 자리(/ 로 시작하는 JSON 포인터, 예: /points/1)나 장면 안의 자식 차례(1부터, 예: 1/2/3)다';
+const POINTER = /^(?:\/(?:[^~/]|~[01])*)+$/;
+const CHILD_ORDER = /^[1-9]\d*(?:\/[1-9]\d*)*$/;
+const TEXT = 'text 는 그 요소가 보이는 글의 앞 80자다. 1자 이상 80자 이하로 적고, 비우지 않는다';
+const TAG = 'tag 는 요소의 이름이다(예: p, img)';
+const MOVE = 'move 는 [가로, 세로] 이고 저마다 -2560 이상 2560 이하의 px 이다';
+const COLS = 'cols 는 두 단의 비율 [왼쪽, 오른쪽] 이고 저마다 1 이상 99 이하의 수다';
+const Shift = between(-2560, 2560, MOVE);
+const Share = between(1, 99, COLS);
+
+const ItemShape = v.pipe(
+	v.strictObject(
+		{
+			at: v.pipe(v.string(AT), v.check((at) => POINTER.test(at) || CHILD_ORDER.test(at), AT)),
+			text: v.optional(v.pipe(v.string(TEXT), v.check((text) => text.trim() !== '' && [...text].length <= 80, TEXT))),
+			tag: v.optional(v.pipe(v.string(TAG), v.regex(/^[a-z][a-z0-9-]*$/i, TAG))),
+			of: v.optional(v.pipe(v.number('of 는 같은 부모 안에서 태그가 같은 요소의 수다'), v.safeInteger('of 는 1 이상의 정수다'), v.minValue(1, 'of 는 1 이상의 정수다'))),
+			font: v.optional(FontShape),
+			size: v.optional(between(4, 400, '글자 크기(size)는 4 이상 400 이하의 px 이다')),
+			weight: v.optional(WeightShape),
+			align: v.optional(v.picklist(['left', 'center', 'right'], '정렬(align)은 left·center·right 가운데 하나다')),
+			move: v.optional(v.strictTuple([Shift, Shift], MOVE)),
+			width: v.optional(between(1, 2560, '폭(width)은 1 이상 2560 이하의 px 이다')),
+			cols: v.optional(v.strictTuple([Share, Share], COLS)),
+			swap: v.optional(v.literal(true, 'swap 에는 true 만 적는다(좌우를 바꾼다). 바꾸지 않으면 열쇠를 지운다'))
+		},
+		`adjust 의 항목은 at 을 가진 객체다. 그 밖의 열쇠는 text·tag·of·${LOOKS.join('·')} 뿐이다`
+	),
+	v.rawCheck(({ dataset, addIssue }) => {
+		if (!dataset.typed) return;
+		const item = dataset.value;
+		const at = (key: 'tag' | 'of', input: unknown, message: string): void =>
+			addIssue({ message, input, path: [{ type: 'unknown', origin: 'value', input: item, key, value: input }] });
+		if (POINTER.test(item.at)) {
+			for (const key of ['tag', 'of'] as const) {
+				if (item[key] !== undefined) at(key, item[key], `칸의 자리로 적은 항목에는 ${key} 를 적지 않는다`);
+			}
+		} else if (CHILD_ORDER.test(item.at) && item.tag === undefined) {
+			// input 이 없으면 shapeIssue 가 "꼭 적는 열쇠가 없다"로 적는다
+			at('tag', undefined, TAG);
+		}
+		if (LOOKS.every((key) => item[key] === undefined)) addIssue({ message: `덧씌울 값이 없다. ${LOOKS.join('·')} 가운데 하나 이상을 적거나 항목을 지운다` });
+	})
+);
+
+const LIST = `adjust 는 요소마다 덧씌운 값의 배열이고 ${MAX_ITEMS}개까지 적는다. 덧씌운 값이 없으면 열쇠를 지운다`;
+/** 구간의 adjust */
+const AdjustShape = v.pipe(
+	v.array(ItemShape, LIST),
+	v.minLength(1, LIST),
+	v.maxLength(MAX_ITEMS, LIST),
+	v.rawCheck(({ dataset, addIssue }) => {
+		if (!dataset.typed) return;
+		const seen = new Set<string>();
+		dataset.value.forEach((item, index) => {
+			const place = JSON.stringify([item.at, item.text ?? null]);
+			if (seen.has(place)) {
+				addIssue({
+					message: '앞 항목과 at·text 가 모두 같다. 두 항목을 하나로 합친다',
+					path: [{ type: 'array', origin: 'value', input: dataset.value, key: index, value: item }]
+				});
+			}
+			seen.add(place);
+		});
+	})
+);
 
 // ---------- 지금 판의 꼴 ----------
 
@@ -210,9 +330,11 @@ const SegmentShape = v.strictObject(
 		// 구간은 쪽 틀을 끄기만 한다. 덱이 켜지 않은 쪽 틀을 구간 하나가 켜는 길은 없다
 		pageFrame: v.optional(
 			v.literal(false, '구간의 pageFrame 에는 false 만 적는다(이 구간에서 쪽 틀을 끈다). 쪽 틀을 켜는 것은 덱의 pageFrame 이다')
-		)
+		),
+		canvas: v.optional(SegmentCanvasShape),
+		adjust: v.optional(AdjustShape)
 	},
-	'구간은 객체다. 열쇠는 id·scene·sceneVersion·seed·props·range·beats·enter·part·notes·source·pageFrame 이다'
+	'구간은 객체다. 열쇠는 id·scene·sceneVersion·seed·props·range·beats·enter·part·notes·source·pageFrame·canvas·adjust 다'
 );
 
 const DECK_ID = '덱 id 는 소문자·숫자 덩어리를 하이픈으로 잇는다';
@@ -231,9 +353,10 @@ const DeckShape = v.strictObject(
 		theme: Named(ThemeId.parse, '테마 id 는 소문자·숫자 덩어리를 하이픈으로 잇는다(변형은 <원본>--<변형>)'),
 		derivedFrom: v.optional(Named(DeckId.parse, `derivedFrom 은 원본 덱의 id 다. ${DECK_ID}`)),
 		pageFrame: v.optional(v.boolean('쪽 틀(pageFrame)은 true 나 false 다. true 면 구간마다 쪽 번호와 출처 줄을 그린다')),
+		type: v.optional(TypeShape),
 		segments: v.array(SegmentShape, 'segments 는 구간의 배열이다. 구간이 없으면 [] 로 둔다')
 	},
-	'덱은 객체다. 열쇠는 v·id·title·canvas·theme·derivedFrom·pageFrame·segments 다'
+	'덱은 객체다. 열쇠는 v·id·title·canvas·theme·derivedFrom·pageFrame·type·segments 다'
 );
 
 /** 지금 판의 덱 파일을 읽은 값. 꼴은 format.wire.ts 의 DeckJson 과 같다 */
@@ -290,6 +413,12 @@ const beatOf = (raw: ReadDeckJson['segments'][number]['beats'][number]): Beat =>
 	return raw.auto === undefined ? new ManualBeat(at, move) : new AutoBeat(at, move, must(Millis.parse(raw.auto)));
 };
 
+const madeOf = (raw: ReadDeckJson['segments'][number]['canvas']): KeptShape | Redrawn | Unset => {
+	if (raw === undefined) return new Unset();
+	const canvas = must(Canvas.parse(raw.w, raw.h));
+	return raw.fit === undefined ? new KeptShape(canvas) : new Redrawn(canvas);
+};
+
 const segmentOf = (raw: ReadDeckJson['segments'][number]): Segment => {
 	const range = raw.range === undefined ? ProgressRange.full() : must(ProgressRange.parse(raw.range[0], raw.range[1]));
 	const body = new SegmentBody(
@@ -300,7 +429,9 @@ const segmentOf = (raw: ReadDeckJson['segments'][number]): Segment => {
 		must(Props.parse(raw.props)),
 		range,
 		raw.beats.map(beatOf),
-		transitionOf(raw.enter)
+		transitionOf(raw.enter),
+		madeOf(raw.canvas),
+		Adjustments.of(raw.adjust ?? [])
 	);
 	return raw.part === undefined ? new StandaloneSegment(body) : new PartSegment(body, must(PartName.parse(raw.part)));
 };
@@ -406,6 +537,27 @@ const warningJson = (warning: DeckWarning): DeckIssueJson => {
 			'scene-version-newer',
 			[...segmentAt(warning.segment), 'sceneVersion'],
 			`구간을 만든 장면 판(${warning.found.value})이 지금 장면 ${warning.scene.text} 의 판(${warning.current.value})보다 새것이다. 이 구간만 그리지 못한다. 장면을 그 판으로 올린다`
+		);
+	}
+	if (warning instanceof AdjustedFieldMissing) {
+		return issue(
+			'adjust-field-missing',
+			[...segmentAt(warning.segment), 'adjust', warning.item.index, 'at'],
+			'가리키는 칸이나 항목이 이 구간의 props 에 없어 이 값은 걸리지 않는다. at 을 고치거나 항목을 지운다'
+		);
+	}
+	if (warning instanceof PartCanvasDiffers) {
+		return issue(
+			'part-canvas-differs',
+			[...segmentAt(warning.segment), 'canvas'],
+			`같은 part "${warning.part.text}" 의 앞 구간(${pointer(segmentAt(warning.before))})과 그리는 비율이 달라 이어지는 자리에서 화면이 튄다. canvas 를 맞춘다`
+		);
+	}
+	if (warning instanceof PartAdjustDiffers) {
+		return issue(
+			'part-adjust-differs',
+			[...segmentAt(warning.segment), 'adjust'],
+			`같은 part "${warning.part.text}" 의 앞 구간(${pointer(segmentAt(warning.before))})과 덧씌운 값이 달라 이어지는 자리에서 화면이 튄다. adjust 를 맞춘다`
 		);
 	}
 	const unreachable: never = warning;
