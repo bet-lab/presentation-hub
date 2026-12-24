@@ -74,6 +74,34 @@ const MARKS = `<script lang="ts">
 	}
 </style>
 `;
+/** WebGL 로 그린 판 하나. 그 안은 들여다볼 수 없으므로 장면이 제 px 로 답한다 */
+const PANEL = `<script lang="ts">
+	import { useObjectAt, type SceneInput } from '@presentation-hub/scene-kit';
+
+	let { props, canvas }: SceneInput = $props();
+	let picture: HTMLCanvasElement | null = $state(null);
+	const rect = { x: 640, y: 400, width: 320, height: 200 };
+
+	useObjectAt((x, y) => (x >= rect.x && x < rect.x + rect.width && y >= rect.y && y < rect.y + rect.height
+		? { name: '판', id: 1, data: { 폭: rect.width }, from: '/title', rect } : null));
+	$effect(() => {
+		const gl = picture?.getContext('webgl');
+		if (!gl) return;
+		gl.enable(gl.SCISSOR_TEST);
+		gl.scissor(rect.x, canvas.height - rect.y - rect.height, rect.width, rect.height);
+		gl.clearColor(0, 0.45, 0.7, 1);
+		gl.clear(gl.COLOR_BUFFER_BIT);
+	});
+</script>
+
+<canvas bind:this={picture} aria-label={String(props.title)} width={canvas.width} height={canvas.height}></canvas>
+
+<style>
+	canvas {
+		display: block;
+	}
+</style>
+`;
 /** 그 글이 적힌 줄 번호 */
 const lineOf = (code: string, text: string): number => code.split('\n').findIndex((line) => line.includes(text)) + 1;
 const NAMED = join(HUB, 'skills/authoring-scenes/examples/scenes/named-bars');
@@ -81,18 +109,21 @@ const NAMED = join(HUB, 'skills/authoring-scenes/examples/scenes/named-bars');
 test.use({
 	own: {
 		async fill(root: string) {
-			const scene = join(root, 'scenes/plain-marks');
-			await mkdir(scene);
-			await writeFile(join(scene, 'scene.ts'),
-				"import { defineScene, text } from '@presentation-hub/scene-kit';\n\nexport default defineScene({\n\tid: 'plain-marks', version: 1, name: '이름 없는 그림', kind: 'slide', props: { title: text({ label: '제목' }) }\n});\n");
-			await writeFile(join(scene, 'Scene.svelte'), MARKS);
+			for (const [id, name, code] of [['plain-marks', '이름 없는 그림', MARKS], ['gl-panel', '입체 그림', PANEL]]) {
+				const scene = join(root, 'scenes', id);
+				await mkdir(scene);
+				await writeFile(join(scene, 'scene.ts'),
+					`import { defineScene, text } from '@presentation-hub/scene-kit';\n\nexport default defineScene({\n\tid: '${id}', version: 1, name: '${name}', kind: 'slide', props: { title: text({ label: '제목' }) }\n});\n`);
+				await writeFile(join(scene, 'Scene.svelte'), code);
+			}
 			// 미리보기가 없으면 저장할 때 그려 보지 않는다
 			await cp(NAMED, join(root, 'scenes/named-bars'), { recursive: true });
 			await rm(join(root, 'scenes/named-bars/preview.json'));
 			await putDeck(root, 'objects', deckJson({
 				id: 'objects', title: '누를 그림', segments: [
 					{ id: 'bars', scene: 'named-bars', sceneVersion: 1, seed: 1, beats: [], props: { title: '세션마다 이어진 발표', labels: ['오전', '점심', '오후', '저녁'], values: [2, 6, 8, 3] } },
-					{ id: 'marks', scene: 'plain-marks', sceneVersion: 1, seed: 1, beats: [], props: { title: '이름 없는 그림' } }
+					{ id: 'marks', scene: 'plain-marks', sceneVersion: 1, seed: 1, beats: [], props: { title: '이름 없는 그림' } },
+					{ id: 'panel', scene: 'gl-panel', sceneVersion: 1, seed: 1, beats: [], props: { title: '판 하나' } }
 				]
 			}));
 		}
@@ -103,6 +134,9 @@ const shown = (page: Page): Locator => page.frameLocator('[data-canvas-wrap] ifr
 const label = (page: Page) => page.locator('[data-pin-object]');
 const facts = (page: Page) => page.locator('[data-pin-object-data]');
 const entry = (page: Page) => page.locator('[data-pin-entry]');
+/** 잡아 둔 사각형. 덱의 캔버스 px 다 */
+const region = (page: Page) => page.locator('[data-request-region]')
+	.evaluate((element) => ['x', 'y', 'w', 'h'].map((side) => Number(element.getAttribute(`data-${side}`))));
 
 /** 그림 안의 점. 가로와 세로는 0에서 1까지의 비율이다 */
 async function at(picture: Locator, x: number, y: number): Promise<[number, number]> {
@@ -194,6 +228,20 @@ test('편집 화면에서 누른 물체의 이름·번호·자료와 그린 줄�
 	await second.goto(pins.url + '/decks/objects/edit?request=' + id);
 	await expect(label(second)).toHaveText('bar 3', OPEN);
 	await expect(facts(second)).toContainText('오후');
+});
+
+test('WebGL 로 그린 그림에서는 장면이 내놓은 물체를 고르고, 그 밖은 영역만 잡는다', async ({ page, pins }) => {
+	await page.goto(pins.url + '/decks/objects/edit?segment=panel');
+	await expect(entry(page)).toBeEnabled(OPEN);
+	await entry(page).click();
+	const picture = shown(page).locator('canvas');
+	await hover(page, await at(picture, 0.6, 0.65), '판 1');
+	await page.mouse.move(...await at(picture, 0.2, 0.2));
+	await expect(label(page)).toHaveCount(0);
+	await page.mouse.click(...await at(picture, 0.6, 0.65));
+	await expect(facts(page)).toContainText(`gl-panel/Scene.svelte ${lineOf(PANEL, '<canvas')}번째 줄`, OPEN);
+	await expect(facts(page)).toContainText('320');
+	expect(await region(page)).toEqual([640, 400, 320, 200]);
 });
 
 test('발표 화면은 주석 도구가 켜져 있는 동안에만 물체의 자리에 요소를 세우고, 끄면 남기지 않는다', async ({ page, pins }) => {
