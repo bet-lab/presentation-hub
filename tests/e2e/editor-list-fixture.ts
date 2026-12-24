@@ -22,6 +22,13 @@ export const book: DeckJson = {
 export const article: DeckJson = {
 	...book, id: 'article', title: '글', segments: [{ ...first, id: 'opening', seed: 44, props: { title: '글의 시작' } }]
 };
+/** 여러 구간을 다루는 덱. 넷째와 다섯째는 한 묶음으로 이어져 있다. */
+export const outline: DeckJson = {
+	...book, id: 'outline', title: '차례', segments: ['p', 'q', 'r', 's', 't', 'u'].map((id, index) => ({
+		...first, id, seed: 50 + index, props: { title: id === 's' || id === 't' ? '이어진 구간' : '구간 ' + (index + 1) },
+		...((id === 's' || id === 't') && { part: 'pair' })
+	}))
+};
 
 const format = (deck: DeckJson) => JSON.stringify(deck, null, 2) + '\n';
 type Site = { url: string; git: ReturnType<typeof gitIn> };
@@ -31,7 +38,7 @@ export const test = base.extend<{ site: Site }>({
 		const { dir, cleanup } = await tempDir('ph-editor-list-');
 		try {
 			const root = join(dir, 'live');
-			for (const deck of [book, article]) {
+			for (const deck of [book, article, outline]) {
 				const folder = join(root, 'decks', deck.id);
 				await mkdir(folder, { recursive: true });
 				await writeFile(join(folder, 'deck.json'), format(deck));
