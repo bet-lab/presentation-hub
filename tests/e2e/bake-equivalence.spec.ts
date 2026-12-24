@@ -4,7 +4,9 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { expect, test } from '@playwright/test';
+import { unzipSync, Zip, ZipDeflate, ZipPassThrough } from 'fflate';
 import { PNG } from 'pngjs';
+import { createCaptureBrowser, repaintInPage } from '../../src/platform/capture-browser.server.ts';
 import { createBakeVerifier, type BakeComparisonInput, type BakeVerifier } from '../../src/slices/capture/index.server.ts';
 import { bakeStatus, type LiveListJson } from '../../src/slices/stage-build/index.server.ts';
 import { tempDir } from '../helpers/build.ts';
@@ -74,6 +76,69 @@ for (const id of ['demo', 'pages'] as const) {
 		}
 	});
 }
+
+/** ZIP 의 문서 끝에 글을 덧붙여 빌더와 같은 꼴(문서는 압축, 매체는 그대로)로 다시 묶는다. */
+function appendToZip(zip: Uint8Array, extra: string): Buffer {
+	const chunks: Uint8Array[] = [];
+	const out = new Zip((error, bytes) => {
+		if (error) throw error;
+		chunks.push(bytes);
+	});
+	for (const [name, bytes] of Object.entries(unzipSync(zip))) {
+		const html = name === 'index.html';
+		const file = html ? new ZipDeflate(name) : new ZipPassThrough(name);
+		out.add(file);
+		file.push(html ? Buffer.concat([bytes, Buffer.from(extra)]) : bytes, true);
+	}
+	out.end();
+	return Buffer.concat(chunks);
+}
+
+test('200px 글자가 든 덱도 다시 그린 세 문서의 RGBA 가 같다', async ({ baseURL, browserName }, info) => {
+	// 촬영용 Chrome 의 실행 옵션을 보는 시험이다. WebKit 의 촬영에는 그 옵션이 없다
+	test.skip(browserName !== 'chromium', 'Chrome 검증기만 본다');
+	info.setTimeout(100_000);
+	const request = input(baseURL, 'demo', info.outputPath('evidence'));
+	// position:fixed 로 얹으면 GPU 래스터로도 화면이 같아 시험이 되지 않는다
+	const large = '<div style="position:absolute;left:80px;top:60px;z-index:99999;font:700 200px/300px sans-serif;color:#007872">60% 가나</div>' +
+		// 2D 캔버스는 문서의 래스터와 따로 GPU 로 그려진다
+		'<canvas id="large-text" width="1280" height="300" style="position:absolute;left:0;top:380px;z-index:99999"></canvas>' +
+		`<script>{const c=document.getElementById('large-text').getContext('2d');c.fillStyle='#007872';c.font='700 200px sans-serif';c.fillText('60% 가나',80,220)}</script>`;
+	const htmlPath = join(work.dir, '큰 글자.html');
+	await writeFile(htmlPath, await readFile(request.htmlPath, 'utf8') + large);
+	const zipPath = join(work.dir, '큰 글자.zip');
+	await writeFile(zipPath, appendToZip(await readFile(request.zipPath), large));
+	// 허브의 문서에는 글을 덧붙일 수 없어, 허브 자리에도 같은 HTML 을 연다
+	const report = await verifier.compare({ ...request, url: pathToFileURL(htmlPath).href + '#capture', htmlPath, zipPath });
+	await writeFile(info.outputPath('report.json'), JSON.stringify(report, null, 2));
+	expect(report.failures).toEqual([]);
+	expect(report.ok).toBe(true);
+	expect(report.checks).toHaveLength(45);
+});
+
+test('찍지 않고 지나온 자리 다음에도 촬영용 Chrome의 첫 그림이 다시 그린 그림과 같다', async ({ browserName }, info) => {
+	// 바뀐 사각형만 다시 그리면 둥근 모서리의 화소가 달라진다. 앞 자리를 다시 그려 두지 않고 지나올 때만 드러나, 자리를 하나씩 건너 찍는다
+	test.skip(browserName !== 'chromium', 'Chrome의 실행 옵션을 본다');
+	info.setTimeout(100_000);
+	const browser = createCaptureBrowser('chromium');
+	try {
+		for (const first of [0, 1]) {
+			await browser.withPage({ w: 1280, h: 720 }, async (page) => {
+				await page.goto(pathToFileURL(join(work.dir, 'demo.html')).href + '#capture');
+				await page.evaluate(() => window.__deck.ready());
+				for (const stop of examples.demo.keys()) {
+					await page.evaluate(async (at) => { await window.__deck.seek(at); await window.__deck.ready(); }, stop);
+					if (stop % 2 !== first) continue;
+					const before = await page.screenshot();
+					await page.evaluate(repaintInPage);
+					expect(pixelChange(before, await page.screenshot()), `${stop + 1}번 자리`).toEqual({ pixels: 0, channel: 0 });
+				}
+			});
+		}
+	} finally {
+		await browser.close();
+	}
+});
 
 test('HTML의 다섯째 자리만 고치면 그 자리만 실패하고 원본 두 장과 차이 그림의 값이 기록과 맞는다', async ({ baseURL }, info) => {
 	info.setTimeout(100_000);

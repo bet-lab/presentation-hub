@@ -93,7 +93,8 @@ const HEADS = 'refs/heads/';
  */
 const currentBranch = async (root: string): Promise<string | null> => {
 	try {
-		const ref = (await git(root, 'symbolic-ref', '--quiet', 'HEAD')).trim();
+		// 이름에는 유니코드 공백이 들 수 있어 git 이 붙인 줄바꿈만 뗀다
+		const ref = (await git(root, 'symbolic-ref', '--quiet', 'HEAD')).replace(/\n$/, '');
 		return ref.startsWith(HEADS) ? ref.slice(HEADS.length) : null;
 	} catch (cause) {
 		// --quiet 는 HEAD 가 브랜치를 가리키지 않으면 글 없이 1 로 끝난다. 그 밖의 실패는 읽지 못한 것이다
@@ -103,11 +104,33 @@ const currentBranch = async (root: string): Promise<string | null> => {
 };
 
 /**
+ * 위치와 브랜치를 git 한 번으로 읽는다. 저장이 쓰기 직전마다 세 폴더의 체크아웃을 읽으므로 프로세스 수가 저장 시간이 된다.
+ * 커밋이 없는 브랜치, 리포의 맨 위가 아닌 폴더처럼 이 꼴로 답을 다 얻지 못하면 null 이다. 그때는 나눠 읽어 까닭을 가른다
+ */
+const readAtOnce = async (folder: string): Promise<CheckoutJson | null> => {
+	const root = await realOrNull(folder);
+	if (root === null) return null;
+	let shown: string;
+	try {
+		shown = await git(root, 'rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir', '--symbolic-full-name', 'HEAD');
+	} catch (cause) {
+		if (exitedWithCode(cause)) return null;
+		throw cause;
+	}
+	const [top, common, ref, end, ...extra] = shown.split('\n');
+	// 줄바꿈이 든 경로, HEAD 라는 이름의 브랜치가 따로 있는 리포는 줄 수가 다르다
+	if (top !== root || !common || !ref || end !== '' || extra.length > 0) return null;
+	return { commonDir: await realpath(common), branch: ref.startsWith(HEADS) ? ref.slice(HEADS.length) : null };
+};
+
+/**
  * 폴더가 git 워크트리의 맨 위이면 그 체크아웃(공용 git 폴더와 브랜치), 아니면(하위 폴더, 리포가 아님, 없는 폴더) null 이다.
  * 기기의 매체 폴더가 공용 git 폴더 아래에 있어, 배선이 매체를 읽고 들이는 쪽(media)에 넘긴다. 읽지 못했으면(git 을 띄우지
  * 못했다 등) 던진다
  */
 export async function readCheckout(folder: string): Promise<CheckoutJson | null> {
+	const found = await readAtOnce(folder);
+	if (found) return found;
 	const repo = await topLevel(folder);
 	return repo === null ? null : { commonDir: repo.common, branch: await currentBranch(repo.live) };
 }

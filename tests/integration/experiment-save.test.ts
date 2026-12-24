@@ -375,13 +375,14 @@ it('실제 감시는 인계 뒤 남은 편집과 첫 저장 도중 이름 변경
 	watcher.track(tree, true);
 	writeFileSync(file('story'), 'during');
 	watcher.track(tree);
-	await vi.waitFor(() => expect(reports).toHaveLength(2), { timeout: 7000 });
+	// 운영체제의 알림이 빠지면 30초마다 하는 대조가 두 번째 편집을 찾는다
+	await vi.waitFor(() => expect(reports).toHaveLength(2), { timeout: 65_000 });
 	await watcher.close();
 	expect(errors).toEqual([]);
 	expect(git('show', 'HEAD^:story')).toBe('during');
 	expect(git('show', 'HEAD:story')).toBe('last');
 	expect(git('status', '--porcelain')).toBe('');
-});
+}, 90_000);
 
 it.each(formats)('%s 먼저 잡힌 인덱스 잠금이 있으면 해제한 뒤 변경을 한 번만 저장한다', async (format) => {
 	const { file, save, index, state, seed, git } = await fixture(format);

@@ -1,7 +1,8 @@
 /** 작성자가 Git 조작 없이 실제 CLI로 실험하고, 두 브라우저에서 같은 내용의 발표를 확인한다. */
 import { readFile, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { expect, type Page } from '@playwright/test';
+import { chromium, expect, type Page } from '@playwright/test';
+import { CAPTURE_CHROME } from '../../src/platform/capture-browser.server.ts';
 import { pixelChange, sampleRgb } from '../helpers/png.ts';
 import { ATTACHMENT, DECK, DECK_FILE, NOTES, ORIGINAL_TITLE, SCENE_FILE, deck, test } from '../helpers/working-copy-e2e.ts';
 
@@ -34,7 +35,7 @@ async function editDeck(root: string, title: string): Promise<string> {
 	return text;
 }
 
-test('try로 받은 덱과 장면을 자동 저장하고 save·check·shot·land가 같은 작업 사본을 사용한다', async ({ page, site }, info) => {
+test('try로 받은 덱과 장면을 자동 저장하고 save·check·shot·land가 같은 작업 사본을 사용한다', async ({ page, site, browserName }, info) => {
 	// 기다림과 명령마다 시한이 따로 있다. 합계는 빌드와 검사가 든 명령 여섯 개가 느린 러너에서 걸리는 시간에 맞춘다.
 	info.setTimeout(180_000);
 	await site.start(1_200);
@@ -104,10 +105,17 @@ test('try로 받은 덱과 장면을 자동 저장하고 save·check·shot·land
 	expect(landed).toContain('HEAD ' + photographed);
 	await site.cleanAt(site.root, photographed);
 	await expect(page.locator(row)).toContainText('촬영하고 반영한 표지');
-	await present(page, site.url + liveDeck, '촬영하고 반영한 표지');
-	const livePng = await page.screenshot({ path: info.outputPath('live-landed.png') });
-	expect(sampleRgb(livePng, background)).toEqual(blue);
-	expect(pixelChange(png, livePng, titleArea)).toEqual({ pixels: 0, channel: 0 });
+	// 촬영용 Chrome 은 래스터를 CPU 로 돌려 GPU 로 그린 화면과 글자 가장자리가 다르다. Chrome 은 촬영과 같은 실행 옵션으로 띄워 견준다
+	const raster = browserName === 'chromium' ? await chromium.launch(CAPTURE_CHROME) : null;
+	try {
+		const screen = raster ? await raster.newPage({ viewport: canvas, deviceScaleFactor: 1 }) : page;
+		await present(screen, site.url + liveDeck, '촬영하고 반영한 표지');
+		const livePng = await screen.screenshot({ path: info.outputPath('live-landed.png') });
+		expect(sampleRgb(livePng, background)).toEqual(blue);
+		expect(pixelChange(png, livePng, titleArea)).toEqual({ pixels: 0, channel: 0 });
+	} finally {
+		await raster?.close();
+	}
 	expect(await readFile(join(site.root, DECK_FILE), 'utf8')).toBe(shotText);
 	expect(await readFile(join(site.root, SCENE_FILE), 'utf8')).toBe(scene);
 
