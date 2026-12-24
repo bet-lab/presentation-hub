@@ -199,6 +199,28 @@ it.each(['폴더', '링크'])('이름만 .DS_Store인 %s는 Finder 파일로 보
 	expect(existsSync(f.journal)).toBe(false);
 });
 
+it('풀어 적은 한글 이름의 파일과 폴더도 커밋한 것으로 알아보고 덱 폴더와 함께 지운다', async () => {
+	const name = 'decks/book/첨부/설명.txt'.normalize('NFD');
+	const f = await setup({ [name]: 'note' });
+	const files = (await f.git('ls-tree', '-r', '-z', '--name-only', 'HEAD', 'decks/book')).split('\0').filter(Boolean);
+	const apply = await f.proposal(Object.fromEntries(files.map((file) => [file, null])));
+	expect(await apply()).toMatchObject({ problem: null });
+	expect(existsSync(f.file('decks/book'))).toBe(false);
+	expect(await f.git('status', '--porcelain')).toBe('');
+});
+
+// macOS의 파일 시스템은 두 이름을 한 파일로 본다.
+it.skipIf(process.platform === 'darwin')('글자가 같은 다른 이름의 로컬 파일은 커밋한 파일로 보지 않는다', async () => {
+	const name = 'decks/book/메모.local'.normalize('NFC');
+	const f = await setup({ '.gitignore': '*.local\n', [name]: 'note' });
+	const apply = await f.proposal({ [deck]: null, [name]: null });
+	f.put(name.normalize('NFD'), 'mine');
+	expect((await apply()).problem).toBe('conflict');
+	expect(await f.head()).toBe(f.expected);
+	expect(f.read(name)).toBe('note');
+	expect(f.read(name.normalize('NFD'))).toBe('mine');
+});
+
 it('덱 파일 삭제 직후 생긴 로컬 파일을 인덱스 교체 전에 확인하고 기록을 보존한다', async () => {
 	const f = await setup();
 	const apply = await f.proposal({ [deck]: null });
