@@ -27,7 +27,7 @@
 		presentUrl: (id: string) => string;
 		workspace?: string;
 		duplicate?: (id: string, opener: HTMLElement) => void;
-		remove?: (id: string, name: string, menu: HTMLElement) => void;
+		remove?: (id: string, name: string, etag: string, menu: HTMLElement) => void;
 		thumbnailUrl: (id: string, input: string | undefined, turn: number) => string;
 		/** 화면 위에 붙어 있는 줄들이 가리는 높이(px). 그 아래만 보이는 것으로 친다 */
 		covered: () => number;
@@ -71,7 +71,7 @@
 								{deck.warnings.length}
 							</span>
 						{/if}
-						<DeckActions id={deck.id} {name} {presentUrl} {duplicate} {remove} />
+						<DeckActions id={deck.id} tag={deck.tag} {name} {presentUrl} {duplicate} {remove} />
 					</div>
 					{#if deck.bake}
 						<BakeStatus id={deck.id} {name} bake={deck.bake} />

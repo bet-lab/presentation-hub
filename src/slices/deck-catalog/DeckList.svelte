@@ -32,7 +32,7 @@
 	import { createListSync, createRevisionSync } from './list-sync.client.ts';
 	import { createLoadTurns } from './load-turns.client.ts';
 	import { DeckQuery, FORM_VIEW, ListForm, QUERY_VIEW } from './list-view.values.ts';
-	import { countText, filterList, readBuildGeneration, readDeckRevision, type DeckListJson, type DeckView } from './list.wire.ts';
+	import { countText, filterList, readBuildGeneration, readDeckRevision, withoutHidden, type DeckListJson, type DeckView } from './list.wire.ts';
 
 	let {
 		listUrl,
@@ -70,7 +70,7 @@
 	let received = $state<DeckListJson | null>(null);
 	const workspace = untrack(() => creation.workspace);
 	/** 지우는 덱을 먼저 뺀다. 개수와 거르개, 빈 목록의 안내도 그 덱을 세지 않는다. */
-	const list = $derived(received && { ...received, decks: received.decks.filter(({ id }) => !isHidden(id, workspace)) });
+	const list = $derived(received && withoutHidden(received, (id) => isHidden(id, workspace)));
 	const live = workspace === undefined;
 	const revisions = createRevisionSync(live ? 'live' : 'workspace');
 	let dialog: CreateDeck;
@@ -88,16 +88,14 @@
 		});
 	}
 
-	const deckUrl = (id: string) => workspace === undefined ? resolve('/api/decks/[id]', { id })
-		: resolve('/api/w/[name]/decks/[id]', { name: workspace, id });
 	const duplicate = (id: string, opener: HTMLElement) => dialog.show(id, opener);
 
 	/** 카드가 사라지기 전에 이웃을 찾아 둔다. 다음 덱, 앞 덱, 새 덱 단추의 차례로 초점을 옮긴다. */
-	async function remove(id: string, name: string, menu: HTMLElement) {
+	async function remove(id: string, name: string, etag: string, menu: HTMLElement) {
 		const menus = [...document.querySelectorAll<HTMLElement>('[data-deck-menu]')];
 		const at = menus.indexOf(menu);
 		const next = menus[at + 1] ?? menus[at - 1] ?? toolbar?.querySelector<HTMLElement>('[data-new-deck]');
-		void removeDeck({ id, name, url: deckUrl(id), workspace, ports: removal });
+		void removeDeck({ id, name, etag, workspace, ports: removal });
 		await tick();
 		next?.focus();
 	}

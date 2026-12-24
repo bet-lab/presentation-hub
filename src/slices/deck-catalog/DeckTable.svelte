@@ -19,7 +19,7 @@
 		presentUrl(id: string): string;
 		workspace?: string;
 		duplicate?: (id: string, opener: HTMLElement) => void;
-		remove?: (id: string, name: string, menu: HTMLElement) => void;
+		remove?: (id: string, name: string, etag: string, menu: HTMLElement) => void;
 	} = $props();
 
 	// 표의 머리는 작은 라벨이다: 11px, 굵게, 자간을 조금 벌리고 보조 글의 색으로
@@ -74,7 +74,7 @@
 					{/if}
 				</Table.Cell>
 				<Table.Cell class="{CELL} {LAST}">
-					<DeckActions id={deck.id} {name} {presentUrl} {duplicate} {remove} />
+					<DeckActions id={deck.id} tag={deck.tag} {name} {presentUrl} {duplicate} {remove} />
 				</Table.Cell>
 			</Table.Row>
 		{/each}
