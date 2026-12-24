@@ -291,7 +291,8 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		},
 		experiments: {
 			prepare: async (root) => (await ensureInstalled(root, root, () => {}, true)) === null,
-			authoring: (commit, command) => runAuthoring({ ...candidate(commit), captureEngine: settings.captureEngine }, command),
+			authoring: (commit, command, base) =>
+				runAuthoring({ ...candidate(commit), captureEngine: settings.captureEngine }, command, base),
 			delayMs: autoSaveDelay(env),
 			verifyMediaAdd: (root, plan) => verifyExperimentMedia(root, plan, readCheckout),
 			builds: {
