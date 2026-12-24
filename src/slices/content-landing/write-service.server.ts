@@ -227,6 +227,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 				firstBuild = undefined;
 			}
 			if (signal?.aborted) return disabled(disabledMessage);
+			let before: string[] | undefined;
 			try {
 				// 설치는 처음 한 번으로 끝낸다. 실험 저장과 미완 반영 재개에도 시작 때 고정한 자격이 필요하다.
 				await recheckWriter(site);
@@ -236,13 +237,15 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 					if (left) return unknown(left);
 					await recheckWriter(site);
 				}
+				before = allLeftovers(writer);
 				return await apply(tx, writer);
 			} catch (cause) {
 				const reason = writerRefusal(cause);
 				if (!reason) throw cause;
 				const message = explainReadOnly(reason);
-				// 미완료 기록이나 게시 대기가 남으면 단순 거절로 답하지 않는다.
-				return landing.interrupted() || await pendingRecord(roots.contentRoot) ? unknown() : disabled(message);
+				// 미완료 기록이나 게시 대기가 남으면 단순 거절로 답하지 않는다. 실험의 기록은 이번에 새로 생긴 것만 센다.
+				const left = before && allLeftovers(writer).some((record) => !before?.includes(record));
+				return left || landing.interrupted() || await pendingRecord(roots.contentRoot) ? unknown() : disabled(message);
 			}
 		}).catch(() => unknown()).finally(() => retries.check());
 	}
