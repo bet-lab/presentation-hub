@@ -14,7 +14,7 @@ export type PlacedElement = {
 	readonly list: { readonly at: string; readonly others: readonly Element[] } | null;
 };
 
-const pointer = (path: Pointer): string => path.map((part) => `/${part.replaceAll('~', '~0').replaceAll('/', '~1')}`).join('');
+export const pointer = (path: Pointer): string => path.map((part) => `/${part.replaceAll('~', '~0').replaceAll('/', '~1')}`).join('');
 const withText = (place: PlaceJson, text: ElementText | null): PlaceJson => (text === null ? place : { ...place, text: text.text });
 
 /** 내용 칸을 가리키는 자리. 목록 안이면 항목이 옮겨져도 따라가게 그 글을 함께 적는다 */

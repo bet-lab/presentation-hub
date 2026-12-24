@@ -1,0 +1,239 @@
+import type { BoxJson, LettersJson } from './element-tool.wire.ts';
+import type { StageFrame } from './mount.client.ts';
+import { ownFamilyName } from './overlay.client.ts';
+import { hasOwnText, keyOf, leavesOf, readScreen, valueAt, type ScreenReading, type Seen } from './overlay-find.client.ts';
+import type { SceneProps } from './scene-input.values.ts';
+
+// 무대의 요소를 고르고 잰다. 자리와 길이는 장면이 받는 캔버스의 px 로 낸다.
+
+// ---------- 고를 수 있는 요소 ----------
+
+type Choice = { readonly element: Element; readonly picture: boolean };
+
+/** 화면을 한 번 읽은 것. 장면이 요소나 글을 바꾸기 전까지 쓴다 */
+export type Sight = {
+	readonly screen: ScreenReading;
+	/** 글 덩어리와 그림. 문서 차례다 */
+	readonly choices: readonly Choice[];
+	seenOf(element: Element | null): Seen | null;
+	/** 요소가 보이는 글. 묶음이면 안의 글을 빈칸으로 잇는다 */
+	wordsOf(seen: Seen): string;
+};
+
+const PICTURES = 'img, video, canvas, svg';
+const isText = (value: unknown): boolean => typeof value === 'string' || typeof value === 'number';
+
+/** 글 속에 놓인 조각인지. SVG 의 글은 안의 요소가 모두 그 글의 조각이다 */
+const isInText = (element: Element, outer: Seen): boolean =>
+	outer.element instanceof SVGElement ? /^(?:text|tspan|textpath)$/.test(outer.tag) : getComputedStyle(element).display.startsWith('inline');
+
+export function readSight(target: Element, props: SceneProps): Sight {
+	const screen = readScreen(target);
+	const seen = new Map(screen.all.map((one) => [one.element, one]));
+	const seenOf = (element: Element | null): Seen | null => (element === null ? null : seen.get(element) ?? null);
+	const texts = new Set(leavesOf(props.entries).flatMap((leaf) => (leaf.isNumber ? [] : leaf.keys)));
+	const keys = new Map<Seen, string>();
+	const fullKey = (one: Seen): string => {
+		const key = keys.get(one) ?? keyOf(one.full);
+		keys.set(one, key);
+		return key;
+	};
+
+	/** 장면이 이 요소에 글이나 수 하나의 칸을 적어 두었는지 */
+	const isField = (one: Seen): boolean => one.declares && one.from !== null && isText(valueAt(props, one.from));
+
+	/** 글 조각이 든 글 덩어리. 장면이 자리를 적은 요소는 조각이어도 그대로 고른다 */
+	const chunkOf = (piece: Seen): Seen => {
+		let chunk = piece;
+		for (let at = piece; !at.declares; ) {
+			const outer = seenOf(at.element.parentElement);
+			if (outer === null || !isInText(at.element, outer)) break;
+			if (hasOwnText(outer)) chunk = outer;
+			at = outer;
+		}
+		// 장면이 한 글을 낱말이나 글자로 쪼개 그렸으면 온 글을 담은 요소다
+		for (let at = chunk; !at.declares; ) {
+			const outer = seenOf(at.element.parentElement);
+			if (outer === null) break;
+			if (isField(outer) || (texts.has(fullKey(outer)) && fullKey(outer) !== fullKey(chunk))) return outer;
+			at = outer;
+		}
+		return chunk;
+	};
+
+	const choices = new Map<Element, Choice>();
+	for (const one of screen.all) {
+		const { element } = one;
+		if (element.matches(PICTURES) && element.parentElement?.closest('svg') == null) choices.set(element, { element, picture: true });
+		else if (hasOwnText(one)) {
+			const chunk = chunkOf(one).element;
+			if (!choices.has(chunk)) choices.set(chunk, { element: chunk, picture: false });
+		}
+	}
+	const wordsOf = (one: Seen): string =>
+		(hasOwnText(one) || isField(one) || texts.has(fullKey(one)) ? one.full : one.children.map(wordsOf).filter((text) => text !== '').join(' ')).replace(/\s+/g, ' ').trim();
+	return { screen, choices: [...choices.values()], seenOf, wordsOf };
+}
+
+// ---------- 재기 ----------
+
+const hundredths = (value: number): number => Math.round(value * 100) / 100;
+
+/** 화면이 그대로인 동안 쓰는 자. 창의 px 를 장면의 캔버스로 바꾸고, 요소마다 보이는지를 한 번만 읽는다 */
+export type Ruler = {
+	boxOf(place: Element | DOMRect): BoxJson;
+	/** 요소가 보이는지. 조상까지 곱한 불투명도가 5% 아래이면 보이지 않는 것이다 */
+	isShown(element: Element): boolean;
+	/** 요소에 건 값 1 이 캔버스의 몇 px 인지 */
+	unitOf(element: Element): number;
+};
+
+export function createRuler({ target, scene }: StageFrame): Ruler {
+	const area = target.getBoundingClientRect();
+	const scale = area.width / scene.width;
+	const opacities = new Map<Element, number>();
+	const opacityOf = (element: Element): number => {
+		const known = opacities.get(element);
+		if (known !== undefined) return known;
+		const css = getComputedStyle(element);
+		const outer = element.parentElement;
+		const opacity = css.display === 'none' ? 0 : Number(css.opacity) * (outer === null || outer === target ? 1 : opacityOf(outer));
+		opacities.set(element, opacity);
+		return opacity;
+	};
+	return {
+		boxOf: (place) => {
+			const { left, top, width, height } = place instanceof Element ? place.getBoundingClientRect() : place;
+			return {
+				x: hundredths((left - area.left) / scale), y: hundredths((top - area.top) / scale), w: hundredths(width / scale), h: hundredths(height / scale)
+			};
+		},
+		isShown: (element) => opacityOf(element) >= 0.05 && getComputedStyle(element).visibility === 'visible',
+		unitOf: (element) => {
+			const outer = element.parentElement;
+			// 옮긴 자리는 부모의 좌표로 걸린다
+			const inner = outer instanceof SVGGraphicsElement ? outer.getScreenCTM() : null;
+			if (inner !== null) return thousandths(Math.hypot(inner.a, inner.b) / scale);
+			let unit = 1;
+			for (let at = outer; at !== null && at !== target; at = at.parentElement) unit *= stretchOf(at);
+			return thousandths(unit);
+		}
+	};
+}
+
+const thousandths = (value: number): number => Math.round(value * 1000) / 1000;
+
+/** 장면이 요소를 키우거나 줄여 놓은 배율 */
+function stretchOf(element: Element): number {
+	const { transform, scale } = getComputedStyle(element);
+	const [, a = '1', b = '0'] = /^matrix(?:3d)?\(([^,]+),([^,]+)/.exec(transform) ?? [];
+	return Math.hypot(Number(a), Number(b)) * (Number.parseFloat(scale) || 1);
+}
+
+export const isEmpty = ({ w, h }: BoxJson): boolean => w === 0 || h === 0;
+
+/** 누른 자리의 요소. 2px 안에 든 것 가운데 글이 먼저이고, 그다음은 작은 상자다. 크기까지 같으면 위에 그린 것이다 */
+export function elementAt({ choices }: Sight, ruler: Ruler, point: { readonly x: number; readonly y: number }): Element | null {
+	const near = choices.flatMap(({ element, picture }) => {
+		const box = ruler.boxOf(element);
+		const { x, y, w, h } = box;
+		const inside = point.x >= x - 2 && point.x <= x + w + 2 && point.y >= y - 2 && point.y <= y + h + 2;
+		return inside && !isEmpty(box) ? [{ element, picture, area: w * h }] : [];
+	});
+	near.reverse().sort((a, b) => Number(a.picture) - Number(b.picture) || a.area - b.area);
+	return near.find(({ element }) => ruler.isShown(element))?.element ?? null;
+}
+
+/** 바로 위 묶음. 크기가 같은 껍데기와 상자가 없는 요소는 건너뛴다 */
+export function groupOf(target: Element, ruler: Ruler, element: Element): Element | null {
+	const own = ruler.boxOf(element);
+	for (let at = element.parentElement; at !== null && at !== target; at = at.parentElement) {
+		const box = ruler.boxOf(at);
+		if (!isEmpty(box) && (Math.abs(box.w - own.w) > 1 || Math.abs(box.h - own.h) > 1)) return at;
+	}
+	return null;
+}
+
+const NAMES: ReadonlyMap<string, string> = new Map(Object.entries({
+	h1: '제목', h2: '제목', h3: '소제목', h4: '소제목', p: '글', li: '목록 항목', ul: '목록', ol: '목록', figcaption: '설명 글', img: '그림', canvas: '그림',
+	video: '영상', svg: '도형', text: '도형 안의 글', td: '표의 칸', th: '표의 머리 칸', table: '표', figure: '그림 묶음'
+}));
+
+export const nameOf = (seen: Seen): string => NAMES.get(seen.tag) ?? (hasOwnText(seen) ? '글' : '묶음');
+
+/** 글자 값을 읽을 요소. 묶음이면 그 안의 보이는 첫 글이다 */
+export function firstText(seen: Seen, ruler: Ruler): Element | null {
+	if (hasOwnText(seen) && ruler.isShown(seen.element) && !isEmpty(ruler.boxOf(seen.element))) return seen.element;
+	for (const child of seen.children) {
+		const found = firstText(child, ruler);
+		if (found !== null) return found;
+	}
+	return null;
+}
+
+export function lettersOf({ theme }: StageFrame, element: Element): LettersJson {
+	const css = getComputedStyle(element);
+	const [start, end] = css.direction === 'rtl' ? (['right', 'left'] as const) : (['left', 'right'] as const);
+	const align = css.textAlign.replace(/^-(?:webkit|moz)-/, '');
+	return {
+		family: ownFamilyName(element.ownerDocument, theme, css.fontFamily), size: hundredths(Number.parseFloat(css.fontSize)), weight: Number(css.fontWeight),
+		align: align === 'center' || align === 'left' || align === 'right' ? align : align === 'end' ? end : start
+	};
+}
+
+/** 폭의 값. SVG 안의 요소에는 제 폭이 없어 상자의 폭을 그 단위로 낸다 */
+export const widthOf = (element: Element, ruler: Ruler): number =>
+	element instanceof HTMLElement ? element.offsetWidth : hundredths(ruler.boxOf(element).w / ruler.unitOf(element));
+
+/** 글이 실제로 차지한 줄마다의 상자. 글 상자는 글보다 넓을 수 있다 */
+export function textLines(element: Element, ruler: Ruler): readonly BoxJson[] {
+	const doc = element.ownerDocument;
+	const walker = doc.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+	const range = doc.createRange();
+	const lines: BoxJson[] = [];
+	for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+		if (node.nodeValue?.trim() === '' || node.parentElement === null || !ruler.isShown(node.parentElement)) continue;
+		range.selectNodeContents(node);
+		for (const rect of range.getClientRects()) {
+			const line = ruler.boxOf(rect);
+			if (line.w > 1 && line.h > 1) lines.push(line);
+		}
+	}
+	return lines;
+}
+
+// ---------- 단 묶음 ----------
+
+/** 두 단으로 나눈 그리드의 단 폭(그 요소의 px). 단이 둘이 아니거나, 어느 단이 40px 보다 좁거나, 묶음이 480px 보다 좁으면 null 이다 */
+export function tracksOf(element: Element, ruler: Ruler): readonly [number, number] | null {
+	const css = getComputedStyle(element);
+	if (!css.display.includes('grid')) return null;
+	const [left, right, ...more] = css.gridTemplateColumns.split(' ').filter((track) => track.endsWith('px')).map(Number.parseFloat);
+	if (left === undefined || right === undefined || more.length > 0) return null;
+	const unit = ruler.unitOf(element);
+	return Math.min(left, right) * unit >= 40 && ruler.boxOf(element).w >= 480 ? [left, right] : null;
+}
+
+/** 요소를 품은 가장 가까운 단 묶음. 없으면 문서 차례의 첫 묶음이다 */
+export function columnsNear(target: Element, { screen }: Sight, ruler: Ruler, element: Element | null): Element | null {
+	const isColumns = (at: Element): boolean => tracksOf(at, ruler) !== null && ruler.isShown(at);
+	for (let at = element; at !== null && at !== target; at = at.parentElement) if (isColumns(at)) return at;
+	return screen.all.find((seen) => isColumns(seen.element))?.element ?? null;
+}
+
+/** 두 단 사이 가운데의 x */
+export function splitOf(element: Element, ruler: Ruler, [left]: readonly [number, number]): number {
+	const css = getComputedStyle(element);
+	const inset = [css.borderLeftWidth, css.paddingLeft, css.columnGap].map((size) => Number.parseFloat(size) || 0);
+	const [border = 0, padding = 0, gap = 0] = inset;
+	return hundredths(ruler.boxOf(element).x + (border + padding + left + gap / 2) * ruler.unitOf(element));
+}
+
+/** 흐름에서 자리를 차지하는 자식이 둘이고 둘 다 보이는지. 좌우 바꾸기는 첫 자식을 맨 뒤로 보내므로, 보이지 않는 셋째가 있어도 안 된다 */
+export function isPair(element: Element, ruler: Ruler): boolean {
+	const children = [...element.children].filter((child) => {
+		const css = getComputedStyle(child);
+		return css.display !== 'none' && css.position !== 'absolute' && css.position !== 'fixed';
+	});
+	return children.length === 2 && children.every(ruler.isShown);
+}

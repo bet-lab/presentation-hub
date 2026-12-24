@@ -67,16 +67,26 @@ const scaled = (raw: string, scale: TypeScale): string => {
 const familyOf = (face: FontFace): string => face.family.replace(/^["']|["']$/g, '');
 const prefixOf = (theme: ThemeName | NoTheme): string | null => (theme instanceof ThemeName ? `${theme.text}__` : null);
 
-/** 테마가 싣는 가족이면 fallback 을 뒤에 이은 font-family 값, 없는 가족이면 null */
-function ownFamily(doc: Document, theme: ThemeName | NoTheme, font: FontName, fallback: string): string | null {
-	const prefix = prefixOf(theme);
-	if (prefix === null) return null;
-	const family = prefix + font.text;
+const isListed = (doc: Document, family: string): boolean => {
 	let listed = false;
 	doc.fonts.forEach((face) => {
 		listed ||= familyOf(face) === family;
 	});
-	return listed ? `"${family}", ${fallback}` : null;
+	return listed;
+};
+
+/** 테마가 싣는 가족이면 fallback 을 뒤에 이은 font-family 값, 없는 가족이면 null */
+function ownFamily(doc: Document, theme: ThemeName | NoTheme, font: FontName, fallback: string): string | null {
+	const prefix = prefixOf(theme);
+	return prefix !== null && isListed(doc, prefix + font.text) ? `"${prefix + font.text}", ${fallback}` : null;
+}
+
+/** 계산된 font-family 의 첫 가족이 테마가 싣는 것이면 테마 id 를 뺀 이름, 아니면 null */
+export function ownFamilyName(doc: Document, theme: ThemeName | NoTheme, families: string): string | null {
+	const prefix = prefixOf(theme);
+	const [, quoted, plain = ''] = /^\s*(?:["']([^"']*)["']|([^,]*))/.exec(families) ?? [];
+	const first = quoted ?? plain.trim();
+	return prefix !== null && first.startsWith(prefix) && isListed(doc, first) ? first.slice(prefix.length) : null;
 }
 
 /** 덱 전체 글자를 테마 뿌리의 변수로 건다. 테마에 없는 글꼴을 돌려준다 */
