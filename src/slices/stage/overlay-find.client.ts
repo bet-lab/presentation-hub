@@ -69,7 +69,7 @@ export const hasOwnText = (seen: Seen): boolean => seen.own.trim() !== '';
 type Leaf = { readonly path: Pointer; readonly text: string; readonly isNumber: boolean; readonly keys: readonly string[] };
 
 /** 화면의 글과 내용의 글을 견주는 꼴. 장면은 글을 낱말이나 글자로 쪼개 그리므로 빈칸은 보지 않는다 */
-const keyOf = (text: string): string => text.replace(/\s+/g, '');
+export const keyOf = (text: string): string => text.replace(/\s+/g, '');
 const linesOf = (text: string): string[] => (text.includes('\n') ? [text, ...text.split('\n')] : [text]);
 
 const leavesOf = (value: unknown, path: Pointer = []): Leaf[] => {
@@ -158,6 +158,16 @@ export function createFinder(adjust: readonly Adjustment[], props: SceneProps): 
 		const byOwn = groupBy(screen, (seen) => keysOf(seen).own);
 		const byFull = groupBy(screen, (seen) => keysOf(seen).full);
 		const declaring = screen.all.filter((seen) => seen.declares);
+		/** 요소마다, 그 요소를 품은 요소가 통째로 보이는 내용의 글. 장면이 칸의 자리를 따로 적은 요소에서는 새로 센다 */
+		const around = new Map<Seen, readonly string[]>();
+		for (const seen of screen.all) {
+			const { full } = keysOf(seen);
+			const outer = around.get(seen) ?? [];
+			const next = contentKeys.has(full) ? [...outer, full] : outer;
+			for (const child of seen.children) around.set(child, sameOwner(child.from, seen.from) ? next : []);
+		}
+		/** 내용의 다른 글을 쪼개 그린 조각인지 */
+		const isPiece = (seen: Seen, key: string): boolean => (around.get(seen) ?? []).some((text) => text !== key);
 
 		/** 장면이 적은 자리 가운데 그 칸을 품은 가장 안쪽 것. 그 칸의 글은 그 요소 안에만 있다 */
 		const owner = (path: Pointer): Pointer | null =>
@@ -171,15 +181,15 @@ export function createFinder(adjust: readonly Adjustment[], props: SceneProps): 
 			const own = (byOwn.get(key) ?? []).filter((seen) => {
 				const { full } = keysOf(seen);
 				// 안의 글까지 이으면 내용의 다른 글인 요소는 그 글을 쪼개 보이는 것이다
-				return sameOwner(seen.from, scope) && (full === key || !contentKeys.has(full));
+				return sameOwner(seen.from, scope) && (full === key || !contentKeys.has(full)) && !isPiece(seen, key);
 			});
 			if (own.length > 0) return own;
 			return (byFull.get(key) ?? []).filter(
-				(seen) => sameOwner(seen.from, scope) && !seen.children.some((child) => keysOf(child).full === key)
+				(seen) => sameOwner(seen.from, scope) && !seen.children.some((child) => keysOf(child).full === key) && !isPiece(seen, key)
 			);
 		};
 
-		/** 그 글을 보이는 요소 가운데 target 안의 칸을 보이는 것. 같은 글이 다른 칸에도 있으면 한 목록에서 수가 같을 때만 차례로 짝짓는다 */
+		/** 그 글을 보이는 요소 가운데 target 안의 칸을 보이는 것. 같은 글이 다른 칸에도 있으면 한 목록에서 수와 꼴이 같을 때만 차례로 짝짓는다 */
 		const showingIn = (target: Pointer, leaf: Leaf, key: string): readonly Seen[] => {
 			const scope = owner(leaf.path);
 			const elements = showing(key, scope);
@@ -190,6 +200,8 @@ export function createFinder(adjust: readonly Adjustment[], props: SceneProps): 
 			const shown = leaf.isNumber || elements.length > written.length ? same : written;
 			if (shown.every((other) => covers(target, other.path))) return elements;
 			if (elements.length !== shown.length || !shown.every((other) => sameList(props, leaf.path, other.path))) return [];
+			// 한 항목을 두 곳에 보여 수가 우연히 맞은 것이면 놓인 꼴이 다르다
+			if (new Set(elements.map(shapeOf)).size > 1) return [];
 			return elements.filter((_, index) => covers(target, shown[index]?.path ?? []));
 		};
 
@@ -237,6 +249,13 @@ export function createFinder(adjust: readonly Adjustment[], props: SceneProps): 
 			return 'order' in one ? byOrder(one.order, one.inContent) : byField(one.target, one.leaves);
 		});
 	};
+}
+
+/** 바깥에서 그 요소까지의 태그. 한 목록의 항목은 같은 꼴로 놓인다 */
+function shapeOf({ element }: Seen): string {
+	const tags: string[] = [];
+	for (let at: Element | null = element; at !== null; at = at.parentElement) tags.push(at.localName);
+	return tags.join(' ');
 }
 
 /** 두 글이 숫자만 다른지 */

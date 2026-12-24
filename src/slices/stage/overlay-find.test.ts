@@ -90,6 +90,26 @@ describe('칸의 자리로 찾기', () => {
 		expect(found(html, { greeting: '안녕', line: '안녕 여러분' }, { at: '/greeting' })).toEqual([['q']]);
 	});
 
+	it('다른 칸의 글을 낱말이나 글자로 쪼갠 조각에는 걸지 않는다', () => {
+		const points = ['모델', '모델 크기'];
+		const first = { at: '/points/0', text: '모델' };
+		const second = '<li id="b"><span id="b1">모델</span> <span id="b2">크기</span></li>';
+		expect(found(`<li id="a"><span id="a1">모델</span></li>${second}`, { points }, first, { at: '/points/1' })).toEqual([['a1'], ['b']]);
+		// 첫 항목이 아직 서지 않은 멈춤점
+		expect(found(second, { points }, first)).toEqual([[]]);
+		// 문장에서 강조한 낱말, 글자까지 다시 쪼갠 낱말
+		const props = { name: '모델', line: '중요한 모델' };
+		expect(found('<p id="a">모델</p><p id="b">중요한 <b id="c">모델</b></p>', props, { at: '/name' })).toEqual([['a']]);
+		expect(found('<h2><b>중요한</b> <b id="w"><i>모</i><i>델</i></b></h2>', props, { at: '/name' })).toEqual([[]]);
+		// 장면이 칸의 자리를 적은 조각은 그 칸의 것이다
+		expect(found('<p>중요한 <b id="c" data-object-from="/name">모델</b></p>', props, { at: '/name' })).toEqual([['c']]);
+	});
+
+	it('한 항목을 두 곳에 보여 수가 우연히 맞으면 짝짓지 않는다', () => {
+		const html = '<ol><li id="n">공통</li></ol><section><h2 id="t">공통</h2></section>';
+		expect(found(html, { points: ['공통', '다름', '공통'] }, { at: '/points/0' }, { at: '/points/2' })).toEqual([[], []]);
+	});
+
 	it('줄바꿈이 든 글은 한 요소에 담겨도, 한 줄씩 나뉘어도 찾는다', () => {
 		const props = { title: '첫 줄\n둘째 줄' };
 		expect(found('<h1 id="h">첫 줄<br id="r">둘째 줄</h1>', props, { at: '/title' })).toEqual([['h']]);
