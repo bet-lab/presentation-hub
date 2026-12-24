@@ -15,5 +15,6 @@ export type {
 	TimelineJson,
 	TimelineRejectedJson
 } from './ports.ts';
+export { createPassRecord } from './passed.server.ts';
 export { checkScenes, type ScenePorts } from './run.server.ts';
 export { overflowsInPage } from './render.server.ts';

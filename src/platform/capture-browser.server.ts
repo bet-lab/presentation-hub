@@ -42,10 +42,13 @@ export function createCaptureBrowser(engine: 'chromium' | 'webkit') {
 	};
 }
 
-export async function withCaptureBrowser<T>(engine: 'chromium' | 'webkit', run: (withPage: WithPage) => Promise<T>): Promise<T> {
+/** version은 브라우저를 띄워 그 종류와 판을 읽는다. */
+export async function withCaptureBrowser<T>(
+	engine: 'chromium' | 'webkit', run: (withPage: WithPage, version: () => Promise<string>) => Promise<T>
+): Promise<T> {
 	const browser = createCaptureBrowser(engine);
 	try {
-		return await run(browser.withPage);
+		return await run(browser.withPage, browser.version);
 	} finally {
 		await browser.close();
 	}

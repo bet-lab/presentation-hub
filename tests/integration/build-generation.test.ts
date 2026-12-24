@@ -51,6 +51,12 @@ const mustBuild = async (contentRoot: string, cacheDir: string, hubRoot = HUB): 
 	return result;
 };
 
+/** 그려 보는 검사가 다시 그릴 장면 */
+const changedDrawings = (first: Built['manifest'], next: Built['manifest']): string[] => {
+	const before = new Map(first.signatures?.drawing?.scenes);
+	return (next.signatures?.drawing?.scenes ?? []).filter(([id, code]) => before.get(id) !== code).map(([id]) => id);
+};
+
 const rules = (result: BuildJson): string[] => (result.ok ? [] : result.errors.map((e) => e.rule));
 
 // 세대 폴더의 모든 JS
@@ -291,11 +297,35 @@ describe('buildGeneration', () => {
 		expect(after.get('sample-card')).not.toBe(before.get('sample-card'));
 		expect(after.get('title')).toBe(before.get('title'));
 		expect(edited.manifest.signatures?.player).toBe(first.manifest.signatures?.player);
+		expect(changedDrawings(first.manifest, edited.manifest)).toEqual(['sample-card']);
 		// 서명 일부가 사라진 목록은 그 세대의 유효한 캐시가 아니다.
 		const fileOnDisk = join(edited.dir, 'manifest.json');
 		const incomplete = { ...edited.manifest, signatures: { ...edited.manifest.signatures, scenes: [] } };
 		await writeFile(fileOnDisk, JSON.stringify(incomplete));
 		expect((await mustBuild(content.root, cache)).manifest).toEqual(edited.manifest);
+	});
+
+	it('그림을 정하는 코드의 서명은 빌드한 폴더와 다른 장면에 매이지 않는다', async () => {
+		const content = await newContent();
+		const file = join(content.root, 'scenes/sample-card/Scene.svelte');
+		const mark = join(content.root, 'scenes/sample-card/mark.svg');
+		await writeFile(mark, '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>');
+		await writeFile(file, (await readFile(file, 'utf8')).replace('<script lang="ts">', "<script lang=\"ts\">\n\timport mark from './mark.svg';") + '\n<img src={mark} alt="" />\n');
+		const first = await mustBuild(content.root, await newCache());
+		expect(first.manifest.signatures?.drawing?.scenes).toHaveLength(Object.keys(first.manifest.scenes).length);
+		const again = await mustBuild(content.root, await newCache());
+		expect(again.manifest.signatures).toEqual(first.manifest.signatures);
+
+		await writeFile(mark, '<svg xmlns="http://www.w3.org/2000/svg" width="2" height="1"/>');
+		expect(changedDrawings(first.manifest, (await mustBuild(content.root, await newCache())).manifest)).toEqual(['sample-card']);
+		await writeFile(mark, '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>');
+
+		// 런타임의 다른 함수를 쓰면 공용 청크가 달라져, 고치지 않은 장면의 묶은 파일도 바뀐다
+		await writeFile(file, await readFile(file, 'utf8') + '\n<input class={{ wide: true }} value="1" onclick={() => 1} hidden />\n');
+		const edited = await mustBuild(content.root, await newCache());
+		expect(new Map(edited.manifest.signatures?.scenes).get('title')).not.toBe(new Map(first.manifest.signatures?.scenes).get('title'));
+		expect(changedDrawings(first.manifest, edited.manifest)).toEqual(['sample-card']);
+		expect(edited.manifest.signatures?.drawing?.player).toBe(first.manifest.signatures?.drawing?.player);
 	});
 
 	it('테마 파일만 고쳐도 세대 id 가 달라지고, 새 세대의 manifest.themes.plain.css 가 가리키는 파일에 고친 값이 있다', async () => {

@@ -17,6 +17,7 @@ import {
 	ThemeOutsideRoot,
 	type Rejection
 } from './build.model.ts';
+import { drawingCode } from './drawing-code.server.ts';
 import { installGeneration } from './generation-files.server.ts';
 import { withGenerationJob } from './generation-use.server.ts';
 import { checkContentPackage, declaredPackages, ensureInstalled } from './content-package.server.ts';
@@ -433,15 +434,16 @@ function themeSignature(theme: PassedTheme): [string, string] {
 	return [theme.id, signature];
 }
 
-type Collected = { digests: Map<string, string>; player: ManifestJson['player'] | null; scenes: Map<string, { js: string; css: string[] }> };
+type Collected = { digests: Map<string, string>; code: Map<string, string | null>; player: ManifestJson['player'] | null; scenes: Map<string, { js: string; css: string[] }> };
 
 // 출력 묶음에서 플레이어와 장면마다의 파일 이름을 모은다
-const collectPlugin = (playerHtml: string, into: Collected): Plugin => ({
+const collectPlugin = (playerHtml: string, snapshot: string, into: Collected): Plugin => ({
 	name: 'presentation-hub:collect-generation',
 	generateBundle(_options, bundle) {
 		for (const item of Object.values(bundle)) {
 			if (item.type !== 'chunk' || !item.isEntry) continue;
 			into.digests.set(item.fileName, outputDigest(bundle, item.fileName));
+			into.code.set(item.fileName, drawingCode(this, bundle, item, snapshot));
 			const sceneId = sceneIdOfFacade(item.facadeModuleId);
 			if (sceneId !== null) into.scenes.set(sceneId, { js: item.fileName, css: cssOf(bundle, item.fileName) });
 			else if (item.facadeModuleId === playerHtml) {
@@ -567,13 +569,13 @@ async function writeGeneration(
 		const base = await viteConfig({ prepared, cacheDir, log, modules }, rejected);
 		const playerHtml = await realOrSame(join(prepared.hubRoot, PLAYER_DIR, PLAYER_HTML));
 		const asyncCss: AsyncCss[] = [];
-		const collected: Collected = { digests: new Map(), player: null, scenes: new Map() };
+		const collected: Collected = { digests: new Map(), code: new Map(), player: null, scenes: new Map() };
 		const input: Record<string, string> = { [PLAYER_INPUT]: playerHtml };
 		for (const scene of prepared.scenes) input[scene.id] = sceneEntryId(scene.id);
 		try {
 			await vite.build({
 				...base,
-				plugins: [...(base.plugins ?? []), checkAsyncCss(asyncCss), collectPlugin(playerHtml, collected)],
+				plugins: [...(base.plugins ?? []), checkAsyncCss(asyncCss), collectPlugin(playerHtml, dirname(prepared.snapshot.hub), collected)],
 				build: {
 					...base.build,
 					outDir: tmp,
@@ -628,6 +630,7 @@ async function writeGeneration(
 		const lock = sourceDigest('lock', files.filter(({ path }) => path.root instanceof ContentPackage));
 		const player = createHash('sha256').update(lock).update(collected.digests.get(collected.player.js) ?? '')
 			.update(await readFile(join(tmp, PLAYER_HTML))).digest('hex');
+		const playerCode = collected.code.get(collected.player.js);
 		const manifest: ManifestJson = {
 			id, player: collected.player, scenes, themes: themeFiles,
 			sceneInputs: inputs.index,
@@ -635,7 +638,14 @@ async function writeGeneration(
 				player, bake,
 				scenes: Object.entries(scenes).map(([name, scene]) =>
 					[name, sourceDigest(collected.digests.get(scene.js) ?? '', inputs.sources.get(name) ?? [])]),
-				themes: themes.map(themeSignature)
+				themes: themes.map(themeSignature),
+				...(playerCode && { drawing: {
+					player: createHash('sha256').update(lock).update(playerCode).update(await readFile(playerHtml)).digest('hex'),
+					scenes: Object.entries(scenes).flatMap(([name, scene]): [string, string][] => {
+						const code = collected.code.get(scene.js);
+						return code ? [[name, sourceDigest(code, inputs.sources.get(name) ?? [])]] : [];
+					})
+				} })
 			}
 		};
 		await writeFile(join(tmp, 'manifest.json'), `${JSON.stringify(manifest, null, '\t')}\n`);

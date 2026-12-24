@@ -182,7 +182,10 @@ const digest = v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/));
 const signatures = v.array(v.tuple([v.string(), digest]));
 const ManifestShape = v.object({
 	sceneInputs: v.optional(v.array(v.tuple([digest, v.array(v.string())]))),
-	signatures: v.optional(v.object({ player: digest, bake: digest, scenes: signatures, themes: signatures })),
+	signatures: v.optional(v.object({
+		player: digest, bake: digest, scenes: signatures, themes: signatures,
+		drawing: v.exactOptional(v.object({ player: digest, scenes: signatures }))
+	})),
 	id: v.string(),
 	player: v.object({ html: v.string(), js: v.string(), css: v.array(v.string()) }),
 	scenes: TableShape,
@@ -705,7 +708,9 @@ export function themeUrls(
  * 지금 세대의 장면 메타. 덱 검사와 편집기가 장면의 칸과 멈춤점을 이것으로 읽는다.
  * 아직 성공한 세대가 없으면 빈 목록이다. 차례는 stageScreen 과 같이 id 순이다.
  */
-export function sceneMetasOf(current: GenerationsJson): SceneMetaListJson {
+export function sceneMetasOf(
+	current: Pick<GenerationsJson, 'lastBuild'> & { generation: { manifest: ManifestJson; dir?: string | null; themeErrors?: ThemeErrorJson[] } | null }
+): SceneMetaListJson {
 	const generation = current.generation;
 	if (generation === null) return { scenes: [] };
 	const scenes = Object.entries(generation.manifest.scenes)

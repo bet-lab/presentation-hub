@@ -72,7 +72,8 @@ export function manifestToDraw(manifest: ManifestJson): SceneCheckInputJson['man
 		if (!isJsonValue(scene.preview)) throw new Error(`세대의 목록에 적힌 미리보기가 JSON 값이 아니다: ${id}`);
 		scenes[id] = { js: scene.js, css: scene.css, preview: scene.preview, meta: scene.meta };
 	}
-	return { id: manifest.id, player: manifest.player, scenes, themes: manifest.themes };
+	const { id, player, themes, signatures } = manifest;
+	return { id, player, scenes, themes, ...(signatures && { signatures }) };
 }
 
 const failureLine = (f: SceneCheckJson['failures'][number]): Detail =>
@@ -107,7 +108,7 @@ const nullPreviews = (picked: PickedScenes, skipped: readonly string[]): SceneCh
  * 돌려준다
  */
 async function drawStep(
-	built: BuiltGenerationJson,
+	built: Pick<BuiltGenerationJson, 'manifest'> & { dir: string | null },
 	listed: SceneListJson | null,
 	pickScenes: PickScenes,
 	roots: { hubRoot: string; contentRoot: string },
@@ -117,6 +118,11 @@ async function drawStep(
 		if (listed === null) throw new Error('그려 볼 장면을 고르지 못했다. 빌드가 읽은 장면 목록이 없다');
 		const picked = await pickScenes(listed);
 		const { scenes } = picked;
+		// 기억한 답에는 세대 폴더가 없다. 그릴 장면이 없을 때만 지나간다
+		if (built.dir === null) {
+			if (scenes.length > 0) throw new Error('그려 볼 세대 폴더가 없다');
+			return new ScenesPassed([], []);
+		}
 		const result = await checkScenes({ generationDir: built.dir, manifest: manifestToDraw(built.manifest), scenes, ...roots });
 		const failures = [...result.failures, ...nullPreviews(picked, result.skipped)];
 		if (failures.length > 0) return new ScenesFailed(failures.map(failureLine));
@@ -317,11 +323,14 @@ async function typeStep(hubRoot: string, contentRoot: string, config?: string): 
 	return code === 0 ? new TypesPassed() : new TypesFailed();
 }
 
-/** CLI와 같은 매체·타입·그리기 판정이다. 통과하면 null, 실패하면 진단 목록을 돌려준다. */
+/**
+ * CLI와 같은 매체·타입·그리기 판정이다. 통과하면 null, 실패하면 진단 목록을 돌려준다.
+ * config가 null이면 빌더와 타입 검사가 읽는 것이 앞 판과 같은 후보다. 타입과 그림은 앞 판에서 달라질 것이 없어 다시 보지 않는다.
+ */
 export async function checkCandidateContent(
 	roots: { hubRoot: string; contentRoot: string },
-	generation: BuiltGenerationJson,
-	config: string,
+	generation: Pick<BuiltGenerationJson, 'manifest'> & { dir: string | null },
+	config: string | null,
 	ports: { listScenes: ListScenes; checkMedia: CheckMedia; checkScenes: CheckScenes; reportLibrary?: (issue: string) => void },
 	enter: (step: 'media' | 'type' | 'scene') => void
 ): Promise<string[] | null> {
@@ -330,6 +339,7 @@ export async function checkCandidateContent(
 	const media = await mediaStep(hubRoot, contentRoot, ports.checkMedia, ports.reportLibrary);
 	if (media instanceof MediaFailed) return media.lines.map((line) => line.text);
 	if (!(media instanceof MediaPassed)) return ['매체 검사를 실행하지 못했습니다.'];
+	if (config === null) return null;
 	enter('type');
 	const types = await typeStep(hubRoot, contentRoot, config);
 	if (!(types instanceof TypesPassed || types instanceof NoSceneSources)) return ['장면 타입 검사에 실패했습니다.'];
