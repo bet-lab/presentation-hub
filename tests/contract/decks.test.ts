@@ -188,7 +188,7 @@ describe('덱 계약', () => {
 			{ kind: 'setProps', id: 'kept', props: { ...kept.props, title: '계절별 강수량' } },
 			{ kind: 'setNotes', id: 'kept', notes: '새 노트' },
 			{ kind: 'setDeck', theme: 'night-field' },
-			{ kind: 'move', id: 'kept', index: 2 },
+			{ kind: 'move', ids: ['kept'], index: 2 },
 			{ kind: 'duplicate', clip, index: 1, ids: ['copied'], parts: [] },
 			{ kind: 'duplicate', clip: { ...clip, deckId: 'other-deck' }, index: 3, ids: ['pasted'], parts: [] }
 		];
