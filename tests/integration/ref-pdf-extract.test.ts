@@ -1,7 +1,8 @@
 import {
-	PDFDocument, PDFName, StandardFonts, TextRenderingMode, beginText, clip, degrees, drawObject, endPath, endText,
-	fill, lineTo, moveTo, popGraphicsState, pushGraphicsState, rectangle, rgb, scale,
-	setFillingRgbColor, setFontAndSize, setTextMatrix, setTextRenderingMode, setTextRise, showText, translate
+	PDFDocument, PDFName, PDFOperator, PDFOperatorNames, StandardFonts, TextRenderingMode, beginText, clip, closePath, degrees,
+	drawObject, endPath, endText, fill, lineTo, moveTo, popGraphicsState, pushGraphicsState, rectangle, rgb, scale,
+	setFillingRgbColor, setFontAndSize, setGraphicsState, setTextMatrix, setTextRenderingMode, setTextRise, showText, translate,
+	type PDFPage
 } from 'pdf-lib';
 import { PNG } from 'pngjs';
 import { expect, it } from 'vitest';
@@ -175,6 +176,94 @@ it('쪽 전체를 덮는 면이 여럿이면 맨 위에 칠해진 색을 바탕�
 	expect(pages.map(({ background }) => background)).toEqual(['#020617', '#ffffff', '#cccccc', '#cccccc']);
 	expect(pngs.map((png) => pixel(read(png), 0, 0))).toEqual(['020617ff', 'ffffffff', 'ccccccff', 'ccccccff']);
 	expect(pages[0].fills).toHaveLength(6);
+});
+
+/** 640×360 쪽 여럿. 쪽마다 바탕이 될 면을 칠한 뒤 주어진 명령을 더하고, 적힌 바탕색을 돌려준다. */
+async function backgrounds(sheets: ((doc: PDFDocument, page: PDFPage) => PDFOperator[])[], base = setFillingRgbColor(1, 1, 1)) {
+	const doc = await PDFDocument.create();
+	for (const operators of sheets) {
+		const page = doc.addPage([640, 360]);
+		page.pushOperators(base, WHOLE, fill(), pushGraphicsState(), ...operators(doc, page), popGraphicsState());
+	}
+	return (await extractPdf(await doc.save())).extraction.pages.map(({ background }) => background);
+}
+const WHOLE = rectangle(0, 0, 640, 360);
+const black = setFillingRgbColor(0, 0, 0);
+
+it('쪽 크기의 면이라도 구멍이 있거나 잘려서 쪽을 다 덮지 않으면 바탕색이 아니다', async () => {
+	const evenOdd = PDFOperator.of(PDFOperatorNames.FillEvenOdd);
+	const hole = [moveTo(20, 20), lineTo(20, 340), lineTo(620, 340), lineTo(620, 20), closePath()];
+	expect(await backgrounds([
+		() => [black, WHOLE, rectangle(20, 20, 600, 320), evenOdd],
+		// 안쪽을 거꾸로 돌면 nonzero에서도 구멍이다. 같은 방향으로 돌면 겹쳐 칠한 것이라 빈 곳이 없다.
+		() => [black, WHOLE, ...hole, fill()],
+		() => [black, WHOLE, rectangle(20, 20, 600, 320), fill()],
+		() => [black, moveTo(0, 0), lineTo(640, 0), lineTo(0, 360), closePath(), clip(), endPath(), WHOLE, fill()],
+		() => [black, rectangle(-10, -10, 660, 380), clip(), endPath(), WHOLE, fill()]
+	])).toEqual(['#ffffff', '#ffffff', '#000000', '#ffffff', '#000000']);
+});
+
+it('그룹의 불투명도, 소프트 마스크, 혼합 모드로 섞인 면은 그린 쪽에 보이는 색을 바탕으로 적는다', async () => {
+	const group = (doc: PDFDocument, contents: string) => doc.context.register(doc.context.stream(contents, {
+		Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 640, 360], Resources: { ExtGState: { Solid: { ca: 1 } } },
+		Group: { S: 'Transparency', CS: 'DeviceRGB', I: true }
+	}));
+	const state = (doc: PDFDocument, page: PDFPage, values: Parameters<typeof doc.context.obj>[0]) =>
+		setGraphicsState(page.node.newExtGState('State', doc.context.register(doc.context.obj(values))));
+	// 그룹 안에서 불투명도를 1로 다시 정해도 그룹 전체가 20%로 놓인다.
+	const veil = (contents: string) => (doc: PDFDocument, page: PDFPage) =>
+		[state(doc, page, { ca: 0.2 }), drawObject(page.node.newXObject('Group', group(doc, `/Solid gs ${contents}`)))];
+	const card = [popGraphicsState(), pushGraphicsState(), black, rectangle(40, 40, 400, 200), fill()];
+	const mixed = await backgrounds([
+		veil('0 g 0 0 640 360 re f'),
+		// 덮개를 칠한 검은색이 카드로 쪽에 보여도 바탕은 섞인 색이다.
+		(doc, page) => [...veil('0 g 0 0 640 360 re f')(doc, page), ...card],
+		veil('1 0 0 rg 0 0 640 360 re f 0 g 0 0 640 360 re f'),
+		(doc, page) => [state(doc, page, { SMask: { S: 'Luminosity', G: group(doc, '0.2 g 0 0 640 360 re f') } }), black, WHOLE, fill()],
+		(doc, page) => [state(doc, page, { ca: 0.2 }), black, WHOLE, WHOLE, fill()]
+	]);
+	for (const color of mixed) expect(color).toMatch(/^#(?:cb|cc){3}$/);
+	const white = setFillingRgbColor(1, 1, 1);
+	expect(await backgrounds([
+		(doc, page) => [state(doc, page, { BM: 'Multiply' }), white, WHOLE, fill()],
+		(doc, page) => [state(doc, page, { BM: 'Multiply' }), white, WHOLE, fill(), popGraphicsState(), pushGraphicsState(), white, rectangle(40, 40, 400, 200), fill()]
+	], setFillingRgbColor(0, 0, 0.4))).toEqual(['#000066', '#000066']);
+});
+
+it('불투명도 0으로 놓은 그룹의 글과 면은 읽지 않는다', async () => {
+	const doc = await PDFDocument.create();
+	const page = doc.addPage([640, 360]);
+	const hidden = doc.context.register(doc.context.stream('/Solid gs 0 g 0 0 640 360 re f 40 40 100 50 re f', {
+		Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 640, 360], Resources: { ExtGState: { Solid: { ca: 1 } } },
+		Group: { S: 'Transparency', CS: 'DeviceRGB', I: true }
+	}));
+	page.pushOperators(
+		setFillingRgbColor(0, 0, 0.4), WHOLE, fill(),
+		setGraphicsState(page.node.newExtGState('Gone', doc.context.register(doc.context.obj({ ca: 0 })))),
+		drawObject(page.node.newXObject('Group', hidden))
+	);
+	const { extraction: { pages } } = await extractPdf(await doc.save());
+	expect(pages[0]).toMatchObject({ background: '#000066', fills: [{ color: '#000066' }] });
+	expect(pages[0].fills).toHaveLength(1);
+});
+
+it('바탕으로 칠한 면이 그림이나 다른 면에 다 가려지면 쪽 둘레를 차지한 색을, 그런 색이 없으면 칠한 색을 적는다', async () => {
+	const doc = await PDFDocument.create();
+	const noise = new PNG({ width: 64, height: 36 });
+	for (let i = 0; i < noise.data.length; i += 4) noise.data.set([(i * 37) % 256, (i * 91) % 256, (i * 53) % 256, 255], i);
+	const photo = await doc.embedPng(PNG.sync.write(noise));
+	const whole = { x: 0, y: 0, width: 640, height: 360 };
+	for (const picture of [await doc.embedPng(swatch()), photo]) {
+		const page = doc.addPage([640, 360]);
+		page.drawRectangle({ ...whole, color: rgb(1, 1, 1) });
+		page.drawImage(picture, whole);
+	}
+	// 가운데 창으로 사진이 보이는 어두운 면. 아래에 칠한 면은 없다.
+	const framed = doc.addPage([640, 360]);
+	framed.drawImage(photo, whole);
+	framed.pushOperators(setFillingRgbColor(0, 0, 0.4), WHOLE, rectangle(200, 100, 240, 160), PDFOperator.of(PDFOperatorNames.FillEvenOdd));
+	const { extraction: { pages } } = await extractPdf(await doc.save());
+	expect(pages.map(({ background }) => background)).toEqual(['#ff00aa', '#ffffff', '#000066']);
 });
 
 it('PDF가 아니거나 잘린 파일, 크기·쪽 수를 초과하는 자료는 일부 결과도 돌려주지 않는다', async () => {

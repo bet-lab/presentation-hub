@@ -1,6 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import { dirname, join, sep } from 'node:path';
 import { AnnotationMode, getDocument, PDFWorker, type PDFDocumentProxy, type PDFPageProxy, type PageViewport } from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { seenBackground, type Cover } from './pdf-background.decide.ts';
 import { operators } from './pdf-operators.server.ts';
 import type { ExtractedPdf, PdfPage } from './pdf.server.ts';
 
@@ -16,13 +17,18 @@ function nodeFactory(value: object): value is NodeCanvasFactory {
 	return 'create' in value && typeof value.create === 'function' && 'destroy' in value && typeof value.destroy === 'function';
 }
 
-async function render(doc: PDFDocumentProxy, page: PDFPageProxy, viewport: PageViewport): Promise<Uint8Array> {
+/** 쪽의 PNG를 만들고, 쪽을 덮는 면이 있으면 명령에서 셈한 바탕색을 그린 픽셀에서 확인한다. */
+async function render(
+	doc: PDFDocumentProxy, page: PDFPageProxy, viewport: PageViewport, cover: Cover | null
+): Promise<{ png: Uint8Array; background: string | null }> {
 	const factory = doc.canvasFactory;
 	if (!nodeFactory(factory)) throw new Error('PDF 쪽을 그릴 캔버스를 찾지 못했습니다.');
 	const surface = factory.create(1280, Math.round(viewport.height));
 	try {
-		await page.render({ canvas: surface.canvas, viewport, annotationMode: AnnotationMode.DISABLE }).promise;
-		return surface.canvas.toBuffer('image/png');
+		const { canvas } = surface;
+		await page.render({ canvas, viewport, annotationMode: AnnotationMode.DISABLE }).promise;
+		const drawing = cover && canvas.getContext('2d')?.getImageData(0, 0, canvas.width, canvas.height);
+		return { png: canvas.toBuffer('image/png'), background: cover && (drawing ? seenBackground(cover, drawing) : cover.color) };
 	} finally {
 		factory.destroy(surface);
 	}
@@ -73,15 +79,15 @@ async function readDocument(data: Uint8Array, worker: PDFWorker, checkStream: (p
 					|| !(viewport.height >= 1 && viewport.height <= 4096)) {
 					throw new Error(`PDF ${number}쪽 크기가 허용 범위를 벗어났습니다.`);
 				}
-				const content = await operators(page, viewport, visible);
+				const { content, cover } = await operators(page, viewport, visible);
 				checkStream(number);
 				jsonBytes += Buffer.byteLength(JSON.stringify(content)) + (number === 1 ? 0 : 1);
 				if (jsonBytes > 64 * MiB) throw new Error('PDF 추출 JSON이 64 MiB를 넘습니다.');
-				const png = await render(doc, page, viewport);
+				const { png, background } = await render(doc, page, viewport, cover);
 				checkStream(number);
 				pngBytes += png.byteLength;
 				if (pngBytes > 160 * MiB) throw new Error('PDF 쪽 그림의 합계가 160 MiB를 넘습니다.');
-				pages.push(content);
+				pages.push({ ...content, background });
 				pngs.push(png);
 			} finally {
 				page.cleanup();
