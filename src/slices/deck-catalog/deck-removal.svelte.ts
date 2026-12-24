@@ -2,14 +2,11 @@
 import { SvelteMap } from 'svelte/reactivity';
 import { showFailure } from '$hub-ui/parts/failure-toast.ts';
 import { hideResult, showResult, showWorking } from '$hub-ui/parts/result-toast.ts';
-import { sourceTag } from './create-deck.client.ts';
 import type { DeckRemoval } from './ports.ts';
 
-/** 앞선 저장이 끝나기를 기다리는 시간까지 넣는다. */
-const TAG_MS = 60_000;
-
 type Hidden = { done: boolean };
-type Target = { id: string; name: string; url: string; workspace?: string; ports: DeckRemoval };
+/** etag는 누를 때 목록이 들고 있던 것이다. */
+type Target = { id: string; name: string; etag: string; workspace?: string; ports: DeckRemoval };
 
 /** 목록에서 뺀 덱이다. 지우는 중이거나, 지운 뒤 새 목록을 아직 받지 못했다. */
 const hidden = new SvelteMap<string, Hidden>();
@@ -42,24 +39,25 @@ function check({ workspace, ports }: Target) {
 	void (reload ? reload() : ports.openList());
 }
 
-/** 확인 창 없이 목록에서 먼저 뺀다. 태그는 누른 때 읽어, 그 뒤에 저장된 판은 지우지 않는다. */
+/** 여러 덱이 같은 까닭으로 실패해도 알림이 하나로 합쳐지지 않게 이름을 앞에 적는다. */
+const failure = (name: string, reason: string) => `「${name}」: ${reason}`;
+
+/** 확인 창 없이 목록에서 먼저 뺀다. 화면이 본 판의 태그를 보내, 그 뒤에 저장된 판은 서버가 지우지 않는다. */
 export async function removeDeck(target: Target): Promise<void> {
-	const { id, name, url, workspace, ports } = target;
+	const { id, name, etag, workspace, ports } = target;
 	const key = keyOf(target);
 	if (hidden.has(key)) return;
 	const notice = 'deck-removal:' + key;
 	hidden.set(key, { done: false });
 	showWorking(notice, `「${name}」 덱을 지우는 중입니다`);
-	const etag = await sourceTag(url, AbortSignal.timeout(TAG_MS));
-	const result = etag ? await ports.deleteDeckFile({ id, workspace, etag })
-		: { ok: false as const, message: '덱을 확인하지 못해 지우지 않았습니다.' };
+	const result = await ports.deleteDeckFile({ id, workspace, etag });
 	const reload = lists.get(spaceOf(workspace));
 	if (!result.ok) {
 		// 결과를 모르는 실패도 있다. 목록을 먼저 읽어, 실제로 지워진 덱을 되살려 보이지 않는다.
 		await reload?.();
 		hidden.delete(key);
 		hideResult(notice);
-		showFailure(result.message, () => check(target), '목록 확인');
+		showFailure(failure(name, result.message), () => check(target), '목록 확인');
 		return;
 	}
 	hidden.set(key, { done: true });
@@ -79,7 +77,7 @@ async function restoreDeck(target: Target, commit: string): Promise<void> {
 	await reload?.();
 	if (!result.ok) {
 		hideResult(notice);
-		showFailure(result.message, () => void restoreDeck(target, commit));
+		showFailure(failure(name, result.message), () => void restoreDeck(target, commit));
 	} else if (reload) hideResult(notice);
 	else showResult(`「${name}」 덱을 되돌렸습니다`, { id: notice });
 }

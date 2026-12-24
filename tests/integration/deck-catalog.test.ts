@@ -1,6 +1,7 @@
 // deck-catalog 가 내용 폴더의 덱 파일을 읽는다. 계약 시험의 덱 모음(tests/contract/decks/)을 리포 밖 임시 내용 폴더의
 // decks/<id>/deck.json 으로 옮겨 openDeck·listDecks 로 열고, formatDeck 이 받은 파일을 바이트까지 같게 다시 쓰는지 본다.
 // 파일 없이 볼 수 있는 경우는 슬라이스 안의 단위 시험(src/slices/deck-editing/*.test.ts)이 본다.
+import { createHash } from 'node:crypto';
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -226,12 +227,15 @@ describe('listDecks', () => {
 			await mkdir(join(decks, 'folder-in-place', 'deck.json'), { recursive: true });
 
 			const list = await listDecks({ contentRoot: content.dir, scenes });
+			// 태그는 덱 파일의 바이트에서 낸다. 저장 주소가 주는 ETag와 같은 꼴이다
+			const tag = (name: string) => '"' + createHash('sha256').update(text(name)).digest('hex') + '"';
 			// 덱마다 구간 수를 싣는다. 구간이 없는 덱은 0 이다
 			expect(list.decks).toEqual([
-				{ id: 'no-segments', title: '빈 덱', canvas: { w: 1280, h: 720 }, theme: 'default', segmentCount: 0, warnings: [] },
-				{ id: 'tall-canvas', title: '16:10 캔버스', canvas: { w: 1280, h: 800 }, theme: 'default', segmentCount: 2, warnings: [] },
+				{ id: 'no-segments', tag: tag('no-segments'), title: '빈 덱', canvas: { w: 1280, h: 720 }, theme: 'default', segmentCount: 0, warnings: [] },
+				{ id: 'tall-canvas', tag: tag('tall-canvas'), title: '16:10 캔버스', canvas: { w: 1280, h: 800 }, theme: 'default', segmentCount: 2, warnings: [] },
 				{
 					id: 'unknown-scene',
+					tag: tag('unknown-scene'),
 					title: '없는 장면',
 					canvas: { w: 1280, h: 720 },
 					theme: 'default',

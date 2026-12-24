@@ -4,12 +4,14 @@
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as DropdownMenu from '$hub-ui/ui/dropdown-menu/index.ts';
 
-	let { id, name, presentUrl, duplicate, remove }: {
+	let { id, tag, name, presentUrl, duplicate, remove }: {
 		id: string;
+		/** 목록이 본 판의 태그. 없으면 무엇을 지우는지 확인할 수 없어 「삭제」를 두지 않는다 */
+		tag?: string;
 		name: string;
 		presentUrl(id: string): string;
 		duplicate?: (id: string, opener: HTMLElement) => void;
-		remove?: (id: string, name: string, menu: HTMLElement) => void;
+		remove?: (id: string, name: string, etag: string, menu: HTMLElement) => void;
 	} = $props();
 
 	let menu = $state<HTMLElement | null>(null);
@@ -37,9 +39,11 @@
 		</DropdownMenu.Trigger>
 		<DropdownMenu.Content align="end" class="w-32" onCloseAutoFocus={(event) => { if (picked) event.preventDefault(); }}>
 			<DropdownMenu.Item class={TOUCH} disabled={!duplicate} onSelect={() => pick((opener) => duplicate?.(id, opener))}>복제</DropdownMenu.Item>
-			<DropdownMenu.Separator />
-			<DropdownMenu.Item class={TOUCH} variant="destructive" disabled={!remove}
-				onSelect={() => pick((opener) => remove?.(id, name, opener))}>삭제</DropdownMenu.Item>
+			{#if tag}
+				<DropdownMenu.Separator />
+				<DropdownMenu.Item class={TOUCH} variant="destructive" disabled={!remove}
+					onSelect={() => pick((opener) => remove?.(id, name, tag, opener))}>삭제</DropdownMenu.Item>
+			{/if}
 		</DropdownMenu.Content>
 	</DropdownMenu.Root>
 	<Button variant="outline" size="sm" class={TOUCH} href={presentUrl(id)} target="_blank" rel="external noopener"

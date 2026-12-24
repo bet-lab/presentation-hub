@@ -19,17 +19,25 @@ export function available(root: string, id: string) {
 /** Finder는 폴더를 열기만 해도 이 파일을 남긴다. 같은 이름의 폴더와 링크는 사람이 만든 것이다. */
 const finderFile = (dir: string, name: string) => name === '.DS_Store' && lstatSync(join(dir, name)).isFile();
 
+/** Finder 등이 만든 한글 이름은 디스크에는 풀어 적은 꼴(NFD)로, Git에는 완성형(NFC)으로 남는다. 두 쪽을 완성형으로 견준다. */
+const nfc = (name: string) => name.normalize('NFC');
+
 /** 커밋에 없는 첫 파일이나 폴더를 덱 폴더 기준의 이름으로 돌려준다. 커밋한 파일이 없는 하위 폴더도 여기에 든다. */
 export function unknownInDeck(site: Checkout, folder: string, tree: Tree): string | null {
 	checkAnchor(site);
-	const files = [...tree.keys()].filter((name) => name.startsWith(folder + '/'));
+	const files = new Set([...tree.keys()].filter((name) => name.startsWith(folder + '/')).map(nfc));
 	const walk = (dir: string): string | null => {
 		const full = join(site.root, dir);
+		const seen = new Set<string>();
 		for (const name of readdirSync(full).sort()) {
-			const path = dir + '/' + name;
-			if (tree.has(path) || finderFile(full, name)) continue;
-			const known = files.some((file) => file.startsWith(path + '/')) && lstatSync(join(full, name)).isDirectory();
-			const found = known ? walk(path) : path.slice(folder.length + 1);
+			if (finderFile(full, name)) continue;
+			const path = nfc(dir + '/' + name);
+			// Linux에는 글자가 같은 두 이름이 따로 있을 수 있다. 그 가운데 하나는 커밋에 없다.
+			const twin = seen.has(path);
+			seen.add(path);
+			if (!twin && files.has(path)) continue;
+			const known = !twin && [...files].some((file) => file.startsWith(path + '/')) && lstatSync(join(full, name)).isDirectory();
+			const found = known ? walk(dir + '/' + name) : path.slice(folder.length + 1);
 			if (found) return found;
 		}
 		return null;
@@ -71,12 +79,13 @@ export function checkDeletedDecks(site: Checkout, record: WriteRecord, tree: Tre
 	if (!folders.size) return true;
 	try {
 		checkAnchor(site);
-		const known = new Set([...folders.keys(), ...record.paths.map(path => path.text)]);
+		const known = new Set([...folders.keys(), ...record.paths.map(path => path.text)].map(nfc));
 		for (const [dir, child] of folders) {
 			const file = locate(site, child, false);
 			if (!file) continue;
 			const full = dirname(file);
-			if (readdirSync(full).some((name) => !known.has(dir + '/' + name) && !finderFile(full, name))) return false;
+			const names = readdirSync(full).filter((name) => !finderFile(full, name)).map((name) => nfc(dir + '/' + name));
+			if (new Set(names).size !== names.length || names.some((name) => !known.has(name))) return false;
 		}
 		if (prune) {
 			for (const [, child] of [...folders].sort(([a], [b]) => b.length - a.length)) {
