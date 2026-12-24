@@ -13,6 +13,9 @@
 - [편집기와 덱 저장 세부 계획](2026-12-22-deck-editing.md) (차례 11)
 - [핀과 요청 응답 세부 계획](2026-12-22-requests.md) (차례 12)
 - [덱 편집 기능 1차 구현 계획](2026-12-24-deck-edit-controls.md) (차례 12 뒤. 비율·글자·자리를 덧씌우는 값, 구간 여러 장 다루기, 덱 삭제)
+- [덱 편집 기능 2차 구현 계획](2026-12-25-deck-edit-controls-2.md) (고른 요소, 단 비율, 화면 비율, 덱 전체 글자의 편집 화면)
+- [덱 편집 기능 3차 구현 계획](2026-12-25-deck-edit-controls-3.md) (다른 덱으로 복사·이동, 덱 검사 명령)
+- [덱 편집 기능 4차 구현 계획](2026-12-25-deck-edit-controls-4.md) (덱 이력, 구간·이력·요청 명령, 전후 비교와 승인)
 - [앞선 엔진에서 가져올 것 세부 계획](2026-12-24-previous-engine-features.md) (차례 13)
 - 허브 화면과 디자인 스택 계획: `docs/superpowers/plans/2026-12-11-hub-interface-and-design-stack.md`
 
