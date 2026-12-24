@@ -46,6 +46,8 @@ export function createEditorSession(options: Options) {
 	let revision = 0;
 	let confirming = false;
 	const drafts = new Set<symbol>();
+	/** 저장이 끝나기를 기다리는 곳. 저장 상태가 바뀔 때마다 다시 본다. */
+	const waiting = new Set<() => void>();
 	const past: (PreviewTargetJson | null)[] = [];
 	const future: (PreviewTargetJson | null)[] = [];
 
@@ -76,6 +78,7 @@ export function createEditorSession(options: Options) {
 				if (history && target && !temporary) bridge?.show({ ...history.deck }, target);
 			}
 			if (!confirming) publish();
+			for (const look of waiting) look();
 		}
 	});
 
@@ -185,6 +188,21 @@ export function createEditorSession(options: Options) {
 			if (closed || signal?.aborted || selected !== revision) return { ok: false, message: '파일 선택을 취소했습니다.' };
 			return result;
 		},
+		saved(signal) {
+			return new Promise((resolve) => {
+				const look = () => {
+					const done = saving.savedTag !== null;
+					if (!done && !closed && !signal.aborted && save.writable && !save.error && save.conflict === null) return;
+					waiting.delete(look);
+					signal.removeEventListener('abort', look);
+					resolve(done && !closed && !signal.aborted);
+				};
+				waiting.add(look);
+				signal.addEventListener('abort', look);
+				void saving.flush();
+				look();
+			});
+		},
 		select(wanted, focus) {
 			if (!history || closed || !history.deck.segments.some((row) => row.id === wanted.segment)) return;
 			const next = targetIn(history.deck, wanted);
@@ -274,6 +292,7 @@ export function createEditorSession(options: Options) {
 			disconnect();
 			saving.dispose();
 			media.dispose();
+			for (const look of waiting) look();
 		}
 	};
 }
