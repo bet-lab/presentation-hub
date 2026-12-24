@@ -556,3 +556,35 @@ test.describe('400×200 축소 그림', () => {
 		}
 	});
 });
+
+test('상자나 멈춤점에 초점이 있으면 ⌘X와 ⌘D가 구간을 잘라 내거나 복제하지 않는다', async ({ page, editor }) => {
+	const { stage, cover, select, undo, unchanged } = editor;
+	const rows = page.locator('[data-segment-id]');
+	const keys = async () => {
+		for (const key of ['ControlOrMeta+x', 'ControlOrMeta+d']) {
+			await page.keyboard.press(key);
+			await expect(rows).toHaveCount(1);
+			await unchanged();
+		}
+	};
+	await tabTo(page, cover);
+	await keys();
+	await page.keyboard.press('Enter');
+	await selection(stage);
+	await keys();
+	await expect(select).toHaveValue('3');
+	await expect(stage.locator('[data-box]')).toHaveCount(5);
+	await page.locator('[data-beat="1"]').focus();
+	await keys();
+	// 목록의 줄에서는 구간을 복제하고 잘라 낸다
+	await rows.focus();
+	await page.keyboard.press('ControlOrMeta+d');
+	await expect(rows).toHaveCount(2);
+	await undo.click();
+	await expect(rows).toHaveCount(1);
+	await rows.focus();
+	await page.keyboard.press('ControlOrMeta+x');
+	await expect(rows).toHaveCount(0);
+	await undo.click();
+	await expect(rows).toHaveCount(1);
+});
