@@ -1,5 +1,5 @@
 // 밖에서 받는 함수. 배선이 scene-catalog 의 scanScenes 를 건다. 슬라이스끼리 import하지 않으므로 꼴은 JSON 으로 받는다.
-import type { JsonValue, RenderSignatures } from './generation.values.ts';
+import type { DrawingSignaturesJson, JsonValue } from './generation.values.ts';
 
 export type SceneListJson = {
 	scenes: { id: string; root: 'hub' | 'content'; dir: string; entry: 'svelte' | 'module'; preview: string | null }[];
@@ -38,8 +38,8 @@ export type SceneCheckInputJson = {
 		player: { html: string; js: string; css: string[] };
 		scenes: Record<string, { js: string; css: string[]; preview: JsonValue; meta: { [key: string]: JsonValue } }>;
 		themes: Record<string, { css: string; fonts: string[] }>;
-		/** 플레이어·장면·테마의 서명. 직접 조립한 세대에는 없다 */
-		signatures?: RenderSignatures;
+		/** 그림을 정하는 것의 서명: 묶는 코드(bake), 테마, 플레이어와 장면의 코드. 방금 묶은 세대에만 있다 */
+		drawing?: DrawingSignaturesJson & { bake: string; themes: [string, string][] };
 	};
 	scenes: string[];
 	contentRoot: string;

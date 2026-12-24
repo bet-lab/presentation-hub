@@ -148,11 +148,14 @@ export type JsonValue = string | number | boolean | null | JsonValue[] | { [key:
  * meta 는 장면 메타(장면 선언에서 JSON 으로 옮긴 부분)다. 여기서는 JSON 객체로만 다루고,
  * 그 꼴은 경계(generation.wire.ts 의 SceneMetaJson)가 읽고 쓸 때 본다.
  */
-export type RenderSignatures = {
-	player: string; bake: string; scenes: [string, string][]; themes: [string, string][];
-	/** 묶기 전의 코드로 만든 서명. 다른 장면을 고쳐 공용 청크가 달라져도 그대로라, 그려 보는 검사가 통과한 그림을 가릴 때 쓴다. */
-	drawing?: { player: string; scenes: [string, string][] };
-};
+export type RenderSignatures = { player: string; bake: string; scenes: [string, string][]; themes: [string, string][] };
+
+/**
+ * 묶기 전의 코드로 만든 플레이어와 장면의 서명. 다른 장면을 고쳐 공용 청크가 달라져도 그대로라, 그려 보는 검사가 통과한 그림을 가릴 때 쓴다.
+ * 세대의 id에 들지 않는 package.json까지 보므로 세대 목록에는 적지 않는다. 적으면 id가 같은 세대의 파일이 서로 달라, 반영이 캐시에 있는
+ * 세대와 견주다 거절한다.
+ */
+export type DrawingSignaturesJson = { player: string; scenes: [string, string][] };
 
 export type ManifestJson = {
 	/** 감시 경로의 해시와 그 파일 또는 폴더의 모듈에 닿는 장면들. */
@@ -171,6 +174,16 @@ export type ManifestJson = {
  * 빌드 결과에 이것을 싣는다. rule 은 theme-* 이름이고 message 는 걸린 줄 번호와 글을 담은 한국어다.
  */
 export type ThemeErrorJson = { theme: string; rule: string; message: string };
+
+/** 방금 묶은 세대의 그림 서명 */
+export class DrawingSignatures {
+	declare private readonly nominal: void;
+	private constructor(readonly json: DrawingSignaturesJson) {}
+
+	static of(json: DrawingSignaturesJson): DrawingSignatures {
+		return new DrawingSignatures(json);
+	}
+}
 
 /** 다 만든 세대의 목록 */
 export class Manifest {

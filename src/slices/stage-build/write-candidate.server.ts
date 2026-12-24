@@ -119,10 +119,10 @@ export async function baseManifest(
 	try {
 		const { commit, files } = await committedFiles(contentRoot, base);
 		const known = memory && recall(memory, await builderInputs(hubRoot, files));
-		if (known) return manifestToDraw(known.manifest);
+		if (known) return manifestToDraw(known);
 		return await withBuiltCandidate(
 			{ hubRoot, contentRoot, commit, testResources, memory }, readCheckout,
-			async ({ generation }) => manifestToDraw(generation.manifest)
+			async ({ generation }) => manifestToDraw(generation)
 		);
 	} catch {
 		return null;
@@ -152,7 +152,7 @@ async function inspect(
 	enter('theme');
 	if (generation.themeErrors.length) return generation.themeErrors.map((e) => `[${e.rule}] 테마 ${e.theme} ${e.message}`);
 	enter('deck');
-	const listed = await ports.listDecks(contentRoot, { ...generation, manifest: manifestToDraw(generation.manifest) });
+	const listed = await ports.listDecks(contentRoot, { ...generation, manifest: manifestToDraw(generation) });
 	if (listed.unreadable.length) return listed.unreadable.map(({ id }) => `덱 ${id}의 deck.json을 확인하세요.`);
 	const missing = listed.decks.filter((deck) => !Object.hasOwn(generation.manifest.themes, deck.theme));
 	if (missing.length) return missing.map(({ id, theme }) => `덱 ${id}의 테마 ${theme}를 찾을 수 없습니다.`);

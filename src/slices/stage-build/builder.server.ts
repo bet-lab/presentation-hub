@@ -25,6 +25,7 @@ import { checkContentPackage, declaredPackages, ensureInstalled } from './conten
 import {
 	ContentPackage,
 	Detail,
+	DrawingSignatures,
 	FsPath,
 	GenerationId,
 	InvalidGenerationId,
@@ -32,6 +33,7 @@ import {
 	Manifest,
 	SceneName,
 	ThemeName,
+	type DrawingSignaturesJson,
 	type ManifestJson
 } from './generation.values.ts';
 import {
@@ -547,13 +549,13 @@ const unreadable = (dir: string, error: unknown): BuildRejected =>
 		)
 	]);
 
-const built = (id: string, dir: string, manifest: ManifestJson): Built | BuildRejected => {
+const built = (id: string, dir: string, manifest: ManifestJson, drawing?: DrawingSignaturesJson): Built | BuildRejected => {
 	const genId = GenerationId.parse(id);
 	const genDir = FsPath.parse(dir);
 	if (genId instanceof InvalidGenerationId || genDir instanceof InvalidPath) {
 		return new BuildRejected([new CompileFailed(Detail.of(`세대의 id 나 폴더가 올바르지 않다: ${id} ${dir}`))]);
 	}
-	return new Built(new Generation(genId, genDir, Manifest.of(manifest)));
+	return new Built(new Generation(genId, genDir, Manifest.of(manifest)), drawing && DrawingSignatures.of(drawing));
 };
 
 /**
@@ -639,7 +641,6 @@ async function writeGeneration(
 		const lock = sourceDigest('lock', files.filter(({ path }) => path.root instanceof ContentPackage));
 		const player = createHash('sha256').update(lock).update(collected.digests.get(collected.player.js) ?? '')
 			.update(await readFile(join(tmp, PLAYER_HTML))).digest('hex');
-		const playerCode = collected.code.get(collected.player.js);
 		const manifest: ManifestJson = {
 			id, player: collected.player, scenes, themes: themeFiles,
 			sceneInputs: inputs.index,
@@ -647,16 +648,17 @@ async function writeGeneration(
 				player, bake,
 				scenes: Object.entries(scenes).map(([name, scene]) =>
 					[name, sourceDigest(collected.digests.get(scene.js) ?? '', inputs.sources.get(name) ?? [])]),
-				themes: themes.map(themeSignature),
-				...(playerCode && { drawing: {
-					player: createHash('sha256').update(lock).update(playerCode).update(await readFile(playerHtml)).digest('hex'),
-					scenes: Object.entries(scenes).flatMap(([name, scene]): [string, string][] => {
-						const code = collected.code.get(scene.js);
-						return code ? [[name, sourceDigest(code, inputs.sources.get(name) ?? [])]] : [];
-					})
-				} })
+				themes: themes.map(themeSignature)
 			}
 		};
+		const playerCode = collected.code.get(collected.player.js);
+		const drawing = playerCode ? {
+			player: createHash('sha256').update(lock).update(playerCode).update(await readFile(playerHtml)).digest('hex'),
+			scenes: Object.entries(scenes).flatMap(([name, scene]): [string, string][] => {
+				const code = collected.code.get(scene.js);
+				return code ? [[name, sourceDigest(code, inputs.sources.get(name) ?? [])]] : [];
+			})
+		} : undefined;
 		await writeFile(join(tmp, 'manifest.json'), `${JSON.stringify(manifest, null, '\t')}\n`);
 
 		const dir = join(gens, id);
@@ -684,7 +686,7 @@ async function writeGeneration(
 				return built(id, dir, raced.manifest);
 			}
 		}
-		return built(id, dir, manifest);
+		return built(id, dir, manifest, drawing);
 	} finally {
 		await rm(tmp, { recursive: true, force: true });
 	}

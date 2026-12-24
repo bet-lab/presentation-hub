@@ -7,6 +7,7 @@ import { builtinEnvironments } from 'vitest/runtime';
 import { openDeck } from '../../src/apps/decks.server.ts';
 import { openedDeckMediaUses } from '../../src/slices/deck-catalog/index.server.ts';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
+import { manifestToDraw } from '../../src/slices/stage-build/content-check.server.ts';
 import { buildGeneration, runBuilderProcess, sceneMetasOf, type BuildJson } from '../../src/slices/stage-build/index.server.ts';
 import { expandDeck, type JsonValue } from '../../src/slices/timeline/index.ts';
 import { copyFixtureContent, install, type FixtureContent } from '../helpers/content.ts';
@@ -52,10 +53,14 @@ const mustBuild = async (contentRoot: string, cacheDir: string, hubRoot = HUB): 
 };
 
 /** 그려 보는 검사가 다시 그릴 장면 */
-const changedDrawings = (first: Built['manifest'], next: Built['manifest']): string[] => {
-	const before = new Map(first.signatures?.drawing?.scenes);
-	return (next.signatures?.drawing?.scenes ?? []).filter(([id, code]) => before.get(id) !== code).map(([id]) => id);
+const changedDrawings = (first: Built, next: Built): string[] => {
+	const before = new Map(first.drawing?.scenes);
+	return (next.drawing?.scenes ?? []).filter(([id, code]) => before.get(id) !== code).map(([id]) => id);
 };
+
+/** 세대 폴더의 파일마다의 내용. 반영은 캐시에 id가 같은 세대가 있으면 모든 파일이 같은지 본다 */
+const filesIn = async ({ dir }: Built) =>
+	new Map(await Promise.all((await listFiles(dir)).map(async (file) => [file, await readFile(join(dir, file), 'base64')] as const)));
 
 const rules = (result: BuildJson): string[] => (result.ok ? [] : result.errors.map((e) => e.rule));
 
@@ -297,7 +302,7 @@ describe('buildGeneration', () => {
 		expect(after.get('sample-card')).not.toBe(before.get('sample-card'));
 		expect(after.get('title')).toBe(before.get('title'));
 		expect(edited.manifest.signatures?.player).toBe(first.manifest.signatures?.player);
-		expect(changedDrawings(first.manifest, edited.manifest)).toEqual(['sample-card']);
+		expect(changedDrawings(first, edited)).toEqual(['sample-card']);
 		// 서명 일부가 사라진 목록은 그 세대의 유효한 캐시가 아니다.
 		const fileOnDisk = join(edited.dir, 'manifest.json');
 		const incomplete = { ...edited.manifest, signatures: { ...edited.manifest.signatures, scenes: [] } };
@@ -326,9 +331,9 @@ describe('buildGeneration', () => {
 		await cp(root, moved, { recursive: true, filter: (from) => !from.split(sep).includes('node_modules') });
 
 		const [first, second] = [await mustBuild(root, await newCache()), await mustBuild(moved, await newCache())];
-		expect(changedDrawings(first.manifest, second.manifest)).toEqual([]);
-		expect(second.manifest.signatures?.drawing).toEqual(first.manifest.signatures?.drawing);
-		expect(first.manifest.signatures?.drawing?.scenes.map(([id]) => id)).toEqual(expect.arrayContaining(['lerp-card', 'sample-card']));
+		expect(changedDrawings(first, second)).toEqual([]);
+		expect(second.drawing).toEqual(first.drawing);
+		expect(first.drawing?.scenes.map(([id]) => id)).toEqual(expect.arrayContaining(['lerp-card', 'sample-card']));
 	});
 
 	it('그림을 정하는 코드의 서명은 캐시 폴더와 다른 장면에 매이지 않는다', async () => {
@@ -338,20 +343,26 @@ describe('buildGeneration', () => {
 		await writeFile(mark, '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>');
 		await writeFile(file, (await readFile(file, 'utf8')).replace('<script lang="ts">', "<script lang=\"ts\">\n\timport mark from './mark.svg';") + '\n<img src={mark} alt="" />\n');
 		const first = await mustBuild(content.root, await newCache());
-		expect(first.manifest.signatures?.drawing?.scenes).toHaveLength(Object.keys(first.manifest.scenes).length);
-		const again = await mustBuild(content.root, await newCache());
-		expect(again.manifest.signatures).toEqual(first.manifest.signatures);
+		expect(first.drawing?.scenes).toHaveLength(Object.keys(first.manifest.scenes).length);
+		const { bake, themes } = first.manifest.signatures ?? {};
+		expect(manifestToDraw(first).drawing).toEqual({ ...first.drawing, bake, themes });
+		// 라이브의 캐시와 검사용 캐시는 깊이도 다르다
+		const deep = join(await newCache(), 'checks/candidate');
+		await mkdir(deep, { recursive: true });
+		const again = await mustBuild(content.root, deep);
+		expect(again.drawing).toEqual(first.drawing);
+		expect(await filesIn(again)).toEqual(await filesIn(first));
 
 		await writeFile(mark, '<svg xmlns="http://www.w3.org/2000/svg" width="2" height="1"/>');
-		expect(changedDrawings(first.manifest, (await mustBuild(content.root, await newCache())).manifest)).toEqual(['sample-card']);
+		expect(changedDrawings(first, await mustBuild(content.root, await newCache()))).toEqual(['sample-card']);
 		await writeFile(mark, '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>');
 
 		// 런타임의 다른 함수를 쓰면 공용 청크가 달라져, 고치지 않은 장면의 묶은 파일도 바뀐다
 		await writeFile(file, await readFile(file, 'utf8') + '\n<input class={{ wide: true }} value="1" onclick={() => 1} hidden />\n');
 		const edited = await mustBuild(content.root, await newCache());
 		expect(new Map(edited.manifest.signatures?.scenes).get('title')).not.toBe(new Map(first.manifest.signatures?.scenes).get('title'));
-		expect(changedDrawings(first.manifest, edited.manifest)).toEqual(['sample-card']);
-		expect(edited.manifest.signatures?.drawing?.player).toBe(first.manifest.signatures?.drawing?.player);
+		expect(changedDrawings(first, edited)).toEqual(['sample-card']);
+		expect(edited.drawing?.player).toBe(first.drawing?.player);
 	});
 
 	it('코드가 그대로여도 package.json이 묶는 법을 바꾸면 그 파일에 걸리는 장면의 서명이 달라진다', async () => {
@@ -371,19 +382,26 @@ describe('buildGeneration', () => {
 		await put(scene, (await readFile(join(root, scene), 'utf8')).replace(
 			'<script lang="ts">', "<script lang=\"ts\">\n\timport { mark as a } from 'marks/a';\n\timport { mark as b } from 'marks/b';"
 		) + '\n<b>{a}{b}</b>\n');
-		const { manifest: first } = await mustBuild(root, await newCache());
+		const first = await mustBuild(root, await newCache());
 
 		// 이름 둘이 가리키는 파일만 맞바꾸고, 다른 장면 하나의 폴더에만 선언을 둔다
 		await marks({ './a': './b.js', './b': './a.js' });
 		await put('scenes/lerp-card/package.json', '{"type":"module","sideEffects":false}');
-		const { manifest: swapped } = await mustBuild(root, await newCache());
+		const swapped = await mustBuild(root, await newCache());
 		expect(changedDrawings(first, swapped).toSorted()).toEqual(['lerp-card', 'sample-card']);
 
 		// 내용의 선언은 내용의 모든 장면에 닿고 허브의 장면에는 닿지 않는다
 		await put('package.json', JSON.stringify({ ...declared, sideEffects: false }));
-		const { manifest: bare } = await mustBuild(root, await newCache());
+		const bare = await mustBuild(root, await newCache());
 		expect(changedDrawings(swapped, bare).toSorted()).toEqual((await readdir(join(root, 'scenes'))).toSorted());
-		expect(bare.signatures?.drawing?.player).toBe(first.signatures?.drawing?.player);
+		expect(bare.drawing?.player).toBe(first.drawing?.player);
+
+		// 묶음에 닿지 않는 칸은 세대를 바꾸지 않는다. 그 세대를 반영할 수 있게 달라진 서명을 파일로 남기지 않는다
+		await put('package.json', JSON.stringify({ ...declared, sideEffects: false, description: '설명' }));
+		const described = await mustBuild(root, await newCache());
+		expect(described.manifest.id).toBe(bare.manifest.id);
+		expect(described.drawing).not.toEqual(bare.drawing);
+		expect(await filesIn(described)).toEqual(await filesIn(bare));
 	});
 
 	it('다른 장면 때문에 함께 쓰는 컴포넌트의 스타일이 나뉘고 차례가 뒤집혀도 고치지 않은 장면의 서명은 그대로다', async () => {
@@ -414,7 +432,7 @@ describe('buildGeneration', () => {
 		const before = await style(first);
 		expect(before.order).toEqual(['.badge', '.frame']);
 		expect(await style(more)).toEqual({ count: before.count + 1, order: ['.frame', '.badge'] });
-		expect(changedDrawings(first.manifest, more.manifest)).toEqual(['only-badge']);
+		expect(changedDrawings(first, more)).toEqual(['only-badge']);
 	});
 
 	it('테마 파일만 고쳐도 세대 id 가 달라지고, 새 세대의 manifest.themes.plain.css 가 가리키는 파일에 고친 값이 있다', async () => {

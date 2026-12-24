@@ -4,7 +4,7 @@ import { drawingInput, passKey } from './passed.server.ts';
 
 const manifestOf = ({ bake = 'b', player = 'p', card = 'c', ink = 'i' } = {}): ManifestJson => ({
 	id: 'g', player: { html: 'player.html', js: 'player.js', css: [] }, scenes: {}, themes: {},
-	signatures: { bake, themes: [['default', 'd'], ['ink', ink]], drawing: { player, scenes: [['card', card], ['note', 'n']] } }
+	drawing: { bake, player, themes: [['default', 'd'], ['ink', ink]], scenes: [['card', card], ['note', 'n']] }
 });
 
 const deck: DeckJson = {
@@ -36,11 +36,9 @@ it('검사의 판, 브라우저, 묶는 코드·플레이어·장면·테마의 
 });
 
 it('서명이 없거나 그 장면·테마의 서명이 빠졌으면 열쇠를 만들지 않는다', () => {
-	const { signatures, ...unsigned } = manifestOf();
-	if (!signatures?.drawing) throw new Error('서명이 없다');
-	const { drawing, ...others } = signatures;
+	const { drawing, ...unsigned } = manifestOf();
+	if (!drawing) throw new Error('서명이 없다');
 	for (const manifest of [
-		unsigned, { ...unsigned, signatures: others }, { ...unsigned, signatures: { ...signatures, themes: [] } },
-		{ ...unsigned, signatures: { ...signatures, drawing: { ...drawing, scenes: [] } } }
+		unsigned, { ...unsigned, drawing: { ...drawing, themes: [] } }, { ...unsigned, drawing: { ...drawing, scenes: [] } }
 	]) expect(drawingInput(manifest, deck)).toBeNull();
 });

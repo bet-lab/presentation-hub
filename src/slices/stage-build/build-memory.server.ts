@@ -4,9 +4,10 @@ import { lstat, readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { gitText } from '../../platform/git.server.ts';
 import { declaredPackages } from './content-package.server.ts';
+import type { DrawingSignaturesJson } from './generation.values.ts';
 import type { BuiltGenerationJson, SourcePinJson } from './generation.wire.ts';
 
-export type PinnedGeneration = BuiltGenerationJson & { sourcePins: SourcePinJson[] };
+export type PinnedGeneration = BuiltGenerationJson & { sourcePins: SourcePinJson[]; drawing?: DrawingSignaturesJson };
 /** 세대 폴더는 후보와 함께 지워졌다. 답의 목록만 다시 쓸 수 있어 폴더는 담지 않는다. */
 export type RememberedAnswer = Omit<PinnedGeneration, 'dir'>;
 /** 열쇠마다의 답. 나중에 쓴 것이 뒤에 온다. */
@@ -91,10 +92,10 @@ export function recall(memory: BuildMemory, key: string): RememberedAnswer | und
 }
 
 /** 테마에 걸린 답은 남기지 않는다. */
-export function remember(memory: BuildMemory, key: string, { manifest, themeErrors, sourcePins }: PinnedGeneration): void {
+export function remember(memory: BuildMemory, key: string, { manifest, themeErrors, sourcePins, drawing }: PinnedGeneration): void {
 	if (themeErrors.length) return;
 	memory.delete(key);
-	memory.set(key, { manifest, themeErrors, sourcePins });
+	memory.set(key, { manifest, themeErrors, sourcePins, drawing });
 	for (const old of memory.keys()) {
 		if (memory.size <= LIMIT) return;
 		memory.delete(old);

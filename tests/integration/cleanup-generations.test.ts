@@ -129,7 +129,8 @@ it('실제 빌드·캐시 적중과 검증 후 저장 도중에는 정리를 미
 	const built = await buildGeneration(input, scanScenes, HUB_THEME_CONTRACT, quietLog);
 	if (!built.ok) throw new Error(JSON.stringify(built.errors));
 	const checkBusy = async () => { expect(await clean()).toEqual({ entries: [], skipped: true }); };
-	expect(await buildGeneration(input, scanScenes, HUB_THEME_CONTRACT, quietLog, checkBusy)).toEqual(built);
+	// 그림 서명은 묶은 자리에서만 안다. 캐시에서 찾은 세대의 답에는 싣지 않는다.
+	expect(await buildGeneration(input, scanScenes, HUB_THEME_CONTRACT, quietLog, checkBusy)).toEqual({ ...built, drawing: undefined });
 	await withPreparedGeneration(cacheDir, built, async (_, install) => {
 		await checkBusy();
 		await install();
@@ -283,6 +284,7 @@ it('큰 그림은 적중 때 디스크에 복사하지 않고, 해시 뒤 원본
 	// 같은 바이트를 다시 써도 세대는 재사용하고, 그 그림의 파일 상태만 이번 사본에서 가져온다.
 	expect(await build()).toEqual({
 		...cold,
+		drawing: undefined,
 		sourcePins: cold.sourcePins?.map((pin) => pin[0] === restored[0] && pin[1] === restored[1] ? restored : pin)
 	});
 	expect((await stat(cold.dir)).ino).toBe(before.ino);

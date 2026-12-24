@@ -18,7 +18,7 @@ import {
 	type BuildOutcome,
 	type Rejection
 } from './build.model.ts';
-import { GenerationId, InvalidGenerationId, type JsonValue, type ManifestJson, type ThemeErrorJson } from './generation.values.ts';
+import { GenerationId, InvalidGenerationId, type DrawingSignaturesJson, type JsonValue, type ManifestJson, type ThemeErrorJson } from './generation.values.ts';
 import {
 	SceneCssFontForeign,
 	SceneCssFontUnresolved,
@@ -53,7 +53,8 @@ type ScanNotes = { skipped?: SkippedJson[] };
 export type SourcePinJson = [base: 'hub-src' | 'content', path: string, stamp: string, digest?: string];
 /** 검사한 글꼴의 실제 폴더와 이곳의 고지를 함께 내보내는 테마. */
 export type FontNoticeFolderJson = [base: 'hub-src' | 'content', folder: string, theme: string];
-export type BuildJson = (({ ok: true; sourcePins?: SourcePinJson[]; fontNoticeFolders?: FontNoticeFolderJson[] } & BuiltGenerationJson) | { ok: false; errors: BuildErrorJson[] }) & ScanNotes;
+/** drawing 은 방금 묶은 세대에만 있다. 캐시에서 찾은 세대는 묶기 전의 모듈을 모른다. */
+export type BuildJson = (({ ok: true; sourcePins?: SourcePinJson[]; fontNoticeFolders?: FontNoticeFolderJson[]; drawing?: DrawingSignaturesJson } & BuiltGenerationJson) | { ok: false; errors: BuildErrorJson[] }) & ScanNotes;
 export type BuildRequestJson = { hubRoot: string; contentRoot: string; cacheDir: string; isolatedInstall?: boolean };
 
 /**
@@ -182,10 +183,7 @@ const digest = v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/));
 const signatures = v.array(v.tuple([v.string(), digest]));
 const ManifestShape = v.object({
 	sceneInputs: v.optional(v.array(v.tuple([digest, v.array(v.string())]))),
-	signatures: v.optional(v.object({
-		player: digest, bake: digest, scenes: signatures, themes: signatures,
-		drawing: v.exactOptional(v.object({ player: digest, scenes: signatures }))
-	})),
+	signatures: v.optional(v.object({ player: digest, bake: digest, scenes: signatures, themes: signatures })),
 	id: v.string(),
 	player: v.object({ html: v.string(), js: v.string(), css: v.array(v.string()) }),
 	scenes: TableShape,
@@ -200,6 +198,7 @@ const BuildShape = v.variant('ok', [
 	v.object({
 		skipped, ok: v.literal(true), dir: v.string(), manifest: ManifestShape, themeErrors: v.array(ThemeErrorShape),
 		sourcePins: v.exactOptional(v.array(v.union([v.strictTuple([...sourcePin, digest]), v.strictTuple(sourcePin)]))),
+		drawing: v.exactOptional(v.object({ player: digest, scenes: signatures })),
 		fontNoticeFolders: v.optional(v.array(v.tuple([v.picklist(['hub-src', 'content']), v.string(), v.string()])))
 	}),
 	v.object({ skipped, ok: v.literal(false), errors: v.array(ErrorShape) })
@@ -621,6 +620,7 @@ export function toBuildJson(
 			ok: true,
 			dir: outcome.generation.dir.text,
 			sourcePins, fontNoticeFolders,
+			...(outcome.drawing && { drawing: outcome.drawing.json }),
 			manifest: outcome.generation.manifest.json,
 			themeErrors: themeErrors.map((error) => ({ ...error, message: buildMessage(error.message, scope) }))
 		};

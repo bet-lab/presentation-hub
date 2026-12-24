@@ -25,7 +25,7 @@ import {
 	type MediaStep,
 	type TypeStep
 } from './content-check.model.ts';
-import { Detail, FsPath, InvalidPath, SceneName, type ManifestJson } from './generation.values.ts';
+import { Detail, FsPath, InvalidPath, SceneName, type DrawingSignaturesJson } from './generation.values.ts';
 import { isJsonValue, type BuiltGenerationJson } from './generation.wire.ts';
 import type {
 	CheckMedia,
@@ -65,15 +65,21 @@ async function contentFolderOf(cwd: string, self: string): Promise<string | Outs
 	return linked !== null && linked === (await realpath(self)) ? real : new OutsideContentFolder(fsPath(real));
 }
 
+/** 빌더의 답이나 기억한 답에서 그려 보는 검사가 쓰는 것 */
+type DrawnBuild = Pick<BuiltGenerationJson, 'manifest'> & { drawing?: DrawingSignaturesJson };
+
 /** 세대의 목록을 그려 보는 검사가 받는 꼴로 옮긴다. 미리보기가 JSON 값이 아니면 세대를 만든 쪽의 결함이라 던진다 */
-export function manifestToDraw(manifest: ManifestJson): SceneCheckInputJson['manifest'] {
+export function manifestToDraw({ manifest, drawing }: DrawnBuild): SceneCheckInputJson['manifest'] {
 	const scenes: SceneCheckInputJson['manifest']['scenes'] = {};
 	for (const [id, scene] of Object.entries(manifest.scenes)) {
 		if (!isJsonValue(scene.preview)) throw new Error(`세대의 목록에 적힌 미리보기가 JSON 값이 아니다: ${id}`);
 		scenes[id] = { js: scene.js, css: scene.css, preview: scene.preview, meta: scene.meta };
 	}
 	const { id, player, themes, signatures } = manifest;
-	return { id, player, scenes, themes, ...(signatures && { signatures }) };
+	return {
+		id, player, scenes, themes,
+		...(signatures && drawing && { drawing: { ...drawing, bake: signatures.bake, themes: signatures.themes } })
+	};
 }
 
 const failureLine = (f: SceneCheckJson['failures'][number]): Detail =>
@@ -108,7 +114,7 @@ const nullPreviews = (picked: PickedScenes, skipped: readonly string[]): SceneCh
  * 돌려준다
  */
 async function drawStep(
-	built: Pick<BuiltGenerationJson, 'manifest'> & { dir: string | null },
+	built: DrawnBuild & { dir: string | null },
 	listed: SceneListJson | null,
 	pickScenes: PickScenes,
 	roots: { hubRoot: string; contentRoot: string },
@@ -123,7 +129,7 @@ async function drawStep(
 			if (scenes.length > 0) throw new Error('그려 볼 세대 폴더가 없다');
 			return new ScenesPassed([], []);
 		}
-		const result = await checkScenes({ generationDir: built.dir, manifest: manifestToDraw(built.manifest), scenes, ...roots });
+		const result = await checkScenes({ generationDir: built.dir, manifest: manifestToDraw(built), scenes, ...roots });
 		const failures = [...result.failures, ...nullPreviews(picked, result.skipped)];
 		if (failures.length > 0) return new ScenesFailed(failures.map(failureLine));
 		if (!result.ok) throw new Error('그려 보는 검사가 찾은 것 없이 실패를 알렸다');
@@ -329,7 +335,7 @@ async function typeStep(hubRoot: string, contentRoot: string, config?: string): 
  */
 export async function checkCandidateContent(
 	roots: { hubRoot: string; contentRoot: string },
-	generation: Pick<BuiltGenerationJson, 'manifest'> & { dir: string | null },
+	generation: DrawnBuild & { dir: string | null },
 	config: string | null,
 	ports: { listScenes: ListScenes; checkMedia: CheckMedia; checkScenes: CheckScenes; reportLibrary?: (issue: string) => void },
 	enter: (step: 'media' | 'type' | 'scene') => void

@@ -10,15 +10,15 @@ export const CHECK_VERSION = 'scene-check-v1';
 /** 통과한 기록. 쓰기를 검사하는 서버만 준다. */
 export type PassRecord = { read(): Promise<ReadonlySet<string>>; add(keys: readonly string[]): Promise<void> };
 
-const signatureOf = (list: readonly [string, string][] | undefined, name: string) =>
-	list?.find(([id]) => id === name)?.[1];
+const signatureOf = (list: readonly [string, string][], name: string) => list.find(([id]) => id === name)?.[1];
 
 /** 그림 하나를 정하는 내용의 입력. 미리보기와 멈춤점, 캔버스는 덱에 들어 있다. 서명이 하나라도 없으면 null이다. */
 export function drawingInput(manifest: ManifestJson, deck: DeckJson): string | null {
-	const { bake, themes, drawing } = manifest.signatures ?? {};
-	const scenes = deck.segments.map(({ scene }) => signatureOf(drawing?.scenes, scene));
+	if (!manifest.drawing) return null;
+	const { bake, player, themes, scenes } = manifest.drawing;
+	const drawn = deck.segments.map(({ scene }) => signatureOf(scenes, scene));
 	const theme = signatureOf(themes, deck.theme);
-	return bake && drawing && theme && scenes.every(Boolean) ? JSON.stringify([bake, drawing.player, theme, scenes, deck]) : null;
+	return theme && drawn.every(Boolean) ? JSON.stringify([bake, player, theme, drawn, deck]) : null;
 }
 
 export const passKey = (browser: string, input: string, version = CHECK_VERSION): string =>

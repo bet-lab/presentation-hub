@@ -34,7 +34,7 @@ function manifestOf(change: Partial<{ player: string; card: string; ink: string;
 	return {
 		id: 'g', player: { html: 'player.html', js: 'player.js', css: [] }, scenes: { card: scene('card'), note: scene('note') },
 		themes: { default: { css: 'd.css', fonts: [] }, ink: { css: 'i.css', fonts: [] } },
-		signatures: { bake: 'b', themes: [['default', 'd'], ['ink', ink]], drawing: { player, scenes: [['card', card], ['note', 'n']] } }
+		drawing: { bake: 'b', player, themes: [['default', 'd'], ['ink', ink]], scenes: [['card', card], ['note', 'n']] }
 	};
 }
 
@@ -181,7 +181,7 @@ it('브라우저의 판이 바뀌면 다시 그리되 받을 쪽이 이미 가�
 	// 받을 쪽을 읽지 못하면 그린 적 없는 것을 모두 그린다
 	expect((await run(next, async () => { throw new Error('읽지 못함'); })).drawn).toEqual(all.filter((name) => name.includes('note')));
 	state.browser = 'chromium/3';
-	const unsigned = { ...manifestOf(), signatures: undefined };
+	const unsigned = { ...manifestOf(), drawing: undefined };
 	for (const before of [unsigned, manifestOf({ title: '다른 미리보기' }), manifestOf({ player: 'x' }), { ...manifestOf(), scenes: {} }]) {
 		state.browser += '0';
 		expect((await run(manifestOf(), async () => before)).drawn).toEqual(all);
@@ -190,7 +190,7 @@ it('브라우저의 판이 바뀌면 다시 그리되 받을 쪽이 이미 가�
 
 it('서명이 없는 세대는 늘 그리고, 그리는 사이 브라우저가 바뀌면 남기지 않는다', async () => {
 	const { dir, run, state } = await checker();
-	const unsigned = { ...manifestOf(), signatures: undefined };
+	const unsigned = { ...manifestOf(), drawing: undefined };
 	expect((await run(unsigned)).drawn).toEqual(all);
 	expect((await run(unsigned, async () => unsigned)).drawn).toEqual(all);
 	state.during = () => { state.browser = 'chromium/2'; };

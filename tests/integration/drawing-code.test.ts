@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { Rolldown } from 'vite';
 import { expect, it, onTestFinished } from 'vitest';
@@ -79,13 +79,18 @@ it('CSS는 붙는 차례로 이은 글을 본다. 여러 파일로 나뉘는 자
 	expect(codeOf(modules, { css: ['p{}b{}\n'] })).not.toBe(base);
 });
 
-it('모듈의 위에 있는 package.json이 하나라도 달라지면 서명이 다르다. 설치한 패키지는 그 패키지의 것까지만 본다', async () => {
+async function folder() {
 	const { dir, cleanup } = await tempDir('ph-drawing-code-');
 	onTestFinished(cleanup);
 	const put = async (path: string, text: string) => {
 		await mkdir(dirname(join(dir, path)), { recursive: true });
 		await writeFile(join(dir, path), text);
 	};
+	return { dir, put };
+}
+
+it('모듈의 위에 있는 package.json이 하나라도 달라지면 서명이 다르다. 설치한 패키지는 그 패키지의 것까지만 본다', async () => {
+	const { dir, put } = await folder();
 	const color = join(dir, 'node_modules/color/lib/index.js');
 	const scene = dir + '/scenes/card/scene.ts';
 	const code = () => codeOf({ [scene]: { code: 'scene', to: [color, '\0virtual'] }, [color]: { code: 'color' }, '\0virtual': { code: 'virtual' } }, { dir });
@@ -107,6 +112,20 @@ it('모듈의 위에 있는 package.json이 하나라도 달라지면 서명이 
 		await put(path, '{"sideEffects":false}');
 		expect(code(), path).toBe(now);
 	}
+	// 글이 같아도 다른 폴더에 있으면 가리키는 파일이 다르다
+	await rename(join(dir, 'scenes/card/package.json'), join(dir, 'scenes/package.json'));
+	expect(seen.has(code())).toBe(false);
+});
+
+it('빌드마다 자리가 다른 폴더는 깊이가 달라도 서명이 같다', async () => {
+	const { dir, put } = await folder();
+	const codeAt = async (place: string) => {
+		const at = join(dir, place);
+		await put(place + '/scenes/card/package.json', '{"type":"module"}');
+		await put(place + '/package.json', '{}');
+		return codeOf({ [at + '/scenes/card/scene.ts']: { code: 'scene' } }, { dir: at });
+	};
+	expect(await codeAt('checks/candidate/sources')).toBe(await codeAt('sources'));
 });
 
 it('코드를 읽지 못한 모듈이 있으면 서명을 만들지 않는다', () => {
