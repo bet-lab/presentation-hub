@@ -108,7 +108,8 @@ describe('한 동작의 적용과 역연산', () => {
 		['발표', '발표 사본'], ['발표 사본', '발표 사본 2'], ['발표 사본 2', '발표 사본 3'], ['발표 사본 9', '발표 사본 10'],
 		['사본', '사본 사본']
 	])('「%s」의 사본 제목은 「%s」', (title, copied) => {
-		expect(accept(duplicateDeck({ ...deck, title }, 'copy', scenes)).deck.title).toBe(copied);
+		const source = { ...deck, title };
+		expect(accept(duplicateDeck(source, 'copy', scenes)).deck.title).toBe(copied);
 	});
 });
 

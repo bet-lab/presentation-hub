@@ -7,7 +7,7 @@ import { readDeckFolder, readMediaFiles } from './committed-files.server.ts';
 import { prepareDeckMedia } from './deck-media.server.ts';
 import { createDeckUploads } from './deck-upload.server.ts';
 import { validWorkspace } from './library.wire.ts';
-import type { DeckMediaPorts, DeckSavePorts } from './ports.ts';
+import type { DeckSavePorts, EditorMediaPorts } from './ports.ts';
 import type { Access, ResourceAccess } from './resource-access.server.ts';
 import { regularFile } from './worktree.server.ts';
 import { conditionalJson, decode, fileTag, invalid, refused, responseHeaders, stale } from './write-request.server.ts';
@@ -39,7 +39,7 @@ async function readOnly(root: string, path: string) {
 }
 
 /** 붙여 넣을 구간의 매체 가운데 이 작업 공간에 넣을 수 없는 것을 저장 전에 알려 준다. */
-function presence(access: ResourceAccess, media: DeckMediaPorts, request: Request, path: string, name?: string) {
+function presence(access: ResourceAccess, media: EditorMediaPorts, request: Request, path: string, name?: string) {
 	const refs = new URL(request.url).searchParams.getAll('ref');
 	if (!refs.length || refs.length > 64 || !refs.every((ref) => /^[a-f0-9]{64}$/.test(ref))) {
 		return refused(400, '확인할 매체를 1개에서 64개까지 적어 주세요.');
