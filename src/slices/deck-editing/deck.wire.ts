@@ -639,12 +639,18 @@ export function checkPreview(scene: { id: string; version: number; [key: string]
 	return issue ? `${issue.path.replace(/^\/segments\/0\//, '')} ${issue.message}` : null;
 }
 
+/** 목록에서 원본과 가리도록 사본의 제목 뒤에 「사본」을 붙이고, 이미 붙었으면 번호를 올린다. */
+function copyTitle(title: string) {
+	const [, name, number = '1'] = /^(.*) 사본(?: (\d+))?$/s.exec(title) ?? [];
+	return name === undefined ? title + ' 사본' : name + ' 사본 ' + (Number(number) + 1);
+}
+
 /** 폴더 복사와 중복 확인은 쓰기 큐가 맡는다. 복제본은 항상 바로 앞 원본을 가리킨다. */
 export function duplicateDeck(source: { id: string }, newId: string, scenes: unknown): OpenDeckJson {
 	if (source.id === newId) return rejected([issue('duplicate-deck-id', ['id'], '복제할 덱에는 원본과 다른 id를 쓴다')]);
 	const metas = readSceneMetas(scenes);
 	const original = parseDeck(source, { id: source.id, scenes: metas });
 	if (!original.ok) return original;
-	const copy = { ...structuredClone(original.deck), id: newId, derivedFrom: source.id };
+	const copy = { ...structuredClone(original.deck), id: newId, title: copyTitle(original.deck.title), derivedFrom: source.id };
 	return parseDeck(copy, { id: newId, scenes: metas });
 }
