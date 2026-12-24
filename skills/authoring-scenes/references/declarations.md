@@ -40,7 +40,7 @@ Use the following `tsconfig.json` so type checking resolves the host packages an
 
 ## Lay out the files
 
-Inside `scenes/<id>/` put `scene.ts`, exactly one of `Scene.svelte` and `mount.ts`, and optionally `preview.json` containing the props object itself. Avoid device paths. The hub ignores incomplete or invalidly named folders during discovery. Put shared code in `scenes/_shared/`. Reserve `title`, `section`, `two-column`, `big-number`, `chart`, `full-image`, `pan-board`, `placeholder` and `free-layout` for the built-ins.
+Inside `scenes/<id>/` put `scene.ts`, exactly one of `Scene.svelte` and `mount.ts`, and optionally `preview.json` containing the props object itself. Avoid device paths. The hub ignores incomplete or invalidly named folders during discovery. Put shared code in `scenes/_shared/`. Reserve `title`, `section`, `two-column`, `big-number`, `chart`, `full-image`, `pan-board`, `placeholder`, `free-layout`, `key-question`, `comparison` and `timeline` for the built-ins.
 
 ```ts
 import { defineScene, list, media, text } from '@presentation-hub/scene-kit';
@@ -64,12 +64,26 @@ Node loads this file during the build. Keep DOM access and rendering in the rend
 | --- | --- |
 | `text({ label })` | String |
 | `media({ label, pixels })` | Original media reference. Set `pixels: true` for pixel reads and WebGL textures. |
-| `number({ label, min, max, step })` | Finite number. Bounds and step are optional. Keep `min ≤ max` and a positive step. |
+| `number({ label, min, max, step, unit })` | Finite number. Bounds, step and unit are optional. Keep `min ≤ max` and a positive step. |
+| `boolean({ label })` | `true` or `false` |
 | `color({ label })` | Theme color name. Use it as `style:color="var({props.accent})"`. |
 | `select({ label, options })` | One of a nonempty list of unique strings |
-| `list(field)` | Array of the inner field type, including nested lists |
+| `list(field, { description })` | Array of the inner field type, including nested lists. The second argument is optional. |
 | `beat({ label })` | Integer stop number in the file. The stage passes the corresponding progress. |
 | `variant({ label, tag, cases })` | Object containing the string discriminator and exactly the fields of the selected case |
+
+Every field also accepts an optional `description`. The editor shows it under the field name and reads it to screen readers, so write one short sentence for the person filling in the deck. A list has no name of its own, so its description goes in the second argument and appears once above the items. `unit` is text shown at the end of a number input, such as `px`, `°` or `%`. The saved value stays a bare number. Descriptions and units must be nonempty strings. Leave them out when the label says enough. The editor menu shows `select` options and `variant` cases as written. Only the values the built-in scenes use, such as `text`, `image` and `bar`, have Korean display names, so choose strings a person can read.
+
+A `boolean` field accepts only `true` or `false`. A new item in a list of booleans starts at `false`. A new field in a variant case starts at the value that `preview.json` gives for that case, or at `false` when it gives none. Adding one to a scene that decks already use changes its fields, so raise `version` and fill it in `migrate`.
+
+```ts
+props: {
+    name: text({ label: 'Name' }),
+    value: number({ label: 'Value', unit: '%', min: 0, max: 100, description: 'Share of the work that is done.' }),
+    showGoal: boolean({ label: 'Show goal line', description: 'Draws a vertical line at the goal.' }),
+    goal: number({ label: 'Goal', unit: '%', min: 0, max: 100 })
+}
+```
 
 Give `cases` at least one entry. Keep the `tag` key out of every case's fields. Nest fields as needed, including `list(variant(...))`. Use the discriminator to narrow `PropsOf`. Diagnostics include the path into the nested value.
 

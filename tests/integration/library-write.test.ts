@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, expect, it, vi } from 'vitest';
 import { inWriteQueue } from '../../src/platform/write-queue.server.ts';
-import { createExperimentOwner, prepareWriter } from '../../src/slices/content-landing/index.server.ts';
+import { createExperimentOwner, prepareWriter, HUB_COMMAND_VERSION } from '../../src/slices/content-landing/index.server.ts';
 import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
 import { HUB, tempDir } from '../helpers/build.ts';
 import { builderBarrier } from '../helpers/builder-barrier.ts';
@@ -162,7 +162,7 @@ it('같은 파일은 먼저 온 한 건만, 다른 파일은 직전 커밋 위�
 });
 
 const command = (hub: Hub, endpoint: string, payload: object) => fetch(hub.url + '/api/hub/' + endpoint, {
-	method: 'POST', headers: { origin: hub.url, 'content-type': 'application/json', 'x-hub-command-version': '1' },
+	method: 'POST', headers: { origin: hub.url, 'content-type': 'application/json', 'x-hub-command-version': HUB_COMMAND_VERSION },
 	body: JSON.stringify(payload)
 });
 

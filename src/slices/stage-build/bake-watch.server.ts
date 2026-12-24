@@ -26,6 +26,11 @@ const GROUPS = {
 	objects: /^[0-9a-f]{2}$/,
 	derived: HASH
 };
+/**
+ * 재귀 감시가 살아 있어도 알림이 빠진 변화를 찾으려고 전체를 한 바퀴 대조하는 간격(눈금의 수). 덱은 1초, 매체는 30초다.
+ * 매체가 많으면 한꺼번에 대조하는 동안 이벤트 루프가 막히므로 눈금마다 나눠 본다
+ */
+const ROUND_TICKS = { decks: 4, meta: 120, objects: 120, derived: 120 };
 /** 뿌리 아래 한 층만 열어 그 안의 입력 파일만 본다. */
 type Area = keyof typeof GROUPS;
 /** 덱 id 또는 해시 → 파일의 서명. 같은 원본의 관계 파일들은 함께 견준다. */
@@ -90,7 +95,7 @@ function snapshot(
 	return out;
 }
 
-/** 감시를 걸기 전에 없던 뿌리와 통째로 교체된 뿌리도 찾는다. 재귀 감시에서는 뿌리와 링크로 이은 입력만 주기적으로 대조한다. */
+/** 감시를 걸기 전에 없던 뿌리와 통째로 교체된 뿌리도 찾는다. 재귀 감시에서는 뿌리와 링크로 이은 입력을 눈금마다 보고, 나머지는 나눠서 대조한다. */
 function watchArea(o: Omit<Options, 'objectHomes'>, area: Area, root: string): InputWatch {
 	const groups = new Map<string, Snapshot>();
 	// 폴더 링크와 덱은 한 묶음 전체(null), 일반 매체 폴더는 링크된 파일만 해시별로 기억한다.
@@ -265,12 +270,32 @@ function watchArea(o: Omit<Options, 'objectHomes'>, area: Area, root: string): I
 			fail(error);
 		}
 	};
+	let round: string[] = [];
+	let share = 0;
+	let ticks = 0;
+	/** 재귀 감시의 알림이 빠진 변화를 찾는다. 서명이 달라진 것만 알리므로 뒤늦게 온 알림과 겹치지 않는다. */
+	const sweep = (): void => {
+		if (closed || !watcher || !RECURSIVE || !directory) return;
+		const { path } = directory;
+		try {
+			if (ticks++ % ROUND_TICKS[area] === 0) {
+				const listed = (present(() => readdirSync(path)) ?? []).map((name) => lookupGroup(area, name));
+				// 이름이 사라진 묶음도 앞서 읽은 목록에서 찾는다.
+				round = [...new Set([...groups.keys(), ...listed.filter((group) => GROUPS[area].test(group))])];
+				share = Math.ceil(round.length / ROUND_TICKS[area]);
+			}
+			for (const group of round.splice(0, share)) inspect(path, group, fail);
+		} catch (error) {
+			fail(error);
+		}
+	};
 	scan();
 	initial = false;
 	const timer = setInterval(() => {
 		const force = recheck;
 		recheck = false;
 		scan(force);
+		if (!force) sweep();
 	}, POLL_MS);
 	timer.unref();
 	return {

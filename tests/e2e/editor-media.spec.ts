@@ -1,8 +1,10 @@
 /** 편집기에서 기기 파일과 공개 원본을 골라 실제 매체·메타·덱이 함께 저장되는지 확인한다. */
-import { readFile } from 'node:fs/promises';
+import { readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import { expect, type Page } from '@playwright/test';
+import { expect, type Page, type Route } from '@playwright/test';
 import { PNG } from 'pngjs';
+import type { DeckJson } from '../../src/slices/deck-editing/index.ts';
+import { HUB } from '../helpers/build.ts';
 import { button, select, stage, test } from '../helpers/editor-controls.ts';
 import { loaded } from '../helpers/library-e2e.ts';
 import { deviceMedia, metaPath, objectAt, sha256 } from '../helpers/media-add.ts';
@@ -94,5 +96,69 @@ test('파일 선택과 같은 그림 다시 놓기는 각각 한 번만 저장�
 			await expect(picture).toHaveJSProperty('naturalWidth', changed ? 96 : 964);
 			await talk.close();
 		});
+	}
+});
+
+test('내용 폴더에 없는 예시 그림 때문에 저장이 거절돼도 고른 파일은 다시 시도를 누르지 않고 저장된다', async ({ page, controls }) => {
+	const { root, git } = controls.repo;
+	const { image: sample } = JSON.parse(await readFile(join(HUB, 'src/scenes/full-image/preview.json'), 'utf8'));
+	// 허브의 예시 그림은 실제 내용 폴더에 없다. 공개 예제에서 그 기록, 그것을 쓰는 덱과 참고 자료, 그 자료를 출처로 적은 테마를 뺀다.
+	await controls.open(async () => {
+		for (const path of [metaPath(sample.slice(6)), 'decks/pages', 'library', 'themes']) await rm(join(root, path), { recursive: true });
+	});
+	const status = page.locator('[data-save-status]');
+	const api = '/api/decks/demo';
+	const inserted = async () => (JSON.parse(await git('show', 'HEAD:decks/demo/deck.json')) as DeckJson).segments
+		.filter((segment) => segment.scene === 'full-image').map((segment) => segment.props.image);
+	const insert = async () => {
+		await button(page, '장면 넣기').click();
+		await page.locator('[data-scene-id="full-image"]').click();
+	};
+	/** 색이 다른 그림을 골라 새 원본의 참조를 돌려준다. */
+	const pick = async (color: number) => {
+		const photo = new PNG({ width: 64, height: 36 });
+		for (let i = 0; i < photo.data.length; i += 4) photo.data.set([color, 86, 124, 255], i);
+		const buffer = PNG.sync.write(photo);
+		const picker = page.waitForEvent('filechooser');
+		await page.locator('[data-drop-zone]').press('Enter');
+		await (await picker).setFiles({ name: '무늬.png', mimeType: 'image/png', buffer });
+		// 이 탭에서 고른 파일이 구간의 값이 되면 저장 전에도 그 파일을 보인다.
+		await expect(page.locator('[data-drop-zone] img')).toHaveAttribute('src', /^blob:/, { timeout: 60_000 });
+		return 'media:' + sha256(buffer);
+	};
+	const saved = async (...refs: string[]) => {
+		await expect(status).toHaveText('저장됨', { timeout: 60_000 });
+		await expect(status).toHaveAttribute('data-pending', '0');
+		expect((await inserted()).sort()).toEqual(refs.sort());
+	};
+
+	// 거절을 알린 뒤에 고른다.
+	await insert();
+	await expect(status).toHaveText('저장 못 함', { timeout: 60_000 });
+	const first = await pick(40);
+	await saved(first);
+
+	// 거절될 저장이 가는 동안 고른다. 답이 온 때에 이어서 보낸다.
+	const release = Promise.withResolvers<void>();
+	const answers: number[] = [];
+	const hold = async (route: Route) => {
+		if (route.request().method() === 'PUT' && !answers.length) await release.promise;
+		await route.continue();
+	};
+	page.on('response', (response) => {
+		if (response.request().method() === 'PUT' && new URL(response.url()).pathname === api) answers.push(response.status());
+	});
+	await page.route('**' + api, hold);
+	try {
+		const sent = page.waitForRequest((request) => request.method() === 'PUT' && new URL(request.url()).pathname === api);
+		await insert();
+		await sent;
+		const second = await pick(200);
+		release.resolve();
+		await saved(first, second);
+		expect(answers).toEqual([422, 204]);
+	} finally {
+		release.resolve();
+		await page.unroute('**' + api, hold);
 	}
 });

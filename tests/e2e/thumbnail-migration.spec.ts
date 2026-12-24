@@ -11,7 +11,7 @@ import { createThumbnails } from '../../src/slices/capture/index.server.ts';
 import { segmentMediaUses } from '../../src/slices/deck-catalog/index.server.ts';
 import { openMediaShelf } from '../../src/slices/media/index.server.ts';
 import { previewDeck, scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
-import { buildGeneration, sceneMetasOf, thumbnailSource } from '../../src/slices/stage-build/index.server.ts';
+import { buildGeneration, ensureInstalled, sceneMetasOf, thumbnailSource } from '../../src/slices/stage-build/index.server.ts';
 import { expandDeck } from '../../src/slices/timeline/index.ts';
 import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
 import { copyExampleContent, HUB, listFiles, quietLog, tempDir } from '../helpers/build.ts';
@@ -59,6 +59,8 @@ test.beforeAll(async () => {
 			<img src={mediaUrl(image)} width="200" height="200" alt="" />
 		{/each}
 	`);
+	// 허브의 첫 빌드와 아래 시험의 빌드가 같은 폴더에서 겹친다. 의존성을 동시에 설치하다 실패하지 않게 허브보다 먼저 설치한다.
+	expect(await ensureInstalled(content.root, content.root, quietLog)).toBeNull();
 	hub = await startHub({ content: content.root, cacheDir: cache.dir });
 });
 

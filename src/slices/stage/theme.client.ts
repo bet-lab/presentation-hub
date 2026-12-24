@@ -1,6 +1,7 @@
 import { type FontTimeout, ThemeName } from './deck.values.ts';
 import type { ChunkUrl } from './scene-input.values.ts';
 import { themeCandidates } from './deck.decide.ts';
+import { giveEffect, HELD_MEDIA, withheld } from './held-style.client.ts';
 import {
 	FontsUnavailable,
 	NoTheme,
@@ -72,17 +73,6 @@ export type PreparedTheme = {
 	/** 올리지 않고 그만둘 때 부른다. 이 일이 읽어 둔 스타일을 뗀다(더 새 일이 이어받았으면 둔다). 걸려 있는 스타일은 건드리지 않는다 */
 	discard(): void;
 };
-
-/**
- * 읽어 두는 스타일의 효력을 막는 media. 문서는 그 스타일을 받아 읽지만 규칙과 @font-face 를 쓰지 않는다. 링크의 media 속성에 이것을 달아
- * 걸면 읽은 시트의 미디어도 이것이 된다. 효력은 읽은 시트의 미디어를 바꿔 주고(reveal), 링크의 속성은 처음 건 그대로 둔다
- */
-const HELD_MEDIA = 'not all';
-
-/**
- * 읽은 시트가 효력을 막은 채인가. 링크의 media 속성이 아니라 시트의 미디어로 본다: 효력을 준 뒤에도 링크의 속성에는 HELD_MEDIA 가 남는다
- */
-const withheld = (sheet: CSSStyleSheet): boolean => sheet.media.mediaText === HELD_MEDIA;
 
 /**
  * 문서에 건 테마 스타일 하나. waiters 는 읽히기를 기다리는 일들의 그만두라는 신호이고, 읽기가 끝나면 비운다. unavailable 은 이
@@ -364,7 +354,7 @@ export function createThemeStyles(o: ThemeStyleOptions): ThemeStyles {
 			throw new Error(`테마 ${files.name.text} 의 읽어 둔 스타일을 문서에서 찾지 못했다: ${sheet.href}`);
 		}
 		return () => {
-			if (read !== null && withheld(read)) read.media.mediaText = 'all';
+			if (read !== null) giveEffect(read);
 			if (slot.shown !== null && slot.shown !== sheet) slot.shown.link.remove();
 			slot.shown = sheet;
 			slot.held = null;

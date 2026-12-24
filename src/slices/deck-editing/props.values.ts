@@ -103,6 +103,11 @@ export class PropValue {
 		return typeof this.json === 'string';
 	}
 
+	/** true 나 false 만이다. 0, "true", null 을 바꿔 읽지 않는다 */
+	isBoolean(): boolean {
+		return typeof this.json === 'boolean';
+	}
+
 	isMediaRef(): boolean {
 		return typeof this.json === 'string' && MEDIA_REF.test(this.json);
 	}

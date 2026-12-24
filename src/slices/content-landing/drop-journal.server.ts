@@ -94,9 +94,7 @@ export function protectedDropRefs(live: WriterCheckout): Set<string> {
 	const moved = new Set<string>();
 	const refs = new Set(pendingNames(live).map((name) => {
 		const record = decode(live, name, raw(live, name));
-		checkAnchor({
-			...live, ref: 'refs/heads/main', identity: record.source, format: record.head.length === 40 ? 'sha1' : 'sha256'
-		});
+		checkAnchor({ ...live, ref: 'refs/heads/main', identity: record.source });
 		moved.add(locations(live, record).moved);
 		return trashRef(record);
 	}));

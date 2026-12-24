@@ -7,11 +7,12 @@
 	import { compatible, sameSelection, type Change, type InspectorContext, type MediaKind } from './inspector.client.ts';
 	import type { InspectorAsset } from './inspector.wire.ts';
 
-	let { context, label, kind, value, change }: {
-		context: InspectorContext; label: string; kind: MediaKind; value: string; change: Change;
+	let { context, label, kind, value, change, description }: {
+		context: InspectorContext; label: string; kind: MediaKind; value: string; change: Change; description?: string | null;
 	} = $props();
 	const { view, actions } = $derived(context);
 	const id = $props.id();
+	const described = $derived(description ? id + '-description' : undefined);
 	const choices = $derived(compatible(context.library?.assets ?? [], kind, view.asset));
 	const accept = $derived(kind === 'either' ? 'image/*,video/*' : kind + '/*');
 	let fileInput = $state<HTMLInputElement>();
@@ -118,12 +119,13 @@
 
 <svelte:window onkeydown={escape} />
 
-<Field.Field class="gap-2" aria-labelledby={id} data-field-group="media">
+<Field.Field class="gap-2" aria-labelledby={id} aria-describedby={described} data-field-group="media">
 	<Field.Title id={id}>{label}</Field.Title>
+	{#if description}<Field.Description id={described}>{description}</Field.Description>{/if}
 	<input hidden type="file" {accept} disabled={!view.writable} bind:this={fileInput}
 		onchange={(event) => { void upload(event.currentTarget.files?.[0], picker); picker = undefined; event.currentTarget.value = ''; }} />
 	<Button variant="outline" class="h-auto w-full flex-wrap gap-2 border-dashed px-2 py-2 whitespace-normal data-[hover=true]:bg-accent"
-		disabled={!view.writable} data-drop-zone data-hover={hovering}
+		disabled={!view.writable} data-drop-zone data-hover={hovering} aria-describedby={described}
 		onclick={() => { cancel(); picker = view; fileInput?.click(); }} ondragover={(event) => { event.preventDefault(); hovering = true; }}
 		ondragleave={() => hovering = false} ondrop={drop}>
 		{#if value}

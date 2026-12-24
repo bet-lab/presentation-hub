@@ -382,7 +382,7 @@ const metaOf = (id: string): SceneMetaJson => ({
 	version: 1,
 	name: id,
 	kind: 'slide',
-	fields: { title: { kind: 'text', label: '제목' } },
+	fields: { title: { kind: 'text', label: '제목', description: null } },
 	anchors: [],
 	beats: null,
 	beatDur: 800,
@@ -397,13 +397,14 @@ describe('readSceneMetaJson', () => {
 		name: '보드',
 		kind: 'continuous',
 		fields: {
-			title: { kind: 'text', label: '제목' },
-			photo: { kind: 'media', label: '사진', pixels: false },
-			panels: { kind: 'list', item: { kind: 'list', item: { kind: 'media', label: '패널', pixels: true } } },
-			count: { kind: 'number', label: '개수', min: 1, max: 12, step: 1 },
-			ratio: { kind: 'number', label: '비율', min: null, max: null, step: null },
-			tone: { kind: 'color', label: '강조색', options: ['--color-accent', '--color-danger'] },
-			side: { kind: 'select', label: '자리', options: ['left', 'right'] }
+			title: { kind: 'text', label: '제목', description: '맨 위에 보이는 글' },
+			photo: { kind: 'media', label: '사진', description: null, pixels: false },
+			panels: { kind: 'list', description: null, item: { kind: 'list', description: null, item: { kind: 'media', label: '패널', description: null, pixels: true } } },
+			count: { kind: 'number', label: '개수', description: null, unit: '개', min: 1, max: 12, step: 1 },
+			ratio: { kind: 'number', label: '비율', description: null, unit: null, min: null, max: null, step: null },
+			tone: { kind: 'color', label: '강조색', description: null, options: ['--color-accent', '--color-danger'] },
+			side: { kind: 'select', label: '자리', description: null, options: ['left', 'right'] },
+			shown: { kind: 'boolean', label: '보이기', description: null }
 		},
 		anchors: ['intro', 'detail'],
 		beats: [0.5, 1],
@@ -412,7 +413,7 @@ describe('readSceneMetaJson', () => {
 		variantOf: 'board'
 	};
 
-	it('칸의 여섯 종류와 채운 열쇠를 그대로 읽고 칸의 차례를 지킨다', () => {
+	it('칸의 일곱 종류와 채운 열쇠를 그대로 읽고 칸의 차례를 지킨다', () => {
 		const read = readSceneMetaJson(JSON.parse(JSON.stringify(full)));
 		expect(read).toEqual(full);
 		expect(Object.keys(read?.fields ?? {})).toEqual(Object.keys(full.fields));
@@ -426,7 +427,7 @@ describe('readSceneMetaJson', () => {
 	it('칸 이름이 객체의 이름과 겹쳐도 제 칸으로 읽는다', () => {
 		const text = JSON.stringify(full).replace('"title":', '"__proto__":').replace('"photo":', '"constructor":');
 		const read = readSceneMetaJson(JSON.parse(text));
-		expect(Object.keys(read?.fields ?? {})).toEqual(['__proto__', 'constructor', 'panels', 'count', 'ratio', 'tone', 'side']);
+		expect(Object.keys(read?.fields ?? {})).toEqual(['__proto__', 'constructor', 'panels', 'count', 'ratio', 'tone', 'side', 'shown']);
 	});
 
 	it.each([
@@ -457,26 +458,32 @@ describe('readSceneMetaJson', () => {
 	});
 
 	it.each([
-		['모르는 칸', { kind: 'date', label: '날짜' }],
-		['label 이 없다', { kind: 'text' }],
-		['label 이 비었다', { kind: 'text', label: '' }],
-		['모르는 열쇠', { kind: 'text', label: '제목', hint: '짧게' }],
-		['media 의 pixels 를 뺐다', { kind: 'media', label: '사진' }],
-		['list 의 item 이 칸이 아니다', { kind: 'list', item: 'text' }],
-		['list 안쪽 칸의 꼴이 틀렸다', { kind: 'list', item: { kind: 'media', label: '패널' } }],
-		['list 에 label 을 달았다', { kind: 'list', label: '패널', item: { kind: 'text', label: '글' } }],
-		['number 의 범위를 뺐다', { kind: 'number', label: '수' }],
-		['number 의 min 이 문자열이다', { kind: 'number', label: '수', min: '1', max: null, step: null }],
-		['number 의 min 이 max 보다 크다', { kind: 'number', label: '수', min: 2, max: 1, step: null }],
-		['number 의 step 이 0 이다', { kind: 'number', label: '수', min: null, max: null, step: 0 }],
-		['color 의 options 가 없다', { kind: 'color', label: '색' }],
-		['color 의 options 가 비었다', { kind: 'color', label: '색', options: [] }],
-		['select 의 options 가 비었다', { kind: 'select', label: '자리', options: [] }],
-		['select 의 options 가 겹친다', { kind: 'select', label: '자리', options: ['left', 'left'] }],
-		['select 의 options 에 문자열이 아닌 것이 있다', { kind: 'select', label: '자리', options: ['left', 2] }]
+		['모르는 칸', { kind: 'date', label: '날짜', description: null }],
+		['label 이 없다', { kind: 'text', description: null }],
+		['label 이 비었다', { kind: 'text', label: '', description: null }],
+		['description 을 뺐다', { kind: 'text', label: '제목' }],
+		['description 이 비었다', { kind: 'text', label: '제목', description: '' }],
+		['description 이 글이 아니다', { kind: 'boolean', label: '보이기', description: 3 }],
+		['모르는 열쇠', { kind: 'text', label: '제목', description: null, hint: '짧게' }],
+		['number 가 아닌 칸에 unit 이 있다', { kind: 'text', label: '제목', description: null, unit: null }],
+		['media 의 pixels 를 뺐다', { kind: 'media', label: '사진', description: null }],
+		['list 의 item 이 칸이 아니다', { kind: 'list', description: null, item: 'text' }],
+		['list 안쪽 칸의 꼴이 틀렸다', { kind: 'list', description: null, item: { kind: 'media', label: '패널', description: null } }],
+		['list 에 label 을 달았다', { kind: 'list', label: '패널', description: null, item: { kind: 'text', label: '글', description: null } }],
+		['number 의 범위를 뺐다', { kind: 'number', label: '수', description: null, unit: null }],
+		['number 의 unit 을 뺐다', { kind: 'number', label: '수', description: null, min: null, max: null, step: null }],
+		['number 의 unit 이 비었다', { kind: 'number', label: '수', description: null, unit: '', min: null, max: null, step: null }],
+		['number 의 min 이 문자열이다', { kind: 'number', label: '수', description: null, unit: null, min: '1', max: null, step: null }],
+		['number 의 min 이 max 보다 크다', { kind: 'number', label: '수', description: null, unit: null, min: 2, max: 1, step: null }],
+		['number 의 step 이 0 이다', { kind: 'number', label: '수', description: null, unit: null, min: null, max: null, step: 0 }],
+		['color 의 options 가 없다', { kind: 'color', label: '색', description: null }],
+		['color 의 options 가 비었다', { kind: 'color', label: '색', description: null, options: [] }],
+		['select 의 options 가 비었다', { kind: 'select', label: '자리', description: null, options: [] }],
+		['select 의 options 가 겹친다', { kind: 'select', label: '자리', description: null, options: ['left', 'left'] }],
+		['select 의 options 에 문자열이 아닌 것이 있다', { kind: 'select', label: '자리', description: null, options: ['left', 2] }]
 	])('칸의 꼴이 틀리면 null: %s', (_, field) => {
 		expect(readSceneMetaJson({ ...full, fields: { a: field } })).toBeNull();
-		expect(readSceneMetaJson({ ...full, fields: { a: { kind: 'list', item: field } } })).toBeNull();
+		expect(readSceneMetaJson({ ...full, fields: { a: { kind: 'list', description: null, item: field } } })).toBeNull();
 	});
 });
 

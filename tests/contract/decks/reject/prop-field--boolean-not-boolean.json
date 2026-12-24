@@ -1,0 +1,28 @@
+{
+  "v": 1,
+  "id": "prop-field-boolean-not-boolean",
+  "title": "켜기/끄기 칸",
+  "canvas": {
+    "w": 1280,
+    "h": 720
+  },
+  "theme": "default",
+  "segments": [
+    {
+      "id": "progress",
+      "scene": "progress-card",
+      "sceneVersion": 1,
+      "seed": 3,
+      "props": {
+        "name": "설계",
+        "value": 60,
+        "goal": "true"
+      },
+      "range": [
+        0,
+        1
+      ],
+      "beats": []
+    }
+  ]
+}

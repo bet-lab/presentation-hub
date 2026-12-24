@@ -28,19 +28,22 @@ const writeScene = (root: string, name: string, files: string[]): void => {
 };
 
 describe('scanScenes', () => {
-	it('기본 예제 폴더에서 허브의 기본 장면 아홉과 sample-card 를 얻는다', async () => {
+	it('기본 예제 폴더에서 허브의 기본 장면 열둘과 sample-card 를 얻는다', async () => {
 		const result = await scan({});
 		expect(result.ok).toBe(true);
 		if (!result.ok) return;
 		expect(result.list.scenes.map((s) => [s.id, s.root, s.entry])).toEqual([
 			['big-number', 'hub', 'svelte'],
 			['chart', 'hub', 'svelte'],
+			['comparison', 'hub', 'svelte'],
 			['free-layout', 'hub', 'svelte'],
 			['full-image', 'hub', 'svelte'],
+			['key-question', 'hub', 'svelte'],
 			['pan-board', 'hub', 'svelte'],
 			['placeholder', 'hub', 'svelte'],
 			['sample-card', 'content', 'svelte'],
 			['section', 'hub', 'svelte'],
+			['timeline', 'hub', 'svelte'],
 			['title', 'hub', 'svelte'],
 			['two-column', 'hub', 'svelte']
 		]);
@@ -69,7 +72,7 @@ describe('scanScenes', () => {
 	it('scenes 폴더가 없는 내용 폴더는 허브 장면만 얻는다', async () => {
 		mkdirSync(join(tmp, 'content'));
 		const result = await scan({ PRESENTATION_CONTENT: join(tmp, 'content') });
-		expect(result.ok && result.list.scenes.map((s) => s.id)).toEqual(['big-number', 'chart', 'free-layout', 'full-image', 'pan-board', 'placeholder', 'section', 'title', 'two-column']);
+		expect(result.ok && result.list.scenes.map((s) => s.id)).toEqual(['big-number', 'chart', 'comparison', 'free-layout', 'full-image', 'key-question', 'pan-board', 'placeholder', 'section', 'timeline', 'title', 'two-column']);
 	});
 
 	it('운영체제 파일과 쓰다 만 폴더와 파일은 건너뛴다', async () => {
@@ -158,9 +161,11 @@ describe('scanScenes', () => {
 			expect(result.ok && result.list.scenes.map((s) => s.id)).toEqual([
 				'big-number',
 				'chart',
+				'comparison',
 				'css-motion',
 				'free-layout',
 				'full-image',
+				'key-question',
 				'lerp-card',
 				'media-card',
 				'pan-board',
@@ -170,6 +175,7 @@ describe('scanScenes', () => {
 				'raw-canvas',
 				'sample-card',
 				'section',
+				'timeline',
 				'title',
 				'two-column',
 				'webgl-probe'

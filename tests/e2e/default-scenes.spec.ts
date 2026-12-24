@@ -5,12 +5,15 @@ import { copyExampleContent, HUB } from '../helpers/build.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
 import { boardClipsOf, overflowsOf } from '../helpers/overflow.ts';
 
-// 허브의 기본 장면 아홉과 예제 덱. 장면을 두 캔버스에서 그리는 시험은 예제 내용의 사본에 덱 둘을 써 넣고 그 사본으로 허브를
+// 허브의 기본 장면 열둘과 예제 덱. 장면을 두 캔버스에서 그리는 시험은 예제 내용의 사본에 덱 둘을 써 넣고 그 사본으로 허브를
 // 띄운다. 자유 배치는 기본 멈춤점 셋을, 나머지는 0.5·1 을 쓴다. 같은 사본에 매체를 읽지 못하는 덱 셋과,
 // 차트 값만 바꾼 테마로 차트를 그리는 덱 하나도 둔다.
 // 예제 덱의 시험은 공유 서버(예제 내용)의 demo 덱을 연다. 도착 신호는 허브 문서의 embed-stop 에 적힌 플레이어의 답(stop)이다.
 
-const SCENES = ['big-number', 'chart', 'free-layout', 'full-image', 'pan-board', 'placeholder', 'section', 'title', 'two-column'] as const;
+const SCENES = [
+	'big-number', 'chart', 'comparison', 'free-layout', 'full-image', 'key-question', 'pan-board', 'placeholder', 'section', 'timeline', 'title',
+	'two-column'
+] as const;
 const CANVASES = [720, 800] as const;
 const beatsOf = (scene: string) => scene === 'free-layout' ? [0.17, 0.83, 1] : [0.5, 1];
 const stops = SCENES.flatMap((scene) => [0, ...beatsOf(scene)].map((progress) => ({ scene, progress })));
@@ -220,8 +223,8 @@ test.describe('기본 장면', () => {
 		await cleanup?.();
 	});
 
-	test('기본 장면 아홉이 두 캔버스에서 도착 화면과 멈춤점을 넘침 없이 그린다', async ({ page }) => {
-		// 장면 목록(/scenes/)은 아홉 장면을 preview.json 으로 그린다
+	test('기본 장면 열둘이 두 캔버스에서 도착 화면과 멈춤점을 넘침 없이 그린다', async ({ page }) => {
+		// 장면 목록(/scenes/)은 열두 장면을 preview.json 으로 그린다
 		await page.goto(`${hub.url}/scenes/`);
 		await expect(page.getByTestId('build-error')).toHaveCount(0);
 		for (const scene of SCENES) {

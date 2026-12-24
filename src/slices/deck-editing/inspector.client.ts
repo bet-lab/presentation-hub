@@ -128,7 +128,8 @@ export function sameItem(before: JsonValue[], after: JsonValue[], index: number)
 }
 
 const names = new Map(Object.entries({
-	text: '글', image: '그림', shape: '도형', video: '영상', rect: '사각형', ellipse: '타원',
+	text: '글', image: '그림', shape: '도형', video: '영상', rect: '사각형', ellipse: '타원', bar: '막대', line: '선',
+	none: '없음', done: '지난 일', ahead: '앞으로 할 일',
 	'--font-heading': '제목 글꼴', '--font-sans': '본문 글꼴', '--font-mono': '고정폭 글꼴',
 	'--color-text-primary': '기본 글자', '--color-text-secondary': '보조 글자', '--color-accent': '강조',
 	'--color-accent-muted': '옅은 강조', '--color-accent-light': '밝은 강조', '--color-text-muted': '흐린 글자',
@@ -145,6 +146,7 @@ export function itemName(item: JsonValue, field: FieldJson) {
 		if (text && item[text[0]]) return String(item[text[0]]).replace(/\s+/g, ' ');
 		return optionName(kind);
 	}
+	if (field.kind === 'boolean') return item === true ? '켜짐' : '꺼짐';
 	return field.kind === 'media' ? field.label : String(item) || fieldName(field);
 }
 
@@ -153,6 +155,7 @@ export function initialValue(field: FieldJson, examples: JsonValue[] = [], branc
 	switch (field.kind) {
 		case 'list': return [];
 		case 'beat': return 0;
+		case 'boolean': return false;
 		case 'text': return '';
 		case 'media': return examples.find((item) => typeof item === 'string') ?? '';
 		case 'number': return Math.min(field.max ?? Infinity, Math.max(field.min ?? -Infinity, field.min === Number.MIN_VALUE ? 1 : 0));
@@ -186,7 +189,7 @@ export function relatedMedia(field: FieldJson, items: JsonValue[], selected: num
 			if (child.kind !== 'media' || typeof value !== 'string') continue;
 			const kind = mediaKind(child.label, key, branch);
 			if (preferred && !compatible([preferred], kind).length) continue;
-			return { index, key, label: field.label + ' ' + (index + 1) + ' · ' + child.label, kind, value };
+			return { index, key, label: field.label + ' ' + (index + 1) + ' · ' + child.label, description: child.description, kind, value };
 		}
 	}
 	return null;
