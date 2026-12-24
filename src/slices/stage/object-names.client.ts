@@ -1,7 +1,7 @@
 // 장면이 물체에 붙인 이름이 저마다 물체 하나를 가리키는지 본다. 틀린 이름은 수정 요청이 엉뚱한 물체나 덱의 엉뚱한 값을 말하게 하므로 장면
 // 검사에서 막는다. 이름을 붙이지 않은 장면에는 볼 것이 없다. 캡처 문서에서만 쓰고, 보이는 그림이 붙이는 이름을 그대로 모은다.
 import type { ObjectLabel } from '@presentation-hub/scene-kit/core';
-import { covers, OBJECT } from './canvas-record.client.ts';
+import { covers, OBJECT, opaque } from './canvas-record.client.ts';
 import { deckPlace, labelData, seen, writtenData, type ObjectStage } from './object.client.ts';
 import { canvasesIn } from './webgl.client.ts';
 
@@ -54,13 +54,17 @@ export function namingProblems(labels: readonly NamedLabel[]): string[] {
 	return problems;
 }
 
-/** 이 문서의 2D 캔버스가 비워질 때마다 알린다. 크기를 적으면 같은 값이어도 비워진다 */
+/** 이 문서의 2D 캔버스가 비워지거나 불투명한 바탕으로 덮일 때마다 알린다. 크기를 적으면 같은 값이어도 비워진다 */
 function onWipe(wiped: (canvas: HTMLCanvasElement) => void): void {
-	const { clearRect, reset } = CanvasRenderingContext2D.prototype;
+	const { clearRect, fillRect, reset } = CanvasRenderingContext2D.prototype;
 	Object.assign(CanvasRenderingContext2D.prototype, {
 		clearRect(this: CanvasRenderingContext2D, ...area: Parameters<typeof clearRect>): void {
 			if (covers(this, area)) wiped(this.canvas);
 			clearRect.apply(this, area);
+		},
+		fillRect(this: CanvasRenderingContext2D, ...area: Parameters<typeof fillRect>): void {
+			if (opaque(this) && covers(this, area)) wiped(this.canvas);
+			fillRect.apply(this, area);
 		},
 		reset(this: CanvasRenderingContext2D): void {
 			wiped(this.canvas);
@@ -88,11 +92,12 @@ export function watchNames(standing: () => ObjectStage | null): () => string[] {
 	Object.defineProperty(CanvasRenderingContext2D.prototype, OBJECT, {
 		configurable: true,
 		value(this: CanvasRenderingContext2D, label: ObjectLabel, draw: () => void): void {
+			// 이름 붙인 바탕이 앞의 그림을 지우기도 하므로 그린 뒤에 적는다
+			draw();
 			if (drawing.size === 0) queueMicrotask(() => drawing.clear());
 			if (!drawing.has(this.canvas)) drawn.set(this.canvas, []);
 			drawing.add(this.canvas);
 			drawn.get(this.canvas)?.push(label);
-			draw();
 		}
 	});
 	// 장면은 한 차례에 두 번 그리기도 한다(효과가 고친 값으로 다시 그린다). 지운 그림에 붙인 이름은 버린다

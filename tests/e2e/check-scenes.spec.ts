@@ -548,7 +548,7 @@ async function writeClipScene(root: string, indexed: boolean): Promise<string> {
 
 /**
  * 물체에 이름을 붙인 장면을 쓴다. draw 는 2D 캔버스에 그리는 줄, html 은 캔버스 위에 둔 요소다. 덱에는 제목과 값 셋이 있다.
- * 그림은 늘 한 차례에 두 번 그린다(그리는 효과가 그 뒤 효과가 고친 값을 읽는다)
+ * 한 차례에 여러 번 그리는 장면처럼, 앞의 그림을 지우는 세 방법으로 지우고 다시 그린다
  */
 async function writeNamedScene(root: string, id: string, draw: string, html: string): Promise<void> {
 	await writeScene(
@@ -559,20 +559,23 @@ async function writeNamedScene(root: string, id: string, draw: string, html: str
 
 	let { props, canvas, progress }: SceneInput<{ title: string; values: number[] }> = $props();
 	let board: HTMLCanvasElement;
-	let inked = $state(false);
 
 	$effect(() => {
-		board.width = canvas.width;
-		board.height = canvas.height;
 		const context = board.getContext('2d');
 		if (context === null) return;
-		context.fillStyle = inked ? '#1d3557' : '#ffffff';
 		const box = (x: number, y: number, w: number, h: number) => (): void => context.fillRect(x, y, w, h);
+		const draw = (): void => {
+			context.fillStyle = '#1d3557';
 ${draw}
-	});
-
-	$effect(() => {
-		inked = true;
+		};
+		board.height = canvas.height;
+		board.width = canvas.width;
+		draw();
+		context.clearRect(0, 0, board.width, board.height);
+		draw();
+		context.fillStyle = '#ffffff';
+		context.fillRect(0, 0, board.width, board.height);
+		draw();
 	});
 </script>
 
@@ -606,15 +609,16 @@ const NAMED_HTML = `<h1 data-object-from="/title" style="position:absolute;top:4
 <p data-object="칩" style="position:absolute;top:660px;left:1000px;margin:0;visibility:hidden">숨긴 칩</p>`;
 
 /**
- * 이름이 틀린 장면. 캔버스에는 번호 없이 여러 번 붙인 이름과 빈 이름이 처음부터 있고, 같은 번호의 다른 값은 끝에서만 나온다.
+ * 이름이 틀린 장면. 캔버스에는 이름이 빈 바탕과 번호 없이 여러 번 붙인 이름이 처음부터 있고, 같은 번호의 다른 값은 끝에서만 나온다.
  * 요소에는 덱에 없는 자리를 적었다. 하나는 이름 없이 자리만 적은 것이다
  */
-const MISNAMED_DRAW = `		for (const [i, value] of props.values.entries()) {
+const MISNAMED_DRAW = `		drawObject(context, { name: ' ' }, box(0, 0, canvas.width, canvas.height));
+		context.fillStyle = '#a8dadc';
+		for (const [i, value] of props.values.entries()) {
 			drawObject(context, { name: '창문' }, box(120 + 300 * i, 200, 160, 160));
 			const [id, amount] = progress < 1 ? [i + 1, value] : [1, value + i];
 			drawObject(context, { name: '막대', id, data: { 값: amount } }, box(120 + 300 * i, 400, 160, 160));
-		}
-		drawObject(context, { name: ' ' }, box(1000, 200, 80, 80));`;
+		}`;
 const MISNAMED_HTML = `<h1 data-object-from="/titel" style="position:absolute;top:40px;left:80px;margin:0;font-size:48px">{props.title}</h1>
 <p data-object="칩" data-object-id="4" data-object-from="/values/3" style="position:absolute;top:600px;left:120px;margin:0;font-size:24px">{props.values.length}</p>`;
 
