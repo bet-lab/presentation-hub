@@ -74,6 +74,31 @@ async function writeScene(root: string, id: string, svelte: string): Promise<voi
 /** 캔버스보다 작은 상자 하나가 장면의 전부다. 캔버스 안에 있으니 넘침이 아니다 */
 const SMALL_TITLE = '<h1 style="margin:0;width:600px;height:100px;font-size:40px;line-height:80px">제목</h1>\n';
 
+/** 200px 글자 한 줄이 장면의 전부다. macOS 의 Chrome 은 약 162px 보다 큰 글자를 GPU 래스터로 그리면 다시 그릴 때마다 가장자리가 달라진다 */
+const LARGE_TITLE = '<h1 style="margin:80px;font-size:200px;line-height:300px">60% 가나</h1>\n';
+
+/** 200px 글자 두 줄을 2D 캔버스에 그린다. 캔버스는 문서의 래스터와 따로 GPU 로 그려져, 끄는 실행 옵션도 따로다 */
+const LARGE_CANVAS = `<script lang="ts">
+	import type { SceneInput } from '@presentation-hub/scene-kit';
+
+	let { canvas, progress }: SceneInput = $props();
+	let board: HTMLCanvasElement;
+
+	// 저작 안내의 예제처럼 그릴 때마다 캔버스를 새로 잡는다
+	$effect(() => {
+		board.width = canvas.width;
+		board.height = canvas.height;
+		const context = board.getContext('2d');
+		if (context === null) return;
+		context.font = '700 200px sans-serif';
+		context.fillText('60% 가나', 80 + 40 * progress, 300);
+		context.fillText('87% 다라', 80 + 40 * progress, 600);
+	});
+</script>
+
+<canvas bind:this={board} style="display:block"></canvas>
+`;
+
 /** SVG 하나가 장면의 전부다 */
 const SVG_BOARD = `<script lang="ts">
 	import type { SceneInput } from '@presentation-hub/scene-kit';
@@ -684,6 +709,18 @@ test.describe('pnpm check:scenes', () => {
 		expect(drawnOf(ran.output)).toEqual(GOOD_SCENES);
 		expect(failuresOf(ran.output)).toEqual([]);
 		expect(ran.output).toContain('check:scenes: 통과');
+	});
+
+	test('200px 글자를 쓴 장면은 다시 그린 화면이 같아 통과한다', async () => {
+		// GPU 가 있는 macOS 에서 촬영용 Chrome 이 문서의 래스터나 2D 캔버스를 GPU 로 그리면 rewind-mismatch·path-mismatch 로 걸린다
+		const content = await defaultFixture();
+		await rename(join(content.root, 'scenes'), join(content.root, 'unused-scenes'));
+		await writeScene(content.root, 'large-canvas', LARGE_CANVAS);
+		await writeScene(content.root, 'large-title', LARGE_TITLE);
+		await linkContent(content.root);
+		const ran = await checkScenes(content.root);
+		expect(ran.code, ran.output).toBe(0);
+		expect(drawnOf(ran.output)).toEqual(['large-canvas', 'large-title']);
 	});
 
 	test('미리보기의 그림이 실제로 받아진다(media-card 의 naturalWidth > 0)', async () => {
