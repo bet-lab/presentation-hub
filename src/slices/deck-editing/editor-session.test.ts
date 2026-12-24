@@ -337,9 +337,10 @@ it('선택한 목록 단추는 같은 탭에서 한 번만 초점을 되찾고 �
 const photo = (digit: string) => 'media:' + digit.repeat(64);
 
 /** 다른 작업 공간의 실험에서 복사한, 그림을 가진 구간 하나다. */
-function foreign(id: string, ref: string, workspace: unknown = 'paper') {
+function foreign(id: string, ref: string, workspace: unknown = 'paper', origin: unknown = location.origin) {
 	return 'presentation-hub/segments@1\n' + JSON.stringify({
-		deckId: 'other', workspace, segments: [{ id, scene: 'missing', sceneVersion: 1, seed: 1, props: { image: ref }, beats: [] }]
+		deckId: 'other', origin, workspace,
+		segments: [{ id, scene: 'missing', sceneVersion: 1, seed: 1, props: { image: ref }, beats: [] }]
 	});
 }
 
@@ -366,8 +367,9 @@ async function pasting(workspace?: string) {
 	return { ...t, unbind, busy, images, asked, answer, get view() { return t.view; } };
 }
 
-it('복사한 글은 작업 공간을 싣고, 같은 작업 공간의 것과 이 덱·이 탭의 그림은 묻지 않고 바로 붙인다', async () => {
+it('복사한 글은 허브 주소와 작업 공간을 싣고, 둘 다 같은 것과 이 덱·이 탭의 그림은 묻지 않고 바로 붙인다', async () => {
 	const t = await pasting('paper');
+	expect(copyText(t.view)).toContain('"origin":"' + location.origin + '"');
 	expect(copyText(t.view)).toContain('"workspace":"paper"');
 	paste(foreign('x', photo('1')));
 	expect(t.view.deck.segments).toHaveLength(3);
@@ -383,6 +385,18 @@ it('복사한 글은 작업 공간을 싣고, 같은 작업 공간의 것과 이
 	paste(foreign('z', chosen.ref));
 	expect(known.view.deck.segments).toHaveLength(5);
 	expect([...t.asked(), ...known.asked()]).toEqual([]);
+});
+
+it.each([
+	['다른 허브 주소에서', 'http://127.0.0.1:9'],
+	['허브 주소 없이', undefined]
+])('%s 복사한 구간은 작업 공간이 같아도 그림이 있는지 묻는다', async (_, origin) => {
+	const t = await pasting();
+	const value = JSON.parse(foreign('x', photo('7'), null).split('\n')[1]);
+	t.responses.push(t.answer([]));
+	paste('presentation-hub/segments@1\n' + JSON.stringify({ ...value, origin }));
+	await vi.waitFor(() => expect(t.images()).toEqual(['a', photo('7'), 'b']));
+	expect(t.asked()).toEqual(['/api/decks/demo/media?ref=' + photo('7').slice(6)]);
 });
 
 it.each([

@@ -11,14 +11,14 @@ const prefix = 'presentation-hub/segments@1\n';
 export function copyText({ deck, segment, workspace }: EditorView) {
 	if (!segment) return null;
 	const result = copySegments(deck, [segment.id]);
-	// 라이브는 null이다. 붙이는 쪽은 다른 작업 공간의 그림만 있는지 묻는다.
-	return result.ok ? prefix + JSON.stringify({ ...result.clip, workspace: workspace ?? null }) : null;
+	// 작업 공간만으로는 허브를 가리지 못한다. 라이브는 어느 허브에서나 null이다.
+	return result.ok ? prefix + JSON.stringify({ ...result.clip, origin: location.origin, workspace: workspace ?? null }) : null;
 }
 
-/** 붙이기 전에 이 작업 공간에 있는지 물어야 하는 매체 해시. 같은 작업 공간의 것, 이 덱의 것, 이 탭에서 고른 것은 묻지 않는다. */
+/** 붙이기 전에 이 작업 공간에 있는지 물어야 하는 매체 해시. 같은 허브의 같은 작업 공간의 것, 이 덱의 것, 이 탭에서 고른 것은 묻지 않는다. */
 export function unknownMedia(text: string, segments: readonly SegmentJson[], view: EditorView, chosen: (ref: string) => boolean) {
 	const value: unknown = JSON.parse(text.slice(prefix.length));
-	if (isJsonObject(value) && value.workspace === (view.workspace ?? null)) return [];
+	if (isJsonObject(value) && value.origin === location.origin && value.workspace === (view.workspace ?? null)) return [];
 	const known = mediaRefs(view.deck.segments);
 	return [...mediaRefs(segments)].filter((ref) => !known.has(ref) && !chosen(ref)).map((ref) => ref.slice(6));
 }
