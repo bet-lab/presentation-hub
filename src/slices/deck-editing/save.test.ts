@@ -1178,3 +1178,117 @@ it('저장을 보낸 동안 바깥이 바뀌어도 보낸 편집이 출발한 �
 	await writing;
 	expect(tab.save.outside(tab.choice)).toEqual({ before: deck(), after: deck('바깥') });
 });
+
+/** 답을 시험이 정한 때에 주는 다른 요청이다. */
+function transfer(tab: Awaited<ReturnType<typeof opened>>, value = deck('뺀 뒤')) {
+	const gate = Promise.withResolvers<string | null>();
+	const sent: string[] = [];
+	let applied = 0;
+	const result = tab.save.transfer(value, (from) => {
+		sent.push(from);
+		return gate.promise;
+	}, () => { applied++; });
+	return { gate, sent, result, get applied() { return applied; } };
+}
+
+it('다른 요청이 덱을 바꾸는 동안 편집과 조회를 미루고, 새 태그를 받은 뒤 확인해 이력을 남긴다', async () => {
+	const tab = await opened();
+	const { save } = tab;
+	const move = transfer(tab);
+	expect(move.sent).toEqual([tag('a')]);
+	expect(tab.view).toMatchObject({ label: '저장 중', pending: 1, writable: false, conflict: null, error: null, hold: null });
+	expect(save.savedTag).toBeNull();
+	expect(save.confirm('setDeck', deck('끼어듦'))).toBe(false);
+	// 서버의 알림과 재연결, 저장 단축키가 답보다 먼저 온다.
+	await save.refresh();
+	await save.retry();
+	await save.flush();
+	await save.probe();
+	expect(tab.calls).toHaveLength(1);
+	expect(move.applied).toBe(0);
+	tab.responses.push(revision('b', deck('뺀 뒤')));
+	move.gate.resolve(tag('b'));
+	expect(await move.result).toBe(true);
+	await expect.poll(() => save.savedTag).toBe(tag('b'));
+	expect(move.applied).toBe(1);
+	expect(tab.calls).toHaveLength(2);
+	expect(tab.history).toEqual([deck()]);
+	expect(tab.view).toEqual({ label: '저장됨', pending: 0, conflict: null, writable: true, hold: null, error: null });
+	expect(tab.views.filter(({ error }) => error)).toEqual([]);
+	// 다음 편집은 새 판에서 출발하고, 옮긴 결과까지 되돌리면 보낼 것이 없다.
+	tab.responses.push(saved('c'));
+	save.confirm('undo', deck());
+	await save.flush();
+	expect(tab.writes).toEqual([[tag('b'), 'undo', formatDeck(deck())]]);
+	save.confirm('redo', deck('뺀 뒤'));
+	save.confirm('undo', deck());
+	await save.flush();
+	expect(tab.writes).toHaveLength(1);
+});
+
+it('알림이 없었으면 새 태그만 받아들이고 다시 읽지 않는다', async () => {
+	const tab = await opened();
+	const move = transfer(tab);
+	move.gate.resolve(tag('b'));
+	expect(await move.result).toBe(true);
+	expect(tab.save.savedTag).toBe(tag('b'));
+	expect(tab.calls).toHaveLength(1);
+	expect(tab.view).toMatchObject({ label: '저장됨', pending: 0, writable: true });
+});
+
+it.each(['null', '틀린 태그', '예외'])('요청이 %s로 끝나면 서버의 판을 다시 읽어 그대로면 이력을 남기고 바뀌었으면 바꾼다', async (kind) => {
+	for (const next of [revision(), revision('b', deck('뺀 뒤'))]) {
+		const tab = await opened();
+		const move = transfer(tab);
+		tab.responses.push(next);
+		if (kind === '예외') move.gate.reject(new Error('끊김'));
+		else move.gate.resolve(kind === 'null' ? null : 'W/' + tag('b'));
+		expect(await move.result).toBe(false);
+		await expect.poll(() => tab.save.savedTag).toBeTruthy();
+		expect(move.applied).toBe(0);
+		expect(tab.calls).toHaveLength(2);
+		expect(tab.history).toEqual(next.headers.get('etag') === tag('a') ? [deck()] : [deck(), deck('뺀 뒤')]);
+		expect(tab.view).toMatchObject({ label: '저장됨', pending: 0, writable: true, error: null });
+	}
+});
+
+it('저장한 판이 아니거나 쓸 수 없으면 요청을 시작하지 않고, 도는 동안 또 시작하지 않는다', async () => {
+	const tab = await opened();
+	const never = async () => { throw new Error('보내면 안 된다'); };
+	const start = () => tab.save.transfer(deck('뺀 뒤'), never);
+	expect(await tab.save.transfer(deck('다름', 'other'), never)).toBe(false);
+	tab.save.confirm('setDeck', deck('고치는 중'));
+	expect(await start()).toBe(false);
+	const gate = Promise.withResolvers<Response>();
+	tab.responses.push(gate.promise);
+	const writing = tab.save.flush();
+	expect(await start()).toBe(false);
+	gate.resolve(saved('b'));
+	await writing;
+	const move = transfer(tab);
+	expect(await start()).toBe(false);
+	move.gate.resolve(tag('c'));
+	expect(await move.result).toBe(true);
+	tab.responses.push(refused(503));
+	await tab.save.refresh();
+	expect(await start()).toBe(false);
+	tab.responses.push(revision('c', deck('뺀 뒤'), '0'));
+	await tab.save.retry();
+	expect(tab.view).toMatchObject({ label: '저장됨', writable: false });
+	expect(await start()).toBe(false);
+	expect(await editor().save.transfer(deck(), never)).toBe(false);
+});
+
+it('요청이 도는 동안 저장기를 해제하면 늦은 답을 버리고 화면도 조회도 움직이지 않는다', async () => {
+	const tab = await opened();
+	const move = transfer(tab);
+	await tab.save.refresh();
+	tab.save.dispose();
+	const count = tab.views.length;
+	move.gate.resolve(tag('b'));
+	expect(await move.result).toBe(false);
+	expect(move.applied).toBe(0);
+	expect(tab.views).toHaveLength(count);
+	expect(tab.calls).toHaveLength(1);
+	expect(tab.save.savedTag).toBeNull();
+});

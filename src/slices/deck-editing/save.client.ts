@@ -7,12 +7,12 @@ import {
 } from './save-api.wire.ts';
 import { accepted, appendEdit, changedOutside, reconcile, rejected } from './save-state.decide.ts';
 import { Editing, SaveConflict, SavedDeck, Sent, type SaveState } from './save-state.model.ts';
-import { SaveTag, type SaveOperation } from './save-state.values.ts';
+import { SaveTag, SaveText, type SaveOperation } from './save-state.values.ts';
 
 export type { DeckSaveState, SaveOperation };
 
 const GATHER_MS = 500;
-const TOO_LARGE = '저장할 덱이 512 KiB를 넘습니다.';
+export const TOO_LARGE = '저장할 덱이 512 KiB를 넘습니다.';
 const READ_FAILED = '덱과 판 정보를 다시 읽지 못했습니다.';
 const GONE = '덱이 지워졌습니다. 되돌리면 이어서 편집할 수 있습니다.';
 const UNKNOWN_WRITE = '저장 결과를 확인하지 못했습니다. 서버에 연결한 뒤 다시 시도해 주세요.';
@@ -125,6 +125,8 @@ export function createDeckSave(port: SavePort) {
 	let quiet = false;
 	let cancel: (() => void) | null = null;
 	let running = false;
+	/** 다른 요청이 이 덱을 바꾸는 중이다. running과 함께 켜져 조회와 저장이 끝난 뒤로 밀린다. */
+	let transferring = false;
 	let readRequested = false;
 	let sceneChange = false;
 	let stale = false;
@@ -154,7 +156,8 @@ export function createDeckSave(port: SavePort) {
 		if (signal.aborted) return;
 		const hold = held && (held === 'live' && port.workspace !== undefined ? '라이브에 ' : '') + HELD;
 		const locked = !writable && current && !(current instanceof SavedDeck) ? hold ?? READ_ONLY : null;
-		port.publish(saveView(current, { writable, hold }, readError ?? writeError ?? refused() ?? locked, approval()));
+		const view = saveView(current, { writable, hold }, readError ?? writeError ?? refused() ?? locked, approval());
+		port.publish(transferring ? { ...view, label: '저장 중', writable: false, pending: 1 } : view);
 	}
 
 	/** 타이머가 이미 끝났거나 해제된 경우에도 안전하다. */
@@ -367,9 +370,43 @@ export function createDeckSave(port: SavePort) {
 		return before.ok && after.ok ? { before: before.deck, after: after.deck } : null;
 	}
 
+	/** 확인한 판 그대로이고 보내거나 읽는 것이 없을 때만 그 태그를 준다. */
+	function settled() {
+		return !signal.aborted && !running && !readError && current instanceof SavedDeck ? current.tag.text : null;
+	}
+
+	/**
+	 * 저장기를 잡아 둔 채 다른 요청이 이 덱을 바꾼다. send가 새 태그를 주면 deck이 저장된 판이 되고, null이면 서버의 판을 다시 읽고 끝난다.
+	 * accept에서 호출자의 이력을 맞춘 뒤에 화면에 알리고 밀린 조회를 한다.
+	 */
+	async function transfer(deck: DeckJson, send: (tag: string) => Promise<string | null>, accept?: () => void) {
+		const tag = settled();
+		if (tag === null || !writable || deck.id !== port.id) return false;
+		const body = new SaveText(port.format(deck));
+		running = transferring = true;
+		publish();
+		let next: SaveTag | null = null;
+		try {
+			next = SaveTag.parse(await send(tag));
+		} catch {
+			// 보낸 요청의 결과를 모른다. 태그를 받지 못한 때와 같이 서버의 판을 확인한다.
+		}
+		if (signal.aborted) return false;
+		running = transferring = false;
+		if (!next) {
+			await refresh();
+			return false;
+		}
+		current = new SavedDeck(next, body);
+		refusal = null;
+		accept?.();
+		void run();
+		return true;
+	}
+
 	/** 이력에서 확정된 연산만 호출자가 전달한다. 잘못된 대상은 화면 이력에도 적용하지 않는다. */
 	function confirm(op: SaveOperation, deck: DeckJson) {
-		if (signal.aborted || !writable || !current) return false;
+		if (signal.aborted || !writable || transferring || !current) return false;
 		const batch = confirmed(op, deck, port);
 		if (!batch) return false;
 		current = appendEdit(current, batch);
@@ -392,10 +429,10 @@ export function createDeckSave(port: SavePort) {
 	}
 
 	return {
-		refresh, retry, probe, confirm, flush, reload, overwrite, outside, dispose,
+		refresh, retry, probe, confirm, transfer, flush, reload, overwrite, outside, dispose,
 		/** 복제할 때 사용하는 원본 태그다. 편집 중이거나 새 판을 확인할 수 없으면 내주지 않는다. */
 		get savedTag() {
-			return !signal.aborted && !running && !readError && current instanceof SavedDeck ? current.tag.text : null;
+			return settled();
 		}
 	};
 }
