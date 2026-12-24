@@ -47,7 +47,10 @@ function candidatePorts(input: CandidateInput & { base: string }, referenceBase?
 	};
 }
 
-/** 쓰기 큐 안에서 부른다. 검사한 세대와 사본은 use가 끝날 때까지만 살아 있다. base는 이 커밋을 받을 쪽이 이미 가진 판이다. */
+/**
+ * 검사한 세대와 사본은 use가 끝날 때까지만 살아 있다. base는 이 커밋을 받을 쪽이 이미 가진 판이다.
+ * 쓰기 큐 밖에서 부르면 도는 사이에 main이 움직일 수 있으므로 base에 커밋을 준다.
+ */
 export function withValidatedWriteCandidate(
 	input: CandidateInput, use: (candidate: CheckedCandidate) => Promise<void>,
 	referenceBase?: ReferenceBase, base = 'refs/heads/main'

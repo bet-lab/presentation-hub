@@ -64,7 +64,7 @@ async function shoot(input: Input, command: Shot, checked: CheckedCandidate, por
 	}
 }
 
-/** 저장·소유 확인은 호출자가 쓰기 큐 안에서 끝냈다. 모든 결과에 그때 고정한 커밋을 돌려준다. */
+/** 저장·소유 확인은 호출자가 쓰기 큐 안에서 끝냈다. 도는 동안 실험이 더 저장돼도 모든 결과에 그때 고정한 커밋을 돌려준다. */
 export async function authorCandidate(input: Input, command: AuthoringCommand, ports: Ports): Promise<AuthoringResult> {
 	const { commit } = input;
 	const errors: string[] = [];

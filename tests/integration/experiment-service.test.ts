@@ -5,7 +5,10 @@ import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { link, mkdir, readFile, symlink, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { afterEach, expect, it, vi } from 'vitest';
+import { libraryApi } from '../../src/apps/hub-server/library-api.server.ts';
 import { inWriteQueue } from '../../src/platform/write-queue.server.ts';
 import {
 	commandCheckout, createExperimentOwner, createWriteService, HUB_COMMAND_VERSION, HUB_COMMAND_VERSION_HEADER,
@@ -41,9 +44,9 @@ afterEach(async () => {
 	vi.unstubAllEnvs();
 });
 
-function request(body: unknown, path = HUB_EXPERIMENT_PATH, extra: Record<string, string> = {}, host = origin) {
+function request(body: unknown, path = HUB_EXPERIMENT_PATH, extra: Record<string, string> = {}, host = origin, signal?: AbortSignal) {
 	return new Request(host + path, {
-		method: 'POST', headers: { origin, 'content-type': 'application/json', [HUB_COMMAND_VERSION_HEADER]: HUB_COMMAND_VERSION, ...extra },
+		method: 'POST', signal, headers: { origin, 'content-type': 'application/json', [HUB_COMMAND_VERSION_HEADER]: HUB_COMMAND_VERSION, ...extra },
 		body: typeof body === 'string' ? body : JSON.stringify(body)
 	});
 }
@@ -77,6 +80,7 @@ async function fixture() {
 	const open = (overrides: Partial<ExperimentPorts> = {}) => {
 		const writes = createWriteService(roots, {
 			readCheckout, validate: async () => true,
+			library: { ...libraryApi, eventRevision: () => '', workspaceEventRevision: () => undefined, changed() {}, workspaceChanged() {} },
 			experiments: {
 				delayMs: 120_000, prepare: async () => true,
 				builds: {
@@ -179,6 +183,114 @@ it('검사 뒤 다시 고친 파일을 반영 직전에 저장하고 다음 실�
 	expect(await readFile(liveFile, 'utf8')).toBe('second');
 	expect(await repo.git('show', name + ':' + file)).toBe('third');
 });
+
+/** 검사가 끝나지 않은 채 멈춰 있게 한다. 받은 커밋과 그때의 라이브를 차례로 적는다. */
+function heldChecks() {
+	const calls: { commit: string; base: string | undefined; finish: () => void }[] = [];
+	const authoring: ExperimentPorts['authoring'] = (commit, _, base) => new Promise((resolve) => {
+		calls.push({ commit, base, finish: () => resolve({ state: 'checked', commit, errors: [] }) });
+	});
+	cleanup.push(async () => { for (const { finish } of calls) finish(); });
+	const started = (count: number) => vi.waitFor(() => expect(calls).toHaveLength(count), { timeout: 20_000, interval: 20 });
+	return { calls, authoring, started };
+}
+
+it('검사가 도는 동안에도 같은 실험의 저장·상태·반영과 다른 실험의 인수를 받고, 검사는 시작할 때의 커밋과 라이브로 끝난다', async () => {
+	const { open, trialFile, liveFile, repo, here } = await fixture();
+	const held = heldChecks();
+	const server = open({ authoring: held.authoring });
+	await server.take();
+	const live = (await repo.git('rev-parse', 'main')).trim();
+	await writeFile(trialFile, 'first');
+	const check = server.run('check');
+	await held.started(1);
+	const { commit } = (await here()).checkout;
+
+	await writeFile(trialFile, 'second');
+	expect(await server.run('save')).toMatchObject({ state: 'updated', active: false });
+	expect(await server.run('status')).toMatchObject({ state: 'ready', dirty: false });
+	expect(await server.send({ action: 'try', name: 'other' })).toMatchObject({ state: 'ready', branch: 'other' });
+	expect((await server.land()).status).toBe(200);
+	expect(await readFile(liveFile, 'utf8')).toBe('second');
+	expect((await repo.git('rev-parse', 'main')).trim()).not.toBe(live);
+
+	held.calls[0].finish();
+	expect(await check).toEqual({ state: 'checked', commit, errors: [] });
+	expect((await here()).checkout.commit).not.toBe(commit);
+	expect(held.calls[0]).toMatchObject({ commit, base: live });
+}, 60_000);
+
+it('검사는 한 번에 하나씩 하고, 기다리다 끊긴 요청과 서버를 닫은 뒤의 차례는 시작하지 않는다', async () => {
+	const { open, trialFile, here } = await fixture();
+	const held = heldChecks();
+	const server = open({ authoring: held.authoring });
+	await server.take();
+	const first = server.run('check');
+	await held.started(1);
+
+	const gone = new AbortController();
+	const left = server.experiment(request({ ...await here(), action: 'check' }, HUB_EXPERIMENT_PATH, {}, origin, gone.signal));
+	await server.run('status');
+	await writeFile(trialFile, 'next');
+	const before = (await here()).checkout.commit;
+	const second = server.run('check');
+	// 두 요청 모두 저장은 마치고 검사 차례만 기다린다.
+	await vi.waitFor(async () => expect((await here()).checkout.commit).not.toBe(before), { timeout: 20_000 });
+	// 기다리는 사이에 메모리를 회수해도 요청이 끊긴 것을 알아야 한다. 요청의 신호만 붙들면 끊김이 전달되지 않는다.
+	setFlagsFromString('--expose-gc');
+	runInNewContext('gc')();
+	gone.abort();
+	expect(held.calls).toHaveLength(1);
+	held.calls[0].finish();
+	await first;
+	await held.started(2);
+	const { commit } = (await here()).checkout;
+	expect(held.calls[1].commit).toBe(commit);
+	expect((await left).status).toBe(503);
+
+	const last = server.experiment(request({ ...await here(), action: 'check' }));
+	await server.run('save');
+	await server.close();
+	held.calls[1].finish();
+	expect(await second).toMatchObject({ state: 'checked', commit });
+	expect((await last).status).toBe(503);
+	expect(held.calls).toHaveLength(2);
+}, 60_000);
+
+it('테마 목록은 만드는 사이에 실험을 버려도 시작할 때의 커밋에서 읽어 돌려준다', async () => {
+	const { open, root, here } = await fixture();
+	const started = Promise.withResolvers<void>(), built = Promise.withResolvers<void>();
+	cleanup.push(async () => built.resolve());
+	const server = open({
+		authoring: async (commit) => {
+			started.resolve();
+			await built.promise;
+			return { state: 'themes', commit, themes: [], themeErrors: [] };
+		}
+	});
+	await server.take();
+	await mkdir(join(root, 'themes/draft'), { recursive: true });
+	await writeFile(join(root, 'themes/draft/theme.json'), '{}');
+	await server.run('save');
+	const saved = await here();
+	const listed = server.experiment(request({ ...saved, action: 'themes' }, HUB_EXPERIMENT_PATH, { 'x-hub-theme-catalog': '1' }));
+	await started.promise;
+
+	const drop = async (command: object) => {
+		const response = await server.drop(request({ name, checkout: null, ...command }, HUB_DROP_PATH));
+		expect(response.status).toBe(200);
+		return response.json();
+	};
+	const { preview } = await drop({ action: 'preview' });
+	await drop({ action: 'drop', token: preview.token, remote: null });
+	expect(existsSync(root)).toBe(false);
+	built.resolve();
+	const response = await listed;
+	expect(await response.json()).toMatchObject({
+		state: 'themes', commit: saved.checkout.commit, catalog: { issues: [{ file: 'themes/draft/theme.json' }] }
+	});
+	expect(response.status).toBe(200);
+}, 60_000);
 
 it('스테이징에만 있는 원문 때문에 저장이 멈추면 보존하는 법과 푸는 명령을 알리고, 그대로 하면 저장된다', async () => {
 	const { open, repo, root, trialFile, file } = await fixture();

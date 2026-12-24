@@ -93,7 +93,11 @@ async function deckPage(
 
 /** 문서에 쓸 파생본과, 라이브인 경우 열린 판을 함께 받는다. */
 type DocumentInput = ReturnType<typeof createLiveBakes>['documentInput'];
-type PresenterInput = Awaited<ReturnType<DocumentInput>> & { cards: ReturnType<typeof createPresenterCards> };
+type PresenterInput = Awaited<ReturnType<DocumentInput>> & { cards?: ReturnType<typeof createPresenterCards> };
+
+/** 작업 공간의 문서 입력. 판을 견줄 값이 없어 파생본만 고른다 */
+const derivedInput = (o: DeckPageInput): DocumentInput =>
+	async (_, deck) => ({ derived: await o.shelf.derived({ contentRoot: o.contentRoot, uses: deck.uses }) });
 
 /**
  * 발표 주소(/decks/<id>/present)의 문서. 404·503 과 오류를 실은 문서의 갈림은 stage-build 의 presentDocument 가 한다.
@@ -101,7 +105,7 @@ type PresenterInput = Awaited<ReturnType<DocumentInput>> & { cards: ReturnType<t
  */
 export async function present(
 	o: DeckPageInput,
-	documentInput: DocumentInput = async (_, deck) => ({ derived: await o.shelf.derived({ contentRoot: o.contentRoot, uses: deck.uses }) })
+	documentInput: DocumentInput = derivedInput(o)
 ): Promise<Response> {
 	const { deck, source } = await o.shelf.openHeld(async () => {
 		const deck = await openBakeDeck({ contentRoot: o.contentRoot, id: o.id, scenes: sceneMetasOf(o.generations) });
@@ -112,21 +116,22 @@ export async function present(
 }
 
 /**
- * 발표자 보기의 문서(/decks/<id>/presenter). 덱을 그 세대의 장면 메타로 열고, 연 덱의 제목·캔버스·노트와 덱 카드의 주소를 stage-build 의
- * presenterDocument 에 넘긴다. 404·503 과 오류를 실은 문서의 갈림은 그쪽이 한다
+ * 발표자 보기의 문서(/decks/<id>/presenter). 덱을 그 세대의 장면 메타로 열고, 연 덱의 제목·캔버스·노트와 덱 카드·썸네일의 주소를
+ * stage-build 의 presenterDocument 에 넘긴다. 404·503 과 오류를 실은 문서의 갈림은 그쪽이 한다
  */
 export async function presenter(
 	o: DeckPageInput,
-	documentInput?: (...args: Parameters<DocumentInput>) => Promise<PresenterInput>
+	documentInput: (...args: Parameters<DocumentInput>) => Promise<PresenterInput> = derivedInput(o)
 ): Promise<Response> {
 	// 카드는 이 판을 나중에 다시 읽는다. 그 사이 덱이 바뀌어도 처음 연 매체가 남아야 한다.
 	const { deck, source } = await o.shelf.openHeld(async () => {
 		const deck = await openBakeDeck({ contentRoot: o.contentRoot, id: o.id, scenes: sceneMetasOf(o.generations) });
-		const source = await documentInput?.(o.generations, deck);
-		return { deck, source, uses: deck.uses, derived: source?.derived };
+		const source = await documentInput(o.generations, deck);
+		return { deck, source, uses: deck.uses, derived: source.derived };
 	});
 	return presenterDocument({
-		generations: o.generations, opened: deck.opened, deck: deck.presenter, frame: `${o.base}/card`, live: source
+		generations: o.generations, opened: deck.opened, deck: deck.presenter, frame: `${o.base}/card`,
+		thumbnails: { id: o.id, path: `${o.base}/thumbnails` }, source
 	});
 }
 
@@ -295,7 +300,8 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		},
 		experiments: {
 			prepare: async (root) => (await ensureInstalled(root, root, () => {}, true)) === null,
-			authoring: (commit, command) => runAuthoring({ ...candidate(commit), captureEngine: settings.captureEngine }, command),
+			authoring: (commit, command, base) =>
+				runAuthoring({ ...candidate(commit), captureEngine: settings.captureEngine }, command, base),
 			delayMs: autoSaveDelay(env),
 			verifyMediaAdd: (root, plan) => verifyExperimentMedia(root, plan, readCheckout),
 			builds: {
