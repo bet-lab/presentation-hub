@@ -10,6 +10,7 @@ import { extractCandidate } from './candidate-source.server.ts';
 import { checkCandidateContent, manifestToDraw } from './content-check.server.ts';
 import { TYPE_LINKS } from './content-link.server.ts';
 import { readSource } from './scene-source.server.ts';
+import { typesStayInScenes } from './type-inputs.server.ts';
 import type { CandidatePorts, SceneCheckInputJson } from './ports.ts';
 
 export type CandidateInput = {
@@ -57,7 +58,8 @@ const defaultConfig = {
 async function sameAsBase(input: CandidateInput, contentRoot: string, paths: ReadonlyMap<string, string>): Promise<boolean> {
 	if (!input.base) return false;
 	try {
-		return sameInputs((await committedFiles(input.contentRoot, input.base)).files, paths) && await lockedPackages(contentRoot);
+		return sameInputs((await committedFiles(input.contentRoot, input.base)).files, paths) &&
+			await lockedPackages(contentRoot) && await typesStayInScenes(contentRoot, paths);
 	} catch {
 		return false;
 	}

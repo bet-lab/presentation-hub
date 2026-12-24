@@ -16,10 +16,10 @@ export type BuildMemory = Map<string, RememberedAnswer>;
 const LIMIT = 8;
 
 /**
- * 빌더와 타입 검사가 열지 않는 경로. 빌더는 장면·테마·꾸러미 선언만 연다(captureSources). 저장이 늘 바꾸는 폴더만 빼고,
- * 쓰임을 모르는 파일은 읽는 것으로 친다. 장면이 타입만 불러올 수 있는 소스 파일은 이 폴더에 있어도 읽는 것이다.
+ * 빌더와 타입 검사, 그려 보는 검사가 열지 않는 파일. 저장이 늘 바꾸는 폴더만 넣고, 쓰임을 모르는 파일은 읽는 것으로 친다. 빌더는
+ * 장면·테마·꾸러미 선언만 연다(captureSources). 매체의 원본은 장면의 미리보기가 쓸 수 있다.
  */
-const UNREAD = /^(?:decks|library|media|write-tests)\/(?!.*\.(?:[cm]?[jt]sx?|svelte)$)/s;
+const UNREAD = /^(?:decks|library|media(?!\/objects\/)|write-tests)\//;
 const HUB_FILES = ['build/builder.js', 'package.json', 'pnpm-lock.yaml', 'tsconfig.json', 'node_modules/.modules.yaml'];
 
 /**
@@ -46,7 +46,7 @@ async function identity(path: string): Promise<string | null> {
 	}
 }
 
-/** 내용의 커밋에서 빌더나 타입 검사가 읽는 파일. 차례는 Git이 준 그대로다. */
+/** 내용의 커밋에서 이 검사들이 읽는 파일. 차례는 Git이 준 그대로다. */
 const readFiles = (files: ReadonlyMap<string, string>) => [...files].filter(([path]) => !UNREAD.test(path));
 
 /** 두 커밋에서 읽는 파일의 경로·모드·객체가 모두 같다. 더한 것, 지운 것, 옮긴 것이 하나라도 있으면 다르다. */

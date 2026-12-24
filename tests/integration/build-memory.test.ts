@@ -9,7 +9,8 @@ import { validateWriteCandidate, withValidatedWriteCandidate } from '../../src/a
 import {
 	builderInputs, committedFiles, lockedPackages, recall, remember, sameInputs, type BuildMemory
 } from '../../src/slices/stage-build/build-memory.server.ts';
-import { HUB, tempDir } from '../helpers/build.ts';
+import { typesStayInScenes } from '../../src/slices/stage-build/type-inputs.server.ts';
+import { FIXTURE_CONTENT, HUB, tempDir } from '../helpers/build.ts';
 import { cleanAll } from '../helpers/clean-all.ts';
 import { deckJson } from '../helpers/decks.ts';
 import { themeCss } from '../helpers/theme.ts';
@@ -58,7 +59,9 @@ async function repo() {
 		return git('rev-parse', 'HEAD');
 	};
 	const spawn = vi.spyOn(ChildProcess.prototype as unknown as { spawn(o: { args?: string[] }): unknown }, 'spawn');
-	const builds = () => spawn.mock.calls.filter(([{ args }]) => args?.some((arg) => arg.endsWith('/build/builder.js'))).length;
+	const started = (part: string) => spawn.mock.calls.filter(([{ args }]) => args?.some((arg) => arg.includes(part))).length;
+	const builds = () => started('/build/builder.js');
+	const types = () => started('svelte-check');
 	const memory: BuildMemory = new Map();
 	const issues: string[] = [];
 	const input = (commit: string) => ({ hubRoot: HUB, contentRoot: root, commit, testResources: false });
@@ -66,7 +69,7 @@ async function repo() {
 		issues.length = 0;
 		return validateWriteCandidate({ ...input(oid), memory, report: (issue) => { issues.push(issue); } });
 	};
-	return { root, git, put, commit, builds, memory, input, save, issues };
+	return { root, git, put, commit, builds, types, memory, input, save, issues };
 }
 
 it('덱과 참고만 바꾼 후보는 빌더를 다시 띄우지 않고 내용 검사만 하며, 반영 검사는 늘 새로 빌드한다', async () => {
@@ -166,8 +169,8 @@ it('허브의 파일이 바뀌면 새로 빌드하고, 빌드하는 동안 바�
 	expect(builds()).toBe(3);
 }, 240_000);
 
-it('내용 폴더 안의 패키지나 패치를 설치하는 내용의 답은 기억하지 않는다', async () => {
-	const { root, put, commit, builds, memory, save, issues } = await repo();
+it('내용 폴더 안의 패키지나 패치를 설치하는 내용은 답을 기억하지 않고 저장마다 타입을 검사한다', async () => {
+	const { root, put, commit, builds, types, memory, save, issues } = await repo();
 	expect(await lockedPackages(root)).toBe(true);
 	const lock = await readFile(join(root, 'pnpm-lock.yaml'), 'utf8');
 	await put('pnpm-lock.yaml', lock + '\npackages:\n  sample@1.0.0:\n    resolution: {integrity: sha512-a}\n');
@@ -192,9 +195,51 @@ it('내용 폴더 안의 패키지나 패치를 설치하는 내용의 답은 �
 	// 빌더가 열지 않는 폴더의 자료가 설치를 거쳐 장면에 들어온다. 판을 적은 파일은 그대로다
 	await put('media/vendor/data.json', '{}');
 	expect(await save(await commit()), issues.join()).toBe(true);
-	expect(builds()).toBe(2);
+	expect([builds(), types()]).toEqual([2, 2]);
 	expect(memory.size).toBe(0);
 }, 180_000);
+
+it('타입 검사가 scenes/ 안에 머무는지 본다. 설정이나 장면이 밖을 가리키거나 모르는 설정이 있으면 머문다고 보지 않는다', async () => {
+	const { root, put } = await repo();
+	// 장면 작성 스킬이 적은 설정과 같다
+	const config = JSON.parse(await readFile(join(FIXTURE_CONTENT, 'tsconfig.json'), 'utf8'));
+	const tsconfig = (changed: object) => ({ 'tsconfig.json': '// 장면\n' + JSON.stringify({ ...config, ...changed }) });
+	const options = (changed: object) => tsconfig({ compilerOptions: { ...config.compilerOptions, ...changed } });
+	const component = (code: string) => ({ 'scenes/card/Scene.svelte': `<script lang="ts">\n\t${code}\n</script>\n<p>don't</p>` });
+	const usual: Record<string, string> = {
+		...tsconfig({}), 'package.json': '{"name":"library","type":"module"}',
+		...component("import { note } from '../_shared/note.ts';\n\tconst unit = '/ 10 m/s', say = '1/2... 끝.';"),
+		'scenes/_shared/note.ts': "import size from './size.json';\nexport const note = 'media:' + size + '..';",
+		// 장면 밖의 도구는 무엇을 불러오든 타입 검사에 들지 않는다
+		'library/inbox/list.mjs': "import book from '../../decks/book/deck.json' with { type: 'json' };", 'ops/run.ts': "import '../library/inbox/list.mjs';"
+	};
+	const at = async (changed: Record<string, string>) => {
+		const files = Object.entries({ ...usual, ...changed });
+		for (const [path, data] of files) await put(path, data);
+		return typesStayInScenes(root, new Map(files.map(([path]) => [path, '100644 1'])));
+	};
+	for (const changed of [
+		{}, tsconfig({ $schema: 'https://json.schemastore.org/tsconfig', exclude: ['**/*.test.ts'], files: ['./scenes/_shared/note.ts'] }),
+		options({ lib: ['ES2024', 'DOM.Iterable'], types: ['vite/client', '@types/node'], paths: { ...config.compilerOptions.paths, '#kit/*': ['scenes/_shared/*'] } })
+	]) expect(await at(changed), JSON.stringify(changed)).toBe(true);
+	const outside: Record<string, string>[] = [
+		component("import type book from '../../decks/book/deck.json';"), component('type Shape = import("../../ops/shape.ts").Shape;'),
+		component("import type { Snippet } from 'svelte/../../decks/book/deck.json';"), component("import type book from '/Users/me/content/decks/book/deck';"),
+		component("import type book from '\\x2e\\x2E\\x2f..\\u{2f}decks/book/deck.json';"), component("import type book from '..\\/..\\u002Fdecks/book/deck.json';"),
+		{ 'scenes/new.ts': "export * from '../library/a.ts';" }, { 'Scenes/new.ts': "export * from '../library/a.ts';" },
+		{ 'scenes/kit/package.json': '{"types":"../../library/shape.ts"}' },
+		tsconfig({ include: ['scenes/**/*.ts', 'library/**/*.ts'] }), tsconfig({ include: ['scenes/../decks/**/*.json'] }), tsconfig({ include: ['**/*.ts'] }),
+		tsconfig({ include: undefined }), tsconfig({ files: ['ops/run.ts'] }), tsconfig({ extends: './ops/tsconfig.json' }), tsconfig({ references: [{ path: 'ops' }] }),
+		options({ paths: { '#decks/*': ['./decks/*'] } }), options({ baseUrl: 'library' }), options({ rootDirs: ['scenes', 'decks'] }), options({ typeRoots: ['library'] }),
+		options({ types: ['./library/shape'] }), options({ types: ['x/../../library/shape'] }), options({ moduleSuffixes: ['/../../library/shape', ''] }),
+		{ 'tsconfig.json': JSON.stringify(config) + '}' }, { 'package.json': '{"imports":{"#decks/*":"./decks/*"}}' }, { 'package.json': '{"name":"book","exports":{"./*":"./*"}}' }
+	];
+	for (const changed of outside) expect(await at(changed), JSON.stringify(changed)).toBe(false);
+	expect(await at({})).toBe(true);
+	// 설정이 없는 내용은 허브가 적은 설정으로 검사한다
+	expect(await typesStayInScenes(root, new Map([['package.json', '100644 1']]))).toBe(true);
+	await expect(typesStayInScenes(root, new Map([['scenes/none.ts', '100644 1']]))).rejects.toThrow('ENOENT');
+});
 
 it('장면이 있어도 앞 판과 같은 것을 읽는 저장은 답을 다시 쓰고, 장면이 다르면 새로 빌드한다', async () => {
 	const { put, commit, builds, memory, save, issues } = await repo();
@@ -246,10 +291,10 @@ it('앞 판의 커밋과 읽는 파일을 비교한다. 더하기·지우기·�
 		await expect(committedFiles(root, revision), revision).rejects.toThrow();
 	}
 
-	// 읽지 않는 폴더의 자료는 달라도 된다. 장면이 타입으로 불러올 수 있는 소스와 이름만 비슷한 폴더는 읽는 것이다
+	// 읽지 않는 폴더의 자료는 달라도 된다. 미리보기가 쓸 수 있는 원본과 이름만 비슷한 폴더는 읽는 것이다
 	for (const [path, same] of [
-		[deckFile, true], ['library/a.json', true], ['media/meta/a.json', true], ['write-tests/a.json', true], ['decks/book/notes.txt', true],
-		['library/shape.ts', false], ['decks/book/Card.svelte', false], ['media/a.d.mts', false], ['designs/a.json', false], ['library', false],
+		[deckFile, true], ['library/a.json', true], ['media/meta/a.json', true], ['write-tests/a.json', true], ['library/tool.mjs', true],
+		['media/objects/ab/' + 'ab'.repeat(32), false], ['designs/a.json', false], ['library', false],
 		['scenes/a/new.ts', false], ['tsconfig.json', false], ['.gitattributes', false]
 	] as const) {
 		await put(path, '새 내용');

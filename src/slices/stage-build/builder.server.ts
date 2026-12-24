@@ -17,7 +17,7 @@ import {
 	ThemeOutsideRoot,
 	type Rejection
 } from './build.model.ts';
-import { drawingCode } from './drawing-code.server.ts';
+import { drawingCode, withoutFolders } from './drawing-code.server.ts';
 import { installGeneration } from './generation-files.server.ts';
 import { withGenerationJob } from './generation-use.server.ts';
 import { checkContentPackage, declaredPackages, ensureInstalled } from './content-package.server.ts';
@@ -74,6 +74,8 @@ type Prepared = {
 	previews: Map<string, unknown>;
 	themes: ThemeFile[];
 	roots: SceneRootJson[];
+	/** 같은 소스라도 빌드마다 자리가 다를 수 있는 폴더(사본, 내용 폴더, 내용의 설치 폴더). 서명과 CSS 클래스 이름에는 그 안의 경로만 넣는다 */
+	folders: string[];
 };
 
 const PLAYER_DIR = join('src', 'apps', 'player');
@@ -196,6 +198,7 @@ async function prepare(
 	}
 	if (rejections.length > 0) return new BuildRejected(rejections);
 
+	const contentInstall = await realOrSame(join(contentRoot, 'node_modules'));
 	return {
 		hubRoot,
 		snapshot,
@@ -215,10 +218,11 @@ async function prepare(
 				sceneRoot: contentScenes,
 				packageDir: snapshot.content,
 				original: contentRoot,
-				install: await realOrSame(join(contentRoot, 'node_modules')),
+				install: contentInstall,
 				declared: await declaredPackages(snapshot.content)
 			}
-		]
+		],
+		folders: [dirname(snapshot.hub), contentRoot, contentInstall]
 	};
 }
 
@@ -301,7 +305,7 @@ async function viteConfig(ctx: ViteContext, rejected: Rejection[]): Promise<Inli
 	await ctx.prepared.snapshot.materializeAssets();
 	const { svelte } = await import('@sveltejs/vite-plugin-svelte');
 	const { defaultClientConditions } = await import('vite');
-	const { hubRoot, scenes, roots } = ctx.prepared;
+	const { hubRoot, scenes, roots, folders } = ctx.prepared;
 	const guard = sceneGuard({
 		hub: {
 			root: hubRoot,
@@ -352,7 +356,11 @@ async function viteConfig(ctx: ViteContext, rejected: Rejection[]): Promise<Inli
 			svelte({
 				configFile: false,
 				// 장면 CSS 검사와 같은 옵션이다(svelte-options.server.ts). 컴포넌트의 CSS 해시에는 매번 다른 스냅샷 폴더 이름을 넣지 않는다.
-				compilerOptions: { ...SCENE_COMPILER_OPTIONS, rootDir: dirname(ctx.prepared.snapshot.hub) },
+				// 내용이 설치한 패키지의 컴포넌트는 rootDir 밖이라 절대 경로로 온다.
+				compilerOptions: {
+					...SCENE_COMPILER_OPTIONS, rootDir: dirname(ctx.prepared.snapshot.hub),
+					cssHash: ({ hash, filename }) => 'svelte-' + hash(withoutFolders(filename, folders))
+				},
 				// .svelte.ts 모듈은 플러그인이 컴파일 직전에 환경에서 dev를 다시 정한다.
 				dynamicCompileOptions: ({ filename }) => ({ ...SCENE_COMPILER_OPTIONS, ...sceneDynamicOptions(filename) })
 			}),
@@ -437,13 +445,13 @@ function themeSignature(theme: PassedTheme): [string, string] {
 type Collected = { digests: Map<string, string>; code: Map<string, string | null>; player: ManifestJson['player'] | null; scenes: Map<string, { js: string; css: string[] }> };
 
 // 출력 묶음에서 플레이어와 장면마다의 파일 이름을 모은다
-const collectPlugin = (playerHtml: string, snapshot: string, into: Collected): Plugin => ({
+const collectPlugin = (playerHtml: string, folders: readonly string[], into: Collected): Plugin => ({
 	name: 'presentation-hub:collect-generation',
 	generateBundle(_options, bundle) {
 		for (const item of Object.values(bundle)) {
 			if (item.type !== 'chunk' || !item.isEntry) continue;
 			into.digests.set(item.fileName, outputDigest(bundle, item.fileName));
-			into.code.set(item.fileName, drawingCode(this, bundle, item, snapshot));
+			into.code.set(item.fileName, drawingCode(this, bundle, item, folders));
 			const sceneId = sceneIdOfFacade(item.facadeModuleId);
 			if (sceneId !== null) into.scenes.set(sceneId, { js: item.fileName, css: cssOf(bundle, item.fileName) });
 			else if (item.facadeModuleId === playerHtml) {
@@ -575,7 +583,7 @@ async function writeGeneration(
 		try {
 			await vite.build({
 				...base,
-				plugins: [...(base.plugins ?? []), checkAsyncCss(asyncCss), collectPlugin(playerHtml, dirname(prepared.snapshot.hub), collected)],
+				plugins: [...(base.plugins ?? []), checkAsyncCss(asyncCss), collectPlugin(playerHtml, prepared.folders, collected)],
 				build: {
 					...base.build,
 					outDir: tmp,

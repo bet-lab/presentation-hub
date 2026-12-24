@@ -122,8 +122,11 @@ const nothing = { passed: true, builds: 0, types: 0, drawn: [] };
 it('장면이 있는 내용에서 덱·참고·매체의 메타만 바꾼 저장은 빌더도 타입 검사도 브라우저도 띄우지 않는다', async () => {
 	const { put, scene, commit, save, restart, issues, root } = await repo();
 	await scene('card');
+	// 스킬이 적은 설정을 쓰고, 장면 밖에 덱을 읽는 도구가 있는 내용이다
+	await put('tsconfig.json', await readFile(join(FIXTURE_CONTENT, 'tsconfig.json')));
+	await put('library/inbox/tools/list.mjs', "import book from '../../../decks/book/deck.json' with { type: 'json' };\n");
 	await put(deckFile, deck('처음'));
-	expect(await save(await commit())).toEqual({ passed: true, builds: 1, types: 1, drawn: combos(['card'], ['default']) });
+	expect(await save(await commit()), issues.join()).toEqual({ passed: true, builds: 1, types: 1, drawn: combos(['card'], ['default']) });
 	const { opened } = chrome;
 	await put(deckFile, deck('둘째'));
 	await put('library/reasons.json', JSON.stringify({ v: 1, like: ['명료함'], dislike: [] }));
@@ -231,8 +234,44 @@ it('커밋하지 않은 외부 수정이 라이브 폴더에 있어도 받아들
 	expect(issues.join()).toContain('[canvas-overflow] card');
 }, 120_000);
 
+it('설치한 패키지를 쓰는 장면도 그대로면 다른 장면을 고치거나 다시 반영할 때 그리지 않는다', async () => {
+	const { git, put, scene, commit, land, issues } = await repo();
+	for (const file of ['package.json', 'pnpm-lock.yaml', ...['scene.ts', 'Scene.svelte', 'preview.json'].map((name) => 'scenes/lerp-card/' + name)]) {
+		await put(file, await readFile(join(FIXTURE_CONTENT, file)));
+	}
+	await scene('plain');
+	await put(deckFile, deck('처음'));
+	await commit();
+	await git('switch', '-qc', 'paper');
+	// 후보마다 새 임시 폴더에 설치한다. 그 자리가 서명에 들면 라이브의 것과도, 통과한 기록과도 맞지 않는다
+	await scene('plain', { title: '다른 미리보기' });
+	expect(await land(await commit()), issues.join()).toMatchObject({ passed: true, drawn: combos(['plain'], ['default']) });
+	await put('themes/ink/theme.css', themeCss('ink'));
+	const themed = await commit();
+	expect((await land(themed)).drawn, issues.join()).toEqual(combos(['lerp-card', 'plain'], ['ink']));
+	expect(await land(themed)).toMatchObject({ passed: true, drawn: [] });
+}, 240_000);
+
+it('장면이 덱의 JSON을 타입으로 불러오면 덱만 바꾼 커밋도 타입을 검사한다', async () => {
+	const { root, put, scene, commit, save, land, issues } = await repo();
+	await scene('card');
+	const component = 'scenes/card/Scene.svelte';
+	await put(component, (await readFile(join(root, component), 'utf8')).replace('<script lang="ts">',
+		"<script lang=\"ts\">\n\timport type book from '../../decks/book/deck.json';\n\tconst first: (typeof book)['segments'][number]['id'] = 'first';\n\tvoid first;"));
+	await put(deckFile, deck('처음'));
+	expect(await save(await commit()), issues.join()).toMatchObject({ passed: true, types: 1 });
+	await put(deckFile, deck('둘째'));
+	expect(await save(await commit()), issues.join()).toMatchObject({ passed: true, types: 1, drawn: [] });
+	await put(deckFile, deckJson({ id: 'book', title: '빈 덱', segments: [] }));
+	const broken = await commit();
+	for (const check of [save, land]) {
+		expect(await check(broken)).toMatchObject({ passed: false, types: 1, drawn: [] });
+		expect(issues.join()).toContain('장면 타입 검사에 실패했습니다.');
+	}
+}, 240_000);
+
 it('통과한 장면도 미리보기의 매체가 사라지면 다시 알린다', async () => {
-	const { root, git, put, commit, land, issues } = await repo();
+	const { root, git, put, commit, save, land, issues } = await repo();
 	const hash = PROBE_IMAGE.slice('media:'.length);
 	const object = 'media/objects/' + hash.slice(0, 2) + '/' + hash;
 	const meta = 'media/meta/' + hash.slice(0, 2) + '/' + hash + '.json';
@@ -252,4 +291,13 @@ it('통과한 장면도 미리보기의 매체가 사라지면 다시 알린다'
 	await rm(join(root, '.git/hub', object));
 	expect(await land(good)).toMatchObject({ passed: false, drawn: [] });
 	expect(issues.join()).toContain('[preview-media-missing] photo');
-}, 180_000);
+	// 내용이 원본을 추적하면 그 원본만 지운 커밋도 거절한다
+	await put(object, await readFile(join(FIXTURE_CONTENT, object)));
+	expect(await save(await commit()), issues.join()).toMatchObject({ passed: true, drawn: [] });
+	await rm(join(root, object));
+	const gone = await commit();
+	for (const check of [save, land]) {
+		expect(await check(gone)).toMatchObject({ passed: false, drawn: [] });
+		expect(issues.join()).toContain('[preview-media-missing] photo');
+	}
+}, 240_000);

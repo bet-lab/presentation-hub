@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { join } from 'node:path';
@@ -269,6 +269,27 @@ it('검사와 목록·촬영도 30분까지 기다리고, 지나면 서버가 �
 			expect(result.stderr).toContain('30분');
 			expect(result.stderr).toContain('아직 처리 중');
 			expect(result.stderr).toContain('hub status');
+			expect(api.calls.map(({ method }) => method)).toEqual(['GET', 'POST']);
+		}
+	} finally {
+		await api.close();
+	}
+});
+
+it('동기화·공유·보관·버리기·요청 답하기도 서버가 답하지 않으면 30분에 끝나고 결과를 확인하지 못했다고 알린다', async () => {
+	const NODE_OPTIONS = await shortDeadline();
+	const trial = join(fixture.dir, 'waiting');
+	await git(live, 'worktree', 'add', '-b', 'waiting', trial);
+	const api = await server((seen, response) => {
+		if (seen.path === VERSION) accept(seen, response);
+	});
+	const reply = ['request', 'reply', 'book', randomUUID(), '--status', 'doing'];
+	try {
+		for (const args of [['sync'], ['shared'], ['share'], ['restore'], ['drop', 'waiting', '--preview'], reply]) {
+			api.calls.length = 0;
+			const result = await cli(args, trial, { HUB_SERVER: api.url, NODE_OPTIONS });
+			expect(result.code).toBe(1);
+			expect(result.stderr).toContain('확인하지 못');
 			expect(api.calls.map(({ method }) => method)).toEqual(['GET', 'POST']);
 		}
 	} finally {

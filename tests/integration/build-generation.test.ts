@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { chmod, cp, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, cp, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -305,7 +305,33 @@ describe('buildGeneration', () => {
 		expect((await mustBuild(content.root, cache)).manifest).toEqual(edited.manifest);
 	});
 
-	it('그림을 정하는 코드의 서명은 빌드한 폴더와 다른 장면에 매이지 않는다', async () => {
+	it('내용을 둔 폴더가 달라도 설치한 패키지를 쓰는 장면까지 코드의 서명이 같다', async () => {
+		const { root } = await newContent();
+		// 패키지가 자바스크립트만이 아니라 스타일이 있는 컴포넌트와 묶이지 않는 크기의 자산도 준다
+		const badge = join(root, 'vendor/badge');
+		await mkdir(badge, { recursive: true });
+		await writeFile(join(badge, 'package.json'), JSON.stringify({
+			name: 'badge', version: '1.0.0', type: 'module', exports: { '.': { svelte: './Badge.svelte' }, './mark.svg': './mark.svg' }
+		}));
+		await writeFile(join(badge, 'Badge.svelte'), '<b>표</b>\n<style>b { padding: 4px }</style>\n');
+		await writeFile(join(badge, 'mark.svg'), '<svg xmlns="http://www.w3.org/2000/svg"><desc>' + 'x'.repeat(6000) + '</desc></svg>');
+		const manifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
+		await writeFile(join(root, 'package.json'), JSON.stringify({ ...manifest, dependencies: { ...manifest.dependencies, badge: 'file:./vendor/badge' } }));
+		await install(root, ['--lockfile-only', '--offline', '--no-frozen-lockfile']);
+		const file = join(root, 'scenes/sample-card/Scene.svelte');
+		await writeFile(file, (await readFile(file, 'utf8')).replace(
+			'<script lang="ts">', "<script lang=\"ts\">\n\timport Badge from 'badge';\n\timport mark from 'badge/mark.svg';"
+		) + '\n<Badge /><img src={mark} alt="" />\n');
+		const moved = join(await newCache(), 'moved');
+		await cp(root, moved, { recursive: true, filter: (from) => !from.split(sep).includes('node_modules') });
+
+		const [first, second] = [await mustBuild(root, await newCache()), await mustBuild(moved, await newCache())];
+		expect(changedDrawings(first.manifest, second.manifest)).toEqual([]);
+		expect(second.manifest.signatures?.drawing).toEqual(first.manifest.signatures?.drawing);
+		expect(first.manifest.signatures?.drawing?.scenes.map(([id]) => id)).toEqual(expect.arrayContaining(['lerp-card', 'sample-card']));
+	});
+
+	it('그림을 정하는 코드의 서명은 캐시 폴더와 다른 장면에 매이지 않는다', async () => {
 		const content = await newContent();
 		const file = join(content.root, 'scenes/sample-card/Scene.svelte');
 		const mark = join(content.root, 'scenes/sample-card/mark.svg');
