@@ -6,7 +6,7 @@
 	작업 공간 화면에서는 덱 목록을 그 작업 공간에서 받고, 페이지·편집 주소·장면 화면이 모두 그 작업 공간의 것이다.
 -->
 <script lang="ts">
-	import { currentEditor, EDIT_ACTIONS, type EditorAction } from './editor-commands.svelte.ts';
+	import { currentEditor, EDIT_ACTIONS } from './editor-commands.svelte.ts';
 	import PresentationIcon from '@lucide/svelte/icons/presentation';
 	import { tick, untrack, type ComponentProps } from 'svelte';
 	import { page } from '$app/state';
@@ -157,8 +157,8 @@
 	};
 
 	/** 대화창을 닫은 뒤 편집기에 키보드 초점을 넘긴다. */
-	async function run(name: EditorAction) {
-		if (!writable) return;
+	async function run({ name, reads }: (typeof EDIT_ACTIONS)[number]) {
+		if (!writable && !reads) return;
 		leave();
 		await tick();
 		editor.send(name);
@@ -202,7 +202,7 @@
 					<Command.Group heading="편집" class={GROUP}>
 						{#each EDIT_ACTIONS as action (action.name)}
 							<Command.Item data-editor-command={action.name} value={'edit ' + action.name} keywords={[action.label]} class={ITEM}
-								disabled={!writable} onSelect={() => void run(action.name)}>{action.label}</Command.Item>
+								disabled={!writable && !action.reads} onSelect={() => void run(action)}>{action.label}</Command.Item>
 						{/each}
 					</Command.Group>
 				{/if}

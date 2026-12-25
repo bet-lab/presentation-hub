@@ -36,11 +36,12 @@ const rowAt = (at: Element | null) =>
 	at?.closest('[data-segment-index]')?.querySelector<HTMLElement>('[data-segment-id]')?.dataset.segmentId;
 
 /** checking은 매체를 확인하는 동안을 알리고, 돌려준 함수가 그 끝을 알린다. clipped는 클립보드에 담은 것을 알린다.
- * reshaped는 비율이 다른 덱에서 와 모양 그대로 놓은 구간과 그 비율을 알린다. */
+ * reshaped는 비율이 다른 덱에서 와 모양 그대로 놓은 구간과 그 비율을 알린다. leave는 보던 지난 판에서 지금 판으로 돌아간다. */
 export function bindEditorKeys(
 	root: HTMLElement, session: EditorSession, run: (name: EditorCommand) => void, locked = () => false,
 	checking: () => () => void = () => () => undefined, clipped: (result: Clipped) => void = () => undefined,
-	reshaped: (ids: string[], canvas: DeckJson['canvas']) => void = () => undefined
+	reshaped: (ids: string[], canvas: DeckJson['canvas']) => void = () => undefined,
+	leave: () => void = () => { session.peek(null); }
 ) {
 	const { actions } = session;
 	const events = new AbortController();
@@ -56,11 +57,12 @@ export function bindEditorKeys(
 	/** 글을 조합하는 중이거나 편집이 잠긴 때다. */
 	const held = () => locked() || composing;
 
+	/** WebKit은 마우스로 누른 단추 대신 그 단추를 감싼 요소에 초점을 둔다. 그 요소가 편집기를 감싸도 편집기의 키다. */
+	const ours = (at: Element) => root.contains(at) || at.contains(root);
+
 	function accepts(event: Event) {
 		const at = event.target;
-		if (event.defaultPrevented || !(at instanceof Element)) return false;
-		if (!root.contains(at) && at !== document.body && at !== document.documentElement) return false;
-		return !held() && !writing(at);
+		return !event.defaultPrevented && at instanceof Element && ours(at) && !held() && !writing(at);
 	}
 
 	/** 초점이 있는 줄이 고른 것에 없으면 그 줄을 먼저 고른다. 검색에 가려진 구간이 대신 지워지지 않는다. */
@@ -83,8 +85,7 @@ export function bindEditorKeys(
 	function saves(event: KeyboardEvent) {
 		const at = event.target;
 		return (event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.code === 'KeyS' &&
-			!event.defaultPrevented && at instanceof Element && !layered(at) &&
-			(root.contains(at) || at === document.body || at === document.documentElement);
+			!event.defaultPrevented && at instanceof Element && !layered(at) && ours(at);
 	}
 
 	window.addEventListener('compositionstart', () => { composing = true; }, { signal });
@@ -111,6 +112,10 @@ export function bindEditorKeys(
 				event.preventDefault();
 			}
 		} else if (event.key === 'Escape') {
+			if (actions.current().peek) {
+				leave();
+				return;
+			}
 			actions.cancel();
 			actions.choose([]);
 		} else if (!event.shiftKey && !event.repeat && event.code === 'KeyB') {
@@ -165,7 +170,7 @@ export function bindEditorKeys(
 		const view = actions.current();
 		const after = pressed.chosen.at(-1) ?? null;
 		if (!view.writable) {
-			refused = '저장이 잠겨 붙여넣지 않았습니다. 다시 붙여넣으세요.';
+			refused = view.peek ? '지난 판을 보고 있어 붙여넣지 않았습니다. 지금 판에서 다시 붙여넣으세요.' : '저장이 잠겨 붙여넣지 않았습니다. 다시 붙여넣으세요.';
 			return;
 		}
 		let end = after;

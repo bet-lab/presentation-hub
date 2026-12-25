@@ -3,7 +3,8 @@ import * as v from 'valibot';
 
 type Json = string | number | boolean | null | readonly Json[] | { [key: string]: Json };
 /** 편집 슬라이스의 덱을 그대로 받는다. 견주는 데 이름으로 읽는 칸만 적는다. */
-type Segment = { id: string; scene: string; props: { [key: string]: Json }; beats: readonly { at: number }[]; takes?: unknown };
+type Take = { id: string; name: string; use?: true };
+type Segment = { id: string; scene: string; props: { [key: string]: Json }; beats: readonly { at: number }[]; takes?: readonly Take[] };
 /** 구간이 커밋에 묶어 쓴 장면(`<장면>@<커밋>`)도 원래 장면의 이름으로 센다. */
 export const sourceScene = (scene: string): string => scene.split('@', 1)[0] ?? scene;
 type Canvas = { w: number; h: number };
@@ -45,6 +46,8 @@ export type ChangesJson = {
 	base: string;
 	tag: string;
 	owner: 'hub' | 'files';
+	/** 멈춘 그림을 그릴 라이브와 실험의 세대다. 커밋이 그대로여도 장면이 새로 빌드되면 달라지고, 열지 못한 쪽은 비어 있다. */
+	built: { now: string; next: string };
 	blocks: ChangeBlock[];
 	decks: DeckChange[];
 	outside: string[];
@@ -68,7 +71,7 @@ export const blockMessages = {
 		files: '실험의 마지막 빌드가 실패했습니다. hub status로 오류를 확인하고 고친 뒤 hub save를 실행하세요.',
 		hub: '실험의 마지막 빌드가 실패했습니다. 실험 관리에서 「파일 편집자에게 인계」를 눌러 장면이나 테마를 고치게 하세요.'
 	},
-	unopened: '실험의 장면을 열지 못해 어느 구간이 바뀌는지 확인하지 못했습니다. 잠시 뒤 다시 확인하세요.',
+	unopened: '실험의 장면을 아직 읽지 못해 어느 구간이 바뀌는지 확인하지 못했습니다. 잠시 뒤 다시 확인하세요.',
 	both: {
 		files: '작업 사본에서 hub catchup으로 라이브를 받아 어느 쪽을 쓸지 정하세요.',
 		hub: '실험 관리에서 「라이브 따라잡기」를 눌러 어느 쪽을 쓸지 정하세요.'
@@ -125,9 +128,10 @@ function sidesOf(deck: Deck | null): ChangeSide[] {
 	});
 }
 
-/** 버전은 견주는 데만 쓴다. 쓰지 않는 버전의 글과 노트는 답에 싣지 않는다. */
-const used = (side: ChangeSide | null): ChangeSide | null =>
-	side?.segment.takes === undefined ? side : { ...side, segment: { ...side.segment, takes: undefined } };
+const labelOf = ({ id, name, use }: Take): Take => use ? { id, name, use } : { id, name };
+/** 버전은 이름만 싣는다. 쓰지 않는 버전의 글과 노트는 견주는 데만 쓴다. */
+const named = (side: ChangeSide | null): ChangeSide | null =>
+	side?.segment.takes ? { ...side, segment: { ...side.segment, takes: side.segment.takes.map(labelOf) } } : side;
 
 const read = (deck: Deck | null | undefined, key: string): unknown => deck ? Reflect.get(deck, key) : undefined;
 /** 실험이 조상에서 바꿨으면 실험의 것이, 아니면 라이브의 것이 남아야 한다. */
@@ -226,7 +230,7 @@ export function deckChange(
 		: !!base && settings.some((key) => !same(read(base, key), read(now, key))));
 	const whole = kind === 'added' || (kind === 'removed' && !merged);
 	if (!whole && !segments.length && !settings.length && !recolored && !both) return null;
-	const shown = segments.sort((a, b) => place(a) - place(b)).map((row) => ({ ...row, now: used(row.now), next: used(row.next) }));
+	const shown = segments.sort((a, b) => place(a) - place(b)).map((row) => ({ ...row, now: named(row.now), next: named(row.next) }));
 	return { ...deck, settings, theme: recolored, both, segments: shown };
 }
 

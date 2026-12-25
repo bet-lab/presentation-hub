@@ -480,6 +480,16 @@ test('무대와 속성의 상자 목록은 같은 상자를 고르고 속성은 
 	await expect(order).toHaveText(/^4\./);
 	await expect(select).toHaveValue('3');
 	await selection(stage);
+
+	// 새 상자는 고른 상자에서 조금 비켜 놓이고 곧바로 골라진다. 보기의 첫 상자와 겹쳐 묻히지 않는다.
+	await list.getByRole('button', { name: '추가' }).click();
+	await expect(order).toHaveText('5. 글');
+	await expect(select).toHaveValue('4');
+	await selection(stage, 4);
+	await expect(stage.locator('[data-box="4"]')).toHaveText('글');
+	for (const [label, value] of [['가로 위치', right.x + 24], ['세로 위치', right.y + 24], ['폭', 320], ['높이', 180]] as const) {
+		await expect(list.getByLabel(label, { exact: true })).toHaveValue(String(value));
+	}
 });
 
 /** 실제로 선택된 매체를 읽는다. 압축을 푼 ZIP의 옆 파일은 문서의 fetch로 읽을 수 없다. */

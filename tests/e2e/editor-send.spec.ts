@@ -113,6 +113,13 @@ test('옮긴 뒤 ⌘Z로 돌아온 구간은 받는 덱에 남았다고 알리�
 	const sent = toast(page, '이동했습니다.');
 	const left = toast(page, '되돌린 구간이 「글」 덱에도 남아 있습니다.');
 	await expect(sent).toBeVisible(SAVE);
+	// 옮기기 전의 판에 있는 구간은 이 덱에 돌아온 것이 아니다. 받는 덱의 것이 하나뿐인 사본이다
+	await button(page, '이력').click();
+	await page.locator('[data-version]').nth(1).click();
+	await order(page, outline.segments);
+	await expect(sent).toBeVisible();
+	await expect(left).toHaveCount(0);
+	await button(page, '이력 닫기').click();
 	await page.keyboard.press('ControlOrMeta+z');
 	await expect(left).toBeVisible();
 	await expect(sent).toHaveCount(0);
@@ -160,7 +167,7 @@ test('제목을 고치고 곧바로 이동하면 저장을 마치고 옮긴다. 
 			window.dispatchEvent(new Event('online'));
 			requestAnimationFrame(() => done());
 		}));
-		await route.fulfill({ response: await route.fetch() });
+		await route.fulfill({ response: await route.fetch(SAVE) });
 	}, { times: 1 });
 	const read = page.waitForResponse('**/api/decks/article', SAVE);
 	await go(page, '이동').click();
@@ -275,7 +282,8 @@ test('자리를 고르는 사이 받는 덱이 바뀌면 보내지 않고 자리
 	const next: DeckJson = await file.json();
 	next.segments.shift();
 	const put = await page.request.put(url, {
-		data: JSON.stringify(next), headers: { 'If-Match': file.headers().etag ?? '', Origin: site.url, 'Content-Type': 'application/json', 'X-Deck-Operations': 'remove' }
+		data: JSON.stringify(next), ...SAVE,
+		headers: { 'If-Match': file.headers().etag ?? '', Origin: site.url, 'Content-Type': 'application/json', 'X-Deck-Operations': 'remove' }
 	});
 	expect(put.status()).toBe(204);
 	const kept = await raw(site, 'book');

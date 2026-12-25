@@ -178,12 +178,13 @@ function openExit(id: string): Record<DeckExit, () => Promise<string>> {
 		},
 		review: async () => JSON.stringify(await compareCommits(
 			content.root, { live: commits.before, head: commits.after },
-			{ ...deckReviewApi(async () => scenes), build: async (_, paths) => ({ failed: false, settled: true, scenes: paths.map(() => null) }) },
+			{ ...deckReviewApi(async () => scenes), build: async (_, paths) => ({ failed: false, settled: true, built: { now: '', next: '' }, scenes: paths.map(() => null) }) },
 			{ use: async (paths) => paths.map(() => null), trial: true }
 		))
 	};
 }
 
+const LABELS: ReadonlySet<string> = new Set(['이름', 'id', '쓰는 버전의 이름', '쓰는 버전의 id']);
 /** 답에 들어 있는 표식의 이름 */
 const leaked = (answer: string): string[] => Object.entries(HIDDEN).filter(([, value]) => answer.includes(value)).map(([name]) => name);
 
@@ -198,7 +199,8 @@ describe('쓰지 않는 버전', () => {
 	it.each(DECK_EXITS)('%s 로 새지 않는다', async (exit) => {
 		const answer = await openExit(ID)[exit]();
 		expect(answer).toContain(SEEN);
-		expect(leaked(answer)).toEqual([]);
+		// 실험을 견주는 화면은 어느 버전이 바뀌는지 말하려고 이름표만 받는다
+		expect(leaked(answer).filter((name) => exit !== 'review' || !LABELS.has(name))).toEqual([]);
 	});
 
 	it('쓰지 않는 버전의 잘못으로 덱을 열지 못한 문서에도 그 내용이 없다', async () => {

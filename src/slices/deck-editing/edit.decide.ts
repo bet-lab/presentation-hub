@@ -2,8 +2,8 @@
 import type { PartName, SegmentId } from './deck-id.values.ts';
 import { KeptTake, PartSegment, StandaloneSegment, Unset, type Segment, type SegmentBody } from './deck.model.ts';
 import {
-	CannotSplit, Changed, Duplicate, DuplicateRedrawn, HasTakes, Insert, InvalidCopies, InvalidParts, MixedFit, MoveSegments, NoCanvas, NoPart, NotABeat,
-	OtherScene, OutsideDeck, Remove, RepeatedSegment, Restore, SegmentGone, SegmentsGone, SetAdjust, SetBeats, SetCanvas, SetDeck, SetEnter, SetFit,
+	CannotSplit, Changed, Duplicate, DuplicateRedrawn, HasTakes, Insert, InvalidCopies, InvalidParts, LinkedSegment, MixedFit, MoveSegments, NoCanvas, NoPart,
+	NotABeat, OtherScene, OutsideDeck, Remove, RepeatedSegment, Restore, RestoreDeck, RestoreSegment, SegmentGone, SegmentsGone, SetAdjust, SetBeats, SetCanvas, SetDeck, SetEnter, SetFit,
 	SetFrame, SetNotes, SetProps, SetRange, Split, SpreadAdjust, SwapScene, UnlinkPart, WrongShift, type Edit, type Entry, type Refusal, type Revision
 } from './edit.model.ts';
 import { Fields } from './edit.values.ts';
@@ -15,10 +15,22 @@ const partOf = (segment: Segment): PartName | null => segment instanceof PartSeg
 const partsIn = (deck: Revision): PartName[] =>
 	deck.entries.flatMap(({ segment }) => segment instanceof PartSegment ? [segment.part] : []);
 
-/**
- * 복사한 묶음의 첫 등장 순서로 새 이름을 하나씩 쓴다. 서로 다른 묶음을 한 이름으로 합치지 않는다.
- * 만든 비율은 받는 덱과 다를 때만 적고, 전부터 적혀 있던 맞춤은 그대로 둔다.
- */
+/** 모든 버전의 비율에 같은 규칙을 건다. 쓰는 버전의 모습은 구간 자신이 갖는다 */
+function reshaped({ segment, original }: Entry, shape: (look: Fields, made: SegmentBody['made']) => Fields): Fields {
+	return shape(original, segment.body.made).eachTake((look, index) => {
+		const take = segment instanceof StandaloneSegment ? segment.takes[index] : undefined;
+		return take instanceof KeptTake ? shape(look, take.body.made) : look;
+	});
+}
+
+/** 다른 판이나 덱에서 온 구간. 만든 비율은 받는 덱과 다를 때만 적고, 전부터 적혀 있던 맞춤은 그대로 둔다 */
+function placedOn(deck: Revision, op: Duplicate | RestoreSegment, made: SegmentBody['made'], row: Fields): Fields {
+	const from = op instanceof RestoreSegment ? op.version : op.clip;
+	if ((made instanceof Unset ? from.canvas : made.canvas).equals(deck.canvas)) return row.madeOnDeck();
+	return made instanceof Unset ? row.madeOn(from.canvas, op instanceof DuplicateRedrawn) : row;
+}
+
+/** 복사한 묶음의 첫 등장 순서로 새 이름을 하나씩 쓴다. 서로 다른 묶음을 한 이름으로 합치지 않는다 */
 function copiedRows(deck: Revision, op: Duplicate): Fields[] | InvalidCopies | InvalidParts {
 	const { clip, ids, parts } = op;
 	const originalIds = new Set(clip.entries.map(({ segment }) => segment.body.id.text));
@@ -37,10 +49,31 @@ function copiedRows(deck: Revision, op: Duplicate): Fields[] | InvalidCopies | I
 		if (!next) throw new Error('복사할 구간 수와 새 id 수가 다르다');
 		const name = partOf(segment);
 		const copied = original.asCopy(next, name ? renamed.get(name.text) ?? null : null);
-		const { made } = segment.body;
-		if ((made instanceof Unset ? clip.canvas : made.canvas).equals(deck.canvas)) return copied.madeOnDeck();
-		return made instanceof Unset ? copied.madeOn(clip.canvas, op instanceof DuplicateRedrawn) : copied;
+		return placedOn(deck, op, segment.body.made, copied);
 	});
+}
+
+/** 지금 자리에서 값만 바꾼다. 지금 없으면 그 판에서 앞에 있던 구간들 가운데 가장 뒤에 있는 것 뒤에 넣는다 */
+function withPast(deck: Revision, op: RestoreSegment): Fields[] | SegmentGone | LinkedSegment {
+	const { version, id } = op;
+	const isTarget = ({ segment }: Entry) => segment.body.id.equals(id);
+	const from = version.entries.findIndex(isTarget);
+	const past = version.entries[from];
+	if (!past) return new SegmentGone(id);
+	const row = reshaped(past, (look, made) => placedOn(deck, op, made, look));
+	const now = deck.entries.find(isTarget);
+	const names = [now, past].flatMap((entry) => (entry && partOf(entry.segment)?.text) ?? []);
+	const linked = deck.entries.filter((entry) => entry !== now && names.some((name) => name === partOf(entry.segment)?.text));
+	/** 빠진 자리를 다른 구간이 맡았으면 겹친다. 남은 구간이 모두 그 판에서 맡던 범위 그대로인지 본다 */
+	const isSame = (entry: Entry) => row.linksWith(entry.original) &&
+		version.entries.some((then) => then.segment.body.id.equals(entry.segment.body.id) && then.original.coversWith(entry.original));
+	const isKept = now ? row.linksWith(now.original) && row.coversWith(now.original) : linked.every(isSame);
+	if (linked.length && !isKept) return new LinkedSegment(id);
+	const rows = deck.entries.map((entry) => entry === now ? row : entry.original);
+	if (now) return rows;
+	const before = version.entries.slice(0, from);
+	const after = deck.entries.findLastIndex(({ segment }) => before.some((entry) => entry.segment.body.id.equals(segment.body.id)));
+	return rows.toSpliced(after + 1, 0, row);
 }
 
 /** 고른 구간과 그 자리. 없거나 두 번 고른 구간이 있으면 거절한다 */
@@ -62,14 +95,6 @@ const pickedWith = (picked: readonly (readonly [Entry, Position])[], entry: Entr
 		const part = partOf(one.segment);
 		return one === entry || (part !== null && part.text === partOf(entry.segment)?.text);
 	}) ?? null;
-
-/** 모든 버전의 비율에 같은 규칙을 건다. 쓰는 버전의 모습은 구간 자신이 갖는다 */
-function reshaped({ segment, original }: Entry, shape: (look: Fields, made: SegmentBody['made']) => Fields): Fields {
-	return shape(original, segment.body.made).eachTake((look, index) => {
-		const take = segment instanceof StandaloneSegment ? segment.takes[index] : undefined;
-		return take instanceof KeptTake ? shape(look, take.body.made) : look;
-	});
-}
 
 /** 구간마다 만든 비율을 적는다. 새 비율로 만든 구간은 적을 것이 없다 */
 function onCanvas(deck: Revision, op: SetCanvas): Fields | SegmentGone | RepeatedSegment {
@@ -131,6 +156,7 @@ function spreadRows(deck: Revision, from: readonly [Entry, Position], op: Spread
 export function decideEdit(deck: Revision, op: Edit | Restore, scenes: SceneMetas): Changed | Refusal {
 	const inverse = new Restore(deck.original);
 	if (op instanceof Restore) return new Changed(op.original, inverse);
+	if (op instanceof RestoreDeck) return new Changed(op.version.original, inverse);
 	if (op instanceof SetDeck) return new Changed(deck.original.with(op.change), inverse);
 
 	if (op instanceof SetCanvas || op instanceof SetFit) {
@@ -140,6 +166,10 @@ export function decideEdit(deck: Revision, op: Edit | Restore, scenes: SceneMeta
 
 	const rows = deck.entries.map((entry) => entry.original);
 	const changed = (next: Fields[]): Changed => new Changed(deck.original.withSegments(next), inverse);
+	if (op instanceof RestoreSegment) {
+		const next = withPast(deck, op);
+		return Array.isArray(next) ? changed(next) : next;
+	}
 	if (op instanceof Insert || op instanceof Duplicate) {
 		if (op.at.index > rows.length) return new OutsideDeck();
 		const added = op instanceof Insert ? [op.segment] : copiedRows(deck, op);

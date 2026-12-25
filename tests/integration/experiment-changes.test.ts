@@ -37,8 +37,8 @@ describe('비교', () => {
 		await commitLive({ [path]: format(deck(segment('a', '라이브'), segment('b'), segment('c', '라이브만'))) });
 		const both = await changes();
 		expect(rows(both).map(([id, , , apart]) => [id, apart])).toEqual([['a', true], ['b', false], ['d', false]]);
-		expect(codes(both)).toEqual(['both', 'conflict']);
-		expect(both.blocks[0].message).toMatch(/「책」 1번.*hub catchup/s);
+		// Git도 같은 줄에서 충돌하지만 푸는 방법이 같아 한 번만 알린다.
+		expect(both.blocks).toEqual([{ code: 'both', message: '라이브에서도 고친 곳이 있어 합칠 수 없습니다(「책」 1번). 작업 사본에서 hub catchup으로 라이브를 받아 어느 쪽을 쓸지 정하세요.' }]);
 		expect(both.tag).not.toBe(quiet.tag);
 	}, 60_000);
 
@@ -72,6 +72,38 @@ describe('비교', () => {
 		expect(rows(guessed)).toEqual([['a', 'changed', 'code', false]]);
 		expect(guessed.outside).toEqual(['scenes/shared/axis.ts']);
 		expect(codes(guessed)).toEqual(['build']);
+	}, 60_000);
+
+	it('그림을 그린 두 세대를 싣고, 세대가 지금 파일의 것이 아니면 글이나 테마만 바뀐 실험도 막는다', async () => {
+		const { build, changes, edit } = await openChanges({ ...deck(segment('a'), segment('b')), theme: 'paper' }, { 'themes/paper/theme.css': ':root{}\n' });
+		const unread = [{ code: 'build', message: '실험의 장면을 아직 읽지 못해 어느 구간이 바뀌는지 확인하지 못했습니다. 잠시 뒤 다시 확인하세요.' }];
+		await edit({ [path]: format({ ...deck(segment('a', '실험'), segment('b')), theme: 'paper' }) });
+		expect(await changes()).toMatchObject({ blocks: [], built: { now: 'gen-live', next: 'gen-paper' } });
+		// 앞 세대로 그린 그림이 나오므로 바뀐 구간을 알아도 승인하게 두지 않는다.
+		build.settled = false;
+		expect((await changes()).blocks).toEqual(unread);
+		await edit({ 'themes/paper/theme.css': ':root{color:red}\n' });
+		const themed = await changes();
+		expect(rows(themed)).toEqual([['a', 'changed', 'props,theme', false], ['b', 'changed', 'theme', false]]);
+		expect(themed.blocks).toEqual(unread);
+		build.settled = true;
+		build.built = { now: 'gen-live', next: 'gen-red' };
+		expect(await changes()).toMatchObject({ blocks: [], built: build.built });
+		// 작업 공간을 열지 못하면 세대를 모른다. 장면이 그대로면 바뀐 구간은 아므로 막지 않는다.
+		build.broken = true;
+		expect(await changes()).toMatchObject({ blocks: [], built: { now: '', next: '' } });
+	}, 60_000);
+
+	it('장면이나 테마, 매체만 저장한 커밋도 커밋을 읽는 화면에 한 번 알린다', async () => {
+		const { saves, edit, command } = await openChanges(undefined, { 'scenes/title/Scene.svelte': '<p>1</p>\n' });
+		for (const file of ['scenes/title/Scene.svelte', 'themes/paper/theme.css', 'media/meta/aa.json', path]) {
+			saves.length = 0;
+			await edit({ [file]: file === path ? format(deck(segment('a', '실험'))) : '{}\n' });
+			expect(saves, file).toEqual([name]);
+		}
+		saves.length = 0;
+		expect((await command('save')).status).toBe(200);
+		expect(saves).toEqual([]);
 	}, 60_000);
 
 	it('테마 폴더가 바뀌면 그 테마의 덱 전체에 닿고, 덱과 이어지지 않는 파일은 따로 싣는다', async () => {
@@ -277,7 +309,7 @@ describe('승인', () => {
 		await commitLive({ [axis]: lined('1', '라이브') });
 		const seen = await changes();
 		expect(codes(seen)).toEqual(['both']);
-		const unopened = '실험의 장면을 열지 못해 어느 구간이 바뀌는지 확인하지 못했습니다. 잠시 뒤 다시 확인하세요.';
+		const unopened = '실험의 장면을 아직 읽지 못해 어느 구간이 바뀌는지 확인하지 못했습니다. 잠시 뒤 다시 확인하세요.';
 		for (const [state, text] of [
 			[{ broken: true }, unopened], [{ settled: false }, unopened], [{ failed: true }, '실험의 마지막 빌드가 실패했습니다.']
 		] as const) {
@@ -372,6 +404,17 @@ describe('승인', () => {
 		expect(await git('show', 'HEAD:' + path)).toBe(titled('실험 2'));
 	}, 60_000);
 
+	it('라이브와 공통 커밋이 없으면 따라잡으라고 하지 않고 새 실험으로 옮기라고 한다', async () => {
+		const { edit, changes, post, git, trial, tip } = await openChanges();
+		await edit({ [path]: format(deck(segment('a', '실험'), segment('b'), segment('c'))) });
+		await trial('reset', '-q', '--soft', (await trial('commit-tree', '-m', '앞 이력이 없는 사본', 'HEAD^{tree}')).trim());
+		const body = await changes();
+		expect(rows(body)).toEqual([['a', 'added', '', true]]);
+		expect(body.blocks).toEqual([{ code: 'conflict', message: '실험과 라이브의 공통 커밋이 없어 합칠 수 없습니다. 필요한 파일을 새 실험으로 옮기세요.' }]);
+		expect((await post('land', body.tag)).status).toBe(409);
+		expect(await tip(git)).toBe(body.live);
+	}, 60_000);
+
 	it('폴더의 이름을 바꿔 생긴 충돌에도 까닭이 된 파일을 적는다', async () => {
 		const request = '{ "text": "라이브와 실험이 함께 가진 요청" }\n';
 		const { edit, changes, post, git, tip, commitLive, work } = await openChanges(undefined, { 'decks/book/requests/zero.json': request });
@@ -411,7 +454,7 @@ describe('승인', () => {
 		await commitLive({ [path]: typed({}, { ...type, body: { ...type.body, weight: 500 } }) });
 		const body = await changes();
 		expect(body.decks).toMatchObject([{ settings: ['type'], both: true, segments: [] }]);
-		expect(body.blocks).toEqual([{ code: 'both', message: '라이브와 실험에서 같은 구간이나 그 구간의 장면, 테마를 다르게 고쳤습니다(「책」 덱 설정). 작업 사본에서 hub catchup으로 라이브를 받아 어느 쪽을 쓸지 정하세요.' }]);
+		expect(body.blocks).toEqual([{ code: 'both', message: '라이브에서도 고친 곳이 있어 합칠 수 없습니다(「책」 덱 설정). 작업 사본에서 hub catchup으로 라이브를 받아 어느 쪽을 쓸지 정하세요.' }]);
 		expect(await post('land', body.tag)).toMatchObject({ status: 409, body: { message: body.blocks[0].message } });
 		expect(await tip(git)).toBe(body.live);
 	}, 60_000);
@@ -481,7 +524,10 @@ describe('돌려보내기', () => {
 		const before = await tip();
 		const { status, body } = await back([note('a', '첫 화면의 제목을 줄여 주세요'), note('a', '여기서 멈추지 마세요', 0.5), note('b', '「b」를\n두 줄로')]);
 		expect(status, JSON.stringify(body)).toBe(201);
-		expect(body).toEqual({ commit: await tip(), requests: [expect.any(String), expect.any(String), expect.any(String)] });
+		// 저장하지 않은 편집을 먼저 커밋했다. 요청은 그 위에 더했으므로 화면이 본 커밋 바로 위가 아니다.
+		const parent = (await trial('rev-parse', 'HEAD^')).trim();
+		expect(body).toEqual({ commit: await tip(), parent, requests: [expect.any(String), expect.any(String), expect.any(String)] });
+		expect(parent).not.toBe(before);
 		expect((await trial('log', '--format=%s', before + '..HEAD')).trim().split('\n')).toEqual(['요청 3개 등록', expect.any(String)]);
 		expect((await trial('diff', '--name-status', 'HEAD^', 'HEAD')).trim().split('\n').sort())
 			.toEqual(body.requests.map((id: string) => 'A\tdecks/book/requests/' + id + '.json').sort());
@@ -511,9 +557,10 @@ describe('돌려보내기', () => {
 	}, 60_000);
 
 	it('실험에서 지워진 구간은 앞 구간을, 앞이 없으면 뒤 구간을 가리키고 없어진 멈춤점은 도착을 가리킨다', async () => {
-		const { edit, back, requests } = await openChanges(deck(segment('a', '첫째'), segment('b', '둘째'), segment('c', '셋째', { beats: [{ at: 1 }] })));
+		const { edit, back, requests, tip } = await openChanges(deck(segment('a', '첫째'), segment('b', '둘째'), segment('c', '셋째', { beats: [{ at: 1 }] })));
 		await edit({ [path]: format(deck(segment('c', '셋째'))) });
-		expect((await back([note('b', '왜 지웠나요', 1), note('c', '멈춤점에 대한 글', 1)])).status).toBe(201);
+		const parent = await tip();
+		expect(await back([note('b', '왜 지웠나요', 1), note('c', '멈춤점에 대한 글', 1)])).toMatchObject({ status: 201, body: { parent } });
 		expect((await requests()).map(({ target, text }) => ({ target, text }))).toEqual(expect.arrayContaining([
 			{ target: { segment: 'c' }, text: '지워진 구간 「둘째」(b)에 대한 요청입니다.\n\n왜 지웠나요' },
 			{ target: { segment: 'c' }, text: '실험에서 없어진 멈춤점에 대한 요청입니다.\n\n멈춤점에 대한 글' }

@@ -16,10 +16,11 @@ export const onApple = () => /mac|iphone|ipad|ipod/i.test(navigator.platform);
 export const shortcut = (key: string) => (onApple() ? '⌘' : 'Ctrl+') + key;
 
 /** 함께 고른 구간을 덱 차례로 담은 글이다. */
-export function copyText({ deck, chosen, workspace }: EditorView) {
+export function copyText({ deck, chosen, workspace, peek }: EditorView) {
 	const result = copySegments(deck, chosen);
-	// 작업 공간만으로는 허브를 가리지 못한다. 라이브는 어느 허브에서나 null이다.
-	return result.ok ? prefix + JSON.stringify({ ...result.clip, origin: location.origin, workspace: workspace ?? null }) : null;
+	// 작업 공간만으로는 허브를 가리지 못한다. 라이브는 어느 허브에서나 null이다. 지난 판의 매체는 지금 작업 공간에 없을 수 있어 붙일 때 묻게 한다.
+	const from = peek ? {} : { origin: location.origin, workspace: workspace ?? null };
+	return result.ok ? prefix + JSON.stringify({ ...result.clip, ...from }) : null;
 }
 
 /** 담은 결과의 알림. all은 이어진 구간을 일부만 담았을 때 모두 고르면 고를 구간이다. */
@@ -70,21 +71,28 @@ export function unknownMedia(text: string, segments: readonly SegmentJson[], vie
 	return [...mediaRefs(segments)].filter((ref) => !known.has(ref) && !chosen(ref)).map((ref) => ref.slice(6));
 }
 
-/** 넣을 수 없는 매체가 있으면 붙이지 않는 까닭을, 모두 있으면 null을 돌려준다. */
-export async function mediaProblem(url: string, hashes: readonly string[], request: typeof fetch, signal: AbortSignal) {
-	let count = 0;
+/** 물은 해시 가운데 이 작업 공간에 없는 것. 확인하지 못하면 null이다. */
+export async function missingMedia(url: string, hashes: readonly string[], request: typeof fetch, signal: AbortSignal) {
+	const missing: string[] = [];
 	try {
 		for (let at = 0; at < hashes.length; at += 64) {
 			const query = hashes.slice(at, at + 64).map((hash) => 'ref=' + hash).join('&');
 			const response = await request(url + '/media?' + query, { cache: 'no-store', redirect: 'error', signal });
 			const value: unknown = response.ok ? await response.json() : null;
 			if (!isJsonObject(value) || !Array.isArray(value.missing)) throw new Error('매체 확인 응답');
-			count += value.missing.length;
+			missing.push(...value.missing.map(String));
 		}
 	} catch {
-		return '그림이 이 작업 공간에 있는지 확인하지 못해 붙여넣지 않았습니다. 다시 붙여넣으세요.';
+		return null;
 	}
-	return count ? '이 작업 공간에 없는 그림이나 영상이 ' + count +
+	return missing;
+}
+
+/** 넣을 수 없는 매체가 있으면 붙이지 않는 까닭을, 모두 있으면 null을 돌려준다. */
+export async function mediaProblem(url: string, hashes: readonly string[], request: typeof fetch, signal: AbortSignal) {
+	const missing = await missingMedia(url, hashes, request, signal);
+	if (!missing) return '그림이 이 작업 공간에 있는지 확인하지 못해 붙여넣지 않았습니다. 다시 붙여넣으세요.';
+	return missing.length ? '이 작업 공간에 없는 그림이나 영상이 ' + missing.length +
 		'개 있어 붙여넣지 않았습니다. 원래 작업 공간을 라이브에 먼저 반영하거나 그 파일을 여기에 다시 넣으세요.' : null;
 }
 

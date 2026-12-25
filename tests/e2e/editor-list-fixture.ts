@@ -1,5 +1,5 @@
 /** 공개 가능한 덱과 첨부 파일만 넣은 일회용 Git 저장소에서 빌드한 허브를 실행한다. */
-import { copyFile, cp, mkdir, writeFile } from 'node:fs/promises';
+import { copyFile, cp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { devNull } from 'node:os';
 import { dirname, join } from 'node:path';
 import { webkit } from 'playwright';
@@ -30,17 +30,34 @@ export const outline: DeckJson = {
 	}))
 };
 
-const format = (deck: DeckJson) => JSON.stringify(deck, null, 2) + '\n';
-export type Site = { url: string; git: ReturnType<typeof gitIn> };
+export const format = (deck: DeckJson) => JSON.stringify(deck, null, 2) + '\n';
+export type Site = { url: string; root: string; git: ReturnType<typeof gitIn> };
 
-/** decks는 더 넣을 덱, files는 내용 폴더에서 시작하는 경로와 글, themes는 시험용 내용에서 가져올 테마다. */
-type More = { decks?: DeckJson[]; files?: Record<string, string>; themes?: string[] };
+/** 덱을 넣기 전에 그때의 파일로 남긴 커밋이다. 글이 null이면 그 파일을 지운다. */
+type Past = { at: string; title: string; files: Record<string, string | null> };
+/** decks는 더 넣을 덱, files는 내용 폴더에서 시작하는 경로와 글, themes는 시험용 내용에서 가져올 테마, at은 덱을 넣은 커밋의 때다. */
+type More = { decks?: DeckJson[]; files?: Record<string, string>; themes?: string[]; past?: Past[]; at?: string };
 export const test = base.extend<{ more: More; site: Site }>({
 	more: [{}, { option: true }],
 	site: async ({ browserName, more }, use) => {
 		const { dir, cleanup } = await tempDir('ph-editor-list-');
 		try {
 			const root = join(dir, 'live');
+			await mkdir(root);
+			const git = gitIn(root);
+			await git('init', '-q', '-b', 'main');
+			async function commit(title: string, at?: string) {
+				await git('add', '-A');
+				await gitIn(root, at ? { GIT_AUTHOR_DATE: at, GIT_COMMITTER_DATE: at } : {})('commit', '-qm', title);
+			}
+			for (const { at, title, files } of more.past ?? []) {
+				for (const [file, text] of Object.entries(files)) {
+					await mkdir(dirname(join(root, file)), { recursive: true });
+					if (text === null) await rm(join(root, file));
+					else await writeFile(join(root, file), text);
+				}
+				await commit(title, at);
+			}
 			for (const deck of [book, article, outline, ...more.decks ?? []]) {
 				const folder = join(root, 'decks', deck.id);
 				await mkdir(folder, { recursive: true });
@@ -58,10 +75,7 @@ export const test = base.extend<{ more: More; site: Site }>({
 				await copyFile(join(HUB, 'examples/content', file), join(root, file));
 			}
 			await writeFile(join(root, '.gitignore'), 'node_modules/\n.hub/\n.agents/skills/\n.claude/skills/\n');
-			const git = gitIn(root);
-			await git('init', '-q', '-b', 'main');
-			await git('add', '-A');
-			await git('commit', '-qm', '책과 글');
+			await commit('책과 글', more.at);
 			const hub = await startHub({
 				content: root,
 				env: {
@@ -71,7 +85,7 @@ export const test = base.extend<{ more: More; site: Site }>({
 				}
 			});
 			try {
-				await use({ url: hub.url, git });
+				await use({ url: hub.url, root, git });
 			} finally {
 				if (test.info().status !== test.info().expectedStatus) await test.info().attach('hub.log', { body: hub.output() });
 				await hub.close();

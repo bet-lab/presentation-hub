@@ -14,7 +14,8 @@ export type TakeCode = {
 export type TakeRefusal = { refused: 'gone' | 'undrawable'; segment: string };
 export type TakePartner = { segment: string; take: string; index: number };
 
-const isPinned = (scene: string): boolean => scene.includes('@');
+/** 그 커밋의 장면 코드로 그리는 이름(`<장면>@<커밋>`)인지 */
+export const isPinned = (scene: string): boolean => scene.includes('@');
 
 /** 적지 않은 선택 열쇠는 undefined 로도 두지 않는다 */
 function written<T extends object>(value: T): T {

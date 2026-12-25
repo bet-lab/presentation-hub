@@ -37,7 +37,9 @@ const RESTORE = [
 	'종료 코드 · 0 되살렸습니다 · 1 되살리지 못했습니다 · 2 쓰는 법이 틀렸습니다'
 ].join('\n');
 
-const KINDS: Record<VersionKind, string> = { ...DECK_ACTIONS, files: '파일 저장', merge: '합치기', other: '다른 커밋' };
+const KINDS: Record<VersionKind, string> = {
+	...DECK_ACTIONS, restore: '이력에서 되돌리기', files: '파일 저장', merge: '합치기', other: '다른 커밋'
+};
 const SHOWN = 5;
 const isCommit = (text: string) => /^[0-9a-f]{4,64}$/.test(text);
 const short = (commit: string) => commit.slice(0, 12);

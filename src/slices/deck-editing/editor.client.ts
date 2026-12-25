@@ -1,11 +1,12 @@
 // 편집기 안의 부품은 저장과 플레이어를 직접 움직이지 않고 아래 동작을 호출한다.
+import type { DeckDifference } from './deck-difference.wire.ts';
 import type { DeckIssueJson } from './deck.wire.ts';
 import type { EditJson } from './edit.client.ts';
 import type { DeckJson, JsonObject, SegmentJson } from './format.wire.ts';
 import type { MissingValueJson, PreviewGenerationJson, PreviewState, PreviewTargetJson } from './preview.client.ts';
 
 export type EditorPosition = { segment: string; beat: number };
-export type EditorCommand = 'insert' | 'undo' | 'redo' | 'save' | 'addBeat';
+export type EditorCommand = 'insert' | 'undo' | 'redo' | 'save' | 'addBeat' | 'present' | 'presentAll';
 /** 보이는 그림만 줄을 세워 받게 한다. 돌려준 함수를 불러야 다음 그림이 자리를 얻는다. 라우트가 장면 목록의 것을 건넨다. */
 export type WatchPicture = (image: HTMLImageElement, src: string) => () => void;
 export type EditorProps = {
@@ -24,8 +25,27 @@ export type EditorProps = {
 	ondirty?(dirty: boolean): void;
 };
 
-export type EditorView = {
+/** 이력에서 골라 무대와 목록에 보이는 지난 판 */
+export type Peek = {
 	deck: DeckJson;
+	commit: string;
+	/** 저장한 때(ms) */
+	at: number;
+	/** 그 판이 바꾼 것. 읽을 수 없으면 null이다 */
+	difference: DeckDifference | null;
+	/** 그 뒤에 장면이 바뀌어 뺀 구간의 수 */
+	dropped: number;
+	/** 이 판 전체로 되돌릴 수 없는 까닭 */
+	blocked: string | null;
+	/** 이 작업 공간에 등록되지 않은 매체 참조. 확인하지 못했으면 null이다 */
+	unregistered: readonly string[] | null;
+};
+
+export type EditorView = {
+	/** 지난 판을 보는 동안에는 그 판이다 */
+	deck: DeckJson;
+	/** 보고 있는 지난 판과 그동안의 지금 덱. 있으면 writable은 거짓이다 */
+	peek: (Peek & { now: DeckJson }) | null;
 	segment: SegmentJson | null;
 	/** 함께 고른 구간의 id. 덱 차례이고, 지금 구간이 있으면 늘 그것을 담는다 */
 	chosen: string[];
@@ -72,8 +92,12 @@ export type EditorActions = {
 	): Promise<Transferred>;
 	/** 그 연산이 이력에 살아 있는가. 되돌렸거나 이력이 비었으면 거짓이고, 다시 실행하면 참이다 */
 	stands(op: EditJson): boolean;
-	/** 되돌린 그 연산을 다시 실행할 수 없게 한다. 그 뒤에 되돌린 것도 함께 지운다 */
-	forget(op: EditJson): void;
+	/**
+	 * 옮긴 구간들이 이 덱에만 남기 전에, 되돌리기와 다시 실행이 그것을 빼는 길을 거둔다. 구간이 빠지는 칸과 그 뒤의 편집은 다시 실행할
+	 * 수 없게 하고, 이력의 판에서 돌아온 구간이면 돌아온 칸과 그 앞의 편집을 되돌릴 수 없게 한다. 새로 넣은 구간은 넣기 앞으로 되돌릴
+	 * 수 있다
+	 */
+	forget(ids: readonly string[]): void;
 	preview(op: EditJson | null, target?: PreviewTargetJson): boolean;
 	cancel(): void;
 	current(): EditorView;

@@ -346,18 +346,21 @@ describe('hub deck history', () => {
 		await save({ ...talk, title: '새 제목' }, '덱 talk 저장', 20);
 		const named = { ...talk, title: '새 제목', segments: [row('n', { props: { title: '첫\u001b[2J 장\n면' } }), ...talk.segments.slice(1)] };
 		const last = await save(named, '덱 talk 저장', 21);
-		const files = await save({ ...named, segments: named.segments.slice(0, 3) }, '실험 작업 사본 저장', 60);
+		const back = await save(talk, '덱 talk 저장 (restoreDeck)', 22);
+		const files = await save({ ...talk, segments: talk.segments.slice(0, 3) }, '실험 작업 사본 저장', 60);
 		const done = await hub('deck', 'history', 'talk');
 		expect(done).toEqual({ code: 0, stderr: '', stdout: [
 			`${short(files)} · 2026-01-01 10:00 · 파일 저장 · 뺌 4번 「map」 (d)`,
+			`${short(back)} · 2026-01-01 09:22 · 이력에서 되돌리기 · 더함 1번 「map」 (a) · 뺌 1번 「첫 [2J 장 면」 (n) · 덱 제목`,
 			`${short(last)} · 2026-01-01 09:21 · 저장 2회 · 더함 1번 「첫 [2J 장 면」 (n) · 뺌 1번 「map」 (a) · 덱 제목`,
 			`${short(first)} · 2026-01-01 09:00 · 다른 커밋 · 더함 1번 「map」 (a), 2번 「map」 (b), 3번 「map」 (c), 4번 「map」 (d)`, ''
 		].join('\n') });
 		const older = await hub('deck', 'history', 'talk', '--more', short(files));
-		expect(older.stdout.split('\n').map((line) => line.slice(0, 12))).toEqual([short(last), short(first), '']);
+		expect(older.stdout.split('\n').map((line) => line.slice(0, 12))).toEqual([short(back), short(last), short(first), '']);
 		const json = JSON.parse((await hub('deck', 'history', 'talk', '--json')).stdout);
 		expect(json).toMatchObject({ deck: 'talk', more: null, versions: [
-			{ commit: files, kind: 'files', count: 1, difference: { removed: ['d'] } }, { commit: last, count: 2 }, { commit: first }
+			{ commit: files, kind: 'files', count: 1, difference: { removed: ['d'] } }, { commit: back, kind: 'restore' },
+			{ commit: last, count: 2 }, { commit: first }
 		] });
 		expect(await hub('deck', 'history', 'talk', '--more', 'abcdef0')).toMatchObject({
 			code: 1, stdout: '', stderr: expect.stringContaining('talk 덱의 이력에 없는 커밋입니다.')

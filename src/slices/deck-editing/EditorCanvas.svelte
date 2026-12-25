@@ -41,7 +41,7 @@
 	let box = $state<number | null>(null);
 
 	$effect(() => {
-		const next = view, paused = blocked || scrubbing, chosen = box;
+		const next = view, paused = blocked || scrubbing || !!view.peek, chosen = box;
 		untrack(() => tool.sync(next, paused, chosen));
 	});
 
@@ -128,6 +128,8 @@
 					<Button variant="outline" size="sm" onclick={() => session.retryPreview()}>무대 다시 그리기</Button>
 				</div>
 			{/if}
+		{:else if view.peek}
+			<p class="text-center text-muted-foreground">이 판에는 구간이 없습니다.</p>
 		{:else}
 			<SceneBrowser {view} actions={session.actions} />
 		{/if}

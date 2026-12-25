@@ -53,14 +53,15 @@ describe('바뀐 구간', () => {
 		expect(brief(compare({ base, now: base, next: deck({ ...a, ...more }) }))).toEqual([['a', 'changed', cause, false]]);
 	});
 
-	it('버전만 달라진 구간은 까닭이 버전 하나이고, 쓰지 않는 버전의 내용은 답에 싣지 않는다', () => {
+	it('버전만 달라진 구간은 까닭이 버전 하나이고, 답에는 버전의 이름만 싣는다', () => {
 		const used = { id: 'now', name: '지금 것', use: true };
 		const kept = (notes: string) => ({ id: 'old', name: '옛것', scene: 'marker', props: {}, beats: [], notes });
 		const versioned = (notes: string, more: object = {}) => deck(segment('a', { takes: [kept(notes), used], ...more }));
 		const base = versioned('표식 하나');
 		const found = compare({ base, now: base, next: versioned('표식 둘') });
 		expect(brief(found)).toEqual([['a', 'changed', 'takes', false]]);
-		expect(JSON.stringify(found)).not.toMatch(/표식|옛것|marker|takes":\[\{/);
+		expect(JSON.stringify(found)).not.toMatch(/표식|marker/);
+		expect(found?.segments[0].next?.segment.takes).toEqual([{ id: 'old', name: '옛것' }, used]);
 		expect(brief(compare({ base, now: base, next: versioned('표식 하나', { props: { title: '새 글' } }) }))).toEqual([['a', 'changed', 'props', false]]);
 		expect(brief(compare({ base, now: base, next: versioned('표식 둘', { notes: '말' }) }))).toEqual([['a', 'changed', 'notes,takes', false]]);
 	});

@@ -103,7 +103,7 @@ describe('구간을 덱 밖으로 꺼내기', () => {
 
 	it('클립보드의 글에도, 붙이는 연산에도 버전이 없고 잘라내면 함께 지운 수를 알린다', () => {
 		const view: EditorView = {
-			deck, segment: null, chosen: ['a'], target: null, warnings: [], preview: null, writable: true, readOnly: false, savedTag: '', revision: 1,
+			deck, segment: null, chosen: ['a'], target: null, warnings: [], preview: null, writable: true, peek: null, readOnly: false, savedTag: '', revision: 1,
 			library: 0, generation: { id: '', player: '', scenes: {}, themes: {}, sceneMetas: scenes }, previews: {}
 		};
 		const text = copyText(view) ?? '';

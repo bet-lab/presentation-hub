@@ -77,10 +77,13 @@ test('키보드로 고른 멈춤점의 영역을 저장하고 CLI 답과 새 탭
 	expect((await aligned(page, 720)).logical).toEqual(region);
 	await page.keyboard.press('Enter');
 	await expect(field(page)).toBeFocused();
+	const place = page.locator('[data-pin-target]');
+	await expect(place).toHaveText('1번 「작은 규칙이 무늬가 되기까지」 · 40% 멈춤점 · 영역');
 	const text = '가운데 두 칸을 같은 색으로 표시해 주세요.';
 	await page.keyboard.insertText(text);
 	await post(page, 201);
 	await expect(page.locator('[data-pin-request]')).toContainText(text, OPEN);
+	await expect(place).toHaveText('1번 「작은 규칙이 무늬가 되기까지」 · 40% 멈춤점 · 영역');
 	const id = new URL(page.url()).searchParams.get('request');
 	if (!id) throw new Error('저장된 요청의 주소가 없다');
 	const file = 'decks/demo/requests/' + id + '.json';
@@ -102,6 +105,21 @@ test('키보드로 고른 멈춤점의 영역을 저장하고 CLI 답과 새 탭
 	await button(second, '표시한 자리로').click();
 	expect((await aligned(second, 720)).logical).toEqual(region);
 	expect(JSON.parse(await pins.file(file))).toEqual({ ...saved, status: 'done', reply });
+
+	// 제목이 길면 제목만 줄고, 어느 자리인지 가리는 멈춤점과 영역은 다 보인다. 화면만 보므로 고친 제목은 저장하지 않는다.
+	await second.route('**/api/decks/demo', (route) => route.request().method() === 'PUT' ? route.fulfill({ status: 500, json: {} }) : route.fallback());
+	const title = second.getByRole('textbox', { name: '제목', exact: true });
+	await title.fill('작은 규칙이 되풀이되어 '.repeat(8) + '무늬가 되기까지');
+	await title.press('Enter');
+	const target = second.locator('[data-pin-target]');
+	await expect(target).toContainText('무늬가 되기까지」 · 40% 멈춤점 · 영역');
+	expect(await target.evaluate((node) => {
+		const texts = document.createTreeWalker(node, NodeFilter.SHOW_TEXT), last = new Range();
+		while (texts.nextNode()) if (texts.currentNode.textContent?.trim()) last.selectNodeContents(texts.currentNode);
+		last.setStart(last.endContainer, last.endOffset - 2);
+		const { right, bottom } = last.getBoundingClientRect(), box = node.getBoundingClientRect();
+		return { text: last.toString(), inside: right <= box.right && bottom <= box.bottom };
+	})).toEqual({ text: '영역', inside: true });
 });
 
 test('취소한 끌기와 버린 초안은 편집 이력과 Git을 그대로 둔다', async ({ page, pins }) => {
