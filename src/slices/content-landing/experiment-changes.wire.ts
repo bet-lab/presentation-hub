@@ -99,7 +99,7 @@ type Difference = (before: Deck | null, after: Deck) => { moved: string[]; setti
 const FIELDS: [ChangeCause, string[]][] = [
 	['props', ['props']], ['scene', ['scene', 'sceneVersion', 'seed']], ['adjust', ['adjust']], ['canvas', ['canvas']],
 	['beats', ['range', 'beats']], ['enter', ['enter', 'part']], ['source', ['source']], ['pageFrame', ['pageFrame']],
-	['notes', ['notes', 'beatNotes']], ['takes', ['takes']]
+	['notes', ['notes', 'beatNotes']], ['takes', ['take', 'takes']]
 ];
 /** 멈춤점에 적은 노트는 화면을 바꾸지 않으므로 멈춤점의 변경과 가른다. placed면 어느 멈춤점의 노트인지도 견준다. */
 function field(segment: Segment, key: string, placed = false): unknown {

@@ -70,6 +70,14 @@ describe('버전이 있는 구간의 편집', () => {
 		}] });
 	});
 
+	it('하나만 남은 버전의 id 는 나눈 앞쪽에만 남는다', () => {
+		const alone = deckOf([{ ...only(), take: 'now' }, plain]);
+		const [first, second] = apply(alone, { kind: 'split', id: 'a', at: 0.3, newId: 'c', part: 'p' }).segments;
+		expect(first).toMatchObject({ id: 'a', part: 'p', take: 'now' });
+		expect(second).toMatchObject({ id: 'c', part: 'p' });
+		expect(second).not.toHaveProperty('take');
+	});
+
 	it('비율을 바꾸면 모든 버전이 저마다 만든 비율을 적고, 원래대로 돌아오면 지운다', () => {
 		const third: KeptTakeJson = { ...kept, id: 'third', pair: '다른 짝', canvas: { ...tall, fit: 'redraw' } };
 		const from = deckOf([{ ...versioned, takes: [kept, used, third] }, plain]);
@@ -99,6 +107,11 @@ describe('구간을 덱 밖으로 꺼내기', () => {
 		// 앞 판에서 담은 글처럼 버전이 든 것을 붙여도 버전은 들어오지 않는다
 		const pasted = apply(deck, { kind: 'duplicate', index: 2, ids: ['c'], parts: [], clip: { deckId: 'deck', segments: [versioned] } });
 		expect(pasted.segments).toEqual([versioned, plain, { ...only(), id: 'c' }]);
+		// 하나만 남은 버전의 id 도 새 구간의 것이 아니다
+		const alone = { ...only(), take: 'now' };
+		expect(copySegments(deckOf([alone]), ['a'])).toMatchObject({ ok: true, clip: { segments: [only()] } });
+		const again = apply(deck, { kind: 'duplicate', index: 2, ids: ['c'], parts: [], clip: { deckId: 'deck', segments: [alone] } });
+		expect(again.segments[2]).toEqual({ ...only(), id: 'c' });
 	});
 
 	it('클립보드의 글에도, 붙이는 연산에도 버전이 없고 잘라내면 함께 지운 수를 알린다', () => {
@@ -213,10 +226,10 @@ describe('버전을 다루는 연산', () => {
 			.toEqual({ rule: 'take-repeated', path: '/kept', message: '새 버전의 id가 이미 있습니다. 다시 시도하세요.' });
 	});
 
-	it('이름과 메모를 적고 지우며, 마지막 하나가 남으면 버전이 없는 구간이 된다', () => {
+	it('이름과 메모를 적고 지우며, 마지막 하나가 남으면 목록 대신 그 버전의 id 를 적는다', () => {
 		expect(apply(deck, { kind: 'labelTake', id: 'a', take: 'old', name: '밝은 배경', why: '' }).segments[0].takes?.[0])
 			.toMatchObject({ id: 'old', name: '밝은 배경' });
-		expect(apply(deck, { kind: 'removeTake', id: 'a', take: 'old' }).segments[0]).toEqual(only());
+		expect(apply(deck, { kind: 'removeTake', id: 'a', take: 'old' }).segments[0]).toEqual({ ...only(), take: 'now' });
 	});
 
 	it('적을 수 없는 값은 덱을 읽는 검사가 막는다', () => {

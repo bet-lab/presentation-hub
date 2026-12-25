@@ -3,7 +3,7 @@
 import { readDeckShape } from './deck.wire.ts';
 import { canonical } from './edit.values.ts';
 import { formatDeck, type DeckJson, type LookJson, type SegmentJson, type TakeJson } from './format.wire.ts';
-import { keepTake, lookOf } from './takes.client.ts';
+import { keepTake, lookOf, usedId } from './takes.client.ts';
 
 /** 한 장면을 견줄 두 커밋 */
 export type ScenePairJson = { scene: string; a: string; b: string };
@@ -89,19 +89,20 @@ function askOnce(codes: SceneCodes) {
  * 모습의 것이므로 그대로 두고 앞 모습이 번호를 받는다
  */
 function withFormer(was: SegmentJson, now: SegmentJson, freshId: () => string, made: string, commit: string): SegmentJson {
-	const taken = new Set([now.id, ...(now.takes ?? []).map(({ id }) => id)]);
+	const taken = new Set([now.id, now.take, ...(now.takes ?? []).map(({ id }) => id)]);
 	let copy = freshId();
 	while (taken.has(copy)) copy = freshId();
-	const takes = keepTake({ ...was, takes: now.takes }, copy, made, commit)?.takes;
+	const { take, ...rest } = now;
+	const takes = keepTake({ ...was, take, takes: now.takes }, copy, made, commit)?.takes;
 	const numbered = takes?.find(({ use }) => use);
 	const own = usedTake(now);
 	if (!takes || !numbered) return now;
-	if (!own || own.id === usedTake(was)?.id) return { ...now, takes };
+	if (!own || own.id === usedId(was)) return { ...rest, takes };
 	return {
-		...now,
-		takes: takes.map((take): TakeJson => {
-			if (take.use) return own;
-			return take.id === copy ? { ...take, name: numbered.name, made, why: undefined, pair: undefined } : take;
+		...rest,
+		takes: takes.map((row): TakeJson => {
+			if (row.use) return own;
+			return row.id === copy ? { ...row, name: numbered.name, made, why: undefined, pair: undefined } : row;
 		})
 	};
 }

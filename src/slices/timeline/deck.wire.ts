@@ -358,6 +358,7 @@ const KeptTakeShape = v.pipe(
 );
 
 const TAKES = '버전(takes)은 둘 이상을 적은 배열이다. 버전을 두지 않으면 열쇠를 지운다';
+const TAKE_ID = 'take 는 버전 목록이 없는 구간이 쓰는 버전의 id 이고 비지 않은 글이다. 구간의 id 와 같으면 열쇠를 지운다';
 /** 구간의 takes */
 const TakesShape = v.pipe(
 	v.array(v.lazy((input: unknown) => (isObject(input) && Object.hasOwn(input, 'use') ? UsedTakeShape : KeptTakeShape)), TAKES),
@@ -393,18 +394,23 @@ const SegmentShape = v.pipe(
 			id: Named(SegmentId.parse, '구간 id 는 비지 않은 글이다'),
 			...LookEntries,
 			part: v.optional(Named(PartName.parse, 'part 는 비지 않은 글이다')),
+			take: v.optional(v.pipe(v.string(TAKE_ID), v.minLength(1, TAKE_ID))),
 			takes: v.optional(TakesShape)
 		},
-		'구간은 객체다. 열쇠는 id·scene·sceneVersion·seed·props·range·beats·enter·part·notes·source·pageFrame·canvas·adjust·takes 다'
+		'구간은 객체다. 열쇠는 id·scene·sceneVersion·seed·props·range·beats·enter·part·notes·source·pageFrame·canvas·adjust·take·takes 다'
 	),
 	v.rawCheck(({ dataset, addIssue }) => {
 		if (!dataset.typed) return;
 		const segment = dataset.value;
-		if (segment.part === undefined || segment.takes === undefined) return;
-		addIssue({
-			message: '이어진 구간(part)에는 버전(takes)을 적지 않는다. 이어진 것을 풀거나 버전을 지운다',
-			input: segment.takes, path: [{ type: 'unknown', origin: 'value', input: segment, key: 'takes', value: segment.takes }]
+		const refuse = (key: 'take' | 'takes', message: string) => addIssue({
+			message, input: segment[key], path: [{ type: 'unknown', origin: 'value', input: segment, key, value: segment[key] }]
 		});
+		if (segment.takes === undefined) {
+			if (segment.take === segment.id) refuse('take', TAKE_ID);
+			return;
+		}
+		if (segment.part !== undefined) refuse('takes', '이어진 구간(part)에는 버전(takes)을 적지 않는다. 이어진 것을 풀거나 버전을 지운다');
+		if (segment.take !== undefined) refuse('take', '버전 목록(takes)이 있으면 take 를 적지 않는다. 쓰는 버전은 목록의 "use": true 가 정한다');
 	})
 );
 

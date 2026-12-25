@@ -244,7 +244,8 @@ describe('덱 계약', () => {
 				'overlay-deck-canvas',
 				'overlay-warnings',
 				'takes',
-				'takes-pinned-scene'
+				'takes-pinned-scene',
+				'take-left-alone'
 			])
 		);
 		for (const { id } of accept) {

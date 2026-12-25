@@ -7,7 +7,7 @@ import * as v from 'valibot';
 import { canonical, same } from './json.values.ts';
 
 const take = v.looseObject({ id: v.string(), use: v.optional(v.boolean()) });
-const segment = v.looseObject({ id: v.string(), takes: v.optional(v.array(take)) });
+const segment = v.looseObject({ id: v.string(), take: v.optional(v.string()), takes: v.optional(v.array(take)) });
 const deck = v.looseObject({ segments: v.array(segment) });
 type Segment = v.InferInput<typeof segment>;
 type Deck = v.InferInput<typeof deck>;
@@ -63,9 +63,23 @@ function strayed(sides: Sides<unknown>, merged: unknown, side?: Side): boolean {
 	return keysOf(...rows).some((key) => strayed({ base: from[key], ours: own[key], theirs: other[key] }, found[key], side));
 }
 
-/** 길이가 모두 같으면 자리마다 본다. 그래서 맞지 않으면, 값마다 몇 번 나오는지가 두 쪽이 더하고 뺀 것과 맞는지 본다. */
+/** 두 항목에서 다른 칸의 수다. 칸으로 나눌 수 없는 값은 같거나 전혀 다르다. */
+function gap(...items: [unknown, unknown]): number {
+	const [one, other] = items.map((item): unknown => Array.isArray(item) ? Object.fromEntries(item.map((value: unknown, i) => [i, value])) : item);
+	if (!isCells(one) || !isCells(other)) return same(one, other) ? 0 : Infinity;
+	return keysOf(one, other).filter((key) => !same(one[key], other[key])).length;
+}
+
+/** 한쪽이 목록 안에서 항목을 옮겼는지. 제자리에 있던 항목보다, 제 자리를 떠난 다른 항목을 더 닮은 것이 있으면 옮긴 것이다. */
+const shuffled = (base: unknown[], side: unknown[]) => side.some((item, i) => !same(item, base[i]) &&
+	base.some((from, j) => !same(side[j], from) && gap(item, from) < gap(item, base[i])));
+
+/**
+ * 길이가 모두 같고 두 쪽 모두 항목을 옮기지 않았으면 자리마다 본다. 옮긴 목록을 자리로 견주면 옆 항목에 붙은 수정이 그 자리의 글을 고친 것처럼
+ * 보인다. 자리로 맞지 않으면, 값마다 몇 번 나오는지가 두 쪽이 더하고 뺀 것과 맞는지 본다.
+ */
 function strayedList([base, ours, theirs, merged]: unknown[][], side?: Side): boolean {
-	if ([ours, theirs, merged].every(({ length }) => length === base.length) &&
+	if ([ours, theirs, merged].every(({ length }) => length === base.length) && ![ours, theirs].some((list) => shuffled(base, list)) &&
 		base.every((from, i) => !strayed({ base: from, ours: ours[i], theirs: theirs[i] }, merged[i], side))) return false;
 	const counts = [base, ours, theirs, merged].map((list) => {
 		const count = new Map<string, number>();
@@ -78,51 +92,15 @@ function strayedList([base, ours, theirs, merged]: unknown[][], side?: Side): bo
 	});
 }
 
-/** 버전의 이름표다. at은 남길 때의 커밋이라 모습이 아니다. */
-const LABEL = ['id', 'name', 'made', 'why', 'pair', 'use', 'at'];
-const lookOf = (row: Segment): Cells => without(row, 'id', 'part', 'takes');
-
-/** 버전마다의 칸이다. 쓰는 버전의 모습은 구간에서 가져온다. 버전 목록이 없는 구간은 alone이라는 버전 하나다. */
-function versionsOf(row: Segment, alone: string): Map<string, Cells> {
-	const look = lookOf(row);
-	return new Map(row.takes?.map((take): [string, Cells] => [take.id, take.use ? { ...take, ...look } : take]) ?? [[alone, { use: true, ...look }]]);
+/** 버전마다의 칸이다. 쓰는 버전의 모습은 구간에서 가져온다. 버전 목록이 없는 구간은 버전 하나이고, take에 적은 id나 구간의 id를 갖는다. */
+function versionsOf(row: Segment): Map<string, Cells> {
+	const look = without(row, 'id', 'part', 'take', 'takes');
+	return new Map(row.takes?.map((take): [string, Cells] => [take.id, take.use ? { ...take, ...look } : take]) ??
+		[[row.take ?? row.id, { use: true, ...look }]]);
 }
 
-/** 두 모습에서 다른 칸의 수다. 글이 든 props는 칸마다 세고, 장면은 묶은 커밋을 빼고 이름만 본다. */
-function gap(...looks: [Cells, Cells]): number {
-	const [one, other] = looks.map((look): Cells => {
-		const { props, scene, ...rest } = without(look, ...LABEL);
-		const texts = Object.entries(isCells(props) ? props : { props }).map(([key, value]) => ['props/' + key, value]);
-		return { ...rest, scene: String(scene).split('@', 1)[0], ...Object.fromEntries(texts) };
-	});
-	return keysOf(one, other).filter((key) => !same(one[key], other[key])).length;
-}
-
-/** 모습이 가장 덜 다른 버전이다. 같으면 쓰는 버전이다. */
-function nearest(look: Cells, versions: Map<string, Cells>): string {
-	const rows = [...versions].map(([id, version]) => ({ id, gap: gap(look, version), use: version.use === true }));
-	return rows.sort((a, b) => a.gap - b.gap || Number(b.use) - Number(a.use))[0]?.id ?? '';
-}
-
-/**
- * 버전 목록이 없는 쪽의 모습이 어느 버전인지 정한다. 조상에 목록이 있었으면 조상의 버전 가운데 하나다. 조상에 없던 목록이 한쪽에만 생겼으면
- * 거기서 구간의 id를 가진 버전이다. 손으로 지은 목록에는 그 id가 없을 수 있고, 그때는 조상과 모습이 같은 버전 가운데 어느 것이든 맞다.
- */
-function aloneNames({ base, ours, theirs }: Sides<Segment>): Sides<string>[] {
-	const all = (id: string) => ({ base: id, ours: id, theirs: id });
-	if (base.takes) {
-		const versions = versionsOf(base, '');
-		return [{ base: '', ours: nearest(lookOf(ours), versions), theirs: nearest(lookOf(theirs), versions) }];
-	}
-	const [listed, both] = [ours, theirs].filter(({ takes }) => takes);
-	if (!listed || both) return [all(base.id)];
-	const versions = versionsOf(listed, '');
-	if (versions.has(base.id)) return [all(base.id)];
-	const alike = [...versions.keys()].filter((id) => gap(lookOf(base), versions.get(id) ?? {}) === 0);
-	return (alike.length ? alike : [nearest(lookOf(base), versions)]).map(all);
-}
-
-const tangled = ({ takes }: Segment) => !!takes && (new Set(takes.map(({ id }) => id)).size !== takes.length || takes.filter(({ use }) => use).length !== 1);
+const tangled = ({ take, takes }: Segment) => !!takes &&
+	(take !== undefined || new Set(takes.map(({ id }) => id)).size !== takes.length || takes.filter(({ use }) => use).length !== 1);
 
 /** 두 쪽이 모두 고친 구간에서 버전마다 고친 것이 그 버전에 들어갔는지 본다. */
 function strayedVersions(sides: Sides<Segment>, merged: Segment, side?: Side): boolean {
@@ -130,14 +108,9 @@ function strayedVersions(sides: Sides<Segment>, merged: Segment, side?: Side): b
 	if (side && same(merged, sides[side])) return false;
 	if ([ours, theirs, merged].some(tangled)) return true;
 	if (strayed({ base: base.part, ours: ours.part, theirs: theirs.part }, merged.part, side)) return true;
-	return aloneNames(sides).every((alone) => {
-		const [from, own, other] = [versionsOf(base, alone.base), versionsOf(ours, alone.ours), versionsOf(theirs, alone.theirs)];
-		const ids = [...new Set([...from.keys(), ...own.keys(), ...other.keys()])];
-		const left = ids.find((id) => !strayed({ base: from.has(id), ours: own.has(id), theirs: other.has(id) }, true));
-		const found = versionsOf(merged, side && !sides[side].takes ? alone[side] : left ?? '');
-		return [...new Set([...ids, ...found.keys()])].some((id) =>
-			strayed({ base: from.get(id), ours: own.get(id), theirs: other.get(id) }, found.get(id), side));
-	});
+	const [from, own, other, found] = [base, ours, theirs, merged].map(versionsOf);
+	return [...new Set([from, own, other, found].flatMap((versions) => [...versions.keys()]))].some((id) =>
+		strayed({ base: from.get(id), ours: own.get(id), theirs: other.get(id) }, found.get(id), side));
 }
 
 /**
@@ -159,7 +132,7 @@ function strayedIn(sides: Sides<Deck>, merged: Deck, side?: Side): (string | nul
 		if (made.length > 1) return true;
 		if ([first, second, third].some(({ length }) => length > 1)) return strayedCopies({ base: first, ours: second, theirs: third }, made[0]);
 		const [before, mine, live, row] = [first[0], second[0], third[0], made[0]];
-		return before && mine && live && row && [before, mine, live, row].some(({ takes }) => takes) && apart({ base: before, ours: mine, theirs: live })
+		return before && mine && live && row && apart({ base: before, ours: mine, theirs: live })
 			? strayedVersions({ base: before, ours: mine, theirs: live }, row, side) : strayed({ base: before, ours: mine, theirs: live }, row, side);
 	})];
 }
@@ -178,9 +151,10 @@ function punctuated(text: string): string {
 
 /**
  * 합친 글이 맞으면 null이다. 충돌 표시가 있으면 표시를 한쪽으로 모두 푼 두 덱을 본다. 표시 밖에서 어긋난 것은 사람에게 보이지 않고,
- * 한쪽을 골랐을 때 구간이 둘이 되는 표시는 고를 수 없기 때문이다.
+ * 한쪽을 골랐을 때 구간이 둘이 되는 표시는 고를 수 없기 때문이다. 어느 쪽으로 풀어도 읽을 수 없으면 둘 다 고친 구간을 모두 짚는다.
+ * sure면 그런 짐작을 답하지 않는다.
  */
-export function strayDeck(texts: Sides<string>, merged: string): StrayDeck | null {
+export function strayDeck(texts: Sides<string>, merged: string, sure = false): StrayDeck | null {
 	const sides = openSides(texts);
 	if (!sides) return { segments: [], unread: !open(merged) };
 	const solved = (['ours', 'theirs'] as const).map((side) => ({
@@ -189,12 +163,13 @@ export function strayDeck(texts: Sides<string>, merged: string): StrayDeck | nul
 	const views = solved.every(({ text }) => text === merged) ? [{ side: undefined, deck: open(merged) }]
 		: solved.map(({ side, text }) => ({ side, deck: open(text) ?? open(punctuated(text)) }));
 	const read = views.flatMap(({ side, deck }) => deck ? [strayedIn(sides, deck, side)] : []);
+	if (sure && !read.length) return null;
 	const found = new Set(read.length ? read.flat() : sides.base.segments.flatMap(({ id }) =>
 		apart({ base: find(sides.base, id), ours: find(sides.ours, id), theirs: find(sides.theirs, id) }) ? id : []));
 	return found.size || !read.length ? { segments: [...found].filter((id) => id !== null), unread: false } : null;
 }
 
-/** 고른 구간을 한 줄로 줄인 세 글이다. whole은 합친 글에서 그 줄을 구간 전체로 되돌린다. */
+/** 구간을 한 줄로 줄인 세 글이다. whole은 합친 글에서 그 줄을 구간 전체로 되돌린다. */
 export type LinedDeck = { texts: Sides<string>; whole(merged: string): string };
 
 /** 한쪽만 차례를 바꿨으면 그쪽을 따르고, 다른 쪽에만 있는 구간은 거기서 바로 앞이던 구간 뒤에 놓는다. 서로 다르게 바꿨으면 null이다. */
@@ -216,9 +191,29 @@ const copied = ({ segments }: Deck) => new Set(segments.map(({ id }) => id)).siz
 /** 구간은 덱 파일에서 네 칸 들어간 자리에 놓인다. */
 const indented = (value: unknown) => '    ' + JSON.stringify(value, null, 2).replaceAll('\n', '\n    ');
 
+/** 구간마다 뒤에 두는, 세 쪽이 같은 줄이다. Git은 양쪽이 이웃한 줄을 하나씩 고치거나 두 충돌 사이가 세 줄 이하이면 한 표시로 묶는다. */
+const fence = (id: string) => [1, 2, 3, 4].map((n) => 'fence ' + n + ' ' + id);
+
+const closed = (lines: string[]) => [...lines.slice(0, -1), ...lines.slice(-1).map((line) => line.replace(/,$/, ''))];
+
 /**
- * 세 쪽의 구간을 같은 차례로 놓고 고른 구간을 한 줄로 줄인다. 내용이 같은 쪽은 줄도 같으므로, 한쪽만 고친 구간은 옮겨졌어도 그대로 합쳐지고
- * 둘 다 고친 구간은 통째로 충돌한다. 덱으로 읽을 수 없거나, 같은 id의 구간이 둘이거나, 차례를 정할 수 없으면 null이다.
+ * 목록의 마지막 값 뒤에는 쉼표가 없다. 그 값이 충돌 표시 안에 있으면 양쪽 것에서 모두 뗀다. 한쪽이 지운 값이면 그쪽에서는 표시 앞의 값이
+ * 마지막이므로, 그 값의 끝줄을 양쪽에 함께 넣는다.
+ */
+function closeList(lines: string[]): string[] {
+	const last = lines.length - 1;
+	if (!lines[last]?.startsWith('>>>>>>>')) return closed(lines);
+	const [start, middle] = [lines.findLastIndex((line) => line.startsWith('<<<<<<<')), lines.lastIndexOf('=======')];
+	const sides = [lines.slice(start + 1, middle), lines.slice(middle + 1, last)];
+	const end = sides.every(({ length }) => length) || lines[start - 1].startsWith('>>>>>>>') ? [] : [lines[start - 1]];
+	const [ours, theirs] = sides.map((side) => closed([...end, ...side]));
+	return [...lines.slice(0, start - end.length), lines[start], ...ours, lines[middle], ...theirs, lines[last]];
+}
+
+/**
+ * 세 쪽의 구간을 같은 차례로 놓고 구간마다 한 줄로 줄인다. 내용이 같은 쪽은 줄도 같으므로, 한쪽만 고친 구간은 옮겨졌어도 그대로 합쳐지고
+ * 둘 다 고친 구간은 통째로 충돌한다. 둘 다 고쳤어도 ids에 없는 구간은 글 그대로 두어 줄마다 합친다. 구간 사이에 같은 줄을 두어 구간마다
+ * 따로 합쳐지게 한다. 덱으로 읽을 수 없거나, 같은 id의 구간이 둘이거나, 차례를 정할 수 없으면 null이다.
  */
 export function segmentLines(texts: Sides<string>, ids: ReadonlySet<string>): LinedDeck | null {
 	const sides = openSides(texts);
@@ -226,22 +221,31 @@ export function segmentLines(texts: Sides<string>, ids: ReadonlySet<string>): Li
 	const order = commonOrder(sides);
 	if (!order) return null;
 	const blocks = new Map<string, string>();
+	const fences = new Set(order.flatMap(fence).map(indented));
+	const spelled = new Set(order.filter((id) => {
+		const [base, ours, theirs] = [sides.base, sides.ours, sides.theirs].map((deck) => find(deck, id));
+		return !ids.has(id) && base && ours && theirs && apart({ base, ours, theirs });
+	}));
 	const lined = (deck: Deck) => JSON.stringify({
 		...deck, segments: order.flatMap((id) => {
 			const row = find(deck, id);
-			if (!row || !ids.has(id)) return row ?? [];
+			if (!row || spelled.has(id)) return [...(row ? [row] : []), ...fence(id)];
 			const side = (['base', 'ours', 'theirs'] as const).find((side) => same(find(sides[side], id), row));
 			const line = side + ' ' + id;
 			blocks.set(indented(line), indented(row));
-			return line;
+			return [line, ...fence(id)];
 		})
 	}, null, 2) + '\n';
 	return {
 		texts: { base: lined(sides.base), ours: lined(sides.ours), theirs: lined(sides.theirs) },
-		whole: (merged) => merged.split('\n').map((line) => {
-			const bare = line.endsWith(',') ? line.slice(0, -1) : line;
-			const block = blocks.get(bare);
-			return block === undefined ? line : block + line.slice(bare.length);
-		}).join('\n')
+		whole(merged) {
+			let lines: string[] = [];
+			for (const line of merged.split('\n')) {
+				const bare = line.endsWith(',') ? line.slice(0, -1) : line;
+				if (!fences.has(bare)) lines.push(...((blocks.get(bare) ?? bare) + line.slice(bare.length)).split('\n'));
+				else if (bare === line) lines = closeList(lines);
+			}
+			return lines.join('\n');
+		}
 	};
 }

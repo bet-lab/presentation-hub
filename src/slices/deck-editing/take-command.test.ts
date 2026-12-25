@@ -291,11 +291,11 @@ describe('이름표', () => {
 		expect(read(off).segments[0]?.takes?.[1]).not.toHaveProperty('pair');
 	});
 
-	it('쓰는 버전은 지우지 않고, 하나만 남으면 버전이 없는 구간이 된다', () => {
+	it('쓰는 버전은 지우지 않고, 하나만 남으면 목록 대신 그 버전의 id 를 적는다', () => {
 		expect(refusal(removeSegmentTake(file(many), 'a', 'one'))).toContain('쓰고 있는');
 		const done = removeSegmentTake(file(many), 'a', 'two');
 		expect(done).toMatchObject({ ok: true, last: true, lonely: [{ id: 'x' }, { id: 'y' }] });
-		expect(read(done).segments[0]).toEqual(row('a'));
+		expect(read(done).segments[0]).toEqual({ ...row('a'), take: 'one' });
 		expect(removeSegmentTake(file(many), 'b', 'z')).toMatchObject({ ok: true, last: false });
 	});
 });

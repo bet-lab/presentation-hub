@@ -12,6 +12,8 @@ const using = (use: string, looks: Record<string, object>): Row => ({
 	takes: Object.entries(looks).map(([id, look]) => ({ id, name: '버전 ' + id, ...(id === use ? { use: true } : look) }))
 });
 const alone = (look: object, id = 's'): Row => ({ id, ...look });
+/** 버전을 하나만 남긴 구간이다. 그 버전의 id가 구간의 것과 다르면 take에 남는다 */
+const only = (take: string, look: object): Row => ({ ...alone(look), take });
 const judge = (sides: [Row[], Row[], Row[]], merged: Row[]) => {
 	const [base, ours, theirs] = sides.map((rows) => deckOf(rows));
 	return strayDeck({ base, ours, theirs }, deckOf(merged));
@@ -39,18 +41,33 @@ describe('쓰는 버전과 고친 버전', () => {
 			using('s', { k: A, s: body('나', '고친 부제') }), using('s', { k: edited, s: B })],
 		['버전이 없던 구간에 옛 모습을 더해 쓰는 쪽과, 그 구간을 고친 쪽', [alone(A), using('old', { s: A, old: B }), alone(edited)],
 			using('old', { s: edited, old: B }), using('old', { s: A, old: body('나', '고친 부제') })],
-		['하나만 두고 버전을 정리한 쪽과, 그 버전을 고친 쪽', [both, alone(A), using('A', { A: edited, B })], alone(edited), alone(A)],
-		['정리한 쪽이 남긴 것이 다른 쪽이 고친 버전이 아니다', [both, alone(B), using('A', { A: edited, B })], alone(B), alone(body('나', '고친 부제'))]
+		['하나만 두고 버전을 정리한 쪽과, 그 버전을 고친 쪽', [both, only('A', A), using('A', { A: edited, B })], only('A', edited), only('A', A)],
+		['하나만 남은 뒤 옛 모습을 더해 쓰는 쪽과, 남은 것을 고친 쪽', [only('A', A), using('old', { A, old: B }), only('A', edited)],
+			using('old', { A: edited, old: B }), using('old', { A, old: body('나', '고친 부제') })]
 	];
-	it.each(cases)('%s', (name, sides, right, wrong) => {
-		// 마지막 짝은 고친 A를 지우는 것이라 어느 쪽으로 합쳐도 사람이 골라야 한다
-		expect(strays(...sides, right)).toBe(name.startsWith('정리한 쪽이'));
+	it.each(cases)('%s', (_, sides, right, wrong) => {
+		expect(strays(...sides, right)).toBe(false);
 		expect(strays(...sides, wrong)).toBe(true);
 	});
 
+	it('다른 쪽이 고친 버전을 지웠으면 어떻게 합쳐도 짚는다', () => {
+		const fixed = using('A', { A: edited, B });
+		const retold = body('다', '고친 부제');
+		// B로 바꾸고 A를 지웠다. 그 뒤 B를 다시 써도 고친 A와는 다른 버전이다
+		for (const merged of [only('B', B), only('B', body('나', '고친 부제')), fixed]) expect(strays(both, only('B', B), fixed, merged)).toBe(true);
+		for (const merged of [only('B', body('다')), only('B', retold)]) expect(strays(both, only('B', body('다')), fixed, merged)).toBe(true);
+		// 그 뒤 목록이 다시 생겨도 구간의 id를 다른 버전에 다시 주지 않는다
+		const base = using('s', { k: A, s: B });
+		const again = using('k', { k2: A, k: body('다') });
+		const sides: [Row, Row, Row] = [base, again, using('s', { k: A, s: body('나', '고친 부제') })];
+		for (const merged of [again, using('k', { k2: A, k: retold })]) expect(strays(...sides, merged)).toBe(true);
+	});
+
 	it('둘 다 버전 목록을 잃었어도 서로 다른 버전을 남겼으면 짚는다', () => {
-		for (const merged of [alone(B), alone(edited), alone(body('나', '고친 부제'))]) expect(strays(both, alone(B), alone(edited), merged)).toBe(true);
-		expect(strays(both, alone(A), alone(A), alone(A))).toBe(false);
+		for (const [take, look] of [['B', B], ['A', edited], ['B', body('나', '고친 부제')]] as const) {
+			expect(strays(both, only('B', B), only('A', edited), only(take, look))).toBe(true);
+		}
+		expect(strays(both, only('A', edited), only('A', body('다')), only('A', body('다', '고친 부제')))).toBe(false);
 	});
 
 	it('서로 다른 버전으로 바꿨으면 어느 쪽을 써도 짚는다', () => {
@@ -58,11 +75,9 @@ describe('쓰는 버전과 고친 버전', () => {
 		for (const use of ['B', 'C']) expect(strays(using('A', more), using('B', more), using('C', more), using(use, more))).toBe(true);
 	});
 
-	it('손으로 지은 목록에 구간의 id가 없으면, 조상과 모습이 같은 버전 가운데 어디에 들어가도 지나간다', () => {
-		const sides = (looks: Record<string, object>): [Row, Row, Row] => [alone(A), using('y', looks), alone(edited)];
-		expect(strays(...sides({ x: A, y: A }), using('y', { x: A, y: edited }))).toBe(false);
-		expect(strays(...sides({ x: A, y: A }), using('y', { x: edited, y: A }))).toBe(false);
-		expect(strays(...sides({ x: A, y: B }), using('y', { x: A, y: body('나', '고친 부제') }))).toBe(true);
+	it('버전이 없던 구간의 id가 목록에 없으면 어느 버전을 고쳤는지 짐작하지 않는다', () => {
+		const sides: [Row, Row, Row] = [alone(A), using('y', { x: A, y: A }), alone(edited)];
+		for (const looks of [{ x: A, y: edited }, { x: edited, y: A }]) expect(strays(...sides, using('y', looks))).toBe(true);
 	});
 
 	it('이름표와 모습을 나눠 고쳤거나, 한쪽만 고친 구간은 그대로 지나간다', () => {
@@ -75,6 +90,11 @@ describe('쓰는 버전과 고친 버전', () => {
 	it('쓰는 버전이 둘이거나 id가 겹치는 목록은 어느 버전을 고쳤는지 몰라 짚는다', () => {
 		const twice = { ...both, takes: [{ id: 'A', name: '하나', use: true }, { id: 'A', name: '둘', use: true }] };
 		expect(strays(both, twice, using('A', { A: edited, B }), { ...twice, ...edited })).toBe(true);
+	});
+
+	it('목록과 take가 함께 남으면 짚는다', () => {
+		const more = using('A', { A, B, C: body('다') });
+		expect(strays(both, only('A', A), more, { ...more, take: 'A' })).toBe(true);
 	});
 });
 
@@ -103,6 +123,23 @@ describe('구간과 덱 설정', () => {
 		expect(strays(base, beats([0.3, '하나'], [0.6, '둘']), noted, beats([0.3, '하나'], [0.6, '고친 둘']))).toBe(false);
 		expect(strays(base, beats([0.1, '새것'], [0.2, '하나'], [0.6, '둘']), noted, beats([0.1, '새것'], [0.2, '하나'], [0.6, '고친 둘']))).toBe(false);
 		expect(strays(base, beats([0.1, '새것'], [0.2, '하나'], [0.6, '둘']), noted, beats([0.1, '새것'], [0.2, '고친 둘'], [0.6, '둘']))).toBe(true);
+	});
+
+	it('한쪽이 목록 안에서 항목을 옮겼으면 옆 항목에 붙은 수정을 짚는다', () => {
+		const box = (name: string, x: number, more: object = {}) => ({ text: name, x, y: 200, size: 24, color: 'ink', ...more });
+		const boxes = (...rows: object[]) => alone({ ...A, props: { title: '가', boxes: rows } });
+		const [first, second, third] = [box('가', 100), box('나', 500), box('다', 900)];
+		const red = box('가', 100, { color: 'red' });
+		const base = boxes(first, second, third);
+		const sides: [Row, Row, Row] = [base, boxes(second, first, third), boxes(red, second, third)];
+		expect(strays(...sides, boxes(second, red, third))).toBe(false);
+		expect(strays(...sides, boxes(box('나', 500, { color: 'red' }), first, third))).toBe(true);
+		// 자리를 그대로 두고 글과 위치를 고친 것은 옮긴 것이 아니다
+		const moved = [base, boxes(box('라', 120), box('마', 520), third), boxes(red, second, third)] as const;
+		expect(strays(...moved, boxes(box('라', 120, { color: 'red' }), box('마', 520), third))).toBe(false);
+		// 짧은 값의 목록도 같다
+		const points = (...rows: [number, number][]) => alone({ ...A, props: { points: rows } });
+		expect(strays(points([1, 9], [2, 9]), points([2, 9], [1, 9]), points([1, 7], [2, 9]), points([2, 7], [1, 9]))).toBe(true);
 	});
 
 	it('섞인 덱 설정은 구간 없이 짚는다', () => {
@@ -139,6 +176,8 @@ describe('충돌 표시가 있는 덱', () => {
 		expect(strayDeck(texts, marked(comma(rows(b)), '', rows(live), ''))).toBeNull();
 		const split = { base: text(a, b), ours: text(mine, b), theirs: text(live, b) };
 		expect(strayDeck(split, marked('', '{\n', '{\n', ''))).toEqual({ segments: ['a'], unread: false });
+		// 본 것만 답하라고 하면 읽지 못한 덱에서는 짚지 않는다
+		expect(strayDeck(split, marked('', '{\n', '{\n', ''), true)).toBeNull();
 	});
 });
 
@@ -163,27 +202,56 @@ it('한쪽이 같은 id로 베낀 구간은, 조상과 다른 것이 하나만 �
 describe('구간을 한 줄로 줄이기', () => {
 	const [a, b, c] = ['a', 'b', 'c'].map((id) => alone(body(id), id));
 	const [mine, live] = [alone(body('a', '실험의 부제'), 'a'), alone(body('a', '라이브의 부제'), 'a')];
-	const lines = (value: string | undefined) => [...(value ?? '').matchAll(/^ {4}"(.+)",?$/gm)].map(([, line]) => line);
+	/** 구간의 줄만 고른다. 나머지는 세 쪽에 똑같이 놓인 줄이어야 한다 */
 	const ids = (value: string | undefined) => {
 		const { segments }: { segments: (string | Row)[] } = JSON.parse(value ?? '{}');
-		return segments.map((row) => typeof row === 'string' ? row : row.id);
+		return segments.flatMap((row) => typeof row !== 'string' ? row.id : /^(?:base|ours|theirs) /.test(row) ? row : []);
 	};
+	const between = (value: string | undefined) => (value ?? '').split('\n').filter((line) => /^ {4}"fence /.test(line));
+	const block = (row: Row) => '    ' + JSON.stringify(row, null, 2).replaceAll('\n', '\n    ');
+	const mark = (ours: string, theirs: string) => '<<<<<<< HEAD\n' + ours + '=======\n' + theirs + '>>>>>>> 0123abc\n';
 
 	it('내용이 같은 쪽은 같은 줄이 되고, 되돌린 글은 원문과 바이트까지 같다', () => {
 		const texts = { base: text(a, b), ours: text(a, b), theirs: text(live, b) };
 		const found = segmentLines(texts, new Set(['a']));
-		expect([found?.texts.base, found?.texts.ours, found?.texts.theirs].map(lines)).toEqual([['base a'], ['base a'], ['theirs a']]);
+		expect([found?.texts.base, found?.texts.ours, found?.texts.theirs].map(ids)).toEqual([['base a', 'base b'], ['base a', 'base b'], ['theirs a', 'base b']]);
 		for (const side of ['base', 'ours', 'theirs'] as const) expect(found?.whole(found.texts[side])).toBe(texts[side]);
-		const three = segmentLines({ ...texts, ours: text(mine, b) }, new Set(['a']));
-		expect(three?.whole('<<<<<<< HEAD\n    "ours a",\n=======\n')).toBe(
-			'<<<<<<< HEAD\n    ' + JSON.stringify(mine, null, 2).replaceAll('\n', '\n    ') + ',\n=======\n');
+	});
+
+	it('둘 다 고쳤지만 고르지 않은 구간만 글 그대로 두어 칸마다 합쳐지게 한다', () => {
+		const other = [alone(body('b', '실험의 b'), 'b'), alone(body('라이브의 b'), 'b')];
+		const texts = { base: text(a, b, c), ours: text(mine, other[0], c), theirs: text(live, other[1], c) };
+		expect(ids(segmentLines(texts, new Set(['a']))?.texts.ours)).toEqual(['ours a', 'b', 'base c']);
+		expect(ids(segmentLines(texts, new Set(['a', 'b']))?.texts.theirs)).toEqual(['theirs a', 'theirs b', 'base c']);
+	});
+
+	it('구간마다 세 쪽에 같은 줄을 넷씩 두고, 되돌릴 때 걷는다', () => {
+		const found = segmentLines({ base: text(a, b), ours: text(a), theirs: text(live, b) }, new Set(['a']));
+		const [base, ours, theirs] = [found?.texts.base, found?.texts.ours, found?.texts.theirs].map(between);
+		expect(base).toHaveLength(8);
+		expect(new Set(base).size).toBe(8);
+		expect([ours, theirs]).toEqual([base, base]);
+	});
+
+	it('마지막 구간이 충돌이면 어느 쪽을 골라도 읽을 수 있게 쉼표를 맞춘다', () => {
+		const texts = { base: text(b, a), ours: text(b, mine), theirs: text(b, live) };
+		const lined = segmentLines(texts, new Set(['a']));
+		const conflict = (ours: string, theirs: string) => (lined?.texts.base ?? '').replace('    "base a",\n', mark(ours, theirs));
+		const picked = (merged: string, side: 1 | 2) => merged.replace(/<{7} HEAD\n([^]*?)={7}\n([^]*?)>{7} 0123abc\n/, '$' + side);
+		const both = lined?.whole(conflict('    "ours a",\n', '    "theirs a",\n')) ?? '';
+		expect(both).toContain(mark(block(mine) + '\n', block(live) + '\n'));
+		expect([picked(both, 1), picked(both, 2)]).toEqual([texts.ours, texts.theirs]);
+		// 한쪽이 지운 구간이면 앞 구간의 끝줄이 함께 든다
+		const removed = lined?.whole(conflict('', '    "theirs a",\n')) ?? '';
+		expect(removed).toContain(mark('    }\n', '    },\n' + block(live) + '\n'));
+		expect([picked(removed, 1), picked(removed, 2)]).toEqual([text(b), texts.theirs]);
 	});
 
 	it('한쪽이 바꾼 차례를 세 쪽에 맞추고, 한쪽에만 있는 구간은 거기서 앞이던 구간 뒤에 놓는다', () => {
 		const added = alone(body('새'), 'd');
 		const found = segmentLines({ base: text(a, b, c), ours: text(a, added, b, c), theirs: text(c, live, b) }, new Set(['a']));
 		expect([found?.texts.base, found?.texts.ours, found?.texts.theirs].map(ids)).toEqual([
-			['c', 'base a', 'b'], ['c', 'base a', 'd', 'b'], ['c', 'theirs a', 'b']
+			['base c', 'base a', 'base b'], ['base c', 'base a', 'ours d', 'base b'], ['base c', 'theirs a', 'base b']
 		]);
 	});
 

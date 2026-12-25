@@ -8,11 +8,15 @@ import { strayDecks, type StrayFile } from './merged-deck.server.ts';
 
 const run = promisify(execFile);
 
-/** ref나 파일은 바꾸지 않는다. 성공의 commit은 기존 조상 관계에 따라 입력 중 하나일 수도 있다. */
-export type MergeReport = { commit: string; problem: null } | { commit: null; problem: 'invalid' | 'unrelated' } | ({ commit: null } & Conflict);
 /**
- * base는 합칠 때 기준으로 삼은 공통 조상의 커밋이다. paths는 합칠 수 없는 파일이고, strays는 그 가운데 Git은 충돌 없이 합쳤지만 고친 것이
- * 제자리에 들어가지 않은 덱이다.
+ * ref나 파일은 바꾸지 않는다. 성공의 commit은 기존 조상 관계에 따라 입력 중 하나일 수도 있다. 성공의 strays는 lines로 부른 호출자가 스스로
+ * 막아야 하는 덱이다.
+ */
+export type MergeReport = { commit: string; problem: null; strays?: StrayFile[] } | { commit: null; problem: 'invalid' | 'unrelated' } |
+	({ commit: null } & Conflict);
+/**
+ * base는 합칠 때 기준으로 삼은 공통 조상의 커밋이다. paths는 합칠 수 없는 파일이고, strays는 그 가운데 고친 것이 제자리에 들어가지 않았는데
+ * Git이 그 자리를 충돌로 내지 않은 덱이다.
  */
 type Conflict = { problem: 'merge'; base: string; paths: string[]; strays: StrayFile[] };
 
@@ -94,8 +98,9 @@ async function isCommit(git: Git, oid: string): Promise<boolean> {
 /**
  * root는 쓰기 권한을 확인한 내용 저장소다. 이미 포함된 커밋과 앞당기기는 새 커밋을 만들지 않는다.
  * 갈라진 경우에만 두 부모를 순서대로 기록한다. 실패해도 라이브의 HEAD·인덱스·작업 트리를 사용하지 않는다.
- * 충돌 없이 합쳐져도 고친 것이 다른 버전이나 다른 구간에 붙은 덱이 있으면 충돌로 답한다. decks가 checked면 합친 덱을 뒤에서 읽어 보는
- * 호출자라, 양쪽과 합친 결과를 모두 읽을 수 없는 덱은 그 검사에 맡긴다. lines면 판정까지 스스로 하는 호출자라 줄대로 합친 결과를 준다.
+ * 충돌 없이 합쳐져도 고친 것이 다른 버전이나 다른 구간에 붙은 덱이 있으면 충돌로 답한다. 다른 충돌이 있을 때도 그런 덱을 함께 알린다.
+ * decks가 checked면 합친 덱을 뒤에서 읽어 보는 호출자라, 양쪽과 합친 결과를 모두 읽을 수 없는 덱은 그 검사에 맡긴다. lines면 어긋난 덱이
+ * 있어도 줄대로 합친 결과를 함께 준다.
  */
 export async function mergeCommits(
 	{ root, ours, theirs, decks = 'strict' }: { root: string; ours: string; theirs: string; decks?: 'strict' | 'checked' | 'lines' }
@@ -119,14 +124,15 @@ export async function mergeCommits(
 		if (base === theirs) return { commit: ours, problem: null };
 		if (base === ours) return { commit: theirs, problem: null };
 		const { tree, paths } = await mergeTree(git, ours, theirs);
-		if (paths.length) return { commit: null, problem: 'merge', base, paths, strays: [] };
 		if (!oid.test(tree)) throw new Error('Git 병합 트리를 읽지 못했다.');
-		const strays = decks === 'lines' ? [] : (await strayDecks(async (args) => (await git(args)).out, { base, ours, theirs, merged: tree }))
+		const strays = (await strayDecks(async (args) => (await git(args)).out, { base, ours, theirs, merged: tree }, new Set(paths)))
 			.filter(({ unread }) => decks === 'strict' || !unread);
-		if (strays.length) return { commit: null, problem: 'merge', base, paths: strays.map(({ path }) => path), strays };
+		if (paths.length || (strays.length && decks !== 'lines')) {
+			return { commit: null, problem: 'merge', base, paths: [...new Set([...paths, ...strays.map(({ path }) => path)])].sort(), strays };
+		}
 		const commit = (await git(['commit-tree', tree, '-p', ours, '-p', theirs, '-m', 'Merge content changes'])).out;
 		if (!oid.test(commit)) throw new Error('Git 병합 커밋을 읽지 못했다.');
-		return { commit, problem: null };
+		return { commit, problem: null, ...(strays.length && { strays }) };
 	} finally {
 		await rm(scratch, { recursive: true, force: true });
 	}

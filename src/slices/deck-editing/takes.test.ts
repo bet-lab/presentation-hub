@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { formatDeck, type DeckJson, type KeptTakeJson, type LookJson, type SegmentJson, type TakeJson } from './format.wire.ts';
 import {
-	deckWithTake, keepTake, keptCount, labelTake, lookOf, openedWithoutTakes, partnersOf, removeTake, takeLook, useTakes, withoutTakes,
+	addTake, deckWithTake, keepTake, keptCount, labelTake, lookOf, openedWithoutTakes, partnersOf, removeTake, takeLook, usedId, useTakes, withoutTakes,
 	type TakeCode
 } from './takes.client.ts';
 
@@ -112,13 +112,28 @@ describe('버전 남기기·이름·지우기', () => {
 		expect(labelTake(a, 'none', { name: '새 이름' })).toBeNull();
 	});
 
-	it('쓰는 버전은 지우지 않고, 하나만 남으면 버전이 없는 구간이 된다', () => {
+	it('쓰는 버전은 지우지 않고, 하나만 남으면 목록 대신 그 버전의 id 를 적는다. 구간의 id 와 같으면 적지 않는다', () => {
 		expect(removeTake(a, 'one')).toBeNull();
 		expect(removeTake(a, 'none')).toBeNull();
-		expect(removeTake(a, 'two')).toEqual({ id: 'a', ...lookOf(a) });
+		expect(removeTake(a, 'two')).toEqual({ id: 'a', ...lookOf(a), take: 'one' });
 		expect(removeTake(a, 'two')).not.toHaveProperty('takes');
 		const three = { ...a, takes: [...a.takes ?? [], kept('three', '셋째 글')] };
 		expect(removeTake(three, 'two')?.takes?.map(({ id }) => id)).toEqual(['one', 'three']);
+		const twice = keepTake(c, 'k1', '2026-12-25', NOW);
+		expect(twice && removeTake(twice, 'k1')).toEqual(c);
+	});
+
+	it('하나만 남은 구간에서 다시 버전을 만들어도 쓰던 버전이 id 를 이어 갖고, 구간의 id 는 다른 버전이 받지 않는다', () => {
+		const alone = removeTake(a, 'two');
+		if (!alone) throw new Error('버전을 지우지 못했다');
+		expect(usedId(alone)).toBe('one');
+		expect(keepTake(alone, 'one', '2026-12-25', NOW)).toBeNull();
+		const again = keepTake(alone, 'k', '2026-12-25', NOW);
+		expect(again).not.toHaveProperty('take');
+		expect(again?.takes?.map(({ id, use }) => [id, use])).toEqual([['k', undefined], ['one', true]]);
+		const added = addTake(alone, look('옛 글'), { id: 'old', made: '2026-12-20', commit: THEN }, '2026-12-25');
+		expect(added).not.toHaveProperty('take');
+		expect(added?.takes?.map(({ id, use }) => [id, use])).toEqual([['one', true], ['old', undefined]]);
 	});
 
 	it('함께 사라질 버전은 쓰지 않는 것만 센다', () => {
@@ -134,6 +149,8 @@ describe('떼기', () => {
 		expect(formatDeck(withoutTakes(whole))).not.toMatch(/takes|남긴|이름|크게/);
 		const plain = deck(c);
 		expect(withoutTakes(plain)).toBe(plain);
+		// 하나만 남은 버전의 id 도 밖에서는 쓸 데가 없다. 버전을 정리했다고 그림이 다른 것으로 세지 않는다
+		expect(withoutTakes(deck({ ...c, take: 'one' }))).toEqual(plain);
 	});
 
 	it('견주어 볼 덱은 그 버전을 짝과 함께 끼우고 나머지는 뗀다', () => {
@@ -255,17 +272,20 @@ describe('무작위', () => {
 		}
 	});
 
-	it('남기고, 앞 모습으로 물러나 이어서 고치던 것을 지우면 남긴 쪽의 id만 빼고 처음과 같다', () => {
+	it('남기고, 앞 모습으로 물러나 이어서 고치던 것을 지우면 쓰는 버전의 id만 빼고 처음과 같다', () => {
 		for (let index = 0; index < GAMES; index++) {
 			for (const segment of game(SEED + 2000 + index).deck.segments) {
 				if (segment.part !== undefined) continue;
 				const more = keepTake(segment, 'kept', '2026-12-25', NOW);
-				const own = segment.takes?.find((take) => take.use)?.id ?? segment.id;
+				const own = usedId(segment);
 				if (!more) throw new Error('버전을 남기지 못했다');
+				expect(usedId(more)).toBe(own);
 				expect(keptCount([more])).toBe(keptCount([segment]) + 1);
 				const back = removeTake(swap([more], segment.id, 'kept')[0], own);
 				if (!back) throw new Error('버전을 지우지 못했다');
-				const named = back.takes ? { ...back, takes: back.takes.map((take) => take.id === 'kept' ? { ...take, id: own } : take) } : back;
+				expect(usedId(back)).toBe('kept');
+				const { takes, ...rest } = { ...back, take: undefined };
+				const named = { ...rest, ...(takes && { takes: takes.map((take) => take.id === 'kept' ? { ...take, id: own } : take) }) };
 				expect(textOf(deck(named))).toBe(textOf(deck(segment)));
 			}
 		}

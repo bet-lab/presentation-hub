@@ -39,16 +39,21 @@ async function deckFiles(git: Read, tree: string): Promise<Files> {
 	}));
 }
 
-/** Git이 충돌 없이 합친 트리에서 어긋난 덱을 찾는다. 세 쪽은 커밋이고 merged는 트리다. */
-export async function strayDecks(git: Read, commits: Sides<string> & { merged: string }): Promise<StrayFile[]> {
+/**
+ * Git이 합친 트리에서 어긋난 덱을 찾는다. 세 쪽은 커밋이고 merged는 트리다. conflicted는 Git이 충돌로 낸 파일이고, 그 덱에서는 충돌 표시 밖의
+ * 구간만 본다.
+ */
+export async function strayDecks(
+	git: Read, commits: Sides<string> & { merged: string }, conflicted: ReadonlySet<string>
+): Promise<StrayFile[]> {
 	const [base, ours, theirs, merged] = await Promise.all(
 		[commits.base, commits.ours, commits.theirs, commits.merged].map((name) => deckFiles(git, name))
 	);
-	const { both, lost } = changedDecks({ base, ours, theirs, merged });
+	const { both, lost } = changedDecks({ base, ours, theirs, merged }, conflicted);
 	const found: StrayFile[] = lost.map((path) => ({ path, segments: [], unread: false }));
 	for (const path of both) {
 		const [from, own, other, text] = await Promise.all([base, ours, theirs, merged].map((tree) => git(['cat-file', 'blob', tree.get(path)?.oid ?? ''])));
-		const stray = strayDeck({ base: from, ours: own, theirs: other }, text);
+		const stray = strayDeck({ base: from, ours: own, theirs: other }, text, conflicted.has(path));
 		if (stray) found.push({ path, ...stray });
 	}
 	return found.sort((a, b) => (a.path < b.path ? -1 : 1));

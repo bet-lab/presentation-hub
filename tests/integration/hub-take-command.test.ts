@@ -68,7 +68,7 @@ async function setup() {
 const idIn = (stdout: string) => [...stdout.matchAll(/\(([0-9a-f-]{36})\)/g)].map(([, id]) => id ?? '');
 
 describe('hub deck take', () => {
-	it('남기고 고친 뒤 되돌리면 모습이 처음과 같고, 버전을 지우면 덱의 바이트도 처음과 같다', async () => {
+	it('남기고 고친 뒤 되돌리면 모습이 처음과 같고, 버전을 지워 하나만 남으면 덱에 그 버전의 id만 더해진다', async () => {
 		const { take, text, segments, edit, save, sceneAt } = await setup();
 		const keep = await take('keep', 'talk', 'a', '--name', '시안', '--why', '글을 줄였다');
 		expect(keep).toMatchObject({ code: 0, stderr: '' });
@@ -95,7 +95,8 @@ describe('hub deck take', () => {
 		expect(await take('use', 'talk', 'a', first)).toMatchObject({ code: 0, stdout: expect.stringContaining('이미 쓰는 버전입니다.') });
 		expect(await text()).toBe(before);
 		expect((await take('rm', 'talk', 'a', '시안')).stdout).toContain('버전이 없는 구간이 되었습니다.');
-		expect(await text()).toBe(seed[DECK]);
+		const [was = row('x'), ...others] = talk.segments;
+		expect(await text()).toBe(formatDeck({ ...talk, segments: [{ ...was, take: first }, ...others] }));
 	}, 60_000);
 
 	it('저장하지 않은 장면 변경이 있으면 그 장면의 구간만 거절하고 파일을 그대로 둔다. 무시한 파일은 변경이 아니다', async () => {

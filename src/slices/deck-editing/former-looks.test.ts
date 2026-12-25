@@ -145,10 +145,26 @@ describe('이미 있는 버전', () => {
 		]);
 	});
 
-	it('실험이 버전을 모두 지웠어도 앞 모습은 남는다', async () => {
+	it('실험이 버전을 하나만 남겼어도 앞 모습은 남고, 남긴 버전이 그 id 를 이어 갖는다', async () => {
 		const before = deck(row('one', '앞', { takes: [kept('a', '처음'), used('b')] }));
-		const { deck: found } = await land(before, deck(row('one', '뒤')));
-		expect(found?.segments[0]?.takes).toMatchObject([{ name: '버전 1', props: { title: '앞' } }, { name: '버전 2', use: true }]);
+		for (const take of ['a', 'b']) {
+			const { deck: found } = await land(before, deck(row('one', '뒤', { take })));
+			expect(found?.segments[0]).not.toHaveProperty('take');
+			expect(found?.segments[0]?.takes).toEqual([
+				{ id: expect.any(String), name: '버전 1', made: MADE, at: SCENES, ...look('앞') }, { id: take, name: '버전 2', made: MADE, use: true }
+			]);
+			expect(['one', 'a', 'b']).not.toContain(found?.segments[0]?.takes?.[0]?.id);
+		}
+	});
+
+	it('버전이 하나이던 구간에 실험이 다른 버전을 더하고 쓰던 것을 고쳤으면, 첫 이름은 앞 모습에 남는다', async () => {
+		for (const [own, more] of [['one', {}], ['b', { take: 'b' }]] as const) {
+			const after = deck(row('one', '뒤', { takes: [used(own), kept('x', '옛 모습')] }));
+			const { deck: found } = await land(deck(row('one', '앞', more)), after);
+			expect(found?.segments[0]?.takes?.map((take) => [take.id === own || take.id === 'x' ? take.id : '새 id', take.name, 'use' in take])).toEqual([
+				['새 id', '이름 ' + own, false], [own, '버전 3', true], ['x', '이름 x', false]
+			]);
+		}
 	});
 });
 

@@ -4,12 +4,12 @@ import type { DeckJson, SegmentJson, TakeJson } from './format.wire.ts';
 import { lookName, pictureUrl, shownTake } from './picture-look.client.ts';
 import type { PreviewGenerationJson } from './preview.client.ts';
 import { writtenScene, type TakeEditJson } from './take-edit.client.ts';
-import { isPinned, partnersOf, type TakeCode } from './takes.client.ts';
+import { isPinned, partnersOf, usedId, type TakeCode } from './takes.client.ts';
 
 export const usedTake = (segment: SegmentJson | null): TakeJson | null => segment?.takes?.find(({ use }) => use) ?? null;
 
 /** 구간에 적는 글의 주인. 같은 구간이어도 쓰는 버전이 바뀌면 다른 글이다 */
-export const lookOwner = (segment: SegmentJson | null): string => JSON.stringify([segment?.id, usedTake(segment)?.id]);
+export const lookOwner = (segment: SegmentJson | null): string => JSON.stringify([segment?.id, segment && usedId(segment)]);
 
 /** 이 기기의 날짜(YYYY-MM-DD) */
 export function today(now = new Date()): string {
