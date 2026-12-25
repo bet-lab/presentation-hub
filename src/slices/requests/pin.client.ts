@@ -56,7 +56,7 @@ export function pinLock(list: Access | undefined, save: Saving): Block | null {
 	if (list.writable && !save.readOnly) return null;
 	return list.held || save.hold
 		? { message: '외부 변경을 확인한 뒤 남길 수 있습니다.', waits: true }
-		: { message: '이 작업 공간은 읽기 전용입니다.', waits: false };
+		: { message: '읽기 전용이라 요청을 남길 수 없습니다.', waits: false };
 }
 
 /** 기다리면 풀릴 까닭보다 사람이 풀어야 하는 까닭을 먼저 알린다. */

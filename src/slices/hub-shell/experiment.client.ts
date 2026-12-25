@@ -6,7 +6,7 @@ const unreadable = '실험 상태를 읽지 못했습니다. 연결을 확인하
 const options = { cache: 'no-store', redirect: 'error', mode: 'same-origin' } as const;
 
 async function reason(response: Response, fallback: string) {
-	if (response.status === 403) return '이 작업 공간은 읽기 전용입니다. 실험을 변경할 권한이 없습니다.';
+	if (response.status === 403) return '읽기 전용이라 실험을 바꿀 수 없습니다.';
 	if (response.status === 412) return '확인한 내용이나 편집 권한이 바뀌었습니다. 최신 상태를 다시 확인하세요.';
 	if (response.status === 409 || response.status === 422) {
 		return readWriteMessage(await response.json().catch(() => null)) ?? fallback;

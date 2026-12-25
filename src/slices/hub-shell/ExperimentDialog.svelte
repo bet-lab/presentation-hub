@@ -28,10 +28,10 @@
 	] as const;
 	const kinds = { text: '텍스트 변경', delete: '삭제', binary: '바이너리 변경', rename: '이름 변경' };
 	const actions = {
-		give: { title: '파일 편집자에게 인계', detail: '허브에서는 읽기만 할 수 있습니다. 파일 편집자는 작업 사본에서 편집을 이어갈 수 있습니다.' },
-		take: { title: '허브로 인수', detail: '파일 편집자의 자동 저장을 멈추고 허브에서 편집을 이어갑니다.' },
+		give: { title: '파일 편집으로 넘기기', detail: '허브에서는 읽기만 할 수 있습니다. 파일 편집자는 실험 폴더에서 편집을 이어갈 수 있습니다.' },
+		take: { title: '허브에서 편집하기', detail: '파일 편집자의 자동 저장을 멈추고 허브에서 편집을 이어갑니다.' },
 		land: { title: '라이브에 합치기', detail: '두 커밋을 합친 결과가 검사를 통과하면 라이브에 반영합니다.' },
-		abort: { title: '따라잡기 중단', detail: '이번에 고른 내용을 버리고 따라잡기 전의 실험으로 돌아갑니다. 충돌 파일을 직접 고쳤다면 그 내용은 따로 보관합니다.' }
+		abort: { title: '가져오기 중단', detail: '이번에 고른 내용을 버리고 라이브 변경을 가져오기 전의 실험으로 돌아갑니다. 충돌 파일을 직접 고쳤다면 그 내용은 따로 보관합니다.' }
 	};
 	type Confirmation = keyof typeof actions;
 	const lifeline = new AbortController();
@@ -53,8 +53,8 @@
 	const title = $derived(mode === 'create' ? '새 실험' : mode === 'restore' ? '버린 실험 복원' : '실험 관리');
 	const description = $derived(mode === 'create'
 		? '현재 라이브에서 시작합니다. 합치기 전까지 실험에서 편집한 내용은 라이브에 반영되지 않습니다.'
-		: mode === 'restore' ? '보관한 내용과 이름을 그대로 되살립니다. 같은 이름의 작업 공간이 있으면 복원할 수 없습니다.'
-			: target ?? '상태와 편집 권한을 확인할 작업 공간을 고르세요.');
+		: mode === 'restore' ? '보관한 내용과 이름을 그대로 되살립니다. 같은 이름의 실험이 있으면 복원할 수 없습니다.'
+			: target ?? '상태와 편집 권한을 확인할 실험을 고르세요.');
 
 	onMount(() => {
 		if (mode !== 'manage' || target) void refresh();
@@ -124,8 +124,8 @@
 			completed = { name: result.name, message: result.state === 'created' ? '실험을 만들었습니다.' : '실험을 복원했습니다.' };
 		} else {
 			const messages: Partial<Record<ExperimentCommand['action'], string>> = {
-				take: '허브가 편집 권한을 인수했습니다.', give: '파일 편집자에게 인계했습니다.',
-				abort: '따라잡기를 중단했습니다.' + (result.state === 'updated' && result.kept
+				take: '이제 허브에서 편집할 수 있습니다.', give: '이제 파일로 편집할 수 있습니다.',
+				abort: '가져오기를 중단했습니다.' + (result.state === 'updated' && result.kept
 					? ` 충돌 파일에서 고친 내용 ${result.kept.files}개는 커밋 ${result.kept.commit.slice(0, 9)}에 보관했습니다.` : ''),
 				finish: '처음 두 커밋을 합쳐 저장했습니다.',
 				resolve: '선택한 항목을 확정했습니다.', catchup: '라이브와 실험의 변경을 대조했습니다.'
@@ -174,7 +174,7 @@
 		{:else if pending === 'read'}
 			<p role="status" class="text-muted-foreground">상태를 확인하고 있습니다.</p>
 		{:else if mode === 'manage' && !target}
-			<ul use:scrollFocus class="max-h-64 space-y-2 overflow-y-auto p-1" aria-label="작업 공간">
+			<ul use:scrollFocus class="max-h-64 space-y-2 overflow-y-auto p-1" aria-label="실험">
 				{#each available as entry (entry)}
 					<li><Button variant="outline" class="w-full justify-start" onclick={() => { target = entry; void refresh(); }}>
 						<span class="truncate">{entry}</span>
@@ -219,7 +219,7 @@
 			{#if preview}
 				<div class="space-y-2 break-keep">
 					<p class="font-medium">실험을 버리시겠습니까?</p>
-					<p>라이브 미반영 커밋 {preview.unlanded}개와 저장하지 않은 파일 변경 {preview.changed}개를 보관하고 작업 공간을 닫습니다.</p>
+					<p>라이브 미반영 커밋 {preview.unlanded}개와 저장하지 않은 파일 변경 {preview.changed}개를 보관하고 실험을 닫습니다.</p>
 					{#if preview.remote}
 						<p>공유 커밋 <code>{preview.remote.slice(0, 9)}</code>은 기본적으로 유지합니다.</p>
 						<ToggleButton pressed={removeShared} disabled={locked} onclick={() => (removeShared = !removeShared)}>공유 브랜치도 삭제</ToggleButton>
@@ -251,7 +251,7 @@
 				{/if}
 				{#if manage.owner === 'files'}
 					<p class="break-keep">파일 편집자가 작업 중입니다. 허브에서는 읽기 전용입니다.</p>
-					<Button disabled={locked || manage.dirty} onclick={() => confirm('take')}>허브로 인수</Button>
+					<Button disabled={locked || manage.dirty} onclick={() => confirm('take')}>허브에서 편집하기</Button>
 				{:else}
 					{#if manage.parent}
 						{#if manage.items.length}
@@ -274,13 +274,13 @@
 					{:else}
 						<div class="grid gap-2 sm:grid-cols-2">
 							<Button disabled={locked || manage.dirty} onclick={() => confirm('land')}>라이브에 합치기</Button>
-							<Button variant="outline" disabled={locked || manage.dirty} onclick={() => submit({ action: 'catchup', name: work })}>라이브 따라잡기</Button>
+							<Button variant="outline" disabled={locked || manage.dirty} onclick={() => submit({ action: 'catchup', name: work })}>라이브 변경 가져오기</Button>
 						</div>
 					{/if}
 					<div class="flex flex-wrap items-center justify-between gap-1 border-t pt-3">
-						<Button variant="ghost" disabled={locked || manage.dirty} onclick={() => confirm('give')}>파일 편집자에게 인계</Button>
+						<Button variant="ghost" disabled={locked || manage.dirty} onclick={() => confirm('give')}>파일 편집으로 넘기기</Button>
 						{#if manage.parent}
-							<Button variant="destructive" disabled={locked} onclick={() => confirm('abort')}>따라잡기 중단</Button>
+							<Button variant="destructive" disabled={locked} onclick={() => confirm('abort')}>가져오기 중단</Button>
 						{:else}
 							<Button variant="destructive" disabled={locked} onclick={() => submit({ action: 'preview', name: work })}>버리기</Button>
 						{/if}

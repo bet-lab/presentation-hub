@@ -38,7 +38,7 @@ type Service = {
 	changed(name: string): void;
 };
 
-const disabled = () => refused(403, '이 작업 공간은 읽기 전용입니다.');
+const disabled = () => refused(403, '읽기 전용입니다.');
 const blocked = () => refused(409, '라이브의 외부 변경이나 중단 기록을 먼저 확인하세요.');
 const unknown = () => refused(503, '처리 결과를 확인할 수 없습니다. 다시 실행하기 전에 현재 상태를 확인하세요.');
 const unavailable = () => refused(503, '실험 상태를 읽지 못했습니다. 잠시 후 다시 확인하세요.');
@@ -90,7 +90,7 @@ async function landed(response: Response, owner: ManagedExperiment['owner']) {
 			return refused(422, ['합친 내용이 검사를 통과하지 못했습니다. 라이브는 그대로입니다.', ...reasons].join('\n'));
 		}
 		if (result.code === 'conflict') {
-			return refused(409, '라이브와 충돌했습니다. ' + (owner === 'files' ? '작업 사본에서 hub catchup으로' : '라이브 따라잡기로') +
+			return refused(409, '라이브와 충돌했습니다. ' + (owner === 'files' ? '실험 폴더에서 hub catchup으로' : '「라이브 변경 가져오기」로') +
 				' 해결한 뒤 다시 합치세요.');
 		}
 		return refused(response.status, '라이브에 합치지 못했습니다. 현재 커밋과 라이브 쓰기 상태를 확인하세요.');
@@ -211,9 +211,9 @@ export function createBrowserExperiments(o: Service) {
 			const item = view.items.find(({ id }) => id === command.item);
 			if (!item) return stale();
 			result = await experiments.whilePaused(tree, () => resolveCatchup(tree, { path: item.path, choice: command.choice }));
-		} else return refused(409, '따라잡기 상태와 아직 해결하지 않은 항목을 확인하세요.');
+		} else return refused(409, '라이브 변경을 가져오는 중인지와 아직 해결하지 않은 항목을 확인하세요.');
 		if (result.problem === 'markers') return refused(409, '충돌 표시가 남아 있습니다. 실험 또는 라이브의 내용을 고르세요.');
-		if (result.problem) return refused(409, '따라잡기를 마치지 못했습니다. 파일과 남은 충돌을 다시 확인하세요.');
+		if (result.problem) return refused(409, '라이브 변경을 가져오지 못했습니다. 파일과 남은 충돌을 다시 확인하세요.');
 		o.changed(name);
 		return reply({ state: 'updated', ...(result.kept && { kept: { commit: result.kept.commit, files: result.kept.paths.length } }) });
 	}

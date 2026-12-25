@@ -79,8 +79,8 @@ describe('요청을 보낼 수 없는 까닭', () => {
 	const stuck: [string, Parameters<typeof read>, string][] = [
 		['연결 끊김', [{ writable: false, held: true }, {}, true], '연결을 확인한 뒤 다시 시도해 주세요.'],
 		['거절된 목록', [{ writable: false, error: '권한 없음' }], '권한 없음'],
-		['읽기 전용인 덱', [{}, { writable: false, readOnly: true }], '이 작업 공간은 읽기 전용입니다.'],
-		['읽기 전용', [{ writable: false }], '이 작업 공간은 읽기 전용입니다.'],
+		['읽기 전용인 덱', [{}, { writable: false, readOnly: true }], '읽기 전용이라 요청을 남길 수 없습니다.'],
+		['읽기 전용', [{ writable: false }], '읽기 전용이라 요청을 남길 수 없습니다.'],
 		['덱 저장 실패', [{ writable: false, held: true }, { error: '거절됨', label: '저장 못 함' }], '거절됨'],
 		['잠긴 동안의 덱 저장 실패', [{}, { writable: false, readOnly: true, hold, error: '거절됨', label: '저장 못 함' }], '거절됨'],
 		['바깥 판과 충돌', [{}, { conflict: 1, label: '저장 못 함' }], '덱의 바깥 변경을 먼저 확인해 주세요.'],

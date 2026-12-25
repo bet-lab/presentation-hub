@@ -26,7 +26,7 @@ type Ports = { experiments: NonNullable<Service['experiments']>; review: ReviewP
 type Site = { head: string; add(files: LibraryFile[], message: string): Promise<WriteReport> };
 
 const LIMIT = 256 * 1024;
-const disabled = () => refused(403, '이 작업 공간에는 요청을 남길 수 없습니다.');
+const disabled = () => refused(403, '이 실험에는 요청을 남길 수 없습니다.');
 const unknown = () => refused(503, '요청을 저장했는지 확인하지 못했습니다. 다시 보내기 전에 그 덱의 요청 목록을 확인하세요.');
 const kept = (message: string) => refused(409, message + ' 쓴 글은 저장하지 않았습니다.');
 
@@ -96,7 +96,7 @@ async function returnNotes(tree: ManagedExperiment, live: string, notes: readonl
 
 	const { head, problem } = await site.add(files, '요청 ' + files.length + '개 등록');
 	if (problem) return problem === 'journal' || head !== site.head ? unknown()
-		: kept('저장하는 사이에 작업 사본이 바뀌었습니다. 다시 보내세요.');
+		: kept('저장하는 사이에 실험이 바뀌었습니다. 다시 보내세요.');
 	for (const target of written) ports.requests.workspaceChanged(tree.name, target);
 	return Response.json({ commit: head, requests: written.map(({ id }) => id) }, { status: 201, headers: responseHeaders() });
 }

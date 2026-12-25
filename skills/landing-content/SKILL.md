@@ -140,6 +140,6 @@ Archives become eligible for automatic cleanup after 30 days. Media that an open
 
 ## Hand off an experiment to the browser
 
-Ask the person editing in the browser to finish pending saves before you take over with `hub try <name>`. That workspace becomes read-only in the browser. Run `hub save` and `hub status` in the returned folder before handing it back. In the workspace menu, open `실험 관리` and choose `허브로 인수`. Stop writing files when the hub takes over.
+Ask the person editing in the browser to finish pending saves before you take over with `hub try <name>`. That workspace becomes read-only in the browser. Run `hub save` and `hub status` in the returned folder before handing it back. In the experiment menu, open `실험 관리` and choose `허브에서 편집하기`. Stop writing files when the hub takes over.
 
-Choose `라이브에 합치기` to validate and land the experiment. If the branches conflict, use `라이브 따라잡기` and resolve each item in the experiment or abort the catchup. This differs from an HTTP 412 in an open deck tab. For a stale deck, follow “Resolve a changed deck” in the browser editor reference of `presentation-hub-authoring-decks`. After a lost management response, check the current owner and commits before repeating any operation.
+Choose `라이브에 합치기` to validate and land the experiment. If the branches conflict, use `라이브 변경 가져오기` and resolve each item in the experiment or abort the catchup. This differs from an HTTP 412 in an open deck tab. For a stale deck, follow “Resolve a changed deck” in the browser editor reference of `presentation-hub-authoring-decks`. After a lost management response, check the current owner and commits before repeating any operation.

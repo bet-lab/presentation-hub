@@ -1,5 +1,6 @@
 <!--
-	머리줄의 작업 공간 고르개. 지금 있는 곳(라이브 또는 그 작업 공간)의 이름을 글로 보이는 단추이고, 누르면 작업 공간 메뉴가 열린다.
+	머리줄의 작업 공간 고르개. 지금 있는 곳(라이브 또는 그 작업 공간)의 이름을 글로 보이는 단추이고, 누르면 메뉴가 열린다.
+	화면의 글에서는 작업 공간과 워크트리를 모두 「실험」이라고 부른다.
 	메뉴는 열릴 때마다 작업 공간 목록(/workspaces.json)을 받는다. 받는 동안에는 앞서 받은 목록을 그대로 보이고, 받지 못하면 목록 자리에
 	그 사실과 다시 불러오기를 둔다. 겹친 받기는 마지막에 시작한 것의 결과만 쓴다. 앞서 받은 목록이 없으면 불러오는 중이라고 적고, 아래의 실험
 	줄은 목록이 정해진 뒤에 둔다. 먼저 두면 목록이 도착하는 순간 아래로 밀려, 누르던 줄이 바뀌거나 누른 것이 사라진다.
@@ -108,7 +109,7 @@
 				size="sm"
 				class="max-w-48 min-w-0 {alignEnd ? 'ml-auto' : ''}"
 				title={label}
-				aria-label={`${label}, 작업 공간 고르기`}
+				aria-label={`${label}, 실험 고르기`}
 				data-testid="workspace-menu"
 			>
 				<span class="min-w-0 truncate" data-testid={workspace === null ? undefined : 'workspace-name'}>{label}</span>
@@ -119,19 +120,19 @@
 	<!-- 허브의 머리줄 안에서 열어 메뉴도 본문 랜드마크에 둔다. -->
 	<DropdownMenu.Content align="end" class="w-64" portalProps={{ disabled: true }}
 		onCloseAutoFocus={(event) => { if (mode) event.preventDefault(); }}>
+		<DropdownMenu.Item>
+			{#snippet child({ props })}
+				<a {...props} href={requests ? resolve(`/(hub)/(live)/requests${filters}`) : comparing ? resolve(`/(hub)/(live)/themes${search}`) : resolve('/')} aria-current={workspace === null ? 'true' : undefined} data-testid="workspace-menu-live">
+					<CheckIcon class={workspace === null ? '' : 'invisible'} aria-hidden="true" data-testid="workspace-menu-check" />
+					<span class="min-w-0 truncate">{LIVE}</span>
+				</a>
+			{/snippet}
+		</DropdownMenu.Item>
+		<DropdownMenu.Separator />
 		<DropdownMenu.Group>
-			<DropdownMenu.GroupHeading>작업 공간</DropdownMenu.GroupHeading>
-			<DropdownMenu.Item>
-				{#snippet child({ props })}
-					<a {...props} href={requests ? resolve(`/(hub)/(live)/requests${filters}`) : comparing ? resolve(`/(hub)/(live)/themes${search}`) : resolve('/')} aria-current={workspace === null ? 'true' : undefined} data-testid="workspace-menu-live">
-						<CheckIcon class={workspace === null ? '' : 'invisible'} aria-hidden="true" data-testid="workspace-menu-check" />
-						<span class="min-w-0 truncate">{LIVE}</span>
-					</a>
-				{/snippet}
-			</DropdownMenu.Item>
-			<DropdownMenu.Separator />
+			<DropdownMenu.GroupHeading>실험</DropdownMenu.GroupHeading>
 			{#if failed}
-				<div class={NOTE}>작업 공간 목록을 불러오지 못했습니다.</div>
+				<div class={NOTE}>실험 목록을 불러오지 못했습니다.</div>
 				<DropdownMenu.Item
 					onSelect={(event) => {
 						// 메뉴를 닫지 않고 다시 받는다
@@ -140,9 +141,9 @@
 					}}>다시 불러오기</DropdownMenu.Item
 				>
 			{:else if workspaces === null}
-				<div class={NOTE}>작업 공간 목록을 불러오는 중입니다.</div>
+				<div class={NOTE}>실험 목록을 불러오는 중입니다.</div>
 			{:else if workspaces.length === 0}
-				<div class={NOTE}>다른 워크트리가 없습니다.</div>
+				<div class={NOTE}>다른 실험이 없습니다.</div>
 			{:else}
 				{#each workspaces as item, i (i)}
 					{#if item.openable}
@@ -178,8 +179,7 @@
 		</DropdownMenu.Group>
 		{#if workspaces !== null || failed}
 			<DropdownMenu.Separator />
-			<DropdownMenu.Group>
-				<DropdownMenu.GroupHeading>실험</DropdownMenu.GroupHeading>
+			<DropdownMenu.Group aria-label="실험 만들기와 관리">
 				{#if workspace || workspaces?.some((item) => item.openable)}
 					<DropdownMenu.Item class="min-h-9" onSelect={() => (mode = 'manage')}>
 						<SlidersHorizontalIcon aria-hidden="true" />실험 관리

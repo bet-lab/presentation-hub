@@ -604,7 +604,7 @@ test('머리줄의 작업 공간 메뉴에 워크트리가 나오고, 고르면 
 	await open(page, `${site.hub.url}/decks`);
 	await expect(menuButton(page)).toHaveText('라이브');
 	await openMenu(page);
-	await expect(menu(page).getByText('작업 공간', { exact: true })).toBeVisible();
+	await expect(menu(page).getByText('실험', { exact: true })).toBeVisible();
 	await expect(liveItem(page)).toHaveAttribute('href', '/');
 	// 열 수 있는 워크트리는 이름과 브랜치가 두 줄로 나오고, 그 작업 공간으로 가는 링크다
 	for (const name of ['broken', 'draft', 'edit', 'other']) {
@@ -780,7 +780,7 @@ test('작업 공간 목록이 늦게 와도 메뉴에서 누를 수 있는 줄�
 	const place = (item: Locator) => item.evaluate((el: HTMLElement) => el.offsetTop);
 	const items = menu(page).getByRole('menuitem');
 	await menuButton(page).click();
-	await expect(menu(page).getByText('작업 공간 목록을 불러오는 중입니다.', { exact: true })).toBeVisible();
+	await expect(menu(page).getByText('실험 목록을 불러오는 중입니다.', { exact: true })).toBeVisible();
 	// 목록 위에 있는 라이브 줄만 먼저 보인다. 목록 아래의 줄은 목록과 함께 나온다
 	await expect(items).toHaveText(['라이브']);
 	const live = await place(liveItem(page));
@@ -806,9 +806,9 @@ test('작업 공간 목록이 늦게 와도 메뉴에서 누를 수 있는 줄�
 test('작업 공간 목록을 받지 못하면 메뉴가 그 사실과 다시 불러오기를 보이고, 누르면 다시 받는다', async ({ page }) => {
 	await page.setViewportSize(WIDE);
 	await open(page, `${site.hub.url}/decks`);
-	await page.route('**/workspaces.json', (route) => route.fulfill({ status: 503, contentType: 'text/plain; charset=utf-8', body: '작업 공간 목록을 읽지 못했습니다' }));
+	await page.route('**/workspaces.json', (route) => route.fulfill({ status: 503, contentType: 'text/plain; charset=utf-8', body: '실험 목록을 불러오지 못했습니다.' }));
 	await openMenu(page);
-	await expect(menu(page).getByText('작업 공간 목록을 불러오지 못했습니다.', { exact: true })).toBeVisible();
+	await expect(menu(page).getByText('실험 목록을 불러오지 못했습니다.', { exact: true })).toBeVisible();
 	await expect(workspaceItem(page, 'draft')).toHaveCount(0);
 	// 라이브로 가는 줄은 그대로 있다
 	await expect(liveItem(page)).toBeVisible();
@@ -819,16 +819,16 @@ test('작업 공간 목록을 받지 못하면 메뉴가 그 사실과 다시 �
 	await listed;
 	// 메뉴는 열린 채로 목록을 보인다
 	await expect(workspaceItem(page, 'draft')).toBeVisible();
-	await expect(menu(page).getByText('작업 공간 목록을 불러오지 못했습니다.', { exact: true })).toHaveCount(0);
+	await expect(menu(page).getByText('실험 목록을 불러오지 못했습니다.', { exact: true })).toHaveCount(0);
 });
 
-test('워크트리가 없는 허브의 작업 공간 메뉴에는 라이브와 다른 워크트리가 없다는 줄, 실험을 만들고 되살리는 줄만 있다', async ({ page }) => {
+test('실험이 없는 허브의 메뉴에는 라이브와 다른 실험이 없다는 줄, 실험을 만들고 되살리는 줄만 있다', async ({ page }) => {
 	await page.setViewportSize(WIDE);
 	// 공유 서버의 내용은 허브 리포의 하위 폴더라 작업 공간이 없다
 	await open(page, '/decks');
 	await openMenu(page);
 	await expect(liveItem(page)).toHaveAttribute('aria-current', 'true');
-	await expect(menu(page).getByText('다른 워크트리가 없습니다.', { exact: true })).toBeVisible();
+	await expect(menu(page).getByText('다른 실험이 없습니다.', { exact: true })).toBeVisible();
 	await expect(menu(page).getByTestId('workspace-menu-item')).toHaveCount(0);
 	await expect(menu(page).getByRole('menuitem')).toHaveText(['라이브', '새 실험', '버린 실험 복원']);
 });

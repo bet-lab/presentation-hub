@@ -138,7 +138,7 @@ export function createWorkspaceGate(
 			return { name: name.text, path };
 		}
 		// 목록의 그림은 늦게 도착해도 이미 밀려난 작업 공간을 다시 열지 않는다.
-		if (at === null) error(503, '작업 공간의 감시가 멈췄습니다. 화면을 다시 읽으면 이어집니다');
+		if (at === null) error(503, '이 실험의 자동 갱신이 멈췄습니다. 화면을 새로고침하면 이어집니다.');
 		// 같은 이름이 다른 폴더를 가리키게 됐다(워크트리를 지우고 같은 이름으로 다른 곳에, 또는 같은 경로에 다시 만들었다).
 		// 앞 감시를 멈추고 새로 연다. 새 감시의 첫 빌드가 끝나기 전에는 앞 워크트리의 세대를 주지 않는다
 		await release(name);
@@ -229,6 +229,6 @@ export function createWorkspaceGate(
 /** 그 이름의 작업 공간을 열어 이름과 경로를 준다. 찾지 못하면 404, 기존 감시가 필요한데 멈췄으면 503 이다 */
 export async function requireWorkspace(gate: WorkspaceGate, name: string, options?: OpenOptions): Promise<{ name: string; path: string }> {
 	const opened = await gate.open(name, options);
-	if (opened === null) error(404, '작업 공간을 찾지 못했습니다');
+	if (opened === null) error(404, '실험을 찾지 못했습니다.');
 	return opened;
 }
