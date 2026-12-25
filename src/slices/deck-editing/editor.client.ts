@@ -64,6 +64,8 @@ export type EditorView = {
 	revision: number;
 	library: number;
 	savedTag: string | null;
+	/** 서버가 그림을 그려 줄 수 있는 덱. 마지막으로 저장을 마친 것이고, 지난 판을 보면 그 판과 커밋이다. 아직 읽지 못했으면 없다 */
+	stored?: { deck: DeckJson; at?: string };
 };
 
 /** 함께 되돌릴 이동. to는 이동하기 전의 이 덱이다 */

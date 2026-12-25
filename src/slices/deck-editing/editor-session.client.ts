@@ -46,6 +46,8 @@ export function createEditorSession(options: Options) {
 	let { generation, previews, library, asset, position } = options;
 	let history: EditHistory | null = null;
 	let warnings: DeckIssueJson[] = [];
+	/** 마지막으로 저장을 마친 덱. 그 뒤에 고친 것을 보내는 동안에도 남는다 */
+	let stored: DeckJson | null = null;
 	/** 보고 있는 지난 판. history와 저장은 그대로 지금 판이다 */
 	let peeked: (Peek & { warnings: DeckIssueJson[] }) | null = null;
 	let target: PreviewTargetJson | null = null;
@@ -108,10 +110,13 @@ export function createEditorSession(options: Options) {
 		if (!history) throw new Error('열린 덱이 없습니다.');
 		const deck = shown(history);
 		const segment = deck.segments.find((row) => row.id === target?.segment) ?? null;
+		const { savedTag } = saving;
+		if (savedTag !== null) stored = history.deck;
 		return {
 			deck, peek: peeked && { ...peeked, now: history.deck }, segment, chosen, target, generation, previews, workspace, asset,
 			writable: !closed && save.writable && !peeked, readOnly: save.readOnly,
-			warnings: peeked?.warnings ?? warnings, preview, missing, revision, library, savedTag: saving.savedTag
+			warnings: peeked?.warnings ?? warnings, preview, missing, revision, library, savedTag,
+			stored: peeked ? { deck: peeked.deck, at: peeked.commit } : stored ? { deck: stored } : undefined
 		};
 	}
 

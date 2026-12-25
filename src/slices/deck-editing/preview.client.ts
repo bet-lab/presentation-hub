@@ -11,6 +11,10 @@ export type PreviewGenerationJson = {
 	scenes: Record<string, { js: string; css: string[] }>;
 	themes: Record<string, { css: string; fonts: string[] }>;
 	sceneMetas: SceneMetaListJson;
+	/** 버전이 묶은 옛 장면 가운데 짓지 못한 것과 그 까닭 */
+	failedPins?: { name: string; message: string }[];
+	/** 이 세대의 장면 코드와 내용이 같은 커밋. 커밋하지 않은 변경이 있으면 null이다 */
+	commit?: string | null;
 };
 export type PreviewState =
 	| { pending: true; result: null; error: null }
