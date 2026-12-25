@@ -7,6 +7,7 @@ import type { DeckPlayer } from './deck-player.client.ts';
 import type { StageEffects } from './effects.client.ts';
 import { issuesText, showErrorScreen } from './error-screen.client.ts';
 import { createFullscreenControl, type Fullscreen } from './fullscreen.client.ts';
+import { hideIdleCursor } from './idle-cursor.client.ts';
 import { PLAYER_KEYS } from './message.wire.ts';
 import type { LinkSnapshotJson, LinkSource, OpenPresenter, RememberPlace } from './ports.ts';
 import { showPresenterButton, type PresenterButton } from './presenter-button.client.ts';
@@ -23,6 +24,7 @@ import { createWarmUp, deckFileJobs, type DeckFiles, type WarmUp } from './warm-
 //   문서의 키와 터치를 듣고, 발표자 보기의 명령(다음·이전·자리로·시계 다시)을 받는다. P 키로 발표자 보기를 연다. 브라우저가 창을 막으면
 //   「발표자 보기 열기」 단추를 보이고, 그 단추를 누르면 다시 연다. 발표하는 동안 기기의 화면이 꺼지지 않게 한다. 정지 자리에 서
 //   있는 동안 아직 보이지 않은 구간의 파일을 미리 받는다(warm-up.client.ts).
+//   마우스가 멈춰 있으면 커서를 감춘다(idle-cursor.client.ts).
 // - capture(화면을 찍는 문서): 부트 값의 덱을 첫 자리에서 연다. 해시를 읽지도 적지도 않고 키도 듣지 않는다. 캡처 창구
 //   (window.__deck)로만 움직인다. 자동 진행 대기가 있는 자리에 서도 스스로 넘어가지 않아, 찍는 화면이 늘 청한 자리다.
 // - presenter(발표자 보기 문서): 무대는 아무것도 하지 않는다. 그 문서는 presenter-view 가 그린다.
@@ -190,6 +192,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 					wake.close();
 					awake = null;
 				});
+				held.push(hideIdleCursor(doc, o.effects));
 				if (o.fullscreen.supported()) {
 					const screen = createFullscreenControl({ root: o.root, effects: o.effects, fullscreen: o.fullscreen });
 					ownKeys.set(FULLSCREEN_KEY, screen.toggle);

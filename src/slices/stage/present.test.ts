@@ -597,7 +597,7 @@ describe('캡처 문서', () => {
 describe('발표 문서: 자동 진행', () => {
 	it('자동 진행 대기가 있는 자리에 닿으면 그 시간 뒤에 다음 자리로 간다', async () => {
 		const h = await presenting(1, { expandDeck: () => WAITING });
-		expect(h.timers()).toEqual([1500]);
+		expect(h.timers()).toContain(1500);
 		h.fire(1500);
 		await flush();
 		expect(h.playback.events.filter((e) => 'autoDue' in e)).toEqual([{ autoDue: 1 }]);

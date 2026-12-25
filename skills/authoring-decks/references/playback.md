@@ -21,6 +21,8 @@ Advancing during travel completes the current move and starts the next. Use one 
 
 While the audience view is visible, it asks the browser to keep the display on, in the hub and in baked files alike, so the projector does not go dark while the speaker stays on one frame. The request ends an hour after the window was last used (a move, any key or mouse press in it, a clock reset from the presenter view, or coming back to it from another window) and starts again with the next use. Safari grants it only after the first key or mouse press in that window.
 
+The mouse cursor disappears from the audience view after three seconds without movement and returns when the mouse moves. It stays while it rests on a control or a control has focus.
+
 When advancing quickly, the last visible scene keeps its clock position and receives clicks until the next transition can draw. The hub can show the current scene before neighboring files arrive. If the destination of a next or previous move fails its initial preparation or a later update, the player restores the last scene that finished drawing, along with its input and CSS clock. If the scene on screen fails while moving between its own stops, it stays at the last frame it finished drawing. When the hub has to mount that scene again, the old picture is kept until the new one draws, and it returns if the new one fails too. Home, End, and direct jumps keep no scene to restore. If the outgoing scene fails while two scenes overlap, the incoming scene fills the screen at once. Go back one stop and advance again to retry. During preparation the navigation keys remain available. The stop reply and URL update wait for readiness.
 
 ## Seek and recover

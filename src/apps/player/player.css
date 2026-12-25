@@ -21,6 +21,11 @@ body {
 :-webkit-full-screen {
 	background: #111;
 }
+/* 발표 화면에서 마우스가 멈춰 있으면 커서를 감춘다. 장면이 제 요소에 정한 커서도 함께 감춘다 */
+html[data-cursor-hidden],
+html[data-cursor-hidden] * {
+	cursor: none !important;
+}
 /* 발표 화면의 전체화면 단추. 무대 밖 오른쪽 아래에 있고, 포인터가 움직인 뒤 잠깐과 키보드 초점이 있을 때만 보인다 */
 .ph-fullscreen {
 	position: fixed;
