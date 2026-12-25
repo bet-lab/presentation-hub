@@ -70,13 +70,21 @@ test('묶음 차례와 지정한 쪽을 열고 측정 위치 표시·측정값�
 	await loaded(picture);
 	await panel.getByText('측정값', { exact: true }).click();
 	await expect(panel.locator('dl > div').filter({ hasText: '글자 수' })).toContainText(/91\s*PDF/);
-	await button(panel, '항목 참조 복사').click();
-	await button(panel, '쪽 참조 복사').click();
-	const piece = panel.getByRole('combobox', { name: '조각' });
+	// 대상 고르개 하나가 참조 복사와 요청의 대상을 함께 정한다. 항목 전체를 골라도 보던 쪽은 그대로다.
+	const piece = panel.getByRole('combobox', { name: '대상' });
+	const copyTarget = button(panel, '참조 복사');
+	await expect(piece).toHaveValue('page-4');
+	// 묶음이 정한 쪽을 다시 고르지 않게 빈 값을 주소에 남긴다.
+	await piece.selectOption('');
+	await expect(page).toHaveURL((url) => url.searchParams.get('piece') === '' && url.searchParams.get('sheet') === '4');
+	await copyTarget.click();
+	await piece.selectOption('page-4');
+	await expect(page).toHaveURL((url) => url.searchParams.get('piece') === 'page-4');
+	await copyTarget.click();
 	await piece.selectOption('chart');
 	await expect(page).toHaveURL((url) => url.searchParams.get('piece') === 'chart' && url.searchParams.get('sheet') === '4');
 	await expect(button(panel, '4쪽')).toHaveAttribute('aria-pressed', 'true');
-	await button(panel, '조각 참조 복사').click();
+	await copyTarget.click();
 	await expect.poll(() => copies).toEqual([`set:${SET}`, `item:${DECK}`, `item:${DECK}/page-4`, `item:${DECK}/chart`]);
 	await expect(page.getByText('참조를 복사했습니다.')).toBeVisible();
 	await page.reload();
@@ -84,7 +92,9 @@ test('묶음 차례와 지정한 쪽을 열고 측정 위치 표시·측정값�
 	await expect(button(panel, '4쪽')).toHaveAttribute('aria-pressed', 'true');
 	await expect(picture).toHaveAttribute('src', original);
 	await loaded(picture);
-	await button(panel, '쪽 참조 복사').click();
+	await piece.selectOption('page-4');
+	await expect(page).toHaveURL((url) => url.searchParams.get('piece') === 'page-4');
+	await copyTarget.click();
 	await expect.poll(() => copies[4]).toBe(`item:${DECK}/page-4`);
 	await button(panel, '2쪽').click();
 	await expect(page).toHaveURL((url) => url.searchParams.get('piece') === 'page-2' && !url.searchParams.has('sheet'));
@@ -128,10 +138,10 @@ test('묶음이 지정한 캔버스 조각을 격리된 문서로 열고 다른 
 	await expect(frame).toHaveAttribute('src', '/api/library/taste/rule-30/index.html');
 	await expect(frame.contentFrame().getByRole('heading', { name: '한 칸이 만든 121줄' })).toBeVisible();
 	await loaded(frame.contentFrame().getByRole('img'));
-	const piece = detail(page).getByRole('combobox', { name: '조각' });
+	const piece = detail(page).getByRole('combobox', { name: '대상' });
 	await expect(piece).toHaveValue('generations');
 	await piece.selectOption('neighborhood');
-	await button(detail(page), '조각 참조 복사').click();
+	await button(detail(page), '참조 복사').click();
 	await expect.poll(() => copies).toEqual([`item:${TASTE}/neighborhood`]);
 	await page.reload();
 	await expect(piece).toHaveValue('neighborhood');

@@ -95,20 +95,20 @@ test('같은 참고의 쪽·조각·항목 전체를 구별하고 판정과 진�
 	const statement = guess.getByRole('textbox', { name: '취향 메모' });
 	await statement.fill('먼저 읽을 계열을 제목에 쓴다.');
 	const ids: string[] = [];
-	for (const [piece, copy, text] of [
-		['page-4', '쪽 참조 복사', '네 번째 쪽처럼 대비를 높여 줘.'],
-		['chart', '조각 참조 복사', '차트의 범례를 위로 올려 줘.'],
-		['', '항목 참조 복사', '전체 구성을 따라가 줘.']
+	for (const [piece, text] of [
+		['page-4', '네 번째 쪽처럼 대비를 높여 줘.'],
+		['chart', '차트의 범례를 위로 올려 줘.'],
+		['', '전체 구성을 따라가 줘.']
 	]) {
-		if (piece === 'chart') await detail(page).getByRole('combobox', { name: '조각' }).selectOption(piece);
-		if (!piece) await detail(page).getByRole('combobox', { name: '요청 대상' }).selectOption('');
-		await button(detail(page), copy).click();
+		const target = detail(page).getByRole('combobox', { name: '대상' });
+		if (piece !== 'page-4') await target.selectOption(piece);
+		await expect(target).toHaveValue(piece);
+		await button(detail(page), '참조 복사').click();
 		await address(page, calls, 'item:' + DECK + (piece ? '/' + piece : ''));
 		await button(page, make).click();
 		await expect(field(page)).toHaveValue('');
 		await field(page).fill(text);
-		const target = piece ? { item: DECK, piece } : { item: DECK };
-		const saved = await saveRequest(page, library.repo.root, target, text);
+		const saved = await saveRequest(page, library.repo.root, piece ? { item: DECK, piece } : { item: DECK }, text);
 		for (const id of ids) await expect(page.locator('#request-' + id)).toHaveCount(0);
 		ids.push(saved.id);
 		await expect(memo).toHaveValue('그림 크기는 충분하다.');
@@ -122,7 +122,7 @@ test('모바일에서 애셋 참조를 복사해 요청하고 다른 탭에서�
 	const hub = await library.start();
 	const calls = await clipboard(page);
 	await page.goto(hub.url + '/library?item=' + ASSET);
-	await button(detail(page), '항목 참조 복사').click();
+	await button(detail(page), '참조 복사').click();
 	await page.getByRole('link', { name: '애셋에서 보기' }).click();
 	await expect(page).toHaveURL(hub.url + assets);
 	await address(page, calls, 'item:' + ASSET);
@@ -193,7 +193,7 @@ test('크기 제한으로 거절된 글은 그 쪽에만 남고 고쳐서 다시
 	expect((await post).status()).toBe(413);
 	await expect(page.locator('[data-reference-request]').getByRole('alert')).toContainText('요청 본문이 너무 큽니다.');
 	await expect(field(page)).toHaveValue(long);
-	const target = detail(page).getByRole('combobox', { name: '요청 대상' });
+	const target = detail(page).getByRole('combobox', { name: '대상' });
 	await target.selectOption('chart');
 	await expect(target).toHaveValue('chart');
 	await expect(field(page)).toBeHidden();

@@ -24,7 +24,7 @@ export const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0
 
 /**
  * 참고 화면을 문서에 붙여 띄우고 목록과 항목 파일을 돌려주는 허브를 대신한다. 이 화면의 시험들만 부르고, 부르는 시험은 $app 의 대역을
- * 먼저 건다. 주소는 시험이 읽고 바꿀 수 있게 상태로 든다. 묶음 줄, 진술, 요청 칸은 이 시험에서 보지 않는다.
+ * 먼저 건다. 주소는 시험이 읽고 바꿀 수 있게 상태로 든다. 묶음 줄과 진술은 이 시험에서 보지 않는다.
  */
 export async function showLibrary(items: LibraryItemJson[], query = '', reply?: (url: string, init?: RequestInit) => Response | undefined) {
 	vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
@@ -50,7 +50,10 @@ export async function showLibrary(items: LibraryItemJson[], query = '', reply?: 
 	const screen = mount(LibraryScreen, { target, props: {
 		api: '/api/library', eventsUrl: '/events', generation: { id: 'one', scenes: [] }, pending: false,
 		refresh: async () => {}, readers, GroupView: blank, Row: blank,
-		requests: createRawSnippet(() => ({ render: () => '<i></i>' })),
+		// 요청 칸 대신 요청이 받은 대상을 적는다.
+		requests: createRawSnippet((aim: () => unknown) => ({ render: () => '<i data-requested></i>', setup: (node) => {
+			$effect(() => { node.textContent = readers.format(aim()); });
+		} })),
 		get query() { return current; },
 		move: async (search: string) => { current = search; }
 	} });

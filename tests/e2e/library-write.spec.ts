@@ -89,14 +89,14 @@ test('키보드로 사이드바부터 복사와 판정까지 마치고 연결된
 	await expect(page.locator('button[data-entry]')).toHaveCount(1);
 	await tabTo(page, entry);
 	await page.keyboard.press('Enter');
-	await tabTo(page, button(detail(page), '항목 참조 복사'));
+	await tabTo(page, button(detail(page), '참조 복사'));
 	await page.keyboard.press('Enter');
 	await expect.poll(() => copies).toEqual(['item:' + SITE]);
 	await page.keyboard.press('ControlOrMeta+k');
 	await expect(page.getByRole('dialog', { name: '명령 팔레트' })).toBeVisible();
 	await page.keyboard.press('Escape');
 	// 퇴장 애니메이션 도중이어도 초점이 돌아왔으면 다음 Esc는 패널을 닫아야 한다.
-	await expect(button(detail(page), '항목 참조 복사')).toBeFocused();
+	await expect(button(detail(page), '참조 복사')).toBeFocused();
 	await page.keyboard.press('Escape');
 	await expect(entry).toBeFocused();
 	await expect(detail(page)).toHaveCount(0);

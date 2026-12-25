@@ -26,8 +26,12 @@
 	const page = $derived(pageNumber(item, piece, sheetNumber));
 	const sheet = $derived(deck?.pages[page - 1]);
 	const targets = $derived(itemPieces(item));
-	const pieces = $derived(targets.filter((name) => item.kind !== 'deck' || !name.startsWith('page-')));
-	const selected = $derived(piece && pieces.includes(piece) ? piece : pieces[0]);
+	/** 쪽을 먼저 두고, 덱에서 잰 값은 실제로 잰 것만 내놓는다. 주소가 가리킨 값은 재지 않았어도 고른 채 둔다. */
+	const pieces = $derived(!deck ? targets : [
+		...targets.filter((name) => name.startsWith('page-')),
+		...targets.filter((name) => !name.startsWith('page-') && (name === piece || Object.hasOwn(deck.measurements ?? {}, name)))
+	]);
+	const aim = $derived(piece ? { item: item.id, piece } : { item: item.id });
 	let overlay = $state(false);
 	let captureIndex = $state(0);
 	const images = $derived(item.kind === 'site' || item.kind === 'effect' ? item.detail?.captures ?? [] : []);
@@ -104,39 +108,27 @@
 		{:else if item.detail.kind === 'font'}<p>{item.detail.value}</p>{/if}
 	{/if}
 	<div class="flex flex-wrap items-center gap-2">
-		{#if writable !== undefined && item.kind === 'asset'}
-			<Button variant="outline" href={assets + '?item=' + item.id}>애셋에서 보기</Button>
-		{:else if writable !== undefined && original(item) && choices(item).available.length}
-			<Button variant="outline" data-extract disabled={!writable} href={writable ? assets + '?from=' + item.id + selection : undefined}>애셋으로 저장</Button>
-		{/if}
-		<Button variant="outline" onclick={() => copy({ item: item.id })}>항목 참조 복사</Button>
-		{#if sheet}
-			<Button variant="outline" onclick={() => copy({ item: item.id, piece: 'page-' + page })}>쪽 참조 복사</Button>
-		{/if}
+		<!-- 여기서 고른 대상을 참조 복사와 아래 요청이 함께 쓴다. -->
 		{#if pieces.length}
-			<label class="flex min-w-0 items-center gap-2 text-muted-foreground">조각
-				<NativeSelect aria-label="조각" value={selected} onchange={(event) => choose(event.currentTarget.value, deck && page > 1 ? page : undefined)}>
-					{#each pieces as option (option)}
-						<option value={option}>{item.kind === 'deck' ? label(option) : option}</option>
+			<label class="flex min-w-0 items-center gap-2 text-muted-foreground">대상
+				<NativeSelect aria-label="대상" value={piece ?? ''} onchange={(event) => choose(event.currentTarget.value, deck && page > 1 ? page : undefined)}>
+					<option value="">항목 전체</option>
+					{#each pieces as id (id)}
+						<option value={id}>{!deck ? id : id.startsWith('page-') ? id.slice(5) + '쪽' : label(id)}</option>
 					{/each}
 				</NativeSelect>
 			</label>
-			<Button variant="outline" onclick={() => copy({ item: item.id, piece: selected })}>조각 참조 복사</Button>
+		{/if}
+		<Button variant="outline" class="[@media(hover:none)]:min-h-11" onclick={() => copy(aim)}>참조 복사</Button>
+		{#if writable !== undefined && item.kind === 'asset'}
+			<Button variant="outline" class="[@media(hover:none)]:min-h-11" href={assets + '?item=' + item.id}>애셋에서 보기</Button>
+		{:else if writable !== undefined && original(item) && choices(item).available.length}
+			<Button variant="outline" class="[@media(hover:none)]:min-h-11" data-extract disabled={!writable} href={writable ? assets + '?from=' + item.id + selection : undefined}>애셋으로 저장</Button>
 		{/if}
 	</div>
 	{#if requests}
-		{#if targets.length}
-			<label class="flex min-w-0 items-center gap-2">요청 대상
-				<NativeSelect aria-label="요청 대상" value={piece ?? ''} onchange={(event) => choose(event.currentTarget.value, deck && page > 1 ? page : undefined)}>
-					<option value="">항목 전체</option>
-					{#each targets as id (id)}
-						<option value={id}>{item.kind !== 'deck' ? id : id.startsWith('page-') ? id.slice(5) + '쪽' : label(id)}</option>
-					{/each}
-				</NativeSelect>
-			</label>
-		{/if}
 		{#if piece === undefined || targets.includes(piece)}
-			{@render requests(piece ? { item: item.id, piece } : { item: item.id }, !!writable)}
+			{@render requests(aim, !!writable)}
 		{:else}
 			<p role="alert">이 조각을 찾을 수 없습니다.</p>
 		{/if}
