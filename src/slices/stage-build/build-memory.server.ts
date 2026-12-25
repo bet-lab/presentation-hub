@@ -6,7 +6,7 @@ import { gitText } from '../../platform/git.server.ts';
 import { declaredPackages } from './content-package.server.ts';
 import type { DrawingSignaturesJson } from './generation.values.ts';
 import type { BuiltGenerationJson, SourcePinJson } from './generation.wire.ts';
-import { coversPins, type NeededPin } from './pinned-scenes.server.ts';
+import { lackingPins, type NeededPin } from './pinned-scenes.server.ts';
 
 export type PinnedGeneration = BuiltGenerationJson & { sourcePins: SourcePinJson[]; drawing?: DrawingSignaturesJson };
 /** 세대 폴더는 후보와 함께 지워졌다. 답의 목록만 다시 쓸 수 있어 폴더는 담지 않는다. */
@@ -86,7 +86,7 @@ export async function needsNoFolder(answer: RememberedAnswer, contentRoot: strin
 
 /** 입력이 같고 필요한 묶은 장면을 모두 가진 답. 더 가진 답도 쓴다. 버전을 바꾸거나 지운 저장은 필요한 것이 줄 뿐이다. */
 export function recall(memory: BuildMemory, inputs: string, needed: readonly NeededPin[] = []): RememberedAnswer | undefined {
-	const known = [...memory].findLast(([key, { manifest }]) => key.split('\n', 1)[0] === inputs && coversPins(manifest, needed));
+	const known = [...memory].findLast(([key, { manifest }]) => key.split('\n', 1)[0] === inputs && lackingPins(manifest, needed).length === 0);
 	if (!known) return undefined;
 	const [key, answer] = known;
 	memory.delete(key);

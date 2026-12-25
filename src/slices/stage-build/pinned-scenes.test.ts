@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { pinOf, sourceSceneOf, withoutPins } from './pinned-scene.values.ts';
 import { deckPins, libraryPins, pinsOf } from './pinned-scene.wire.ts';
-import { coversPins, outsideRefs, pinFile, pinKeys } from './pinned-scenes.server.ts';
+import { coversPins, lackingPins, outsideRefs, pinFile, pinKeys } from './pinned-scenes.server.ts';
 
 const A = 'a'.repeat(40);
 const B = 'b'.repeat(40);
@@ -98,9 +98,9 @@ describe('이미 가진 세대', () => {
 	const manifest = {
 		scenes: { [`loop@${A}`]: files }, failedPins: [{ name: `gone@${A}`, message: '' }], samePins: [`card@${A}`]
 	};
+	const pin = (name: string, written: boolean) => ({ name, written, problem: null });
 
 	it('지은 것, 짓지 못한 것, 같다고 가린 것을 가진 것으로 센다', () => {
-		const pin = (name: string, written: boolean) => ({ name, written, problem: null });
 		expect(coversPins(manifest, [pin(`loop@${A}`, true), pin(`loop@${A}`, false), pin(`gone@${A}`, true), pin(`card@${A}`, false)])).toBe(true);
 		// 이름으로 적은 장면은 그 이름으로 찾으므로, 코드가 같다고 가린 것만으로는 그릴 수 없다
 		expect(coversPins(manifest, [pin(`card@${A}`, true)])).toBe(false);
@@ -112,6 +112,16 @@ describe('이미 가진 세대', () => {
 		const lost = { ...manifest, pins: [`gone@${A}:missing`] };
 		expect(coversPins(lost, [{ name: `gone@${A}`, written: true, problem: '없다' }])).toBe(true);
 		expect(coversPins(lost, [{ name: `gone@${A}`, written: true, problem: null }])).toBe(false);
+	});
+
+	it('지금 장면이 없으면, 함께 실은 다른 버전이 쓰이지 않게 된 뒤 빠졌던 버전을 다시 짓는다', () => {
+		const [first, second] = [`old@${A}`, `old@${B}`];
+		const { scenes } = manifest;
+		const clash = { scenes: { ...scenes, [first]: scenes[`loop@${A}`] }, failedPins: [{ name: second, message: '.css' }] };
+		expect(lackingPins(clash, [pin(first, true), pin(second, true)])).toEqual([]);
+		expect(lackingPins(clash, [pin(`loop@${A}`, true), pin(second, true)])).toEqual([second]);
+		// 지금 장면이 있으면 그 장면과 견주어 뺀 것이라 다시 지어도 같다
+		expect(lackingPins({ ...clash, scenes: { ...clash.scenes, old: scenes[`loop@${A}`] } }, [pin(second, true)])).toEqual([]);
 	});
 
 	it('같은 이름이라도 적은 방식과 찾은 결과가 다르면 열쇠가 다르다', () => {

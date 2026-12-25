@@ -4,7 +4,7 @@
  */
 import { watchDeckInputs, watchLibraryInputs } from './bake-watch.server.ts';
 import type { ManifestJson } from './generation.values.ts';
-import { coversPins, folderFiles, inHubScenes, neededPins, readPins } from './pinned-scenes.server.ts';
+import { folderFiles, inHubScenes, lackingPins, neededPins, readPins } from './pinned-scenes.server.ts';
 import type { TreeWatch, WatchMode } from './tree-watch.server.ts';
 
 /** 저장 도중의 잘라 쓰기와 폴더 교체에서 연달아 온 알림을 모은다 */
@@ -37,7 +37,7 @@ export function createPinWatch(o: {
 		const needed = await neededPins(await readPins(o.contentRoot), folderFiles(o.contentRoot), inHubScenes(o.hubRoot));
 		// 그사이 새 세대가 나왔으면 그때 다시 부른다
 		if (!o.ready() || manifest !== o.manifest()) return;
-		const lacking = needed.filter((pin) => !coversPins(manifest, [pin])).map(({ name }) => name);
+		const lacking = lackingPins(manifest, needed);
 		last = { manifest, covered: lacking.length === 0 };
 		const wanted = [manifest.id, ...lacking].join('\n');
 		if (last.covered || asked === wanted) return;

@@ -275,6 +275,20 @@ export function coversPins(
 			(problem !== null || !pins.some((key) => key.startsWith(name + ':') && key.endsWith(':missing')))));
 }
 
+/**
+ * 필요한 것 가운데 이미 가진 세대로는 넉넉하지 않아 다시 지어야 하는 것. needed 는 그 내용에 필요한 것 전부다.
+ * 지금 장면이 없으면 묶은 장면끼리 견주어 하나만 남기기도 한다. 남긴 쪽이 이제 쓰이지 않으면 뺐던 쪽을 다시 짓는다
+ */
+export function lackingPins(manifest: Parameters<typeof coversPins>[0], needed: readonly NeededPin[]): string[] {
+	const names = new Set(needed.map(({ name }) => name));
+	const freed = (name: string): boolean => {
+		const scene = pinOf(name)?.scene ?? '';
+		return !Object.hasOwn(manifest.scenes, name) && !Object.hasOwn(manifest.scenes, scene) &&
+			Object.keys(manifest.scenes).some((other) => pinOf(other)?.scene === scene && !names.has(other));
+	};
+	return needed.filter((pin) => !coversPins(manifest, [pin]) || freed(pin.name)).map(({ name }) => name);
+}
+
 // ---------- 지금 내용의 파일 ----------
 
 const blobName = (bytes: Uint8Array): string => createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');

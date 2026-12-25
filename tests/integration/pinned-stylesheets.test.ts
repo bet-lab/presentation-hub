@@ -65,6 +65,12 @@ it('부르는 .css 파일이 지금 장면과 다른 묶은 장면만 빼고 까
 		expect(message, name).toMatch(/\.css 파일이 .*다릅니다\..*<style>/);
 	}
 	expect(built(await repo.build()).manifest).toEqual(manifest);
+
+	// 기준이던 버전을 덱에서 지우면 남은 버전은 겹칠 것이 없다
+	await repo.put({ 'decks/talk/deck.json': deck(gone[1]) });
+	const { manifest: later } = built(await repo.build());
+	expect(later.failedPins).toBeUndefined();
+	expect(Object.keys(later.scenes)).toContain(gone[1]);
 }, 60_000);
 
 it('한 파일로 구울 때는 함께 싣는 두 모습의 .css 가 다르면 거절한다', async () => {
