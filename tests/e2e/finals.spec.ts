@@ -141,13 +141,15 @@ async function keeping(page: Page, answers: ((route: Route) => Promise<void>)[])
 }
 const say = (status: number, json: object) => (route: Route) => route.fulfill({ status, json });
 
-test('검사가 끝나기를 기다렸다가 보관하고, 다르게 그려진 자리가 있으면 알린 뒤 그대로 보관할 수 있다', async ({ page }) => {
+test('검사가 끝나기를 기다렸다가 보관하고, 다르게 그려진 자리가 있으면 알린 바로 그 파일만 그대로 보관한다', async ({ page }) => {
 	await editable(page, '1');
 	await answer(page, FINALS);
 	const message = '2번째 단계가 발표 화면과 다르게 그려졌습니다.';
+	const later = '3번째 단계가 발표 화면과 다르게 그려졌습니다.';
+	const [first, second] = ['a'.repeat(64), 'b'.repeat(64)];
 	const asked = await keeping(page, [
-		say(202, { state: 'checking' }), say(409, { state: 'refused', code: 'differs', message, stops: [2] }),
-		say(201, { state: 'kept', final: row(4, NAME) })
+		say(202, { state: 'checking' }), say(409, { state: 'refused', code: 'differs', message, stops: [2], sha256: first }),
+		say(409, { state: 'refused', code: 'differs', message: later, stops: [3], sha256: second }), say(201, { state: 'kept', final: row(4, NAME) })
 	]);
 	await page.goto('/decks/demo/edit');
 	await hydrated(page);
@@ -161,11 +163,14 @@ test('검사가 끝나기를 기다렸다가 보관하고, 다르게 그려진 �
 	await expect(dialog(page).getByRole('button', { name: '보관 중' })).toBeDisabled();
 	await expect(dialog(page).getByRole('alert')).toHaveText(message);
 	await press(dialog(page), '그대로 보관');
+	// 그사이 다시 구워졌으면 받아들인 것과 다른 파일이라 새 까닭을 묻는다
+	await expect(dialog(page).getByRole('alert')).toHaveText(later);
+	await press(dialog(page), '그대로 보관');
 	await expect(dialog(page)).toContainText('최종본으로 보관했습니다');
 	const { deck, etag, name } = asked[0];
 	expect({ deck, name }).toEqual({ deck: 'demo', name: NAME });
 	expect(etag).toMatch(/^"[0-9a-f]{64}"$/);
-	expect(asked).toEqual([asked[0], asked[0], { ...asked[0], anyway: true }]);
+	expect(asked).toEqual([asked[0], asked[0], { ...asked[0], anyway: first }, { ...asked[0], anyway: second }]);
 	await press(dialog(page), '닫기');
 	await expect(open).toBeFocused();
 });
@@ -367,7 +372,7 @@ for (const scheme of ['light', 'dark'] as const) {
 			test.setTimeout(120_000);
 			await editable(page, '1');
 			await answer(page, FINALS, { unreadable: [{ id: '2026-02-01-0000000a', message: '보관한 파일이 기록과 다릅니다.' }] });
-			await keeping(page, [say(409, { state: 'refused', code: 'placeholder', message: '자리표시로 남은 매체가 있습니다.', stops: [2] }), say(201, { state: 'kept', final: row(4, NAME) })]);
+			await keeping(page, [say(409, { state: 'refused', code: 'placeholder', message: '자리표시로 남은 매체가 있습니다.', stops: [2], sha256: 'a'.repeat(64) }), say(201, { state: 'kept', final: row(4, NAME) })]);
 			const clean = async (name: string) => {
 				const serious = (await axe(page)).filter(({ impact }) => impact === 'serious' || impact === 'critical')
 					.flatMap(({ id, nodes }) => nodes.map(({ target }) => id + ': ' + target.map(String).join(' ')));

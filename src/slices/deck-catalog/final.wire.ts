@@ -22,13 +22,13 @@ export type FinalRow = {
 export type FinalListJson = { writable: boolean; finals: FinalRow[]; unreadable: { id: string; message: string }[] };
 
 /**
- * 보관 요청의 답. checking 이면 지금 저장된 덱으로 구운 파일이 아직 없으므로 잠시 뒤 같은 요청을 다시 보낸다. differs 와 placeholder 는
- * anyway 를 붙여 다시 보내면 그대로 보관하고, 나머지는 보관할 수 없다. stops 는 1부터 센 정지 자리다
+ * 보관 요청의 답. checking 이면 지금 저장된 덱으로 구운 파일이 아직 없으므로 잠시 뒤 같은 요청을 다시 보낸다. sha256 은 거절한 까닭이
+ * 걸린 구운 파일의 해시이고, 그것을 anyway 로 다시 보내면 그 파일을 그대로 보관한다. 없으면 보관할 수 없다. stops 는 1부터 센 정지 자리다
  */
 export type KeepAnswer =
 	| { state: 'kept'; final: FinalRow }
 	| { state: 'checking' }
-	| { state: 'refused'; code: 'differs' | 'placeholder' | 'failed' | 'empty' | 'too-large'; message: string; stops?: number[] };
+	| { state: 'refused'; code: 'differs' | 'placeholder' | 'failed' | 'empty' | 'too-large'; message: string; stops?: number[]; sha256?: string };
 
 const Count = v.pipe(v.number(), v.safeInteger(), v.minValue(0));
 const RowShape = v.object({
@@ -54,7 +54,8 @@ const KeepShape = v.variant('state', [
 		state: v.literal('refused'),
 		code: v.picklist(['differs', 'placeholder', 'failed', 'empty', 'too-large']),
 		message: v.string(),
-		stops: v.optional(v.array(v.pipe(v.number(), v.safeInteger(), v.minValue(1))))
+		stops: v.optional(v.array(v.pipe(v.number(), v.safeInteger(), v.minValue(1)))),
+		sha256: v.optional(v.pipe(v.string(), v.regex(/^[0-9a-f]{64}$/)))
 	})
 ]);
 

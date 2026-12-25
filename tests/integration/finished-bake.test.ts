@@ -80,7 +80,7 @@ it('지금 저장된 덱으로 구운 판만 주고, 저장한 뒤에는 앞 판
 	await until('talk', first).toBe('ready');
 	const html = await readFile(latest('talk'));
 	expect(await finished('talk', first)).toEqual({
-		state: 'ready', html, sha256: digest(html), stops: 3, slides: 2, different: [], unchecked: []
+		state: 'ready', html, sha256: digest(html), stops: 3, slides: 2, different: [], unchecked: [], placeholder: false
 	});
 	expect(html.toString()).toContain('"title":"처음"');
 	expect(await finished('talk', first, html.length - 1)).toEqual({ state: 'too-large', size: html.length });
@@ -96,7 +96,7 @@ it('지금 저장된 덱으로 구운 판만 주고, 저장한 뒤에는 앞 판
 	expect(seen).toEqual([{ state: 'checking' }, { state: 'checking' }]);
 	await until('talk', second).toBe('differs');
 	const changed = await finished('talk', second);
-	expect(changed).toMatchObject({ different: [2], unchecked: [3], stops: 3, slides: 2 });
+	expect(changed).toMatchObject({ different: [2], unchecked: [3], placeholder: false, stops: 3, slides: 2 });
 	expect(changed).toMatchObject({ html: await readFile(latest('talk')) });
 	expect((await readFile(latest('talk'), 'utf8'))).toContain('"title":"둘째 판"');
 	expect(await finished('talk', first)).toEqual({ state: 'checking' });
@@ -117,7 +117,7 @@ it('구간이 없거나 굽지 못한 덱과 자리 표시가 남은 덱을 가�
 			segments: [{ ...segment, id: 'one', scene: 'placeholder', props: { name: '그래프', note: '' } }]
 		})
 	};
-	const { finished, until, live } = await start(ctx, decks);
+	const { finished, until, live, failures, root } = await start(ctx, decks);
 	await until('blank', decks.blank).toBe('empty');
 	await until('lost', decks.lost).toBe('failed');
 	await until('broken', decks.broken).toBe('failed');
@@ -125,5 +125,12 @@ it('구간이 없거나 굽지 못한 덱과 자리 표시가 남은 덱을 가�
 	expect(await finished('broken', decks.broken)).toEqual({ state: 'failed', message: expect.stringContaining('열 수 없어') });
 	expect((await live.decks()).decks.find(({ id }) => id === 'draft')?.warnings).toEqual([]);
 	await until('draft', decks.draft).toBe('placeholder');
-	expect(await finished('draft', decks.draft)).toMatchObject({ state: 'placeholder', stops: 1, slides: 1 });
+	expect(await finished('draft', decks.draft)).toMatchObject({ state: 'placeholder', placeholder: true, stops: 1, slides: 1 });
+
+	// 대조에도 걸리면 두 까닭을 함께 알린다.
+	failures.push({ format: 'inline', phase: 'compare', stop: 0, segmentId: 'one', message: '차이', pixels: 1, channel: 9, evidence: null });
+	const again = decks.draft.replace('자리 표시', '다른 자리 표시');
+	await writeFile(join(root, 'decks/draft/deck.json'), again);
+	await until('draft', again).toBe('differs');
+	expect(await finished('draft', again)).toMatchObject({ different: [1], unchecked: [], placeholder: true });
 });

@@ -38,15 +38,18 @@ const wait = (ms: number, signal: AbortSignal) => new Promise<void>((resolve) =>
 
 export type Kept = Extract<KeepAnswer, { state: 'kept' | 'refused' }> | { state: 'failed'; message: string };
 
-/** 지금 저장된 판을 허브가 아직 검사하고 있으면 끝날 때까지 같은 요청을 다시 보낸다. 그동안 checking 을 부른다 */
+/**
+ * 지금 저장된 판을 허브가 아직 검사하고 있으면 끝날 때까지 같은 요청을 다시 보낸다. 그동안 checking 을 부른다. anyway 는 까닭을 보고도
+ * 그대로 보관하겠다고 한 구운 파일의 해시다
+ */
 export async function keepFinal(
 	{ url, deck, etag, name, anyway, signal, checking, request = fetch, pause = wait }: {
-		url: string; deck: string; etag: string; name: string; anyway: boolean; signal: AbortSignal;
+		url: string; deck: string; etag: string; name: string; anyway?: string; signal: AbortSignal;
 		checking(): void; request?: Request; pause?: typeof wait;
 	}
 ): Promise<Kept> {
 	const unknown = '보관했는지 확인하지 못했습니다. 최종본 목록을 확인해 주세요.';
-	const body = JSON.stringify({ deck, etag, name, ...(anyway && { anyway }) });
+	const body = JSON.stringify({ deck, etag, name, anyway });
 	while (!signal.aborted) {
 		try {
 			const response = await request(url, {

@@ -61,8 +61,10 @@ export function readFinalRecord(raw: unknown, id: string): RecordRead {
 /** 탭으로 들여 쓰고 줄바꿈으로 끝낸다. */
 export const formatFinalRecord = (record: object) => JSON.stringify(record, null, '\t') + '\n';
 
+/** anyway는 거절한 까닭을 보고도 보관하겠다고 한 구운 파일의 sha256이다. */
 const KeepShape = v.strictObject({
-	deck: v.string(), etag: v.pipe(v.string(), v.regex(/^"[0-9a-f]{64}"$/)), name: v.string(), anyway: v.optional(v.boolean(), false)
+	deck: v.string(), etag: v.pipe(v.string(), v.regex(/^"[0-9a-f]{64}"$/)), name: v.string(),
+	anyway: v.optional(v.pipe(v.string(), v.regex(/^[0-9a-f]{64}$/)))
 });
 /** 보관 요청의 본문이다. 이름은 다듬기 전의 글이다. */
 export function keepInput(raw: unknown): v.InferOutput<typeof KeepShape> | null {

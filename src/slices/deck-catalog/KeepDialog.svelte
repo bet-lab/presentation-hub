@@ -37,8 +37,8 @@
 	let problem = $state.raw<Extract<Kept, { state: 'refused' | 'failed' }> | null>(null);
 	let kept = $state.raw<FinalRow | null>(null);
 	let heading = $state<HTMLElement | null>(null);
-	/** 까닭을 알고도 보관하겠다고 하면 보관할 수 있는 거절이다 */
-	const forced = $derived(problem?.state === 'refused' && (problem.code === 'differs' || problem.code === 'placeholder'));
+	/** 까닭을 알고도 보관하겠다고 하면 보관할 수 있는 구운 파일. 그사이 다시 구워졌으면 서버가 새 까닭으로 다시 묻는다 */
+	const forced = $derived(problem?.state === 'refused' ? problem.sha256 : undefined);
 	let composing = false;
 	/** 보낸 보관 요청의 답을 아직 받지 못했다 */
 	let sent = false;
@@ -65,7 +65,7 @@
 		});
 	}
 
-	async function keep(anyway: boolean) {
+	async function keep(anyway: string | undefined) {
 		if (!target || step || !name.trim()) return;
 		const { signal } = life;
 		const { id: deck, tag } = target;

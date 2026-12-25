@@ -41,9 +41,13 @@ const checking = () => answer(202, { state: 'checking' });
 type Usable = Extract<BakedDeck, { html: Uint8Array }>;
 type Cover = { file: string; bytes: Uint8Array };
 
-/** 구운 파일을 보관해도 되는지 정한다. 대조에 걸린 판은 사람이 그대로 보관하겠다고 했을 때만 받는다. */
-function usable(baked: BakedDeck, anyway: boolean): Usable | Response {
-	const refuse = (code: string, message: string, stops?: number[]) => answer(409, { state: 'refused', code, message, stops });
+/**
+ * 구운 파일을 보관해도 되는지 정한다. 대조에 걸린 판은 사람이 까닭을 본 바로 그 파일(anyway)일 때만 받는다. 그사이 다시 구워졌으면
+ * 새 파일의 까닭으로 다시 묻는다.
+ */
+function usable(baked: BakedDeck, anyway: string | undefined): Usable | Response {
+	const refuse = (code: string, message: string, more?: { sha256: string; stops?: number[] }) =>
+		answer(409, { state: 'refused', code, message, ...more });
 	if (baked.state === 'checking') return checking();
 	if (baked.state === 'empty') return refuse('empty', '구간이 없는 덱은 보관할 수 없습니다.');
 	if (baked.state === 'failed') return refuse('failed', baked.message);
@@ -51,14 +55,16 @@ function usable(baked: BakedDeck, anyway: boolean): Usable | Response {
 		const [size, limit] = [baked.size, HTML_LIMIT].map((bytes) => Math.ceil(bytes / 1024 / 1024) + 'MB');
 		return refuse('too-large', '구운 파일이 ' + size + ' 입니다. ' + limit + ' 까지만 보관할 수 있으니 큰 그림과 영상을 줄여 주세요.');
 	}
-	if (baked.state === 'ready' || anyway) return baked;
-	if (baked.state === 'placeholder') return refuse('placeholder', '자리 표시가 남아 있습니다. 내용을 채우거나 이대로 보관할 수 있습니다.');
+	const { sha256 } = baked;
+	if (baked.state === 'ready' || anyway === sha256) return baked;
+	if (baked.state === 'placeholder') return refuse('placeholder', '자리 표시가 남아 있습니다. 내용을 채우거나 이대로 보관할 수 있습니다.', { sha256 });
 	const places = [['다른 자리', baked.different], ['확인하지 못한 자리', baked.unchecked]] as const;
 	const found = places.flatMap(([name, stops]) => stops.length ? [name + ' ' + stops.join(', ') + '번'] : []);
 	const stops = [...new Set([...baked.different, ...baked.unchecked])].sort((a, b) => a - b);
 	return refuse(
-		'differs', '구운 파일이 허브의 화면과 같은지 확인하지 못했습니다' + (found.length ? ': ' + found.join(' · ') : '') + '. 이대로 보관할 수도 있습니다.',
-		stops.length ? stops : undefined
+		'differs', '구운 파일이 허브의 화면과 같은지 확인하지 못했습니다' + (found.length ? ': ' + found.join(' · ') : '') + '. ' +
+			(baked.placeholder ? '자리 표시도 남아 있습니다. ' : '') + '이대로 보관할 수도 있습니다.',
+		{ sha256, stops: stops.length ? stops : undefined }
 	);
 }
 

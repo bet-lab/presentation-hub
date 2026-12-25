@@ -13,7 +13,7 @@ const answers = (...replies: [number, unknown][]) => {
 	return request;
 };
 const { signal } = new AbortController();
-const order = { url: '/api/finals', deck: 'talk', etag, name: '학회 발표', anyway: false, signal };
+const order = { url: '/api/finals', deck: 'talk', etag, name: '학회 발표', signal };
 
 it('목록을 읽고, 꼴이 틀리거나 닿지 못하면 null 이다', async () => {
 	const list = { writable: true, finals: [final], unreadable: [{ id: '2026-12-01-00000000', message: '기록을 읽지 못했습니다.' }] };
@@ -38,14 +38,14 @@ it('검사가 끝나지 않았으면 같은 요청을 다시 보내고, 끝나�
 	expect(JSON.parse(String(bodies[0]))).toEqual({ deck: 'talk', etag, name: '학회 발표' });
 });
 
-it('알고도 보관하겠다고 한 때만 anyway 를 보낸다', async () => {
+it('알고도 보관하겠다고 한 때만 까닭을 본 파일의 해시를 anyway 로 보낸다', async () => {
 	const request = answers([201, { state: 'kept', final }]);
-	await keepFinal({ ...order, anyway: true, checking: vi.fn(), request });
-	expect(JSON.parse(String(request.mock.calls[0]?.[1]?.body))).toMatchObject({ anyway: true });
+	await keepFinal({ ...order, anyway: 'b'.repeat(64), checking: vi.fn(), request });
+	expect(JSON.parse(String(request.mock.calls[0]?.[1]?.body))).toMatchObject({ anyway: 'b'.repeat(64) });
 });
 
 it('거절은 까닭과 자리를 그대로 전하고 다시 보내지 않는다', async () => {
-	const refused = { state: 'refused', code: 'differs', message: '화면과 다르게 보이는 단계가 있습니다: 4번', stops: [4] };
+	const refused = { state: 'refused', code: 'differs', message: '화면과 다르게 보이는 단계가 있습니다: 4번', stops: [4], sha256: 'b'.repeat(64) };
 	const request = answers([409, refused]);
 	expect(await keepFinal({ ...order, checking: vi.fn(), request })).toEqual(refused);
 	expect(request).toHaveBeenCalledOnce();

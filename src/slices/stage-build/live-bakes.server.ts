@@ -25,12 +25,12 @@ export type LiveListJson = {
 };
 /**
  * 지금 저장된 덱으로 구운 HTML. differs와 placeholder는 대조에 걸린 판이지만 파일은 온전하다. 번호는 1부터 센 정지 자리다.
- * unchecked는 대조를 마치지 못한 자리이고, 한도를 넘은 파일은 본문 없이 크기만 준다.
+ * unchecked는 대조를 마치지 못한 자리이고, placeholder는 대조에 걸린 판에도 자리 표시가 남았는지다. 한도를 넘은 파일은 본문 없이 크기만 준다.
  */
 export type FinishedBakeJson =
 	| {
 		state: 'ready' | 'differs' | 'placeholder'; html: Uint8Array; sha256: string;
-		stops: number; slides: number; different: number[]; unchecked: number[];
+		stops: number; slides: number; different: number[]; unchecked: number[]; placeholder: boolean;
 	}
 	| { state: 'too-large'; size: number }
 	| { state: 'checking' | 'empty' }
@@ -428,7 +428,8 @@ export function createLiveBakes(o: Options) {
 			const { state, different, unchecked = [] } = bakeStatus(record);
 			return {
 				state: state === 'failed' ? 'differs' : state === 'placeholder' ? 'placeholder' : 'ready',
-				html, sha256: record.htmlHash, stops: record.segmentIds.length, slides: new Set(record.segmentIds).size, different, unchecked
+				html, sha256: record.htmlHash, stops: record.segmentIds.length, slides: new Set(record.segmentIds).size, different, unchecked,
+				placeholder: record.verdict.hasPlaceholder
 			};
 		});
 	}

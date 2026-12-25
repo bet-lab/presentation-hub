@@ -170,7 +170,7 @@ describe('보관', () => {
 		expect((await f.list()).body.finals.map(({ name }: { name: string }) => name)).toEqual(['여름 학회', '봄 학회']);
 	});
 
-	it('보관할 수 없는 까닭을 나눠 답하고, 대조에 걸린 판은 그대로 보관하겠다고 할 때만 받는다', async () => {
+	it('보관할 수 없는 까닭을 나눠 답하고, 대조에 걸린 판은 본 그 파일을 그대로 보관하겠다고 할 때만 받는다', async () => {
 		const f = await openFinals();
 		const html = page('덱');
 		const before = await f.head();
@@ -179,8 +179,10 @@ describe('보관', () => {
 			const { status, body } = await f.keep(more);
 			expect([status, body.state, body.code, body.stops], JSON.stringify(body)).toEqual([409, 'refused', code, stops]);
 			expect(body.message).toMatch(message);
+			// 그대로 보관할 수 있는 거절만 어느 파일을 보았는지 준다.
+			expect(body.sha256).toBe('html' in baked ? baked.sha256 : undefined);
 		};
-		for (const more of [{}, { anyway: true }]) {
+		for (const more of [{}, { anyway: sha(html) }]) {
 			await refused({ state: 'empty' }, 'empty', '구간이 없는 덱은 보관할 수 없습니다.', more);
 			await refused({ state: 'failed', message: '없는 장면입니다.' }, 'failed', '없는 장면입니다.', more);
 			await refused({ state: 'too-large', size: 70 * 1024 * 1024 }, 'too-large', /70MB.*64MB/, more);
@@ -189,10 +191,18 @@ describe('보관', () => {
 		const differs = ready(html, { state: 'differs', different: [4, 2], unchecked: [3] });
 		await refused(differs, 'differs', '다른 자리 4, 2번 · 확인하지 못한 자리 3번', {}, [2, 3, 4]);
 		await refused(ready(html, { state: 'differs' }), 'differs', '화면과 같은지 확인하지 못했습니다.');
+		// 까닭이 둘이면 둘 다 말한다.
+		const both = ready(html, { state: 'differs', different: [2], placeholder: true });
+		await refused(both, 'differs', /다른 자리 2번\. 자리 표시도 남아 있습니다\. 이대로/, {}, [2]);
+		// 까닭을 본 뒤에 다시 구워져 다른 파일이 되었으면 새 까닭으로 다시 묻는다.
+		const seen = { anyway: sha(html) };
+		const rebaked = page('덱', '다시 구움');
+		await refused(ready(rebaked, { state: 'differs', different: [1] }), 'differs', '다른 자리 1번', seen, [1]);
+		await refused(ready(rebaked, { state: 'placeholder', placeholder: true }), 'placeholder', '자리 표시가 남아 있습니다.', seen);
 		expect(await f.head()).toBe(before);
 		expect(f.bake.covers).toBe(0);
 		f.bake.answer = async () => differs;
-		const final = await f.kept({ anyway: true });
+		const final = await f.kept(seen);
 		expect(await (await f.get(final.id)).text()).toBe(html.toString());
 	});
 
@@ -236,7 +246,7 @@ describe('보관', () => {
 		const full = { deck: 'talk', etag, name: '이름' };
 		for (const [body, status] of [
 			[{ deck: 'talk', etag }, 400], [{ ...full, more: 1 }, 400], [{ ...full, etag: 'W/' + etag }, 400], [{ ...full, etag: sha('') }, 400],
-			[{ ...full, anyway: 'yes' }, 400], ['{"deck":"talk","deck":"talk","etag":' + JSON.stringify(etag) + ',"name":"이름"}', 400], ['[]', 400],
+			[{ ...full, anyway: true }, 400], [{ ...full, anyway: 'yes' }, 400], [{ ...full, anyway: etag }, 400], ['{"deck":"talk","deck":"talk","etag":' + JSON.stringify(etag) + ',"name":"이름"}', 400], ['[]', 400],
 			[{ ...full, name: '' }, 400], [{ ...full, name: ' \u200b ' }, 400], [{ ...full, name: '두\n줄' }, 400], [{ ...full, name: '가'.repeat(61) }, 400],
 			[{ ...full, deck: '../talk' }, 404], [{ ...full, name: 'a'.repeat(5000) }, 413]
 		] as const) {

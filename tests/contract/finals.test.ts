@@ -25,13 +25,14 @@ it('보관 요청의 답을 상태마다 그대로 읽고, 저장 자체의 실�
 	const html = page('덱');
 	const answers: Baked[] = [
 		{ state: 'checking' }, { state: 'empty' }, { state: 'failed', message: '없는 장면입니다.' }, { state: 'too-large', size: 70 * 1024 * 1024 },
-		ready(html, { state: 'placeholder' }), ready(html, { state: 'differs', different: [2], unchecked: [3] }), ready(html, { state: 'differs' }), ready(html), ready(html)
+		ready(html, { state: 'placeholder', placeholder: true }), ready(html, { state: 'differs', different: [2], unchecked: [3] }), ready(html, { state: 'differs' }), ready(html), ready(html)
 	];
 	const seen: unknown[] = [];
 	for (const answer of answers) {
 		f.bake.answer = async () => answer;
 		const { status, body } = await f.keep();
 		expect(readKeepAnswer(body), JSON.stringify(body)).toEqual(body);
+		if (status === 409) expect(body.sha256 !== undefined, body.code).toBe('html' in answer);
 		seen.push([status, body.code ?? body.state, body.stops]);
 	}
 	expect(seen).toEqual([
@@ -70,7 +71,7 @@ it('다음 판의 허브가 더한 칸은 버리고, 꼴이 다른 답은 읽지
 		expect(readFinalList(wrong), JSON.stringify(wrong)).toBeNull();
 	}
 	const refused = { state: 'refused', code: 'differs', message: '까닭' };
-	for (const wrong of [null, { state: 'later' }, { state: 'kept' }, { ...refused, code: 'later' }, { ...refused, message: 1 }, { ...refused, stops: [0] }]) {
+	for (const wrong of [null, { state: 'later' }, { state: 'kept' }, { ...refused, code: 'later' }, { ...refused, message: 1 }, { ...refused, stops: [0] }, { ...refused, sha256: 'b' }]) {
 		expect(readKeepAnswer(wrong), JSON.stringify(wrong)).toBeNull();
 	}
 });

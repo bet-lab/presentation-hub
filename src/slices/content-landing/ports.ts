@@ -113,6 +113,8 @@ export type BakedDeck =
 	| {
 		state: 'ready' | 'differs' | 'placeholder'; html: Uint8Array; sha256: string;
 		stops: number; slides: number; different: readonly number[]; unchecked: readonly number[];
+		/** 대조에 걸린 판에도 자리 표시가 남았는지 */
+		placeholder: boolean;
 	}
 	| { state: 'too-large'; size: number }
 	| { state: 'checking' }

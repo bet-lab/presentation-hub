@@ -69,9 +69,10 @@ describe('기록', () => {
 
 	it('보관 요청은 정한 칸만 받는다', () => {
 		const input = { deck: 'talk', etag: '"' + 'a'.repeat(64) + '"', name: '봄 학회' };
-		expect(keepInput(input)).toEqual({ ...input, anyway: false });
-		expect(keepInput({ ...input, anyway: true })).toEqual({ ...input, anyway: true });
-		for (const raw of [null, [], '글', { ...input, etag: 'W/"1"' }, { ...input, name: 1 }, { ...input, anyway: 'yes' }, { ...input, more: 1 }, { deck: 'talk' }]) {
+		expect(keepInput(input)).toEqual(input);
+		const seen = { ...input, anyway: 'b'.repeat(64) };
+		expect(keepInput(seen)).toEqual(seen);
+		for (const raw of [null, [], '글', { ...input, etag: 'W/"1"' }, { ...input, name: 1 }, { ...input, anyway: true }, { ...input, anyway: 'yes' }, { ...input, anyway: 'B'.repeat(64) }, { ...input, more: 1 }, { deck: 'talk' }]) {
 			expect(keepInput(raw), JSON.stringify(raw)).toBeNull();
 		}
 	});

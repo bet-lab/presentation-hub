@@ -41,7 +41,7 @@ export const picture = (text: string, type: string) => ({ type, bytes: new TextE
 /** 구운 파일에는 어느 덱의 글로 구웠는지가 적혀 있다. */
 export const page = (deck: string, more = '') => Buffer.from('<!doctype html><title>' + deck + '</title>' + more);
 export const ready = (html: Buffer, more: Partial<Extract<Baked, { html: Uint8Array }>> = {}): Baked =>
-	({ state: 'ready', html, sha256: sha(html), stops: 5, slides: 3, different: [], unchecked: [], ...more });
+	({ state: 'ready', html, sha256: sha(html), stops: 5, slides: 3, different: [], unchecked: [], placeholder: false, ...more });
 
 export async function openFinals({ writer = true, files = {} }: { writer?: boolean; files?: Record<string, string> } = {}) {
 	const repo = await fixture();
