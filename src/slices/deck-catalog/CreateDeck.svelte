@@ -6,16 +6,23 @@
 	import * as Dialog from '$hub-ui/parts/dialog/index.ts';
 	import { Input } from '$hub-ui/ui/input/index.ts';
 	import { Label } from '$hub-ui/ui/label/index.ts';
-	import { sourceTag, submitDeck } from './create-deck.client.ts';
+	import { sourceTag, submitDeck, type DeckRefusal } from './create-deck.client.ts';
 	import type { DeckCreation } from './ports.ts';
 
-	let { ports, writable, retry }: { ports: DeckCreation; writable: boolean; retry(): void } = $props();
+	let { ports, writable, taken, retry }: {
+		ports: DeckCreation;
+		writable: boolean;
+		/** 화면이 가진 목록에 그 id가 있는지다. 다른 탭이 방금 만든 덱은 서버가 가린다 */
+		taken(id: string): boolean;
+		retry(): void;
+	} = $props();
 	let open = $state(false);
 	let id = $state('');
 	let title = $state('');
 	let from = $state<string | null>(null);
 	let etag = $state<string | null>(null);
-	let error = $state<string | null>(null);
+	let error = $state<DeckRefusal | null>(null);
+	const fields = $state<Record<'title' | 'id', HTMLElement | null>>({ title: null, id: null });
 	let submitting = $state(false);
 	let composing = false;
 	let opener: HTMLElement;
@@ -36,14 +43,15 @@
 		submitting = composing = false;
 		open = true;
 		if (!source) return;
-		const url = ports.workspace === undefined ? resolve('/api/decks/[id]', { id: source })
-			: resolve('/api/w/[name]/decks/[id]', { name: ports.workspace, id: source });
-		void sourceTag(url, signal).then((tag) => {
+		void sourceTag(deckUrl(source), signal).then((tag) => {
 			if (signal.aborted) return;
 			etag = tag;
-			if (!tag) error = '원본을 확인하지 못했습니다. 복제 창을 다시 열어 주세요.';
+			if (!tag) error = { message: '원본을 확인하지 못했습니다. 복제 창을 다시 열어 주세요.' };
 		});
 	}
+
+	const deckUrl = (deck: string) => ports.workspace === undefined ? resolve('/api/decks/[id]', { id: deck })
+		: resolve('/api/w/[name]/decks/[id]', { name: ports.workspace, id: deck });
 
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
@@ -51,13 +59,26 @@
 		const { signal } = request;
 		submitting = true;
 		error = null;
-		const message = await submitDeck(ports, signal, id.trim(), title, from && etag ? { from, etag } : null)
-			.catch(() => '덱을 만들었는지 확인하지 못했습니다. 덱 목록을 다시 불러와 확인하세요.');
+		const name = id.trim();
+		const refusal = await submitDeck(ports, signal, name, title, from && etag ? { from, etag } : null, taken)
+			.catch((): DeckRefusal => ({ message: '덱을 만들었는지 확인하지 못했습니다. 덱 목록을 다시 불러와 확인하세요.' }));
+		// 목록을 받은 뒤 다른 탭이 만든 덱이면 서버가 거절한다. 그때도 고칠 칸은 id다.
+		if (refusal && !refusal.field && !signal.aborted && await sourceTag(deckUrl(name), signal)) refusal.field = 'id';
 		if (signal.aborted) return;
 		submitting = false;
-		error = message;
-		if (message) retry();
-		else open = false;
+		error = refusal;
+		if (!refusal) {
+			open = false;
+			return;
+		}
+		retry();
+		await tick();
+		if (refusal.field) fields[refusal.field]?.focus();
+	}
+
+	/** 거절된 칸을 고치기 시작하면 앞의 이유를 걷는다. */
+	function mended(field: 'title' | 'id') {
+		if (error?.field === field) error = null;
 	}
 
 	function close(value: boolean) {
@@ -82,17 +103,20 @@
 			{#if from === null}
 				<div class="grid gap-1.5">
 					<Label for="deck-title">제목</Label>
-					<Input id="deck-title" bind:value={title} disabled={submitting} required />
+					<Input id="deck-title" bind:ref={fields.title} aria-invalid={error?.field === 'title' || undefined}
+						bind:value={title} oninput={() => mended('title')} disabled={submitting} required />
 				</div>
 			{/if}
 			<div class="grid gap-1.5">
 				<Label for="deck-id">덱 id</Label>
-				<Input id="deck-id" aria-describedby="deck-id-rule" class="font-mono" autocapitalize="none" spellcheck={false}
-					bind:value={id} disabled={submitting} required />
+				<Input id="deck-id" bind:ref={fields.id} aria-invalid={error?.field === 'id' || undefined}
+					aria-describedby={error?.field === 'id' ? 'deck-error deck-id-rule' : 'deck-id-rule'}
+					class="font-mono" autocapitalize="none" spellcheck={false} bind:value={id} oninput={() => mended('id')}
+					disabled={submitting} required />
 				<p class="text-2xs text-muted-foreground" id="deck-id-rule">영문 소문자와 숫자를 쓰고 단어는 하이픈으로 잇습니다.</p>
 			</div>
 			{#if error}
-				<p role="alert" class="break-words text-destructive">{error}</p>
+				<p id="deck-error" role="alert" class="wrap-break-word text-destructive">{error.message}</p>
 			{:else if !writable}
 				<p role="alert">읽기 전용이라 덱을 만들 수 없습니다.</p>
 			{:else if from && !etag}

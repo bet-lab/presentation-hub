@@ -25,20 +25,27 @@ export async function sourceTag(url: string, signal: AbortSignal): Promise<strin
 	}
 }
 
-/** id와 제목을 검사하고 대상 공간 하나에만 새 파일을 만든다. */
+/** 만들지 못한 이유와 고칠 칸. 칸을 고쳐도 풀리지 않는 이유에는 field가 없다. */
+export type DeckRefusal = { message: string; field?: 'title' | 'id' };
+
+const TAKEN = '같은 id의 덱이 이미 있습니다. 다른 id를 적어 주세요.';
+
+/** id와 제목을 검사하고 대상 공간 하나에만 새 파일을 만든다. taken은 화면이 가진 목록에 그 id가 있는지다. */
 export async function submitDeck(
-	ports: DeckCreation, signal: AbortSignal, id: string, title: string, copy: { from: string; etag: string } | null
-) {
+	ports: DeckCreation, signal: AbortSignal, id: string, title: string, copy: { from: string; etag: string } | null,
+	taken: (id: string) => boolean
+): Promise<DeckRefusal | null> {
 	if (signal.aborted) return null;
+	if (!copy && !title.trim()) return { message: '제목을 입력해 주세요.', field: 'title' };
 	const issue = ports.deckIdIssue(id);
-	if (issue) return issue.message;
-	if (copy?.from === id) return '원본과 다른 id를 입력해 주세요.';
-	if (!copy && !title.trim()) return '제목을 입력해 주세요.';
+	if (issue) return { message: issue.message, field: 'id' };
+	if (copy?.from === id) return { message: '원본과 다른 id를 입력해 주세요.', field: 'id' };
+	if (taken(id)) return { message: TAKEN, field: 'id' };
 	const result = await ports.createDeckFile({
 		id, workspace: ports.workspace,
 		source: copy ?? { deck: { v: 1, id, title: title.trim(), canvas: { w: 1280, h: 720 }, theme: 'default', segments: [] } }
 	});
-	if (!result.ok) return result.message;
+	if (!result.ok) return { message: result.message };
 	if (!signal.aborted) await ports.openEditor(id);
 	return null;
 }
