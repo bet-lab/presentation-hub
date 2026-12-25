@@ -320,6 +320,13 @@ export const folderFiles = (contentRoot: string, ignored: ReadonlySet<string> = 
 	};
 };
 
+/** 저장한 파일 가운데 커밋에 실리는 것. .gitignore 로 무시한 파일은 커밋에 실릴 일이 없으므로 견주지 않는다 */
+export const savedFiles = (contentRoot: string): CurrentFiles => async (prefix) => {
+	const listed = await gitText(contentRoot, ['ls-files', '--others', '--ignored', '--exclude-standard', '-z', '--', 'scenes']);
+	const ignored = new Set(listed.split('\0').map((path) => nameKey(path.slice('scenes/'.length))));
+	return folderFiles(contentRoot, ignored)(prefix);
+};
+
 /** 커밋이나 목록에서 이미 얻은 파일 이름과 블롭. 값이 null 인 것은 링크다 */
 export const listedFiles = (files: ReadonlyMap<string, string | null>): CurrentFiles => async (prefix) => {
 	const out = new Map<string, string>();
@@ -336,24 +343,33 @@ export const listedFiles = (files: ReadonlyMap<string, string | null>): CurrentF
 export const copiedFiles = (files: Iterable<[string, Uint8Array | null]>): CurrentFiles =>
 	listedFiles(new Map([...files].map(([path, bytes]) => [path, bytes && blobName(bytes)])));
 
+/** 커밋의 scenes/ 목록. 저장소에 커밋이 없으면 어느 장면과도 같지 않다 */
+export const committedFiles = (repository: string, commit: string): CurrentFiles => async (prefix) => {
+	const files = await committedScenes(repository, commit);
+	return files && listedFiles(new Map(files.map(({ path, oid, link }) => [path, link ? null : oid])))(prefix);
+};
+
 /** 지금 허브가 주는 장면인가 */
 export const inHubScenes = (hubRoot: string) => async (scene: string): Promise<boolean> =>
 	(await lstat(join(hubRoot, 'src/scenes', scene, 'scene.ts')).catch(() => null))?.isFile() === true;
 
+/** from 에서 닿는 커밋 가운데 scenes/ 를 마지막으로 바꾼 것. 바꾼 적이 없으면 from 이다. 커밋의 이름이 40자가 아니면 null */
+export async function lastSceneCommit(repository: string, from = 'HEAD'): Promise<string | null> {
+	const commit = await gitText(repository, ['log', '-1', '--format=%H', from, '--', 'scenes']) ||
+		await gitText(repository, ['rev-parse', '--verify', from + '^{commit}']);
+	return /^[0-9a-f]{40}$/.test(commit) ? commit : null;
+}
+
 /**
  * 지금 폴더의 scenes/ 와 내용이 모두 같은 커밋. 지금 가지에서 scenes/ 를 마지막으로 바꾼 커밋이라 덱만 저장하는 동안 이름이 그대로다.
- * 커밋하지 않은 변경이나 링크가 있거나 저장소를 읽지 못하면 null 이다. .gitignore 로 무시한 파일은 커밋에 실릴 일이 없으므로 견주지 않는다
+ * 커밋하지 않은 변경이나 링크가 있거나 저장소를 읽지 못하면 null 이다
  */
 export async function sceneCommit(contentRoot: string): Promise<string | null> {
 	try {
-		const commit = await gitText(contentRoot, ['log', '-1', '--format=%H', 'HEAD', '--', 'scenes']) ||
-			await gitText(contentRoot, ['rev-parse', '--verify', 'HEAD^{commit}']);
-		if (!/^[0-9a-f]{40}$/.test(commit)) return null;
+		const commit = await lastSceneCommit(contentRoot);
+		if (commit === null) return null;
 		const files = await committedScenes(contentRoot, commit);
-		if (files === null) return null;
-		const listed = await gitText(contentRoot, ['ls-files', '--others', '--ignored', '--exclude-standard', '-z', '--', 'scenes']);
-		const ignored = new Set(listed.split('\0').map((path) => nameKey(path.slice('scenes/'.length))));
-		return await sameFiles(files, [''], folderFiles(contentRoot, ignored)) ? commit : null;
+		return files !== null && await sameFiles(files, [''], savedFiles(contentRoot)) ? commit : null;
 	} catch {
 		return null;
 	}
