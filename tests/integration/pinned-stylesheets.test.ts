@@ -2,7 +2,8 @@
  * .css 파일의 클래스에는 범위가 붙지 않아 문서 전체에 닿는다. 함께 싣는 장면이 같은 .css 를 다른 내용으로 부르면 한 문서에서 서로를 바꾸므로,
  * 그런 묶은 장면은 싣지 않고 까닭을 적는다.
  */
-import { join } from 'node:path';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { expect, it, onTestFinished } from 'vitest';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
 import { withBakeSources } from '../../src/slices/stage-build/builder.server.ts';
@@ -116,6 +117,16 @@ it('이름이 다른 장면끼리도 함께 부르는 .css 파일의 내용이 �
 	expect(pins.pinned).toEqual([newer, own]);
 	expect(pins.failed).toEqual([{ name: older, against: newer, message: expect.stringContaining('later') as string }]);
 	expect(await build({ 'decks/talk/deck.json': deck('now', older, own) })).toEqual({ failed: undefined, pinned: [older, own] });
+
+	// 허브의 장면이 부르는 같은 이름의 파일은 다른 파일이다
+	const hubScenes = join(repo.request.hubRoot, 'src/scenes');
+	for (const [path, text] of [
+		['_shared/ui.css', card(30)], ['basic/scene.ts', sceneTs('basic')], ['basic/Scene.svelte', sceneSvelte('허브 글', ui)]
+	] as const) {
+		await mkdir(dirname(join(hubScenes, path)), { recursive: true });
+		await writeFile(join(hubScenes, path), text);
+	}
+	expect(await build({})).toEqual({ failed: undefined, pinned: [older, own] });
 }, 120_000);
 
 it('한 파일로 구울 때는 함께 싣는 두 모습의 .css 가 다르면 거절한다', async () => {

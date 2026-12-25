@@ -46,12 +46,12 @@ const VITE_HELPERS = new Set([
 ]);
 // 패키지가 Node 내장 모듈을 부르면 Vite 가 빈 대리 모듈로 바꾼다. 디스크의 코드가 아니다
 const BROWSER_EXTERNAL = '__vite-browser-external';
-// Vite 8.4.2 dist/node/chunks/node.js assetImportMetaUrlPlugin 의 assetImportMetaUrlRE.
 // 글이나 주소로만 읽는 시트. 문서에 스타일로 들어가지 않는다. Vite 8.4.4 는 ?url 로 부른 시트를 ?transform-only 로 바꿔 다시 부른다
 const READ_SHEET = /[?&](?:raw|inline|url|transform-only)(?:[&=]|$)/;
 // 클래스 이름에 파일마다 다른 꼬리가 붙는 시트. :global 로 적은 것만 문서 전체에 닿는다
 const MODULE_SHEET = /\.module\.[a-z]+$/;
 
+// Vite 8.4.2 dist/node/chunks/node.js assetImportMetaUrlPlugin 의 assetImportMetaUrlRE.
 // 첫 인자가 변수이면 Vite 도 파일을 읽지 않는다. 식이 들어간 템플릿은 glob 으로 바뀌므로 따로 거절한다.
 const ASSET_URL = /\bnew\s+URL\s*\(\s*('[^']+'|"[^"]+"|`[^`]+`)\s*,\s*import\.meta\.url\s*(?:,\s*)?\)/dg;
 

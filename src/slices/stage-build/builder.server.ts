@@ -623,12 +623,12 @@ const PLAIN_SHEET = /\.(?:css|pcss|postcss)$/;
  * 함께 쓰므로 한쪽만 부르는 파일이 있어도 겹친 것으로 본다. names 는 한 문서에 실을 장면이다
  */
 function styleClashes(prepared: Prepared, styles: ReadonlyMap<string, ReadonlySet<string>>, names: readonly string[]): FailedPinJson[] {
-	/** scenes/ 부터 적은 이름과 견줄 글. 커밋 폴더의 파일도 지금 내용의 같은 이름이 된다 */
+	/** 내용 폴더 기준의 이름과 견줄 글. 커밋 폴더의 파일도 지금 내용의 같은 이름이 되고, 허브의 파일은 src/ 로 갈린다 */
 	const sheets = (name: string) => new Map([...styles.get(name) ?? []].flatMap((file): [string, string][] => {
 		const bytes = prepared.snapshot.sources.get(file);
 		const root = prepared.roots.find(({ sceneRoot }) => file.startsWith(sceneRoot + sep));
 		return bytes && root ? [[
-			relative(dirname(root.sceneRoot), file).split(sep).join('/').normalize('NFC'),
+			relative(root.packageDir, file).split(sep).join('/').normalize('NFC'),
 			PLAIN_SHEET.test(file) ? sheetText(bytes.toString('utf8')) : digest(bytes)
 		]] : [];
 	}));
