@@ -63,6 +63,10 @@
 	const stop = $derived(Math.max(0, Math.min(total - 1, Math.floor(Number(params.get('stop'))) || 0)));
 	const count = $derived(Math.min(total, pair ? 1 : width < 560 ? 2 : width < 800 ? 3 : width < 1000 ? 4 : 5));
 	const start = $derived(count ? Math.min(total - count, Math.floor(stop / count) * count) : 0);
+	const abreast = $derived(pair && width >= 640 && rows.length > 1);
+	/** 판정 칸이 한 줄에 들지 않아 높아지는 폭에서는 창 아래에 붙이지 않고 고른 테마의 줄 바로 아래에 편다. */
+	const narrow = $derived(width > 0 && width <= 816);
+	let dock = $state(0);
 	const visible = $derived(Array.from({ length: count }, (_, i) => start + i));
 	const caption = (i: number) => (i + 1) + (deck ? '번' : ' ' + (names[i] ?? ''));
 	const url = (theme: ThemeMeta, path: string) => base + '/' + path + '?' + new SvelteURLSearchParams({
@@ -83,6 +87,16 @@
 	$effect(() => {
 		const id = selectedId;
 		if (id) untrack(() => session.open(id));
+	});
+
+	// 주소나 선택 칸에서 고른 테마의 줄과 판정 칸이 화면 밖이면 보인다. 그림이나 판만 바뀔 때는 움직이지 않는다.
+	const wanted = $derived(!large && info && params.get('theme') ? selectedId : undefined);
+	$effect(() => {
+		if (!wanted) return;
+		const id = wanted;
+		void tick().then(() => {
+			for (const part of ['review', 'theme-row']) document.querySelector(`[data-${part}="${id}"]`)?.scrollIntoView({ block: 'nearest' });
+		});
 	});
 
 	$effect(() => {
@@ -239,13 +253,29 @@
 <svelte:window onkeydown={keyboard} />
 
 {#snippet sources(theme: ThemeMeta)}
-	<Sources {theme} {source} {directory} {format} onopen={(value) => modal = value} />
+	<Sources {theme} {source} {directory} {format} folded={!large} onopen={(value) => modal = value} />
 {/snippet}
 
 {#snippet use(theme: ThemeMeta)}
 	{#if using}
 		<ThemeUse {theme} {using} use={() => apply(theme)}
 			locked={applied.busy || !!session.problem || !catalog?.deckWritable || !!errorFor(theme.id)} />
+	{/if}
+{/snippet}
+
+{#snippet judge()}
+	{#if selected && catalog}
+		{#key selected.id}
+			<ThemeReview theme={selected} reasons={catalog.reasons} {editor} writable={session.writable(selected.id) && !errorFor(selected.id)} />
+		{/key}
+		<div class="mt-2 flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+			{#if !params.has('request') || params.get('theme') === selected.id}
+				{@render requests({ theme: selected.id }, catalog.writable && !session.problem)}
+			{:else}
+				<p role="alert">요청의 테마를 찾을 수 없습니다.</p>
+			{/if}
+			<p class="text-xs text-muted-foreground" data-usage>쓰는 덱 · {used.map((link) => decks.find((d) => d.id === link.id)?.title || link.id).join(', ') || '없음'}</p>
+		</div>
 	{/if}
 {/snippet}
 
@@ -274,7 +304,7 @@
 		{:else if !selected}
 			<p>비교할 테마가 없습니다.</p>
 		{:else}
-			<div class="comparison grid min-w-0 items-start gap-4" class:large>
+			<div class={['comparison min-w-0 gap-4', large ? 'large grid items-start' : 'flex flex-col']} style:--dock="{narrow ? 0 : dock}px">
 				{#if large}
 					<div class="min-w-0 space-y-3" data-enlarged>
 						{#if errorFor(selected.id)}
@@ -302,26 +332,19 @@
 								{/each}
 							</div>
 						{/if}
-						<div class={['grid gap-4', pair && width >= 640 && rows.length > 1 ? 'grid-cols-2' : 'grid-cols-1']}>
+						<div class={['grid gap-4', abreast ? 'grid-cols-2' : 'grid-cols-1']}>
 							{#each rows as theme (theme.id)}
 								<ThemeRow {theme} chosen={theme === selected} problem={errorFor(theme.id)} {visible} {stop} {ratio} {caption}
 									src={(index) => url(theme, 'thumbnails/' + index)} {check} {watchPicture}
 									choose={() => choose(theme.id)} show={(index, id) => show(theme, index, id)} {use} {sources} {copyButton} />
+								{#if narrow && theme === selected}<div class={['min-w-0', abreast && 'order-last col-span-full']}>{@render judge()}</div>{/if}
 							{/each}
 						</div>
 					</div>
 				{/if}
-				<div class="reviews min-w-0">
-					{#key selected.id}
-						<ThemeReview theme={selected} reasons={catalog.reasons} {editor} writable={session.writable(selected.id) && !errorFor(selected.id)} />
-					{/key}
-					{#if !params.has('request') || params.get('theme') === selected.id}
-						<div class="mt-3">{@render requests({ theme: selected.id }, catalog.writable && !session.problem)}</div>
-					{:else}
-						<p role="alert">요청의 테마를 찾을 수 없습니다.</p>
-					{/if}
-					<p class="mt-2 text-xs text-muted-foreground" data-usage>쓰는 덱 · {used.map((link) => decks.find((d) => d.id === link.id)?.title || link.id).join(', ') || '없음'}</p>
-				</div>
+				{#if large || !narrow}
+					<div class={['reviews min-w-0', !large && 'docked']} bind:offsetHeight={dock}>{@render judge()}</div>
+				{/if}
 			</div>
 		{/if}
 	</div>
@@ -331,6 +354,15 @@
 <style>
 	[data-comparison] { container-type: inline-size; }
 	.comparison { grid-template-columns: minmax(0, 1fr); }
+	/* 판정 칸은 창 아래에 붙어 고른 테마와 함께 보인다. 낮은 창에서는 그림을 가리므로 붙지 않는다. */
+	@media (height >= 37.5rem) {
+		.docked {
+			position: sticky; bottom: 0; z-index: 4; max-height: 50svh; overflow-y: auto;
+			margin: 0 calc(-1 * var(--spacing-page)) calc(-1 * var(--spacing-page)); padding: 0.75rem var(--spacing-page);
+			border-top: 1px solid var(--border); background: var(--background);
+		}
+		[data-board] :global(:is(section, button)) { scroll-margin-block: 7rem calc(var(--dock) + 0.5rem); }
+	}
 	@container (min-width: 56rem) {
 		.large { grid-template-columns: minmax(0, 1.7fr) minmax(22rem, 1fr); }
 		.large :global([data-table]) { max-height: calc(35cqw + 3.5rem); overflow-y: auto; }

@@ -8,7 +8,7 @@ import { button, clipboard, loaded, SET, tabTo, test, TITLE } from '../helpers/l
 import { differingPixels } from '../helpers/png.ts';
 import { holdingRelay } from '../helpers/relay.ts';
 import {
-	cell, choose, deck, firstGrid, group, NIGHT, PAPER, readyStage, review, row, sources, stage, stop, WAIT
+	cell, choose, deck, firstGrid, group, NIGHT, PAPER, readyStage, review, row, sourceLinks, sources, stage, stop, unfold, WAIT
 } from '../helpers/theme-e2e.ts';
 import { themeCss } from '../helpers/theme.ts';
 import { worktreeChanges, worktreeSnapshot } from '../helpers/worktree.ts';
@@ -164,7 +164,11 @@ test('출처의 실제 쪽·취향 조각을 열고 닫아도 확대와 재해�
 	test.setTimeout(90_000);
 	const peak = await peakStages(page);
 	await page.goto('/themes?theme=' + PAPER);
-	const links = sources(page, PAPER).getByRole('button');
+	const links = sourceLinks(page, PAPER);
+	await expect(unfold(page, PAPER)).toHaveText(/출처 3 .*4쪽/, { timeout: WAIT });
+	await expect(links).toHaveCount(0);
+	await unfold(page, PAPER).click();
+	await expect(unfold(page, PAPER)).toHaveAttribute('aria-expanded', 'true');
 	await expect(links).toHaveCount(3);
 	const fourth = links.first();
 	await fourth.click();
@@ -217,12 +221,60 @@ test('출처의 실제 쪽·취향 조각을 열고 닫아도 확대와 재해�
 	expect(await peak()).toBe(1);
 });
 
+test('어느 테마를 골라도 그 줄과 판정 칸이 한 화면에 있고, 좁은 화면에서는 판정 칸을 그 줄 바로 아래에 편다', async ({ page }) => {
+	test.setTimeout(90_000);
+	const inside = async (id: string, last: number) => {
+		const [slides, form] = [row(page, id).locator('[data-slides]'), review(page, id)];
+		await expect(form).toBeVisible({ timeout: WAIT });
+		await expect.poll(async () => {
+			const [a, b] = [await slides.boundingBox(), await form.boundingBox()];
+			return a && b && { shown: a.y >= 0 && b.y + b.height <= last, apart: a.y + a.height <= b.y };
+		}).toEqual({ shown: true, apart: true });
+	};
+	await page.setViewportSize({ width: 1280, height: 720 });
+	await page.goto('/themes?deck=pages');
+	await expect(row(page, NIGHT)).toBeAttached({ timeout: WAIT });
+	expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBeGreaterThan(720);
+	for (const id of [NIGHT, 'default', PAPER]) {
+		await page.getByRole('combobox', { name: '테마 선택' }).selectOption(id);
+		await inside(id, 720);
+	}
+	await page.goto('/themes?deck=pages&theme=' + NIGHT);
+	await inside(NIGHT, 720);
+
+	// 남긴 요청은 판정 칸보다 늦게 온다. 판정 칸이 길어진 뒤에도 고른 줄이 가리지 않는다.
+	await page.route('**/api/requests', async (route) => {
+		const answer = await route.fetch();
+		const body = await answer.json() as { requests: unknown[] };
+		const id = 'edc47f50-3188-4ad8-8020-1268eb153303';
+		const request = { id, at: '2026-12-22T08:00:00Z', target: { theme: NIGHT }, text: '밤 배경의 대비를 높여 주세요.', status: 'doing' };
+		await route.fulfill({ response: answer, json: { ...body, requests: [
+			...body.requests, { file: `library/requests/${id}.json`, deck: null, id, request, issues: [], etag: '"' + 'a'.repeat(64) + '"', raw: JSON.stringify(request) }
+		] } });
+	});
+	await page.goto('/themes?deck=pages&theme=' + NIGHT);
+	await expect(page.locator('.docked')).toContainText('밤 배경의 대비를 높여 주세요.', { timeout: WAIT });
+	await inside(NIGHT, 720);
+	await page.unroute('**/api/requests');
+
+	await page.setViewportSize({ width: 390, height: 844 });
+	for (const id of [PAPER, NIGHT]) {
+		await choose(page, id).click();
+		await expect(page.locator('[data-review]')).toHaveCount(1);
+		await inside(id, 844);
+	}
+	const [strip, form] = [await sources(page, NIGHT).boundingBox(), await review(page, NIGHT).boundingBox()];
+	if (!strip || !form) throw new Error('출처와 판정 칸이 보여야 합니다.');
+	expect(form.y - strip.y - strip.height).toBeLessThan(40);
+});
+
 for (const { width, touch } of [{ width: 1100, touch: false }, { width: 390, touch: true }]) {
 	test.describe(`${width}px 창`, () => {
 		test.use({ viewport: { width, height: 844 }, hasTouch: touch, isMobile: touch });
 		test('출처마다 종류가 아니라 제목과 쪽이 보인다', async ({ page }) => {
 			await page.goto('/themes?theme=' + PAPER);
-			const links = sources(page, PAPER).getByRole('button');
+			await unfold(page, PAPER).click();
+			const links = sourceLinks(page, PAPER);
 			await expect(links).toHaveText([/^한 칸에서 시작하는 무늬\s+4쪽$/, '같은 시작, 다른 규칙', /^규칙 30의 비대칭무늬\s+generations$/], { useInnerText: true });
 			for (const link of await links.all()) {
 				const box = await link.boundingBox();
@@ -365,13 +417,21 @@ test('장표 한 칸의 일시 실패와 검사에서 빠진 테마가 정상 �
 	const hub = await library.start();
 	await page.route((url) => url.pathname === '/themes/specimen/thumbnails/0' && url.searchParams.get('theme') === PAPER,
 		(route) => route.fulfill({ status: 503, body: '' }), { times: 1 });
+	const second = Promise.withResolvers<void>();
+	await page.route((url) => url.pathname === '/themes/specimen/thumbnails/1' && url.searchParams.get('theme') === PAPER,
+		async (route) => { await second.promise; await route.continue(); });
 	await page.goto(hub.url + '/themes?theme=' + PAPER);
 	const issue = page.locator(`[data-theme-error="${NIGHT}"]`);
 	await expect(issue).toBeVisible();
 	await expect(issue).toContainText('--color-accent');
 	const failed = cell(page, PAPER, 0);
 	await expect(failed).toContainText('미리보기를 만들지 못했습니다.', { timeout: WAIT });
+	// 기다리는 칸에는 실패한 칸과 다른 표시가 서고, 다 받으면 걷힌다.
+	await expect(cell(page, PAPER, 1).locator('svg')).toBeVisible();
+	await expect(cell(page, PAPER, 1)).not.toContainText('만들지 못했습니다');
+	second.resolve();
 	await loaded(cell(page, PAPER, 1).locator('img'));
+	await expect(cell(page, PAPER, 1).locator('svg')).toHaveCount(0);
 	await failed.getByRole('button', { name: /다시|재시도/ }).click();
 	await loaded(failed.locator('img'));
 	await expect(failed).not.toContainText('미리보기를 만들지 못했습니다.');
