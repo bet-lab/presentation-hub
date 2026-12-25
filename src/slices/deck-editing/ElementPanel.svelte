@@ -181,7 +181,7 @@
 		</div>
 		{#if issue}<Field.Error>{issue}</Field.Error>{/if}
 	</section>
-{:else if view.writable}
+{:else if !view.readOnly}
 	<p class="border-b pb-3 text-muted-foreground" data-element-hint>
 		{free ? '무대에서 글 상자를 누르면 글꼴, 굵기, 크기, 정렬을 바꿀 수 있습니다.' : '무대에서 글이나 그림을 누르면 글꼴, 굵기, 크기, 위치를 바꿀 수 있습니다.'}
 	</p>
