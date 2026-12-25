@@ -42,7 +42,7 @@
 </script>
 
 {#if found}
-	<div bind:this={bar} class="flex scroll-mt-24 flex-wrap items-center gap-x-3 gap-y-2 border-b bg-muted px-3 py-2 text-xs" data-history-bar>
+	<div bind:this={bar} class="bar flex flex-wrap items-center gap-x-3 gap-y-2 border-b bg-muted px-3 py-2 text-xs" data-history-bar>
 		<div class="min-w-0 grow">
 			<p class="font-semibold" role="status">{name}</p>
 			<p class="break-keep text-muted-foreground" id="history-outcome">{found.text}</p>
@@ -55,3 +55,8 @@
 		</div>
 	</div>
 {/if}
+
+<style>
+	/* 작은 폭에서는 화면 머리글과 편집 화면의 머리줄이 위에 붙어 있다. 스스로 보이게 굴릴 때 그 아래에 선다. */
+	.bar { scroll-margin-top: calc(var(--spacing-bar) + var(--editor-bar, 0px)); }
+</style>

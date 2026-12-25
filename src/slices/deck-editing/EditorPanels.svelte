@@ -24,6 +24,8 @@
 	} = $props();
 
 	let width = $state(0);
+	/** 머리줄의 높이. 휴대폰 폭에서는 두 줄이 된다 */
+	let bar = $state(0);
 	let pane: ReturnType<typeof Resizable.Pane> | undefined = $state();
 	let collapsed = $state(false);
 	const small = $derived(width > 0 && width < 740);
@@ -57,9 +59,9 @@
 	}
 </script>
 
-<div class="panels min-w-0" class:small data-pin-active={pinActive ? true : undefined}>
+<div class="panels min-w-0" class:small style:--editor-bar="{bar}px" data-pin-active={pinActive ? true : undefined}>
 	<!-- 접을 때 높이가 달라지는 본문을 다시 관찰하지 않도록 같은 폭의 머리줄을 잰다. -->
-	<div bind:clientWidth={width} class="bar sticky z-10 flex min-w-0 items-center gap-1 border-b bg-background px-3 py-2" class:phone={width > 0 && width < 480}>
+	<div bind:clientWidth={width} bind:offsetHeight={bar} class="bar sticky z-10 flex min-w-0 items-center gap-1 border-b bg-background px-3 py-2" class:phone={width > 0 && width < 480}>
 		<h2 class="mr-auto min-w-0 truncate text-sm font-semibold" {title}>{title}</h2>
 		<Button size="icon" variant="ghost" aria-label="되돌리기" title="되돌리기" disabled={pinActive || !snapshot.canUndo} onclick={() => run('undo')}>
 			<Undo2 aria-hidden="true" />
