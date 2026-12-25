@@ -5,6 +5,7 @@
 	import * as Field from '$hub-ui/ui/field/index.ts';
 	import * as ToggleGroup from '$hub-ui/ui/toggle-group/index.ts';
 	import AdjustList from './AdjustList.svelte';
+	import Choice from './Choice.svelte';
 	import ColumnPanel from './ColumnPanel.svelte';
 	import { createDeckRatio, type RatioSearch } from './deck-ratio.client.ts';
 	import DeckRatio from './DeckRatio.svelte';
@@ -79,9 +80,9 @@
 	<header class="grid gap-2 border-b px-3 py-2">
 		<ToggleGroup.Root type="single" variant="outline" class="w-full" aria-label="속성 보기"
 			bind:value={() => section, (next) => { if (next) { tab = next; issue = ''; } }}>
-			<ToggleGroup.Item class="h-8 flex-1 aria-checked:bg-accent aria-checked:font-semibold" value="content" disabled={!segment}>내용</ToggleGroup.Item>
-			<ToggleGroup.Item class="h-8 flex-1 aria-checked:bg-accent aria-checked:font-semibold" value="notes" disabled={!segment}>노트</ToggleGroup.Item>
-			<ToggleGroup.Item class="h-8 flex-1 aria-checked:bg-accent aria-checked:font-semibold" value="deck">덱 설정</ToggleGroup.Item>
+			<Choice value="content" disabled={!segment}>내용</Choice>
+			<Choice value="notes" disabled={!segment}>노트</Choice>
+			<Choice value="deck">덱 설정</Choice>
 		</ToggleGroup.Root>
 		{#if view.readOnly}<span class="text-muted-foreground">읽기 전용</span>{/if}
 		{#if failed}

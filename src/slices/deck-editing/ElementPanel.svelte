@@ -6,6 +6,7 @@
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as Field from '$hub-ui/ui/field/index.ts';
 	import * as ToggleGroup from '$hub-ui/ui/toggle-group/index.ts';
+	import Choice from './Choice.svelte';
 	import { roleFont } from './deck-type.client.ts';
 	import { copyReference } from './editor-tab.svelte.ts';
 	import type { EditorPart } from './editor.client.ts';
@@ -111,7 +112,7 @@
 			<ToggleGroup.Root type="single" variant="outline" class="w-full" aria-label="바꿀 글"
 				bind:value={() => tool.whole ? 'all' : 'one', (next) => { if (next) tool.whole = next === 'all'; }}>
 				{#each [['one', '이 글만'], ['all', '이 칸의 글 모두']] as [value, label] (value)}
-					<ToggleGroup.Item {value} class="h-8 flex-1 aria-checked:bg-accent aria-checked:font-semibold {touch}">{label}</ToggleGroup.Item>
+					<Choice {value}>{label}</Choice>
 				{/each}
 			</ToggleGroup.Root>
 		{/if}
@@ -143,7 +144,7 @@
 								if (next === 'left' || next === 'center' || next === 'right') issue = letters({ align: unless(next, base.align) });
 							}}>
 							{#each ALIGNS as [value, label, Icon] (value)}
-								<ToggleGroup.Item {value} aria-label={label} title={label} class="h-8 flex-1 {touch}"><Icon class="size-3.5" aria-hidden="true" /></ToggleGroup.Item>
+								<Choice {value} aria-label={label} title={label}><Icon class="size-3.5" aria-hidden="true" /></Choice>
 							{/each}
 						</ToggleGroup.Root>
 					</div>

@@ -3,6 +3,7 @@
 	import GalleryVertical from '@lucide/svelte/icons/gallery-vertical';
 	import LayoutList from '@lucide/svelte/icons/layout-list';
 	import * as ToggleGroup from '$hub-ui/ui/toggle-group/index.ts';
+	import Choice from './Choice.svelte';
 	import { keepLook, type ListLook } from './list-look.client.ts';
 
 	let { look = $bindable() }: { look: ListLook } = $props();
@@ -20,7 +21,6 @@
 
 <ToggleGroup.Root type="single" variant="outline" size="sm" class="shrink-0" aria-label="목록의 그림 크기" bind:value={() => look, resize}>
 	{#each looks as { value, label, Icon } (value)}
-		<ToggleGroup.Item {value} aria-label={label} title={label}
-			class="text-muted-foreground data-[state=on]:bg-accent data-[state=on]:text-accent-foreground [@media(hover:none)]:h-11 [@media(hover:none)]:min-w-11"><Icon class="size-3.5" aria-hidden="true" /></ToggleGroup.Item>
+		<Choice {value} aria-label={label} title={label} class="h-6 flex-none text-muted-foreground [@media(hover:none)]:min-w-11"><Icon class="size-3.5" aria-hidden="true" /></Choice>
 	{/each}
 </ToggleGroup.Root>
