@@ -1,11 +1,10 @@
 /** 그림을 두 장씩 받고, 저장과 겹친 답만 조용히 다시 청하며, 오래된 그림을 버리는지 본다. */
-import { flushSync } from 'svelte';
-import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPictureShelf } from './picture-shelf.client.ts';
+import { shelf as tabShelf } from './picture-shelf.svelte.ts';
 
 beforeEach(() => { vi.useFakeTimers(); });
-afterEach(() => { vi.useRealTimers(); });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 const picture = () => new Response('그림');
 const shot = (key: string) => ({ key, url: '/' + key });
@@ -15,7 +14,7 @@ function setup() {
 	const dropped: string[] = [];
 	let made = 0;
 	const shelf = createPictureShelf({
-		kept: new SvelteMap(), failed: new SvelteSet(),
+		kept: new Map(), failed: new Set(),
 		request: (url) => new Promise((resolve, reject) => asked.push({
 			url: String(url),
 			async answer(response) {
@@ -145,21 +144,25 @@ describe('받지 못한 그림', () => {
 });
 
 it('효과 안에서 청한 그림이 실패해도 그 효과가 다시 돌아 끝없이 청하지 않는다', async () => {
-	const { shelf, asked } = setup();
-	let runs = 0;
-	const stop = $effect.root(() => {
-		for (const key of ['a', 'b']) $effect(() => {
-			runs++;
-			return shelf.want(shot(key), 'seen');
-		});
+	const asked: string[] = [];
+	vi.stubGlobal('fetch', (url: string) => {
+		asked.push(url);
+		return Promise.resolve(new Response(null, { status: 503 }));
 	});
-	flushSync();
-	await asked[0].answer(new Response(null, { status: 503 }));
-	flushSync();
-	await asked[1].answer(picture());
-	flushSync();
-	expect(shelf.failed('a')).toBe(true);
-	expect([runs, asked.length]).toEqual([2, 2]);
+	let runs = 0;
+	let failures = 0;
+	const stop = $effect.root(() => {
+		for (const key of ['effect-a', 'effect-b']) {
+			$effect(() => {
+				runs++;
+				return tabShelf.want(shot(key), 'seen');
+			});
+			$effect(() => { if (tabShelf.failed(key)) failures++; });
+		}
+	});
+	await vi.advanceTimersByTimeAsync(5000);
+	// 실패를 읽는 효과만 다시 돈다.
+	expect([runs, failures, asked]).toEqual([2, 2, ['/effect-a', '/effect-b']]);
 	stop();
 });
 

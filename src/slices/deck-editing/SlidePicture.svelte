@@ -11,7 +11,9 @@
 		shot: Shot | null;
 		canvas: { w: number; h: number };
 	} = $props();
-	let near = $state(false);
+	/** 보이면 먼저, 곧 보일 만큼 가까우면 그다음에 받는다 */
+	const inside = $state({ seen: false, next: false });
+	const rank = $derived(inside.seen ? 'seen' : inside.next ? 'next' : null);
 	const url = $derived(shot ? shelf.get(shot.key) : undefined);
 	/** 화면에 놓은 그림. 고친 뒤에는 새 그림이 올 때까지 앞의 것이다 */
 	let shown = $state.raw(untrack(() => shot && url !== undefined ? { key: shot.key, url } : null));
@@ -20,14 +22,17 @@
 
 	$effect(() => { if (shown) return shelf.hold(shown.key); });
 	$effect(() => { if (shot && url === undefined) return shelf.want(shot, 'far'); });
-	$effect(() => { if (shot && url === undefined && near) return shelf.want(shot, 'seen'); });
+	$effect(() => { if (shot && url === undefined && rank) return shelf.want(shot, rank); });
 
 	function watch(node: HTMLElement) {
-		// 굴리는 상자를 기준으로 재야 다음 그림을 미리 받는다.
-		const observer = new IntersectionObserver((entries) => { near = !!entries.at(-1)?.isIntersecting; },
-			{ root: node.closest('[data-list-scroll]'), rootMargin: '900px' });
-		observer.observe(node);
-		return () => observer.disconnect();
+		// 굴리는 상자를 기준으로 재야 그 상자 밖의 그림을 미리 받는다.
+		const root = node.closest('[data-list-scroll]');
+		const observers = ([['seen', '0px'], ['next', '900px']] as const).map(([at, rootMargin]) => {
+			const observer = new IntersectionObserver((entries) => { inside[at] = !!entries.at(-1)?.isIntersecting; }, { root, rootMargin });
+			observer.observe(node);
+			return observer;
+		});
+		return () => { for (const observer of observers) observer.disconnect(); };
 	}
 </script>
 

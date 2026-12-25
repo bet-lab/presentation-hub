@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { applyEdit, type EditJson } from './edit.client.ts';
 import type { EditorPart, EditorView } from './editor.client.ts';
-import { formatDeck, type DeckJson, type SegmentJson } from './format.wire.ts';
+import { formatDeck, type DeckJson } from './format.wire.ts';
 import {
 	afterSelection, chooseAll, clipSelection, destination, drop, duplicateSelection, entrance, insertScene, landing, liftRow, matchesSearch,
 	neighbor, nextStep, pickRow, readPictures, removeSelection, segmentRows
