@@ -19,6 +19,8 @@ const TOKEN = '0123456789abcdef0123456789abcdef';
 const OTHER = 'fedcba9876543210fedcba9876543210';
 const TITLE = '작은 규칙이 만드는 무늬';
 const STOPS = 9;
+/** 예제 덱의 정지 자리마다 그 슬라이드의 번호. 첫 슬라이드에 넷, 넷째 슬라이드에 셋이 있다 */
+const SLIDES = [1, 1, 1, 1, 2, 3, 4, 4, 4];
 // 발표자 보기가 끊긴 것을 알아채고(조용함 3 초) 다시 잇는(1 초마다 알림) 데 걸리는 시간을 넉넉히 잡는다
 const LINK_WAIT = { timeout: 10_000 };
 
@@ -66,11 +68,11 @@ async function openByUrl(context: BrowserContext, token = TOKEN): Promise<Page> 
 	return presenter;
 }
 
-/** 두 창이 자리 at 을 가리킨다: 발표 화면의 해시가 at 이고 그 자리에 닿았으며, 발표자 보기가 at + 1 번째 자리를 적는다 */
+/** 두 창이 자리 at 을 가리킨다: 발표 화면의 해시가 at 이고 그 자리에 닿았으며, 발표자 보기가 그 자리의 슬라이드 번호를 적는다 */
 async function expectBoth(stage: Page, presenter: Page, at: number): Promise<void> {
 	await expect.poll(() => placeOf(stage), { message: '발표 화면의 자리' }).toBe(at);
 	await ready(stage);
-	await expect(presenter.locator('.ph-presenter-place-now')).toHaveText(String(at + 1));
+	await expect(presenter.locator('.ph-presenter-place-now')).toHaveText(String(SLIDES[at]));
 	await expect(presenter.locator('.ph-presenter-stop[aria-current="step"]')).toHaveAttribute('data-at', String(at));
 }
 
@@ -121,7 +123,7 @@ test.describe('발표자 보기', () => {
 		await expect(presenter).toHaveTitle(`발표자 보기 · ${TITLE}`);
 		await expectBoth(page, presenter, 0);
 		await framesShown(presenter);
-		await expect(presenter.locator('.ph-presenter-place-total')).toHaveText(` / ${STOPS}`);
+		await expect(presenter.locator('.ph-presenter-place-total')).toHaveText(` / ${SLIDES.at(-1)}`);
 		await expect(presenter.locator('.ph-presenter-notes-body')).toContainText('격자의 칸 하나에서 시작한다');
 		await expect(presenter.locator('.ph-presenter-stop')).toHaveCount(STOPS);
 		await expect.poll(() => clockSeconds(presenter), { timeout: 5_000 }).toBeGreaterThanOrEqual(1);
@@ -483,7 +485,7 @@ test.describe('발표자 보기', () => {
 			expect(at.label, name).toBeLessThan(24);
 			expect(at.note, name).toBeLessThan(24);
 			expect(at.noteRight, name).toBeLessThanOrEqual(at.cellRight + 1);
-			// 모자란 폭은 구간 번호가 먼저 다 내준다
+			// 모자란 폭은 자리 글이 먼저 다 내준다
 			if (at.where > 0 || size === opened) expect(at.cut, name).toBe(0);
 		}
 		await overviewButton(presenter).click();
@@ -525,7 +527,7 @@ test.describe('발표자 보기', () => {
 			names.push(focused?.name ?? '');
 		}
 		expect(names.slice(0, controls.length)).toEqual(controls);
-		expect(names.slice(controls.length).map((n) => /^자리 (\d+),/.exec(n)?.[1])).toEqual(Array.from({ length: STOPS }, (_, i) => String(i + 1)));
+		expect(names.slice(controls.length).map((n) => /^슬라이드 (\d+)/.exec(n)?.[1])).toEqual(SLIDES.map(String));
 		// 마지막 자리 단추에 초점이 있다. 여섯째 자리 단추로 돌아가 Enter 로 누른다
 		await presenter.locator('.ph-presenter-stop[data-at="5"]').focus();
 		await presenter.keyboard.press('Enter');

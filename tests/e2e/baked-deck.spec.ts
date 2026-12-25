@@ -74,8 +74,10 @@ async function at(page: Page, stop: number, ...presenters: Page[]): Promise<void
 	await ready(page);
 	for (const presenter of presenters) {
 		await expect(presenter.locator(VIEW)).toHaveAttribute('data-link', 'linked', TIME);
-		await expect(presenter.locator('.ph-presenter-place-now')).toHaveText(String(stop + 1), TIME);
-		await expect(presenter.locator('.ph-presenter-stop[aria-current="step"]')).toHaveAttribute('data-at', String(stop));
+		await expect(presenter.locator('.ph-presenter-stop[aria-current="step"]')).toHaveAttribute('data-at', String(stop), TIME);
+		// 슬라이드 번호는 지금 자리가 든 묶음의 첫 칸에 적힌 수와 같다
+		const slide = await presenter.locator('.ph-presenter-segment:has([aria-current="step"]) .ph-presenter-stop[data-beat="0"]').innerText();
+		await expect(presenter.locator('.ph-presenter-place-now')).toHaveText(slide);
 	}
 }
 
@@ -247,7 +249,7 @@ for (const mode of ['inline', 'folder'] as const) {
 			await expect(presenter.locator('.ph-presenter-next .ph-presenter-frame')).toHaveAttribute('data-state', 'end', TIME);
 			// 구운 덱에는 정지 자리의 그림이 없다. 번호와 노트 첫 줄로 고른다
 			await presenter.getByRole('button', { name: '전체 보기', exact: true }).click();
-			const tile = presenter.getByRole('button', { name: /^자리 5, 구간 2 도착, / });
+			const tile = presenter.getByRole('button', { name: /^슬라이드 2, / });
 			await expect(tile.locator('.ph-overview-large')).toBeVisible();
 			await expect(tile.locator('.ph-overview-note')).toContainText('칸은 이웃만 본다');
 			await expect(presenter.locator('.ph-overview img')).toHaveCount(0);

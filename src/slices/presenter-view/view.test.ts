@@ -9,7 +9,7 @@ describe('발표자 보기 화면', () => {
 		expect(document.documentElement.classList.contains('dark')).toBe(true);
 		expect(v.link()).toBe('waiting');
 		expect(v.text('.ph-presenter-status')).toBe('발표 화면을 기다리는 중입니다');
-		expect(v.text('.ph-presenter-place')).toBe('– / 6');
+		expect(v.text('.ph-presenter-place')).toBe('슬라이드 – / 3 ');
 		expect([v.prev, v.next, v.q<HTMLButtonElement>('.ph-presenter-reset'), ...v.stops()].every((b) => b.disabled)).toBe(true);
 		expect(v.stops().some((b) => b.hasAttribute('aria-current'))).toBe(false);
 	});
@@ -19,13 +19,25 @@ describe('발표자 보기 화면', () => {
 		const groups = [...v.root.querySelectorAll('.ph-presenter-segment')].map((g) => g.querySelectorAll('button').length);
 		expect(groups).toEqual([3, 1, 2]);
 		expect(v.stops().map((b) => [b.textContent, b.getAttribute('aria-label')])).toEqual([
-			['1', '자리 1, 구간 1 도착'],
-			['2', '자리 2, 구간 1 멈춤 1 / 2'],
-			['3', '자리 3, 구간 1 멈춤 2 / 2'],
-			['4', '자리 4, 구간 2 도착'],
-			['5', '자리 5, 구간 3 도착'],
-			['6', '자리 6, 구간 3 멈춤 1 / 1']
+			['1', '슬라이드 1, 1 / 3'],
+			['2', '슬라이드 1, 2 / 3'],
+			['3', '슬라이드 1, 3 / 3'],
+			['2', '슬라이드 2'],
+			['3', '슬라이드 3, 1 / 2'],
+			['2', '슬라이드 3, 2 / 2']
 		]);
+	});
+
+	it('번호는 청중 화면에 찍히는 쪽 번호이고, 한 슬라이드에서 여러 번 멈출 때만 그 안의 몇째인지를 덧붙인다', () => {
+		const v = open();
+		v.state({ at: 3 });
+		expect(v.text('.ph-presenter-place')).toBe('슬라이드 2 / 3 ');
+		expect(v.q('.ph-presenter-place').getAttribute('aria-label')).toBe('슬라이드 3장 가운데 2번째');
+		expect(v.text('.ph-presenter-now .ph-presenter-where')).toBe('슬라이드 2');
+		expect(v.text('.ph-presenter-next .ph-presenter-where')).toBe('슬라이드 3 · 1\u00a0/\u00a02');
+		v.state({ at: 5 });
+		expect(v.text('.ph-presenter-place')).toBe('슬라이드 3 / 3 2 / 2');
+		expect([v.text('.ph-presenter-place-now'), v.text('.ph-presenter-place-beat')]).toEqual(['3', '2 / 2']);
 	});
 
 	it('받은 자리를 그린다: 전체 위치, 지금과 다음의 자리, 지금 자리 표시, 멈춤점 노트를 구간 노트보다 먼저', () => {
@@ -33,10 +45,10 @@ describe('발표자 보기 화면', () => {
 		v.state({ at: 1 });
 		expect(v.link()).toBe('linked');
 		expect(v.text('.ph-presenter-status')).toBe('');
-		expect(v.text('.ph-presenter-place-now')).toBe('2');
-		expect(v.q('.ph-presenter-place').getAttribute('aria-label')).toBe('전체 6개 가운데 2번째 자리');
-		expect(v.text('.ph-presenter-now .ph-presenter-where')).toBe('구간 1 / 3 · 멈춤 1 / 2');
-		expect(v.text('.ph-presenter-next .ph-presenter-where')).toBe('구간 1 / 3 · 멈춤 2 / 2');
+		expect(v.text('.ph-presenter-place-now')).toBe('1');
+		expect(v.q('.ph-presenter-place').getAttribute('aria-label')).toBe('슬라이드 3장 가운데 1번째, 화면 3개 가운데 2번째');
+		expect(v.text('.ph-presenter-now .ph-presenter-where')).toBe('슬라이드 1 · 2\u00a0/\u00a03');
+		expect(v.text('.ph-presenter-next .ph-presenter-where')).toBe('슬라이드 1 · 3\u00a0/\u00a03');
 		expect(v.stops().map((b) => b.getAttribute('aria-current'))).toEqual([null, 'step', null, null, null, null]);
 		const notes = [...v.root.querySelectorAll('.ph-presenter-notes-body p')].map((p) => [p.className, p.textContent]);
 		expect(notes).toEqual([
@@ -87,7 +99,7 @@ describe('발표자 보기 화면', () => {
 		expect(v.link()).toBe('lost');
 		expect(v.text('.ph-presenter-status')).toBe('발표 화면과 끊겼습니다. 다시 잇는 중입니다');
 		expect([v.prev, v.next, ...v.stops()].every((b) => b.disabled)).toBe(true);
-		expect(v.text('.ph-presenter-place-now')).toBe('3');
+		expect(v.text('.ph-presenter-place-beat')).toBe('3 / 3');
 		v.state({ at: 2 });
 		expect(v.link()).toBe('linked');
 		expect(v.stops().every((b) => !b.disabled)).toBe(true);
@@ -207,7 +219,7 @@ describe('발표자 보기 화면', () => {
 			['goto', 0],
 			['goto', 5]
 		]);
-		expect(v.text('.ph-presenter-place-now')).toBe('2');
+		expect(v.text('.ph-presenter-place-beat')).toBe('2 / 3');
 	});
 
 	it('마우스나 손가락으로 누른 단추에는 초점을 남기지 않아 스페이스가 다음 자리로 넘기고, 키보드로 누른 단추에는 남긴다', () => {

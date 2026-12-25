@@ -4,7 +4,7 @@
 // 이 창은 발표 화면과 한 스레드를 함께 쓴다. 칸은 처음 열 때 만들어 그대로 두고 쓰고, 그림은 줄 하나로 천천히 받는다.
 import type { PresenterDeck, StopNotes } from './boot.model.ts';
 import type { OverviewKeys, TileStep } from './keys.client.ts';
-import { beatsBySegment, beatText, button, element, stopLabel } from './parts.client.ts';
+import { beatText, button, element, placesBySegment, slideNumber, stopLabel } from './parts.client.ts';
 import { createPictureLine, type LoadPicture } from './pictures.client.ts';
 
 export type Overview = OverviewKeys & {
@@ -32,7 +32,7 @@ const firstLine = (stop: StopNotes): string => (stop.beatNotes ?? stop.notes)?.t
 export function createOverview(place: OverviewPlace, deck: PresenterDeck, choose: (at: number) => void, load?: LoadPicture): Overview {
 	const { root, toggle, next } = place;
 	const doc = root.ownerDocument;
-	const beats = beatsBySegment(deck);
+	const places = placesBySegment(deck);
 	const panel = element(doc, 'section', 'ph-overview');
 	panel.id = ID;
 	panel.hidden = true;
@@ -61,17 +61,17 @@ export function createOverview(place: OverviewPlace, deck: PresenterDeck, choose
 		const tile = button(doc, 'ph-overview-tile', '');
 		tile.dataset.at = String(at);
 		tile.tabIndex = -1;
-		const number = String(at + 1);
+		const number = String(slideNumber(stop));
 		const note = firstLine(stop);
 		// 이름은 칸에 보이는 글을 보이는 차례로 품는다. 그림이 노트를 덮은 뒤에도 노트로 자리를 가릴 수 있다
-		tile.setAttribute('aria-label', [stopLabel(stop, at, beats), note].filter((part) => part !== '').join(', '));
+		tile.setAttribute('aria-label', [stopLabel(stop, places), note].filter((part) => part !== '').join(', '));
 		const box = element(doc, 'span', 'ph-overview-box');
 		box.append(element(doc, 'span', 'ph-overview-large', number));
 		const caption = element(doc, 'span', 'ph-overview-caption');
 		caption.append(
 			element(doc, 'span', 'ph-overview-number', number),
 			' ',
-			element(doc, 'span', 'ph-overview-where', `구간 ${stop.segment.value + 1} ${beatText(stop, beats)}`)
+			element(doc, 'span', 'ph-overview-where', beatText(stop, places))
 		);
 		tile.append(box, ' ', caption, ' ', element(doc, 'span', 'ph-overview-note', note));
 		item.append(tile);

@@ -2,11 +2,12 @@ import type { PresenterDeck } from './boot.model.ts';
 import { createStopFrame, type ConnectFrame, type StopFrame } from './frame.client.ts';
 import { listenViewKeys } from './keys.client.ts';
 import { createOverview } from './overview.client.ts';
-import { beatsBySegment, beatText, button, element, stopLabel } from './parts.client.ts';
+import { beatText, button, element, placesBySegment, slideNumber, stopLabel } from './parts.client.ts';
 import type { LoadPicture } from './pictures.client.ts';
 
 // 발표자 보기 화면. 발표 화면이 보낸 상태만 그린다: 지금 자리, 전체 자리 수, 경과 시간, 이어져 있는지. 스스로 자리를 정하지 않고,
 // 누른 단추와 키는 명령으로 보내기만 한다(발표 화면이 처리하고 새 상태로 답한다).
+// 자리는 슬라이드 번호(청중 화면의 쪽 번호)로 적고, 한 슬라이드에서 여러 번 멈추면 그 안의 몇째인지를 작게 덧붙인다.
 // 화면은 머리 띠(덱 제목, 전체 위치, 경과 시간과 다시 재기), 지금 화면, 다음 화면, 노트, 자리 띠(정지 자리마다 단추), 이전·다음·전체 보기
 // 단추와 이음 상태다. 전체 보기는 overview.client.ts 가 그린다. 배치와 밝기는 플레이어 문서의 presenter.css 가 정한다.
 // 경과 시간은 받은 값에 받은 뒤 지난 시간을 더해 그린다. 끊기면 마지막 값에서 멈춘다.
@@ -65,6 +66,7 @@ type Parts = {
 	readonly main: HTMLElement;
 	readonly place: HTMLElement;
 	readonly placeNow: HTMLElement;
+	readonly placeBeat: HTMLElement;
 	readonly clock: HTMLTimeElement;
 	readonly reset: HTMLButtonElement;
 	readonly where: HTMLElement;
@@ -100,7 +102,12 @@ function build(root: HTMLElement, deck: PresenterDeck): Parts {
 	const title = element(doc, 'h1', 'ph-presenter-title', deck.title.text);
 	const place = element(doc, 'p', 'ph-presenter-place');
 	const placeNow = element(doc, 'span', 'ph-presenter-place-now', '–');
-	place.append(placeNow, element(doc, 'span', 'ph-presenter-place-total', ` / ${deck.stops.length}`));
+	const placeBeat = element(doc, 'span', 'ph-presenter-place-beat');
+	const places = placesBySegment(deck);
+	place.append(
+		element(doc, 'span', 'ph-presenter-place-word', '슬라이드 '), placeNow,
+		element(doc, 'span', 'ph-presenter-place-total', ` / ${places.size}`), ' ', placeBeat
+	);
 	const timer = element(doc, 'div', 'ph-presenter-timer');
 	const clock = element(doc, 'time', 'ph-presenter-clock', clockText(0));
 	clock.setAttribute('role', 'timer');
@@ -156,7 +163,6 @@ function build(root: HTMLElement, deck: PresenterDeck): Parts {
 	cover.setAttribute('aria-keyshortcuts', 'B');
 	steps.append(prev, next, all, cover);
 	const strip = element(doc, 'ol', 'ph-presenter-strip');
-	const beats = beatsBySegment(deck);
 	const stops: HTMLButtonElement[] = [];
 	let group: HTMLOListElement | null = null;
 	deck.stops.forEach((stop, at) => {
@@ -167,10 +173,11 @@ function build(root: HTMLElement, deck: PresenterDeck): Parts {
 			strip.append(item);
 		}
 		const entry = element(doc, 'li', '');
-		const go = button(doc, 'ph-presenter-stop', String(at + 1));
+		// 묶음의 첫 칸은 슬라이드 번호이고, 나머지 칸은 그 슬라이드 안의 몇째인지다
+		const go = button(doc, 'ph-presenter-stop', String(stop.beat.value === 0 ? slideNumber(stop) : stop.beat.value + 1));
 		go.dataset.at = String(at);
 		go.dataset.beat = String(stop.beat.value);
-		go.setAttribute('aria-label', stopLabel(stop, at, beats));
+		go.setAttribute('aria-label', stopLabel(stop, places));
 		entry.append(go);
 		group.append(entry);
 		stops.push(go);
@@ -181,7 +188,7 @@ function build(root: HTMLElement, deck: PresenterDeck): Parts {
 	root.append(main);
 	const covered = [nowLabel, where, nowFit, nextBox, notesBox];
 	return {
-		main, place, placeNow, clock, reset, where, nextWhere, notes, status, prev, next, all, covered, notesBox, stops, nowFrame, nextFrame,
+		main, place, placeNow, placeBeat, clock, reset, where, nextWhere, notes, status, prev, next, all, covered, notesBox, stops, nowFrame, nextFrame,
 		cover, coveredNotice
 	};
 }
@@ -211,7 +218,7 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 	doc.documentElement.dataset.presenter = '';
 	doc.documentElement.classList.toggle('dark', DARK);
 	const parts = build(root, deck);
-	const beats = beatsBySegment(deck);
+	const places = placesBySegment(deck);
 	let cardExpired = false;
 	const expired = (): void => {
 		cardExpired = true;
@@ -219,7 +226,6 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 	};
 	const nowFrame: StopFrame = createStopFrame(parts.nowFrame, deck.frame.href, '지금 화면', o.connectFrame, expired);
 	const nextFrame: StopFrame = createStopFrame(parts.nextFrame, deck.frame.href, '다음 화면', o.connectFrame, expired);
-	const segments = Math.max(0, ...deck.stops.map((stop) => stop.segment.value + 1));
 
 	let last: LinkState | null = null;
 	/** 마지막 상태를 받은 시각 */
@@ -247,7 +253,21 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 
 	const whereText = (at: number): string => {
 		const stop = deck.stops[at];
-		return stop === undefined ? '' : `구간 ${stop.segment.value + 1} / ${segments} · ${beatText(stop, beats)}`;
+		if (stop === undefined) return '';
+		// 좁은 창에서 줄이 바뀌어도 「2 / 3」은 갈라지지 않게 한다
+		const beat = beatText(stop, places).replaceAll(' ', '\u00a0');
+		return [`슬라이드 ${slideNumber(stop)}`, beat].filter((part) => part !== '').join(' · ');
+	};
+
+	/** 머리 띠의 자리: 몇째 슬라이드이고, 그 안에서 여러 번 멈추면 몇째인지 */
+	const drawPlaceNumber = (at: number): void => {
+		const stop = deck.stops[at];
+		if (stop === undefined) return;
+		const count = places.get(stop.segment.value) ?? 1;
+		parts.placeNow.textContent = String(slideNumber(stop));
+		parts.placeBeat.textContent = beatText(stop, places);
+		const beat = count > 1 ? `, 화면 ${count}개 가운데 ${stop.beat.value + 1}번째` : '';
+		parts.place.setAttribute('aria-label', `슬라이드 ${places.size}장 가운데 ${slideNumber(stop)}번째${beat}`);
 	};
 
 	let shownNotes: string | null = null;
@@ -273,8 +293,7 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 	const drawPlace = (at: number, total: number): void => {
 		if (at === shownAt) return;
 		shownAt = at;
-		parts.placeNow.textContent = String(at + 1);
-		parts.place.setAttribute('aria-label', `전체 ${total}개 가운데 ${at + 1}번째 자리`);
+		drawPlaceNumber(at);
 		parts.where.textContent = whereText(at);
 		const following = at + 1 < total ? at + 1 : null;
 		parts.nextWhere.textContent = following === null ? '' : whereText(following);
