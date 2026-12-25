@@ -1,14 +1,17 @@
 /** 최종본의 보관·이름·삭제·되돌리기와 새 덱 만들기를 실제 Git 저장소에서 확인한다. 굽기와 촬영의 답만 시험이 정한다. */
+import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { text } from '@presentation-hub/scene-kit/core';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { bindCheckout } from '../../src/slices/content-landing/checkout.server.ts';
+import { verifyObjects } from '../../src/slices/content-landing/drop-archive.server.ts';
 import { sceneSvelte } from '../helpers/pinned.ts';
 import { experiment, format } from './deck-save-fixture.ts';
 import { deckFile, metaOf, openFinals, page, picture, ready, row, sha, tagOf, type Baked, type Cover } from './finals-fixture.ts';
 
-const LIMIT = 64 * 1024 * 1024;
+const LIMIT = 64 * 1024 * 1024 - 1024;
 
 /** 브랜치를 옮긴 바로 뒤에 시험이 끼어드는 자리다. 던지면 저장 결과를 확인하지 못한 채 끊긴 것과 같다. */
 const move = vi.hoisted(() => ({ after: async () => {} }));
@@ -191,6 +194,20 @@ describe('보관', () => {
 		f.bake.answer = async () => differs;
 		const final = await f.kept({ anyway: true });
 		expect(await (await f.get(final.id)).text()).toBe(html.toString());
+	});
+
+	it('한도에 딱 맞는 파일을 보관한 뒤에도 저장하고 열고 실험을 버릴 수 있다', async () => {
+		const f = await openFinals();
+		const html = randomBytes(LIMIT);
+		f.bake.answer = async () => ready(html);
+		const final = await f.kept();
+		await f.save({ ...f.deck, title: '이어서 고친 발표' });
+		expect((await f.list()).body).toMatchObject({ writable: true, finals: [{ id: final.id, size: LIMIT }] });
+		expect(Buffer.from(await (await f.get(final.id)).arrayBuffer()).equals(html)).toBe(true);
+		// 실험을 버리기 전에는 그 커밋의 객체를 머리줄까지 붙여 한꺼번에 읽는다.
+		const site = await bindCheckout({ root: f.root, commonDir: join(f.root, '.git'), branch: 'main' });
+		await verifyObjects(site, await f.head());
+		await f.clean();
 	});
 
 	it('그림을 찍지 못해도 보관은 하고, 떠난 화면의 요청은 남기지 않는다', async () => {

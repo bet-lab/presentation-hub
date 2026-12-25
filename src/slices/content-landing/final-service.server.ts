@@ -22,8 +22,11 @@ import type { FileChange } from './write.wire.ts';
 import type { ObjectName } from './write.values.ts';
 
 const BODY_LIMIT = 4096;
-/** 커밋에 넣을 수 있는 한 파일의 크기다. 저장 전후의 대조가 한 번에 읽는 한도라, 이보다 큰 파일이 들어가면 이 저장소의 저장이 모두 멈춘다. */
-const HTML_LIMIT = GIT_BUFFER_LIMIT;
+/**
+ * 커밋에 넣을 수 있는 한 파일의 크기다. 저장 전후의 대조가 한 번에 읽는 한도라, 이보다 큰 파일이 들어가면 이 저장소의 저장이 모두 멈춘다.
+ * 실험을 버릴 때는 객체마다 붙는 머리줄까지 같은 한도 안에서 읽으므로 그 몫을 뺀다.
+ */
+const HTML_LIMIT = GIT_BUFFER_LIMIT - 1024;
 /** 첫 자리의 그림을 기다리는 때다. 넘기면 그림 없이 보관한다. */
 const COVER_MS = 20_000;
 
