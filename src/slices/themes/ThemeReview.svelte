@@ -2,6 +2,7 @@
 	import { tick } from 'svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import { Textarea } from '$hub-ui/ui/textarea/index.ts';
+	import NativeSelect from '$hub-ui/parts/NativeSelect.svelte';
 	import ThumbsUp from '@lucide/svelte/icons/thumbs-up';
 	import ThumbsDown from '@lucide/svelte/icons/thumbs-down';
 	import Lock from '@lucide/svelte/icons/lock-keyhole';
@@ -81,15 +82,14 @@
 			</div>
 		</fieldset>
 		<label class="grid min-w-0 gap-2 font-medium">상태
-			<select aria-label="상태" class="h-control rounded-md border border-input bg-background px-2 font-normal disabled:opacity-60"
-				disabled={locked} value={fields.status} onchange={(e) => {
+			<NativeSelect aria-label="상태" disabled={locked} value={fields.status} onchange={(e) => {
 					const status = e.currentTarget.value;
 					if (status === 'candidate' || status === 'adopted' || status === 'retired') edit({ status });
 				}}>
 				<option value="candidate">후보</option>
 				<option value="adopted">채택</option>
 				<option value="retired">은퇴</option>
-			</select>
+			</NativeSelect>
 		</label>
 		<label class="note grid min-w-0 gap-2 font-medium">메모
 			<Textarea aria-label="메모" bind:ref={note} disabled={!writable && !editor?.draft}

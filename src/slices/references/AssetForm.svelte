@@ -3,6 +3,7 @@
 	import { onDestroy, untrack } from 'svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import { Input } from '$hub-ui/ui/input/index.ts';
+	import NativeSelect from '$hub-ui/parts/NativeSelect.svelte';
 	import { mediaUrl } from './pictures.client.ts';
 	import { readAssetSelection } from './asset.wire.ts';
 	import { choices, cropRect, names, saveAsset, type Snapshot } from './asset-screen.client.ts';
@@ -195,10 +196,10 @@
 				{#if kind === 'crop'}
 					{#if options.captures.length > 1}
 						<label class="grid gap-1">캡처
-							<select class="h-8 w-full rounded-md border border-input bg-background" bind:value={capture}
+							<NativeSelect class="w-full" bind:value={capture}
 								onchange={() => { width = height = 0; box.width = 0; attempt++; mediaError = false; }}>
 								{#each options.captures as ref, i (i + ref)}<option value={i}>캡처 {i + 1}</option>{/each}
-							</select>
+							</NativeSelect>
 						</label>
 					{/if}
 					<div class="grid grid-cols-2 gap-3">
@@ -222,9 +223,9 @@
 					{/if}
 				{:else if kind === 'page'}
 					<label class="grid gap-1">PDF 쪽 번호
-						<select class="h-8 w-full rounded-md border border-input bg-background" bind:value={page} onchange={() => mediaError = false}>
+						<NativeSelect class="w-full" bind:value={page} onchange={() => mediaError = false}>
 							{#each options.pages as sheet, i (i + sheet.image)}<option value={i + 1}>{i + 1}쪽</option>{/each}
-						</select>
+						</NativeSelect>
 					</label>
 				{/if}
 				<label class="grid gap-1">애셋 제목

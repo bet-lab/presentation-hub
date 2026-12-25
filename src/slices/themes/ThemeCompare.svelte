@@ -2,6 +2,7 @@
 	import { onMount, tick, untrack } from 'svelte';
 	import { SvelteURLSearchParams } from 'svelte/reactivity';
 	import { Button } from '$hub-ui/ui/button/index.ts';
+	import NativeSelect from '$hub-ui/parts/NativeSelect.svelte';
 	import Grid from '@lucide/svelte/icons/grid-2x2';
 	import Columns from '@lucide/svelte/icons/columns-2';
 	import Circle from '@lucide/svelte/icons/circle';
@@ -226,11 +227,10 @@
 	<div class="flex items-center gap-1" role="group" aria-label="정지 자리">
 		<!-- design-lint: arrow-only — 이전 정지 자리 -->
 		<Button variant="outline" size="icon" aria-label="이전 정지 자리" disabled={stop <= 0} onclick={() => jump(stop - 1)}><Left /></Button>
-		<select aria-label="정지 자리 선택" class="h-control min-w-0 rounded-md border border-input bg-background px-2 tabular-nums"
-			disabled={!total} value={stop} onchange={(e) => jump(Number(e.currentTarget.value))}>
+		<NativeSelect aria-label="정지 자리 선택" class="tabular-nums" disabled={!total} value={stop} onchange={(e) => jump(Number(e.currentTarget.value))}>
 			{#if !total}<option value={0}>자리 없음</option>{/if}
 			{#each Array.from({ length: total }, (_, i) => i) as i (i)}<option value={i}>{caption(i)} / {total}</option>{/each}
-		</select>
+		</NativeSelect>
 		<!-- design-lint: arrow-only — 다음 정지 자리 -->
 		<Button variant="outline" size="icon" aria-label="다음 정지 자리" disabled={stop >= total - 1} onclick={() => jump(stop + 1)}><Right /></Button>
 	</div>
@@ -276,9 +276,9 @@
 
 {#snippet selector()}
 	<label>테마
-		<select aria-label="테마 선택" value={selectedId} onchange={(e) => choose(e.currentTarget.value)}>
+		<NativeSelect aria-label="테마 선택" class="max-w-48" value={selectedId} onchange={(e) => choose(e.currentTarget.value)}>
 			{#each choices as theme (theme.id)}<option value={theme.id}>{theme.name}</option>{/each}
-		</select>
+		</NativeSelect>
 	</label>
 {/snippet}
 
@@ -296,30 +296,30 @@
 				{#if choices.length > rows.length}{@render selector()}{/if}
 			{:else}
 				<label>덱
-					<select aria-label="비교할 덱" value={deck} onchange={(e) => update({ deck: e.currentTarget.value, stop: '0' })}>
+					<NativeSelect aria-label="비교할 덱" class="max-w-48" value={deck} onchange={(e) => update({ deck: e.currentTarget.value, stop: '0' })}>
 						<option value="">테마 견본 덱</option>
 						{#if deck && !decks.some((d) => d.id === deck)}<option value={deck}>{deck}</option>{/if}
 						{#each decks as choice (choice.id)}<option value={choice.id}>{choice.title || choice.id}</option>{/each}
-					</select>
+					</NativeSelect>
 				</label>
 				<label>묶음
-					<select aria-label="묶음" value={params.get('set') ?? ''} onchange={(e) => update({ set: e.currentTarget.value, theme: null, other: null })}>
+					<NativeSelect aria-label="묶음" class="max-w-48" value={params.get('set') ?? ''} onchange={(e) => update({ set: e.currentTarget.value, theme: null, other: null })}>
 						<option value="">전체</option>
 						{#each sets as id (id)}
 							{@const name = directory?.sets.find((set) => set.id === id)?.name ?? id}
 							<!-- Chrome은 있던 option의 글자만 바뀌면 칸 폭을 다시 재지 않는다. 이름이 도착하면 option을 새로 만든다. -->
 							{#key name}<option value={id}>{name}</option>{/key}
 						{/each}
-					</select>
+					</NativeSelect>
 				</label>
 				{@render selector()}
 				{#if pair && other}
 					<label>상대
-						<select aria-label="상대 테마" value={other.id} onchange={(e) => update({ other: e.currentTarget.value })}>
+						<NativeSelect aria-label="상대 테마" class="max-w-48" value={other.id} onchange={(e) => update({ other: e.currentTarget.value })}>
 							{#each choices.filter((theme) => theme !== selected) as theme (theme.id)}
 								<option value={theme.id}>{theme.name}</option>
 							{/each}
-						</select>
+						</NativeSelect>
 					</label>
 				{/if}
 			{/if}
@@ -405,13 +405,9 @@
 
 <style>
 	[data-comparison] { container-type: inline-size; }
-	button, select { cursor: pointer; }
+	button { cursor: pointer; }
 	label { display: flex; align-items: center; gap: 0.5rem; min-width: 0; max-width: 100%; font-weight: 500; }
-	label select {
-		min-width: 0; max-width: min(12rem, 68cqw); height: var(--spacing-control); padding-inline: 0.5rem;
-		border: 1px solid var(--input); border-radius: var(--radius-md); background: var(--background); font-weight: 400;
-	}
-	:is(button, select):focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+	button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 	.comparison { grid-template-columns: minmax(0, 1fr); }
 	@container (min-width: 56rem) {
 		.large { grid-template-columns: minmax(0, 1.7fr) minmax(22rem, 1fr); }

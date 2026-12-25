@@ -53,12 +53,14 @@
 [data-slot='input'],
 [data-slot='textarea'],
 [data-slot='select-trigger'],
+[data-slot='native-select'],
 [data-slot='input-group'] {
 	background-color: var(--background);
 }
 [data-slot='input']:is(:disabled, [readonly]),
 [data-slot='textarea']:is(:disabled, [readonly]),
 [data-slot='select-trigger']:disabled,
+[data-slot='native-select']:disabled,
 [data-slot='input-group']:has([data-slot='input-group-control']:is(:disabled, [readonly])) {
 	background-color: var(--secondary);
 }

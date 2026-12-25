@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { Button } from '$hub-ui/ui/button/index.ts';
+	import NativeSelect from '$hub-ui/parts/NativeSelect.svelte';
 	import { usageFor } from './usage.client.ts';
 	import { kinds, type Asset, type AssetCatalog } from './asset-screen.client.ts';
 	import AssetPicture from './AssetPicture.svelte';
@@ -33,11 +34,11 @@
 		<div class="space-y-2">
 			<div class="flex items-center gap-2">
 				<label for="asset-deck" class="shrink-0 font-medium">덱</label>
-				<select id="asset-deck" class="h-8 min-w-0 flex-1 rounded-md border border-input bg-background px-2 focus-visible:ring-2 focus-visible:ring-ring"
-					value={chosen ?? ''} onchange={(event) => deck = event.currentTarget.value} disabled={!writable || !options.length}>
+				<NativeSelect id="asset-deck" class="flex-1" value={chosen ?? ''}
+					onchange={(event) => deck = event.currentTarget.value} disabled={!writable || !options.length}>
 					{#if !chosen}<option value="">덱을 선택하세요</option>{/if}
 					{#each options as entry (entry.id)}<option value={entry.id}>{entry.id}</option>{/each}
-				</select>
+				</NativeSelect>
 				<Button disabled={!chosen || !writable}
 					href={chosen && writable ? decks + '/' + encodeURIComponent(chosen) + '/edit?asset=' + encodeURIComponent(asset.id) : undefined}>덱에 쓰기</Button>
 			</div>

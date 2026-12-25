@@ -4,6 +4,7 @@
 	import { page as route } from '$app/state';
 	import { choices, original } from './asset-screen.client.ts';
 	import { Button } from '$hub-ui/ui/button/index.ts';
+	import NativeSelect from '$hub-ui/parts/NativeSelect.svelte';
 	import LibraryPicture from './LibraryPicture.svelte';
 	import Recording from './Recording.svelte';
 	import DeckReadings from './DeckReadings.svelte';
@@ -86,12 +87,11 @@
 		{/if}
 		{#if pieces.length}
 			<label class="flex min-w-0 items-center gap-2 text-muted-foreground">조각
-				<select class="h-7 min-w-0 rounded-md border border-input bg-background px-2 text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-					aria-label="조각" value={selected} onchange={(event) => choose(event.currentTarget.value, deck && page > 1 ? page : undefined)}>
+				<NativeSelect aria-label="조각" value={selected} onchange={(event) => choose(event.currentTarget.value, deck && page > 1 ? page : undefined)}>
 					{#each pieces as option (option)}
 						<option value={option}>{item.kind === 'deck' ? label(option) : option}</option>
 					{/each}
-				</select>
+				</NativeSelect>
 			</label>
 			<Button variant="outline" onclick={() => copy({ item: item.id, piece: selected })}>조각 참조 복사</Button>
 		{/if}
@@ -99,13 +99,12 @@
 	{#if requests}
 		{#if targets.length}
 			<label class="flex min-w-0 items-center gap-2">요청 대상
-				<select aria-label="요청 대상" class="h-7 min-w-0 max-w-full rounded-md border border-input bg-background px-2 focus-visible:ring-2 focus-visible:ring-ring"
-					value={piece ?? ''} onchange={(event) => choose(event.currentTarget.value, deck && page > 1 ? page : undefined)}>
+				<NativeSelect aria-label="요청 대상" value={piece ?? ''} onchange={(event) => choose(event.currentTarget.value, deck && page > 1 ? page : undefined)}>
 					<option value="">항목 전체</option>
 					{#each targets as id (id)}
 						<option value={id}>{item.kind !== 'deck' ? id : id.startsWith('page-') ? id.slice(5) + '쪽' : label(id)}</option>
 					{/each}
-				</select>
+				</NativeSelect>
 			</label>
 		{/if}
 		{#if piece === undefined || targets.includes(piece)}

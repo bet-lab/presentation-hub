@@ -2,6 +2,7 @@
 <script lang="ts">
 	import { Input } from '$hub-ui/ui/input/index.ts';
 	import { Button } from '$hub-ui/ui/button/index.ts';
+	import NativeSelect from '$hub-ui/parts/NativeSelect.svelte';
 	import { kinds, type Filters } from './filters.client.ts';
 
 	let { tags, filters, change }: {
@@ -29,10 +30,9 @@
 	</div>
 	<label class="flex min-w-0 items-center gap-2 text-muted-foreground">
 		태그
-		<select class="h-7 min-w-0 rounded-md border border-input bg-background px-2 text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-			aria-label="태그" value={filters.tag} onchange={(event) => change('tag', event.currentTarget.value)}>
+		<NativeSelect aria-label="태그" value={filters.tag} onchange={(event) => change('tag', event.currentTarget.value)}>
 			<option value="">전체</option>
 			{#each tags as option (option)}<option value={option}>{option}</option>{/each}
-		</select>
+		</NativeSelect>
 	</label>
 </div>

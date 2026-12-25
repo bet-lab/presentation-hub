@@ -24,3 +24,20 @@ for (const colorScheme of ['light', 'dark'] as const) {
 		expect(off.field).not.toBe(off.page);
 	});
 }
+
+test('고르기 칸은 화면이 달라도 입력 칸과 높이, 테두리, 바탕이 같다', async ({ page }) => {
+	await page.goto('/requests');
+	const field = page.getByRole('searchbox', { name: '요청 검색' });
+	await expect(field).toBeVisible();
+	const shape = (el: Element) => {
+		const style = getComputedStyle(el);
+		return { height: el.getBoundingClientRect().height, border: style.borderTopColor, radius: style.borderRadius, background: style.backgroundColor };
+	};
+	const expected = await field.evaluate(shape);
+	for (const [path, name] of [['/library', '태그'], ['/themes', '비교할 덱'], ['/themes', '정지 자리 선택']] as const) {
+		await page.goto(path);
+		const select = page.getByRole('combobox', { name });
+		await expect(select).toBeEnabled();
+		expect(await select.evaluate(shape), path + ' ' + name).toEqual(expected);
+	}
+});

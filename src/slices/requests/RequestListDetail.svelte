@@ -3,6 +3,7 @@
 	import { resolve } from '$app/paths';
 	import { Button, buttonVariants } from '$hub-ui/ui/button/index.ts';
 	import { Textarea } from '$hub-ui/ui/textarea/index.ts';
+	import NativeSelect from '$hub-ui/parts/NativeSelect.svelte';
 	import { requestDay, statusNames, targetHref, targetName, type ReplyDraft } from './list.client.ts';
 	import type { RequestClient, RequestRow } from './request.client.ts';
 
@@ -17,7 +18,7 @@
 	const editing = $derived(drafts.get(row.file));
 	let message = $state('');
 	let editButton = $state<HTMLButtonElement | null>(null);
-	let field = $state<HTMLSelectElement>();
+	let field = $state<HTMLSelectElement | null>(null);
 
 	async function edit() {
 		if (!row.request) return;
@@ -91,9 +92,9 @@
 	{#if editing}
 		<form class="space-y-2" onsubmit={save}>
 			<label class="flex items-center gap-2">상태
-				<select bind:this={field} bind:value={editing.status} disabled={editing.saving} class="rounded-md border bg-background px-2 py-1">
+				<NativeSelect bind:ref={field} bind:value={editing.status} disabled={editing.saving}>
 					{#each Object.entries(statusNames) as [value, label] (value)}<option {value}>{label}</option>{/each}
-				</select>
+				</NativeSelect>
 			</label>
 			{#if editing.status === 'done'}
 				<Textarea aria-label="답변" bind:value={editing.reply} disabled={editing.saving} required />
