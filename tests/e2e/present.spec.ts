@@ -973,8 +973,13 @@ test.describe('덱 파일의 가장자리', () => {
 		expect(await top()).toBe(0);
 		// WebKit은 키를 누르고 있는 동안 굴린다. 첫 프레임보다 먼저 떼면 굴리지 않으므로 사람이 누르는 만큼 누른다.
 		const held = { delay: 100 };
+		const scrolled = await screen.evaluateHandle((el) => ({
+			end: new Promise<void>((done) => el.addEventListener('scrollend', () => done(), { once: true }))
+		}));
 		await page.keyboard.press('ArrowDown', held);
 		await expect.poll(top).toBeGreaterThan(0);
+		// Chrome은 앞의 굴리기가 끝날 무렵에 누른 키를 버리기도 한다. 다 굴린 뒤에 다음 키를 누른다.
+		await scrolled.evaluate((o) => o.end);
 		const down = await top();
 		await page.keyboard.press('PageDown', held);
 		await expect.poll(top).toBeGreaterThan(down);
