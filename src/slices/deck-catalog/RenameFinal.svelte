@@ -17,6 +17,7 @@
 	let name = $state('');
 	let error = $state<string | null>(null);
 	let sending = $state(false);
+	let composing = false;
 	let opener: HTMLElement | undefined;
 	let life = new AbortController();
 
@@ -26,14 +27,14 @@
 		final = next;
 		name = next.name;
 		error = null;
-		sending = false;
+		sending = composing = false;
 		opener = trigger;
 		open = true;
 	}
 
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
-		if (!final || sending || !name.trim()) return;
+		if (composing || !final || sending || !name.trim()) return;
 		if (name.trim() === final.name) return close(false);
 		const { signal } = life;
 		sending = true;
@@ -59,7 +60,7 @@
 <Dialog.Root {open} onOpenChange={close}>
 	<Dialog.Content showCloseButton={false} onCloseAutoFocus={(event) => { event.preventDefault(); void tick().then(() => opener?.focus()); }}>
 		<Dialog.Header><Dialog.Title>이름 바꾸기</Dialog.Title></Dialog.Header>
-		<form class="grid gap-4" onsubmit={submit}>
+		<form class="grid gap-4" onsubmit={submit} oncompositionstart={() => { composing = true; }} oncompositionend={() => { composing = false; }}>
 			<div class="grid gap-1.5">
 				<Label for={uid + '-name'}>이름</Label>
 				<Input id={uid + '-name'} bind:value={name} disabled={sending} maxlength={60} autocomplete="off" required />

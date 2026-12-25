@@ -195,6 +195,30 @@ test('보관할 수 없는 까닭은 그대로 보관하게 두지 않고, 창�
 	expect(asked.length).toBe(3);
 });
 
+test('이름 바꾸기는 한글을 조합하는 동안의 Enter 로 보내지 않는다', async ({ page }) => {
+	await answer(page, FINALS);
+	const asked: string[] = [];
+	await page.route('**/api/finals/*', (route) => {
+		asked.push(route.request().postDataJSON().name);
+		return route.fulfill({ json: { final: row(3, '봄 학회 발표') } });
+	});
+	await page.goto('/decks/finals');
+	await hydrated(page);
+	await pick(page, '봄 학회', '이름 바꾸기…');
+	await nameField(page).fill('봄 학회 발ㅍ');
+	await nameField(page).dispatchEvent('compositionstart');
+	await nameField(page).press('Enter');
+	await page.waitForTimeout(300);
+	expect(asked).toEqual([]);
+	await expect(nameField(page)).toBeEnabled();
+	await nameField(page).fill('봄 학회 발표');
+	await nameField(page).dispatchEvent('compositionend');
+	await nameField(page).press('Enter');
+	await expect(dialog(page)).toHaveCount(0);
+	expect(asked).toEqual(['봄 학회 발표']);
+	await expect(cardNames(page).first()).toHaveText('봄 학회 발표');
+});
+
 test('쓸 수 없는 허브에서는 보관과 고치기가 잠기고 발표와 내려받기는 된다', async ({ page }) => {
 	await editable(page, '0');
 	await answer(page, FINALS, { writable: false });
