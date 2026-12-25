@@ -56,7 +56,7 @@ test('첫 덱 문서를 닫은 뒤 실제 세대를 한 번 받고, 열어 둔 �
 		await left.goto(hub.url + '/decks');
 		await delayed;
 		await left.getByRole('link', { name: '참고', exact: true }).click();
-		await expect(left.getByRole('textbox', { name: '참고 검색' })).toBeVisible();
+		await expect(left.getByRole('searchbox', { name: '참고 검색' })).toBeVisible();
 
 		await barrier.open();
 		await expect(table.getByTestId('deck-row').first()).toBeVisible({ timeout: 45_000 });

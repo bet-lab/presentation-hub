@@ -3,10 +3,11 @@
 	import { resolve } from '$app/paths';
 	import { tick, untrack } from 'svelte';
 	import { MediaQuery, SvelteMap } from 'svelte/reactivity';
-	import { Input } from '$hub-ui/ui/input/index.ts';
 	import { Skeleton } from '$hub-ui/ui/skeleton/index.ts';
 	import LoadFailure from '$hub-ui/parts/LoadFailure.svelte';
+	import SearchField from '$hub-ui/parts/SearchField.svelte';
 	import ToggleButton from '$hub-ui/parts/ToggleButton.svelte';
+	import Toolbar from '$hub-ui/parts/Toolbar.svelte';
 	import { createRequestClient, type KeepDrafts, type RequestRow, type RequestState } from './request.client.ts';
 	import { filters, listSearch, replyChanged, requestDay, requestView, statusNames, targetName, type ReplyDraft } from './list.client.ts';
 	import RequestListDetail from './RequestListDetail.svelte';
@@ -21,12 +22,15 @@
 	const narrow = new MediaQuery('(max-width: 720px)');
 	let listing = $state.raw<RequestState>();
 	let search = $state<HTMLInputElement | null>(null);
+	/** 도구 줄의 높이. 옆에 붙는 상세가 그 아래에 선다 */
+	let toolbar = $state(0);
 	let composing = false;
 	let side = $state<HTMLElement>();
 	// 줄이나 거르개를 바꾸면 상세가 사라지므로 쓰던 답은 목록이 파일별로 갖는다.
 	const drafts = new SvelteMap<string, ReplyDraft>();
 	const view = $derived(requestView(listing?.requests ?? [], query));
 	const selected = $derived(view.selected);
+	const shown = $derived(listing && !listing.loading && !listing.error ? listing : undefined);
 	// 작업 공간을 바꾸면 먼저 이전 연결을 닫고, 새 구독의 빈 상태부터 그린다.
 	const client = $derived(createRequestClient({ workspace, base: resolve('/').slice(0, -1), publish: (next) => { listing = next; } }));
 	$effect(() => {
@@ -107,25 +111,23 @@
 <svelte:window onkeydown={key} />
 
 {#key workspace}
-<div class="mx-auto w-full max-w-6xl px-3 py-5 sm:px-6" data-request-page>
-	<header class="space-y-3" data-request-header>
-		<div class="flex flex-wrap items-center gap-2">
-			<Input bind:ref={search} id="request-search" aria-label="요청 검색" placeholder="요청 검색" type="search" value={view.q}
-				oninput={edit} oncompositionstart={() => { composing = true; }}
-				oncompositionend={(event) => { composing = false; edit(event); }} class="w-full sm:w-52" />
-			<div class="flex flex-wrap gap-1" role="group" aria-label="요청 상태" data-request-filters>
-				{#each Object.entries(filters) as [status, label] (status)}
-					<ToggleButton variant="ghost" pressed={view.filter === status}
-						onclick={() => move(listSearch(query, undefined, { status }))}>{label}</ToggleButton>
-				{/each}
-			</div>
-			{#if listing && !listing.loading && !listing.error}
-				<p class="text-xs text-muted-foreground" role="status" data-request-count>{view.count}건</p>
-				{#if !listing.writable}
-					<span class="ml-auto text-xs text-muted-foreground">{listing.held ? '외부 변경을 확인하는 동안 읽기 전용입니다.' : '읽기 전용'}</span>
-				{/if}
-			{/if}
+<div class="min-w-0" data-request-page>
+	<Toolbar wrap bind:height={toolbar} data-request-header
+		status={!shown || shown.writable ? '' : shown.held ? '외부 변경을 확인하는 동안 읽기 전용입니다.' : '읽기 전용'}>
+		<SearchField bind:ref={search} id="request-search" label="요청 검색" placeholder="요청 검색" value={view.q}
+			oninput={edit} oncompositionstart={() => { composing = true; }}
+			oncompositionend={(event) => { composing = false; edit(event); }} />
+		<div class="flex flex-wrap gap-1" role="group" aria-label="요청 상태" data-request-filters>
+			{#each Object.entries(filters) as [status, label] (status)}
+				<ToggleButton variant="ghost" pressed={view.filter === status}
+					onclick={() => move(listSearch(query, undefined, { status }))}>{label}</ToggleButton>
+			{/each}
 		</div>
+		{#snippet end()}
+			{#if shown}<p class="text-2xs text-muted-foreground tabular-nums" role="status" data-request-count>{view.count}건</p>{/if}
+		{/snippet}
+	</Toolbar>
+	<div class="space-y-4 p-page">
 		{#if listing?.disconnected}
 			<p class="rounded-md border bg-muted px-3 py-2 text-xs" role="status" data-request-offline>연결이 끊겼습니다. 다시 연결되면 요청을 갱신합니다.</p>
 		{/if}
@@ -133,22 +135,21 @@
 			<LoadFailure inline message={listing.error} detail={listing.detail} retry={() => client.refresh()} />
 		{/if}
 		{#if view.ambiguous}<p role="status">같은 번호의 요청이 여러 개입니다. 목록에서 선택하세요.</p>{/if}
-	</header>
 
 	{#if !listing || listing.loading}
-		<div class="mt-4 space-y-2" role="status" aria-label="요청 불러오는 중">
+		<div class="space-y-2" role="status" aria-label="요청 불러오는 중">
 			{#each [1, 2, 3, 4] as line (line)}<Skeleton class="h-12 w-full" />{/each}
 		</div>
 	{:else if listing.error && !listing.requests.length}
 		<LoadFailure message={listing.error} detail={listing.detail} retry={() => client.refresh()} />
 	{:else if !view.count}
 		{#if !listing.error}
-			<p class="mt-4 rounded-md border px-4 py-5 text-sm text-muted-foreground">
+			<p class="rounded-md border px-4 py-5 text-sm text-muted-foreground">
 				{!listing.requests.length || (!view.q && ['active','open'].includes(view.filter)) ? '열린 요청이 없습니다.' : '조건에 맞는 요청이 없습니다.'}
 			</p>
 		{/if}
 	{:else}
-		<div class="request-columns mt-4">
+		<div class="request-columns">
 			<div class="min-w-0 space-y-2" data-request-list>
 				{#each view.groups as [deck, group], i (deck)}
 					<section class="overflow-hidden rounded-md border bg-background" aria-labelledby={'request-group-' + i}>
@@ -188,7 +189,7 @@
 				{/each}
 			</div>
 			{#if !narrow.current}
-				<aside class="side min-w-0 self-start rounded-md border bg-background" bind:this={side} aria-label="선택한 요청" data-request-side>
+				<aside class="side min-w-0 self-start rounded-md border bg-background" style:--covered={toolbar + 'px'} bind:this={side} aria-label="선택한 요청" data-request-side>
 					{#if selected}
 						{#key selected.file}
 							<RequestListDetail row={selected} {client} {drafts} writable={listing.writable} {close} />
@@ -200,12 +201,16 @@
 			{/if}
 		</div>
 	{/if}
+	</div>
 </div>
 {/key}
 
 <style>
 	.request-columns { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); }
-	.side { position: sticky; top: calc(var(--spacing-bar) + 1rem); max-height: calc(100dvh - var(--spacing-bar) - 2rem); overflow: auto; }
+	.side {
+		--top: calc(var(--spacing-bar) + var(--covered) + var(--spacing-page));
+		position: sticky; top: var(--top); max-height: calc(100dvh - var(--top) - var(--spacing-page)); overflow: auto;
+	}
 	.request-row { display: grid; width: 100%; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0.625rem; min-height: 3.25rem; padding: 0.375rem 0.75rem; text-align: left; }
 	.request-row:hover { background: var(--accent); }
 	.request-row.chosen { background: var(--muted); }

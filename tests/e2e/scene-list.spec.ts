@@ -685,9 +685,11 @@ test('390px 폭에서 장면 화면이 가로로 넘치지 않는다', async ({ 
 		await expect(first).toBeHidden();
 		await toggle.click();
 		await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-		await expect(first).toHaveCSS('width', '116px');
-		await expect(first.locator('[data-picture]')).toHaveCSS('width', '104px');
-		await expect(first.locator('[data-picture]')).toHaveCSS('height', '58.5px');
+		// 좌우 여백 16px 을 뺀 폭을 셋으로 나눈다
+		expect((await first.boundingBox())?.width).toBeCloseTo(113.3, 0);
+		const picture = await first.locator('[data-picture]').boundingBox();
+		expect(picture?.width).toBeCloseTo(101.3, 0);
+		expect(picture?.height).toBeCloseTo(57, 0);
 		const top = (await first.boundingBox())?.y;
 		// 한 줄에 카드 셋이 놓인다. 넷째 카드부터 다음 줄이다
 		expect(top).toBe((await sceneItem(page, 'chart').boundingBox())?.y);

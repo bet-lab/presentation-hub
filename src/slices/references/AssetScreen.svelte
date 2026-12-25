@@ -2,9 +2,10 @@
 	import { onMount, tick } from 'svelte';
 	import { SvelteURLSearchParams } from 'svelte/reactivity';
 	import { Button } from '$hub-ui/ui/button/index.ts';
-	import { Input } from '$hub-ui/ui/input/index.ts';
 	import LoadFailure from '$hub-ui/parts/LoadFailure.svelte';
+	import SearchField from '$hub-ui/parts/SearchField.svelte';
 	import ToggleButton from '$hub-ui/parts/ToggleButton.svelte';
+	import Toolbar from '$hub-ui/parts/Toolbar.svelte';
 	import { assetCatalog, kinds, type AssetCatalog } from './asset-screen.client.ts';
 	import { panelEscape } from './keyboard.client.ts';
 	import { isGreeting, watchHold, watchMissed } from './library-events.client.ts';
@@ -109,42 +110,44 @@
 
 <svelte:window onkeydown={escape} onoffline={offline} ononline={connect} />
 
-<div class="min-w-0 space-y-4 p-4 wrap-anywhere break-keep md:p-6" data-library>
+<div class="min-w-0 wrap-anywhere break-keep" data-library>
+{#if !extracting}
+	<Toolbar wrap status={message || (catalog && !catalog.writable ? '읽기 전용' : '')}>
+		<SearchField label="애셋 검색" placeholder="제목, 태그, 원본 검색" bind:value={text} />
+		<div role="group" aria-label="애셋 종류" class="flex flex-wrap gap-1">
+			<ToggleButton variant="ghost" pressed={!filter} onclick={() => filter = ''}>전체</ToggleButton>
+			{#each Object.entries(kinds) as [kind, name] (kind)}
+				{#if available.has(kind)}
+					<ToggleButton variant="ghost" pressed={filter === kind} onclick={() => filter = kind}>{name}</ToggleButton>
+				{/if}
+			{/each}
+		</div>
+		{#snippet end()}
+			{#if catalog}<p class="text-2xs text-muted-foreground tabular-nums">애셋 {catalog.assets.length}개</p>{/if}
+			<Button bind:ref={add} disabled={!writable} onclick={() => view('?new=1')}>참고에서 뽑기</Button>
+		{/snippet}
+	</Toolbar>
+{/if}
+<div class="space-y-4 p-page">
 	{#if failure}<LoadFailure inline={!!catalog} message={failure} retry={reload} />{/if}
 	{#if disconnected}<p role="status">연결이 끊겼습니다. 다시 연결되면 목록을 갱신합니다. <Button variant="outline" onclick={connect}>다시 연결</Button></p>{/if}
-	{#if message}<p role="status">{message}</p>{/if}
 	{#if !catalog}
 		{#if !failure}<p role="status">애셋을 불러오는 중입니다.</p>{/if}
 	{:else}
-		{#if !catalog.writable}<p class="text-muted-foreground">읽기 전용</p>{/if}
 		{#if extracting}
+			{#if !catalog.writable}<p class="text-muted-foreground">읽기 전용</p>{/if}
 			<div bind:this={panel} tabindex="-1" class="outline-none">
 				<ExtractAsset {api} {library} {writable} sources={catalog.sources} {from} query={search}
 					close={() => view('')} saved={(id) => view(`?item=${id}`, true)} />
 			</div>
 		{:else}
-			<div class="flex flex-wrap items-center gap-2">
-				<h2 class="mr-auto text-base font-semibold">보관한 애셋 <span class="text-muted-foreground tabular-nums">{catalog.assets.length}</span></h2>
-				<Button bind:ref={add} disabled={!writable} onclick={() => view('?new=1')}>참고에서 뽑기</Button>
-			</div>
 			{#if !catalog.assets.length}
-				<div class="space-y-2 border-y border-border py-12 text-center">
-					<p class="text-base font-semibold">아직 애셋이 없습니다.</p>
+				<div class="space-y-2 py-12 text-center">
+					<p class="text-sm font-semibold">아직 애셋이 없습니다.</p>
 					<p class="text-muted-foreground">참고에서 그림, 영상, 색이나 서체를 골라 보관하세요.</p>
 					<Button variant="outline" href={library}>참고 보기</Button>
 				</div>
 			{:else}
-				<div class="flex flex-wrap items-center justify-between gap-2 border-y border-border py-2">
-					<div role="group" aria-label="애셋 종류" class="flex flex-wrap gap-1">
-						<ToggleButton variant="ghost" pressed={!filter} onclick={() => filter = ''}>전체</ToggleButton>
-						{#each Object.entries(kinds) as [kind, name] (kind)}
-							{#if available.has(kind)}
-								<ToggleButton variant="ghost" pressed={filter === kind} onclick={() => filter = kind}>{name}</ToggleButton>
-							{/if}
-						{/each}
-					</div>
-					<Input aria-label="애셋 검색" placeholder="제목, 태그, 원본 검색" class="sm:max-w-64" type="search" bind:value={text} />
-				</div>
 				<div class={['grid items-start gap-5', selected && 'lg:grid-cols-[minmax(0,1fr)_minmax(20rem,36%)]']}>
 					<div class="grid grid-cols-[repeat(auto-fill,minmax(min(100%,16rem),1fr))] gap-4" bind:this={grid}>
 						{#each visible as asset (asset.id)}
@@ -173,4 +176,5 @@
 			{/if}
 		{/if}
 	{/if}
+</div>
 </div>

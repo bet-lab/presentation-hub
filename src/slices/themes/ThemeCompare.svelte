@@ -5,6 +5,7 @@
 	import LoadFailure from '$hub-ui/parts/LoadFailure.svelte';
 	import NativeSelect from '$hub-ui/parts/NativeSelect.svelte';
 	import ToggleButton from '$hub-ui/parts/ToggleButton.svelte';
+	import Toolbar from '$hub-ui/parts/Toolbar.svelte';
 	import Grid from '@lucide/svelte/icons/grid-2x2';
 	import Columns from '@lucide/svelte/icons/columns-2';
 	import Circle from '@lucide/svelte/icons/circle';
@@ -236,7 +237,7 @@
 	<div class="flex items-center gap-1" role="group" aria-label="정지 자리">
 		<!-- design-lint: arrow-only — 이전 정지 자리 -->
 		<Button variant="outline" size="icon" aria-label="이전 정지 자리" disabled={stop <= 0} onclick={() => jump(stop - 1)}><Left /></Button>
-		<NativeSelect aria-label="정지 자리 선택" class="tabular-nums" disabled={!total} value={stop} onchange={(e) => jump(Number(e.currentTarget.value))}>
+		<NativeSelect aria-label="정지 자리 선택" class="w-30 tabular-nums" disabled={!total} value={stop} onchange={(e) => jump(Number(e.currentTarget.value))}>
 			{#if !total}<option value={0}>자리 없음</option>{/if}
 			{#each Array.from({ length: total }, (_, i) => i) as i (i)}<option value={i}>{caption(i)} / {total}</option>{/each}
 		</NativeSelect>
@@ -285,15 +286,14 @@
 
 {#snippet selector()}
 	<label>테마
-		<NativeSelect aria-label="테마 선택" class="max-w-48" value={selectedId} onchange={(e) => choose(e.currentTarget.value)}>
+		<NativeSelect aria-label="테마 선택" class="w-36 max-sm:w-32" disabled={!choices.length} value={selectedId} onchange={(e) => choose(e.currentTarget.value)}>
 			{#each choices as theme (theme.id)}<option value={theme.id}>{theme.name}</option>{/each}
 		</NativeSelect>
 	</label>
 {/snippet}
 
-<div class="min-w-0 space-y-4 p-page break-keep wrap-anywhere md:p-6 [&_button]:transition-none" data-comparison>
-	<div class="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
-		<div class="flex min-w-0 max-w-full flex-wrap items-center gap-3">
+<div class="min-w-0 break-keep wrap-anywhere [&_button]:transition-none" data-comparison>
+	<Toolbar wrap status={copied}>
 			{#if large}
 				<div class="flex min-w-0 flex-wrap items-center gap-1" role="group" aria-label="테마 선택">
 					{#each rows as theme (theme.id)}
@@ -305,14 +305,14 @@
 				{#if choices.length > rows.length}{@render selector()}{/if}
 			{:else}
 				<label>덱
-					<NativeSelect aria-label="비교할 덱" class="max-w-48" value={deck} onchange={(e) => update({ deck: e.currentTarget.value, stop: '0' })}>
+					<NativeSelect aria-label="비교할 덱" class="w-44" value={deck} onchange={(e) => update({ deck: e.currentTarget.value, stop: '0' })}>
 						<option value="">테마 견본 덱</option>
 						{#if deck && !decks.some((d) => d.id === deck)}<option value={deck}>{deck}</option>{/if}
 						{#each decks as choice (choice.id)}<option value={choice.id}>{choice.title || choice.id}</option>{/each}
 					</NativeSelect>
 				</label>
 				<label>묶음
-					<NativeSelect aria-label="묶음" class="max-w-48" value={params.get('set') ?? ''} onchange={(e) => update({ set: e.currentTarget.value, theme: null, other: null })}>
+					<NativeSelect aria-label="묶음" class="w-36 max-sm:w-32" value={params.get('set') ?? ''} onchange={(e) => update({ set: e.currentTarget.value, theme: null, other: null })}>
 						<option value="">전체</option>
 						{#each sets as id (id)}
 							{@const name = directory?.sets.find((set) => set.id === id)?.name ?? id}
@@ -324,7 +324,7 @@
 				{@render selector()}
 				{#if pair && other}
 					<label>상대
-						<NativeSelect aria-label="상대 테마" class="max-w-48" value={other.id} onchange={(e) => update({ other: e.currentTarget.value })}>
+						<NativeSelect aria-label="상대 테마" class="w-36 max-sm:w-32" value={other.id} onchange={(e) => update({ other: e.currentTarget.value })}>
 							{#each choices.filter((theme) => theme !== selected) as theme (theme.id)}
 								<option value={theme.id}>{theme.name}</option>
 							{/each}
@@ -332,8 +332,7 @@
 					</label>
 				{/if}
 			{/if}
-		</div>
-		<div class="flex flex-wrap items-center gap-3">
+		{#snippet end()}
 			{@render paging()}
 			{#if large}
 				<Button variant="outline" id="close-stage" onclick={close}><X />크게 보기 닫기</Button>
@@ -343,8 +342,9 @@
 					<ToggleButton pressed={pair} onclick={() => update({ view: 'pair', theme: selectedId, other: other?.id ?? null })}><Columns />나란히</ToggleButton>
 				</div>
 			{/if}
-		</div>
-	</div>
+		{/snippet}
+	</Toolbar>
+	<div class="space-y-4 p-page">
 	{#if unread}<LoadFailure inline={!!catalog} message={unread} retry={reread} />{/if}
 	{#each errors.filter((entry) => !(large ? entry.theme === selectedId : rows.some((t) => t.id === entry.theme))) as error, i (i)}
 		<p data-theme-error={error.theme}>{error.theme} {error.message}</p>
@@ -405,7 +405,7 @@
 			</div>
 		{/if}
 	</div>
-	<span role="status" class="text-muted-foreground">{copied}</span>
+	</div>
 </div>
 
 <style>

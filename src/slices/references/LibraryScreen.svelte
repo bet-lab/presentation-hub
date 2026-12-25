@@ -40,6 +40,8 @@
 	// 묶음의 조각에서 항목 전체를 고르면 같은 위치를 유지하되 기본 조각을 다시 고르지 않는다.
 	const piece = $derived(query.has('piece') ? query.get('piece') || undefined : selected?.piece);
 	let focused = $state<string>();
+	/** 도구 줄의 높이. 옆에 붙는 상세가 그 아래에 선다 */
+	let toolbar = $state(0);
 	let grid: HTMLDivElement | undefined = $state();
 	let panel: HTMLElement | undefined = $state();
 	let linkedItem = untrack(() => query.get('item'));
@@ -202,7 +204,9 @@
 	{/if}
 {/snippet}
 
-<div class="min-w-0 space-y-4 p-4 wrap-anywhere break-keep md:p-6 [&_button]:transition-none" data-library>
+<div class="min-w-0 wrap-anywhere break-keep [&_button]:transition-none" data-library>
+<Filters {filters} {tags} status={pending ? '장면을 준비하고 있습니다.' : ''} change={filter} bind:height={toolbar} />
+<div class="space-y-4 p-page">
 	{#if session.error && data}
 		<LoadFailure inline message={session.error} detail={session.detail} retry={() => session.refresh()} />
 	{/if}
@@ -210,12 +214,9 @@
 		<p role="alert">변경 알림이 끊겼습니다. 초안을 유지한 채 다시 연결하고 있습니다.</p>
 	{/if}
 	{#if data}<RemovedDrafts {session} {data} />{/if}
-	{#if pending}
-		<p role="status" class="text-muted-foreground">장면을 준비하고 있습니다.</p>
-	{:else if !generation}
+	{#if !pending && !generation}
 		<LoadFailure inline message="장면 정보를 불러오지 못했습니다." retry={refresh} />
 	{/if}
-	<Filters {filters} {tags} change={filter} />
 	{#if data}
 		<div class={['grid items-start gap-4', selected && 'lg:grid-cols-[minmax(0,1fr)_minmax(22rem,36%)]']}>
 			<div class="min-w-0 space-y-4">
@@ -259,8 +260,8 @@
 			{#if selected}
 				{@const item = selected.item}
 				{@const editor = session.items.get(item.id)}
-				<aside bind:this={panel} tabindex="-1" aria-labelledby="library-detail-title"
-					class="min-w-0 scroll-mt-12 space-y-3 border border-border bg-background p-3 lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)] lg:overflow-y-auto">
+				<aside bind:this={panel} tabindex="-1" aria-labelledby="library-detail-title" style:--covered={toolbar + 'px'}
+					class="library-detail min-w-0 space-y-3 border border-border bg-background p-3 lg:sticky lg:overflow-y-auto">
 					<div class="flex items-start justify-between gap-2">
 						<div class="min-w-0 space-y-0.5" aria-live="polite">
 							<p class="text-muted-foreground">{[kinds[item.kind], ...item.tags].join(' · ')}</p>
@@ -298,6 +299,7 @@
 		</div>
 	{/if}
 </div>
+</div>
 {#if copied}
 	<div class="fixed right-4 bottom-4 z-60 flex max-w-[calc(100%-2rem)] items-center gap-2 border border-border bg-popover px-3 py-2 wrap-anywhere">
 		<p role="status" class="select-all">{copied}</p>
@@ -308,6 +310,15 @@
 <style>
 	.library-grid {
 		grid-template-columns: repeat(auto-fill, minmax(min(100%, 10.5rem), 1fr));
+	}
+
+	.library-detail { scroll-margin-top: calc(var(--spacing-bar) + var(--spacing-field)); }
+	/* 도구 줄은 48rem 부터 붙는다 */
+	@media (width >= 48rem) {
+		.library-detail { --top: calc(var(--spacing-bar) + var(--covered) + var(--spacing-page)); scroll-margin-top: var(--top); }
+	}
+	@media (width >= 64rem) {
+		.library-detail { top: var(--top); max-height: calc(100dvh - var(--top) - var(--spacing-page)); }
 	}
 
 	.library-grid.dense {

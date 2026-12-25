@@ -129,7 +129,7 @@ test('참고의 한글 검색·거르개·크기·조각은 방문 기록을 늘
 	page.on('request', (req) => {
 		if (req.isNavigationRequest() || new URL(req.url()).pathname.endsWith('/__data.json')) asked.push(req.url());
 	});
-	const field = page.getByRole('textbox', { name: '참고 검색' });
+	const field = page.getByRole('searchbox', { name: '참고 검색' });
 	await field.focus();
 	// 실제 한국어 입력기를 켤 수 없어 조합 중인 입력과 확정 사건을 따로 보낸다.
 	await field.evaluate((el: HTMLInputElement) => {

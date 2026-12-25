@@ -35,7 +35,7 @@
 
 <button
 	type="button" aria-expanded={expanded} aria-controls={id} disabled={!interactive}
-	class="flex min-h-9 w-full items-center gap-field bg-muted px-pane text-left outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset md:px-page"
+	class="flex min-h-bar w-full items-center gap-field bg-muted px-page text-left outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
 	onclick={() => (expanded = !expanded)}
 >
 	<LayoutGridIcon aria-hidden="true" class="size-3.5 shrink-0" />
@@ -47,7 +47,7 @@
 
 <ul
 	{id} hidden={!expanded}
-	class="grid max-h-72 grid-cols-3 items-start gap-1.5 overflow-y-auto border-t px-pane py-2 sm:grid-cols-4 md:grid-cols-[repeat(auto-fill,minmax(calc(var(--spacing)*30),1fr))] md:gap-field md:px-page"
+	class="grid max-h-72 grid-cols-3 items-start gap-1.5 overflow-y-auto border-t px-page py-2 sm:grid-cols-4 md:grid-cols-[repeat(auto-fill,minmax(calc(var(--spacing)*30),1fr))] md:gap-field"
 >
 	{#each groups as [key, family] (key)}
 		{@const singleError = family.length === 1 && errors.some((error) => error.scene === family[0]?.id)}

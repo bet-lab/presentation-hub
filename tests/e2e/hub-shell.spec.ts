@@ -706,7 +706,7 @@ test('명령 팔레트가 참고 id를 열고 한글 조합 밖에서만 참고 
 	await page.keyboard.press('Enter');
 	await expect(page).toHaveURL((url) => url.pathname === '/library' && url.searchParams.get('item') === DECK);
 	await expect(tile(page, DECK)).toHaveAttribute('aria-pressed', 'true');
-	const field = page.getByRole('textbox', { name: '참고 검색' });
+	const field = page.getByRole('searchbox', { name: '참고 검색' });
 	for (const key of ['?', '/']) {
 		expect(await dispatchKey(page, { key, code: 'Slash', shiftKey: key === '?', isComposing: true })).toBe(true);
 	}

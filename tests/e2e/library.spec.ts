@@ -27,7 +27,7 @@ test('종류와 태그·즐겨찾기·id 검색은 해당 항목만 남기고 �
 	const tag = page.getByRole('combobox', { name: '태그' });
 	await tag.selectOption('읽기 순서');
 	await expect.poll(() => entries(page)).toEqual([SITE, TASTE]);
-	const search = page.getByRole('textbox', { name: '참고 검색' });
+	const search = page.getByRole('searchbox', { name: '참고 검색' });
 	await search.fill(TASTE);
 	await expect.poll(() => entries(page)).toEqual([TASTE]);
 	await button(page, '즐겨찾기').click();

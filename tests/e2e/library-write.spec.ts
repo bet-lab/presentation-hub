@@ -83,7 +83,7 @@ test('키보드로 사이드바부터 복사와 판정까지 마치고 연결된
 	await tabTo(page, page.getByRole('link', { name: '참고', exact: true }));
 	await page.keyboard.press('Enter');
 	await expect(page).toHaveURL(hub.url + '/library');
-	await tabTo(page, page.getByRole('textbox', { name: '참고 검색' }));
+	await tabTo(page, page.getByRole('searchbox', { name: '참고 검색' }));
 	await page.keyboard.type(SITE);
 	const entry = tile(page, SITE);
 	await expect(page.locator('button[data-entry]')).toHaveCount(1);
