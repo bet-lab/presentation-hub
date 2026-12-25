@@ -1,9 +1,9 @@
 // 덧씌운 값을 사람과 에이전트가 읽는 글로 적고, 같은 장면의 다른 구간에 퍼뜨릴 편집을 만든다.
-import type { AdjustPlace, EditJson } from './edit.client.ts';
-import type { EditorView } from './editor.client.ts';
+import { applyEdit, type AdjustPlace, type EditJson } from './edit.client.ts';
+import type { EditorPart, EditorView } from './editor.client.ts';
 import type { PickedJson } from './element-tool.wire.ts';
 import type { AdjustJson, DeckJson } from './format.wire.ts';
-import { propAt } from './inspector.client.ts';
+import { propAt, submit } from './inspector.client.ts';
 import { pathOf } from './overlay.values.ts';
 import type { FieldJson } from './ports.ts';
 
@@ -88,3 +88,12 @@ export function spreadEdit(view: EditorView, picked: PickedJson, whole: boolean,
 /** 두 덱에서 덧씌운 값이 달라진 구간의 수 */
 export const changedCount = (before: DeckJson, after: DeckJson): number =>
 	after.segments.filter((row, index) => JSON.stringify(row.adjust) !== JSON.stringify(before.segments[index]?.adjust)).length;
+
+/** 퍼뜨리고 값이 달라진 구간의 수를 낸다. 하지 못했으면 속성 칸에 적을 까닭이다 */
+export function commitSpread(part: EditorPart, op: EditJson): number | string {
+	const { deck, generation } = part.actions.current();
+	const issue = submit(part, op);
+	if (!issue) return changedCount(deck, part.actions.current().deck);
+	const tried = applyEdit(deck, op, generation.sceneMetas);
+	return tried.ok && changedCount(deck, tried.deck) === 0 ? '같은 장면의 다른 구간은 이미 이 값과 같습니다.' : issue;
+}

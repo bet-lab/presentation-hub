@@ -9,7 +9,7 @@
 	import { roleFont } from './deck-type.client.ts';
 	import { copyReference } from './editor-tab.svelte.ts';
 	import type { EditorPart } from './editor.client.ts';
-	import { changedCount, elementLine, spreadEdit, twinsOf } from './element-summary.client.ts';
+	import { commitSpread, elementLine, spreadEdit, twinsOf } from './element-summary.client.ts';
 	import { MOVE_LIMIT, WIDTH_LIMIT } from './element-drag.client.ts';
 	import type { ElementTool } from './element-tool.svelte.ts';
 	import type { FieldJson } from './ports.ts';
@@ -72,16 +72,13 @@
 	}
 
 	function spread() {
-		const before = actions.current().deck;
-		const op = picked && spreadEdit(actions.current(), picked, tool.whole, tool);
+		const now = actions.current();
+		const op = picked && spreadEdit(now, picked, tool.whole, tool);
 		if (!op) return;
-		if (!actions.commit(op)) {
-			issue = actions.current().writable ? '같은 장면의 다른 구간은 이미 이 값과 같습니다.' : '';
-			return;
-		}
-		issue = '';
+		const count = commitSpread({ view: now, actions }, op);
+		issue = typeof count === 'string' ? count : '';
+		if (issue) return;
 		const after = actions.current().deck;
-		const count = changedCount(before, after);
 		showResult(op.items.some(({ values }) => values) ? `같은 장면의 다른 구간 ${count}개에 이 요소의 값을 적용했습니다.` : `같은 장면의 다른 구간 ${count}개에서 이 요소를 원래대로 되돌렸습니다.`, {
 			id: 'element-spread', action: {
 				label: '되돌리기',

@@ -1,8 +1,8 @@
 // 덧씌운 값을 적는 글과, 같은 장면의 다른 구간에 퍼뜨리는 편집.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { applyEdit } from './edit.client.ts';
-import type { EditorView } from './editor.client.ts';
-import { changedCount, elementLine, itemName, lackOf, spreadEdit, twinsOf, valueTexts } from './element-summary.client.ts';
+import type { EditorActions, EditorView } from './editor.client.ts';
+import { changedCount, commitSpread, elementLine, itemName, lackOf, spreadEdit, twinsOf, valueTexts } from './element-summary.client.ts';
 import type { PickedJson } from './element-tool.wire.ts';
 import type { AdjustJson } from './format.wire.ts';
 import type { SceneMetaJson } from './ports.ts';
@@ -95,5 +95,33 @@ describe('같은 장면에 적용', () => {
 		expect(spread(own)).toHaveProperty('items', [one]);
 		expect(spread(undefined, all)).toHaveProperty('items', [every]);
 		expect(spread()).toHaveProperty('items', [{ ...every, values: null }, { ...one, values: null }]);
+	});
+
+	it('바뀐 구간의 수를 내고, 하지 못했으면 덱 검사의 까닭을, 바뀐 것이 없을 때만 이미 같다고 적는다', () => {
+		const run = (adjust: AdjustJson[], other?: AdjustJson[]) => {
+			let view = open(adjust);
+			view = { ...view, deck: { ...view.deck, segments: view.deck.segments.map((row) => (row.id === 'c' && other ? { ...row, adjust: other } : row)) } };
+			const notify = vi.fn();
+			const actions: EditorActions = {
+				current: () => view, notify, cancel: vi.fn(), preview: vi.fn(() => true), select: vi.fn(), choose: vi.fn(), draft: () => vi.fn(), lost: vi.fn(),
+				saved: async () => true, freshId: () => 'x', media: vi.fn(),
+				commit(op) {
+					const result = applyEdit(view.deck, op, { scenes: [meta] });
+					if (!result.ok) notify(result.errors);
+					if (!result.ok || changedCount(view.deck, result.deck) === 0) return false;
+					view = { ...view, deck: result.deck };
+					return true;
+				}
+			};
+			const op = spreadEdit(view, picked, false, { own: adjust[0] });
+			if (!op) throw new Error('편집이 없다');
+			return { first: commitSpread({ view, actions }, op), second: commitSpread({ view, actions }, op), notify };
+		};
+		const item = { at: '/points/0', text: '가', size: 40 };
+		expect(run([item])).toMatchObject({ first: 3, second: '같은 장면의 다른 구간은 이미 이 값과 같습니다.' });
+		const full = run([item], Array.from({ length: 100 }, (_, n) => ({ at: `1/${n + 1}`, tag: 'p', size: 20 })));
+		expect(full.first).toContain('100개까지');
+		// 까닭은 속성 칸이 적는다. 알림으로 한 번 더 내지 않는다
+		expect(full.notify).not.toHaveBeenCalled();
 	});
 });
