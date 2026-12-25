@@ -3,7 +3,7 @@
 	import { resolve } from '$app/paths';
 	import { Button, buttonVariants } from '$hub-ui/ui/button/index.ts';
 	import * as Menu from '$hub-ui/ui/dropdown-menu/index.ts';
-	import * as Dialog from '$hub-ui/ui/dialog/index.ts';
+	import * as Dialog from '$hub-ui/parts/dialog/index.ts';
 	import { Textarea } from '$hub-ui/ui/textarea/index.ts';
 	import { createRequestClient, type KeepDrafts, type OpenEvents, type RequestClient, type RequestState } from './request.client.ts';
 	import {
@@ -382,7 +382,7 @@
 {@render children({ tools, side, overlay, active, regions, requests, expanded: writing || (!active && id !== null) })}
 
 <Dialog.Root bind:open={dialog}>
-	<Dialog.Content showCloseButton={false} onCloseAutoFocus={(event) => {
+	<Dialog.Content closable={false} onCloseAutoFocus={(event) => {
 		event.preventDefault();
 		if (writing) focusField();
 	}}>

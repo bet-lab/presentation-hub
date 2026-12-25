@@ -1,7 +1,6 @@
 <script lang="ts">
 	import { tick } from 'svelte';
-	import { Button } from '$hub-ui/ui/button/index.ts';
-	import * as Dialog from '$hub-ui/ui/dialog/index.ts';
+	import * as Dialog from '$hub-ui/parts/dialog/index.ts';
 	import { itemPieces } from './item.wire.ts';
 	import { capture, tilePiece, sceneImage, type SceneSource } from './pictures.client.ts';
 	import type { Catalog } from './browser.client.ts';
@@ -64,14 +63,13 @@
 {/if}
 
 <Dialog.Root bind:open>
-	<Dialog.Content showCloseButton={false} class="max-h-[90dvh] overflow-y-auto break-keep wrap-anywhere sm:max-w-3xl"
+	<Dialog.Content class="max-h-[90dvh] overflow-y-auto break-keep wrap-anywhere sm:max-w-3xl"
 		onCloseAutoFocus={(event) => { event.preventDefault(); void tick().then(() => opener?.focus()); }}>
 		{#if entry}
-			<div class="flex items-center justify-between gap-2">
+			<Dialog.Header>
 				<Dialog.Title>{entry.title}</Dialog.Title>
-				<Button variant="outline" onclick={() => open = false}>출처 닫기</Button>
-			</div>
-			<Dialog.Description>{piece ? tilePiece(entry, piece) + ' · ' : ''}{took}</Dialog.Description>
+				<Dialog.Description>{piece ? tilePiece(entry, piece) + ' · ' : ''}{took}</Dialog.Description>
+			</Dialog.Header>
 			<LibraryDetail item={entry} {piece} sheetNumber={sheet} {source}
 				{api} canvasVersion={directory?.canvasVersions?.[entry.id] ?? source.revision}
 				{copy} choose={(value, page) => { piece = value; sheet = page?.toString() ?? null; }} />

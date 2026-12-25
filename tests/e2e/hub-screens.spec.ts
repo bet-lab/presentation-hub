@@ -88,3 +88,43 @@ for (const [path, api, name] of [
 		expect(await place(target)).toEqual(before);
 	});
 }
+
+// 창을 여는 법과, 아래에 닫는 단추가 따로 있으면 그 이름
+const DIALOGS: { name: string; open(page: Page): Promise<void>; footer?: string }[] = [
+	{ name: '새 덱', open: (page) => page.getByRole('button', { name: '새 덱', exact: true }).click(), footer: '취소' },
+	{ name: '단축키', open: (page) => page.keyboard.press('?') },
+	{ name: '새 실험', open: async (page) => {
+		await page.getByTestId('workspace-menu').click();
+		await page.getByRole('menuitem', { name: '새 실험' }).click();
+	}, footer: '닫기' },
+	{ name: '동기화', open: (page) => page.getByRole('button', { name: /동기화 상태$/ }).click() }
+];
+for (const { name, open, footer } of DIALOGS) {
+	test(`${name} 대화 상자의 제목 크기, 단추 높이와 닫는 단추는 다른 창과 같다`, async ({ page }) => {
+		await page.route('**/api/hub/sync', (route) => route.fulfill({ json: {
+			sync: { report: { state: 'synced', stage: 'done', problem: null, retry: 'none', experiment: null }, lastSyncedAt: '2026-12-21T18:39:00Z', running: false },
+			writeBlocked: false, cleanup: null
+		} }));
+		await page.route('**/api/library', async (route) => {
+			const response = await route.fetch();
+			await route.fulfill({ response, json: { ...await response.json(), writable: true } });
+		});
+		await page.goto('/decks');
+		await expect(page.getByRole('button', { name: /동기화 상태$/ })).toBeVisible();
+		await open(page);
+		const dialog = page.getByRole('dialog');
+		const title = dialog.locator('[data-slot="dialog-title"]');
+		await expect(title).toHaveCSS('font-size', '14px');
+		await expect(title).toHaveCSS('font-weight', '600');
+		await expect(title.locator('*').or(title).last()).toHaveCSS('font-size', '14px');
+		// 창을 넓히는 등장 움직임이 끝난 뒤 잰다
+		await dialog.evaluate((node) => Promise.all(node.getAnimations().map((animation) => animation.finished)));
+		const close = dialog.getByRole('button', { name: footer ?? '닫기', exact: true });
+		await expect(close).toHaveCount(1);
+		for (const button of await dialog.getByRole('button').all()) {
+			expect(await button.evaluate((node: HTMLElement) => node.offsetHeight)).toBe(footer === undefined && await button.getAttribute('aria-label') === '닫기' ? 24 : 28);
+		}
+		await close.click();
+		await expect(dialog).toHaveCount(0);
+	});
+}

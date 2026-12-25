@@ -6,9 +6,8 @@
 	import ClockIcon from '@lucide/svelte/icons/clock';
 	import HistoryIcon from '@lucide/svelte/icons/history';
 	import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
-	import XIcon from '@lucide/svelte/icons/x';
 	import { Button } from '$hub-ui/ui/button/index.ts';
-	import * as Dialog from '$hub-ui/ui/dialog/index.ts';
+	import * as Dialog from '$hub-ui/parts/dialog/index.ts';
 	import CleanupHistory from './CleanupHistory.svelte';
 	import { FIRST_CHECK_DELAY } from './first-check.client.ts';
 	import { requestSyncStatus } from './sync-status.client.ts';
@@ -185,27 +184,26 @@
 		{#if sync?.lastSyncedAt}
 			<p class="tabular-nums text-muted-foreground">마지막 동기화 <time datetime={sync.lastSyncedAt}>{date.format(new Date(sync.lastSyncedAt))}</time> (한국 시간)</p>
 		{/if}
-		<Button variant="outline" size="sm" class="aria-disabled:opacity-60" aria-disabled={retryDisabled} onclick={() => void refresh('POST')}>
+		<Button variant="outline" class="aria-disabled:opacity-60" aria-disabled={retryDisabled} onclick={() => void refresh('POST')}>
 			{running ? '동기화 중' : '지금 동기화'}
 		</Button>
 	</div>
 {/snippet}
 
 <Dialog.Root bind:open>
-	<Dialog.Content showCloseButton={false} class="max-h-[calc(100dvh-1.5rem)] max-w-[calc(100%-1.5rem)] gap-3 overflow-y-auto shadow-lg ring-border sm:max-w-156"
+	<Dialog.Content class="max-h-[calc(100dvh-1.5rem)] max-w-[calc(100%-1.5rem)] gap-3 overflow-y-auto shadow-lg ring-border sm:max-w-156"
 		data-testid="sync-dialog"
 		onOpenAutoFocus={(event) => { event.preventDefault(); title?.focus(); }}
 		onCloseAutoFocus={restoreFocus}>
-		<Dialog.Header class="gap-1 pr-10">
-			<Dialog.Title bind:ref={title} tabindex={-1} class="text-base focus-visible:outline-ring">라이브 상태</Dialog.Title>
+		<Dialog.Header>
+			<Dialog.Title bind:ref={title} tabindex={-1} class="focus-visible:outline-ring">라이브 상태</Dialog.Title>
 			<Dialog.Description class="sr-only">{sync && cleanup ? '원격 동기화 상태와 이 기기의 정리 기록을 확인합니다.' : sync ? '원격 동기화 상태를 확인합니다.' : '이 기기의 정리 기록을 확인합니다.'}</Dialog.Description>
 		</Dialog.Header>
-		<Button variant="ghost" size="icon-sm" aria-label="라이브 상태 닫기" class="absolute right-2 top-2" onclick={() => (open = false)}><XIcon aria-hidden="true" /></Button>
 
 		{#if blocked}
 			<section aria-label="라이브 쓰기 제한" class="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-warning/30 bg-warning/5 p-3">
 				<p class="min-w-0 flex-1 text-xs">현재 라이브 저장과 실험 반영이 중지되었습니다.</p>
-				<Button variant="outline" size="sm" onclick={() => { reviewOnClose = true; open = false; }}>
+				<Button variant="outline" onclick={() => { reviewOnClose = true; open = false; }}>
 					{reviewAction ?? '쓰기 상태 확인'}
 				</Button>
 			</section>
@@ -218,7 +216,7 @@
 					{:else}동기화 요청의 응답을 받지 못했습니다. 서버에서 다시 읽은 상태를 표시합니다.{/if}
 				</p>
 				{#if readFailed}
-					<Button variant="outline" size="sm" aria-disabled={reading} onclick={() => void refresh()}>상태 다시 읽기</Button>
+					<Button variant="outline" aria-disabled={reading} onclick={() => void refresh()}>상태 다시 읽기</Button>
 				{/if}
 			</div>
 		{/if}
