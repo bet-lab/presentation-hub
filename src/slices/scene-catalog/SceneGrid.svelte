@@ -1,10 +1,14 @@
-<!-- 그림과 선택 단추를 따로 유지한다. 한 카드의 빌드 실패나 그림 교체가 이웃 카드의 그림·초점에 닿지 않는다. -->
+<!--
+	그림과 선택 단추를 따로 유지한다. 한 카드의 빌드 실패나 그림 교체가 이웃 카드의 그림·초점에 닿지 않는다.
+	격자는 Tab 한 번으로 지난다. 안에서는 방향키와 Home·End 로 초점만 옮기고, Enter 나 Space 로 고른다.
+-->
 <script lang="ts">
 	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
 	import LayoutGridIcon from '@lucide/svelte/icons/layout-grid';
 	import { IsMobile } from '$hub-ui/hooks/is-mobile.svelte.ts';
 	import type { ScreenErrorJson, ScreenSceneJson } from './catalog.wire.ts';
 	import { createPictureQueue } from './scene-pictures.client.ts';
+	import { cardAfter } from './card-keys.client.ts';
 	import { sceneFamilies } from './compare.client.ts';
 	import BuildErrors from './BuildErrors.svelte';
 	import ScenePicture from './ScenePicture.svelte';
@@ -26,6 +30,20 @@
 	const groups = $derived(sceneFamilies(scenes));
 	const count = $derived(errors.filter((error) => scenes.some((scene) => scene.id === error.scene)).length);
 
+	let list: HTMLElement | undefined = $state();
+	let focused = $state<string>();
+	/** Tab 이 서는 카드 하나. 마지막에 초점이 있던 카드이고, 없으면 고른 장면이다 */
+	const stop = $derived(scenes.some((scene) => scene.id === focused) ? focused : current.id);
+
+	function navigate(event: KeyboardEvent) {
+		if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing || !(event.currentTarget instanceof HTMLElement)) return;
+		const cards = [...list?.querySelectorAll<HTMLElement>('[data-scene-id]') ?? []];
+		const to = cardAfter(event.key, cards.indexOf(event.currentTarget), cards.map((card) => card.getBoundingClientRect()));
+		if (to === null) return;
+		event.preventDefault();
+		cards[to]?.focus();
+	}
+
 	/** 클릭한 단추를 유지한다. 모바일에서도 선택과 접기를 따로 한다. */
 	function pick(event: MouseEvent, id: string) {
 		if (event.currentTarget instanceof HTMLElement) event.currentTarget.focus({ preventScroll: true });
@@ -46,7 +64,7 @@
 </button>
 
 <ul
-	{id} hidden={!expanded}
+	bind:this={list} {id} hidden={!expanded} aria-label="장면 목록"
 	class="grid max-h-72 grid-cols-3 items-start gap-1.5 overflow-y-auto border-t px-page py-2 sm:grid-cols-4 md:grid-cols-[repeat(auto-fill,minmax(calc(var(--spacing)*30),1fr))] md:gap-field"
 >
 	{#each groups as [key, family] (key)}
@@ -67,6 +85,9 @@
 						type="button"
 						data-testid="scene-item" data-scene-id={scene.id}
 						disabled={!interactive}
+						tabindex={scene.id === stop ? 0 : -1}
+						onfocus={() => (focused = scene.id)}
+						onkeydown={navigate}
 						aria-pressed={scene.id === current.id}
 						aria-describedby={diagnostic ? `${descriptionId} ${diagnostic}` : descriptionId}
 						class="grid w-full min-w-0 grid-cols-1 content-start gap-0.5 bg-background px-1.5 py-1 text-left ring-1 ring-border outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-pressed:bg-accent aria-pressed:font-semibold aria-pressed:text-accent-foreground"

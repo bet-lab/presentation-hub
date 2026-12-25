@@ -12,6 +12,23 @@ test('화면마다 1단계 제목은 머리줄의 하나뿐이다', async ({ pag
 	}
 });
 
+test('첫 Tab 에 본문으로 건너뛰는 링크가 나오고, 누르면 다음 Tab 이 본문의 첫 조작부로 간다', async ({ page, browserName }) => {
+	// Safari(WebKit)는 Tab 이 링크와 단추를 건너뛰지 않게 Option 을 함께 누른다
+	const tab = browserName === 'webkit' ? 'Alt+Tab' : 'Tab';
+	await page.goto('/decks');
+	await expect(page.getByTestId('deck-count')).toBeVisible();
+	const skip = page.getByRole('link', { name: '본문으로 건너뛰기' });
+	expect((await place(skip)).width).toBeLessThanOrEqual(1);
+	await page.keyboard.press(tab);
+	await expect(skip).toBeFocused();
+	expect((await place(skip)).height).toBeGreaterThanOrEqual(28);
+	await page.keyboard.press('Enter');
+	await expect(page.locator('#content')).toBeFocused();
+	await page.keyboard.press(tab);
+	await expect(page.getByRole('searchbox', { name: '덱 검색' })).toBeFocused();
+	await expect(page).toHaveURL(/\/decks$/);
+});
+
 /** 창 안에서 요소가 선 자리(반올림한 px) */
 async function place(target: Locator) {
 	await expect(target).toBeVisible();

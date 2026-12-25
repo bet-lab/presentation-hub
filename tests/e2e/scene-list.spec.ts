@@ -595,7 +595,7 @@ test('고른 장면이 주소의 scene 에 남고 다시 읽어도 같다', asyn
 	await expect(page.frameLocator('[data-testid="scene-player"]').locator('h2')).toHaveText('에너지와 공간');
 });
 
-test('장면을 바꿔 골라도 기록이 쌓이지 않고 초점이 고른 줄에 남는다', async ({ page, browserName }) => {
+test('장면을 바꿔 골라도 기록이 쌓이지 않고 초점이 고른 줄에 남는다', async ({ page }) => {
 	await openScenes(page, '/scenes', FIRST);
 	const before = await page.evaluate(() => history.length);
 	// 얕은 이동이면 서버에 페이지 데이터를 다시 묻지 않는다
@@ -604,19 +604,19 @@ test('장면을 바꿔 골라도 기록이 쌓이지 않고 초점이 고른 줄
 		if (new URL(request.url()).pathname.endsWith('/__data.json')) asked.push(request.url());
 	});
 
-	// 키보드로 고른다. Safari(WebKit)는 Tab 이 단추를 건너뛰지 않게 Option+Tab 을 누른다
-	const tab = browserName === 'webkit' ? 'Alt+Tab' : 'Tab';
+	// 키보드로 고른다. 격자 안에서는 방향키가 초점만 옮기고 Enter 와 Space 가 고른다
 	await sceneItem(page, 'pan-board').focus();
-	await page.keyboard.press(tab);
-	await page.keyboard.press(tab);
+	await page.keyboard.press('ArrowRight');
+	await page.keyboard.press('ArrowRight');
 	await expect(sceneItem(page, 'sample-card')).toBeFocused();
+	await expect(sceneItem(page, FIRST)).toHaveAttribute('aria-pressed', 'true');
 	await page.keyboard.press('Enter');
 	await expect(page).toHaveURL(/\/scenes\?scene=sample-card$/);
 	await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'sample-card');
 	await expect(sceneItem(page, 'sample-card')).toHaveAttribute('aria-pressed', 'true');
 	await expect(sceneItem(page, 'sample-card')).toBeFocused();
 
-	await page.keyboard.press(tab);
+	await page.keyboard.press('ArrowRight');
 	await expect(sceneItem(page, 'section')).toBeFocused();
 	await page.keyboard.press('Space');
 	await expect(page).toHaveURL(/\/scenes\?scene=section$/);
@@ -630,6 +630,38 @@ test('장면을 바꿔 골라도 기록이 쌓이지 않고 초점이 고른 줄
 
 	expect(await page.evaluate(() => history.length)).toBe(before);
 	expect(asked).toEqual([]);
+});
+
+test('장면 격자는 Tab 한 번으로 지나고, 다시 오면 있던 카드로 돌아온다', async ({ page, browserName }) => {
+	await openScenes(page, '/scenes?scene=sample-card', 'sample-card');
+	// Safari(WebKit)는 Tab 이 단추를 건너뛰지 않게 Option 을 함께 누른다
+	const tab = browserName === 'webkit' ? 'Alt+Tab' : 'Tab';
+	const back = browserName === 'webkit' ? 'Alt+Shift+Tab' : 'Shift+Tab';
+	const cards = page.getByTestId('scene-item');
+	await expect(page.locator('[data-testid="scene-item"][tabindex="0"]')).toHaveCount(1);
+
+	// 처음에는 고른 장면에 선다
+	await page.getByRole('button', { name: /^장면 목록/ }).focus();
+	await page.keyboard.press(tab);
+	await expect(sceneItem(page, 'sample-card')).toBeFocused();
+
+	// 아래 줄로 갔다가 처음과 끝으로 간다
+	const top = async (id: string) => (await sceneItem(page, id).boundingBox())?.y ?? 0;
+	const from = await top('sample-card');
+	await page.keyboard.press('Home');
+	await expect(cards.first()).toBeFocused();
+	await page.keyboard.press('ArrowDown');
+	const below = await page.evaluate(() => document.activeElement?.getAttribute('data-scene-id') ?? '');
+	expect(await top(below)).toBeGreaterThan(from - 1);
+	await expect(cards.first()).not.toBeFocused();
+	await page.keyboard.press('End');
+	await expect(cards.last()).toBeFocused();
+
+	// 다음 Tab 은 격자를 벗어나고, 되돌아오면 있던 카드다
+	await page.keyboard.press(tab);
+	expect(await page.evaluate(() => document.activeElement?.hasAttribute('data-scene-id'))).toBe(false);
+	await page.keyboard.press(back);
+	await expect(cards.last()).toBeFocused();
 });
 
 test('주소의 scene 이 목록에 없는 id 면 첫 장면을 고른다', async ({ page }) => {

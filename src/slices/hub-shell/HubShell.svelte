@@ -50,6 +50,8 @@
 	let writeStopped = $state<boolean | null>(null);
 	shareWriteState(() => workspace === null ? writeStopped : null);
 	let main: HTMLElement | null = $state(null);
+	/** 머리줄 바로 다음 자리. 여기서 Tab 을 누르면 본문의 첫 조작부로 간다 */
+	let start: HTMLElement | null = $state(null);
 	let open = $state(untrack(() => settings.open));
 	let width = $state(untrack(() => SidebarWidth.clamped(settings.width)));
 	let resizing = $state(false);
@@ -84,10 +86,16 @@
 	style="--sidebar-width: {width.px}px; --sidebar-width-icon: var(--spacing-sidebar-icon);"
 	class={resizing ? '**:data-[slot=sidebar-container]:transition-none **:data-[slot=sidebar-gap]:transition-none' : ''}
 >
+	<!-- 문서의 첫 초점이다. 키보드로 왔을 때만 보인다 -->
+	<a href="#content" onclick={(event) => { event.preventDefault(); start?.focus(); }}
+		class="sr-only focus-visible:not-sr-only focus-visible:fixed focus-visible:top-1 focus-visible:left-2 focus-visible:z-20 focus-visible:flex focus-visible:h-8 focus-visible:items-center focus-visible:rounded-md focus-visible:border focus-visible:bg-background focus-visible:px-3 focus-visible:font-medium focus-visible:outline-2 focus-visible:outline-ring">
+		본문으로 건너뛰기
+	</a>
 	<ShellKeys {current} bind:paletteOpen bind:tableOpen />
 	<Sidebar {current} {workspace} {modifier} bind:width bind:resizing onfind={() => (paletteOpen = true)} />
 	<SidebarPart.Inset bind:ref={main} tabindex={-1} class="min-w-0">
 		<Header title={editor.active ? '덱 편집' : current?.label ?? ''} {workspace} themeErrors={summary.current?.themeErrors ?? []} {reviewAction} onreview={() => void review?.openFromSync()} onfallback={() => main?.focus()} />
+		<span id="content" bind:this={start} tabindex="-1" class="sr-only">본문</span>
 		{#if workspace === null}
 			<WriteReview bind:this={review} bind:reviewAction bind:stopped={writeStopped} focusMain={() => main?.focus()} />
 		{/if}
