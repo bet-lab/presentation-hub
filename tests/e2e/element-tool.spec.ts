@@ -72,7 +72,10 @@ export default defineScene({
 </style>
 `
 };
-/** 가운데로 모은 세로 묶음과 왼쪽으로 모은 격자. 폭을 정한 상자와 글에 맡긴 상자를 섞어 둔다. 두 묶음은 모두 가로 140 부터 1140 까지다 */
+/**
+ * 가운데로 모은 세로 묶음과 왼쪽, 오른쪽으로 모은 격자. 폭을 정한 상자와 글에 맡긴 상자를 섞어 두고, 제목 둘은 낱말마다 요소로 쪼개 그린다.
+ * 묶음은 모두 가로 140 부터 1140 까지다
+ */
 const ALIGN_SCENE = {
 	'scene.ts': `import { defineScene, text } from '@presentation-hub/scene-kit';
 
@@ -80,30 +83,36 @@ export default defineScene({
 	id: 'align-lab', version: 1, name: '정렬 시험', kind: 'slide',
 	props: {
 		full: text({ label: '온 폭' }), fixed: text({ label: '정한 폭' }), wrapped: text({ label: '여러 줄' }), hugging: text({ label: '한 줄' }),
-		least: text({ label: '가장 좁은 폭' }), middle: text({ label: '가운데 글' }), label: text({ label: '이름표' })
+		least: text({ label: '가장 좁은 폭' }), middle: text({ label: '가운데 글' }), label: text({ label: '이름표' }),
+		words: text({ label: '낱말로 쪼갠 제목' }), ending: text({ label: '끝에 놓인 제목' })
 	}
 });
 `,
-	'preview.json': '{ "full": "온 폭", "fixed": "정한 폭", "wrapped": "여러 줄", "hugging": "한 줄", "least": "가장 좁은 폭", "middle": "가운데 글", "label": "이름표" }\n',
+	'preview.json': '{ "full": "온 폭", "fixed": "정한 폭", "wrapped": "여러 줄", "hugging": "한 줄", "least": "가장 좁은 폭", "middle": "가운데 글", "label": "이름표", "words": "낱말 제목", "ending": "끝 제목" }\n',
 	'Scene.svelte': `<script lang="ts">
 	import type { SceneInput } from '@presentation-hub/scene-kit';
 
 	let { props, canvas }: SceneInput = $props();
+	const wordsOf = (text: unknown): string[] => String(text ?? '').split(' ');
 </script>
 
 <section style:width="{canvas.width}px" style:height="{canvas.height}px">
 	<div class="column">
+		<h2 id="words">{#each wordsOf(props.words) as word, i (i)}<span>{word}</span>{/each}</h2>
 		<p id="full">{props.full}</p><p id="fixed">{props.fixed}</p><p id="wrapped">{props.wrapped}</p><p id="hugging">{props.hugging}</p><p id="least">{props.least}</p>
 	</div>
 	<div class="grid"><p id="middle">{props.middle}</p><p id="label">{props.label}</p></div>
+	<div class="end"><h2 id="ending">{#each wordsOf(props.ending) as word, i (i)}<span>{word}</span>{/each}</h2></div>
 </section>
 
 <style>
 	section { box-sizing: border-box; padding: 40px 140px; background: var(--color-slide-bg); color: var(--color-text-primary); font-family: var(--font-sans); }
 	section, section :global(*) { transition: all 1s; }
-	p { margin: 0; font-size: 30px; }
+	p, h2 { margin: 0; font-size: 30px; }
+	span + span { margin-left: 8px; }
 	.column { display: flex; flex-direction: column; align-items: center; }
-	.grid { display: grid; justify-items: start; margin-top: 40px; }
+	.grid, .end { display: grid; justify-items: start; margin-top: 40px; }
+	.end { justify-items: end; }
 	#full { width: 100%; }
 	#fixed { width: 600px; }
 	#wrapped { max-width: 300px; }
@@ -112,7 +121,7 @@ export default defineScene({
 </style>
 `
 };
-const ALIGN_PROPS = { full: '온 폭의 글', fixed: '폭을 정한 글', wrapped: '폭의 끝에 닿아 여러 줄로 접히는 조금 긴 글', hugging: '한 줄로 끝난 글', least: '더 좁아지지 않는 글', middle: '가운데로 맞춘 글', label: '이름표의 글' };
+const ALIGN_PROPS = { full: '온 폭의 글', fixed: '폭을 정한 글', wrapped: '폭의 끝에 닿아 여러 줄로 접히는 조금 긴 글', hugging: '한 줄로 끝난 글', least: '더 좁아지지 않는 글', middle: '가운데로 맞춘 글', label: '이름표의 글', words: '낱말마다 쪼개 그린 제목', ending: '끝에 놓인 제목' };
 const CATEGORIES = ['규칙 30', '아주 길어서 막대 아래에서 여러 줄로 접히는 범주의 이름', '규칙 110', '규칙 184'];
 
 const PROPS = { title: '덧씌운 값을 재는 장', points: ['칸 전체와 항목의 값을 함께 가진 글', '칸 전체의 값만 가진 글'], axis: '가로축', card: '절반으로 줄인 글', floor: '바닥에 눕힌 글' };
@@ -326,6 +335,24 @@ test('정렬은 장면이 폭을 정한 상자를 옮기지 않고 그 안의 �
 		await flush('fixed', 'right', [440, 840]);
 	}
 	await flush('wrapped', 'right', [140, 1140]);
+});
+
+test('낱말마다 요소로 쪼개 그린 글도 온 글이 놓인 쪽이 지금 정렬이고, 세 쪽 모두로 옮긴다', async ({ page }) => {
+	await connect(page);
+	const drawn = await draw(page, { segment: 'aligned', beat: 0 });
+	for (const [id, now] of [['words', 'center'], ['ending', 'right']] as const) {
+		const place = { at: `/${id}` };
+		expect((await look(page, place)).picked, id).toMatchObject({ aligns: true, letters: { now: { align: now }, scene: { align: now } } });
+		for (const side of ['left', 'center', 'right'] as const) {
+			await ask(page, { act: 'try', adjust: [{ ...place, align: side }] });
+			const ends = (await linesOf(page, id, drawn)).flat();
+			const [left, right] = [Math.min(...ends), Math.max(...ends)];
+			const off = { left: left - 140, center: (left + right) / 2 - 640, right: right - 1140 }[side];
+			expect(Math.abs(off), `${id} ${side} ${left} ${right}`).toBeLessThanOrEqual(0.5);
+			expect((await look(page, place)).picked?.letters?.now.align, `${id} ${side}`).toBe(side);
+		}
+		await ask(page, { act: 'try', adjust: null });
+	}
 });
 
 test('차트의 범주 이름은 정렬을 주어도 막대 아래에 남는다. 접힌 이름은 줄만 맞춘다', async ({ page }) => {
