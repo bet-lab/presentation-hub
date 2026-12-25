@@ -210,6 +210,23 @@ test('출처의 실제 쪽·취향 조각을 열고 닫아도 확대와 재해�
 	expect(await peak()).toBe(1);
 });
 
+for (const { width, touch } of [{ width: 1100, touch: false }, { width: 390, touch: true }]) {
+	test.describe(`${width}px 창`, () => {
+		test.use({ viewport: { width, height: 844 }, hasTouch: touch, isMobile: touch });
+		test('출처마다 종류가 아니라 제목과 쪽이 보인다', async ({ page }) => {
+			await page.goto('/themes?theme=' + PAPER);
+			const links = sources(page, PAPER).getByRole('button');
+			await expect(links).toHaveText([/^한 칸에서 시작하는 무늬\s+4쪽$/, '같은 시작, 다른 규칙', /^규칙 30의 비대칭무늬\s+generations$/], { useInnerText: true });
+			for (const link of await links.all()) {
+				const box = await link.boundingBox();
+				if (!box) throw new Error('출처 단추의 자리를 읽지 못했습니다.');
+				expect(box.x + box.width).toBeLessThanOrEqual(width);
+				if (touch) expect(box.height).toBeGreaterThanOrEqual(44);
+			}
+		});
+	});
+}
+
 test('격자에서 늦게 돌아온 이전 덱의 자리 목록이 나란히의 최종 선택을 바꾸지 않는다', async ({ page }) => {
 	test.setTimeout(90_000);
 	const held = Promise.withResolvers<void>();
