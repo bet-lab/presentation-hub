@@ -148,7 +148,7 @@ const ItemShape = v.pipe(
 			at: v.pipe(v.string(AT), v.check((at) => POINTER.test(at) || CHILD_ORDER.test(at), AT)),
 			text: v.optional(v.pipe(v.string(TEXT), v.check((text) => text.trim() !== '' && [...text].length <= 80, TEXT))),
 			tag: v.optional(v.pipe(v.string(TAG), v.regex(/^[a-z][a-z0-9-]*$/i, TAG))),
-			of: v.optional(v.pipe(v.number('of 는 같은 부모 안에서 태그가 같은 요소의 수다'), v.safeInteger('of 는 1 이상의 정수다'), v.minValue(1, 'of 는 1 이상의 정수다'))),
+			of: v.optional(v.pipe(v.number('of 는 같은 부모 안에서 태그가 같은 요소의 수다'), v.safeInteger('of 는 0 이상의 정수다'), v.minValue(0, 'of 는 0 이상의 정수다'))),
 			font: v.optional(FontShape),
 			size: v.optional(between(4, 400, '글자 크기(size)는 4 이상 400 이하의 px 이다')),
 			weight: v.optional(WeightShape),

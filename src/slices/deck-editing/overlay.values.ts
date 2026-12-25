@@ -2,6 +2,7 @@
 import { InvalidValue } from './deck-id.values.ts';
 import { Position } from './progress.values.ts';
 import { isJsonObject, MAX_NESTING, PropValue, type JsonValue, type Props } from './props.values.ts';
+import { bareOf, holdersOf, shapesOf, writtenAs, type Holder, type Holders, type Shapes } from './same-text.values.ts';
 
 /** 읽은 항목. 덧씌울 값은 여기서 보지 않고 그대로 옮긴다 */
 type Item = { at: string; text?: string | undefined; tag?: string | undefined; of?: number | undefined };
@@ -31,32 +32,39 @@ const countAt = (props: Props, path: Path): number => {
 	return Array.isArray(list) ? list.length : 0;
 };
 
-/** 무대가 화면의 글을 견주는 꼴: 보이지 않는 글자를 빼고, 빈칸은 하나로, 앞뒤는 떼고, 앞 80자 */
-const plain = (text: string): string =>
-	[...text.replace(/[\u00AD\u200B-\u200D\u2060]+/g, '').replace(/\s+/g, ' ').trim()].slice(0, 80).join('').trimEnd();
-
-/** 내용에 든 글 하나, 또는 여러 줄 글의 한 줄(line) */
+/** 내용에 든 글이나 수 하나 */
+type Cell = Shapes & { readonly path: Path; readonly value: string | number };
+/** 글이 든 칸, 또는 여러 줄 글의 한 줄 */
 type Spot = { readonly path: Path; readonly line: number | null };
-const textAt = (props: Props, { path, line }: Spot): string => {
+const cellsIn = (props: Props, path: Path = []): Cell[] => {
 	const value = valueAt(props, path);
-	if (typeof value !== 'string' && typeof value !== 'number') return '';
-	return plain(line === null ? String(value) : (String(value).split('\n')[line] ?? ''));
-};
-/** path 안에서 그 글이 놓인 자리. 온 글이 먼저이고 줄이 다음이다 */
-const spotsOf = (props: Props, text: string, path: Path = []): Spot[] => {
-	const value = valueAt(props, path);
-	if (typeof value === 'string' || typeof value === 'number') {
-		const lines = String(value).split('\n');
-		const spots: Spot[] = [{ path, line: null }, ...(lines.length > 1 ? lines.map((_, line) => ({ path, line })) : [])];
-		return spots.filter((spot) => textAt(props, spot) === text);
-	}
+	if (typeof value === 'string' || typeof value === 'number') return [{ path, value, ...shapesOf(String(value)) }];
 	// 판독기가 거절할 만큼 깊은 값은 내려가지 않는다. 연산이 준 내용은 아직 검사하기 전이다
 	if (typeof value !== 'object' || value === null || path.length > MAX_NESTING) return [];
-	return Object.keys(value).flatMap((key) => spotsOf(props, text, [...path, key]));
+	return Object.keys(value).flatMap((key) => cellsIn(props, [...path, key]));
 };
-/** 자식 차례로 적은 글이 놓인 글 칸. 장면이 만든 수(축의 눈금)는 수 칸의 수와 우연히 같을 수 있어 수 칸은 세지 않는다. 빈 글은 놓인 칸이 없다 */
-const textSpots = (props: Props, text: string): Spot[] =>
-	plain(text) === '' ? [] : spotsOf(props, plain(text)).filter(({ path }) => typeof valueAt(props, path) === 'string');
+const linesAt = (props: Props, path: Path): string[] => {
+	const value = valueAt(props, path);
+	return typeof value === 'string' || typeof value === 'number' ? bareOf(String(value)).split('\n') : [];
+};
+/** 그 칸이나 줄을 자리에 적는 꼴. 무대는 표시가 있든 없든 같은 글로 보므로 강조 표시는 걷고 적는다 */
+const textAt = (props: Props, { path, line }: Spot): string => {
+	const lines = linesAt(props, path);
+	return writtenAs(line === null ? lines.join('\n') : lines[line] ?? '');
+};
+const spotOf = ({ cell: { path }, line }: Holder<Cell>): Spot => ({ path, line });
+/** path 안에서 그 글이 놓인 자리 */
+const spotsOf = (props: Props, text: string, path: Path = []): Spot[] => holdersOf(cellsIn(props, path), text).exact.map(spotOf);
+/**
+ * 자식 차례로 적은 글이 든 글 칸. 장면이 만든 수(축의 눈금)는 수 칸의 수와 우연히 같을 수 있어 수 칸은 세지 않는다. 무대가 화면의 요소를 찾을
+ * 때도 같은 답을 낸다
+ */
+export const textHolders = (props: Props, text: string): Holders<Cell> =>
+	holdersOf(cellsIn(props).filter(({ value }) => typeof value === 'string'), text);
+const textSpots = (props: Props, text: string): Spot[] => {
+	const { exact, dressed, alike } = textHolders(props, text);
+	return [...exact, ...dressed, ...alike].map(spotOf);
+};
 /** 두 글이 저마다 다른 칸에 놓였는지. 어느 칸인지 모르는 글이 있으면 다르다고 하지 않는다 */
 const apart = (a: readonly Spot[], b: readonly Spot[]): boolean =>
 	a.length > 0 && b.length > 0 &&
@@ -73,8 +81,7 @@ const listStep = (props: Props, path: Path): number =>
 const locate = ({ text }: Item, path: Path, props: Props): Path | null => {
 	const step = listStep(props, path);
 	if (text === undefined || step === -1) return valueAt(props, path) === undefined ? null : path;
-	const wanted = plain(text);
-	const shows = (at: Path): boolean => spotsOf(props, wanted, at).length > 0;
+	const shows = (at: Path): boolean => spotsOf(props, text, at).length > 0;
 	if (shows(path)) return path;
 	const found = Array.from({ length: countAt(props, path.slice(0, step)) }, (_, index) => path.with(step, String(index))).filter(shows);
 	return found.length === 1 ? (found[0] ?? null) : null;
@@ -86,6 +93,10 @@ const withText = (item: Item, text: string): Item => {
 	if (text === '') delete next.text;
 	return next;
 };
+
+/** 어느 글의 값인지 잃은 값. 무대는 어디에도 걸지 않는다. 사람이 되돌리거나 그 요소에 다시 적을 때까지 남는다 */
+const lost = (item: Item): Item => ({ ...item, of: 0 });
+export const isLost = ({ of }: { readonly of?: number | undefined }): boolean => of === 0;
 
 type Step = { readonly insert: number } | { readonly remove: number } | { readonly move: readonly [number, number] };
 const isIndex = (raw: unknown): raw is number => typeof raw === 'number' && Number.isSafeInteger(raw) && raw >= 0;
@@ -135,12 +146,6 @@ export class ListShift {
 		return next === null ? null : path.with(this.at.length, String(next));
 	}
 
-	/** 그 자리를 품은 항목이 지워지거나 다른 번호로 갔으면 앞의 번호 */
-	displaced(path: Path): number | null {
-		const index = path[this.at.length] ?? '';
-		return this.holds(path) && INDEX.test(index) && this.indexAfter(Number(index)) !== Number(index) ? Number(index) : null;
-	}
-
 	private indexAfter(index: number): number | null {
 		if ('insert' in this.step) return index >= this.step.insert ? index + 1 : index;
 		if ('remove' in this.step) {
@@ -152,6 +157,19 @@ export class ListShift {
 		const rest = index > from ? index - 1 : index;
 		return rest >= to ? rest + 1 : rest;
 	}
+}
+
+/** 여러 줄인 글에서 그 줄이 뒤에 놓이는 줄. 지운 줄이면 null, 가릴 수 없으면 undefined */
+function lineAfter(before: readonly string[], after: readonly string[], line: number): number | null | undefined {
+	const most = Math.min(before.length, after.length);
+	let head = 0;
+	while (head < most && before[head] === after[head]) head++;
+	let tail = 0;
+	while (tail < most - head && before.at(-1 - tail) === after.at(-1 - tail)) tail++;
+	if (line < head) return line;
+	if (line >= before.length - tail) return line + after.length - before.length;
+	if (after.length === head + tail) return null;
+	return after.length === before.length ? line : undefined;
 }
 
 /** 구간 하나의 내용이 바뀐 것. list 는 함께 끼우거나 빼거나 옮긴 항목이다 */
@@ -166,23 +184,36 @@ class PropsChange {
 	/** 앞의 자리가 뒤에서 놓이는 곳. 지운 항목이면 null, 어디로 갔는지 알 수 없으면 undefined */
 	moved(path: Path): Path | null | undefined {
 		if (this.list?.holds(path)) return this.list.after(path);
-		// 끼우거나 뺀 항목을 듣지 못했는데 항목 수가 달라졌으면, 같은 번호가 같은 항목이라고 할 수 없다
-		const lost = path.some((_, index) => {
-			const outer = path.slice(0, index);
-			return Array.isArray(valueAt(this.before, outer)) && countAt(this.before, outer) !== countAt(this.after, outer);
-		});
+		// 끼우거나 빼거나 옮긴 항목을 듣지 못했으면, 같은 번호가 같은 항목이라고 할 수 없다
+		const lost = path.some((key, index) => this.isRearranged(path.slice(0, index), Number(key)));
 		return lost ? undefined : path;
 	}
 
-	/** 그 자리를 품은 항목이 지워지거나 다른 번호로 갔으면 앞의 번호 */
-	displaced(path: Path): number | null {
-		return this.list?.displaced(path) ?? null;
+	/** 목록에서 그 번호의 항목이 다른 번호로 갔을 수 있는지. 항목 수가 달라졌거나, 앞의 항목 하나가 다른 번호에 가 있다 */
+	private isRearranged(at: Path, index: number): boolean {
+		if (!Array.isArray(valueAt(this.before, at))) return false;
+		const [before = [], after = []] = [this.before, this.after].map((props) => {
+			const list = valueAt(props, at);
+			return Array.isArray(list) ? list.map((item) => JSON.stringify(item)) : [];
+		});
+		if (before.length !== after.length) return true;
+		return after[index] !== before[index] && before.some((one, from) => after[from] !== one && after.some((item, to) => item === one && before[to] !== one));
 	}
 
-	/** 앞의 글이 뒤에서 읽히는 글. 그 자리를 따라갈 수 없으면 null */
-	textAfter({ path, line }: Spot): string | null {
+	/** 앞의 글이 뒤에서 놓이는 곳. 지운 글이면 null, 어디로 갔는지 알 수 없으면 undefined */
+	spotAfter({ path, line }: Spot): Spot | null | undefined {
 		const next = this.moved(path);
-		return next ? textAt(this.after, { path: next, line }) : null;
+		if (!next || line === null) return next && { path: next, line };
+		const at = lineAfter(linesAt(this.before, path), linesAt(this.after, next), line);
+		return typeof at === 'number' ? { path: next, line: at } : at;
+	}
+
+	/** 글 칸이 옮겨지거나 지워졌거나, 그 글의 줄 수가 달라졌는지. 그 뒤로는 같은 차례에 다른 글이 설 수 있다 */
+	shiftsText(): boolean {
+		return cellsIn(this.before).some(({ path, value }) => {
+			const next = this.moved(path);
+			return typeof value === 'string' && (!next || !samePath(next, path) || linesAt(this.before, path).length !== linesAt(this.after, next).length);
+		});
 	}
 }
 
@@ -195,71 +226,56 @@ function followField(item: Item, path: Path, change: PropsChange): Item | null |
 	if (!next) return next;
 	const placed = samePath(next, path) ? item : { ...item, at: pointerOf(next) };
 	if (item.text === undefined) return placed;
-	const wanted = plain(item.text);
-	const texts = spotsOf(change.before, wanted, here).flatMap((spot) => change.textAfter(spot) ?? []);
-	const [first] = texts;
-	return first === undefined || texts.includes(wanted) ? placed : withText(placed, first);
+	const [spot] = spotsOf(change.before, item.text, here);
+	if (!spot || spotsOf(change.after, item.text, next).length > 0) return placed;
+	const after = change.spotAfter(spot);
+	return withText(placed, after ? textAt(change.after, after) : '');
+}
+
+/** 글 하나를 보이는 요소의 태그. 이 태그에 글을 적지 않은 값은 follow 가 글을 뺀 것이다 */
+const TEXT_TAGS = new Set(['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'li', 'span', 'b', 'strong', 'em', 'i', 'small', 'blockquote', 'figcaption', 'td', 'th', 'text', 'tspan']);
+
+/** 장면이 번호나 따옴표를 붙여 그린 글은 그 안의 옛 글만 새 글로 바꾼다. 옛 글이 그대로 들어 있지 않으면 고치지 않는다 */
+function rewritten(text: string, was: string, now: string): string {
+	const at = was === '' ? -1 : text.lastIndexOf(was);
+	return now === '' || at === -1 ? now && text : writtenAs(text.slice(0, at) + now + text.slice(at + was.length));
 }
 
 /**
- * 형제가 그 목록의 항목 수만큼이고 적힌 차례의 항목이 그 글이면 그 항목의 요소로 본다. 항목이 하나뿐인 목록은 다른 칸의 요소와 가릴 수
- * 없다. 같은 글이 앞의 항목에도 있으면, 목록 앞에 선 다른 형제 때문에 차례가 밀린 그 항목일 수 있다
- */
-function listedSpot({ at, of }: Item, spots: readonly Spot[], props: Props): Spot | null {
-	const place = Number(at.split('/').at(-1)) - 1;
-	const found = spots.filter(({ path }) => {
-		const step = listStep(props, path);
-		const list = path.slice(0, step);
-		const count = step === -1 ? 0 : countAt(props, list);
-		return (
-			count > 1 && count === of && Number(path[step]) === place &&
-			!spots.some((other) => listStep(props, other.path) === step && covers(list, other.path) && Number(other.path[step]) < place)
-		);
-	});
-	const [first] = found;
-	return first && found.every(({ path }) => samePath(path, first.path)) ? first : null;
-}
-
-/**
- * 자식 차례로 적은 항목을 따라간다. 지운 항목이면 null 이다.
- * 목록의 항목이면 그 항목의 차례와 형제 수, 글을 다시 적는다. 어느 칸의 요소인지 모르면 글만 따라간다: 그 글이던 칸이 모두 같은 새 글이
- * 되었으면 새 글이다. 이 요소가 들었을 수 있는 항목이 옮겨지거나 지워졌으면 적힌 차례가 낡았으므로 형제 수를 빼 글로만 찾게 한다.
- * 일부만 바뀌었거나 비웠는데 옛 글을 남기면 그 글을 보이는 다른 요소에 걸리므로, 글을 빼고 차례와 형제 수로 찾게 한다. 형제 수를 적지
- * 않았거나 같은 차례에 적은 값이 또 있으면(alone) 차례만으로 가릴 수 없어 그대로 둔다
+ * 자식 차례로 적은 항목을 따라간다. 지운 항목이면 null 이다. 그 글이 든 칸의 수로만 정한다. 항목의 수나 차례가 맞는 것은 그 항목이라는
+ * 증거가 아니다. alone 이면 같은 차례에 적은 값이 이것뿐이다.
+ * 한 칸이면 그 칸을 따라간다. 옮겨진 뒤에는 적힌 차례가 낡았으므로 형제 수를 빼 글로만 찾게 한다. 여러 칸이면 그 칸들이 모두 제자리에
+ * 있을 때만 따라가고, 일부의 글만 바뀌었으면 글을 빼 차례와 형제 수로 찾게 한다. 그 밖에는 어느 글의 값인지 잃은 값이다
  */
 function followOrder(item: Item, change: PropsChange, alone: boolean): Item | null {
-	if (item.text === undefined) return item;
+	const { text } = item;
+	if (isLost(item)) return item;
+	if (text === undefined) return item.of !== undefined && TEXT_TAGS.has(item.tag ?? '') && change.shiftsText() ? lost(item) : item;
 	const { before, after } = change;
-	const wanted = plain(item.text);
-	const spots = textSpots(before, wanted);
-	const listed = listedSpot(item, spots, before);
-	const next = listed && change.moved(listed.path);
-	if (listed && next === null) return null;
-	if (listed && next) {
-		const step = listStep(before, listed.path);
-		if (covers(listed.path.slice(0, step), next)) {
-			const at = item.at.replace(/\d+$/, String(Number(next[step]) + 1));
-			const placed = { ...item, at, of: countAt(after, next.slice(0, step)) };
-			const text = textAt(after, { ...listed, path: next });
-			return text === wanted ? placed : withText(placed, text);
-		}
-	}
-	const texts = spots.map((spot) => change.textAfter(spot));
-	const [first] = texts;
-	const renamed = first && first !== wanted && texts.every((text) => text === first) ? withText(item, first) : null;
-	const orders = item.at.split('/').map(Number);
-	const stale = spots.some(({ path }) => {
-		const from = change.displaced(path);
-		return from !== null && orders.some((order) => order > from);
+	const { exact } = textHolders(before, text);
+	const spots = textSpots(before, text);
+	const nexts = spots.map((spot) => change.spotAfter(spot));
+	const isMoved = nexts.some((next, index) => next?.line !== spots[index]?.line || !next || !samePath(next.path, spots[index]?.path ?? []));
+	if (isMoved && spots.length > 1) return lost(item);
+	const texts = nexts.flatMap((next, index) => {
+		const spot = spots[index];
+		if (!next || !spot) return [];
+		const [was, now] = [textAt(before, spot), textAt(after, next)];
+		return [was === now ? text : exact.length > 0 ? now : rewritten(text, was, now)];
 	});
-	if (stale) {
-		const found = { ...(renamed ?? item) };
-		delete found.of;
-		return found;
+	const [first, ...rest] = texts;
+	if (isMoved) {
+		if (nexts[0] === null) return null;
+		// 어디로 갔는지 모르면 옛 글로 찾는다. 그 글이 남아 있지 않으면 나중에 같은 글을 적은 칸에 걸리지 않게 한다
+		const found = first ?? (textSpots(after, text).length > 0 ? text : '');
+		if (found === '') return lost(item);
+		const next = withText(item, found);
+		delete next.of;
+		return next;
 	}
-	if (renamed) return renamed;
-	if (texts.every((text) => text === null) || texts.every((text) => text === wanted)) return item;
-	return alone && item.of !== undefined ? withText(item, '') : item;
+	if (first === undefined || (first !== '' && rest.every((one) => one === first))) return first === undefined || first === text ? item : withText(item, first);
+	// 차례만으로 가릴 수 없으면 옛 글을 남겨 두지 않는다. 그 글을 보이는 다른 요소에 걸린다
+	return alone && item.of !== undefined ? withText(item, '') : lost(item);
 }
 
 /** 요소 하나의 값을 같은 장면의 다른 구간에 적는 것. values 가 null 이면 지운다 */
@@ -286,7 +302,7 @@ export class Spread {
 		const here = locate(this.place, path, source) ?? path;
 		const value = valueAt(target, here);
 		if (value === undefined) return null;
-		const [spot] = this.place.text === undefined ? [] : spotsOf(source, plain(this.place.text), here);
+		const [spot] = this.place.text === undefined ? [] : spotsOf(source, this.place.text, here);
 		const same = spot ? textAt(target, spot) : '';
 		// 항목의 글을 함께 적어야 받는 구간에서 차례가 바뀌어도 찾는다. 매체의 이름은 화면에 보이는 글이 아니다
 		const whole = listStep(target, here) === -1 || PropValue.of(value).isMediaRef() ? '' : textAt(target, { path: here, line: null });
@@ -322,12 +338,16 @@ export class Adjustments {
 	/** 내용이 바뀐 뒤의 값. 어느 항목의 값인지 가릴 수 없으면 적힌 그대로 둔다 */
 	follow(before: Props, after: Props, list: ListShift | null): Adjustments {
 		const change = new PropsChange(before, after, list);
-		const followed = new Map<string, Item>();
-		const asWritten = new Set<string>();
-		for (const item of this.items) {
+		const nexts = this.items.map((item) => {
 			const path = pathOf(item.at);
 			const alone = this.items.every((other) => other === item || other.at !== item.at);
-			const next = path === null ? followOrder(item, change, alone) : followField(item, path, change);
+			return path === null ? followOrder(item, change, alone) : followField(item, path, change);
+		});
+		const settled = this.settled(nexts);
+		const followed = new Map<string, Item>();
+		const asWritten = new Set<string>();
+		for (const [index, item] of this.items.entries()) {
+			const next = settled[index];
 			if (next === null) continue;
 			const { at, text } = next ?? item;
 			const key = JSON.stringify([at, text ?? null]);
@@ -341,6 +361,18 @@ export class Adjustments {
 			}
 		}
 		return new Adjustments([...followed.values()]);
+	}
+
+	/** 한 차례에 선 두 요소의 글이 같아지면 어느 쪽의 값인지 가릴 수 없다. 글이 바뀐 쪽을 옛 글로 되돌려 잃은 값으로 둔다 */
+	private settled(nexts: readonly (Item | null | undefined)[]): readonly (Item | null | undefined)[] {
+		const isTwin = (index: number): boolean => {
+			const [one, was] = [nexts[index], this.items[index]];
+			return !!one && !!was && pathOf(one.at) === null && one.text !== was.text &&
+				nexts.some((other, at) => at !== index && other?.at === one.at && other.text === one.text);
+		};
+		const index = nexts.findIndex((_, at) => isTwin(at));
+		const was = this.items[index];
+		return was ? this.settled(nexts.with(index, lost(was))) : nexts;
 	}
 
 	/** 장면을 바꾼 뒤에도 남는 값. 내용에 있는 칸의 값만이다. 새 장면에 없는 칸이 내용에 있으면 덱 검사가 거절한다 */
@@ -360,7 +392,7 @@ export class Adjustments {
 	/** 값을 가져온 구간과 이어진 구간은 같은 요소라 자리를 바꾸지 않고 적는다 */
 	accept(spread: Spread, props: Props): Adjustments {
 		const { place, values } = spread;
-		const exact = this.items.filter((item) => item.at === place.at && item.text === place.text);
+		const exact = this.items.filter((item) => item.at === place.at && item.text === place.text && !isLost(item));
 		return this.write(place, values, exact.length > 0 ? exact : this.sameElement(spread, place, props, props));
 	}
 
@@ -374,7 +406,8 @@ export class Adjustments {
 				return here !== null && samePath(here, path);
 			});
 		}
-		const there = this.items.filter((item) => item.at === place.at);
+		// 잃은 값은 이 요소의 값인지 알 수 없다
+		const there = this.items.filter((item) => item.at === place.at && !isLost(item));
 		const tagged = there.filter((item) => item.tag?.toLowerCase() === place.tag?.toLowerCase());
 		// 글이 없는 항목은 한 차례에 하나만 적을 수 있다. 값을 적을 때는 태그가 달라도 그것을 바꾼다
 		const open = (values === null ? tagged : there).filter((item) => item.text === undefined);
@@ -390,7 +423,9 @@ export class Adjustments {
 	private write(place: Item, values: Spread['values'], old: readonly Item[]): Adjustments {
 		const next = values === null ? [] : [{ ...values, ...place }];
 		const [first] = old;
-		if (!first) return new Adjustments([...this.items, ...next]);
-		return new Adjustments(this.items.flatMap((item) => (item === first ? next : old.includes(item) ? [] : [item])));
+		// 새 값을 적으면 자리와 글이 같은 잃은 값을 대신한다. 그런 항목 둘은 덱이 받지 않는다
+		const rest = this.items.filter((item) => values === null || !isLost(item) || item.at !== place.at || item.text !== place.text);
+		if (!first) return new Adjustments([...rest, ...next]);
+		return new Adjustments(rest.flatMap((item) => (item === first ? next : old.includes(item) ? [] : [item])));
 	}
 }

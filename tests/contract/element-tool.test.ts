@@ -18,6 +18,7 @@ const accepted: ElementCommandJson[] = [
 	{ ...stamp, act: 'look', place: { at: '/title' } },
 	{ ...stamp, act: 'look', place: { at: '/points/1', text: '나' } },
 	{ ...stamp, act: 'look', place: { at: '1/2/1', text: '글', tag: 'p', of: 3 } },
+	{ ...stamp, act: 'look', place: { at: '1/2', text: '글', tag: 'p', of: 0 } },
 	{ ...stamp, act: 'pick', x: -4.5, y: 12.25 },
 	{ ...stamp, act: 'hover', x: 640, y: 0 },
 	{ ...stamp, act: 'up' },
@@ -36,7 +37,7 @@ describe('무대의 요소 도구', () => {
 			{ generation: '' }, { document: '0' }, { load: 4 }, { load: 0 }, { seq: -2 }, { serial: 0 }, { serial: 1.5 }, { batch: 0 }, { segment: '' },
 			{ x: NaN }, { y: Infinity }, { x: '1' }, { act: 'drop' }, { act: 'up' }, { act: undefined }, { place: null }, { type: 'free-layout-tool' }
 		]) expect(readElementCommand({ ...pick, ...patch }), JSON.stringify(patch)).toBeNull();
-		for (const place of [undefined, '/title', { at: '' }, { at: 3 }, { at: '/title', size: 40 }, { at: '1', tag: '' }, { at: '1', tag: 'p', of: 0 }, { at: '/a', text: '' }]) {
+		for (const place of [undefined, '/title', { at: '' }, { at: 3 }, { at: '/title', size: 40 }, { at: '1', tag: '' }, { at: '1', tag: 'p', of: -1 }, { at: '/a', text: '' }]) {
 			expect(readElementCommand({ ...stamp, act: 'look', place }), JSON.stringify(place)).toBeNull();
 		}
 		for (const adjust of [undefined, {}, '[]', 3]) expect(readElementCommand({ ...stamp, act: 'try', adjust })).toBeNull();
