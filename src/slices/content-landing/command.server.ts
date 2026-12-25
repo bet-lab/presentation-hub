@@ -31,7 +31,8 @@ import {
 	readCommandVersion,
 	readLandCommand,
 	readLandCommandResponse,
-	type LandCommandJson
+	type LandCommandJson,
+	type LandCommandResponseJson
 } from './command.wire.ts';
 
 const DEFAULT_SERVER = 'http://127.0.0.1:3000';
@@ -104,7 +105,39 @@ export async function collectionClient(raw?: string) {
 	return (path: string, command: CollectCommand) => post(server, path, command);
 }
 
-async function land(server: URL, command: LandCommandJson): Promise<number> {
+/** 저절로 버전으로 남긴 앞 모습을 덱마다 한 줄로, 남기지 못한 것은 까닭과 함께 알린다. */
+const keptLines = ({ kept = [], unkept = [] }: Extract<LandCommandResponseJson, { state: 'landed' }>) => [
+	...kept.map(({ deck, segments }) => `앞 모습을 버전으로 남긴 슬라이드 · ${deck}: ${segments.join(', ')}`),
+	...unkept.map(({ deck, message }) => `앞 모습을 버전으로 남기지 못한 덱 · ${deck ?? '모두'}: ${message}`)
+].map(clean);
+
+const RECEIVE = '이 실험에서 이어 고치려면 먼저 그 작업 사본에 라이브를 받으세요. hub try로 받은 사본은 hub catchup, 직접 만든 사본은 main 합치기입니다.';
+
+/**
+ * 반영이 라이브의 덱에 버전을 더하면 작업 사본의 덱은 한 판 뒤처진다. 그대로 이어 고치면 다음 반영에서 부딪힐 수 있어 바로 맞춘다.
+ * 이미 끝난 반영의 결과는 바꾸지 않는다.
+ */
+async function follow(server: URL, branch: string, cwd: string, env: NodeJS.ProcessEnv): Promise<void> {
+	const here = await commandCheckout(cwd, env).catch(() => null);
+	const local = server.protocol === 'http:' && server.hostname === '127.0.0.1';
+	const command = here?.branch === branch && local
+		? readExperimentCommand({ action: 'catchup', branch, checkout: here.checkout }) : null;
+	if (!command) {
+		console.log(RECEIVE);
+		return;
+	}
+	try {
+		const result = await experiment(server, command);
+		if (result.state !== 'updated') return;
+		if (!result.active) console.log(`작업 사본도 라이브에 맞췄습니다. HEAD ${result.commit}`);
+		conflicts(result);
+	} catch (error) {
+		const reason = error instanceof Error ? error.message : String(error);
+		console.error(`hub: 반영은 마쳤지만 작업 사본을 라이브에 맞추지 못했습니다. ${reason}\n${RECEIVE}`);
+	}
+}
+
+async function land(server: URL, command: LandCommandJson, landed: () => Promise<void>): Promise<number> {
 	await checkVersion(server);
 	// 버전 확인과 별개다. 클라이언트가 기다리기를 멈춰도 큐에 들어간 서버 작업은 계속될 수 있다.
 	const deadline = commandDeadline();
@@ -113,7 +146,8 @@ async function land(server: URL, command: LandCommandJson): Promise<number> {
 		const result = readLandCommandResponse(await response.json().catch(() => null));
 		deadline.throwIfAborted();
 		if (response.status === 200 && result?.state === 'landed') {
-			console.log(`라이브에 반영했습니다. HEAD ${result.head}`);
+			console.log([`라이브에 반영했습니다. HEAD ${result.head}`, ...keptLines(result)].join('\n'));
+			if (result.kept) await landed();
 			return 0;
 		}
 		if (response.status === 200 && result?.state === 'unchanged') {
@@ -340,7 +374,7 @@ export async function hubMain(args: string[], env: NodeJS.ProcessEnv, cwd: strin
 			if (command === null) throw new Error(first === undefined
 				? '연결된 실험 작업 사본에서 실행하거나 hub land <브랜치>로 실험을 지정하세요.'
 				: '유효한 실험 브랜치 이름을 지정하세요.');
-			return await land(server, command);
+			return await land(server, command, () => follow(server, command.branch, cwd, env));
 		}
 		if (server.protocol !== 'http:' || server.hostname !== '127.0.0.1') {
 			throw new Error('같은 기기의 허브에 설정된 127.0.0.1 HTTP 주소로 실행하세요.');

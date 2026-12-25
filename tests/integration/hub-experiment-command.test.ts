@@ -134,6 +134,47 @@ it('따라잡기의 충돌과 해결·중단·저장을 구분하고 선택한 �
 	expect(calls.at(-1)?.body).toMatchObject({ action: 'save' });
 });
 
+it('반영이 앞 모습을 버전으로 남기면 덱마다 알리고 그 작업 사본을 바로 라이브에 맞춘다', async () => {
+	const kept = [{ deck: 'book', segments: ['a', 'b'] }, { deck: 'article', segments: ['z'] }];
+	const unkept = [{ deck: 'wide', message: '비율이\n바뀌었습니다.' }, { deck: null, message: '견주지 못했습니다.' }];
+	const next = 'b'.repeat(40);
+	const updated = { state: 'updated', commit: next, active: false, unresolved: [] };
+	const replies = (land: object, follow: unknown, status = 200) => {
+		reply = (res) => (calls.at(-1)?.url === '/api/hub/land' ? json(res, { state: 'landed', head: next, ...land }) : json(res, follow, status));
+	};
+	const asked = () => calls.filter(({ method }) => method === 'POST').map(({ url, body }) => [url, body]);
+	const checkout = { repository: createHash('sha256').update(join(live, '.git')).digest('hex'), commit };
+	const landed = ['/api/hub/land', { branch, checkout }];
+
+	replies({ kept, unkept }, updated);
+	const done = await cli(['land']);
+	expect(done).toMatchObject({ code: 0, stderr: '' });
+	expect(done.stdout.split('\n').slice(0, -1)).toEqual([
+		'라이브에 반영했습니다. HEAD ' + next,
+		'앞 모습을 버전으로 남긴 슬라이드 · book: a, b', '앞 모습을 버전으로 남긴 슬라이드 · article: z',
+		'앞 모습을 버전으로 남기지 못한 덱 · wide: 비율이 바뀌었습니다.', '앞 모습을 버전으로 남기지 못한 덱 · 모두: 견주지 못했습니다.',
+		'작업 사본도 라이브에 맞췄습니다. HEAD ' + next
+	]);
+	expect(asked()).toEqual([landed, ['/api/hub/experiment', { action: 'catchup', branch, checkout }]]);
+
+	// 맞추는 일이 막히거나 부딪혀도 이미 끝난 반영은 성공이다
+	replies({ kept }, { state: 'rejected', code: 'experiment', message: '맡은 실험이 아닙니다.' }, 409);
+	expect(await cli(['land'])).toMatchObject({ code: 0, stderr: expect.stringMatching(/반영은 마쳤지만.*맡은 실험이 아닙니다.*라이브를 받으세요/s) });
+	replies({ kept }, { ...updated, active: true, unresolved: [{ path: 'decks/book/deck.json', kind: 'text' }] });
+	const crossed = await cli(['land']);
+	expect(crossed).toMatchObject({ code: 0, stdout: expect.stringContaining('미해결 1건') });
+	expect(crossed.stdout).not.toContain('맞췄습니다');
+
+	// 남긴 것이 없으면 작업 사본을 건드리지 않고, 다른 폴더에서 이름으로 반영하면 할 일만 알린다
+	calls.length = 0;
+	replies({ unkept }, updated);
+	expect((await cli(['land'])).code).toBe(0);
+	expect(asked()).toEqual([landed]);
+	replies({ kept }, updated);
+	expect(await cli(['land', branch], live)).toMatchObject({ code: 0, stdout: expect.stringContaining('먼저 그 작업 사본에 라이브를 받으세요') });
+	expect(asked()).toEqual([landed, ['/api/hub/land', { branch }]]);
+});
+
 it('조회는 메타와 테마 오류를 JSON에 싣고 검사와 촬영은 저장 후 고정한 커밋을 보인다', async () => {
 	const scene = {
 		id: 'title--dark', name: '제목', version: 1, kind: 'slide', anchors: [], variantOf: 'title',
