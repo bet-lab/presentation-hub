@@ -187,7 +187,6 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 				const stopKeys = listenPresentKeys(o.root.ownerDocument, {
 					handles: (code) => PLAYER_KEYS.includes(code) || code === PRESENTER_KEY || (code === FULLSCREEN_KEY && screen !== null),
 					press: (code) => {
-						awake?.renew();
 						if (code === FULLSCREEN_KEY) screen?.toggle();
 						else if (code === PRESENTER_KEY) openPresenter?.();
 						else o.decks.key(new KeyPress(KeyCode.of(code)));

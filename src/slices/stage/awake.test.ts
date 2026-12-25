@@ -3,8 +3,8 @@ import { navigatorWake, SCREEN_AWAKE_MS, type ScreenWake, type WakeHold } from '
 import { PLAN, deckBoot, errorBoot, fakePlayback, flush, start, type Harness } from './deck-player-harness.client.ts';
 import { FULLSCREEN_CONTROL_IDLE_MS } from './fullscreen.client.ts';
 
-// 발표하는 동안 기기의 화면을 켜 두는 일. 발표 문서만 청하고, 덱을 넘기거나 문서를 누르거나 발표자 보기에서 조작하거나 문서가 다시 보이면
-// 놓친 것을 다시 청한다. 마지막으로 쓴 지 한 시간이 지나면 놓는다.
+// 발표하는 동안 기기의 화면을 켜 두는 일. 발표 문서만 청하고, 덱을 넘기거나 문서에서 무엇을 누르거나 발표자 보기가 명령을 보내거나 이 창으로
+// 돌아오면 놓친 것을 다시 청한다. 마지막으로 쓴 지 한 시간이 지나면 놓는다.
 
 const tap = (code: string): void => {
 	document.dispatchEvent(new KeyboardEvent('keydown', { code, key: code, bubbles: true, cancelable: true }));
@@ -92,10 +92,19 @@ describe('발표하는 동안 화면 켜 두기', () => {
 			button.click();
 		}],
 		['발표자 보기에서 시계만 다시 재도', (h) => h.linkSource.onCommand({ action: 'resetClock' })],
+		['덱이 쓰지 않는 키를 눌러도', () => tap('ShiftLeft')],
+		['장면의 입력 칸에 글을 써도', (h) => {
+			const input = document.createElement('input');
+			input.addEventListener('keydown', (event) => event.stopPropagation());
+			h.root.append(input);
+			input.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyA', key: 'a', bubbles: true }));
+		}],
+		['마우스의 다른 단추를 눌러도', (h) => h.root.dispatchEvent(new MouseEvent('pointerdown', { button: 2, bubbles: true }))],
 		['가렸던 문서로 돌아오면', (h) => {
 			h.setHidden(true);
 			h.setHidden(false);
-		}]
+		}],
+		['가려지지 않은 채 다른 창을 쓰다 돌아와도', () => window.dispatchEvent(new FocusEvent('focus'))]
 	])('마지막으로 쓴 지 한 시간이 지나면 놓고, %s 또 켜 둔다', async (_, use) => {
 		const fake = fakeWake();
 		const h = await present({ wake: fake.wake });
@@ -106,6 +115,21 @@ describe('발표하는 동안 화면 켜 두기', () => {
 		await flush();
 		expect(fake.live()).toBe(1);
 		expect(limits(h)).toBe(1);
+	});
+
+	it('포인터를 움직이거나 키를 누른 채 두거나 장면이 초점을 옮긴 것은 쓴 것이 아니다', async () => {
+		const fake = fakeWake();
+		const h = await present({ wake: fake.wake });
+		const button = document.createElement('button');
+		h.root.append(button);
+		h.fire(SCREEN_AWAKE_MS);
+		document.dispatchEvent(new Event('pointermove', { bubbles: true }));
+		document.dispatchEvent(new KeyboardEvent('keydown', { code: 'ShiftLeft', key: 'Shift', repeat: true, bubbles: true }));
+		button.focus();
+		expect(document.activeElement).toBe(button);
+		await flush();
+		expect(fake.state.asked).toBe(1);
+		expect(limits(h)).toBe(0);
 	});
 
 	it('가렸던 문서로 돌아오면 남은 시간이 아니라 한 시간을 새로 잰다. 가린 것은 쓴 것이 아니다', async () => {
@@ -180,12 +204,15 @@ describe('발표하는 동안 화면 켜 두기', () => {
 		expect(fake.holds.map((hold) => hold.released)).toEqual([true, true, true]);
 	});
 
-	it('닫으면 놓고, 시간도 가시성도 클릭도 더 보지 않는다', async () => {
+	it('닫으면 놓고, 시간도 가시성도 누른 것도 초점도 더 보지 않는다', async () => {
 		const fake = fakeWake();
 		const h = await present({ wake: fake.wake });
 		expect(h.visibilityListeners()).toBeGreaterThan(0);
 		h.close();
 		document.body.click();
+		document.body.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+		tap('ShiftLeft');
+		window.dispatchEvent(new FocusEvent('focus'));
 		await flush();
 		expect(fake.state.asked).toBe(1);
 		expect(fake.live()).toBe(0);
