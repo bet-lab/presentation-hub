@@ -20,8 +20,12 @@ export type SyncMedia = {
 	offline: (error: unknown) => boolean;
 };
 
-/** interrupted는 일반 반영과 같은 복구 슬롯에 기록한다. conflict는 고정된 원격 커밋에서만 실험을 만든다. */
+/**
+ * interrupted는 일반 반영과 같은 복구 슬롯에 기록한다. conflict는 고정된 원격 커밋에서만 실험을 만든다.
+ * silent면 원격이 방금 답하지 않았다. 다시 묻지 않고 가져오기 실패로 끝낸다.
+ */
 export type SyncPorts<C extends { commit: string }> = {
+	silent?: boolean;
 	media: SyncMedia;
 	landing: LandPorts<C>;
 	interrupted: (report: LandReport) => void;
@@ -125,6 +129,7 @@ async function synchronize<C extends { commit: string }>(
 	const at: Observed = { head: null, remote: null, experiment: null };
 	try {
 		at.head = (await readHead(site)).text;
+		if (ports.silent) return stop(at, 'fetch', 'fetch', 'next');
 		at.remote = await git.fetch();
 	} catch {
 		return stop(at, 'fetch', 'fetch', 'next');
@@ -154,6 +159,22 @@ async function synchronize<C extends { commit: string }>(
 	}
 	if (report.problem) return stop(at, 'land', report.problem);
 	return upload(site, git, ports.media, { ...at, head: report.head });
+}
+
+/**
+ * 쓰기 큐 밖에서 원격이 답하는지만 묻는다. 연결만 받고 답하지 않는 원격은 Git 명령의 시한까지 걸리는데, 큐 안에서 기다리면 저장과 조회도
+ * 함께 기다린다. 원격 설정이나 추적 브랜치가 잘못돼 회차가 원격에 닿기 전에 멈출 때는 답한 것으로 친다. 그 까닭은 큐 안의 회차가 판정한다.
+ */
+export async function remoteAnswers(target: SyncTarget): Promise<boolean> {
+	let git: Connection;
+	try {
+		const site = await bindSync(target);
+		await tracking(site);
+		git = await connect(site);
+	} catch {
+		return true;
+	}
+	return git.observe('main').then(() => true, () => false);
 }
 
 /** 원격 선행이면 가져오기부터 한 번 더 한다. 반복 경합은 큐를 붙들지 않고 다음 회차로 넘긴다. */
