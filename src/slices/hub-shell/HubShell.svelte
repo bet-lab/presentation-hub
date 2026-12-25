@@ -7,6 +7,7 @@
 -->
 <script lang="ts">
 	import { onMount, untrack, type Snippet } from 'svelte';
+	import { invalidateAll } from '$app/navigation';
 	import { page } from '$app/state';
 	import * as SidebarPart from '$hub-ui/ui/sidebar/index.ts';
 	import CommandPalette from './CommandPalette.svelte';
@@ -44,6 +45,11 @@
 	const current = $derived(pageAt(page.route.id));
 	const summary = shareGeneration(() => generation);
 	const scenes = $derived(summary.current ? paletteScenesOf(summary.current) : []);
+	/** 첫 문서가 스스로 받던 세대는 다시 받고, 서버가 뒤에 보내기로 한 세대는 레이아웃을 다시 읽어야 새로 온다 */
+	const readScenes = (): void => {
+		if ('pending' in generation) void invalidateAll();
+		else summary.retry();
+	};
 
 	let review: WriteReview | undefined = $state();
 	let reviewAction = $state<string | null>(null);
@@ -100,7 +106,8 @@
 			<WriteReview bind:this={review} bind:reviewAction bind:stopped={writeStopped} focusMain={() => main?.focus()} />
 		{/if}
 		{@render children()}
-		<CommandPalette bind:open={paletteOpen} {scenes} {workspace} />
+		<CommandPalette bind:open={paletteOpen} {scenes} {workspace} onscenes={readScenes}
+			sceneList={summary.current ? 'ready' : summary.pending ? 'loading' : 'failed'} />
 	</SidebarPart.Inset>
 </SidebarPart.Provider>
 

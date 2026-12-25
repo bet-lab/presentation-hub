@@ -427,7 +427,7 @@ test('작업 공간 화면의 사이드바 링크와 명령 팔레트는 모두 
 	await page.keyboard.press('Control+k');
 	await expect(palette(page)).toBeVisible();
 	await page.keyboard.type('장면');
-	await expect(palette(page).getByRole('option', { name: '장면' })).toHaveAttribute('aria-selected', 'true');
+	await expect(palette(page).getByRole('option', { name: '장면', exact: true })).toHaveAttribute('aria-selected', 'true');
 	await page.keyboard.press('Enter');
 	await expect(page).toHaveURL(`${site.hub.url}/w/draft/scenes`);
 	await expect(workspaceName(page)).toHaveText('draft');
@@ -494,9 +494,9 @@ async function holdThenFail(page: Page, glob: string): Promise<() => void> {
 	return release;
 }
 
-test('작업 공간을 바꾸면 명령 팔레트에 앞 작업 공간의 덱이 남지 않고, 앞 작업 공간에서 늦게 실패한 받기는 알림을 띄우지 않는다', async ({ page }) => {
+test('작업 공간을 바꾸면 명령 팔레트에 앞 작업 공간의 덱이 남지 않고, 앞 작업 공간에서 늦게 실패한 받기는 실패로 보이지 않는다', async ({ page }) => {
 	await page.setViewportSize(WIDE);
-	const decksUnreadable = page.locator('[data-sonner-toast]').filter({ hasText: '덱 목록을 불러오지 못했습니다.' });
+	const decksUnreadable = palette(page).getByRole('option', { name: /^덱 목록을 불러오지 못했습니다\./ });
 	const draftOnly = (): Locator => palette(page).getByRole('option', { name: /palette-draft/ });
 	// draft 에만 있는 덱을 둔다
 	await putDeck(site.draft, 'palette-draft', deckJson({ id: 'palette-draft', title: '초안에만 있는 덱' }));
@@ -521,15 +521,6 @@ test('작업 공간을 바꾸면 명령 팔레트에 앞 작업 공간의 덱이
 		await page.getByTestId('switch-workspace').click();
 		await expect(workspaceName(page)).toHaveText('other');
 
-		// 앞 작업 공간의 받기가 늦게 실패해도 알림을 띄우지 않는다. 같은 주소의 받기가 앞에서 한 번 끝났으므로, 붙잡아 둔 것이 끝나
-		// 하나 더 늘 때까지 기다린다. 알림을 띄웠다면 그려질 때까지 두 프레임을 넘긴 뒤, other 에서 팔레트를 열기 전에 본다
-		// (other 의 받기가 실패하면 같은 알림이 뜨므로, 그 뒤에는 어느 받기의 알림인지 가를 수 없다)
-		const settledBefore = await settledCount(page, '/w/draft/decks.json');
-		releaseDraft();
-		await expect.poll(() => settledCount(page, '/w/draft/decks.json')).toBe(settledBefore + 1);
-		await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-		await expect(decksUnreadable).toHaveCount(0);
-
 		// other 의 받기가 늦는 동안 앞 작업 공간의 덱 줄이 없다
 		const askedOther = page.waitForRequest((request) => new URL(request.url()).pathname === '/w/other/decks.json');
 		await page.keyboard.press('Control+k');
@@ -537,7 +528,16 @@ test('작업 공간을 바꾸면 명령 팔레트에 앞 작업 공간의 덱이
 		await askedOther;
 		await expect(draftOnly()).toHaveCount(0);
 
-		// other 의 받기가 실패한 뒤에도 없다. 실패 알림은 이 작업 공간의 것이라 뜬다
+		// 그때 앞 작업 공간의 받기가 늦게 실패해도 이 작업 공간의 목록은 받는 중으로 남는다. 같은 주소의 받기가 앞에서 한 번 끝났으므로,
+		// 붙잡아 둔 것이 끝나 하나 더 늘 때까지 기다리고, 줄이 바뀌었다면 그려질 때까지 두 프레임을 넘긴 뒤에 본다
+		const settledBefore = await settledCount(page, '/w/draft/decks.json');
+		releaseDraft();
+		await expect.poll(() => settledCount(page, '/w/draft/decks.json')).toBe(settledBefore + 1);
+		await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+		await expect(decksUnreadable).toHaveCount(0);
+		await expect(palette(page).getByRole('option', { name: '덱 목록을 불러오는 중입니다.' })).toHaveCount(1);
+
+		// other 의 받기가 실패한 뒤에도 없다. 실패한 줄은 이 작업 공간의 것이라 보인다
 		releaseOther();
 		await expect(decksUnreadable).toHaveCount(1);
 		await expect(draftOnly()).toHaveCount(0);
