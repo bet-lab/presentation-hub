@@ -44,6 +44,7 @@
 	let toolbar = $state(0);
 	let grid: HTMLDivElement | undefined = $state();
 	let panel: HTMLElement | undefined = $state();
+	let content: HTMLElement | undefined = $state();
 	let linkedItem = untrack(() => query.get('item'));
 	let copied = $state('');
 	let returnKey: string | undefined;
@@ -133,11 +134,11 @@
 		focused = entry.key;
 		await update({ item: entry.item.id, piece: entry.piece ?? null, sheet: null, member: entry.member?.toString() ?? null });
 		await tick();
-		if (fromGrid && matchMedia('(width < 64rem)').matches) {
-			panel?.focus({ preventScroll: true });
+		if (matchMedia('(width < 64rem)').matches) {
+			if (fromGrid) panel?.focus({ preventScroll: true });
 			panel?.scrollIntoView({ block: 'start' });
 		}
-		if (panel) panel.scrollTop = 0;
+		if (content) content.scrollTop = 0;
 	}
 
 	/** 다음 항목을 여러 번 보더라도 처음 연 타일이 우선이다. */
@@ -261,32 +262,36 @@
 				{@const item = selected.item}
 				{@const editor = session.items.get(item.id)}
 				<aside bind:this={panel} tabindex="-1" aria-labelledby="library-detail-title" style:--covered={toolbar + 'px'}
-					class="library-detail min-w-0 space-y-3 border border-border bg-background p-3 lg:sticky lg:overflow-y-auto">
-					<div class="flex items-start justify-between gap-2">
+					class="library-detail min-w-0 border border-border bg-background lg:sticky lg:flex lg:flex-col">
+					<div class="flex items-start justify-between gap-2 border-b border-border p-3">
 						<div class="min-w-0 space-y-0.5" aria-live="polite">
 							<p class="text-muted-foreground">{[kinds[item.kind], ...item.tags].join(' · ')}</p>
 							<h2 id="library-detail-title" class="text-base font-semibold">{item.title}</h2>
 						</div>
 						<Button variant="ghost" size="icon" aria-label="닫기" onclick={close}><XIcon /></Button>
 					</div>
-					<div class="flex flex-wrap items-center justify-between gap-2 border-y border-border py-2">
-						<span class="text-muted-foreground">{selectedIndex >= 0 ? `항목 ${selectedIndex + 1} / ${visible.length}` : '선택한 항목'}</span>
-						<div class="flex gap-1">
-							<Button variant="ghost" disabled={selectedIndex <= 0} onclick={() => open(visible[selectedIndex - 1])}>이전 항목</Button>
-							<Button variant="ghost" disabled={selectedIndex >= visible.length - 1} onclick={() => open(visible[selectedIndex + 1])}>다음 항목</Button>
+					<div bind:this={content} class="library-detail-content space-y-3 p-3 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
+						{#if selected.note}<p>{selected.note}</p>{/if}
+						{#key item.id}
+							<LibraryDetail {requests} writable={data.writable} {item} {piece} {source} {api} canvasVersion={data.canvasVersions?.[item.id] ?? session.revision} {copy}
+								sheetNumber={query.get('sheet')} choose={(value, page) => update({ piece: value || (selected?.piece ? '' : null), sheet: page?.toString() ?? null })} />
+						{/key}
+						<LibraryUsage {data} target={{ item: item.id }} {copy} />
+						{@render statements()}
+					</div>
+					<div class="library-detail-judgment border-t border-border bg-muted">
+						{#if editor}
+							{#key editor}<Judgment {item} {editor} reasons={data.reasons} />{/key}
+						{/if}
+						<!-- 이유와 알림으로 판정 칸이 길어져도 넘기는 단추는 같은 자리에 있다. -->
+						<div class="flex items-center justify-between gap-2 border-t border-border px-3 py-1.5">
+							<span class="text-muted-foreground">{selectedIndex >= 0 ? `항목 ${selectedIndex + 1} / ${visible.length}` : '선택한 항목'}{data.writable ? '' : ' · 읽기 전용'}</span>
+							<div class="flex gap-1">
+								<Button variant="ghost" class="[@media(hover:none)]:min-h-11" disabled={selectedIndex <= 0} onclick={() => open(visible[selectedIndex - 1])}>이전 항목</Button>
+								<Button variant="ghost" class="[@media(hover:none)]:min-h-11" disabled={selectedIndex >= visible.length - 1} onclick={() => open(visible[selectedIndex + 1])}>다음 항목</Button>
+							</div>
 						</div>
 					</div>
-					{#if selected.note}<p>{selected.note}</p>{/if}
-					{#key item.id}
-						<LibraryDetail {requests} writable={data.writable} {item} {piece} {source} {api} canvasVersion={data.canvasVersions?.[item.id] ?? session.revision} {copy}
-							sheetNumber={query.get('sheet')} choose={(value, page) => update({ piece: value || (selected?.piece ? '' : null), sheet: page?.toString() ?? null })} />
-					{/key}
-					<LibraryUsage {data} target={{ item: item.id }} {copy} />
-					{#if editor}
-						{#key editor}<Judgment {item} {editor} reasons={data.reasons} />{/key}
-					{/if}
-					{#if !data.writable}<p class="text-muted-foreground">읽기 전용</p>{/if}
-					{@render statements()}
 				</aside>
 			{/if}
 		</div>
@@ -301,7 +306,9 @@
 </div>
 </div>
 {#if copied}
-	<div class="fixed right-4 bottom-4 z-60 flex max-w-[calc(100%-2rem)] items-center gap-2 border border-border bg-popover px-3 py-2 wrap-anywhere">
+	<!-- 상세의 아래에는 판정 칸이 붙어 있다. 좁은 화면에서는 위에, 넓은 화면에서는 격자 쪽에 띄운다. -->
+	<div class={['fixed z-60 flex max-w-[calc(100%-2rem)] items-center gap-2 border border-border bg-popover px-3 py-2 wrap-anywhere',
+		selected ? 'top-14 right-4 lg:top-auto lg:right-[calc(36%+1rem)] lg:bottom-4' : 'right-4 bottom-4']}>
 		<p role="status" class="select-all">{copied}</p>
 		<Button variant="ghost" size="sm" onclick={() => copied = ''}>닫기</Button>
 	</div>
@@ -316,6 +323,11 @@
 	/* 도구 줄은 48rem 부터 붙는다 */
 	@media (width >= 48rem) {
 		.library-detail { --top: calc(var(--spacing-bar) + var(--covered) + var(--spacing-page)); scroll-margin-top: var(--top); }
+	}
+	/* 좁은 화면의 판정 칸은 상세가 보이는 동안 창 아래에 붙는다. 낮은 창에서는 본문을 가리므로 붙이지 않는다 */
+	@media (width < 64rem) and (height >= 32rem) {
+		.library-detail-judgment { position: sticky; bottom: 0; z-index: 10; }
+		.library-detail-content :global(:is(a, button, select, summary, input, textarea)) { scroll-margin-bottom: 12rem; }
 	}
 	@media (width >= 64rem) {
 		.library-detail { top: var(--top); max-height: calc(100dvh - var(--top) - var(--spacing-page)); }

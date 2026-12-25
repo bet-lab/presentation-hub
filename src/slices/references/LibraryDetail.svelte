@@ -98,7 +98,7 @@
 		{#if writable !== undefined && item.kind === 'asset'}
 			<Button variant="outline" href={assets + '?item=' + item.id}>애셋에서 보기</Button>
 		{:else if writable !== undefined && original(item) && choices(item).available.length}
-			<Button data-extract disabled={!writable} href={writable ? assets + '?from=' + item.id + selection : undefined}>애셋으로 저장</Button>
+			<Button variant="outline" data-extract disabled={!writable} href={writable ? assets + '?from=' + item.id + selection : undefined}>애셋으로 저장</Button>
 		{/if}
 		<Button variant="outline" onclick={() => copy({ item: item.id })}>항목 참조 복사</Button>
 		{#if sheet}

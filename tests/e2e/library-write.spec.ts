@@ -103,7 +103,7 @@ test('키보드로 사이드바부터 복사와 판정까지 마치고 연결된
 	await expect(page.locator('[role="dialog"]')).toHaveCount(0);
 	await page.keyboard.press('Enter');
 	const mark = judgment(page);
-	for (const label of ['즐겨찾기', '좋아요', '여백']) {
+	for (const label of ['좋아요', '즐겨찾기', '여백']) {
 		const action = button(mark, label);
 		await expect(action).toBeEnabled();
 		await tabTo(page, action);

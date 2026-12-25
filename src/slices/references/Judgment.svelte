@@ -48,17 +48,17 @@
 </script>
 
 <section bind:this={section} tabindex="-1" aria-labelledby="library-mark-heading"
-	class="min-w-0 space-y-3 border border-border bg-muted p-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
-	<div class="flex flex-wrap items-center justify-between gap-2">
+	class="max-h-[45dvh] min-w-0 space-y-2 overflow-y-auto p-3 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring">
+	<div class="flex flex-wrap items-center gap-2">
 		<h3 id="library-mark-heading" class="text-sm font-semibold">판정</h3>
-		<ToggleButton pressed={mark.favorite} disabled={!editor.editable}
+		<div class="flex flex-wrap gap-1" role="group" aria-label="좋아요 또는 싫어요">
+			{#each [true, false] as like (like)}
+				<ToggleButton pressed={mark.like === like}
+					disabled={!editor.editable} onclick={() => vote(like)}>{like ? '좋아요' : '싫어요'}</ToggleButton>
+			{/each}
+		</div>
+		<ToggleButton class="ml-auto" pressed={mark.favorite} disabled={!editor.editable}
 			onclick={() => update({ favorite: !mark.favorite })}>즐겨찾기</ToggleButton>
-	</div>
-	<div class="flex flex-wrap gap-1" role="group" aria-label="좋아요 또는 싫어요">
-		{#each [true, false] as like (like)}
-			<ToggleButton pressed={mark.like === like}
-				disabled={!editor.editable} onclick={() => vote(like)}>{like ? '좋아요' : '싫어요'}</ToggleButton>
-		{/each}
 	</div>
 	{#if mark.like !== null && options.length}
 		{#if reversing}<p>판정을 저장한 뒤 이유를 다시 고르세요.</p>{/if}
@@ -71,11 +71,15 @@
 			{/each}
 		</div>
 	{/if}
-	<label class="grid gap-1.5 font-medium">
-		메모
-		<Textarea class="resize-y font-normal" disabled={!editor.editable} value={mark.note}
-			oninput={(event) => update({ note: event.currentTarget.value })} />
-	</label>
+	<div class="flex items-end gap-2">
+		<label class="flex min-w-0 flex-1 items-start gap-2 font-medium">
+			<span class="shrink-0 py-1 whitespace-nowrap [@media(hover:none)]:py-3">메모</span>
+			<Textarea rows={1} class="max-h-32 min-h-control py-0.75 font-normal [@media(hover:none)]:min-h-11 [@media(hover:none)]:py-2.5" disabled={!editor.editable} value={mark.note}
+				oninput={(event) => update({ note: event.currentTarget.value })} />
+		</label>
+		<Button class="[@media(hover:none)]:min-h-11" aria-describedby={pending ? hint : undefined} disabled={!editor.editable || !editor.draft || !!editor.remote || !!editor.readError}
+			onclick={() => submit()}>판정 저장</Button>
+	</div>
 	{#if pending}
 		<p id={hint} role="status" class="wrap-anywhere">
 			{#if editor.split && editor.editable && !editor.readError}
@@ -86,7 +90,5 @@
 			{#if !editor.remote && editor.editable && !editor.readError}이유를 확인하고 「판정 저장」을 누르세요.{/if}
 		</p>
 	{/if}
-	<Button aria-describedby={pending ? hint : undefined} disabled={!editor.editable || !editor.draft || !!editor.remote || !!editor.readError}
-		onclick={() => submit()}>판정 저장</Button>
 	<SaveNotice {editor} {describe} {submit} hint={pending ? hint : undefined} />
 </section>
