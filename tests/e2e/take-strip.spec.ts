@@ -1,0 +1,350 @@
+/** 편집 화면에서 버전을 바꾸고 남기고 적고 지운다. 화면에 보이는 것과 저장된 덱의 원문을 함께 본다. */
+import { expect, type CDPSession, type Locator, type Page } from '@playwright/test';
+import { format } from './editor-list-fixture.ts';
+import {
+	BEATS, button, deckOf, kept, openEditor, restored, row, SAVED, savedDeck, slide, staged, take, testWith, used, WAIT
+} from './take-fixture.ts';
+
+const test = testWith((bare) => [
+	deckOf('pick', [
+		slide('open', '여는 글', { beats: BEATS }),
+		slide('body', '둘째 모습', { beats: BEATS, takes: [
+			kept('one', '버전 1', '첫 모습', { beats: BEATS }), used('two', '버전 2'), kept('three', '버전 3', '셋째 모습')
+		] }),
+		slide('end', '맺는 글')
+	]),
+	deckOf('keep', [
+		slide('note', '고치기 전 글', { beats: BEATS, notes: '고치기 전 노트' }),
+		slide('left', '이어진 앞', { part: 'pair' }), slide('right', '이어진 뒤', { part: 'pair' })
+	]),
+	deckOf('pair', [
+		slide('map', '지도 가', { takes: [used('map-a', '가', { pair: 'a' }), kept('map-b', '나', '지도 나', { pair: 'b' })] }),
+		slide('between', '사이 글'),
+		slide('table', '표 가', { takes: [used('table-a', '가', { pair: 'a' }), kept('table-b', '나', '표 나', { pair: 'b' })] })
+	]),
+	deckOf('labels', [
+		slide('two', '쓰는 글', { takes: [used('now', '버전 1'), kept('old', '버전 2', '남긴 글')] }),
+		slide('lost', '멀쩡한 글', { takes: [
+			used('fine', '버전 1'), kept('gone', '버전 2', '그릴 수 없는 글', { at: bare }), kept('other', '버전 3', '다른 멀쩡한 글')
+		] })
+	]),
+	deckOf('show', [
+		slide('a', '쓰는 모습', { beats: BEATS, takes: [kept('hidden', '감춘 이름', '감춘 모습', { why: '감춘 까닭', notes: '감춘 노트' }), used('shown', '버전 2')] }),
+		slide('b', '다음 글')
+	]),
+	deckOf('touch', Array.from({ length: 8 }, (_, index) => slide('n' + (index + 1), index + 1 + '번째 글')))
+]);
+
+test.use({ viewport: { width: 1440, height: 900 } });
+test.setTimeout(180_000);
+
+const list = '[data-editor-list] ';
+const picture = (at: Locator) => at.locator('[data-picture] img');
+const source = (at: Locator) => picture(at).getAttribute('src');
+const titleField = (page: Page) => page.getByRole('textbox', { name: '제목', exact: true });
+const notesField = (page: Page) => page.getByRole('textbox', { name: '구간 노트', exact: true });
+/** 줄에 보이는 버전과 그 가운데 눌린 것 */
+const strip = (page: Page) => page.locator('[data-takes] [data-take]').evaluateAll((all) =>
+	all.map((one) => (one.getAttribute('aria-pressed') === 'true' ? '*' : '') + one.getAttribute('data-take')));
+const stripIs = (page: Page, ...takes: string[]) => expect.poll(() => strip(page)).toEqual(takes);
+/** 목록의 그림이 모두 지금 모습의 것이다 */
+const pictured = (page: Page, count: number) => expect(page.locator(list + '[data-picture="drawn"]')).toHaveCount(count, WAIT);
+
+/** 화면에 놓인 그림이 그 주소의 그림과 바이트까지 같은지 */
+const sameAs = (image: Locator, path: string) => image.evaluate(async (img: HTMLImageElement, path) => {
+	const [shown, asked] = await Promise.all([img.src, path].map(async (url) => {
+		const response = await fetch(url);
+		if (!response.ok) throw new Error(url + ' ' + response.status + ' ' + await response.text());
+		return new Uint8Array(await response.arrayBuffer());
+	}));
+	return shown.length > 0 && shown.length === asked.length && shown.every((byte, at) => byte === asked[at]);
+}, path);
+
+/** 여기부터 목록의 그림이 한 번이라도 비면 그 구간을 적어 둔다. 돌려준 함수가 그 목록을 준다 */
+async function watchPictures(page: Page) {
+	const watching = await page.evaluateHandle((list) => {
+		const lost = new Set<string>();
+		let frames = 0;
+		const look = () => {
+			frames++;
+			for (const group of document.querySelectorAll(list + '[data-group]')) {
+				const img = group.querySelector<HTMLImageElement>('[data-picture] img');
+				// 새 그림을 읽는 동안에는 complete가 거짓이지만 브라우저가 앞 그림을 그대로 칠한다
+				if (!img || (img.complete && !img.naturalWidth)) lost.add(group.getAttribute('data-group') ?? '');
+			}
+			requestAnimationFrame(look);
+		};
+		look();
+		return { lost, frames: () => frames };
+	}, list);
+	return () => watching.evaluate(({ lost, frames }) => ({ lost: [...lost], watched: frames() > 1 }));
+}
+
+/** 그 덱의 저장 요청을 붙들어, 아직 저장하지 않은 화면을 본다. 센 것은 보낸 저장의 수다 */
+async function holdSaves(page: Page, id: string) {
+	const gate = Promise.withResolvers<void>();
+	const held = { count: 0, release: gate.resolve };
+	await page.route('**/api/decks/' + id, async (route) => {
+		if (route.request().method() === 'PUT') {
+			held.count++;
+			await gate.promise;
+		}
+		await route.continue();
+	});
+	return held;
+}
+
+test('목록은 다 펼친 모습을 보이고, 버전을 누르면 저장을 기다리지 않고 무대와 목록과 줄이 함께 바뀌며 한 번에 되돌아온다', async ({ page, site }) => {
+	const before = await site.raw('pick');
+	await openEditor(page, site.url, 'pick?segment=body');
+	const body = row(page, 'body');
+	await expect(page.locator(list + '[data-group]')).toHaveCount(3);
+	await expect(page.locator(list + '[data-picture]')).toHaveCount(3);
+	await pictured(page, 3);
+	await expect(body.locator('[data-take-count]')).toHaveText('버전 3');
+	await expect(page.locator(list + '[data-take-count]')).toHaveCount(1);
+	// 여는 글이 세 자리, 둘째 슬라이드가 세 자리를 쓴다. 구간마다 마지막 자리의 그림이다
+	for (const [id, stop] of [['open', 2], ['body', 5], ['end', 6]] as const) {
+		expect(await sameAs(picture(row(page, id)), '/decks/pick/thumbnails/' + stop), id).toBe(true);
+	}
+	const [box, room] = [await body.locator('[data-picture]').boundingBox(), await body.boundingBox()];
+	if (!box || !room) throw new Error('목록의 그림이 보이지 않는다');
+	expect(box.x - room.x, '왼쪽에는 번호만 있다').toBeLessThan(36);
+	expect(room.x + room.width - box.x - box.width, '오른쪽 끝까지 채운다').toBeLessThan(16);
+
+	await stripIs(page, 'one', '*two', 'three');
+	await expect(page.locator('[data-takes] [data-picture="drawn"]')).toHaveCount(3, WAIT);
+	const [now, next] = [await source(body), await source(take(page, 'one'))];
+	expect(await source(take(page, 'two'))).toBe(now);
+	expect(next).not.toBe(now);
+	const pictures = await watchPictures(page);
+	const saves = await holdSaves(page, 'pick');
+	await take(page, 'one').click();
+	await stripIs(page, '*one', 'two', 'three');
+	await expect(picture(body)).toHaveAttribute('src', next ?? '');
+	await expect(body.locator('[data-picture]')).toHaveAttribute('data-picture', 'drawn');
+	await expect(body).toContainText('첫 모습');
+	await staged(page, '첫 모습');
+	await expect.poll(() => saves.count).toBe(1);
+	await expect(page.locator('[data-save-status]')).toHaveText('저장 중');
+	expect(await site.raw('pick')).toBe(before);
+	saves.release();
+
+	const deck = await savedDeck(page, () => site.raw('pick'), before);
+	expect(deck.segments.map(({ id }) => id)).toEqual(['open', 'body', 'end']);
+	expect(deck.segments[1]).toMatchObject({ props: { title: '첫 모습' }, takes: [
+		{ id: 'one', use: true }, { id: 'two', props: { title: '둘째 모습' }, beats: BEATS }, { id: 'three', props: { title: '셋째 모습' } }
+	] });
+	expect(await sameAs(picture(body), '/decks/pick/thumbnails/5')).toBe(true);
+	await expect(page.locator(list + '[data-group]')).toHaveCount(3);
+
+	await page.keyboard.press('ControlOrMeta+z');
+	await stripIs(page, 'one', '*two', 'three');
+	await staged(page, '둘째 모습');
+	await expect(picture(body)).toHaveAttribute('src', now ?? '');
+	await restored(page, site, 'pick');
+	expect(await pictures()).toEqual({ lost: [], watched: true });
+
+	await page.keyboard.press('v');
+	await stripIs(page, 'one', 'two', '*three');
+	await page.keyboard.press('v');
+	await stripIs(page, '*one', 'two', 'three');
+	await page.keyboard.press('Shift+V');
+	await stripIs(page, 'one', 'two', '*three');
+	await staged(page, '셋째 모습');
+	// 글을 쓰는 칸에서는 글자다
+	const field = titleField(page);
+	await field.press('v');
+	await expect(field).toHaveValue(/^(v셋째 모습|셋째 모습v)$/);
+	await stripIs(page, 'one', 'two', '*three');
+});
+
+test('지금 모습을 남긴 뒤에 고친 글과 노트는 새 버전에만 들어가고, 앞 버전을 누르면 고치기 전 것이 돌아온다. 이어진 구간은 남길 수 없다', async ({ page, site }) => {
+	await openEditor(page, site.url, 'keep?segment=note');
+	await pictured(page, 3);
+	const pictures = await watchPictures(page);
+	const keep = page.locator('[data-keep-look]');
+	await expect(page.locator('[data-takes] [data-take]')).toHaveCount(0);
+	await keep.click();
+	const names = page.locator('[data-takes] [data-take]');
+	await expect(names).toHaveCount(2);
+	await expect(names.first()).toContainText('버전 1');
+	await expect(names.last()).toContainText('버전 2');
+	await expect(names.last()).toHaveAttribute('aria-pressed', 'true');
+	await expect(row(page, 'note').locator('[data-take-count]')).toHaveText('버전 2');
+
+	await titleField(page).fill('고친 글');
+	await titleField(page).press('Enter');
+	await page.getByRole('radio', { name: '노트', exact: true }).click();
+	await expect(notesField(page)).toHaveValue('고치기 전 노트');
+	await notesField(page).fill('고친 노트');
+	await notesField(page).press('Escape');
+	await staged(page, '고친 글');
+	const written = async () => {
+		const deck = JSON.parse(await site.raw('keep'));
+		const [{ props, notes, takes = [] }] = deck.segments;
+		return { body: [props.title, notes], takes: takes.map((one: { name: string; use?: true; props?: { title: string }; notes?: string }) =>
+			one.use ? one.name : [one.name, one.props?.title, one.notes]) };
+	};
+	await expect.poll(written, SAVED).toEqual({ body: ['고친 글', '고친 노트'], takes: [['버전 1', '고치기 전 글', '고치기 전 노트'], '버전 2'] });
+
+	await names.first().click();
+	await expect(notesField(page)).toHaveValue('고치기 전 노트');
+	await staged(page, '고치기 전 글');
+	await page.getByRole('radio', { name: '내용', exact: true }).click();
+	await expect(titleField(page)).toHaveValue('고치기 전 글');
+	await expect.poll(written, SAVED).toEqual({ body: ['고치기 전 글', '고치기 전 노트'], takes: ['버전 1', ['버전 2', '고친 글', '고친 노트']] });
+	expect(await pictures()).toEqual({ lost: [], watched: true });
+
+	await expect(keep).toBeEnabled();
+	await page.locator('[data-segment-id="left"]').click();
+	await expect(page.locator('[data-takes="left"]')).toBeVisible();
+	await expect(keep).toBeDisabled();
+	await expect(keep).toHaveAttribute('title', /이어진 구간에는 버전을 남길 수 없습니다/);
+});
+
+test('짝인 슬라이드의 버전은 함께 바뀌고 한 번에 함께 돌아온다', async ({ page, site }) => {
+	const before = await site.raw('pair');
+	await openEditor(page, site.url, 'pair?segment=map');
+	await pictured(page, 3);
+	const partners = page.locator('[data-takes] [data-take-partners]');
+	await expect(partners).toHaveText('3번과 함께 바뀝니다');
+	const [map, table] = [row(page, 'map'), row(page, 'table')];
+	const old = [await source(map), await source(table), await source(row(page, 'between'))];
+	await take(page, 'map-b').click();
+	await stripIs(page, 'map-a', '*map-b');
+	for (const [at, title] of [[map, '지도 나'], [table, '표 나']] as const) await expect(at).toContainText(title);
+	await staged(page, '지도 나');
+	const deck = await savedDeck(page, () => site.raw('pair'), before);
+	expect(deck.segments.map(({ props }) => props.title)).toEqual(['지도 나', '사이 글', '표 나']);
+	expect(deck.segments.map(({ takes }) => takes?.find(({ use }) => use)?.id)).toEqual(['map-b', undefined, 'table-b']);
+	await pictured(page, 3);
+	const now = [await source(map), await source(table), await source(row(page, 'between'))];
+	expect(now.map((src, at) => src === old[at])).toEqual([false, false, true]);
+	expect(await sameAs(picture(table), '/decks/pair/thumbnails/2')).toBe(true);
+
+	// 짝의 줄에서도 같은 버전이 눌려 있다
+	await page.locator('[data-segment-id="table"]').click();
+	await stripIs(page, 'table-a', '*table-b');
+	await expect(partners).toHaveText('1번과 함께 바뀝니다');
+	await button(page, '되돌리기').click();
+	for (const [at, title] of [[map, '지도 가'], [table, '표 가']] as const) await expect(at).toContainText(title);
+	await restored(page, site, 'pair');
+});
+
+test('이름과 메모를 적고 지웠다가 되살리며, 쓰는 버전은 지우지 못하고 그릴 수 없는 버전은 고르지 못한다', async ({ page, site }) => {
+	const before = await site.raw('labels');
+	await openEditor(page, site.url, 'labels?segment=two');
+	const item = (name: string) => page.getByRole('menuitem', { name, exact: true });
+	await button(page, '버전 1 메뉴').click();
+	await expect(item('지우기')).toHaveAttribute('aria-disabled', 'true');
+	await page.keyboard.press('Escape');
+	await expect(item('지우기')).toHaveCount(0);
+
+	await button(page, '버전 2 메뉴').click();
+	await item('이름과 메모…').click();
+	const dialog = page.getByRole('dialog', { name: '이름과 메모' });
+	await dialog.getByRole('textbox', { name: '이름', exact: true }).fill('짧은 글');
+	await dialog.getByRole('textbox', { name: '메모', exact: true }).fill('한눈에 들어온다');
+	await button(dialog, '적기').click();
+	await expect(dialog).toHaveCount(0);
+	await expect(take(page, 'old')).toContainText('짧은 글');
+	await expect(take(page, 'old')).toContainText('한눈에 들어온다');
+	const labelled = await savedDeck(page, () => site.raw('labels'), before);
+	expect(labelled.segments[0].takes?.[1]).toMatchObject({ id: 'old', name: '짧은 글', why: '한눈에 들어온다', props: { title: '남긴 글' } });
+
+	const named = await site.raw('labels');
+	await button(page, '짧은 글 메뉴').click();
+	await item('지우기').click();
+	await stripIs(page);
+	await expect(row(page, 'two').locator('[data-take-count]')).toHaveCount(0);
+	const single = await savedDeck(page, () => site.raw('labels'), named);
+	expect(single.segments[0]).toEqual({ ...site.original('labels').segments[0], takes: undefined });
+	await button(page, '되돌리기').click();
+	await stripIs(page, '*now', 'old');
+	await expect(row(page, 'two').locator('[data-take-count]')).toHaveText('버전 2');
+	await expect.poll(() => site.raw('labels'), SAVED).toBe(named);
+
+	await page.locator('[data-segment-id="lost"]').click();
+	await stripIs(page, '*fine', 'gone', 'other');
+	const gone = take(page, 'gone');
+	await expect(gone).toBeDisabled();
+	await expect(gone).toContainText('그릴 수 없음');
+	await expect(gone).toHaveAttribute('title', /지금 그릴 수 없습니다/);
+	await expect(take(page, 'other')).not.toContainText('그릴 수 없음');
+	await page.keyboard.press('v');
+	await stripIs(page, 'fine', 'gone', '*other');
+	await staged(page, '다른 멀쩡한 글');
+	await take(page, 'fine').click();
+	await stripIs(page, '*fine', 'gone', 'other');
+	await staged(page, '멀쩡한 글');
+});
+
+test('발표 화면에는 쓰는 버전만 나오고 V 를 눌러도 바뀌지 않는다', async ({ page, site }) => {
+	const response = await page.goto(site.url + '/decks/show/present');
+	const text = await response?.text();
+	expect(text).toContain('쓰는 모습');
+	expect(text).not.toContain('감춘');
+	await page.evaluate(() => window.__deck.ready());
+	const shown = () => page.locator('.ph-stage:not([inert])').locator('h2, p').allTextContents();
+	await expect.poll(shown, WAIT).toEqual(['쓰는 모습']);
+	// V 가 무엇이든 했으면 다음 단계의 모습이 다르다
+	for (const [key, expected] of [
+		['v', ['쓰는 모습', '첫 줄']], ['Shift+V', ['쓰는 모습', '첫 줄', '둘째 줄']], ['v', ['다음 글']]
+	] as const) {
+		await page.keyboard.press(key);
+		await page.keyboard.press('ArrowRight');
+		await expect.poll(shown).toEqual(expected);
+	}
+	expect(await site.raw('show')).toBe(format(site.original('show')));
+});
+
+test.describe('손가락', () => {
+	test.use({ hasTouch: true, isMobile: true, viewport: { width: 1180, height: 820 } });
+	test.skip(({ browserName }) => browserName !== 'chromium', '손가락 입력은 크로미움의 개발자 도구로만 낸다');
+
+	const touch = (client: CDPSession, type: 'touchStart' | 'touchMove' | 'touchEnd', x = 0, y = 0) =>
+		client.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });
+
+	test('목록의 큰 그림 위를 쓸면 목록이 넘어가고, 누르고 있으면 집어서 옮긴다', async ({ page, site }) => {
+		await openEditor(page, site.url, 'touch');
+		expect(await page.evaluate(() => matchMedia('(hover: none)').matches)).toBe(true);
+		await expect(page.locator(list + '[data-picture="drawn"]').first()).toBeVisible(WAIT);
+		const client = await page.context().newCDPSession(page);
+		const scroller = page.locator('[data-editor-list] [data-list-scroll]');
+		const top = () => scroller.evaluate((node) => node.scrollTop);
+		const middle = async (id: string) => {
+			const box = await row(page, id).locator('[data-picture]').boundingBox();
+			if (!box) throw new Error('그림이 보이지 않는다: ' + id);
+			return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+		};
+		const ids = () => page.locator('[data-segment-id]').evaluateAll((all) => all.map((one) => one.getAttribute('data-segment-id')));
+		const order = await ids();
+
+		expect(await top()).toBe(0);
+		const swipe = await middle('n3');
+		await touch(client, 'touchStart', swipe.x, swipe.y);
+		for (let step = 1; step <= 8; step++) await touch(client, 'touchMove', swipe.x, swipe.y - step * 25);
+		await touch(client, 'touchEnd');
+		await expect.poll(top).toBeGreaterThan(100);
+		// 손을 뗀 뒤에도 미끄러지는 동안에는 자리를 옮길 수 없다
+		await expect.poll(() => scroller.evaluate(async (node) => {
+			const from = node.scrollTop;
+			for (let frame = 0; frame < 10; frame++) await new Promise(requestAnimationFrame);
+			return node.scrollTop - from;
+		})).toBe(0);
+		await expect(page.locator('[data-drop]')).toHaveCount(0);
+		expect(await ids()).toEqual(order);
+
+		await scroller.evaluate((node) => { node.scrollTop = 0; });
+		await expect.poll(top).toBe(0);
+		const [from, to] = [await middle('n1'), await middle('n2')];
+		await touch(client, 'touchStart', from.x, from.y);
+		// 집은 뒤에야 움직임이 끌기가 된다. 집기 전에 움직이면 쓸기다
+		await expect(page.locator('[data-lifted]')).toHaveCount(1);
+		for (let step = 1; step <= 6; step++) await touch(client, 'touchMove', from.x, from.y + (to.y - from.y) * step / 5);
+		await expect(page.locator('[data-drop]')).toHaveCount(1);
+		await touch(client, 'touchEnd');
+		await expect.poll(ids).toEqual(['n2', 'n1', ...order.slice(2)]);
+	});
+});
