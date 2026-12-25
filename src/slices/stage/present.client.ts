@@ -6,14 +6,14 @@ import { Detail, KeyCode, StopIndex } from './deck.values.ts';
 import type { DeckPlayer } from './deck-player.client.ts';
 import type { StageEffects } from './effects.client.ts';
 import { issuesText, showErrorScreen } from './error-screen.client.ts';
-import { createFullscreenControl, type Fullscreen } from './fullscreen.client.ts';
+import type { Fullscreen } from './fullscreen.client.ts';
 import { hideIdleCursor } from './idle-cursor.client.ts';
 import { PLAYER_KEYS } from './message.wire.ts';
 import type { LinkSnapshotJson, LinkSource, OpenPresenter, RememberPlace } from './ports.ts';
-import { showPresenterButton, type PresenterButton } from './presenter-button.client.ts';
 import { listenPresentKeys } from './present-keys.client.ts';
 import { listenPresentTouch } from './present-touch.client.ts';
 import { InvalidValue, LoadSeq, Mode } from './scene-input.values.ts';
+import { createScreenControls, type ScreenControls } from './screen-controls.client.ts';
 import { createScreenCover, type ScreenCover } from './screen-cover.client.ts';
 import { createWarmUp, deckFileJobs, type DeckFiles, type WarmUp } from './warm-up.client.ts';
 
@@ -22,9 +22,9 @@ import { createWarmUp, deckFileJobs, type DeckFiles, type WarmUp } from './warm-
 //   않는다. 발표자 보기의 명령도 받지 않는다.
 // - present(발표 주소): 부모 창의 메시지를 기다리지 않고 부트 값의 덱을 펴서 시작한다. 주소의 해시가 가리킨 자리에서 열고(없거나 덱
 //   밖이면 첫 자리), 시작할 때 한 번과 정지 자리에 닿을 때마다(준비되지 못한 자리도) remember 를 불러 해시에 자리를 적게 한다.
-//   문서의 키와 터치를 듣고, 발표자 보기의 명령(다음·이전·자리로·시계 다시)을 받는다. P 키로 발표자 보기를 연다. 브라우저가 창을 막으면
-//   「발표자 보기 열기」 단추를 보이고, 그 단추를 누르면 다시 연다. 발표하는 동안 기기의 화면이 꺼지지 않게 한다. 정지 자리에 서
-//   있는 동안 아직 보이지 않은 구간의 파일을 미리 받는다(warm-up.client.ts).
+//   문서의 키와 터치를 듣고, 발표자 보기의 명령(다음·이전·자리로·시계 다시)을 받는다. P 키나 화면의 단추로 발표자 보기를 연다
+//   (screen-controls.client.ts). 발표하는 동안 기기의 화면이 꺼지지 않게 한다. 정지 자리에 서 있는 동안 아직 보이지 않은 구간의
+//   파일을 미리 받는다(warm-up.client.ts).
 //   마우스가 멈춰 있으면 커서를 감춘다(idle-cursor.client.ts).
 //   B·. 과 W 키, 발표자 보기의 명령으로 화면을 가린다(screen-cover.client.ts).
 // - capture(화면을 찍는 문서): 부트 값의 덱을 첫 자리에서 연다. 해시를 읽지도 적지도 않고 키도 듣지 않는다. 캡처 창구
@@ -130,8 +130,8 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 	};
 	/** 기기의 화면을 켜 두는 일. 발표 문서가 덱을 연 동안만 있다 */
 	let awake: ScreenAwake | null = null;
-	/** 브라우저가 발표자 보기의 창을 막았을 때 보이는 단추 */
-	let presenterButton: PresenterButton | null = null;
+	/** 화면의 단추. 발표 문서가 덱을 연 동안만 있다 */
+	let controls: ScreenControls | null = null;
 	/** 남은 구간의 파일을 미리 받는 일. 발표 문서가 덱을 연 동안만 있다 */
 	let warmUp: WarmUp | null = null;
 	/** 화면 가리기. 발표 문서가 덱을 연 동안만 있다 */
@@ -161,6 +161,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 			began: (move) => {
 				warmUp?.leave();
 				awake?.renew();
+				controls?.moved();
 				o.capture.began(move);
 			},
 			placed: (move) => o.capture.placed(move),
@@ -229,24 +230,13 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 					cover = null;
 				});
 				held.push(hideIdleCursor(doc, o.effects));
-				if (o.fullscreen.supported()) {
-					const screen = createFullscreenControl({ root: o.root, effects: o.effects, fullscreen: o.fullscreen });
-					ownKeys.set(FULLSCREEN_KEY, screen.toggle);
-					held.push(screen.close);
-				}
-				/** 발표자 보기를 연다. 막히면 단추를 보이고, 열리면 단추를 거둔다 */
-				const openPresenter = (): void => {
-					if (open() === 'opened') {
-						presenterButton?.close();
-						presenterButton = null;
-					} else if (presenterButton === null) {
-						presenterButton = showPresenterButton(o.root, openPresenter);
-					}
-				};
-				ownKeys.set(PRESENTER_KEY, openPresenter);
+				const buttons = createScreenControls({ root: o.root, effects: o.effects, fullscreen: o.fullscreen, openPresenter: open });
+				controls = buttons;
+				if (buttons.toggleFullscreen !== null) ownKeys.set(FULLSCREEN_KEY, buttons.toggleFullscreen);
+				ownKeys.set(PRESENTER_KEY, buttons.openPresenter);
 				held.push(() => {
-					presenterButton?.close();
-					presenterButton = null;
+					buttons.close();
+					controls = null;
 				});
 				held.push(
 					listenPresentKeys(doc, {

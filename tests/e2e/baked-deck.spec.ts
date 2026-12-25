@@ -79,11 +79,12 @@ async function at(page: Page, stop: number, ...presenters: Page[]): Promise<void
 	}
 }
 
-/** 사용자가 키를 누르거나 차단 뒤 단추를 누를 때에만 팝업이 열린다. */
+/** 사용자가 키를 누르거나 차단 뒤 단추를 누를 때에만 팝업이 열린다. 단추는 마우스를 움직이면 보인다. */
 async function openView(stage: Page, retry = false): Promise<Page> {
+	if (retry) await stage.mouse.move(400, 300);
 	const [presenter] = await Promise.all([
 		stage.waitForEvent('popup'),
-		retry ? stage.getByRole('button', { name: '발표자 보기 열기' }).click() : stage.keyboard.press('p')
+		retry ? stage.getByRole('button', { name: '발표자 보기' }).click() : stage.keyboard.press('p')
 	]);
 	await expect(presenter.locator(VIEW)).toHaveAttribute('data-link', 'linked', TIME);
 	const url = new URL(stage.url());

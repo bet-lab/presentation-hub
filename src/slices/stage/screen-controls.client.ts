@@ -1,0 +1,87 @@
+import type { StageEffects } from './effects.client.ts';
+import { createFullscreenControl, FULLSCREEN_CONTROL_IDLE_MS, type Fullscreen } from './fullscreen.client.ts';
+import type { OpenPresenter } from './ports.ts';
+import { createPresenterButton } from './presenter-button.client.ts';
+
+// 발표 화면의 단추 묶음: 발표자 보기와 전체화면. 무대 밖, 문서 뿌리 아래 오른쪽 아래에 둔다. 모양은 플레이어 문서의 스타일
+// (src/apps/player/player.css)이 허브 토큰으로 정한다.
+// 평소에는 숨어 있고(data-shown 이 없다), 포인터가 움직이거나 누른 뒤 잠깐과 키보드 초점이 있을 때만 보인다. 그래서 키로만 넘기는
+// 발표와, 포인터를 움직이지 않고 찍는 화면에는 나오지 않는다. 캡처·embed 문서에는 만들지 않는다.
+// 브라우저는 사용자 동작 안에서 연 창만 받는다. P 키로 연 발표자 보기를 막으면 발표자 보기 단추에 초점을 주고 숨기지 않아, 누르는
+// 동작으로 다시 열게 한다. 열리거나 덱을 넘기면 다시 숨는다(청중 화면에 단추가 남지 않게).
+
+export type ScreenControls = {
+	/** 전체화면에 넣고 뺀다. 브라우저가 못 하면 null 이다 */
+	readonly toggleFullscreen: (() => void) | null;
+	/** 발표자 보기를 연다 */
+	openPresenter(): void;
+	/** 덱이 움직였다. 막힌 창을 다시 열라고 세워 둔 단추를 물린다 */
+	moved(): void;
+	close(): void;
+};
+
+export function createScreenControls(o: {
+	root: HTMLElement;
+	effects: StageEffects;
+	fullscreen: Fullscreen;
+	openPresenter: OpenPresenter;
+}): ScreenControls {
+	const doc = o.root.ownerDocument;
+	const group = doc.createElement('div');
+	group.className = 'ph-controls';
+	/** 막힌 발표자 보기를 다시 열게 단추를 세워 두었다 */
+	let asking = false;
+	/** 단추를 숨길 타이머를 거두는 함수 */
+	let cancelHide: (() => void) | null = null;
+
+	const buttons = (): HTMLButtonElement[] => [...group.querySelectorAll('button')];
+	const hide = (): void => {
+		cancelHide?.();
+		cancelHide = null;
+		for (const button of buttons()) button.removeAttribute('data-shown');
+	};
+	const rest = (): void => {
+		cancelHide = null;
+		// 포인터가 단추 위에 멈춰 있거나 다시 열기를 기다리면 그대로 두고 다시 잰다
+		if (asking || buttons().some((button) => button.matches(':hover'))) cancelHide = o.effects.after(FULLSCREEN_CONTROL_IDLE_MS, rest);
+		else hide();
+	};
+	const reveal = (): void => {
+		cancelHide?.();
+		for (const button of buttons()) button.setAttribute('data-shown', '');
+		cancelHide = o.effects.after(FULLSCREEN_CONTROL_IDLE_MS, rest);
+	};
+
+	const openPresenter = (): void => {
+		asking = o.openPresenter() === 'blocked';
+		if (!asking) return;
+		reveal();
+		presenter.element.focus({ preventScroll: true });
+	};
+	const presenter = createPresenterButton(doc, openPresenter);
+	const screen = o.fullscreen.supported() ? createFullscreenControl(doc, o.fullscreen) : null;
+	group.append(presenter.element);
+	if (screen !== null) group.append(screen.element);
+	doc.addEventListener('pointermove', reveal);
+	doc.addEventListener('pointerdown', reveal);
+	o.root.append(group);
+	return {
+		toggleFullscreen: screen === null ? null : screen.toggle,
+		openPresenter,
+		moved: () => {
+			if (!asking) return;
+			asking = false;
+			presenter.element.blur();
+			hide();
+		},
+		close: () => {
+			cancelHide?.();
+			cancelHide = null;
+			doc.removeEventListener('pointermove', reveal);
+			doc.removeEventListener('pointerdown', reveal);
+			presenter.close();
+			screen?.close();
+			group.remove();
+		}
+	};
+}
