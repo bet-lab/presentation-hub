@@ -1,6 +1,6 @@
 import type { AdjustPlace } from './edit.client.ts';
 import type { EditorActions, EditorView } from './editor.client.ts';
-import { dragTo, type Drag, type Guides } from './element-drag.client.ts';
+import { dragTo, movePatch, type Drag, type Guides, type Move } from './element-drag.client.ts';
 import {
 	elementMessage, isAbout, readElementState, type BoxJson, type ColumnsJson, type ElementActJson, type PickedJson, type PlaceJson
 } from './element-tool.wire.ts';
@@ -28,6 +28,7 @@ const NUDGE_MS = 600;
 const LETTERS = ['font', 'size', 'weight', 'align'] as const;
 const NO_LETTERS = { font: null, size: null, weight: null, align: null } as const;
 const NO_GUIDES: Guides = { x: null, y: null };
+const NO_MOVE: Move = [0, 0];
 const MOVED = '요소를 다시 확인하는 중입니다. 잠시 뒤에 다시 시도하세요.';
 
 // 플레이어 문서가 그대로인 채 편집기만 다시 연결돼도 번호를 되감지 않는다.
@@ -76,6 +77,9 @@ export function createElementTool(actions: EditorActions) {
 	const own = $derived(find(adjust, ownPlace));
 	const list = $derived(picked?.list?.at);
 	const all = $derived(list === undefined ? undefined : adjust.find((item) => item.at === list && item.text === undefined));
+	/** 고른 글에 옮긴 자리가 없으면 칸 전체에 적힌 자리에 놓인다 */
+	const base = $derived<Move>(all?.move ?? NO_MOVE);
+	const move = $derived<Move>(own?.move ?? base);
 	const editable = $derived(!!view?.writable && !paused);
 
 	let frame: HTMLIFrameElement | null = null;
@@ -339,7 +343,7 @@ export function createElementTool(actions: EditorActions) {
 		let drag: Drag | null;
 		if (kind === 'columns') drag = columns && { kind, from: columns, near };
 		else if (kind === 'width') drag = picked?.width ? { kind, from: picked, near } : null;
-		else drag = picked?.shift ? { kind, from: picked, move: own?.move ?? [0, 0], near } : null;
+		else drag = picked?.shift ? { kind, from: picked, move, base, near } : null;
 		if (!drag) return false;
 		hold = { drag, by: { x: 0, y: 0 }, patch: null };
 		dragging = true;
@@ -437,6 +441,9 @@ export function createElementTool(actions: EditorActions) {
 		get split() { return split; },
 		get own() { return own; },
 		get all() { return all; },
+		/** 화면에 놓인 자리. 고른 글이나 칸 전체에 적힌 이동이다 */
+		get move() { return move; },
+		moveTo: (next: Move, preview = false) => change('own', movePatch(next, base), preview),
 		get whole() { return whole; },
 		set whole(next: boolean) { whole = next; },
 		/** 요소를 골랐거나 고르는 중이다. 이때의 ⌫, ⌘X, ⌘D는 구간의 일이 아니다 */

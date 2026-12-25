@@ -66,9 +66,8 @@
 		return letters({ font: next === BASE ? null : next, ...(chosen && { weight: unless(nearestWeight(chosen, weight), base?.weight) }) });
 	}
 	function move(axis: 0 | 1, value: number, preview = false) {
-		const [x, y] = tool.own?.move ?? [0, 0];
-		const next: [number, number] = axis ? [x, value] : [value, y];
-		return tool.change('own', { move: next[0] || next[1] ? next : null }, preview);
+		const [x, y] = tool.move;
+		return tool.moveTo(axis ? [x, value] : [value, y], preview);
 	}
 
 	function spread() {
@@ -158,9 +157,9 @@
 		{#if !free}
 			<div class="grid grid-cols-3 gap-2">
 				{#key field}
-					<InspectorInput part={movable} label="가로 이동" name="element-x" value={tool.own?.move?.[0] ?? 0} number={pixels('가로 이동', -MOVE_LIMIT, MOVE_LIMIT)}
+					<InspectorInput part={movable} label="가로 이동" name="element-x" value={tool.move[0]} number={pixels('가로 이동', -MOVE_LIMIT, MOVE_LIMIT)}
 						change={(next, preview) => move(0, Number(next), preview)} />
-					<InspectorInput part={movable} label="세로 이동" name="element-y" value={tool.own?.move?.[1] ?? 0} number={pixels('세로 이동', -MOVE_LIMIT, MOVE_LIMIT)}
+					<InspectorInput part={movable} label="세로 이동" name="element-y" value={tool.move[1]} number={pixels('세로 이동', -MOVE_LIMIT, MOVE_LIMIT)}
 						change={(next, preview) => move(1, Number(next), preview)} />
 					{#if picked.width}
 						{@const { without } = picked.width}

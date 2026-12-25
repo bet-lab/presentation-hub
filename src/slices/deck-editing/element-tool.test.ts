@@ -405,6 +405,29 @@ describe('끌기', () => {
 		if (kind === '읽기 전용') expect(h.sent.at(-1)).toMatchObject({ act: 'try', adjust: null });
 	});
 
+	it('칸 전체를 옮겨 둔 목록에서 글 하나를 옮기면 보이던 자리에서 이어 가고, 그 자리로 돌아오면 그 글의 값을 지운다', () => {
+		const list = { at: '/points', move: [100, 0] } satisfies AdjustJson;
+		const h = open([list]);
+		h.pick(point({ all: 0 }));
+		h.tool.grab('move', 5);
+		h.tool.drag({ x: 10, y: 0 });
+		h.tool.drop(true);
+		const one = { at: '/points/1', text: '나' };
+		expect(h.adjust).toEqual([list, { ...one, move: [110, 0] }]);
+		h.redraw();
+		h.answer(point({ own: 1, all: 0 }));
+		expect(h.tool.move).toEqual([110, 0]);
+		expect(h.tool.moveTo([0, 0])).toBe('');
+		expect(h.adjust).toEqual([list, { ...one, move: [0, 0] }]);
+		h.redraw();
+		h.answer(point({ own: 1, all: 0 }));
+		expect(h.tool.move).toEqual([0, 0]);
+		h.tool.moveTo([100, 0]);
+		h.sync();
+		expect(h.adjust).toEqual([list]);
+		expect(h.tool.move).toEqual([100, 0]);
+	});
+
 	it('Esc 로 그만두면 걸어 본 것을 걷는다', () => {
 		const h = open();
 		h.pick(picked());

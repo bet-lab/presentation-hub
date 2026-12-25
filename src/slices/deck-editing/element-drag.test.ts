@@ -12,7 +12,8 @@ const columns = (over: Partial<ColumnsJson> = {}): ColumnsJson => ({
 	place: { at: '1/2', tag: 'div' }, own: null, box: { x: 80, y: 180, w: 1120, h: 400 }, split: 640, widths: [540, 540], base: [540, 540],
 	pair: true, swapped: false, ...over
 });
-const move = (over: Partial<PickedJson> = {}, at: [number, number] = [0, 0], near = 6): Drag => ({ kind: 'move', from: picked(over), move: at, near });
+const move = (over: Partial<PickedJson> = {}, at: [number, number] = [0, 0], near = 6, base: [number, number] = [0, 0]): Drag =>
+	({ kind: 'move', from: picked(over), move: at, base, near });
 
 describe('옮기기', () => {
 	it('정수 px 로 옮기고, 지금 옮긴 자리에서 이어 간다', () => {
@@ -38,6 +39,11 @@ describe('옮기기', () => {
 	it('옮기지 않은 자리로 돌아오면 값을 지우고, 화면 너비보다 멀리 옮기지 않는다', () => {
 		expect(dragTo(move({}, [30, -12]), { x: -30, y: 12 }, false).patch).toEqual({ move: null });
 		expect(dragTo(move(), { x: 5000, y: -5000 }, false).patch).toEqual({ move: [1280, -1280] });
+	});
+
+	it('칸 전체를 옮겨 둔 목록의 글은 그 자리로 돌아오면 값을 지우고, 0으로 옮기면 0을 적는다', () => {
+		expect(dragTo(move({}, [130, 5], 0, [100, 0]), { x: -30, y: -5 }, false).patch).toEqual({ move: null });
+		expect(dragTo(move({}, [100, 0], 0, [100, 0]), { x: -100, y: 0 }, false).patch).toEqual({ move: [0, 0] });
 	});
 
 	it('돌리거나 키운 묶음 안에서는 끈 거리를 그 묶음의 값으로 바꾼다', () => {

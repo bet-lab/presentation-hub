@@ -18,12 +18,14 @@ export function valueTexts(item: AdjustJson | undefined, fontName: (name: string
 	const px = (name: string, value: number | undefined, from?: number) =>
 		value === undefined ? '' : `${name} ${value}px${from === undefined ? '' : `(장면 ${from}px)`}`;
 	const [x = 0, y = 0] = item.move ?? [];
+	// 칸 전체를 옮겨 둔 목록에서 그 글만 제자리에 둔 값은 0도 적는다
+	const isBack = !!item.move && !x && !y;
 	return [
 		item.font === undefined ? '' : '글꼴 ' + (ROLES.get(item.font) ?? fontName(item.font)),
 		item.weight === undefined ? '' : `굵기 ${item.weight}`,
 		px('글자 크기', item.size, was.size),
 		item.align ? '정렬 ' + ALIGNS[item.align] : '',
-		x ? px('가로 이동', x) : '', y ? px('세로 이동', y) : '',
+		x || isBack ? px('가로 이동', x) : '', y ? px('세로 이동', y) : '',
 		px('폭', item.width, was.width),
 		item.cols ? '단 비율 ' + item.cols.join(':') : '', item.swap ? '좌우 바꿈' : ''
 	].filter(Boolean);

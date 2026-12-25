@@ -42,6 +42,8 @@ describe('값을 적는 글', () => {
 		expect(valueTexts({ at: '/title', font: 'sans', weight: 700, size: 40, align: 'center', move: [12, 0], width: 480, cols: [2, 1], swap: true }, String, { size: 56 }))
 			.toEqual(['글꼴 본문 글꼴', '굵기 700', '글자 크기 40px(장면 56px)', '정렬 가운데', '가로 이동 12px', '폭 480px', '단 비율 2:1', '좌우 바꿈']);
 		expect(valueTexts(undefined, String)).toEqual([]);
+		// 칸 전체를 옮겨 둔 목록에서 그 글만 제자리에 둔 값이다
+		expect(valueTexts({ at: '/points/0', move: [0, 0] }, String)).toEqual(['가로 이동 0px']);
 	});
 
 	it('참조는 지금 구간 아래에 요소의 이름과 자리, 바꾼 값을 한 줄로 더한다', () => {

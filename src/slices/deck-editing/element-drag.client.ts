@@ -2,9 +2,11 @@
 import type { ColumnsJson, PickedJson } from './element-tool.wire.ts';
 import type { AdjustPatch } from './overlay.client.ts';
 
-/** near는 붙는 거리다(화면 5px에 해당하는 장면 px). 0이면 붙지 않는다 */
+/** 옮긴 거리(가로, 세로) */
+export type Move = readonly [number, number];
+/** near는 붙는 거리다(화면 5px에 해당하는 장면 px). 0이면 붙지 않는다. base는 이 요소의 값이 없을 때 놓이는 자리다 */
 export type Drag = { near: number } & (
-	| { kind: 'move'; from: PickedJson; move: readonly [number, number] }
+	| { kind: 'move'; from: PickedJson; move: Move; base: Move }
 	| { kind: 'width'; from: PickedJson }
 	| { kind: 'columns'; from: ColumnsJson }
 );
@@ -44,16 +46,18 @@ function stick(edges: readonly number[], lines: readonly number[], near: number)
 	return best;
 }
 
-function moveBy(from: PickedJson, move: readonly [number, number], near: number, by: { x: number; y: number }, straight: boolean): Dragged {
+/** 이 요소의 값이 없을 때의 자리로 돌아오면 지운다. 칸 전체를 옮겨 둔 목록에서는 0도 적어야 그 값을 덮는다 */
+export const movePatch = ([x, y]: Move, base: Move): AdjustPatch => ({ move: x === base[0] && y === base[1] ? null : [x, y] });
+
+function moveBy(from: PickedJson, move: Move, base: Move, near: number, by: { x: number; y: number }, straight: boolean): Dragged {
 	const { box, lines } = from;
 	const across = !straight || Math.abs(by.x) > Math.abs(by.y);
 	const down = !straight || !across;
 	const x = across ? stick([box.x + by.x, box.x + by.x + box.w / 2, box.x + by.x + box.w], lines.x, near) : null;
 	const y = down ? stick([box.y + by.y, box.y + by.y + box.h / 2, box.y + by.y + box.h], lines.y, near) : null;
 	const to = { x: across ? by.x + (x?.by ?? 0) : 0, y: down ? by.y + (y?.by ?? 0) : 0 };
-	const next = shifted(from, move, to);
 	return {
-		patch: { move: next[0] || next[1] ? next : null },
+		patch: movePatch(shifted(from, move, to), base),
 		guides: { x: x?.line ?? null, y: y?.line ?? null }, split: null
 	};
 }
@@ -81,7 +85,7 @@ function splitBy({ split, widths, base }: ColumnsJson, near: number, by: number)
 
 /** 끈 자리에서 걸 값과 화면에 보일 선. straight면 더 많이 옮긴 한 방향으로만 옮긴다 */
 export function dragTo(drag: Drag, by: { x: number; y: number }, straight: boolean): Dragged {
-	if (drag.kind === 'move') return moveBy(drag.from, drag.move, drag.near, by, straight);
+	if (drag.kind === 'move') return moveBy(drag.from, drag.move, drag.base, drag.near, by, straight);
 	return drag.kind === 'width' ? widen(drag.from, drag.near, by.x) : splitBy(drag.from, drag.near, by.x);
 }
 
