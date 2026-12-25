@@ -123,7 +123,7 @@ test('자동 조회의 실패는 다음 주기에 스스로 회복하고, 처리
 
 	answer = 'lost';
 	await page.clock.runFor(15_000);
-	await expect(page.getByRole('alert').filter({ hasText: '라이브 상태를 읽지 못했습니다.' })).toBeVisible();
+	await expect(page.getByRole('alert').filter({ hasText: '허브 서버에 닿지 못했습니다.' })).toBeVisible();
 	await expect(button(page, '받아들이기')).toBeDisabled();
 	await button(page, '상태 다시 확인').focus();
 

@@ -127,7 +127,7 @@ test('중단 기록을 해석하지 못하면 라이브 게시만 멈추고 정�
 		expect((await request.get(server.url + '/decks.json')).status()).toBe(503);
 		expect((await request.get(server.url + '/decks/demo/present')).status()).toBe(503);
 		await page.goto(server.url + '/decks');
-		await expect(page.getByTestId('write-review-status')).toContainText('복구 확인이 필요합니다');
+		await expect(page.getByTestId('write-review-status')).toContainText('저장, 새 덱, 삭제를 멈췄습니다');
 		await expect(page.getByText('게시되면 안 되는 판')).toHaveCount(0);
 		const asset = page.waitForResponse((response) => new URL(response.url()).pathname.startsWith('/g/'));
 		await page.goto(server.url + '/w/draft/decks/demo/present');

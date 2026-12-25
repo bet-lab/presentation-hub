@@ -17,7 +17,7 @@ function findLock(writer: WriterCheckout): { stat: Stats; message: string } | un
 	}
 }
 
-const unreadable = 'Git 잠금을 확인할 수 없습니다. 운영자에게 확인을 요청하세요.';
+const unreadable = 'Git 잠금을 확인할 수 없습니다. 내용 폴더의 .git을 읽을 권한이 있는지 확인한 뒤 다시 확인하세요.';
 
 export function lockMessage(writer: WriterCheckout | undefined): string | undefined {
 	if (!writer) return;
