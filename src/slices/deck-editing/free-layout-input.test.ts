@@ -37,7 +37,7 @@ function start() {
 	});
 	let view: EditorView = {
 		deck: { id: 'small', v: 1, title: '작은 규칙', canvas: { w: 1280, h: 720 }, theme: 'default', segments: [segment] },
-		segment, chosen: [segment.id], target: { segment: segment.id, beat: 0 }, generation, writable: true, revision: 1,
+		segment, chosen: [segment.id], target: { segment: segment.id, beat: 0 }, generation, writable: true, readOnly: false, revision: 1,
 		previews: {}, warnings: [], library: 0, savedTag: null,
 		preview: { pending: false, error: null, result: { type: 'preview-drawn', ...stamp, layout,
 			at: 0, time: 0, progress: 0, warnings: [], transition: null } }
@@ -96,6 +96,17 @@ describe('자유 배치 입력의 수명', () => {
 		h.tools.choose(0);
 		for (let i = 0; i < 20; i++) h.cover.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', shiftKey: true }));
 		expect(h.commit).toHaveBeenLastCalledWith(expect.objectContaining({ props: { boxes: [expect.objectContaining({ y: 570 }), expect.anything()] } }));
+	});
+	it('겹치는 차례를 바꾸거나 상자를 지우면 어느 상자였는지 함께 넘긴다', () => {
+		const h = start();
+		const [back, front] = [{ ...box, x: 1 }, { ...box, x: 2 }];
+		h.sync({ revision: 2, segment: { ...segment, props: { boxes: [back, front] } } });
+		h.tools.choose(0);
+		h.tools.layer(1);
+		expect(h.commit).toHaveBeenLastCalledWith({ kind: 'setProps', id: 'one', props: { boxes: [front, back] }, list: { at: '/boxes', move: [0, 1] } });
+		h.tools.choose(1);
+		h.cover.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete' }));
+		expect(h.commit).toHaveBeenLastCalledWith({ kind: 'setProps', id: 'one', props: { boxes: [back] }, list: { at: '/boxes', remove: 1 } });
 	});
 	it('응답이 없어도 원위치로 돌아오고 늦은 응답과 다음 놓기를 구분한다', () => {
 		vi.useFakeTimers();

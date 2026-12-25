@@ -29,6 +29,9 @@ export const stale = () => refused(412, '내용이 바뀌었습니다. 최신 �
 /** 후보가 거절됐지만 같은 판에서 검토를 계속할 수 있다. */
 export const invalid = () => refused(422, '파일 형식과 필수 값, 참조하는 자료를 확인하세요.');
 
+/** ref 이동 뒤 장애도 여기로 온다. 재시도가 안전하다고 단정하지 않는다. */
+export const uncertain = () => refused(503, '저장 결과를 확인할 수 없습니다. 현재 상태를 다시 확인해 주세요.');
+
 /** 잘못된 바이트를 대체 문자로 바꾸어 검증하거나 저장하지 않는다. */
 export function decode(bytes: Uint8Array): string | null {
 	try {

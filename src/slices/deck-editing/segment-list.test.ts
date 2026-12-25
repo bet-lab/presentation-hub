@@ -23,7 +23,7 @@ function setup(deck = structuredClone(base)) {
 	const view: EditorView = {
 		deck, segment: deck.segments[0] ?? null, chosen: deck.segments.slice(0, 1).map(({ id }) => id),
 		target: deck.segments.length ? { segment: 'first', beat: 0 } : null,
-		warnings: [], preview: null, writable: true, savedTag: tag, revision: 1, library: 0,
+		warnings: [], preview: null, writable: true, readOnly: false, savedTag: tag, revision: 1, library: 0,
 		generation: { id: generation, player: '', scenes: {}, themes: {}, sceneMetas: { scenes: [{
 			id: 'text', name: '제목', kind: 'slide', version: 1, fields: { title: { kind: 'text', label: '제목', description: null } },
 			anchors: [], beats: [0.5], beatDur: 500, continuable: false, variantOf: null
@@ -40,7 +40,8 @@ function setup(deck = structuredClone(base)) {
 	const part: EditorPart = { view, actions: {
 		commit, select: vi.fn(), choose: vi.fn(), current: () => view, cancel: vi.fn(), notify: vi.fn(), preview: () => false,
 		freshId: () => 'new', media: async () => ({ ok: false, message: '매체 없음' }),
-		draft: () => () => undefined, lost: vi.fn()
+		draft: () => () => undefined, lost: vi.fn(), saved: async () => true, transfer: vi.fn(),
+		stands: vi.fn(), forget: vi.fn(), unsent: () => false
 	} };
 	return { ...part, commit };
 }
@@ -285,9 +286,16 @@ describe('저장 판과 정지 자리의 결합', () => {
 		expect(await readPictures({ ...view, savedTag: null }, 3, controller.signal, request)).toEqual({ state: 'saving' });
 		expect(request).not.toHaveBeenCalled();
 		for (const read of [
-			reply(base, tag, 2), reply(base, tag, 3, 'e'.repeat(16)), reply(base, 'different'),
+			reply(base, tag, 2), reply(base, tag, 3, 'e'.repeat(16)),
 			reply({ ...base, title: '같은 주소의 다른 덱' }), vi.fn<typeof fetch>().mockRejectedValue(new Error('연결 끊김'))
 		]) expect(await readPictures(view, 3, controller.signal, read)).toEqual({ state: 'failed' });
+		// 밖에서 덱이나 장면이 바뀐 것은 따로 알린다
+		for (const read of [
+			reply(base, 'different'), reply(base, 'different', 2),
+			vi.fn<typeof fetch>(async () => new Response('', { status: 409 })), vi.fn<typeof fetch>(async () => new Response('', { status: 404 }))
+		]) {
+			expect(await readPictures(view, 3, controller.signal, read)).toEqual({ state: 'failed', stale: true });
+		}
 		controller.abort();
 		expect(await readPictures(view, 3, controller.signal, request)).toEqual({ state: 'failed' });
 		expect(request).toHaveBeenCalledTimes(1);

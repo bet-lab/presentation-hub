@@ -94,6 +94,13 @@
           "text": "강수량(mm)",
           "tag": "p",
           "font": "pretendard"
+        },
+        {
+          "at": "1/3",
+          "text": "30",
+          "tag": "p",
+          "of": 0,
+          "size": 20
         }
       ]
     },

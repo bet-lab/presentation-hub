@@ -3,7 +3,7 @@ import { openDeckText } from './deck.wire.ts';
 import { copySegments, type EditJson } from './edit.client.ts';
 import { clipChosen, placeClip, type Clipped } from './editor-clipboard.client.ts';
 import type { EditorActions, EditorPart, EditorView } from './editor.client.ts';
-import { formatDeck, type SegmentJson } from './format.wire.ts';
+import { formatDeck, type DeckJson, type SegmentJson } from './format.wire.ts';
 import { deckUrl } from './save-api.wire.ts';
 import { readPositions } from './segment-list.wire.ts';
 import { segmentTitle } from './segment-title.wire.ts';
@@ -19,7 +19,7 @@ export type Row = {
 };
 
 /** 덱의 원래 순서로 그림 주소를 부여한 뒤 검색한다. 시간과 전환의 짝은 무대에서 받는다. */
-export function segmentRows({ deck, generation }: EditorView) {
+export function segmentRows({ deck, generation }: Pick<EditorView, 'deck' | 'generation'>) {
 	const metas = new Map(generation.sceneMetas.scenes.map((meta) => [meta.id, meta]));
 	let count = 0;
 	const rows = deck.segments.map((segment, index): Row => {
@@ -108,12 +108,16 @@ export function duplicateSelection({ view, actions }: EditorPart) {
 	return placeSegments(actions, placeClip(view.deck, copied.clip, last + 1, actions.freshId));
 }
 
-/** 지운 자리의 다음 구간으로 가고, 없으면 앞 구간으로 간다. stay면 고른 것과 초점을 둔다. */
+/** 구간들을 뺀 뒤에 갈 자리. 다음 구간이고 없으면 앞 구간이다. */
+export function afterRemoval({ segments }: DeckJson, ids: readonly string[]) {
+	const next = segments[segments.findLastIndex(({ id }) => ids.includes(id)) + 1] ?? segments.findLast(({ id }) => !ids.includes(id));
+	return next && { segment: next.id, beat: 0 };
+}
+
+/** 지운 자리의 이웃으로 간다. stay면 고른 것과 초점을 둔다. */
 export function removeSelection({ view, actions }: EditorPart, ids: readonly string[] = view.chosen, stay = false) {
 	if (!view.writable || !ids.length) return false;
-	const { segments } = view.deck;
-	const next = segments[segments.findLastIndex(({ id }) => ids.includes(id)) + 1] ?? segments.findLast(({ id }) => !ids.includes(id));
-	return actions.commit({ kind: 'remove', ids: [...ids] }, stay || !next ? undefined : { segment: next.id, beat: 0 }, !stay);
+	return actions.commit({ kind: 'remove', ids: [...ids] }, stay ? undefined : afterRemoval(view.deck, ids), !stay);
 }
 
 /**
@@ -228,7 +232,11 @@ export function destination(lift: Lift, node: HTMLElement, point: { x: number; y
 	return lift.kind === 'insert' && node.hasAttribute('data-empty') ? 0 : null;
 }
 
-export type Pictures = { state: 'loading' | 'saving' | 'failed' } | { state: 'ready'; url(index: number): string };
+/** stale은 밖에서 덱이나 장면이 바뀌어 읽지 못한 것이다 */
+export type Pictures = { state: 'loading' | 'saving' } | { state: 'failed'; stale?: true } | { state: 'ready'; url(index: number): string };
+
+/** 그림과 정지 자리의 답이 밖에서 덱이나 장면이 바뀌었다는(409) 것이나 덱이 지워졌다는(404) 것인지 */
+export const isStale = ({ status }: Response): boolean => status === 409 || status === 404;
 
 /** 저장 중에는 서버의 같은 번호가 다른 구간일 수 있다. 세대와 덱 판을 대조하고 촬영 입력까지 고정한다. */
 export async function readPictures(
@@ -238,17 +246,20 @@ export async function readPictures(
 	if (!savedTag) return { state: 'saving' };
 	const api = deckUrl({ id: deck.id, ...(workspace === undefined ? {} : { workspace }) });
 	const failed = { state: 'failed' } as const;
+	const stale = { state: 'failed', stale: true } as const;
 	if (!api) return failed;
 	const path = api.slice('/api'.length);
 	const query = '?generation=' + encodeURIComponent(generation.id);
 	const options = { signal, cache: 'no-store' } as const;
 	try {
 		const response = await request(path + '/stops' + query, options);
-		if (!response.ok) return failed;
-		const input = readPositions(await response.json(), generation.id, count);
-		if (!input || signal.aborted) return failed;
+		if (isStale(response)) return stale;
+		const input = response.ok ? readPositions(await response.json(), generation.id, count) : null;
+		if (signal.aborted) return failed;
+		// 정지 자리를 읽지 못하거나 그 수가 다른 것도 밖에서 덱이 바뀐 까닭일 수 있어 판부터 본다
 		const file = await request(api, options);
-		if (!file.ok || file.headers.get('etag') !== savedTag) return failed;
+		if (isStale(file) || (file.ok && file.headers.get('etag') !== savedTag)) return stale;
+		if (!file.ok || !input) return failed;
 		const opened = openDeckText({ id: deck.id, text: await file.text() }, generation.sceneMetas);
 		if (signal.aborted || !opened.ok || formatDeck(opened.deck) !== formatDeck(deck)) return failed;
 		return { state: 'ready', url: (index) => path + '/thumbnails/' + index + query + '&comparison=' + input };

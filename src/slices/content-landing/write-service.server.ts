@@ -9,7 +9,7 @@ import { experimentDisabled, experimentRequest, experimentUnknown } from './expe
 import { createAuthoringTurns, type AuthoringJob } from './experiment-authoring.server.ts';
 import { createExperimentService, type ExperimentPorts } from './experiment-service.server.ts';
 import { commandVersion, createLanding, landDisabled, landRequest, landUnknown, type LandingPorts } from './land-service.server.ts';
-import { syncMain } from './sync-flow.server.ts';
+import { remoteAnswers, syncMain, type SyncPorts, type SyncReport, type SyncTarget } from './sync-flow.server.ts';
 import { openSyncHistory, unsafeHistory, type SyncHistory } from './sync-history.server.ts';
 import { createSyncSchedule, type SyncSchedule } from './sync-schedule.server.ts';
 import { createSyncStatus } from './sync-status.server.ts';
@@ -32,7 +32,7 @@ import type { WriteReport } from './write.wire.ts';
 import { createRecoverySchedule, type RecoveryResult, type RecoverySchedulePorts } from './recovery-schedule.server.ts';
 import { allLeftovers, leftoverRecords, lockMessage, pendingRecord, standingLock } from './write-blocks.server.ts';
 import { blocked, createReviewReader, diagnose, notice, reviewTag } from './write-review.server.ts';
-import { conditionalJson, fileTag, invalid, refused, responseHeaders, stale } from './write-request.server.ts';
+import { conditionalJson, fileTag, invalid, refused, responseHeaders, stale, uncertain } from './write-request.server.ts';
 import { reviewAction, singleStringField } from './write-request.wire.ts';
 import { testFile, testPath, TEST_FILE_LIMIT } from './test-resource.server.ts';
 
@@ -58,8 +58,6 @@ type Options = { testResources: boolean; localOrigin?: string; building?: boolea
 /** 정상과 읽기 전용은 기존대로 시작한다. 복구가 끝나지 않았을 때만 최초 게시를 막는다. */
 export type WriteStartup = { startBlocked?: true };
 
-/** ref 이동 뒤 장애도 여기로 온다. 재시도가 안전하다고 단정하지 않는다. */
-const uncertain = () => refused(503, '저장 결과를 확인할 수 없습니다. 현재 상태를 다시 확인해 주세요.');
 const paused = () => refused(409, '외부 변경이나 중단 기록을 먼저 확인해 주세요.');
 
 /** 검증 거절과 판 경합을 구분한다. 성공 후 파일과 검토 상태는 새 GET으로 읽는다. */
@@ -142,26 +140,41 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		}
 	}).catch(() => undefined);
 
-	/** 큐가 회차 하나를 소유한다. 원격 반영이 게시를 마치지 못하면 일반 쓰기와 같은 복구 슬롯에 남긴다. */
-	const run = () => authorized(async (tx, live) => {
-		if (!ports.sync?.remote || !publication || (await tx.recover()).problem !== null) return null;
-		if (!history?.current()) return unsafeHistory;
-		const result = await syncMain({ live, remote: ports.sync.remote }, {
-			media: ports.sync.media,
-			landing: { ...publication, tx },
-			interrupted: landing.interruptedLand,
-			conflict: async (commit) => {
-				if (!experiments) throw new Error('충돌을 풀 실험을 만들 수 없습니다.');
-				return experiments.conflict(live, commit);
+	/** 쓰기 허가, 남은 복구, 회차 기록을 확인한 차례에서만 원격을 연다. 통과하지 못하면 그 답으로 회차를 끝낸다. */
+	const inTurn = <T>(use: (target: SyncTarget, ports: SyncPorts<C>, history: SyncHistory) => Promise<T>) =>
+		authorized<T | SyncReport | null>(async (tx, live) => {
+			if (!ports.sync?.remote || !publication || (await tx.recover()).problem !== null) return null;
+			if (!history?.current()) return unsafeHistory;
+			return use({ live, remote: ports.sync.remote }, {
+				media: ports.sync.media,
+				landing: { ...publication, tx },
+				interrupted: landing.interruptedLand,
+				conflict: async (commit) => {
+					if (!experiments) throw new Error('충돌을 풀 실험을 만들 수 없습니다.');
+					return experiments.conflict(live, commit);
+				}
+			}, history);
+		}, () => null, () => null);
+
+	/**
+	 * 큐의 차례를 둘로 나눈다. 첫 차례는 회차를 시작해도 되는지 보고 비운다. 끊긴 반영이나 쓰기가 남았으면 여느 쓰기처럼 거기서 먼저 마친다.
+	 * 원격이 답하는지는 두 차례 사이에 물어, 답을 기다리는 동안에도 저장과 조회를 받는다. 둘째 차례가 회차 하나를 소유한다. 원격 반영이
+	 * 게시를 마치지 못하면 일반 쓰기와 같은 복구 슬롯에 남긴다.
+	 */
+	const run = async () => {
+		const checked = await inTurn(async (target) => target);
+		if (!checked || !('live' in checked)) return checked;
+		const silent = !await remoteAnswers(checked);
+		return inTurn(async (target, ports, history) => {
+			const result = await syncMain(target, { ...ports, silent });
+			try {
+				history.record(result);
+			} catch {
+				return unsafeHistory;
 			}
+			return result;
 		});
-		try {
-			history.record(result);
-		} catch {
-			return unsafeHistory;
-		}
-		return result;
-	}, () => null, () => null);
+	};
 
 	/** 충돌·수동 정지를 복원한 뒤에만 최초 타이머를 연다. 타이머와 상태 조회는 쓰기 차례 밖에 둔다. */
 	const startup = openingWriter.then((opened) => {
@@ -232,6 +245,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 				firstBuild = undefined;
 			}
 			if (signal?.aborted) return disabled(disabledMessage);
+			let before: string[] | undefined;
 			try {
 				// 설치는 처음 한 번으로 끝낸다. 실험 저장과 미완 반영 재개에도 시작 때 고정한 자격이 필요하다.
 				await recheckWriter(site);
@@ -241,13 +255,15 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 					if (left) return unknown(left);
 					await recheckWriter(site);
 				}
+				before = allLeftovers(writer);
 				return await apply(tx, writer);
 			} catch (cause) {
 				const reason = writerRefusal(cause);
 				if (!reason) throw cause;
 				const message = explainReadOnly(reason);
-				// 미완료 기록이나 게시 대기가 남으면 단순 거절로 답하지 않는다.
-				return landing.interrupted() || await pendingRecord(roots.contentRoot) ? unknown() : disabled(message);
+				// 미완료 기록이나 게시 대기가 남으면 단순 거절로 답하지 않는다. 실험의 기록은 이번에 새로 생긴 것만 센다.
+				const left = before && allLeftovers(writer).some((record) => !before?.includes(record));
+				return left || landing.interrupted() || await pendingRecord(roots.contentRoot) ? unknown() : disabled(message);
 			}
 		}).catch(() => unknown()).finally(() => retries.check());
 	}

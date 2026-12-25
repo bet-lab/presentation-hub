@@ -6,6 +6,7 @@
 	import InspectorMedia from './InspectorMedia.svelte';
 	import InspectorToggle from './InspectorToggle.svelte';
 	import { changeProp, initialValue, mediaKind, optionName, relatedMedia, type FieldPath, type InspectorContext } from './inspector.client.ts';
+	import type { ItemShift } from './edit.client.ts';
 	import type { JsonObject, JsonValue } from './format.wire.ts';
 	import type { FieldJson } from './ports.ts';
 	import { isJsonObject } from './props.values.ts';
@@ -17,7 +18,7 @@
 	const preferred = $derived(context.library?.assets.find((row) => row.id === context.view.asset));
 	const disabled = $derived(!context.view.writable);
 	const beats = $derived(context.view.segment?.beats ?? []);
-	const update = (path: FieldPath) => (value: JsonValue, preview = false) => changeProp(context, path, value, preview);
+	const update = (path: FieldPath) => (value: JsonValue, preview = false, shift?: ItemShift) => changeProp(context, path, value, preview, shift);
 	const groupNames = [
 		{ id: 'list', title: '', kinds: ['list', 'variant'] },
 		{ id: 'text', title: '글과 모양', kinds: ['text', 'color', 'select', 'boolean'] },

@@ -19,6 +19,7 @@ To delete a deck, remove its whole folder in the experiment and land that change
 
 - Import originals with `hub media add cover.png`. The import also saves pending edits. Put the returned `media:<sha256>` in the appropriate prop. To continue on another device, run `hub share` here, then `hub sync` and `hub shared` there. Confirm the name and commit before opening the experiment there with `hub try <name>`.
 - After editing a deck named `forum`, run `hub deck check forum` before `hub save` and fix what it lists. It reads the current files and writes nothing. Then run `hub check` and `hub shot forum 0`. Each saves first. Compare both commit IDs and inspect the PNG. Run `hub land` to validate the merge with live. Existing presentation windows keep their original version.
+- To duplicate, delete, move or copy segments, follow “Rearrange segments and restore versions” below. Do not cut and paste segment JSON by hand.
 - For conflicts, follow “Resolve conflicts” in `presentation-hub-landing-content`. Previews may show the previous deck or return 503 until you finish. For removal, stop editing and review the pending paths and unlanded commits with `hub drop <name> --preview`. Deleting a shared branch needs separate confirmation. Use `hub restore` to list local archives. Follow “Archive and restore an experiment” in the same skill.
 
 In a worktree you manage yourself, use `./.hub/media-add <file>...` and `./.hub/check` at the root after linking it with `pnpm content:link <content>` from the hub. Commit your intended changes yourself. Only committed changes reach live.
@@ -57,9 +58,28 @@ Change it in an experiment, as you would the deck. A hand edit in live `main` st
 ## Write the deck
 
 1. Read `decks/<id>/record.md` if there is one. Inspect the existing deck and its scene declarations. Choose an ID made of lowercase letters and digits in groups separated by single hyphens. Match the folder name exactly.
-2. Write one JSON object with two-space indentation and a final newline. Use `v: 1`. Start with the example below or adapt an existing segment. Keep segment IDs stable when moving segments. Give copies new IDs and retain their seeds.
+2. Write one JSON object with two-space indentation and a final newline. Use `v: 1`. Start with the example below or adapt an existing segment. Keep segment IDs stable when moving segments. Give copies new IDs and retain their seeds. `hub deck segment` does this for you.
 3. Supply every declared prop using the scene's current version. Use `beats: []` for a still slide. The arrival uses the start of the range. For a split scene, keep the same `part`, `scene`, `seed`, props and source across the pieces.
 4. For numbering, enable `pageFrame` on the deck. Set it to `false` on a cover to hide the number and source there. Put `source` on each cited segment. Numbers count segments from one, including hidden frames. For example, a still cover followed by a segment with two beats yields four PDF pages. All three stops after the cover display the number 2.
+
+## Rearrange segments and restore versions
+
+Run these in the folder `hub try` returned. They read uncommitted edits and leave saving to the hub. Name segments by `id`, since numbers shift as segments move.
+
+```sh
+hub deck segment dup forum opening
+hub deck segment rm forum old-chart old-table
+hub deck segment mv forum closing --last
+hub deck segment cp forum method result --to seminar --after opening
+```
+
+- The result matches the same action in the editor. New IDs are printed, so use them in the next command. Several segments keep their deck order. `mv` needs a place: `--first`, `--last` or `--after <segment id>`. `cp` without one adds to the end. Segments moved to another deck with `mv --to` also get new IDs, and open requests stay with the original deck.
+- When the decks differ in shape, segments keep the shape they were made in. Add `--fit redraw` to redraw them for the receiving deck.
+- The command refuses a deck that already has errors. Run `hub deck check <id>` and fix them. If it names a missing scene you have just written, run `hub save` first. If the work copy was saved in the meantime, run the same command again.
+- A deck can be saved only up to 512 KiB. A command that would grow it past that writes nothing, so remove segments or split the deck.
+- A move to another deck writes the receiving deck first. If the second write fails, it takes the segments back out of the receiving deck. Run the same command again. If it cannot take them back, it says that the segments are in both decks and prints two `hub deck segment rm` commands. Do not repeat the move. Compare the segments and run one of the two.
+
+`hub deck history forum` lists versions of the deck, newest first, with the segments each one changed. `hub deck history` alone lists decks deleted from live. `hub deck restore forum <commit>` puts one back. For a deck that exists it changes only `deck.json`. For a deleted deck it restores the whole folder, and the commit that deleted it works too. Unsaved edits to that `deck.json` are replaced, so run `hub save` first if you may want them. If the commit is only in live, run `hub catchup` first. Then run `hub deck check forum` and land the change.
 
 ## Verify in the content checkout
 

@@ -482,7 +482,7 @@ test.describe('덱이 여럿인 목록', () => {
 		const warned = card(page, 'warned-deck');
 		await expect(warned.getByTestId('deck-warning-count')).toHaveText('경고 1');
 		await expect(warned.getByTestId('deck-issue')).toContainText('unknown-scene');
-		await expect(warned).toContainText('1280×800');
+		await expect(warned).toContainText('16:10');
 
 		await formItem(page, '표로 보기').click();
 		const brokenRow = row(page, 'broken-deck');

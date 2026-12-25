@@ -6,15 +6,13 @@ import { available, unknownInDeck } from './deleted-decks.server.ts';
 import { difference, inHistory, onlyParent, treeOf } from './objects.server.ts';
 import type { DeckSavePorts, RequestPorts } from './ports.ts';
 import { notifyRequests } from './request-notices.server.ts';
-import type { ResourceAccess } from './resource-access.server.ts';
-import { checkOrigin, fileTag, refused, responseHeaders, writeTag } from './write-request.server.ts';
+import { saveProblem, type ResourceAccess } from './resource-access.server.ts';
+import { checkOrigin, fileTag, refused, responseHeaders, uncertain, writeTag } from './write-request.server.ts';
 import { ObjectName } from './write.values.ts';
-import type { WriteReport } from './write.wire.ts';
 
 const missing = () => refused(404, '덱을 찾지 못했습니다.');
 const unknownFile = (file: string) => refused(409, '덱 폴더에 허브가 모르는 파일이 있어 지우지 않았습니다: ' + file);
 const taken = () => refused(412, '같은 이름의 덱이 있어 되돌리지 못했습니다.');
-const uncertain = () => refused(503, '저장 결과를 확인할 수 없습니다. 현재 상태를 다시 확인해 주세요.');
 
 /** 이 덱 폴더만 통째로 지운 커밋이면 그 부모다. 합친 커밋과 다른 파일까지 바꾼 커밋은 되돌리지 않는다. */
 async function beforeRemoval(site: Checkout, head: string, input: string, id: string): Promise<ObjectName | null> {
@@ -29,14 +27,6 @@ async function beforeRemoval(site: Checkout, head: string, input: string, id: st
 }
 
 export function createDeckRemoval(access: ResourceAccess, ports: DeckSavePorts, requests?: RequestPorts) {
-	/** 브랜치를 옮긴 뒤의 문제는 저장하지 않았다고 답할 수 없다. */
-	function problem(head: string, report: WriteReport, name: string | undefined, rejected: string): Response | null {
-		if (report.problem === 'journal' || (report.problem && report.head !== head)) return uncertain();
-		if (report.problem === 'invalid') return refused(422, rejected);
-		const response = access.complete(head, report, name);
-		return response.ok ? null : response;
-	}
-
 	function notify(paths: readonly string[], name?: string) {
 		if (name !== undefined) ports.workspaceSaved(name);
 		notifyRequests(requests, paths, name);
@@ -63,7 +53,7 @@ export function createDeckRemoval(access: ResourceAccess, ports: DeckSavePorts, 
 			// 후보를 검사하는 동안 폴더에 새 파일이 생기면 브랜치를 옮기기 전에 멈춘다.
 			const added = report.problem === 'conflict' && report.head === head ? unknownInDeck(site, folder, tree) : null;
 			if (added) return unknownFile(added);
-			const failed = problem(head, report, name, '내용 검사를 통과하지 못해 덱을 지우지 않았습니다.');
+			const failed = saveProblem(access, head, report, name, '내용 검사를 통과하지 못해 덱을 지우지 않았습니다.');
 			if (failed) return failed;
 			notify(paths, name);
 			return Response.json({ commit: report.head }, { headers: responseHeaders() });
@@ -84,7 +74,7 @@ export function createDeckRemoval(access: ResourceAccess, ports: DeckSavePorts, 
 				validate: async (commit) => await access.validate(commit) && available(writer.root, id)
 			});
 			if (report.problem === 'invalid' && !available(writer.root, id)) return taken();
-			const failed = problem(head, report, name, '내용 검사를 통과하지 못해 덱을 되돌리지 않았습니다.');
+			const failed = saveProblem(access, head, report, name, '내용 검사를 통과하지 못해 덱을 되돌리지 않았습니다.');
 			if (failed) return failed;
 			notify(changes.map(({ path }) => path), name);
 			return new Response(null, { status: 201, headers: responseHeaders(fileTag(deck.bytes)) });

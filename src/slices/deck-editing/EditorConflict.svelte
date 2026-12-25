@@ -16,7 +16,9 @@
 	// 바깥 판을 다시 읽으면 배너와 단추가 새로 그려진다. 창을 닫을 때는 누른 요소가 아니라 지금 있는 단추로 돌아간다.
 	let reloader = $state<HTMLButtonElement | null>(null);
 	let overwriter = $state<HTMLButtonElement | null>(null);
-	const moved = $derived(open && asked.number !== save.conflict);
+	const held = $derived(open && asked.number !== save.conflict);
+	// 다시 읽는 동안에는 번호가 비어 있다. 판이 그대로면 같은 번호로 돌아오므로 그동안은 누르지만 못하게 하고 말은 바꾸지 않는다.
+	const moved = $derived(held && (save.conflict !== null || !!save.error));
 	const lost = $derived(asked.overwrite && (asked.overwrite.lines.length > 0 || !!asked.overwrite.settings));
 
 	function restore(event: Event) {
@@ -107,7 +109,7 @@
 		{/if}
 		<Dialog.Footer>
 			<Dialog.Close class={buttonVariants({ variant: 'outline' })}>취소</Dialog.Close>
-			<Button variant="destructive" disabled={offline || moved || (!!asked.overwrite && !save.writable)} onclick={confirm}>
+			<Button variant="destructive" disabled={offline || held || (!!asked.overwrite && !save.writable)} onclick={confirm}>
 				{asked.overwrite ? '덮어쓰기' : '바깥 판 열기'}
 			</Button>
 		</Dialog.Footer>

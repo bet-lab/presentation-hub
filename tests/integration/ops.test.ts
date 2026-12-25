@@ -328,6 +328,7 @@ describe('서비스 틀과 설치 스크립트', () => {
 		expect(value('PRESENTATION_CONTENT')).toBe(realpathSync(content.dir));
 		expect(value('HUB_CACHE_DIR')).toBe(join(ts.home, 'Library/Application Support/presentation-hub/probe/cache'));
 		expect(value('HUB_DATA_DIR')).toBe(join(ts.home, 'Library/Application Support/presentation-hub/probe/data'));
+		expect(value('BODY_SIZE_LIMIT')).toBe('2105344');
 		expect(value('StandardOutPath')).toBe(join(ts.home, 'Library/Logs/presentation-hub/probe.log'));
 		expect(value('StandardErrorPath')).toBe(value('StandardOutPath'));
 		// 서비스는 링크를 푼 node 로 프로덕션 빌드를 실행한다

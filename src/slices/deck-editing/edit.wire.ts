@@ -2,12 +2,14 @@
 import * as v from 'valibot';
 import { InvalidValue, PartName, SceneId, SegmentId } from './deck-id.values.ts';
 import {
-	CannotSplit, Duplicate, Insert, InvalidCopies, InvalidParts, MoveSegments, NoPart, NotABeat,
-	OutsideDeck, Remove, Restore, SegmentGone, SegmentsGone, SetBeats, SetDeck, SetEnter, SetFrame, SetNotes, SetProps,
-	SetRange, Split, SwapScene, UnlinkPart, type Edit, type Refusal, type Revision
+	CannotSplit, Duplicate, DuplicateRedrawn, Insert, InvalidCopies, InvalidParts, MixedFit, MoveSegments, NoCanvas, NoPart, NotABeat,
+	OtherScene, OutsideDeck, Remove, RepeatedSegment, Restore, SegmentGone, SegmentsGone, SetAdjust, SetBeats, SetCanvas, SetDeck, SetEnter, SetFit,
+	SetFrame, SetNotes, SetProps, SetRange, Split, SpreadAdjust, SwapScene, UnlinkPart, WrongShift, type Edit, type Refusal, type Revision
 } from './edit.model.ts';
 import { Fields, Slot } from './edit.values.ts';
-import { Progress } from './progress.values.ts';
+import { ListShift, Spread } from './overlay.values.ts';
+import { Canvas, Progress } from './progress.values.ts';
+import { Props } from './props.values.ts';
 import type { SceneMetas } from './scene-meta.model.ts';
 
 type Errors = { ok: false; errors: { rule: string; path: string; message: string }[] };
@@ -24,6 +26,11 @@ export function refusalJson(refused: Refusal): Errors {
 	if (refused instanceof NotABeat) return fail('not-a-beat', `/segments/${refused.at.index}/beats`, '나눌 위치가 이 구간의 멈춤점에 없다');
 	if (refused instanceof InvalidParts) return fail('invalid-part', '/part', '원래 묶음과 겹치지 않는 새 이름을 묶음마다 하나씩 준다');
 	if (refused instanceof InvalidCopies) return fail('invalid-copy', '/ids', '복사할 구간마다 원본과 다른 새 id를 하나씩 준다');
+	if (refused instanceof RepeatedSegment) return fail('repeated-segment', '/ids', `같은 구간을 두 번 골랐다. ${refused.id.text}`);
+	if (refused instanceof NoCanvas) return fail('no-canvas', `/segments/${refused.at.index}/canvas`, '덱과 같은 비율로 만든 구간이라 맞춤을 고를 수 없다');
+	if (refused instanceof MixedFit) return fail('mixed-fit', `/segments/${refused.at.index}/canvas`, '이어진 구간은 맞춤을 한 가지로 고른다');
+	if (refused instanceof OtherScene) return fail('other-scene', `/segments/${refused.at.index}/scene`, '장면과 장면 판이 같은 구간에만 값을 적용한다');
+	if (refused instanceof WrongShift) return fail('list-mismatch', '/list', '끼우거나 빼거나 옮긴 항목이 새 내용의 목록과 맞지 않는다');
 	const unreachable: never = refused;
 	return unreachable;
 }
@@ -32,18 +39,37 @@ const target = v.pipe(v.unknown(), v.transform(SegmentId.parse), v.custom<Segmen
 const targets = v.pipe(v.array(target), v.minLength(1), v.check((ids) => new Set(ids.map(({ text }) => text)).size === ids.length));
 const place = v.pipe(v.unknown(), v.transform(Slot.parse), v.custom<Slot>((value) => value instanceof Slot));
 const part = v.pipe(v.unknown(), v.transform(PartName.parse), v.custom<PartName>((value) => value instanceof PartName));
+const canvas = v.pipe(
+	v.strictObject({ w: v.unknown(), h: v.unknown() }),
+	v.transform(({ w, h }) => Canvas.parse(w, h)),
+	v.custom<Canvas>((value) => value instanceof Canvas)
+);
+const shift = v.pipe(v.unknown(), v.transform(ListShift.parse), v.custom<ListShift>((value) => value instanceof ListShift));
+const props = v.pipe(v.unknown(), v.transform(Props.parse), v.custom<Props>((value) => value instanceof Props));
 const required = v.nonOptional(v.unknown());
 const action = v.variant('kind', [
 	v.strictObject({ kind: v.literal('insert'), id: target, index: place, scene: v.string(), seed: required, props: required }),
 	v.strictObject({ kind: v.literal('move'), ids: targets, index: place }),
 	v.strictObject({
 		kind: v.literal('duplicate'), index: place, ids: v.array(target), parts: v.array(part),
-		clip: v.strictObject({ deckId: v.string(), segments: v.array(required) })
+		clip: v.strictObject({ deckId: v.string(), canvas: v.optional(required), segments: v.array(required) }),
+		redraw: v.optional(v.literal(true))
 	}),
 	v.strictObject({ kind: v.literal('remove'), ids: targets }),
 	v.strictObject({ kind: v.literal('split'), id: target, at: v.number(), newId: target, part: v.optional(part) }),
 	v.strictObject({ kind: v.literal('unlinkPart'), id: target }),
-	v.strictObject({ kind: v.literal('setProps'), id: target, props: required }),
+	v.strictObject({ kind: v.literal('setProps'), id: target, props, list: v.optional(shift) }),
+	v.strictObject({ kind: v.literal('setAdjust'), id: target, adjust: v.nullable(v.array(required)) }),
+	v.strictObject({
+		kind: v.literal('spreadAdjust'), id: target, ids: v.array(target),
+		items: v.pipe(v.array(v.strictObject({
+			place: v.strictObject({ at: v.string(), text: v.optional(v.string()), tag: v.optional(v.string()), of: v.optional(v.number()) }),
+			values: v.nullable(v.strictObject({
+				font: v.optional(required), size: v.optional(required), weight: v.optional(required), align: v.optional(required),
+				move: v.optional(required), width: v.optional(required), cols: v.optional(required), swap: v.optional(required)
+			}))
+		})), v.minLength(1))
+	}),
 	v.strictObject({ kind: v.literal('swapScene'), id: target, scene: v.string() }),
 	v.strictObject({ kind: v.literal('setBeats'), id: target, beats: required }),
 	v.strictObject({ kind: v.literal('setRange'), id: target, range: required }),
@@ -51,16 +77,18 @@ const action = v.variant('kind', [
 	v.strictObject({ kind: v.literal('setNotes'), id: target, notes: required }),
 	v.strictObject({ kind: v.literal('setFrame'), id: target, source: v.optional(required), pageFrame: v.optional(required) }),
 	v.strictObject({
-		kind: v.literal('setDeck'), title: v.optional(required), canvas: v.optional(required),
-		theme: v.optional(required), pageFrame: v.optional(required)
+		kind: v.literal('setDeck'), title: v.optional(required), theme: v.optional(required),
+		pageFrame: v.optional(required), type: v.optional(required)
 	}),
+	v.strictObject({ kind: v.literal('setCanvas'), canvas, redraw: v.array(target) }),
+	v.strictObject({ kind: v.literal('setFit'), keep: v.array(target), redraw: v.array(target) }),
 	v.strictObject({ kind: v.literal('restore'), deck: v.record(v.string(), required), expected: v.string() })
 ]);
 
 export function readEdit(
 	input: unknown,
 	scenes: SceneMetas,
-	readClip: (clip: { deckId: string; segments: unknown[] }) => Revision | Errors,
+	readClip: (clip: { deckId: string; canvas?: unknown; segments: unknown[] }) => Revision | Errors,
 	matches: (expected: string) => boolean
 ): Edit | Restore | Errors {
 	const parsed = v.safeParse(action, input);
@@ -92,7 +120,7 @@ export function readEdit(
 		case 'duplicate': {
 			const clip = readClip(op.clip);
 			if ('errors' in clip) return clip;
-			return new Duplicate(op.index, clip, op.ids, op.parts);
+			return new (op.redraw ? DuplicateRedrawn : Duplicate)(op.index, clip, op.ids, op.parts);
 		}
 		case 'move': return new MoveSegments(op.ids, op.index);
 		case 'remove': return new Remove(op.ids);
@@ -102,12 +130,16 @@ export function readEdit(
 			return new Split(op.id, at, op.newId, op.part ?? null);
 		}
 		case 'unlinkPart': return new UnlinkPart(op.id);
-		case 'setProps': return new SetProps(op.id, new Fields({ props: op.props }));
+		case 'setProps': return new SetProps(op.id, op.props, op.list ?? null);
+		case 'setAdjust': return new SetAdjust(op.id, new Fields({ adjust: op.adjust?.length ? op.adjust : null }));
+		case 'spreadAdjust': return new SpreadAdjust(op.id, op.ids, op.items.map(({ place, values }) => Spread.of(place, values)));
 		case 'setBeats': return new SetBeats(op.id, new Fields({ beats: op.beats }));
 		case 'setRange': return new SetRange(op.id, new Fields({ range: op.range }));
 		case 'setEnter': return new SetEnter(op.id, new Fields({ enter: op.enter }));
 		case 'setNotes': return new SetNotes(op.id, new Fields({ notes: op.notes }));
 		case 'setFrame': return new SetFrame(op.id, new Fields({ source: op.source }), new Fields({ pageFrame: op.pageFrame }));
-		case 'setDeck': return new SetDeck(new Fields({ title: op.title, canvas: op.canvas, theme: op.theme, pageFrame: op.pageFrame }));
+		case 'setDeck': return new SetDeck(new Fields({ title: op.title, theme: op.theme, pageFrame: op.pageFrame, type: op.type }));
+		case 'setCanvas': return new SetCanvas(op.canvas, op.redraw);
+		case 'setFit': return new SetFit(op.keep, op.redraw);
 	}
 }

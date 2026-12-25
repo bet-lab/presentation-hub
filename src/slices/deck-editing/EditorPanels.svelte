@@ -52,7 +52,7 @@
 				<PanelRight aria-hidden="true" />
 			</Button>
 		{/if}
-		{#if !save.writable}
+		{#if save.readOnly}
 			<span class="shrink-0 text-2xs text-muted-foreground">읽기 전용</span>
 		{/if}
 		<div id="editor-save-status" role="status" tabindex="-1" data-save-status data-pending={save.pending}
@@ -84,7 +84,8 @@
 			<Resizable.Handle class={handle} aria-label="내용 너비" aria-orientation="vertical" />
 			<Resizable.Pane id="editor-details" bind:this={pane} collapsible defaultSize={28} minSize={23} maxSize={48}
 				order={3} class="min-w-0" inert={!small && collapsed}>
-				<div class="scroll" data-editor-details>{@render details()}</div>
+				<!-- 핀의 영역을 고르는 동안에는 안의 칸이 모두 잠긴다. 스크롤만 남으면 키보드로 닿을 수 없는 영역이 된다. -->
+				<div class="scroll" data-editor-details inert={pinActive && !pinExpanded}>{@render details()}</div>
 			</Resizable.Pane>
 		</Resizable.PaneGroup>
 	</div>

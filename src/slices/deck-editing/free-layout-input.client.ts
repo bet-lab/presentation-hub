@@ -127,7 +127,10 @@ export function bindLayoutTools(frame: HTMLIFrameElement, actions: Pick<EditorAc
 			boxes.splice(pick, 1);
 			boxes.splice(index, 0, box);
 		}
-		const ok = actions.commit({ kind: 'setProps', id: segment.id, props: { ...segment.props, boxes } });
+		const ok = actions.commit({
+			kind: 'setProps', id: segment.id, props: { ...segment.props, boxes },
+			...(!rect && { list: { at: '/boxes', move: [pick, index] } })
+		});
 		if (ok) pick = index;
 		else send();
 		show();
@@ -136,9 +139,9 @@ export function bindLayoutTools(frame: HTMLIFrameElement, actions: Pick<EditorAc
 	function remove() {
 		const segment = view.segment;
 		const source = segment?.props.boxes;
-		if (!fresh() || !segment || !Array.isArray(source) || !selected()) return;
+		if (!fresh() || !segment || !Array.isArray(source) || !selected() || pick === null) return;
 		const boxes = source.filter((_, index) => index !== pick);
-		if (actions.commit({ kind: 'setProps', id: segment.id, props: { ...segment.props, boxes } })) pick = null;
+		if (actions.commit({ kind: 'setProps', id: segment.id, props: { ...segment.props, boxes }, list: { at: '/boxes', remove: pick } })) pick = null;
 		else send();
 		show();
 	}

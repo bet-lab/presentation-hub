@@ -6,7 +6,7 @@ import type { DeckJson, SegmentJson } from './format.wire.ts';
 import type { SceneMetaJson } from './ports.ts';
 import type { PreviewResultJson } from './preview.client.ts';
 import {
-	beatChange, beatRows, diagnostics, insertBeat, movedBeat, replaceBeat, sameLayout,
+	beatChange, beatRows, diagnostics, droppedValues, insertBeat, movedBeat, replaceBeat, sameLayout,
 	sameSelection, splitAt, timelinePosition, timingWritable, transitionValue
 } from './timeline-controls.client.ts';
 
@@ -31,7 +31,7 @@ const result: PreviewResultJson = {
 	segment: 'one', at: 0, progress: 0, time: 0, warnings: [], transition: null
 };
 const view: EditorView = {
-	deck, segment, chosen: ['one'], target: { segment: 'one', progress: 0.3 }, previews: {}, writable: true, revision: 1, library: 0, savedTag: null,
+	deck, segment, chosen: ['one'], target: { segment: 'one', progress: 0.3 }, previews: {}, writable: true, readOnly: false, revision: 1, library: 0, savedTag: null,
 	generation: { id: result.generation, player: '', scenes: {}, themes: {}, sceneMetas: metas },
 	preview: { pending: false, error: null, result }, warnings: []
 };
@@ -180,6 +180,15 @@ describe('무대 답과 입력의 수명', () => {
 		expect(timingWritable({ ...view, writable: false })).toBe(false);
 		expect(timingWritable({ ...view, segment: { ...segment, scene: 'gone' } })).toBe(false);
 		expect(timingWritable({ ...view, segment: { ...segment, sceneVersion: 3 } })).toBe(false);
+	});
+
+	it('장면을 바꾸며 뗀 값은 묶음에 함께 적은 것을 한 번만 센다', () => {
+		const adjust = [{ at: '1/2', tag: 'p', size: 20 }, { at: '1/3', tag: 'p', size: 20 }];
+		const pair = { ...deck, segments: [{ ...segment, part: 'pair', adjust }, { ...segment, id: 'two', part: 'pair', adjust }] };
+		const swapped = applyEdit(pair, { kind: 'swapScene', id: 'one', scene: 'board--dark' }, metas);
+		if (!success(swapped)) throw new Error('장면을 바꾸지 못했다');
+		expect(droppedValues(pair, swapped.deck)).toBe(2);
+		expect(droppedValues(deck, deck)).toBe(0);
 	});
 
 	it('이어 가기 짝 깨짐과 부분 모핑 제외를 구분하고 enter와 다른 구간은 건드리지 않는다', () => {

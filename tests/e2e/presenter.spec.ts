@@ -334,6 +334,154 @@ test.describe('발표자 보기', () => {
 		expect(wrapped).toEqual([]);
 	});
 
+	test('긴 노트를 내려 읽다가 넘기면 다음 노트를 첫 줄부터 보이고, 같은 자리에서는 읽던 곳을 지킨다', async ({ page, context }) => {
+		// 예제 덱의 노트는 한두 문장이다. 받은 문서의 노트만 칸보다 긴 글로 바꾼다
+		await context.route(/\/decks\/demo\/presenter(\?.*)?$/, async (route) => {
+			const response = await route.fetch();
+			const body = (await response.text()).replace(/(id="ph-boot">)([^<]*)/, (_, open: string, json: string) => {
+				const boot = JSON.parse(json);
+				boot.stops = boot.stops.map((stop: object, at: number) => ({
+					...stop,
+					notes: Array.from({ length: 60 }, (_line, line) => `${at + 1}번째 자리의 ${line + 1}번째 줄`).join('\n')
+				}));
+				return open + JSON.stringify(boot);
+			});
+			await route.fulfill({ response, body });
+		});
+		await openStage(page);
+		const presenter = await openByKey(page);
+		await expectBoth(page, presenter, 0);
+		const notes = presenter.locator('.ph-presenter-notes-body');
+		const scrolled = () => notes.evaluate((el) => Math.round(el.scrollTop));
+		await notes.hover();
+		await presenter.mouse.wheel(0, 300);
+		await expect.poll(scrolled).toBeGreaterThan(100);
+		// 발표 화면은 자리가 그대로여도 상태를 되풀이해 보낸다. 부드럽게 굴러가는 것이 멎은 뒤의 자리로 견준다
+		let reading = -1;
+		await expect.poll(async () => {
+			const before = reading;
+			reading = await scrolled();
+			return reading === before;
+		}).toBe(true);
+		const since = await clockSeconds(presenter);
+		await expect.poll(() => clockSeconds(presenter), { timeout: 5_000 }).toBeGreaterThan(since + 1);
+		expect(await scrolled()).toBe(reading);
+		await presenter.keyboard.press('ArrowRight');
+		await expectBoth(page, presenter, 1);
+		await expect(notes).toContainText('2번째 자리의 1번째 줄');
+		expect(await scrolled()).toBe(0);
+	});
+
+	test('노트는 오른쪽의 위아래를 다 쓰고 다음 화면은 지금 화면 아래에 선다. 창이 납작하면 폭을 노트에 더 주고, 창이 크면 노트의 글자가 커진다', async ({ page }) => {
+		await openStage(page);
+		const presenter = await openByKey(page);
+		await framesShown(presenter);
+		const measure = async (width: number, height: number) => {
+			await presenter.setViewportSize({ width, height });
+			return presenter.evaluate(() => {
+				const box = (selector: string) => {
+					const found = document.querySelector(selector);
+					if (found === null) throw new Error(`${selector} 가 없다`);
+					const { left, top, right, bottom, width: w, height: h } = found.getBoundingClientRect();
+					return { left, top, right, bottom, w, h };
+				};
+				const notes = document.querySelector('.ph-presenter-notes-body');
+				return {
+					now: box('.ph-presenter-now .ph-presenter-frame'),
+					next: box('.ph-presenter-next .ph-presenter-frame'),
+					nextHead: box('.ph-presenter-next .ph-presenter-head'),
+					nextWhere: box('.ph-presenter-next .ph-presenter-where'),
+					nowCell: box('.ph-presenter-now'),
+					nextCell: box('.ph-presenter-next'),
+					notes: box('.ph-presenter-notes'),
+					nav: box('.ph-presenter-nav'),
+					font: notes === null ? 0 : Number.parseFloat(getComputedStyle(notes).fontSize)
+				};
+			});
+		};
+		// 첫 크기는 P 로 열 때의 창이다(presenter-link 의 opener.client.ts)
+		const opened = await measure(1100, 760);
+		const flat = await measure(1280, 640);
+		const large = await measure(1728, 980);
+		// 화면 절반에 붙인 창과, 처음 연 창을 175%로 확대한 크기
+		const half = await measure(500, 760);
+		const zoomed = await measure(628, 434);
+		for (const [name, at] of Object.entries({ opened, flat, large, half, zoomed })) {
+			// 두 화면 틀은 덱의 비율(16:9)을 지키고 제 칸을 넘지 않는다
+			expect(Math.abs(at.now.w / at.now.h - 16 / 9), name).toBeLessThan(0.02);
+			expect(Math.abs(at.next.w / at.next.h - 16 / 9), name).toBeLessThan(0.03);
+			expect(at.now.bottom, name).toBeLessThanOrEqual(at.nowCell.bottom + 1);
+			expect(at.next.bottom, name).toBeLessThanOrEqual(at.nextCell.bottom + 1);
+			expect(at.next.top, name).toBeGreaterThan(at.now.bottom);
+			expect(at.nextHead.left, name).toBeGreaterThan(at.next.right);
+			expect(at.nextWhere.right, name).toBeLessThanOrEqual(at.nextCell.right + 1);
+			expect(Math.abs(at.notes.top - at.nowCell.top), name).toBeLessThanOrEqual(1);
+			expect(Math.abs(at.notes.bottom - at.nextCell.bottom), name).toBeLessThanOrEqual(1);
+			expect(at.notes.left, name).toBeGreaterThan(at.nowCell.right);
+			expect(at.nav.top, name).toBeGreaterThan(at.notes.bottom);
+		}
+		// 처음 연 창에서는 지금 화면이 폭의 3분의 2에 가깝고, 납작한 창에서는 줄어든 만큼을 노트가 받는다
+		expect(opened.now.w).toBeGreaterThan(660);
+		expect(opened.notes.h).toBeGreaterThan(opened.now.h + opened.next.h);
+		expect(flat.notes.w).toBeGreaterThan(flat.now.w);
+		expect(opened.font).toBe(20);
+		expect(large.font).toBeGreaterThan(26);
+	});
+
+	test('긴 안내가 떠도 지금 화면의 머리 줄은 한 줄로 남아 화면이 줄지 않고, 전체 보기에서는 칸을 덮지 않는다', async ({ page, context }) => {
+		// 발표하는 동안 덱을 저장한 것처럼 목록의 입력 판만 바꿔 준다. 안내 가운데 가장 긴 글이 뜨고, 두 창을 다시 열 때까지 남는다
+		await context.route('**/decks.json', async (route) => {
+			const response = await route.fetch();
+			const list = await response.json();
+			for (const deck of list.decks) if (deck.id === 'demo') deck.bake = { ...deck.bake, input: '0'.repeat(64) };
+			await route.fulfill({ response, json: list });
+		});
+		await openStage(page);
+		const presenter = await openByKey(page);
+		const status = presenter.locator('.ph-presenter-status.ph-presenter-input');
+		await expect(status).toContainText('덱이 바뀌었습니다');
+		// 첫째는 P 로 열리는 크기다. 높이가 줄면 지금 화면이 좁아져 안내의 폭이 모자란다. 얼마부터 모자란지는 기기의 한글 글꼴에 달렸으므로 두 높이를 본다
+		const opened = { width: 1100, height: 760 };
+		const sizes = [opened, { width: 1100, height: 660 }, { width: 1100, height: 620 }, { width: 1280, height: 620 }, { width: 640, height: 720 }];
+		for (const size of sizes) {
+			const name = `${size.width}x${size.height}`;
+			await presenter.setViewportSize(size);
+			const at = await presenter.evaluate(() => {
+				const box = (selector: string) => {
+					const found = document.querySelector(selector);
+					if (found === null) throw new Error(`${selector} 가 없다`);
+					return found.getBoundingClientRect();
+				};
+				const note = document.querySelector('.ph-presenter-status');
+				const width = () => box('.ph-presenter-now .ph-presenter-frame').width;
+				const shown = { frame: width(), label: box('.ph-presenter-now .ph-presenter-label').height, note: box('.ph-presenter-status'), cell: box('.ph-presenter-now'), where: box('.ph-presenter-now .ph-presenter-where').width };
+				const cut = note === null ? 0 : note.scrollWidth - note.clientWidth;
+				const text = note?.textContent ?? '';
+				if (note !== null) note.textContent = '';
+				const plain = width();
+				if (note !== null) note.textContent = text;
+				return { frame: shown.frame, plain, label: shown.label, note: shown.note.height, noteRight: shown.note.right, cellRight: shown.cell.right, where: shown.where, cut };
+			});
+			expect(at.frame, name).toBe(at.plain);
+			expect(at.label, name).toBeLessThan(24);
+			expect(at.note, name).toBeLessThan(24);
+			expect(at.noteRight, name).toBeLessThanOrEqual(at.cellRight + 1);
+			// 모자란 폭은 구간 번호가 먼저 다 내준다
+			if (at.where > 0 || size === opened) expect(at.cut, name).toBe(0);
+		}
+		await overviewButton(presenter).click();
+		await expect(tiles(presenter)).toHaveCount(STOPS);
+		// 500px 에서는 이름 옆에 안내가 다 들어가지 않는다
+		for (const size of [...sizes, { width: 500, height: 760 }]) {
+			const name = `${size.width}x${size.height} 전체 보기`;
+			await presenter.setViewportSize(size);
+			const [note, tile] = await Promise.all([status.boundingBox(), tiles(presenter).nth(0).boundingBox()]);
+			expect(note, name).not.toBeNull();
+			expect((note?.y ?? 0) + (note?.height ?? 0), name).toBeLessThanOrEqual(tile?.y ?? 0);
+			expect((note?.x ?? 0) + (note?.width ?? 0), name).toBeLessThanOrEqual(size.width);
+		}
+	});
+
 	test('키보드만으로 발표자 보기를 걷는다: 단추마다 초점이 보이고, 자리 단추를 Enter 로 누르면 그 자리로 간다', async ({ page, browserName }) => {
 		// Safari(WebKit)는 Tab 이 단추를 건너뛰지 않게 Option+Tab 을 누른다
 		const tab = browserName === 'webkit' ? 'Alt+Tab' : 'Tab';

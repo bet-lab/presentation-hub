@@ -2,7 +2,7 @@
 import type { DeckIssueJson } from './deck.wire.ts';
 import type { EditJson } from './edit.client.ts';
 import type { DeckJson, JsonObject, SegmentJson } from './format.wire.ts';
-import type { PreviewGenerationJson, PreviewState, PreviewTargetJson } from './preview.client.ts';
+import type { MissingValueJson, PreviewGenerationJson, PreviewState, PreviewTargetJson } from './preview.client.ts';
 
 export type EditorPosition = { segment: string; beat: number };
 export type EditorCommand = 'insert' | 'undo' | 'redo' | 'save' | 'addBeat';
@@ -35,12 +35,24 @@ export type EditorView = {
 	workspace?: string;
 	asset?: string;
 	writable: boolean;
+	/** 화면에 「읽기 전용」이라고 적을 때다. 잠깐 막힌 동안에는 쓸 수 없어도 거짓이다 */
+	readOnly: boolean;
 	warnings: DeckIssueJson[];
 	preview: PreviewState | null;
+	/** 덧씌운 값 가운데 지금 그림에서 걸지 못한 것 */
+	missing?: readonly MissingValueJson[];
 	revision: number;
 	library: number;
 	savedTag: string | null;
 };
+
+/** 함께 되돌릴 이동. to는 이동하기 전의 이 덱이다 */
+export type UndoMove = { kind: 'undo'; to: DeckJson };
+/**
+ * 다른 덱과 함께 바꾼 결과. changed와 reset은 되돌리려던 이동이 이력의 마지막 칸이 아니라 보내지 않은 것이다.
+ * changed는 그 뒤에 다른 칸이 쌓인 것이고, reset은 바깥 변경이나 새로 지은 장면으로 이력이 비워진 것이다.
+ */
+export type Transferred = 'done' | 'failed' | 'changed' | 'reset';
 
 export type EditorActions = {
 	/** 고른 구간 밖으로 가면 그 하나로 준다. 안에서 옮기면 고른 것을 둔다 */
@@ -48,11 +60,29 @@ export type EditorActions = {
 	/** 함께 고를 구간을 바꾼다. 덱에 없는 id는 버리고 지금 구간은 늘 넣는다 */
 	choose(ids: readonly string[], target?: PreviewTargetJson, focus?: boolean): void;
 	commit(op: EditJson, target?: PreviewTargetJson, focus?: boolean): boolean;
+	/**
+	 * 다른 덱과 함께 바꾸는 요청 하나로 이 덱을 고친다. 저장한 판에서만 시작하고, 도는 동안에는 편집할 수 없다.
+	 * send가 after를 저장한 새 태그를 주면 change가 이력 한 칸이 된다. 되돌릴 때는 이력의 마지막 칸을 되돌린 덱이 to와 같아야 보내고,
+	 * 되돌린 뒤에는 다시 실행할 칸을 남기지 않는다.
+	 * null을 주면 이력을 두고 서버의 판을 다시 읽는다. after와 다른 판의 태그를 주면 다음 저장이 그 판을 덮으므로 주지 않는다.
+	 */
+	transfer(
+		change: EditJson | UndoMove, send: (at: { tag: string; before: DeckJson; after: DeckJson }) => Promise<string | null>,
+		target?: PreviewTargetJson, focus?: boolean
+	): Promise<Transferred>;
+	/** 그 연산이 이력에 살아 있는가. 되돌렸거나 이력이 비었으면 거짓이고, 다시 실행하면 참이다 */
+	stands(op: EditJson): boolean;
+	/** 되돌린 그 연산을 다시 실행할 수 없게 한다. 그 뒤에 되돌린 것도 함께 지운다 */
+	forget(op: EditJson): void;
 	preview(op: EditJson | null, target?: PreviewTargetJson): boolean;
 	cancel(): void;
 	current(): EditorView;
+	/** 미룬 저장을 바로 보내고 끝나기를 기다린다. 저장하지 못하거나 기다리기를 거두면 false다. */
+	saved(signal: AbortSignal): Promise<boolean>;
 	freshId(): string;
 	media(file: File, signal?: AbortSignal): Promise<{ ok: true; ref: string } | { ok: false; message: string }>;
+	/** 이 탭에서 골라 아직 저장하지 않은 파일인가 */
+	unsent(ref: string): boolean;
 	notify(message: string): void;
 	/** 아직 확정하지 않은 글이 있음을 알린다. 반환값을 부르면 거둔다. */
 	draft(): () => void;

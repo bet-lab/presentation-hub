@@ -56,12 +56,12 @@ export async function fixture() {
 	return { dir, root, git, head, initial, start, close };
 }
 
-export async function experiment(root: string) {
+export async function experiment(root: string, name = 'paper') {
 	return inWriteQueue(async () => {
 		const live = await prepareWriter({ contentRoot: root, hubRoot: HUB }, { readCheckout });
 		if ('message' in live) throw new Error(live.message);
 		const owner = createExperimentOwner(HUB, { readCheckout, prepare: async () => true, resolving: async () => false });
-		const tree = await owner.take(live, 'paper', 'hub');
+		const tree = await owner.take(live, name, 'hub');
 		if ('message' in tree) throw new Error(tree.message);
 		return tree;
 	});

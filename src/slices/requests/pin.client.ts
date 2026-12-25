@@ -1,4 +1,5 @@
 import { checkRequestTarget, type RequestTargetJson } from './request.wire.ts';
+import { objectName } from './object.values.ts';
 import type { RegionJson } from './target.values.ts';
 
 export type Region = RegionJson;
@@ -7,7 +8,7 @@ export type Position = { segment: string; beat: number };
 export type PinTarget = Extract<RequestTargetJson, { segment: string } | { scene: string }>;
 /** 요청 목록의 상태 가운데 쓸 수 있는지를 정하는 칸이다. */
 type Access = { writable: boolean; held: boolean; loading: boolean; error: string | null };
-export type Saving = { writable: boolean; error: string | null; conflict: number | null; hold: string | null; label: string };
+export type Saving = { writable: boolean; readOnly: boolean; error: string | null; conflict: number | null; hold: string | null; label: string };
 /** `waits`는 목록과 덱 저장이 스스로 다시 확인하는 까닭이다. 보내기로 한 요청은 풀릴 때까지 기다린다. */
 type Block = { message: string; waits: boolean };
 type Segment = { id: string; scene: string; beats: { at: number }[]; range?: [number, number] };
@@ -51,7 +52,8 @@ export function pinIssue(view: PinView, target: RequestTargetJson) {
 export function pinLock(list: Access | undefined, save: Saving): Block | null {
 	if (!list || list.loading) return null;
 	if (list.error) return { message: list.error, waits: list.held };
-	if (list.writable && save.writable) return null;
+	// 다른 덱과 함께 저장하는 동안은 곧 풀린다. 까닭을 대지 않는다.
+	if (list.writable && !save.readOnly) return null;
 	return list.held || save.hold
 		? { message: '외부 변경을 확인한 뒤 남길 수 있습니다.', waits: true }
 		: { message: '이 작업 공간은 읽기 전용입니다.', waits: false };
@@ -94,7 +96,7 @@ export function pinLabel(target: RequestTargetJson) {
 	if ('scene' in target) return '장면 · ' + target.scene;
 	if (!('segment' in target)) return '';
 	const place = target.beat === undefined ? '도착' : Number((100 * target.beat).toFixed(4)) + '% 멈춤점';
-	return [target.segment, place, target.region && '영역'].filter(Boolean).join(' · ');
+	return [target.segment, place, target.object ? objectName(target.object) : target.region && '영역'].filter(Boolean).join(' · ');
 }
 
 type Point = { x: number; y: number };

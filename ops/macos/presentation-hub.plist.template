@@ -24,6 +24,8 @@
 		<string>@@CACHE@@</string>
 		<key>HUB_DATA_DIR</key>
 		<string>@@DATA@@</string>
+		<key>BODY_SIZE_LIMIT</key>
+		<string>2105344</string>
 		<key>PATH</key>
 		<string>@@PATH@@</string>@@SYNC@@@@HOOKPROOF@@
 	</dict>

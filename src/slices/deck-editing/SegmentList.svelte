@@ -17,8 +17,9 @@
 	import SceneBrowser from './SceneBrowser.svelte';
 	import SegmentItem from './SegmentItem.svelte';
 	import SegmentMenu from './SegmentMenu.svelte';
+	import type { SendWay } from './segment-send.client.ts';
 
-	let { view, actions, watchPicture }: EditorPart & { watchPicture: WatchPicture } = $props();
+	let { view, actions, watchPicture, send }: EditorPart & { watchPicture: WatchPicture; send(way: SendWay): void } = $props();
 	const uid = $props.id();
 	let panel: HTMLElement;
 	let list: HTMLDivElement;
@@ -101,6 +102,12 @@
 		const now = actions.current();
 		const id = now.deck === menuFrom?.deck && aimed() ? menuFrom.row : now.segment?.id;
 		if (id) focusSegment(id);
+	}
+
+	/** 메뉴에서 연 창을 닫으면 그 메뉴를 연 단추로 돌아간다. 오른쪽 누르기로 열었으면 그 줄이다. */
+	export function returnToMenu() {
+		if (menuAt instanceof HTMLElement && menuAt.isConnected) menuAt.focus();
+		else leaveMenu();
 	}
 
 	// 고르기·훑기는 같은 판의 촬영 요청을 다시 시작하지 않는다.
@@ -307,7 +314,7 @@
 		</div>
 		<p class="sr-only" id={uid + '-keys'}>Shift와 위아래 방향키로 이어서 고릅니다.{view.writable ? ' 스페이스로 집고 위아래 방향키로 옮긴 뒤 스페이스로 놓습니다. Esc로 취소합니다.' : ''}</p>
 		<p class="sr-only" role="status">{speech}</p>
-		<SegmentMenu {view} {actions} bind:open={menuOpen} at={menuAt} {aimed} restore={leaveMenu} />
+		<SegmentMenu {view} {actions} bind:open={menuOpen} at={menuAt} {aimed} restore={leaveMenu} {send} />
 	</section>
 	<DragOverlay dropAnimation={null}>
 		{#snippet children(item)}

@@ -148,7 +148,7 @@ const ItemShape = v.pipe(
 			at: v.pipe(v.string(AT), v.check((at) => POINTER.test(at) || CHILD_ORDER.test(at), AT)),
 			text: v.optional(v.pipe(v.string(TEXT), v.check((text) => text.trim() !== '' && [...text].length <= 80, TEXT))),
 			tag: v.optional(v.pipe(v.string(TAG), v.regex(/^[a-z][a-z0-9-]*$/i, TAG))),
-			of: v.optional(v.pipe(v.number('of 는 같은 부모 안에서 태그가 같은 요소의 수다'), v.safeInteger('of 는 1 이상의 정수다'), v.minValue(1, 'of 는 1 이상의 정수다'))),
+			of: v.optional(v.pipe(v.number('of 는 같은 부모 안에서 태그가 같은 요소의 수다'), v.safeInteger('of 는 0 이상의 정수다'), v.minValue(0, 'of 는 0 이상의 정수다'))),
 			font: v.optional(FontShape),
 			size: v.optional(between(4, 400, '글자 크기(size)는 4 이상 400 이하의 px 이다')),
 			weight: v.optional(WeightShape),
@@ -452,7 +452,7 @@ export const revision = (raw: ReadDeckJson): Revision => {
 		if (!row) throw new Error('읽은 구간과 파일의 구간 수가 다르다');
 		return new Entry(segment, new Fields(row));
 	});
-	return new Revision(deck.id, new Fields(raw), entries);
+	return new Revision(deck.id, deck.canvas, new Fields(raw), entries);
 };
 
 // ---------- 찾은 것을 JSON 으로 ----------
@@ -544,7 +544,7 @@ const warningJson = (warning: DeckWarning): DeckIssueJson => {
 		return issue(
 			'adjust-field-missing',
 			[...segmentAt(warning.segment), 'adjust', warning.item.index, 'at'],
-			'가리키는 칸이나 항목이 이 구간의 props 에 없어 이 값은 걸리지 않는다. at 을 고치거나 항목을 지운다'
+			'고친 글이나 그림이 이 구간에 없어 그 값이 쓰이지 않는다. 「고친 요소」에서 되돌리거나 adjust 의 at 을 고친다'
 		);
 	}
 	if (warning instanceof PartCanvasDiffers) {

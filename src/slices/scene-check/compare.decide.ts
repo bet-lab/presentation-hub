@@ -31,12 +31,12 @@ export function compareShots(shots: readonly Shot[]): Mismatch[] {
 	return found;
 }
 
-/** 한 캔버스에서 그린 결과에서 찾은 것. 그리지 못했으면 그 실패 하나이고, 그렸으면 화면의 어긋남과 잰 넘침이다 */
+/** 한 캔버스에서 그린 결과에서 찾은 것. 그리지 못했으면 그 실패 하나이고, 그렸으면 화면의 어긋남과 잰 넘침, 틀린 이름이다 */
 export function findingsOf(rendering: Rendering): Finding[] {
 	if (rendering instanceof RenderFailed) return [rendering];
 	if (rendering instanceof Drawn) {
 		const differing = compareShots(rendering.shots).map((mismatch) => new ScreensDiffer(rendering.canvas, mismatch));
-		return [...differing, ...rendering.overflows];
+		return [...differing, ...rendering.overflows, ...rendering.misnamed];
 	}
 	const never: never = rendering;
 	return never;

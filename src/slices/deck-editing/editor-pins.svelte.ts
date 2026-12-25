@@ -16,6 +16,10 @@ type OpenEvents = (url: string) => EventTarget & { readonly readyState: number; 
 export type PinPanel = {
 	active: boolean;
 	expanded: boolean;
+	/** 화면의 영역을 가리키는 열린 요청의 수. 비율을 바꾸면 그 자리가 어긋날 수 있다. */
+	regions: number;
+	/** 그 구간들을 가리키는 열린 요청의 수. 구간을 다른 덱으로 옮겨도 요청은 원래 덱에 남는다. */
+	requests(segments: readonly string[]): number;
 	tools: Snippet;
 	side: Snippet;
 	overlay: Snippet<[HTMLIFrameElement | null]>;
