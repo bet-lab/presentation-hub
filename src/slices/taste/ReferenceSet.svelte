@@ -18,9 +18,11 @@
 			<Button variant="ghost" class="[@media(hover:none)]:min-h-11" onclick={copy}>묶음 참조 복사</Button>
 		</div>
 	</div>
-	<dl class="grid gap-x-4 gap-y-2 sm:grid-cols-3">
-		{#each group.about as [label, value], index (index)}
-			<div><dt class="font-medium">{label}</dt><dd class="text-muted-foreground">{value}</dd></div>
-		{/each}
-	</dl>
+	{#if group.about.length}
+		<dl class="grid gap-x-4 gap-y-2 sm:grid-cols-3">
+			{#each group.about as [label, value], index (index)}
+				<div><dt class="font-medium">{label}</dt><dd class="text-muted-foreground">{value}</dd></div>
+			{/each}
+		</dl>
+	{/if}
 </section>

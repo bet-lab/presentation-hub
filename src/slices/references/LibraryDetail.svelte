@@ -15,7 +15,7 @@
 	import DeckReadings from './DeckReadings.svelte';
 	import { itemPieces, type LibraryItemJson } from './item.wire.ts';
 	import { capture, mediaUrl, missingPicture, pageNumber, recording, sceneImage, type SceneSource } from './pictures.client.ts';
-	import { label } from './readings.client.ts';
+	import { pieceName } from './readings.client.ts';
 
 	let { requests, item, piece, sheetNumber, choose, copy, source, api, canvasVersion, writable }: {
 		requests?: import('svelte').Snippet<[{ item: string; piece?: string }, boolean]>;
@@ -112,9 +112,9 @@
 		{#if pieces.length}
 			<label class="flex min-w-0 items-center gap-2 text-muted-foreground">대상
 				<NativeSelect aria-label="대상" value={piece ?? ''} onchange={(event) => choose(event.currentTarget.value, deck && page > 1 ? page : undefined)}>
-					<option value="">항목 전체</option>
+					<option value="">{pieceName(item.kind)}</option>
 					{#each pieces as id (id)}
-						<option value={id}>{!deck ? id : id.startsWith('page-') ? id.slice(5) + '쪽' : label(id)}</option>
+						<option value={id}>{pieceName(item.kind, id)}</option>
 					{/each}
 				</NativeSelect>
 			</label>

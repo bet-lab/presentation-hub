@@ -116,9 +116,11 @@ export function createLibraryService(o: ResourceAccess, ports?: LibraryPorts, as
 				committed: async ({ writer, head }, access) => present(ports, await committed(writer, head, view), view, access)
 			});
 		}
-		if (request.method !== 'PUT' || !path || (!themes && !resource.editable)) return refused(405, '허용하지 않는 요청입니다.');
+		// 화면에서 새로 만드는 파일은 묶음뿐이다. 항목은 수집과 애셋 추출이, 진술은 파일 편집이 만든다.
+		const create = request.method === 'POST' && !themes && target.collection === 'sets';
+		if (!path || (!create && request.method !== 'PUT') || (!themes && !resource.editable)) return refused(405, '허용하지 않는 요청입니다.');
 		if (themes && target.id === 'default') return readOnly();
-		const input = await conditionalJson(request, 64 * 1024, o.localOrigin);
+		const input = await conditionalJson(request, 64 * 1024, o.localOrigin, create);
 		if (input instanceof Response) return input;
 		if (!uniqueLibraryFields(input.text)) return refused(400, '중복된 칸이 없는 JSON을 입력해 주세요.');
 
@@ -127,7 +129,7 @@ export function createLibraryService(o: ResourceAccess, ports?: LibraryPorts, as
 			const files = await readCatalogFiles(await bindCheckout(writer), head);
 			const source = (themes ? files.themes : files.library).find((file) => file.path === path);
 			const expected = themes ? themeTag(path, source?.bytes) : source && fileTag(source.bytes);
-			if (input.tag !== expected) return stale();
+			if (create ? source : input.tag !== expected) return stale();
 			const before = [...files.library, ...files.themes];
 			const result: ReturnType<LibraryPorts['edit']> = themes && target.id
 				? ports.themes.edit(before, target.id, input.bytes)
@@ -141,7 +143,9 @@ export function createLibraryService(o: ResourceAccess, ports?: LibraryPorts, as
 			const changes = [{ path, bytes: result.value.bytes }, ...result.value.with ?? []];
 			const report = await tx.save({
 				expected: head, changes,
-				message: (themes ? '테마 판정과 상태 저장 ' : target.collection === 'items' ? '참고 항목 판정과 즐겨찾기 저장 ' : '취향 진술 저장 ') + target.id,
+				message: (themes ? '테마 판정과 상태 저장 ' : create ? '참고 묶음 만들기 ' :
+					target.collection === 'items' ? '참고 항목 판정과 즐겨찾기 저장 ' :
+						target.collection === 'sets' ? '참고 묶음 구성 저장 ' : '취향 진술 저장 ') + target.id,
 				validate: themes ? o.validate : (commit) => o.validate(commit, before)
 			});
 			// 거절 사유도 처음 고정한 판과 저장하려던 원문으로만 재현한다.
@@ -155,6 +159,10 @@ export function createLibraryService(o: ResourceAccess, ports?: LibraryPorts, as
 			if (response.ok) {
 				if (name === undefined) ports.changed();
 				else ports.workspaceChanged(name);
+				if (create) {
+					const { bytes } = result.value;
+					return new Response(Buffer.from(bytes), { status: 201, headers: responseHeaders(fileTag(bytes)) });
+				}
 			}
 			return response;
 		});

@@ -71,8 +71,23 @@ export function librarySession(api: string, readers: Readers) {
 		return editor;
 	}
 
+	let reading: Promise<string | null | undefined> | undefined;
+
+	function refresh() {
+		return reading = load();
+	}
+
+	/** 그사이 알림을 받고 시작한 조회까지 기다린다. 먼저 시작한 조회의 답은 버려지므로 그것만 기다리면 방금 저장한 것이 목록에 없을 수 있다. */
+	async function reread() {
+		void refresh();
+		for (let seen: typeof reading; seen !== reading;) {
+			seen = reading;
+			await seen;
+		}
+	}
+
 	/** 늦게 도착한 이전 목록과 읽기 권한은 적용하지 않는다. */
-	async function refresh() {
+	async function load() {
 		const mine = ++sequence;
 		const { signal } = controller;
 		const receivers = new SvelteMap(Array.from(statements, ([id, editor]) => [id, editor.catalogReader()]));
@@ -111,6 +126,6 @@ export function librarySession(api: string, readers: Readers) {
 		/** 커밋과 겹친 조회는 실패할 수 있다. 다시 읽을 때까지는 마지막 목록이 알린 잠금을 믿고 계속 확인한다. */
 		get held() { return catalog?.held === true; },
 		get drafting() { return [...items.values(), ...statements.values()].some((editor) => editor.draft); }, get error() { return error; }, get detail() { return detail; }, get revision() { return revision; },
-		items, statements, open, stop, refresh
+		items, statements, open, stop, refresh, reread
 	};
 }

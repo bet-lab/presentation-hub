@@ -13,6 +13,8 @@
 	import { builtGeneration } from './screen.wire.ts';
 	import { tiles, marking, type Tile } from './browser.client.ts';
 	import { countOpinions, emptyText, find, kinds, matches, readFilters } from './filters.client.ts';
+	import Grouping from './Grouping.svelte';
+	import { errands } from './grouping.svelte.ts';
 	import LibraryUsage from './LibraryUsage.svelte';
 	import LibraryDetail from './LibraryDetail.svelte';
 	import LibraryTile from './LibraryTile.svelte';
@@ -56,9 +58,13 @@
 	let grid: HTMLDivElement | undefined = $state();
 	let panel: HTMLElement | undefined = $state();
 	let content: HTMLElement | undefined = $state();
+	/** 상세 아래에 붙은 판정 칸의 높이. 이유를 고르면 늘어난다. */
+	let judging = $state(0);
 	let linkedItem = untrack(() => query.get('item'));
 	let copied = $state('');
 	let returnKey: string | undefined;
+	/** 참고를 넣을 묶음. 항목을 넘기거나 상세를 닫아도 이어서 쓴다. */
+	let into = $state<string>();
 	let revision = $state(0);
 	let disconnected = $state(false);
 	let latestBuild = $state<string>();
@@ -80,6 +86,18 @@
 		if (id && data && !data.items.some((item) => item.id === id) && session.items.get(id)?.draft) {
 			untrack(() => void update({ item: null, piece: null, sheet: null, member: null }));
 		}
+	});
+
+	// 알림은 이 화면 밖에 뜬다. 되돌리기와 실패 알림은 오래 남으므로 판정 칸의 단추를 가리지 않게 그 높이를 알려 준다.
+	$effect(() => {
+		document.body.style.setProperty('--library-judging', judging + 'px');
+		return () => { document.body.style.removeProperty('--library-judging'); };
+	});
+
+	// 보던 묶음에서 뺀 참고는 상세까지 닫힌다. 그 안에 있던 초점을 목록으로 돌려준다. 파일까지 지워진 참고는 남은 초안이 초점을 받는다.
+	$effect.pre(() => {
+		if (selected || !data?.items.some(({ id }) => id === query.get('item'))) return;
+		if (panel?.contains(document.activeElement)) untrack(() => void close());
 	});
 
 	// 주소로 연 상세는 목록이 온 뒤에야 자리가 생긴다. 이미 복원된 위치와 입력 초점은 유지한다.
@@ -193,7 +211,8 @@
 	}
 </script>
 
-<svelte:window onkeydown={escape} />
+<!-- 묶음 저장은 차례대로 보내므로 창을 닫으면 아직 보내지 않은 것이 사라진다. -->
+<svelte:window onkeydown={escape} onbeforeunload={(event) => { if (errands(api).length) event.preventDefault(); }} />
 
 {#snippet statements()}
 	{#if data?.statements.length}
@@ -258,7 +277,8 @@
 						{/each}
 					</div>
 				{:else}
-					<p class="border border-border p-6 text-muted-foreground" role="status">{emptyText(data.items, filters)}</p>
+					<p class="border border-border p-6 text-muted-foreground" role="status">{group && !group.members.length
+						? '이 묶음에는 아직 참고가 없습니다. 참고를 열어 「묶음」에서 넣으세요.' : emptyText(data.items, filters)}</p>
 				{/if}
 				{#if !selected}{@render statements()}{/if}
 			</div>
@@ -280,10 +300,11 @@
 							<LibraryDetail {requests} writable={data.writable} {item} {piece} {source} {api} canvasVersion={data.canvasVersions?.[item.id] ?? session.revision} {copy}
 								sheetNumber={query.get('sheet')} choose={(value, page) => update({ piece: value || (selected?.piece ? '' : null), sheet: page?.toString() ?? null })} />
 						{/key}
+						<Grouping {item} {piece} sets={data.sets} writable={data.writable} {api} reload={session.reread} bind:into />
 						<LibraryUsage {data} target={{ item: item.id }} {copy} />
 						{@render statements()}
 					</div>
-					<div class="library-detail-judgment border-t border-border bg-muted">
+					<div bind:offsetHeight={judging} class="library-detail-judgment border-t border-border bg-muted">
 						{#if editor}
 							{#key editor}<Judgment {item} {editor} reasons={data.reasons} />{/key}
 						{/if}
@@ -332,8 +353,10 @@
 	@media (width < 64rem) and (height >= 32rem) {
 		.library-detail-judgment { position: sticky; bottom: 0; z-index: 10; }
 		.library-detail-content :global(:is(a, button, select, summary, input, textarea)) { scroll-margin-bottom: 12rem; }
+		:global(body:has(.library-detail) [data-sonner-toaster][data-y-position]) { bottom: calc(var(--library-judging) + 1rem); }
 	}
 	@media (width >= 64rem) {
+		:global(body:has(.library-detail) [data-sonner-toaster][data-x-position]) { right: calc(36% + 1rem); }
 		.library-detail { top: var(--top); max-height: calc(100dvh - var(--top) - var(--spacing-page)); }
 	}
 

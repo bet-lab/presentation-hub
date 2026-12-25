@@ -111,6 +111,43 @@ it('발언 요지를 보존하고 깨진 UTF-8, 중복·중첩 경로와 임의 
 	expect(editLibrary(files, statementPath, Uint8Array.of(0xff)).ok).toBe(false);
 });
 
+it('묶음에는 한 자리씩만 더하고 빼며 이름·설명·이웃의 메모와 원문의 들여쓰기를 보존한다', () => {
+	const noted = { ...group, members: [{ item: deck.id, piece: 'page-1', note: '표지부터' }, { item: asset.id }] };
+	const source = replace({ path: groupPath, bytes: new TextEncoder().encode(JSON.stringify(noted, null, 2) + '\n') });
+	const edit = (patch: unknown, from = source) => editLibrary(from, groupPath, bytes(patch));
+	const read = (edited: LibraryFile) => JSON.parse(new TextDecoder().decode(edited.bytes));
+
+	const added = value(edit({ add: { item: taste.id, piece: 'hero' } }));
+	expect(new TextDecoder().decode(added.bytes)).toBe(
+		JSON.stringify({ ...noted, members: [...noted.members, { item: taste.id, piece: 'hero' }] }, null, 2) + '\n'
+	);
+	const removed = value(edit({ remove: { item: deck.id, piece: 'page-1' }, at: 0 }));
+	expect(read(removed)).toEqual({ ...noted, members: [{ item: asset.id }] });
+	// 되돌릴 때는 뺀 자리에 메모까지 그대로 넣는다.
+	expect(read(value(edit({ add: noted.members[0], at: 0 }, replace(removed, source))))).toEqual(noted);
+
+	// 순번이 다른 자리를 가리키거나, 이 판에 없는 항목·조각이거나, 두 동작을 섞으면 아무것도 바꾸지 않는다.
+	for (const refused of [
+		{ remove: { item: asset.id }, at: 0 }, { remove: { item: deck.id }, at: 0 }, { remove: { item: asset.id }, at: 9 }, { remove: { item: asset.id } },
+		{ add: { item: 'site-none' } }, { add: { item: site.id, piece: 'hero' } }, { add: { item: site.id }, at: 3 }, { add: { item: site.id }, at: -1 },
+		{ add: { item: site.id }, remove: { item: asset.id }, at: 1 }, { name: '다른 이름' }, { members: [] }, {}
+	]) expect(edit(refused).ok, JSON.stringify(refused)).toBe(false);
+});
+
+it('새 묶음은 이름만으로 만들고 첫 구성원을 함께 넣을 수 있다', () => {
+	const path = 'library/sets/set-first.json';
+	const made = value(editLibrary(files, path, bytes({ name: '  표지 모음 ' })));
+	const next = value(readLibrary([...files, made])).sets.find(({ id }) => id === 'set-first');
+	expect(next).toMatchObject({ v: 1, id: 'set-first', name: '표지 모음', about: [], members: [], created: { how: '참고 화면에서 만듦' } });
+	expect(Date.parse(next!.created.at)).not.toBeNaN();
+	const filled = value(editLibrary(files, path, bytes({ name: '표지 모음', add: { item: deck.id, piece: 'page-1' } })));
+	expect(value(readLibrary([...files, filled])).sets.find(({ id }) => id === 'set-first')?.members).toEqual([{ item: deck.id, piece: 'page-1' }]);
+	for (const refused of [{ name: ' ' }, {}, { name: '표지', members: [] }, { name: '표지', add: { item: 'site-none' } }]) {
+		expect(editLibrary(files, path, bytes(refused)).ok, JSON.stringify(refused)).toBe(false);
+	}
+	expect(editLibrary(files, 'library/sets/Set.json', bytes({ name: '표지' })).ok).toBe(false);
+});
+
 it('판정과 진술을 연속 편집해도 원문, 수집 노트, 근거, 범위와 소속은 보존한다', () => {
 	const before = files.map(({ bytes }) => bytes.slice());
 	const liked = value(editLibrary(files, sitePath, bytes({ favorite: true, marks: { like: true, reasons: ['또렷함'], note: '그림' } })));

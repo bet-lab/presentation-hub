@@ -429,3 +429,34 @@ test.describe('좁은 화면에서 참고 주소 열기', () => {
 		await expect(page).toHaveURL(hub.url + FOURTH);
 	});
 });
+
+for (const viewport of [{ width: 1280, height: 720 }, { width: 390, height: 844 }]) {
+	test(`${viewport.width}px 창에서 이름만으로 묶음을 만들어 보던 쪽을 넣고, 빼도 되돌리기가 판정 칸을 가리지 않는다`, async ({ page, library }) => {
+		const { repo } = library;
+		const hub = await library.start();
+		await page.setViewportSize(viewport);
+		await page.goto(hub.url + '/library?item=' + DECK + '&piece=page-4');
+		const box = page.getByRole('region', { name: '묶음', exact: true });
+		const members = async () => {
+			const response = await page.request.get(hub.url + '/api/library/sets/cover');
+			return response.ok() ? (await response.json()).members : null;
+		};
+		await box.getByLabel('넣을 묶음').selectOption('새 묶음');
+		await box.getByLabel('새 묶음 이름').fill('Cover');
+		await page.keyboard.press('Enter');
+		const out = box.getByRole('button', { name: '「Cover」에서 4쪽 빼기' });
+		await expect(out).toBeVisible({ timeout: WAIT });
+		expect(await members()).toEqual([{ item: DECK, piece: 'page-4' }]);
+		await expect(box.getByLabel('넣을 묶음')).toHaveValue('cover');
+		await out.click();
+		const undo = page.getByRole('button', { name: '되돌리기' });
+		await expect(undo).toBeVisible({ timeout: WAIT });
+		expect(await members()).toEqual([]);
+		// 알림이 떠 있는 동안에도 항목을 넘길 수 있고, 다른 항목을 보면서 되돌린다.
+		await button(page, '다음 항목').click();
+		await expect(page).not.toHaveURL(new RegExp('item=' + DECK));
+		await undo.click();
+		await expect.poll(members, { timeout: WAIT }).toEqual([{ item: DECK, piece: 'page-4' }]);
+		expect(await repo.git('status', '--porcelain')).toBe('');
+	});
+}

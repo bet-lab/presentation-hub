@@ -15,6 +15,13 @@ const names = new Map(Object.entries({
 /** 캔버스가 직접 붙인 이름은 번역하지 않는다. */
 export const label = (name: string) => names.get(name) ?? name;
 
+/** 고르개와 단추에 적는 조각의 이름. 조각을 고르지 않았으면 항목 전체다. */
+export function pieceName(kind: LibraryItemJson['kind'], piece?: string) {
+	if (!piece) return '항목 전체';
+	if (kind !== 'deck') return piece;
+	return piece.startsWith('page-') ? piece.slice(5) + '쪽' : label(piece);
+}
+
 /** 표에서 지나치게 긴 소수만 줄인다. */
 function numberText(value: number) {
 	return Number(value.toPrecision(5)).toLocaleString('ko-KR', { maximumSignificantDigits: 5 });

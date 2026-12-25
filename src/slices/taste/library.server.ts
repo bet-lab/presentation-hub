@@ -4,7 +4,7 @@ import { lstat, open, readdir, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ChangeItem, DecodeLibraryJson, LibraryEdit, LibraryFile, LibraryResult } from './ports.ts';
 import { ItemId, type PieceListJson } from './set.values.ts';
-import { readRefSet, type RefSetJson } from './set.wire.ts';
+import { createRefSet, editRefSet, readRefSet, type RefSetJson } from './set.wire.ts';
 import { editTasteStatement, readTasteStatement, type TasteStatementJson } from './statement.wire.ts';
 import type { TasteIssueJson } from './taste.values.ts';
 
@@ -74,7 +74,32 @@ export function collectLibrary<Catalog extends { targets: readonly PieceListJson
 	return issues.length ? { ok: false, issues } : { ok: true, value: { ...references.value, sets, statements } };
 }
 
-/** 기존 파일에만 적용한다. 항목 편집은 이유 목록에 낱말을 더할 수 있고, 그 밖에는 다른 파일의 내용이나 소속을 바꾸지 않는다. */
+/** 묶음의 원문에서 들여쓰기와 줄바꿈을 따른다. 고치지 않은 줄이 커밋에 섞이지 않는다. */
+function writeSet(path: string, value: RefSetJson, source = '{\n\t"'): LibraryFile {
+	const indent = /^\s*\{\r?\n([ \t]+)"/.exec(source)?.[1] ?? '\t';
+	const newline = source.includes('\r\n') ? '\r\n' : '\n';
+	return { path, bytes: new TextEncoder().encode((JSON.stringify(value, null, indent) + '\n').replaceAll('\n', newline)) };
+}
+
+/** 묶음만 없는 경로를 새로 만들 수 있다. 이미 있는지는 저장하는 쪽이 조건부 요청으로 정한다. */
+function editSet(
+	files: readonly LibraryFile[], path: string, patch: Uint8Array, targets: readonly PieceListJson[], decode: DecodeLibraryJson
+): LibraryResult<LibraryFile> {
+	const raw = decode(path, patch);
+	if (!raw.ok) return raw;
+	const source = files.find((file) => file.path === path);
+	if (!source) {
+		const made = createRefSet(path, raw.value, targets, new Date().toISOString());
+		return made.ok ? { ok: true, value: writeSet(path, made.value) } : made;
+	}
+	const text = new TextDecoder().decode(source.bytes);
+	// 앞에서 이 판의 묶음을 모두 검사했으므로 원문을 그대로 묶음으로 읽는다.
+	const current: RefSetJson = JSON.parse(text);
+	const edited = editRefSet(path, current, raw.value, targets);
+	return edited.ok ? { ok: true, value: writeSet(path, edited.value, text) } : edited;
+}
+
+/** 기존 파일에만 적용한다. 묶음은 새로 만들 수도 있다. 항목 편집은 이유 목록에 낱말을 더할 수 있고, 그 밖에는 다른 파일의 내용이나 소속을 바꾸지 않는다. */
 export function editLibraryFile(
 	files: readonly LibraryFile[], path: string, patch: Uint8Array,
 	result: LibraryResult<Groups & { targets: readonly PieceListJson[] }>, changeItem: ChangeItem, decode: DecodeLibraryJson
@@ -82,8 +107,9 @@ export function editLibraryFile(
 	if (!result.ok) return result;
 	const item = result.value.targets.find(({ id }) => path === `library/items/${id}.json`);
 	if (item) return changeItem(files.filter(itemFile), item.id, patch);
+	if (path.startsWith('library/sets/')) return editSet(files, path, patch, result.value.targets, decode);
 	const statement = result.value.statements.find(({ id }) => path === `library/statements/${id}.json`);
-	if (!statement) return { ok: false, issues: [issue(path, 'library-target', '바꿀 항목이나 진술이 없다')] };
+	if (!statement) return { ok: false, issues: [issue(path, 'library-target', '바꿀 항목이나 묶음, 진술이 없다')] };
 	const sets = result.value.sets.map(({ id }) => id);
 	const raw = decode(path, patch);
 	if (!raw.ok) return raw;
