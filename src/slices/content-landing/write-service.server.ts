@@ -157,6 +157,13 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		}, () => null, () => null);
 
 	/**
+	 * 서버를 끄면 도는 회차를 기다리는 동안 검사와 게시가 먼저 닫혀 멀쩡한 변경도 반영하지 못한다. 그 결과를 사람을 기다리는 것으로 적으면
+	 * 다시 켠 서버가 스스로 이어 가지 않는다. 그래서 끄기 시작한 뒤에는 사람에게 넘기는 결과를 요청한 쪽에 답하기만 하고 적지 않는다. 정말
+	 * 사람이 풀 문제면 다음 회차가 다시 찾는다.
+	 */
+	let closing = false;
+
+	/**
 	 * 큐의 차례를 둘로 나눈다. 첫 차례는 회차를 시작해도 되는지 보고 비운다. 끊긴 반영이나 쓰기가 남았으면 여느 쓰기처럼 거기서 먼저 마친다.
 	 * 원격이 답하는지는 두 차례 사이에 물어, 답을 기다리는 동안에도 저장과 조회를 받는다. 둘째 차례가 회차 하나를 소유한다. 원격 반영이
 	 * 게시를 마치지 못하면 일반 쓰기와 같은 복구 슬롯에 남긴다.
@@ -167,6 +174,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		const silent = !await remoteAnswers(checked);
 		return inTurn(async (target, ports, history) => {
 			const result = await syncMain(target, { ...ports, silent });
+			if (closing && result.retry === 'manual') return result;
 			try {
 				history.record(result);
 			} catch {
@@ -467,6 +475,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 	});
 
 	const close = async () => {
+		closing = true;
 		authoring.close();
 		await ready;
 		await Promise.all([schedule.close(), retries.close(), experiments?.close(), cleanup?.close()]);
