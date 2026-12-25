@@ -1,15 +1,16 @@
 /** 실험의 비교·승인·돌려보내기를 응답과 Git, 작업 사본의 파일로 확인한다. */
-import { readFile, rm, symlink } from 'node:fs/promises';
-import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
 import { inWriteQueue } from '../../src/platform/write-queue.server.ts';
 import { addFiles } from '../../src/slices/content-landing/experiment-save.server.ts';
 import { commandCheckout, createExperimentOwner, prepareWriter } from '../../src/slices/content-landing/index.server.ts';
 import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
 import { HUB } from '../helpers/build.ts';
 import { gitIn } from '../helpers/content-repo.ts';
+import { run } from '../helpers/hub-commands.ts';
 import { deck, name, openChanges, segment } from './changes-fixture.ts';
-import { format, path } from './deck-save-fixture.ts';
+import { fixture, format, path } from './deck-save-fixture.ts';
 
 type Body = {
 	blocks: { code: string; message: string }[];
@@ -354,3 +355,80 @@ describe('요청 파일만 더하는 저장', () => {
 		expect(await readFile(join(work, 'decks/book/requests/two.json'), 'utf8')).toBe('먼저 있던 파일\n');
 	}, 60_000);
 });
+
+it('실제 허브의 세대로 장면 코드를 쓰는 구간을 가리고, 빌드가 깨져도 돌려보내고, 고친 뒤 검사를 거쳐 합친다', async () => {
+	const { root, git, start } = await fixture();
+	const sample = join(HUB, 'examples/content/scenes/sample-card');
+	const [declaration, preview] = await Promise.all(['scene.ts', 'preview.json'].map((file) => readFile(join(sample, file), 'utf8')));
+	const scene = (tone: string) => "<script lang=\"ts\">\n\timport { mark } from '" + tone + "';\n" +
+		"\tlet { props }: { props: { title: string } } = $props();\n</script>\n\n<p>{mark}{props.title}</p>\n";
+	const put = async (base: string, files: Record<string, string>) => {
+		for (const [file, bytes] of Object.entries(files)) {
+			await mkdir(dirname(join(base, file)), { recursive: true });
+			await writeFile(join(base, file), bytes);
+		}
+	};
+	const card = (id: string) => ({
+		['scenes/' + id + '/scene.ts']: declaration.replace("'sample-card'", "'" + id + "'"),
+		['scenes/' + id + '/preview.json']: preview
+	});
+	await put(root, {
+		...card('one'), ...card('two'), ...card('three'), 'scenes/shared/mark.ts': "export const mark = '· ';\n", 'scenes/shared/other.ts': "export const mark = '- ';\n",
+		'scenes/one/Scene.svelte': scene('../shared/mark.ts'), 'scenes/two/Scene.svelte': scene('../shared/mark.ts'), 'scenes/three/Scene.svelte': scene('../shared/other.ts'),
+		[path]: format(deck(...['one', 'two', 'three'].map((id) => segment(id, id, { scene: id }))))
+	});
+	await git('add', '-A');
+	await git('commit', '-qm', '장면 셋');
+	const hub = await start();
+	const work = join(root + '.workspaces', name);
+	const cli = async (cwd: string, ...args: string[]) => {
+		const result = await run(process.execPath, [join(HUB, 'build/hub.js'), '--server', hub.url, ...args], cwd);
+		expect(result.code, result.output + hub.output()).toBe(0);
+	};
+	const changes = async () => {
+		const response = await fetch(hub.url + '/api/w/' + name + '/changes');
+		const raw = await response.text();
+		expect(response.status, raw + hub.output()).toBe(200);
+		expect(raw).not.toContain(root);
+		return JSON.parse(raw);
+	};
+	await cli(root, 'try', name);
+	await put(work, { 'scenes/shared/mark.ts': "export const mark = '★ ';\n" });
+	await cli(work, 'save');
+	await vi.waitFor(async () => {
+		const body = await changes();
+		expect(rows(body)).toEqual([['one', 'changed', 'code', false], ['two', 'changed', 'code', false]]);
+		expect(body.outside).not.toContain('scenes/shared/mark.ts');
+	}, { timeout: 60_000, interval: 500 });
+
+	await put(work, { 'scenes/one/Scene.svelte': '<p>{닫지 않은' });
+	await cli(work, 'save');
+	await vi.waitFor(async () => expect(codes(await changes())).toEqual(['build']), { timeout: 60_000, interval: 500 });
+	const returned = await fetch(hub.url + '/api/w/' + name + '/changes/return', {
+		method: 'POST', headers: { origin: hub.url, 'content-type': 'application/json' },
+		body: JSON.stringify({ notes: [{ deck: 'book', segment: 'one', beat: null, text: '별표를 빼 주세요' }] })
+	});
+	const { requests } = await returned.json();
+	expect(returned.status, hub.output()).toBe(201);
+	const request = join(work, 'decks/book/requests', requests[0] + '.json');
+	expect(JSON.parse(await readFile(request, 'utf8'))).toMatchObject({ target: { segment: 'one' }, text: '별표를 빼 주세요', status: 'open' });
+
+	const land = async (tag: string) => fetch(hub.url + '/api/experiments', {
+		method: 'POST', headers: { origin: hub.url, 'content-type': 'application/json', 'if-match': tag }, body: JSON.stringify({ action: 'land', name })
+	});
+	const before = (await git('rev-parse', 'HEAD')).trim();
+	const refused = await land((await changes()).tag);
+	expect(refused.status).toBe(422);
+	expect((await refused.json()).message.split('\n').length).toBeGreaterThan(1);
+	expect((await git('rev-parse', 'HEAD')).trim()).toBe(before);
+	await put(work, { 'scenes/one/Scene.svelte': scene('../shared/mark.ts') });
+	await cli(work, 'save');
+	await cli(work, 'request', 'reply', 'book', requests[0], '--reply', '다시 그렸습니다');
+	await vi.waitFor(async () => expect(codes(await changes())).toEqual([]), { timeout: 60_000, interval: 500 });
+	const seen = await changes();
+	const landed = await land(seen.tag);
+	expect(landed.status, hub.output()).toBe(200);
+	expect(await landed.json()).toEqual({ state: 'landed', commit: seen.head });
+	expect((await git('rev-parse', 'HEAD')).trim()).toBe(seen.head);
+	expect(await changes()).toMatchObject({ owner: 'files', decks: [], outside: [], blocks: [] });
+}, 240_000);
