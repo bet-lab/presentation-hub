@@ -621,7 +621,8 @@ test('고른 구간을 끌거나 스페이스로 집으면 함께 옮기고, 고
 	await expect(page.getByText('구간 3개', { exact: true })).toBeVisible();
 	await page.mouse.up();
 	await order(page, [q, r, u, p, s, t]);
-	await chosen(page, ['q', 'r', 'u'], 'u');
+	// 끌던 줄이 지금 구간이 된다
+	await chosen(page, ['q', 'r', 'u'], 'r');
 	await page.keyboard.press('ControlOrMeta+z');
 	await order(page, outline.segments);
 
