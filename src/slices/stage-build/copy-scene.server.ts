@@ -24,8 +24,9 @@ export type CopiedScene = {
 	commit: string | null;
 };
 
-class CopyProblem extends Error {}
-const stop = (message: string): never => { throw new CopyProblem(message); };
+/** 까닭을 적어 거절한 오류를 다른 오류와 가린다 */
+const REFUSED = Symbol('복사하지 않은 까닭');
+const stop = (message: string): never => { throw new Error(message, { cause: REFUSED }); };
 
 const top = (path: string): string => path.split('/', 1)[0] ?? '';
 const under = (path: string, dir: string): boolean => dir === '' || path === dir || path.startsWith(dir + '/');
@@ -233,7 +234,7 @@ export async function copyScene(contentRoot: string, hubRoot: string, wanted: st
 			.catch(() => stop(`${short} 커밋을 찾지 못했습니다. 없는 커밋이거나 앞자리가 여러 커밋과 맞습니다.`));
 		return await copied(contentRoot, hubRoot, scene, commit, id);
 	} catch (error) {
-		if (error instanceof CopyProblem) return { problem: error.message };
+		if (error instanceof Error && error.cause === REFUSED) return { problem: error.message };
 		throw error;
 	}
 }
