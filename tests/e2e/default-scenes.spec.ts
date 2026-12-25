@@ -63,18 +63,19 @@ async function writeScenesDeck(root: string, height: number): Promise<string> {
 // 매체 저장소에 없는 매체. 허브는 이 주소에 404 로 답한다
 const MISSING_MEDIA = `media:${'0'.repeat(64)}`;
 
-/** 읽지 못하는 매체를 둔 덱의 정의: 덱 이름, 장면, 매체를 받는 칸 */
+/** 읽지 못하는 매체를 둔 덱의 정의: 덱 이름, 장면, 저장소에 없는 매체를 넣은 칸 */
 const UNREAD = [
-	{ id: 'unread-image', scene: 'two-column', field: 'image' },
-	{ id: 'unread-full-image', scene: 'full-image', field: 'image' },
-	{ id: 'unread-clip', scene: 'pan-board', field: 'clip' }
+	{ id: 'unread-image', scene: 'two-column', missing: { image: MISSING_MEDIA } },
+	{ id: 'unread-full-image', scene: 'full-image', missing: { image: MISSING_MEDIA } },
+	{ id: 'unread-pictures', scene: 'image-grid', missing: { pictures: [{ kind: 'image', src: MISSING_MEDIA, caption: '설명' }] } },
+	{ id: 'unread-clip', scene: 'pan-board', missing: { clip: MISSING_MEDIA } }
 ] as const;
 
 /** 장면 하나를 preview.json 의 props 로 두되, 매체 칸만 저장소에 없는 매체로 바꾼 덱을 써 넣는다 */
-async function writeUnreadDeck(root: string, { id, scene, field }: (typeof UNREAD)[number]): Promise<void> {
+async function writeUnreadDeck(root: string, { id, scene, missing }: (typeof UNREAD)[number]): Promise<void> {
 	const preview = await previewOf(scene);
 	if (typeof preview !== 'object' || preview === null) throw new Error(`${scene} 의 preview.json 이 객체가 아니다`);
-	const props = { ...preview, [field]: MISSING_MEDIA };
+	const props = { ...preview, ...missing };
 	const deck = { v: 1, id, title: id, canvas: { w: 1280, h: 720 }, theme: 'default', segments: [{ id: scene, scene, sceneVersion: await versionOf(scene), seed: 1, props, beats: [] }] };
 	await mkdir(join(root, 'decks', id), { recursive: true });
 	await writeFile(join(root, 'decks', id, 'deck.json'), `${JSON.stringify(deck, null, 2)}\n`);
@@ -87,7 +88,20 @@ const COLUMN_PICTURES = [
 	{ id: 'wide', width: 1200, height: 500 }
 ] as const;
 
-/** 단색 그림을 매체 저장소에 넣고, 저마다 두 단 장면에 둔 덱과 큰 그림 장면에 자르지 않고 둔 덱을 캔버스마다 써 넣는다 */
+/** 그림 여러 장에 함께 둘 그림들 */
+const PICTURE_SETS = [
+	['square'],
+	['square', 'wide'],
+	['tall', 'square', 'wide'],
+	['wide', 'wide', 'wide'],
+	['square', 'square', 'square', 'square'],
+	['wide', 'wide', 'wide', 'wide']
+] as const satisfies readonly (readonly (typeof COLUMN_PICTURES)[number]['id'][])[];
+
+/**
+ * 단색 그림을 매체 저장소에 넣고, 저마다 두 단 장면에 둔 덱과 큰 그림 장면에 자르지 않고 둔 덱, 여럿을 그림 여러 장 장면에 둔 덱을
+ * 캔버스마다 써 넣는다
+ */
 async function writeColumnDecks(root: string): Promise<void> {
 	const refs = new Map<string, string>();
 	const columns = await Promise.all(COLUMN_PICTURES.map(async ({ id, width, height }) => {
@@ -106,6 +120,8 @@ async function writeColumnDecks(root: string): Promise<void> {
 	}));
 	await writePropsDecks(root, 'columns', 'two-column', columns);
 	const caption = '그림 아래의 설명';
+	const sets = PICTURE_SETS.map((ids) => ({ title: '그림의 비율', pictures: ids.map((id) => ({ kind: 'image', src: refs.get(id), caption })) }));
+	await writePropsDecks(root, 'pictures', 'image-grid', sets);
 	const whole = [
 		...COLUMN_PICTURES.map(({ id }) => ({ id, sceneVersion: 2, props: { image: refs.get(id), caption, fit: '전체 보이기' } })),
 		// 그림 맞춤이 없던 때 만든 구간
@@ -467,6 +483,38 @@ test.describe('기본 장면', () => {
 			}
 			const { boxes } = await boxesOf(await openAt(page, hub.url, `whole-${height}`, COLUMN_PICTURES.length), { image: 'img' });
 			expect(only(boxes, 'image'), JSON.stringify(boxes)).toMatchObject({ left: 0, top: 0, right: 1280 });
+		}
+	});
+
+	test('그림 여러 장은 두 장에서 네 장까지 비율을 지키며 저마다 표시와 설명을 달고 여백 안에 든다', async ({ page }) => {
+		for (const height of CANVASES) {
+			for (const [at, ids] of PICTURE_SETS.entries()) {
+				const frame = await openAt(page, hub.url, `pictures-${height}`, at);
+				const { layout, boxes } = await boxesOf(frame, { heading: 'h2', image: 'img', caption: 'figcaption' });
+				const where = `1280×${height} ${ids.join()} ${JSON.stringify(boxes)}`;
+				const [images, captions] = [boxes['image'] ?? [], boxes['caption'] ?? []];
+				expect(images, where).toHaveLength(ids.length);
+				for (const [i, id] of ids.entries()) {
+					const picture = COLUMN_PICTURES.find((candidate) => candidate.id === id);
+					const [image, caption] = [images[i], captions[i]];
+					if (picture === undefined || image === undefined || caption === undefined) throw new Error(where);
+					// 그림 둘레에는 1px 테두리가 있다
+					expect((image.right - image.left - 2) / (image.bottom - image.top - 2) / (picture.width / picture.height), where).toBeCloseTo(1, 1);
+					expect(image.top, where).toBeGreaterThan(only(boxes, 'heading').bottom);
+					expect(image.left, where).toBeGreaterThanOrEqual((layout['margin-left'] ?? 0) - 0.5);
+					expect(image.right, where).toBeLessThanOrEqual(1280 - (layout['margin-right'] ?? 0) + 0.5);
+					// 설명은 제 그림 바로 아래 가운데에 있고, 다음 줄의 그림이나 여백을 넘지 않는다
+					expect(Math.abs(caption.top - image.bottom), where).toBeLessThanOrEqual(1);
+					expect((caption.left + caption.right) / 2, where).toBeCloseTo((image.left + image.right) / 2, 0);
+					expect(caption.bottom, where).toBeLessThanOrEqual(height - (layout['margin-bottom'] ?? 0) + 0.5);
+					for (const other of images) if (other.top > image.bottom) expect(caption.bottom, where).toBeLessThanOrEqual(other.top);
+				}
+				// 줄기가 둘이면 편집기가 두 단으로 읽어, 그림의 높이가 따라오지 않는 단 비율을 권한다
+				const [grid] = await stylesOf(frame, '.pictures', ['grid-template-columns']);
+				expect(grid?.['grid-template-columns']?.split(' ').length, where).toBeGreaterThan(2);
+				const marks = await frame.locator('.ph-stage:not([inert]) .mark').allTextContents();
+				expect(marks, where).toEqual(ids.length === 1 ? [] : ['(a)', '(b)', '(c)', '(d)'].slice(0, ids.length));
+			}
 		}
 	});
 

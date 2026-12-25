@@ -69,6 +69,7 @@ The built-ins use version 1 unless the table names another. Fields below are str
 | `comparison` | `title`, then `leftName`, `leftText`, `leftPicture` (tagged object), `leftConclusion`, `leftColor` (color) and the same five for `right` | Two options in matching rows |
 | `timeline` | `title`, `items` (array of tagged objects), `now` | Past and planned items along one line |
 | `table` | `title`, `columns` (strings), `rows` (arrays of strings in column order), `focusRow` and `focusColumn` (numbers counted from 1, 0 for none), `caption` | Up to 8 rows and 6 columns. Write every cell as a string with its unit. Columns that hold only numbers align right |
+| `image-grid` | `title`, `pictures` (array of `{ "kind": "image", "src": image media, "caption": string }`) | 2 to 4 pictures shown whole, each marked (a), (b) in order with its caption below. One or two rows, chosen from the picture shapes |
 
 A line break in `title` breaks the line at that place on the slide, so write `"앞줄\n뒷줄"` to split a title by meaning. Leave a title without line breaks to let the hub balance the lines. It never splits a Korean word. The `question` of `key-question` takes no line breaks.
 
