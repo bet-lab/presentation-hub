@@ -46,6 +46,16 @@ describe('발표 화면의 마우스 누름', () => {
 		expect(next).toHaveBeenCalledTimes(1);
 	});
 
+	it('주석 도구로 물체를 고르는 동안에는 넘기지 않고, 도구를 끄면 다시 넘긴다', () => {
+		const { next, press } = setup();
+		document.documentElement.setAttribute('data-t3code-annotation-tool', 'select');
+		press();
+		expect(next).not.toHaveBeenCalled();
+		document.documentElement.removeAttribute('data-t3code-annotation-tool');
+		press();
+		expect(next).toHaveBeenCalledTimes(1);
+	});
+
 	it.each([
 		['끌기', { to: 160 }],
 		['오른쪽 단추', { init: { button: 2 } }],
