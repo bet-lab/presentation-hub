@@ -1,6 +1,7 @@
 // 최종본에 넣는 덱과, 최종본으로 새로 만드는 덱. 넣을 때는 장면을 그때의 커밋에 묶고, 다시 만들 때는 그 뒤로 코드가 그대로인 장면만 이름으로
 // 되돌린다. 커밋을 찾고 장면 코드를 견주는 일은 부르는 쪽이 답한다.
 import { readDeckShape, validateDeck, type DeckIssueJson } from './deck.wire.ts';
+import { reopenProblem } from './final-problems.client.ts';
 import { formatDeck } from './format.wire.ts';
 import type { SceneCodes } from './former-looks.client.ts';
 import type { SceneMetaListJson } from './ports.ts';
@@ -25,14 +26,14 @@ export async function keptDeck({ id, text, head, scenes }: KeptInput, codes: Pic
 
 /** text 는 최종본의 덱, source 는 거기 적힌 원래 덱의 id, head 는 지금 라이브의 커밋이다 */
 type ReopenInput = { text: string; source: string; id: string; title: string; head: string };
-export type ReopenedDeckJson = { ok: true; text: string } | { ok: false; issues: DeckIssueJson[] };
+export type ReopenedDeckJson = { ok: true; text: string } | { ok: false; issues: DeckIssueJson[]; message: string };
 
-/** 구간은 하나도 빼지 않는다. 풀어 쓴 이름이나 허브의 장면이 지금 선언한 칸과 맞지 않으면 그 자리를 알리고 만들지 않는다 */
+/** 구간은 하나도 빼지 않는다. 풀어 쓴 이름이나 허브의 장면이 지금 선언한 칸과 맞지 않으면 그 자리를 알리고 만들지 않는다. message 는 창에 그대로 보일 글이다 */
 export async function reopenedDeck(
 	{ text, source, id, title, head }: ReopenInput, codes: SceneCodes, scenes: SceneMetaListJson
 ): Promise<ReopenedDeckJson> {
 	const read = readDeckShape(text, { id: source });
-	if (!read.ok) return { ok: false, issues: read.errors };
+	if (!read.ok) return { ok: false, issues: read.errors, message: reopenProblem(read.errors, [], scenes) };
 	const { deck } = read;
 	const pinned = [...new Set(deck.segments.map(({ scene }) => scene).filter(isPinned))];
 	const current = new Map<string, string>();
@@ -51,5 +52,6 @@ export async function reopenedDeck(
 	const from = id === source ? {} : { derivedFrom: source };
 	const segments = deck.segments.map((segment) => ({ ...segment, scene: current.get(segment.scene) ?? segment.scene }));
 	const checked = validateDeck({ ...deck, id, title, ...from, segments }, { id, scenes });
-	return checked.ok ? { ok: true, text: formatDeck(checked.deck) } : { ok: false, issues: checked.errors };
+	return checked.ok ? { ok: true, text: formatDeck(checked.deck) }
+		: { ok: false, issues: checked.errors, message: reopenProblem(checked.errors, segments, scenes) };
 }

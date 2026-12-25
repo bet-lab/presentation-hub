@@ -174,17 +174,33 @@ it.each([['옮기기 직전', 'before'], ['옮긴 직후', 'after']] as const)(
 	}
 );
 
+const id = '2026-12-28-1a2b3c4d';
+const folder = 'finals/' + id;
+const html = '<!doctype html><title>구운 덱</title>';
+const record = JSON.stringify({
+	v: 1, id, name: '봄 학회', made: '2026-12-28T05:12:33.000Z', deck: { id: 'talk', title: '발표' }, commit: 'a'.repeat(40),
+	html: { sha256: sha(html), size: Buffer.byteLength(html) }, slides: 2, stops: 2
+}, null, '\t') + '\n';
+/** 굽지 않고 커밋해 둔 최종본이다. */
+const stored = (deck: object) => ({
+	[folder + '/final.json']: record, [folder + '/deck.html']: html, [folder + '/deck.json']: format(deck), [folder + '/cover.webp']: '그림'
+});
+
+it('최종본이 쓰던 테마와 매체가 이제 없으면 저장 검사가 막고, 무엇이 없는지 알린다', async () => {
+	const image = { ...segment, id: 'photo', scene: 'full-image', props: { image: 'media:' + 'a'.repeat(64), caption: '' } };
+	const f = await open(stored({ ...talk, theme: 'gone', segments: [talk.segments[0], image] }));
+	const before = await f.head();
+	const hub = await f.start(undefined, { HUB_TEST_SKIP_BAKE: '1' });
+	const answer = await f.send(hub, 'POST', '/api/decks/again', { final: id, title: '다시 하는 발표' }, { 'if-none-match': '*' });
+	expect(answer, hub.output()).toEqual({ status: 422, body: {
+		message: '최종본으로 덱을 만들지 못했습니다. 테마 「gone」: 없거나 테마 검사에 걸려 쓸 수 없습니다. 2번 슬라이드의 「그림」 칸: 매체의 등록 기록이나 파일이 없습니다.'
+	} });
+	expect(await f.head()).toBe(before);
+	await f.clean();
+});
+
 it('최종본의 파일을 절반만 치운 채 꺼져도, 다시 켜면 폴더까지 없고 그 커밋으로 되돌린다', async () => {
-	const id = '2026-12-28-1a2b3c4d';
-	const html = '<!doctype html><title>구운 덱</title>';
-	const record = JSON.stringify({
-		v: 1, id, name: '봄 학회', made: '2026-12-28T05:12:33.000Z', deck: { id: 'talk', title: '발표' }, commit: 'a'.repeat(40),
-		html: { sha256: sha(html), size: Buffer.byteLength(html) }, slides: 2, stops: 2
-	}, null, '\t') + '\n';
-	const folder = 'finals/' + id;
-	const f = await open({
-		[folder + '/final.json']: record, [folder + '/deck.html']: html, [folder + '/deck.json']: format(talk), [folder + '/cover.webp']: '그림'
-	});
+	const f = await open(stored(talk));
 	const tree = await f.git('ls-tree', '-r', 'HEAD', folder);
 	const hub = await f.start(['--import', join(HUB, 'tests/helpers/write-interrupt.ts')], {
 		HUB_TEST_SKIP_BAKE: '1', PH_INTERRUPT_AFTER_RENAME: join(f.root, '.git/hub-restore/old-1')

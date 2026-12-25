@@ -3,10 +3,11 @@ import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { text } from '@presentation-hub/scene-kit/core';
+import { media, text } from '@presentation-hub/scene-kit/core';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { bindCheckout } from '../../src/slices/content-landing/checkout.server.ts';
 import { verifyObjects } from '../../src/slices/content-landing/drop-archive.server.ts';
+import { createDeckFile } from '../../src/slices/deck-editing/save.client.ts';
 import { sceneSvelte } from '../helpers/pinned.ts';
 import { experiment, format } from './deck-save-fixture.ts';
 import { deckFile, metaOf, openFinals, page, picture, ready, row, sha, tagOf, type Baked, type Cover } from './finals-fixture.ts';
@@ -543,7 +544,7 @@ describe('최종본으로 새 덱 만들기', () => {
 		f.metas.scenes = [metaOf('title', { year: text({ label: '연도' }) }), metaOf('chart'), metaOf('map')];
 		const refused = await f.create('again', { final: final.id, title: '다시 하는 발표' });
 		expect(refused).toMatchObject({
-			status: 422, body: { message: '덱의 내용을 확인해 주세요.', issues: [{ path: '/segments/0/props/year', message: expect.any(String) }] }
+			status: 422, body: { issues: [{ path: '/segments/0/props/year', message: expect.any(String) }] }
 		});
 		expect(await f.head()).toBe(before);
 		f.metas.scenes = [title, metaOf('chart'), metaOf('map')];
@@ -556,6 +557,42 @@ describe('최종본으로 새 덱 만들기', () => {
 		}
 		expect(await f.head()).toBe(before);
 		expect(existsSync(join(f.root, 'decks/again'))).toBe(false);
+	});
+
+	/** 화면이 쓰는 함수로 만들고, 창에 보일 글을 준다. */
+	const told = async (f: Awaited<ReturnType<typeof openFinals>>, final: string) => {
+		const result = await createDeckFile({
+			id: 'again', source: { final, title: '다시 하는 발표' }, signal: new AbortController().signal,
+			request: async (url, init) => f.service.decks(f.send(init?.method ?? '', String(url), String(init?.body), { 'if-none-match': '*' }), { id: 'again' })
+		});
+		return result.ok ? null : result.message;
+	};
+
+	it('만들지 못한 까닭을 화면이 읽는 글에 몇 번 슬라이드의 어느 칸인지까지 적는다', async () => {
+		const f = await openFinals();
+		const final = await f.kept();
+		f.metas.scenes = [metaOf('title', { year: text({ label: '연도' }) }), metaOf('chart'), metaOf('map')];
+		expect(await told(f, final.id)).toBe('최종본으로 덱을 만들지 못했습니다. 1번 슬라이드의 「연도」 칸: 지금 장면에 필요한 값이 없습니다.');
+	});
+
+	it('테마나 매체가 없어 저장 검사가 막으면 무엇이 없는지 적고, 다른 까닭이면 다른 저장과 같게 답한다', async () => {
+		const f = await openFinals();
+		f.metas.scenes = [metaOf('title', { image: media({ label: '그림' }) }), metaOf('chart'), metaOf('map')];
+		await f.save({ ...f.deck, segments: [row('cover', 'title', { props: { title: '표지', image: 'media:' + 'a'.repeat(64) } }), row('chart', 'chart')] });
+		const pictured = await f.kept();
+		await f.save({ ...f.deck, segments: [row('chart', 'chart')] });
+		const plain = await f.kept({ name: '그림 없는 것' });
+		const before = await f.head();
+		f.checks.valid = false;
+		const start = '최종본으로 덱을 만들지 못했습니다. ';
+		const lost = '1번 슬라이드의 「그림」 칸: 매체의 등록 기록이나 파일이 없습니다.';
+		expect(await told(f, pictured.id)).toBe(start + lost);
+		const { body } = await f.create('blank', { deck: { ...f.deck, id: 'blank', segments: [] } });
+		expect(await told(f, plain.id)).toBe(body.message);
+		f.checks.themes = ['other'];
+		expect(await told(f, pictured.id)).toBe(start + '테마 「default」: 없거나 테마 검사에 걸려 쓸 수 없습니다. ' + lost);
+		expect(await f.head()).toBe(before);
+		await f.clean();
 	});
 
 	it('작업 공간에서는 만들지 않는다', async () => {

@@ -17,6 +17,7 @@ import { validWorkspace } from './library.wire.ts';
 import type { DeckSavePorts, EditorMediaPorts, FinalPorts, RequestPorts } from './ports.ts';
 import type { Access, ResourceAccess } from './resource-access.server.ts';
 import { regularFile } from './worktree.server.ts';
+import type { WriterCheckout } from './writer-guard.server.ts';
 import { conditionalJson, decode, fileTag, invalid, refused, responseHeaders, stale } from './write-request.server.ts';
 import { uniqueLibraryFields } from './write-request.wire.ts';
 import type { FileChange } from './write.wire.ts';
@@ -90,7 +91,19 @@ async function fromFinal(root: string, head: string, id: string, { final, title 
 	if (!kept) return refused(404, '최종본을 찾지 못했습니다.');
 	if ('message' in kept) return refused(422, '최종본으로 덱을 만들 수 없습니다. ' + kept.message);
 	const result = await finals.reopen({ ...kept, id, title, head });
-	return result.ok ? { ok: true as const, bytes: new TextEncoder().encode(result.text) } : result;
+	return result.ok ? { ok: true as const, bytes: new TextEncoder().encode(result.text) }
+		: Response.json({ message: result.message, issues: result.issues }, { status: 422, headers: responseHeaders() });
+}
+
+/** 저장 검사는 통과 여부만 답한다. 최종본의 덱이 부르는 테마나 매체가 그사이 없어졌으면 그것을 알리고, 다른 까닭이면 null이다. */
+async function blocked(
+	{ writer, head }: { writer: WriterCheckout; head: string }, id: string, bytes: Uint8Array, media: EditorMediaPorts | undefined, finals: FinalPorts
+) {
+	const hashes = media?.hashes([{ path: deckPath(id), bytes }]) ?? [];
+	const missing = media && hashes.length
+		? await media.unusable(writer.commonDir, await readMediaFiles(await bindCheckout(writer), head, hashes), hashes) : [];
+	const message = await finals.blocked({ id, text: decode(bytes) ?? '', media: missing });
+	return message === null ? null : refused(422, message);
 }
 
 /** 매체 전송은 쓰기 후보를 만들지 않는다. 최종 PUT이 덱과 매체를 한 후보로 검사·저장한다. */
@@ -186,6 +199,10 @@ export function createDeckService(access: ResourceAccess, ports?: DeckSavePorts,
 			});
 			// 후보를 검사하는 동안 외부에서 같은 이름의 빈 폴더를 만들어도 생성 조건이 깨진다.
 			if (create && report.problem === 'invalid' && !available(writer.root, id)) return stale();
+			if (report.problem === 'invalid' && copy?.final !== undefined && finals) {
+				const reason = await blocked(site, id, result.bytes, ports.media, finals).catch(() => null);
+				if (reason) return reason;
+			}
 			const response = access.complete(head, report, name);
 			if (!response.ok) return response;
 			if (name !== undefined) ports.workspaceSaved(name);

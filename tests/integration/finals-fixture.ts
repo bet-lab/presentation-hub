@@ -7,7 +7,9 @@ import { defineScene, sceneMeta, text } from '@presentation-hub/scene-kit/core';
 import { expect } from 'vitest';
 import { listWorkspaces, readCheckout } from '../../src/slices/workspaces/index.server.ts';
 import { createWriteService, HUB_COMMAND_VERSION } from '../../src/slices/content-landing/index.server.ts';
-import { deckSaveApi, keptDeck, reopenedDeck, type SceneMetaListJson } from '../../src/slices/deck-editing/index.server.ts';
+import { committedDeckHashes } from '../../src/slices/deck-catalog/index.server.ts';
+import { blockedDeck, deckSaveApi, keptDeck, reopenedDeck, type SceneMetaListJson } from '../../src/slices/deck-editing/index.server.ts';
+import { unusableDeckMedia } from '../../src/slices/media/index.server.ts';
 import { createSceneCodes } from '../../src/slices/stage-build/index.server.ts';
 import { HUB } from '../helpers/build.ts';
 import { sceneSvelte, sceneTs } from '../helpers/pinned.ts';
@@ -70,6 +72,8 @@ export async function openFinals({ writer = true, files = {} }: { writer?: boole
 	const metas: SceneMetaListJson = { scenes: ['title', 'chart', 'map'].map((id) => metaOf(id)) };
 	const codes = createSceneCodes(root, join(HUB, 'build/compare-scenes.js'));
 	const validated: string[] = [];
+	/** 후보 검사의 답과 지금 세대의 테마 */
+	const checks = { valid: true, themes: ['default'] };
 	const taken: Cover = async () => picture('그림', 'image/webp');
 	const bake = {
 		asked: [] as { id: string; deck: string; limit: number }[],
@@ -79,8 +83,11 @@ export async function openFinals({ writer = true, files = {} }: { writer?: boole
 	const start = () => {
 		const service = createWriteService({ hubRoot: HUB, contentRoot: root }, {
 			readCheckout: writer ? readCheckout : async () => null, listWorkspaces, recoveryClock: () => () => {},
-			validate: async (commit) => { validated.push(commit); return true; },
-			decks: { ...api, workspaceChanged() {}, workspaceSaved() {} },
+			validate: async (commit) => { validated.push(commit); return checks.valid; },
+			decks: { ...api, media: {
+				hashes: committedDeckHashes, prepare: async () => ({ added: [], files: [] }),
+				unusable: (commonDir, files, hashes) => unusableDeckMedia(files, hashes, HUB, { readCheckout: async () => ({ commonDir, branch: null }) })
+			}, workspaceChanged() {}, workspaceSaved() {} },
 			finals: {
 				baked: async (id, { deck, limit }) => {
 					bake.asked.push({ id, deck, limit });
@@ -89,6 +96,7 @@ export async function openFinals({ writer = true, files = {} }: { writer?: boole
 				cover: async () => { bake.covers++; return bake.cover(); },
 				pin: (deck) => keptDeck(deck, codes),
 				reopen: (deck) => reopenedDeck(deck, codes, metas),
+				blocked: async (deck) => blockedDeck({ ...deck, themes: checks.themes }, metas),
 				eventRevision: () => 'arrived', changed: () => { bake.changed++; }
 			},
 			landing: {
@@ -168,7 +176,7 @@ export async function openFinals({ writer = true, files = {} }: { writer?: boole
 		return made.body.final;
 	};
 	return {
-		...repo, old, scenes, deck, bake, validated, restart, metas, put, commit, tag, keep, kept, change, list, get, cover, decks, save, create,
+		...repo, old, scenes, deck, bake, checks, validated, restart, metas, put, commit, tag, keep, kept, change, list, get, cover, decks, save, create,
 		others, land, folders, tree, last, clean, answer, send,
 		get service() { return service; }
 	};

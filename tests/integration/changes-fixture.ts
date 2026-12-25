@@ -77,7 +77,7 @@ export async function openChanges(
 		},
 		finals: {
 			baked: async () => ({ state: 'checking' }), cover: async () => null,
-			pin: async () => ({ ok: false, message: '' }), reopen: async () => ({ ok: false, issues: [] }),
+			pin: async () => ({ ok: false, message: '' }), reopen: async () => ({ ok: false, issues: [], message: '' }), blocked: async () => null,
 			eventRevision: () => '', changed: () => { finals.changed++; }
 		},
 		review: {

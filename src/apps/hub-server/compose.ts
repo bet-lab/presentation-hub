@@ -22,7 +22,7 @@ import { createBakeVerifier, createThumbnails, type ReadThumbnail } from '../../
 import { previewDeck } from '../../slices/scene-catalog/index.server.ts';
 import { specimenDeck, specimenDiagram } from '../../slices/themes/index.server.ts';
 import { expandDeck } from '../../slices/timeline/index.ts';
-import { checkPreview, deckReviewApi, deckSaveApi, keepFormerLooks, keptDeck, openDeckText, reopenedDeck } from '../../slices/deck-editing/index.server.ts';
+import { blockedDeck, checkPreview, deckReviewApi, deckSaveApi, keepFormerLooks, keptDeck, openDeckText, reopenedDeck } from '../../slices/deck-editing/index.server.ts';
 import { deckSourcePaths, listDecks, openDeck } from '../decks.server.ts';
 import { committedDeckHashes, segmentMediaUses, type DeckListJson } from '../../slices/deck-catalog/index.server.ts';
 import {
@@ -50,6 +50,7 @@ import {
 	sceneUse,
 	serveGenerationFile,
 	stageScreen,
+	themeNamesOf,
 	sweepCandidateFolders,
 	thumbnailSource,
 	type BuildMemory,
@@ -293,6 +294,10 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 			cover: (id, ms) => firstPicture(id, ms),
 			pin: (deck) => keptDeck(deck, sceneCodes),
 			reopen: async (deck) => reopenedDeck(deck, sceneCodes, sceneMetasOf(await live.read((active) => active.generations.current()))),
+			blocked: async (deck) => {
+				const current = await live.read((active) => active.generations.current());
+				return blockedDeck({ ...deck, themes: themeNamesOf(current) }, sceneMetasOf(current));
+			},
 			eventRevision: notifier.revision,
 			changed: () => notifier.publish({ event: 'finals', data: { revision: randomUUID() } })
 		},

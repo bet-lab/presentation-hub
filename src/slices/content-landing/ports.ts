@@ -130,10 +130,12 @@ export type FinalPorts = {
 	pin(deck: { id: string; text: string; head: string; scenes: readonly string[] }): Promise<
 		{ ok: true; title: string; text: string } | { ok: false; message: string }
 	>;
-	/** 최종본의 덱을 새 id와 제목으로 옮긴다. source는 원래 덱의 id다. */
+	/** 최종본의 덱을 새 id와 제목으로 옮긴다. source는 원래 덱의 id다. message는 화면이 그대로 보일 까닭이다. */
 	reopen(deck: { text: string; source: string; id: string; title: string; head: string }): Promise<
-		{ ok: true; text: string } | { ok: false; issues: DeckIssue[] }
+		{ ok: true; text: string } | { ok: false; issues: DeckIssue[]; message: string }
 	>;
+	/** 저장 검사가 막은 새 덱에 무엇이 없는지 적은 글이다. media는 기록이나 파일이 없는 매체다. 테마와 매체의 탓이 아니면 null이다. */
+	blocked(deck: { id: string; text: string; media: readonly string[] }): Promise<string | null>;
 	eventRevision(): string;
 	changed(): void;
 };
