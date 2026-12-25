@@ -923,7 +923,10 @@ function usedOnly(text: string): string {
 		return text;
 	}
 	if (!isJsonObject(deck) || !Array.isArray(deck.segments)) return text;
-	return JSON.stringify({ ...deck, segments: deck.segments.map((row) => (isJsonObject(row) ? { ...row, takes: undefined } : row)) });
+	const segments: unknown[] = deck.segments;
+	// 버전이 없으면 원문을 그대로 읽는다. 다시 쓰면 유한하지 않은 수가 null 로 바뀌어 거절되지 않는다
+	if (!segments.some((row) => isJsonObject(row) && Object.hasOwn(row, 'takes'))) return text;
+	return JSON.stringify({ ...deck, segments: segments.map((row) => (isJsonObject(row) ? { ...row, takes: undefined } : row)) });
 }
 
 /**

@@ -354,6 +354,12 @@ describe('지난 판', () => {
 		expect(JSON.stringify(result)).not.toMatch(/표식|marker-scene|takes/);
 	});
 
+	it('버전이 없는 판은 원문 그대로 읽어, 유한하지 않은 수가 든 구간을 빼는 것이 달라지지 않는다', async () => {
+		const far = segment({ id: 'far', enter: { kind: 'spin', angle: '@' } });
+		const { opened, dropped } = await open(JSON.stringify(deck({ segments: [segment(), far] })).replace('"@"', '1e400'));
+		expect([opened.ok, dropped]).toEqual([true, ['far']]);
+	});
+
 	it('구간 밖의 잘못은 그대로 알리고, 이력에 없는 판과 덱 id가 아닌 주소는 없는 덱으로 답한다', async () => {
 		expect((await open('<<<<<<<')).opened.ok).toBe(false);
 		expect((await open(deck({ v: 99 }))).opened).toMatchObject({ ok: false, errors: [{ rule: 'deck-version-newer' }] });
