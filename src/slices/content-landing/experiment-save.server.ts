@@ -1,15 +1,16 @@
 /** 편집자가 쓰는 작업 사본은 읽기만 한다. 서버는 실험의 Git 객체·브랜치와 인덱스만 갱신한다. */
 import { lstatSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
-import { gitText, moveBranch } from '../../platform/git.server.ts';
+import { moveBranch } from '../../platform/git.server.ts';
 import { writeInTurn } from '../../platform/write-queue.server.ts';
 import { catchupActive } from './catchup-state.server.ts';
 import { readHead, type Checkout } from './checkout.server.ts';
+import { FILES_TITLE } from './deck-history.wire.ts';
 import { bindExperiment, confirmExperiment } from './experiment-owner.server.ts';
 import {
 	indexLocked, indexSnapshot, indexStaysLocked, lockWait, rebuildIndex, reclaimIndexLock, sameIndex, stagedNotice
 } from './index-lock.server.ts';
-import { blobName, candidate, difference, readIndex, treeOf, visibleFiles, type Tree } from './objects.server.ts';
+import { blobName, candidate, difference, onlyParent, readIndex, treeOf, visibleFiles, type Tree } from './objects.server.ts';
 import { report, stillCurrent, type WriteProgress } from './recovery.server.ts';
 import { compareDisk, publishFile, regularFile } from './worktree.server.ts';
 import { NoRecord } from './write.model.ts';
@@ -81,9 +82,8 @@ const recordText = (from: string, to: string) => JSON.stringify({ from, to });
 async function interruptedTree(site: Checkout, head: ObjectName): Promise<Tree | null> {
 	const file = regularFile(recordOf(site));
 	if (!file) return null;
-	const [id, parent, extra] = (await gitText(site.root, ['rev-list', '--parents', '-n', '1', head.text])).split(' ');
-	const from = ObjectName.parse(parent, site.format);
-	return from && !extra && Buffer.from(file.bytes).toString('utf8') === recordText(from.text, id) ? treeOf(site, from) : null;
+	const from = await onlyParent(site, head);
+	return from && Buffer.from(file.bytes).toString('utf8') === recordText(from.text, head.text) ? treeOf(site, from) : null;
 }
 
 /** 인덱스가 HEAD와 같아졌으면 끊긴 저장도 끝난 것이다. 기록이 남으면 그 뒤의 스테이징을 끊긴 저장으로 잘못 읽는다. */
@@ -218,7 +218,7 @@ export function saveExperiment(
 		const stop = await blocked(site, head);
 		if (stop) return stop;
 		// 매체를 더한 저장은 실제 담을 파일과 원문을 대조한 뒤에만 원래 이름을 메시지에 넣는다.
-		const subject = message?.(before, disk.changes) ?? '실험 작업 사본 저장';
+		const subject = message?.(before, disk.changes) ?? FILES_TITLE;
 		if (!disk.changes.length) return report(head, null);
 
 		const next = await candidate(site, head, before, disk.changes, subject);

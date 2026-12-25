@@ -1,4 +1,5 @@
 // 내용 폴더의 덱 파일을 읽는다. 덱 하나는 decks/<덱 id>/deck.json 이다. 읽기는 파일의 바이트를 바꾸지 않는다.
+import { createHash } from 'node:crypto';
 import { lstat, readdir, readFile, realpath, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { deckNotFound, deckUnreadable } from './deck.wire.ts';
@@ -21,18 +22,24 @@ const unreadable = (id: string, error: unknown): OpenDeckJson => {
 	return { ok: false, errors: [deckUnreadable(id, code)] };
 };
 
-export const openDeck = async (reader: DeckReader, contentRoot: string, id: string): Promise<OpenDeckJson> => {
+/** 덱을 열고, 연 바이트의 태그를 함께 준다. 저장 주소의 ETag와 같은 값이다. 파일을 읽지 못했으면 태그가 없다 */
+const readDeck = async (reader: DeckReader, contentRoot: string, id: string): Promise<{ opened: OpenDeckJson; tag?: string }> => {
 	const invalid = reader.deckIdIssue(id);
-	if (invalid !== null) return { ok: false, errors: [invalid] };
-	let text: string;
+	if (invalid !== null) return { opened: { ok: false, errors: [invalid] } };
+	let bytes: Buffer;
 	try {
-		text = await readFile(join(contentRoot, 'decks', id, 'deck.json'), 'utf8');
+		bytes = await readFile(join(contentRoot, 'decks', id, 'deck.json'));
 	} catch (error) {
-		if (isNotFound(error)) return { ok: false, errors: [deckNotFound(id)] };
-		return unreadable(id, error);
+		return { opened: isNotFound(error) ? { ok: false, errors: [deckNotFound(id)] } : unreadable(id, error) };
 	}
-	return reader.openDeckText({ id, text });
+	return {
+		opened: reader.openDeckText({ id, text: bytes.toString('utf8') }),
+		tag: '"' + createHash('sha256').update(bytes).digest('hex') + '"'
+	};
 };
+
+export const openDeck = async (reader: DeckReader, contentRoot: string, id: string): Promise<OpenDeckJson> =>
+	(await readDeck(reader, contentRoot, id)).opened;
 
 /**
  * decks/ 아래의 덱 폴더 이름. 덱 id 꼴이 아닌 이름과 폴더가 아닌 항목은 건너뛴다. 이름 차례다. 폴더인지 보지 못한 항목은
@@ -81,10 +88,10 @@ export async function deckSourcePaths(contentRoot: string, deckIdIssue: CheckDec
 export async function listDecks(reader: DeckReader, o: { contentRoot: string }): Promise<DeckListJson> {
 	const list: DeckListJson = { decks: [], unreadable: [] };
 	for (const { id, failed } of await deckFolders(join(o.contentRoot, 'decks'), reader.deckIdIssue)) {
-		const opened = failed ?? (await openDeck(reader, o.contentRoot, id));
+		const { opened, tag } = failed ? { opened: failed } : await readDeck(reader, o.contentRoot, id);
 		if (opened.ok) {
 			const { title, canvas, theme, segments } = opened.deck;
-			list.decks.push({ id, title, canvas: { w: canvas.w, h: canvas.h }, theme, segmentCount: segments.length, warnings: opened.warnings });
+			list.decks.push({ id, tag, title, canvas: { w: canvas.w, h: canvas.h }, theme, segmentCount: segments.length, warnings: opened.warnings });
 		} else {
 			list.unreadable.push({ id, errors: opened.errors });
 		}

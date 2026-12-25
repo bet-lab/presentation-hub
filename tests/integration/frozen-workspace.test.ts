@@ -5,7 +5,7 @@ import { expect, it } from 'vitest';
 import {
 	commandCheckout, HUB_COMMAND_VERSION, HUB_COMMAND_VERSION_HEADER, HUB_EXPERIMENT_PATH, readExperimentCommandResponse
 } from '../../src/slices/content-landing/index.server.ts';
-import { contentRepo } from '../helpers/content-repo.ts';
+import { contentRepo, gitIn } from '../helpers/content-repo.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
 
 it('충돌 표시는 작업 사본에만 남고, 작업 공간은 고정한 덱과 세대를 함께 읽거나 503으로 멈춘다', async () => {
@@ -55,6 +55,7 @@ it('충돌 표시는 작업 사본에만 남고, 작업 공간은 고정한 덱�
 		const deck = (title: string) => original.replace('작은 규칙이 만드는 무늬', title);
 		await writeFile(file, deck('실험 표지'));
 		await command('save');
+		const old = '?at=' + (await gitIn(root)('rev-parse', 'HEAD')).trim();
 		await writeFile(join(repo.root, path), deck('라이브 표지'));
 		const scene = 'scenes/sample-card/Scene.svelte';
 		const changed = await readFile(join(repo.root, scene), 'utf8') + '\n<!-- 새 장면 -->\n';
@@ -62,11 +63,16 @@ it('충돌 표시는 작업 사본에만 남고, 작업 공간은 고정한 덱�
 		await repo.git('commit', '-qam', '라이브에서 같은 덱과 다른 장면 변경');
 		const before = await read();
 		for (const page of before) expect(page).toContain('실험 표지');
+		const version = () => Promise.all(['stops', 'capture'].map((view) => get('decks/demo/' + view + old)));
+		const saved = await version();
 		expect(await command('catchup')).toMatchObject({ active: true, unresolved: [{ path, kind: 'text' }] });
 		expect(await readFile(join(root, scene), 'utf8')).toBe(changed);
 		const conflict = await readFile(file, 'utf8');
 		expect(conflict).toContain('<<<<<<<');
 		expect(await read()).toEqual(before);
+		// 이력에 든 판도 계속 연다. 그림은 판을 찾은 뒤에야 견줄 입력이 다르다고 답한다.
+		expect(await version()).toEqual(saved);
+		await get('decks/demo/thumbnails/1' + old + '&comparison=' + '0'.repeat(64), 409);
 		expect(await readFile(file, 'utf8')).toBe(conflict);
 		await writeFile(file, deck('아직 확정하지 않은 표지'));
 		expect(await read()).toEqual(before);

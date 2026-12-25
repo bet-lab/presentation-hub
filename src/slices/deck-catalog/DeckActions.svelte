@@ -1,17 +1,51 @@
+<!-- 카드와 표의 줄이 함께 쓰는 동작이다. 발표는 단추로 두고, 덱을 늘리거나 지우는 일은 메뉴에 둔다. -->
 <script lang="ts">
+	import EllipsisIcon from '@lucide/svelte/icons/ellipsis';
 	import { Button } from '$hub-ui/ui/button/index.ts';
+	import * as DropdownMenu from '$hub-ui/ui/dropdown-menu/index.ts';
 
-	let { id, name, presentUrl, duplicate }: {
+	let { id, tag, name, presentUrl, duplicate, remove }: {
 		id: string;
+		/** 목록이 본 판의 태그. 없으면 무엇을 지우는지 확인할 수 없어 「삭제」를 두지 않는다 */
+		tag?: string;
 		name: string;
 		presentUrl(id: string): string;
 		duplicate?: (id: string, opener: HTMLElement) => void;
+		remove?: (id: string, name: string, etag: string, menu: HTMLElement) => void;
 	} = $props();
+
+	let menu = $state<HTMLElement | null>(null);
+	/** 고른 동작이 초점을 옮긴다. 메뉴를 그냥 닫을 때만 단추로 돌아온다. */
+	let picked = false;
+
+	function pick(run: (menu: HTMLElement) => void) {
+		if (!menu) return;
+		picked = true;
+		run(menu);
+	}
+
+	const TOUCH = '[@media(hover:none)]:h-11 [@media(hover:none)]:min-w-11';
 </script>
 
 <div class="flex shrink-0 items-center gap-1">
-	<Button variant="ghost" size="sm" disabled={!duplicate} aria-label={name + ' 복제'}
-		onclick={(e) => duplicate?.(id, e.currentTarget)}>복제</Button>
-	<Button variant="outline" size="sm" href={presentUrl(id)} target="_blank" rel="external noopener"
+	<DropdownMenu.Root onOpenChange={(open) => { if (open) picked = false; }}>
+		<DropdownMenu.Trigger>
+			{#snippet child({ props })}
+				<Button {...props} bind:ref={menu} variant="ghost" size="icon-sm" class="text-muted-foreground {TOUCH}"
+					disabled={!duplicate && !remove} aria-label={name + ' 메뉴'} data-deck-menu={id}>
+					<EllipsisIcon aria-hidden="true" />
+				</Button>
+			{/snippet}
+		</DropdownMenu.Trigger>
+		<DropdownMenu.Content align="end" class="w-32 outline-none" onCloseAutoFocus={(event) => { if (picked) event.preventDefault(); }}>
+			<DropdownMenu.Item class={TOUCH} disabled={!duplicate} onSelect={() => pick((opener) => duplicate?.(id, opener))}>복제</DropdownMenu.Item>
+			{#if tag}
+				<DropdownMenu.Separator />
+				<DropdownMenu.Item class={TOUCH} variant="destructive" disabled={!remove}
+					onSelect={() => pick((opener) => remove?.(id, name, tag, opener))}>삭제</DropdownMenu.Item>
+			{/if}
+		</DropdownMenu.Content>
+	</DropdownMenu.Root>
+	<Button variant="outline" size="sm" class={TOUCH} href={presentUrl(id)} target="_blank" rel="external noopener"
 		aria-label={name + ' 발표 (새 탭)'} data-testid="deck-present">발표</Button>
 </div>
