@@ -15,7 +15,7 @@ export type SegmentChange = {
 	kind: 'changed' | 'added' | 'removed' | 'moved';
 	moved: boolean;
 	causes: ChangeCause[];
-	/** 라이브에서도 다르게 고쳤다. 한쪽을 버리지 않고는 합칠 수 없다. */
+	/** 합치면 화면에 보인 것과 다른 결과가 나올 수 있다. 어느 쪽을 쓸지 정하기 전에는 합칠 수 없다. */
 	both: boolean;
 	now: ChangeSide | null;
 	next: ChangeSide | null;
@@ -114,10 +114,26 @@ function sidesOf(deck: Deck | null) {
 }
 
 /**
- * 조상에서 실험으로 바뀐 것만 고른다. 라이브에서만 바뀐 구간과 라이브에 이미 같은 결과가 있는 구간은 합쳐도 달라지지 않으므로 뺀다.
- * 달라진 것이 없는 덱은 null이다.
+ * 줄 단위로 합친 덱이 화면에 보인 것과 다르게 나온 구간이다. 실험이 바꾼 구간은 실험의 것이, 나머지는 라이브의 것이 한 번만 있어야 한다.
+ * 한쪽이 옮긴 구간을 다른 쪽이 지우거나 옮기면 줄이 겹치지 않아 구간이 되살아나거나 두 번 들어갈 수 있다.
  */
-export function deckChange({ id, files, ...decks }: DeckSides, touched: Touched, difference: Difference): DeckChange | null {
+export function mismatched({ base, now, next }: Pick<DeckSides, 'base' | 'now' | 'next'>, merged: Deck | null): Set<string> {
+	const all = [base, now, next, merged].flatMap((deck) => deck?.segments.map(({ id }) => id) ?? []);
+	const pick = (deck: Deck | null, id: string) => deck?.segments.filter((segment) => segment.id === id) ?? [];
+	return new Set(all.filter((id) => {
+		const [from, live, trial] = [base, now, next].map((deck) => pick(deck, id)[0]);
+		const expected = same(from, trial) ? live : trial;
+		return !same(pick(merged, id), expected ? [expected] : []);
+	}));
+}
+
+/**
+ * 조상에서 실험으로 바뀐 것만 고른다. 라이브에서만 바뀐 구간과 라이브에 이미 같은 결과가 있는 구간은 합쳐도 달라지지 않으므로 뺀다.
+ * stray는 합친 덱에서 어긋난 구간(mismatched)이고 늘 싣는다. 달라진 것이 없는 덱은 null이다.
+ */
+export function deckChange(
+	{ id, files, ...decks }: DeckSides, touched: Touched, difference: Difference, stray: ReadonlySet<string> = new Set()
+): DeckChange | null {
 	const { base, now, next } = decks;
 	const kind = !files.next ? 'removed' : files.base || (now && same(now, next)) ? 'changed' : 'added';
 	const deck = {
@@ -131,16 +147,21 @@ export function deckChange({ id, files, ...decks }: DeckSides, touched: Touched,
 	const apart = now && next ? difference(now, next) : null;
 	const theme = next !== null && touched.themes.has(next.theme);
 
-	const segments = [...new Set([...trial.keys(), ...old.keys()])].flatMap((key): SegmentChange[] => {
+	const segments = [...new Set([...trial.keys(), ...old.keys(), ...stray])].flatMap((key): SegmentChange[] => {
 		const from = old.get(key)?.segment;
 		const now = live.get(key) ?? null;
 		const next = trial.get(key) ?? null;
-		// 실험에서만 지운 구간이다. 라이브에서도 지웠으면 바뀌는 것이 없다.
-		if (!next) return now ? [{ id: key, kind: 'removed', moved: false, causes: [], both: !same(from, now.segment), now, next }] : [];
+		const crossed = stray.has(key);
+		if (!next) {
+			// 실험에서만 지운 구간이다. 라이브에서도 지웠으면 바뀌는 것이 없다.
+			const removed = from && now;
+			if (!removed && !crossed) return [];
+			return [{ id: key, kind: removed ? 'removed' : 'changed', moved: false, causes: [], both: crossed || !same(from, now?.segment), now, next }];
+		}
 		const settled = now && same(now.segment, next.segment);
 		const edited = !settled && !same(from, next.segment);
 		// 실험이 손대지 않은 구간을 라이브에서 지웠으면 합친 뒤에도 없다.
-		if (!edited && !now) return [];
+		if (!edited && !now && !crossed) return [];
 		const texts = edited && from ? causesOf(from, next.segment) : [];
 		const left = now ? texts.filter((cause) => causesOf(now.segment, next.segment).includes(cause)) : texts;
 		const added = edited && !from;
@@ -148,11 +169,11 @@ export function deckChange({ id, files, ...decks }: DeckSides, touched: Touched,
 			...(left.length ? left : texts),
 			...(touched.scenes.has(next.segment.scene) ? ['code' as const] : []), ...(theme ? ['theme' as const] : [])
 		];
-		const moved = own.moved.includes(key) && apart?.moved.length !== 0;
-		if (!added && !causes.length && !moved) return [];
+		const moved = own.moved.includes(key) && (crossed || apart?.moved.length !== 0);
+		if (!added && !causes.length && !moved && !crossed) return [];
 		return [{
-			id: key, kind: added ? 'added' : causes.length ? 'changed' : 'moved', moved, causes,
-			both: edited && !same(from, now?.segment), now, next
+			id: key, kind: added ? 'added' : causes.length || !moved ? 'changed' : 'moved', moved, causes,
+			both: crossed || (edited && !same(from, now?.segment)), now, next
 		}];
 	});
 	// 지운 구간은 라이브에서 있던 자리 바로 앞에 둔다.

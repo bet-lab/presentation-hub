@@ -179,6 +179,60 @@ describe('승인', () => {
 		expect(checked).toEqual([]);
 	}, 60_000);
 
+	const letters = (order: string) => deck(...[...order].map((id) => segment(id)));
+	it.each([
+		['실험이 지우고 라이브가 옮긴', 'abcde', 'acde', 'acdeb', 'removed'],
+		['실험이 옮기고 라이브가 지운', 'abcde', 'acdeb', 'acde', 'moved'],
+		['양쪽이 다른 자리로 옮긴', 'abcdefghij', 'acdefgbhij', 'acdbefghij', 'moved']
+	])('%s 구간은 줄이 겹치지 않아도 막고 라이브를 그대로 둔다', async (_, before, next, now, kind) => {
+		const { edit, changes, post, tip, git, commitLive, checked } = await openChanges(letters(before));
+		await edit({ [path]: format(letters(next)) });
+		await commitLive({ [path]: format(letters(now)) });
+		const body = await changes();
+		expect(rows(body)).toEqual([['b', kind, '', true]]);
+		expect(codes(body)).toEqual(['both']);
+		expect(await post('land', body.tag)).toMatchObject({ status: 409, body: { message: body.blocks[0].message } });
+		expect(await tip(git)).toBe(body.live);
+		expect(checked).toEqual([]);
+	}, 60_000);
+
+	it('한쪽만 옮긴 구간과 양쪽이 같은 값으로 고친 구간은 막지 않고, 보인 대로 합친다', async () => {
+		const { edit, changes, post, git, commitLive } = await openChanges(letters('abcdefgh'));
+		const text = (order: string, texts: Record<string, string>) => format(deck(...[...order].map((id) => segment(id, texts[id]))));
+		await edit({ [path]: text('acdefghb', { d: '함께' }) });
+		await commitLive({ [path]: text('abcdefgh', { d: '함께', f: '라이브' }) });
+		const body = await changes();
+		expect(rows(body)).toEqual([['b', 'moved', '', false]]);
+		expect(codes(body)).toEqual([]);
+		expect((await post('land', body.tag)).status).toBe(200);
+		expect(await git('show', 'HEAD:' + path)).toBe(text('acdefghb', { d: '함께', f: '라이브' }));
+	}, 60_000);
+
+	it('이름을 바꾼 덱에 라이브의 변경이 따라 들어가면 막는다', async () => {
+		const { edit, changes, post, tip, git, commitLive, work } = await openChanges(letters('abcdefgh'));
+		await rm(join(work, path));
+		await edit({ 'decks/novel/deck.json': format({ ...letters('abcdefgh'), id: 'novel' }) });
+		await commitLive({ [path]: format(letters('abdefgh')) });
+		const body = await changes();
+		expect(codes(body)).toEqual(['conflict']);
+		expect(body.blocks[0].message).toContain('decks/novel/deck.json');
+		expect(await post('land', body.tag)).toMatchObject({ status: 409, body: { message: body.blocks[0].message } });
+		expect(await tip(git)).toBe(body.live);
+	}, 60_000);
+
+	it('줄이 겹치지 않아도 합친 덱을 읽을 수 없으면 막는다', async () => {
+		const text = (...lines: string[]) => format(letters('')).replace('"segments": []', () => '"segments": [\n\n' + lines.join('\n') + '\n]');
+		const [a, b] = ['a', 'b'].map((id) => JSON.stringify(segment(id)));
+		const { edit, changes, post, tip, git, commitLive } = await openChanges(undefined, { [path]: text(a, '') });
+		await edit({ [path]: text(a, '', ',', b) });
+		await commitLive({ [path]: text('') });
+		const body = await changes();
+		expect(rows(body)).toEqual([['b', 'added', '', false]]);
+		expect(codes(body)).toEqual(['conflict']);
+		expect(await post('land', body.tag)).toMatchObject({ status: 409, body: { message: body.blocks[0].message } });
+		expect(await tip(git)).toBe(body.live);
+	}, 60_000);
+
 	it('노트를 다른 멈춤점으로 옮긴 구간을 라이브에서도 고쳤으면 거절한다', async () => {
 		const beats = (...notes: (string | undefined)[]) => ({ beats: [{ at: 0.5, notes: notes[0] }, { at: 1, notes: notes[1] }] });
 		const { edit, changes, post, tip, git, commitLive } = await openChanges(deck(segment('a', 'a', beats('말')), segment('b')));

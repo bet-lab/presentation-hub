@@ -1,7 +1,8 @@
 /** 조상·라이브·실험의 세 커밋을 견준다. 객체만 읽으므로 쓰기 차례 밖에서 돌아도 되고, 저장과 겹쳐도 같은 답이 나온다. */
 import { readBlobs, sizedBlobs } from '../../platform/git-blobs.server.ts';
 import { gitBytes, gitText } from '../../platform/git.server.ts';
-import { deckChange, type DeckChange } from './experiment-changes.wire.ts';
+import { deckChange, mismatched, type DeckChange } from './experiment-changes.wire.ts';
+import { mergeCommits } from './land-merge.server.ts';
 import type { ReviewDeck, ReviewPorts } from './ports.ts';
 import { decode } from './write-request.server.ts';
 
@@ -12,8 +13,8 @@ export type Comparison = {
 	base: string;
 	decks: DeckChange[];
 	outside: string[];
-	/** 양쪽에서 다르게 고친 파일이다. */
-	crossed: string[];
+	/** 자동으로 합칠 수 없을 때 까닭이 된 파일이다. 합칠 수 있거나 합쳐 보지 않았으면 null이다. */
+	conflict: string[] | null;
 };
 
 /** 이보다 큰 덱 파일은 읽지 않는다. 화면에서 저장할 수 있는 덱은 이것의 16분의 1이다. */
@@ -96,14 +97,42 @@ export type SceneUse = (paths: readonly string[]) => Promise<(string[] | null)[]
 /** 매체의 메타와 관계는 그 원본을 쓰는 덱과 이어진다. */
 const mediaHash = (path: string) => /^media\/(?:derived|(?:meta|objects)\/[0-9a-f]{2})\/([0-9a-f]{64})/.exec(path)?.[1];
 
-/** use가 없으면 덱 파일이 바뀐 덱만 본다. */
-export async function compareCommits(root: string, commits: Commits, ports: ReviewPorts, use?: SceneUse): Promise<Comparison> {
+/** 구간의 그림을 정하는 파일이다. */
+const drawn = (path: string) => !!deckId(path) || /^(?:scenes|themes)\//.test(path);
+
+/** 합쳐 본 커밋에서 바뀐 파일이다. 한쪽만 나아갔으면 그쪽이 곧 결과라 null이고, 합칠 수 없으면 false다. */
+async function tryMerge(root: string, base: string, { live, head }: Commits) {
+	if (base === live || base === head) return null;
+	const { commit } = await mergeCommits({ root, ours: live, theirs: head });
+	return commit !== null && changesOf(root, base, commit);
+}
+
+/** use가 없으면 덱 파일이 바뀐 덱만 본다. trial이면 반영과 같은 방법으로 합쳐 보고 그 덱까지 읽는다. */
+export async function compareCommits(
+	root: string, commits: Commits, ports: ReviewPorts, { use, trial = false }: { use?: SceneUse; trial?: boolean }
+): Promise<Comparison> {
 	const { base, joined } = await related(root, commits);
-	const [ours, theirs] = await Promise.all([changesOf(root, base, commits.head), changesOf(root, base, commits.live)]);
+	const [ours, theirs, merged] = await Promise.all([
+		changesOf(root, base, commits.head), changesOf(root, base, commits.live), trial ? tryMerge(root, base, commits) : null
+	]);
 	const apart = [...ours].filter(([path, { after }]) => {
 		const other = theirs.get(path);
 		return !other || !sameFile(other.after, after);
 	}).map(([path]) => path);
+	const crossed = new Set(apart.filter((path) => theirs.has(path)));
+	/** 합쳐 본 커밋의 파일이다. 거기서 바뀌지 않았으면 조상의 것이다. */
+	const result = (path: string) => {
+		const change = merged ? merged.get(path) : undefined;
+		return change ? change.after : (ours.get(path) ?? theirs.get(path))?.before ?? null;
+	};
+	const broken = merged === false ? [...crossed] : [];
+	if (merged) {
+		// 이름을 바꾼 파일에는 Git이 다른 쪽의 변경을 이어 붙인다. 한쪽만 바꾼 파일도 그쪽과 같은지 본다.
+		for (const path of new Set([...ours.keys(), ...theirs.keys(), ...merged.keys()])) {
+			const side = ours.get(path) ?? theirs.get(path);
+			if (drawn(path) && !crossed.has(path) && !sameFile(result(path), side?.after ?? null)) broken.push(path);
+		}
+	}
 
 	const shared = use ? apart : [];
 	const sources = shared.filter((path) => path.startsWith('scenes/'));
@@ -118,20 +147,27 @@ export async function compareCommits(root: string, commits: Commits, ports: Revi
 	const sides = [...ids].sort().map((id) => {
 		const [own, other] = [ours.get(deckFile(id)), theirs.get(deckFile(id))];
 		const before = own ? own.before : other ? other.before : all.get(id) ?? null;
-		return { id, base: before, now: other ? other.after : before, next: own ? own.after : before };
+		// 한쪽만 바꾼 덱은 위에서 파일로 견줬다.
+		const mixed = !!merged && crossed.has(deckFile(id));
+		return {
+			id, base: before, now: other ? other.after : before, next: own ? own.after : before,
+			mixed, merged: mixed ? result(deckFile(id)) : null
+		};
 	});
 
-	const opened = await openDecks(root, sides.flatMap(({ base, now, next }) => [base, now, next]), ports);
+	const opened = await openDecks(root, sides.flatMap(({ base, now, next, merged }) => [base, now, next, merged]), ports);
 	const touched = { scenes: new Set([...scenes.values()].flat()), themes: new Set(themes.values()) };
 	const decks: DeckChange[] = [];
 	const reached = { scenes: new Set<string>(), themes: new Set<string>() };
 	const texts: string[] = [];
-	for (const { id, ...files } of sides) {
-		const next = opened.deck(files.next, id);
-		const found = deckChange({
-			id, files: { base: files.base !== null, next: files.next !== null },
-			base: opened.deck(files.base, id), now: opened.deck(files.now, id), next
-		}, touched, ports.difference);
+	for (const { id, mixed, ...files } of sides) {
+		const [base, now, next, both] = [files.base, files.now, files.next, files.merged].map((file) => opened.deck(file, id));
+		const readable = both !== null || files.merged === null;
+		if (!readable) broken.push(deckFile(id));
+		const found = deckChange(
+			{ id, files: { base: files.base !== null, next: files.next !== null }, base, now, next }, touched, ports.difference,
+			mixed && readable ? mismatched({ base, now, next }, both) : undefined
+		);
 		if (!found) continue;
 		decks.push(found);
 		for (const { now, next } of found.segments) for (const side of [now, next]) if (side) reached.scenes.add(side.segment.scene);
@@ -149,7 +185,7 @@ export async function compareCommits(root: string, commits: Commits, ports: Revi
 	};
 	return {
 		base: joined ? base : '', decks, outside: apart.filter((path) => !tied(path)).sort(),
-		crossed: apart.filter((path) => theirs.has(path)).sort()
+		conflict: merged === false || broken.length ? broken.sort() : null
 	};
 }
 

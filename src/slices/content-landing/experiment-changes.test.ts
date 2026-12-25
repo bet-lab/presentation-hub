@@ -1,6 +1,6 @@
 /** 조상·라이브·실험의 덱에서 합치면 달라질 구간과 요청이 가리킬 구간을 공개 함수로 확인한다. */
 import { describe, expect, it } from 'vitest';
-import { deckChange, returnedNotes, returnTarget, type DeckSides, type ReturnNote } from './experiment-changes.wire.ts';
+import { deckChange, mismatched, returnedNotes, returnTarget, type DeckSides, type ReturnNote } from './experiment-changes.wire.ts';
 
 type Deck = NonNullable<DeckSides['base']>;
 type Segment = Deck['segments'][number];
@@ -11,9 +11,10 @@ const text = (id: string, title: string) => segment(id, { props: { title } });
 const untouched = { scenes: new Set<string>(), themes: new Set<string>() };
 
 /** 옮긴 구간과 덱 설정을 고르는 일은 편집 슬라이스의 몫이라 여기서는 시험이 정한다. */
-const compare = (sides: Partial<DeckSides>, touched = untouched, moved: string[] = [], settings: string[] = []) => deckChange(
+const compare = (sides: Partial<DeckSides>, touched = untouched, moved: string[] = [], settings: string[] = [], stray: string[] = []) => deckChange(
 	{ id: 'book', files: { base: true, next: true }, base: null, now: null, next: null, ...sides }, touched,
-	(before, after) => JSON.stringify(before) === JSON.stringify(after) ? { moved: [], settings: [] } : { moved, settings }
+	(before, after) => JSON.stringify(before) === JSON.stringify(after) ? { moved: [], settings: [] } : { moved, settings },
+	new Set(stray)
 );
 const brief = (found: ReturnType<typeof compare>) => found?.segments.map(({ id, kind, causes, both }) => [id, kind, causes.join(), both]);
 
@@ -101,6 +102,43 @@ describe('양쪽에서 고친 구간', () => {
 	it('같은 id의 새 구간을 다르게 더했다', () => {
 		expect(brief(compare({ base, now: deck(a, b, text('c', '라이브')), next: deck(a, b, text('c', '실험')) })))
 			.toEqual([['c', 'added', '', true]]);
+	});
+});
+
+describe('병합한 덱과 화면에 보인 것', () => {
+	const base = deck(a, b, c);
+	const [d, live, trial] = [segment('d'), text('a', '라이브'), text('a', '실험')];
+	it.each([
+		['실험이 지운 구간이 라이브가 옮긴 자리에 남았다', deck(a, c, b), deck(a, c), deck(a, c, b), ['b']],
+		['라이브가 지운 구간이 실험이 옮긴 자리에 되살아났다', deck(a, c), deck(a, c, b), deck(a, c, b), ['b']],
+		['양쪽이 다르게 옮긴 구간이 두 번 들었다', deck(b, a, c), deck(a, c, b), deck(b, a, c, b), ['b']],
+		['두 번 든 구간은 값이 같아도 어긋났다', base, deck(trial, b, c), deck(trial, trial, b, c), ['a']],
+		['한쪽의 글과 다른 쪽의 노트가 섞였다', deck(a, segment('b', { notes: '라이브' }), c), deck(a, text('b', '실험'), c), deck(a, segment('b', { props: { title: '실험' }, notes: '라이브' }), c), ['b']],
+		['더한 구간이 빠졌다', deck(a, b, c, d), deck(a, b, c, segment('e')), deck(a, b, c), ['d', 'e']],
+		['어느 쪽에도 없던 구간이 생겼다', base, deck(trial, b, c), deck(trial, b, c, d), ['d']],
+		['양쪽이 같은 값으로 고쳤다', deck(trial, b, c), deck(trial, c), deck(trial, c), []],
+		['양쪽이 같은 구간을 지웠다', deck(a, c), deck(trial, c), deck(trial, c), []],
+		['한쪽만 옮기고 다른 쪽은 다른 구간을 고쳤다', deck(live, b, c), deck(a, c, b), deck(live, c, b), []],
+		['양쪽이 저마다 구간을 더했다', deck(a, b, c, d), deck(segment('e'), a, b, c), deck(segment('e'), a, b, c, d), []]
+	])('%s', (_, now, next, merged, ids) => {
+		expect([...mismatched({ base, now, next }, merged)].sort()).toEqual(ids);
+	});
+
+	it('실험이 옮기고 라이브가 지운 구간을 싣고 막는다', () => {
+		const found = compare({ base, now: deck(a, c), next: deck(a, c, b) }, untouched, ['b'], [], ['b']);
+		expect(found?.segments).toEqual([{
+			id: 'b', kind: 'moved', moved: true, causes: [], both: true, now: null, next: { number: 3, first: 2, count: 1, segment: b }
+		}]);
+	});
+
+	it('실험이 지우거나 옮긴 구간이 어긋났으면 막는다', () => {
+		expect(brief(compare({ base, now: deck(a, c, b), next: deck(a, c) }, untouched, [], [], ['b']))).toEqual([['b', 'removed', '', true]]);
+		expect(brief(compare({ base, now: deck(b, a, c), next: deck(a, c, b) }, untouched, ['b'], [], ['b']))).toEqual([['b', 'moved', '', true]]);
+	});
+
+	it('실험이 손대지 않은 구간도 어긋났으면 바뀐 구간으로 싣는다', () => {
+		expect(brief(compare({ base, now: deck(live, b, c, d), next: deck(a, text('b', '실험'), c) }, untouched, [], [], ['a', 'd'])))
+			.toEqual([['a', 'changed', '', true], ['b', 'changed', 'props', false], ['d', 'changed', '', true]]);
 	});
 });
 

@@ -8,7 +8,6 @@ import { blockMessages, type ChangeBlock, type ChangesJson } from './experiment-
 import { compareCommits, crossedNames, type Comparison } from './experiment-compare.server.ts';
 import { mediaPending } from './experiment-media.server.ts';
 import type { ExperimentOwner, ManagedExperiment } from './experiment-owner.server.ts';
-import { mergeCommits } from './land-merge.server.ts';
 import { validWorkspace } from './library.wire.ts';
 import type { ReviewPorts } from './ports.ts';
 import { unavailable, type ResourceAccess } from './resource-access.server.ts';
@@ -36,14 +35,23 @@ const few = (names: readonly string[]) => names.slice(0, 3).join(', ') + (names.
 
 const bothMessage = (owner: Owner, names: readonly string[]) =>
 	'라이브와 실험에서 같은 구간을 다르게 고쳤습니다(' + few(names) + '). ' + blockMessages.both[owner];
-const conflictMessage = (owner: Owner, { base, crossed }: Comparison) => base
-	? '라이브와 실험에서 고친 줄이 겹쳐 자동으로 합칠 수 없습니다(' + few(crossed) + '). ' + blockMessages.both[owner]
+const conflictMessage = (owner: Owner, base: string, paths: readonly string[]) => base
+	? '라이브와 실험에서 고친 줄이 겹쳐 자동으로 합칠 수 없습니다(' + few(paths) + '). ' + blockMessages.both[owner]
 	: '실험과 라이브의 공통 커밋이 없어 합칠 수 없습니다. 필요한 파일을 새 실험으로 옮기세요.';
 
-/** 합치는 차례에서 다시 본다. 비교와 같은 말로 알리고, 남은 구간이 없으면 null이다. */
+/** 두 커밋을 합쳐 본 결과로 정하는 까닭이다. 목록과 합치는 차례가 같은 답을 내도록 함께 쓴다. */
+function mergeBlocks({ base, decks, conflict }: Comparison, owner: Owner): ChangeBlock[] {
+	const names = crossedNames(decks);
+	return [
+		...(names.length ? [{ code: 'both' as const, message: bothMessage(owner, names) }] : []),
+		...(conflict ? [{ code: 'conflict' as const, message: conflictMessage(owner, base, conflict) }] : [])
+	];
+}
+
+/** 합치는 차례에서 다시 본다. 비교와 같은 말로 알리고, 막을 까닭이 없으면 null이다. */
 export async function bothProblem(root: string, commits: { live: string; head: string }, owner: Owner, review: ReviewPorts) {
-	const names = crossedNames((await compareCommits(root, commits, review)).decks);
-	return names.length ? bothMessage(owner, names) : null;
+	const found = await compareCommits(root, commits, review, { trial: true });
+	return mergeBlocks(found, owner)[0]?.message ?? null;
 }
 
 export function createExperimentChanges(o: Service) {
@@ -112,21 +120,17 @@ export function createExperimentChanges(o: Service) {
 		if (seen instanceof Response) return seen;
 		const { root, live, head, tag, owner, blocks, resolving } = seen;
 		let failed = false;
-		const found = await compareCommits(root, { live, head }, review, async (paths) => {
+		const use = async (paths: readonly string[]) => {
 			// 작업 공간을 열지 못해도 덱의 변경은 보인다.
 			const build = await review.build(name, paths).catch(() => null);
 			failed = build?.failed ?? false;
 			return build?.scenes ?? [];
-		});
-		const names = crossedNames(found.decks);
-		const add = (code: ChangeBlock['code'], message: string) => blocks.push({ code, message });
-		if (failed) add('build', blockMessages.build[owner]);
-		// 따라잡는 동안의 충돌은 이미 푸는 중이다. 한쪽만 나아갔으면 시험 병합 없이도 합쳐진다.
-		if (tag && !resolving) {
-			if (names.length) add('both', bothMessage(owner, names));
-			if (found.base !== live && found.base !== head &&
-				(await mergeCommits({ root, ours: live, theirs: head })).problem) add('conflict', conflictMessage(owner, found));
-		}
+		};
+		// 따라잡는 동안의 충돌은 이미 푸는 중이다.
+		const trial = !!tag && !resolving;
+		const found = await compareCommits(root, { live, head }, review, { use, trial });
+		if (failed) blocks.push({ code: 'build', message: blockMessages.build[owner] });
+		if (trial) blocks.push(...mergeBlocks(found, owner));
 		const { base, decks, outside } = found;
 		const body: ChangesJson = { live, head, base, tag, owner, blocks, decks, outside };
 		return Response.json(body, { headers: responseHeaders(tag || undefined) });
