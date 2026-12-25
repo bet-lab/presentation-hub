@@ -133,38 +133,29 @@ test('옮긴 뒤 ⌘Z로 돌아온 구간은 받는 덱에 남았다고 알리�
 	await expect(sent).toHaveCount(0);
 });
 
-test('제목을 고치고 곧바로 이동하면 저장을 마치고 옮긴다. 받는 덱을 읽는 사이에 변경 알림이 와도 막히지 않는다', async ({ page, site }) => {
+test('제목을 고치고 곧바로 이동하면 저장을 마치고 옮긴다. 받는 덱을 읽는 사이에 다시 연결돼도 막히지 않는다', async ({ page, site }) => {
 	const start = await head(site);
 	await open(page, site, outline);
 	await heading(page, 'q').click();
 	const put = Promise.withResolvers<void>();
-	const reread = Promise.withResolvers<void>();
 	const answer = Promise.withResolvers<void>();
 	let holding = false;
 	await page.route('**/api/decks/outline', async (route) => {
 		if (route.request().method() === 'PUT') await put.promise;
-		else if (holding) {
-			reread.resolve();
-			await answer.promise;
-		}
+		else if (holding) await answer.promise;
 		await route.continue();
 	});
 	const field = page.getByRole('textbox', { name: '제목', exact: true });
 	await field.fill('고친 제목');
 	await field.press('Enter');
 	await openSend(page, '이동', 'article');
-	// 누른 뒤 받는 덱을 읽는 사이에 다른 덱이 저장돼, 이 덱을 다시 읽는 중이 되게 한다.
+	// 누른 뒤 받는 덱을 읽는 사이에 다시 연결돼 편집기가 이 덱을 다시 읽게 한다. 그 답은 받는 덱을 다 읽은 뒤에 준다.
 	await page.route('**/api/decks/article', async (route) => {
 		holding = true;
-		const url = site.url + '/api/decks/book';
-		const file = await page.request.get(url);
-		const next: DeckJson = await file.json();
-		const changed = await page.request.put(url, {
-			data: JSON.stringify({ ...next, title: '다른 책' }),
-			headers: { 'If-Match': file.headers().etag ?? '', Origin: site.url, 'Content-Type': 'application/json', 'X-Deck-Operations': 'setDeck' }
-		});
-		expect(changed.status()).toBe(204);
-		await reread.promise;
+		await page.evaluate(() => new Promise<void>((done) => {
+			window.dispatchEvent(new Event('online'));
+			requestAnimationFrame(() => done());
+		}));
 		await route.fulfill({ response: await route.fetch() });
 	}, { times: 1 });
 	const read = page.waitForResponse('**/api/decks/article', SAVE);
