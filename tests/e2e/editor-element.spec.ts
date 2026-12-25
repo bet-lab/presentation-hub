@@ -422,6 +422,53 @@ test('무대에서 글을 고르면 속성의 목록도 그 글이 든 항목을
 	await expect(order).toHaveText(/^4\./);
 });
 
+test('목록에서 고른 항목을 옮기거나 지워 무대에서 고른 글의 번호가 밀려도 목록은 그 항목에 머문다. 무대의 항목을 옮긴 것은 되돌려도 함께 간다', async ({ page, controls }) => {
+	const props = await preview('timeline');
+	await controls.open((deck) => {
+		deck.segments = [{ id: 'line', scene: 'timeline', sceneVersion: 1, seed: 1, props, beats: [{ at: 1 }] }];
+	});
+	const list = page.locator('[data-field-group="list"]');
+	const order = list.getByRole('combobox', { name: '항목 순서' });
+	/** 무대가 다시 그려 고른 글을 새 자리에서 찾을 때까지 기다린다 */
+	const follows = (text: string) => expect.poll(async () => Math.abs((await boxNow(said(page, text))).x - (await boxNow(outline(page))).x)).toBeLessThan(20);
+	async function press(name: string, text: string) {
+		const from = (await box(outline(page))).x;
+		await button(list, name).click();
+		await expect.poll(async () => Math.abs((await boxNow(outline(page))).x - from), { message: '고른 글이 옮겨지지 않았다' }).toBeGreaterThan(20);
+		await follows(text);
+	}
+	const item = async (option: RegExp) => {
+		await order.click();
+		await page.getByRole('option', { name: option }).click();
+	};
+
+	// 목록은 항목을 번호와 때로 적는다. 다섯째(「다음 달」)를 두 번 올리면 무대에서 고른 셋째가 넷째로 밀린다
+	await pick(page, '규칙 110');
+	await expect(order).toHaveText(/^3\./);
+	await item(/^5\./);
+	await button(list, '위로').click();
+	await expect(order).toHaveText('4. 다음 달');
+	await press('위로', '규칙 110');
+	await expect(order).toHaveText('3. 다음 달');
+
+	// 첫째를 지우면 무대에서 고른 다섯째가 넷째로 당겨진다
+	await pick(page, '전부 그려 보기');
+	await expect(order).toHaveText(/^5\./);
+	await item(/^1\./);
+	await press('삭제', '전부 그려 보기');
+	await expect(order).toHaveText('1. 1983');
+	await expect(list.getByRole('textbox', { name: '이름', exact: true })).toHaveValue('규칙 번호');
+
+	// 무대에서 다시 고르면 그 항목을 열고, 그 항목을 옮긴 뒤에는 되돌려도 함께 간다
+	await pick(page, '규칙 110');
+	await expect(order).toHaveText('3. 2004');
+	await press('위로', '규칙 110');
+	await expect(order).toHaveText('2. 2004');
+	await button(page, '되돌리기').click();
+	await expect(order).toHaveText('3. 2004');
+	await follows('규칙 110');
+});
+
 test('읽기 전용에서는 요소를 고르고 참조를 복사할 수 있지만 바꾸거나 끌 수 없다', async ({ page, controls }) => {
 	await columns(page, controls, 1);
 	await page.route('**/api/decks/demo', async (route) => {
