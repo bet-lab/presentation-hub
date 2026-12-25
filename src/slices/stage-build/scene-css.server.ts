@@ -44,7 +44,8 @@ export function scopeSceneLayers(root: Root, scene: SceneName): void {
 		outer.push(rule);
 	});
 	for (const rule of outer) {
-		const layer = postcss.atRule({ name: 'layer', params: `ph-scene-${scene.text}` });
+		// 커밋에 묶은 장면은 이름에 @ 가 있다. 레이어 이름에는 쓸 수 없는 글자다
+		const layer = postcss.atRule({ name: 'layer', params: `ph-scene-${scene.text.replace('@', '-at-')}` });
 		rule.replaceWith(layer);
 		layer.append(rule);
 	}

@@ -23,6 +23,7 @@ import {
 	routeDependencyImport,
 	routeImport
 } from './import-rule.decide.ts';
+import { pinOf } from './pinned-scene.values.ts';
 import { scopeSceneLayers } from './scene-css.server.ts';
 import { CODE_FILE, dynamicPaths, scanCodeFile, sceneOfFile, workerQuery } from './scene-source.server.ts';
 import { composesSource, decodeSvgText, importRefs, importSource, inlineSvgText, refCandidates, valueRefs } from './style-refs.server.ts';
@@ -109,9 +110,13 @@ const sceneModule = (scene: SceneEntryJson): string => {
 					'export const mount = svelteScene(Scene);'
 				]
 			: [`export { mount } from ${q(join(scene.dir, 'mount.ts'))};`];
+	const file = q(join(scene.dir, 'scene.ts'));
 	return [
 		...lines,
-		`export { default as scene } from ${q(join(scene.dir, 'scene.ts'))};`,
+		// 커밋에 묶은 장면은 선언의 이름이 지금 장면과 같다. 플레이어가 둘을 가르게 부른 이름을 준다
+		...(pinOf(scene.id) === null
+			? [`export { default as scene } from ${file};`]
+			: [`import declared from ${file};`, `export const scene = { ...declared, id: ${q(scene.id)} };`]),
 		`export { configureMedia } from ${q(SCENE_KIT)};`,
 		''
 	].join('\n');
@@ -123,7 +128,7 @@ const metaModule = (scene: SceneEntryJson): string =>
 	[
 		`import { sceneMeta } from ${q(SCENE_KIT_CORE)};`,
 		`import scene from ${q(join(scene.dir, 'scene.ts'))};`,
-		'export default sceneMeta(scene);',
+		pinOf(scene.id) === null ? 'export default sceneMeta(scene);' : `export default { ...sceneMeta(scene), id: ${q(scene.id)} };`,
 		''
 	].join('\n');
 

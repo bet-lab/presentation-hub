@@ -1,7 +1,7 @@
 /** 라이브와, 실험을 합친 결과를 견준다. 객체만 읽으므로 쓰기 차례 밖에서 돌아도 되고, 저장과 겹쳐도 같은 답이 나온다. */
 import { readBlobs, sizedBlobs } from '../../platform/git-blobs.server.ts';
 import { gitBytes, gitText } from '../../platform/git.server.ts';
-import { deckChange, mismatched, type DeckChange } from './experiment-changes.wire.ts';
+import { deckChange, mismatched, sourceScene, type DeckChange } from './experiment-changes.wire.ts';
 import { mergeCommits } from './land-merge.server.ts';
 import type { ReviewDeck, ReviewPorts } from './ports.ts';
 import { decode } from './write-request.server.ts';
@@ -185,7 +185,7 @@ export async function compareCommits(
 		decks.push(found);
 		for (const { id, now, next } of found.segments) {
 			const drawn = known && !stray.has(id) ? made?.segments.filter((segment) => segment.id === id) : [now, next].flatMap((side) => side?.segment ?? []);
-			for (const { scene } of drawn ?? []) reached.scenes.add(scene);
+			for (const { scene } of drawn ?? []) reached.scenes.add(sourceScene(scene));
 		}
 		const style = known ? made : next;
 		if (style) reached.themes.add(style.theme);

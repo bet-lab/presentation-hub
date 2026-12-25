@@ -4,7 +4,10 @@ import { GenerationId, InvalidGenerationId } from './generation.values.ts';
 // 서버와 자식이 주고받는 JSON 이다. 파일의 자리는 요청으로 고정하고 답에는 덱·매체 바이트나 경로를 담지 않는다.
 const Name = v.pipe(v.string(), v.minLength(1));
 const Path = v.pipe(Name, v.excludes('\0'));
-const Request = v.strictObject({ hubRoot: Path, contentRoot: Path, cacheDir: Path, stagingDir: Path, id: Name });
+// pins 는 라이브 세대가 가진 묶은 장면의 열쇠다(ManifestJson.pins). 덱에서 다시 구하면 그 뒤에 지운 버전 때문에 세대 id 가 달라진다.
+const Request = v.strictObject({
+	hubRoot: Path, contentRoot: Path, cacheDir: Path, stagingDir: Path, id: Name, pins: v.exactOptional(v.array(Name))
+});
 export type AutoBakeRequestJson = v.InferOutput<typeof Request>;
 
 export function readAutoBakeRequest(value: unknown, isAbsolute: (path: string) => boolean): AutoBakeRequestJson | null {

@@ -19,6 +19,7 @@ import {
 	type Rejection
 } from './build.model.ts';
 import { GenerationId, InvalidGenerationId, type DrawingSignaturesJson, type JsonValue, type ManifestJson, type ThemeErrorJson } from './generation.values.ts';
+import { withoutPins, type PinsJson } from './pinned-scene.values.ts';
 import {
 	SceneCssFontForeign,
 	SceneCssFontUnresolved,
@@ -55,7 +56,8 @@ export type SourcePinJson = [base: 'hub-src' | 'content', path: string, stamp: s
 export type FontNoticeFolderJson = [base: 'hub-src' | 'content', folder: string, theme: string];
 /** drawing 은 방금 묶은 세대에만 있다. 캐시에서 찾은 세대는 묶기 전의 모듈을 모른다. */
 export type BuildJson = (({ ok: true; sourcePins?: SourcePinJson[]; fontNoticeFolders?: FontNoticeFolderJson[]; drawing?: DrawingSignaturesJson } & BuiltGenerationJson) | { ok: false; errors: BuildErrorJson[] }) & ScanNotes;
-export type BuildRequestJson = { hubRoot: string; contentRoot: string; cacheDir: string; isolatedInstall?: boolean };
+/** pins 는 커밋에 묶은 장면의 목록이다. 주지 않으면 빌더가 contentRoot 의 덱과 라이브러리에서 읽는다 */
+export type BuildRequestJson = { hubRoot: string; contentRoot: string; cacheDir: string; isolatedInstall?: boolean; pins?: PinsJson };
 
 /**
  * 장면 메타의 칸. 꼴의 정본은 scene-kit 의 meta.ts 다. 이 슬라이스는 scene-kit 을 import하지 않으므로 같은 꼴을
@@ -97,7 +99,8 @@ export type SceneMetaListJson = { scenes: SceneMetaJson[] };
 const AbsolutePath = v.pipe(v.string(), v.regex(/^(?:[A-Za-z]:)?[/\\]/));
 
 const RequestShape = v.object({
-	hubRoot: AbsolutePath, contentRoot: AbsolutePath, cacheDir: AbsolutePath, isolatedInstall: v.optional(v.boolean())
+	hubRoot: AbsolutePath, contentRoot: AbsolutePath, cacheDir: AbsolutePath, isolatedInstall: v.exactOptional(v.boolean()),
+	pins: v.exactOptional(v.object({ repository: AbsolutePath, written: v.array(v.string()), kept: v.array(v.string()) }))
 });
 
 const ErrorShape = v.object({ rule: v.string(), scene: v.nullable(v.string()), message: v.string() });
@@ -197,7 +200,10 @@ const ManifestShape = v.object({
 	id: v.string(),
 	player: v.object({ html: v.string(), js: v.string(), css: v.array(v.string()) }),
 	scenes: TableShape,
-	themes: TableShape
+	themes: TableShape,
+	pins: v.optional(v.array(v.string())),
+	failedPins: v.optional(v.array(v.object({ name: v.string(), message: v.string() }))),
+	samePins: v.optional(v.array(v.string()))
 });
 
 const ThemeErrorShape = v.object({ theme: v.string(), rule: v.string(), message: v.string() });
@@ -261,7 +267,10 @@ const manifestOf = (out: v.InferOutput<typeof ManifestShape>): ManifestJson | nu
 	return {
 		id: out.id, player: out.player, scenes, themes,
 		...(out.signatures && { signatures: out.signatures }),
-		...(out.sceneInputs && { sceneInputs: out.sceneInputs })
+		...(out.sceneInputs && { sceneInputs: out.sceneInputs }),
+		...(out.pins && { pins: out.pins }),
+		...(out.failedPins && { failedPins: out.failedPins }),
+		...(out.samePins && { samePins: out.samePins })
 	};
 };
 
@@ -714,8 +723,20 @@ export function themeUrls(
 	);
 }
 
+/** 장면을 id 순으로, 파일 이름을 세대 주소로 바꿔 싣는다 */
+export function sceneUrls(
+	{ id }: Pick<ManifestJson, 'id'>, scenes: Record<string, { js: string; css: string[] }>
+): Record<string, { js: string; css: string[] }> {
+	const url = (path: string): string => `${GENERATION_ROUTE}/${id}/${path}`;
+	return Object.fromEntries(
+		Object.entries(scenes)
+			.toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+			.map(([scene, files]) => [scene, { js: url(files.js), css: files.css.map(url) }])
+	);
+}
+
 /**
- * 지금 세대의 장면 메타. 덱 검사와 편집기가 장면의 칸과 멈춤점을 이것으로 읽는다.
+ * 지금 세대의 장면 메타. 덱 검사와 편집기가 장면의 칸과 멈춤점을 이것으로 읽는다. 커밋에 묶은 장면도 싣는다.
  * 아직 성공한 세대가 없으면 빈 목록이다. 차례는 stageScreen 과 같이 id 순이다.
  */
 export function sceneMetasOf(
@@ -736,7 +757,7 @@ export function sceneMetasOf(
 
 /**
  * 허브 화면이 지금 세대에서 쓰는 것. id 는 그 세대의 id(세대가 없으면 null), themeErrors 는 그 세대를 만들 때 테마 정적 검사에
- * 걸린 것, scenes 는 장면 id(id 순)다
+ * 걸린 것, scenes 는 사람이 고르는 장면의 id(id 순)다. 커밋에 묶은 장면은 싣지 않는다
  */
 export type GenerationSummaryJson = { id: string | null; themeErrors: ThemeErrorJson[]; scenes: string[] };
 
@@ -751,7 +772,7 @@ export function generationSummary(current: GenerationsJson): GenerationSummaryJs
 	return {
 		id: generation.manifest.id,
 		themeErrors: generation.themeErrors,
-		scenes: Object.keys(generation.manifest.scenes).toSorted((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+		scenes: Object.keys(withoutPins(generation.manifest.scenes)).toSorted((a, b) => (a < b ? -1 : a > b ? 1 : 0))
 	};
 }
 
@@ -799,11 +820,7 @@ export function embedPage(current: GenerationsJson, deck: OpenedDeckJson, at: nu
 			id,
 			player: url(player.html),
 			playerFiles: [player.js, ...player.css],
-			scenes: Object.fromEntries(
-				Object.entries(scenes)
-					.toSorted(byKey)
-					.map(([scene, files]) => [scene, { js: url(files.js), css: files.css.map(url) }])
-			),
+			scenes: sceneUrls({ id }, scenes),
 			themes: themeUrls(themes, url),
 			sceneMetas: sceneMetasOf(current)
 		},
@@ -920,7 +937,16 @@ export function deckIsMissing(opened: OpenedDeckJson): DeckIssueJson[] | null {
 	return missing.length > 0 ? missing : null;
 }
 
-/** 세대 하나와 덱을 연 결과, 그 덱의 파생본 표로 만든 부트 값. 장면과 테마는 id 순이다 */
+const UsedScenesShape = v.object({ segments: v.array(v.object({ scene: v.string() })) });
+
+/** 연 덱의 구간이 쓰는 장면. 다른 덱과 쓰지 않는 버전이 부른 장면의 이름은 이 덱의 문서에 남지 않는다 */
+function usedScenes<T>(deck: { [key: string]: unknown }, scenes: Record<string, T>): Record<string, T> {
+	const read = v.safeParse(UsedScenesShape, deck);
+	const used = new Set(read.success ? read.output.segments.map(({ scene }) => scene) : []);
+	return Object.fromEntries(Object.entries(scenes).filter(([id]) => used.has(id)));
+}
+
+/** 세대 하나와 덱을 연 결과, 그 덱의 파생본 표로 만든 부트 값. 장면은 그 덱이 쓰는 것만이고, 장면과 테마는 id 순이다 */
 export function playerBoot(
 	mode: PlayerModeJson,
 	generation: BuiltGenerationJson,
@@ -930,18 +956,15 @@ export function playerBoot(
 	input?: string
 ): PlayerBootJson {
 	if (!opened.ok) return { mode, errors: opened.errors };
-	const { id, scenes, themes } = generation.manifest;
+	const { id, themes } = generation.manifest;
 	const url = (path: string): string => `${GENERATION_ROUTE}/${id}/${path}`;
+	const scenes = usedScenes(opened.deck, generation.manifest.scenes);
 	return {
 		mode,
 		deck: opened.deck,
-		sceneMetas: sceneMetasOf({ generation, lastBuild: null }),
+		sceneMetas: sceneMetasOf({ generation: { manifest: { ...generation.manifest, scenes } }, lastBuild: null }),
 		generation: id,
-		scenes: Object.fromEntries(
-			Object.entries(scenes)
-				.toSorted(byKey)
-				.map(([scene, files]) => [scene, { js: url(files.js), css: files.css.map(url) }])
-		),
+		scenes: sceneUrls({ id }, scenes),
 		themes: Object.fromEntries(
 			Object.entries(themes)
 				.toSorted(byKey)

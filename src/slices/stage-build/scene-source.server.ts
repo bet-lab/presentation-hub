@@ -68,6 +68,17 @@ export function sourceDigest(hubVersion: string, files: readonly GenerationInput
 	return hash.digest('hex');
 }
 
+/** 두 장면이 쓴 파일이 이름과 내용까지 모두 같은가. 링크는 푼 자리로 견준다. 내용의 장면이 쓴 것만 같을 수 있다 */
+export function sameSources(a: readonly TrackedFile[], b: readonly GenerationInput[] | undefined): boolean {
+	const table = (files: readonly GenerationInput[]) =>
+		new Map(files.map((file) => [`${roleLabel(file.path.root)}\0${(file.target ?? file.path.path).normalize('NFC')}`, file.bytes]));
+	const [left, right] = [table(a), table(b ?? [])];
+	return left.size > 0 && left.size === right.size && [...left].every(([key, bytes]) => {
+		const other = right.get(key);
+		return bytes !== null && other !== undefined && other !== null && Buffer.compare(bytes, other) === 0;
+	});
+}
+
 /** 스냅샷의 두 패키지 뿌리, 실제 경로별 원문, 세대 해시에 넣을 논리 경로별 목록. */
 export type SourceSnapshot = {
 	hub: string;

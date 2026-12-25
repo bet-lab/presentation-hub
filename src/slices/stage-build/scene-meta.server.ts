@@ -119,7 +119,7 @@ const run = (file: string, cwd: string, reads: string[], writes: string[], timeo
 export type SceneMetaFailure = { scene: string; detail: string };
 export type SceneMetasResult =
 	| { ok: true; metas: Map<string, SceneMetaJson> }
-	| { ok: false; failures: SceneMetaFailure[] };
+	| { ok: false; failures: SceneMetaFailure[]; metas: Map<string, SceneMetaJson> };
 
 /**
  * dir 의 메타 묶음을 평가해 장면 id 마다 메타를 얻는다. 평가하지 못했거나 꼴이 틀린 장면은 까닭과 함께 모두 모은다.
@@ -164,11 +164,11 @@ export async function evaluateSceneMetas(
 			}
 		}
 	}
-	if (failures.length > 0) return { ok: false, failures };
+	if (failures.length > 0) return { ok: false, failures, metas };
 	// 시작도 적지 못한 장면이 남았는데 실패한 장면이 없으면 평가 프로세스가 뜨지 못한 것이다
 	const missing = ids.filter((id) => !metas.has(id));
 	if (missing.length > 0) {
-		return { ok: false, failures: missing.map((scene) => ({ scene, detail: '장면 메타를 평가하는 프로세스가 결과를 남기지 않았다' })) };
+		return { ok: false, metas, failures: missing.map((scene) => ({ scene, detail: '장면 메타를 평가하는 프로세스가 결과를 남기지 않았다' })) };
 	}
 	return { ok: true, metas };
 }

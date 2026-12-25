@@ -160,6 +160,7 @@ export function createLiveBakes(o: Options) {
 		// 마지막 비동기 확인 뒤 게시 잠금을 잡는 사이에도 원본은 바뀔 수 있다.
 		const unchanged = () => job.isCurrent() && generations.confirmSources(entry.source) && sameDeck();
 		let confirmedAt = successfulBuilds;
+		let pins: readonly string[] = [];
 		const confirm = async () => {
 			if (!job.isCurrent()) return null;
 			await generations.idle();
@@ -168,9 +169,10 @@ export function createLiveBakes(o: Options) {
 			const read = await readLiveInput(contentRoot, id, current, o);
 			if (!unchanged() || read?.state !== 'checking' || read.input !== entry.source.input) return null;
 			confirmedAt = successfulBuilds;
+			pins = current.generation?.manifest.pins ?? [];
 			return current.lastBuild.generation;
 		};
-		const result = await publishLive(o, job, entry.source, confirm, unchanged, observedPublication);
+		const result = await publishLive(o, job, entry.source, confirm, unchanged, observedPublication, () => pins);
 		if (!job.isCurrent() || !result || entries.get(id) !== entry) return;
 		if (result === 'busy') {
 			if (publication) entry.publication = { stamp: publication.stamp, observed: false };
