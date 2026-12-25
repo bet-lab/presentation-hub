@@ -188,10 +188,11 @@ async function writeChartTheme(root: string): Promise<void> {
 	await writeFile(join(root, 'themes', 'chart-alt', 'theme.css'), css);
 	const props = await previewOf('chart');
 	if (typeof props !== 'object' || props === null) throw new Error('chart 의 preview.json 이 객체가 아니다');
+	const sceneVersion = await versionOf('chart');
 	const segments = (['bar', 'line'] as const).map((form, i) => ({
 		id: form,
 		scene: 'chart',
-		sceneVersion: 1,
+		sceneVersion,
 		seed: i + 1,
 		props: { ...props, form },
 		beats: []
@@ -604,6 +605,52 @@ test.describe('기본 장면', () => {
 				expect((category.left + category.right) / 2, where).toBeCloseTo(((first?.left ?? 0) + (second?.right ?? 0)) / 2, 0);
 				expect(category.bottom, where).toBeCloseTo(bottom(layout), 0);
 			}
+		}
+	});
+
+	test('차트의 값, 축 이름, 강조할 계열은 채웠을 때만 그려지고, 값은 서로 겹치지 않으며 여백 안에 든다', async ({ page }) => {
+		const plain = await previewOf('chart') as { categories: string[]; series: string[]; values: number[][] };
+		const months = Array.from({ length: 12 }, (_, i) => `${i + 1}월`);
+		// 여섯 계열이 서로 엇갈린다. 모두 적으면 겹친다
+		const crossed = Array.from({ length: 6 }, (_, j) => months.map((_, i) => Math.round(400 + 90 * j + 250 * Math.sin((i + j) / 2)) / 10));
+		const named = { showValues: true, focus: 2, xName: '규칙', yName: '켜진 칸', unit: '%' };
+		const charts = [
+			plain,
+			{ ...plain, ...named },
+			{ ...plain, form: 'line', categories: months, series: ['가', '나', '다', '라', '마', '바'], values: crossed, ...named },
+			{ ...plain, series: [], values: [[-12.5, 8.4, -3.1, 21]], showValues: true }
+		];
+		await writePropsDecks(root, 'charts', 'chart', charts);
+		for (const height of CANVASES) {
+			// 새 칸이 모두 비어 있으면 값도 축 이름도 없고, 어느 계열도 옅지 않다
+			const empty = await openAt(page, hub.url, `charts-${height}`, 0);
+			expect((await boxesOf(empty, { extra: '.value, .axis-name, .faded, .focused' })).boxes['extra']).toEqual([]);
+
+			for (const at of [1, 2, 3]) {
+				const frame = await openAt(page, hub.url, `charts-${height}`, at);
+				const { layout, boxes } = await boxesOf(frame, { value: '.value', name: '.axis-name', category: '.category' });
+				const where = `1280×${height} ${at}`;
+				const values = boxes['value'] ?? [];
+				for (const [i, box] of values.entries()) {
+					expect(box.left, where).toBeGreaterThanOrEqual((layout['margin-left'] ?? 0) - 0.5);
+					expect(box.right, where).toBeLessThanOrEqual(1280 - (layout['margin-right'] ?? 0) + 0.5);
+					for (const other of values.slice(i + 1)) {
+						// 글자 상자의 위아래에는 빈칸이 있어 4px 까지는 닿아도 글자가 겹치지 않는다
+						const apart = other.left >= box.right || box.left >= other.right || other.top >= box.bottom - 4 || box.top >= other.bottom - 4;
+						expect(apart, `${where} ${JSON.stringify([box, other])}`).toBe(true);
+					}
+				}
+				for (const box of boxes['name'] ?? []) expect(box.bottom, where).toBeLessThanOrEqual(height - (layout['margin-bottom'] ?? 0) + 0.5);
+			}
+
+			const frame = await openAt(page, hub.url, `charts-${height}`, 1);
+			const shown = frame.locator('.ph-stage:not([inert])');
+			expect(await shown.locator('.value').allTextContents()).toEqual(expect.arrayContaining(['50.0', '49.8', '56.4', '36.9', '26.1', '6.1', '14.6', '0.4']));
+			expect(await shown.locator('.axis-name').allTextContents()).toEqual(['켜진 칸 (%)', '규칙']);
+			expect((await stylesOf(frame, '.bar', ['opacity'])).map(({ opacity }) => opacity)).toEqual(['0.3', '0.3', '0.3', '0.3', '1', '1', '1', '1']);
+			// 음수 막대의 값은 막대 아래에 놓인다
+			const below = await openAt(page, hub.url, `charts-${height}`, 3);
+			expect(await below.locator('.ph-stage:not([inert]) .value.below').allTextContents()).toEqual(['-12.5', '-3.1']);
 		}
 	});
 

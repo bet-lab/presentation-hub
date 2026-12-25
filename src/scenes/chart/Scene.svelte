@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { SceneInput } from '@presentation-hub/scene-kit';
+	import { placeLabels, valueStep, type Block, type Side, type ValueMark } from './labels.ts';
 	import { axisFor, bandCenter, barSlot, fromTop, tickText } from './scale.ts';
 
 	let { props, canvas }: SceneInput = $props();
@@ -27,26 +28,65 @@
 	const y = (value: number): number => fromTop(value, axis) * 100;
 	// 막대가 서는 기준선. 선의 축은 아래 끝이다
 	const base = $derived(form === 'bar' ? y(0) : 100);
-	/** 계열 j 의 색 차례(테마의 계열 색 여섯을 돌려 쓴다) */
-	const tone = (j: number): string => `series-${(j % 6) + 1}`;
+	const xName = $derived(typeof props.xName === 'string' ? props.xName : '');
+	/** 세로축 이름과 단위. 이름이 없으면 단위만 적는다 */
+	const yName = $derived.by(() => {
+		const name = typeof props.yName === 'string' ? props.yName : '';
+		const unit = typeof props.unit === 'string' ? props.unit : '';
+		return name !== '' && unit !== '' ? `${name} (${unit})` : name + unit;
+	});
+	// 1부터 센 계열의 차례를 0부터 센 자리로. 0 이나 없는 계열이면 강조가 없다
+	const focus = $derived(typeof props.focus === 'number' && rows[Math.round(props.focus) - 1] !== undefined ? Math.round(props.focus) - 1 : -1);
+	/** 계열 j 의 색 차례(테마의 계열 색 여섯을 돌려 쓴다). 다른 계열을 강조하면 옅게 그린다 */
+	const tone = (j: number): string => `series-${(j % 6) + 1}${focus !== -1 && focus !== j ? ' faded' : ''}`;
+
+	/** 값 글 하나를 놓아 볼 쪽. 막대는 끝의 바깥쪽이고, 점은 이웃보다 낮은 골이면 아래를 먼저 본다 */
+	function sidesOf(row: readonly (number | null)[], i: number): readonly Side[] {
+		const value = row[i] ?? 0;
+		if (form === 'bar') return value < 0 ? ['below'] : ['above'];
+		const higher = [row[i - 1], row[i + 1]].filter((next) => next !== null && next !== undefined).map((next) => next > value);
+		return higher.length > 0 && higher.every((is) => is) ? ['below', 'above'] : ['above', 'below'];
+	}
+	const values = $derived.by(() => {
+		if (props.showValues !== true) return { small: false, labels: [] };
+		const step = valueStep(rows.flat().filter((v) => v !== null));
+		const marks: ValueMark[] = [];
+		const blocks: Block[] = [];
+		for (const [j, row] of rows.entries()) {
+			for (const [i, value] of row.entries()) {
+				if (value === null) continue;
+				const slot = form === 'bar' ? barSlot(i, categories.length, j, rows.length) : { left: bandCenter(i, categories.length) - 0.007, width: 0.014 };
+				const [top, bottom] = form === 'bar' ? [Math.min(y(value), base), Math.max(y(value), base)] : [y(value) - 2, y(value) + 2];
+				blocks.push({ series: j, category: i, left: slot.left, right: slot.left + slot.width, top: top / 100, bottom: bottom / 100 });
+				marks.push({ series: j, category: i, text: tickText(value, step), x: slot.left + slot.width / 2, y: y(value) / 100, sides: sidesOf(row, i) });
+			}
+		}
+		// 강조한 계열의 값을 먼저 놓는다. 그림 상자는 여백, 눈금 글, 제목 한 줄, 범례와 범주 글을 뺀 어림이다
+		marks.sort((a, b) => Number(b.series === focus) - Number(a.series === focus));
+		return placeLabels(marks, blocks, { width: canvas.width - 240, height: canvas.height - 380 });
+	});
 </script>
 
 <!--
 	논리 캔버스 px 로 그린다. 제목은 제목 자리에, 범례와 그림은 제목 아래 제목 간격만큼 떨어져 바깥 여백 안을 채운다. 축, 눈금선, 계열 색,
 	눈금과 범례의 글자는 모두 테마의 차트 값을 읽는다. 그림의 점과 선은 그림 상자의 백분율로 놓아, 상자를 재지 않고도 처음 그린 화면부터
-	자리가 맞는다. 눈금 글과 범주 글은 같은 백분율로 상자 옆과 아래에 놓는다. 진행도와 무관한 낱장이라 data-progress-part 를 달지 않는다
+	자리가 맞는다. 눈금 글과 범주 글은 같은 백분율로 상자 옆과 아래에 놓는다. 값 글은 막대 끝과 점의 바깥에 놓고, 겹칠 만하면 작게 적거나
+	뺀다. 강조한 계열이 있으면 나머지 계열을 옅게 그린다. 진행도와 무관한 낱장이라 data-progress-part 를 달지 않는다
 -->
 <section class="chart" style:width="{canvas.width}px" style:height="{canvas.height}px">
 	<h2>{title}</h2>
-	<div class="body" class:legended={names.length > 0}>
+	<div class="body" class:legended={names.length > 0} class:named={yName !== ''}>
 		{#if names.length > 0}
 			<ul class="legend">
 				{#each names as name, j (j)}
-					<li class={tone(j)}><span class="swatch" class:stroked={form === 'line'}></span>{name}</li>
+					<li class={tone(j)} class:focused={j === focus}><span class="swatch" class:stroked={form === 'line'}></span>{name}</li>
 				{/each}
 			</ul>
 		{/if}
-		<div class="figure">
+		{#if yName !== ''}
+			<p class="axis-name">{yName}</p>
+		{/if}
+		<div class="figure" class:valued={values.labels.length > 0} class:sunken={values.labels.some(({ side }) => form === 'bar' && side === 'below')}>
 			{#each axis.ticks as value, i (i)}
 				<span class="tick" style:top="{y(value)}%">{tickText(value, axis.step)}</span>
 			{/each}
@@ -109,6 +149,16 @@
 						{/each}
 					{/each}
 				{/if}
+				{#each values.labels as { series, category, text, x, y, side } (`${series}-${category}`)}
+					<text
+						class="value {side}"
+						class:small={values.small}
+						class:focused={series === focus}
+						class:faded={focus !== -1 && series !== focus}
+						x="{x * 100}%"
+						y="{y * 100}%">{text}</text
+					>
+				{/each}
 			</svg>
 			{#each categories as category, i (i)}
 				<span
@@ -117,6 +167,9 @@
 					style:max-width="{100 / categories.length}%">{category}</span
 				>
 			{/each}
+			{#if xName !== ''}
+				<p class="axis-name across">{xName}</p>
+			{/if}
 		</div>
 	</div>
 </section>
@@ -158,6 +211,14 @@
 
 	.body.legended {
 		grid-template-rows: auto minmax(0, 1fr);
+	}
+
+	.body.named {
+		grid-template-rows: auto minmax(0, 1fr);
+	}
+
+	.body.legended.named {
+		grid-template-rows: auto auto minmax(0, 1fr);
 	}
 
 	/* 계열 색의 차례. 계열마다 그 색을 --scene-series 로 받는다 */
@@ -203,6 +264,12 @@
 		color: var(--chart-label-color);
 	}
 
+	/* 강조한 계열의 이름. 옅게 그린 계열의 이름은 읽을 수 있게 그대로 둔다 */
+	.legend li.focused {
+		font-weight: var(--font-weight-semibold);
+		color: var(--color-text-primary);
+	}
+
 	/* 범례의 색 표지: 막대는 작은 네모, 선은 선 두께의 짧은 선 */
 	.swatch {
 		flex: none;
@@ -243,6 +310,29 @@
 		transform: translateY(-50%);
 	}
 
+	/* 가장 높은 막대와 점 위에도 값 글이 들 자리. 음수 막대의 값은 범주 글 위에 놓인다 */
+	.figure.valued {
+		--scene-value: calc(var(--chart-label-font-size) + 12px);
+		padding-top: var(--scene-value);
+	}
+
+	.figure.valued.sunken {
+		row-gap: var(--scene-value);
+	}
+
+	.axis-name {
+		margin: 0;
+		font-size: var(--chart-label-font-size);
+		line-height: var(--leading-snug);
+		word-break: keep-all;
+		color: var(--chart-label-color);
+	}
+
+	.axis-name.across {
+		grid-area: 3 / 2;
+		justify-self: center;
+	}
+
 	.plot {
 		grid-area: 1 / 2;
 		display: block;
@@ -281,15 +371,64 @@
 		fill: var(--scene-series);
 	}
 
+	/* 넓은 막대의 색은 테마가 따로 정할 수 있어, 색을 섞지 않고 흐리게 한다 */
+	.bar.faded,
+	.faded > .swatch {
+		opacity: 0.3;
+	}
+
+	/* 겹쳐 그리는 선과 점은 흐리게 하면 겹친 자리가 짙어진다. 색을 바탕에 섞는다 */
+	.segment.faded,
+	.point.faded {
+		--scene-line: color-mix(in srgb, var(--scene-series) 30%, var(--color-slide-bg));
+	}
+
 	.segment {
-		stroke: var(--scene-series);
+		stroke: var(--scene-line, var(--scene-series));
 		stroke-width: var(--scene-line-width);
 		stroke-linecap: round;
 	}
 
 	.point {
-		fill: var(--scene-series);
+		fill: var(--scene-line, var(--scene-series));
 		stroke: var(--color-slide-bg);
 		stroke-width: var(--scene-point-ring);
+	}
+
+	/* 값 글은 선 위에 놓여도 읽히게 바탕색 테두리를 두른다 */
+	.value {
+		fill: var(--chart-label-color);
+		stroke: var(--color-slide-bg);
+		stroke-width: 4px;
+		stroke-linejoin: round;
+		paint-order: stroke;
+		font-size: var(--chart-label-font-size);
+		text-anchor: middle;
+	}
+
+	.value.small {
+		font-size: var(--chart-tick-font-size);
+	}
+
+	.value.above {
+		transform: translateY(-9px);
+	}
+
+	/* 글의 밑줄에서 숫자의 위 끝까지는 글자 크기의 0.72 다 */
+	.value.below {
+		transform: translateY(calc(var(--chart-label-font-size) * 0.72 + 9px));
+	}
+
+	.value.small.below {
+		transform: translateY(calc(var(--chart-tick-font-size) * 0.72 + 9px));
+	}
+
+	.value.focused {
+		font-weight: var(--font-weight-semibold);
+		fill: var(--color-text-primary);
+	}
+
+	.value.faded {
+		fill: var(--color-text-muted);
 	}
 </style>

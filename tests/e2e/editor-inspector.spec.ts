@@ -17,8 +17,11 @@ test.setTimeout(150_000);
 test('미완성 수와 잘못된 수를 구분하고 중첩 목록의 숫자와 순서를 따로 확정한다', async ({ page, controls }) => {
 	await controls.open((deck) => {
 		deck.segments = [{
-			id: 'values', scene: 'chart', sceneVersion: 1, seed: 2,
-			props: { title: '측정값', form: 'bar', categories: ['봄', '가을'], series: ['값'], values: [[13, 21]] },
+			id: 'values', scene: 'chart', sceneVersion: 2, seed: 2,
+			props: {
+				title: '측정값', form: 'bar', categories: ['봄', '가을'], series: ['값'], values: [[13, 21]],
+				showValues: false, focus: 0, xName: '', yName: '', unit: ''
+			},
 			beats: []
 		}];
 	});
