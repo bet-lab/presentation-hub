@@ -442,6 +442,7 @@ const viteLogger = (log: BuildLog): Logger => {
 
 type ViteContext = {
 	modules?: Map<string, Set<string>>;
+	styles?: Map<string, Set<string>>;
 	prepared: Prepared;
 	cacheDir: string;
 	log: BuildLog;
@@ -471,6 +472,7 @@ async function viteConfig(ctx: ViteContext, rejected: Rejection[]): Promise<Inli
 		roots,
 		sources: ctx.prepared.snapshot.sources,
 		modules: ctx.modules,
+		styles: ctx.styles,
 		scenes: scenes.map((s) => ({ id: s.id, dir: s.dir, entry: s.entry })),
 		single: ctx.single,
 		meta: ctx.meta,
@@ -609,6 +611,31 @@ function pinnedSources(prepared: Prepared, modules: ReadonlyMap<string, Set<stri
 		}
 	}
 	return found;
+}
+
+/**
+ * 함께 실을 수 없는 묶은 장면. .css 의 클래스는 문서 전체에 닿으므로, 한 장면의 두 모습이 다른 .css 를 부르면 서로의 그림을 바꾼다.
+ * 지금 장면의 것을 지키고, 지금 장면이 없으면 이름이 앞선 것을 지킨다. names 는 한 문서에 실을 장면이다
+ */
+function styleClashes(prepared: Prepared, styles: ReadonlyMap<string, ReadonlySet<string>>, names: readonly string[]): FailedPinJson[] {
+	/** scenes/ 부터 적은 이름과 원문. 커밋 폴더의 파일도 지금 내용의 같은 이름이 된다 */
+	const sheets = (name: string) => new Map([...styles.get(name) ?? []].flatMap((file): [string, Buffer][] => {
+		const bytes = prepared.snapshot.sources.get(file);
+		const root = prepared.roots.find(({ sceneRoot }) => file.startsWith(sceneRoot + sep));
+		return bytes && root ? [[relative(dirname(root.sceneRoot), file).normalize('NFC'), bytes]] : [];
+	}));
+	return [...Map.groupBy(names, (name) => pinOf(name)?.scene ?? name)].flatMap(([scene, looks]) => {
+		const [kept, ...others] = looks.includes(scene) ? [scene, ...looks.filter((name) => name !== scene)] : [...looks].sort();
+		const mine = sheets(kept);
+		const base = kept === scene ? '지금 장면' : `같은 이름의 다른 묶은 장면(커밋 ${pinOf(kept)?.commit.slice(0, 12)})`;
+		return others.filter((name) => {
+			const theirs = sheets(name);
+			return theirs.size !== mine.size || [...theirs].some(([file, bytes]) => !mine.get(file)?.equals(bytes));
+		}).map((name) => ({
+			name, message: `이 장면이 부르는 .css 파일이 ${base}의 것과 다릅니다. .css 의 클래스는 문서 전체에 닿아 두 모습을 함께 그릴 수 없습니다. ` +
+				'스타일을 Scene.svelte 의 <style> 로 옮기면 그 뒤의 모습부터 남길 수 있습니다.'
+		}));
+	});
 }
 
 type Collected = { digests: Map<string, string>; code: Map<string, string | null>; player: ManifestJson['player'] | null; scenes: Map<string, { js: string; css: string[] }> };
@@ -781,8 +808,9 @@ async function writeGeneration(
 			for (const scene of prepared.scenes) input[scene.id] = sceneEntryId(scene.id);
 			const rejected: Rejection[] = [];
 			const modules = new Map<string, Set<string>>();
+			const styles = new Map<string, Set<string>>();
 			const texts = new Map<string, string>();
-			const base = await viteConfig({ prepared, cacheDir, log, modules, marked: texts }, rejected);
+			const base = await viteConfig({ prepared, cacheDir, log, modules, styles, marked: texts }, rejected);
 			const asyncCss: AsyncCss[] = [];
 			const collected: Collected = { digests: new Map(), code: new Map(), player: null, scenes: new Map() };
 			try {
@@ -820,7 +848,7 @@ async function writeGeneration(
 				if (rejected.length > 0) return new BuildRejected(rejected);
 				return { error };
 			}
-			return { collected, modules };
+			return { collected, modules, styles };
 		};
 		const pack = async (prepared: Prepared, probe = false) => {
 			// 오류가 인용한 줄에 끼워 넣은 표시가 있으면 적힌 글과 칸 번호가 원본과 다르다. 표시 없이 다시 묶어 원래 오류를 낸다
@@ -830,7 +858,7 @@ async function writeGeneration(
 		};
 		const packed = await withoutBroken(pinned.prepared, scope, (one) => twice(() => pack(one)), (one) => twice(() => pack(one, true)));
 		if (packed instanceof BuildRejected) return packed;
-		const { collected, modules } = packed.packed;
+		const { collected, modules, styles } = packed.packed;
 		const inputs = sceneInputs(current.snapshot, modules);
 		const pinnedInputs = pinnedSources(packed.prepared, modules);
 		// 앞에서는 닿을 수 있는 폴더를 넉넉히 견주었다. 실제로 쓴 파일이 지금 장면과 모두 같으면 지금 장면으로 그린다
@@ -849,7 +877,10 @@ async function writeGeneration(
 		await rm(metaDir, { recursive: true, force: true });
 		if (evaluated instanceof BuildRejected) return evaluated;
 		const { metas } = evaluated;
-		const failedPins = [...pinned.failed, ...packed.failed, ...evaluated.failed].sort((a, b) => (a.name < b.name ? -1 : 1));
+		const failedPins = [
+			...pinned.failed, ...packed.failed, ...evaluated.failed,
+			...styleClashes(prepared, styles, without(prepared.scenes, evaluated.failed).map(({ id }) => id))
+		].sort((a, b) => (a.name < b.name ? -1 : 1));
 
 		const themeFiles = await writeThemes(tmp, themes);
 
@@ -1102,7 +1133,8 @@ async function bundleSingle(
 	}
 	const vite = await import('vite');
 	const rejected: Rejection[] = [];
-	const base = await viteConfig({ prepared, cacheDir: req.cacheDir, log, single: req }, rejected);
+	const [modules, styles] = [new Map<string, Set<string>>(), new Map<string, Set<string>>()];
+	const base = await viteConfig({ prepared, cacheDir: req.cacheDir, log, single: req, modules, styles }, rejected);
 	let result: Awaited<ReturnType<typeof vite.build>>;
 	try {
 		result = await vite.build({
@@ -1121,6 +1153,11 @@ async function bundleSingle(
 		});
 	} catch (error) {
 		const why = rejected.length > 0 ? rejected : [compilerError(error, prepared.scenes)];
+		return { ok: false, errors: rejectionsJson(why, scope) };
+	}
+	const clashes = styleClashes(prepared, styles, req.sceneIds);
+	if (clashes.length > 0) {
+		const why = clashes.map(({ name, message }) => new CompileFailed(Detail.of(message), SceneName.of(name)));
 		return { ok: false, errors: rejectionsJson(why, scope) };
 	}
 	const outputs = Array.isArray(result) ? result : 'output' in result ? [result] : [];
