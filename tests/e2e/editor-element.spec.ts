@@ -384,6 +384,8 @@ test('읽기 전용에서는 요소를 고르고 참조를 복사할 수 있지�
 	await page.reload();
 	await expect(page.locator('[data-inspector]').getByText('읽기 전용', { exact: true })).toBeVisible();
 	await select(page, 'rule-30');
+	await expect(page.locator('[data-column-controls]')).toBeVisible();
+	await expect(page.locator('[data-element-hint]')).toHaveCount(0);
 	const at = await pick(page, TITLE);
 	for (const name of ['글꼴', '굵기']) await expect(panel(page).getByRole('combobox', { name, exact: true })).toBeDisabled();
 	for (const name of ['size', 'x', 'y', 'width']) await expect(field(page, name)).toHaveAttribute('readonly', '');
