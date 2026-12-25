@@ -47,6 +47,12 @@ const options = (args: string[]) => readOptions(args, {
 	to: { type: 'string' }, first: { type: 'boolean' }, last: { type: 'boolean' }, after: { type: 'string' }, fit: { type: 'string' }
 });
 
+/** 셸에 그대로 넣을 삭제 명령이다. id에 셸이 풀어 읽는 글자가 있으면 따옴표로 싼다. */
+const removal = (hub: string, deck: string, ids: readonly string[]) => [
+	hub, 'deck segment rm', deck, ...(ids.some((name) => name.startsWith('-')) ? ['--'] : []),
+	...ids.map((name) => /^[\w.-]+$/.test(name) ? name : `'${name.replaceAll("'", String.raw`'\''`)}'`)
+].join(' ');
+
 export async function deckSegment(args: string[], cwd: string, env: NodeJS.ProcessEnv, connect: ConnectHub, ports: SegmentPorts): Promise<number> {
 	const read = options(args);
 	if (read?.values.help) return usage(USAGE, true);
@@ -85,26 +91,41 @@ export async function deckSegment(args: string[], cwd: string, env: NodeJS.Proce
 		return 0;
 	}
 
-	const to = input.to === id ? from : load(input.to);
-	const done = ports.passSegments({ id, text: from.text }, { id: input.to, text: to.text }, ids, { place, redraw, move: kind === 'mv' }, scenes, freshId);
+	const target = input.to;
+	const to = target === id ? from : load(target);
+	const done = ports.passSegments({ id, text: from.text }, { id: target, text: to.text }, ids, { place, redraw, move: kind === 'mv' }, scenes, freshId);
 	if (!done.ok) throw new Error(cell(done.message));
+	/** 받는 덱을 쓰기 전으로 되돌린다. 그사이 원본에서 구간이 빠졌으면 두 덱 모두에서 사라지므로 두고, 남이 고친 받는 덱도 덮지 않는다. */
+	const takeBack = () => {
+		try {
+			if (!ports.editSegments({ id, text: load(id).text }, ids, { kind: 'rm' }, scenes, freshId).ok) return false;
+			replaceDeckFile(site, target, Buffer.from(done.text), to.bytes);
+			return true;
+		} catch {
+			return false;
+		}
+	};
 	// 받는 덱을 먼저 쓴다. 사이에 끊겨도 구간이 사라지지 않고 두 덱에 남는다.
 	if (done.left !== null && !load(id).bytes.equals(from.bytes)) throw edited(id);
-	write(input.to, to.bytes, done.text);
-	console.log(line(input.to, ...count('넣음', done)));
+	write(target, to.bytes, done.text);
+	const added = line(target, ...count('넣음', done));
 	if (done.left !== null) {
 		try {
 			write(id, from.bytes, done.left);
 		} catch (cause) {
-			// 고른 id는 덱에 있는 것뿐이고 셸이 풀어 읽는 글자가 있으면 따옴표로 싼다.
-			const names = ids.map((name) => /^[\w.-]+$/.test(name) ? name : `'${name.replaceAll("'", String.raw`'\''`)}'`);
-			const again = [hub, 'deck segment rm', id, ...(ids.some((name) => name.startsWith('-')) ? ['--'] : []), ...names].join(' ');
-			// 같은 이동을 다시 실행하면 받는 덱에 구간이 두 벌 들어간다. 다시 실행하라는 말은 뺀다.
 			const why = !(cause instanceof Error) ? String(cause) : 'fact' in cause ? String(cause.fact) : cause.message;
-			throw new Error(`${why} 구간이 두 덱에 남았습니다. 이동을 다시 실행하지 말고 ${again} 명령으로 원본에서 빼세요.`, { cause });
+			if (takeBack()) throw new Error(cell(`${why} 받는 덱에 넣은 구간은 도로 뺐습니다. 같은 명령을 다시 실행하세요.`), { cause });
+			console.log(added);
+			// 다시 옮기면 받는 덱에 두 벌이 되고, 어느 덱의 구간을 그사이 고쳤는지는 알 수 없다.
+			throw new Error([
+				cell(`${why} 구간이 두 덱에 남았습니다. 이동을 다시 실행하지 말고, 두 덱의 구간을 비교해 한쪽에서 빼세요.`),
+				line('원본에서 빼기', removal(hub, id, ids)),
+				line('받는 덱에서 빼기', removal(hub, target, done.ids))
+			].join('\n'), { cause });
 		}
-		console.log(line(id, `구간 ${done.count}개 뺌`));
 	}
+	console.log(added);
+	if (done.left !== null) console.log(line(id, `구간 ${done.count}개 뺌`));
 	linked(done);
 	return 0;
 }

@@ -77,7 +77,7 @@ hub deck segment cp forum method result --to seminar --after opening
 - When the decks differ in shape, segments keep the shape they were made in. Add `--fit redraw` to redraw them for the receiving deck.
 - The command refuses a deck that already has errors. Run `hub deck check <id>` and fix them. If it names a missing scene you have just written, run `hub save` first. If the work copy was saved in the meantime, run the same command again.
 - A deck can be saved only up to 512 KiB. A command that would grow it past that writes nothing, so remove segments or split the deck.
-- A move to another deck writes the receiving deck first. If the second write fails, the segments are in both decks. Run the `hub deck segment rm` command it prints. Do not repeat the move.
+- A move to another deck writes the receiving deck first. If the second write fails, it takes the segments back out of the receiving deck. Run the same command again. If it cannot take them back, it says that the segments are in both decks and prints two `hub deck segment rm` commands. Do not repeat the move. Compare the segments and run one of the two.
 
 `hub deck history forum` lists versions of the deck, newest first, with the segments each one changed. `hub deck history` alone lists decks deleted from live. `hub deck restore forum <commit>` puts one back. For a deck that exists it changes only `deck.json`. For a deleted deck it restores the whole folder, and the commit that deleted it works too. Unsaved edits to that `deck.json` are replaced, so run `hub save` first if you may want them. If the commit is only in live, run `hub catchup` first. Then run `hub deck check forum` and land the change.
 

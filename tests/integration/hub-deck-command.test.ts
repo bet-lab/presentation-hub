@@ -26,7 +26,9 @@ const fresh = (stdout: string) => /새 id (.+)$/m.exec(stdout)?.[1]?.split(', ')
 const labels = (text: string) => JSON.parse(text).segments.map(({ props }: SegmentJson) => props.label);
 const notOwner = '파일 편집 권한이 없습니다. hub try로 실험을 먼저 이어받으세요.';
 const stale = '그사이 작업 사본이 저장되어 커밋이 달라졌습니다. 같은 명령을 다시 실행하세요.';
-const left = (command: string) => `구간이 두 덱에 남았습니다. 이동을 다시 실행하지 말고 ${command} 명령으로 원본에서 빼세요.`;
+const back = '받는 덱에 넣은 구간은 도로 뺐습니다. 같은 명령을 다시 실행하세요.';
+const left = (origin: string, ids: string, made: string) => '구간이 두 덱에 남았습니다. 이동을 다시 실행하지 말고, 두 덱의 구간을 비교해 한쪽에서 빼세요.\n' +
+	`원본에서 빼기 · HUB_SERVER=${origin} hub deck segment rm talk ${ids}\n받는 덱에서 빼기 · HUB_SERVER=${origin} hub deck segment rm other ${made}\n`;
 
 /** 명령이 만든 id로 편집기의 연산을 되풀이한다. 새 id를 뺀 모든 바이트가 편집기에서 나온다. */
 function replay(result: DeckJson, ids: string[]) {
@@ -104,30 +106,57 @@ describe('hub deck segment', () => {
 		expect(JSON.parse(await read('talk')).title).toBe('저장 전');
 	}, 60_000);
 
-	it('원본을 쓰지 못하면 구간이 두 덱에 남고 빼는 명령을 알린다', async () => {
-		const { segment, read, root, origin } = await setup();
+	it('원본을 쓰지 못하면 받는 덱을 도로 되돌리고, 막은 까닭을 없애면 같은 명령이 옮긴다', async () => {
+		const { segment, read, root } = await setup();
+		const move = () => segment('mv', 'talk', 'c', 'a', '--to', 'other', '--last');
 		await chmod(join(root, 'decks/talk'), 0o555);
-		const done = await segment('mv', 'talk', 'c', 'a', '--to', 'other', '--last').finally(() => chmod(join(root, 'decks/talk'), 0o755));
-		expect(done.code).toBe(1);
-		expect(done.stdout).toMatch(/^other · 구간 2개 넣음 · 새 id /);
-		expect(done.stderr).toContain(left(`HUB_SERVER=${origin} hub deck segment rm talk c a`));
-		expect(await read('talk')).toBe(seed[file('talk')]);
+		const done = await move().finally(() => chmod(join(root, 'decks/talk'), 0o755));
+		expect(done).toEqual({ code: 1, stdout: '', stderr: expect.stringMatching(new RegExp(`EACCES.* ${back}\\n$`)) });
+		for (const id of ['talk', 'other']) expect(await read(id)).toBe(seed[file(id)]);
+		expect((await move()).code).toBe(0);
+		expect(labels(await read('talk'))).toEqual(['b', 'd']);
 		expect(labels(await read('other'))).toEqual(['x', 'y', 'a', 'c']);
 	}, 60_000);
 
-	it('받는 덱을 쓴 뒤 원본이 바뀌면 다시 실행하라고 하지 않고, 알려 준 명령이 원본에서만 뺀다', async () => {
-		const { segment, read, root, origin, shell } = await setup();
-		const restore = afterDeckWrite(join(root, file('talk')), formatDeck({ ...talk, title: '그사이 편집' }));
-		const done = await segment('mv', 'talk', 'c', 'a', '--to', 'other', '--last');
+	it('받는 덱을 쓴 뒤 원본의 그 구간을 남이 고치면 둘 다 두고, 다시 실행하면 고친 것이 옮겨 간다', async () => {
+		const { segment, read, root } = await setup();
+		const fixed = formatDeck({ ...talk, segments: [row('a', { props: { label: '그사이 고친 글' } }), ...talk.segments.slice(1)] });
+		const restore = afterDeckWrite(join(root, file('talk')), fixed);
+		const move = () => segment('mv', 'talk', 'c', 'a', '--to', 'other', '--last');
+		const done = await move();
 		restore();
-		const command = `HUB_SERVER=${origin} hub deck segment rm talk c a`;
+		expect(done).toEqual({ code: 1, stdout: '', stderr: `hub: 그사이 decks/talk/deck.json이 바뀌어 고치지 않았습니다. ${back}\n` });
+		expect(await read('talk')).toBe(fixed);
+		expect(await read('other')).toBe(seed[file('other')]);
+		expect((await move()).code).toBe(0);
+		expect(labels(await read('other'))).toEqual(['x', 'y', '그사이 고친 글', 'c']);
+	}, 60_000);
+
+	it('그사이 원본에서 그 구간이 빠졌으면 받는 덱에 넣은 구간을 도로 빼지 않는다', async () => {
+		const { segment, read, root, origin } = await setup();
+		const rest = formatDeck({ ...talk, segments: talk.segments.slice(1) });
+		const restore = afterDeckWrite(join(root, file('talk')), rest);
+		const done = await segment('mv', 'talk', 'a', '--to', 'other', '--last');
+		restore();
 		expect(done.code).toBe(1);
-		expect(done.stderr).toBe(`hub: 그사이 decks/talk/deck.json이 바뀌어 고치지 않았습니다. ${left(command)}\n`);
-		const received = await read('other');
-		expect(await shell(command)).toMatchObject({ code: 0, stderr: '', stdout: expect.stringMatching(/^talk · 구간 2개 지움\n/) });
-		expect(await read('other')).toBe(received);
-		expect(labels(await read('talk'))).toEqual(['b', 'd']);
-		expect(JSON.parse(await read('talk')).title).toBe('그사이 편집');
+		expect(done.stderr).toContain(left(origin, 'a', fresh(done.stdout).join(' ')));
+		expect(await read('talk')).toBe(rest);
+		expect(labels(await read('other'))).toEqual(['x', 'y', 'a']);
+	}, 60_000);
+
+	it('원본이 막힌 사이 받는 덱을 남이 고쳤으면 덮지 않고, 안내에 id의 제어 문자를 그대로 내지 않는다', async () => {
+		const { segment, read, root } = await setup();
+		const mark = '\u001b[31m가짜';
+		await put(root, { [file('talk')]: formatDeck({ ...talk, segments: [row(mark), row('b')] }) });
+		const theirs = formatDeck({ ...other, title: '그사이 편집' });
+		const restore = afterDeckWrite(join(root, file('other')), theirs);
+		await chmod(join(root, 'decks/talk'), 0o555);
+		const done = await segment('mv', 'talk', mark, '--to', 'other', '--last').finally(() => chmod(join(root, 'decks/talk'), 0o755));
+		restore();
+		expect(done.code).toBe(1);
+		expect(done.stderr).toContain("hub deck segment rm talk ' [31m가짜'\n");
+		expect(done.stderr.replaceAll('\n', '')).not.toMatch(/\p{Cc}/u);
+		expect(await read('other')).toBe(theirs);
 	}, 60_000);
 
 	it('묻는 동안 허브가 실험을 이어받으면 덱을 고치지도 되살리지도 않는다', async () => {
@@ -151,18 +180,25 @@ describe('hub deck segment', () => {
 		await expect(stat(join(root, 'decks/talk'))).rejects.toThrow('ENOENT');
 	}, 120_000);
 
-	it('받는 덱을 쓴 뒤 편집 주체가 바뀌면 원본을 쓰지 않는다', async () => {
-		const { segment, read, origin, take, registry } = await setup();
+	it('받는 덱을 쓴 뒤 편집 주체가 바뀌면 두 덱을 더 쓰지 않고, 알려 준 명령이 한쪽에서만 뺀다', async () => {
+		const { segment, read, origin, take, registry, shell } = await setup();
 		await take('hub');
 		const held = await readFile(registry, 'utf8');
 		await take('files');
+		const mine = await readFile(registry, 'utf8');
 		const restore = afterDeckWrite(registry, held);
 		const done = await segment('mv', 'talk', 'a', '--to', 'other', '--last');
 		restore();
 		expect(done.code).toBe(1);
-		expect(done.stderr).toBe(`hub: ${notOwner} ${left(`HUB_SERVER=${origin} hub deck segment rm talk a`)}\n`);
+		expect(done.stdout).toMatch(/^other · 구간 1개 넣음 · 새 id /);
+		expect(done.stderr).toBe(`hub: ${notOwner} ${left(origin, 'a', fresh(done.stdout).join(' '))}`);
 		expect(await read('talk')).toBe(seed[file('talk')]);
 		expect(labels(await read('other'))).toEqual(['x', 'y', 'a']);
+		// 허브는 저장하지 않은 변경이 있는 실험을 넘기지 않으므로 등록만 되돌린다.
+		await writeFile(registry, mine);
+		const command = /^받는 덱에서 빼기 · (.+)$/m.exec(done.stderr)?.[1] ?? '';
+		expect(await shell(command)).toEqual({ code: 0, stderr: '', stdout: 'other · 구간 1개 지움\n' });
+		for (const id of ['talk', 'other']) expect(await read(id)).toBe(seed[file(id)]);
 	}, 60_000);
 
 	it('확인하는 동안 자동 저장이 커밋하면 처음부터 다시 묻고 고친다', async () => {

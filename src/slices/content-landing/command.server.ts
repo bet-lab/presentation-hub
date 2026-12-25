@@ -57,8 +57,9 @@ const USAGE = [
 ].join('\n');
 const UNKNOWN = '라이브 HEAD와 허브의 쓰기 복구 상태를 확인하세요. 중단 원인을 없앤 뒤 같은 hub land 명령을 다시 실행하면 복구부터 진행합니다. 시작 복구가 막혔다면 서버를 다시 시작하세요.';
 
-/** 이어서 실행할 명령의 앞부분이다. 기본 주소가 아니면 서버를 붙인다. */
-const hubCommand = (server: URL) => server.origin === DEFAULT_SERVER ? 'hub' : `HUB_SERVER=${server.origin} hub`;
+/** 이어서 실행할 명령의 앞부분이다. 같은 셸의 hub가 다른 서버를 고를 수 있으면 서버를 붙인다. */
+export const hubCommand = (server: URL, env: NodeJS.ProcessEnv) =>
+	server.origin === DEFAULT_SERVER && (env.HUB_SERVER ?? DEFAULT_SERVER) === DEFAULT_SERVER ? 'hub' : `HUB_SERVER=${server.origin} hub`;
 
 const isLoopback = (url: URL) => ['127.0.0.1', '[::1]', 'localhost'].includes(url.hostname);
 
@@ -302,7 +303,7 @@ async function ownCommand(args: string[], env: NodeJS.ProcessEnv, cwd: string, p
 		if (server.protocol !== 'http:' || server.hostname !== '127.0.0.1') {
 			throw new Error('같은 기기의 허브에 설정된 127.0.0.1 HTTP 주소로 실행하세요.');
 		}
-		return { ask: (command) => experiment(server, command, staleError()), hub: hubCommand(server) };
+		return { ask: (command) => experiment(server, command, staleError()), hub: hubCommand(server, env) };
 	};
 	switch (group + ' ' + name) {
 		case 'deck segment': return deckSegment(own, cwd, env, connect, ports.segments);
@@ -353,7 +354,7 @@ export async function hubMain(args: string[], env: NodeJS.ProcessEnv, cwd: strin
 			const client = {
 				checkVersion: () => checkVersion(server),
 				send: (command: DropCommandJson) => post(server, HUB_DROP_PATH, command),
-				hub: hubCommand(server)
+				hub: hubCommand(server, env)
 			};
 			if (action === 'restore') return await restore(first, second, client);
 			if (second !== undefined) throw new Error(USAGE);
