@@ -11,7 +11,7 @@
 	import * as SidebarPart from '$hub-ui/ui/sidebar/index.ts';
 	import CommandPalette from './CommandPalette.svelte';
 	import Header from './Header.svelte';
-	import { choosingAt, pageAt, titleAt } from './pages.values.ts';
+	import { choosingAt, editingAt, pageAt, titleAt } from './pages.values.ts';
 	import ShortcutTable from './ShortcutTable.svelte';
 	import ShellKeys from './ShellKeys.svelte';
 	import { CHOOSE_SHORTCUTS, EDIT_SHORTCUTS, ModifierKeyLabel, shortcutsOf } from './shortcuts.values.ts';
@@ -21,6 +21,7 @@
 	import { paletteScenesOf, type LayoutGeneration } from './shell-generation.wire.ts';
 	import type { ShellSettingsJson } from './shell-settings.wire.ts';
 	import type { ShellWorkspaceJson } from './shell-workspace.wire.ts';
+	import { createSidebarOpen } from './sidebar-open.svelte.ts';
 	import { SidebarWidth } from './sidebar-width.values.ts';
 	import WriteReview from './WriteReview.svelte';
 	import { shareWriteState } from './write-state.client.ts';
@@ -52,9 +53,12 @@
 	let writeStopped = $state<boolean | null>(null);
 	shareWriteState(() => workspace === null ? writeStopped : null);
 	let main: HTMLElement | null = $state(null);
-	let open = $state(untrack(() => settings.open));
+	const editing = $derived(editingAt(page.route.id));
+	const sidebar = untrack(() => createSidebarOpen(settings, () => editing));
 	let width = $state(untrack(() => SidebarWidth.clamped(settings.width)));
 	let resizing = $state(false);
+	/** 화면을 옮겨 폭이 달라지는 동안. 사이드바는 움직이지 않고 그 화면의 폭으로 바로 선다 */
+	let moving = $state(false);
 	let paletteOpen = $state(false);
 	let tableOpen = $state(false);
 	// 수정자 글자는 브라우저가 알리는 플랫폼 이름으로 정하므로 하이드레이션 뒤에 안다
@@ -62,6 +66,15 @@
 
 	onMount(() => {
 		modifier = ModifierKeyLabel.forPlatform(navigator.platform);
+	});
+
+	$effect.pre(() => {
+		void editing;
+		moving = true;
+	});
+	$effect(() => {
+		// 달라진 폭을 움직임 없이 먼저 셈하게 한 뒤에 움직임을 돌려준다
+		if (moving && main?.offsetWidth !== undefined) moving = false;
 	});
 
 	// 작업 공간 화면에서는 어떤 링크도 포인터를 올리는 것만으로 서버 데이터를 미리 읽지 않는다. 미리 읽기는 그 작업 공간을 열어
@@ -80,11 +93,11 @@
 	});
 </script>
 
-<!-- 끄는 동안에는 사이드바의 너비 움직임을 꺼 손잡이가 포인터를 바로 따른다 -->
+<!-- 끄는 동안과 화면을 옮길 때에는 사이드바의 너비 움직임을 끈다. 손잡이가 포인터를 바로 따르고, 새 화면은 처음부터 제 폭으로 선다 -->
 <SidebarPart.Provider
-	bind:open
+	bind:open={sidebar.current}
 	style="--sidebar-width: {width.px}px; --sidebar-width-icon: var(--spacing-sidebar-icon);"
-	class={resizing ? '**:data-[slot=sidebar-container]:transition-none **:data-[slot=sidebar-gap]:transition-none' : ''}
+	class={resizing || moving ? '**:data-[slot=sidebar-container]:transition-none **:data-[slot=sidebar-gap]:transition-none' : ''}
 >
 	<ShellKeys {current} bind:paletteOpen bind:tableOpen />
 	<Sidebar {current} {workspace} {modifier} bind:width bind:resizing onfind={() => (paletteOpen = true)} />

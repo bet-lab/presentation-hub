@@ -91,6 +91,9 @@ export const pageAt = (routeId: string | null): HubPage | null => PAGES.find((pa
 /** 덱 하나의 버전 고르기 화면인지. 편집 화면과 같은 저장과 이력을 쓰지만 하는 일은 버전을 견주고 바꾸는 것뿐이다 */
 export const choosingAt = (routeId: string | null): boolean => routeId !== null && DECKS.route.holds(routeId) && routeId.endsWith('/[id]/versions');
 
+/** 덱 하나의 편집 화면인지 */
+export const editingAt = (routeId: string | null): boolean => routeId !== null && DECKS.route.holds(routeId) && routeId.endsWith('/[id]/edit');
+
 /** 머리줄의 제목. 비교 화면은 실험에만 있어 페이지 목록에 올리지 않는다 */
 export const titleAt = (routeId: string | null): string =>
 	routeId === '/(hub)/w/[name]/changes' ? '바뀐 구간' : choosingAt(routeId) ? '버전 고르기' : pageAt(routeId)?.label ?? '';

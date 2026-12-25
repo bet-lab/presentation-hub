@@ -182,6 +182,6 @@
 
 <style>
 	section { container-type: inline-size; }
-	.stage-body { padding: clamp(0.75rem, 2vw, 2rem); }
+	.stage-body { padding: clamp(0.75rem, 2vw, 2rem) 0.75rem; }
 	.cover :global([data-picture]) { height: 100%; border: 0; }
 </style>
