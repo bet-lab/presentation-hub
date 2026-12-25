@@ -321,6 +321,20 @@ describe('발표자 보기 화면', () => {
 		expect(v.text('.ph-presenter-place-now')).toBe('2');
 	});
 
+	it('마우스나 손가락으로 누른 단추에는 초점을 남기지 않아 스페이스가 다음 자리로 넘기고, 키보드로 누른 단추에는 남긴다', () => {
+		const v = open();
+		v.state({ at: 1 });
+		const buttons = [v.prev, v.next, v.q<HTMLButtonElement>('.ph-presenter-reset'), v.stops()[4]];
+		const focusAfter = (detail: number) =>
+			buttons.map((button) => {
+				button?.focus();
+				button?.dispatchEvent(new MouseEvent('click', { detail, bubbles: true, cancelable: true }));
+				return document.activeElement === button;
+			});
+		expect(focusAfter(1)).toEqual([false, false, false, false]);
+		expect(focusAfter(0)).toEqual([true, true, true, true]);
+	});
+
 	it('이어지기 전에 누른 키는 보내지 않는다', () => {
 		const v = open();
 		v.key('ArrowRight');

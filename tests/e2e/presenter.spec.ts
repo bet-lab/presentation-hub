@@ -145,6 +145,23 @@ test.describe('발표자 보기', () => {
 		await expectBoth(page, presenter, 4);
 	});
 
+	test('마우스로 단추를 누른 뒤의 스페이스는 그 단추를 다시 누르지 않고 다음 자리로 넘긴다', async ({ page }) => {
+		await openStage(page, TOKEN, 2);
+		const presenter = await openByKey(page);
+		await expectBoth(page, presenter, 2);
+		await presenter.getByRole('button', { name: '이전', exact: true }).click();
+		await expectBoth(page, presenter, 1);
+		await presenter.keyboard.press('Space');
+		await expectBoth(page, presenter, 2);
+		await presenter.locator('.ph-presenter-reset').click();
+		await presenter.keyboard.press('Space');
+		await expectBoth(page, presenter, 3);
+		await presenter.locator('.ph-presenter-stop[data-at="5"]').click();
+		await expectBoth(page, presenter, 5);
+		await presenter.keyboard.press('Space');
+		await expectBoth(page, presenter, 6);
+	});
+
 	test('모핑 도중 발표자 보기에서 다음을 누르면 두 창과 새로 연 해시가 건너뛴 뒤의 자리에 선다', async ({ page }) => {
 		await openStage(page, TOKEN, 3);
 		const presenter = await openByKey(page);
