@@ -1,6 +1,6 @@
 /** 라이브에 있는 최종본은 라이브에서만 고치고 지운다. 실험을 합친 결과가 그것을 바꾸면 합치지 않는다. */
 import { gitText } from '../../platform/git.server.ts';
-import { changesOf } from './experiment-compare.server.ts';
+import { ancestorOf, changesOf } from './experiment-compare.server.ts';
 import { finalFolder, listFinals, openStored } from './final-store.server.ts';
 import { finalPath } from './final.wire.ts';
 
@@ -21,10 +21,15 @@ export async function heldFinals(root: string, { live, head }: { live: string; h
 	const kept = new Set([...files.sizes.keys()].map((path) => finalPath(path)?.id));
 	const own = touched.filter(({ id }) => kept.has(id));
 	if (!own.length) return [];
-	// 실험의 파일이 다른 기기의 라이브와 같으면 그 기기에서 고치거나 지운 것이다. 동기화가 충돌을 풀려고 만든 실험에 이런 변경이 있다.
+	// 다른 기기의 라이브가 공통 커밋 뒤에 바꾼 그대로면 그 기기에서 고치거나 지운 것이다. 동기화가 충돌을 풀려고 만든 실험에 이런 변경이 있다.
+	// 그 라이브에 없는 것만으로는 지웠다고 보지 않는다. 아직 원격에 올리지 않은 최종본도 거기에 없다.
 	const tips = await gitText(root, ['for-each-ref', '--format=%(objectname)', 'refs/remotes/*/main']);
-	const elsewhere = await Promise.all([...new Set(tips.split('\n').filter(Boolean))].map((tip) => changesOf(root, tip, head)));
-	const held = new Set(own.filter(({ path }) => elsewhere.every((edited) => edited.has(path))).map(({ id }) => id));
+	const elsewhere = await Promise.all([...new Set(tips.split('\n').filter(Boolean))].map(async (tip) => {
+		const theirs = await changesOf(root, await ancestorOf(root, { live, head: tip }), tip);
+		const edited = await changesOf(root, tip, head);
+		return (path: string) => theirs.has(path) && !edited.has(path);
+	}));
+	const held = new Set(own.filter(({ path }) => !elsewhere.some((made) => made(path))).map(({ id }) => id));
 	if (!held.size) return [];
 	const { finals } = await listFinals(files);
 	const names = new Map(finals.map(({ record }) => [record.id, record.name]));

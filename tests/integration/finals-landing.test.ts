@@ -58,6 +58,15 @@ it('실험이 라이브의 최종본을 지우거나 고치면 비교와 합치�
 		await f.edit({});
 		expect(codes(await f.changes()), reason).toEqual([]);
 	}
+
+	// 원격은 최종본을 보관하기 전의 라이브에 머물러 있다. 거기에 없다고 다른 기기가 지운 것으로 보지 않는다.
+	await f.git('update-ref', 'refs/remotes/origin/main', (await f.git('rev-list', '--max-parents=0', 'HEAD')).trim());
+	await change(f.work, { finals: null });
+	await f.edit({});
+	expect(codes(await f.changes())).toEqual(['finals']);
+	expect((await f.land()).status).toBe(422);
+	await f.trial('restore', '--source=main', '--', 'finals');
+	await f.edit({});
 	expect(await f.tip(f.git)).toBe(live);
 	expect([f.checked, f.finals.changed]).toEqual([[], 0]);
 
