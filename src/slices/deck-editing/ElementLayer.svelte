@@ -14,8 +14,8 @@
 
 	let { view, actions, frame, tool }: EditorPart & { frame: HTMLIFrameElement; tool: ElementTool } = $props();
 	type Point = { x: number; y: number };
-	/** 누른 손. at은 누른 자리(장면의 px)이고, tap이면 움직이지 않고 뗄 때 그 자리를 고른다 */
-	type Press = { id: number; kind: Drag['kind']; at: Point; client: Point; tap: boolean; moved: boolean };
+	/** 누른 손. at은 누른 자리(장면의 px)이고, tap이면 움직이지 않고 뗄 때 그 자리를 고른다. held는 끌기를 잡은 적이 있는지다 */
+	type Press = { id: number; kind: Drag['kind']; at: Point; client: Point; tap: boolean; moved: boolean; held: boolean };
 	const START_PX = 4;
 	const STICK_PX = 5;
 	/** 단 경계로 치는 거리(화면 px) */
@@ -89,7 +89,7 @@
 			last = event.timeStamp;
 			const inside = tool.box !== null && isInside(tool.box, at);
 			const isTouch = event.pointerType === 'touch';
-			press = { id: event.pointerId, kind, at, client: { x: event.clientX, y: event.clientY }, tap: kind === 'move' && (inside || isTouch) && !again, moved: false };
+			press = { id: event.pointerId, kind, at, client: { x: event.clientX, y: event.clientY }, tap: kind === 'move' && (inside || isTouch) && !again, moved: false, held: false };
 			if (kind === 'move' && !inside && !isTouch) tool.pick(at);
 			cover.setPointerCapture(event.pointerId);
 		}, options);
@@ -108,8 +108,9 @@
 			const distance = Math.hypot(event.clientX - press.client.x, event.clientY - press.client.y);
 			if (!press.moved && distance < START_PX) return;
 			press.moved = true;
-			// 누르며 고른 요소를 무대가 재고 나면 그때부터 끈다
-			if (tool.dragging || tool.grab(press.kind, STICK_PX / at.scale)) tool.drag({ x: at.x - press.at.x, y: at.y - press.at.y }, event.shiftKey);
+			// 누르며 고른 요소를 무대가 재고 나면 그때부터 끈다. 잡은 뒤에 바깥 변경이나 되돌리기가 버린 끌기는 다시 잡지 않는다
+			press.held ||= tool.grab(press.kind, STICK_PX / at.scale);
+			if (press.held) tool.drag({ x: at.x - press.at.x, y: at.y - press.at.y }, event.shiftKey);
 		}, options);
 
 		const lift = (event: PointerEvent, keep: boolean) => {

@@ -443,6 +443,37 @@ test('멈춤점마다 서는 제목을 옮긴 뒤 같은 장면에 적용하면 
 	});
 });
 
+test('끄는 중에 ⌘Z를 누르면 그 끌기는 끝난 것이라, 더 움직이고 놓아도 저장하지 않는다', async ({ page, controls }) => {
+	await columns(page, controls);
+	const title = said(page, TITLE);
+	const at = await pick(page, TITLE);
+	const from = await box(title);
+	await controls.save('setAdjust', () => cover(page).press('Shift+ArrowDown'), (_, deck) => {
+		expect(adjust(deck)).toEqual([{ at: '/title', move: [0, 10] }]);
+		return Promise.resolve();
+	});
+	await controls.save('undo', async () => {
+		await page.mouse.move(at.x, at.y);
+		await page.mouse.down();
+		await page.mouse.move(at.x + 60, at.y + 20, { steps: 5 });
+		await expect.poll(async () => (await box(title)).x - from.x).toBeGreaterThan(50);
+		await page.keyboard.press('ControlOrMeta+z');
+		await expect.poll(async () => Math.abs((await box(title)).x - from.x)).toBeLessThan(1);
+		// 새 그림에서 요소를 다시 잰 뒤에도 잡지 않는다
+		await expect(field(page, 'y')).toHaveValue('0');
+		await page.waitForTimeout(500);
+		for (const x of [62, 70, 80]) await page.mouse.move(at.x + x, at.y + 20);
+		await page.waitForTimeout(300);
+		expect(Math.abs((await box(title)).x - from.x)).toBeLessThan(1);
+		await page.mouse.up();
+	}, (_, deck) => {
+		expect(adjust(deck)).toBeUndefined();
+		return Promise.resolve();
+	});
+	await expect(button(page, '다시 실행')).toBeEnabled();
+	await expect(panel(page)).toContainText(TITLE);
+});
+
 test.describe('손가락으로 쓰는 좁은 화면', () => {
 	test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
