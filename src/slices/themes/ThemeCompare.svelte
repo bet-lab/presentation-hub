@@ -95,13 +95,17 @@
 		let retry: ReturnType<typeof setTimeout> | undefined;
 		// 첫 조회 뒤로 놓친 알림이 있을 수 있으면 연결이 열릴 때 다시 읽는다.
 		let missed = false;
-		let greeted = false;
+		// 구독할 때의 인사는 지금 상태일 뿐 바뀌었다는 뜻이 아니다. 첫 조회 뒤에 빠진 알림은 구독한 때의 판으로 가린다.
+		const greeted = (event: Event) => event instanceof MessageEvent && event.lastEventId.startsWith('greeting:');
 		const metadata = () => { revision++; void session.refresh(); };
 		const redraw = () => { metadata(); reload++; };
 		function connect() {
 			events = openEvents(eventsUrl);
 			events.addEventListener('library', metadata);
-			events.addEventListener('decks', redraw);
+			events.addEventListener('decks', (event) => { if (!greeted(event)) redraw(); });
+			events.addEventListener('subscribed', async (event) => {
+				if (event instanceof MessageEvent && await session.missed(event.lastEventId)) redraw();
+			});
 			events.addEventListener('open', () => {
 				if (missed) redraw();
 				missed = true;
@@ -117,8 +121,7 @@
 				const id = event instanceof MessageEvent && built(event.data);
 				if (!id) return;
 				latest = id;
-				if (greeted || id !== generation?.id) redraw();
-				greeted = true;
+				if (!greeted(event) || id !== generation?.id) redraw();
 			});
 		}
 		void session.refresh();

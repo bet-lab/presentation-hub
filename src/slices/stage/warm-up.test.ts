@@ -77,7 +77,7 @@ describe('미리 받는 때', () => {
 		expect(await time.fire()).toBe(WARM_UP_REST_MS);
 		expect(done).toEqual([1]);
 		expect(time.waiting()).toBe(WARM_UP_GAP_MS);
-		warm.leave();
+		warm.leave(0);
 		expect(time.waiting()).toBeNull();
 		warm.stand(0);
 		expect(await time.fire()).toBe(WARM_UP_REST_MS);
@@ -95,7 +95,7 @@ describe('미리 받는 때', () => {
 		await time.fire();
 		expect(done).toEqual([3]);
 		expect(time.waiting()).toBeNull();
-		warm.leave();
+		warm.leave(0);
 		warm.stand(3);
 		await time.fire();
 		await time.fire();
@@ -103,24 +103,59 @@ describe('미리 받는 때', () => {
 		expect(time.waiting()).toBeNull();
 	});
 
-	it('이동을 시작하면 받던 파일을 끊고, 다음 자리에서 쉬었다가 그 파일부터 다시 받는다', async () => {
+	it('받던 파일을 쓰는 구간의 곁으로 가면 끊고, 그 구간을 떠난 뒤 나머지를 받고 나서 다시 받는다', async () => {
 		const time = clock();
 		const asked: string[] = [];
 		let slow = true;
 		const warm = createWarmUp([
 			far((signal) => { asked.push('영상'); return slow ? endless(signal) : Promise.resolve(); }),
+			{ segments: new Set([20]), run: async () => { asked.push('그림'); } }
+		], time);
+		warm.stand(0);
+		await time.fire();
+		warm.leave(8);
+		warm.stand(8);
+		await flush();
+		slow = false;
+		expect(await time.fire()).toBe(WARM_UP_REST_MS);
+		expect(asked).toEqual(['영상', '그림']);
+		expect(time.waiting()).toBeNull();
+		warm.leave(0);
+		warm.stand(0);
+		await time.fire();
+		expect(asked).toEqual(['영상', '그림', '영상']);
+	});
+
+	it('다른 곳으로 가면 받던 파일을 끝까지 받고, 닿아 쉰 뒤에 나머지를 받는다', async () => {
+		const time = clock();
+		const video = Promise.withResolvers<void>();
+		const asked: string[] = [];
+		const warm = createWarmUp([
+			far((signal) => { asked.push('영상'); signal.addEventListener('abort', () => video.reject(signal.reason)); return video.promise; }),
 			far(async () => { asked.push('그림'); })
 		], time);
 		warm.stand(0);
 		await time.fire();
-		warm.leave();
-		warm.stand(0);
+		for (const to of [1, 2, 3]) {
+			warm.leave(to);
+			warm.stand(to);
+			await flush();
+			expect(time.waiting()).toBeNull();
+		}
+		video.resolve();
 		await flush();
-		expect(time.waiting()).toBe(WARM_UP_REST_MS);
-		slow = false;
+		expect(await time.fire()).toBe(WARM_UP_REST_MS);
+		expect(asked).toEqual(['영상', '그림']);
+	});
+
+	it('이동을 알리지 않고 선 자리가 바뀌어도 새 자리에서 무대가 올린 파일은 받지 않는다', async () => {
+		const time = clock();
+		const done: string[] = [];
+		const warm = createWarmUp([far(async () => { done.push('하나'); })], time);
+		warm.stand(0);
+		warm.stand(9);
 		await time.fire();
-		await time.fire();
-		expect(asked).toEqual(['영상', '영상', '그림']);
+		expect(done).toEqual([]);
 	});
 
 	it('끊을 수 없는 받기가 이동하는 사이에 끝나면 다음 자리에 닿아 쉰 뒤에 이어 받는다', async () => {
@@ -130,7 +165,7 @@ describe('미리 받는 때', () => {
 		const warm = createWarmUp([far(() => first.promise), far(async () => { done.push('둘'); })], time);
 		warm.stand(0);
 		await time.fire();
-		warm.leave();
+		warm.leave(0);
 		first.resolve();
 		await flush();
 		expect(time.waiting()).toBeNull();

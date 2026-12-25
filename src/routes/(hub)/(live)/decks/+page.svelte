@@ -5,11 +5,12 @@
 	import { createDeckFile, deckIdIssue, deleteDeckFile, restoreDeckFile } from '../../../../slices/deck-editing/index.ts';
 	import { resolve } from '$app/paths';
 	import { LiveDeckList } from '../../../../slices/deck-catalog/index.ts';
-	import { createViewState, currentGeneration } from '../../../../slices/hub-shell/index.ts';
+	import { createViewState, currentGeneration, currentWriteState } from '../../../../slices/hub-shell/index.ts';
 
 	/** 삭제와 되돌리기는 화면을 떠나도 잇는다. 서버가 후보를 검사하는 시간까지 기다린다. */
 	const CHECK_MS = 120_000;
 	const summary = currentGeneration();
+	const writes = currentWriteState();
 
 	const scope = $derived({ signal: getAbortSignal() });
 	const view = createViewState((search, options) => goto(resolve(`/(hub)/(live)/decks${search}`), options));
@@ -21,6 +22,7 @@
 
 <LiveDeckList
 	{summary}
+	writeStopped={writes.stopped}
 	listUrl={resolve('/decks.json')}
 	eventsUrl={resolve('/events')}
 	creation={{

@@ -166,3 +166,59 @@ it('객체 이름·종류·길이·내용·구분자·마지막 경계가 다르
 		await expect(readLibraryFiles(site, head)).rejects.toThrow();
 	}
 });
+
+/** 읽는 동안 띄운 Git의 하위 명령과 본문을 물은 객체다. */
+async function gitDuring<T>(read: () => Promise<T>) {
+	const text = vi.spyOn(git, 'gitText');
+	const bytes = vi.spyOn(git, 'gitBytes');
+	const result = await read();
+	const calls = [...text.mock.calls, ...bytes.mock.calls].map(([, args]) => args.slice(0, 2).join(' '));
+	const asked = bytes.mock.calls.flatMap(([, args, options]) =>
+		args[1] === '--batch' ? String(options?.input).trim().split('\n') : args[1] === 'blob' ? [args[2]] : []);
+	vi.restoreAllMocks();
+	return { result, calls, asked };
+}
+
+it('이미 읽은 커밋은 Git에 다시 묻지 않고 다음 커밋에서는 바뀐 파일만 읽는다. 받은 바이트를 고쳐도 다음 조회는 원문을 준다', async () => {
+	const { site, store, commit } = await fixture();
+	const [kept, before, after] = await Promise.all(['그대로인 항목', '고치기 전', '고친 뒤'].map((text) => store(Buffer.from(text))));
+	const first = await commit([{ path: 'library/items/a.json', oid: kept }, { path: 'library/items/b.json', oid: before }]);
+	const texts = (files: { bytes: Uint8Array }[]) => files.map(({ bytes }) => Buffer.from(bytes).toString());
+	const once = await gitDuring(() => readLibraryFiles(site, first));
+	expect(once.asked).toEqual([kept, before]);
+	once.result[0].bytes.fill(0);
+	const again = await gitDuring(() => readLibraryFiles(site, first));
+	expect(again.calls).toEqual([]);
+	expect(texts(again.result)).toEqual(['그대로인 항목', '고치기 전']);
+	again.result[0].bytes.fill(0);
+	expect(texts(await readLibraryFiles(site, first))).toEqual(['그대로인 항목', '고치기 전']);
+
+	const second = await commit([{ path: 'library/items/b.json', oid: after }]);
+	const next = await gitDuring(() => readLibraryFiles(site, second));
+	expect(next.asked).toEqual([after]);
+	expect(texts(next.result)).toEqual(['그대로인 항목', '고친 뒤']);
+	expect(texts(await readLibraryFiles(site, first))).toEqual(['그대로인 항목', '고치기 전']);
+});
+
+it('기억하는 커밋은 셋, 원문은 32 MiB까지이고 오래 쓰지 않은 것부터 다시 읽는다', async () => {
+	const { site, store, commit } = await fixture();
+	const heads: string[] = [];
+	const blobs: string[] = [];
+	for (let i = 0; i < 5; i++) {
+		blobs.push(await store(Buffer.alloc(7 * 1024 * 1024, 'memory ' + i)));
+		heads.push(await commit([{ path: 'library/items/a.json', oid: blobs[i] }]));
+		await readLibraryFiles(site, heads[i]);
+	}
+	const last = await gitDuring(() => readLibraryFiles(site, heads[4]));
+	expect(last.calls).toEqual([]);
+	expect((await gitDuring(() => readLibraryFiles(site, heads[2]))).calls).toEqual([]);
+	// 넷째로 오래된 커밋은 트리만, 가장 오래된 커밋은 원문까지 다시 읽는다.
+	const older = await gitDuring(() => readLibraryFiles(site, heads[1]));
+	expect(older.calls).toContain('ls-tree --full-tree');
+	expect(older.asked).toEqual([]);
+	expect((await gitDuring(() => readLibraryFiles(site, heads[0]))).asked).toEqual([blobs[0]]);
+
+	const large = await commit([{ path: 'library/items/a.json', oid: await store(Buffer.alloc(9 * 1024 * 1024, 'large')) }]);
+	await readLibraryFiles(site, large);
+	expect((await gitDuring(() => readLibraryFiles(site, large))).asked).toHaveLength(1);
+});

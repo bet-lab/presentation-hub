@@ -49,7 +49,7 @@ const closed = '이 작업 공간의 요청 보기가 끝났습니다.';
 // 줄에 붙는 까닭은 요청 파일이 아니라 대상이 정한다. 덱·참고·테마나 장면이 바뀌면 같은 요청의 까닭도 달라진다.
 const targets = ['decks', 'library', 'build'];
 
-/** 최초 접속과 재접속 모두 연결이 열리기 전에 지나간 알림을 목록 조회로 보충한다. */
+/** 최초 접속과 재접속 모두 연결이 열리기 전에 지나간 알림을 목록 조회로 보충한다. 빠진 알림이 없으면 다시 읽지 않는다. */
 export function createRequestClient(options: RequestClientOptions): RequestClient {
 	const { workspace, publish, base = '', request = fetch, openEvents = (url) => new EventSource(url) } = options;
 	const valid = workspace === null || (typeof workspace === 'string' && workspace.length <= 64 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(workspace));
@@ -59,6 +59,8 @@ export function createRequestClient(options: RequestClientOptions): RequestClien
 	const lifetime = new AbortController();
 	const reads = new Map<string, AbortController>();
 	let listing: AbortController | undefined;
+	/** 마지막 목록 조회를 시작한 때의 판이다. 실패했거나 서버가 판을 싣지 않았으면 null이다. */
+	let latest: Promise<string | null> | undefined;
 	let events: RequestSource | undefined;
 	let retry: ReturnType<typeof setTimeout> | undefined;
 	let started = false;
@@ -73,8 +75,15 @@ export function createRequestClient(options: RequestClientOptions): RequestClien
 	}
 
 	async function refresh() {
-		if (disposed()) return;
-		if (!valid) return show({ error: invalid, loading: false });
+		await (latest = load());
+	}
+
+	async function load(): Promise<string | null> {
+		if (disposed()) return null;
+		if (!valid) {
+			show({ error: invalid, loading: false });
+			return null;
+		}
 		listing?.abort();
 		const current = new AbortController();
 		listing = current;
@@ -83,16 +92,18 @@ export function createRequestClient(options: RequestClientOptions): RequestClien
 			if (response.status !== 200) {
 				const error = await problem(response, false);
 				if (!current.signal.aborted) show({ loading: false, writable: false, held: state.held || response.status >= 500, error: error.message });
-				return;
+				return null;
 			}
 			const list = await readList(response, workspace, state.requests);
-			if (current.signal.aborted) return;
+			if (current.signal.aborted) return null;
 			if (!list) throw new Error(readError);
 			if (state.loading || state.error || state.requests !== list.requests || state.writable !== list.writable || state.held !== list.held) {
 				show({ ...list, loading: false, error: null });
 			}
+			return response.headers.get('X-Hub-Event-Revision');
 		} catch {
 			if (!current.signal.aborted) show({ loading: false, writable: false, held: true, error: readError });
+			return null;
 		}
 	}
 
@@ -106,19 +117,29 @@ export function createRequestClient(options: RequestClientOptions): RequestClien
 			void refresh();
 		});
 	}
-	/** 남긴 요청이 없으면 달라질 까닭도 없다. 구독할 때의 인사는 연결이 열릴 때 읽은 목록에 이미 들어 있다. */
+	/** 남긴 요청이 없으면 달라질 까닭도 없다. 구독할 때의 인사는 지금 상태일 뿐 바뀌었다는 뜻이 아니다. */
 	function targetChanged(event: Event) {
 		if (!state.loading && !state.requests.length) return;
 		if ('lastEventId' in event && String(event.lastEventId).startsWith('greeting:')) return;
 		notice(event);
 	}
 	function connected() {
-		if (state.disconnected) show({ disconnected: false });
+		if (!state.disconnected) return;
+		show({ disconnected: false });
 		void refresh();
+	}
+	/** 구독한 때의 판이 마지막 조회의 판과 같으면 그 사이에 빠진 알림이 없다. 다르거나 판을 모르면 다시 읽는다. */
+	async function subscribed(event: Event) {
+		const reading = latest;
+		const revision = await reading;
+		// 기다리는 사이에 시작한 조회는 구독보다 늦어 빠진 것이 없다.
+		if (latest !== reading) return;
+		if (!revision || !('lastEventId' in event) || event.lastEventId !== 'greeting:' + revision) void refresh();
 	}
 	function detach() {
 		if (!events) return;
 		events.removeEventListener('open', connected);
+		events.removeEventListener('subscribed', subscribed);
 		events.removeEventListener('error', disconnected);
 		events.removeEventListener('requests', notice);
 		if (workspace !== null) events.removeEventListener('request-list', notice);
@@ -139,6 +160,7 @@ export function createRequestClient(options: RequestClientOptions): RequestClien
 		try {
 			events = openEvents(eventsUrl);
 			events.addEventListener('open', connected);
+			events.addEventListener('subscribed', subscribed);
 			events.addEventListener('error', disconnected);
 			events.addEventListener('requests', notice);
 			if (workspace !== null) events.addEventListener('request-list', notice);

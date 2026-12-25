@@ -47,6 +47,18 @@ export function createCaptureBrowser(engine: 'chromium' | 'webkit') {
 	return {
 		withPage,
 		version: async () => engine + '/' + (await get()).version(),
+		running: () => opening !== undefined,
+		/** Playwright는 채널로 띄운 Chrome의 자리를 알려 주지 않아 Chrome에 묻는다. WebKit은 시험에만 쓰므로 답하지 않는다. */
+		executable: async (): Promise<string | null> => {
+			if (engine === 'webkit' || !opening) return null;
+			const session = await (await opening).newBrowserCDPSession();
+			try {
+				const { commandLine } = await session.send('SystemInfo.getInfo');
+				return /^(\/.+?) --/.exec(commandLine)?.[1] ?? null;
+			} finally {
+				await session.detach();
+			}
+		},
 		close: async () => {
 			closed = true;
 			const browser = await opening?.catch(() => undefined);
