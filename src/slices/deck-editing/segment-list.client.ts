@@ -51,7 +51,7 @@ export function entrance({ preview, generation }: EditorView, { id, enter }: Seg
 	const warning = report?.reason || issues.join('\n');
 	const crossfade = report ? report.actual === 'crossfade' : !!warning && (kind === 'morph' || kind === 'continue');
 	const name = names.get(kind) ?? kind;
-	return { visible: kind !== 'cut' || !!warning, title: crossfade ? name + ' · 교차로 재생' : name, warning };
+	return { kind, visible: kind !== 'cut' || !!warning, title: crossfade ? name + ' · 교차로 재생' : name, warning };
 }
 
 export function insertScene({ view, actions }: EditorPart, scene: string, index: number) {

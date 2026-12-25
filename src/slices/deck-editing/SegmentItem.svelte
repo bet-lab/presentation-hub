@@ -1,9 +1,16 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { createDraggable } from '@dnd-kit/svelte';
+	import Blend from '@lucide/svelte/icons/blend';
+	import Contrast from '@lucide/svelte/icons/contrast';
 	import Ellipsis from '@lucide/svelte/icons/ellipsis';
+	import GalleryHorizontalEnd from '@lucide/svelte/icons/gallery-horizontal-end';
 	import Layers from '@lucide/svelte/icons/layers';
+	import Link from '@lucide/svelte/icons/link';
 	import RotateCw from '@lucide/svelte/icons/rotate-cw';
+	import Shapes from '@lucide/svelte/icons/shapes';
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
+	import ZoomIn from '@lucide/svelte/icons/zoom-in';
 	import { dragSensors } from './drag.client.ts';
 	import type { EditorPart } from './editor.client.ts';
 	import { changedWord } from './history.client.ts';
@@ -26,7 +33,19 @@
 		get disabled() { return !view.writable; }
 	});
 	const selected = $derived(view.target?.segment === row.id);
-	const entry = $derived(entrance(view, row.segment));
+	/** 무대를 다시 그리는 동안에는 앞서 받은 경고를 그대로 둔다. 그때마다 걷으면 경고 줄이 접혔다 펴지며 목록이 튄다 */
+	let known = untrack(() => entrance(view, row.segment));
+	const entry = $derived.by(() => {
+		const next = entrance(view, row.segment);
+		if (!view.preview?.pending || next.kind !== known.kind) known = next;
+		return known;
+	});
+	const entering = $derived(selected && !!view.target && 't' in view.target);
+	/** 글 없이도 다른 전환이 섞인 자리가 눈에 띄게 종류마다 그림을 달리한다 */
+	const icons = new Map([
+		['crossfade', Blend], ['fade', Contrast], ['push', GalleryHorizontalEnd], ['zoom', ZoomIn], ['morph', Shapes], ['continue', Link]
+	]);
+	const EntryIcon = $derived(icons.get(entry.kind) ?? Layers);
 	const issues = $derived(view.warnings.filter(({ path }) => path.startsWith('/segments/' + row.index + '/')));
 	/** Shift를 누른 채 누르면 브라우저가 앞서 누른 자리부터 글을 고른다. 그러면 복사와 복제 키를 브라우저가 받는다. */
 	const keepSelection = (event: MouseEvent) => { if (event.shiftKey) event.preventDefault(); };
@@ -44,15 +63,15 @@
 	const shot = $derived(row.missing ? null : shotOf(view, row.segment));
 	const failed = $derived(!!shot && shelf.failed(shot.key));
 	const takes = $derived(row.segment.takes?.length ?? 0);
+	const enter = () => actions.select({ segment: row.id, t: 0.5 });
 </script>
 
 <li data-segment-index={row.index} data-drop={placement} class:moving>
-	{#if entry.visible}
-		<button type="button" class="entrance flex w-full items-center gap-2 px-2 text-left text-2xs hover:bg-accent"
-			class:text-warning={!!entry.warning} data-entry={row.id} data-warning={entry.warning ? row.id : undefined}
-			aria-label={entry.title + ', ' + row.title} aria-pressed={selected && !!view.target && 't' in view.target}
-			title={entry.warning || entry.title} onclick={() => actions.select({ segment: row.id, t: 0.5 })}>
-			{#if entry.warning}<TriangleAlert size={14} aria-hidden="true" />{:else}<Layers size={14} aria-hidden="true" />{/if}
+	{#if entry.warning}
+		<button type="button" class="entrance flex w-full items-center gap-2 px-2 text-left text-2xs text-warning hover:bg-accent"
+			data-entry={row.id} data-warning={row.id} aria-label={entry.title + ', ' + row.title} aria-pressed={entering}
+			title={entry.warning} onclick={enter}>
+			<TriangleAlert size={14} aria-hidden="true" />
 			<span class="truncate">{entry.title}</span>
 		</button>
 	{/if}
@@ -60,6 +79,12 @@
 	<div class="segment border-b" class:chosen class:current={selected} data-group={row.id}
 		oncontextmenu={(event) => { event.preventDefault(); menu({ x: event.clientX, y: event.clientY }, row); }}>
 		<div class="relative">
+			{#if entry.visible && !entry.warning}
+				<button type="button" class="turn absolute grid place-items-center rounded-sm text-muted-foreground hover:bg-background hover:text-foreground"
+					data-entry={row.id} aria-label={entry.title + ', ' + row.title} aria-pressed={entering} title={entry.title} onclick={enter}>
+					<EntryIcon size={14} aria-hidden="true" />
+				</button>
+			{/if}
 			<h3>
 				<button type="button" class="card grid w-full text-left hover:bg-accent" class:cursor-grab={view.writable} data-segment-id={row.id}
 					tabindex="0" aria-current={selected ? 'true' : undefined} aria-pressed={chosen}
@@ -105,7 +130,7 @@
 			</div>
 		{/if}
 		{#if row.missing || issues.length}
-			<p class="pr-3 pb-2 pl-7 text-2xs wrap-anywhere text-warning" title={issues.map((issue) => issue.message).join('\n')}>
+			<p class="issue text-2xs wrap-anywhere text-warning" title={issues.map((issue) => issue.message).join('\n')}>
 				{row.missing ? '장면 없음 · ' + row.scene : issues[0]?.message}
 			</p>
 		{/if}
@@ -118,16 +143,21 @@
 	li[data-drop='before']::after { top: 0; }
 	li[data-drop='after']::after { bottom: 0; }
 	li.moving { outline: 2px solid var(--ring); outline-offset: -2px; }
+	.segment { --gutter: 1.375rem; }
 	.segment.chosen { background: var(--muted); }
 	/* 그림 한 장이 목록의 폭을 채운다. 제목 줄의 오른쪽 끝은 ⋯ 단추의 자리다. 손가락으로 쓸면 목록이 넘어가고, 누르고 있으면 집는다. */
 	.card {
-		--gutter: 1.375rem; padding: 0.625rem 0.75rem 0.5rem 0.375rem; column-gap: 0.375rem;
+		padding: 0.625rem 0.75rem 0.5rem 0.375rem; column-gap: 0.375rem;
 		grid-template-columns: var(--gutter) minmax(0, 1fr); touch-action: pan-y pinch-zoom;
 	}
+	/* 이 구간으로 들어오는 전환. 번호 아래의 여백에 두어 구간의 높이를 늘리지 않는다. */
+	.turn { z-index: 1; top: 1.875rem; left: 0.375rem; width: var(--gutter); height: 1.375rem; border: 1px solid transparent; }
+	.turn[aria-pressed='true'] { border-color: var(--selected); color: var(--selected); }
 	.number { text-align: right; line-height: 1rem; }
 	.name { grid-column: 2; padding: 0.375rem 1.875rem 0 0; }
 	.current .card :global([data-picture]) { outline: 2px solid var(--selected); outline-offset: 1px; }
-	.under { margin-top: -0.375rem; padding: 0 0.75rem 0.5rem 1.625rem; }
+	.under { margin-top: -0.375rem; padding: 0 0.75rem 0.5rem calc(var(--gutter) + 0.25rem); }
+	.issue { padding: 0 0.75rem 0.5rem calc(var(--gutter) + 0.75rem); }
 	.marks, .again { min-height: 1.375rem; }
 	.point { min-width: 1.375rem; min-height: 1.375rem; border: 1px solid transparent; }
 	.point:hover { background: var(--accent); }
@@ -135,6 +165,9 @@
 	.more { right: 0.5rem; bottom: 0.25rem; opacity: 0; }
 	.segment:hover .more, .segment.current .more, .more:focus-visible, .more[aria-expanded='true'] { opacity: 1; }
 	@media (hover: none) {
+		.segment { --gutter: 2.375rem; }
+		.number { text-align: center; }
+		.turn { top: 1.25rem; left: 0.1875rem; width: 2.75rem; height: 2.75rem; }
 		.more { width: 2.75rem; height: 2.75rem; right: 0; bottom: -0.25rem; opacity: 1; }
 		.name { padding-right: 2.5rem; }
 		.point, .again, .marks { min-height: 2.75rem; }

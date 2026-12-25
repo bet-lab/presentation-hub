@@ -208,6 +208,24 @@ test.describe('구간이 많은 덱', () => {
 	});
 });
 
+test('들어오는 전환은 번호 아래의 아이콘이고, 누르면 그 전환을 본다', async ({ page, site }) => {
+	await open(page, site);
+	const icon = page.locator('[data-entry]');
+	await expect(icon).toHaveCount(1);
+	await expect(icon).toHaveAccessibleName('페이드, 가운데');
+	await expect(icon).toHaveAttribute('aria-pressed', 'false');
+	// 구간의 높이를 늘리지 않고 그림 왼쪽에 있다
+	const [box, slide] = [await icon.boundingBox(), await picture(page, 'b').boundingBox()];
+	expect(box?.y).toBeGreaterThan(slide?.y ?? Infinity);
+	expect((box?.x ?? Infinity) + (box?.width ?? 0)).toBeLessThanOrEqual(slide?.x ?? 0);
+	await icon.click();
+	await expect(icon).toHaveAttribute('aria-pressed', 'true');
+	await expect(heading(page, 'b')).toHaveAttribute('aria-current', 'true');
+	await expect(page.getByRole('region', { name: '시간축' }).getByRole('heading', { name: '진입 전환' })).toBeVisible();
+	await heading(page, 'b').click();
+	await expect(icon).toHaveAttribute('aria-pressed', 'false');
+});
+
 test('스페이스로 집어 취소한 뒤 두 칸을 옮기고 한 번에 되돌리고 다시 실행한다', async ({ page, site }) => {
 	await open(page, site);
 	const source = heading(page, 'a');
@@ -491,6 +509,29 @@ async function chosen(page: Page, ids: string[], now: string) {
 const ids = (page: Page) => page.locator('[data-segment-id]').evaluateAll((rows) => rows.map((row) => row.getAttribute('data-segment-id') ?? ''));
 const menu = (page: Page) => page.getByRole('menu', { name: '구간 메뉴' });
 const [p, q, r, s, t, u] = outline.segments;
+/** 앞 구간과 이어지지 않아 교차로 재생하는 전환이 있다 */
+const broken: DeckJson = { ...outline, id: 'broken', segments: outline.segments.map((row) => (row.id === 'r' ? { ...row, enter: { kind: 'continue' } } : row)) };
+
+test.describe('목록의 높이', () => {
+	test.use({ more: { decks: [broken] } });
+	test('구간을 옮기며 무대를 다시 그려도 전환의 경고 줄을 걷지 않는다', async ({ page, site }) => {
+		await open(page, site, broken);
+		await expect(page.locator('[data-warning="r"]')).toBeVisible({ timeout: 45_000 });
+		const lost = await page.locator('[data-editor-list]').evaluateHandle((list) => {
+			const seen: number[] = [];
+			new MutationObserver(() => { seen.push(list.querySelectorAll('[data-warning]').length); }).observe(list, { childList: true, subtree: true });
+			return seen;
+		});
+		await heading(page, 'p').focus();
+		const frame = page.locator('[data-editor-stage] iframe');
+		for (const id of ['q', 'r', 's']) {
+			await page.keyboard.press('ArrowDown');
+			await expect(heading(page, id)).toHaveAttribute('aria-current', 'true');
+			await expect(frame).toHaveAttribute('data-drawn-segment', id);
+		}
+		expect((await lost.jsonValue()).filter((count) => count !== 1)).toEqual([]);
+	});
+});
 
 test('셋을 이어서 골라 ⌘D로 복제하고 한 번에 되돌린다. 하나씩 더하고 빼며 Esc와 검색은 하나로 줄인다', async ({ page, site }) => {
 	await open(page, site, outline);
@@ -706,6 +747,13 @@ test.describe('손가락 화면', () => {
 		const [, , added = ''] = await ids(page);
 		await chosen(page, [added], added);
 		await expect(heading(page, added)).toBeFocused();
+	});
+
+	test('전환 아이콘은 44px 이상이고 그림을 가리지 않는다', async ({ page, site }) => {
+		await open(page, site);
+		const [box, slide] = [await page.locator('[data-entry="b"]').boundingBox(), await picture(page, 'b').boundingBox()];
+		expect(Math.min(box?.width ?? 0, box?.height ?? 0)).toBeGreaterThanOrEqual(44);
+		expect((box?.x ?? Infinity) + (box?.width ?? 0)).toBeLessThanOrEqual(slide?.x ?? 0);
 	});
 });
 
