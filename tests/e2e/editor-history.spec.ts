@@ -300,6 +300,46 @@ test('보내지 않은 편집을 먼저 저장하고, 보는 동안 온 바깥 �
 	expect(await raw(site)).toBe(format(theirs));
 });
 
+test('보내기 창을 연 뒤에 지난 판이 나타나도 이동과 복사는 지금 판의 구간을 보낸다', async ({ page, site }) => {
+	const dialog = page.getByRole('dialog', { name: /다른 덱으로 보내기$/ });
+	const received = async () => {
+		const deck: DeckJson = JSON.parse(await site.git('show', 'HEAD:decks/article/deck.json'));
+		return deck.segments.map(({ props }) => props.title);
+	};
+	/** 판을 고르고, 그 답이 오기 전에 구간의 메뉴로 창을 연 뒤 답을 놓는다. */
+	async function sendLate(time: string, id: string, way: '이동' | '복사') {
+		const held = Promise.withResolvers<void>();
+		await page.route('**/api/decks/outline/history/*', async (route) => { await held.promise; await route.continue(); });
+		await at(page, time).click();
+		await heading(page, id).click({ button: 'right' });
+		await page.getByRole('menuitem', { name: `다른 덱으로 ${way}…` }).click();
+		await dialog.locator('label').filter({ hasText: '글' }).click();
+		await expect(dialog.getByRole('combobox', { name: '놓을 자리' })).toBeEnabled(READ);
+		await expect(bar(page)).toHaveCount(0);
+		held.resolve();
+		await expect(bar(page)).toBeVisible(READ);
+		await expect(dialog.getByRole('alert')).toHaveCount(0);
+		await button(dialog.locator('[data-slot="dialog-footer"]'), way).click();
+		await expect(toast(page, `구간 1개를 「글」 덱으로 ${way}했습니다.`)).toBeVisible(SAVE);
+	}
+	await open(page, site, outline);
+	await openHistory(page, 6);
+
+	await sendLate('11:25', 'p', '이동');
+	// 옮긴 결과는 지금 판에서 보인다
+	await expect(bar(page)).toHaveCount(0);
+	const left = { ...outline, segments: outline.segments.slice(1) };
+	await order(page, left.segments);
+	expect(await received()).toEqual(['글의 시작', '구간 1']);
+	expect(await raw(site)).toBe(format(left));
+
+	// 고른 구간이 없는 판이 나타나도 막지 않고, 보던 판에 머문다
+	await sendLate('09:10', 'u', '복사');
+	await expect(bar(page)).toContainText('12월 23일 09:10 판');
+	expect(await received()).toEqual(['글의 시작', '구간 1', '구간 6']);
+	expect(await raw(site)).toBe(format(left));
+});
+
 test('저장하지 못한 동안에는 이력을 보이되 되돌리지 못하는 까닭을 적고, 목록을 읽지 못하면 다시 읽게 한다', async ({ page, site }) => {
 	const list = '**/api/decks/outline/history';
 	await page.route(list, (route) => route.fulfill({ status: 503, json: { message: '현재 상태를 확인할 수 없습니다.' } }));

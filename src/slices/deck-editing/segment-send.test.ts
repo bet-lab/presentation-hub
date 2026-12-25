@@ -2,9 +2,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ClipJson } from './edit.client.ts';
 import { formatDeck, type AdjustJson, type DeckJson, type SegmentJson } from './format.wire.ts';
 import { createEditorSession } from './editor-session.client.ts';
+import type { Peek } from './editor.client.ts';
 import type { PreviewGenerationJson } from './preview.client.ts';
 import {
-	clearReceived, deckChoices, openReceiver, placesIn, receive, sendSegments, settled, undoSent, type Receiver, type Sent
+	clearReceived, deckChoices, openReceiver, placesIn, receive, sendSegments, settled, undoSent, type Receiver, type SendWay, type Sent
 } from './segment-send.client.ts';
 
 const generation: PreviewGenerationJson = {
@@ -520,6 +521,73 @@ describe('이동', () => {
 		server.state.fault = ({ method }, act) => { if (method === 'POST') { act(); throw new Error('끊김'); } return null; };
 		expect(await undoSent(session.actions, sent, server.request)).toEqual({ state: 'done' });
 		expect([server.read('from'), server.read('to')]).toEqual([from(), to()]);
+	});
+});
+
+describe('창을 연 뒤에 지난 판이 나타났을 때', () => {
+	/** 글을 고치기 전이고 d가 없으며 old가 있던 판 */
+	const past = (): Peek => ({
+		deck: deckOf('from', [row('a', { props: { label: '옛 글' }, notes: '옛 노트' }), row('b', { part: 'p' }), row('c', { part: 'p' }), row('old')]),
+		commit: '1'.repeat(40), at: 0, difference: null, dropped: 0, blocked: null, unregistered: []
+	});
+	async function late() {
+		const server = hub(from(), to());
+		const session = await opened(server);
+		session.actions.commit({ kind: 'setProps', id: 'a', props: { label: '지금 글' } });
+		session.actions.commit({ kind: 'setNotes', id: 'a', notes: '지금 노트' });
+		const receiver = await receiverOf(server);
+		session.peek(past());
+		const send = (way: SendWay, ids: string[]) =>
+			sendSegments(session.actions, { way, ids, receiver, place: 'last', redraw: false }, never, server.request);
+		return { server, session, send, received: () => server.read('to').segments.slice(2).map(({ props, notes }) => [props.label, notes]) };
+	}
+
+	it('이동은 지금 글을 보내고 지금 판으로 돌아오며, 되돌리면 지금 글이 돌아온다', async () => {
+		const { server, session, send, received } = await late();
+		const result = await send('move', ['a']);
+		expect(received()).toEqual([['지금 글', '지금 노트']]);
+		expect(names(server.read('from'))).toBe('bcd');
+		expect(session.actions.current()).toMatchObject({ peek: null, segment: { id: 'b' } });
+		if (result.state !== 'sent') throw new Error(JSON.stringify(result));
+		expect(await undoSent(session.actions, result.sent, server.request)).toEqual({ state: 'done' });
+		expect(server.read('from').segments[0]).toMatchObject({ props: { label: '지금 글' }, notes: '지금 노트' });
+		expect(server.read('to')).toEqual(to());
+	});
+
+	it('복사도 지금 글을 보내고, 보던 판은 그대로 둔다', async () => {
+		const { session, send, received } = await late();
+		expect(await send('copy', ['a'])).toMatchObject({ state: 'sent' });
+		expect(received()).toEqual([['지금 글', '지금 노트']]);
+		expect(session.actions.current().peek?.commit).toBe('1'.repeat(40));
+	});
+
+	it.each<SendWay>(['copy', 'move'])('보던 판에 없는 지금 판의 구간도 보낸다(%s)', async (way) => {
+		const { send, received } = await late();
+		expect(await send(way, ['d'])).toMatchObject({ state: 'sent' });
+		expect(received()).toEqual([['d 지도', undefined]]);
+	});
+
+	it.each<SendWay>(['copy', 'move'])('지금 판에 없고 보던 판에만 있는 구간은 보내지 않는다(%s)', async (way) => {
+		const { server, send } = await late();
+		expect(await send(way, ['old'])).toEqual({ state: 'failed', message: '고른 구간이 바뀌었습니다. 다시 고르세요.' });
+		expect([names(server.read('to')), server.read('from').segments.length]).toEqual(['xy', 4]);
+	});
+
+	it('지금 판의 구간에 아직 올리지 않은 그림이 있으면 이 덱을 저장한 뒤 복사한다', async () => {
+		const server = hub(from(), to());
+		const session = await opened(server);
+		server.state.fault = ({ method, path }) =>
+			path.endsWith('/from/media') ? new Response(null, { status: 204, headers: { 'x-deck-media': 'a'.repeat(32) } }) : null;
+		const picked = await session.actions.media(new File(['그림'], 'a.png'));
+		if (!picked.ok) throw new Error(picked.message);
+		session.actions.commit({ kind: 'setProps', id: 'b', props: { label: picked.ref } });
+		const receiver = await receiverOf(server);
+		session.peek(past());
+		expect(await sendSegments(
+			session.actions, { way: 'copy', ids: ['b'], receiver, place: 'last', redraw: false }, never, server.request
+		)).toMatchObject({ state: 'sent' });
+		expect(server.sent().filter((line) => line.startsWith('PUT'))).toEqual(['PUT /api/decks/from', 'PUT /api/decks/to']);
+		expect(server.read('to').segments[2]?.props.label).toBe(picked.ref);
 	});
 });
 

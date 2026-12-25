@@ -28,6 +28,9 @@ const UNREAD = '받는 덱을 읽지 못했습니다. 다시 시도하세요.';
 export const RECEIVER_CHANGED = '받는 덱이 그 사이 바뀌었습니다. 놓을 자리를 확인하고 다시 누르세요.';
 export const CHOSEN_CHANGED = '고른 구간이 바뀌었습니다. 다시 고르세요.';
 
+/** 보내고 되돌리는 것은 지난 판을 보고 있어도 지금 판의 구간이다. 창을 연 뒤에 그 판이 나타날 수도 있다 */
+export const currentDeck = ({ deck, peek }: Pick<EditorView, 'deck' | 'peek'>) => peek?.now ?? deck;
+
 /** 이 덱을 뺀 덱 목록. 읽지 못하면 null이다 */
 export async function deckChoices({ id, workspace }: DeckAddress, signal: AbortSignal, request: typeof fetch = fetch) {
 	const url = (workspace === undefined ? '' : '/w/' + encodeURIComponent(workspace)) + '/decks.json';
@@ -231,7 +234,7 @@ export async function sendSegments(
 ): Promise<SendResult> {
 	const saved = () => actions.saved(AbortSignal.any([signal, AbortSignal.timeout(WRITE_MS)]));
 	// 이 탭에서 고른 파일은 이 덱을 저장할 때 올라간다. 그 전에 받는 덱에 참조를 보내면 없는 매체로 거절된다.
-	const refs = mediaRefs(actions.current().deck.segments.filter((row) => ids.includes(row.id)));
+	const refs = mediaRefs(currentDeck(actions.current()).segments.filter((row) => ids.includes(row.id)));
 	if (way === 'copy' && [...refs].some((ref) => actions.unsent(ref)) && !await saved()) return { state: 'blocked' };
 	const { workspace, generation: { sceneMetas } } = actions.current();
 	const address = { id: receiver.deck.id, workspace };
@@ -243,7 +246,7 @@ export async function sendSegments(
 
 	// 저장을 기다린 뒤로는 옮길 때까지 네트워크를 기다리지 않는다. 그 사이에 온 변경 알림이 저장기를 다시 읽는 중으로 만든다.
 	if (way === 'move' && !await saved()) return { state: 'blocked' };
-	const { deck: origin } = actions.current();
+	const origin = currentDeck(actions.current());
 	const copied = copySegments(origin, ids);
 	if (!copied.ok) return { state: 'failed', message: CHOSEN_CHANGED };
 	const received = receive(now.receiver, copied.clip, { place, redraw, freshId: actions.freshId }, sceneMetas);
@@ -322,11 +325,8 @@ export async function clearReceived(actions: Port, { to, moved, ids, op }: Sent,
 	const kept: UndoResult = { state: 'failed', message: '이 덱에 되돌린 구간이 저장되지 않아 받는 덱에서 지우지 않았습니다.' };
 	if (!await actions.saved(AbortSignal.timeout(WRITE_MS))) return kept;
 	const { workspace, generation: { sceneMetas } } = actions.current();
-	const here = () => {
-		// 지난 판을 보고 있어도 지금 판에 있는지 본다. 보던 판에만 있으면 받는 덱의 것이 하나뿐인 사본이다.
-		const { deck, peek } = actions.current();
-		return moved.every((id) => (peek?.now ?? deck).segments.some((row) => row.id === id));
-	};
+	// 보던 판에만 있으면 받는 덱의 것이 하나뿐인 사본이다.
+	const here = () => moved.every((id) => currentDeck(actions.current()).segments.some((row) => row.id === id));
 	if (!here()) return kept;
 	const address = { id: to.id, workspace };
 	const now = await openReceiver(address, sceneMetas, new AbortController().signal, request);
