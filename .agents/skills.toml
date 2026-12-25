@@ -13,7 +13,6 @@ name = "coding"
 
 [[repo]]
 name = "doc-tools"
-skills = ["doc-slides"]
 
 [[repo]]
 name = "refero"
