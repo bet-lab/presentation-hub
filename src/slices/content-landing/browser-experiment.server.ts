@@ -225,7 +225,6 @@ export function createBrowserExperiments(o: Service) {
 			if (!opened) return opened === null ? disabled() : unavailable();
 			return inWriteQueue(async () => {
 				if (o.interrupted()) return unavailable();
-				await opened.tx.inspect();
 				const live = await o.inspectWriter();
 				if ('message' in live) return disabled();
 				return turn(opened.tx, live, query.get('name'));
