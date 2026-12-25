@@ -14,6 +14,7 @@ import { deckUrl, fitsRequest, readFailure, readRevision, type DeckAddress } fro
 import { TOO_LARGE, type SaveOperation } from './save.client.ts';
 import { afterRemoval, segmentRows } from './segment-list.client.ts';
 import { readChoices, type DeckChoice } from './segment-send.wire.ts';
+import { keptCount, lookOf } from './takes.wire.ts';
 
 export type { DeckChoice };
 export type Receiver = { deck: DeckJson; tag: string };
@@ -208,6 +209,8 @@ export type Sent = {
 	ids: string[];
 	/** 이동에 쓴 연산. 편집기의 이력에서 그 이동을 가린다. 복사에는 없다 */
 	op?: EditJson;
+	/** 이동하면서 원본에서 함께 지워진, 쓰지 않는 버전의 수. 되돌리면 함께 돌아온다. 복사는 0이다 */
+	kept: number;
 	undoable: boolean;
 	before: { from: DeckJson; to: DeckJson };
 	tags: { from: string; to: string } | null;
@@ -231,7 +234,7 @@ export async function sendSegments(
 ): Promise<SendResult> {
 	const saved = () => actions.saved(AbortSignal.any([signal, AbortSignal.timeout(WRITE_MS)]));
 	// 이 탭에서 고른 파일은 이 덱을 저장할 때 올라간다. 그 전에 받는 덱에 참조를 보내면 없는 매체로 거절된다.
-	const refs = mediaRefs(actions.current().deck.segments.filter((row) => ids.includes(row.id)));
+	const refs = mediaRefs(actions.current().deck.segments.filter((row) => ids.includes(row.id)).map(lookOf));
 	if (way === 'copy' && [...refs].some((ref) => actions.unsent(ref)) && !await saved()) return { state: 'blocked' };
 	const { workspace, generation: { sceneMetas } } = actions.current();
 	const address = { id: receiver.deck.id, workspace };
@@ -251,7 +254,7 @@ export async function sendSegments(
 	const op: EditJson = { kind: 'remove', ids };
 	const sent = (tags: Sent['tags']): SendResult => ({ state: 'sent', sent: {
 		way, to: { id: target.id, title: target.title }, moved: copied.clip.segments.map(({ id }) => id), ids: received.ids,
-		...(way === 'move' && { op }), undoable: tags !== null, before: { from: origin, to: target }, tags
+		...(way === 'move' && { op }), kept: way === 'move' ? keptCount(origin.segments.filter(({ id }) => ids.includes(id))) : 0, undoable: tags !== null, before: { from: origin, to: target }, tags
 	} });
 	// 편집기를 떠난 뒤에 거절돼도 받는 덱이 바뀐 것으로 알려야 하므로 그 신호를 따르지 않고 읽는다.
 	const stale = async (): Promise<SendResult> => {

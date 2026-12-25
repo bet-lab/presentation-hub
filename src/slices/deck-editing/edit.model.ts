@@ -166,6 +166,12 @@ export class CannotSplit {
 	constructor(readonly at: Position) {}
 }
 
+/** 버전이 여러 개라 나눌 수 없는 구간이다. 이어진 구간은 버전을 갖지 못한다 */
+export class HasTakes {
+	declare private readonly nominal: void;
+	constructor(readonly at: Position) {}
+}
+
 export class NotABeat {
 	declare private readonly nominal: void;
 	constructor(readonly at: Position) {}
@@ -208,5 +214,5 @@ export class WrongShift {
 	declare private readonly nominal: void;
 }
 
-export type Refusal = SegmentGone | SegmentsGone | OutsideDeck | NoPart | CannotSplit | NotABeat | InvalidParts | InvalidCopies
+export type Refusal = SegmentGone | SegmentsGone | OutsideDeck | NoPart | CannotSplit | HasTakes | NotABeat | InvalidParts | InvalidCopies
 	| RepeatedSegment | NoCanvas | MixedFit | OtherScene | WrongShift;

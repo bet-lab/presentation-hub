@@ -6,6 +6,7 @@ import { Changed } from './edit.model.ts';
 import { readEdit, refusalJson } from './edit.wire.ts';
 import { formatDeck, type AdjustJson, type BeatJson, type DeckJson, type DeckTypeJson, type JsonObject, type SegmentJson, type TransitionJson } from './format.wire.ts';
 import type { SceneMetaListJson } from './ports.ts';
+import { withoutTakes } from './takes.wire.ts';
 
 /** 요소를 가리키는 부분 */
 export type AdjustPlace = Pick<AdjustJson, 'at' | 'text' | 'tag' | 'of'>;
@@ -45,10 +46,10 @@ export type InverseJson = { kind: 'restore'; deck: Readonly<Record<string, unkno
 type Failure = { ok: false; errors: DeckIssueJson[] };
 type Applied = { ok: true; deck: DeckJson; inverse: InverseJson; warnings: DeckIssueJson[] };
 
-/** 선택을 복사한 시점의 덱 순서를 보존한다. 붙일 때는 대상 덱의 장면 선언으로 다시 읽는다. */
+/** 선택을 복사한 시점의 덱 순서를 보존한다. 쓰지 않는 버전은 덱 밖으로 나가지 않게 뗀다. 붙일 때는 대상 덱의 장면 선언으로 다시 읽는다. */
 export function copySegments(deck: DeckJson, ids: readonly string[]): { ok: true; clip: ClipJson } | Failure {
 	const selected = new Set(ids);
-	const segments = deck.segments.filter((segment) => selected.has(segment.id));
+	const segments = withoutTakes(deck).segments.filter((segment) => selected.has(segment.id));
 	if (!ids.length || selected.size !== ids.length || segments.length !== ids.length) {
 		return { ok: false, errors: [{ rule: 'invalid-selection', path: '/ids', message: '덱에서 복사할 구간을 겹치지 않게 고른다' }] };
 	}

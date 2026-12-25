@@ -2,7 +2,7 @@
 import * as v from 'valibot';
 import { InvalidValue, PartName, SceneId, SegmentId } from './deck-id.values.ts';
 import {
-	CannotSplit, Duplicate, DuplicateRedrawn, Insert, InvalidCopies, InvalidParts, MixedFit, MoveSegments, NoCanvas, NoPart, NotABeat,
+	CannotSplit, Duplicate, DuplicateRedrawn, HasTakes, Insert, InvalidCopies, InvalidParts, MixedFit, MoveSegments, NoCanvas, NoPart, NotABeat,
 	OtherScene, OutsideDeck, Remove, RepeatedSegment, Restore, SegmentGone, SegmentsGone, SetAdjust, SetBeats, SetCanvas, SetDeck, SetEnter, SetFit,
 	SetFrame, SetNotes, SetProps, SetRange, Split, SpreadAdjust, SwapScene, UnlinkPart, WrongShift, type Edit, type Refusal, type Revision
 } from './edit.model.ts';
@@ -23,6 +23,10 @@ export function refusalJson(refused: Refusal): Errors {
 	if (refused instanceof OutsideDeck) return fail('invalid-position', '/index', '구간을 놓을 자리가 덱 밖이다');
 	if (refused instanceof NoPart) return fail('no-part', `/segments/${refused.at.index}/part`, '이미 묶음에서 떨어져 있는 구간이다');
 	if (refused instanceof CannotSplit) return fail('cannot-split', `/segments/${refused.at.index}/scene`, '이어 가기를 선언한 장면만 나눌 수 있다');
+	if (refused instanceof HasTakes) {
+		return fail('has-takes', `/segments/${refused.at.index}/takes`,
+			'버전이 여러 개인 구간은 나눌 수 없습니다. 쓰지 않는 버전을 지우거나, 구간을 복제해 그 사본을 나누세요.');
+	}
 	if (refused instanceof NotABeat) return fail('not-a-beat', `/segments/${refused.at.index}/beats`, '나눌 위치가 이 구간의 멈춤점에 없다');
 	if (refused instanceof InvalidParts) return fail('invalid-part', '/part', '원래 묶음과 겹치지 않는 새 이름을 묶음마다 하나씩 준다');
 	if (refused instanceof InvalidCopies) return fail('invalid-copy', '/ids', '복사할 구간마다 원본과 다른 새 id를 하나씩 준다');

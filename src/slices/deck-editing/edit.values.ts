@@ -55,8 +55,16 @@ export class Fields {
 		return this.with(new Fields({ canvas: null }));
 	}
 
+	/** 버전마다 바꾼다. 적힌 차례의 번호를 함께 준다 */
+	eachTake(change: (take: Fields, index: number) => Fields): Fields {
+		const takes = this.data['takes'];
+		if (!Array.isArray(takes)) return this;
+		return this.with(new Fields({ takes: takes.map((take, index) => change(new Fields(take), index).data) }));
+	}
+
+	/** 다른 자리에 놓을 사본. 쓰는 모습만 옮기고 버전은 뗀다 */
 	asCopy(id: SegmentId, part: PartName | null): Fields {
-		return this.with(new Fields({ id: id.text, part: part?.text ?? null }));
+		return this.with(new Fields({ id: id.text, part: part?.text ?? null, takes: null }));
 	}
 
 	unlinked(): Fields {
