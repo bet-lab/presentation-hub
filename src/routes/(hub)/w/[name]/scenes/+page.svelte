@@ -6,6 +6,8 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { createViewState } from '../../../../../slices/hub-shell/index.ts';
+	import { keepDrafts } from '../../../../../slices/references/index.ts';
+	import { SceneRequest } from '../../../../../slices/requests/index.ts';
 	import { SourcedSceneList } from '../../../../../slices/scene-catalog/index.ts';
 	import type { PageProps } from './$types';
 
@@ -23,4 +25,5 @@
 	generation={data.generation.id}
 	{view}
 	eventsUrl={resolve('/w/[name]/events', { name: data.workspace.name })}
+	request={{ Compose: SceneRequest, workspace: data.workspace.name, keepDrafts }}
 />

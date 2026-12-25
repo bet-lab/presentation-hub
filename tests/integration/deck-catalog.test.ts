@@ -152,10 +152,10 @@ describe('listDecks', () => {
 			const list = await listDecks({ contentRoot: content.dir, scenes });
 			// 태그는 덱 파일의 바이트에서 낸다. 저장 주소가 주는 ETag와 같은 꼴이다
 			const tag = (name: string) => '"' + createHash('sha256').update(text(name)).digest('hex') + '"';
-			// 덱마다 구간 수를 싣는다. 구간이 없는 덱은 0 이다
+			// 덱마다 구간 수와 쓰는 장면을 싣는다. 구간이 없는 덱은 0 이다
 			expect(list.decks).toEqual([
-				{ id: 'no-segments', tag: tag('no-segments'), title: '빈 덱', canvas: { w: 1280, h: 720 }, theme: 'default', segmentCount: 0, warnings: [] },
-				{ id: 'tall-canvas', tag: tag('tall-canvas'), title: '16:10 캔버스', canvas: { w: 1280, h: 800 }, theme: 'default', segmentCount: 2, warnings: [] },
+				{ id: 'no-segments', tag: tag('no-segments'), title: '빈 덱', canvas: { w: 1280, h: 720 }, theme: 'default', segmentCount: 0, scenes: [], warnings: [] },
+				{ id: 'tall-canvas', tag: tag('tall-canvas'), title: '16:10 캔버스', canvas: { w: 1280, h: 800 }, theme: 'default', segmentCount: 2, scenes: ['quote-card', 'bar-chart'], warnings: [] },
 				{
 					id: 'unknown-scene',
 					tag: tag('unknown-scene'),
@@ -163,6 +163,7 @@ describe('listDecks', () => {
 					canvas: { w: 1280, h: 720 },
 					theme: 'default',
 					segmentCount: 2,
+					scenes: ['quote-card', 'pie-chart'],
 					warnings: [expect.objectContaining({ rule: 'unknown-scene', path: '/segments/1/scene' })]
 				}
 			]);

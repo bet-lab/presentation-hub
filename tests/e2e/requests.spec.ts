@@ -475,6 +475,61 @@ test('다른 곳에서 구간을 지우면 열어 둔 요청에도 새로고침 
 	await expect(target(page)).toHaveCount(0);
 });
 
+test('장면 화면에서 그 장면을 쓰는 덱에 요청을 남기고, 닫거나 잠겨도 쓰던 글을 지킨다', async ({ page, library }) => {
+	test.setTimeout(240_000);
+	const { repo } = library;
+	const { url } = await library.start();
+	const lines: string[] = [];
+	page.on('request', (request) => { if (new URL(request.url()).pathname === '/events') lines.push(request.url()); });
+	await page.goto(url + '/scenes?scene=chart');
+	const start = button(page, '이 장면 고쳐 줘');
+	const dialog = page.getByRole('dialog', { name: '이 장면 고쳐 줘' });
+	const input = dialog.getByRole('textbox', { name: '요청 글' });
+	const deck = dialog.getByRole('combobox', { name: '요청을 남길 덱' });
+	const send = button(dialog, '요청 남기기');
+	await expect(start).toBeVisible(OPEN);
+	await start.press('Enter');
+	await expect(input).toBeFocused();
+	await expect(deck).toHaveValue('pages', OPEN);
+	await expect(deck.locator('optgroup').first()).toHaveAttribute('label', '이 장면을 쓰는 덱');
+	const text = '축의 숫자를 조금 키워 주세요.';
+	await input.fill(text);
+	await page.keyboard.press('Escape');
+	await expect(start).toBeFocused();
+
+	// 외부 변경으로 잠기면 까닭을 알리고, 되돌리면 새로고침 없이 이어서 남긴다.
+	const outside = join(repo.root, 'decks/pages/deck.json');
+	const original = await readFile(outside, 'utf8');
+	await writeFile(outside, original + '\n');
+	await start.click();
+	await expect(dialog.getByRole('alert')).toHaveText('외부 변경을 확인한 뒤 남길 수 있습니다.', OPEN);
+	await expect(input).toHaveValue(text);
+	await expect(send).toBeDisabled();
+	await writeFile(outside, original);
+	await expect(send).toBeEnabled(OPEN);
+	const before = (await repo.git('rev-parse', 'HEAD')).trim();
+	await send.click();
+	await expect(dialog).toHaveCount(0, SAVE);
+	const [status, file] = (await repo.git('diff', '--name-status', before, 'HEAD')).trim().split('\t');
+	expect([status, file]).toEqual(['A', expect.stringMatching(/^decks\/pages\/requests\/[0-9a-f-]{36}\.json$/)]);
+	expect(JSON.parse(await repo.git('show', 'HEAD:' + file))).toMatchObject({ target: { scene: 'chart' }, text, status: 'open' });
+	expect(lines).toHaveLength(1);
+	await page.locator('[data-sonner-toast]').getByRole('button', { name: '요청 보기' }).click();
+	await expect(detail(page).locator('[data-request-text]')).toHaveText(text, OPEN);
+	const id = file.slice(file.lastIndexOf('/') + 1, -'.json'.length);
+	await expect(target(page)).toHaveAttribute('href', '/decks/pages/edit?request=' + id);
+
+	// 어느 덱도 쓰지 않는 장면은 담을 덱을 사람이 고른다.
+	await page.goto(url + '/scenes?scene=comparison');
+	await start.click();
+	await input.fill('여백을 넓혀 주세요.');
+	await expect(deck).toBeEnabled(OPEN);
+	await expect(deck).toHaveValue('');
+	await expect(send).toBeDisabled();
+	await deck.selectOption('demo');
+	await expect(send).toBeEnabled(OPEN);
+});
+
 test('쓰던 답은 다른 줄과 거르개를 오가도 남고, 화면을 떠나기 전에 묻는다', async ({ page, library }) => {
 	test.setTimeout(180_000);
 	const { repo } = library;

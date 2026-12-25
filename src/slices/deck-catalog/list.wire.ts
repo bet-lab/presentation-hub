@@ -17,12 +17,13 @@ export type DeckBakeJson = {
 /**
  * 덱 목록. 읽지 못한 덱은 제목이나 캔버스를 지어내지 않고 unreadable 에 싣는다. segmentCount 는 그 덱의 구간 수다.
  * warnings 와 errors 의 항목은 deck.values.ts 의 DeckIssueJson 이다. tag 는 목록이 읽은 덱 파일의 태그이고 저장 주소의 ETag 와 같다.
- * edited 는 덱을 마지막으로 고친 때(1970년부터의 ms)다. 모르면 없다
+ * edited 는 덱을 마지막으로 고친 때(1970년부터의 ms)다. 모르면 없다.
+ * scenes 는 그 덱이 쓰는 장면의 id 다. 덱 목록 화면은 쓰지 않고, 장면 화면이 요청을 담을 덱을 고를 때 읽는다
  */
 export type DeckListJson = {
 	generation?: string | null;
 	revision?: string;
-	decks: { id: string; tag?: string; title: string; canvas: { w: 1280; h: 720 | 800 }; theme: string; segmentCount: number; edited?: number; warnings: ListedIssueJson[]; bake?: DeckBakeJson }[];
+	decks: { id: string; tag?: string; title: string; canvas: { w: 1280; h: 720 | 800 }; theme: string; segmentCount: number; edited?: number; scenes?: string[]; warnings: ListedIssueJson[]; bake?: DeckBakeJson }[];
 	unreadable: { id: string; errors: ListedIssueJson[] }[];
 };
 
@@ -116,7 +117,7 @@ export function filterList(list: DeckListJson, query: DeckQuery): DeckListJson {
 	if (!query.active) return list;
 	return {
 		...list,
-		decks: list.decks.filter((deck) => query.hits(deck.title, deck.id)),
+		decks: list.decks.filter((deck) => query.hits(deck.id, deck.title)),
 		unreadable: list.unreadable.filter((deck) => query.hits(deck.id))
 	};
 }

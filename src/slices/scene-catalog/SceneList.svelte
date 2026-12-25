@@ -22,12 +22,14 @@
 		type ScreenBuildJson
 	} from './catalog.wire.ts';
 	import { createGenerationSync } from './generation-sync.client.ts';
+	import type { SceneRequestSlot } from './request-slot.client.ts';
 
 	let {
 		stage,
 		generation,
 		view,
-		eventsUrl
+		eventsUrl,
+		request
 	}: {
 		stage: SceneScreenJson;
 		/** 틀이 아는 세대(레이아웃이 실은 세대 id). 틀의 테마 오류와 명령 팔레트의 장면이 이 세대의 것이다 */
@@ -36,6 +38,7 @@
 		view: SceneView;
 		/** 빌드 알림(SSE)의 주소. 바뀌면 앞 구독을 닫고 새로 연다 */
 		eventsUrl: string;
+		request: SceneRequestSlot;
 	} = $props();
 
 	const AUTHORING_GUIDE = 'https://github.com/bet-lab/presentation-hub/blob/main/skills/authoring-scenes/SKILL.md';
@@ -152,6 +155,6 @@
 		</details>
 	{/if}
 	{#if current && stage.generation}
-		<SceneComparison generation={stage.generation} {current} {choose} onPreview={enablePictures} />
+		<SceneComparison generation={stage.generation} {current} {choose} {request} onPreview={enablePictures} />
 	{/if}
 </div>

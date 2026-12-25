@@ -3,15 +3,17 @@
 	import { tick, untrack } from 'svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import type { SceneScreenJson, ScreenSceneJson } from './catalog.wire.ts';
+	import type { SceneRequestSlot } from './request-slot.client.ts';
 	import type { PreviewStatus } from './preview.client.ts';
 	import { previewScenes } from './compare.client.ts';
 	import ScenePlayer from './ScenePlayer.svelte';
 	import SceneProgress from './SceneProgress.svelte';
 
-	let { generation, current, choose, onPreview }: {
+	let { generation, current, choose, request, onPreview }: {
 		generation: NonNullable<SceneScreenJson['generation']>;
 		current: ScreenSceneJson;
 		choose: (id: string) => void;
+		request: SceneRequestSlot;
 		onPreview: () => void;
 	} = $props();
 
@@ -71,14 +73,15 @@
 		{:else if solo}
 			<span class="text-2xs text-muted-foreground">변형 단독</span>
 		{/if}
-		{#if current.variantOf !== null}
-			<div class="ml-auto flex flex-wrap items-center gap-field">
+		<div class="ml-auto flex flex-wrap items-center gap-field">
+			{#if current.variantOf !== null}
 				{#if original}
 					<Button variant="ghost" onclick={() => showOriginal(original.id)}>원본만 열기</Button>
 				{/if}
 				<Button variant="outline" onclick={toggleSolo}>{solo ? '비교로 돌아가기' : '변형만 열기'}</Button>
-			</div>
-		{/if}
+			{/if}
+			<request.Compose workspace={request.workspace} keepDrafts={request.keepDrafts} scene={current} />
+		</div>
 	</div>
 	<div class="grid min-w-0 grid-cols-1 content-start gap-field p-pane md:p-page">
 		{#if comparison.notice}

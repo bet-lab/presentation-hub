@@ -91,7 +91,8 @@ export async function listDecks(reader: DeckReader, o: { contentRoot: string }):
 		const { opened, tag } = failed ? { opened: failed } : await readDeck(reader, o.contentRoot, id);
 		if (opened.ok) {
 			const { title, canvas, theme, segments } = opened.deck;
-			list.decks.push({ id, tag, title, canvas: { w: canvas.w, h: canvas.h }, theme, segmentCount: segments.length, warnings: opened.warnings });
+			const scenes = [...new Set(segments.map(({ scene }) => scene))];
+			list.decks.push({ id, tag, title, canvas: { w: canvas.w, h: canvas.h }, theme, segmentCount: segments.length, scenes, warnings: opened.warnings });
 		} else {
 			list.unreadable.push({ id, errors: opened.errors });
 		}

@@ -13,4 +13,5 @@ export {
 export { watchReplies } from './replies.svelte.ts';
 export { default as ReferenceRequests } from './ReferenceRequests.svelte';
 export { default as RequestList } from './RequestList.svelte';
+export { default as SceneRequest } from './SceneRequest.svelte';
 export { default as PinComposer } from './PinComposer.svelte';
