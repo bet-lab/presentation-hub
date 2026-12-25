@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { invalidateAll, replaceState } from '$app/navigation';
+	import { afterNavigate, invalidateAll, replaceState } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { editorNames } from '../../../../../slices/deck-editing/index.ts';
 	import { ChangesPage } from '../../../../../slices/deck-review/index.ts';
@@ -14,5 +14,5 @@
 	<title>바뀐 구간 · {data.workspace.name} · 발표 허브</title>
 </svelte:head>
 
-<ChangesPage name={data.workspace.name} metas={data.metas} names={editorNames} query={currentViewSearch()} {openEvents} reload={invalidateAll}
+<ChangesPage name={data.workspace.name} metas={data.metas} names={editorNames} query={currentViewSearch()} {openEvents} reload={invalidateAll} {afterNavigate}
 	move={(search) => replaceState(resolve(`/(hub)/w/[name]/changes${search}`, { name: data.workspace.name }), {})} />

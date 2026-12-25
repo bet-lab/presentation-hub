@@ -8,13 +8,15 @@ import { openDeckPictures, type DeckPictures } from './deck-pictures.client.ts';
 import { loadDeckSettings } from './deck-settings.client.ts';
 import { createNotes, doubted, MOST, placeKey, tabStorage, type Draft, type NotesState } from './notes.client.ts';
 import { createPictures, type Picture } from './picture-queue.client.ts';
-import { placeSearch, readPlace } from './place.client.ts';
+import { placeSearch, readPlace, type Place } from './place.client.ts';
 import { firstDifference, samePicture } from './same-picture.client.ts';
 
 export type ReviewInput = {
 	name: string; base: string;
 	/** 화면을 연 주소의 ? 뒤. 그 뒤의 자리는 move로 주소에 적는다. */
 	query: string; move: (search: `?${string}`) => void;
+	/** 화면에 머문 채 다른 주소로 옮긴 뒤마다 부를 것을 건다. */
+	afterNavigate: (callback: () => void) => void;
 	/** 실험의 장면을 앞에, 라이브에만 있는 장면을 뒤에 둔다. */
 	scenes: () => readonly SceneMeta[];
 	names: EditorNames; openEvents: OpenEvents;
@@ -24,8 +26,10 @@ type Looks = Record<string, number | 'same' | 'unknown'>;
 /** 받지 못한 장면이 잇달아 새로 빌드돼도 끝없이 다시 열지 않는다. */
 const REOPENS = 5;
 
-export function createReviewView({ name, base, query, move, scenes, names, openEvents }: ReviewInput) {
+export function createReviewView({ name, base, query, move, afterNavigate, scenes, names, openEvents }: ReviewInput) {
 	const start = readPlace(query);
+	/** 마지막으로 주소에 적은 자리다. */
+	let written: ReturnType<typeof placeSearch> | undefined;
 	let review = $state.raw(started);
 	let book = $state.raw<NotesState>({ notes: [], drafts: {}, unsure: [] });
 	let deckId = $state(start.deck);
@@ -217,7 +221,13 @@ export function createReviewView({ name, base, query, move, scenes, names, openE
 	function keep() {
 		if (deck && row && (!chosen || stop === null)) [deckId, segment, stop] = [deck.id, row.id, shown];
 	}
-	const remember = () => { if (deck) move(placeSearch({ deck: deck.id, segment: row?.id ?? '', stop: shown })); };
+	function locate(place: Place) {
+		written = placeSearch(place);
+		move(written);
+	}
+	// 이 화면을 여는 링크를 이 화면에서 누르면 화면은 그대로이고 주소의 자리만 지워진다.
+	afterNavigate(() => { if (written) move(written); });
+	const remember = () => { if (deck) locate({ deck: deck.id, segment: row?.id ?? '', stop: shown }); };
 	function choose(id: string) {
 		const item = all.find((entry) => entry.id === id);
 		if (!deck || !item) return;
@@ -259,7 +269,7 @@ export function createReviewView({ name, base, query, move, scenes, names, openE
 		notesOf: (id: string) => book.notes.filter((note) => note.deck === deck?.id && note.segment === id),
 		chooseDeck(id: string) {
 			[deckId, segment, stop] = [id, '', null];
-			move(placeSearch({ deck: id, segment: '', stop: 0 }));
+			locate({ deck: id, segment: '', stop: 0 });
 		},
 		step(by: number) {
 			const next = rows[at + by];

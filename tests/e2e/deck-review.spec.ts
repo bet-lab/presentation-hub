@@ -78,6 +78,14 @@ test('실험의 메뉴와 창에서 열어 구간을 넘기며 그림과 바뀐 
 	await expect(popup.getByText('산 칸은 이웃이 둘이나 셋이면 살아남는다')).toBeAttached(SLOW);
 	await popup.close();
 
+	// 이 화면을 여는 링크를 이 화면에서 다시 눌러도 보던 자리가 주소에 남는다.
+	const cleared = page.waitForEvent('framenavigated', (frame) => frame === page.mainFrame() && new URL(frame.url()).search === '');
+	await page.getByTestId('workspace-menu').click();
+	await page.getByRole('menuitem', { name: '바뀐 구간 보기' }).click();
+	await cleared;
+	await expect(page).toHaveURL(/\?deck=pages&segment=life&beat=1$/);
+	await expect(stops).toContainText('멈춤점 1 / 2');
+
 	await row(page, 'rule-30').click();
 	const values = page.locator('[data-values]');
 	await expect(values).toContainText('요점 2');
