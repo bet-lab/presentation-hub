@@ -20,8 +20,10 @@ const field = (page: Page, name: string) => page.locator(`[data-field="element-$
 const outline = (page: Page) => page.locator('[data-element-box]');
 const radio = (root: Locator, name: string) => root.getByRole('radio', { name, exact: true });
 
+/** 편집기가 새 그림으로 갈아 끼우는 순간에는 요소가 없다. 다시 보일 때까지 기다려 잰다 */
 async function box(target: Locator) {
-	const found = await target.boundingBox();
+	let found = await target.boundingBox();
+	await expect.poll(async () => { found ??= await target.boundingBox(); return !!found; }, { message: '요소가 보이지 않는다' }).toBe(true);
 	if (!found) throw new Error('요소가 보이지 않는다');
 	return found;
 }
