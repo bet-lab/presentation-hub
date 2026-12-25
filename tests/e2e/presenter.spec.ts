@@ -440,7 +440,8 @@ test.describe('발표자 보기', () => {
 		const presenter = await openByKey(page);
 		const status = presenter.locator('.ph-presenter-status.ph-presenter-input');
 		await expect(status).toContainText('덱이 바뀌었습니다');
-		const sizes = [{ width: 1100, height: 760 }, { width: 1280, height: 620 }, { width: 640, height: 720 }];
+		// 앞의 둘은 자리 글을 줄이면 안내가 다 들어가는 크기다
+		const sizes = [{ width: 1100, height: 760 }, { width: 1100, height: 620 }, { width: 1280, height: 620 }, { width: 640, height: 720 }];
 		for (const size of sizes) {
 			const name = `${size.width}x${size.height}`;
 			await presenter.setViewportSize(size);
@@ -453,20 +454,23 @@ test.describe('발표자 보기', () => {
 				const note = document.querySelector('.ph-presenter-status');
 				const width = () => box('.ph-presenter-now .ph-presenter-frame').width;
 				const shown = { frame: width(), label: box('.ph-presenter-now .ph-presenter-label').height, note: box('.ph-presenter-status'), cell: box('.ph-presenter-now') };
+				const cut = note === null ? 0 : note.scrollWidth - note.clientWidth;
 				const text = note?.textContent ?? '';
 				if (note !== null) note.textContent = '';
 				const plain = width();
 				if (note !== null) note.textContent = text;
-				return { frame: shown.frame, plain, label: shown.label, note: shown.note.height, noteRight: shown.note.right, cellRight: shown.cell.right };
+				return { frame: shown.frame, plain, label: shown.label, note: shown.note.height, noteRight: shown.note.right, cellRight: shown.cell.right, cut };
 			});
 			expect(at.frame, name).toBe(at.plain);
 			expect(at.label, name).toBeLessThan(24);
 			expect(at.note, name).toBeLessThan(24);
 			expect(at.noteRight, name).toBeLessThanOrEqual(at.cellRight + 1);
+			if (size.width === 1100) expect(at.cut, name).toBe(0);
 		}
 		await overviewButton(presenter).click();
 		await expect(tiles(presenter)).toHaveCount(STOPS);
-		for (const size of sizes) {
+		// 500px 에서는 이름 옆에 안내가 다 들어가지 않는다
+		for (const size of [...sizes, { width: 500, height: 760 }]) {
 			const name = `${size.width}x${size.height} 전체 보기`;
 			await presenter.setViewportSize(size);
 			const [note, tile] = await Promise.all([status.boundingBox(), tiles(presenter).nth(0).boundingBox()]);
