@@ -279,6 +279,7 @@ function start(o: StartOptions = {}): Harness {
 		fontTimeout: fontTimeout(),
 		mode: new EmbedMode(),
 		fullscreen: { supported: () => false, active: () => false, enter: () => {}, leave: () => {}, onChange: () => () => {} },
+		wake: { supported: () => false, request: () => Promise.reject(new Error('화면을 켜 둘 수 없는 브라우저에 청했다')) },
 		motions: (target) => ({ list: () => [spinOf(target)], isKeyframes: () => true, isTransition: () => false }),
 		expandDeck: () => timeline,
 		moveProgress: (given, to, t) => {

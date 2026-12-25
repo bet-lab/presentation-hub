@@ -49,6 +49,8 @@ export type Generations = {
 	idle(): Promise<void>;
 	/** 세대 사본과 원본을 동기 대조한다. 감시가 아직 모르는 관련 저장은 같은 큐로 보낸다. */
 	confirmSources(source: SourceUse): boolean;
+	/** 마지막 세대가 지금 파일로 지은 것인지. 원본을 대조하기만 하고 빌드를 부르지 않는다. 감시를 보류한 동안에는 보류하기 전의 세대가 맞다. */
+	settled(): boolean;
 	/** 사본의 세대가 알려진 세대와 다를 때(예를 들어 허브 HEAD 변경) 다시 대조한다. */
 	rebuild(): void;
 	/** 감시를 멈추고, 도는 빌드를 끝낸다 */
@@ -286,6 +288,7 @@ export function createGenerationWatch(o: Options, startBlocked = false) {
 			for (const { base, path } of pending.values()) changed(base, path);
 			return false;
 		},
+		settled: () => paused || (queue.work() === null && !!changes && !changes().length),
 		// 사본과 세대가 어긋나면 영향 범위를 모른다. 반영 중에도 허브 쪽 변경 가능성은 재개 때 대조한다.
 		rebuild: () => { changed('hub-src', null); },
 		close: async () => {

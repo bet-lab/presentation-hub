@@ -123,7 +123,7 @@ async function checker() {
 			captureScreens: async ({ url, steps }) => {
 				const label = await (await fetch(url)).text();
 				state.during();
-				return { ok: true, shots: steps.map(() => ({ png, findings: state.overflow(label) ? ['글이 넘친다'] : [] })) };
+				return { ok: true, shots: steps.map(() => ({ png, findings: state.overflow(label) ? ['글이 넘친다'] : [], misnamed: [] })) };
 			},
 			...(before && { passed: { record: createPassRecord(dir), browser: async () => state.browser, before } })
 		});

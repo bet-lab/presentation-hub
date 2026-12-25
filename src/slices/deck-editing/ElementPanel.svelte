@@ -9,7 +9,7 @@
 	import { roleFont } from './deck-type.client.ts';
 	import { copyReference } from './editor-tab.svelte.ts';
 	import type { EditorPart } from './editor.client.ts';
-	import { commitSpread, elementLine, spreadEdit, twinsOf } from './element-summary.client.ts';
+	import { elementLine, twinsOf } from './element-summary.client.ts';
 	import { MOVE_LIMIT, WIDTH_LIMIT } from './element-drag.client.ts';
 	import type { ElementTool } from './element-tool.svelte.ts';
 	import type { FieldJson } from './ports.ts';
@@ -28,14 +28,14 @@
 	const theme = readThemeFonts(() => ({ css: view.generation.themes[view.deck.theme]?.css, theme: view.deck.theme }));
 	const picked = $derived(tool.picked);
 	const free = $derived(view.segment?.scene === 'free-layout');
-	const disabled = $derived(!tool.editable);
+	const disabled = $derived(!tool.editable || tool.away !== '');
 	const item = $derived(tool.whole ? tool.all : tool.own);
 	/** 이 항목을 뺀 값. 여기로 돌아오면 덱에 적은 값을 지운다 */
 	const base = $derived(tool.whole ? picked?.letters?.scene : picked?.letters?.without);
 	const twins = $derived(twinsOf(view));
 	let issue = $state('');
 	// 적던 칸이 시도와 되돌리기를 무대에만 하게 한다. 저장은 change가 한다.
-	const part = $derived({ view: { ...view, writable: tool.editable }, actions: { ...actions, cancel: tool.cancel } });
+	const part = $derived({ view: { ...view, writable: !disabled }, actions: { ...actions, cancel: tool.cancel } });
 	const movable = $derived(picked?.shift ? part : { ...part, view: { ...view, writable: false } });
 	/** 다른 요소를 고르거나 적는 중에 덱이 바깥에서 바뀌면 칸을 새로 연다 */
 	const field = $derived([picked?.place.at, picked?.place.text, tool.whole, tool.breaks].join('\n'));
@@ -71,14 +71,12 @@
 	}
 
 	function spread() {
-		const now = actions.current();
-		const op = picked && spreadEdit(now, picked, tool.whole, tool);
-		if (!op) return;
-		const count = commitSpread({ view: now, actions }, op);
-		issue = typeof count === 'string' ? count : '';
-		if (issue) return;
+		const done = tool.spread();
+		issue = typeof done === 'string' ? done : '';
+		if (typeof done === 'string') return;
+		const { count, cleared } = done;
 		const after = actions.current().deck;
-		showResult(op.items.some(({ values }) => values) ? `같은 장면의 다른 구간 ${count}개에 이 요소의 값을 적용했습니다.` : `같은 장면의 다른 구간 ${count}개에서 이 요소를 원래대로 되돌렸습니다.`, {
+		showResult(cleared ? `같은 장면의 다른 구간 ${count}개에서 이 요소를 원래대로 되돌렸습니다.` : `같은 장면의 다른 구간 ${count}개에 이 요소의 값을 적용했습니다.`, {
 			id: 'element-spread', action: {
 				label: '되돌리기',
 				run() {
@@ -108,6 +106,7 @@
 				<RotateCcw aria-hidden="true" />원래대로</Button>
 		</div>
 		<p class="line-clamp-2 break-words text-muted-foreground">{[picked.name, picked.text].filter(Boolean).join(' · ')}</p>
+		{#if tool.away}<p role="status" class="text-muted-foreground">{tool.away}</p>{/if}
 		{#if picked.letters && picked.list}
 			<ToggleGroup.Root type="single" variant="outline" class="w-full" aria-label="바꿀 글"
 				bind:value={() => tool.whole ? 'all' : 'one', (next) => { if (next) tool.whole = next === 'all'; }}>

@@ -55,6 +55,8 @@ export const mount: Mount<Props> = (target, input) => {
 };
 ```
 
+When the picture holds several things with their own number or value, name them as described in [Let people point at what they see](objects.md).
+
 Allocate a separate canvas, renderer and context per mount. Neighboring segments can use the same scene simultaneously. Delete WebGL buffers, programs and textures in `destroy()`. The engine releases canvas contexts after unmount and can only find canvases under `target` outside shadow DOM.
 
 The engine owns the mount target's shadow root for page numbers and sources. If necessary attach a shadow root to a child you own. Keep `slot` off top-level scene elements so the page frame cannot hide them.

@@ -22,6 +22,8 @@ export type Sight = {
 	isText(seen: Seen): boolean;
 	/** 요소가 보이는 글. 묶음이면 안의 글을 빈칸으로 잇는다 */
 	wordsOf(seen: Seen): string;
+	/** 글 조각이 든 글 덩어리 */
+	wholeOf(piece: Element): Element;
 };
 
 const PICTURES = 'img, video, canvas, svg';
@@ -37,7 +39,7 @@ export function readSight(target: Element, props: SceneProps): Sight {
 	const content = contentTexts(leavesOf(props.entries).filter((leaf) => !leaf.isNumber));
 	const keys = new Map<Seen, TextKeys>();
 	const keysOf = (one: Seen): TextKeys => {
-		const known = keys.get(one) ?? textKeys(one.full);
+		const known = keys.get(one) ?? textKeys(one.full, one.spaced);
 		keys.set(one, known);
 		return known;
 	};
@@ -77,7 +79,11 @@ export function readSight(target: Element, props: SceneProps): Sight {
 	const isText = (one: Seen): boolean => hasOwnText(one) || choices.get(one.element)?.picture === false;
 	const wordsOf = (one: Seen): string =>
 		(isText(one) ? one.full : one.children.map(wordsOf).filter((text) => text !== '').join(' ')).replace(/\s+/g, ' ').trim();
-	return { screen, choices: [...choices.values()], seenOf, isText, wordsOf };
+	const wholeOf = (piece: Element): Element => {
+		for (let at: Element | null = piece; at !== null && at !== target; at = at.parentElement) if (choices.get(at)?.picture === false) return at;
+		return piece;
+	};
+	return { screen, choices: [...choices.values()], seenOf, isText, wordsOf, wholeOf };
 }
 
 // ---------- 재기 ----------
@@ -229,13 +235,21 @@ function sideOf(element: Element, target: Element, ruler: Ruler): SelfAlign['sid
 	return hasRoom ? null : self.side;
 }
 
-export function lettersOf({ target, theme }: StageFrame, element: Element, ruler: Ruler): LettersJson {
-	const css = getComputedStyle(element);
-	const [start, end] = css.direction === 'rtl' ? (['right', 'left'] as const) : (['left', 'right'] as const);
-	const align = css.textAlign.replace(/^-(?:webkit|moz)-/, '');
+/**
+ * 글자 값. text 는 보이는 첫 글이고 whole 은 그 온 글을 담은 요소다. 장면이 쪼개 그린 글은 조각이 아니라 온 글이 한쪽에 놓이므로, 글이 놓인
+ * 쪽은 whole 에서 먼저 읽는다
+ */
+export function lettersOf({ target, theme }: StageFrame, text: Element, whole: Element, ruler: Ruler): LettersJson {
+	const css = getComputedStyle(text);
+	let line = text;
+	while (line !== whole && line.parentElement !== null && getComputedStyle(line).display.startsWith('inline')) line = line.parentElement;
+	const { direction, textAlign } = getComputedStyle(line);
+	const [start, end] = direction === 'rtl' ? (['right', 'left'] as const) : (['left', 'right'] as const);
+	const align = textAlign.replace(/^-(?:webkit|moz)-/, '');
+	const side = sideOf(whole, target, ruler) ?? (whole === text ? null : sideOf(text, target, ruler));
 	return {
-		family: ownFamilyName(element.ownerDocument, theme, css.fontFamily), size: hundredths(Number.parseFloat(css.fontSize)), weight: Number(css.fontWeight),
-		align: sideOf(element, target, ruler) ?? (align === 'center' || align === 'left' || align === 'right' ? align : align === 'end' ? end : start)
+		family: ownFamilyName(text.ownerDocument, theme, css.fontFamily), size: hundredths(Number.parseFloat(css.fontSize)), weight: Number(css.fontWeight),
+		align: side ?? (align === 'center' || align === 'left' || align === 'right' ? align : align === 'end' ? end : start)
 	};
 }
 

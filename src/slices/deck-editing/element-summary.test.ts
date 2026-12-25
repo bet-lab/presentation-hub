@@ -68,6 +68,13 @@ describe('값을 적는 글', () => {
 		expect([0, 1, 2, 3].map((index) => lackOf(view, index))).toEqual(['이 멈춤점에 없음', '', '이 테마에 없는 글꼴', '']);
 		expect(lackOf({ ...view, preview: { pending: true, result: null, error: null } }, 0)).toBe('');
 	});
+
+	it('어느 글의 값인지 잃은 값은 그림이 없어도 그렇다고 적는다', () => {
+		const view = open([{ at: '1/2', text: '가', tag: 'p', of: 0, size: 40 }]);
+		const missing = [{ segment: 1, item: 0, font: null }];
+		const lost = '어느 글의 값인지 알 수 없음';
+		expect([lackOf(view, 0), lackOf({ ...view, missing }, 0), lackOf({ ...view, preview: { pending: true, result: null, error: null } }, 0)]).toEqual([lost, lost, lost]);
+	});
 });
 
 describe('같은 장면에 적용', () => {

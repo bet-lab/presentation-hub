@@ -1,3 +1,4 @@
+import { WRITTEN_LENGTH, writtenAs } from './same-text.values.ts';
 import { InvalidValue } from './scene-input.values.ts';
 
 // 테마 위에 덧씌운 값의 값들. 범위는 덱을 읽는 두 판독기(deck-editing·timeline 의 deck.wire.ts)와 같다.
@@ -128,27 +129,20 @@ export class ChildOrder {
 	}
 }
 
-const TEXT_LENGTH = 80;
-
-/** 화면에 보이지 않는 글자를 뺀 글. 장면이 줄바꿈을 막거나 허락하려고 그릴 때 끼우는 것이라 내용의 글에는 없다 */
-export const withoutUnseen = (text: string): string => text.replace(/[\u00AD\u200B-\u200D\u2060]+/g, '');
-
-/** 요소가 보이는 글의 앞 80자. 보이지 않는 글자를 빼고 빈칸은 하나로 줄여, 적어 둔 글과 화면의 글을 같은 꼴로 견준다 */
+/** 요소가 보이는 글의 앞 80자. 적어 둔 글과 화면의 글을 같은 꼴로 견준다 */
 export class ElementText {
 	declare private readonly nominal: void;
 	private constructor(readonly text: string) {}
 
 	/** 덱에 적은 글 */
 	static parse(raw: unknown): ElementText | InvalidValue {
-		if (typeof raw !== 'string' || [...raw].length > TEXT_LENGTH) return new InvalidValue();
+		if (typeof raw !== 'string' || [...raw].length > WRITTEN_LENGTH) return new InvalidValue();
 		return ElementText.of(raw) ?? new InvalidValue();
 	}
 
 	/** 화면이나 내용의 글. 빈 글이면 null 이다 */
 	static of(raw: string): ElementText | null {
-		const plain = withoutUnseen(raw).replace(/\s+/g, ' ').trim();
-		// 80자가 못 되면 나누지 않는다. 진행도마다 화면의 글을 모두 읽는다
-		const text = plain.length <= TEXT_LENGTH ? plain : [...plain].slice(0, TEXT_LENGTH).join('').trimEnd();
+		const text = writtenAs(raw);
 		return text === '' ? null : new ElementText(text);
 	}
 }
@@ -163,12 +157,12 @@ export class TagName {
 	}
 }
 
-/** 같은 부모 안에서 태그가 같은 요소의 수 */
+/** 같은 부모 안에서 태그가 같은 요소의 수. 0 이면 어느 요소의 값인지 잃은 값이다 */
 export class SiblingCount {
 	declare private readonly nominal: void;
 	private constructor(readonly value: number) {}
 
 	static parse(raw: unknown): SiblingCount | InvalidValue {
-		return typeof raw === 'number' && Number.isSafeInteger(raw) && raw >= 1 ? new SiblingCount(raw) : new InvalidValue();
+		return typeof raw === 'number' && Number.isSafeInteger(raw) && raw >= 0 ? new SiblingCount(raw) : new InvalidValue();
 	}
 }

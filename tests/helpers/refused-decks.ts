@@ -21,7 +21,7 @@ export const REJECT_PATHS: Record<string, string[]> = {
 	'deck-shape--adjust-move-too-far': ['/segments/0/adjust/0/move/1'],
 	'deck-shape--adjust-no-value': ['/segments/0/adjust/0'],
 	'deck-shape--adjust-not-array': ['/segments/0/adjust'],
-	'deck-shape--adjust-of-zero': ['/segments/0/adjust/0/of'],
+	'deck-shape--adjust-of-negative': ['/segments/0/adjust/0/of'],
 	'deck-shape--adjust-pointer-escape': ['/segments/0/adjust/0/at'],
 	'deck-shape--adjust-pointer-with-of': ['/segments/0/adjust/0/of'],
 	'deck-shape--adjust-pointer-with-tag': ['/segments/0/adjust/0/tag'],

@@ -166,6 +166,11 @@ describe('칸의 자리로 찾기', () => {
 		expect(found('<b id="a">5%</b><b id="b">12</b>', { rate: '~5%', price: '$12' }, { at: '/rate' }, { at: '/price' })).toEqual([[], []]);
 	});
 
+	it('안의 요소로 끊긴 글을 이어 붙인 것이 우연히 다른 칸의 글과 같아도 걸지 않는다', () => {
+		const html = '<li id="a"><i>1</i>나 나</li><li id="b"><i>2</i><b>가</b> 나 <b>가</b> 나</li>';
+		expect(found(html, { points: ['나 나', '**가** 나 **가** 나'] }, { at: '/points/0' })).toEqual([['a']]);
+	});
+
 	it('번호나 단위를 곁에 둔 글은 조각이 아니다', () => {
 		const ranked = '<li id="r"><i id="n">2</i><span id="s">모델</span></li>';
 		expect(found(ranked, { rank: 2, name: '모델' }, { at: '/rank' }, { at: '/name' })).toEqual([['n'], ['s']]);
@@ -261,8 +266,9 @@ describe('자식 차례로 찾기', () => {
 		expect(found(html, { points: ['가', '같음'] }, moved)).toEqual([['a']]);
 		// 표시를 걷고 그린 글도 그 글이다
 		expect(found(html, { points: ['**같음**', '가'], note: '같음' }, moved)).toEqual([[]]);
-		// 적힌 자리에 그대로 있으면 형제가 늘거나 줄어도 그 요소다
-		expect(found(html, { points: ['같음', '가', '같음'] }, { ...moved, at: '1' })).toEqual([['a']]);
+		// 적힌 자리에 있어도 형제의 수가 다르면 같다. 그 글이 한 칸에만 있을 때는 형제가 늘거나 줄어도 그 요소다
+		expect(found(html, { points: ['같음', '가', '같음'] }, { ...moved, at: '1' })).toEqual([[]]);
+		expect(found(html, { points: ['같음', '가'] }, { ...moved, at: '1' })).toEqual([['a']]);
 	});
 
 	it('형제의 수를 적지 않은 값은 적힌 자리를 믿지 않고, 화면과 내용에 하나뿐인 글만 따라간다', () => {
@@ -288,6 +294,56 @@ describe('자식 차례로 찾기', () => {
 		expect(found(html, { points: ['가'] }, item)).toEqual([['d']]);
 		// 강조 표시를 걷고 그린 글도 내용의 글이다
 		expect(found(html, { points: ['가', '**라**'] }, item)).toEqual([[]]);
+	});
+
+	it('형제의 수가 0 이면 어느 요소의 값인지 잃은 값이라 어디에도 걸지 않는다', () => {
+		const html = '<p id="a">가</p><p id="b">나</p>';
+		expect(found(html, { points: ['가', '나'] }, { at: '1', tag: 'p', of: 0, text: '가' }, { at: '1', tag: 'p', of: 0 })).toEqual([[], []]);
+	});
+
+	it('낱말마다 쪼개 그려 빈칸이 사라진 글도 내용의 같은 글로 센다', () => {
+		const words = (id: string, text: string) => `<p id="${id}">${text.split(' ').map((word) => `<span>${word}</span>`).join('')}</p>`;
+		const third = { at: '3', tag: 'p', of: 3, text: '데이터센터' };
+		expect(found(words('a', '데이터 센터'), { points: ['데이터 센터', '나', '**데이터** 센터'] }, third)).toEqual([[]]);
+		expect(found(words('a', '데이터 센터'), { points: ['데이터 센터', '나'] }, third)).toEqual([['a']]);
+	});
+
+	it('번호나 따옴표를 붙여 그린 글도 내용의 글로 본다', () => {
+		const props = { points: ['첫 글', '둘째 글', '200억 원', '300억 원'] };
+		const quote = { at: '1', tag: 'q', of: 1, text: '“첫 글”' };
+		expect(found('<q id="a">“첫 글”</q>', props, quote)).toEqual([['a']]);
+		expect(found('<q id="b">“둘째 글”</q>', props, quote)).toEqual([[]]);
+		// 번호가 바뀌어도 그 글을 보이는 하나뿐인 요소에 건다
+		const second = { at: '2', tag: 'li', of: 3, text: '2. 둘째 글' };
+		expect(found('<li id="b">1. 둘째 글</li><li id="a">2. 첫 글</li>', props, second)).toEqual([['b']]);
+		expect(found('<li id="b">1. 둘째 글</li>', { points: ['둘째 글', '가', '둘째 글'] }, second)).toEqual([[]]);
+		// 숫자만 다른 글끼리는 올라가는 숫자로 보지만, 번호를 붙여 그린 두 글은 다른 항목이다
+		expect(found('<li id="c">1. 300억 원</li>', props, { at: '1', tag: 'li', of: 1, text: '1. 200억 원' })).toEqual([[]]);
+		expect(found('<b id="d">1,024억 원</b>', props, { at: '1', tag: 'b', of: 1, text: '3,200억 원' })).toEqual([['d']]);
+	});
+
+	it('다른 칸들의 글을 모은 묶음이나, 다른 글을 쪼갠 조각이 우연히 같은 글이면 그 글로 보지 않는다', () => {
+		const props = { title: '전력 효율', points: ['전력', '효율'], note: '전력 효율 지표' };
+		const title = { at: '2', tag: 'div', of: 2, text: '전력 효율' };
+		expect(found('<div id="g"><p>전력</p><p>효율</p></div>', props, title)).toEqual([[]]);
+		expect(found('<div id="n"><div id="piece">전력 효율</div> 지표</div>', props, title)).toEqual([[]]);
+		expect(found('<div id="t">전력 효율</div>', props, title)).toEqual([['t']]);
+	});
+
+	it('여러 줄 글의 한 줄을 보이는 요소는 그 글의 조각이 아니다. 항목이 옮겨져도 찾는다', () => {
+		const lines = '<div><p id="other">새 항목</p></div><div><p id="first">첫 줄</p><p id="second">둘째 줄</p></div>';
+		const item = { at: '1/1', tag: 'p', text: '첫 줄' };
+		expect(found(lines, { points: ['새 항목', '첫 줄\n둘째 줄'] }, item)).toEqual([['first']]);
+		expect(found(`<ol><li>1. 새 항목</li><li><i>2</i><p id="first">첫 줄</p><p>둘째 줄</p></li></ol>`, { points: ['새 항목', '첫 줄\n둘째 줄'] }, item)).toEqual([['first']]);
+		// 이어 붙인 글이 다른 칸의 글이기도 하면 어느 글의 조각인지 알 수 없다
+		expect(found(lines, { points: ['새 항목', '첫 줄\n둘째 줄'], note: '첫 줄 둘째 줄' }, item)).toEqual([[]]);
+	});
+
+	it('비운 칸의 요소는 다른 글의 것이라, 적힌 차례에 있어도 걸지 않는다', () => {
+		const item = { at: '2', tag: 'p', of: 2, text: '나' };
+		expect(found('<p id="a">가</p><p id="b"></p>', { title: '가', note: '' }, item)).toEqual([[]]);
+		// 내용에 빈 칸이 없으면 장면이 잠깐 비운 요소다
+		expect(found('<p id="a">가</p><p id="b"></p>', { title: '가', note: '나' }, item)).toEqual([['b']]);
 	});
 
 	it('글이 없는 그림과 묶음은 태그와 형제의 수로 찾는다', () => {

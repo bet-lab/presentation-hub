@@ -1,9 +1,10 @@
 import { readPlace } from './deck-plan.wire.ts';
 import type { PlaceJson } from './element-tool.wire.ts';
 import {
-	createFinder, keyOf, leavesOf, listStep, mentions, valueAt, type Pointer, type ScreenReading, type Seen
+	createFinder, leavesOf, listStep, mentions, valueAt, type Leaf, type Pointer, type ScreenReading, type Seen
 } from './overlay-find.client.ts';
 import { ElementText } from './overlay.values.ts';
+import { keyOf } from './same-text.values.ts';
 import { InvalidValue, type SceneProps } from './scene-input.values.ts';
 
 // 화면의 요소에서 덱에 적을 자리를 만든다. 값을 걸 때 쓰는 찾기로 되짚어, 그 요소 하나만 나오는 자리만 쓴다.
@@ -37,6 +38,13 @@ function orderPlace(screen: ScreenReading, { element, tag }: Seen): PlaceJson {
 	return { at: steps.join('/'), tag, of: row.filter((other) => other.localName.toLowerCase() === tag).length };
 }
 
+/** 요소가 보이는 글. 번호를 글 곁에 붙여 그렸으면 사이를 띄워 적는다. 붙여 적으면 「2」와 「5%」가 「25%」로 읽혀 어느 칸의 글인지 알 수 없다 */
+function shownText({ full, spaced }: Seen, leaves: readonly Leaf[]): ElementText | null {
+	const [, badge = '', rest = ''] = /^(\p{N}+)\s+(.*)$/su.exec(spaced.trim()) ?? [];
+	const isBeside = badge !== '' && leaves.some((leaf) => leaf.keys.includes(keyOf(rest)));
+	return ElementText.of(isBeside ? `${badge} ${full.trim().slice(badge.length)}` : full);
+}
+
 /** 글이나 수의 목록에 든 항목의 칸인지 */
 const isListed = (props: SceneProps, path: Pointer): boolean =>
 	path.length > 1 && listStep(props, path) === path.length - 1 && typeof valueAt(props, path) !== 'object';
@@ -47,14 +55,15 @@ const isListed = (props: SceneProps, path: Pointer): boolean =>
  */
 export function placeOf(screen: ScreenReading, seen: Seen, props: SceneProps, isText: boolean): PlacedElement | null {
 	const keys = [keyOf(seen.own), keyOf(seen.full)];
+	const leaves = leavesOf(props.entries);
 	const paths = [
 		...(seen.declares && seen.from !== null ? [seen.from] : []),
-		...leavesOf(props.entries).filter((leaf) => !leaf.isNumber && leaf.keys.some((key) => keys.includes(key))).map(({ path }) => path)
+		...leaves.filter((leaf) => !leaf.isNumber && leaf.keys.some((key) => keys.includes(key))).map(({ path }) => path)
 	];
 	const order = orderPlace(screen, seen);
 	const fields = paths.map((path) => fieldPlace(props, path, seen.full));
 	// 글이면 그 글을 함께 적어, 다음 멈춤점에 같은 자리에 선 다른 글에 걸리지 않게 한다. 묶음의 글은 안의 글이 나타나며 달라지므로 적지 않는다
-	const places = [...fields, isText ? withText(order, ElementText.of(seen.full)) : order];
+	const places = [...fields, isText ? withText(order, shownText(seen, leaves)) : order];
 	const lists = [...new Set(paths.filter((path) => isText && isListed(props, path)).map((path) => pointer(path.slice(0, -1))))];
 	const read = [...places, ...lists.map((at): PlaceJson => ({ at }))].flatMap((json) => {
 		const place = readPlace(json);

@@ -12,6 +12,10 @@ import { HUB_REQUEST_PATH } from './command-reply.wire.ts';
 import type { ReplyPorts } from './ports.ts';
 import { collectionNotice } from './command-status.server.ts';
 import { prepareDeck } from './command-deck.server.ts';
+import { deckHistory, deckRestore, type DeckPorts } from './command-history.server.ts';
+import { staleError, type ConnectHub } from './command-line.server.ts';
+import { requestList, requestShow, type RequestReadPorts } from './command-requests.server.ts';
+import { deckSegment, type SegmentPorts } from './command-segment.server.ts';
 import { COMMAND_WAIT_MINUTES, commandDeadline, post } from './command-post.server.ts';
 import {
 	HUB_EXPERIMENT_PATH, readExperimentCommand, readExperimentCommandResponse, validDeckId,
@@ -42,9 +46,20 @@ const USAGE = [
 	'  drop [이름] [--preview | --confirm <토큰> [--delete-remote <원격 커밋>]]',
 	'  restore [<보관 ref> <보관 커밋>]',
 	'  hub pdf <덱 id> [--out <파일>] [--content <내용 폴더>] [--engine chromium|webkit]',
-	'  hub deck check <덱 id> [--json] [--no-draw] [--content <내용 폴더>]'
+	'  hub deck check <덱 id> [--json] [--no-draw] [--content <내용 폴더>]',
+	'  hub deck segment dup|rm <덱> <구간 id...>',
+	'  hub deck segment mv <덱> <구간 id...> [--to <덱>] (--first | --last | --after <구간 id>) [--fit keep|redraw]',
+	'  hub deck segment cp <덱> <구간 id...> --to <덱> [--first | --last | --after <구간 id>] [--fit keep|redraw]',
+	'  hub deck history [<덱>] [--more <커밋>] [--json]',
+	'  hub deck restore <덱> <커밋>',
+	'  hub request list [--deck <덱>] [--all] [--json]',
+	'  hub request show <요청 id> [--deck <덱>] [--json]'
 ].join('\n');
 const UNKNOWN = '라이브 HEAD와 허브의 쓰기 복구 상태를 확인하세요. 중단 원인을 없앤 뒤 같은 hub land 명령을 다시 실행하면 복구부터 진행합니다. 시작 복구가 막혔다면 서버를 다시 시작하세요.';
+
+/** 이어서 실행할 명령의 앞부분이다. 같은 셸의 hub가 다른 서버를 고를 수 있으면 서버를 붙인다. */
+export const hubCommand = (server: URL, env: NodeJS.ProcessEnv) =>
+	server.origin === DEFAULT_SERVER && (env.HUB_SERVER ?? DEFAULT_SERVER) === DEFAULT_SERVER ? 'hub' : `HUB_SERVER=${server.origin} hub`;
 
 const isLoopback = (url: URL) => ['127.0.0.1', '[::1]', 'localhost'].includes(url.hostname);
 
@@ -120,10 +135,13 @@ async function land(server: URL, command: LandCommandJson): Promise<number> {
 
 type HubPorts = {
 	requests: ReplyPorts;
+	readRequests: RequestReadPorts;
 	prepareMedia: PrepareMedia;
 	emptyDeck: (id: string) => string;
 	pdf: (args: string[]) => Promise<number>;
 	deckCheck: (args: string[]) => Promise<number>;
+	segments: SegmentPorts;
+	decks: DeckPorts;
 };
 
 const clean = (text: string) => text.replace(/\p{Cc}/gu, ' ');
@@ -146,7 +164,7 @@ export async function fileExperiment(cwd: string, env: NodeJS.ProcessEnv, raw?: 
 	return () => checkAnchor(site);
 }
 
-async function experiment(server: URL, command: ExperimentCommandJson) {
+async function experiment(server: URL, command: ExperimentCommandJson, stale?: Error) {
 	await checkVersion(server);
 	const uncertain = '실험의 상태를 확인하지 못했습니다. hub status로 확인하세요.';
 	const deadline = commandDeadline();
@@ -159,6 +177,7 @@ async function experiment(server: URL, command: ExperimentCommandJson) {
 	if (result && 'message' in result) {
 		const detail = [clean(result.message), result.commit].filter(Boolean).join(' ');
 		if (result.state === 'rejected' && response.status >= 400 && response.status < 500) {
+			if (stale && result.code === 'conflict') throw stale;
 			throw new Error(`실험 요청이 거절됐습니다 (${response.status}). ${detail}`);
 		}
 		throw new Error(`${detail} ${uncertain}`);
@@ -274,10 +293,34 @@ async function withContent(args: string[], cwd: string, env: NodeJS.ProcessEnv):
 	return local && local.root !== hubRootFrom(fileURLToPath(import.meta.url)) ? [...args, '--content', local.root] : args;
 }
 
+/** 제 인자를 스스로 읽고 틀리면 2로 끝나는 명령이다. 앞에 적은 서버 주소는 그 명령의 인자로 넘긴다. 이 명령들이 아니면 null이다. */
+async function ownCommand(args: string[], env: NodeJS.ProcessEnv, cwd: string, ports: HubPorts): Promise<number | null> {
+	const lead = args[0] === '--server' ? 2 : args[0]?.startsWith('--server=') ? 1 : 0;
+	const [group, name, ...rest] = args.slice(lead);
+	const own = [...args.slice(0, lead), ...rest];
+	const connect: ConnectHub = (raw) => {
+		const server = serverOrigin(raw ?? env.HUB_SERVER ?? DEFAULT_SERVER);
+		if (server.protocol !== 'http:' || server.hostname !== '127.0.0.1') {
+			throw new Error('같은 기기의 허브에 설정된 127.0.0.1 HTTP 주소로 실행하세요.');
+		}
+		return { ask: (command) => experiment(server, command, staleError()), hub: hubCommand(server, env) };
+	};
+	switch (group + ' ' + name) {
+		case 'deck segment': return deckSegment(own, cwd, env, connect, ports.segments);
+		case 'deck history': return deckHistory(own, cwd, env, ports.decks);
+		case 'deck restore': return deckRestore(own, cwd, env, connect, ports.decks);
+		case 'request list': return requestList(own, cwd, env, ports.readRequests);
+		case 'request show': return requestShow(own, cwd, env, ports.readRequests, ports.requests.requestPath);
+	}
+	return null;
+}
+
 export async function hubMain(args: string[], env: NodeJS.ProcessEnv, cwd: string, ports?: HubPorts): Promise<number> {
 	try {
 		if (ports && args[0] === 'pdf') return await ports.pdf(await withContent(args.slice(1), cwd, env));
 		if (ports && args[0] === 'deck' && args[1] === 'check') return await ports.deckCheck(await withContent(args.slice(2), cwd, env));
+		const own = ports ? await ownCommand(args, env, cwd, ports) : null;
+		if (own !== null) return own;
 		const { action, first, second, values, files } = parse(args);
 		if (values.help) {
 			console.log(USAGE);
@@ -311,7 +354,7 @@ export async function hubMain(args: string[], env: NodeJS.ProcessEnv, cwd: strin
 			const client = {
 				checkVersion: () => checkVersion(server),
 				send: (command: DropCommandJson) => post(server, HUB_DROP_PATH, command),
-				hub: server.origin === DEFAULT_SERVER ? 'hub' : `HUB_SERVER=${server.origin} hub`
+				hub: hubCommand(server, env)
 			};
 			if (action === 'restore') return await restore(first, second, client);
 			if (second !== undefined) throw new Error(USAGE);

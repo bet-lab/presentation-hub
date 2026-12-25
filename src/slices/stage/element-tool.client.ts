@@ -61,7 +61,7 @@ export function createElementTool(frame: StageFrame): ElementTool {
 		if (placed === null) return null;
 		const { others, texts, pictures } = around(screen, ruler, element);
 		const text = firstText(seen, ruler);
-		const letters = () => text && lettersOf(frame, text, ruler);
+		const letters = () => text && lettersOf(frame, text, screen.isText(seen) ? element : screen.wholeOf(text), ruler);
 		const now = { letters: letters(), width: widthOf(element, ruler) };
 		const mine = worn.filter((one) => one.seen.some((found) => found.element === element));
 		const own = mine.findLast((one) => isOwn(content, one)) ?? null;

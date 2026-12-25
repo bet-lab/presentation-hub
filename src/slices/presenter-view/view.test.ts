@@ -172,6 +172,25 @@ describe('발표자 보기 화면', () => {
 		expect(v.text('.ph-presenter-next .ph-presenter-where')).toBe('');
 	});
 
+	it('보이는 노트가 바뀌면 첫 줄부터 보이고, 상태를 다시 받거나 넘겨도 글이 그대로면 내려 읽던 곳을 지킨다', () => {
+		const v = open();
+		v.state({ at: 0 });
+		const notes = v.q<HTMLElement>('.ph-presenter-notes-body');
+		notes.scrollTop = 120;
+		v.state({ at: 0, elapsedMs: 3000 });
+		expect(notes.scrollTop).toBe(120);
+		v.state({ at: 1 });
+		expect(notes.scrollTop).toBe(0);
+		// 셋째 구간의 멈춤점에는 제 노트가 없어 구간의 노트를 이어 읽는다
+		v.state({ at: 4 });
+		notes.scrollTop = 120;
+		v.state({ at: 5 });
+		expect(v.text('.ph-presenter-notes-body')).toBe('셋째 구간');
+		expect(notes.scrollTop).toBe(120);
+		v.state({ at: 3 });
+		expect(notes.scrollTop).toBe(0);
+	});
+
 	it('끊기면 알리고 단추를 끄며, 다시 이어지면 되살린다', () => {
 		const v = open();
 		v.state({ at: 2 });

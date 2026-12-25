@@ -10,7 +10,8 @@ const stamp = {
 	document: v.pipe(v.string(), v.regex(/^[a-f0-9]{32}$/)),
 	segment: words, load: positive, seq: positive, batch: positive, serial: positive
 };
-const place = v.strictObject({ at: words, text: v.optional(words), tag: v.optional(words), of: v.optional(positive) });
+// of 가 0 인 잃은 값도 묻는다. 찾은 요소가 없다고 답한다
+const place = v.strictObject({ at: words, text: v.optional(words), tag: v.optional(words), of: v.optional(v.pipe(v.number(), v.safeInteger(), v.minValue(0))) });
 const command = v.variant('act', [
 	v.strictObject({ ...stamp, act: v.literal('look'), place: v.nullable(place) }),
 	v.strictObject({ ...stamp, act: v.literal('pick'), x: coordinate, y: coordinate }),
