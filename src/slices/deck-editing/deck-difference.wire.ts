@@ -12,6 +12,8 @@ const SETTINGS = new Map<DeckSetting, string>([
 	['title', '덱 제목'], ['canvas', '화면 비율'], ['theme', '테마'], ['derivedFrom', '원본 덱'],
 	['pageFrame', '쪽 번호와 출처 표시'], ['type', '덱 전체 글자']
 ]);
+/** 그 이름을 이어 적는다 */
+export const settingNames = (settings: readonly DeckSetting[], by: string) => settings.map((key) => SETTINGS.get(key)).join(by);
 const LINES = 5;
 
 const longer = (kept: number[], run: number[]) => (run.length > kept.length ? run : kept);
@@ -74,6 +76,6 @@ export function differenceLines(found: DeckDifference, name: (id: string) => str
 	];
 	return {
 		lines: lines.slice(0, LINES), more: Math.max(0, lines.length - LINES),
-		settings: found.settings.map((key) => SETTINGS.get(key)).join(' · ')
+		settings: settingNames(found.settings, ' · ')
 	};
 }

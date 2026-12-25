@@ -37,8 +37,8 @@ export type Peek = {
 	dropped: number;
 	/** 이 판 전체로 되돌릴 수 없는 까닭 */
 	blocked: string | null;
-	/** 이 작업 공간에 등록되지 않은 매체 참조 */
-	unregistered: readonly string[];
+	/** 이 작업 공간에 등록되지 않은 매체 참조. 확인하지 못했으면 null이다 */
+	unregistered: readonly string[] | null;
 };
 
 export type EditorView = {

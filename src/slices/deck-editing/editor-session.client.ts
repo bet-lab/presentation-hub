@@ -4,7 +4,7 @@ import { applyEdit, edit, redo, startHistory, undo, type EditHistory, type EditJ
 import { formatDeck, type DeckJson } from './format.wire.ts';
 import type { EditorActions, EditorPosition, EditorProps, EditorView, Peek } from './editor.client.ts';
 import { positionOf, samePosition, sameTarget, targetIn } from './editor-position.client.ts';
-import { mediaProblem } from './editor-clipboard.client.ts';
+import { mediaProblem, missingMedia } from './editor-clipboard.client.ts';
 import { createDeckPreview, type MissingValueJson, type PreviewState, type PreviewTargetJson } from './preview.client.ts';
 import { createDeckMedia } from './media.client.ts';
 import { deckUrl } from './save-api.wire.ts';
@@ -370,8 +370,12 @@ export function createEditorSession(options: Options) {
 			peek(null);
 			return step('undo');
 		},
+		/** 지난 판을 보는 동안에도 지금 판을 준다. */
+		now: () => current().peek?.now ?? current().deck,
 		mediaProblem: (hashes: readonly string[], signal: AbortSignal) =>
 			mediaProblem(deckUrl({ id, workspace }) ?? '', hashes, request, signal),
+		missingMedia: (hashes: readonly string[], signal: AbortSignal) =>
+			missingMedia(deckUrl({ id, workspace }) ?? '', hashes, request, signal),
 		connect(frame: HTMLIFrameElement) {
 			if (closed) return;
 			disconnect();

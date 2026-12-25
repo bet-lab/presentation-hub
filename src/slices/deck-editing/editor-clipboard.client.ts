@@ -68,21 +68,28 @@ export function unknownMedia(text: string, segments: readonly SegmentJson[], vie
 	return [...mediaRefs(segments)].filter((ref) => !known.has(ref) && !chosen(ref)).map((ref) => ref.slice(6));
 }
 
-/** 넣을 수 없는 매체가 있으면 붙이지 않는 까닭을, 모두 있으면 null을 돌려준다. */
-export async function mediaProblem(url: string, hashes: readonly string[], request: typeof fetch, signal: AbortSignal) {
-	let count = 0;
+/** 물은 해시 가운데 이 작업 공간에 없는 것. 확인하지 못하면 null이다. */
+export async function missingMedia(url: string, hashes: readonly string[], request: typeof fetch, signal: AbortSignal) {
+	const missing: string[] = [];
 	try {
 		for (let at = 0; at < hashes.length; at += 64) {
 			const query = hashes.slice(at, at + 64).map((hash) => 'ref=' + hash).join('&');
 			const response = await request(url + '/media?' + query, { cache: 'no-store', redirect: 'error', signal });
 			const value: unknown = response.ok ? await response.json() : null;
 			if (!isJsonObject(value) || !Array.isArray(value.missing)) throw new Error('매체 확인 응답');
-			count += value.missing.length;
+			missing.push(...value.missing.map(String));
 		}
 	} catch {
-		return '그림이 이 작업 공간에 있는지 확인하지 못해 붙여넣지 않았습니다. 다시 붙여넣으세요.';
+		return null;
 	}
-	return count ? '이 작업 공간에 없는 그림이나 영상이 ' + count +
+	return missing;
+}
+
+/** 넣을 수 없는 매체가 있으면 붙이지 않는 까닭을, 모두 있으면 null을 돌려준다. */
+export async function mediaProblem(url: string, hashes: readonly string[], request: typeof fetch, signal: AbortSignal) {
+	const missing = await missingMedia(url, hashes, request, signal);
+	if (!missing) return '그림이 이 작업 공간에 있는지 확인하지 못해 붙여넣지 않았습니다. 다시 붙여넣으세요.';
+	return missing.length ? '이 작업 공간에 없는 그림이나 영상이 ' + missing.length +
 		'개 있어 붙여넣지 않았습니다. 원래 작업 공간을 라이브에 먼저 반영하거나 그 파일을 여기에 다시 넣으세요.' : null;
 }
 
