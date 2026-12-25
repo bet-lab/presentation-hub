@@ -29,6 +29,24 @@ The CLI checks `--server`, then `HUB_SERVER`, then `http://127.0.0.1:3000`. Work
    - Notes arrive together in one commit named `요청 N개 등록`, one file each in `decks/<id>/requests/`. The hub does not call you, so the person pastes a message that lists them. Fix each one, answer it as `presentation-hub-replying-to-requests` describes, then save, check and hand over the same address again.
    - The page states why landing is blocked. For edits on both sides or a conflict, run `hub catchup`, resolve what it reports and hand over again.
 7. Run `hub land` from the worktree. It saves remaining changes and checks the candidate merged with live. The candidate can fail even after a successful experiment check. A rejection by the checks lists up to 20 lines, with segment, path and reason for a deck and only the rule and name for a scene or theme.
+8. Read what `hub land` prints about former looks, described below, before you edit again.
+
+## Former looks kept as versions
+
+When `hub land` or an approval on the comparison page changes the picture of a segment, the hub adds the look that live was using to that segment as a version. Do not copy the old segment or write `takes` by hand for this.
+
+- **Kept:** segments whose scene, props, beats or other visible values changed, and segments whose scene code changed. Editing one function in a shared file only affects scenes that use it. Sync between devices keeps nothing.
+- **Not kept:** new and removed segments, changes to notes or transitions only, a look that is already a version, and changes made only to a theme. Segments with `part` are skipped.
+
+The new look stays in use and the landing is one merge commit. The command prints these lines after the live `HEAD`:
+
+| Line | Meaning |
+| --- | --- |
+| `앞 모습을 버전으로 남긴 슬라이드 · <deck>: <segment>, <segment>` | The former look of each listed segment is now a version. |
+| `앞 모습을 버전으로 남기지 못한 덱 · <deck>: <reason>` | The landing succeeded without versions for that deck. Tell the person. The former look is in `hub deck history <deck>`. |
+| `작업 사본도 라이브에 맞췄습니다. HEAD <commit>` | The command also ran a catchup in your managed worktree. Reread the deck files before editing them. |
+
+**Before you continue in the same experiment, bring those versions into it.** `hub land` does this itself when you run it inside the managed worktree. After an approval on the comparison page, a landing by name from another folder or a message that the worktree was not updated, run `hub catchup` first. In a manual worktree, merge live `main`. If you skip this, the comparison page blocks the next approval and `hub land` can report a conflict in `deck.json`. When you resolve one, keep the `takes` from live.
 
 ## Collect and check references
 
@@ -114,7 +132,7 @@ Preview windows and list thumbnails keep the pre-catchup deck. If a restart or w
 
 | Result | Follow-up |
 | --- | --- |
-| Landed or already included | Verify the reported live `HEAD`. An included experiment needs no further publication. |
+| Landed or already included | Verify the reported live `HEAD`. It differs from your experiment commit when former looks were kept or live had moved. An included experiment needs no further publication. |
 | Server unavailable or version mismatch | Check the running server, address and versions. The CLI stops before sending a landing request. |
 | Repository or commit mismatch | Compare the worktree's repository and latest commit with the server. Keep the checkout checks in place. |
 | Merge or validation failed | Read the lines after the rejection first. For a deck they name, run `hub deck check <id>`. Use `hub catchup` or fix `hub check` errors. For a manual worktree resolve conflicts with live, commit the intended changes and use `./.hub/check` for dependencies, lockfile, scenes, themes, types and media. Follow the deck authoring skill for structure and scene props. Confirm the corrected commit before retrying. |
