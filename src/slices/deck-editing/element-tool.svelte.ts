@@ -58,6 +58,8 @@ export function startsWithList({ list, own, all }: PickedJson, adjust: readonly 
 export function createElementTool(actions: EditorActions) {
 	let view = $state.raw<EditorView | null>(null);
 	let picked = $state.raw<PickedJson | null>(null);
+	/** 무대나 고친 글 목록에서 요소를 새로 고른 횟수. 그림이 바뀌어 같은 요소를 다시 찾은 것은 세지 않는다 */
+	let picks = $state(0);
 	let columns = $state.raw<ColumnsJson | null>(null);
 	let hover = $state.raw<BoxJson | null>(null);
 	/** 걸어 본 뒤의 상자. 저장한 뒤에는 새 그림에서 다시 잴 때까지 남긴다 */
@@ -143,6 +145,7 @@ export function createElementTool(actions: EditorActions) {
 		}
 		const climb = again && intent === 'up';
 		const same = !!next && !!picked && (again || isSame(next.place, picked.place));
+		if (next && !again) picks++;
 		others = [];
 		again = choosing = false;
 		intent = null;
@@ -467,6 +470,7 @@ export function createElementTool(actions: EditorActions) {
 
 	return {
 		get picked() { return picked; },
+		get picks() { return picks; },
 		get columns() { return columns; },
 		get hover() { return hover; },
 		get box() { return live ?? picked?.box ?? null; },

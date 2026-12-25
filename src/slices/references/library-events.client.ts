@@ -76,6 +76,30 @@ export function watchLibrary(url: string, handlers: {
 	};
 }
 
+/** 구독할 때 온 인사다. 지금 상태를 알릴 뿐 바뀌었다는 뜻이 아니다. */
+export const isGreeting = (event: Event) => event instanceof MessageEvent && event.lastEventId.startsWith('greeting:');
+
+/**
+ * 조회와 구독 사이에 빠진 알림이 있는지 두 판으로 가린다. reading에는 조회를 시작할 때마다 그 조회가 돌려줄 판을 맡긴다. 실패했거나
+ * 서버가 판을 싣지 않은 조회는 null을 돌려준다.
+ */
+export function watchMissed(reload: () => void) {
+	let latest: Promise<string | null> | undefined;
+	return {
+		reading(revision: Promise<string | null>) {
+			latest = revision;
+			return revision;
+		},
+		async subscribed(event: Event) {
+			const reading = latest;
+			const revision = await reading;
+			// 기다리는 사이에 시작한 조회는 구독보다 늦어 빠진 것이 없다.
+			if (latest !== reading) return;
+			if (!revision || !(event instanceof MessageEvent) || event.lastEventId !== 'greeting:' + revision) reload();
+		}
+	};
+}
+
 /**
  * 외부 변경은 허브 밖에서 풀리므로 알림이 오지 않는다. 그 때문에 잠긴 동안에만, 보이는 탭에서 주기와 초점 때 다시 읽는다.
  * 앞의 조회가 끝나기 전에 겹쳐 부르면 느린 서버에서 어느 응답도 받지 못한다.

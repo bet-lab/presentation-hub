@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { applyEdit, type EditJson } from './edit.client.ts';
 import type { EditorPart, EditorView } from './editor.client.ts';
-import { beatNotes, changeProp, compatible, initialValue, itemName, mediaKind, numericInput, propAt, relatedMedia, sameItem, sameSelection, submit, themeOptions } from './inspector.client.ts';
+import { beatNotes, changeProp, compatible, initialValue, itemAt, itemName, mediaKind, numericInput, propAt, relatedMedia, sameItem, sameSelection, submit, themeOptions } from './inspector.client.ts';
 import { readInspectorLibrary } from './inspector.wire.ts';
 import type { JsonValue } from './format.wire.ts';
 import type { FieldJson, SceneMetaJson } from './ports.ts';
@@ -34,7 +34,7 @@ function fixture() {
 			segments: [segment, { ...segment, id: 'b', beats: [{ at: 1 }] }]
 		},
 		segment, chosen: [segment.id], generation: { id: 'v1', scenes: {}, player: '', themes: { default: { css: '', fonts: [] } }, sceneMetas: { scenes: [meta] } },
-		asset: 'asset-2', library: 1, revision: 3, target: { segment: 'a', beat: 0 }, writable: true, readOnly: false,
+		asset: 'asset-2', library: 1, revision: 3, target: { segment: 'a', beat: 0 }, writable: true, peek: null, readOnly: false,
 		previews: {}, preview: null, warnings: [], savedTag: null
 	};
 	const actions = {
@@ -136,6 +136,17 @@ describe('속성 패널의 검사와 이력 경계', () => {
 		// 차례가 바뀌었거나, 그 항목이나 앞 항목이 지워졌거나, 앞에 끼어들었다. 같은 값이 이어지면 어느 쪽인지 알 수 없다.
 		for (const [before, after, index] of [['abc', 'bac', 0], ['abc', 'cab', 2], ['abc', 'bc', 0], ['abc', 'bc', 1], ['abc', 'xabc', 0], ['aac', 'ac', 0], ['ab', '', 0]] as const) {
 			expect(same(before, after, index), before + ' → ' + after).toBe(false);
+		}
+	});
+
+	it('무대에서 고른 글이 목록의 몇째 항목에 든 것인지 찾고, 그 목록 밖의 글이면 답하지 않는다', () => {
+		expect(itemAt('/items/2/name', ['items'])).toBe(2);
+		expect(itemAt('/points/0', ['points'])).toBe(0);
+		expect(itemAt('/groups/1/rows/12/name', ['groups', 1, 'rows'])).toBe(12);
+		expect(itemAt('/a~1b/3', ['a/b'])).toBe(3);
+		expect(itemAt('/groups/0/rows/1', ['groups', 1, 'rows'])).toBeUndefined();
+		for (const at of [undefined, '/title', '/items', '/itemsets/1', '/items/name', '1/2/3']) {
+			expect(itemAt(at, ['items'])).toBeUndefined();
 		}
 	});
 

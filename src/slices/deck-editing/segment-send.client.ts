@@ -28,6 +28,9 @@ const UNREAD = '받는 덱을 읽지 못했습니다. 다시 시도하세요.';
 export const RECEIVER_CHANGED = '받는 덱이 그 사이 바뀌었습니다. 놓을 자리를 확인하고 다시 누르세요.';
 export const CHOSEN_CHANGED = '고른 구간이 바뀌었습니다. 다시 고르세요.';
 
+/** 보내고 되돌리는 것은 지난 판을 보고 있어도 지금 판의 구간이다. 창을 연 뒤에 그 판이 나타날 수도 있다 */
+export const currentDeck = ({ deck, peek }: Pick<EditorView, 'deck' | 'peek'>) => peek?.now ?? deck;
+
 /** 이 덱을 뺀 덱 목록. 읽지 못하면 null이다 */
 export async function deckChoices({ id, workspace }: DeckAddress, signal: AbortSignal, request: typeof fetch = fetch) {
 	const url = (workspace === undefined ? '' : '/w/' + encodeURIComponent(workspace)) + '/decks.json';
@@ -231,7 +234,7 @@ export async function sendSegments(
 ): Promise<SendResult> {
 	const saved = () => actions.saved(AbortSignal.any([signal, AbortSignal.timeout(WRITE_MS)]));
 	// 이 탭에서 고른 파일은 이 덱을 저장할 때 올라간다. 그 전에 받는 덱에 참조를 보내면 없는 매체로 거절된다.
-	const refs = mediaRefs(actions.current().deck.segments.filter((row) => ids.includes(row.id)));
+	const refs = mediaRefs(currentDeck(actions.current()).segments.filter((row) => ids.includes(row.id)));
 	if (way === 'copy' && [...refs].some((ref) => actions.unsent(ref)) && !await saved()) return { state: 'blocked' };
 	const { workspace, generation: { sceneMetas } } = actions.current();
 	const address = { id: receiver.deck.id, workspace };
@@ -243,7 +246,7 @@ export async function sendSegments(
 
 	// 저장을 기다린 뒤로는 옮길 때까지 네트워크를 기다리지 않는다. 그 사이에 온 변경 알림이 저장기를 다시 읽는 중으로 만든다.
 	if (way === 'move' && !await saved()) return { state: 'blocked' };
-	const { deck: origin } = actions.current();
+	const origin = currentDeck(actions.current());
 	const copied = copySegments(origin, ids);
 	if (!copied.ok) return { state: 'failed', message: CHOSEN_CHANGED };
 	const received = receive(now.receiver, copied.clip, { place, redraw, freshId: actions.freshId }, sceneMetas);
@@ -318,11 +321,12 @@ export async function undoSent(actions: Port, { way, before, tags, moved, ids }:
 }
 
 /** 편집기의 되돌리기로 원본에 돌아온 구간을 받는 덱에서 뺀다. 원본에 저장된 것을 확인하기 전에는 지우지 않는다 */
-export async function clearReceived(actions: Port, { to, moved, ids, op }: Sent, request: typeof fetch = fetch): Promise<UndoResult> {
+export async function clearReceived(actions: Port, { to, moved, ids }: Sent, request: typeof fetch = fetch): Promise<UndoResult> {
 	const kept: UndoResult = { state: 'failed', message: '이 덱에 되돌린 구간이 저장되지 않아 받는 덱에서 지우지 않았습니다.' };
 	if (!await actions.saved(AbortSignal.timeout(WRITE_MS))) return kept;
 	const { workspace, generation: { sceneMetas } } = actions.current();
-	const here = () => moved.every((id) => actions.current().deck.segments.some((row) => row.id === id));
+	// 보던 판에만 있으면 받는 덱의 것이 하나뿐인 사본이다.
+	const here = () => moved.every((id) => currentDeck(actions.current()).segments.some((row) => row.id === id));
 	if (!here()) return kept;
 	const address = { id: to.id, workspace };
 	const now = await openReceiver(address, sceneMetas, new AbortController().signal, request);
@@ -333,8 +337,8 @@ export async function clearReceived(actions: Port, { to, moved, ids, op }: Sent,
 	if (next && !next.ok) return { state: 'failed', message: next.errors[0]?.message ?? UNREAD };
 	// 받는 덱을 읽는 사이에 다시 실행했거나 원본의 판이 바뀌었을 수 있다. 되돌린 구간이 원본의 파일에 있는 것을 다시 확인한다.
 	if (!await actions.saved(AbortSignal.timeout(WRITE_MS)) || !here()) return kept;
-	// 사본을 지우는 동안이나 뒤의 다시 실행은 두 덱에서 모두 없애므로 보내기 전에 거둔다.
-	if (op) actions.forget(op);
+	// 사본을 지우는 동안이나 뒤의 다시 실행과 되돌리기가 두 덱에서 모두 없애지 않게 보내기 전에 거둔다.
+	actions.forget(moved);
 	if (!next) return { state: 'done' };
 	const result = await write(address, { tag: receiver.tag, deck: next.deck }, 'remove', sceneMetas, request);
 	switch (result.state) {

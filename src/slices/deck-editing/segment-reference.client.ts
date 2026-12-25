@@ -2,14 +2,18 @@
 import type { EditorView } from './editor.client.ts';
 import { segmentTitle } from './segment-title.wire.ts';
 
-/** 구간 하나의 두 줄 */
-function segmentLines({ deck, generation }: EditorView, index: number, page: string) {
+/** 사람이 알아볼 구간의 이름. 번호와 제목이고, 덱에 없는 구간이면 undefined다 */
+export function segmentName({ deck, generation }: Pick<EditorView, 'deck' | 'generation'>, id: string) {
+	const index = deck.segments.findIndex((segment) => segment.id === id);
 	const segment = deck.segments[index];
-	if (!segment) return [];
-	const { id, scene } = segment;
-	const title = segmentTitle(segment, generation.sceneMetas.scenes.find((meta) => meta.id === scene));
+	return segment && `${index + 1}번 「${segmentTitle(segment, generation.sceneMetas.scenes.find((meta) => meta.id === segment.scene))}」`;
+}
+
+/** 구간 하나의 두 줄 */
+function segmentLines(view: EditorView, index: number, page: string) {
+	const { id, scene } = view.deck.segments[index];
 	return [
-		`- ${index + 1}번 「${title}」 · 장면 ${scene} · segments[${index}] · id ${id}`,
+		`- ${segmentName(view, id)} · 장면 ${scene} · segments[${index}] · id ${id}`,
 		`  ${page}?segment=${encodeURIComponent(id)}&beat=0`
 	];
 }

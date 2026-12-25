@@ -144,6 +144,8 @@ async function events(name: string) {
 it.each(['요청 취소', '알림 종료', '허브 종료'])('목록을 읽는 도중 %s 시 조회가 끝나기 전에 답하고 다른 감시를 밀어내지 않는다', async (action) => {
 	await hub.workspaceHome('a');
 	const reader = hub.workspaceEvents('a').body?.getReader();
+	// 구독하자마자 오는 첫 알림을 읽어 두면, 다음 읽기는 연결이 닫힐 때만 끝난다.
+	expect(new TextDecoder().decode((await reader?.read())?.value)).toContain('event: subscribed');
 	const scan = pauseScan();
 	const pending = thumbnail('b');
 	await scan.entered;

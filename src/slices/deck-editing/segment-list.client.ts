@@ -32,6 +32,19 @@ export function segmentRows({ deck, generation }: Pick<EditorView, 'deck' | 'gen
 	return { rows, count };
 }
 
+/**
+ * 구간의 멈춘 그림을 정하는 값. 같으면 덱을 고쳐 저장했어도 같은 그림이다. id, 노트와 들어오는 전환은 멈춘 그림에 나오지 않고, 차례는 쪽
+ * 번호를 그릴 때만 나온다. 이동 시간은 멈춘 자리의 기준 시각을 정하고, 같은 묶음에서는 앞 구간의 이동 시간까지 이어서 센다.
+ */
+export function pictureLook({ deck, generation }: Pick<EditorView, 'deck' | 'generation'>, { segment, index }: Pick<Row, 'segment' | 'index'>) {
+	const { theme, canvas, type, pageFrame, segments } = deck;
+	const { part, beats } = segment;
+	const before = part === undefined ? [] : segments.slice(0, index).filter((row) => row.part === part)
+		.map(({ scene, beats }) => [scene, beats.map(({ dur }) => dur ?? null)]);
+	const drawn = { ...segment, id: undefined, notes: undefined, part: undefined, enter: undefined, beats: beats.map(({ at, dur }) => [at, dur]) };
+	return JSON.stringify([generation.id, theme, canvas, type, pageFrame ? index : null, before, drawn]);
+}
+
 export function matchesSearch(query: string, ...values: string[]) {
 	const find = query.trim().normalize().toLocaleLowerCase();
 	return values.some((value) => value.normalize().toLocaleLowerCase().includes(find));
@@ -238,31 +251,33 @@ export type Pictures = { state: 'loading' | 'saving' } | { state: 'failed'; stal
 /** 그림과 정지 자리의 답이 밖에서 덱이나 장면이 바뀌었다는(409) 것이나 덱이 지워졌다는(404) 것인지 */
 export const isStale = ({ status }: Response): boolean => status === 409 || status === 404;
 
-/** 저장 중에는 서버의 같은 번호가 다른 구간일 수 있다. 세대와 덱 판을 대조하고 촬영 입력까지 고정한다. */
+/** 저장 중에는 서버의 같은 번호가 다른 구간일 수 있다. 세대와 덱 판을 대조하고 촬영 입력까지 고정한다. 지난 판은 바뀌지 않아 커밋만 적는다. */
 export async function readPictures(
 	view: EditorView, count: number, signal: AbortSignal, request: typeof fetch = fetch
 ): Promise<Pictures> {
-	const { savedTag, deck, generation, workspace } = view;
-	if (!savedTag) return { state: 'saving' };
+	const { savedTag, deck, generation, workspace, peek } = view;
+	if (!savedTag && !peek) return { state: 'saving' };
 	const api = deckUrl({ id: deck.id, ...(workspace === undefined ? {} : { workspace }) });
 	const failed = { state: 'failed' } as const;
 	const stale = { state: 'failed', stale: true } as const;
 	if (!api) return failed;
 	const path = api.slice('/api'.length);
-	const query = '?generation=' + encodeURIComponent(generation.id);
+	const query = '?generation=' + encodeURIComponent(generation.id) + (peek ? '&at=' + peek.commit : '');
 	const options = { signal, cache: 'no-store' } as const;
 	try {
 		const response = await request(path + '/stops' + query, options);
 		if (isStale(response)) return stale;
 		const input = response.ok ? readPositions(await response.json(), generation.id, count) : null;
 		if (signal.aborted) return failed;
+		const ready = { state: 'ready', url: (index: number) => path + '/thumbnails/' + index + query + '&comparison=' + input } as const;
+		if (peek) return input ? ready : failed;
 		// 정지 자리를 읽지 못하거나 그 수가 다른 것도 밖에서 덱이 바뀐 까닭일 수 있어 판부터 본다
 		const file = await request(api, options);
 		if (isStale(file) || (file.ok && file.headers.get('etag') !== savedTag)) return stale;
 		if (!file.ok || !input) return failed;
 		const opened = openDeckText({ id: deck.id, text: await file.text() }, generation.sceneMetas);
 		if (signal.aborted || !opened.ok || formatDeck(opened.deck) !== formatDeck(deck)) return failed;
-		return { state: 'ready', url: (index) => path + '/thumbnails/' + index + query + '&comparison=' + input };
+		return ready;
 	} catch {
 		return failed;
 	}

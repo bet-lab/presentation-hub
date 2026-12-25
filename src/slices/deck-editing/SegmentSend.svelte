@@ -17,7 +17,7 @@
 	import type { DeckSaveState } from './save.client.ts';
 	import { matchesSearch } from './segment-list.client.ts';
 	import {
-		CHOSEN_CHANGED, clearReceived, deckChoices, openReceiver, placeOf, placesIn, RECEIVER_CHANGED, sendSegments, undoSent,
+		CHOSEN_CHANGED, clearReceived, currentDeck, deckChoices, openReceiver, placeOf, placesIn, RECEIVER_CHANGED, sendSegments, undoSent,
 		type DeckChoice, type Receiver, type SendWay, type Sent, type UndoResult
 	} from './segment-send.client.ts';
 
@@ -54,14 +54,16 @@
 	const twins = $derived(new Set(listed.map(({ title }) => title).filter((title, index, all) => all.indexOf(title) !== index)));
 	const target = $derived(receiver?.deck ?? listed.find((deck) => deck.id === to));
 	const places = $derived(receiver ? placesIn({ deck: receiver.deck, generation: view.generation }) : []);
+	/** 창을 연 뒤에 지난 판이 나타나도 보내는 것은 지금 판의 구간이다. */
+	const now = $derived(currentDeck(view));
 	/** 이 덱의 비율로 만든 구간만 새로 적을 비율이 있다. 전부터 비율이 적힌 구간은 맞춤까지 그대로 간다. */
-	const reshaped = $derived(!!target && target.canvas.h !== view.deck.canvas.h &&
-		view.deck.segments.some((row) => ids.includes(row.id) && !row.canvas));
-	const letters = $derived(!!receiver && JSON.stringify(receiver.deck.type ?? null) !== JSON.stringify(view.deck.type ?? null));
+	const reshaped = $derived(!!target && target.canvas.h !== now.canvas.h &&
+		now.segments.some((row) => ids.includes(row.id) && !row.canvas));
+	const letters = $derived(!!receiver && JSON.stringify(receiver.deck.type ?? null) !== JSON.stringify(now.type ?? null));
 	const asked = $derived(way === 'move' ? requests(ids) : 0);
-	const linked = $derived(partlyChosen(view.deck, ids).length);
+	const linked = $derived(partlyChosen(now, ids).length);
 	/** 창이 닫히는 동안에도 내용은 그려져 있고, 옮긴 구간은 이 덱에 없는 것이 맞다. */
-	const gone = $derived(shown && !busy && !ids.every((id) => view.deck.segments.some((row) => row.id === id)));
+	const gone = $derived(shown && !busy && !ids.every((id) => now.segments.some((row) => row.id === id)));
 	const ready = $derived(!!receiver && !gone && places.some(({ value }) => value === place));
 	const message = $derived(gone ? CHOSEN_CHANGED : issue);
 
@@ -208,7 +210,7 @@
 
 	/** 옮긴 구간이 이 덱에 돌아오거나 다시 빠질 때마다 받는 덱에 남은 것을 알린다. 다시 실행으로 빠졌으면 알림을 걷는다. */
 	$effect(() => {
-		const here = new Set(view.deck.segments.map(({ id }) => id));
+		const here = new Set(currentDeck(view).segments.map(({ id }) => id));
 		untrack(() => {
 			for (const move of moves) {
 				const back = move.sent.moved.every((id) => here.has(id));
@@ -283,7 +285,7 @@
 				</div>
 			{/if}
 			{#if letters}<p class="text-muted-foreground">덱 전체 글자의 크기, 글꼴, 굵기는 받는 덱의 설정을 따릅니다.</p>{/if}
-			{#if target && target.theme !== view.deck.theme}<p class="text-muted-foreground">글꼴과 색은 받는 덱의 테마({target.theme})로 바뀝니다.</p>{/if}
+			{#if target && target.theme !== now.theme}<p class="text-muted-foreground">글꼴과 색은 받는 덱의 테마({target.theme})로 바뀝니다.</p>{/if}
 			{#if asked}<p class="text-muted-foreground">열린 요청 {asked}건은 원래 덱에 남습니다.</p>{/if}
 			{#if linked}<p class="text-muted-foreground">이어진 구간 {linked}개 가운데 일부입니다.</p>{/if}
 			{#if message}<p role="alert" class="break-words text-destructive">{message}</p>{/if}

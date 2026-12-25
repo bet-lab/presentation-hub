@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ASSETS, DECKS, LIBRARY, PAGES, REQUESTS, SCENES, THEMES, pageAt } from './pages.values.ts';
+import { ASSETS, DECKS, LIBRARY, PAGES, REQUESTS, SCENES, THEMES, pageAt, titleAt } from './pages.values.ts';
 
 describe('페이지 목록', () => {
 	it('페이지 목록은 덱, 장면, 참고, 애셋, 테마, 요청이다', () => {
@@ -36,6 +36,13 @@ describe('페이지 목록', () => {
 		expect(pageAt('/(hub)/w/[name]/library')).toBe(LIBRARY);
 		expect(pageAt('/(hub)/w/[name]/assets')).toBe(ASSETS);
 		expect(pageAt('/(hub)/w/[name]/scenes')).toBe(SCENES);
+	});
+
+	it('머리줄의 제목은 페이지의 이름이고, 목록에 없는 비교 화면은 제 이름을 갖는다', () => {
+		expect(titleAt('/(hub)/w/[name]/requests')).toBe('요청');
+		expect(titleAt('/(hub)/w/[name]/changes')).toBe('바뀐 구간');
+		expect(pageAt('/(hub)/w/[name]/changes')).toBeNull();
+		expect(titleAt(null)).toBe('');
 	});
 
 	it('이름이 앞만 같은 경로 이름, 목록에 없는 경로 이름, 경로 이름이 없는 화면은 지금 페이지가 아니다', () => {

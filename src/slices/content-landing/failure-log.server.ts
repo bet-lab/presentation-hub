@@ -1,0 +1,57 @@
+/**
+ * 화면에는 고정한 문구로만 답한 실패를 운영 로그에 한 줄로 남긴다. 하던 일, Git 하위 명령이나 오류 코드, 걸린 시간만 적는다. 오류의
+ * 글과 명령 인자에는 기기 경로와 내용이 들어 있으므로 적지 않는다.
+ */
+import { failedGitCommand } from '../../platform/git.server.ts';
+
+const QUIET_MS = 60_000;
+
+/** 마지막으로 남긴 때와 그 뒤에 남기지 않은 횟수다. 열쇠에는 걸린 시간을 넣지 않는다. */
+const lines = new Map<string, { at: number; skipped: number }>();
+
+const explained = new WeakSet<Error>();
+
+/** 이유를 이미 다른 줄에 적는 거절이다. 여기에 한 번 더 적지 않는다. */
+export function explainedFailure(message: string): Error {
+	const error = new Error(message);
+	explained.add(error);
+	return error;
+}
+
+/** 코드 자리에도 임의의 글이 올 수 있다. Node와 운영체제가 쓰는 이름만 받는다. */
+const named = (value: unknown) => typeof value === 'string' && /^[A-Z][A-Z0-9_]{1,63}$/.test(value) ? value : null;
+
+function reasonOf(cause: unknown): string {
+	if (!(cause instanceof Error)) return 'unknown';
+	const code = 'code' in cause ? cause.code : null;
+	const signal = 'signal' in cause ? cause.signal : null;
+	const detail = named(code) ?? named(signal) ?? (typeof code === 'number' ? 'exit ' + code : null);
+	const command = failedGitCommand(cause);
+	if (command) return ['git', command, detail].filter(Boolean).join(' ');
+	return detail ?? (/^[A-Za-z]{1,40}$/.test(cause.name) ? cause.name : 'Error');
+}
+
+function logFailure(kind: string, elapsed: number, cause: unknown): void {
+	// 요청한 쪽이 끊은 조회는 실패가 아니다.
+	if (cause instanceof Error && (cause.name === 'AbortError' || explained.has(cause))) return;
+	const now = performance.now();
+	const line = kind + ' · ' + reasonOf(cause);
+	const last = lines.get(line);
+	if (last && now - last.at < QUIET_MS) {
+		last.skipped++;
+		return;
+	}
+	lines.set(line, { at: now, skipped: 0 });
+	console.warn('[content-landing] failed: ' + line + ' · ' + Math.round(elapsed) + 'ms' + (last?.skipped ? ' (+' + last.skipped + ')' : ''));
+}
+
+/** 실패를 삼켜 고정 문구로 바꾸는 자리마다 이것으로 감싼다. 오류는 그대로 다시 던진다. */
+export async function withFailureLog<T>(kind: string, job: () => Promise<T>): Promise<T> {
+	const started = performance.now();
+	try {
+		return await job();
+	} catch (cause) {
+		logFailure(kind, performance.now() - started, cause);
+		throw cause;
+	}
+}

@@ -1,10 +1,10 @@
 // 한 덱을 연 한 탭. 저장과 그리기는 같은 확정 이력을 읽지만 임시 그림은 저장 쪽에 보내지 않는다.
 import { openDeckText, validateDeck, type DeckIssueJson } from './deck.wire.ts';
-import { applyEdit, edit, redo, startHistory, undo, type EditHistory, type EditJson } from './edit.client.ts';
+import { applyEdit, edit, redo, startHistory, undo, type EditHistory, type EditJson, type InverseJson } from './edit.client.ts';
 import { formatDeck, type DeckJson } from './format.wire.ts';
-import type { EditorActions, EditorPosition, EditorProps, EditorView } from './editor.client.ts';
+import type { EditorActions, EditorPosition, EditorProps, EditorView, Peek } from './editor.client.ts';
 import { positionOf, samePosition, sameTarget, targetIn } from './editor-position.client.ts';
-import { mediaProblem } from './editor-clipboard.client.ts';
+import { mediaProblem, missingMedia } from './editor-clipboard.client.ts';
 import { createDeckPreview, type MissingValueJson, type PreviewState, type PreviewTargetJson } from './preview.client.ts';
 import { createDeckMedia } from './media.client.ts';
 import { deckUrl } from './save-api.wire.ts';
@@ -24,8 +24,17 @@ type Options = Sources & Pick<EditorProps, 'id' | 'workspace' | 'position' | 'on
 	focus(segment: string | null): void;
 	notify: EditorActions['notify'];
 	lost?: EditorActions['lost'];
+	/** 마지막으로 이력의 판에서 되돌린 것을 더는 취소할 수 없다 */
+	kept?(): void;
 	request?: typeof fetch;
 };
+
+/** 그 칸으로 가면 그 구간들 가운데 빠지는 것이 있는가 */
+function losesAny({ deck: { segments } }: InverseJson, ids: readonly string[]) {
+	return !Array.isArray(segments) || !ids.every((id) => segments.some((row) => row.id === id));
+}
+/** 이력의 판에서 되돌리는 연산 */
+const RESTORES = new Set<EditJson['kind']>(['restoreDeck', 'restoreSegment']);
 
 export function createEditorSession(options: Options) {
 	const { id, workspace, request = fetch } = options;
@@ -37,6 +46,8 @@ export function createEditorSession(options: Options) {
 	let { generation, previews, library, asset, position } = options;
 	let history: EditHistory | null = null;
 	let warnings: DeckIssueJson[] = [];
+	/** 보고 있는 지난 판. history와 저장은 그대로 지금 판이다 */
+	let peeked: (Peek & { warnings: DeckIssueJson[] }) | null = null;
 	let target: PreviewTargetJson | null = null;
 	let chosen: string[] = [];
 	let preview: PreviewState | null = null;
@@ -54,6 +65,8 @@ export function createEditorSession(options: Options) {
 	type Step = { target: PreviewTargetJson | null; op: EditJson };
 	const past: Step[] = [];
 	const future: Step[] = [];
+	/** 마지막으로 이력의 판에서 되돌린 연산 */
+	let restored: EditJson | null = null;
 
 	const saving = createDeckSave({
 		id, workspace, request: media.request, format: formatDeck,
@@ -68,7 +81,9 @@ export function createEditorSession(options: Options) {
 			history = startHistory(deck);
 			past.length = future.length = 0;
 			warnings = checked.ok ? checked.warnings : checked.errors;
-			show(landing(deck, selected, index));
+			// 바깥 변경은 지금 판의 것이다. 보던 지난 판은 돌아갈 때까지 그대로 둔다.
+			if (peeked) publish();
+			else show(landing(deck, selected, index));
 		},
 		publish(next) {
 			if (save.writable && !next.writable) {
@@ -79,21 +94,24 @@ export function createEditorSession(options: Options) {
 			// 첫 임시 그림에는 아직 기기 매체가 없을 수 있다. 같은 참조라도 저장 확인 뒤 한 번 다시 읽는다.
 			if (uploaded && !confirming && save.label === '저장됨') {
 				uploaded = false;
-				if (history && target && !temporary) bridge?.show({ ...history.deck }, target);
+				if (history && target && !temporary) bridge?.show({ ...shown(history) }, target);
 			}
 			if (!confirming) publish();
 			for (const look of waiting) look();
 		}
 	});
 
+	/** 화면에 보이는 덱. 지난 판을 보고 있으면 그 판이다 */
+	const shown = ({ deck }: EditHistory) => peeked?.deck ?? deck;
+
 	function current(): EditorView {
 		if (!history) throw new Error('열린 덱이 없습니다.');
-		const { deck } = history;
+		const deck = shown(history);
 		const segment = deck.segments.find((row) => row.id === target?.segment) ?? null;
 		return {
-			deck, segment, chosen, target, generation, previews, workspace, asset,
-			writable: !closed && save.writable, readOnly: save.readOnly,
-			warnings, preview, missing, revision, library, savedTag: saving.savedTag
+			deck, peek: peeked && { ...peeked, now: history.deck }, segment, chosen, target, generation, previews, workspace, asset,
+			writable: !closed && save.writable && !peeked, readOnly: save.readOnly,
+			warnings: peeked?.warnings ?? warnings, preview, missing, revision, library, savedTag: saving.savedTag
 		};
 	}
 
@@ -101,7 +119,7 @@ export function createEditorSession(options: Options) {
 		if (closed) return;
 		options.publish({
 			view: history ? current() : null, save,
-			canUndo: save.writable && past.length > 0, canRedo: save.writable && future.length > 0,
+			canUndo: save.writable && !peeked && past.length > 0, canRedo: save.writable && !peeked && future.length > 0,
 			drafting: drafts.size > 0
 		});
 	}
@@ -125,14 +143,16 @@ export function createEditorSession(options: Options) {
 		if (closed || !history) return;
 		temporary = false;
 		if (!kept) revision++;
+		const deck = shown(history);
 		target = next;
-		keep(history.deck, chosen);
-		const requested = positionOf(history.deck, next);
-		if (!samePosition(requested, position)) {
+		keep(deck, chosen);
+		const requested = positionOf(deck, next);
+		// 지난 판에만 있는 구간을 주소에 남기지 않는다.
+		if (!peeked && !samePosition(requested, position)) {
 			position = requested;
 			options.onposition(requested);
 		}
-		if (next && bridge) bridge.show(history.deck, next);
+		if (next && bridge) bridge.show(deck, next);
 		else preview = null;
 		publish();
 		if (focus) options.focus(next?.segment ?? null);
@@ -148,9 +168,9 @@ export function createEditorSession(options: Options) {
 		if (!closed) options.notify(message);
 	}
 
-	/** 거절된 연산과 덱을 바꾸지 않는 연산은 저장하거나 이력에 남기지 않는다. */
+	/** 거절된 연산과 덱을 바꾸지 않는 연산은 저장하거나 이력에 남기지 않는다. 지난 판을 보는 동안의 편집은 모두 여기서 막는다. */
 	function changed(result: ReturnType<typeof edit>) {
-		if (!history || closed || !save.writable) return null;
+		if (!history || closed || !save.writable || peeked) return null;
 		if (!result.ok) {
 			cancel();
 			notify(result.errors.map(({ message }) => message).join(' '));
@@ -184,7 +204,9 @@ export function createEditorSession(options: Options) {
 		const landed = landing(deck, next, index);
 		// 새 구간만 넣었거나 비율과 맞춤만 바꿨고 고른 자리가 같으면 편집하던 것은 그대로다. 열어 둔 설정 창과 확인 중인 파일이 이어진다.
 		const beside = kind === 'duplicate' || kind === 'setCanvas' || kind === 'setFit';
-		show(landed, focus, beside && sameTarget(landed, target));
+		// 다른 덱의 답을 기다리는 사이에 지난 판을 열었으면 돌아갈 때 보인다.
+		if (peeked) publish();
+		else show(landed, focus, beside && sameTarget(landed, target));
 	}
 
 	function accept(result: ReturnType<typeof edit>, change: Change, next?: PreviewTargetJson | null, focus?: boolean) {
@@ -204,6 +226,36 @@ export function createEditorSession(options: Options) {
 		return true;
 	}
 
+	/** 지난 판을 보이거나 null이면 지금 판으로 돌아간다. 보던 구간이 없는 판이면 segment로, 그것도 없으면 가까운 앞 구간으로 간다. */
+	function peek(next: Peek | null, segment?: string) {
+		if (closed || !history || (!next && !peeked)) return;
+		const before = shown(history).segments.map(({ id }) => id);
+		const check = next && validateDeck(next.deck, { id, scenes: generation.sceneMetas });
+		peeked = next && { ...next, warnings: check?.ok ? check.warnings : [] };
+		const deck = shown(history);
+		const ids = deck.segments.map(({ id }) => id);
+		const wanted = target?.segment;
+		if (wanted === undefined || !ids.includes(wanted)) {
+			const near = segment !== undefined && ids.includes(segment) ? segment :
+				before.slice(0, Math.max(0, before.indexOf(wanted ?? ''))).findLast((id) => ids.includes(id)) ?? ids[0];
+			// 바뀐 것을 다 그린 자리를 보인다
+			show(near === undefined ? null : targetIn(deck, { segment: near, beat: Number.MAX_SAFE_INTEGER }));
+		} else show(targetIn(deck, target));
+	}
+
+	/** 보던 판을 지금 판에 대한 편집 한 단계로 되돌린다. 되돌리지 못하면 보던 판에 머문다. */
+	function restore(op: Extract<EditJson, { kind: 'restoreDeck' | 'restoreSegment' }>) {
+		const back = peeked;
+		peeked = null;
+		if (actions.commit(op, target ?? undefined)) {
+			restored = op;
+			return true;
+		}
+		peeked = back;
+		publish();
+		return false;
+	}
+
 	const actions: EditorActions = {
 		current, notify, cancel,
 		unsent: media.chosen,
@@ -219,6 +271,7 @@ export function createEditorSession(options: Options) {
 		},
 		async media(file, signal) {
 			if (closed || !save.writable) return { ok: false, message: '이 덱은 읽기 전용입니다.' };
+			if (peeked) return { ok: false, message: '지난 판을 보고 있어 파일을 넣지 않았습니다.' };
 			const selected = revision;
 			const result = await media.select(file, signal);
 			if (closed || signal?.aborted || selected !== revision) return { ok: false, message: '파일 선택을 취소했습니다.' };
@@ -228,7 +281,8 @@ export function createEditorSession(options: Options) {
 			return new Promise((resolve) => {
 				const look = () => {
 					const done = saving.savedTag !== null;
-					if (!done && !closed && !signal.aborted && save.writable && !save.error && save.conflict === null) return;
+					// 저장할 수 없게 된 편집에는 늘 까닭이 붙는다. 까닭 없이 닫힌 것은 다시 읽거나 두 덱을 옮기는 동안이라 끝나기를 기다린다.
+					if (!done && !closed && !signal.aborted && !save.error && save.conflict === null) return;
 					waiting.delete(look);
 					signal.removeEventListener('abort', look);
 					resolve(done && !closed && !signal.aborted);
@@ -240,8 +294,8 @@ export function createEditorSession(options: Options) {
 			});
 		},
 		select(wanted, focus) {
-			if (!history || closed || !history.deck.segments.some((row) => row.id === wanted.segment)) return;
-			const next = targetIn(history.deck, wanted);
+			if (!history || closed || !shown(history).segments.some((row) => row.id === wanted.segment)) return;
+			const next = targetIn(shown(history), wanted);
 			if (!sameTarget(next, target)) show(next, focus);
 			else {
 				cancel();
@@ -250,7 +304,7 @@ export function createEditorSession(options: Options) {
 		},
 		choose(ids, wanted, focus) {
 			if (!history || closed) return;
-			const { deck } = history;
+			const deck = shown(history);
 			const next = wanted && deck.segments.some((row) => row.id === wanted.segment) ? targetIn(deck, wanted) : target;
 			chosen = next ? [...ids, next.segment] : [];
 			if (!sameTarget(next, target)) {
@@ -267,6 +321,8 @@ export function createEditorSession(options: Options) {
 			return accept(edit(history, op, generation.sceneMetas), op, wanted, focus);
 		},
 		async transfer(change, send, wanted, focus) {
+			// 지난 판을 보는 동안에는 앞서 옮긴 것을 되돌리는 알림에서만 온다. 바뀌는 덱을 보이게 지금 판으로 돌아간다.
+			peek(null);
 			if (closed || !history) return 'failed';
 			const { sceneMetas } = generation;
 			const before = history.deck;
@@ -284,22 +340,25 @@ export function createEditorSession(options: Options) {
 			return done ? 'done' : 'failed';
 		},
 		stands: (op) => past.some((step) => step.op === op),
-		forget(op) {
-			const index = future.findIndex((step) => step.op === op);
-			if (!history || index < 0) return;
-			// 다음에 다시 실행할 것이 마지막 칸이라, 이 연산 뒤에 다시 실행할 칸은 그 앞에 있다.
-			future.splice(0, index + 1);
-			history = { ...history, future: history.future.slice(index + 1) };
+		forget(ids) {
+			if (!history) return;
+			// 지금에서 가까운 것이 마지막 칸이다. 구간이 빠지는 칸 가운데 가장 가까운 것까지, 앞의 칸을 모두 거둔다.
+			const back = history.past.findLastIndex((step, index) => RESTORES.has(past[index].op.kind) && losesAny(step, ids)) + 1;
+			const ahead = history.future.findLastIndex((step) => losesAny(step, ids)) + 1;
+			const dropped = past.splice(0, back);
+			future.splice(0, ahead);
+			history = { ...history, past: history.past.slice(back), future: history.future.slice(ahead) };
+			if (dropped.some((step) => step.op === restored)) options.kept?.();
 			publish();
 		},
 		preview(op, wanted = target ?? undefined) {
-			if (closed || !history || !bridge || !wanted || (op && !save.writable)) return false;
+			if (closed || !history || !bridge || !wanted || (op && (!save.writable || peeked))) return false;
 			const result = op ? applyEdit(history.deck, op, generation.sceneMetas) : null;
 			if (result && !result.ok) {
 				cancel();
 				return false;
 			}
-			const deck = result?.deck ?? history.deck;
+			const deck = result?.deck ?? shown(history);
 			const next = targetIn(deck, wanted);
 			if (!next || next.segment !== wanted.segment) return false;
 			temporary = true;
@@ -307,6 +366,11 @@ export function createEditorSession(options: Options) {
 			return true;
 		}
 	};
+
+	function step(direction: 'undo' | 'redo', focus = false) {
+		if (!history || closed || !save.writable || !(direction === 'undo' ? past : future).length) return false;
+		return accept((direction === 'undo' ? undo : redo)(history, generation.sceneMetas), direction, target, focus);
+	}
 
 	function disconnect() {
 		bridge?.dispose();
@@ -317,9 +381,19 @@ export function createEditorSession(options: Options) {
 	}
 
 	return {
-		actions, saving, chosen: media.chosen,
+		actions, saving, step, peek, restore, chosen: media.chosen,
+		/** 마지막 편집이 op일 때만 취소한다. 뒤에 고친 것을 대신 되돌리지 않는다. */
+		takeBack(op: EditJson) {
+			if (past.at(-1)?.op !== op) return false;
+			peek(null);
+			return step('undo');
+		},
+		/** 지난 판을 보는 동안에도 지금 판을 준다. */
+		now: () => current().peek?.now ?? current().deck,
 		mediaProblem: (hashes: readonly string[], signal: AbortSignal) =>
 			mediaProblem(deckUrl({ id, workspace }) ?? '', hashes, request, signal),
+		missingMedia: (hashes: readonly string[], signal: AbortSignal) =>
+			missingMedia(deckUrl({ id, workspace }) ?? '', hashes, request, signal),
 		connect(frame: HTMLIFrameElement) {
 			if (closed) return;
 			disconnect();
@@ -337,7 +411,7 @@ export function createEditorSession(options: Options) {
 				}
 			});
 			bridge = link;
-			if (history && target) link.show(history.deck, target);
+			if (history && target) link.show(shown(history), target);
 			return () => { if (bridge === link) disconnect(); };
 		},
 		retryPreview() { bridge?.retry(); },
@@ -353,6 +427,8 @@ export function createEditorSession(options: Options) {
 					const check = validateDeck(history.deck, { id, scenes: generation.sceneMetas });
 					warnings = check.ok ? check.warnings : check.errors;
 				}
+				// 새 장면으로 읽을 수 없는 판은 그리지 않는다. 이력이 그 판을 다시 연다.
+				if (peeked && !validateDeck(peeked.deck, { id, scenes: generation.sceneMetas }).ok) peek(null);
 				// 저장을 보내는 중이면 조회가 그 뒤로 밀린다. 새 무대와 판 번호는 기다리지 않고 바로 알린다.
 				publish();
 				return saving.refresh('scenes');
@@ -362,11 +438,7 @@ export function createEditorSession(options: Options) {
 		navigate(next: EditorPosition | null) {
 			if (closed || samePosition(next, position)) return;
 			position = next;
-			if (history) show(targetIn(history.deck, next));
-		},
-		step(direction: 'undo' | 'redo', focus = false) {
-			if (!history || closed || !save.writable || !(direction === 'undo' ? past : future).length) return false;
-			return accept((direction === 'undo' ? undo : redo)(history, generation.sceneMetas), direction, target, focus);
+			if (history) show(targetIn(shown(history), next));
 		},
 		dispose() {
 			closed = true;

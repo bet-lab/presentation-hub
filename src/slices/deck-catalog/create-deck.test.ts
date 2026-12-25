@@ -9,9 +9,13 @@ it('읽기 전용과 권한 조회 실패를 구별하고 강한 원본 태그�
 	const fetch = vi.fn();
 	vi.stubGlobal('fetch', fetch);
 	const { signal } = new AbortController();
-	for (const writable of [true, false, 'yes']) {
-		fetch.mockResolvedValueOnce(Response.json({ writable }));
-		expect(await deckAccess('/api/w/work/library', signal)).toBe(typeof writable === 'boolean' ? writable : null);
+	for (const body of [{ writable: true, held: false }, { writable: false, held: true }]) {
+		fetch.mockResolvedValueOnce(Response.json(body));
+		expect(await deckAccess('/api/w/work/access', signal)).toEqual(body);
+	}
+	for (const body of [{ writable: 'yes', held: false }, { writable: true }, null]) {
+		fetch.mockResolvedValueOnce(Response.json(body));
+		expect(await deckAccess('/api/w/work/access', signal)).toBeNull();
 	}
 	for (const [tag, writable] of [[etag, '0'], ['W/' + etag, '1'], ['old', '1'], [etag, '1']]) {
 		fetch.mockResolvedValueOnce(new Response(null, { headers: { etag: tag, 'x-deck-writable': writable } }));

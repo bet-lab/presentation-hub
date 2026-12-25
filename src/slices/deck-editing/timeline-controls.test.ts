@@ -31,7 +31,7 @@ const result: PreviewResultJson = {
 	segment: 'one', at: 0, progress: 0, time: 0, warnings: [], transition: null
 };
 const view: EditorView = {
-	deck, segment, chosen: ['one'], target: { segment: 'one', progress: 0.3 }, previews: {}, writable: true, readOnly: false, revision: 1, library: 0, savedTag: null,
+	deck, segment, chosen: ['one'], target: { segment: 'one', progress: 0.3 }, previews: {}, writable: true, peek: null, readOnly: false, revision: 1, library: 0, savedTag: null,
 	generation: { id: result.generation, player: '', scenes: {}, themes: {}, sceneMetas: metas },
 	preview: { pending: false, error: null, result }, warnings: []
 };
