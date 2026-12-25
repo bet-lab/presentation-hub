@@ -112,9 +112,9 @@ const themeOf = (path: string) => /^themes\/([^/]+)\//.exec(path)?.slice(1) ?? [
 /** 구간의 그림을 정하는 파일이다. */
 const drawn = (path: string) => !!deckId(path) || /^(?:scenes|themes)\//.test(path);
 
-/** 반영과 같은 방법으로 합쳐 보고, 그 커밋에서 바뀐 파일을 읽는다. 합칠 수 없으면 충돌한 파일의 이름이다. */
+/** 줄로 합쳐 보고, 그 커밋에서 바뀐 파일을 읽는다. 합칠 수 없으면 충돌한 파일의 이름이다. 버전이 엇갈린 구간은 양쪽에서 고친 구간이라 뒤에서 가린다. */
 async function tryMerge(root: string, base: string, { live, head }: Commits) {
-	const merged = await mergeCommits({ root, ours: live, theirs: head });
+	const merged = await mergeCommits({ root, ours: live, theirs: head, lines: true });
 	if (merged.commit !== null) return changesOf(root, base, merged.commit);
 	return merged.problem === 'merge' ? merged.paths : [];
 }

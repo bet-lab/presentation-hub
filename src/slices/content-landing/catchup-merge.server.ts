@@ -1,10 +1,12 @@
 /** 반영과 같은 격리 병합이 충돌했을 때만 별도 인덱스에서 충돌 항목과 자동 병합분을 얻는다. */
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gitBytes, gitText, withTemporaryIndex } from '../../platform/git.server.ts';
 import type { CatchupImage, Conflict } from './catchup.wire.ts';
 import { checkAnchor, type Checkout } from './checkout.server.ts';
+import { crossedDecks } from './crossed-takes.server.ts';
+import type { CrossedDeck } from './crossed-takes.wire.ts';
 import { blobName, difference, treeOf, type Tree } from './objects.server.ts';
 import { distinctPaths, regularFile } from './worktree.server.ts';
 import { ObjectName, WritePath } from './write.values.ts';
@@ -73,8 +75,23 @@ async function staged(site: Checkout, dir: string, ours: Tree, theirs: Tree) {
 		}
 		clean.set(name, { mode, oid });
 	}
-	if (!unmerged.size) throw new Error('격리한 병합에서 충돌 항목을 확인하지 못했습니다.');
 	return { clean, unmerged };
+}
+
+/** 버전이 엇갈린 구간은 통째로, 나머지는 줄로 합친 덱이다. 충돌 표시의 꼴은 Git의 병합과 같다. */
+async function wholeSegments(dir: string, { texts, whole }: CrossedDeck, theirs: string): Promise<Buffer> {
+	const [ours, base, other] = await Promise.all([texts.ours, texts.base, texts.theirs].map(async (text, i) => {
+		const file = join(dir, '.git', 'crossed-' + i);
+		await writeFile(file, text);
+		return file;
+	}));
+	try {
+		await gitBytes(dir, ['merge-file', '--marker-size=7', '-L', 'HEAD', '-L', 'base', '-L', theirs, ours, base, other]);
+	} catch (error) {
+		// 충돌이 남으면 그 수로, 합치지 못하면 128이 넘는 값으로 끝난다.
+		if (!(error instanceof Error && 'code' in error && typeof error.code === 'number' && error.code < 128)) throw error;
+	}
+	return Buffer.from(whole(await readFile(ours, 'utf8')));
 }
 
 /** rename/rename과 rename/delete의 흩어진 인덱스 항목을 하나의 선택으로 묶는다. */
@@ -100,11 +117,13 @@ function groupOf(name: string, moves: [string, string][]): string[] {
 	return [...names].sort();
 }
 
-/** 자동 병합분은 남기고, 표시가 없는 충돌은 모든 관련 경로에서 원래 실험 상태로 돌린다. */
+/** 자동 병합분은 남기고, 표시가 없는 충돌은 모든 관련 경로에서 원래 실험 상태로 돌린다. crossed는 Git의 결과 대신 쓸 덱의 글이다. */
 async function conflicts(
-	site: Checkout, dir: string, base: Tree, ours: Tree, theirs: Tree, moves: [string, string][]
+	site: Checkout, dir: string, base: Tree, ours: Tree, theirs: Tree, moves: [string, string][], crossed: Map<string, Buffer>
 ): Promise<{ changes: CatchupImage[]; items: Conflict[] }> {
 	const { clean, unmerged } = await staged(site, dir, ours, theirs);
+	for (const name of crossed.keys()) unmerged.add(name);
+	if (!unmerged.size) throw new Error('격리한 병합에서 충돌 항목을 확인하지 못했습니다.');
 	const items: Conflict[] = [];
 	for (const name of unmerged) {
 		const names = groupOf(name, moves);
@@ -128,9 +147,10 @@ async function conflicts(
 			else {
 				const merged = regularFile(join(dir, path));
 				if (!merged) throw new Error('충돌한 파일을 읽지 못했습니다.');
-				const marked = hasMarkers(merged.bytes);
+				const bytes = crossed.get(path) ?? merged.bytes;
+				const marked = hasMarkers(bytes);
 				kind = marked || first.oid === second.oid ? 'text' : 'binary';
-				if (marked) clean.set(path, { mode: merged.mode, oid: await storeBlob(site, merged.bytes) });
+				if (marked) clean.set(path, { mode: merged.mode, oid: await storeBlob(site, bytes) });
 			}
 		}
 		items.push({ path, kind, files, resolved: null });
@@ -155,15 +175,20 @@ export async function planConflicts(site: Checkout, first: ObjectName, second: O
 		if (!base) throw new Error('공통 조상을 확인할 수 없습니다.');
 		const ancestor = await treeOf(site, base);
 		if (!distinctPaths(new Set([...ours.keys(), ...theirs.keys()]))) throw new Error('병합 경로가 겹칩니다.');
+		const read = async (args: string[]) => (await gitBytes(dir, args)).toString('utf8');
+		const crossed = new Map<string, Buffer>();
+		for (const [path, deck] of await crossedDecks(read, base.text, first.text, second.text)) {
+			crossed.set(path, await wholeSegments(dir, deck, second.text));
+		}
 		await gitBytes(dir, ['checkout', '--quiet', '--detach', first.text]);
 		try {
 			await gitBytes(dir, ['merge', '--no-ff', '--no-commit', '--no-edit', second.text]);
-			throw new Error('격리한 두 병합의 결과가 다릅니다.');
+			if (!crossed.size) throw new Error('격리한 두 병합의 결과가 다릅니다.');
 		} catch (error) {
 			if (!(error instanceof Error && 'code' in error && error.code === 1)) throw error;
 		}
 		const moves = [...await renames(dir, base.text, first.text), ...await renames(dir, base.text, second.text)];
-		return await conflicts(site, dir, ancestor, ours, theirs, moves);
+		return await conflicts(site, dir, ancestor, ours, theirs, moves, crossed);
 	} finally {
 		await rm(dir, { recursive: true, force: true });
 	}

@@ -4,10 +4,11 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { devNull, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
+import { crossedDecks } from './crossed-takes.server.ts';
 
 const run = promisify(execFile);
 
-/** ref나 파일은 바꾸지 않는다. 성공의 commit은 기존 조상 관계에 따라 입력 중 하나일 수도 있다. paths는 충돌한 파일이다. */
+/** ref나 파일은 바꾸지 않는다. 성공의 commit은 기존 조상 관계에 따라 입력 중 하나일 수도 있다. paths는 충돌한 파일과 버전이 엇갈린 덱이다. */
 export type MergeReport = { commit: string; problem: null } | { commit: null; problem: 'invalid' | 'unrelated' } |
 	{ commit: null; problem: 'merge'; paths: string[] };
 
@@ -74,8 +75,12 @@ async function isCommit(git: Git, oid: string): Promise<boolean> {
 /**
  * root는 쓰기 권한을 확인한 내용 저장소다. 이미 포함된 커밋과 앞당기기는 새 커밋을 만들지 않는다.
  * 갈라진 경우에만 두 부모를 순서대로 기록한다. 실패해도 라이브의 HEAD·인덱스·작업 트리를 사용하지 않는다.
+ * 한 구간에서 두 쪽이 서로 다른 버전을 쓰면 줄로는 합쳐져도 고친 것이 다른 버전에 붙으므로 충돌로 답한다.
+ * 그 판정을 스스로 하는 호출자만 lines로 줄대로 합친 결과를 받는다.
  */
-export async function mergeCommits({ root, ours, theirs }: { root: string; ours: string; theirs: string }): Promise<MergeReport> {
+export async function mergeCommits(
+	{ root, ours, theirs, lines = false }: { root: string; ours: string; theirs: string; lines?: boolean }
+): Promise<MergeReport> {
 	const live = repository(root);
 	const format = (await live(['rev-parse', '--show-object-format'])).out;
 	if (format !== 'sha1' && format !== 'sha256') throw new Error('Git 객체 형식을 읽지 못했다.');
@@ -93,8 +98,10 @@ export async function mergeCommits({ root, ours, theirs }: { root: string; ours:
 		if (base.exit === 1) return { commit: null, problem: 'unrelated' };
 		if (base.out === theirs) return { commit: ours, problem: null };
 		if (base.out === ours) return { commit: theirs, problem: null };
+		const crossed = lines ? [] : [...(await crossedDecks(async (args) => (await git(args)).out, base.out, ours, theirs)).keys()];
 		const tree = await mergeTree(git, ours, theirs);
-		if (typeof tree !== 'string') return { commit: null, problem: 'merge', paths: tree };
+		if (typeof tree !== 'string') return { commit: null, problem: 'merge', paths: [...new Set([...tree, ...crossed])] };
+		if (crossed.length) return { commit: null, problem: 'merge', paths: crossed };
 		if (!oid.test(tree)) throw new Error('Git 병합 트리를 읽지 못했다.');
 		const commit = (await git(['commit-tree', tree, '-p', ours, '-p', theirs, '-m', 'Merge content changes'])).out;
 		if (!oid.test(commit)) throw new Error('Git 병합 커밋을 읽지 못했다.');
