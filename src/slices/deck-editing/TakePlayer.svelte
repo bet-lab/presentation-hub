@@ -20,7 +20,7 @@
 	let drawn = $state(false);
 	let problem = $state<string | null>(null);
 	let seq = 0;
-	let placed: { deck: DeckJson; slide: string | undefined; at: number } | null = null;
+	let placed: { deck: DeckJson | null; slide: string | undefined; at: number } | null = null;
 
 	const post = (message: object) => frame?.contentWindow?.postMessage(message, location.origin);
 
@@ -45,6 +45,8 @@
 		if (data.type === 'stop' && typeof data.at === 'number') problem = null;
 		else if (data.type === 'stop-failed' || data.type === 'deck-rejected') problem = String(data.message);
 		else return;
+		// 거절한 플레이어에는 넘길 덱이 없다. 다음 자리로 갈 때 덱부터 다시 보낸다.
+		if (data.type === 'deck-rejected') placed = { ...placed, deck: null };
 		drawn = data.type !== 'deck-rejected';
 		// 그리지 못한 것을 기다리면 나란히 놓은 다른 버전까지 멈춘다.
 		onstop(typeof data.at === 'number' ? data.at : placed.at);

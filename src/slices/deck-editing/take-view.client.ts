@@ -4,9 +4,12 @@ import type { DeckJson, SegmentJson, TakeJson } from './format.wire.ts';
 import { lookName, pictureUrl, shownTake } from './picture-look.client.ts';
 import type { PreviewGenerationJson } from './preview.client.ts';
 import { writtenScene, type TakeEditJson } from './take-edit.client.ts';
-import { partnersOf, type TakeCode } from './takes.client.ts';
+import { isPinned, partnersOf, type TakeCode } from './takes.client.ts';
 
 export const usedTake = (segment: SegmentJson | null): TakeJson | null => segment?.takes?.find(({ use }) => use) ?? null;
+
+/** 구간에 적는 글의 주인. 같은 구간이어도 쓰는 버전이 바뀌면 다른 글이다 */
+export const lookOwner = (segment: SegmentJson | null): string => JSON.stringify([segment?.id, usedTake(segment)?.id]);
 
 /** 이 기기의 날짜(YYYY-MM-DD) */
 export function today(now = new Date()): string {
@@ -72,31 +75,49 @@ function useOf({ deck, generation }: EditorView, segment: SegmentJson, take: Tak
 	return { kind: 'useTake', id: segment.id, take: take.id, drawn, commit: generation.commit ?? null };
 }
 
-/** 그 버전으로 바꾼다. 보던 단계에 머물고, 단계가 더 적은 버전이면 마지막 단계로 간다. 이미 쓰고 있으면 참이다 */
-export function switchTake({ view, actions }: EditorPart, id: string, segment = view.segment): boolean {
-	const take = segment?.takes?.find((row) => row.id === id);
-	if (!segment || !take || !view.writable) return false;
-	return take.use ? true : actions.commit(useOf(view, segment, take));
+/** 장면의 커밋을 안 뒤에 그 구간을 바꾼다. 묻는 동안 덱이 바뀌었을 수 있으므로 지금 덱에서 구간을 다시 찾는다 */
+function change(
+	{ actions }: EditorPart, id: string | undefined, make: (now: EditorView, segment: SegmentJson) => TakeEditJson | null,
+	done?: (now: EditorView, segment: SegmentJson) => void
+) {
+	actions.withCommit(() => {
+		const now = actions.current();
+		const segment = now.deck.segments.find((row) => row.id === id);
+		const edit = segment && now.writable ? make(now, segment) : null;
+		if (segment && edit && actions.commit(edit)) done?.(now, segment);
+	});
+}
+
+/** 그 버전으로 바꾼다. 보던 단계에 머물고, 단계가 더 적은 버전이면 마지막 단계로 간다 */
+export function switchTake(part: EditorPart, id: string, home = part.view.segment?.id): void {
+	change(part, home, (now, segment) => {
+		const take = segment.takes?.find((row) => row.id === id);
+		return take && !take.use ? useOf(now, segment, take) : null;
+	});
 }
 
 /** 다음이나 앞 버전으로 바꾼다. 끝에서는 처음으로 돌아가고, 그릴 수 없는 버전은 건너뛴다 */
-export function stepTake(part: EditorPart, step: 1 | -1): boolean {
-	const { view } = part;
-	const { segment } = view;
-	const takes = segment?.takes ?? [];
-	const at = takes.findIndex(({ use }) => use);
-	for (let away = 1; segment && away < takes.length; away++) {
-		const next = takes[(at + step * away + takes.length * away) % takes.length];
-		if (undrawable(view, segment, next) === null) return switchTake(part, next.id);
-	}
-	return false;
+export function stepTake(part: EditorPart, step: 1 | -1): void {
+	const home = part.view.segment;
+	if (!home?.takes) return;
+	change(part, home.id, (now, segment) => {
+		const { takes = [] } = segment;
+		const at = takes.findIndex(({ use }) => use);
+		const others = [...takes.slice(at + 1), ...takes.slice(0, at)];
+		const next = (step === 1 ? others : others.reverse()).find((take) => undrawable(now, segment, take) === null);
+		return next ? useOf(now, segment, next) : null;
+	});
 }
 
 /** 지금 모습을 버전으로 남기고, 이어서 고칠 새 버전을 쓴다 */
-export function keepLook({ view, actions }: EditorPart, segment = view.segment): boolean {
-	if (!segment || !view.writable) return false;
-	return actions.commit({
-		kind: 'keepTake', id: segment.id, kept: actions.freshId(), next: actions.freshId(), made: today(), commit: view.generation.commit ?? null
+export function keepLook(part: EditorPart): void {
+	const { actions } = part;
+	change(part, part.view.segment?.id, ({ generation }, { id }) => ({
+		kind: 'keepTake', id, kept: actions.freshId(), next: actions.freshId(), made: today(), commit: generation.commit ?? null
+	}), ({ generation }, { scene }) => {
+		if (!generation.commit && !isPinned(scene)) {
+			actions.notify('이 장면의 코드가 아직 커밋되지 않아, 남긴 버전도 장면을 고치면 함께 바뀝니다.');
+		}
 	});
 }
 

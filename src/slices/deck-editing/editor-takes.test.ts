@@ -2,10 +2,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createEditorSession, type EditorSnapshot } from './editor-session.client.ts';
 import type { EditorPart, EditorPosition } from './editor.client.ts';
-import { formatDeck, type DeckJson, type KeptTakeJson, type SegmentJson } from './format.wire.ts';
+import { formatDeck, type DeckJson, type KeptTakeJson, type SegmentJson, type TakeJson } from './format.wire.ts';
 import { readPictureWant } from './picture-look.client.ts';
 import type { PreviewGenerationJson } from './preview.client.ts';
-import { dayOf, keepLook, nearShots, partnerText, shotOf, stepTake, switchTake, today, undrawable, usedTake } from './take-view.client.ts';
+import { dayOf, keepLook, lookOwner, nearShots, partnerText, shotOf, stepTake, switchTake, today, undrawable, usedTake } from './take-view.client.ts';
 
 const [built, broken] = ['a', 'b'].map((letter) => letter.repeat(40));
 const files = { js: '', css: [] };
@@ -40,13 +40,13 @@ const saved = (digit: string) => new Response(null, { status: 204, headers: { et
 const stops: (() => void)[] = [];
 afterEach(() => { for (const stop of stops.splice(0)) stop(); });
 
-async function tab(position: EditorPosition | null = { segment: 'a', beat: 3 }, first = deck) {
+async function tab(position: EditorPosition | null = { segment: 'a', beat: 3 }, first = deck, sources: { generation?: PreviewGenerationJson; reread?(): Promise<void> } = {}) {
 	const responses: (Response | Promise<Response>)[] = [read(first, 'a')];
 	const written: DeckJson[] = [];
 	const snapshots: EditorSnapshot[] = [];
 	const notify = vi.fn();
 	const session = createEditorSession({
-		id: 'demo', generation, previews: {}, library: 0, position, onposition: vi.fn(), focus: vi.fn(), notify,
+		id: 'demo', generation, previews: {}, library: 0, position, onposition: vi.fn(), focus: vi.fn(), notify, ...sources,
 		publish(value) { snapshots.push(value); },
 		request: async (_, init = {}) => {
 			if (init.method === 'PUT') written.push(JSON.parse(String(init.body)));
@@ -67,7 +67,7 @@ async function tab(position: EditorPosition | null = { segment: 'a', beat: 3 }, 
 describe('버전 바꾸기', () => {
 	it('짝까지 함께 바꾸고 보던 단계에 머물며, 단계가 적은 버전이면 마지막 단계로 간다. 한 번 되돌리면 모두 돌아온다', async () => {
 		const t = await tab();
-		expect(switchTake(t.part, 'old')).toBe(true);
+		switchTake(t.part, 'old');
 		expect(t.segment('a')).toMatchObject({ scene: `board@${built}`, props: { title: 'old' }, takes: [{ id: 'now', at: generation.commit }, {}, { id: 'old', use: true }, {}] });
 		expect(usedTake(t.segment('c'))?.id).toBe('c-old');
 		expect(t.view.target).toEqual({ segment: 'a', beat: 1 });
@@ -82,10 +82,11 @@ describe('버전 바꾸기', () => {
 
 	it('이미 쓰는 버전이면 덱을 고치지 않고, 그릴 수 없는 버전이면 까닭을 알리고 그대로 둔다', async () => {
 		const t = await tab();
-		expect(switchTake(t.part, 'now')).toBe(true);
-		expect(switchTake(t.part, 'none')).toBe(false);
+		switchTake(t.part, 'now');
+		switchTake(t.part, 'none');
+		switchTake(t.part, 'old', '없는 구간');
 		expect(t.notify).not.toHaveBeenCalled();
-		expect(switchTake(t.part, 'lost')).toBe(false);
+		switchTake(t.part, 'lost');
 		expect(t.notify).toHaveBeenCalledWith('그 버전의 장면을 지금 그릴 수 없어 바꾸지 않았습니다.');
 		expect(t.view.deck).toEqual(deck);
 	});
@@ -93,13 +94,15 @@ describe('버전 바꾸기', () => {
 	it('다음과 앞으로 넘길 때 그릴 수 없는 버전은 건너뛰고 끝에서 처음으로 돌아간다', async () => {
 		const t = await tab();
 		const names = (step: 1 | -1, times: number) => Array.from({ length: times }, () => {
-			expect(stepTake(t.part, step)).toBe(true);
+			stepTake(t.part, step);
 			return usedTake(t.segment('a'))?.id;
 		});
 		expect(names(1, 3)).toEqual(['old', 'last', 'now']);
 		expect(names(-1, 3)).toEqual(['last', 'old', 'now']);
+		const { deck: before } = t.view;
 		t.actions.select({ segment: 'b', beat: 0 });
-		expect(stepTake(t.part, 1)).toBe(false);
+		stepTake(t.part, 1);
+		expect(t.view.deck).toEqual(before);
 	});
 
 	it('바꿀 수 없는 까닭은 짝까지 보고 말한다', async () => {
@@ -121,12 +124,70 @@ describe('버전 바꾸기', () => {
 
 	it('지금 모습을 남기면 이름과 날짜를 붙이고 이어서 고치는 새 버전을 쓴다', async () => {
 		const t = await tab({ segment: 'b', beat: 1 });
-		expect(keepLook(t.part)).toBe(true);
+		keepLook(t.part);
 		expect(t.segment('b')).toMatchObject({ props: { title: '둘째' }, takes: [
 			{ name: '버전 1', made: today(), at: generation.commit, props: { title: '둘째' } }, { name: '버전 2', made: today(), use: true }
 		] });
 		expect(t.view.target).toEqual({ segment: 'b', beat: 1 });
+		expect(t.notify).not.toHaveBeenCalled();
 	});
+});
+
+describe('장면을 커밋하기 전에 연 화면', () => {
+	const uncommitted = { ...generation, commit: null };
+	/** 서버에 다시 물은 답. 커밋이 있으면 같은 세대의 그 커밋이 들어온다 */
+	async function asking(position: EditorPosition | null = null) {
+		const answers: PromiseWithResolvers<string | null>[] = [];
+		const t = await tab(position ?? { segment: 'a', beat: 3 }, deck, {
+			generation: uncommitted,
+			async reread() {
+				const answer = Promise.withResolvers<string | null>();
+				answers.push(answer);
+				const commit = await answer.promise;
+				t.update({ generation: { ...generation, commit }, previews: {}, library: 0 });
+			}
+		});
+		return { ...t, answers, get view() { return t.actions.current(); }, get part(): EditorPart { return t.part; } };
+	}
+
+	it('그 뒤의 커밋을 서버에 묻고, 묻는 동안 이어 누른 것도 차례대로 바꾸며 옛 모습에 그 커밋을 적는다', async () => {
+		const t = await asking();
+		stepTake(t.part, 1);
+		stepTake(t.part, 1);
+		expect([t.view.deck, t.answers.length]).toEqual([deck, 1]);
+		t.answers[0].resolve('e'.repeat(40));
+		await vi.waitFor(() => { expect(usedTake(t.segment('a'))?.id).toBe('last'); });
+		expect(t.segment('a').takes).toMatchObject([{ id: 'now', at: 'e'.repeat(40) }, {}, { id: 'old', scene: `board@${built}` }, { id: 'last', use: true }]);
+		stepTake(t.part, 1);
+		expect([usedTake(t.segment('a'))?.id, t.answers.length]).toEqual(['now', 1]);
+	});
+
+	it('아직 커밋하지 않았으면 남기고 나서 그 버전도 함께 바뀐다고 알린다', async () => {
+		const t = await asking({ segment: 'b', beat: 1 });
+		keepLook(t.part);
+		t.answers[0].resolve(null);
+		await vi.waitFor(() => { expect(t.segment('b').takes).toHaveLength(2); });
+		expect(t.segment('b').takes?.[0]).not.toHaveProperty('at');
+		expect(t.notify.mock.calls).toEqual([['이 장면의 코드가 아직 커밋되지 않아, 남긴 버전도 장면을 고치면 함께 바뀝니다.']]);
+	});
+
+	it('묻지 못하면 덱을 그대로 두고 알리며, 다시 누르면 다시 묻는다', async () => {
+		const t = await asking();
+		switchTake(t.part, 'old');
+		t.answers[0].reject(new Error('끊김'));
+		await vi.waitFor(() => { expect(t.notify).toHaveBeenCalledWith('장면이 커밋됐는지 확인하지 못해 그대로 두었습니다. 다시 시도하세요.'); });
+		expect(t.view.deck).toEqual(deck);
+		switchTake(t.part, 'old');
+		t.answers[1].resolve('e'.repeat(40));
+		await vi.waitFor(() => { expect(usedTake(t.segment('a'))?.id).toBe('old'); });
+	});
+});
+
+it('쓰는 버전이 바뀌면 구간에 적는 글의 주인이 바뀐다', () => {
+	const [a, b] = deck.segments;
+	const other = { ...a, takes: a.takes?.map((take): TakeJson => take.id === 'now' ? kept('now') : take.id === 'old' ? { id: 'old', name: 'old', use: true } : take) };
+	expect(new Set([a, other, b, null].map(lookOwner)).size).toBe(4);
+	expect(lookOwner({ ...a, props: { title: '고친 글' } })).toBe(lookOwner(a));
 });
 
 describe('그림을 받을 곳', () => {

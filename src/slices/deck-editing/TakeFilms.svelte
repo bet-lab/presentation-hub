@@ -13,12 +13,14 @@
 	import TakeMenu from './TakeMenu.svelte';
 	import TakePlayer from './TakePlayer.svelte';
 
-	let { view, actions, play, use, left }: EditorPart & {
+	let { view, actions, play, use, left, unsaved }: EditorPart & {
 		play: TakePlayback;
 		/** 그 버전을 쓴다 */
 		use(take: string): void;
 		/** 화면 가득 보기를 끝내고 머물 슬라이드 */
 		left(segment: string | null): void;
+		/** 저장하지 못한 것이 있다. 화면 가득 볼 때는 알림이 가려진다 */
+		unsaved: boolean;
 	} = $props();
 	const canvas = $derived(view.deck.canvas);
 	const segment = $derived(play.row?.segment);
@@ -38,13 +40,31 @@
 	export function hush() { awake = false; }
 	onDestroy(() => clearTimeout(timer));
 
+	/** 단추에 남은 초점을 거둔다 */
+	export function rest() { box?.focus({ preventScroll: true }); }
+
+	/** 누른 단추가 없어지면 쓰는 버전의 메뉴에서 이어 간다 */
+	function settle() {
+		if (document.activeElement !== document.body) return;
+		(box?.querySelector<HTMLElement>('.used [data-take-menu]') ?? box)?.focus({ preventScroll: true });
+	}
+	/** 「이걸로 쓰기」를 누른 버전. 쓰게 되면 그 단추가 없어진다 */
+	let pressed: string | null = null;
+	$effect(() => {
+		if (play.used !== pressed) return;
+		pressed = null;
+		settle();
+	});
+
 	export async function open() {
 		play.enter();
 		await tick();
-		box?.focus({ preventScroll: true });
+		rest();
 		wake();
 		// 아이폰처럼 화면 전체를 내주지 않는 브라우저에서는 창을 가득 채운다.
 		await box?.requestFullscreen?.().catch(() => undefined);
+		// 전체 화면으로 바뀌는 사이에 끝냈으면 그 화면도 닫는다.
+		if (!play.full && document.fullscreenElement) await document.exitFullscreen();
 	}
 
 	export function close() {
@@ -52,7 +72,7 @@
 		left(play.leave());
 		awake = false;
 		if (document.fullscreenElement) void document.exitFullscreen();
-		box?.focus({ preventScroll: true });
+		rest();
 	}
 
 	// 발표 화면처럼 오른쪽 반을 누르거나 왼쪽으로 쓸면 다음으로 간다.
@@ -79,7 +99,7 @@
 	<div class="flex flex-wrap items-center gap-1.5 border-b bg-background px-3 py-2" role="group" aria-label="보이는 버전">
 		{#each takes as { id, take, why } (id)}
 			<button type="button" class="tab flex items-center gap-1.5 rounded-md border bg-background px-2.5 py-1 font-medium" aria-pressed={id === wanted?.id}
-				disabled={why !== null} title={why ?? take?.why} data-look={id} onclick={() => play.look(id)}>
+				disabled={why !== null} title={why ?? take?.why} data-look={id} onclick={(event) => { play.look(id); if (event.detail) rest(); }}>
 				{take?.name}{#if id === play.used}<Check size={13} class="text-selected" aria-label="쓰는 중" />{/if}
 			</button>
 		{/each}
@@ -88,13 +108,16 @@
 {/if}
 <div bind:this={box} class="films" class:big={play.big} class:full={play.full} class:dark={play.full} tabindex="-1" data-films={play.full ? 'full' : play.big ? 'big' : 'side'}
 	style:--shape={canvas.w / canvas.h} style:--least={takes.length > 4 ? '17rem' : '22rem'}
-	onpointermove={(event) => { if (play.full && event.pointerType === 'mouse') wake(); }} onpointerdown={down} onpointerup={up} onpointercancel={() => { from = null; }} role="presentation">
+	onpointermove={(event) => { if (play.full && event.pointerType === 'mouse') wake(); }} onpointerdown={down} onpointerup={up} onpointercancel={() => { from = null; }} role="group" aria-label={play.row?.title}>
 	{#each play.films as film (film.key)}
 		{@const { take, id } = film}
 		<div class="film" class:used={take && id === play.used} class:away={play.big && film.reel !== play.showing} data-film={id}>
 			<div class="screen">
 				{#if film.deck}
-					{#if segment && !play.full}<SlidePicture shot={shotOf(view, segment, take)} {canvas} />{/if}
+					{#if segment && !play.full}
+						<!-- 플레이어를 이어 쓰는 다른 슬라이드나 버전에 앞의 그림을 남기지 않는다. -->
+						{#key segment.id + ' ' + id}<SlidePicture shot={shotOf(view, segment, take)} {canvas} />{/key}
+					{/if}
 					{#key view.generation.id}
 						<TakePlayer generation={view.generation} deck={film.deck} slide={segment?.id} at={play.placeOf(film)} title={take?.name ?? play.row?.title ?? ''} onstop={(at) => play.arrive(film, at)} />
 					{/key}
@@ -111,9 +134,10 @@
 					{#if id === play.used}
 						<span class="flex h-control shrink-0 items-center gap-1 px-2 font-semibold text-selected"><Check size={14} aria-hidden="true" />쓰는 중</span>
 					{:else}
-						<Button variant="outline" class="[@media(hover:none)]:min-h-11" disabled={!view.writable || film.why !== null} title={film.why} data-use={id} onclick={() => use(id)}>이걸로 쓰기</Button>
+						<Button variant="outline" class="[@media(hover:none)]:min-h-11" disabled={!view.writable || film.why !== null} title={film.why} data-use={id}
+							aria-label={take.name + ' · 이걸로 쓰기'} onclick={() => { pressed = id; use(id); }}>이걸로 쓰기</Button>
 					{/if}
-					<TakeMenu {view} {actions} {segment} {take} class="mt-0.5" />
+					<TakeMenu {view} {actions} {segment} {take} class="mt-0.5" removed={() => void tick().then(settle)} />
 				</div>
 			{/if}
 		</div>
@@ -124,10 +148,11 @@
 				<span class="truncate font-semibold">{wanted?.take?.name}</span>
 				<span class="shrink-0 text-2xs text-muted-foreground tabular-nums">{takes.findIndex(({ id }) => id === wanted?.id) + 1}/{takes.length}</span>
 				{#if chosen}<span class="flex shrink-0 items-center gap-1 text-2xs text-selected"><Check size={12} aria-hidden="true" />쓰는 중</span>{/if}
+				{#if unsaved}<span class="shrink-0 text-2xs text-warning">저장 못 함</span>{/if}
 			</p>
-			<Button variant="ghost" class="[@media(hover:none)]:min-h-11" onclick={() => { play.flip(1); wake(); }}>다음 버전 <Kbd class="keys">V</Kbd></Button>
+			<Button variant="ghost" class="[@media(hover:none)]:min-h-11" onclick={(event: MouseEvent) => { play.flip(1); wake(); if (event.detail) rest(); }}>다음 버전 <Kbd class="keys">V</Kbd></Button>
 			{#if !chosen && wanted}
-				<Button class="[@media(hover:none)]:min-h-11" disabled={!view.writable} onclick={() => { use(wanted.id); wake(); }}>이걸로 쓰기 <Kbd class="keys">Enter</Kbd></Button>
+				<Button class="[@media(hover:none)]:min-h-11" disabled={!view.writable} onclick={() => { use(wanted.id); wake(); rest(); }}>이걸로 쓰기 <Kbd class="keys">Enter</Kbd></Button>
 			{/if}
 			<Button variant="ghost" size="icon" class="[@media(hover:none)]:size-11" aria-label="화면 가득 보기 끝내기" title="화면 가득 보기 끝내기 (Esc)" onclick={close}><X aria-hidden="true" /></Button>
 		</div>

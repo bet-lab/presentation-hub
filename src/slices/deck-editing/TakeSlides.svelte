@@ -3,11 +3,16 @@
 	import { tick, untrack } from 'svelte';
 	import type { EditorView } from './editor.client.ts';
 	import type { Row } from './segment-list.client.ts';
+	import PictureRetry from './PictureRetry.svelte';
 	import SlidePicture from './SlidePicture.svelte';
 	import { shotOf, undrawable, usedTake } from './take-view.client.ts';
 
 	let { view, rows, now, choose }: { view: EditorView; rows: Row[]; now: string | undefined; choose(id: string): void } = $props();
 	let nav = $state<HTMLElement>();
+	const shots = $derived(rows.map(({ segment }) => {
+		const used = usedTake(segment);
+		return used && undrawable(view, segment, used) === null ? shotOf(view, segment, used) : null;
+	}));
 
 	// 처음에는 고른 줄을 가운데에 두고, 그 뒤에는 보일 만큼만 굴린다.
 	let shown = false;
@@ -25,20 +30,18 @@
 	<select class="picker h-11 w-full rounded-md border bg-background px-2" aria-label="슬라이드" value={now} onchange={(event) => choose(event.currentTarget.value)}>
 		{#each rows as { id, index, title, segment } (id)}<option value={id}>{index + 1}. {title} (버전 {segment.takes?.length})</option>{/each}
 	</select>
+	<PictureRetry {shots} />
 	<ul>
-		{#each rows as { id, index, title, segment } (id)}
-			{@const used = usedTake(segment)}
+		{#each rows as { id, index, title, segment }, at (id)}
 			<li>
 				<button type="button" class="slide flex w-full items-center gap-2.5 border-b px-3 py-2 text-left" data-take-row={id}
 					aria-current={id === now ? 'true' : undefined} onclick={() => choose(id)}>
 					<span class="w-5 shrink-0 text-right text-2xs text-muted-foreground tabular-nums">{index + 1}</span>
-					<span class="w-28 shrink-0">
-						{#if used}<SlidePicture shot={undrawable(view, segment, used) === null ? shotOf(view, segment, used) : null} canvas={view.deck.canvas} />{/if}
-					</span>
+					<span class="w-28 shrink-0"><SlidePicture shot={shots[at]} canvas={view.deck.canvas} /></span>
 					<span class="grid min-w-0 flex-1">
 						<span class="truncate font-medium">{title}</span>
 						<span class="flex gap-1.5 text-2xs text-muted-foreground">
-							<span class="truncate">{used?.name}</span><span class="shrink-0 tabular-nums">· {segment.takes?.length}개</span>
+							<span class="truncate">{usedTake(segment)?.name}</span><span class="shrink-0 tabular-nums">· {segment.takes?.length}개</span>
 						</span>
 					</span>
 				</button>

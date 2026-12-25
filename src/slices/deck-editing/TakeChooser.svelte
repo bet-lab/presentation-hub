@@ -22,7 +22,12 @@
 	const address = chooserAddress();
 	// 주소의 구간은 이 화면이 읽는다. 편집 화면의 선택과 무대는 쓰지 않는다.
 	const tab = openEditorTab(() => ({ ...props, position: null, onposition: () => undefined }), {
-		root: () => undefined, locked: () => false, focus: () => undefined, insert: () => undefined, addBeat: () => undefined, leave: () => undefined
+		root: () => undefined, locked: () => false, focus: () => undefined, insert: () => undefined, addBeat: () => undefined, leave: () => undefined,
+		// 되돌린 것이 보이도록 쓰는 버전으로 돌아온다.
+		stepped() {
+			play.look(null);
+			films?.wake();
+		}
 	});
 	const { session } = tab;
 	const { actions } = session;
@@ -39,18 +44,7 @@
 	const choose = (id: string | null) => { if (id !== null && id !== address.get('segment')) void address.set('segment', id, { shallow: true }); };
 	const setView = (value: string) => address.set('view', value === 'big' ? 'big' : null, { shallow: true });
 
-	function use(take: string) {
-		const now = actions.current();
-		const segment = now.deck.segments.find(({ id }) => id === play.row?.id);
-		if (segment) switchTake({ view: now, actions }, take, segment);
-	}
-
-	function run(name: 'save' | 'undo' | 'redo') {
-		tab.run(name);
-		// 되돌린 것이 보이도록 쓰는 버전으로 돌아온다.
-		if (name !== 'save') play.look(null);
-		films?.wake();
-	}
+	const use = (take: string) => switchTake({ view: actions.current(), actions }, take, play.row?.id);
 
 	function slide(by: 1 | -1) {
 		const next = play.rows[play.rows.findIndex(({ id }) => id === play.row?.id) + by];
@@ -58,10 +52,10 @@
 	}
 
 	const onkeydown = (event: KeyboardEvent) => {
-		if (!play.row) return;
 		chooserKey(event, {
-			big: play.big, full: play.full, run, slide, move: play.move,
-			flip: (by) => { play.flip(by); films?.wake(); },
+			big: play.big, full: play.full, run: tab.run, slide, move: play.move,
+			// 앞에 누른 단추에 초점이 남으면 Enter가 보고 있는 버전을 쓰지 않고 그 단추를 다시 누른다.
+			flip: (by) => { play.flip(by); films?.rest(); films?.wake(); },
 			use: () => { if (play.wanted?.take) use(play.wanted.id); films?.wake(); },
 			open: () => void films?.open(), close: () => films?.close()
 		});
@@ -83,8 +77,8 @@
 					<ToggleGroup.Item value="big">크게</ToggleGroup.Item>
 				</ToggleGroup.Root>
 			{/if}
-			<Button size="icon" variant="ghost" aria-label="되돌리기" title="되돌리기" disabled={!snapshot.canUndo} onclick={() => run('undo')}><Undo2 aria-hidden="true" /></Button>
-			<Button size="icon" variant="ghost" aria-label="다시 실행" title="다시 실행" disabled={!snapshot.canRedo} onclick={() => run('redo')}><Redo2 aria-hidden="true" /></Button>
+			<Button size="icon" variant="ghost" aria-label="되돌리기" title="되돌리기" disabled={!snapshot.canUndo} onclick={() => tab.run('undo')}><Undo2 aria-hidden="true" /></Button>
+			<Button size="icon" variant="ghost" aria-label="다시 실행" title="다시 실행" disabled={!snapshot.canRedo} onclick={() => tab.run('redo')}><Redo2 aria-hidden="true" /></Button>
 			<SaveStatus {snapshot} offline={tab.offline} />
 			<DeckScreenLink {view} {actions} to="edit" segment={play.row?.id} variant="outline" class="ml-1">편집</DeckScreenLink>
 		</div>
@@ -101,7 +95,7 @@
 					{/if}
 				</div>
 				<div class="flex min-h-0 flex-col">
-					<TakeFilms bind:this={films} {view} {actions} {play} {use} left={choose} />
+					<TakeFilms bind:this={films} {view} {actions} {play} {use} left={choose} unsaved={!!snapshot.save.error || snapshot.save.conflict !== null} />
 				</div>
 				<TakeSteps {play} {together} openFull={() => void films?.open()} />
 			</section>

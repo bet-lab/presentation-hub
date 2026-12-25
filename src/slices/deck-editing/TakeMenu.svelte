@@ -12,36 +12,42 @@
 	import type { EditorPart } from './editor.client.ts';
 	import type { SegmentJson, TakeJson } from './format.wire.ts';
 
-	let { view, actions, segment, take, class: className = '' }: EditorPart & { segment: SegmentJson; take: TakeJson; class?: string } = $props();
+	let { view, actions, segment, take, class: className = '', removed }: EditorPart & {
+		segment: SegmentJson; take: TakeJson; class?: string;
+		/** 이 버전을 지웠다. 메뉴의 단추도 없어지므로 초점을 옮긴다 */
+		removed(): void;
+	} = $props();
 	const uid = $props.id();
 	let open = $state(false);
 	let name = $state('');
 	let why = $state('');
+	/** 창을 열 때의 글. 손대지 않은 칸은 그사이 다른 곳에서 바뀐 값을 둔다 */
+	let first = { name: '', why: '' };
 
 	function edit() {
 		name = take.name;
 		why = take.why ?? '';
+		first = { name, why };
 		open = true;
 	}
 
 	function save(event: SubmitEvent) {
 		event.preventDefault();
 		if (!name.trim()) return;
-		if (name.trim() !== take.name || why.trim() !== (take.why ?? '')) {
-			actions.commit({ kind: 'labelTake', id: segment.id, take: take.id, name: name.trim(), why: why.trim() });
-		}
+		const label = { ...(name.trim() !== first.name && { name: name.trim() }), ...(why.trim() !== first.why && { why: why.trim() }) };
+		if (Object.keys(label).length) actions.commit({ kind: 'labelTake', id: segment.id, take: take.id, ...label });
 		open = false;
 	}
 </script>
 
 <DropdownMenu.Root>
 	<DropdownMenu.Trigger class={'more grid size-6 place-items-center rounded-md text-muted-foreground hover:bg-background hover:text-foreground aria-expanded:bg-background [@media(hover:none)]:size-11 ' + className}
-		aria-label={take.name + ' 메뉴'} title="버전 메뉴"><Ellipsis size={14} aria-hidden="true" /></DropdownMenu.Trigger>
+		aria-label={take.name + ' 메뉴'} title="버전 메뉴" data-take-menu><Ellipsis size={14} aria-hidden="true" /></DropdownMenu.Trigger>
 	<DropdownMenu.Content align="end" class="w-44" collisionPadding={8}>
 		<DropdownMenu.Item disabled={!view.writable} onSelect={edit}><Pencil aria-hidden="true" />이름과 메모…</DropdownMenu.Item>
 		<DropdownMenu.Separator />
 		<DropdownMenu.Item variant="destructive" disabled={!view.writable || take.use} title={take.use ? '쓰는 버전은 지울 수 없습니다. 다른 버전으로 바꾼 뒤에 지우세요.' : undefined}
-			onSelect={() => actions.commit({ kind: 'removeTake', id: segment.id, take: take.id })}><Trash aria-hidden="true" />지우기</DropdownMenu.Item>
+			onSelect={() => { if (actions.commit({ kind: 'removeTake', id: segment.id, take: take.id })) removed(); }}><Trash aria-hidden="true" />지우기</DropdownMenu.Item>
 	</DropdownMenu.Content>
 </DropdownMenu.Root>
 

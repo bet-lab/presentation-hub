@@ -14,7 +14,6 @@
 		destination, drop, duplicateSelection, landing, liftRow, matchesSearch, neighbor, nextStep, pickRow, removeSelection,
 		segmentRows, type Lift, type Row
 	} from './segment-list.client.ts';
-	import { shelf } from './picture-shelf.svelte.ts';
 	import SceneBrowser from './SceneBrowser.svelte';
 	import SegmentItem from './SegmentItem.svelte';
 	import SegmentMenu from './SegmentMenu.svelte';
@@ -283,7 +282,7 @@
 	}
 </script>
 
-<svelte:window onkeydowncapture={escape} ononline={() => shelf.retry()} />
+<svelte:window onkeydowncapture={escape} />
 
 <DragDropProvider {manager} plugins={dragPlugins} {onDragStart} {onDragMove} {onDragEnd}>
 	<section class="outline-panel min-w-0 bg-background" aria-labelledby={uid + '-title'} data-editor-list data-lifted={lifted ? '' : undefined} bind:this={panel}>

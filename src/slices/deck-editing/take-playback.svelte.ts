@@ -88,8 +88,10 @@ export function createTakePlayback(port: Port) {
 		const next = row && (step < 0 ? every[row.index - 1] : step > last ? every[row.index + 1] : null);
 		if (!full || !next) return;
 		const back = step < 0;
+		// 고른 버전을 다 그리기 전에 넘겨도 고른 것을 잇는다.
+		const chosen = wanted?.reel;
 		passing = next.id;
-		const same = films.find(({ reel }) => reel === showing);
+		const same = films.find(({ reel }) => reel === chosen);
 		looking = same && same.id !== used ? same.id : null;
 		step = back ? wanted?.beats ?? 0 : 0;
 		port.passed();

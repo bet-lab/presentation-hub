@@ -193,6 +193,15 @@ describe('크게 볼 때의 버전', () => {
 		expect(shown()).toBe('b-now');
 	});
 
+	it('고른 버전을 다 그리기 전에 다음 슬라이드로 넘겨도 짝인 버전을 이어서 본다', async () => {
+		const { play, after } = await open('b', true);
+		await after(play.enter, 'b-now');
+		await after(() => play.flip(1));
+		await after(() => play.move(1));
+		await after(() => play.move(1));
+		expect([play.row?.id, play.wanted?.id]).toEqual(['c', 'c-long']);
+	});
+
 	it('그릴 수 없는 버전은 건너뛰고, 보던 버전을 쓰기 시작해도 플레이어가 그대로다', async () => {
 		const { play, after, use, film } = await open('c', true);
 		await after(idle, 'c-now', 'c-long');

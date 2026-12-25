@@ -65,6 +65,7 @@ export type EntryProps<G extends { id: string }, P> = {
 		position: Position | null;
 		onposition(position: Position | null): void;
 		ondirty(dirty: boolean): void;
+		reread(): Promise<void>;
 		decks: number;
 		library: number;
 		reconnected: number;

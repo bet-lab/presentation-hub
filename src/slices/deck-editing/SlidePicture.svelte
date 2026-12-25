@@ -14,15 +14,18 @@
 	/** 보이면 먼저, 곧 보일 만큼 가까우면 그다음에 받는다 */
 	const inside = $state({ seen: false, next: false });
 	const rank = $derived(inside.seen ? 'seen' : inside.next ? 'next' : null);
-	const url = $derived(shot ? shelf.get(shot.key) : undefined);
+	// 덱이 바뀔 때마다 shot은 새 값으로 온다. 이름과 받을 주소가 그대로면 실패한 그림을 다시 청하지 않는다.
+	const key = $derived(shot?.key ?? null);
+	const from = $derived(shot?.url ?? null);
+	const url = $derived(key === null ? undefined : shelf.get(key));
 	/** 화면에 놓은 그림. 고친 뒤에는 새 그림이 올 때까지 앞의 것이다 */
-	let shown = $state.raw(untrack(() => shot && url !== undefined ? { key: shot.key, url } : null));
-	$effect.pre(() => { if (shot && url !== undefined) shown = { key: shot.key, url }; });
-	const phase = $derived(!shot ? 'none' : url !== undefined ? 'drawn' : shelf.failed(shot.key) ? 'failed' : shown ? 'behind' : 'waiting');
+	let shown = $state.raw(untrack(() => key !== null && url !== undefined ? { key, url } : null));
+	$effect.pre(() => { if (key !== null && url !== undefined) shown = { key, url }; });
+	const phase = $derived(key === null ? 'none' : url !== undefined ? 'drawn' : shelf.failed(key) ? 'failed' : shown ? 'behind' : 'waiting');
 
 	$effect(() => { if (shown) return shelf.hold(shown.key); });
-	$effect(() => { if (shot && url === undefined) return shelf.want(shot, 'far'); });
-	$effect(() => { if (shot && url === undefined && rank) return shelf.want(shot, rank); });
+	$effect(() => { if (key !== null && url === undefined) return shelf.want({ key, url: from }, 'far'); });
+	$effect(() => { if (key !== null && url === undefined && rank) return shelf.want({ key, url: from }, rank); });
 
 	function watch(node: HTMLElement) {
 		// 굴리는 상자를 기준으로 재야 그 상자 밖의 그림을 미리 받는다.
@@ -37,11 +40,11 @@
 </script>
 
 <span class="picture" data-picture={phase} style:aspect-ratio={canvas.w + ' / ' + canvas.h} {@attach watch}>
-	{#if shot && shown}<img src={shown.url} alt="" decoding="sync" draggable="false" width={canvas.w} height={canvas.h} />{/if}
+	{#if key !== null && shown}<img src={shown.url} alt="" decoding="sync" draggable="false" width={canvas.w} height={canvas.h} />{/if}
 	{#if phase === 'none' || phase === 'failed'}
-		<span class="mark" class:over={!!shot && !!shown}><ImageOff size={14} aria-hidden="true" /></span>
-	{:else if shot?.url === null && url === undefined}
-		<span class="mark over" title="저장하면 그림이 바뀝니다"><Clock size={12} aria-hidden="true" /></span>
+		<span class="mark" class:over={key !== null && !!shown}><ImageOff size={14} aria-hidden="true" /></span>
+	{:else if phase === 'behind' || (phase === 'waiting' && from === null)}
+		<span class="mark over" title={from === null ? '저장하면 그림이 바뀝니다' : '새 그림을 받는 중입니다'}><Clock size={12} aria-hidden="true" /></span>
 	{/if}
 </span>
 

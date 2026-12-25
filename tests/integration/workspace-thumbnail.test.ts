@@ -242,6 +242,15 @@ it('열어 둔 작업 공간을 다시 열다 취소해도 감시와 마지막�
 	expect(await events('b')).toBe(200);
 });
 
+it('편집 화면이 스스로 청한 그림은 멈춘 감시를 다시 시작하지 않고 다른 작업 공간도 밀어내지 않는다', async () => {
+	await hub.workspaceHome('a');
+	await hub.workspaceHome('b');
+	const image = new Request('http://test.invalid/w/a/decks/demo/picture?segment=one&beat=0&look=0123456789abcdef');
+	await expect(hub.workspacePicture('a', image, 'demo')).rejects.toSatisfy((cause: unknown) => isHttpError(cause, 503));
+	expect([started.mock.calls, stopped.mock.calls]).toEqual([[['a'], ['b']], [['a']]]);
+	expect(await events('b')).toBe(200);
+});
+
 it('문을 통과한 뒤 감시가 멈추면 촬영 실패를 기록하지 않고 503으로 답한다', async () => {
 	const reading = pause();
 	const log = vi.spyOn(console, 'error').mockImplementation(() => {});

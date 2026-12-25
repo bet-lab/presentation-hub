@@ -9,6 +9,7 @@
 	import DeckScreenLink from './DeckScreenLink.svelte';
 	import type { EditorPart } from './editor.client.ts';
 	import type { SegmentJson } from './format.wire.ts';
+	import PictureRetry from './PictureRetry.svelte';
 	import SlidePicture from './SlidePicture.svelte';
 	import { dayOf, keepLook, partnerText, shotOf, switchTake, undrawable, usedTake } from './take-view.client.ts';
 	import TakeMenu from './TakeMenu.svelte';
@@ -18,7 +19,9 @@
 	const used = $derived(usedTake(segment)?.id);
 	const together = $derived(partnerText(view.deck, segment));
 	const linked = $derived(segment.part !== undefined);
+	const shots = $derived(takes.map((take) => undrawable(view, segment, take) === null ? shotOf(view, segment, take) : null));
 	let row = $state<HTMLUListElement>();
+	let keep = $state<HTMLElement | null>(null);
 
 	$effect(() => {
 		if (!used || !row) return;
@@ -34,12 +37,13 @@
 			{#if together}<span class="min-w-0 truncate text-2xs text-muted-foreground" data-take-partners>{together}</span>{/if}
 		{/if}
 		<div class="ml-auto flex shrink-0 items-center">
+			<PictureRetry {shots} />
 			{#if takes.length && !view.peek}
 				<DeckScreenLink {view} {actions} to="versions" segment={segment.id} variant="ghost" size="sm" class="[@media(hover:none)]:min-h-11" data-compare-takes>
 					{#snippet icon()}<Columns2 aria-hidden="true" />{/snippet}나란히 보기
 				</DeckScreenLink>
 			{/if}
-			<Button variant="ghost" size="sm" class="[@media(hover:none)]:min-h-11" disabled={!view.writable || linked} data-keep-look
+			<Button bind:ref={keep} variant="ghost" size="sm" class="[@media(hover:none)]:min-h-11" disabled={!view.writable || linked} data-keep-look
 				title={linked ? '이어진 구간에는 버전을 남길 수 없습니다. 이어진 것을 먼저 푸세요.' : '지금 모습을 버전으로 남기고, 이어서 고치는 것은 새 버전에 적습니다'}
 				onclick={() => keepLook({ view: actions.current(), actions })}>
 				<CopyPlus aria-hidden="true" />지금 모습 남겨 두기
@@ -48,14 +52,14 @@
 	</div>
 	{#if takes.length}
 		<ul bind:this={row} class="flex gap-2 overflow-x-auto px-3 pt-0.5 pb-2.5" style:--count={takes.length}>
-			{#each takes as take (take.id)}
+			{#each takes as take, at (segment.id + ' ' + take.id)}
 				{@const chosen = take.id === used}
 				{@const why = undrawable(view, segment, take)}
 				<li class="group relative shrink-0">
 					<button type="button" class="take grid w-full gap-1 rounded-md border p-1 text-left" class:chosen aria-pressed={chosen}
 						title={[take.name, take.why, why].filter(Boolean).join('\n')} disabled={!view.writable || (!chosen && why !== null)} data-take={take.id}
 						onclick={() => switchTake({ view: actions.current(), actions }, take.id)}>
-						<SlidePicture shot={why === null ? shotOf(view, segment, take) : null} canvas={view.deck.canvas} />
+						<SlidePicture shot={shots[at]} canvas={view.deck.canvas} />
 						<span class="grid px-0.5">
 							<span class="truncate font-medium">{take.name}</span>
 							{#if chosen}
@@ -67,7 +71,10 @@
 							{/if}
 						</span>
 					</button>
-					<span class="menu absolute top-1.5 right-1.5"><TakeMenu {view} {actions} {segment} {take} class="bg-background/90" /></span>
+					<span class="menu absolute top-1.5 right-1.5">
+						<TakeMenu {view} {actions} {segment} {take} class="bg-background/90"
+							removed={() => void tick().then(() => (row?.querySelector<HTMLElement>('[aria-pressed="true"]') ?? keep)?.focus())} />
+					</span>
 				</li>
 			{/each}
 		</ul>
