@@ -13,6 +13,9 @@ const SETTINGS = new Map<DeckSetting, string>([
 ]);
 const LINES = 5;
 
+/** 덱 설정 하나를 부르는 이름. 모르는 설정은 받은 그대로다 */
+export const settingName = (key: string): string => [...SETTINGS].find(([known]) => known === key)?.[1] ?? key;
+
 /** 열쇠를 적은 차례만 다른 값은 같은 글이 된다 */
 const canonical = (value: unknown) => JSON.stringify(value, (_, entry: unknown) =>
 	entry && typeof entry === 'object' && !Array.isArray(entry)
