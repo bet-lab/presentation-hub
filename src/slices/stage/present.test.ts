@@ -288,6 +288,17 @@ describe('발표 문서: 발표자 보기와 잇는 면', () => {
 		expect(h.linkSource.state()).toEqual({ at: 1, total: 3, time: 0.8, elapsedMs: 1234 });
 	});
 
+	it('다시 불러온 문서는 배선이 넘긴 흐른 시간에서 발표 시계를 잇고, 시계 다시 명령에는 0 으로 돌아간다', async () => {
+		const h = start({ boot: deckBoot('present') });
+		h.begin(0, undefined, 60_000);
+		await flush();
+		h.advance(1500);
+		expect(h.linkSource.state().elapsedMs).toBe(61_500);
+		h.linkSource.onCommand({ action: 'resetClock' });
+		h.advance(250);
+		expect(h.linkSource.state().elapsedMs).toBe(250);
+	});
+
 	it('다음·이전·자리로 명령을 재생에 넣고, 시계 다시 명령은 발표 시계를 0 으로 돌린다', async () => {
 		const h = await presenting(0);
 		h.linkSource.onCommand({ action: 'next' });
