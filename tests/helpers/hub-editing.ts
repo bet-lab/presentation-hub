@@ -22,11 +22,9 @@ export async function firstEditorScene(page: Page) {
 	await expect(editor.getByRole('textbox', { name: '제목', exact: true })).toHaveValue(title);
 }
 
-/** 넓은 화면에서는 예제의 아홉 자리가 모두 보인다. 속성 칸의 영상은 메타데이터만 요청한다. */
+/** 구간마다 다 펼친 모습 한 장이다. 보이지 않는 줄의 그림도 받는다. 속성 칸의 영상은 메타데이터만 요청한다. */
 export async function editorPictures(page: Page) {
-	const pictures = page.locator('[data-editor-list] [data-stop] [data-picture] img');
-	await expect(pictures).toHaveCount(9, wait);
-	await loaded(pictures, 9);
+	await loaded(page.locator('[data-editor-list] [data-picture="drawn"] img'), 4);
 	const clip = page.frameLocator('[data-editor-stage] iframe').locator('.ph-stage:not([inert]) video');
 	await expect.poll(() => clip.evaluate((video: HTMLVideoElement) =>
 		video.paused && !video.seeking && video.readyState >= video.HAVE_CURRENT_DATA

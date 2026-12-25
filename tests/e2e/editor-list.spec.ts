@@ -31,15 +31,17 @@ async function drag(page: Page, source: Locator, target: Locator, cancel: boolea
 	}
 }
 
+/** 구간의 다 펼친 모습을 그린 그림의 자리 */
+const picture = (page: Page, id: string) => page.locator('[data-group="' + id + '"] [data-picture]');
+
 test('구간을 끌다가 취소하면 그대로이고 다시 놓으면 한 번에 이동하고 되돌린다', async ({ page, site }) => {
 	await open(page, site);
 	const source = heading(page, 'b');
 	const target = heading(page, 'a');
 	await expect(page.locator('[data-group="c"]')).toContainText('장면 없음 · lost-scene');
-	await expect(page.locator('[data-stop-grid="c"] img')).toHaveCount(0);
-	const picture = page.locator('[data-stop-grid="a"] img');
-	await expect(picture).toBeVisible({ timeout: 30_000 });
-	await expect.poll(() => picture.evaluate((img: HTMLImageElement) => img.naturalWidth), { timeout: 30_000 }).toBeGreaterThan(0);
+	await expect(picture(page, 'c')).toHaveAttribute('data-picture', 'none');
+	await expect(picture(page, 'c').locator('img')).toHaveCount(0);
+	await loaded(picture(page, 'a').locator('img'));
 	await drag(page, source, target, true);
 	await expect(source).toBeFocused();
 	await order(page, book.segments);
@@ -51,19 +53,19 @@ test('구간을 끌다가 취소하면 그대로이고 다시 놓으면 한 번�
 });
 
 test('구간 그림이 느려도 두 장만 연결을 쓰고, 실패한 자리는 다음 그림이 받으며 다른 화면으로 바로 옮긴다', async ({ page, baseURL }) => {
-	const relay = await holdingRelay(baseURL ?? '', (path) => path.startsWith('/decks/demo/thumbnails/'));
-	const pictures = page.locator('[data-editor-list] [data-picture] img');
+	const relay = await holdingRelay(baseURL ?? '', (path) => path.startsWith('/decks/demo/picture?'));
+	const pictures = (state: string) => page.locator('[data-editor-list] [data-picture="' + state + '"]');
 	const again = page.getByRole('button', { name: /그림 다시 시도$/ });
 	try {
 		await page.goto(relay.url + '/decks/demo/edit');
-		await expect(pictures).toHaveCount(9, { timeout: 45_000 });
+		await expect(pictures('waiting')).toHaveCount(4, { timeout: 45_000 });
 		await expect.poll(() => relay.held.size).toBe(2);
 		await expect(page.locator('[data-editor-stage] iframe')).toHaveAttribute('data-drawn-stop', '0', { timeout: 45_000 });
 		expect(relay.held.size).toBe(2);
 		for (const response of relay.held) response.writeHead(503).end();
 		await expect(again).toHaveCount(2);
 		await expect.poll(() => relay.held.size).toBe(2);
-		await expect(pictures).toHaveCount(7);
+		await expect(pictures('failed')).toHaveCount(2);
 		await page.locator('[data-slot="sidebar"]').getByRole('link', { name: '장면' }).click();
 		await expect(page.getByTestId('scene-item').first()).toBeVisible();
 		expect(relay.held.size).toBe(2);
@@ -71,41 +73,41 @@ test('구간 그림이 느려도 두 장만 연결을 쓰고, 실패한 자리�
 		relay.close();
 	}
 	await page.goto('/decks/demo/edit');
-	await expect(pictures).toHaveCount(9, { timeout: 45_000 });
-	await loaded(pictures, 9);
+	await loaded(pictures('drawn').locator('img'), 4);
 });
 
-test('글을 쓰다가 다른 구간의 그림을 누르면 그 구간으로 옮기고 쓴 글을 저장한다. 고친 구간의 그림만 흐려졌다가 저장 뒤에 바뀐다', async ({ page, site }) => {
+test('글을 쓰다가 다른 구간의 그림을 누르면 그 구간으로 옮기고 쓴 글을 저장한다. 고친 구간의 그림만 저장 뒤에 바뀌고, 그때까지 앞 그림이 남는다', async ({ page, site }) => {
 	await open(page, site);
-	const stop = (id: string) => page.locator('[data-stop-grid="' + id + '"] [data-stop]').first();
-	const picture = (id: string) => stop(id).locator('img');
-	await loaded(picture('a'));
-	await loaded(picture('b'));
-	const [old, kept] = [await picture('a').getAttribute('src') ?? '', await picture('b').getAttribute('src') ?? ''];
+	const [changed, other] = [picture(page, 'a'), picture(page, 'b')];
+	await loaded(changed.locator('img'));
+	await loaded(other.locator('img'));
+	const [old, kept] = [await changed.locator('img').getAttribute('src') ?? '', await other.locator('img').getAttribute('src') ?? ''];
 	const asked: string[] = [];
 	const drawing = Promise.withResolvers<void>();
-	await page.route('**/thumbnails/**', async (route) => {
+	await page.route('**/decks/book/picture?*', async (route) => {
 		asked.push(route.request().url());
 		await drawing.promise;
 		await route.continue();
 	});
 	await page.getByRole('textbox', { name: '제목', exact: true }).fill('누르기 직전까지 쓴 글');
-	await press(page, stop('b').locator('[data-picture]'));
-	// 누를 때 칸을 떠나며 저장이 시작된다. 놓기 전에 고친 구간의 그림이 흐려진다.
-	await expect(stop('a')).toHaveAttribute('title', '저장 후 그림이 표시됩니다');
-	await expect(picture('a')).toHaveAttribute('data-kept', '');
-	await expect(stop('b')).not.toHaveAttribute('title');
+	await press(page, other);
+	// 누를 때 칸을 떠나며 저장이 시작된다. 놓기 전에 고친 구간의 그림에 표시가 붙고, 앞 그림은 그대로 보인다.
+	await expect(changed.getByTitle('저장하면 그림이 바뀝니다')).toBeVisible();
+	await expect(changed).toHaveAttribute('data-picture', 'behind');
+	await expect(changed.locator('img')).toHaveAttribute('src', old);
+	await expect(other).toHaveAttribute('data-picture', 'drawn');
 	await page.mouse.up();
 	await expect(heading(page, 'b')).toHaveAttribute('aria-current', 'true');
 
-	// 새 그림을 받는 동안에도 앞 그림이 보인다.
-	await expect(picture('a')).toHaveCount(2, { timeout: 90_000 });
-	await expect(stop('a').locator('img[data-kept]')).toHaveAttribute('src', old);
+	// 저장을 마치고 새 그림을 받는 동안에도 앞 그림이 보인다.
+	await expect.poll(() => asked.length, { timeout: 90_000 }).toBe(1);
+	await expect(changed.getByTitle('저장하면 그림이 바뀝니다')).toHaveCount(0);
+	await expect(changed.locator('img')).toHaveAttribute('src', old);
 	drawing.resolve();
-	await loaded(picture('a'));
-	await expect(picture('a')).not.toHaveAttribute('data-kept');
-	await expect(picture('a')).not.toHaveAttribute('src', old);
-	await expect(picture('b')).toHaveAttribute('src', kept);
+	await expect(changed).toHaveAttribute('data-picture', 'drawn', { timeout: 45_000 });
+	await loaded(changed.locator('img'));
+	await expect(changed.locator('img')).not.toHaveAttribute('src', old);
+	await expect(other.locator('img')).toHaveAttribute('src', kept);
 	expect(asked).toHaveLength(1);
 	await saved(page, site, { ...book, segments: [{ ...first, props: { title: '누르기 직전까지 쓴 글' } }, second, missing] });
 });
@@ -122,36 +124,35 @@ test.describe('내용 폴더의 장면', () => {
 		'scenes/note/preview.json': '{ "title": "미리보기" }\n', 'scenes/note/Scene.svelte': note('앞')
 	} } });
 
-	test('편집기를 연 채 장면이 빠졌다가 돌아와도 구간의 그림이 다시 보이고, 장면을 고치면 고친 장면의 것으로 바뀐다', async ({ page, site }) => {
+	test('편집기를 연 채 장면이 빠졌다가 돌아오면 받아 둔 그림이 다시 보이고, 장면을 고치면 고친 장면의 것으로 바뀐다', async ({ page, site }) => {
+		const asked: string[] = [];
+		page.on('request', (request) => { if (new URL(request.url()).pathname === '/decks/notes/picture') asked.push(request.url()); });
 		await open(page, site, deck);
-		const pictures = page.locator('[data-editor-list] [data-picture] img');
-		const sources = () => pictures.evaluateAll((images: HTMLImageElement[]) => images.map(({ src }) => new URL(src).searchParams.get('generation')));
+		const pictures = page.locator('[data-editor-list] [data-picture="drawn"] img');
+		const sources = () => pictures.evaluateAll((images: HTMLImageElement[]) => images.map(({ src }) => src));
 		await loaded(pictures, 2);
-		const [before] = await sources();
-		// 첫 구간만 고친다. 둘째 구간에는 고치기 전의 주소로 받은 그림이 그대로 남고, 서버는 그 주소를 더 받지 않는다
-		const [first, second] = await pictures.evaluateAll((images) => images.map((image) => image.getAttribute('src') ?? ''));
+		// 첫 구간만 고친다. 둘째 구간의 그림은 그대로이고 다시 청하지 않는다
+		const [first, second] = await sources();
 		const title = page.getByRole('textbox', { name: '제목', exact: true });
 		await title.fill('고친 글');
 		await title.press('Enter');
-		await expect(pictures.first()).not.toHaveAttribute('src', first, { timeout: 90_000 });
+		await expect.poll(async () => (await sources())[0], { timeout: 90_000 }).not.toBe(first);
 		await loaded(pictures, 2);
-		await expect(pictures.last()).toHaveAttribute('src', second);
+		const before = await sources();
+		expect(before[1]).toBe(second);
+		expect(asked).toHaveLength(3);
 		const [scene, away] = [join(site.root, 'scenes/note'), join(site.root, '../note-away')];
 		await rename(scene, away);
-		await expect(pictures).toHaveCount(0, { timeout: 90_000 });
-		// 브라우저가 떼어 낸 그림을 메모리에서 내려놓게 한다. 그러면 돌아온 구간의 그림을 서버에 다시 청한다
-		await page.requestGC();
+		await expect(page.locator('[data-editor-list] [data-picture="none"]')).toHaveCount(2, { timeout: 90_000 });
 		await rename(away, scene);
 		await loaded(pictures, 2);
-		expect(new Set(await sources())).toEqual(new Set([before]));
+		expect(await sources()).toEqual(before);
+		expect(asked).toHaveLength(3);
 		await writeFile(join(site.root, 'scenes/note/Scene.svelte'), note('뒤'));
 		await expect(page.frameLocator('[data-editor-stage] iframe').getByText('뒤 고친 글')).toBeVisible({ timeout: 90_000 });
-		// 새 그림을 받는 동안에는 자리마다 앞 그림이 함께 있다
-		await expect(page.locator('[data-editor-list] [data-kept]')).toHaveCount(0, { timeout: 90_000 });
+		await expect.poll(async () => (await sources()).filter((source) => !before.includes(source)).length, { timeout: 90_000 }).toBe(2);
 		await loaded(pictures, 2);
-		const after = await sources();
-		expect(new Set(after).size).toBe(1);
-		expect(after[0]).not.toBe(before);
+		expect(asked).toHaveLength(5);
 	});
 });
 
@@ -507,16 +508,17 @@ test('셋을 이어서 골라 ⌘D로 복제하고 한 번에 되돌린다. 하�
 	await order(page, outline.segments);
 	await chosen(page, ['r'], 'r');
 
-	await page.locator('[data-stop-grid="t"] [data-stop]').first().click({ modifiers: ['ControlOrMeta'] });
+	await picture(page, 't').click({ modifiers: ['ControlOrMeta'] });
 	await heading(page, 'p').click({ modifiers: ['ControlOrMeta'] });
 	await chosen(page, ['p', 'r', 't'], 'p');
 	await heading(page, 'p').click({ modifiers: ['ControlOrMeta'] });
 	await chosen(page, ['r', 't'], 'r');
-	await page.locator('[data-stop-grid="t"] [data-stop]').first().click();
-	await chosen(page, ['r', 't'], 't');
-	await heading(page, 't').focus();
+	await heading(page, 'r').focus();
 	await page.keyboard.press('Escape');
+	await chosen(page, ['r'], 'r');
+	await picture(page, 't').click();
 	await chosen(page, ['t'], 't');
+	await heading(page, 't').focus();
 	await page.keyboard.press('Shift+ArrowUp');
 	await page.keyboard.press('Shift+ArrowUp');
 	await chosen(page, ['r', 's', 't'], 'r');
@@ -607,7 +609,9 @@ test('고른 구간을 끌거나 스페이스로 집으면 함께 옮기고, 고
 	await heading(page, 'q').click();
 	await heading(page, 'r').click({ modifiers: ['Shift'] });
 	await heading(page, 'u').click({ modifiers: ['ControlOrMeta'] });
-	const from = await heading(page, 'u').boundingBox();
+	// 고른 것 가운데 어느 줄을 끌어도 함께 옮긴다. 목록이 화면보다 길어 처음과 끝의 줄은 함께 보이지 않는다
+	await heading(page, 'p').scrollIntoViewIfNeeded();
+	const from = await heading(page, 'r').boundingBox();
 	const to = await heading(page, 'p').boundingBox();
 	if (!from || !to) throw new Error('끌 자리를 찾지 못했다');
 	await page.mouse.move(from.x + 80, from.y + from.height / 2);
@@ -738,10 +742,10 @@ test('초점이 있는 줄이 고른 것이 아니면 그 줄에 지우기·담�
 	expect(rows.toSpliced(3, 1).slice(0, 4)).toEqual(['p', 'r', 's', 't']);
 	await chosen(page, [rows[3] ?? ''], rows[3] ?? '');
 
-	// 줄 안의 멈춤점 그림에 초점이 있어도 검색에 가려진 구간이 아니라 그 줄이다
+	// 줄 안의 다른 단추에 초점이 있어도 검색에 가려진 구간이 아니라 그 줄이다
 	await heading(page, 's').click();
 	await search.fill('구간 1');
-	await page.locator('[data-stop-grid="p"] [data-stop]').focus();
+	await page.locator('[data-group="p"] [aria-haspopup="menu"]').focus();
 	await page.keyboard.press('ControlOrMeta+x');
 	await search.fill('');
 	await expect.poll(() => ids(page)).toEqual(rows.slice(1));

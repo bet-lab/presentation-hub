@@ -100,20 +100,26 @@ test('판을 고르면 목록과 무대가 그 판이 되고, 고칠 수 없으�
 	});
 
 	const address = page.url();
+	const drawing = page.waitForRequest((request) => {
+		const { pathname, searchParams } = new URL(request.url());
+		return pathname === '/decks/outline/picture' && searchParams.get('segment') === 'p' && searchParams.has('at');
+	});
 	await look(page, at(page, '11:25'), old);
 	await expect(bar(page)).toContainText('12월 23일 11:25 판');
 	await expect(bar(page)).toContainText('되돌리면 구간 3개가 바뀌고 1개가 돌아오고 1개의 자리가 바뀌고 덱 제목 설정이 바뀝니다.');
 	// 보던 구간이 그 판에도 있으면 그대로 본다
 	await expect(heading(page, 'p')).toHaveAttribute('aria-current', 'true');
-	await expect(heading(page, 'p').locator('[data-version-mark]')).toContainText('고침');
-	await expect(heading(page, 'x').locator('[data-version-mark]')).toHaveText('더함');
-	await expect(heading(page, 'r').locator('[data-version-mark]')).toHaveCount(0);
+	await expect(page.locator('[data-group="p"] [data-version-mark]')).toContainText('고침');
+	await expect(heading(page, 'p')).toHaveAccessibleDescription(/고침/);
+	await expect(page.locator('[data-group="x"] [data-version-mark]')).toHaveText('더함');
+	await expect(page.locator('[data-group="r"] [data-version-mark]')).toHaveCount(0);
 	await drawn(page, 'p');
 	await expect(page.frameLocator('[data-editor-stage] iframe').locator('.ph-stage:not([inert])').getByText('옛 구간 1')).toBeVisible();
 	const commit = await at(page, '11:25').getAttribute('data-version');
-	const picture = page.locator('[data-stop-grid="p"] img:not([data-kept])');
-	await expect(picture).toHaveAttribute('src', new RegExp('at=' + commit), READ);
-	await expect.poll(() => picture.evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0), READ).toBe(true);
+	expect(new URL((await drawing).url()).searchParams.get('at')).toBe(commit);
+	const picture = page.locator('[data-group="p"] [data-picture]');
+	await expect(picture).toHaveAttribute('data-picture', 'drawn', READ);
+	await expect.poll(() => picture.locator('img').evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0), READ).toBe(true);
 	expect(page.url()).toBe(address);
 	await expect(page.getByRole('heading', { name: '차례', exact: true })).toBeVisible();
 
