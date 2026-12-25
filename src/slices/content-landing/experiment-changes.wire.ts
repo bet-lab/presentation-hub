@@ -1,0 +1,169 @@
+/** 실험이 라이브에 더할 것을 덱과 구간으로 가른다. Git과 파일은 서버가 읽고, 여기서는 읽은 덱만 견준다. */
+import * as v from 'valibot';
+
+type Json = string | number | boolean | null | readonly Json[] | { [key: string]: Json };
+/** 편집 슬라이스의 덱을 그대로 받는다. 견주는 데 이름으로 읽는 칸만 적는다. */
+type Segment = { id: string; scene: string; props: { [key: string]: Json }; beats: readonly { at: number }[] };
+type Canvas = { w: number; h: number };
+type Deck = { title: string; canvas: Canvas; theme: string; segments: readonly Segment[] };
+
+export type ChangeCause = 'props' | 'scene' | 'code' | 'theme' | 'adjust' | 'canvas' | 'beats' | 'enter' | 'source' | 'pageFrame' | 'notes';
+/** number는 그 덱에서의 구간 번호이고, first는 덱 전체에서 센 첫 정지 자리, count는 도착까지 센 정지 자리의 수다. */
+export type ChangeSide = { number: number; first: number; count: number; segment: Segment };
+export type SegmentChange = {
+	id: string;
+	kind: 'changed' | 'added' | 'removed' | 'moved';
+	moved: boolean;
+	causes: ChangeCause[];
+	/** 라이브에서도 다르게 고쳤다. 한쪽을 버리지 않고는 합칠 수 없다. */
+	both: boolean;
+	now: ChangeSide | null;
+	next: ChangeSide | null;
+};
+export type DeckChange = {
+	id: string;
+	title: string;
+	kind: 'changed' | 'added' | 'removed';
+	/** 지우지 않은 덱의 next가 null이면 실험의 덱 파일을 읽을 수 없다는 뜻이다. */
+	canvas: { now: Canvas | null; next: Canvas | null };
+	settings: string[];
+	theme: boolean;
+	segments: SegmentChange[];
+};
+export type ChangeBlock = { code: 'dirty' | 'catchup' | 'build' | 'both' | 'conflict' | 'readonly'; message: string };
+export type ChangesJson = {
+	live: string;
+	head: string;
+	base: string;
+	tag: string;
+	owner: 'hub' | 'files';
+	blocks: ChangeBlock[];
+	decks: DeckChange[];
+	outside: string[];
+};
+
+/** 조상·라이브·실험의 같은 덱이다. 파일이 없거나 읽을 수 없으면 null이고, 있는지는 files로 따로 받는다. */
+export type DeckSides = {
+	id: string;
+	files: { base: boolean; next: boolean };
+	base: Deck | null;
+	now: Deck | null;
+	next: Deck | null;
+};
+/** 덱 파일 밖에서 바뀐 것이다. */
+export type Touched = { scenes: ReadonlySet<string>; themes: ReadonlySet<string> };
+type Difference = (before: Deck | null, after: Deck) => { moved: string[]; settings: string[] };
+
+/** 열쇠를 적은 차례만 다른 값은 같은 글이 된다. */
+const canonical = (value: unknown) => JSON.stringify(value, (_, entry: unknown) =>
+	entry && typeof entry === 'object' && !Array.isArray(entry)
+		? Object.fromEntries(Object.entries(entry).sort(([a], [b]) => (a < b ? -1 : 1))) : entry) ?? '';
+const same = (a: unknown, b: unknown) => canonical(a) === canonical(b);
+
+const FIELDS: [ChangeCause, string[]][] = [
+	['props', ['props']], ['scene', ['scene', 'sceneVersion', 'seed']], ['adjust', ['adjust']], ['canvas', ['canvas']],
+	['beats', ['range', 'beats']], ['enter', ['enter', 'part']], ['source', ['source']], ['pageFrame', ['pageFrame']],
+	['notes', ['notes', 'beatNotes']]
+];
+/** 멈춤점에 적은 노트는 화면을 바꾸지 않으므로 멈춤점의 변경과 가른다. */
+function field(segment: Segment, key: string): unknown {
+	if (key === 'beats') return segment.beats.map((beat) => ({ ...beat, notes: undefined }));
+	if (key === 'beatNotes') return segment.beats.map((beat): unknown => Reflect.get(beat, 'notes') ?? null).filter((note) => note !== null);
+	return Reflect.get(segment, key);
+}
+const causesOf = (a: Segment, b: Segment) => FIELDS
+	.filter(([, keys]) => keys.some((key) => !same(field(a, key), field(b, key)))).map(([cause]) => cause);
+
+function sidesOf(deck: Deck | null) {
+	const sides = new Map<string, ChangeSide>();
+	let first = 0;
+	for (const segment of deck?.segments ?? []) {
+		const count = 1 + segment.beats.length;
+		sides.set(segment.id, { number: sides.size + 1, first, count, segment });
+		first += count;
+	}
+	return sides;
+}
+
+/**
+ * 조상에서 실험으로 바뀐 것만 고른다. 라이브에서만 바뀐 구간과 라이브에 이미 같은 결과가 있는 구간은 합쳐도 달라지지 않으므로 뺀다.
+ * 달라진 것이 없는 덱은 null이다.
+ */
+export function deckChange({ id, files, ...decks }: DeckSides, touched: Touched, difference: Difference): DeckChange | null {
+	const { base, now, next } = decks;
+	const kind = !files.next ? 'removed' : files.base || (now && same(now, next)) ? 'changed' : 'added';
+	const deck = {
+		id, kind, title: (next ?? now ?? base)?.title ?? id,
+		canvas: { now: now && now.canvas, next: next && next.canvas }
+	} as const;
+	if (files.next && !next) return { ...deck, settings: [], theme: false, segments: [] };
+
+	const [old, live, trial] = [sidesOf(base), sidesOf(now), sidesOf(next)];
+	const own = base && next ? difference(base, next) : { moved: [], settings: [] };
+	const apart = now && next ? difference(now, next) : null;
+	const theme = next !== null && touched.themes.has(next.theme);
+
+	const segments = [...new Set([...trial.keys(), ...old.keys()])].flatMap((key): SegmentChange[] => {
+		const from = old.get(key)?.segment;
+		const now = live.get(key) ?? null;
+		const next = trial.get(key) ?? null;
+		// 실험에서만 지운 구간이다. 라이브에서도 지웠으면 바뀌는 것이 없다.
+		if (!next) return now ? [{ id: key, kind: 'removed', moved: false, causes: [], both: !same(from, now.segment), now, next }] : [];
+		const settled = now && same(now.segment, next.segment);
+		const edited = !settled && !same(from, next.segment);
+		// 실험이 손대지 않은 구간을 라이브에서 지웠으면 합친 뒤에도 없다.
+		if (!edited && !now) return [];
+		const texts = edited && from ? causesOf(from, next.segment) : [];
+		const left = now ? texts.filter((cause) => causesOf(now.segment, next.segment).includes(cause)) : texts;
+		const added = edited && !from;
+		const causes: ChangeCause[] = added ? [] : [
+			...(left.length ? left : texts),
+			...(touched.scenes.has(next.segment.scene) ? ['code' as const] : []), ...(theme ? ['theme' as const] : [])
+		];
+		const moved = own.moved.includes(key) && apart?.moved.length !== 0;
+		if (!added && !causes.length && !moved) return [];
+		return [{
+			id: key, kind: added ? 'added' : causes.length ? 'changed' : 'moved', moved, causes,
+			both: edited && !same(from, now?.segment), now, next
+		}];
+	});
+	// 지운 구간은 라이브에서 있던 자리 바로 앞에 둔다.
+	const place = ({ now, next }: SegmentChange) => next?.number ?? (now ? now.number - 0.5 : 0);
+	const settings = own.settings.filter((key) => !apart || apart.settings.includes(key));
+	if (kind === 'changed' && !segments.length && !settings.length && !theme) return null;
+	return { ...deck, settings, theme, segments: segments.sort((a, b) => place(a) - place(b)) };
+}
+
+const note = v.strictObject({
+	deck: v.pipe(v.string(), v.maxLength(128), v.regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)),
+	segment: v.pipe(v.string(), v.minLength(1)),
+	/** 멈춤점의 진행도이고 도착이면 null이다. */
+	beat: v.nullable(v.pipe(v.number(), v.gtValue(0), v.maxValue(1))),
+	text: v.pipe(v.string(), v.check((text) => text.isWellFormed() && text.trim() !== ''))
+});
+const returned = v.strictObject({ notes: v.pipe(v.array(note), v.minLength(1), v.maxLength(50)) });
+export type ReturnNote = v.InferOutput<typeof note>;
+
+/** 화면이 고른 구간과 글만 받는다. 파일 이름과 요청 id는 서버가 정한다. */
+export function returnedNotes(raw: unknown): ReturnNote[] | null {
+	const result = v.safeParse(returned, raw);
+	return result.success ? result.output.notes : null;
+}
+
+/** lost는 화면에서 고른 구간이 실험에 없어 이웃을 가리킨다는 뜻이다. */
+export type ReturnTarget = { target: { segment: string; beat?: number }; lost: Segment | null; arrival: boolean };
+
+/** 지워진 구간은 남아 있던 덱의 차례에서 앞 구간을, 없으면 뒤 구간을 가리킨다. 가리킬 곳이 없으면 null이다. */
+export function returnTarget({ segment, beat }: ReturnNote, next: Deck, before: readonly (Deck | null)[]): ReturnTarget | null {
+	const kept = next.segments.find(({ id }) => id === segment);
+	if (kept) {
+		const arrival = beat !== null && !kept.beats.some(({ at }) => at === beat);
+		return { target: { segment, ...(beat !== null && !arrival && { beat }) }, lost: null, arrival };
+	}
+	const known = before.find((deck) => deck?.segments.some(({ id }) => id === segment));
+	if (!known) return null;
+	const at = known.segments.findIndex(({ id }) => id === segment);
+	const left = new Set(next.segments.map(({ id }) => id));
+	const near = [...known.segments.slice(0, at).reverse(), ...known.segments.slice(at + 1)].find(({ id }) => left.has(id));
+	return near ? { target: { segment: near.id }, lost: known.segments[at], arrival: false } : null;
+}
