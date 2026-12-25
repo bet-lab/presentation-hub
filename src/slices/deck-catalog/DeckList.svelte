@@ -43,6 +43,7 @@
 		firstThumbnail,
 		view,
 		firstSkeleton = false,
+		writeStopped = null,
 		generation
 	}: {
 		/** 덱 목록 JSON 의 주소 */
@@ -60,6 +61,8 @@
 		view: DeckView;
 		/** 첫 문서에서 이미 보이던 뼈대는 목록이 도착할 때까지 유지한다. */
 		firstSkeleton?: boolean;
+		/** 허브 틀이 아는 라이브의 쓰기 중지. 아직 모르거나 작업 공간이면 null이다 */
+		writeStopped?: boolean | null;
 		/** 페이지를 그릴 때의 세대 id. 레이아웃을 다시 읽으면 새 값이 된다 */
 		generation: string | null;
 	} = $props();
@@ -74,7 +77,7 @@
 	const live = workspace === undefined;
 	const revisions = createRevisionSync(live ? 'live' : 'workspace');
 	let dialog: CreateDeck;
-	let access = $state<boolean | null>();
+	let access = $state.raw<{ writable: boolean; held: boolean } | null>();
 	let checking: AbortController | undefined;
 
 	/** 권한은 원본을 읽을 수 있는 덱이 없는 곳에서도 확인한다. */
@@ -82,11 +85,33 @@
 		checking?.abort();
 		checking = new AbortController();
 		const { signal } = checking;
-		const url = workspace === undefined ? resolve('/api/library') : resolve('/api/w/[name]/library', { name: workspace });
+		const url = workspace === undefined ? resolve('/api/access') : resolve('/api/w/[name]/access', { name: workspace });
 		void deckAccess(url, signal).then((result) => {
 			if (!signal.aborted) access = result;
 		});
 	}
+
+	/** 라이브의 외부 변경을 처리하거나 새로 찾은 때다. 권한은 화면을 열 때 이미 읽었으므로 처음 안 값이 정상이면 다시 읽지 않는다. */
+	let stopped = untrack(() => writeStopped ?? false);
+	$effect(() => {
+		if (writeStopped === null || writeStopped === stopped) return;
+		stopped = writeStopped;
+		untrack(refreshAccess);
+	});
+
+	/** 작업 공간의 외부 변경은 틀도 모르고 알림도 오지 않는다. 그 때문에 잠긴 동안에만, 앞의 답을 받은 뒤 5초마다 다시 확인한다. */
+	$effect(() => {
+		if (live || !access?.held) return;
+		const recheck = () => {
+			if (document.visibilityState === 'visible') refreshAccess();
+			else document.addEventListener('visibilitychange', recheck, { once: true });
+		};
+		const timer = setTimeout(recheck, 5000);
+		return () => {
+			clearTimeout(timer);
+			document.removeEventListener('visibilitychange', recheck);
+		};
+	});
 
 	const duplicate = (id: string, opener: HTMLElement) => dialog.show(id, opener);
 
@@ -100,7 +125,7 @@
 		next?.focus();
 	}
 
-	const actions = $derived({ workspace, presentUrl, ...(access && { duplicate, remove }) });
+	const actions = $derived({ workspace, presentUrl, ...(access?.writable && { duplicate, remove }) });
 	// 라이브의 그림은 덱의 입력에만 묶는다. 작업 공간은 첫 자리만 고쳐도 목록의 요약과 세대가 같을 수 있다.
 	let pictureTurn = $state(0);
 	/** 작업 공간은 세대와 그림 차례를 함께 보내 감시가 멈춘 곳을 다시 열지 않는다. */
@@ -272,8 +297,8 @@
 
 <div class="flex min-w-0 flex-col" data-testid="deck-list" data-generation={generation ?? ''}>
 	<DeckToolbar {query} {form} {count} onquery={setQuery} onform={setForm} bind:element={toolbar}
-		oncreate={access ? (opener) => dialog.show(null, opener) : undefined} />
-	<CreateDeck bind:this={dialog} ports={creation} writable={access === true} retry={refreshAccess} />
+		oncreate={access?.writable ? (opener) => dialog.show(null, opener) : undefined} />
+	<CreateDeck bind:this={dialog} ports={creation} writable={access?.writable === true} retry={refreshAccess} />
 	{#if access === null}
 		<div class="flex items-center gap-2 border-b px-page py-1 text-muted-foreground" role="status">
 			쓰기 권한을 확인하지 못했습니다.
@@ -286,7 +311,7 @@
 			<div class={STATE} data-testid="deck-list-empty">
 				<p class="text-sm font-semibold text-balance">덱이 없습니다.</p>
 				<p class="max-w-md text-pretty text-muted-foreground">
-					{access ? '새 덱을 눌러 첫 덱을 만드세요.' : '내용 폴더의 decks/ 아래에 덱 폴더를 두면 여기에 보입니다.'}
+					{access?.writable ? '새 덱을 눌러 첫 덱을 만드세요.' : '내용 폴더의 decks/ 아래에 덱 폴더를 두면 여기에 보입니다.'}
 				</p>
 				<a
 					href={AUTHORING_GUIDE}

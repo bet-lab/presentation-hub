@@ -156,3 +156,37 @@ describe('쓰지 않는 공용 파일만 바뀐 장면', () => {
 		expect(Object.keys(written.scenes)).toEqual(['still', `still@${at}`]);
 	}, 120_000);
 });
+
+describe('무시한 파일이 있는 내용', () => {
+	it('쓰지 않는 것은 견주지 않고, 지금 장면이 쓰면 그 커밋의 모습을 따로 싣는다', async ({ onTestFinished }) => {
+		const repo = await pinnedRepo();
+		onTestFinished(repo.cleanup);
+		const glob = "const words = Object.values(import.meta.glob<string>('./data/*.ts', { eager: true, import: 'word' })).join();";
+		const first = await repo.commit({
+			'.gitignore': 'node_modules/\n*~\n',
+			'scenes/plain/scene.ts': sceneTs('plain'), 'scenes/plain/Scene.svelte': sceneSvelte('글'),
+			'scenes/named/scene.ts': sceneTs('named'), 'scenes/named/Scene.svelte': sceneSvelte('{word}', "import { word } from './given';"),
+			'scenes/named/given.ts': "export const word = '가';\n"
+		});
+		const deck = (at: string, ...ids: string[]) => deckJson({
+			id: 'talk', title: '시험 덱', segments: ids.map((id) => withTake(id, id, { scene: id, at }))
+		});
+		await repo.put({ 'scenes/plain/Scene.svelte~': sceneSvelte('편집기가 남긴 앞 글'), 'decks/talk/deck.json': deck(first, 'plain', 'named') });
+		expect(built(await repo.build()).manifest).not.toHaveProperty('pins');
+
+		// 확장자를 적지 않은 부름에서는 given.js 가 given.ts 보다 앞선다
+		await repo.put({ '.gitignore': 'node_modules/\n*~\n*.js\n', 'scenes/named/given.js': "export const word = '나';\n" });
+		const named = built(await repo.build()).manifest;
+		expect([named.pins, Object.keys(named.scenes)]).toEqual([[`named@${first}:at`], ['named', 'plain', `named@${first}`]]);
+
+		// glob 이 부르는 파일은 글에 이름이 없다
+		await repo.put({ 'scenes/named/given.js': null });
+		const second = await repo.commit({
+			'.gitignore': 'node_modules/\n*~\n*.local.ts\n',
+			'scenes/globbed/scene.ts': sceneTs('globbed'), 'scenes/globbed/Scene.svelte': sceneSvelte('{words}', glob),
+			'scenes/globbed/data/a.ts': "export const word = '가';\n"
+		});
+		await repo.put({ 'scenes/globbed/data/b.local.ts': "export const word = '나';\n", 'decks/talk/deck.json': deck(second, 'globbed') });
+		expect(Object.keys(built(await repo.build()).manifest.scenes)).toContain(`globbed@${second}`);
+	}, 120_000);
+});

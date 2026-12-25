@@ -253,6 +253,8 @@ for (const mode of ['inline', 'folder'] as const) {
 			await tile.click();
 			await at(page, 4, presenter);
 			await preview(presenter, 'now', TITLE);
+			// 파일로 연 덱의 iframe 은 다른 출처라 숨은 동안 그리지 않는다. 끝에서 되돌아온 「다음」 칸이 숨은 채로 남으면 옮기기가 끝나지 않는다
+			await preview(presenter, 'next', COLUMNS);
 			check();
 		});
 

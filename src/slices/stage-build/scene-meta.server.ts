@@ -70,6 +70,7 @@ const runnerSource = (ids: readonly string[]): string =>
 		"\t\tnote({ id, state: 'failed', message: error instanceof Error ? error.message : String(error) });",
 		'\t}',
 		'}',
+		"note({ state: 'end' });",
 		'process.exit(0);',
 		''
 	].join('\n');
@@ -77,6 +78,9 @@ const runnerSource = (ids: readonly string[]): string =>
 type Outcome = { state: 'start' } | { state: 'done'; meta: unknown } | { state: 'failed'; message: string };
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
+
+/** 평가하는 프로세스가 끝까지 돌았는가 */
+const ran = (text: string): boolean => text.endsWith('{"state":"end"}\n');
 
 /** 결과 파일의 줄들. 장면마다 마지막 줄이 그 장면의 결과다. 읽지 못하는 줄(쓰다 끊긴 줄)은 버린다 */
 const readOutcomes = (text: string): Map<string, Outcome> => {
@@ -142,6 +146,7 @@ export type SceneMetasResult =
 /**
  * dir 의 메타 묶음을 평가해 장면 id 마다 메타를 얻는다. 평가하지 못했거나 꼴이 틀린 장면은 까닭과 함께 모두 모은다.
  * 끝을 적지 못한 장면이 있으면 그 뒤의 장면은 평가하지 못한 것이고, 그 장면 하나만 실패로 적는다.
+ * 장면 없이 부르면 평가하는 프로세스가 뜨고 결과를 적는지만 본다.
  */
 export async function evaluateSceneMetas(
 	dir: string,
@@ -159,7 +164,8 @@ export async function evaluateSceneMetas(
 		places.map((place) => join(place, RESULT)),
 		timeoutMs
 	);
-	const outcomes = readOutcomes(await readFile(join(dir, RESULT), 'utf8'));
+	const result = await readFile(join(dir, RESULT), 'utf8');
+	const outcomes = readOutcomes(result);
 
 	const metas = new Map<string, SceneMetaJson>();
 	const failures: SceneMetaFailure[] = [];
@@ -190,5 +196,5 @@ export async function evaluateSceneMetas(
 		const detail = '장면 메타를 평가하는 프로세스가 결과를 남기지 않았다';
 		return { ok: false, metas, failures: missing.map((scene) => ({ scene, detail, cause: 'process' })) };
 	}
-	return { ok: true, metas };
+	return ids.length > 0 || ran(result) ? { ok: true, metas } : { ok: false, metas, failures };
 }

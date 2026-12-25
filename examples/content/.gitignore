@@ -1,0 +1,5 @@
+node_modules/
+.hub/
+.DS_Store
+.agents/skills/presentation-hub-*
+.claude/skills/presentation-hub-*

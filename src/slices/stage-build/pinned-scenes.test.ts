@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { pinOf, sourceSceneOf, withoutPins } from './pinned-scene.values.ts';
 import { deckPins, libraryPins, pinsOf } from './pinned-scene.wire.ts';
-import { coversPins, lackingPins, outsideRefs, pinFile, pinKeys } from './pinned-scenes.server.ts';
+import { coversPins, lackingPins, mayUse, outsideRefs, pinFile, pinKeys } from './pinned-scenes.server.ts';
 
 const A = 'a'.repeat(40);
 const B = 'b'.repeat(40);
@@ -91,6 +91,42 @@ describe('장면이 닿을 수 있는 자리', () => {
 		expect(outsideRefs('card/parts/a.ts', "import a from '../b.ts'; import c from '../../_shared/c.ts';")).toEqual(['_shared/']);
 		expect(outsideRefs('card/parts/a.ts', "import a from './x/../../b.ts';")).toEqual(['b.ts']);
 	});
+
+	it.each([
+		['card/scene.ts', '.././_shared/a.ts', ['_shared/']],
+		['card/parts/a.ts', '.././../_shared/a.ts', ['_shared/']],
+		['card/parts/a.ts', '..//../_shared/a.ts', ['_shared/']],
+		['card/parts/a.ts', './.././/./.././_shared/a.ts', ['_shared/']],
+		['card/parts/a.ts', '../.././../a.ts', ['']],
+		// 올라갔다가 내려간 뒤 또 올라가면 어디인지 따지지 않는다
+		['card/parts/a.ts', '../../x/../_shared/a.ts', ['']],
+		['card/parts/a.ts', '../../한 글 (1)/../_shared/a.ts', ['']],
+		['card/parts/a.ts', '../x/../y.ts', ['']],
+		['card/parts/a.ts', '../x/y.ts', []]
+	])('%s 의 %s 를 정리한 자리로 본다', (path, ref, refs) => {
+		expect(outsideRefs(path, `import a from '${ref}';`)).toEqual(refs);
+	});
+});
+
+describe('짓기 전에 보는, 지금 장면이 부를 수 있는 파일', () => {
+	const uses = (text: string, file = 'card/scene.ts') => mayUse([[file, Buffer.from(text)]]);
+
+	it('이름이 적히지 않은 파일은 부르지 않는다', () => {
+		const used = uses("import { a } from './parts/a.ts'; const n = import_meta;");
+		expect(['card/Scene.svelte~', 'card/notes.log', 'card/parts/b.local.ts'].map(used)).toEqual([false, false, false]);
+		expect(['card/parts/a.ts', 'card/parts/a.js', 'card/parts/A.json', 'card/parts/index.js'].map(used)).toEqual([true, true, true, true]);
+	});
+
+	it.each([
+		"import.meta.glob('./*.ts')", 'import(`./${name}.ts`)', 'import /* 까닭 */ (`./${name}.ts`)', "import a from './\\x62.local.ts'",
+		'.a { background: url(b%2elocal.svg) }'
+	])('이름을 글로 알 수 없으면 모두 부를 수 있다고 본다: %s', (text) => {
+		expect(uses(text)('card/b.local.ts')).toBe(true);
+	});
+
+	it('코드가 아닌 파일의 글은 보지 않는다', () => {
+		expect(uses('b.local.ts', 'card/notes.md')('card/b.local.ts')).toBe(false);
+	});
 });
 
 describe('이미 가진 세대', () => {
@@ -114,14 +150,14 @@ describe('이미 가진 세대', () => {
 		expect(coversPins(lost, [{ name: `gone@${A}`, written: true, problem: null }])).toBe(false);
 	});
 
-	it('지금 장면이 없으면, 함께 실은 다른 버전이 쓰이지 않게 된 뒤 빠졌던 버전을 다시 짓는다', () => {
-		const [first, second] = [`old@${A}`, `old@${B}`];
+	it('다른 묶은 장면과 겹쳐 빠졌던 것은 그 장면이 쓰이지 않게 된 뒤 다시 짓는다', () => {
+		const [first, second] = [`first@${A}`, `second@${B}`];
 		const { scenes } = manifest;
-		const clash = { scenes: { ...scenes, [first]: scenes[`loop@${A}`] }, failedPins: [{ name: second, message: '.css' }] };
+		const clash = { scenes: { ...scenes, [first]: scenes[`loop@${A}`] }, failedPins: [{ name: second, message: '.css', against: first }] };
 		expect(lackingPins(clash, [pin(first, true), pin(second, true)])).toEqual([]);
 		expect(lackingPins(clash, [pin(`loop@${A}`, true), pin(second, true)])).toEqual([second]);
-		// 지금 장면이 있으면 그 장면과 견주어 뺀 것이라 다시 지어도 같다
-		expect(lackingPins({ ...clash, scenes: { ...clash.scenes, old: scenes[`loop@${A}`] } }, [pin(second, true)])).toEqual([]);
+		// 지금 장면과 겹쳐 뺀 것은 다시 지어도 같다
+		expect(lackingPins({ ...clash, failedPins: [{ name: second, message: '.css' }] }, [pin(second, true)])).toEqual([]);
 	});
 
 	it('같은 이름이라도 적은 방식과 찾은 결과가 다르면 열쇠가 다르다', () => {

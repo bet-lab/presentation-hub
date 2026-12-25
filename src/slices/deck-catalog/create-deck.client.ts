@@ -1,12 +1,14 @@
 import type { DeckCreation } from './ports.ts';
 
 /** 빈 목록에서도 같은 사본의 쓰기 권한을 확인한다. 실패와 읽기 전용을 구별한다. */
-export async function deckAccess(url: string, signal: AbortSignal): Promise<boolean | null> {
+export async function deckAccess(url: string, signal: AbortSignal): Promise<{ writable: boolean; held: boolean } | null> {
 	try {
 		const response = await fetch(url, { cache: 'no-store', redirect: 'error', signal });
 		if (!response.ok) return null;
 		const data: unknown = await response.json();
-		return data && typeof data === 'object' && 'writable' in data && typeof data.writable === 'boolean' ? data.writable : null;
+		if (!data || typeof data !== 'object' || !('writable' in data) || !('held' in data)) return null;
+		const { writable, held } = data;
+		return typeof writable === 'boolean' && typeof held === 'boolean' ? { writable, held } : null;
 	} catch {
 		return null;
 	}
