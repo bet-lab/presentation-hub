@@ -1,5 +1,5 @@
 /** 목록에서 확정한 한 동작이 새 탭과 커밋에 그대로 보이고 한 번에 되돌아가는지 확인한다. */
-import { writeFile } from 'node:fs/promises';
+import { rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, type Locator, type Page, type Request } from '@playwright/test';
 import {
@@ -122,14 +122,30 @@ test.describe('내용 폴더의 장면', () => {
 		'scenes/note/preview.json': '{ "title": "미리보기" }\n', 'scenes/note/Scene.svelte': note('앞')
 	} } });
 
-	test('편집기를 연 채 장면을 고치면 구간의 그림도 고친 장면의 것으로 바뀐다', async ({ page, site }) => {
+	test('편집기를 연 채 장면이 빠졌다가 돌아와도 구간의 그림이 다시 보이고, 장면을 고치면 고친 장면의 것으로 바뀐다', async ({ page, site }) => {
 		await open(page, site, deck);
 		const pictures = page.locator('[data-editor-list] [data-picture] img');
 		const sources = () => pictures.evaluateAll((images: HTMLImageElement[]) => images.map(({ src }) => new URL(src).searchParams.get('generation')));
 		await loaded(pictures, 2);
 		const [before] = await sources();
+		// 첫 구간만 고친다. 둘째 구간에는 고치기 전의 주소로 받은 그림이 그대로 남고, 서버는 그 주소를 더 받지 않는다
+		const [first, second] = await pictures.evaluateAll((images) => images.map((image) => image.getAttribute('src') ?? ''));
+		const title = page.getByRole('textbox', { name: '제목', exact: true });
+		await title.fill('고친 글');
+		await title.press('Enter');
+		await expect(pictures.first()).not.toHaveAttribute('src', first, { timeout: 90_000 });
+		await loaded(pictures, 2);
+		await expect(pictures.last()).toHaveAttribute('src', second);
+		const [scene, away] = [join(site.root, 'scenes/note'), join(site.root, '../note-away')];
+		await rename(scene, away);
+		await expect(pictures).toHaveCount(0, { timeout: 90_000 });
+		// 브라우저가 떼어 낸 그림을 메모리에서 내려놓게 한다. 그러면 돌아온 구간의 그림을 서버에 다시 청한다
+		await page.requestGC();
+		await rename(away, scene);
+		await loaded(pictures, 2);
+		expect(new Set(await sources())).toEqual(new Set([before]));
 		await writeFile(join(site.root, 'scenes/note/Scene.svelte'), note('뒤'));
-		await expect(page.frameLocator('[data-editor-stage] iframe').getByText('뒤 처음')).toBeVisible({ timeout: 90_000 });
+		await expect(page.frameLocator('[data-editor-stage] iframe').getByText('뒤 고친 글')).toBeVisible({ timeout: 90_000 });
 		// 새 그림을 받는 동안에는 자리마다 앞 그림이 함께 있다
 		await expect(page.locator('[data-editor-list] [data-kept]')).toHaveCount(0, { timeout: 90_000 });
 		await loaded(pictures, 2);
