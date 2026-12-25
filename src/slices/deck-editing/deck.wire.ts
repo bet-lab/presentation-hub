@@ -452,7 +452,7 @@ export const revision = (raw: ReadDeckJson): Revision => {
 		if (!row) throw new Error('읽은 구간과 파일의 구간 수가 다르다');
 		return new Entry(segment, new Fields(row));
 	});
-	return new Revision(deck.id, new Fields(raw), entries);
+	return new Revision(deck.id, deck.canvas, new Fields(raw), entries);
 };
 
 // ---------- 찾은 것을 JSON 으로 ----------
