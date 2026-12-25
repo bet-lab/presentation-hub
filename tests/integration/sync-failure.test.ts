@@ -1,5 +1,5 @@
 /** 동기화의 권한, 중단, 재개를 실제 Git·폴더·쓰기 큐에서 검증한다. 실패 지점은 검사·게시 포트로 만든다. */
-import { mkdir, readFile, rename, symlink, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { delimiter, join } from 'node:path';
 import { expect, it, onTestFinished, vi } from 'vitest';
@@ -604,4 +604,44 @@ it('실행 도중 바뀌거나 재시작 때 손상된 회차 기록은 덮어�
 		expect(await remote.asked()).toEqual([]);
 		await server.close();
 	}
+});
+
+it('다른 기기에서 지운 최종본은 충돌 실험을 합칠 때 함께 지우고, 그 실험에서 고친 최종본은 막는다', async () => {
+	const { open, first, second, a, b, advance } = await fixture();
+	const [gone, kept] = ['2026-12-28-1a2b3c4d', '2026-12-29-5e6f7a8b'].map((id) => 'finals/' + id);
+	for (const folder of [gone, kept]) {
+		await mkdir(join(first, folder), { recursive: true });
+		await writeFile(join(first, folder, 'deck.html'), '구운 덱');
+	}
+	await a('add', '-A');
+	await a('commit', '-qm', '최종본');
+	await a('push', '-q', 'origin', 'main');
+	await b('pull', '-q', '--ff-only', 'origin', 'main');
+	await writeFile(join(first, 'article.txt'), '이쪽\n');
+	await a('commit', '-qam', '이쪽 변경');
+	await rm(join(second, gone), { recursive: true });
+	await advance('저쪽\n');
+	const server = open();
+	const { experiment: name } = await server.run();
+	if (!name) throw new Error('충돌 실험 이름이 없습니다.');
+	const root = join(first + '.workspaces', name);
+	const send = async (action: string, more: object = {}) =>
+		server.experiment(post({ action, branch: name, checkout: (await commandCheckout(root, process.env))?.checkout, ...more }));
+	expect((await server.experiment(post({ action: 'try', name }))).status).toBe(200);
+	expect(await (await send('catchup')).json()).toMatchObject({ active: true });
+	await writeFile(join(root, 'article.txt'), '함께\n');
+	expect((await send('resolve', { choice: 'current', force: false, path: 'article.txt' })).status).toBe(200);
+	await writeFile(join(root, kept, 'deck.html'), '실험에서 고친 것');
+	expect((await send('save')).status).toBe(200);
+	const land = async () => server.land(post({ branch: name, checkout: (await commandCheckout(root, process.env))?.checkout }));
+	const refused = await land();
+	expect(refused.status).toBe(422);
+	const { message } = await refused.json();
+	expect(message).toContain('git restore --source=main -- ' + kept + ' 를');
+	expect(message).not.toContain(gone);
+	await gitIn(root)('restore', '--source=main', '--', kept);
+	expect((await send('save')).status).toBe(200);
+	expect((await land()).status).toBe(200);
+	expect((await a('ls-tree', '-r', '--name-only', 'HEAD', 'finals')).trim()).toBe(kept + '/deck.html');
+	expect(await a('show', 'HEAD:' + kept + '/deck.html')).toBe('구운 덱');
 });

@@ -1,4 +1,6 @@
 /** 큐 안에서 고정한 두 커밋의 검사·반영과, 게시 전에 끊긴 작업의 복구를 잇는다. */
+import { changesOf } from './experiment-compare.server.ts';
+import { finalsMessage, heldFinals } from './final-guard.server.ts';
 import { mergeCommits, readExperiment } from './land-merge.server.ts';
 import { drawnLooks, withFormerLooks, withoutLooks } from './land-takes.server.ts';
 import type { KeepLooks, KeptLooks } from './ports.ts';
@@ -72,7 +74,10 @@ export async function landCommit<C extends Candidate>(
 	return land(root, live.head, source, ports);
 }
 
-/** 두 OID를 고정한 뒤의 공통 경로. 이미 들어 있는 변경은 다시 검사하거나 알리지 않는다. */
+/**
+ * 두 OID를 고정한 뒤의 공통 경로. 이미 들어 있는 변경은 다시 검사하거나 알리지 않는다. detailed면 실험이라, 라이브의 최종본을 바꾸는
+ * 결과는 합치지 않는다. 동기화는 다른 기기의 라이브이므로 그대로 받는다.
+ */
 async function land<C extends Candidate>(
 	root: string, expected: string, source: string, ports: LandPorts<C>, detailed = false
 ): Promise<LandReport> {
@@ -80,6 +85,8 @@ async function land<C extends Candidate>(
 	const report = { ...merged, expected, head: expected, source, paths: [] };
 	const plain = merged.commit;
 	if (plain === null || plain === expected) return report;
+	const finals = detailed ? await heldFinals(root, { live: expected, head: source }, (await changesOf(root, expected, plain)).keys()) : [];
+	if (finals.length) return { ...report, problem: 'validation', issues: [finalsMessage('files', finals)] };
 	const { keepLooks } = ports;
 	if (!detailed || !keepLooks) return enter(report, plain, ports, detailed);
 	const landing = { root, live: expected, merged: plain, source };
