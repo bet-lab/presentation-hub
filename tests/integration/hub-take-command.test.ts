@@ -2,8 +2,10 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { runAuthoring } from '../../src/apps/hub-server/authoring.server.ts';
 import { formatDeck, type DeckJson, type SegmentJson } from '../../src/slices/deck-editing/format.wire.ts';
 import { lookOf } from '../../src/slices/deck-editing/takes.client.ts';
+import { HUB } from '../helpers/build.ts';
 import { commitAt, deckCommands, put, runHub } from '../helpers/deck-commands.ts';
 import { sceneSvelte, sceneTs } from '../helpers/pinned.ts';
 
@@ -36,8 +38,20 @@ async function setup() {
 	const text = () => readFile(join(work.root, DECK), 'utf8');
 	const segments = async (): Promise<SegmentJson[]> => JSON.parse(await text()).segments;
 	let second = 0;
+	const memory = new Map();
 	return {
 		...work, text, segments,
+		/** 장면을 묻는 요청에, 서버처럼 저장한 커밋을 지어 본 답을 준다 */
+		build: () => {
+			work.answer.before = async () => {
+				const built = await runAuthoring({
+					hubRoot: HUB, contentRoot: work.root, commit: await work.head(), testResources: false,
+					cacheDir: join(work.live, '..', 'cache'), captureEngine: 'chromium', memory
+				}, { action: 'scenes' });
+				if (built.state !== 'scenes') throw new Error(JSON.stringify(built));
+				work.answer.scenes = built;
+			};
+		},
 		take: (...args: string[]) => work.hub('deck', 'take', ...args),
 		save: () => commitAt(work.root, '저장', second += 60),
 		/** 구간 하나의 모습을 고친다. 버전과 다른 구간은 그대로 둔다 */
@@ -98,7 +112,8 @@ describe('hub deck take', () => {
 	}, 60_000);
 
 	it('장면을 제자리에서 고친 뒤 바꾸면 남길 때의 커밋에 묶고, 짝도 함께 바꾼다', async () => {
-		const { take, segments, root, save, edit, sceneAt } = await setup();
+		const { take, segments, root, save, edit, sceneAt, build } = await setup();
+		build();
 		await take('keep', 'talk', 'a');
 		await take('keep', 'talk', 'b');
 		expect(await take('pair', 'talk', 'a', '버전 1', 'b', '버전 1')).toMatchObject({ code: 0, stdout: expect.stringContaining('짝지음') });
@@ -122,10 +137,37 @@ describe('hub deck take', () => {
 		const [, back] = await segments();
 		expect(back).toMatchObject({ scene: 'card', takes: [{ scene: 'card@' + old }, { use: true }] });
 		expect(back?.takes?.[0]).not.toHaveProperty('at');
-	}, 60_000);
+	}, 120_000);
+
+	it('지어지지 않는 버전과 없는 장면은 바꾸지 않고, 그림이 같으면 커밋에 묶지 않는다', async () => {
+		const { take, segments, text, root, save, edit, build } = await setup();
+		build();
+		const plain = (color: string) => ({
+			'scenes/plain/Scene.svelte': sceneSvelte('다른 장면', "import './look.css';"), 'scenes/plain/look.css': `.label { color: ${color}; }\n`
+		});
+		await put(root, { ...plain('red'), 'scenes/_shared/spare.ts': 'export const spare = 1;\n' });
+		await save();
+		for (const id of ['a', 'd']) expect(await take('keep', 'talk', id)).toMatchObject({ code: 0, stderr: '' });
+		await edit('a', { props: { title: '고친 글' } });
+		await edit('b', { takes: [
+			{ id: '00000000-0000-4000-8000-000000000001', name: '없는 장면', ...lookOf(row('b', { scene: 'gone' })) },
+			{ id: '00000000-0000-4000-8000-000000000002', name: '지금', use: true }
+		] });
+		// card는 _shared/의 다른 파일을 쓰지만 spare.ts는 쓰지 않는다
+		await put(root, { ...plain('blue'), 'scenes/_shared/spare.ts': 'export const spare = 2;\n' });
+		await save();
+		const before = await text();
+		for (const [id, name, reason] of [['d', '버전 1', '.css 파일이 지금 장면의 것과 다릅니다'], ['b', '없는 장면', 'gone 장면이 없습니다']] as const) {
+			expect(await take('use', 'talk', id, name)).toMatchObject({ code: 1, stdout: '', stderr: expect.stringContaining(reason) });
+		}
+		expect(await text()).toBe(before);
+		expect(await take('use', 'talk', 'a', '버전 1')).toMatchObject({ code: 0, stderr: '', stdout: expect.not.stringContaining('그림은') });
+		expect((await segments())[0]).toMatchObject({ scene: 'card', props: { title: 'a' } });
+	}, 120_000);
 
 	it('앞 커밋의 모습과 커밋을 적고 덱 검사를 통과한다. 같은 모습은 다시 더하지 않는다', async () => {
-		const { take, segments, root, save, edit, sceneAt, hub, text } = await setup();
+		const { take, segments, root, save, edit, sceneAt, hub, text, build } = await setup();
+		build();
 		const old = await sceneAt();
 		await edit('a', { props: { title: '둘째 글' } });
 		const then = await save();
@@ -150,6 +192,10 @@ describe('hub deck take', () => {
 		expect(checked, checked.stderr).toMatchObject({ code: 0 });
 		expect(JSON.parse(checked.stdout).issues).toEqual([]);
 
+		// 더한 뒤 저장하지 않으면 허브가 그 장면을 지어 보지 않았다
+		expect(await take('use', 'talk', 'a', '둘째')).toMatchObject({ code: 1, stdout: '', stderr: expect.stringContaining('hub save를 먼저 실행') });
+		expect(await text()).toBe(written);
+		await save();
 		expect((await take('use', 'talk', 'a', '둘째')).stdout).toContain(`그림은 ${old.slice(0, 12)} 커밋의 card 장면`);
 		const after = await hub('deck', 'check', 'talk', '--no-draw');
 		expect(after, after.stdout).toMatchObject({ code: 0 });
@@ -249,7 +295,7 @@ describe('hub deck take', () => {
 
 describe('hub scenes copy', () => {
 	it('묶인 장면을 새 폴더로 꺼내고 결과를 알린다. 이미 있거나 읽지 못하면 아무것도 만들지 않는다', async () => {
-		const { root, hub, save, sceneAt, trial, text } = await setup();
+		const { root, hub, save, sceneAt, trial, text, calls } = await setup();
 		const at = await sceneAt();
 		await put(root, { 'scenes/_shared/line.ts': "export const line = '고친 줄';\n", 'scenes/card/Scene.svelte': sceneSvelte('고친 그림') });
 		await save();
@@ -263,6 +309,14 @@ describe('hub scenes copy', () => {
 		expect(await file('_shared/line.ts')).toBe("export const line = '첫 줄';\n");
 		expect(await file('scene.ts')).toContain("id: 'card--old', variantOf: 'card'");
 		expect(await text()).toBe(deck);
+		await put(root, { 'scenes/plain/Scene.svelte': sceneSvelte('다른 장면', "import './look.css';"), 'scenes/plain/look.css': '.label { color: red; }\n' });
+		expect(await hub('scenes', 'copy', 'plain', 'plain--new')).toEqual({ code: 0, stderr: '', stdout: [
+			'plain 장면을 plain--new로 복사함 · scenes/plain--new · 파일 3개',
+			'경고 · .css 파일 1개의 클래스는 문서 전체에 닿아, 원래 장면과 한 덱에 있으면 서로의 그림을 바꿈 · plain--new/look.css',
+			'고치기 전에 그 스타일을 Scene.svelte의 <style>로 옮기세요.', ''
+		].join('\n') });
+		// 저장한 커밋이 지어지지 않아도 꺼낼 수 있게 장면 목록을 묻지 않는다
+		expect(calls).toEqual(['status', 'status']);
 
 		const before = await trial('status', '--porcelain', '--untracked-files=all');
 		expect(await hub('scenes', 'copy', 'card', 'card--old')).toMatchObject({ code: 1, stderr: expect.stringContaining('이미 있습니다') });

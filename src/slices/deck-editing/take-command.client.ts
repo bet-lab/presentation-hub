@@ -1,6 +1,6 @@
 /**
  * 명령이 덱 파일의 글에서 구간의 버전을 다룬다. 화면과 같은 순수 함수를 쓰고, 고친 덱을 다시 검사해 잘못이 생기면 글을 주지 않는다.
- * 어느 커밋의 장면 코드인지는 작업 사본을 읽는 쪽(SceneCode)에 묻는다.
+ * 버전을 그릴 장면은 허브가 지은 세대에서 재생과 같은 규칙으로 정한다. 어느 커밋의 장면 코드인지는 작업 사본을 읽는 쪽(SceneCode)에 묻는다.
  *
  * 그릴 장면을 바꾸지 않는 연산은 장면 선언 없이 불러도 된다. 빈 목록을 주면 덱과 버전의 꼴과 규칙은 그대로 보고, 구간의 칸이 장면의
  * 선언과 맞는지와 그 장면이 있는지는 보지 않는다. 그 둘은 hub deck check 와 반영 앞의 검사가 본다.
@@ -15,15 +15,20 @@ import { addTake, isPinned, keepTake, labelTake, lookOf, partnersOf, removeTake,
 
 /** 장면 이름과, 묶이지 않은 이름의 코드가 있던 커밋. at 이 없으면 작업 사본의 지금 코드다 */
 type Drawn = { scene: string; at?: string };
+/** 저장한 커밋의 세대가 묶은 장면을 짓지 못한 까닭과, 지어 보니 지금 장면과 같았던 이름 */
+export type Pins = { failedPins: readonly { name: string; message: string }[]; samePins: readonly string[] };
 /** 작업 사본의 장면 코드를 커밋과 견준 답. problem 은 정할 수 없는 까닭이다 */
 export type SceneCode = {
+	/** 재생이 모습을 그릴 장면을 고르는 규칙. 그릴 수 없으면 null 이다 */
+	drawnScene(look: Drawn, generation: { scenes: Record<string, unknown>; failedPins: Pins['failedPins'] }): string | null;
 	/** 지금 코드가 그대로 담긴 커밋 */
 	keptAt(scene: string): Promise<{ commit: string } | { problem: string }>;
-	/** 그 모습을 그릴 장면 이름 */
-	drawn(look: Drawn): Promise<{ scene: string } | { problem: string }>;
+	/** 그 커밋이나 그 커밋의 장면을 찾지 못한 까닭 */
+	missing(look: Drawn): Promise<string | null>;
+	/** 두 모습의 코드가 파일까지 같은가. 같은 것을 다르다고 할 수는 있다 */
 	same(a: Drawn, b: Drawn): Promise<boolean>;
 };
-type File = { deck: DeckText; scenes: SceneMetaListJson };
+type File = { deck: DeckText; scenes: SceneMetaListJson; pins: Pins };
 
 export type SegmentPlace = { number: number; title: string; id: string };
 export type TakeRef = { segment: SegmentPlace; name: string; id: string };
@@ -97,7 +102,7 @@ function pick({ deck, segment, place }: Found, wanted: string): { ok: true; take
 	return { ok: true, take, ref: { segment: place, name: take.name, id: take.id } };
 }
 
-/** 고친 구간을 덱에 끼우고 저장할 수 있는 글로 만든다. 새로 묶은 장면은 아직 세대에 없으므로 칸은 hub deck check가 본다 */
+/** 고친 구간을 덱에 끼우고 저장할 수 있는 글로 만든다 */
 function write({ scenes }: File, deck: DeckJson, segments: readonly SegmentJson[]): Written | Refused {
 	const done = rewritten(deck, { ...deck, segments: deck.segments.map((row) => segments.find(({ id }) => id === row.id) ?? row) });
 	if (!done.ok) return done;
@@ -117,11 +122,41 @@ async function commitFor(looks: readonly LookJson[], code: SceneCode): Promise<{
 	return { ok: true, commit };
 }
 
+/** 세대가 그 커밋의 장면에 붙이는 이름. 커밋이 없으면 적힌 그대로다 */
+const pinName = ({ scene, at }: Drawn) => at === undefined || isPinned(scene) ? scene : `${scene}@${at}`;
+
+/**
+ * 버전을 쓸 때 그릴 장면. 세대가 아는 이름은 파일을 견주지 않고 재생과 같은 답을 준다. 세대가 모르는 이름은 아직 저장하지 않은 버전의
+ * 것이므로, 파일이 지금과 같을 때만 지금 장면으로 그린다
+ */
+async function sceneFor(
+	look: Drawn & { sceneVersion: number }, { scenes: { scenes }, pins: { failedPins, samePins } }: File, code: SceneCode
+): Promise<{ ok: true; scene: string } | Refused> {
+	const name = pinName(look);
+	const failed = failedPins.find((pin) => pin.name === name);
+	if (failed) return refused(failed.message);
+	const unbuilt = '이 버전의 장면을 아직 지어 보지 않았습니다. hub save를 먼저 실행하면 지어 본 뒤에 바꿀 수 있습니다.';
+	if (name !== look.scene && !scenes.some(({ id }) => id === name)) {
+		if (samePins.includes(name)) {
+			// 세대는 저장한 커밋의 것이다. 그 뒤에 장면을 고쳤으면 같다는 답은 지금 코드의 것이 아니다
+			const kept = await code.keptAt(look.scene);
+			if ('problem' in kept) return refused(kept.problem);
+		} else if (!await code.same(look, { scene: look.scene })) return refused(await code.missing(look) ?? unbuilt);
+	}
+	const drawn = code.drawnScene(look, { scenes: Object.fromEntries(scenes.map((scene) => [scene.id, scene])), failedPins });
+	const scene = scenes.find(({ id }) => id === drawn);
+	if (!scene) return refused(isPinned(look.scene) ? unbuilt : `${look.scene} 장면이 없습니다. 저장하지 않은 장면이면 hub save를 먼저 실행하세요.`);
+	if (scene.version < look.sceneVersion) {
+		return refused(`이 버전을 만든 장면 판(${look.sceneVersion})이 ${scene.id} 장면의 판(${scene.version})보다 새것입니다.`);
+	}
+	return { ok: true, scene: scene.id };
+}
+
 const lastOf = (segment: SegmentJson, place: SegmentPlace, id: string): TakeRef =>
 	({ segment: place, name: segment.takes?.find((take) => take.id === id)?.name ?? '', id });
 
 /** 구간마다의 답을 모은다. 하나라도 할 수 없으면 구간마다의 까닭을 모두 적어 거절한다 */
-async function together<T extends { next: SegmentJson | null }>(
+async function together<T extends object>(
 	{ id }: DeckJson, wanted: readonly string[], one: (segment: string) => Promise<T & { ok: true } | Refused>
 ): Promise<{ ok: true; rows: T[] } | Refused> {
 	const rows: T[] = [];
@@ -188,6 +223,10 @@ export async function addSegmentTakes(
 	const before = readDeckShape(old.text, { id: deck.id });
 	if (!before.ok) return refused(`${old.short} 커밋의 ${deck.id} 덱을 지금 형식으로 읽을 수 없습니다. ${before.errors[0]?.path} ${before.errors[0]?.message}`);
 	const then: DeckJson = before.deck;
+	const { failedPins, samePins } = file.pins;
+	/** 세대가 지금 장면과 같다고 한 모습은 지금 코드로 본다. 저장하지 않은 장면 변경이 있으면 파일끼리만 견준다 */
+	const settled = async (look: Drawn): Promise<Drawn> =>
+		samePins.includes(pinName(look)) && 'commit' in await code.keptAt(look.scene) ? { scene: look.scene } : look;
 	const all = await together(deck, wanted.map(({ id }) => id), async (id) => {
 		const found = find(deck, id);
 		if (!found.ok) return found;
@@ -198,14 +237,15 @@ export async function addSegmentTakes(
 		if (!source) return refused(`${old.short} 커밋의 ${deck.id} 덱에 ${from} 구간이 없습니다. 그때의 id를 --segment로 적으세요.`);
 		const look = reshaped(lookOf(source), then.canvas, deck.canvas);
 		const drawn = isPinned(look.scene) ? { scene: look.scene } : { scene: look.scene, at: old.commit };
-		const usable = await code.drawn(drawn);
-		if ('problem' in usable) return refused(usable.problem);
+		const undrawable = failedPins.find(({ name }) => name === pinName(drawn))?.message ?? await code.missing(drawn);
+		if (undrawable !== null) return refused(undrawable);
 
 		const key = (row: LookJson) => canonical({ ...lookOf(row), scene: '' });
 		for (const take of segment.takes ?? [null]) {
 			const row = take && !take.use ? take : segment;
 			const at = take && !take.use ? take.at : undefined;
-			if (key(row) !== key(look) || !await code.same(at === undefined ? { scene: row.scene } : { scene: row.scene, at }, drawn)) continue;
+			if (key(row) !== key(look) ||
+				!await code.same(await settled(at === undefined ? { scene: row.scene } : { scene: row.scene, at }), await settled(drawn))) continue;
 			return { ok: true, next: null, row: { same: take ? { segment: place, name: take.name, id: take.id } : place } };
 		}
 
@@ -245,12 +285,16 @@ export async function useSegmentTake(
 	if (!at.ok) return at;
 	const nameOf = ({ scene, at }: Drawn) => scene + '\n' + (at ?? '');
 	const names = new Map<string, string>();
-	for (const { to, place } of changing) {
-		const look: Drawn = to.at === undefined ? { scene: to.scene } : { scene: to.scene, at: to.at };
-		const drawn = await code.drawn(look);
-		if ('problem' in drawn) return refused(`${spoken(place)}의 「${to.name}」 버전을 쓸 수 없습니다. ${drawn.problem}`);
-		names.set(nameOf(look), drawn.scene);
-	}
+	const drawn = await together(deck, changing.map(({ segment }) => segment.id), async (id) => {
+		const row = changing.find(({ segment }) => segment.id === id);
+		if (!row) return wrong(deck.id);
+		const { place, to: { name, scene, at, sceneVersion } } = row;
+		const found = await sceneFor({ scene, sceneVersion, ...(at !== undefined && { at }) }, file, code);
+		if (!found.ok) return refused(`${spoken(place)}의 「${name}」 버전을 쓸 수 없습니다. ${found.message}`);
+		names.set(nameOf(at === undefined ? { scene } : { scene, at }), found.scene);
+		return found;
+	});
+	if (!drawn.ok) return drawn;
 	const next = useTakes(segments, id, picked.take.id, { sceneOf: (look) => names.get(nameOf(look)) ?? null, commit: at.commit });
 	if ('refused' in next) return wrong(deck.id);
 	const done = write(file, deck, next);
@@ -307,10 +351,12 @@ export function pairSegmentTakes(
 		}
 		chosen.push({ segment: found.segment, take: picked.take, ref: picked.ref });
 	}
-	const names = new Set(chosen.map(({ take }) => take.pair));
+	const pairOf = chosen[0]?.take.pair;
 	const members = chosen.map(({ ref }) => ref);
 	const uneven = !off && new Set(chosen.map(({ take }) => take.use === true)).size > 1;
-	const already = names.size === 1 && (off ? names.has(undefined) : !names.has(undefined));
+	// 짝의 일부만 적었으면 적은 것끼리 새 짝이 된다
+	const mates = refsOf(deck.segments).filter(({ take }) => take.pair === pairOf).length;
+	const already = chosen.every(({ take }) => take.pair === pairOf) && (off ? pairOf === undefined : pairOf !== undefined && mates === chosen.length);
 	if (already) return { ok: true, text: file.deck.text, members, moved: [], lonely: [], uneven };
 	let pair: string | null = null;
 	// 다른 작업 사본에서 지은 이름과 합쳐져도 겹치지 않게 번호 대신 새 id로 짓는다.

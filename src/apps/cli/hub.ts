@@ -14,7 +14,7 @@ import { formatReference, readRequest, requestPath } from '../../slices/requests
 import { readCheckout } from '../../slices/workspaces/index.server.ts';
 import { scanScenes } from '../../slices/scene-catalog/index.server.ts';
 import { copyScene, deckCheckMain, pdfMain, sceneCode } from '../../slices/stage-build/index.server.ts';
-import { expandDeck } from '../../slices/timeline/index.ts';
+import { drawnScene, expandDeck } from '../../slices/timeline/index.ts';
 import { requestApi } from '../requests.server.ts';
 import { checkMedia } from './check-media.ts';
 import { drawDeckStops, openCheckedDeck, openPrintDeck, printDeck } from './print-deck.ts';
@@ -48,7 +48,7 @@ process.exitCode = await hubMain(process.argv.slice(2), process.env, process.cwd
 	}),
 	segments: { editSegments, passSegments },
 	takes: {
-		sceneCode: (root) => sceneCode(root, hubRoot),
+		sceneCode: (root) => ({ ...sceneCode(root, hubRoot), drawnScene }),
 		listTakes, keepSegmentTakes, addSegmentTakes, useSegmentTake, labelSegmentTake, pairSegmentTakes, removeSegmentTake
 	},
 	copyScene: (root, wanted, id) => copyScene(root, hubRoot, wanted, id),
