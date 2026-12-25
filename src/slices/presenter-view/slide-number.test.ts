@@ -28,6 +28,17 @@ describe('번호로 가기', () => {
 		expect(v.sent).toEqual([]);
 	});
 
+	it('없는 번호에 Enter 를 누른 뒤에 친 숫자는 새 번호다', () => {
+		const v = openView();
+		v.state({ at: 0 });
+		v.key('Digit9');
+		v.key('Enter');
+		expect(v.text(status)).toContain('9번 슬라이드는 없습니다');
+		v.key('Digit2');
+		v.key('Enter');
+		expect(v.sent).toEqual([['goto', 3]]);
+	});
+
 	it('쉬면 지워지고, 넘기는 키를 누르면 지우고 넘긴다', () => {
 		const v = openView();
 		v.state({ at: 0 });

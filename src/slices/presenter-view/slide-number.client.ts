@@ -21,17 +21,20 @@ export type SlideNumber = {
 export function createSlideNumber(o: { total: number; now(): number; go(slide: number): void; changed(): void }): SlideNumber {
 	let digits = '';
 	let typedAt = 0;
+	/** 없는 번호에 Enter 를 눌렀다. 그 글은 남기되 다음 숫자는 새로 센다 */
+	let refused = false;
 	const typing = (): boolean => digits !== '' && o.now() - typedAt < TYPING_MS;
 	const known = (slide: number): boolean => slide >= 1 && slide <= o.total;
 	const set = (next: string): void => {
 		digits = next;
+		refused = false;
 		typedAt = o.now();
 		o.changed();
 	};
 	return {
 		handles: (code) => DIGIT.test(code) || (ENTER.has(code) && typing()),
 		press: (code) => {
-			const before = typing() ? digits : '';
+			const before = typing() && !refused ? digits : '';
 			const digit = DIGIT.exec(code)?.[1];
 			if (digit !== undefined) {
 				set((before + digit).slice(-LONGEST));
@@ -39,7 +42,10 @@ export function createSlideNumber(o: { total: number; now(): number; go(slide: n
 			}
 			const slide = Number(before);
 			// 없는 번호면 그 글을 남겨 둔다. 쉬면 지워진다
-			if (!known(slide)) return;
+			if (!known(slide)) {
+				refused = true;
+				return;
+			}
 			set('');
 			o.go(slide);
 		},
