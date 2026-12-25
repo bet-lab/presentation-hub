@@ -176,7 +176,7 @@ describe('그림 주소의 답', () => {
 		expect(await ask(`segment=own&beat=0&look=${look(past.segments[1])}&at=${at}`)).toEqual({ titles: ['지난 판'], stop: '0' });
 	});
 
-	it('그릴 수 없으면 까닭마다 다른 상태로 답하고, 덱을 열지 못하면 연 결과를 그대로 넘긴다', async () => {
+	it('그릴 수 없으면 까닭마다 다른 상태로 답하고, 덱을 열지 못하면 까닭을 넘기되 쓰지 않는 버전의 글은 뗀다', async () => {
 		expect(await ask('segment=own')).toMatchObject({ status: 400 });
 		expect(await openLook(new URLSearchParams(now), undefined, {
 			open: () => { throw new Error('열지 않는다'); }, openAt: () => { throw new Error('열지 않는다'); }, drawnScene, draw: async () => 'drawn'
@@ -186,5 +186,11 @@ describe('그림 주소의 답', () => {
 		expect(await ask(`segment=own&beat=0&look=${look(past.segments[1])}`)).toMatchObject({ status: 409 });
 		expect(await ask(kept, { ...manifest, failedPins: [{ name: `text@${at}`, message: '깨졌다' }] })).toMatchObject({ status: 422 });
 		expect(await ask(now + '&at=' + 'd'.repeat(40))).toEqual(lost);
+		const broken = { ok: false as const, errors: [{ rule: 'unknown-key', path: '/segments/1/takes/0/memo', message: '모르는 열쇠다: memo' }] };
+		const answer = await openLook(new URLSearchParams(now), manifest, {
+			open: async () => broken, openAt: async () => broken, drawnScene, draw: async (opened) => JSON.stringify(opened)
+		});
+		expect(answer).toContain('/segments/1/takes/0');
+		expect(answer).not.toContain('memo');
 	});
 });
