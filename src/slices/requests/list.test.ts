@@ -46,8 +46,8 @@ it('미완료에는 열림과 진행 중만, 검색에는 답과 정규화한 �
 	const all = [demo, done, open];
 	expect(requestView(all, '?status=active').count).toBe(2);
 	expect(requestView(all, '?status=done&q=범례').count).toBe(1);
-	expect(requestView(all, '?q=' + '경계를 짚어'.normalize('NFD')).count).toBe(3);
-	expect(requestView(all, '?status=unknown').count).toBe(3);
+	expect(requestView(all, '?status=all&q=' + '경계를 짚어'.normalize('NFD')).count).toBe(3);
+	expect(requestView(all, '?status=unknown').count).toBe(2);
 });
 
 it('대상마다 같은 작업 공간과 번호를 유지한다', () => {

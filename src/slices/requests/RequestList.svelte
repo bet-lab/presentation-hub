@@ -2,15 +2,16 @@
 	import { snapshot } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { tick, untrack } from 'svelte';
-	import { MediaQuery, SvelteMap } from 'svelte/reactivity';
+	import { MediaQuery, SvelteMap, SvelteSet } from 'svelte/reactivity';
 	import { Skeleton } from '$hub-ui/ui/skeleton/index.ts';
 	import LoadFailure from '$hub-ui/parts/LoadFailure.svelte';
 	import SearchField from '$hub-ui/parts/SearchField.svelte';
 	import ToggleButton from '$hub-ui/parts/ToggleButton.svelte';
 	import Toolbar from '$hub-ui/parts/Toolbar.svelte';
 	import { createRequestClient, type KeepDrafts, type RequestRow, type RequestState } from './request.client.ts';
-	import { filters, listSearch, replyChanged, requestDay, requestView, statusNames, type ReplyDraft } from './list.client.ts';
+	import { filters, FRESH, listSearch, replyChanged, requestDay, requestView, statusNames, type ReplyDraft } from './list.client.ts';
 	import { groupName, placeName } from './place.client.ts';
+	import { unseen } from './replies.svelte.ts';
 	import RequestListDetail from './RequestListDetail.svelte';
 
 	let { workspace, generation, query, move, keepDrafts }: {
@@ -32,7 +33,11 @@
 	let side = $state<HTMLElement>();
 	// 줄이나 거르개를 바꾸면 상세가 사라지므로 쓰던 답은 목록이 파일별로 갖는다.
 	const drafts = new SvelteMap<string, ReplyDraft>();
-	const view = $derived(requestView(requests, query));
+	// 새 답은 읽고 나서도 화면을 떠날 때까지 맨 위에 둔다. 누르는 순간 줄이 다른 묶음으로 옮겨 가지 않는다.
+	const fresh = new SvelteSet<string>();
+	const news = $derived(new Set(unseen(listing?.requests ?? []).map(({ file }) => file)));
+	$effect.pre(() => { for (const file of news) fresh.add(file); });
+	const view = $derived(requestView(requests, query, fresh));
 	const pictures = $derived({ generation: generation?.id ?? null, revision: listing?.revision ?? 0 });
 	const selected = $derived(view.selected);
 	const shown = $derived(listing && !listing.loading && !listing.error ? listing : undefined);
@@ -44,6 +49,7 @@
 		return () => {
 			current.dispose();
 			drafts.clear();
+			fresh.clear();
 		};
 	});
 	untrack(() => keepDrafts)({
@@ -102,13 +108,15 @@
 		void close();
 	}
 
-	// 알림으로 거르개에서 빠진 행에 초점이 있었다면 본문에서 이어 간다.
+	// 답이 와서 줄이 새 답으로 옮겨 갔으면 옮겨 간 줄에서, 필터에서 빠졌으면 본문에서 초점을 이어 간다.
 	$effect.pre(() => {
 		void view;
 		const focused = document.activeElement;
 		if (!focused?.closest('[data-request-row], [data-request-detail]')) return;
+		const file = focused.getAttribute('data-request-file');
 		void tick().then(() => {
-			if (!focused.isConnected && document.activeElement === document.body) search?.focus();
+			if (focused.isConnected || document.activeElement !== document.body) return;
+			(file ? entry(file) ?? search : search)?.focus({ preventScroll: true });
 		});
 	});
 </script>
@@ -125,7 +133,9 @@
 		<div class="flex flex-wrap gap-1" role="group" aria-label="요청 상태" data-request-filters>
 			{#each Object.entries(filters) as [status, label] (status)}
 				<ToggleButton variant="ghost" pressed={view.filter === status}
-					onclick={() => move(listSearch(query, undefined, { status }))}>{label}</ToggleButton>
+					onclick={() => move(listSearch(query, undefined, { status }))}>{label}
+					<!-- 목록을 받은 뒤에 단추가 움직이지 않도록 두 자리를 비워 둔다. 도구 줄이 한 줄인 좁은 창에서는 잠긴 까닭을 적을 자리가 먼저다 -->
+					<span class="min-w-[2ch] text-left font-normal text-muted-foreground tabular-nums md:max-[1100px]:hidden">{shown ? view.counts[status] : ''}</span></ToggleButton>
 			{/each}
 		</div>
 		{#snippet end()}
@@ -150,8 +160,8 @@
 	{:else if !view.count}
 		{#if !listing.error}
 			<p class="rounded-md border px-4 py-5 text-sm text-muted-foreground">
-				{view.q || !['active', 'open', 'all'].includes(view.filter) ? '조건에 맞는 요청이 없습니다.'
-					: view.filter === 'all' ? '아직 요청이 없습니다.' : '열린 요청이 없습니다.'}
+				{view.q || (listing.requests.length && view.filter !== 'active') ? '조건에 맞는 요청이 없습니다.'
+					: listing.requests.length ? '남은 요청이 없습니다.' : '아직 요청이 없습니다.'}
 			</p>
 		{/if}
 	{:else}
@@ -160,12 +170,13 @@
 				{#each view.groups as [key, group], i (key)}
 					<section class="overflow-hidden rounded-md border bg-background" aria-labelledby={'request-group-' + i}>
 						<h2 class="border-b bg-muted px-3 py-2 text-xs font-semibold break-words" id={'request-group-' + i}>
-							{groupName(group[0])}
+							{key === FRESH ? '새 답' : groupName(group[0])}
 							<span class="ml-1 font-normal tabular-nums text-muted-foreground">{group.length}건</span>
 						</h2>
 						<ul class="divide-y">
 							{#each group as row (row.file)}
 								{@const request = row.request}
+								{@const unread = news.has(row.file)}
 								<li data-request-row={row.id ?? row.file}>
 									<button type="button" class="request-row" class:chosen={selected === row}
 										aria-expanded={narrow.current ? selected === row : undefined}
@@ -173,12 +184,13 @@
 										data-request-select={row.id ?? row.file} data-request-file={row.file} onclick={() => choose(row)}>
 										<span class="min-w-0 break-words">
 											<span class="line-clamp-1 font-medium">{request?.text ?? row.file}</span>
-											{#if request}<span class="block text-xs text-muted-foreground">{placeName(row)}</span>{/if}
+											{#if request}<span class="block text-xs text-muted-foreground">{key === FRESH ? `${groupName(row)} · ` : ''}{placeName(row)}</span>{/if}
 											{#if row.issues[0]}<span class="mt-0.5 block text-xs font-medium">{row.issues[0].message}</span>{/if}
 										</span>
 										{#if request}
 											<span class="grid justify-items-end gap-0.5 text-right text-xs">
-												<span data-row-status={request.status} class="whitespace-nowrap rounded border bg-background px-1.5 py-0.5">{statusNames[request.status]}</span>
+												<span data-row-status={unread ? 'new' : request.status}
+													class={['whitespace-nowrap rounded border px-1.5 py-0.5', unread ? 'border-primary bg-primary text-primary-foreground' : 'bg-background']}>{unread ? '새 답' : statusNames[request.status]}</span>
 												<time class="whitespace-nowrap tabular-nums text-muted-foreground" datetime={request.at}>{requestDay(request.at).slice(5).replace('-', '.')}</time>
 											</span>
 										{/if}

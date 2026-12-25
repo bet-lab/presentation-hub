@@ -28,6 +28,7 @@
 		current,
 		workspace,
 		modifier,
+		unread,
 		width = $bindable(),
 		resizing = $bindable(false),
 		onfind
@@ -38,6 +39,8 @@
 		workspace: ShellWorkspaceJson | null;
 		/** 단축키 표의 수정자 글자. 하이드레이션 전에는 null 이다 */
 		modifier: ModifierKeyLabel | null;
+		/** 아직 보지 않은 답이 온 요청의 수. 「요청」에 보인다 */
+		unread: number;
 		width: SidebarWidth;
 		resizing?: boolean;
 		onfind: () => void;
@@ -120,13 +123,14 @@
 				<SidebarPart.Menu>
 					{#each PAGES as item (item.id.name)}
 						{@const Icon = PAGE_ICONS[item.id.name]}
+						{@const news = item.id.name === 'requests' && unread ? `새 답 ${unread}건` : ''}
 						<SidebarPart.MenuItem>
 							<SidebarPart.MenuButton
 								size="sm"
 								data-shell-item={item.id.name}
 								isActive={item === current}
 								aria-current={item === current ? 'page' : undefined}
-								tooltipContent={tip(item.label)}
+								tooltipContent={tip(news ? `${item.label} · ${news}` : item.label)}
 								class={ITEM}
 								onclick={leave}
 							>
@@ -134,9 +138,15 @@
 									<a href={workspace === null ? resolve(item.route.live.id) : resolve(item.route.workspace.id, { name: workspace.name })} {...props}>
 										<Icon />
 										<span>{item.label}</span>
+										{#if news}<span class="sr-only">{news}</span>{/if}
 									</a>
 								{/snippet}
 							</SidebarPart.MenuButton>
+							{#if news}
+								<SidebarPart.MenuBadge aria-hidden="true" data-unread class="rounded-full bg-primary text-primary-foreground peer-hover/menu-button:text-primary-foreground peer-data-active/menu-button:text-primary-foreground">{unread}</SidebarPart.MenuBadge>
+								<!-- 아이콘 줄에는 수를 적을 자리가 없다 -->
+								<span aria-hidden="true" class="pointer-events-none absolute top-0.5 right-0.5 hidden size-2 rounded-full bg-primary ring-2 ring-sidebar group-data-[collapsible=icon]:block"></span>
+							{/if}
 						</SidebarPart.MenuItem>
 					{/each}
 				</SidebarPart.Menu>

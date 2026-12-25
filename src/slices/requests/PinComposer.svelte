@@ -14,6 +14,7 @@
 	import ObjectData from './ObjectData.svelte';
 	import type { ObjectJson } from './request.wire.ts';
 	import PinOverlay from './PinOverlay.svelte';
+	import { seen } from './replies.svelte.ts';
 
 	let { view, address, keepDrafts, openEvents, save, offline, busy, select, flush, dirty, children }: {
 		view: PinView;
@@ -365,7 +366,7 @@
 				<div aria-live="polite">
 					{#if saved.status === 'done'}
 						<h4 class="font-semibold">답변</h4>
-						<p class="whitespace-pre-wrap [overflow-wrap:anywhere]" data-pin-reply>{saved.reply}</p>
+						<p class="whitespace-pre-wrap [overflow-wrap:anywhere]" data-pin-reply {@attach row && seen(row)}>{saved.reply}</p>
 					{/if}
 				</div>
 			{/if}

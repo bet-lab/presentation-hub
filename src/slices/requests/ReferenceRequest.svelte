@@ -2,6 +2,7 @@
 	import { tick, untrack } from 'svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import { Textarea } from '$hub-ui/ui/textarea/index.ts';
+	import { seen } from './replies.svelte.ts';
 	import type { RequestClient, RequestState } from './request.client.ts';
 	import { formatReference, type ReferenceTargetJson } from './request.wire.ts';
 	import { referenceRequests, referenceSearch, type ReferenceDraft } from './reference-request.client.ts';
@@ -17,6 +18,7 @@
 	let open = $state(false);
 	let trigger = $state<HTMLButtonElement | null>(null);
 	let input = $state<HTMLTextAreaElement | null>(null);
+	const answer = (id: string) => snapshot.requests.find((row) => row.deck === null && row.id === id);
 	let verified = $state('');
 	let retry = $state(0);
 	let problem = $state('');
@@ -125,7 +127,10 @@
 						<Button variant="link" href={referenceSearch(target, row.id)} target="_blank" rel="noopener noreferrer" class="px-0 underline">새 탭에서 보기</Button>
 					</div>
 					<p class="whitespace-pre-wrap">{row.text}</p>
-					{#if row.status === 'done'}<p class="whitespace-pre-wrap"><strong>답변</strong> {row.reply}</p>{/if}
+					{#if row.status === 'done'}
+						{@const entry = answer(row.id)}
+						<p class="whitespace-pre-wrap" {@attach entry && seen(entry)}><strong>답변</strong> {row.reply}</p>
+					{/if}
 				</article>
 			{/if}
 		{/each}

@@ -13,10 +13,10 @@
 	import CommandPalette from './CommandPalette.svelte';
 	import Header from './Header.svelte';
 	import { stopEarlyPresses } from './early-press.client.ts';
-	import { pageAt } from './pages.values.ts';
+	import { choosingAt, pageAt, titleAt } from './pages.values.ts';
 	import ShortcutTable from './ShortcutTable.svelte';
 	import ShellKeys from './ShellKeys.svelte';
-	import { EDIT_SHORTCUTS, ModifierKeyLabel, shortcutsOf } from './shortcuts.values.ts';
+	import { CHOOSE_SHORTCUTS, EDIT_SHORTCUTS, ModifierKeyLabel, shortcutsOf } from './shortcuts.values.ts';
 	import Sidebar from './Sidebar.svelte';
 	import { shareEditor } from './editor-commands.svelte.ts';
 	import type { ExperimentMode } from './experiment.wire.ts';
@@ -33,6 +33,7 @@
 		settings,
 		generation,
 		workspace,
+		unread = 0,
 		children
 	}: {
 		/** 서버가 쿠키에서 읽은 사이드바의 펼침과 너비 */
@@ -41,6 +42,8 @@
 		generation: LayoutGeneration;
 		/** 작업 공간 화면이면 그 작업 공간, 라이브 화면이면 null 이다. 작업 공간 화면에서는 틀 안의 링크가 모두 그 작업 공간 안을 가리킨다 */
 		workspace: ShellWorkspaceJson | null;
+		/** 아직 보지 않은 답이 온 요청의 수 */
+		unread?: number;
 		children: Snippet;
 	} = $props();
 
@@ -48,6 +51,8 @@
 	/** 열려던 것이 없으면 어느 페이지에도 있지 않다 */
 	const lost = $derived(page.status === 404);
 	const current = $derived(lost ? null : pageAt(page.route.id));
+	const choosing = $derived(choosingAt(page.route.id));
+	const shortcuts = $derived([...shortcutsOf(current), ...(!editor.active ? [] : choosing ? CHOOSE_SHORTCUTS : EDIT_SHORTCUTS)]);
 	const summary = shareGeneration(() => generation);
 	const scenes = $derived(summary.current ? paletteScenesOf(summary.current) : []);
 	/** 첫 문서가 스스로 받던 세대는 다시 받고, 서버가 뒤에 보내기로 한 세대는 레이아웃을 다시 읽어야 새로 온다 */
@@ -108,9 +113,9 @@
 		본문으로 건너뛰기
 	</a>
 	<ShellKeys {current} bind:paletteOpen bind:tableOpen />
-	<Sidebar {current} {workspace} {modifier} bind:width bind:resizing onfind={() => (paletteOpen = true)} />
+	<Sidebar {current} {workspace} {modifier} {unread} bind:width bind:resizing onfind={() => (paletteOpen = true)} />
 	<SidebarPart.Inset bind:ref={main} tabindex={-1} class="min-w-0">
-		<Header title={lost ? '없는 화면' : editor.active ? '덱 편집' : current?.label ?? ''} {workspace} themeErrors={summary.current?.themeErrors ?? []} {reviewAction} onreview={() => void review?.openFromSync()} onfallback={() => main?.focus()} bind:experiment />
+		<Header title={lost ? '없는 화면' : editor.active && !choosing ? '덱 편집' : titleAt(page.route.id)} {workspace} {unread} themeErrors={summary.current?.themeErrors ?? []} {reviewAction} onreview={() => void review?.openFromSync()} onfallback={() => main?.focus()} bind:experiment />
 		<span id="content" bind:this={start} tabindex="-1" class="sr-only">본문</span>
 		{#if workspace === null}
 			<WriteReview bind:this={review} bind:reviewAction bind:stopped={writeStopped} focusMain={() => main?.focus()} />
@@ -121,4 +126,4 @@
 	</SidebarPart.Inset>
 </SidebarPart.Provider>
 
-<ShortcutTable bind:open={tableOpen} shortcuts={editor.active ? [...shortcutsOf(current), ...EDIT_SHORTCUTS] : shortcutsOf(current)} {modifier} />
+<ShortcutTable bind:open={tableOpen} {shortcuts} {modifier} />

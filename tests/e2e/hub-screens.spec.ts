@@ -88,7 +88,7 @@ test.describe('손가락 화면', () => {
 
 for (const [path, api, name] of [
 	['/library', '**/api/library', '작은 타일'], ['/assets', '**/api/library', '참고에서 가져오기'],
-	['/themes', '**/api/themes', '격자'], ['/requests', '**/api/requests', '전체']
+	['/themes', '**/api/themes', '격자'], ['/requests', '**/api/requests', /^전체/]
 ] as const) {
 	test(`${path} 의 자료가 늦게 와도 도구 줄의 단추가 움직이지 않는다`, async ({ page }) => {
 		await page.setViewportSize({ width: 1440, height: 900 });

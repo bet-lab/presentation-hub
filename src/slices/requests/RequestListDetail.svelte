@@ -6,6 +6,7 @@
 	import NativeSelect from '$hub-ui/parts/NativeSelect.svelte';
 	import { requestDay, statusNames, targetHref, type ReplyDraft } from './list.client.ts';
 	import { groupName, placeName, placePicture } from './place.client.ts';
+	import { seen } from './replies.svelte.ts';
 	import type { RequestClient, RequestRow } from './request.client.ts';
 
 	let { row, client, writable, drafts, pictures, close }: {
@@ -94,7 +95,7 @@
 		{#if row.request.status === 'done'}
 			<div class="space-y-1 border-t pt-3" aria-live="polite">
 				<h4 class="font-semibold">답변</h4>
-				<p class="text-sm leading-relaxed whitespace-pre-wrap" data-request-reply>{row.request.reply}</p>
+				<p class="text-sm leading-relaxed whitespace-pre-wrap" data-request-reply {@attach seen(row)}>{row.request.reply}</p>
 			</div>
 		{/if}
 	{/if}

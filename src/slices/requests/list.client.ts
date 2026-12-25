@@ -4,7 +4,11 @@ import { deckOf, groupName, placeName, targetName } from './place.client.ts';
 import type { RequestJson } from './request.wire.ts';
 
 export const statusNames = { open: '열림', doing: '진행 중', done: '완료' };
-export const filters = { all: '전체', active: '미완료', ...statusNames };
+export const filters = { active: '미완료', ...statusNames, all: '전체' };
+type Filter = keyof typeof filters;
+const isFilter = (name: string): name is Filter => Object.hasOwn(filters, name);
+/** 새 답을 모은 묶음의 이름. 덱이나 화면의 이름과 겹치지 않는다. */
+export const FRESH = 'fresh';
 
 const day = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul', dateStyle: 'short' });
 /** 파일의 시각은 UTC라 앞의 열 글자만 쓰면 오전 9시 전에 남긴 요청이 전날로 보인다. 허브의 다른 화면처럼 한국 날짜로 바꾼다. */
@@ -22,10 +26,16 @@ const sections = ['참고', '애셋', '테마'];
 
 const normalize = (s: string) => s.normalize('NFC').toLowerCase().trim().replace(/\s+/g, ' ');
 
-export function requestView(rows: readonly RequestRow[], search: string) {
+/** 읽을 수 없는 파일은 끝난 일인지 알 수 없으므로 미완료에도 보인다. */
+function within(filter: Filter, status?: RequestJson['status']) {
+	return filter === 'all' || (filter === 'active' ? status !== 'done' : status === filter);
+}
+
+/** 주소에 상태가 없으면 미완료를 보인다. fresh는 이 화면을 연 뒤로 새 답이었던 파일이다. 읽고 나서도 자리를 옮기지 않는다. */
+export function requestView(rows: readonly RequestRow[], search: string, fresh: ReadonlySet<string> = new Set()) {
 	const query = new URLSearchParams(search);
 	const status = query.get('status') ?? '';
-	const filter = Object.hasOwn(filters, status) ? status : 'all';
+	const filter: Filter = isFilter(status) ? status : 'active';
 	const q = query.get('q') ?? '';
 	const term = normalize(q);
 	const id = query.get('request');
@@ -35,23 +45,28 @@ export function requestView(rows: readonly RequestRow[], search: string) {
 	const candidates = rows.filter((row) => id
 		? row.id === id && (deck === null || (row.deck ?? '') === deck)
 		: row.id === null && row.file === file);
-	const matches = rows.filter((row) => {
+	const found = rows.filter((row) => {
 		const entry = row.request;
-		if (filter === 'active' ? !entry || entry.status === 'done' : filter !== 'all' && entry?.status !== filter) return false;
-		if (!term) return true;
-		return normalize([row.file, groupName(row), placeName(row), entry && targetName(entry.target), entry?.text, entry?.reply,
+		return !term || normalize([row.file, groupName(row), placeName(row), entry && targetName(entry.target), entry?.text, entry?.reply,
 			...row.issues.map((issue) => issue.message), entry ? '' : row.raw].join(' ')).includes(term);
 	});
+	const isFresh = (row: RequestRow) => row.request?.status === 'done' && fresh.has(row.file) && filter !== 'open' && filter !== 'doing';
+	// 주소로 바로 연 요청은 끝난 것이어도 보인다. 필터를 골랐으면 그 필터를 따른다.
+	const linked = (row: RequestRow) => !isFilter(status) && candidates.length === 1 && row === candidates[0];
+	const matches = found.filter((row) => within(filter, row.request?.status) || isFresh(row) || linked(row));
+	const counts = Object.fromEntries(Object.keys(filters).map((name) =>
+		[name, isFilter(name) ? found.filter((row) => within(name, row.request?.status)).length : 0]));
 	// 제목이 같은 덱도 따로 묶는다. 덱을 앞에 두고 참고·애셋·테마가 뒤따른다.
 	const groups = Map.groupBy(matches, (row) => {
+		if (isFresh(row)) return FRESH;
 		const deck = deckOf(row);
 		return deck === null ? groupName(row) : 'decks/' + deck;
 	});
 	const place = (row: RequestRow) => deckOf(row) === null ? sections.indexOf(groupName(row)) : -1;
-	const sorted = [...groups].sort(([, [a]], [, [b]]) => place(a) - place(b) || groupName(a).localeCompare(groupName(b)) || a.file.localeCompare(b.file));
+	const sorted = [...groups].sort(([one, [a]], [two, [b]]) => Number(two === FRESH) - Number(one === FRESH) || place(a) - place(b) || groupName(a).localeCompare(groupName(b)) || a.file.localeCompare(b.file));
 	for (const [, group] of sorted) group.sort((a, b) => (b.request ? Date.parse(b.request.at) : 0) - (a.request ? Date.parse(a.request.at) : 0) || a.file.localeCompare(b.file));
 	const selected = candidates.length === 1 ? matches.find((row) => row === candidates[0]) : undefined;
-	return { q, filter, groups: sorted, count: matches.length, selected, ambiguous: candidates.length > 1 };
+	return { q, filter, counts, groups: sorted, count: matches.length, selected, ambiguous: candidates.length > 1 };
 }
 
 export function listSearch(search: string, row?: RequestRow, change?: { q: string } | { status: string }): '' | `?${string}` {
@@ -66,7 +81,7 @@ export function listSearch(search: string, row?: RequestRow, change?: { q: strin
 		else params.delete('q');
 	}
 	if (change && 'status' in change) {
-		if (change.status !== 'all') params.set('status', change.status);
+		if (change.status !== 'active') params.set('status', change.status);
 		else params.delete('status');
 	}
 	return params.size ? `?${params}` : '';
