@@ -366,6 +366,43 @@ test('검색 결과가 없으면 그렇게 적는다', async ({ page }) => {
 	await expect(page.getByRole('table')).toHaveCount(0);
 });
 
+test('편집기에서 뒤로 돌아오면 목록을 새로 받기 전에도 보던 자리에 있다', async ({ page }) => {
+	let back = false;
+	let release = (): void => {};
+	const held = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	await page.route('**/decks.json', async (route) => {
+		const response = await route.fetch();
+		const list = (await response.json()) as { decks: { id: string }[] };
+		const demo = list.decks.find((deck) => deck.id === 'demo');
+		const again = back;
+		if (again) await held;
+		const others = Array.from({ length: 30 }, (_, at) => ({ ...demo, id: `copy-${at}`, title: `${again ? '고친' : '처음'} 덱 ${at}` }));
+		await route.fulfill({ response, json: { ...list, decks: [...others, demo] } });
+	});
+	await page.setViewportSize(WIDE);
+	await openDecks(page, '/decks', 'demo');
+	const scrolled = (): Promise<number> => page.evaluate(() => Math.round(window.scrollY));
+	await card(page, 'demo').scrollIntoViewIfNeeded();
+	const left = await scrolled();
+	expect(left).toBeGreaterThan(900);
+
+	await card(page, 'demo').getByTestId('deck-edit').click();
+	await expect(page.locator('[data-deck-editor="demo"]')).toBeVisible();
+	back = true;
+	await page.goBack();
+	await expect(card(page, 'demo')).toBeInViewport();
+	expect(await scrolled()).toBe(left);
+	await expect(card(page, 'copy-0')).toContainText('처음 덱 0');
+	await expect(page.getByTestId('deck-skeleton')).toHaveCount(0);
+
+	// 새로 받은 목록으로 바뀌어도 자리는 그대로다
+	release();
+	await expect(card(page, 'copy-0')).toContainText('고친 덱 0');
+	expect(await scrolled()).toBe(left);
+});
+
 test('제목이 길어도 두 줄까지 다 보여 앞부분이 같은 두 덱을 가려낸다', async ({ page }) => {
 	const titles = ['세포 자동자로 배우는 단순한 규칙과 복잡한 무늬: 봄 학기 첫 시간', '세포 자동자로 배우는 단순한 규칙과 복잡한 무늬: 가을 학기 첫 시간'];
 	await page.route('**/decks.json', async (route) => {
