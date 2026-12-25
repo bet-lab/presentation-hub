@@ -79,20 +79,30 @@ export function hitBox(shown: Drawing[], point: Point, selected: number | null, 
 /** 새 상자의 크기와, 고른 상자에서 비켜 놓는 거리 */
 const FRESH = { width: 320, height: 180, step: 24 };
 
-/** 목록에 더할 글 상자. 고른 상자에서 조금 비켜, 고른 것이 없으면 가운데에 놓는다. 화면 끝에 닿으면 반대쪽으로 비킨다. */
+/**
+ * 목록에 더할 글 상자. 고른 상자에서 조금 비켜, 고른 것이 없으면 가운데에 놓는다. 그 자리에 상자가 있으면 빈 자리가 나올 때까지 같은 쪽으로 더
+ * 비키고, 화면 끝에 닿으면 벽에 부딪힌 공처럼 방향을 돌린다.
+ */
 export function newBox(boxes: readonly JsonValue[], chosen: number, canvas: { w: number; h: number }): JsonObject {
 	const { width, height, step } = FRESH;
 	const right = canvas.w - width, bottom = canvas.h - height;
 	const from = boxes[chosen];
-	let at = { x: Math.round(right / 2), y: Math.round(bottom / 2) };
-	const beside = (value: number, end: number) => value + (value + step > end ? -step : step);
-	const next = () => { at = { x: beside(at.x, right), y: beside(at.y, bottom) }; };
+	const taken = new Set(boxes.filter(isBox).map(({ x, y }) => x + ',' + y));
+	let x = Math.round(right / 2), y = Math.round(bottom / 2), dx = step, dy = step;
+	const next = () => {
+		if (x + dx < 0 || x + dx > right) dx = -dx;
+		if (y + dy < 0 || y + dy > bottom) dy = -dy;
+		x += dx;
+		y += dy;
+	};
 	if (isBox(from)) {
-		at = { x: Math.round(clamp(from.x, 0, right)), y: Math.round(clamp(from.y, 0, bottom)) };
+		x = Math.round(clamp(from.x, 0, right));
+		y = Math.round(clamp(from.y, 0, bottom));
 		next();
 	}
-	for (let tries = 0; tries < boxes.length && boxes.some((box) => isBox(box) && box.x === at.x && box.y === at.y); tries++) next();
-	return { kind: 'text', ...at, width, height, rotation: 0, appear: 0, text: '글', color: '--color-text-primary', font: '--font-sans' };
+	// 한 자리는 두 대각선을 오가며 많아야 네 번 지나므로, 상자 수의 네 배면 빈 자리가 나온다.
+	for (let tries = 4 * taken.size; tries > 0 && taken.has(x + ',' + y); tries--) next();
+	return { kind: 'text', x, y, width, height, rotation: 0, appear: 0, text: '글', color: '--color-text-primary', font: '--font-sans' };
 }
 
 /** 매번 누른 시점에서 다시 계산한다. 크기는 상자 축에서 바꾸고 이동한 대각선의 절반만큼 중심을 옮긴다. */

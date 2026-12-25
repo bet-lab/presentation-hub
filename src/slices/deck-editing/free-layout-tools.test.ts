@@ -43,4 +43,11 @@ describe('자유 배치의 조작', () => {
 		expect(newBox([{ ...shape, x: -90, y: -40 }], 0, canvas)).toMatchObject({ x: 24, y: 24 });
 		expect(newBox([], -1, canvas)).toMatchObject({ x: 480, y: 270 });
 	});
+	it.each([['빈 화면', []], ['오른쪽 아래 구석', [{ ...shape, x: 1100, y: 640 }]]])('%s에서 시작해 거듭 더해도 모두 화면 안의 다른 자리에 놓인다', (_, start) => {
+		const boxes: ReturnType<typeof newBox>[] = [...start];
+		for (let count = 0; count < 60; count++) boxes.push(newBox(boxes, boxes.length - 1, canvas));
+		const added = boxes.slice(start.length);
+		expect(new Set(added.map(({ x, y }) => x + ',' + y)).size).toBe(60);
+		expect(added.filter(({ x, y }) => Number(x) < 0 || Number(x) > 960 || Number(y) < 0 || Number(y) > 540)).toEqual([]);
+	});
 });

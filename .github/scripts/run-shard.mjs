@@ -35,9 +35,9 @@ function readJson(command, env = {}) {
 // 그래서 파일마다 어림한 초를 합이 고르게 나눈다. 적지 않은 파일은 시험 하나를 2초로 센다. 개발 기기에서 잰 값이고, CI는 그 1.5~2.5배가 걸린다.
 // 어림값은 나누는 데만 쓴다. 틀리면 조각의 길이가 고르지 않을 뿐 판정은 같다. CI 로그의 시험별 시간과 크게 벌어진 파일만 고친다.
 const SECONDS = {
-	'editor-save': 260, 'library-requests': 250, requests: 250, 'theme-judgment-conflict': 240, 'editor-list': 220, 'deck-review': 380,
+	'editor-save': 260, 'library-requests': 250, requests: 250, 'theme-judgment-conflict': 240, 'editor-list': 250, 'deck-review': 380,
 	'check-scenes': 200, 'request-pins': 200, 'editor-controls': 160, 'editor-inspector': 160, assets: 150, 'free-layout-editor': 140,
-	'editor-history': 185, 'theme-write': 130, 'editor-workspaces': 110, 'editor-adjust': 110, 'editor-element': 350, 'editor-ratio': 110, 'editor-send': 290, 'library-write': 100, 'request-roundtrip': 100, 'scene-watch': 90,
+	'editor-history': 185, 'theme-write': 130, 'editor-workspaces': 110, 'editor-adjust': 110, 'editor-element': 360, 'editor-ratio': 110, 'editor-send': 290, 'library-write': 100, 'request-roundtrip': 100, 'scene-watch': 90,
 	'experiment-cleanup': 80, 'working-copy': 80, 'inspector-media-focus': 70, workspaces: 70, 'hub-a11y': 270,
 	present: 60, presenter: 60, 'editor-present': 60, 'editor-media': 50, 'editor-transitions': 50, 'free-layout': 50, 'library-judgment-conflict': 50,
 	'request-objects': 50, themes: 50, 'baked-deck': 40, 'hub-shell': 40, 'library-recovery': 40, offline: 40, pdf: 40, 'live-bakes': 40,

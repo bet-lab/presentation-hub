@@ -162,6 +162,8 @@
 			const target = button(id) ?? (current.segment && button(current.segment.id)) ?? opener;
 			target?.focus({ preventScroll: true });
 			target?.scrollIntoView({ block: 'nearest' });
+			// 단추만 보이고 그림이 가려질 수 있어 줄 전체를 맞춘다.
+			if (target?.dataset.segmentId) reveal(target.dataset.segmentId);
 		});
 	}
 

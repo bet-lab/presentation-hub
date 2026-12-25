@@ -281,7 +281,8 @@ export function createEditorSession(options: Options) {
 			return new Promise((resolve) => {
 				const look = () => {
 					const done = saving.savedTag !== null;
-					if (!done && !closed && !signal.aborted && save.writable && !save.error && save.conflict === null) return;
+					// 저장할 수 없게 된 편집에는 늘 까닭이 붙는다. 까닭 없이 닫힌 것은 다시 읽거나 두 덱을 옮기는 동안이라 끝나기를 기다린다.
+					if (!done && !closed && !signal.aborted && !save.error && save.conflict === null) return;
 					waiting.delete(look);
 					signal.removeEventListener('abort', look);
 					resolve(done && !closed && !signal.aborted);

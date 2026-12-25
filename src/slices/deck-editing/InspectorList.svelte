@@ -34,26 +34,37 @@
 	let issue = $state('');
 	const options = $derived(items.map((item, i) => ({ value: String(i), label: (i + 1) + '. ' + itemName(item, field) })));
 	const moving = $derived(drag !== null && drag.revision === view.revision && view.writable);
-	// 그 밖의 목록은 무대에서 고른 글이 든 항목을 따라간다. 다른 글을 고를 때만 옮기므로 여기서 고른 항목은 남는다.
-	const led = $derived(boxes ? undefined : context.at);
+	// 그 밖의 목록은 무대에서 글을 고르면 그 글이 든 항목을 연다. 그 뒤로 항목의 차례가 바뀌면 함께 가고, 여기서 다른 항목을 고르거나 더하거나
+	// 지우면 무대에서 다시 고를 때까지 그 항목에 머문다. 고친 뒤 무대가 글을 다시 찾기 전의 번호는 낡은 것이라, 번호나 고른 횟수가 바뀔 때만 옮긴다.
+	const led = $derived(boxes ? undefined : itemAt(context.at, path));
+	const picks = $derived(context.picks);
+	let seen = -1;
+	let following = false;
 	$effect(() => {
-		const at = led;
+		const to = led;
+		if (picks !== seen) following = to !== undefined;
+		seen = picks;
 		untrack(() => {
-			const to = itemAt(at, path);
-			if (to !== undefined && to < items.length) choose(to);
+			if (following && to !== undefined && to < items.length) show(to);
 		});
 	});
 	function choose(at: number) {
+		following = at === led;
+		show(at);
+		return '';
+	}
+	function show(at: number) {
 		selected = Math.max(0, at);
 		if (boxes) context.pick(selected);
 		issue = '';
 		adding = false;
-		return '';
 	}
 	function write(next: JsonValue[], at: number, shift: ItemShift) {
 		issue = change(next, false, shift);
-		if (!issue) choose(Math.min(at, next.length - 1));
-		return issue;
+		if (issue) return issue;
+		if (!('move' in shift)) following = false;
+		show(Math.min(at, next.length - 1));
+		return '';
 	}
 	function append(value: JsonValue) {
 		return write([...items, value], items.length, { insert: items.length });

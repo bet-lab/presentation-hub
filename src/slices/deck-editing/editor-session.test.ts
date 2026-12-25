@@ -299,6 +299,18 @@ describe('덱 편집 탭', () => {
 		expect(await left).toBe(false);
 	});
 
+	it('읽기 전용 덱을 다시 읽는 동안에는 저장이 끝나기를 기다리면 다 읽은 뒤에 참이다', async () => {
+		const t = tab();
+		await t.open(read(original, 'a', false));
+		const slow = Promise.withResolvers<Response>();
+		t.responses.push(slow.promise);
+		void t.saving.refresh();
+		expect(t.view).toMatchObject({ readOnly: true, savedTag: null });
+		const waiting = t.actions.saved(new AbortController().signal);
+		slow.resolve(read(original, 'b', false));
+		expect(await waiting).toBe(true);
+	});
+
 	it('다른 덱의 단독 구간은 새 묶음, 같은 덱의 단독 구간은 독립 복사로 붙인다', async () => {
 		const t = tab();
 		await t.open();
@@ -900,6 +912,15 @@ describe('다른 덱과 함께 바꾸는 요청', () => {
 		expect(t.step('redo')).toBe(true);
 		expect(ids()).toBe('abe');
 		expect(t.step('redo')).toBe(false);
+	});
+
+	it('옮기는 동안 저장이 끝나기를 기다리면 옮긴 뒤에 참이다', async () => {
+		const { t, begin } = await moving();
+		const move = begin();
+		const waiting = t.actions.saved(new AbortController().signal);
+		move.gate.resolve(tag('b'));
+		expect(await waiting).toBe(true);
+		expect(t.view.savedTag).toBe(tag('b'));
 	});
 
 	it('답을 받은 뒤의 화면은 새 덱과 새 태그를 함께 보이고, 이력까지 맞은 뒤에 편집을 연다', async () => {

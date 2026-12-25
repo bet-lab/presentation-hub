@@ -77,6 +77,16 @@ describe('편집하던 덱의 발표', () => {
 		expect(actions.notify).not.toHaveBeenCalled();
 	});
 
+	it('기다리는 동안 지난 판을 열어도 저장한 덱에서 보던 자리를 찾는다', async () => {
+		const { view, actions, open, replace, end } = setup();
+		const done = openPresent(actions, 'here', open);
+		view.deck = { ...talk, segments: [segment('b', 0.4, 0.8)] };
+		view.peek = { deck: view.deck, now: talk, commit: 'c', at: 0, difference: null, dropped: 0, blocked: null, unregistered: null };
+		end(true);
+		await done;
+		expect(replace.mock.calls).toEqual([[here(3)]]);
+	});
+
 	it('저장하지 못하면 기다리던 탭을 닫고 알린다', async () => {
 		const { actions, tab, open, replace, end } = setup();
 		end(false);

@@ -1,4 +1,6 @@
 /** 목록에서 확정한 한 동작이 새 탭과 커밋에 그대로 보이고 한 번에 되돌아가는지 확인한다. */
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { expect, type Locator, type Page, type Request } from '@playwright/test';
 import {
 	article, book, button, first, heading, missing, open, order, outline, roundTrip, saved, second, test
@@ -108,6 +110,35 @@ test('글을 쓰다가 다른 구간의 그림을 누르면 그 구간으로 옮
 	await saved(page, site, { ...book, segments: [{ ...first, props: { title: '누르기 직전까지 쓴 글' } }, second, missing] });
 });
 
+test.describe('내용 폴더의 장면', () => {
+	const note = (word: string) => [
+		'<script lang="ts">', "\timport type { SceneInput } from '@presentation-hub/scene-kit';", '\tlet { props }: SceneInput = $props();', '</script>', '',
+		`<p>${word} {props.title}</p>`, ''
+	].join('\n');
+	const deck: DeckJson = { ...book, id: 'notes', title: '메모 덱', segments: [first, second].map((row) => ({ ...row, scene: 'note' })) };
+	test.use({ more: { decks: [deck], files: {
+		'scenes/note/scene.ts': "import { defineScene, text } from '@presentation-hub/scene-kit';\n\n" +
+			"export default defineScene({ id: 'note', version: 1, name: '메모', kind: 'slide', props: { title: text({ label: '제목' }) } });\n",
+		'scenes/note/preview.json': '{ "title": "미리보기" }\n', 'scenes/note/Scene.svelte': note('앞')
+	} } });
+
+	test('편집기를 연 채 장면을 고치면 구간의 그림도 고친 장면의 것으로 바뀐다', async ({ page, site }) => {
+		await open(page, site, deck);
+		const pictures = page.locator('[data-editor-list] [data-picture] img');
+		const sources = () => pictures.evaluateAll((images: HTMLImageElement[]) => images.map(({ src }) => new URL(src).searchParams.get('generation')));
+		await loaded(pictures, 2);
+		const [before] = await sources();
+		await writeFile(join(site.root, 'scenes/note/Scene.svelte'), note('뒤'));
+		await expect(page.frameLocator('[data-editor-stage] iframe').getByText('뒤 처음')).toBeVisible({ timeout: 90_000 });
+		// 새 그림을 받는 동안에는 자리마다 앞 그림이 함께 있다
+		await expect(page.locator('[data-editor-list] [data-kept]')).toHaveCount(0, { timeout: 90_000 });
+		await loaded(pictures, 2);
+		const after = await sources();
+		expect(new Set(after).size).toBe(1);
+		expect(after[0]).not.toBe(before);
+	});
+});
+
 test.describe('구간이 많은 덱', () => {
 	const long: DeckJson = {
 		...book, id: 'long', title: '긴 책', segments: Array.from({ length: 14 }, (_, index) => ({
@@ -122,7 +153,7 @@ test.describe('구간이 많은 덱', () => {
 		return !!row && !!box && row.top >= box.top - 1 && row.bottom <= box.bottom + 1;
 	})).toBe(true);
 
-	test('덱을 열거나 방향키로 옮기거나 검색을 지우면 지금 구간의 줄 전체가 보이고, 좁은 화면에서도 목록만 움직인다', async ({ page, site }) => {
+	test('덱을 열거나 방향키로 가거나 구간을 옮기거나 검색을 지우면 지금 구간의 줄 전체가 보이고, 좁은 화면에서도 목록만 움직인다', async ({ page, site }) => {
 		const address = site.url + '/decks/long/edit?segment=n9';
 		await page.goto(address);
 		await order(page, long.segments);
@@ -146,6 +177,17 @@ test.describe('구간이 많은 덱', () => {
 		await order(page, long.segments);
 		await seen(page, 'n9');
 		expect(await page.evaluate(() => window.scrollY)).toBe(0);
+
+		await page.setViewportSize({ width: 1440, height: 900 });
+		await page.goto(address);
+		await expect(button(page, '장면 넣기')).toBeEnabled();
+		await heading(page, 'n9').focus();
+		const moved = long.segments.filter(({ id }) => id !== 'n9');
+		for (const at of [9, 10, 11, 12]) {
+			await page.keyboard.press('Alt+ArrowDown');
+			await order(page, moved.toSpliced(at, 0, long.segments[8]));
+			await seen(page, 'n9');
+		}
 	});
 });
 
