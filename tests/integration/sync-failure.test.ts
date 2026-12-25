@@ -31,7 +31,7 @@ async function fixture() {
 	for (const file of ['node_modules', 'skills']) await symlink(join(HUB, file), join(hubRoot, file));
 	const roots = { hubRoot, contentRoot: first };
 	const config = syncPorts({ HUB_SYNC_REMOTE: 'origin', HUB_MEDIA_STORE: store }, roots);
-	const policy = { valid: true, prepared: true, interrupt: false };
+	const policy = { valid: true, prepared: true, interrupt: false, publishing: true };
 	const published: string[] = [];
 
 	/** 원격에만 커밋을 만들고 두 번째 기기에서 보낸다. */
@@ -62,6 +62,7 @@ async function fixture() {
 					return true;
 				},
 				publish: async (candidate, apply) => {
+					if (!policy.publishing) throw new Error('게시 종료');
 					if (policy.interrupt) {
 						policy.interrupt = false;
 						await writeFile(join(first, '.git/index.lock'), '');
@@ -440,6 +441,30 @@ it('원격에 묻는 사이에 쓰기 표시가 사라지면 답이 와도 라�
 	expect((await round).status).toBe(409);
 	expect(await remote.asked()).toHaveLength(1);
 	expect(await head()).toBe(base);
+});
+
+it('서버를 끄느라 반영하지 못한 회차는 사람을 기다리지 않는다. 다시 켠 서버가 예약한 회차로 마저 받는다', async () => {
+	const { open, advance, a, head, base, policy, ...repos } = await fixture();
+	const tip = await advance('끄는 사이에 온 변경');
+	const remote = await silentRemote({ a, ...repos });
+	const previous = open();
+	const round = previous.transfer(post({ action: 'sync' }));
+	await expect.poll(remote.asked, { timeout: 10_000 }).toHaveLength(1);
+	// 서버는 회차를 기다리는 동안 게시와 빌드를 먼저 닫는다
+	policy.publishing = false;
+	const closed = previous.close();
+	await remote.open('answer');
+	await Promise.all([closed, round]);
+	expect(await head()).toBe(base);
+
+	policy.publishing = true;
+	const { ticks, clock, expire } = manualClock();
+	const server = open({ clock, intervalMs: 300_000 });
+	await server.ready;
+	expect([...ticks.values()]).toEqual([300_000]);
+	expire();
+	await expect.poll(server.status, { timeout: 10_000 }).toMatchObject({ sync: { running: false, report: { state: 'synced', retry: 'none' } } });
+	expect(await head()).toBe(tip);
 });
 
 it('연결하기 전에 드러난 원격 설정 오류는 주기로 되풀이하지 않고 사람이 다시 요청할 때까지 멈춘다', async () => {
