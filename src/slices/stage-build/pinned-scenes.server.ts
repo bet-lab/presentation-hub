@@ -16,6 +16,7 @@ import { machineTrouble, twice } from './machine-trouble.server.ts';
 import { pinOf, type FailedPinJson, type PinsJson } from './pinned-scene.values.ts';
 import { deckPins, libraryPins, pinsOf, type PinUseJson } from './pinned-scene.wire.ts';
 import type { SceneListJson } from './ports.ts';
+import { scenePathKey } from './scene-source.server.ts';
 
 type SceneJson = SceneListJson['scenes'][number];
 /** 커밋의 scenes/ 아래 파일 하나. path 는 scenes/ 기준이다. 저장소에 그 객체가 없으면 크기를 몰라 size 가 null 이다 */
@@ -316,12 +317,61 @@ export const folderFiles = (contentRoot: string, ignored: ReadonlySet<string> = 
 	};
 };
 
+/**
+ * .gitignore 로 무시한 파일을 뺀 목록. 그런 파일은 커밋에 실릴 일이 없으므로 있다고 해서 장면이 달라진 것은 아니다.
+ * uses 는 무시했어도 지금 장면이 쓰는 파일인지다. 쓰면 커밋의 모습과 다르므로 남긴다. Git 은 처음 견줄 때 한 번만 부른다
+ */
+export function withoutIgnored(
+	contentRoot: string, uses: (path: string) => boolean, files: (ignored: ReadonlySet<string>) => CurrentFiles
+): CurrentFiles {
+	const list = async (): Promise<CurrentFiles> => {
+		const command = ['ls-files', '--others', '--ignored', '--exclude-standard', '-z', '--', 'scenes'];
+		const listed = await twice(() => gitText(contentRoot, command)).catch((error: unknown) => {
+			// 저장소에서 목록을 얻지 못하면 아무것도 빼지 않는다. 같은 것을 다르다고 볼 뿐이다
+			if (machineTrouble(error)) throw error;
+			return '';
+		});
+		const paths = listed.split('\0').filter(Boolean).map((path) => path.slice('scenes/'.length));
+		return files(new Set(paths.filter((path) => !uses(path)).map(nameKey)));
+	};
+	let known: Promise<CurrentFiles> | undefined;
+	return async (prefix) => (await (known ??= list()))(prefix);
+}
+
+/** 저장한 파일 가운데 커밋과 견줄 것 */
+export const savedFiles = (contentRoot: string, uses: (path: string) => boolean = () => false): CurrentFiles =>
+	withoutIgnored(contentRoot, uses, (ignored) => folderFiles(contentRoot, ignored));
+
+/** 그 세대의 지금 장면이 쓴 파일인가. 쓴 파일의 표가 없으면 모두 쓴다고 본다 */
+export function usedIn({ sceneInputs }: Pick<ManifestJson, 'sceneInputs'>): (path: string) => boolean {
+	const keys = new Set(sceneInputs?.map(([key]) => key));
+	return (path) => sceneInputs === undefined ||
+		[path, path.normalize('NFC'), path.normalize('NFD')].some((name) => keys.has(scenePathKey('content', 'scenes/' + name)));
+}
+
+// 부르는 파일의 이름이 글에 그대로 적히지 않는 꼴. 동적 import 와 glob, 글자를 숫자로 적은 이름이다
+const HIDDEN_NAME = /\bimport\s*[(./]|\\[xu\d]|%[\da-f]{2}|&#/i;
+
+/**
+ * 지금 장면이 부를 수 있는 파일인가. 짓기 전에는 무엇을 쓰는지 모르므로 이름이 어디든 적혔으면 부른다고 본다.
+ * 확장자와 index 는 적지 않고도 부를 수 있다. 넓게 잡는 쪽은 틀려도 한 번 더 지어 볼 뿐이다
+ */
+export function mayUse(files: Iterable<[string, Uint8Array]>): (path: string) => boolean {
+	const fold = (text: string): string => nameKey(text).toLowerCase();
+	const texts = fold([...files].flatMap(([path, bytes]) => (TEXT.test(path) ? [Buffer.from(bytes).toString('utf8')] : [])).join('\n'));
+	const hidden = HIDDEN_NAME.test(texts);
+	return (path) => {
+		const name = fold(posix.basename(path)).replace(/\.(?:[cm]?[jt]sx?|json|svelte|p?css|scss|less)$/, '');
+		return hidden || name === 'index' || name === 'package' || texts.includes(name);
+	};
+}
+
 /** 커밋이나 목록에서 이미 얻은 파일 이름과 블롭. 값이 null 인 것은 링크다 */
 export const listedFiles = (files: ReadonlyMap<string, string | null>): CurrentFiles => async (prefix) => {
 	const out = new Map<string, string>();
 	for (const [path, oid] of files) {
 		const name = nameKey(path);
-		if (!name.startsWith(prefix)) continue;
+		if (!name.startsWith(prefix) && !(oid === null && (name + '/').startsWith(prefix))) continue;
 		if (oid === null) return null;
 		out.set(name, oid);
 	}
@@ -338,18 +388,15 @@ export const inHubScenes = (hubRoot: string) => async (scene: string): Promise<b
 
 /**
  * 지금 폴더의 scenes/ 와 내용이 모두 같은 커밋. 지금 가지에서 scenes/ 를 마지막으로 바꾼 커밋이라 덱만 저장하는 동안 이름이 그대로다.
- * 커밋하지 않은 변경이나 링크가 있거나 저장소를 읽지 못하면 null 이다. .gitignore 로 무시한 파일은 커밋에 실릴 일이 없으므로 견주지 않는다
+ * 커밋하지 않은 변경이나 링크가 있거나 저장소를 읽지 못하면 null 이다. uses 는 무시한 파일도 장면이 쓰면 견주게 한다(savedFiles)
  */
-export async function sceneCommit(contentRoot: string): Promise<string | null> {
+export async function sceneCommit(contentRoot: string, uses?: (path: string) => boolean): Promise<string | null> {
 	try {
 		const commit = await gitText(contentRoot, ['log', '-1', '--format=%H', 'HEAD', '--', 'scenes']) ||
 			await gitText(contentRoot, ['rev-parse', '--verify', 'HEAD^{commit}']);
 		if (!/^[0-9a-f]{40}$/.test(commit)) return null;
 		const files = await committedScenes(contentRoot, commit);
-		if (files === null) return null;
-		const listed = await gitText(contentRoot, ['ls-files', '--others', '--ignored', '--exclude-standard', '-z', '--', 'scenes']);
-		const ignored = new Set(listed.split('\0').map((path) => nameKey(path.slice('scenes/'.length))));
-		return await sameFiles(files, [''], folderFiles(contentRoot, ignored)) ? commit : null;
+		return files !== null && await sameFiles(files, [''], savedFiles(contentRoot, uses)) ? commit : null;
 	} catch {
 		return null;
 	}

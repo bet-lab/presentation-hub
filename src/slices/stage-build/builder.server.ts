@@ -51,7 +51,7 @@ import {
 	type BuildRequestJson
 } from './generation.wire.ts';
 import { pinOf, type FailedPinJson } from './pinned-scene.values.ts';
-import { capturePins, copiedFiles, neededPins, pinKeys, readPins, type NeededPin } from './pinned-scenes.server.ts';
+import { capturePins, copiedFiles, mayUse, neededPins, pinKeys, readPins, withoutIgnored, type NeededPin } from './pinned-scenes.server.ts';
 import { machineTrouble, twice } from './machine-trouble.server.ts';
 import type { ListScenes, SceneListJson, ThemeContractJson } from './ports.ts';
 import { pathScopeOf, withSnapshotRoots } from './path-scope.server.ts';
@@ -169,6 +169,8 @@ async function prepare(
 	const installed = await ensureInstalled(contentRoot, snapshot.content, log, isolatedInstall === true);
 	if (installed !== null) return new BuildRejected([installed]);
 
+	// 사본에 넣지 못한 장면 파일(끊긴 링크 등). 묶은 장면과 견줄 때 저장한 폴더를 바로 읽는 감시와 같은 답을 내게 한다
+	const left = skipped.flatMap(({ root, path }): [string, null][] => (root === 'content' ? [[path.split(sep).join('/'), null]] : []));
 	const hubScenes = join(snapshot.hub, 'src', 'scenes');
 	const contentScenes = join(snapshot.content, 'scenes');
 	const listed = await listScenes({ hubScenes, contentScenes });
@@ -211,10 +213,14 @@ async function prepare(
 	if (rejections.length > 0) return new BuildRejected(rejections);
 
 	const wanted = pins ?? await readPins(contentRoot);
-	const needed = await neededPins(wanted, copiedFiles(snapshot.files.flatMap((file): [string, Uint8Array | null][] =>
-		file.path.root instanceof ContentScenes
-			? [[file.path.path, file.target === undefined || file.target === file.path.path ? file.bytes : null]]
-			: [])), async (id) => scenes.some((scene) => scene.id === id && scene.root === 'hub'));
+	const files = snapshot.files.flatMap(({ path, target, bytes }): [string, Uint8Array | null][] =>
+		path.root instanceof ContentScenes ? [[path.path, target === undefined || target === path.path ? bytes : null]] : []);
+	const current = (ignored?: ReadonlySet<string>) => copiedFiles([...files, ...left].filter(([path]) => !ignored?.has(path.normalize('NFC'))));
+	// 후보의 사본에는 저장소가 없고 무시한 파일도 없다
+	const ownFiles = wanted.kept.length > 0 && await realOrSame(wanted.repository) === contentRoot
+		? withoutIgnored(contentRoot, mayUse(files.flatMap(([path, bytes]) => (bytes ? [[path, bytes]] : []))), current)
+		: current();
+	const needed = await neededPins(wanted, ownFiles, async (id) => scenes.some((scene) => scene.id === id && scene.root === 'hub'));
 
 	const contentInstall = await realOrSame(join(contentRoot, 'node_modules'));
 	return {

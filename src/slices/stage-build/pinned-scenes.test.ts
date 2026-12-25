@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { pinOf, sourceSceneOf, withoutPins } from './pinned-scene.values.ts';
 import { deckPins, libraryPins, pinsOf } from './pinned-scene.wire.ts';
-import { coversPins, lackingPins, outsideRefs, pinFile, pinKeys } from './pinned-scenes.server.ts';
+import { coversPins, lackingPins, mayUse, outsideRefs, pinFile, pinKeys } from './pinned-scenes.server.ts';
 
 const A = 'a'.repeat(40);
 const B = 'b'.repeat(40);
@@ -90,6 +90,27 @@ describe('장면이 닿을 수 있는 자리', () => {
 	it('장면 폴더 안의 하위 폴더에서는 그만큼 올라가도 안이다', () => {
 		expect(outsideRefs('card/parts/a.ts', "import a from '../b.ts'; import c from '../../_shared/c.ts';")).toEqual(['_shared/']);
 		expect(outsideRefs('card/parts/a.ts', "import a from './x/../../b.ts';")).toEqual(['b.ts']);
+	});
+});
+
+describe('짓기 전에 보는, 지금 장면이 부를 수 있는 파일', () => {
+	const uses = (text: string, file = 'card/scene.ts') => mayUse([[file, Buffer.from(text)]]);
+
+	it('이름이 적히지 않은 파일은 부르지 않는다', () => {
+		const used = uses("import { a } from './parts/a.ts'; const n = import_meta;");
+		expect(['card/Scene.svelte~', 'card/notes.log', 'card/parts/b.local.ts'].map(used)).toEqual([false, false, false]);
+		expect(['card/parts/a.ts', 'card/parts/a.js', 'card/parts/A.json', 'card/parts/index.js'].map(used)).toEqual([true, true, true, true]);
+	});
+
+	it.each([
+		"import.meta.glob('./*.ts')", 'import(`./${name}.ts`)', 'import /* 까닭 */ (`./${name}.ts`)', "import a from './\\x62.local.ts'",
+		'.a { background: url(b%2elocal.svg) }'
+	])('이름을 글로 알 수 없으면 모두 부를 수 있다고 본다: %s', (text) => {
+		expect(uses(text)('card/b.local.ts')).toBe(true);
+	});
+
+	it('코드가 아닌 파일의 글은 보지 않는다', () => {
+		expect(uses('b.local.ts', 'card/notes.md')('card/b.local.ts')).toBe(false);
 	});
 });
 
