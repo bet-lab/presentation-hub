@@ -12,6 +12,7 @@ export type PreviewMessageJson =
 				deck: unknown; sceneMetas: unknown;
 				scenes: Record<string, { js: string; css: string[] }>;
 				themes: Record<string, { css: string; fonts: string[] }>;
+				files?: Record<string, Blob>;
 			};
 		});
 

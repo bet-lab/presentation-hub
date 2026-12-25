@@ -45,7 +45,7 @@ import {
 	type BootScenes,
 	type PlayerReplyJson
 } from './message.wire.ts';
-import { bakedMediaResolver, derivedMediaResolver } from './media.client.ts';
+import { bakedMediaResolver, derivedMediaResolver, unsavedMediaResolver, type MediaResolver } from './media.client.ts';
 import { createStageFrame, mountSceneModule, type MountedSceneModule, type StageFrame } from './mount.client.ts';
 import type { Job } from './move-drawing.client.ts';
 import { SegmentOverlay } from './overlay.model.ts';
@@ -136,7 +136,7 @@ export type PlayerOptions = PlayerPorts & {
 	};
 	root: HTMLElement;
 	win: PlayerWindow;
-	resolver: (ref: string) => string;
+	resolver: MediaResolver;
 	/** 허브는 확인한 세대 주소로 청크를 불러오고, 구운 문서는 이름으로 내장 모듈을 찾는다 */
 	importChunk(url: string): Promise<unknown>;
 	/** 파일을 끝까지 받아 브라우저 캐시에 남긴다. 받지 못하면 거절한다 */
@@ -180,6 +180,8 @@ export type Player = {
 export function createPlayer(o: PlayerOptions): Player {
 	const doc = o.root.ownerDocument;
 	const embedded = o.mode instanceof EmbedMode;
+	/** 편집기만 저장하지 않은 파일을 넘긴다. 발표·캡처·구운 문서의 매체 길에는 걸지 않는다 */
+	const unsaved = embedded ? unsavedMediaResolver(o.resolver) : null;
 	let latest: LoadSeq | null = null;
 	/** load 가 올린 장면 */
 	let shown: Placed | null = null;
@@ -247,7 +249,7 @@ export function createPlayer(o: PlayerOptions): Player {
 		timing,
 		root: o.root,
 		view: o.win,
-		resolver: o.resolver,
+		resolver: unsaved?.resolve ?? o.resolver,
 		importChunk: (url) => o.importChunk(url),
 		styleLoaded: (link) => o.styleLoaded(link),
 		fontLoaded: (link, url) => o.fontLoaded(link, url),
@@ -453,6 +455,7 @@ export function createPlayer(o: PlayerOptions): Player {
 		release();
 		load = null;
 		editor = null;
+		unsaved?.replace([]);
 		if (message instanceof PreviewConnect) {
 			editor = Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) => n.toString(16).padStart(2, '0')).join('');
 			reply({ type: 'preview-ready', generation: message.generation.text, document: editor, seq: message.seq.value });
@@ -501,6 +504,7 @@ export function createPlayer(o: PlayerOptions): Player {
 			if (!read.input && load !== read.load.value) return;
 			latest = read.seq;
 			load = read.load.value;
+			if (read.input) unsaved?.replace(read.files);
 			decks.preview(read);
 		} else if (editor !== null) {
 			// 편집기에서 예전 문서의 deck·load·키를 받지 않는다.

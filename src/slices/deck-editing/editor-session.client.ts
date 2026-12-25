@@ -97,10 +97,9 @@ export function createEditorSession(options: Options) {
 				cancel();
 			}
 			save = next;
-			// 첫 임시 그림에는 아직 기기 매체가 없을 수 있다. 같은 참조라도 저장 확인 뒤 한 번 다시 읽는다.
 			if (uploaded && !confirming && save.label === '저장됨') {
 				uploaded = false;
-				if (history && target && !temporary) bridge?.show({ ...shown(history) }, target);
+				bridge?.stored();
 			}
 			if (!confirming) publish();
 			for (const look of waiting) look();
@@ -287,7 +286,7 @@ export function createEditorSession(options: Options) {
 			asking ??= ask();
 			void asking.then((known) => { if (known && !closed) run(); });
 		},
-		unsent: media.chosen,
+		unsent: media.unsent,
 		freshId: () => crypto.randomUUID(),
 		draft() {
 			const key = Symbol('draft');
@@ -427,7 +426,7 @@ export function createEditorSession(options: Options) {
 			if (closed) return;
 			disconnect();
 			const link = createDeckPreview({
-				frame, generation,
+				frame, generation, files: media.unsaved,
 				publish(state) {
 					if (closed || bridge !== link) return;
 					preview = state;

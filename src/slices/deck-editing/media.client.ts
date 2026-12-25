@@ -28,16 +28,19 @@ function contentStrings(segments: readonly unknown[]) {
 export const mediaRefs = (segments: readonly unknown[]) =>
 	new Set([...contentStrings(segments)].filter((text) => /^media:[0-9a-f]{64}$/.test(text)));
 
-/** 구간을 지우거나 되돌린 경우, 노트나 열쇠에 같은 글이 남아 있어도 파일을 보내지 않는다. */
-export function pendingFiles(text: string, selected: ReadonlyMap<string, File>) {
-	const deck: unknown = JSON.parse(text);
+function usedFiles(segments: readonly unknown[], selected: ReadonlyMap<string, File>) {
 	const files = new Map<string, File>();
-	if (!isJsonObject(deck) || !Array.isArray(deck.segments)) return files;
-	for (const value of contentStrings(deck.segments)) {
+	for (const value of contentStrings(segments)) {
 		const file = selected.get(value);
 		if (file) files.set(value, file);
 	}
 	return files;
+}
+
+/** 구간을 지우거나 되돌린 경우, 노트나 열쇠에 같은 글이 남아 있어도 파일을 보내지 않는다. */
+export function pendingFiles(text: string, selected: ReadonlyMap<string, File>) {
+	const deck: unknown = JSON.parse(text);
+	return usedFiles(isJsonObject(deck) && Array.isArray(deck.segments) ? deck.segments : [], selected);
 }
 
 /** 덱마다 새 인스턴스를 만들고 createDeckSave에 request를 넘긴다. 탭을 떠날 때 둘 다 해제한다. */
@@ -134,6 +137,9 @@ export function createDeckMedia(send: typeof fetch = fetch) {
 
 	/** 이 탭에서 골라 다음 저장에 실을 파일인지 본다. */
 	const chosen = (ref: string) => selected.has(ref);
+	const unsent = (ref: string) => selected.get(ref) ?? false;
+	/** 이 구간들이 쓰지만 아직 서버에 없는 파일. 무대가 저장을 기다리지 않고 그린다. */
+	const unsaved = (segments: readonly unknown[]) => usedFiles(segments, selected);
 
-	return { select, request, chosen, dispose };
+	return { select, request, chosen, unsent, unsaved, dispose };
 }

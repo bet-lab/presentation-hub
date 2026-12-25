@@ -246,6 +246,13 @@ describe('편집기의 덱 미리보기', () => {
 		expect(kindOf(readHubMessage(message, base))).toBe('PreviewRequest');
 		expect(kindOf(readHubMessage(message, ''))).toBe('OtherMessage');
 		expect(kindOf(readHubMessage(message, BASE))).toBe('OtherMessage');
+		const ref = 'media:' + 'a'.repeat(64);
+		const file = new Blob(['그림'], { type: 'image/png' });
+		const read = readHubMessage({ ...message, input: { ...message.input, files: { [ref]: file } } }, base);
+		expect('files' in read ? read.files.map((one) => [one.media.ref, one.file]) : null).toEqual([[ref, file]]);
+		for (const files of [{ [ref]: 'blob:1' }, { ['/media/' + 'a'.repeat(64)]: file }, [file], null]) {
+			expect(kindOf(readHubMessage({ ...message, input: { ...message.input, files } }, base))).toBe('OtherMessage');
+		}
 		for (const target of [{ segment: 'a', t: 1 }, { segment: 'a', beat: 0 }, { segment: 'a', progress: 0 }]) {
 			expect(kindOf(readHubMessage({ ...message, input: undefined, seq: 5, target }, base))).toBe('PreviewRequest');
 		}
