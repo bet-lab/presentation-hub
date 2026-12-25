@@ -15,8 +15,8 @@
 
 	let { view, actions, frame, tool }: EditorPart & { frame: HTMLIFrameElement; tool: ElementTool } = $props();
 	type Point = { x: number; y: number };
-	/** 누른 손. at은 누른 자리(장면의 px)이고, tap이면 움직이지 않고 뗄 때 그 자리를 고른다. held는 끌기를 잡은 적이 있고, soon은 앞의 누르기에 바로 이은 것이다 */
-	type Press = { id: number; kind: Drag['kind']; at: Point; client: Point; tap: boolean; moved: boolean; held: boolean; soon: boolean };
+	/** 누른 손. at은 누른 자리(장면의 px)이고, tap이면 움직이지 않고 뗄 때 그 자리를 고른다. fixed면 끌어도 옮기지 않고, held는 끌기를 잡은 적이 있고, soon은 앞의 누르기에 바로 이은 것이다 */
+	type Press = { id: number; kind: Drag['kind']; at: Point; client: Point; tap: boolean; moved: boolean; fixed: boolean; held: boolean; soon: boolean };
 	const START_PX = 4;
 	const STICK_PX = 5;
 	/** 단 경계로 치는 거리(화면 px) */
@@ -103,7 +103,10 @@
 			const inside = tool.box !== null && isInside(tool.box, at);
 			const isTouch = event.pointerType === 'touch';
 			const chooses = kind === 'move' && !again;
-			press = { id: event.pointerId, kind, at, client, tap: chooses && (inside || isTouch), moved: false, held: false, soon };
+			press = {
+				id: event.pointerId, kind, at, client, tap: chooses && (inside || isTouch), soon,
+				fixed: kind === 'move' && isTouch && !inside, moved: false, held: false
+			};
 			if (chooses && !press.tap) tool.pick(at, soon);
 			cover.setPointerCapture(event.pointerId);
 		}, options);
@@ -122,6 +125,7 @@
 			const distance = Math.hypot(event.clientX - press.client.x, event.clientY - press.client.y);
 			if (!press.moved && distance < START_PX) return;
 			press.moved = true;
+			if (press.fixed) return;
 			// 누르며 고른 요소를 무대가 재고 나면 그때부터 끈다. 잡은 뒤에 바깥 변경이나 되돌리기가 버린 끌기는 다시 잡지 않는다
 			press.held ||= tool.grab(press.kind, STICK_PX / at.scale);
 			if (press.held) tool.drag({ x: at.x - press.at.x, y: at.y - press.at.y }, event.shiftKey);

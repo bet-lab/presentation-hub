@@ -617,4 +617,34 @@ test.describe('손가락으로 쓰는 좁은 화면', () => {
 			return Promise.resolve();
 		});
 	});
+
+	test('고른 상자 밖에서 시작한 손가락 끌기는 브라우저가 스크롤로 거두지 않아도 요소를 옮기지 않는다', async ({ page, controls }) => {
+		await columns(page, controls);
+		await page.locator('[data-canvas-wrap]').evaluate((node) => { node.scrollIntoView({ block: 'center' }); });
+		const at = await middle(said(page, TITLE));
+		await page.touchscreen.tap(at.x, at.y);
+		await expect(panel(page)).toContainText(TITLE);
+		await expect(outline(page)).toBeVisible();
+		const away = await middle(said(page, POINT));
+		await page.waitForTimeout(600);
+		// pointercancel을 보내지 않는 브라우저를 대신한다
+		const swipe = (from: { x: number; y: number }) => cover(page).evaluate((node, { x, y }) => {
+			node.setPointerCapture = () => undefined;
+			const send = (type: string, dx: number) => node.dispatchEvent(new PointerEvent(type, {
+				pointerId: 7, pointerType: 'touch', isPrimary: true, button: type === 'pointermove' ? -1 : 0, buttons: type === 'pointerup' ? 0 : 1,
+				clientX: x + dx, clientY: y, bubbles: true, cancelable: true
+			}));
+			send('pointerdown', 0);
+			for (const dx of [6, 12, 24]) send('pointermove', dx);
+			send('pointerup', 24);
+		}, from);
+		await swipe(away);
+		await controls.unchanged();
+		await expect(panel(page)).toContainText(TITLE);
+		await page.waitForTimeout(600);
+		await controls.save('setAdjust', () => swipe(at), (_, deck) => {
+			expect(adjust(deck)).toEqual([{ at: '/title', move: [expect.any(Number), 0] }]);
+			return Promise.resolve();
+		});
+	});
 });
