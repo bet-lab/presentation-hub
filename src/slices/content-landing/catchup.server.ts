@@ -1,6 +1,6 @@
 /** 같은 기기의 관리 실험을 라이브의 고정 커밋과 합친다. 쓰기는 호출자가 잡은 서버 큐 안에서만 한다. */
 import { writeInTurn } from '../../platform/write-queue.server.ts';
-import { hasMarkers, images, mergeResolution, planConflicts, storeBlob } from './catchup-merge.server.ts';
+import { hasMarkers, images, mergeResolution, overlay, planConflicts, storeBlob } from './catchup-merge.server.ts';
 import { beginStep, editing, inspect, moveAway, resume, stopped, type Ends } from './catchup-recovery.server.ts';
 import { hiddenFiles, plan, readRecord, report, same, snapshot, unchanged, type Plan, type Snapshot } from './catchup-state.server.ts';
 import type { CatchupChoice, CatchupImage, CatchupRecord, CatchupReport, KeptEdits } from './catchup.wire.ts';
@@ -65,7 +65,9 @@ export function startCatchup(
 		const base = { version: 1, ref: site.ref, ours, theirs } as const;
 		if (merged.commit === null) {
 			const result = await planConflicts(site, first, second, before, other);
-			return beginStep(site, head, null, { ...base, ...result, step: 'begin' }, progress);
+			// 덱의 구간째 다시 합쳐 충돌이 모두 풀렸으면 충돌 없는 병합처럼 한 번에 옮긴다.
+			const step = result.items.length ? 'begin' as const : { commit: await mergeResolution(site, overlay(before, result.changes), ours, theirs) };
+			return beginStep(site, head, null, { ...base, ...result, step }, progress);
 		}
 		if (merged.commit === ours) {
 			const view = {

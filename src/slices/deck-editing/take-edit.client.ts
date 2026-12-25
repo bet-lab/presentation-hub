@@ -6,8 +6,8 @@ import { keepTake, labelTake, removeTake, useTakes } from './takes.client.ts';
 export type TakeEditJson =
 	/** drawn은 그 버전과 짝이 적은 이름(`장면`이나 `장면@커밋`)마다 지금 세대에서 그릴 장면 이름이다. 없는 것은 지금 그릴 수 없다 */
 	| { kind: 'useTake'; id: string; take: string; drawn: Readonly<Record<string, string>>; commit: string | null }
-	/** 지금 모습을 kept로 남기고 next를 이어서 고친다. 버전이 이미 있으면 kept는 쓰지 않는다 */
-	| { kind: 'keepTake'; id: string; kept: string; next: string; made: string; commit: string | null }
+	/** 지금 모습을 id가 kept인 버전으로 남기고, 쓰던 버전을 이어서 고친다 */
+	| { kind: 'keepTake'; id: string; kept: string; made: string; commit: string | null }
 	| { kind: 'labelTake'; id: string; take: string; name?: string; why?: string }
 	| { kind: 'removeTake'; id: string; take: string };
 type Failure = { ok: false; errors: DeckIssueJson[] };
@@ -21,7 +21,7 @@ const gone = () => refuse('take-not-found', '/take', '그 버전이 없습니다
 function changed(segment: SegmentJson, op: Exclude<TakeEditJson, { kind: 'useTake' }>): SegmentJson | Failure {
 	if (op.kind === 'keepTake') {
 		if (segment.part !== undefined) return refuse('take-linked', '/id', '이어진 구간에는 버전을 남길 수 없습니다. 이어진 것을 먼저 푸세요.');
-		return keepTake(segment, op, op.made, op.commit) ?? refuse('take-repeated', '/next', '새 버전의 id가 이미 있습니다. 다시 시도하세요.');
+		return keepTake(segment, op.kept, op.made, op.commit) ?? refuse('take-repeated', '/kept', '새 버전의 id가 이미 있습니다. 다시 시도하세요.');
 	}
 	const take = segment.takes?.find(({ id }) => id === op.take);
 	if (!take) return gone();

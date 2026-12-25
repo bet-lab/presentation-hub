@@ -82,27 +82,28 @@ describe('쓰는 버전 바꾸기', () => {
 });
 
 describe('버전 남기기·이름·지우기', () => {
-	it('처음 남기면 지금 모습이 버전 1이고 이어서 고치는 것이 버전 2다', () => {
-		const next = keepTake(c, { kept: 'k1', next: 'k2' }, '2026-12-25', NOW);
+	it('처음 남기면 지금 모습이 버전 1이고, 이어서 고치는 것이 버전 2이며 구간의 id를 갖는다', () => {
+		const next = keepTake(c, 'k1', '2026-12-25', NOW);
 		expect(next).toEqual({ ...c, takes: [
-			{ id: 'k1', name: '버전 1', made: '2026-12-25', at: NOW, ...look('셋째') }, { id: 'k2', name: '버전 2', made: '2026-12-25', use: true }
+			{ id: 'k1', name: '버전 1', made: '2026-12-25', at: NOW, ...look('셋째') }, { id: 'c', name: '버전 2', made: '2026-12-25', use: true }
 		] });
 	});
 
-	it('이름과 메모와 짝은 남긴 쪽을 따라가고, 새 버전은 바로 뒤에서 가장 큰 번호의 다음을 받는다', () => {
+	it('이름과 메모와 짝은 남긴 쪽을 따라가고, 이어서 고치는 버전은 쓰던 id로 바로 뒤에서 가장 큰 번호의 다음을 받는다', () => {
 		const numbered: SegmentJson = { ...a, takes: [kept('old', '옛것', { name: '버전 7' }), used('one', { why: '메모', pair: 'p1' }), kept('two', '남긴 글')] };
-		expect(keepTake(numbered, { kept: '쓰지 않는다', next: 'new' }, '2026-12-25', null)?.takes).toEqual([
+		expect(keepTake(numbered, 'new', '2026-12-25', null)?.takes).toEqual([
 			numbered.takes?.[0],
-			{ id: 'one', name: '이름 one', why: '메모', pair: 'p1', ...lookOf(a) },
-			{ id: 'new', name: '버전 8', made: '2026-12-25', use: true },
+			{ id: 'new', name: '이름 one', why: '메모', pair: 'p1', ...lookOf(a) },
+			{ id: 'one', name: '버전 8', made: '2026-12-25', use: true },
 			numbered.takes?.[2]
 		]);
 	});
 
 	it('이어진 구간과 겹치는 id 는 남기지 않는다', () => {
-		expect(keepTake({ ...c, part: 'p' }, { kept: 'k1', next: 'k2' }, '2026-12-25', NOW)).toBeNull();
-		expect(keepTake(a, { kept: 'k1', next: 'two' }, '2026-12-25', NOW)).toBeNull();
-		expect(keepTake(c, { kept: 'k1', next: 'k1' }, '2026-12-25', NOW)).toBeNull();
+		expect(keepTake({ ...c, part: 'p' }, 'k1', '2026-12-25', NOW)).toBeNull();
+		expect(keepTake(a, 'two', '2026-12-25', NOW)).toBeNull();
+		expect(keepTake(a, 'one', '2026-12-25', NOW)).toBeNull();
+		expect(keepTake(c, 'c', '2026-12-25', NOW)).toBeNull();
 	});
 
 	it('이름과 메모를 바꾼다. 빈 이름은 바꾸지 않고 빈 메모는 지운다', () => {
@@ -254,16 +255,18 @@ describe('무작위', () => {
 		}
 	});
 
-	it('남기고 지우면 처음 모습으로 돌아온다', () => {
+	it('남기고, 앞 모습으로 물러나 이어서 고치던 것을 지우면 남긴 쪽의 id만 빼고 처음과 같다', () => {
 		for (let index = 0; index < GAMES; index++) {
 			for (const segment of game(SEED + 2000 + index).deck.segments) {
 				if (segment.part !== undefined) continue;
-				const more = keepTake(segment, { kept: 'kept', next: 'next' }, '2026-12-25', NOW);
-				const from = segment.takes?.find((take) => take.use)?.id ?? 'kept';
+				const more = keepTake(segment, 'kept', '2026-12-25', NOW);
+				const own = segment.takes?.find((take) => take.use)?.id ?? segment.id;
 				if (!more) throw new Error('버전을 남기지 못했다');
 				expect(keptCount([more])).toBe(keptCount([segment]) + 1);
-				const back = removeTake(swap([more], segment.id, from)[0], 'next');
-				expect(back && textOf(deck(back))).toBe(textOf(deck(segment)));
+				const back = removeTake(swap([more], segment.id, 'kept')[0], own);
+				if (!back) throw new Error('버전을 지우지 못했다');
+				const named = back.takes ? { ...back, takes: back.takes.map((take) => take.id === 'kept' ? { ...take, id: own } : take) } : back;
+				expect(textOf(deck(named))).toBe(textOf(deck(segment)));
 			}
 		}
 	});

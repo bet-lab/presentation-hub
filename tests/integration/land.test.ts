@@ -181,7 +181,7 @@ esac`);
 		const f = setup();
 		const ours = f.change('deck', 'conflicting');
 		const before = f.live();
-		expect(await mergeCommits({ root: f.root, ours, theirs: f.source })).toEqual({ commit: null, problem: 'merge', paths: ['deck'] });
+		expect(await mergeCommits({ root: f.root, ours, theirs: f.source })).toEqual({ commit: null, problem: 'merge', paths: ['deck'], strays: [] });
 		expect(await landBranch({ root: f.root, branch }, f.ports)).toMatchObject({ head: ours, problem: 'merge', commit: null, paths: [] });
 		expect(f.live()).toEqual(before);
 		expect(f.checked).toEqual([]);

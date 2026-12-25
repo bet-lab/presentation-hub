@@ -84,26 +84,24 @@ function askOnce(codes: SceneCodes) {
 	};
 }
 
-/** 새 구간에 앞 모습을 더한다. 이름표는 앞에 쓰던 쪽이 갖는다. 실험에서 새로 지은 이름표는 새 모습의 것이므로 그대로 두고 앞 모습이 번호를 받는다 */
+/**
+ * 새 구간에 앞 모습을 더한다. 이름과 메모와 짝은 앞 모습이 갖고, id 는 실험이 이어서 고칠 새 모습이 갖는다. 실험에서 새로 지은 이름은 새
+ * 모습의 것이므로 그대로 두고 앞 모습이 번호를 받는다
+ */
 function withFormer(was: SegmentJson, now: SegmentJson, freshId: () => string, made: string, commit: string): SegmentJson {
-	const taken = new Set(now.takes?.map(({ id }) => id));
-	const ids: string[] = [];
-	while (ids.length < 2) {
-		const id = freshId();
-		if (!taken.has(id)) ids.push(id);
-		taken.add(id);
-	}
-	const [kept = '', next = ''] = ids;
-	const takes = keepTake({ ...was, takes: now.takes }, { kept, next }, made, commit)?.takes;
-	const added = takes?.find(({ id }) => id === next);
+	const taken = new Set([now.id, ...(now.takes ?? []).map(({ id }) => id)]);
+	let copy = freshId();
+	while (taken.has(copy)) copy = freshId();
+	const takes = keepTake({ ...was, takes: now.takes }, copy, made, commit)?.takes;
+	const numbered = takes?.find(({ use }) => use);
 	const own = usedTake(now);
-	if (!takes || !added) return now;
+	if (!takes || !numbered) return now;
 	if (!own || own.id === usedTake(was)?.id) return { ...now, takes };
 	return {
 		...now,
 		takes: takes.map((take): TakeJson => {
-			if (take === added) return own;
-			return take.id === own.id && !take.use ? { ...take, id: next, name: added.name, made, why: undefined, pair: undefined } : take;
+			if (take.use) return own;
+			return take.id === copy ? { ...take, name: numbered.name, made, why: undefined, pair: undefined } : take;
 		})
 	};
 }

@@ -1,5 +1,6 @@
 /** 실험을 합치면 라이브에서 달라지는 것을 덱과 구간으로 가른다. Git과 파일은 서버가 읽고, 여기서는 읽은 덱만 견준다. */
 import * as v from 'valibot';
+import { same } from './json.values.ts';
 
 type Json = string | number | boolean | null | readonly Json[] | { [key: string]: Json };
 /** 편집 슬라이스의 덱을 그대로 받는다. 견주는 데 이름으로 읽는 칸만 적는다. */
@@ -94,12 +95,6 @@ export type DeckSides = {
 type Reach = { now: ReadonlySet<string>; next: ReadonlySet<string> };
 export type Touched = { scenes: Reach; themes: Reach };
 type Difference = (before: Deck | null, after: Deck) => { moved: string[]; settings: string[] };
-
-/** 열쇠를 적은 차례만 다른 값은 같은 글이 된다. */
-const canonical = (value: unknown) => JSON.stringify(value, (_, entry: unknown) =>
-	entry && typeof entry === 'object' && !Array.isArray(entry)
-		? Object.fromEntries(Object.entries(entry).sort(([a], [b]) => (a < b ? -1 : 1))) : entry) ?? '';
-const same = (a: unknown, b: unknown) => canonical(a) === canonical(b);
 
 const FIELDS: [ChangeCause, string[]][] = [
 	['props', ['props']], ['scene', ['scene', 'sceneVersion', 'seed']], ['adjust', ['adjust']], ['canvas', ['canvas']],

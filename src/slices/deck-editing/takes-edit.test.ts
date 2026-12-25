@@ -197,18 +197,20 @@ describe('버전을 다루는 연산', () => {
 		expect(refused(deck, { kind: 'removeTake', id: 'a', take: 'now' }).message).toBe('쓰고 있는 버전은 지울 수 없습니다. 다른 버전으로 바꾼 뒤에 지우세요.');
 		for (const op of [
 			{ kind: 'useTake', id: 'none', take: 'old', drawn, commit: null }, { kind: 'removeTake', id: 'none', take: 'old' },
-			{ kind: 'keepTake', id: 'none', kept: 'k', next: 'n', made: '2026-12-25', commit: null }
+			{ kind: 'keepTake', id: 'none', kept: 'k', made: '2026-12-25', commit: null }
 		] satisfies EditJson[]) expect(refused(deck, op)).toMatchObject({ rule: 'segment-not-found' });
 	});
 
-	it('지금 모습을 남기면 이어서 고치는 것이 새 버전이고, 이어진 구간이면 까닭을 알린다', () => {
-		const next = apply(deck, { kind: 'keepTake', id: 'b', kept: 'k', next: 'n', made: '2026-12-25', commit: now });
+	it('지금 모습을 남기면 이어서 고치는 것이 다음 번호를 받고, 이어진 구간이거나 id가 겹치면 까닭을 알린다', () => {
+		const next = apply(deck, { kind: 'keepTake', id: 'b', kept: 'k', made: '2026-12-25', commit: now });
 		expect(next.segments[1]).toEqual({ ...plain, takes: [
-			{ id: 'k', name: '버전 1', made: '2026-12-25', at: now, ...look('둘째') }, { id: 'n', name: '버전 2', made: '2026-12-25', use: true }
+			{ id: 'k', name: '버전 1', made: '2026-12-25', at: now, ...look('둘째') }, { id: 'b', name: '버전 2', made: '2026-12-25', use: true }
 		] });
 		const linked = deckOf([{ ...plain, part: 'p' }]);
-		expect(refused(linked, { kind: 'keepTake', id: 'b', kept: 'k', next: 'n', made: '2026-12-25', commit: null }))
+		expect(refused(linked, { kind: 'keepTake', id: 'b', kept: 'k', made: '2026-12-25', commit: null }))
 			.toEqual({ rule: 'take-linked', path: '/id', message: '이어진 구간에는 버전을 남길 수 없습니다. 이어진 것을 먼저 푸세요.' });
+		expect(refused(deck, { kind: 'keepTake', id: 'a', kept: 'old', made: '2026-12-25', commit: null }))
+			.toEqual({ rule: 'take-repeated', path: '/kept', message: '새 버전의 id가 이미 있습니다. 다시 시도하세요.' });
 	});
 
 	it('이름과 메모를 적고 지우며, 마지막 하나가 남으면 버전이 없는 구간이 된다', () => {
@@ -218,7 +220,7 @@ describe('버전을 다루는 연산', () => {
 	});
 
 	it('적을 수 없는 값은 덱을 읽는 검사가 막는다', () => {
-		expect(refused(deck, { kind: 'keepTake', id: 'b', kept: 'k', next: 'n', made: '어제', commit: null }).rule).toBe('deck-shape');
-		expect(refused(deck, { kind: 'keepTake', id: 'b', kept: 'k', next: 'n', made: '2026-12-25', commit: 'main' }).rule).toBe('deck-shape');
+		expect(refused(deck, { kind: 'keepTake', id: 'b', kept: 'k', made: '어제', commit: null }).rule).toBe('deck-shape');
+		expect(refused(deck, { kind: 'keepTake', id: 'b', kept: 'k', made: '2026-12-25', commit: 'main' }).rule).toBe('deck-shape');
 	});
 });

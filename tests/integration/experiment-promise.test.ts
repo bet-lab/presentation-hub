@@ -219,16 +219,17 @@ it('막지 않은 목록은 합친 결과와 같고, 목록에 없는 것은 달
 	const ports = {
 		...deckReviewApi(async () => ({ scenes: [] })), build: async () => ({ failed: false, settled: true, built: { now: '', next: '' }, scenes: [] })
 	};
-	type Result = { at: number; found: Comparison; commits: string[] };
+	type Result = { at: number; found: Comparison; refused: boolean; commits: string[] };
 	const results: Result[] = [];
 	const queue = cases.map((_, at) => at);
 	await Promise.all(Array.from({ length: 8 }, async () => {
 		for (let at = queue.shift(); at !== undefined; at = queue.shift()) {
 			const [live, head] = [refs.get('live' + at) ?? '', refs.get('trial' + at) ?? ''];
 			const found = await compareCommits(dir, { live, head }, ports, { trial: true, use: async (paths) => paths.map(users) });
-			const { commit } = await mergeCommits({ root: dir, ours: live, theirs: head });
+			// 비교 화면은 줄로 합친 결과를 보이고 어긋난 구간은 목록에서 막는다. 반영은 어긋난 덱을 스스로 거절한다.
+			const [{ commit }, landed] = await Promise.all((['lines', 'strict'] as const).map((decks) => mergeCommits({ root: dir, ours: live, theirs: head, decks })));
 			expect(found.conflict === null, '경우 ' + at + '의 충돌').toBe(commit !== null);
-			if (commit) results.push({ at, found, commits: [live, head, commit] });
+			if (commit) results.push({ at, found, refused: landed.commit === null, commits: [live, head, commit] });
 		}
 	}));
 
@@ -243,12 +244,13 @@ it('막지 않은 목록은 합친 결과와 같고, 목록에 없는 것은 달
 	});
 	const count = { cases: CASES, conflict: CASES - results.length, both: 0, free: 0 };
 	const wrong: string[] = [];
-	for (const { at, found, commits } of results) {
+	for (const { at, found, refused, commits } of results) {
 		const [live, trial, merged] = commits.map((): Files => Object.fromEntries(PATHS.map((path) => [path, texts.shift() ?? ''])));
 		if (found.decks.some(({ both, segments }) => both || segments.some((row) => row.both))) count.both++;
 		else {
 			count.free++;
-			wrong.push(...misses(found, live, trial, merged).map((text) => [at, cases[at].done.live, cases[at].done.trial, text].join(' | ')));
+			wrong.push(...[...misses(found, live, trial, merged), ...(refused ? ['반영이 거절한다'] : [])]
+				.map((text) => [at, cases[at].done.live, cases[at].done.trial, text].join(' | ')));
 		}
 	}
 	expect(wrong, JSON.stringify(count)).toEqual([]);

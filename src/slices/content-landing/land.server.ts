@@ -1,6 +1,7 @@
 /** 큐 안에서 고정한 두 커밋의 검사·반영과, 게시 전에 끊긴 작업의 복구를 잇는다. */
 import { mergeCommits, readExperiment } from './land-merge.server.ts';
 import { drawnLooks, withFormerLooks, withoutLooks } from './land-takes.server.ts';
+import type { StrayFile } from './merged-deck.server.ts';
 import type { KeepLooks, KeptLooks } from './ports.ts';
 import { writerRefusal } from './writer-guard.server.ts';
 export { mergeCommits, type MergeReport } from './land-merge.server.ts';
@@ -44,6 +45,8 @@ export type LandReport = {
 	source: string | null;
 	commit: string | null;
 	paths: string[];
+	/** 합칠 수 없는 파일이다. strays는 그 가운데 Git이 충돌로 보지 않는 덱이다. */
+	conflicts?: { paths: string[]; strays: StrayFile[] };
 	problem: WriteResult['problem'] | 'branch' | 'unrelated' | 'merge' | 'validation' | 'prepare' | 'apply' | 'recovery';
 } & Partial<KeptLooks>;
 
@@ -76,9 +79,10 @@ export async function landCommit<C extends Candidate>(
 async function land<C extends Candidate>(
 	root: string, expected: string, source: string, ports: LandPorts<C>, detailed = false
 ): Promise<LandReport> {
-	const merged = await mergeCommits({ root, ours: expected, theirs: source });
-	const report = { ...merged, expected, head: expected, source, paths: [] };
-	const plain = merged.commit;
+	const merged = await mergeCommits({ root, ours: expected, theirs: source, decks: 'checked' });
+	const { commit: plain, problem } = merged;
+	const report: LandReport = { expected, head: expected, source, commit: plain, paths: [], problem };
+	if (merged.problem === 'merge') return { ...report, conflicts: { paths: merged.paths, strays: merged.strays } };
 	if (plain === null || plain === expected) return report;
 	const { keepLooks } = ports;
 	if (!detailed || !keepLooks) return enter(report, plain, ports, detailed);

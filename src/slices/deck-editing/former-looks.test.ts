@@ -38,7 +38,7 @@ async function land(before: DeckJson, after: DeckJson, answers: SceneCodes = cod
 }
 
 describe('남기는 구간', () => {
-	it('값을 고친 구간에만 앞 모습이 남고, 이름표는 앞에 쓰던 쪽이 갖고 새 모습은 다음 번호를 받는다', async () => {
+	it('값을 고친 구간에만 앞 모습이 남고, 이름표는 앞에 쓰던 쪽이, 구간의 id 는 이어서 고칠 새 모습이 갖는다', async () => {
 		const before = deck(row('one', '앞', { notes: '앞 노트', enter: { kind: 'fade' } }), row('two'));
 		const { deck: after, segments, unkept } = await land(before, deck(row('one', '뒤'), row('two'), row('three')));
 		expect(segments).toEqual(['one']);
@@ -47,8 +47,9 @@ describe('남기는 구간', () => {
 		expect(lookOf(first)).toEqual(look('뒤'));
 		expect(first.takes).toEqual([
 			{ id: expect.any(String), name: '버전 1', made: MADE, at: SCENES, ...look('앞', { notes: '앞 노트', enter: { kind: 'fade' } }) },
-			{ id: expect.any(String), name: '버전 2', made: MADE, use: true }
+			{ id: 'one', name: '버전 2', made: MADE, use: true }
 		]);
+		expect(first.takes?.[0]?.id).not.toBe('one');
 		expect(rest).toEqual([row('two'), row('three')]);
 	});
 
@@ -124,14 +125,15 @@ describe('이미 있는 버전', () => {
 		]);
 	});
 
-	it('쓰던 버전을 고쳤으면 그 이름표가 앞 모습에 남는다', async () => {
+	it('쓰던 버전을 고쳤으면 그 이름표는 앞 모습에 남고, id 는 실험이 이어서 고칠 새 모습에 남는다', async () => {
 		const before = deck(row('one', '앞', { takes: [kept('a', '처음'), used('b', { why: '크게 보인다' })] }));
 		const after = deck(row('one', '뒤', { takes: [kept('a', '처음'), used('b', { why: '크게 보인다' })] }));
 		const { deck: found } = await land(before, after);
 		expect(found?.segments[0]?.takes).toEqual([
-			kept('a', '처음'), { id: 'b', name: '이름 b', why: '크게 보인다', at: SCENES, ...look('앞') },
-			{ id: expect.any(String), name: '버전 3', made: MADE, use: true }
+			kept('a', '처음'), { id: expect.any(String), name: '이름 b', why: '크게 보인다', at: SCENES, ...look('앞') },
+			{ id: 'b', name: '버전 3', made: MADE, use: true }
 		]);
+		expect(new Set(found?.segments[0]?.takes?.map(({ id }) => id)).size).toBe(3);
 	});
 
 	it('실험에서 새로 지은 버전을 쓰면 그 이름표는 새 모습의 것이다', async () => {
@@ -163,7 +165,9 @@ describe('짝', () => {
 		expect(next).toEqual(expect.any(String));
 		expect(['loop', 'first']).not.toContain(next);
 		expect(takes).toEqual([['first', 'loop', next], ['first', 'loop', next], undefined]);
-		const back = useTakes(found?.segments ?? [], 'one', 'now', { sceneOf: ({ scene }) => scene, commit: MERGED });
+		const former = found?.segments[0]?.takes?.[1]?.id ?? '';
+		expect(found?.segments[0]?.takes?.map(({ id }) => id)).toEqual(['old', former, 'now']);
+		const back = useTakes(found?.segments ?? [], 'one', former, { sceneOf: ({ scene }) => scene, commit: MERGED });
 		if ('refused' in back) throw new Error(back.refused);
 		expect(back.map((segment) => segment.props['title'])).toEqual(['앞1', '앞2', 'three']);
 		const forth = useTakes(back, 'two', back[1]?.takes?.[2]?.id ?? '', { sceneOf: ({ scene }) => scene, commit: MERGED });
