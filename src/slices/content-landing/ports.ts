@@ -156,6 +156,9 @@ export type RequestPorts = {
 		{ ok: true; request: RequestBody; bytes: Uint8Array | null } | { ok: false; issues: SourceIssue[] }
 	>;
 	folder(workspace: string | null, root: string): Promise<{ requests: readonly LibraryFile[]; rows: RequestRow[] }>;
+	/** 지금 알림 판이다. 감시하지 않는 작업 공간에는 없다. */
+	eventRevision?(): string;
+	workspaceEventRevision?(name: string): string | undefined;
 	changed(target: { deck: string | null; id: string }): void;
 	workspaceChanged(name: string, target: { deck: string | null; id: string }): void;
 	workspaceListChanged(name: string): void;

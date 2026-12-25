@@ -38,7 +38,8 @@ it('커밋 없는 결과, 알 수 없는 상태, 불완전한 장면과 모순�
 	for (const reply of [
 		{ state: 'shot', file: '/out' }, { state: 'shot', commit, file: 'relative' },
 		{ state: 'checked', commit, errors: [1] }, { state: 'ok', commit },
-		{ state: 'scenes', commit, scenes: [{ id: 'title' }] },
+		{ state: 'scenes', commit, scenes: [{ id: 'title' }], failedPins: [], samePins: [] }, { state: 'scenes', commit, scenes: [] },
+		{ state: 'scenes', commit, scenes: [], failedPins: ['card@' + commit], samePins: [] },
 		{ state: 'updated', commit, active: false, unresolved: [{ kind: 'text', path: 'a' }] }
 	]) expect(readExperimentCommandResponse(reply)).toBeNull();
 });

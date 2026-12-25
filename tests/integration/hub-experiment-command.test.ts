@@ -212,7 +212,7 @@ it('조회는 메타와 테마 오류를 JSON에 싣고 검사와 촬영은 저�
 		beats: [0.5, 1], beatDur: 600, continuable: false
 	};
 	// 커밋에 묶은 장면은 그것을 적은 덱만 쓴다. 고를 목록에는 없다
-	accept({ state: 'scenes', commit, scenes: [scene, { ...scene, id: `${scene.id}@${'c'.repeat(40)}` }] });
+	accept({ state: 'scenes', commit, scenes: [scene, { ...scene, id: `${scene.id}@${'c'.repeat(40)}` }], failedPins: [], samePins: [] });
 	expect(JSON.parse((await cli(['scenes'])).stdout)).toEqual({ commit, scenes: [{ ...scene, beatCount: 2 }] });
 	const error = { theme: 'broken', rule: 'theme-var', message: '색 이름 확인' };
 	accept({ state: 'themes', commit, themes: ['default'], themeErrors: [error] });

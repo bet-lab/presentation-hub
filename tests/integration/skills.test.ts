@@ -99,6 +99,14 @@ describe('스킬의 글과 예제', () => {
 		}
 	});
 
+	it('버전 안내가 바꾼 뒤 덱을 검사하게 하고, 복사한 장면의 이름을 원본 장면에서 짓게 한다', async () => {
+		const text = await readFile(join(SKILLS, 'authoring-decks', 'SKILL.md'), 'utf8');
+		expect(text).toMatch(/^hub deck take use forum .+\nhub deck check forum$/m);
+		const copies = [...text.matchAll(/`hub scenes copy (\S+) (\S+)`/g)].map(([, from, to]) => [from, to]);
+		expect(copies).toEqual([['<scene>', '<original>--<variant>'], ['<scene>@<commit>', '<original>--<variant>']]);
+		for (const phrase of ['`dup--big` is named `dup--<variant>`', '`.css` warning']) expect(text).toContain(phrase);
+	});
+
 	it('흡수 스킬의 참조 글과 나란히 보기 주소가 같은 공개 묶음의 조각과 두 후보를 가리킨다', async () => {
 		const text = await readFile(join(SKILLS, 'absorbing-themes', 'SKILL.md'), 'utf8');
 		const root = join(HUB, 'examples/content');

@@ -46,7 +46,7 @@ export function createAssetService(access: ResourceAccess, library?: LibraryPort
 		const path = libraryResource({ collection: 'items', id: data.source })?.path;
 		if (!path) return refused(400, '원래 항목을 확인해 주세요.');
 
-		return access.write(name, async ({ writer, tx, head }) => {
+		return access.write(name, ['library'], async ({ writer, tx, head }) => {
 			if (request.signal.aborted) return cancelled();
 			const files = await readTransferFiles(await bindCheckout(writer), head, 'library');
 			const source = files.library.find((file) => file.path === path);

@@ -50,7 +50,7 @@ async function fixture(extra: { startBlocked?: boolean; compare?: LiveVerifier['
 			const [id, event, data] = part.split('\n');
 			expect(id).toMatch(/^id: (greeting:)?[a-f0-9-]{36}$/);
 			return { event: event.slice(7), data: JSON.parse(data.slice(6)) };
-		}));
+		}).filter(({ event }) => event !== 'subscribed'));
 	return { live, root, barrier, cacheDir, dataDir, open, events, notifier, publish };
 }
 
@@ -322,7 +322,7 @@ it('진행 중인 실제 굽기를 취소하고 파일 교체가 끝나면 완�
 	expect(await readFile(join(dataDir, 'bakes', id, 'latest/deck.html'), 'utf8')).toContain('"title":"최종"');
 });
 
-it('구독 직전 알림의 판을 인사에 붙이고, 인사보다 먼저 보낸 실제 알림은 각각 새 판을 쓴다', async () => {
+it('구독 직전 알림의 판을 인사보다 먼저 바로 보내고 인사에도 붙이며, 인사보다 먼저 보낸 실제 알림은 각각 새 판을 쓴다', async () => {
 	const notifier = createNotifier();
 	onTestFinished(notifier.close);
 	const before = notifier.revision();
@@ -339,6 +339,7 @@ it('구독 직전 알림의 판을 인사에 붙이고, 인사보다 먼저 보�
 	await greeting.promise;
 	notifier.close();
 	expect(await stream).toBe([
+		'id: greeting:' + subscribed, 'event: subscribed', 'data: {}', '',
 		'id: ' + library, 'event: library', 'data: 2', '',
 		'id: ' + decks, 'event: decks', 'data: 3', '',
 		'id: greeting:' + subscribed, 'event: build', 'data: 0', '', ''

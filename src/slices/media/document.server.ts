@@ -63,6 +63,29 @@ export async function documentFormat(bytes: Uint8Array): Promise<MediaType | Uns
 	return new UnsupportedFormat();
 }
 
+// 문서 하나에 해시와 형식 이름만 남는다. 참고 원본보다 넉넉하게 두되 끝없이 늘지 않게 한다.
+const JUDGED_LIMIT = 512;
+
+/**
+ * 통과한 문서의 형식을 바이트의 해시로 기억한다. 수십 MB의 추출 원문은 판정하는 몇 초 동안 서버 전체를 세우므로, 저장할 때마다 같은
+ * 바이트를 다시 판정하지 않는다. 기억은 프로세스 안에만 있어 판정 규칙을 고친 서버는 처음부터 다시 판정한다. 통과하지 못한 답은 메모리가
+ * 모자란 때처럼 바이트와 무관할 수 있어 남기지 않는다.
+ */
+const judged = new Map<string, MediaType>();
+
+/** sha256은 호출자가 바로 이 바이트에서 방금 계산한 값이어야 한다. */
+export async function hashedFormat(sha256: string, bytes: Uint8Array): Promise<MediaType | UnsupportedFormat> {
+	const type = judged.get(sha256) ?? await documentFormat(bytes);
+	if (type instanceof UnsupportedFormat) return type;
+	judged.delete(sha256);
+	judged.set(sha256, type);
+	for (const old of judged.keys()) {
+		if (judged.size <= JUDGED_LIMIT) break;
+		judged.delete(old);
+	}
+	return type;
+}
+
 /** 열린 일반 파일을 제한된 크기만 읽는다. 검증한 사본만 반환해 응답 전에 경로를 다시 열지 않는다. */
 export async function readDocumentFile(file: FileHandle, hash: MediaHash) {
 	const info = await file.stat({ bigint: true });
@@ -77,6 +100,6 @@ export async function readDocumentFile(file: FileHandle, hash: MediaHash) {
 	const after = await file.stat({ bigint: true });
 	if (after.ctimeNs !== info.ctimeNs || after.size !== info.size ||
 		createHash('sha256').update(bytes).digest('hex') !== hash.hex) return null;
-	const type = await documentFormat(bytes);
+	const type = await hashedFormat(hash.hex, bytes);
 	return type instanceof UnsupportedFormat ? null : { bytes, type };
 }
