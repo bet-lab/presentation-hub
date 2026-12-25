@@ -215,11 +215,18 @@ for (const mode of ['inline', 'folder'] as const) {
 			await at(page, 5, presenter);
 			await presenter.keyboard.press('ArrowRight');
 			await at(page, 6, presenter);
+			const clock = async (): Promise<number> =>
+				((await presenter.locator('.ph-presenter-clock').textContent()) ?? '').split(':').reduce((sum, part) => sum * 60 + Number(part), 0);
+			await expect.poll(clock).toBeGreaterThanOrEqual(4);
+			const shown = await clock();
+			const since = Date.now();
 			await page.reload();
 			await ready(page);
 			// 이전 연결의 마지막 자리에 기대지 않고 새 문서에서 연 자리까지 받았는지 본다.
 			await page.keyboard.press('ArrowLeft');
 			await at(page, 5, presenter);
+			// 파일로 연 문서도 다시 불러온 때가 아니라 처음 연 때부터 센다
+			await expect.poll(async () => shown + (Date.now() - since) / 1000 - (await clock())).toBeLessThan(2);
 			await presenter.reload();
 			await at(page, 5, presenter);
 			await preview(presenter, 'now', COLUMNS);
