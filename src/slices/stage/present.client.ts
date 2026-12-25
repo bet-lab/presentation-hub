@@ -152,10 +152,10 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 	let warmUp: WarmUp | null = null;
 	/** 발표 도중에 닫히기 전에 묻는 일. 발표 문서가 덱을 연 동안만 있다 */
 	let leaving: LeaveGuard | null = null;
-	/** 닿은 자리에서 미리 받기를 잇는다 */
-	const warm = (): void => {
+	/** 미리 받기에 선 구간이나 가는 구간을 알린다. 이동을 시작했을 때의 자리는 이미 가는 자리다 */
+	const warm = (step: 'stand' | 'leave'): void => {
 		const position = o.decks.position();
-		if (position !== null) warmUp?.stand(position.segment);
+		if (position !== null) warmUp?.[step](position.segment);
 	};
 	/** 화면 가리기. 발표 문서가 덱을 연 동안만 있다 */
 	let cover: ScreenCover | null = null;
@@ -185,7 +185,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 			began: (move) => {
 				const position = o.decks.position();
 				if (position !== null) clock?.stood(position.at);
-				warmUp?.leave();
+				warm('leave');
 				if (position !== null) leaving?.moved(position.at);
 				awake?.renew();
 				controls?.moved();
@@ -199,12 +199,12 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 			// 해시를 먼저 적는다. ready 를 기다리던 쪽이 깨어 주소를 읽을 때 이미 그 자리다
 			arrived: (at) => {
 				remember?.();
-				warm();
+				warm('stand');
 				o.capture.arrived(at);
 			},
 			failed: (at, outcome) => {
 				remember?.();
-				warm();
+				warm('stand');
 				o.capture.failed(at, outcome);
 			},
 			rejected,

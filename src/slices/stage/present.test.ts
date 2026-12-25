@@ -138,6 +138,15 @@ describe('발표 문서: 시작', () => {
 		expect(captured.timers()).not.toContain(WARM_UP_REST_MS);
 	});
 
+	it('미리 받을 파일은 지금 선 구간으로 가린다. 무대가 올린 앞뒤 구간의 파일이면 받지 않는다', async () => {
+		const boot = { ...deckBoot('present'), deck: { v: 1, id: 'demo', segments: [{ scene: 'a' }, { scene: 'a' }, { scene: 'a', props: { image: 'media:' + '1'.repeat(64) } }] } };
+		const far = await presenting(0, { boot });
+		expect(far.timers()).toContain(WARM_UP_REST_MS);
+		far.close();
+		const near = await presenting(2, { boot });
+		expect(near.timers()).not.toContain(WARM_UP_REST_MS);
+	});
+
 	it('장면은 mode 로 present 를 받는다', async () => {
 		const h = await presenting(1);
 		tap('ArrowLeft');
