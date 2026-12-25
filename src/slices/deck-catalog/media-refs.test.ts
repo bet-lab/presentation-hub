@@ -35,6 +35,16 @@ describe('readDeckMediaRefs', () => {
 		]);
 	});
 
+	it('쓰지 않는 버전이 가리키는 매체도 그 구간의 것으로 모은다', () => {
+		const takes = [
+			{ id: 'a', name: '첫 그림', scene: 'title', props: { image: `media:${B}`, cover: `media:${A}` } }, { id: 'b', name: '새 그림', use: true }, null
+		];
+		expect(readDeckMediaRefs(deck([{ id: 'one', props: { image: `media:${A}` }, takes }, { id: 'odd', props: {}, takes: 'x' }]))).toEqual([
+			{ segment: 'one', sha256: A },
+			{ segment: 'one', sha256: B }
+		]);
+	});
+
 	it('매체 참조 꼴이 아닌 글은 세지 않는다', () => {
 		const props = {
 			a: `media:${A.toUpperCase()}`,

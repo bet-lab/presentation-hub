@@ -117,3 +117,10 @@ it('목록과 객체가 섞인 구간에서 마지막 props의 파일만 해시�
 		expect([...pendingFiles(JSON.stringify(deck), files).keys()].sort(), 'seed ' + seed).toEqual(present);
 	}
 });
+
+it('쓰지 않는 버전에만 남은 파일도 덱 파일이 가리키므로 함께 보낸다', () => {
+	const [used, kept, gone] = ['a', 'b', 'c'].map((letter) => 'media:' + letter.repeat(64));
+	const files = new Map([used, kept, gone].map((key) => [key, new File([key], 'test')]));
+	const takes = [{ id: 'one', use: true }, { id: 'two', notes: gone, props: { image: kept } }];
+	expect([...pendingFiles(JSON.stringify({ segments: [{ takes }, { props: { image: used } }] }), files).keys()].sort()).toEqual([used, kept]);
+});
