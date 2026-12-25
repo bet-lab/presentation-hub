@@ -2,8 +2,9 @@
 import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { dirname, join } from 'node:path';
-import { afterEach, describe, expect, it, onTestFinished } from 'vitest';
-import { openWriteTransaction } from '../../src/slices/content-landing/index.server.ts';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { inWriteQueue } from '../../src/platform/write-queue.server.ts';
+import { openWriteTransaction, type WriteProgress } from '../../src/slices/content-landing/index.server.ts';
 import { tempDir } from '../helpers/build.ts';
 import { gitIn } from '../helpers/content-repo.ts';
 
@@ -11,9 +12,10 @@ const original = { openSync: fs.openSync, lstatSync: fs.lstatSync };
 afterEach(() => {
 	Object.assign(fs, original);
 	syncBuiltinESMExports();
+	vi.useRealTimers();
 });
 
-async function setup(names: readonly string[], ignored = '') {
+async function setup(names: readonly string[], ignored = '', progress?: WriteProgress) {
 	const { dir, cleanup } = await tempDir('hub-compare-');
 	onTestFinished(cleanup);
 	const root = join(dir, 'live');
@@ -29,7 +31,7 @@ async function setup(names: readonly string[], ignored = '') {
 	await git('config', 'maintenance.auto', 'false');
 	await git('add', '-Af');
 	await git('commit', '-qm', 'seed');
-	const tx = await openWriteTransaction({ root, commonDir: at('.git'), branch: 'main' });
+	const tx = await openWriteTransaction({ root, commonDir: at('.git'), branch: 'main' }, progress);
 	/** 마지막 파일을 여는 순간에 바깥의 편집을 끼워 넣는다. 앞의 파일은 모두 읽은 뒤다. */
 	const during = (last: string, edit: () => void) => {
 		let pending = true;
@@ -152,7 +154,6 @@ describe('라이브 전체 대조', () => {
 	it('파일이 많아도 서버의 다른 일을 오래 막지 않고 폴더를 파일마다 다시 확인하지 않는다', async () => {
 		const names = Array.from({ length: 3000 }, (_, i) => `library/pages/${i % 3}/${i}.json`);
 		const { at, tx } = await setup(names);
-		await tx.inspect();
 		const checked: unknown[] = [];
 		let opened = 0;
 		let held = 0;
@@ -179,5 +180,118 @@ describe('라이브 전체 대조', () => {
 		// 다른 일이 한 번도 끼어들지 못하면 모든 파일을 잇달아 연다.
 		expect(longest).toBeLessThan(names.length / 2);
 		expect(checked.length).toBeLessThan(10);
+	});
+});
+
+const HOUR = 60 * 60 * 1000;
+
+/** 내용 파일을 연 횟수를 센다. 가장 늦게 바뀐 파일을 기준으로 시계를 맞추고, 그 뒤로는 손으로만 움직인다. */
+async function counted(progress?: WriteProgress) {
+	const o = await setup(files, '', progress);
+	let opened: string[] = [];
+	fs.openSync = ((...args: Parameters<typeof fs.openSync>) => {
+		const path = String(args[0]);
+		if (path.startsWith(o.root + '/') && !path.startsWith(o.at('.git/'))) opened.push(path.slice(o.root.length + 1));
+		return original.openSync(...args);
+	}) as typeof fs.openSync;
+	syncBuiltinESMExports();
+	vi.useFakeTimers({ toFake: ['Date'], now: Math.max(...files.map((name) => fs.statSync(o.at(name)).ctimeMs)) + 1000 });
+	return {
+		...o,
+		later: (ms: number) => { vi.setSystemTime(Date.now() + ms); },
+		reads() {
+			const seen = opened;
+			opened = [];
+			return seen;
+		}
+	};
+}
+
+describe('확인한 파일의 재사용', () => {
+	it('방금 놓은 파일은 다시 읽고, 그 뒤로는 그대로인 파일을 읽지 않으며, 하루가 지나거나 시계가 뒤로 가면 모두 다시 읽는다', async () => {
+		const { tx, later, reads } = await counted();
+		const round = async () => {
+			expect((await tx.inspect()).problem).toBeNull();
+			return reads();
+		};
+		expect(await round()).toEqual(files);
+		expect(await round()).toEqual(files);
+		later(HOUR);
+		expect(await round()).toEqual(files);
+		expect(await round()).toEqual([]);
+		later(23 * HOUR);
+		expect(await round()).toEqual([]);
+		later(HOUR);
+		expect(await round()).toEqual(files);
+		expect(await round()).toEqual([]);
+		later(-2 * HOUR);
+		expect(await round()).toEqual(files);
+	});
+
+	it.each<[string, (o: { at: (name: string) => string; dir: string }) => void]>([
+		['같은 길이로 고치고 수정 시각을 되돌린 파일', ({ at }) => {
+			const { atime, mtime } = fs.statSync(at('a/one.txt'));
+			fs.writeFileSync(at('a/one.txt'), 'SEED a/one.txt');
+			fs.utimesSync(at('a/one.txt'), atime, mtime);
+		}],
+		['길이와 수정 시각이 같은 다른 파일로 바꿔치기한 파일', ({ at, dir }) => {
+			const { atime, mtime } = fs.statSync(at('a/one.txt'));
+			fs.writeFileSync(join(dir, 'other.txt'), 'SEED a/one.txt');
+			fs.utimesSync(join(dir, 'other.txt'), atime, mtime);
+			fs.renameSync(join(dir, 'other.txt'), at('a/one.txt'));
+		}],
+		['모드만 바꾼 파일', ({ at }) => fs.chmodSync(at('a/one.txt'), 0o755)],
+		['같은 원문을 가리키는 심볼릭 링크로 바꾼 파일', ({ at, dir }) => {
+			fs.renameSync(at('a/one.txt'), join(dir, 'one.txt'));
+			fs.symlinkSync(join(dir, 'one.txt'), at('a/one.txt'));
+		}],
+		['이름이 둘이 된 파일', ({ at, dir }) => fs.linkSync(at('a/one.txt'), join(dir, 'twin.txt'))],
+		['지운 파일', ({ at }) => fs.unlinkSync(at('a/one.txt'))]
+	])('읽지 않고 지나칠 수 있던 파일도 바뀌면 찾는다. %s', async (_, edit) => {
+		const { root, at, tx, later, reads } = await counted();
+		later(HOUR);
+		await tx.inspect();
+		reads();
+		expect((await tx.inspect()).problem).toBeNull();
+		expect(reads()).toEqual([]);
+		edit({ at, dir: dirname(root) });
+		const found = await tx.inspect();
+		expect(found).toMatchObject({ problem: 'external', paths: ['a/one.txt'] });
+		// 바뀐 채로 두면 다음 대조도 원문을 다시 읽어 같은 차이를 낸다.
+		expect(await tx.inspect()).toEqual(found);
+	});
+
+	it('커밋이 앞으로 가면 디스크에 남은 옛 원문을 기억으로 같다고 보지 않는다', async () => {
+		const { root, at, tx, later } = await counted();
+		later(HOUR);
+		await tx.inspect();
+		const git = gitIn(root);
+		fs.writeFileSync(at('b/three.txt'), '새 원문');
+		await git('commit', '-qam', '새 버전');
+		fs.writeFileSync(at('b/three.txt'), 'seed b/three.txt');
+		later(HOUR);
+		const found = await tx.inspect();
+		expect(found).toMatchObject({ problem: 'external', paths: ['b/three.txt'] });
+		expect(found.changes.map(({ bytes }) => bytes && Buffer.from(bytes).toString())).toEqual(['seed b/three.txt']);
+	});
+
+	it('저장은 브랜치를 옮기기 직전에 앞에서 확인한 파일도 모두 다시 읽는다', async () => {
+		const steps = new Map<string, string[]>();
+		let reads = (): string[] => [];
+		const o = await counted(async (step) => { steps.set(step, [...steps.get(step) ?? [], ...reads()]); });
+		reads = o.reads;
+		o.later(HOUR);
+		const { head } = await o.tx.inspect();
+		o.reads();
+		const saved = await inWriteQueue(() => o.tx.save({
+			expected: head, message: '저장', changes: [{ path: 'b/three.txt', bytes: Buffer.from('새 원문') }]
+		}));
+		expect(saved.problem).toBeNull();
+		expect(fs.readFileSync(o.at('b/three.txt'), 'utf8')).toBe('새 원문');
+		expect(steps.get('candidate')).toEqual([]);
+		expect(steps.get('recorded')).toEqual([]);
+		expect(steps.get('moved')).toEqual(files);
+		const after = [...steps].filter(([step]) => !['candidate', 'recorded', 'moved'].includes(step)).flatMap(([, names]) => names);
+		expect(new Set([...after, ...o.reads()])).toEqual(new Set(['b/three.txt']));
 	});
 });
