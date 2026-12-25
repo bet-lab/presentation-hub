@@ -86,6 +86,6 @@
 				</Tooltip.Root>
 			{/each}
 		</ToggleGroup.Root>
-		<Button disabled={!oncreate} onclick={(e) => oncreate?.(e.currentTarget)}>새 덱</Button>
+		<Button data-new-deck disabled={!oncreate} onclick={(e) => oncreate?.(e.currentTarget)}>새 덱</Button>
 	</div>
 </div>

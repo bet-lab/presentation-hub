@@ -435,7 +435,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 	});
 	const { library, themes } = createLibraryService(access, ports.library, ports.assets);
 	const assets = createAssetService(access, ports.library, ports.assets);
-	const decks = createDeckService(access, ports.decks);
+	const decks = createDeckService(access, ports.decks, ports.requests);
 	const { requests, requestReply } = createRequestService(access, ports.requests, experiments?.byName);
 
 	const close = async () => {

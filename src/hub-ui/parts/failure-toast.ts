@@ -5,11 +5,11 @@ import { toast } from 'svelte-sonner';
 /**
  * 실패를 알린다. message 는 무엇이 실패했는지 '-습니다'로 맺은 문장이고, retry 는 단추를 누르면 부를 함수다.
  * 단추의 글은 action 이고, 주지 않으면 '다시 하기'다(다시 하는 일이 문서를 다시 읽는 것이면 그 동작을 부르는 글을 준다).
- * 같은 문장의 알림이 떠 있으면 새로 쌓지 않고 그 알림을 바꾼다
+ * 같은 문장의 알림이 떠 있으면 새로 쌓지 않고 그 알림을 바꾼다. 문장이 같아도 다른 일이면 id 를 따로 준다
  */
-export function showFailure(message: string, retry: () => void, action = '다시 하기'): void {
+export function showFailure(message: string, retry: () => void, action = '다시 하기', id = message): void {
 	toast.error(message, {
-		id: message,
+		id,
 		duration: Number.POSITIVE_INFINITY,
 		closeButton: true,
 		action: { label: action, onClick: retry }

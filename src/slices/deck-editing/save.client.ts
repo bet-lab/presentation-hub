@@ -14,6 +14,7 @@ export type { DeckSaveState, SaveOperation };
 const GATHER_MS = 500;
 const TOO_LARGE = '저장할 덱이 512 KiB를 넘습니다.';
 const READ_FAILED = '덱과 판 정보를 다시 읽지 못했습니다.';
+const GONE = '덱이 지워졌습니다. 되돌리면 이어서 편집할 수 있습니다.';
 const UNKNOWN_WRITE = '저장 결과를 확인하지 못했습니다. 서버에 연결한 뒤 다시 시도해 주세요.';
 const READ_ONLY = '이 작업 공간에서는 덱을 저장할 수 없습니다.';
 const HELD = '외부 변경이 있어 저장을 잠시 멈췄습니다. 그 변경을 커밋하거나 검토하면 이어서 저장합니다.';
@@ -51,6 +52,56 @@ export async function createDeckFile(
 	}
 }
 
+/** 화면이 읽은 판일 때만 지운다. 답을 받지 못해도 다시 보내지 않고 목록에서 확인하게 한다. */
+export async function deleteDeckFile(
+	input: DeckAddress & { etag: string; signal: AbortSignal; request?: typeof fetch }
+): Promise<{ ok: true; commit: string } | { ok: false; message: string }> {
+	const url = deckUrl(input);
+	const tag = SaveTag.parse(input.etag);
+	const { signal, request = fetch } = input;
+	const fallback = '덱을 지우지 못했습니다.';
+	const unknown = '덱이 지워졌는지 확인하지 못했습니다. 목록을 확인해 주세요.';
+	if (!url || !tag || signal.aborted) return { ok: false, message: fallback };
+	try {
+		const response = await request(url, {
+			method: 'DELETE', redirect: 'error', signal,
+			// 본문이 없어도 형식을 적는다. SvelteKit은 형식 없는 DELETE를 폼 전송으로 보고 거절한다.
+			headers: { 'Content-Type': 'application/octet-stream', 'If-Match': tag.text }
+		});
+		const raw: unknown = await response.json().catch(() => null);
+		if (response.status === 200 && raw && typeof raw === 'object' && 'commit' in raw && typeof raw.commit === 'string') {
+			return { ok: true, commit: raw.commit };
+		}
+		if (response.ok || response.status >= 500) return { ok: false, message: unknown };
+		return { ok: false, message: readFailure(raw, fallback) };
+	} catch {
+		return { ok: false, message: unknown };
+	}
+}
+
+/** 지운 커밋 하나를 되돌린다. 그 뒤의 다른 저장은 그대로 남는다. */
+export async function restoreDeckFile(
+	input: DeckAddress & { commit: string; signal: AbortSignal; request?: typeof fetch }
+): Promise<{ ok: true; etag: string } | { ok: false; message: string }> {
+	const url = deckUrl(input);
+	const { commit, signal, request = fetch } = input;
+	const fallback = '덱을 되돌리지 못했습니다.';
+	const unknown = '덱을 되돌렸는지 확인하지 못했습니다. 목록을 확인해 주세요.';
+	if (!url || signal.aborted) return { ok: false, message: fallback };
+	try {
+		const response = await request(url, {
+			method: 'POST', redirect: 'error', signal, body: JSON.stringify({ undelete: commit }),
+			headers: { 'Content-Type': 'application/json', 'If-None-Match': '*' }
+		});
+		const tag = SaveTag.parse(response.headers.get('etag'));
+		if (response.status === 201 && tag) return { ok: true, etag: tag.text };
+		if (response.ok || response.status >= 500) return { ok: false, message: unknown };
+		return { ok: false, message: readFailure(await response.json().catch(() => null), fallback) };
+	} catch {
+		return { ok: false, message: unknown };
+	}
+}
+
 /** 모으는 시간을 새 입력마다 연장하지 않는다. 호출자는 탭을 떠날 때 반환값을 부른다. */
 function schedule(ms: number, run: () => void) {
 	const timer = setTimeout(run, ms);
@@ -69,6 +120,8 @@ export function createDeckSave(port: SavePort) {
 	let probing = false;
 	/** 마지막 조회가 서버 오류나 응답 유실로 끝났다. 거절과 달리 저절로 풀릴 수 있어 probe가 다시 묻는다. */
 	let unread = false;
+	/** 열어 둔 덱이 지워졌다. 되돌아오면 그동안의 편집을 이어서 저장한다. */
+	let gone = false;
 	let quiet = false;
 	let cancel: (() => void) | null = null;
 	let running = false;
@@ -113,25 +166,28 @@ export function createDeckSave(port: SavePort) {
 	/** 뒤늦은 GET은 읽는 도중 확정된 연산도 대조한다. 더 새 알림이 있으면 그 조회로 넘긴다. */
 	async function read(address: string) {
 		readRequested = false;
-		const recovered = unread;
+		const recovered = unread || gone;
 		try {
 			const response = await request(address, { cache: 'no-store', redirect: 'error', signal });
 			if (signal.aborted || readRequested) return;
 			if (response.status !== 200) {
 				unread = response.status >= 500;
+				gone = current !== null && response.status === 404 && response.headers.get('x-deck-missing') === '1';
+				// 지워져서 거절된 저장은 바깥 판과 어긋난 것이 아니다.
+				if (gone) stale = false;
 				if (response.status === 403) {
 					writable = false;
 					held = null;
 				}
 				const raw: unknown = await response.json().catch(() => null);
-				if (!signal.aborted && !readRequested) readError = readFailure(raw, READ_FAILED);
+				if (!signal.aborted && !readRequested) readError = gone ? GONE : readFailure(raw, READ_FAILED);
 				return;
 			}
 			const bytes = await response.arrayBuffer();
 			if (signal.aborted || readRequested) return;
 			const file = readRevision(bytes, response.headers, port);
 			if (!file) {
-				unread = false;
+				unread = gone = false;
 				readError = READ_FAILED;
 				return;
 			}
@@ -153,7 +209,7 @@ export function createDeckSave(port: SavePort) {
 			writable = file.writable;
 			held = file.held;
 			readError = null;
-			unread = stale = sceneChange = false;
+			unread = gone = stale = sceneChange = false;
 			if (replace) port.replace(file.deck);
 		} catch {
 			if (!signal.aborted && !readRequested) {
@@ -256,11 +312,11 @@ export function createDeckSave(port: SavePort) {
 	}
 
 	/**
-	 * 외부 변경은 허브 밖에서 풀리고, 끊긴 저장은 서버가 스스로 복구하므로 알림이 오지 않는다. 잠겼거나 읽지 못한 동안에만
+	 * 외부 변경은 허브 밖에서 풀리고, 끊긴 저장은 서버가 스스로 복구하므로 알림이 오지 않는다. 잠겼거나 읽지 못했거나 덱이 지워진 동안에만
 	 * 화면을 흔들지 않고 물어보고, 판이나 잠긴 곳이 달라졌거나 다시 읽을 수 있을 때만 보통 조회로 넘긴다.
 	 */
 	async function probe() {
-		if (!url || !(held || unread) || running || probing || signal.aborted) return;
+		if (!url || !(held || unread || gone) || running || probing || signal.aborted) return;
 		probing = true;
 		try {
 			const response = await request(url, { cache: 'no-store', redirect: 'error', signal });

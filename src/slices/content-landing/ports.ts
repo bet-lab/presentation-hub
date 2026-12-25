@@ -82,6 +82,8 @@ export type DeckSavePorts = {
 	media?: EditorMediaPorts;
 	summary(operations: string | null): string | null;
 	idIssue(id: string): DeckIssue | null;
+	/** 이력의 두 원문에서 달라진 구간과 설정이다. 앞 덱이 없으면 before가 null이고, 덱으로 읽을 수 없는 원문이면 답이 null이다. */
+	difference(before: string | null, after: string): { added: string[]; removed: string[]; changed: string[]; moved: string[]; settings: string[] } | null;
 	encode(input: { id: string; text: string; create: boolean; from?: string }, name?: string): Promise<
 		{ ok: true; bytes: Uint8Array } | { ok: false; issues: DeckIssue[] }
 	>;
