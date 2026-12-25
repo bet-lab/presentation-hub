@@ -19,6 +19,7 @@ import {
 	StateMessage
 } from './message.model.ts';
 import {
+	ClockWaiting,
 	CommandSeq,
 	DeckInput,
 	Elapsed,
@@ -40,6 +41,8 @@ const StateShape = v.object({
 	rev: v.number(),
 	at: v.number(),
 	total: v.number(),
+	// 아직 재지 않는다. 그때 elapsedMs 는 0 이라, 이 칸을 모르는 앞 문서도 상태를 읽는다
+	clockWaiting: v.optional(v.literal(true)),
 	time: v.number(),
 	elapsedMs: v.number(),
 	input: v.optional(v.string()),
@@ -88,7 +91,7 @@ const readState = (raw: StateWire): PresenterState | InvalidMessage => {
 	const at = StopIndex.parse(raw.at);
 	const total = StopIndex.parse(raw.total);
 	const time = SceneTime.parse(raw.time);
-	const elapsed = Elapsed.parse(raw.elapsedMs);
+	const elapsed = raw.clockWaiting === true ? new ClockWaiting() : Elapsed.parse(raw.elapsedMs);
 	const input = raw.input === undefined ? null : DeckInput.parse(raw.input);
 	if (restart instanceof InvalidId || input instanceof InvalidId) return new InvalidMessage();
 	if (rev instanceof InvalidNumber || at instanceof InvalidNumber || total instanceof InvalidNumber) {
@@ -182,7 +185,7 @@ export function serializeMessage(m: LinkMessage): unknown {
 				at: s.at.value,
 				total: s.total.value,
 				time: s.time.value,
-				elapsedMs: s.elapsed.value,
+				...(s.elapsed instanceof ClockWaiting ? { clockWaiting: true, elapsedMs: 0 } : { elapsedMs: s.elapsed.value }),
 				...(s.input === null ? {} : { input: s.input.value }),
 				...coverJson(s.cover)
 			}

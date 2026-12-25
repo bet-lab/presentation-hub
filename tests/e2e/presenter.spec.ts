@@ -88,6 +88,15 @@ async function clockSeconds(presenter: Page): Promise<number> {
 	return text.split(':').reduce((sum, part) => sum * 60 + Number(part), 0);
 }
 
+/** 찍을 때마다 다른 두 시계의 글을 숨긴다 */
+const hideClocks = (presenter: Page): Promise<void> =>
+	presenter.locator('.ph-presenter-clock, .ph-presenter-wall').evaluateAll((all) => {
+		for (const el of all) if (el instanceof HTMLElement) el.style.visibility = 'hidden';
+	});
+
+/** 아직 넘기지 않은 발표의 시계를 재기 시작한다 */
+const startClock = (presenter: Page): Promise<void> => presenter.getByRole('button', { name: '재기 시작', exact: true }).click();
+
 /** 문서 안에 채널 하나를 더 열어, 다른 창들이 보낸 메시지를 모은다 */
 const spy = (page: Page, token: string): Promise<void> =>
 	page.evaluate((name) => {
@@ -126,6 +135,9 @@ test.describe('발표자 보기', () => {
 		await expect(presenter.locator('.ph-presenter-place-total')).toHaveText(` / ${SLIDES.at(-1)}`);
 		await expect(presenter.locator('.ph-presenter-notes-body')).toContainText('격자의 칸 하나에서 시작한다');
 		await expect(presenter.locator('.ph-presenter-stop')).toHaveCount(STOPS);
+		// 처음 넘기기 전에는 재지 않는다. 단추로 먼저 재기 시작할 수 있다
+		expect(await clockSeconds(presenter)).toBe(0);
+		await startClock(presenter);
 		await expect.poll(() => clockSeconds(presenter), { timeout: 5_000 }).toBeGreaterThanOrEqual(1);
 		// 발표장의 화면이라 늘 어둡게 그린다
 		await expect(presenter.locator('html')).toHaveClass(/\bdark\b/);
@@ -372,6 +384,7 @@ test.describe('발표자 보기', () => {
 		await expectBoth(page, presenter, 0);
 		const notes = presenter.locator('.ph-presenter-notes-body');
 		const scrolled = () => notes.evaluate((el) => Math.round(el.scrollTop));
+		await startClock(presenter);
 		await notes.hover();
 		await presenter.mouse.wheel(0, 300);
 		await expect.poll(scrolled).toBeGreaterThan(100);
@@ -513,7 +526,7 @@ test.describe('발표자 보기', () => {
 		await presenter.keyboard.press('ArrowRight');
 		await expectBoth(page, presenter, 1);
 		const names: string[] = [];
-		const controls = ['다시 재기', '이전', '다음', '전체 보기', '화면 가리기'];
+		const controls = ['목표 시간(분)', '다시 재기', '이전', '다음', '전체 보기', '화면 가리기'];
 		for (let i = 0; i < controls.length + STOPS; i++) {
 			await presenter.keyboard.press(tab);
 			const focused = await presenter.evaluate(() => {
@@ -726,11 +739,9 @@ test.describe('발표자 보기', () => {
 			});
 			await presenter.mouse.move(0, 0);
 			if (BASELINE_PLATFORM[info.project.name] !== process.platform) return;
-			// 흐르는 경과 시간은 숨긴다. mask 는 맨 위 층의 popover 로 덮는데, 플레이어 문서의 ::backdrop 규칙이 그 뒤를 무대 바깥 색으로
+			// 흐르는 경과 시간과 현재 시각은 숨긴다. mask 는 맨 위 층의 popover 로 덮는데, 플레이어 문서의 ::backdrop 규칙이 그 뒤를 무대 바깥 색으로
 			// 칠해 화면 전체가 지워진다. 시계는 글자만 바꾸고 숫자의 폭이 같아 숨겨도 배치는 그대로다
-			await presenter.locator('.ph-presenter-clock').evaluate((el) => {
-				if (el instanceof HTMLElement) el.style.visibility = 'hidden';
-			});
+			await hideClocks(presenter);
 			await expect(presenter).toHaveScreenshot(`presenter-${size.width}x${size.height}.png`, {
 				animations: 'disabled',
 				maxDiffPixelRatio: 0.001
@@ -749,9 +760,7 @@ test.describe('발표자 보기', () => {
 		await presenter.evaluate(() => document.fonts.ready.then(() => undefined));
 		await presenter.mouse.move(0, 0);
 		if (BASELINE_PLATFORM[info.project.name] !== process.platform) return;
-		await presenter.locator('.ph-presenter-clock').evaluate((el) => {
-			if (el instanceof HTMLElement) el.style.visibility = 'hidden';
-		});
+		await hideClocks(presenter);
 		await expect(presenter).toHaveScreenshot('presenter-overview-1440x900.png', { animations: 'disabled', maxDiffPixelRatio: 0.001 });
 	});
 });
@@ -821,6 +830,7 @@ test('노트만 저장해도 재접속 인사에서 알리고 두 창을 다시 
 	await greet(presenter, '1');
 	await greet(presenter, '2'); // 다른 덱의 입력과 이 덱의 판정만 바뀌었다.
 	await expect(status).toBeEmpty();
+	await startClock(presenter);
 	await expect.poll(() => clockSeconds(presenter)).toBeGreaterThan(0);
 	const elapsed = await clockSeconds(presenter);
 	input = '2'.repeat(64);

@@ -98,6 +98,51 @@ html[data-presenter] body {
 	padding: 0.375rem 0.75rem;
 	font-size: 0.875rem;
 }
+/* 현재 시각과 목표 시간은 지난 시간 왼쪽에 두 줄로 작게 둔다. 지난 시간과 단추는 자리를 지킨다 */
+.ph-presenter-time,
+.ph-presenter-goal {
+	display: grid;
+	justify-items: start;
+	font-variant-numeric: tabular-nums;
+	line-height: 1.3;
+	white-space: nowrap;
+}
+.ph-presenter-timer-label {
+	color: var(--muted-foreground);
+	font-size: 0.75rem;
+}
+.ph-presenter-wall,
+.ph-presenter-left {
+	font-size: 0.9375rem;
+	font-weight: 600;
+}
+.ph-presenter-goal-field {
+	box-sizing: border-box;
+	width: 2.25rem;
+	margin: 0 0.125rem;
+	padding: 0 0.25rem;
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	background: transparent;
+	color: var(--foreground);
+	font: inherit;
+	text-align: center;
+}
+.ph-presenter-goal-field::placeholder {
+	color: var(--muted-foreground);
+}
+.ph-presenter-goal-field:focus-visible {
+	outline: 2px solid var(--ring);
+	outline-offset: 1px;
+}
+/* 처음 넘기기 전에는 재지 않는다. 멈춘 시계로 읽히게 흐리게 적는다 */
+.ph-presenter-timer[data-waiting] .ph-presenter-clock {
+	color: var(--muted-foreground);
+}
+/* 목표 시간을 넘기면 남은 시간 대신 넘긴 시간을 적고 색을 바꾼다 */
+.ph-presenter-timer[data-over] :is(.ph-presenter-clock, .ph-presenter-left) {
+	color: var(--warning);
+}
 
 /* 지금 화면과 다음 화면 */
 .ph-presenter-now,
@@ -322,6 +367,31 @@ html[data-presenter] body {
 	}
 }
 
+/* 시계 자리가 넓어진 만큼 좁은 창에서는 사이를 좁히고, 낮고 좁은 창에서는 덱 제목이 자리를 내준다 */
+@media (max-width: 60rem) {
+	.ph-presenter-bar {
+		column-gap: 1rem;
+	}
+	.ph-presenter-timer {
+		flex-wrap: wrap;
+		gap: 0.25rem 0.75rem;
+	}
+}
+@media (max-width: 44rem) and (max-height: 35rem) {
+	.ph-presenter-bar {
+		grid-template-columns: 1fr auto;
+	}
+	.ph-presenter-title {
+		display: none;
+	}
+}
+@media (pointer: coarse) {
+	.ph-presenter-goal-field {
+		min-height: 1.75rem;
+		font-size: 1rem;
+	}
+}
+
 /* 이음 상태. 연결을 기다리거나 다시 열어야 할 때 상단에 띄운다. */
 .ph-presenter-status {
 	position: absolute;
@@ -342,6 +412,13 @@ html[data-presenter] body {
 	padding: 0;
 	border: 0;
 	opacity: 0;
+}
+/* 휴대폰에서는 시계가 둘째 줄로 내려온다. 상태 글이 시계를 가리지 않게 그 아래에 한 줄로 띄운다 */
+@media (max-width: 40rem) and (min-height: 35rem) {
+	.ph-presenter-status:not(.ph-presenter-input) {
+		top: 7.5rem;
+		width: max-content;
+	}
 }
 /* 저장과 두 문서의 판 차이는 지금 화면과 구간 번호를 가리지 않게 같은 줄의 빈 곳에 둔다. 줄이 바뀌면 지금 화면이 줄어드니 한 줄로 적는다. */
 .ph-presenter-status.ph-presenter-input {

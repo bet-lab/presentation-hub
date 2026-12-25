@@ -263,7 +263,9 @@ for (const mode of ['inline', 'folder'] as const) {
 			const check = await offline(page, demo);
 			await page.keyboard.press('ArrowRight');
 			await at(page, 1);
-			await page.waitForFunction(() => performance.now() >= 2_000);
+			// 시계는 처음 넘긴 때부터 흐른다
+			const since = await page.evaluate(() => performance.now());
+			await page.waitForFunction((from) => performance.now() >= from + 1_000, since);
 			const presenter = await openView(page);
 			await at(page, 1, presenter);
 			await expect(presenter.locator('.ph-presenter-clock')).not.toHaveText('00:00');

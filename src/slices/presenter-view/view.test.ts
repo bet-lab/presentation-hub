@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clockText } from './view.client.ts';
+import { clockText } from './timer.client.ts';
 import { closeView, openView as open } from './view-harness.client.ts';
 
 describe('발표자 보기 화면', () => {

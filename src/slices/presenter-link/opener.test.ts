@@ -166,19 +166,37 @@ describe('발표 시계의 시작', () => {
 			}
 		};
 	};
+	/** 발표 화면처럼 시계를 재고 알린다. depart 가 처음 넘긴 때다 */
 	const open = (store: LinkWindow['sessionStorage'], hash = '') => {
 		const win = fakeWindow(hash);
 		win.sessionStorage = store;
-		const link = startStageLink(win, source());
+		let from: number | null = null;
+		const link = startStageLink(win, {
+			state: () => ({ at: 0, total: 5, time: 0, ...(from === null ? { clockWaiting: true as const, elapsedMs: 0 } : { elapsedMs: Date.now() - from }) }),
+			onCommand: (order) => {
+				if (order.action === 'resetClock') from = Date.now();
+			}
+		});
+		if (link.initialElapsedMs !== null) from = Date.now() - link.initialElapsedMs;
 		teardown.push(link.close);
-		return { win, link };
+		return {
+			win,
+			link,
+			depart: () => {
+				from = Date.now();
+				link.publish();
+			}
+		};
 	};
 
-	it('새 발표는 0에서 시작하고, 다시 불러온 문서는 그동안 흐른 시간을 이어 받는다', () => {
+	it('새 발표는 재지 않은 채로 시작하고, 재기 시작한 뒤 다시 불러온 문서는 그동안 흐른 시간을 이어 받는다', () => {
 		const store = storage();
 		const first = open(store);
-		expect(first.link.initialElapsedMs).toBe(0);
+		expect(first.link.initialElapsedMs).toBeNull();
 		first.link.publish();
+		vi.advanceTimersByTime(30_000);
+		expect(open(store, first.win.location.hash).link.initialElapsedMs).toBeNull();
+		first.depart();
 		vi.advanceTimersByTime(754_000);
 		const again = open(store, first.win.location.hash);
 		expect(again.link.token).toBe(first.link.token);
@@ -191,8 +209,8 @@ describe('발표 시계의 시작', () => {
 
 	it('다시 재기를 받은 뒤에 다시 불러오면 다시 잰 때부터 센다', async () => {
 		const store = storage();
-		const { win, link } = open(store);
-		link.publish();
+		const { win, link, depart } = open(store);
+		depart();
 		const presenter = fakeWindow(`#presenter&s=${link.token}`);
 		presenter.opener = win;
 		const states: unknown[] = [];
@@ -210,27 +228,28 @@ describe('발표 시계의 시작', () => {
 		expect(open(store, win.location.hash).link.initialElapsedMs).toBe(2_500);
 	});
 
-	it('다른 발표의 시작은 쓰지 않고, 자리를 알리지 않은 문서는 아무것도 적지 않는다', () => {
+	it('다른 발표의 시작은 쓰지 않고, 재지 않은 문서는 아무것도 적지 않는다', () => {
 		const store = storage();
-		const { link } = open(store);
+		const { link, depart } = open(store);
 		link.openPresenter();
-		expect([...store.kept]).toEqual([]);
 		link.publish();
+		expect([...store.kept]).toEqual([]);
+		depart();
 		expect(store.kept.size).toBe(1);
 		vi.advanceTimersByTime(9_000);
-		expect(open(store, `#s=${TOKEN}&at=0`).link.initialElapsedMs).toBe(0);
-		expect(open(store).link.initialElapsedMs).toBe(0);
+		expect(open(store, `#s=${TOKEN}&at=0`).link.initialElapsedMs).toBeNull();
+		expect(open(store).link.initialElapsedMs).toBeNull();
 	});
 
-	it.each(['', 'abc', '-5', '1e3', '12.5', '99999999999999'])('적힌 값이 %j 처럼 지난 때가 아니면 0에서 시작한다', (raw) => {
+	it.each(['', 'abc', '-5', '1e3', '12.5', '99999999999999'])('적힌 값이 %j 처럼 지난 때가 아니면 재지 않은 것으로 연다', (raw) => {
 		const store = storage();
 		const first = open(store);
-		first.link.publish();
+		first.depart();
 		for (const key of store.kept.keys()) store.kept.set(key, raw);
-		expect(open(store, first.win.location.hash).link.initialElapsedMs).toBe(0);
+		expect(open(store, first.win.location.hash).link.initialElapsedMs).toBeNull();
 	});
 
-	it('저장소가 없거나 막혀 있어도 발표는 0에서 시작해 이어진다', () => {
+	it('저장소가 없거나 막혀 있어도 발표는 이어진다', () => {
 		const refused = {
 			getItem: () => {
 				throw new DOMException('막힘', 'SecurityError');
@@ -240,9 +259,9 @@ describe('발표 시계의 시작', () => {
 			}
 		};
 		for (const store of [undefined, refused]) {
-			const { win, link } = open(store);
-			expect(link.initialElapsedMs).toBe(0);
-			link.publish();
+			const { win, link, depart } = open(store);
+			expect(link.initialElapsedMs).toBeNull();
+			depart();
 			expect(win.location.hash).toBe(`#s=${link.token}&at=0`);
 		}
 		// 저장소를 막은 브라우저는 창의 칸을 읽는 것부터 던진다
@@ -255,7 +274,7 @@ describe('발표 시계의 시작', () => {
 		const link = startStageLink(win, source());
 		teardown.push(link.close);
 		link.publish();
-		expect([link.initialElapsedMs, win.location.hash]).toEqual([0, `#s=${link.token}&at=0`]);
+		expect([link.initialElapsedMs, win.location.hash]).toEqual([null, `#s=${link.token}&at=0`]);
 	});
 });
 

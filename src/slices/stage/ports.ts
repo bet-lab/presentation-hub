@@ -155,6 +155,8 @@ export type KeyCommand = (key: { code: string; repeat: boolean }) => PlaybackEve
 export type LinkSnapshotJson = {
 	at: number;
 	total: number;
+	/** 발표 시계를 아직 재지 않는다. 그때 elapsedMs 는 0 이다 */
+	clockWaiting?: true;
 	time: number;
 	elapsedMs: number;
 	/** 화면을 가렸으면 그 색 */

@@ -15,6 +15,7 @@ import { listenPresentTouch } from './present-touch.client.ts';
 import { InvalidValue, LoadSeq, Mode } from './scene-input.values.ts';
 import { createScreenControls, type ScreenControls } from './screen-controls.client.ts';
 import { createScreenCover, type ScreenCover } from './screen-cover.client.ts';
+import { createTalkClock, type TalkClock } from './talk-clock.client.ts';
 import { createWarmUp, deckFileJobs, type DeckFiles, type WarmUp } from './warm-up.client.ts';
 
 // 문서의 모드마다 다른 행동. 플레이어(player.client.ts)가 부트 값의 모드로 하나를 만들어 덱 길과 잇는다.
@@ -25,6 +26,7 @@ import { createWarmUp, deckFileJobs, type DeckFiles, type WarmUp } from './warm-
 //   문서의 키와 터치를 듣고, 발표자 보기의 명령(다음·이전·자리로·시계 다시)을 받는다. P 키나 화면의 단추로 발표자 보기를 연다
 //   (screen-controls.client.ts). 발표하는 동안 기기의 화면이 꺼지지 않게 한다. 정지 자리에 서 있는 동안 아직 보이지 않은 구간의
 //   파일을 미리 받는다(warm-up.client.ts).
+//   발표 시계는 처음 넘길 때부터 잰다(talk-clock.client.ts).
 //   마우스가 멈춰 있으면 커서를 감춘다(idle-cursor.client.ts).
 //   B·. 과 W 키, 발표자 보기의 명령으로 화면을 가린다(screen-cover.client.ts).
 // - capture(화면을 찍는 문서): 부트 값의 덱을 첫 자리에서 연다. 해시를 읽지도 적지도 않고 키도 듣지 않는다. 캡처 창구
@@ -60,9 +62,9 @@ export type DeckDocument = {
 	readonly linkSource: LinkSource;
 	/**
 	 * 배선이 해시의 자리(없으면 null), 해시에 자리를 적는 함수, 발표자 보기를 여는 함수, 발표 시계가 이미 흐른 시간(ms)을 넘겨
-	 * 시작한다. 한 번만 받는다
+	 * 시작한다. 한 번만 받는다. 시계를 아직 재지 않았으면 그 시간은 null 이고, 처음 넘길 때부터 잰다
 	 */
-	start(initialAt: number | null, remember: RememberPlace, openPresenter: OpenPresenter, elapsedMs?: number): void;
+	start(initialAt: number | null, remember: RememberPlace, openPresenter: OpenPresenter, elapsedMs?: number | null): void;
 	close(): void;
 };
 
@@ -106,18 +108,20 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 
 	const presenting = mode instanceof PresentMode;
 	let started = false;
-	/** 발표 시계가 0 이던 때. 발표 문서가 시작한 뒤에만 있다 */
-	let clockFrom: number | null = null;
+	/** 발표 시계. 발표 문서가 시작한 뒤에만 있다 */
+	let clock: TalkClock | null = null;
 	// 발표 문서만 자리를 내준다. embed·캡처 문서는 늘 빈 자리라, 이 면을 읽는 쪽이 해시에 적을 자리가 없다
 	const state: LinkSource['state'] = () => {
 		const position = o.decks.position();
-		if (clockFrom === null || position === null) return NOWHERE;
+		if (clock === null || position === null) return NOWHERE;
+		const elapsedMs = clock.elapsed();
 		const color = cover?.color() ?? null;
 		return {
 			at: position.at,
 			total: position.total,
+			...(elapsedMs === null ? { clockWaiting: true } : {}),
 			time: position.time,
-			elapsedMs: Math.max(0, Math.round(o.effects.now() - clockFrom)),
+			elapsedMs: elapsedMs ?? 0,
 			...(color === null ? {} : { cover: color })
 		};
 	};
@@ -164,6 +168,8 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 		watch: {
 			opened: () => o.capture.opened(),
 			began: (move) => {
+				const position = o.decks.position();
+				if (position !== null) clock?.stood(position.at);
 				warmUp?.leave();
 				awake?.renew();
 				controls?.moved();
@@ -191,14 +197,14 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 				awake?.renew();
 				if (order.action === 'next') turn(o.decks.next);
 				else if (order.action === 'prev') turn(o.decks.prev);
-				else if (order.action === 'resetClock') clockFrom = o.effects.now();
+				else if (order.action === 'resetClock') clock?.reset();
 				else if (order.action === 'coverBlack') cover?.toggle('black');
 				else if (order.action === 'coverWhite') cover?.toggle('white');
 				// 자리가 없는 「자리로」 명령은 버린다
 				else if (order.at !== undefined) jump(order.at);
 			}
 		},
-		start: (initialAt, rememberPlace, open, elapsedMs = 0) => {
+		start: (initialAt, rememberPlace, open, elapsedMs = null) => {
 			if (started) return;
 			started = true;
 			const deck = mode.deck;
@@ -209,7 +215,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 			const hashed = presenting && initialAt !== null ? StopIndex.parse(initialAt) : StopIndex.first();
 			const at = hashed instanceof InvalidValue ? StopIndex.first() : hashed;
 			if (presenting) {
-				clockFrom = o.effects.now() - elapsedMs;
+				clock = createTalkClock(() => o.effects.now(), elapsedMs);
 				const doc = o.root.ownerDocument;
 				/** 재생의 키가 아니라 발표 화면이 스스로 쓰는 물리 키와 그때 할 일 */
 				const ownKeys = new Map<string, () => void>();

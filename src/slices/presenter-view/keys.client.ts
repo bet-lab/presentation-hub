@@ -29,6 +29,9 @@ const TILE_STEPS = new Map<string, TileStep>([
 	['ArrowLeft', 'left'], ['ArrowRight', 'right'], ['ArrowUp', 'up'], ['ArrowDown', 'down'],
 	['Home', 'first'], ['End', 'last'], ['Space', 'here'], ['Enter', 'here'], ['NumpadEnter', 'here']
 ]);
+/** 목표 시간 칸에서 그 칸의 것인 키. 나머지는 칸을 떠나 제 일을 한다. 분을 적은 채로 리모컨을 눌러도 덱이 넘어가야 한다 */
+const FIELD_KEYS = /^(?:Digit\d|Numpad\d|Backspace|Delete|Tab)$/;
+const LEAVE_KEYS = new Set(['Enter', 'NumpadEnter', 'Escape']);
 const OWN_KEYS = 'input, textarea, select, button, a[href], [contenteditable]:not([contenteditable="false"])';
 
 const fromControl = (target: EventTarget | null): boolean => target instanceof Element && target.closest(OWN_KEYS) !== null;
@@ -54,13 +57,21 @@ export function listenViewKeys(doc: Document, o: ViewKeys): () => void {
 	const held = new Set<string>();
 	const down = (event: KeyboardEvent): void => {
 		if (event.ctrlKey || event.metaKey || event.altKey) return;
-		if (CONTROL_KEYS.has(event.code) && fromControl(event.target)) {
+		const field = event.target instanceof HTMLInputElement ? event.target : null;
+		if (field !== null && FIELD_KEYS.test(event.code)) return;
+		if (field !== null && LEAVE_KEYS.has(event.code)) {
+			event.preventDefault();
+			field.blur();
+			return;
+		}
+		if (field === null && CONTROL_KEYS.has(event.code) && fromControl(event.target)) {
 			// 엔터를 누르고 있으면 브라우저가 단추를 되풀이해 누른다. 전체 보기를 연 엔터가 칸까지 고르지 않게 막는다
 			if (event.repeat && event.code !== 'Space') event.preventDefault();
 			return;
 		}
 		const action = actionOf(event.code, o);
 		if (action === null) return;
+		field?.blur();
 		// 받는 키의 기본 동작(쪽 굴리기)은 되풀이되는 누름에서도 막는다
 		event.preventDefault();
 		const browsing = o.overview.isOpen() && event.code.startsWith('Arrow');
