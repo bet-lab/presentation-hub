@@ -338,6 +338,23 @@ test('보내기 창을 연 뒤에 지난 판이 나타나도 이동과 복사는
 	await expect(bar(page)).toContainText('12월 23일 09:10 판');
 	expect(await received()).toEqual(['글의 시작', '구간 1', '구간 6']);
 	expect(await raw(site)).toBe(format(left));
+
+	// 옮긴 구간을 이력에서 되돌린 뒤 받는 덱에서 지우면, 하나만 남은 구간은 취소나 ⌘Z로 빠지지 않는다
+	await heading(page, 'p').click();
+	await one(page).click();
+	const single = toast(page, '이 구간을 ');
+	await expect(single).toBeVisible();
+	await button(toast(page, '되돌린 구간이 「글」 덱에도 남아 있습니다.'), '받는 덱에서 지우기').click();
+	await expect(toast(page, '「글」 덱에서 지웠습니다.')).toBeVisible(SAVE);
+	await expect(single).toHaveCount(0);
+	expect(await received()).toEqual(['글의 시작', '구간 6']);
+	await heading(page, 'p').click();
+	await page.keyboard.press('ControlOrMeta+z');
+	const back = { ...left, segments: [reshaped.segments[0], ...left.segments] };
+	await order(page, back.segments);
+	await page.keyboard.press('ControlOrMeta+s');
+	await expect(state(page)).toHaveText('저장됨', SAVE);
+	expect(await raw(site)).toBe(format(back));
 });
 
 test('저장하지 못한 동안에는 이력을 보이되 되돌리지 못하는 까닭을 적고, 목록을 읽지 못하면 다시 읽게 한다', async ({ page, site }) => {

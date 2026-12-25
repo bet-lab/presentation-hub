@@ -91,6 +91,7 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 		onposition: (position) => read().onposition(position),
 		notify: (message) => { notice = message; },
 		lost: (label, text) => { lost = [...lost, { label, text }]; },
+		kept: () => hideResult('deck-restore'),
 		focus: controls.focus,
 		publish(state) {
 			if (disposed) return;

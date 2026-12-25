@@ -1,6 +1,6 @@
 // 한 덱을 연 한 탭. 저장과 그리기는 같은 확정 이력을 읽지만 임시 그림은 저장 쪽에 보내지 않는다.
 import { openDeckText, validateDeck, type DeckIssueJson } from './deck.wire.ts';
-import { applyEdit, edit, redo, startHistory, undo, type EditHistory, type EditJson } from './edit.client.ts';
+import { applyEdit, edit, redo, startHistory, undo, type EditHistory, type EditJson, type InverseJson } from './edit.client.ts';
 import { formatDeck, type DeckJson } from './format.wire.ts';
 import type { EditorActions, EditorPosition, EditorProps, EditorView, Peek } from './editor.client.ts';
 import { positionOf, samePosition, sameTarget, targetIn } from './editor-position.client.ts';
@@ -24,8 +24,15 @@ type Options = Sources & Pick<EditorProps, 'id' | 'workspace' | 'position' | 'on
 	focus(segment: string | null): void;
 	notify: EditorActions['notify'];
 	lost?: EditorActions['lost'];
+	/** 마지막으로 이력의 판에서 되돌린 것을 더는 취소할 수 없다 */
+	kept?(): void;
 	request?: typeof fetch;
 };
+
+/** 되돌리면 그 구간들이 모두 있는 덱이 되는 칸인가 */
+function returnsAll({ deck: { segments } }: InverseJson, ids: readonly string[]) {
+	return Array.isArray(segments) && ids.every((id) => segments.some((row) => row.id === id));
+}
 
 export function createEditorSession(options: Options) {
 	const { id, workspace, request = fetch } = options;
@@ -56,6 +63,8 @@ export function createEditorSession(options: Options) {
 	type Step = { target: PreviewTargetJson | null; op: EditJson };
 	const past: Step[] = [];
 	const future: Step[] = [];
+	/** 마지막으로 이력의 판에서 되돌린 연산 */
+	let restored: EditJson | null = null;
 
 	const saving = createDeckSave({
 		id, workspace, request: media.request, format: formatDeck,
@@ -236,7 +245,10 @@ export function createEditorSession(options: Options) {
 	function restore(op: Extract<EditJson, { kind: 'restoreDeck' | 'restoreSegment' }>) {
 		const back = peeked;
 		peeked = null;
-		if (actions.commit(op, target ?? undefined)) return true;
+		if (actions.commit(op, target ?? undefined)) {
+			restored = op;
+			return true;
+		}
 		peeked = back;
 		publish();
 		return false;
@@ -325,12 +337,23 @@ export function createEditorSession(options: Options) {
 			return done ? 'done' : 'failed';
 		},
 		stands: (op) => past.some((step) => step.op === op),
-		forget(op) {
-			const index = future.findIndex((step) => step.op === op);
-			if (!history || index < 0) return;
-			// 다음에 다시 실행할 것이 마지막 칸이라, 이 연산 뒤에 다시 실행할 칸은 그 앞에 있다.
-			future.splice(0, index + 1);
-			history = { ...history, future: history.future.slice(index + 1) };
+		forget(op, ids) {
+			if (!history) return;
+			const undone = future.findIndex((step) => step.op === op);
+			if (undone >= 0) {
+				// 다음에 다시 실행할 것이 마지막 칸이라, 이 연산 뒤에 다시 실행할 칸은 그 앞에 있다.
+				future.splice(0, undone + 1);
+				history = { ...history, future: history.future.slice(undone + 1) };
+				publish();
+				return;
+			}
+			// 바깥 변경으로 이력이 비었으면 이 이동이 없다. 그때는 남은 칸을 모두 본다.
+			const from = past.findIndex((step) => step.op === op) + 1;
+			const back = history.past.findLastIndex((inverse, index) => index >= from && !returnsAll(inverse, ids));
+			if (back < 0) return;
+			const dropped = past.splice(0, back + 1);
+			history = { ...history, past: history.past.slice(back + 1) };
+			if (dropped.some((step) => step.op === restored)) options.kept?.();
 			publish();
 		},
 		preview(op, wanted = target ?? undefined) {

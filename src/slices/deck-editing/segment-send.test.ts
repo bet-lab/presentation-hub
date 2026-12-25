@@ -77,10 +77,10 @@ function hub(...decks: DeckJson[]) {
 	return { files, calls, state, request, read, change, sent: () => calls.filter(({ method }) => method !== 'GET').map(({ method, path }) => method + ' ' + path) };
 }
 
-async function opened(server: ReturnType<typeof hub>, id = 'from') {
+async function opened(server: ReturnType<typeof hub>, id = 'from', kept = vi.fn()) {
 	const session = createEditorSession({
 		id, generation, previews: {}, library: 0, position: null, onposition: vi.fn(), focus: vi.fn(), notify: vi.fn(),
-		publish: vi.fn(), request: server.request
+		publish: vi.fn(), kept, request: server.request
 	});
 	stops.push(session.dispose);
 	await session.saving.refresh();
@@ -416,7 +416,7 @@ describe('이동', () => {
 
 		// 잊은 이동과 그 뒤의 편집만 다시 실행할 수 없다. 앞의 편집은 남는다.
 		session.step('undo');
-		actions.forget(op);
+		actions.forget(op, ['c']);
 		session.step('redo');
 		expect(sizes()).toBe(steps[1]);
 		session.step('undo');
@@ -576,7 +576,7 @@ describe('창을 연 뒤에 지난 판이 나타났을 때', () => {
 	it('지금 판의 구간에 아직 올리지 않은 그림이 있으면 이 덱을 저장한 뒤 복사한다', async () => {
 		const server = hub(from(), to());
 		const session = await opened(server);
-		server.state.fault = ({ method, path }) =>
+		server.state.fault = ({ path }) =>
 			path.endsWith('/from/media') ? new Response(null, { status: 204, headers: { 'x-deck-media': 'a'.repeat(32) } }) : null;
 		const picked = await session.actions.media(new File(['그림'], 'a.png'));
 		if (!picked.ok) throw new Error(picked.message);
@@ -696,5 +696,82 @@ describe('편집기의 되돌리기로 돌아온 구간', () => {
 		part.session.peek(past);
 		expect(await clear(part)).toMatchObject({ state: 'failed', message: expect.stringContaining('저장되지 않아') });
 		expect(names(part.server.read('to'))).toBe('abxy');
+	});
+});
+
+/** 이력에서 되돌린 구간은 되돌리는 연산으로 돌아온 것이라, 그 연산을 거슬러 가면 원본에서 다시 빠진다. */
+describe('이력에서 되돌린 구간을 받는 덱에서 지웠을 때', () => {
+	const past = (deck = from()): Peek =>
+		({ deck, commit: '1'.repeat(40), at: 0, difference: null, dropped: 0, blocked: null, unregistered: [] });
+	async function moving(ids = ['a']) {
+		const server = hub(from(), to());
+		const kept = vi.fn();
+		const session = await opened(server, 'from', kept);
+		const edit = (notes: string) => { session.actions.commit({ kind: 'setNotes', id: 'c', notes }); };
+		edit('옮기기 전');
+		const result = await sendSegments(session.actions, { way: 'move', ids, receiver: await receiverOf(server), place: 'last', redraw: false }, never, server.request);
+		if (result.state !== 'sent') throw new Error(JSON.stringify(result));
+		const restore = (op: Parameters<typeof session.restore>[0]) => {
+			session.peek(past(op.deck));
+			expect(session.restore(op)).toBe(true);
+			return op;
+		};
+		return {
+			server, session, kept, edit, restore,
+			clear: () => clearReceived(session.actions, result.sent, server.request),
+			both: () => [names(server.read('from')), names(server.read('to'))],
+			now: () => [names(session.now()), session.now().segments.find(({ id }) => id === 'c')?.notes]
+		};
+	}
+
+	it.each([
+		['덱 전체를', { kind: 'restoreDeck', deck: from() }],
+		['구간 하나를', { kind: 'restoreSegment', deck: from(), id: 'a' }]
+	] as const)('%s 되돌린 것을 취소하거나 ⌘Z를 눌러도 원본에서 빠지지 않고, 그 뒤의 편집만 되돌아간다', async (_, op) => {
+		const { session, kept, edit, restore, clear, both, now } = await moving();
+		restore(op);
+		edit('되돌린 뒤');
+		expect(await clear()).toEqual({ state: 'done' });
+		expect(both()).toEqual(['abcd', 'xy']);
+		expect(session.step('undo')).toBe(true);
+		expect(now()).toEqual(['abcd', op.kind === 'restoreDeck' ? undefined : '옮기기 전']);
+		expect(session.takeBack(op)).toBe(false);
+		expect(session.step('undo')).toBe(false);
+		expect(session.step('redo')).toBe(true);
+		await session.saving.flush();
+		expect(both()).toEqual(['abcd', 'xy']);
+		expect(kept).toHaveBeenCalledOnce();
+	});
+
+	it('여럿을 하나씩 되돌렸으면 마지막에 돌아온 구간의 칸까지 거두고, 그 뒤에 되돌린 다른 구간은 취소할 수 있다', async () => {
+		const { session, kept, restore, clear, now } = await moving(['a', 'd']);
+		restore({ kind: 'restoreSegment', deck: from(), id: 'd' });
+		restore({ kind: 'restoreSegment', deck: from(), id: 'a' });
+		const other = restore({ kind: 'restoreSegment', deck: deckOf('from', [row('e')]), id: 'e' });
+		expect(await clear()).toEqual({ state: 'done' });
+		expect(kept).not.toHaveBeenCalled();
+		expect(session.takeBack(other)).toBe(true);
+		expect(now()[0]).toBe('abcd');
+		expect(session.step('undo')).toBe(false);
+	});
+
+	it('바깥 변경으로 이력이 비어 그 이동이 없어도, 구간이 돌아온 칸은 거슬러 가지 않는다', async () => {
+		const { server, session, restore, clear, both } = await moving();
+		server.change('from', '바깥 편집');
+		await session.saving.refresh();
+		restore({ kind: 'restoreSegment', deck: from(), id: 'a' });
+		expect(await clear()).toEqual({ state: 'done' });
+		expect(session.step('undo')).toBe(false);
+		expect(both()).toEqual(['abcd', 'xy']);
+	});
+
+	it('⌘Z로 돌아온 구간이면 이동과 그 뒤의 편집만 거두고, 이동 앞의 편집은 되돌릴 수 있다', async () => {
+		const { session, kept, clear, now } = await moving();
+		session.step('undo');
+		expect(await clear()).toEqual({ state: 'done' });
+		expect(session.step('redo')).toBe(false);
+		expect(session.step('undo')).toBe(true);
+		expect(now()).toEqual(['abcd', undefined]);
+		expect(kept).not.toHaveBeenCalled();
 	});
 });

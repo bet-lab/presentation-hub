@@ -982,7 +982,7 @@ describe('다른 덱과 함께 바꾸는 요청', () => {
 		expect(stand()).toEqual([true, true, false]);
 		t.step('undo');
 		t.step('undo');
-		t.actions.forget(moved);
+		t.actions.forget(moved, ['c', 'd']);
 		expect(t.state.canRedo).toBe(true);
 		expect(t.step('redo')).toBe(true);
 		expect(t.step('redo')).toBe(false);
@@ -990,7 +990,7 @@ describe('다른 덱과 함께 바꾸는 요청', () => {
 		expect(ids()).toBe('abcde');
 		expect(stand()).toEqual([true, false, false]);
 		// 되돌리지 않은 칸은 잊지 않는다.
-		t.actions.forget(first);
+		t.actions.forget(first, ['c', 'd']);
 		expect(t.actions.stands(first)).toBe(true);
 		// 바깥 판을 받아 이력이 새로 시작하면 어느 칸도 남지 않는다.
 		t.responses.push(saved('d'));

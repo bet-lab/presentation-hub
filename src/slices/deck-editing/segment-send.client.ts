@@ -337,8 +337,8 @@ export async function clearReceived(actions: Port, { to, moved, ids, op }: Sent,
 	if (next && !next.ok) return { state: 'failed', message: next.errors[0]?.message ?? UNREAD };
 	// 받는 덱을 읽는 사이에 다시 실행했거나 원본의 판이 바뀌었을 수 있다. 되돌린 구간이 원본의 파일에 있는 것을 다시 확인한다.
 	if (!await actions.saved(AbortSignal.timeout(WRITE_MS)) || !here()) return kept;
-	// 사본을 지우는 동안이나 뒤의 다시 실행은 두 덱에서 모두 없애므로 보내기 전에 거둔다.
-	if (op) actions.forget(op);
+	// 사본을 지우는 동안이나 뒤의 다시 실행과 되돌리기가 두 덱에서 모두 없애지 않게 보내기 전에 거둔다.
+	if (op) actions.forget(op, moved);
 	if (!next) return { state: 'done' };
 	const result = await write(address, { tag: receiver.tag, deck: next.deck }, 'remove', sceneMetas, request);
 	switch (result.state) {
