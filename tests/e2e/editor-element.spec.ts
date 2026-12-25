@@ -389,22 +389,57 @@ test('자유 배치에서 상자의 글을 쓰다가 무대에서 다른 상자�
 		deck.segments = [{ id: 'boxes', scene: 'free-layout', sceneVersion: 1, seed: 1, props: { boxes }, beats: [] }];
 	});
 	const words = page.getByRole('textbox', { name: '글', exact: true });
+	/** 쓰는 글을 무대가 다 그릴 때까지 기다린다 */
+	const write = async (text: string) => {
+		await words.fill(text);
+		await expect(said(page, text)).toBeVisible();
+		await expect(page.locator('iframe[data-drawn-segment="boxes"]')).toHaveCount(1);
+	};
 	const at = await middle(said(page, TITLE));
 	await page.mouse.click(at.x, at.y);
 	await expect(words).toHaveValue(TITLE);
 	const there = await middle(said(page, boxes[other].text));
+	const saved = boxes.with(0, { ...boxes[0], text: '고친 글' });
 	await controls.save('setProps', async () => {
-		await words.fill('고친 글');
-		// 쓰는 글을 무대가 다 그린 뒤에 누른다
-		await expect(said(page, '고친 글')).toBeVisible();
-		await expect(page.locator('iframe[data-drawn-segment="boxes"]')).toHaveCount(1);
+		await write('고친 글');
 		await page.mouse.click(there.x, there.y, { delay: 40 });
 	}, (_, deck) => {
-		expect(deck.segments[0].props.boxes).toEqual(boxes.with(0, { ...boxes[0], text: '고친 글' }));
+		expect(deck.segments[0].props.boxes).toEqual(saved);
 		return Promise.resolve();
 	});
+	const tools = page.locator('[data-slot="free-layout-tools"]');
 	await expect(words).toHaveValue(boxes[other].text);
-	await expect(page.locator('[data-slot="free-layout-tools"]')).toHaveAttribute('data-picked', String(other));
+	await expect(tools).toHaveAttribute('data-picked', String(other));
+
+	// 한글을 조합하던 중이면 초점을 잃는 그 자리에서 조합이 끝난다
+	const first = await middle(said(page, '고친 글'));
+	await controls.save('setProps', async () => {
+		await write('둘째');
+		await words.evaluate((node: HTMLTextAreaElement) => {
+			node.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+			node.addEventListener('blur', () => node.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true })), { capture: true, once: true });
+		});
+		await words.fill('둘째 글');
+		await page.mouse.click(first.x, first.y, { delay: 40 });
+	}, (_, deck) => {
+		saved[other] = { ...saved[other], text: '둘째 글' };
+		expect(deck.segments[0].props.boxes).toEqual(saved);
+		return Promise.resolve();
+	});
+	await expect(words).toHaveValue('고친 글');
+	await expect(tools).toHaveAttribute('data-picked', '0');
+
+	// 도구 줄의 수는 초점을 잃는 그 자리에서 저장된다
+	const second = await middle(said(page, '둘째 글'));
+	await controls.save('setProps', async () => {
+		await tools.getByLabel('가로 위치').fill('90');
+		await page.mouse.click(second.x, second.y, { delay: 40 });
+	}, (_, deck) => {
+		saved[0] = { ...saved[0], x: 90 };
+		expect(deck.segments[0].props.boxes).toEqual(saved);
+		return Promise.resolve();
+	});
+	await expect(tools).toHaveAttribute('data-picked', String(other));
 	await expect(page.getByText('칸이 사라져 쓰던 글을 저장하지 못했습니다.')).toHaveCount(0);
 });
 

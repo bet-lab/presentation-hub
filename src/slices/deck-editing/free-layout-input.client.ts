@@ -1,6 +1,8 @@
 import type { EditorActions, EditorView } from './editor.client.ts';
+import type { JsonValue } from './format.wire.ts';
 import { dragBox, hitBox, sceneSpace, shownBoxes, type Box, type Hit } from './free-layout.client.ts';
 import { layoutMessage, readLayoutReceipt, sameLayout, type LayoutCommandJson, type Rect } from './free-layout.wire.ts';
+import { sameItem } from './inspector.client.ts';
 import { logicalPoint, type PreviewResultJson } from './preview.client.ts';
 
 type Drag = Hit & {
@@ -41,11 +43,12 @@ export function bindLayoutTools(frame: HTMLIFrameElement, actions: Pick<EditorAc
 	let wanted: number | null | undefined;
 	let grid = false;
 	let drag: Drag | null = null;
-	/** 누르는 사이에 다시 그려 놓친 상자. 쓰던 글을 저장하면 그렇게 된다. 새 그림에 그 상자가 그대로 있으면 고른다. */
-	let missed: { index: number; box: Box } | null = null;
+	/** 누르는 사이에 다시 그려 놓친 상자와 그때의 목록. 쓰던 글을 저장하면 그렇게 된다. 새 그림의 그 번호가 같은 상자이면 고른다. */
+	let missed: { index: number; items: JsonValue[] } | null = null;
 	let pending: Pending | null = null;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const visible = () => view.segment && picture ? shownBoxes(view.segment, picture.progress) : [];
+	const items = () => Array.isArray(view.segment?.props.boxes) ? view.segment.props.boxes : [];
 	const selected = () => visible().find(({ index }) => index === pick)?.box;
 	function show(rect: Rect | null = null) {
 		busy?.(!!(drag || pending));
@@ -92,7 +95,7 @@ export function bindLayoutTools(frame: HTMLIFrameElement, actions: Pick<EditorAc
 			wanted = undefined;
 			missed = null;
 		} else if (held) {
-			missed = { index: held.index, box: held.box };
+			missed = { index: held.index, items: items() };
 			pick = held.index;
 		}
 		view = next;
@@ -103,9 +106,7 @@ export function bindLayoutTools(frame: HTMLIFrameElement, actions: Pick<EditorAc
 			wanted = undefined;
 		}
 		if (missed && fresh()) {
-			pick = missed.index;
-			const box = selected();
-			if (!box || box.kind !== missed.box.kind || !unchanged(box, missed.box)) pick = null;
+			pick = sameItem(missed.items, items(), missed.index) ? missed.index : null;
 			missed = null;
 		}
 		if (picture && !selected()) pick = null;
@@ -181,16 +182,19 @@ export function bindLayoutTools(frame: HTMLIFrameElement, actions: Pick<EditorAc
 		const p = point(event, true);
 		if (!p) return;
 		const hit = hitBox(visible(), p, pick, p.radius);
+		const box = visible().find(({ index }) => index === hit?.index)?.box;
 		event.preventDefault();
 		cover.focus({ preventScroll: true });
-		if (!hit) return choose(null);
+		if (!hit || !box) return choose(null);
+		if (!fresh()) {
+			// 초점을 잃은 칸이 그 자리에서 글이나 수를 확정했다. 한글을 조합하던 중이면 늘 그렇다.
+			missed = { index: hit.index, items: items() };
+			return;
+		}
 		const previous = pick;
 		choose(hit.index);
-		const box = selected();
-		if (box) {
-			drag = { ...hit, ...p, pointer: event.pointerId, box, previous, moved: false };
-			busy?.(true);
-		}
+		drag = { ...hit, ...p, pointer: event.pointerId, box, previous, moved: false };
+		busy?.(true);
 	}, options);
 
 	function move(event: PointerEvent) {

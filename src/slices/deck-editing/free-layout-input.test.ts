@@ -165,7 +165,23 @@ describe('자유 배치 입력의 수명', () => {
 		expect(press(3, [other, box])).toBe(1);
 		expect(press(4, [box, other])).toBe(null);
 		press(5, [other, box]);
-		expect(press(6, [other, box], 30)).toBe(0);
+		// 고치던 상자를 다시 눌렀으면 자리가 달라져도 같은 상자다
+		expect(press(6, [other, { ...box, x: 60 }])).toBe(1);
+		expect(press(7, [other, { ...box, x: 60 }], 30)).toBe(0);
+	});
+	it('초점을 잃은 칸이 누르는 그 자리에서 글을 확정해도 새 그림에서 누른 상자를 고르고, 그 전에는 고른 상자를 바꾸지 않는다', () => {
+		const h = start();
+		h.sync({ revision: 2, segment: { ...segment, props: { boxes: [{ ...box, x: 700 }, box] } } });
+		h.tools.choose(0);
+		h.cover.addEventListener('focus', () => h.update({ revision: 3, preview: null }), { once: true });
+		h.publish.mockClear();
+		h.pointer('pointerdown');
+		h.sync({});
+		h.pointer('pointerup');
+		expect(h.publish.mock.calls.map(([state]) => state.pick)).not.toContain(1);
+		h.sync({ preview: h.preview });
+		expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ pick: 1 }));
+		expect(h.commands.at(-1)).toMatchObject({ pick: 1, rect: null });
 	});
 	it('다시 그리는 동안 고른 상자는 새 그림이 온 뒤에 고르고 지금 보이지 않는 상자는 고르지 않는다', () => {
 		const h = start();
