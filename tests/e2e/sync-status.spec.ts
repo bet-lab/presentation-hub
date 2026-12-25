@@ -12,7 +12,7 @@ const snapshot = (report: object | null = READY, options: { running?: boolean; w
 	cleanup: options.entries ? { entries: options.entries } : null
 });
 const button = (page: Page, name: string | RegExp) => page.getByRole('button', { name, exact: true });
-const dialog = (page: Page) => page.getByRole('dialog', { name: '라이브 상태' });
+const dialog = (page: Page, name = '동기화 상태') => page.getByRole('dialog', { name });
 
 test('미설정 시 머리줄에 여분이 없고 기록이 오면 별도로 열린다', async ({ page }) => {
 	let response: object | null = null;
@@ -32,11 +32,16 @@ test('미설정 시 머리줄에 여분이 없고 기록이 오면 별도로 열
 
 	response = { ...response, cleanup: { entries: [] } };
 	await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+	// 창의 이름은 누른 단추와 같다. 동기화가 켜지면 단추 하나가 그 자리를 받고, 정리 기록은 그 창의 탭이 된다
 	await button(page, '정리 기록').click();
-	await expect(dialog(page).getByText('아직 지운 항목이 없습니다.')).toBeVisible();
-	await expect(dialog(page).getByRole('tablist')).toHaveCount(0);
+	await expect(dialog(page, '정리 기록').getByText('아직 지운 항목이 없습니다.')).toBeVisible();
+	await expect(dialog(page, '정리 기록').getByRole('tablist')).toHaveCount(0);
 	await page.keyboard.press('Escape');
 	await expect(button(page, '정리 기록')).toBeFocused();
+	response = snapshot(READY, { entries: [] });
+	await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+	await expect(button(page, '동기화됨, 동기화 상태')).toBeFocused();
+	await expect(button(page, '정리 기록')).toHaveCount(0);
 });
 
 test('쓰기 중지와 충돌을 함께 보고 기존 변경 검토로 이동한다', async ({ page }) => {
@@ -56,7 +61,7 @@ test('쓰기 중지와 충돌을 함께 보고 기존 변경 검토로 이동한
 	await expect(page.getByTestId('write-review-status')).toBeVisible();
 	const trigger = button(page, '동기화 멈춤, 동기화 상태');
 	await trigger.press('Enter');
-	await expect(dialog(page).getByRole('heading', { name: '라이브 상태' })).toBeFocused();
+	await expect(dialog(page).getByRole('heading', { name: '동기화 상태' })).toBeFocused();
 	await expect(dialog(page).getByRole('region', { name: '라이브 쓰기 제한' })).toBeVisible();
 	await expect(dialog(page).getByText('remote-conflict')).toBeVisible();
 	await expect(button(page, '지금 동기화')).toBeDisabled();
@@ -126,10 +131,11 @@ test('기록 탭을 키보드로 옮겨 다니고 긴 상대 이름을 폭 안�
 		{ category: 'media', name: '/Volumes/private/token', deletedAt: LAST_SYNC }
 	] }) }));
 	await page.goto('/decks');
-	const trigger = button(page, '정리 기록');
+	const trigger = button(page, '동기화됨, 동기화 상태');
 	await trigger.press('Enter');
 	const panel = dialog(page);
 	const history = panel.getByRole('tab', { name: '정리 기록' });
+	await panel.getByRole('tab', { name: '동기화', exact: true }).press('ArrowRight');
 	const table = panel.getByRole('table', { name: '자동 정리 기록' });
 	await expect(history).toHaveAttribute('aria-selected', 'true');
 	await expect(table.getByRole('row')).toHaveCount(5);

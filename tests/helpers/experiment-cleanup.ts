@@ -69,8 +69,8 @@ export async function checkHistory(page: Page, url: string, info: TestInfo, entr
 		}
 		await expect(trigger).toBeFocused();
 		await page.keyboard.press('Enter');
-		const dialog = page.getByRole('dialog', { name: '라이브 상태' });
-		await expect(dialog.getByRole('heading', { name: '라이브 상태' })).toBeFocused();
+		const dialog = page.getByRole('dialog', { name: '정리 기록' });
+		await expect(dialog.getByRole('heading', { name: '정리 기록' })).toBeFocused();
 		await expect(dialog.getByRole('tablist')).toHaveCount(0);
 		await expect(dialog.getByRole('button', { name: '지금 동기화' })).toHaveCount(0);
 		const table = dialog.getByRole('table', { name: '자동 정리 기록' });
@@ -83,7 +83,7 @@ export async function checkHistory(page: Page, url: string, info: TestInfo, entr
 			await expect(table.getByRole('row')).toHaveCount(entries.length + 1);
 			for (const entry of entries) {
 				const row = table.getByRole('row').filter({ hasText: entry.name });
-				await expect(row.getByRole('cell', { name: entry.category === 'media' ? '기기 매체' : '보관 참조' })).toBeVisible();
+				await expect(row.getByRole('cell', { name: entry.category === 'media' ? '그림·영상' : '버린 실험' })).toBeVisible();
 				await expect(row.locator('time')).toHaveAttribute('datetime', entry.deletedAt);
 			}
 		}
