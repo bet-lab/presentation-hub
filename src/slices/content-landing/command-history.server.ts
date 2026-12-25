@@ -65,9 +65,10 @@ function namer(before: string | null, after: string, title: DeckPorts['segmentTi
 	return (id: string) => names.get(id) ?? id;
 }
 
-function changesOf({ kind, count, difference }: DeckVersionJson, name: (id: string) => string, ports: DeckPorts): string[] {
+function changesOf({ tag, kind, count, difference }: DeckVersionJson, name: (id: string) => string, ports: DeckPorts): string[] {
 	const words = [KINDS[kind] + (count > 1 ? ` ${count}회` : '')];
-	if (!difference) return kind === 'delete' ? words : [...words, '앞 판과 견줄 수 없음'];
+	// 덱이 없는 판의 태그는 빈 글이다.
+	if (!difference) return kind === 'delete' ? words : [...words, tag === '' ? '덱을 지움' : '앞 판과 견줄 수 없음'];
 	for (const [word, ids] of [['고침', difference.changed], ['더함', difference.added], ['뺌', difference.removed], ['옮김', difference.moved]] as const) {
 		if (!ids.length) continue;
 		words.push(`${word} ${ids.slice(0, SHOWN).map(name).join(', ')}${ids.length > SHOWN ? ` 외 ${ids.length - SHOWN}개` : ''}`);
@@ -82,6 +83,16 @@ export function saveNamed(saves: readonly DeckSave[], prefix: string): DeckSave 
 	const [found, ...others] = saves.filter(({ commit }) => commit.startsWith(prefix));
 	if (others.length) throw new Error(`${prefix}로 시작하는 커밋이 ${others.length + 1}개입니다. 더 길게 적으세요.`);
 	return found ?? null;
+}
+
+/** 덱을 지운 커밋에서 지우기 전의 판을 가진 부모다. 합치기는 첫 부모가 먼저 지웠을 수 있다. */
+async function keptIn(root: string, { commit, before }: DeckSave, id: string): Promise<string | null> {
+	const [, ...parents] = (await gitText(root, ['rev-list', '--parents', '--no-walk', commit])).split(' ');
+	for (const parent of parents) {
+		const [, , oid] = (await gitText(root, ['ls-tree', parent, '--', `decks/${id}/deck.json`])).split(/\s+/);
+		if (oid !== undefined && oid === before) return parent;
+	}
+	return null;
 }
 
 const outside = (id: string, commit: string) => new Error(`${commit}은 ${id} 덱의 이력에 없는 커밋입니다. ` +
@@ -160,10 +171,10 @@ export async function deckRestore(args: string[], cwd: string, env: NodeJS.Proce
 		if (!ahead) throw outside(id, prefix);
 		throw new Error(`${short(ahead.commit)} 커밋은 라이브에 있고 이 실험에는 아직 없습니다. hub catchup으로 라이브를 먼저 합친 뒤 다시 실행하세요.`);
 	}
-	const commit = save.after === null ? await gitText(root, ['rev-parse', '--verify', save.commit + '^1']) : save.commit;
-	const files = await readWholeDeck(site, commit, id);
+	const commit = save.after === null ? await keptIn(root, save, id) : save.commit;
+	const files = commit === null ? [] : await readWholeDeck(site, commit, id);
 	const deck = files.find(({ path }) => path === `decks/${id}/deck.json`);
-	if (!deck) throw new Error(`${short(save.commit)} 커밋과 그 첫 부모에 ${id} 덱이 없습니다. hub deck history ${id}에서 다른 판을 고르세요.`);
+	if (!deck) throw new Error(`${short(save.commit)} 커밋과 그 부모에 ${id} 덱이 없습니다. hub deck history ${id}에서 다른 판을 고르세요.`);
 
 	const text = decode(Buffer.from(deck.bytes));
 	const opened = text === null ? null : ports.openDeckText({ id, text }, scenes);
