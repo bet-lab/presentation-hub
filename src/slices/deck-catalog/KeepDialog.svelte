@@ -1,12 +1,14 @@
 <!--
 	덱의 지금 모습에 이름을 붙여 최종본으로 보관하는 창. 편집 화면, 버전 고르기 화면, 덱 카드의 메뉴가 연다. 보관을 마치면 보관한 첫 화면과
-	함께 발표와 내려받기를 보인다. 닫거나 화면을 떠나면 기다리던 답을 버린다.
+	함께 발표와 내려받기를 보인다. 닫거나 화면을 떠나면 기다리던 답을 버리고, 이미 요청을 보냈으면 보관됐을 수 있다고 알린다.
 -->
 <script lang="ts">
 	import CircleAlertIcon from '@lucide/svelte/icons/circle-alert';
 	import LoaderCircleIcon from '@lucide/svelte/icons/loader-circle';
 	import { onDestroy, tick } from 'svelte';
+	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import { clearFailure, showFailure } from '$hub-ui/parts/failure-toast.ts';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as Dialog from '$hub-ui/ui/dialog/index.ts';
 	import { Input } from '$hub-ui/ui/input/index.ts';
@@ -24,6 +26,7 @@
 	type Target = { id: string; title: string; tag(signal: AbortSignal): Promise<string | { message: string } | null> };
 
 	const SHOWN = 3;
+	const STOPPED = '보관을 멈췄습니다. 그 전에 저장됐으면 최종본 목록에 있습니다.';
 	const uid = $props.id();
 	let open = $state(false);
 	let target = $state.raw<Target | null>(null);
@@ -37,6 +40,8 @@
 	/** 까닭을 알고도 보관하겠다고 하면 보관할 수 있는 거절이다 */
 	const forced = $derived(problem?.state === 'refused' && (problem.code === 'differs' || problem.code === 'placeholder'));
 	let composing = false;
+	/** 보낸 보관 요청의 답을 아직 받지 못했다 */
+	let sent = false;
 	let now = $state(0);
 	let opener: HTMLElement | undefined;
 	let life = new AbortController();
@@ -67,15 +72,19 @@
 		problem = null;
 		step = 'saving';
 		const etag = await tag(signal);
+		if (signal.aborted) return;
+		sent = typeof etag === 'string';
 		const result: Kept = typeof etag !== 'string' ? {
 			state: 'failed', message: etag?.message ?? '저장하지 못한 변경이 있어 보관하지 않았습니다.'
 		} : await keepFinal({
 			url: resolve('/api/finals'), deck, etag, name: name.trim(), anyway, signal, checking: () => { step = 'checking'; }
 		});
 		if (signal.aborted) return;
+		sent = false;
 		step = null;
 		if (result.state === 'kept') {
 			kept = result.final;
+			clearFailure(STOPPED);
 			// 누른 단추가 사라진다. 초점을 창 밖으로 흘리지 않고 결과를 읽게 한다.
 			await tick();
 			heading?.focus();
@@ -87,14 +96,21 @@
 		if (!composing) void keep(forced);
 	}
 
+	/** 끊은 요청도 서버가 이미 저장했을 수 있다. 다시 보내지 않고 목록에서 확인하게 한다. */
+	function stop() {
+		life.abort();
+		if (sent) showFailure(STOPPED, () => void goto(resolve('/(hub)/(live)/decks/finals')), '최종본 목록');
+		sent = false;
+	}
+
 	function close(value: boolean) {
 		if (value) return;
-		life.abort();
+		stop();
 		step = null;
 		open = false;
 	}
 
-	onDestroy(() => life.abort());
+	onDestroy(stop);
 </script>
 
 <Dialog.Root {open} onOpenChange={close}>

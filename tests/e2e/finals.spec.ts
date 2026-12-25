@@ -283,6 +283,32 @@ test('덱 목록에서 연 보관 창은 누를 때마다 목록의 지금 판�
 	expect(asked.length).toBe(2);
 });
 
+test('보관을 보낸 뒤에 창을 닫으면 보관됐을 수 있다고 알리고, 보내기 전에 닫으면 알리지 않는다', async ({ page }) => {
+	await editable(page, '1');
+	await answer(page, [1, 2, 3, 4].map((n) => row(n, '발표 ' + n)));
+	const asked = await keeping(page, [async () => {}]);
+	await page.goto('/decks/demo/edit');
+	await hydrated(page);
+	await page.locator('[data-keep-final]').click();
+	await expect(dialog(page).getByRole('link', { name: '모두 보기' })).toHaveAttribute('href', '/decks/finals?q=%22demo%22');
+	await press(dialog(page), '취소');
+	await expect(dialog(page)).toHaveCount(0);
+	const notice = page.locator('[data-sonner-toast]');
+	await page.waitForTimeout(500);
+	await expect(notice).toHaveCount(0);
+
+	await page.locator('[data-keep-final]').click();
+	await press(dialog(page), '보관');
+	await expect.poll(() => asked.length).toBe(1);
+	await press(dialog(page), '취소');
+	await expect(dialog(page)).toHaveCount(0);
+	await expect(notice).toContainText('보관을 멈췄습니다. 그 전에 저장됐으면 최종본 목록에 있습니다.');
+	await press(notice, '최종본 목록');
+	await expect(page).toHaveURL(/\/decks\/finals$/);
+	await expect(cards(page)).toHaveCount(4, WAIT);
+	expect(asked.length).toBe(1);
+});
+
 test('쓸 수 없는 허브에서는 보관과 고치기가 잠기고 발표와 내려받기는 된다', async ({ page }) => {
 	await editable(page, '0');
 	await answer(page, FINALS, { writable: false });
