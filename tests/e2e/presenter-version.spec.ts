@@ -84,6 +84,10 @@ test('카드 요청 사이에 저장하고 되돌려도 지금·다음 화면과
 			await expect(status).toContainText('이 버전의 화면을 불러올 수 없습니다');
 			await expect(view.getByRole('button', { name: '다음', exact: true })).toBeDisabled();
 			await view.keyboard.press('ArrowRight');
+			// 두 창을 다시 열기 전에는 넘기지 못한다. 작은 창에서도 할 일까지 다 보인다
+			await view.setViewportSize({ width: 500, height: 760 });
+			await expect(status).toBeInViewport({ ratio: 1 });
+			expect(await status.evaluate((note) => [note.scrollWidth - note.clientWidth, note.scrollHeight - note.clientHeight])).toEqual([0, 0]);
 			await view.reload();
 			await expect(view.locator('main')).toHaveAttribute('data-link', 'linked');
 			await expect(status).toBeEmpty();

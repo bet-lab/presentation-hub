@@ -52,4 +52,6 @@ A live save, even one that changes only notes, can show Deck changed (`덱이 �
 
 A missing scene prevents baking. The live deck can still show available scenes and display an error at the missing scene. Edits to available scenes can update the deck's version and first thumbnail. Reopen both windows to present the edited version.
 
-The timer starts when the audience view opens. Reset it manually or reload that view. Beat notes appear above segment notes, with blank lines between paragraphs and line breaks preserved. Only segment notes appear on arrival. Notes stay off the audience screen but remain readable in offline files.
+The timer starts when the audience view opens and keeps counting when that view is reloaded. Select Reset (`다시 재기`) to start again from zero. Beat notes appear above segment notes, with blank lines between paragraphs and line breaks preserved. Only segment notes appear on arrival. Notes stay off the audience screen but remain readable in offline files.
+
+Notes fill the right side of the presenter view and start at the first line whenever the text changes. Your place is kept when the next stop shows the same text, for example between two beats that have no note of their own. The window that P opens shows 16 lines without scrolling, about 100 English words or 370 Korean characters, counting a beat note and the segment note below it together. A larger window enlarges the text and keeps about the same amount. Spread a longer script over more stops.
