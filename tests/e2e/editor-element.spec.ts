@@ -1,5 +1,5 @@
 /** 무대에서 글과 그림을 골라 글꼴, 크기, 자리, 폭과 단 비율을 바꾼 결과를 저장된 파일과 새 창에서 본다. */
-import { readFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, type Locator, type Page } from '@playwright/test';
 import { HUB } from '../helpers/build.ts';
@@ -841,6 +841,45 @@ test('글을 두 번 누르거나 「글 고치기」를 누르면 어느 탭에
 	await page.getByRole('option', { name: /^1\./ }).click();
 	await button(panel(page), '글 고치기').press('Enter');
 	await expect.poll(chosen).toBe('규칙 110의 증명');
+});
+
+test('장면이 목록의 글을 두 곳에 그려도 두 번 누른 글의 항목을 열고 그 칸으로 간다', async ({ page, controls }) => {
+	const folder = join(controls.repo.root, 'scenes/twice');
+	const items = ['하나', '둘째 것', '셋째 것'];
+	await controls.open(async (deck) => {
+		await mkdir(folder, { recursive: true });
+		await writeFile(join(folder, 'scene.ts'), `import { defineScene, list, text } from '@presentation-hub/scene-kit';
+export default defineScene({ id: 'twice', version: 1, name: '차례와 본문', kind: 'slide', props: { items: list(text({ label: '이름' })) } });
+`);
+		await writeFile(join(folder, 'Scene.svelte'), `<script lang="ts">
+	import type { SceneInput } from '@presentation-hub/scene-kit';
+	let { props }: SceneInput = $props();
+	const items = $derived(Array.isArray(props.items) ? props.items.map(String) : []);
+</script>
+<nav>{#each items as one (one)}<span>{one}</span>{/each}</nav>
+<main>{#each items as one (one)}<p>{one}</p>{/each}</main>
+<style>nav { display: flex; gap: 40px; font-size: 24px; padding: 40px; } main { padding: 40px; } p { font-size: 56px; margin: 0 0 30px; }</style>
+`);
+		await writeFile(join(folder, 'preview.json'), JSON.stringify({ items }));
+		deck.segments = [{ id: 'twice', scene: 'twice', sceneVersion: 1, seed: 1, props: { items }, beats: [] }];
+	});
+	const body = (text: string) => stage(page).locator('p').filter({ hasText: text });
+	const chosen = (at: number, text: string) => expect.poll(() => page.evaluate(() => {
+		const node = document.activeElement;
+		return node instanceof HTMLInputElement ? [node.dataset.at, node.value.slice(node.selectionStart ?? 0, node.selectionEnd ?? 0)] : null;
+	})).toEqual(['/items/' + at, text]);
+	for (const [at, text] of [...items.entries()].reverse()) {
+		await page.getByRole('radio', { name: '노트', exact: true }).click();
+		const { x, y } = await middle(body(text));
+		await page.mouse.dblclick(x, y);
+		await chosen(at, text);
+	}
+	// 「글 고치기」도 목록에서 다른 항목을 열어 둔 채로 간다
+	await page.getByRole('combobox', { name: '이름 순서' }).click();
+	await page.getByRole('option', { name: /^3\./ }).click();
+	await button(panel(page), '글 고치기').press('Enter');
+	await chosen(0, '하나');
+	await controls.unchanged();
 });
 
 test('폭 손잡이와 단 경계에서 위아래 화살표는 값도 멈춤점도 바꾸지 않는다', async ({ page, controls }) => {

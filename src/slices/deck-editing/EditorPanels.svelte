@@ -19,7 +19,7 @@
 		/** 내용 자리에 이력을 열어 두었다 */
 		past: boolean;
 		setPast(open: boolean): void;
-		/** 무대의 글을 고치러 간 횟수 */
+		/** 무대의 글을 고치러 가거나 남은 글을 이어서 쓰러 간 횟수 */
 		trips: number;
 		run(name: 'undo' | 'redo' | 'present'): void;
 		outline: Snippet;

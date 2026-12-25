@@ -7,13 +7,15 @@
 	import { Textarea } from '$hub-ui/ui/textarea/index.ts';
 	import type { EditorPart } from './editor.client.ts';
 	import { numericInput, shownNumber, type Change } from './inspector.client.ts';
+	import type { DraftCell } from './kept-drafts.client.ts';
 	import type { FieldJson } from './ports.ts';
 	import { lookOwner } from './take-view.client.ts';
+	import { usedId } from './takes.client.ts';
 
 	let { part, label, value, change, multiline = false, number, name, at, description, shared = false }: {
 		part: EditorPart; label: string; value: string | number; change: Change; multiline?: boolean; description?: string | null;
 		number?: Extract<FieldJson, { kind: 'number' }>; name?: string;
-		/** 구간의 내용에서 이 칸이 고치는 자리(JSON 포인터). 무대의 글을 고치러 올 때 이 자리로 찾는다. */
+		/** 이 칸이 고치는 자리. 구간의 내용이면 JSON 포인터다. 무대의 글을 고치러 오거나 쓰던 글을 이어서 쓸 때 이 자리로 찾는다. */
 		at?: string;
 		/** 덱 전체의 값이라 구간을 바꿔도 같은 칸이다. */
 		shared?: boolean;
@@ -40,6 +42,11 @@
 	/** 쓰는 동안 다른 곳에서 이 칸을 바꿨다. 어느 쪽을 남길지는 사람이 고른다. */
 	const moved = $derived(draft !== null && text !== origin && text !== draft);
 	const mine = () => !gone && (shared || lookOwner(part.view.segment) === owner);
+	const place = untrack(() => shared ? null : part.view.segment);
+	/** 쓰던 글을 적어 둘 때의 자리. 수는 적어 두지 않는다. */
+	const cell = $derived<DraftCell | null>(at === undefined || number ? null :
+		{ segment: place?.id ?? null, ...(place && { take: usedId(place) }), at, label });
+	let kept: DraftCell | null = null;
 
 	function hold(next: string | null) {
 		draft = left = next;
@@ -59,10 +66,35 @@
 	$effect(() => {
 		if (drafting && writable && !moved) untrack(() => { if (field !== document.activeElement) finish(); });
 	});
+	$effect(() => {
+		const next = draft === null ? null : cell;
+		const text = { text: draft ?? '', origin };
+		untrack(() => {
+			// 목록에서 항목이 옮겨지면 같은 칸의 자리가 바뀐다.
+			if (kept && kept.at !== next?.at) actions.keep?.(kept, null);
+			if (next) actions.keep?.(next, text);
+			kept = next;
+		});
+	});
+	// 닫힌 탭에 남았던 글을 받는다. 그사이 칸이 바뀌었으면 출발한 값이 달라 어느 쪽을 쓸지 묻는다.
+	const resuming = $derived(part.resuming && cell && part.resuming.at === cell.at && part.resuming.segment === cell.segment ? part.resuming : null);
+	$effect(() => {
+		const given = resuming;
+		if (!given) return;
+		untrack(() => {
+			if (!field || !writable || draft !== null) return;
+			field.focus({ preventScroll: true });
+			field.scrollIntoView({ block: 'center' });
+			hold(given.text);
+			origin = given.origin;
+			given.taken();
+		});
+	});
 	onDestroy(() => {
 		gone = true;
 		if (previewing) actions.cancel();
-		if (left && !number) actions.lost(label, left);
+		if (left && !number) actions.lost(label, left, cell ?? undefined);
+		else if (kept && left === null) actions.keep?.(kept, null);
 	});
 
 	function edit(raw: string, final = false) {

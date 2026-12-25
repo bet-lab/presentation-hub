@@ -24,6 +24,7 @@ type Options = Sources & Pick<EditorProps, 'id' | 'workspace' | 'position' | 'on
 	focus(segment: string | null): void;
 	notify: EditorActions['notify'];
 	lost?: EditorActions['lost'];
+	keep?: EditorActions['keep'];
 	/** 마지막으로 이력의 판에서 되돌린 것을 더는 취소할 수 없다 */
 	kept?(): void;
 	/** 화면 자료를 새로 읽는다. 끝나기 전에 새 generation이 update로 들어온다 */
@@ -294,8 +295,11 @@ export function createEditorSession(options: Options) {
 			publish();
 			return () => { if (drafts.delete(key)) publish(); };
 		},
-		lost(label, text) {
-			if (!closed) options.lost?.(label, text);
+		keep(cell, text) {
+			if (!closed) options.keep?.(cell, text);
+		},
+		lost(label, text, cell) {
+			if (!closed) options.lost?.(label, text, cell);
 		},
 		async media(file, signal) {
 			if (closed || !save.writable) return { ok: false, message: '이 덱은 읽기 전용입니다.' };
