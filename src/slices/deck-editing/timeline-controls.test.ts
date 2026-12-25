@@ -6,8 +6,8 @@ import type { DeckJson, SegmentJson } from './format.wire.ts';
 import type { SceneMetaJson } from './ports.ts';
 import type { PreviewResultJson } from './preview.client.ts';
 import {
-	beatChange, beatRows, diagnostics, droppedValues, insertBeat, movedBeat, replaceBeat, sameLayout,
-	sameSelection, splitAt, switchEntrance, timelinePosition, timingWritable, transitionValue
+	beatChange, beatRefusal, beatRows, diagnostics, droppedValues, entrances, insertBeat, movedBeat, rangeFrom, replaceBeat, sameLayout,
+	sameSelection, splitAt, switchEntrance, timelinePosition, timingWritable, toPercent, transitionValue
 } from './timeline-controls.client.ts';
 
 const scene: SceneMetaJson = {
@@ -211,7 +211,7 @@ describe('무대 답과 입력의 수명', () => {
 		expect(diagnostics(view)).toEqual([]);
 	});
 
-	it('지원하지 않는 전환의 시간만 바꾸면 추가 값이 그대로 남고 자르기로 교체할 때만 사라진다', () => {
+	it('지원하지 않는 전환의 시간만 바꾸면 추가 값이 그대로 남고 바로 바꾸기로 교체할 때만 사라진다', () => {
 		const original = { kind: 'wipe', dur: 800, ease: 'ease', extra: [1], params: { x: 3 } };
 		expect(transitionValue(original, 'wipe', 0)).toEqual({ kind: 'wipe', dur: 0, extra: [1], params: { x: 3 } });
 		expect(transitionValue(original, 'cut')).toBeNull();
@@ -227,5 +227,27 @@ describe('무대 답과 입력의 수명', () => {
 		expect(switchEntrance(undefined, 'zoom', [push, { ...push, dur: 300 }])).toEqual({ kind: 'zoom', dur: 300, ease: 'linear' });
 		expect(switchEntrance({ kind: 'fade', dur: 900 }, 'push', [push])).toEqual({ kind: 'push', dur: 900, params: { from: 'left' } });
 		expect(switchEntrance(undefined, 'fade', [])).toEqual({ kind: 'fade' });
+	});
+
+	it('구간의 범위를 %로 받아도 파일의 진행도는 손실 없이 그대로다', () => {
+		expect([0, 0.07, 0.125, 0.285, 1 / 3, 1, 1e-7].map(toPercent)).toEqual([0, 7, 12.5, 28.5, 33.33333333333333, 100, 0.00001]);
+		for (let i = 0; i <= 1000; i++) expect(rangeFrom([i / 10, 100], [0, 1])[0]).toBe(i / 1000);
+		// 손대지 않은 칸은 십진 글자로 옮기며 잃을 자리까지 원래 값을 쓴다
+		for (const at of [1 / 3, 0.1 + 0.2, 2 / 3, 0.12345678901234568]) expect(rangeFrom([toPercent(at), 90], [at, 1])).toEqual([at, 0.9]);
+	});
+
+	it('멈춤점을 넣을 수 없는 이유를 실제 이유대로 알린다', () => {
+		const at = (target: EditorView['target'], change: Partial<EditorView> = {}) => beatRefusal({ ...view, target, ...change });
+		expect(at({ segment: 'one', progress: 0.3 })).toBeNull();
+		expect(at({ segment: 'one', beat: 0 })).toBe('진행도를 옮기면 넣을 수 있습니다.');
+		expect(at({ segment: 'one', beat: 1 })).toBe('이 자리에 이미 있습니다.');
+		expect(at({ segment: 'one', progress: 0.4 })).toBe('이 자리에 이미 있습니다.');
+		expect(at({ segment: 'one', t: 0.5 })).toBe('전환을 보는 동안에는 넣을 수 없습니다.');
+		expect(at({ segment: 'one', beat: 0 }, { segment: { ...segment, range: [0.4, 0.4], beats: [] } })).toBe('범위의 시작과 끝이 같습니다.');
+		expect(at({ segment: 'one', progress: 0.3 }, { segment: { ...segment, scene: 'gone' } })).toBe('장면을 그릴 수 없는 구간입니다.');
+	});
+
+	it('바로 바뀌는 전환을 같은 이름으로 부른다', () => {
+		expect(entrances.get('cut')).toBe('바로 바꾸기');
 	});
 });

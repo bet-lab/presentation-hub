@@ -7,6 +7,7 @@ import { formatDeck, type DeckJson, type SegmentJson } from './format.wire.ts';
 import { deckUrl } from './save-api.wire.ts';
 import { readPositions } from './segment-list.wire.ts';
 import { segmentTitle } from './segment-title.wire.ts';
+import { entrances } from './timeline-controls.client.ts';
 
 export type Row = {
 	id: string;
@@ -37,11 +38,6 @@ export function matchesSearch(query: string, ...values: string[]) {
 	return values.some((value) => value.normalize().toLocaleLowerCase().includes(find));
 }
 
-const names = new Map([
-	['cut', '자르기'], ['continue', '이어 가기'], ['morph', '모핑'], ['crossfade', '교차'],
-	['fade', '페이드'], ['push', '밀기'], ['zoom', '확대']
-]);
-
 export function entrance({ preview, generation }: EditorView, { id, enter }: SegmentJson) {
 	const kind = enter?.kind ?? 'cut';
 	const result = preview?.result;
@@ -50,7 +46,7 @@ export function entrance({ preview, generation }: EditorView, { id, enter }: Seg
 	const issues = current?.warnings.filter((warning) => warning.segment === id).map((warning) => warning.message) ?? [];
 	const warning = report?.reason || issues.join('\n');
 	const crossfade = report ? report.actual === 'crossfade' : !!warning && (kind === 'morph' || kind === 'continue');
-	const name = names.get(kind) ?? kind;
+	const name = entrances.get(kind) ?? kind;
 	return { kind, visible: kind !== 'cut' || !!warning, title: crossfade ? name + ' · 교차로 재생' : name, warning };
 }
 

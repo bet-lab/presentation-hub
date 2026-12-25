@@ -9,7 +9,7 @@
 	import type { EditorPart, EditorView } from './editor.client.ts';
 	import { formatDeck } from './format.wire.ts';
 	import type { PreviewTargetJson } from './preview.client.ts';
-	import { beatChange, droppedValues, percent, sameSelection, timelinePosition, timingWritable, transitionValue } from './timeline-controls.client.ts';
+	import { beatChange, droppedValues, percent, rangeFrom, sameSelection, timelinePosition, timingWritable, toPercent, transitionValue } from './timeline-controls.client.ts';
 
 	let { view, actions, mode, index = -1, disabled }: EditorPart & {
 		mode: 'beat' | 'segment' | 'transition';
@@ -37,6 +37,8 @@
 	// 커밋에 묶은 장면은 이미 쓰는 구간만 그린다. 새로 고르지 않는다
 	const choices = $derived(scenes.filter(({ id }) => !id.includes('@')));
 	const family = $derived(current?.variantOf ?? current?.id.split('@', 1)[0]);
+	/** 범위 칸에 적혀 있던 % */
+	const shown = $derived((segment?.range ?? [0, 1]).map(toPercent));
 	const members = $derived(source?.deck.segments.filter((item) => item.part && item.part === segment?.part) ?? []);
 
 	/** 매번 현재 파일의 생략값까지 새로 읽어 직전 취소나 다른 구간의 초안과 섞이지 않게 한다. */
@@ -48,7 +50,7 @@
 		composing = false;
 		const item = view.segment;
 		if (!item) return;
-		[first, last] = item.range ?? [0, 1];
+		[first, last] = (item.range ?? [0, 1]).map(toPercent);
 		scene = item.scene;
 		const timing = mode === 'transition' ? item.enter : item.beats[index];
 		duration = timing?.dur;
@@ -72,12 +74,22 @@
 		}
 	}
 
-	/** 범위를 좁혀도 무대는 새 범위 안에 둔다. 위치가 바뀐 멈춤점은 자동으로 지우지 않는다. */
+	/** 범위를 좁혀도 무대는 새 범위 안에 둔다. 칸은 %로 받고 파일에는 0부터 1까지로 적는다. 위치가 바뀐 멈춤점은 자동으로 지우지 않는다. */
 	function range() {
 		if (!source?.target || !segment || typeof first !== 'number' || typeof last !== 'number' || !timingWritable(source)) return;
-		const progress = Math.min(last, Math.max(first, timelinePosition(segment, source.target)));
-		const full = first === 0 && last === 1;
-		apply({ kind: 'setRange', id: segment.id, range: full ? null : [first, last] }, { segment: segment.id, progress });
+		if (first > last) {
+			problems = ['범위의 시작은 끝보다 클 수 없습니다.'];
+			return;
+		}
+		const [from, to] = rangeFrom([first, last], segment.range ?? [0, 1]);
+		const outside = segment.beats.flatMap(({ at }, i) => at <= from || at > to ? `${i + 1}번(${percent(at)})` : []);
+		if (outside.length) {
+			problems = [`범위 밖에 남는 멈춤점이 있습니다. ${outside.join(', ')} 멈춤점을 먼저 옮기거나 지우세요.`];
+			return;
+		}
+		const progress = Math.min(to, Math.max(from, timelinePosition(segment, source.target)));
+		const full = from === 0 && to === 1;
+		apply({ kind: 'setRange', id: segment.id, range: full ? null : [from, to] }, { segment: segment.id, progress });
 	}
 
 	/** 숫자 0과 비워 둔 시간을 구별하며 Inspector가 쓰는 노트는 원본을 따른다. */
@@ -134,15 +146,15 @@
 			{#if mode === 'segment'}
 				{#if timingWritable(source)}
 					<form class="grid grid-cols-2 gap-2" onsubmit={(event) => { event.preventDefault(); range(); }}>
-						<label class="grid gap-1">범위 시작
-							<Input type="number" min="0" max="1" step="any" required bind:value={first} />
+						<label class="grid gap-1">범위 시작(%)
+							<Input type="number" min="0" max="100" step="any" required bind:value={first} />
 						</label>
-						<label class="grid gap-1">범위 끝
-							<Input type="number" min="0" max="1" step="any" required bind:value={last} />
+						<label class="grid gap-1">범위 끝(%)
+							<Input type="number" min="0" max="100" step="any" required bind:value={last} />
 						</label>
 						<div class="col-span-2 flex items-center justify-between gap-2">
-							<span class="text-muted-foreground">0부터 1까지의 진행도</span>
-							<Button type="submit" variant="outline" disabled={first === (segment.range?.[0] ?? 0) && last === (segment.range?.[1] ?? 1)}>범위 적용</Button>
+							<span class="text-muted-foreground">0%부터 100%까지의 진행도</span>
+							<Button type="submit" variant="outline" disabled={first === shown[0] && last === shown[1]}>범위 적용</Button>
 						</div>
 					</form>
 				{/if}

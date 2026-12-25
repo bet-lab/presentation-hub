@@ -303,14 +303,14 @@ test('매체를 확인하는 동안 연 설정 창과 새로 고른 구간은 �
 	await button(page, '구간 설정').click();
 	const settings = page.getByRole('dialog', { name: '구간 설정' });
 	const from = settings.getByLabel('범위 시작');
-	await from.fill('0.25');
+	await from.fill('25');
 	release();
 	await expect(rows).toHaveCount(count + 1);
-	await expect(from).toHaveValue('0.25');
+	await expect(from).toHaveValue('25');
 	await button(page, '범위 적용').click();
 	await expect(settings).toBeHidden();
 	await button(page, '구간 설정').click();
-	await expect(from).toHaveValue('0.25');
+	await expect(from).toHaveValue('25');
 	await page.keyboard.press('Escape');
 	await undo(2);
 

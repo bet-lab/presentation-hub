@@ -135,6 +135,25 @@ test('쪽 틀 켜기와 묶음 출처 수정, 한 구간만 끄기의 저장 범
 	});
 });
 
+test('멈춤점을 넣을 수 없으면 단추 옆에 이유를 적고, B 키를 누르면 같은 이유를 알린다', async ({ page, controls }) => {
+	await controls.open();
+	const add = button(page, '멈춤점 추가');
+	const reason = page.locator('[data-beat-refusal]');
+	await expect(reason).toHaveText('진행도를 옮기면 넣을 수 있습니다.');
+	await expect(add).toBeDisabled();
+	const beside = await button(page, '구간 설정').boundingBox();
+	await page.locator('[data-stop="1"]').click();
+	await expect(reason).toHaveText('이 자리에 이미 있습니다.');
+	await expect(add).toHaveAccessibleDescription('이 자리에 이미 있습니다.');
+	await page.locator('[data-segment-id]').first().press('b');
+	await expect(page.getByText('멈춤점을 넣지 못했습니다. 이 자리에 이미 있습니다.')).toBeVisible();
+	await controls.unchanged();
+	await middle(page);
+	await expect(add).toBeEnabled();
+	await expect(reason).toHaveCount(0);
+	expect(await button(page, '구간 설정').boundingBox()).toEqual(beside);
+});
+
 test('범위 거절 뒤 60%에서 나누면 경계 그림과 뒷구간의 두 멈춤점을 보존한다', async ({ page, controls }) => {
 	const original = await controls.open((deck) => {
 		const board = deck.segments[0];
@@ -144,9 +163,9 @@ test('범위 거절 뒤 60%에서 나누면 경계 그림과 뒷구간의 두 �
 		deck.segments.pop();
 	});
 	await button(page, '구간 설정').click();
-	await page.getByLabel('범위 끝').fill('0.7');
+	await page.getByLabel('범위 끝').fill('70');
 	await button(page, '범위 적용').click();
-	await expect(page.getByRole('dialog').getByRole('alert')).toContainText('/segments/0');
+	await expect(page.getByRole('dialog').getByRole('alert')).toHaveText('범위 밖에 남는 멈춤점이 있습니다. 4번(80%), 5번(100%) 멈춤점을 먼저 옮기거나 지우세요.');
 	await page.keyboard.press('Escape');
 	await controls.unchanged();
 	await page.locator('[data-stop="3"]').click();

@@ -2,13 +2,14 @@
 	/** 진행도와 전환은 자리만 고른다. 멈춤점은 놓을 때 한 번만 확정한다. */
 	import { onDestroy, tick } from 'svelte';
 	import { Slider } from 'bits-ui';
+	import { showResult } from '$hub-ui/parts/result-toast.ts';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as ToggleGroup from '$hub-ui/ui/toggle-group/index.ts';
 	import type { EditorPart, EditorView } from './editor.client.ts';
 	import type { TransitionJson } from './format.wire.ts';
 	import TimelineSettings from './TimelineSettings.svelte';
 	import {
-		beatChange, beatRows, diagnostics, entrances, insertBeat, movedBeat, percent, replaceBeat,
+		beatChange, beatRefusal, beatRows, diagnostics, entrances, insertBeat, movedBeat, percent, replaceBeat,
 		sameLayout, sameSelection, splitAt, switchEntrance, timelinePosition, timingWritable
 	} from './timeline-controls.client.ts';
 
@@ -26,6 +27,7 @@
 		left: number;
 		x: number;
 	};
+	const uid = $props.id();
 	let grab = $state.raw<Grab | null>(null);
 	let draft = $state<number | null>(null);
 	let axis = $state<HTMLDivElement>();
@@ -50,7 +52,9 @@
 		replaceBeat(segment, grab.index, draft) : segment?.beats ?? []);
 	const { marks, rows } = $derived(beatRows(transition ? [] : beats, width, from, to));
 	const selected = $derived(recent?.revision === view.revision ? recent.index : beats.findIndex((beat) => beat.at === position));
-	const canAdd = $derived(available && !transition && segment && insertBeat(segment, position) !== null);
+	/** 지금 자리에 멈춤점을 넣을 수 없는 이유 */
+	const refusal = $derived(view.writable ? beatRefusal(view) : null);
+	const canAdd = $derived(available && !refusal);
 	const canSplit = $derived(available && scene?.continuable && segment?.beats.some((beat) => beat.at === position));
 	const warnings = $derived(diagnostics(view));
 	const kind = $derived(segment?.enter?.kind ?? 'cut');
@@ -70,9 +74,11 @@
 		});
 	}
 
-	/** 단추와 팔레트, B 단축키가 같은 덱과 같은 확정 진행도를 사용한다. */
+	/** 단추와 팔레트, B 단축키가 같은 덱과 같은 확정 진행도를 사용한다. 단추가 꺼진 자리에서 키로 불렀으면 단추 옆의 이유를 알린다. */
 	export function addBeat(): void {
-		if (!segment || !canAdd || grab || !sameSelection(view, actions.current())) return;
+		if (!segment || grab || !sameSelection(view, actions.current())) return;
+		if (refusal) showResult('멈춤점을 넣지 못했습니다. ' + refusal, { id: 'add-beat' });
+		if (!canAdd) return;
 		const added = insertBeat(segment, position);
 		if (!added) return;
 		const { op, target } = beatChange(segment, added.beats, position);
@@ -329,8 +335,11 @@
 						class="thumb size-7 rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" />
 				</Slider.Root>
 			</div>
-			<div class="flex justify-between text-2xs text-muted-foreground tabular-nums" aria-hidden="true">
-				<span>{percent(from)}</span><span>{percent(to)}</span>
+			<div class="flex justify-between gap-1 text-2xs text-muted-foreground tabular-nums">
+				<span aria-hidden="true">{percent(from)}</span>
+				<!-- 단추 옆에 자리가 없는 폭에서는 이유를 막대 밑에 적어 단추 줄이 늘지 않게 한다 -->
+				{#if refusal && !transition}<span id={uid} class="truncate @min-[34rem]:hidden" data-beat-refusal>{refusal}</span>{/if}
+				<span aria-hidden="true">{percent(to)}</span>
 			</div>
 		</div>
 		<div class="mt-2 flex flex-wrap items-center gap-1" data-beat-actions>
@@ -340,7 +349,11 @@
 					<TimelineSettings {view} {actions} mode="transition" disabled={!!grab || !available} />
 				{/if}
 			{:else}
-				<Button variant="outline" size="sm" data-add-beat disabled={!canAdd || !!grab} onclick={addBeat}>멈춤점 추가</Button>
+				<!-- 이유는 두 줄까지 단추의 높이 안에서 꺾이고, 나머지 단추는 오른쪽 끝에 서서 이유가 사라져도 움직이지 않는다 -->
+				<div class="flex min-w-0 items-center gap-2 @min-[34rem]:flex-1 @min-[34rem]:basis-40">
+					<Button variant="outline" size="sm" data-add-beat disabled={!canAdd || !!grab} aria-describedby={refusal ? uid : undefined} onclick={addBeat}>멈춤점 추가</Button>
+					{#if refusal}<span class="-my-1 min-w-0 text-2xs leading-tight text-muted-foreground @max-[34rem]:hidden" aria-hidden="true">{refusal}</span>{/if}
+				</div>
 				<TimelineSettings {view} {actions} mode="beat" index={selected} disabled={!!grab || !available || !beats[selected]} />
 				<Button variant="ghost" size="sm" disabled={!!grab || !available || !beats[selected]} onclick={() => removeBeat(selected)}>멈춤점 삭제</Button>
 				{#if scene?.continuable}
@@ -384,7 +397,7 @@
 	.beat:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 	.dot { width: 0.5rem; height: 0.5rem; border: 1px solid var(--muted-foreground); border-radius: 50%; }
 	.beat[aria-pressed="true"] .dot, .beat.dragging .dot { background: var(--selected); border-color: var(--selected); }
-	@media (hover: none) { [data-beat-actions] > :global(button) { min-height: 2.75rem; } }
+	@media (hover: none) { [data-beat-actions] :global(button) { min-height: 2.75rem; } }
 	.axis { position: relative; touch-action: none; }
 	.rail, .axis :global(.fill) { position: absolute; height: 0.25rem; border-radius: var(--radius); }
 	.rail { width: 100%; background: var(--muted); border: 1px solid var(--input); }

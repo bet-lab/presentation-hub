@@ -163,12 +163,12 @@ test('찾는 동안 연 설정 창과 적던 값은 비율이 바뀐 뒤에도 �
 	await expect.poll(count, wait).toBe(2);
 	await button(page, '구간 설정').click();
 	const dialog = page.getByRole('dialog', { name: '구간 설정' });
-	await dialog.getByLabel('범위 시작').fill('0.1');
+	await dialog.getByLabel('범위 시작').fill('10');
 	await controls.save('setCanvas', async () => { release(); }, (_, deck) => {
 		expect(deck.canvas.h).toBe(800);
 		return Promise.resolve();
 	});
-	await expect(dialog.getByLabel('범위 시작')).toHaveValue('0.1');
+	await expect(dialog.getByLabel('범위 시작')).toHaveValue('10');
 	await controls.save('setRange', () => button(dialog, '범위 적용').click(), (_, deck) => {
 		expect(deck.segments[0]?.range).toEqual([0.1, 1]);
 		return Promise.resolve();

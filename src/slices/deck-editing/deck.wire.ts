@@ -259,7 +259,7 @@ type KnownTransition = (typeof KNOWN_TRANSITIONS)[number];
 const isKnown = (kind: unknown): kind is KnownTransition => KNOWN_TRANSITIONS.some((k) => k === kind);
 
 const TRANSITION_OBJECT = '전환(enter)은 kind 를 가진 객체다. 그 밖의 열쇠는 dur·ease·params 뿐이다';
-const CutShape = v.strictObject({ kind: v.literal('cut') }, '자르기(cut)에는 dur·ease·params 를 적지 않는다');
+const CutShape = v.strictObject({ kind: v.literal('cut') }, '바로 바꾸기(cut)에는 dur·ease·params 를 적지 않는다');
 const MovingShape = (kind: KnownTransition) =>
 	v.strictObject(
 		{ kind: v.literal(kind), dur: v.optional(DurShape), ease: v.optional(EaseShape), params: v.optional(ParamsShape) },

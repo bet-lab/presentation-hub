@@ -27,7 +27,7 @@ const names: EditorNames = {
 	title: ({ scene, props }) => String(props.title ?? scene),
 	element: (_segment, _scenes, item) => ({ name: item.text ?? '두 단', values: item.size === undefined ? '좌우 바꿈' : `글자 크기 ${item.size}px` }),
 	option: (value) => value === 'accent' ? '강조' : value,
-	entrance: (kind) => ({ cut: '자르기', morph: '모핑' })[kind] ?? kind,
+	entrance: (kind) => ({ cut: '바로 바꾸기', morph: '모핑' })[kind] ?? kind,
 	setting: (key) => ({ title: '덱 제목', canvas: '화면 비율', theme: '테마', pageFrame: '쪽 번호와 출처 표시', type: '덱 전체 글자' })[key] ?? key,
 	ratio: ({ h }) => h === 800 ? '16:10' : '16:9',
 	madeWith: ({ h }) => h === 800 ? '16:10으로 만든' : '16:9로 만든',
@@ -121,7 +121,7 @@ describe('내용 밖의 까닭', () => {
 		expect(values({}, { canvas: { w: 1280, h: 720 } })).toEqual([{ label: '화면 맞춤', before: '덱의 비율', after: '16:9로 만든 모양 그대로' }]);
 		expect(values({ canvas: { w: 1280, h: 720 } }, { canvas: { w: 1280, h: 720, fit: 'redraw' } }))
 			.toEqual([{ label: '화면 맞춤', before: '16:9로 만든 모양 그대로', after: '덱의 비율로 다시 그리기' }]);
-		expect(values({}, { enter: { kind: 'morph', dur: 800, ease: 'linear' } })).toEqual([{ label: '들어오는 전환', before: '자르기', after: '모핑 · 0.8초 · linear' }]);
+		expect(values({}, { enter: { kind: 'morph', dur: 800, ease: 'linear' } })).toEqual([{ label: '들어오는 전환', before: '바로 바꾸기', after: '모핑 · 0.8초 · linear' }]);
 		expect(values({}, { part: 'a', source: '통계청', pageFrame: false })).toEqual([
 			{ label: '이어진 구간', before: null, after: '같은 그림에서 이어짐' }, { label: '출처', before: null, after: '통계청' },
 			{ label: '쪽 틀', before: '덱 설정을 따름', after: '이 구간만 끔' }
