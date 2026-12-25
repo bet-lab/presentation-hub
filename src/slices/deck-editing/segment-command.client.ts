@@ -11,7 +11,8 @@ import { keptCount } from './takes.client.ts';
 export type { Place };
 export type DeckText = { id: string; text: string };
 export type SegmentEdit = { kind: 'dup' } | { kind: 'rm' } | { kind: 'mv'; place: Place };
-export type Refused = { ok: false; message: string };
+/** each는 여럿을 한꺼번에 하려다 막힌 까닭을 하나씩 적은 것이다 */
+export type Refused = { ok: false; message: string; each?: string[] };
 /** ids는 새로 준 id, linked는 일부만 고른 이어진 구간의 수, kept는 구간을 지우거나 옮기면서 함께 사라진 쓰지 않는 버전의 수다 */
 type Edited = { ok: true; text: string; ids: string[]; count: number; linked: number; kept: number };
 

@@ -198,6 +198,36 @@ describe('hub deck take', () => {
 		expect((await take('pair', 'talk', '--off', 'a', '버전 1')).stdout).toMatch(/짝에서 뺌[^\n]*\n.*짝을 잃었습니다/);
 	}, 60_000);
 
+	it('구간을 여럿 적으면 덱을 한 번 쓰고, 하나라도 할 수 없으면 까닭을 모두 적고 쓰지 않는다', async () => {
+		const { take, text, segments, first } = await setup();
+		const failed = await take('keep', 'talk', 'a', 'c', 'gone');
+		expect(failed).toMatchObject({ code: 1, stdout: '' });
+		expect(failed.stderr.trimEnd().split('\n')).toEqual([
+			'hub: talk 덱의 구간 3개 가운데 2개를 할 수 없어 아무것도 쓰지 않았습니다.',
+			expect.stringMatching(/^ {2}c · .*\(part\)/), expect.stringMatching(/^ {2}gone · .*구간이 없습니다/)
+		]);
+		expect(await text()).toBe(seed[DECK]);
+		// 그때와 같은 모습이라 둘 다 더하지 않는다
+		expect((await take('add', 'talk', 'a', 'b', '--from', first)).stdout.match(/더하지 않았습니다/g)).toHaveLength(2);
+		expect(await text()).toBe(seed[DECK]);
+		const kept = await take('keep', 'talk', 'a', 'b', 'd', '--name', '시안');
+		expect(kept.stdout.trimEnd().split('\n')).toHaveLength(3);
+		const names = ['버전 1', '시안'];
+		expect((await segments()).map(({ takes }) => takes?.map(({ name }) => name))).toEqual([names, names, undefined, names]);
+		expect(await take('add', 'talk', 'a', 'b', '--from', first, '--segment', 'a')).toMatchObject({ code: 2 });
+	}, 120_000);
+
+	it('그릴 장면이 바뀌지 않는 명령은 장면 목록을 묻지 않는다', async () => {
+		const { take, calls } = await setup();
+		for (const args of [
+			['keep', 'talk', 'a', 'b'], ['pair', 'talk', 'a', '버전 1', 'b', '버전 1'], ['name', 'talk', 'a', '버전 1', '첫 모습'],
+			['rm', 'talk', 'b', '버전 1'], ['ls', 'talk']
+		]) expect(await take(...args), args.join(' ')).toMatchObject({ code: 0, stderr: '' });
+		expect(calls).toEqual(['status', 'status', 'status', 'status']);
+		expect(await take('use', 'talk', 'a', '첫 모습')).toMatchObject({ code: 0 });
+		expect(calls.slice(4)).toEqual(['status', 'scenes']);
+	}, 120_000);
+
 	it('쓰는 법이 틀리면 허브에 묻지 않고 2로, 허브가 맡은 실험이면 1로 끝난다', async () => {
 		const { take, calls, answer, text } = await setup();
 		for (const args of [

@@ -13,7 +13,7 @@ type Segment = { number: number; title: string; id: string };
 type Take = { segment: Segment; name: string; id: string };
 type Row = Take & { made?: string; why?: string; used: boolean; pair?: string; partners: Take[] };
 type Label = { name?: string; why?: string };
-type Refused = { ok: false; message: string };
+type Refused = { ok: false; message: string; each?: string[] };
 type Done<T> = ({ ok: true; text: string } & T) | Refused;
 type Drawn = { scene: string; at?: string };
 type SceneCode = {
@@ -27,11 +27,13 @@ type SceneCode = {
 export type TakePorts = {
 	sceneCode(root: string): SceneCode;
 	listTakes(deck: File['deck'], segment?: string): { ok: true; rows: { segment: Segment; takes: Row[] }[] } | Refused;
-	keepSegmentTake(file: File, id: string, label: Label, code: SceneCode, today: string, freshId: () => string): Promise<Done<{ kept: Take; next: Take }>>;
-	addSegmentTake(
-		file: File, id: string, old: { text: string; short: string; segment: string; made: string; commit: string }, label: Label,
-		code: SceneCode, today: string, freshId: () => string
-	): Promise<Done<{ added: Take; first: Take | null }> | { ok: true; text: null; same: Take | Segment }>;
+	keepSegmentTakes(
+		file: File, ids: readonly string[], label: Label, code: SceneCode, today: string, freshId: () => string
+	): Promise<Done<{ rows: { kept: Take; next: Take }[] }>>;
+	addSegmentTakes(
+		file: File, wanted: readonly { id: string; source: string }[], old: { text: string; short: string; made: string; commit: string },
+		label: Label, code: SceneCode, today: string, freshId: () => string
+	): Promise<Done<{ rows: ({ added: Take; first: Take | null } | { same: Take | Segment })[] }>>;
 	useSegmentTake(file: File, id: string, wanted: string, code: SceneCode): Promise<Done<{ swaps: { from: Take; to: Take; scene: string }[]; asked: Take }>>;
 	labelSegmentTake(file: File, id: string, wanted: string, label: Label): Done<{ before: Take; after: Take }>;
 	pairSegmentTakes(
@@ -42,8 +44,8 @@ export type TakePorts = {
 
 const USAGE = [
 	'사용법: hub deck take ls <덱> [<구간 id>]',
-	'        hub deck take keep <덱> <구간 id> [--name <이름>] [--why <메모>]',
-	'        hub deck take add <덱> <구간 id> --from <커밋> [--segment <그 커밋의 구간 id>] [--name <이름>] [--why <메모>]',
+	'        hub deck take keep <덱> <구간 id...> [--name <이름>] [--why <메모>]',
+	'        hub deck take add <덱> <구간 id...> --from <커밋> [--segment <그 커밋의 구간 id>] [--name <이름>] [--why <메모>]',
 	'        hub deck take use <덱> <구간 id> <버전>',
 	'        hub deck take name <덱> <구간 id> <버전> [<새 이름>] [--why <메모>]',
 	'        hub deck take pair <덱> <구간 id> <버전> <구간 id> <버전> [...]',
@@ -53,6 +55,8 @@ const USAGE = [
 	'  keep      지금 모습을 버전으로 남기고, 이어서 고칠 새 버전을 씁니다. 이름과 메모는 새 버전의 것입니다.',
 	'  add       그 커밋에서 구간이 쓰던 모습을 쓰지 않는 버전으로 더합니다.',
 	'  use       버전을 바꿉니다. 짝인 버전도 함께 바꿉니다.',
+	'  keep과 add에 구간을 여럿 적으면 덱을 한 번만 씁니다. 하나라도 할 수 없으면 아무것도 쓰지 않습니다.',
+	'            --name과 --why는 모든 구간의 새 버전에 똑같이 적고, --segment는 구간이 하나일 때만 씁니다.',
 	'  pair      함께 바꿀 버전을 짝짓습니다. --off는 짝에서 뺍니다.',
 	'종료 코드 · 0 마쳤습니다 · 1 하지 못했습니다 · 2 쓰는 법이 틀렸습니다'
 ].join('\n');
@@ -63,8 +67,8 @@ const options = (args: string[]) => readOptions(args, {
 type Read = NonNullable<ReturnType<typeof options>>;
 type Input =
 	| { kind: 'ls'; deck: string; id?: string }
-	| { kind: 'keep'; deck: string; id: string; label: Label }
-	| { kind: 'add'; deck: string; id: string; label: Label; from: string; source: string }
+	| { kind: 'keep'; deck: string; ids: string[]; label: Label }
+	| { kind: 'add'; deck: string; wanted: { id: string; source: string }[]; label: Label; from: string }
 	| { kind: 'use' | 'rm'; deck: string; id: string; take: string }
 	| { kind: 'name'; deck: string; id: string; take: string; label: Label }
 	| { kind: 'pair'; deck: string; wanted: { segment: string; take: string }[]; off: boolean };
@@ -87,9 +91,11 @@ function readArgs({ values, positionals: [kind = '', deck, ...rest] }: Read): In
 	}
 	if (kind === 'ls') return rest.length > 1 ? null : { kind, deck, ...(id !== undefined && { id }) };
 	if (id === undefined) return null;
-	if (kind === 'keep') return rest.length === 1 ? { kind, deck, id, label } : null;
+	const ids = [...new Set(rest)];
+	if (kind === 'keep') return { kind, deck, ids, label };
 	if (kind === 'add') {
-		return rest.length === 1 && from !== undefined && /^[0-9a-f]{4,64}$/.test(from) ? { kind, deck, id, label, from, source: segment ?? id } : null;
+		if (from === undefined || !/^[0-9a-f]{4,64}$/.test(from) || (segment !== undefined && ids.length > 1)) return null;
+		return { kind, deck, wanted: ids.map((id) => ({ id, source: segment ?? id })), label, from };
 	}
 	if (take === undefined) return null;
 	if (kind === 'use' || kind === 'rm') return rest.length === 2 ? { kind, deck, id, take } : null;
@@ -129,7 +135,7 @@ async function list(deck: string, id: string | undefined, cwd: string, env: Node
 }
 
 /** 이 작업 사본의 이력에 있는 커밋에서 덱의 글을 읽는다. 이력 밖의 커밋은 가지를 지우면 사라져 다시 그릴 수 없다. */
-async function oldDeck(root: string, deck: string, from: string, segment: string, code: SceneCode) {
+async function oldDeck(root: string, deck: string, from: string, code: SceneCode) {
 	const commit = await gitText(root, ['rev-parse', '--verify', '--quiet', from + '^{commit}']).catch(() => null);
 	if (commit === null) throw new Error(`${from} 커밋을 찾지 못했습니다. 없는 커밋이거나 앞자리가 여러 커밋과 맞습니다. hub deck history ${deck}에서 고르세요.`);
 	const short = commit.slice(0, 12);
@@ -141,7 +147,7 @@ async function oldDeck(root: string, deck: string, from: string, segment: string
 	if (text === null) throw new Error(`${short} 커밋의 ${deck} 덱이 UTF-8 글이 아닙니다.`);
 	const scenes = await code.lastSceneCommit(commit);
 	if (scenes === null) throw new Error('작업 사본의 커밋 이름이 40자가 아니라 버전에 적을 수 없습니다.');
-	return { text, short, segment, commit: scenes, made: day(Number(await gitText(root, ['show', '-s', '--format=%ct', commit])) * 1000) };
+	return { text, short, commit: scenes, made: day(Number(await gitText(root, ['show', '-s', '--format=%ct', commit])) * 1000) };
 }
 
 const lonelyLines = (deck: string, takes: readonly Take[]) => takes.map((take) => line(deck, `${full(take)} 버전은 짝을 잃었습니다.`));
@@ -154,27 +160,28 @@ async function change(input: Exclude<Input, { kind: 'ls' }>, file: File, root: s
 	const freshId = () => randomUUID();
 	const today = day(Date.now());
 	const checked = <T extends { ok: true }>(done: T | Refused): T => {
-		if (!done.ok) throw new Error(cell(done.message));
+		if (!done.ok) throw new Error([done.message, ...(done.each ?? [])].map(cell).join('\n  '));
 		return done;
 	};
 	switch (input.kind) {
 		case 'keep': {
-			const { text, kept, next } = checked(await ports.keepSegmentTake(file, input.id, input.label, code, today, freshId));
-			return { text, lines: [line(deck, `${full(kept)} 버전을 남김`, `이어서 고칠 새 버전 ${named(next)}`)] };
+			const { text, rows } = checked(await ports.keepSegmentTakes(file, input.ids, input.label, code, today, freshId));
+			return { text, lines: rows.map(({ kept, next }) => line(deck, `${full(kept)} 버전을 남김`, `이어서 고칠 새 버전 ${named(next)}`)) };
 		}
 		case 'add': {
-			const old = await oldDeck(root, deck, input.from, input.source, code);
-			const done = checked(await ports.addSegmentTake(file, input.id, old, input.label, code, today, freshId));
-			if (done.text === null) {
-				const { same } = done;
-				return { text: null, lines: [line(deck, 'segment' in same ?
-					`${old.short} 커밋의 모습은 ${full(same)} 버전과 같아 더하지 않았습니다.` : `${old.short} 커밋의 모습은 ${place(same)}의 지금 모습과 같아 더하지 않았습니다.`)] };
-			}
-			const { text, added, first } = done;
-			return { text, lines: [
-				line(deck, `${full(added)} 버전을 더함`, `${old.short} 커밋의 모습`, '쓰는 버전은 그대로'),
-				...(first ? [line(deck, `지금 모습은 ${named(first)} 버전이 되었습니다.`)] : [])
-			] };
+			const old = await oldDeck(root, deck, input.from, code);
+			const { text, rows } = checked(await ports.addSegmentTakes(file, input.wanted, old, input.label, code, today, freshId));
+			return { text: text === file.deck.text ? null : text, lines: rows.flatMap((row) => {
+				if ('same' in row) {
+					const { same } = row;
+					return [line(deck, 'segment' in same ?
+						`${old.short} 커밋의 모습은 ${full(same)} 버전과 같아 더하지 않았습니다.` : `${old.short} 커밋의 모습은 ${place(same)}의 지금 모습과 같아 더하지 않았습니다.`)];
+				}
+				return [
+					line(deck, `${full(row.added)} 버전을 더함`, `${old.short} 커밋의 모습`, '쓰는 버전은 그대로'),
+					...(row.first ? [line(deck, `지금 모습은 ${named(row.first)} 버전이 되었습니다.`)] : [])
+				];
+			}) };
 		}
 		case 'use': {
 			const { text, swaps, asked } = checked(await ports.useSegmentTake(file, input.id, input.take, code));
@@ -217,7 +224,8 @@ export async function deckTake(args: string[], cwd: string, env: NodeJS.ProcessE
 	const input = read && readArgs(read);
 	if (!input) return usage(USAGE);
 	if (input.kind === 'ls') return list(input.deck, input.id, cwd, env, ports);
-	const { site, scenes } = await openWork(cwd, env, connect(read.values.server).ask);
+	// 새 모습이 들어오거나 그릴 장면이 바뀌는 것은 add와 use뿐이다. 나머지는 장면 선언이 없으면 칸의 값만 보지 못한다.
+	const { site, scenes } = await openWork(cwd, env, connect(read.values.server).ask, input.kind === 'add' || input.kind === 'use');
 	const { bytes, text } = readText(site, input.deck);
 	const done = await change(input, { deck: { id: input.deck, text }, scenes }, site.root, ports);
 	if (done.text !== null) replaceDeckFile(site, input.deck, bytes, Buffer.from(done.text));

@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { formatDeck, type DeckJson, type KeptTakeJson, type SegmentJson } from './format.wire.ts';
 import {
-	addSegmentTake, keepSegmentTake, labelSegmentTake, listTakes, pairSegmentTakes, removeSegmentTake, useSegmentTake, type SceneCode
+	addSegmentTakes, keepSegmentTakes, labelSegmentTake, listTakes, pairSegmentTakes, removeSegmentTake, useSegmentTake, type SceneCode
 } from './take-command.client.ts';
 import { lookOf } from './takes.client.ts';
 
@@ -57,8 +57,8 @@ describe('버전을 보이기', () => {
 
 describe('남기고 이어서 고치기', () => {
 	it('이름과 메모는 새 버전이 받고, 다른 구간은 글자 하나 바뀌지 않는다', async () => {
-		const done = await keepSegmentTake(file(plain), 'a', { name: '시안', why: '더 크게' }, steady, '2026-12-25', counter());
-		expect(done).toMatchObject({ ok: true, kept: { id: 'new-1', name: '버전 1' }, next: { id: 'new-2', name: '시안' } });
+		const done = await keepSegmentTakes(file(plain), ['a'], { name: '시안', why: '더 크게' }, steady, '2026-12-25', counter());
+		expect(done).toMatchObject({ ok: true, rows: [{ kept: { id: 'new-1', name: '버전 1' }, next: { id: 'new-2', name: '시안' } }] });
 		expect(done.ok && done.text).toBe(formatDeck({ ...plain, segments: [{ ...plain.segments[0], takes: [
 			{ ...kept('new-1', 'a', { name: '버전 1', made: '2026-12-25', at: NOW, notes: '말' }) },
 			{ id: 'new-2', name: '시안', made: '2026-12-25', why: '더 크게', use: true }
@@ -66,10 +66,10 @@ describe('남기고 이어서 고치기', () => {
 	});
 
 	it('이어진 구간과, 커밋을 정할 수 없는 장면은 거절한다. 이미 묶인 장면은 커밋을 묻지 않는다', async () => {
-		expect(refusal(await keepSegmentTake(file(plain), 'c', {}, steady, '2026-12-25', counter()))).toContain('part');
-		expect(refusal(await keepSegmentTake(file(plain), 'a', {}, unsaved, '2026-12-25', counter()))).toBe('저장하지 않은 변경');
+		expect(refusal(await keepSegmentTakes(file(plain), ['c'], {}, steady, '2026-12-25', counter()))).toContain('part');
+		expect(refusal(await keepSegmentTakes(file(plain), ['a'], {}, unsaved, '2026-12-25', counter()))).toBe('저장하지 않은 변경');
 		const pinned = deckOf([row('a', { scene: 'map@' + THEN })]);
-		const [first] = read(await keepSegmentTake(file(pinned), 'a', {}, unsaved, '2026-12-25', counter())).segments;
+		const [first] = read(await keepSegmentTakes(file(pinned), ['a'], {}, unsaved, '2026-12-25', counter())).segments;
 		expect(first?.takes?.[0]).toMatchObject({ scene: 'map@' + THEN });
 		expect(first?.takes?.[0]).not.toHaveProperty('at');
 	});
@@ -105,14 +105,14 @@ describe('버전 바꾸기', () => {
 });
 
 describe('앞 커밋의 모습을 더하기', () => {
-	const old = (deck: DeckJson, segment = 'a') => ({ text: formatDeck(deck), short: 'abc', segment, made: '2026-12-01', commit: THEN });
-	const add = (deck: DeckJson, from: ReturnType<typeof old>, code = steady) =>
-		addSegmentTake(file(deck), 'a', from, {}, code, '2026-12-25', counter());
+	const old = (deck: DeckJson) => ({ text: formatDeck(deck), short: 'abc', made: '2026-12-01', commit: THEN });
+	const add = (deck: DeckJson, from: ReturnType<typeof old>, code = steady, source = 'a') =>
+		addSegmentTakes(file(deck), [{ id: 'a', source }], from, {}, code, '2026-12-25', counter());
 
 	it('버전이 없던 구간은 지금 모습이 먼저 버전이 되고, 쓰는 모습은 그대로다', async () => {
 		const then = deckOf([row('a', { props: { label: '옛 글' }, notes: '옛 말' })]);
 		const done = await add(plain, old(then));
-		expect(done).toMatchObject({ ok: true, added: { id: 'new-2', name: '버전 2' }, first: { id: 'new-1', name: '버전 1' } });
+		expect(done).toMatchObject({ ok: true, rows: [{ added: { id: 'new-2', name: '버전 2' }, first: { id: 'new-1', name: '버전 1' } }] });
 		expect(read(done).segments[0]).toEqual({ ...plain.segments[0], takes: [
 			{ id: 'new-1', name: '버전 1', made: '2026-12-25', use: true },
 			kept('new-2', '옛 글', { name: '버전 2', made: '2026-12-01', notes: '옛 말' })
@@ -120,21 +120,53 @@ describe('앞 커밋의 모습을 더하기', () => {
 	});
 
 	it('노트와 코드까지 같은 모습이면 더하지 않는다', async () => {
-		expect(await add(plain, old(plain))).toMatchObject({ ok: true, text: null, same: { id: 'a', number: 1 } });
+		expect(await add(plain, old(plain))).toMatchObject({ ok: true, text: file(plain).deck.text, rows: [{ same: { id: 'a', number: 1 } }] });
 		const again = deckOf([row('a', { props: { label: '남긴 글' } })]);
-		expect(await add(many, old(again))).toMatchObject({ ok: true, text: null, same: { id: 'two' } });
-		expect(await add(many, old(again), { ...steady, same: async () => false })).toMatchObject({ ok: true, added: { name: '버전 3' }, first: null });
-		expect(await add(plain, old(deckOf([row('a', { notes: '다른 말' })])))).toMatchObject({ ok: true, added: {} });
+		expect(await add(many, old(again))).toMatchObject({ ok: true, text: file(many).deck.text, rows: [{ same: { id: 'two' } }] });
+		expect(await add(many, old(again), { ...steady, same: async () => false })).toMatchObject({ ok: true, rows: [{ added: { name: '버전 3' }, first: null }] });
+		expect(await add(plain, old(deckOf([row('a', { notes: '다른 말' })])))).toMatchObject({ ok: true, rows: [{ added: {} }] });
 	});
 
 	it('비율이 다른 때의 모습에는 그 비율을 적고, 읽을 수 없는 덱과 없는 구간은 까닭을 말한다', async () => {
 		const wide = deckOf([row('a', { props: { label: '옛 글' } })], { canvas: { w: 1280, h: 800 } });
 		expect(read(await add(plain, old(wide))).segments[0]?.takes?.[1]).toMatchObject({ canvas: { w: 1280, h: 800 } });
 		expect(refusal(await add(plain, { ...old(plain), text: '{' }))).toContain('abc 커밋의 talk 덱을 지금 형식으로 읽을 수 없습니다');
-		expect(refusal(await add(plain, old(plain, 'z')))).toContain('--segment');
+		expect(refusal(await add(plain, old(plain), steady, 'z'))).toContain('--segment');
 		const newer = old(deckOf([row('a', { props: { gone: 1 }, scene: 'map' })]));
 		// 그사이 칸이 바뀐 장면의 옛 모습도 더할 수 있다
-		expect(await add(plain, newer)).toMatchObject({ ok: true, added: {} });
+		expect(await add(plain, newer)).toMatchObject({ ok: true, rows: [{ added: {} }] });
+	});
+});
+
+describe('구간을 여럿 적기', () => {
+	it('한 번에 남기고 더하며, 하나라도 할 수 없으면 구간마다의 까닭만 준다', async () => {
+		const keep = (ids: string[], code = steady) => keepSegmentTakes(file(plain), ids, { name: '시안' }, code, '2026-12-25', counter());
+		const done = await keep(['b', 'a']);
+		expect(done).toMatchObject({ ok: true, rows: [{ kept: { segment: { id: 'b' } } }, { kept: { segment: { id: 'a' } } }] });
+		expect(read(done).segments.map(({ takes }) => takes?.map(({ name }) => name))).toEqual([['버전 1', '시안'], ['버전 1', '시안'], undefined]);
+		expect(await keep(['a', 'c', 'z'])).toEqual({ ok: false, message: expect.stringContaining('구간 3개 가운데 2개'), each: [
+			expect.stringMatching(/^c · .*\(part\)/), expect.stringMatching(/^z · .*z 구간이 없습니다/)
+		] });
+
+		const old = { text: formatDeck(deckOf([row('a', { props: { label: '옛 글' } }), row('b')])), short: 'abc', made: '2026-12-01', commit: THEN };
+		const add = (ids: string[]) =>
+			addSegmentTakes(file(plain), ids.map((id) => ({ id, source: id })), old, {}, steady, '2026-12-25', counter());
+		const added = await add(['a', 'b']);
+		// 지금과 같은 모습은 더하지 않고 나머지만 쓴다
+		expect(added).toMatchObject({ ok: true, rows: [{ added: { segment: { id: 'a' } } }, { same: { id: 'b' } }] });
+		expect(read(added).segments.map(({ takes }) => takes?.length)).toEqual([2, undefined, undefined]);
+		expect(await add(['a', 'c'])).toMatchObject({ ok: false, each: [expect.stringMatching(/^c · /)] });
+	});
+
+	it('장면 선언이 없어도 남기고 이름표를 고친다. 버전의 규칙은 그대로 보고 칸의 값만 보지 않는다', async () => {
+		const bare = (deck: DeckJson) => ({ ...file(deck), scenes: { scenes: [] } });
+		expect(read(await keepSegmentTakes(bare(plain), ['a'], {}, steady, '2026-12-25', counter())).segments[0]?.takes).toHaveLength(2);
+		expect(labelSegmentTake(bare(many), 'a', 'two', { name: '새 이름' })).toMatchObject({ ok: true });
+		const odd = deckOf([{ ...many.segments[0] ?? row('a'), props: { label: 3 } }]);
+		expect(labelSegmentTake(file(odd), 'a', 'two', { name: '새 이름' })).toMatchObject({ ok: false });
+		expect(labelSegmentTake(bare(odd), 'a', 'two', { name: '새 이름' })).toMatchObject({ ok: true });
+		const twice = deckOf([row('a', { takes: [{ id: 'one', name: '하나', use: true }, { id: 'one', name: '둘', use: true }] })]);
+		expect(labelSegmentTake(bare(twice), 'a', 'one', { name: '새 이름' })).toMatchObject({ ok: false });
 	});
 });
 

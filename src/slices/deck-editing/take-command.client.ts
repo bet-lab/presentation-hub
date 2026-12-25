@@ -1,6 +1,9 @@
 /**
  * 명령이 덱 파일의 글에서 구간의 버전을 다룬다. 화면과 같은 순수 함수를 쓰고, 고친 덱을 다시 검사해 잘못이 생기면 글을 주지 않는다.
  * 어느 커밋의 장면 코드인지는 작업 사본을 읽는 쪽(SceneCode)에 묻는다.
+ *
+ * 그릴 장면을 바꾸지 않는 연산은 장면 선언 없이 불러도 된다. 빈 목록을 주면 덱과 버전의 꼴과 규칙은 그대로 보고, 구간의 칸이 장면의
+ * 선언과 맞는지와 그 장면이 있는지는 보지 않는다. 그 둘은 hub deck check 와 반영 앞의 검사가 본다.
  */
 import { openDeckText, readDeckShape } from './deck.wire.ts';
 import { canonical } from './edit.values.ts';
@@ -117,27 +120,54 @@ async function commitFor(looks: readonly LookJson[], code: SceneCode): Promise<{
 const lastOf = (segment: SegmentJson, place: SegmentPlace, id: string): TakeRef =>
 	({ segment: place, name: segment.takes?.find((take) => take.id === id)?.name ?? '', id });
 
-/** 이름과 메모는 이어서 고칠 새 버전의 것이다 */
-export async function keepSegmentTake(
-	file: File, id: string, label: Label, code: SceneCode, today: string, freshId: () => string
-): Promise<Written & { kept: TakeRef; next: TakeRef } | Refused> {
-	const found = openAt(file, id);
-	if (!found.ok) return found;
-	const { deck, segment, place } = found;
-	if (segment.part !== undefined) return linked(place);
-	const at = await commitFor([segment], code);
-	if (!at.ok) return at;
-	const ids = { kept: freshId(), next: freshId() };
-	const keeping = keepTake(segment, ids, today, at.commit);
-	const next = keeping && labelTake(keeping, ids.next, label);
-	if (!next) return wrong(deck.id);
-	const kept = segment.takes?.find(({ use }) => use)?.id ?? ids.kept;
-	const done = write(file, deck, [next]);
-	return done.ok ? { ...done, kept: lastOf(next, place, kept), next: lastOf(next, place, ids.next) } : done;
+/** 구간마다의 답을 모은다. 하나라도 할 수 없으면 구간마다의 까닭을 모두 적어 거절한다 */
+async function together<T extends { next: SegmentJson | null }>(
+	{ id }: DeckJson, wanted: readonly string[], one: (segment: string) => Promise<T & { ok: true } | Refused>
+): Promise<{ ok: true; rows: T[] } | Refused> {
+	const rows: T[] = [];
+	const reasons: { segment: string; message: string }[] = [];
+	for (const segment of wanted) {
+		const done = await one(segment);
+		if (done.ok) rows.push(done);
+		else reasons.push({ segment, message: done.message });
+	}
+	const [first] = reasons;
+	if (!first) return { ok: true, rows };
+	if (wanted.length === 1) return refused(first.message);
+	return {
+		...refused(`${id} 덱의 구간 ${wanted.length}개 가운데 ${reasons.length}개를 할 수 없어 아무것도 쓰지 않았습니다.`),
+		each: reasons.map(({ segment, message }) => `${segment} · ${message}`)
+	};
+}
+
+/** 이름과 메모는 이어서 고칠 새 버전의 것이다. 구간을 여럿 적으면 모두 같은 이름과 메모를 받는다 */
+export async function keepSegmentTakes(
+	file: File, ids: readonly string[], label: Label, code: SceneCode, today: string, freshId: () => string
+): Promise<Written & { rows: { kept: TakeRef; next: TakeRef }[] } | Refused> {
+	const opened = open(file);
+	if (!opened.ok) return opened;
+	const { deck } = opened;
+	const all = await together(deck, ids, async (id) => {
+		const found = find(deck, id);
+		if (!found.ok) return found;
+		const { segment, place } = found;
+		if (segment.part !== undefined) return linked(place);
+		const at = await commitFor([segment], code);
+		if (!at.ok) return at;
+		const fresh = { kept: freshId(), next: freshId() };
+		const keeping = keepTake(segment, fresh, today, at.commit);
+		const next = keeping && labelTake(keeping, fresh.next, label);
+		if (!next) return wrong(deck.id);
+		const kept = segment.takes?.find(({ use }) => use)?.id ?? fresh.kept;
+		return { ok: true, next, row: { kept: lastOf(next, place, kept), next: lastOf(next, place, fresh.next) } };
+	});
+	if (!all.ok) return all;
+	const done = write(file, deck, all.rows.map(({ next }) => next));
+	return done.ok ? { ...done, rows: all.rows.map(({ row }) => row) } : done;
 }
 
 /** 어느 커밋의 덱. commit은 그 커밋에서 닿는, 장면 코드를 마지막으로 바꾼 커밋이다 */
-export type OldDeck = { text: string; short: string; segment: string; made: string; commit: string };
+export type OldDeck = { text: string; short: string; made: string; commit: string };
 
 /** 덱의 비율이 그때와 다르면 그 모습을 만든 비율을 적는다. 구간을 다른 덱으로 옮길 때와 같다 */
 function reshaped(look: LookJson, then: DeckJson['canvas'], now: DeckJson['canvas']): LookJson {
@@ -145,39 +175,52 @@ function reshaped(look: LookJson, then: DeckJson['canvas'], now: DeckJson['canva
 	return canvas.h === now.h ? rest : { ...rest, canvas };
 }
 
-/** 그 커밋에서 구간이 쓰던 모습을 쓰지 않는 버전으로 더한다. 같은 모습이 이미 있으면 글 없이 그 버전을 준다 */
-export async function addSegmentTake(
-	file: File, id: string, old: OldDeck, label: Label, code: SceneCode, today: string, freshId: () => string
-): Promise<Written & { added: TakeRef; first: TakeRef | null } | { ok: true; text: null; same: TakeRef | SegmentPlace } | Refused> {
-	const found = openAt(file, id);
-	if (!found.ok) return found;
-	const { deck, segment, place } = found;
-	if (segment.part !== undefined) return linked(place);
+export type Adding = { added: TakeRef; first: TakeRef | null } | { same: TakeRef | SegmentPlace };
+
+/** 그 커밋에서 구간이 쓰던 모습을 쓰지 않는 버전으로 더한다. source는 그때의 id다. 같은 모습이 이미 있는 구간은 그 버전을 주고, 더한 것이 없으면 글이 그대로다 */
+export async function addSegmentTakes(
+	file: File, wanted: readonly { id: string; source: string }[], old: OldDeck, label: Label, code: SceneCode, today: string, freshId: () => string
+): Promise<Written & { rows: Adding[] } | Refused> {
+	const opened = open(file);
+	if (!opened.ok) return opened;
+	const { deck } = opened;
 	// 그때의 장면은 칸이 지금과 다를 수 있다. 덱의 꼴만 읽고, 더한 뒤에 버전의 규칙으로 검사한다.
-	const opened = readDeckShape(old.text, { id: deck.id });
-	if (!opened.ok) return refused(`${old.short} 커밋의 ${deck.id} 덱을 지금 형식으로 읽을 수 없습니다. ${opened.errors[0]?.path} ${opened.errors[0]?.message}`);
-	const then: DeckJson = opened.deck;
-	const source = then.segments.find((row) => row.id === old.segment);
-	if (!source) return refused(`${old.short} 커밋의 ${deck.id} 덱에 ${old.segment} 구간이 없습니다. 그때의 id를 --segment로 적으세요.`);
-	const look = reshaped(lookOf(source), then.canvas, deck.canvas);
-	const drawn = isPinned(look.scene) ? { scene: look.scene } : { scene: look.scene, at: old.commit };
-	const usable = await code.drawn(drawn);
-	if ('problem' in usable) return refused(usable.problem);
+	const before = readDeckShape(old.text, { id: deck.id });
+	if (!before.ok) return refused(`${old.short} 커밋의 ${deck.id} 덱을 지금 형식으로 읽을 수 없습니다. ${before.errors[0]?.path} ${before.errors[0]?.message}`);
+	const then: DeckJson = before.deck;
+	const all = await together(deck, wanted.map(({ id }) => id), async (id) => {
+		const found = find(deck, id);
+		if (!found.ok) return found;
+		const { segment, place } = found;
+		if (segment.part !== undefined) return linked(place);
+		const from = wanted.find((row) => row.id === id)?.source;
+		const source = then.segments.find((row) => row.id === from);
+		if (!source) return refused(`${old.short} 커밋의 ${deck.id} 덱에 ${from} 구간이 없습니다. 그때의 id를 --segment로 적으세요.`);
+		const look = reshaped(lookOf(source), then.canvas, deck.canvas);
+		const drawn = isPinned(look.scene) ? { scene: look.scene } : { scene: look.scene, at: old.commit };
+		const usable = await code.drawn(drawn);
+		if ('problem' in usable) return refused(usable.problem);
 
-	const key = (row: LookJson) => canonical({ ...lookOf(row), scene: '' });
-	for (const take of segment.takes ?? [null]) {
-		const row = take && !take.use ? take : segment;
-		const at = take && !take.use ? take.at : undefined;
-		if (key(row) !== key(look) || !await code.same(at === undefined ? { scene: row.scene } : { scene: row.scene, at }, drawn)) continue;
-		return { ok: true, text: null, same: take ? { segment: place, name: take.name, id: take.id } : place };
-	}
+		const key = (row: LookJson) => canonical({ ...lookOf(row), scene: '' });
+		for (const take of segment.takes ?? [null]) {
+			const row = take && !take.use ? take : segment;
+			const at = take && !take.use ? take.at : undefined;
+			if (key(row) !== key(look) || !await code.same(at === undefined ? { scene: row.scene } : { scene: row.scene, at }, drawn)) continue;
+			return { ok: true, next: null, row: { same: take ? { segment: place, name: take.name, id: take.id } : place } };
+		}
 
-	const ids = { first: freshId(), added: freshId() };
-	const adding = addTake(segment, look, { id: ids.added, made: old.made, commit: old.commit }, { id: ids.first, made: today });
-	const next = adding && labelTake(adding, ids.added, label);
-	if (!next) return wrong(deck.id);
-	const done = write(file, deck, [next]);
-	return done.ok ? { ...done, added: lastOf(next, place, ids.added), first: segment.takes ? null : lastOf(next, place, ids.first) } : done;
+		const fresh = { first: freshId(), added: freshId() };
+		const adding = addTake(segment, look, { id: fresh.added, made: old.made, commit: old.commit }, { id: fresh.first, made: today });
+		const next = adding && labelTake(adding, fresh.added, label);
+		if (!next) return wrong(deck.id);
+		return { ok: true, next, row: { added: lastOf(next, place, fresh.added), first: segment.takes ? null : lastOf(next, place, fresh.first) } };
+	});
+	if (!all.ok) return all;
+	const rows = all.rows.map(({ row }): Adding => row);
+	const changed = all.rows.flatMap(({ next }) => next ?? []);
+	if (!changed.length) return { ok: true, text: file.deck.text, rows };
+	const done = write(file, deck, changed);
+	return done.ok ? { ...done, rows } : done;
 }
 
 export type TakeSwap = { from: TakeRef; to: TakeRef; scene: string };
