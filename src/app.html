@@ -5,6 +5,21 @@
 		<meta name="viewport" content="width=device-width, initial-scale=1" />
 		<meta name="text-scale" content="scale" />
 		<link rel="icon" href="data:," />
+		<script>
+			// 허브 틀의 단추([data-early])는 화면 코드가 실린 뒤에야 듣는다. 그 전에 누른 것이 마지막 입력이면 누른 때를 그 단추에 적어 두고,
+			// 단추를 맡은 부품이 실린 뒤 제 일을 한 번 한다(hub-shell 의 early-press.client.ts). 누름을 다시 내지 않으므로 다른 단추가 눌리지 않는다.
+			{
+				let pressed;
+				const stop = new AbortController();
+				const note = (event) => {
+					pressed?.removeAttribute('data-early-at');
+					pressed = event.type === 'click' ? event.target.closest?.('[data-early]') : null;
+					pressed?.setAttribute('data-early-at', performance.now());
+				};
+				for (const type of ['pointerdown', 'keydown', 'click']) addEventListener(type, note, { capture: true, signal: stop.signal });
+				addEventListener('hub-ready', () => stop.abort(), { once: true });
+			}
+		</script>
 		%sveltekit.head%
 	</head>
 	<body data-sveltekit-preload-data="hover">

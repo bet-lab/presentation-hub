@@ -4,10 +4,12 @@
 	여닫기 단추의 이름은 사이드바의 상태를 따른다. 좁은 화면에서는 사이드바가 시트이므로 시트의 열림을 따른다.
 -->
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import PanelLeftIcon from '@lucide/svelte/icons/panel-left';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import { Separator } from '$hub-ui/ui/separator/index.ts';
 	import * as SidebarPart from '$hub-ui/ui/sidebar/index.ts';
+	import { takeEarlyPress } from './early-press.client.ts';
 	import type { ExperimentMode } from './experiment.wire.ts';
 	import type { ShellThemeErrorJson } from './shell-generation.wire.ts';
 	import type { ShellWorkspaceJson } from './shell-workspace.wire.ts';
@@ -40,6 +42,10 @@
 
 	const sidebar = SidebarPart.useSidebar();
 	const shown = $derived(sidebar.isMobile ? sidebar.openMobile : sidebar.open);
+
+	onMount(() => {
+		if (takeEarlyPress('sidebar')) sidebar.toggle();
+	});
 </script>
 
 <!-- 여닫기 단추의 아이콘이 사이드바 머리의 아이콘과 같은 세로줄에, 오른쪽 끝이 본문의 좌우 여백(px-page)에 선다 -->
@@ -50,6 +56,7 @@
 		aria-label={shown ? '사이드바 접기' : '사이드바 펴기'}
 		aria-expanded={shown}
 		class="text-muted-foreground"
+		data-early="sidebar"
 		onclick={() => sidebar.toggle()}
 	>
 		<PanelLeftIcon />

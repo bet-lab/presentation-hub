@@ -18,7 +18,8 @@
 	import GitBranchIcon from '@lucide/svelte/icons/git-branch';
 	import ArchiveRestoreIcon from '@lucide/svelte/icons/archive-restore';
 	import SlidersHorizontalIcon from '@lucide/svelte/icons/sliders-horizontal';
-	import { tick, untrack } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
+	import { takeEarlyPress } from './early-press.client.ts';
 	import ExperimentDialog from './ExperimentDialog.svelte';
 	import type { ExperimentMode } from './experiment.wire.ts';
 	import { resolve } from '$app/paths';
@@ -84,6 +85,10 @@
 		}
 	};
 
+	onMount(() => {
+		if (takeEarlyPress('workspace')) open = true;
+	});
+
 	$effect(() => {
 		if (open) untrack(() => void load());
 	});
@@ -102,6 +107,7 @@
 				class="max-w-48 min-w-0 {alignEnd ? 'ml-auto' : ''}"
 				title={label}
 				aria-label={`${label}, 실험 고르기`}
+				data-early="workspace"
 				data-testid="workspace-menu"
 			>
 				<span class="min-w-0 truncate" data-testid={workspace === null ? undefined : 'workspace-name'}>{label}</span>

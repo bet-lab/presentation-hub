@@ -12,6 +12,7 @@
 	import * as SidebarPart from '$hub-ui/ui/sidebar/index.ts';
 	import CommandPalette from './CommandPalette.svelte';
 	import Header from './Header.svelte';
+	import { stopEarlyPresses } from './early-press.client.ts';
 	import { pageAt } from './pages.values.ts';
 	import ShortcutTable from './ShortcutTable.svelte';
 	import ShellKeys from './ShellKeys.svelte';
@@ -73,7 +74,9 @@
 	// 수정자 글자는 브라우저가 알리는 플랫폼 이름으로 정하므로 하이드레이션 뒤에 안다
 	let modifier = $state<ModifierKeyLabel | null>(null);
 
+	// 틀 안의 부품이 모두 실린 뒤에 돈다
 	onMount(() => {
+		stopEarlyPresses();
 		modifier = ModifierKeyLabel.forPlatform(navigator.platform);
 	});
 
