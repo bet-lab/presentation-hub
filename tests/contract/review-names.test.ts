@@ -21,7 +21,7 @@ const segment: SegmentJson = { id: 'one', scene: 'rule', sceneVersion: 1, seed: 
 const side = (segment: ValueSegment) => ({ number: 1, segment });
 
 it('덧씌운 요소의 이름과 값이 편집기의 「고친 요소」와 같다', () => {
-	const values = changedValues({ moved: false, now: side(segment), next: side({ ...segment, adjust }) }, scenes, editorNames);
+	const values = changedValues({ moved: false, both: true, causes: [], now: side(segment), next: side({ ...segment, adjust }) }, scenes, editorNames);
 	const view = { segment: { ...segment, adjust }, generation: { sceneMetas: { scenes: [meta] } } };
 	expect(values.map((value) => value.label)).toEqual(adjust.map((item) => itemName(view, item)));
 	expect(values.map((value) => value.after)).toEqual(adjust.map((item) => valueTexts(item, (font) => font).join(' · ')));
@@ -32,7 +32,7 @@ it('장면에 이름을 붙이는 법과 전환, 비율, 덱 설정의 이름이
 	expect(editorNames.title(segment, meta)).toBe('첫 제목');
 	expect(editorNames.title({ scene: 'gone', props: {} }, undefined)).toBe('gone');
 	const next: SegmentJson = { ...segment, enter: { kind: 'morph', dur: 800 }, canvas: { w: 1280, h: 720 } };
-	expect(changedValues({ moved: false, now: side(segment), next: side(next) }, scenes, editorNames)).toEqual([
+	expect(changedValues({ moved: false, both: true, causes: [], now: side(segment), next: side(next) }, scenes, editorNames)).toEqual([
 		{ label: '화면 맞춤', before: '덱의 비율', after: '16:9로 만든 모양 그대로' }, { label: '들어오는 전환', before: '자르기', after: '모핑 · 0.8초' }
 	]);
 	const deck = { title: '덱', canvas: { w: 1280, h: 720 }, theme: 'default' };

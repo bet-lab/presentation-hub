@@ -53,27 +53,30 @@ function row(label: string, a: unknown, b: unknown, before: string, after: strin
 	return [{ label, before: [before, old].filter(Boolean).join(' · '), after: [after, made].filter(Boolean).join(' · ') }];
 }
 
-export function changedValues(
-	{ now, next, moved }: { now: Side | null; next: Side | null; moved: boolean }, scenes: readonly SceneMeta[], names: EditorNames
-): ChangedValue[] {
+type Row = { now: Side | null; next: Side | null; moved: boolean; both: boolean; causes: readonly string[] };
+
+/** 까닭에 없는 차이는 라이브에서 고친 것이라 승인해도 그대로 남는다. 양쪽에서 고친 구간에는 어느 쪽을 쓸지 정하도록 모두 적는다. */
+export function changedValues({ now, next, moved, both, causes }: Row, scenes: readonly SceneMeta[], names: EditorNames): ChangedValue[] {
 	if (!now || !next) return [];
 	const [a, b] = [now.segment, next.segment];
 	const metaOf = (id: string) => scenes.find((scene) => scene.id === id);
 	const scene = (id: string) => metaOf(id)?.name ?? id;
-	const plain = (label: string, before: string | undefined, after: string | undefined) => row(label, before ?? '', after ?? '', before ?? '', after ?? '');
+	const tell = (cause: string, found: () => ChangedValue[]) => both || causes.includes(cause) ? found() : [];
 	return [
-		...row('장면', a.scene, b.scene, scene(a.scene), scene(b.scene)),
-		...(a.scene === b.scene ? row('장면 버전', a.sceneVersion, b.sceneVersion, String(a.sceneVersion ?? ''), String(b.sceneVersion ?? '')) : []),
-		...row('장면의 무작위 값', a.seed, b.seed, String(a.seed ?? ''), String(b.seed ?? '')),
-		...tableValues('', metaOf(b.scene)?.fields ?? {}, a.props, b.props, names),
-		...elementValues(a, b, scenes, names),
-		...fitValues(a, b, names),
+		...tell('scene', () => [
+			...row('장면', a.scene, b.scene, scene(a.scene), scene(b.scene)),
+			...(a.scene === b.scene ? row('장면 버전', a.sceneVersion, b.sceneVersion, String(a.sceneVersion ?? ''), String(b.sceneVersion ?? '')) : []),
+			...row('장면의 무작위 값', a.seed, b.seed, String(a.seed ?? ''), String(b.seed ?? ''))
+		]),
+		...tell('props', () => tableValues('', metaOf(b.scene)?.fields ?? {}, a.props, b.props, names)),
+		...tell('adjust', () => elementValues(a, b, scenes, names)),
+		...tell('canvas', () => fitValues(a, b, names)),
 		...(moved ? row('자리', now.number, next.number, now.number + '번째', next.number + '번째') : []),
-		...enterValues(a, b, names),
-		...beatValues(a, b),
-		...plain('출처', a.source, b.source),
-		...row('쪽 틀', a.pageFrame, b.pageFrame, frame(a), frame(b)),
-		...noteValues(a, b)
+		...tell('enter', () => enterValues(a, b, names)),
+		...tell('beats', () => beatValues(a, b)),
+		...tell('source', () => row('출처', a.source, b.source, a.source ?? '', b.source ?? '')),
+		...tell('pageFrame', () => row('쪽 틀', a.pageFrame, b.pageFrame, frame(a), frame(b))),
+		...tell('notes', () => noteValues(a, b))
 	];
 }
 

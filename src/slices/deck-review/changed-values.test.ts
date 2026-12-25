@@ -36,8 +36,10 @@ const names: EditorNames = {
 const segment = (more: Partial<ValueSegment> = {}): ValueSegment => ({
 	id: 'one', scene: 'rule', sceneVersion: 1, seed: 1, props: { title: '첫 제목' }, beats: [], ...more
 });
+/** 실험만 고친 구간이면 다른 칸의 까닭이 모두 온다. */
+const every = ['props', 'scene', 'adjust', 'canvas', 'beats', 'enter', 'source', 'pageFrame', 'notes'];
 const values = (before: Partial<ValueSegment>, after: Partial<ValueSegment>, numbers: [number, number] = [1, 1], moved = false) =>
-	changedValues({ moved, now: { number: numbers[0], segment: segment(before) }, next: { number: numbers[1], segment: segment(after) } }, scenes, names);
+	changedValues({ moved, both: false, causes: every, now: { number: numbers[0], segment: segment(before) }, next: { number: numbers[1], segment: segment(after) } }, scenes, names);
 const props = (before: Record<string, unknown>, after: Record<string, unknown>) => values({ props: before }, { props: after });
 
 describe('내용', () => {
@@ -137,7 +139,18 @@ describe('내용 밖의 까닭', () => {
 	});
 
 	it('한쪽이 없는 구간에는 견줄 값이 없다', () => {
-		expect(changedValues({ moved: false, now: null, next: { number: 1, segment: segment() } }, scenes, names)).toEqual([]);
+		expect(changedValues({ moved: false, both: false, causes: every, now: null, next: { number: 1, segment: segment() } }, scenes, names)).toEqual([]);
+	});
+
+	it('승인해도 그대로 남을 라이브의 값은 적지 않는다. 양쪽에서 고친 구간이면 두 쪽의 차이를 모두 적는다', () => {
+		const row = {
+			moved: true, now: { number: 2, segment: segment({ props: { title: '라이브에서 고친 제목' }, notes: '앞' }) },
+			next: { number: 1, segment: segment({ notes: '뒤' }) }
+		};
+		expect(changedValues({ ...row, both: false, causes: ['code', 'notes'] }, scenes, names)).toEqual([
+			{ label: '자리', before: '2번째', after: '1번째' }, { label: '구간 노트', before: '앞', after: '뒤' }
+		]);
+		expect(changedValues({ ...row, both: true, causes: ['notes'] }, scenes, names).map(({ label }) => label)).toEqual(['제목', '자리', '구간 노트']);
 	});
 
 	it('읽는 말로 가릴 수 없는 차이도 바뀌었다고 적는다', () => {
