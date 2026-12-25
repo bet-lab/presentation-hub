@@ -83,14 +83,16 @@ function withFormer(was: SegmentJson, now: SegmentJson, freshId: () => string, m
 	};
 }
 
-/** 짝이던 구간이 모두 남았으면 새로 쓰는 버전끼리도 짝으로 잇는다 */
+/** 짝이던 구간이 모두 남았으면 새로 쓰는 버전끼리도 짝으로 잇는다. 하나라도 이미 다른 짝이 있으면 그 짝을 덮지 않게 그대로 둔다 */
 function relinked(before: DeckJson, segments: SegmentJson[], kept: ReadonlyMap<string, SegmentJson>, freshId: () => string): SegmentJson[] {
 	const names = new Map<string, string>();
 	const pairs = Map.groupBy(before.segments, (segment) => usedTake(segment)?.pair);
 	for (const [pair, rows] of pairs) {
 		if (pair === undefined || rows.length < 2) continue;
-		const whole = rows.every(({ id }) => kept.has(id) &&
-			segments.find((segment) => segment.id === id)?.takes?.some((take) => !take.use && take.pair === pair));
+		const whole = rows.every(({ id }) => {
+			const now = segments.find((segment) => segment.id === id);
+			return kept.has(id) && now?.takes?.some((take) => !take.use && take.pair === pair) && usedTake(now)?.pair === undefined;
+		});
 		if (!whole) continue;
 		const name = freshId();
 		for (const { id } of rows) names.set(id, name);

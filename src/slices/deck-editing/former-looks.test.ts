@@ -170,6 +170,23 @@ describe('짝', () => {
 	});
 });
 
+describe('이미 이은 짝', () => {
+	const moved = (id: string, title: string, pair?: string): SegmentJson => row(id, title + ' 시안', {
+		takes: [kept('now', title, { at: OLD, pair: 'loop' }), kept('edited', '고치던 것'), used('trial', { ...(pair !== undefined && { pair }) })]
+	});
+	const former = (id: string, title: string): SegmentJson => row(id, title + ' 고침', { takes: [kept('old', title), used('now', { pair: 'loop' })] });
+
+	it.each([
+		{ pairs: ['trial', 'trial'], what: '모두' }, { pairs: ['trial', undefined], what: '일부만' }
+	])('새로 쓰는 버전에 짝이 $what 있으면 이름을 새로 짓지 않는다', async ({ pairs }) => {
+		const after = deck(moved('one', '앞1', pairs[0]), moved('two', '앞2', pairs[1]));
+		const { deck: found, segments, unkept } = await land(deck(former('one', '앞1'), former('two', '앞2')), after);
+		expect(unkept).toEqual([]);
+		expect(segments).toEqual(['one', 'two']);
+		expect(found?.segments.map(({ takes }) => takes?.find((take) => 'use' in take)?.pair)).toEqual(pairs);
+	});
+});
+
 describe('남기지 못하는 덱', () => {
 	it('비율이 바뀌었거나 읽을 수 없는 덱은 까닭을 주고, 다른 덱은 그대로 남긴다', async () => {
 		const before = deck(row('one', '앞'));
