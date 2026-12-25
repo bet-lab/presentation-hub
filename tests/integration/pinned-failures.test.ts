@@ -134,18 +134,35 @@ describe('장면의 잘못이 아닌 실패', () => {
 		expect(calls.evaluate.mock.calls.map(([, ids]) => ids)).toEqual([['edited', one, two], [two]]);
 	}, 60_000);
 
-	it('혼자서도 다시 시간을 넘기면 그 장면의 잘못이고, 결과를 남기지 못하면 빌드를 거절한다', async () => {
-		calls.evaluate.mockImplementation((dir, ids, ms) => (ids.includes(two) ? stuck(two, 'timeout') : evaluate)(dir, ids, ms));
+	it.each(['timeout', 'process'] as const)('혼자서도 다시 끝나지 않는데(%s) 평가하는 프로세스가 성하면 그 장면의 잘못이다', async (cause) => {
+		calls.evaluate.mockImplementation((dir, ids, ms) => (ids.includes(two) ? stuck(two, cause) : evaluate)(dir, ids, ms));
 		const { manifest } = built(await repo.build(fresh(repo)));
 		expect(manifest.failedPins).toEqual([{ name: two, message: expect.stringContaining('평가가 끝나지 않았다') as string }]);
 		expect(Object.keys(manifest.scenes)).toEqual(['edited', one]);
+	}, 60_000);
 
+	it('평가하는 프로세스가 돌지 않으면 어느 장면의 잘못으로도 적지 않고 빌드를 거절한다', async () => {
 		const cache = fresh(repo);
-		calls.evaluate.mockImplementation((dir, ids, ms) => (ids.includes(two) ? stuck(two, 'process') : evaluate)(dir, ids, ms));
+		calls.evaluate.mockImplementation((dir, ids, ms) =>
+			(ids.includes(two) ? stuck(two, 'process')(dir, ids, ms) : Promise.resolve({ ok: false, failures: [], metas: new Map() })));
 		expect(await repo.build(cache)).toMatchObject({ ok: false, errors: [{ rule: 'scene-definition', scene: two }] });
 		expect(await generations(cache)).toEqual([]);
 	}, 60_000);
 });
+
+it('선언을 읽다 프로세스를 죽이는 묶은 장면은 그것만 빼고, 뒤에 선 장면까지 짓는다', async ({ onTestFinished }) => {
+	const repo = await pinnedRepo();
+	onTestFinished(repo.cleanup);
+	const at = await repo.commit({
+		...files('dying', '죽는 장면'), 'scenes/dying/scene.ts': sceneTs('dying', 'process.abort();'), ...files('later', '고치기 전')
+	});
+	// 지금 장면이 하나도 없어도 가린다
+	await repo.put({ 'scenes/dying': null, 'scenes/later': null, 'decks/talk/deck.json': talk(`dying@${at}`, `later@${at}`) });
+	const { manifest } = built(await repo.build());
+	expect(manifest.failedPins).toEqual([{ name: `dying@${at}`, message: expect.stringContaining('평가가 끝나지 않았다') as string }]);
+	expect(Object.keys(manifest.scenes)).toEqual([`later@${at}`]);
+	expect(built(await repo.build()).manifest).toEqual(manifest);
+}, 60_000);
 
 describe('깨진 묶은 장면이 여럿 가운데 있을 때', () => {
 	const COUNT = 28;
