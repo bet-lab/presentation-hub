@@ -109,6 +109,7 @@ export function createLibraryService(o: ResourceAccess, ports?: LibraryPorts, as
 			const view = { themes, assets, path: resource.canvas ? { ...resource.canvas, url: request.url } : path };
 			const list = view.path === null;
 			return o.read(request, name, {
+				kind: themes ? 'themes' : 'library',
 				revision: list ? () => name === undefined ? ports.eventRevision() : ports.workspaceEventRevision(name) : undefined,
 				readOnly: (root) => fromFolder(ports, root, view),
 				committed: async ({ writer, head }, access) => present(ports, await committed(writer, head, view), view, access)

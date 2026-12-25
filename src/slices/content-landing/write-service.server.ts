@@ -32,6 +32,7 @@ import type { WriteReport } from './write.wire.ts';
 import { createRecoverySchedule, type RecoveryResult, type RecoverySchedulePorts } from './recovery-schedule.server.ts';
 import { allLeftovers, leftoverRecords, lockMessage, pendingRecord, standingLock } from './write-blocks.server.ts';
 import { blocked, createReviewReader, diagnose, notice, reviewTag } from './write-review.server.ts';
+import { withFailureLog } from './failure-log.server.ts';
 import { conditionalJson, fileTag, invalid, refused, responseHeaders, stale, uncertain } from './write-request.server.ts';
 import { reviewAction, singleStringField } from './write-request.wire.ts';
 import { testFile, testPath, TEST_FILE_LIMIT } from './test-resource.server.ts';
@@ -100,7 +101,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		const failed = () => {
 			if (!signal.aborted) throw new Error('자동 저장을 마치지 못했습니다.');
 		};
-		return authorized((_, writer) => save(writer), failed, failed, signal);
+		return authorized('autosave', (_, writer) => save(writer), failed, failed, signal);
 	}, () => cleanup?.held() ?? [], ports.library, ports.decks, ports.requests);
 	const authoring = createAuthoringTurns();
 	let history: SyncHistory | undefined;
@@ -108,7 +109,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 	let schedule: SyncSchedule;
 	let status: ReturnType<typeof createSyncStatus>;
 	let cleanup: ReturnType<typeof createCleanupService> | undefined;
-	const openingWriter = options.building ? Promise.resolve(null) : inWriteQueue(async () => {
+	const openingWriter = options.building ? Promise.resolve(null) : inWriteQueue(() => withFailureLog('start', async () => {
 		// 끊긴 쓰기의 권한이 사라졌다면 새로 설치해 복구를 허가하지 않는다.
 		const mode = await pendingRecord(roots.contentRoot) ? 'inspect' : 'install';
 		const writer = await prepareWriter({ hubRoot: roots.hubRoot, contentRoot: roots.contentRoot }, ports, mode);
@@ -138,11 +139,11 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 			disabledMessage = 'Git 파일을 확인할 수 없어 읽기만 허용합니다. 링크·서브모듈과 폴더 읽기 권한을 확인하세요.';
 			return null;
 		}
-	}).catch(() => undefined);
+	})).catch(() => undefined);
 
 	/** 쓰기 허가, 남은 복구, 회차 기록을 확인한 차례에서만 원격을 연다. 통과하지 못하면 그 답으로 회차를 끝낸다. */
 	const inTurn = <T>(use: (target: SyncTarget, ports: SyncPorts<C>, history: SyncHistory) => Promise<T>) =>
-		authorized<T | SyncReport | null>(async (tx, live) => {
+		authorized<T | SyncReport | null>('sync', async (tx, live) => {
 			if (!ports.sync?.remote || !publication || (await tx.recover()).problem !== null) return null;
 			if (!history?.current()) return unsafeHistory;
 			return use({ live, remote: ports.sync.remote }, {
@@ -187,14 +188,14 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		});
 		if (tx && ports.cleanup) {
 			cleanup = createCleanupService(roots, ports.cleanup, (clean) =>
-				authorized(async (tx, live) => (await tx.recover()).problem === null ? clean(live) : null,
+				authorized('cleanup', async (tx, live) => (await tx.recover()).problem === null ? clean(live) : null,
 					() => null, () => { throw new Error('정리를 마치지 못했습니다.'); })
 			);
 		}
 		status = createSyncStatus(schedule, {
 			cleanup: cleanup?.read,
 			localOrigin: options.localOrigin,
-			writeBlocked: async () => !tx || landing.interrupted() || (await tx.inspect()).problem !== null
+			writeBlocked: () => withFailureLog('sync-status', async () => !tx || landing.interrupted() || (await tx.inspect()).problem !== null)
 		});
 		// 읽기 전용이거나 시작 복구를 마치지 못했으면 다시 시도하지 않는다.
 		if (tx) retries.check();
@@ -231,14 +232,14 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 
 	/** 모든 변경은 같은 큐에 한 번만 들어온다. 미완 반영에는 일반 복구보다 먼저 검사와 게시까지 묶은 복구가 필요하다. */
 	async function authorized<T>(
-		apply: (tx: WriteTransaction, writer: WriterCheckout) => Promise<T>,
+		kind: string, apply: (tx: WriteTransaction, writer: WriterCheckout) => Promise<T>,
 		disabled: (message: string) => T, unknown: (left?: RecoveryResult) => T, signal?: AbortSignal
 	): Promise<T> {
 		const opened = await openingWriter;
 		if (opened === undefined) return unknown();
 		if (opened === null) return disabled(disabledMessage);
 		const { tx, writer, site } = opened;
-		return inWriteQueue(async () => {
+		return inWriteQueue(() => withFailureLog(kind, async () => {
 			// 첫 설치가 만드는 임시 파일을 외부 편집으로 분류하지 않는다. 이후에는 모든 경로를 그대로 대조한다.
 			if (firstBuild) {
 				await firstBuild();
@@ -265,14 +266,14 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 				const left = before && allLeftovers(writer).some((record) => !before?.includes(record));
 				return left || landing.interrupted() || await pendingRecord(roots.contentRoot) ? unknown() : disabled(message);
 			}
-		}).catch(() => unknown()).finally(() => retries.check());
+		})).catch(() => unknown()).finally(() => retries.check());
 	}
 
 	/** 라이브부터 마친다. 게시가 끊긴 반영은 authorized가 먼저 이어 가며, 다시 빌드하므로 사람을 기다리지 않는 기록이 남았을 때만 서두른다. */
 	const retries = createRecoverySchedule({
 		clock: ports.recoveryClock,
 		left: () => target ? [...allLeftovers(target), ...(landing.interrupted() ? ['landing'] : [])].join('\n') : '',
-		recover: () => authorized<RecoveryResult>(async (tx, live) => {
+		recover: () => authorized<RecoveryResult>('recovery', async (tx, live) => {
 			if (await pendingRecord(roots.contentRoot)) {
 				const { problem } = await tx.recover();
 				if (problem) return problem === 'journal' ? 'person' : 'retry';
@@ -283,7 +284,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 	});
 
 	const write = (apply: (tx: WriteTransaction, recovery: WriteReport, writer: WriterCheckout) => Promise<Response>) =>
-		authorized(async (tx, writer) => {
+		authorized('write', async (tx, writer) => {
 			const lock = await standingLock(writer);
 			if (lock) return refused(await pendingRecord(roots.contentRoot) ? 503 : 409, lock);
 			const recovery = await tx.recover();
@@ -298,7 +299,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 	const land = async (request: Request) => {
 		const command = await landRequest(request, options.localOrigin);
 		if (command instanceof Response) return command;
-		return authorized((tx, writer) => landing.apply(command, writer, tx,
+		return authorized('land', (tx, writer) => landing.apply(command, writer, tx,
 			experiments && ((input) => experiments.prepareLand(writer, input))
 		), landDisabled, landUnknown);
 	};
@@ -309,7 +310,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		if (!experiments) return experimentDisabled();
 		const sync = ports.sync;
 		const themes = request.headers.get(THEME_CATALOG_HEADER) === '1' ? ports.library?.themes : undefined;
-		const answer = await authorized<Response | AuthoringJob>((tx, writer) => experiments.apply(writer, command, sync?.remote ? {
+		const answer = await authorized<Response | AuthoringJob>('experiment', (tx, writer) => experiments.apply(writer, command, sync?.remote ? {
 			remote: sync.remote, media: sync.media, ready: async () => (await tx.recover()).problem === null
 		} : undefined, themes), experimentDisabled, experimentUnknown);
 		return answer instanceof Response ? answer : authoring.run(answer, request);
@@ -320,7 +321,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		await ready;
 		const command = await transferRequest(request, options.localOrigin, schedule);
 		if (command instanceof Response) return command;
-		return authorized(async (tx, writer) => {
+		return authorized('transfer', async (tx, writer) => {
 			if ((await tx.recover()).problem !== null) return transferBlocked();
 			return transferInTurn(writer, command, ports.sync, experiments);
 		}, transferDisabled, transferUnknown);
@@ -331,7 +332,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		if (command instanceof Response) return command;
 		const { library, verifyReferenceMedia } = ports;
 		if (!experiments || !library || !verifyReferenceMedia) return experimentDisabled();
-		return authorized((_, live) => collectInTurn(live, command, experiments, library, verifyReferenceMedia),
+		return authorized('collect', (_, live) => collectInTurn(live, command, experiments, library, verifyReferenceMedia),
 			experimentDisabled, experimentUnknown);
 	};
 
@@ -339,7 +340,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		const command = await dropRequest(request, options.localOrigin);
 		if (command instanceof Response) return command;
 		if (!experiments) return dropDisabled();
-		return authorized(async (tx, live) => {
+		return authorized('drop', async (tx, live) => {
 			if ((await tx.recover()).problem !== null) return dropBlocked();
 			if (!separateStorage(live, roots, ports.cleanup)) return storageBlocked();
 			return dropInTurn({ live, remote: ports.sync?.remote ?? null }, command, experiments, ports.library);
@@ -435,7 +436,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 	const browserExperiments = createBrowserExperiments({
 		openingWriter, experiments, localOrigin: options.localOrigin, library: ports.library, remote: ports.sync?.remote ?? null,
 		inspectWriter, interrupted: landing.interrupted,
-		authorize: (apply) => authorized(apply, () => readOnly('이 작업 공간은 읽기 전용입니다.'), uncertain),
+		authorize: (apply) => authorized('experiment', apply, () => readOnly('이 작업 공간은 읽기 전용입니다.'), uncertain),
 		storage: (live) => separateStorage(live, roots, ports.cleanup),
 		land: (tx, live, branch, commit, expected) => landing.apply({ branch }, live, tx, async () => ({ commit }), expected),
 		crossed: async ({ root, name, owner }, live, head) => ports.review ? bothProblem({ root, name, live, head }, owner, ports.review) : null,
@@ -450,7 +451,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		openingWriter, contentRoot: roots.contentRoot, localOrigin: options.localOrigin,
 		listWorkspaces: ports.listWorkspaces,
 		inspectWriter, interrupted: landing.interrupted,
-		byName: experiments?.byName, authorize: (apply) => authorized(apply, readOnly, uncertain),
+		byName: experiments?.byName, authorize: (apply) => authorized('save', apply, readOnly, uncertain),
 		validate, complete: (before, report, name) => name === undefined ? saved(before, report) : completed(report)
 	});
 	const { library, themes } = createLibraryService(access, ports.library, ports.assets);
@@ -463,7 +464,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 	});
 	const returnChanges = createExperimentReturn({
 		localOrigin: options.localOrigin, experiments, review: ports.review, requests: ports.requests,
-		authorize: (apply) => authorized(apply, () => readOnly('이 작업 공간은 읽기 전용입니다.'), uncertain)
+		authorize: (apply) => authorized('return', apply, () => readOnly('이 작업 공간은 읽기 전용입니다.'), uncertain)
 	});
 
 	const close = async () => {

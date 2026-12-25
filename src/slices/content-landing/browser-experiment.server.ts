@@ -10,6 +10,7 @@ import { digest } from './drop-journal.server.ts';
 import { dropPending } from './drop.server.ts';
 import { dropInTurn } from './drop-service.server.ts';
 import { blockMessages } from './experiment-changes.wire.ts';
+import { withFailureLog } from './failure-log.server.ts';
 import { mediaPending } from './experiment-media.server.ts';
 import { confirmDropOwner, ownerRevision, type ManagedExperiment } from './experiment-owner.server.ts';
 import type { createExperimentService } from './experiment-service.server.ts';
@@ -223,12 +224,12 @@ export function createBrowserExperiments(o: Service) {
 			if (query.size && (query.size !== 1 || !query.has('name'))) return refused(400, '실험 이름만 지정하세요.');
 			const opened = await o.openingWriter;
 			if (!opened) return opened === null ? disabled() : unavailable();
-			return inWriteQueue(async () => {
+			return inWriteQueue(() => withFailureLog('experiments', async () => {
 				if (o.interrupted()) return unavailable();
 				const live = await o.inspectWriter();
 				if ('message' in live) return disabled();
 				return turn(opened.tx, live, query.get('name'));
-			}, request.signal).catch(unavailable);
+			}), request.signal).catch(unavailable);
 		}
 		if (request.method !== 'POST') return refused(405, '허용하지 않는 요청입니다.');
 		const site = request.headers.get('sec-fetch-site');

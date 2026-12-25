@@ -4,6 +4,7 @@ import { basename, join } from 'node:path';
 import { inWriteQueue } from '../../platform/write-queue.server.ts';
 import { catchupActive } from './catchup.server.ts';
 import { dropPending } from './drop.server.ts';
+import { withFailureLog } from './failure-log.server.ts';
 import { mediaPending } from './experiment-media.server.ts';
 import type { ExperimentOwner } from './experiment-owner.server.ts';
 import { inspectWorkspaceHold } from './experiment-service.server.ts';
@@ -31,6 +32,8 @@ type Site = { writer: WriterCheckout; tx: WriteTransaction; head: string };
 /** held는 쓸 수 있는 곳이 외부 변경 때문에 잠시 잠겼다는 뜻이다. 풀려도 알림이 없으므로 화면이 다시 읽어 확인한다. */
 export type Access = { writable: boolean; held: 'live' | 'experiment' | null };
 type Reader = {
+	/** 실패했을 때 로그에 적을 조회의 종류다. */
+	kind: string;
 	/** 목록을 읽기 시작한 때의 변경 알림 판이다. */
 	revision?(): string | undefined;
 	readOnly(root: string): Promise<Response>;
@@ -100,13 +103,13 @@ export function createResourceAccess(o: Service) {
 	async function read({ signal }: Request, name: string | undefined, reader: Reader) {
 		const opened = await o.openingWriter;
 		if (opened === undefined) return unavailable();
-		return inWriteQueue(async () => {
+		return inWriteQueue(() => withFailureLog(reader.kind, async () => {
 			// 조회를 끝낸 뒤의 판을 붙이면 그 사이에 온 변경까지 읽었다고 오인한다.
 			const revision = reader.revision?.();
 			const response = await inspect(opened, name, reader);
 			if (revision) response.headers.set('X-Hub-Event-Revision', revision);
 			return response;
-		}, signal).catch(unavailable);
+		}), signal).catch(unavailable);
 	}
 
 	async function write(name: string | undefined, apply: (site: Site) => Promise<Response>) {

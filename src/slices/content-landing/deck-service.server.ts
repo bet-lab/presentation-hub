@@ -56,6 +56,7 @@ function presence(access: ResourceAccess, media: EditorMediaPorts, request: Requ
 		return refused(400, '확인할 매체를 1개에서 64개까지 적어 주세요.');
 	}
 	return access.read(request, name, {
+		kind: 'deck-media',
 		readOnly: async () => refused(403, '읽기 전용입니다.'),
 		async committed({ writer, tx, head }) {
 			if (!(await tx.read(path, head)).bytes) return absent();
@@ -98,6 +99,7 @@ export function createDeckService(access: ResourceAccess, ports?: DeckSavePorts,
 		if (move) return request.method === 'POST' ? moveSegments(access, ports, request, id, name) : refused(405, '허용하지 않는 요청입니다.');
 		if (request.method === 'GET' || request.method === 'HEAD') {
 			return access.read(request, name, {
+				kind: 'deck',
 				readOnly: (root) => readOnly(root, path),
 				committed: async ({ tx, head }, access) => present((await tx.read(path, head)).bytes, access)
 			});
