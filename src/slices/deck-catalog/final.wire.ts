@@ -67,6 +67,12 @@ export function readFinalList(value: unknown): FinalListJson | null {
 	return list;
 }
 
+/** 이름을 바꾸거나 되돌린 답에서 최종본 하나를 읽는다. 꼴이 틀리면 null 이다 */
+export function readFinal(value: unknown): FinalRow | null {
+	const parsed = v.safeParse(v.object({ final: RowShape }), value);
+	return parsed.success ? parsed.output.final : null;
+}
+
 /** 보관 요청의 답을 읽는다. 저장 자체의 실패({ message }만 있는 답)와 꼴이 틀린 답은 null 이다 */
 export function readKeepAnswer(value: unknown): KeepAnswer | null {
 	const parsed = v.safeParse(KeepShape, value);

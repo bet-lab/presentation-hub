@@ -1,7 +1,7 @@
-/** 서버가 실제로 답한 최종본의 목록과 보관 요청의 답을 화면의 해석기가 그대로 읽는지 두 쪽의 코드로 대조한다. */
+/** 서버가 실제로 답한 최종본의 목록과 보관·이름 바꾸기·되돌리기의 답을 화면의 해석기가 그대로 읽는지 두 쪽의 코드로 대조한다. */
 import { expect, expectTypeOf, it, vi } from 'vitest';
 import type { FinalRowJson } from '../../src/slices/content-landing/final-store.server.ts';
-import { readFinalList, readKeepAnswer, type FinalRow } from '../../src/slices/deck-catalog/final.wire.ts';
+import { readFinal, readFinalList, readKeepAnswer, type FinalRow } from '../../src/slices/deck-catalog/final.wire.ts';
 import { openFinals, page, ready, type Baked } from '../integration/finals-fixture.ts';
 
 vi.setConfig({ testTimeout: 120_000 });
@@ -40,6 +40,21 @@ it('보관 요청의 답을 상태마다 그대로 읽고, 저장 자체의 실�
 	]);
 	const stale = await f.keep({ etag: '"' + '0'.repeat(64) + '"' });
 	expect([stale.status, readKeepAnswer(stale.body)]).toEqual([412, null]);
+});
+
+it('이름을 바꾼 답과 되돌린 답에서 최종본을 읽고, 지운 답과 거절은 최종본으로 읽지 않는다', async () => {
+	const f = await openFinals();
+	const { id, etag } = await f.kept();
+	const renamed = await f.change('PUT', id, { name: '가을 학회' }, { 'if-match': etag });
+	const final = readFinal(renamed.body);
+	expect(final).toEqual(renamed.body.final);
+	expect(final).toMatchObject({ id, name: '가을 학회' });
+	const stale = await f.change('PUT', id, { name: '겨울 학회' }, { 'if-match': etag });
+	expect([stale.status, readFinal(stale.body)]).toEqual([412, null]);
+	const removed = await f.change('DELETE', id, null, { 'if-match': final?.etag ?? '' });
+	expect([removed.status, readFinal(removed.body)]).toEqual([200, null]);
+	const back = await f.change('POST', id, { undelete: removed.body.commit }, { 'if-none-match': '*' });
+	expect([back.status, readFinal(back.body)]).toEqual([201, final]);
 });
 
 it('다음 판의 허브가 더한 칸은 버리고, 꼴이 다른 답은 읽지 않는다', () => {
