@@ -381,6 +381,33 @@ test('자유 배치에서는 상자 도구로 고른 글 상자의 글꼴과 정
 	await expect(panel(page)).toHaveCount(0);
 });
 
+test('자유 배치에서 상자의 글을 쓰다가 무대에서 다른 상자를 누르면 쓰던 글을 저장하고 누른 상자를 연다', async ({ page, controls }) => {
+	const props = await preview('free-layout');
+	const boxes = props.boxes.map((one: object) => ({ ...one, appear: 0 }));
+	const other = boxes.findIndex((one: { kind: string }, index: number) => index > 0 && one.kind === 'text');
+	await controls.open((deck) => {
+		deck.segments = [{ id: 'boxes', scene: 'free-layout', sceneVersion: 1, seed: 1, props: { boxes }, beats: [] }];
+	});
+	const words = page.getByRole('textbox', { name: '글', exact: true });
+	const at = await middle(said(page, TITLE));
+	await page.mouse.click(at.x, at.y);
+	await expect(words).toHaveValue(TITLE);
+	const there = await middle(said(page, boxes[other].text));
+	await controls.save('setProps', async () => {
+		await words.fill('고친 글');
+		// 쓰는 글을 무대가 다 그린 뒤에 누른다
+		await expect(said(page, '고친 글')).toBeVisible();
+		await expect(page.locator('iframe[data-drawn-segment="boxes"]')).toHaveCount(1);
+		await page.mouse.click(there.x, there.y, { delay: 40 });
+	}, (_, deck) => {
+		expect(deck.segments[0].props.boxes).toEqual(boxes.with(0, { ...boxes[0], text: '고친 글' }));
+		return Promise.resolve();
+	});
+	await expect(words).toHaveValue(boxes[other].text);
+	await expect(page.locator('[data-slot="free-layout-tools"]')).toHaveAttribute('data-picked', String(other));
+	await expect(page.getByText('칸이 사라져 쓰던 글을 저장하지 못했습니다.')).toHaveCount(0);
+});
+
 test('무대에서 글을 고르면 속성의 목록도 그 글이 든 항목을 연다. 쓰던 글은 쓰던 항목에 저장하고, 목록에서 고른 항목은 남는다', async ({ page, controls }) => {
 	const props = await preview('timeline');
 	await controls.open((deck) => {
