@@ -235,8 +235,8 @@ export async function sendSegments(
 	if (way === 'copy' && [...refs].some((ref) => actions.unsent(ref)) && !await saved()) return { state: 'blocked' };
 	const { workspace, generation: { sceneMetas } } = actions.current();
 	const address = { id: receiver.deck.id, workspace };
-	const reopen = () => openReceiver(address, sceneMetas, signal, request);
-	const now = await reopen();
+	const reopen = (signal: AbortSignal) => openReceiver(address, sceneMetas, signal, request);
+	const now = await reopen(signal);
 	if (!now.ok) return { state: 'failed', message: now.message };
 	const { deck: target, tag } = now.receiver;
 	if (tag !== receiver.tag) return { state: 'stale', receiver: now.receiver };
@@ -253,8 +253,9 @@ export async function sendSegments(
 		way, to: { id: target.id, title: target.title }, moved: copied.clip.segments.map(({ id }) => id), ids: received.ids,
 		...(way === 'move' && { op }), undoable: tags !== null, before: { from: origin, to: target }, tags
 	} });
+	// 편집기를 떠난 뒤에 거절돼도 받는 덱이 바뀐 것으로 알려야 하므로 그 신호를 따르지 않고 읽는다.
 	const stale = async (): Promise<SendResult> => {
-		const next = await reopen();
+		const next = await reopen(new AbortController().signal);
 		return next.ok ? { state: 'stale', receiver: next.receiver } : { state: 'failed', message: next.message };
 	};
 

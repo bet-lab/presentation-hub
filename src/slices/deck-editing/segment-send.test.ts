@@ -281,6 +281,25 @@ describe('복사', () => {
 		expect(server.sent().filter((line) => line === 'PUT /api/decks/to')).toHaveLength(1);
 	});
 
+	it('편집기를 떠난 뒤에 받는 덱이 바뀌어 쓰지 않았어도 바뀌었다고 답한다', async () => {
+		const server = hub(from(), to());
+		const session = await opened(server);
+		const leaving = new AbortController();
+		const receiver = await receiverOf(server);
+		server.state.fault = ({ method }) => {
+			if (method !== 'PUT') return null;
+			leaving.abort();
+			server.change('to');
+			return null;
+		};
+		const request: typeof fetch = async (url, init) => {
+			init?.signal?.throwIfAborted();
+			return server.request(url, init);
+		};
+		expect(await sendSegments(session.actions, { way: 'copy', ids: ['a'], receiver, place: 'last', redraw: false }, leaving.signal, request))
+			.toMatchObject({ state: 'stale' });
+	});
+
 	it('뒤에 고친 받는 덱은 되돌리지 않고, 거절되면 그 까닭을 돌려준다', async () => {
 		const server = hub(from(), to());
 		const session = await opened(server);

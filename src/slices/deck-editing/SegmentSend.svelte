@@ -117,12 +117,20 @@
 
 	async function send() {
 		if (!shown || !receiver || !ready || busy) return;
-		// 결과를 아는 때에는 창에서 다른 덱을 골랐을 수 있다.
-		const { id } = receiver.deck;
+		// 알림은 창에서 다른 덱을 고르거나 편집기를 떠난 뒤에도 남으므로, 보낸 덱을 여기서 잡아 둔다.
+		const { id, title } = receiver.deck;
+		const verb = word;
 		issue = '';
 		busy = true;
 		const result = await sendSegments(actions, { way, ids, receiver, place: placeOf(place), redraw: reshaped && redraw }, life.signal);
 		busy = false;
+		// 떠난 뒤에는 까닭을 적을 창이 없다.
+		if (life.signal.aborted && result.state !== 'sent' && result.state !== 'unclear') {
+			const why = result.state === 'stale' ? '받는 덱이 그 사이 바뀌었습니다.' :
+				result.state === 'blocked' ? '이 덱을 저장하지 못했습니다.' : result.message;
+			showFailure(`「${title}」 덱으로 ${verb}하지 못했습니다. ${why}`, () => openDeck(id), '덱 열기');
+			return;
+		}
 		switch (result.state) {
 			case 'sent':
 				moved = way === 'move';
@@ -143,7 +151,7 @@
 				return;
 			case 'gone':
 				close();
-				if (!life.signal.aborted) actions.notify(result.message);
+				actions.notify(result.message);
 				return;
 			case 'unclear':
 				close();

@@ -233,6 +233,36 @@ test('결과를 모르는 알림의 덱 열기는 보낼 때의 받는 덱을 �
 	await expect(page.locator('[data-deck-editor="article"]')).toBeVisible(SAVE);
 });
 
+test('보내는 동안 편집기를 떠나도 실패를 알리고 받는 덱을 연다', async ({ page, site }) => {
+	// 앞으로 가기로 떠날 수 있게 목록에 한 번 다녀온다.
+	await open(page, site, outline);
+	await page.getByRole('link', { name: '덱', exact: true }).first().click();
+	await expect(page).toHaveURL(/\/decks\/?$/);
+	await page.goBack();
+	await expect(page.locator('[data-deck-editor="outline"]')).toBeVisible(SAVE);
+	await heading(page, 'q').click();
+	await openSend(page, '복사', '책');
+	const held = Promise.withResolvers<void>();
+	const asked = Promise.withResolvers<void>();
+	await page.route('**/api/decks/book', async (route) => {
+		if (route.request().method() !== 'PUT') return route.continue();
+		asked.resolve();
+		await held.promise;
+		await route.fulfill({ status: 422, json: { message: '이 기기에 없는 영상입니다.' } });
+	});
+	await go(page, '복사').click();
+	await asked.promise;
+	await page.goForward();
+	await expect(page).toHaveURL(/\/decks\/?$/);
+	await expect(dialog(page)).toHaveCount(0);
+	held.resolve();
+	const failed = toast(page, '「책」 덱으로 복사하지 못했습니다. 이 기기에 없는 영상입니다.');
+	await expect(failed).toBeVisible(READ);
+	await page.unrouteAll({ behavior: 'ignoreErrors' });
+	await button(failed, '덱 열기').press('Enter');
+	await expect(page.locator('[data-deck-editor="book"]')).toBeVisible(SAVE);
+});
+
 test('자리를 고르는 사이 받는 덱이 바뀌면 보내지 않고 자리를 다시 고르게 하고, 덱 열기는 새 구간을 연다', async ({ page, site }) => {
 	await open(page, site, outline);
 	await heading(page, 'q').click();
