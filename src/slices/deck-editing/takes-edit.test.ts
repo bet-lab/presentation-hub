@@ -161,3 +161,64 @@ describe('명령', () => {
 		expect(editSegments(file(lost), ['b'], { kind: 'dup' }, scenes, counter())).toMatchObject({ ok: true });
 	});
 });
+
+describe('버전을 다루는 연산', () => {
+	const now = 'b'.repeat(40);
+	const three: SegmentJson = { ...versioned, takes: [kept, used, { ...kept, id: 'third', name: '셋째', pair: '다른 짝', props: { title: '셋째 글' } }] };
+	const partner: SegmentJson = { id: 'b', ...look('짝의 지금 글'), takes: [{ id: 'bx', name: '짝 옛것', pair: '표식 짝', ...look('짝의 옛 글') }, { id: 'by', name: '짝 지금', use: true }] };
+	const drawn = { ['board@' + 'a'.repeat(40)]: 'board', board: 'board' };
+	const refused = (from: DeckJson, op: EditJson) => {
+		const done = applyEdit(from, op, scenes);
+		if (done.ok) throw new Error('거절하지 않았다');
+		return done.errors[0];
+	};
+
+	it('짝까지 한 번에 바꾸고, 한 번 되돌리면 둘 다 돌아온다', () => {
+		const next = apply(deckOf([three, partner]), { kind: 'useTake', id: 'a', take: 'old', drawn, commit: now });
+		expect(next.segments).toMatchObject([
+			{ id: 'a', scene: 'board', props: { title: '표식 글' }, notes: '표식 노트', takes: [{ id: 'old', use: true }, { id: 'now', at: now, notes: '쓰는 노트' }, { id: 'third' }] },
+			{ id: 'b', props: { title: '짝의 옛 글' }, takes: [{ id: 'bx', use: true }, { id: 'by', at: now, props: { title: '짝의 지금 글' } }] }
+		]);
+	});
+
+	it('장면을 지금 그릴 수 없으면 바꾸지 않고, 짝 때문이면 몇 번인지 알린다', () => {
+		const from = deckOf([three, partner]);
+		expect(refused(from, { kind: 'useTake', id: 'a', take: 'old', drawn: { board: 'board' }, commit: null }))
+			.toEqual({ rule: 'take-undrawable', path: '/take', message: '그 버전의 장면을 지금 그릴 수 없어 바꾸지 않았습니다.' });
+		expect(refused(from, { kind: 'useTake', id: 'b', take: 'bx', drawn: { board: 'board' }, commit: null }).message)
+			.toBe('함께 바뀌는 1번의 장면을 지금 그릴 수 없어 바꾸지 않았습니다.');
+	});
+
+	it('그사이 없어진 버전은 없다고 알린다', () => {
+		const gone = { rule: 'take-not-found', path: '/take', message: '그 버전이 없습니다. 이미 지웠거나 덱이 바뀌었습니다.' };
+		expect(refused(deck, { kind: 'useTake', id: 'a', take: 'none', drawn, commit: null })).toEqual(gone);
+		expect(refused(deck, { kind: 'labelTake', id: 'a', take: 'none', name: '새 이름' })).toEqual(gone);
+		expect(refused(deck, { kind: 'removeTake', id: 'a', take: 'none' })).toEqual(gone);
+		expect(refused(deck, { kind: 'removeTake', id: 'a', take: 'now' }).message).toBe('쓰고 있는 버전은 지울 수 없습니다. 다른 버전으로 바꾼 뒤에 지우세요.');
+		for (const op of [
+			{ kind: 'useTake', id: 'none', take: 'old', drawn, commit: null }, { kind: 'removeTake', id: 'none', take: 'old' },
+			{ kind: 'keepTake', id: 'none', kept: 'k', next: 'n', made: '2026-12-25', commit: null }
+		] satisfies EditJson[]) expect(refused(deck, op)).toMatchObject({ rule: 'segment-not-found' });
+	});
+
+	it('지금 모습을 남기면 이어서 고치는 것이 새 버전이고, 이어진 구간이면 까닭을 알린다', () => {
+		const next = apply(deck, { kind: 'keepTake', id: 'b', kept: 'k', next: 'n', made: '2026-12-25', commit: now });
+		expect(next.segments[1]).toEqual({ ...plain, takes: [
+			{ id: 'k', name: '버전 1', made: '2026-12-25', at: now, ...look('둘째') }, { id: 'n', name: '버전 2', made: '2026-12-25', use: true }
+		] });
+		const linked = deckOf([{ ...plain, part: 'p' }]);
+		expect(refused(linked, { kind: 'keepTake', id: 'b', kept: 'k', next: 'n', made: '2026-12-25', commit: null }))
+			.toEqual({ rule: 'take-linked', path: '/id', message: '이어진 구간에는 버전을 남길 수 없습니다. 이어진 것을 먼저 푸세요.' });
+	});
+
+	it('이름과 메모를 적고 지우며, 마지막 하나가 남으면 버전이 없는 구간이 된다', () => {
+		expect(apply(deck, { kind: 'labelTake', id: 'a', take: 'old', name: '밝은 배경', why: '' }).segments[0].takes?.[0])
+			.toMatchObject({ id: 'old', name: '밝은 배경' });
+		expect(apply(deck, { kind: 'removeTake', id: 'a', take: 'old' }).segments[0]).toEqual(only());
+	});
+
+	it('적을 수 없는 값은 덱을 읽는 검사가 막는다', () => {
+		expect(refused(deck, { kind: 'keepTake', id: 'b', kept: 'k', next: 'n', made: '어제', commit: null }).rule).toBe('deck-shape');
+		expect(refused(deck, { kind: 'keepTake', id: 'b', kept: 'k', next: 'n', made: '2026-12-25', commit: 'main' }).rule).toBe('deck-shape');
+	});
+});

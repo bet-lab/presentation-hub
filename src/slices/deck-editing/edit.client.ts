@@ -6,6 +6,7 @@ import { Changed } from './edit.model.ts';
 import { readEdit, refusalJson } from './edit.wire.ts';
 import { formatDeck, type AdjustJson, type BeatJson, type DeckJson, type DeckTypeJson, type JsonObject, type SegmentJson, type TransitionJson } from './format.wire.ts';
 import type { SceneMetaListJson } from './ports.ts';
+import { applyTakeEdit, type TakeEditJson } from './take-edit.client.ts';
 import { withoutTakes } from './takes.client.ts';
 
 /** 요소를 가리키는 부분 */
@@ -43,7 +44,8 @@ export type EditJson =
 	| { kind: 'setDeck'; title?: string; theme?: string; pageFrame?: boolean | null; type?: DeckTypeJson | null }
 	/** deck은 이 덱의 지난 판이다. 역연산 restore와 달리 저장하는 새 편집이다 */
 	| { kind: 'restoreDeck'; deck: DeckJson }
-	| { kind: 'restoreSegment'; deck: DeckJson; id: string };
+	| { kind: 'restoreSegment'; deck: DeckJson; id: string }
+	| TakeEditJson;
 
 export type InverseJson = { kind: 'restore'; deck: Readonly<Record<string, unknown>>; expected: string };
 type Failure = { ok: false; errors: DeckIssueJson[] };
@@ -60,29 +62,47 @@ export function copySegments(deck: DeckJson, ids: readonly string[]): { ok: true
 	return { ok: true, clip };
 }
 
-/** 받은 덱과 연산을 수정하지 않는다. 복사 원본은 id와 part 교체 전에 한 번 더 본다. */
-export function applyEdit(deck: DeckJson, op: EditJson | InverseJson, scenes: SceneMetaListJson): Applied | Failure {
-	const metas = readSceneMetas(scenes);
-	const source = parseDeck(deck, { id: deck.id, scenes: metas });
-	if (!source.ok) return source;
+/** 연산이 만든 덱과, 되돌릴 때 되살릴 덱 */
+type Candidate = { ok: true; next: unknown; original: unknown };
+
+/** 버전을 다루지 않는 연산. 복사 원본은 id와 part 교체 전에 한 번 더 본다. */
+function segmentEdit(deck: DeckJson, op: Exclude<EditJson, TakeEditJson> | InverseJson, metas: ReturnType<typeof readSceneMetas>): Candidate | Failure {
 	const command = readEdit(op, metas, (clip) => {
 		const copied = parseDeck({
-			...source.deck, id: clip.deckId, canvas: clip.canvas ?? source.deck.canvas, segments: clip.segments
+			...deck, id: clip.deckId, canvas: clip.canvas ?? deck.canvas, segments: clip.segments
 		}, { id: clip.deckId, scenes: metas });
 		return copied.ok ? revision(copied.deck) : copied;
 	}, (version) => {
 		const past = parseDeck(version, { id: deck.id, scenes: metas });
 		return past.ok ? revision(past.deck) : past;
-	}, (expected) => expected === formatDeck(source.deck));
+	}, (expected) => expected === formatDeck(deck));
 	if ('errors' in command) return command;
-	const result = decideEdit(revision(source.deck), command, metas);
+	const result = decideEdit(revision(deck), command, metas);
 	if (!(result instanceof Changed)) return refusalJson(result);
-	const next = parseDeck(result.candidate.data, { id: deck.id, scenes: metas });
+	return { ok: true, next: result.candidate.data, original: result.inverse.original.data };
+}
+
+/** 받은 덱과 연산을 수정하지 않는다. */
+export function applyEdit(deck: DeckJson, op: EditJson | InverseJson, scenes: SceneMetaListJson): Applied | Failure {
+	const metas = readSceneMetas(scenes);
+	const source = parseDeck(deck, { id: deck.id, scenes: metas });
+	if (!source.ok) return source;
+	let made: Candidate | Failure;
+	switch (op.kind) {
+		case 'useTake': case 'keepTake': case 'labelTake': case 'removeTake': {
+			const changed = applyTakeEdit(source.deck, op);
+			made = changed.ok ? { ok: true, next: changed.deck, original: source.deck } : changed;
+			break;
+		}
+		default: made = segmentEdit(source.deck, op, metas);
+	}
+	if (!made.ok) return made;
+	const next = parseDeck(made.next, { id: deck.id, scenes: metas });
 	if (!next.ok) return next;
 	// 공통 검사를 통과한 뒤에만 직렬화한다. 입력 칸·복사 원본과 분리하고, 늦은 역연산은 이 판과 대조한다.
 	const expected = formatDeck(next.deck);
 	const committed: DeckJson = JSON.parse(expected);
-	const previous: InverseJson['deck'] = JSON.parse(JSON.stringify(result.inverse.original.data));
+	const previous: InverseJson['deck'] = JSON.parse(JSON.stringify(made.original));
 	return { ...next, deck: committed, inverse: { kind: 'restore', deck: previous, expected } };
 }
 
