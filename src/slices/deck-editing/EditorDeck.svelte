@@ -75,7 +75,7 @@
 					{/snippet}
 					{#snippet details()}
 						{@render pins.side()}
-						<div inert={pins.active}><Inspector {view} {actions} regions={pins.regions} {tool} undo={() => tab.run('undo')} bind:picked /></div>
+						<div inert={pins.active && pins.expanded}><Inspector {view} {actions} regions={pins.regions} {tool} undo={() => tab.run('undo')} bind:picked /></div>
 					{/snippet}
 				</EditorPanels>
 			</div>
