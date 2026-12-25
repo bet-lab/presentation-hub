@@ -25,7 +25,7 @@
 
 <Table.Head class={className} aria-sort={current ? (sort.descending ? 'descending' : 'ascending') : undefined}>
 	<button type="button" class={[
-		'group/sort -mx-1 flex h-full max-w-[calc(100%+var(--spacing)*2)] items-center gap-0.5 rounded-xs px-1 tracking-[inherit] outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset',
+		'group/sort -mx-1 flex h-full [@media(hover:none)]:min-w-11 max-w-[calc(100%+var(--spacing)*2)] items-center gap-0.5 rounded-xs px-1 tracking-[inherit] outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset',
 		current && 'text-foreground', end && 'ml-auto flex-row-reverse'
 	]} onclick={() => onsort(sort.pressed(column))}>
 		{label}

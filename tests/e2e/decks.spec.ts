@@ -501,11 +501,50 @@ test('390px 폭에서 덱 목록이 가로로 넘치지 않는다', async ({ bro
 		await formItem(page, '표로 보기').click();
 		await expect(row(page, 'demo')).toBeVisible();
 		await expectNoHorizontalOverflow(page);
-		// 표는 본문보다 넓어 표 안에서 가로로 민다
-		const scroller = page.locator('[data-slot="table-container"]');
-		const widths = await scroller.evaluate((el) => ({ scroll: el.scrollWidth, client: el.clientWidth, right: el.getBoundingClientRect().right }));
-		expect(widths.scroll).toBeGreaterThan(widths.client);
-		expect(widths.right).toBeLessThanOrEqual(NARROW.width);
+		// 제목과 동작만 남아 옆으로 밀지 않아도 발표를 누를 수 있다
+		await expect(page.getByRole('columnheader')).toHaveText(['제목', '동작']);
+		const sideways = () => page.locator('[data-slot="table-container"]').evaluate((el) => el.scrollWidth - el.clientWidth);
+		expect(await sideways()).toBe(0);
+		await expect(row(page, 'demo').getByTestId('deck-present')).toBeInViewport({ ratio: 1 });
+		await expect(row(page, 'demo').getByTestId('deck-edited')).toBeVisible();
+		// 태블릿과 좁은 창에서도 옆으로 밀지 않는다
+		for (const width of [700, 960]) {
+			await page.setViewportSize({ width, height: NARROW.height });
+			await expect.poll(sideways, `${width}px`).toBe(0);
+			await expect(row(page, 'demo').getByTestId('deck-present')).toBeInViewport({ ratio: 1 });
+		}
+	} finally {
+		await context.close();
+	}
+});
+
+test('손가락 화면에서 누르는 자리는 모두 44px 이상이다', async ({ browser, baseURL }) => {
+	const context = await browser.newContext({ baseURL, viewport: NARROW, hasTouch: true, isMobile: true });
+	/** 가운데에서 위아래와 양옆으로 그 요소가 눌리는 데까지의 크기(px) */
+	const small = (page: Page) => page.evaluate(() => [...document.querySelectorAll('a, button, input')].flatMap((el) => {
+		const box = el.getBoundingClientRect();
+		const [cx, cy] = [box.x + box.width / 2, box.y + box.height / 2];
+		const hit = (x: number, y: number) => el.contains(document.elementFromPoint(x, y));
+		if (box.width <= 1 || el.closest('[inert], [aria-hidden="true"]') || !hit(cx, cy)) return [];
+		const reach = (dx: number, dy: number) => {
+			let far = 0;
+			while (far < 200 && hit(cx + dx * (far + 0.5), cy + dy * (far + 0.5))) far += 0.5;
+			return far;
+		};
+		const size = [reach(-1, 0) + reach(1, 0), reach(0, -1) + reach(0, 1)];
+		// 반 px 씩 더듬어 재므로 끝에서 1px 까지 모자랄 수 있다
+		return size.some((px) => px < 43) ? [`${el.getAttribute('aria-label') ?? el.textContent?.trim()} ${size.join('×')}`] : [];
+	}));
+	try {
+		const page = await context.newPage();
+		await openDecks(page, '/decks', 'demo');
+		expect(await small(page), '카드').toEqual([]);
+		await formItem(page, '표로 보기').tap();
+		await expect(row(page, 'demo')).toBeVisible();
+		expect(await small(page), '표').toEqual([]);
+		await filter(page).fill('없는 덱');
+		await expect(page.getByTestId('deck-list-no-match')).toBeVisible();
+		expect(await small(page), '결과 없음').toEqual([]);
 	} finally {
 		await context.close();
 	}

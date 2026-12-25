@@ -20,6 +20,7 @@
 	let {
 		title,
 		workspace,
+		unread,
 		themeErrors,
 		reviewAction,
 		onreview,
@@ -29,6 +30,8 @@
 		title: string;
 		/** 작업 공간 화면이면 그 작업 공간, 라이브 화면이면 null 이다 */
 		workspace: ShellWorkspaceJson | null;
+		/** 아직 보지 않은 답이 온 요청의 수 */
+		unread: number;
 		/** 지금 세대를 만들 때 테마 정적 검사에 걸린 것 */
 		themeErrors: readonly ShellThemeErrorJson[];
 		reviewAction: string | null;
@@ -48,6 +51,8 @@
 	onMount(() => {
 		if (takeEarlyPress('sidebar')) sidebar.toggle();
 	});
+	// 좁은 화면에서는 사이드바가 닫혀 있어 새 답의 수가 보이지 않는다
+	const news = $derived(sidebar.isMobile && !shown && unread > 0);
 </script>
 
 <!-- 여닫기 단추의 아이콘이 사이드바 머리의 아이콘과 같은 세로줄에, 오른쪽 끝이 본문의 좌우 여백(px-page)에 선다 -->
@@ -55,13 +60,14 @@
 	<Button
 		variant="ghost"
 		size="icon-sm"
-		aria-label={shown ? '사이드바 접기' : '사이드바 펴기'}
+		aria-label={shown ? '사이드바 접기' : news ? `사이드바 펴기 · 새 답 ${unread}건` : '사이드바 펴기'}
 		aria-expanded={shown}
-		class="text-muted-foreground"
+		class="touch-target relative text-muted-foreground"
 		data-early="sidebar"
 		onclick={() => sidebar.toggle()}
 	>
 		<PanelLeftIcon />
+		{#if news}<span aria-hidden="true" class="absolute top-0 right-0 size-2 rounded-full bg-primary ring-2 ring-background"></span>{/if}
 	</Button>
 	<Separator orientation="vertical" class="my-auto h-4 self-auto!" />
 	<h1 class="min-w-0 truncate pl-1 text-base font-semibold" {title}>{title}</h1>

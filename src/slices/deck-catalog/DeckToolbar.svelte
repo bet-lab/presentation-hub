@@ -65,7 +65,7 @@
 								{...props}
 								value={item.form.name}
 								aria-label={item.label}
-								class="text-muted-foreground data-[state=on]:bg-accent data-[state=on]:text-accent-foreground"
+								class="text-muted-foreground [@media(hover:none)]:min-w-11 data-[state=on]:bg-accent data-[state=on]:text-accent-foreground"
 							>
 								<item.Icon />
 							</ToggleGroup.Item>

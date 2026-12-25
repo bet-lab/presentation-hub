@@ -15,5 +15,5 @@
 
 <InputGroup.Root class={cn('max-w-xs max-lg:max-w-60 max-sm:max-w-none [@media(hover:none)]:h-11', className)}>
 	<InputGroup.Addon><SearchIcon /></InputGroup.Addon>
-	<InputGroup.Input type="search" bind:ref bind:value aria-label={label} {...rest} />
+	<InputGroup.Input type="search" bind:ref bind:value aria-label={label} class="[@media(hover:none)]:-my-px [@media(hover:none)]:h-11" {...rest} />
 </InputGroup.Root>

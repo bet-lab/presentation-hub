@@ -108,7 +108,7 @@
 				bind:ref={trigger}
 				variant="outline"
 				size="sm"
-				class="max-w-48 min-w-0 {alignEnd ? 'ml-auto' : ''}"
+				class="touch-target max-w-48 min-w-0 {alignEnd ? 'ml-auto' : ''}"
 				title={label}
 				aria-label={`${label}, 실험 고르기`}
 				data-early="workspace"

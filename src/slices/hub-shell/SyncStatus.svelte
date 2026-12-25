@@ -170,7 +170,7 @@
 	<div data-testid="sync-controls" class="ml-auto flex shrink-0 items-center gap-1">
 		{#if sync}
 			<Button bind:ref={syncTrigger} variant="outline"
-				class="shrink-0 max-sm:h-8 {warning ? 'border-warning/30 bg-warning/5 text-warning hover:text-warning' : ''}"
+				class="touch-target shrink-0 max-sm:h-8 {warning ? 'border-warning/30 bg-warning/5 text-warning hover:text-warning' : ''}"
 				aria-label={`${label}, 동기화 상태`} aria-haspopup="dialog" onclick={(event) => show('sync', event)}>
 				{#if warning}<TriangleAlertIcon aria-hidden="true" />
 				{:else if running || !report}<ClockIcon aria-hidden="true" />
@@ -179,7 +179,7 @@
 			</Button>
 			<span class="sr-only" role="status">{label}{running && warning ? ' · 다시 시도 중' : ''}</span>
 		{:else}
-			<Button bind:ref={cleanupTrigger} variant="outline" class="max-sm:h-8" aria-haspopup="dialog" onclick={(event) => show('cleanup', event)}>정리 기록</Button>
+			<Button bind:ref={cleanupTrigger} variant="outline" class="touch-target max-sm:h-8" aria-haspopup="dialog" onclick={(event) => show('cleanup', event)}>정리 기록</Button>
 		{/if}
 	</div>
 {/if}

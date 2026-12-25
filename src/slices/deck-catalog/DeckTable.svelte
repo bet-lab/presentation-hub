@@ -1,6 +1,7 @@
 <!--
 	덱 목록의 표. 줄과 열을 1px 선으로 가른다. 제목 열이 남는 폭을 받고 나머지 열은 폭이 정해져 있어, 넓은 화면에서도 값의 세로줄이
-	흩어지지 않는다. 표가 본문보다 넓어지는 좁은 화면에서는 표 안에서 가로로 민다(표 부품의 칸이 넘침을 맡는다).
+	흩어지지 않는다. 옆으로 밀지 않아도 동작 열이 보이게 자리가 좁아지면 열을 줄인다. 먼저 id·화면 비율·테마를, 휴대폰에서는 제목과
+	동작만 남기고 수정한 때를 제목 아래에 둔다.
 	머리를 누르면 그 열의 차례로 놓는다. 읽지 못한 덱은 어느 차례에서나 맨 뒤다.
 	제목을 고르면 편집 화면이 열린다. 경고가 있는 덱은 제목 아래에 경고마다 규칙 이름과 글을 둔다.
 	읽지 못한 덱의 줄은 id 와 「읽지 못했습니다」, 규칙 이름과 글만 보이고 발표 링크가 없다.
@@ -29,8 +30,14 @@
 		remove?: (id: string, name: string, etag: string, menu: HTMLElement) => void;
 	} = $props();
 
+	/** 표가 설 자리의 폭(px). DeckSkeleton 도 같은 폭에서 열을 줄인다 */
+	let width = $state(0);
+	/** 재기 전에는 모든 열이 있는 표다 */
+	const all = $derived(width === 0 || width >= 896);
+	const some = $derived(width === 0 || width >= 672);
+
 	// 표의 머리는 작은 라벨이다: 11px, 굵게, 자간을 조금 벌리고 보조 글의 색으로
-	const HEAD = 'h-(--spacing-row) border-r px-3 text-3xs font-semibold tracking-wide text-muted-foreground last:border-r-0';
+	const HEAD = 'h-(--spacing-row) [@media(hover:none)]:h-12 border-r px-3 text-3xs font-semibold tracking-wide text-muted-foreground last:border-r-0';
 	const CELL = 'border-r px-3 py-0 last:border-r-0';
 	const FIRST = 'pl-(--spacing-page)';
 	const LAST = 'pr-(--spacing-page)';
@@ -38,68 +45,85 @@
 	const ROW = 'h-row hover:bg-muted';
 </script>
 
-<Table.Root class="min-w-4xl table-fixed border-b" aria-label="덱">
-	<Table.Header class="bg-muted">
-		<Table.Row class="hover:bg-transparent">
-			<SortHead class="{HEAD} {FIRST}" column="title" label="제목" {sort} {onsort} />
-			<SortHead class="{HEAD} w-36" column="id" label="id" {sort} {onsort} />
-			<SortHead class="{HEAD} w-26" column="edited" label="마지막 수정" {sort} {onsort} />
-			<SortHead class="{HEAD} w-24" column="canvas" label="화면 비율" {sort} {onsort} />
-			<SortHead class="{HEAD} w-24" column="theme" label="테마" {sort} {onsort} />
-			<SortHead class="{HEAD} w-16" column="segments" label="구간" end {sort} {onsort} />
-			<SortHead class="{HEAD} w-16" column="warnings" label="경고" end {sort} {onsort} />
-			<Table.Head class="{HEAD} {LAST} w-28 [@media(hover:none)]:w-36">동작</Table.Head>
-		</Table.Row>
-	</Table.Header>
-	<Table.Body>
-		{#each list.decks as deck (deck.id)}
-			{@const name = deckName(deck)}
-			<Table.Row class={ROW} data-testid="deck-row" data-deck-id={deck.id}>
-				<Table.Cell class="{CELL} {FIRST} py-1.5 whitespace-normal">
-					<DeckEditLink {deck} {workspace} />
-					{#if deck.bake}
-						<div class="mt-0.5">
-							<BakeStatus id={deck.id} {name} bake={deck.bake} />
-						</div>
+<div bind:clientWidth={width}>
+	<Table.Root class="table-fixed border-b" aria-label="덱">
+		<Table.Header class="bg-muted">
+			<Table.Row class="hover:bg-transparent">
+				<SortHead class="{HEAD} {FIRST}" column="title" label="제목" {sort} {onsort} />
+				{#if all}<SortHead class="{HEAD} w-36" column="id" label="id" {sort} {onsort} />{/if}
+				{#if some}<SortHead class="{HEAD} w-26" column="edited" label="마지막 수정" {sort} {onsort} />{/if}
+				{#if all}
+					<SortHead class="{HEAD} w-24" column="canvas" label="화면 비율" {sort} {onsort} />
+					<SortHead class="{HEAD} w-24" column="theme" label="테마" {sort} {onsort} />
+				{/if}
+				{#if some}
+					<SortHead class="{HEAD} w-16" column="segments" label="구간" end {sort} {onsort} />
+					<SortHead class="{HEAD} w-16" column="warnings" label="경고" end {sort} {onsort} />
+				{/if}
+				<Table.Head class="{HEAD} {LAST} w-28 [@media(hover:none)]:w-36">동작</Table.Head>
+			</Table.Row>
+		</Table.Header>
+		<Table.Body>
+			{#each list.decks as deck (deck.id)}
+				{@const name = deckName(deck)}
+				<Table.Row class={ROW} data-testid="deck-row" data-deck-id={deck.id}>
+					<Table.Cell class="{CELL} {FIRST} py-1.5 whitespace-normal [@media(hover:none)]:pt-3">
+						<DeckEditLink {deck} {workspace} />
+						{#if deck.bake || !some}
+							<div class="mt-0.5 flex min-w-0 items-baseline justify-between gap-2 text-2xs text-muted-foreground">
+								{#if deck.bake}<BakeStatus id={deck.id} {name} bake={deck.bake} />{/if}
+								{#if !some && deck.edited !== undefined}<EditedAt at={deck.edited} />{/if}
+							</div>
+						{/if}
+						{#if deck.warnings.length > 0}
+							<div class="mt-0.5">
+								<IssueLines issues={deck.warnings} tone="warning" />
+							</div>
+						{/if}
+					</Table.Cell>
+					{#if all}<Table.Cell class="{CELL} truncate font-mono text-2xs text-muted-foreground" title={deck.id}>{deck.id}</Table.Cell>{/if}
+					{#if some}<Table.Cell class={CELL}>{#if deck.edited !== undefined}<EditedAt at={deck.edited} />{/if}</Table.Cell>{/if}
+					{#if all}
+						<Table.Cell class="{CELL} tabular-nums">{canvasText(deck.canvas)}</Table.Cell>
+						<Table.Cell class="{CELL} truncate font-mono text-2xs" title={deck.theme}>{deck.theme}</Table.Cell>
 					{/if}
-					{#if deck.warnings.length > 0}
-						<div class="mt-0.5">
-							<IssueLines issues={deck.warnings} tone="warning" />
-						</div>
+					{#if some}
+						<Table.Cell class="{CELL} text-right tabular-nums">{deck.segmentCount}</Table.Cell>
+						<Table.Cell class="{CELL} text-right">
+							{#if deck.warnings.length > 0}
+								<span class="inline-flex items-center gap-1 font-medium text-warning tabular-nums" data-testid="deck-warning-count">
+									<TriangleAlertIcon class="size-3.5" aria-hidden="true" />
+									<span class="sr-only">경고</span>
+									{deck.warnings.length}
+								</span>
+							{/if}
+						</Table.Cell>
 					{/if}
-				</Table.Cell>
-				<Table.Cell class="{CELL} truncate font-mono text-2xs text-muted-foreground" title={deck.id}>{deck.id}</Table.Cell>
-				<Table.Cell class={CELL}>{#if deck.edited !== undefined}<EditedAt at={deck.edited} />{/if}</Table.Cell>
-				<Table.Cell class="{CELL} tabular-nums">{canvasText(deck.canvas)}</Table.Cell>
-				<Table.Cell class="{CELL} truncate font-mono text-2xs" title={deck.theme}>{deck.theme}</Table.Cell>
-				<Table.Cell class="{CELL} text-right tabular-nums">{deck.segmentCount}</Table.Cell>
-				<Table.Cell class="{CELL} text-right">
-					{#if deck.warnings.length > 0}
-						<span class="inline-flex items-center gap-1 font-medium text-warning tabular-nums" data-testid="deck-warning-count">
-							<TriangleAlertIcon class="size-3.5" aria-hidden="true" />
-							<span class="sr-only">경고</span>
-							{deck.warnings.length}
+					<Table.Cell class="{CELL} {LAST}">
+						<DeckActions id={deck.id} tag={deck.tag} {name} {presentUrl} {duplicate} {remove} />
+					</Table.Cell>
+				</Table.Row>
+			{/each}
+			{#each list.unreadable as deck (deck.id)}
+				<Table.Row class={ROW} data-testid="deck-row" data-deck-id={deck.id} data-unreadable="">
+					<Table.Cell colspan={all ? 1 : some ? 5 : 2} class="{CELL} {FIRST} {all ? '' : 'py-1.5 whitespace-normal'}">
+						<span class="flex items-center gap-1.5 font-medium text-destructive">
+							<CircleAlertIcon class="size-3.5 shrink-0" aria-hidden="true" />
+							<span class="truncate">덱을 불러오지 못했습니다.</span>
 						</span>
+						{#if !all}
+							<p class="truncate font-mono text-2xs text-muted-foreground" title={deck.id}>{deck.id}</p>
+							<IssueLines issues={deck.errors} tone="destructive" />
+						{/if}
+					</Table.Cell>
+					{#if all}
+						<Table.Cell class="{CELL} truncate font-mono text-2xs text-muted-foreground" title={deck.id}>{deck.id}</Table.Cell>
+						<Table.Cell colspan={6} class="{CELL} {LAST} py-1.5 whitespace-normal">
+							<IssueLines issues={deck.errors} tone="destructive" />
+						</Table.Cell>
 					{/if}
-				</Table.Cell>
-				<Table.Cell class="{CELL} {LAST}">
-					<DeckActions id={deck.id} tag={deck.tag} {name} {presentUrl} {duplicate} {remove} />
-				</Table.Cell>
-			</Table.Row>
-		{/each}
-		{#each list.unreadable as deck (deck.id)}
-			<Table.Row class={ROW} data-testid="deck-row" data-deck-id={deck.id} data-unreadable="">
-				<Table.Cell class="{CELL} {FIRST}">
-					<span class="flex items-center gap-1.5 font-medium text-destructive">
-						<CircleAlertIcon class="size-3.5 shrink-0" aria-hidden="true" />
-						<span class="truncate">덱을 불러오지 못했습니다.</span>
-					</span>
-				</Table.Cell>
-				<Table.Cell class="{CELL} truncate font-mono text-2xs text-muted-foreground" title={deck.id}>{deck.id}</Table.Cell>
-				<Table.Cell colspan={6} class="{CELL} {LAST} py-1.5 whitespace-normal">
-					<IssueLines issues={deck.errors} tone="destructive" />
-				</Table.Cell>
-			</Table.Row>
-		{/each}
-	</Table.Body>
-</Table.Root>
+				</Table.Row>
+			{/each}
+		</Table.Body>
+	</Table.Root>
+</div>

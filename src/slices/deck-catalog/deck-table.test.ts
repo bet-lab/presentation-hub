@@ -19,12 +19,16 @@ const onsort = vi.fn<(sort: DeckSort) => void>();
 let table: ReturnType<typeof showTable>;
 beforeEach(() => {
 	vi.useFakeTimers({ now: START });
+	// 시험의 문서에는 배치가 없다. 폭은 시험이 정한다
+	vi.stubGlobal('ResizeObserver', vi.fn(function () { return { observe() {}, unobserve() {}, disconnect() {} }; }));
 	table = showTable({ list, sort: DeckSort.RECENT, onsort });
 });
 afterEach(async () => {
 	await table.close();
 	onsort.mockClear();
 	vi.useRealTimers();
+	vi.unstubAllGlobals();
+	vi.restoreAllMocks();
 });
 
 const heads = () => [...document.querySelectorAll('th')];
@@ -47,4 +51,19 @@ it('마지막 수정은 지난 시간으로 적고 정확한 때는 도움말에
 	vi.advanceTimersByTime(60_000);
 	table.redraw();
 	expect(times[0]?.textContent).toBe('마지막 수정 4일 전');
+});
+
+it.each<[number, string[], number | undefined]>([
+	[1200, ['제목', 'id', '마지막 수정', '화면 비율', '테마', '구간', '경고', '동작'], 1],
+	[800, ['제목', '마지막 수정', '구간', '경고', '동작'], 5],
+	[390, ['제목', '동작'], 2]
+])('폭 %ipx 에서는 옆으로 밀지 않고 볼 열만 두고, 못 읽은 덱의 id 와 수정한 때는 어디에나 있다', async (width, columns, span) => {
+	await table.close();
+	vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(width);
+	table = showTable({ list, sort: DeckSort.RECENT, onsort });
+	expect(heads().map((th) => th.textContent?.trim())).toEqual(columns);
+	expect(document.querySelectorAll('time')).toHaveLength(1);
+	const broken = document.querySelector('[data-unreadable]');
+	expect(broken?.textContent).toContain('broken');
+	expect(broken?.querySelector('td')?.colSpan).toBe(span);
 });
