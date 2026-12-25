@@ -114,14 +114,14 @@ describe('이미 가진 세대', () => {
 		expect(coversPins(lost, [{ name: `gone@${A}`, written: true, problem: null }])).toBe(false);
 	});
 
-	it('지금 장면이 없으면, 함께 실은 다른 버전이 쓰이지 않게 된 뒤 빠졌던 버전을 다시 짓는다', () => {
-		const [first, second] = [`old@${A}`, `old@${B}`];
+	it('다른 묶은 장면과 겹쳐 빠졌던 것은 그 장면이 쓰이지 않게 된 뒤 다시 짓는다', () => {
+		const [first, second] = [`first@${A}`, `second@${B}`];
 		const { scenes } = manifest;
-		const clash = { scenes: { ...scenes, [first]: scenes[`loop@${A}`] }, failedPins: [{ name: second, message: '.css' }] };
+		const clash = { scenes: { ...scenes, [first]: scenes[`loop@${A}`] }, failedPins: [{ name: second, message: '.css', against: first }] };
 		expect(lackingPins(clash, [pin(first, true), pin(second, true)])).toEqual([]);
 		expect(lackingPins(clash, [pin(`loop@${A}`, true), pin(second, true)])).toEqual([second]);
-		// 지금 장면이 있으면 그 장면과 견주어 뺀 것이라 다시 지어도 같다
-		expect(lackingPins({ ...clash, scenes: { ...clash.scenes, old: scenes[`loop@${A}`] } }, [pin(second, true)])).toEqual([]);
+		// 지금 장면과 겹쳐 뺀 것은 다시 지어도 같다
+		expect(lackingPins({ ...clash, failedPins: [{ name: second, message: '.css' }] }, [pin(second, true)])).toEqual([]);
 	});
 
 	it('같은 이름이라도 적은 방식과 찾은 결과가 다르면 열쇠가 다르다', () => {

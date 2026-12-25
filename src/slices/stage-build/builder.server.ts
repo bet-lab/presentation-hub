@@ -59,6 +59,7 @@ import { checkSceneCss } from './scene-css.server.ts';
 import { evaluateSceneMetas, metaBuild, type SceneMetaFailure } from './scene-meta.server.ts';
 import { sceneEntryId, sceneGuard, sceneIdOfFacade, SINGLE_ENTRY, type SceneRootJson, type SingleEntry } from './resolve-plugin.server.ts';
 import { captureSources, checkSceneIds, findForbiddenApis, generationId, sameSources, sceneInputs, sceneOfFile, snapshotRoots, sourceDigest, type SourceSnapshot, type TrackedFile } from './scene-source.server.ts';
+import { sheetText } from './style-refs.server.ts';
 import { SCENE_COMPILER_OPTIONS, sceneDynamicOptions } from './svelte-options.server.ts';
 import { checkThemes, listThemes, themeMetadata, writeThemes, type PassedTheme, type ThemeFile } from './theme-build.server.ts';
 
@@ -613,29 +614,57 @@ function pinnedSources(prepared: Prepared, modules: ReadonlyMap<string, Set<stri
 	return found;
 }
 
+/** 견줄 때 주석과 빈칸을 빼는 시트. 나머지(전처리기의 시트와 그림)는 바이트로 견준다 */
+const PLAIN_SHEET = /\.(?:css|pcss|postcss)$/;
+
 /**
- * 함께 실을 수 없는 묶은 장면. .css 의 클래스는 문서 전체에 닿으므로, 한 장면의 두 모습이 다른 .css 를 부르면 서로의 그림을 바꾼다.
- * 지금 장면의 것을 지키고, 지금 장면이 없으면 이름이 앞선 것을 지킨다. names 는 한 문서에 실을 장면이다
+ * 함께 실을 수 없는 묶은 장면. .css 의 클래스는 문서 전체에 닿으므로, 같은 파일을 다른 내용으로 부르는 두 장면은 서로의 그림을 바꾼다.
+ * 지금 장면의 것을 지키고, 지금 장면이 부르지 않는 파일은 이름이 앞선 묶은 장면의 것을 지킨다. 같은 장면의 두 모습은 클래스 이름을
+ * 함께 쓰므로 한쪽만 부르는 파일이 있어도 겹친 것으로 본다. names 는 한 문서에 실을 장면이다
  */
 function styleClashes(prepared: Prepared, styles: ReadonlyMap<string, ReadonlySet<string>>, names: readonly string[]): FailedPinJson[] {
-	/** scenes/ 부터 적은 이름과 원문. 커밋 폴더의 파일도 지금 내용의 같은 이름이 된다 */
-	const sheets = (name: string) => new Map([...styles.get(name) ?? []].flatMap((file): [string, Buffer][] => {
+	/** scenes/ 부터 적은 이름과 견줄 글. 커밋 폴더의 파일도 지금 내용의 같은 이름이 된다 */
+	const sheets = (name: string) => new Map([...styles.get(name) ?? []].flatMap((file): [string, string][] => {
 		const bytes = prepared.snapshot.sources.get(file);
 		const root = prepared.roots.find(({ sceneRoot }) => file.startsWith(sceneRoot + sep));
-		return bytes && root ? [[relative(dirname(root.sceneRoot), file).normalize('NFC'), bytes]] : [];
+		return bytes && root ? [[
+			relative(dirname(root.sceneRoot), file).split(sep).join('/').normalize('NFC'),
+			PLAIN_SHEET.test(file) ? sheetText(bytes.toString('utf8')) : digest(bytes)
+		]] : [];
 	}));
-	return [...Map.groupBy(names, (name) => pinOf(name)?.scene ?? name)].flatMap(([scene, looks]) => {
-		const [kept, ...others] = looks.includes(scene) ? [scene, ...looks.filter((name) => name !== scene)] : [...looks].sort();
-		const mine = sheets(kept);
-		const base = kept === scene ? '지금 장면' : `같은 이름의 다른 묶은 장면(커밋 ${pinOf(kept)?.commit.slice(0, 12)})`;
-		return others.filter((name) => {
-			const theirs = sheets(name);
-			return theirs.size !== mine.size || [...theirs].some(([file, bytes]) => !mine.get(file)?.equals(bytes));
-		}).map((name) => ({
-			name, message: `이 장면이 부르는 .css 파일이 ${base}의 것과 다릅니다. .css 의 클래스는 문서 전체에 닿아 두 모습을 함께 그릴 수 없습니다. ` +
-				'스타일을 Scene.svelte 의 <style> 로 옮기면 그 뒤의 모습부터 남길 수 있습니다.'
+	const base = new Map<string, { text: string; owner: string }>();
+	const looks = new Map<string, { owner: string; files: Map<string, string> }>();
+	const failed: FailedPinJson[] = [];
+	for (const name of [...names.filter((name) => pinOf(name) === null), ...names.filter((name) => pinOf(name) !== null).sort()]) {
+		const [scene, files] = [pinOf(name)?.scene ?? name, sheets(name)];
+		const look = looks.get(scene);
+		// 겹친 파일과 그 파일을 지킨 장면
+		const clashes = new Map([...files].flatMap(([file, text]): [string, string][] => {
+			const kept = base.get(file);
+			return kept && kept.text !== text ? [[file, kept.owner]] : [];
 		}));
-	});
+		if (look) for (const file of new Set([...files.keys(), ...look.files.keys()])) {
+			if (files.get(file) !== look.files.get(file)) clashes.set(file, look.owner);
+		}
+		if (pinOf(name) === null || clashes.size === 0) {
+			for (const [file, text] of files) if (!base.has(file)) base.set(file, { text, owner: name });
+			if (!look) looks.set(scene, { owner: name, files });
+			continue;
+		}
+		const owners = [...new Set(clashes.values())];
+		const others = owners.map((owner) => {
+			const pin = pinOf(owner);
+			if (pin === null) return owner === scene ? '지금 장면' : `지금 장면 ${owner}`;
+			return `${pin.scene === scene ? '같은 이름의 다른 묶은 장면' : `묶은 장면 ${pin.scene}`}(커밋 ${pin.commit.slice(0, 12)})`;
+		});
+		failed.push({
+			name,
+			message: `이 장면이 부르는 .css 파일이 ${others.join(', ')}의 것과 다릅니다(${[...clashes.keys()].sort().join(', ')}). ` +
+				'.css 의 클래스는 문서 전체에 닿아 함께 그릴 수 없습니다. 스타일을 Scene.svelte 의 <style> 로 옮기면 그 뒤의 모습부터 남길 수 있습니다.',
+			...(owners[0] !== undefined && owners.every((owner) => pinOf(owner) !== null) && { against: owners[0] })
+		});
+	}
+	return failed;
 }
 
 type Collected = { digests: Map<string, string>; code: Map<string, string | null>; player: ManifestJson['player'] | null; scenes: Map<string, { js: string; css: string[] }> };

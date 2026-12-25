@@ -47,6 +47,11 @@ const VITE_HELPERS = new Set([
 // 패키지가 Node 내장 모듈을 부르면 Vite 가 빈 대리 모듈로 바꾼다. 디스크의 코드가 아니다
 const BROWSER_EXTERNAL = '__vite-browser-external';
 // Vite 8.4.2 dist/node/chunks/node.js assetImportMetaUrlPlugin 의 assetImportMetaUrlRE.
+// 글이나 주소로만 읽는 시트. 문서에 스타일로 들어가지 않는다. Vite 8.4.4 는 ?url 로 부른 시트를 ?transform-only 로 바꿔 다시 부른다
+const READ_SHEET = /[?&](?:raw|inline|url|transform-only)(?:[&=]|$)/;
+// 클래스 이름에 파일마다 다른 꼬리가 붙는 시트. :global 로 적은 것만 문서 전체에 닿는다
+const MODULE_SHEET = /\.module\.[a-z]+$/;
+
 // 첫 인자가 변수이면 Vite 도 파일을 읽지 않는다. 식이 들어간 템플릿은 glob 으로 바뀌므로 따로 거절한다.
 const ASSET_URL = /\bnew\s+URL\s*\(\s*('[^']+'|"[^"]+"|`[^`]+`)\s*,\s*import\.meta\.url\s*(?:,\s*)?\)/dg;
 
@@ -63,7 +68,7 @@ export type SceneGuardOptions = {
 	sources: ReadonlyMap<string, Buffer>;
 	/** 세대 빌드에서만 실제 장면 파일과 glob 기준 폴더에 닿은 모든 진입점을 모은다. */
 	modules?: Map<string, Set<string>> | undefined;
-	/** 장면마다 부르는 스타일 시트와 그 시트가 다시 부르는 시트·자산. modules 와 함께 줄 때만 채운다 */
+	/** 장면마다 문서 전체에 닿게 부르는 스타일 시트와 그 시트가 다시 부르는 시트·자산. modules 와 함께 줄 때만 채운다 */
 	styles?: Map<string, Set<string>> | undefined;
 	scenes: SceneEntryJson[];
 	/** 굽기: 셸의 boot 를 부르는 진입점 하나로 묶는다 */
@@ -258,11 +263,36 @@ export function sceneGuard(o: SceneGuardOptions): SceneGuard {
 	// PostCSS 가 직접 읽은 시트와 자산은 모듈 그래프에 없다. 진단용 장면 이름은 공유 파일의
 	// 모든 사용자를 나타내지 않으므로 실제 파일끼리 연결하고, 묶기가 끝난 뒤 진입점마다 따라간다.
 	const extraInputs = new Map<string, Set<string>>();
-	const linkInput = (real: string | null, target: string): void => {
+	// 그 가운데 스타일이 부른 것만
+	const styleInputs = new Map<string, Set<string>>();
+	const linkInput = (real: string | null, target: string, into = [extraInputs]): void => {
 		if (!o.modules || !real || real === target) return;
-		const files = extraInputs.get(real) ?? new Set<string>();
-		files.add(target);
-		extraInputs.set(real, files);
+		for (const links of into) links.set(real, (links.get(real) ?? new Set<string>()).add(target));
+	};
+	const linkStyle = (real: string | null, target: string): void => linkInput(real, target, [extraInputs, styleInputs]);
+	/** 문서 전체에 닿는 시트와 그 시트가 부르는 시트·자산. 끌어온 시트는 부른 쪽이 모듈이면 함께 모듈이 된다 */
+	const documentStyles = (ids: Iterable<string>): Set<string> => {
+		const [found, seen] = [new Set<string>(), new Set<string>()];
+		const follow = (file: string, inModule: boolean): void => {
+			const key = `${inModule} ${file}`;
+			if (seen.has(key)) return;
+			seen.add(key);
+			const counts = !inModule || (o.sources.get(file)?.includes(':global') ?? false);
+			if (counts) found.add(file);
+			for (const next of styleInputs.get(file) ?? []) {
+				if (resolvers.isCSSRequest(next)) follow(next, inModule);
+				else if (counts) found.add(next);
+			}
+		};
+		for (const id of ids) {
+			if (READ_SHEET.test(id)) continue;
+			const real = isAbsolute(fileOf(id)) ? realOrNull(fileOf(id)) : null;
+			if (real === null || !o.sources.has(real)) continue;
+			if (resolvers.isCSSRequest(real)) follow(real, MODULE_SHEET.test(real));
+			// 컴포넌트의 <style> 은 범위가 붙지만, 거기서 @import 한 시트에는 붙지 않는다
+			else for (const next of styleInputs.get(real) ?? []) if (resolvers.isCSSRequest(next)) follow(next, false);
+		}
+		return found;
 	};
 	// 플레이어 HTML 의 폴더(Vite 의 root). 자산의 originalFileNames 는 이 폴더 기준이다
 	let playerRoot = '';
@@ -467,7 +497,7 @@ export function sceneGuard(o: SceneGuardOptions): SceneGuard {
 			const actual = resolved === undefined ? null : realFile(fileOf(resolved));
 			const byName = local === null && bare.isBare() && (usage === 'sheet' || actual !== null);
 			// SVG 안에서만 본 주소는 파일이 없어도 빌드된다. 패키지로 풀린 이름도 다음에는 상대 파일이 앞설 수 있다.
-			if (source && local === null && (usage === 'svg' || byName)) linkInput(source, path);
+			if (source && local === null && (usage === 'svg' || byName)) linkStyle(source, path);
 			if (byName && from.kind === 'scene') {
 				const route = routeImport(bare, from.importer, hub);
 				if (refused(route)) return stopBuild(route);
@@ -495,7 +525,7 @@ export function sceneGuard(o: SceneGuardOptions): SceneGuard {
 		if (files.size === 0) return stopBuild(outside);
 		for (const file of files) {
 			judged.add(file);
-			if (o.sources.has(file)) linkInput(source, file);
+			if (o.sources.has(file)) linkStyle(source, file);
 		}
 		return [...files];
 	};
@@ -718,9 +748,7 @@ export function sceneGuard(o: SceneGuardOptions): SceneGuard {
 					owners.add(scene.id);
 					o.modules.set(file, owners);
 				}
-				const styles = new Set([...sources].filter((file) => resolvers.isCSSRequest(file)));
-				for (const file of styles) for (const next of extraInputs.get(file) ?? []) styles.add(next);
-				o.styles?.set(scene.id, styles);
+				o.styles?.set(scene.id, documentStyles(seen));
 			}
 			// 검사기가 실제로 읽었지만 어느 진입점에도 연결되지 않은 입력만 같은 장면 뿌리 전체로 넓힌다.
 			if (o.modules) {
@@ -855,7 +883,7 @@ export function sceneGuard(o: SceneGuardOptions): SceneGuard {
 			// Vite 가 끌어넣은 파일은 모두 위에서 판정한 것이어야 한다
 			const traced = (file: string): void => {
 				const real = realOrNull(fileOf(file));
-				if (real !== null && o.sources.has(real)) linkInput(originReal, real);
+				if (real !== null && o.sources.has(real)) linkStyle(originReal, real);
 				if (real !== null && sheetFiles.has(real)) return;
 				const result = real === null ? new ImportOutsideSceneRoot(scene, ImportSpec.of(file)) : judgeUntraced(real, file, scene);
 				if (refused(result)) stopBuild(result);
