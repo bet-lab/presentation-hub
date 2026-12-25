@@ -12,8 +12,10 @@ const SETTINGS = new Map<DeckSetting, string>([
 	['title', '덱 제목'], ['canvas', '화면 비율'], ['theme', '테마'], ['derivedFrom', '원본 덱'],
 	['pageFrame', '쪽 번호와 출처 표시'], ['type', '덱 전체 글자']
 ]);
+/** 덱 설정 하나를 부르는 이름. 모르는 설정은 받은 그대로다 */
+export const settingName = (key: string): string => [...SETTINGS].find(([known]) => known === key)?.[1] ?? key;
 /** 그 이름을 이어 적는다 */
-export const settingNames = (settings: readonly DeckSetting[], by: string) => settings.map((key) => SETTINGS.get(key)).join(by);
+export const settingNames = (settings: readonly DeckSetting[], by: string) => settings.map(settingName).join(by);
 const LINES = 5;
 
 const longer = (kept: number[], run: number[]) => (run.length > kept.length ? run : kept);

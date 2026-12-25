@@ -10,6 +10,7 @@ import { assetGrid, drawn, editorPictures, firstEditorScene } from '../helpers/h
 import { button, DECK, detail, FOURTH, loaded, tabTo, test, tile, TITLE } from '../helpers/library-e2e.ts';
 import { cell, firstGrid, PAPER, readyStage, sources } from '../helpers/theme-e2e.ts';
 import { themeCss } from '../helpers/theme.ts';
+import { editPages, open, reviewSite } from './deck-review-fixture.ts';
 
 // 허브 화면의 접근성. 화면(덱 목록, 편집기, 장면, 참고, 애셋과 테마)과 연 상태(명령 팔레트, 단축키 표, 작업 공간 메뉴, 카드의 메뉴, 테마 오류 대화창, 좁은 폭의
 // 사이드바 시트)를 밝게·어둡게 연 뒤 axe 로 보고, impact 가 serious·critical 인 위반이 없어야 한다. 그보다 낮은 것은 시험의
@@ -511,6 +512,49 @@ test('이력을 연 편집기와 지난 판을 보는 편집기의 두 밝기와
 				});
 			});
 		}
+	}
+});
+
+test('비교 화면과 합칠 수 없는 까닭, 돌려보낸 뒤의 창, 좁은 화면의 두 밝기에서 axe serious·critical 이 0 이다', async ({ browser, browserName }) => {
+	test.setTimeout(300_000);
+	const site = await reviewSite(browserName === 'webkit' ? 'webkit' : 'chromium');
+	try {
+		const trial = await site.take('review');
+		await editPages(trial);
+		await trial.save();
+		for (const [scheme, label] of SCHEMES) {
+			await inContext(browser, site.url, { scheme, viewport: WIDE }, async (page) => {
+				await test.step('비교 화면 · ' + label, async () => {
+					await open(page, site, 'review', '?deck=pages&segment=rule-30');
+					await expectScheme(page, scheme);
+					await loaded(page.locator('[data-side] img'), 2);
+					await page.getByRole('textbox', { name: '고칠 점' }).fill('요점의 순서를 바꿔 주세요.');
+					await page.getByRole('button', { name: '남기기' }).click();
+					await expect(page.locator('[data-note]')).toHaveCount(1);
+					await expectNoSeriousViolations(page, 'review-' + scheme);
+					await page.getByRole('button', { name: '고칠 점 1개 돌려보내기' }).click();
+					await expect(page.getByRole('dialog')).toContainText('고칠 점을 요청으로 남겼습니다.', { timeout: WAIT });
+					await expectNoSeriousViolations(page, 'review-returned-' + scheme);
+				});
+			});
+		}
+		// 저장하지 않은 변경이 있으면 합칠 수 없는 까닭이 뜬다.
+		const deck = await trial.read('cards');
+		await trial.write('cards', { ...deck, title: '저장하지 않은 제목' });
+		for (const [scheme, label] of SCHEMES) {
+			await inContext(browser, site.url, { scheme, viewport: NARROW }, async (page) => {
+				await test.step('좁은 비교 화면과 막는 까닭 · ' + label, async () => {
+					await open(page, site, 'review', '?deck=pages&segment=rule-90');
+					await expectScheme(page, scheme);
+					await expect(page.locator('[data-block=dirty]')).toBeVisible();
+					await expect(page.locator('[data-side=next] [data-missing]')).toBeVisible();
+					await loaded(page.locator('[data-side=now] img'), 1);
+					await expectNoSeriousViolations(page, 'review-blocked-' + scheme);
+				});
+			});
+		}
+	} finally {
+		await site.close();
 	}
 });
 
