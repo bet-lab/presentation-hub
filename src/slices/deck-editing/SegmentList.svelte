@@ -15,9 +15,10 @@
 	import { onApple } from './editor-clipboard.client.ts';
 	import { keepLook, readLook } from './list-look.client.ts';
 	import {
-		destination, drop, duplicateSelection, landing, liftRow, matchesSearch, neighbor, nextStep, pickRow, removeSelection,
-		segmentRows, type Lift, type Row
+		destination, drop, duplicateSelection, landing, liftRow, neighbor, nextStep, pickRow, removeSelection, segmentRows,
+		type Lift, type Row
 	} from './segment-list.client.ts';
+	import { searchRows } from './segment-search.client.ts';
 	import SceneBrowser from './SceneBrowser.svelte';
 	import SegmentItem from './SegmentItem.svelte';
 	import SegmentMenu from './SegmentMenu.svelte';
@@ -52,6 +53,23 @@
 	function search(value: string) {
 		actions.choose([]);
 		filter = value;
+		if (!searching) {
+			speech = '';
+			return;
+		}
+		speech = found.length ? `구간 ${found.length}개를 찾았습니다.` : '맞는 구간이 없습니다.';
+		void tick().then(() => { list.scrollTop = 0; });
+	}
+	/** 검색 칸에서 Enter는 첫 결과로, 아래 방향키는 목록으로 간다. 지금 구간이 보이면 그 줄이고 아니면 첫 줄이다. */
+	function searchKey(event: KeyboardEvent) {
+		if (event.isComposing || event.keyCode === 229 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+		const enter = event.key === 'Enter';
+		if (!enter && event.key !== 'ArrowDown') return;
+		event.preventDefault();
+		const first = enter && !searching ? undefined : shown[0];
+		const now = shown.find((row) => row.id === view.segment?.id);
+		if (!enter && now) focusSegment(now.id);
+		else if (first) choose(first, 'one');
 	}
 	/** 고른 단추를 다시 누르면 부품이 빈 값을 준다. 늘 하나는 골라져 있다. */
 	function resize(value: string) {
@@ -63,7 +81,10 @@
 	let anchor: string | null = null;
 	const touch = '[@media(hover:none)]:min-h-11 [@media(hover:none)]:min-w-11';
 	const entries = $derived(segmentRows(view));
-	const shown = $derived(entries.rows.filter((row) => matchesSearch(filter, row.scene, row.title, row.id)));
+	const searching = $derived(!!filter.trim());
+	const fields = $derived(new Map(view.generation.sceneMetas.scenes.map((meta) => [meta.id, meta.fields])));
+	const found = $derived(searchRows(entries.rows, filter, (scene) => fields.get(scene)));
+	const shown = $derived(found.map(({ row }) => row));
 
 	/** 고른 것이 목록에 모두 보여야 한다. 검색어를 적으면 하나로 줄이고, 놓은 구간이 검색에 가려지면 검색을 걷는다. */
 	$effect(() => {
@@ -162,13 +183,15 @@
 	}
 
 	// 덱을 열거나, 다른 구간으로 가거나, 보는 판이나 그림의 크기가 바뀌거나, 검색을 지우면 지금 구간이 보이게 한다.
+	// 검색을 시작할 때는 맨 위의 결과부터 보인다.
 	const current = $derived(view.segment?.id);
 	const commit = $derived(view.peek?.commit);
-	const searching = $derived(!!filter);
+	let searched = false;
 	$effect(() => {
-		void [commit, searching, look];
-		const id = current;
-		if (id) void tick().then(() => reveal(id));
+		void [commit, look];
+		const [id, began] = [current, searching && !searched];
+		searched = searching;
+		if (id && !began) void tick().then(() => reveal(id));
 	});
 
 	// 같은 구간은 키로 유지한다. 바깥 변경으로 초점이 있던 단추가 사라졌을 때만 이웃을 찾는다.
@@ -307,7 +330,7 @@
 		<div class="border-b px-3 py-2.5">
 			<div class="mb-2 flex items-center gap-2">
 				<h2 id={uid + '-title'} class="shrink-0 font-semibold">구간</h2>
-				<span class="ml-auto truncate text-2xs tabular-nums text-muted-foreground" data-list-count>{#if view.chosen.length > 1}<strong class="font-semibold text-foreground">{view.chosen.length}개 고름</strong>{/if}{view.chosen.length > 1 ? ' · ' : ''}{entries.rows.length}구간 · {entries.count}자리</span>
+				<span class="ml-auto truncate text-2xs tabular-nums text-muted-foreground" data-list-count>{#if view.chosen.length > 1}<strong class="font-semibold text-foreground">{view.chosen.length}개 고름</strong>{/if}{view.chosen.length > 1 ? ' · ' : ''}{searching ? `${found.length}개 찾음` : `${entries.rows.length}구간 · ${entries.count}자리`}</span>
 				<ToggleGroup.Root type="single" variant="outline" size="sm" class="shrink-0" aria-label="목록의 그림 크기" bind:value={() => look, resize}>
 					{#each looks as { value, label, Icon } (value)}
 						<ToggleGroup.Item {value} aria-label={label} title={label}
@@ -315,7 +338,7 @@
 					{/each}
 				</ToggleGroup.Root>
 			</div>
-			<Input type="search" aria-label="구간 검색" placeholder="구간 검색" bind:value={() => filter, search} />
+			<Input type="search" aria-label="구간 검색" placeholder="제목, 본문, 노트, 번호" autocomplete="off" onkeydown={searchKey} bind:value={() => filter, search} />
 		</div>
 		<div>
 			{#if inserting}
@@ -324,8 +347,8 @@
 		</div>
 		<div class="segments min-h-0 overflow-auto" data-list-scroll data-empty={!entries.count || undefined} bind:this={list}>
 			<ol aria-label="덱 순서">
-				{#each shown as row (row.id)}
-					<SegmentItem {view} {actions} {row} small={look === 'small'} instruction={uid + '-keys'} moving={lifted?.kind === 'move' && lifted.ids.includes(row.id)}
+				{#each found as { row, excerpt } (row.id)}
+					<SegmentItem {view} {actions} {row} {excerpt} small={look === 'small'} instruction={uid + '-keys'} moving={lifted?.kind === 'move' && lifted.ids.includes(row.id)}
 						placement={mark(row)} {onkey} chosen={view.chosen.includes(row.id)} {pick} menu={openMenu}
 						menuOpen={menuOpen && menuFrom?.row === row.id} />
 				{:else}

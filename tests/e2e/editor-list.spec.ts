@@ -956,6 +956,47 @@ test('검색하는 동안 키보드로 옮기면 보이는 줄만 건너간다',
 	await order(page, [p, q, s, t, r, u]);
 });
 
+test.describe('본문과 노트에서 찾기', () => {
+	const words: DeckJson = { ...book, id: 'words', title: '찾을 책', segments: [
+		{ ...first, id: 'one', props: { title: '첫째' }, notes: '인사하고 차례를 보인다.' },
+		{ ...first, id: 'two', props: { title: '3번 규칙' } },
+		{ ...first, id: 'three', props: { title: '셋째' }, source: 'Nature, 2004', beats: [{ at: 0.5, notes: '차례로 짚는다.' }] },
+		{ ...first, id: 'four', props: { title: '넷째' } }
+	] };
+	test.use({ more: { decks: [words] } });
+
+	test('노트와 출처, 번호로 찾아 맞은 글을 보이고 Enter와 아래 방향키로 목록에 간다', async ({ page, site }) => {
+		await open(page, site, words);
+		const [one, two, three] = words.segments;
+		const search = page.getByRole('searchbox', { name: '구간 검색' });
+		const line = (id: string) => page.locator('[data-group="' + id + '"] [data-excerpt]');
+		await search.fill('차례');
+		await order(page, [one, three]);
+		await expect(line('one')).toHaveText('노트 · 인사하고 차례를 보인다.');
+		await expect(line('three').locator('strong')).toHaveText('차례');
+		await expect(page.locator('[data-list-count]')).toHaveText('2개 찾음');
+		await search.fill('2004 nature');
+		await order(page, [three]);
+		await expect(line('three')).toHaveText('출처 · Nature, 2004');
+		// 번호가 맨 위이고, 제목에서 찾은 구간에는 글을 붙이지 않는다
+		await search.fill('3');
+		await order(page, [three, two]);
+		await expect(page.locator('[data-excerpt]')).toHaveCount(0);
+
+		await search.press('ArrowDown');
+		await expect(heading(page, 'three')).toBeFocused();
+		await expect(heading(page, 'three')).toHaveAttribute('aria-current', 'true');
+		await search.fill('규칙');
+		await search.press('Enter');
+		await expect(heading(page, 'two')).toBeFocused();
+		await expect(heading(page, 'two')).toHaveAttribute('aria-current', 'true');
+		await search.fill('');
+		await order(page, words.segments);
+		await search.press('ArrowDown');
+		await expect(heading(page, 'two')).toBeFocused();
+	});
+});
+
 test('메뉴 잘라내기가 늦게 끝나면 그사이 고른 구간과 초점을 두고, 기다렸으면 다음 구간으로 간다', async ({ page, site }) => {
 	await open(page, site, outline);
 	// 클립보드 쓰기를 붙잡아 둔다

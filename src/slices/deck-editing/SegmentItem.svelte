@@ -16,11 +16,14 @@
 	import { changedWord } from './history.client.ts';
 	import { shelf } from './picture-shelf.svelte.ts';
 	import { entrance, type Row } from './segment-list.client.ts';
+	import type { Excerpt } from './segment-search.client.ts';
 	import SlidePicture from './SlidePicture.svelte';
 	import { shotOf } from './take-view.client.ts';
 
-	let { view, actions, row, small, instruction, moving, placement, onkey, chosen, pick, menu, menuOpen }: EditorPart & {
+	let { view, actions, row, excerpt, small, instruction, moving, placement, onkey, chosen, pick, menu, menuOpen }: EditorPart & {
 		row: Row;
+		/** 제목 밖에서 찾았으면 맞은 자리의 글 */
+		excerpt: Excerpt | null;
 		/** 작은 그림 옆에 제목을 놓고, 단계 번호는 지금 구간만 펼친다 */
 		small: boolean;
 		instruction: string; moving: boolean;
@@ -90,7 +93,7 @@
 		</button>
 	{/if}
 	<!-- svelte-ignore a11y_no_static_element_interactions (같은 명령이 ⋯ 단추와 단축키에도 있다) -->
-	<div class="segment border-b" class:small class:chosen class:current={selected} data-group={row.id}
+	<div class="segment border-b" class:small class:chosen class:current={selected} class:found={excerpt} data-group={row.id}
 		oncontextmenu={(event) => { event.preventDefault(); menu({ x: event.clientX, y: event.clientY }, row); }}>
 		<div class="relative">
 			{#if entry.visible && !entry.warning}
@@ -113,6 +116,9 @@
 							{#if points.length > 1 && !stepped}<span data-step-count>단계 {points.length}개</span>{/if}
 							{@render marks()}
 						</span>
+					{/if}
+					{#if excerpt}
+						<span class="excerpt truncate text-2xs text-muted-foreground" data-excerpt>{excerpt.place} · {#each excerpt.parts as { text, hit }, at (at)}{#if hit}<strong class="font-semibold text-foreground">{text}</strong>{:else}{text}{/if}{/each}</span>
 					{/if}
 				</button>
 			</h3>
@@ -158,7 +164,9 @@
 	li[data-drop='before']::after { top: 0; }
 	li[data-drop='after']::after { bottom: 0; }
 	li.moving { outline: 2px solid var(--ring); outline-offset: -2px; }
-	.segment { --gutter: 1.375rem; }
+	/* --below는 찾은 글 한 줄의 높이다. ⋯ 단추는 그 위의 제목 줄에 남는다. */
+	.segment { --gutter: 1.375rem; --below: 0rem; }
+	.segment.found { --below: 1.25rem; }
 	.segment.chosen { background: var(--muted); }
 	/* 그림 한 장이 목록의 폭을 채운다. 제목 줄의 오른쪽 끝은 ⋯ 단추의 자리다. 손가락으로 쓸면 목록이 넘어가고, 누르고 있으면 집는다. */
 	.card {
@@ -170,6 +178,7 @@
 	.turn[aria-pressed='true'] { border-color: var(--selected); color: var(--selected); }
 	.number { text-align: right; line-height: 1rem; }
 	.name { grid-column: 2; padding: 0.375rem 1.875rem 0 0; }
+	.excerpt { grid-column: 2; line-height: 1rem; padding-top: 0.25rem; }
 	.current .card :global([data-picture]) { outline: 2px solid var(--selected); outline-offset: 1px; }
 	.under { margin-top: -0.375rem; padding: 0 0.75rem 0.5rem calc(var(--gutter) + 0.25rem); }
 	.issue { padding: 0 0.75rem 0.5rem calc(var(--gutter) + 0.75rem); }
@@ -177,7 +186,7 @@
 	.point { min-width: 1.375rem; min-height: 1.375rem; border: 1px solid transparent; }
 	.point:hover { background: var(--accent); }
 	.point[aria-pressed='true'] { border-color: var(--selected); color: var(--selected); font-weight: 600; }
-	.more { right: 0.5rem; bottom: 0.25rem; opacity: 0; }
+	.more { right: 0.5rem; bottom: calc(0.25rem + var(--below)); opacity: 0; }
 	.segment:hover .more, .segment.current .more, .more:focus-visible, .more[aria-expanded='true'] { opacity: 1; }
 	/* 작은 그림. 그림 오른쪽에 제목 두 줄과 딸린 것 한 줄이 서고, ⋯ 단추는 딸린 것 줄의 끝에 놓인다. 목록이 좁으면 그림도 함께 준다. */
 	.small .card {
@@ -186,6 +195,7 @@
 	.small .card > :global(.picture) { grid-area: 1 / 2 / 3; }
 	.small .name { grid-area: 1 / 3; line-height: 1.125rem; padding: 0 0 0 0.125rem; }
 	.small .facts { grid-area: 2 / 3; line-height: 1rem; padding: 0.125rem 1.75rem 0 0.125rem; }
+	.small .excerpt { grid-area: 3 / 2 / 4 / 4; }
 	.small .more { height: 1.5rem; right: 0.375rem; }
 	.small .turn { top: 1.625rem; }
 	.small .under { margin-top: -0.125rem; padding-bottom: 0.375rem; }
@@ -193,13 +203,13 @@
 		.segment { --gutter: 2.375rem; }
 		.number { text-align: center; }
 		.turn { top: 1.25rem; left: 0.1875rem; width: 2.75rem; height: 2.75rem; }
-		.more { width: 2.75rem; height: 2.75rem; right: 0; bottom: -0.25rem; opacity: 1; }
+		.more { width: 2.75rem; height: 2.75rem; right: 0; bottom: calc(var(--below) - 0.25rem); opacity: 1; }
 		.name { padding-right: 2.5rem; }
 		.point, .again, .marks { min-height: 2.75rem; }
 		.point { min-width: 2.75rem; }
 		.under { margin-top: 0; padding-bottom: 0.25rem; }
 		.small .turn { top: 1.25rem; }
-		.small .more { height: 2.75rem; right: 0; bottom: 0.25rem; }
+		.small .more { height: 2.75rem; right: 0; bottom: calc(0.25rem + var(--below)); }
 		.small .name, .small .facts { padding-right: 2.25rem; }
 	}
 	.entrance { min-height: 2rem; border-bottom: 1px solid var(--border); background: var(--muted); }
