@@ -1,6 +1,6 @@
-import { execFile, spawnSync } from 'node:child_process';
+import { execFile, execFileSync, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { chmod, cp, mkdir, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, cp, mkdir, readdir, readFile, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { delimiter, dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -32,6 +32,7 @@ async function machine() {
 			"exports.chromium = { launch: async ({ channel }) => ({ version: () => channel + ' 1.2', close: async () => {} }) };",
 		[join(hub, 'build/index.js')]: '',
 		[join(hub, 'build/hub.js')]: '',
+		[join(bin, 'pnpm')]: '#!/bin/sh\necho 11.17.0\n',
 		[join(bin, 'ffmpeg')]: '#!/bin/sh\necho ffmpeg version 8\n',
 		[join(bin, 'ffprobe')]: '#!/bin/sh\necho ffprobe version 8\n',
 		[join(home, '.gitconfig')]: '[user]\n\tname = Student\n\temail = student@example.test\n'
@@ -40,20 +41,23 @@ async function machine() {
 		await mkdir(dirname(path), { recursive: true });
 		await writeFile(path, text);
 	}
-	await Promise.all(['ffmpeg', 'ffprobe'].map((name) => chmod(join(bin, name), 0o755)));
+	await Promise.all(['pnpm', 'ffmpeg', 'ffprobe'].map((name) => chmod(join(bin, name), 0o755)));
 	await symlink(which('git'), join(bin, 'git'));
 	await cp(join(HUB, 'scripts/setup'), join(hub, 'scripts/setup'), { recursive: true });
 	return { hub, bin, home };
 }
 
-/** 저장할 수 있는지 묻는 주소에 body 를 답하는 서버. 허브의 응답 꼴은 write-review 시험이 본다 */
-async function answering(body: string): Promise<string> {
+/** 저장할 수 있는지 묻는 주소에 body 를 답하는 서버. body 가 없으면 답하지 않는다. 허브의 응답 꼴은 write-review 시험이 본다 */
+async function answering(body: string | null, status = 200): Promise<string> {
 	const server = createServer((request, response) => {
-		response.statusCode = request.url === '/api/hub/write-review' ? 200 : 404;
-		response.end(body);
+		response.statusCode = request.url === '/api/hub/write-review' ? status : 404;
+		if (body !== null) response.end(body);
 	}).listen(0, '127.0.0.1');
 	await once(server, 'listening');
-	cleanups.push(() => new Promise((done) => server.close(done)));
+	cleanups.push(() => {
+		server.closeAllConnections();
+		return new Promise((done) => server.close(done));
+	});
 	const at = server.address();
 	return 'http://127.0.0.1:' + (typeof at === 'object' && at ? at.port : 0);
 }
@@ -66,19 +70,32 @@ const checkWith = ({ hub, bin, home }: Awaited<ReturnType<typeof machine>>, ...a
 			cwd: hub, env: { PATH: bin, HOME: home, XDG_CONFIG_HOME: home, GIT_CONFIG_NOSYSTEM: '1' }
 		}, (error, stdout, stderr) => done({ code: error ? error.code : 0, output: stdout + stderr }));
 	});
-/** 서버를 주지 않으면 아무도 듣지 않는 포트를 본다 */
-const check = (pc: Awaited<ReturnType<typeof machine>>, server = 'http://127.0.0.1:9') => checkWith(pc, '--server', server);
+/** 방금 닫아 아무도 듣지 않는 주소. fetch 는 9번 같은 잘 알려진 포트를 연결하기 전에 거절하므로 쓰지 않는다 */
+async function closed(): Promise<string> {
+	const at = await answering('');
+	await cleanups.pop()?.();
+	return at;
+}
+/** 서버를 주지 않으면 허브가 떠 있지 않은 기기다 */
+const check = async (pc: Awaited<ReturnType<typeof machine>>, server?: string) => checkWith(pc, '--server', server ?? await closed());
+
+/** 폴더의 모든 파일의 자리와 내용. 링크가 가리키는 기기의 Git 은 읽지 않는다 */
+async function contents(root: string): Promise<[string, string][]> {
+	const entries = await readdir(root, { recursive: true, withFileTypes: true });
+	const files = entries.filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name)).toSorted();
+	return Promise.all(files.map(async (path): Promise<[string, string]> => [path, await readFile(path, 'utf8')]));
+}
 
 describe('설치 점검', () => {
 	it('모두 갖추고 저장할 수 있는 허브가 떠 있으면 0 으로 끝나고 아무것도 쓰지 않는다', async () => {
 		const pc = await machine();
-		const before = await readdir(dirname(pc.hub), { recursive: true });
+		const before = await contents(dirname(pc.hub));
 		const { code, output } = await check(pc, await answering(review('clean')));
 		expect(code, output).toBe(0);
 		expect(output).toContain('Google Chrome chrome 1.2');
 		expect(output).toContain('떠 있는 허브에 저장할 수 있습니다.');
 		expect(output).not.toMatch(/필요 |선택 /);
-		expect(await readdir(dirname(pc.hub), { recursive: true })).toEqual(before);
+		expect(await contents(dirname(pc.hub))).toEqual(before);
 	});
 
 	it.each<[string, (pc: Awaited<ReturnType<typeof machine>>) => Promise<unknown>, string]>([
@@ -88,11 +105,14 @@ describe('설치 점검', () => {
 			await writeFile(join(bin, 'git'), '#!/bin/sh\necho git version 2.34.1\n', { mode: 0o755 });
 		}, 'Git 2.34.1은 판이 낮아 저장할 수 없습니다.'],
 		['Git 에 이름이 없다', ({ home }) => writeFile(join(home, '.gitconfig'), '[user]\n\temail = student@example.test\n'), 'user.name'],
+		['pnpm 이 없다', ({ bin }) => rm(join(bin, 'pnpm')), 'pnpm이 없습니다.'],
 		['Node 의 판이 낮다', ({ hub }) => writeFile(join(hub, 'package.json'), JSON.stringify({ engines: { node: '>=99.1' } })), '판이 낮습니다.'],
 		['의존성이 없다', ({ hub }) => rm(join(hub, 'node_modules'), { recursive: true }), 'pnpm install'],
 		['허브를 새로 받고 설치하지 않았다', ({ hub }) => writeFile(join(hub, 'pnpm-lock.yaml'), 'lock: 2\n'), '다시 설치하지 않았습니다.'],
 		['Chrome 이 없다', ({ hub }) => writeFile(join(hub, 'node_modules/playwright/index.js'),
-			"exports.chromium = { launch: async () => { throw new Error('distribution not found\\nmore'); } };"), 'distribution not found\n'],
+			"exports.chromium = { launch: async () => { throw new Error('distribution not found\\nmore'); } };"), 'playwright install chrome\n'],
+		['Chrome 이 있는데 뜨지 않는다', ({ hub }) => writeFile(join(hub, 'node_modules/playwright/index.js'),
+			"exports.chromium = { launch: async () => { throw new Error('closed\\nmore'); } };"), '띄우지 못했습니다. closed\n'],
 		['빌드하지 않았다', ({ hub }) => rm(join(hub, 'build'), { recursive: true }), 'pnpm build']
 	])('%s: 할 일을 알리고 1 로 끝난다', async (_, damage, text) => {
 		const pc = await machine();
@@ -105,10 +125,15 @@ describe('설치 점검', () => {
 
 	it.each([
 		['읽기 전용이면 허브가 답한 까닭을 옮긴다', review('disabled', '라이브가 main 브랜치를 쓰지 않습니다.'), '라이브가 main 브랜치를 쓰지 않습니다.'],
-		['저장을 멈췄으면 검토할 자리를 알린다', review('external', '외부 변경이 있습니다.'), '‘변경 검토’'],
-		['허브가 아닌 프로그램이면 그렇게 알린다', '<!doctype html>', '허브가 아닌 프로그램']
-	])('떠 있는 허브: %s', async (_, body, text) => {
-		const { code, output } = await check(await machine(), await answering(body));
+		['허브 밖에서 고친 파일이 있으면 검토할 자리를 알린다', review('changed', '변경된 파일 전체를 확인해 주세요.'), '‘변경 검토’'],
+		['그 밖의 까닭으로 멈췄으면 까닭과 볼 것을 알린다', review('blocked', '검토 범위 밖의 파일이 있습니다.'), '검토 범위 밖의 파일이 있습니다.'],
+		['글을 답하는 다른 프로그램', '<!doctype html>', '허브가 아닌 프로그램'],
+		['JSON 을 답하는 다른 프로그램', '{"message":"Not Found"}', '허브가 아닌 프로그램'],
+		['빈 JSON 을 답하는 다른 프로그램', 'null', '허브가 아닌 프로그램'],
+		['오류를 답하는 다른 프로그램', review('clean'), '허브가 아닌 프로그램', 500],
+		['제때 답하지 않으면 없다고 하지 않는다', null, '10초 안에 답이 없어']
+	])('떠 있는 허브: %s', { timeout: 30_000 }, async (_, body, text, status = 200) => {
+		const { code, output } = await check(await machine(), await answering(body, status));
 		expect(code, output).toBe(1);
 		expect(output).toContain(text);
 	});
@@ -129,8 +154,23 @@ describe('설치 점검', () => {
 		expect(output).toContain('PRESENTATION_CONTENT=<내용 폴더>');
 	});
 
-	it('모르는 인자에는 쓰는 법을 내고 2 로 끝난다', async () => {
-		const { code, output } = await checkWith(await machine(), 'http://127.0.0.1:3000');
+	it('받은 커밋보다 먼저 만든 빌드는 다시 빌드하라고 권한다', async () => {
+		const pc = await machine();
+		const git = (...args: string[]) => execFileSync('git', ['-C', pc.hub, '-c', 'user.name=T', '-c', 'user.email=t@example.test', ...args], {
+			env: { PATH: process.env.PATH, HOME: pc.home, GIT_CONFIG_NOSYSTEM: '1' }
+		});
+		git('init', '-q');
+		git('commit', '-q', '--allow-empty', '-m', 'new');
+		expect((await check(pc)).output, '같은 때의 빌드').not.toContain('빌드가 받은 코드보다 오래됐습니다.');
+		const old = new Date((await stat(join(pc.hub, 'build/hub.js'))).mtimeMs - 60_000);
+		await utimes(join(pc.hub, 'build/hub.js'), old, old);
+		const { code, output } = await check(pc);
+		expect(code, output).toBe(0);
+		expect(output).toContain('빌드가 받은 코드보다 오래됐습니다.');
+	});
+
+	it.each([['인자의 꼴', 'http://127.0.0.1:3000'], ['http 가 빠진 주소', '--server', 'localhost:3000']])('모르는 %s에는 쓰는 법을 내고 2 로 끝난다', async (_, ...args) => {
+		const { code, output } = await checkWith(await machine(), ...args);
 		expect(code).toBe(2);
 		expect(output).toContain('사용법');
 	});

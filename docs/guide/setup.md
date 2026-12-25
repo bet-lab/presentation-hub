@@ -59,7 +59,7 @@ curl -fsSL https://get.pnpm.io/install.sh | sh -
 
 ## 2. 허브 설치하기
 
-1. Git에 이름과 이메일을 적습니다. 허브는 덱을 저장할 때마다 이 이름으로 기록을 남깁니다. 이미 적었으면 건너뜁니다.
+1. Git에 이름과 이메일을 적습니다. 뒤에서 [내 덱 폴더](#3-내-덱-폴더-만들기)의 첫 기록을 만들 때 씁니다. 이미 적었으면 건너뜁니다.
 
    ```sh
    git config --global user.name "홍길동"
@@ -85,19 +85,19 @@ curl -fsSL https://get.pnpm.io/install.sh | sh -
    node scripts/setup/check.mjs
    ```
 
-   이 명령은 확인만 하고 아무것도 바꾸지 않습니다. ‘필요’로 나온 줄마다 해결할 명령이 함께 나옵니다. 아직 허브를 띄우지 않았으므로 ‘떠 있는 허브가 없습니다’는 그대로 두어도 됩니다.
+   이 명령은 확인만 하고 아무것도 바꾸지 않습니다. ‘필요’로 나온 줄은 이어지는 설명이나 명령대로 해결합니다. 아직 허브를 띄우지 않았으므로 ‘떠 있는 허브가 없습니다’는 그대로 두어도 됩니다.
 
 ## 3. 내 덱 폴더 만들기
 
-덱은 허브와 다른 폴더에 둡니다. 허브 폴더는 새 판을 받을 때마다 바뀌고, 누구나 볼 수 있는 공개 저장소이기 때문입니다. 예제 덱 두 개와 예제 테마를 복사해 시작합니다.
+덱은 허브와 다른 폴더에 둡니다. 허브 폴더는 새 판을 받을 때마다 바뀌고, 누구나 볼 수 있는 공개 저장소이기 때문입니다. 예제 덱 두 개와 예제 테마를 복사해 시작합니다. `~/my-decks`가 이미 있으면 첫 줄에서 멈추므로 있던 파일은 바뀌지 않습니다.
 
 ```sh
 cd ~/presentation-hub
-mkdir ~/my-decks
-git archive HEAD:examples/content | tar -x -C ~/my-decks
-git -C ~/my-decks init -b main
-git -C ~/my-decks add .
-git -C ~/my-decks commit -q -m "Start from the examples"
+mkdir ~/my-decks &&
+git archive HEAD:examples/content | tar -x -C ~/my-decks &&
+git -C ~/my-decks init -b main &&
+git -C ~/my-decks add . &&
+git -C ~/my-decks commit -q -m "Start from the examples" &&
 pnpm content:link ~/my-decks
 ```
 
@@ -156,6 +156,7 @@ cd ~/presentation-hub
 git pull
 pnpm install
 pnpm build
+pnpm content:link ~/my-decks
 node scripts/setup/check.mjs
 ```
 
@@ -167,10 +168,11 @@ node scripts/setup/check.mjs
 | --- | --- |
 | `pnpm: command not found` | 터미널을 새로 엽니다. 그래도 같으면 [필요한 프로그램](#1-필요한-프로그램)의 pnpm 설치 줄을 다시 실행합니다 |
 | `libatomic.so.1`을 찾을 수 없다는 오류 | `sudo apt install -y libatomic1`을 실행합니다 |
-| `Author identity unknown` | [허브 설치하기](#2-허브-설치하기)의 1번대로 Git에 이름과 이메일을 적습니다 |
+| `Author identity unknown` | [허브 설치하기](#2-허브-설치하기)의 1번대로 Git에 이름과 이메일을 적고, [내 덱 폴더 만들기](#3-내-덱-폴더-만들기)의 마지막 두 줄을 다시 실행합니다 |
 | `EADDRINUSE` | 3000번 포트를 다른 프로그램이나 먼저 띄운 허브가 쓰고 있습니다. `PORT=3100`처럼 다른 번호로 띄우고, `hub`를 쓰는 터미널에서 `export HUB_SERVER=http://127.0.0.1:3100`을 실행합니다 |
 | 허브 화면에 ‘읽기 전용’이 나오고 저장되지 않음 | 점검 명령이 알려 주는 까닭을 봅니다. 예제를 보고 있으면 [허브 띄우기](#4-허브-띄우기)의 명령으로 다시 띄웁니다 |
 | 허브 화면에 ‘변경 검토’가 나오고 저장되지 않음 | 내 덱 폴더의 파일을 허브 밖에서 고쳤다는 뜻입니다. ‘변경 검토’를 눌러 바뀐 파일을 확인합니다 |
+| 허브 화면에 ‘복구 확인이 필요합니다’가 나오고 저장되지 않음 | 함께 나온 까닭을 읽습니다. 내 덱 폴더에 직접 만든 파일이 있으면 다른 곳으로 옮기고 ‘상태 다시 확인’을 누릅니다 |
 
 해결되지 않으면 점검 명령의 출력 전체와 오류 글을 에이전트에게 보여 주거나, 허브를 운영하는 사람에게 보냅니다.
 
@@ -180,4 +182,4 @@ node scripts/setup/check.mjs
 - 암호를 대화창으로 받지 않습니다. `sudo`가 암호를 물으면 그 명령을 사람에게 건네 직접 실행하게 합니다.
 - 이미 있는 것을 덮어쓰지 않습니다. `~/presentation-hub`나 `~/my-decks`가 있으면 먼저 안을 보고, 이어 쓸지 다른 이름으로 만들지 묻습니다. Git에 이름과 이메일이 이미 있으면 그대로 둡니다.
 - 허브 폴더의 파일을 고쳐서 문제를 풀지 않습니다. 허브의 결함으로 보이면 오류와 점검 결과를 사람에게 알립니다.
-- `node scripts/setup/check.mjs`의 종료 코드가 0이고 `hub --help`가 실행되면 끝난 것입니다. 허브 주소와 다시 띄우는 명령을 사람에게 알려 줍니다.
+- 내 덱 폴더로 허브를 띄운 채 `node scripts/setup/check.mjs`를 실행해 ‘떠 있는 허브에 저장할 수 있습니다’가 나오고 `hub --help`가 실행되면 끝난 것입니다. 허브가 꺼져 있어도 종료 코드는 0이므로 종료 코드만 보지 않습니다. 허브 주소와 다시 띄우는 명령을 사람에게 알려 줍니다.

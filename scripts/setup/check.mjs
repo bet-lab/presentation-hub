@@ -2,7 +2,7 @@
  * 허브를 설치한 기기를 점검하고, 모자란 것마다 할 일을 명령으로 알려 준다. 설치하거나 설정을 바꾸지 않는다.
  * node scripts/setup/check.mjs [--server <주소>]
  * pnpm 스크립트로 두지 않는다. pnpm 은 스크립트를 돌리기 전에 의존성을 저절로 설치해, 점검이 기기를 바꾸게 된다.
- * 의존성을 설치하기 전과 판이 낮은 Node 에서도 돌아야 하므로 내장 모듈만 쓰고 타입 문법을 쓰지 않는다.
+ * 의존성을 설치하기 전과 판이 낮은 Node(14 이상)에서도 돌아야 하므로 내장 모듈만 쓰고 타입 문법을 쓰지 않는다.
  * 종료 코드는 필요한 것을 모두 갖췄으면 0, 모자라면 1, 쓰는 법이 틀리면 2 다.
  */
 import { spawnSync } from 'node:child_process';
@@ -22,7 +22,7 @@ class Ready {
 	/** @param {string} text */
 	constructor(text) { this.text = text; }
 }
-/** 고쳐야 허브를 띄우거나 저장할 수 있다. how 는 할 일을 한 줄씩 적은 것이다. */
+/** 고쳐야 설치를 이어 가거나 허브에 저장할 수 있다. how 는 할 일을 한 줄씩 적은 것이다. */
 class Missing {
 	/** @param {string} text @param {string[]} how */
 	constructor(text, ...how) { this.text = text; this.how = how; }
@@ -51,7 +51,7 @@ function atLeast(version, wanted) {
 /** 운영체제에 맞는 설치 명령. Linux 는 Ubuntu·Debian 의 것을 적는다. @param {string} name */
 const install = (name) => MAC ? `brew install ${name}` : `sudo apt install ${name}`;
 
-/** Git 의 판과, 저장할 때 커밋에 적을 이름과 이메일을 본다. */
+/** Git 의 판과, 내용 저장소의 첫 커밋에 쓸 이름과 이메일을 본다. 그 뒤의 저장은 허브가 제 이름으로 커밋한다. */
 function git() {
 	const version = read('git', '--version')?.match(/\d+(?:\.\d+)+/)?.[0];
 	if (!version) return [new Missing('Git이 없습니다.', install('git'))];
@@ -60,7 +60,7 @@ function git() {
 		: new Missing(`Git ${version}은 판이 낮아 저장할 수 없습니다. ${MIN_GIT} 이상이 필요합니다.`,
 			...MAC ? [install('git')] : ['sudo add-apt-repository -y ppa:git-core/ppa', install('git')]);
 	const known = read('git', 'config', '--get', 'user.name') && read('git', 'config', '--get', 'user.email');
-	return [found, known ? new Ready('Git에 적을 이름과 이메일') : new Missing('Git에 이름과 이메일이 없어 저장할 수 없습니다.',
+	return [found, known ? new Ready('Git에 적을 이름과 이메일') : new Missing('Git에 이름과 이메일이 없어 내 덱 폴더의 첫 기록을 만들 수 없습니다.',
 		'git config --global user.name "<이름>"', 'git config --global user.email "<이메일>"')];
 }
 
@@ -73,6 +73,13 @@ function node() {
 	if (!atLeast(version, lowest)) return new Missing(`Node ${version}은 판이 낮습니다. ${wanted}을 씁니다.`, how);
 	return version === wanted ? new Ready('Node ' + version)
 		: new Optional(`Node ${version}입니다. 허브는 ${wanted}에서만 시험하므로 맞추기를 권합니다.`, how);
+}
+
+/** 허브는 떠 있는 동안에도 내용 폴더의 의존성을 pnpm 으로 설치한다. */
+function pnpm() {
+	const version = read('pnpm', '--version');
+	return version ? new Ready('pnpm ' + version)
+		: new Missing('pnpm이 없습니다. 방금 설치했으면 터미널을 새로 엽니다.', 'curl -fsSL https://get.pnpm.io/install.sh | sh -');
 }
 
 /** 영상을 들일 때 쓰는 두 프로그램을 본다. */
@@ -98,7 +105,10 @@ async function chrome() {
 		return new Ready('Google Chrome ' + version);
 	} catch (error) {
 		const [reason] = String(error instanceof Error ? error.message : error).split('\n');
-		return new Missing('Google Chrome을 띄우지 못했습니다. ' + reason, 'pnpm exec playwright install chrome');
+		// 이미 있는 Chrome 은 --force 를 붙여야 다시 설치한다.
+		return reason.includes('not found')
+			? new Missing('Google Chrome이 없습니다. ' + reason, 'pnpm exec playwright install chrome')
+			: new Missing('Google Chrome을 띄우지 못했습니다. ' + reason, 'pnpm exec playwright install --force chrome');
 	}
 }
 
@@ -118,17 +128,29 @@ async function hub(server) {
 	let answer;
 	try {
 		const response = await fetch(new URL('/api/hub/write-review', server), { signal: AbortSignal.timeout(10_000) });
-		answer = await response.json();
+		answer = response.ok ? await response.json() : null;
 	} catch (error) {
-		if (error instanceof SyntaxError) return new Missing('이 주소에서 허브가 아닌 프로그램이 답합니다. 허브를 다른 포트로 띄웁니다.' + at);
-		return new Optional('떠 있는 허브가 없습니다.' + at, start);
+		// 허브는 저장이나 검사가 끝난 뒤에 답한다.
+		if (error instanceof Error && error.name === 'TimeoutError') {
+			return new Missing('10초 안에 답이 없어 저장할 수 있는지 확인하지 못했습니다. 잠시 뒤 다시 점검합니다.' + at);
+		}
+		if (!(error instanceof SyntaxError)) return new Optional('떠 있는 허브가 없습니다.' + at, start);
 	}
-	const { state, message } = answer;
-	if (state === 'clean') return new Ready('떠 있는 허브에 저장할 수 있습니다.' + at);
-	if (state !== 'disabled') return new Missing('떠 있는 허브가 저장을 멈췄습니다. 허브 화면의 ‘변경 검토’를 봅니다. ' + message + at);
-	return message.includes('기본 예제')
-		? new Optional('떠 있는 허브가 예제를 보고 있어 저장할 수 없습니다. 내 내용 폴더로 다시 띄웁니다.' + at, start)
-		: new Missing('떠 있는 허브가 읽기 전용입니다. ' + message + at);
+	const message = String(answer?.message ?? '');
+	switch (answer?.state) {
+		case 'clean':
+			return new Ready('떠 있는 허브에 저장할 수 있습니다.' + at);
+		case 'disabled':
+			return message.includes('기본 예제')
+				? new Optional('떠 있는 허브가 예제를 보고 있어 저장할 수 없습니다. 내 내용 폴더로 다시 띄웁니다.' + at, start)
+				: new Missing('떠 있는 허브가 읽기 전용입니다. ' + message + at);
+		case 'changed':
+			return new Missing('내용 폴더의 파일이 허브 밖에서 바뀌어 저장을 멈췄습니다. 허브 화면의 ‘변경 검토’를 눌러 확인합니다.' + at);
+		case 'blocked':
+			return new Missing('떠 있는 허브가 저장을 멈췄습니다. ' + message + at, 'git -C <내용 폴더> status --short');
+		default:
+			return new Missing('이 주소에서 허브가 아닌 프로그램이 답합니다. 허브를 다른 포트로 띄웁니다.' + at);
+	}
 }
 
 /** 앞의 것이 없으면 볼 수 없는 것은 건너뛴다. @param {string} server */
@@ -138,7 +160,7 @@ async function inspect(server) {
 	}
 	const installed = dependencies();
 	return [
-		...git(), node(), ffmpeg(), installed,
+		...git(), pnpm(), node(), ffmpeg(), installed,
 		...installed instanceof Missing ? [] : [await chrome()],
 		build(), await hub(server)
 	];
@@ -147,9 +169,18 @@ async function inspect(server) {
 /** 줄의 말머리. @param {Ready | Missing | Optional} found */
 const label = (found) => found instanceof Ready ? '  됨    ' : found instanceof Missing ? '  필요  ' : '  선택  ';
 
+/** 허브의 주소로 쓸 수 있는지 본다. `http://` 를 빠뜨린 주소를 허브가 없는 것으로 잘못 알리지 않는다. @param {string} text */
+function address(text) {
+	try {
+		return /^https?:$/.test(new URL(text).protocol);
+	} catch {
+		return false;
+	}
+}
+
 const args = process.argv.slice(2);
 const given = args[0] === '--server' && args.length === 2 ? args[1] : args.length ? null : process.env.HUB_SERVER || 'http://127.0.0.1:3000';
-if (given === null || !URL.canParse(given)) {
+if (given === null || !address(given)) {
 	console.error('사용법: node scripts/setup/check.mjs [--server <주소>]');
 	process.exitCode = 2;
 } else {
