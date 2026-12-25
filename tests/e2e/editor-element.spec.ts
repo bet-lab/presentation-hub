@@ -308,6 +308,8 @@ test('요소를 고른 채 누른 지우기, 잘라내기, 복제는 구간에 �
 
 	// 고른 것을 놓으면 무대의 키는 지금까지와 같다
 	await select(page, 'more-2');
+	// 두 번 누르기로 치지 않게 앞의 누르기와 띄운다
+	await page.waitForTimeout(600);
 	await pick(page, TITLE);
 	await page.keyboard.press('Escape');
 	await expect(panel(page)).toHaveCount(0);
