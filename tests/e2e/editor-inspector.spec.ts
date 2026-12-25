@@ -60,7 +60,7 @@ test('미완성 수와 잘못된 수를 구분하고 중첩 목록의 숫자와 
 	});
 });
 
-test('구간 노트와 멈춤점 노트는 같은 묶음의 다른 구간을 바꾸지 않는다', async ({ page, controls }) => {
+test('구간 노트와 멈춤점 노트는 같은 묶음의 다른 구간을 바꾸지 않고, Esc는 쓴 글을 확정하고 칸을 떠난다', async ({ page, controls }) => {
 	const original = await controls.open();
 	const notes = '첫 줄\n다음 줄';
 	const openNotes = (tab: Page) => tab.locator('[data-inspector]').getByText('노트', { exact: true }).click();
@@ -84,7 +84,9 @@ test('구간 노트와 멈춤점 노트는 같은 묶음의 다른 구간을 바
 		const input = page.getByRole('textbox', { name, exact: true });
 		await controls.roundTrip(kind, async () => {
 			await input.fill(notes);
-			await input.press('Control+Enter');
+			await input.press(kind === 'setNotes' ? 'Escape' : 'Control+Enter');
+			if (kind === 'setNotes') await expect(input).not.toBeFocused();
+			await expect(input).toHaveValue(notes);
 		}, async (tab, deck, changed) => {
 			const expected = structuredClone(original);
 			const row = expected.segments[0];

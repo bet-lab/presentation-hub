@@ -90,6 +90,11 @@
 	function leave() {
 		queueMicrotask(() => { if (!gone) finish(); });
 	}
+	/** 여러 줄 칸은 Enter가 줄을 바꾸므로 Esc로 확정하고 떠난다. 긴 글을 버리지 않는다. 확정하지 못했으면 칸에 남는다. */
+	function settle() {
+		finish();
+		if (!moved && !issue) field?.blur();
+	}
 	function keep() {
 		origin = text;
 		finish();
@@ -109,10 +114,11 @@
 	}
 	function key(event: KeyboardEvent) {
 		if (event.isComposing || composing || event.keyCode === 229) return;
-		if (event.key === 'Escape' && draft !== null) {
+		if (event.key === 'Escape' && (multiline || draft !== null)) {
 			event.preventDefault();
 			event.stopPropagation();
-			reset();
+			if (multiline) settle();
+			else reset();
 		} else if (event.key === 'Enter' && (!multiline || event.metaKey || event.ctrlKey)) {
 			event.preventDefault();
 			finish();
