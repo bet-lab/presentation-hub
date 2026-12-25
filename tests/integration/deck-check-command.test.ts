@@ -1,0 +1,198 @@
+// 덱 검사 명령(hub deck check)의 본체. 실제 빌더로 예제 내용의 복사본을 빌드하고 덱은 배선이 쓰는 함수로 연다. 그려 보는 일은 가짜에
+// 맡긴다(브라우저가 필요 없다). 실제 화면에서 넘친 글과 걸지 못한 값은 e2e(tests/e2e/deck-check.spec.ts)가 본다.
+import { readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { checkMedia } from '../../src/apps/cli/check-media.ts';
+import { openPrintDeck } from '../../src/apps/cli/print-deck.ts';
+import { segmentTitle } from '../../src/slices/deck-editing/index.server.ts';
+import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
+import { deckCheckMain, type DrawDeckStops } from '../../src/slices/stage-build/index.server.ts';
+import { expandDeck } from '../../src/slices/timeline/index.ts';
+import { HUB, copyExampleContent, tempDir } from '../helpers/build.ts';
+import { gitIn } from '../helpers/content-repo.ts';
+import { deckJson, putDeck } from '../helpers/decks.ts';
+import { HUB_THEME_CONTRACT } from '../helpers/theme.ts';
+
+const MODULE = pathToFileURL(join(HUB, 'package.json')).href;
+const MISSING = `media:${'0'.repeat(64)}`;
+
+type Request = Parameters<DrawDeckStops>[0];
+const noDraw: DrawDeckStops = async () => { throw new Error('그리지 않는다'); };
+const clean: DrawDeckStops = async ({ documents }) =>
+	documents.flatMap(({ indices }) => indices.map((at) => ({ at, ok: true, findings: [], missing: [] })));
+
+let root = '';
+let cleanup = async (): Promise<void> => {};
+beforeAll(async () => {
+	({ root, cleanup } = await copyExampleContent());
+});
+afterAll(() => cleanup());
+afterEach(() => {
+	vi.restoreAllMocks();
+});
+
+async function run(args: string[], draw: DrawDeckStops = noDraw): Promise<{ code: number; out: string; err: string }> {
+	const seen = { out: '', err: '' };
+	vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => { seen.out += String(chunk); return true; });
+	vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => { seen.err += String(chunk); return true; });
+	const code = await deckCheckMain([...args, '--content', root], {}, HUB, MODULE, {
+		listScenes: scanScenes, themeContract: HUB_THEME_CONTRACT, openDeck: openPrintDeck, checkMedia, expandDeck, segmentTitle, drawStops: draw
+	});
+	return { code, ...seen };
+}
+
+const title = (id: string, over: object = {}) =>
+	({ id, scene: 'title', sceneVersion: 1, seed: 1, props: { title: `제목 ${id}` }, beats: [], ...over });
+const put = (id: string, segments: unknown[], over: object = {}) =>
+	putDeck(root, id, JSON.stringify({ ...JSON.parse(deckJson({ id, title: id, segments })), ...over }));
+/** 문서의 부트 값(#ph-boot)에 실은 덱의 구간 */
+const segmentsIn = (html: string): { scene: string; beats: unknown[]; part?: string }[] =>
+	JSON.parse(/<script type="application\/json" id="ph-boot">(.*?)<\/script>/s.exec(html)?.[1] ?? '{}').deck.segments;
+
+describe('덱 검사 명령의 본체', { timeout: 120_000 }, () => {
+	it('문제가 없는 덱은 0으로 끝나고 내용 폴더에 아무것도 남기지 않는다', async () => {
+		const git = gitIn(root);
+		await git('init', '--quiet', '-b', 'main');
+		await git('add', '--all');
+		const files = async () => [
+			await git('status', '--porcelain'),
+			...(await readdir(root, { recursive: true })).filter((path) => !path.startsWith('.git')).toSorted()
+		];
+		const before = await files();
+		const temp = await tempDir('deck-check-test-');
+		vi.stubEnv('TMPDIR', temp.dir);
+		const ran = await run(['demo', '--no-draw']);
+		vi.unstubAllEnvs();
+		expect(ran).toEqual({ code: 0, out: '덱 demo · 구간 4개 · 정지 자리 9개 · 그려 본 정지 자리 0개\n오류 0개 · 경고 0개\n', err: '' });
+		expect(await files()).toEqual(before);
+		// Linux에서는 패키지 관리자를 부른 Node가 제 컴파일 캐시를 여기에 둔다. 명령이 만든 것이 아니다
+		expect((await readdir(temp.dir)).filter((name) => name !== 'node-compile-cache')).toEqual([]);
+		await temp.cleanup();
+	});
+
+	it('틀린 칸과 없는 장면은 구간 번호와 칸을 적고 1로 끝난다', async () => {
+		await put('wrong', [title('one'), title('two', { props: { title: 3 } })]);
+		const wrong = await run(['wrong', '--no-draw']);
+		expect(wrong.code).toBe(1);
+		expect(wrong.out.split('\n').slice(0, 3)).toEqual([
+			'덱 wrong · 구간 2개 · 정지 자리 2개 · 그려 본 정지 자리 0개',
+			'오류 · 2번 「제목」 · /props/title · 이 칸의 값은 글(문자열)이어야 한다',
+			'오류 1개 · 경고 0개'
+		]);
+		await put('scene', [title('one'), title('two', { scene: 'absent' })]);
+		const scene = await run(['scene', '--no-draw', '--json']);
+		expect(scene.code).toBe(1);
+		expect(JSON.parse(scene.out)).toMatchObject({
+			deck: 'scene', segments: 2, stops: 2, drawn: 0,
+			issues: [{
+				level: 'error', rule: 'unknown-scene', path: '/scene', stop: null,
+				segment: { number: 2, id: 'two', title: '제목 two', scene: 'absent' }
+			}]
+		});
+	});
+
+	it('구간이 없는 덱은 발표할 수 없으니 오류로 적고 1로 끝난다', async () => {
+		await put('empty', []);
+		expect(await run(['empty'])).toEqual({
+			code: 1, err: '',
+			out: '덱 empty · 구간 0개 · 정지 자리 0개\n오류 · 덱 전체 · /segments · 구간이 하나도 없어 발표할 수 없습니다. 구간을 넣으세요.\n오류 1개 · 경고 0개\n'
+		});
+		expect(JSON.parse((await run(['empty', '--no-draw', '--json'])).out).issues).toMatchObject([{ rule: 'no-segments', path: '/segments' }]);
+	});
+
+	it('없는 덱과 읽을 수 없는 덱은 1로 끝난다', async () => {
+		expect(await run(['nope'])).toMatchObject({ code: 1, out: expect.stringMatching(/^오류 · 덱 전체 · 덱 파일이 없다/m) });
+		await putDeck(root, 'broken', '{');
+		expect(await run(['broken'])).toMatchObject({ code: 1, out: expect.stringMatching(/^오류 · 덱 전체 · JSON 으로 읽을 수 없다/m) });
+	});
+
+	it('쓰는 법이 틀렸거나 빌드하지 못하면 표준 오류에 적고 2로 끝난다', async () => {
+		for (const args of [[], ['demo', 'pages'], ['demo', '--draw']]) {
+			expect(await run(args)).toMatchObject({ code: 2, out: '', err: expect.stringContaining('사용법: hub deck check') });
+		}
+		const file = join(root, 'scenes/sample-card/Scene.svelte');
+		const source = await readFile(file, 'utf8');
+		await writeFile(file, `${source}\n{#if}`);
+		try {
+			expect(await run(['demo'])).toMatchObject({ code: 2, out: '', err: expect.stringContaining('sample-card') });
+		} finally {
+			await writeFile(file, source);
+		}
+	});
+
+	it('검사하는 동안 덱이 바뀌면 결과를 내지 않고 2로 끝난다', async () => {
+		await put('moving', [title('one')]);
+		const ran = await run(['moving'], async (o) => {
+			await put('moving', [title('one'), title('two')]);
+			return clean(o);
+		});
+		expect(ran).toEqual({ code: 2, out: '', err: '검사하는 동안 덱이 바뀌었습니다. 다시 돌리세요.\n' });
+	});
+
+	it('구간마다 그 구간만 그리는 문서를 짓되 멈춤점의 자리와 앞 구간의 시간은 그대로 둔다', async () => {
+		const part = { part: 'p', beats: [{ at: 1 }] };
+		await put('parts', [title('one', part), title('two', { ...part, enter: { kind: 'push' } }), title('three')]);
+		const asked: Request[] = [];
+		const ran = await run(['parts'], async (o) => { asked.push(o); return clean(o); });
+		expect(ran.code, ran.out + ran.err).toBe(0);
+		expect(asked[0]).toMatchObject({
+			stops: 5, canvas: { w: 1280, h: 720 }, documents: [{ indices: [0, 1] }, { indices: [2, 3] }, { indices: [4] }]
+		});
+		const second = segmentsIn(asked[0]?.documents[1]?.document ?? '');
+		expect(second.map(({ scene }) => scene === 'title')).toEqual([false, true, false]);
+		expect(second[0]).toMatchObject({ part: 'p', beats: [{ at: 1, dur: expect.any(Number) }] });
+		expect(await stat(asked[0]?.generationDir ?? '').catch(() => null)).toBeNull();
+	});
+
+	it('준비하지 못한 멈춤점과 그 때문에 그리지 못한 멈춤점을 저마다 오류로 적는다', async () => {
+		await put('stuck', [title('one'), title('two', { beats: [{ at: 0.5 }, { at: 1 }] }), title('three'), title('four')]);
+		const ran = await run(['stuck'], async () => [
+			{ at: 0, ok: true, findings: [], missing: [] },
+			{ at: 1, ok: false, message: 'ready-timeout 1' }
+		]);
+		expect(ran.code).toBe(1);
+		expect(ran.out.split('\n')).toEqual([
+			'덱 stuck · 구간 4개 · 정지 자리 6개 · 그려 본 정지 자리 1개',
+			expect.stringMatching(/^오류 · 덱 전체 · 정지 자리 2개를 그려 보지 못했습니다\. 잇달아 실패한 구간을/),
+			'오류 · 2번 「제목 two」 · 도착 · 이 화면을 준비하지 못했습니다. ready-timeout 1',
+			expect.stringMatching(/^오류 · 2번 「제목 two」 · 이 구간의 정지 자리 2개를 그려 보지 못했습니다\./),
+			'오류 3개 · 경고 0개', ''
+		]);
+	});
+
+	it('이 기기에 없는 매체와 없는 테마는 칸과 함께 오류로 적고, 그릴 수 없는 구간을 그리지 않는다', async () => {
+		await put('media', [title('one'), { ...title('two'), scene: 'full-image', props: { image: MISSING, caption: '그림' } }]);
+		const asked: Request[] = [];
+		const media = await run(['media'], async (o) => { asked.push(o); return clean(o); });
+		expect(media.code).toBe(1);
+		expect(media.out).toContain('덱 media · 구간 2개 · 정지 자리 2개 · 그려 본 정지 자리 1개\n오류 · 2번 「그림」 · /props/image · 이 기기에 매체 파일이 없고');
+		expect(asked[0]?.documents.map(({ indices }) => indices)).toEqual([[0]]);
+		await put('theme', [title('one')], { theme: 'absent' });
+		expect(await run(['theme'])).toMatchObject({ code: 1, out: expect.stringContaining('오류 · 덱 전체 · /theme · 테마 absent를 찾지 못했습니다') });
+	});
+
+	it('짝을 잃은 전환과 넘친 글, 모든 멈춤점에서 걸지 못한 값은 경고로 적고 0으로 끝난다', async () => {
+		await put('warned', [
+			title('one'),
+			title('two', { enter: { kind: 'continue' }, beats: [{ at: 1 }], adjust: [{ at: '/title', size: 60 }, { at: '3', tag: 'p', size: 40 }] })
+		], { type: { title: { font: 'gothic' } } });
+		const deckFont = { segment: null, item: null, font: 'gothic' };
+		const lost = (item: number) => ({ segment: 1, item, font: null });
+		const ran = await run(['warned'], async () => [
+			{ at: 0, ok: true, findings: [], missing: [deckFont] },
+			{ at: 1, ok: true, findings: ['h1 「제목 two」 가 캔버스(1280×720) 밖으로 나간다(왼쪽 1)'], missing: [deckFont, lost(0), lost(1)] },
+			{ at: 2, ok: true, findings: ['h1 「제목 two」 가 캔버스(1280×720) 밖으로 나간다(왼쪽 2)'], missing: [deckFont, lost(1)] }
+		]);
+		expect(ran.code, ran.out + ran.err).toBe(0);
+		expect(ran.out.split('\n')).toEqual([
+			'덱 warned · 구간 2개 · 정지 자리 3개',
+			expect.stringMatching(/^경고 · 덱 전체 · \/type\/title\/font · 테마에 없는 글꼴 이름이라 .*gothic/),
+			expect.stringMatching(/^경고 · 2번 「제목 two」 · \/enter · 장면 title 은 이어 가기/),
+			expect.stringMatching(/^경고 · 2번 「제목 two」 · \/adjust\/1 · 덧씌운 값을 걸 요소를/),
+			'경고 · 2번 「제목 two」 · 도착 · /props/title · h1 「제목 two」 가 캔버스(1280×720) 밖으로 나간다(왼쪽 1) · 외 1곳',
+			'오류 0개 · 경고 4개', ''
+		]);
+	});
+});

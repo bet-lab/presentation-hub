@@ -41,7 +41,8 @@ const USAGE = [
 	'  sync | share | shared | media add <파일...>',
 	'  drop [이름] [--preview | --confirm <토큰> [--delete-remote <원격 커밋>]]',
 	'  restore [<보관 ref> <보관 커밋>]',
-	'  hub pdf <덱 id> [--out <파일>] [--content <내용 폴더>] [--engine chromium|webkit]'
+	'  hub pdf <덱 id> [--out <파일>] [--content <내용 폴더>] [--engine chromium|webkit]',
+	'  hub deck check <덱 id> [--json] [--no-draw] [--content <내용 폴더>]'
 ].join('\n');
 const UNKNOWN = '라이브 HEAD와 허브의 쓰기 복구 상태를 확인하세요. 중단 원인을 없앤 뒤 같은 hub land 명령을 다시 실행하면 복구부터 진행합니다. 시작 복구가 막혔다면 서버를 다시 시작하세요.';
 
@@ -104,7 +105,7 @@ async function land(server: URL, command: LandCommandJson): Promise<number> {
 			console.log(`라이브에 이미 포함되어 있습니다. HEAD ${result.head}`);
 			return 0;
 		}
-		const detail = result !== null && 'message' in result ? result.message.replace(/\p{Cc}/gu, ' ') : null;
+		const detail = result !== null && 'message' in result ? result.message.split('\n').map(clean).join('\n') : null;
 		if (response.status >= 400 && response.status < 500 && result?.state === 'rejected') {
 			console.error(`hub: 반영 요청이 거절됐습니다 (${response.status}). ${detail}`);
 			return 1;
@@ -122,6 +123,7 @@ type HubPorts = {
 	prepareMedia: PrepareMedia;
 	emptyDeck: (id: string) => string;
 	pdf: (args: string[]) => Promise<number>;
+	deckCheck: (args: string[]) => Promise<number>;
 };
 
 const clean = (text: string) => text.replace(/\p{Cc}/gu, ' ');
@@ -264,17 +266,18 @@ function parse(args: string[]) {
 	return { action, first, second, values, files: positionals.slice(2) };
 }
 
+/** 서버 없이 도는 명령에 지금 작업 사본을 넘긴다. */
+async function withContent(args: string[], cwd: string, env: NodeJS.ProcessEnv): Promise<string[]> {
+	if (args.some((arg) => arg === '--content' || arg.startsWith('--content='))) return args;
+	const local = await commandCheckout(cwd, env).catch(() => null);
+	// 허브 자체가 연결 워크트리여도 예제 내용 기본값은 유지한다.
+	return local && local.root !== hubRootFrom(fileURLToPath(import.meta.url)) ? [...args, '--content', local.root] : args;
+}
+
 export async function hubMain(args: string[], env: NodeJS.ProcessEnv, cwd: string, ports?: HubPorts): Promise<number> {
 	try {
-		if (args[0] === 'pdf' && ports) {
-			const pdf = args.slice(1);
-			if (!pdf.some((arg) => arg === '--content' || arg.startsWith('--content='))) {
-				const local = await commandCheckout(cwd, env).catch(() => null);
-				// 허브 자체가 연결 워크트리여도 pdfMain의 예제 내용 기본값은 유지한다.
-				if (local && local.root !== hubRootFrom(fileURLToPath(import.meta.url))) pdf.push('--content', local.root);
-			}
-			return await ports.pdf(pdf);
-		}
+		if (ports && args[0] === 'pdf') return await ports.pdf(await withContent(args.slice(1), cwd, env));
+		if (ports && args[0] === 'deck' && args[1] === 'check') return await ports.deckCheck(await withContent(args.slice(2), cwd, env));
 		const { action, first, second, values, files } = parse(args);
 		if (values.help) {
 			console.log(USAGE);

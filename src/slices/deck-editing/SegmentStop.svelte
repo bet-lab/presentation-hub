@@ -7,7 +7,7 @@
 
 	let { index, beat, progress, title, selected, pictures, watchPicture, missing, select, retry, canvas }: {
 		index: number; beat: number; progress: number; title: string; selected: boolean; pictures: Pictures;
-		watchPicture: WatchPicture; missing: boolean; select(): void; retry(): void; canvas: { w: number; h: number };
+		watchPicture: WatchPicture; missing: boolean; select(event: MouseEvent): void; retry(): void; canvas: { w: number; h: number };
 	} = $props();
 	let root: HTMLDivElement;
 	let failure = $state('');

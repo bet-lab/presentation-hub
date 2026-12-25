@@ -36,13 +36,18 @@ import type { PngCodec } from './png.server.ts';
  * 본다. 다만 캔버스를 다 덮는 자르는 상자는 창이 아니라 무대와 같은 틀이라, 그 안의 글은 캔버스 가장자리에서 잘리는지도
  * 본다. 보이지 않는 요소(visibility 가 hidden·collapse)는 재지 않고, 글 속 인라인 조각은 세로로 글자 상자의 가운데 띠만 캔버스에
  * 들면 된다. 세로로 잘라 내는 블록의 글도 같은 띠가 잘라 내는 가장자리 안에 드는지로 본다. 자리는 논리 캔버스 px 로 잰다.
- * 기준 상자가 없거나 캔버스 크기가 아니면 장면이 아니라 허브의 결함이라, 그 까닭을 글 하나로 돌려준다(그 캔버스의 render-failed)
+ * 기준 상자가 없거나 캔버스 크기가 아니면 장면이 아니라 허브의 결함이라, 그 까닭을 글 하나로 돌려준다(그 캔버스의 render-failed).
+ * 만든 비율이 무대와 다른 구간은 줄여 놓은 상자(.ph-fit)가 기준이고, 자리도 그 상자의 크기로 잰다. quote 를 주면 요소 이름 뒤에 그
+ * 글의 앞부분을 붙이고, 투명한 요소는 재지 않는다(덱 검사)
  */
-export const overflowsInPage = ({ w, h }: { w: number; h: number }): string | string[] => {
+export const overflowsInPage = (o: { w: number; h: number; quote?: boolean }): string | string[] => {
 	const shown = [...document.querySelectorAll('.ph-stage')].find((stage) => !stage.hasAttribute('inert'));
-	const root = shown?.querySelector(':scope > .ph-theme');
-	if (shown === undefined || root === null || root === undefined) return '보이는 무대에 장면을 담는 상자(.ph-stage > .ph-theme)가 없다';
-	const box = shown.getBoundingClientRect();
+	const theme = shown?.querySelector(':scope > .ph-theme');
+	if (shown === undefined || theme === null || theme === undefined) return '보이는 무대에 장면을 담는 상자(.ph-stage > .ph-theme)가 없다';
+	const fit = theme.querySelector<HTMLElement>(':scope > .ph-fit');
+	const root = fit ?? theme;
+	const { w, h } = fit ? { w: fit.offsetWidth, h: fit.offsetHeight } : o;
+	const box = (fit ?? shown).getBoundingClientRect();
 	const scale = box.width / w;
 	const round = (value: number): number => Math.round(value * 10) / 10;
 	const at = (el: Element): { left: number; top: number; right: number; bottom: number } => {
@@ -54,7 +59,12 @@ export const overflowsInPage = ({ w, h }: { w: number; h: number }): string | st
 			bottom: round((r.bottom - box.top) / scale)
 		};
 	};
-	const name = (el: Element): string => [el.tagName.toLowerCase(), ...[...el.classList].filter((c) => !c.startsWith('svelte-'))].join('.');
+	const quoted = (el: Element): string => {
+		const letters = o.quote && !(el instanceof SVGElement) ? [...(el.textContent ?? '').trim().replace(/\s+/g, ' ')] : [];
+		return letters.length === 0 ? '' : ` 「${letters.slice(0, 30).join('')}${letters.length > 30 ? '…' : ''}」`;
+	};
+	const name = (el: Element): string =>
+		[el.tagName.toLowerCase(), ...[...el.classList].filter((c) => !c.startsWith('svelte-'))].join('.') + quoted(el);
 	const place = (r: { left: number; top: number; right: number; bottom: number }): string =>
 		`왼쪽 ${r.left}, 위 ${r.top}, 오른쪽 ${r.right}, 아래 ${r.bottom}`;
 	const whole = at(root);
@@ -62,9 +72,17 @@ export const overflowsInPage = ({ w, h }: { w: number; h: number }): string | st
 		return `무대가 장면에 내준 상자(.ph-theme)가 캔버스(${w}×${h})와 다르다(${place(whole)})`;
 	}
 	const problems: string[] = [];
+	/** 요소와 그 조상의 불투명도를 모두 곱한 값 */
+	const opacityOf = (el: Element): number => {
+		let opacity = 1;
+		for (let p: Element | null = el; p !== null && p !== root; p = p.parentElement) opacity *= Number(getComputedStyle(p).opacity);
+		return opacity;
+	};
 	// 보이지 않는 요소(계산된 visibility 가 hidden·collapse)는 자리도 글도 재지 않는다. 글 너비를 재려고 숨겨 둔 요소가 그렇다.
-	// visibility 는 물려받는 값이라 요소마다 제 값을 본다: 숨긴 조상 안에서 visible 로 되돌린 자손은 잰다
-	const unseen = (el: Element): boolean => ['hidden', 'collapse'].includes(getComputedStyle(el).visibility);
+	// visibility 는 물려받는 값이라 요소마다 제 값을 본다: 숨긴 조상 안에서 visible 로 되돌린 자손은 잰다.
+	// 덱 검사(quote)는 투명해서 보이지 않는 요소도 뺀다. 나타나기 전에 캔버스 밖에서 기다리는 글은 그 멈춤점의 문제가 아니다
+	const unseen = (el: Element): boolean =>
+		['hidden', 'collapse'].includes(getComputedStyle(el).visibility) || (o.quote === true && opacityOf(el) < 0.01);
 	const crops = (el: Element): boolean => {
 		const { overflowX, overflowY } = getComputedStyle(el);
 		return overflowX !== 'visible' || overflowY !== 'visible';
@@ -150,15 +168,24 @@ export const overflowsInPage = ({ w, h }: { w: number; h: number }): string | st
 			return kept.top < -0.5 || kept.bottom > h + 0.5;
 		});
 	};
+	const out: { el: Element; r: ReturnType<typeof at> }[] = [];
 	for (const el of root.querySelectorAll('*')) {
 		if (unseen(el)) continue;
 		const r = at(el);
 		const sized = r.right - r.left > 0 && r.bottom - r.top > 0;
 		const across = r.left < -0.5 || r.right > w + 0.5;
 		const down = (r.top < -0.5 || r.bottom > h + 0.5) && (!inlineRun(el) || runOut(el));
-		if (sized && !cropped(el) && (across || down)) {
-			problems.push(`${name(el)} 가 캔버스(${w}×${h}) 밖으로 나간다(${place(r)})`);
-		}
+		if (sized && !cropped(el) && (across || down)) out.push({ el, r });
+	}
+	// 글이 아래로 넘치면 그 글을 담아 함께 늘어난 상자도 같은 자리까지 나간다. 덱 검사(quote)는 그런 상자를 빼고 안쪽 요소만 알린다
+	const beyond = (r: ReturnType<typeof at>): number[] => [-r.left, -r.top, r.right - w, r.bottom - h].map((by) => Math.max(0, by));
+	const carries = (a: (typeof out)[number], b: (typeof out)[number]): boolean => {
+		const inner = beyond(b.r);
+		return a.el !== b.el && a.el.contains(b.el) && !inlineRun(b.el) && beyond(a.r).every((by, side) => Math.abs(by - (inner[side] ?? 0)) < 1);
+	};
+	for (const one of out) {
+		if (o.quote && out.some((other) => carries(one, other))) continue;
+		problems.push(`${name(one.el)} 가 캔버스(${w}×${h}) 밖으로 나간다(${place(one.r)})`);
 	}
 
 	// 글 상자. 비지 않은 글 마디마다 그 글을 담는 블록(인라인이 아닌 가장 가까운 조상)이다. 글이 <strong>·<span> 같은 인라인
@@ -180,12 +207,6 @@ export const overflowsInPage = ({ w, h }: { w: number; h: number }): string | st
 		range.setStart(node, from);
 		range.setEnd(node, to);
 		return [...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0);
-	};
-	/** 요소와 그 조상의 불투명도를 모두 곱한 값 */
-	const opacityOf = (el: Element): number => {
-		let opacity = 1;
-		for (let p: Element | null = el; p !== null && p !== root; p = p.parentElement) opacity *= Number(getComputedStyle(p).opacity);
-		return opacity;
 	};
 	/**
 	 * 글을 자르는 의도한 창들. 글을 담은 블록에서 시작해 자리를 정하는 상자(containing block)를 따라 올라간다. 그 줄에 없는 조상과 인라인
