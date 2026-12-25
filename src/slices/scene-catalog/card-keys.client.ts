@@ -26,3 +26,9 @@ export function cardAfter(key: string, at: number, boxes: readonly Box[]): numbe
 	}
 	return best;
 }
+
+/** 목록 창에 카드가 온전히 보이게 할 스크롤의 양(px). 이미 보이면 0 이고, 가려졌으면 창의 가운데로 온다 */
+export function scrollToCard(list: Pick<DOMRect, 'top' | 'bottom'>, card: Pick<DOMRect, 'top' | 'bottom'>): number {
+	if (card.top >= list.top && card.bottom <= list.bottom) return 0;
+	return (card.top + card.bottom - list.top - list.bottom) / 2;
+}

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { cardAfter } from './card-keys.client.ts';
+import { cardAfter, scrollToCard } from './card-keys.client.ts';
 
 /** 첫 줄은 카드 셋, 둘째 줄은 두 칸을 쓰는 묶음의 카드 둘과 좁은 카드 하나다 */
 const boxes = [
@@ -20,3 +20,11 @@ it.each([['ArrowLeft', 0], ['ArrowRight', 6], ['ArrowUp', 1], ['ArrowDown', 6], 
 		expect(cardAfter(key, at, boxes)).toBeNull();
 	}
 );
+
+it('온전히 보이는 카드에는 목록을 움직이지 않고, 가려진 카드는 목록 창의 가운데로 옮긴다', () => {
+	const list = { top: 100, bottom: 500 };
+	expect(scrollToCard(list, { top: 100, bottom: 200 })).toBe(0);
+	expect(scrollToCard(list, { top: 900, bottom: 1000 })).toBe(650);
+	expect(scrollToCard(list, { top: 60, bottom: 160 })).toBe(-190);
+	expect(scrollToCard(list, { top: 450, bottom: 550 })).toBe(200);
+});

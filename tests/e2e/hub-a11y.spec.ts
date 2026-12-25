@@ -1,7 +1,7 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { expect, type Browser, type Page } from '@playwright/test';
-import { copyExampleContent } from '../helpers/build.ts';
+import { copyExampleContent, HUB_SCENES } from '../helpers/build.ts';
 import { pressDeckMenu } from '../helpers/deck-menu.ts';
 import { deckJson, putDeck } from '../helpers/decks.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
@@ -172,7 +172,7 @@ test('화면마다 밝게·어둡게, 대화창·메뉴·명령 팔레트를 연
 				await page.route('**/scenes/chart/thumbnail*', (route) => route.fulfill({ status: 503, body: '' }));
 				await page.goto('/scenes');
 				await expect(page.getByTestId('scene-item').locator('[data-picture="failed"]')).toHaveCount(1, { timeout: WAIT });
-				await expect(page.getByTestId('scene-item').locator('[data-picture="drawn"]')).toHaveCount(12, { timeout: WAIT });
+				await expect(page.getByTestId('scene-item').locator('[data-picture="drawn"]')).toHaveCount(HUB_SCENES.length, { timeout: WAIT });
 				await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'big-number', { timeout: WAIT });
 				await hydrated(page);
 				await expectNoSeriousViolations(page, `scenes-${scheme}`);

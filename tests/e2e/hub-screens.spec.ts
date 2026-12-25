@@ -46,7 +46,7 @@ test('메뉴를 옮겨도 도구 줄과 검색 칸이 같은 자리에 선다', 
 	const line = await place(toolbar(page));
 	const search = await place(field(page));
 	expect(line).toMatchObject({ y: 40, height: 40 });
-	for (const path of ['/library', '/assets', '/requests']) {
+	for (const path of ['/scenes', '/library', '/assets', '/requests']) {
 		await page.goto(path);
 		expect(await place(toolbar(page)), path).toEqual(line);
 		expect(await place(field(page)), path).toEqual(search);
@@ -75,7 +75,7 @@ test('창이 좁아 도구 줄이 두 줄이 돼도 검색 칸의 자리가 같�
 test.describe('손가락 화면', () => {
 	test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
 	test('도구 줄의 조작부는 44px 이상이다', async ({ page }) => {
-		for (const path of ['/decks', '/library', '/assets', '/themes', '/requests']) {
+		for (const path of ['/decks', '/scenes', '/library', '/assets', '/themes', '/requests']) {
 			await page.goto(path);
 			await expect(toolbar(page)).toBeVisible();
 			const low = await toolbar(page).locator('button, select, [data-slot="input-group"], a').evaluateAll((all) => all

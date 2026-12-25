@@ -6,7 +6,17 @@
 	import { onDestroy, onMount, tick } from 'svelte';
 	import { beforeNavigate, invalidateAll } from '$app/navigation';
 	import { navigating } from '$app/state';
+	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
+	import LayoutGridIcon from '@lucide/svelte/icons/layout-grid';
+	import { IsMobile } from '$hub-ui/hooks/is-mobile.svelte.ts';
 	import { clearFailure, showFailure } from '$hub-ui/parts/failure-toast.ts';
+	import SearchField from '$hub-ui/parts/SearchField.svelte';
+	import Toolbar from '$hub-ui/parts/Toolbar.svelte';
+	import { Button } from '$hub-ui/ui/button/index.ts';
+	import { sceneFamilies } from './compare.client.ts';
+	import { sceneMatches } from './scene-search.client.ts';
+	import type { DeckPages } from './deck-choices.wire.ts';
+	import AddToDeck from './AddToDeck.svelte';
 	import BuildErrors from './BuildErrors.svelte';
 	import SceneGrid from './SceneGrid.svelte';
 	import SceneComparison from './SceneComparison.svelte';
@@ -29,6 +39,7 @@
 		generation,
 		view,
 		eventsUrl,
+		deckPages,
 		request
 	}: {
 		stage: SceneScreenJson;
@@ -38,11 +49,18 @@
 		view: SceneView;
 		/** 빌드 알림(SSE)의 주소. 바뀌면 앞 구독을 닫고 새로 연다 */
 		eventsUrl: string;
+		/** 장면을 넣을 덱을 고르고 그 편집기로 가는 주소 */
+		deckPages: DeckPages;
 		request: SceneRequestSlot;
 	} = $props();
 
 	const AUTHORING_GUIDE = 'https://github.com/bet-lab/presentation-hub/blob/main/skills/authoring-scenes/SKILL.md';
 
+	const listId = $props.id();
+	const mobile = new IsMobile();
+	let expanded = $derived(!mobile.current);
+	let query = $state('');
+	let toolbar = $state(0);
 	let live = $state<ScreenBuildJson | null>(null);
 	let interactive = $state(false);
 	// 첫 응답이 오기 전에 목록 그림이 무대의 테마와 글꼴을 받을 연결을 차지하지 않게 한다.
@@ -51,6 +69,7 @@
 
 	// 작업 공간의 알림과 그림은 같은 접두사를 쓴다. 첫 인사 뒤 같은 세대가 다시 와도 그림을 새로 받는다.
 	let revision = $state(0);
+	let deckRevision = $state(0);
 	const base = $derived(eventsUrl.slice(0, eventsUrl.lastIndexOf('/')));
 	const thumbnailUrl = (id: string): string =>
 		`${base}/scenes/${encodeURIComponent(id)}/thumbnail?generation=${encodeURIComponent(stage.generation?.id ?? '')}&revision=${revision}`;
@@ -60,11 +79,21 @@
 	const build = $derived(live ?? stage.lastBuild);
 	const errors = $derived(buildErrors(build));
 	const general = $derived(errors.filter((error) => !scenes.some((scene) => scene.id === error.scene)));
+	const broken = $derived(errors.length - general.length);
+	const found = $derived(scenes.filter(sceneMatches(query)));
 
 	/** 장면만 바꿀 때는 작업 공간과 나머지 보기 상태, 스크롤·초점을 그대로 둔다. */
 	const choose = (id: string): void => {
 		void view.set(SCENE_VIEW, id, { shallow: true });
 	};
+
+	/** 검색 칸에서 Enter 를 누르면 보이는 첫 장면을 고른다. 한글을 조합하는 Enter 는 글을 맺을 뿐이다. */
+	function chooseFirst(event: KeyboardEvent) {
+		const first = [...sceneFamilies(found).values()][0]?.[0];
+		if (event.key !== 'Enter' || event.isComposing || !query.trim() || !first) return;
+		event.preventDefault();
+		choose(first.id);
+	}
 
 	// 이 화면이 떠 있는 동안 시작을 들은 이동의 수. 장면을 고르는 얕은 이동도, 갔다가 되돌아오거나 고른 장면을 다시 고르는 이동도 센다.
 	// 이동이 시작되면 돌고 있던 다시 읽기의 결과가 버려진다. 앞 이동이 끝나기 전에 겹쳐 시작된 이동(느린 페이지 이동 중에 누른 링크나
@@ -102,6 +131,10 @@
 				sync.built(build.generation);
 			}
 		});
+		// 구독할 때의 인사는 지금 상태일 뿐 덱이 바뀌었다는 뜻이 아니다
+		events.addEventListener('decks', (event: MessageEvent<string>) => {
+			if (!event.lastEventId.startsWith('greeting:')) deckRevision += 1;
+		});
 		watchEventsEnd(events, {
 			show: (notice) => showFailure(notice.message, notice.run, notice.action),
 			reload: () => location.reload()
@@ -121,40 +154,73 @@
 	});
 </script>
 
-<div class="flex min-h-body min-w-0 flex-col">
-	<section
-		aria-label="장면 목록" class="min-w-0 shrink-0 border-b"
-		data-testid="scene-list" data-generation={stage.generation?.id ?? ''}
-	>
-		{#if current}
-			<SceneGrid {scenes} {current} {errors} {choose} {thumbnailUrl} {interactive} {picturesEnabled} />
-		{:else}
-			<div class="flex flex-col items-start gap-1 p-pane">
-				<p class="text-sm text-balance">장면이 없습니다.</p>
-				<a
-					href={AUTHORING_GUIDE}
-					target="_blank"
-					rel="noopener noreferrer"
-					class="rounded-sm font-medium underline decoration-muted-foreground underline-offset-4 outline-none hover:decoration-foreground hover:decoration-2 focus-visible:ring-2 focus-visible:ring-ring">장면 작성 문서</a
-				>
-			</div>
-		{/if}
-	</section>
+<div class="flex min-h-body min-w-0 flex-col" style:--covered="{toolbar}px">
+	{#if current}
+		<Toolbar bind:height={toolbar} status={broken ? `빌드 오류 ${broken}건` : ''}>
+			<SearchField label="장면 검색" placeholder="이름이나 id로 검색" bind:value={query}
+				oninput={() => { if (query) expanded = true; }} onkeydown={chooseFirst} />
+			{#snippet end()}
+				<span role="status" class="text-muted-foreground tabular-nums" data-testid="scene-count">
+					{query.trim() ? `${found.length} / ${scenes.length}개` : `${scenes.length}개`}
+				</span>
+				<Button variant="outline" aria-expanded={expanded} aria-controls={listId} disabled={!interactive} onclick={() => (expanded = !expanded)}>
+					<LayoutGridIcon aria-hidden="true" />장면 목록<ChevronDownIcon class={expanded ? 'rotate-180' : ''} aria-hidden="true" />
+				</Button>
+			{/snippet}
+		</Toolbar>
+	{/if}
+	<div class={['flex min-w-0 flex-1 flex-col', current && 'lg:flex-row']}>
+		<section
+			aria-label="장면 목록" hidden={current && !expanded}
+			class={['min-w-0 shrink-0 max-lg:border-b', current && ['beside lg:flex lg:w-80 lg:flex-col lg:border-r xl:w-96 2xl:w-128', !interactive && 'max-md:hidden']]}
+			data-testid="scene-list" data-generation={stage.generation?.id ?? ''}
+		>
+			{#if current}
+				<SceneGrid id={listId} {scenes} {current} {query} {expanded} {errors} {choose} {thumbnailUrl} {interactive} {picturesEnabled} />
+			{:else}
+				<div class="flex flex-col items-start gap-1 p-pane">
+					<p class="text-sm text-balance">장면이 없습니다.</p>
+					<a
+						href={AUTHORING_GUIDE}
+						target="_blank"
+						rel="noopener noreferrer"
+						class="rounded-sm font-medium underline decoration-muted-foreground underline-offset-4 outline-none hover:decoration-foreground hover:decoration-2 focus-visible:ring-2 focus-visible:ring-ring">장면 작성 문서</a
+					>
+				</div>
+			{/if}
+		</section>
 
-	{#if general.length}
-		<div class="p-pane"><BuildErrors errors={general} /></div>
-	{/if}
-	{#if build?.skipped?.length}
-		<details class="border-b px-page py-2">
-			<summary class="cursor-pointer text-warning">목록에서 제외한 항목 {build.skipped.length}개</summary>
-			<ul class="mt-2 max-h-40 space-y-1 overflow-y-auto wrap-anywhere">
-				{#each build.skipped as item, i (i)}
-					<li>{item.root === 'hub' ? '허브' : '콘텐츠'} · <code class="font-mono text-2xs">{item.path}</code> · {item.reason}</li>
-				{/each}
-			</ul>
-		</details>
-	{/if}
-	{#if current && stage.generation}
-		<SceneComparison generation={stage.generation} {current} {choose} {request} onPreview={enablePictures} />
-	{/if}
+		<div class="flex min-w-0 flex-1 flex-col">
+			{#if general.length}
+				<div class="p-pane"><BuildErrors errors={general} /></div>
+			{/if}
+			{#if build?.skipped?.length}
+				<details class="border-b px-page py-2">
+					<summary class="cursor-pointer text-warning">목록에서 제외한 항목 {build.skipped.length}개</summary>
+					<ul class="mt-2 max-h-40 space-y-1 overflow-y-auto wrap-anywhere">
+						{#each build.skipped as item, i (i)}
+							<li>{item.root === 'hub' ? '허브' : '콘텐츠'} · <code class="font-mono text-2xs">{item.path}</code> · {item.reason}</li>
+						{/each}
+					</ul>
+				</details>
+			{/if}
+			{#if current && stage.generation}
+				<SceneComparison generation={stage.generation} {current} {view} themeNames={`/api${base}/themes`} {choose} {request} onPreview={enablePictures}>
+					{#snippet tools()}<AddToDeck scene={current} {view} pages={deckPages} revision={deckRevision} />{/snippet}
+				</SceneComparison>
+			{/if}
+		</div>
+	</div>
 </div>
+
+<style>
+	/* 넓은 화면에서는 목록이 도구 줄 아래에 붙어 창 높이를 다 쓰고, 무대와 나란히 선다. */
+	@media (width >= 64rem) {
+		.beside {
+			--top: calc(var(--spacing-bar) + max(var(--covered), var(--spacing-bar)));
+			position: sticky;
+			top: var(--top);
+			height: calc(100svh - var(--top));
+		}
+	}
+</style>
