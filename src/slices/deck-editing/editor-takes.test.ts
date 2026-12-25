@@ -130,7 +130,11 @@ describe('버전 바꾸기', () => {
 });
 
 describe('그림을 받을 곳', () => {
-	const asked = (url: string | null | undefined) => url ? readPictureWant(new URL(url, 'http://hub').searchParams) : url;
+	const asked = (url: string | null | undefined) => {
+		const want = url ? readPictureWant(new URL(url, 'http://hub').searchParams) : null;
+		if (typeof want === 'string') throw new Error(want);
+		return want;
+	};
 
 	it('저장하는 동안에도 저장된 덱에 있는 모습은 받을 수 있고, 새로 고친 모습은 저장을 마쳐야 받는다', async () => {
 		const t = await tab();

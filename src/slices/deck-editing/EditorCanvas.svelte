@@ -13,6 +13,10 @@
 	import ElementLayer from './ElementLayer.svelte';
 	import type { ElementTool } from './element-tool.svelte.ts';
 	import FreeLayoutTools from './FreeLayoutTools.svelte';
+	import { shelf } from './picture-shelf.svelte.ts';
+	import SlidePicture from './SlidePicture.svelte';
+	import { nearShots, shotOf, usedTake } from './take-view.client.ts';
+	import TakeStrip from './TakeStrip.svelte';
 
 	let { session, view, save, offline, pins, tool, picked = $bindable(), interactive = $bindable(false),
 		scrubbing = $bindable(false), layoutBusy = $bindable(false) }: {
@@ -39,6 +43,25 @@
 	const blocked = $derived(pins.active || interactive);
 	/** 자유 배치에서 상자 도구가 고른 상자 */
 	let box = $state<number | null>(null);
+
+	// 버전을 바꾸면 장면이 통째로 바뀌어 무대가 잠깐 빈다. 새로 그릴 때까지 그 버전의 그림으로 덮는다.
+	const take = $derived(usedTake(segment)?.id);
+	const beat = $derived(view.target && 'beat' in view.target ? view.target.beat : 0);
+	const cover = $derived(segment && take ? shotOf(view, segment, null, beat) : null);
+	let drawn = $state.raw<{ segment?: string; take?: string }>({});
+	$effect.pre(() => {
+		if (view.preview && !view.preview.pending) drawn = { segment: segment?.id, take };
+	});
+	const swapping = $derived(!!take && !!view.preview?.pending && drawn.segment === segment?.id && drawn.take !== take &&
+		!!cover && shelf.get(cover.key) !== undefined);
+	/** 버전을 바꾸면 보일 그림을 미리 받는다. 이름과 주소가 그대로면 다시 청하지 않는다 */
+	const near = $derived(segment?.takes ? nearShots(view, segment, beat) : []);
+	const wanted = $derived(near.map(({ key, url }) => key + ' ' + url).join('\n'));
+	$effect(() => {
+		void wanted;
+		const leave = untrack(() => near).map((shot) => shelf.want(shot, 'next'));
+		return () => { for (const drop of leave) drop(); };
+	});
 
 	$effect(() => {
 		const next = view, paused = blocked || scrubbing || !!view.peek, chosen = box;
@@ -117,6 +140,13 @@
 								frameData={{ 'data-drawn-stop': result?.at.toString(), 'data-drawn-segment': result?.segment }}
 							/>
 							{#if frame}<ElementLayer {view} actions={session.actions} {frame} {tool} />{/if}
+							{#if cover && segment}
+								{#key segment.id}
+									<div class="cover pointer-events-none absolute inset-0" class:invisible={!swapping} data-swapping={swapping || undefined}>
+										<SlidePicture shot={cover} canvas={size} />
+									</div>
+								{/key}
+							{/if}
 						</div>
 						{#if !interactive}{@render pins.overlay(frame)}{/if}
 					</div>
@@ -141,6 +171,7 @@
 					<FreeLayoutTools {blocked} bind:busy={layoutBusy} {view} actions={session.actions} {frame} bind:picked bind:box />
 				</div>
 			{/if}
+			<TakeStrip {view} actions={session.actions} {segment} />
 			<Timeline {view} actions={session.actions} bind:this={timeline} bind:scrubbing />
 		</div>
 	{/if}
@@ -150,4 +181,5 @@
 	section { container-type: inline-size; }
 	@container (max-width: 21rem) { .count { display: none; } }
 	.stage-body { padding: clamp(0.75rem, 2vw, 2rem); }
+	.cover :global([data-picture]) { height: 100%; border: 0; }
 </style>

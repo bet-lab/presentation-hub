@@ -4,6 +4,7 @@ import type { EditorCommand, EditorView } from './editor.client.ts';
 import type { EditorSession } from './editor-session.client.ts';
 import type { DeckJson } from './format.wire.ts';
 import { duplicateSelection, layered, lifted, placeSegments, removeSelection, untouched, writing } from './segment-list.client.ts';
+import { stepTake } from './take-view.client.ts';
 
 // 주소에 선택이 남는다. 이 탭에서 문서를 새로 읽을 때만 같은 조작부로 초점을 되돌린다.
 const places = [
@@ -118,6 +119,9 @@ export function bindEditorKeys(
 			}
 			actions.cancel();
 			actions.choose([]);
+		} else if (!event.repeat && event.code === 'KeyV') {
+			event.preventDefault();
+			if (!lifted()) stepTake({ view: actions.current(), actions }, event.shiftKey ? -1 : 1);
 		} else if (!event.shiftKey && !event.repeat && event.code === 'KeyB') {
 			event.preventDefault();
 			if (actions.current().writable) run('addBeat');

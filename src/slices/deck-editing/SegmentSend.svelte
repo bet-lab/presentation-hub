@@ -16,6 +16,7 @@
 	import InspectorChoice from './InspectorChoice.svelte';
 	import type { DeckSaveState } from './save.client.ts';
 	import { matchesSearch } from './segment-list.client.ts';
+	import { keptCount } from './takes.client.ts';
 	import {
 		CHOSEN_CHANGED, clearReceived, currentDeck, deckChoices, openReceiver, placeOf, placesIn, RECEIVER_CHANGED, sendSegments, undoSent,
 		type DeckChoice, type Receiver, type SendWay, type Sent, type UndoResult
@@ -62,6 +63,8 @@
 	const letters = $derived(!!receiver && JSON.stringify(receiver.deck.type ?? null) !== JSON.stringify(now.type ?? null));
 	const asked = $derived(way === 'move' ? requests(ids) : 0);
 	const linked = $derived(partlyChosen(now, ids).length);
+	/** 고른 구간이 갖고 있는, 쓰지 않는 버전의 수 */
+	const spare = $derived(keptCount(now.segments.filter(({ id }) => ids.includes(id))));
 	/** 창이 닫히는 동안에도 내용은 그려져 있고, 옮긴 구간은 이 덱에 없는 것이 맞다. */
 	const gone = $derived(shown && !busy && !ids.every((id) => now.segments.some((row) => row.id === id)));
 	const ready = $derived(!!receiver && !gone && places.some(({ value }) => value === place));
@@ -288,6 +291,7 @@
 			{#if target && target.theme !== now.theme}<p class="text-muted-foreground">글꼴과 색은 받는 덱의 테마({target.theme})로 바뀝니다.</p>{/if}
 			{#if asked}<p class="text-muted-foreground">열린 요청 {asked}건은 원래 덱에 남습니다.</p>{/if}
 			{#if linked}<p class="text-muted-foreground">이어진 구간 {linked}개 가운데 일부입니다.</p>{/if}
+			{#if spare}<p class="text-muted-foreground" data-send-spare>쓰는 버전만 갑니다. 쓰지 않는 버전 {spare}개는 {way === 'move' ? '지워지고, 되돌리면 함께 돌아옵니다' : '이 덱에 남습니다'}.</p>{/if}
 			{#if message}<p role="alert" class="break-words text-destructive">{message}</p>{/if}
 			{#if to && !receiver && !opening}
 				<Button variant="outline" size="sm" class="justify-self-start {touch}" onclick={() => { if (to) void choose(to); }}>받는 덱 다시 읽기</Button>
