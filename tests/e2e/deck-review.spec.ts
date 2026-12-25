@@ -263,7 +263,7 @@ test('승인을 막는 까닭을 서버의 문장으로 보이고, 부탁할 글
 	const broken = await site.take('broken');
 	await writeFile(join(broken.root, 'scenes/sample-card/Scene.svelte'), '{#if}');
 	await broken.save();
-	await site.edit(null, 'cards', (deck) => changed(deck, { second: { props: { title: '라이브의 제목' } }, late: { props: { title: '라이브의 늦은 카드' } } }));
+	await site.edit(null, 'cards', (deck) => changed(deck, { second: { props: { title: '라이브의 제목' } }, late: { props: { title: '늦게 고친 라이브 카드' } } }));
 	await blocked('crossed', 'conflict', 'decks/cards/deck.json');
 	await blocked('mixed', 'both', '라이브 따라잡기');
 	await expect(row(page, 'late')).toContainText('라이브에서도 고침');

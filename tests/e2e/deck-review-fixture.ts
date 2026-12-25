@@ -78,7 +78,7 @@ export async function reviewSite(engine: 'chromium' | 'webkit' = 'chromium') {
 			},
 			/** 허브가 맡는 실험 */
 			async create(name: string) {
-				const base = (await gitIn(repo.root)('rev-parse', 'HEAD')).trim();
+				const { base }: { base: string } = await (await fetch(hub.url + '/api/experiments')).json();
 				const made = await send('/api/experiments', 'POST', JSON.stringify({ action: 'create', name, base }), { 'if-none-match': '*' });
 				if (!made.ok) throw new Error('실험을 만들지 못했다: ' + made.status + ' ' + await made.text());
 			},
