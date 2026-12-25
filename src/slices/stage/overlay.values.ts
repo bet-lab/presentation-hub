@@ -130,7 +130,10 @@ export class ChildOrder {
 
 const TEXT_LENGTH = 80;
 
-/** 요소가 보이는 글의 앞 80자. 빈칸은 하나로 줄이고 앞뒤는 떼어, 적어 둔 글과 화면의 글을 같은 꼴로 견준다 */
+/** 화면에 보이지 않는 글자를 뺀 글. 장면이 줄바꿈을 막거나 허락하려고 그릴 때 끼우는 것이라 내용의 글에는 없다 */
+export const withoutUnseen = (text: string): string => text.replace(/[\u00AD\u200B-\u200D\u2060]+/g, '');
+
+/** 요소가 보이는 글의 앞 80자. 보이지 않는 글자를 빼고 빈칸은 하나로 줄여, 적어 둔 글과 화면의 글을 같은 꼴로 견준다 */
 export class ElementText {
 	declare private readonly nominal: void;
 	private constructor(readonly text: string) {}
@@ -143,7 +146,7 @@ export class ElementText {
 
 	/** 화면이나 내용의 글. 빈 글이면 null 이다 */
 	static of(raw: string): ElementText | null {
-		const plain = raw.replace(/\s+/g, ' ').trim();
+		const plain = withoutUnseen(raw).replace(/\s+/g, ' ').trim();
 		// 80자가 못 되면 나누지 않는다. 진행도마다 화면의 글을 모두 읽는다
 		const text = plain.length <= TEXT_LENGTH ? plain : [...plain].slice(0, TEXT_LENGTH).join('').trimEnd();
 		return text === '' ? null : new ElementText(text);

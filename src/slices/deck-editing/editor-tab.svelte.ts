@@ -44,6 +44,16 @@ function showReshaped(actions: EditorActions, ids: string[], canvas: DeckJson['c
 	});
 }
 
+/** 에이전트 대화에 붙여 넣을 글을 담는다. */
+export async function copyReference(text: string) {
+	try {
+		await navigator.clipboard.writeText(text);
+		showResult('참조를 복사했습니다. 에이전트 대화에 붙여넣으세요.', { id: 'deck-clip' });
+	} catch {
+		showFailure('참조를 클립보드에 담지 못했습니다.', () => void copyReference(text));
+	}
+}
+
 /** 사본과 덱 id에 묶여 있다. 조회·저장 중에도 컴포넌트와 편집 중인 칸은 유지한다. */
 export function openEditorTab(read: () => EditorProps, controls: Controls) {
 	let snapshot = $state.raw<EditorSnapshot | null>(null);
@@ -126,6 +136,7 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 			session.dispose();
 			hideResult('deck-clip');
 			hideResult('deck-ratio');
+			hideResult('element-spread');
 			if (failure) clearFailure(failure);
 			if (dirty) read().ondirty?.(false);
 		};

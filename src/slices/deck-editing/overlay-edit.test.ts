@@ -222,6 +222,18 @@ describe('글을 따라가기', () => {
 			{ title: '다\n다' }, undefined, { title: '가\n나' })).toEqual([{ at: '/title', text: '다', size: 50, weight: 700 }]);
 	});
 
+	it('내용에 보이지 않는 글자가 있어도 적어 둔 글의 항목을 알아보고, 새 글에서는 그 글자를 뺀다', () => {
+		const before = { points: ['A', '데이터\u00AD센터', 'C'] };
+		const items: AdjustJson[] = [
+			{ at: '/points/1', text: '데이터센터', size: 40 },
+			{ at: '1/2', text: '데이터센터', tag: 'p', of: 3, size: 20 }
+		];
+		for (const item of items) {
+			expect(follow([item], { points: ['A', '고친\u200B 글', 'C'] }, undefined, before)).toEqual([{ ...item, text: '고친 글' }]);
+			expect(follow([item], { points: ['A', 'C'] }, { at: points, remove: 1 }, before)).toBeUndefined();
+		}
+	});
+
 	it('자식 차례가 목록의 항목이면 그 항목의 차례와 형제 수, 글을 따라 적고, 항목을 지우면 값도 지운다', () => {
 		const order: AdjustJson = { at: '1/2', text: 'B', tag: 'p', of: 3, size: 20 };
 		// 같은 글이 제목에도 있다
@@ -300,7 +312,7 @@ describe('글을 따라가기', () => {
 describe('같은 장면에 퍼뜨리기', () => {
 	const values = { size: 44 };
 	const spread = (deck: DeckJson, ids: string[], place: AdjustJson, next: Omit<AdjustJson, 'at'> | null = values) =>
-		adjusts(apply(deck, { kind: 'spreadAdjust', id: 'a', ids, place, values: next }));
+		adjusts(apply(deck, { kind: 'spreadAdjust', id: 'a', ids, items: [{ place, values: next }] }));
 
 	it('목록의 항목은 받는 구간의 글을 적고, 그 항목이 없는 구간은 건너뛴다', () => {
 		const deck = deckOf([
@@ -335,9 +347,9 @@ describe('같은 장면에 퍼뜨리기', () => {
 		const deck = deckOf([
 			lined('a', { adjust: [{ ...place, size: 44 }] }), lined('b'), lined('c', { adjust: [{ ...place, text: 'X', weight: 700 }] }), lined('d', { adjust: two })
 		]);
-		const changed = apply(deck, { kind: 'spreadAdjust', id: 'a', ids: ['b', 'c', 'd'], place, values });
+		const changed = apply(deck, { kind: 'spreadAdjust', id: 'a', ids: ['b', 'c', 'd'], items: [{ place, values }] });
 		expect(adjusts(changed)).toEqual([deck.segments[0]?.adjust, [open], [open], [...two, open]]);
-		expect(adjusts(apply(changed, { kind: 'spreadAdjust', id: 'a', ids: ['b', 'c', 'd'], place, values: null })))
+		expect(adjusts(apply(changed, { kind: 'spreadAdjust', id: 'a', ids: ['b', 'c', 'd'], items: [{ place, values: null }] })))
 			.toEqual([deck.segments[0]?.adjust, undefined, undefined, two]);
 		// 같은 차례라도 태그가 다르면 다른 요소다
 		const heading: AdjustJson[] = [{ at: '1/2', tag: 'h2', size: 60 }];
@@ -372,6 +384,17 @@ describe('같은 장면에 퍼뜨리기', () => {
 		expect(spread(deck, ['b'], place, null)[1]).toBeUndefined();
 	});
 
+	it('여러 요소의 값을 한 번에 적고, 되돌리기 한 번에 모두 걷는다', () => {
+		const deck = deckOf([
+			lined('a', { part: 'own' }), lined('b', { props: content({ points: ['X', 'Y'] }), adjust: [{ at: points, size: 64 }, { at: '/title', size: 60 }] }), lined('c', { part: 'own' })
+		]);
+		const op: EditJson = { kind: 'spreadAdjust', id: 'a', ids: ['b', 'c'], items: [
+			{ place: { at: points }, values }, { place: { at: '/points/1', text: 'B' }, values: { move: [3, 4] } }
+		] };
+		const own = [{ at: points, size: 44 }, { at: '/points/1', text: 'B', move: [3, 4] }];
+		expect(adjusts(apply(deck, op))).toEqual([own, [{ at: points, size: 44 }, { at: '/title', size: 60 }, { at: '/points/1', text: 'Y', move: [3, 4] }], own]);
+	});
+
 	it('이어진 구간에는 하나만 골라도 함께 적는다', () => {
 		const deck = deckOf([lined('a', { part: 'own' }), lined('b', { part: 'pair' }), lined('c', { part: 'pair' }), lined('d', { part: 'own' })]);
 		const place = { at: '/points/1', text: 'B' };
@@ -382,12 +405,13 @@ describe('같은 장면에 퍼뜨리기', () => {
 
 	it('장면이나 장면 판이 다른 구간, 없거나 겹친 구간, 틀린 값은 거절한다', () => {
 		const deck = deckOf([lined('a'), lined('b'), segment('other'), lined('old', { scene: 'gone' })]);
-		const op = (ids: string[]): EditJson => ({ kind: 'spreadAdjust', id: 'a', ids, place: { at: '/title' }, values });
+		const op = (ids: string[]): EditJson => ({ kind: 'spreadAdjust', id: 'a', ids, items: [{ place: { at: '/title' }, values }] });
 		expect(refuse(deck, op(['b', 'other']))).toEqual(['other-scene']);
 		expect(refuse(deck, op(['old']))).toEqual(['other-scene']);
 		expect(refuse(deck, op(['nope']))).toEqual(['segment-not-found']);
 		expect(refuse(deck, op(['b', 'b']))).toEqual(['repeated-segment']);
-		expect(refuse(deck, { kind: 'spreadAdjust', id: 'a', ids: ['b'], place: { at: '/title' }, values: { size: 1000 } })).toHaveLength(1);
+		expect(refuse(deck, { kind: 'spreadAdjust', id: 'a', ids: ['b'], items: [{ place: { at: '/title' }, values: { size: 1000 } }] })).toHaveLength(1);
+		expect(refuse(deck, { kind: 'spreadAdjust', id: 'a', ids: ['b'], items: [] })).toEqual(['edit-shape']);
 		const older = deckOf([lined('a', { sceneVersion: 1 }), lined('b')]);
 		const newer = { scenes: scenes.scenes.map((one) => ({ ...one, version: 2 })) };
 		const mixed = { ...older, segments: older.segments.map((one, index) => ({ ...one, sceneVersion: index + 1 })) };
@@ -411,7 +435,7 @@ it('값이 없는 덱에서는 어떤 편집도 덧씌운 값의 열쇠를 만�
 	const ops: EditJson[] = [
 		{ kind: 'setProps', id: 'a', props: content({ points: ['B', 'C'] }), list: { at: points, remove: 0 } },
 		{ kind: 'swapScene', id: 'a', scene: 'lines--night' }, { kind: 'setAdjust', id: 'a', adjust: [] },
-		{ kind: 'spreadAdjust', id: 'a', ids: ['b'], place: { at: '/title' }, values: null },
+		{ kind: 'spreadAdjust', id: 'a', ids: ['b'], items: [{ place: { at: '/title' }, values: null }] },
 		{ kind: 'setDeck', theme: 'night' }, { kind: 'setNotes', id: 'c', notes: '노트' }, { kind: 'move', ids: ['c'], index: 0 }
 	];
 	for (const op of ops) expect(formatDeck(apply(deck, op)), op.kind).not.toMatch(/"(?:adjust|type|fit)"/);

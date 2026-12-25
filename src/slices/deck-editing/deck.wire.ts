@@ -544,7 +544,7 @@ const warningJson = (warning: DeckWarning): DeckIssueJson => {
 		return issue(
 			'adjust-field-missing',
 			[...segmentAt(warning.segment), 'adjust', warning.item.index, 'at'],
-			'가리키는 칸이나 항목이 이 구간의 props 에 없어 이 값은 걸리지 않는다. at 을 고치거나 항목을 지운다'
+			'고친 글이나 그림이 이 구간에 없어 그 값이 쓰이지 않는다. 「고친 요소」에서 되돌리거나 adjust 의 at 을 고친다'
 		);
 	}
 	if (warning instanceof PartCanvasDiffers) {

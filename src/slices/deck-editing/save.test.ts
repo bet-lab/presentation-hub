@@ -350,12 +350,57 @@ it('장면이 바뀌면 덱 태그가 같아도 다시 연다. 편집 중이면 
 	expect(tab.history).toHaveLength(2);
 	tab.save.confirm('setDeck', deck('편집'));
 	await tab.save.refresh('scenes');
-	const choice = tab.choice;
 	await tab.save.retry();
-	await tab.save.overwrite(choice);
 	expect(tab.writes).toEqual([]);
 	await tab.save.overwrite(tab.choice);
 	expect(tab.writes).toEqual([[tag('a'), 'setDeck', formatDeck(deck('편집'))]]);
+});
+
+it('보고 있던 판이 그대로면 다시 읽어도 그 확인이 남는다. 판이나 장면이 바뀌거나 더 고치면 새로 고른다', async () => {
+	const tab = await opened();
+	const outside = () => revision('b', deck('바깥'));
+	tab.save.confirm('move', deck('내 것'));
+	tab.responses.push(outside());
+	await tab.save.refresh();
+	const seen: number[] = [tab.choice];
+	// 다른 덱이 저장되거나 연결이 돌아올 때마다 같은 판을 다시 읽는다.
+	tab.responses.push(outside(), outside());
+	await tab.save.refresh();
+	await tab.save.retry();
+	expect(tab.choice).toBe(seen[0]);
+	expect(tab.save.outside(tab.choice)).toEqual({ before: deck(), after: deck('바깥') });
+
+	tab.responses.push(outside());
+	await tab.save.refresh('scenes');
+	seen.push(tab.choice);
+	tab.save.confirm('setNotes', deck('더 고침'));
+	seen.push(tab.choice);
+	tab.responses.push(revision('c', deck('바깥 2')));
+	await tab.save.refresh();
+	seen.push(tab.choice);
+	expect(new Set(seen).size).toBe(4);
+	for (const old of seen.slice(0, -1)) await tab.save.overwrite(old);
+	expect(tab.writes).toEqual([]);
+	tab.responses.push(saved('d'));
+	await tab.save.overwrite(tab.choice);
+	expect(tab.writes).toEqual([[tag('c'), 'move,setNotes', formatDeck(deck('더 고침'))]]);
+});
+
+it('같은 판을 다시 읽는 동안에는 확인을 받지 않는다', async () => {
+	const tab = await opened();
+	tab.save.confirm('move', deck('내 것'));
+	tab.responses.push(revision('b', deck('바깥')));
+	await tab.save.refresh();
+	const { choice } = tab;
+	const late = Promise.withResolvers<Response>();
+	tab.responses.push(late.promise);
+	const reading = tab.save.refresh();
+	expect(tab.view).toMatchObject({ conflict: null, error: null });
+	await tab.save.overwrite(choice);
+	late.resolve(revision('b', deck('바깥')));
+	await reading;
+	expect(tab.writes).toEqual([]);
+	expect(tab.choice).toBe(choice);
 });
 
 it('422와 작업 사본의 쓰기 중지 동안 입력을 보존하고 재확인한 권한으로만 보낸다', async () => {
