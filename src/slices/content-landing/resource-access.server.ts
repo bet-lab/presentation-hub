@@ -34,7 +34,7 @@ export type Access = { writable: boolean; held: 'live' | 'experiment' | null };
 type Reader = {
 	/** 실패했을 때 로그에 적을 조회의 종류다. */
 	kind: string;
-	/** 목록을 읽기 시작한 때의 변경 알림 판이다. */
+	/** 요청이 온 때의 변경 알림 판이다. */
 	revision?(): string | undefined;
 	readOnly(root: string): Promise<Response>;
 	committed(site: Site, access: Access): Promise<Response>;
@@ -101,11 +101,12 @@ export function createResourceAccess(o: Service) {
 
 	/** GET은 복구나 인수를 하지 않는다. 훅이 사라진 라이브도 처음 고정한 핸들로 읽는다. 기다리다 끊긴 요청은 읽지 않는다. */
 	async function read({ signal }: Request, name: string | undefined, reader: Reader) {
+		// 조회를 끝낸 뒤의 판을 붙이면 그 사이에 온 변경까지 읽었다고 오인한다. 차례를 기다린 뒤의 판도 쓰지 않는다. 화면이 함께 보낸
+		// 다른 조회는 먼저 답을 받아, 기다리는 동안 온 변경을 담지 못했을 수 있다.
+		const revision = reader.revision?.();
 		const opened = await o.openingWriter;
 		if (opened === undefined) return unavailable();
 		return inWriteQueue(() => withFailureLog(reader.kind, async () => {
-			// 조회를 끝낸 뒤의 판을 붙이면 그 사이에 온 변경까지 읽었다고 오인한다.
-			const revision = reader.revision?.();
 			const response = await inspect(opened, name, reader);
 			if (revision) response.headers.set('X-Hub-Event-Revision', revision);
 			return response;
