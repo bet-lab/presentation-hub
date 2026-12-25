@@ -53,7 +53,7 @@ describe('발표 화면의 단추', () => {
 		const button = presenter(h);
 		// jsdom 은 포인터의 자리를 모르므로 :hover 를 흉내 낸다
 		const real = button.matches.bind(button);
-		button.matches = (selector: string) => selector === ':hover' || real(selector);
+		Object.assign(button, { matches: (selector: string) => selector === ':hover' || real(selector) });
 		move(1);
 		h.fire(2500);
 		expect(shown(h)).toHaveLength(2);
