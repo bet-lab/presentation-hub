@@ -29,7 +29,7 @@ type Service = {
 	localOrigin?: string;
 	experiments?: ReturnType<typeof createExperimentService>;
 	land(tx: WriteTransaction, live: WriterCheckout, branch: string, commit: string, expected: string): Promise<Response>;
-	/** 라이브와 실험에서 다르게 고친 구간이 있으면 합칠 수 없는 까닭이다. */
+	/** 합치면 화면에 보인 것과 다른 결과가 나오거나 충돌하는 까닭이다. 없으면 null이다. */
 	crossed(tree: ManagedExperiment, live: string, commit: string): Promise<string | null>;
 	storage(live: WriterCheckout): boolean;
 	remote: string | null;

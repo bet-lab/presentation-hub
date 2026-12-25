@@ -107,18 +107,21 @@ async function tryMerge(root: string, base: string, { live, head }: Commits) {
 	return commit !== null && changesOf(root, base, commit);
 }
 
-/** use가 없으면 덱 파일이 바뀐 덱만 본다. trial이면 반영과 같은 방법으로 합쳐 보고 그 덱까지 읽는다. */
+/** side가 바꾼 파일 가운데 other와 결과가 다른 것이다. */
+const apartFrom = (side: Map<string, Change>, other: Map<string, Change>) => [...side].filter(([path, { after }]) => {
+	const against = other.get(path);
+	return !against || !sameFile(against.after, after);
+}).map(([path]) => path);
+
+/** trial이면 반영과 같은 방법으로 합쳐 보고 그 덱까지 읽는다. */
 export async function compareCommits(
-	root: string, commits: Commits, ports: ReviewPorts, { use, trial = false }: { use?: SceneUse; trial?: boolean }
+	root: string, commits: Commits, ports: ReviewPorts, { use, trial }: { use: SceneUse; trial: boolean }
 ): Promise<Comparison> {
 	const { base, joined } = await related(root, commits);
 	const [ours, theirs, merged] = await Promise.all([
 		changesOf(root, base, commits.head), changesOf(root, base, commits.live), trial ? tryMerge(root, base, commits) : null
 	]);
-	const apart = [...ours].filter(([path, { after }]) => {
-		const other = theirs.get(path);
-		return !other || !sameFile(other.after, after);
-	}).map(([path]) => path);
+	const [apart, lone] = [apartFrom(ours, theirs), apartFrom(theirs, ours)];
 	const crossed = new Set(apart.filter((path) => theirs.has(path)));
 	/** 합쳐 본 커밋의 파일이다. 거기서 바뀌지 않았으면 조상의 것이다. */
 	const result = (path: string) => {
@@ -134,15 +137,20 @@ export async function compareCommits(
 		}
 	}
 
-	const shared = use ? apart : [];
-	const sources = shared.filter((path) => path.startsWith('scenes/'));
-	const owners = await use?.(sources);
-	const scenes = new Map(sources.map((path, i) => [path, owners?.[i] ?? [path.split('/')[1]]]));
-	const themes = new Map(shared.flatMap((path) => {
+	const paths = [...new Set([...apart, ...lone])];
+	const sources = paths.filter((path) => path.startsWith('scenes/'));
+	const owners = await use(sources);
+	const scenes = new Map(sources.map((path, i) => [path, owners[i] ?? [path.split('/')[1]]]));
+	const themes = new Map(paths.flatMap((path) => {
 		const id = /^themes\/([^/]+)\//.exec(path)?.[1];
-		return id ? [[path, id]] : [];
+		return id ? [[path, [id]]] : [];
 	}));
-	const all = scenes.size || themes.size ? await deckFiles(root, commits.head, ['decks']) : new Map<string, File>();
+	const reach = (owned: Map<string, string[]>) => {
+		const [own, other] = [apart, lone].map((paths) => new Set(paths.flatMap((path) => owned.get(path) ?? [])));
+		return new Map([...own].map((id) => [id, other.has(id)]));
+	};
+	const touched = { scenes: reach(scenes), themes: reach(themes) };
+	const all = touched.scenes.size || touched.themes.size ? await deckFiles(root, commits.head, ['decks']) : new Map<string, File>();
 	const ids = new Set([...all.keys(), ...apart.flatMap((path) => deckId(path) ?? [])]);
 	const sides = [...ids].sort().map((id) => {
 		const [own, other] = [ours.get(deckFile(id)), theirs.get(deckFile(id))];
@@ -156,7 +164,6 @@ export async function compareCommits(
 	});
 
 	const opened = await openDecks(root, sides.flatMap(({ base, now, next, merged }) => [base, now, next, merged]), ports);
-	const touched = { scenes: new Set([...scenes.values()].flat()), themes: new Set(themes.values()) };
 	const decks: DeckChange[] = [];
 	const reached = { scenes: new Set<string>(), themes: new Set<string>() };
 	const texts: string[] = [];
@@ -180,7 +187,7 @@ export async function compareCommits(
 		const [id, hash, theme] = [deckId(path), mediaHash(path), themes.get(path)];
 		if (id) return listed.has(id);
 		if (hash) return texts.some((text) => text.includes('media:' + hash));
-		if (theme) return reached.themes.has(theme);
+		if (theme) return theme.some((id) => reached.themes.has(id));
 		return !!scenes.get(path)?.some((scene) => reached.scenes.has(scene));
 	};
 	return {

@@ -8,7 +8,7 @@ const segment = (id: string, more: object = {}): Segment => ({ id, scene: 'title
 const deck = (...segments: Segment[]): Deck => ({ title: '책', canvas: { w: 1280, h: 720 }, theme: 'plain', segments });
 const [a, b, c] = ['a', 'b', 'c'].map((id) => segment(id));
 const text = (id: string, title: string) => segment(id, { props: { title } });
-const untouched = { scenes: new Set<string>(), themes: new Set<string>() };
+const untouched = { scenes: new Map<string, boolean>(), themes: new Map<string, boolean>() };
 
 /** 옮긴 구간과 덱 설정을 고르는 일은 편집 슬라이스의 몫이라 여기서는 시험이 정한다. */
 const compare = (sides: Partial<DeckSides>, touched = untouched, moved: string[] = [], settings: string[] = [], stray: string[] = []) => deckChange(
@@ -75,15 +75,15 @@ describe('바뀐 구간', () => {
 
 	it('장면 코드와 테마가 바뀌면 글이 그대로인 구간도 싣고, 그 장면을 쓰지 않는 구간은 뺀다', () => {
 		const base = deck(a, segment('b', { scene: 'chart' }));
-		expect(brief(compare({ base, now: base, next: base }, { ...untouched, scenes: new Set(['chart']) })))
+		expect(brief(compare({ base, now: base, next: base }, { ...untouched, scenes: new Map([['chart', false]]) })))
 			.toEqual([['b', 'changed', 'code', false]]);
-		const themed = compare({ base, now: base, next: base }, { ...untouched, themes: new Set(['plain']) });
+		const themed = compare({ base, now: base, next: base }, { ...untouched, themes: new Map([['plain', false]]) });
 		expect(themed?.theme).toBe(true);
 		expect(brief(themed)).toEqual([['a', 'changed', 'theme', false], ['b', 'changed', 'theme', false]]);
 	});
 
 	it('장면 코드만 바뀐 구간을 라이브에서 지웠으면 합친 뒤에도 없으므로 뺀다', () => {
-		expect(compare({ base: deck(a, b), now: deck(b), next: deck(a, b) }, { ...untouched, scenes: new Set(['title']) })
+		expect(compare({ base: deck(a, b), now: deck(b), next: deck(a, b) }, { ...untouched, scenes: new Map([['title', false]]) })
 			?.segments.map(({ id }) => id)).toEqual(['b']);
 	});
 });
@@ -102,6 +102,20 @@ describe('양쪽에서 고친 구간', () => {
 	it('같은 id의 새 구간을 다르게 더했다', () => {
 		expect(brief(compare({ base, now: deck(a, b, text('c', '라이브')), next: deck(a, b, text('c', '실험')) })))
 			.toEqual([['c', 'added', '', true]]);
+	});
+});
+
+describe('양쪽에서 고친 장면 코드와 테마', () => {
+	const base = deck(a, segment('b', { scene: 'chart' }), c);
+	it('라이브도 다르게 고친 장면의 구간만 막고, 지운 구간과 다른 장면의 구간은 막지 않는다', () => {
+		const next = deck(text('a', '실험'), base.segments[1]);
+		expect(brief(compare({ base, now: base, next }, { ...untouched, scenes: new Map([['title', true], ['chart', false]]) })))
+			.toEqual([['a', 'changed', 'props,code', true], ['b', 'changed', 'code', false], ['c', 'removed', '', false]]);
+	});
+
+	it('라이브도 다르게 고친 테마면 그 덱에 실린 구간을 모두 막는다', () => {
+		expect(brief(compare({ base, now: base, next: base }, { ...untouched, themes: new Map([['plain', true]]) })))
+			.toEqual(['a', 'b', 'c'].map((id) => [id, 'changed', 'theme', true]));
 	});
 });
 

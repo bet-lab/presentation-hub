@@ -48,10 +48,28 @@ function mergeBlocks({ base, decks, conflict }: Comparison, owner: Owner): Chang
 	];
 }
 
-/** 합치는 차례에서 다시 본다. 비교와 같은 말로 알리고, 막을 까닭이 없으면 null이다. */
-export async function bothProblem(root: string, commits: { live: string; head: string }, owner: Owner, review: ReviewPorts) {
-	const found = await compareCommits(root, commits, review, { trial: true });
-	return mergeBlocks(found, owner)[0]?.message ?? null;
+type Target = { root: string; name: string; live: string; head: string };
+
+async function compare({ root, name, live, head }: Target, review: ReviewPorts, trial: boolean) {
+	let failed = false;
+	const found = await compareCommits(root, { live, head }, review, {
+		trial,
+		use: async (paths) => {
+			// 작업 공간을 열지 못해도 덱의 변경은 보인다.
+			const build = await review.build(name, paths).catch(() => null);
+			failed = build?.failed ?? false;
+			return build?.scenes ?? [];
+		}
+	});
+	return { ...found, failed };
+}
+
+/**
+ * 합치는 차례에서 다시 본다. 비교와 같은 말로 알리고, 막을 까닭이 없으면 null이다.
+ * 쓰기 차례 안에서 작업 공간을 연다. 덱 저장도 그렇게 하며, 작업 공간을 여는 쪽은 쓰기 차례를 기다리지 않는다.
+ */
+export async function bothProblem(target: Target, owner: Owner, review: ReviewPorts) {
+	return mergeBlocks(await compare(target, review, true), owner)[0]?.message ?? null;
 }
 
 export function createExperimentChanges(o: Service) {
@@ -119,16 +137,9 @@ export function createExperimentChanges(o: Service) {
 		const seen = await look(request, name);
 		if (seen instanceof Response) return seen;
 		const { root, live, head, tag, owner, blocks, resolving } = seen;
-		let failed = false;
-		const use = async (paths: readonly string[]) => {
-			// 작업 공간을 열지 못해도 덱의 변경은 보인다.
-			const build = await review.build(name, paths).catch(() => null);
-			failed = build?.failed ?? false;
-			return build?.scenes ?? [];
-		};
 		// 따라잡는 동안의 충돌은 이미 푸는 중이다.
 		const trial = !!tag && !resolving;
-		const found = await compareCommits(root, { live, head }, review, { use, trial });
+		const { failed, ...found } = await compare({ root, name, live, head }, review, trial);
 		if (failed) blocks.push({ code: 'build', message: blockMessages.build[owner] });
 		if (trial) blocks.push(...mergeBlocks(found, owner));
 		const { base, decks, outside } = found;

@@ -74,8 +74,8 @@ export type DeckSides = {
 	now: Deck | null;
 	next: Deck | null;
 };
-/** 덱 파일 밖에서 바뀐 것이다. */
-export type Touched = { scenes: ReadonlySet<string>; themes: ReadonlySet<string> };
+/** 실험이 파일을 바꾼 장면과 테마다. 라이브도 그 장면이나 테마를 다르게 고쳤으면 값이 참이다. */
+export type Touched = { scenes: ReadonlyMap<string, boolean>; themes: ReadonlyMap<string, boolean> };
 type Difference = (before: Deck | null, after: Deck) => { moved: string[]; settings: string[] };
 
 /** 열쇠를 적은 차례만 다른 값은 같은 글이 된다. */
@@ -146,6 +146,7 @@ export function deckChange(
 	const own = base && next ? difference(base, next) : { moved: [], settings: [] };
 	const apart = now && next ? difference(now, next) : null;
 	const theme = next !== null && touched.themes.has(next.theme);
+	const themed = next !== null && !!touched.themes.get(next.theme);
 
 	const segments = [...new Set([...trial.keys(), ...old.keys(), ...stray])].flatMap((key): SegmentChange[] => {
 		const from = old.get(key)?.segment;
@@ -169,11 +170,13 @@ export function deckChange(
 			...(left.length ? left : texts),
 			...(touched.scenes.has(next.segment.scene) ? ['code' as const] : []), ...(theme ? ['theme' as const] : [])
 		];
+		// 두 수정이 섞인 장면이나 테마는 어느 쪽 화면에도 없던 그림이다.
+		const mixed = themed || !!touched.scenes.get(next.segment.scene);
 		const moved = own.moved.includes(key) && (crossed || apart?.moved.length !== 0);
 		if (!added && !causes.length && !moved && !crossed) return [];
 		return [{
 			id: key, kind: added ? 'added' : causes.length || !moved ? 'changed' : 'moved', moved, causes,
-			both: crossed || (edited && !same(from, now?.segment)), now, next
+			both: crossed || mixed || (edited && !same(from, now?.segment)), now, next
 		}];
 	});
 	// 지운 구간은 라이브에서 있던 자리 바로 앞에 둔다.

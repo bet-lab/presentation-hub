@@ -233,6 +233,43 @@ describe('승인', () => {
 		expect(await tip(git)).toBe(body.live);
 	}, 60_000);
 
+	const lined = (first: string, last: string) => '<!--' + first + '-->\n' + '<p>1</p>\n'.repeat(8) + '<!--' + last + '-->\n';
+	const [code, axis, theme] = ['scenes/title/Scene.svelte', 'scenes/shared/axis.ts', 'themes/paper/theme.css'];
+	const drawn = deck(segment('a'), segment('b', 'b', { scene: 'chart' }));
+	it.each([
+		['같은 장면 파일', { [code]: lined('실험', '1') }, { [code]: lined('1', '라이브') }, [['a', 'changed', 'code', true]]],
+		['한 장면이 쓰는 다른 파일', { [code]: lined('실험', '1') }, { [axis]: '2;\n' }, [['a', 'changed', 'code', true]]],
+		['한 테마의 다른 파일', { [theme]: ':root{color:red}\n' }, { 'themes/paper/more.css': 'p{}\n' },
+			[['a', 'changed', 'theme', true], ['b', 'changed', 'theme', true]]]
+	])('%s을 양쪽에서 다르게 고쳤으면 줄이 겹치지 않아도 그 구간을 막는다', async (_, next, now, expected) => {
+		const { edit, changes, post, tip, git, commitLive, build, checked } = await openChanges(
+			{ ...drawn, theme: 'paper' }, { [code]: lined('1', '1'), [axis]: '1;\n', [theme]: ':root{}\n' }
+		);
+		build.uses = { [code]: ['title'], [axis]: ['title'] };
+		await edit(next);
+		await commitLive(now);
+		const body = await changes();
+		expect(rows(body)).toEqual(expected);
+		expect(codes(body)).toEqual(['both']);
+		expect(await post('land', body.tag)).toMatchObject({ status: 409, body: { message: body.blocks[0].message } });
+		expect(await tip(git)).toBe(body.live);
+		expect(checked).toEqual([]);
+	}, 60_000);
+
+	it('라이브만 고친 장면과 양쪽이 같은 내용으로 고친 장면은 막지 않는다', async () => {
+		const { edit, changes, post, git, commitLive, build } = await openChanges(drawn, { [code]: lined('1', '1'), 'scenes/chart/Scene.svelte': '1\n' });
+		build.uses = { [code]: ['title'], 'scenes/chart/Scene.svelte': ['chart'] };
+		const next = format(deck(segment('a', '실험'), segment('b', 'b', { scene: 'chart' })));
+		await edit({ [path]: next, 'scenes/chart/Scene.svelte': '함께\n' });
+		await commitLive({ [code]: lined('1', '라이브'), 'scenes/chart/Scene.svelte': '함께\n' });
+		const body = await changes();
+		expect(rows(body)).toEqual([['a', 'changed', 'props', false]]);
+		expect(codes(body)).toEqual([]);
+		expect(body.outside).toEqual([]);
+		expect((await post('land', body.tag)).status).toBe(200);
+		expect([await git('show', 'HEAD:' + path), await git('show', 'HEAD:' + code)]).toEqual([next, lined('1', '라이브')]);
+	}, 60_000);
+
 	it('노트를 다른 멈춤점으로 옮긴 구간을 라이브에서도 고쳤으면 거절한다', async () => {
 		const beats = (...notes: (string | undefined)[]) => ({ beats: [{ at: 0.5, notes: notes[0] }, { at: 1, notes: notes[1] }] });
 		const { edit, changes, post, tip, git, commitLive } = await openChanges(deck(segment('a', 'a', beats('말')), segment('b')));

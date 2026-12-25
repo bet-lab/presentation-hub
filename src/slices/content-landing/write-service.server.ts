@@ -422,7 +422,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		authorize: (apply) => authorized(apply, () => readOnly('이 작업 공간은 읽기 전용입니다.'), uncertain),
 		storage: (live) => separateStorage(live, roots, ports.cleanup),
 		land: (tx, live, branch, commit, expected) => landing.apply({ branch }, live, tx, async () => ({ commit }), expected),
-		crossed: async ({ root, owner }, live, head) => ports.review ? bothProblem(root, { live, head }, owner, ports.review) : null,
+		crossed: async ({ root, name, owner }, live, head) => ports.review ? bothProblem({ root, name, live, head }, owner, ports.review) : null,
 		changed: (name) => {
 			ports.library?.workspaceChanged(name);
 			ports.decks?.workspaceChanged(name);
