@@ -102,6 +102,34 @@ describe('명령의 구간 연산', () => {
 		]);
 	});
 
+	const tooBig = (id: string) => ({ ok: false, message:
+		`고친 ${id} 덱이 512 KiB를 넘어 저장할 수 없으므로 고치지 않았습니다. 구간을 줄이거나 다른 덱으로 나누세요.` });
+	/** 한글은 한 글자가 3바이트라 글자 수로는 한도 안이다. */
+	const heavy = (letters: number) => row('a', { notes: '가'.repeat(letters) });
+
+	it('한도 바로 아래의 덱은 UTF-8 바이트로 세어 더 키우지 않는다', () => {
+		const near = deckOf('talk', [heavy(100_000), row('b')]);
+		expect(run(['a'], { kind: 'dup' }, near)).toEqual(tooBig('talk'));
+		expect(run(['b'], { kind: 'dup' }, near)).toMatchObject({ ok: true });
+	});
+
+	it('한도를 이미 넘은 덱에서는 지우고 순서를 바꾸고 옮겨 뺄 수 있고 키우지는 않는다', () => {
+		const over = deckOf('talk', [heavy(200_000), row('b'), row('c')]);
+		expect(run(['b'], { kind: 'rm' }, over)).toMatchObject({ ok: true });
+		expect(run(['c'], { kind: 'mv', place: 'first' }, over)).toMatchObject({ ok: true });
+		expect(passSegments(file(over), file(other()), ['b'], { place: 'last', redraw: false, move: true }, scenes, counter()))
+			.toMatchObject({ ok: true });
+		expect(run(['b'], { kind: 'dup' }, over)).toEqual(tooBig('talk'));
+	});
+
+	it('받는 덱이 한도를 넘게 되면 옮기기도 복사도 두 덱 모두 만들지 않는다', () => {
+		const from = deckOf('talk', [heavy(100_000), row('b')]);
+		const full = deckOf('other', [row('x', { notes: '나'.repeat(100_000) })]);
+		for (const move of [true, false]) {
+			expect(passSegments(file(from), file(full), ['a'], { place: 'last', redraw: false, move }, scenes, counter())).toEqual(tooBig('other'));
+		}
+	});
+
 	it('덱에 잘못이 있으면 고치지 않고, 선언이 없는 장면은 저장을 먼저 권하되 그 구간은 지울 수 있다', () => {
 		const broken = editSegments({ id: 'talk', text: '{"v":1' }, ['a'], { kind: 'dup' }, scenes, counter());
 		expect(broken).toMatchObject({ ok: false, message: expect.stringMatching(/^talk 덱에 잘못이 있어 고치지 않았습니다\. hub deck check talk로 확인하세요\./) });

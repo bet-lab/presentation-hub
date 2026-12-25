@@ -4,6 +4,7 @@ import { applyEdit, copySegments, type EditJson } from './edit.client.ts';
 import { partlyChosen, placeClip } from './editor-clipboard.client.ts';
 import { formatDeck, type DeckJson } from './format.wire.ts';
 import type { SceneMetaListJson } from './ports.ts';
+import { fitsRequest } from './save-api.wire.ts';
 import type { Place } from './segment-send.client.ts';
 
 export type { Place };
@@ -42,9 +43,17 @@ function absent({ id, segments }: DeckJson, wanted: readonly string[]) {
 const landing = (segments: DeckJson['segments'], place: Place) =>
 	place === 'first' ? 0 : place === 'last' ? segments.length : segments.findIndex(({ id }) => id === place.after) + 1;
 
+const size = (text: string) => new TextEncoder().encode(text).length;
+
+/** 저장할 수 없는 크기로는 키우지 않는다. 이미 넘은 덱은 줄이거나 차례를 바꿀 수 있다. */
 function apply(deck: DeckJson, op: EditJson, scenes: SceneMetaListJson) {
 	const done = applyEdit(deck, op, scenes);
-	return done.ok ? { ok: true as const, text: formatDeck(done.deck) } : refused(done.errors[0]?.message ?? `${deck.id} 덱을 고칠 수 없습니다.`);
+	if (!done.ok) return refused(done.errors[0]?.message ?? `${deck.id} 덱을 고칠 수 없습니다.`);
+	const text = formatDeck(done.deck);
+	if (!fitsRequest(text) && size(text) > size(formatDeck(deck))) {
+		return refused(`고친 ${deck.id} 덱이 512 KiB를 넘어 저장할 수 없으므로 고치지 않았습니다. 구간을 줄이거나 다른 덱으로 나누세요.`);
+	}
+	return { ok: true as const, text };
 }
 
 export function editSegments(
