@@ -1,5 +1,5 @@
 <!--
-	명령 팔레트. 페이지, 덱, 장면, 참고를 한곳에서 찾는다. 페이지를 고르면 그 페이지로 가고, 덱을 고르면 그 덱을 편집 화면에서 열고,
+	명령 팔레트. 페이지, 동작, 덱, 장면, 참고, 테마를 한곳에서 찾는다. 동작은 틀이 지어 넘기고(palette-actions.svelte.ts), 고르면 닫은 뒤 한다. 페이지를 고르면 그 페이지로 가고, 덱을 고르면 그 덱을 편집 화면에서 열고,
 	장면을 고르면 그 장면을 고른 장면 화면으로 간다(장면 화면에 있어도 고른 장면이 바뀐다).
 	덱과 참고 목록은 팔레트가 열릴 때마다 받는다. 받는 동안과 받지 못했을 때는 그 묶음에 그렇다고 적은 줄을 두고, 실패한 줄을 고르면
 	닫지 않고 다시 받는다. 이 줄은 찾는 말과 상관없이 남으므로, 「찾는 것이 없습니다」는 모든 목록을 받은 뒤에만 나온다. 앞서 받은 목록이 있으면 그대로 두고 조용히 다시 받는다.
@@ -18,8 +18,9 @@
 	import * as Command from '$hub-ui/ui/command/index.ts';
 	import { useSidebar } from '$hub-ui/ui/sidebar/index.ts';
 	import { PAGE_ICONS } from './page-icons.svelte.ts';
-	import { LIBRARY, SCENES, PAGES, type HubPage } from './pages.values.ts';
-	import { readPaletteCatalog, type PaletteItem } from './palette-items.wire.ts';
+	import { LIBRARY, SCENES, PAGES, THEMES, type HubPage } from './pages.values.ts';
+	import type { PaletteAction } from './palette-actions.svelte.ts';
+	import { readPaletteCatalog, type PaletteItem, type PaletteTheme } from './palette-items.wire.ts';
 	import { statusOf, type ListState } from './palette-lists.values.ts';
 	import { paletteScore } from './palette-search.values.ts';
 	import { loadPaletteDecks } from './palette-decks.client.ts';
@@ -29,12 +30,15 @@
 
 	let {
 		open = $bindable(false),
+		actions,
 		scenes,
 		sceneList,
 		onscenes,
 		workspace
 	}: {
 		open?: boolean;
+		/** 「동작」 묶음의 줄. 받은 차례대로 그린다 */
+		actions: readonly PaletteAction[];
 		scenes: readonly PaletteSceneJson[];
 		/** 틀이 장면 목록을 받는 중인지, 받았는지, 받지 못했는지 */
 		sceneList: ListState;
@@ -56,12 +60,16 @@
 	// 장면 줄의 아이콘은 사이드바의 장면 페이지와 같다
 	const LibraryIcon = PAGE_ICONS.library;
 	const SceneIcon = PAGE_ICONS.scenes;
+	const ThemeIcon = PAGE_ICONS.themes;
+	/** 참고와 테마는 한 답에 함께 온다 */
+	const CATALOG = '참고와 테마';
 
 	// 찾는 칸(combobox)이 고를 목록(listbox)을 가리킨다. 부품은 목록 안에 Viewport 를 둘 때만 이 이름을 다는데, 이 목록은 Viewport 없이
 	// 목록 자체가 굴러간다. 가리키는 이름이 없으면 읽기 프로그램이 칸과 목록을 잇지 못한다
 	const LIST_ID = $props.id();
 
 	let items = $state<PaletteItem[]>([]);
+	let themes = $state<PaletteTheme[]>([]);
 	let decks = $state<readonly PaletteDeckJson[]>([]);
 	let itemList = $state<ListState>('loading');
 	let deckList = $state<ListState>('loading');
@@ -69,7 +77,7 @@
 	const unready = $derived([
 		{ name: '덱', state: deckList, retry: () => void load() },
 		{ name: '장면', state: sceneList, retry: onscenes },
-		{ name: '참고', state: itemList, retry: () => void load() }
+		{ name: CATALOG, state: itemList, retry: () => void load() }
 	].filter(({ state }) => state !== 'ready'));
 
 	const sidebar = useSidebar();
@@ -92,7 +100,7 @@
 		const previous = open && editor.active
 			? palette?.getValidItems().find((item) => item.getAttribute('aria-selected') === 'true')
 			: undefined;
-		if (result !== null) items = result.items;
+		if (result !== null) ({ items, themes } = result);
 		itemList = result === null ? 'failed' : 'ready';
 		writable = result?.writable === true;
 
@@ -141,6 +149,7 @@
 			deckList = 'loading';
 			writable = false;
 			items = [];
+			themes = [];
 			itemList = 'loading';
 		};
 	});
@@ -176,6 +185,23 @@
 		await tick();
 		editor.send(name);
 	}
+
+	/** 대화창을 닫은 뒤에 한다. 동작이 여는 창이 초점을 가져간다. */
+	async function act(action: PaletteAction) {
+		leave();
+		await tick();
+		action.run();
+	}
+
+	const selectTheme = (id: string): void => {
+		leave();
+		const search = `?theme=${encodeURIComponent(id)}` as const;
+		const same = THEMES.route.holds(page.route.id);
+		void goto(workspace === null
+			? resolve(`/(hub)/(live)/themes${search}`)
+			: resolve(`/(hub)/w/[name]/themes${search}`, { name: workspace.name }),
+			{ replace: same, shallow: same, reset: !same });
+	};
 
 	/** 팔레트에서 같은 화면의 다른 항목을 고르면 보기를 바꿀 뿐이다. */
 	const selectItem = (id: string): void => {
@@ -227,12 +253,12 @@
 		class="top-1/3 translate-y-0 overflow-hidden rounded-xl! p-0 shadow-lg ring-border **:data-[slot=input-group]:bg-transparent sm:max-w-lg">
 		<Dialog.Header class="sr-only">
 			<Dialog.Title>명령 팔레트</Dialog.Title>
-			<Dialog.Description>페이지, 덱, 장면, 참고를 찾습니다.</Dialog.Description>
+			<Dialog.Description>동작, 테마, 페이지, 덱, 장면, 참고를 찾습니다.</Dialog.Description>
 		</Dialog.Header>
 		<p role="status" class="sr-only">{unready.map(({ name, state }) => statusOf(name, state)).join(' ')}</p>
 		<Command.Root bind:api={palette} filter={score}>
-			<Command.Input bind:value={words} placeholder="페이지, 덱, 장면, 참고 찾기" aria-controls={LIST_ID} />
-			<Command.List id={LIST_ID} aria-label="페이지, 덱, 장면, 참고">
+			<Command.Input bind:value={words} placeholder="동작, 테마, 페이지, 덱, 장면, 참고 찾기" aria-controls={LIST_ID} />
+			<Command.List id={LIST_ID} aria-label="동작, 테마, 페이지, 덱, 장면, 참고">
 				<Command.Empty>찾는 것이 없습니다.</Command.Empty>
 				{#if editor.active}
 					<Command.Group heading="편집" class={GROUP}>
@@ -249,6 +275,18 @@
 							<Icon />
 							<span>{item.label}</span>
 						</Command.Item>
+					{/each}
+				</Command.Group>
+				<Command.Group heading="동작" class={GROUP}>
+					{#each actions as action (action.name)}
+						<div>
+							<!-- 쓸 수 있는지 아직 모르면 막지 않는다. 받는 화면이 권한을 다시 확인한다 -->
+							<Command.Item value={`action ${action.name}`} keywords={[action.label, ...action.words]} class={ITEM}
+								disabled={action.writes && itemList === 'ready' && !writable} onSelect={() => void act(action)}>
+								<action.Icon />
+								<span>{action.label}</span>
+							</Command.Item>
+						</div>
 					{/each}
 				</Command.Group>
 				{#if decks.length > 0 || deckList !== 'ready'}
@@ -291,7 +329,20 @@
 								</Command.Item>
 							</div>
 						{/each}
-						{#if !searching}{@render status('참고')}{/if}
+						{#if !searching}{@render status(CATALOG)}{/if}
+					</Command.Group>
+				{/if}
+				{#if themes.length > 0}
+					<Command.Group heading="테마" class={GROUP}>
+						{#each themes as theme (theme.id)}
+							<div>
+								<Command.Item value={`theme ${theme.id}`} keywords={[theme.name, theme.id]} onSelect={() => selectTheme(theme.id)} class={ITEM}>
+									<ThemeIcon />
+									<span class="min-w-0 flex-1 truncate">{theme.name}</span>
+									<span class="shrink-0 font-mono text-2xs text-muted-foreground">{theme.id}</span>
+								</Command.Item>
+							</div>
+						{/each}
 					</Command.Group>
 				{/if}
 				{#if searching && unready.length > 0}

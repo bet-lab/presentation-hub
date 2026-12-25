@@ -1,9 +1,11 @@
 /** 팔레트가 목록을 받는 동안, 받지 못했을 때, 다 받은 뒤에 보이는 줄을 본다. 고른 뒤의 이동은 tests/e2e/hub-shell.spec.ts 가 본다 */
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { showPalette } from './palette-harness.svelte.ts';
+import type { PaletteAction } from './palette-actions.svelte.ts';
 
 vi.mock('$app/state', () => ({ page: { route: { id: '/(hub)/(live)/scenes' }, url: new URL('http://hub.test/scenes') } }));
-vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
+const goto = vi.hoisted(() => vi.fn());
+vi.mock('$app/navigation', () => ({ goto }));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
 
 const DECKS = { decks: [{ id: 'demo', title: '작은 규칙이 만드는 무늬' }] };
@@ -29,8 +31,8 @@ afterEach(async () => {
 	vi.unstubAllGlobals();
 });
 
-const show = (scenes: Parameters<typeof showPalette>[0]['sceneList'] = 'ready', onscenes = () => {}) => {
-	({ close } = showPalette({ scenes: [], sceneList: scenes, onscenes, workspace: null }));
+const show = (o: Partial<Parameters<typeof showPalette>[0]> = {}) => {
+	({ close } = showPalette({ actions: [], scenes: [], sceneList: 'ready', onscenes: () => {}, workspace: null, ...o }));
 };
 /** 이 주소로 보낸 아직 답하지 않은 요청 가운데 가장 앞의 것에 답한다 */
 const answer = async (url: string, response: Response) => {
@@ -61,12 +63,12 @@ const search = async (words: string) => {
 it('목록을 받는 동안에는 받는 중이라고 하고, 다 받은 뒤에만 찾는 것이 없다고 한다', async () => {
 	show();
 	await search('없는 말');
-	await vi.waitFor(() => expect(options()).toEqual(['덱 목록을 불러오는 중입니다.', '참고 목록을 불러오는 중입니다.']));
+	await vi.waitFor(() => expect(options()).toEqual(['덱 목록을 불러오는 중입니다.', '참고와 테마 목록을 불러오는 중입니다.']));
 	expect((await row('덱 목록을 불러오는 중입니다.')).getAttribute('aria-disabled')).toBe('true');
 	expect(document.body.textContent).not.toContain(EMPTY);
 
 	await answer('/decks.json', Response.json(DECKS));
-	await vi.waitFor(() => expect(options()).toEqual(['참고 목록을 불러오는 중입니다.']));
+	await vi.waitFor(() => expect(options()).toEqual(['참고와 테마 목록을 불러오는 중입니다.']));
 	expect(document.body.textContent).not.toContain(EMPTY);
 
 	await answer('/api/library', Response.json(LIBRARY));
@@ -108,17 +110,16 @@ it('찾는 말을 친 채 다시 받은 목록에서 빠진 덱의 줄은 남지
 	await answer('/api/library', new Response('no', { status: 500 }));
 	await search('무늬');
 	await vi.waitFor(() => expect(options()).toHaveLength(3));
-	(await row('참고 목록을 불러오지 못했습니다.')).click();
+	(await row('참고와 테마 목록을 불러오지 못했습니다.')).click();
 	await answer('/decks.json', Response.json(DECKS));
 	await answer('/api/library', Response.json(LIBRARY));
 	await vi.waitFor(() => expect(options()).toEqual([expect.stringContaining('작은 규칙이 만드는 무늬')]));
 });
 
 it('장면은 화면의 이름과 id를 함께 보이고, 낱말의 차례를 바꿔 이름으로 찾아도 나온다', async () => {
-	const onscenes = () => {};
-	({ close } = showPalette({ scenes: [
+	show({ scenes: [
 		{ id: 'comparison', name: '두 안 비교', search: '?scene=comparison' }, { id: 'two-column', name: '두 단', search: '?scene=two-column' }
-	], sceneList: 'ready', onscenes, workspace: null }));
+	] });
 	await answer('/decks.json', Response.json(DECKS));
 	await answer('/api/library', Response.json(LIBRARY));
 	await search('비교 두');
@@ -128,12 +129,42 @@ it('장면은 화면의 이름과 id를 함께 보이고, 낱말의 차례를 �
 });
 
 it('장면 목록을 틀이 받는 중이거나 받지 못했으면 장면 묶음에 그렇다고 한다', async () => {
-	show('loading');
+	show({ sceneList: 'loading' });
 	await row('장면 목록을 불러오는 중입니다.');
 	await close?.();
 
 	const retry = vi.fn();
-	show('failed', retry);
+	show({ sceneList: 'failed', onscenes: retry });
 	(await row('장면 목록을 불러오지 못했습니다.')).click();
 	expect(retry).toHaveBeenCalledOnce();
+});
+
+const action = (name: string, label: string, o: Partial<PaletteAction> = {}): PaletteAction =>
+	({ name, label, words: [], Icon: Blank, writes: false, run: () => {}, ...o });
+const Blank: PaletteAction['Icon'] = () => ({});
+
+it('받은 동작을 이름이나 다른 말로 찾아 하고, 읽기 전용이면 내용을 고치는 동작만 막는다', async () => {
+	const run = vi.fn();
+	show({ actions: [action('new-deck', '새 덱', { writes: true }), action('mode', '어둡게 보기', { words: ['화면 밝기 바꾸기'], run })] });
+	const create = await row('새 덱');
+	expect(create.getAttribute('aria-disabled')).toBe('false');
+	await answer('/decks.json', Response.json(DECKS));
+	await answer('/api/library', Response.json({ ...LIBRARY, writable: false }));
+	await vi.waitFor(() => expect(create.getAttribute('aria-disabled')).toBe('true'));
+
+	const input = await search('밝기');
+	await vi.waitFor(() => expect(options()).toEqual(['어둡게 보기']));
+	input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+	await vi.waitFor(() => expect(run).toHaveBeenCalledOnce());
+	await vi.waitFor(() => expect(options()).toEqual([]));
+});
+
+it('테마를 이름으로 찾아 고르면 그 테마를 고른 테마 화면으로 간다', async () => {
+	show();
+	await answer('/decks.json', Response.json(DECKS));
+	await answer('/api/library', Response.json({ ...LIBRARY, themes: [{ id: 'night-field', name: '밤의 시야', status: 'candidate' }] }));
+	await search('시야');
+	await vi.waitFor(() => expect(options()).toEqual(['밤의 시야 night-field']));
+	(await row('밤의 시야')).click();
+	expect(goto).toHaveBeenCalledWith('/(hub)/(live)/themes?theme=night-field', { replace: false, shallow: false, reset: true });
 });

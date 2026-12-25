@@ -18,7 +18,9 @@
 	import { EDIT_SHORTCUTS, ModifierKeyLabel, shortcutsOf } from './shortcuts.values.ts';
 	import Sidebar from './Sidebar.svelte';
 	import { shareEditor } from './editor-commands.svelte.ts';
+	import type { ExperimentMode } from './experiment.wire.ts';
 	import { shareGeneration } from './first-generation.svelte.ts';
+	import { shellActions } from './palette-actions.svelte.ts';
 	import { paletteScenesOf, type LayoutGeneration } from './shell-generation.wire.ts';
 	import type { ShellSettingsJson } from './shell-settings.wire.ts';
 	import type { ShellWorkspaceJson } from './shell-workspace.wire.ts';
@@ -63,6 +65,9 @@
 	let resizing = $state(false);
 	let paletteOpen = $state(false);
 	let tableOpen = $state(false);
+	/** 머리줄의 메뉴가 여는 실험 창. 팔레트의 「새 실험」도 이것으로 연다 */
+	let experiment = $state<ExperimentMode | null>(null);
+	const actions = $derived(shellActions({ workspace, current, newExperiment: () => (experiment = 'create') }));
 	// 수정자 글자는 브라우저가 알리는 플랫폼 이름으로 정하므로 하이드레이션 뒤에 안다
 	let modifier = $state<ModifierKeyLabel | null>(null);
 
@@ -100,13 +105,13 @@
 	<ShellKeys {current} bind:paletteOpen bind:tableOpen />
 	<Sidebar {current} {workspace} {modifier} bind:width bind:resizing onfind={() => (paletteOpen = true)} />
 	<SidebarPart.Inset bind:ref={main} tabindex={-1} class="min-w-0">
-		<Header title={editor.active ? '덱 편집' : current?.label ?? ''} {workspace} themeErrors={summary.current?.themeErrors ?? []} {reviewAction} onreview={() => void review?.openFromSync()} onfallback={() => main?.focus()} />
+		<Header title={editor.active ? '덱 편집' : current?.label ?? ''} {workspace} themeErrors={summary.current?.themeErrors ?? []} {reviewAction} onreview={() => void review?.openFromSync()} onfallback={() => main?.focus()} bind:experiment />
 		<span id="content" bind:this={start} tabindex="-1" class="sr-only">본문</span>
 		{#if workspace === null}
 			<WriteReview bind:this={review} bind:reviewAction bind:stopped={writeStopped} focusMain={() => main?.focus()} />
 		{/if}
 		{@render children()}
-		<CommandPalette bind:open={paletteOpen} {scenes} {workspace} onscenes={readScenes}
+		<CommandPalette bind:open={paletteOpen} {actions} {scenes} {workspace} onscenes={readScenes}
 			sceneList={summary.current ? 'ready' : summary.pending ? 'loading' : 'failed'} />
 	</SidebarPart.Inset>
 </SidebarPart.Provider>

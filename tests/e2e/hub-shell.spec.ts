@@ -194,7 +194,7 @@ test('키보드만으로 사이드바 → 페이지 → 동작 → 대화창 열
 		await tabTo(page, find);
 		await page.keyboard.press('Enter');
 		await expect(palette(page)).toBeVisible();
-		await expect(page.getByPlaceholder('페이지, 덱, 장면, 참고 찾기')).toBeFocused();
+		await expect(page.getByPlaceholder('동작, 테마, 페이지, 덱, 장면, 참고 찾기')).toBeFocused();
 		await page.keyboard.press('Escape');
 		await expect(palette(page)).toHaveCount(0);
 		await expect(find).toBeFocused();
@@ -353,11 +353,11 @@ test('⌘K·Ctrl+K 로 명령 팔레트를 열어 페이지와 덱으로 간다'
 		await page.keyboard.press('Meta+k');
 		await expect(palette(page)).toBeVisible();
 		// 고를 목록에는 한국어 이름이 있다
-		await expect(palette(page).getByRole('listbox', { name: '페이지, 덱, 장면, 참고', exact: true })).toBeVisible();
+		await expect(palette(page).getByRole('listbox', { name: '동작, 테마, 페이지, 덱, 장면, 참고', exact: true })).toBeVisible();
 		await expect(palette(page).getByText('페이지', { exact: true })).toBeVisible();
 		await expect(palette(page).getByText('덱', { exact: true }).first()).toBeVisible();
 		// 대화창은 그려진 뒤에 찾는 칸으로 초점을 옮긴다. 초점이 오기 전에 친 글자는 칸에 들어가지 않는다
-		const search = page.getByPlaceholder('페이지, 덱, 장면, 참고 찾기');
+		const search = page.getByPlaceholder('동작, 테마, 페이지, 덱, 장면, 참고 찾기');
 		await expect(search).toBeFocused();
 		await page.keyboard.type('장면');
 		await expect(palette(page).getByRole('option', { name: '장면', exact: true })).toHaveAttribute('aria-selected', 'true');
@@ -563,7 +563,7 @@ test('명령 팔레트는 덱 목록을 받는 동안과 받지 못했을 때 �
 		// 덱 목록 화면은 열릴 때 덱 목록을 스스로 받으므로, 팔레트만 덱 목록을 받는 장면 화면에서 본다
 		await open(page, '/scenes');
 		await page.keyboard.press('ControlOrMeta+k');
-		const search = page.getByPlaceholder('페이지, 덱, 장면, 참고 찾기');
+		const search = page.getByPlaceholder('동작, 테마, 페이지, 덱, 장면, 참고 찾기');
 		await expect(search).toBeFocused();
 		await page.keyboard.type('작은 규칙');
 		const waiting = palette(page).getByRole('option', { name: '덱 목록을 불러오는 중입니다.' });
@@ -667,7 +667,7 @@ test('사이드바와 명령 팔레트 안에서 누른 ? 는 단축키 표를 �
 		await keys();
 		await page.keyboard.press('Shift+Slash');
 		expect((await keys()).filter((k) => k.key === '?')).toEqual([{ key: '?', prevented: false }]);
-		await expect(page.getByPlaceholder('페이지, 덱, 장면, 참고 찾기')).toHaveValue('?');
+		await expect(page.getByPlaceholder('동작, 테마, 페이지, 덱, 장면, 참고 찾기')).toHaveValue('?');
 		await expect(table(page)).toHaveCount(0);
 		await page.keyboard.press('Escape');
 		await expect(palette(page)).toHaveCount(0);
@@ -714,7 +714,7 @@ test('Esc 는 맨 위의 층 하나만 닫는다', async ({ browser, baseURL }) 
 test('명령 팔레트가 참고 id를 열고 한글 조합 밖에서만 참고 검색과 단축키 표가 열린다', async ({ page }) => {
 	await open(page, '/decks');
 	await page.keyboard.press('ControlOrMeta+k');
-	const search = page.getByPlaceholder('페이지, 덱, 장면, 참고 찾기');
+	const search = page.getByPlaceholder('동작, 테마, 페이지, 덱, 장면, 참고 찾기');
 	await expect(search).toBeFocused();
 	await search.fill(DECK);
 	await expect(palette(page).getByRole('option', { name: new RegExp(TITLE) })).toHaveAttribute('aria-selected', 'true');
@@ -744,7 +744,7 @@ test('390px에서 시트 위의 팔레트로 참고를 선택하면 두 층이 �
 	await button(page, '사이드바 펴기').click();
 	const sheet = page.getByRole('dialog', { name: '사이드바' });
 	await sheet.getByRole('button', { name: /^찾기/ }).click();
-	const search = palette(page).getByPlaceholder('페이지, 덱, 장면, 참고 찾기');
+	const search = palette(page).getByPlaceholder('동작, 테마, 페이지, 덱, 장면, 참고 찾기');
 	await expect(search).toBeFocused();
 	await search.fill(DECK);
 	await expect(palette(page).getByRole('option', { name: new RegExp(TITLE) })).toHaveAttribute('aria-selected', 'true');

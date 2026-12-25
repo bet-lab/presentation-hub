@@ -5,6 +5,8 @@
 export const FORM_VIEW = 'view';
 /** 거르개의 글을 담는 보기 상태의 이름 */
 export const QUERY_VIEW = 'q';
+/** 새 덱 창을 열라는 표시. 허브 틀의 명령 팔레트가 이 이름으로 이 화면을 연다. 창을 열면 주소에서 지운다 */
+export const NEW_VIEW = 'new';
 
 /** 목록의 꼴. 카드 격자가 기본이고 표로 바꿔 볼 수 있다 */
 export class ListForm {

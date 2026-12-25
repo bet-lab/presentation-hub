@@ -8,6 +8,7 @@
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import { Separator } from '$hub-ui/ui/separator/index.ts';
 	import * as SidebarPart from '$hub-ui/ui/sidebar/index.ts';
+	import type { ExperimentMode } from './experiment.wire.ts';
 	import type { ShellThemeErrorJson } from './shell-generation.wire.ts';
 	import type { ShellWorkspaceJson } from './shell-workspace.wire.ts';
 	import SyncStatus from './SyncStatus.svelte';
@@ -20,7 +21,8 @@
 		themeErrors,
 		reviewAction,
 		onreview,
-		onfallback
+		onfallback,
+		experiment = $bindable(null)
 	}: {
 		title: string;
 		/** 작업 공간 화면이면 그 작업 공간, 라이브 화면이면 null 이다 */
@@ -30,6 +32,8 @@
 		reviewAction: string | null;
 		onreview: () => void;
 		onfallback: () => void;
+		/** 열어 둔 실험 창. 메뉴와 명령 팔레트가 함께 연다 */
+		experiment?: ExperimentMode | null;
 	} = $props();
 
 	let syncVisible = $state(false);
@@ -55,6 +59,6 @@
 	{#if workspace === null}
 		<SyncStatus bind:visible={syncVisible} {reviewAction} {onreview} {onfallback} />
 	{/if}
-	<WorkspaceMenu {workspace} alignEnd={!syncVisible || workspace !== null} />
+	<WorkspaceMenu {workspace} alignEnd={!syncVisible || workspace !== null} bind:mode={experiment} />
 	<ThemeErrors errors={themeErrors} />
 </header>

@@ -459,6 +459,30 @@ test('작업 공간 화면의 사이드바 링크와 명령 팔레트는 모두 
 	await expect(workspaceName(page)).toHaveText('draft');
 });
 
+test('작업 공간 화면의 명령 팔레트에서 같은 페이지의 라이브로 가고, 새 실험 창을 연다', async ({ page }) => {
+	await page.setViewportSize(WIDE);
+	await open(page, `${site.hub.url}/w/draft/scenes`);
+	const search = palette(page).getByRole('combobox');
+	await page.keyboard.press('Control+k');
+	await expect(search).toBeFocused();
+	await page.keyboard.type('라이브');
+	await expect(palette(page).getByRole('option', { name: '라이브로 가기' })).toHaveAttribute('aria-selected', 'true');
+	await page.keyboard.press('Enter');
+	await expect(page).toHaveURL(`${site.hub.url}/scenes`);
+	await expect(menuButton(page)).toHaveText('라이브');
+
+	await page.keyboard.press('Control+k');
+	await expect(search).toBeFocused();
+	await expect(palette(page).getByRole('option', { name: '라이브로 가기' })).toHaveCount(0);
+	await page.keyboard.type('실험 새');
+	await expect(palette(page).getByRole('option', { name: '새 실험' })).toHaveAttribute('aria-selected', 'true');
+	await page.keyboard.press('Enter');
+	await expect(page.getByRole('dialog', { name: '새 실험', exact: true })).toBeVisible();
+	await expect(palette(page)).toHaveCount(0);
+	await page.keyboard.press('Escape');
+	await expect(menuButton(page)).toBeFocused();
+});
+
 /** 페이지가 부른 fetch 가운데 응답이나 실패로 끝난 것의 주소 경로를, 부른 쪽이 그 결과를 받기 전에 창에 모은다. 페이지를 열기 전에 건다 */
 async function recordSettledFetches(page: Page): Promise<void> {
 	await page.addInitScript(() => {

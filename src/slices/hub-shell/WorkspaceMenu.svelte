@@ -34,11 +34,14 @@
 
 	let {
 		workspace,
-		alignEnd
+		alignEnd,
+		mode = $bindable(null)
 	}: {
 		/** 작업 공간 화면이면 그 작업 공간, 라이브 화면이면 null 이다 */
 		workspace: ShellWorkspaceJson | null;
 		alignEnd: boolean;
+		/** 열어 둔 실험 창. 이 메뉴 밖(명령 팔레트)에서도 연다 */
+		mode?: ExperimentMode | null;
 	} = $props();
 
 	const LIVE = '라이브';
@@ -61,7 +64,6 @@
 	const NOTE = 'px-2 py-1.5 text-xs text-muted-foreground';
 
 	let open = $state(false);
-	let mode = $state<ExperimentMode | null>(null);
 	let trigger = $state<HTMLButtonElement | null>(null);
 
 	async function closeExperiment() {
