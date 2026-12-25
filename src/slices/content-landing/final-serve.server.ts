@@ -1,6 +1,6 @@
 /**
  * 보관한 HTML과 그림을 내준다. 쓰기 차례와 복구를 기다리지 않고 지금 HEAD에서 읽어, 라이브의 저장이 멈춰 있어도 발표할 수 있다.
- * 이 HTML의 스크립트는 허브의 출처에서 돈다. 라이브에서 구운 것만 커밋에 들어가므로 장면 코드와 같은 신뢰 수준이다.
+ * 이 HTML의 스크립트는 허브의 출처에서 돈다. 라이브의 커밋에 든 것만 주므로 같은 리포지토리의 장면 코드와 같은 신뢰 수준이다.
  */
 import { createHash } from 'node:crypto';
 import { finalFolder, findFinal, openStored } from './final-store.server.ts';
