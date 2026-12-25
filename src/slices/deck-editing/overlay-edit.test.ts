@@ -222,6 +222,18 @@ describe('글을 따라가기', () => {
 			{ title: '다\n다' }, undefined, { title: '가\n나' })).toEqual([{ at: '/title', text: '다', size: 50, weight: 700 }]);
 	});
 
+	it('내용에 보이지 않는 글자가 있어도 적어 둔 글의 항목을 알아보고, 새 글에서는 그 글자를 뺀다', () => {
+		const before = { points: ['A', '데이터\u00AD센터', 'C'] };
+		const items: AdjustJson[] = [
+			{ at: '/points/1', text: '데이터센터', size: 40 },
+			{ at: '1/2', text: '데이터센터', tag: 'p', of: 3, size: 20 }
+		];
+		for (const item of items) {
+			expect(follow([item], { points: ['A', '고친\u200B 글', 'C'] }, undefined, before)).toEqual([{ ...item, text: '고친 글' }]);
+			expect(follow([item], { points: ['A', 'C'] }, { at: points, remove: 1 }, before)).toBeUndefined();
+		}
+	});
+
 	it('자식 차례가 목록의 항목이면 그 항목의 차례와 형제 수, 글을 따라 적고, 항목을 지우면 값도 지운다', () => {
 		const order: AdjustJson = { at: '1/2', text: 'B', tag: 'p', of: 3, size: 20 };
 		// 같은 글이 제목에도 있다

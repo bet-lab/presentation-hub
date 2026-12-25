@@ -78,12 +78,17 @@ beforeEach(() => {
 		configurable: true,
 		value: { forEach: (each: (face: unknown) => void) => { for (const family of families) each({ family, status: 'loaded', loaded: Promise.resolve() }); } }
 	});
+	// jsdom 에 없는 것이다. 배치를 하지 않으므로 적힌 값이 그대로 나온다
+	Object.defineProperty(Element.prototype, 'computedStyleMap', {
+		configurable: true, value(this: Element) { return { get: (name: string) => getComputedStyle(this).getPropertyValue(name) || 'auto' }; }
+	});
 });
 afterEach(() => {
 	for (const frame of frames.splice(0)) frame.remove();
 	document.head.replaceChildren();
 	document.body.replaceChildren();
 	Reflect.deleteProperty(document, 'fonts');
+	Reflect.deleteProperty(Element.prototype, 'computedStyleMap');
 	vi.restoreAllMocks();
 	expect(document.adoptedStyleSheets).toHaveLength(0);
 });
@@ -276,6 +281,42 @@ describe('요소에 거는 값', () => {
 		expect(['label', 'own', 'wide', 'rtl'].map((id) => self(id, 'justify-self'))).toEqual(['end', 'end', 'auto', 'start']);
 		expect(['column', 'full', 'row'].map((id) => self(id, 'align-self'))).toEqual(['start', 'stretch', 'auto']);
 		expect(css('label').textAlign).toBe('right');
+	});
+
+	it('장면이 폭을 정했거나 가로로 비켜 세운 상자는 옮기지 않고 그 안의 글만 맞춘다. 덱이 준 폭은 장면이 정한 폭이 아니다', () => {
+		const html = `<div style="display: grid; justify-items: start">
+			<p id="fixed" style="width: 600px">정한 폭</p><p id="shifted" style="position: relative; left: 30%">비킨 글</p>
+			<p id="lowered" style="position: relative; top: 30%">내린 글</p><p id="given">덱이 준 폭</p><p id="capped" style="max-width: 300px">가장 넓은 폭</p>
+			<h2 id="title" style="width: 600px"><span id="piece">조각</span></h2><img id="picture" style="width: 200px"></div>`;
+		const props = { fixed: '정한 폭', shifted: '비킨 글', lowered: '내린 글', given: '덱이 준 폭', capped: '가장 넓은 폭', piece: '조각' };
+		const frame = open({
+			html, props,
+			adjust: [
+				...Object.keys(props).map((name) => ({ at: `/${name}`, align: 'right', ...(name === 'given' ? { width: 400 } : {}) })),
+				{ at: '1/7', tag: 'img', of: 1, align: 'right' }
+			]
+		});
+		const sides = () => ['fixed', 'shifted', 'lowered', 'given', 'capped', 'title', 'picture'].map((id) => css(id).getPropertyValue('justify-self'));
+		const expected = ['auto', 'auto', 'end', 'end', 'end', 'auto', 'end'];
+		expect(sides()).toEqual(expected);
+		expect(['fixed', 'shifted', 'title'].map((id) => css(id).textAlign)).toEqual(['right', 'right', 'right']);
+		expect([css('fixed').width, css('given').width]).toEqual(['600px', '400px']);
+		// 화면이 바뀌어 다시 걸어도 같다
+		expect(document.adoptedStyleSheets).toHaveLength(1);
+		at('given').textContent = '덱이 준 폭';
+		frame.sync();
+		expect(sides()).toEqual(expected);
+	});
+
+	it('폭만 준 글에 나중에 정렬을 걸어 보아도 장면이 폭을 정한 상자인지 가린다', () => {
+		const { values } = open({
+			html: '<div style="display: grid; justify-items: start"><p id="a" style="width: 600px">정한 폭</p><p id="b">맡긴 폭</p></div>',
+			props: { a: '정한 폭', b: '맡긴 폭' }, adjust: [{ at: '/a', width: 300 }, { at: '/b', width: 300 }]
+		});
+		values.wear(must(readAdjust([{ at: '/a', width: 300, align: 'right' }, { at: '/b', width: 300, align: 'right' }])));
+		expect(['a', 'b'].map((id) => css(id).getPropertyValue('justify-self'))).toEqual(['auto', 'end']);
+		values.wear(null);
+		expect(['a', 'b'].map((id) => css(id).getPropertyValue('justify-self'))).toEqual(['auto', 'auto']);
 	});
 
 	it('정렬을 얹어 읽은 뒤 되돌린다. 값이 없던 틀에는 표시도 감시도 스타일시트도 남지 않는다', () => {

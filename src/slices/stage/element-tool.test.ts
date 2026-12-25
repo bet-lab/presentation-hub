@@ -92,6 +92,9 @@ beforeEach(() => {
 		// 폭을 걸면 상자도 그 폭이 된다
 		return Number.parseFloat(getComputedStyle(this).width) || (boxOf(this)?.[2] ?? 0);
 	});
+	Object.defineProperty(Element.prototype, 'computedStyleMap', {
+		configurable: true, value(this: Element) { return { get: (name: string) => getComputedStyle(this).getPropertyValue(name) || 'auto' }; }
+	});
 	// 글이 차지한 줄. data-lines 가 없으면 글을 담은 요소의 상자가 한 줄이다
 	Object.defineProperty(Range.prototype, 'getClientRects', {
 		configurable: true,
@@ -113,6 +116,7 @@ afterEach(() => {
 	document.body.replaceChildren();
 	Reflect.deleteProperty(document, 'fonts');
 	Reflect.deleteProperty(Range.prototype, 'getClientRects');
+	Reflect.deleteProperty(Element.prototype, 'computedStyleMap');
 	vi.restoreAllMocks();
 	expect(document.adoptedStyleSheets).toHaveLength(0);
 });
@@ -216,17 +220,19 @@ describe('고르기', () => {
 		expect(await pick(5, 5)).toMatchObject({ unit: 3, width: { now: 100 } });
 	});
 
-	it('정렬이 듣는지는 다른 쪽으로 맞춰 보고 안다. 글 폭만큼만 놓인 상자는 놓인 쪽이 지금의 정렬이다', async () => {
+	it('정렬이 듣는지는 다른 쪽으로 맞춰 보고 안다. 줄이 움직일 자리가 없는 상자는 부모 안에서 놓인 쪽이 지금의 정렬이다', async () => {
 		const { look } = open(`
 			<div><p data-box="0 0 400 40" data-room="300">넓은 글</p></div>
 			<div style="display: flex"><p data-box="0 50 90 40">가로</p></div>
 			<div style="display: grid; justify-items: start"><p data-box="0 100 90 40" data-gap="300">머리글</p></div>
-			<div style="display: grid; justify-items: center"><p data-box="0 150 90 40" data-gap="300">가운데</p></div>`,
-			{ wide: '넓은 글', row: '가로', label: '머리글', middle: '가운데' }, [{ at: '/label', align: 'right' }]);
+			<div style="display: grid; justify-items: center"><p data-box="0 150 90 40" data-gap="300">가운데</p></div>
+			<div style="display: grid; justify-items: center"><p data-box="0 200 400 40" data-room="300" style="width: 400px">정한 폭</p></div>`,
+			{ wide: '넓은 글', row: '가로', label: '머리글', middle: '가운데', fixed: '정한 폭' }, [{ at: '/label', align: 'right' }]);
 		expect(await look({ at: '/wide' })).toMatchObject({ aligns: true, letters: { now: { align: 'left' } } });
 		expect(await look({ at: '/row' })).toMatchObject({ aligns: false });
 		expect(await look({ at: '/label' })).toMatchObject({ aligns: true, letters: { now: { align: 'right' }, without: { align: 'left' }, scene: { align: 'left' } } });
 		expect(await look({ at: '/middle' })).toMatchObject({ aligns: true, letters: { now: { align: 'center' } } });
+		expect(await look({ at: '/fixed' })).toMatchObject({ aligns: true, letters: { now: { align: 'left' } } });
 	});
 
 	it('도형 안에 놓은 HTML 의 값 1 에는 도형의 배율도 든다', async () => {

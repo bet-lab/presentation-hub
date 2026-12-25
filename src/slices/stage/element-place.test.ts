@@ -43,8 +43,8 @@ describe('칸의 자리', () => {
 		expect(placed('<h3 id="a">가</h3><p>나</p>', 'a', { cards: [{ name: '가', note: '나' }] })).toEqual({ at: '/cards/0/name', text: '가' });
 	});
 
-	it('한 목록에 같은 글이 둘이면 번호로 가른다', () => {
-		expect(placed('<li id="a">가</li><li id="b">가</li>', 'b', { points: ['가', '가'] })).toEqual({ at: '/points/1', text: '가', list: ['/points', 'a'] });
+	it('한 목록에 같은 글이 둘이면 어느 항목을 보이는 요소인지 몰라 자식 차례로 적는다. 목록의 자리는 그대로 낸다', () => {
+		expect(placed('<li id="a">가</li><li id="b">가</li>', 'b', { points: ['가', '가'] })).toEqual({ at: '2', tag: 'li', of: 2, text: '가', list: ['/points', 'a'] });
 	});
 
 	it('칸 이름의 빗금과 물결은 JSON 포인터로 적는다', () => {

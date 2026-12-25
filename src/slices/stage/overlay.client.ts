@@ -51,6 +51,8 @@ const MARK = 'data-ph-value';
 const SIZE_STEPS = THEME_CONTRACT.filter((name) => name.startsWith('--font-size-'));
 /** 글 안에 있어도 제 크기의 상자를 갖는 요소 */
 const REPLACED = 'img,video,canvas,iframe,object,embed';
+/** 상자의 폭을 글에 맡기는 값 */
+const BY_TEXT = /^(?:auto|(?:fit|max|min)-content)$/;
 
 /** 속성마다의 값 */
 type Declarations = Map<string, string>;
@@ -147,15 +149,19 @@ type BoxKind = {
 	readonly inRow: boolean;
 	/** 글 속 조각의 줄을 맞추는 상자. 그 글만 담은 가장 가까운 상자이고, 없으면 null 이다 */
 	readonly lineBox: Element | null;
-	/** 줄을 맞추는 상자가 글 폭만큼만 놓였으면 그 상자를 부모 안에서 옮기는 속성 */
+	/** 줄을 맞추는 상자를 부모 안에서 옮기는 속성. 옮기지 않는 상자면 null 이다 */
 	readonly self: SelfAlign['name'] | null;
 };
 
 export type SelfAlign = { readonly name: 'justify-self' | 'align-self'; readonly side: 'left' | 'center' | 'right' };
 
+/** left 나 right 로 제자리에서 비켜 세운 상자인지. 위아래로만 비킨 것은 세지 않는다 */
+const isShifted = ({ position, left, right }: CSSStyleDeclaration): boolean =>
+	position !== 'static' && [left, right].some((inset) => Math.abs(Number.parseFloat(inset)) > 0);
+
 /**
- * 격자나 세로 묶음 안에 글 폭만큼만 놓인 상자인지와, 지금 어느 쪽에 놓였는지. 그런 상자는 안의 글을 맞춰도 움직일 자리가 없다. 늘여 놓은 상자는
- * null 이다. 그 상자를 옮기면 바탕과 테두리가 글 폭으로 줄어든다
+ * 격자나 세로 묶음이 한쪽에 놓은 상자인지와, 지금 어느 쪽에 놓였는지. 늘여 놓은 상자는 null 이다. 그 상자를 옮기면 바탕과 테두리가 글 폭으로
+ * 줄어든다. 장면이 비켜 세운 상자도 null 이다. 비킨 거리는 놓인 쪽에서 재므로 쪽을 바꾸면 장면이 정한 자리에서 벗어난다
  */
 export function selfAlignOf(element: Element): SelfAlign | null {
 	if (!(element instanceof HTMLElement) || element.parentElement === null) return null;
@@ -163,7 +169,7 @@ export function selfAlignOf(element: Element): SelfAlign | null {
 	const parent = getComputedStyle(element.parentElement);
 	const inGrid = parent.display.endsWith('grid');
 	const inColumn = parent.display.endsWith('flex') && parent.flexDirection.startsWith('column');
-	if ((!inGrid && !inColumn) || css.position === 'absolute' || css.position === 'fixed') return null;
+	if ((!inGrid && !inColumn) || css.position === 'absolute' || css.position === 'fixed' || isShifted(css)) return null;
 	const name = inGrid ? 'justify-self' : 'align-self';
 	const own = css.getPropertyValue(name);
 	const value = own === '' || own === 'auto' ? parent.getPropertyValue(inGrid ? 'justify-items' : 'align-items') : own;
@@ -191,16 +197,11 @@ function boxKind(element: Element, target: Element): BoxKind | null {
 	};
 }
 
-/** 요소의 줄이 놓인 쪽. 글 폭만큼만 놓인 상자가 아니면 null 이고, 그때는 글의 정렬이 그 쪽이다 */
-export function sideOf(element: Element, target: Element): SelfAlign['side'] | null {
-	const box = isInline(element) ? lineBoxOf(element, target) : element;
-	return box && (selfAlignOf(box)?.side ?? null);
-}
-
 const holdsOnly = (box: Element, piece: Element): boolean =>
 	box.contains(piece) && keyOf(box.textContent ?? '') === keyOf(piece.textContent ?? '');
 
-function lineBoxOf(piece: Element, target: Element): Element | null {
+/** 글 속 조각의 줄을 맞추는 상자. 그 글만 담은 가장 가까운 상자이고, 없으면 null 이다 */
+export function lineBoxOf(piece: Element, target: Element): Element | null {
 	for (let at = piece.parentElement; at !== null && at !== target && holdsOnly(at, piece); at = at.parentElement) {
 		if (getComputedStyle(at).display !== 'inline') return at;
 	}
@@ -265,6 +266,8 @@ export function createOverlayLayer(o: OverlayOptions): OverlayLayer {
 		return name;
 	};
 	const kinds = new WeakMap<Element, BoxKind>();
+	/** 정렬을 준 상자의 폭을 장면이 정해 두었는지. 그런 상자는 안의 글만 맞추고 옮기지 않는다 */
+	const fixed = new WeakMap<Element, boolean>();
 	/** 상자를 아직 읽지 못한 요소 */
 	let unread: readonly Element[] = [];
 	const marked = new Set<Element>();
@@ -330,9 +333,9 @@ export function createOverlayLayer(o: OverlayOptions): OverlayLayer {
 		}
 		// 줄은 상자가 맞추므로 글 속의 조각에 준 정렬은 그 상자에 건다. 상자에 따로 준 정렬은 덮지 않는다
 		const lent = new Set<Element>();
-		/** 글 폭만큼만 놓인 상자는 안의 글이 움직일 자리가 없어 상자를 함께 옮긴다 */
+		/** 폭을 글에 맡긴 상자는 한 줄이면 안의 글이 움직일 자리가 없어 상자를 함께 옮긴다. 여러 줄로 접혀도 같아야 글을 고칠 때 자리가 뛰지 않는다 */
 		const shiftBox = (box: Element, self: SelfAlign['name'] | null | undefined, side: string): void => {
-			if (self == null) return;
+			if (self == null || fixed.get(box) === true) return;
 			const rtl = box.parentElement !== null && getComputedStyle(box.parentElement).direction === 'rtl';
 			put(box, self, side === 'center' ? side : (side === 'left') === rtl ? 'end' : 'start');
 		};
@@ -360,16 +363,38 @@ export function createOverlayLayer(o: OverlayOptions): OverlayLayer {
 		write(looks);
 	};
 
+	/** 정렬을 준 상자 가운데 옮길 수 있으나 폭을 누가 정했는지 아직 모르는 것. 글이 없는 그림은 옮기는 것이 곧 맞추는 것이라 가리지 않는다 */
+	const unsized = (items: readonly Worn[]): readonly Element[] => items.flatMap(({ item, seen }) => (item.align === null ? [] : seen)).flatMap(({ element }) => {
+		const kind = kinds.get(element);
+		const box = kind?.lineBox ?? element;
+		return kind?.self && !fixed.has(box) && box.textContent.trim() !== '' ? [box] : [];
+	});
+
+	/**
+	 * 장면이 상자의 폭을 정했는지 읽어 둔다. 덱이 준 폭으로 가리면 폭을 주는 순간 상자가 옮겨 가므로 건 값을 모두 걷고 읽는다. 전환을 끈 채
+	 * 부르고, 부른 뒤에 값을 다시 건다
+	 */
+	const readWidths = (boxes: readonly Element[]): void => {
+		if (boxes.length === 0) return;
+		write(new Map());
+		for (const box of boxes) fixed.set(box, !BY_TEXT.test(String(box.computedStyleMap().get('width'))));
+	};
+
 	/** 상자를 읽어 폭과 정렬을 맞춘다. 장면이 숨긴 요소는 남겨 두었다가 보일 때 읽는다 */
 	const readBoxes = (): void => {
-		const hidden = unread.filter((element) => {
+		const { length } = unread;
+		unread = unread.filter((element) => {
 			const kind = boxKind(element, target);
 			if (kind !== null) kinds.set(element, kind);
 			return kind === null;
 		});
-		if (hidden.length === unread.length) return;
-		unread = hidden;
-		dress();
+		const boxes = unsized(worn);
+		if (boxes.length > 0) {
+			withoutTransitions(doc, () => {
+				readWidths(boxes);
+				dress();
+			});
+		} else if (unread.length < length) dress();
 	};
 
 	const apply = (): void => {
@@ -454,7 +479,9 @@ export function createOverlayLayer(o: OverlayOptions): OverlayLayer {
 			try {
 				const kind = kinds.get(seen.element) ?? boxKind(seen.element, target);
 				if (kind !== null) kinds.set(seen.element, kind);
-				write(looksOf([...worn, { index: -1, item, seen: [seen] }]));
+				const tried = [...worn, { index: -1, item, seen: [seen] }];
+				readWidths(unsized(tried));
+				write(looksOf(tried));
 				return read();
 			} finally {
 				dress();

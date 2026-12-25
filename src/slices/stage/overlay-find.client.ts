@@ -88,6 +88,8 @@ const formsOf = (text: string, bare: string): Forms => [...new Set([keyOf(text),
 /** 쪼개 그린 글을 알아보는 꼴. 장면은 강조 표시와 괄호를 걷어 내고 그리고 목록의 글 앞에 번호를 붙이므로, 기호와 앞 번호를 뺀다 */
 const plainOf = (key: string): string => key.replace(/[^\p{L}\p{N}]+/gu, '').replace(/^\p{N}+(?=\p{L})/u, '') || key;
 const linesOf = (text: string): string[] => (text.includes('\n') ? [text, ...text.split('\n')] : [text]);
+/** 자리에 적는 꼴의 글 */
+const writtenAs = (text: string): string => ElementText.of(text)?.text ?? '';
 
 export const leavesOf = (value: unknown, path: Pointer = []): Leaf[] => {
 	if (typeof value === 'string' || typeof value === 'number') {
@@ -148,12 +150,6 @@ export const mentions = (value: unknown, wanted: ElementText): boolean =>
 export const listStep = (props: SceneProps, path: Pointer): number =>
 	path.findLastIndex((name, index) => /^\d+$/.test(name) && Array.isArray(valueAt(props, path.slice(0, index))));
 
-/** 두 자리가 같은 목록의 같은 칸인지 */
-const sameList = (props: SceneProps, a: Pointer, b: Pointer): boolean => {
-	const step = listStep(props, a);
-	return step !== -1 && step === listStep(props, b) && a.length === b.length && a.every((name, index) => index === step || b[index] === name);
-};
-
 /** 적어 둔 자리가 지금 가리키는 칸. 목록의 항목이고 그 번호의 글이 달라졌으면 같은 목록에서 그 글의 하나뿐인 항목이다 */
 export function currentPath(props: SceneProps, { path, text }: FieldPlace): Pointer | null {
 	const here = valueAt(props, path.parts);
@@ -169,18 +165,35 @@ export function currentPath(props: SceneProps, { path, text }: FieldPlace): Poin
 
 // ---------- 찾기 ----------
 
-/** 글마다 그 글을 보이는 요소 */
-const groupBy = (screen: ScreenReading, key: (seen: Seen) => string): ReadonlyMap<string, readonly Seen[]> => {
-	const groups = new Map<string, Seen[]>();
-	for (const seen of screen.all) {
-		const text = key(seen);
-		if (text === '') continue;
-		const group = groups.get(text);
-		if (group) group.push(seen);
-		else groups.set(text, [seen]);
+/** 글마다 그 글을 가진 것. 하나가 글을 여럿 가질 수 있다 */
+const groupBy = <Item>(items: readonly Item[], textsOf: (item: Item) => Iterable<string>): ReadonlyMap<string, readonly Item[]> => {
+	const groups = new Map<string, Item[]>();
+	for (const item of items) {
+		for (const text of textsOf(item)) {
+			const group = groups.get(text);
+			if (group) group.push(item);
+			else if (text !== '') groups.set(text, [item]);
+		}
 	}
 	return groups;
 };
+
+/** 같은 것을 다시 물으면 앞서 낸 답을 준다 */
+const remembering = <Key, Answer>(make: (key: Key) => Answer): ((key: Key) => Answer) => {
+	const answers = new Map<Key, { readonly answer: Answer }>();
+	return (key) => {
+		const known = answers.get(key) ?? { answer: make(key) };
+		answers.set(key, known);
+		return known.answer;
+	};
+};
+
+/** 자리 여럿을 모두 품는 가장 안쪽 자리 */
+const aroundAll = (paths: readonly Pointer[]): Pointer =>
+	paths.reduce((outer, path) => {
+		const apart = outer.findIndex((name, index) => path[index] !== name);
+		return apart === -1 ? outer : outer.slice(0, apart);
+	});
 
 /** 요소가 직접 가진 글과 안의 글 전체를 견주는 꼴 */
 type Keys = TextKeys & { readonly own: string };
@@ -188,9 +201,9 @@ type Keys = TextKeys & { readonly own: string };
 /** 화면을 읽은 것에서 항목마다 값을 걸 요소를 찾는다. 항목의 차례이고, 찾지 못한 항목은 빈 목록이다. 요소는 문서 차례다 */
 export type FindAdjusted = (screen: ScreenReading) => readonly (readonly Seen[])[];
 
-/** 화면을 보지 않고 정해지는 것. 자식 차례와 그 글이 내용에 있는지, 또는 지금 가리키는 칸과 그 안의 글이다. 가리키는 칸이 없으면 null 이다 */
+/** 화면을 보지 않고 정해지는 것. 자식 차례와 그 글이 든 칸의 수, 또는 지금 가리키는 칸과 그 안의 글이다. 가리키는 칸이 없으면 null 이다 */
 type Sought =
-	| { readonly order: OrderPlace; readonly inContent: boolean }
+	| { readonly order: OrderPlace; readonly uses: number }
 	| { readonly target: Pointer; readonly leaves: readonly Leaf[] }
 	| null;
 
@@ -199,11 +212,12 @@ export function createFinder(adjust: readonly Pick<Adjustment, 'place'>[], props
 	const leaves = leavesOf(props.entries);
 	const content = contentTexts(leaves);
 	const texts = new Set(leaves.filter((leaf) => !leaf.isNumber).flatMap((leaf) => leaf.keys));
-	/** 글마다 그 글이 든 칸의 수 */
-	const uses = new Map<string, number>();
-	for (const key of leaves.flatMap((leaf) => leaf.keys)) uses.set(key, (uses.get(key) ?? 0) + 1);
+	/** 견주는 꼴마다 그 글이 든 칸 */
+	const holding = groupBy(leaves, (leaf) => leaf.keys);
+	/** 자리에 적는 글마다 그 글을 보일 수 있는 칸. 장면이 표시를 걷고 그렸을 수도 있다 */
+	const showable = groupBy(leaves, ({ text }) => new Set([text, bareOf(text)].flatMap(linesOf).map(writtenAs)));
 	const sought = adjust.map(({ place }): Sought => {
-		if (!(place instanceof FieldPlace)) return { order: place, inContent: place.text !== null && mentions(props.entries, place.text) };
+		if (!(place instanceof FieldPlace)) return { order: place, uses: showable.get(place.text?.text ?? '')?.length ?? 0 };
 		const target = currentPath(props, place);
 		return target === null ? null : { target, leaves: leaves.filter((leaf) => covers(target, leaf.path)) };
 	});
@@ -211,8 +225,8 @@ export function createFinder(adjust: readonly Pick<Adjustment, 'place'>[], props
 	return (screen) => {
 		const keys = new Map(screen.all.map((seen): [Seen, Keys] => [seen, { own: keyOf(seen.own), ...textKeys(seen.full) }]));
 		const keysOf = (seen: Seen): Keys => keys.get(seen) ?? { own: '', full: '', plain: '' };
-		const byOwn = groupBy(screen, (seen) => keysOf(seen).own);
-		const byFull = groupBy(screen, (seen) => keysOf(seen).full);
+		const byOwn = groupBy(screen.all, (seen) => [keysOf(seen).own]);
+		const byFull = groupBy(screen.all, (seen) => [keysOf(seen).full]);
 		const declaring = screen.all.filter((seen) => seen.declares);
 		/** 요소마다, 그 요소를 품고 내용의 글 하나를 통째로 보이는 요소의 글. 장면이 칸의 자리를 따로 적은 요소에서는 새로 센다 */
 		const around = new Map<Seen, readonly Keys[]>();
@@ -226,14 +240,15 @@ export function createFinder(adjust: readonly Pick<Adjustment, 'place'>[], props
 		const isPiece = (seen: Seen, key: string): boolean => (around.get(seen) ?? []).some((text) => content.showsOther(text, key));
 
 		/** 장면이 적은 자리 가운데 그 칸을 품은 가장 안쪽 것. 그 칸의 글은 그 요소 안에만 있다 */
-		const owner = (path: Pointer): Pointer | null =>
+		const owner = remembering(({ path }: Leaf): Pointer | null =>
 			declaring.reduce<Pointer | null>(
 				(best, { from }) => (from !== null && covers(from, path) && from.length > (best?.length ?? 0) ? from : best),
 				null
-			);
+			)
+		);
 
 		/** 그 글을 보이는 요소. 직접 가진 글을 먼저 견주고, 없으면 안의 글 전체가 같은 가장 안쪽 요소다 */
-		const showing = (key: string, scope: Pointer | null): readonly Seen[] => {
+		const elementsOf = (key: string, scope: Pointer | null): readonly Seen[] => {
 			// 안의 글까지 이으면 내용의 다른 글인 요소는 그 글을 쪼개 보이는 것이다
 			const own = (byOwn.get(key) ?? []).filter(
 				(seen) => sameOwner(seen.from, scope) && !content.showsOther(keysOf(seen), key) && !isPiece(seen, key)
@@ -244,63 +259,46 @@ export function createFinder(adjust: readonly Pick<Adjustment, 'place'>[], props
 			);
 		};
 
-		/** 그 글을 보이는 요소 가운데 target 안의 칸을 보이는 것. 같은 글이 다른 칸에도 있으면 요소가 놓인 자리로 가리고, 가리지 못하면 걸지 않는다 */
-		const showingIn = (target: Pointer, leaf: Leaf, key: string): readonly Seen[] => {
-			const scope = owner(leaf.path);
-			const elements = showing(key, scope);
-			if (elements.length === 0) return elements;
-			const same = leaves.filter((other) => other.keys.includes(key) && sameOwner(owner(other.path), scope));
-			const written = same.filter((other) => !other.isNumber);
-			// 좌표처럼 화면에 보이지 않는 수와 겹친 글은, 그 수까지 보인다고 할 만큼 요소가 많지 않으면 그 수를 빼고 센다
-			const shown = leaf.isNumber || elements.length > written.length ? same : written;
-			if (shown.every((other) => covers(target, other.path))) return elements;
-			const spots = new Map(elements.map((seen): [Seen, Spot] => [seen, spotOf(seen)]));
-			// 한 항목을 두 곳에 보여 수가 우연히 맞은 것이면 놓인 꼴이 다르다
-			const [first = [], ...rest] = spots.values();
-			if (elements.length === shown.length && shown.every((other) => sameList(props, leaf.path, other.path)) && rest.every((spot) => sameShape(spot, first)))
-				return elements.filter((_, index) => covers(target, shown[index]?.path ?? []));
-			// 목록의 항목은 같은 목록의 다른 항목에서 번호의 차이만큼 떨어져 선 요소다
-			const rows = shown.map(({ path }) => ({ path, near: neighbours(path, scope) }));
-			const claimed = new Map<Seen, Pointer>();
-			const left: typeof rows = [];
-			for (const row of rows) {
-				const [seen, more] = elements.filter((one) => row.near.length > 0 && row.near.every(({ gap, spot }) => isApart(spots.get(one) ?? [], spot, gap)));
-				if (!seen || more) left.push(row);
-				else if (claimed.has(seen)) return [];
-				else claimed.set(seen, row.path);
-			}
-			const mine = [...claimed].flatMap(([seen, path]) => (covers(target, path) ? [seen] : []));
-			const free = elements.filter((seen) => !claimed.has(seen));
-			// 남은 요소가 모두 목록의 다른 항목과 다른 꼴로 놓였으면, 그 항목은 지금 화면에 없는 것이다
-			const open = left.filter(({ near }) => free.some((seen) => near.every(({ spot }) => sameShape(spots.get(seen) ?? [], spot))));
-			return open.length === free.length && open.every(({ path }) => covers(target, path)) ? [...mine, ...free] : mine;
-		};
+		/** 한 범위에서 그 글을 보이는 요소와, 그 글이 든 칸을 모두 품는 자리. 같은 글이 많아도 글마다 한 번만 센다 */
+		const showing = remembering((scope: Pointer | null) =>
+			remembering((key: string) => {
+				const elements = elementsOf(key, scope);
+				if (elements.length === 0) return null;
+				const same = (holding.get(key) ?? []).filter((leaf) => owner(leaf) === scope);
+				const written = same.filter((leaf) => !leaf.isNumber);
+				const every = aroundAll(same.map(({ path }) => path));
+				// 좌표처럼 화면에 보이지 않는 수와 겹친 글은, 그 수까지 보인다고 할 만큼 요소가 많지 않으면 그 수를 빼고 센다
+				return { elements, every, letters: elements.length > written.length ? every : aroundAll(written.map(({ path }) => path)) };
+			})
+		);
 
-		/** 같은 목록에서 글이 하나뿐인 다른 항목마다, 그 항목에서 이 칸까지의 번호 차이와 그 항목이 놓인 자리 */
-		const neighbours = (path: Pointer, scope: Pointer | null): readonly { readonly gap: number; readonly spot: Spot }[] => {
-			const step = listStep(props, path);
-			return leaves.flatMap((other) => {
-				const [key = ''] = other.whole;
-				const gap = Number(path[step]) - Number(other.path[step]);
-				if (gap === 0 || uses.get(key) !== 1 || !sameList(props, path, other.path)) return [];
-				const [only, more] = showing(key, scope);
-				return only && !more ? [{ gap, spot: spotOf(only) }] : [];
-			});
+		/** 그 글을 보이는 요소. 같은 글이 target 밖의 칸에도 있으면 어느 칸을 보이는 요소인지 모르므로 걸지 않는다 */
+		const showingIn = (target: Pointer, leaf: Leaf, key: string): readonly Seen[] => {
+			const shown = showing(owner(leaf))(key);
+			return shown !== null && covers(target, leaf.isNumber ? shown.every : shown.letters) ? shown.elements : [];
 		};
 
 		const byField = (target: Pointer, inside: readonly Leaf[]): readonly Seen[] => {
-			const chosen = new Set(declaring.filter(({ from }) => from !== null && covers(target, from)));
-			const direct = [...chosen];
+			// 같은 글은 같은 묶음을 주므로 묶음째 모은다
+			const groups = new Set<readonly Seen[]>([declaring.filter(({ from }) => from !== null && covers(target, from))]);
 			for (const leaf of inside) {
-				if (direct.some(({ from }) => from !== null && covers(from, leaf.path))) continue;
+				const scope = owner(leaf);
+				if (scope !== null && covers(target, scope)) continue;
 				const shownAs = (forms: Forms): readonly Seen[] => forms.map((key) => showingIn(target, leaf, key)).find((seen) => seen.length > 0) ?? [];
 				const found = shownAs(leaf.whole);
-				for (const seen of found.length > 0 ? found : leaf.lines.flatMap(shownAs)) chosen.add(seen);
+				for (const group of found.length > 0 ? [found] : leaf.lines.map(shownAs)) groups.add(group);
 			}
+			const chosen = new Set([...groups].flat());
 			return chosen.size < 2 ? [...chosen] : screen.all.filter((seen) => chosen.has(seen));
 		};
 
-		const byOrder = (place: OrderPlace, inContent: boolean): readonly Seen[] => {
+		/** 태그마다, 그 태그의 요소를 자리에 적는 글로 모은 것 */
+		const tagged = remembering((tag: string) => {
+			const elements = screen.all.filter((seen) => seen.tag === tag);
+			return { own: groupBy(elements, (seen) => [writtenAs(seen.own)]), full: groupBy(elements, (seen) => [writtenAs(seen.full)]) };
+		});
+
+		const byOrder = (place: OrderPlace, uses: number): readonly Seen[] => {
 			let row = screen.children;
 			let at: Seen | undefined;
 			let siblings = 0;
@@ -315,40 +313,27 @@ export function createFinder(adjust: readonly Pick<Adjustment, 'place'>[], props
 			const { text } = place;
 			if (text === null) return here !== null && (kept || place.siblings === null) ? [here] : [];
 
-			const written = (seen: Seen, part: 'own' | 'full'): boolean => ElementText.of(seen[part])?.text === text.text;
-			if (here !== null && (kept || place.siblings === null) && (written(here, 'own') || written(here, 'full'))) return [here];
-			const tagged = screen.all.filter((seen) => seen.tag === place.tag.text);
-			const own = tagged.filter((seen) => written(seen, 'own'));
-			const same = own.length > 0 ? own : tagged.filter((seen) => written(seen, 'full') && !seen.children.some((child) => written(child, 'full')));
-			// 그 자리의 글이 숫자만 바뀐 것이면, 옮겨진 것인지 올라가는 숫자인지 가릴 수 없다
-			if (same.length === 1) return here !== null && kept && digitsApart(here.full, text.text) ? [] : same;
-			if (same.length > 1 || here === null || !kept) return [];
-			const replaced = !inContent && (texts.has(keysOf(here).own) || texts.has(keysOf(here).full));
-			return replaced ? [] : [here];
+			// 형제의 수를 적지 않은 값은 자리가 밀렸는지 알 수 없어, 그 자리에 그 글이 있어도 하나뿐인 글일 때만 믿는다
+			if (here !== null && kept && [here.own, here.full].some((shown) => writtenAs(shown) === text.text)) return [here];
+			const { own, full } = tagged(place.tag.text);
+			const [only, more] =
+				own.get(text.text) ?? (full.get(text.text) ?? []).filter((seen) => !seen.children.some((child) => writtenAs(child.full) === text.text));
+			if (more) return [];
+			if (only) {
+				// 그 글이 내용의 여러 칸에 있으면, 지금 보이는 하나는 다른 칸의 글일 수 있다
+				if (uses > 1 && (only !== here || place.siblings === null)) return [];
+				// 그 자리의 글이 숫자만 바뀐 것이면, 옮겨진 것인지 올라가는 숫자인지 가릴 수 없다
+				return here !== null && kept && digitsApart(here.full, text.text) ? [] : [only];
+			}
+			if (here === null || !kept) return [];
+			return texts.has(keysOf(here).own) || texts.has(keysOf(here).full) ? [] : [here];
 		};
 
 		return sought.map((one) => {
 			if (one === null) return [];
-			return 'order' in one ? byOrder(one.order, one.inContent) : byField(one.target, one.leaves);
+			return 'order' in one ? byOrder(one.order, one.uses) : byField(one.target, one.leaves);
 		});
 	};
-}
-
-/** 요소가 놓인 자리. 그 요소에서 바깥까지 단계마다 태그와, 형제 가운데 몇째인지다 */
-type Spot = readonly { readonly tag: string; readonly nth: number }[];
-function spotOf({ element }: Seen): Spot {
-	const steps: { tag: string; nth: number }[] = [];
-	for (let at: Element | null = element; at !== null; at = at.parentElement) {
-		steps.push({ tag: at.localName, nth: [...(at.parentElement?.children ?? [])].indexOf(at) });
-	}
-	return steps;
-}
-/** 단계마다 태그가 같은지. 한 목록의 항목은 같은 꼴로 놓인다 */
-const sameShape = (a: Spot, b: Spot): boolean => a.length === b.length && a.every(({ tag }, index) => b[index]?.tag === tag);
-/** 같은 꼴로 놓인 두 자리가 한 단계에서만 gap 만큼 떨어졌는지 */
-function isApart(a: Spot, b: Spot, gap: number): boolean {
-	const gaps = a.map(({ nth }, index) => nth - (b[index]?.nth ?? 0)).filter((one) => one !== 0);
-	return sameShape(a, b) && gaps.length === 1 && gaps[0] === gap;
 }
 
 /** 두 글이 숫자만 다른지 */
