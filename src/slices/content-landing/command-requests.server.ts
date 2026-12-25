@@ -79,7 +79,12 @@ async function readRows(cwd: string, env: NodeJS.ProcessEnv, ports: RequestReadP
 		if (id === null) return null;
 		if (!decks.has(id)) {
 			const file = join(root, 'decks', id, 'deck.json');
-			const read = existsSync(file) ? regularFile(file) : null;
+			let read: ReturnType<typeof regularFile> = null;
+			try {
+				if (existsSync(file)) read = regularFile(file);
+			} catch {
+				// 링크처럼 읽을 수 없는 덱 파일은 형식이 틀린 덱과 같이 보인다. 다른 덱의 요청은 읽는다.
+			}
 			const opened = read && ports.readDeckShape(new TextDecoder().decode(read.bytes), { id });
 			decks.set(id, opened?.ok ? opened.deck : null);
 		}

@@ -1,4 +1,5 @@
 /** 빌드한 hub request list·show가 서버 없이 작업 파일의 요청과 대상을 읽는다. */
+import { rename, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { HUB } from '../helpers/build.ts';
@@ -82,6 +83,20 @@ it('하나를 볼 때 장면 파일, 지금 칸의 값, 두 좌표의 영역, �
 	});
 	expect(await show('99999999-10d1-45a3-9dfd-1fb2a3827302')).toEqual({
 		code: 1, stdout: '', stderr: 'hub: 이 작업 공간에 없는 요청입니다. hub request list --all로 id를 확인하세요.\n'
+	});
+}, 60_000);
+
+it('덱 파일 하나가 링크여도 그 덱의 요청은 읽을 수 없는 덱으로 적고 다른 덱의 요청을 읽는다', async () => {
+	const { root } = await deckCommands(files);
+	await put(root, { [`decks/other/requests/${fourth}.json`]: request(fourth, 2, { segment: 'z' }, '멀쩡한 덱') });
+	await rename(join(root, 'decks/talk/deck.json'), join(root, 'decks/talk/moved.json'));
+	await symlink('moved.json', join(root, 'decks/talk/deck.json'));
+	const list = await runHub(['request', 'list'], root);
+	expect(list).toMatchObject({ code: 0, stderr: '' });
+	expect(list.stdout).toContain(`${fourth} · 열림 · other · 1번 「z 지도」 (z) · 도착 · 멀쩡한 덱\n`);
+	expect(list.stdout).toContain(`${first} · 열림 · talk · 읽을 수 없는 덱의 구간 (a) · 도착 · `);
+	expect(await runHub(['request', 'show', fourth], root)).toMatchObject({
+		code: 0, stderr: '', stdout: expect.stringContaining('구간 · 1번 「z 지도」 (z)\n')
 	});
 }, 60_000);
 
