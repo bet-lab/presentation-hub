@@ -3,6 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { WriteTransaction } from './transaction.server.ts';
 import type { FileMode, WriteInspection } from './write.wire.ts';
 import { withFailureLog } from './failure-log.server.ts';
+import { finalPath } from './final.wire.ts';
 import { decode, fileTag, responseHeaders } from './write-request.server.ts';
 import { singleStringField } from './write-request.wire.ts';
 
@@ -30,7 +31,7 @@ function supportFile(path: string): boolean {
 
 /** 내용의 공개할 수 있는 상대 경로만 허용한다. 폴더 목록이나 임의 파일 읽기 기능을 제공하지 않는다. */
 function visiblePath(path: string, testResources: boolean): boolean {
-	return /^decks\/[a-z0-9-]+\/deck\.json$/.test(path) ||
+	return /^decks\/[a-z0-9-]+\/deck\.json$/.test(path) || finalPath(path) !== null ||
 		/^scenes\/[a-z0-9-]+\/(?:scene\.ts|Scene\.svelte|mount\.ts|preview\.json)$/.test(path) ||
 		/^themes\/[a-z0-9-]+\/theme\.(?:css|json)$/.test(path) ||
 		supportFile(path) ||
