@@ -25,6 +25,8 @@ async function box(target: Locator) {
 	if (!found) throw new Error('요소가 보이지 않는다');
 	return found;
 }
+/** 기다리며 재는 상자. 화면을 다시 그리는 사이에는 요소가 없으므로 던지지 않고 다시 재게 한다 */
+const boxNow = async (target: Locator) => (await target.boundingBox()) ?? { x: Number.NaN, width: Number.NaN };
 /** 글이 실제로 그려진 자리. 상자가 글보다 넓어도 글 위를 누른다 */
 async function middle(target: Locator) {
 	const { x, y, width, height } = await box(target);
@@ -97,13 +99,13 @@ test('끄는 동안에는 저장하지 않고, 놓을 때 한 번 저장한 자�
 		await page.mouse.down();
 		await page.mouse.move(at.x + x / 2, at.y + y / 2, { steps: 4 });
 		await page.mouse.move(at.x + x, at.y + y, { steps: 4 });
-		await expect.poll(async () => (await box(title)).x - from.x).toBeGreaterThan(x - 8);
+		await expect.poll(async () => (await boxNow(title)).x - from.x).toBeGreaterThan(x - 8);
 	};
 	await drag(90, 24);
 	await controls.unchanged();
 	await page.keyboard.press('Escape');
 	await page.mouse.up();
-	await expect.poll(async () => Math.abs((await box(title)).x - from.x)).toBeLessThan(1);
+	await expect.poll(async () => Math.abs((await boxNow(title)).x - from.x)).toBeLessThan(1);
 	await controls.unchanged();
 	// 두 번 누르기로 치지 않게 앞의 누르기와 띄운다
 	await page.waitForTimeout(600);
@@ -125,7 +127,7 @@ test('끄는 동안에는 저장하지 않고, 놓을 때 한 번 저장한 자�
 		expect(adjust(deck)).toBeUndefined();
 		return Promise.resolve();
 	});
-	await expect.poll(async () => Math.abs((await box(title)).x - from.x)).toBeLessThan(1);
+	await expect.poll(async () => Math.abs((await boxNow(title)).x - from.x)).toBeLessThan(1);
 	await expect(panel(page)).toContainText(TITLE);
 
 	await controls.save('setAdjust', async () => {
@@ -140,7 +142,7 @@ test('끄는 동안에는 저장하지 않고, 놓을 때 한 번 저장한 자�
 		await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
 		await page.mouse.down();
 		await page.mouse.move(grip.x - 60, grip.y + grip.height / 2, { steps: 5 });
-		await expect.poll(async () => (await box(title)).width).toBeLessThan(wide - 40);
+		await expect.poll(async () => (await boxNow(title)).width).toBeLessThan(wide - 40);
 		await page.mouse.up();
 	}, (_, deck) => {
 		expect(adjust(deck)).toEqual([{ at: '/title', move: [2, 10], width: expect.any(Number) }]);
@@ -202,14 +204,14 @@ test('두 단의 비율을 단추와 경계로 바꾸고 좌우를 바꾼다', a
 		expect(adjust(deck)).toEqual([{ at: expect.any(String), tag: 'div', of: expect.any(Number), cols: [1, 2] }]);
 		return Promise.resolve();
 	});
-	await expect.poll(async () => (await box(picture)).width / wide).toBeGreaterThan(1.25);
+	await expect.poll(async () => (await boxNow(picture)).width / wide).toBeGreaterThan(1.25);
 	const words = said(page, POINT);
 	expect((await box(words)).x).toBeLessThan((await box(picture)).x);
 	await controls.save('setAdjust', () => controlsBox.getByRole('button').last().click(), async (_, deck) => {
 		expect(adjust(deck)?.[0]).toMatchObject({ cols: [2, 1], swap: true });
 		return Promise.resolve();
 	});
-	await expect.poll(async () => (await box(words)).x > (await box(picture)).x).toBe(true);
+	await expect.poll(async () => (await boxNow(words)).x > (await boxNow(picture)).x).toBe(true);
 	expect((await box(picture)).width / wide).toBeGreaterThan(1.25);
 
 	// 경계 가까이에 가면 손잡이가 보이고, 끌어 놓으면 한 번 저장한다
@@ -222,7 +224,7 @@ test('두 단의 비율을 단추와 경계로 바꾸고 좌우를 바꾼다', a
 		await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
 		await page.mouse.down();
 		await page.mouse.move(handle.x - 60, handle.y + handle.height / 2, { steps: 6 });
-		await expect.poll(async () => (await box(picture)).width).toBeLessThan(width - 30);
+		await expect.poll(async () => (await boxNow(picture)).width).toBeLessThan(width - 30);
 		await page.mouse.up();
 	}, (_, deck) => {
 		const [left = 0, right = 1] = adjust(deck)?.[0]?.cols ?? [];
@@ -336,7 +338,7 @@ test('글 폭만큼만 놓인 핵심 질문의 머리글도 정렬을 누른 쪽
 		expect(Math.abs(moved.x - start.x)).toBeGreaterThan(40);
 		expect(Math.abs(moved.width - start.width)).toBeLessThan(1);
 	});
-	await expect.poll(async () => Math.abs((await box(label)).x - start.x)).toBeGreaterThan(40);
+	await expect.poll(async () => Math.abs((await boxNow(label)).x - start.x)).toBeGreaterThan(40);
 });
 
 test('자유 배치에서는 상자 도구로 고른 글 상자의 글꼴과 정렬을 바꾸고, 자리는 상자 도구가 맡는다', async ({ page, controls }) => {
@@ -458,9 +460,9 @@ test('끄는 중에 ⌘Z를 누르면 그 끌기는 끝난 것이라, 더 움직
 		await page.mouse.move(at.x, at.y);
 		await page.mouse.down();
 		await page.mouse.move(at.x + 60, at.y + 20, { steps: 5 });
-		await expect.poll(async () => (await box(title)).x - from.x).toBeGreaterThan(50);
+		await expect.poll(async () => (await boxNow(title)).x - from.x).toBeGreaterThan(50);
 		await page.keyboard.press('ControlOrMeta+z');
-		await expect.poll(async () => Math.abs((await box(title)).x - from.x)).toBeLessThan(1);
+		await expect.poll(async () => Math.abs((await boxNow(title)).x - from.x)).toBeLessThan(1);
 		// 새 그림에서 요소를 다시 잰 뒤에도 잡지 않는다
 		await expect(field(page, 'y')).toHaveValue('0');
 		await page.waitForTimeout(500);
