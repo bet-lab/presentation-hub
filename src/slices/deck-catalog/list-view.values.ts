@@ -25,7 +25,7 @@ export class ListForm {
 	}
 }
 
-/** 거르개의 글. 제목과 id 를 대소문자 가리지 않고, 앞뒤 공백을 떼고 거른다 */
+/** 거르개의 글. 제목과 id 를 대소문자 가리지 않고, 앞뒤 공백을 떼고 거른다. 큰따옴표로 감싸면 그 글과 똑같은 것만 남긴다 */
 export class DeckQuery {
 	declare private readonly nominal: void;
 	private constructor(private readonly typed: string) {}
@@ -33,6 +33,11 @@ export class DeckQuery {
 	/** 주소의 값. 없으면 빈 글이다 */
 	static of(raw: string | null): DeckQuery {
 		return new DeckQuery(raw ?? '');
+	}
+
+	/** 이 글과 이름이나 제목, id 가 똑같은 것만 남기는 거르개의 글 */
+	static exactly(text: string): string {
+		return `"${text}"`;
 	}
 
 	/** 친 그대로의 글. 입력 칸에 돌려준다 */
@@ -49,9 +54,10 @@ export class DeckQuery {
 		return this.needle !== '';
 	}
 
-	/** fields 가운데 하나라도 거르개의 글을 담는다. 거르지 않을 때는 늘 맞는다 */
+	/** fields 가운데 하나라도 거르개의 글을 담거나, 감싼 글이면 그것과 똑같다. 거르지 않을 때는 늘 맞는다 */
 	hits(...fields: string[]): boolean {
 		const needle = this.needle;
-		return needle === '' || fields.some((field) => field.toLowerCase().includes(needle));
+		const whole = /^"(.+)"$/.exec(needle)?.[1];
+		return needle === '' || fields.map((field) => field.toLowerCase()).some((field) => whole === undefined ? field.includes(needle) : field === whole);
 	}
 }

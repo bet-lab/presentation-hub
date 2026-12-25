@@ -15,6 +15,7 @@
 	import { keepFinal, loadFinals, type Kept } from './final-requests.client.ts';
 	import { lengthText, madeText, sizeText, todayName } from './final-text.client.ts';
 	import type { FinalRow } from './final.wire.ts';
+	import { DeckQuery, QUERY_VIEW } from './list-view.values.ts';
 
 	/** tag 는 보관할 판의 태그다. 편집 화면은 미룬 저장을 마친 뒤에 답하고, 저장하지 못했으면 null 이다 */
 	type Target = { id: string; title: string; tag(signal: AbortSignal): Promise<string | null> };
@@ -145,7 +146,7 @@
 						<h3 class="font-semibold">이 덱의 최종본</h3>
 						{#if others.length > SHOWN}
 							<a class="rounded-xs text-2xs underline underline-offset-4 outline-none focus-visible:ring-2 focus-visible:ring-ring"
-								href={resolve(`/(hub)/(live)/decks/finals?${new URLSearchParams({ q: target?.id ?? '' })}`)}>모두 보기</a>
+								href={resolve(`/(hub)/(live)/decks/finals?${new URLSearchParams({ [QUERY_VIEW]: DeckQuery.exactly(target?.id ?? '') })}`)}>모두 보기</a>
 						{/if}
 					</div>
 					<ul class="grid gap-2">

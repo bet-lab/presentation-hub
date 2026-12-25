@@ -215,20 +215,25 @@ test('쓸 수 없는 허브에서는 보관과 고치기가 잠기고 발표와 
 });
 
 test('덱 목록의 최종본 수를 누르면 그 덱의 것만 걸러 보이고, 지운 덱과 읽지 못한 것도 목록에 남는다', async ({ page }) => {
-	await answer(page, FINALS, { unreadable: [{ id: '2026-02-01-0000000a', message: '보관한 파일이 기록과 다릅니다.' }] });
+	// id 가 이 덱의 것으로 시작하거나 이름에 그 글이 든 다른 덱의 최종본은 세지도 보이지도 않는다
+	const copied = row(4, 'demo 연습', { deck: { id: 'demo-copy', title: 'demo 사본', exists: false } });
+	await answer(page, [copied, ...FINALS], { unreadable: [{ id: '2026-02-01-0000000a', message: '보관한 파일이 기록과 다릅니다.' }] });
 	await page.goto('/decks');
-	const deck = page.locator('[data-testid="deck-card"][data-deck-id="demo"]');
-	await expect(deck.getByTestId('deck-finals')).toHaveText('최종본 2개', WAIT);
+	const demo = page.locator('[data-testid="deck-card"][data-deck-id="demo"]');
+	await expect(demo.getByTestId('deck-finals')).toHaveText('최종본 2개', WAIT);
 	await expect(page.getByTestId('deck-finals')).toHaveCount(1);
-	await deck.getByTestId('deck-finals').click();
+	await demo.getByTestId('deck-finals').click();
 	await expect(cardNames(page)).toHaveText(['봄 학회', '연구실 발표'], WAIT);
-	await expect(page.getByTestId('final-count')).toHaveText('3개 가운데 2개');
+	await expect(page.getByTestId('final-count')).toHaveText('4개 가운데 2개');
 
 	const filter = page.getByRole('searchbox', { name: '최종본 거르기' });
+	await expect(filter).toHaveValue('"demo"');
+	await filter.fill('demo');
+	await expect(cards(page)).toHaveCount(3);
 	await filter.fill('없는 이름');
 	await expect(page.getByTestId('final-list-no-match')).toBeVisible();
 	await filter.fill('');
-	await expect(cards(page)).toHaveCount(4);
+	await expect(cards(page)).toHaveCount(5);
 	const gone = cards(page).filter({ hasText: '처음 발표' });
 	await expect(gone).toContainText('(지운 덱)');
 	await expect(gone.getByRole('link', { name: '없는 덱' })).toHaveCount(0);
@@ -237,7 +242,7 @@ test('덱 목록의 최종본 수를 누르면 그 덱의 것만 걸러 보이�
 	await expect(broken.getByRole('link')).toHaveCount(0);
 
 	await page.getByTestId('deck-tabs').getByRole('link', { name: '덱', exact: true }).click();
-	await expect(deck).toBeVisible(WAIT);
+	await expect(demo).toBeVisible(WAIT);
 });
 
 for (const scheme of ['light', 'dark'] as const) {
