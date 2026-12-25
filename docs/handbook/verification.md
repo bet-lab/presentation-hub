@@ -183,7 +183,7 @@
 ### 설치 안내 검사
 
 - **측정 대상.** [설치 안내](../guide/setup.md)를 따르는 사람이 만나는 점검 명령과 글 속의 명령이 구현과 맞는지 확인한다.
-- **적용 조건.** `scripts/setup/`, `docs/guide/`, `README.md`, `examples/content/AGENTS.md`, 허브의 쓰기 상태 응답(`/api/hub/write-review`)을 변경하는 PR.
+- **적용 조건.** `scripts/setup/`, `docs/guide/`, `README.md`, `examples/content/AGENTS.md`, 허브의 쓰기 상태 응답(`/api/hub/write-review`), `package.json`의 `start`를 변경하는 PR.
 - **실행 절차.** `tests/integration/setup-check.test.ts`가 임시 허브 뼈대와 격리한 환경에서 `scripts/setup/check.mjs`를 실행한다. 갖춘 기기, 낮은 판의 Git과 Node, 없는 이름·pnpm·`ffmpeg`·의존성·Chrome, 없거나 오래된 빌드, 떠 있는 허브의 쓰기 상태마다 나온 말과 종료 코드를 본다. 사람이 읽는 글과 예제의 `AGENTS.md`에 적힌 `pnpm` 명령이 `package.json`에 있고, 그 `AGENTS.md`가 부르는 스킬이 `skills/`에 있는지, `pnpm start`가 서비스와 같은 요청 한도로 서버를 띄우는지도 본다.
 - **합격 기준.** 위 시험이 통과한다.
 - **보장 범위.** 프로그램을 실제로 설치하지 않는다. 설치 명령을 바꾸면 도구가 없는 기기에서 안내의 명령을 그대로 실행해 보고 결과를 PR에 적는다.

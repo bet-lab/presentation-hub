@@ -177,7 +177,7 @@ describe('설치 점검', () => {
 	});
 });
 
-// 큰 덱의 저장과 구간 이동은 512 KiB 를 넘는다. 서비스로 설치하지 않고 pnpm start 로 띄운 허브도 그 요청을 받아야 한다.
+// 두 덱을 함께 보내는 구간 이동과 큰 매체 목록은 512 KiB 를 넘을 수 있다. 서비스로 설치하지 않고 pnpm start 로 띄운 허브도 그 요청을 받아야 한다.
 it.each([['정하지 않으면 서비스와 같은 한도를', {}, '2105344'], ['정해 둔 값을', { BODY_SIZE_LIMIT: '9' }, '9']])('pnpm start 는 %s 서버에 준다', async (_, given, limit) => {
 	const { hub } = await machine();
 	await writeFile(join(hub, 'build/index.js'), 'process.stdout.write(process.env.BODY_SIZE_LIMIT ?? "");');
