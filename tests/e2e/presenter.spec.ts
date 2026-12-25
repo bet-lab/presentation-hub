@@ -208,16 +208,21 @@ test.describe('발표자 보기', () => {
 		expect(await clockSeconds(presenter)).toBeGreaterThanOrEqual(3);
 	});
 
-	test('발표 화면을 다시 불러오면 발표자 보기가 저절로 다시 붙어 같은 자리를 가리키고, 그 뒤 한 번 누른 것은 한 번 간다', async ({ page }) => {
+	test('발표 화면을 다시 불러오면 발표자 보기가 저절로 다시 붙어 같은 자리와 이어진 시간을 보이고, 그 뒤 한 번 누른 것은 한 번 간다', async ({ page }) => {
 		await openStage(page);
 		const presenter = await openByKey(page);
 		await presenter.keyboard.press('ArrowRight');
 		await presenter.keyboard.press('ArrowRight');
 		await expectBoth(page, presenter, 2);
+		await expect.poll(() => clockSeconds(presenter)).toBeGreaterThanOrEqual(4);
+		const shown = await clockSeconds(presenter);
+		const since = Date.now();
 		await page.reload();
 		await ready(page);
 		await linked(presenter);
 		await expectBoth(page, presenter, 2);
+		// 다시 불러온 때가 아니라 처음 연 때부터 센다. 0에서 다시 세면 앞에 보인 시간만큼 늘 모자란다
+		await expect.poll(async () => shown + (Date.now() - since) / 1000 - (await clockSeconds(presenter))).toBeLessThan(2);
 		await presenter.keyboard.press('ArrowRight');
 		await expectBoth(page, presenter, 3);
 		await page.waitForTimeout(1_500);
