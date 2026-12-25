@@ -126,3 +126,91 @@ describe('비교', () => {
 		await changes(404, 'nowhere');
 	}, 60_000);
 });
+
+describe('승인', () => {
+	it('파일 편집자가 맡은 실험을 합치고, 합친 뒤에도 소유와 감시할 작업 사본을 그대로 둔다', async () => {
+		const { edit, changes, post, tip, git, work, command, commitLive } = await openChanges();
+		await edit({ [path]: format(deck(segment('a', '실험'), segment('b'), segment('c'))) });
+		await commitLive({ 'memo.txt': '라이브만\n' });
+		const { tag, head } = await changes();
+		const landed = await post('land', tag);
+		expect(landed).toMatchObject({ status: 200, body: { state: 'landed', commit: await tip(git) } });
+		expect((await git('log', '-1', '--format=%P')).trim().split(' ')[1]).toBe(head);
+		expect(await git('show', 'HEAD:' + path)).toContain('실험');
+		expect(await tip()).toBe(head);
+		expect(await changes()).toMatchObject({ owner: 'files', blocks: [], decks: [], outside: [] });
+		expect((await command('status')).body).toMatchObject({ owner: 'files', root: work, dirty: false });
+		await edit({ [path]: format(deck(segment('a', '이어서 고침'), segment('b'), segment('c'))) });
+		expect(await tip()).not.toBe(head);
+	}, 60_000);
+
+	it('본 뒤에 실험이나 라이브에 저장이 하나 생기면 412이고 라이브는 그대로다', async () => {
+		const { edit, changes, post, tip, git, commitLive, checked } = await openChanges();
+		await edit({ [path]: format(deck(segment('a', '본 것'), segment('b'), segment('c'))) });
+		const seen = await changes();
+		await edit({ [path]: format(deck(segment('a', '보지 못한 것'), segment('b'), segment('c'))) });
+		expect((await post('land', seen.tag)).status).toBe(412);
+		expect(await tip(git)).toBe(seen.live);
+		const again = await changes();
+		await commitLive({ 'memo.txt': '라이브\n' });
+		const live = await tip(git);
+		expect((await post('land', again.tag)).status).toBe(412);
+		expect(await tip(git)).toBe(live);
+		expect(checked).toEqual([]);
+	}, 60_000);
+
+	it('줄이 겹치지 않아 자동으로 합쳐지는 구간도 양쪽에서 고쳤으면 태그가 맞아도 거절한다', async () => {
+		const { edit, changes, post, tip, git, commitLive, checked } = await openChanges();
+		const more = { notes: '노트', part: '묶음', source: '출처' };
+		await commitLive({ [path]: format(deck(segment('a', 'a', more))) });
+		await edit({ [path]: format(deck(segment('a', '실험', more))) });
+		await commitLive({ [path]: format(deck(segment('a', 'a', { ...more, notes: '라이브의 노트' }))) });
+		const { tag, live, blocks } = await changes();
+		expect(blocks.map(({ code }: { code: string }) => code)).toContain('both');
+		const refused = await post('land', tag);
+		expect(refused).toMatchObject({ status: 409, body: { message: blocks[0].message } });
+		expect(await tip(git)).toBe(live);
+		expect(checked).toEqual([]);
+	}, 60_000);
+
+	it('저장하지 않은 변경, 겹친 줄과 검사 거절의 까닭을 알리고 라이브를 그대로 둔다', async () => {
+		const { edit, changes, post, tip, git, commitLive, landing, put, work } = await openChanges();
+		await edit({ 'memo.txt': '실험\n' });
+		await put(work, { 'memo.txt': '쓰는 중\n' });
+		const dirty = await changes();
+		expect(await post('land', dirty.tag)).toMatchObject({ status: 409, body: { message: dirty.blocks[0].message } });
+		await edit({ 'memo.txt': '실험\n' });
+		landing.ok = false;
+		const rejected = await post('land', (await changes()).tag);
+		expect(rejected.status).toBe(422);
+		expect(rejected.body.message.split('\n')).toEqual(['합친 내용이 검사를 통과하지 못했습니다. 라이브는 그대로입니다.', '덱 book · 1번 「a」 · 읽지 못했다']);
+		await commitLive({ 'memo.txt': '라이브\n' });
+		const live = await tip(git);
+		const crossed = await post('land', (await changes()).tag);
+		expect(crossed.status).toBe(409);
+		expect(crossed.body.message).toContain('hub catchup');
+		expect(await tip(git)).toBe(live);
+	}, 60_000);
+
+	it('라이브를 옮긴 뒤에 끝을 확인하지 못하면 거절이 아니라 결과를 모른다고 답한다', async () => {
+		const { edit, changes, post, tip, git, landing, root, put } = await openChanges();
+		await edit({ 'memo.txt': '실험\n' });
+		const { tag, live } = await changes();
+		landing.external = true;
+		landing.after = () => put(root, { 'memo.txt': '합친 직후의 편집\n' });
+		expect((await post('land', tag)).status).toBe(503);
+		expect(await tip(git)).not.toBe(live);
+	}, 60_000);
+
+	it('파일 편집자가 맡은 실험에서 합치기 말고는 모두 거절한다', async () => {
+		const { changes, post, edit, tip } = await openChanges();
+		await edit({ 'memo.txt': '실험\n' });
+		const { tag, head } = await changes();
+		const id = '0'.repeat(64);
+		for (const [action, args] of [
+			['catchup', {}], ['finish', {}], ['abort', {}], ['preview', {}],
+			['resolve', { item: id, choice: 'ours' }], ['drop', { token: id, remote: null }]
+		] as const) expect((await post(action, tag, args)).status, action).toBe(403);
+		expect(await tip()).toBe(head);
+	}, 60_000);
+});

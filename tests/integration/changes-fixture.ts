@@ -42,7 +42,7 @@ export async function openChanges(
 	const checked: string[] = [];
 	const validated: string[] = [];
 	const notices: { deck: string | null; id: string }[] = [];
-	const landing = { ok: true, during: async () => {}, after: async () => {} };
+	const landing = { ok: true, during: async () => {}, after: async () => {}, external: false };
 	const metas = async () => ({ scenes: [] });
 	const writes = createWriteService({ hubRoot: HUB, contentRoot: root }, {
 		readCheckout: writer ? readCheckout : async () => null, listWorkspaces,
@@ -80,7 +80,7 @@ export async function openChanges(
 			publish: async (_, apply) => {
 				const done = await apply();
 				await landing.after();
-				return done;
+				return landing.external ? 'external' : done === true;
 			}
 		}
 	}, { testResources: false, localOrigin: origin });

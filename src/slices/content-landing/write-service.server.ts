@@ -16,7 +16,7 @@ import { createSyncStatus } from './sync-status.server.ts';
 import { transferBlocked, transferDisabled, transferInTurn, transferRequest, transferUnknown, type SyncOptions } from './transfer-service.server.ts';
 import { collectInTurn, collectRequest, type VerifyReferenceMedia } from './collect-service.server.ts';
 import { createBrowserExperiments } from './browser-experiment.server.ts';
-import { createExperimentChanges } from './experiment-changes.server.ts';
+import { bothProblem, createExperimentChanges } from './experiment-changes.server.ts';
 import { createResourceAccess } from './resource-access.server.ts';
 import { createAssetService, type AssetPorts } from './asset-service.server.ts';
 import { createDeckService } from './deck-service.server.ts';
@@ -421,6 +421,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		authorize: (apply) => authorized(apply, () => readOnly('이 작업 공간은 읽기 전용입니다.'), uncertain),
 		storage: (live) => separateStorage(live, roots, ports.cleanup),
 		land: (tx, live, branch, commit, expected) => landing.apply({ branch }, live, tx, async () => ({ commit }), expected),
+		crossed: async ({ root, owner }, live, head) => ports.review ? bothProblem(root, { live, head }, owner, ports.review) : null,
 		changed: (name) => {
 			ports.library?.workspaceChanged(name);
 			ports.decks?.workspaceChanged(name);

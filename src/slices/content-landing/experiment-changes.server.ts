@@ -4,7 +4,7 @@ import { inWriteQueue } from '../../platform/write-queue.server.ts';
 import { inspectTree } from './browser-experiment.server.ts';
 import { bindCheckout } from './checkout.server.ts';
 import { dropPending } from './drop.server.ts';
-import type { ChangeBlock, ChangesJson } from './experiment-changes.wire.ts';
+import { blockMessages, type ChangeBlock, type ChangesJson } from './experiment-changes.wire.ts';
 import { compareCommits, crossedNames, type Comparison } from './experiment-compare.server.ts';
 import { mediaPending } from './experiment-media.server.ts';
 import type { ExperimentOwner, ManagedExperiment } from './experiment-owner.server.ts';
@@ -34,29 +34,6 @@ const missing = () => refused(404, '작업 공간을 찾지 못했습니다.');
 const headOf = (root: string) => gitText(root, ['rev-parse', '--verify', 'HEAD^{commit}']);
 const few = (names: readonly string[]) => names.slice(0, 3).join(', ') + (names.length > 3 ? ' 외 ' + (names.length - 3) + '곳' : '');
 
-/** 무엇을 하면 풀리는지는 실험을 누가 맡았는지에 따라 다르다. 명령이나 실험 관리의 단추 이름을 그대로 적는다. */
-const blockMessages = {
-	live: '라이브에 허브 밖에서 고친 파일이 있습니다. 라이브의 덱 목록에서 그 변경을 받아들이거나 버리세요.',
-	media: '매체를 넣던 작업이 끝나지 않았습니다. 작업 사본에서 같은 hub media add를 다시 실행하세요.',
-	unknown: '실험의 저장 상태를 확인하지 못했습니다. 작업 사본에서 hub status로 확인하세요.',
-	readonly: '이 허브에서는 합칠 수 없는 작업 공간입니다. 쓰기가 켜진 허브에서 hub land로 합치세요.',
-	dirty: {
-		files: '아직 저장하지 않은 파일 변경이 있습니다. 자동 저장을 기다리거나 작업 사본에서 hub save를 실행하세요.',
-		hub: '실험의 작업 사본에 허브 밖에서 고친 파일이 있습니다. 그 파일을 되돌린 뒤 다시 확인하세요.'
-	},
-	catchup: {
-		files: '라이브를 따라잡는 중입니다. hub resolve로 충돌을 확정하고 hub save를 실행하거나, hub catchup --abort로 중단하세요.',
-		hub: '라이브를 따라잡는 중입니다. 실험 관리에서 충돌을 풀고 「해결 내용 저장」을 누르거나 「따라잡기 중단」을 누르세요.'
-	},
-	build: {
-		files: '실험의 마지막 빌드가 실패했습니다. hub status로 오류를 확인하고 고친 뒤 hub save를 실행하세요.',
-		hub: '실험의 마지막 빌드가 실패했습니다. 실험 관리에서 「파일 편집자에게 인계」를 눌러 장면이나 테마를 고치게 하세요.'
-	},
-	both: {
-		files: '작업 사본에서 hub catchup으로 라이브를 받아 어느 쪽을 쓸지 정하세요.',
-		hub: '실험 관리에서 「라이브 따라잡기」를 눌러 어느 쪽을 쓸지 정하세요.'
-	}
-};
 const bothMessage = (owner: Owner, names: readonly string[]) =>
 	'라이브와 실험에서 같은 구간을 다르게 고쳤습니다(' + few(names) + '). ' + blockMessages.both[owner];
 const conflictMessage = (owner: Owner, { base, crossed }: Comparison) => base

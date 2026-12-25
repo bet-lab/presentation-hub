@@ -9,6 +9,7 @@ import { readLandCommandResponse } from './command.wire.ts';
 import { digest } from './drop-journal.server.ts';
 import { dropPending } from './drop.server.ts';
 import { dropInTurn } from './drop-service.server.ts';
+import { blockMessages } from './experiment-changes.wire.ts';
 import { mediaPending } from './experiment-media.server.ts';
 import { confirmDropOwner, ownerRevision, type ManagedExperiment } from './experiment-owner.server.ts';
 import type { createExperimentService } from './experiment-service.server.ts';
@@ -28,6 +29,8 @@ type Service = {
 	localOrigin?: string;
 	experiments?: ReturnType<typeof createExperimentService>;
 	land(tx: WriteTransaction, live: WriterCheckout, branch: string, commit: string, expected: string): Promise<Response>;
+	/** 라이브와 실험에서 다르게 고친 구간이 있으면 합칠 수 없는 까닭이다. */
+	crossed(tree: ManagedExperiment, live: string, commit: string): Promise<string | null>;
 	storage(live: WriterCheckout): boolean;
 	remote: string | null;
 	library?: LibraryPorts;
@@ -76,13 +79,19 @@ export async function inspectTree(home: Checkout, live: string, tree: ManagedExp
 	return { registration, revision, tag, body, items };
 }
 
-/** 반영 거절 원문의 진단이나 경로가 화면 응답에 섞이지 않게 한다. */
-async function landed(response: Response) {
+/** 반영 거절 원문의 경로가 화면 응답에 섞이지 않게 한다. 검사의 까닭은 hub land와 같은 줄을 준다. */
+async function landed(response: Response, owner: ManagedExperiment['owner']) {
 	const result = readLandCommandResponse(await response.json());
 	if (!result || result.state === 'unknown') return unknown();
 	if (result.state === 'rejected') {
-		if (result.code === 'validation') return refused(422, '합친 내용이 검사를 통과하지 못했습니다. 라이브는 그대로입니다.');
-		if (result.code === 'conflict') return refused(409, '라이브와 충돌했습니다. 라이브 따라잡기로 해결한 뒤 다시 합치세요.');
+		if (result.code === 'validation') {
+			const [, ...reasons] = result.message.split('\n');
+			return refused(422, ['합친 내용이 검사를 통과하지 못했습니다. 라이브는 그대로입니다.', ...reasons].join('\n'));
+		}
+		if (result.code === 'conflict') {
+			return refused(409, '라이브와 충돌했습니다. ' + (owner === 'files' ? '작업 사본에서 hub catchup으로' : '라이브 따라잡기로') +
+				' 해결한 뒤 다시 합치세요.');
+		}
 		return refused(response.status, '라이브에 합치지 못했습니다. 현재 커밋과 라이브 쓰기 상태를 확인하세요.');
 	}
 	return reply({ state: result.state, commit: result.head });
@@ -118,6 +127,20 @@ export function createBrowserExperiments(o: Service) {
 		if (result.state !== 'restored') return unknown();
 		o.changed(result.name);
 		return reply(result);
+	}
+
+	/** 라이브를 옮긴 뒤의 실패는 거절로 답하지 않는다. 거절로 읽으면 이미 합친 것을 다시 합치려 한다. */
+	async function land(tx: WriteTransaction, live: WriterCheckout, tree: ManagedExperiment, commit: string, before: string) {
+		const crossed = await o.crossed(tree, before, commit);
+		if (crossed) return refused(409, crossed);
+		const moved = async () => (await tx.inspect()).head !== before;
+		try {
+			const response = await o.land(tx, live, tree.name, commit, before);
+			return !response.ok && await moved() ? unknown() : landed(response, tree.owner);
+		} catch (error) {
+			if (await moved().catch(() => true)) return unknown();
+			throw error;
+		}
 	}
 
 	type Input = { tag: string; command: BrowserExperimentCommand };
@@ -159,7 +182,8 @@ export function createBrowserExperiments(o: Service) {
 			o.changed(name);
 			return reply({ state: 'updated' });
 		}
-		if (tree.owner !== 'hub') return disabled();
+		// 합치기는 실험의 파일과 브랜치를 바꾸지 않으므로 파일 편집자가 맡은 동안에도 받는다. 나머지는 허브가 맡은 실험에서만 한다.
+		if (tree.owner !== 'hub' && command.action !== 'land') return disabled();
 		if (command.action === 'preview' || command.action === 'drop') {
 			const result = await drop(live, command.action === 'drop'
 				? { action: 'drop', name, checkout: null, token: command.token, remote: command.remote }
@@ -173,8 +197,8 @@ export function createBrowserExperiments(o: Service) {
 			if (result.state === 'dropped') return reply({ state: 'dropped', remote: result.remote });
 			return unknown();
 		}
-		if (dirty) return refused(409, '실험의 파일 변경을 먼저 확인하세요.');
-		if (command.action === 'land' && !parent) return landed(await o.land(tx, live, name, commit, current.head));
+		if (dirty) return refused(409, blockMessages.dirty[tree.owner]);
+		if (command.action === 'land' && !parent) return land(tx, live, tree, commit, current.head);
 		let result: CatchupReport;
 		if (command.action === 'catchup' && !parent) {
 			result = await experiments.catchup(tree, commit, current.head);
