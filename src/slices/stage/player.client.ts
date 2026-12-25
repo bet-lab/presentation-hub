@@ -238,6 +238,7 @@ export function createPlayer(o: PlayerOptions): Player {
 			prev: () => decks.prev(),
 			seek: (at) => decks.seek(at),
 			position: () => decks.position(),
+			arrival: (slide) => decks.arrival(slide),
 			cover: (on) => decks.cover(on)
 		},
 		capture: capture.watch

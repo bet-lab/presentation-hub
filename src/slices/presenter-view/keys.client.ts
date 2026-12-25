@@ -6,6 +6,7 @@
 // 방향키는 단추에 초점이 있어도 덱을 넘긴다(자리 띠의 단추를 누른 뒤에도 방향키로 이어 넘긴다).
 // O 는 전체 보기를 열고 닫는다. 열려 있는 동안 방향키와 Home·End 는 칸의 초점만 옮기고 덱은 넘기지 않으며, Escape 는 닫는다. PageDown 과
 // PageUp 은 그때도 덱을 넘긴다(발표용 리모컨이 이 키를 쓴다). 방향키를 누르고 있으면 칸을 이어서 지난다.
+// 숫자를 누르고 Enter 를 누르면 그 번호의 슬라이드로 간다. 숫자를 누른 뒤의 Enter 는 단추에 초점이 있어도 번호의 것이다.
 // B 와 . 은 청중 화면을 검게, W 는 희게 가린다. 발표 화면과 같은 키다.
 // Shift 를 누른 아래·위 방향키는 노트를 내려 읽고 올린다. 누르고 있으면 이어서 움직인다. + 와 - 는 노트의 글자를 키우고 줄인다.
 
@@ -22,6 +23,8 @@ export type ViewKeys = {
 	white(): void;
 	/** 노트를 내려 읽고(1) 올린다(-1), 글자를 키우고(1) 줄인다(-1) */
 	notes: { scroll(way: 1 | -1): void; resize(way: 1 | -1): void };
+	/** 번호로 가기(slide-number.client.ts) */
+	number: { handles(code: string): boolean; press(code: string): void; clear(): void };
 	overview: OverviewKeys;
 };
 
@@ -71,6 +74,13 @@ export function listenViewKeys(doc: Document, o: ViewKeys): () => void {
 			field.blur();
 			return;
 		}
+		if (field === null && o.number.handles(event.code)) {
+			event.preventDefault();
+			if (event.repeat || held.has(event.code)) return;
+			held.add(event.code);
+			o.number.press(event.code);
+			return;
+		}
 		if (field === null && CONTROL_KEYS.has(event.code) && fromControl(event.target)) {
 			// 엔터를 누르고 있으면 브라우저가 단추를 되풀이해 누른다. 전체 보기를 연 엔터가 칸까지 고르지 않게 막는다
 			if (event.repeat && event.code !== 'Space') event.preventDefault();
@@ -89,6 +99,7 @@ export function listenViewKeys(doc: Document, o: ViewKeys): () => void {
 		const browsing = o.overview.isOpen() && event.code.startsWith('Arrow');
 		if (!browsing && (event.repeat || held.has(event.code))) return;
 		held.add(event.code);
+		o.number.clear();
 		action();
 	};
 	const up = (event: KeyboardEvent): void => {

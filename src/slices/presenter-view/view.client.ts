@@ -6,6 +6,7 @@ import { createNotes } from './notes.client.ts';
 import { createOverview } from './overview.client.ts';
 import { beatText, button, element, placesBySegment, slideNumber, stopLabel } from './parts.client.ts';
 import type { LoadPicture } from './pictures.client.ts';
+import { createSlideNumber } from './slide-number.client.ts';
 import { createTimer } from './timer.client.ts';
 import { unseenText, type UnseenState } from './unseen.client.ts';
 
@@ -285,16 +286,23 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 	const gone = (): boolean => lostAt !== null && o.now() - lostAt >= GONE_AFTER_MS;
 
 	let different = false;
+	const number = createSlideNumber({ total: places.size, now: () => o.now(), go: (slide) => goSlide(slide), changed: () => drawStatus(linkOf(last)) });
+	/** 이음 상태의 자리에 그린 번호의 글 */
+	let shownTyped = '';
 	/** 두 문서가 다른 경우에는 최신 목록이 어느 쪽과 같든 두 창을 모두 안내한다. */
 	const drawStatus = (link: Link): void => {
 		const mismatch = link === 'stale' && last !== null && mismatched(last);
-		const unseen = link === 'linked' ? last?.unseen : undefined;
-		parts.status.classList.toggle('ph-presenter-input', cardExpired || mismatch || (link === 'linked' && different && unseen === undefined));
+		const typed = number.hint();
+		shownTyped = typed;
+		// 번호를 누르는 동안에는 그 글이 먼저다. 잠깐 뒤 앞의 알림으로 돌아온다
+		const unseen = link === 'linked' && typed === '' ? last?.unseen : undefined;
+		parts.status.classList.toggle('ph-presenter-input', cardExpired || mismatch || (link === 'linked' && different && unseen === undefined && typed === ''));
 		parts.status.classList.toggle('ph-presenter-missed', unseen?.failed === true);
 		let text = STATUS[link === 'lost' && gone() ? 'gone' : link];
 		if (cardExpired) text = '이 버전의 화면을 불러올 수 없습니다. 두 창을 다시 열어 주세요.';
 		else if (mismatch) text = '발표 화면과 이 창이 서로 다른 버전입니다. 두 창을 다시 열어 주세요.';
 		else if (last !== null && unseen !== undefined) text = unseenText(deck, last.at, unseen);
+		else if (link === 'linked' && typed !== '') text = typed;
 		else if (link === 'linked' && different) text = '덱이 바뀌었습니다. 발표 화면과 이 창을 다시 열면 새 판을 볼 수 있습니다.';
 		if (parts.status.textContent !== text) parts.status.textContent = text;
 	};
@@ -351,6 +359,13 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		port.send(action, at);
 	};
 
+	/** 번호로 간다. 서 있는 자리면 그대로 둔다 */
+	const goSlide = (slide: number): void => {
+		overview.close();
+		const at = deck.stops.findIndex((stop) => slideNumber(stop) === slide);
+		if (at >= 0 && at !== shownAt) send('goto', at);
+	};
+
 	const press = (action: LinkAction, at?: number) => (event: MouseEvent): void => {
 		event.preventDefault();
 		// 마우스나 손가락으로 눌렀으면 단추에 초점을 남기지 않는다. 남기면 다음 스페이스가 덱을 넘기지 않고 그 단추를 다시 누른다
@@ -381,12 +396,15 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		black: () => send('coverBlack'),
 		white: () => send('coverWhite'),
 		notes,
+		number,
 		overview
 	});
 	const stopTicking = o.every(250, () => {
 		drawClock();
 		// 끊긴 채 기다린 시간이 차면 다시 그린다
 		if (parts.reopen.hidden && gone()) draw();
+		// 누르다 만 번호의 글은 쉬면 지운다
+		if (shownTyped !== number.hint()) drawStatus(linkOf(last));
 	});
 	draw();
 	const stopWatching = o.watchInput?.((changed) => {

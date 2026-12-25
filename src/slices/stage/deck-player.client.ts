@@ -132,6 +132,8 @@ export type DeckPlayer = {
 	seek(at: number): boolean;
 	/** 지금 덱에서 선 자리. 연 덱이 없으면 null 이다 */
 	position(): DeckPosition | null;
+	/** 몇째 구간(1부터)의 도착 자리. 덱에 없는 번호면 null 이다 */
+	arrival(slide: number): number | null;
 	/** 지금 구간의 화면에서 걸지 못한 덧씌운 값 */
 	missing(): readonly MissingValueJson[];
 	theme(change: ThemeChange): void;
@@ -569,6 +571,10 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 				at: place.value, total: stops.length, time, segment: stops[place.value]?.segment.value ?? 0,
 				seen: audience.at(), unseen: audience.unseen()
 			};
+		},
+		arrival: (slide) => {
+			const at = session?.showing.plan.stops.findIndex((stop) => stop.segment.value === slide - 1) ?? -1;
+			return at < 0 ? null : at;
 		},
 		missing: () => drawing.missing(),
 		// 고른 테마를 바꾸고 지금 자리(가는 중이면 가던 자리)로 건너뛰어 그 테마로 다시 그린다. key·theme 에는 번호가 없어 덱의 seq 로 답한다

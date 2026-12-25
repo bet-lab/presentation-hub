@@ -13,6 +13,7 @@ The workspace uses its own deck, scenes and themes. A limited number of workspac
 | Advance | Tap the right half or swipe left | Right, Down, Space, PageDown |
 | Return to the previous reference frame | Tap the left half or swipe right | Left, Up, PageUp |
 | First or last reference frame | | Home or End |
+| Jump to a slide by its number, in either window | | Digits, then Enter |
 | Cover the audience screen in black or white, or uncover it | | B or `.` for black, W for white, in either window |
 | Toggle fullscreen | Use the lower-right control when available | F, or Esc to exit |
 | Open presenter view | Use the lower-right button (`발표자 보기`) | P |
@@ -58,6 +59,8 @@ The dark presenter view shows the title, current and next frames, position, note
 Positions read as slide numbers (`슬라이드 13 / 26`), the same number the audience sees as the page number. When a slide has several stops, a smaller count such as `2 / 3` gives the stop within that slide, counting the arrival frame as 1. In the bottom row, the first button of each group is the slide number and the smaller ones after it are the stops of that slide.
 
 When the notes do not fit, their lower edge fades and a button (`더 읽기`) scrolls down. The two buttons beside the notes label change the text size, and that browser remembers the size for every deck.
+
+A typed slide number is cleared by any other key or after three seconds. The presenter view shows the slide it will open while you type. The audience screen shows nothing.
 
 To find a stop in a long deck, press O or select All stops (`전체 보기`). Every stop appears as a picture with its number, covering the frames and notes while the clock stays visible. Choose a stop to move both windows there. Focus then lands on Next (`다음`), so Space continues from that stop. Choosing the current stop only closes the view. Arrow keys, Home and End move the focus, Enter or Space chooses, and Esc or O closes without moving. PageUp and PageDown still change the slide, so a clicker keeps working. Pictures load one at a time, only while the view is open. The first pass over a new version of the deck takes about half a second or more per stop, so open the view once before the talk and leave it open until the pictures you need appear. A stop without a picture shows its number and the first line of its notes. That happens before the picture arrives, when the deck changed after you opened the window, and in every baked presentation.
 

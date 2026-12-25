@@ -16,6 +16,7 @@ import { listenPresentTouch } from './present-touch.client.ts';
 import { InvalidValue, LoadSeq, Mode } from './scene-input.values.ts';
 import { createScreenControls, type ScreenControls } from './screen-controls.client.ts';
 import { createScreenCover, type ScreenCover } from './screen-cover.client.ts';
+import { createSlideNumber } from './slide-number.client.ts';
 import { createTalkClock, type TalkClock } from './talk-clock.client.ts';
 import { createWarmUp, deckFileJobs, type DeckFiles, type WarmUp } from './warm-up.client.ts';
 
@@ -31,6 +32,7 @@ import { createWarmUp, deckFileJobs, type DeckFiles, type WarmUp } from './warm-
 //   발표 시계는 처음 넘길 때부터 잰다(talk-clock.client.ts).
 //   넘긴 뒤에 탭을 닫거나 다시 불러오려 하면 브라우저가 묻게 한다(leave-guard.client.ts).
 //   마우스가 멈춰 있으면 커서를 감춘다(idle-cursor.client.ts).
+//   숫자와 Enter 로 그 번호의 슬라이드로 간다(slide-number.client.ts).
 //   B·. 과 W 키, 발표자 보기의 명령으로 화면을 가린다(screen-cover.client.ts).
 // - capture(화면을 찍는 문서): 부트 값의 덱을 첫 자리에서 연다. 해시를 읽지도 적지도 않고 키도 듣지 않는다. 캡처 창구
 //   (window.__deck)로만 움직인다. 자동 진행 대기가 있는 자리에 서도 스스로 넘어가지 않아, 찍는 화면이 늘 청한 자리다.
@@ -47,7 +49,7 @@ export type DeckDocumentOptions = {
 	/** 기기의 화면을 켜 두는 길 */
 	wake: ScreenWake;
 	/** 덱 길. 이 문서가 덱을 열고 키와 명령을 넣는다 */
-	decks: Pick<DeckPlayer, 'open' | 'key' | 'next' | 'prev' | 'seek' | 'position' | 'cover'>;
+	decks: Pick<DeckPlayer, 'open' | 'key' | 'next' | 'prev' | 'seek' | 'position' | 'arrival' | 'cover'>;
 	/** 덱의 파일을 받는 길. 발표 문서가 아직 보이지 않은 구간의 파일을 미리 받는다 */
 	files: DeckFiles;
 	/** 캡처 창구가 듣는 곳. 이 문서가 받은 알림을 그대로 넘긴다 */
@@ -273,10 +275,18 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 					buttons.close();
 					controls = null;
 				});
+				const slideNumber = createSlideNumber(() => o.effects.now());
 				held.push(
 					listenPresentKeys(doc, {
-						handles: (code) => PLAYER_KEYS.includes(code) || ownKeys.has(code),
+						handles: (code) => PLAYER_KEYS.includes(code) || ownKeys.has(code) || slideNumber.handles(code),
 						press: (code) => {
+							const typed = slideNumber.handles(code);
+							const slide = slideNumber.press(code);
+							if (typed) {
+								const to = slide === null ? null : o.decks.arrival(slide);
+								if (to !== null) jump(to);
+								return;
+							}
 							const own = ownKeys.get(code);
 							const play = (): void => o.decks.key(new KeyPress(KeyCode.of(code)));
 							if (own !== undefined) {

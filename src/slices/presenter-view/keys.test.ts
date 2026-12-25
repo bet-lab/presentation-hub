@@ -23,6 +23,7 @@ function listen(open = false): string[] {
 		black: () => calls.push('black'),
 		white: () => calls.push('white'),
 		notes: { scroll: (way) => calls.push(`노트 ${way}`), resize: (way) => calls.push(`글자 ${way}`) },
+		number: { handles: () => false, press: (code) => calls.push(`번호 ${code}`), clear: () => undefined },
 		overview: { isOpen: () => open, toggle: flip('toggle'), close: flip('close'), move: (step) => calls.push(`칸 ${step}`) }
 	});
 	return calls;
