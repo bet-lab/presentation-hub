@@ -18,6 +18,7 @@ export const name = 'paper';
 export const segment = (id: string, title = id, more: object = {}): SegmentJson =>
 	({ id, scene: 'title', sceneVersion: 1, seed: 1, props: { title }, beats: [], ...more });
 export const deck = (...segments: SegmentJson[]) => ({ ...book, segments });
+type Note = { deck: string; segment: string; beat: number | null; text: string };
 
 /** 라이브에 세 구간짜리 덱을 두고 파일 편집자가 맡은 실험을 연다. writer가 false면 읽기 전용 허브다. */
 export async function openChanges(
@@ -125,6 +126,11 @@ export async function openChanges(
 		answer(await writes.browserExperiments(new Request(origin + '/api/experiments', {
 			method: 'POST', headers: { origin, 'content-type': 'application/json', 'if-match': tag }, body: JSON.stringify({ action, name, ...args })
 		})));
+	const back = async (notes: Note[] | string, headers: Record<string, string> = {}, workspace = name) =>
+		answer(await writes.returnChanges(new Request(origin + '/api/w/' + workspace + '/changes/return', {
+			method: 'POST', headers: { origin, 'content-type': 'application/json', ...headers },
+			body: typeof notes === 'string' ? notes : JSON.stringify({ notes })
+		}), { name: workspace }));
 	const tip = async (at = trial) => (await at('rev-parse', 'HEAD')).trim();
 	const requests = async (id = 'book') => {
 		const folder = join(work, 'decks', id, 'requests');
@@ -133,6 +139,6 @@ export async function openChanges(
 	};
 	return {
 		root, work, git, trial, dir, build, checked, validated, notices, landing,
-		put, commitLive, command, edit, changes, post, tip, requests
+		put, commitLive, command, edit, changes, post, back, tip, requests
 	};
 }

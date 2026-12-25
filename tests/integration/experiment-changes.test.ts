@@ -1,9 +1,14 @@
 /** 실험의 비교·승인·돌려보내기를 응답과 Git, 작업 사본의 파일로 확인한다. */
-import { symlink } from 'node:fs/promises';
+import { readFile, rm, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { inWriteQueue } from '../../src/platform/write-queue.server.ts';
+import { addFiles } from '../../src/slices/content-landing/experiment-save.server.ts';
+import { commandCheckout, createExperimentOwner, prepareWriter } from '../../src/slices/content-landing/index.server.ts';
+import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
+import { HUB } from '../helpers/build.ts';
 import { gitIn } from '../helpers/content-repo.ts';
-import { deck, openChanges, segment } from './changes-fixture.ts';
+import { deck, name, openChanges, segment } from './changes-fixture.ts';
 import { format, path } from './deck-save-fixture.ts';
 
 type Body = {
@@ -212,5 +217,140 @@ describe('승인', () => {
 			['resolve', { item: id, choice: 'ours' }], ['drop', { token: id, remote: null }]
 		] as const) expect((await post(action, tag, args)).status, action).toBe(403);
 		expect(await tip()).toBe(head);
+	}, 60_000);
+});
+
+describe('돌려보내기', () => {
+	const note = (id: string, text: string, beat: number | null = null, book = 'book') => ({ deck: book, segment: id, beat, text });
+
+	it('빌드가 깨지고 저장하지 않은 편집이 있는 실험에도 요청을 한 커밋으로 쓰고, 다음 저장이 되돌리지 않는다', async () => {
+		const { edit, back, put, work, trial, tip, requests, build, command, validated, notices, commitLive } = await openChanges();
+		await commitLive({ 'memo.txt': '실험은 라이브의 변경을 몰라도 된다\n' });
+		await edit({ [path]: format(deck(segment('a', '실험', { beats: [{ at: 0.5 }, { at: 1 }] }), segment('b'), segment('c'))) });
+		await put(work, { 'scenes/title/Scene.svelte': '<p>{깨진 장면' });
+		build.failed = true;
+		const before = await tip();
+		const { status, body } = await back([note('a', '첫 화면의 제목을 줄여 주세요'), note('a', '여기서 멈추지 마세요', 0.5), note('b', '「b」를\n두 줄로')]);
+		expect(status, JSON.stringify(body)).toBe(201);
+		expect(body).toEqual({ commit: await tip(), requests: [expect.any(String), expect.any(String), expect.any(String)] });
+		expect((await trial('log', '--format=%s', before + '..HEAD')).trim().split('\n')).toEqual(['요청 3개 등록', expect.any(String)]);
+		expect((await trial('diff', '--name-status', 'HEAD^', 'HEAD')).trim().split('\n').sort())
+			.toEqual(body.requests.map((id: string) => 'A\tdecks/book/requests/' + id + '.json').sort());
+		const written = await requests();
+		expect(written.map(({ target, text, status }) => ({ target, text, status }))).toEqual(expect.arrayContaining([
+			{ target: { segment: 'a' }, text: '첫 화면의 제목을 줄여 주세요', status: 'open' },
+			{ target: { segment: 'a', beat: 0.5 }, text: '여기서 멈추지 마세요', status: 'open' },
+			{ target: { segment: 'b' }, text: '「b」를\n두 줄로', status: 'open' }
+		]));
+		expect(notices.map(({ id }) => id).sort()).toEqual([...body.requests].sort());
+		expect(validated).toEqual([]);
+		expect(await trial('status', '--porcelain')).toBe('');
+		expect((await command('save')).body).toMatchObject({ commit: body.commit });
+		expect(await requests()).toHaveLength(3);
+		expect((await command('status')).body).toMatchObject({ dirty: false });
+	}, 60_000);
+
+	it('명령이 읽은 커밋 뒤에 요청이 들어와도 그 명령의 저장을 거절하지 않는다', async () => {
+		const { back, command, put, work, trial, root } = await openChanges();
+		const seen = await commandCheckout(work, process.env);
+		await put(work, { 'memo.txt': '쓰는 중' });
+		await put(root, { 'live.txt': '라이브의 외부 변경' });
+		expect((await back([note('a', '고쳐 주세요')])).status).toBe(201);
+		await put(work, { 'memo.txt': '다 썼다' });
+		expect(await command('save', { checkout: seen?.checkout })).toMatchObject({ status: 200 });
+		expect(await trial('show', 'HEAD:memo.txt')).toBe('다 썼다');
+	}, 60_000);
+
+	it('실험에서 지워진 구간은 앞 구간을, 앞이 없으면 뒤 구간을 가리키고 없어진 멈춤점은 도착을 가리킨다', async () => {
+		const { edit, back, requests } = await openChanges(deck(segment('a', '첫째'), segment('b', '둘째'), segment('c', '셋째', { beats: [{ at: 1 }] })));
+		await edit({ [path]: format(deck(segment('c', '셋째'))) });
+		expect((await back([note('b', '왜 지웠나요', 1), note('c', '멈춤점에 대한 글', 1)])).status).toBe(201);
+		expect((await requests()).map(({ target, text }) => ({ target, text }))).toEqual(expect.arrayContaining([
+			{ target: { segment: 'c' }, text: '지워진 구간 「둘째」(b)에 대한 요청입니다.\n\n왜 지웠나요' },
+			{ target: { segment: 'c' }, text: '실험에서 없어진 멈춤점에 대한 요청입니다.\n\n멈춤점에 대한 글' }
+		]));
+	}, 60_000);
+
+	it('하나라도 가리킬 곳이 없으면 아무것도 쓰지 않고 어느 구간인지 알린다', async () => {
+		const { edit, back, requests, tip, work } = await openChanges(undefined, { 'decks/gone/deck.json': format({ ...deck(segment('x')), id: 'gone' }) });
+		await edit({ 'decks/article/deck.json': '<<<<<<<\n' });
+		await rm(join(work, 'decks/gone'), { recursive: true });
+		await edit({});
+		const before = await tip();
+		const { status, body } = await back([note('a', '남길 글'), note('z', '읽을 수 없는 덱', null, 'article'), note('nowhere', '모르는 구간'), note('x', '지운 덱', null, 'gone')]);
+		expect(status).toBe(409);
+		expect(body.gone).toEqual([{ deck: 'article', segment: 'z' }, { deck: 'book', segment: 'nowhere' }, { deck: 'gone', segment: 'x' }]);
+		expect(body.message).toContain('쓴 글은 저장하지 않았습니다');
+		expect(await requests()).toEqual([]);
+		expect(await tip()).toBe(before);
+	}, 60_000);
+
+	it('저장이 막혔거나 따라잡는 중이면 까닭을 알리고 아무것도 쓰지 않는다', async () => {
+		const { back, requests, tip, trial, put, work, edit, commitLive, command } = await openChanges();
+		await put(work, { 'memo.txt': '스테이징\n' });
+		await trial('add', 'memo.txt');
+		const before = await tip();
+		const staged = await back([note('a', '남길 글')]);
+		expect(staged.status).toBe(409);
+		expect(staged.body.message).toContain('스테이징');
+		expect([await tip(), await requests()]).toEqual([before, []]);
+		await trial('reset', '-q');
+		await edit({ 'memo.txt': '실험\n' });
+		await commitLive({ 'memo.txt': '라이브\n' });
+		expect((await command('catchup')).status).toBe(200);
+		const paused = await back([note('a', '남길 글')]);
+		expect(paused).toMatchObject({ status: 409, body: { message: expect.stringContaining('따라잡는 중') } });
+		expect(await requests()).toEqual([]);
+	}, 60_000);
+
+	it('허브가 맡은 실험에서는 요청 파일만 한 커밋에 더하고 다른 구간의 저장과 이어진다', async () => {
+		const { changes, post, back, requests, trial, put, work, validated } = await openChanges();
+		expect((await post('take', (await changes()).tag)).status).toBe(200);
+		const first = await back([note('a', '하나'), note('c', '둘')]);
+		expect(first.status, JSON.stringify(first.body)).toBe(201);
+		expect(await trial('log', '-1', '--format=%s')).toBe('요청 2개 등록\n');
+		expect(await requests()).toHaveLength(2);
+		expect(validated).toEqual([]);
+		await put(work, { 'memo.txt': '허브 밖의 편집\n' });
+		const dirty = await back([note('a', '셋')]);
+		expect(dirty.status).toBe(409);
+		expect(await requests()).toHaveLength(2);
+	}, 60_000);
+
+	it('다른 출처, 잘못된 꼴과 관리하지 않는 작업 공간을 거절한다', async () => {
+		const { back, tip } = await openChanges();
+		const before = await tip();
+		expect((await back([note('a', '글')], { origin: 'https://elsewhere.example' })).status).toBe(403);
+		expect((await back([note('a', '글')], { 'content-type': 'text/plain' })).status).toBe(415);
+		expect((await back([])).status).toBe(400);
+		expect((await back('{"notes":[{"deck":"book","segment":"a","beat":null,"text":"하나","text":"둘"}]}')).status).toBe(400);
+		expect((await back([note('a', '글'.repeat(200_000))])).status).toBe(413);
+		expect((await back([note('a', '글')], {}, 'nowhere')).status).toBe(403);
+		expect(await tip()).toBe(before);
+	}, 60_000);
+});
+
+describe('요청 파일만 더하는 저장', () => {
+	it('저장과 커밋 사이에 바뀐 다른 파일은 커밋에 넣지 않고 그대로 두며, 같은 이름의 파일이 먼저 있으면 덮지 않는다', async () => {
+		const { root, work, trial, tip, put, edit } = await openChanges();
+		await edit({ 'memo.txt': '저장한 글\n' });
+		const add = async (file: string) => inWriteQueue(async () => {
+			const live = await prepareWriter({ contentRoot: root, hubRoot: HUB }, { readCheckout });
+			if ('message' in live) throw new Error(live.message);
+			const tree = await createExperimentOwner(HUB, { readCheckout, prepare: async () => true, resolving: async () => false }).byName(live, name);
+			if (!tree || 'message' in tree) throw new Error('실험을 열지 못했습니다.');
+			return addFiles(tree, await tip(), [{ path: file, bytes: Buffer.from('{}\n') }], '요청 1개 등록');
+		});
+		await put(work, { 'memo.txt': '그 사이의 편집\n', 'new.txt': '새 파일\n' });
+		const saved = await add('decks/book/requests/one.json');
+		expect(saved).toEqual({ head: await tip(), problem: null, paths: ['decks/book/requests/one.json'] });
+		expect(await trial('show', '--name-only', '--format=', 'HEAD')).toBe('decks/book/requests/one.json\n');
+		expect((await trial('status', '--porcelain')).split('\n').filter(Boolean)).toEqual([' M memo.txt', '?? new.txt']);
+
+		await put(work, { 'decks/book/requests/two.json': '먼저 있던 파일\n' });
+		const head = await tip();
+		expect((await add('decks/book/requests/two.json')).problem).not.toBeNull();
+		expect(await tip()).toBe(head);
+		expect(await readFile(join(work, 'decks/book/requests/two.json'), 'utf8')).toBe('먼저 있던 파일\n');
 	}, 60_000);
 });

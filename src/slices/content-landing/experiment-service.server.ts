@@ -9,7 +9,7 @@ import { bindCheckout, readHead } from './checkout.server.ts';
 import { commandRepositoryId } from './command-checkout.server.ts';
 import type { ExperimentCommandJson } from './command-experiment.wire.ts';
 import { notifyRequests } from './request-notices.server.ts';
-import type { DeckSavePorts, LibraryPorts, RequestPorts, ThemePorts } from './ports.ts';
+import type { DeckSavePorts, LibraryFile, LibraryPorts, RequestPorts, ThemePorts } from './ports.ts';
 import type { LandCommandJson } from './command.wire.ts';
 import { unfinished } from './experiment-media-files.server.ts';
 import { mediaPending, runExperimentMedia, type MediaCommand, type ExperimentMediaPorts } from './experiment-media.server.ts';
@@ -18,7 +18,7 @@ import { authoringJob, type Author, type AuthoringJob } from './experiment-autho
 import { createExperimentOwner, experimentRefusal, type ManagedExperiment } from './experiment-owner.server.ts';
 import { reject, reply } from './experiment-request.server.ts';
 import {
-	indexBusy, recoverSave, saveBlock, saveExperiment, saveFailed, type SaveBlock, type SaveReport
+	addFiles, indexBusy, recoverSave, saveBlock, saveExperiment, saveFailed, type SaveBlock, type SaveReport
 } from './experiment-save.server.ts';
 import { createExperimentRecovery } from './experiment-recovery.server.ts';
 import { createExperimentWatch } from './experiment-watch.server.ts';
@@ -229,6 +229,30 @@ export function createExperimentService(
 		return saved.problem ? { message: (await stopped(tree, saved)).message } : { commit: saved.head };
 	}
 
+	/** 화면에서 요청을 더하기 앞에서 자동 저장과 같은 저장을 한 번 한다. 브랜치가 그대로일 때만 막힌 까닭으로 답한다. */
+	async function settle(tree: ManagedExperiment): Promise<{ commit: string } | { message: string }> {
+		const before = await headOf(tree);
+		let saved: SaveReport | undefined;
+		try {
+			saved = await save(tree, before);
+		} catch (error) {
+			if (await headOf(tree) !== before) throw error;
+		}
+		if (saved && !saved.problem) {
+			followSave(tree.name, before, saved.head);
+			return { commit: saved.head };
+		}
+		if (await headOf(tree) !== before) throw new Error('저장을 마쳤는지 확인하지 못했습니다.');
+		return { message: (await stopped(tree, saved)).message };
+	}
+
+	/** 더한 커밋도 자동 저장처럼 이력에 이어, 그 앞의 커밋을 읽은 명령이 거절되지 않게 한다. */
+	async function add(tree: ManagedExperiment, commit: string, files: readonly LibraryFile[], message: string) {
+		const saved = await addFiles(tree, commit, files, message);
+		if (!saved.problem) followSave(tree.name, commit, saved.head);
+		return saved;
+	}
+
 	async function status(tree: ManagedExperiment, report: CatchupReport | null, build: boolean) {
 		const { name, root, branch, owner } = tree;
 		const errors = build ? await ports.builds.errors(name).catch(() => ['작업 공간을 열지 못했습니다.']) : [];
@@ -379,6 +403,6 @@ export function createExperimentService(
 
 	return {
 		start: recovery.start, retry: recovery.retry, apply, prepareLand, media, conflict, byName: owner.byName, createShared: owner.createShared,
-		take: owner.take, catchup, whilePaused, recover, pause, track, forget, close: watch.close
+		take: owner.take, catchup, whilePaused, recover, settle, add, pause, track, forget, close: watch.close
 	};
 }

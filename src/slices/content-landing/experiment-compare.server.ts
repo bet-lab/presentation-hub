@@ -52,14 +52,17 @@ async function deckFiles(root: string, commit: string, only: string[]): Promise<
 }
 
 /** 이력이 이어지지 않으면 아무 파일도 없는 트리를 조상으로 본다. */
-async function ancestor(root: string, { live, head }: Commits) {
+async function related(root: string, { live, head }: Commits) {
 	try {
-		return { base: await gitText(root, ['merge-base', live, head]), related: true };
+		return { base: await gitText(root, ['merge-base', live, head]), joined: true };
 	} catch (error) {
 		if (!(error instanceof Error && 'code' in error && error.code === 1)) throw error;
-		return { base: await gitText(root, ['hash-object', '-t', 'tree', '--stdin'], { input: '' }), related: false };
+		return { base: await gitText(root, ['hash-object', '-t', 'tree', '--stdin'], { input: '' }), joined: false };
 	}
 }
+
+/** 이력이 이어지지 않으면 빈 트리의 이름이다. */
+export const ancestorOf = async (root: string, commits: Commits) => (await related(root, commits)).base;
 
 /** 같은 원문은 한 번만 읽는다. 읽을 수 없는 덱 하나가 다른 덱을 막지 않는다. */
 async function openDecks(root: string, files: readonly (File | null)[], ports: Pick<ReviewPorts, 'deck'>) {
@@ -95,7 +98,7 @@ const mediaHash = (path: string) => /^media\/(?:derived|(?:meta|objects)\/[0-9a-
 
 /** use가 없으면 덱 파일이 바뀐 덱만 본다. */
 export async function compareCommits(root: string, commits: Commits, ports: ReviewPorts, use?: SceneUse): Promise<Comparison> {
-	const { base, related } = await ancestor(root, commits);
+	const { base, joined } = await related(root, commits);
 	const [ours, theirs] = await Promise.all([changesOf(root, base, commits.head), changesOf(root, base, commits.live)]);
 	const apart = [...ours].filter(([path, { after }]) => {
 		const other = theirs.get(path);
@@ -145,7 +148,7 @@ export async function compareCommits(root: string, commits: Commits, ports: Revi
 		return !!scenes.get(path)?.some((scene) => reached.scenes.has(scene));
 	};
 	return {
-		base: related ? base : '', decks, outside: apart.filter((path) => !tied(path)).sort(),
+		base: joined ? base : '', decks, outside: apart.filter((path) => !tied(path)).sort(),
 		crossed: apart.filter((path) => theirs.has(path)).sort()
 	};
 }

@@ -16,6 +16,7 @@ import { createSyncStatus } from './sync-status.server.ts';
 import { transferBlocked, transferDisabled, transferInTurn, transferRequest, transferUnknown, type SyncOptions } from './transfer-service.server.ts';
 import { collectInTurn, collectRequest, type VerifyReferenceMedia } from './collect-service.server.ts';
 import { createBrowserExperiments } from './browser-experiment.server.ts';
+import { createExperimentReturn } from './experiment-return.server.ts';
 import { bothProblem, createExperimentChanges } from './experiment-changes.server.ts';
 import { createResourceAccess } from './resource-access.server.ts';
 import { createAssetService, type AssetPorts } from './asset-service.server.ts';
@@ -444,6 +445,10 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		openingWriter, inspectWriter, interrupted: landing.interrupted, contentRoot: roots.contentRoot,
 		byName: experiments?.byName, access, review: ports.review
 	});
+	const returnChanges = createExperimentReturn({
+		localOrigin: options.localOrigin, experiments, review: ports.review, requests: ports.requests,
+		authorize: (apply) => authorized(apply, () => readOnly('이 작업 공간은 읽기 전용입니다.'), uncertain)
+	});
 
 	const close = async () => {
 		authoring.close();
@@ -454,5 +459,5 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		await ready;
 		return cleanup ? cleanup.runOnce() : 'skipped' as const;
 	};
-	return { ready, review, library, themes, decks, assets, requests, requestReply, testResource, commandVersion, land, experiment, browserExperiments, changes, transfer, collect, drop, sync, cleanupOnce, startPublication, close };
+	return { ready, review, library, themes, decks, assets, requests, requestReply, testResource, commandVersion, land, experiment, browserExperiments, changes, returnChanges, transfer, collect, drop, sync, cleanupOnce, startPublication, close };
 }
