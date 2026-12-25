@@ -106,7 +106,7 @@
 		<div class="flex items-center gap-1">
 			<h2 id={uid + '-title'} class="mr-auto font-semibold">고른 요소</h2>
 			{#if !free}
-				<Button variant="ghost" size="sm" class={touch} disabled={picked.top || tool.paused} onclick={() => tool.up()}>상위 요소</Button>
+				<Button variant="ghost" size="sm" class={touch} disabled={picked.top || tool.paused || tool.inTransition} onclick={() => tool.up()}>상위 요소</Button>
 			{/if}
 			<Button variant="ghost" size="sm" class={touch} disabled={disabled || !(tool.own || (tool.whole && tool.all))} onclick={() => { issue = tool.reset(); }}>
 				<RotateCcw aria-hidden="true" />원래대로</Button>

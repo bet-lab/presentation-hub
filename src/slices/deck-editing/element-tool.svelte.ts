@@ -64,6 +64,8 @@ export function createElementTool(actions: EditorActions) {
 	let whole = $state(false);
 	let choosing = $state(false);
 	let paused = $state(true);
+	/** 구간으로 들어오는 전환을 보고 있다. 무대는 멈춤점의 그림에서만 요소를 답한다 */
+	let inTransition = $state(false);
 	let dragging = $state(false);
 	/** 걸어 본 값을 바깥 변경이 끊은 횟수. 적던 칸이 이 수로 다시 열려 덱의 값으로 돌아간다 */
 	let breaks = $state(0);
@@ -174,7 +176,7 @@ export function createElementTool(actions: EditorActions) {
 	}
 	function pick(at: Point) {
 		// 다시 그리는 중이면 새 그림에서 묻는다. 무대가 그리지 못했으면 물을 그림이 오지 않는다
-		if (paused || isFree() || !(picture ?? view?.preview?.pending)) return;
+		if (paused || inTransition || isFree() || !(picture ?? view?.preview?.pending)) return;
 		settle();
 		choosing = true;
 		intent = at;
@@ -183,6 +185,7 @@ export function createElementTool(actions: EditorActions) {
 		if (picture) ask({ act: 'pick', x: at.x, y: at.y });
 	}
 	function up() {
+		if (inTransition) return;
 		settle();
 		intent = 'up';
 		others = [];
@@ -379,7 +382,8 @@ export function createElementTool(actions: EditorActions) {
 		const last = view;
 		const { segment, target, preview } = next;
 		const result = preview?.result;
-		const drawn = !stopped && result && segment && target && !('t' in target) && target.segment === segment.id &&
+		inTransition = !!target && 't' in target;
+		const drawn = !stopped && !inTransition && result && segment && target?.segment === segment.id &&
 			result.generation === next.generation.id && result.segment === segment.id ? result : null;
 		const redrawn = !drawn || !picture ? drawn !== picture : !isAbout({ ...drawn, batch: drawn.layout.batch }, picture);
 		const elsewhere = last?.segment?.id !== segment?.id || last?.workspace !== next.workspace || last?.deck.id !== next.deck.id;
@@ -398,7 +402,7 @@ export function createElementTool(actions: EditorActions) {
 			forget();
 			columns = columnPlace = boxAt = null;
 		}
-		if (elsewhere || preview?.error) {
+		if (elsewhere || inTransition || preview?.error) {
 			intent = null;
 			choosing = false;
 		}
@@ -435,6 +439,7 @@ export function createElementTool(actions: EditorActions) {
 		/** 요소를 골랐거나 고르는 중이다. 이때의 ⌫, ⌘X, ⌘D는 구간의 일이 아니다 */
 		get holding() { return picked !== null || choosing; },
 		get paused() { return paused; },
+		get inTransition() { return inTransition; },
 		get editable() { return editable; },
 		get dragging() { return dragging; },
 		get breaks() { return breaks; },

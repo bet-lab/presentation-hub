@@ -5,7 +5,7 @@ import type { EditorActions, EditorView } from './editor.client.ts';
 import { createElementTool, startsWithList } from './element-tool.svelte.ts';
 import type { ColumnsJson, ElementCommandJson, PickedJson } from './element-tool.wire.ts';
 import type { AdjustJson, DeckJson } from './format.wire.ts';
-import type { PreviewResultJson } from './preview.client.ts';
+import type { PreviewResultJson, PreviewTargetJson } from './preview.client.ts';
 import type { SceneMetaJson } from './ports.ts';
 
 const text = { kind: 'text', label: '글', description: null } as const;
@@ -39,7 +39,7 @@ function open(adjust?: AdjustJson[]) {
 		id, scene: 'steps', sceneVersion: 1, seed: 1, props: { title: '제목', points: ['가', '나', '다'] }, beats: [{ at: 1 }], ...(adjust && { adjust })
 	});
 	let deck: DeckJson = { v: 1, id: 'demo', title: '덱', theme: 'default', canvas: { w: 1280, h: 720 }, segments: [segment('a'), segment('b')] };
-	let at = { segment: 'a', beat: 0 };
+	let at: PreviewTargetJson = { segment: 'a', beat: 0 };
 	let writable = true;
 	let seq = 1;
 	const generation = { id: '1'.repeat(16), player: '', scenes: {}, themes: {}, sceneMetas: { scenes: [meta] } };
@@ -95,6 +95,8 @@ function open(adjust?: AdjustJson[]) {
 		},
 		go(segment: string, beat = 0) { at = { segment, beat }; drawn = null; sync(); },
 		lock() { writable = false; sync(); },
+		/** 구간으로 들어오는 전환을 본다 */
+		watch(segment = 'a') { at = { segment, t: 0.5 }; drawn = null; sync(); },
 		/** 무대가 그리지 못했다 */
 		fail() { drawn = null; error = '무대가 답하지 않습니다.'; sync(); },
 		get adjust() { return deck.segments.find(({ id }) => id === 'a')?.adjust; },
@@ -232,6 +234,36 @@ describe('고르기', () => {
 		expect(h.sent.at(-1)).toHaveProperty('place', { at: '/points/1', text: '나' });
 		h.answer(point({ own: 0 }));
 		expect(h.tool.own?.size).toBe(40);
+	});
+
+	it('전환을 보는 동안에는 고르지 않는다. 멈춤점에서 답을 기다리던 누름도 돌아와 다시 묻지 않는다', () => {
+		const h = open();
+		h.tool.pick({ x: 10, y: 20 });
+		h.watch();
+		h.redraw();
+		expect(h.tool.holding).toBe(false);
+		h.tool.pick({ x: 10, y: 20 });
+		expect([h.tool.inTransition, h.tool.holding, h.acts.filter((act) => act === 'pick').length]).toEqual([true, false, 1]);
+		h.go('a');
+		h.redraw();
+		expect(h.tool.inTransition).toBe(false);
+		expect(h.sent.at(-1)).toMatchObject({ act: 'look', place: null });
+	});
+
+	it('멈춤점에서 고른 요소는 전환을 보는 동안에도 고칠 수 있고, 돌아오면 다시 찾는다', () => {
+		const h = open();
+		h.pick(picked());
+		h.watch();
+		h.redraw();
+		expect([h.tool.holding, h.tool.editable]).toEqual([true, true]);
+		h.tool.up();
+		expect(h.tool.change('letters', { size: 40 })).toBe('');
+		expect(h.adjust).toEqual([{ at: '/title', size: 40 }]);
+		h.go('a');
+		h.redraw();
+		expect(h.sent.at(-1)).toMatchObject({ act: 'look', place: { at: '/title' } });
+		h.answer(picked({ own: 0 }));
+		expect([h.sent.at(-1)?.act, h.tool.own?.size]).toEqual(['look', 40]);
 	});
 
 	it('가리킨 자리는 답을 받은 뒤 마지막 것 하나만 다시 묻는다', () => {

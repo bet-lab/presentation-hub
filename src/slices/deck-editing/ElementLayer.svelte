@@ -2,6 +2,7 @@
 	무대 위에서 요소를 고르고 끄는 층. 윤곽선, 손잡이, 붙은 선만 그리고 무대의 문서는 건드리지 않는다.
 	- 누르기와 키는 층을 담은 틀에서 함께 받는다. 끄는 포인터는 덮개가 붙잡으므로 손잡이가 사라져도 손을 놓치지 않는다.
 	- 손가락은 고른 상자 안에서만 끈다. 그 밖에서는 화면이 스크롤되고, 톡 누르면 고른다.
+	- 전환을 보는 동안에는 멈춤점의 자리가 화면과 어긋나므로 그리지도 고르지도 않는다. 고른 요소의 키만 그대로 받는다.
 	- 자유 배치에서는 상자 도구(FreeLayoutTools)가 누르기와 키를 받으므로 아무것도 그리지 않는다.
 -->
 <script lang="ts">
@@ -39,7 +40,8 @@
 	const free = $derived(view.segment?.scene === 'free-layout');
 	const columns = $derived(free ? null : tool.columns);
 	const box = $derived(free ? null : tool.box);
-	const shown = $derived(!tool.paused && !free);
+	const awake = $derived(!tool.paused && !free);
+	const shown = $derived(awake && !tool.inTransition);
 
 	// 다시 그리는 동안에도 앞 그림의 배치로 윤곽선을 두고 누른 자리를 셈한다.
 	$effect.pre(() => { if (layout) known = { layout, made }; });
@@ -75,9 +77,12 @@
 		return !handle ? 'move' : handle.matches('[data-column-split]') ? 'columns' : 'width';
 	};
 
+	const parts = () => ({
+		root: layer?.parentElement, cover: frame.parentElement?.querySelector<HTMLElement>('[data-slot="covered-frame-cover"]')
+	});
+
 	$effect(() => {
-		const root = layer?.parentElement;
-		const cover = frame.parentElement?.querySelector<HTMLElement>('[data-slot="covered-frame-cover"]');
+		const { root, cover } = parts();
 		if (!root || !cover || !shown) return;
 		const events = new AbortController();
 		const options = { signal: events.signal };
@@ -132,6 +137,20 @@
 			tool.leave();
 			near = over = false;
 		}, options);
+		return () => {
+			events.abort();
+			press = null;
+			near = over = false;
+			tool.settle();
+			tool.drop(false);
+		};
+	});
+
+	$effect(() => {
+		const { root, cover } = parts();
+		if (!root || !cover || !awake) return;
+		const events = new AbortController();
+		const options = { signal: events.signal };
 
 		root.addEventListener('keydown', (event) => {
 			if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || !(tool.holding || kindOf(event.target) === 'columns')) return;
@@ -163,16 +182,10 @@
 		window.addEventListener('keydown', (event) => { if (!ARROWS.has(event.key) && event.key !== 'Shift') tool.settle(); }, { ...options, capture: true });
 		window.addEventListener('pointerdown', () => tool.settle(), { ...options, capture: true });
 		root.addEventListener('focusout', () => tool.settle(), options);
-		return () => {
-			events.abort();
-			press = null;
-			near = over = false;
-			tool.settle();
-			tool.drop(false);
-		};
+		return () => events.abort();
 	});
 	$effect(() => {
-		const cover = frame.parentElement?.querySelector<HTMLElement>('[data-slot="covered-frame-cover"]');
+		const { cover } = parts();
 		if (!cover || !shown) return;
 		cover.style.cursor = over ? 'move' : tool.hover ? 'pointer' : '';
 		return () => { cover.style.cursor = ''; };

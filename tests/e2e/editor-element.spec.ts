@@ -506,6 +506,50 @@ test('화면을 다시 그리는 동안 누른 자리도 새 그림에서 고른
 	await expect(outline(page)).toBeVisible();
 });
 
+test('전환을 보는 동안 무대를 눌러도 요소를 고르지 않고, 멈춤점에서 고른 요소는 돌아오면 그대로다', async ({ page, controls }) => {
+	await columns(page, controls, 1);
+	await select(page, 'more-0');
+	const title = await middle(said(page, TITLE));
+	const picked = page.locator('[data-element-layer][data-picked]');
+	const show = async (name: '전환 보기' | '도착 화면') => {
+		await button(page, name).click();
+		await expect(button(page, name)).toHaveCount(0);
+		await expect(page.locator('[data-editor-stage] iframe')).toHaveAttribute('data-drawn-segment', 'more-0');
+	};
+	await show('전환 보기');
+	await page.mouse.click(title.x, title.y);
+	await expect(cover(page)).toBeFocused();
+	await expect(picked).toHaveCount(0);
+	await show('도착 화면');
+	await page.waitForTimeout(500);
+	await expect(panel(page)).toHaveCount(0);
+
+	await pick(page, TITLE);
+	await show('전환 보기');
+	await expect(panel(page)).toContainText(TITLE);
+	await expect(page.locator('[data-element-box], [data-element-grip], [data-column-split]')).toHaveCount(0);
+	await page.mouse.click(title.x, title.y);
+	for (const key of ['Backspace', 'ControlOrMeta+x', 'ControlOrMeta+d']) await page.keyboard.press(key);
+	await expect(segments(page)).toHaveCount(2);
+	await controls.save('setAdjust', async () => {
+		await field(page, 'size').fill('50');
+		await field(page, 'size').press('Enter');
+	}, (_, deck) => {
+		expect(adjust(deck, 'more-0')).toEqual([{ at: '/title', size: 50 }]);
+		return Promise.resolve();
+	});
+	await show('도착 화면');
+	await expect(outline(page)).toBeVisible();
+	await expect(field(page, 'size')).toHaveValue('50');
+
+	// 고른 것이 없으면 전환을 보며 무대를 누른 뒤에도 구간의 단축키가 듣는다
+	await cover(page).press('Escape');
+	await show('전환 보기');
+	await page.mouse.click(title.x, title.y);
+	await page.keyboard.press('ControlOrMeta+d');
+	await expect(segments(page)).toHaveCount(3);
+});
+
 test.describe('손가락으로 쓰는 좁은 화면', () => {
 	test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
