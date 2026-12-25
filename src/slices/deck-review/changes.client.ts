@@ -1,6 +1,6 @@
 /** 비교를 읽고 승인하거나 돌려보낸다. 보는 동안 실험이나 라이브가 바뀌면 보던 것을 남긴 채 승인을 끈다. */
 import { readChanges, readGone, readLanded, readMessage, readReturned, type ChangesJson } from './changes.wire.ts';
-import { workspacePath } from './deck-pictures.client.ts';
+import { workspacePath } from './deck-version.client.ts';
 
 type Events = EventTarget & { readonly readyState: number; close(): void };
 export type OpenEvents = (url: string) => Events;

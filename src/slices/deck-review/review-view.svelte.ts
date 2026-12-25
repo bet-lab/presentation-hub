@@ -96,27 +96,27 @@ export function createReviewView({ name, base, query, move, scenes, names, openE
 	});
 
 	$effect(() => {
-		const [target, commits] = [deck, review.shown];
-		if (!target || !commits) return;
+		const target = deck;
+		if (!target || !review.shown) return;
 		const abort = new AbortController();
-		const open = (which: Which, commit: string) => {
+		const open = (which: Which) => {
 			const key = sideKey(target.id, which);
 			if (!target.canvas[which] || untrack(() => key in opened)) return;
-			void openDeckPictures({ base, workspace: which === 'now' ? null : name, deck: target.id, commit, signal: abort.signal }).then((found) => {
+			void openDeckPictures({ base, workspace: which === 'now' ? null : name, deck: target.id, signal: abort.signal }).then((found) => {
 				if (!abort.signal.aborted) opened = { ...opened, [key]: found };
 			});
 		};
 		void reopening;
-		open('now', commits.live);
-		open('next', commits.head);
+		open('now');
+		open('next');
 		return () => abort.abort();
 	});
 
 	$effect(() => {
-		const [target, commits] = [deck, review.shown];
-		if (!target?.settings.length || !commits || untrack(() => target.id in settings)) return;
+		const target = deck;
+		if (!target?.settings.length || !review.shown || untrack(() => target.id in settings)) return;
 		const abort = new AbortController();
-		void loadDeckSettings({ base, workspace: name, deck: target.id, ...commits, settings: target.settings, names, signal: abort.signal }).then((found) => {
+		void loadDeckSettings({ base, workspace: name, deck: target.id, settings: target.settings, names, signal: abort.signal }).then((found) => {
 			if (!abort.signal.aborted) settings = { ...settings, [target.id]: found };
 		});
 		return () => abort.abort();

@@ -25,7 +25,7 @@ const side = v.object({ number: count, first: count, count, segment });
 const cause = v.picklist(['props', 'scene', 'code', 'theme', 'adjust', 'canvas', 'beats', 'enter', 'source', 'pageFrame', 'notes']);
 const change = v.object({
 	id: text, kind: v.picklist(['changed', 'added', 'removed', 'moved']), moved: v.boolean(), causes: v.array(cause),
-	both: v.boolean(), behind: v.optional(v.boolean(), false), now: v.nullable(side), next: v.nullable(side)
+	both: v.boolean(), behind: v.boolean(), now: v.nullable(side), next: v.nullable(side)
 });
 const deck = v.object({
 	id: text, title: text, kind: v.picklist(['changed', 'added', 'removed']),
@@ -56,7 +56,13 @@ export const readGone = (raw: unknown) => read(v.object({ gone: v.array(v.object
 export const readReturned = (raw: unknown) => read(v.object({ commit: v.pipe(text, v.nonEmpty()), requests: v.array(text) }), raw);
 export const readLanded = (raw: unknown) => read(v.object({ state: v.picklist(['landed', 'unchanged']) }), raw)?.state ?? null;
 
-/** 견준 커밋의 덱을 지금 장면으로 연 것이다. dropped는 읽을 수 없어 뺀 구간이고, 정지 자리의 번호는 뺀 뒤에 센다. */
+const versions = v.object({ versions: v.array(v.object({ commit: v.pipe(text, v.nonEmpty()), tag: text })) });
+/** 이력의 맨 위 판이다. 태그가 없으면 덱을 지운 판이라 열 것이 없다. */
+export function readVersion(raw: unknown) {
+	const last = read(versions, raw)?.versions.at(0);
+	return last?.tag ? last.commit : null;
+}
+/** 덱의 한 판을 지금 장면으로 연 것이다. dropped는 읽을 수 없어 뺀 구간이고, 정지 자리의 번호는 뺀 뒤에 센다. */
 export const readStops = (raw: unknown) => read(v.object({ generation: v.pipe(text, v.nonEmpty()), dropped: v.array(text) }), raw);
 
 const font = v.object({ font: v.exactOptional(text), weight: v.exactOptional(v.number()) });
