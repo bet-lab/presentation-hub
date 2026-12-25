@@ -237,6 +237,8 @@ type HarnessOptions = {
 	fullscreenSupported?: boolean;
 	/** 그림 속 물체를 고르는 길. 없으면 구운 문서처럼 고를 수 없다 */
 	objects?: PlayerOptions['objects'];
+	/** 기기의 화면을 켜 두는 길. 없으면 켜 둘 수 없는 브라우저다 */
+	wake?: PlayerOptions['wake'];
 };
 
 export let cleanup: Array<() => void> = [];
@@ -307,6 +309,7 @@ export function start(o: HarnessOptions = {}): Harness {
 				return () => screenListeners.delete(entry);
 			}
 		},
+		wake: o.wake ?? { supported: () => false, request: () => Promise.reject(new Error('화면을 켜 둘 수 없는 브라우저에 청했다')) },
 		resolver: (ref) => ref,
 		importChunk: (url) => {
 			imported.push(url);
