@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { deckAccess, sourceTag, submitDeck } from './create-deck.client.ts';
+import { deckAccess, draftIssue, sendDeck, sourceTag } from './create-deck.client.ts';
 import type { DeckCreation } from './ports.ts';
 
 const etag = '"' + 'b'.repeat(64) + '"';
@@ -25,52 +25,50 @@ it('읽기 전용과 권한 조회 실패를 구별하고 강한 원본 태그�
 });
 
 const free = () => false;
+const absent = async () => false;
 
 function creation() {
 	const createDeckFile = vi.fn<DeckCreation['createDeckFile']>(async () => ({ ok: true, etag }));
-	const openEditor = vi.fn(async () => {});
 	return {
-		workspace: 'work', createDeckFile, openEditor,
+		workspace: 'work', createDeckFile, openEditor: vi.fn(async () => {}), openList: vi.fn(async () => {}),
 		deckIdIssue: (id: string) => id ? null : { rule: 'invalid-deck-id', path: '', message: 'id 필요' }
 	};
 }
 
-it('빈 제목, 잘못된 이름과 같은 id 복제는 보내지 않는다. 생성한 덱은 같은 사본에서 연다', async () => {
+it('빈 제목, 잘못된 이름, 같은 id 복제와 이미 있는 id는 고칠 칸을 짚어 답한다', () => {
 	const ports = creation();
-	const { signal } = new AbortController();
-	expect(await submitDeck(ports, signal, 'one', '   ', null, free)).toEqual({ message: '제목을 입력해 주세요.', field: 'title' });
-	expect(await submitDeck(ports, signal, '', '이름', null, free)).toEqual({ message: 'id는 영문 소문자와 숫자로 쓰고, 단어는 하이픈으로 이어 주세요.', field: 'id' });
-	expect(await submitDeck(ports, signal, 'one', '', { from: 'one', etag }, free)).toEqual({ message: '원본과 다른 id를 입력해 주세요.', field: 'id' });
-	expect(ports.createDeckFile).not.toHaveBeenCalled();
-	expect(await submitDeck(ports, signal, 'one', '새 발표', null, free)).toBeNull();
-	expect(ports.createDeckFile).toHaveBeenCalledExactlyOnceWith({
+	const taken = (id: string) => id === 'here';
+	const issues = [
+		[{ id: 'one', title: '   ', copy: null }, '제목을 입력해 주세요.', 'title'],
+		[{ id: '', title: '이름', copy: null }, 'id는 영문 소문자와 숫자로 쓰고, 단어는 하이픈으로 이어 주세요.', 'id'],
+		[{ id: 'one', title: '', copy: { from: 'one', etag } }, '원본과 다른 id를 입력해 주세요.', 'id'],
+		[{ id: 'here', title: '이름', copy: null }, '같은 id의 덱이 이미 있습니다. 다른 id를 적어 주세요.', 'id'],
+		[{ id: 'here', title: '', copy: { from: 'one', etag } }, '같은 id의 덱이 이미 있습니다. 다른 id를 적어 주세요.', 'id']
+	] as const;
+	for (const [draft, message, field] of issues) expect(draftIssue(ports, draft, taken)).toEqual({ message, field });
+	expect(draftIssue(ports, { id: 'one', title: '이름', copy: null }, free)).toBeNull();
+	expect(draftIssue(ports, { id: 'two', title: '', copy: { from: 'one', etag } }, free)).toBeNull();
+});
+
+it('새 덱은 빈 덱의 내용을, 복제는 원본의 태그를 그대로 보낸다', async () => {
+	const ports = creation();
+	expect(await sendDeck(ports, { id: 'one', title: ' 새 발표 ', copy: null }, absent)).toBeNull();
+	expect(ports.createDeckFile).toHaveBeenLastCalledWith({
 		id: 'one', workspace: 'work', source: {
 			deck: { v: 1, id: 'one', title: '새 발표', canvas: { w: 1280, h: 720 }, theme: 'default', segments: [] }
 		}
 	});
-	expect(ports.openEditor).toHaveBeenCalledExactlyOnceWith('one');
+	const copy = { from: 'one', etag };
+	expect(await sendDeck(ports, { id: 'two', title: '', copy }, absent)).toBeNull();
+	expect(ports.createDeckFile).toHaveBeenLastCalledWith({ id: 'two', workspace: 'work', source: copy });
 });
 
-it('원본 판을 그대로 넘기고 412와 화면을 떠난 뒤의 성공으로는 이동하지 않는다', async () => {
+it('거절되면 그 id의 덱이 정말 있을 때만 id 칸을 짚고, 답을 받지 못하면 목록을 확인하게 한다', async () => {
 	const ports = creation();
-	const request = new AbortController();
-	const source = { from: 'one', etag };
-	ports.createDeckFile.mockResolvedValueOnce({ ok: false, message: '원본이 바뀌었습니다.' });
-	expect(await submitDeck(ports, request.signal, 'two', '', source, free)).toEqual({ message: '원본이 바뀌었습니다.' });
-	expect(ports.createDeckFile).toHaveBeenCalledExactlyOnceWith({ id: 'two', workspace: 'work', source });
-	const late = submitDeck(ports, request.signal, 'two', '', source, free);
-	request.abort();
-	await late;
-	expect(ports.openEditor).not.toHaveBeenCalled();
-});
-
-it('이미 있는 id면 새 덱도 복제도 보내지 않고 id 칸을 고치라고 답한다', async () => {
-	const ports = creation();
-	const { signal } = new AbortController();
-	const refusal = { message: '같은 id의 덱이 이미 있습니다. 다른 id를 적어 주세요.', field: 'id' };
-	const taken = (id: string) => id === 'one';
-	expect(await submitDeck(ports, signal, 'one', '새 발표', null, taken)).toEqual(refusal);
-	expect(await submitDeck(ports, signal, 'one', '', { from: 'two', etag }, taken)).toEqual(refusal);
-	expect(ports.createDeckFile).not.toHaveBeenCalled();
-	expect(await submitDeck(ports, signal, 'three', '새 발표', null, taken)).toBeNull();
+	const draft = { id: 'two', title: '이름', copy: null };
+	ports.createDeckFile.mockResolvedValue({ ok: false, message: '원본이 바뀌었습니다.' });
+	expect(await sendDeck(ports, draft, absent)).toEqual({ message: '원본이 바뀌었습니다.' });
+	expect(await sendDeck(ports, draft, async (id) => id === 'two')).toEqual({ message: '원본이 바뀌었습니다.', field: 'id' });
+	ports.createDeckFile.mockRejectedValue(new TypeError('network'));
+	expect(await sendDeck(ports, draft, absent)).toEqual({ message: '덱을 만들었는지 확인하지 못했습니다. 덱 목록을 다시 불러와 확인하세요.' });
 });

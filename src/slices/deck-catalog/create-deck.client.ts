@@ -30,21 +30,30 @@ export type DeckRefusal = { message: string; field?: 'title' | 'id' };
 
 const TAKEN = '같은 id의 덱이 이미 있습니다. 다른 id를 적어 주세요.';
 
-/** id와 제목을 검사하고 대상 공간 하나에만 새 파일을 만든다. taken은 화면이 가진 목록에 그 id가 있는지다. */
-export async function submitDeck(
-	ports: DeckCreation, signal: AbortSignal, id: string, title: string, copy: { from: string; etag: string } | null,
-	taken: (id: string) => boolean
-): Promise<DeckRefusal | null> {
-	if (signal.aborted) return null;
+/** 창에 적은 것. copy는 복제할 원본과 창을 열 때 본 태그다. */
+export type DeckDraft = { id: string; title: string; copy: { from: string; etag: string } | null };
+
+/** 보내기 전에 id와 제목을 검사한다. taken은 화면이 아는 덱 가운데 그 id가 있는지다. */
+export function draftIssue(ports: DeckCreation, { id, title, copy }: DeckDraft, taken: (id: string) => boolean): DeckRefusal | null {
 	if (!copy && !title.trim()) return { message: '제목을 입력해 주세요.', field: 'title' };
 	if (ports.deckIdIssue(id)) return { message: 'id는 영문 소문자와 숫자로 쓰고, 단어는 하이픈으로 이어 주세요.', field: 'id' };
 	if (copy?.from === id) return { message: '원본과 다른 id를 입력해 주세요.', field: 'id' };
 	if (taken(id)) return { message: TAKEN, field: 'id' };
-	const result = await ports.createDeckFile({
-		id, workspace: ports.workspace,
-		source: copy ?? { deck: { v: 1, id, title: title.trim(), canvas: { w: 1280, h: 720 }, theme: 'default', segments: [] } }
-	});
-	if (!result.ok) return { message: result.message };
-	if (!signal.aborted) await ports.openEditor(id);
 	return null;
+}
+
+/** 대상 공간 하나에만 새 파일을 만든다. 목록을 받은 뒤 다른 탭이 만든 덱이면 서버가 거절하고, 그때도 고칠 칸은 id다. */
+export async function sendDeck(
+	ports: DeckCreation, { id, title, copy }: DeckDraft, exists: (id: string) => Promise<boolean>
+): Promise<DeckRefusal | null> {
+	try {
+		const result = await ports.createDeckFile({
+			id, workspace: ports.workspace,
+			source: copy ?? { deck: { v: 1, id, title: title.trim(), canvas: { w: 1280, h: 720 }, theme: 'default', segments: [] } }
+		});
+		if (result.ok) return null;
+		return await exists(id) ? { message: result.message, field: 'id' } : { message: result.message };
+	} catch {
+		return { message: '덱을 만들었는지 확인하지 못했습니다. 덱 목록을 다시 불러와 확인하세요.' };
+	}
 }

@@ -1,14 +1,21 @@
-<!-- 목록 한 곳에서 열고, 다른 작업 공간으로 떠나거나 닫으면 진행 중인 응답을 버린다. -->
+<!--
+	목록 한 곳에서 여는 새 덱과 복제 창. 만드는 동안 무엇을 하는지와 지난 시간을 보이고, 그대로 두면 편집기를 연다. 창을 닫거나 목록을
+	떠나도 일은 deck-creation.svelte.ts 에서 이어지고 알림이 결과를 말한다.
+-->
 <script lang="ts">
 	import { resolve } from '$app/paths';
-	import { onDestroy, tick } from 'svelte';
+	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as Dialog from '$hub-ui/parts/dialog/index.ts';
 	import { Input } from '$hub-ui/ui/input/index.ts';
 	import { Label } from '$hub-ui/ui/label/index.ts';
-	import { sourceTag, submitDeck, type DeckRefusal } from './create-deck.client.ts';
+	import { draftIssue, sourceTag, type DeckDraft, type DeckRefusal } from './create-deck.client.ts';
+	import { lastCreation } from './creation-time.client.ts';
+	import { attachWindow, isMaking, startDeck } from './deck-creation.svelte.ts';
 	import { copiedDeckId, newDeckId } from './deck-id.client.ts';
 	import type { DeckCreation } from './ports.ts';
+
+	const EXISTS_MS = 10_000;
 
 	let { ports, writable, taken, retry }: {
 		ports: DeckCreation;
@@ -17,6 +24,8 @@
 		taken(id: string): boolean;
 		retry(): void;
 	} = $props();
+	/** 작업 공간이 바뀌면 목록과 함께 새로 그린다. 화면을 떠난 뒤의 확인도 이 이름으로 묻는다 */
+	const workspace = untrack(() => ports.workspace);
 	let open = $state(false);
 	let title = $state('');
 	let from = $state<string | null>(null);
@@ -26,15 +35,32 @@
 	let etag = $state<string | null>(null);
 	let error = $state<DeckRefusal | null>(null);
 	const fields = $state<Record<'title' | 'id', HTMLElement | null>>({ title: null, id: null });
-	let submitting = $state(false);
+	/** 이 창이 보고 있는 만들기. 창을 닫으면 놓아 주고 알림에 맡긴다 */
+	let work = $state.raw<ReturnType<typeof startDeck> | null>(null);
+	const submitting = $derived(work !== null);
+	let seconds = $state(0);
+	let last = $state<number | null>(null);
 	let composing = false;
-	let opener: HTMLElement;
-	let request: AbortController;
+	let opener: HTMLElement | undefined;
+	let request: AbortController | undefined;
 	const ready = $derived(writable && !submitting && (from === null || etag !== null));
 
 	/** 복제 창을 연 시점의 원본 태그를 고정한다. */
 	export function show(source: string | null, trigger: HTMLElement) {
 		if (!writable || open) return;
+		start(source, trigger);
+	}
+
+	/** 창을 닫은 뒤 만들지 못한 덱을 적은 그대로 다시 연다. 목록을 막 열었으면 권한을 읽기 전이다. */
+	function resume(draft: DeckDraft, refusal: DeckRefusal) {
+		if (open) return;
+		start(draft.copy?.from ?? null);
+		title = draft.title;
+		written = draft.id;
+		refuse(refusal);
+	}
+
+	function start(source: string | null, trigger?: HTMLElement) {
 		request?.abort();
 		request = new AbortController();
 		const { signal } = request;
@@ -42,7 +68,7 @@
 		from = source;
 		title = '';
 		written = etag = error = null;
-		submitting = composing = false;
+		composing = false;
 		open = true;
 		if (!source) return;
 		void sourceTag(deckUrl(source), signal).then((tag) => {
@@ -52,33 +78,48 @@
 		});
 	}
 
-	const deckUrl = (deck: string) => ports.workspace === undefined ? resolve('/api/decks/[id]', { id: deck })
-		: resolve('/api/w/[name]/decks/[id]', { name: ports.workspace, id: deck });
+	const deckUrl = (deck: string) => workspace === undefined ? resolve('/api/decks/[id]', { id: deck })
+		: resolve('/api/w/[name]/decks/[id]', { name: workspace, id: deck });
 
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
 		if (!ready || composing) return;
-		const { signal } = request;
-		submitting = true;
-		error = null;
-		const name = id.trim();
+		const draft: DeckDraft = { id: id.trim(), title, copy: from && etag ? { from, etag } : null };
 		// 저장하는 동안 목록에 이 덱이 실려도 칸에 채운 이름은 그대로 둔다
-		written = name;
-		const refusal = await submitDeck(ports, signal, name, title, from && etag ? { from, etag } : null, taken)
-			.catch((): DeckRefusal => ({ message: '덱을 만들었는지 확인하지 못했습니다. 덱 목록을 다시 불러와 확인하세요.' }));
-		// 목록을 받은 뒤 다른 탭이 만든 덱이면 서버가 거절한다. 그때도 고칠 칸은 id다.
-		if (refusal && !refusal.field && !signal.aborted && await sourceTag(deckUrl(name), signal)) refusal.field = 'id';
-		if (signal.aborted) return;
-		submitting = false;
-		error = refusal;
-		if (!refusal) {
-			open = false;
-			return;
+		written = draft.id;
+		error = null;
+		const issue = draftIssue(ports, draft, (name) => taken(name) || isMaking(name, workspace));
+		if (issue) return refuse(issue);
+		last = lastCreation();
+		seconds = 0;
+		const mine = work = startDeck({
+			draft, ports, exists: async (name) => await sourceTag(deckUrl(name), AbortSignal.timeout(EXISTS_MS)) !== null
+		});
+		const refusal = await mine.answer;
+		if (work !== mine) return;
+		if (refusal) {
+			work = null;
+			retry();
+			return refuse(refusal);
 		}
-		retry();
+		await ports.openEditor(draft.id);
+		work = null;
+		open = false;
+	}
+
+	/** 이유를 보이고 고칠 칸으로 초점을 옮긴다. */
+	async function refuse(refusal: DeckRefusal) {
+		error = refusal;
 		await tick();
 		if (refusal.field) fields[refusal.field]?.focus();
 	}
+
+	$effect(() => {
+		if (!work) return;
+		const { since } = work;
+		const timer = setInterval(() => { seconds = Math.floor((performance.now() - since) / 1000); }, 250);
+		return () => clearInterval(timer);
+	});
 
 	/** 거절된 칸을 고치기 시작하면 앞의 이유를 걷는다. */
 	function mended(field: 'title' | 'id') {
@@ -86,12 +127,19 @@
 	}
 
 	function close(value: boolean) {
-		if (value || submitting) return;
-		request.abort();
+		if (value) return;
+		release();
 		open = false;
 	}
 
-	onDestroy(() => request?.abort());
+	function release() {
+		request?.abort();
+		work?.leave();
+		work = null;
+	}
+
+	onMount(() => attachWindow(workspace, resume));
+	onDestroy(release);
 </script>
 
 <Dialog.Root {open} onOpenChange={close}>
@@ -121,14 +169,21 @@
 			</div>
 			{#if error}
 				<p id="deck-error" role="alert" class="wrap-break-word text-destructive">{error.message}</p>
+			{:else if work}
+				<div class="grid gap-0.5 text-muted-foreground">
+					<p role="status">내용 전체를 검사하고 저장하는 중입니다. 창을 닫아도 이어집니다.</p>
+					<p class="text-2xs tabular-nums" data-testid="deck-creation-time">
+						{seconds}초 지남{last === null ? '' : ` · 지난번에는 ${Math.max(1, Math.round(last / 1000))}초 걸렸습니다.`}
+					</p>
+				</div>
 			{:else if !writable}
 				<p role="alert">읽기 전용이라 덱을 만들 수 없습니다.</p>
 			{:else if from && !etag}
 				<p role="status">원본 확인 중</p>
 			{/if}
 			<Dialog.Footer>
-				<Button variant="outline" onclick={() => close(false)} disabled={submitting}>취소</Button>
-				<Button type="submit" class="transition-none" disabled={!ready}>{submitting ? '저장 중' : from ? '복제' : '만들기'}</Button>
+				<Button variant="outline" onclick={() => close(false)}>{submitting ? '닫기' : '취소'}</Button>
+				<Button type="submit" class="transition-none" disabled={!ready}>{submitting ? '만드는 중' : from ? '복제' : '만들기'}</Button>
 			</Dialog.Footer>
 		</form>
 	</Dialog.Content>
