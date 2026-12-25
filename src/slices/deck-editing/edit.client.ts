@@ -6,7 +6,7 @@ import { Changed } from './edit.model.ts';
 import { readEdit, refusalJson } from './edit.wire.ts';
 import { formatDeck, type AdjustJson, type BeatJson, type DeckJson, type DeckTypeJson, type JsonObject, type SegmentJson, type TransitionJson } from './format.wire.ts';
 import type { SceneMetaListJson } from './ports.ts';
-import { withoutTakes } from './takes.wire.ts';
+import { withoutTakes } from './takes.client.ts';
 
 /** 요소를 가리키는 부분 */
 export type AdjustPlace = Pick<AdjustJson, 'at' | 'text' | 'tag' | 'of'>;

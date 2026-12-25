@@ -138,9 +138,6 @@ const adjustWarnings = (body: SegmentBody, scene: SceneMeta | null, look: LookPl
 	return body.adjust.missingIn(body.props).map((item) => new AdjustedFieldMissing(look, item));
 };
 
-const isPropError = (found: DeckError | DeckWarning): boolean =>
-	found instanceof MissingProp || found instanceof UnknownProp || found instanceof WrongPropValue;
-
 /**
  * 쓰지 않는 버전은 남길 때의 장면으로 본다. 그때의 장면이 세대에 없으면 지금 장면으로 보되, 그사이 칸이 바뀌었을 수 있으므로
  * 맞지 않는 칸은 버전마다 경고 하나로 알린다.
@@ -149,7 +146,8 @@ const keptFindings = ({ body, madeAt }: KeptTake, scenes: SceneMetas, look: Kept
 	const then = madeAt instanceof Unset ? null : scenes.find(body.scene.pinnedTo(madeAt));
 	const scene = then ?? scenes.find(body.scene);
 	const found = sceneFindings(body, scene, look);
-	const unsure = !(madeAt instanceof Unset) && then === null && found.some(isPropError);
+	const unsure = !(madeAt instanceof Unset) && then === null &&
+		found.some((item) => item instanceof MissingProp || item instanceof UnknownProp || item instanceof WrongPropValue);
 	return [...beatErrors(body, look), ...(unsure ? [new KeptFieldsDiffer(look, body.scene)] : found), ...adjustWarnings(body, scene, look)];
 };
 

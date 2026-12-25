@@ -6,7 +6,7 @@ import { formatDeck, type DeckJson } from './format.wire.ts';
 import type { SceneMetaListJson } from './ports.ts';
 import { fitsRequest } from './save-api.wire.ts';
 import type { Place } from './segment-send.client.ts';
-import { keptCount } from './takes.wire.ts';
+import { keptCount } from './takes.client.ts';
 
 export type { Place };
 type DeckText = { id: string; text: string };

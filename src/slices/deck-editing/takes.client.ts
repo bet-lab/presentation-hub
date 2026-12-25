@@ -1,6 +1,6 @@
 // 구간 하나가 갖는 여러 모습(테이크)을 다룬다. 화면에서는 「버전」이라고 부른다. 쓰는 버전의 모습은 구간 자신이 갖고 takes 에는 그 자리만
 // 남으므로, 테이크를 모르는 코드는 지금 쓰는 모습만 본다. 모두 순수 함수이고 받은 값을 바꾸지 않는다. 화면·명령·서버가 함께 쓴다.
-import type { DeckJson, KeptTakeJson, LookJson, SegmentJson, TakeJson, TakeLabelJson } from './deck-file.values.ts';
+import type { DeckJson, KeptTakeJson, LookJson, SegmentJson, TakeJson, TakeLabelJson } from './format.wire.ts';
 
 /** 장면 코드가 바뀌어도 남겨 둔 버전을 그때의 코드로 그리는 데 쓴다 */
 export type TakeCode = {

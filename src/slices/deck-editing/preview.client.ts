@@ -2,7 +2,7 @@
 import type { DeckJson } from './format.wire.ts';
 import type { SceneMetaListJson } from './ports.ts';
 import { readPreviewReply, type MissingValueJson, type PreviewLayoutJson, type PreviewMessageJson, type PreviewResultJson, type PreviewTargetJson } from './preview.wire.ts';
-import { withoutTakes } from './takes.wire.ts';
+import { withoutTakes } from './takes.client.ts';
 export { readPreviewReply, type MissingValueJson, type PreviewLayoutJson, type PreviewMessageJson, type PreviewReplyJson, type PreviewResultJson, type PreviewTargetJson } from './preview.wire.ts';
 
 export type PreviewGenerationJson = {

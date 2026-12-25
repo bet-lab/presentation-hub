@@ -14,7 +14,7 @@ import { deckUrl, fitsRequest, readFailure, readRevision, type DeckAddress } fro
 import { TOO_LARGE, type SaveOperation } from './save.client.ts';
 import { afterRemoval, segmentRows } from './segment-list.client.ts';
 import { readChoices, type DeckChoice } from './segment-send.wire.ts';
-import { keptCount, lookOf } from './takes.wire.ts';
+import { keptCount, lookOf } from './takes.client.ts';
 
 export type { DeckChoice };
 export type Receiver = { deck: DeckJson; tag: string };

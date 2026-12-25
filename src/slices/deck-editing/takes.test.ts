@@ -4,7 +4,7 @@ import { formatDeck, type DeckJson, type KeptTakeJson, type LookJson, type Segme
 import {
 	deckWithTake, keepTake, keptCount, labelTake, lookOf, openedWithoutTakes, partnersOf, removeTake, takeLook, useTakes, withoutTakes,
 	type TakeCode
-} from './takes.wire.ts';
+} from './takes.client.ts';
 
 const THEN = 'a'.repeat(40);
 const NOW = 'b'.repeat(40);

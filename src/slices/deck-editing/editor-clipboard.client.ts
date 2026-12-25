@@ -5,7 +5,7 @@ import type { EditorView } from './editor.client.ts';
 import type { DeckJson, SegmentJson } from './format.wire.ts';
 import { mediaRefs } from './media.client.ts';
 import { isJsonObject } from './props.values.ts';
-import { keptCount, withoutTakes } from './takes.wire.ts';
+import { keptCount, withoutTakes } from './takes.client.ts';
 
 const prefix = 'presentation-hub/segments@1\n';
 
