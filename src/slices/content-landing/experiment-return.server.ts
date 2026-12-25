@@ -1,0 +1,133 @@
+/** 승인하지 않고 돌려보내는 글을 구간의 요청으로 남긴다. 깨진 실험에도 쓰고, 하나라도 가리킬 곳이 없으면 아무것도 쓰지 않는다. */
+import { randomUUID } from 'node:crypto';
+import { dropPending } from './drop.server.ts';
+import { blockMessages, returnedNotes, returnTarget, type ReturnNote } from './experiment-changes.wire.ts';
+import { ancestorOf, decksAt } from './experiment-compare.server.ts';
+import { mediaPending } from './experiment-media.server.ts';
+import type { ManagedExperiment } from './experiment-owner.server.ts';
+import type { createExperimentService } from './experiment-service.server.ts';
+import type { LibraryFile, RequestPorts, ReviewPorts } from './ports.ts';
+import { experimentName } from './sync-refs.server.ts';
+import { openWriteTransaction, type WriteTransaction } from './transaction.server.ts';
+import type { WriteReport } from './write.wire.ts';
+import { decode, jsonHeaders, limitedBody, refused, responseHeaders } from './write-request.server.ts';
+import { uniqueLibraryFields } from './write-request.wire.ts';
+import type { WriterCheckout } from './writer-guard.server.ts';
+
+type Service = {
+	localOrigin?: string;
+	authorize(apply: (tx: WriteTransaction, live: WriterCheckout) => Promise<Response>): Promise<Response>;
+	experiments?: ReturnType<typeof createExperimentService>;
+	review?: ReviewPorts;
+	requests?: RequestPorts;
+};
+type Ports = { experiments: NonNullable<Service['experiments']>; review: ReviewPorts; requests: RequestPorts };
+/** head는 요청을 더할 커밋이다. add는 그 커밋 위에 새 파일만 더한 커밋 하나를 만든다. */
+type Site = { head: string; add(files: LibraryFile[], message: string): Promise<WriteReport> };
+
+const LIMIT = 256 * 1024;
+const disabled = () => refused(403, '이 작업 공간에는 요청을 남길 수 없습니다.');
+const unknown = () => refused(503, '요청을 저장했는지 확인하지 못했습니다. 다시 보내기 전에 그 덱의 요청 목록을 확인하세요.');
+const kept = (message: string) => refused(409, message + ' 쓴 글은 저장하지 않았습니다.');
+
+/** 파일 편집자의 편집부터 자동 저장과 똑같이 저장한다. 화면에서 본 뒤에 바뀌었어도 돌려보내기는 받는다. */
+async function openSite(tree: ManagedExperiment, { experiments }: Ports): Promise<Site | Response> {
+	if (tree.owner === 'files') {
+		const saved = await experiments.settle(tree);
+		if ('message' in saved) return kept(saved.message);
+		return { head: saved.commit, add: (files, message) => experiments.add(tree, saved.commit, files, message) };
+	}
+	const tx = await openWriteTransaction(tree);
+	const { head, problem } = await tx.recover();
+	if (problem === 'journal') return unknown();
+	if (problem) return kept(blockMessages.dirty.hub);
+	return {
+		head, add: (files, message) => tx.save({ expected: head, changes: files.map(({ path, bytes }) => ({ path, bytes })), message })
+	};
+}
+
+/** 글은 고치지 않고, 가리킨 곳이 달라졌을 때만 까닭을 앞에 붙인다. */
+async function resolve(root: string, live: string, head: string, notes: readonly ReturnNote[], { review }: Ports) {
+	const ids = [...new Set(notes.map(({ deck }) => deck))];
+	const base = await ancestorOf(root, { live, head });
+	const [next, now, old] = await Promise.all([head, live, base].map((commit) => decksAt(root, commit, ids, review)));
+	const gone: { deck: string; segment: string }[] = [];
+	const found: { deck: string; target: { segment: string; beat?: number }; text: string }[] = [];
+	for (const note of notes) {
+		const { deck, segment, text } = note;
+		const file = next.get(deck);
+		const known = [now, old].map((decks) => decks.get(deck)?.deck ?? null);
+		const place = file ? returnTarget(note, file.deck, known) : null;
+		if (!place) {
+			if (!gone.some((row) => row.deck === deck && row.segment === segment)) gone.push({ deck, segment });
+			continue;
+		}
+		const { target, lost, arrival } = place;
+		const reason = lost ? '지워진 구간 「' + await review.name(lost) + '」(' + segment + ')에 대한 요청입니다.\n\n'
+			: arrival ? '실험에서 없어진 멈춤점에 대한 요청입니다.\n\n' : '';
+		found.push({ deck, target, text: reason + text });
+	}
+	return { gone, found, decks: next };
+}
+
+async function returnNotes(tree: ManagedExperiment, live: string, notes: readonly ReturnNote[], ports: Ports): Promise<Response> {
+	const site = await openSite(tree, ports);
+	if (site instanceof Response) return site;
+	const { gone, found, decks } = await resolve(tree.root, live, site.head, notes, ports);
+	if (gone.length) return Response.json({
+		message: '실험에서 가리킬 구간을 찾지 못했습니다. 쓴 글은 저장하지 않았습니다. 그 구간의 글을 빼거나 다른 구간에 적어 다시 보내세요.', gone
+	}, { status: 409, headers: responseHeaders() });
+
+	const files: LibraryFile[] = [];
+	const written: { deck: string; id: string }[] = [];
+	for (const { deck, target, text } of found) {
+		const id = randomUUID();
+		const path = ports.requests.path(deck, id);
+		const bytes = Buffer.from(decks.get(deck)?.text ?? '');
+		if (!path) return refused(400, '요청의 형식과 칸을 확인하세요.');
+		// 다른 덱이나 라이브러리가 깨졌어도 막지 않도록 그 덱만 넘긴다.
+		const checked = await ports.requests.change(tree.name, {
+			requests: [], library: [], themes: [], decks: [{ path: 'decks/' + deck + '/deck.json', bytes }], scenePaths: []
+		}, path, { target, text });
+		if (!checked.ok || !checked.bytes) return refused(422, '요청과 대상을 확인하세요. 쓴 글은 저장하지 않았습니다.');
+		files.push({ path, bytes: checked.bytes });
+		written.push({ deck, id });
+	}
+
+	const { head, problem } = await site.add(files, '요청 ' + files.length + '개 등록');
+	if (problem) return problem === 'journal' || head !== site.head ? unknown()
+		: kept('저장하는 사이에 작업 사본이 바뀌었습니다. 다시 보내세요.');
+	for (const target of written) ports.requests.workspaceChanged(tree.name, target);
+	return Response.json({ commit: head, requests: written.map(({ id }) => id) }, { status: 201, headers: responseHeaders() });
+}
+
+export function createExperimentReturn(o: Service) {
+	const { experiments, review, requests } = o;
+	return async (request: Request, { name }: { name: string }): Promise<Response> => {
+		if (request.method !== 'POST') return refused(405, '허용하지 않는 요청입니다.');
+		const problem = jsonHeaders(request, o.localOrigin);
+		if (problem) return problem;
+		const bytes = await limitedBody(request, LIMIT);
+		if (bytes instanceof Response) return bytes;
+		const text = decode(bytes);
+		const notes = text !== null && uniqueLibraryFields(text) ? returnedNotes(JSON.parse(text)) : null;
+		if (!notes) return refused(400, '요청의 형식과 칸을 확인하세요.');
+		if (!experiments || !review || !requests || !experimentName(name)) return disabled();
+		const ports = { experiments, review, requests };
+		return o.authorize(async (tx, live) => {
+			const current = await tx.recover();
+			if (current.problem && current.problem !== 'external') return kept('라이브의 중단 기록을 먼저 확인하세요.');
+			if (dropPending(live, name)) return kept('중단된 보관 작업을 먼저 복구하세요.');
+			const tree = await experiments.byName(live, name);
+			if (!tree) return disabled();
+			if ('message' in tree) return kept('진행 중인 작업과 실험 등록 상태를 확인하세요.');
+			if (mediaPending(tree)) return kept(blockMessages.media);
+			// 라이브의 외부 변경은 파일 편집자의 저장을 막지 않지만 허브가 맡은 실험의 저장은 함께 멈춘다.
+			if (current.problem && tree.owner === 'hub') return kept(blockMessages.live);
+			const catchup = await experiments.recover(tree);
+			if (catchup?.active || catchup?.problem) return kept(blockMessages.catchup[tree.owner]);
+			// 브랜치를 옮긴 뒤에 권한을 잃어도 쓰지 못했다고 답하지 않는다.
+			return returnNotes(tree, current.head, notes, ports).catch(unknown);
+		});
+	};
+}

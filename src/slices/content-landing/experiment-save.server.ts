@@ -12,7 +12,7 @@ import {
 } from './index-lock.server.ts';
 import { blobName, candidate, difference, onlyParent, readIndex, treeOf, visibleFiles, type Tree } from './objects.server.ts';
 import { report, stillCurrent, type WriteProgress } from './recovery.server.ts';
-import { compareDisk, publishFile, regularFile } from './worktree.server.ts';
+import { compareDisk, distinctPaths, locate, publishFile, regularFile } from './worktree.server.ts';
 import { NoRecord } from './write.model.ts';
 import { ObjectName, WritePath } from './write.values.ts';
 import type { FileChange, WriteReport } from './write.wire.ts';
@@ -247,5 +247,81 @@ export function saveExperiment(
 		await progress?.('moved');
 		return await alignIndex(site, next, after, before, progress) ??
 			report(next, null, disk.different.map((path) => path.text));
+	});
+}
+
+/** 허브가 만든 파일을 작업 사본의 빈 이름에 놓는다. 끝내 커밋하지 못하면 놓은 그 파일만 거둔다. */
+function placeFiles(site: Checkout, files: readonly { path: WritePath; bytes: Uint8Array }[]) {
+	const placed: { file: string; inode: bigint }[] = [];
+	const remove = () => {
+		for (const { file, inode } of placed) {
+			if (lstatSync(file, { bigint: true, throwIfNoEntry: false })?.ino === inode) unlinkSync(file);
+		}
+	};
+	try {
+		for (const { path, bytes } of files) {
+			const file = locate(site, path, true);
+			if (!file || !publishFile(site, file, bytes, 0o666 & ~process.umask(),
+				() => !lstatSync(file, { throwIfNoEntry: false }), ({ ino }) => placed.push({ file, inode: ino }))) {
+				remove();
+				return null;
+			}
+		}
+	} catch (error) {
+		remove();
+		throw error;
+	}
+	return remove;
+}
+
+/**
+ * 방금 저장한 커밋 위에 허브가 만든 새 파일만 더한다. 저장한 뒤에 편집자가 고친 파일은 커밋에 넣지 않고 다음 저장에 맡긴다.
+ * 파일을 브랜치보다 먼저 놓는다. 그 사이에 끊기면 새 파일로 남아 다음 저장이 담지만, 차례가 반대면 다음 저장이 삭제로 읽는다.
+ */
+export function addFiles(
+	target: WriterCheckout, expected: string, files: readonly { path: string; bytes: Uint8Array }[], message: string
+): Promise<WriteReport> {
+	return writeInTurn(async () => {
+		if (!('owner' in target) || target.owner !== 'files') throw new Error('파일 편집용 실험에만 더할 수 있습니다.');
+		const site = await bindExperiment(target);
+		const head = await readHead(site);
+		if (head.text !== expected) return report(head, 'conflict');
+		const before = await treeOf(site, head);
+		const stop = await blocked(site, head) ?? await alignIndex(site, head, before);
+		if (stop) return stop;
+		const added = files.flatMap(({ path, bytes }) => {
+			const name = WritePath.parse(path);
+			return name && !before.has(path) ? [{ path: name, bytes }] : [];
+		});
+		if (added.length !== files.length || !distinctPaths([...before.keys(), ...files.map(({ path }) => path)])) return report(head, 'invalid');
+		const changes = files.map(({ path, bytes }): FileChange => ({ path, bytes, mode: '100644' }));
+		const next = await candidate(site, head, before, changes, message);
+		const after = await treeOf(site, next);
+		if (!matches(site, before, after, changes)) return report(head, 'invalid');
+		const denied = await whileUnlocked(site, async () => {
+			await recheckWriter(site);
+			const index = await readIndex(site);
+			return !index || difference(index, before).length ? report(head, 'external') : blocked(site, head);
+		}, busy(head));
+		if (denied) return denied;
+
+		const remove = placeFiles(site, added);
+		if (!remove) return report(head, 'external');
+		try {
+			publishFile(site, recordOf(site), Buffer.from(recordText(head.text, next.text)), 0o600, () => {
+				confirmSaver(site);
+				return true;
+			});
+			await moveBranch(site.root, site.ref, head.text, next.text);
+		} catch (error) {
+			const current = await readHead(site);
+			if (current.text !== next.text) {
+				remove();
+				throw error;
+			}
+		}
+		// 커밋과 파일은 이미 놓였다. 인덱스만 남았으면 다음 명령이나 저장이 앞에서 마무리한다.
+		await alignIndex(site, next, after, before).catch(() => null);
+		return report(next, null, files.map(({ path }) => path));
 	});
 }

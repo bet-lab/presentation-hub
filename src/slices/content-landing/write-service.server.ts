@@ -16,6 +16,8 @@ import { createSyncStatus } from './sync-status.server.ts';
 import { transferBlocked, transferDisabled, transferInTurn, transferRequest, transferUnknown, type SyncOptions } from './transfer-service.server.ts';
 import { collectInTurn, collectRequest, type VerifyReferenceMedia } from './collect-service.server.ts';
 import { createBrowserExperiments } from './browser-experiment.server.ts';
+import { createExperimentReturn } from './experiment-return.server.ts';
+import { bothProblem, createExperimentChanges } from './experiment-changes.server.ts';
 import { createResourceAccess } from './resource-access.server.ts';
 import { createAssetService, type AssetPorts } from './asset-service.server.ts';
 import { createDeckService } from './deck-service.server.ts';
@@ -23,7 +25,7 @@ import { notifyRequests, requestPublication } from './request-notices.server.ts'
 import { createRequestService } from './request-service.server.ts';
 import { createLibraryService } from './library-service.server.ts';
 import { rejectedThemeReview } from './theme-service.server.ts';
-import type { DeckSavePorts, LibraryPorts, RequestPorts, ValidateWrite, WritePorts as BaseWritePorts } from './ports.ts';
+import type { DeckSavePorts, LibraryPorts, RequestPorts, ReviewPorts, ValidateWrite, WritePorts as BaseWritePorts } from './ports.ts';
 import { bindWriter, prepareWriter, recheckWriter, writerRefusal, type WriterCheckout } from './writer-guard.server.ts';
 import { openWriteTransaction, type WriteTransaction } from './transaction.server.ts';
 import type { WriteReport } from './write.wire.ts';
@@ -46,6 +48,7 @@ export type WritePorts<C extends { commit: string } = { commit: string }> = Base
 	decks?: DeckSavePorts;
 	assets?: AssetPorts;
 	requests?: RequestPorts;
+	review?: ReviewPorts;
 	verifyReferenceMedia?: VerifyReferenceMedia;
 	cleanup?: CleanupOptions;
 	recoveryClock?: RecoverySchedulePorts['clock'];
@@ -420,6 +423,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		authorize: (apply) => authorized(apply, () => readOnly('이 작업 공간은 읽기 전용입니다.'), uncertain),
 		storage: (live) => separateStorage(live, roots, ports.cleanup),
 		land: (tx, live, branch, commit, expected) => landing.apply({ branch }, live, tx, async () => ({ commit }), expected),
+		crossed: async ({ root, name, owner }, live, head) => ports.review ? bothProblem({ root, name, live, head }, owner, ports.review) : null,
 		changed: (name) => {
 			ports.library?.workspaceChanged(name);
 			ports.decks?.workspaceChanged(name);
@@ -438,6 +442,14 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 	const assets = createAssetService(access, ports.library, ports.assets);
 	const decks = createDeckService(access, ports.decks, ports.requests);
 	const { requests, requestReply } = createRequestService(access, ports.requests, experiments?.byName);
+	const changes = createExperimentChanges({
+		openingWriter, inspectWriter, interrupted: landing.interrupted, contentRoot: roots.contentRoot,
+		byName: experiments?.byName, access, review: ports.review
+	});
+	const returnChanges = createExperimentReturn({
+		localOrigin: options.localOrigin, experiments, review: ports.review, requests: ports.requests,
+		authorize: (apply) => authorized(apply, () => readOnly('이 작업 공간은 읽기 전용입니다.'), uncertain)
+	});
 
 	const close = async () => {
 		authoring.close();
@@ -448,5 +460,5 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		await ready;
 		return cleanup ? cleanup.runOnce() : 'skipped' as const;
 	};
-	return { ready, review, library, themes, decks, assets, requests, requestReply, testResource, commandVersion, land, experiment, browserExperiments, transfer, collect, drop, sync, cleanupOnce, startPublication, close };
+	return { ready, review, library, themes, decks, assets, requests, requestReply, testResource, commandVersion, land, experiment, browserExperiments, changes, returnChanges, transfer, collect, drop, sync, cleanupOnce, startPublication, close };
 }
