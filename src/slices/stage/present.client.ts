@@ -115,6 +115,11 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 	let presenterButton: PresenterButton | null = null;
 	/** 남은 구간의 파일을 미리 받는 일. 발표 문서가 덱을 연 동안만 있다 */
 	let warmUp: WarmUp | null = null;
+	/** 닿은 자리에서 미리 받기를 잇는다 */
+	const warm = (): void => {
+		const position = o.decks.position();
+		if (position !== null) warmUp?.stand(position.segment);
+	};
 	/** 발표자 보기를 연다. 막히면 단추를 보이고, 열리면 단추를 거둔다 */
 	let openPresenter: (() => void) | null = null;
 	// 오류 화면에는 넘길 덱이 없다. 전체화면 단추를 거두고 문서의 키와 터치도 그만 듣는다(방향키와 스페이스가 문제의 목록을 굴린다).
@@ -149,12 +154,12 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 			// 해시를 먼저 적는다. ready 를 기다리던 쪽이 깨어 주소를 읽을 때 이미 그 자리다
 			arrived: (at) => {
 				remember?.();
-				warmUp?.stand();
+				warm();
 				o.capture.arrived(at);
 			},
 			failed: (at, outcome) => {
 				remember?.();
-				warmUp?.stand();
+				warm();
 				o.capture.failed(at, outcome);
 			},
 			rejected,

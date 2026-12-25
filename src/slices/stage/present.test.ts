@@ -115,7 +115,7 @@ describe('발표 문서: 시작', () => {
 	it('정지 자리에 서 있으면 남은 구간의 파일을 미리 받는다. 이동하는 동안에는 받지 않고, 찍는 문서는 받지 않는다', async () => {
 		const media = 'media:' + '1'.repeat(64);
 		const withMedia = (mode: 'present' | 'capture') => ({
-			...deckBoot(mode), deck: { v: 1, id: 'demo', segments: [{ scene: 'b', props: { image: media } }] }
+			...deckBoot(mode), deck: { v: 1, id: 'demo', segments: [{ scene: 'a' }, { scene: 'a' }, { scene: 'a' }, { scene: 'a', props: { image: media } }] }
 		});
 		const read: string[] = [];
 		const readFile = async (url: string): Promise<void> => { read.push(url); };
