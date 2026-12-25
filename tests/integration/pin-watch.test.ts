@@ -1,10 +1,11 @@
 /** 덱만 바꾼 저장은 세대를 다시 짓지 않는다. 커밋에 묶은 장면이 새로 필요할 때만 짓는다. */
 import { readFile } from 'node:fs/promises';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
-import { createGenerations, type BuildEventJson, type WatchMode } from '../../src/slices/stage-build/index.server.ts';
+import type { BuildEventJson, WatchMode } from '../../src/slices/stage-build/index.server.ts';
+import { createGenerationWatch } from '../../src/slices/stage-build/watch.server.ts';
 import { BUILDER } from '../helpers/build.ts';
 import { deckJson } from '../helpers/decks.ts';
-import { pinnedRepo, sceneSvelte, sceneTs, segment, withTake } from '../helpers/pinned.ts';
+import { built, pinnedRepo, sceneSvelte, sceneTs, segment, withTake } from '../helpers/pinned.ts';
 
 const deck = (...segments: object[]): string => deckJson({ id: 'talk', title: '시험 덱', segments });
 const MODES: readonly { name: string; watchMode: WatchMode | undefined }[] = [
@@ -24,14 +25,15 @@ async function watched(watchMode: WatchMode | undefined) {
 	});
 	const events: BuildEventJson[] = [];
 	let decks = 0;
-	const generations = createGenerations({
+	const stage = createGenerationWatch({
 		settings: repo.request, builderJs: BUILDER, watchMode,
 		onBuild: (event) => events.push(event), onDeckChange: () => { decks += 1; }
 	});
+	const { generations } = stage;
 	onTestFinished(() => generations.close());
 	await generations.current();
 	return {
-		repo, first, second, events, generations,
+		repo, first, second, events, stage, generations,
 		scenes: async () => Object.keys((await generations.current()).generation?.manifest.scenes ?? {}).sort(),
 		/** 파일을 바꾸고, 감시가 그 덱을 알린 뒤 빌드가 모두 끝날 때까지 기다린다 */
 		async save(files: Record<string, string>) {
@@ -69,6 +71,23 @@ describe.each(MODES)('묶은 장면의 감시($name)', ({ watchMode }) => {
 		await vi.waitFor(() => expect(events).toHaveLength(3), { timeout: 45_000 });
 		expect(await scenes()).toEqual(['edited', `edited@${first}`, 'quiet', `quiet@${second}`]);
 	}, 240_000);
+
+	it('후보에서 지은 세대를 이어받으면 거기 있는 묶음을 다시 짓지 않는다', async () => {
+		const { repo, first, events, stage, generations, scenes, save } = await watched(watchMode);
+		const one = segment('one', { scene: `edited@${first}` });
+		await stage.pause();
+		await repo.put({ 'decks/talk/deck.json': deck(one) });
+		const candidate = built(await repo.build());
+		stage.checkpoint();
+		const sources = await stage.sourcesFor(candidate)();
+		expect(sources && stage.adopt(candidate, sources)).toMatchObject({ ok: true });
+		stage.resume();
+		await save({ 'decks/talk/deck.json': deck(one, segment('two', { scene: 'quiet' })) });
+		await vi.waitFor(() => expect(generations.settled()).toBe(true));
+		expect(await scenes()).toEqual(['edited', `edited@${first}`, 'quiet']);
+		expect((await generations.current()).generation?.manifest.id).toBe(candidate.manifest.id);
+		expect(events).toHaveLength(1);
+	}, 180_000);
 
 	it('짓지 못하는 묶음을 되풀이해 짓지 않는다', async () => {
 		const { events, generations, save, repo } = await watched(watchMode);
