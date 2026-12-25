@@ -19,8 +19,10 @@ import type { SceneListJson } from './ports.ts';
 type SceneJson = SceneListJson['scenes'][number];
 /** 커밋의 scenes/ 아래 파일 하나. path 는 scenes/ 기준이다 */
 type TreeFile = { path: string; oid: string; size: number; link: boolean };
-/** 지금 내용에서 scenes/ 기준의 앞머리로 시작하는 파일의 경로와 블롭 이름. 링크가 있거나 읽지 못해 견줄 수 없으면 null */
+/** 지금 내용에서 scenes/ 기준의 앞머리로 시작하는 파일의 경로(nameKey)와 블롭 이름. 링크가 있거나 읽지 못해 견줄 수 없으면 null */
 export type CurrentFiles = (prefix: string) => Promise<ReadonlyMap<string, string> | null>;
+/** 견줄 때 쓰는 이름. macOS 의 폴더와 Git 이 같은 한글 이름의 자모를 다르게 적을 수 있어 합친 꼴로 맞춘다 */
+const nameKey = (path: string): string => path.normalize('NFC');
 
 /** 이번 세대에 넣을 묶은 장면. problem 은 커밋이나 장면을 찾지 못한 까닭이다 */
 export type NeededPin = { name: string; written: boolean; problem: string | null };
@@ -154,13 +156,13 @@ const committedReach = (repository: string, commit: string, scene: string): Prom
 		for (;;) {
 			if (reach.has('')) return [''];
 			const next = files.filter((file) => !seen.has(file) && (file.link || TEXT.test(file.path)) &&
-				[...reach].some((prefix) => file.path.startsWith(prefix)));
+				[...reach].some((prefix) => nameKey(file.path).startsWith(prefix)));
 			if (next.length === 0) return [...reach].sort();
 			for await (const batch of readBlobs(repository, next)) {
 				for (const [file, bytes] of batch) {
 					seen.add(file);
 					const text = bytes.toString('utf8');
-					for (const prefix of file.link ? linkRefs(file.path, text) : outsideRefs(file.path, text)) reach.add(prefix);
+					for (const prefix of file.link ? linkRefs(file.path, text) : outsideRefs(file.path, text)) reach.add(nameKey(prefix));
 				}
 			}
 		}
@@ -170,7 +172,7 @@ const linkRefs = (path: string, target: string): string[] =>
 	target.startsWith('/') ? [''] : outsideRefs(path, `'${target}'`);
 
 const within = (files: readonly TreeFile[], reach: readonly string[]): TreeFile[] =>
-	files.filter((file) => reach.some((prefix) => file.path.startsWith(prefix)));
+	files.filter((file) => reach.some((prefix) => nameKey(file.path).startsWith(prefix)));
 
 /** 장면이 닿을 수 있는 자리의 파일이 모두 같은가 */
 async function sameFiles(files: readonly TreeFile[], reach: readonly string[], current: CurrentFiles): Promise<boolean> {
@@ -181,7 +183,7 @@ async function sameFiles(files: readonly TreeFile[], reach: readonly string[], c
 		if (found === null) return false;
 		for (const [path, oid] of found) now.set(path, oid);
 	}
-	return files.length === now.size && files.every((file) => now.get(file.path) === file.oid);
+	return files.length === now.size && files.every((file) => now.get(nameKey(file.path)) === file.oid);
 }
 
 /**
@@ -240,8 +242,8 @@ export function coversPins(
 
 const blobName = (bytes: Uint8Array): string => createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
 
-/** 저장한 파일. 닿을 수 있는 폴더만 읽는다 */
-export const folderFiles = (contentRoot: string): CurrentFiles => {
+/** 저장한 파일. 닿을 수 있는 폴더만 읽는다. ignored 는 견주지 않을 파일의 이름(nameKey)이다 */
+export const folderFiles = (contentRoot: string, ignored: ReadonlySet<string> = new Set()): CurrentFiles => {
 	const root = join(contentRoot, 'scenes');
 	return async (prefix) => {
 		const out = new Map<string, string>();
@@ -252,11 +254,12 @@ export const folderFiles = (contentRoot: string): CurrentFiles => {
 			});
 			for (const entry of entries) {
 				const path = dir + entry.name;
-				if (!(path + '/').startsWith(prefix) && !path.startsWith(prefix)) continue;
-				if (TrackedPath.parse('content', 'scenes/' + path) === null) continue;
+				const name = nameKey(path);
+				if (!(name + '/').startsWith(prefix) && !name.startsWith(prefix)) continue;
+				if (ignored.has(name) || TrackedPath.parse('content', 'scenes/' + path) === null) continue;
 				if (entry.isDirectory()) {
 					if (!await visit(path + '/')) return false;
-				} else if (entry.isFile()) out.set(path, blobName(await readFile(join(root, path))));
+				} else if (entry.isFile()) out.set(name, blobName(await readFile(join(root, path))));
 				else return false;
 			}
 			return true;
@@ -270,9 +273,10 @@ export const folderFiles = (contentRoot: string): CurrentFiles => {
 export const listedFiles = (files: ReadonlyMap<string, string | null>): CurrentFiles => async (prefix) => {
 	const out = new Map<string, string>();
 	for (const [path, oid] of files) {
-		if (!path.startsWith(prefix)) continue;
+		const name = nameKey(path);
+		if (!name.startsWith(prefix)) continue;
 		if (oid === null) return null;
-		out.set(path, oid);
+		out.set(name, oid);
 	}
 	return out;
 };
@@ -287,7 +291,7 @@ export const inHubScenes = (hubRoot: string) => async (scene: string): Promise<b
 
 /**
  * 지금 폴더의 scenes/ 와 내용이 모두 같은 커밋. 지금 가지에서 scenes/ 를 마지막으로 바꾼 커밋이라 덱만 저장하는 동안 이름이 그대로다.
- * 커밋하지 않은 변경이나 링크가 있거나 저장소를 읽지 못하면 null 이다
+ * 커밋하지 않은 변경이나 링크가 있거나 저장소를 읽지 못하면 null 이다. .gitignore 로 무시한 파일은 커밋에 실릴 일이 없으므로 견주지 않는다
  */
 export async function sceneCommit(contentRoot: string): Promise<string | null> {
 	try {
@@ -295,7 +299,10 @@ export async function sceneCommit(contentRoot: string): Promise<string | null> {
 			await gitText(contentRoot, ['rev-parse', '--verify', 'HEAD^{commit}']);
 		if (!/^[0-9a-f]{40}$/.test(commit)) return null;
 		const files = await committedScenes(contentRoot, commit);
-		return files !== null && await sameFiles(files, [''], folderFiles(contentRoot)) ? commit : null;
+		if (files === null) return null;
+		const listed = await gitText(contentRoot, ['ls-files', '--others', '--ignored', '--exclude-standard', '-z', '--', 'scenes']);
+		const ignored = new Set(listed.split('\0').map((path) => nameKey(path.slice('scenes/'.length))));
+		return await sameFiles(files, [''], folderFiles(contentRoot, ignored)) ? commit : null;
 	} catch {
 		return null;
 	}
