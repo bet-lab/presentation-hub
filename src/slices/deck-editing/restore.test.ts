@@ -123,4 +123,15 @@ describe('이어진 구간 하나를 지난 판으로', () => {
 		expect(ids(one(deck([b]), deck(pair()), 'a'))).toEqual(['a', 'b']);
 		expect(back(deck(pair({ props: { title: '옛 글' } })), 'a', deck([b]))).toEqual(['linked-segment']);
 	});
+
+	it('빠진 뒤에 남은 구간이 그 자리까지 맡거나 다시 나뉘었으면, 겹치므로 하나만 되돌리지 않는다', () => {
+		const then = deck(pair());
+		const left = applied(then, { kind: 'remove', ids: ['b'] }).deck;
+		expect(ids(one(left, then, 'b'))).toEqual(['a', 'b']);
+		const wide = applied(left, { kind: 'setRange', id: 'a', range: [0, 1] }).deck;
+		expect(back(then, 'b', wide)).toEqual(['linked-segment']);
+		// 남은 구간의 범위가 그대로여도, 그 판에 없던 구간이 빠진 자리를 맡고 있을 수 있다
+		const other = deck([...left.segments, segment('n', { props: { title: '함께' }, part: 'pair', range: [0.5, 1] })]);
+		expect(back(then, 'b', other)).toEqual(['linked-segment']);
+	});
 });

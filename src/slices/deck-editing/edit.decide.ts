@@ -56,7 +56,10 @@ function withPast(deck: Revision, op: RestoreSegment): Fields[] | SegmentGone | 
 	const now = deck.entries.find(isTarget);
 	const names = [now, past].flatMap((entry) => (entry && partOf(entry.segment)?.text) ?? []);
 	const linked = deck.entries.filter((entry) => entry !== now && names.some((name) => name === partOf(entry.segment)?.text));
-	const isKept = now ? row.linksWith(now.original) && row.coversWith(now.original) : linked.every((entry) => row.linksWith(entry.original));
+	/** 빠진 자리를 다른 구간이 맡았으면 겹친다. 남은 구간이 모두 그 판에서 맡던 범위 그대로인지 본다 */
+	const isSame = (entry: Entry) => row.linksWith(entry.original) &&
+		version.entries.some((then) => then.segment.body.id.equals(entry.segment.body.id) && then.original.coversWith(entry.original));
+	const isKept = now ? row.linksWith(now.original) && row.coversWith(now.original) : linked.every(isSame);
 	if (linked.length && !isKept) return new LinkedSegment(id);
 	const rows = deck.entries.map((entry) => entry === now ? row : entry.original);
 	if (now) return rows;
