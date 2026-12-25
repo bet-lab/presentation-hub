@@ -153,6 +153,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 			state,
 			onCommand: (order) => {
 				if (!presenting || !started) return;
+				awake?.renew();
 				if (order.action === 'next') o.decks.next();
 				else if (order.action === 'prev') o.decks.prev();
 				else if (order.action === 'resetClock') clockFrom = o.effects.now();
@@ -173,7 +174,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 			if (presenting) {
 				clockFrom = o.effects.now() - elapsedMs;
 				remember = rememberPlace;
-				awake = keepScreenAwake({ effects: o.effects, wake: o.wake });
+				awake = keepScreenAwake({ doc: o.root.ownerDocument, effects: o.effects, wake: o.wake });
 				screen = o.fullscreen.supported() ? createFullscreenControl({ root: o.root, effects: o.effects, fullscreen: o.fullscreen }) : null;
 				openPresenter = () => {
 					if (open() === 'opened') {

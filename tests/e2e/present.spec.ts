@@ -251,13 +251,17 @@ function watchErrors(page: Page): string[] {
 	return errors;
 }
 
-/** 문서가 숨었거나 다시 보인다고 알린다(탭을 뒤로 보냈다가 돌아온 것을 흉내 낸다) */
-const setHidden = (page: Page, hidden: boolean): Promise<void> =>
-	page.evaluate((value) => {
-		Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (value ? 'hidden' : 'visible') });
-		Object.defineProperty(document, 'hidden', { configurable: true, get: () => value });
+/**
+ * 문서가 숨었거나 다시 보인다고 알린다(탭을 뒤로 보냈다가 돌아온 것을 흉내 낸다). untouched 면 사용자가 방금 누른 것이 없는 때에 알린다.
+ * 누른 효력은 몇 초 이어지고, WebKit 은 evaluate 도 누른 것으로 친다. 그래서 효력이 다할 때까지 문서 안에서 기다린다
+ */
+const setHidden = (page: Page, hidden: boolean, untouched = false): Promise<void> =>
+	page.evaluate(async (o) => {
+		while (o.untouched && navigator.userActivation.isActive) await new Promise((done) => setTimeout(done, 100));
+		Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (o.hidden ? 'hidden' : 'visible') });
+		Object.defineProperty(document, 'hidden', { configurable: true, get: () => o.hidden });
 		document.dispatchEvent(new Event('visibilitychange'));
-	}, hidden);
+	}, { hidden, untouched });
 
 const isFullscreen = (page: Page): Promise<boolean> =>
 	page.evaluate(() => {
@@ -710,13 +714,16 @@ test.describe('예제 덱의 발표', () => {
 		await open(page, 0);
 		// Safari(WebKit)는 사용자가 이 문서에서 무엇을 누른 뒤에만 받아 준다
 		if (browserName !== 'webkit') await expect.poll(() => wakes(page)).toEqual([true]);
-		await press(page, 'ArrowRight', 1);
+		// 덱을 넘기지 않는 클릭에서도 청한다
+		await page.mouse.click(400, 300);
 		await expect.poll(() => wakes(page)).toEqual([true]);
+		expect(await placeOf(page)).toBe(0);
 		// 문서가 가려지면 브라우저가 거둔다
 		await page.evaluate(() => window.__wakes?.[0]?.release());
 		await setHidden(page, true);
 		expect(await wakes(page)).toEqual([false]);
-		await setHidden(page, false);
+		// 다시 보이면, 누른 것이 없어도 또 켜 둔다
+		await setHidden(page, false, true);
 		await expect.poll(() => wakes(page)).toEqual([false, true]);
 		for (const mode of ['capture', 'card']) {
 			await page.goto(`/decks/demo/${mode}`);

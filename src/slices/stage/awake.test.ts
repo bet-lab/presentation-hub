@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { navigatorWake, SCREEN_AWAKE_MS, type ScreenWake, type WakeHold } from './awake.client.ts';
 import { PLAN, deckBoot, errorBoot, fakePlayback, flush, start, type Harness } from './deck-player-harness.client.ts';
+import { FULLSCREEN_CONTROL_IDLE_MS } from './fullscreen.client.ts';
 
-// 발표하는 동안 기기의 화면을 켜 두는 일. 발표 문서만 청하고, 문서가 다시 보이거나 덱을 넘기거나 키를 누를 때 놓친 것을 다시 청한다.
-// 마지막으로 쓴 지 한 시간이 지나면 놓는다.
+// 발표하는 동안 기기의 화면을 켜 두는 일. 발표 문서만 청하고, 덱을 넘기거나 문서를 누르거나 발표자 보기에서 조작하거나 문서가 다시 보이면
+// 놓친 것을 다시 청한다. 마지막으로 쓴 지 한 시간이 지나면 놓는다.
 
 const tap = (code: string): void => {
 	document.dispatchEvent(new KeyboardEvent('keydown', { code, key: code, bubbles: true, cancelable: true }));
@@ -81,19 +82,41 @@ describe('발표하는 동안 화면 켜 두기', () => {
 		expect(fake.live()).toBe(1);
 	});
 
-	it('마지막으로 넘긴 지 한 시간이 지나면 놓고, 다시 넘기면 또 켜 둔다', async () => {
+	it.each<[string, (h: Harness) => void]>([
+		['덱을 넘기면', () => tap('ArrowRight')],
+		['전체화면 단추를 누르면', (h) => h.root.querySelector<HTMLElement>('.ph-fullscreen')?.click()],
+		['누른 것을 알리지 않는 장면의 단추를 눌러도', (h) => {
+			const button = document.createElement('button');
+			button.addEventListener('click', (event) => event.stopPropagation());
+			h.root.append(button);
+			button.click();
+		}],
+		['발표자 보기에서 시계만 다시 재도', (h) => h.linkSource.onCommand({ action: 'resetClock' })],
+		['가렸던 문서로 돌아오면', (h) => {
+			h.setHidden(true);
+			h.setHidden(false);
+		}]
+	])('마지막으로 쓴 지 한 시간이 지나면 놓고, %s 또 켜 둔다', async (_, use) => {
 		const fake = fakeWake();
 		const h = await present({ wake: fake.wake });
 		h.fire(SCREEN_AWAKE_MS);
 		expect(fake.live()).toBe(0);
-		h.setHidden(true);
-		h.setHidden(false);
-		await flush();
-		expect(fake.state.asked).toBe(1);
-		tap('ArrowRight');
+		expect(limits(h)).toBe(0);
+		use(h);
 		await flush();
 		expect(fake.live()).toBe(1);
 		expect(limits(h)).toBe(1);
+	});
+
+	it('가렸던 문서로 돌아오면 남은 시간이 아니라 한 시간을 새로 잰다. 가린 것은 쓴 것이 아니다', async () => {
+		const h = await present({ wake: fakeWake().wake });
+		// 포인터를 움직이면 전체화면 단추를 숨길 시계가 뒤에 걸린다. 돌아오면 켜 두는 시계가 그보다 뒤로 간다
+		document.dispatchEvent(new Event('pointermove', { bubbles: true }));
+		expect(h.timers()).toEqual([SCREEN_AWAKE_MS, FULLSCREEN_CONTROL_IDLE_MS]);
+		h.setHidden(true);
+		expect(h.timers()).toEqual([SCREEN_AWAKE_MS, FULLSCREEN_CONTROL_IDLE_MS]);
+		h.setHidden(false);
+		expect(h.timers()).toEqual([FULLSCREEN_CONTROL_IDLE_MS, SCREEN_AWAKE_MS]);
 	});
 
 	it('거절해도 발표는 그대로 넘어가고, 다음에 넘길 때 다시 청한다', async () => {
@@ -157,11 +180,14 @@ describe('발표하는 동안 화면 켜 두기', () => {
 		expect(fake.holds.map((hold) => hold.released)).toEqual([true, true, true]);
 	});
 
-	it('닫으면 놓고, 시간도 가시성도 더 보지 않는다', async () => {
+	it('닫으면 놓고, 시간도 가시성도 클릭도 더 보지 않는다', async () => {
 		const fake = fakeWake();
 		const h = await present({ wake: fake.wake });
 		expect(h.visibilityListeners()).toBeGreaterThan(0);
 		h.close();
+		document.body.click();
+		await flush();
+		expect(fake.state.asked).toBe(1);
 		expect(fake.live()).toBe(0);
 		expect(limits(h)).toBe(0);
 		expect(h.visibilityListeners()).toBe(0);
