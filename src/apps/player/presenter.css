@@ -117,11 +117,14 @@ html[data-presenter] body {
 	min-width: 0;
 }
 .ph-presenter-label {
+	flex: none;
 	color: var(--muted-foreground);
 	font-size: 0.8125rem;
 	font-weight: 600;
 }
+/* 같은 줄에 안내가 뜨면 자리가 먼저 줄어든다. 자리는 머리 띠와 자리 띠에도 보인다 */
 .ph-presenter-where {
+	flex-shrink: 99;
 	overflow: hidden;
 	color: var(--muted-foreground);
 	font-size: 0.8125rem;
@@ -270,16 +273,19 @@ html[data-presenter] body {
 	border: 0;
 	opacity: 0;
 }
-/* 저장과 두 문서의 판 차이는 지금 화면과 구간 번호를 가리지 않게 같은 줄의 빈 곳에 둔다. */
+/* 저장과 두 문서의 판 차이는 지금 화면과 구간 번호를 가리지 않게 같은 줄의 빈 곳에 둔다. 줄이 바뀌면 지금 화면이 줄어드니 한 줄로 적는다. */
 .ph-presenter-status.ph-presenter-input {
 	position: static;
 	max-width: none;
 	padding: 0;
+	overflow: hidden;
 	transform: none;
 	border: 0;
 	background: transparent;
 	color: var(--warning);
 	font-size: 0.8125rem;
+	white-space: nowrap;
+	text-overflow: ellipsis;
 }
 
 /*
@@ -295,17 +301,22 @@ html[data-presenter] body {
 .ph-presenter[data-overview] .ph-presenter-now .ph-presenter-head {
 	justify-content: flex-start;
 }
+/* 덮인 왼쪽 칸이 좁아도 상태 글은 비어 있는 오른쪽까지 한 줄로 적는다. 8rem 은 이름과 창 양 끝의 자리다 */
 .ph-presenter[data-overview] .ph-presenter-status {
 	position: static;
-	max-width: none;
+	flex: none;
+	max-width: calc(100vw - 8rem);
 	margin-left: 2.5rem;
 	padding: 0;
+	overflow: hidden;
 	transform: none;
 	visibility: visible;
 	border: 0;
 	background: transparent;
 	color: var(--warning);
 	font-size: 0.8125rem;
+	white-space: nowrap;
+	text-overflow: ellipsis;
 }
 .ph-presenter-step[aria-expanded='true'] {
 	background: var(--accent);
@@ -489,6 +500,7 @@ html[data-presenter] body {
 }
 .ph-presenter-next .ph-presenter-head {
 	flex-direction: column;
+	align-items: stretch;
 	justify-content: flex-start;
 	gap: 0.25rem;
 }

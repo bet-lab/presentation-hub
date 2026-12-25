@@ -390,6 +390,7 @@ test.describe('발표자 보기', () => {
 					now: box('.ph-presenter-now .ph-presenter-frame'),
 					next: box('.ph-presenter-next .ph-presenter-frame'),
 					nextHead: box('.ph-presenter-next .ph-presenter-head'),
+					nextWhere: box('.ph-presenter-next .ph-presenter-where'),
 					nowCell: box('.ph-presenter-now'),
 					nextCell: box('.ph-presenter-next'),
 					notes: box('.ph-presenter-notes'),
@@ -402,7 +403,10 @@ test.describe('발표자 보기', () => {
 		const opened = await measure(1100, 760);
 		const flat = await measure(1280, 640);
 		const large = await measure(1728, 980);
-		for (const [name, at] of Object.entries({ opened, flat, large })) {
+		// 화면 절반에 붙인 창과, 처음 연 창을 175%로 확대한 크기
+		const half = await measure(500, 760);
+		const zoomed = await measure(628, 434);
+		for (const [name, at] of Object.entries({ opened, flat, large, half, zoomed })) {
 			// 두 화면 틀은 덱의 비율(16:9)을 지키고 제 칸을 넘지 않는다
 			expect(Math.abs(at.now.w / at.now.h - 16 / 9), name).toBeLessThan(0.02);
 			expect(Math.abs(at.next.w / at.next.h - 16 / 9), name).toBeLessThan(0.03);
@@ -410,6 +414,7 @@ test.describe('발표자 보기', () => {
 			expect(at.next.bottom, name).toBeLessThanOrEqual(at.nextCell.bottom + 1);
 			expect(at.next.top, name).toBeGreaterThan(at.now.bottom);
 			expect(at.nextHead.left, name).toBeGreaterThan(at.next.right);
+			expect(at.nextWhere.right, name).toBeLessThanOrEqual(at.nextCell.right + 1);
 			expect(Math.abs(at.notes.top - at.nowCell.top), name).toBeLessThanOrEqual(1);
 			expect(Math.abs(at.notes.bottom - at.nextCell.bottom), name).toBeLessThanOrEqual(1);
 			expect(at.notes.left, name).toBeGreaterThan(at.nowCell.right);
@@ -421,6 +426,54 @@ test.describe('발표자 보기', () => {
 		expect(flat.notes.w).toBeGreaterThan(flat.now.w);
 		expect(opened.font).toBe(20);
 		expect(large.font).toBeGreaterThan(26);
+	});
+
+	test('긴 안내가 떠도 지금 화면의 머리 줄은 한 줄로 남아 화면이 줄지 않고, 전체 보기에서는 칸을 덮지 않는다', async ({ page, context }) => {
+		// 발표하는 동안 덱을 저장한 것처럼 목록의 입력 판만 바꿔 준다. 안내 가운데 가장 긴 글이 뜨고, 두 창을 다시 열 때까지 남는다
+		await context.route('**/decks.json', async (route) => {
+			const response = await route.fetch();
+			const list = await response.json();
+			for (const deck of list.decks) if (deck.id === 'demo') deck.bake = { ...deck.bake, input: '0'.repeat(64) };
+			await route.fulfill({ response, json: list });
+		});
+		await openStage(page);
+		const presenter = await openByKey(page);
+		const status = presenter.locator('.ph-presenter-status.ph-presenter-input');
+		await expect(status).toContainText('덱이 바뀌었습니다');
+		const sizes = [{ width: 1100, height: 760 }, { width: 1280, height: 620 }, { width: 640, height: 720 }];
+		for (const size of sizes) {
+			const name = `${size.width}x${size.height}`;
+			await presenter.setViewportSize(size);
+			const at = await presenter.evaluate(() => {
+				const box = (selector: string) => {
+					const found = document.querySelector(selector);
+					if (found === null) throw new Error(`${selector} 가 없다`);
+					return found.getBoundingClientRect();
+				};
+				const note = document.querySelector('.ph-presenter-status');
+				const width = () => box('.ph-presenter-now .ph-presenter-frame').width;
+				const shown = { frame: width(), label: box('.ph-presenter-now .ph-presenter-label').height, note: box('.ph-presenter-status'), cell: box('.ph-presenter-now') };
+				const text = note?.textContent ?? '';
+				if (note !== null) note.textContent = '';
+				const plain = width();
+				if (note !== null) note.textContent = text;
+				return { frame: shown.frame, plain, label: shown.label, note: shown.note.height, noteRight: shown.note.right, cellRight: shown.cell.right };
+			});
+			expect(at.frame, name).toBe(at.plain);
+			expect(at.label, name).toBeLessThan(24);
+			expect(at.note, name).toBeLessThan(24);
+			expect(at.noteRight, name).toBeLessThanOrEqual(at.cellRight + 1);
+		}
+		await overviewButton(presenter).click();
+		await expect(tiles(presenter)).toHaveCount(STOPS);
+		for (const size of sizes) {
+			const name = `${size.width}x${size.height} 전체 보기`;
+			await presenter.setViewportSize(size);
+			const [note, tile] = await Promise.all([status.boundingBox(), tiles(presenter).nth(0).boundingBox()]);
+			expect(note, name).not.toBeNull();
+			expect((note?.y ?? 0) + (note?.height ?? 0), name).toBeLessThanOrEqual(tile?.y ?? 0);
+			expect((note?.x ?? 0) + (note?.width ?? 0), name).toBeLessThanOrEqual(size.width);
+		}
 	});
 
 	test('키보드만으로 발표자 보기를 걷는다: 단추마다 초점이 보이고, 자리 단추를 Enter 로 누르면 그 자리로 간다', async ({ page, browserName }) => {

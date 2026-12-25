@@ -229,8 +229,14 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		return stop === undefined ? '' : `구간 ${stop.segment.value + 1} / ${segments} · ${beatText(stop, beats)}`;
 	};
 
+	let shownNotes: string | null = null;
+
 	const drawNotes = (at: number): void => {
 		const stop = deck.stops[at];
+		// 멈춤점에 제 노트가 없으면 넘겨도 구간의 노트가 그대로다. 같은 글은 다시 그리지 않아 내려 읽던 곳이 남는다
+		const notes = JSON.stringify([stop?.beatNotes?.text ?? null, stop?.notes?.text ?? null]);
+		if (notes === shownNotes) return;
+		shownNotes = notes;
 		const blocks: HTMLElement[] = [];
 		if (stop?.beatNotes !== null && stop?.beatNotes !== undefined) {
 			blocks.push(...paragraphs(doc, stop.beatNotes.text, 'ph-presenter-beat-note'));
