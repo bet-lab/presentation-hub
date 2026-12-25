@@ -180,6 +180,14 @@
 
 출처: [ADR-0014](../adr/0014-skills-in-repo.md) 「결정」.
 
+### 설치 안내 검사
+
+- **측정 대상.** [설치 안내](../guide/setup.md)를 따르는 사람이 만나는 점검 명령과 글 속의 명령이 구현과 맞는지 확인한다.
+- **적용 조건.** `scripts/setup/`, `docs/guide/`, `README.md`, `examples/content/AGENTS.md`, 허브의 쓰기 상태 응답(`/api/hub/write-review`)을 변경하는 PR.
+- **실행 절차.** `tests/integration/setup-check.test.ts`가 임시 허브 뼈대와 격리한 환경에서 `scripts/setup/check.mjs`를 실행한다. 갖춘 기기, 낮은 판의 Git과 Node, 없는 이름·`ffmpeg`·의존성·Chrome·빌드, 떠 있는 허브의 쓰기 상태마다 나온 말과 종료 코드를 본다. 사람이 읽는 글과 예제의 `AGENTS.md`에 적힌 `pnpm` 명령이 `package.json`에 있고, 그 `AGENTS.md`가 부르는 스킬이 `skills/`에 있는지도 본다.
+- **합격 기준.** 위 시험이 통과한다.
+- **보장 범위.** 프로그램을 실제로 설치하지 않는다. 설치 명령을 바꾸면 도구가 없는 기기에서 안내의 명령을 그대로 실행해 보고 결과를 PR에 적는다.
+
 ### 오프라인 발표 최소 검증판
 
 - **측정 대상.** 실제 굽기와 동일한 빌드 경로로 장면 1개, 영상 1개, WebGL 텍스처용 이미지 1개가 포함된 최소 HTML을 `inline`과 `folder` 두 형식으로 굽는다. 구운 파일이 문서 자신과 `data:`·`blob:` 외의 리소스를 요청하지 않는지(`folder`는 옆 `media/`의 테스트 영상 1개만 추가 요청), 키보드 넘김, 영상 탐색(seek), 텍스처 렌더링, 사용자 입력을 통한 발표자 창 열기, 세션 토큰 연결, 어느 한쪽 창 새로고침 후 재연결이 모두 동작하는지 확인한다.

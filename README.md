@@ -13,6 +13,8 @@ HTML로 발표자료를 만들고, 브라우저에서 고치고, 그대로 발�
 
 ## 실행해 보기
 
+처음 설치하거나 내 덱을 만들려면 [설치하기](docs/guide/setup.md)를 따릅니다. Linux, macOS, Windows에서 필요한 프로그램부터 첫 덱까지 순서대로 적혀 있고, 에이전트에게 붙여 넣을 글도 있습니다. 필요한 프로그램이 이미 있으면 아래만으로 예제를 볼 수 있습니다.
+
 Git, [.node-version](.node-version)에 적힌 판의 Node, pnpm, Google Chrome이 필요합니다. 영상을 넣으려면 `ffmpeg`도 설치합니다.
 
 ```sh
@@ -23,26 +25,13 @@ pnpm build
 HOST=127.0.0.1 PORT=3000 pnpm start
 ```
 
-브라우저에서 `http://127.0.0.1:3000`을 열면 예제 덱 두 개가 나옵니다. 예제는 읽기 전용이라 발표해 볼 수는 있지만 고칠 수는 없습니다.
-
-내 덱을 만들려면 내용을 담을 Git 저장소를 이 저장소 밖에 따로 둡니다. 예제를 복사해 `main` 브랜치에 첫 커밋을 만들고, 그 경로를 `PRESENTATION_CONTENT`에 줍니다. 앞에서 띄운 허브는 `Ctrl+C`로 끄고 실행합니다.
-
-```sh
-mkdir ~/my-decks
-git archive HEAD:examples/content | tar -x -C ~/my-decks
-echo 'node_modules/' > ~/my-decks/.gitignore
-git -C ~/my-decks init -b main
-git -C ~/my-decks add .
-git -C ~/my-decks commit -m "Start from the examples"
-PRESENTATION_CONTENT=~/my-decks HOST=127.0.0.1 PORT=3000 pnpm start
-```
-
-브라우저에서 고친 내용은 이 내용 저장소에 커밋으로 남습니다. 허브를 늘 켜 두는 방법은 [서비스 운영 안내](ops/README.md)에 있습니다.
+브라우저에서 `http://127.0.0.1:3000`을 열면 예제 덱 두 개가 나옵니다. 예제는 읽기 전용이라 발표해 볼 수는 있지만 고칠 수는 없습니다. 내 덱은 이 저장소 밖에 따로 둔 Git 저장소에 저장됩니다.
 
 ## 문서
 
 | 하려는 일 | 읽을 문서 |
 | --- | --- |
+| 내 컴퓨터에 설치하고 첫 덱 만들기 | [설치하기](docs/guide/setup.md) |
 | 덱을 고치고 발표하기 | [사용 매뉴얼](docs/guide/index.md) |
 | 허브를 서비스로 설치하고 갱신하기 | [서비스 운영 안내](ops/README.md) |
 | 에이전트에게 덱, 장면, 테마 작업 맡기기 | [skills/](skills/). 내용 저장소에서 일하는 에이전트가 읽습니다 |

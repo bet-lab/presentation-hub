@@ -136,14 +136,23 @@ describe('설치 점검', () => {
 	});
 });
 
-it('사람이 읽는 글이 말하는 pnpm 명령이 모두 package.json 에 있다', async () => {
+/** 예제를 복사해 만든 내용 저장소에서 에이전트가 처음 읽는 글 */
+const STARTER = join(HUB, 'examples/content/AGENTS.md');
+
+it('사람이 읽는 글과 새 내용 저장소의 안내가 말하는 pnpm 명령이 모두 package.json 에 있다', async () => {
 	const guide = join(HUB, 'docs/guide');
-	const pages = [join(HUB, 'README.md'), ...(await readdir(guide)).filter((name) => name.endsWith('.md')).map((name) => join(guide, name))];
+	const pages = [join(HUB, 'README.md'), STARTER, ...(await readdir(guide)).filter((name) => name.endsWith('.md')).map((name) => join(guide, name))];
 	const { scripts }: { scripts: Record<string, string> } = JSON.parse(await readFile(join(HUB, 'package.json'), 'utf8'));
 	// pnpm 자체의 명령
-	const known = [...Object.keys(scripts), 'install', 'exec', 'runtime'];
+	const known = [...Object.keys(scripts), 'install', 'exec', 'runtime', 'bin'];
 	const named = (await Promise.all(pages.map((page) => readFile(page, 'utf8'))))
 		.flatMap((text) => [...text.matchAll(/\bpnpm ([a-z][\w:-]*)/g)].map((match) => match[1] ?? ''));
 	expect(named).toContain('build');
 	expect(named.filter((name) => !known.includes(name))).toEqual([]);
+});
+
+it('새 내용 저장소의 안내가 부르는 스킬이 모두 허브에 있다', async () => {
+	const named = [...(await readFile(STARTER, 'utf8')).matchAll(/`([a-z]+-[a-z]+)`/g)].map((match) => match[1]);
+	expect(named).toContain('authoring-decks');
+	expect(await readdir(join(HUB, 'skills'))).toEqual(expect.arrayContaining(named));
 });

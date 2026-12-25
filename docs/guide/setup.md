@@ -22,7 +22,7 @@ Git에 적을 이름과 이메일은 나에게 물어봐.
 
 ### Linux
 
-Ubuntu와 Debian의 명령입니다.
+Ubuntu와 Debian의 명령입니다. 다른 배포판이면 같은 프로그램과 Google Chrome을 그 배포판의 방법으로 설치합니다.
 
 ```sh
 sudo apt update
@@ -77,7 +77,7 @@ curl -fsSL https://get.pnpm.io/install.sh | sh -
    pnpm build
    ```
 
-   세 번째 줄은 허브가 쓰는 판의 Node를 설치합니다. Chrome을 설치하는 줄은 관리자 암호를 물을 수 있습니다. 이미 Chrome이 있으면 그 줄은 건너뜁니다.
+   세 번째 줄은 허브가 쓰는 판의 Node를 설치합니다. Chrome을 설치하는 줄은 관리자 암호를 물을 수 있습니다. 이미 Chrome이 있으면 그 줄은 건너뜁니다. 빌드하는 동안 `deprecated`라고 적힌 경고가 여러 줄 나오지만 그대로 두어도 됩니다.
 
 3. 빠진 것이 없는지 봅니다.
 
@@ -97,7 +97,7 @@ mkdir ~/my-decks
 git archive HEAD:examples/content | tar -x -C ~/my-decks
 git -C ~/my-decks init -b main
 git -C ~/my-decks add .
-git -C ~/my-decks commit -m "Start from the examples"
+git -C ~/my-decks commit -q -m "Start from the examples"
 pnpm content:link ~/my-decks
 ```
 
