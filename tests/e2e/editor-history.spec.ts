@@ -161,7 +161,7 @@ test('판을 고르면 목록과 무대가 그 판이 되고, 고칠 수 없으�
 	await test.step('막는 것: 구간 메뉴는 복사만 남는다', async () => {
 		await heading(page, 'p').click({ button: 'right' });
 		const items = page.getByRole('menuitem');
-		await expect(items).toHaveCount(7);
+		await expect(items).toHaveCount(8);
 		await expect(page.locator('[role="menuitem"]:not([aria-disabled="true"])')).toHaveText([/^\s*복사/]);
 		await page.keyboard.press('Escape');
 		await expect(items).toHaveCount(0);

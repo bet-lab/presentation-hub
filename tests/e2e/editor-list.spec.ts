@@ -660,7 +660,7 @@ test('메뉴로 잘라 내 다른 자리에 붙이고, 이어진 구간의 일�
 	await heading(page, 'q').click({ modifiers: ['Shift'] });
 	await heading(page, 'q').click({ button: 'right' });
 	await expect(menu(page)).toContainText('구간 2개');
-	await expect(menu(page).getByRole('menuitem')).toHaveText([/^복제/, /^복사/, /^잘라내기/, '다른 덱으로 복사…', '다른 덱으로 이동…', '에이전트용 참조 복사', /^삭제/]);
+	await expect(menu(page).getByRole('menuitem')).toHaveText([/^복제/, /^복사/, /^잘라내기/, '전환 바꾸기', '다른 덱으로 복사…', '다른 덱으로 이동…', '에이전트용 참조 복사', /^삭제/]);
 	await menu(page).getByRole('menuitem', { name: /^잘라내기/ }).click();
 	await order(page, [r, s, t, u]);
 	await expect(page.getByText(/^구간 2개를 잘라냈습니다\. .+로 붙여넣으세요\.$/)).toBeVisible();
@@ -795,6 +795,22 @@ test('메뉴가 사라지는 동안 마우스가 그 위를 지나가도 초점�
 	await expect(heading(page, added)).toBeFocused();
 });
 
+test('고른 구간 여럿의 전환을 메뉴에서 한 번에 바꾸고 한 번에 되돌린다', async ({ page, site }) => {
+	await open(page, site, outline);
+	await heading(page, 'p').click();
+	await heading(page, 'r').click({ modifiers: ['Shift'] });
+	await heading(page, 'r').click({ button: 'right' });
+	await menu(page).getByRole('menuitem', { name: '전환 바꾸기' }).click();
+	const kinds = page.getByRole('menu', { name: '전환 바꾸기' });
+	// 이어진 구간이 하나도 없으면 이어 가기를 줄 수 없다
+	await expect(kinds.getByRole('menuitemradio', { name: '이어 가기' })).toBeDisabled();
+	await kinds.getByRole('menuitemradio', { name: '페이드' }).click();
+	await expect(menu(page)).toHaveCount(0);
+	await expect(page.getByText('구간 2개를 「페이드」 전환으로 바꿨습니다. 이 전환을 쓸 수 없는 1개는 그대로입니다.')).toBeVisible();
+	await chosen(page, ['p', 'q', 'r'], 'r');
+	await roundTrip(page, site, [p, { ...q, enter: { kind: 'fade' } }, { ...r, enter: { kind: 'fade' } }, s, t, u], outline);
+});
+
 test.describe('손가락 화면', () => {
 	test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
 	test('⋯ 단추와 메뉴의 줄은 44px 이상이고, 메뉴로 복제한다', async ({ page, site }) => {
@@ -808,7 +824,7 @@ test.describe('손가락 화면', () => {
 		await more.tap();
 		await expect(menu(page)).toHaveCSS('outline-style', 'none');
 		const rows = menu(page).getByRole('menuitem');
-		await expect(rows).toHaveCount(7);
+		await expect(rows).toHaveCount(8);
 		await expect.poll(() => rows.evaluateAll((items) => Math.min(...items.map((item) => item.getBoundingClientRect().height)))).toBeGreaterThanOrEqual(44);
 		await rows.filter({ hasText: '복제' }).tap();
 		await expect.poll(async () => (await ids(page)).length).toBe(7);

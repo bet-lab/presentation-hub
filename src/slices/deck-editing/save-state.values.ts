@@ -23,7 +23,7 @@ export class SaveText {
 
 const operations = [
 	'insert', 'move', 'duplicate', 'remove', 'split', 'unlinkPart', 'setProps', 'swapScene',
-	'setBeats', 'setRange', 'setEnter', 'setNotes', 'setFrame', 'setDeck', 'setCanvas', 'setFit', 'setAdjust', 'spreadAdjust',
+	'setBeats', 'setRange', 'setEnter', 'setEnters', 'setNotes', 'setFrame', 'setDeck', 'setCanvas', 'setFit', 'setAdjust', 'spreadAdjust',
 	'restoreDeck', 'restoreSegment', 'useTake', 'keepTake', 'labelTake', 'removeTake', 'undo', 'redo'
 ] as const;
 

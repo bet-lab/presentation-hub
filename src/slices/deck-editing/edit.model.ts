@@ -100,6 +100,12 @@ export class SetEnter {
 	constructor(readonly id: SegmentId, readonly change: Fields) {}
 }
 
+/** 구간마다의 전환을 한 번에 바꾼다 */
+export class SetEnters {
+	declare private readonly nominal: void;
+	constructor(readonly enters: readonly SetEnter[]) {}
+}
+
 export class SetNotes {
 	declare private readonly nominal: void;
 	constructor(readonly id: SegmentId, readonly change: Fields) {}
@@ -140,7 +146,7 @@ export class RestoreSegment {
 }
 
 export type Edit = Insert | MoveSegments | Duplicate | Remove | Split | UnlinkPart | SetProps | SwapScene
-	| SetBeats | SetRange | SetEnter | SetNotes | SetFrame | SetDeck | SetCanvas | SetFit | SetAdjust | SpreadAdjust
+	| SetBeats | SetRange | SetEnter | SetEnters | SetNotes | SetFrame | SetDeck | SetCanvas | SetFit | SetAdjust | SpreadAdjust
 	| RestoreDeck | RestoreSegment;
 
 /** 역연산은 이전 판의 열쇠와 순서를 복구한다. 복구할 때도 현재 장면 메타로 다시 검사한다. */
