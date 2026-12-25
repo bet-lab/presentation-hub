@@ -266,15 +266,16 @@ async function withPins(
 	themeContract: ThemeContractJson | null,
 	scope: PathScopeJson
 ): Promise<{ prepared: Prepared; failed: FailedPinJson[] }> {
-	const failed = pins.flatMap(({ name, problem }) => (problem === null ? [] : [{ name, message: problem }]));
+	const missing = pins.flatMap(({ name, problem }) => (problem === null ? [] : [{ name, message: problem }]));
 	const found = pins.filter((pin) => pin.problem === null);
 	const content = prepared.roots.at(-1);
-	if (found.length === 0 || content === undefined) return { prepared, failed };
+	if (found.length === 0 || content === undefined) return { prepared, failed: missing };
 	const sources = new Map(prepared.snapshot.sources);
 	const captured = await capturePins({
 		pins: found, repository: prepared.pins.repository, sources, install: join(content.original, 'node_modules'),
 		dir: join(dirname(prepared.snapshot.hub), PINNED_DIR), packageJson: await readFile(join(content.packageDir, 'package.json'))
 	});
+	const failed = [...missing, ...captured.failed];
 	const scenes: SceneJson[] = [];
 	for (const scene of captured.scenes) {
 		const forbidden = await findForbiddenApis([scene], sources);
