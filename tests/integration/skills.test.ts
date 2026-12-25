@@ -77,7 +77,7 @@ describe('스킬의 글과 예제', () => {
 		const help = await run(process.execPath, [join(HUB, 'build/hub.js'), '--help'], HUB);
 		expect(help.code, help.output).toBe(0);
 		const named = (await skillTexts()).flatMap(({ text }) =>
-			[...text.matchAll(/\bhub (deck segment [a-z]+|deck take [a-z]+|deck [a-z]+|request [a-z]+)/g)].map((match) => match[1] ?? '')
+			[...text.matchAll(/\bhub (deck segment [a-z]+|deck take [a-z]+|deck [a-z]+|scenes [a-z]+|request [a-z]+)/g)].map((match) => match[1] ?? '')
 		);
 		const listed = help.output.replace('deck segment dup|rm', 'deck segment dup | deck segment rm')
 			.replace(/^ *hub deck take .*$/gm, (row) => row.replaceAll('use|rm', 'use | rm').replaceAll(' | ', ' | deck take '));
@@ -89,6 +89,7 @@ describe('스킬의 글과 예제', () => {
 			'deck segment cp',
 			'deck take keep',
 			'deck take use',
+			'scenes copy',
 			'deck history',
 			'deck restore',
 			'request list',
