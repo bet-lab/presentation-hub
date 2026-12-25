@@ -915,7 +915,7 @@ describe('다른 덱과 함께 바꾸는 요청', () => {
 		expect(t.view.deck).toEqual(letters('abcde'));
 	});
 
-	it('함께 되돌리는 요청은 이력의 마지막 칸을 되돌린 것으로 옮기고, 실패하면 그 칸을 남긴다', async () => {
+	it('함께 되돌리는 요청은 이력의 마지막 칸을 되돌리고 다시 실행할 칸을 비우며, 실패하면 그 칸을 남긴다', async () => {
 		const { t, begin, ids } = await moving();
 		const move = begin(undefined, { segment: 'b', beat: 0 });
 		move.gate.resolve(tag('b'));
@@ -935,10 +935,10 @@ describe('다른 덱과 함께 바꾸는 요청', () => {
 		expect(await undone.result).toBe('done');
 		expect(t.view.deck).toEqual(letters('abcde'));
 		expect(t.view.segment?.id).toBe('d');
-		expect(t.state).toMatchObject({ canUndo: false, canRedo: true, save: { label: '저장됨', pending: 0 } });
+		expect(t.state).toMatchObject({ canUndo: false, canRedo: false, save: { label: '저장됨', pending: 0 } });
 		expect(t.requests).toHaveLength(2);
-		expect(t.step('redo')).toBe(true);
-		expect(ids()).toBe('abe');
+		expect(t.step('redo')).toBe(false);
+		expect(ids()).toBe('abcde');
 	});
 
 	it('이력의 칸을 그 칸을 만든 연산으로 가리고, 잊은 이동과 그 뒤의 편집은 다시 실행하지 않는다', async () => {

@@ -139,7 +139,7 @@ async function write(
 	return { state: now.tag === tag ? 'not-done' : 'unclear' };
 }
 
-type Port = Pick<EditorActions, 'current' | 'saved' | 'transfer' | 'freshId'>;
+type Port = Pick<EditorActions, 'current' | 'saved' | 'transfer' | 'freshId' | 'forget'>;
 type Exchanged =
 	/** 두 덱의 새 태그. 뒤에 다른 편집이 얹혀 이 판의 태그를 모르면 null이다 */
 	| { state: 'done'; tags: { from: string; to: string } | null }
@@ -312,19 +312,23 @@ export async function undoSent(actions: Port, { way, before, tags, moved, ids }:
 }
 
 /** 편집기의 되돌리기로 원본에 돌아온 구간을 받는 덱에서 뺀다. 원본에 저장된 것을 확인하기 전에는 지우지 않는다 */
-export async function clearReceived(actions: Port, { to, moved, ids }: Sent, request: typeof fetch = fetch): Promise<UndoResult> {
+export async function clearReceived(actions: Port, { to, moved, ids, op }: Sent, request: typeof fetch = fetch): Promise<UndoResult> {
 	const kept: UndoResult = { state: 'failed', message: '이 덱에 되돌린 구간이 저장되지 않아 받는 덱에서 지우지 않았습니다.' };
 	if (!await actions.saved(AbortSignal.timeout(WRITE_MS))) return kept;
-	const { deck, workspace, generation: { sceneMetas } } = actions.current();
-	if (!moved.every((id) => deck.segments.some((row) => row.id === id))) return kept;
+	const { workspace, generation: { sceneMetas } } = actions.current();
+	const here = () => moved.every((id) => actions.current().deck.segments.some((row) => row.id === id));
+	if (!here()) return kept;
 	const address = { id: to.id, workspace };
 	const now = await openReceiver(address, sceneMetas, new AbortController().signal, request);
 	if (!now.ok) return { state: 'failed', message: now.message };
 	const { receiver } = now;
 	const left = receiver.deck.segments.filter(({ id }) => ids.includes(id)).map(({ id }) => id);
-	if (!left.length) return { state: 'done' };
-	const next = applyEdit(receiver.deck, { kind: 'remove', ids: left }, sceneMetas);
-	if (!next.ok) return { state: 'failed', message: next.errors[0]?.message ?? UNREAD };
+	const next = left.length ? applyEdit(receiver.deck, { kind: 'remove', ids: left }, sceneMetas) : null;
+	if (next && !next.ok) return { state: 'failed', message: next.errors[0]?.message ?? UNREAD };
+	// 받는 덱을 읽는 사이에 다시 실행했을 수 있다. 사본을 지우는 동안이나 뒤의 다시 실행은 두 덱에서 모두 없애므로 보내기 전에 거둔다.
+	if (!here()) return kept;
+	if (op) actions.forget(op);
+	if (!next) return { state: 'done' };
 	const result = await write(address, { tag: receiver.tag, deck: next.deck }, 'remove', sceneMetas, request);
 	switch (result.state) {
 		case 'saved': return { state: 'done' };

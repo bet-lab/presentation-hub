@@ -276,7 +276,9 @@ export function createEditorSession(options: Options) {
 			const ready = changed(result);
 			if (!ready) return 'failed';
 			const after = ready.history.deck;
-			const done = await saving.transfer(after, (tag) => send({ tag, before, after }), () => record(ready, change.kind === 'undo' ? 'undo' : change, wanted, focus));
+			// 함께 되돌린 이동을 다시 실행하면 이 덱에서만 빠진다. 남은 다시 실행 칸은 모두 그 뒤의 편집이라 함께 비운다.
+			const kept = undoing ? { ...ready, history: { ...ready.history, future: [] } } : ready;
+			const done = await saving.transfer(after, (tag) => send({ tag, before, after }), () => record(kept, change.kind === 'undo' ? 'undo' : change, wanted, focus));
 			return done ? 'done' : 'failed';
 		},
 		stands: (op) => past.some((step) => step.op === op),

@@ -91,7 +91,7 @@ test('둘을 옮기는 동안 창이 닫히지 않고, 커밋 하나로 두 덱�
 	await order(page, outline.segments);
 	expect([await raw(site, 'outline'), await raw(site, 'article')]).toEqual(before);
 	await expect(button(page, '되돌리기')).toBeDisabled();
-	await expect(button(page, '다시 실행')).toBeEnabled();
+	await expect(button(page, '다시 실행')).toBeDisabled();
 });
 
 test('옮긴 뒤 ⌘Z로 돌아온 구간은 받는 덱에 남았다고 알리고, 다시 실행하면 그 알림을 걷고, 받는 덱에서 지운다', async ({ page, site }) => {
@@ -115,6 +115,9 @@ test('옮긴 뒤 ⌘Z로 돌아온 구간은 받는 덱에 남았다고 알리�
 	await expect(toast(page, '「글」 덱에서 지웠습니다.')).toBeVisible(SAVE);
 	expect(await raw(site, 'article')).toBe(before);
 	expect(await deck(site, 'outline')).toEqual(outline);
+	await expect(button(page, '다시 실행')).toBeDisabled();
+	await page.keyboard.press('ControlOrMeta+Shift+z');
+	await order(page, outline.segments);
 
 	await openSend(page, '이동', 'article');
 	await go(page, '이동').click();

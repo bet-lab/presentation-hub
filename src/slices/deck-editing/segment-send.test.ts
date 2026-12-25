@@ -297,12 +297,15 @@ describe('이동', () => {
 			expect(names(server.read('from'))).toBe('cd');
 		});
 
-	it('되돌리면 두 덱이 처음 내용이고 이력에서는 다시 하기로 간다', async () => {
+	it('되돌리면 두 덱이 처음 내용이고, 함께 되돌린 이동은 다시 실행할 수 없다', async () => {
 		const { server, session, sent } = await moved();
+		session.actions.commit({ kind: 'setNotes', id: 'd', notes: '옮긴 뒤' });
+		session.step('undo');
 		expect(await undoSent(session.actions, sent, server.request)).toEqual({ state: 'done' });
 		expect([server.read('from'), server.read('to')]).toEqual([from(), to()]);
 		expect(session.actions.current().deck).toEqual(from());
-		expect(session.step('redo')).toBe(true);
+		expect(session.step('redo')).toBe(false);
+		expect(session.actions.stands(sent.op ?? { kind: 'remove', ids: [] })).toBe(false);
 	});
 
 	it('그 뒤에 어느 덱이든 고쳤거나 다른 구간을 또 옮겼으면 되돌리지 않는다', async () => {
@@ -425,6 +428,37 @@ describe('편집기의 되돌리기로 돌아온 구간', () => {
 		expect(part.server.read('to').segments[0]?.notes).toBe('받는 쪽 편집');
 		expect(part.server.calls.at(-1)?.headers.get('x-deck-operations')).toBe('remove');
 		expect(await clear(part)).toEqual({ state: 'done' });
+	});
+
+	it('지우는 요청을 보내기 전에 그 이동을 다시 실행할 수 없게 하고, 요청이 실패해도 돌려 놓지 않는다', async () => {
+		const part = await back();
+		const redone: boolean[] = [];
+		part.server.state.fault = ({ method, path }) => {
+			if (method !== 'PUT' || !path.endsWith('/to')) return null;
+			redone.push(part.session.step('redo'));
+			return Response.json({ message: '거절' }, { status: 422 });
+		};
+		expect(await clear(part)).toEqual({ state: 'failed', message: '거절' });
+		expect(redone).toEqual([false]);
+		expect(part.session.step('redo')).toBe(false);
+		expect([names(part.server.read('from')), names(part.server.read('to'))]).toEqual(['abcd', 'abxy']);
+	});
+
+	it('받는 덱에 남은 것이 없어도 그 이동은 다시 실행할 수 없다', async () => {
+		const part = await back();
+		part.server.files.set('to', formatDeck(to()));
+		expect(await clear(part)).toEqual({ state: 'done' });
+		expect(part.session.step('redo')).toBe(false);
+	});
+
+	it('받는 덱을 읽는 사이에 다시 실행했으면 지우지 않는다', async () => {
+		const part = await back();
+		part.server.state.fault = ({ method, path }) => {
+			if (method === 'GET' && path.endsWith('/to')) part.session.step('redo');
+			return null;
+		};
+		expect(await clear(part)).toMatchObject({ state: 'failed', message: expect.stringContaining('저장되지 않아') });
+		expect(names(part.server.read('to'))).toBe('abxy');
 	});
 
 	it('다시 실행으로 원본에서 빠졌거나 원본을 저장하지 못했으면 지우지 않는다', async () => {
