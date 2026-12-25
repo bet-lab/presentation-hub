@@ -11,7 +11,7 @@ import type { DeckJson, SegmentJson } from '../../src/slices/deck-editing/index.
 import { keepTake, removeTake, useTakes } from '../../src/slices/deck-editing/takes.client.ts';
 import { tempDir } from '../helpers/build.ts';
 import { gitIn } from '../helpers/content-repo.ts';
-import { deck, openChanges, segment } from './changes-fixture.ts';
+import { deck, name, openChanges, segment } from './changes-fixture.ts';
 import { format, path } from './deck-save-fixture.ts';
 
 const props = (title: string, sub = '부제') => ({ title, kicker: '머리', place: '광주', sub });
@@ -53,25 +53,33 @@ describe('Git이 충돌 없이 합친 덱', () => {
 	type Files = Record<string, string>;
 	const file = (value: DeckJson, at = path): Files => ({ [at]: format(value) });
 
-	/** 갈라진 두 커밋을 만들고, 덱을 보지 않는 병합과 보는 병합을 견준다 */
-	async function merge(base: Files, ours: Files, theirs: Files) {
+	/**
+	 * 갈라진 두 커밋을 만들고, 덱을 보지 않는 병합과 보는 병합을 견준다. crossed는 갈라진 두 기기가 한 번 엇갈려 합친 이력으로, 엇갈리기 전의
+	 * 두 쪽과 그 둘을 합친 파일이 차례로 든다.
+	 */
+	async function merge(base: Files, ours: Files, theirs: Files, crossed?: [Files, Files, Files]) {
 		const { dir: root, cleanup } = await tempDir('hub-merged-');
 		onTestFinished(cleanup);
 		const git = gitIn(root);
-		const commit = async (files: Files, from = '') => {
-			if (from) await git('checkout', '-q', '-f', '--detach', from);
+		const commit = async (files: Files, ...parents: string[]) => {
 			await rm(join(root, 'decks'), { recursive: true, force: true });
 			for (const [name, text] of Object.entries(files)) {
 				await mkdir(dirname(join(root, name)), { recursive: true });
 				await writeFile(join(root, name), text);
 			}
 			await git('add', '-A');
-			await git('commit', '-qm', '저장', '--allow-empty');
-			return (await git('rev-parse', 'HEAD')).trim();
+			const tree = (await git('write-tree')).trim();
+			return (await git('commit-tree', tree, ...parents.flatMap((id) => ['-p', id]), '-m', '저장')).trim();
 		};
 		await git('init', '-q', '-b', 'main');
 		const from = await commit(base);
-		const commits = { ours: await commit(ours, from), theirs: await commit(theirs, from) };
+		const parents = [from, from];
+		if (crossed) {
+			const [live, mine] = [await commit(crossed[0], from), await commit(crossed[1], from)];
+			parents.splice(0, 2, await commit(crossed[2], live, mine), await commit(crossed[2], mine, live));
+		}
+		const commits = { ours: await commit(ours, parents[0]), theirs: await commit(theirs, parents[1]) };
+		expect((await git('merge-base', '--all', commits.ours, commits.theirs)).trim().split('\n')).toHaveLength(crossed ? 2 : 1);
 		const run = (decks?: 'strict' | 'checked' | 'lines') => mergeCommits({ root, ...commits, decks });
 		const plain = await run('lines');
 		// Git이 스스로 충돌을 냈으면 이 시험이 보려는 덱이 아니다.
@@ -88,7 +96,7 @@ describe('Git이 충돌 없이 합친 덱', () => {
 	])('%s: 고친 것이 다른 자리에 붙은 덱과 구간을 짚어 거절한다', async (_, base, live, mine, segments) => {
 		const { run, made } = await merge(file(base), file(live), file(mine));
 		const strays = [{ path, segments, unread: false }];
-		for (const decks of ['strict', 'checked'] as const) expect(await run(decks)).toEqual({ commit: null, problem: 'merge', paths: [path], strays });
+		for (const decks of ['strict', 'checked'] as const) expect(await run(decks)).toMatchObject({ commit: null, problem: 'merge', paths: [path], strays });
 		// 거절할 까닭이 실제로 있다. 줄로 합친 덱의 그 구간은 어느 쪽의 것도 아니다.
 		const rows = (value: DeckJson) => value.segments.find(({ id }) => id === segments.at(-1));
 		for (const side of [live, mine]) expect(rows(await made())).not.toEqual(rows(side));
@@ -108,10 +116,23 @@ describe('Git이 충돌 없이 합친 덱', () => {
 		expect(await made()).toEqual(JSON.parse(format(want)));
 	});
 
+	it('두 기기가 엇갈려 합친 이력에서는, 엇갈리기 전에 고친 것을 나중에 고친 것으로 치지 않는다', async () => {
+		const [early, late] = [edit(start(), sub('라이브 1'), 'b'), edit(start(), sub('실험 1'), 'c')];
+		const both = edit(early, sub('실험 1'), 'c');
+		const [live, mine] = [edit(both, sub('라이브 2'), 'b'), edit(both, sub('실험 2'), 'c')];
+		const crossed: [Files, Files, Files] = [file(early), file(late), file(both)];
+		const fine = await merge(file(start()), file(live), file(mine), crossed);
+		expect(await fine.run()).toMatchObject({ problem: null });
+		expect((await fine.made()).segments.map(({ props }) => props.sub)).toEqual(['부제', '라이브 2', '실험 2']);
+		// 그 뒤에 라이브가 버전을 바꾼 구간만 짚는다.
+		const { run } = await merge(file(start()), file(use(live, 'B')), file(edit(mine, sub('고침'))), crossed);
+		expect(await run()).toMatchObject({ problem: 'merge', strays: [{ path, segments: ['a'], unread: false }] });
+	});
+
 	it('한쪽이 덱 폴더의 이름을 바꿨으면, 고친 것이 이어 붙은 새 이름과 옛 이름을 모두 짚는다', async () => {
 		const renamed = 'decks/novel/deck.json';
 		const { run } = await merge(file(start()), file({ ...use(start(), 'B'), id: 'novel' }, renamed), file(edit(start(), sub('고침'))));
-		expect(await run()).toEqual({
+		expect(await run()).toMatchObject({
 			commit: null, problem: 'merge', paths: [path, renamed],
 			strays: [path, renamed].map((path) => ({ path, segments: [], unread: false }))
 		});
@@ -120,7 +141,7 @@ describe('Git이 충돌 없이 합친 덱', () => {
 	it('읽을 수 없는 덱은, 합친 덱을 뒤에서 검사하는 반영에만 맡긴다', async () => {
 		const broken = format(edit(start(), sub('고침'))).replace(/\n {2}\]\n\}\n$/, ',\n  ]\n}\n');
 		const { run } = await merge(file(start()), file(use(start(), 'B')), { [path]: broken });
-		expect(await run()).toEqual({ commit: null, problem: 'merge', paths: [path], strays: [{ path, segments: [], unread: true }] });
+		expect(await run()).toMatchObject({ commit: null, problem: 'merge', paths: [path], strays: [{ path, segments: [], unread: true }] });
 		expect(await run('checked')).toMatchObject({ problem: null });
 	});
 });
@@ -247,6 +268,28 @@ it('따라잡기는 어긋난 덱만 다시 합친다. 옮겨진 구간도 한�
 	const whole = sidesOf(await readFile(join(f.work, at('apart')), 'utf8'));
 	expect(whole).toEqual([file('apart', moved(mine, 1)), file('apart', moved(live, 3))].map((files) => files[at('apart')]));
 	expect(sidesOf(await readFile(join(f.work, at('broken')), 'utf8'))).toEqual([broken, file('broken', live)[at('broken')]]);
+}, 240_000);
+
+it('두 기기가 엇갈려 합친 이력에서도 어긋난 구간만 고르게 하고, 한쪽만 이어 고친 구간은 저절로 합친다', async () => {
+	const f = await openChanges(start());
+	await f.edit({ [path]: format(edit(start(), sub('실험 1'), 'c')) });
+	const first = await f.tip();
+	await f.commitLive({ [path]: format(edit(start(), sub('라이브 1'), 'b')) });
+	const early = await f.tip(f.git);
+	await f.git('merge', '-q', '--no-ff', '-m', '다른 기기의 합치기', first);
+	await f.trial('merge', '-q', '--no-ff', '-m', '다른 기기의 따라잡기', early);
+	const both = await read(f.root);
+	const [live, mine] = [edit(use(both, 'B'), sub('라이브 2'), 'b'), edit(edit(both, sub('A에서 고친 부제')), sub('실험 2'), 'c')];
+	await f.commitLive({ [path]: format(live) });
+	await f.edit({ [path]: format(mine) });
+	expect((await f.git('merge-base', '--all', 'main', name)).trim().split('\n')).toHaveLength(2);
+
+	expect(await f.land()).toMatchObject({ status: 409, body: { message: expect.stringContaining(path + ' · 구간 a · ') } });
+	expect(await f.command('catchup')).toMatchObject({ status: 200, body: { unresolved: [{ path, kind: 'text' }] } });
+	const text = await readFile(join(f.work, path), 'utf8');
+	expect(sidesOf(text).map(rowOf)).toEqual([mine.segments[0], live.segments[0]]);
+	const solved: DeckJson = JSON.parse(text.replace(/^<{7} HEAD\n[^]*?^={7}\n([^]*?)^>{7} [0-9a-f]{40}\n/m, '$1'));
+	expect(solved.segments).toEqual([live.segments[0], live.segments[1], mine.segments[2]]);
 }, 240_000);
 
 it('다시 합쳐 충돌이 모두 풀린 따라잡기는 한 번에 끝나고, 그대로 반영된다', async () => {

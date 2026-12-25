@@ -64,7 +64,7 @@ export function startCatchup(
 		const other = await treeOf(site, second);
 		const base = { version: 1, ref: site.ref, ours, theirs } as const;
 		if (merged.commit === null) {
-			const result = await planConflicts(site, first, second, before, other);
+			const result = await planConflicts(site, merged.base, first, second, before, other);
 			// 덱의 구간째 다시 합쳐 충돌이 모두 풀렸으면 충돌 없는 병합처럼 한 번에 옮긴다.
 			const step = result.items.length ? 'begin' as const : { commit: await mergeResolution(site, overlay(before, result.changes), ours, theirs) };
 			return beginStep(site, head, null, { ...base, ...result, step }, progress);

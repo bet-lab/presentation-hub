@@ -219,9 +219,9 @@ async function conflicts(
 /**
  * 연결 워크트리를 등록하지 않는다. 임시 저장소에서 부모 객체만 빌리고, 원래 저장소의 설정·훅·인덱스를 사용하지 않는다.
  * merge-tree가 없는 Git에서도 같은 방식으로 충돌 표시와 stage 0의 자동 병합 결과를 얻는다.
- * 어긋난 덱을 다시 합쳐 충돌이 모두 풀렸으면 items가 비어 있다.
+ * from은 충돌을 알린 병합이 기준으로 삼은 공통 조상이다. 어긋난 덱을 다시 합쳐 충돌이 모두 풀렸으면 items가 비어 있다.
  */
-export async function planConflicts(site: Checkout, first: ObjectName, second: ObjectName, ours: Tree, theirs: Tree) {
+export async function planConflicts(site: Checkout, from: string, first: ObjectName, second: ObjectName, ours: Tree, theirs: Tree) {
 	const dir = await mkdtemp(join(await realpath(tmpdir()), 'hub-catchup-'));
 	try {
 		await gitBytes(dir, ['init', '-q', '--template=', '--object-format=' + site.format]);
@@ -229,7 +229,7 @@ export async function planConflicts(site: Checkout, first: ObjectName, second: O
 		await writeFile(join(dir, '.git/objects/info/alternates'), objects + '\n', { flag: 'wx' });
 		await mkdir(join(dir, '.git/info'), { recursive: true });
 		await writeFile(join(dir, '.git/info/attributes'), '* conflict-marker-size=7\n', { flag: 'wx' });
-		const base = ObjectName.parse(await gitText(dir, ['merge-base', first.text, second.text]), site.format);
+		const base = ObjectName.parse(from, site.format);
 		if (!base) throw new Error('공통 조상을 확인할 수 없습니다.');
 		const ancestor = await treeOf(site, base);
 		if (!distinctPaths(new Set([...ours.keys(), ...theirs.keys()]))) throw new Error('병합 경로가 겹칩니다.');

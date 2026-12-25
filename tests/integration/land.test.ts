@@ -181,10 +181,57 @@ esac`);
 		const f = setup();
 		const ours = f.change('deck', 'conflicting');
 		const before = f.live();
-		expect(await mergeCommits({ root: f.root, ours, theirs: f.source })).toEqual({ commit: null, problem: 'merge', paths: ['deck'], strays: [] });
+		expect(await mergeCommits({ root: f.root, ours, theirs: f.source })).toEqual({ commit: null, problem: 'merge', base: f.base, paths: ['deck'], strays: [] });
 		expect(await landBranch({ root: f.root, branch }, f.ports)).toMatchObject({ head: ours, problem: 'merge', commit: null, paths: [] });
 		expect(f.live()).toEqual(before);
 		expect(f.checked).toEqual([]);
+		expect(readdirSync(f.scratch)).toEqual([]);
+	});
+
+	it('두 기기가 엇갈려 합친 이력에서는 두 공통 조상을 먼저 합친 커밋을 기준으로 삼는다', async () => {
+		const f = setup();
+		const cross = (from: string, onto: string) => {
+			f.git('checkout', '-q', onto);
+			f.git('merge', '-q', '--no-ff', '-m', 'cross', from);
+		};
+		const live = f.change('also', 'live');
+		cross(f.source, 'main');
+		cross(live, branch);
+		const theirs = f.change('deck', 'experiment again');
+		f.git('checkout', '-q', 'main');
+		const ours = f.change('also', 'live again');
+		expect(f.git('merge-base', '--all', ours, theirs).split('\n').sort()).toEqual([f.source, live].sort());
+		const merged = await mergeCommits({ root: f.root, ours, theirs });
+		expect(merged.problem).toBeNull();
+		expect(['deck', 'also'].map((path) => f.git('show', merged.commit + ':' + path))).toEqual(['experiment again', 'live again']);
+
+		const clash = await mergeCommits({ root: f.root, ours: f.change('deck', 'clash'), theirs });
+		if (clash.problem !== 'merge') throw new Error('충돌하지 않음');
+		expect(clash).toMatchObject({ commit: null, paths: ['deck'], strays: [] });
+		expect(f.git('log', '-1', '--format=%P', clash.base).split(' ').sort()).toEqual([f.source, live].sort());
+		expect(['deck', 'also'].map((path) => f.git('show', clash.base + ':' + path))).toEqual(['experiment', 'live']);
+		expect(readdirSync(f.scratch)).toEqual([]);
+	});
+
+	it('두 공통 조상이 서로 충돌해도, 합칠 두 쪽이 겹치지 않으면 합친다', async () => {
+		const f = setup();
+		const live = f.change('deck', 'live');
+		/** 충돌을 실험의 것으로 푼 병합 커밋이다 */
+		const cross = (from: string, onto: string) => {
+			f.git('checkout', '-q', onto);
+			f.git('merge', '-q', '--no-ff', '-s', 'ours', '-m', 'cross', from);
+			f.git('checkout', '-q', f.source, '--', 'deck');
+			f.git('commit', '-q', '--amend', '-m', 'cross');
+		};
+		cross(f.source, 'main');
+		cross(live, branch);
+		const theirs = f.change('also', 'experiment');
+		f.git('checkout', '-q', 'main');
+		const ours = f.change('more', 'live');
+		expect(f.git('merge-base', '--all', ours, theirs).split('\n')).toHaveLength(2);
+		const merged = await mergeCommits({ root: f.root, ours, theirs });
+		expect(merged.problem).toBeNull();
+		expect(['deck', 'also', 'more'].map((path) => f.git('show', merged.commit + ':' + path))).toEqual(['experiment', 'experiment', 'live']);
 		expect(readdirSync(f.scratch)).toEqual([]);
 	});
 
