@@ -257,10 +257,14 @@ export function recordCanvases(root: Element) {
 	let copied = 0;
 	const own = HTMLCanvasElement.prototype.getContext;
 
-	/** 여기서만 쓰는 캔버스. 적는 동안 만들어도 적히지 않는다 */
-	const canvasOf = (width: number, height: number, settings: CanvasRenderingContext2DSettings = { willReadFrequently: true }): Context | null => {
+	/**
+	 * 여기서만 쓰는 캔버스. 적는 동안 만들어도 적히지 않는다. 글을 다시 그릴 것은 본래 캔버스(home) 안에 둔다. em 으로 적은 글꼴의 크기와, 글꼴에
+	 * 없는 글자를 대신할 글꼴을 고르는 언어를 캔버스가 놓인 자리에서 물려받아야 같은 글이 된다. 캔버스 안의 요소는 보이지 않는다
+	 */
+	const canvasOf = (width: number, height: number, settings: CanvasRenderingContext2DSettings = { willReadFrequently: true }, home?: HTMLCanvasElement): Context | null => {
 		const canvas = document.createElement('canvas');
 		Object.assign(canvas, { width, height });
+		home?.append(canvas);
 		const context: unknown = Reflect.apply(own, canvas, ['2d', settings]);
 		return context instanceof CanvasRenderingContext2D ? context : null;
 	};
@@ -299,7 +303,7 @@ export function recordCanvases(root: Element) {
 	/** 다시 그릴 빈 캔버스. 캔버스마다 하나를 두고 쓴다 */
 	const layerOf = (canvas: HTMLCanvasElement): Context | null => {
 		const { width, height } = canvas;
-		const layer = layers.get(canvas) ?? canvasOf(width, height);
+		const layer = layers.get(canvas) ?? canvasOf(width, height, undefined, canvas);
 		if (layer) layers.set(canvas, layer);
 		layer?.reset();
 		return layer;
@@ -395,11 +399,12 @@ export function recordCanvases(root: Element) {
 			const log = watched.get(canvas)?.log;
 			const { width, height } = canvas;
 			// 견줄 것은 화면의 캔버스와 같은 설정으로 그린다. 다른 길로 그리면 가장자리와 줄여 그린 그림의 화소가 달라진다
-			const [again, one, other] = log ? [canvasOf(width, height, log.attributes), canvasOf(width, height), canvasOf(width, height)] : [];
+			const [again, one, other] = log ? [canvasOf(width, height, log.attributes, canvas), canvasOf(width, height), canvasOf(width, height)] : [];
 			if (!log || !again || !one || !other || copied > COPIES || shown.width !== width || shown.height !== height) return () => false;
 			try {
 				for (const { run } of log.steps) run(again);
 				one.drawImage(again.canvas, 0, 0);
+				again.canvas.remove();
 				other.drawImage(shown, 0, 0);
 				const apart = differences(one.getImageData(0, 0, width, height).data, other.getImageData(0, 0, width, height).data, width, height);
 				return (x, y) => !apart.has(Math.floor(y / TILE) * Math.ceil(width / TILE) + Math.floor(x / TILE));

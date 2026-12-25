@@ -30,7 +30,7 @@ type Copy = { readonly of: readonly unknown[]; readonly stop: AbortController; r
 const REACH = 4;
 /** 이보다 옅은 화소는 보이지 않는 것으로 친다(255 가운데) */
 const FAINT = 20;
-/** 복사본의 첫 그리기를 이만큼만 기다린다(ms) */
+/** 복사본의 그리기를 한 번에 이만큼만 기다린다(ms) */
 const READY = 3000;
 /** 편집 화면이 이만큼 묻지 않으면 복사본을 거둔다(ms) */
 const IDLE = 15_000;
@@ -134,9 +134,15 @@ export function createObjectPicker(win: Window, fetchMap: (url: string) => Promi
 			if (mounted) removePlaced({ mounted, frame, links: [] });
 			else discardFrame(frame, []);
 		}, { once: true });
+		// 덧씌운 값은 그린 다음에 걸린다. 그 값으로 자리가 바뀐 장면은 다음 프레임에 다시 그리므로 그것까지 기다린다
+		const drawn = async (pending: void | Promise<void>): Promise<void> => {
+			await pending;
+			for (let i = 0; i < 2; i++) await new Promise((resolve) => win.requestAnimationFrame(resolve));
+		};
 		try {
 			mounted = hidden.mount(signal);
-			await Promise.race([mounted.ready, wait(READY, signal)]);
+			await Promise.race([drawn(mounted.ready), wait(READY, signal)]);
+			if (!signal.aborted) await Promise.race([drawn(hidden.update(mounted, signal)), wait(READY, signal)]);
 		} catch {
 			// 그리지 못한 복사본은 아래에서 화면과 다르다고 드러난다
 		}

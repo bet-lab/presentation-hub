@@ -61,7 +61,14 @@ export type Watcher = { readonly owner: object; changed(): void; prepared(): voi
  */
 export type Segment = {
 	readonly placed: Placed;
-	readonly copy: (() => { readonly frame: StageFrame; mount(signal: AbortSignal): MountedSceneModule }) | null;
+	readonly copy: (() => {
+		readonly frame: StageFrame;
+		mount(signal: AbortSignal): MountedSceneModule;
+		/** 처음 입력으로 올린 것을 지금 입력으로 고쳐 그린다. 첫 그리기가 끝난 뒤에 부른다 */
+		update(mounted: MountedSceneModule, signal: AbortSignal): Promise<void>;
+	}) | null;
+	/** 처음 그린 입력과, 그 뒤로 진행도가 거기서 가장 멀리 간 입력 */
+	readonly path: { readonly first: StageInput; far: StageInput };
 	readonly media: AbortController;
 	input: StageInput;
 	readonly props: SceneProps;
@@ -234,6 +241,7 @@ export function createSegmentScreen(o: SegmentScreenOptions): SegmentScreen {
 				placed: { mounted, frame, links },
 				copy,
 				media: owner,
+				path: { first: draw.input, far: draw.input },
 				input: draw.input,
 				props: shown,
 				first: 'pending',
@@ -321,12 +329,22 @@ export function createSegmentScreen(o: SegmentScreenOptions): SegmentScreen {
 		const segment = placed(mounted, fresh.links, props, () => {
 			const hidden = createStageFrame(look);
 			hidden.setVisibility(new Hidden());
+			// 보이는 구간이 지나온 길을 밟는다. 덧씌운 값은 그린 다음에 걸리므로, 지금 입력으로 바로 올리면 장면이 다른 폭과 글자 크기를 읽는다.
+			// 장면은 값이 달라질 때만 다시 그리므로, 처음 자리로 돌아온 구간은 가장 멀리 간 입력을 거쳐야 다시 그린다
 			return {
 				frame: hidden,
 				mount: (signal) => {
-					const again = start(hidden.target, signal, segment.input);
+					const again = start(hidden.target, signal, draw.input);
 					hidden.sync();
 					return again;
+				},
+				update: async (again, signal) => {
+					for (const input of new Set([segment.path.far, segment.input])) {
+						if (signal.aborted || input === draw.input) continue;
+						const drawn = media.using(signal, () => again.update(sceneInputJson(input.withProps(props))));
+						hidden.sync();
+						await drawn;
+					}
 				}
 			};
 		});
@@ -377,6 +395,9 @@ export function createSegmentScreen(o: SegmentScreenOptions): SegmentScreen {
 				mounted.update(sceneInputJson(input.withProps(segment.props)))
 			));
 			frame.sync();
+			const { path } = segment;
+			const away = (other: StageInput): number => Math.abs(other.progress.value - path.first.progress.value);
+			if (away(input) > away(path.far)) path.far = input;
 			return drawn;
 		},
 		note,
