@@ -226,6 +226,38 @@ test('들어오는 전환은 번호 아래의 아이콘이고, 누르면 그 전
 	await expect(icon).toHaveAttribute('aria-pressed', 'false');
 });
 
+test.describe('목록의 그림 크기', () => {
+	const stepped: DeckJson = { ...outline, id: 'stepped', segments: outline.segments.map((row) => row.id === 'r' ? { ...row, beats: [{ at: 0.5 }] } : row) };
+	test.use({ more: { decks: [stepped] } });
+
+	test('작은 그림을 고르면 지금 구간만 단계 번호를 펼치고, 끌어 옮길 수 있으며, 다시 열어도 남는다', async ({ page, site }) => {
+		await open(page, site, stepped);
+		const size = (name: string) => page.getByRole('radio', { name, exact: true });
+		const steps = page.locator('[data-stop-grid]');
+		const box = () => page.locator('[data-list-scroll] > ol').evaluate((node) => [node.clientWidth, node.clientHeight]);
+		await expect(size('큰 그림')).toBeChecked();
+		await expect(steps).toHaveCount(1);
+		const [width, height] = await box();
+
+		await size('작은 그림').click();
+		await expect(size('작은 그림')).toBeChecked();
+		await expect(steps).toHaveCount(0);
+		await expect(page.locator('[data-group="r"]').getByText('단계 2개')).toBeVisible();
+		expect((await picture(page, 'r').boundingBox())?.width).toBeLessThan(width / 2);
+		expect((await box())[1]).toBeLessThan(height / 2);
+		await heading(page, 'r').click();
+		await expect(page.locator('[data-stop-grid="r"]').getByRole('button')).toHaveCount(2);
+		await expect(page.locator('[data-step-count]')).toHaveCount(0);
+
+		await drag(page, heading(page, 'p'), heading(page, 'r'), false);
+		const [p, q, r, ...rest] = stepped.segments;
+		await order(page, [q, r, p, ...rest]);
+		await page.reload();
+		await expect(size('작은 그림')).toBeChecked();
+		await expect(heading(page, 'q')).toBeVisible();
+	});
+});
+
 test('스페이스로 집어 취소한 뒤 두 칸을 옮기고 한 번에 되돌리고 다시 실행한다', async ({ page, site }) => {
 	await open(page, site);
 	const source = heading(page, 'a');

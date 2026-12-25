@@ -19,8 +19,11 @@
 	import SlidePicture from './SlidePicture.svelte';
 	import { shotOf } from './take-view.client.ts';
 
-	let { view, actions, row, instruction, moving, placement, onkey, chosen, pick, menu, menuOpen }: EditorPart & {
-		row: Row; instruction: string; moving: boolean;
+	let { view, actions, row, small, instruction, moving, placement, onkey, chosen, pick, menu, menuOpen }: EditorPart & {
+		row: Row;
+		/** 작은 그림 옆에 제목을 놓고, 단계 번호는 지금 구간만 펼친다 */
+		small: boolean;
+		instruction: string; moving: boolean;
 		placement: 'before' | 'after' | null; onkey(event: KeyboardEvent, row: Row): void;
 		chosen: boolean;
 		pick(event: MouseEvent, row: Row, beat?: number): void;
@@ -63,8 +66,19 @@
 	const shot = $derived(row.missing ? null : shotOf(view, row.segment));
 	const failed = $derived(!!shot && shelf.failed(shot.key));
 	const takes = $derived(row.segment.takes?.length ?? 0);
+	const stepped = $derived(points.length > 1 && (!small || selected));
+	const marked = $derived(!!mark || takes > 0);
 	const enter = () => actions.select({ segment: row.id, t: 0.5 });
 </script>
+
+{#snippet marks()}
+	{#if marked}
+		<span id={uid} class="flex items-center gap-1">
+			{#if mark}<span class="font-medium text-warning" data-version-mark>{mark}</span>{/if}
+			{#if takes}<span class="rounded-sm bg-muted px-1.5 font-medium tabular-nums text-muted-foreground" data-take-count>버전 {takes}</span>{/if}
+		</span>
+	{/if}
+{/snippet}
 
 <li data-segment-index={row.index} data-drop={placement} class:moving>
 	{#if entry.warning}
@@ -76,7 +90,7 @@
 		</button>
 	{/if}
 	<!-- svelte-ignore a11y_no_static_element_interactions (같은 명령이 ⋯ 단추와 단축키에도 있다) -->
-	<div class="segment border-b" class:chosen class:current={selected} data-group={row.id}
+	<div class="segment border-b" class:small class:chosen class:current={selected} data-group={row.id}
 		oncontextmenu={(event) => { event.preventDefault(); menu({ x: event.clientX, y: event.clientY }, row); }}>
 		<div class="relative">
 			{#if entry.visible && !entry.warning}
@@ -88,12 +102,18 @@
 			<h3>
 				<button type="button" class="card grid w-full text-left hover:bg-accent" class:cursor-grab={view.writable} data-segment-id={row.id}
 					tabindex="0" aria-current={selected ? 'true' : undefined} aria-pressed={chosen}
-					aria-describedby={mark || takes ? instruction + ' ' + uid : instruction}
+					aria-describedby={marked && !small ? instruction + ' ' + uid : instruction}
 					title={row.title + ' · ' + row.scene} onclick={(event) => pick(event, row)}
 					onmousedown={keepSelection} onkeydown={(event) => onkey(event, row)} {@attach view.writable ? drag.attach : undefined}>
 					<span class="number text-2xs tabular-nums text-muted-foreground">{row.index + 1}</span>
 					<SlidePicture {shot} canvas={view.deck.canvas} />
-					<span class="name truncate font-medium">{row.title}</span>
+					<span class={['name font-medium', small ? 'line-clamp-2' : 'truncate']}>{row.title}</span>
+					{#if small && (marked || (points.length > 1 && !stepped))}
+						<span class="facts flex items-center gap-1.5 truncate text-2xs text-muted-foreground">
+							{#if points.length > 1 && !stepped}<span data-step-count>단계 {points.length}개</span>{/if}
+							{@render marks()}
+						</span>
+					{/if}
 				</button>
 			</h3>
 			<!-- 방향키로 지금 구간을 바꾸므로 Tab은 지금 구간의 메뉴에만 멈춘다 -->
@@ -101,9 +121,9 @@
 				tabindex={selected ? 0 : -1} aria-label={row.title + ' 메뉴'} aria-haspopup="menu" aria-expanded={menuOpen} title="구간 메뉴"
 				onclick={(event) => menu(event.currentTarget, row)}><Ellipsis size={16} aria-hidden="true" /></button>
 		</div>
-		{#if points.length > 1 || takes || mark || failed}
+		{#if stepped || failed || (marked && !small)}
 			<div class="under flex items-start gap-1">
-				{#if points.length > 1}
+				{#if stepped}
 					<div class="flex min-w-0 flex-wrap" role="group" aria-label={row.title + ' 단계'} data-stop-grid={row.id}>
 						{#each points as progress, at (at)}
 							{@const name = (at ? '멈춤점 ' + at : '도착') + ', 진행도 ' + Math.round(progress * 100) + '%'}
@@ -120,12 +140,7 @@
 							<RotateCw size={12} aria-hidden="true" />다시
 						</button>
 					{/if}
-					{#if mark || takes}
-						<span id={uid} class="flex items-center gap-1">
-							{#if mark}<span class="font-medium text-warning" data-version-mark>{mark}</span>{/if}
-							{#if takes}<span class="rounded-sm bg-muted px-1.5 font-medium tabular-nums text-muted-foreground" data-take-count>버전 {takes}</span>{/if}
-						</span>
-					{/if}
+					{#if !small}{@render marks()}{/if}
 				</span>
 			</div>
 		{/if}
@@ -164,6 +179,16 @@
 	.point[aria-pressed='true'] { border-color: var(--selected); color: var(--selected); font-weight: 600; }
 	.more { right: 0.5rem; bottom: 0.25rem; opacity: 0; }
 	.segment:hover .more, .segment.current .more, .more:focus-visible, .more[aria-expanded='true'] { opacity: 1; }
+	/* 작은 그림. 그림 오른쪽에 제목 두 줄과 딸린 것 한 줄이 서고, ⋯ 단추는 딸린 것 줄의 끝에 놓인다. 목록이 좁으면 그림도 함께 준다. */
+	.small .card {
+		grid-template: auto minmax(0, 1fr) / var(--gutter) clamp(4rem, 36%, 6rem) minmax(0, 1fr); padding-block: 0.5rem; align-items: start;
+	}
+	.small .card > :global(.picture) { grid-area: 1 / 2 / 3; }
+	.small .name { grid-area: 1 / 3; line-height: 1.125rem; padding: 0 0 0 0.125rem; }
+	.small .facts { grid-area: 2 / 3; line-height: 1rem; padding: 0.125rem 1.75rem 0 0.125rem; }
+	.small .more { height: 1.5rem; right: 0.375rem; }
+	.small .turn { top: 1.625rem; }
+	.small .under { margin-top: -0.125rem; padding-bottom: 0.375rem; }
 	@media (hover: none) {
 		.segment { --gutter: 2.375rem; }
 		.number { text-align: center; }
@@ -173,6 +198,9 @@
 		.point, .again, .marks { min-height: 2.75rem; }
 		.point { min-width: 2.75rem; }
 		.under { margin-top: 0; padding-bottom: 0.25rem; }
+		.small .turn { top: 1.25rem; }
+		.small .more { height: 2.75rem; right: 0; bottom: 0.25rem; }
+		.small .name, .small .facts { padding-right: 2.25rem; }
 	}
 	.entrance { min-height: 2rem; border-bottom: 1px solid var(--border); background: var(--muted); }
 	.entrance[aria-pressed='true'] { color: var(--selected); }

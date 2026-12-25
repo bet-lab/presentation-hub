@@ -3,13 +3,17 @@
 	import { DragDropManager } from '@dnd-kit/dom';
 	import { DragDropProvider, DragOverlay, type DragDropEventHandlers } from '@dnd-kit/svelte';
 	import Copy from '@lucide/svelte/icons/copy';
+	import GalleryVertical from '@lucide/svelte/icons/gallery-vertical';
+	import LayoutList from '@lucide/svelte/icons/layout-list';
 	import Trash from '@lucide/svelte/icons/trash-2';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import { Input } from '$hub-ui/ui/input/index.ts';
+	import * as ToggleGroup from '$hub-ui/ui/toggle-group/index.ts';
 	import { dragPlugins } from './drag.client.ts';
 	import type { EditorPart } from './editor.client.ts';
 	import type { DeckJson } from './format.wire.ts';
 	import { onApple } from './editor-clipboard.client.ts';
+	import { keepLook, readLook } from './list-look.client.ts';
 	import {
 		destination, drop, duplicateSelection, landing, liftRow, matchesSearch, neighbor, nextStep, pickRow, removeSelection,
 		segmentRows, type Lift, type Row
@@ -32,6 +36,10 @@
 	let origin: HTMLElement | null = null;
 	let keyboard = $state(false);
 	let speech = $state('');
+	let look = $state(readLook());
+	const looks = [
+		{ value: 'large', label: '큰 그림', Icon: GalleryVertical }, { value: 'small', label: '작은 그림', Icon: LayoutList }
+	] as const;
 	let menuOpen = $state(false);
 	let menuAt = $state.raw<{ x: number; y: number } | HTMLElement | null>(null);
 	/** 메뉴를 연 줄과 그때의 덱·고른 구간. 메뉴는 이 대상에만 건다. */
@@ -44,6 +52,12 @@
 	function search(value: string) {
 		actions.choose([]);
 		filter = value;
+	}
+	/** 고른 단추를 다시 누르면 부품이 빈 값을 준다. 늘 하나는 골라져 있다. */
+	function resize(value: string) {
+		if (value !== 'large' && value !== 'small') return;
+		look = value;
+		keepLook(value);
 	}
 	/** 이어서 고를 때 처음 고른 구간 */
 	let anchor: string | null = null;
@@ -147,12 +161,12 @@
 		});
 	}
 
-	// 덱을 열거나, 다른 구간으로 가거나, 보는 판이 바뀌거나, 검색을 지우면 지금 구간이 보이게 한다.
+	// 덱을 열거나, 다른 구간으로 가거나, 보는 판이나 그림의 크기가 바뀌거나, 검색을 지우면 지금 구간이 보이게 한다.
 	const current = $derived(view.segment?.id);
 	const commit = $derived(view.peek?.commit);
 	const searching = $derived(!!filter);
 	$effect(() => {
-		void [commit, searching];
+		void [commit, searching, look];
 		const id = current;
 		if (id) void tick().then(() => reveal(id));
 	});
@@ -216,6 +230,10 @@
 	const onDragEnd: DragDropEventHandlers['onDragEnd'] = ({ operation, canceled }) => {
 		if (lifted && !keyboard) finish(canceled ? null : destination(lifted, list, operation.position.current));
 	};
+
+	/** 끄는 동안 포인터를 따라다니는 이름 */
+	const carried = ({ id, ids }: Lift & { kind: 'move' }) =>
+		ids.length > 1 ? `구간 ${ids.length}개` : entries.rows.find((row) => row.id === id)?.title;
 
 	function mark(row: Row) {
 		if (!lifted || position === null) return null;
@@ -287,9 +305,15 @@
 <DragDropProvider {manager} plugins={dragPlugins} {onDragStart} {onDragMove} {onDragEnd}>
 	<section class="outline-panel min-w-0 bg-background" aria-labelledby={uid + '-title'} data-editor-list data-lifted={lifted ? '' : undefined} bind:this={panel}>
 		<div class="border-b px-3 py-2.5">
-			<div class="mb-2 flex items-center justify-between gap-2">
-				<h2 id={uid + '-title'} class="font-semibold">구간</h2>
-				<span class="text-2xs tabular-nums text-muted-foreground" data-list-count>{#if view.chosen.length > 1}<strong class="font-semibold text-foreground">{view.chosen.length}개 고름</strong>{/if}{view.chosen.length > 1 ? ' · ' : ''}{entries.rows.length}구간 · {entries.count}자리</span>
+			<div class="mb-2 flex items-center gap-2">
+				<h2 id={uid + '-title'} class="shrink-0 font-semibold">구간</h2>
+				<span class="ml-auto truncate text-2xs tabular-nums text-muted-foreground" data-list-count>{#if view.chosen.length > 1}<strong class="font-semibold text-foreground">{view.chosen.length}개 고름</strong>{/if}{view.chosen.length > 1 ? ' · ' : ''}{entries.rows.length}구간 · {entries.count}자리</span>
+				<ToggleGroup.Root type="single" variant="outline" size="sm" class="shrink-0" aria-label="목록의 그림 크기" bind:value={() => look, resize}>
+					{#each looks as { value, label, Icon } (value)}
+						<ToggleGroup.Item {value} aria-label={label} title={label}
+							class="text-muted-foreground data-[state=on]:bg-accent data-[state=on]:text-accent-foreground [@media(hover:none)]:h-11 [@media(hover:none)]:min-w-11"><Icon class="size-3.5" aria-hidden="true" /></ToggleGroup.Item>
+					{/each}
+				</ToggleGroup.Root>
 			</div>
 			<Input type="search" aria-label="구간 검색" placeholder="구간 검색" bind:value={() => filter, search} />
 		</div>
@@ -301,7 +325,7 @@
 		<div class="segments min-h-0 overflow-auto" data-list-scroll data-empty={!entries.count || undefined} bind:this={list}>
 			<ol aria-label="덱 순서">
 				{#each shown as row (row.id)}
-					<SegmentItem {view} {actions} {row} instruction={uid + '-keys'} moving={lifted?.kind === 'move' && lifted.ids.includes(row.id)}
+					<SegmentItem {view} {actions} {row} small={look === 'small'} instruction={uid + '-keys'} moving={lifted?.kind === 'move' && lifted.ids.includes(row.id)}
 						placement={mark(row)} {onkey} chosen={view.chosen.includes(row.id)} {pick} menu={openMenu}
 						menuOpen={menuOpen && menuFrom?.row === row.id} />
 				{:else}
@@ -326,7 +350,7 @@
 	<DragOverlay dropAnimation={null}>
 		{#snippet children(item)}
 			<div class="truncate rounded-md border bg-background p-2 font-medium shadow-md" aria-hidden="true">
-				{lifted?.kind === 'move' && lifted.ids.length > 1 ? `구간 ${lifted.ids.length}개` : item.element?.textContent}
+				{lifted?.kind === 'move' ? carried(lifted) : item.element?.textContent}
 			</div>
 		{/snippet}
 	</DragOverlay>
