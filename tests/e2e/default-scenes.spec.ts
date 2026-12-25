@@ -327,6 +327,25 @@ test.describe('기본 장면', () => {
 		await cleanup?.();
 	});
 
+	test('표지는 어느 칸을 비워도 제목이 세로 가운데에, 발표자·소속·날짜가 아래 여백 위에 있다', async ({ page }) => {
+		const title = '냉방 부하 예측';
+		const by = { speaker: '발표자', affiliation: '소속', date: '날짜' };
+		const empty = { subtitle: '', speaker: '', affiliation: '', date: '' };
+		const covers = [{ subtitle: '부제', ...by }, { ...empty, ...by }, { ...empty, date: '날짜' }, empty];
+		await writePropsDecks(root, 'covers', 'cover', covers.map((props) => ({ title, ...props })));
+		for (const height of CANVASES) {
+			for (const [at, props] of covers.entries()) {
+				const { layout, boxes } = await boxesOf(await openAt(page, hub.url, `covers-${height}`, at), { heading: '.heading', by: '.by', line: 'p' });
+				const where = `1280×${height} ${at} ${JSON.stringify(boxes)}`;
+				const heading = only(boxes, 'heading');
+				expect((heading.top + heading.bottom) / 2, where).toBeCloseTo(((layout['margin-top'] ?? 0) + height - (layout['margin-bottom'] ?? 0)) / 2, 0);
+				expect(boxes['line'], where).toHaveLength(Object.values(props).filter((text) => text !== '').length);
+				if (at === covers.length - 1) expect(boxes['by'], where).toEqual([]);
+				else expect(only(boxes, 'by').bottom, where).toBeCloseTo(height - (layout['margin-bottom'] ?? 0), 0);
+			}
+		}
+	});
+
 	test('기본 장면이 두 캔버스에서 도착 화면과 멈춤점을 넘침 없이 그린다', async ({ page }) => {
 		// 장면 목록(/scenes/)은 기본 장면을 preview.json 으로 그린다
 		await page.goto(`${hub.url}/scenes/`);
