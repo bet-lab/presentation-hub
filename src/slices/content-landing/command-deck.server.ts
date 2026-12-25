@@ -1,22 +1,13 @@
 /** 서버의 확인을 기다리는 동안 바뀐 작업 사본이나 decks 폴더에 새 파일을 놓지 않는다. */
 import {
-	closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, realpathSync, writeFileSync
+	closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, writeFileSync
 } from 'node:fs';
 import { join } from 'node:path';
 import { bindCheckout, checkAnchor, readHead } from './checkout.server.ts';
 import type { CommandCheckout } from './command-checkout.server.ts';
 import { validDeckId } from './command-experiment.wire.ts';
+import { changed, directory } from './deck-file.server.ts';
 import { mediaPending, unfinished } from './experiment-media-files.server.ts';
-
-const changed = () => new Error('작업 사본이나 덱 폴더가 달라졌습니다. 경로와 커밋을 확인하세요.');
-
-function directory(path: string): string | null {
-	const stat = lstatSync(path, { bigint: true, throwIfNoEntry: false });
-	if (!stat) return null;
-	if (!stat.isDirectory() || realpathSync.native(path) !== path ||
-		lstatSync(join(path, '.git'), { throwIfNoEntry: false })) throw changed();
-	return stat.dev + ':' + stat.ino;
-}
 
 /** 확인 전에는 읽기만 한다. 반환한 함수는 서버가 같은 files 사본을 확인한 뒤 한 번만 호출한다. */
 export async function prepareDeck(here: CommandCheckout, id: string, content: string) {
