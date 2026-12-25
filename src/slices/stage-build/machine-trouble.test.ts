@@ -1,5 +1,4 @@
 // 기기의 사정으로 난 실패의 글과 오류 코드를 가린다. 장면의 잘못을 여기에 넣으면 깨진 장면 하나가 빌드를 늘 막는다.
-import { constants } from 'node:os';
 import { describe, expect, it } from 'vitest';
 import { machineTrouble, twice } from './machine-trouble.server.ts';
 
@@ -10,7 +9,7 @@ describe('기기의 사정으로 난 실패', () => {
 		['Node 의 코드', failed('open', { code: 'EMFILE' })],
 		['Node 의 글', failed('ENOSPC: no space left on device, write')],
 		['Rolldown 의 글', failed('Build failed with 1 error:\n\nCould not load /a.js: Too many open files (os error 24)')],
-		['운영체제마다 다른 번호', failed(`thread panicked (os error ${constants.errno.EAGAIN})`)],
+		['번호만 적힌 글', failed('thread panicked (os error 28)')],
 		['여러 오류 가운데 하나', failed('Build failed with 2 errors', { errors: [failed('구문 오류'), failed('read', { code: 'EIO' })] })],
 		['Git 의 글', failed('Command failed: git cat-file --batch\nerror: open(objects/ab): Too many open files\n', { code: 128 })],
 		['제한 시간에 끊긴 명령', failed('Command failed: git ls-tree', { code: null, killed: true, signal: 'SIGTERM' })]
