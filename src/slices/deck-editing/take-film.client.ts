@@ -8,8 +8,10 @@ export type Film = {
 	/** 버전의 id. 버전이 없는 슬라이드면 빈 글이다 */
 	id: string;
 	take: TakeJson | null;
-	/** 앞에 튼 것과 내용이 같으면 같은 이름이다. 플레이어를 이 이름으로 이어서 쓴다. 한꺼번에 주는 것끼리는 서로 다르다 */
+	/** 이것을 틀 플레이어. 바로 앞에 내용이 같은 것을 틀던 플레이어를, 없으면 남는 플레이어를 이어서 쓴다. 한꺼번에 주는 것끼리는 서로 다르다 */
 	key: string;
+	/** 트는 덱의 이름. 플레이어가 그대로여도 내용이 바뀌면 다르다 */
+	reel: number;
 	/** 지금 그릴 수 없는 버전이면 null이고 why가 까닭이다 */
 	deck: DeckJson | null;
 	why: string | null;
@@ -42,34 +44,39 @@ function placeIn({ segments }: DeckJson, id: string) {
 	return { first, beats, stops };
 }
 
+type Playing = { text: string; deck: DeckJson; key: string; reel: number };
+
 /**
- * 구간의 버전마다 틀 것을 만드는 함수를 준다. 바로 앞에 만든 것과 내용이 같은 덱은 같은 이름과 같은 값으로 주므로, 쓰는 버전을 바꾸거나
- * 이웃 슬라이드로 넘어가도 틀고 있던 플레이어가 그대로 이어진다
+ * 구간의 버전마다 틀 것을 만드는 함수를 준다. 바로 앞에 만든 것과 내용이 같은 덱은 같은 플레이어와 같은 값으로 주므로, 쓰는 버전을 바꾸거나
+ * 이웃 슬라이드로 넘어가도 틀던 것이 그대로 이어진다. 나머지도 남는 플레이어에 덱만 바꿔 튼다
  */
 export function createFilms() {
-	/** 덱의 글마다 앞에 준 값과 이름. 남긴 모습과 아직 고치지 않은 새 버전처럼 내용이 같은 버전이 둘이면 이름이 둘이다 */
-	let before = new Map<string, { deck: DeckJson; keys: string[]; taken: number }>();
+	let before: Playing[] = [];
 	let serial = 0;
 	return ({ deck, generation }: Pick<EditorView, 'deck' | 'generation'>, segment: SegmentJson): Film[] => {
-		const now: typeof before = new Map();
-		const reel = (whole: DeckJson) => {
-			const made = steady(whole);
-			const text = formatDeck(made);
-			const same = now.get(text) ?? { deck: before.get(text)?.deck ?? made, keys: [...before.get(text)?.keys ?? []], taken: 0 };
-			now.set(text, same);
-			return { deck: same.deck, key: same.keys[same.taken++] ??= `film-${++serial}` };
-		};
 		const code = { sceneOf: sceneIn(generation), commit: null };
-		const films = (segment.takes ?? [null]).map((take): Film => {
-			const id = take?.id ?? '';
+		const rows = (segment.takes ?? [null]).map((take) => {
 			const why = take && undrawable({ deck, generation }, segment, take);
 			const made = why !== null ? null : take && !take.use ? deckWithTake(deck, segment.id, take.id, code) : withoutTakes(deck);
-			if (!made || 'refused' in made) {
-				return { id, take, key: `none-${id}`, deck: null, why: why ?? '지금 그릴 수 없습니다.', first: 0, beats: 0, stops: 0 };
-			}
-			return { id, take, why: null, ...reel(made), ...placeIn(made, segment.id) };
+			if (!made || 'refused' in made) return { take, why: why ?? '지금 그릴 수 없습니다.', made: null, text: '' };
+			const still = steady(made);
+			return { take, why: null, made: still, text: formatDeck(still) };
 		});
-		before = now;
+		// 내용이 같은 것이 먼저 제 플레이어를 찾아간다. 남긴 모습과 아직 고치지 않은 새 버전처럼 내용이 같은 버전이 둘이면 플레이어도 둘이다.
+		const spare = [...before];
+		const same = rows.map(({ made, text }) => {
+			const at = made ? spare.findIndex((row) => row.text === text) : -1;
+			return at < 0 ? undefined : spare.splice(at, 1)[0];
+		});
+		const playing: Playing[] = [];
+		const films = rows.map(({ take, why, made, text }, at): Film => {
+			const id = take?.id ?? '';
+			if (!made) return { id, take, why, key: `none-${id}`, reel: 0, deck: null, first: 0, beats: 0, stops: 0 };
+			const now = same[at] ?? { text, deck: made, key: spare.shift()?.key ?? `film-${++serial}`, reel: ++serial };
+			playing.push(now);
+			return { id, take, why: null, key: now.key, reel: now.reel, deck: now.deck, ...placeIn(made, segment.id) };
+		});
+		before = playing;
 		return films;
 	};
 }

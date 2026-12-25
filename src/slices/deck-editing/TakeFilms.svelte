@@ -60,7 +60,8 @@
 	function down(event: PointerEvent) {
 		if (!play.full) return;
 		wake();
-		from = event.pointerType !== 'mouse' && event.isPrimary && !(event.target as Element).closest('button') ? event : null;
+		const button = event.target instanceof Element && event.target.closest('button');
+		from = event.pointerType !== 'mouse' && event.isPrimary && !button ? event : null;
 	}
 	function up(event: PointerEvent) {
 		const start = from;
@@ -90,12 +91,12 @@
 	onpointermove={(event) => { if (play.full && event.pointerType === 'mouse') wake(); }} onpointerdown={down} onpointerup={up} onpointercancel={() => { from = null; }} role="presentation">
 	{#each play.films as film (film.key)}
 		{@const { take, id } = film}
-		<div class="film" class:used={take && id === play.used} class:away={play.big && film.key !== play.showing} data-film={id}>
+		<div class="film" class:used={take && id === play.used} class:away={play.big && film.reel !== play.showing} data-film={id}>
 			<div class="screen">
 				{#if film.deck}
 					{#if segment && !play.full}<SlidePicture shot={shotOf(view, segment, take)} {canvas} />{/if}
 					{#key view.generation.id}
-						<TakePlayer generation={view.generation} deck={film.deck} at={play.placeOf(film)} title={take?.name ?? play.row?.title ?? ''} onstop={(at) => play.arrive(film.key, at)} />
+						<TakePlayer generation={view.generation} deck={film.deck} slide={segment?.id} at={play.placeOf(film)} title={take?.name ?? play.row?.title ?? ''} onstop={(at) => play.arrive(film, at)} />
 					{/key}
 				{:else}
 					<p class="grid justify-items-center gap-1.5 p-4 text-center text-muted-foreground"><ImageOff size={18} aria-hidden="true" />{film.why}</p>
@@ -134,7 +135,7 @@
 </div>
 
 <style>
-	.films { display: grid; align-content: safe center; gap: 1.25rem 1rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--least)), 1fr)); min-height: 0; overflow: auto; padding: 1.25rem; }
+	.films { flex: 1 1 0; display: grid; align-content: safe center; gap: 1.25rem 1rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--least)), 1fr)); min-height: 0; overflow: auto; padding: 1.25rem; }
 	.films:focus { outline: none; }
 	.film { display: grid; align-content: start; gap: 0.5rem; min-width: 0; }
 	.screen { position: relative; display: grid; place-items: center; width: 100%; aspect-ratio: var(--shape); overflow: hidden; background: var(--canvas); outline: 1px solid var(--stage-line); }

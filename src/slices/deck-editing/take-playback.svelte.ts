@@ -9,7 +9,7 @@ import { usedTake } from './take-view.client.ts';
 const REST = 900;
 
 type Port = {
-	view(): EditorView | null;
+	view(): Pick<EditorView, 'deck' | 'generation'> | null;
 	/** 주소가 가리키는 구간 */
 	at(): string | null;
 	/** 버전을 겹쳐 놓고 하나만 크게 본다. 아니면 나란히 놓는다 */
@@ -22,14 +22,16 @@ export function createTakePlayback(port: Port) {
 	const makeFilms = createFilms();
 	/** 화면 가득 보고 있다. 이때는 버전이 없는 슬라이드도 지난다 */
 	let full = $state(false);
+	/** 화면 가득 보다가 넘어간 슬라이드. 보기를 끝낸 뒤에는 주소가 따라올 때까지 남는다 */
 	let passing = $state<string | null>(null);
 	/** 이 슬라이드의 단계. 0은 도착이고, 음수는 앞 슬라이드, last보다 크면 뒤 슬라이드다 */
 	let step = $state(0);
 	let playing = $state(false);
 	/** 쓰지 않고 보기만 하는 버전. null이면 쓰는 버전을 본다 */
 	let looking = $state<string | null>(null);
-	/** 플레이어마다 다 그린 자리. 아직 그리지 못했으면 없다 */
-	const arrived = $state<Record<string, number | undefined>>({});
+	/** 플레이어마다 다 그린 덱과 자리. 아직 그리지 못했으면 없다 */
+	const arrived = $state<Record<string, { reel: number; at: number } | undefined>>({});
+	const drawnAt = (film: Film) => arrived[film.key]?.reel === film.reel ? arrived[film.key]?.at : undefined;
 
 	const deck = $derived(port.view()?.deck);
 	const generation = $derived(port.view()?.generation);
@@ -40,7 +42,8 @@ export function createTakePlayback(port: Port) {
 		const index = every.findIndex((row) => row.id === id);
 		return rows.find((row) => row.index >= index) ?? rows.at(-1) ?? null;
 	};
-	const row = $derived((full && every.find(({ id }) => id === passing)) || near(port.at()));
+	const held = $derived(every.find(({ id }) => id === passing));
+	const row = $derived((full && held) || near(held?.id ?? port.at()));
 	const segment = $derived(row?.segment ?? null);
 	const used = $derived(usedTake(segment)?.id ?? '');
 	const films = $derived(deck && generation && segment ? makeFilms({ deck, generation }, segment) : []);
@@ -48,17 +51,22 @@ export function createTakePlayback(port: Port) {
 	const wanted = $derived(films.find(({ id, deck }) => id === looking && deck) ?? films.find(({ id }) => id === used));
 	const big = $derived(full || port.big());
 	const seen = $derived(big ? films.filter((film) => film === wanted) : films.filter((film) => film.deck));
-	const settled = $derived(seen.length > 0 && seen.every((film) => arrived[film.key] === placeOf(film, step, last)));
+	const settled = $derived(seen.length > 0 && seen.every((film) => drawnAt(film) === placeOf(film, step, last)));
 	const may = (by: 1 | -1) => big ? !!wanted && beyond(wanted, step, last, by) : by === 1 ? step < last : step > 0;
 
 	/** 크게 볼 때 보이는 것. 고른 버전을 다 그릴 때까지 앞에 보이던 것을 둔다 */
-	let showing = $state('');
+	let showing = $state(0);
 	$effect.pre(() => {
-		if (wanted && (arrived[wanted.key] !== undefined || !films.some(({ key }) => key === showing))) showing = wanted.key;
+		if (wanted && (drawnAt(wanted) !== undefined || !films.some(({ reel }) => reel === showing))) showing = wanted.reel;
+	});
+
+	$effect.pre(() => {
+		port.at();
+		untrack(() => { if (!full) passing = null; });
 	});
 
 	// 다 펼쳐진 모습부터 보인다. 목록과 줄의 그림이 그 모습이다.
-	let before = { id: null as string | null, last: 0 };
+	let before: { id: string | null; last: number } = { id: null, last: 0 };
 	$effect.pre(() => {
 		const now = { id: segment?.id ?? null, last };
 		const { id, last: end } = before;
@@ -81,7 +89,7 @@ export function createTakePlayback(port: Port) {
 		if (!full || !next) return;
 		const back = step < 0;
 		passing = next.id;
-		const same = films.find(({ key }) => key === showing);
+		const same = films.find(({ reel }) => reel === showing);
 		looking = same && same.id !== used ? same.id : null;
 		step = back ? wanted?.beats ?? 0 : 0;
 		port.passed();
@@ -117,8 +125,8 @@ export function createTakePlayback(port: Port) {
 		get canBack() { return may(-1); },
 		get canNext() { return may(1); },
 		placeOf: (film: Film) => placeOf(film, step, last),
-		/** 플레이어가 그 자리를 다 그렸다. 플레이어가 없어졌으면 at이 없다 */
-		arrive(key: string, at?: number) { arrived[key] = at; },
+		/** 플레이어가 그 덱의 자리를 다 그렸다. 플레이어가 없어졌으면 at이 없다 */
+		arrive({ key, reel }: Film, at?: number) { arrived[key] = at === undefined ? undefined : { reel, at }; },
 		move(by: 1 | -1) {
 			if (step < 0 || step > last) pass();
 			playing = false;
@@ -152,10 +160,10 @@ export function createTakePlayback(port: Port) {
 		},
 		/** 화면 가득 보기를 끝내고 머물 슬라이드를 준다. 버전이 없는 슬라이드를 보고 있었으면 가까운 것이다 */
 		leave() {
-			const stay = near(row?.id ?? null);
+			passing = near(row?.id ?? null)?.id ?? null;
 			full = false;
 			step = Math.min(Math.max(step, 0), last);
-			return stay?.id ?? null;
+			return passing;
 		}
 	};
 }

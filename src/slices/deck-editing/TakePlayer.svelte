@@ -1,12 +1,14 @@
-<!-- 덱을 그 자리부터 트는 플레이어. 한 단계 차이는 움직이며 넘기고, 더 멀면 그 자리를 바로 그린다. 다 그릴 때까지 보이지 않는다. -->
+<!-- 덱을 그 자리부터 트는 플레이어. 한 단계 차이는 움직이며 넘기고, 더 멀면 그 자리를 바로 그린다. 다른 덱이나 슬라이드로 바뀌면 다 그릴 때까지 보이지 않는다. -->
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import type { DeckJson } from './format.wire.ts';
 	import type { PreviewGenerationJson } from './preview.client.ts';
 
-	let { generation, deck, at, title, onstop }: {
+	let { generation, deck, slide, at, title, onstop }: {
 		generation: PreviewGenerationJson;
 		deck: DeckJson;
+		/** 보고 있는 슬라이드 */
+		slide: string | undefined;
 		at: number;
 		title: string;
 		/** 그 자리를 다 그렸다. 플레이어가 없어지면 at이 없다 */
@@ -17,18 +19,21 @@
 	let drawn = $state(false);
 	let problem = $state<string | null>(null);
 	let seq = 0;
-	let placed: { deck: DeckJson; at: number } | null = null;
+	let placed: { deck: DeckJson; slide: string | undefined; at: number } | null = null;
 
 	const post = (message: object) => frame?.contentWindow?.postMessage(message, location.origin);
 
 	$effect(() => {
 		if (!loaded) return;
-		const next = { deck, at };
+		const next = { deck, slide, at };
 		untrack(() => {
 			const step = placed?.deck === next.deck ? next.at - placed.at : null;
+			const moved = step === null || placed?.slide !== next.slide;
 			placed = next;
 			if (step === 0) return;
 			if (step === 1 || step === -1) return post({ type: 'key', code: step === 1 ? 'ArrowRight' : 'ArrowLeft', shiftKey: false });
+			// 앞 슬라이드나 앞 덱의 모습이 이 버전의 이름을 달고 보이지 않게 한다.
+			if (moved) drawn = false;
 			const { sceneMetas, scenes, themes } = generation;
 			post({ type: 'deck', seq: ++seq, deck: next.deck, sceneMetas, scenes, themes, at: next.at });
 		});

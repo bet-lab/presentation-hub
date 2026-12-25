@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import type { DeckJson, KeptTakeJson, SegmentJson } from './format.wire.ts';
 import type { PreviewGenerationJson } from './preview.client.ts';
-import { beyond, createFilms, placeOf } from './take-film.client.ts';
+import { beyond, createFilms, placeOf, type Film } from './take-film.client.ts';
 import { useTakes } from './takes.client.ts';
 
 const broken = 'b'.repeat(40);
@@ -27,6 +27,8 @@ const deck: DeckJson = {
 	]
 };
 const [a, b, c] = deck.segments;
+/** 어느 플레이어가 어느 덱을 트는지 */
+const playing = ({ key, reel }: Film) => [key, reel];
 const titles = (made: DeckJson | null) => made?.segments.map(({ props }) => props.title);
 const code = { sceneOf: ({ scene }: { scene: string }) => scene, commit: null };
 /** 쓰는 버전을 바꾼 뒤의 화면 */
@@ -54,26 +56,40 @@ describe('버전마다 트는 덱', () => {
 		expect(createFilms()({ deck: auto, generation }, auto.segments[0])[0].deck?.segments).toEqual([{ ...c, beats: [{ at: 0.5, dur: 300 }, { at: 1 }] }]);
 	});
 
-	it('쓰는 것을 바꾸거나 이웃 슬라이드로 가도 내용이 같은 덱은 같은 이름과 같은 값이다', () => {
+	it('쓰는 것을 바꾸거나 이웃 슬라이드로 가도 내용이 같은 덱은 같은 플레이어가 같은 값으로 이어서 튼다', () => {
 		const make = createFilms();
 		const [now, long] = make({ deck, generation }, b);
 		const [old, used] = make(using(b, 'b-long'), using(b, 'b-long').deck.segments[1]);
-		expect([old.key, used.key]).toEqual([now.key, long.key]);
+		expect([old, used].map(playing)).toEqual([now, long].map(playing));
 		expect([old.deck, used.deck]).toEqual([now.deck, long.deck]);
 		expect(used.deck).toBe(long.deck);
 		const [next] = make(using(b, 'b-long'), c);
+		expect(playing(next)).toEqual(playing(long));
 		expect(next.deck).toBe(long.deck);
-		expect(make({ deck, generation }, a)[0].key).not.toBe(now.key);
 	});
 
-	it('남긴 모습을 아직 고치지 않아 두 버전이 같아도 이름은 서로 다르고, 다시 만들면 그대로다', () => {
+	it('내용이 다른 덱은 남는 플레이어가 이어받고, 모자랄 때만 새 플레이어를 쓴다. 덱의 이름은 늘 새것이다', () => {
+		const make = createFilms();
+		const [one] = make({ deck, generation }, c);
+		// c 에서 틀던 덱은 b 의 지금 버전과 같다.
+		const [now, long] = make({ deck, generation }, b);
+		expect(playing(now)).toEqual(playing(one));
+		expect(long.key).not.toBe(now.key);
+		const edited = { ...deck, segments: [a, b, { ...c, props: { title: '고친 셋째' } }] };
+		const [first, second] = make({ deck: edited, generation }, b);
+		expect([first.key, second.key]).toEqual([now.key, long.key]);
+		expect(new Set([now, long, first, second].map(({ reel }) => reel)).size).toBe(4);
+		expect(make({ deck, generation }, a).map(({ key }) => key)).toEqual([now.key, long.key]);
+	});
+
+	it('남긴 모습을 아직 고치지 않아 두 버전이 같아도 플레이어는 서로 다르고, 다시 만들면 그대로다', () => {
 		const make = createFilms();
 		const same = { ...c, takes: [kept('c-kept', 1, { props: { title: '셋째' } }), { id: 'c-now', name: '버전 2', use: true as const }] };
 		const twin = { deck: { ...deck, segments: [a, b, same] }, generation };
 		const [first, second] = make(twin, same);
-		expect(second.deck).toBe(first.deck);
+		expect(second.deck).toEqual(first.deck);
 		expect(second.key).not.toBe(first.key);
-		expect(make(twin, same).map(({ key }) => key)).toEqual([first.key, second.key]);
+		expect(make(twin, same).map(playing)).toEqual([first, second].map(playing));
 	});
 });
 

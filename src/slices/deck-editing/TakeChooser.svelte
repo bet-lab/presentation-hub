@@ -100,7 +100,7 @@
 						</div>
 					{/if}
 				</div>
-				<div class="grid min-h-0">
+				<div class="flex min-h-0 flex-col">
 					<TakeFilms bind:this={films} {view} {actions} {play} {use} left={choose} />
 				</div>
 				<TakeSteps {play} {together} openFull={() => void films?.open()} />
