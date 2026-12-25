@@ -35,7 +35,9 @@
 	const beat = $derived(segment?.beats[index]);
 	const scenes = $derived(source?.generation.sceneMetas.scenes ?? []);
 	const current = $derived(scenes.find(({ id }) => id === segment?.scene));
-	const family = $derived(current?.variantOf ?? current?.id);
+	// 커밋에 묶은 장면은 이미 쓰는 구간만 그린다. 새로 고르지 않는다
+	const choices = $derived(scenes.filter(({ id }) => !id.includes('@')));
+	const family = $derived(current?.variantOf ?? current?.id.split('@', 1)[0]);
 	const members = $derived(source?.deck.segments.filter((item) => item.part && item.part === segment?.part) ?? []);
 
 	/** 매번 현재 파일의 생략값까지 새로 읽어 직전 취소나 다른 구간의 초안과 섞이지 않게 한다. */
@@ -151,7 +153,7 @@
 							<span class="truncate">{scenes.find((item) => item.id === scene)?.name ?? scene}</span>
 						</Select.Trigger>
 						<Select.Content>
-							{#each scenes as item (item.id)}
+							{#each choices as item (item.id)}
 								<Select.Item value={item.id} label={item.name}>
 									{item.name} · {item.id}
 									{#if item.id !== segment.scene && (item.variantOf ?? item.id) === family} · {item.variantOf ? '변형' : '원본'}{/if}

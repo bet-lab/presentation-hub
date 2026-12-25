@@ -4,6 +4,7 @@ import { join, relative } from 'node:path';
 import { requestCheckout } from './command-checkout.server.ts';
 import { validDeckId } from './command-experiment.wire.ts';
 import { cell, line, readOptions, segmentName, time, usage } from './command-line.server.ts';
+import { sourceScene } from './experiment-changes.wire.ts';
 import type { JsonValue, ReplyPorts, RequestRow } from './ports.ts';
 import { regularFile } from './worktree.server.ts';
 
@@ -168,7 +169,7 @@ export async function requestShow(
 	const { target } = request;
 	const sceneId = place ? place.segment?.scene : isTable(target) && typeof target.scene === 'string' ? target.scene : undefined;
 	const scanned = sceneId === undefined ? null : await ports.scanScenes({ hubScenes: ports.hubScenes, contentScenes: join(root, 'scenes') });
-	const scene = scanned?.ok ? scanned.list.scenes.find((entry) => entry.id === sceneId) : undefined;
+	const scene = scanned?.ok ? scanned.list.scenes.find((entry) => entry.id === sourceScene(sceneId ?? '')) : undefined;
 	const sources = scene ? [scene.entry === 'svelte' ? 'Scene.svelte' : 'mount.ts', 'scene.ts'].map((name) => {
 		const path = join(scene.dir, name);
 		return scene.root === 'content' ? relative(root, path) : path;
@@ -187,7 +188,8 @@ export async function requestShow(
 		line('파일', file),
 		place ? line('구간', nameOf(place, row, ports), ...problem) : line('대상', ...targetCells(row, ports), ...problem)
 	];
-	if (sceneId !== undefined) lines.push(line('장면', sceneId, ...(sources.length ? sources : ['장면 폴더를 찾을 수 없음'])));
+	if (sceneId !== undefined) lines.push(line('장면', sceneId, ...(sources.length ? sources : ['장면 폴더를 찾을 수 없음']),
+		...(sourceScene(sceneId) === sceneId ? [] : ['커밋에 묶은 장면이라 이 파일을 고쳐도 이 구간은 그대로임'])));
 	if (place) lines.push(line('멈춤점', ...(place.beat === null ? ['도착'] : [place.stop === null ? '없어짐' : String(place.stop), `진행도 ${place.beat}`])));
 	if (place?.region && opened) lines.push(regionText('영역', place.region, opened.canvas));
 	if (inside) lines.push(regionText('장면 안의 영역', inside.region, inside.canvas));

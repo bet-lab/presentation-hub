@@ -4,6 +4,8 @@ import * as v from 'valibot';
 type Json = string | number | boolean | null | readonly Json[] | { [key: string]: Json };
 /** 편집 슬라이스의 덱을 그대로 받는다. 견주는 데 이름으로 읽는 칸만 적는다. */
 type Segment = { id: string; scene: string; props: { [key: string]: Json }; beats: readonly { at: number }[] };
+/** 구간이 커밋에 묶어 쓴 장면(`<장면>@<커밋>`)도 원래 장면의 이름으로 센다. */
+export const sourceScene = (scene: string): string => scene.split('@', 1)[0] ?? scene;
 type Canvas = { w: number; h: number };
 type Deck = { title: string; canvas: Canvas; theme: string; segments: readonly Segment[] };
 
@@ -194,7 +196,7 @@ export function deckChange(
 		if (!edited && !now && !crossed) return [];
 		const texts = edited && from ? causesOf(from, to) : [];
 		const left = now ? texts.filter((cause) => causesOf(now.segment, to).includes(cause)) : texts;
-		const [recoded, stale] = [touched.scenes.now, touched.scenes.next].map((scenes) => scenes.has(to.scene));
+		const [recoded, stale] = [touched.scenes.now, touched.scenes.next].map((scenes) => scenes.has(sourceScene(to.scene)));
 		const added = edited && !from;
 		const causes: ChangeCause[] = added ? [] : [
 			...(left.length ? left : texts), ...(recoded ? ['code' as const] : []), ...(recolored ? ['theme' as const] : [])

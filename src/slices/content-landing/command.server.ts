@@ -243,7 +243,9 @@ function report(
 		case 'scenes':
 			console.log(JSON.stringify({
 				commit: result.commit,
-				scenes: result.scenes.map((scene) => ({ ...scene, beatCount: scene.beats?.length ?? null }))
+				// 커밋에 묶은 장면은 그것을 적은 덱만 쓴다. 새로 고를 장면이 아니다
+				scenes: result.scenes.filter(({ id }) => !id.includes('@'))
+					.map((scene) => ({ ...scene, beatCount: scene.beats?.length ?? null }))
 			}));
 			return 0;
 		case 'themes': {

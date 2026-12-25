@@ -85,6 +85,11 @@ describe('바뀐 구간', () => {
 		expect(brief(themed)).toEqual([['a', 'changed', 'theme', false], ['b', 'changed', 'theme', false]]);
 	});
 
+	it('커밋에 묶은 장면을 쓰는 구간도 원래 장면의 이름으로 센다', () => {
+		const base = deck(a, segment('b', { scene: `chart@${'0a'.repeat(20)}` }));
+		expect(brief(compare({ base, now: base, next: base }, touch('scenes', ['chart'])))).toEqual([['b', 'changed', 'code', false]]);
+	});
+
 	it('장면 코드만 바뀐 구간을 라이브에서 지웠으면 합친 뒤에도 없으므로 뺀다', () => {
 		expect(compare({ base: deck(a, b), now: deck(b), next: deck(a, b) }, touch('scenes', ['title']))
 			?.segments.map(({ id }) => id)).toEqual(['b']);
