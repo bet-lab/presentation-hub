@@ -119,6 +119,7 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 				done();
 			}
 		},
+		merged: (message) => showResult(message, { id: 'deck-merged' }),
 		focus: controls.focus,
 		publish(state) {
 			if (disposed) return;
@@ -185,6 +186,7 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 			hideResult('element-spread');
 			hideResult('deck-restore');
 			hideResult('deck-draft');
+			hideResult('deck-merged');
 			if (failure) clearFailure(failure);
 			if (dirty) read().ondirty?.(false);
 		};

@@ -171,6 +171,9 @@ test('412 뒤 다시 읽기를 취소하면 편집을 보존하고 확인하면 
 	await expect(page.locator('[data-save-banner]')).toContainText('내 편집을 보존했습니다.', wait);
 
 	await button(page, '다시 읽기').click();
+	await expect(dialog).toContainText('바깥 판을 열면 아직 저장하지 않은 아래 편집이 사라집니다.');
+	await expect(dialog).toContainText('덱 설정: 덱 제목');
+	await expect(dialog.getByRole('listitem')).toHaveCount(0);
 	await dialog.getByRole('button', { name: '취소' }).click();
 	await expect(button(page, '다시 읽기')).toBeFocused();
 	await expect(page.getByRole('textbox', { name: '덱 제목' })).toHaveValue(mine.title);
@@ -205,23 +208,120 @@ function retitled(deck: DeckJson, id: string, title: string): DeckJson {
 	return { ...deck, segments: deck.segments.map((row) => (row.id === id ? { ...row, props: { ...row.props, title } } : row)) };
 }
 
-/** 오른쪽 내용 칸에서 구간 제목을 고쳐 저장까지 기다린다. */
-async function segmentTitle(page: Page, before: DeckJson, id: string, title: string) {
+/** 오른쪽 내용 칸에서 구간 제목을 고친다. */
+async function segmentTitleField(page: Page, id: string) {
 	await page.locator('[data-segment-id="' + id + '"]').click();
-	const field = page.getByRole('textbox', { name: '제목', exact: true });
+	return page.getByRole('textbox', { name: '제목', exact: true });
+}
+
+/** 구간 제목을 고쳐 저장까지 기다린다. */
+async function segmentTitle(page: Page, before: DeckJson, id: string, title: string) {
+	const field = await segmentTitleField(page, id);
 	await field.fill(title);
 	await write(page, before, () => field.press('Enter'));
 }
+
+/** 이 탭의 첫 저장을 놓아줄 때까지 붙들어, 그사이 다른 곳에서 먼저 저장하게 한다. 놓으면 그 저장은 412로 거절된다. */
+async function holdSave(page: Page) {
+	const held = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
+	const pause = async (route: Route) => {
+		if (route.request().method() === 'PUT') {
+			held.resolve();
+			await release.promise;
+		}
+		await route.continue();
+	};
+	await page.route(match, pause);
+	return {
+		held: held.promise,
+		/** 거절된 저장과, 합쳐서 다시 보낸 저장을 차례로 돌려준다 */
+		async release() {
+			const rejected = nextPut(page);
+			const joined = page.waitForResponse((r) => new URL(r.url()).pathname === api && r.request().method() === 'PUT' && r.ok(), wait);
+			release.resolve();
+			expect((await rejected).status()).toBe(412);
+			const response = await joined;
+			await page.unroute(match, pause);
+			return response;
+		}
+	};
+}
+const merged = (page: Page) => page.locator('[data-sonner-toast]').filter({ hasText: '함께 담았습니다.' });
+
+test('두 탭이 서로 다른 곳을 고치면 묻지 않고 함께 저장하고, 쓰던 글을 지키며, 되돌려도 다른 탭의 편집은 남는다', async ({ site, page, context }) => {
+	const other = await context.newPage();
+	await titles(page, site);
+	await open(other, site);
+	const saving = await holdSave(page);
+	await rename(page, '나의 무늬');
+	await saving.held;
+	const theirs = retitled(site.original, 'local-rule', '다른 탭의 규칙');
+	await segmentTitle(other, site.original, 'local-rule', '다른 탭의 규칙');
+	// 확정하지 않은 글이 있는 채로 합쳐진다.
+	await page.getByRole('radio', { name: '노트', exact: true }).click();
+	const notes = page.getByRole('textbox', { name: '구간 노트', exact: true });
+	await notes.fill('합치는 동안 쓰던 글');
+
+	const both = { ...theirs, title: '나의 무늬' };
+	// 알림은 합친 때 뜨고 몇 초 뒤 사라진다. 저장이 끝나기를 기다리면 늦는다.
+	const joining = saving.release();
+	await expect(merged(page)).toContainText('다른 곳에서 고친 2번 구간을 함께 담았습니다.', wait);
+	const response = await joining;
+	expect(response.request().headers()['if-match']).toBe(tag(theirs));
+	expect(response.request().postData()).toBe(source(both));
+	await expect(page.locator('[data-save-banner]')).toHaveCount(0);
+	await expect(notes).toHaveValue('합치는 동안 쓰던 글');
+	await expect(notes).toBeFocused();
+	await expect(status(page)).toHaveText('입력 중');
+	await site.check(both, 'setProps', 'setDeck');
+	await expect(other.getByRole('heading', { name: '나의 무늬', exact: true })).toBeVisible(wait);
+
+	const [first, ...rest] = both.segments;
+	const noted = { ...both, segments: [{ ...first, notes: '합치는 동안 쓰던 글' }, ...rest] };
+	await write(page, both, () => notes.press('Tab'));
+	await write(page, noted, () => button(page, '되돌리기').click());
+	await write(page, both, () => button(page, '되돌리기').click());
+	await site.check(theirs, 'setProps', 'setDeck', 'setNotes', 'undo', 'undo');
+	await expect(button(page, '되돌리기')).toBeDisabled();
+});
+
+test('저장하는 사이 파일을 고친 커밋이 들어와도 겹치지 않으면 함께 저장하고 보던 구간에 머문다', async ({ site, page }) => {
+	await open(page, site);
+	const field = await segmentTitleField(page, 'local-rule');
+	const saving = await holdSave(page);
+	await field.fill('내가 고친 규칙');
+	await field.press('Enter');
+	await saving.held;
+	const [first, second, third, ...rest] = site.original.segments;
+	const added = { ...third, id: 'added', props: { ...third.props, title: '바깥에서 더한 구간' } };
+	await writeFile(deckFile(site), source({ ...site.original, segments: [first, second, third, added, ...rest] }));
+	await commit(site, '구간 더하기');
+
+	const joining = saving.release();
+	await expect(merged(page)).toContainText('다른 곳에서 더한 4번 구간을 함께 담았습니다.', wait);
+	await joining;
+	await saved(page);
+	await expect(rows(page)).toHaveCount(site.original.segments.length + 1);
+	await expect(page.locator('[data-segment-id="local-rule"]')).toHaveAttribute('aria-current', 'true');
+	await expect(field).toHaveValue('내가 고친 규칙');
+	const both = retitled({ ...site.original, segments: [first, second, third, added, ...rest] }, 'local-rule', '내가 고친 규칙');
+	expect(await readFile(deckFile(site), 'utf8')).toBe(source(both));
+	expect((await axe(page)).filter(({ impact }) => impact === 'serious' || impact === 'critical')).toEqual([]);
+});
 
 test('연결이 끊긴 사이 저장한 것은 덮어쓰기 전에 이름으로 보이고, 확인한 때에만 한 번 저장한다', async ({ site, page, context, browser }) => {
 	const away = await browser.newContext();
 	try {
 		const other = await away.newPage();
-		await titles(page, site);
+		await open(page, site);
 		await open(other, site);
-		const mine = { ...site.original, title: '나의 무늬' };
+		const field = await segmentTitleField(page, 'local-rule');
+		const mine = retitled(site.original, 'local-rule', '나의 규칙');
 		await context.setOffline(true);
-		await rename(page, mine.title);
+		await field.fill('나의 규칙');
+		await field.press('Enter');
+		await expect(status(page)).toHaveAttribute('data-pending', '1');
 		const first = retitled(site.original, 'local-rule', '다른 탭의 규칙');
 		await segmentTitle(other, site.original, 'local-rule', '다른 탭의 규칙');
 		const puts: Route[] = [];
@@ -256,26 +356,39 @@ test('연결이 끊긴 사이 저장한 것은 덮어쓰기 전에 이름으로 
 		await write(page, second, () => dialog.getByRole('button', { name: '덮어쓰기' }).click());
 		await expect(status(page)).toBeFocused();
 		expect(puts).toHaveLength(1);
-		await site.check(mine, 'setProps', 'setDeck', 'setDeck');
+		await site.check(mine, 'setProps', 'setDeck', 'setProps');
 	} finally {
 		await away.close();
 	}
 });
 
-test('바깥에서 덱의 내용이 그대로면 덮어쓰기 창은 내 편집을 저장한다고 적고, 다른 덱이 저장돼도 그대로 쓸 수 있다', async ({ site, page, context }) => {
+test('바깥에서 덱의 내용이 그대로면 묻지 않고 이어서 저장하며, 함께 담았다고 알리지 않는다', async ({ site, page, context }) => {
 	await titles(page, site);
 	const mine = { ...site.original, title: '나의 무늬' };
 	await context.setOffline(true);
 	await rename(page, mine.title);
 	// 내용은 같고 들여쓰기만 다른 판을 허브 밖에서 커밋한다.
-	await writeFile(join(site.root, 'decks/demo/deck.json'), JSON.stringify(site.original) + '\n');
-	await gitIn(site.root)('commit', '-qam', '들여쓰기');
+	await writeFile(deckFile(site), JSON.stringify(site.original) + '\n');
+	await commit(site, '들여쓰기');
 	await context.setOffline(false);
+	await saved(page);
+	await expect(merged(page)).toHaveCount(0);
+	expect(await readFile(deckFile(site), 'utf8')).toBe(source(mine));
+});
+
+test('확인 창을 띄운 사이 다른 덱이 저장돼도 바깥 판이 그대로면 그 확인으로 덮어쓴다', async ({ site, page }) => {
+	await titles(page, site);
+	const saving = await holdSave(page);
+	await rename(page, '나의 무늬');
+	await saving.held;
+	const theirs = { ...site.original, title: '바깥 제목' };
+	await writeFile(deckFile(site), source(theirs));
+	await commit(site, '바깥 제목');
+	const joined = saving.release();
 	await expect(page.locator('[data-save-banner]')).toContainText('바깥에서 바뀜', wait);
 	await button(page, '덮어쓰기').click();
 	const dialog = overwriting(page);
-	await expect(dialog).toContainText('바깥에서 덱의 내용은 바뀌지 않았습니다. 내 편집을 저장합니다.');
-	await expect(dialog.getByRole('listitem')).toHaveCount(0);
+	await expect(dialog).toContainText('덱 설정: 덱 제목');
 	// 다른 덱이 저장되면 이 덱도 다시 읽는다. 판이 그대로라 새로 확인할 것이 없다.
 	const again = page.waitForResponse((r) => new URL(r.url()).pathname === api && r.request().method() === 'GET', wait);
 	const other = await page.request.post(site.url + '/api/decks/other', {
@@ -284,8 +397,9 @@ test('바깥에서 덱의 내용이 그대로면 덮어쓰기 창은 내 편집�
 	expect(other.status(), await other.text()).toBe(201);
 	await again;
 	await dialog.getByRole('button', { name: '덮어쓰기' }).click();
+	await joined;
 	await saved(page);
-	expect(await readFile(join(site.root, 'decks/demo/deck.json'), 'utf8')).toBe(source(mine));
+	expect(await readFile(deckFile(site), 'utf8')).toBe(source({ ...site.original, title: '나의 무늬' }));
 });
 
 test('외부 파일 때문에 409로 멈추면 초안과 실패 알림을 남기고 파일을 치우면 누르지 않아도 한 번만 저장한다', async ({ site, page }) => {

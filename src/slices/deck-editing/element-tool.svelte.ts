@@ -1,3 +1,4 @@
+import { leavesView } from './deck-merge.client.ts';
 import type { AdjustPlace } from './edit.client.ts';
 import type { EditorActions, EditorView } from './editor.client.ts';
 import { commitSpread, spreadEdit } from './element-summary.client.ts';
@@ -458,6 +459,9 @@ export function createElementTool(actions: EditorActions) {
 			result.generation === next.generation.id && result.segment === segment.id ? result : null;
 		const redrawn = !drawn || !picture ? drawn !== picture : !isAbout({ ...drawn, batch: drawn.layout.batch }, picture);
 		const elsewhere = last?.segment?.id !== segment?.id || last?.workspace !== next.workspace || last?.deck.id !== next.deck.id;
+		// 다른 곳의 편집을 얹었어도 지금 구간이 그대로라 다시 그리지 않으면 잰 값과 끌던 손을 이어 간다.
+		if (last && last.deck === trusted && last.deck !== next.deck && last.revision === next.revision && !elsewhere && !redrawn &&
+			leavesView(last.deck, next.deck, segment?.id ?? null)) trusted = next.deck;
 		const foreign = !!last && last.deck !== next.deck && next.deck !== trusted;
 		const isBroken = (hold || attempt) && (elsewhere || foreign || stopped || !next.writable);
 		if (isBroken || (hold && redrawn)) {

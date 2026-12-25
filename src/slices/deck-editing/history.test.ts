@@ -31,6 +31,8 @@ const deck = (segments: SegmentJson[], change: Partial<DeckJson> = {}): DeckJson
 	({ v: 1, id: 'demo', title: '책', canvas: { w: 1280, h: 720 }, theme: 'day', segments, ...change });
 const now = deck([segment('a'), segment('b'), segment('c')]);
 const past = deck([segment('a'), segment('b', { notes: '처음' }), segment('d')]);
+/** 내 제목과 겹쳐 묻게 되는 바깥 판 */
+const retitled: DeckJson = { ...past, title: '바깥 제목' };
 
 describe('때와 말', () => {
 	const at = (text: string) => Date.parse(text);
@@ -324,7 +326,7 @@ describe('목록 읽기', () => {
 	it('이력을 연 채 바깥 변경과 어긋나면 목록을 다시 읽어 바깥에서 저장한 판을 보인다', async () => {
 		const t = await opened({ [LIST]: [list([version(1)]), list([version(2), version(1)])] });
 		await t.history.start();
-		t.outside(past);
+		t.outside(retitled);
 		t.session.actions.commit({ kind: 'setDeck', title: '내 제목' });
 		await t.session.saving.flush();
 		expect(t.save().conflict).not.toBeNull();
@@ -438,14 +440,14 @@ describe('판 열기', () => {
 	});
 
 	it('바깥 변경과 어긋난 동안 맨 위의 판을 고르면 바깥에서 저장한 덱을 읽어 보이고, 돌아오면 내가 고치던 덱이다', async () => {
-		const t = await opened({ [LIST]: [list([version(2), version(1)])], [at(2)]: [text(past)] });
-		t.outside(past);
+		const t = await opened({ [LIST]: [list([version(2), version(1)])], [at(2)]: [text(retitled)] });
+		t.outside(retitled);
 		t.session.actions.commit({ kind: 'setDeck', title: '내 제목' });
 		await t.history.start();
 		expect(t.save().conflict).not.toBeNull();
 		await t.history.open(t.state.versions?.[0]);
 		expect(t.calls).toContain('GET ' + at(2));
-		expect(t.view).toMatchObject({ deck: past, peek: { commit: oid(2), now: { title: '내 제목' } } });
+		expect(t.view).toMatchObject({ deck: retitled,peek: { commit: oid(2), now: { title: '내 제목' } } });
 		expect(t.latest).toBeUndefined();
 		t.session.peek(null);
 		expect(t.view.deck.title).toBe('내 제목');

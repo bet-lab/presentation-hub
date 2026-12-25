@@ -1,4 +1,5 @@
 // 한 덱을 연 한 탭. 저장과 그리기는 같은 확정 이력을 읽지만 임시 그림은 저장 쪽에 보내지 않는다.
+import { joinedNotice, leavesView, mergeDecks, rebaseHistory } from './deck-merge.client.ts';
 import { openDeckText, validateDeck, type DeckIssueJson } from './deck.wire.ts';
 import { applyEdit, edit, redo, startHistory, undo, type EditHistory, type EditJson, type InverseJson } from './edit.client.ts';
 import { formatDeck, type DeckJson } from './format.wire.ts';
@@ -9,6 +10,7 @@ import { createDeckPreview, type MissingValueJson, type PreviewState, type Previ
 import { createDeckMedia } from './media.client.ts';
 import { deckUrl } from './save-api.wire.ts';
 import { createDeckSave, type DeckSaveState, type SaveOperation } from './save.client.ts';
+import { segmentTitle } from './segment-title.wire.ts';
 
 export type EditorSnapshot = {
 	view: EditorView | null;
@@ -29,6 +31,8 @@ type Options = Sources & Pick<EditorProps, 'id' | 'workspace' | 'position' | 'on
 	kept?(): void;
 	/** 화면 자료를 새로 읽는다. 끝나기 전에 새 generation이 update로 들어온다 */
 	reread?(): Promise<void>;
+	/** 다른 곳의 편집을 묻지 않고 함께 담았다. notice는 담은 것을 적은 한 문장이다 */
+	merged?(notice: string): void;
 	request?: typeof fetch;
 };
 
@@ -91,6 +95,42 @@ export function createEditorSession(options: Options) {
 			// 바깥 변경은 지금 판의 것이다. 보던 지난 판은 돌아갈 때까지 그대로 둔다.
 			if (peeked) publish();
 			else show(landing(deck, selected, index));
+		},
+		merge(base, theirs) {
+			if (!history) return null;
+			const { sceneMetas } = generation;
+			const { deck: mine } = history;
+			/** 합친 덱도 편집의 결과처럼 덱 검사를 지나야 한다 */
+			const join = (state: DeckJson) => {
+				const deck = mergeDecks(base, state, theirs);
+				const checked = deck && validateDeck(deck, { id, scenes: sceneMetas });
+				return checked?.ok ? checked : null;
+			};
+			const joined = join(mine);
+			return joined && {
+				deck: joined.deck,
+				accept() {
+					if (!history || closed) return;
+					const { deck } = joined;
+					const index = mine.segments.findIndex((row) => row.id === target?.segment);
+					// 되돌려도 바깥의 편집이 남도록 이력의 덱마다 얹는다.
+					const rebased = rebaseHistory(history, deck, (state) => join(state)?.deck ?? null);
+					const dropped = past.filter((_, at) => !rebased.past.includes(at));
+					past.splice(0, past.length, ...rebased.past.map((at) => past[at]));
+					future.splice(0, future.length, ...rebased.future.map((at) => future[at]));
+					({ history } = rebased);
+					({ warnings } = joined);
+					stored = theirs;
+					if (dropped.some((step) => step.op === restored)) options.kept?.();
+					if (peeked || leavesView(mine, deck, target?.segment ?? null)) publish();
+					else show(landing(deck, target, index));
+					const notice = joinedNotice(mine, deck, (gone) => {
+						const segment = mine.segments.find((row) => row.id === gone);
+						return segment ? `「${segmentTitle(segment, sceneMetas.scenes.find((scene) => scene.id === segment.scene))}」` : gone;
+					});
+					if (notice) options.merged?.(notice);
+				}
+			};
 		},
 		publish(next) {
 			if (save.writable && !next.writable) {

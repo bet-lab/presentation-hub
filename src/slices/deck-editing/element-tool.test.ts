@@ -94,6 +94,11 @@ function open(adjust?: AdjustJson[]) {
 			drawn = null;
 			sync();
 		},
+		/** 다른 곳의 편집을 얹었고 무대는 다시 그리지 않는다 */
+		join(change: (deck: DeckJson) => DeckJson) {
+			deck = change(deck);
+			sync();
+		},
 		go(segment: string, beat = 0) { at = { segment, beat }; drawn = null; sync(); },
 		lock() { writable = false; sync(); },
 		/** 구간으로 들어오는 전환을 본다 */
@@ -537,6 +542,27 @@ describe('끌기', () => {
 		h.tool.drop(true);
 		expect(h.commit).not.toHaveBeenCalled();
 		if (kind === '읽기 전용') expect(h.sent.at(-1)).toMatchObject({ act: 'try', adjust: null });
+	});
+
+	it('다른 곳의 편집을 얹어도 지금 구간이 그대로면 끌던 손을 놓지 않고, 얹은 덱에 저장한다', () => {
+		const h = open();
+		h.pick(picked());
+		h.tool.grab('move', 5);
+		h.tool.drag({ x: 30, y: 5 });
+		const edit = (deck: DeckJson, id: string, title: string): DeckJson =>
+			({ ...deck, segments: deck.segments.map((row) => (row.id === id ? { ...row, props: { ...row.props, title } } : row)) });
+		h.join((deck) => edit(deck, 'b', '바깥'));
+		expect([h.tool.dragging, h.tool.breaks]).toEqual([true, 0]);
+		h.tool.drag({ x: 40, y: 5 });
+		h.tool.drop(true);
+		expect(h.adjust).toEqual([{ at: '/title', move: [40, 5] }]);
+		expect(h.commit).toHaveBeenCalledTimes(1);
+		h.redraw();
+		h.answer(picked({ own: 0 }));
+		h.tool.grab('move', 5);
+		h.tool.drag({ x: 30, y: 5 });
+		h.join((deck) => edit(deck, 'a', '바깥'));
+		expect([h.tool.dragging, h.tool.breaks]).toEqual([false, 1]);
 	});
 
 	it('칸 전체를 옮겨 둔 목록에서 글 하나를 옮기면 보이던 자리에서 이어 가고, 그 자리로 돌아오면 그 글의 값을 지운다', () => {
