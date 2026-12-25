@@ -62,6 +62,8 @@ function report(action: 'sync' | 'share', result: TransferReportJson): number {
 	if (head) console.error(`기기 ${head}`);
 	if (remote) console.error(`원격 ${remote}`);
 	if (problem === 'offline') console.error('매체 저장소 연결을 확인하세요.');
+	if (problem === 'absent') console.error('원격 변경에 쓰인 매체가 아직 올라오지 않았습니다. 그 매체를 넣은 허브가 동기화하면 받을 수 있습니다.');
+	if (problem === 'oversize') console.error('100 MiB를 넘어 GitHub로 보낼 수 없는 매체가 있습니다. 허브 서버 로그에서 어느 매체인지 확인하세요.');
 	if (problem === 'requests') console.error('대상을 확인하지 못한 요청이 있습니다. 허브 서버 로그에 남은 요청 파일을 확인하세요.');
 	if (problem === 'experiment') console.error('허브 서버 로그에 남은 까닭과 옮길 폴더를 확인하세요.');
 	if (retry === 'land') {

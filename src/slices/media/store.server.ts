@@ -3,7 +3,7 @@ import { ByteSize, InvalidByteSize } from './byte-range.values.ts';
 import { hashedFormat, isDocument, MAX_DOCUMENT_BYTES } from './document.server.ts';
 import { FORMAT_HEAD_BYTES, readFormat } from './media-format.wire.ts';
 import { InvalidMediaHash, MediaHash, MediaType } from './media-hash.values.ts';
-export { MediaStoreUnavailable } from './store.values.ts';
+export { MEDIA_FILE_LIMIT, MediaNotUploaded, MediaStoreUnavailable, MediaTooLarge } from './store.values.ts';
 
 /** 한 커밋의 메타 파일에서 읽은, 전송 전후에 대조할 값. */
 export type MediaObjectJson = { sha256: string; size: number; type: string };

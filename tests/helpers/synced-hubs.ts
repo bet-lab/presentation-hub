@@ -40,8 +40,11 @@ export class Device {
 		return this.hub.url;
 	}
 
-	/** 시험 공용 서버 도우미의 굽기 생략을 해제한다. 두 기기 모두 실제 감시와 판정을 거친다. */
-	async start(store: string) {
+	/**
+	 * 시험 공용 서버 도우미의 굽기 생략을 해제한다. 두 기기 모두 실제 감시와 판정을 거친다.
+	 * store를 주지 않으면 원격 이름만 정한 허브처럼 매체도 Git 원격으로 주고받는다.
+	 */
+	async start(store = '') {
 		this.hub = await startHub({
 			content: this.root, cacheDir: join(this.home, 'cache'),
 			env: {

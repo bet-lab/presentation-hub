@@ -1,12 +1,15 @@
-/** 폴더와 시험용 메모리에 똑같은 네 연산과 전송을 적용한다. */
+/** 폴더, 콘텐츠의 Git 원격과 시험용 메모리에 똑같은 네 연산과 전송을 적용한다. */
 import { createHash } from 'node:crypto';
+import { join } from 'node:path';
 import { PDFDocument } from 'pdf-lib';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { openFolderMediaStore } from '../../src/slices/media/store-folder.server.ts';
+import { openGitMediaStore } from '../../src/slices/media/store-git.server.ts';
 import { createMemoryMediaStore } from '../../src/slices/media/store-memory.server.ts';
 import type { MediaObjectJson, MediaStore } from '../../src/slices/media/store.server.ts';
 import { downloadMedia, uploadMedia, verifyMedia } from '../../src/slices/media/transfer.server.ts';
 import { tempDir } from '../helpers/build.ts';
+import { gitIn } from '../helpers/content-repo.ts';
 
 const a = Buffer.from('<svg/>');
 const b = Buffer.from('<svg>문자</svg>');
@@ -25,13 +28,25 @@ async function read(store: MediaStore, object: MediaObjectJson): Promise<Buffer>
 	return Buffer.concat(chunks);
 }
 
-describe.each(['폴더', '메모리'])('매체 저장소 계약 · %s', (name) => {
+/** 이 기기의 bare 저장소를 원격으로 둔 빈 콘텐츠 저장소에서 연다. 묶어 나르는 길은 따로 시험하므로 네 연산만 남긴다. */
+async function gitStore(dir: string, format: string): Promise<MediaStore> {
+	const git = gitIn(dir);
+	await git('init', '--quiet', '--bare', '--object-format=' + format, 'remote.git');
+	await git('init', '--quiet', '--object-format=' + format, 'content');
+	const root = join(dir, 'content');
+	await gitIn(root)('remote', 'add', 'origin', join(dir, 'remote.git'));
+	const { has, put, get, list } = await openGitMediaStore(root, 'origin');
+	return { has, put, get, list };
+}
+
+describe.each(['폴더', '메모리', 'Git 원격 sha1', 'Git 원격 sha256'])('매체 저장소 계약 · %s', (name) => {
 	let store: MediaStore;
 	let cleanup: () => Promise<void>;
 	beforeEach(async () => {
 		const tmp = await tempDir('ph-media-store-');
 		cleanup = tmp.cleanup;
-		store = name === '폴더' ? await openFolderMediaStore(tmp.dir) : createMemoryMediaStore();
+		store = name === '폴더' ? await openFolderMediaStore(tmp.dir) : name === '메모리' ? createMemoryMediaStore()
+			: await gitStore(tmp.dir, name.split(' ').at(-1) ?? '');
 	});
 	afterEach(async () => cleanup());
 
