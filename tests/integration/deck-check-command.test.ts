@@ -163,7 +163,7 @@ describe('덱 검사 명령의 본체', { timeout: 120_000 }, () => {
 	});
 
 	it('이 기기에 없는 매체와 없는 테마는 칸과 함께 오류로 적고, 그릴 수 없는 구간을 그리지 않는다', async () => {
-		await put('media', [title('one'), { ...title('two'), scene: 'full-image', sceneVersion: 2, props: { image: MISSING, caption: '그림', fit: '채우기' } }]);
+		await put('media', [title('one'), { ...title('two'), scene: 'full-image', sceneVersion: 2, props: { image: MISSING, caption: '그림', fit: 'fill' } }]);
 		const asked: Request[] = [];
 		const media = await run(['media'], async (o) => { asked.push(o); return clean(o); });
 		expect(media.code).toBe(1);

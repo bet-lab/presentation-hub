@@ -7,7 +7,7 @@
 
 	const image = $derived(typeof props.image === 'string' ? mediaUrl(props.image) : '');
 	const caption = $derived(typeof props.caption === 'string' ? props.caption : '');
-	const whole = $derived(props.fit === '전체 보이기');
+	const whole = $derived(props.fit === 'whole');
 
 	// 그림 요소. 자리 표시로 바뀌어 그림이 내려가면 다시 null 이 된다
 	let picture: HTMLImageElement | null = $state(null);

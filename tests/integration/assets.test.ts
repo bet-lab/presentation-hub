@@ -315,7 +315,7 @@ describe('참고에서 애셋 뽑기', { timeout: 120_000 }, () => {
 		const hub = await start();
 		const image = asset.item.detail.value;
 		const slides = ['first', 'second'].map((id) => ({
-			id, scene: 'full-image', sceneVersion: 2, seed: 1, props: { image, caption: '격자', fit: '채우기' }, beats: []
+			id, scene: 'full-image', sceneVersion: 2, seed: 1, props: { image, caption: '격자', fit: 'fill' }, beats: []
 		}));
 		const book = { v: 1, title: '격자', canvas: { w: 1280, h: 720 } };
 		const note = { id: 'intro', scene: 'title', sceneVersion: 1, seed: 1, props: { title: '관찰' }, beats: [], notes: image };

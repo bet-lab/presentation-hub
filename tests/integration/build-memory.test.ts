@@ -25,7 +25,7 @@ const deck = (title: string, theme = 'default') =>
 	deckJson({ id: 'book', title, segments: [segment] }).replace('"theme": "default"', '"theme": "' + theme + '"');
 const picture = deckJson({
 	id: 'book', title: '그림',
-	segments: [{ ...segment, scene: 'full-image', sceneVersion: 2, props: { image: 'media:' + 'a'.repeat(64), caption: '없는 그림', fit: '채우기' } }]
+	segments: [{ ...segment, scene: 'full-image', sceneVersion: 2, props: { image: 'media:' + 'a'.repeat(64), caption: '없는 그림', fit: 'fill' } }]
 });
 const liked = JSON.stringify({ v: 1, like: ['명료함'], dislike: [] });
 

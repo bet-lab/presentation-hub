@@ -61,7 +61,7 @@ The built-ins use version 1 unless the table names another. Fields below are str
 | `two-column` | `title`, `points` (array of strings), `image` (image media), `caption` | Points beside an image. The image fills the column width and shrinks when it would push the caption past the bottom margin |
 | `big-number` | `value`, `unit`, `description` | Keep the unwrapped value short |
 | `chart` (version 2) | `title`, `form` (`bar` or `line`), `categories` and `series` (strings in arrays), `values` (rows of numbers), `showValues` (boolean), `focus` (number counted from 1, 0 for none), `xName`, `yName`, `unit` | Bars or lines. See the chart paragraph below |
-| `full-image` (version 2) | `image` (image media), `caption`, `fit` (`채우기` or `전체 보이기`) | `채우기` fills to the top and sides and crops the rest. `전체 보이기` shows the whole picture inside the margins with its caption, so use it for charts and paper figures |
+| `full-image` (version 2) | `image` (image media), `caption`, `fit` (`fill` or `whole`) | `fill` fills to the top and sides and crops the rest. `whole` shows the whole picture inside the margins with its caption, so use it for charts and paper figures |
 | `pan-board` | `title`, `steps` (array of strings), `clip` (video media), `caption` | Continuous, splittable, beats at 0.2, 0.4, 0.6, 0.8 and 1 |
 | `free-layout` | `boxes` (array of tagged objects) | Position text, shapes, images and video and reveal them by stop |
 | `placeholder` | `name`, `note` | Reserve a scene still in development |
@@ -73,7 +73,7 @@ The built-ins use version 1 unless the table names another. Fields below are str
 
 A line break in `title` breaks the line at that place on the slide, so write `"앞줄\n뒷줄"` to split a title by meaning. Leave a title without line breaks to let the hub balance the lines. It never splits a Korean word. The `question` of `key-question` takes no line breaks.
 
-A segment still at version 1 of `full-image` draws as `채우기`, but its fields stay locked in the editor and the deck cannot be baked. Add `"fit": "채우기"` and set `sceneVersion` to 2 together.
+A segment still at version 1 of `full-image` draws as `fill`, but its fields stay locked in the editor and the deck cannot be baked. Add `"fit": "fill"` and set `sceneVersion` to 2 together.
 
 In a pan board, the current step stands out by its number and a border on all sides. The text of neighboring steps is visible from the start, so order the steps so that reading ahead does no harm. After changing the theme, check in both the presentation and the smaller editor stage that numbers and text stand out from the card background.
 

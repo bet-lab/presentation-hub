@@ -123,7 +123,7 @@ async function writeColumnDecks(root: string): Promise<void> {
 	const sets = PICTURE_SETS.map((ids) => ({ title: '그림의 비율', pictures: ids.map((id) => ({ kind: 'image', src: refs.get(id), caption })) }));
 	await writePropsDecks(root, 'pictures', 'image-grid', sets);
 	const whole = [
-		...COLUMN_PICTURES.map(({ id }) => ({ id, sceneVersion: 2, props: { image: refs.get(id), caption, fit: '전체 보이기' } })),
+		...COLUMN_PICTURES.map(({ id }) => ({ id, sceneVersion: 2, props: { image: refs.get(id), caption, fit: 'whole' } })),
 		// 그림 맞춤이 없던 때 만든 구간
 		{ id: 'first-version', sceneVersion: 1, props: { image: refs.get('square'), caption } }
 	].map((segment) => ({ ...segment, scene: 'full-image', seed: 1, beats: [] }));

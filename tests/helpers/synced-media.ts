@@ -23,7 +23,7 @@ export function deck(video: string, title = '색의 순서') {
 	return deckJson({
 		id, title, segments: [
 			{ id: 'picture', scene: 'full-image', sceneVersion: 2, seed: 1, beats: [],
-				props: { image: PROBE_IMAGE, caption: title, fit: '채우기' } },
+				props: { image: PROBE_IMAGE, caption: title, fit: 'fill' } },
 			{ id: 'film', scene: 'pan-board', sceneVersion: 1, seed: 2, beats: [{ at: 1, dur: 2500 }],
 				props: { title: '시간에 따른 변화', steps: ['색이 바뀌는 순간'], clip: 'media:' + video, caption: '색의 변화' } }
 		]

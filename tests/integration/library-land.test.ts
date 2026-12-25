@@ -327,7 +327,7 @@ describe('참고 라이브러리의 고정 판', { timeout: 120_000 }, () => {
 		expect(await bare('branch', '--list', 'catalog')).toBe('');
 		await unlink(join(draft, statementPath));
 		await putDeck(draft, 'book', deckJson({ id: 'book', title: '책', segments: [{
-			id: 'first', scene: 'full-image', sceneVersion: 2, seed: 1, props: { image: 'media:' + 'b'.repeat(64), caption: '쪽', fit: '채우기' }, beats: []
+			id: 'first', scene: 'full-image', sceneVersion: 2, seed: 1, props: { image: 'media:' + 'b'.repeat(64), caption: '쪽', fit: 'fill' }, beats: []
 		}] }));
 		expect(await cli(sender, draft, 1, 'share')).toContain('metadata');
 		await unlink(join(draft, 'decks/book/deck.json'));
