@@ -21,6 +21,18 @@ export const cards = deckOf('cards', '카드 묶음', [
 	card('first', '첫째 카드'), card('second', '둘째 카드'), card('third', '셋째 카드'), card('late', '늦게 달라지는 카드', { beats: [{ at: 0.5 }, { at: 1 }] })
 ]);
 const SCENE = 'scenes/sample-card/Scene.svelte';
+/** 이 두 파일이 없으면 처음 만드는 실험이 커밋해, 손대지 않은 실험에도 구간 밖의 변경으로 나온다. */
+const SETUP = {
+	'.gitignore': ['node_modules/', '.hub/', '.DS_Store', '.agents/skills/presentation-hub-*', '.claude/skills/presentation-hub-*', ''].join('\n'),
+	'tsconfig.json': JSON.stringify({
+		compilerOptions: {
+			target: 'ESNext', module: 'ESNext', moduleResolution: 'bundler', strict: true, noEmit: true, skipLibCheck: true, verbatimModuleSyntax: true,
+			allowImportingTsExtensions: true, types: [],
+			paths: { '@presentation-hub/scene-kit': ['./.hub/scene-kit/index.ts'], svelte: ['./.hub/svelte'], 'svelte/*': ['./.hub/svelte/*'] }
+		},
+		include: ['scenes/**/*.ts', 'scenes/**/*.svelte', '.hub/scene-kit/assets.d.ts']
+	}, null, '\t') + '\n'
+};
 
 export type Trial = { root: string; read(id: string): Promise<DeckJson>; write(id: string, deck: DeckJson): Promise<void>; save(): Promise<string> };
 type ReviewSite = Awaited<ReturnType<typeof reviewSite>>;
@@ -37,6 +49,7 @@ export async function reviewSite(engine: 'chromium' | 'webkit' = 'chromium') {
 	try {
 		await repo.git('mv', 'decks/demo', 'decks/cards');
 		await put(repo.root, 'cards', cards);
+		for (const [path, text] of Object.entries(SETUP)) await writeFile(join(repo.root, path), text);
 		await repo.git('add', '--all');
 		await repo.git('commit', '-qm', '카드 묶음');
 		const hub = await startHub({
@@ -62,6 +75,12 @@ export async function reviewSite(engine: 'chromium' | 'webkit' = 'chromium') {
 				return {
 					root, read: (id) => get(root, id), write: (id, deck) => put(root, id, deck), save: () => command(root, 'save')
 				};
+			},
+			/** 허브가 맡는 실험 */
+			async create(name: string) {
+				const base = (await gitIn(repo.root)('rev-parse', 'HEAD')).trim();
+				const made = await send('/api/experiments', 'POST', JSON.stringify({ action: 'create', name, base }), { 'if-none-match': '*' });
+				if (!made.ok) throw new Error('실험을 만들지 못했다: ' + made.status + ' ' + await made.text());
 			},
 			/** 편집기의 저장과 같은 요청이다. workspace가 null이면 라이브다. */
 			async edit(workspace: string | null, id: string, change: (deck: DeckJson) => DeckJson) {
@@ -119,7 +138,7 @@ export async function editScene({ root }: Pick<Trial, 'root'>) {
 
 export const open = async (page: Page, site: Pick<ReviewSite, 'url'>, name: string, search = '') => {
 	await page.goto(site.url + '/w/' + name + '/changes' + search);
-	await expect(page.locator('[data-changes-bar], [data-empty]')).toBeVisible({ timeout: 60_000 });
+	await expect(page.locator('[data-changes-bar], [data-empty]').first()).toBeVisible({ timeout: 60_000 });
 };
 
 export const test = base.extend<object, { site: ReviewSite }>({
