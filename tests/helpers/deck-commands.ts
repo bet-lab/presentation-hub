@@ -32,6 +32,15 @@ export async function put(root: string, files: Record<string, string | Uint8Arra
 	}
 }
 
+/** 폴더의 파일을 모두 정한 초에 커밋하고 그 이름을 준다. */
+export async function commitAt(root: string, title: string, second: number) {
+	const { PATH, HOME } = process.env;
+	await gitIn(root)('add', '-A');
+	await run('git', ['-c', 'user.name=hub-test', '-c', 'user.email=hub-test@example.invalid', '-c', 'core.hooksPath=/dev/null', '-C', root,
+		'commit', '-qm', title], { env: { PATH, HOME, GIT_CONFIG_NOSYSTEM: '1', GIT_COMMITTER_DATE: new Date(Date.UTC(2026, 0, 1) + second * 1000).toISOString() } });
+	return (await gitIn(root)('rev-parse', 'HEAD')).trim();
+}
+
 const metas = [{
 	id: 'map', version: 1, name: '지도', kind: 'slide', fields: { label: { kind: 'text', label: '지명', description: null } },
 	anchors: [], beats: [0.5], beatDur: 500, continuable: false, variantOf: null
@@ -45,8 +54,7 @@ export async function deckCommands(files: Record<string, string | Uint8Array>) {
 	await put(live, files);
 	const git = gitIn(live);
 	await git('init', '-q', '-b', 'main');
-	await git('add', '-A');
-	await git('commit', '-qm', 'seed');
+	const first = await commitAt(live, 'seed', 0);
 	await git('worktree', 'add', '-q', '-b', 'paper', root);
 	const trial = gitIn(root);
 	const head = async () => (await trial('rev-parse', 'HEAD')).trim();
@@ -84,5 +92,5 @@ export async function deckCommands(files: Record<string, string | Uint8Array>) {
 		await new Promise<void>((resolve) => server.close(() => resolve()));
 		await cleanup();
 	});
-	return { live, root, git, trial, head, calls, answer, origin, hub: (...args: string[]) => runHub(args, root, origin) };
+	return { live, root, first, git, trial, head, calls, answer, origin, hub: (...args: string[]) => runHub(args, root, origin) };
 }

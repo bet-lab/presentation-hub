@@ -1,9 +1,13 @@
 #!/usr/bin/env node
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { hubRootFrom } from '../../platform/settings.server.ts';
 import { THEME_CONTRACT, THEME_FONT_FAMILY_NAMES } from '../../scene-kit/core.ts';
 import { hubMain } from '../../slices/content-landing/index.server.ts';
-import { editSegments, formatDeck, passSegments, segmentTitle } from '../../slices/deck-editing/index.server.ts';
+import { committedDeckHashes } from '../../slices/deck-catalog/index.server.ts';
+import {
+	differenceLines, editSegments, formatDeck, openDeckText, passSegments, segmentTitle, textDifference
+} from '../../slices/deck-editing/index.server.ts';
 import { ENCODING, prepareExperimentMedia } from '../../slices/media/index.server.ts';
 import { readRequest, requestPath } from '../../slices/requests/index.server.ts';
 import { readCheckout } from '../../slices/workspaces/index.server.ts';
@@ -13,10 +17,12 @@ import { expandDeck } from '../../slices/timeline/index.ts';
 import { checkMedia } from './check-media.ts';
 import { drawDeckStops, openPrintDeck, printDeck } from './print-deck.ts';
 
+const hubRoot = hubRootFrom(fileURLToPath(import.meta.url));
+
 process.exitCode = await hubMain(process.argv.slice(2), process.env, process.cwd(), {
 	requests: { readRequest, requestPath },
 	prepareMedia: (contentDir, files, report) => prepareExperimentMedia(
-		{ contentDir, hubRoot: hubRootFrom(fileURLToPath(import.meta.url)), files, encoding: ENCODING },
+		{ contentDir, hubRoot, files, encoding: ENCODING },
 		{ readCheckout, report }
 	),
 	emptyDeck: (id) => formatDeck({ v: 1, id, title: id, canvas: { w: 1280, h: 720 }, theme: 'default', segments: [] }),
@@ -35,5 +41,9 @@ process.exitCode = await hubMain(process.argv.slice(2), process.env, process.cwd
 		segmentTitle,
 		drawStops: drawDeckStops
 	}),
-	segments: { editSegments, passSegments }
+	segments: { editSegments, passSegments },
+	decks: {
+		difference: textDifference, differenceLines, segmentTitle, openDeckText, mediaHashes: committedDeckHashes,
+		hubThemes: join(hubRoot, 'src/themes')
+	}
 });
