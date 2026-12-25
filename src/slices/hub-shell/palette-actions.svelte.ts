@@ -9,6 +9,7 @@ import { mode, toggleMode } from 'mode-watcher';
 import type { Component } from 'svelte';
 import { goto } from '$app/navigation';
 import { resolve } from '$app/paths';
+import { counterpart } from './counterpart.svelte.ts';
 import { DECKS, type HubPage } from './pages.values.ts';
 import type { ShellWorkspaceJson } from './shell-workspace.wire.ts';
 import { ViewQuery } from './view-query.values.ts';
@@ -42,7 +43,7 @@ export function shellActions(o: {
 		{ name: 'new-experiment', label: '새 실험', words: ['실험 만들기', '브랜치', '추가'], Icon: GitBranchIcon, writes: false, run: o.newExperiment },
 		...(workspace === null ? [] : [{
 			name: 'live', label: '라이브로 가기', words: ['실험 나가기'], Icon: RadioIcon, writes: false,
-			run: () => void goto(resolve((current ?? DECKS).route.live.id))
+			run: () => void goto(resolve(counterpart().live))
 		}]),
 		{
 			name: 'mode', label: dark ? '밝게 보기' : '어둡게 보기', words: ['화면 밝기 바꾸기', '밝은 모드', '어두운 모드', '다크 모드', '라이트 모드'],

@@ -4,7 +4,7 @@
 	메뉴는 열릴 때마다 작업 공간 목록(/workspaces.json)을 받는다. 받는 동안에는 앞서 받은 목록을 그대로 보이고, 받지 못하면 목록 자리에
 	그 사실과 다시 불러오기를 둔다. 겹친 받기는 마지막에 시작한 것의 결과만 쓴다. 앞서 받은 목록이 없으면 불러오는 중이라고 적고, 아래의 실험
 	줄은 목록이 정해진 뒤에 둔다. 먼저 두면 목록이 도착하는 순간 아래로 밀려, 누르던 줄이 바뀌거나 누른 것이 사라진다.
-	테마·요청 화면에서는 보기 조건을 가지고 옮기며, 그 밖에서 고를 수 있는 줄은 첫 화면 링크다(라이브는 /, 작업 공간은 /w/<이름>). 그냥 누르면 문서를 다시 읽지 않는 이동이고 새 탭으로도 열린다.
+	고를 수 있는 줄은 보던 페이지와 보기 조건을 지킨 건너편의 주소다(counterpart.svelte.ts). 편집하던 덱이 건너편에 있으면 그 편집기로 간다. 그냥 누르면 문서를 다시 읽지 않는 이동이고 새 탭으로도 열린다.
 	작업 공간 링크는 미리 읽지 않는다. 그 주소의 서버 load 는 작업 공간을 열고(감시를 시작하고, 한도를 넘으면 가장 오래 열지 않은
 	것의 감시를 멈춘다), 포인터만 올려도 미리 읽으면 고르지 않은 작업 공간이 열린다.
 	열 수 없는 워크트리는 흐리게, 고를 수 없게 두고 둘째 줄에 브랜치 대신 그 까닭을 적는다. 이름과 브랜치는 한 줄에서 말줄임하지만
@@ -22,10 +22,7 @@
 	import ExperimentDialog from './ExperimentDialog.svelte';
 	import type { ExperimentMode } from './experiment.wire.ts';
 	import { resolve } from '$app/paths';
-	import { page } from '$app/state';
-	import { ViewQuery } from './view-query.values.ts';
-	import { REQUESTS, THEMES } from './pages.values.ts';
-	import { currentViewSearch } from './view-state.svelte.ts';
+	import { counterpart } from './counterpart.svelte.ts';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as DropdownMenu from '$hub-ui/ui/dropdown-menu/index.ts';
 	import type { ShellWorkspaceJson } from './shell-workspace.wire.ts';
@@ -45,14 +42,7 @@
 	} = $props();
 
 	const LIVE = '라이브';
-	const requests = $derived(REQUESTS.route.holds(page.route.id));
-	const filters = $derived.by(() => {
-		const view = ViewQuery.of(currentViewSearch());
-		return ViewQuery.of('').with('q', view.get('q')).with('status', view.get('status')).search;
-	});
-	const comparing = $derived(THEMES.route.holds(page.route.id));
-	const query = $derived(currentViewSearch().slice(1));
-	const search = $derived(query ? `?${query}` as const : '');
+	const there = $derived(counterpart());
 	/** 단추의 글. 지금 있는 곳의 이름이다 */
 	const label = $derived(workspace === null ? LIVE : workspace.name);
 
@@ -124,7 +114,7 @@
 		onCloseAutoFocus={(event) => { if (mode) event.preventDefault(); }}>
 		<DropdownMenu.Item>
 			{#snippet child({ props })}
-				<a {...props} href={requests ? resolve(`/(hub)/(live)/requests${filters}`) : comparing ? resolve(`/(hub)/(live)/themes${search}`) : resolve('/')} aria-current={workspace === null ? 'true' : undefined} data-testid="workspace-menu-live">
+				<a {...props} href={resolve(there.live)} aria-current={workspace === null ? 'true' : undefined} data-testid="workspace-menu-live">
 					<CheckIcon class={workspace === null ? '' : 'invisible'} aria-hidden="true" data-testid="workspace-menu-check" />
 					<span class="min-w-0 truncate">{LIVE}</span>
 				</a>
@@ -153,7 +143,7 @@
 							{#snippet child({ props })}
 								<a
 									{...props}
-									href={requests ? resolve(`/(hub)/w/[name]/requests${filters}`, { name: item.name }) : comparing ? resolve(`/(hub)/w/[name]/themes${search}`, { name: item.name }) : resolve('/w/[name]', { name: item.name })}
+									href={resolve(there.workspace, { name: item.name })}
 									data-sveltekit-preload-data="false"
 									aria-current={current(item) ? 'true' : undefined}
 									data-testid="workspace-menu-item"
