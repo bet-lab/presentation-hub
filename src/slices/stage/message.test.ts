@@ -331,6 +331,7 @@ function startFake(
 			return chunk === undefined ? Promise.reject(new Error(`없는 청크: ${url}`)) : Promise.resolve(chunk);
 		},
 		// 건 스타일마다 읽은 시트의 대역을 단 뒤 시험의 읽기를 부른다(시험의 읽기가 그 시트를 바꿀 수 있다)
+		readFile: () => Promise.resolve(),
 		styleLoaded: (link) => {
 			giveSheet(link);
 			return styleLoaded(link);

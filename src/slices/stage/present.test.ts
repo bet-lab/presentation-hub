@@ -24,6 +24,7 @@ import {
 	type Harness
 } from './deck-player-harness.client.ts';
 import type { TimelineJson } from './ports.ts';
+import { WARM_UP_REST_MS } from './warm-up.client.ts';
 
 // 발표·캡처 문서의 행동. 부모 창의 메시지를 기다리지 않고 부트 값의 덱으로 시작한다. 발표 문서는 해시의 자리에서 열고 정지 자리에
 // 닿을 때마다 해시에 자리를 적게 하며 문서의 키를 듣는다. 캡처 문서는 캡처 창구로만 움직인다. embed 문서는 그대로다.
@@ -109,6 +110,32 @@ describe('발표 문서: 시작', () => {
 		expect(h.expandCalls).toHaveLength(1);
 		expect(themeRoot(h.root).textContent).toBe('a:하나');
 		expect(h.replies).toEqual([]);
+	});
+
+	it('정지 자리에 서 있으면 남은 구간의 파일을 미리 받는다. 이동하는 동안에는 받지 않고, 찍는 문서는 받지 않는다', async () => {
+		const media = 'media:' + '1'.repeat(64);
+		const withMedia = (mode: 'present' | 'capture') => ({
+			...deckBoot(mode), deck: { v: 1, id: 'demo', segments: [{ scene: 'b', props: { image: media } }] }
+		});
+		const read: string[] = [];
+		const readFile = async (url: string): Promise<void> => { read.push(url); };
+		const h = await presenting(0, { boot: withMedia('present'), readFile, heldFrames: true, playback: fakePlayback({ flowing: true }), expandDeck: () => FLOW });
+		await passFrames(h);
+		expect(h.timers()).toContain(WARM_UP_REST_MS);
+		tap('ArrowRight');
+		expect(h.timers()).not.toContain(WARM_UP_REST_MS);
+		h.close();
+		const still = await presenting(0, { boot: withMedia('present'), readFile });
+		for (let i = 0; i < 2; i++) {
+			still.elapse();
+			await flush();
+		}
+		expect(read).toEqual([media]);
+		still.close();
+		const captured = start({ boot: withMedia('capture'), readFile });
+		captured.begin(null);
+		await flush();
+		expect(captured.timers()).not.toContain(WARM_UP_REST_MS);
 	});
 
 	it('장면은 mode 로 present 를 받는다', async () => {

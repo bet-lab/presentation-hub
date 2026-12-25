@@ -346,6 +346,21 @@ test.describe('예제 덱의 발표', () => {
 		expect(await page.evaluate(() => location.hash)).toBe(`#s=${TOKEN}&at=0`);
 	});
 
+	test('첫 자리에 서 있는 동안 남은 구간을 미리 받아, 허브와 끊긴 뒤에도 끝까지 넘긴다', async ({ page, context, browserName }) => {
+		test.skip(browserName === 'webkit', 'WebKit은 fetch로 받아 둔 스타일을 끊긴 뒤에 쓰지 않는다');
+		await open(page);
+		await page.waitForFunction(() => {
+			const boot = JSON.parse(document.getElementById('ph-boot')?.textContent ?? '{}');
+			const loaded = new Set(performance.getEntriesByType('resource').map((entry) => new URL(entry.name).pathname));
+			const text = JSON.stringify(boot.deck);
+			const used = Object.entries<{ js: string; css: string[] }>(boot.scenes).filter(([id]) => text.includes(`"scene":"${id}"`));
+			const image = /"image":"media:([0-9a-f]{64})"/.exec(text)?.[1];
+			return used.length > 2 && loaded.has(`/media/${image}`) && used.every(([, scene]) => [scene.js, ...scene.css].every((url) => loaded.has(url)));
+		});
+		await context.setOffline(true);
+		for (let at = 1; at <= LAST; at++) await press(page, 'ArrowRight', at);
+	});
+
 	test('Home·End 가 처음과 끝으로 간다', async ({ page }) => {
 		await open(page, 4);
 		await press(page, 'End', LAST);

@@ -20,7 +20,7 @@ export { fakePlayback, type FakePlayback };
 // 재생의 가짜는 playback-fake.client.ts 에 있다.
 
 const ORIGIN = 'http://hub.test';
-const BASE = `${ORIGIN}/g/0123456789abcdef/player.html`;
+export const BASE = `${ORIGIN}/g/0123456789abcdef/player.html`;
 export const GEN = '/g/0123456789abcdef';
 export const abs = (path: string): string => `${ORIGIN}${path}`;
 
@@ -227,6 +227,8 @@ type HarnessOptions = {
 	fontsReady?: () => Promise<void>;
 	/** 재생의 가짜. 없으면 다음이 바로 닿는 가짜다 */
 	playback?: FakePlayback;
+	/** 파일을 끝까지 받는 약속. 없으면 바로 끝난다 */
+	readFile?: (url: string) => Promise<void>;
 	/** 진행도 포트. 없으면 정지 자리의 진행도를 돌려준다(기준 화면만 그린다) */
 	moveProgress?: PlayerOptions['moveProgress'];
 	/** 이징 포트. 없으면 받은 t 를 그대로 돌려준다 */
@@ -311,6 +313,7 @@ export function start(o: HarnessOptions = {}): Harness {
 			if (chunk === undefined) return Promise.reject(new Error(`없는 청크: ${url}`));
 			return o.chunk?.(url, chunk) ?? Promise.resolve(chunk);
 		},
+		readFile: o.readFile ?? (() => Promise.resolve()),
 		styleLoaded: o.styleLoaded ?? (async () => {}),
 		fontLoaded: (link, url) => {
 			fontCalls.push({ theme: link.dataset.themeStyle, url });
