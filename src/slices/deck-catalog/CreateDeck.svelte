@@ -7,6 +7,7 @@
 	import { Input } from '$hub-ui/ui/input/index.ts';
 	import { Label } from '$hub-ui/ui/label/index.ts';
 	import { sourceTag, submitDeck } from './create-deck.client.ts';
+	import type { FinalRow } from './final.wire.ts';
 	import type { DeckCreation } from './ports.ts';
 
 	let { ports, writable, retry }: { ports: DeckCreation; writable: boolean; retry(): void } = $props();
@@ -14,6 +15,8 @@
 	let id = $state('');
 	let title = $state('');
 	let from = $state<string | null>(null);
+	/** 이 최종본의 모습으로 시작한다 */
+	let final = $state.raw<FinalRow | null>(null);
 	let etag = $state<string | null>(null);
 	let error = $state<string | null>(null);
 	let submitting = $state(false);
@@ -22,16 +25,18 @@
 	let request: AbortController;
 	const ready = $derived(writable && !submitting && (from === null || etag !== null));
 
-	/** 복제 창을 연 시점의 원본 태그를 고정한다. */
-	export function show(source: string | null, trigger: HTMLElement) {
+	/** 복제 창을 연 시점의 원본 태그를 고정한다. 최종본은 바뀌지 않아 태그를 확인하지 않는다. */
+	export function show(wanted: string | { final: FinalRow } | null, trigger: HTMLElement) {
 		if (!writable || open) return;
 		request?.abort();
 		request = new AbortController();
 		const { signal } = request;
 		opener = trigger;
+		const source = typeof wanted === 'string' ? wanted : null;
 		from = source;
-		id = source ? source + '-copy' : '';
-		title = '';
+		final = typeof wanted === 'string' ? null : wanted?.final ?? null;
+		id = source ? source + '-copy' : final ? final.deck.id + '-copy' : '';
+		title = final?.name ?? '';
 		etag = error = null;
 		submitting = composing = false;
 		open = true;
@@ -51,7 +56,7 @@
 		const { signal } = request;
 		submitting = true;
 		error = null;
-		const message = await submitDeck(ports, signal, id.trim(), title, from && etag ? { from, etag } : null)
+		const message = await submitDeck(ports, signal, id.trim(), title, from && etag ? { from, etag } : final && { final: final.id })
 			.catch(() => '생성 결과를 확인하지 못했습니다. 덱 목록을 다시 읽어 주세요.');
 		if (signal.aborted) return;
 		submitting = false;
@@ -73,9 +78,9 @@
 	<Dialog.Content showCloseButton={false} class="max-h-[90dvh] overflow-y-auto sm:max-w-sm"
 		onCloseAutoFocus={(event) => { event.preventDefault(); void tick().then(() => opener?.focus()); }}>
 		<Dialog.Header>
-			<Dialog.Title>{from ? '덱 복제' : '새 덱'}</Dialog.Title>
+			<Dialog.Title>{from ? '덱 복제' : final ? '최종본으로 새 덱 만들기' : '새 덱'}</Dialog.Title>
 			<Dialog.Description class="break-all">
-				{from ? from + '의 내용과 첨부 파일을 함께 복제합니다.' : '기본 테마의 빈 덱을 만듭니다.'}
+				{from ? from + '의 내용과 첨부 파일을 함께 복제합니다.' : final ? `「${final.name}」을 보관할 때의 슬라이드로 시작합니다.` : '기본 테마의 빈 덱을 만듭니다.'}
 			</Dialog.Description>
 		</Dialog.Header>
 		<form class="grid gap-4" onsubmit={submit} oncompositionstart={() => composing = true} oncompositionend={() => composing = false}>

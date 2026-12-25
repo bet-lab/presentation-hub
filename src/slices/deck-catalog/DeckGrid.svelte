@@ -19,7 +19,7 @@
 
 	let {
 		list,
-		presentUrl, workspace, duplicate, remove,
+		presentUrl, workspace, duplicate, keep, remove,
 		thumbnailUrl,
 		covered
 	}: {
@@ -27,6 +27,7 @@
 		presentUrl: (id: string) => string;
 		workspace?: string;
 		duplicate?: (id: string, opener: HTMLElement) => void;
+		keep?: (id: string, title: string, etag: string, opener: HTMLElement) => void;
 		remove?: (id: string, name: string, etag: string, menu: HTMLElement) => void;
 		thumbnailUrl: (id: string, input: string | undefined, turn: number) => string;
 		/** 화면 위에 붙어 있는 줄들이 가리는 높이(px). 그 아래만 보이는 것으로 친다 */
@@ -71,7 +72,7 @@
 								{deck.warnings.length}
 							</span>
 						{/if}
-						<DeckActions id={deck.id} tag={deck.tag} {name} {presentUrl} {duplicate} {remove} />
+						<DeckActions id={deck.id} tag={deck.tag} {name} {presentUrl} {duplicate} {keep} {remove} />
 					</div>
 					{#if deck.bake}
 						<BakeStatus id={deck.id} {name} bake={deck.bake} />

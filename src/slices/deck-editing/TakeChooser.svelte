@@ -8,8 +8,9 @@
 	import { chooserAddress } from './chooser-address.svelte.ts';
 	import { chooserKey } from './chooser-keys.client.ts';
 	import DeckScreenLink from './DeckScreenLink.svelte';
+	import { editorFinals } from './editor-finals.svelte.ts';
 	import { openEditorTab } from './editor-tab.svelte.ts';
-	import type { EditorProps } from './editor.client.ts';
+	import { savedTag, type EditorProps } from './editor.client.ts';
 	import EditorConflict from './EditorConflict.svelte';
 	import SaveStatus from './SaveStatus.svelte';
 	import { createTakePlayback } from './take-playback.svelte.ts';
@@ -20,6 +21,7 @@
 
 	let props: EditorProps = $props();
 	const address = chooserAddress();
+	const Keeper = editorFinals();
 	// 주소의 구간은 이 화면이 읽는다. 편집 화면의 선택과 무대는 쓰지 않는다.
 	const tab = openEditorTab(() => ({ ...props, position: null, onposition: () => undefined }), {
 		root: () => undefined, locked: () => false, focus: () => undefined, insert: () => undefined, addBeat: () => undefined, leave: () => undefined,
@@ -81,6 +83,7 @@
 			<Button size="icon" variant="ghost" aria-label="다시 실행" title="다시 실행" disabled={!snapshot.canRedo} onclick={() => tab.run('redo')}><Redo2 aria-hidden="true" /></Button>
 			<SaveStatus {snapshot} offline={tab.offline} />
 			<DeckScreenLink {view} {actions} to="edit" segment={play.row?.id} variant="outline" class="ml-1">편집</DeckScreenLink>
+			{#if Keeper}<Keeper deck={view.deck} tag={(signal) => savedTag(actions, signal)} variant="outline" />{/if}
 		</div>
 		{#if play.row}
 			<TakeSlides {view} rows={play.rows} now={play.row.id} {choose} />

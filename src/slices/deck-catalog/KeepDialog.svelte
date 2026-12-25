@@ -1,0 +1,168 @@
+<!--
+	덱의 지금 모습에 이름을 붙여 최종본으로 보관하는 창. 편집 화면, 버전 고르기 화면, 덱 카드의 메뉴가 연다. 보관을 마치면 보관한 첫 화면과
+	함께 발표와 내려받기를 보인다. 닫거나 화면을 떠나면 기다리던 답을 버린다.
+-->
+<script lang="ts">
+	import CircleAlertIcon from '@lucide/svelte/icons/circle-alert';
+	import LoaderCircleIcon from '@lucide/svelte/icons/loader-circle';
+	import { onDestroy, tick } from 'svelte';
+	import { resolve } from '$app/paths';
+	import { Button } from '$hub-ui/ui/button/index.ts';
+	import * as Dialog from '$hub-ui/ui/dialog/index.ts';
+	import { Input } from '$hub-ui/ui/input/index.ts';
+	import { Label } from '$hub-ui/ui/label/index.ts';
+	import FinalPicture from './FinalPicture.svelte';
+	import { keepFinal, loadFinals, type Kept } from './final-requests.client.ts';
+	import { lengthText, madeText, sizeText, todayName } from './final-text.client.ts';
+	import type { FinalRow } from './final.wire.ts';
+
+	/** tag 는 보관할 판의 태그다. 편집 화면은 미룬 저장을 마친 뒤에 답하고, 저장하지 못했으면 null 이다 */
+	type Target = { id: string; title: string; tag(signal: AbortSignal): Promise<string | null> };
+
+	const SHOWN = 3;
+	const uid = $props.id();
+	let open = $state(false);
+	let target = $state.raw<Target | null>(null);
+	let name = $state('');
+	/** 이 덱의 최종본. 읽지 못했으면 null 이고, 보관은 할 수 있다 */
+	let others = $state.raw<FinalRow[] | null>(null);
+	let step = $state<'saving' | 'checking' | null>(null);
+	let problem = $state.raw<Extract<Kept, { state: 'refused' | 'failed' }> | null>(null);
+	let kept = $state.raw<FinalRow | null>(null);
+	let heading = $state<HTMLElement | null>(null);
+	/** 까닭을 알고도 보관하겠다고 하면 보관할 수 있는 거절이다 */
+	const forced = $derived(problem?.state === 'refused' && (problem.code === 'differs' || problem.code === 'placeholder'));
+	let composing = false;
+	let now = $state(0);
+	let opener: HTMLElement | undefined;
+	let life = new AbortController();
+
+	export function show(next: Target, trigger: HTMLElement) {
+		if (open) return;
+		life.abort();
+		life = new AbortController();
+		const { signal } = life;
+		opener = trigger;
+		target = next;
+		others = problem = kept = step = null;
+		now = Date.now();
+		const first = todayName(now, []);
+		name = first;
+		open = true;
+		void loadFinals(resolve('/finals.json'), signal).then((list) => {
+			if (signal.aborted || !list) return;
+			others = list.finals.filter(({ deck }) => deck.id === next.id);
+			if (name === first) name = todayName(now, others.map((final) => final.name));
+		});
+	}
+
+	async function keep(anyway: boolean) {
+		if (!target || step || !name.trim()) return;
+		const { signal } = life;
+		const { id: deck, tag } = target;
+		problem = null;
+		step = 'saving';
+		const etag = await tag(signal);
+		const result: Kept = etag === null ? { state: 'failed', message: '저장하지 못한 변경이 있어 보관하지 않았습니다.' } : await keepFinal({
+			url: resolve('/api/finals'), deck, etag, name: name.trim(), anyway, signal, checking: () => { step = 'checking'; }
+		});
+		if (signal.aborted) return;
+		step = null;
+		if (result.state === 'kept') {
+			kept = result.final;
+			// 누른 단추가 사라진다. 초점을 창 밖으로 흘리지 않고 결과를 읽게 한다.
+			await tick();
+			heading?.focus();
+		} else problem = result;
+	}
+
+	function submit(event: SubmitEvent) {
+		event.preventDefault();
+		if (!composing) void keep(forced);
+	}
+
+	function close(value: boolean) {
+		if (value) return;
+		life.abort();
+		step = null;
+		open = false;
+	}
+
+	onDestroy(() => life.abort());
+</script>
+
+<Dialog.Root {open} onOpenChange={close}>
+	<Dialog.Content showCloseButton={false} class="max-h-[90dvh] overflow-y-auto sm:max-w-md"
+		onCloseAutoFocus={(event) => { event.preventDefault(); void tick().then(() => opener?.focus()); }}>
+		{#if kept}
+			<Dialog.Header>
+				<Dialog.Title bind:ref={heading} tabindex={-1} class="outline-none">최종본으로 보관했습니다</Dialog.Title>
+				<Dialog.Description class="break-keep">덱을 고치거나 버전을 지워도 이 최종본은 그대로입니다.</Dialog.Description>
+			</Dialog.Header>
+			<div class="grid gap-2" data-final-kept={kept.id}>
+				<FinalPicture final={kept} />
+				<p class="truncate text-sm font-semibold" title={kept.name}>{kept.name}</p>
+				<p class="text-muted-foreground tabular-nums">{lengthText(kept)} · {sizeText(kept.size)}</p>
+			</div>
+			<Dialog.Footer>
+				<Button variant="ghost" class="sm:mr-auto" href={resolve('/(hub)/(live)/decks/finals')}>최종본 목록</Button>
+				<Button variant="outline" onclick={() => close(false)}>닫기</Button>
+				<Button variant="outline" href={resolve('/finals/[id]?download', { id: kept.id })} download>내려받기</Button>
+				<Button href={resolve('/finals/[id]', { id: kept.id })} target="_blank" rel="external noopener" aria-label="{kept.name} 발표 (새 탭)">발표</Button>
+			</Dialog.Footer>
+		{:else}
+			<Dialog.Header>
+				<Dialog.Title>최종본으로 보관</Dialog.Title>
+				<Dialog.Description class="break-keep">
+					지금 모습을 따로 남깁니다. 나중에 덱을 고치거나 버전을 지워도 바뀌지 않습니다.
+				</Dialog.Description>
+			</Dialog.Header>
+			<form class="grid gap-4" onsubmit={submit} oncompositionstart={() => { composing = true; }} oncompositionend={() => { composing = false; }}>
+				<div class="grid gap-1.5">
+					<Label for={uid + '-name'}>이름</Label>
+					<Input id={uid + '-name'} bind:value={name} disabled={step !== null} maxlength={60} autocomplete="off" required
+						onfocus={(event: FocusEvent & { currentTarget: HTMLInputElement }) => event.currentTarget.select()} />
+				</div>
+				{#if step}
+					<p role="status" class="flex items-center gap-1.5 break-keep">
+						<LoaderCircleIcon class="size-3.5 shrink-0 motion-safe:animate-spin" aria-hidden="true" />
+						{step === 'saving' ? '보관하는 중입니다.' : '마지막으로 고친 모습을 검사하고 있습니다. 끝나면 보관합니다.'}
+					</p>
+				{:else if problem}
+					<div role="alert" class="flex items-start gap-1.5 text-destructive">
+						<CircleAlertIcon class="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+						<p class="min-w-0 break-keep wrap-anywhere">{problem.message}</p>
+					</div>
+				{/if}
+				<Dialog.Footer>
+					<Button variant="outline" onclick={() => close(false)}>취소</Button>
+					<Button type="submit" class="transition-none" disabled={step !== null || !name.trim()}>{step ? '보관 중' : forced ? '그대로 보관' : '보관'}</Button>
+				</Dialog.Footer>
+			</form>
+			{#if others?.length}
+				<section class="grid gap-2 border-t pt-3" aria-label="이 덱의 최종본">
+					<div class="flex items-baseline justify-between gap-2">
+						<h3 class="font-semibold">이 덱의 최종본</h3>
+						{#if others.length > SHOWN}
+							<a class="rounded-xs text-2xs underline underline-offset-4 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+								href={resolve(`/(hub)/(live)/decks/finals?${new URLSearchParams({ q: target?.id ?? '' })}`)}>모두 보기</a>
+						{/if}
+					</div>
+					<ul class="grid gap-2">
+						{#each others.slice(0, SHOWN) as final (final.id)}
+							<li class="flex min-w-0 items-center gap-2.5" data-final-row={final.id}>
+								<div class="w-20 shrink-0"><FinalPicture {final} /></div>
+								<div class="min-w-0 grow">
+									<p class="truncate font-medium" title={final.name}>{final.name}</p>
+									<p class="truncate text-2xs text-muted-foreground tabular-nums">{madeText(final.made, now)}</p>
+								</div>
+								<Button variant="outline" size="sm" class="shrink-0 [@media(hover:none)]:h-11" href={resolve('/finals/[id]', { id: final.id })}
+									target="_blank" rel="external noopener" aria-label="{final.name} 발표 (새 탭)">발표</Button>
+							</li>
+						{/each}
+					</ul>
+				</section>
+			{/if}
+		{/if}
+	</Dialog.Content>
+</Dialog.Root>

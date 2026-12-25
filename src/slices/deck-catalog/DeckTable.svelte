@@ -14,11 +14,12 @@
 	import IssueLines from './IssueLines.svelte';
 	import { canvasText, deckName, type DeckListJson } from './list.wire.ts';
 
-	let { list, presentUrl, workspace, duplicate, remove }: {
+	let { list, presentUrl, workspace, duplicate, keep, remove }: {
 		list: DeckListJson;
 		presentUrl(id: string): string;
 		workspace?: string;
 		duplicate?: (id: string, opener: HTMLElement) => void;
+		keep?: (id: string, title: string, etag: string, opener: HTMLElement) => void;
 		remove?: (id: string, name: string, etag: string, menu: HTMLElement) => void;
 	} = $props();
 
@@ -74,7 +75,7 @@
 					{/if}
 				</Table.Cell>
 				<Table.Cell class="{CELL} {LAST}">
-					<DeckActions id={deck.id} tag={deck.tag} {name} {presentUrl} {duplicate} {remove} />
+					<DeckActions id={deck.id} tag={deck.tag} {name} {presentUrl} {duplicate} {keep} {remove} />
 				</Table.Cell>
 			</Table.Row>
 		{/each}

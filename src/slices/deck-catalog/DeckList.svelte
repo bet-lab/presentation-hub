@@ -27,6 +27,7 @@
 	import DeckSkeleton from './DeckSkeleton.svelte';
 	import DeckTable from './DeckTable.svelte';
 	import DeckToolbar from './DeckToolbar.svelte';
+	import KeepDialog from './KeepDialog.svelte';
 	import { EVENTS_ENDED, watchEventsEnd } from './events-end.client.ts';
 	import { loadDeckList, revealWhenSlow } from './list-load.client.ts';
 	import { createListSync, createRevisionSync } from './list-sync.client.ts';
@@ -77,6 +78,7 @@
 	const live = workspace === undefined;
 	const revisions = createRevisionSync(live ? 'live' : 'workspace');
 	let dialog: CreateDeck;
+	let keeper: KeepDialog;
 	let access = $state.raw<{ writable: boolean; held: boolean } | null>();
 	let checking: AbortController | undefined;
 
@@ -125,7 +127,10 @@
 		next?.focus();
 	}
 
-	const actions = $derived({ workspace, presentUrl, ...(access?.writable && { duplicate, remove }) });
+	/** 목록이 본 판을 보관한다. 그사이 덱이 바뀌었으면 서버가 거절한다. */
+	const keep = (id: string, title: string, etag: string, opener: HTMLElement) => keeper.show({ id, title, tag: async () => etag }, opener);
+
+	const actions = $derived({ workspace, presentUrl, ...(access?.writable && { duplicate, remove, ...(live && { keep }) }) });
 	// 라이브의 그림은 덱의 입력에만 묶는다. 작업 공간은 첫 자리만 고쳐도 목록의 요약과 세대가 같을 수 있다.
 	let pictureTurn = $state(0);
 	/** 작업 공간은 세대와 그림 차례를 함께 보내 감시가 멈춘 곳을 다시 열지 않는다. */
@@ -296,9 +301,10 @@
 </script>
 
 <div class="flex min-w-0 flex-col" data-testid="deck-list" data-generation={generation ?? ''}>
-	<DeckToolbar {query} {form} {count} onquery={setQuery} onform={setForm} bind:element={toolbar}
+	<DeckToolbar {query} {form} {count} {live} onquery={setQuery} onform={setForm} bind:element={toolbar}
 		oncreate={access?.writable ? (opener) => dialog.show(null, opener) : undefined} />
 	<CreateDeck bind:this={dialog} ports={creation} writable={access?.writable === true} retry={refreshAccess} />
+	<KeepDialog bind:this={keeper} />
 	{#if access === null}
 		<div class="flex items-center gap-2 border-b px-page py-1 text-muted-foreground" role="status">
 			쓰기 권한을 확인하지 못했습니다.
