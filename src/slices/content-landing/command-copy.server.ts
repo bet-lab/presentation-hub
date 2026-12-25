@@ -2,7 +2,7 @@
 import { line, openWork, readOptions, usage, type ConnectHub } from './command-line.server.ts';
 import { placeSceneFolder } from './deck-file.server.ts';
 
-type Copied = { files: { path: string; bytes: Buffer }[]; brought: string[]; shared: string[]; commit: string | null };
+type Copied = { files: { path: string; bytes: Buffer }[]; brought: string[]; shared: string[]; sheets: string[]; commit: string | null };
 /** 장면의 코드를 읽고 부르는 자리를 고치는 일은 빌드 슬라이스가 맡는다. wanted는 `<장면>`이나 `<장면>@<커밋>`이다. */
 export type CopyPort = (root: string, wanted: string, id: string) => Promise<Copied | { problem: string }>;
 
@@ -19,7 +19,8 @@ export async function scenesCopy(args: string[], cwd: string, env: NodeJS.Proces
 	if (read?.values.help) return usage(USAGE, true);
 	const [wanted, id, ...rest] = read?.positionals ?? [];
 	if (!read || !wanted || !id || rest.length) return usage(USAGE);
-	const { site } = await openWork(cwd, env, connect(read.values.server).ask);
+	// 장면 선언을 쓰지 않는다. 저장한 커밋의 세대가 지어지지 않아도 옛 장면을 꺼낸다.
+	const { site } = await openWork(cwd, env, connect(read.values.server).ask, false);
 	const done = await copy(site.root, wanted, id);
 	if ('problem' in done) throw new Error(line(done.problem));
 	placeSceneFolder(site, id, done.files.map(({ path, bytes }) => ({ path: `scenes/${id}/${path}`, bytes, mode: '100644' })));
@@ -27,5 +28,9 @@ export async function scenesCopy(args: string[], cwd: string, env: NodeJS.Proces
 	console.log(line(`${done.commit ? done.commit.slice(0, 12) + ' 커밋의 ' : ''}${scene} 장면을 ${id}로 복사함`, `scenes/${id}`, `파일 ${done.files.length}개`));
 	if (done.brought.length) console.log(line(`함께 쓰는 파일 ${done.brought.length}개는 지금과 달라 새 폴더 안으로 가져옴`, ...done.brought));
 	if (done.shared.length) console.log(line(`함께 쓰는 파일 ${done.shared.length}개는 지금도 같아 그대로 부름`, ...done.shared));
+	if (done.sheets.length) {
+		console.log(line(`경고 · .css 파일 ${done.sheets.length}개의 클래스는 문서 전체에 닿아, 원래 장면과 한 덱에 있으면 서로의 그림을 바꿈`, ...done.sheets));
+		console.log('고치기 전에 그 스타일을 Scene.svelte의 <style>로 옮기세요.');
+	}
 	return 0;
 }

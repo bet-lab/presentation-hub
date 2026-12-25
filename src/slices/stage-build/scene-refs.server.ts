@@ -32,8 +32,9 @@ const literal = (text: string, start: number, end: number, spec: string): Place 
 };
 
 type Found = { places: Place[]; patterns: { pattern: string; at: number }[] };
-const relativeTo = (base: string, pattern: string): string =>
-	base === '.' || pattern.startsWith('/') ? pattern : base.replace(/\/$/, '') + '/' + pattern.replace(/^\.\//, '');
+/** base는 ./ 없이 적어도 그 파일 옆의 폴더다 */
+const relativeTo = (base: string, pattern: string): string => base === '.' || pattern.startsWith('/') ? pattern :
+	(/^\.{0,2}\//.test(base + '/') ? '' : './') + base.replace(/\/$/, '') + '/' + pattern.replace(/^\.\//, '');
 
 function codeRefs(ts: typeof Ts, path: string, text: string): Found {
 	const file = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, scriptKind(ts, path));
@@ -127,7 +128,7 @@ function markupRefs(ts: typeof Ts, root: unknown, text: string): Found {
 	return { places: [...places.values()], patterns: [...patterns].map(([at, pattern]) => ({ pattern, at })) };
 }
 
-const isSheet = (path: string): boolean => /\.p?css$/i.test(path);
+export const isSheet = (path: string): boolean => /\.p?css$/i.test(path);
 /** 다른 파일을 부를 수 있는 꼴인지. 그림과 자료 파일은 글로 읽지 않는다 */
 export const mayRefer = (path: string): boolean => isSheet(path) || CODE_FILE.test(path);
 

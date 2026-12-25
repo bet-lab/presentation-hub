@@ -2,12 +2,13 @@
  * 장면 하나를 새 이름의 폴더로 꺼낸다. 커밋을 적으면 그 커밋의 코드다. 장면들이 함께 쓰는 파일은 제자리에서 고치므로, 그때와 지금이 다른 것은
  * 새 폴더 안으로 가져오고 부르는 자리를 고친다. 파일을 쓰지는 않는다.
  */
-import { lstat, readFile } from 'node:fs/promises';
-import { join, posix } from 'node:path';
+import { lstat, readdir, readFile } from 'node:fs/promises';
+import { join, matchesGlob, posix, sep } from 'node:path';
 import { readBlobs } from '../../platform/git-blobs.server.ts';
 import { gitText } from '../../platform/git.server.ts';
+import { TrackedPath } from './generation.values.ts';
 import { committedScenes, folderFiles, inHubScenes, type TreeFile } from './pinned-scenes.server.ts';
-import { mayRefer, readSceneRefs, renameScene, type SceneRef, type SceneRefs } from './scene-refs.server.ts';
+import { isSheet, mayRefer, readSceneRefs, renameScene, type SceneRef, type SceneRefs } from './scene-refs.server.ts';
 import { refCandidates } from './style-refs.server.ts';
 
 const SCENE_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*(?:--[a-z0-9]+(?:-[a-z0-9]+)*)?$/;
@@ -20,6 +21,8 @@ export type CopiedScene = {
 	/** 새 폴더 안으로 가져온, 함께 쓰는 파일과 지금 것을 그대로 부르는 파일. scenes/ 기준이다. 커밋을 적지 않으면 비어 있다 */
 	brought: string[];
 	shared: string[];
+	/** 꺼낸 장면이 부르는 파일 가운데 문서 전체에 닿는 .css. 꺼낸 뒤의 자리이고 scenes/ 기준이다 */
+	sheets: string[];
 	/** 꺼낸 커밋 */
 	commit: string | null;
 };
@@ -51,11 +54,20 @@ function pick(path: string, has: (path: string) => boolean): string | null {
 	return tries.find(has) ?? null;
 }
 
-/** 펼치는 꼴에서 어느 폴더까지가 정해진 글인지 */
+/** 펼치는 꼴에서 어느 폴더까지가 정해진 글인지. scenes/ 전체면 빈 글이다 */
 function patternRoot(from: string, pattern: string): string {
 	const at = pattern.search(/[*?{[(]/);
 	const fixed = at < 0 ? pattern : pattern.slice(0, at);
-	return posix.join(posix.dirname(from), fixed.slice(0, fixed.lastIndexOf('/') + 1) || '.').replace(/\/$/, '');
+	return posix.join(posix.dirname(from), fixed.slice(0, fixed.lastIndexOf('/') + 1) || '.').replace(/^\.?\/$|\/$/, '');
+}
+
+/**
+ * 펼치는 꼴이 그 파일을 부르는지. 대괄호와 소괄호, 폴더 이름의 일부로 적은 ** 는 Vite와 다르게 읽을 수 있어, 정해진 폴더 아래의 모든 파일을
+ * 부르는 것으로 본다
+ */
+function spreads(from: string, pattern: string, file: string): boolean {
+	const whole = posix.join(posix.dirname(from), pattern);
+	return /[[(\\]|[^/]\*\*|\*\*[^/]/.test(whole) ? under(file, patternRoot(from, pattern)) : matchesGlob(file, whole);
 }
 
 type Source = {
@@ -63,14 +75,20 @@ type Source = {
 	read(paths: readonly string[]): Promise<Map<string, Buffer>>;
 };
 
-/** 지금 폴더의 그 장면 */
+/** 지금 폴더의 그 장면. 다른 폴더의 파일은 복사하지 않으므로 이름만 알고, 읽지 못하면 뺀다 */
 async function folderSource(contentRoot: string, scene: string): Promise<Source> {
-	const files = await folderFiles(contentRoot)(scene + '/') ??
+	const root = join(contentRoot, 'scenes');
+	const own = await folderFiles(contentRoot)(scene + '/') ??
 		stop(`scenes/${scene}에 링크나 읽을 수 없는 파일이 있어 복사하지 않았습니다. 일반 파일로 바꾼 뒤 다시 실행하세요.`);
+	const others = (await readdir(root, { withFileTypes: true, recursive: true })).filter((entry) => entry.isFile())
+		.map((entry) => join(entry.parentPath, entry.name).slice(root.length + 1).split(sep).join('/').normalize('NFC'))
+		.filter((path) => !under(path, scene) && TrackedPath.parse('content', 'scenes/' + path) !== null);
 	return {
-		files,
-		read: async (paths) => new Map(await Promise.all(paths.map(async (path): Promise<[string, Buffer]> =>
-			[path, await readFile(join(contentRoot, 'scenes', path))])))
+		files: new Map([...others.map((path): [string, string] => [path, '']), ...own]),
+		read: async (paths) => new Map((await Promise.all(paths.map(async (path): Promise<[string, Buffer][]> => {
+			const bytes = readFile(join(root, path));
+			return under(path, scene) ? [[path, await bytes]] : bytes.then((read): [string, Buffer][] => [[path, read]], () => []);
+		}))).flat())
 	};
 }
 
@@ -94,7 +112,8 @@ async function commitSource(contentRoot: string, commit: string): Promise<Source
 /** 파일 하나가 부르는 것. ways는 부른 글마다 찾은 파일이고, wide는 펼치는 꼴과 그것이 닿는 폴더다 */
 type Node = { bytes: Buffer; refs: SceneRefs | null; ways: { ref: SceneRef; written: string; ending: string; target: string }[]; wide: { pattern: string; root: string }[] };
 
-async function readNodes(source: Source, scene: string, follow: boolean): Promise<Map<string, Node>> {
+/** strict면 장면이 부르는 것을 모두 찾아야 한다 */
+async function readNodes(source: Source, scene: string, strict: boolean): Promise<Map<string, Node>> {
 	const nodes = new Map<string, Node>();
 	const has = (path: string) => source.files.has(path);
 	let next = [...source.files.keys()].filter((path) => under(path, scene));
@@ -103,34 +122,45 @@ async function readNodes(source: Source, scene: string, follow: boolean): Promis
 		const found = new Set<string>();
 		for (const [path, bytes] of wave) {
 			const refs = mayRefer(path) ? await readSceneRefs(path, bytes.toString('utf8')) : null;
-			if (refs && 'problem' in refs) stop(`scenes/${path}를 읽지 못해 복사하지 않았습니다. ${refs.problem}`);
+			if (refs && 'problem' in refs && (strict || under(path, scene))) stop(`scenes/${path}를 읽지 못해 복사하지 않았습니다. ${refs.problem}`);
 			const read = refs && 'rewrite' in refs ? refs : null;
 			const ways = (read?.refs ?? []).flatMap((ref) => {
 				const { paths, ending } = placesOf(path, ref);
 				const outside = paths.find((at) => under(at, '..'));
-				if (follow && outside !== undefined) stop(`scenes/${path}가 scenes/ 밖의 파일을 불러 복사할 수 없습니다. ${ref.spec}`);
+				if (strict && outside !== undefined) stop(`scenes/${path}가 scenes/ 밖의 파일을 불러 복사할 수 없습니다. ${ref.spec}`);
 				for (const written of paths) {
 					const target = pick(written, has);
 					if (target !== null) return [{ ref, written, ending, target }];
 				}
 				// 없는 파일을 부르는 자리다. 새 폴더에서 다른 파일이 걸리지 않게, 장면 밖을 가리키면 멈춘다
-				if (follow && ref.spec.startsWith('.') && paths.some((at) => !under(at, scene))) stop(`scenes/${path}가 부르는 파일이 그 커밋에 없습니다. ${ref.spec}`);
+				if (strict && ref.spec.startsWith('.') && paths.some((at) => !under(at, scene))) stop(`scenes/${path}가 부르는 파일이 그 커밋에 없습니다. ${ref.spec}`);
 				return [];
 			});
 			const wide = (read?.patterns ?? []).filter((pattern) => /^\.\.?\//.test(pattern))
 				.map((pattern) => ({ pattern, root: patternRoot(path, pattern) }));
 			nodes.set(path, { bytes, refs: read, ways, wide });
-			for (const { target } of ways) if (follow || under(target, scene)) found.add(target);
-			if (follow) {
-				for (const { root } of wide) {
-					if (under(root, '..')) stop(`scenes/${path}가 scenes/ 밖의 파일을 불러 복사할 수 없습니다.`);
-					for (const file of source.files.keys()) if (under(file, root)) found.add(file);
-				}
+			for (const { target } of ways) found.add(target);
+			for (const { root } of wide) {
+				if (strict && under(root, '..')) stop(`scenes/${path}가 scenes/ 밖의 파일을 불러 복사할 수 없습니다.`);
+				for (const file of source.files.keys()) if (under(file, root)) found.add(file);
 			}
 		}
 		next = [...found].filter((path) => !nodes.has(path));
 	}
 	return nodes;
+}
+
+/** 문서 전체에 닿는 .css. CSS 모듈과, 글이나 주소로만 받는 것은 닿지 않는다 */
+function globalSheets(nodes: ReadonlyMap<string, Node>, scene: string): string[] {
+	const seen = new Set([...nodes.keys()].filter((path) => under(path, scene) && !isSheet(path)));
+	const local = (path: string, ending = '') => isSheet(path) && (/\.module\.\w+$/i.test(path) || /[?&](?:raw|inline|url)\b/.test(ending));
+	// 도는 동안 더한 것도 돈다
+	for (const path of seen) {
+		const { ways = [], wide = [] } = nodes.get(path) ?? {};
+		for (const { target, ending } of ways) if (!local(target, ending)) seen.add(target);
+		for (const { pattern } of wide) for (const file of nodes.keys()) if (!local(file) && spreads(path, pattern, file)) seen.add(file);
+	}
+	return [...seen].filter(isSheet);
 }
 
 /** changed는 그때와 내용이 다르거나 다른 것을 부르는 파일이고, uneven은 펼치는 꼴에 걸리는 파일의 목록이 달라진 파일이다 */
@@ -188,15 +218,17 @@ async function copied(contentRoot: string, hubRoot: string, scene: string, commi
 		if (own(root)) return patternRoot(id + path.slice(scene.length), pattern) === id + root.slice(scene.length);
 		return !uneven.has(path) && ![...nodes.keys()].some((file) => under(file, root) && moves(file));
 	};
-	for (const [path, { wide }] of nodes) {
-		const stuck = commit !== null && moves(path) && wide.find((one) => !steady(path, one));
-		if (stuck) stop(`scenes/${path}가 여러 파일을 한꺼번에 부르고(${stuck.pattern}) 그 파일들이 지금과 달라 자리를 고칠 수 없습니다. 필요한 파일을 손으로 옮기세요.`);
-	}
 	// 장면에 같은 이름이 있으면 섞이지 않는 폴더에 둔다. 대소문자를 가리지 않는 디스크도 있다
 	const taken = new Set([...source.files.keys()].filter(own).map((path) => top(path.slice(scene.length + 1)).toLowerCase()));
 	let shelf = '';
 	for (let n = 1; brought.some((path) => taken.has(top(shelf + path).toLowerCase())); n++) shelf = `_copied${n > 1 ? n : ''}/`;
 	const place = (path: string, moved: boolean) => under(path, scene) ? id + path.slice(scene.length) : moved ? `${id}/${shelf}${path}` : path;
+	for (const [path, { wide }] of nodes) for (const one of moves(path) ? wide : []) {
+		const refused = (reason: string) => stop(`scenes/${path}가 여러 파일을 한꺼번에 부르고(${one.pattern}) ${reason} 필요한 파일을 손으로 옮기세요.`);
+		if (!steady(path, one)) refused('새 폴더에서는 같은 파일을 부르게 할 수 없습니다.');
+		const caught = brought.filter((file) => spreads(place(path, true), one.pattern, place(file, true)));
+		if (caught.length) refused(`새 폴더로 가져올 파일까지 부르게 됩니다. ${caught.join(', ')}.`);
+	}
 
 	const files = [...nodes].filter(([path]) => moves(path)).map(([path, { bytes, refs, ways }]) => {
 		const home = place(path, true);
@@ -215,7 +247,11 @@ async function copied(contentRoot: string, hubRoot: string, scene: string, commi
 	const named = declared && await renameScene(declared.bytes.toString('utf8'), id);
 	if (!declared || !named) return stop(`${scene} 장면의 scene.ts에서 id를 찾지 못했습니다. defineScene({ id: '…' })을 기본으로 내보내는지 확인하세요.`);
 	declared.bytes = Buffer.from(named);
-	return { files: files.sort((a, b) => (a.path < b.path ? -1 : 1)), brought, shared: outer.filter((path) => !changed.has(path)), commit };
+	return {
+		files: files.sort((a, b) => (a.path < b.path ? -1 : 1)), brought, commit,
+		shared: commit === null ? [] : outer.filter((path) => !changed.has(path)),
+		sheets: globalSheets(nodes, scene).map((path) => place(path, moves(path))).sort()
+	};
 }
 
 /** wanted는 `<장면>`이나 `<장면>@<커밋>`이고, 커밋은 앞자리만 적어도 된다 */
