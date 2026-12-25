@@ -134,6 +134,12 @@ export class ListShift {
 		return next === null ? null : path.with(this.at.length, String(next));
 	}
 
+	/** 그 자리를 품은 항목이 지워지거나 다른 번호로 갔으면 앞의 번호 */
+	displaced(path: Path): number | null {
+		const index = path[this.at.length] ?? '';
+		return this.holds(path) && INDEX.test(index) && this.indexAfter(Number(index)) !== Number(index) ? Number(index) : null;
+	}
+
 	private indexAfter(index: number): number | null {
 		if ('insert' in this.step) return index >= this.step.insert ? index + 1 : index;
 		if ('remove' in this.step) {
@@ -167,6 +173,11 @@ class PropsChange {
 		return lost ? undefined : path;
 	}
 
+	/** 그 자리를 품은 항목이 지워지거나 다른 번호로 갔으면 앞의 번호 */
+	displaced(path: Path): number | null {
+		return this.list?.displaced(path) ?? null;
+	}
+
 	/** 앞의 글이 뒤에서 읽히는 글. 그 자리를 따라갈 수 없으면 null */
 	textAfter({ path, line }: Spot): string | null {
 		const next = this.moved(path);
@@ -189,27 +200,54 @@ function followField(item: Item, path: Path, change: PropsChange): Item | null |
 	return first === undefined || texts.includes(wanted) ? placed : withText(placed, first);
 }
 
+/** 형제가 그 목록의 항목 수만큼이고 적힌 차례의 항목이 그 글이면 그 항목의 요소로 본다. 항목이 하나뿐인 목록은 다른 칸의 요소와 가릴 수 없다 */
+function listedSpot({ at, of }: Item, spots: readonly Spot[], props: Props): Spot | null {
+	const place = Number(at.split('/').at(-1)) - 1;
+	const found = spots.filter(({ path }) => {
+		const step = listStep(props, path);
+		const count = step === -1 ? 0 : countAt(props, path.slice(0, step));
+		return count > 1 && count === of && Number(path[step]) === place;
+	});
+	const [first] = found;
+	return first && found.every(({ path }) => samePath(path, first.path)) ? first : null;
+}
+
 /**
- * 자식 차례로 적은 항목은 차례를 두고 글만 따라간다. 그 글이던 칸이 모두 같은 새 글이 되었으면 새 글이다. 일부만 바뀌었거나 비웠으면
- * 어느 칸의 요소인지 알 수 없다. 옛 글을 남기면 그 글을 보이는 다른 요소에 걸리므로, 글을 빼고 차례와 형제 수로 찾게 한다. 형제 수를
- * 적지 않았거나 같은 차례에 적은 값이 또 있으면(alone) 차례만으로 가릴 수 없어 그대로 둔다.
- * 그 글의 항목이 옮겨졌으면 적힌 차례가 낡았으므로, 글을 두고 형제 수를 빼 글로만 찾게 한다
+ * 자식 차례로 적은 항목을 따라간다. 지운 항목이면 null 이다.
+ * 목록의 항목이면 그 항목의 차례와 형제 수, 글을 다시 적는다. 어느 칸의 요소인지 모르면 글만 따라간다: 그 글이던 칸이 모두 같은 새 글이
+ * 되었으면 새 글이다. 이 요소가 들었을 수 있는 항목이 옮겨지거나 지워졌으면 적힌 차례가 낡았으므로 형제 수를 빼 글로만 찾게 한다.
+ * 일부만 바뀌었거나 비웠는데 옛 글을 남기면 그 글을 보이는 다른 요소에 걸리므로, 글을 빼고 차례와 형제 수로 찾게 한다. 형제 수를 적지
+ * 않았거나 같은 차례에 적은 값이 또 있으면(alone) 차례만으로 가릴 수 없어 그대로 둔다
  */
-function followOrder(item: Item, change: PropsChange, alone: boolean): Item {
+function followOrder(item: Item, change: PropsChange, alone: boolean): Item | null {
 	if (item.text === undefined) return item;
+	const { before, after } = change;
 	const wanted = plain(item.text);
-	const spots = textSpots(change.before, wanted);
+	const spots = textSpots(before, wanted);
+	const listed = listedSpot(item, spots, before);
+	const next = listed && change.moved(listed.path);
+	if (listed && next === null) return null;
+	if (listed && next) {
+		const step = listStep(before, listed.path);
+		if (covers(listed.path.slice(0, step), next)) {
+			const at = item.at.replace(/\d+$/, String(Number(next[step]) + 1));
+			const placed = { ...item, at, of: countAt(after, next.slice(0, step)) };
+			const text = textAt(after, { ...listed, path: next });
+			return text === wanted ? placed : withText(placed, text);
+		}
+	}
 	const texts = spots.map((spot) => change.textAfter(spot));
 	const [first] = texts;
 	const renamed = first && first !== wanted && texts.every((text) => text === first) ? withText(item, first) : null;
+	const orders = item.at.split('/').map(Number);
 	const stale = spots.some(({ path }) => {
-		const next = change.moved(path);
-		return next && !samePath(next, path);
+		const from = change.displaced(path);
+		return from !== null && orders.some((order) => order > from);
 	});
 	if (stale) {
-		const next = { ...(renamed ?? item) };
-		delete next.of;
-		return next;
+		const found = { ...(renamed ?? item) };
+		delete found.of;
+		return found;
 	}
 	if (renamed) return renamed;
 	if (texts.every((text) => text === null) || texts.every((text) => text === wanted)) return item;

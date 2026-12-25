@@ -1,3 +1,4 @@
+import { tick } from 'svelte';
 import { openDeckText } from './deck.wire.ts';
 import { copySegments, type EditJson } from './edit.client.ts';
 import { clipChosen, placeClip, type Clipped } from './editor-clipboard.client.ts';
@@ -132,6 +133,8 @@ export async function clipSelection({ view, actions }: EditorPart, cut: boolean)
 	} catch {
 		return cut ? '클립보드에 담지 못해 구간을 지우지 않았습니다.' : '클립보드에 담지 못했습니다.';
 	}
+	// 클립보드가 곧바로 답하면 명령을 고른 메뉴가 화면에는 아직 열려 있다. 닫힌 것을 그린 뒤에 다른 일을 시작했는지 본다.
+	await tick();
 	const now = actions.current();
 	if (cut && (now.deck !== view.deck || !removeSelection({ view: now, actions }, view.chosen, !untouched(now, view)))) {
 		return { message: `구간 ${view.chosen.length}개를 복사했습니다. 그사이 덱이 바뀌어 지우지는 않았습니다.`, all: null };
@@ -232,6 +235,9 @@ export function destination(lift: Lift, node: HTMLElement, point: { x: number; y
 /** stale은 밖에서 덱이나 장면이 바뀌어 읽지 못한 것이다 */
 export type Pictures = { state: 'loading' | 'saving' } | { state: 'failed'; stale?: true } | { state: 'ready'; url(index: number): string };
 
+/** 그림과 정지 자리의 답이 밖에서 덱이나 장면이 바뀌었다는(409) 것이나 덱이 지워졌다는(404) 것인지 */
+export const isStale = ({ status }: Response): boolean => status === 409 || status === 404;
+
 /** 저장 중에는 서버의 같은 번호가 다른 구간일 수 있다. 세대와 덱 판을 대조하고 촬영 입력까지 고정한다. */
 export async function readPictures(
 	view: EditorView, count: number, signal: AbortSignal, request: typeof fetch = fetch
@@ -247,14 +253,13 @@ export async function readPictures(
 	const options = { signal, cache: 'no-store' } as const;
 	try {
 		const response = await request(path + '/stops' + query, options);
-		if (!response.ok) return response.status === 409 ? stale : failed;
-		const input = readPositions(await response.json(), generation.id, count);
+		if (isStale(response)) return stale;
+		const input = response.ok ? readPositions(await response.json(), generation.id, count) : null;
 		if (signal.aborted) return failed;
-		// 정지 자리의 수가 달라 읽지 못한 것도 밖에서 덱이 바뀐 까닭일 수 있어 판부터 본다
+		// 정지 자리를 읽지 못하거나 그 수가 다른 것도 밖에서 덱이 바뀐 까닭일 수 있어 판부터 본다
 		const file = await request(api, options);
-		if (!file.ok) return failed;
-		if (file.headers.get('etag') !== savedTag) return stale;
-		if (!input) return failed;
+		if (isStale(file) || (file.ok && file.headers.get('etag') !== savedTag)) return stale;
+		if (!file.ok || !input) return failed;
 		const opened = openDeckText({ id: deck.id, text: await file.text() }, generation.sceneMetas);
 		if (signal.aborted || !opened.ok || formatDeck(opened.deck) !== formatDeck(deck)) return failed;
 		return { state: 'ready', url: (index) => path + '/thumbnails/' + index + query + '&comparison=' + input };
