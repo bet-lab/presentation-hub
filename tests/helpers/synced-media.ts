@@ -9,7 +9,7 @@ import { FIXTURE_CONTENT, HUB, isFile } from './build.ts';
 import { matchTextureColor, matchVideoColor } from './color.ts';
 import { deckJson, putDeck } from './decks.ts';
 import { PROBE_IMAGE, PROBE_VIDEO } from './media.ts';
-import { metaPath, objectAt, onlyRelation, relationsOf, rewrapped, sha256 } from './media-add.ts';
+import { deviceMedia, metaPath, objectAt, onlyRelation, relationsOf, rewrapped, sha256 } from './media-add.ts';
 import { sampleRgb } from './png.ts';
 import type { Device } from './synced-hubs.ts';
 
@@ -77,6 +77,20 @@ export async function author(a: Device, first: string, second: string) {
 export async function checkObjects(root: string, hashes: string[]) {
 	for (const hash of hashes) {
 		expect(sha256(await readFile(objectAt(root, hash))), hash).toBe(hash);
+	}
+}
+
+/** 원격에 둔 매체의 ref다. */
+export const mediaRef = (hash: string) => 'refs/hub/media/' + hash;
+
+/** 바이트를 확인한 기기의 파일과 원격의 ref가 가리키는 blob의 Git 이름을 대조한다. */
+export async function checkRemote(device: Device, remote: string, hashes: string[]) {
+	const media = deviceMedia(device.root);
+	await checkObjects(media, hashes);
+	for (const hash of hashes) {
+		const name = await device.git(remote, 'rev-parse', '--verify', mediaRef(hash));
+		expect(await device.git(remote, 'cat-file', '-t', name), hash).toBe('blob');
+		expect(await device.git(device.root, 'hash-object', '--no-filters', objectAt(media, hash)), hash).toBe(name);
 	}
 }
 

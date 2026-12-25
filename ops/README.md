@@ -20,7 +20,7 @@
 
 ```sh
 ops/macos/install.sh --name <이름> --port <포트> --https-port <포트> [--checkout <경로>] [--content <경로>] \
-  [--sync-remote <원격 이름> --media-store <경로>]
+  [--sync-remote <원격 이름> [--media-store <경로>]]
 ```
 
 - **이름.** 소문자·숫자·하이픈이다. 라이브 허브는 `live` 처럼 짧게 둔다.
@@ -28,7 +28,7 @@ ops/macos/install.sh --name <이름> --port <포트> --https-port <포트> [--ch
 - **체크아웃.** 없으면 이 스크립트가 든 체크아웃이다. 서비스의 `WorkingDirectory` 가 이 폴더를 가리키므로, 서비스가 도는 동안 그 체크아웃을 지우지 않는다. 오래 띄울 라이브 허브는 오래 남는 체크아웃(`main`)을 가리키게 한다.
 - **Git 이력이 없는 아카이브.** 세대 키를 계산할 때 허브 판으로 `package.json` 의 `version` 을 쓴다. 같은 버전의 아카이브를 같은 절대 경로에 덮어쓰면 세대 키가 바뀌지 않을 수 있다. 버전을 바꾸거나 다른 위치에 풀고 그 경로를 `--checkout` 으로 지정한다.
 - **내용 폴더.** 없으면 허브의 `examples/content` 다. 생략했을 때도 링크를 푼 절대 경로를 plist 의 `PRESENTATION_CONTENT` 에 기록한다.
-- **동기화.** `--sync-remote` 에 내용 저장소의 원격 이름을, `--media-store` 에 매체를 주고받을 폴더를 함께 준다. 폴더는 미리 만들어 둔다. 허브가 한 대뿐이면 이 기기의 폴더를 주고, [그 폴더의 사본](../docs/handbook/operations.md#허브-서비스-운영)을 다른 기기에 따로 둔다. plist 에는 `HUB_SYNC_REMOTE` 와, 링크를 푼 절대 경로인 `HUB_MEDIA_STORE` 로 기록한다. 둘 다 빼고 다시 설치하면 동기화가 꺼진다. 예제 내용에는 쓸 수 없다. 내용 폴더는 저장소의 맨 위이고 `main` 브랜치여야 한다. 서버가 받지 않는 내용 폴더나 원격, 매체 폴더면 빌드하기 전에 까닭을 내고 멈춘다. 원격에 접속해 보지는 않는다. 폴더의 조건과 동기화의 동작은 Handbook의 [기기 설정](../docs/handbook/operations.md#기기-설정)에 있다.
+- **동기화.** `--sync-remote` 에 내용 저장소의 원격 이름을 준다. 커밋과 매체가 모두 그 원격으로 오간다. 매체를 원격 대신 폴더로 주고받을 때만 `--media-store` 에 미리 만들어 둔 폴더를 더 준다. 그 폴더가 이 기기에 있으면 [사본](../docs/handbook/operations.md#허브-서비스-운영)을 다른 기기에 따로 둔다. plist 에는 `HUB_SYNC_REMOTE` 와, 폴더를 주었으면 링크를 푼 절대 경로인 `HUB_MEDIA_STORE` 로 기록한다. 폴더를 쓰던 서비스에서 `--media-store` 를 빼기 전에 [매체를 원격으로 옮긴다](../docs/handbook/operations.md#매체를-폴더에서-원격으로-옮기기). 둘 다 빼고 다시 설치하면 동기화가 꺼진다. 예제 내용에는 쓸 수 없다. 내용 폴더는 저장소의 맨 위이고 `main` 브랜치여야 한다. 서버가 받지 않는 내용 폴더나 원격, 매체 폴더면 빌드하기 전에 까닭을 내고 멈춘다. 원격에 접속해 보지는 않는다. 폴더의 조건과 동기화의 동작은 Handbook의 [기기 설정](../docs/handbook/operations.md#기기-설정)에 있다.
 - `--dry-run` 은 확인만 하고, 바꿀 일을 `would:` 줄로, 훅 진단값을 제외한 plist 를 그 뒤에 낸다.
 
 스크립트가 하는 일은 차례대로 다음과 같다.
@@ -64,7 +64,7 @@ ops/macos/install.sh --name <이름> --port <포트> --https-port <포트> [--ch
    `core.hooksPath`는 전역 설정 한 건이어야 한다. 저장소별 재정의와 별도 `pre-commit` 등록은 허용하지 않는다. 실행 파일은 일반 파일이거나 그 파일을 직접 가리키는 링크여야 한다. 실행 파일과 의존 파일은 합쳐서 32개 이하, 각각 1 MiB 이하이고 하드 링크가 하나여야 한다. 소유자는 서비스 계정 또는 root이고 그룹과 다른 사용자에게 쓰기 권한이 없어야 한다. 부모 폴더의 소유자와 쓰기 권한도 확인하며 공유 쓰기 폴더에는 sticky bit가 필요하다. 경로는 링크를 푼 실제 부모 폴더를 사용한다.
 
 2. 서비스를 실행하는 macOS 계정으로 허브 체크아웃에 들어간다. `id -un`과 `HOME`이 해당 계정과 홈 폴더인지 확인한다. 같은 GUI 로그인 세션에서 `launchctl getenv XDG_CONFIG_HOME`으로 서비스의 설정 여부를 본다. 설정돼 있으면 진단 셸에도 같은 값을 내보내고, 서비스에 없으면 `unset XDG_CONFIG_HOME`으로 진단 셸에서도 뺀다. 경로나 환경 전체를 로그에 복사하지 않는다.
-3. 설치할 때와 같은 옵션으로 미리보기에서 서비스의 `PATH`만 읽는다. 아래 셸 변수에 실제 이름, 포트 두 개와 별도 내용 폴더를 먼저 지정한다. `--checkout`을 쓴다면 해당 폴더에서 실행하고 설치 인자에도 같은 경로를 준다. 동기화를 쓴다면 `--sync-remote`와 `--media-store`도 `args`에 넣는다.
+3. 설치할 때와 같은 옵션으로 미리보기에서 서비스의 `PATH`만 읽는다. 아래 셸 변수에 실제 이름, 포트 두 개와 별도 내용 폴더를 먼저 지정한다. `--checkout`을 쓴다면 해당 폴더에서 실행하고 설치 인자에도 같은 경로를 준다. 동기화를 쓴다면 `--sync-remote`를, 폴더를 지정했다면 `--media-store`도 `args`에 넣는다.
 
    ```bash
    set +x
@@ -112,7 +112,7 @@ ops/macos/install.sh --name <이름> --port <포트> --https-port <포트> [--ch
 
 이전 판에 경로 기록이 없으면 설치 당시의 plist 를 읽고 기존 굽기 보관본의 `.current` 링크와 대조한다. 기록된 폴더가 사라지거나 링크로 바뀌었을 때, 다른 경로 쌍의 보관본이 섞였을 때, 서비스를 걷은 뒤 plist 가 없을 때는 기존 자료를 그대로 두고 `roots/<해시>/` 를 쓴다. 분리할 폴더가 이미 있는데 소유 기록이 없거나 저장 경로에 링크가 있으면 설치를 멈춘다. 자료를 보존한 채 다른 이름과 포트로 설치할 수 있다.
 
-서비스의 기본 환경은 `HOST=127.0.0.1`, `PORT`, `PRESENTATION_CONTENT`, `HUB_CACHE_DIR`, `HUB_DATA_DIR`, `BODY_SIZE_LIMIT`, `PATH` 다. `BODY_SIZE_LIMIT` 은 허브가 받는 가장 큰 요청에 맞춘 2,105,344바이트다. 정하지 않으면 512 KiB 를 넘는 요청이 허브에 닿기 전에 끊긴다. `PATH` 에는 Node 의 폴더, `pnpm` 과 `git` 의 폴더, 시스템 폴더만 넣는다. 빌더가 내용 폴더의 의존성을 `pnpm` 으로 설치하는데, launchd 의 기본 `PATH` 에는 `pnpm` 이 없다. 동기화를 켜면 `HUB_SYNC_REMOTE` 와 `HUB_MEDIA_STORE` 가 더 들어간다.
+서비스의 기본 환경은 `HOST=127.0.0.1`, `PORT`, `PRESENTATION_CONTENT`, `HUB_CACHE_DIR`, `HUB_DATA_DIR`, `BODY_SIZE_LIMIT`, `PATH` 다. `BODY_SIZE_LIMIT` 은 허브가 받는 가장 큰 요청에 맞춘 2,105,344바이트다. 정하지 않으면 512 KiB 를 넘는 요청이 허브에 닿기 전에 끊긴다. `PATH` 에는 Node 의 폴더, `pnpm` 과 `git` 의 폴더, 시스템 폴더만 넣는다. 빌더가 내용 폴더의 의존성을 `pnpm` 으로 설치하는데, launchd 의 기본 `PATH` 에는 `pnpm` 이 없다. 동기화를 켜면 `HUB_SYNC_REMOTE` 가, 매체 폴더를 지정하면 `HUB_MEDIA_STORE` 도 더 들어간다.
 
 ## 상태 보기와 걷기
 

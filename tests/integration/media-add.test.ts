@@ -1,7 +1,7 @@
 // 그림·영상을 들이는 명령과 그 본체(addMedia). 예제 내용을 git 리포로 만든 임시 내용 리포와 그 워크트리에서 본다.
 // 허브 리포 노릇은 임시 리포가 한다(이 허브 리포에는 쓰지 않는다). 먼저 pnpm build 가 있어야 한다.
 import { existsSync } from 'node:fs';
-import { mkdir, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm, stat, symlink, truncate, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { addMedia, ENCODING, openMediaShelf, type AddMediaJson } from '../../src/slices/media/index.server.ts';
@@ -201,6 +201,22 @@ describe('매체 들이기', { timeout: 120_000 }, () => {
 		expect(refused(await add(draft, [from.dir]))).toContain('파일이 없거나 파일이 아니다');
 		expect(worktreeChanges(before, await worktreeSnapshot(draft))).toEqual([]);
 		expect(await listFiles(join(content.root, '.git/hub'))).toEqual([]);
+	});
+
+	it('100 MiB를 넘는 파일이 하나라도 있으면 크기와 줄이는 방법을 알리고 아무것도 쓰지 않는다. 100 MiB까지는 들인다', async () => {
+		const content = await repo();
+		const draft = await content.addWorktree('draft', 'draft');
+		const from = await files({ 'ok.png': media(PNG_HEAD), 'over.gif': 'GIF89a', 'most.gif': 'GIF89a' });
+		await truncate(from.path('over.gif'), 104_857_601);
+		await truncate(from.path('most.gif'), 104_857_600);
+		const before = await worktreeSnapshot(draft);
+		const message = refused(await add(draft, [from.path('ok.png'), from.path('over.gif')]));
+		expect(message).toContain(`파일 하나는 100.0 MiB 까지 들인다. 100.1 MiB 다: ${from.path('over.gif')}`);
+		expect(message).toContain('ffmpeg -i');
+		expect(message).not.toContain('ok.png');
+		expect(worktreeChanges(before, await worktreeSnapshot(draft))).toEqual([]);
+		expect(await listFiles(join(content.root, '.git/hub'))).toEqual([]);
+		expect(added(await add(draft, [from.path('most.gif')])).added).toMatchObject([{ name: 'most.gif', size: 104_857_600 }]);
 	});
 
 	it('라이브, 워크트리의 하위 폴더, git 리포가 아닌 폴더, 없는 폴더에서는 거절하고 아무것도 쓰지 않는다', async () => {

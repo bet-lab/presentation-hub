@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { mediaTransferPlan, type MediaFileJson } from './transfer-plan.server.ts';
+import { contentTransferPlan, mediaTransferPlan, type MediaFileJson } from './transfer-plan.server.ts';
 
 const file = (path: string, text: string): MediaFileJson => ({ path, bytes: new TextEncoder().encode(text), mode: '100644' });
 const hash = (name: string): string => name.repeat(64);
@@ -34,6 +34,16 @@ describe('고정한 커밋의 매체 전송 목록', () => {
 		);
 		expect(mediaTransferPlan(files, [hash('c')]).map((v) => v.sha256)).toEqual(['b', 'c'].map(hash));
 		expect(() => mediaTransferPlan(files, [hash('0')])).toThrow(hash('0'));
+	});
+
+	it('커밋이 바이트까지 담은 매체는 나르지 않되 참조는 확인하고, 크기가 메타와 다른 파일은 담은 것으로 보지 않는다', () => {
+		const files = [video, poster, posterLink, meta('c', 'image/png')];
+		const library = { ok: true, mediaUses: [], value: { hashes: [] } } as const;
+		const plan = (carried: Map<string, number>, used = [hash('a')]) =>
+			contentTransferPlan(files, library, used, carried).map(({ sha256 }) => sha256);
+		expect(plan(new Map([[hash('a'), 10], [hash('b'), 10]]))).toEqual([hash('c')]);
+		expect(plan(new Map([[hash('a'), 11], [hash('d'), 10]]))).toEqual(['a', 'b', 'c'].map(hash));
+		expect(() => plan(new Map([[hash('d'), 10]]), [hash('d')])).toThrow(hash('d'));
 	});
 
 	it('문서 메타에서 상한을 넘은 크기, 출처와 파생본 역할을 허용하지 않는다', () => {
