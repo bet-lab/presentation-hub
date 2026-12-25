@@ -82,7 +82,7 @@ export class Fields {
 
 	/** 다른 자리에 놓을 사본. 쓰는 모습만 옮기고 버전은 뗀다 */
 	asCopy(id: SegmentId, part: PartName | null): Fields {
-		return this.with(new Fields({ id: id.text, part: part?.text ?? null, takes: null }));
+		return this.with(new Fields({ id: id.text, part: part?.text ?? null, take: null, takes: null }));
 	}
 
 	unlinked(): Fields {
@@ -97,7 +97,7 @@ export class Fields {
 		const after = beats.slice(before.length);
 		return [
 			this.with(new Fields({ range: [range.start.value, at.value], beats: before, part: part.text })),
-			this.with(new Fields({ range: [at.value, range.end.value], beats: after, part: part.text, id: next.text, enter: null }))
+			this.with(new Fields({ range: [at.value, range.end.value], beats: after, part: part.text, id: next.text, enter: null, take: null }))
 		];
 	}
 }

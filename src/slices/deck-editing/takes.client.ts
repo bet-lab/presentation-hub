@@ -95,10 +95,20 @@ export function useTakes(segments: readonly SegmentJson[], segment: string, id: 
 const NUMBERED = /^버전 (\d+)$/;
 
 /**
- * 버전이 없던 구간이면 지금 모습 하나를 「버전 1」로 본 목록. 그 버전은 구간의 id 를 그대로 쓴다. 버전이 생기기 전에 갈라진 실험이 고친 것이
- * 어느 버전의 것인지를 합칠 때 이 id 로 가린다
+ * 지금 쓰는 버전의 id. 버전 목록이 없는 구간의 모습도 버전 하나이고, 따로 적지 않았으면 구간의 id 를 쓴다. 갈라진 실험이 고친 것이 어느
+ * 버전의 것인지를 합칠 때 이 id 로 가린다
  */
-const takesOf = ({ id, takes }: SegmentJson, made: string): TakeJson[] => takes ?? [{ id, name: '버전 1', made, use: true }];
+export const usedId = ({ id, take, takes }: SegmentJson): string => takes?.find(({ use }) => use)?.id ?? take ?? id;
+
+/** 목록이 없던 구간이면 지금 모습 하나를 「버전 1」로 본 목록 */
+const takesOf = (segment: SegmentJson, made: string): TakeJson[] => segment.takes ?? [{ id: usedId(segment), name: '버전 1', made, use: true }];
+
+/** 목록을 끼운다. 하나만 남으면 목록 대신 그 버전의 id 를 적는다. 구간의 id 와 같으면 적을 것이 없다 */
+const withTakes = (segment: SegmentJson, takes: TakeJson[]): SegmentJson => {
+	const [only, ...others] = takes;
+	const alone = only !== undefined && !others.length;
+	return written({ ...segment, take: alone && only.id !== segment.id ? only.id : undefined, takes: alone ? undefined : takes });
+};
 
 /** 새로 더하는 버전의 이름. 앞의 번호를 다시 쓰지 않는다 */
 const nextName = (takes: readonly TakeJson[]): string =>
@@ -112,11 +122,8 @@ const nextName = (takes: readonly TakeJson[]): string =>
 export function keepTake(segment: SegmentJson, copy: string, made: string, commit: string | null): SegmentJson | null {
 	const before = takesOf(segment, made);
 	if (segment.part !== undefined || before.some((take) => take.id === copy)) return null;
-	return {
-		...segment,
-		takes: before.flatMap((take): TakeJson[] => take.use
-			? [kept({ ...labelOf(take), id: copy }, lookOf(segment), commit), { id: take.id, name: nextName(before), made, use: true }] : [take])
-	};
+	return withTakes(segment, before.flatMap((take): TakeJson[] => take.use
+		? [kept({ ...labelOf(take), id: copy }, lookOf(segment), commit), { id: take.id, name: nextName(before), made, use: true }] : [take]));
 }
 
 /**
@@ -129,7 +136,7 @@ export function addTake(
 	const before = takesOf(segment, today);
 	if (segment.part !== undefined || before.some((take) => take.id === added.id)) return null;
 	const { id, made, commit } = added;
-	return { ...segment, takes: [...before, kept({ id, name: nextName(before), made }, lookOf(look), commit)] };
+	return withTakes(segment, [...before, kept({ id, name: nextName(before), made }, lookOf(look), commit)]);
 }
 
 /** 이름과 메모를 바꾼다. 빈 이름은 바꾸지 않은 것으로 보고, 빈 메모는 열쇠를 지운다. 줄을 바꾼 이름은 한 줄로 잇는다. 그런 버전이 없으면 null 이다 */
@@ -145,19 +152,19 @@ export function labelTake(segment: SegmentJson, id: string, label: { name?: stri
 	};
 }
 
-/** 쓰지 않는 버전을 지운다. 하나만 남으면 버전이 없는 구간으로 돌아간다. 쓰는 버전이거나 그런 버전이 없으면 null 이다 */
+/** 쓰지 않는 버전을 지운다. 하나만 남으면 목록이 없는 구간으로 돌아간다. 쓰는 버전이거나 그런 버전이 없으면 null 이다 */
 export function removeTake(segment: SegmentJson, id: string): SegmentJson | null {
 	const { takes } = segment;
 	const take = takes?.find((row) => row.id === id);
 	if (!takes || !take || take.use) return null;
-	const rest = takes.filter((row) => row !== take);
-	return written({ ...segment, takes: rest.length > 1 ? rest : undefined });
+	return withTakes(segment, takes.filter((row) => row !== take));
 }
 
 /** 발표·발표자 보기·PDF·오프라인 파일처럼 밖으로 나가는 덱. 쓰지 않는 버전의 글과 노트를 남기지 않는다 */
 export function withoutTakes(deck: DeckJson): DeckJson {
-	if (!deck.segments.some(({ takes }) => takes)) return deck;
-	return { ...deck, segments: deck.segments.map((segment) => (segment.takes ? written({ ...segment, takes: undefined }) : segment)) };
+	const plain = ({ take, takes }: SegmentJson) => take === undefined && !takes;
+	if (deck.segments.every(plain)) return deck;
+	return { ...deck, segments: deck.segments.map((row) => (plain(row) ? row : written({ ...row, take: undefined, takes: undefined }))) };
 }
 
 /** 그 버전을 짝과 함께 끼운 덱. 저장하지 않고 그려서 견줄 때 쓰므로 나머지 버전은 뗀다 */

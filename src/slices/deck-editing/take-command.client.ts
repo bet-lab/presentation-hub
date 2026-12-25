@@ -11,7 +11,7 @@ import type { DeckJson, LookJson, SegmentJson, TakeJson } from './format.wire.ts
 import type { SceneMetaListJson } from './ports.ts';
 import { refused, rewritten, wrong, type DeckText, type Refused } from './segment-command.client.ts';
 import { segmentTitle } from './segment-title.wire.ts';
-import { addTake, isPinned, keepTake, labelTake, lookOf, partnersOf, removeTake, useTakes } from './takes.client.ts';
+import { addTake, isPinned, keepTake, labelTake, lookOf, partnersOf, removeTake, usedId, useTakes } from './takes.client.ts';
 
 /** 장면 이름과, 묶이지 않은 이름의 코드가 있던 커밋. at 이 없으면 작업 사본의 지금 코드다 */
 type Drawn = { scene: string; at?: string };
@@ -190,7 +190,7 @@ export async function keepSegmentTakes(
 		const at = await commitFor([segment], code);
 		if (!at.ok) return at;
 		const kept = freshId();
-		const own = segment.takes?.find(({ use }) => use)?.id ?? segment.id;
+		const own = usedId(segment);
 		const keeping = keepTake(segment, kept, today, at.commit);
 		const next = keeping && labelTake(keeping, own, label);
 		if (!next) return wrong(deck.id);
@@ -253,7 +253,7 @@ export async function addSegmentTakes(
 		const adding = addTake(segment, look, { id: added, made: old.made, commit: old.commit }, today);
 		const next = adding && labelTake(adding, added, label);
 		if (!next) return wrong(deck.id);
-		return { ok: true, next, row: { added: lastOf(next, place, added), first: segment.takes ? null : lastOf(next, place, segment.id) } };
+		return { ok: true, next, row: { added: lastOf(next, place, added), first: segment.takes ? null : lastOf(next, place, usedId(segment)) } };
 	});
 	if (!all.ok) return all;
 	const rows = all.rows.map(({ row }): Adding => row);

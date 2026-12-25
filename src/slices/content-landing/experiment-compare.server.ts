@@ -112,10 +112,10 @@ const themeOf = (path: string) => /^themes\/([^/]+)\//.exec(path)?.slice(1) ?? [
 /** 구간의 그림을 정하는 파일이다. */
 const drawn = (path: string) => !!deckId(path) || /^(?:scenes|themes)\//.test(path);
 
-/** 줄로 합쳐 보고, 그 커밋에서 바뀐 파일을 읽는다. 합칠 수 없으면 충돌한 파일의 이름이다. 어긋나게 합쳐진 구간은 mismatched가 더 엄하게 가린다. */
+/** 줄로 합쳐 보고, 그 커밋에서 바뀐 파일과 반영이 어긋났다고 거절할 덱을 읽는다. 합칠 수 없으면 충돌한 파일의 이름이다. */
 async function tryMerge(root: string, base: string, { live, head }: Commits) {
 	const merged = await mergeCommits({ root, ours: live, theirs: head, decks: 'lines' });
-	if (merged.commit !== null) return changesOf(root, base, merged.commit);
+	if (merged.commit !== null) return { changes: await changesOf(root, base, merged.commit), strays: merged.strays ?? [] };
 	return merged.problem === 'merge' ? merged.paths : [];
 }
 
@@ -138,7 +138,8 @@ export async function compareCommits(
 		changesOf(root, base, commits.head), changesOf(root, base, commits.live), trial && forked ? tryMerge(root, base, commits) : null
 	]);
 	const failed = Array.isArray(tried);
-	const merged = failed ? null : tried ?? (base === commits.live ? ours : base === commits.head ? theirs : null);
+	const merged = failed ? null : tried?.changes ?? (base === commits.live ? ours : base === commits.head ? theirs : null);
+	const judged = new Map(failed ? [] : tried?.strays.map(({ path, segments }) => [path, segments]));
 	const split = differing(ours, theirs);
 	/** 합치면 라이브에서 달라지는 경로와 실험에서 달라지는 경로다. */
 	const [changed, lacking] = merged
@@ -147,7 +148,10 @@ export async function compareCommits(
 	const both = new Set(lacking);
 	const mixed = new Set(merged ? changed.filter((path) => both.has(path)) : []);
 	// 이름을 바꾼 파일에는 Git이 다른 쪽의 변경을 이어 붙인다. 한쪽만 바꾼 파일인데 합치면 어느 쪽과도 다르다.
-	const broken = new Set(failed ? tried : [...mixed].filter((path) => drawn(path) && !(ours.has(path) && theirs.has(path))));
+	const broken = new Set(failed ? tried : [
+		...[...mixed].filter((path) => drawn(path) && !(ours.has(path) && theirs.has(path))),
+		...[...judged].flatMap(([path, segments]) => segments.length ? [] : [path])
+	]);
 
 	const sources = [...new Set([...changed, ...lacking])].filter((path) => path.startsWith('scenes/'));
 	const owners = await use(sources);
@@ -184,7 +188,8 @@ export async function compareCommits(
 			if (known && made && deckChange({ ...deck, next: made }, touched, ports.difference)) broken.add(path);
 			else if (!changed.includes(path)) continue;
 		}
-		const stray = known && !unreadable ? mismatched(deck, made) : new Set<string>();
+		// 쓰지 않는 버전만 엇갈린 구간은 보이는 모습이 라이브 그대로라 mismatched가 고르지 않는다. 반영이 거절할 것이므로 함께 막는다.
+		const stray = known && !unreadable ? mismatched(deck, made).union(new Set(judged.get(path))) : new Set<string>();
 		const found = deckChange(deck, touched, ports.difference, stray);
 		if (!found) continue;
 		decks.push(found);

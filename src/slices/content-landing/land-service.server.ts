@@ -52,17 +52,16 @@ export async function landRequest(request: Request, localOrigin?: string): Promi
 /** 응답 한 번에 이름을 적는 파일 수의 한도. */
 const NAMED_FILES = 20;
 
-/** 합칠 수 없는 파일과 까닭이다. 어긋나게 합쳐진 덱은 Git에서 충돌로 보이지 않으므로, 직접 합치는 사람에게 그것까지 알린다. */
+/** 합칠 수 없는 파일과 까닭이다. 어긋나게 합쳐진 덱은 Git에서 충돌로 보이지 않으므로 먼저 적고, 직접 합치는 사람에게 그것까지 알린다. */
 function conflictLines({ paths, strays }: NonNullable<LandReport['conflicts']>, managed: boolean): string[] {
-	const named = paths.slice(0, NAMED_FILES).map((path) => {
-		const stray = strays.find((row) => row.path === path);
-		if (!stray) return path;
-		const where = stray.segments.length ? '구간 ' + stray.segments.join(', ') + ' · ' : '';
-		return path + ' · ' + where + '줄로 합치면 고친 것이 다른 버전이나 다른 구간에 들어갑니다.';
-	});
+	const silent = strays.map(({ path, segments }) => path + ' · ' + (segments.length
+		? '구간 ' + segments.join(', ') + ' · 줄로 합치면 고친 것이 다른 버전이나 다른 구간에 들어갑니다.'
+		: '줄로 합치면 고친 것이 제자리에 있는지 확인할 수 없습니다.'));
+	const all = [...silent, ...paths.filter((path) => strays.every((row) => row.path !== path))];
 	return [
-		...named, ...(paths.length > named.length ? [`외 ${paths.length - named.length}개`] : []),
-		...(strays.length && !managed ? ['위 덱은 git merge에서 충돌로 나오지 않습니다. 합친 뒤 고친 것이 제 버전과 제 구간에 있는지 보고 옮기세요.'] : [])
+		...all.slice(0, NAMED_FILES), ...(all.length > NAMED_FILES ? [`외 ${all.length - NAMED_FILES}개`] : []),
+		...(strays.length && !managed
+			? ['까닭을 적은 덱에서는 git merge가 그 자리를 충돌로 표시하지 않습니다. 합친 뒤 고친 것이 제 버전과 제 구간에 있는지 보고 옮기세요.'] : [])
 	];
 }
 

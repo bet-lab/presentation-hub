@@ -406,6 +406,30 @@ describe('승인', () => {
 		expect(shown(await git('show', 'HEAD:' + path))).toBe(titled('실험 2'));
 	}, 60_000);
 
+	it('공통 조상이 둘이고 그 둘이 같은 줄을 다르게 고쳤으면, 고친 자리를 견줄 덱이 없으므로 반영처럼 막는다', async () => {
+		const { edit, changes, post, git, trial, tip, commitLive, put, work } = await openChanges();
+		const titled = (...titles: string[]) => format(deck(...['a', 'b', 'c'].map((id, at) => segment(id, titles[at]))));
+		await edit({ [path]: titled('실험 1', 'b', 'c') });
+		const first = await tip();
+		await commitLive({ [path]: titled('라이브 1', 'b', 'c') });
+		const live = await tip(git);
+		// 두 쪽이 서로를 합치고 충돌을 같은 글로 푼 뒤에는 다른 구간만 고친다.
+		await git('merge', '-q', '--no-ff', '--no-commit', first).catch(() => '');
+		await commitLive({ [path]: titled('함께 정함', 'b', 'c') });
+		await trial('merge', '-q', '--no-ff', '--no-commit', live).catch(() => '');
+		await put(work, { [path]: titled('함께 정함', 'b', 'c') });
+		await trial('add', '-A');
+		await trial('commit', '-qm', '따라잡기');
+		await commitLive({ [path]: titled('함께 정함', 'b', '라이브 2') });
+		await edit({ [path]: titled('함께 정함', '실험 2', 'c') });
+		expect((await git('merge-base', '--all', 'main', name)).trim().split('\n')).toHaveLength(2);
+		const body = await changes();
+		expect(codes(body)).toEqual(['conflict']);
+		expect(body.blocks[0].message).toContain('(' + path + ')');
+		expect((await post('land', body.tag)).status).toBe(409);
+		expect(await tip(git)).toBe(body.live);
+	}, 60_000);
+
 	it('라이브와 공통 커밋이 없으면 따라잡으라고 하지 않고 새 실험으로 옮기라고 한다', async () => {
 		const { edit, changes, post, git, trial, tip } = await openChanges();
 		await edit({ [path]: format(deck(segment('a', '실험'), segment('b'), segment('c'))) });

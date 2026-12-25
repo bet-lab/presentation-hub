@@ -232,14 +232,15 @@ function noteValues(a: ValueSegment, b: ValueSegment) {
 	];
 }
 
-/** 이름표가 그대로인데 까닭이 버전이면 쓰지 않는 버전의 내용이 달라진 것이다. */
+/** 이름표가 그대로인데 까닭이 버전이면 쓰지 않는 버전의 내용이 달라진 것이다. 양쪽에 목록이 없으면 하나만 남긴 버전이 서로 다른 것이다. */
 function takeValues({ takes: a = [] }: ValueSegment, { takes: b = [] }: ValueSegment, edited: boolean): ChangedValue[] {
 	const used = (takes: readonly Take[]) => takes.find(({ use }) => use);
 	const names = (takes: readonly Take[]) => takes.map(({ name }) => name).join(', ');
 	const found = [
 		...row('쓰는 버전', used(a)?.id, used(b)?.id, used(a)?.name ?? '', used(b)?.name ?? '', '버전'), ...row('버전', names(a), names(b), names(a), names(b))
 	];
-	return found.length || !edited ? found : [{ label: '쓰지 않는 버전', before: '이전 내용', after: '새 내용' }];
+	if (found.length || !edited) return found;
+	return [a.length ? { label: '쓰지 않는 버전', before: '이전 내용', after: '새 내용' } : { label: '쓰는 버전', before: '이전 버전', after: '새 버전' }];
 }
 
 /** settings는 서버가 달라졌다고 한 덱 설정이다. */

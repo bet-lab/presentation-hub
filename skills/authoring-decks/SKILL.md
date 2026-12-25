@@ -85,7 +85,7 @@ hub deck segment cp forum method result --to seminar --after opening
 
 ## Offer versions of a slide
 
-A segment can hold several versions of itself in `takes`. The one in use sits in the segment's own fields, and its entry in `takes` has `"use": true` and no content. Edit only the segment's own fields and change `takes` with `hub deck take`. Presentations and exports show only the version in use. A person swaps versions in the browser editor.
+A segment can hold several versions of itself in `takes`. The one in use sits in the segment's own fields, and its entry in `takes` has `"use": true` and no content. Edit only the segment's own fields and change `takes` with `hub deck take`. When a deletion leaves one version, `takes` disappears and the segment may keep that version's ID in `take`. Leave `take` as it is. Presentations and exports show only the version in use. A person swaps versions in the browser editor.
 
 When the request is for alternatives, keep the current version and add yours beside it.
 

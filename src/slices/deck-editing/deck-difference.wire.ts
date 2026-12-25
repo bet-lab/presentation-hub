@@ -2,7 +2,7 @@
 import { canonical } from './edit.values.ts';
 
 /** DeckJson을 그대로 받는다. wire 파일은 같은 슬라이스의 wire를 import할 수 없어 견주는 데 쓰는 칸만 적는다 */
-type Segment = { id: string; takes?: unknown };
+type Segment = { id: string; take?: unknown; takes?: unknown };
 type Deck = { segments: readonly Segment[] };
 
 export type DeckSetting = 'title' | 'canvas' | 'theme' | 'derivedFrom' | 'pageFrame' | 'type';
@@ -23,7 +23,8 @@ export const settingNames = (settings: readonly DeckSetting[], by: string) => se
 const LINES = 5;
 
 /** 버전을 뗀 나머지. 화면에 보이는 것은 이 안에 다 있다 */
-const lookOnly = (segment: Segment) => canonical({ ...segment, takes: undefined });
+const lookOnly = (segment: Segment) => canonical({ ...segment, take: undefined, takes: undefined });
+const takesOnly = ({ take, takes }: Segment) => canonical({ take, takes });
 
 const longer = (kept: number[], run: number[]) => (run.length > kept.length ? run : kept);
 
@@ -44,7 +45,7 @@ export function deckDifference(before: Deck | null, after: Deck): DeckDifference
 		const from = old.get(segment.id);
 		if (!from) return [];
 		const look = lookOnly(from.segment) !== lookOnly(segment);
-		const takes = canonical(from.segment.takes) !== canonical(segment.takes);
+		const takes = takesOnly(from.segment) !== takesOnly(segment);
 		return [{ id: segment.id, at: from.at, changed: look || takes, look, takes }];
 	});
 	const moved = outOfOrder(stayed.map(({ at }) => at));

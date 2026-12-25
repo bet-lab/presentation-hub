@@ -75,8 +75,11 @@ export type KeptTakeJson = TakeLabelJson & LookJson & { at?: string; use?: never
 /** 화면에서는 「버전」이라고 부른다 */
 export type TakeJson = UsedTakeJson | KeptTakeJson;
 
-/** takes 는 둘 이상이고 그 가운데 하나만 쓴다. part 가 있는 구간에는 두지 않는다 */
-export type SegmentJson = LookJson & { id: string; part?: string; takes?: TakeJson[] };
+/**
+ * takes 는 둘 이상이고 그 가운데 하나만 쓴다. part 가 있는 구간에는 두지 않는다.
+ * take 는 takes 가 없는 구간이 쓰는 버전의 id 다. 적지 않으면 구간의 id 가 곧 그 id 다
+ */
+export type SegmentJson = LookJson & { id: string; part?: string; take?: string; takes?: TakeJson[] };
 
 /** 덱 파일 하나(decks/<id>/deck.json). 지금 판이다 */
 export type DeckJson = {
@@ -150,7 +153,7 @@ const takeOut = (take: TakeJson) =>
 	]);
 
 const segmentOut = (segment: SegmentJson) =>
-	ordered([['id', segment.id], ...lookOut(segment, { part: segment.part }), ['takes', segment.takes?.map(takeOut)]]);
+	ordered([['id', segment.id], ...lookOut(segment, { part: segment.part }), ['take', segment.take], ['takes', segment.takes?.map(takeOut)]]);
 
 /**
  * 덱을 파일에 쓸 글로 바꾼다. props 와 params 안의 열쇠 차례는 받은 그대로 둔다.

@@ -150,6 +150,9 @@ describe('내용 밖의 까닭', () => {
 		expect(values({}, takes('b'))).toEqual([{ label: '쓰는 버전', before: null, after: '버전 2' }, { label: '버전', before: null, after: '버전 1, 버전 2' }]);
 		expect(values(takes('a'), takes('b'))).toEqual([{ label: '쓰는 버전', before: '버전 1', after: '버전 2' }]);
 		expect(values(takes('a'), takes('a'))).toEqual([{ label: '쓰지 않는 버전', before: '이전 내용', after: '새 내용' }]);
+		const alone = { number: 1, segment: segment() };
+		expect(changedValues({ moved: false, both: false, causes: withTakes, now: alone, next: alone }, scenes, names))
+			.toEqual([{ label: '쓰는 버전', before: '이전 버전', after: '새 버전' }]);
 	});
 
 	it('까닭이 버전이 아니면 양쪽에서 고친 구간에도 쓰지 않는 버전의 내용이 달라졌다고 적지 않는다', () => {
