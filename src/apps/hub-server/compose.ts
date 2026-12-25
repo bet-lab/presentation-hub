@@ -176,6 +176,8 @@ export type HubApp = {
 	 * 세대가 없으면 장면 메타는 빈 목록이다(sceneMetasOf 가 정한다)
 	 */
 	decks(): Promise<LiveListJson>;
+	/** 라이브가 구워 둔 덱의 HTML 파일(/decks/<id>/offline). 작업 공간의 덱은 굽지 않아 주소가 없다 */
+	offline(id: string): Promise<Response>;
 	/** 빌드 알림(SSE). 붙자마자 그때의 상태부터 보낸다 */
 	events(): Response;
 	/** 세대의 파일. 라이브와 작업 공간이 같은 캐시에 만든 세대를 id 로 찾는다 */
@@ -412,6 +414,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 			presenter({ contentRoot, generations, id, shelf, base: liveDeckBase(id) },
 				async (generation, deck) => ({ ...await input(generation, deck), cards }))),
 		decks: () => live.read((active) => active.decks()),
+		offline: (id) => live.read((active) => active.offline(id)),
 		events: () => notifier.subscribe(live.read((active) => active.greeting(), () => [])),
 		file: (generation, path) => serveGenerationFile(cacheDir, generation, path),
 		media: async (sha, range) => {

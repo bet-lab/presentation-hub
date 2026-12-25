@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { error } from '@sveltejs/kit';
 import { createBakeQueue, type BakeJob } from './bake-queue.server.ts';
-import { publicationStamp } from './bake-store.server.ts';
+import { publicationStamp, publishedHtml } from './bake-store.server.ts';
 import { deckStamp, watchBakeInputs, type BakeChangeJson } from './bake-watch.server.ts';
 import { buildEventOf, buildNotice, greeting, sceneMetasOf, type BuildNoticeJson, type BuiltGenerationJson, type DeckIssueJson, type DerivedMediaJson, type GenerationsJson, type SceneMetaListJson, type SourcePinJson } from './generation.wire.ts';
 import { inputOf, mediaStamp, type OpenedInput, readLiveInput, renderKey, type InputPorts, type LiveInput } from './live-input.server.ts';
@@ -11,6 +11,7 @@ import { readLiveSource } from './source-check.server.ts';
 import type { WatchMode } from './tree-watch.server.ts';
 import { rememberGeneration } from './generation-use.server.ts';
 import { withPreparedGeneration } from './validated-generation.server.ts';
+import { offlineFile, plainText } from './serve.server.ts';
 import { createGenerationWatch } from './watch.server.ts';
 
 type List = {
@@ -455,8 +456,44 @@ export function createLiveBakes(o: Options) {
 		}
 	}
 
+	async function decks(): Promise<LiveListJson> {
+		await initial;
+		return read(async (current) => {
+			const list = await o.list(sceneMetasOf(current));
+			// 새 덱을 감시보다 먼저 읽었을 수 있다. 목록은 서명까지만 기다리고 굽기나 브라우저를 기다리지 않는다.
+			await Promise.all(list.decks.map(({ id }) => {
+				const entry = entries.get(id);
+				if (!entry) return reading.get(id) ?? refresh(id);
+				if (!reading.has(id) && entry.stamp !== deckStamp(contentRoot, id)) return refresh(id);
+			}));
+			checkPublications();
+			return {
+				generation: current.generation?.manifest.id ?? null, revision, unreadable: list.unreadable,
+				decks: list.decks.map((deck) => {
+					const entry = entries.get(deck.id);
+					const bake = entry?.status ?? checking(deck.id);
+					const message = entry?.lockWarning;
+					const warnings = message ? [...deck.warnings, { rule: 'bake-lock', path: '', message }] : deck.warnings;
+					return { ...deck, warnings, bake };
+				})
+			};
+		});
+	}
+
 	return {
-		generations, read, publishValidated,
+		generations, read, publishValidated, decks,
+		/**
+		 * 구워 둔 HTML 파일을 내려준다. id 는 목록에 있는 덱의 이름과 같을 때만 쓴다. 판정이 지금 덱의 것이고 허브와 같은 화면으로
+		 * 구웠을 때만 그 판정의 파일을 준다.
+		 */
+		async offline(id: string): Promise<Response> {
+			const bake = (await decks()).decks.find((deck) => deck.id === id)?.bake;
+			if (!bake) return plainText(404, '덱을 찾을 수 없습니다.');
+			const publication = entries.get(id)?.publication;
+			const good = bake.state === 'ready' || bake.state === 'placeholder';
+			const file = good && publication ? publishedHtml(o, id, publication.stamp) : null;
+			return file ? offlineFile(id, file) : plainText(409, '받을 수 있는 파일이 없습니다. 덱 목록에서 상태를 확인해 주세요.');
+		},
 		/** 여는 동안 다음 세대가 나와도 문서에 실제로 실은 세대와 덱, 파생본 표의 판을 돌려준다. */
 		async documentInput(current: GenerationsJson, deck: OpenedInput): Promise<{ input?: string; derived: DerivedMediaJson }> {
 			if (!current.generation || !deck.opened.ok || closed) return { derived: [] };
@@ -466,29 +503,6 @@ export function createLiveBakes(o: Options) {
 		greeting: async () => {
 			await generations.current();
 			return [...greeting(stage.snapshot()), notice()];
-		},
-		async decks(): Promise<LiveListJson> {
-			await initial;
-			return read(async (current) => {
-				const list = await o.list(sceneMetasOf(current));
-				// 새 덱을 감시보다 먼저 읽었을 수 있다. 목록은 서명까지만 기다리고 굽기나 브라우저를 기다리지 않는다.
-				await Promise.all(list.decks.map(({ id }) => {
-					const entry = entries.get(id);
-					if (!entry) return reading.get(id) ?? refresh(id);
-					if (!reading.has(id) && entry.stamp !== deckStamp(contentRoot, id)) return refresh(id);
-				}));
-				checkPublications();
-				return {
-					generation: current.generation?.manifest.id ?? null, revision, unreadable: list.unreadable,
-					decks: list.decks.map((deck) => {
-						const entry = entries.get(deck.id);
-						const bake = entry?.status ?? checking(deck.id);
-						const message = entry?.lockWarning;
-						const warnings = message ? [...deck.warnings, { rule: 'bake-lock', path: '', message }] : deck.warnings;
-						return { ...deck, warnings, bake };
-					})
-				};
-			});
 		},
 		close() {
 			return closing ??= (async () => {

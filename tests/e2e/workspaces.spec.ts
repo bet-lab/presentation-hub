@@ -376,6 +376,8 @@ test('작업 공간의 덱 목록에서 발표는 새 창에, 편집기는 현�
 	await expect(presenter.getByRole('heading', { name: LIVE_TITLE })).toHaveCount(0);
 	await expect(page).toHaveURL(`${site.hub.url}/w/draft/decks`, { timeout: WAIT });
 	await presenter.close();
+	// 작업 공간의 덱은 굽지 않아 받을 파일이 없다. 고칠 수도 없는 사본이라 메뉴가 꺼져 있다
+	await expect(card(page, 'demo').locator('[data-deck-menu]')).toBeDisabled();
 	const title = card(page, 'demo').getByTestId('deck-edit');
 	await expect(title).toHaveAttribute('href', '/w/draft/decks/demo/edit');
 	await title.click();

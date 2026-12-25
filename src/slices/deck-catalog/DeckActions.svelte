@@ -4,12 +4,14 @@
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as DropdownMenu from '$hub-ui/ui/dropdown-menu/index.ts';
 
-	let { id, tag, name, presentUrl, duplicate, remove }: {
+	let { id, tag, name, presentUrl, offline, duplicate, remove }: {
 		id: string;
 		/** 목록이 본 판의 태그. 없으면 무엇을 지우는지 확인할 수 없어 「삭제」를 두지 않는다 */
 		tag?: string;
 		name: string;
 		presentUrl(id: string): string;
+		/** 구워 둔 파일을 받는 창을 연다. 작업 공간의 덱은 굽지 않아 없다 */
+		offline?: (id: string, opener: HTMLElement) => void;
 		duplicate?: (id: string, opener: HTMLElement) => void;
 		remove?: (id: string, name: string, etag: string, menu: HTMLElement) => void;
 	} = $props();
@@ -32,13 +34,16 @@
 		<DropdownMenu.Trigger>
 			{#snippet child({ props })}
 				<Button {...props} bind:ref={menu} variant="ghost" size="icon-sm" class="text-muted-foreground {TOUCH}"
-					disabled={!duplicate && !remove} aria-label={name + ' 메뉴'} data-deck-menu={id}>
+					disabled={!offline && !duplicate && !remove} aria-label={name + ' 메뉴'} data-deck-menu={id}>
 					<EllipsisIcon aria-hidden="true" />
 				</Button>
 			{/snippet}
 		</DropdownMenu.Trigger>
-		<DropdownMenu.Content align="end" class="w-32 outline-none" onCloseAutoFocus={(event) => { if (picked) event.preventDefault(); }}>
+		<DropdownMenu.Content align="end" class="w-44 outline-none" onCloseAutoFocus={(event) => { if (picked) event.preventDefault(); }}>
 			<DropdownMenu.Item class={TOUCH} disabled={!duplicate} onSelect={() => pick((opener) => duplicate?.(id, opener))}>복제</DropdownMenu.Item>
+			{#if offline}
+				<DropdownMenu.Item class={TOUCH} onSelect={() => pick((opener) => offline(id, opener))}>오프라인 파일 받기</DropdownMenu.Item>
+			{/if}
 			{#if tag}
 				<DropdownMenu.Separator />
 				<DropdownMenu.Item class={TOUCH} variant="destructive" disabled={!remove}

@@ -70,6 +70,16 @@ export const plainText = (status: number, text: string): Response =>
 		headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }
 	});
 
+/** 구워 둔 HTML 파일을 내려받는 답. 허브의 주소에서 문서로 열리지 않게 종류를 적지 않는다. */
+export const offlineFile = (id: string, { body, size }: { body: ReadableStream<Uint8Array>; size: number }): Response =>
+	new Response(body, {
+		headers: {
+			'content-type': 'application/octet-stream', 'content-length': String(size),
+			'content-disposition': `attachment; filename="${id}.html"`,
+			'cache-control': 'no-store', 'x-content-type-options': 'nosniff'
+		}
+	});
+
 /** 발표 문서를 먼저 열고 나중에 요청하는 장면이나 글꼴도 같은 판에서 읽는다. */
 async function keepDocument(dir: string, id: string) {
 	const cache = dirname(dirname(dir));

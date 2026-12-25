@@ -240,6 +240,8 @@ test('키보드만으로 사이드바 → 페이지 → 동작 → 대화창 열
 		await page.keyboard.press(tabKey(page));
 		await expect(title).toBeFocused();
 		await page.keyboard.press(tabKey(page));
+		await expect(card.locator('[data-deck-menu]')).toBeFocused();
+		await page.keyboard.press(tabKey(page));
 		await expect(present).toBeFocused();
 		const opened = context.waitForEvent('page');
 		await page.keyboard.press('Enter');
@@ -250,6 +252,7 @@ test('키보드만으로 사이드바 → 페이지 → 동작 → 대화창 열
 		await presenter.close();
 		await expect(page).toHaveURL(/\/decks\?q=/);
 		await expect(present).toBeFocused();
+		await page.keyboard.press(tabKey(page, true));
 		await page.keyboard.press(tabKey(page, true));
 		await expect(title).toBeFocused();
 		await page.keyboard.press('Enter');

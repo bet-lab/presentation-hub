@@ -20,13 +20,14 @@
 
 	let {
 		list,
-		presentUrl, workspace, duplicate, remove,
+		presentUrl, workspace, offline, duplicate, remove,
 		thumbnailUrl,
 		covered
 	}: {
 		list: DeckListJson;
 		presentUrl: (id: string) => string;
 		workspace?: string;
+		offline?: (id: string, opener: HTMLElement) => void;
 		duplicate?: (id: string, opener: HTMLElement) => void;
 		remove?: (id: string, name: string, etag: string, menu: HTMLElement) => void;
 		thumbnailUrl: (id: string, input: string | undefined, turn: number) => string;
@@ -90,7 +91,7 @@
 							<span class="min-w-0 truncate font-mono" title={deck.theme}>{deck.theme}</span>
 							<span class="shrink-0 tabular-nums">구간 {deck.segmentCount}개</span>
 						</p>
-						<DeckActions id={deck.id} tag={deck.tag} {name} {presentUrl} {duplicate} {remove} />
+						<DeckActions id={deck.id} tag={deck.tag} {name} {presentUrl} {offline} {duplicate} {remove} />
 					</div>
 				</div>
 			</li>

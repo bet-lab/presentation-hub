@@ -19,13 +19,14 @@
 	import type { DeckSort } from './list-view.values.ts';
 	import { canvasText, deckName, type DeckListJson } from './list.wire.ts';
 
-	let { list, sort, onsort, presentUrl, workspace, duplicate, remove }: {
+	let { list, sort, onsort, presentUrl, workspace, offline, duplicate, remove }: {
 		/** 이미 sort의 차례대로 놓인 목록 */
 		list: DeckListJson;
 		sort: DeckSort;
 		onsort(sort: DeckSort): void;
 		presentUrl(id: string): string;
 		workspace?: string;
+		offline?: (id: string, opener: HTMLElement) => void;
 		duplicate?: (id: string, opener: HTMLElement) => void;
 		remove?: (id: string, name: string, etag: string, menu: HTMLElement) => void;
 	} = $props();
@@ -100,7 +101,7 @@
 						</Table.Cell>
 					{/if}
 					<Table.Cell class="{CELL} {LAST}">
-						<DeckActions id={deck.id} tag={deck.tag} {name} {presentUrl} {duplicate} {remove} />
+						<DeckActions id={deck.id} tag={deck.tag} {name} {presentUrl} {offline} {duplicate} {remove} />
 					</Table.Cell>
 				</Table.Row>
 			{/each}

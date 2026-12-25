@@ -38,6 +38,7 @@
 		openList: () => goto(resolve('/(hub)/(live)/decks'))
 	}}
 	presentUrl={(id) => resolve('/decks/[id]/present', { id })}
+	offlineUrl={(id) => resolve('/decks/[id]/offline', { id })}
 	firstThumbnail={(id) => resolve('/decks/[id]/thumbnails/[stop]', { stop: '0', id })}
 	{view}
 	rememberedForm={data.form}

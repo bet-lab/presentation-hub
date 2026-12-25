@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { expect, test, type Locator, type Page, type Request } from '@playwright/test';
 import sharp from 'sharp';
 import { copyExampleContent } from '../helpers/build.ts';
-import { deckMenu } from '../helpers/deck-menu.ts';
+import { deckMenu, deckMenuItem } from '../helpers/deck-menu.ts';
 import { putDeck } from '../helpers/decks.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
 
@@ -127,7 +127,14 @@ for (const form of ['카드', '표']) {
 		const item = form === '표' ? row(page, 'demo') : card(page, 'demo');
 		await expectDeckLinks(item, 'demo');
 		await expect(page.getByRole('button', { name: '새 덱' })).toBeDisabled();
-		await expect(deckMenu(item, DEMO_TITLE)).toBeDisabled();
+		// 읽기 전용이어도 파일은 받을 수 있다
+		await deckMenu(item, DEMO_TITLE).click();
+		for (const [name, disabled] of [['복제', 'true'], ['오프라인 파일 받기', null], ['삭제', 'true']] as const) {
+			const entry = page.getByRole('menuitem', { name, exact: true });
+			if (disabled) await expect(entry).toHaveAttribute('aria-disabled', disabled);
+			else await expect(entry).not.toHaveAttribute('aria-disabled', 'true');
+		}
+		await page.keyboard.press('Escape');
 		const title = item.getByTestId('deck-edit');
 		await expect(title).toHaveText(DEMO_TITLE);
 		await expect(title).toHaveAccessibleName(DEMO_TITLE);
@@ -450,6 +457,37 @@ test('편집기에서 뒤로 돌아오면 목록을 새로 받기 전에도 보�
 	release();
 	await expect(card(page, 'copy-0')).toContainText('고친 덱 0');
 	expect(await scrolled()).toBe(left);
+});
+
+test('받을 수 있는 오프라인 파일이 없으면 이유를 말하고, 있으면 노트가 들어 있음을 알린다', async ({ page }) => {
+	let state = 'checking';
+	await page.route('**/decks.json', async (route) => {
+		const response = await route.fetch();
+		const list = (await response.json()) as { decks: { id: string; bake: object }[] };
+		const decks = list.decks.map((deck) => ({ ...deck, bake: { input: 'a', state, different: [] } }));
+		await route.fulfill({ response, json: { ...list, decks } });
+	});
+	const dialog = page.getByRole('dialog', { name: '오프라인 파일 받기' });
+	const get = dialog.getByRole('link', { name: '받기', exact: true });
+	for (const [next, text] of [
+		['checking', '파일을 만들고 검사하는 중입니다.'], ['failed', '검사에 실패해 받을 수 있는 파일이 없습니다.'],
+		['empty', '구간이 없어 만든 파일이 없습니다.'], ['placeholder', '자리 표시가 남은 구간도 그대로 들어 있습니다.'], ['ready', '']
+	] as const) {
+		state = next;
+		await openDecks(page, '/decks', 'demo');
+		await (await deckMenuItem(page, DEMO_TITLE, '오프라인 파일 받기', card(page, 'demo'))).click();
+		await expect(dialog).toContainText('발표자 노트도 파일에 함께 들어갑니다.');
+		await expect(dialog.getByTestId('offline-state')).toContainText(text);
+		if (next === 'ready' || next === 'placeholder') {
+			await expect(get).toHaveAttribute('href', '/decks/demo/offline');
+			await expect(get).toHaveAttribute('download', 'demo.html');
+		} else {
+			await expect(get).toHaveCount(0);
+			await expect(dialog.getByRole('button', { name: '받기', exact: true })).toBeDisabled();
+		}
+	}
+	await dialog.getByRole('button', { name: '취소' }).click();
+	await expect(deckMenu(card(page, 'demo'), DEMO_TITLE)).toBeFocused();
 });
 
 test('제목이 길어도 두 줄까지 다 보여 앞부분이 같은 두 덱을 가려낸다', async ({ page }) => {
