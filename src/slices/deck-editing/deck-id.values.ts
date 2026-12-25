@@ -10,6 +10,8 @@ const NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 // 장면 id 와 테마 id 는 변형을 `--` 한 번으로만 붙인다(예: bar-chart--stacked, brand--dark).
 // 세대 빌드가 받는 장면·테마 폴더 이름과 같은 꼴이다
 const SCENE_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*(?:--[a-z0-9]+(?:-[a-z0-9]+)*)?$/;
+// 장면만 커밋에 묶을 수 있다(예: bar-chart@<커밋 40자>). 그 커밋의 장면 코드로 그린다는 뜻이다
+const PINNED_SCENE = /^[a-z0-9]+(?:-[a-z0-9]+)*(?:--[a-z0-9]+(?:-[a-z0-9]+)*)?(?:@[0-9a-f]{40})?$/;
 
 const named = (raw: unknown, pattern: RegExp): raw is string => typeof raw === 'string' && pattern.test(raw);
 const nonEmpty = (raw: unknown): raw is string => typeof raw === 'string' && raw.length > 0;
@@ -63,13 +65,13 @@ export class ThemeId {
 	}
 }
 
-/** 장면 id. scenes/<장면 id>/ 폴더 이름이다 */
+/** 장면 id. scenes/<장면 id>/ 폴더 이름이고, 커밋에 묶은 이름은 그 뒤에 `@<커밋>` 을 붙인다 */
 export class SceneId {
 	declare private readonly nominal: void;
 	private constructor(readonly text: string) {}
 
 	static parse(raw: unknown): SceneId | InvalidValue {
-		return named(raw, SCENE_NAME) ? new SceneId(raw) : new InvalidValue();
+		return named(raw, PINNED_SCENE) ? new SceneId(raw) : new InvalidValue();
 	}
 
 	equals(other: SceneId): boolean {

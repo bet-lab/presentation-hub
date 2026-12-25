@@ -1,15 +1,18 @@
 // 무대의 값. deck 메시지와 테마의 값, 정지 자리와 구간 번호, 쪽 번호와 출처 줄, 글꼴 한도, 실패의 글이다.
-import { InvalidValue, SCENE_ID } from './scene-input.values.ts';
+import { InvalidValue } from './scene-input.values.ts';
 
 // ---------- deck 메시지와 테마의 값 ----------
 
-/** 테마 id. 세대의 themes/<테마 id>/ 폴더 이름이고 장면 id 와 같은 꼴이다(변형은 `--` 한 번. 예: brand--dark) */
+// 장면 폴더 이름과 같은 꼴이다. 테마는 커밋에 묶지 않는다
+const THEME_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*(?:--[a-z0-9]+(?:-[a-z0-9]+)*)?$/;
+
+/** 테마 id. 세대의 themes/<테마 id>/ 폴더 이름이고 장면 폴더 이름과 같은 꼴이다(변형은 `--` 한 번. 예: brand--dark) */
 export class ThemeName {
 	declare private readonly nominal: void;
 	private constructor(readonly text: string) {}
 
 	static parse(raw: unknown): ThemeName | InvalidValue {
-		return typeof raw === 'string' && SCENE_ID.test(raw) ? new ThemeName(raw) : new InvalidValue();
+		return typeof raw === 'string' && THEME_ID.test(raw) ? new ThemeName(raw) : new InvalidValue();
 	}
 
 	/** 허브가 갖고 모든 세대에 실리는 기본 테마 */
