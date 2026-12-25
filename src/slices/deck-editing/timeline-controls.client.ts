@@ -114,6 +114,13 @@ export function transitionValue(original: TransitionJson | undefined, kind: stri
 	return result;
 }
 
+/** 종류만 바꾼다. 시간과 이징은 지금 값을 따르고, left는 떠난 전환을 떠난 차례로 담아 돌아온 종류의 매개변수를 되살린다. */
+export function switchEntrance(enter: TransitionJson | undefined, kind: string, left: readonly TransitionJson[]) {
+	const timing = enter && enter.kind !== 'cut' ? enter : left.at(-1);
+	const before = left.findLast((item) => item.kind === kind);
+	return transitionValue(before, kind, timing?.dur, timing?.ease);
+}
+
 /** 파일의 enter는 건드리지 않고, 같은 그림의 구간 경고와 실제 합성 결과만 합쳐 표시한다. */
 export function diagnostics(view: EditorView) {
 	const result = view.preview?.result;

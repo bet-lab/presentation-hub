@@ -7,7 +7,7 @@ import type { SceneMetaJson } from './ports.ts';
 import type { PreviewResultJson } from './preview.client.ts';
 import {
 	beatChange, beatRows, diagnostics, droppedValues, insertBeat, movedBeat, replaceBeat, sameLayout,
-	sameSelection, splitAt, timelinePosition, timingWritable, transitionValue
+	sameSelection, splitAt, switchEntrance, timelinePosition, timingWritable, transitionValue
 } from './timeline-controls.client.ts';
 
 const scene: SceneMetaJson = {
@@ -217,5 +217,15 @@ describe('무대 답과 입력의 수명', () => {
 		expect(transitionValue(original, 'cut')).toBeNull();
 		expect(transitionValue(original, 'continue', 100, 'linear')).toEqual({ kind: 'continue', dur: 100, ease: 'linear' });
 		expect(original.dur).toBe(800);
+	});
+
+	it('종류만 바꾸면 시간과 이징을 지키고, 이 자리에서 떠난 종류로 돌아오면 그 종류의 매개변수도 되살린다', () => {
+		const push = { kind: 'push', dur: 700, ease: 'linear', params: { from: 'left' } };
+		const fade = switchEntrance(push, 'fade', []);
+		expect(fade).toEqual({ kind: 'fade', dur: 700, ease: 'linear' });
+		expect(switchEntrance(fade ?? undefined, 'cut', [push])).toBeNull();
+		expect(switchEntrance(undefined, 'zoom', [push, { ...push, dur: 300 }])).toEqual({ kind: 'zoom', dur: 300, ease: 'linear' });
+		expect(switchEntrance({ kind: 'fade', dur: 900 }, 'push', [push])).toEqual({ kind: 'push', dur: 900, params: { from: 'left' } });
+		expect(switchEntrance(undefined, 'fade', [])).toEqual({ kind: 'fade' });
 	});
 });

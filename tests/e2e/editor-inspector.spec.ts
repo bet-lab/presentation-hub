@@ -113,7 +113,7 @@ async function transitionImage(page: Page, opacity: string) {
 	return PNG.sync.read(image).data;
 }
 
-test('전환 훑기를 되감은 그림은 같고 종류와 시간을 함께 적용하면 한 번 저장한다', async ({ page, controls }) => {
+test('전환 훑기를 되감은 그림은 같고 종류를 누르면 시간과 이징을 지킨 채 한 번 저장한다', async ({ page, controls }) => {
 	const original = await controls.open((deck) => {
 		deck.segments[1].enter = { kind: 'morph', dur: 800, ease: 'linear' };
 	});
@@ -136,17 +136,50 @@ test('전환 훑기를 되감은 그림은 같고 종류와 시간을 함께 적
 	for (let i = 0; i < Math.abs(value - 500); i++) await slider.press(value < 500 ? 'ArrowRight' : 'ArrowLeft');
 	expect((await transitionImage(page, '0.5')).equals(start)).toBe(true);
 	await controls.unchanged();
-	await controls.roundTrip('setEnter', async () => {
-		await button(page, '전환 설정').click();
-		await page.getByLabel('전환 종류').click();
-		await page.getByRole('option', { name: '교차', exact: true }).click();
-		await page.getByLabel('전환 시간(ms)').fill('1200');
-		await button(page, '적용').click();
-	}, async (tab, deck, changed) => {
-		expect(deck.segments[1].enter).toEqual(changed ? { kind: 'crossfade', dur: 1200, ease: 'linear' } : original.segments[1].enter);
+	const kind = (tab: Page, name: string) => tab.getByRole('group', { name: '전환 종류' }).getByRole('radio', { name, exact: true });
+	await controls.roundTrip('setEnter', () => kind(page, '교차').click(), async (tab, deck, changed) => {
+		// 종류만 바뀌고 시간과 이징은 그대로다
+		expect(deck.segments[1].enter).toEqual(changed ? { kind: 'crossfade', dur: 800, ease: 'linear' } : original.segments[1].enter);
 		await tab.locator('[data-entry="local-rule"]').click();
-		await expect(tab.locator('[data-scrub]')).toContainText(changed ? '교차' : '모핑으로 연결한 앵커 · heading');
+		await expect(kind(tab, changed ? '교차' : '모핑')).toBeChecked();
+		if (!changed) await expect(tab.locator('[data-scrub]')).toContainText('모핑으로 연결한 앵커 · heading');
 	});
+});
+
+test('종류를 바꿨다 돌아오면 그 종류의 값이 살아나고, 되돌린 시간은 다음에 고른 종류에 남지 않는다', async ({ page, controls }) => {
+	const push = { kind: 'push', dur: 700, params: { from: 'left' } };
+	await controls.open((deck) => {
+		deck.segments[1].enter = push;
+		delete deck.segments[2].enter;
+	});
+	const kinds = page.getByRole('group', { name: '전환 종류' });
+	const kind = (name: string) => kinds.getByRole('radio', { name, exact: true });
+	const undo = button(page, '되돌리기');
+	await page.locator('[data-entry="local-rule"]').click();
+	await controls.save('setEnter', async () => {
+		await kind('페이드').click();
+		await expect(kind('페이드')).toBeChecked();
+	}, async (_, deck) => { expect(deck.segments[1].enter).toEqual({ kind: 'fade', dur: 700 }); });
+	await controls.save('setEnter', () => kind('밀기').click(), async (_, deck) => { expect(deck.segments[1].enter).toEqual(push); });
+
+	// 바로 바꾸기였던 구간에서 시간까지 고친 뒤 모두 되돌린다
+	await page.locator('[data-segment-id]').nth(2).click();
+	await page.locator('[data-look]').click();
+	await kind('페이드').click();
+	await button(page, '전환 설정').click();
+	await page.getByLabel('전환 시간(ms)').fill('3000');
+	await button(page, '적용').click();
+	await expect(page.getByLabel('전환 시간(ms)')).toHaveCount(0);
+	await kind('바로 바꾸기').click();
+	await expect(kind('바로 바꾸기')).toBeChecked();
+	for (const name of ['페이드', '페이드', '바로 바꾸기']) {
+		await undo.click();
+		await expect(kind(name)).toBeChecked();
+	}
+	await kind('확대').click();
+	await expect(kind('확대')).toBeChecked();
+	await button(page, '전환 설정').click();
+	await expect(page.getByLabel('전환 시간(ms)')).toHaveValue('');
 });
 
 test('전환과 멈춤점의 시간을 비우면 기본값으로 저장하고 설정 창을 닫으면 누른 단추로 돌아온다', async ({ page, controls }) => {

@@ -9,7 +9,7 @@
 	import type { EditorPart, EditorView } from './editor.client.ts';
 	import { formatDeck } from './format.wire.ts';
 	import type { PreviewTargetJson } from './preview.client.ts';
-	import { beatChange, droppedValues, entrances, percent, sameSelection, timelinePosition, timingWritable, transitionValue } from './timeline-controls.client.ts';
+	import { beatChange, droppedValues, percent, sameSelection, timelinePosition, timingWritable, transitionValue } from './timeline-controls.client.ts';
 
 	let { view, actions, mode, index = -1, disabled }: EditorPart & {
 		mode: 'beat' | 'segment' | 'transition';
@@ -28,7 +28,6 @@
 	let auto = $state<number | null | undefined>();
 	let trigger = $state<HTMLElement | null>(null);
 	let ease = $state('');
-	let kind = $state('');
 	let scene = $state('');
 	let composing = $state(false);
 	const segment = $derived(source?.segment);
@@ -51,7 +50,6 @@
 		if (!item) return;
 		[first, last] = item.range ?? [0, 1];
 		scene = item.scene;
-		kind = item.enter?.kind ?? 'cut';
 		const timing = mode === 'transition' ? item.enter : item.beats[index];
 		duration = timing?.dur;
 		ease = timing?.ease ?? '';
@@ -86,7 +84,9 @@
 	function timing() {
 		if (!source?.target || !segment || !timingWritable(source)) return;
 		if (mode === 'transition') {
-			const enter = transitionValue(segment.enter, kind, duration, ease);
+			// 종류는 시간축에서 고르고 여기서는 시간과 이징만 바꾼다
+			if (!segment.enter) return;
+			const enter = transitionValue(segment.enter, segment.enter.kind, duration, ease);
 			apply({ kind: 'setEnter', id: segment.id, enter }, source.target);
 		} else if (beat) {
 			const next = { ...beat };
@@ -174,38 +174,20 @@
 			{:else}
 				<form class="grid gap-3" onsubmit={(event) => { event.preventDefault(); timing(); }}
 					oncompositionstart={() => composing = true} oncompositionend={() => composing = false}>
-					{#if mode === 'transition'}
-						<div class="grid gap-1">
-							<span>전환 종류</span>
-							<Select.Root type="single" bind:value={kind}>
-								<Select.Trigger aria-label="전환 종류" class="w-full"><span class="truncate">{entrances.get(kind) ?? kind}</span></Select.Trigger>
-								<Select.Content>
-									{#if segment.enter && !entrances.has(segment.enter.kind)}
-										<Select.Item value={segment.enter.kind} label={segment.enter.kind} />
-									{/if}
-									{#each Array.from(entrances) as [value, label] (value)}
-										<Select.Item {value} {label} />
-									{/each}
-								</Select.Content>
-							</Select.Root>
-						</div>
-					{/if}
-					{#if mode === 'beat' || kind !== 'cut'}
-						<label class="grid gap-1">{mode === 'beat' ? '이동 시간(ms)' : '전환 시간(ms)'}
-							<Input type="number" min="0" step="any" placeholder="기본값" bind:value={duration} />
-						</label>
-						<div class="grid gap-1">
-							<span>이징</span>
-							<Select.Root type="single" value={ease || 'default'} onValueChange={(v) => ease = v === 'default' ? '' : v}>
-								<Select.Trigger aria-label="이징" class="w-full"><span class="truncate">{ease || '기본값'}</span></Select.Trigger>
-								<Select.Content>
-									<Select.Item value="default" label="기본값" />
-									{#if ease && !eases.includes(ease) && ease !== 'default'}<Select.Item value={ease} label={ease} />{/if}
-									{#each eases as value (value)}<Select.Item {value} label={value} />{/each}
-								</Select.Content>
-							</Select.Root>
-						</div>
-					{/if}
+					<label class="grid gap-1">{mode === 'beat' ? '이동 시간(ms)' : '전환 시간(ms)'}
+						<Input type="number" min="0" step="any" placeholder="기본값" bind:value={duration} />
+					</label>
+					<div class="grid gap-1">
+						<span>이징</span>
+						<Select.Root type="single" value={ease || 'default'} onValueChange={(v) => ease = v === 'default' ? '' : v}>
+							<Select.Trigger aria-label="이징" class="w-full"><span class="truncate">{ease || '기본값'}</span></Select.Trigger>
+							<Select.Content>
+								<Select.Item value="default" label="기본값" />
+								{#if ease && !eases.includes(ease) && ease !== 'default'}<Select.Item value={ease} label={ease} />{/if}
+								{#each eases as value (value)}<Select.Item {value} label={value} />{/each}
+							</Select.Content>
+						</Select.Root>
+					</div>
 					{#if mode === 'beat'}
 						<label class="grid gap-1">자동 넘김 대기 시간(ms)
 							<Input type="number" min="0" step="any" placeholder="직접 넘기기" bind:value={auto} />

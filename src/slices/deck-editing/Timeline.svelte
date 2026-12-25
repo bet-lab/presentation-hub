@@ -3,11 +3,13 @@
 	import { onDestroy, tick } from 'svelte';
 	import { Slider } from 'bits-ui';
 	import { Button } from '$hub-ui/ui/button/index.ts';
+	import * as ToggleGroup from '$hub-ui/ui/toggle-group/index.ts';
 	import type { EditorPart, EditorView } from './editor.client.ts';
+	import type { TransitionJson } from './format.wire.ts';
 	import TimelineSettings from './TimelineSettings.svelte';
 	import {
 		beatChange, beatRows, diagnostics, entrances, insertBeat, movedBeat, percent, replaceBeat,
-		sameLayout, sameSelection, splitAt, timelinePosition, timingWritable
+		sameLayout, sameSelection, splitAt, switchEntrance, timelinePosition, timingWritable
 	} from './timeline-controls.client.ts';
 
 	let { view, actions, scrubbing = $bindable(false) }: EditorPart & { scrubbing?: boolean } = $props();
@@ -30,6 +32,9 @@
 	let track = $state<HTMLDivElement>();
 	let width = $state(0);
 	let recent = $state.raw<{ revision: number; index: number } | null>(null);
+	let section = $state<HTMLElement>();
+	/** 이 구간에서 kind로 오기까지 종류를 바꾸며 떠난 전환. 종류를 돌아가며 보아도 시간과 이징, 종류의 매개변수를 잃지 않는다. */
+	let tried: { segment: string; kind: string; enters: TransitionJson[] } = { segment: '', kind: '', enters: [] };
 	const segment = $derived(view.segment);
 	const target = $derived(view.target);
 	const transition = $derived(!!target && 't' in target);
@@ -48,6 +53,11 @@
 	const canAdd = $derived(available && !transition && segment && insertBeat(segment, position) !== null);
 	const canSplit = $derived(available && scene?.continuable && segment?.beats.some((beat) => beat.at === position));
 	const warnings = $derived(diagnostics(view));
+	const kind = $derived(segment?.enter?.kind ?? 'cut');
+	/** 이 허브가 모르는 종류로 들어오면 적힌 이름 그대로 한 칸을 더한다. */
+	const kinds = $derived(entrances.has(kind) ? Array.from(entrances) : [...entrances, [kind, kind] as const]);
+	/** 시간축은 아래에 붙어 있어 글이 늘면 위로 자란다. 종류를 이어 누르는 동안 단추가 밀리지 않게 전환의 진단은 맨 위에 둔다. */
+	const note = $derived(transition ? 'mt-1 @min-[34rem]:order-first @min-[34rem]:mt-0 @min-[34rem]:mb-1' : 'mt-1');
 
 	/** 초점 이동을 기다릴 때 구간이나 자리가 바뀌면 새 선택을 가로채지 않는다. */
 	function focusBeat(index: number) {
@@ -83,6 +93,33 @@
 		const change = splitAt(segment, position, () => actions.freshId());
 		if (change) actions.commit(change.op, change.target, true);
 	}
+
+	/** 도착 화면과 전환을 오간다. 누른 단추가 사라지므로 초점을 바뀐 줄의 단추로 옮긴다. */
+	function look(next: { t: number } | { beat: number }) {
+		if (!segment || grab) return;
+		actions.select({ segment: segment.id, ...next });
+		const shown = 't' in next ? '[data-kinds] [aria-checked="true"]' : '[data-look]';
+		void tick().then(() => {
+			const goal = section?.querySelector<HTMLElement>(shown);
+			// 읽기 전용에서는 종류의 단추가 꺼져 있어 초점을 받지 못한다
+			(goal?.matches(':disabled') ? axis?.querySelector<HTMLElement>('[role="slider"]') : goal)?.focus({ preventScroll: true });
+		});
+	}
+
+	/** 고른 종류를 바로 적용한다. 전환의 양 끝에서는 종류가 드러나지 않으므로 가운데로 간다. */
+	function pickKind(next: string) {
+		if (!next || next === kind || !segment || !available || !target || !('t' in target) || grab || !sameSelection(view, actions.current())) return;
+		const { id, enter } = segment;
+		const { enters } = tried;
+		const t = target.t > 0 && target.t < 1 ? target.t : 0.5;
+		if (!actions.commit({ kind: 'setEnter', id, enter: switchEntrance(enter, next, enters) }, { segment: id, t })) return;
+		tried = { segment: id, kind: next, enters: enter && enter.kind !== 'cut' ? [...enters.filter((item) => item.kind !== enter.kind), enter] : enters };
+	}
+
+	// 되돌렸거나 다른 데서 종류를 바꿨거나 구간을 떠났으면 버린다. 두면 되돌린 시간이 다음에 고른 종류에 다시 적힌다.
+	$effect(() => {
+		if (segment?.id !== tried.segment || kind !== tried.kind) tried = { segment: '', kind: '', enters: [] };
+	});
 
 	/** 막대의 정수 눈금을 절대 진행도 또는 이징 전 전환 시간으로 되돌린다. */
 	function point(step: number) {
@@ -240,12 +277,18 @@
 <svelte:window onpointermove={drag} onpointerup={end} onpointercancel={lost} onkeydown={escape} onblur={cancel} />
 
 {#if segment && target}
-	<section class="min-w-0 shrink-0 border-t bg-background p-3 text-xs" aria-label="시간축" data-scrub data-value={value}>
-		<div class="flex flex-wrap items-center justify-between gap-x-2">
+	<section bind:this={section} class="@container flex min-w-0 shrink-0 flex-col border-t bg-background p-3 text-xs" aria-label="시간축" data-scrub data-value={value}>
+		<div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
 			<h2 class="font-semibold">{transition ? '진입 전환' : '진행도와 멈춤점'}</h2>
-			<span class="text-muted-foreground tabular-nums">
-				{percent(value)} · {transition ? entrances.get(segment.enter?.kind ?? 'cut') ?? segment.enter?.kind : beats.length + '개'}
-			</span>
+			{#if transition}
+				<ToggleGroup.Root type="single" variant="outline" spacing={1} class="mr-auto flex-wrap @max-[34rem]:order-last @max-[34rem]:w-full"
+					aria-label="전환 종류" data-kinds disabled={!available || !!grab} bind:value={() => kind, pickKind}>
+					{#each kinds as [choice, name] (choice)}
+						<ToggleGroup.Item value={choice} class="data-[state=on]:border-selected data-[state=on]:bg-transparent data-[state=on]:text-selected [@media(hover:none)]:h-11 [@media(hover:none)]:min-w-11">{name}</ToggleGroup.Item>
+					{/each}
+				</ToggleGroup.Root>
+			{/if}
+			<span class="text-muted-foreground tabular-nums">{transition ? percent(value) : percent(value) + ' · ' + beats.length + '개'}</span>
 		</div>
 		<div class="px-6" bind:this={track} data-timeline>
 			{#if !transition}
@@ -292,8 +335,10 @@
 		</div>
 		<div class="mt-2 flex flex-wrap items-center gap-1" data-beat-actions>
 			{#if transition}
-				<Button variant="outline" size="sm" disabled={!!grab} onclick={() => actions.select({ segment: target.segment, beat: 0 })}>도착 화면</Button>
-				<TimelineSettings {view} {actions} mode="transition" disabled={!!grab || !available} />
+				<Button variant="outline" size="sm" disabled={!!grab} onclick={() => look({ beat: 0 })}>도착 화면</Button>
+				{#if kind !== 'cut'}
+					<TimelineSettings {view} {actions} mode="transition" disabled={!!grab || !available} />
+				{/if}
 			{:else}
 				<Button variant="outline" size="sm" data-add-beat disabled={!canAdd || !!grab} onclick={addBeat}>멈춤점 추가</Button>
 				<TimelineSettings {view} {actions} mode="beat" index={selected} disabled={!!grab || !available || !beats[selected]} />
@@ -303,7 +348,7 @@
 				{/if}
 				<TimelineSettings {view} {actions} mode="segment" disabled={!!grab || !view.writable} />
 				{#if view.deck.segments[0]?.id !== segment.id}
-					<Button variant="ghost" size="sm" disabled={!!grab} onclick={() => actions.select({ segment: target.segment, t: 0.5 })}>전환 보기</Button>
+					<Button variant="ghost" size="sm" data-look disabled={!!grab} onclick={() => look({ t: 0.5 })}>전환: {entrances.get(kind) ?? kind}</Button>
 				{/if}
 			{/if}
 		</div>
@@ -314,10 +359,10 @@
 			<p class="mt-1 break-all text-warning">{!scene ? '없는 장면' : '더 새 판이 필요한 장면'} · {segment.scene}</p>
 		{/if}
 		{#if transition && view.preview?.result?.transition?.actual === 'morph'}
-			<p class="mt-1 break-all text-muted-foreground">모핑으로 연결한 앵커 · {view.preview.result.transition.matched.join(', ')}</p>
+			<p class={['break-all text-muted-foreground', note]}>모핑으로 연결한 앵커 · {view.preview.result.transition.matched.join(', ')}</p>
 		{/if}
 		{#each warnings as warning (warning)}
-			<p class="mt-1 break-words text-warning" data-transition-warning>{warning}</p>
+			<p class={['break-words text-warning', note]} data-transition-warning>{warning}</p>
 		{/each}
 	</section>
 {/if}
@@ -339,6 +384,7 @@
 	.beat:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 	.dot { width: 0.5rem; height: 0.5rem; border: 1px solid var(--muted-foreground); border-radius: 50%; }
 	.beat[aria-pressed="true"] .dot, .beat.dragging .dot { background: var(--selected); border-color: var(--selected); }
+	@media (hover: none) { [data-beat-actions] > :global(button) { min-height: 2.75rem; } }
 	.axis { position: relative; touch-action: none; }
 	.rail, .axis :global(.fill) { position: absolute; height: 0.25rem; border-radius: var(--radius); }
 	.rail { width: 100%; background: var(--muted); border: 1px solid var(--input); }

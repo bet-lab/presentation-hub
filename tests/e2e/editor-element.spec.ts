@@ -694,12 +694,14 @@ test('전환을 보는 동안 무대를 눌러도 요소를 고르지 않고, �
 	await select(page, 'more-0');
 	const title = await middle(said(page, TITLE));
 	const picked = page.locator('[data-element-layer][data-picked]');
-	const show = async (name: '전환 보기' | '도착 화면') => {
-		await button(page, name).click();
-		await expect(button(page, name)).toHaveCount(0);
+	const show = async (name: '전환' | '도착 화면') => {
+		// 전환으로 가는 단추에는 지금 종류가 적힌다
+		const to = name === '전환' ? page.getByRole('button', { name: /^전환: / }) : button(page, name);
+		await to.click();
+		await expect(to).toHaveCount(0);
 		await expect(page.locator('[data-editor-stage] iframe')).toHaveAttribute('data-drawn-segment', 'more-0');
 	};
-	await show('전환 보기');
+	await show('전환');
 	await page.mouse.click(title.x, title.y);
 	await expect(cover(page)).toBeFocused();
 	await expect(picked).toHaveCount(0);
@@ -708,7 +710,7 @@ test('전환을 보는 동안 무대를 눌러도 요소를 고르지 않고, �
 	await expect(panel(page)).toHaveCount(0);
 
 	await pick(page, TITLE);
-	await show('전환 보기');
+	await show('전환');
 	await expect(panel(page)).toContainText(TITLE);
 	await expect(page.locator('[data-element-box], [data-element-grip], [data-column-split]')).toHaveCount(0);
 	await page.mouse.click(title.x, title.y);
@@ -743,7 +745,7 @@ test('전환을 보는 동안 무대를 눌러도 요소를 고르지 않고, �
 
 	// 고른 것이 없으면 전환을 보며 무대를 누른 뒤에도 구간의 단축키가 듣는다
 	await cover(page).press('Escape');
-	await show('전환 보기');
+	await show('전환');
 	await page.mouse.click(title.x, title.y);
 	await page.keyboard.press('ControlOrMeta+d');
 	await expect(segments(page)).toHaveCount(3);
