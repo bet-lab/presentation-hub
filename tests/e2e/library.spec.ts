@@ -222,7 +222,9 @@ test('작업 공간의 장면 그림은 같은 입력을 재사용하고 새 세
 	expect(studio?.status()).toBe(200);
 	const initial = await first;
 	await loaded(picture);
-	await expect(tile(page, blank)).toContainText('그림 없음');
+	// 그림이 없는 타일은 제목과 출처로 구별한다.
+	await expect(tile(page, blank)).toContainText('다음에 볼 화면');
+	await expect(tile(page, blank)).toContainText('scene:sample-card-other');
 	await expect(tile(page, blank).locator('img')).toHaveCount(0);
 	await expect(picture).toHaveAttribute('src', /\/w\/studio\/scenes\/sample-card\/thumbnail\?/);
 	const tag = initial.headers().etag;

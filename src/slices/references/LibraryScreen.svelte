@@ -13,10 +13,9 @@
 	import { builtGeneration } from './screen.wire.ts';
 	import { tiles, marking, type Tile } from './browser.client.ts';
 	import { readFilters, matches, kinds, emptyText } from './filters.client.ts';
-	import { capture, sceneImage, tilePiece } from './pictures.client.ts';
 	import LibraryUsage from './LibraryUsage.svelte';
 	import LibraryDetail from './LibraryDetail.svelte';
-	import LibraryPicture from './LibraryPicture.svelte';
+	import LibraryTile from './LibraryTile.svelte';
 	import Filters from './Filters.svelte';
 	import Judgment from './Judgment.svelte';
 	import SaveNotice from './SaveNotice.svelte';
@@ -241,15 +240,7 @@
 								onkeydown={(event) => navigate(event, index)} onclick={() => open(entry, true)}
 								class="flex min-w-0 flex-col overflow-hidden border border-border bg-card text-left *:pointer-events-none hover:bg-muted aria-pressed:border-selected focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
 								<!-- 누르고 있는 사이에 누른 요소가 바뀌면 브라우저가 클릭을 버린다. 그래서 누르는 대상은 단추 하나로 둔다. -->
-								<LibraryPicture src={sceneImage(item, source)} fallback={capture(item, entry.piece)} alt="" />
-								<span class="grid w-full min-w-0 gap-0.5 px-3 py-2">
-									<span class="text-muted-foreground">{[kinds[item.kind], item.tags[0]].filter(Boolean).join(' · ')}</span>
-									<span class="font-semibold">{item.title}</span>
-									{#if entry.piece}<span class="text-muted-foreground">{tilePiece(item, entry.piece)}</span>{/if}
-									{#if mark.like !== null || mark.favorite}
-										<span class="text-muted-foreground">{[mark.like === null ? '' : mark.like ? '좋아요' : '싫어요', mark.favorite ? '즐겨찾기' : ''].filter(Boolean).join(' · ')}</span>
-									{/if}
-								</span>
+								<LibraryTile {item} piece={entry.piece} {source} {mark} />
 							</button>
 						{/each}
 					</div>

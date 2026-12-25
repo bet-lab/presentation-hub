@@ -2,6 +2,7 @@
 import { itemPieces, readItems, type LibraryItemJson, type ItemPatchJson } from './item.wire.ts';
 import { readReasons, reasonBook, type ReasonsJson } from './reasons.wire.ts';
 import { envelope, readLinks } from './screen.wire.ts';
+import { pictured } from './pictures.client.ts';
 import type { ReferenceTarget } from './ports.ts';
 
 /** 묶음의 각 자리는 같은 항목의 서로 다른 조각일 수도 있다. */
@@ -73,9 +74,9 @@ export type Tile = {
 	key: string; item: LibraryItemJson; piece?: string; note?: string; member?: number;
 };
 
-/** 전체 목록과 달리 묶음은 파일 이름순으로 정렬하거나 중복을 없애지 않는다. */
+/** 전체 목록은 그림이 있는 것부터 파일 이름순으로 놓는다. 묶음은 정렬하거나 중복을 없애지 않는다. */
 export function tiles(items: LibraryItemJson[], group?: Group): Tile[] {
-	if (!group) return items.map((item) => ({ item, key: item.id }));
+	if (!group) return items.toSorted((a, b) => Number(pictured(b)) - Number(pictured(a))).map((item) => ({ item, key: item.id }));
 	const index = new Map(items.map((item) => [item.id, item]));
 	const counts = new Map<string, number>();
 	return group.members.flatMap((member, position) => {

@@ -29,6 +29,27 @@ export function capture(item: LibraryItemJson, piece?: string) {
 	}
 }
 
+/** 목록에서 앞에 놓을 만큼 볼 그림이 있는지. 장면은 빌드가 끝나야 확인되므로 출처로 정해 순서가 뒤늦게 바뀌지 않게 한다. */
+export function pictured(item: LibraryItemJson) {
+	return !!capture(item) || item.kind === 'asset' && !!item.detail || item.collected.how.startsWith('scene:');
+}
+
+/** 그림이 없는 이유. 불러오기에 실패한 것과 구별한다. */
+export function missingPicture(item: LibraryItemJson) {
+	switch (item.kind) {
+		case 'deck': return '아직 쪽 그림을 뽑지 않은 발표 자료입니다.';
+		case 'site': return '아직 화면을 캡처하지 않은 사이트입니다.';
+		case 'effect': return '아직 캡처나 영상을 모으지 않은 효과입니다.';
+		case 'taste': return '아직 캔버스를 만들지 않은 취향 항목입니다.';
+		case 'asset': return '아직 값을 저장하지 않은 애셋입니다.';
+	}
+}
+
+/** 자리 그림에 적을 출처. 주소가 있으면 그 호스트이고, 없으면 모은 방법이다. */
+export function origin(item: LibraryItemJson) {
+	return item.url ? new URL(item.url).hostname.replace(/^www\./, '') : item.collected.how;
+}
+
 /** 기존 장면과 정확히 맞는 수집 출처만 허용한다. 입력이 그대로라면 URL도 같다. */
 export function sceneImage(item: LibraryItemJson, source: SceneSource) {
 	const scene = source.scenes.find((id) => item.collected.how === 'scene:' + id);

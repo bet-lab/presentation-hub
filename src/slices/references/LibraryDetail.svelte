@@ -7,12 +7,13 @@
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import NativeSelect from '$hub-ui/parts/NativeSelect.svelte';
 	import ToggleButton from '$hub-ui/parts/ToggleButton.svelte';
+	import AssetPicture from './AssetPicture.svelte';
 	import LibraryPicture from './LibraryPicture.svelte';
 	import PictureViewer from './PictureViewer.svelte';
 	import Recording from './Recording.svelte';
 	import DeckReadings from './DeckReadings.svelte';
 	import { itemPieces, type LibraryItemJson } from './item.wire.ts';
-	import { capture, mediaUrl, pageNumber, recording, sceneImage, type SceneSource } from './pictures.client.ts';
+	import { capture, mediaUrl, missingPicture, pageNumber, recording, sceneImage, type SceneSource } from './pictures.client.ts';
 	import { label } from './readings.client.ts';
 
 	let { requests, item, piece, sheetNumber, choose, copy, source, api, canvasVersion, writable }: {
@@ -56,6 +57,13 @@
 		{/key}
 	{:else if video && !still}
 		{#key video}<Recording src={video} poster={scene ?? picture} title={item.title} />{/key}
+	{:else if item.kind === 'asset' && item.detail && !picture}
+		<AssetPicture asset={item} large />
+	{:else if !scene && !picture}
+		<div class="space-y-3 border border-border bg-canvas p-4">
+			<p>{missingPicture(item)}</p>
+			{#if item.url}<Button variant="outline" href={item.url} target="_blank" rel="external noopener noreferrer">원본 열기<span class="sr-only"> (새 탭)</span></Button>{/if}
+		</div>
 	{:else}
 		<div class="relative">
 			<LibraryPicture src={overlayUrl ?? (still ? undefined : scene)} fallback={overlayUrl ? undefined : picture}
