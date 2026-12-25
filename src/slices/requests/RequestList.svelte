@@ -109,12 +109,6 @@
 {#key workspace}
 <div class="mx-auto w-full max-w-6xl px-3 py-5 sm:px-6" data-request-page>
 	<header class="space-y-3" data-request-header>
-		<div class="flex flex-wrap items-center justify-between gap-2">
-			<h1 class="text-xl font-semibold">요청</h1>
-			{#if listing && !listing.loading && !listing.error && !listing.writable}
-				<span class="text-xs text-muted-foreground">{listing.held ? '외부 변경을 확인하는 동안 읽기 전용입니다.' : '읽기 전용'}</span>
-			{/if}
-		</div>
 		<div class="flex flex-wrap items-center gap-2">
 			<Input bind:ref={search} id="request-search" aria-label="요청 검색" placeholder="요청 검색" type="search" value={view.q}
 				oninput={edit} oncompositionstart={() => { composing = true; }}
@@ -127,6 +121,9 @@
 			</div>
 			{#if listing && !listing.loading && !listing.error}
 				<p class="text-xs text-muted-foreground" role="status" data-request-count>{view.count}건</p>
+				{#if !listing.writable}
+					<span class="ml-auto text-xs text-muted-foreground">{listing.held ? '외부 변경을 확인하는 동안 읽기 전용입니다.' : '읽기 전용'}</span>
+				{/if}
 			{/if}
 		</div>
 		{#if listing?.disconnected}
