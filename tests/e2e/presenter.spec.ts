@@ -372,6 +372,57 @@ test.describe('발표자 보기', () => {
 		expect(await scrolled()).toBe(0);
 	});
 
+	test('노트는 오른쪽의 위아래를 다 쓰고 다음 화면은 지금 화면 아래에 선다. 창이 납작하면 폭을 노트에 더 주고, 창이 크면 노트의 글자가 커진다', async ({ page }) => {
+		await openStage(page);
+		const presenter = await openByKey(page);
+		await framesShown(presenter);
+		const measure = async (width: number, height: number) => {
+			await presenter.setViewportSize({ width, height });
+			return presenter.evaluate(() => {
+				const box = (selector: string) => {
+					const found = document.querySelector(selector);
+					if (found === null) throw new Error(`${selector} 가 없다`);
+					const { left, top, right, bottom, width: w, height: h } = found.getBoundingClientRect();
+					return { left, top, right, bottom, w, h };
+				};
+				const notes = document.querySelector('.ph-presenter-notes-body');
+				return {
+					now: box('.ph-presenter-now .ph-presenter-frame'),
+					next: box('.ph-presenter-next .ph-presenter-frame'),
+					nextHead: box('.ph-presenter-next .ph-presenter-head'),
+					nowCell: box('.ph-presenter-now'),
+					nextCell: box('.ph-presenter-next'),
+					notes: box('.ph-presenter-notes'),
+					nav: box('.ph-presenter-nav'),
+					font: notes === null ? 0 : Number.parseFloat(getComputedStyle(notes).fontSize)
+				};
+			});
+		};
+		// 첫 크기는 P 로 열 때의 창이다(presenter-link 의 opener.client.ts)
+		const opened = await measure(1100, 760);
+		const flat = await measure(1280, 640);
+		const large = await measure(1728, 980);
+		for (const [name, at] of Object.entries({ opened, flat, large })) {
+			// 두 화면 틀은 덱의 비율(16:9)을 지키고 제 칸을 넘지 않는다
+			expect(Math.abs(at.now.w / at.now.h - 16 / 9), name).toBeLessThan(0.02);
+			expect(Math.abs(at.next.w / at.next.h - 16 / 9), name).toBeLessThan(0.03);
+			expect(at.now.bottom, name).toBeLessThanOrEqual(at.nowCell.bottom + 1);
+			expect(at.next.bottom, name).toBeLessThanOrEqual(at.nextCell.bottom + 1);
+			expect(at.next.top, name).toBeGreaterThan(at.now.bottom);
+			expect(at.nextHead.left, name).toBeGreaterThan(at.next.right);
+			expect(Math.abs(at.notes.top - at.nowCell.top), name).toBeLessThanOrEqual(1);
+			expect(Math.abs(at.notes.bottom - at.nextCell.bottom), name).toBeLessThanOrEqual(1);
+			expect(at.notes.left, name).toBeGreaterThan(at.nowCell.right);
+			expect(at.nav.top, name).toBeGreaterThan(at.notes.bottom);
+		}
+		// 처음 연 창에서는 지금 화면이 폭의 세 몫 가운데 둘에 가깝고, 납작한 창에서는 줄어든 만큼을 노트가 받는다
+		expect(opened.now.w).toBeGreaterThan(660);
+		expect(opened.notes.h).toBeGreaterThan(opened.now.h + opened.next.h);
+		expect(flat.notes.w).toBeGreaterThan(flat.now.w);
+		expect(opened.font).toBe(20);
+		expect(large.font).toBeGreaterThan(26);
+	});
+
 	test('키보드만으로 발표자 보기를 걷는다: 단추마다 초점이 보이고, 자리 단추를 Enter 로 누르면 그 자리로 간다', async ({ page, browserName }) => {
 		// Safari(WebKit)는 Tab 이 단추를 건너뛰지 않게 Option+Tab 을 누른다
 		const tab = browserName === 'webkit' ? 'Alt+Tab' : 'Tab';
