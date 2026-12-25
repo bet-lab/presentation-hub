@@ -1,0 +1,93 @@
+import { describe, expect, it } from 'vitest';
+import { readChanges, readGone, readMessage, type ChangesJson } from './changes.wire.ts';
+import { askText, causeText, quiet, returnedText, stopName, summaryText, type AskNote } from './change-list.client.ts';
+
+const segment = { id: 'one', scene: 'rule', sceneVersion: 1, seed: 1, props: { title: '제목' }, beats: [{ at: 0.5 }] };
+const side = { number: 3, first: 4, count: 2, segment };
+const row = { id: 'one', kind: 'changed', moved: false, causes: ['code'], both: false, behind: false, now: side, next: side };
+const deck = {
+	id: 'talk', title: '발표', kind: 'changed', canvas: { now: { w: 1280, h: 720 }, next: { w: 1280, h: 720 } },
+	settings: [], theme: false, both: false, segments: [row]
+};
+const body = { live: 'a', head: 'b', base: 'c', tag: '"t"', owner: 'files', blocks: [], decks: [deck], outside: [] };
+const changesOf = (raw: unknown): ChangesJson => {
+	const changes = readChanges(raw);
+	if (!changes) throw new Error('비교의 꼴이 맞지 않다');
+	return changes;
+};
+
+describe('서버의 답', () => {
+	it('화면이 쓰는 칸을 확인하고 구간의 나머지 칸은 그대로 둔다', () => {
+		const kept = { ...segment, adjust: [{ at: '/title', size: 52 }], enter: { kind: 'morph', params: { side: 'left' } } };
+		const changes = changesOf({ ...body, decks: [{ ...deck, segments: [{ ...row, now: null, next: { ...side, segment: kept } }] }] });
+		expect(changes.decks[0].segments[0].next?.segment).toEqual(kept);
+		expect(changes.decks[0].segments[0].now).toBeNull();
+	});
+
+	it('꼴이 틀린 답은 읽지 않는다', () => {
+		for (const wrong of [null, {}, { ...body, tag: undefined }, { ...body, decks: [{ ...deck, segments: [{ ...row, kind: 'other' }] }] }]) {
+			expect(readChanges(wrong)).toBeNull();
+		}
+	});
+
+	it('거절한 까닭과 갈 곳 없는 구간을 읽는다', () => {
+		expect(readMessage({ message: '막혔습니다.' })).toBe('막혔습니다.');
+		expect(readMessage({ message: 3 })).toBe('');
+		expect(readGone({ message: '', gone: [{ deck: 'talk', segment: 'one' }] })).toEqual([{ deck: 'talk', segment: 'one' }]);
+		expect(readGone({ message: '' })).toEqual([]);
+	});
+});
+
+describe('목록의 말', () => {
+	const [changed] = changesOf(body).decks[0].segments;
+
+	it('까닭이 장면 코드뿐인 구간만 그림을 견준다. 라이브에서도 고쳤으면 견주지 않는다', () => {
+		expect(quiet(changed)).toBe(true);
+		for (const more of [{ causes: ['code', 'props'] }, { causes: [] }, { both: true }, { behind: true }, { moved: true }, { now: null }]) {
+			expect(quiet(changesOf({ ...body, decks: [{ ...deck, segments: [{ ...row, ...more }] }] }).decks[0].segments[0])).toBe(false);
+		}
+	});
+
+	it('구간의 종류와 까닭을 적는다', () => {
+		const of = (more: object) => causeText(changesOf({ ...body, decks: [{ ...deck, segments: [{ ...row, ...more }] }] }).decks[0].segments[0]);
+		expect(of({})).toBe('바뀐 구간 · 장면 코드');
+		expect(of({ moved: true, causes: ['props', 'adjust'] })).toBe('바뀐 구간 · 자리 옮김 · 내용·글자·자리');
+		expect(of({ kind: 'moved', moved: true, causes: [] })).toBe('옮긴 구간');
+		expect(of({ kind: 'added', now: null, causes: [] })).toBe('새 구간');
+		expect(of({ kind: 'removed', next: null, causes: [] })).toBe('지운 구간');
+	});
+
+	it('견주는 동안과 접은 뒤의 요약을 적는다', () => {
+		expect(summaryText({ total: 6, folded: 0, looked: 2, doubtful: 4 })).toBe('구간 6개가 바뀌었습니다. 화면을 견주는 중 2/4');
+		expect(summaryText({ total: 6, folded: 3, looked: 4, doubtful: 4 })).toBe('구간 6개가 바뀌었습니다. 그 가운데 3개는 멈춘 화면이 같습니다.');
+		expect(summaryText({ total: 3, folded: 3, looked: 3, doubtful: 3 })).toBe('구간 3개의 장면 코드가 바뀌었고 멈춘 화면은 모두 같습니다.');
+		expect(summaryText({ total: 0, folded: 0, looked: 0, doubtful: 0 })).toBe('바뀐 구간이 없습니다.');
+	});
+
+	it('정지 자리는 편집기와 같이 도착과 멈춤점으로 부른다', () => {
+		expect([0, 1, 2].map(stopName)).toEqual(['도착', '멈춤점 1', '멈춤점 2']);
+	});
+});
+
+describe('에이전트에게 부탁할 글', () => {
+	const note: AskNote = { deck: 'talk', segment: 'one', number: 3, title: '제목', stop: 1, text: '글자를 키워 주세요.\n두 줄로.' };
+
+	it('돌려보낸 뒤에는 남긴 요청을 읽으라고 적는다', () => {
+		expect(returnedText('new-look', [note, { ...note, stop: 0, text: '빼 주세요.' }])).toBe([
+			'실험 new-look에서 고칠 점 2개를 요청으로 남겼습니다. 읽고 고친 뒤 비교 화면 주소를 다시 알려 주세요.',
+			'1. talk 덱 3번 구간 「제목」(one) 멈춤점 1', '   글자를 키워 주세요.', '   두 줄로.',
+			'2. talk 덱 3번 구간 「제목」(one)', '   빼 주세요.'
+		].join('\n'));
+	});
+
+	it('보내기 전에는 막힌 까닭과 적은 글을, 없으면 보고 있는 자리를 적는다', () => {
+		const head = '실험 new-look의 비교 화면을 보고 있습니다.';
+		const last = '고친 뒤 비교 화면 주소를 다시 알려 주세요.';
+		expect(askText('new-look', { blocks: ['막혔습니다.'], notes: [], here: note })).toBe([
+			head, '라이브에 합칠 수 없는 까닭입니다.', '- 막혔습니다.', last, '', '보고 있는 자리: talk 덱 3번 구간 「제목」(one) 멈춤점 1'
+		].join('\n'));
+		expect(askText('new-look', { blocks: [], notes: [note], here: note })).toBe([
+			head, '고칠 점 1개입니다.', '1. talk 덱 3번 구간 「제목」(one) 멈춤점 1', '   글자를 키워 주세요.', '   두 줄로.', last
+		].join('\n'));
+	});
+});
