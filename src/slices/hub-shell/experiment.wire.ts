@@ -4,9 +4,10 @@ import * as v from 'valibot';
 const name = v.pipe(v.string(), v.maxLength(64), v.regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/), v.check((s) => s !== 'main'));
 const hash = v.pipe(v.string(), v.regex(/^[0-9a-f]{64}$/));
 const commit = v.pipe(v.string(), v.regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/));
+const text = v.pipe(v.string(), v.nonEmpty());
 const count = v.pipe(v.number(), v.safeInteger(), v.minValue(0));
 const item = v.strictObject({
-	id: hash, label: v.pipe(v.string(), v.nonEmpty()), kind: v.picklist(['text', 'binary', 'rename', 'delete'])
+	id: hash, label: text, kind: v.picklist(['text', 'binary', 'rename', 'delete'])
 });
 const archive = v.strictObject({
 	id: hash, name, commit, archivedAt: v.pipe(count, v.maxValue(8_640_000_000_000_000))
@@ -26,7 +27,12 @@ const result = v.union([
 	v.strictObject({ state: v.literal('created'), name }),
 	v.strictObject({ state: v.literal('restored'), name, commit }),
 	v.strictObject({ state: v.literal('updated'), kept: v.optional(v.strictObject({ commit, files: count })) }),
-	v.strictObject({ state: v.picklist(['landed', 'unchanged']), commit }),
+	v.strictObject({
+		state: v.literal('landed'), commit,
+		kept: v.exactOptional(v.array(v.strictObject({ deck: text, segments: v.array(text) }))),
+		unkept: v.exactOptional(v.array(v.strictObject({ deck: v.nullable(text), message: text })))
+	}),
+	v.strictObject({ state: v.literal('unchanged'), commit }),
 	v.strictObject({ state: v.literal('dropped'), remote: v.picklist(['kept', 'deleted', 'failed']) })
 ]);
 
@@ -51,6 +57,8 @@ export function parseStatus(raw: unknown, tag: string | null, target: string | n
 	if (data.state === 'managed' && !data.parent && data.items.length) return null;
 	return { data, tag };
 }
+
+export type ExperimentResult = v.InferOutput<typeof result>;
 
 export function parseResult(raw: unknown, command: ExperimentCommand) {
 	const parsed = v.safeParse(result, raw);
