@@ -7,19 +7,20 @@
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import { Input } from '$hub-ui/ui/input/index.ts';
 	import { dragPlugins } from './drag.client.ts';
-	import type { EditorPart, WatchPicture } from './editor.client.ts';
+	import type { EditorPart } from './editor.client.ts';
 	import type { DeckJson } from './format.wire.ts';
 	import { onApple } from './editor-clipboard.client.ts';
 	import {
-		destination, drop, duplicateSelection, landing, liftRow, matchesSearch, neighbor, nextStep, pickRow, readPictures, removeSelection,
-		segmentRows, type Lift, type Pictures, type Row
+		destination, drop, duplicateSelection, landing, liftRow, matchesSearch, neighbor, nextStep, pickRow, removeSelection,
+		segmentRows, type Lift, type Row
 	} from './segment-list.client.ts';
+	import { shelf } from './picture-shelf.svelte.ts';
 	import SceneBrowser from './SceneBrowser.svelte';
 	import SegmentItem from './SegmentItem.svelte';
 	import SegmentMenu from './SegmentMenu.svelte';
 	import type { SendWay } from './segment-send.client.ts';
 
-	let { view, actions, watchPicture, send }: EditorPart & { watchPicture: WatchPicture; send(way: SendWay): void } = $props();
+	let { view, actions, send }: EditorPart & { send(way: SendWay): void } = $props();
 	const uid = $props.id();
 	let panel: HTMLElement;
 	let list: HTMLDivElement;
@@ -27,8 +28,6 @@
 	let browser = $state<SceneBrowser>();
 	let inserting = $state(false);
 	let filter = $state('');
-	let retry = $state(0);
-	let source = $state.raw<Pictures>({ state: 'loading' });
 	let lifted = $state.raw<Lift | null>(null);
 	let position = $state<number | null>(null);
 	let origin: HTMLElement | null = null;
@@ -51,9 +50,7 @@
 	let anchor: string | null = null;
 	const touch = '[@media(hover:none)]:min-h-11 [@media(hover:none)]:min-w-11';
 	const entries = $derived(segmentRows(view));
-	const pictureDeck = $derived(view.deck);
 	const shown = $derived(entries.rows.filter((row) => matchesSearch(filter, row.scene, row.title, row.id)));
-	const stamp = $derived(JSON.stringify([view.deck.id, view.workspace, view.peek?.commit ?? view.savedTag, view.generation.id, entries.count, retry]));
 
 	/** 고른 것이 목록에 모두 보여야 한다. 검색어를 적으면 하나로 줄이고, 놓은 구간이 검색에 가려지면 검색을 걷는다. */
 	$effect(() => {
@@ -109,22 +106,6 @@
 		if (menuAt instanceof HTMLElement && menuAt.isConnected) menuAt.focus();
 		else leaveMenu();
 	}
-
-	// 고르기·훑기는 같은 판의 촬영 요청을 다시 시작하지 않는다.
-	$effect(() => {
-		void stamp;
-		void pictureDeck;
-		const snapshot = untrack(() => view);
-		const count = untrack(() => entries.count);
-		const saved = !!snapshot.savedTag || !!snapshot.peek;
-		source = { state: saved ? 'loading' : 'saving' };
-		if (!saved || !count) return;
-		const controller = new AbortController();
-		void readPictures(snapshot, count, controller.signal).then((result) => {
-			if (!controller.signal.aborted) source = result;
-		});
-		return () => controller.abort();
-	});
 
 	export function openInsert() {
 		if (!view.writable) return;
@@ -302,7 +283,7 @@
 	}
 </script>
 
-<svelte:window onkeydowncapture={escape} ononline={() => { if (source.state === 'failed') retry++; }} />
+<svelte:window onkeydowncapture={escape} ononline={() => shelf.retry()} />
 
 <DragDropProvider {manager} plugins={dragPlugins} {onDragStart} {onDragMove} {onDragEnd}>
 	<section class="outline-panel min-w-0 bg-background" aria-labelledby={uid + '-title'} data-editor-list data-lifted={lifted ? '' : undefined} bind:this={panel}>
@@ -321,9 +302,9 @@
 		<div class="segments min-h-0 overflow-auto" data-list-scroll data-empty={!entries.count || undefined} bind:this={list}>
 			<ol aria-label="덱 순서">
 				{#each shown as row (row.id)}
-					<SegmentItem {view} {actions} {row} pictures={source} {watchPicture} retry={() => retry++}
-						instruction={uid + '-keys'} moving={lifted?.kind === 'move' && lifted.ids.includes(row.id)} placement={mark(row)} {onkey}
-						chosen={view.chosen.includes(row.id)} {pick} menu={openMenu} menuOpen={menuOpen && menuFrom?.row === row.id} />
+					<SegmentItem {view} {actions} {row} instruction={uid + '-keys'} moving={lifted?.kind === 'move' && lifted.ids.includes(row.id)}
+						placement={mark(row)} {onkey} chosen={view.chosen.includes(row.id)} {pick} menu={openMenu}
+						menuOpen={menuOpen && menuFrom?.row === row.id} />
 				{:else}
 					<li class="p-3 text-muted-foreground" class:bg-accent={position === 0}>
 						{entries.count ? '검색에 맞는 구간이 없습니다.' : '아직 구간이 없습니다.'}

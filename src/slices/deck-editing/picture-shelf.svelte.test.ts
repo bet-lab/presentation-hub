@@ -30,17 +30,32 @@ function setup() {
 }
 
 describe('그림을 받는 차례', () => {
-	it('한꺼번에 두 장만 청하고, 보이는 것을 곧 보일 것보다 먼저 받는다', async () => {
+	it('한꺼번에 두 장만 청하고, 보이는 것, 버전을 바꾸면 보일 것, 멀리 있는 것의 차례로 받는다', async () => {
 		const { shelf, asked, urls } = setup();
-		for (const key of ['n1', 'n2', 'n3']) shelf.want(shot(key), 'next');
+		for (const key of ['f1', 'f2', 'f3']) shelf.want(shot(key), 'far');
+		shelf.want(shot('n1'), 'next');
 		for (const key of ['s1', 's2']) shelf.want(shot(key), 'seen');
-		expect(urls()).toEqual(['/n1', '/n2']);
+		expect(urls()).toEqual(['/f1', '/f2']);
 		await asked[0].answer(picture());
 		await asked[1].answer(picture());
-		expect(urls()).toEqual(['/n1', '/n2', '/s1', '/s2']);
-		expect([shelf.get('n1'), shelf.get('n2'), shelf.get('s1')]).toEqual(['blob:1', 'blob:2', undefined]);
+		expect(urls()).toEqual(['/f1', '/f2', '/s1', '/s2']);
+		expect([shelf.get('f1'), shelf.get('f2'), shelf.get('s1')]).toEqual(['blob:1', 'blob:2', undefined]);
 		await asked[2].answer(picture());
-		expect(urls().at(-1)).toBe('/n3');
+		await asked[3].answer(picture());
+		expect(urls().slice(4)).toEqual(['/n1', '/f3']);
+	});
+
+	it('멀리 있던 자리가 보이게 되면 먼저 받고, 다시 멀어져도 청한 것을 잊지 않는다', async () => {
+		const { shelf, asked, urls } = setup();
+		for (const key of ['a', 'b', 'c', 'd']) shelf.want(shot(key), 'far');
+		const away = shelf.want(shot('d'), 'seen');
+		await asked[0].answer(picture());
+		expect(urls()).toEqual(['/a', '/b', '/d']);
+		away();
+		await asked[2].answer(new Response(null, { status: 503 }));
+		expect(shelf.failed('d')).toBe(true);
+		shelf.want(shot('d'), 'seen');
+		expect(shelf.failed('d')).toBe(true);
 	});
 
 	it('받은 그림은 다시 청하지 않고, 받을 곳이 아직 없는 그림은 청하지 않는다', async () => {

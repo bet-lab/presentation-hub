@@ -13,8 +13,12 @@ const REST = 600;
 /** 화면에 놓이지 않은 그림을 이만큼까지 둔다 */
 const SPARE = 300;
 
-/** 보이는 자리가 청한 그림을 먼저, 곧 보일 그림을 나중에 받는다 */
-type Want = { url: string; seen: number; next: number; tries: number; rest?: ReturnType<typeof setTimeout> };
+/** 보이는 자리의 그림을 먼저, 버전을 바꾸면 보일 그림을 그다음에, 목록에서 멀리 있는 그림을 나중에 받는다 */
+const RANKS = ['seen', 'next', 'far'] as const;
+type Rank = (typeof RANKS)[number];
+/** by는 그 차례로 청한 곳의 수다 */
+type Want = { url: string; by: Record<Rank, number>; tries: number; rest?: ReturnType<typeof setTimeout> };
+const wanted = ({ by }: Want): boolean => RANKS.some((rank) => by[rank] > 0);
 type Tools = {
 	/** 이름마다 받은 그림의 주소와 받지 못한 이름. 화면이 따라 그리는 것은 이 둘뿐이다 */
 	kept: Map<string, string>; failed: Set<string>;
@@ -32,9 +36,10 @@ export function createPictureShelf({
 
 	function fill() {
 		while (running.size < LIMIT) {
-			const open = [...wants].filter(([key, { rest, seen, next }]) => !running.has(key) && !failed.has(key) && !rest && seen + next > 0);
-			const [key, want] = open.find(([, { seen }]) => seen > 0) ?? open[0] ?? [];
-			if (key === undefined || !want) return;
+			const open = [...wants].filter(([key, want]) => !running.has(key) && !failed.has(key) && !want.rest);
+			const first = RANKS.map((rank) => open.find(([, { by }]) => by[rank] > 0)).find((found) => found);
+			if (!first) return;
+			const [key, want] = first;
 			running.add(key);
 			void load(key, want);
 		}
@@ -52,7 +57,7 @@ export function createPictureShelf({
 		running.delete(key);
 		if (picture) put(key, picture);
 		else if (wants.get(key) === want && want.url === url) {
-			if (want.seen + want.next < 1) forget(key);
+			if (!wanted(want)) forget(key);
 			else if (early && ++want.tries < TRIES) want.rest = setTimeout(() => { want.rest = undefined; fill(); }, REST * want.tries);
 			else failed.add(key);
 		}
@@ -115,21 +120,21 @@ export function createPictureShelf({
 		 * 그림을 청한다. 아직 받을 수 없는 것은 두고, 돌려준 함수를 부르면 청하지 않은 것을 거둔다. 효과 안에서 불러도 다른 그림의 실패를
 		 * 따라 다시 부르지 않는다
 		 */
-		want: ({ key, url }: Shot, by: 'seen' | 'next') => untrack(() => {
+		want: ({ key, url }: Shot, rank: Rank) => untrack(() => {
 			if (url === null || kept.has(key)) return () => {};
-			const want = wants.get(key) ?? { url, seen: 0, next: 0, tries: 0 };
-			want[by]++;
-			// 저장을 마쳐 받을 곳이 바뀌었거나 다시 보게 된 것이면 앞의 실패를 잊는다.
-			if (want.url !== url || want.seen + want.next === 1) {
+			const want = wants.get(key) ?? { url, by: { seen: 0, next: 0, far: 0 }, tries: 0 };
+			// 저장을 마쳐 받을 곳이 바뀌었거나 아무도 청하지 않던 것이면 앞의 실패를 잊는다.
+			if (want.url !== url || !wanted(want)) {
 				clearTimeout(want.rest);
 				Object.assign(want, { url, tries: 0, rest: undefined });
 				failed.delete(key);
 			}
+			want.by[rank]++;
 			wants.set(key, want);
 			fill();
 			return () => {
-				want[by]--;
-				if (want.seen + want.next < 1 && wants.get(key) === want && !running.has(key)) forget(key);
+				want.by[rank]--;
+				if (!wanted(want) && wants.get(key) === want && !running.has(key)) forget(key);
 			};
 		})
 	};
