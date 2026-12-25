@@ -1,8 +1,7 @@
 import type { BakedDeck, BootDeck } from './boot.model.ts';
-import { MediaHash } from './canvas.values.ts';
 import { SceneLibrary } from './deck.model.ts';
 import type { StageEffects } from './effects.client.ts';
-import { InvalidValue } from './scene-input.values.ts';
+import { segmentFiles } from './warm-up.wire.ts';
 
 // 발표 문서가 아직 보이지 않은 구간의 파일을 미리 받아 둔다. 무대는 지금 구간과 앞뒤 구간만 올리므로, 발표 중에 허브와 연결이 끊기면
 // 그 밖의 구간은 장면 코드가 없어 화면이 앞 장면에 멈춘다. 청중이 보는 움직임을 끊지 않도록 정지 자리에 서 있는 동안에만 하나씩 받는다.
@@ -12,96 +11,125 @@ import { InvalidValue } from './scene-input.values.ts';
 export const WARM_UP_REST_MS = 1500;
 /** 한 파일을 받은 뒤 다음 파일까지(ms). 받은 코드가 도는 동안 입력과 프레임이 밀리지 않게 틈을 둔다 */
 export const WARM_UP_GAP_MS = 50;
+/** 이보다 큰 영상은 미리 받지 않는다. 브라우저의 캐시가 한 파일에 내주는 자리보다 크면 받아도 남지 않는다 */
+export const CACHED_VIDEO_BYTES = 32 * 1024 * 1024;
 
 /** 파일을 받는 길 */
 export type DeckFiles = {
 	/** 장면 청크를 불러 모듈로 남긴다 */
 	importChunk(url: string): Promise<unknown>;
-	/** 파일을 끝까지 받아 브라우저 캐시에 남긴다. 받지 못하면 거절한다 */
-	read(url: string): Promise<void>;
+	/** 파일을 끝까지 받아 브라우저 캐시에 남긴다. 받지 못하거나 signal 이 끊으면 거절한다 */
+	read(url: string, signal: AbortSignal): Promise<void>;
 	/** media:<sha256> 를 주소로 바꾼다 */
 	resolver(ref: string): string;
 };
 
+/** 파일 하나를 받는 일과 그 파일을 쓰는 구간의 번호(0부터) */
+export type FileJob = {
+	readonly segments: ReadonlySet<number>;
+	run(signal: AbortSignal): Promise<unknown>;
+};
+
 export type WarmUp = {
-	/** 정지 자리에 닿았다 */
-	stand(): void;
-	/** 이동을 시작했다 */
+	/** 그 구간의 정지 자리에 닿았다 */
+	stand(segment: number): void;
+	/** 이동을 시작했다. 받던 파일도 끊는다 */
 	leave(): void;
 	close(): void;
 };
 
-const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
-
-/** 값 안의 매체 참조를 나온 차례로 모은다 */
-function mediaIn(value: unknown, found: Set<string>): void {
-	if (typeof value === 'string') {
-		if (!(MediaHash.parseRef(value) instanceof InvalidValue)) found.add(value);
-	} else if (isObject(value)) {
-		for (const inner of Object.values(value)) mediaIn(inner, found);
-	}
-}
-
 /**
- * 덱이 쓰는 파일을 받는 일. 장면 코드와 그 스타일이 매체보다 먼저다. 코드는 작고, 없으면 화면이 아예 서지 않는다.
- * 구운 파일은 모두 문서 안에 있어 받을 것이 없다
+ * 덱이 쓰는 파일을 구간의 차례로 받는 일. 같은 파일은 한 번만 받는다. 장면 코드와 그 스타일이 매체보다 먼저다. 코드는 작고, 없으면 화면이
+ * 아예 서지 않는다. 구운 파일은 모두 문서 안에 있어 받을 것이 없다
  */
-export function deckFileJobs(deck: Pick<BootDeck | BakedDeck, 'source' | 'scenes'>, files: DeckFiles): (() => Promise<unknown>)[] {
-	if (!(deck.scenes instanceof SceneLibrary) || !isObject(deck.source.deck) || !Array.isArray(deck.source.deck.segments)) return [];
-	const segments = deck.source.deck.segments.filter(isObject);
-	const used = new Set(segments.map((segment) => segment.scene));
-	const media = new Set<string>();
-	for (const segment of segments) mediaIn(segment.props, media);
-	return [
-		...deck.scenes.scenes.filter((scene) => used.has(scene.name.text)).flatMap((scene) => [
-			() => files.importChunk(scene.js.href),
-			...scene.css.map((css) => () => files.read(css.href))
-		]),
-		...[...media].map((ref) => () => files.read(files.resolver(ref)))
-	];
+export function deckFileJobs(deck: Pick<BootDeck | BakedDeck, 'source' | 'scenes'>, files: DeckFiles): FileJob[] {
+	if (!(deck.scenes instanceof SceneLibrary)) return [];
+	const scenes = new Map<unknown, SceneLibrary['scenes'][number]>(deck.scenes.scenes.map((scene) => [scene.name.text, scene]));
+	type Files = Map<string, { segments: Set<number>; run: FileJob['run'] }>;
+	const code: Files = new Map();
+	const media: Files = new Map();
+	const add = (jobs: Files, url: string, segment: number, run: FileJob['run']): void => {
+		const known = jobs.get(url);
+		if (known) known.segments.add(segment);
+		else jobs.set(url, { segments: new Set([segment]), run });
+	};
+	for (const [index, segment] of segmentFiles(deck.source.deck).entries()) {
+		const scene = scenes.get(segment.scene);
+		if (scene) {
+			add(code, scene.js.href, index, () => files.importChunk(scene.js.href));
+			for (const css of scene.css) add(code, css.href, index, (signal) => files.read(css.href, signal));
+		}
+		for (const ref of segment.media) {
+			const url = files.resolver(ref);
+			add(media, url, index, (signal) => files.read(url, signal));
+		}
+	}
+	return [...code.values(), ...media.values()];
 }
 
-/** 정지 자리에 서 있는 동안 일을 하나씩 한다. 이동을 시작하면 하던 일까지만 하고 멈춘다 */
-export function createWarmUp(jobs: (() => Promise<unknown>)[], effects: Pick<StageEffects, 'after'>): WarmUp {
+/** 정지 자리에 서 있는 동안 일을 하나씩 한다. 이동을 시작하면 하던 받기를 끊고 다음 자리에서 다시 받는다 */
+export function createWarmUp(jobs: readonly FileJob[], effects: Pick<StageEffects, 'after'>): WarmUp {
 	const waiting = [...jobs];
-	let failed: (() => Promise<unknown>)[] = [];
-	let standing = false;
-	let busy = false;
+	let failed: FileJob[] = [];
+	/** 지금 선 자리. 닿을 때마다 새 값이다 */
+	let here: { readonly segment: number } | null = null;
+	let busy: AbortController | null = null;
 	let cancel: (() => void) | null = null;
+	let closed = false;
 
+	/** 받을 차례인 일. 지금 구간과 앞뒤 구간의 파일은 무대가 받는다. 같은 영상을 함께 받으면 무대의 읽기가 이 받기가 끝날 때까지 선다 */
+	const next = (segment: number): number =>
+		waiting.findIndex((job) => ![segment - 1, segment, segment + 1].some((near) => job.segments.has(near)));
 	const later = (ms: number): void => {
-		if (!standing || busy || waiting.length === 0) return;
+		if (here === null || busy !== null || next(here.segment) < 0) return;
 		cancel?.();
 		cancel = effects.after(ms, run);
 	};
 	const run = (): void => {
 		cancel = null;
-		const job = waiting.shift();
+		if (here === null) return;
+		const [job] = waiting.splice(next(here.segment), 1);
 		if (job === undefined) return;
-		busy = true;
-		// 받는 길이 약속을 내기 전에 던져도 실패로 센다
-		void Promise.resolve().then(job).catch(() => { failed.push(job); }).then(() => {
-			busy = false;
-			later(WARM_UP_GAP_MS);
+		const from = here;
+		const stop = new AbortController();
+		busy = stop;
+		// 받는 길이 약속을 내기 전에 던져도 실패로 센다. 이동하느라 끊은 파일은 맨 앞에 되돌린다
+		void Promise.resolve().then(() => job.run(stop.signal)).catch(() => {
+			if (stop.signal.aborted) waiting.unshift(job);
+			else failed.push(job);
+		}).then(() => {
+			busy = null;
+			// 받는 사이에 자리를 옮겼으면 새 자리에서 쉬는 시간을 다시 채운다
+			later(here === from ? WARM_UP_GAP_MS : WARM_UP_REST_MS);
 		});
 	};
 	const leave = (): void => {
-		standing = false;
+		here = null;
 		cancel?.();
 		cancel = null;
+		busy?.abort();
 	};
 	return {
-		stand: () => {
-			standing = true;
+		stand: (segment) => {
+			if (closed) return;
+			here = { segment };
 			waiting.push(...failed);
 			failed = [];
 			later(WARM_UP_REST_MS);
 		},
 		leave,
 		close: () => {
+			closed = true;
 			leave();
-			waiting.length = 0;
-			failed = [];
 		}
 	};
+}
+
+/** 주소가 내용으로 정해진 파일을 끝까지 받아 브라우저 캐시에 남긴다. 화면이 스스로 받는 것보다 뒤로 미룬다 */
+export async function cacheFile(url: string, signal: AbortSignal, get: typeof fetch = fetch): Promise<void> {
+	const response = await get(url, { signal, priority: 'low' });
+	if (!response.ok) throw new Error(`파일을 받지 못했다(${response.status}): ${url}`);
+	const video = response.headers.get('content-type')?.startsWith('video/') ?? false;
+	if (video && Number(response.headers.get('content-length')) > CACHED_VIDEO_BYTES) await response.body?.cancel();
+	else await response.arrayBuffer();
 }

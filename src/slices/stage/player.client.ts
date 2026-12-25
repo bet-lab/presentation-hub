@@ -79,6 +79,7 @@ import type {
 	SceneMetaListJson
 } from './ports.ts';
 import { createThemeStyles, dropThemeFonts, themeFontLoaded, type PreparedTheme } from './theme.client.ts';
+import { cacheFile } from './warm-up.client.ts';
 
 // 플레이어. 문서의 모드(부트 값)가 embed 면 부모 창(허브 화면)이 보낸 메시지를 받아 번호를 보고 load 길과 덱 길로 나눈다.
 // present·capture 면 부모 창의 메시지를 듣지도 답하지도 않고, 부트 값의 덱으로 시작한다(present.client.ts). 덱과 이동에 생긴 일은
@@ -139,7 +140,7 @@ export type PlayerOptions = PlayerPorts & {
 	/** 허브는 확인한 세대 주소로 청크를 불러오고, 구운 문서는 이름으로 내장 모듈을 찾는다 */
 	importChunk(url: string): Promise<unknown>;
 	/** 파일을 끝까지 받아 브라우저 캐시에 남긴다. 받지 못하면 거절한다 */
-	readFile(url: string): Promise<void>;
+	readFile(url: string, signal: AbortSignal): Promise<void>;
 	/** 문서에 건 스타일이 읽히면 끝난다. 읽지 못하면 거절한다 */
 	styleLoaded(link: HTMLLinkElement): Promise<void>;
 	/** 테마 CSS(link)가 싣는 글꼴 파일 하나를 받아 무대에서 쓸 수 있게 되면 끝난다. 받지 못하면 거절한다 */
@@ -226,7 +227,7 @@ export function createPlayer(o: PlayerOptions): Player {
 		fullscreen: o.fullscreen,
 		files: {
 			importChunk: (url) => o.importChunk(url),
-			read: (url) => o.readFile(url),
+			read: (url, signal) => o.readFile(url, signal),
 			resolver: (ref) => o.resolver(ref)
 		},
 		wake: o.wake,
@@ -587,18 +588,6 @@ function linkLoaded(link: HTMLLinkElement): Promise<void> {
 	});
 }
 
-/** 이보다 큰 영상은 미리 받지 않는다. 브라우저의 캐시가 한 파일에 내주는 자리보다 크면 받아도 남지 않는다 */
-const CACHED_VIDEO_BYTES = 32 * 1024 * 1024;
-
-/** 주소가 내용으로 정해진 파일을 끝까지 받아 브라우저 캐시에 남긴다 */
-async function cacheFile(url: string): Promise<void> {
-	const response = await fetch(url);
-	if (!response.ok) throw new Error(`파일을 받지 못했다(${response.status}): ${url}`);
-	const video = response.headers.get('content-type')?.startsWith('video/') ?? false;
-	if (video && Number(response.headers.get('content-length')) > CACHED_VIDEO_BYTES) await response.body?.cancel();
-	else await response.arrayBuffer();
-}
-
 /** 문서의 효과와 재생 포트를 같은 무대에 건다. 구운 파일은 청크를 가져오지 않고 이름으로 내장 모듈을 찾는다. */
 function documentPlayer(
 	root: HTMLElement,
@@ -627,7 +616,7 @@ function documentPlayer(
 		stepPlayback: ports.stepPlayback,
 		keyCommand: ports.keyCommand,
 		importChunk: framed === null ? importChunk : (url) => Promise.all([importChunk(url), framed]).then(([module]) => module),
-		readFile: cacheFile,
+		readFile: (url, signal) => cacheFile(url, signal),
 		styleLoaded: linkLoaded,
 		fontLoaded: themeFontLoaded,
 		dropFonts,
