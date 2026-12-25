@@ -251,6 +251,7 @@ function start(o: StartOptions = {}): Harness {
 			if (chunk === undefined) return Promise.reject(new Error(`없는 청크: ${url}`));
 			return o.chunk?.(chunk.id, chunk.scene) ?? Promise.resolve(chunk.scene);
 		},
+		readFile: () => Promise.resolve(),
 		styleLoaded: o.styleLoaded ?? (async () => {}),
 		fontLoaded: async () => {},
 		dropFonts: () => {},
