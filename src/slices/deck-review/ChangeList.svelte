@@ -37,7 +37,7 @@
 
 <nav class={['list', !deck?.settings.length && !outside.length && 'bare']} aria-label="바뀐 구간">
 	{#if deck?.settings.length}
-		<section class="border-b px-3 py-2.5 text-xs" aria-label="덱 설정" data-deck-settings>
+		<section class="px-3 py-2.5 text-xs" aria-label="덱 설정" data-deck-settings>
 			{#each view.settings ?? [] as value (value.label)}
 				<dl class="flex flex-wrap justify-between gap-x-2 py-0.5">
 					<dt class="text-muted-foreground">{value.label}</dt>
@@ -49,15 +49,15 @@
 			{#if deck.both}<p class="mt-1 text-2xs font-medium text-warning">라이브에서도 고침</p>{/if}
 		</section>
 	{/if}
-	<ol class="segments">{#each view.seen as item (item.id)}{@render change(item)}{/each}</ol>
+	{#if view.seen.length}<ol class="segments">{#each view.seen as item (item.id)}{@render change(item)}{/each}</ol>{/if}
 	{#if view.folded.length}
-		<details class="segments border-t" bind:open={unfolded} data-folded>
+		<details class="segments" bind:open={unfolded} data-folded>
 			<summary class="cursor-pointer px-3 py-2.5 text-xs text-muted-foreground hover:text-foreground">멈춘 화면이 같은 구간 {view.folded.length}개</summary>
 			<ol>{#each view.folded as item (item.id)}{@render change(item)}{/each}</ol>
 		</details>
 	{/if}
 	{#if outside.length}
-		<details class="border-t px-3 py-2.5 text-2xs" data-outside>
+		<details class="px-3 py-2.5 text-2xs" data-outside>
 			<summary class="cursor-pointer text-muted-foreground hover:text-foreground [@media(hover:none)]:min-h-11 [@media(hover:none)]:content-center">구간 밖의 변경 {outside.length}개</summary>
 			<ul class="mt-1.5 grid gap-0.5 font-mono wrap-anywhere">{#each outside as path (path)}<li>{path}</li>{/each}</ul>
 		</details>
@@ -66,6 +66,7 @@
 
 <style>
 	.list { position: sticky; top: calc(var(--spacing-bar) + var(--review-bar)); height: calc(100svh - var(--spacing-bar) - var(--review-bar)); overflow-y: auto; border-right: 1px solid var(--border); }
+	.list > * + * { border-top: 1px solid var(--border); }
 	.change { display: grid; width: 100%; grid-template-columns: 6rem minmax(0, 1fr); gap: 0.625rem; align-items: start; padding: 0.625rem 0.75rem; text-align: left; cursor: pointer; }
 	.change:hover { background: var(--accent); }
 	.change[aria-current] { background: var(--muted); }
@@ -73,7 +74,8 @@
 	.change:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 	/* 좁은 화면에서는 구간을 위의 고르개로 고른다. 덱 설정과 구간 밖의 변경만 아래에 남긴다 */
 	@container (max-width: 52rem) {
-		.list { position: static; order: 1; height: auto; overflow: visible; border-top: 1px solid var(--border); border-right: 0; }
+		.list { position: static; order: 1; height: auto; overflow: visible; border-right: 0; }
+		.list > * { border-top: 1px solid var(--border); padding-inline: var(--spacing-page); }
 		.segments, .bare { display: none; }
 	}
 </style>

@@ -30,8 +30,11 @@
 	const deck = $derived(view.deck);
 	const unreadable = $derived(!!deck && deck.kind !== 'removed' && !deck.canvas.next);
 	const total = $derived(view.decks.reduce((sum, { segments }) => sum + segments.length, 0));
-	const summary = $derived(!deck ? `구간 밖의 파일 ${changes?.outside.length ?? 0}개가 바뀌었습니다.`
+	const some = $derived(!!deck || !!changes?.outside.length || !!view.notes.length);
+	const summary = $derived(!deck ? changes?.outside.length ? `구간 밖의 파일 ${changes.outside.length}개가 바뀌었습니다.` : '바뀐 구간이 없습니다.'
 		: unreadable ? '실험의 덱 파일을 읽을 수 없습니다.' : summaryText({ ...view.summary, kind: deck.kind }));
+	/** 저장만 안 한 실험이면 바뀐 구간은 없어도 부탁할 말이 있다. */
+	const barred = $derived(some || !!changes?.blocks.length);
 	const notice = $derived(!!changes && (review.stale || !!review.problem || !!review.failure || changes.blocks.length > 0));
 
 	/** 합친 구간에서 연다. 지운 구간은 라이브에 없으므로 덱의 처음에서 연다. */
@@ -99,7 +102,7 @@
 			{/if}
 		</section>
 	{:else}
-		{#if deck || changes.outside.length || view.notes.length}
+		{#if barred}
 			<div class="top border-b bg-background" data-changes-bar>
 				<div class="min-w-0 grow">
 					{#if view.decks.length > 1}
@@ -138,8 +141,7 @@
 				<ChangeList {view} outside={changes.outside} />
 				<ChangeDetail {view} row={view.row} {name} />
 			</div>
-			<div class="bottom border-t bg-background">{@render decide('bottom')}</div>
-		{:else if deck || changes.outside.length || view.notes.length}
+		{:else if some}
 			<div class="body">
 				<ChangeList {view} outside={changes.outside} />
 				<section class="grid content-start gap-3 p-page">
@@ -147,10 +149,10 @@
 					<ChangeNotes {view} />
 				</section>
 			</div>
-			<div class="bottom border-t bg-background">{@render decide('bottom')}</div>
 		{:else}
 			<section class="p-page md:p-6" data-empty><p>라이브와 달라진 구간이 없습니다.</p></section>
 		{/if}
+		{#if barred}<div class="bottom border-t bg-background">{@render decide('bottom')}</div>{/if}
 	{/if}
 </div>
 
