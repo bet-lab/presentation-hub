@@ -230,6 +230,18 @@ describe('화면 가득 보기', () => {
 		expect(play.canNext).toBe(true);
 	});
 
+	it.each<[string, (play: ReturnType<typeof createTakePlayback>) => void, string]>([
+		['버전을 바꾸면 그 슬라이드의 버전이 바뀐다', (play) => play.flip(1), 'c-long'],
+		['보는 버전을 쓰면 그 슬라이드의 것을 쓴다', (play) => play.land(), 'c-now'],
+		['보기를 끝내면 그 슬라이드에 머문다', (play) => { play.leave(); }, 'c-now']
+	])('넘어가는 움직임이 끝나기 전에도 이미 보이는 슬라이드의 것으로 듣는다: %s', async (_, press, seen) => {
+		const { play, after } = await open('b', true);
+		await after(play.enter);
+		expect(await after(() => play.move(1))).toEqual(['b', 5]);
+		expect(await after(() => press(play))).toEqual(['c', 0]);
+		expect(play.wanted?.id).toBe(seen);
+	});
+
 	it('다른 버전을 보던 채로 넘어가면 짝인 버전을 이어서 보고, 짝이 없는 슬라이드도 지난다', async () => {
 		const { play, after, film } = await open('b', true);
 		await after(play.enter, 'b-now', 'b-long');

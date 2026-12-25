@@ -62,7 +62,11 @@
 		chooserKey(event, {
 			big: play.big, full: play.full, run, slide, move: play.move,
 			flip: (by) => { play.flip(by); films?.wake(); },
-			use: () => { if (play.wanted?.take) use(play.wanted.id); films?.wake(); },
+			use: () => {
+				play.land();
+				if (play.wanted?.take) use(play.wanted.id);
+				films?.wake();
+			},
 			open: () => void films?.open(), close: () => films?.close()
 		});
 	};

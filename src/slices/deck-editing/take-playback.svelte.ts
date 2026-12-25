@@ -94,7 +94,11 @@ export function createTakePlayback(port: Port) {
 		step = back ? wanted?.beats ?? 0 : 0;
 		port.passed();
 	}
-	// 넘기는 움직임이 끝난 뒤에 바꿔 끊지 않는다. 그 전에 또 넘기면 move가 먼저 바꾼다.
+	/** 넘기는 움직임이 도는 동안에도 화면에는 이미 다음 것이 보인다. 그때 누른 키는 그 슬라이드의 것이므로 먼저 옮겨 간다 */
+	function land() {
+		if (step < 0 || step > last) pass();
+	}
+	// 넘기는 움직임이 끝난 뒤에 바꿔 끊지 않는다. 그 전에 키를 누르면 land가 먼저 바꾼다.
 	$effect(() => {
 		if (full && settled && (step < 0 || step > last)) untrack(pass);
 	});
@@ -128,7 +132,7 @@ export function createTakePlayback(port: Port) {
 		/** 플레이어가 그 덱의 자리를 다 그렸다. 플레이어가 없어졌으면 at이 없다 */
 		arrive({ key, reel }: Film, at?: number) { arrived[key] = at === undefined ? undefined : { reel, at }; },
 		move(by: 1 | -1) {
-			if (step < 0 || step > last) pass();
+			land();
 			playing = false;
 			if (may(by)) step += by;
 		},
@@ -147,8 +151,10 @@ export function createTakePlayback(port: Port) {
 		},
 		/** 그 버전을 본다. null이면 쓰는 버전으로 돌아온다 */
 		look(id: string | null) { looking = id; },
+		land,
 		/** 다음이나 앞 버전을 본다. 그릴 수 없는 버전은 건너뛴다 */
 		flip(by: 1 | -1) {
+			land();
 			const ready = films.filter((film) => film.deck);
 			const at = ready.findIndex((film) => film === wanted);
 			if (ready.length > 1) looking = ready[(at + by + ready.length) % ready.length].id;
@@ -160,6 +166,9 @@ export function createTakePlayback(port: Port) {
 		},
 		/** 화면 가득 보기를 끝내고 머물 슬라이드를 준다. 버전이 없는 슬라이드를 보고 있었으면 가까운 것이다 */
 		leave() {
+			land();
+			// 방금 옮겨 온 슬라이드를 새로 연 것으로 보고 다 펼치지 않는다.
+			before = { id: segment?.id ?? null, last };
 			passing = near(row?.id ?? null)?.id ?? null;
 			full = false;
 			step = Math.min(Math.max(step, 0), last);
