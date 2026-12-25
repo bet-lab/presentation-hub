@@ -39,7 +39,7 @@ export async function openChanges(
 	const other = { ...book, id: 'article', segments: [segment('z', '글', { scene: 'quote' })] };
 	await commitLive({ [path]: format(first), 'decks/article/deck.json': format(other), ...files });
 
-	const build = { failed: false, broken: false, uses: {} as Record<string, string[]> };
+	const build = { failed: false, broken: false, settled: true, uses: {} as Record<string, string[]>, asked: [] as string[][] };
 	const checked: string[] = [];
 	const validated: string[] = [];
 	const notices: { deck: string | null; id: string }[] = [];
@@ -59,8 +59,9 @@ export async function openChanges(
 		review: {
 			...deckReviewApi(metas),
 			build: async (_, paths) => {
+				build.asked.push([...paths]);
 				if (build.broken) throw new Error('세대를 열지 못했습니다.');
-				return { failed: build.failed, scenes: paths.map((path) => build.uses[path] ?? null) };
+				return { failed: build.failed, settled: build.settled, scenes: paths.map((path) => build.uses[path] ?? null) };
 			}
 		},
 		experiments: {
