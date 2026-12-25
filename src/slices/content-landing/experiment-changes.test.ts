@@ -98,9 +98,15 @@ describe('바뀐 구간', () => {
 		expect(brief(themed)).toEqual([['a', 'changed', 'theme', false], ['b', 'changed', 'theme', false]]);
 	});
 
-	it('커밋에 묶은 장면을 쓰는 구간도 원래 장면의 이름으로 센다', () => {
-		const base = deck(a, segment('b', { scene: `chart@${'0a'.repeat(20)}` }));
-		expect(brief(compare({ base, now: base, next: base }, touch('scenes', ['chart'])))).toEqual([['b', 'changed', 'code', false]]);
+	it('커밋에 묶은 장면을 쓰는 구간은 그 장면의 지금 코드를 고쳐도 그대로다', () => {
+		const pinned = `chart@${'0a'.repeat(20)}`;
+		const base = deck(a, segment('b', { scene: pinned }), segment('c', { scene: 'chart' }));
+		// 라이브도 다르게 고쳤어도 묶은 장면의 그림은 정해져 있으므로 막지 않는다
+		expect(brief(compare({ base, now: base, next: base }, touch('scenes', ['chart'], ['chart'])))).toEqual([['c', 'changed', 'code', true]]);
+		// 어느 모습이 되는지는 합친 뒤의 이름으로 본다
+		const freed = deck(a, segment('b', { scene: 'chart' }), segment('c', { scene: pinned }));
+		expect(brief(compare({ base, now: base, next: freed }, touch('scenes', ['chart']))))
+			.toEqual([['b', 'changed', 'scene,code', false], ['c', 'changed', 'scene', false]]);
 	});
 
 	it('장면 코드만 바뀐 구간을 라이브에서 지웠으면 합친 뒤에도 없으므로 뺀다', () => {
