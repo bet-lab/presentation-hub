@@ -23,8 +23,10 @@
 	import SaveNotice from './SaveNotice.svelte';
 	import RemovedDrafts from './RemovedDrafts.svelte';
 
-	let { query: search, move, generation, pending, readers, api, eventsUrl, refresh, requests, GroupView, Row }: Omit<ComponentProps<typeof Library>, 'Requests' | 'workspace'> & {
+	let { query: search, move, generation, pending, readers, api, eventsUrl, refresh, requests, add, GroupView, Row }: Omit<ComponentProps<typeof Library>, 'Requests' | 'workspace'> & {
 		requests: Snippet<[{ item: string; piece?: string } | { set: string }, boolean]>;
+		/** 새 참고를 부탁하는 단추. 목록을 읽는 동안에는 묶음 대신 null을, 읽지 못했으면 빈 목록을 준다. */
+		add: Snippet<[NonNullable<typeof data>['sets'] | null, string | undefined]>;
 	} = $props();
 	const session = untrack(() => librarySession(api, readers));
 	const data = $derived(session.catalog);
@@ -237,7 +239,7 @@
 {/snippet}
 
 <div class="min-w-0 wrap-anywhere break-keep [&_button]:transition-none" data-library>
-<Filters {filters} {tags} counts={countOpinions(available.map(({ item }) => item), filters)} status={pending ? '장면을 준비하고 있습니다.' : ''} change={filter} bind:height={toolbar} />
+<Filters {filters} {tags} counts={countOpinions(available.map(({ item }) => item), filters)} status={pending ? '장면을 준비하고 있습니다.' : ''} change={filter} bind:height={toolbar}>{@render add(data?.sets ?? (session.error ? [] : null), group?.id)}</Filters>
 <div class="space-y-4 p-page">
 	{#if session.error && data}
 		<LoadFailure inline message={session.error} detail={session.detail} retry={() => session.refresh()} />

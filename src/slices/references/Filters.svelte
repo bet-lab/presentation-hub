@@ -1,13 +1,16 @@
 <!-- 모든 거르개는 주소에서 복원하고 한글 조합 중에는 이동을 미룬다. -->
 <script lang="ts">
+	import type { Snippet } from 'svelte';
 	import NativeSelect from '$hub-ui/parts/NativeSelect.svelte';
 	import SearchField from '$hub-ui/parts/SearchField.svelte';
 	import ToggleButton from '$hub-ui/parts/ToggleButton.svelte';
 	import Toolbar from '$hub-ui/parts/Toolbar.svelte';
 	import { kinds, opinions, type Filters } from './filters.client.ts';
 
-	let { tags, counts, filters, status, change, height = $bindable(0) }: {
+	let { tags, counts, filters, status, change, height = $bindable(0), children }: {
 		tags: string[]; counts: Record<keyof typeof opinions, number>; filters: Filters; status: string; change: (name: string, value: string | null) => void; height?: number;
+		/** 줄 끝에 놓을 단추. */
+		children: Snippet;
 	} = $props();
 </script>
 
@@ -22,7 +25,7 @@
 	</div>
 	<label class="flex min-w-0 items-center gap-2 text-muted-foreground">
 		태그
-		<NativeSelect class="w-32" aria-label="태그" value={filters.tag} onchange={(event) => change('tag', event.currentTarget.value)}>
+		<NativeSelect class="w-24 md:w-27" aria-label="태그" value={filters.tag} onchange={(event) => change('tag', event.currentTarget.value)}>
 			<option value="">전체</option>
 			{#each tags as option (option)}<option value={option}>{option}</option>{/each}
 		</NativeSelect>
@@ -39,5 +42,6 @@
 	<ToggleButton pressed={filters.favorites} onclick={() => change('favorites', filters.favorites ? null : '1')}>즐겨찾기</ToggleButton>
 	{#snippet end()}
 		<ToggleButton pressed={filters.dense} onclick={() => change('dense', filters.dense ? null : '1')}>작은 타일</ToggleButton>
+		{@render children()}
 	{/snippet}
 </Toolbar>
