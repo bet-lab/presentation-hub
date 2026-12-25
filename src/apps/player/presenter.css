@@ -452,21 +452,50 @@ html[data-presenter] body {
 }
 
 /*
- * 배치. 왼쪽에 지금 화면을 크게 두고, 오른쪽 위에 다음 화면, 그 아래에 노트를 둔다. 머리 띠와 자리 띠는 폭 전체다.
- * 다음 화면은 오른쪽 칸의 폭을 다 쓰고, 노트가 남은 높이를 받는다
+ * 배치. 왼쪽에 지금 화면을 크게 두고 그 아래에 다음 화면을, 오른쪽에는 위에서 아래까지 노트를 둔다. 머리 띠와 자리 띠는 폭 전체다.
+ * 노트를 대본처럼 길게 쓰는 발표가 있어 세로는 노트가 다 쓴다.
+ *
+ * 지금 화면은 왼쪽 칸의 폭을 다 쓰는 높이까지만 받고 남은 높이는 다음 화면이 받는다. 납작한 창에서는 지금 화면이 줄어 다음 화면에
+ * 창 높이의 18% 를 남기고, 왼쪽 칸도 줄어든 지금 화면의 폭으로 좁혀 그만큼을 노트에 준다. 14.5rem 은 머리 띠와 자리 띠, 이름표, 사이의
+ * 합이다. 조금 어긋나도 화면 틀은 칸 안에서 비율을 지킨다.
  */
 .ph-presenter {
-	grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
-	grid-template-rows: auto auto minmax(0, 1fr) auto;
+	grid-template-columns:
+		minmax(0, clamp(12rem, (82vh - 14.5rem) * var(--ph-ratio, 1.7778), (100% - 1.5rem) * 2 / 3))
+		minmax(0, 1fr);
+	grid-template-rows: auto minmax(0, max-content) minmax(18%, 1fr) auto;
 	grid-template-areas:
 		'bar bar'
-		'now next'
 		'now notes'
+		'next notes'
 		'nav nav';
 }
-.ph-presenter-next .ph-presenter-fit {
-	container-type: normal;
+.ph-presenter-now .ph-presenter-fit {
+	align-self: stretch;
+	justify-self: stretch;
+	aspect-ratio: var(--ph-canvas, 16 / 9);
 }
-.ph-presenter-next .ph-presenter-frame {
-	width: 100%;
+/* 다음 화면의 그림은 줄의 높이를 다 쓰고, 이름과 자리는 그 오른쪽에 적는다 */
+.ph-presenter-next {
+	display: flex;
+	gap: 1rem;
+}
+.ph-presenter-next .ph-presenter-fit {
+	flex: none;
+	order: -1;
+	height: 100%;
+	max-width: 62%;
+	aspect-ratio: var(--ph-canvas, 16 / 9);
+}
+.ph-presenter-next .ph-presenter-head {
+	flex-direction: column;
+	justify-content: flex-start;
+	gap: 0.25rem;
+}
+/* 노트의 글자는 칸을 따라 20px 에서 32px 까지 커진다 */
+.ph-presenter-notes {
+	container-type: size;
+}
+.ph-presenter-notes-body {
+	font-size: clamp(1.25rem, min(4.9cqi, 3.7cqb), 2rem);
 }
