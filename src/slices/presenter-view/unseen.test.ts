@@ -24,8 +24,8 @@ describe('청중 화면에 나오지 않은 자리', () => {
 		const texts = [
 			{ at: 2, unseen: { ...failed, at: 3, next: 4 } },
 			{ at: 4, unseen: { ...failed, at: 5, next: 5 } },
-			{ at: 4, unseen: { ...failed, at: 3, next: 5 } },
-			{ at: 5, unseen: { ...failed, at: 0 } },
+			{ at: 4, unseen: { ...failed, at: 3, next: 3 } },
+			{ at: 5, unseen: { ...failed, at: 3, next: 0 } },
 			{ at: 0, unseen: { ...failed, at: 0, next: 0, blank: true } }
 		].map((state) => {
 			v.state(state);
@@ -35,9 +35,25 @@ describe('청중 화면에 나오지 않은 자리', () => {
 			'2번 슬라이드를 불러오지 못했습니다. 청중 화면은 그대로입니다. 다음을 누르면 3번 슬라이드로 넘어갑니다.',
 			'3번 슬라이드의 2번째 화면을 불러오지 못했습니다. 청중 화면은 그대로입니다. 다음을 누르면 다시 불러옵니다.',
 			'2번 슬라이드를 불러오지 못했습니다. 청중 화면은 그대로입니다. 이전을 누르면 다시 불러옵니다.',
-			'1번 슬라이드를 불러오지 못했습니다. 청중 화면은 그대로입니다. 이전을 누르면 다시 불러옵니다.',
+			'2번 슬라이드를 불러오지 못했습니다. 청중 화면은 그대로입니다. 이전을 누르면 1번 슬라이드로 넘어갑니다.',
 			'1번 슬라이드를 불러오지 못했습니다. 청중 화면이 비어 있습니다. 다음을 누르면 다시 불러옵니다.'
 		]);
+	});
+
+	it('마지막 자리를 불러오지 못했으면 다음 단추로 다시 부를 수 있다', () => {
+		const v = openView();
+		v.state({ at: 5, unseen: { ...failed, at: 5, next: 5, blank: true } });
+		expect(v.next.disabled).toBe(false);
+		v.state({ at: 5 });
+		expect(v.next.disabled).toBe(true);
+	});
+
+	it('다른 자리로 가던 중에 지금 자리를 고르면 그 자리로 돌아가라고 보낸다', () => {
+		const v = openView();
+		v.state({ at: 3, unseen: { ...failed, failed: false, at: 4 } });
+		v.key('Digit2');
+		v.key('Enter');
+		expect(v.sent).toEqual([['goto', 3]]);
 	});
 
 	it('불러오는 중이면 그것만 알리고, 끊기면 끊긴 것을 먼저 알린다', () => {

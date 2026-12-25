@@ -5,9 +5,9 @@ import { createAudience, LATE_MS } from './audience.client.ts';
 
 const SEGMENTS = [0, 0, 1, 2, 3, 4];
 
-function setup(first = 0) {
+function setup(first = 0, segments: readonly number[] = SEGMENTS) {
 	let now = 0;
-	const audience = createAudience(first, SEGMENTS, () => now);
+	const audience = createAudience(first, segments, () => now);
 	return {
 		audience,
 		pass: (ms: number) => { now += ms; },
@@ -110,7 +110,7 @@ describe('그리지 못한 자리 뒤의 다음과 이전', () => {
 		const { audience, reach, miss } = setup();
 		reach(3);
 		miss(2, 2);
-		expect(audience.unseen()).toMatchObject({ at: 2, next: 3 });
+		expect(audience.unseen()).toMatchObject({ at: 2, next: 2 });
 		expect(audience.reroute('prev')).toEqual({ stand: 3, then: true });
 		expect(audience.reroute('next')).toBeNull();
 	});
@@ -136,15 +136,49 @@ describe('그리지 못한 자리 뒤의 다음과 이전', () => {
 		miss(0, null);
 		expect(audience.reroute('next')).toEqual({ stand: 0, then: false });
 		miss(0, null);
-		expect(audience.reroute('next')).toBeNull();
-		expect(audience.unseen()).toMatchObject({ next: 1 });
+		expect(audience.unseen()).toMatchObject({ next: 2 });
+		expect(audience.reroute('next')).toEqual({ stand: 2, then: false });
 	});
 
 	it('마지막 자리를 보다가 이전에 실패했어도 다음은 보던 자리로 돌아온다', () => {
 		const { audience, reach, miss } = setup();
 		reach(5);
 		miss(4, 4);
-		expect(audience.unseen()).toMatchObject({ at: 4, next: 5 });
+		expect(audience.unseen()).toMatchObject({ at: 4, next: 4 });
 		expect(audience.reroute('next')).toBeNull();
+	});
+});
+
+// 구간 1 은 정지 자리가 셋이다(1 2 3). 같은 장면이 그리므로 한 자리를 못 그리면 나머지도 못 그린다
+describe('멈춤점이 여럿인 구간을 불러오지 못할 때', () => {
+	const several = [0, 1, 1, 1, 2, 3];
+
+	it('두 번 이어서 못 그리면 다음은 남은 멈춤점을 거치지 않고 다음 구간으로 간다', () => {
+		const { audience, reach, miss } = setup(0, several);
+		reach(0);
+		miss(1, 0);
+		expect(audience.reroute('next')).toEqual({ stand: 0, then: true });
+		miss(1, 0);
+		expect(audience.unseen()).toMatchObject({ at: 1, next: 4 });
+		expect(audience.reroute('next')).toEqual({ stand: 4, then: false });
+	});
+
+	it('이전도 두 번 이어서 못 그리면 그 구간을 지나 앞 구간으로 간다', () => {
+		const { audience, reach, miss } = setup(0, several);
+		reach(4);
+		miss(3, 2);
+		expect(audience.unseen()).toMatchObject({ at: 3, next: 3 });
+		expect(audience.reroute('prev')).toEqual({ stand: 4, then: true });
+		miss(3, 2);
+		expect(audience.unseen()).toMatchObject({ at: 3, next: 0 });
+		expect(audience.reroute('prev')).toEqual({ stand: 0, then: false });
+	});
+
+	it('앞의 구간을 모두 못 그렸으면 이전은 바로 앞 자리를 다시 부르고, 다음은 보던 자리로 돌아온다', () => {
+		const { audience, reach, miss } = setup(0, several);
+		reach(4);
+		for (const at of [3, 3, 0, 0]) miss(at, 2);
+		expect(audience.reroute('prev')).toEqual({ stand: 4, then: true });
+		expect(audience.reroute('next')).toEqual({ stand: 4, then: false });
 	});
 });

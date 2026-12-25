@@ -49,6 +49,14 @@ describe('발표자 보기의 화면 가리기', () => {
 		expect(v.prev.disabled).toBe(false);
 	});
 
+	it('가려진 동안 지금 슬라이드의 번호를 골라도 보내서 화면을 다시 보인다', () => {
+		const v = openView();
+		v.state({ at: 3, cover: 'black' });
+		v.key('Digit2');
+		v.key('Enter');
+		expect(v.sent).toEqual([['goto', 3]]);
+	});
+
 	it('이어지지 않았으면 단추를 끄고 보내지 않으며, 끊긴 동안에는 가려졌다고 알리지 않는다', () => {
 		const v = openView();
 		expect(toggle(v).disabled).toBe(true);

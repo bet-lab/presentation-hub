@@ -326,7 +326,8 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		// 가린 동안에는 이전과 다음이 걷기만 하므로 처음과 마지막 자리에서도 쓸 수 있다
 		const covered = state?.cover !== undefined;
 		parts.prev.disabled = !usable || state === null || (state.at <= 0 && !covered);
-		parts.next.disabled = !usable || state === null || (state.at >= state.total - 1 && !covered);
+		// 마지막 자리를 불러오지 못했으면 다음이 그 자리를 다시 부른다
+		parts.next.disabled = !usable || state === null || (state.at >= state.total - 1 && !covered && state.unseen?.failed !== true);
 		parts.cover.disabled = !usable;
 		drawCover(usable ? state?.cover : null);
 		timer.reset.disabled = !usable;
@@ -336,13 +337,15 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		drawClock();
 	};
 
-	// 이미 서 있는 자리를 고르면 닫기만 한다. 명령을 보내면 발표 화면이 그 자리의 기준 화면으로 다시 서며 움직임이 끊긴다
+	// 이미 서 있는 자리를 고르면 닫기만 한다. 명령을 보내면 발표 화면이 그 자리의 기준 화면으로 다시 서며 움직임이 끊긴다. 화면을 가렸거나
+	// 다른 자리로 가던 중이면 보낸다. 그 자리가 다시 보여야 한다
+	const goTo = (at: number): void => {
+		if (at !== shownAt || last?.cover !== undefined || last?.unseen !== undefined) send('goto', at);
+	};
 	const overview = createOverview(
 		{ root: parts.main, before: parts.notesBox, toggle: parts.all, next: parts.next, covered: parts.covered },
 		deck,
-		(at) => {
-			if (at !== shownAt) send('goto', at);
-		},
+		goTo,
 		o.loadPicture
 	);
 
@@ -359,11 +362,11 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		port.send(action, at);
 	};
 
-	/** 번호로 간다. 서 있는 자리면 그대로 둔다 */
+	/** 번호로 간다 */
 	const goSlide = (slide: number): void => {
 		overview.close();
 		const at = deck.stops.findIndex((stop) => slideNumber(stop) === slide);
-		if (at >= 0 && at !== shownAt) send('goto', at);
+		if (at >= 0) goTo(at);
 	};
 
 	const press = (action: LinkAction, at?: number) => (event: MouseEvent): void => {

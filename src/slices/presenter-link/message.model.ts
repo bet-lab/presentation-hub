@@ -31,7 +31,7 @@ export class PictureBlank {
 	declare private readonly nominal: void;
 }
 
-/** 청중 화면에 그림이 나오지 않은 자리. next 는 다음을 눌렀을 때 갈 자리(덱의 끝이면 null)다 */
+/** 청중 화면에 그림이 나오지 않은 자리. next 는 가던 쪽으로 다시 눌렀을 때 갈 자리(덱의 끝이면 null)다 */
 export class Unseen {
 	declare private readonly nominal: void;
 	constructor(
