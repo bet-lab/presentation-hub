@@ -23,7 +23,7 @@ import {
 	routeDependencyImport,
 	routeImport
 } from './import-rule.decide.ts';
-import { pinOf } from './pinned-scene.wire.ts';
+import { pinOf } from './pinned-scene.values.ts';
 import { scopeSceneLayers } from './scene-css.server.ts';
 import { CODE_FILE, dynamicPaths, scanCodeFile, sceneOfFile, workerQuery } from './scene-source.server.ts';
 import { composesSource, decodeSvgText, importRefs, importSource, inlineSvgText, refCandidates, valueRefs } from './style-refs.server.ts';

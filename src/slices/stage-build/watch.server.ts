@@ -14,9 +14,9 @@ import {
 	type SourcePinJson
 } from './generation.wire.ts';
 import { createLostChanges } from './lost-changes.server.ts';
-import { pinOf } from './pinned-scene.wire.ts';
+import { pinOf } from './pinned-scene.values.ts';
 import { createPinWatch } from './pin-watch.server.ts';
-import { coversPins } from './pinned-scenes.server.ts';
+import { coversPins, sceneCommit } from './pinned-scenes.server.ts';
 import { affected, liveSourcePins, sourceChanges, type SourceUse } from './source-check.server.ts';
 import { serveGenerationFile } from './serve.server.ts';
 import { DEFAULT_WATCH_MODE, watchTree, type TreeWatch, type WatchMode } from './tree-watch.server.ts';
@@ -41,6 +41,11 @@ export type WatchChangeJson = { base: 'hub-src' | 'content'; path: string | null
 export type Generations = {
 	/** 첫 빌드가 끝날 때까지 기다린 뒤, 마지막으로 성공한 세대와 마지막 빌드 시도의 결과를 준다 */
 	current(): Promise<GenerationsJson>;
+	/**
+	 * current 와 같고, 그 세대의 장면 코드(scenes/ 전체)와 내용이 모두 같은 커밋도 준다. 빌더의 답은 다른 커밋에서도 다시 쓰므로 물을 때마다
+	 * 정한다. 그 세대를 지은 뒤 장면이 바뀌었거나 커밋하지 않은 장면 변경이 있으면 null 이다
+	 */
+	withCommit(): Promise<GenerationsJson & { commit: string | null }>;
 	/** 캐시에 있는 세대의 파일. 세대 폴더 밖이나 없는 파일은 404 다 */
 	file(generation: string, path: string): Promise<Response>;
 	/**
@@ -261,17 +266,28 @@ export function createGenerationWatch(o: Options, startBlocked = false) {
 	const queue = createBuildQueue({ settleMs: SETTLE_MS, run: buildOnce });
 
 	const snapshot = (): GenerationsJson => ({ generation, lastBuild });
+	/** 그 세대를 지은 뒤 장면 폴더가 그대로인가. 다른 파일의 변경은 장면 코드를 바꾸지 않는다 */
+	const sameScenes = (built: BuiltGenerationJson): boolean => generation === built && !!changes &&
+		!changes().some(({ base, path }) => base === 'content' && (path === null || path === 'scenes' || path.startsWith('scenes/')));
 	const generations: Generations = {
 		current: async () => {
 			await queue.ready;
 			return snapshot();
+		},
+		async withCommit() {
+			await queue.ready;
+			const now = snapshot();
+			if (!now.generation || !sameScenes(now.generation)) return { ...now, commit: null };
+			const commit = await sceneCommit(request.contentRoot);
+			// 커밋과 견주는 사이 장면을 고쳤으면 그 커밋은 이 세대의 것이 아닐 수 있다
+			return { ...now, commit: sameScenes(now.generation) ? commit : null };
 		},
 		file: (id, path) => serveGenerationFile(request.cacheDir, id, path),
 		idle: () => queue.idle(),
 		confirmSources(source) {
 			if (closed || !lastBuild?.ok) return false;
 			if (!changes) throw new Error('세대 빌더가 원본 파일 상태를 보내지 않았다');
-			const pinnedScenes = source.scenes.flatMap((name) => (pinOf(name) ? [{ name, written: true }] : []));
+			const pinnedScenes = source.scenes.flatMap((name) => (pinOf(name) ? [{ name, written: true, problem: null }] : []));
 			if (generation && !coversPins(generation.manifest, pinnedScenes)) {
 				pinned.changed();
 				return false;

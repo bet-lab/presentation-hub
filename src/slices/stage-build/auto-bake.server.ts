@@ -5,7 +5,7 @@ import { readAutoBakeRequest, type AutoBakeRequestJson, type AutoBakeResultJson 
 import { buildDeck, type BakePorts } from './bake-command.server.ts';
 import { stagingFolder, withBakeLock, writeStaged } from './bake-output.server.ts';
 import { bakeInputHashes, protectedRoots } from './bake-sources.server.ts';
-import { pinsOfKeys } from './pinned-scene.wire.ts';
+import { pinsOfKeys } from './pinned-scene.values.ts';
 
 const failed = (message: string): AutoBakeResultJson => ({ ok: false, reason: 'failed', message });
 

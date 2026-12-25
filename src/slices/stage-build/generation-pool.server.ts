@@ -29,6 +29,8 @@ export type GenerationPool = {
 	 * 화면을 다시 읽으면 다시 연다)
 	 */
 	current(o: { name: string }): Promise<GenerationsJson>;
+	/** current와 같고, 그 세대의 장면 코드와 내용이 같은 커밋도 준다(Generations.withCommit). */
+	withCommit(o: { name: string }): Promise<GenerationsJson & { commit: string | null }>;
 	/** current와 같고, 그 세대가 지금 파일로 지은 것인지도 준다. */
 	settled(o: { name: string }): Promise<GenerationsJson & { settled: boolean }>;
 	/**
@@ -140,6 +142,7 @@ export function createGenerationPool(o: { settings: { hubRoot: string; cacheDir:
 			}
 		},
 		current: ({ name }) => current(name, async (snapshot) => snapshot),
+		withCommit: ({ name }) => current(name, (_, { generations }) => generations.withCommit()),
 		settled: ({ name }) => current(name, async (snapshot, { generations }) => ({ ...snapshot, settled: generations.settled() })),
 		read: ({ name }, use) => current(name, (snapshot, workspace) =>
 			workspace.files.read(snapshot, paused.has(name), (root) => use(snapshot, root))),

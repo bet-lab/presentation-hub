@@ -27,6 +27,7 @@ import {
 } from './content-check.model.ts';
 import { Detail, FsPath, InvalidPath, SceneName, type DrawingSignaturesJson } from './generation.values.ts';
 import { isJsonValue, type BuiltGenerationJson } from './generation.wire.ts';
+import { withoutPins } from './pinned-scene.values.ts';
 import type {
 	CheckMedia,
 	CheckScenes,
@@ -176,7 +177,7 @@ async function buildAndDraw(
 		}
 		if (result.ok) {
 			return [
-				new BuildPassed(Object.keys(result.manifest.scenes).map((id) => SceneName.of(id))),
+				new BuildPassed(Object.keys(withoutPins(result.manifest.scenes)).map((id) => SceneName.of(id))),
 				await drawStep(result, listed, pickScenes, { hubRoot, contentRoot }, checkScenes)
 			];
 		}

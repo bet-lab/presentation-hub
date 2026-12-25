@@ -1,6 +1,7 @@
 // 덱과 라이브러리에서 묶은 장면의 이름을 읽는 것과, 장면이 닿을 수 있는 폴더를 넉넉히 잡는 것을 본다.
 import { describe, expect, it } from 'vitest';
-import { deckPins, libraryPins, pinOf, pinsOf, sourceSceneOf, withoutPins } from './pinned-scene.wire.ts';
+import { pinOf, sourceSceneOf, withoutPins } from './pinned-scene.values.ts';
+import { deckPins, libraryPins, pinsOf } from './pinned-scene.wire.ts';
 import { coversPins, outsideRefs, pinFile, pinKeys } from './pinned-scenes.server.ts';
 
 const A = 'a'.repeat(40);
@@ -98,6 +99,12 @@ describe('이미 가진 세대', () => {
 		expect(coversPins(manifest, [pin(`card@${A}`, true)])).toBe(false);
 		expect(coversPins(manifest, [pin(`loop@${B}`, false)])).toBe(false);
 		expect(coversPins({ scenes: {} }, [])).toBe(true);
+	});
+
+	it('그때 찾지 못한 커밋이 지금은 있으면 가진 것으로 세지 않는다', () => {
+		const lost = { ...manifest, pins: [`gone@${A}:missing`] };
+		expect(coversPins(lost, [{ name: `gone@${A}`, written: true, problem: '없다' }])).toBe(true);
+		expect(coversPins(lost, [{ name: `gone@${A}`, written: true, problem: null }])).toBe(false);
 	});
 
 	it('같은 이름이라도 적은 방식과 찾은 결과가 다르면 열쇠가 다르다', () => {

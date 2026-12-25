@@ -23,6 +23,12 @@ it('두 세대에서 그 파일을 쓰는 장면을 모으고, 아는 장면의 
 	expect(sceneUse(paths, live, trial).scenes).toEqual([['chart', 'title'], ['title'], ['title'], []]);
 });
 
+it('커밋에 묶은 장면은 원래 장면의 이름으로 센다', () => {
+	const pinned = `chart@${'0a'.repeat(20)}`;
+	const live = built([pinned], { 'scenes/shared/axis.ts': [pinned, 'chart', 'title'] });
+	expect(sceneUse(['scenes/shared/axis.ts', 'scenes/chart/notes.md'], live).scenes).toEqual([['chart', 'title'], []]);
+});
+
 it('어느 세대도 모르는 장면이거나 입력을 적지 않은 옛 세대이면 알 수 없다고 답한다', () => {
 	expect(sceneUse(['scenes/fresh/Scene.svelte'], built(['title'], {})).scenes).toEqual([null]);
 	expect(sceneUse(['scenes/title/Scene.svelte'], built(['title'], null)).scenes).toEqual([null]);

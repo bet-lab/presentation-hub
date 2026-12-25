@@ -1,48 +1,8 @@
-// 커밋에 묶은 장면의 이름과, 덱과 라이브러리가 그 이름을 적은 자리를 읽는다.
-// `<장면>@<커밋 40자>` 는 그 커밋에 있던 장면 코드로 그린다는 뜻이다. 쓰지 않는 버전은 장면 이름 곁에 at 으로 커밋만 적어 둔다.
-import * as v from 'valibot';
-
-const SCENE = String.raw`[a-z0-9]+(?:-[a-z0-9]+)*(?:--[a-z0-9]+(?:-[a-z0-9]+)*)?`;
-const PLAIN = new RegExp(`^${SCENE}$`);
-const PINNED = new RegExp(`^(${SCENE})@([0-9a-f]{40})$`);
-const COMMIT = /^[0-9a-f]{40}$/;
-
-/** 커밋에 묶은 이름이면 원래 장면과 커밋, 아니면 null */
-export function pinOf(name: string): { scene: string; commit: string } | null {
-	const [, scene, commit] = PINNED.exec(name) ?? [];
-	return scene !== undefined && commit !== undefined ? { scene, commit } : null;
-}
-
-/** 묶은 이름이면 원래 장면의 이름, 아니면 그대로. 장면을 어디서 쓰는지 세는 곳과 고칠 장면을 찾는 곳이 쓴다 */
-export const sourceSceneOf = (name: string): string => pinOf(name)?.scene ?? name;
-
-/** 사람이 고르는 장면만 남긴다. 묶은 장면은 그것을 적은 덱만 쓴다 */
-export const withoutPins = <T>(scenes: Record<string, T>): Record<string, T> =>
-	Object.fromEntries(Object.entries(scenes).filter(([id]) => pinOf(id) === null));
+// 덱과 라이브러리가 커밋에 묶은 장면을 적은 자리를 읽는다. 쓰지 않는 버전은 묶은 이름 대신 장면 이름 곁에 at 으로 커밋만 적어 두기도 한다.
+import { pinOf, type PinsJson } from './pinned-scene.values.ts';
 
 /** 묶은 이름을 적은 자리 하나. written 이 거짓이면 장면 이름과 at 을 따로 적은 것이다. path 는 파일 안의 JSON 포인터다 */
 export type PinUseJson = { name: string; written: boolean; path: string };
-
-/**
- * 빌더에 넘기는 목록. repository 는 그 커밋들을 가진 저장소에 있는 내용 폴더다. 후보는 .git 이 없는 사본에서 지으므로 원래 폴더를 준다.
- * written 은 늘 짓고, kept 는 그때와 코드가 달라진 것만 짓는다
- */
-export type PinsJson = { repository: string; written: string[]; kept: string[] };
-
-/** 이미 지은 세대의 열쇠(ManifestJson.pins)에서 되살린 목록. 덱이 그 뒤 바뀌었어도 같은 세대를 다시 짓게 한다 */
-export function pinsOfKeys(repository: string, keys: readonly string[]): PinsJson {
-	const parts = keys.map((key) => key.split(':'));
-	const names = (kept: boolean) => parts.filter((marks) => marks.includes('at') === kept).map(([name]) => name);
-	return { repository, written: names(false), kept: names(true) };
-}
-
-/** 지금 허브에서 짓지 못한 묶은 장면과 그 까닭 */
-export type FailedPinJson = { name: string; message: string };
-
-export const FailedPinsShape = v.array(v.object({ name: v.string(), message: v.string() }));
-export const PinsShape = v.object({
-	repository: v.pipe(v.string(), v.regex(/^(?:[A-Za-z]:)?[/\\]/)), written: v.array(v.string()), kept: v.array(v.string())
-});
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
 	typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -52,8 +12,8 @@ function useOf(value: unknown, path: string): PinUseJson[] {
 	if (!isRecord(value) || typeof value.scene !== 'string') return [];
 	const { scene, at } = value;
 	if (pinOf(scene)) return [{ name: scene, written: true, path: `${path}/scene` }];
-	if (typeof at !== 'string' || !PLAIN.test(scene) || !COMMIT.test(at)) return [];
-	return [{ name: `${scene}@${at}`, written: false, path: `${path}/at` }];
+	const name = typeof at === 'string' ? `${scene}@${at}` : '';
+	return pinOf(name) ? [{ name, written: false, path: `${path}/at` }] : [];
 }
 
 /** 덱 하나의 구간과 버전이 적은 묶은 장면. 장면에 넘기는 값(props)은 보지 않는다 */

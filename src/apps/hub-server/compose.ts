@@ -387,8 +387,8 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 				return thumbnail(request, target, (use) => pool.read(opened, use), opened.path);
 			}
 		}),
-		editorStage: () => live.read(async (active) => editorScreen(await active.generations.current(), checkPreview)),
-		workspaceEditorStage: async (name) => editorScreen((await openWorkspace(name)).generations, checkPreview),
+		editorStage: () => live.read(async (active) => editorScreen(await active.generations.withCommit(), checkPreview)),
+		workspaceEditorStage: async (name) => editorScreen(await pool.withCommit(await requireWorkspace(gate, name)), checkPreview),
 		stage: () => live.read(async (active) => stageScreen(await active.generations.current(), checkPreview)),
 		summary: async () => generationSummary(await live.read(
 			(active) => active.generations.current(), () => ({ generation: null, lastBuild: null })

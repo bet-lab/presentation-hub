@@ -93,13 +93,13 @@ export async function pinnedRepo() {
 
 /** 구간 하나. look 은 장면과 그 밖에 구간이 적는 것이다 */
 export const segment = (id: string, look: { scene: string; [key: string]: unknown }) =>
-	({ id, sceneVersion: 1, seed: 0, props: { title: id }, ...look });
+	({ id, sceneVersion: 1, seed: 0, props: { title: id }, beats: [], ...look });
 
 /** 쓰는 버전과 남겨 둔 버전 하나씩을 가진 구간 */
 export const withTake = (id: string, scene: string, take: { scene: string; at?: string }) => segment(id, {
 	scene,
 	takes: [
-		{ id: 'old', name: '앞 버전', sceneVersion: 1, seed: 0, props: { title: id }, ...take },
+		{ id: 'old', name: '앞 버전', sceneVersion: 1, seed: 0, props: { title: id }, beats: [], ...take },
 		{ id: 'now', name: '지금 버전', use: true }
 	]
 });

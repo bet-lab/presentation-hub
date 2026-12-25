@@ -2,11 +2,9 @@
  * 덱과 라이브러리가 부르는 커밋에 묶은 장면을 마지막 세대가 모두 가졌는지 지켜본다. 덱만 바꾼 저장은 세대를 다시 짓지 않지만,
  * 묶은 장면이 새로 필요하면 지어야 그릴 수 있다. 가진 것으로 넉넉하면(버전을 바꾸거나 지운 저장) 짓지 않는다.
  */
-import { stat } from 'node:fs/promises';
-import { join } from 'node:path';
 import { watchDeckInputs, watchLibraryInputs } from './bake-watch.server.ts';
 import type { ManifestJson } from './generation.values.ts';
-import { coversPins, folderFiles, neededPins, readPins } from './pinned-scenes.server.ts';
+import { coversPins, folderFiles, inHubScenes, neededPins, readPins } from './pinned-scenes.server.ts';
 import type { TreeWatch, WatchMode } from './tree-watch.server.ts';
 
 /** 저장 도중의 잘라 쓰기와 폴더 교체에서 연달아 온 알림을 모은다 */
@@ -31,15 +29,12 @@ export function createPinWatch(o: {
 	/** 이미 청한 빌드. 그 빌드로도 갖지 못한 것을 되풀이해 청하지 않는다 */
 	let asked: string | undefined;
 
-	const inHub = async (scene: string): Promise<boolean> =>
-		(await stat(join(o.hubRoot, 'src/scenes', scene, 'scene.ts')).catch(() => null))?.isFile() === true;
-
 	const check = async (): Promise<void> => {
 		// 도는 빌드가 이미 읽은 덱일 수 있다. 끝난 세대와 견준다
 		await o.idle();
 		const manifest = o.manifest();
 		if (!o.ready() || !manifest) return;
-		const needed = await neededPins(await readPins(o.contentRoot), folderFiles(o.contentRoot), inHub);
+		const needed = await neededPins(await readPins(o.contentRoot), folderFiles(o.contentRoot), inHubScenes(o.hubRoot));
 		// 그사이 새 세대가 나왔으면 그때 다시 부른다
 		if (!o.ready() || manifest !== o.manifest()) return;
 		const lacking = needed.filter((pin) => !coversPins(manifest, [pin])).map(({ name }) => name);

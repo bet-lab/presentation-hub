@@ -10,9 +10,10 @@ import { createHash } from 'node:crypto';
 import { lstat, mkdir, readdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join, posix, sep } from 'node:path';
 import { readBlobs } from '../../platform/git-blobs.server.ts';
-import { gitBytes } from '../../platform/git.server.ts';
+import { gitBytes, gitText } from '../../platform/git.server.ts';
 import { TrackedPath, type ManifestJson } from './generation.values.ts';
-import { deckPins, libraryPins, pinOf, pinsOf, type PinsJson, type PinUseJson } from './pinned-scene.wire.ts';
+import { pinOf, type PinsJson } from './pinned-scene.values.ts';
+import { deckPins, libraryPins, pinsOf, type PinUseJson } from './pinned-scene.wire.ts';
 import type { SceneListJson } from './ports.ts';
 
 type SceneJson = SceneListJson['scenes'][number];
@@ -26,7 +27,8 @@ export type NeededPin = { name: string; written: boolean; problem: string | null
 
 // ---------- 덱과 라이브러리가 적은 이름 ----------
 
-type PinFile = { file: string; uses: PinUseJson[] };
+/** 묶은 장면을 적은 파일 하나. file 은 내용 폴더 기준이다 */
+export type PinFile = { file: string; uses: PinUseJson[] };
 
 const parsed = (text: string): unknown => {
 	try {
@@ -54,18 +56,23 @@ async function jsonFiles(root: string, dir: string): Promise<string[]> {
 		.map((entry) => join(entry.parentPath, entry.name).slice(root.length + 1).split(sep).join('/')).sort();
 }
 
-/** 내용 폴더의 덱과 라이브러리가 적은 묶은 장면. repository 를 따로 주지 않으면 그 폴더의 저장소에서 커밋을 찾는다 */
-export async function readPins(contentRoot: string, repository = contentRoot): Promise<PinsJson> {
-	const uses: PinUseJson[] = [];
+/** 내용 폴더에서 묶은 장면을 적은 덱과 라이브러리의 파일 */
+export async function readPinFiles(contentRoot: string): Promise<PinFile[]> {
+	const files: PinFile[] = [];
 	for (const dir of ['decks', 'library']) {
 		for (const file of await jsonFiles(contentRoot, dir)) {
 			// 읽는 사이 사라진 파일과 끊긴 링크는 덱과 라이브러리를 읽는 쪽이 알린다
 			const text = await readFile(join(contentRoot, file), 'utf8').catch(() => '');
-			if (text.includes('scene')) uses.push(...pinFile(file, text)?.uses ?? []);
+			const found = text.includes('scene') ? pinFile(file, text) : null;
+			if (found?.uses.length) files.push(found);
 		}
 	}
-	return pinsOf(repository, uses);
+	return files;
 }
+
+/** 내용 폴더의 덱과 라이브러리가 적은 묶은 장면. repository 를 따로 주지 않으면 그 폴더의 저장소에서 커밋을 찾는다 */
+export const readPins = async (contentRoot: string, repository = contentRoot): Promise<PinsJson> =>
+	pinsOf(repository, (await readPinFiles(contentRoot)).flatMap(({ uses }) => uses));
 
 /** 덱 하나의 구간이 지금 쓰는 묶은 장면. 쓰지 않는 버전의 것은 뺀다. 덱을 읽지 못한 까닭은 덱을 여는 쪽이 알린다 */
 export async function deckPinNames(contentRoot: string, id: string): Promise<string[]> {
@@ -214,13 +221,17 @@ export async function neededPins(
 export const pinKeys = (pins: readonly NeededPin[]): string[] =>
 	pins.map(({ name, written, problem }) => name + (written ? '' : ':at') + (problem === null ? '' : ':missing'));
 
-/** 이미 가진 세대가 필요한 묶은 장면을 모두 아는가. 지었거나, 짓지 못했거나, 지어 보니 지금 장면과 같았던 것이다 */
+/**
+ * 이미 가진 세대가 필요한 묶은 장면을 모두 아는가. 지었거나, 짓지 못했거나, 지어 보니 지금 장면과 같았던 것이다.
+ * 그때 커밋을 찾지 못했는데 지금은 있는 것은 모르는 것으로 친다
+ */
 export function coversPins(
-	manifest: Pick<ManifestJson, 'scenes' | 'failedPins' | 'samePins'>, pins: readonly Pick<NeededPin, 'name' | 'written'>[]
+	{ scenes, pins = [], failedPins = [], samePins = [] }: Pick<ManifestJson, 'scenes' | 'pins' | 'failedPins' | 'samePins'>,
+	needed: readonly NeededPin[]
 ): boolean {
-	return pins.every(({ name, written }) => Object.hasOwn(manifest.scenes, name) ||
-		manifest.failedPins?.some((failed) => failed.name === name) === true ||
-		(!written && manifest.samePins?.includes(name) === true));
+	return needed.every(({ name, written, problem }) => Object.hasOwn(scenes, name) || (!written && samePins.includes(name)) ||
+		(failedPins.some((failed) => failed.name === name) &&
+			(problem !== null || !pins.some((key) => key.startsWith(name + ':') && key.endsWith(':missing')))));
 }
 
 // ---------- 지금 내용의 파일 ----------
@@ -267,6 +278,41 @@ export const listedFiles = (files: ReadonlyMap<string, string | null>): CurrentF
 /** 빌드 입력의 사본. files 는 scenes/ 기준의 경로와 바이트이고, 링크는 null 이다 */
 export const copiedFiles = (files: Iterable<[string, Uint8Array | null]>): CurrentFiles =>
 	listedFiles(new Map([...files].map(([path, bytes]) => [path, bytes && blobName(bytes)])));
+
+/** 지금 허브가 주는 장면인가 */
+export const inHubScenes = (hubRoot: string) => async (scene: string): Promise<boolean> =>
+	(await lstat(join(hubRoot, 'src/scenes', scene, 'scene.ts')).catch(() => null))?.isFile() === true;
+
+/**
+ * 지금 폴더의 scenes/ 와 내용이 모두 같은 커밋. 지금 가지에서 scenes/ 를 마지막으로 바꾼 커밋이라 덱만 저장하는 동안 이름이 그대로다.
+ * 커밋하지 않은 변경이나 링크가 있거나 저장소를 읽지 못하면 null 이다
+ */
+export async function sceneCommit(contentRoot: string): Promise<string | null> {
+	try {
+		const commit = await gitText(contentRoot, ['log', '-1', '--format=%H', 'HEAD', '--', 'scenes']) ||
+			await gitText(contentRoot, ['rev-parse', '--verify', 'HEAD^{commit}']);
+		if (!/^[0-9a-f]{40}$/.test(commit)) return null;
+		const files = await committedScenes(contentRoot, commit);
+		return files !== null && await sameFiles(files, [''], folderFiles(contentRoot)) ? commit : null;
+	} catch {
+		return null;
+	}
+}
+
+// ---------- 후보의 이력 ----------
+
+/**
+ * 덱과 라이브러리가 적은 커밋 가운데 head 에서 닿지 않는 것. 닿지 않는 커밋은 가지를 지우면 함께 사라져, 그 장면을 다시 그릴 수 없게 된다
+ */
+export async function strayCommits(repository: string, head: string, files: readonly PinFile[]): Promise<Set<string>> {
+	const commits = [...new Set(files.flatMap(({ uses }) => uses.flatMap(({ name }) => pinOf(name)?.commit ?? [])))];
+	if (commits.length === 0) return new Set();
+	// 모두 조상이면 남는 것이 없다. 없는 커밋이 섞이면 Git 이 실패한다
+	const beyond = await gitText(repository, ['rev-list', '--max-count=1', ...commits, '^' + head]).catch(() => null);
+	if (beyond === '') return new Set();
+	const history = new Set((await gitText(repository, ['rev-list', head])).split('\n'));
+	return new Set(commits.filter((commit) => !history.has(commit)));
+}
 
 // ---------- 꺼내기 ----------
 

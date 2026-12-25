@@ -50,7 +50,7 @@ import {
 	type PathScopeJson,
 	type BuildRequestJson
 } from './generation.wire.ts';
-import { pinOf, type FailedPinJson } from './pinned-scene.wire.ts';
+import { pinOf, type FailedPinJson } from './pinned-scene.values.ts';
 import { capturePins, copiedFiles, neededPins, pinKeys, readPins, type NeededPin } from './pinned-scenes.server.ts';
 import type { ListScenes, SceneListJson, ThemeContractJson } from './ports.ts';
 import { pathScopeOf, withSnapshotRoots } from './path-scope.server.ts';
