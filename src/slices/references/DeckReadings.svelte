@@ -1,6 +1,8 @@
 <!-- 확인 그림은 원래 쪽 그림과 같은 자리에서 번갈아 본다. -->
 <script lang="ts">
 	import ToggleButton from '$hub-ui/parts/ToggleButton.svelte';
+	import PageStrip from './PageStrip.svelte';
+	import { mediaUrl } from './pictures.client.ts';
 	import { readings } from './readings.client.ts';
 	import type { LibraryItemJson } from './item.wire.ts';
 
@@ -12,15 +14,11 @@
 	const values = $derived(readings({ characters: sheet.characters, imageArea: sheet.imageArea, ...deck.measurements }));
 </script>
 
-<div class="flex flex-wrap items-center gap-1" role="group" aria-label="쪽 선택">
-	{#each deck.pages as entry, index (index + entry.image)}
-		<ToggleButton size="sm" variant="ghost" pressed={page === index + 1}
-			onclick={() => choose('page-' + (index + 1))}>{index + 1}쪽</ToggleButton>
-	{/each}
+<PageStrip pictures={deck.pages.map((entry) => mediaUrl(entry.image))} {page} choose={(number) => choose('page-' + number)}>
 	{#if sheet.overlay}
 		<ToggleButton size="sm" pressed={overlay} onclick={toggle}>측정 위치 표시</ToggleButton>
 	{/if}
-</div>
+</PageStrip>
 <div class="space-y-1">
 	{#if sheet.text}
 		<details>
