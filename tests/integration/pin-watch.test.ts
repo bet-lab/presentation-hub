@@ -1,5 +1,7 @@
 /** 덱만 바꾼 저장은 세대를 다시 짓지 않는다. 커밋에 묶은 장면이 새로 필요할 때만 짓는다. */
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { BuildEventJson, WatchMode } from '../../src/slices/stage-build/index.server.ts';
 import { createGenerationWatch } from '../../src/slices/stage-build/watch.server.ts';
@@ -25,8 +27,17 @@ async function watched(watchMode: WatchMode | undefined) {
 	});
 	const events: BuildEventJson[] = [];
 	let decks = 0;
+	// 표식이 있으면 한 번 거절하고, 없으면 진짜 빌더로 짓는다
+	const [builderJs, refusal] = [join(repo.dir, 'builder.mjs'), join(repo.dir, 'refuse')];
+	await writeFile(builderJs, `import { existsSync, rmSync } from 'node:fs';
+const refusal = ${JSON.stringify(refusal)};
+if (existsSync(refusal)) {
+	rmSync(refusal);
+	console.log(JSON.stringify({ ok: false, errors: [{ rule: 'compile-failed', scene: null, message: '열린 파일이 너무 많다' }] }));
+} else await import(${JSON.stringify(pathToFileURL(BUILDER).href)});
+`);
 	const stage = createGenerationWatch({
-		settings: repo.request, builderJs: BUILDER, watchMode,
+		settings: repo.request, builderJs, watchMode,
 		onBuild: (event) => events.push(event), onDeckChange: () => { decks += 1; }
 	});
 	const { generations } = stage;
@@ -34,6 +45,7 @@ async function watched(watchMode: WatchMode | undefined) {
 	await generations.current();
 	return {
 		repo, first, second, events, stage, generations,
+		refuse: () => writeFile(refusal, ''),
 		scenes: async () => Object.keys((await generations.current()).generation?.manifest.scenes ?? {}).sort(),
 		/** 파일을 바꾸고, 감시가 그 덱을 알린 뒤 빌드가 모두 끝날 때까지 기다린다 */
 		async save(files: Record<string, string>) {
@@ -87,6 +99,20 @@ describe.each(MODES)('묶은 장면의 감시($name)', ({ watchMode }) => {
 		expect(await scenes()).toEqual(['edited', `edited@${first}`, 'quiet']);
 		expect((await generations.current()).generation?.manifest.id).toBe(candidate.manifest.id);
 		expect(events).toHaveLength(1);
+	}, 180_000);
+
+	it('묶음을 짓는 빌드가 거절되면 앞 세대를 그대로 쓰고, 같은 묶음을 부르는 다음 저장이 다시 짓는다', async () => {
+		const { first, events, generations, scenes, save, refuse } = await watched(watchMode);
+		const one = segment('one', { scene: `edited@${first}` });
+		await refuse();
+		await save({ 'decks/talk/deck.json': deck(one) });
+		await vi.waitFor(() => expect(events).toHaveLength(2), { timeout: 45_000 });
+		expect(events.at(-1)?.ok).toBe(false);
+		expect(await scenes()).toEqual(['edited', 'quiet']);
+		await vi.waitFor(() => expect(generations.settled()).toBe(false));
+		await save({ 'decks/talk/deck.json': deck(one, segment('two', { scene: 'quiet' })) });
+		await vi.waitFor(() => expect(events).toHaveLength(3), { timeout: 45_000 });
+		expect(await scenes()).toEqual(['edited', `edited@${first}`, 'quiet']);
 	}, 180_000);
 
 	it('짓지 못하는 묶음을 되풀이해 짓지 않는다', async () => {

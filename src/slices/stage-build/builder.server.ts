@@ -52,10 +52,11 @@ import {
 } from './generation.wire.ts';
 import { pinOf, type FailedPinJson } from './pinned-scene.values.ts';
 import { capturePins, copiedFiles, neededPins, pinKeys, readPins, type NeededPin } from './pinned-scenes.server.ts';
+import { machineTrouble, twice } from './machine-trouble.server.ts';
 import type { ListScenes, SceneListJson, ThemeContractJson } from './ports.ts';
 import { pathScopeOf, withSnapshotRoots } from './path-scope.server.ts';
 import { checkSceneCss } from './scene-css.server.ts';
-import { evaluateSceneMetas, metaBuild } from './scene-meta.server.ts';
+import { evaluateSceneMetas, metaBuild, type SceneMetaFailure } from './scene-meta.server.ts';
 import { sceneEntryId, sceneGuard, sceneIdOfFacade, SINGLE_ENTRY, type SceneRootJson, type SingleEntry } from './resolve-plugin.server.ts';
 import { captureSources, checkSceneIds, findForbiddenApis, generationId, sameSources, sceneInputs, sceneOfFile, snapshotRoots, sourceDigest, type SourceSnapshot, type TrackedFile } from './scene-source.server.ts';
 import { SCENE_COMPILER_OPTIONS, sceneDynamicOptions } from './svelte-options.server.ts';
@@ -300,9 +301,14 @@ async function withPins(
 	};
 }
 
+const without = (scenes: readonly SceneJson[], failed: readonly FailedPinJson[]): SceneJson[] =>
+	scenes.filter(({ id }) => !failed.some(({ name }) => name === id));
+
 /**
  * 묶은 장면 때문에 묶기가 실패하면 그것만 빼고 다시 묶는다. 지금 장면의 잘못이면 그대로 거절한다.
- * 묶는 쪽은 처음 만난 오류 하나만 알리므로, 하나씩 따로 묶어 보고 실패하는 것을 한꺼번에 찾는다.
+ * 묶는 쪽은 처음 만난 오류 하나만 알린다. 오류가 가리킨 장면은 그것만 따로 묶어 확인하고, 가리키지 않으면 반씩 나눠 찾는다.
+ * 여기서 뺀 장면은 세대에 실패로 남아 같은 입력으로는 다시 지어지지 않는다. 그래서 따로 묶어도 실패한 것만 뺀다.
+ * pack 과 probe 는 기기의 사정으로 실패하면 던진다. 그때는 어느 장면도 빼지 않는다.
  */
 async function withoutBroken<T extends object>(
 	prepared: Prepared,
@@ -310,20 +316,64 @@ async function withoutBroken<T extends object>(
 	pack: (prepared: Prepared) => Promise<T | BuildRejected>,
 	probe: (prepared: Prepared) => Promise<unknown>
 ): Promise<{ packed: T; prepared: Prepared; failed: FailedPinJson[] } | BuildRejected> {
-	const first = await pack(prepared);
-	if (!(first instanceof BuildRejected)) return { packed: first, prepared, failed: [] };
-	const own = first.rejections.filter((rejection) => sceneOf(rejection) !== '' && pinOf(sceneOf(rejection)) === null);
-	if (own.length > 0 || !prepared.scenes.some(isPinned)) return first;
+	const ownFault = ({ rejections }: BuildRejected): boolean =>
+		rejections.some((rejection) => sceneOf(rejection) !== '' && pinOf(sceneOf(rejection)) === null);
+	/** 오류가 가리킨 장면 가운데 따로 묶어도 실패하는 것 */
+	const confirm = async ({ rejections }: BuildRejected, group: readonly SceneJson[]): Promise<FailedPinJson[]> => {
+		const named = new Set(rejections.map(sceneOf));
+		const found: FailedPinJson[] = [];
+		for (const scene of group.filter(({ id }) => named.has(id))) {
+			const alone = await probe({ ...prepared, scenes: [scene] });
+			if (alone instanceof BuildRejected) found.push(failedPin(scene.id, alone.rejections, scope));
+		}
+		return found;
+	};
+	/** 묶은 장면만 모은 무리에서 깨진 것을 모두 찾는다. 함께일 때만 실패하는 무리에서는 하나도 나오지 않는다 */
+	const search = async (group: SceneJson[]): Promise<FailedPinJson[]> => {
+		if (group.length === 0) return [];
+		const tried = await probe({ ...prepared, scenes: group });
+		if (!(tried instanceof BuildRejected)) return [];
+		if (group.length === 1) return group.map(({ id }) => failedPin(id, tried.rejections, scope));
+		const found = await confirm(tried, group);
+		if (found.length > 0) return [...found, ...await search(without(group, found))];
+		const half = Math.ceil(group.length / 2);
+		return [...await search(group.slice(0, half)), ...await search(group.slice(half))];
+	};
+
 	const failed: FailedPinJson[] = [];
-	for (const scene of prepared.scenes.filter(isPinned)) {
-		const alone = await probe({ ...prepared, scenes: [scene] });
-		if (alone instanceof BuildRejected) failed.push(failedPin(scene.id, alone.rejections, scope));
+	let rest = prepared;
+	let packed = await pack(rest);
+	for (let first = true; packed instanceof BuildRejected; first = false) {
+		const pins = rest.scenes.filter(isPinned);
+		if (pins.length === 0 || ownFault(packed)) return packed;
+		// 깨진 것은 대개 하나다. 가리킨 것만 빼고 다시 묶어 보고, 또 실패하면 남은 것에서 모두 찾는다
+		const broken = await confirm(packed, pins);
+		if (!first || broken.length === 0) broken.push(...await search(without(pins, broken)));
+		if (broken.length === 0) {
+			// 따로는 모두 묶인다. 한때의 실패였는지 전부를 다시 묶어 본다
+			const again = await pack(rest);
+			if (!(again instanceof BuildRejected)) return { packed: again, prepared: rest, failed };
+			if (ownFault(again)) return again;
+			// 함께는 묶을 수 없다. 어느 것의 잘못인지 가릴 수 없어 지금 장면을 지키는 쪽을 고른다
+			broken.push(...pins.map(({ id }) => failedPin(id, again.rejections, scope)));
+		}
+		failed.push(...broken);
+		rest = { ...rest, scenes: without(rest.scenes, broken) };
+		packed = await pack(rest);
 	}
-	// 따로는 묶이는데 함께는 묶이지 않으면 어느 것의 잘못인지 가릴 수 없다. 지금 장면을 지키는 쪽을 고른다
-	const broken = failed.length > 0 ? failed : prepared.scenes.filter(isPinned).map(({ id }) => failedPin(id, first.rejections, scope));
-	const rest = { ...prepared, scenes: prepared.scenes.filter(({ id }) => !broken.some(({ name }) => name === id)) };
-	const again = await pack(rest);
-	return again instanceof BuildRejected ? again : { packed: again, prepared: rest, failed: broken };
+	return { packed, prepared: rest, failed };
+}
+
+/**
+ * 다시 해도 기기의 사정으로 실패했으면 이번 빌드만 거절한다. 세대를 남기지 않으므로 앞 세대가 그대로 쓰이고, 다음 저장이 다시 짓는다.
+ */
+async function orRejected<T>(work: () => Promise<T>): Promise<T | BuildRejected> {
+	try {
+		return await work();
+	} catch (error) {
+		if (!machineTrouble(error)) throw error;
+		return new BuildRejected([new CompileFailed(Detail.of(`기기의 사정으로 빌드를 마치지 못했다. 다시 저장하면 새로 짓는다. ${errorText(error)}`))]);
+	}
 }
 
 // ---------- 허브 판 ----------
@@ -608,23 +658,35 @@ async function sceneMetas(
 			else await mkdir(out, { recursive: true });
 			return { done: true };
 		} catch (error) {
+			if (machineTrouble(error)) throw error;
 			return new BuildRejected(rejected.length > 0 ? rejected : [compilerError(error, prepared.scenes)]);
 		}
 	};
-	const packed = await withoutBroken(all, scope, (prepared) => pack(prepared), (prepared) => pack(prepared, `${dir}-probe`));
+	const packed = await withoutBroken(
+		all, scope, (prepared) => twice(() => pack(prepared)), (prepared) => twice(() => pack(prepared, `${dir}-probe`))
+	);
 	await rm(`${dir}-probe`, { recursive: true, force: true });
 	if (packed instanceof BuildRejected) return packed;
 	const { prepared, failed } = packed;
 	const metas: SceneMetas = new Map();
-	let ids = prepared.scenes.map((scene) => scene.id);
-	for (;;) {
+	const evaluate = async (ids: readonly string[]): Promise<SceneMetaFailure[]> => {
 		const result = await evaluateSceneMetas(dir, ids);
 		for (const [id, meta] of result.metas) metas.set(id, meta);
-		if (result.ok) return { metas, failed };
-		const rejections = result.failures.map((failure) => new SceneDefinitionInvalid(SceneName.of(failure.scene), Detail.of(failure.detail)));
-		const own = rejections.filter((rejection) => pinOf(rejection.scene.text) === null);
-		if (own.length > 0) return new BuildRejected(own);
-		failed.push(...rejections.map((rejection) => failedPin(rejection.scene.text, [rejection], scope)));
+		return result.ok ? [] : result.failures;
+	};
+	const invalid = ({ scene, detail }: SceneMetaFailure) => new SceneDefinitionInvalid(SceneName.of(scene), Detail.of(detail));
+	let ids = prepared.scenes.map((scene) => scene.id);
+	for (;;) {
+		const failures = await evaluate(ids);
+		if (failures.length === 0) return { metas, failed };
+		const own = failures.filter(({ scene }) => pinOf(scene) === null);
+		if (own.length > 0) return new BuildRejected(own.map(invalid));
+		for (const failure of failures) {
+			// 끊긴 것만으로는 장면의 잘못인지 모른다. 그 장면만 새 제한 시간으로 다시 평가한다
+			const [last] = failure.cause === 'scene' ? [failure] : await evaluate([failure.scene]);
+			if (last?.cause === 'process') return new BuildRejected([invalid(last)]);
+			if (last) failed.push(failedPin(last.scene, [invalid(last)], scope));
+		}
 		// 끝나지 않은 장면 뒤의 것은 아직 평가하지 못했다
 		ids = ids.filter((id) => !metas.has(id) && !failed.some(({ name }) => name === id));
 		if (ids.length === 0) return { metas, failed };
@@ -752,6 +814,7 @@ async function writeGeneration(
 					}
 				});
 			} catch (error) {
+				if (machineTrouble(error)) throw error;
 				if (asyncCss[0]) return new BuildRejected([asyncCss[0]]);
 				if (rejected.length > 0) return new BuildRejected(rejected);
 				return { error };
@@ -764,7 +827,7 @@ async function writeGeneration(
 			if ('error' in packed && hasMark(errorText(packed.error))) packed = await packOnce(prepared, false, probe);
 			return 'error' in packed ? new BuildRejected([compilerError(packed.error, prepared.scenes)]) : packed;
 		};
-		const packed = await withoutBroken(pinned.prepared, scope, (one) => pack(one), (one) => pack(one, true));
+		const packed = await withoutBroken(pinned.prepared, scope, (one) => twice(() => pack(one)), (one) => twice(() => pack(one, true)));
 		if (packed instanceof BuildRejected) return packed;
 		const { collected, modules } = packed.packed;
 		const inputs = sceneInputs(current.snapshot, modules);
@@ -920,7 +983,7 @@ async function withSources<T>(
 		);
 		if (snapshot instanceof BuildRejected) return { ok: false, errors: rejectionsJson(snapshot.rejections, paths) };
 		if (snapshot instanceof ThemeOutsideRoot) return { ok: false, errors: rejectionsJson([snapshot], paths) };
-		const prepared = await prepare(hubRoot, contentRoot, snapshot, listScenes, themeContract, log, skipped, req);
+		const prepared = await orRejected(() => prepare(hubRoot, contentRoot, snapshot, listScenes, themeContract, log, skipped, req));
 		if (prepared instanceof BuildRejected) return { ok: false, errors: rejectionsJson(prepared.rejections, paths) };
 		return await run(prepared, paths);
 	} finally {
@@ -951,7 +1014,7 @@ export async function buildGeneration(
 			// 읽지 못한 폴더는 캐시로 쓰지 않고 빌드로 넘긴다. 빌드가 끝난 뒤 다시 읽어, 그때도 읽지 못하면 폴더를 둔 채 거절한다
 			const cached = await readManifest(dir);
 			if (cached.state === 'ok' && cached.manifest.id === id) return toBuildJson(built(id, dir, cached.manifest), scope, themes.themeErrors, prepared.snapshot.pins, themes.fontNoticeFolders);
-			const result = await writeGeneration(prepared, themes.passed, id, bake, req.cacheDir, log, themeContract, scope);
+			const result = await orRejected(() => writeGeneration(prepared, themes.passed, id, bake, req.cacheDir, log, themeContract, scope));
 			return toBuildJson(result, scope, themes.themeErrors, prepared.snapshot.pins, themes.fontNoticeFolders);
 		});
 	}, skipped);
@@ -982,13 +1045,18 @@ export async function withBakeSources<T>(
 	return withSources(req, listScenes, themeContract, stderrLog, async (current, scope) => {
 		const themes = checkThemes(current.themes, current.snapshot, themeContract);
 		const { id } = await buildIdentity(current);
-		const { prepared } = await withPins(current, current.pins.needed.filter((pin) => pinned.includes(pin.name)), themeContract, scope);
-		const dir = join(dirname(prepared.snapshot.hub), META_DIR);
-		const evaluated = await sceneMetas(prepared, req.cacheDir, stderrLog, dir, scope);
-		if (evaluated instanceof BuildRejected) return { ok: false as const, errors: rejectionsJson(evaluated.rejections, scope) };
+		const opened = await orRejected(async () => {
+			const needed = current.pins.needed.filter((pin) => pinned.includes(pin.name));
+			const { prepared } = await withPins(current, needed, themeContract, scope);
+			const dir = join(dirname(prepared.snapshot.hub), META_DIR);
+			const evaluated = await sceneMetas(prepared, req.cacheDir, stderrLog, dir, scope);
+			return evaluated instanceof BuildRejected ? evaluated : { prepared, metas: evaluated.metas };
+		});
+		if (opened instanceof BuildRejected) return { ok: false as const, errors: rejectionsJson(opened.rejections, scope) };
+		const { prepared, metas } = opened;
 		return run({
 			generationId: id,
-			scenes: { scenes: [...evaluated.metas.values()] },
+			scenes: { scenes: [...metas.values()] },
 			themes,
 			metadata: (theme) => themeMetadata(theme, themeContract),
 			build: (input, transitions) => bundleSingle({ ...req, ...input }, stderrLog, prepared, scope, {

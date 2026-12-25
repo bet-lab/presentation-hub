@@ -26,7 +26,7 @@ export function createPinWatch(o: {
 	let again = false;
 	/** 마지막으로 견준 세대와, 필요한 것을 모두 가졌는지 */
 	let last: { manifest: ManifestJson; covered: boolean } | undefined;
-	/** 이미 청한 빌드. 그 빌드로도 갖지 못한 것을 되풀이해 청하지 않는다 */
+	/** 이미 청한 빌드. 그 빌드로도 갖지 못한 것을 다음 저장까지 되풀이해 청하지 않는다 */
 	let asked: string | undefined;
 
 	const check = async (): Promise<void> => {
@@ -70,6 +70,8 @@ export function createPinWatch(o: {
 				const watcher = start({
 					contentRoot: o.contentRoot, watchMode,
 					onChange: () => {
+						// 한때의 사정으로 거절된 빌드일 수 있다. 저장마다 한 번은 다시 청한다
+						asked = undefined;
 						clearTimeout(timer);
 						timer = setTimeout(act, SETTLE_MS);
 						timer.unref();
