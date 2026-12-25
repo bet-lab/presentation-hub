@@ -3,6 +3,7 @@
 	import { SvelteURLSearchParams } from 'svelte/reactivity';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import NativeSelect from '$hub-ui/parts/NativeSelect.svelte';
+	import ToggleButton from '$hub-ui/parts/ToggleButton.svelte';
 	import Grid from '@lucide/svelte/icons/grid-2x2';
 	import Columns from '@lucide/svelte/icons/columns-2';
 	import Circle from '@lucide/svelte/icons/circle';
@@ -288,8 +289,8 @@
 			{#if large}
 				<div class="flex min-w-0 flex-wrap items-center gap-1" role="group" aria-label="테마 선택">
 					{#each rows as theme (theme.id)}
-						<Button variant={selected === theme ? 'default' : 'outline'} aria-pressed={selected === theme}
-							class="h-auto min-h-control max-w-full whitespace-normal" data-choose={theme.id} onclick={() => choose(theme.id)}>{theme.name}</Button>
+						<ToggleButton pressed={selected === theme}
+							class="h-auto min-h-control max-w-full whitespace-normal" data-choose={theme.id} onclick={() => choose(theme.id)}>{theme.name}</ToggleButton>
 					{/each}
 					{#if selected}{@render copyButton(selected)}{/if}
 				</div>
@@ -330,8 +331,8 @@
 				<Button variant="outline" id="close-stage" onclick={close}><X />크게 보기 닫기</Button>
 			{:else}
 				<div role="group" aria-label="견주기 방식" class="flex gap-1">
-					<Button variant={!pair ? 'default' : 'outline'} aria-pressed={!pair} onclick={() => update({ view: 'grid', theme: selectedId })}><Grid />격자</Button>
-					<Button variant={pair ? 'default' : 'outline'} aria-pressed={pair} onclick={() => update({ view: 'pair', theme: selectedId, other: other?.id ?? null })}><Columns />나란히</Button>
+					<ToggleButton pressed={!pair} onclick={() => update({ view: 'grid', theme: selectedId })}><Grid />격자</ToggleButton>
+					<ToggleButton pressed={pair} onclick={() => update({ view: 'pair', theme: selectedId, other: other?.id ?? null })}><Columns />나란히</ToggleButton>
 				</div>
 			{/if}
 		</div>

@@ -3,6 +3,7 @@
 	import { onMount, tick, untrack } from 'svelte';
 	import CoveredFrame from '$hub-ui/parts/CoveredFrame.svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
+	import ToggleButton from '$hub-ui/parts/ToggleButton.svelte';
 	import { loadMessage, type ScreenSceneJson, type SceneScreenJson } from './catalog.wire.ts';
 	import { createPlayerDocuments } from './player-documents.svelte.ts';
 	import { framePlayer, playerDocumentOf, type PlayerDocumentJson } from './player-frame.wire.ts';
@@ -189,15 +190,14 @@
 		{#if retryAbove}
 			<Button bind:ref={control} variant="outline" aria-describedby={messageId} onclick={redraw}>다시 그리기</Button>
 		{:else if scene.previewError === null}
-			<Button
+			<ToggleButton
 				bind:ref={control}
-				variant={interactive ? 'default' : 'outline'}
+				pressed={interactive}
 				class="max-md:h-9 max-md:px-1 max-md:text-3xs"
 				disabled={drawn === null}
-				aria-pressed={interactive}
 				aria-label={label + (interactive ? ' 조작 종료' : ' 직접 조작')}
 				onclick={() => interactive ? stop() : (direct = scene.id)}
-			>{interactive ? '조작 종료' : '직접 조작'}</Button>
+			>{interactive ? '조작 종료' : '직접 조작'}</ToggleButton>
 		{/if}
 	</div>
 	{#if scene.previewError !== null}

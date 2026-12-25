@@ -2,6 +2,7 @@
 <script lang="ts">
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import { Textarea } from '$hub-ui/ui/textarea/index.ts';
+	import ToggleButton from '$hub-ui/parts/ToggleButton.svelte';
 	import SaveNotice from './SaveNotice.svelte';
 	import { marking, reviseJudgment } from './browser.client.ts';
 	import type { Editor } from './editor.svelte.ts';
@@ -55,8 +56,8 @@
 	</div>
 	<div class="flex flex-wrap gap-1" role="group" aria-label="좋아요 또는 싫어요">
 		{#each [true, false] as like (like)}
-			<Button variant={mark.like === like ? 'default' : 'outline'} aria-pressed={mark.like === like}
-				disabled={!editor.editable} onclick={() => vote(like)}>{like ? '좋아요' : '싫어요'}</Button>
+			<ToggleButton pressed={mark.like === like}
+				disabled={!editor.editable} onclick={() => vote(like)}>{like ? '좋아요' : '싫어요'}</ToggleButton>
 		{/each}
 	</div>
 	{#if mark.like !== null && options.length}

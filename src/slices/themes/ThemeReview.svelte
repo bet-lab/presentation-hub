@@ -3,6 +3,7 @@
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import { Textarea } from '$hub-ui/ui/textarea/index.ts';
 	import NativeSelect from '$hub-ui/parts/NativeSelect.svelte';
+	import ToggleButton from '$hub-ui/parts/ToggleButton.svelte';
 	import ThumbsUp from '@lucide/svelte/icons/thumbs-up';
 	import ThumbsDown from '@lucide/svelte/icons/thumbs-down';
 	import Lock from '@lucide/svelte/icons/lock-keyhole';
@@ -61,10 +62,10 @@
 			<h2 class="text-sm font-semibold">{theme.name} 판정</h2>
 			<div class="flex flex-wrap gap-1">
 				{#each [true, false] as like (like)}
-					<Button variant={fields.like === like ? 'default' : 'outline'} aria-pressed={fields.like === like} disabled={locked}
+					<ToggleButton pressed={fields.like === like} disabled={locked}
 						onclick={() => edit({ like: fields.like === like ? null : like, reasons: [] })}>
 						{#if like}<ThumbsUp />좋아요{:else}<ThumbsDown />싫어요{/if}
-					</Button>
+					</ToggleButton>
 				{/each}
 			</div>
 		</div>
@@ -75,8 +76,8 @@
 					<p class="py-1 text-muted-foreground">{reversing ? '판정을 저장하면 까닭이 비워집니다.' : fields.like === null ? '판정 후 고를 수 있습니다.' : '등록한 까닭이 없습니다.'}</p>
 				{:else}
 					{#each choices as word (word)}
-						<Button variant={fields.reasons.includes(word) ? 'default' : 'outline'} disabled={locked}
-							aria-pressed={fields.reasons.includes(word)} class="h-auto min-h-control max-w-full whitespace-normal" onclick={() => toggle(word)}>{word}</Button>
+						<ToggleButton pressed={fields.reasons.includes(word)} disabled={locked}
+							class="h-auto min-h-control max-w-full whitespace-normal" onclick={() => toggle(word)}>{word}</ToggleButton>
 					{/each}
 				{/if}
 			</div>
