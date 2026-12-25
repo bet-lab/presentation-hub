@@ -28,7 +28,7 @@
 
 <section class="border-t bg-background" aria-label="버전" data-takes={segment.id}>
 	<div class="flex min-h-row flex-wrap items-center gap-x-2 px-3 py-1">
-		<h3 class="text-2xs font-semibold">버전{#if takes.length}<span class="ml-1 tabular-nums">{takes.length}</span>{/if}</h3>
+		<h2 class="text-2xs font-semibold">버전{#if takes.length}<span class="ml-1 tabular-nums">{takes.length}</span>{/if}</h2>
 		{#if takes.length}
 			<span class="keys flex items-center gap-1 text-2xs text-muted-foreground"><Kbd>V</Kbd> 다음 버전</span>
 			{#if together}<span class="min-w-0 truncate text-2xs text-muted-foreground" data-take-partners>{together}</span>{/if}
