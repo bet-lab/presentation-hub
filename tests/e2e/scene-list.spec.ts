@@ -124,6 +124,9 @@ test('목록 그림 두 개가 느려도 다른 장면을 올리고 실패한 �
 	const items = page.getByTestId('scene-item');
 	try {
 		await expect.poll(() => held.length).toBeGreaterThanOrEqual(2);
+		// 기다리는 칸은 비어 보이지 않는다.
+		await expect(items.locator('[data-picture="drawing"] svg').first()).toBeVisible();
+		await expect(sceneItem(page, FIRST)).toHaveAccessibleDescription('미리보기를 준비하고 있습니다.');
 		await sceneItem(page, 'chart').click();
 		await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'chart');
 		expect(held).toHaveLength(2);

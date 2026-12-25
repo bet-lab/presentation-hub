@@ -81,7 +81,7 @@ test('내용이 비어도 참고를 안내하고, 휴대폰에서 가로로 넘�
 	await expect(page).toHaveURL(hub.url + '/library');
 });
 
-test('그림 한 장이 없어도 나머지 정보와 출처를 연다', async ({ page, library }) => {
+test('받는 그림, 없는 파일, 받지 못한 그림이 서로 다르게 보이고 나머지 정보와 출처를 연다', async ({ page, library }) => {
 	const { root, git } = library.repo;
 	const item = JSON.parse(await readFile(join(root, 'library/items/' + saved + '.json'), 'utf8'));
 	const missing = 'media:' + 'a'.repeat(64);
@@ -90,12 +90,22 @@ test('그림 한 장이 없어도 나머지 정보와 출처를 연다', async (
 	await git('add', 'library/items/asset-broken.json');
 	await git('commit', '-qm', '그림이 없는 항목');
 	const hub = await library.start();
+	const release = Promise.withResolvers<void>();
+	const ref = '**/media/' + item.detail.value.slice('media:'.length);
+	await page.route(ref, async (route) => { await release.promise; await route.fulfill({ status: 503, body: '' }); });
 	await page.goto(hub.url + '/assets');
-	await expect(page.getByText('매체를 불러오지 못했습니다.')).toBeVisible(READ);
-	await expect(button(page, title)).toBeVisible();
+	const picture = (label: string) => page.getByRole('article').filter({ hasText: label }).locator('[data-asset-picture]');
+	await expect(picture('없는 그림')).toHaveText('저장된 파일이 없습니다.', READ);
+	await expect(picture(title)).toHaveText('불러오는 중');
+	release.resolve();
+	await expect(picture(title)).toHaveText('파일을 불러오지 못했습니다.');
+	await button(page, title).click();
+	await page.unroute(ref);
+	await button(page, '다시 시도').click();
+	await expect(page.locator('[data-asset-picture="loaded"]')).toBeVisible();
 	await button(page, '없는 그림').click();
 	await expect(page.getByRole('heading', { name: '출처와 이용 조건' })).toBeVisible();
-	await expect(button(page, '다시 보기')).toBeEnabled();
+	await expect(button(page, '다시 확인')).toBeEnabled();
 });
 
 test('외부 변경으로 잠긴 채 연 화면은 변경을 되돌리거나 커밋하면 새로고침 없이 다시 뽑을 수 있다', async ({ page, library }) => {

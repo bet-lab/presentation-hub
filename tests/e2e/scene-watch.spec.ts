@@ -271,6 +271,23 @@ test.describe('제 이름으로 더한 장면', () => {
 		await expect(item(page, id)).toBeVisible({ timeout: WAIT });
 	});
 
+	test('미리보기 값이 틀린 장면은 그림을 청하지 않고, 만들지 못한 그림과 다르게 그림이 없다고 알린다', { tag: '@real' }, async ({ page }) => {
+		test.setTimeout(90_000);
+		const id = own();
+		const asked: string[] = [];
+		page.on('request', (request) => { if (request.url().includes(`/scenes/${id}/thumbnail`)) asked.push(request.url()); });
+		await writeScene(site.root, id, '그림');
+		await writeFile(join(sceneDir(site.root, id), 'preview.json'), '{ "title": 3 }\n');
+		await openScenes(page, site);
+		const card = item(page, id);
+		await expect(card).toBeVisible({ timeout: WAIT });
+		await card.scrollIntoViewIfNeeded();
+		await expect(card.locator('[data-picture="none"] svg')).toBeVisible();
+		await expect(card).toHaveAccessibleDescription('미리보기 그림이 없습니다.');
+		await expect(page.getByTestId('scene-item').locator('[data-picture="drawn"]').first()).toBeVisible({ timeout: WAIT });
+		expect(asked).toEqual([]);
+	});
+
 	test(
 		'같은 탭에서 문법이 깨진 장면을 저장하면 build-error 가 보이고 다른 장면은 그대로 그려지며, 고치면 build-error 가 사라진다',
 		{ tag: '@real' },

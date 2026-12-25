@@ -95,7 +95,7 @@
 						onclick={(event) => pick(event, scene.id)}
 					>
 						{#key src}
-							<ScenePicture src={picturesEnabled ? src : undefined} {descriptionId} {watchPicture} />
+							<ScenePicture src={picturesEnabled ? src : undefined} none={scene.previewError !== null} {descriptionId} {watchPicture} />
 						{/key}
 						<span class="line-clamp-2 font-medium" title={scene.name}>{scene.name}</span>
 						<code class="truncate font-mono text-3xs text-muted-foreground" title={scene.id} data-scene-key>{scene.id}</code>
