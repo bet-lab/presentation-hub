@@ -53,7 +53,7 @@
 	}
 </script>
 
-<div data-slot="free-layout-tools" role="group" aria-label="자유 배치" class="@container flex min-w-0 flex-wrap items-center gap-1.5 text-xs">
+<div data-slot="free-layout-tools" data-picked={selection.pick ?? undefined} role="group" aria-label="자유 배치" class="@container flex min-w-0 flex-wrap items-center gap-1.5 text-xs">
 	<select
 		class="h-control w-36 min-w-0 max-w-full truncate rounded-md border border-input bg-background px-2 text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
 		aria-label="상자 선택" disabled={locked || !boxes.length} value={selection.pick ?? ''}

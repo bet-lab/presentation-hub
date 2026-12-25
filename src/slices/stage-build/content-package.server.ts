@@ -130,6 +130,13 @@ const install = (dir: string, log: (text: string) => void, isolated: boolean): P
 		child.on('close', (code) => resolve({ code, tail }));
 	});
 
+const isMarked = async (mark: string, wanted: string): Promise<boolean> =>
+	(await readOrNull(mark))?.toString('utf8').trim() === wanted;
+
+/** 지금 패키지 선언과 잠금 파일대로 이미 설치했는가. 그러면 빌드가 내용 폴더에 쓰지 않는다 */
+export const isInstalled = async (contentRoot: string): Promise<boolean> =>
+	isMarked(join(contentRoot, INSTALL_MARK), installHash(await installInputs((name) => readOrNull(join(contentRoot, name)))));
+
 /**
  * 설치 해시에 드는 파일(package.json, 잠금 파일)이 지난 설치 뒤로 바뀌었으면 잠금 파일대로 다시 설치한다. 설치 표식이 맞으면 건너뛴다.
  * 표식은 그 파일들을 합친 해시라서, 잠금 파일은 그대로 두고 package.json 만 고쳐도 다시 설치해 어긋남이 드러난다.
@@ -141,8 +148,7 @@ export async function ensureInstalled(
 	if (pkg === null) return new InstallFailed(Detail.of('내용 폴더에 package.json 이 없다.'));
 	const wanted = installHash(await installInputs((name) => readOrNull(join(snapshot, name))));
 	const mark = join(contentRoot, INSTALL_MARK);
-	const done = await readOrNull(mark);
-	if (done !== null && done.toString('utf8').trim() === wanted) return null;
+	if (await isMarked(mark, wanted)) return null;
 
 	// 설치가 도중에 실패하면 node_modules 가 어느 쪽과도 맞지 않을 수 있다. 표식을 먼저 지워 다음 빌드가 다시 설치하게 한다
 	await rm(mark, { force: true });
