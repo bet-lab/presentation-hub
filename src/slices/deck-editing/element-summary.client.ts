@@ -4,7 +4,7 @@ import type { EditorPart, EditorView } from './editor.client.ts';
 import type { PickedJson } from './element-tool.wire.ts';
 import type { AdjustJson, DeckJson } from './format.wire.ts';
 import { propAt, submit } from './inspector.client.ts';
-import { pathOf } from './overlay.values.ts';
+import { isLost, pathOf } from './overlay.values.ts';
 import type { FieldJson } from './ports.ts';
 
 type SpreadJson = Extract<EditJson, { kind: 'spreadAdjust' }>;
@@ -55,6 +55,7 @@ export function itemName({ segment, generation }: EditorView, item: AdjustJson):
 export function lackOf(view: EditorView, index: number): string {
 	const { segment, deck, missing = [] } = view;
 	const item = segment?.adjust?.[index];
+	if (item && isLost(item)) return '어느 글의 값인지 알 수 없음';
 	if (!item || !segment || view.preview?.result?.segment !== segment.id) return '';
 	const mine = missing.filter((one) => one.item === index && one.segment === deck.segments.indexOf(segment));
 	if (mine.some(({ font }) => font !== null)) return '이 테마에 없는 글꼴';
