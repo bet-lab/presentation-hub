@@ -124,6 +124,54 @@ test('옮긴 뒤 ⌘Z로 돌아온 구간은 받는 덱에 남았다고 알리�
 	await expect(sent).toHaveCount(0);
 });
 
+test('제목을 고치고 곧바로 이동하면 저장을 마치고 옮긴다. 받는 덱을 읽는 사이에 변경 알림이 와도 막히지 않는다', async ({ page, site }) => {
+	const start = await head(site);
+	await open(page, site, outline);
+	await heading(page, 'q').click();
+	const put = Promise.withResolvers<void>();
+	const reread = Promise.withResolvers<void>();
+	const answer = Promise.withResolvers<void>();
+	let holding = false;
+	await page.route('**/api/decks/outline', async (route) => {
+		if (route.request().method() === 'PUT') await put.promise;
+		else if (holding) {
+			reread.resolve();
+			await answer.promise;
+		}
+		await route.continue();
+	});
+	const field = page.getByRole('textbox', { name: '제목', exact: true });
+	await field.fill('고친 제목');
+	await field.press('Enter');
+	await openSend(page, '이동', 'article');
+	// 누른 뒤 받는 덱을 읽는 사이에 다른 덱이 저장돼, 이 덱을 다시 읽는 중이 되게 한다.
+	await page.route('**/api/decks/article', async (route) => {
+		holding = true;
+		const url = site.url + '/api/decks/book';
+		const file = await page.request.get(url);
+		const next: DeckJson = await file.json();
+		const changed = await page.request.put(url, {
+			data: JSON.stringify({ ...next, title: '다른 책' }),
+			headers: { 'If-Match': file.headers().etag ?? '', Origin: site.url, 'Content-Type': 'application/json', 'X-Deck-Operations': 'setDeck' }
+		});
+		expect(changed.status()).toBe(204);
+		await reread.promise;
+		await route.fulfill({ response: await route.fetch() });
+	}, { times: 1 });
+	const read = page.waitForResponse('**/api/decks/article', SAVE);
+	await go(page, '이동').click();
+	put.resolve();
+	await (await read).finished();
+	await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+	holding = false;
+	answer.resolve();
+	await expect(toast(page, '구간 1개를 「글」 덱으로 이동했습니다.')).toBeVisible(SAVE);
+	await page.unrouteAll({ behavior: 'ignoreErrors' });
+	const [, edited = ''] = (await site.git('log', '--format=%H', start + '..HEAD', '--', 'decks/outline/deck.json')).trim().split('\n');
+	expect(titles(await deck(site, 'outline', edited))).toContain('고친 제목');
+	expect(titles(await deck(site, 'article'))).toEqual(['글의 시작', '고친 제목']);
+});
+
 test('자리를 고르는 사이 받는 덱이 바뀌면 보내지 않고 자리를 다시 고르게 하고, 덱 열기는 새 구간을 연다', async ({ page, site }) => {
 	await open(page, site, outline);
 	await heading(page, 'q').click();

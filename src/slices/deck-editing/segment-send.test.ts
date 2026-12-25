@@ -37,7 +37,8 @@ function hub(...decks: DeckJson[]) {
 	const files = new Map(decks.map((deck) => [deck.id, formatDeck(deck)]));
 	const calls: { method: string; path: string; body: string; headers: Headers }[] = [];
 	const state: {
-		writable: boolean; held: string; fault: ((call: { method: string; path: string }, act: () => Response) => Response | null) | null;
+		writable: boolean; held: string;
+		fault: ((call: { method: string; path: string }, act: () => Response) => Response | Promise<Response> | null) | null;
 	} = { writable: true, held: '', fault: null };
 	const reply = (body: string | null, status: number, headers: Record<string, string> = {}) => new Response(body, { status, headers });
 	const request = async (input: RequestInfo | URL, init: RequestInit = {}) => {
@@ -274,6 +275,27 @@ describe('이동', () => {
 		expect(server.read('from').segments.at(-1)?.notes).toBe('먼저 저장');
 		expect(session.actions.current().segment?.id).toBe('c');
 	});
+
+	it.each([['쌓인 편집이 있어도', true], ['쌓인 편집이 없어도', false]])(
+		'받는 덱을 다시 읽는 사이에 변경 알림이 오면 %s 요청 하나로 옮긴다', async (_, edited) => {
+			const server = hub(from(), to());
+			const session = await opened(server);
+			const receiver = await receiverOf(server);
+			if (edited) session.actions.commit({ kind: 'setNotes', id: 'd', notes: '먼저 저장' });
+			let told = false;
+			server.state.fault = ({ method, path }, act) => {
+				if (method !== 'GET') return null;
+				if (path === '/api/decks/from') return new Promise((resolve) => setTimeout(() => resolve(act()), 20));
+				if (!told) {
+					told = true;
+					void session.saving.refresh();
+				}
+				return null;
+			};
+			expect(await move(session, receiver, server.request)).toMatchObject({ state: 'sent' });
+			expect(server.sent()).toEqual([...edited ? ['PUT /api/decks/from'] : [], 'POST /api/decks/from/move']);
+			expect(names(server.read('from'))).toBe('cd');
+		});
 
 	it('되돌리면 두 덱이 처음 내용이고 이력에서는 다시 하기로 간다', async () => {
 		const { server, session, sent } = await moved();

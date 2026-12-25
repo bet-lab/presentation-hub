@@ -226,7 +226,6 @@ export async function sendSegments(
 	actions: Port, { way, ids, receiver, place, redraw }: { way: SendWay; ids: string[]; receiver: Receiver; place: Place; redraw: boolean },
 	signal: AbortSignal, request: typeof fetch = fetch
 ): Promise<SendResult> {
-	if (way === 'move' && !await actions.saved(AbortSignal.any([signal, AbortSignal.timeout(WRITE_MS)]))) return { state: 'blocked' };
 	const { workspace, generation: { sceneMetas } } = actions.current();
 	const address = { id: receiver.deck.id, workspace };
 	const reopen = () => openReceiver(address, sceneMetas, signal, request);
@@ -235,6 +234,8 @@ export async function sendSegments(
 	const { deck: target, tag } = now.receiver;
 	if (tag !== receiver.tag) return { state: 'stale', receiver: now.receiver };
 
+	// 저장을 기다린 뒤로는 옮길 때까지 네트워크를 기다리지 않는다. 그 사이에 온 변경 알림이 저장기를 다시 읽는 중으로 만든다.
+	if (way === 'move' && !await actions.saved(AbortSignal.any([signal, AbortSignal.timeout(WRITE_MS)]))) return { state: 'blocked' };
 	const { deck: origin } = actions.current();
 	const copied = copySegments(origin, ids);
 	if (!copied.ok) return { state: 'failed', message: CHOSEN_CHANGED };
