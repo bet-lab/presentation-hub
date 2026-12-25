@@ -110,6 +110,19 @@ describe('이미 있는 버전', () => {
 		expect(found?.segments[0]?.takes?.map(({ name }) => name)).toEqual(['이름 v1', '버전 3', '이름 v2']);
 	});
 
+	it('장면 코드는 쓰는 모습의 앞뒤부터 묻고, 달라진 구간만 나머지 버전과 견주며, 같은 짝을 두 번 묻지 않는다', async () => {
+		const takes = (scene: string) => [kept('v1', '글', { scene, at: OLD }), kept('v2', '글', { scene, at: SCENES }), kept('v3', '글', { scene }), used('v4')];
+		const rows = (scene: string, ...ids: string[]) => ids.map((id) => row(id, '글', { scene, takes: takes(scene) }));
+		const both = deck(...rows('chart', 'one', 'two'), ...rows('quiet', 'three', 'four'));
+		const answers = codes('chart');
+		expect((await land(both, both, answers)).segments).toEqual(['one', 'two']);
+		// v3 은 라이브와 합친 결과를 견준 첫 물음과 같은 짝이다
+		expect(answers.same.mock.calls).toEqual([
+			[[{ scene: 'chart', a: LIVE, b: MERGED }, { scene: 'quiet', a: LIVE, b: MERGED }]],
+			[[{ scene: 'chart', a: LIVE, b: OLD }, { scene: 'chart', a: LIVE, b: SCENES }]]
+		]);
+	});
+
 	it('쓰던 버전을 고쳤으면 그 이름표가 앞 모습에 남는다', async () => {
 		const before = deck(row('one', '앞', { takes: [kept('a', '처음'), used('b', { why: '크게 보인다' })] }));
 		const after = deck(row('one', '뒤', { takes: [kept('a', '처음'), used('b', { why: '크게 보인다' })] }));

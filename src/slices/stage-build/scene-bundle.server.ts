@@ -199,8 +199,27 @@ async function openCommits(repository: string, names: readonly string[]): Promis
 // 묶는 일은 도구가 여러 코어를 쓴다. 한꺼번에 띄우지 않는다
 const AT_ONCE = 4;
 
-/** 짝마다 두 커밋의 장면 코드가 같은지. 묶지 못한 것은 같다고 하지 않는다 */
-export async function sameSceneBundles(repository: string, pairs: readonly SceneCodePairJson[]): Promise<boolean[]> {
+/** 몇 개씩 답을 구한다. over 가 울리면 남은 것을 시작하지 않고 그때까지의 답만 준다. 답하지 못한 자리는 null 이다 */
+export async function answersWithin<T, A>(
+	items: readonly T[], answer: (item: T) => Promise<A>, over?: AbortSignal
+): Promise<(A | null)[]> {
+	const answers = items.map((): A | null => null);
+	const rest = items.entries();
+	const work = async () => {
+		for (const [index, item] of rest) {
+			if (over?.aborted) return;
+			answers[index] = await answer(item);
+		}
+	};
+	const all = Promise.all(Array.from({ length: AT_ONCE }, work));
+	await (over && !over.aborted ? Promise.race([all, once(over, 'abort')]) : all);
+	return [...answers];
+}
+
+/** 짝마다 두 커밋의 장면 코드가 같은지. 묶지 못한 것은 같다고 하지 않는다. over 가 울릴 때까지 견주지 못한 짝은 null 이다 */
+export async function sameSceneBundles(
+	repository: string, pairs: readonly SceneCodePairJson[], over?: AbortSignal
+): Promise<(boolean | null)[]> {
 	const commits = await openCommits(repository, [...new Set(pairs.flatMap(({ a, b }) => [a, b]))]);
 	const codes = new Map<string, Promise<string | null>>();
 	const codeOf = (name: string, scene: string): Promise<string | null> => {
@@ -213,17 +232,13 @@ export async function sameSceneBundles(repository: string, pairs: readonly Scene
 		codes.set(key, found);
 		return found;
 	};
-	const same: boolean[] = [];
-	for (let i = 0; i < pairs.length; i += AT_ONCE) {
-		same.push(...await Promise.all(pairs.slice(i, i + AT_ONCE).map(async ({ scene, a, b }) => {
-			const code = await codeOf(a, scene);
-			return code !== null && code === await codeOf(b, scene);
-		})));
-	}
-	return same;
+	return answersWithin(pairs, async ({ scene, a, b }) => {
+		const code = await codeOf(a, scene);
+		return code !== null && code === await codeOf(b, scene);
+	}, over);
 }
 
-/** 프로세스의 본체. 표준 출력에는 답 한 줄만 남긴다. 읽지 못한 요청은 종료 코드로 알린다 */
+/** 프로세스의 본체. 표준 출력에는 답 한 줄만 남긴다. 읽지 못한 요청은 종료 코드로 알린다. 기한을 넘긴 묶기가 남을 수 있어, 답을 쓴 뒤 끝내는 일은 진입점이 한다 */
 export async function compareScenesMain(stdin: NodeJS.ReadableStream, stdout: NodeJS.WritableStream): Promise<void> {
 	console.log = console.info = console.debug = (...args: unknown[]) => console.error(...args);
 	const lines = createInterface({ input: stdin, crlfDelay: Infinity });
@@ -231,6 +246,7 @@ export async function compareScenesMain(stdin: NodeJS.ReadableStream, stdout: No
 	lines.close();
 	const request = readSceneCodesRequest(JSON.parse(value ?? ''));
 	if (!request) throw new Error('장면을 견줄 요청의 꼴이 맞지 않습니다.');
-	const reply: SceneCodesReplyJson = { same: await sameSceneBundles(request.repository, request.pairs) };
-	if (!stdout.write(JSON.stringify(reply) + '\n')) await once(stdout, 'drain');
+	const over = AbortSignal.timeout(request.withinMs);
+	const reply: SceneCodesReplyJson = { same: await sameSceneBundles(request.repository, request.pairs, over) };
+	await new Promise<void>((done) => { stdout.write(JSON.stringify(reply) + '\n', () => done()); });
 }

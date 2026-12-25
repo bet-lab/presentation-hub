@@ -9,7 +9,9 @@ import { committedReach, committedScenes, within, type TreeFile } from './pinned
 import { readSceneCodesReply, type SceneCodePairJson, type SceneCodesRequestJson } from './scene-codes.wire.ts';
 import { committedSceneFiles } from './scene-files.server.ts';
 
-const TIMEOUT_MS = 30_000;
+/** 묶어 견주는 프로세스가 답을 낼 기한이다. 넘기면 그때까지 견준 것만 답한다. 프로세스는 그 뒤에도 답이 없을 때만 끝낸다 */
+const ANSWER_MS = 30_000;
+const TIMEOUT_MS = ANSWER_MS + 15_000;
 
 const listed = (files: readonly TreeFile[]): string => files.map(({ path, oid, link }) => [path, oid, link].join('\0')).sort().join('\n');
 
@@ -43,10 +45,12 @@ export function createSceneCodes(repository: string, script: string) {
 		const known = await Promise.all(pairs.map((pair) => sameFiles(repository, pair, filesOf).catch(() => false)));
 		const rest = pairs.filter((_, index) => known[index] === null);
 		if (!rest.length) return known.map((answer) => answer === true);
-		const input: SceneCodesRequestJson = { repository, pairs: rest };
+		const input: SceneCodesRequestJson = { repository, pairs: rest, withinMs: ANSWER_MS };
 		const result = await runJsonChild({ command: process.execPath, args: [script], input, timeoutMs: TIMEOUT_MS, ownGroup: true });
 		const answers = result.ok ? readSceneCodesReply(result.value, rest.length) : null;
 		if (!answers) console.error('장면 코드를 견주지 못해 달라진 것으로 봅니다.', result.ok ? '답을 읽을 수 없습니다.' : result.message);
+		const late = answers?.filter((answer) => answer === null).length;
+		if (late) console.error(`장면 코드 ${late}짝을 시간 안에 견주지 못해 달라진 것으로 봅니다.`);
 		const found = new Map(rest.map((pair, index) => [pair, answers?.[index] === true]));
 		return pairs.map((pair, index) => known[index] ?? found.get(pair) === true);
 	}
