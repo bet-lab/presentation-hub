@@ -262,7 +262,10 @@ export function bindLayoutTools(frame: HTMLIFrameElement, actions: Pick<EditorAc
 			if (held) cancel();
 			else choose(null);
 		} else if (!held && (event.key === 'Enter' || event.key === ' ')) {
-			choose(visible().at(-1)?.index ?? null);
+			// 맨 위에서 시작해 누를 때마다 그 아래 상자로 간다. 맨 아래 다음은 다시 맨 위다.
+			const rows = visible();
+			const at = rows.findIndex(({ index }) => index === pick);
+			choose((at > 0 ? rows[at - 1] : rows.at(-1))?.index ?? null);
 		} else if (box && space && !held && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
 			const step = (event.shiftKey ? 10 : grid ? 8 : 1);
 			const x = event.key === 'ArrowLeft' ? -step : event.key === 'ArrowRight' ? step : 0;
@@ -282,12 +285,6 @@ export function bindLayoutTools(frame: HTMLIFrameElement, actions: Pick<EditorAc
 		sync, choose,
 		snap() { cancel(); grid = !grid; send(); show(); },
 		layer(by: number) { cancel(); commit(null, by); },
-		change(key: keyof Rect, n: number) {
-			const box = selected();
-			if (!box || !Number.isFinite(n) || ((key === 'width' || key === 'height') && n <= 0)) return;
-			const { x, y, width, height } = box;
-			commit({ x, y, width, height, [key]: n });
-		},
 		dispose() {
 			events.abort();
 			clearTimeout(timer);

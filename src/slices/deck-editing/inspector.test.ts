@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { applyEdit, type EditJson } from './edit.client.ts';
 import type { EditorPart, EditorView } from './editor.client.ts';
-import { beatNotes, changeProp, compatible, initialValue, itemAt, itemName, mediaKind, numericInput, propAt, relatedMedia, sameItem, sameSelection, submit, themeOptions } from './inspector.client.ts';
+import { beatNotes, changeProp, compatible, initialValue, itemAt, itemFor, itemName, mediaKind, numericInput, propAt, sameItem, sameSelection, shownNumber, submit, themeOptions } from './inspector.client.ts';
 import { readInspectorLibrary } from './inspector.wire.ts';
 import type { JsonValue } from './format.wire.ts';
 import type { FieldJson, SceneMetaJson } from './ports.ts';
@@ -127,6 +127,12 @@ describe('속성 패널의 검사와 이력 경계', () => {
 		expect(numericInput('1.25', width)).toBe(1.25);
 	});
 
+	it('무대에서 끌어 생긴 긴 소수는 px 칸에서만 둘째 자리까지 보인다', () => {
+		const px = { ...width, unit: 'px' };
+		expect([464.1379310344828, 464, 0.004, -12.5].map((value) => shownNumber(value, px))).toEqual(['464.14', '464', '0', '-12.5']);
+		expect(shownNumber(0.125, width)).toBe('0.125');
+	});
+
 	it('목록의 길이나 차례가 바뀌면 번호가 같아도 밀려온 항목일 수 있는 자리를 구별한다', () => {
 		const same = (before: string, after: string, index: number) => sameItem([...before], [...after], index);
 		// 그 항목의 내용이나 다른 항목만 바뀌었거나 뒤에서만 늘고 줄었다.
@@ -177,11 +183,13 @@ describe('같은 작업 공간에서 읽은 애셋과 테마', () => {
 		expect(compatible(listing.assets, mediaKind('영상', 'src'), 'asset-0').map((item) => item.id)).toEqual(['asset-1']);
 		expect(compatible(listing.assets, 'either')).toHaveLength(3);
 	});
-	it('목록의 글을 고른 채 영상 애셋을 열면 그림을 지나 실제 영상의 경로를 찾는다', () => {
+	it('애셋을 고르고 들어오면 그 종류를 받는 첫 항목을 연다. 받을 항목이 없으면 고르지 않는다', () => {
 		const items: JsonValue[] = [{ kind: 'text' }, { kind: 'image', src: ref }, { kind: 'video', src: ref }];
-		expect(relatedMedia(box, items, 0)).toMatchObject({ index: 1, kind: 'image', key: 'src' });
-		expect(relatedMedia(box, items, 0, listing.assets[1])).toMatchObject({ index: 2, kind: 'video', key: 'src' });
-		expect(relatedMedia(box, items, 1)).toBeNull();
+		const [image, video] = listing.assets;
+		expect(itemFor(box, items, image)).toBe(1);
+		expect(itemFor(box, items, video)).toBe(2);
+		expect(itemFor(box, items.slice(0, 2), video)).toBeUndefined();
+		expect(itemFor(box.cases.image.src, [ref], image)).toBeUndefined();
 	});
 	it('채택을 먼저, 후보를 표시해 주고 현재 덱의 은퇴 테마는 그대로 둔다', () => {
 		const { view } = fixture();

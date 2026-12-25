@@ -100,7 +100,10 @@ async function openEditor(page: Page, url: string, root: string, git: ReturnType
 	});
 	const address = url + '/decks/' + id;
 	const tools = page.getByRole('group', { name: '자유 배치', exact: true });
-	const select = tools.getByRole('combobox', { name: '상자 선택' });
+	const grid = tools.getByRole('button', { name: '격자 맞춤' });
+	/** 무대에서 고른 상자의 번호. 고른 것이 없으면 null이다 */
+	const picked = (index: number | null) => index === null ? expect(tools).not.toHaveAttribute('data-picked') :
+		expect(tools).toHaveAttribute('data-picked', String(index));
 	const cover = page.getByRole('application', { name: '편집 무대' });
 	const stage = page.frameLocator('[data-editor-stage] iframe').locator('.ph-stage:not([inert])');
 	const undo = page.getByRole('button', { name: '되돌리기', exact: true });
@@ -108,11 +111,11 @@ async function openEditor(page: Page, url: string, root: string, git: ReturnType
 	const status = page.locator('[data-save-status]');
 	let head = await git('rev-parse', 'HEAD');
 	await page.goto(address + '/edit');
-	await expect(select).toBeEnabled({ timeout: 30_000 });
+	await expect(grid).toBeEnabled({ timeout: 30_000 });
 	await expect(undo).toBeDisabled();
 	await expect(stage.locator('[data-kind="video"]')).toHaveCount(1);
 	await expect(stage.locator('[data-kind="video"]')).toBeHidden();
-	await expect(select.locator('option')).toHaveCount(5);
+	await picked(null);
 
 	/** 묶어서 보낸 연산도 한 건씩 대조하고 같은 파일이 디스크와 새 커밋에만 기록됐는지 본다. */
 	async function saved(box: typeof front, operation = 'setProps', behind = false) {
@@ -125,7 +128,7 @@ async function openEditor(page: Page, url: string, root: string, git: ReturnType
 		const text = await readFile(join(root, file), 'utf8');
 		expect(text).toBe(await git('show', 'HEAD:' + file));
 		expect(JSON.parse(text)).toEqual(source(h, picture, box, behind));
-		await expect(select).toBeEnabled();
+		await expect(grid).toBeEnabled();
 	}
 	/** 놓기 전이나 취소 후에는 요청뿐 아니라 미전송 연산과 되돌릴 이력도 없어야 한다. */
 	async function unchanged() {
@@ -135,7 +138,7 @@ async function openEditor(page: Page, url: string, root: string, git: ReturnType
 		expect(requests).toEqual([]);
 		expect(await git('rev-parse', 'HEAD')).toBe(head);
 	}
-	return { address, root, tools, select, cover, stage, undo, redo, saved, unchanged };
+	return { address, root, tools, grid, picked, cover, stage, undo, redo, saved, unchanged };
 }
 
 /** 입력칸에 표시한 수가 아니라 플레이어가 실제 그린 논리 좌표를 읽는다. */
@@ -215,13 +218,13 @@ for (const h of [720, 800]) test.describe(`1280×${h}`, () => {
 	test.use({ canvasHeight: h });
 	test('겹친 회전 상자를 옮기고 폭을 바꿔 확대한 뒤 순서를 저장하면 발표 그림까지 바뀐다', async ({ page, editor, context, browserName }, info) => {
 		test.setTimeout(180_000);
-		const { stage, tools, select, cover, undo, redo, saved, unchanged } = editor;
+		const { stage, tools, picked, cover, undo, redo, saved, unchanged } = editor;
 		const box = stage.locator('[data-box="3"]');
 		await tools.getByRole('button', { name: '격자 맞춤' }).click();
 		await expect(stage.locator('[data-layout-grid]')).toBeVisible();
 		await drag(page, stage, box, 66, -31, 'move');
 		await expect(cover).toBeFocused();
-		await expect(select).toHaveValue('3');
+		await picked(3);
 		await geometry(stage, moved);
 		await selection(stage);
 		await unchanged();
@@ -253,8 +256,10 @@ for (const h of [720, 800]) test.describe(`1280×${h}`, () => {
 		await geometry(stage, enlarged, 2);
 		await selection(stage, 2);
 		await cover.click();
-		await expect(select).toHaveValue('3');
-		await select.selectOption('2');
+		await picked(3);
+		// 덮인 상자도 키보드로 고른다
+		await page.keyboard.press('Enter');
+		await picked(2);
 		await selection(stage, 2);
 		await tools.getByRole('button', { name: '앞으로 가져오기' }).click();
 		await saved(enlarged);
@@ -265,7 +270,7 @@ for (const h of [720, 800]) test.describe(`1280×${h}`, () => {
 		const output = await context.newPage();
 		await output.goto(editor.address + '/edit');
 		await geometry(output.frameLocator('[data-editor-stage] iframe').locator('.ph-stage:not([inert])'), enlarged);
-		await expect(output.getByRole('combobox', { name: '상자 선택' })).toHaveValue('');
+		await expect(output.locator('[data-slot="free-layout-tools"]')).not.toHaveAttribute('data-picked');
 		await expect(output.frameLocator('[data-editor-stage] iframe').locator(marks)).toHaveCount(0);
 		await outputs(output, editor, h, browserName, info);
 	});
@@ -338,8 +343,8 @@ async function outputs(page: Page, editor: Awaited<ReturnType<typeof openEditor>
 }
 
 test('끌던 중 Escape, 초점 이탈, 폭 변경은 그림만 되돌리고 이력과 저장을 만들지 않는다', async ({ page, editor }) => {
-	const { stage, cover, tools, select, unchanged } = editor;
-	await tools.getByRole('button', { name: '격자 맞춤' }).click();
+	const { stage, cover, grid, picked, unchanged } = editor;
+	await grid.click();
 	await expect(stage.locator('[data-layout-grid]')).toBeVisible();
 	const box = stage.locator('[data-box="3"]');
 	for (const reason of ['Escape', 'Tab', 'resize']) {
@@ -352,14 +357,14 @@ test('끌던 중 Escape, 초점 이탈, 폭 변경은 그림만 되돌리고 이
 			await page.setViewportSize({ width: 1123, height: 900 });
 			await expect.poll(async () => (await bounds(stage)).width).toBeLessThan(width);
 		} else if (reason === 'Tab') {
-			await tabTo(page, select, 2);
+			await tabTo(page, grid, 2);
 		} else {
 			await page.keyboard.press('Escape');
 			await expect(cover).toBeFocused();
 		}
 		await geometry(stage, front);
 		await page.mouse.up();
-		await expect(select).toHaveValue('');
+		await picked(null);
 		await expect(stage.locator('[data-layout-selection], [data-layout-handle]')).toHaveCount(0);
 		await unchanged();
 	}
@@ -370,11 +375,11 @@ test('끌던 중 Escape, 초점 이탈, 폭 변경은 그림만 되돌리고 이
 });
 
 test('키보드로만 선택·이동·크기 변경·되돌리기가 되고 숫자 입력에서 Escape는 해당 칸만 취소한다', async ({ page, editor }) => {
-	const { stage, cover, tools, select, saved, unchanged } = editor;
+	const { stage, cover, picked, saved, unchanged } = editor;
 	await tabTo(page, cover);
 	await page.keyboard.press('Enter');
 	await selection(stage);
-	await expect(select).toHaveValue('3');
+	await picked(3);
 	await unchanged();
 	const right = { ...front, x: 401 };
 	const up = { ...right, y: 294 };
@@ -388,8 +393,8 @@ test('키보드로만 선택·이동·크기 변경·되돌리기가 되고 숫�
 		await saved(box, op);
 		await expect(cover).toBeFocused();
 	}
-	const input = tools.getByRole('spinbutton', { name: '폭' });
-	await tabTo(page, input, 8);
+	const input = page.locator('[data-field-group="list"]').getByLabel('폭', { exact: true });
+	await input.focus();
 	await page.keyboard.press('ControlOrMeta+a');
 	await page.keyboard.type('350');
 	await expect(input).toHaveValue('350');
@@ -397,10 +402,10 @@ test('키보드로만 선택·이동·크기 변경·되돌리기가 되고 숫�
 	await expect(input).toHaveValue('240');
 	await expect(input).toBeFocused();
 	await selection(stage);
-	await tabTo(page, cover, 8, true);
+	await cover.focus();
 	await page.keyboard.press('Escape');
 	await expect(stage.locator('[data-layout-selection], [data-layout-handle]')).toHaveCount(0);
-	await expect(select).toHaveValue('');
+	await picked(null);
 	await expect(cover).toBeFocused();
 	await page.keyboard.press('ControlOrMeta+Shift+z');
 	await saved(wider, 'redo');
@@ -408,7 +413,7 @@ test('키보드로만 선택·이동·크기 변경·되돌리기가 되고 숫�
 });
 
 test('무대에서 지우기 키는 고른 상자만 지우고 되돌릴 수 있으며 구간은 지우지 않는다', async ({ page, editor }) => {
-	const { root, stage, cover, select, undo } = editor;
+	const { root, stage, cover, picked, undo } = editor;
 	const status = page.locator('[data-save-status]');
 	const boxes = async () => JSON.parse(await readFile(join(root, file), 'utf8')).segments.map((row: { props: { boxes: unknown[] } }) => row.props.boxes.length);
 	await tabTo(page, cover);
@@ -417,8 +422,7 @@ test('무대에서 지우기 키는 고른 상자만 지우고 되돌릴 수 있
 	await page.keyboard.press('Enter');
 	await selection(stage);
 	await page.keyboard.press('Delete');
-	await expect(select.locator('option')).toHaveCount(4);
-	await expect(select).toHaveValue('');
+	await picked(null);
 	await expect(stage.locator('[data-box]')).toHaveCount(4);
 	await expect(cover).toBeFocused();
 	await page.keyboard.press('Backspace');
@@ -432,7 +436,7 @@ test('무대에서 지우기 키는 고른 상자만 지우고 되돌릴 수 있
 });
 
 test('무대와 속성의 상자 목록은 같은 상자를 고르고 속성은 그 상자만 바꾼다', async ({ page, editor }) => {
-	const { stage, cover, select, saved, unchanged } = editor;
+	const { stage, cover, picked, saved, unchanged } = editor;
 	const list = page.locator('[data-field-group="list"]');
 	const order = list.getByLabel('상자 순서');
 	const angle = list.getByLabel('회전각');
@@ -450,18 +454,19 @@ test('무대와 속성의 상자 목록은 같은 상자를 고르고 속성은 
 	await expect(angle).toHaveValue('90');
 
 	await pick(2);
-	await expect(select).toHaveValue('2');
+	await picked(2);
 	await selection(stage, 2);
 	await expect(stage.locator('[data-layout-selection]')).toHaveCount(1);
 	await expect(angle).toHaveValue('0');
 
 	// 뒤에 나타날 영상은 속성에서만 고른다. 무대에는 앞서 고른 상자의 윤곽을 남기지 않는다.
 	await pick(4);
-	await expect(select).toHaveValue('');
+	await picked(null);
 	await expect(stage.locator('[data-layout-selection]')).toHaveCount(0);
 	await expect(order).toHaveText(/^5\./);
 
-	await select.selectOption('3');
+	await cover.focus();
+	await page.keyboard.press('Enter');
 	await expect(order).toHaveText(/^4\./);
 	await expect(angle).toHaveValue('90');
 	await unchanged();
@@ -470,7 +475,7 @@ test('무대와 속성의 상자 목록은 같은 상자를 고르고 속성은 
 	const right = { ...front, x: 464 };
 	await geometry(stage, right);
 	await saved(right);
-	await expect(select).toHaveValue('3');
+	await picked(3);
 	await selection(stage);
 	await expect(order).toHaveText(/^4\./);
 
@@ -478,13 +483,13 @@ test('무대와 속성의 상자 목록은 같은 상자를 고르고 속성은 
 	await pick(4);
 	await list.getByRole('button', { name: '삭제' }).click();
 	await expect(order).toHaveText(/^4\./);
-	await expect(select).toHaveValue('3');
+	await picked(3);
 	await selection(stage);
 
 	// 새 상자는 고른 상자에서 조금 비켜 놓이고 곧바로 골라진다. 보기의 첫 상자와 겹쳐 묻히지 않는다.
 	await list.getByRole('button', { name: '추가' }).click();
 	await expect(order).toHaveText('5. 글');
-	await expect(select).toHaveValue('4');
+	await picked(4);
 	await selection(stage, 4);
 	await expect(stage.locator('[data-box="4"]')).toHaveText('글');
 	for (const [label, value] of [['가로 위치', right.x + 24], ['세로 위치', right.y + 24], ['폭', 320], ['높이', 180]] as const) {
@@ -568,7 +573,7 @@ test.describe('400×200 축소 그림', () => {
 });
 
 test('상자를 고른 채거나 시간축에 초점이 있으면 ⌘X와 ⌘D가 구간을 잘라 내거나 복제하지 않는다', async ({ page, editor }) => {
-	const { stage, cover, select, undo, unchanged } = editor;
+	const { stage, cover, picked, undo, unchanged } = editor;
 	const rows = page.locator('[data-segment-id]');
 	const keys = async () => {
 		for (const key of ['ControlOrMeta+x', 'ControlOrMeta+d']) {
@@ -582,12 +587,12 @@ test('상자를 고른 채거나 시간축에 초점이 있으면 ⌘X와 ⌘D�
 	await page.keyboard.press('Enter');
 	await selection(stage);
 	await keys();
-	await expect(select).toHaveValue('3');
+	await picked(3);
 	await expect(stage.locator('[data-box]')).toHaveCount(5);
 	// 도구 단추를 누른 뒤에도 상자를 고른 채다. WebKit 은 누른 단추에 초점을 두지 않는다
 	await page.getByRole('button', { name: '격자 맞춤' }).click();
 	await keys();
-	await expect(select).toHaveValue('3');
+	await picked(3);
 	for (const place of [page.locator('[data-beat="1"]'), page.getByRole('slider', { name: '진행도' })]) {
 		await place.focus();
 		await keys();

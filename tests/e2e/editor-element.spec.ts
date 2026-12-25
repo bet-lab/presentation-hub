@@ -387,7 +387,10 @@ test('자유 배치에서는 상자 도구로 고른 글 상자의 글꼴과 정
 		await expect(said(tab, TITLE)).not.toHaveCSS('font-family', family);
 	});
 	// 그림 상자를 고르면 글의 칸이 남지 않는다
-	await page.locator('[data-slot="free-layout-tools"] select').first().selectOption({ index: 4 });
+	const order = page.getByRole('combobox', { name: '상자 순서' });
+	await expect(order).toHaveText(/^1\./);
+	await order.click();
+	await page.getByRole('option', { name: /^4\./ }).click();
 	await expect(panel(page)).toHaveCount(0);
 });
 
@@ -439,10 +442,13 @@ test('자유 배치에서 상자의 글을 쓰다가 무대에서 다른 상자�
 	await expect(words).toHaveValue('고친 글');
 	await expect(tools).toHaveAttribute('data-picked', '0');
 
-	// 도구 줄의 수는 초점을 잃는 그 자리에서 저장된다
+	// 속성 칸의 수는 초점을 잃는 그 자리에서 저장된다
 	const second = await middle(said(page, '둘째 글'));
 	await controls.save('setProps', async () => {
-		await tools.getByLabel('가로 위치').fill('90');
+		await page.locator('[data-field-group="list"]').getByLabel('가로 위치').fill('90');
+		// 쓰는 수를 무대가 다 그린 뒤에 누른다
+		await expect(page.frameLocator('[data-editor-stage] iframe').locator('.ph-stage:not([inert]) [data-box="0"]')).toHaveCSS('left', '90px');
+		await expect(page.locator('iframe[data-drawn-segment="boxes"]')).toHaveCount(1);
 		await page.mouse.click(second.x, second.y, { delay: 40 });
 	}, (_, deck) => {
 		saved[0] = { ...saved[0], x: 90 };

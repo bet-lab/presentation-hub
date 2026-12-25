@@ -121,6 +121,11 @@ export function numericInput(raw: string, field: Extract<FieldJson, { kind: 'num
 	return value;
 }
 
+/** 칸에 보이는 수. 무대에서 끌어 생긴 긴 소수는 px 칸에서만 둘째 자리까지 보인다. 저장한 값은 고칠 때까지 그대로다 */
+export function shownNumber(value: number, field: Extract<FieldJson, { kind: 'number' }>): string {
+	return String(field.unit === 'px' ? Number(value.toFixed(2)) : value);
+}
+
 export function fieldName(field: FieldJson): string {
 	return field.kind === 'list' ? fieldName(field.item) : field.label;
 }
@@ -191,21 +196,14 @@ export function initialValue(field: FieldJson, examples: JsonValue[] = [], branc
 	}
 }
 
-/** 글과 모양을 고른 때에도 같은 목록에서 쓸 매체 한 칸을 바로 보인다. 선택한 항목과 소유 항목을 구분한다. */
-export function relatedMedia(field: FieldJson, items: JsonValue[], selected: number, preferred?: InspectorAsset) {
-	if (field.kind !== 'variant') return null;
-	const active = items[selected];
-	if (!isJsonObject(active) || Object.values(field.cases[String(active[field.tag])]).some((child) => child.kind === 'media')) return null;
-	for (const [index, item] of items.entries()) {
-		if (!isJsonObject(item)) continue;
+/** 애셋을 고르고 들어온 때 처음 열 항목. 그 애셋을 받을 칸이 있는 첫 항목이고, 목록에 그런 항목이 없으면 undefined다 */
+export function itemFor(field: FieldJson, items: JsonValue[], asset: InspectorAsset): number | undefined {
+	if (field.kind !== 'variant') return undefined;
+	const found = items.findIndex((item) => {
+		if (!isJsonObject(item)) return false;
 		const branch = String(item[field.tag]);
-		for (const [key, child] of Object.entries(field.cases[branch])) {
-			const value = item[key];
-			if (child.kind !== 'media' || typeof value !== 'string') continue;
-			const kind = mediaKind(child.label, key, branch);
-			if (preferred && !compatible([preferred], kind).length) continue;
-			return { index, key, label: field.label + ' ' + (index + 1) + ' · ' + child.label, description: child.description, kind, value };
-		}
-	}
-	return null;
+		return Object.entries(field.cases[branch] ?? {})
+			.some(([key, child]) => child.kind === 'media' && compatible([asset], mediaKind(child.label, key, branch)).length > 0);
+	});
+	return found < 0 ? undefined : found;
 }

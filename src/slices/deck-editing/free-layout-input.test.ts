@@ -108,6 +108,16 @@ describe('자유 배치 입력의 수명', () => {
 		h.cover.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete' }));
 		expect(h.commit).toHaveBeenLastCalledWith({ kind: 'setProps', id: 'one', props: { boxes: [back] }, list: { at: '/boxes', remove: 1 } });
 	});
+	it('무대에서 Enter를 누를 때마다 위에 그린 상자부터 하나씩 아래로 고르고, 맨 아래 다음은 맨 위로 돌아온다', () => {
+		const h = start();
+		h.sync({ revision: 2, segment: { ...segment, props: { boxes: [box, { ...box, x: 1 }, { ...box, appear: 1 }, { ...box, x: 2 }] } } });
+		const picks = Array.from({ length: 4 }, () => {
+			h.cover.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+			return h.commands.at(-1)?.pick;
+		});
+		// 아직 나타나지 않은 셋째 상자는 건너뛴다
+		expect(picks).toEqual([3, 1, 0, 3]);
+	});
 	it('응답이 없어도 원위치로 돌아오고 늦은 응답과 다음 놓기를 구분한다', () => {
 		vi.useFakeTimers();
 		const h = start();

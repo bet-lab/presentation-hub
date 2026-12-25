@@ -129,14 +129,15 @@ test('취소한 끌기와 버린 초안은 편집 이력과 Git을 그대로 둔
 		if (['PUT', 'POST', 'DELETE'].includes(request.method())) writes.push(request.url());
 	});
 	await page.goto(pins.url + tall);
-	const select = page.getByRole('combobox', { name: '상자 선택' });
+	const grid = button(page, '격자 맞춤');
 	const interact = button(page, '상호작용 모드');
-	await expect(select).toBeEnabled(OPEN);
+	await expect(grid).toBeEnabled(OPEN);
 	await interact.click();
 	await expect(entry(page)).toBeDisabled();
 	await page.keyboard.press('Escape');
 	await expect(interact).toBeFocused();
-	await select.selectOption('0');
+	await page.getByRole('application', { name: '편집 무대' }).focus();
+	await page.keyboard.press('Enter');
 	const chosen = page.frameLocator('[data-canvas-wrap] iframe').locator('[data-layout-selection]');
 	await expect(chosen).toBeVisible();
 	const box = await chosen.boundingBox();
@@ -152,7 +153,7 @@ test('취소한 끌기와 버린 초안은 편집 이력과 Git을 그대로 둔
 	await expect(surface(page)).toBeFocused();
 	await expect(interact).toBeDisabled();
 	await expect(chosen).toHaveCount(0);
-	await expect(page.locator('[aria-label="상자 선택"]')).toBeDisabled();
+	await expect(page.locator('[data-slot="free-layout-tools"] button').first()).toBeDisabled();
 	const before = (await aligned(page, 800)).logical;
 	await page.mouse.move(x, y);
 	await page.mouse.down();
@@ -175,7 +176,7 @@ test('취소한 끌기와 버린 초안은 편집 이력과 Git을 그대로 둔
 	await tabTo(page, button(page, '버리기'));
 	await page.keyboard.press('Enter');
 	await expect(entry(page)).toBeFocused();
-	await expect(select).toBeEnabled();
+	await expect(grid).toBeEnabled();
 	await expect(pin(page)).toHaveCount(0);
 	await expect(button(page, '되돌리기')).toBeDisabled();
 	expect(writes).toEqual([]);

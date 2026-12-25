@@ -4,7 +4,7 @@
 	import * as Field from '$hub-ui/ui/field/index.ts';
 	import InspectorChoice from './InspectorChoice.svelte';
 	import InspectorMedia from './InspectorMedia.svelte';
-	import { fieldName, initialValue, itemAt, itemName, mediaKind, sameItem, type Change, type FieldPath, type InspectorContext } from './inspector.client.ts';
+	import { fieldName, initialValue, itemAt, itemFor, itemName, mediaKind, sameItem, type Change, type FieldPath, type InspectorContext } from './inspector.client.ts';
 	import type { ItemShift } from './edit.client.ts';
 	import type { JsonValue } from './format.wire.ts';
 	import { newBox, sceneSpace } from './free-layout.client.ts';
@@ -49,7 +49,20 @@
 			if (following && !moving && to !== undefined && to < items.length) show(to);
 		});
 	});
+	// 애셋 화면에서 고르고 왔으면 그 애셋을 받을 첫 항목을 연다. 애셋 목록을 읽은 때 한 번이고, 그 전에 무대나 여기서 고른 항목과 쓰던 칸은 그대로 둔다.
+	const asset = $derived(context.library?.assets.find((row) => row.id === view.asset));
+	let placed = false;
+	$effect(() => {
+		if (placed || !asset) return;
+		placed = true;
+		untrack(() => {
+			const chosen = shared !== undefined || led !== undefined || selected > 0 || root?.contains(document.activeElement);
+			const to = chosen ? undefined : itemFor(field, items, asset);
+			if (to !== undefined) show(to);
+		});
+	});
 	function choose(at: number) {
+		placed = true;
 		following = at === led;
 		show(at);
 		return '';

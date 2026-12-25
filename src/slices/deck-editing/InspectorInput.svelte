@@ -6,7 +6,7 @@
 	import { Input } from '$hub-ui/ui/input/index.ts';
 	import { Textarea } from '$hub-ui/ui/textarea/index.ts';
 	import type { EditorPart } from './editor.client.ts';
-	import { numericInput, type Change } from './inspector.client.ts';
+	import { numericInput, shownNumber, type Change } from './inspector.client.ts';
 	import type { FieldJson } from './ports.ts';
 	import { lookOwner } from './take-view.client.ts';
 
@@ -29,7 +29,7 @@
 	let previewing = false;
 	/** draft와 같다. 부품을 걷을 때 $state는 같은 차례에 바꾸기 전의 값을 주므로, 방금 저장한 글을 남은 글로 여기지 않게 따로 쥔다. */
 	let left: string | null = null;
-	const text = $derived(String(value));
+	const text = $derived(number && typeof value === 'number' ? shownNumber(value, number) : String(value));
 	const shown = $derived(draft ?? text);
 	const drafting = $derived(draft !== null);
 	const writable = $derived(part.view.writable);
@@ -73,11 +73,11 @@
 			if (previewing) actions.cancel();
 			previewing = false;
 			issue = next === null ? (final ? '수를 끝까지 입력하세요.' : '') : String(next);
-		} else if (next === value) {
+		} else if (next === value || raw === text) {
 			if (previewing) actions.cancel();
 			previewing = false;
 			issue = '';
-			if (final || raw === String(value)) hold(null);
+			if (final || raw === text) hold(null);
 		} else {
 			issue = change(next, !final);
 			if (issue && previewing) actions.cancel();

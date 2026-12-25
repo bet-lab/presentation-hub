@@ -5,7 +5,7 @@
 	import InspectorList from './InspectorList.svelte';
 	import InspectorMedia from './InspectorMedia.svelte';
 	import InspectorToggle from './InspectorToggle.svelte';
-	import { changeProp, initialValue, mediaKind, optionName, relatedMedia, type FieldPath, type InspectorContext } from './inspector.client.ts';
+	import { changeProp, initialValue, mediaKind, optionName, type FieldPath, type InspectorContext } from './inspector.client.ts';
 	import type { ItemShift } from './edit.client.ts';
 	import type { JsonObject, JsonValue } from './format.wire.ts';
 	import type { FieldJson } from './ports.ts';
@@ -14,8 +14,6 @@
 	let { context, fields, props, example }: {
 		context: InspectorContext; fields: Record<string, FieldJson>; props: JsonObject; example?: JsonObject;
 	} = $props();
-	type Related = ReturnType<typeof relatedMedia>;
-	const preferred = $derived(context.library?.assets.find((row) => row.id === context.view.asset));
 	const disabled = $derived(!context.view.writable);
 	const beats = $derived(context.view.segment?.beats ?? []);
 	const update = (path: FieldPath) => (value: JsonValue, preview = false, shift?: ItemShift) => changeProp(context, path, value, preview, shift);
@@ -27,15 +25,9 @@
 	];
 </script>
 
-{#snippet group(declarations: Record<string, FieldJson>, object: JsonObject, path: FieldPath, samples: JsonObject[], branch?: string, related?: Related)}
+{#snippet group(declarations: Record<string, FieldJson>, object: JsonObject, path: FieldPath, samples: JsonObject[], branch?: string)}
 	{#each groupNames as section (section.id)}
 		{@const entries = Object.entries(declarations).filter(([, field]) => section.kinds.includes(field.kind))}
-		{#if section.id === 'media' && related}
-			{#key related.index}
-				<InspectorMedia {context} label={related.label} description={related.description} kind={related.kind} value={related.value}
-					change={update([...path.slice(0, -1), related.index, related.key])} />
-			{/key}
-		{/if}
 		{#if entries.length}
 			<div class="grid min-w-0 gap-2" data-field-group={section.id}>
 				{#if section.title}<h3 class="font-semibold">{section.title}</h3>{/if}
@@ -51,13 +43,13 @@
 	{/each}
 {/snippet}
 
-{#snippet single(field: FieldJson, name: string, value: JsonValue, path: FieldPath, examples: JsonValue[], branch?: string, related?: Related)}
+{#snippet single(field: FieldJson, name: string, value: JsonValue, path: FieldPath, examples: JsonValue[], branch?: string)}
 	{@const change = update(path)}
 	{#if field.kind === 'list' && Array.isArray(value)}
 		{@const samples = examples.flatMap((example) => Array.isArray(example) ? example : [])}
 		<InspectorList {context} {name} {path} description={field.description} field={field.item} items={value} examples={samples} {change}>
 			{#snippet children(index)}
-				{@render single(field.item, name, value[index], [...path, index], samples, branch, relatedMedia(field.item, value, index, preferred))}
+				{@render single(field.item, name, value[index], [...path, index], samples, branch)}
 			{/snippet}
 		</InspectorList>
 	{:else if field.kind === 'variant' && isJsonObject(value)}
@@ -71,7 +63,7 @@
 			<Field.Description>{field.description}</Field.Description>
 		{/if}
 		{#key tag}
-			{@render group(field.cases[tag], value, path, examples.filter(isJsonObject).filter((item) => item[field.tag] === tag), tag, related)}
+			{@render group(field.cases[tag], value, path, examples.filter(isJsonObject).filter((item) => item[field.tag] === tag), tag)}
 		{/key}
 	{:else if field.kind === 'text' && typeof value === 'string'}
 		<InspectorInput part={context} label={field.label} description={field.description} {name} {value} {change} multiline={value.includes('\n') || name === 'text' || name === 'description' || name === 'note'} />

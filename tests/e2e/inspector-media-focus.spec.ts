@@ -1,4 +1,4 @@
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect } from '@playwright/test';
 import type { DeckJson } from '../../src/slices/deck-editing/index.ts';
@@ -40,6 +40,35 @@ test('애셋 선택을 마우스와 키보드로 열면 취소와 적용 뒤 모
 	await expect(chosen).toHaveAttribute('aria-pressed', 'true');
 	await button(dialog, '넣기').press('Enter');
 	await closed();
+});
+
+test('애셋 목록이 늦게 와도 쓰던 상자의 글 칸을 다른 상자로 옮기지 않는다', async ({ page, library }) => {
+	const hub = await library.start();
+	const current = await page.request.get(hub.url + api);
+	const deck: DeckJson = await current.json();
+	// 글 둘과 도형 뒤에 그림이 있다
+	const { boxes } = JSON.parse(await readFile('src/scenes/free-layout/preview.json', 'utf8'));
+	const free = { id: 'free', scene: 'free-layout', sceneVersion: 1, seed: 1, props: { boxes: boxes.slice(0, 4) }, beats: [] };
+	const written = await page.request.put(hub.url + api, {
+		headers: { origin: hub.url, 'if-match': current.headers().etag }, data: { ...deck, segments: [free, ...deck.segments] }
+	});
+	expect(written.status()).toBe(204);
+	const ready = Promise.withResolvers<void>();
+	await page.route('**/api/library', async (route) => {
+		await ready.promise;
+		await route.continue();
+	});
+	await page.goto(hub.url + '/decks/pages/edit?asset=asset-rule-90');
+	const words = page.locator('[data-at="/boxes/0/text"]');
+	await expect(words).toBeEditable({ timeout: 45_000 });
+	await words.pressSequentially(' 쓰던 글');
+	const loaded = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/library');
+	ready.resolve();
+	await loaded;
+	await words.pressSequentially(' 이어서');
+	await expect(words).toBeFocused();
+	await expect(words).toHaveValue(/ 쓰던 글 이어서$/);
+	await expect(page.locator('[data-draft-lost]')).toHaveCount(0);
 });
 
 test('선택 중 바뀐 그림이나 읽기 전용으로 바뀐 칸은 적용하지 않고 초점도 가져가지 않는다', async ({ page, library }) => {
