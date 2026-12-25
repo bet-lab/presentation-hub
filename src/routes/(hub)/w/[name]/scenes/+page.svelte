@@ -25,5 +25,9 @@
 	generation={data.generation.id}
 	{view}
 	eventsUrl={resolve('/w/[name]/events', { name: data.workspace.name })}
+	deckPages={{
+		list: resolve('/w/[name]/decks.json', { name: data.workspace.name }),
+		edit: (id) => resolve('/(hub)/w/[name]/decks/[id]/edit', { name: data.workspace.name, id })
+	}}
 	request={{ Compose: SceneRequest, workspace: data.workspace.name, keepDrafts }}
 />

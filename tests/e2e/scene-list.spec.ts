@@ -688,6 +688,35 @@ test('이름이나 id 로 장면을 찾고 Enter 로 고르며, 지우면 모두
 	await expect(sceneItem(page, 'image-grid')).toBeInViewport({ ratio: 1 });
 });
 
+test('보고 있는 장면을 넣을 덱을 제목으로 고르면 그 장면을 실은 편집기 주소로 가고, 돌아와도 그 덱이다', async ({ page }) => {
+	await page.route('**/scenes/*/thumbnail*', (route) => route.fulfill({ path: examplePng }));
+	await openScenes(page, '/scenes?scene=chart', 'chart');
+	const deck = page.getByRole('combobox', { name: '장면을 넣을 덱' });
+	await expect(deck).toBeEnabled();
+	await expect(page.getByRole('link', { name: '덱에 넣기' })).toHaveCount(0);
+	await deck.selectOption({ label: '작은 규칙이 만드는 무늬' });
+	await expect(page).toHaveURL(/\/scenes\?scene=chart&deck=demo$/);
+	await sceneItem(page, 'table').click();
+	const insert = page.getByRole('link', { name: '덱에 넣기' });
+	await expect(insert).toHaveAttribute('href', '/decks/demo/edit?scene=table');
+	await insert.click();
+	await expect(page).toHaveURL(/\/decks\/demo\/edit\?(?:.*&)?scene=table(?:&|$)/);
+	await page.goBack();
+	await expect(page).toHaveURL(/\/scenes\?scene=table&deck=demo$/);
+	await expect(deck).toHaveValue('demo');
+});
+
+test('덱 목록을 받지 못하면 그 자리에서 다시 불러온다', async ({ page }) => {
+	await page.route('**/scenes/*/thumbnail*', (route) => route.fulfill({ path: examplePng }));
+	let fail = true;
+	await page.route('**/decks.json', (route) => fail ? route.fulfill({ status: 503, body: '' }) : route.continue());
+	await openScenes(page, '/scenes', FIRST);
+	await expect(page.getByText('덱 목록을 불러오지 못했습니다.', { exact: true })).toBeVisible();
+	fail = false;
+	await page.getByRole('button', { name: '다시 불러오기' }).click();
+	await expect(page.getByRole('combobox', { name: '장면을 넣을 덱' })).toBeEnabled();
+});
+
 test('넓은 화면에서는 장면 목록과 무대가 나란히 서고, 목록을 접으면 무대가 넓어진다', async ({ page }) => {
 	await page.setViewportSize({ width: 1440, height: 900 });
 	await openScenes(page, '/scenes', FIRST);

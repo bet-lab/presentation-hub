@@ -17,5 +17,11 @@
 	<title>장면 · 발표 허브</title>
 </svelte:head>
 
-<SceneList stage={data.stage} generation={data.generation.id} {view} eventsUrl={resolve('/events')}
-	request={{ Compose: SceneRequest, workspace: null, keepDrafts }} />
+<SceneList
+	stage={data.stage}
+	generation={data.generation.id}
+	{view}
+	eventsUrl={resolve('/events')}
+	deckPages={{ list: resolve('/decks.json'), edit: (id) => resolve('/(hub)/(live)/decks/[id]/edit', { id }) }}
+	request={{ Compose: SceneRequest, workspace: null, keepDrafts }}
+/>
