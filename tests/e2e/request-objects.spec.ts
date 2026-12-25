@@ -210,7 +210,8 @@ const COVERED = `<script lang="ts">
 `;
 /**
  * 겹쳐 놓은 것과 가는 선. 이름 붙인 칸 둘 앞에 캔버스로 이름 붙인 금과 옅은 네모를 그렸고, 그 아래에는 1px 선을 SVG, 캔버스, HTML 로 하나씩
- * 그었다. 원 둘의 앞에는 칠한 상자와 테두리만 있는 상자가 있고, 네모 둘로 다 칠한 작은 캔버스는 글을 가린다
+ * 그었다. 원 셋의 앞에는 칠한 상자, 테두리만 있는 상자, 투명하게 칠한 SVG 사각형이 하나씩 있고, 네모 둘로 다 칠한 작은 캔버스는 글을 가린다.
+ * 납작하게 줄인 캔버스에는 가로선을 그었고, 첫째 칸 위에는 폭 2000px 짜리를 2px 로 줄인 캔버스가 있다
  */
 const THIN = `<script lang="ts">
 	import { drawObject, type SceneInput } from '@presentation-hub/scene-kit';
@@ -218,8 +219,12 @@ const THIN = `<script lang="ts">
 	let { props, canvas }: SceneInput = $props();
 	let marks: HTMLCanvasElement | null = $state(null);
 	let lid: HTMLCanvasElement | null = $state(null);
+	let flat: HTMLCanvasElement | null = $state(null);
+	let tiny: HTMLCanvasElement | null = $state(null);
 
 	$effect(() => {
+		flat?.getContext('2d')?.fillRect(0, 60, 100, 4);
+		tiny?.getContext('2d')?.fillRect(0, 0, 2000, 60);
 		const context = marks?.getContext('2d');
 		if (!context) return;
 		drawObject(context, { name: '금', id: 1 }, () => context.fillRect(200, 100, 2, 100));
@@ -237,6 +242,8 @@ const THIN = `<script lang="ts">
 		<line x1="100" x2="300" y1="280" y2="280" stroke="#000" />
 		<circle cx="300" cy="500" r="60" />
 		<circle cx="600" cy="500" r="60" />
+		<circle cx="1000" cy="500" r="60" />
+		<rect x="900" y="400" width="200" height="200" fill="transparent" stroke="#000" stroke-width="4" />
 	</svg>
 	<i style:width="200px" style:height="1px" style:top="360px" style:left="100px" style:background="#000"></i>
 	<i style:left="200px" style:background="#fff"></i>
@@ -244,6 +251,8 @@ const THIN = `<script lang="ts">
 	<p>{props.title}</p>
 	<canvas bind:this={lid} style:top="100px" style:left="700px" width="200" height="100"></canvas>
 	<canvas bind:this={marks} width={canvas.width} height={canvas.height}></canvas>
+	<canvas bind:this={flat} style:top="300px" style:left="900px" style:width="100px" style:height="25px" width="100" height="100"></canvas>
+	<canvas bind:this={tiny} style:top="120px" style:left="150px" style:width="2px" style:height="60px" width="2000" height="60"></canvas>
 </section>
 
 <style>
@@ -578,11 +587,47 @@ test('누른 점에 보이는 것부터 고른다. 그 점이 비어 있으면 �
 		// 다 칠한 캔버스의 바로 아래에서는 그 캔버스를 고르고, 거기에 가린 글은 고르지 않는다
 		[850, 200, '사각형', 2], [710, 150, '사각형', 0],
 		// 칠한 상자는 뒤를 가리고, 테두리만 있는 상자의 안쪽으로는 뒤가 보인다
-		[300, 500, '상자', 0], [600, 500, '원', 0], [502, 500, '상자', 0], [600, 500, '원', 0], [520, 420, '상자', 0]
+		[300, 500, '상자', 0], [600, 500, '원', 0], [502, 500, '상자', 0], [600, 500, '원', 0], [520, 420, '상자', 0],
+		// 투명하게 칠한 사각형의 안쪽도 비어 있다
+		[1000, 500, '원', 0], [901, 500, '사각형', 0], [1000, 500, '원', 0], [920, 420, '사각형', 0],
+		// 곁은 화면의 거리로 잰다. 납작하게 줄인 캔버스의 선에서 화면 2px 위다
+		[950, 315, '사각형', -2], [950, 315, null, -8],
+		// 화면 1px 에 화소가 수백 개씩 든 캔버스는 읽지 않고 곁을 본다
+		[151, 150, '칸 1', 0]
 	] as const) {
 		const [left, top] = await at(shown(page), x / 1280, y / 720);
 		await test.step(`${x}, ${y} + ${down}px`, () => hover(page, [left, top + down], name));
 	}
+	// 캔버스에 불투명한 바탕을 주면 옅게 칠한 것 너머로도 뒤가 보이지 않는다
+	const marks = shown(page).locator('canvas').nth(1);
+	await hover(page, await at(marks, 550 / 1280, 150 / 720), '칸 2');
+	await marks.evaluate((canvas: HTMLCanvasElement) => { canvas.style.background = '#fff'; });
+	await hover(page, await at(marks, 550 / 1280, 150 / 720), '사각형');
+});
+
+test('마우스가 그림을 떠난 뒤에 온 답은 물체의 둘레를 다시 그리지 않는다', async ({ page, pins }) => {
+	// 붙들기로 하면(late 가 null) 무대의 답을 받아 두기만 한다
+	await page.addInitScript(() => window.addEventListener('message', (event) => {
+		if (event.data?.type !== 'object-found' || !event.isTrusted || !('late' in window)) return;
+		event.stopImmediatePropagation();
+		window.late = event;
+	}, true));
+	await pick(page, pins.url, 'bars');
+	const spot = await at(shown(page).locator('canvas'), 5 / 8, 0.8);
+	await hover(page, spot, 'bar 3');
+	await page.mouse.move(5, 5);
+	await expect(label(page)).toHaveCount(0);
+	await page.evaluate(() => { Object.assign(window, { late: null }); });
+	await page.mouse.move(...spot);
+	await page.waitForFunction(() => Reflect.get(window, 'late') !== null);
+	await page.mouse.move(5, 5);
+	expect(await page.evaluate(async () => {
+		const { data, origin, source } = Reflect.get(window, 'late');
+		window.dispatchEvent(new MessageEvent('message', { data, origin, source }));
+		await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+		return data.object.name;
+	})).toBe('bar');
+	await expect(label(page)).toHaveCount(0);
 });
 
 test('앞뒤로 겹친 캔버스에서 장면이 내놓은 물체에는 그것을 그린 캔버스의 줄을 싣고, 어느 것인지 가를 수 없으면 줄을 싣지 않는다', async ({ page, pins }) => {
@@ -640,6 +685,8 @@ test('발표 화면은 주석 도구가 켜져 있는 동안에만 물체의 자
 	const before = await size();
 	await page.mouse.move(...spot);
 	expect((await under(page, spot)).tag).toBe('canvas');
+	// 장면이 캔버스를 위로 올려 두었어도 그 앞에 세운다
+	await canvas.evaluate((element: HTMLCanvasElement) => { Object.assign(element.style, { position: 'relative', zIndex: '9' }); });
 	await tool(page, 'select');
 	await stands(page, spot, 'bar', '3');
 	expect(JSON.parse((await under(page, spot)).note ?? '')).toMatchObject({
@@ -713,14 +760,29 @@ test('덱이 덧씌운 값을 읽어 그린 캔버스에서도 멈춤점마다 �
 	await page.mouse.down();
 	await page.mouse.up();
 	const pressed = page.locator('.ph-stage [data-testid]');
+	const told = () => pressed.evaluateAll((elements) => elements.map((element) => JSON.parse(element.getAttribute('data-testid') ?? '')));
 	await expect(pressed).toHaveCount(1);
+	// 채비하는 동안에도 다른 요소를 이어서 고를 수 있다
+	const title = await at(page.locator('.ph-stage:not([inert]) h1'), 0.1, 0.1);
+	await page.mouse.move(...title);
+	expect((await under(page, title)).tag).toBe('h1');
 	await page.keyboard.press('ArrowRight');
 	await page.evaluate(() => window.__deck.ready());
-	release();
-	await stands(page, box, '칸', '2');
-	expect(await pressed.evaluateAll((elements) => elements.map((element) => JSON.parse(element.getAttribute('data-testid') ?? '')))).toContainEqual({
-		segment: 'fitted', scene: 'fitted-marks'
+	// 앞 그림을 채비하는 동안 다음 그림을 누르고 도구 막대로 갔다. 그 그림은 이어서 채비한다
+	await page.mouse.move(...box);
+	await page.mouse.down();
+	await page.mouse.up();
+	await page.evaluate(() => {
+		const bar = document.createElement('div');
+		bar.setAttribute('data-t3code-annotation-ui', '');
+		Object.assign(bar.style, { position: 'fixed', inset: '0 0 auto', height: '10px' });
+		document.body.append(bar);
 	});
+	await page.mouse.move(5, 5);
+	release();
+	await expect.poll(told, OPEN).toContainEqual(expect.objectContaining({ name: '칸', id: '2' }));
+	expect(await told()).toContainEqual({ segment: 'fitted', scene: 'fitted-marks' });
+	await stands(page, box, '칸', '2');
 	// 셋째 네모의 한가운데다. 글자 크기가 화면과 다르게 다시 그려졌으면 이 자리는 비어 있다
 	const [right, middle] = await pictures.last().evaluate((canvas: HTMLCanvasElement) => {
 		const drawn = canvas.getContext('2d')?.measureText('■■■');
@@ -734,6 +796,21 @@ test('덱이 덧씌운 값을 읽어 그린 캔버스에서도 멈춤점마다 �
 	await tool(page, 'select');
 	await stands(page, box, '칸', '1');
 	await stands(page, text, '글', '');
+});
+
+test('도구를 끄면 하던 채비를 버린다. 앞 그림의 소스맵이 끝내 오지 않아도 다시 켠 그림에서 물체를 찾는다', async ({ page, pins }) => {
+	const map = /named-bars[^/]*\.map$/;
+	await page.route(map, () => {});
+	await page.goto(pins.url + '/decks/objects/present');
+	await page.evaluate(() => window.__deck.ready());
+	const asked = page.waitForRequest(map, OPEN);
+	await tool(page, 'select');
+	await asked;
+	await tool(page, null);
+	await page.keyboard.press('ArrowRight');
+	await page.evaluate(() => window.__deck.ready());
+	await tool(page, 'select');
+	await stands(page, await at(page.locator('.ph-stage:not([inert]) canvas').first(), 250 / 600, 0.6), '사각형', '');
 });
 
 test('장면이 주석 도구를 위해 스스로 물체를 찾으면, 허브가 세운 요소를 보지 않은 채 찾아 둘레가 깜빡이지 않는다', async ({ page, pins }) => {
