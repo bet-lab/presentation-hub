@@ -5,7 +5,7 @@
 import type { OpenDeckJson } from './deck.wire.ts';
 import type { DeckJson, SegmentJson, TakeJson } from './format.wire.ts';
 import { deckUrl, type DeckAddress } from './save-api.wire.ts';
-import { lookOf, withoutTakes, type TakeCode } from './takes.client.ts';
+import { lookOf, openedWithoutTakes, withoutTakes, type TakeCode } from './takes.client.ts';
 
 /** 그릴 덱과 세대 */
 type Pictured = { deck: DeckJson; generation: { id: string } };
@@ -118,7 +118,7 @@ type LookPorts<Drawn> = {
 	/** 이력에 든 지난 판을 연다 */
 	openAt(commit: string): Promise<OpenDeckJson>;
 	drawnScene(look: { scene: string; at?: string }, from: Required<Drawing>): string | null;
-	/** 그 모습 하나만 든 덱의 자리를 찍는다. 덱을 열지 못했으면 연 결과를 그대로 받아, 다른 작은 그림과 같은 글로 까닭을 답한다 */
+	/** 그 모습 하나만 든 덱의 자리를 찍는다. 덱을 열지 못했으면 그 결과에서 쓰지 않는 버전의 글을 뗀 것을 받아, 다른 작은 그림과 같은 글로 까닭을 답한다 */
 	draw(opened: OpenDeckJson, stop: string): Promise<Drawn>;
 };
 
@@ -130,7 +130,8 @@ export async function openLook<Drawn>(
 	if (!want) return { status: 400, message: '그림 주소가 올바르지 않습니다.' };
 	if (!generation) return { status: 503, message: '아직 성공한 세대가 없습니다.' };
 	const opened = await (want.at === undefined ? open() : openAt(want.at));
-	if (!opened.ok) return draw(opened, '0');
+	// 쓰지 않는 버전 때문에 열지 못했으면 다른 작은 그림처럼 자리만 알린다.
+	if (!opened.ok) return draw(openedWithoutTakes(opened), '0');
 	const { scenes, failedPins = [] } = generation;
 	const found = pictureDeck({ deck: opened.deck, generation }, want, (look) => drawnScene(look, { scenes, failedPins }));
 	if (found === 'changed') return { status: 409, message: '저장된 덱에 그 모습이 없습니다.' };
