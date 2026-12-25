@@ -130,15 +130,22 @@ it('커밋이 그대로면 막힌 까닭과 태그만 새로 받는다. 승인�
 	workspace.tell();
 	await tick();
 	expect(state()).toMatchObject({ stale: false, changes: dirty });
-	// 막혀 있던 목록은 승인할 수 없었으므로 달라져도 그대로 받는다
-	reply(Response.json(changes({ decks: [deck('one', 'two')] })));
-	workspace.tell('build');
+	reply(Response.json(changes()));
+	workspace.tell();
 	await tick();
-	expect(state()).toMatchObject({ stale: false, changes: { blocks: [] } });
+	expect(state()).toMatchObject({ stale: false, changes: { tag: '"tag-1"', blocks: [] } });
 	reply(Response.json(changes({ decks: [deck('three')] })));
 	workspace.tell('build');
 	await tick();
 	expect(state()).toMatchObject({ stale: true });
+
+	// 처음부터 막혀 있던 목록은 승인할 수 없었으므로 달라져도 그대로 받는다
+	const held = session(Response.json(changes(dirty)), Response.json(changes({ decks: [deck('one', 'two')] })));
+	held.review.start();
+	await tick();
+	held.workspace.tell('build');
+	await tick();
+	expect(held.state()).toMatchObject({ stale: false, changes: { blocks: [], decks: [{ segments: [{ id: 'one' }, { id: 'two' }] }] } });
 });
 
 it('승인할 수 있던 목록의 장면이 새로 빌드되면 다시 보게 한다. 막혀 있던 목록은 새 세대를 그대로 받는다', async () => {
@@ -166,6 +173,19 @@ it('승인할 수 있던 목록의 장면이 새로 빌드되면 다시 보게 �
 	held.workspace.tell('build');
 	await tick();
 	expect(held.state()).toMatchObject({ stale: true });
+});
+
+it('승인할 수 있던 목록은 짓느라 막힌 동안을 거쳐도, 다른 세대로 끝나면 다시 보게 한다', async () => {
+	for (const [next, stale] of [['new-gen', true], ['trial-gen', false]] as const) {
+		const { workspace, state } = await opened(Response.json(changes(building)), Response.json(changes(drawnBy(next))));
+		workspace.tell('decks');
+		await tick();
+		expect(state()).toMatchObject({ stale: false, changes: building });
+		workspace.tell('build');
+		await tick();
+		// 보던 목록은 남기지만 이미 풀린 까닭은 보이지 않는다
+		expect(state()).toMatchObject({ stale, changes: { blocks: [], ...drawnBy('trial-gen') } });
+	}
 });
 
 it('장면을 짓는 동안 열었으면 알림이 이어진 뒤 한 번 더 읽어, 그사이 끝난 빌드를 놓치지 않는다', async () => {
@@ -247,6 +267,24 @@ it('거절한 까닭은 줄마다 나눠 남긴다. 막힌 까닭이 달라졌�
 	const denied = await opened(refused(403, '이 작업 공간은 읽기 전용입니다.'));
 	await denied.review.land();
 	expect(denied.state().problem?.lines).toEqual(['이 작업 공간은 읽기 전용입니다.']);
+});
+
+it('막힌 까닭과 같은 거절은 그 까닭이 풀리면 걷고, 목록에 나오지 않는 거절은 남긴다', async () => {
+	const [{ message }] = building.blocks;
+	const { review, workspace, state } = await opened(refused(409, message), Response.json(changes(building)), Response.json(changes()));
+	await review.land();
+	await tick();
+	expect(state()).toMatchObject({ problem: { lines: [message] }, changes: building });
+	workspace.tell('build');
+	await tick();
+	expect(state()).toMatchObject({ problem: null, stale: false, changes: { blocks: [] } });
+
+	const other = await opened(refused(409, '구간을 그리지 못했습니다.'), Response.json(changes()), Response.json(changes()));
+	await other.review.land();
+	await tick();
+	other.workspace.tell('build');
+	await tick();
+	expect(other.state()).toMatchObject({ problem: { lines: ['구간을 그리지 못했습니다.'] }, stale: false });
 });
 
 it('승인의 결과를 모르면 다시 보내지 않고 목록부터 읽는다. 남은 것이 없으면 합쳐진 것이다', async () => {

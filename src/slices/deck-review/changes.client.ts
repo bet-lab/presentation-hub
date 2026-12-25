@@ -40,6 +40,12 @@ const sameDecks = (a: ChangesJson, b: ChangesJson) => JSON.stringify(a.decks) ==
 /** 어느 한쪽의 세대를 읽지 못했으면 바뀌었다고 하지 않는다. */
 const redrawn = ({ built: a }: ChangesJson, { built: b }: ChangesJson) =>
 	[[a.now, b.now], [a.next, b.next]].some(([before, after]) => before && after && before !== after);
+/** 막힌 까닭과 같은 거절은 그 까닭이 풀리면 함께 걷는다. 목록에 나오지 않는 거절은 사람이 다시 읽을 때까지 남긴다. */
+function remaining(problem: ReviewState['problem'], before: ChangesJson, found: ChangesJson): ReviewState['problem'] {
+	const has = (list: ChangesJson, line: string) => list.blocks.some(({ message }) => message === line);
+	const lines = problem?.lines.filter((line) => !has(before, line) || has(found, line)) ?? [];
+	return problem && lines.length ? { ...problem, lines } : null;
+}
 const jsonOf = (response: Response): Promise<unknown> => response.json().catch(() => null);
 const doubt = (decks: readonly string[]) => ({ lines: [LOST], decks: [...new Set(decks)] });
 
@@ -57,6 +63,8 @@ export function createReview({ name, base, publish, openEvents, lost = [], reque
 	let held = false;
 	/** 읽는 사이에 알림이 이어졌다. 그 앞에 끝난 빌드의 알림은 받지 못했다. */
 	let late = false;
+	/** 다시 읽은 뒤로 승인할 수 있던 때가 있다. 그때 본 그림이 달라지면 짓느라 막힌 동안을 거쳤어도 다시 보게 한다. */
+	let seen = false;
 	/** 돌려보내며 만든 커밋이다. 이 커밋으로 바뀐 것은 다시 보지 않아도 된다. */
 	let own = '';
 	let unsure = false;
@@ -109,6 +117,7 @@ export function createReview({ name, base, publish, openEvents, lost = [], reque
 		const before = state.changes;
 		if (show || !before) {
 			unsure = false;
+			seen = approvable(found);
 			const { live, head } = found;
 			put({ changes: found, shown: { live, head }, reading: false, failure: null, stale: false, problem: left });
 			left = null;
@@ -119,9 +128,14 @@ export function createReview({ name, base, publish, openEvents, lost = [], reque
 		if (unsure && empty && found.base === found.head) return put({ landed: true, problem: null });
 		const moved = found.live !== before.live || (found.head !== before.head && found.head !== own);
 		const differs = !sameDecks(found, before);
-		if (moved || (approvable(before) ? differs || redrawn(before, found) : differs && found.head === own)) return put({ stale: true });
+		const problem = remaining(state.problem, before, found);
+		if (moved || (seen ? differs || redrawn(before, found) : differs && found.head === own)) {
+			// 보던 목록은 남기고, 막힌 까닭은 지금의 것만 보인다.
+			return put({ stale: true, problem, changes: { ...before, blocks: found.blocks } });
+		}
+		seen ||= approvable(found);
 		const { now, next } = before.built;
-		put({ changes: { ...found, built: { now: found.built.now || now, next: found.built.next || next } }, failure: null });
+		put({ changes: { ...found, built: { now: found.built.now || now, next: found.built.next || next } }, failure: null, problem });
 	}
 
 	/** 답을 잃었거나 거절당했으면 목록부터 다시 확인한다. */
