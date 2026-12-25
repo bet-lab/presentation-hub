@@ -82,6 +82,7 @@ The hub sends a plain region instead of guessing in these cases.
 
 - The canvas element is rotated, or has padding or a border.
 - `object-fit` keeps the proportions of a canvas whose shape differs from its box.
+- The canvas is shown at less than one sixteenth of its pixel width or height.
 - The copy draws a different picture from the one on screen, because the scene does not depend on its inputs alone.
 - A WebGL canvas without `preserveDrawingBuffer: true` stands in front of something else, and `objectAt` gives no answer. After such a canvas is shown, the hub reads it as empty and cannot tell what it covers.
 
