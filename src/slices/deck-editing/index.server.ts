@@ -6,6 +6,7 @@ export {
 	deckWithTake, keepTake, keptCount, labelTake, lookOf, openedToCheck, openedWithoutTakes, partnersOf, removeTake, takeLook, useTakes, withoutTakes,
 	type TakeCode, type TakePartner, type TakeRefusal
 } from './takes.client.ts';
+export { keepFormerLooks, type FormerLooksJson, type LandedDecksJson, type SceneCodes, type ScenePairJson } from './former-looks.client.ts';
 export type { FieldJson, SceneMetaJson, SceneMetaListJson } from './ports.ts';
 export { segmentTitle } from './segment-title.wire.ts';
 export { differenceLines, textDifference } from './deck-difference.wire.ts';
