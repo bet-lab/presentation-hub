@@ -10,5 +10,8 @@ export type { FieldJson, SceneMetaJson, SceneMetaListJson } from './ports.ts';
 export { segmentTitle } from './segment-title.wire.ts';
 export { differenceLines, textDifference } from './deck-difference.wire.ts';
 export { editSegments, passSegments, type Place, type SegmentEdit } from './segment-command.client.ts';
+export {
+	addSegmentTake, keepSegmentTake, labelSegmentTake, listTakes, pairSegmentTakes, removeSegmentTake, useSegmentTake
+} from './take-command.client.ts';
 export { deckReviewApi } from './review.server.ts';
 export { deckSaveApi } from './save.server.ts';

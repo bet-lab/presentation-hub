@@ -94,6 +94,13 @@ export function useTakes(segments: readonly SegmentJson[], segment: string, id: 
 
 const NUMBERED = /^버전 (\d+)$/;
 
+/** 버전이 없던 구간이면 지금 모습 하나를 「버전 1」로 본 목록 */
+const takesOf = ({ takes }: SegmentJson, id: string, made: string): TakeJson[] => takes ?? [{ id, name: '버전 1', made, use: true }];
+
+/** 새로 더하는 버전의 이름. 앞의 번호를 다시 쓰지 않는다 */
+const nextName = (takes: readonly TakeJson[]): string =>
+	`버전 ${Math.max(takes.length, ...takes.map(({ name }) => Number(NUMBERED.exec(name)?.[1] ?? 0))) + 1}`;
+
 /**
  * 지금 모습을 남기고 새 버전으로 이어서 고친다. 이름·메모·짝은 남긴 쪽을 따라가고, 새로 쓰는 버전은 그 바로 뒤에서 다음 번호를 받는다.
  * 버전이 없던 구간이면 남긴 것이 「버전 1」이고 ids.kept 를 id 로 갖는다. 이어진 구간(part)이거나 id 가 겹치면 null 이다
@@ -101,14 +108,26 @@ const NUMBERED = /^버전 (\d+)$/;
 export function keepTake(
 	segment: SegmentJson, ids: { kept: string; next: string }, made: string, commit: string | null
 ): SegmentJson | null {
-	const before: TakeJson[] = segment.takes ?? [{ id: ids.kept, name: '버전 1', made, use: true }];
+	const before = takesOf(segment, ids.kept, made);
 	if (segment.part !== undefined || before.some((take) => take.id === ids.next)) return null;
-	const last = Math.max(before.length, ...before.map(({ name }) => Number(NUMBERED.exec(name)?.[1] ?? 0)));
 	return {
 		...segment,
 		takes: before.flatMap((take): TakeJson[] => take.use
-			? [kept(labelOf(take), lookOf(segment), commit), { id: ids.next, name: `버전 ${last + 1}`, made, use: true }] : [take])
+			? [kept(labelOf(take), lookOf(segment), commit), { id: ids.next, name: nextName(before), made, use: true }] : [take])
 	};
+}
+
+/**
+ * 다른 데서 가져온 모습을 쓰지 않는 버전으로 맨 뒤에 더한다. 쓰는 버전은 그대로다. commit 은 그 모습의 장면 코드가 있던 커밋이다.
+ * 버전이 없던 구간이면 지금 모습이 「버전 1」이 되고 first 의 id 와 날을 갖는다. 이어진 구간(part)이거나 id 가 겹치면 null 이다
+ */
+export function addTake(
+	segment: SegmentJson, look: LookJson, added: { id: string; made: string; commit: string }, first: { id: string; made: string }
+): SegmentJson | null {
+	const before = takesOf(segment, first.id, first.made);
+	if (segment.part !== undefined || before.some((take) => take.id === added.id)) return null;
+	const { id, made, commit } = added;
+	return { ...segment, takes: [...before, kept({ id, name: nextName(before), made }, lookOf(look), commit)] };
 }
 
 /** 이름과 메모를 바꾼다. 빈 이름은 바꾸지 않은 것으로 보고, 빈 메모는 열쇠를 지운다. 줄을 바꾼 이름은 한 줄로 잇는다. 그런 버전이 없으면 null 이다 */

@@ -9,14 +9,14 @@ import type { Place } from './segment-send.client.ts';
 import { keptCount } from './takes.client.ts';
 
 export type { Place };
-type DeckText = { id: string; text: string };
+export type DeckText = { id: string; text: string };
 export type SegmentEdit = { kind: 'dup' } | { kind: 'rm' } | { kind: 'mv'; place: Place };
-type Refused = { ok: false; message: string };
+export type Refused = { ok: false; message: string };
 /** ids는 새로 준 id, linked는 일부만 고른 이어진 구간의 수, kept는 구간을 지우거나 옮기면서 함께 사라진 쓰지 않는 버전의 수다 */
 type Edited = { ok: true; text: string; ids: string[]; count: number; linked: number; kept: number };
 
-const refused = (message: string): Refused => ({ ok: false, message });
-const wrong = (id: string, detail = '') => refused(`${id} 덱에 잘못이 있어 고치지 않았습니다. hub deck check ${id}로 확인하세요.${detail && ' ' + detail}`);
+export const refused = (message: string): Refused => ({ ok: false, message });
+export const wrong = (id: string, detail = '') => refused(`${id} 덱에 잘못이 있어 고치지 않았습니다. hub deck check ${id}로 확인하세요.${detail && ' ' + detail}`);
 
 /** 고를 구간을 덱의 차례로 준다. 쓰지 않는 버전은 고치지 않으므로 그 버전의 경고는 막지 않는다. 장면의 선언이 없는 구간은 고친 뒤를 검사할 수 없으므로 모두 지울 때만 받는다. */
 function open({ id, text }: DeckText, chosen: readonly string[], scenes: SceneMetaListJson, removing = false) {
@@ -49,15 +49,18 @@ const landing = (segments: DeckJson['segments'], place: Place) =>
 
 const size = (text: string) => new TextEncoder().encode(text).length;
 
-/** 저장할 수 없는 크기로는 키우지 않는다. 이미 넘은 덱은 줄이거나 차례를 바꿀 수 있다. */
-function apply(deck: DeckJson, op: EditJson, scenes: SceneMetaListJson) {
-	const done = applyEdit(deck, op, scenes);
-	if (!done.ok) return refused(done.errors[0]?.message ?? `${deck.id} 덱을 고칠 수 없습니다.`);
-	const text = formatDeck(done.deck);
+/** 고친 덱의 글. 저장할 수 없는 크기로는 키우지 않는다. 이미 넘은 덱은 줄이거나 차례를 바꿀 수 있다. */
+export function rewritten(deck: DeckJson, next: DeckJson) {
+	const text = formatDeck(next);
 	if (!fitsRequest(text) && size(text) > size(formatDeck(deck))) {
 		return refused(`고친 ${deck.id} 덱이 512 KiB를 넘어 저장할 수 없으므로 고치지 않았습니다. 구간을 줄이거나 다른 덱으로 나누세요.`);
 	}
 	return { ok: true as const, text };
+}
+
+function apply(deck: DeckJson, op: EditJson, scenes: SceneMetaListJson) {
+	const done = applyEdit(deck, op, scenes);
+	return done.ok ? rewritten(deck, done.deck) : refused(done.errors[0]?.message ?? `${deck.id} 덱을 고칠 수 없습니다.`);
 }
 
 export function editSegments(
