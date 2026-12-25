@@ -1,6 +1,7 @@
 /**
  * 설치 스크립트(ops/macos/install.sh)가 빌드하거나 서비스를 바꾸기 전에 동기화 설정을 본다.
- * node scripts/verify-sync-settings.ts <내용 폴더> <허브 체크아웃> <원격 이름> <매체 폴더>
+ * node scripts/verify-sync-settings.ts <내용 폴더> <허브 체크아웃> <원격 이름> [매체 폴더]
+ * 매체 폴더를 주지 않으면 매체도 그 원격으로 주고받는 설정이다.
  * 원격과 매체 폴더의 자리는 서버가 회차를 시작할 때 쓰는 검사를 그대로 부른다. 원격에 접속하지 않고 아무것도 쓰지 않는다.
  * 의존성을 설치하기 전에도 돌아야 하므로 외부 패키지를 쓰는 파일은 불러오지 않는다.
  */
@@ -11,7 +12,7 @@ import { gitText } from '../src/platform/git.server.ts';
 import { pinStoreFolder, separateStoreFolder } from '../src/slices/media/store-root.server.ts';
 import { MediaStoreUnavailable } from '../src/slices/media/store.values.ts';
 
-const [contentRoot = '', hubRoot = '', remote = '', store = ''] = process.argv.slice(2);
+const [contentRoot = '', hubRoot = '', remote = '', store] = process.argv.slice(2);
 
 async function problem(): Promise<string | null> {
 	const places = await gitText(contentRoot, ['rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir']).catch(() => '');
@@ -25,6 +26,7 @@ async function problem(): Promise<string | null> {
 	} catch (error) {
 		return `내용 저장소의 원격 '${remote}' 을 쓸 수 없다. ` + (error instanceof Error ? error.message : String(error));
 	}
+	if (store === undefined) return null;
 	try {
 		await pinStoreFolder(store);
 		await separateStoreFolder(store, { hubRoot, contentRoot, commonDir });

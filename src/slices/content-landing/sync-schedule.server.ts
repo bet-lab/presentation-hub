@@ -2,7 +2,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import * as v from 'valibot';
 import { afterLiveChange } from './sync.decide.ts';
-import { AutomaticSync, LandBeforeSync, ManualSync, RecoverSync, WaitForConnection, type SyncPolicy } from './sync.model.ts';
+import { AutomaticSync, LandBeforeSync, ManualSync, RecoverSync, WaitForOthers, type SyncPolicy } from './sync.model.ts';
 import { ConflictExperiment, SyncDelay } from './sync.values.ts';
 
 const commit = v.fallback(v.nullable(v.pipe(v.string(), v.regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/))), null);
@@ -13,7 +13,7 @@ const reportSchema = v.object({
 	stage: v.picklist(['disabled', 'fetch', 'download', 'land', 'conflict', 'upload', 'push', 'share', 'open', 'delete', 'done']),
 	problem: v.fallback(v.nullable(v.picklist([
 		'external', 'journal', 'conflict', 'invalid', 'branch', 'unrelated', 'merge', 'validation', 'prepare',
-		'apply', 'recovery', 'fetch', 'metadata', 'requests', 'offline', 'transfer', 'experiment', 'changed', 'push', 'unknown', 'ahead'
+		'apply', 'recovery', 'fetch', 'metadata', 'requests', 'offline', 'absent', 'oversize', 'transfer', 'experiment', 'changed', 'push', 'unknown', 'ahead'
 	])), 'unknown'),
 	retry: v.picklist(['none', 'next', 'manual', 'land', 'recover']),
 	head: commit,
@@ -80,7 +80,8 @@ function nextPolicy(report: ScheduledReport): SyncPolicy {
 	switch (report.retry) {
 		case 'none': return new AutomaticSync();
 		case 'next':
-			return report.problem === 'fetch' || report.problem === 'offline' ? new WaitForConnection() : new AutomaticSync();
+			return report.problem === 'fetch' || report.problem === 'offline' || report.problem === 'absent'
+				? new WaitForOthers() : new AutomaticSync();
 		case 'recover': return new RecoverSync();
 		case 'land': {
 			const experiment = ConflictExperiment.parse(report.experiment);
@@ -143,8 +144,8 @@ export function createSyncSchedule(ports: SyncSchedulePorts): SyncSchedule {
 		}
 		running = undefined;
 		const stopped = closed || !enabled || policy instanceof ManualSync || policy instanceof LandBeforeSync;
-		// 연결을 기다리는 동안의 변경은 다음 주기의 회차가 함께 올린다.
-		if (stopped || policy instanceof WaitForConnection) clearTimers();
+		// 연결이나 다른 허브의 매체를 기다리는 동안의 변경은 다음 주기의 회차가 함께 올린다.
+		if (stopped || policy instanceof WaitForOthers) clearTimers();
 		if (stopped) return result;
 		if (change && !change.cancel) void start();
 		else poll(policy instanceof RecoverSync && !recovering ? quiet : interval);
@@ -166,7 +167,7 @@ export function createSyncSchedule(ports: SyncSchedulePorts): SyncSchedule {
 	function changed(head?: string, landed: ConflictExperiment | null = null) {
 		if (closed || !enabled) return;
 		const next = afterLiveChange(policy, landed);
-		if (next instanceof LandBeforeSync || ((next instanceof ManualSync || next instanceof WaitForConnection) && !running)) return;
+		if (next instanceof LandBeforeSync || ((next instanceof ManualSync || next instanceof WaitForOthers) && !running)) return;
 		if (next === policy && head && head === lastHead) return;
 		policy = next;
 		lastHead = head;
