@@ -1,84 +1,12 @@
-// 경계. 지금 판(v: 1)의 덱 파일 꼴과, 그 꼴을 안정된 글로 쓰는 일. 들여쓰기 2칸, 설계 6.2절의 키 차례, 끝 줄바꿈 하나다.
+// 경계. 지금 판(v: 1)의 덱을 안정된 글로 쓰는 일. 들여쓰기 2칸, 설계 6.2절의 키 차례, 끝 줄바꿈 하나다.
 // 편집기와 에이전트가 같은 덱을 다시 써도 git diff 에 바뀐 칸만 드러나게 한다.
+import type { AdjustJson, BeatJson, DeckJson, FontChoiceJson, LookJson, SegmentJson, TakeJson, TransitionJson } from './deck-file.values.ts';
 import { isJsonObject, MAX_NESTING, scanValue, type JsonObject, type JsonValue } from './props.values.ts';
 
 export type { JsonObject, JsonValue };
-
-/** 멈춤점. at 은 진행도, dur·auto 는 ms 다 */
-export type BeatJson = { at: number; dur?: number; ease?: string; auto?: number; notes?: string };
-
-/**
- * 들어오는 전환. 알려진 종류(cut, fade, crossfade, push, zoom, morph, continue)는 아래 열쇠만 갖는다.
- * 이 허브가 모르는 종류는 적힌 열쇠를 모두 그대로 둔다.
- */
-export type TransitionJson = {
-	kind: string;
-	dur?: number;
-	ease?: string;
-	params?: JsonObject;
-	[key: string]: JsonValue | undefined;
-};
-
-/** 글꼴과 굵기. font 는 역할(heading, sans, mono)이거나 덱의 테마가 싣는 가족 이름(테마 id 없이)이다 */
-export type FontChoiceJson = { font?: string; weight?: number };
-
-/** 덱 전체 글자. scale 은 테마의 글자 크기 단계에 곱하고, title·body 는 제목과 본문의 글꼴·굵기를 바꾼다 */
-export type DeckTypeJson = { scale?: number; title?: FontChoiceJson; body?: FontChoiceJson };
-
-/** 구간을 만든 비율. 덱과 다르면 만든 모양을 줄여 가운데에 놓고, fit 이 redraw 면 덱의 비율로 다시 그린다 */
-export type SegmentCanvasJson = { w: 1280; h: 720 | 800; fit?: 'redraw' };
-
-/**
- * 요소 하나에 덧씌운 값. at 은 props 에서 시작하는 JSON 포인터(칸의 자리)나 장면 안의 자식 차례(1/2/3)이고, text·tag·of 는 그 요소를
- * 다시 찾을 때 견주는 값이다. size·move·width 는 장면이 받는 캔버스의 px 이다
- */
-export type AdjustJson = {
-	at: string;
-	text?: string;
-	tag?: string;
-	of?: number;
-	font?: string;
-	size?: number;
-	weight?: number;
-	align?: 'left' | 'center' | 'right';
-	move?: [number, number];
-	width?: number;
-	cols?: [number, number];
-	swap?: true;
-};
-
-export type SegmentJson = {
-	id: string;
-	scene: string;
-	sceneVersion: number;
-	seed: number;
-	props: JsonObject;
-	range?: [number, number];
-	beats: BeatJson[];
-	enter?: TransitionJson;
-	part?: string;
-	notes?: string;
-	/** 출처 줄. 쪽 틀이 이 구간의 화면 아래에 적는다 */
-	source?: string;
-	/** 이 구간에서 쪽 틀을 끈다. 켜는 것은 덱의 pageFrame 이라 false 만 적는다 */
-	pageFrame?: false;
-	canvas?: SegmentCanvasJson;
-	adjust?: AdjustJson[];
-};
-
-/** 덱 파일 하나(decks/<id>/deck.json). 지금 판이다 */
-export type DeckJson = {
-	v: 1;
-	id: string;
-	title: string;
-	canvas: { w: 1280; h: 720 | 800 };
-	theme: string;
-	derivedFrom?: string;
-	/** 쪽 틀. true 면 구간마다 쪽 번호(구간 차례)와 출처 줄을 그린다. 적지 않으면 그리지 않는다 */
-	pageFrame?: boolean;
-	type?: DeckTypeJson;
-	segments: SegmentJson[];
-};
+export type {
+	AdjustJson, BeatJson, DeckJson, DeckTypeJson, FontChoiceJson, KeptTakeJson, LookJson, SegmentCanvasJson, SegmentJson, TakeJson, TransitionJson, UsedTakeJson
+} from './deck-file.values.ts';
 
 // 적힌 차례대로 열쇠를 두고, 적지 않은(undefined) 선택 열쇠는 뺀다. fromEntries 는 __proto__ 열쇠도 제 칸으로 만든다
 const ordered = (entries: [string, unknown][]): Record<string, unknown> =>
@@ -109,23 +37,36 @@ const fontOut = (choice: FontChoiceJson | undefined) => choice && ordered([['fon
 const ADJUST_KEYS = ['at', 'text', 'tag', 'of', 'font', 'size', 'weight', 'align', 'move', 'width', 'cols', 'swap'] as const;
 const adjustOut = (item: AdjustJson) => ordered(ADJUST_KEYS.map((key): [string, unknown] => [key, item[key]]));
 
-const segmentOut = (segment: SegmentJson) =>
+/** 모습의 열쇠. at 은 장면 이름 바로 뒤에, 구간만 갖는 part 는 전환 뒤에 적는다 */
+const lookOut = (look: LookJson, { at, part }: { at?: string | undefined; part?: string | undefined }): [string, unknown][] => [
+	['scene', look.scene],
+	['at', at],
+	['sceneVersion', look.sceneVersion],
+	['seed', look.seed],
+	['props', look.props],
+	['range', look.range],
+	['beats', look.beats.map(beatOut)],
+	['enter', transitionOut(look.enter)],
+	['part', part],
+	['notes', look.notes],
+	['source', look.source],
+	['pageFrame', look.pageFrame],
+	['canvas', look.canvas && ordered([['w', look.canvas.w], ['h', look.canvas.h], ['fit', look.canvas.fit]])],
+	['adjust', look.adjust?.map(adjustOut)]
+];
+
+const takeOut = (take: TakeJson) =>
 	ordered([
-		['id', segment.id],
-		['scene', segment.scene],
-		['sceneVersion', segment.sceneVersion],
-		['seed', segment.seed],
-		['props', segment.props],
-		['range', segment.range],
-		['beats', segment.beats.map(beatOut)],
-		['enter', transitionOut(segment.enter)],
-		['part', segment.part],
-		['notes', segment.notes],
-		['source', segment.source],
-		['pageFrame', segment.pageFrame],
-		['canvas', segment.canvas && ordered([['w', segment.canvas.w], ['h', segment.canvas.h], ['fit', segment.canvas.fit]])],
-		['adjust', segment.adjust?.map(adjustOut)]
+		['id', take.id],
+		['name', take.name],
+		['made', take.made],
+		['why', take.why],
+		['pair', take.pair],
+		...(take.use ? [['use', true] satisfies [string, unknown]] : lookOut(take, { at: take.at }))
 	]);
+
+const segmentOut = (segment: SegmentJson) =>
+	ordered([['id', segment.id], ...lookOut(segment, { part: segment.part }), ['takes', segment.takes?.map(takeOut)]]);
 
 /**
  * 덱을 파일에 쓸 글로 바꾼다. props 와 params 안의 열쇠 차례는 받은 그대로 둔다.

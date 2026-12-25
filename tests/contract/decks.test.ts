@@ -6,9 +6,11 @@ import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { openDeck } from '../../src/apps/decks.server.ts';
+import { openDeck, openDeckWithTakes } from '../../src/apps/decks.server.ts';
 import type { FieldJson, SceneMetaListJson } from '../../src/slices/deck-catalog/index.server.ts';
-import { applyEdit, duplicateDeck, formatDeck, openDeckText, validateDeck, type DeckJson, type EditJson } from '../../src/slices/deck-editing/index.ts';
+import {
+	applyEdit, duplicateDeck, formatDeck, openDeckText, validateDeck, withoutTakes, type DeckJson, type EditJson
+} from '../../src/slices/deck-editing/index.ts';
 import { deckMessage } from '../../src/slices/scene-catalog/index.ts';
 import { readExpanderInput, readHubMessage, readPlan } from '../../src/slices/stage/index.ts';
 import { expandDeck, type JsonValue } from '../../src/slices/timeline/index.ts';
@@ -81,7 +83,9 @@ afterAll(async () => {
 	await content?.cleanup();
 });
 
-function projectDeck(deck: DeckJson) {
+/** 화면에 그리는 덱에는 쓰는 버전만 있다 */
+function projectDeck(edited: DeckJson) {
+	const deck = withoutTakes(edited);
 	const message = deckMessage(1, {
 		id: '0123456789abcdef', player: '/g/0123456789abcdef/player.html', playerFiles: ['assets/_player-a.js'],
 		scenes: {}, themes: {}, sceneMetas: scenes
@@ -111,7 +115,7 @@ describe('덱 계약', () => {
 
 	it('파일로 연 덱과 저장할 값에 같은 판·위치·경고를 적용한다', async () => {
 		for (const { id, text } of accept) {
-			const opened = await openDeck({ contentRoot: content.dir, id, scenes });
+			const opened = await openDeckWithTakes({ contentRoot: content.dir, id, scenes });
 			expect(openDeckText({ id, text }, scenes), id).toEqual(opened);
 			const result = validateDeck(JSON.parse(text), { id, scenes });
 			expect(result, id).toEqual(opened);
@@ -122,7 +126,7 @@ describe('덱 계약', () => {
 			expect(copied, id).toEqual({ ...result, deck: { ...result.deck, id: 'copy', title, derivedFrom: id } });
 		}
 		for (const { name, deck, folder } of reject) {
-			const opened = await openDeck({ contentRoot: content.dir, id: folder, scenes });
+			const opened = await openDeckWithTakes({ contentRoot: content.dir, id: folder, scenes });
 			// timeline 대조용 폴더는 id와 일치시켰다. 원래 시험의 서로 다른 폴더 이름도 따로 검사한다.
 			expect(validateDeck(deck, { id: folder, scenes }), name).toEqual(opened);
 			const original = name.replace('--', '-');
@@ -138,7 +142,7 @@ describe('덱 계약', () => {
 
 	it('제목만 바꿔 다시 열면 누락 장면·모르는 전환·짝 없는 이어 가기까지 보존하고 역연산이 원문을 복원한다', async () => {
 		for (const { id, text } of accept) {
-			const opened = await openDeck({ contentRoot: content.dir, id, scenes });
+			const opened = await openDeckWithTakes({ contentRoot: content.dir, id, scenes });
 			if (!opened.ok) throw new Error(id);
 			const changed = applyEdit(opened.deck, { kind: 'setDeck', title: '제목 변경' }, scenes);
 			if (!changed.ok) throw new Error(JSON.stringify(changed.errors));
@@ -238,20 +242,70 @@ describe('덱 계약', () => {
 				'page-frame-off',
 				'overlay-values',
 				'overlay-deck-canvas',
-				'overlay-warnings'
+				'overlay-warnings',
+				'takes',
+				'takes-pinned-scene'
 			])
 		);
 		for (const { id } of accept) {
-			const opened = await openDeck({ contentRoot: content.dir, id, scenes });
-			expect(opened, `deck-catalog: ${id}`).toMatchObject({ ok: true });
-			if (!opened.ok) continue;
-			const sent: JsonValue = JSON.parse(JSON.stringify(opened.deck));
-			const timeline = expandDeck(sent, scenes);
-			expect(timeline, `timeline: ${id} ${JSON.stringify('errors' in timeline ? timeline.errors : null)}`).not.toHaveProperty('errors');
-			// 구간마다 1 + beats.length 개의 정지 자리
-			const stops = opened.deck.segments.reduce((sum, segment) => sum + 1 + segment.beats.length, 0);
-			expect('stops' in timeline ? timeline.stops.length : null, `timeline: ${id}`).toBe(stops);
+			// 편집 화면은 버전이 든 덱을, 나머지는 뗀 덱을 편다. 정지 자리는 쓰는 모습에만 있다
+			for (const open of [openDeck, openDeckWithTakes]) {
+				const opened = await open({ contentRoot: content.dir, id, scenes });
+				expect(opened, `deck-catalog: ${id}`).toMatchObject({ ok: true });
+				if (!opened.ok) continue;
+				const sent: JsonValue = JSON.parse(JSON.stringify(opened.deck));
+				const timeline = expandDeck(sent, scenes);
+				expect(timeline, `timeline: ${id} ${JSON.stringify('errors' in timeline ? timeline.errors : null)}`).not.toHaveProperty('errors');
+				// 구간마다 1 + beats.length 개의 정지 자리
+				const stops = opened.deck.segments.reduce((sum, segment) => sum + 1 + segment.beats.length, 0);
+				expect('stops' in timeline ? timeline.stops.length : null, `timeline: ${id}`).toBe(stops);
+			}
 		}
+	});
+
+	it('여는 함수의 기본은 버전을 뗀 덱이다. 쓰는 모습은 그대로고 쓰지 않는 버전의 경고는 남기지 않는다', async () => {
+		for (const { id } of accept) {
+			const whole = await openDeckWithTakes({ contentRoot: content.dir, id, scenes });
+			if (!whole.ok) throw new Error(id);
+			expect(await openDeck({ contentRoot: content.dir, id, scenes }), id).toEqual({
+				ok: true, warnings: whole.warnings.filter(({ path }) => !path.includes('/takes/')), deck: withoutTakes(whole.deck)
+			});
+		}
+		const pinned = await openDeck({ contentRoot: content.dir, id: 'takes-pinned-scene', scenes });
+		expect(pinned).toMatchObject({ ok: true, warnings: [{ rule: 'unknown-scene', path: '/segments/0/scene' }] });
+		expect(JSON.stringify(pinned)).not.toContain('takes/');
+	});
+
+	it('쓰지 않는 버전도 그 버전의 자리로 검사하고, 남길 때의 장면이 없으면 덱을 막지 않고 경고한다', async () => {
+		const places = async (id: string, list: SceneMetaListJson) => {
+			const opened = await openDeckWithTakes({ contentRoot: content.dir, id, scenes: list });
+			return opened.ok ? opened.warnings.map(({ rule, path }) => `${rule} ${path}`) : opened.errors.map(({ rule, path }) => `error ${rule} ${path}`);
+		};
+		expect(await places('takes', scenes)).toEqual([]);
+		expect(await places('takes-pinned-scene', scenes)).toEqual([
+			'unknown-scene /segments/0/scene',
+			'unknown-scene /segments/0/takes/1/scene',
+			'take-fields-differ /segments/0/takes/2/props',
+			'unknown-scene /segments/0/takes/3/scene'
+		]);
+		// 남길 때의 장면이 세대에 있으면 그 장면의 칸으로 본다
+		const quote = scenes.scenes.find(({ id }) => id === 'quote-card');
+		if (!quote) throw new Error('quote-card 가 없다');
+		const then = { ...quote, id: 'quote-card@' + '2'.repeat(39) + 'b', fields: { words: quote.fields.quote } };
+		expect(await places('takes-pinned-scene', { scenes: [...scenes.scenes, then] })).toEqual([
+			'unknown-scene /segments/0/scene',
+			'unknown-scene /segments/0/takes/3/scene'
+		]);
+	});
+
+	it('쓰지 않는 버전 때문에 열지 못하면 뗀 쪽은 자리만 알린다', async () => {
+		const id = 'prop-field-in-take';
+		expect(await openDeckWithTakes({ contentRoot: content.dir, id, scenes })).toMatchObject({
+			ok: false, errors: [{ path: '/segments/0/takes/0/props/align', message: expect.stringContaining('가운데 하나여야 한다') }]
+		});
+		expect(await openDeck({ contentRoot: content.dir, id, scenes })).toEqual({
+			ok: false, errors: [{ rule: 'prop-field', path: '/segments/0/takes/0', message: expect.stringMatching(/^쓰지 않는 버전에 잘못이 있어/) }]
+		});
 	});
 
 	it('timeline 은 nine-stops 를 정지 자리 아홉으로 펴고, 4와 7(번호 3과 6)의 기준 시각과 진행도가 같다', () => {
@@ -288,7 +342,7 @@ describe('덱 계약', () => {
 	it('timeline 은 reject/ 의 덱마다 판·꼴·멈춤점 규칙에서 deck-catalog 와 같은 규칙과 자리로 거절한다', async () => {
 		const covered = new Set<string>();
 		for (const { name, deck, folder } of reject) {
-			const opened = await openDeck({ contentRoot: content.dir, id: folder, scenes });
+			const opened = await openDeckWithTakes({ contentRoot: content.dir, id: folder, scenes });
 			const want = opened.ok ? [] : opened.errors.filter((e) => TIMELINE_RULES.has(e.rule)).map(issueKey).sort();
 			const timeline = expandDeck(deck, scenes);
 			const got = 'errors' in timeline ? timeline.errors.map(issueKey).sort() : [];

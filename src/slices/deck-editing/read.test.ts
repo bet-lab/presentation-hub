@@ -347,6 +347,13 @@ describe('지난 판', () => {
 		expect([opened.ok, dropped]).toEqual([true, []]);
 	});
 
+	it('쓰지 않는 버전은 읽기 전에 떼어, 그 버전의 잘못으로 구간이 빠지거나 글이 남지 않는다', async () => {
+		const takes = [{ id: 'a', name: '쓰는 버전', use: true }, { id: 'b', name: '표식', scene: 'marker-scene', beats: '옛 꼴', notes: '표식' }];
+		const result = await open(deck({ segments: [segment({ takes }), segment({ id: 'odd', beats: '옛 꼴', takes }), segment({ id: 'two', takes: '표식' })] }));
+		expect(result).toMatchObject({ opened: { ok: true, warnings: [], deck: { segments: [segment(), segment({ id: 'two' })] } }, dropped: ['odd'] });
+		expect(JSON.stringify(result)).not.toMatch(/표식|marker-scene|takes/);
+	});
+
 	it('구간 밖의 잘못은 그대로 알리고, 이력에 없는 판과 덱 id가 아닌 주소는 없는 덱으로 답한다', async () => {
 		expect((await open('<<<<<<<')).opened.ok).toBe(false);
 		expect((await open(deck({ v: 99 }))).opened).toMatchObject({ ok: false, errors: [{ rule: 'deck-version-newer' }] });
