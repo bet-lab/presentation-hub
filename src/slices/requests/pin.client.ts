@@ -92,11 +92,12 @@ export function atPin(view: PinView, target: RequestTargetJson) {
 	return 'segment' in target && stop?.segment === target.segment && stop.beat === target.beat;
 }
 
-export function pinLabel(target: RequestTargetJson) {
+/** name은 사람이 알아볼 구간의 이름이다. 덱에 없는 구간처럼 이름을 모르면 id로 부른다. */
+export function pinLabel(target: RequestTargetJson, name?: string) {
 	if ('scene' in target) return '장면 · ' + target.scene;
 	if (!('segment' in target)) return '';
 	const place = target.beat === undefined ? '도착' : Number((100 * target.beat).toFixed(4)) + '% 멈춤점';
-	return [target.segment, place, target.object ? objectName(target.object) : target.region && '영역'].filter(Boolean).join(' · ');
+	return [name ?? target.segment, place, target.object ? objectName(target.object) : target.region && '영역'].filter(Boolean).join(' · ');
 }
 
 type Point = { x: number; y: number };

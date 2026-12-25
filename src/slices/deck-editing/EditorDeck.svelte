@@ -14,6 +14,7 @@
 	import Inspector from './Inspector.svelte';
 	import HistoryBar from './HistoryBar.svelte';
 	import HistoryPanel from './HistoryPanel.svelte';
+	import { segmentName } from './segment-reference.client.ts';
 
 	let props: EditorProps = $props();
 	const { Composer, address, keepDrafts, openEvents } = editorPins();
@@ -73,7 +74,8 @@
 
 {#if snapshot && view}
 	<Composer {view} {address} {keepDrafts} {openEvents} save={snapshot.save} offline={tab.offline}
-		busy={interactive || scrubbing || layoutBusy || !!view.peek} select={actions.select} flush={session.saving.flush} dirty={tab.pinDirty}>
+		busy={interactive || scrubbing || layoutBusy || !!view.peek} name={(id) => segmentName(view, id)}
+		select={actions.select} flush={session.saving.flush} dirty={tab.pinDirty}>
 		{#snippet children(pins)}
 			<div bind:this={root} class="min-w-0" data-deck-editor={view.deck.id}>
 				<EditorPanels {snapshot} offline={tab.offline} run={tab.run} pinActive={pins.active} pinExpanded={pins.expanded} {past} {setPast}>

@@ -44,7 +44,9 @@ describe('편집기의 요청 대상', () => {
 		expect(positionOfPin(view, { scene: 'image' })).toBeNull();
 	});
 
-	it('물체를 고른 핀은 영역 대신 그 이름으로 부른다', () => {
+	it('핀은 구간의 이름으로 부르고, 이름을 모르면 id로 부른다. 물체를 골랐으면 영역 대신 그 이름을 적는다', () => {
+		expect(pinLabel(target, '1번 「첫 규칙」')).toBe('1번 「첫 규칙」 · 70% 멈춤점 · 영역');
+		expect(pinLabel({ segment: 'opening' }, '1번 「첫 규칙」')).toBe('1번 「첫 규칙」 · 도착');
 		expect(pinLabel(target)).toBe('opening · 70% 멈춤점 · 영역');
 		expect(pinLabel({ ...target, object: { name: '막대', id: '2' } })).toBe('opening · 70% 멈춤점 · 막대 2');
 	});

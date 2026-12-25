@@ -77,10 +77,13 @@ test('키보드로 고른 멈춤점의 영역을 저장하고 CLI 답과 새 탭
 	expect((await aligned(page, 720)).logical).toEqual(region);
 	await page.keyboard.press('Enter');
 	await expect(field(page)).toBeFocused();
+	const place = page.locator('[data-pin-target]');
+	await expect(place).toHaveText('1번 「작은 규칙이 무늬가 되기까지」 · 40% 멈춤점 · 영역');
 	const text = '가운데 두 칸을 같은 색으로 표시해 주세요.';
 	await page.keyboard.insertText(text);
 	await post(page, 201);
 	await expect(page.locator('[data-pin-request]')).toContainText(text, OPEN);
+	await expect(place).toHaveText('1번 「작은 규칙이 무늬가 되기까지」 · 40% 멈춤점 · 영역');
 	const id = new URL(page.url()).searchParams.get('request');
 	if (!id) throw new Error('저장된 요청의 주소가 없다');
 	const file = 'decks/demo/requests/' + id + '.json';
