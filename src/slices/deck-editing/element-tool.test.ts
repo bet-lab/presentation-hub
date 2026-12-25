@@ -4,7 +4,7 @@ import { applyEdit, type EditJson } from './edit.client.ts';
 import type { EditorActions, EditorView } from './editor.client.ts';
 import { createElementTool, startsWithList } from './element-tool.svelte.ts';
 import type { ColumnsJson, ElementCommandJson, PickedJson } from './element-tool.wire.ts';
-import type { AdjustJson, DeckJson } from './format.wire.ts';
+import type { AdjustJson, DeckJson, JsonObject } from './format.wire.ts';
 import type { PreviewResultJson, PreviewTargetJson } from './preview.client.ts';
 import type { SceneMetaJson } from './ports.ts';
 
@@ -100,6 +100,9 @@ function open(adjust?: AdjustJson[]) {
 		/** 무대가 그리지 못했다 */
 		fail() { drawn = null; error = '무대가 답하지 않습니다.'; sync(); },
 		get adjust() { return deck.segments.find(({ id }) => id === 'a')?.adjust; },
+		get other() { return deck.segments.find(({ id }) => id === 'b')?.adjust; },
+		/** 속성 칸에서 내용을 고친다 */
+		write(props: JsonObject) { commit({ kind: 'setProps', id: 'a', props: { title: '제목', points: ['가', '나', '다'], ...props } }); sync(); },
 		get acts() { return sent.map(({ act }) => act); }
 	};
 }
@@ -279,6 +282,30 @@ describe('고르기', () => {
 		expect([h.sent.at(-1)?.act, h.tool.own?.size]).toEqual(['look', 40]);
 	});
 
+	it('전환을 보는 동안 덱이 바뀌면 멈춤점으로 돌아올 때까지 고른 요소와 단을 고치지 않고, 기다리라고 하지 않는다', () => {
+		const h = open([{ at: '/title', size: 34 }]);
+		h.pick(picked({ own: 0 }), columns);
+		h.watch();
+		h.redraw();
+		// 이 도구가 바꾼 덱은 무엇이 바뀌었는지 안다
+		expect([h.tool.change('letters', { size: 36 }), h.tool.spread()]).toEqual(['', { count: 1, cleared: false }]);
+		h.sync();
+		expect([h.tool.away, h.adjust, h.other]).toEqual(['', [{ at: '/title', size: 36 }], [{ at: '/title', size: 36 }]]);
+		h.write({ title: '새 제목' });
+		const away = '멈춤점으로 돌아오면 고칠 수 있습니다.';
+		expect(h.tool.away).toBe(away);
+		expect([
+			h.tool.change('letters', { size: 50 }), h.tool.change('letters', { size: 50 }, true), h.tool.change('columns', { swap: true }), h.tool.reset(), h.tool.spread()
+		]).toEqual(Array.from({ length: 5 }, () => away));
+		expect([h.tool.grab('move', 0), h.commit.mock.calls.length]).toEqual([false, 3]);
+		// 다른 요소의 값을 되돌리는 일은 고른 요소를 다시 찾지 않아도 된다
+		expect([h.tool.remove({ at: '/title' }), h.adjust]).toEqual(['', undefined]);
+		h.go('a');
+		h.redraw();
+		h.answer(picked());
+		expect([h.tool.away, h.tool.change('letters', { size: 50 })]).toEqual(['', '']);
+	});
+
 	it('가리킨 자리는 답을 받은 뒤 마지막 것 하나만 다시 묻는다', () => {
 		const h = open();
 		for (const x of [1, 2, 3]) h.tool.point({ x, y: 0 });
@@ -327,6 +354,34 @@ describe('값', () => {
 		expect([h.tool.own?.width, h.tool.all?.size]).toEqual([200, 40]);
 		expect(h.tool.reset()).toBe('');
 		expect(h.adjust).toEqual([{ at: '/title', size: 50 }]);
+	});
+
+	it('내용을 고친 뒤 다시 찾기 전에는 다른 구간에 적용하지 않는다. 그동안은 이 요소의 값을 모른다', () => {
+		const moved = '요소를 다시 확인하는 중입니다. 잠시 뒤에 다시 시도하세요.';
+		const h = open([{ at: '/points/1', text: '나', size: 34 }]);
+		h.pick(point({ own: 0 }));
+		h.write({ points: ['가', '고친 글', '다'] });
+		expect([h.tool.own, h.tool.spread(), h.other]).toEqual([undefined, moved, [{ at: '/points/1', text: '나', size: 34 }]]);
+		h.redraw();
+		h.answer(point({ own: 0, place: { at: '/points/1', text: '고친 글' }, text: '고친 글' }));
+		expect(h.tool.change('letters', { size: 40 })).toBe('');
+		expect([h.tool.spread(), h.other]).toEqual([{ count: 1, cleared: false }, [{ at: '/points/1', text: '나', size: 40 }]]);
+		// 다른 구간만 바뀌었으므로 이어서 고칠 수 있다. 값이 없는 요소면 그 구간들에서도 지운다
+		expect(h.tool.reset()).toBe('');
+		h.sync();
+		expect([h.tool.spread(), h.other]).toEqual([{ count: 1, cleared: true }, undefined]);
+	});
+
+	it('어느 글의 값인지 잃은 값은 고른 요소의 값으로 보이지 않고, 새로 적으면 새 값이 대신한다', () => {
+		const lost: AdjustJson = { at: '1/2', text: '나', tag: 'p', of: 0, size: 34, weight: 700 };
+		const h = open([lost]);
+		h.pick(point({ place: { at: '1/2', text: '나', tag: 'p', of: 3 }, list: null }));
+		expect(h.tool.own).toBeUndefined();
+		// 처음 값으로 돌아온 것은 적을 값이 없으므로 잃은 값을 지우지 않는다
+		h.tool.change('letters', { size: null });
+		expect(h.adjust).toEqual([lost]);
+		h.tool.change('letters', { size: 40 });
+		expect(h.adjust).toEqual([{ at: '1/2', text: '나', tag: 'p', of: 3, size: 40 }]);
 	});
 
 	it('무대가 찾은 항목이 다른 꼴의 자리로 적혀 있어도 그 항목을 고친다', () => {

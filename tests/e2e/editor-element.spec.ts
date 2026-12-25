@@ -540,9 +540,25 @@ test('전환을 보는 동안 무대를 눌러도 요소를 고르지 않고, �
 		expect(adjust(deck, 'more-0')).toEqual([{ at: '/title', size: 50 }]);
 		return Promise.resolve();
 	});
+	// 이 도구가 고친 것이 아니면 요소를 다시 찾아야 하는데, 전환을 보는 동안에는 찾을 수 없다
+	const size = field(page, 'size');
+	await expect(size).not.toHaveAttribute('readonly');
+	const words = page.locator('[data-inspector]').getByRole('textbox', { name: '제목', exact: true });
+	await controls.save('setProps', async () => {
+		await words.fill('새 제목');
+		await words.press('Enter');
+	}, () => Promise.resolve());
+	const reason = panel(page).getByText('멈춤점으로 돌아오면 고칠 수 있습니다.', { exact: true });
+	await expect(reason).toBeVisible();
+	await expect(size).toHaveAttribute('readonly', '');
+	for (const control of [radio(page.locator('[data-column-controls]'), '1:1'), button(panel(page), '원래대로'), button(panel(page), '같은 장면 1개에도 적용')]) {
+		await expect(control).toBeDisabled();
+	}
 	await show('도착 화면');
+	await expect(reason).toHaveCount(0);
 	await expect(outline(page)).toBeVisible();
-	await expect(field(page, 'size')).toHaveValue('50');
+	await expect(size).not.toHaveAttribute('readonly');
+	await expect(size).toHaveValue('50');
 
 	// 고른 것이 없으면 전환을 보며 무대를 누른 뒤에도 구간의 단축키가 듣는다
 	await cover(page).press('Escape');
