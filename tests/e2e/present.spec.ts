@@ -293,6 +293,26 @@ test.describe('휴대폰 발표', () => {
 		expect(await placeOf(page)).toBe(0);
 	});
 
+	for (const [name, width, height] of [['휴대폰', 390, 844], ['태블릿', 820, 1180]] as const) {
+		test(`${name}에서 가운데를 탭하면 단추만 보이고, 가장자리를 탭하면 단추 없이 넘어간다`, async ({ page }) => {
+			await page.setViewportSize({ width, height });
+			await open(page);
+			const button = page.getByRole('button', { name: /발표자 보기/ });
+			await page.touchscreen.tap(width / 2, height / 2);
+			await expect(button).toHaveCSS('opacity', '1');
+			expect(await placeOf(page)).toBe(0);
+			await page.touchscreen.tap(width / 2, height / 2);
+			await expect(button).toHaveCSS('opacity', '0');
+			await page.touchscreen.tap(width - 30, height / 2);
+			await ready(page);
+			expect(await placeOf(page)).toBe(1);
+			await expect(button).toHaveCSS('opacity', '0');
+			await page.touchscreen.tap(30, height / 2);
+			await ready(page);
+			expect(await placeOf(page)).toBe(0);
+		});
+	}
+
 	test('가로로 쓸면 방향에 따라 넘기고 세로 움직임은 무시한다', async ({ page }) => {
 		await open(page);
 		/** 양쪽 엔진에서 같은 시작점과 끝점으로 한 손가락의 이동을 보낸다. */

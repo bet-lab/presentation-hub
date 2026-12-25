@@ -10,11 +10,12 @@ The workspace uses its own deck, scenes and themes. A limited number of workspac
 
 | Action | Touch in the audience view | Keyboard |
 | --- | --- | --- |
-| Advance | Tap the right half or swipe left | Right, Down, Space, PageDown |
-| Return to the previous reference frame | Tap the left half or swipe right | Left, Up, PageUp |
+| Advance | Tap the right third or swipe left | Right, Down, Space, PageDown |
+| Return to the previous reference frame | Tap the left third or swipe right | Left, Up, PageUp |
 | First or last reference frame | | Home or End |
 | Jump to a slide by its number, in either window | | Digits, then Enter |
 | Cover the audience screen in black or white, or uncover it | | B or `.` for black, W for white, in either window |
+| Show or hide the on-screen buttons | Tap the middle third | |
 | Toggle fullscreen | Use the lower-right control when available | F, or Esc to exit |
 | Open presenter view | Use the lower-right button (`발표자 보기`) | P |
 | Show or hide all stops in presenter view | | O |
