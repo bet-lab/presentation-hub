@@ -21,12 +21,26 @@ export type SyncMedia = {
 	) => SyncObject[];
 	download: (objects: readonly SyncObject[]) => Promise<void>;
 	upload: (objects: readonly SyncObject[]) => Promise<void>;
+	/** 이 기기가 가졌고 저장소가 받는 것만 올린다. 나머지는 실패로 보지 않고 건너뛴다. */
+	offer: (objects: readonly SyncObject[]) => Promise<void>;
 	/** 나르다 실패한 까닭이다. offline은 저장소에 닿지 못함, absent는 다른 허브가 아직 올리지 않음, oversize는 저장소가 받지 않는 크기다. */
 	problem: (error: unknown) => MediaProblem;
+	/** 서버 로그에 적을 까닭이다. 매체의 해시는 넣고, 기기 경로와 원격 주소는 넣지 않는다. */
+	reason: (error: unknown) => string;
 	/** 서버를 끌 때 부른다. 나르던 것을 멈추고, 그 뒤의 전송은 닿지 못한 것으로 끝난다. */
 	stop?: () => void;
 };
 export type MediaProblem = 'offline' | 'absent' | 'oversize' | 'transfer';
+
+/**
+ * 어느 매체가 왜 막혔는지는 화면에 싣지 않고 서버 로그에만 적는다. 거기서 이름을 찾아 그 메타 파일을 넣은 커밋을 볼 수 있다. 저장소에 닿지
+ * 못한 것은 화면의 설명으로 충분하다.
+ */
+export function logTransfer(media: SyncMedia, error: unknown): MediaProblem {
+	const problem = media.problem(error);
+	if (problem !== 'offline') console.error(media.reason(error));
+	return problem;
+}
 
 /**
  * interrupted는 일반 반영과 같은 복구 슬롯에 기록한다. conflict는 고정된 원격 커밋에서만 실험을 만든다.
@@ -102,9 +116,7 @@ async function transfer(
 		await media[direction](objects);
 		return null;
 	} catch (error) {
-		const problem = media.problem(error);
-		// 어느 매체인지는 화면에 싣지 않는다. 서버 로그에서 이름을 찾아 그 메타 파일을 넣은 커밋을 볼 수 있다.
-		if ((problem === 'absent' || problem === 'oversize') && error instanceof Error) console.error(error.message);
+		const problem = logTransfer(media, error);
 		// 저장소에 닿지 못했거나 올라올 매체를 기다리는 라이브 회차는 스스로 다시 시도한다. 실험의 공유와 열기는 요청한 사람이 다시 시도한다.
 		const waits = problem === 'offline' || problem === 'absent';
 		return stop(at, direction, problem, waits && !at.experiment ? 'next' : retry);

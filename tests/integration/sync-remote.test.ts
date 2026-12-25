@@ -61,7 +61,9 @@ async function fixture(format = 'sha1') {
 		},
 		async download() { events.push('download'); },
 		async upload() { events.push('upload'); },
-		problem: error => error instanceof RangeError ? 'offline' : 'transfer'
+		async offer() { events.push('offer'); },
+		problem: error => error instanceof RangeError ? 'offline' : 'transfer',
+		reason: String
 	};
 	const ports: SyncPorts<{ commit: string }> = {
 		media,

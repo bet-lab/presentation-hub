@@ -4,7 +4,7 @@ import { readLibrary, themeApi } from '../library.server.ts';
 import { committedDeckHashes } from '../../slices/deck-catalog/index.server.ts';
 import { syncSettings } from '../../platform/settings.server.ts';
 import {
-	contentTransferPlan, downloadMedia, openSyncStores, transferProblem, uploadMedia, type SyncChecked
+	contentTransferPlan, downloadMedia, offerMedia, openSyncStores, transferProblem, transferReason, uploadMedia, type SyncChecked
 } from '../../slices/media/index.server.ts';
 import { readCheckout } from '../../slices/workspaces/index.server.ts';
 import { checkedReferences, type SyncMedia } from '../../slices/content-landing/index.server.ts';
@@ -23,7 +23,9 @@ export function syncPorts(env: NodeJS.ProcessEnv, roots: { hubRoot: string; cont
 		),
 		download: async (objects) => downloadMedia(objects, await stores()),
 		upload: async (objects) => uploadMedia(objects, await stores()),
+		offer: async (objects) => offerMedia(objects, await stores()),
 		problem: transferProblem,
+		reason: transferReason,
 		stop: () => stopping.abort()
 	};
 	return { remote, media, intervalMs, quietMs };

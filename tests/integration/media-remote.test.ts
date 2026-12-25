@@ -45,7 +45,7 @@ it('먼저 세어 보여 주기만 하고, 시키면 올려 모두 확인하며,
 
 	const uploaded = await command('--upload');
 	expect(uploaded.code, uploaded.output).toBe(0);
-	expect(uploaded.output).toContain('등록한 매체 3개가 모두 원격에 있고');
+	expect(uploaded.output).toMatch(/등록한 매체 3개가 모두 원격에 있습니다[^]*파일 3개와 대조해/);
 	expect(await refs()).toEqual(hashes.map((hash) => 'refs/hub/media/' + hash).sort());
 	expect(await bare('cat-file', 'blob', 'refs/hub/media/' + hashes[0])).toContain('width="1"');
 	expect((await command('--upload')).output).toContain('올릴 매체: 0개');
@@ -60,17 +60,33 @@ it('먼저 세어 보여 주기만 하고, 시키면 올려 모두 확인하며,
 	expect(await kept()).toEqual(before);
 }, 120_000);
 
-it('100 MiB를 넘거나 이 기기에 없는 매체가 있으면 이름과 크기를 알리고 하나도 올리지 않는다', async () => {
+it('100 MiB를 넘거나 원격에도 이 기기에도 없는 매체는 이름과 크기를 알리고, 나머지만 올린 뒤 마치지 못했다고 답한다', async () => {
 	const { first, a, objects, hashes, command, refs } = await content();
-	const [absent, large] = hashes;
+	const [absent, large, ready] = hashes;
 	await rm(join(objects, absent.slice(0, 2), absent));
 	const meta = join(first, 'media/meta', large.slice(0, 2), large + '.json');
 	await writeFile(meta, (await readFile(meta, 'utf8')).replace(/"size":\d+/, '"size":104857601'));
 	await a('commit', '-qam', '큰 매체');
+	const named = new RegExp(`올릴 매체: 1개[^]*100 MiB를 넘어 올릴 수 없는 매체: 1개[^]*${large}[^]*원격에도 이 기기에도 없는 매체: 1개[^]*${absent}`);
+	const preview = await command();
+	expect(preview.code).toBe(1);
+	expect(preview.output).toMatch(named);
+	expect(await refs()).toEqual([]);
 	const result = await command('--upload');
 	expect(result.code).toBe(1);
-	expect(result.output).toMatch(new RegExp(`100 MiB를 넘어 올릴 수 없는 매체: 1개[^]*${large}[^]*이 기기에 파일이 없는 매체: 1개[^]*${absent}`));
-	expect(await refs()).toEqual([]);
+	expect(result.output).toMatch(named);
+	expect(result.output).toContain('올릴 수 있는 1개는 올렸고, 위의 2개는 올리지 못했습니다.');
+	expect(await refs()).toEqual(['refs/hub/media/' + ready]);
+}, 120_000);
+
+it('원격에는 있고 이 기기에 없는 매체는 실패로 보지 않고, 대조하지 못했다고 알린다', async () => {
+	const { objects, hashes, command, refs } = await content();
+	expect((await command('--upload')).code).toBe(0);
+	await rm(join(objects, hashes[0].slice(0, 2), hashes[0]));
+	const result = await command('--upload');
+	expect(result.code, result.output).toBe(0);
+	expect(result.output).toMatch(/올릴 매체: 0개[^]*대조하지 못한 매체: 1개[^]*파일 2개와 대조해/);
+	expect(await refs()).toHaveLength(3);
 }, 120_000);
 
 it('커밋이 파일까지 담은 매체는 이 기기의 매체 폴더에 없어도 옮길 것으로 세지 않는다', async () => {
@@ -83,7 +99,7 @@ it('커밋이 파일까지 담은 매체는 이 기기의 매체 폴더에 없�
 	await a('commit', '-qm', '파일까지 담은 그림');
 	const result = await command('--upload');
 	expect(result.code, result.output).toBe(0);
-	expect(result.output).toMatch(/등록한 매체: 2개[^]*옮기지 않는 매체: 1개[^]*매체 2개가 모두 원격에 있고/);
+	expect(result.output).toMatch(/등록한 매체: 2개[^]*옮기지 않는 매체: 1개[^]*매체 2개가 모두 원격에 있습니다/);
 	expect(await refs()).toEqual(rest.map((hash) => 'refs/hub/media/' + hash).sort());
 }, 120_000);
 

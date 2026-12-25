@@ -1,6 +1,6 @@
 /** 원격의 주소는 저장소에서 한 번만 읽는다. 오류·명령 인자에 주소나 인증 정보를 싣지 않는다. */
 import { execFile } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { devNull } from 'node:os';
 import { isAbsolute } from 'node:path';
 import { GIT_BUFFER_LIMIT, gitText, objectPlace } from './git.server.ts';
@@ -66,6 +66,8 @@ export async function openGitRemote(root: string, name: string) {
 	// 그림과 영상은 이미 줄인 바이트다. 서로의 차이를 찾거나 세게 압축하느라 시간을 쓰지 않는다.
 	const plain = ['-c', 'core.compression=1', '-c', 'pack.window=0', '-c', 'core.bigFileThreshold=1m'];
 	return {
+		/** 주소를 드러내지 않고 같은 곳인지 견주는 값이다. 원격의 이름은 그대로 두고 주소만 바꿀 수 있다. */
+		place: createHash('sha256').update(url).digest('hex'),
 		heads: () => run(['ls-remote', '--heads', '--refs', alias]),
 		// 브랜치가 아닌 ref도 읽는다. 끝부분만 맞는 다른 이름이 섞일 수 있어 호출자가 이름을 다시 확인한다.
 		refs: (prefix: string, signal?: AbortSignal) => run(['ls-remote', '--refs', alias, prefix + '*'], undefined, { signal }),

@@ -1,9 +1,11 @@
 /** 매체를 콘텐츠의 Git 원격으로 주고받는 허브의 회차를 실제 Git과 쓰기 큐에서 본다. 저장소의 연산과 묶음은 media-git.test.ts가 맡는다. */
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { delimiter, dirname, join } from 'node:path';
 import { expect, it, onTestFinished, vi } from 'vitest';
+import { checkContentMedia } from '../../src/slices/media/content-check.server.ts';
 import { MEDIA_FILE_LIMIT, type MediaObjectJson } from '../../src/slices/media/store.server.ts';
+import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
 import { listFiles } from '../helpers/build.ts';
 import { manualClock, post, syncService } from '../helpers/sync-service.ts';
 
@@ -56,6 +58,79 @@ it('다른 허브가 아직 올리지 않은 매체를 쓰는 변경은 기다�
 	expect(await readFile(deviceFile(first, drawing.object))).toEqual(drawing.bytes);
 });
 
+it.each(['git', 'folder'] as const)('서로의 매체를 가진 두 허브가 매체 없이 커밋만 올려 두었어도 %s 저장소에 가진 것부터 올려 함께 풀린다', async (place) => {
+	const { open, first, second, a, b, head } = await syncService(place);
+	const [mine, theirs] = [picture(31), picture(32)];
+	await placeOn(first, mine);
+	await placeOn(second, theirs);
+	await register(first, a, mine.object);
+	await a('push', '-q', 'origin', 'main');
+	await b('pull', '-q', 'origin', 'main');
+	const tip = await register(second, b, theirs.object);
+	await b('push', '-q', 'origin', 'main');
+	const [one, two] = [open(), open({}, undefined, second)];
+	expect(await one.run()).toMatchObject({ state: 'stopped', stage: 'download', problem: 'absent', retry: 'next' });
+	expect(await two.run()).toMatchObject({ state: 'synced', head: tip });
+	expect(await one.run()).toMatchObject({ state: 'synced', head: tip });
+	expect(await head()).toBe(tip);
+	expect(await readFile(deviceFile(first, theirs.object))).toEqual(theirs.bytes);
+	expect(await readFile(deviceFile(second, mine.object))).toEqual(mine.bytes);
+});
+
+it('원격 main에 이미 100 MiB를 넘는 매체가 등록돼 있어도, 그 매체를 뺀 커밋을 반영하면 다시 올린다', async () => {
+	const { open, first, a, bare, head } = await syncService('git');
+	const bytes = Buffer.alloc(MEDIA_FILE_LIMIT + 1);
+	Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(bytes);
+	const large = { bytes, object: { sha256: createHash('sha256').update(bytes).digest('hex'), size: bytes.length, type: 'image/png' } };
+	const drawing = picture(41);
+	await placeOn(first, large);
+	await placeOn(first, drawing);
+	await register(first, a, large.object);
+	await a('push', '-q', 'origin', 'main');
+	const server = open();
+	expect(await server.run()).toMatchObject({ state: 'unpublished', stage: 'upload', problem: 'oversize' });
+	await rm(join(first, 'media/meta', large.object.sha256.slice(0, 2)), { recursive: true });
+	const fixed = await register(first, a, drawing.object);
+	expect(await server.run()).toMatchObject({ state: 'synced', head: fixed });
+	expect((await bare('rev-parse', 'main')).trim()).toBe(await head());
+	expect((await bare('for-each-ref', '--format=%(refname:lstrip=3)', 'refs/hub')).trim()).toBe(drawing.object.sha256);
+});
+
+it('첫 매체를 올리는 사이에 넣은 둘째 매체도 쓰기 차례를 비운 채 올린다', async () => {
+	const { open, ports, first, a, bare } = await syncService('git');
+	const [early, late] = [picture(51), picture(52)];
+	await placeOn(first, early);
+	await register(first, a, early.object);
+	const { media } = ports();
+	const [one, two] = [early, late].map(({ object }) => ({
+		sha256: object.sha256, started: Promise.withResolvers<void>(), release: Promise.withResolvers<void>()
+	}));
+	const waiting = [one, two];
+	onTestFinished(() => { for (const { release } of [one, two]) release.resolve(); });
+	const server = open({ media: { ...media, upload: async (objects) => {
+		// 매체가 처음 나타난 전송에서만 문을 지킨다.
+		const at = waiting.findIndex(({ sha256 }) => objects.some((object) => object.sha256 === sha256));
+		if (at >= 0) {
+			const [gate] = waiting.splice(at, 1);
+			gate.started.resolve();
+			await gate.release.promise;
+		}
+		await media.upload(objects);
+	} } });
+	const round = server.run();
+	await one.started.promise;
+	await placeOn(first, late);
+	const tip = await register(first, a, late.object);
+	one.release.resolve();
+	await two.started.promise;
+	const saved = server.experiment(post({ action: 'try', name: 'meanwhile' })).then(({ status }) => status);
+	const late20 = new Promise((resolve) => { setTimeout(resolve, 20_000, '저장이 회차를 기다린다'); });
+	expect(await Promise.race([saved, late20])).toBe(200);
+	two.release.resolve();
+	expect(await round).toMatchObject({ state: 'synced', head: tip });
+	expect((await bare('for-each-ref', 'refs/hub')).trim().split('\n')).toHaveLength(2);
+}, 60_000);
+
 it.each(['download', 'upload'] as const)('%s가 오래 걸려도 저장과 조회는 기다리지 않고, 그사이에 넣은 매체까지 같은 회차가 올린다', async (direction) => {
 	const { open, ports, first, a, bare, head } = await syncService('git');
 	const { media } = ports();
@@ -83,7 +158,7 @@ it.each(['download', 'upload'] as const)('%s가 오래 걸려도 저장과 조�
 });
 
 it.each(['git', 'folder'] as const)('커밋이 바이트까지 담은 매체는 %s 저장소로 따로 나르지 않고, 기기에만 있는 매체만 나른다', async (place) => {
-	const { open, ports, first, second, a, b, bare, store, head } = await syncService(place);
+	const { open, hubRoot, first, second, a, bare, store, head } = await syncService(place);
 	const [tracked, drawing] = [picture(21), picture(22)];
 	const file = join(first, 'media/objects', tracked.object.sha256.slice(0, 2), tracked.object.sha256);
 	await mkdir(dirname(file), { recursive: true });
@@ -100,10 +175,13 @@ it.each(['git', 'folder'] as const)('커밋이 바이트까지 담은 매체는 
 		? (await bare('for-each-ref', '--format=%(refname:lstrip=3)', 'refs/hub')).split('\n').filter(Boolean)
 		: (await listFiles(join(store, 'objects'))).map((path) => path.slice(3));
 	expect(sent).toEqual([drawing.object.sha256]);
-	await b('pull', '-q', 'origin', 'main');
-	expect(await readFile(join(second, 'media/objects', tracked.object.sha256.slice(0, 2), tracked.object.sha256))).toEqual(tracked.bytes);
-	await ports(second).media.download([drawing.object]);
+	// 받는 허브의 기기 폴더에는 커밋이 담은 매체가 없다. 저장·반영 검사는 커밋이 담은 파일에서 찾는다.
+	expect(await open({}, undefined, second).run()).toMatchObject({ state: 'synced', head: tip });
+	await expect(readFile(deviceFile(second, tracked.object))).rejects.toMatchObject({ code: 'ENOENT' });
 	expect(await readFile(deviceFile(second, drawing.object))).toEqual(drawing.bytes);
+	const decks = { decks: [{ id: 'both', media: [tracked, drawing].map(({ object }) => ({ segment: null, sha256: object.sha256 })) }], unreadable: [] };
+	const library = { ok: true as const, mediaUses: [], value: { items: [] } };
+	expect(await checkContentMedia({ contentRoot: second, hubRoot }, decks, library, { readCheckout })).toMatchObject({ media: 2, issues: [], missing: [] });
 });
 
 it('Git 원격이 받지 않는 크기의 매체가 있으면 올리지 않고 까닭을 알리며, 다른 기기의 변경은 계속 받는다', async () => {

@@ -111,6 +111,18 @@ it('이미 확인한 매체뿐이면 원격에 묻지 않고, 새 서버는 목�
 	await uploadMedia(objectsOf(later), await one.stores());
 });
 
+it('원격의 이름은 그대로 두고 주소만 바꾸면 앞의 원격에서 확인한 것을 믿지 않고 새 원격에 올린다', async () => {
+	const { dir, one } = await devices();
+	const item = picture(1);
+	await one.add([item]);
+	await uploadMedia([item.object], await one.stores());
+	const moved = join(dir, 'moved.git');
+	await gitIn(dir)('init', '--quiet', '--bare', '-b', 'main', moved);
+	await one.git('remote', 'set-url', 'origin', moved);
+	await uploadMedia([item.object], await one.stores());
+	expect((await gitIn(moved)('for-each-ref', '--format=%(refname)', 'refs/hub/')).trim()).toBe('refs/hub/media/' + item.object.sha256);
+});
+
 it('올리다 끊기면 끝난 묶음은 남고 다음에는 나머지만 보낸다', async () => {
 	const { bare, one, two, inject, scratch } = await devices();
 	const items = Array.from({ length: 230 }, (_, n) => picture(n));

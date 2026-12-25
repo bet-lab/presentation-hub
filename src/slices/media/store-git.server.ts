@@ -20,7 +20,7 @@ const BATCH_BYTES = 64 * 1024 * 1024;
 const BATCH_COUNT = 200;
 const RECHECK_MS = 24 * 60 * 60 * 1000;
 
-/** 이 서버가 원격에 있는 것을 확인한 매체와 그때의 시각이다. 저장소를 회차마다 새로 열어도 이어서 쓴다. */
+/** 이 서버가 확인한 원격의 자리와 매체, 그때의 시각이다. 저장소를 회차마다 새로 열어도 이어서 쓴다. 원격의 주소가 바뀌면 다시 확인한다. */
 export type LandedMedia = Map<string, number>;
 type Options = { landed?: LandedMedia; signal?: AbortSignal };
 /** 원격이 알려 준 매체의 sha256과 그 blob의 Git 이름이다. */
@@ -49,6 +49,9 @@ export async function openGitMediaStore(root: string, name: string, { landed = n
 	const git = await openGitRemote(root, name);
 	const format = await gitText(root, ['rev-parse', '--show-object-format']);
 	const oid = format === 'sha256' ? /^[0-9a-f]{64}$/ : /^[0-9a-f]{40}$/;
+
+	const known = (hash: string) => git.place + ' ' + hash;
+	const remember = (hash: string) => landed.set(known(hash), Date.now());
 
 	/** 이 바이트를 Git이 부르는 이름이다. 원격의 ref가 같은 이름을 가리키면 다시 내려받지 않아도 같은 바이트다. */
 	const naming = ({ size }: MediaObjectJson) => createHash(format).update('blob ' + size + '\0');
@@ -110,9 +113,9 @@ export async function openGitMediaStore(root: string, name: string, { landed = n
 				await git.pushApart(items, { objects, bytes: total(batch), signal });
 			} catch (cause) {
 				const now = await advertised();
-				if (batch.some(({ sha256 }, i) => now.get(sha256) !== names[i])) throw new Error('원격이 매체를 받지 않았습니다.', { cause });
+				if (batch.some(({ sha256 }, i) => now.get(sha256) !== names[i])) throw new Error('원격이 매체를 받지 않았습니다. 이 저장소에 쓸 수 있는 계정인지 확인하세요.', { cause });
 			}
-			for (const { sha256 } of batch) landed.set(sha256, Date.now());
+			for (const { sha256 } of batch) remember(sha256);
 		} finally {
 			await close();
 		}
@@ -126,15 +129,15 @@ export async function openGitMediaStore(root: string, name: string, { landed = n
 		const listing = await advertised();
 		const missing: MediaObjectJson[] = [];
 		for (const object of plan) {
-			const known = listing.get(object.sha256);
-			if (!known) {
+			const name = listing.get(object.sha256);
+			if (!name) {
 				missing.push(object);
 				continue;
 			}
 			const hash = naming(object);
 			for await (const chunk of from.get(object)) hash.update(chunk);
-			if (hash.digest('hex') !== known) throw new Error(`원격의 매체가 기기의 것과 다릅니다. ${object.sha256}`);
-			landed.set(object.sha256, Date.now());
+			if (hash.digest('hex') !== name) throw new Error(`원격의 매체가 기기의 것과 다릅니다. ${object.sha256}`);
+			remember(object.sha256);
 		}
 		for (const batch of batches(missing)) await push(batch, from);
 	}
@@ -151,7 +154,7 @@ export async function openGitMediaStore(root: string, name: string, { landed = n
 					.catch((cause: unknown) => { throw MediaStoreUnavailable.from(cause); });
 				for (const [i, object] of batch.entries()) {
 					await to.put(object, gitStream(root, ['cat-file', 'blob', names[i]], place));
-					landed.set(object.sha256, Date.now());
+					remember(object.sha256);
 				}
 			} finally {
 				await close();
@@ -183,7 +186,7 @@ export async function openGitMediaStore(root: string, name: string, { landed = n
 			return name ? [{ oid: name, ref: PREFIX + hex }] : [];
 		});
 		for (let at = 0; at < items.length; at += BATCH_COUNT) await git.deleteAll(items.slice(at, at + BATCH_COUNT));
-		for (const hash of hashes) landed.delete(hash);
+		for (const hash of hashes) landed.delete(known(hash));
 		return items.length;
 	}
 
@@ -191,7 +194,7 @@ export async function openGitMediaStore(root: string, name: string, { landed = n
 	async function unchecked(plan: readonly MediaObjectJson[]): Promise<MediaObjectJson[]> {
 		const now = Date.now();
 		return plan.filter(({ sha256 }) => {
-			const at = landed.get(sha256);
+			const at = landed.get(known(sha256));
 			return at === undefined || now < at || now - at >= RECHECK_MS;
 		});
 	}
@@ -208,5 +211,5 @@ export async function openGitMediaStore(root: string, name: string, { landed = n
 		},
 		list: async () => [...(await advertised()).keys()].sort()
 	};
-	return { ...store, send, receive, remove, unchecked };
+	return { ...store, limit: MEDIA_FILE_LIMIT, send, receive, remove, unchecked };
 }

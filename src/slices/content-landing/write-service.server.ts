@@ -59,6 +59,9 @@ type Options = { testResources: boolean; localOrigin?: string; building?: boolea
 /** 정상과 읽기 전용은 기존대로 시작한다. 복구가 끝나지 않았을 때만 최초 게시를 막는다. */
 export type WriteStartup = { startBlocked?: true };
 
+/** 나르는 사이에 라이브가 바뀌면 다시 나르는 횟수의 한도다. 저장이 이어져도 회차가 끝난다. */
+const CARRY_ROUNDS = 3;
+
 const paused = () => refused(409, '외부 변경이나 중단 기록을 먼저 확인해 주세요.');
 
 /** 검증 거절과 판 경합을 구분한다. 성공 후 파일과 검토 상태는 새 GET으로 읽는다. */
@@ -166,24 +169,29 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 
 	/**
 	 * 큐의 차례를 둘로 나눈다. 첫 차례는 회차를 시작해도 되는지 보고 비운다. 끊긴 반영이나 쓰기가 남았으면 여느 쓰기처럼 거기서 먼저 마친다.
-	 * 원격이 답하는지 묻고 매체를 나르는 일은 두 차례 사이에 해, 그동안에도 저장과 조회를 받는다. 둘째 차례가 회차 하나를 소유한다. 그 사이의
-	 * 저장으로 새로 생긴 매체만 차례 안에서 나른다. 원격 반영이 게시를 마치지 못하면 일반 쓰기와 같은 복구 슬롯에 남긴다.
+	 * 원격이 답하는지 묻고 매체를 나르는 일은 두 차례 사이에 해, 그동안에도 저장과 조회를 받는다. 둘째 차례가 회차 하나를 소유한다. 나르는
+	 * 사이에 라이브가 바뀌었으면 차례를 비우고 다시 나른다. 저장이 이어져도 회차가 끝나도록 세 번째에는 남은 매체를 차례 안에서 나른다.
+	 * 원격 반영이 게시를 마치지 못하면 일반 쓰기와 같은 복구 슬롯에 남긴다.
 	 */
 	const run = async () => {
 		const checked = await inTurn(async (target) => target);
 		if (!checked || !('live' in checked)) return checked;
 		if (!ports.sync) return null;
-		const ahead = await goAhead(checked, ports.sync.media);
-		return inTurn(async (target, ports, history) => {
-			const result = await syncMain(target, { ...ports, ...ahead });
-			if (closing && (result.retry === 'manual' || result.problem === 'offline')) return result;
-			try {
-				history.record(result);
-			} catch {
-				return unsafeHistory;
-			}
-			return result;
-		});
+		for (let round = 1; ; round++) {
+			const { stale, ...ahead } = await goAhead(checked, ports.sync.media);
+			const result = await inTurn(async (target, ports, history) => {
+				if (round < CARRY_ROUNDS && await stale()) return 'again' as const;
+				const result = await syncMain(target, { ...ports, ...ahead });
+				if (closing && (result.retry === 'manual' || result.problem === 'offline')) return result;
+				try {
+					history.record(result);
+				} catch {
+					return unsafeHistory;
+				}
+				return result;
+			});
+			if (result !== 'again') return result;
+		}
 	};
 
 	/** 충돌·수동 정지를 복원한 뒤에만 최초 타이머를 연다. 타이머와 상태 조회는 쓰기 차례 밖에 둔다. */

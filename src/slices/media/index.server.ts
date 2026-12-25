@@ -15,9 +15,9 @@ export { bakeCandidates } from './derived.server.ts';
 export { MediaNotUploaded, MediaStoreUnavailable, MediaTooLarge, type MediaStore, type MediaObjectJson } from './store.server.ts';
 export { mediaRemoteMain, type RegisteredMedia } from './remote-command.server.ts';
 export { openFolderMediaStore, openDeviceMediaStore } from './store-folder.server.ts';
-export { openSyncStores, transferProblem, type SyncChecked, type SyncPlace } from './sync-stores.server.ts';
+export { openSyncStores, transferProblem, transferReason, type SyncChecked, type SyncPlace } from './sync-stores.server.ts';
 export { contentTransferPlan, mediaTransferPlan, registeredObjects, type MediaFileJson } from './transfer-plan.server.ts';
-export { downloadMedia, uploadMedia, verifyMedia } from './transfer.server.ts';
+export { downloadMedia, offerMedia, uploadMedia, verifyMedia } from './transfer.server.ts';
 export type { ReferenceMediaInput } from './ingest.server.ts';
 export {
 	prepareEditorMedia, prepareReferenceMedia, verifyReferenceMedia, readReferenceDocument, type PreparedReferenceMedia

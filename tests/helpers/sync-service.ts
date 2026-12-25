@@ -31,7 +31,6 @@ export async function syncService(place: 'folder' | 'git' = 'folder') {
 	await mkdir(hubRoot);
 	await gitIn(hubRoot)('init', '-b', 'main');
 	for (const file of ['node_modules', 'skills']) await symlink(join(HUB, file), join(hubRoot, file));
-	const roots = { hubRoot, contentRoot: first };
 	/** 서버마다 새로 만든다. 끈 서버의 전송 통로는 다시 쓸 수 없다. */
 	const ports = (contentRoot = first) => syncPorts(
 		{ HUB_SYNC_REMOTE: 'origin', ...(place === 'folder' && { HUB_MEDIA_STORE: store }) }, { hubRoot, contentRoot }
@@ -48,10 +47,10 @@ export async function syncService(place: 'folder' | 'git' = 'folder') {
 		return (await b('rev-parse', 'HEAD')).trim();
 	}
 
-	/** 같은 서버에서 CLI와 브라우저 상태가 한 회차를 함께 본다. */
-	function open(overrides: Partial<SyncOptions> = {}, firstBuild?: () => Promise<void>) {
-		const writes = createWriteService(roots, {
-			readCheckout, firstBuild, validate: async () => true, sync: { ...ports(), ...overrides },
+	/** 같은 서버에서 CLI와 브라우저 상태가 한 회차를 함께 본다. contentRoot를 주면 다른 기기의 허브다. */
+	function open(overrides: Partial<SyncOptions> = {}, firstBuild?: () => Promise<void>, contentRoot = first) {
+		const writes = createWriteService({ hubRoot, contentRoot }, {
+			readCheckout, firstBuild, validate: async () => true, sync: { ...ports(contentRoot), ...overrides },
 			experiments: {
 				delayMs: 120000,
 				prepare: async () => {
@@ -90,7 +89,7 @@ export async function syncService(place: 'folder' | 'git' = 'folder') {
 		return { ...writes, run, status };
 	}
 	const head = async () => (await a('rev-parse', 'HEAD')).trim();
-	return { ...repos, open, advance, head, policy, published, config, ports };
+	return { ...repos, hubRoot, open, advance, head, policy, published, config, ports };
 }
 
 /** 예약한 시간과 신호를 붙잡아 두고, 시험이 정한 때에만 만료시킨다. */

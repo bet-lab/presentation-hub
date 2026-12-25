@@ -18,6 +18,13 @@ export function transferProblem(error: unknown) {
 	return error instanceof MediaTooLarge ? 'oversize' : 'transfer';
 }
 
+/** 서버 로그에 적을 까닭이다. 파일 시스템이나 Git 명령의 오류문에는 기기 경로가 들어 있어 코드만 적는다. */
+export function transferReason(error: unknown): string {
+	if (error instanceof Error && !('code' in error)) return error.message;
+	const code = error instanceof Error && 'code' in error ? error.code : null;
+	return typeof code === 'string' || typeof code === 'number' ? `매체를 나르지 못했습니다. (${code})` : '매체를 나르지 못했습니다.';
+}
+
 /**
  * 폴더가 사라져도 기기에 빈 대체 폴더를 만들거나 Git 원격으로 넘어가지 않는다. 열 때마다 워크트리와 관리 경로를 다시 대조한다.
  * signal이 끊기면 Git 원격으로 나르던 것을 멈춘다.

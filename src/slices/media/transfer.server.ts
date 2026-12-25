@@ -8,6 +8,8 @@ type Store = MediaStore & {
 	unchecked?(plan: readonly MediaObjectJson[]): Promise<MediaObjectJson[]>;
 	send?(objects: readonly MediaObjectJson[], from: MediaStore): Promise<void>;
 	receive?(objects: readonly MediaObjectJson[], to: MediaStore): Promise<void>;
+	/** 받을 수 있는 파일 하나의 크기다. 없으면 한도가 없다. */
+	limit?: number;
 };
 type Stores = { device: Store; remote: Store };
 
@@ -62,4 +64,13 @@ export function downloadMedia(objects: readonly MediaObjectJson[], { device, rem
 /** 올리기와 실험 공유 때 같은 커밋을 push하기 전에 호출한다. */
 export function uploadMedia(objects: readonly MediaObjectJson[], { device, remote }: Stores): Promise<void> {
 	return transfer(objects, device, remote);
+}
+
+/** 목록 가운데 이 기기가 가졌고 저장소가 받는 크기인 것만 올린다. 나머지는 알리지 않고 건너뛴다. */
+export async function offerMedia(objects: readonly MediaObjectJson[], { device, remote }: Stores): Promise<void> {
+	const held: MediaObjectJson[] = [];
+	for (const object of unique(objects)) {
+		if (object.size <= (remote.limit ?? Infinity) && await device.has(object.sha256)) held.push(object);
+	}
+	await transfer(held, device, remote);
 }
