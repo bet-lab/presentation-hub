@@ -1,10 +1,11 @@
 <!--
 	최종본 목록 화면(/decks/finals/). 모든 덱의 최종본을 새것부터 보인다. 덱을 지워도 최종본은 남으므로 덱의 카드가 아니라 제 목록에 둔다.
-	이름을 바꾸거나 지우고, 최종본으로 새 덱을 만든다. 다른 탭이나 동기화가 최종본을 바꾸면 finals 알림을 듣고 다시 받는다.
+	이름을 바꾸거나 지우고, 최종본으로 새 덱을 만든다. 다른 탭이나 동기화가 최종본을 바꾸면 finals 알림을, 원래 덱을 지우거나 되돌리면
+	decks 알림을 듣고 다시 받는다.
 -->
 <script lang="ts">
 	import CircleAlertIcon from '@lucide/svelte/icons/circle-alert';
-	import { onDestroy, tick } from 'svelte';
+	import { onDestroy, tick, untrack } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { clearFailure, showFailure } from '$hub-ui/parts/failure-toast.ts';
 	import { Button } from '$hub-ui/ui/button/index.ts';
@@ -69,11 +70,12 @@
 	}
 
 	$effect(() => {
-		void load();
+		// 읽은 목록을 다시 읽으므로, 목록이 올 때마다 연결부터 새로 하지 않게 한다.
+		untrack(() => void load());
 		const detach = attachList(SHELF, load);
 		const events = new EventSource(eventsUrl);
 		let connected = false;
-		events.addEventListener('finals', () => void load());
+		for (const kind of ['finals', 'decks']) events.addEventListener(kind, () => void load());
 		// 끊긴 동안의 알림은 오지 않는다. 다시 붙으면 한 번 읽는다.
 		events.addEventListener('open', () => { if (connected) void load(); connected = true; });
 		watchEventsEnd(events, {

@@ -83,7 +83,7 @@
 			<Button size="icon" variant="ghost" aria-label="다시 실행" title="다시 실행" disabled={!snapshot.canRedo} onclick={() => tab.run('redo')}><Redo2 aria-hidden="true" /></Button>
 			<SaveStatus {snapshot} offline={tab.offline} />
 			<DeckScreenLink {view} {actions} to="edit" segment={play.row?.id} variant="outline" class="ml-1">편집</DeckScreenLink>
-			{#if Keeper}<Keeper deck={view.deck} tag={(signal) => savedTag(actions, signal)} variant="outline" />{/if}
+			{#if Keeper}<Keeper deck={view.deck} tag={(signal) => savedTag(actions, signal)} disabled={view.readOnly} variant="outline" />{/if}
 		</div>
 		{#if play.row}
 			<TakeSlides {view} rows={play.rows} now={play.row.id} {choose} />

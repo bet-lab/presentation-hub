@@ -78,7 +78,7 @@
 				class="relative px-2 after:absolute after:-inset-x-[3px] after:-inset-y-[9px] after:content-['']" data-choose-takes>버전 고르기</DeckScreenLink>
 		{/if}
 		{#if view && Keeper}
-			<Keeper deck={view.deck} tag={(signal) => savedTag(actions, signal)} disabled={pinActive || !!view.peek || !view.deck.segments.length}
+			<Keeper deck={view.deck} tag={(signal) => savedTag(actions, signal)} disabled={pinActive || view.readOnly || !!view.peek || !view.deck.segments.length}
 				class="relative px-2 after:absolute after:-inset-x-[3px] after:-inset-y-[9px] after:content-['']" />
 		{/if}
 		{#if !small}
