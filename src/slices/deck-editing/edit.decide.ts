@@ -92,7 +92,7 @@ function rewritten({ segment, original }: Entry, from: Segment, op: SetProps | S
 	return original.withProps(op.props).withAdjust(adjust.follow(from.body.props, op.props, op.list));
 }
 
-/** 받는 구간마다 그 요소의 값만 바꾼다 */
+/** 받는 구간마다 그 요소들의 값만 바꾼다 */
 function spreadRows(deck: Revision, from: readonly [Entry, Position], op: SpreadAdjust): Fields[] | SegmentGone | RepeatedSegment | OtherScene {
 	const to = chosen(deck, op.to);
 	if (!Array.isArray(to)) return to;
@@ -103,7 +103,10 @@ function spreadRows(deck: Revision, from: readonly [Entry, Position], op: Spread
 	return deck.entries.map((entry) => {
 		if (!pickedWith(to, entry)) return entry.original;
 		const { body } = entry.segment;
-		return entry.original.withAdjust(pickedWith([from], entry) ? body.adjust.accept(op.spread, props) : body.adjust.receive(op.spread, props, body.props));
+		const isLinked = pickedWith([from], entry) !== null;
+		return entry.original.withAdjust(op.spreads.reduce(
+			(adjust, spread) => isLinked ? adjust.accept(spread, props) : adjust.receive(spread, props, body.props), body.adjust
+		));
 	});
 }
 

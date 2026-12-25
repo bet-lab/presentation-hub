@@ -73,15 +73,27 @@ describe('같은 장면에 적용', () => {
 		const item = { at: '/points/0', text: '가', size: 40 };
 		const view = open([item]);
 		expect(twinsOf(view)).toEqual(['z', 'c', 'e']);
-		const op = spreadEdit(view, picked, false, item);
+		const op = spreadEdit(view, picked, false, { own: item, all: undefined });
 		const result = op && applyEdit(view.deck, op, { scenes: [meta] });
 		if (!result?.ok) throw new Error(JSON.stringify(result));
 		expect(result.deck.segments.map(({ adjust }) => adjust?.[0]?.size)).toEqual([40, 40, 40, 40, undefined, 40]);
 		expect(changedCount(view.deck, result.deck)).toBe(3);
 	});
 
-	it('값이 없는 요소면 다른 구간에서 지우고, 「모두」면 칸 전체를 적는다', () => {
-		expect(spreadEdit(open(), picked, false, undefined)).toMatchObject({ place: picked.place, values: null });
-		expect(spreadEdit(open(), picked, true, { at: '/points', weight: 700 })).toMatchObject({ place: { at: '/points' }, values: { weight: 700 } });
+	it('「이 글만」이면 고른 글의 값만 적고, 값이 없으면 지운다', () => {
+		const all = { at: '/points', weight: 700 };
+		expect(spreadEdit(open(), picked, false, { own: undefined, all })).toHaveProperty('items', [{ place: picked.place, values: null }]);
+		expect(spreadEdit(open(), picked, false, { own: { ...picked.place, size: 40 }, all })).toHaveProperty('items', [{ place: picked.place, values: { size: 40 } }]);
+	});
+
+	it('「이 칸의 글 모두」면 칸의 값과 고른 글의 값 가운데 있는 것을 모두 적고, 둘 다 없을 때만 지운다', () => {
+		const own: AdjustJson = { ...picked.place, move: [3, 4], width: 200 };
+		const all: AdjustJson = { at: '/points', weight: 700 };
+		const [one, every] = [{ place: picked.place, values: { move: [3, 4], width: 200 } }, { place: { at: '/points' }, values: { weight: 700 } }];
+		const spread = (own?: AdjustJson, all?: AdjustJson) => spreadEdit(open(), picked, true, { own, all });
+		expect(spread(own, all)).toHaveProperty('items', [every, one]);
+		expect(spread(own)).toHaveProperty('items', [one]);
+		expect(spread(undefined, all)).toHaveProperty('items', [every]);
+		expect(spread()).toHaveProperty('items', [{ ...every, values: null }, { ...one, values: null }]);
 	});
 });

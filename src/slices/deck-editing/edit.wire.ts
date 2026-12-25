@@ -61,11 +61,13 @@ const action = v.variant('kind', [
 	v.strictObject({ kind: v.literal('setAdjust'), id: target, adjust: v.nullable(v.array(required)) }),
 	v.strictObject({
 		kind: v.literal('spreadAdjust'), id: target, ids: v.array(target),
-		place: v.strictObject({ at: v.string(), text: v.optional(v.string()), tag: v.optional(v.string()), of: v.optional(v.number()) }),
-		values: v.nullable(v.strictObject({
-			font: v.optional(required), size: v.optional(required), weight: v.optional(required), align: v.optional(required),
-			move: v.optional(required), width: v.optional(required), cols: v.optional(required), swap: v.optional(required)
-		}))
+		items: v.pipe(v.array(v.strictObject({
+			place: v.strictObject({ at: v.string(), text: v.optional(v.string()), tag: v.optional(v.string()), of: v.optional(v.number()) }),
+			values: v.nullable(v.strictObject({
+				font: v.optional(required), size: v.optional(required), weight: v.optional(required), align: v.optional(required),
+				move: v.optional(required), width: v.optional(required), cols: v.optional(required), swap: v.optional(required)
+			}))
+		})), v.minLength(1))
 	}),
 	v.strictObject({ kind: v.literal('swapScene'), id: target, scene: v.string() }),
 	v.strictObject({ kind: v.literal('setBeats'), id: target, beats: required }),
@@ -129,7 +131,7 @@ export function readEdit(
 		case 'unlinkPart': return new UnlinkPart(op.id);
 		case 'setProps': return new SetProps(op.id, op.props, op.list ?? null);
 		case 'setAdjust': return new SetAdjust(op.id, new Fields({ adjust: op.adjust?.length ? op.adjust : null }));
-		case 'spreadAdjust': return new SpreadAdjust(op.id, op.ids, Spread.of(op.place, op.values));
+		case 'spreadAdjust': return new SpreadAdjust(op.id, op.ids, op.items.map(({ place, values }) => Spread.of(place, values)));
 		case 'setBeats': return new SetBeats(op.id, new Fields({ beats: op.beats }));
 		case 'setRange': return new SetRange(op.id, new Fields({ range: op.range }));
 		case 'setEnter': return new SetEnter(op.id, new Fields({ enter: op.enter }));

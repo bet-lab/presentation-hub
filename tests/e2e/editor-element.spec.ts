@@ -403,6 +403,46 @@ test('읽기 전용에서는 요소를 고르고 참조를 복사할 수 있지�
 	await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
+test('멈춤점마다 서는 제목을 옮긴 뒤 같은 장면에 적용하면 칸의 값과 옮긴 자리가 함께 가고, 받는 구간의 크기는 남는다', async ({ page, controls }) => {
+	const [one = ''] = STEPS;
+	await controls.open(async (deck) => {
+		await putOverlayDecks(controls.repo.root);
+		const steps = (id: string) => ({ id, scene: 'title-steps', sceneVersion: 1, seed: 1, props: { titles: STEPS }, beats: [{ at: 1, dur: 200 }] });
+		deck.segments = [steps('steps'), { ...steps('twin'), adjust: [{ at: '/titles', size: 64 }] }];
+	});
+	await pick(page, one);
+	await expect(radio(panel(page).getByRole('group', { name: '바꿀 글' }), '이 칸의 글 모두')).toBeChecked();
+	const moved = { at: '/titles/0', text: one, move: [2, 10] };
+	await controls.save('setAdjust', async () => {
+		for (const key of ['ArrowRight', 'ArrowRight', 'Shift+ArrowDown']) await cover(page).press(key);
+	}, (_, deck) => {
+		expect(adjust(deck, 'steps')).toEqual([moved]);
+		return Promise.resolve();
+	});
+	const spread = button(panel(page), '같은 장면 1개에도 적용');
+	await controls.save('spreadAdjust', () => spread.click(), (_, deck) => {
+		expect(adjust(deck, 'twin')).toEqual([{ at: '/titles', size: 64 }, moved]);
+		return Promise.resolve();
+	});
+	const toast = page.getByText('같은 장면의 다른 구간 1개에 이 요소의 값을 적용했습니다.', { exact: true });
+	await expect(toast).toBeVisible();
+	await controls.save('undo', () => page.locator('[data-sonner-toast]').filter({ has: toast }).getByRole('button', { name: '되돌리기' }).click(), (_, deck) => {
+		expect(adjust(deck, 'twin')).toEqual([{ at: '/titles', size: 64 }]);
+		return Promise.resolve();
+	});
+	await controls.save('setAdjust', async () => {
+		await field(page, 'size').fill('60');
+		await field(page, 'size').press('Enter');
+	}, (_, deck) => {
+		expect(adjust(deck, 'steps')).toEqual([moved, { at: '/titles', size: 60 }]);
+		return Promise.resolve();
+	});
+	await controls.save('spreadAdjust', () => spread.click(), (_, deck) => {
+		expect(adjust(deck, 'twin')).toEqual([{ at: '/titles', size: 60 }, moved]);
+		return Promise.resolve();
+	});
+});
+
 test.describe('손가락으로 쓰는 좁은 화면', () => {
 	test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 

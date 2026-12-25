@@ -1,5 +1,5 @@
 // 덧씌운 값을 사람과 에이전트가 읽는 글로 적고, 같은 장면의 다른 구간에 퍼뜨릴 편집을 만든다.
-import type { EditJson } from './edit.client.ts';
+import type { AdjustPlace, EditJson } from './edit.client.ts';
 import type { EditorView } from './editor.client.ts';
 import type { PickedJson } from './element-tool.wire.ts';
 import type { AdjustJson, DeckJson } from './format.wire.ts';
@@ -7,6 +7,7 @@ import { propAt } from './inspector.client.ts';
 import { pathOf } from './overlay.values.ts';
 import type { FieldJson } from './ports.ts';
 
+type SpreadJson = Extract<EditJson, { kind: 'spreadAdjust' }>;
 const ALIGNS = { left: '왼쪽', center: '가운데', right: '오른쪽' } as const;
 const ROLES = new Map([['heading', '제목 글꼴'], ['sans', '본문 글꼴'], ['mono', '고정폭 글꼴']]);
 const TAGS = new Map([['img', '그림'], ['canvas', '그림'], ['video', '영상'], ['svg', '도형'], ['text', '도형 안의 글'], ['ul', '목록'], ['ol', '목록'], ['table', '표']]);
@@ -67,13 +68,21 @@ export function twinsOf({ deck, segment }: EditorView): string[] {
 		.map((row) => row.id);
 }
 
-/** 고른 요소의 값을 같은 장면의 다른 구간에 적는 편집. 값이 없는 요소면 그 구간들에서도 지운다 */
-export function spreadEdit(view: EditorView, picked: PickedJson, whole: boolean, item: AdjustJson | undefined): EditJson | null {
+/**
+ * 고른 요소의 값을 같은 장면의 다른 구간에 적는 편집. 값이 없는 요소면 그 구간들에서도 지운다.
+ * 「이 칸의 글 모두」(whole)여도 자리와 폭은 고른 글의 항목에 있으므로 칸의 값과 함께 적는다. 한쪽에만 값이 있으면 다른 쪽은 건드리지 않는다
+ */
+export function spreadEdit(view: EditorView, picked: PickedJson, whole: boolean, { own, all }: { own?: AdjustJson; all?: AdjustJson }): SpreadJson | null {
 	const ids = twinsOf(view);
 	if (!view.segment || !ids.length) return null;
-	const { at, text, tag, of, ...values } = item ?? picked.place;
-	const place = whole && picked.list ? { at: picked.list.at } : { at, text, tag, of };
-	return { kind: 'spreadAdjust', id: view.segment.id, ids, place, values: item ? values : null };
+	const rows: { place: AdjustPlace; item?: AdjustJson }[] = [{ place: picked.place, item: own }];
+	if (whole && picked.list) rows.unshift({ place: { at: picked.list.at }, item: all });
+	const written = rows.filter(({ item }) => item);
+	const items = (written.length ? written : rows).map(({ place, item }) => {
+		const { at, text, tag, of, ...values } = item ?? place;
+		return { place: { at, text, tag, of }, values: item ? values : null };
+	});
+	return { kind: 'spreadAdjust', id: view.segment.id, ids, items };
 }
 
 /** 두 덱에서 덧씌운 값이 달라진 구간의 수 */

@@ -73,7 +73,7 @@
 
 	function spread() {
 		const before = actions.current().deck;
-		const op = picked && spreadEdit(actions.current(), picked, tool.whole, item);
+		const op = picked && spreadEdit(actions.current(), picked, tool.whole, tool);
 		if (!op) return;
 		if (!actions.commit(op)) {
 			issue = actions.current().writable ? '같은 장면의 다른 구간은 이미 이 값과 같습니다.' : '';
@@ -82,7 +82,7 @@
 		issue = '';
 		const after = actions.current().deck;
 		const count = changedCount(before, after);
-		showResult(item ? `같은 장면의 다른 구간 ${count}개에 이 요소의 값을 적용했습니다.` : `같은 장면의 다른 구간 ${count}개에서 이 요소를 원래대로 되돌렸습니다.`, {
+		showResult(op.items.some(({ values }) => values) ? `같은 장면의 다른 구간 ${count}개에 이 요소의 값을 적용했습니다.` : `같은 장면의 다른 구간 ${count}개에서 이 요소를 원래대로 되돌렸습니다.`, {
 			id: 'element-spread', action: {
 				label: '되돌리기',
 				run() {
