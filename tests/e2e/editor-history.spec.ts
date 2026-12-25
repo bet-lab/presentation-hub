@@ -227,6 +227,8 @@ test('덱 전체와 구간 하나를 한 단계로 되돌리고, 알림의 취�
 	await whole(page).click();
 	const all = toast(page, '12월 23일 11:25 판으로 되돌렸습니다.');
 	await expect(all).toBeVisible();
+	// 바쁜 기기에서는 저장이 알림의 30초보다 오래 걸린다. 포인터를 올려 둔 동안에는 그 시간이 흐르지 않는다.
+	await all.hover();
 	await expect(panel(page)).toHaveCount(0);
 	await order(page, old.segments);
 	await page.keyboard.press('ControlOrMeta+s');
@@ -248,6 +250,7 @@ test('덱 전체와 구간 하나를 한 단계로 되돌리고, 알림의 취�
 	await one(page).click();
 	const single = toast(page, '이 구간을 ');
 	await expect(single).toContainText('12월 23일 11:25 판으로 되돌렸습니다.');
+	await single.hover();
 	await expect(panel(page)).toBeVisible();
 	const added = { ...outline, segments: [...outline.segments, ...old.segments.slice(6)] };
 	await order(page, added.segments);
