@@ -19,11 +19,53 @@ describe('막혔을 때', { timeout: 120_000 }, () => {
 		expect(await f.tip(f.git)).toBe(live);
 		expect(f.checked).toHaveLength(2);
 		f.landing.ok = true;
-		f.landing.refuses = (commit) => commit !== source;
+		f.landing.refuses = async (commit) => commit !== source;
 		expect((await f.land()).body).toEqual({
 			state: 'landed', head: source, unkept: [{ deck: 'book', message: expect.stringContaining('검사를 통과하지 못해') }]
 		});
 		expect(names(await liveDeck(f))).toEqual({});
+	});
+
+	it('앞 모습이 원인일 수 없는 실패는 한 번만 검사하고 바로 돌려준다', async () => {
+		const { f, live } = await edited();
+		f.landing.ok = false;
+		f.landing.blames = [];
+		expect(await f.land()).toMatchObject({ status: 422, body: { message: expect.stringContaining('[compile] card') } });
+		// 앞 모습을 더하지 않은 덱이 걸린 것도 앞 모습 때문이 아니다
+		f.landing.blames = ['article'];
+		expect((await f.land()).status).toBe(422);
+		expect(f.checked).toHaveLength(2);
+		expect(await f.tip(f.git)).toBe(live);
+	});
+
+	it.each([
+		{ blames: ['book'], kept: ['article'], checks: 2 },
+		{ blames: ['book', 'elsewhere'], kept: ['article'], checks: 2 },
+		{ blames: [null], kept: [], checks: 2 }
+	] satisfies { blames: (string | null)[]; kept: string[]; checks: number }[])('걸린 까닭이 가리키는 덱에서만 앞 모습을 빼고, 어느 덱인지 모르면 모두 뺀다 ($blames)', async ({ blames, kept, checks }: { blames: (string | null)[]; kept: string[]; checks: number }) => {
+		const f = await openChanges();
+		const other = (title: string) => format({ ...deck(segment('z', title, { scene: 'quote' })), id: 'article' });
+		await f.edit({ [path]: format(deck(segment('a', '고침'), segment('b'), segment('c'))), 'decks/article/deck.json': other('고침') });
+		f.landing.blames = blames;
+		f.landing.refuses = async (commit) => (await f.git('show', commit + ':' + path)).includes('takes');
+		const { status, body } = await f.land();
+		expect(status).toBe(200);
+		expect(body.kept ?? []).toEqual(kept.map((id) => ({ deck: id, segments: ['z'] })));
+		expect(body.unkept.map((row: { deck: string }) => row.deck)).toEqual(['article', 'book'].filter((id) => !kept.includes(id)));
+		expect(f.checked).toHaveLength(checks);
+		expect(await f.tip(f.git)).toBe(f.checked.at(-1));
+		expect(names(await liveDeck(f))).toEqual({});
+		expect((await f.git('show', 'HEAD:decks/article/deck.json')).includes('takes')).toBe(kept.length > 0);
+	});
+
+	it('더한 앞 모습을 검사한 세대가 그리지 못하면 덱에는 두고, 남긴 것에서 빼고 까닭을 알린다', async () => {
+		const { f, live } = await edited();
+		f.landing.failedPins = [{ name: 'title@' + live, message: '지금 허브에 없는 이름을 불렀다.\n12 │ const secret = 1;' }, { name: 'quote@' + live, message: '무관하다' }];
+		expect((await f.land()).body).toEqual({
+			state: 'landed', head: await f.tip(f.git),
+			unkept: [{ deck: 'book', message: '앞 모습을 버전으로 더했지만 지금은 그릴 수 없습니다: 지금 허브에 없는 이름을 불렀다.' }]
+		});
+		expect(names(await liveDeck(f))).toEqual({ a: ['버전 1', '버전 2*'] });
 	});
 
 	it('게시 도중 끊긴 반영은 다음 쓰기가 같은 커밋으로 이어서 마치고, 버전은 한 번만 남는다', async () => {

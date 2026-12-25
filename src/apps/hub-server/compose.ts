@@ -324,7 +324,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		},
 		landing: {
 			withCandidate: (commit, use, reportLibrary, report) => withValidatedWriteCandidate({
-				...candidate(commit), reportLibrary, report: (_, brief) => report?.(brief)
+				...candidate(commit), reportLibrary, report: (_, brief, deck) => report?.(brief, deck)
 			}, use),
 			publish: (checked, apply): Promise<boolean | 'external'> => live.read((active) => active.publishValidated(checked.generation, apply)),
 			keepLooks: (landed) => keepFormerLooks(landed, sceneCodes)

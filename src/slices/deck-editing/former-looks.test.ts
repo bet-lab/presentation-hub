@@ -34,7 +34,7 @@ async function land(before: DeckJson, after: DeckJson, answers: SceneCodes = cod
 	const read = readDeckShape(found.text, { id: 'demo' });
 	if (!read.ok) throw new Error(JSON.stringify(read.errors));
 	expect(found.text).toBe(formatDeck(read.deck));
-	return { deck: read.deck, segments: found.segments, unkept };
+	return { deck: read.deck, segments: found.segments.map(({ id }) => id), scenes: found.segments.map(({ scene }) => scene), unkept };
 }
 
 describe('남기는 구간', () => {
@@ -80,7 +80,8 @@ describe('남기는 구간', () => {
 		const pinned = row('one', '글', { scene: 'chart@' + OLD });
 		expect((await land(deck(pinned), deck(pinned), answers)).deck).toBeNull();
 		expect(answers.same).not.toHaveBeenCalled();
-		const { deck: after } = await land(deck(pinned), deck(row('one', '글', { scene: 'chart' })), answers);
+		const { deck: after, scenes } = await land(deck(pinned), deck(row('one', '글', { scene: 'chart' })), answers);
+		expect(scenes).toEqual(['chart@' + OLD]);
 		expect(answers.same.mock.calls[0]?.[0]).toEqual([{ scene: 'chart', a: OLD, b: MERGED }]);
 		expect(after?.segments[0]?.takes?.[0]).toMatchObject({ scene: 'chart@' + OLD });
 		expect(after?.segments[0]?.takes?.[0]).not.toHaveProperty('at');
@@ -213,7 +214,7 @@ describe('남기지 못하는 덱', () => {
 				input('demo', formatDeck(before), formatDeck(after))
 			]
 		}, codes());
-		expect(decks.map(({ id, segments }) => [id, segments])).toEqual([['demo', ['one']]]);
+		expect(decks.map(({ id, segments }) => [id, segments])).toEqual([['demo', [{ id: 'one', scene: 'title@' + SCENES }]]]);
 		expect(unkept.map(({ deck }) => deck)).toEqual(['wide', 'broken', 'huge']);
 		for (const { message } of unkept) expect(message).toMatch(/니다\.$/);
 		expect(unkept[0]?.message).toContain('비율');

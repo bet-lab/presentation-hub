@@ -19,8 +19,8 @@ export type LandedDecksJson = {
 	decks: readonly { id: string; before: string | null; after: string | null }[];
 };
 export type FormerLooksJson = {
-	/** 앞 모습을 더한 덱의 글과, 더한 구간의 id */
-	decks: { id: string; text: string; segments: string[] }[];
+	/** 앞 모습을 더한 덱의 글과, 더한 구간. scene 은 그 앞 모습을 그릴, 커밋에 묶은 장면의 이름이다 */
+	decks: { id: string; text: string; segments: { id: string; scene: string }[] }[];
 	/** 남기지 못한 덱과 까닭 */
 	unkept: { deck: string; message: string }[];
 };
@@ -169,7 +169,8 @@ export async function keepFormerLooks(
 			return was ? withFormer(was, now, freshId, landed.made, at) : now;
 		});
 		result.decks.push({
-			id, text: formatDeck({ ...after, segments: relinked(before, segments, kept, freshId) }), segments: [...kept.keys()]
+			id, text: formatDeck({ ...after, segments: relinked(before, segments, kept, freshId) }),
+			segments: [...kept].map(([id, { scene }]) => ({ id, scene: scene.includes('@') ? scene : scene + '@' + at }))
 		});
 	}
 	return result;

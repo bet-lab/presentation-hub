@@ -305,6 +305,16 @@ export class ThemeName {
 	}
 }
 
+/** 덱 id. 검사가 이미 폴더 이름으로 읽은 것이므로 여기서는 글로만 다룬다. */
+export class DeckName {
+	declare private readonly nominal: void;
+	private constructor(readonly text: string) {}
+
+	static of(raw: string): DeckName {
+		return new DeckName(raw);
+	}
+}
+
 /** 설치·컴파일·목록이 실패한 까닭의 글 */
 export class Detail {
 	declare private readonly nominal: void;

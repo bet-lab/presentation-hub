@@ -108,8 +108,13 @@ it('짓지 못하는 묶은 장면이 있어도 받고, 이력에 없는 커밋�
 	await repo.git('commit', '--quiet', '-m', '잘못 적은 항목을 지운다');
 	await repo.git('merge', '--quiet', '--no-ff', '-m', '합치기', aside);
 	const use = vi.fn<(candidate: CheckedCandidate) => Promise<void>>(async () => {});
-	expect(await withValidatedWriteCandidate(input(await repo.commit()), use, undefined, second), issues.join()).toBe(true);
-	const { manifest } = use.mock.calls[0]?.[0].generation ?? {};
-	expect(manifest?.pins).toEqual([`edited@${aside}`]);
+	const merged = await repo.commit({
+		[DECK]: deck(segment('one', { scene: 'edited' }), segment('two', { scene: `edited@${aside}` }), segment('three', { scene: `never@${first}` }))
+	});
+	expect(await withValidatedWriteCandidate(input(merged), use, undefined, second), issues.join()).toBe(true);
+	const { generation: { manifest } = {}, failedPins = [] } = use.mock.calls[0]?.[0] ?? {};
+	expect(failedPins.map(({ name }) => name)).toEqual([`never@${first}`]);
+	for (const { message } of failedPins) expect(message).not.toContain(repo.root);
+	expect(manifest?.pins).toEqual([`edited@${aside}`, `never@${first}`]);
 	expect(Object.keys(manifest?.scenes ?? {})).toContain(`edited@${aside}`);
 }, 240_000);

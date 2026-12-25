@@ -86,6 +86,12 @@ export type MediaCheckJson = {
  */
 export type CheckMedia = (o: { hubRoot: string; contentRoot: string }) => Promise<MediaCheckJson>;
 
+/**
+ * 내용에서 찾은 문제 한 줄. brief 는 실험 밖으로 전해도 되는 글이고, 없으면 line 을 그대로 전한다. deck 은 그 문제가 있는 덱이다.
+ * 덱을 읽다가 걸렸는데 어느 덱인지 모르면 null 이고, 덱에 더한 버전과 무관한 문제에는 없다
+ */
+export type ContentIssueJson = { line: string; brief?: string; deck?: string | null };
+
 /** 사본에는 Git 정보가 없다. 기기 매체만 원래 저장소의 공용 폴더를 보고 덱·메타·관계는 사본에서 읽는다. */
 export type CandidatePorts = {
 	readCheckout(root: string): Promise<{ commonDir: string } | null>;
