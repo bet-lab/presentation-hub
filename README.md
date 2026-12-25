@@ -1,36 +1,53 @@
 # presentation-hub
 
-HTML로 발표자료를 만들고 발표하는 허브다.
+HTML로 발표자료를 만들고, 브라우저에서 고치고, 그대로 발표하는 허브입니다.
 
-한 덱 안에 두 가지 장면을 자유롭게 섞는다.
+![덱 목록 화면. 예제 덱 두 개가 첫 화면 그림과 함께 카드로 놓여 있고, 둘 다 발표 가능으로 표시되어 있다.](docs/guide/images/decks.png)
 
-- 랜딩페이지처럼 한 화면이 이어지며 시선이 옮겨 가는 장면
-- 전환을 거쳐 넘어가는 낱장 슬라이드
+한 덱에 두 가지 구간을 섞어 씁니다.
 
-참고할 사이트·IR 덱·발표 자료를 모으고, 거기서 애셋과 스타일을 뽑아 쓰는 자리도 함께 둔다.
+- 이어지는 장면: 랜딩 페이지처럼 한 화면이 계속 이어지며 시선이 옮겨 갑니다.
+- 낱장: 전환을 거쳐 한 장씩 넘어갑니다.
 
-## 현재 상태
+글, 순서, 발표자 노트는 브라우저의 편집기에서 바로 고칩니다. 새로운 움직임이나 장면은 코드로 짓고, 주로 에이전트에게 맡깁니다. 완성한 덱은 전체화면으로 띄워 발표자 보기와 함께 발표하고, PDF나 서버 없이 열리는 HTML로도 내보냅니다.
 
-- 2단계 재생을 마쳤다. 허브에서 덱을 열어 발표하고 발표자 보기를 띄울 수 있으며, 매체 들이기와 PDF 내보내기를 지원한다.
-- 차례 5 체크아웃에서는 허브 서버 없이 덱을 HTML 또는 ZIP으로 굽고, 구운 파일에서 발표자 보기를 열 수 있다. 기준선과 후속 범위는 [지금 어디까지 왔나](docs/handbook/purpose.md#지금-어디까지-왔나)에 있다.
+## 실행해 보기
 
-## 오프라인 발표
-
-차례 6 체크아웃에서 허브는 라이브 덱을 HTML과 ZIP으로 자동으로 굽는다. 목록의 「발표 가능」은 두 결과가 모든 정지 자리에서 허브와 일치하고 자리 표시가 없다는 뜻이다. [자동으로 구운 파일 확인](docs/handbook/operations.md#자동으로-구운-파일-확인)에서 저장 위치와 실패한 자리를 찾는 법을 볼 수 있다.
-
-한 덱을 직접 구울 때는 허브 체크아웃에서 다음 명령을 실행한다.
+Git, [.node-version](.node-version)에 적힌 판의 Node, pnpm, Google Chrome이 필요합니다. 영상을 넣으려면 `ffmpeg`도 설치합니다.
 
 ```sh
+git clone https://github.com/bet-lab/presentation-hub.git
+cd presentation-hub
+pnpm install
 pnpm build
-pnpm bake demo
-pnpm bake pages --mode folder
+HOST=127.0.0.1 PORT=3000 pnpm start
 ```
 
-수동 명령의 기본 출력은 허브 캐시의 `exports/`에 있다. HTML은 바로 열고, ZIP은 압축을 풀어 `index.html`을 연다. 둘 다 발표자 노트를 담는다. 내용 폴더와 출력 경로 지정 방법은 [서버 없이 발표할 파일 만들기](docs/handbook/operations.md#서버-없이-발표할-파일-만들기)에 있다.
+브라우저에서 `http://127.0.0.1:3000`을 열면 예제 덱 두 개가 나옵니다. 예제는 읽기 전용이라 발표해 볼 수는 있지만 고칠 수는 없습니다.
 
-## 정한 것
+내 덱을 만들려면 내용을 담을 Git 저장소를 이 저장소 밖에 따로 둡니다. 예제를 복사해 `main` 브랜치에 첫 커밋을 만들고, 그 경로를 `PRESENTATION_CONTENT`에 줍니다. 앞에서 띄운 허브는 `Ctrl+C`로 끄고 실행합니다.
 
-- 직접 발표가 기본이다. 전체화면으로 띄우고 클리커로 넘긴다.
-- PDF는 정지 자리마다 한 쪽이다. 오프라인 발표에는 구운 HTML이나 압축을 푼 폴더를 쓴다.
-- 이 리포는 공개다. 비공개 발표 내용, 모은 참고 자료, 다른 곳의 발표 자료는 넣지 않는다.
-  그것을 어디에 둘지는 설계에서 정한다.
+```sh
+mkdir ~/my-decks
+git archive HEAD:examples/content | tar -x -C ~/my-decks
+echo 'node_modules/' > ~/my-decks/.gitignore
+git -C ~/my-decks init -b main
+git -C ~/my-decks add .
+git -C ~/my-decks commit -m "Start from the examples"
+PRESENTATION_CONTENT=~/my-decks HOST=127.0.0.1 PORT=3000 pnpm start
+```
+
+브라우저에서 고친 내용은 이 내용 저장소에 커밋으로 남습니다. 허브를 늘 켜 두는 방법은 [서비스 운영 안내](ops/README.md)에 있습니다.
+
+## 문서
+
+| 하려는 일 | 읽을 문서 |
+| --- | --- |
+| 덱을 고치고 발표하기 | [사용 매뉴얼](docs/guide/index.md) |
+| 허브를 서비스로 설치하고 갱신하기 | [서비스 운영 안내](ops/README.md) |
+| 에이전트에게 덱, 장면, 테마 작업 맡기기 | [skills/](skills/). 내용 저장소에서 일하는 에이전트가 읽습니다 |
+| 허브의 코드 고치기 | [AGENTS.md](AGENTS.md)와 [Handbook](docs/handbook/index.md) |
+
+## 이 저장소에 넣지 않는 것
+
+이 저장소는 공개입니다. 비공개 발표 내용, 발표 전 연구 그림과 수치, 모은 참고 자료, 다른 곳의 발표 자료는 별도의 비공개 저장소에 둡니다. 여기에는 허브의 코드와 공개할 수 있는 예제만 있습니다.
