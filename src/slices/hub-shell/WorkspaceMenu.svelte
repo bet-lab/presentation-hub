@@ -33,13 +33,16 @@
 	let {
 		workspace,
 		alignEnd,
-		mode = $bindable(null)
+		mode = $bindable(null),
+		chosen = $bindable(null)
 	}: {
 		/** 작업 공간 화면이면 그 작업 공간, 라이브 화면이면 null 이다 */
 		workspace: ShellWorkspaceJson | null;
 		alignEnd: boolean;
 		/** 열어 둔 실험 창. 이 메뉴 밖(명령 팔레트)에서도 연다 */
 		mode?: ExperimentMode | null;
+		/** 라이브 화면에서 이 실험을 고른 채 관리 창을 연다. 창을 닫으면 비운다 */
+		chosen?: string | null;
 	} = $props();
 
 	const LIVE = '라이브';
@@ -59,6 +62,7 @@
 
 	async function closeExperiment() {
 		mode = null;
+		chosen = null;
 		// 실험을 만들거나 버렸을 수 있다. 다음에 열 때 옛 목록 아래의 줄이 밀리지 않게 새로 받는다
 		workspaces = null;
 		await tick();
@@ -202,6 +206,7 @@
 		<ExperimentDialog
 			{mode}
 			current={workspace?.name ?? null}
+			{chosen}
 			available={(workspaces ?? []).filter((item) => item.openable).map((item) => item.name)}
 			onclose={closeExperiment}
 		/>

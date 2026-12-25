@@ -39,6 +39,8 @@
 	} = $props();
 
 	let syncVisible = $state(false);
+	/** 동기화를 멈춘 충돌에서 온 실험. 실험 창이 이 실험을 고른 채 열린다 */
+	let conflict = $state<string | null>(null);
 
 	const sidebar = SidebarPart.useSidebar();
 	const shown = $derived(sidebar.isMobile ? sidebar.openMobile : sidebar.open);
@@ -64,8 +66,9 @@
 	<Separator orientation="vertical" class="my-auto h-4 self-auto!" />
 	<h1 class="min-w-0 truncate pl-1 text-base font-semibold" {title}>{title}</h1>
 	{#if workspace === null}
-		<SyncStatus bind:visible={syncVisible} {reviewAction} {onreview} {onfallback} />
+		<SyncStatus bind:visible={syncVisible} {reviewAction} {onreview} {onfallback}
+			onresolve={(name) => { conflict = name; experiment = 'manage'; }} />
 	{/if}
-	<WorkspaceMenu {workspace} alignEnd={!syncVisible || workspace !== null} bind:mode={experiment} />
+	<WorkspaceMenu {workspace} alignEnd={!syncVisible || workspace !== null} bind:mode={experiment} bind:chosen={conflict} />
 	<ThemeErrors errors={themeErrors} />
 </header>

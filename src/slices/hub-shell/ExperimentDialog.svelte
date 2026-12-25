@@ -12,9 +12,12 @@
 	import { changeExperiment, loadExperiment } from './experiment.client.ts';
 	import { validExperiment, type DropPreview, type ExperimentCommand, type ExperimentMode, type ExperimentStatus } from './experiment.wire.ts';
 
-	let { mode, current, available, onclose }: {
+	let { mode, current, chosen = null, available, onclose }: {
 		mode: ExperimentMode;
+		/** 보고 있는 실험 */
 		current: string | null;
+		/** 보고 있지는 않지만 고르지 않고 바로 관리할 실험 */
+		chosen?: string | null;
 		available: string[];
 		onclose(): void;
 	} = $props();
@@ -36,7 +39,7 @@
 	};
 	type Confirmation = keyof typeof actions;
 	const lifeline = new AbortController();
-	let target = $state<string | null>(untrack(() => mode === 'manage' ? current : null));
+	let target = $state<string | null>(untrack(() => mode === 'manage' ? current ?? chosen : null));
 	let status = $state.raw<ExperimentStatus | null>(null);
 	let pending = $state<'read' | 'write' | null>(null);
 	let notice = $state('');

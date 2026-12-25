@@ -17,8 +17,16 @@
 		visible = $bindable(false),
 		reviewAction,
 		onreview,
+		onresolve,
 		onfallback
-	}: { visible?: boolean; reviewAction: string | null; onreview: () => void; onfallback: () => void } = $props();
+	}: {
+		visible?: boolean;
+		reviewAction: string | null;
+		onreview: () => void;
+		/** 동기화를 멈춘 충돌을 풀 실험의 관리 창을 연다 */
+		onresolve: (experiment: string) => void;
+		onfallback: () => void;
+	} = $props();
 
 	const url = resolve('/') + 'api/hub/sync';
 	const CLEANUP = '보관 기한이 지난 파일을 허브가 이 기기에서 자동으로 지운 기록입니다. 지금 쓰는 덱과 실험은 지우지 않습니다.';
@@ -36,6 +44,7 @@
 	let syncTrigger: HTMLButtonElement | null = $state(null);
 	let cleanupTrigger: HTMLButtonElement | null = $state(null);
 	let reviewOnClose = false;
+	let resolveOnClose: string | null = null;
 	let controller: AbortController | null = null;
 	let lastRead = -Infinity;
 	let mounted = false;
@@ -47,6 +56,8 @@
 	const running = $derived(posting || sync?.running === true);
 	const blocked = $derived(snapshot?.writeBlocked === true || reviewAction !== null);
 	const warning = $derived(report?.state === 'stopped' || report?.state === 'unpublished');
+	/** 이 실험에서 충돌을 풀고 라이브에 합칠 때까지 동기화를 다시 시작하지 않는다 */
+	const conflict = $derived(report?.retry === 'land' ? report.experiment : null);
 	const label = $derived(report?.state === 'unpublished' ? '올리지 못함'
 		: report?.state === 'stopped' ? '동기화 멈춤'
 		: running ? '동기화 중'
@@ -136,6 +147,10 @@
 		if (reviewOnClose) {
 			reviewOnClose = false;
 			onreview();
+		} else if (resolveOnClose !== null) {
+			const experiment = resolveOnClose;
+			resolveOnClose = null;
+			onresolve(experiment);
 		} else if (origin?.isConnected) origin.focus();
 		else if (syncTrigger || cleanupTrigger) (syncTrigger ?? cleanupTrigger)?.focus();
 		else onfallback();
@@ -173,8 +188,9 @@
 	<div class="space-y-2 wrap-anywhere">
 		<h3 class="text-sm font-semibold">{label}</h3>
 		<p>{syncExplanation(report)}</p>
-		{#if report?.retry === 'land' && report.experiment}
-			<p>충돌을 풀 실험 <bdi class="font-mono">{report.experiment}</bdi></p>
+		{#if conflict}
+			<!-- 손가락으로 누르는 화면에서는 줄 높이를 바꾸지 않고 누르는 자리만 위아래로 넓힌다 -->
+			<p>충돌을 풀 실험 <a class="font-mono underline underline-offset-4 [@media(hover:none)]:py-4" href={resolve('/(hub)/w/[name]/decks', { name: conflict })} data-sveltekit-preload-data="false">{conflict}</a></p>
 		{/if}
 		{#if warning && !blocked}
 			<p class="text-muted-foreground">이 기기에서 라이브 저장과 실험 반영을 계속할 수 있습니다.</p>
@@ -185,9 +201,15 @@
 		{#if sync?.lastSyncedAt}
 			<p class="tabular-nums text-muted-foreground">마지막 동기화 <time datetime={sync.lastSyncedAt}>{date.format(new Date(sync.lastSyncedAt))}</time> (한국 시간)</p>
 		{/if}
-		<Button variant="outline" class="aria-disabled:opacity-60" aria-disabled={retryDisabled} onclick={() => void refresh('POST')}>
-			{running ? '동기화 중' : '지금 동기화'}
-		</Button>
+		{#if conflict && blocked}
+			<p>라이브 쓰기가 멈춰 있어 아직 충돌을 풀 수 없습니다. 쓰기부터 다시 여세요.</p>
+		{:else if conflict}
+			<Button class="[@media(hover:none)]:min-h-11" onclick={() => { resolveOnClose = conflict; open = false; }}>충돌 풀기</Button>
+		{:else}
+			<Button variant="outline" class="aria-disabled:opacity-60" aria-disabled={retryDisabled} onclick={() => void refresh('POST')}>
+				{running ? '동기화 중' : '지금 동기화'}
+			</Button>
+		{/if}
 	</div>
 {/snippet}
 
