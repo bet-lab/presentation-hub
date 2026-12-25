@@ -16,12 +16,12 @@ export type DeckBakeJson = {
 
 /**
  * 덱 목록. 읽지 못한 덱은 제목이나 캔버스를 지어내지 않고 unreadable 에 싣는다. segmentCount 는 그 덱의 구간 수다.
- * warnings 와 errors 의 항목은 deck.values.ts 의 DeckIssueJson 이다
+ * warnings 와 errors 의 항목은 deck.values.ts 의 DeckIssueJson 이다. tag 는 목록이 읽은 덱 파일의 태그이고 저장 주소의 ETag 와 같다
  */
 export type DeckListJson = {
 	generation?: string | null;
 	revision?: string;
-	decks: { id: string; title: string; canvas: { w: 1280; h: 720 | 800 }; theme: string; segmentCount: number; warnings: ListedIssueJson[]; bake?: DeckBakeJson }[];
+	decks: { id: string; tag?: string; title: string; canvas: { w: 1280; h: 720 | 800 }; theme: string; segmentCount: number; warnings: ListedIssueJson[]; bake?: DeckBakeJson }[];
 	unreadable: { id: string; errors: ListedIssueJson[] }[];
 };
 
@@ -46,6 +46,8 @@ const ListShape = v.object({
 	decks: v.array(
 		v.object({
 			id: v.string(),
+			// 태그는 삭제의 조건으로만 쓴다. 틀린 태그 하나 때문에 목록을 버리지 않는다
+			tag: v.fallback(v.optional(v.pipe(v.string(), v.regex(/^"[0-9a-f]{64}"$/))), undefined),
 			title: v.string(),
 			canvas: v.object({ w: v.literal(1280), h: v.picklist([720, 800]) }),
 			theme: v.string(),
@@ -100,6 +102,12 @@ export type DeckView = {
 	set(name: string, value: string | null, o?: { shallow?: boolean }): Promise<void>;
 };
 
+/** 지우는 덱을 뺀 목록. 서버가 덱 파일을 먼저 지우고 폴더를 지우는 사이에는 그 덱이 읽지 못한 덱으로 실려 온다 */
+export function withoutHidden(list: DeckListJson, hidden: (id: string) => boolean): DeckListJson {
+	const shown = ({ id }: { id: string }): boolean => !hidden(id);
+	return { ...list, decks: list.decks.filter(shown), unreadable: list.unreadable.filter(shown) };
+}
+
 /** 거르개에 맞는 덱. 읽은 덱은 제목과 id 로, 읽지 못한 덱은 id 로 거른다 */
 export function filterList(list: DeckListJson, query: DeckQuery): DeckListJson {
 	if (!query.active) return list;
@@ -126,7 +134,7 @@ export function countText(all: DeckListJson, shown: DeckListJson, query: DeckQue
 	return query.active ? `${sizeOf(all)}개 가운데 ${sizeOf(shown)}개` : `덱 ${sizeOf(all)}개`;
 }
 
-/** 캔버스의 크기. 폭×높이 */
-export function canvasText(canvas: { w: number; h: number }): string {
-	return `${canvas.w}×${canvas.h}`;
+/** 덱의 화면 비율. 편집기의 덱 설정과 같은 말로 적는다 */
+export function canvasText(canvas: { w: 1280; h: 720 | 800 }): string {
+	return canvas.h === 720 ? '16:9' : '16:10';
 }

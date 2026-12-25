@@ -73,7 +73,7 @@
 					{/snippet}
 					{#snippet details()}
 						{@render pins.side()}
-						<div inert={pins.active}><Inspector {view} {actions} bind:picked /></div>
+						<div inert={pins.active}><Inspector {view} {actions} regions={pins.regions} bind:picked /></div>
 					{/snippet}
 				</EditorPanels>
 			</div>

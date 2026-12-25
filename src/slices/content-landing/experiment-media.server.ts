@@ -4,6 +4,7 @@ import { gitBytes } from '../../platform/git.server.ts';
 import { writeInTurn } from '../../platform/write-queue.server.ts';
 import { bindCheckout, readHead, type Checkout } from './checkout.server.ts';
 import { commandRepositoryId, type CommandCheckout } from './command-checkout.server.ts';
+import { MEDIA_TITLE } from './deck-history.wire.ts';
 import {
 	checkDestinations, checkMediaRecord, collectionPending, expectRecord, mediaPending, pendingAt, placeMediaFiles, releaseStaging, setRecord
 } from './experiment-media-files.server.ts';
@@ -96,7 +97,7 @@ function subject(site: Checkout, plan: PreparedMedia, before: Tree, changes: rea
 		const entry = before.get(path);
 		if (!entry || entry.mode !== '100644' || entry.oid !== oid) throw interrupted();
 	}
-	return '매체 추가\n\n' + plan.added.map((item) => item.name).join('\n');
+	return MEDIA_TITLE + '\n\n' + plan.added.map((item) => item.name).join('\n');
 }
 
 /** 기록을 확정하기 전에 기존 파일의 편집·삭제와 Git에 들어가지 않을 새 경로를 가려낸다. */

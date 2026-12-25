@@ -3,6 +3,7 @@ import { expect, type Locator, type Page, type Request } from '@playwright/test'
 import {
 	article, book, button, first, heading, missing, open, order, outline, roundTrip, saved, second, test
 } from './editor-list-fixture.ts';
+import { deckMenu, deckMenuItem, pressDeckMenu } from '../helpers/deck-menu.ts';
 import { loaded } from '../helpers/library-e2e.ts';
 import { press } from '../helpers/pointer.ts';
 import { holdingRelay } from '../helpers/relay.ts';
@@ -187,14 +188,16 @@ test('새 덱 대화창을 취소하면 초점이 돌아오고 빈 덱을 만들
 test('표에서 복제한 덱은 첨부와 없는 장면도 보존하고 원본을 건드리지 않는다', async ({ page, site }) => {
 	await page.goto(site.url + '/decks');
 	await page.getByRole('radio', { name: '표로 보기' }).click();
-	const copy = button(page, '책 복제');
+	const menu = deckMenu(page, '책');
+	await pressDeckMenu(page, '책');
+	const copy = page.getByRole('menuitem', { name: '복제', exact: true });
 	await expect(copy).toBeEnabled({ timeout: 45_000 });
 	await copy.press('Enter');
 	const dialog = page.getByRole('dialog', { name: '덱 복제' });
 	await expect(dialog.getByLabel('덱 id')).toHaveValue('book-copy');
 	await dialog.getByRole('button', { name: '취소' }).click();
-	await expect(copy).toBeFocused();
-	await copy.click();
+	await expect(menu).toBeFocused();
+	await (await deckMenuItem(page, '책', '복제')).click();
 	await dialog.getByRole('button', { name: '복제', exact: true }).click();
 	await expect(page).toHaveURL((url) => url.pathname === '/decks/book-copy/edit', { timeout: 45_000 });
 	await expect(page.locator('[data-group="c"]')).toContainText('장면 없음 · lost-scene');

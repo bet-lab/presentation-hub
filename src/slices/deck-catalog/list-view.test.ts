@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DeckQuery, ListForm } from './list-view.values.ts';
-import { canvasText, countText, deckName, filterList, readBuildGeneration, readDeckList, type DeckListJson } from './list.wire.ts';
+import { canvasText, countText, deckName, filterList, readBuildGeneration, readDeckList, withoutHidden, type DeckListJson } from './list.wire.ts';
 
 const issue = (rule: string): { rule: string; path: string; message: string } => ({ rule, path: '', message: `${rule} 의 글` });
 
@@ -59,6 +59,15 @@ describe('거르기', () => {
 	});
 });
 
+describe('지우는 덱 빼기', () => {
+	it('읽은 덱과 읽지 못한 덱에서 모두 빼고, 개수도 그만큼 준다', () => {
+		const shown = withoutHidden(LIST, (id) => id === 'quarterly' || id === 'broken-deck');
+		expect(shown).toEqual({ decks: [LIST.decks[0]], unreadable: [] });
+		expect(countText(shown, shown, DeckQuery.of(null))).toBe('덱 1개');
+		expect(withoutHidden({ generation: 'one', ...LIST }, () => false)).toEqual({ generation: 'one', ...LIST });
+	});
+});
+
 describe('덱 수 문장', () => {
 	it('거르지 않을 때는 덱 N개, 거를 때는 N개 가운데 M개다. 읽지 못한 덱도 센다', () => {
 		expect(countText(LIST, LIST, DeckQuery.of(null))).toBe('덱 3개');
@@ -70,10 +79,10 @@ describe('덱 수 문장', () => {
 	});
 });
 
-describe('캔버스', () => {
-	it('폭×높이로 적는다', () => {
-		expect(canvasText({ w: 1280, h: 720 })).toBe('1280×720');
-		expect(canvasText({ w: 1280, h: 800 })).toBe('1280×800');
+describe('화면 비율', () => {
+	it('덱 설정과 같은 말로 적는다', () => {
+		expect(canvasText({ w: 1280, h: 720 })).toBe('16:9');
+		expect(canvasText({ w: 1280, h: 800 })).toBe('16:10');
 	});
 });
 
@@ -83,6 +92,16 @@ describe('목록 JSON 읽기', () => {
 		expect(readDeckList({ decks: [], unreadable: [] })).toEqual({ decks: [], unreadable: [] });
 		const extra = { ...LIST, later: true, decks: LIST.decks.map((d) => ({ ...d, thumbnail: 'x.png' })) };
 		expect(readDeckList(extra)).toEqual(LIST);
+	});
+
+	it('태그는 덱을 읽은 답의 ETag와 같은 꼴만 받고, 틀리면 그 덱의 태그만 버린다', () => {
+		const tag = '"' + 'a'.repeat(64) + '"';
+		const [first, second] = LIST.decks;
+		expect(readDeckList({ decks: [{ ...first, tag }, second], unreadable: [] })).toEqual({ decks: [{ ...first, tag }, second], unreadable: [] });
+		for (const wrong of [null, 1, '', 'a'.repeat(64), 'W/' + tag, tag.toUpperCase(), tag + ' ']) {
+			const list = readDeckList({ decks: [{ ...first, tag: wrong }, { ...second, tag }], unreadable: [] });
+			expect(list?.decks, JSON.stringify(wrong)).toEqual([first, { ...second, tag }]);
+		}
 	});
 
 	it('구간 수가 없거나 정수가 아니거나 음수인 덱이 있으면 꼴이 틀린 것이다', () => {

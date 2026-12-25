@@ -2,6 +2,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { expect, type Browser, type Page } from '@playwright/test';
 import { copyExampleContent } from '../helpers/build.ts';
+import { pressDeckMenu } from '../helpers/deck-menu.ts';
 import { deckJson, putDeck } from '../helpers/decks.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
 import { axe, hydrated, hydratedNarrow } from '../helpers/hub-screen.ts';
@@ -10,7 +11,7 @@ import { button, DECK, detail, FOURTH, loaded, tabTo, test, tile, TITLE } from '
 import { cell, firstGrid, PAPER, readyStage, sources } from '../helpers/theme-e2e.ts';
 import { themeCss } from '../helpers/theme.ts';
 
-// 허브 화면의 접근성. 화면(덱 목록, 편집기, 장면, 참고, 애셋과 테마)과 연 상태(명령 팔레트, 단축키 표, 작업 공간 메뉴, 테마 오류 대화창, 좁은 폭의
+// 허브 화면의 접근성. 화면(덱 목록, 편집기, 장면, 참고, 애셋과 테마)과 연 상태(명령 팔레트, 단축키 표, 작업 공간 메뉴, 카드의 메뉴, 테마 오류 대화창, 좁은 폭의
 // 사이드바 시트)를 밝게·어둡게 연 뒤 axe 로 보고, impact 가 serious·critical 인 위반이 없어야 한다. 그보다 낮은 것은 시험의
 // 첨부(axe-*.json)에 남기기만 한다.
 // 화면은 공유 서버(예제 내용)로 본다. 테마 오류 대화창과 카드의 상태가 섞인 덱 목록은 예제 내용을 리포 밖에 복사해 고친 사본에
@@ -347,6 +348,16 @@ test('편집기와 애셋의 두 밝기에서 키보드로 연 대화창·메뉴
 				await expect(button(page, '되돌리기')).toBeDisabled();
 			});
 
+			await test.step(`카드의 메뉴를 연 덱 목록 · ${label}`, async () => {
+				await page.goto('/decks');
+				await hydrated(page);
+				await expectScheme(page, scheme);
+				await expect(pictureState(page, 'demo')).toHaveAttribute('data-picture', 'drawn', { timeout: WAIT });
+				await pressDeckMenu(page, '작은 규칙이 만드는 무늬');
+				await expect(page.getByRole('menuitem', { name: '삭제', exact: true })).toBeEnabled();
+				await expectNoSeriousViolations(page, 'decks-menu-' + scheme);
+			});
+
 			await test.step(`애셋 목록과 작업 공간 메뉴·명령 팔레트 · ${label}`, async () => {
 				await page.goto('/assets');
 				await hydrated(page);
@@ -362,7 +373,7 @@ test('편집기와 애셋의 두 밝기에서 키보드로 연 대화창·메뉴
 				await expect(menu).toBeFocused();
 				await page.keyboard.press('ControlOrMeta+k');
 				await expect(palette(page).getByRole('option', { name: '애셋', exact: true })).toBeVisible();
-				await expect(palette(page).getByRole('option', { name: /규칙 90의 반복무늬/ })).toBeVisible();
+				await expect(palette(page).getByRole('option', { name: /규칙 90의 반복무늬/ })).toBeVisible({ timeout: WAIT });
 				await expectNoSeriousViolations(page, 'assets-palette-' + scheme);
 				await page.keyboard.press('Escape');
 				await expect(menu).toBeFocused();
@@ -382,6 +393,36 @@ test('편집기와 애셋의 두 밝기에서 키보드로 연 대화창·메뉴
 				await expect(source).toBeVisible();
 				await page.keyboard.press('Escape');
 				await expect(extract).toBeFocused();
+			});
+		});
+	}
+});
+
+test('만든 비율이 다른 덱의 화면 맞춤과 덱 설정의 두 밝기에서 axe serious·critical 이 0 이다', async ({ browser, library }) => {
+	test.setTimeout(120_000);
+	const { root, git } = library.repo;
+	const deck: { canvas: object; type?: object; segments: { canvas?: object }[] } =
+		JSON.parse(await readFile(join(root, 'decks/demo/deck.json'), 'utf8'));
+	for (const segment of deck.segments) segment.canvas = deck.canvas;
+	deck.canvas = { w: 1280, h: 800 };
+	deck.type = { scale: 1.1 };
+	await putDeck(root, 'demo', JSON.stringify(deck, null, 2) + '\n');
+	await git('add', '-A');
+	await git('commit', '-qm', '만든 비율이 다른 덱');
+	const hub = await library.start();
+	for (const [scheme, label] of SCHEMES) {
+		await inContext(browser, hub.url, { scheme, viewport: WIDE }, async (page) => {
+			await test.step(`화면 맞춤과 덱 설정 · ${label}`, async () => {
+				await page.goto('/decks/demo/edit');
+				await hydrated(page);
+				await expectScheme(page, scheme);
+				await firstEditorScene(page);
+				await expect(page.locator('[data-segment-fit]').getByRole('radio', { name: '모양 그대로' })).toBeChecked();
+				await expectNoSeriousViolations(page, 'editor-segment-fit-' + scheme);
+				await page.locator('[data-inspector]').getByRole('radio', { name: '덱 설정', exact: true }).click();
+				await expect(page.locator('[data-ratio-fit]')).toBeVisible();
+				await expect(page.getByLabel('제목 글꼴')).toBeEnabled();
+				await expectNoSeriousViolations(page, 'editor-deck-settings-' + scheme);
 			});
 		});
 	}

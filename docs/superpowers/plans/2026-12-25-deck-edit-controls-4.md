@@ -49,7 +49,7 @@ export type DeckVersionJson = {
 	commit: string; tag: string;                     // 묶음의 마지막 커밋과 그 판의 태그(덱의 ETag와 같은 꼴)
 	at: number; from: number; count: number;         // 마지막과 처음 저장의 때(ms), 저장 횟수
 	kind: VersionKind;
-	difference: DeckDifference | null;               // 앞 묶음과 견준 것. 어느 쪽이든 JSON으로 읽을 수 없으면 null
+	difference: DeckDifference | null;               // 묶음이 시작하기 전의 판과 견준 것. 어느 쪽이든 JSON으로 읽을 수 없으면 null
 };
 // GET …/decks/<id>/history?before=<커밋>
 200 { versions: DeckVersionJson[]; more: string | null }     // 30묶음까지. more를 before로 보내면 그 앞을 잇는다
@@ -61,14 +61,15 @@ export type DeckVersionJson = {
 
 **결정.**
 - `content-landing`은 `deck-editing`을 import할 수 없다. 견주는 함수와 형식 판독기는 `ports.ts`로 받고 `compose.ts`와 `apps/cli/hub.ts`가 잇는다.
-- 읽는 명령은 `git log --raw --no-abbrev --no-renames --diff-merges=first-parent -z --format=… HEAD -- decks/<id>/deck.json`이다. `--first-parent`는 쓰지 않는다. 차례는 Git이 준 그대로 둔다.
-- 종류는 커밋 제목으로 가린다. 허브가 쓰는 제목은 `덱 <id> 저장`(뒤에 연산), `덱 <id> 생성`, `덱 <id> 복제 (원본 …)`, `덱 <원본> 구간 N개 이동 (받은 덱 …)`, 같은 꼴의 `이동 되돌리기`, `덱 <id> 삭제`, `덱 <id> 되돌리기`, `실험 작업 사본 저장`, `Merge …`다. 어느 것도 아니면 `other`다. 제목을 쓰는 곳과 읽는 곳이 같은 상수를 쓴다.
-- 부모가 둘인 커밋은 제목과 무관하게 `merge`다.
-- 같은 종류가 10분 안에 이어지면 한 묶음이다. `move`, `unmove`, `delete`, `undelete`, `merge`는 묶지 않는다. 앞 묶음과 달라진 것이 없는 묶음은 빼고 30묶음을 채운다.
+- 읽는 명령은 `git log --raw --no-abbrev --no-renames --diff-merges=separate --simplify-merges --date-order -z --format=… HEAD -- decks/<id>/deck.json`이다. `--first-parent`는 쓰지 않는다. 차례는 Git이 준 그대로 둔다. 충돌에서 한쪽을 버린 합치기도 목록에 있어야 맨 위의 판이 늘 지금의 덱이다. 첫 부모와의 차이만 보면 첫 부모 쪽을 남긴 합치기가 빠진다.
+- 종류는 커밋 제목으로 가린다. 허브가 쓰는 제목은 `덱 <id> 저장`(뒤에 연산), `덱 <id> 생성`, `덱 <id> 복제 (원본 …)`, `덱 <원본> 구간 N개 이동 (받은 덱 …)`, 같은 꼴의 `이동 되돌리기`, `덱 <id> 삭제`, `덱 <id> 삭제 되돌리기`, `실험 작업 사본 저장`, `매체 추가`, `실험 작업 사본 보관`, `Merge …`다. 어느 것도 아니면 `other`다. 제목을 쓰는 곳과 읽는 곳이 같은 상수를 쓴다.
+- 부모가 둘인 커밋은 제목과 무관하게 `merge`다. 줄인 이력에서는 덱을 바꾸지 않은 쪽의 부모가 빠지므로 `git rev-list --merges`로 따로 본다. 합치기는 버린 쪽의 덱과 견주고, 양쪽 모두와 다르면 첫 부모와 견준다.
+- 같은 종류의 저장이 바로 앞 커밋에서 이어지고 사이가 10분 이하면 한 묶음이다. 나란히 간 브랜치의 저장은 원문이 같아도 묶지 않는다. `move`, `unmove`, `delete`, `undelete`, `merge`는 묶지 않는다. 고쳤다가 되돌려 원문이 처음과 같아진 묶음은 빼고 30묶음을 채운다. 형식 판이나 줄 바꿈만 달라진 판은 차이가 빈 채로 남는다.
 - 지운 판(`delete`)은 `tag`가 빈 글이고 원문이 없다. 목록에는 남긴다.
 - 원문은 한 번의 `git cat-file --batch`로 읽는다. 저장 500번을 1초 안에 읽는지 잰다.
 - Git 저장소가 아닌 내용 폴더의 이력은 빈 목록이다.
-- 그림에서 `at`을 받으면 그 판의 덱을 지금의 장면 코드와 테마로 연다. 지금 읽을 수 없는 구간은 빼고 `dropped`에 id를 적는다. 나머지는 지금 그림과 같은 캐시를 쓰므로 바뀌지 않은 구간은 다시 찍지 않는다.
+- 그림에서 `at`을 받으면 그 판의 덱을 지금의 장면 코드와 테마로 연다. 지금 읽을 수 없는 구간은 빼고 `dropped`에 id를 적는다. id가 없는 구간은 빈 글로 적는다. 나머지는 지금 그림과 같은 캐시를 쓰므로 바뀌지 않은 구간은 다시 찍지 않는다.
+- 실험이 라이브를 따라잡다 충돌을 푸는 동안에도 지난 판의 그림은 연다. 목록은 다른 읽기처럼 503이다.
 
 - [ ] 단위 시험을 먼저 쓴다: 제목마다의 종류, 10분의 경계, 달라진 것이 없는 묶음, 30묶음의 이어 읽기, 읽을 수 없는 원문.
 - [ ] 통합 시험을 쓴다: 실험을 앞당겨 합친 뒤와 따라잡은 뒤에도 라이브의 저장이 모두 있다. 이동과 되돌리기가 두 덱의 이력에 있다. 조상이 아닌 커밋, 다른 덱의 커밋, 짧은 해시는 404다. 실험의 이력은 그 실험의 `HEAD`에서 읽는다. 읽는 동안 저장이 기다리지 않는다.

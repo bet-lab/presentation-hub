@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { expect, test, type Locator, type Page, type Request } from '@playwright/test';
 import sharp from 'sharp';
 import { copyExampleContent } from '../helpers/build.ts';
+import { deckMenu } from '../helpers/deck-menu.ts';
 import { putDeck } from '../helpers/decks.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
 
@@ -116,7 +117,7 @@ for (const form of ['카드', '표']) {
 		const item = form === '표' ? row(page, 'demo') : card(page, 'demo');
 		await expectDeckLinks(item, 'demo');
 		await expect(page.getByRole('button', { name: '새 덱' })).toBeDisabled();
-		await expect(item.getByRole('button', { name: DEMO_TITLE + ' 복제' })).toBeDisabled();
+		await expect(deckMenu(item, DEMO_TITLE)).toBeDisabled();
 		const title = item.getByTestId('deck-edit');
 		await expect(title).toHaveText(DEMO_TITLE);
 		await expect(title).toHaveAccessibleName(DEMO_TITLE);
@@ -481,7 +482,7 @@ test.describe('덱이 여럿인 목록', () => {
 		const warned = card(page, 'warned-deck');
 		await expect(warned.getByTestId('deck-warning-count')).toHaveText('경고 1');
 		await expect(warned.getByTestId('deck-issue')).toContainText('unknown-scene');
-		await expect(warned).toContainText('1280×800');
+		await expect(warned).toContainText('16:10');
 
 		await formItem(page, '표로 보기').click();
 		const brokenRow = row(page, 'broken-deck');

@@ -228,7 +228,11 @@ export function destination(lift: Lift, node: HTMLElement, point: { x: number; y
 	return lift.kind === 'insert' && node.hasAttribute('data-empty') ? 0 : null;
 }
 
-export type Pictures = { state: 'loading' | 'saving' | 'failed' } | { state: 'ready'; url(index: number): string };
+/** stale은 밖에서 덱이나 장면이 바뀌어 읽지 못한 것이다 */
+export type Pictures = { state: 'loading' | 'saving' } | { state: 'failed'; stale?: true } | { state: 'ready'; url(index: number): string };
+
+/** 그림과 정지 자리의 답이 밖에서 덱이나 장면이 바뀌었다는(409) 것이나 덱이 지워졌다는(404) 것인지 */
+export const isStale = ({ status }: Response): boolean => status === 409 || status === 404;
 
 /** 저장 중에는 서버의 같은 번호가 다른 구간일 수 있다. 세대와 덱 판을 대조하고 촬영 입력까지 고정한다. */
 export async function readPictures(
@@ -238,17 +242,20 @@ export async function readPictures(
 	if (!savedTag) return { state: 'saving' };
 	const api = deckUrl({ id: deck.id, ...(workspace === undefined ? {} : { workspace }) });
 	const failed = { state: 'failed' } as const;
+	const stale = { state: 'failed', stale: true } as const;
 	if (!api) return failed;
 	const path = api.slice('/api'.length);
 	const query = '?generation=' + encodeURIComponent(generation.id);
 	const options = { signal, cache: 'no-store' } as const;
 	try {
 		const response = await request(path + '/stops' + query, options);
-		if (!response.ok) return failed;
-		const input = readPositions(await response.json(), generation.id, count);
-		if (!input || signal.aborted) return failed;
+		if (isStale(response)) return stale;
+		const input = response.ok ? readPositions(await response.json(), generation.id, count) : null;
+		if (signal.aborted) return failed;
+		// 정지 자리를 읽지 못하거나 그 수가 다른 것도 밖에서 덱이 바뀐 까닭일 수 있어 판부터 본다
 		const file = await request(api, options);
-		if (!file.ok || file.headers.get('etag') !== savedTag) return failed;
+		if (isStale(file) || (file.ok && file.headers.get('etag') !== savedTag)) return stale;
+		if (!file.ok || !input) return failed;
 		const opened = openDeckText({ id: deck.id, text: await file.text() }, generation.sceneMetas);
 		if (signal.aborted || !opened.ok || formatDeck(opened.deck) !== formatDeck(deck)) return failed;
 		return { state: 'ready', url: (index) => path + '/thumbnails/' + index + query + '&comparison=' + input };
