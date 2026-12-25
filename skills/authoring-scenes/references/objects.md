@@ -63,7 +63,7 @@ useObjectAt((x, y) => {
 
 `x` and `y` are logical pixels from the top left of the scene. Return the frontmost visible thing in the last drawing, or `null`. `rect` holds the `x`, `y`, `width` and `height` of its visible outline in the same units.
 
-Answer only for the WebGL picture. The hub looks first at the text, shapes and 2D canvases in front of it. Give an HTML or SVG label that stands on a thing the same `data-object` and `data-object-id` as the thing. Otherwise a click on the label is sent as its text.
+Answer only for the WebGL picture. The hub looks first at the text, shapes and 2D canvases in front of it. It sends the line of the canvas element with your answer. When two WebGL canvases cover the same point it cannot tell which one drew the thing, so it leaves the line out. Give an HTML or SVG label that stands on a thing the same `data-object` and `data-object-id` as the thing. Otherwise a click on the label is sent as its text.
 
 ## Fix object-name findings
 
