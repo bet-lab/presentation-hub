@@ -8,7 +8,7 @@ export type DeckDifference = { added: string[]; removed: string[]; changed: stri
 
 /** 덱 파일의 차례와 확인 창에 적는 이름 */
 const SETTINGS = new Map<DeckSetting, string>([
-	['title', '덱 제목'], ['canvas', '캔버스'], ['theme', '테마'], ['derivedFrom', '원본 덱'],
+	['title', '덱 제목'], ['canvas', '화면 비율'], ['theme', '테마'], ['derivedFrom', '원본 덱'],
 	['pageFrame', '쪽 번호와 출처 표시'], ['type', '덱 전체 글자']
 ]);
 const LINES = 5;

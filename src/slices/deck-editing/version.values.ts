@@ -42,6 +42,10 @@ export class SceneVersion {
 		return typeof raw === 'number' && Number.isSafeInteger(raw) && raw >= 1 ? new SceneVersion(raw) : new InvalidValue();
 	}
 
+	equals(other: SceneVersion): boolean {
+		return this.value === other.value;
+	}
+
 	isNewerThan(other: SceneVersion): boolean {
 		return this.value > other.value;
 	}

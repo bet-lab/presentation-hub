@@ -47,6 +47,8 @@ export function createEditorSession(options: Options) {
 	let revision = 0;
 	let confirming = false;
 	const drafts = new Set<symbol>();
+	/** 저장이 끝나기를 기다리는 곳. 저장 상태가 바뀔 때마다 다시 본다. */
+	const waiting = new Set<() => void>();
 	const past: (PreviewTargetJson | null)[] = [];
 	const future: (PreviewTargetJson | null)[] = [];
 
@@ -77,6 +79,7 @@ export function createEditorSession(options: Options) {
 				if (history && target && !temporary) bridge?.show({ ...history.deck }, target);
 			}
 			if (!confirming) publish();
+			for (const look of waiting) look();
 		}
 	});
 
@@ -178,8 +181,9 @@ export function createEditorSession(options: Options) {
 		history = result.history;
 		warnings = result.warnings;
 		const landed = landing(deck, next, index);
-		// 고른 자리를 두고 새 구간만 넣었으면 편집하던 것은 그대로다. 열어 둔 설정 창과 확인 중인 파일이 이어진다.
-		show(landed, focus, kind === 'duplicate' && sameTarget(landed, target));
+		// 새 구간만 넣었거나 비율과 맞춤만 바꿨고 고른 자리가 같으면 편집하던 것은 그대로다. 열어 둔 설정 창과 확인 중인 파일이 이어진다.
+		const beside = kind === 'duplicate' || kind === 'setCanvas' || kind === 'setFit';
+		show(landed, focus, beside && sameTarget(landed, target));
 		return true;
 	}
 
@@ -201,6 +205,21 @@ export function createEditorSession(options: Options) {
 			const result = await media.select(file, signal);
 			if (closed || signal?.aborted || selected !== revision) return { ok: false, message: '파일 선택을 취소했습니다.' };
 			return result;
+		},
+		saved(signal) {
+			return new Promise((resolve) => {
+				const look = () => {
+					const done = saving.savedTag !== null;
+					if (!done && !closed && !signal.aborted && save.writable && !save.error && save.conflict === null) return;
+					waiting.delete(look);
+					signal.removeEventListener('abort', look);
+					resolve(done && !closed && !signal.aborted);
+				};
+				waiting.add(look);
+				signal.addEventListener('abort', look);
+				void saving.flush();
+				look();
+			});
 		},
 		select(wanted, focus) {
 			if (!history || closed || !history.deck.segments.some((row) => row.id === wanted.segment)) return;
@@ -305,6 +324,7 @@ export function createEditorSession(options: Options) {
 			disconnect();
 			saving.dispose();
 			media.dispose();
+			for (const look of waiting) look();
 		}
 	};
 }

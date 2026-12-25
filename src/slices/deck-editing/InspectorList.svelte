@@ -5,6 +5,7 @@
 	import InspectorChoice from './InspectorChoice.svelte';
 	import InspectorMedia from './InspectorMedia.svelte';
 	import { fieldName, initialValue, itemName, mediaKind, sameItem, type Change, type InspectorContext } from './inspector.client.ts';
+	import type { ItemShift } from './edit.client.ts';
 	import type { JsonValue } from './format.wire.ts';
 	import type { FieldJson } from './ports.ts';
 
@@ -39,13 +40,13 @@
 		adding = false;
 		return '';
 	}
-	function write(next: JsonValue[], at: number) {
-		issue = change(next);
+	function write(next: JsonValue[], at: number, shift: ItemShift) {
+		issue = change(next, false, shift);
 		if (!issue) choose(Math.min(at, next.length - 1));
 		return issue;
 	}
 	function append(value: JsonValue) {
-		return write([...items, value], items.length);
+		return write([...items, value], items.length, { insert: items.length });
 	}
 	function move(to: number, preview = false) {
 		if (!view.writable || to < 0 || to >= items.length) return;
@@ -53,8 +54,9 @@
 		const next = [...items];
 		next.splice(index, 1);
 		next.splice(to, 0, items[index]);
-		if (preview) issue = change(next, true);
-		else write(next, to);
+		const shift: ItemShift = { move: [index, to] };
+		if (preview) issue = change(next, true, shift);
+		else write(next, to, shift);
 	}
 	function cancel() {
 		if (moving) actions.cancel();
@@ -101,7 +103,7 @@
 		<Button size="sm" variant="outline" disabled={!view.writable} aria-describedby={!items.length && description ? id : undefined}
 			onclick={() => field.kind === 'media' ? adding = !adding : append(initialValue(field, examples))}>{adding ? '취소' : '추가'}</Button>
 		<Button size="sm" variant="ghost" disabled={!view.writable || index < 0}
-			onclick={() => write(items.filter((_, i) => index !== i), index)}>삭제</Button>
+			onclick={() => write(items.filter((_, i) => index !== i), index, { remove: index })}>삭제</Button>
 	</div>
 	{#if moving && drag}
 		<span role="status">위아래 방향키로 옮기고 Space로 놓으세요. {drag.to + 1}번째 자리</span>

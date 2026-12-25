@@ -1,14 +1,16 @@
-import { applyEdit, type EditJson } from './edit.client.ts';
+import { applyEdit, type EditJson, type ItemShift } from './edit.client.ts';
 import type { BoxPick, EditorPart, EditorView } from './editor.client.ts';
 import type { JsonObject, JsonValue } from './format.wire.ts';
 import type { InspectorAsset, InspectorLibrary } from './inspector.wire.ts';
+import { pointerOf } from './overlay.values.ts';
 import type { FieldJson } from './ports.ts';
 import { isJsonObject } from './props.values.ts';
 
 export type FieldPath = (string | number)[];
 export type Option = { value: string; label: string };
 export type InspectorContext = EditorPart & { library: InspectorLibrary | null; picked: BoxPick | null; pick(index: number): void };
-export type Change = (value: JsonValue, preview?: boolean) => string;
+/** shift는 목록 칸에서 끼우거나 빼거나 옮긴 항목이다. 덧씌운 값이 그 항목을 따라간다 */
+export type Change = (value: JsonValue, preview?: boolean, shift?: ItemShift) => string;
 export type MediaKind = 'image' | 'video' | 'either';
 
 export function sameSelection(start: EditorView, current: EditorView) {
@@ -52,7 +54,7 @@ function replace(value: JsonValue, [head, ...rest]: FieldPath, next: JsonValue):
 	return value;
 }
 
-export function changeProp(part: EditorPart, path: FieldPath, value: JsonValue, preview = false) {
+export function changeProp(part: EditorPart, path: FieldPath, value: JsonValue, preview = false, shift?: ItemShift) {
 	const current = part.actions.current();
 	const segment = current.segment;
 	if (!segment || !sameSelection(part.view, current) || propAt(segment.props, path) === undefined) {
@@ -60,7 +62,7 @@ export function changeProp(part: EditorPart, path: FieldPath, value: JsonValue, 
 	}
 	const props = replace(segment.props, path, value);
 	if (!isJsonObject(props)) return '장면의 내용을 확인하세요.';
-	return submit(part, { kind: 'setProps', id: segment.id, props }, preview);
+	return submit(part, { kind: 'setProps', id: segment.id, props, ...(shift && { list: { at: pointerOf(path), ...shift } }) }, preview);
 }
 
 export function beatNotes(view: EditorView, index: number, notes: string): EditJson | null {
