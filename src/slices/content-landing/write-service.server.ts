@@ -9,7 +9,7 @@ import { experimentDisabled, experimentRequest, experimentUnknown } from './expe
 import { createAuthoringTurns, type AuthoringJob } from './experiment-authoring.server.ts';
 import { createExperimentService, type ExperimentPorts } from './experiment-service.server.ts';
 import { commandVersion, createLanding, landDisabled, landRequest, landUnknown, type LandingPorts } from './land-service.server.ts';
-import { syncMain } from './sync-flow.server.ts';
+import { remoteAnswers, syncMain } from './sync-flow.server.ts';
 import { openSyncHistory, unsafeHistory, type SyncHistory } from './sync-history.server.ts';
 import { createSyncSchedule, type SyncSchedule } from './sync-schedule.server.ts';
 import { createSyncStatus } from './sync-status.server.ts';
@@ -139,11 +139,20 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		}
 	}).catch(() => undefined);
 
+	/** 원격이 답하는지는 쓰기 차례를 잡기 전에 묻는다. 원격을 열지 않을 회차는 묻지 않는다. */
+	const run = async () => {
+		const opened = await openingWriter;
+		const remote = ports.sync?.remote;
+		const asks = opened && remote && publication && history?.current();
+		return synchronize(asks ? !await remoteAnswers({ live: opened.writer, remote }) : false);
+	};
+
 	/** 큐가 회차 하나를 소유한다. 원격 반영이 게시를 마치지 못하면 일반 쓰기와 같은 복구 슬롯에 남긴다. */
-	const run = () => authorized(async (tx, live) => {
+	const synchronize = (silent: boolean) => authorized(async (tx, live) => {
 		if (!ports.sync?.remote || !publication || (await tx.recover()).problem !== null) return null;
 		if (!history?.current()) return unsafeHistory;
 		const result = await syncMain({ live, remote: ports.sync.remote }, {
+			silent,
 			media: ports.sync.media,
 			landing: { ...publication, tx },
 			interrupted: landing.interruptedLand,
