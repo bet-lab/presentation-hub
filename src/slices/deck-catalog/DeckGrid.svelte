@@ -1,7 +1,7 @@
 <!--
 	덱 목록의 카드 격자. 카드는 뜬 상자가 아니라 1px 선으로 가른 칸이고, 가장 좁은 폭은 theme.css 의 --spacing-card 이며 폭이 늘면
 	열이 는다. 카드 위쪽은 그림 자리(캔버스 바탕 위의 16:9 무대 틀)이고 덱 id 로 찾는다(data-deck-picture). 그림 자리와 제목을
-	고르면 편집 화면이 열린다. 그림 자리를 덮는 링크는 키보드와 읽기 프로그램에서 빠져, 카드마다 제목 링크 하나만 보인다.
+	고르면 편집 화면이 열린다. 제목은 카드의 폭을 다 쓰고 두 줄까지 보인다. 그림 자리를 덮는 링크는 키보드와 읽기 프로그램에서 빠져, 카드마다 제목 링크 하나만 보인다.
 	읽지 못한 덱의 카드는 지어낸 값 없이 id 와 읽은 쪽이 돌려준 규칙 이름·글만 보이고, 발표 링크가 없다.
 	그림 자리가 처음 보이면 덱의 첫 정지 자리를 청한다. 덱의 입력이 바뀌면 그림만 교체하고 제목의 초점은 지킨다.
 -->
@@ -62,17 +62,16 @@
 					/>
 					<DeckEditLink {deck} {workspace} picture />
 				</div>
-				<div class="flex min-w-0 flex-col gap-1 px-pane py-2">
-					<div class="flex min-w-0 items-center gap-2">
+				<div class="flex min-w-0 flex-1 flex-col gap-1 px-pane py-2">
+					<div class="flex min-w-0 items-start gap-2">
 						<DeckEditLink {deck} {workspace} />
 						{#if deck.warnings.length > 0}
-							<span class="inline-flex shrink-0 items-center gap-1 text-2xs font-medium text-warning tabular-nums" data-testid="deck-warning-count">
+							<span class="inline-flex h-lh shrink-0 items-center gap-1 text-2xs font-medium text-warning tabular-nums" data-testid="deck-warning-count">
 								<TriangleAlertIcon class="size-3.5" aria-hidden="true" />
 								<span class="sr-only">경고</span>
 								{deck.warnings.length}
 							</span>
 						{/if}
-						<DeckActions id={deck.id} tag={deck.tag} {name} {presentUrl} {duplicate} {remove} />
 					</div>
 					{#if deck.bake}
 						<BakeStatus id={deck.id} {name} bake={deck.bake} />
@@ -81,14 +80,18 @@
 						<p class="min-w-0 flex-1 truncate font-mono" title={deck.id}>{deck.id}</p>
 						{#if deck.edited !== undefined}<EditedAt at={deck.edited} />{/if}
 					</div>
-					<p class="flex min-w-0 flex-wrap items-center gap-x-3 text-2xs text-muted-foreground">
-						<span class="tabular-nums">{canvasText(deck.canvas)}</span>
-						<span class="min-w-0 truncate font-mono" title={deck.theme}>{deck.theme}</span>
-						<span class="tabular-nums">구간 {deck.segmentCount}개</span>
-					</p>
 					{#if deck.warnings.length > 0}
 						<IssueLines issues={deck.warnings} tone="warning" />
 					{/if}
+					<!-- 제목이 한 줄인 카드와 두 줄인 카드가 한 줄에 서도 단추의 자리는 같다 -->
+					<div class="mt-auto flex min-w-0 items-center gap-2">
+						<p class="flex min-w-0 flex-1 items-center gap-x-3 text-2xs text-muted-foreground">
+							<span class="shrink-0 tabular-nums">{canvasText(deck.canvas)}</span>
+							<span class="min-w-0 truncate font-mono" title={deck.theme}>{deck.theme}</span>
+							<span class="shrink-0 tabular-nums">구간 {deck.segmentCount}개</span>
+						</p>
+						<DeckActions id={deck.id} tag={deck.tag} {name} {presentUrl} {duplicate} {remove} />
+					</div>
 				</div>
 			</li>
 		{/each}

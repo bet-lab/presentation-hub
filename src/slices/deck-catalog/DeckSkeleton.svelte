@@ -58,14 +58,14 @@
 						<div class="border-b bg-canvas p-pane">
 							<Skeleton class="aspect-video w-full rounded-none bg-muted-foreground/10 ring-1 ring-stage-line" />
 						</div>
-						<!-- 글 자리는 카드의 글(제목, 라이브의 판정, id, 덧붙인 값)과 같은 줄 높이와 간격으로 잡고, 막대는 줄 가운데에 둔다. 제목 줄은 옆에 놓인 작은 단추만큼 높다 -->
+						<!-- 글 자리는 카드의 글(제목, 라이브의 판정, id, 덧붙인 값)과 같은 줄 높이와 간격으로 잡고, 막대는 줄 가운데에 둔다. 맨 아래 줄은 옆에 놓인 단추만큼 높다 -->
 						<div class="flex min-w-0 flex-col gap-1 px-pane py-2">
-							<div class="flex h-6 items-center"><Skeleton class="h-3 w-3/5" /></div>
+							<div class="flex h-lh items-center"><Skeleton class="h-3 w-3/5" /></div>
 							{#if live}
 								<div class="flex h-lh items-center text-2xs"><Skeleton class="h-2.5 w-12" /></div>
 							{/if}
 							<div class="flex h-lh items-center text-2xs"><Skeleton class="h-2.5 w-2/5" /></div>
-							<div class="flex h-lh items-center text-2xs"><Skeleton class="h-2.5 w-4/5" /></div>
+							<div class="flex h-6 items-center [@media(hover:none)]:h-11"><Skeleton class="h-2.5 w-3/5" /></div>
 						</div>
 					</li>
 				{/each}

@@ -18,5 +18,5 @@
 	aria-hidden={picture ? 'true' : undefined}
 	title={picture ? undefined : name}
 	aria-describedby={!picture && deck.bake ? 'bake-' + deck.id : undefined}
-	class={picture ? 'absolute inset-0' : '-mx-1 block min-w-0 flex-1 truncate rounded-xs px-1 font-medium underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring'}
+	class={picture ? 'absolute inset-0' : '-mx-1 line-clamp-2 min-w-0 flex-1 rounded-xs px-1 text-pretty wrap-anywhere font-medium underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring'}
 	data-testid={picture ? undefined : 'deck-edit'}>{picture ? '' : name}</a>

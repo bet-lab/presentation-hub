@@ -366,6 +366,32 @@ test('검색 결과가 없으면 그렇게 적는다', async ({ page }) => {
 	await expect(page.getByRole('table')).toHaveCount(0);
 });
 
+test('제목이 길어도 두 줄까지 다 보여 앞부분이 같은 두 덱을 가려낸다', async ({ page }) => {
+	const titles = ['세포 자동자로 배우는 단순한 규칙과 복잡한 무늬: 봄 학기 첫 시간', '세포 자동자로 배우는 단순한 규칙과 복잡한 무늬: 가을 학기 첫 시간'];
+	await page.route('**/decks.json', async (route) => {
+		const response = await route.fetch();
+		const list = (await response.json()) as { decks: { id: string }[] };
+		const demo = list.decks.find((deck) => deck.id === 'demo');
+		await route.fulfill({ response, json: { ...list, decks: [demo, ...titles.map((title, at) => ({ ...demo, id: `lecture-${at}`, title }))] } });
+	});
+	await page.setViewportSize(WIDE);
+	await openDecks(page, '/decks', 'demo');
+	for (const form of ['카드로 보기', '표로 보기'] as const) {
+		await formItem(page, form).click();
+		for (const title of titles) {
+			const link = page.getByRole('link', { name: title, exact: true });
+			await expect(link).toBeVisible();
+			const hidden = await link.evaluate((el) => ({ wide: el.scrollWidth - el.clientWidth, tall: el.scrollHeight - el.clientHeight }));
+			expect(hidden, `${form}에서 가려진 ${title}`).toEqual({ wide: 0, tall: 0 });
+		}
+	}
+	// 제목이 한 줄인 카드와 두 줄인 카드가 나란히 서도 단추의 높이는 같다
+	await formItem(page, '카드로 보기').click();
+	const tops = await page.getByTestId('deck-present').evaluateAll((links) => links.map((link) => link.getBoundingClientRect().top));
+	expect(tops).toHaveLength(3);
+	expect(Math.max(...tops) - Math.min(...tops)).toBeLessThanOrEqual(1);
+});
+
 test('390px 폭에서 덱 목록이 가로로 넘치지 않는다', async ({ browser, baseURL }) => {
 	const context = await browser.newContext({ baseURL, viewport: NARROW });
 	try {
