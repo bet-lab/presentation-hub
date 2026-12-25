@@ -568,6 +568,28 @@ test('아주 빠르게 두 번 눌러도 누른 글에 머물고, 곧바로 다�
 	await expect(name).toContainText('묶음 · ');
 });
 
+test('폭 손잡이와 단 경계에서 위아래 화살표는 값도 멈춤점도 바꾸지 않는다', async ({ page, controls }) => {
+	await controls.open((deck) => {
+		const own = deck.segments.find(({ id }) => id === 'rule-30');
+		if (!own) throw new Error('두 단 구간이 없다');
+		deck.segments = [{ ...own, adjust: [{ at: '1/2', tag: 'div', of: 1, cols: [2, 1] }] }];
+	});
+	await select(page, 'rule-30');
+	await pick(page, POINT);
+	const stop = await page.locator('[data-editor-stage] iframe').getAttribute('data-drawn-stop');
+	for (const handle of ['[data-column-split]', '[data-element-grip]']) {
+		for (const key of ['ArrowUp', 'ArrowDown', 'Shift+ArrowUp']) await page.locator(handle).press(key);
+		await page.waitForTimeout(700);
+		await controls.unchanged();
+		await expect(page.locator(handle)).toBeFocused();
+	}
+	await expect(page.locator('[data-editor-stage] iframe')).toHaveAttribute('data-drawn-stop', stop ?? '');
+	await controls.save('setAdjust', () => page.locator('[data-column-split]').press('ArrowLeft'), (_, deck) => {
+		expect(adjust(deck)?.[0]?.cols).toEqual([65.7, 34.3]);
+		return Promise.resolve();
+	});
+});
+
 test.describe('손가락으로 쓰는 좁은 화면', () => {
 	test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 

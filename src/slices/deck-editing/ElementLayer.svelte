@@ -176,7 +176,8 @@
 				const kind = kindOf(event.target);
 				// 단은 경계의 자리가 아니라 비율로 옮긴다. 한 번이 1%다
 				const unit = kind === 'columns' && columns ? (columns.widths[0] + columns.widths[1]) / 100 : 1;
-				tool.nudge(kind, x * step * unit, y * step);
+				// 폭과 단 경계는 가로로만 움직인다. 위아래 화살표는 받아서 버린다
+				if (kind === 'move' || x) tool.nudge(kind, x * step * unit, y * step);
 			} else if (!arrow) return;
 			event.preventDefault();
 			event.stopPropagation();
