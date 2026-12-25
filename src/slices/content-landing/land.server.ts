@@ -68,7 +68,7 @@ async function land<C extends { commit: string }>(
 	root: string, expected: string, source: string, ports: LandPorts<C>, detailed = false
 ): Promise<LandReport> {
 	const merged = await mergeCommits({ root, ours: expected, theirs: source });
-	const report = { expected, head: expected, source, paths: [], ...merged };
+	const report = { ...merged, expected, head: expected, source, paths: [] };
 	const commit = merged.commit;
 	if (commit === null || commit === expected) return report;
 	let refusal: unknown;

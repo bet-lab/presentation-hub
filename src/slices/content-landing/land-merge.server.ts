@@ -7,8 +7,9 @@ import { promisify } from 'node:util';
 
 const run = promisify(execFile);
 
-/** ref나 파일은 바꾸지 않는다. 성공의 commit은 기존 조상 관계에 따라 입력 중 하나일 수도 있다. */
-export type MergeReport = { commit: string; problem: null } | { commit: null; problem: 'invalid' | 'unrelated' | 'merge' };
+/** ref나 파일은 바꾸지 않는다. 성공의 commit은 기존 조상 관계에 따라 입력 중 하나일 수도 있다. paths는 충돌한 파일이다. */
+export type MergeReport = { commit: string; problem: null } | { commit: null; problem: 'invalid' | 'unrelated' } |
+	{ commit: null; problem: 'merge'; paths: string[] };
 
 /** 호스트의 Git 환경, 사용자 설정과 원격 전송을 물려받지 않는다. 허용하지 않은 종료와 신호는 예외다. */
 function repository(cwd: string, objects?: string) {
@@ -48,17 +49,19 @@ export async function readExperiment(root: string, branch: string): Promise<stri
 /** 격리 저장소에서 실행하는 명령이다. 이 저장소에는 이름으로 풀 실험 브랜치가 없다. */
 type Git = ReturnType<typeof repository>;
 
-/** 2.36부터 쓸 수 있는 분리된 작업 트리 병합으로 대체한다. 지원되는 명령의 실패를 다시 시도하지 않는다. */
-async function mergeTree(git: Git, ours: string, theirs: string): Promise<string | null> {
+/** 2.36부터 쓸 수 있는 분리된 작업 트리 병합으로 대체한다. 지원되는 명령의 실패를 다시 시도하지 않는다. 충돌하면 그 파일의 이름을 준다. */
+async function mergeTree(git: Git, ours: string, theirs: string): Promise<string | string[]> {
 	const help = await git(['merge-tree', '-h'], [129]);
 	if ((help.out + help.err).includes('--write-tree')) {
-		const merged = await git(['merge-tree', '--write-tree', ours, theirs], [1]);
-		return merged.exit === 0 ? merged.out.split('\n')[0] : null;
+		const merged = await git(['merge-tree', '--write-tree', '-z', '--name-only', '--no-messages', ours, theirs], [1]);
+		const [tree, ...paths] = merged.out.split('\0').slice(0, -1);
+		return merged.exit === 0 ? tree : paths;
 	}
 	await git(['checkout', '--quiet', '--detach', ours]);
 	const merged = await git(['merge', '--no-ff', '--no-commit', '--no-edit', theirs], [1]);
 	if (merged.exit === 0) return (await git(['write-tree'])).out;
-	if ((await git(['ls-files', '--unmerged', '-z'])).out !== '') return null;
+	const unmerged = (await git(['ls-files', '--unmerged', '-z'])).out.split('\0').slice(0, -1);
+	if (unmerged.length) return [...new Set(unmerged.map((line) => line.slice(line.indexOf('\t') + 1)))];
 	throw new Error('격리한 작업 트리에서 Git 병합을 마치지 못했다.');
 }
 
@@ -91,7 +94,7 @@ export async function mergeCommits({ root, ours, theirs }: { root: string; ours:
 		if (base.out === theirs) return { commit: ours, problem: null };
 		if (base.out === ours) return { commit: theirs, problem: null };
 		const tree = await mergeTree(git, ours, theirs);
-		if (tree === null) return { commit: null, problem: 'merge' };
+		if (typeof tree !== 'string') return { commit: null, problem: 'merge', paths: tree };
 		if (!oid.test(tree)) throw new Error('Git 병합 트리를 읽지 못했다.');
 		const commit = (await git(['commit-tree', tree, '-p', ours, '-p', theirs, '-m', 'Merge content changes'])).out;
 		if (!oid.test(commit)) throw new Error('Git 병합 커밋을 읽지 못했다.');
