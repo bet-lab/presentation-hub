@@ -77,6 +77,48 @@ it.each(['git', 'folder'] as const)('서로의 매체를 가진 두 허브가 �
 	expect(await readFile(deviceFile(second, mine.object))).toEqual(mine.bytes);
 });
 
+it.each([
+	['아직 보내지 않은 커밋에 100 MiB를 넘는 매체가 있어도', 'oversize', { ...picture(1).object, size: MEDIA_FILE_LIMIT + 1 }, null],
+	['기기의 파일 하나가 기록과 달라도', 'transfer', picture(33).object, Buffer.alloc(picture(33).bytes.length, 65)]
+] as const)('%s 다른 허브가 기다리는 매체는 올린다', async (_, problem, object, bytes) => {
+	const { open, first, second, a, b } = await syncService('git');
+	const [mine, theirs] = [picture(31), picture(32)];
+	await placeOn(first, mine);
+	await register(first, a, mine.object);
+	await a('push', '-q', 'origin', 'main');
+	await b('pull', '-q', 'origin', 'main');
+	await placeOn(second, theirs);
+	const tip = await register(second, b, theirs.object);
+	await b('push', '-q', 'origin', 'main');
+	if (bytes) await placeOn(first, { bytes, object });
+	await register(first, a, object);
+	const [one, two] = [open(), open({}, undefined, second)];
+	expect(await one.run()).toMatchObject({ state: 'stopped', stage: 'download', problem: 'absent', retry: 'next' });
+	expect(await two.run()).toMatchObject({ state: 'synced', head: tip });
+	expect(await readFile(deviceFile(second, mine.object))).toEqual(mine.bytes);
+	// 받을 것을 다 받은 뒤에도 자기 커밋은 그 매체 때문에 보내지 못한다. 그사이 원격 main에 더해진 것도 올린다.
+	const again = picture(34);
+	await placeOn(first, again);
+	await register(second, b, again.object);
+	await b('push', '-q', 'origin', 'main');
+	expect(await one.run()).toMatchObject({ state: 'unpublished', stage: 'upload', problem, retry: 'next' });
+	expect(await two.run()).toMatchObject({ state: 'synced' });
+	expect(await readFile(deviceFile(second, again.object))).toEqual(again.bytes);
+});
+
+it('다른 허브가 100 MiB를 넘는 매체를 뺀 커밋을 받으면 그 회차에서 바로 풀린다', async () => {
+	const { open, first, second, a, b, head } = await syncService('git');
+	const { sha256 } = picture(1).object;
+	await register(first, a, { ...picture(1).object, size: MEDIA_FILE_LIMIT + 1 });
+	await a('push', '-q', 'origin', 'main');
+	await b('pull', '-q', 'origin', 'main');
+	await rm(join(second, 'media/meta', sha256.slice(0, 2)), { recursive: true });
+	await b('commit', '-qam', '큰 매체를 뺀다');
+	await b('push', '-q', 'origin', 'main');
+	expect(await open().run()).toMatchObject({ state: 'synced', head: (await b('rev-parse', 'HEAD')).trim() });
+	expect(await head()).toBe((await b('rev-parse', 'HEAD')).trim());
+});
+
 it('원격 main에 이미 100 MiB를 넘는 매체가 등록돼 있어도, 그 매체를 뺀 커밋을 반영하면 다시 올린다', async () => {
 	const { open, first, a, bare, head } = await syncService('git');
 	const bytes = Buffer.alloc(MEDIA_FILE_LIMIT + 1);
@@ -129,6 +171,84 @@ it('첫 매체를 올리는 사이에 넣은 둘째 매체도 쓰기 차례를 �
 	two.release.resolve();
 	expect(await round).toMatchObject({ state: 'synced', head: tip });
 	expect((await bare('for-each-ref', 'refs/hub')).trim().split('\n')).toHaveLength(2);
+}, 60_000);
+
+it('매체를 올리는 사이에 다른 허브가 보낸 새 매체도 쓰기 차례를 비운 채 받는다', async () => {
+	const { open, ports, first, second, a, b } = await syncService('git');
+	const [early, late] = [picture(51), picture(52)];
+	await placeOn(first, early);
+	await register(first, a, early.object);
+	const { media } = ports();
+	const gate = () => ({ started: Promise.withResolvers<void>(), release: Promise.withResolvers<void>() });
+	const [up, down] = [gate(), gate()];
+	onTestFinished(() => { for (const { release } of [up, down]) release.resolve(); });
+	const server = open({ media: {
+		...media,
+		upload: async (objects) => {
+			up.started.resolve();
+			await up.release.promise;
+			await media.upload(objects);
+		},
+		download: async (objects) => {
+			if (objects.some(({ sha256 }) => sha256 === late.object.sha256)) {
+				down.started.resolve();
+				await down.release.promise;
+			}
+			await media.download(objects);
+		}
+	} });
+	const round = server.run();
+	await up.started.promise;
+	await placeOn(second, late);
+	const theirs = await register(second, b, late.object);
+	await ports(second).media.upload([late.object]);
+	await b('push', '-q', 'origin', 'main');
+	up.release.resolve();
+	await down.started.promise;
+	const saved = server.experiment(post({ action: 'try', name: 'meanwhile' })).then(({ status }) => status);
+	const waited = new Promise((resolve) => { setTimeout(resolve, 20_000, '저장이 회차를 기다린다'); });
+	expect(await Promise.race([saved, waited])).toBe(200);
+	down.release.resolve();
+	expect(await round).toMatchObject({ state: 'synced' });
+	expect((await a('merge-base', theirs, 'HEAD')).trim()).toBe(theirs);
+	expect(await readFile(deviceFile(first, late.object))).toEqual(late.bytes);
+}, 60_000);
+
+it('이 기기에만 있는 원격 main의 매체는 쓰기 차례를 잡기 전에 올려 둔다', async () => {
+	const { open, ports, first, second, b, bare } = await syncService('git');
+	const drawing = picture(61);
+	await placeOn(first, drawing);
+	const tip = await register(second, b, drawing.object);
+	await b('push', '-q', 'origin', 'main');
+	const { media } = ports();
+	const landed: string[] = [];
+	const server = open({ media: { ...media, upload: async (objects) => {
+		if (objects.length) landed.push((await bare('for-each-ref', '--format=%(refname:lstrip=3)', 'refs/hub')).trim());
+		await media.upload(objects);
+	} } });
+	expect(await server.run()).toMatchObject({ state: 'synced', head: tip });
+	// 매체를 반영한 뒤의 올리기는 차례 안에서 한 번뿐이고, 그때는 이미 원격에 있다.
+	expect(landed).toEqual([drawing.object.sha256]);
+});
+
+it('올릴 때마다 새 매체가 저장돼도 세 번까지만 다시 나르고 회차를 끝낸다', async () => {
+	const { open, ports, first, a, bare } = await syncService('git');
+	const { media } = ports();
+	const commits: string[] = [];
+	const save = async () => {
+		const drawing = picture(70 + commits.length);
+		await placeOn(first, drawing);
+		commits.push(await register(first, a, drawing.object));
+	};
+	await save();
+	const server = open({ media: { ...media, upload: async (objects) => {
+		if (commits.length < 9) await save();
+		await media.upload(objects);
+	} } });
+	expect(await server.run()).toMatchObject({ state: 'unpublished', stage: 'push', problem: 'changed', retry: 'next' });
+	// 처음과 다시 나르기 세 번에 하나씩, 마지막 차례 안에서 하나를 더 저장했다. 보낸 것은 그 직전까지다.
+	expect(commits).toHaveLength(5);
+	expect((await bare('rev-parse', 'main')).trim()).toBe(commits[3]);
 }, 60_000);
 
 it.each(['download', 'upload'] as const)('%s가 오래 걸려도 저장과 조회는 기다리지 않고, 그사이에 넣은 매체까지 같은 회차가 올린다', async (direction) => {

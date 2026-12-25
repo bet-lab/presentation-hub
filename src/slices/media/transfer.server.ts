@@ -1,4 +1,6 @@
-import { checkedBytes, consume, storeObject, type MediaObjectJson, type MediaStore } from './store.server.ts';
+import {
+	checkedBytes, consume, MediaStoreUnavailable, MediaTooLarge, storeObject, type MediaObjectJson, type MediaStore
+} from './store.server.ts';
 
 /**
  * 저장소의 연산은 넷 그대로다. 앞서 확인한 매체를 아는 저장소는 이번 계획에서 아직 볼 것만 골라 준다. 연결 한 번에 여러 매체를
@@ -61,16 +63,52 @@ export function downloadMedia(objects: readonly MediaObjectJson[], { device, rem
 	return transfer(objects, remote, device);
 }
 
-/** 올리기와 실험 공유 때 같은 커밋을 push하기 전에 호출한다. */
-export function uploadMedia(objects: readonly MediaObjectJson[], { device, remote }: Stores): Promise<void> {
-	return transfer(objects, device, remote);
+/** 끝까지 읽어 메타와 대조했을 때 없거나 어긋나는 것의 해시다. 앞서 읽은 뒤로 바뀌지 않은 파일은 다시 읽지 않는다. */
+export async function brokenMedia(objects: readonly MediaObjectJson[], store: Store): Promise<ReadonlySet<string>> {
+	const all = unique(objects);
+	const broken = new Set<string>();
+	for (const object of store.unchecked ? await store.unchecked(all) : all) {
+		try {
+			await consume(checkedBytes(object, store.get(object)));
+		} catch (error) {
+			if (error instanceof MediaStoreUnavailable) throw error;
+			broken.add(object.sha256);
+		}
+	}
+	return broken;
 }
 
-/** 목록 가운데 이 기기가 가졌고 저장소가 받는 크기인 것만 올린다. 나머지는 알리지 않고 건너뛴다. */
-export async function offerMedia(objects: readonly MediaObjectJson[], { device, remote }: Stores): Promise<void> {
-	const held: MediaObjectJson[] = [];
-	for (const object of unique(objects)) {
-		if (object.size <= (remote.limit ?? Infinity) && await device.has(object.sha256)) held.push(object);
+/**
+ * 올리기와 실험 공유 때 같은 커밋을 push하기 전에 호출한다. 보낼 수 없는 것이 섞여 있어도 나머지는 보낸 뒤에 알린다. 다른 허브가 그
+ * 나머지를 기다리고 있을 수 있다. 너무 큰 것은 마지막에 알리므로, MediaTooLarge면 그 밖의 것은 모두 저장소에 있다.
+ */
+export async function uploadMedia(objects: readonly MediaObjectJson[], { device, remote }: Stores): Promise<void> {
+	const all = unique(objects);
+	const large = all.filter(({ size }) => size > (remote.limit ?? Infinity));
+	const fits = all.filter((object) => !large.includes(object));
+	try {
+		await transfer(fits, device, remote);
+	} catch (error) {
+		if (error instanceof MediaStoreUnavailable) throw error;
+		const broken = await brokenMedia(fits, device);
+		const sound = fits.filter(({ sha256 }) => !broken.has(sha256));
+		// 기기의 파일이 모두 온전하면 저장소가 거절한 것이다. 다시 보내도 같다.
+		if (!broken.size || !sound.length) throw error;
+		await transfer(sound, device, remote);
+		throw new Error(`이 기기의 파일이 없거나 기록과 다른 매체가 있습니다. ${[...broken].join(', ')}`, { cause: error });
 	}
-	await transfer(held, device, remote);
+	if (large.length) throw MediaTooLarge.of(large.map(({ sha256 }) => sha256));
+}
+
+/**
+ * 목록 가운데 이 기기가 가졌고 저장소가 받는 크기인 것만 올린다. 나머지는 알리지 않고 건너뛴다. 가진 파일이 기록과 다르면
+ * uploadMedia처럼 나머지를 보낸 뒤 알린다.
+ */
+export async function offerMedia(objects: readonly MediaObjectJson[], { device, remote }: Stores): Promise<void> {
+	const fits = unique(objects).filter(({ size }) => size <= (remote.limit ?? Infinity));
+	const held: MediaObjectJson[] = [];
+	for (const object of remote.unchecked ? await remote.unchecked(fits) : fits) {
+		if (await device.has(object.sha256)) held.push(object);
+	}
+	await uploadMedia(held, { device, remote });
 }

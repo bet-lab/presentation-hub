@@ -79,6 +79,22 @@ it('100 MiB를 넘거나 원격에도 이 기기에도 없는 매체는 이름�
 	expect(await refs()).toEqual(['refs/hub/media/' + ready]);
 }, 120_000);
 
+it('이 기기의 파일이 기록과 다른 매체는 보기만 할 때도 알리고, 나머지만 올린다', async () => {
+	const { objects, hashes, command, refs } = await content();
+	const [differing, ...ready] = hashes;
+	const file = join(objects, differing.slice(0, 2), differing);
+	await writeFile(file, Buffer.alloc((await readFile(file)).length, 65));
+	const named = new RegExp(`올릴 매체: 2개[^]*이 기기의 파일이 기록과 다른 매체: 1개[^]*${differing}`);
+	const preview = await command();
+	expect(preview.code).toBe(1);
+	expect(preview.output).toMatch(named);
+	const result = await command('--upload');
+	expect(result.code).toBe(1);
+	expect(result.output).toMatch(named);
+	expect(result.output).toContain('올릴 수 있는 2개는 올렸고, 위의 1개는 올리지 못했습니다.');
+	expect(await refs()).toEqual(ready.map((hash) => 'refs/hub/media/' + hash).sort());
+}, 60_000);
+
 it('원격에는 있고 이 기기에 없는 매체는 실패로 보지 않고, 대조하지 못했다고 알린다', async () => {
 	const { objects, hashes, command, refs } = await content();
 	expect((await command('--upload')).code).toBe(0);

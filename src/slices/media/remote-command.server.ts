@@ -8,8 +8,9 @@ import type { ReadCheckout } from './ports.ts';
 import { openDeviceMediaStore } from './store-folder.server.ts';
 import { batches, openGitMediaStore } from './store-git.server.ts';
 import { MEDIA_FILE_LIMIT, MediaStoreUnavailable, type MediaObjectJson } from './store.server.ts';
+import { transferReason } from './sync-stores.server.ts';
 import { mediaTransferPlan, withoutCarried, type MediaFileJson } from './transfer-plan.server.ts';
-import { uploadMedia } from './transfer.server.ts';
+import { brokenMedia, uploadMedia } from './transfer.server.ts';
 
 const USAGE = [
 	'쓰는 법(허브 폴더에서):',
@@ -61,14 +62,14 @@ export async function mediaRemoteMain(args: readonly string[], env: NodeJS.Proce
 		return await run(read, env.INIT_CWD || cwd, ports);
 	} catch (error) {
 		if (error instanceof MediaStoreUnavailable) console.error('원격에 연결하지 못했습니다. 원격 이름과 GitHub 로그인, 인터넷 연결을 확인하세요.');
-		else console.error(error instanceof Error ? error.message : String(error));
+		else console.error(transferReason(error));
 		return 1;
 	}
 }
 
 /** 원격의 목록과 등록된 매체를 대조한 뒤, 요청한 경우에만 올리거나 지운다. */
 async function run({ content, remote, upload, remove }: Args, base: string, { readCheckout, registered }: Ports): Promise<number> {
-	const root = await realpath(resolve(base, content));
+	const root = await realpath(resolve(base, content)).catch(() => { throw new Error('--content의 폴더를 열 수 없습니다. 경로를 확인하세요.'); });
 	const checkout = await readCheckout(root);
 	if (checkout?.branch !== 'main') throw new Error('main 브랜치를 체크아웃한 내용 저장소의 맨 위 폴더를 --content에 주세요.');
 	const store = await openGitMediaStore(root, remote);
@@ -88,21 +89,25 @@ async function run({ content, remote, upload, remove }: Args, base: string, { re
 	const device = await openDeviceMediaStore(root, readCheckout);
 	const held = new Set<string>();
 	for (const { sha256 } of plan) if (await device.has(sha256)) held.add(sha256);
-	const missing = plan.filter(({ sha256 }) => !names.has(sha256));
-	const large = missing.filter(({ size }) => size > MEDIA_FILE_LIMIT);
-	const absent = missing.filter(({ sha256, size }) => size <= MEDIA_FILE_LIMIT && !held.has(sha256));
-	const ready = missing.filter(({ sha256, size }) => size <= MEDIA_FILE_LIMIT && held.has(sha256));
-	const others = names.size - (plan.length - missing.length);
+	const large = plan.filter(({ sha256, size }) => !names.has(sha256) && size > MEDIA_FILE_LIMIT);
+	const fits = plan.filter((object) => !large.includes(object));
+	const broken = await brokenMedia(fits.filter(({ sha256 }) => held.has(sha256)), device);
+	const missing = fits.filter(({ sha256 }) => !names.has(sha256));
+	const absent = missing.filter(({ sha256 }) => !held.has(sha256));
+	const differing = missing.filter(({ sha256 }) => broken.has(sha256));
+	const ready = missing.filter(({ sha256 }) => held.has(sha256) && !broken.has(sha256));
+	const others = names.size - (fits.length - missing.length);
 	console.log([
 		`main의 커밋 ${commit.slice(0, 12)}에 등록한 매체: ${amount(plan)}`,
 		...(all.length > plan.length ? [`커밋이 파일까지 담고 있어 옮기지 않는 매체: ${all.length - plan.length}개`] : []),
 		`원격에 있는 매체: ${names.size}개${others ? ` (이 커밋에 등록하지 않은 ${others}개 포함)` : ''}`,
 		`올릴 매체: ${amount(ready)}`,
 		...(large.length ? [`100 MiB를 넘어 올릴 수 없는 매체: ${amount(large)}`, ...named(large)] : []),
-		...(absent.length ? [`원격에도 이 기기에도 없는 매체: ${amount(absent)}`, ...named(absent)] : [])
+		...(absent.length ? [`원격에도 이 기기에도 없는 매체: ${amount(absent)}`, ...named(absent)] : []),
+		...(differing.length ? [`이 기기의 파일이 기록과 다른 매체: ${amount(differing)}`, ...named(differing)] : [])
 	].join('\n'));
-	const refused = large.length + absent.length;
-	const rest = '넘는 것은 줄인 파일로 바꾸고, 없는 것은 그 파일을 가진 기기에서 이 명령을 실행하세요.';
+	const refused = large.length + absent.length + differing.length;
+	const rest = '넘는 것은 줄인 파일로 바꾸고, 없거나 다른 것은 온전한 파일을 가진 기기에서 이 명령을 실행하세요.';
 	if (!upload) {
 		if (ready.length) console.log('아무것도 바꾸지 않았습니다. 올리려면 --upload를 붙여 다시 실행하세요.');
 		if (refused) throw new Error(`올릴 수 없는 매체가 ${refused}개 있습니다. ${rest}`);
@@ -115,10 +120,10 @@ async function run({ content, remote, upload, remove }: Args, base: string, { re
 		console.log(`올리는 중: ${sent}/${ready.length}`);
 	}
 	// 앞서 올린 것을 기억하지 않는 창구로 다시 연다. 원격의 이름이 기기의 바이트에서 잰 이름과 모두 같은지 본다.
-	const checked = plan.filter(({ sha256, size }) => size <= MEDIA_FILE_LIMIT && held.has(sha256));
+	const checked = fits.filter(({ sha256 }) => held.has(sha256) && !broken.has(sha256));
 	await uploadMedia(checked, { device, remote: await openGitMediaStore(root, remote) });
 	const unseen = plan.length - refused - checked.length;
-	if (unseen) console.log(`원격에는 있고 이 기기에는 파일이 없어 대조하지 못한 매체: ${unseen}개`);
+	if (unseen) console.log(`원격에는 있고 이 기기에 온전한 파일이 없어 대조하지 못한 매체: ${unseen}개`);
 	// 가진 것은 올려 둔다. 서로의 매체를 가진 두 기기가 상대가 먼저 올리기를 기다리지 않게 한다.
 	if (refused) throw new Error(`올릴 수 있는 ${ready.length}개는 올렸고, 위의 ${refused}개는 올리지 못했습니다. ${rest}`);
 	console.log(`마쳤습니다. 등록한 매체 ${plan.length}개가 모두 원격에 있습니다. 이 기기의 파일 ${checked.length}개와 대조해 같은 것을 확인했습니다.`);
