@@ -22,7 +22,7 @@ import { createBakeVerifier, createThumbnails, type ReadThumbnail } from '../../
 import { previewDeck } from '../../slices/scene-catalog/index.server.ts';
 import { specimenDeck, specimenDiagram } from '../../slices/themes/index.server.ts';
 import { expandDeck } from '../../slices/timeline/index.ts';
-import { checkPreview, deckReviewApi, deckSaveApi, keepFormerLooks, openDeckText } from '../../slices/deck-editing/index.server.ts';
+import { checkPreview, deckReviewApi, deckSaveApi, keepFormerLooks, keptDeck, openDeckText, reopenedDeck } from '../../slices/deck-editing/index.server.ts';
 import { deckSourcePaths, listDecks, openDeck } from '../decks.server.ts';
 import { committedDeckHashes, segmentMediaUses, type DeckListJson } from '../../slices/deck-catalog/index.server.ts';
 import {
@@ -54,6 +54,7 @@ import {
 	thumbnailSource,
 	type BuildMemory,
 	type CheckedCandidate,
+	type FinishedBakeJson,
 	type LiveListJson,
 	type ThumbnailTarget,
 	type DerivedMediaJson,
@@ -287,6 +288,14 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 			workspaceChanged: (name) => pool.publish(name, { event: 'decks', data: { revision: randomUUID() } }),
 			workspaceSaved: (name) => pool.publish(name, { event: 'decks', data: { revision: randomUUID(), saved: true } })
 		},
+		finals: {
+			baked: (id, file): Promise<FinishedBakeJson> => live.read((active) => active.finished(id, file)),
+			cover: (id, ms) => firstPicture(id, ms),
+			pin: (deck) => keptDeck(deck, sceneCodes),
+			reopen: async (deck) => reopenedDeck(deck, sceneCodes, sceneMetasOf(await live.read((active) => active.generations.current()))),
+			eventRevision: notifier.revision,
+			changed: () => notifier.publish({ event: 'finals', data: { revision: randomUUID() } })
+		},
 		assets: assetApi(hubRoot, readCheckout),
 		review: {
 			...deckReviewApi(async () => sceneMetasOf(await live.read((active) => active.generations.current()))),
@@ -377,6 +386,9 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		(document) => withSnapshot((snapshot, contentRoot) => thumbnailSource(
 			snapshot, target, new URL(request.url).searchParams, document, thumbnailPorts(contentRoot, sceneMetasOf(snapshot), checkout)
 		));
+	/** 최종본에 함께 넣을 첫 정지 자리의 그림. 덱 목록의 썸네일과 같은 바이트다 */
+	const firstPicture = (id: string, ms: number): ReturnType<typeof pictures.take> =>
+		pictures.take(thumbnail(new Request('http://localhost/'), { deck: id, stop: '0' }, liveSnapshot), ms);
 	const picture = (request: Request, id: string, withSnapshot: Snapshot, checkout = contentRoot): ReadThumbnail =>
 		(document) => withSnapshot((snapshot, contentRoot) => openLookWithMedia(
 			{ checkout, contentRoot, id }, new URL(request.url).searchParams, snapshot, shelf,

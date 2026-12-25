@@ -21,12 +21,14 @@ import { bothProblem, createExperimentChanges } from './experiment-changes.serve
 import { createResourceAccess } from './resource-access.server.ts';
 import { createAssetService, type AssetPorts } from './asset-service.server.ts';
 import { createDeckService } from './deck-service.server.ts';
-import { notifyRequests, requestPublication } from './request-notices.server.ts';
+import { createFinalFiles } from './final-serve.server.ts';
+import { createFinalService } from './final-service.server.ts';
+import { notifyLive, requestPublication } from './request-notices.server.ts';
 import { createRequestService } from './request-service.server.ts';
 import { createAccessService } from './access-service.server.ts';
 import { createLibraryService } from './library-service.server.ts';
 import { rejectedThemeReview } from './theme-service.server.ts';
-import type { DeckSavePorts, LibraryPorts, RequestPorts, ReviewPorts, ValidateWrite, WritePorts as BaseWritePorts } from './ports.ts';
+import type { DeckSavePorts, FinalPorts, LibraryPorts, RequestPorts, ReviewPorts, ValidateWrite, WritePorts as BaseWritePorts } from './ports.ts';
 import { bindWriter, prepareWriter, recheckWriter, writerRefusal, type WriterCheckout } from './writer-guard.server.ts';
 import { openWriteTransaction, type WriteTransaction } from './transaction.server.ts';
 import type { WriteReport } from './write.wire.ts';
@@ -49,6 +51,7 @@ export type WritePorts<C extends { commit: string } = { commit: string }> = Base
 	sync?: SyncOptions;
 	library?: LibraryPorts;
 	decks?: DeckSavePorts;
+	finals?: FinalPorts;
 	assets?: AssetPorts;
 	requests?: RequestPorts;
 	review?: ReviewPorts;
@@ -94,7 +97,7 @@ function explainReadOnly(detail: string): string {
 
 /** 서버 시작 시 허가와 복구를 끝낸다. GET은 이때 받은 핸들만 쓰고, 변경은 같은 큐 안에서 허가부터 다시 본다. */
 export function createWriteService<C extends { commit: string }>(roots: Roots, ports: WritePorts<C>, options: Options) {
-	const publication = requestPublication(roots.contentRoot, ports.landing, ports.requests);
+	const publication = requestPublication(roots.contentRoot, ports.landing, ports);
 	const landing = createLanding(publication, (branch, head) => schedule.landed(branch, head));
 	let target: WriterCheckout | undefined;
 	let disabledMessage = '읽기 전용입니다.';
@@ -406,7 +409,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 					return false;
 				}
 			});
-			if (!result.problem && result.head !== current.head) notifyRequests(ports.requests, current.paths);
+			if (!result.problem && result.head !== current.head) notifyLive(ports, current.paths);
 			if (themes && ports.library) {
 				if (rejected) return await rejectedThemeReview(writer, rejected, ports.library.themes) ?? invalid();
 				if (!result.problem) ports.library.changed();
@@ -476,7 +479,8 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 	});
 	const { library, themes } = createLibraryService(access, ports.library, ports.assets);
 	const assets = createAssetService(access, ports.library, ports.assets);
-	const decks = createDeckService(access, ports.decks, ports.requests);
+	const decks = createDeckService(access, ports.decks, ports.requests, ports.finals);
+	const finals = { ...createFinalService(access, ports.finals, ports.decks), ...createFinalFiles(roots.contentRoot) };
 	const { requests, requestReply } = createRequestService(access, ports.requests, experiments?.byName);
 	const changes = createExperimentChanges({
 		openingWriter, inspectWriter, interrupted: landing.interrupted, contentRoot: roots.contentRoot,
@@ -497,5 +501,5 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		await ready;
 		return cleanup ? cleanup.runOnce() : 'skipped' as const;
 	};
-	return { ready, review, access: createAccessService(access), library, themes, decks, assets, requests, requestReply, testResource, commandVersion, land, experiment, browserExperiments, changes, returnChanges, transfer, collect, drop, sync, cleanupOnce, startPublication, close };
+	return { ready, review, access: createAccessService(access), library, themes, decks, finals, assets, requests, requestReply, testResource, commandVersion, land, experiment, browserExperiments, changes, returnChanges, transfer, collect, drop, sync, cleanupOnce, startPublication, close };
 }

@@ -108,6 +108,34 @@ export type DeckSavePorts = {
 	workspaceSaved(name: string): void;
 };
 
+/** 덱을 구워 검사까지 마친 HTML이다. different는 화면과 다르게 그린 자리, unchecked는 대조하지 못한 자리이고 1부터 센다. */
+export type BakedDeck =
+	| {
+		state: 'ready' | 'differs' | 'placeholder'; html: Uint8Array; sha256: string;
+		stops: number; slides: number; different: readonly number[]; unchecked: readonly number[];
+	}
+	| { state: 'too-large'; size: number }
+	| { state: 'checking' }
+	| { state: 'empty' }
+	| { state: 'failed'; message: string };
+/** 최종본은 굽기·촬영·덱의 규칙을 빌려 짓는다. 여기 적은 것만 조립부가 잇는다. */
+export type FinalPorts = {
+	/** 지금 저장된 덱으로 구운 것만 준다. deck은 확인한 덱 파일의 sha256이다. 아직 굽지 못했으면 기다리지 않고 checking이다. */
+	baked(id: string, file: { deck: string; limit: number }): Promise<BakedDeck>;
+	/** 첫 정지 자리의 그림이다. ms 안에 찍지 못하거나 그릴 수 없으면 null이다. */
+	cover(id: string, ms: number): Promise<{ type: string; bytes: Uint8Array } | null>;
+	/** 쓰지 않는 버전을 떼고 장면을 head의 커밋에 묶은 덱이다. scenes는 그 커밋의 내용 저장소에 든 장면의 이름이다. */
+	pin(deck: { id: string; text: string; head: string; scenes: readonly string[] }): Promise<
+		{ ok: true; title: string; text: string } | { ok: false; message: string }
+	>;
+	/** 최종본의 덱을 새 id와 제목으로 옮긴다. source는 원래 덱의 id다. */
+	reopen(deck: { text: string; source: string; id: string; title: string; head: string }): Promise<
+		{ ok: true; text: string } | { ok: false; issues: DeckIssue[] }
+	>;
+	eventRevision(): string;
+	changed(): void;
+};
+
 /** 견주는 데 이름으로 읽는 칸만 적는다. 나머지 칸도 그대로 들어 있다. */
 type ReviewSegment = { id: string; scene: string; props: { [key: string]: JsonValue }; beats: readonly { at: number }[] };
 export type ReviewDeck = {
