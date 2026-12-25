@@ -1,4 +1,5 @@
 /** 한 덱에서 빼고 다른 덱에 넣은 결과를 커밋 하나로 쓴다. 어느 단계에서 막혀도 한 덱만 바뀐 판은 없다. */
+import { DECK_ACTIONS } from './deck-history.wire.ts';
 import { readDeckMove } from './deck-move.wire.ts';
 import type { DeckSavePorts } from './ports.ts';
 import { saveProblem, type ResourceAccess } from './resource-access.server.ts';
@@ -54,7 +55,7 @@ export async function moveSegments(
 
 		const report = await tx.save({
 			expected: head, changes, validate: access.validate,
-			message: '덱 ' + id + ' 구간 ' + count + '개 이동' + (undo ? ' 되돌리기' : '') + ' (받은 덱 ' + to.id + ')'
+			message: '덱 ' + id + ' 구간 ' + count + '개 ' + (undo ? DECK_ACTIONS.unmove : DECK_ACTIONS.move) + ' (받은 덱 ' + to.id + ')'
 		});
 		// 후보를 검사하는 동안 허브 밖에서 커밋했다. 지금 HEAD를 읽지 못하면 여느 저장처럼 답한다.
 		const late = report.problem === 'conflict' && report.head === head ? await changedIn().catch(() => null) : null;
