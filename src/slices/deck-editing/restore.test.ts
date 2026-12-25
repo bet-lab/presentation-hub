@@ -72,8 +72,8 @@ describe('구간 하나를 지난 판으로', () => {
 	});
 
 	it('그 판의 덱 비율이 지금과 다르면 만든 비율을 적고, 지금과 같은 비율로 만든 구간은 적지 않는다', () => {
-		const high = { w: 1280, h: 800 };
-		const wide = { w: 1280, h: 720 };
+		const high = { w: 1280, h: 800 } as const;
+		const wide = { w: 1280, h: 720 } as const;
 		const then = deck([segment('a'), segment('b', { canvas: wide })], { canvas: high });
 		const now = deck([segment('a', { notes: '새' }), segment('b', { notes: '새' })]);
 		expect(one(now, then, 'a').segments[0]).toStrictEqual(segment('a', { canvas: high }));

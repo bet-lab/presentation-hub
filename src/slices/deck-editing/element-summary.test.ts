@@ -28,7 +28,7 @@ function open(adjust?: AdjustJson[]): EditorView {
 	return {
 		deck: { v: 1, id: 'demo', title: '덱', theme: 'default', canvas: { w: 1280, h: 720 }, segments }, segment: segments[1] ?? null, chosen: ['a'],
 		target: { segment: 'a', beat: 0 }, generation: { id: '1'.repeat(16), player: '', scenes: {}, themes: {}, sceneMetas: { scenes: [meta] } }, previews: {},
-		writable: true, readOnly: false, warnings: [], revision: 1, library: 1, savedTag: null, preview: {
+		writable: true, peek: null, readOnly: false, warnings: [], revision: 1, library: 1, savedTag: null, preview: {
 			pending: false, error: null, result: {
 				type: 'preview-drawn', generation: '1'.repeat(16), document: '2'.repeat(32), seq: 1, load: 1, segment: 'a', at: 0, progress: 0, time: 0, transition: null,
 				warnings: [], layout: { batch: 1, s: 1, ox: 0, oy: 0, width: 1280, height: 720, dpr: 1 }

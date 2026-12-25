@@ -23,7 +23,7 @@ function setup(deck = structuredClone(base)) {
 	const view: EditorView = {
 		deck, segment: deck.segments[0] ?? null, chosen: deck.segments.slice(0, 1).map(({ id }) => id),
 		target: deck.segments.length ? { segment: 'first', beat: 0 } : null,
-		warnings: [], preview: null, writable: true, readOnly: false, savedTag: tag, revision: 1, library: 0,
+		warnings: [], preview: null, writable: true, peek: null, readOnly: false, savedTag: tag, revision: 1, library: 0,
 		generation: { id: generation, player: '', scenes: {}, themes: {}, sceneMetas: { scenes: [{
 			id: 'text', name: '제목', kind: 'slide', version: 1, fields: { title: { kind: 'text', label: '제목', description: null } },
 			anchors: [], beats: [0.5], beatDur: 500, continuable: false, variantOf: null

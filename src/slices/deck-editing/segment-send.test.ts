@@ -620,4 +620,13 @@ describe('편집기의 되돌리기로 돌아온 구간', () => {
 		expect(await clear(part)).toMatchObject({ state: 'failed' });
 		expect(names(part.server.read('to'))).toBe('abxy');
 	});
+
+	it('지난 판을 보고 있으면 그 판이 아니라 지금 판에 돌아왔는지 본다', async () => {
+		const part = await back();
+		part.session.step('redo');
+		const past = { deck: from(), commit: '1'.repeat(40), at: 0, difference: null, dropped: 0, blocked: null, unregistered: [] };
+		part.session.peek(past);
+		expect(await clear(part)).toMatchObject({ state: 'failed', message: expect.stringContaining('저장되지 않아') });
+		expect(names(part.server.read('to'))).toBe('abxy');
+	});
 });

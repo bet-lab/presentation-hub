@@ -36,11 +36,12 @@ const rowAt = (at: Element | null) =>
 	at?.closest('[data-segment-index]')?.querySelector<HTMLElement>('[data-segment-id]')?.dataset.segmentId;
 
 /** checking은 매체를 확인하는 동안을 알리고, 돌려준 함수가 그 끝을 알린다. clipped는 클립보드에 담은 것을 알린다.
- * reshaped는 비율이 다른 덱에서 와 모양 그대로 놓은 구간과 그 비율을 알린다. */
+ * reshaped는 비율이 다른 덱에서 와 모양 그대로 놓은 구간과 그 비율을 알린다. leave는 보던 지난 판에서 지금 판으로 돌아간다. */
 export function bindEditorKeys(
 	root: HTMLElement, session: EditorSession, run: (name: EditorCommand) => void, locked = () => false,
 	checking: () => () => void = () => () => undefined, clipped: (result: Clipped) => void = () => undefined,
-	reshaped: (ids: string[], canvas: DeckJson['canvas']) => void = () => undefined
+	reshaped: (ids: string[], canvas: DeckJson['canvas']) => void = () => undefined,
+	leave: () => void = () => { session.peek(null); }
 ) {
 	const { actions } = session;
 	const events = new AbortController();
@@ -111,6 +112,10 @@ export function bindEditorKeys(
 				event.preventDefault();
 			}
 		} else if (event.key === 'Escape') {
+			if (actions.current().peek) {
+				leave();
+				return;
+			}
 			actions.cancel();
 			actions.choose([]);
 		} else if (!event.shiftKey && !event.repeat && event.code === 'KeyB') {
@@ -165,7 +170,7 @@ export function bindEditorKeys(
 		const view = actions.current();
 		const after = pressed.chosen.at(-1) ?? null;
 		if (!view.writable) {
-			refused = '저장이 잠겨 붙여넣지 않았습니다. 다시 붙여넣으세요.';
+			refused = view.peek ? '지난 판을 보고 있어 붙여넣지 않았습니다. 지금 판에서 다시 붙여넣으세요.' : '저장이 잠겨 붙여넣지 않았습니다. 다시 붙여넣으세요.';
 			return;
 		}
 		let end = after;

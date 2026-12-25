@@ -15,10 +15,11 @@ export const onApple = () => /mac|iphone|ipad|ipod/i.test(navigator.platform);
 export const shortcut = (key: string) => (onApple() ? '⌘' : 'Ctrl+') + key;
 
 /** 함께 고른 구간을 덱 차례로 담은 글이다. */
-export function copyText({ deck, chosen, workspace }: EditorView) {
+export function copyText({ deck, chosen, workspace, peek }: EditorView) {
 	const result = copySegments(deck, chosen);
-	// 작업 공간만으로는 허브를 가리지 못한다. 라이브는 어느 허브에서나 null이다.
-	return result.ok ? prefix + JSON.stringify({ ...result.clip, origin: location.origin, workspace: workspace ?? null }) : null;
+	// 작업 공간만으로는 허브를 가리지 못한다. 라이브는 어느 허브에서나 null이다. 지난 판의 매체는 지금 작업 공간에 없을 수 있어 붙일 때 묻게 한다.
+	const from = peek ? {} : { origin: location.origin, workspace: workspace ?? null };
+	return result.ok ? prefix + JSON.stringify({ ...result.clip, ...from }) : null;
 }
 
 /** 담은 결과의 알림. all은 이어진 구간을 일부만 담았을 때 모두 고르면 고를 구간이다. */

@@ -322,7 +322,11 @@ export async function clearReceived(actions: Port, { to, moved, ids, op }: Sent,
 	const kept: UndoResult = { state: 'failed', message: '이 덱에 되돌린 구간이 저장되지 않아 받는 덱에서 지우지 않았습니다.' };
 	if (!await actions.saved(AbortSignal.timeout(WRITE_MS))) return kept;
 	const { workspace, generation: { sceneMetas } } = actions.current();
-	const here = () => moved.every((id) => actions.current().deck.segments.some((row) => row.id === id));
+	const here = () => {
+		// 지난 판을 보고 있어도 지금 판에 있는지 본다. 보던 판에만 있으면 받는 덱의 것이 하나뿐인 사본이다.
+		const { deck, peek } = actions.current();
+		return moved.every((id) => (peek?.now ?? deck).segments.some((row) => row.id === id));
+	};
 	if (!here()) return kept;
 	const address = { id: to.id, workspace };
 	const now = await openReceiver(address, sceneMetas, new AbortController().signal, request);
