@@ -69,7 +69,7 @@ The following is `themes/line-study/theme.json` for the hub's public example set
 ## Add media
 
 1. In the file-editing experiment from `hub try`, confirm save and conflict status with `hub status`. Use `hub save` first to keep unrelated edits separate.
-2. Pass one or more files to `hub media add cover.png clip.mp4`. Video requires `ffmpeg`. The local command imports originals and derivatives. The server verifies metadata and relationship files and saves them with any pending edits. Original filenames appear in the commit message.
+2. Pass one or more files to `hub media add cover.png clip.mp4`. Video requires `ffmpeg`. Each file can be up to 100 MiB. The local command imports originals and derivatives. The server verifies metadata and relationship files and saves them with any pending edits. Original filenames appear in the commit message.
 3. Copy the returned original `media:<sha256>` into the deck or scene preview and run `hub check`. Importing alone leaves the deck unchanged.
 4. After an interruption or lost response, check the current commit and retry `hub media add` with the same files in the same order. A different list is rejected. `hub status` reports an unfinished import separately from the saved state. Until it finishes, autosave, takeover, `hub deck new`, catchup, sharing, landing and removal stay blocked across restarts. Keep all files and records intact.
 

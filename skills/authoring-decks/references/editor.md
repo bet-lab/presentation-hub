@@ -14,7 +14,7 @@ Choose the deck title in the grid or table to open the editor. Use the separate 
 - Text becomes an edit when you press Enter or leave the field. While the header shows `입력 중`, that text is not saved yet. `⌘S` or `Ctrl+S` confirms the field and saves at once. Clearing a duration field and applying it removes the value and restores the default.
 - A checkbox saves as soon as you click it or press Space. Text under a field name explains the field, and the text at the end of a number box is its unit. Type the number alone.
 - On a free-layout stage, Delete removes only the selected box. On any other stage, Delete with an element selected does nothing to the segment. Remove text and pictures in their field.
-- Choose or drop one file per media field. Press Escape to cancel while the editor reads it. A save accepts up to 64 distinct originals with a combined limit of 128 MiB. The hub verifies the bytes and commits the deck, new metadata and derivative links together. Keep the original `media:<sha256>` reference.
+- Choose or drop one file per media field. Press Escape to cancel while the editor reads it. Each file can be up to 100 MiB. A save accepts up to 64 distinct originals with a combined limit of 128 MiB. The hub verifies the bytes and commits the deck, new metadata and derivative links together. Keep the original `media:<sha256>` reference.
 - For a library asset, review the source and usage terms in `애셋 선택`, then confirm with `넣기`. Opening an asset link alone leaves the deck unchanged. Closing the picker returns focus to its button if the same field is still available.
 - Use adopted themes first. Candidates carry the `후보` label. A retired theme can still render an existing deck but is unavailable for new selections.
 
