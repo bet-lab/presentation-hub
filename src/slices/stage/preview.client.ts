@@ -5,6 +5,9 @@ import { readFrame } from './frame.wire.ts';
 import { createElementTool, type ElementTool } from './element-tool.client.ts';
 import { elementReply, type ElementCommandJson, type ElementStateJson } from './element-tool.wire.ts';
 import type { LayoutCommandJson } from './free-layout.wire.ts';
+import { objectStage } from './object.client.ts';
+import type { ObjectSpot } from './object-picker.client.ts';
+import type { ObjectQueryJson } from './object.wire.ts';
 import { previewStamp, sceneInputJson, type PreviewLayoutJson, type PreviewReplyJson, type TransitionJson } from './message.wire.ts';
 import type { PreviewRequest } from './preview.model.ts';
 import { BeatIndex } from './preview.values.ts';
@@ -241,10 +244,23 @@ export function createPreviewDrawing(o: PreviewOptions) {
 		if (!move.morphing) move.settle();
 	}
 
+	/** 물음이 가리키는 정지 화면과 그 안의 점. 그림이 바뀌었거나 전환 중이면 없는 것으로 답한다 */
+	function objectSpot(query: ObjectQueryJson): ObjectSpot | null {
+		if (!active?.ready || !showing || !layout) return null;
+		const { request, selection: { frame } } = active;
+		const stamp = previewStamp(request);
+		if (query.seq !== stamp.seq || query.document !== stamp.document || query.generation !== stamp.generation ||
+			query.segment !== request.segment.text || frame.transition instanceof Transition) return null;
+		const on = objectStage(o.drawing, showing, frame.stop.value);
+		const { s, ox, oy } = layout;
+		return on && { on, x: ox + query.x * s, y: oy + query.y * s };
+	}
+
 	return {
 		draw,
 		layoutTool,
 		elementTool,
+		objectSpot,
 		valuesChanged: tell,
 		reset() { clearTool(); showing = null; active = null; layout = null; told = '[]'; },
 		fit() {

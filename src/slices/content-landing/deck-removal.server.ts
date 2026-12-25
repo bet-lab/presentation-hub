@@ -1,8 +1,9 @@
 /** 덱 폴더 하나를 커밋 하나로 지우고, 그 커밋을 지목해 되돌린다. */
 import { bindCheckout, type Checkout } from './checkout.server.ts';
 import { readWholeDeck } from './committed-files.server.ts';
+import { DECK_ACTIONS } from './deck-history.wire.ts';
 import { available, unknownInDeck } from './deleted-decks.server.ts';
-import { advances, difference, onlyParent, treeOf } from './objects.server.ts';
+import { difference, inHistory, onlyParent, treeOf } from './objects.server.ts';
 import type { DeckSavePorts, RequestPorts } from './ports.ts';
 import { notifyRequests } from './request-notices.server.ts';
 import { saveProblem, type ResourceAccess } from './resource-access.server.ts';
@@ -16,14 +17,7 @@ const taken = () => refused(412, '같은 이름의 덱이 있어 되돌리지 �
 /** 이 덱 폴더만 통째로 지운 커밋이면 그 부모다. 합친 커밋과 다른 파일까지 바꾼 커밋은 되돌리지 않는다. */
 async function beforeRemoval(site: Checkout, head: string, input: string, id: string): Promise<ObjectName | null> {
 	const [commit, current] = [input, head].map((name) => ObjectName.parse(name, site.format));
-	if (!commit || !current) return null;
-	try {
-		if (commit.text !== current.text && !await advances(site, commit, current)) return null;
-	} catch (error) {
-		// Git은 저장소에 없는 객체의 종류를 물으면 128로 끝난다.
-		if (error instanceof Error && 'code' in error && error.code === 128) return null;
-		throw error;
-	}
+	if (!commit || !current || !await inHistory(site, commit, current)) return null;
 	const parent = await onlyParent(site, commit);
 	if (!parent) return null;
 	const [before, after] = [await treeOf(site, parent), await treeOf(site, commit)];
@@ -54,7 +48,7 @@ export function createDeckRemoval(access: ResourceAccess, ports: DeckSavePorts, 
 			if (unknown) return unknownFile(unknown);
 			const paths = [...tree.keys()].filter((path) => path.startsWith(folder + '/'));
 			const report = await tx.save({
-				expected: head, changes: paths.map((path) => ({ path, bytes: null })), message: '덱 ' + id + ' 삭제', validate: access.validate
+				expected: head, changes: paths.map((path) => ({ path, bytes: null })), message: '덱 ' + id + ' ' + DECK_ACTIONS.delete, validate: access.validate
 			});
 			// 후보를 검사하는 동안 폴더에 새 파일이 생기면 브랜치를 옮기기 전에 멈춘다.
 			const added = report.problem === 'conflict' && report.head === head ? unknownInDeck(site, folder, tree) : null;
@@ -76,7 +70,7 @@ export function createDeckRemoval(access: ResourceAccess, ports: DeckSavePorts, 
 			const deck = changes.find(({ path }) => path === 'decks/' + id + '/deck.json');
 			if (!deck) return uncertain();
 			const report = await tx.save({
-				expected: head, changes, message: '덱 ' + id + ' 삭제 되돌리기',
+				expected: head, changes, message: '덱 ' + id + ' ' + DECK_ACTIONS.undelete,
 				validate: async (commit) => await access.validate(commit) && available(writer.root, id)
 			});
 			if (report.problem === 'invalid' && !available(writer.root, id)) return taken();

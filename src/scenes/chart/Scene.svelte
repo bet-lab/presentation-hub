@@ -61,6 +61,12 @@
 								{@const slot = barSlot(i, categories.length, j, rows.length)}
 								<rect
 									class="bar {tone(j)}"
+									data-object="막대"
+									data-object-id="{j + 1}-{i + 1}"
+									data-object-from="/values/{j}/{i}"
+									data-object-범주={categories[i]}
+									data-object-계열={names[j]}
+									data-object-값={value}
 									x="{slot.left * 100}%"
 									y="{Math.min(y(value), base)}%"
 									width="{slot.width * 100}%"
@@ -87,7 +93,18 @@
 						{/each}
 						{#each row as value, i (i)}
 							{#if value !== null}
-								<circle class="point {tone(j)}" cx="{bandCenter(i, categories.length) * 100}%" cy="{y(value)}%" r="5" />
+								<circle
+									class="point {tone(j)}"
+									data-object="점"
+									data-object-id="{j + 1}-{i + 1}"
+									data-object-from="/values/{j}/{i}"
+									data-object-범주={categories[i]}
+									data-object-계열={names[j]}
+									data-object-값={value}
+									cx="{bandCenter(i, categories.length) * 100}%"
+									cy="{y(value)}%"
+									r="5"
+								/>
 							{/if}
 						{/each}
 					{/each}

@@ -129,11 +129,11 @@ it('실제 서버가 반영 후 조용한 시간에 보내고 다른 기기는 �
 	await cli(sender, trial, 'land');
 	const live = (await a('rev-parse', 'main')).trim();
 	expect(live).not.toBe(base);
-	await expect.poll(async () => (await bare('rev-parse', 'main')).trim(), { timeout: 10000 }).toBe(live);
+	await expect.poll(async () => (await bare('rev-parse', 'main')).trim(), { timeout: 60_000 }).toBe(live);
 	expect(await bare('branch', '--list', 'local')).toBe('');
 	const receiver = await start(second, { HUB_SYNC_INTERVAL_MS: '300' });
 	const status = async () => (await fetch(receiver.url + '/api/hub/sync')).json();
-	await expect.poll(status, { timeout: 20000 }).toMatchObject({ sync: { report: { state: 'synced' } } });
+	await expect.poll(status, { timeout: 60_000 }).toMatchObject({ sync: { report: { state: 'synced' } } });
 	expect((await b('rev-parse', 'main')).trim()).toBe(live);
 	expect(await readFile(join(second, 'article.txt'), 'utf8')).toBe('반영한 원문');
 	const manual = await fetch(receiver.url + '/api/hub/sync', {

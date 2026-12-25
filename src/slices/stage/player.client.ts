@@ -19,7 +19,12 @@ import {
 	type ThemeNotice
 } from './deck.model.ts';
 import { readElementCommand } from './element-tool.wire.ts';
+import { navigatorWake, type ScreenWake } from './awake.client.ts';
 import { layoutReceipt, readLayoutCommand } from './free-layout.wire.ts';
+import { standObjects, type ObjectDeck } from './annotation.client.ts';
+import { watchNames } from './object-names.client.ts';
+import { answerObjects, createObjectPicker, type ObjectSpot } from './object-picker.client.ts';
+import { objectReply, readObjectQuery, type FoundObject, type ObjectQueryJson } from './object.wire.ts';
 import { PreviewClose, PreviewConnect, PreviewRequest } from './preview.model.ts';
 import { createDeckPlayer, type DeckPlayer } from './deck-player.client.ts';
 import { documentEffects, firstFrames, type StageEffects } from './effects.client.ts';
@@ -119,6 +124,15 @@ export type PlayerPorts = {
 export type PlayerOptions = PlayerPorts & {
 	/** 허브가 발표 문서에만 여는 진단 창구. 구운 문서에서는 넘기지 않는다. */
 	observeFrames?(read: ReadFrameTiming): void;
+	/** 그림 속 물체를 고르는 길. 허브의 문서에만 넘기고, 구운 파일에는 그 코드를 싣지 않는다. */
+	objects?: {
+		/** 편집 화면이 물은 점의 물체 */
+		answer(picture: () => ObjectSpot | null): Promise<FoundObject | null>;
+		/** 발표 화면에서 앱의 주석 도구가 켜진 동안 물체를 고를 수 있게 한다 */
+		stand(deck: ObjectDeck): ReturnType<typeof standObjects>;
+		/** 캡처 문서에서 장면이 붙인 이름을 읽는 창구를 연다. 장면 검사가 쓴다 */
+		check(deck: ObjectDeck): void;
+	};
 	root: HTMLElement;
 	win: PlayerWindow;
 	resolver: (ref: string) => string;
@@ -138,6 +152,8 @@ export type PlayerOptions = PlayerPorts & {
 	mode: PlayerMode;
 	/** 문서를 전체화면에 넣고 빼는 길. 발표 문서만 쓴다 */
 	fullscreen: Fullscreen;
+	/** 기기의 화면을 켜 두는 길. 발표 문서만 쓴다 */
+	wake: ScreenWake;
 	/** 무대 뿌리 안의 CSS 움직임 */
 	motions(root: HTMLElement): Motions;
 };
@@ -206,6 +222,7 @@ export function createPlayer(o: PlayerOptions): Player {
 		mode: o.mode,
 		effects: o.effects,
 		fullscreen: o.fullscreen,
+		wake: o.wake,
 		decks: {
 			open: (message, outside) => decks.open(message, outside),
 			key: (press) => decks.key(press),
@@ -239,9 +256,17 @@ export function createPlayer(o: PlayerOptions): Player {
 		readiness,
 		begin,
 		reply,
-		watch: page.watch,
+		watch: {
+			...page.watch,
+			arrived: (at) => {
+				page.watch.arrived(at);
+				stand?.arrived();
+			}
+		},
 		release
 	});
+	const stand = o.mode instanceof PresentMode ? o.objects?.stand(decks) : undefined;
+	if (o.mode instanceof CaptureMode) o.objects?.check(decks);
 	const place = { doc, importChunk: (url: string) => o.importChunk(url), styleLoaded: (link: HTMLLinkElement) => o.styleLoaded(link) };
 
 	/** 비교 기준의 멈춤점으로 등장 번호를 한 번만 푼다. 진행도 갱신도 이 입력을 쓴다. 올리다 던지면 무대 틀과 스타일을 거두고 던진다. */
@@ -424,6 +449,12 @@ export function createPlayer(o: PlayerOptions): Player {
 		watchDensity();
 	};
 
+	/** 그 사이 다른 문서와 이어졌으면 답하지 않는다 */
+	const answerObject = async (query: ObjectQueryJson): Promise<void> => {
+		const object = await o.objects?.answer(() => decks.objectSpot(query)) ?? null;
+		if (query.document === editor) o.win.parent.postMessage(objectReply(query, object), o.win.location.origin);
+	};
+
 	const onMessage = (event: PlayerMessageEvent): void => {
 		if (event.source !== o.win.parent || event.origin !== o.win.location.origin) return;
 		if (editor) {
@@ -443,6 +474,11 @@ export function createPlayer(o: PlayerOptions): Player {
 						if (state && state.document === editor) o.win.parent.postMessage(state, event.origin);
 					});
 				}
+				return;
+			}
+			const query = readObjectQuery(event.data);
+			if (query) {
+				if (query.document === editor) void answerObject(query);
 				return;
 			}
 		}
@@ -490,6 +526,7 @@ export function createPlayer(o: PlayerOptions): Player {
 			work.abort();
 			readiness.close();
 			page.close();
+			stand?.close();
 			decks.forget();
 			o.win.removeEventListener('message', onMessage);
 			o.win.removeEventListener('resize', onResize);
@@ -552,8 +589,7 @@ function documentPlayer(
 	fontTimeout: FontTimeout,
 	resolver: PlayerOptions['resolver'],
 	importChunk: PlayerOptions['importChunk'],
-	observeFrames?: PlayerOptions['observeFrames'],
-	dropFonts: PlayerOptions['dropFonts'] = dropThemeFonts
+	{ observeFrames, objects, dropFonts = dropThemeFonts }: Partial<Pick<PlayerOptions, 'observeFrames' | 'objects' | 'dropFonts'>> = {}
 ): Player {
 	const effects = documentEffects(win, root.ownerDocument);
 	// Chrome은 문서의 첫 프레임이 나오기 전에 푼 그림을 화면에 쓰지 않고, 그릴 때 줄인 크기로 다시 푼다. 그러면 같은 그림의 화소가
@@ -561,6 +597,7 @@ function documentPlayer(
 	const framed = mode instanceof CaptureMode ? firstFrames(effects) : null;
 	const player = createPlayer({
 		observeFrames,
+		objects,
 		root,
 		win,
 		resolver,
@@ -578,6 +615,7 @@ function documentPlayer(
 		fontTimeout,
 		mode,
 		fullscreen: documentFullscreen(root.ownerDocument),
+		wake: navigatorWake(win.navigator),
 		motions: stageMotions
 	});
 	installDeckWindow(win, player.deck);
@@ -610,12 +648,23 @@ export function startPlayer(
 	};
 	if (loaded) win.addEventListener('load', release);
 	const importChunk = (url: string) => import(/* @vite-ignore */ url);
+	const picker = createObjectPicker(win, async (url) => {
+		const response = await fetch(url);
+		return response.ok ? response.json() : null;
+	});
 	const player = documentPlayer(root, win, ports, boot.mode, boot.fontTimeout, derivedMediaResolver(boot.derived, ports.media),
 		loaded === null ? importChunk : (url) => loaded.promise.then(() => importChunk(url)),
-		(read) => Object.defineProperty(win, '__deckFrameTiming', { value: read, configurable: true }),
-		(link, urls) => {
-			dropThemeFonts(link, urls);
-			release();
+		{
+			observeFrames: (read) => Object.defineProperty(win, '__deckFrameTiming', { value: read, configurable: true }),
+			objects: {
+				answer: answerObjects(win, picker),
+				stand: (deck) => standObjects(win, picker, deck),
+				check: (deck) => Object.defineProperty(win, '__deckObjects', { value: watchNames(deck.standing), configurable: true })
+			},
+			dropFonts: (link, urls) => {
+				dropThemeFonts(link, urls);
+				release();
+			}
 		});
 	return { linkSource: player.linkSource, start: player.start, presenter: boot.presenter?.path ?? null, input: boot.input?.text ?? null };
 }

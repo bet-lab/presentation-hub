@@ -12,8 +12,15 @@ export function canvasesIn(root: ParentNode): readonly HTMLCanvasElement[] {
 	return [...root.querySelectorAll('canvas')];
 }
 
+/**
+ * 화면에 낸 뒤에도 그린 것을 읽을 수 있는 컨텍스트인지. WebGL 은 preserveDrawingBuffer 를 켜지 않으면 화면에 낸 다음 버퍼를 비운다. WebGPU 처럼
+ * 여기서 모르는 것은 읽을 수 없는 것으로 친다
+ */
+export const keepsDrawing = (context: unknown): boolean =>
+	(context instanceof WebGLRenderingContext || context instanceof WebGL2RenderingContext) && context.getContextAttributes()?.preserveDrawingBuffer === true;
+
 /** 캔버스가 이미 가진 WebGL 컨텍스트. 없으면 null 이다. 이 캔버스에 WebGL 컨텍스트를 새로 만들지 않는다 */
-function existingWebGL(canvas: HTMLCanvasElement): WebGLRenderingContext | WebGL2RenderingContext | null {
+export function existingWebGL(canvas: HTMLCanvasElement): WebGLRenderingContext | WebGL2RenderingContext | null {
 	if (canvas.getContext('2d') !== null) return null;
 	return canvas.getContext('webgl2') ?? canvas.getContext('webgl');
 }

@@ -2,9 +2,10 @@ import { THEME_CONTRACT } from '@presentation-hub/scene-kit/core';
 import type { NoTheme } from './deck.model.ts';
 import { ThemeName } from './deck.values.ts';
 import type { MissingValueJson } from './message.wire.ts';
-import { createFinder, hasOwnText, keyOf, readScreen, type FindAdjusted, type Seen } from './overlay-find.client.ts';
+import { createFinder, hasOwnText, readScreen, type FindAdjusted, type Seen } from './overlay-find.client.ts';
 import { FieldPlace, type Adjustment, type DeckType, type FontChoice, type SegmentOverlay } from './overlay.model.ts';
 import type { FontName, TypeScale } from './overlay.values.ts';
+import { keyOf } from './same-text.values.ts';
 import type { SceneProps } from './scene-input.values.ts';
 
 // 테마 위에 덧씌운 값을 무대 틀 하나에 건다. 덱 전체 글자는 테마 뿌리의 변수로, 요소의 값은 요소에 단 표시와 스타일시트 하나로 건다.

@@ -35,7 +35,7 @@ Click text or a picture on the stage. `고른 요소` opens at the top of the `�
 - **Position and width.** Drag the element, or press the arrow keys for 1 px and Shift with an arrow for 10 px. Drag the handle on the right edge, or type numbers. `상위 요소` or another click selects the group around it. Escape lets go of the element.
 - **Columns.** When the scene has a two-column grid, `단 비율` sets the ratio and swaps the sides. The border on the stage can be dragged too.
 - **Same scene.** `같은 장면 N개에도 적용` copies the element's values to the other segments with the same scene and version. The notice offers one undo for all of them.
-- **Undo a value.** `원래대로` clears the selected element. `고친 요소 N개` lists every value of the segment with its own `되돌리기`, and marks values whose element is not on this stop.
+- **Undo a value.** `원래대로` clears the selected element. `고친 요소 N개` lists every value of the segment with its own `되돌리기`, and marks values whose element is not on this stop. `어느 글의 값인지 알 수 없음` means the same text was in several places and one of them moved, so the value is not applied. Undo it and set it again on the right element.
 - On a free-layout stage, select a text box to change its font, weight, size and alignment. Its position and size belong to the box.
 - `참조 복사` copies the segment reference with one more line: `요소`, the text, the element's name, its `at`, then the changed values. A number in `(장면 56px)` is what the scene draws without the value. When someone pastes that to you, find the `adjust` item by `at` and, for a list item, `text`.
 

@@ -28,6 +28,8 @@ The base path is a content deck, `/decks/<deck-id>`, or the hub's built-in speci
 2. Append `?theme=<theme-id>&generation=<generation>&comparison=<input>` to `/capture` or `/thumbnails/<number>`, using the values you received. To switch candidates, change only `theme`. The specimen's default height is 720. To view it at 1280 × 800, add `height=800` to all three addresses.
 3. A 409 means the deck or the generation changed. Discard the earlier pictures and start again from `/stops`. Without `generation` and `comparison`, each request reads the current version.
 
+To see how a past version of a content deck looks with today's scenes and theme, add `at=<commit>` to all three addresses. Take the full commit name from `/api/decks/<id>/history`, or `/api/w/<name>/decks/<id>/history` in a workspace. `/stops` lists in `dropped` the ids of segments that today's scenes cannot read. Stop numbers count the segments that remain.
+
 A segment's `source` is the citation shown in the presentation and in exported files. The evidence and judgments behind a theme stay in `theme.json`. A theme chosen on the specimen does not affect a deck's presentation, bake or PDF. Check the content deck's `theme` before exporting.
 
 ## Get a PNG

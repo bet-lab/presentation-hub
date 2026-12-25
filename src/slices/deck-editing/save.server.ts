@@ -1,5 +1,6 @@
 /** 저장·열기·복제에서 같은 덱 판독기와 판 1의 출력 순서를 쓴다. */
 import { deckIdIssue, duplicateDeck, openDeckText, validateDeck } from './deck.wire.ts';
+import { textDifference } from './deck-difference.wire.ts';
 import { formatDeck } from './format.wire.ts';
 import type { SceneMetaListJson } from './ports.ts';
 import { SaveStep } from './save-state.values.ts';
@@ -34,6 +35,7 @@ export function deckSaveApi(live: () => Promise<SceneMetaListJson>, workspace: (
 	return {
 		idIssue: deckIdIssue,
 		summary,
+		difference: textDifference,
 		encode: async (input: Input, name?: string) => encodeDeckSave(input, await (name === undefined ? live() : workspace(name)))
 	};
 }

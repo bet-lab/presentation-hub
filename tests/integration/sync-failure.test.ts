@@ -1,8 +1,8 @@
 /** 동기화의 권한, 중단, 재개를 실제 Git·폴더·쓰기 큐에서 검증한다. 실패 지점은 검사·게시 포트로 만든다. */
 import { mkdir, readFile, rename, symlink, unlink, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
-import { join } from 'node:path';
-import { expect, it, vi } from 'vitest';
+import { delimiter, join } from 'node:path';
+import { expect, it, onTestFinished, vi } from 'vitest';
 import { syncPorts } from '../../src/apps/hub-server/sync-media.server.ts';
 import {
 	commandCheckout, createWriteService, readTransferCommandResponse, type SyncOptions, HUB_COMMAND_VERSION
@@ -329,6 +329,129 @@ it.each([
 	expect((await a('merge-base', lost, tip)).trim()).toBe(lost);
 });
 
+/**
+ * 원격을 ssh로 바꾸고 그 ssh를 시험이 맡는다. 연결은 받되 문을 열기 전에는 답하지 않는다. answer로 열면 이 시험의 원격 저장소로 이어 주고,
+ * cut으로 열면 끊는다.
+ */
+async function silentRemote({ dir, a, remote }: Pick<Awaited<ReturnType<typeof syncRepos>>, 'dir' | 'a' | 'remote'>) {
+	const at = (name: string) => join(dir, 'ssh', name);
+	await mkdir(at('bin'), { recursive: true });
+	await writeFile(at('asked'), '');
+	// git은 원격에서 실행할 명령을 ssh의 마지막 인자로 준다
+	await writeFile(at('bin/ssh'), `#!/bin/sh
+for last; do :; done
+service=\${last%% *}
+echo "$service" >> '${at('asked')}'
+while [ -d '${at('')}' ] && [ ! -e '${at('answer')}' ] && [ ! -e '${at('cut')}' ]; do sleep 0.02; done
+[ -e '${at('answer')}' ] || exit 255
+exec git "\${service#git-}" '${remote}'
+`, { mode: 0o755 });
+	vi.stubEnv('PATH', at('bin') + delimiter + process.env.PATH);
+	// 시험이 중간에 실패해도 기다리던 회차가 바로 끝난다. 그사이 폴더가 지워지면 ssh 도 스스로 끝난다
+	onTestFinished(() => writeFile(at('cut'), ''));
+	await a('remote', 'set-url', 'origin', 'ssh://hub.invalid/local.git');
+	return {
+		/** 원격에 물은 명령을 물은 차례대로 */
+		asked: async () => (await readFile(at('asked'), 'utf8')).split('\n').filter(Boolean),
+		open: (how: 'answer' | 'cut') => writeFile(at(how), ''),
+		shut: (how: 'answer' | 'cut') => unlink(at(how))
+	};
+}
+
+it('원격이 연결만 받고 답하지 않는 동안에도 저장과 반영을 받는다. 끊기면 다시 묻지 않고 알리고, 답하면 그사이의 반영까지 올린다', async () => {
+	const { open, advance, head, a, bare, first, ...repos } = await fixture();
+	const lost = await advance('답이 없는 동안 온 변경');
+	const remote = await silentRemote({ a, ...repos });
+	const { ticks, clock } = manualClock();
+	const server = open({ clock, intervalMs: 300_000, quietMs: 5000 });
+	await server.ready;
+	/** 실험을 만들어 저장하고 반영한다. 셋 다 쓰기 차례를 거친다 */
+	const land = async (name: string) => {
+		expect((await server.experiment(post({ action: 'try', name }))).status).toBe(200);
+		const root = first + '.workspaces/' + name;
+		const here = async () => ({ branch: name, checkout: (await commandCheckout(root, process.env))?.checkout });
+		await writeFile(join(root, name + '.txt'), '답을 기다리는 동안의 편집');
+		expect((await server.experiment(post({ action: 'save', ...await here() }))).status).toBe(200);
+		expect((await server.land(post(await here()))).status).toBe(200);
+		expect(await server.status()).toMatchObject({ sync: { running: true }, writeBlocked: false });
+		return head();
+	};
+
+	const cut = server.run();
+	await expect.poll(remote.asked, { timeout: 10_000 }).toEqual(['git-upload-pack']);
+	const before = await land('before');
+	await remote.open('cut');
+	expect(await cut).toMatchObject({ state: 'stopped', stage: 'fetch', problem: 'fetch', retry: 'next', head: before });
+	// 답이 없다는 것을 안 뒤에는 쓰기 차례 안에서 또 묻지 않는다. 물으면 저장이 그 시한만큼 또 기다린다
+	expect(await remote.asked()).toEqual(['git-upload-pack']);
+	expect([...ticks.values()]).toEqual([300_000]);
+
+	await remote.shut('cut');
+	const slow = server.run();
+	await expect.poll(remote.asked, { timeout: 10_000 }).toHaveLength(2);
+	const after = await land('after');
+	await remote.open('answer');
+	expect(await slow).toMatchObject({ state: 'synced', retry: 'none' });
+	const tip = await head();
+	expect((await bare('rev-parse', 'main')).trim()).toBe(tip);
+	for (const commit of [lost, before, after]) expect((await a('merge-base', commit, tip)).trim()).toBe(commit);
+});
+
+it.each(['쓰기 표시가 사라진', '바깥 수정이 남은', '끊긴 반영을 마치지 못한'])('서버를 켠 뒤에 %s 라이브의 회차는 원격에 묻지 않고 바로 끝난다', async (why) => {
+	const { open, advance, first, policy, ...repos } = await fixture();
+	const server = open();
+	await server.ready;
+	const marker = join(first, '.git/presentation-hub-writer');
+	if (why === '쓰기 표시가 사라진') await rename(marker, marker + '.away');
+	else if (why === '바깥 수정이 남은') await writeFile(join(first, 'article.txt'), '바깥 수정');
+	else {
+		await advance('게시하다 끊긴 변경');
+		policy.interrupt = true;
+		expect(await server.run()).toMatchObject({ stage: 'land', retry: 'recover' });
+	}
+	const remote = await silentRemote(repos);
+	const log = vi.spyOn(console, 'warn').mockReturnValue();
+	onTestFinished(() => log.mockRestore());
+	expect((await server.transfer(post({ action: 'sync' }))).status).toBe(409);
+	expect(await remote.asked()).toEqual([]);
+	// 한 회차에서 같은 까닭을 되풀이해 적지 않는다
+	expect(log.mock.calls.length).toBeLessThanOrEqual(1);
+});
+
+it('추적 브랜치가 커밋을 가리키지 않으면 원격에 묻지 않고 가져오기 실패로 끝낸다', async () => {
+	const { open, a, ...repos } = await fixture();
+	const server = open();
+	await server.ready;
+	await a('update-ref', 'refs/remotes/origin/main', (await a('rev-parse', 'HEAD:article.txt')).trim());
+	const remote = await silentRemote({ a, ...repos });
+	expect(await server.run()).toMatchObject({ state: 'stopped', stage: 'fetch', problem: 'fetch', retry: 'next' });
+	expect(await remote.asked()).toEqual([]);
+});
+
+it('원격에 묻는 사이에 쓰기 표시가 사라지면 답이 와도 라이브를 옮기지 않는다', async () => {
+	const { open, advance, first, base, head, ...repos } = await fixture();
+	await advance('묻는 사이에 온 변경');
+	const remote = await silentRemote(repos);
+	const round = open().transfer(post({ action: 'sync' }));
+	await expect.poll(remote.asked, { timeout: 10_000 }).toHaveLength(1);
+	const marker = join(first, '.git/presentation-hub-writer');
+	await rename(marker, marker + '.away');
+	await remote.open('answer');
+	expect((await round).status).toBe(409);
+	expect(await remote.asked()).toHaveLength(1);
+	expect(await head()).toBe(base);
+});
+
+it('연결하기 전에 드러난 원격 설정 오류는 주기로 되풀이하지 않고 사람이 다시 요청할 때까지 멈춘다', async () => {
+	const { open, a, base, head } = await fixture();
+	await a('remote', 'remove', 'origin');
+	const { ticks, clock } = manualClock();
+	const server = open({ clock });
+	expect(await server.run()).toMatchObject({ state: 'stopped', stage: 'fetch', problem: 'fetch', retry: 'manual' });
+	expect(ticks.size).toBe(0);
+	expect(await head()).toBe(base);
+});
+
 it('라이브에 바깥 수정이 남으면 새 공유 실험을 받지 않고 기존 실험의 저장은 계속한다', async () => {
 	const { open, advance, first, a } = await fixture();
 	const server = open();
@@ -420,9 +543,11 @@ it('다른 저장소나 바뀐 실험 커밋을 보낸 공유 요청은 미저�
 });
 
 it('실행 도중 바뀌거나 재시작 때 손상된 회차 기록은 덮어쓰지 않고 원격 동작도 중단한다', async () => {
-	const { open, first, base, advance, head } = await fixture();
+	const { open, first, base, advance, head, ...repos } = await fixture();
 	const previous = open();
 	expect(await previous.run()).toMatchObject({ state: 'synced' });
+	const remote = await silentRemote(repos);
+	await remote.open('answer');
 	const slot = createHash('sha256').update('origin').digest('hex');
 	const path = join(first, '.git', 'hub-sync-' + slot + '.json');
 	const broken = '{"version":1,"version":2}';
@@ -433,6 +558,7 @@ it('실행 도중 바뀌거나 재시작 때 손상된 회차 기록은 덮어�
 		expect(await server.run()).toMatchObject({ state: 'stopped', problem: 'journal', retry: 'manual' });
 		expect(await readFile(path, 'utf8')).toBe(broken);
 		expect(await head()).toBe(base);
+		expect(await remote.asked()).toEqual([]);
 		await server.close();
 	}
 });

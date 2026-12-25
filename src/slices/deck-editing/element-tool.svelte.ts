@@ -1,5 +1,6 @@
 import type { AdjustPlace } from './edit.client.ts';
 import type { EditorActions, EditorView } from './editor.client.ts';
+import { commitSpread, spreadEdit } from './element-summary.client.ts';
 import { dragTo, movePatch, type Drag, type Guides, type Move } from './element-drag.client.ts';
 import {
 	elementMessage, isAbout, readElementState, type BoxJson, type ColumnsJson, type ElementActJson, type PickedJson, type PlaceJson
@@ -30,6 +31,7 @@ const NO_LETTERS = { font: null, size: null, weight: null, align: null } as cons
 const NO_GUIDES: Guides = { x: null, y: null };
 const NO_MOVE: Move = [0, 0];
 const MOVED = '요소를 다시 확인하는 중입니다. 잠시 뒤에 다시 시도하세요.';
+const AWAY = '멈춤점으로 돌아오면 고칠 수 있습니다.';
 
 // 플레이어 문서가 그대로인 채 편집기만 다시 연결돼도 번호를 되감지 않는다.
 let serial = 0;
@@ -67,6 +69,8 @@ export function createElementTool(actions: EditorActions) {
 	let paused = $state(true);
 	/** 구간으로 들어오는 전환을 보고 있다. 무대는 멈춤점의 그림에서만 요소를 답한다 */
 	let inTransition = $state(false);
+	/** 전환을 보는 동안 덱이 바뀌었다. 멈춤점의 그림에서만 요소를 다시 찾으므로 기다려도 풀리지 않는다 */
+	let isAway = $state(false);
 	let dragging = $state(false);
 	/** 걸어 본 값을 바깥 변경이 끊은 횟수. 적던 칸이 이 수로 다시 열려 덱의 값으로 돌아간다 */
 	let breaks = $state(0);
@@ -258,10 +262,16 @@ export function createElementTool(actions: EditorActions) {
 		ticking = 0;
 		live = null;
 	}
-	/** 지금 덱에서 그 자리에 얹은 목록. 덱이 바깥에서 바뀌었으면 undefined다 */
+	/** 고른 요소와 단의 값을 지금 쓸 수 없는 까닭. 쓸 수 있으면 빈 글이다. 값을 읽어 덱에 적는 일은 모두 이 검사를 먼저 지난다 */
+	function refusal(): string {
+		if (!editable) return MOVED;
+		if (actions.current().deck === trusted) return '';
+		return inTransition ? AWAY : MOVED;
+	}
+	/** 지금 덱에서 그 자리에 얹은 목록 */
 	function patched(to: Target, patch: AdjustPatch): AdjustJson[] | null | undefined {
-		const { deck, segment } = actions.current();
-		if (!segment || deck !== trusted) return undefined;
+		const { segment } = actions.current();
+		if (!segment) return undefined;
 		const items = segment.adjust;
 		const index = (place: AdjustPlace | null): number | null => {
 			const item = find(items, place);
@@ -293,7 +303,9 @@ export function createElementTool(actions: EditorActions) {
 	}
 	/** 값을 얹는다. preview면 무대에만 걸어 본다 */
 	function change(to: Target, patch: AdjustPatch, preview = false): string {
-		const next = editable ? patched(to, patch) : undefined;
+		const refused = refusal();
+		if (refused) return refused;
+		const next = patched(to, patch);
 		if (next === undefined) return MOVED;
 		if (preview) {
 			attempt = next ?? [];
@@ -308,13 +320,33 @@ export function createElementTool(actions: EditorActions) {
 	/** 고른 요소의 값을 모두 지운다. 「이 칸의 글 모두」면 칸 전체의 값도 지운다 */
 	function reset(): string {
 		settle();
-		const { segment, deck } = actions.current();
-		if (!editable || !segment || !picked || deck !== trusted) return MOVED;
+		const refused = refusal();
+		if (refused) return refused;
+		const { segment } = actions.current();
+		if (!segment || !picked) return MOVED;
 		const at = whole ? picked.list?.at : undefined;
 		const item = find(segment.adjust, ownPlace);
 		let next = segment.adjust?.filter((one) => one !== item) ?? [];
 		if (at !== undefined) next = (patchList(next, at, NO_LETTERS) ?? []).filter((one) => one.at !== at || one.text !== undefined);
 		return save(next.length ? next : null);
+	}
+
+	/** 고른 요소의 값을 같은 장면의 다른 구간에도 적는다. 값이 없는 요소면 그 구간들에서도 지운다. 하지 못했으면 까닭을 낸다 */
+	function spread(): { readonly count: number; readonly cleared: boolean } | string {
+		settle();
+		const refused = refusal();
+		if (refused) return refused;
+		const now = actions.current();
+		const items = now.segment?.adjust;
+		const op = picked && spreadEdit(now, picked, whole, {
+			own: find(items, ownPlace), all: items?.find((item) => item.at === list && item.text === undefined)
+		});
+		if (!op) return MOVED;
+		const count = commitSpread({ view: now, actions }, op);
+		if (typeof count === 'string') return count;
+		// 다른 구간만 바뀌었으므로 고른 요소는 그대로다
+		trusted = actions.current().deck;
+		return { count, cleared: op.items.every(({ values }) => !values) };
 	}
 
 	/** 덱에 적힌 항목 하나를 지운다. 고른 요소의 것이 아니어도 된다 */
@@ -339,7 +371,7 @@ export function createElementTool(actions: EditorActions) {
 	}
 	/** 끌기를 시작한다. 고른 요소를 아직 재는 중이거나 옮겨지지 않는 요소면 거짓이다 */
 	function grab(kind: Drag['kind'], near: number): boolean {
-		if (hold || !editable || !picture || asked || isFree() || actions.current().deck !== trusted) return false;
+		if (hold || refusal() || !picture || asked || isFree()) return false;
 		let drag: Drag | null;
 		if (kind === 'columns') drag = columns && { kind, from: columns, near };
 		else if (kind === 'width') drag = picked?.width ? { kind, from: picked, near } : null;
@@ -405,6 +437,7 @@ export function createElementTool(actions: EditorActions) {
 		if (redrawn) worn = false;
 		view = next;
 		paused = stopped;
+		isAway = inTransition && next.deck !== trusted;
 		if (elsewhere) {
 			forget();
 			columns = columnPlace = boxAt = null;
@@ -451,6 +484,8 @@ export function createElementTool(actions: EditorActions) {
 		get paused() { return paused; },
 		get inTransition() { return inTransition; },
 		get editable() { return editable; },
+		/** 고른 요소와 단의 값을 멈춤점으로 돌아올 때까지 고칠 수 없는 까닭. 아니면 빈 글이다 */
+		get away() { return isAway ? AWAY : ''; },
 		get dragging() { return dragging; },
 		get breaks() { return breaks; },
 		connect(next: HTMLIFrameElement) {
@@ -469,7 +504,7 @@ export function createElementTool(actions: EditorActions) {
 				asked = 0;
 			};
 		},
-		sync, pick, up, choose, clear, leave, change, cancel, reset, remove, grab, drag, drop, nudge, settle,
+		sync, pick, up, choose, clear, leave, change, cancel, reset, spread, remove, grab, drag, drop, nudge, settle,
 		point(at: Point) {
 			hoverNext = at;
 			if (!hoverAsked) point();
