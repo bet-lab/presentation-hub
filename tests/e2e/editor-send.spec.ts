@@ -206,6 +206,27 @@ test('⌘Z로 돌아온 구간을 다른 덱으로 다시 옮겨도 먼저 보�
 	await expect(heading(page, added?.id ?? '')).toHaveAttribute('aria-current', 'true');
 });
 
+test('결과를 모르는 알림의 덱 열기는 보낼 때의 받는 덱을 연다', async ({ page, site }) => {
+	await open(page, site, outline);
+	await heading(page, 'q').click();
+	await openSend(page, '이동', 'article');
+	// 보낸 요청의 답을 잃고, 결과를 가리려 받는 덱을 읽는 것도 끊긴다.
+	await page.route('**/api/decks/outline/move', async (route) => {
+		await page.route('**/api/decks/article', (next) => next.abort());
+		await route.abort();
+	});
+	await go(page, '이동').click();
+	const unclear = toast(page, '옮겼는지 확인하지 못했습니다. 두 덱을 확인하세요.');
+	await expect(unclear).toBeVisible(SAVE);
+	await expect(dialog(page)).toHaveCount(0);
+	await page.unrouteAll({ behavior: 'ignoreErrors' });
+	await openSend(page, '복사', '책');
+	await page.keyboard.press('Escape');
+	await expect(dialog(page)).toHaveCount(0);
+	await button(unclear, '덱 열기').press('Enter');
+	await expect(page.locator('[data-deck-editor="article"]')).toBeVisible(SAVE);
+});
+
 test('자리를 고르는 사이 받는 덱이 바뀌면 보내지 않고 자리를 다시 고르게 하고, 덱 열기는 새 구간을 연다', async ({ page, site }) => {
 	await open(page, site, outline);
 	await heading(page, 'q').click();

@@ -116,6 +116,8 @@
 
 	async function send() {
 		if (!receiver || !ready || busy) return;
+		// 결과를 아는 때에는 창에서 다른 덱을 골랐을 수 있다.
+		const { id } = receiver.deck;
 		issue = '';
 		busy = true;
 		const result = await sendSegments(actions, { way, ids, receiver, place: placeOf(place), redraw: reshaped && redraw }, life.signal);
@@ -144,7 +146,7 @@
 				return;
 			case 'unclear':
 				close();
-				showFailure(result.message, () => openDeck(receiver?.deck.id ?? to ?? ''), '덱 열기');
+				showFailure(result.message, () => openDeck(id), '덱 열기');
 		}
 	}
 
