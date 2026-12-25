@@ -6,7 +6,7 @@ import { Detail, KeyCode, StopIndex } from './deck.values.ts';
 import type { DeckPlayer } from './deck-player.client.ts';
 import type { StageEffects } from './effects.client.ts';
 import { issuesText, showErrorScreen } from './error-screen.client.ts';
-import { createFullscreenControl, type Fullscreen, type FullscreenControl } from './fullscreen.client.ts';
+import { createFullscreenControl, type Fullscreen } from './fullscreen.client.ts';
 import { PLAYER_KEYS } from './message.wire.ts';
 import type { LinkSnapshotJson, LinkSource, OpenPresenter, RememberPlace } from './ports.ts';
 import { showPresenterButton, type PresenterButton } from './presenter-button.client.ts';
@@ -106,31 +106,21 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 	};
 	/** 해시에 자리를 적는 함수. 발표 문서가 시작한 뒤에만 있다 */
 	let remember: RememberPlace | null = null;
-	let stopInput: (() => void) | null = null;
-	/** 전체화면 단추. 발표 문서가 덱을 열고, 브라우저가 문서를 전체화면에 넣을 수 있을 때만 있다 */
-	let screen: FullscreenControl | null = null;
+	/** 발표 문서가 덱을 연 동안 잡고 있는 것을 놓는 함수들. 오류 화면을 그리거나 문서를 닫을 때 모두 부른다 */
+	const held: (() => void)[] = [];
+	const letGo = (): void => {
+		for (const release of held.splice(0)) release();
+	};
 	/** 기기의 화면을 켜 두는 일. 발표 문서가 덱을 연 동안만 있다 */
 	let awake: ScreenAwake | null = null;
 	/** 브라우저가 발표자 보기의 창을 막았을 때 보이는 단추 */
 	let presenterButton: PresenterButton | null = null;
 	/** 남은 구간의 파일을 미리 받는 일. 발표 문서가 덱을 연 동안만 있다 */
 	let warmUp: WarmUp | null = null;
-	/** 발표자 보기를 연다. 막히면 단추를 보이고, 열리면 단추를 거둔다 */
-	let openPresenter: (() => void) | null = null;
 	// 오류 화면에는 넘길 덱이 없다. 전체화면 단추를 거두고 문서의 키와 터치도 그만 듣는다(방향키와 스페이스가 문제의 목록을 굴린다).
 	// 캡처 창구에는 그 까닭을 그대로 넘긴다
 	const rejected = (cause: DeckFileProblem | PlayerFault): void => {
-		stopInput?.();
-		stopInput = null;
-		screen?.close();
-		screen = null;
-		awake?.close();
-		awake = null;
-		presenterButton?.close();
-		presenterButton = null;
-		warmUp?.close();
-		warmUp = null;
-		openPresenter = null;
+		letGo();
 		showErrorScreen(o.root, cause);
 		o.capture.rejected(cause);
 	};
@@ -184,48 +174,59 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 			const at = hashed instanceof InvalidValue ? StopIndex.first() : hashed;
 			if (presenting) {
 				clockFrom = o.effects.now() - elapsedMs;
-				warmUp = createWarmUp(deckFileJobs(deck, o.files), o.effects);
+				const doc = o.root.ownerDocument;
+				/** 재생의 키가 아니라 발표 화면이 스스로 쓰는 물리 키와 그때 할 일 */
+				const ownKeys = new Map<string, () => void>();
 				remember = rememberPlace;
-				awake = keepScreenAwake({ doc: o.root.ownerDocument, effects: o.effects, wake: o.wake });
-				screen = o.fullscreen.supported() ? createFullscreenControl({ root: o.root, effects: o.effects, fullscreen: o.fullscreen }) : null;
-				openPresenter = () => {
+				const files = createWarmUp(deckFileJobs(deck, o.files), o.effects);
+				warmUp = files;
+				held.push(() => {
+					files.close();
+					warmUp = null;
+				});
+				const wake = keepScreenAwake({ doc, effects: o.effects, wake: o.wake });
+				awake = wake;
+				held.push(() => {
+					wake.close();
+					awake = null;
+				});
+				if (o.fullscreen.supported()) {
+					const screen = createFullscreenControl({ root: o.root, effects: o.effects, fullscreen: o.fullscreen });
+					ownKeys.set(FULLSCREEN_KEY, screen.toggle);
+					held.push(screen.close);
+				}
+				/** 발표자 보기를 연다. 막히면 단추를 보이고, 열리면 단추를 거둔다 */
+				const openPresenter = (): void => {
 					if (open() === 'opened') {
 						presenterButton?.close();
 						presenterButton = null;
 					} else if (presenterButton === null) {
-						presenterButton = showPresenterButton(o.root, () => openPresenter?.());
+						presenterButton = showPresenterButton(o.root, openPresenter);
 					}
 				};
-				const stopKeys = listenPresentKeys(o.root.ownerDocument, {
-					handles: (code) => PLAYER_KEYS.includes(code) || code === PRESENTER_KEY || (code === FULLSCREEN_KEY && screen !== null),
-					press: (code) => {
-						if (code === FULLSCREEN_KEY) screen?.toggle();
-						else if (code === PRESENTER_KEY) openPresenter?.();
-						else o.decks.key(new KeyPress(KeyCode.of(code)));
-					}
+				ownKeys.set(PRESENTER_KEY, openPresenter);
+				held.push(() => {
+					presenterButton?.close();
+					presenterButton = null;
 				});
-				const stopTouch = listenPresentTouch(o.root.ownerDocument, o.decks);
-				stopInput = () => {
-					stopKeys();
-					stopTouch();
-				};
+				held.push(
+					listenPresentKeys(doc, {
+						handles: (code) => PLAYER_KEYS.includes(code) || ownKeys.has(code),
+						press: (code) => {
+							const own = ownKeys.get(code);
+							if (own === undefined) o.decks.key(new KeyPress(KeyCode.of(code)));
+							else own();
+						}
+					})
+				);
+				held.push(listenPresentTouch(doc, o.decks));
 			}
 			o.decks.open(new DeckMessage(LoadSeq.boot(), deck.source, deck.scenes, deck.themes, at), 'first');
 			// 해시가 없던 주소에 토큰과 첫 자리를 단다. 연 덱이 없으면(펴지 못했다) 적을 자리가 없어 그대로다
 			if (presenting) rememberPlace();
 		},
 		close: () => {
-			stopInput?.();
-			stopInput = null;
-			screen?.close();
-			screen = null;
-			awake?.close();
-			awake = null;
-			presenterButton?.close();
-			presenterButton = null;
-			warmUp?.close();
-			warmUp = null;
-			openPresenter = null;
+			letGo();
 			remember = null;
 		}
 	};
