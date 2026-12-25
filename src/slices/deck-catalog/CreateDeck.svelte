@@ -80,7 +80,7 @@
 		<Dialog.Header>
 			<Dialog.Title>{from ? '덱 복제' : final ? '최종본으로 새 덱 만들기' : '새 덱'}</Dialog.Title>
 			<Dialog.Description class="break-all">
-				{from ? from + '의 내용과 첨부 파일을 함께 복제합니다.' : final ? `「${final.name}」을 보관할 때의 슬라이드로 시작합니다.` : '기본 테마의 빈 덱을 만듭니다.'}
+				{from ? from + '의 내용과 첨부 파일을 함께 복제합니다.' : final ? `「${final.name}」의 슬라이드로 시작합니다. 기본 장면과 테마는 지금 것으로 그립니다.` : '기본 테마의 빈 덱을 만듭니다.'}
 			</Dialog.Description>
 		</Dialog.Header>
 		<form class="grid gap-4" onsubmit={submit} oncompositionstart={() => composing = true} oncompositionend={() => composing = false}>
