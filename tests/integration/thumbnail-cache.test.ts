@@ -1,5 +1,5 @@
 import { getEventListeners } from 'node:events';
-import { readdir, rename, unlink, utimes, writeFile } from 'node:fs/promises';
+import { readdir, rename, stat, unlink, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setImmediate, setTimeout as delay } from 'node:timers/promises';
 import { PNG } from 'pngjs';
@@ -10,11 +10,11 @@ import { createThumbnails } from '../../src/slices/capture/thumbnails.server.ts'
 import { tempDir } from '../helpers/build.ts';
 
 // 실제 두 엔진의 픽셀은 thumbnails.spec.ts가 본다. 여기서는 촬영 도중 정확히 취소·변경·종료한다.
-const { draw, close, withPage, version } = vi.hoisted(() => ({
-	draw: vi.fn(), close: vi.fn(), withPage: vi.fn(), version: vi.fn()
+const { draw, close, withPage, version, running, executable } = vi.hoisted(() => ({
+	draw: vi.fn(), close: vi.fn(), withPage: vi.fn(), version: vi.fn(), running: vi.fn(), executable: vi.fn()
 }));
 vi.mock('../../src/platform/capture-browser.server.ts', () => ({
-	createCaptureBrowser: () => ({ version, withPage, close })
+	createCaptureBrowser: () => ({ version, withPage, close, running, executable })
 }));
 vi.mock('../../src/slices/capture/stops.server.ts', () => ({ captureScreens: draw }));
 // 저장과 삭제 순서를 시험할 때만 한 번씩 가로챈다. 임시 파일과 재시도는 실제 캐시 폴더에서 확인한다.
@@ -51,6 +51,8 @@ beforeEach(async () => {
 	tmp = await tempDir('ph-picture-');
 	pictures = createThumbnails({ cacheDir: tmp.dir, engine: 'chromium', serveMedia, verifyMedia });
 	version.mockResolvedValue('chromium/1');
+	running.mockReturnValue(false);
+	executable.mockResolvedValue(null);
 	draw.mockResolvedValue(shot);
 });
 
@@ -516,4 +518,77 @@ it('초기화한 캐시 폴더가 사라져도 동시 게시가 폴더를 복구
 	await save('e');
 	expect((await files()).sort()).toEqual([key('c') + '.png', key('e') + '.png']);
 	expect(await cache.read(key('e'), canvas)).toEqual(png);
+});
+
+/** 한 번 띄워 판을 적은 뒤 서버를 다시 켠 상태다. */
+async function restarted(launch?: (app: string) => Promise<void>) {
+	const app = join(tmp.dir, 'chrome');
+	await writeFile(app, 'chrome one');
+	// 띄우기 전에 놓인 실행 파일이어야 한다.
+	const { ctimeMs } = await stat(app);
+	while (Date.now() <= ctimeMs + 1) await setImmediate();
+	executable.mockResolvedValue(app);
+	if (launch) version.mockImplementationOnce(async () => {
+		await launch(app);
+		return 'chromium/1';
+	});
+	expect((await pictures.serve(request(), read('one'))).headers.get('x-thumbnail-cache')).toBe('miss');
+	await pictures.close();
+	pictures = createThumbnails({ cacheDir: tmp.dir, engine: 'chromium', serveMedia, verifyMedia });
+	version.mockClear();
+	draw.mockClear();
+	return app;
+}
+
+it('실행 파일이 그대로면 다시 켠 서버는 브라우저를 띄우지 않고 찍어 둔 그림을 준다', async () => {
+	await restarted();
+	const response = await pictures.serve(request(), read('one'));
+	expect([response.status, response.headers.get('x-thumbnail-cache'), response.headers.get('x-thumbnail-engine')]).toEqual([200, 'hit', 'chromium/1']);
+	expect(version).not.toHaveBeenCalled();
+	expect(draw).not.toHaveBeenCalled();
+});
+
+it.each<[string, (app: string) => Promise<unknown>]>([
+	['같은 길이로 고치고 수정 시각을 되돌린', async (app) => {
+		const { atime, mtime } = await stat(app);
+		await writeFile(app, 'chrome two');
+		await utimes(app, atime, mtime);
+	}],
+	['다른 파일로 바꿔치기한', async (app) => {
+		await writeFile(app + '.new', 'chrome one');
+		await rename(app + '.new', app);
+	}],
+	['지운', (app) => unlink(app)]
+])('%s 실행 파일은 띄워서 판을 다시 읽고 옛 그림을 내주지 않는다', async (_, change) => {
+	await change(await restarted());
+	version.mockResolvedValue('chromium/2');
+	const response = await pictures.serve(request(), read('one'));
+	expect([response.headers.get('x-thumbnail-cache'), response.headers.get('x-thumbnail-engine')]).toEqual(['miss', 'chromium/2']);
+	expect(draw).toHaveBeenCalledTimes(1);
+});
+
+it.each<[string, () => Promise<unknown>]>([
+	['띄우는 동안 실행 파일이 바뀌면', () => restarted((app) => writeFile(app, 'chrome two'))],
+	['적어 둔 판을 읽을 수 없으면', async () => {
+		await restarted();
+		await writeFile(join(tmp.dir, 'capture-browser-chromium.json'), '{"version":"chromium/1"}');
+	}]
+])('%s 다음 서버도 띄워서 판을 읽는다', async (_, prepare) => {
+	await prepare();
+	await pictures.serve(request(), read('one'));
+	expect(version).toHaveBeenCalled();
+});
+
+it('적어 둔 판과 다른 브라우저가 뜨면 그 그림을 옛 판으로 남기지 않고 다음 요청부터 새 판으로 찍는다', async () => {
+	await restarted();
+	const before = await files();
+	version.mockImplementation(async () => {
+		running.mockReturnValue(true);
+		return 'chromium/2';
+	});
+	expect((await pictures.serve(request(), read('two'))).status).toBe(409);
+	expect(draw).not.toHaveBeenCalled();
+	expect(await files()).toEqual(before);
+	const response = await pictures.serve(request(), read('two'));
+	expect([response.status, response.headers.get('x-thumbnail-engine')]).toEqual([200, 'chromium/2']);
 });
