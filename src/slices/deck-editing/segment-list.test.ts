@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { applyEdit, type EditJson } from './edit.client.ts';
 import type { EditorPart, EditorView } from './editor.client.ts';
-import { formatDeck, type DeckJson } from './format.wire.ts';
+import { formatDeck, type DeckJson, type SegmentJson } from './format.wire.ts';
 import {
 	afterSelection, chooseAll, clipSelection, destination, drop, duplicateSelection, entrance, insertScene, landing, liftRow, matchesSearch,
-	neighbor, nextStep, pickRow, readPictures, removeSelection, segmentRows
+	neighbor, nextStep, pickRow, pictureLook, readPictures, removeSelection, segmentRows
 } from './segment-list.client.ts';
-import { segmentReference } from './segment-reference.client.ts';
+import { segmentName, segmentReference } from './segment-reference.client.ts';
 
 const generation = 'a'.repeat(16);
 const input = 'b'.repeat(64);
@@ -54,6 +54,21 @@ describe('목록과 편집기의 경계', () => {
 		expect(rows.filter((row) => matchesSearch(' 끝 '.normalize('NFD'), row.title)))
 			.toMatchObject([{ id: 'next', index: 1, title: '끝', scene: 'gone', missing: true, first: 2 }]);
 		expect(matchesSearch(' GONE ', 'gone')).toBe(true);
+	});
+
+	it('구간의 그림은 보이는 것이 달라질 때만 다른 그림이고, 쪽 번호를 그리면 차례가 바뀌어도 다르다', () => {
+		const { deck, generation } = setup().view;
+		const segment = base.segments[0];
+		const look = (change: Partial<SegmentJson> = {}, setting: Partial<DeckJson> = {}, index = 0, made = generation) =>
+			pictureLook({ deck: { ...deck, ...setting }, generation: made }, { segment: { ...segment, ...change }, index });
+		const now = look();
+		expect(look({ id: 'other', notes: '노트', part: 'p', enter: { kind: 'fade' }, beats: [{ at: 0.6, notes: '말', dur: 900 }] }, { title: '새 이름' }, 3)).toBe(now);
+		for (const next of [
+			look({ props: { title: '고침' } }), look({ seed: 99 }), look({ range: [0, 0.5] }), look({ beats: [{ at: 0.5 }] }), look({ source: '출처' }),
+			look({ adjust: [{ at: '/title', size: 40 }] }), look({}, { theme: 'other' }), look({}, { type: { scale: 1.1 } }),
+			look({}, { canvas: { w: 1280, h: 800 } }), look({}, { pageFrame: true }), look({}, {}, 0, { ...generation, id: 'next' })
+		]) expect(next).not.toBe(now);
+		expect(look({}, { pageFrame: true }, 1)).not.toBe(look({}, { pageFrame: true }, 0));
 	});
 
 	it('빈 덱과 선택 뒤에 실제 미리보기 내용과 기본 멈춤점으로 넣고 한 번 확정한다', () => {
@@ -261,6 +276,13 @@ it('참조는 덱 파일과 실험, 구간의 번호·이름·장면·자리와 
 `);
 	view.workspace = 'draft';
 	expect(segmentReference(view, 'https://hub.example/w/draft/decks/demo/edit')).toContain('(decks/demo/deck.json, 실험 draft)\n');
+});
+
+it('구간의 이름은 번호와 제목이고, 덱에 없는 구간에는 이름이 없다', () => {
+	const { view } = setup();
+	expect(segmentName(view, 'first')).toBe('1번 「처음」');
+	expect(segmentName(view, 'next')).toBe('2번 「끝」');
+	expect(segmentName(view, 'gone')).toBeUndefined();
 });
 
 describe('저장 판과 정지 자리의 결합', () => {

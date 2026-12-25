@@ -32,6 +32,16 @@ export function segmentRows({ deck, generation }: Pick<EditorView, 'deck' | 'gen
 	return { rows, count };
 }
 
+/**
+ * 구간의 멈춘 그림을 정하는 값. 같으면 덱을 고쳐 저장했어도 같은 그림이다. id, 노트, 묶음과 들어오는 전환은 멈춘 그림에 나오지 않고,
+ * 차례는 쪽 번호를 그릴 때만 나온다.
+ */
+export function pictureLook({ deck, generation }: Pick<EditorView, 'deck' | 'generation'>, { segment, index }: Pick<Row, 'segment' | 'index'>) {
+	const { theme, canvas, type, pageFrame } = deck;
+	const drawn = { ...segment, id: undefined, notes: undefined, part: undefined, enter: undefined, beats: segment.beats.map(({ at }) => at) };
+	return JSON.stringify([generation.id, theme, canvas, type, pageFrame ? index : null, drawn]);
+}
+
 export function matchesSearch(query: string, ...values: string[]) {
 	const find = query.trim().normalize().toLocaleLowerCase();
 	return values.some((value) => value.normalize().toLocaleLowerCase().includes(find));

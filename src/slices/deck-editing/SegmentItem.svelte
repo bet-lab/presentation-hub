@@ -5,7 +5,7 @@
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
 	import { dragSensors } from './drag.client.ts';
 	import type { EditorPart, WatchPicture } from './editor.client.ts';
-	import { entrance, type Pictures, type Row } from './segment-list.client.ts';
+	import { entrance, pictureLook, type Pictures, type Row } from './segment-list.client.ts';
 	import SegmentStop from './SegmentStop.svelte';
 
 	let { view, actions, row, pictures, watchPicture, retry, instruction, moving, placement, onkey, chosen, pick, menu, menuOpen }: EditorPart & {
@@ -33,6 +33,7 @@
 			.filter(Boolean).join(' · ');
 	});
 	const points = $derived([row.segment.range?.[0] ?? 0, ...row.segment.beats.map(({ at }) => at)]);
+	const look = $derived(pictureLook(view, row));
 </script>
 
 <li data-segment-index={row.index} data-drop={placement} class:moving>
@@ -72,7 +73,7 @@
 			{#each points as progress, beat (beat)}
 				<SegmentStop index={row.first + beat} {beat} {progress} title={row.title} missing={row.missing}
 					selected={selected && !!view.target && 'beat' in view.target && view.target.beat === beat}
-					{pictures} {watchPicture} {retry} canvas={view.deck.canvas}  select={(event) => pick(event, row, beat)} />
+					{pictures} {look} {watchPicture} {retry} canvas={view.deck.canvas} select={(event) => pick(event, row, beat)} />
 			{/each}
 		</div>
 	</div>

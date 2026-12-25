@@ -111,7 +111,7 @@ test('판을 고르면 목록과 무대가 그 판이 되고, 고칠 수 없으�
 	await drawn(page, 'p');
 	await expect(page.frameLocator('[data-editor-stage] iframe').locator('.ph-stage:not([inert])').getByText('옛 구간 1')).toBeVisible();
 	const commit = await at(page, '11:25').getAttribute('data-version');
-	const picture = page.locator('[data-stop="0"] img');
+	const picture = page.locator('[data-stop-grid="p"] img:not([data-kept])');
 	await expect(picture).toHaveAttribute('src', new RegExp('at=' + commit), READ);
 	await expect.poll(() => picture.evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0), READ).toBe(true);
 	expect(page.url()).toBe(address);
@@ -207,8 +207,11 @@ test('판을 고르면 목록과 무대가 그 판이 되고, 고칠 수 없으�
 		await expect(one(page)).toBeEnabled();
 	});
 
+	// 발표 문서는 지금 판을 보인다. 지난 판을 보면서 열면 다른 덱이 나온다
+	await expect(button(page, '이 자리부터 발표 (새 탭)')).toBeDisabled();
 	await button(bar(page), '지금 판 보기').click();
 	await order(page, outline.segments);
+	await expect(button(page, '이 자리부터 발표 (새 탭)')).toBeEnabled();
 	await expect(opener(page)).toBeFocused();
 	await look(page, at(page, '11:25'), old);
 	await button(page, '이력 닫기').click();
