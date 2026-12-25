@@ -222,10 +222,13 @@
 			{/if}
 		{:else if manage}
 			{@const work = manage.name}
-			<div class="flex flex-wrap gap-x-4 gap-y-1 rounded-md bg-muted px-3 py-2.5 text-xs">
-				<span>실험 <code>{manage.commit.slice(0, 9)}</code></span>
-				<span>{manage.parent ? '시작 당시 라이브' : '라이브'} <code>{(manage.parent ?? manage.live).slice(0, 9)}</code></span>
-			</div>
+			<p class="rounded-md bg-muted px-3 py-2.5 break-keep" data-testid="experiment-ahead">
+				{#if manage.unlanded}
+					라이브에 없는 저장 {manage.unlanded}개, {manage.decks ? `바뀐 덱 ${manage.decks}개` : '바뀐 덱 없음'}
+				{:else}
+					라이브에 없는 저장이 없습니다.
+				{/if}
+			</p>
 			{#if preview}
 				<div class="space-y-2 break-keep">
 					<p class="font-medium">실험을 버리시겠습니까?</p>
@@ -283,7 +286,9 @@
 						{/if}
 					{:else}
 						<div class="grid gap-2 sm:grid-cols-2">
-							<Button disabled={locked || manage.dirty} onclick={() => confirm('land')}>라이브에 합치기</Button>
+							{#if manage.unlanded}
+								<Button disabled={locked || manage.dirty} onclick={() => confirm('land')}>라이브에 합치기</Button>
+							{/if}
 							<Button variant="outline" disabled={locked || manage.dirty} onclick={() => submit({ action: 'catchup', name: work })}>라이브 변경 가져오기</Button>
 						</div>
 					{/if}

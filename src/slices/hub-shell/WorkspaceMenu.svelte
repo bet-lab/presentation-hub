@@ -158,7 +158,10 @@
 									<CheckIcon class="{CHECK} {current(item) ? '' : 'invisible'}" aria-hidden="true" data-testid="workspace-menu-check" />
 									<span class="flex min-w-0 flex-col">
 										<span class="truncate" title={item.name} data-testid="workspace-menu-name">{item.name}</span>
-										<span class="truncate text-2xs text-muted-foreground" data-testid="workspace-menu-detail">{item.branch ?? '브랜치 없음'}</span>
+										<!-- 허브가 만든 실험은 브랜치가 이름과 같다. 같은 글을 두 번 적지 않는다 -->
+										{#if item.branch !== item.name}
+											<span class="truncate text-2xs text-muted-foreground" data-testid="workspace-menu-detail">{item.branch ?? '브랜치 없음'}</span>
+										{/if}
 									</span>
 								</a>
 							{/snippet}

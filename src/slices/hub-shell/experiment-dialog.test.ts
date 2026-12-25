@@ -8,7 +8,8 @@ vi.mock('$app/navigation', () => ({ goto }));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
 
 const managed = {
-	state: 'managed', name: 'paper', owner: 'hub', live: 'a'.repeat(40), commit: 'b'.repeat(40), dirty: false, parent: null, items: []
+	state: 'managed', name: 'paper', owner: 'hub', live: 'a'.repeat(40), commit: 'b'.repeat(40), dirty: false, parent: null, items: [],
+	unlanded: 3, decks: 1
 };
 
 let close: (() => Promise<void>) | undefined;
@@ -70,6 +71,19 @@ it.each([
 	await leave();
 	await vi.waitFor(() => expect(onclose).toHaveBeenCalledOnce());
 	expect(goto).toHaveBeenCalledExactlyOnceWith('/(hub)/(live)/decks', { replace: true });
+});
+
+it.each([
+	[{ unlanded: 3, decks: 2 }, '라이브에 없는 저장 3개, 바뀐 덱 2개', true],
+	[{ unlanded: 1, decks: 0 }, '라이브에 없는 저장 1개, 바뀐 덱 없음', true],
+	[{ unlanded: 0, decks: 0 }, '라이브에 없는 저장이 없습니다.', false]
+])('커밋 번호 대신 라이브에 합칠 것이 얼마나 있는지 보이고, 없으면 합치기를 두지 않는다: %o', async (ahead, text, landable) => {
+	answers.push(status({ ...managed, ...ahead }));
+	show('paper');
+	await vi.waitFor(() => expect(document.querySelector('[data-testid="experiment-ahead"]')?.textContent.trim()).toBe(text));
+	expect(dialog()).not.toMatch(/a{9}|b{9}/);
+	expect(dialog().includes('라이브에 합치기')).toBe(landable);
+	expect(dialog()).toContain('라이브 변경 가져오기');
 });
 
 it('다른 화면에서 버렸으면 보던 화면에 남는다', async () => {

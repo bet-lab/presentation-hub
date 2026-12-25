@@ -154,7 +154,12 @@ it('실험과 라이브의 같은 덱을 고치고 재시작·인계·중단 후
 	const merged = (await work('rev-parse', 'HEAD')).trim();
 	expect((await work('log', '-1', '--format=%P')).trim()).toBe(ours.body.commit + ' ' + theirs);
 	expect(await head()).toBe(theirs);
+	// 라이브의 커밋은 세지 않는다. 덱 하나의 저장과 충돌을 푼 커밋이 남아 있다
+	const left = (await get(hub)).body;
+	expect(left.unlanded).toBe(Number(await work('rev-list', '--count', theirs + '..HEAD')));
+	expect(left.decks).toBe(1);
 	expect(await apply(hub, { action: 'land' })).toEqual({ state: 'landed', commit: merged });
+	expect((await get(hub)).body).toMatchObject({ unlanded: 0, decks: 0 });
 	expect(await head()).toBe(merged);
 	expect(await git('show', 'HEAD:' + path)).toContain('실험 제목');
 }, 180_000);
@@ -167,6 +172,8 @@ it('보관 확인 뒤의 추가 편집과 같은 이름으로 복원한 새 사�
 	const before = await get(hub);
 	const preview = await apply(hub, { action: 'preview' }, before.tag);
 	expect(preview.unlanded).toBeGreaterThan(0);
+	// 관리 창의 수와 버리기 전에 보이는 수가 같다
+	expect(before.body).toMatchObject({ unlanded: preview.unlanded, decks: 1 });
 	const drop = { action: 'drop', name, token: preview.token, remote: null };
 	const at = join(root + '.workspaces', name, path);
 	const original = await readFile(at);

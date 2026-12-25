@@ -15,7 +15,9 @@ const status = v.variant('state', [
 	v.strictObject({ state: v.literal('live'), base: hash, archives: v.array(archive) }),
 	v.strictObject({
 		state: v.literal('managed'), name, owner: v.picklist(['hub', 'files']), live: commit, commit,
-		dirty: v.boolean(), parent: v.nullable(commit), items: v.array(item)
+		dirty: v.boolean(), parent: v.nullable(commit), items: v.array(item),
+		/** 라이브에 없는 커밋 수와, 갈라진 뒤 이 실험에서 바뀐 덱의 수 */
+		unlanded: count, decks: count
 	})
 ]);
 const preview = v.strictObject({

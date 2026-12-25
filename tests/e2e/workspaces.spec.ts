@@ -148,7 +148,7 @@ test.beforeAll(async () => {
 	const repo = await contentRepo();
 	try {
 		const draft = await repo.addWorktree('draft', 'draft');
-		await repo.addWorktree('other', 'other');
+		await repo.addWorktree('other', 'autumn');
 		const edit = await repo.addWorktree('edit', 'edit');
 		// 워크트리 broken 은 장면 하나의 문법이 깨져 빌드가 거절된다
 		const broken = await repo.addWorktree('broken', 'broken');
@@ -634,12 +634,12 @@ test('머리줄의 작업 공간 메뉴에 워크트리가 나오고, 덱 목록
 	await openMenu(page);
 	await expect(menu(page).getByText('실험', { exact: true })).toBeVisible();
 	await expect(liveItem(page)).toHaveAttribute('href', '/decks');
-	// 열 수 있는 워크트리는 이름과 브랜치가 두 줄로 나오고, 그 작업 공간으로 가는 링크다
+	// 열 수 있는 워크트리는 그 작업 공간으로 가는 링크다. 브랜치는 이름과 다를 때만 둘째 줄에 나온다
 	for (const name of ['broken', 'draft', 'edit', 'other']) {
 		const item = workspaceItem(page, name);
 		await expect(item).toHaveAttribute('href', `/w/${name}/decks`);
 		await expect(item.getByTestId('workspace-menu-name')).toHaveText(name);
-		await expect(item.getByTestId('workspace-menu-detail')).toHaveText(name);
+		await expect(item.getByTestId('workspace-menu-detail')).toHaveText(name === 'other' ? ['autumn'] : []);
 	}
 	// 차례는 이름 순이다
 	const names = await menu(page).getByTestId('workspace-menu-name').allTextContents();

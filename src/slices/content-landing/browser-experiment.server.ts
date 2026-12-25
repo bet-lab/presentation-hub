@@ -9,6 +9,7 @@ import { readLandCommandResponse } from './command.wire.ts';
 import { digest } from './drop-journal.server.ts';
 import { dropPending } from './drop.server.ts';
 import { dropInTurn } from './drop-service.server.ts';
+import { aheadOf } from './experiment-ahead.server.ts';
 import { blockMessages } from './experiment-changes.wire.ts';
 import { withFailureLog } from './failure-log.server.ts';
 import { mediaPending } from './experiment-media.server.ts';
@@ -169,7 +170,9 @@ export function createBrowserExperiments(o: Service) {
 		if (input && (await experiments.recover(tree))?.problem) return unavailable();
 		const view = await inspectTree(home, current.head, tree);
 		if (!view) return unavailable();
-		if (!input || !command) return reply(view.body, view.tag);
+		if (!input || !command) {
+			return reply({ ...view.body, ...await aheadOf(live.root, { live: current.head, head: view.body.commit }) }, view.tag);
+		}
 		if (view.tag !== input.tag) return stale();
 		const { commit, dirty, parent } = view.body;
 		if (command.action === 'take' || command.action === 'give') {
