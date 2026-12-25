@@ -28,6 +28,18 @@ const sceneOf = (page: Page, segment: number): Promise<string> =>
 /** 청중에게 보이는 무대의 글 */
 const audience = (stage: Page): Promise<string> => stage.locator('body').innerText();
 
+/** 알림에 가린 노트의 글줄 수 */
+const hiddenNotes = (presenter: Page): Promise<number> =>
+	presenter.evaluate(() => {
+		const status = document.querySelector('.ph-presenter-missed')?.getBoundingClientRect();
+		const body = document.querySelector('.ph-presenter-notes-body');
+		if (status === undefined || body === null) throw new Error('알림이나 노트가 없다');
+		const range = document.createRange();
+		range.selectNodeContents(body);
+		return [...range.getClientRects()].filter(({ left, right, top, bottom }) =>
+			left < status.right && right > status.left && top < status.bottom && bottom > status.top).length;
+	});
+
 test('다음 슬라이드를 불러오지 못하면 청중 화면과 번호가 그대로 있고, 발표자 보기가 알리며, 다음을 다시 누르면 이어 간다', async ({ page, context }) => {
 	await page.goto(`/decks/demo/present#s=${TOKEN}&at=0`);
 	await page.evaluate(() => window.__deck.ready());
@@ -53,6 +65,12 @@ test('다음 슬라이드를 불러오지 못하면 청중 화면과 번호가 �
 	expect(await presenter.locator('.ph-presenter-notes-body').innerText()).toBe(notes);
 	expect(await audience(page)).toBe(before);
 	await expect(page).toHaveURL(/&at=4$/);
+	// 데스크톱, 세운 태블릿, 세운 휴대폰, 눕힌 휴대폰. 알림이 떠 있어도 노트의 글이 모두 보인다
+	for (const [width, height] of [[1440, 900], [768, 1024], [360, 640], [844, 390]] as const) {
+		await presenter.setViewportSize({ width, height });
+		await expect.poll(() => hiddenNotes(presenter), `${width}×${height}`).toBe(0);
+	}
+	await presenter.setViewportSize({ width: 1440, height: 900 });
 
 	offline = false;
 	await presenter.keyboard.press('PageDown');

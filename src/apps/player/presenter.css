@@ -493,11 +493,11 @@ html[data-presenter] body {
 	font-size: 0.9375rem;
 	pointer-events: none;
 }
-/* 청중 화면에 그리지 못한 자리가 있다. 발표자가 바로 손을 써야 하므로 색을 바꾸고, 글이 길어도 노트의 첫 줄을 가리지 않게 왼쪽에 붙인다 */
+/* 청중 화면에 그리지 못한 자리가 있다. 발표자가 바로 손을 써야 하므로 색을 바꾸고, 노트를 가리지 않게 왼쪽 칸(맨 끝 「배치」의 첫 칸)의 폭까지만 쓴다 */
 .ph-presenter-status.ph-presenter-missed {
 	left: 1.5rem;
 	box-sizing: border-box;
-	max-width: calc(100% - 3rem);
+	max-width: clamp(12rem, (82vh - 14.5rem) * var(--ph-ratio, 1.7778), (100% - 4.5rem) * 2 / 3);
 	transform: none;
 	border-color: var(--warning);
 	color: var(--warning);
@@ -512,6 +512,19 @@ html[data-presenter] body {
 	.ph-presenter-status:not(.ph-presenter-input) {
 		top: 7.5rem;
 		width: max-content;
+	}
+	/* 왼쪽 칸이 좁아 글이 여러 줄이 된다. 지금 화면을 가리지 않게 다음 화면 아래의 빈 곳에 둔다 */
+	.ph-presenter-status.ph-presenter-missed {
+		top: auto;
+		bottom: 9.5rem;
+	}
+}
+/* 눕힌 휴대폰은 왼쪽 칸이 글 한 줄보다 훨씬 좁다. 노트의 첫 줄부터 읽을 수 있게 단추 줄 바로 위에 한 줄로 둔다 */
+@media (max-height: 35rem) {
+	.ph-presenter-status.ph-presenter-missed {
+		top: auto;
+		bottom: 5rem;
+		max-width: calc(100% - 3rem);
 	}
 }
 /* 저장과 두 문서의 판 차이는 지금 화면과 구간 번호를 가리지 않게 같은 줄의 빈 곳에 둔다. 줄이 바뀌면 지금 화면이 줄어드니 한 줄로 적는다. */
