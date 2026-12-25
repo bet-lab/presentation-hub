@@ -1,16 +1,19 @@
 <script lang="ts">
-	import type { Snippet } from 'svelte';
+	import { untrack, type Snippet } from 'svelte';
 	import { AlertTriangle, Check, LoaderCircle, PanelRight, PenLine, Redo2, Undo2 } from '@lucide/svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as Resizable from '$hub-ui/ui/resizable/index.ts';
 	import type { EditorSnapshot } from './editor-session.client.ts';
 
-	let { snapshot, offline, step, pinActive, pinExpanded, outline, stage, details }: {
+	let { snapshot, offline, run, pinActive, pinExpanded, past, setPast, outline, stage, details }: {
 		snapshot: EditorSnapshot;
 		offline: boolean;
 		pinActive: boolean;
 		pinExpanded: boolean;
-		step(direction: 'undo' | 'redo'): void;
+		/** 내용 자리에 이력을 열어 두었다 */
+		past: boolean;
+		setPast(open: boolean): void;
+		run(name: 'undo' | 'redo' | 'present'): void;
 		outline: Snippet;
 		stage: Snippet;
 		details: Snippet;
@@ -23,12 +26,26 @@
 	const save = $derived(snapshot.save);
 	/** 칸을 떠나지 않은 글이 있으면 앞의 저장이 끝났어도 저장됐다고 하지 않는다. */
 	const label = $derived(offline && save.pending > 0 ? '저장 못 함' : save.label === '저장됨' && snapshot.drafting ? '입력 중' : save.label);
-	const title = $derived(snapshot.view?.deck.title ?? '');
+	const title = $derived((snapshot.view?.peek?.now ?? snapshot.view?.deck)?.title ?? '');
 	const handle = 'z-10 after:w-2 hover:bg-ring focus-visible:bg-ring';
 
 	$effect(() => {
 		if (pinExpanded && !small && collapsed) pane?.expand();
 	});
+
+	// 요청을 고르거나 쓰기 시작하면 같은 자리를 내준다.
+	const pinned = $derived(pinExpanded || pinActive);
+	$effect(() => {
+		if (pinned) untrack(() => setPast(false));
+	});
+
+	function togglePast(event: MouseEvent & { currentTarget: HTMLElement }) {
+		const open = !past;
+		setPast(open);
+		if (open && !small && collapsed) pane?.expand();
+		// WebKit은 누른 단추에 초점을 두지 않는다. 열면 이력의 제목이 받는다.
+		if (!open) event.currentTarget.focus();
+	}
 
 	function toggle() {
 		if (pane?.isCollapsed()) pane.expand();
@@ -40,12 +57,14 @@
 	<!-- 접을 때 높이가 달라지는 본문을 다시 관찰하지 않도록 같은 폭의 머리줄을 잰다. -->
 	<div bind:clientWidth={width} class="bar sticky z-10 flex min-w-0 items-center gap-1 border-b bg-background px-3 py-2">
 		<h2 class="mr-auto min-w-0 truncate text-sm font-semibold" {title}>{title}</h2>
-		<Button size="icon" variant="ghost" aria-label="되돌리기" title="되돌리기" disabled={pinActive || !snapshot.canUndo} onclick={() => step('undo')}>
+		<Button size="icon" variant="ghost" aria-label="되돌리기" title="되돌리기" disabled={pinActive || !snapshot.canUndo} onclick={() => run('undo')}>
 			<Undo2 aria-hidden="true" />
 		</Button>
-		<Button size="icon" variant="ghost" aria-label="다시 실행" title="다시 실행" disabled={pinActive || !snapshot.canRedo} onclick={() => step('redo')}>
+		<Button size="icon" variant="ghost" aria-label="다시 실행" title="다시 실행" disabled={pinActive || !snapshot.canRedo} onclick={() => run('redo')}>
 			<Redo2 aria-hidden="true" />
 		</Button>
+		<Button variant={past ? 'secondary' : 'ghost'} class="relative px-2 after:absolute after:-inset-x-[3px] after:-inset-y-[9px] after:content-['']"
+			aria-pressed={past} data-history-open disabled={pinActive} onclick={togglePast}>이력</Button>
 		{#if !small}
 			<Button variant="ghost" size="icon" aria-label={collapsed ? '내용 펼치기' : '내용 접기'} aria-expanded={!collapsed}
 				aria-controls="editor-details" disabled={pinExpanded} title={collapsed ? '내용 펼치기' : '내용 접기'} onclick={toggle}>
@@ -69,6 +88,9 @@
 			{/if}
 			{label}
 		</div>
+		<Button variant="outline" class="relative after:absolute after:-inset-x-[2px] after:-inset-y-[9px] after:content-['']"
+			aria-label="이 자리부터 발표 (새 탭)" title="이 자리부터 발표 (새 탭)" data-present
+			disabled={!!snapshot.view?.peek || !snapshot.view?.deck.segments.length} onclick={() => run('present')}>발표</Button>
 	</div>
 
 	<div class="columns min-h-0">

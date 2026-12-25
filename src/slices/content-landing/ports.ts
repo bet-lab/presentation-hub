@@ -89,7 +89,7 @@ export type DeckSavePorts = {
 	>;
 	/** 덱 파일이나 그 실험의 관리자가 바뀌었다. 열린 화면이 모두 다시 읽는다. */
 	workspaceChanged(name: string): void;
-	/** 감시가 이미 알린 파일을 커밋했다. 파일을 읽는 목록은 넘기고, 커밋을 읽는 편집기만 다시 읽는다. */
+	/** 그 실험에 커밋을 더했다. 파일의 변경은 감시가 이미 알렸으므로 목록은 넘기고, 커밋을 읽는 편집기와 비교 화면만 다시 읽는다. */
 	workspaceSaved(name: string): void;
 };
 
@@ -106,8 +106,11 @@ export type ReviewPorts = {
 	/**
 	 * 라이브와 그 실험의 세대에서 읽는다. scenes는 경로마다 그 파일을 쓰는 장면이고, 어느 세대도 모르는 장면의 파일이면 null이다.
 	 * failed는 실험의 마지막 빌드가 실패했다는 뜻이고, settled가 거짓이면 세대가 아직 지금 파일의 것이 아니다.
+	 * built는 라이브와 실험의 세대 이름이고, 아직 없으면 비어 있다.
 	 */
-	build(name: string, paths: readonly string[]): Promise<{ failed: boolean; settled: boolean; scenes: (string[] | null)[] }>;
+	build(name: string, paths: readonly string[]): Promise<{
+		failed: boolean; settled: boolean; built: { now: string; next: string }; scenes: (string[] | null)[];
+	}>;
 };
 
 /** 요청 파일의 경로와 응답 본문은 요청 슬라이스의 파일 해석기로 검사한다. */

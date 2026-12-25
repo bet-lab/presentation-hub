@@ -27,7 +27,7 @@ const names = (text: string) => JSON.parse(text).segments.map((item: SegmentJson
 /** 편집기의 복제를 그대로 부른다. */
 function duplicated(deck: DeckJson, chosen: string[]) {
 	const view: EditorView = {
-		deck, segment: null, chosen, target: null, warnings: [], preview: null, writable: true, readOnly: false, savedTag: '', revision: 1, library: 0,
+		deck, segment: null, chosen, target: null, warnings: [], preview: null, writable: true, peek: null, readOnly: false, savedTag: '', revision: 1, library: 0,
 		generation: { id: '', player: '', scenes: {}, themes: {}, sceneMetas: scenes }, previews: {}
 	};
 	const part: EditorPart = { view, actions: {

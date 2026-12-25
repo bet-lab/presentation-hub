@@ -1,4 +1,5 @@
 // 두 덱에서 달라진 것. 덮어쓰기 확인 창처럼 브라우저가 쓰고 서버의 비교 화면도 함께 쓸 수 있게 순수 함수로 둔다.
+import { canonical } from './edit.values.ts';
 
 /** DeckJson을 그대로 받는다. wire 파일은 같은 슬라이스의 wire를 import할 수 없어 견주는 데 쓰는 칸만 적는다 */
 type Deck = { segments: readonly { id: string }[] };
@@ -11,12 +12,11 @@ const SETTINGS = new Map<DeckSetting, string>([
 	['title', '덱 제목'], ['canvas', '화면 비율'], ['theme', '테마'], ['derivedFrom', '원본 덱'],
 	['pageFrame', '쪽 번호와 출처 표시'], ['type', '덱 전체 글자']
 ]);
+/** 덱 설정 하나를 부르는 이름. 모르는 설정은 받은 그대로다 */
+export const settingName = (key: string): string => [...SETTINGS].find(([known]) => known === key)?.[1] ?? key;
+/** 그 이름을 이어 적는다 */
+export const settingNames = (settings: readonly DeckSetting[], by: string) => settings.map(settingName).join(by);
 const LINES = 5;
-
-/** 열쇠를 적은 차례만 다른 값은 같은 글이 된다 */
-const canonical = (value: unknown) => JSON.stringify(value, (_, entry: unknown) =>
-	entry && typeof entry === 'object' && !Array.isArray(entry)
-		? Object.fromEntries(Object.entries(entry).sort(([a], [b]) => (a < b ? -1 : 1))) : entry);
 
 const longer = (kept: number[], run: number[]) => (run.length > kept.length ? run : kept);
 
@@ -78,6 +78,6 @@ export function differenceLines(found: DeckDifference, name: (id: string) => str
 	];
 	return {
 		lines: lines.slice(0, LINES), more: Math.max(0, lines.length - LINES),
-		settings: found.settings.map((key) => SETTINGS.get(key)).join(' · ')
+		settings: settingNames(found.settings, ' · ')
 	};
 }

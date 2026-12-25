@@ -1,0 +1,182 @@
+<!-- 실험 하나의 비교. 위의 막대에서 승인하거나 돌려보내고, 왼쪽 목록에서 고른 구간을 오른쪽에서 견준다 -->
+<script lang="ts">
+	import Copy from '@lucide/svelte/icons/copy';
+	import { untrack } from 'svelte';
+	import { resolve } from '$app/paths';
+	import { showFailure } from '$hub-ui/parts/failure-toast.ts';
+	import { showResult } from '$hub-ui/parts/result-toast.ts';
+	import { Button } from '$hub-ui/ui/button/index.ts';
+	import ChangeDetail from './ChangeDetail.svelte';
+	import ChangeList from './ChangeList.svelte';
+	import ChangeNotes from './ChangeNotes.svelte';
+	import { summaryText } from './change-list.client.ts';
+	import ReviewDialogs from './ReviewDialogs.svelte';
+	import type { SceneMeta } from './changed-values.wire.ts';
+	import { createReviewView, type ReviewInput } from './review-view.svelte.ts';
+
+	let { name, metas, reload, ...input }: Omit<ReviewInput, 'base' | 'scenes'> & {
+		/** 앞의 것이 앞선다. 세대가 없는 쪽은 비어 있다. */
+		metas: readonly ({ scenes: SceneMeta[] } | undefined)[];
+		reload: () => Promise<void>;
+	} = $props();
+	const scenes = $derived(metas.flatMap((meta) => meta?.scenes ?? []));
+	const view = untrack(() => createReviewView({ ...input, name, base: resolve('/').slice(0, -1), scenes: () => scenes }));
+	const id = $props.id();
+	const TALL = '[@media(hover:none)]:h-11';
+
+	let asking = $state(false);
+	let root = $state<HTMLElement>();
+	const review = $derived(view.review);
+	const changes = $derived(review.changes);
+	const deck = $derived(view.deck);
+	const unreadable = $derived(!!deck && deck.kind !== 'removed' && !deck.canvas.next);
+	const total = $derived(view.decks.reduce((sum, { segments }) => sum + segments.length, 0));
+	const some = $derived(!!deck || !!changes?.outside.length || !!view.pending);
+	const summary = $derived(!deck ? changes?.outside.length ? `구간 밖의 파일 ${changes.outside.length}개가 바뀌었습니다.` : '바뀐 구간이 없습니다.'
+		: unreadable ? '실험의 덱 파일을 읽을 수 없습니다.' : summaryText({ ...view.summary, kind: deck.kind }));
+	/** 저장만 안 한 실험이면 바뀐 구간은 없어도 부탁할 말이 있다. */
+	const barred = $derived(some || !!changes?.blocks.length);
+	const notice = $derived(!!changes && (review.stale || !!review.problem || !!review.failure || changes.blocks.length > 0));
+
+	/** 합친 구간에서 연다. 지운 구간은 라이브에 없으므로 덱의 처음에서 연다. */
+	const landed = $derived.by(() => {
+		const id = deck?.id ?? '';
+		return view.row?.next ? resolve(`/(hub)/(live)/decks/[id]/edit?segment=${encodeURIComponent(view.row.id)}`, { id }) : resolve('/(hub)/(live)/decks/[id]/edit', { id });
+	});
+
+	async function copy(text: string) {
+		try {
+			await navigator.clipboard.writeText(text);
+			showResult('복사했습니다.');
+		} catch {
+			showFailure('클립보드에 담지 못했습니다.', () => void copy(text), '다시 복사');
+		}
+	}
+	function approve() {
+		if (view.pending) asking = true;
+		else void view.land();
+	}
+
+	const keys = new Map([['ArrowUp', () => view.step(-1)], ['ArrowDown', () => view.step(1)], ['ArrowLeft', () => view.turn(-1)], ['ArrowRight', () => view.turn(1)]]);
+	function keyboard(event: KeyboardEvent) {
+		if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || !view.row || review.landed
+			|| (event.target instanceof Element && event.target.closest('input,select,textarea,pre,[role="menu"],[role="dialog"],[data-slot=sidebar]'))) return;
+		const run = keys.get(event.key);
+		if (!run) return;
+		event.preventDefault();
+		run();
+	}
+</script>
+
+<svelte:window onkeydown={keyboard} />
+
+{#snippet decide(place: string)}
+	<Button size="lg" variant="outline" class={['ask', TALL]} aria-label="부탁할 글 복사" title="부탁할 글 복사" onclick={() => copy(view.ask())}><Copy /><span>부탁할 글 복사</span></Button>
+	{#if view.notes.length}
+		<Button size="lg" class={TALL} disabled={!view.returnable} onclick={() => view.giveBack()}>{review.doing === 'return' ? '보내는 중' : `고칠 점 ${view.notes.length}개 돌려보내기`}</Button>
+	{/if}
+	<Button size="lg" class={TALL} variant={view.notes.length ? 'outline' : 'default'} disabled={!view.approvable} aria-describedby={notice ? id + '-notice' : undefined}
+		data-approve={place} onclick={approve}>{review.doing === 'land' ? '합치는 중' : '승인하고 합치기'}</Button>
+{/snippet}
+{#snippet again()}
+	<Button size="lg" variant="outline" class={TALL} disabled={review.reading || !!review.doing} onclick={() => { void reload(); void view.refresh(); }}>{review.reading ? '읽는 중' : '다시 읽기'}</Button>
+{/snippet}
+
+<div class="changes" bind:this={root} data-changes>
+	{#if review.landed}
+		<section class="grid justify-items-start gap-3 p-page md:p-6" role="status" data-landed>
+			<h2 class="text-xl font-semibold">라이브에 합쳤습니다.</h2>
+			<p class="text-muted-foreground break-keep">{total ? `구간 ${total}개가 라이브 덱에 들어갔습니다. 덱 이력에서 합치기 전으로 되돌릴 수 있습니다.` : '실험에서 바꾼 파일이 라이브에 들어갔습니다.'}</p>
+			{#if deck && deck.kind !== 'removed'}
+				<Button size="lg" class={TALL} href={landed}>라이브 덱 열기</Button>
+			{:else}
+				<Button size="lg" class={TALL} href={resolve('/(hub)/(live)/decks')}>라이브 덱 목록 열기</Button>
+			{/if}
+		</section>
+	{:else if !changes}
+		<section class="grid justify-items-start gap-3 p-page md:p-6" data-reading={review.reading}>
+			{#if review.failure && !review.reading}
+				<p role="alert" class="break-keep">{review.failure.message}</p>
+				{@render again()}
+			{:else}
+				<p role="status" class="text-muted-foreground">바뀐 구간을 찾고 있습니다.</p>
+			{/if}
+		</section>
+	{:else}
+		{#if barred}
+			<div class="top border-b bg-background" data-changes-bar>
+				<div class="min-w-0 grow">
+					{#if view.decks.length > 1}
+						<select aria-label="바뀐 덱" class="h-control max-w-full rounded-md border border-input bg-background px-2 text-sm font-semibold focus-visible:ring-2 focus-visible:ring-ring [@media(hover:none)]:h-11"
+							value={deck?.id} onchange={(event) => view.chooseDeck(event.currentTarget.value)}>
+							{#each view.decks as item (item.id)}<option value={item.id}>{item.title} ({item.segments.length})</option>{/each}
+						</select>
+					{:else}
+						<h2 class="truncate text-sm font-semibold" title={deck?.title ?? name}>{deck?.title ?? name}</h2>
+					{/if}
+					<p class="text-xs text-muted-foreground break-keep" data-summary>{summary}</p>
+				</div>
+				<div class="actions">{@render decide('top')}</div>
+			</div>
+		{/if}
+		{#if notice}
+			<div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b bg-muted px-page py-2 text-xs break-keep" data-notice>
+				<div id={id + '-notice'} class="grid min-w-0 gap-1 wrap-anywhere" role={review.problem ? 'alert' : 'status'}>
+					{#if review.stale}<p class="font-semibold">내용이 바뀌었습니다. 다시 보세요.</p>{/if}
+					{#if review.failure}<p>{review.failure.message}</p>{/if}
+					{#if review.problem}
+						{#each review.problem.lines as line, index (index)}<p class={index ? '' : 'font-semibold'}>{line}</p>{/each}
+						{#if review.problem.decks.length}
+							<p><a class="underline underline-offset-4" href={resolve('/(hub)/w/[name]/requests', { name })}>요청 목록 열기</a></p>
+						{/if}
+					{/if}
+					{#each changes.blocks as { code, message }, index (index)}
+						{#if !review.problem?.lines.includes(message)}
+							{@const end = message.indexOf('. ') + 1 || message.length}
+							<p data-block={code}><strong class="font-semibold">{message.slice(0, end)}</strong>{message.slice(end)}</p>
+						{/if}
+					{/each}
+				</div>
+				{@render again()}
+			</div>
+		{/if}
+		{#if deck && view.row}
+			<div class="body">
+				<ChangeList {view} outside={changes.outside} />
+				<ChangeDetail {view} row={view.row} {name} />
+			</div>
+		{:else if some}
+			<div class="body">
+				<ChangeList {view} outside={changes.outside} />
+				<section class="grid content-start gap-3 p-page">
+					{#if unreadable}<p role="status">실험의 덱 파일을 읽을 수 없습니다.</p>{:else}<p>바뀐 구간이 없습니다.</p>{/if}
+					<ChangeNotes {view} />
+				</section>
+			</div>
+		{:else}
+			<section class="p-page md:p-6" data-empty><p>라이브와 달라진 구간이 없습니다.</p></section>
+		{/if}
+		{#if barred}<div class={['bottom border-t bg-background', { full: view.notes.length }]}>{@render decide('bottom')}</div>{/if}
+	{/if}
+</div>
+
+<ReviewDialogs {view} {name} {copy} refocus={() => [...root?.querySelectorAll<HTMLElement>('.ask') ?? []].find((button) => button.checkVisibility())?.focus()} bind:asking />
+
+<style>
+	.changes { --review-bar: 3.75rem; container-type: inline-size; min-width: 0; }
+	.top { position: sticky; top: var(--spacing-bar); z-index: 5; display: flex; align-items: center; gap: 0.75rem 1rem; min-height: var(--review-bar); padding: 0.5rem var(--spacing-page); }
+	.actions { display: flex; flex-shrink: 0; gap: 0.5rem; }
+	.body { display: grid; grid-template-columns: 17rem minmax(0, 1fr); align-items: start; }
+	.bottom { display: none; }
+	@container (max-width: 52rem) {
+		.body { grid-template-columns: minmax(0, 1fr); }
+	}
+	@container (max-width: 40rem) {
+		.actions { display: none; }
+		.top { position: static; }
+		.bottom { position: sticky; bottom: 0; z-index: 5; display: flex; justify-content: flex-end; gap: 0.5rem; padding: 0.625rem var(--spacing-page); }
+		.bottom :global(.ask) { margin-right: auto; }
+		/* 돌려보내는 단추까지 셋이면 글이 다 들어가지 않는다. */
+		.bottom.full :global(.ask span) { display: none; }
+	}
+</style>

@@ -54,12 +54,13 @@
 			</DropdownMenu.Item>
 		</DropdownMenu.Group>
 		<DropdownMenu.Separator />
-		<DropdownMenu.Item class={item} onSelect={sendOnAimed('copy')}><FolderInput aria-hidden="true" />다른 덱으로 복사…</DropdownMenu.Item>
+		<!-- 보내기와 참조는 저장된 지금 덱의 구간을 가리킨다 -->
+		<DropdownMenu.Item class={item} disabled={!!view.peek} onSelect={sendOnAimed('copy')}><FolderInput aria-hidden="true" />다른 덱으로 복사…</DropdownMenu.Item>
 		<DropdownMenu.Item class={item} disabled={!view.writable} onSelect={sendOnAimed('move')}>
 			<FolderOutput aria-hidden="true" />다른 덱으로 이동…
 		</DropdownMenu.Item>
 		<DropdownMenu.Separator />
-		<DropdownMenu.Item class={item} onSelect={onAimed(() => copyReference(segmentReference(actions.current(), location.origin + location.pathname)))}><ClipboardCopy aria-hidden="true" />에이전트용 참조 복사</DropdownMenu.Item>
+		<DropdownMenu.Item class={item} disabled={!!view.peek} onSelect={onAimed(() => copyReference(segmentReference(actions.current(), location.origin + location.pathname)))}><ClipboardCopy aria-hidden="true" />에이전트용 참조 복사</DropdownMenu.Item>
 		<DropdownMenu.Separator />
 		<DropdownMenu.Item class={item} variant="destructive" disabled={!view.writable} onSelect={onAimed(() => removeSelection(part()))}>
 			<Trash aria-hidden="true" />삭제<DropdownMenu.Shortcut>{onApple() ? '⌫' : 'Del'}</DropdownMenu.Shortcut>

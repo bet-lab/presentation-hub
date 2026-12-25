@@ -1,4 +1,6 @@
 /** 목록에서 확정한 한 동작이 새 탭과 커밋에 그대로 보이고 한 번에 되돌아가는지 확인한다. */
+import { rename, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { expect, type Locator, type Page, type Request } from '@playwright/test';
 import {
 	article, book, button, first, heading, missing, open, order, outline, roundTrip, saved, second, test
@@ -7,6 +9,7 @@ import { deckMenu, deckMenuItem, pressDeckMenu } from '../helpers/deck-menu.ts';
 import { loaded } from '../helpers/library-e2e.ts';
 import { press } from '../helpers/pointer.ts';
 import { holdingRelay } from '../helpers/relay.ts';
+import type { DeckJson } from '../../src/slices/deck-editing/index.ts';
 
 test.use({ viewport: { width: 1440, height: 900 } });
 test.setTimeout(180_000);
@@ -72,20 +75,136 @@ test('구간 그림이 느려도 두 장만 연결을 쓰고, 실패한 자리�
 	await loaded(pictures, 9);
 });
 
-test('글을 쓰다가 다른 구간의 그림을 누르면 그사이 저장이 시작되어 그림이 바뀌어도 그 구간으로 옮기고 쓴 글을 저장한다', async ({ page, site }) => {
+test('글을 쓰다가 다른 구간의 그림을 누르면 그 구간으로 옮기고 쓴 글을 저장한다. 고친 구간의 그림만 흐려졌다가 저장 뒤에 바뀐다', async ({ page, site }) => {
 	await open(page, site);
-	const stop = page.locator('[data-stop-grid="b"] [data-stop]').first();
-	const picture = stop.locator('[data-picture]');
-	await loaded(picture.locator('img'));
-	await page.getByRole('radio', { name: '노트', exact: true }).click();
-	await page.getByRole('textbox', { name: '구간 노트', exact: true }).fill('누르기 직전까지 쓴 글');
-	await press(page, picture);
-	// 누를 때 칸을 떠나며 저장이 시작된다. 놓기 전에 그림 자리가 저장 표시로 바뀐다.
-	await expect(stop).toHaveAttribute('title', '저장 후 그림이 표시됩니다');
-	await expect(picture.locator('img')).toHaveCount(0);
+	const stop = (id: string) => page.locator('[data-stop-grid="' + id + '"] [data-stop]').first();
+	const picture = (id: string) => stop(id).locator('img');
+	await loaded(picture('a'));
+	await loaded(picture('b'));
+	const [old, kept] = [await picture('a').getAttribute('src') ?? '', await picture('b').getAttribute('src') ?? ''];
+	const asked: string[] = [];
+	const drawing = Promise.withResolvers<void>();
+	await page.route('**/thumbnails/**', async (route) => {
+		asked.push(route.request().url());
+		await drawing.promise;
+		await route.continue();
+	});
+	await page.getByRole('textbox', { name: '제목', exact: true }).fill('누르기 직전까지 쓴 글');
+	await press(page, stop('b').locator('[data-picture]'));
+	// 누를 때 칸을 떠나며 저장이 시작된다. 놓기 전에 고친 구간의 그림이 흐려진다.
+	await expect(stop('a')).toHaveAttribute('title', '저장 후 그림이 표시됩니다');
+	await expect(picture('a')).toHaveAttribute('data-kept', '');
+	await expect(stop('b')).not.toHaveAttribute('title');
 	await page.mouse.up();
 	await expect(heading(page, 'b')).toHaveAttribute('aria-current', 'true');
-	await saved(page, site, { ...book, segments: [{ ...first, notes: '누르기 직전까지 쓴 글' }, second, missing] });
+
+	// 새 그림을 받는 동안에도 앞 그림이 보인다.
+	await expect(picture('a')).toHaveCount(2, { timeout: 90_000 });
+	await expect(stop('a').locator('img[data-kept]')).toHaveAttribute('src', old);
+	drawing.resolve();
+	await loaded(picture('a'));
+	await expect(picture('a')).not.toHaveAttribute('data-kept');
+	await expect(picture('a')).not.toHaveAttribute('src', old);
+	await expect(picture('b')).toHaveAttribute('src', kept);
+	expect(asked).toHaveLength(1);
+	await saved(page, site, { ...book, segments: [{ ...first, props: { title: '누르기 직전까지 쓴 글' } }, second, missing] });
+});
+
+test.describe('내용 폴더의 장면', () => {
+	const note = (word: string) => [
+		'<script lang="ts">', "\timport type { SceneInput } from '@presentation-hub/scene-kit';", '\tlet { props }: SceneInput = $props();', '</script>', '',
+		`<p>${word} {props.title}</p>`, ''
+	].join('\n');
+	const deck: DeckJson = { ...book, id: 'notes', title: '메모 덱', segments: [first, second].map((row) => ({ ...row, scene: 'note' })) };
+	test.use({ more: { decks: [deck], files: {
+		'scenes/note/scene.ts': "import { defineScene, text } from '@presentation-hub/scene-kit';\n\n" +
+			"export default defineScene({ id: 'note', version: 1, name: '메모', kind: 'slide', props: { title: text({ label: '제목' }) } });\n",
+		'scenes/note/preview.json': '{ "title": "미리보기" }\n', 'scenes/note/Scene.svelte': note('앞')
+	} } });
+
+	test('편집기를 연 채 장면이 빠졌다가 돌아와도 구간의 그림이 다시 보이고, 장면을 고치면 고친 장면의 것으로 바뀐다', async ({ page, site }) => {
+		await open(page, site, deck);
+		const pictures = page.locator('[data-editor-list] [data-picture] img');
+		const sources = () => pictures.evaluateAll((images: HTMLImageElement[]) => images.map(({ src }) => new URL(src).searchParams.get('generation')));
+		await loaded(pictures, 2);
+		const [before] = await sources();
+		// 첫 구간만 고친다. 둘째 구간에는 고치기 전의 주소로 받은 그림이 그대로 남고, 서버는 그 주소를 더 받지 않는다
+		const [first, second] = await pictures.evaluateAll((images) => images.map((image) => image.getAttribute('src') ?? ''));
+		const title = page.getByRole('textbox', { name: '제목', exact: true });
+		await title.fill('고친 글');
+		await title.press('Enter');
+		await expect(pictures.first()).not.toHaveAttribute('src', first, { timeout: 90_000 });
+		await loaded(pictures, 2);
+		await expect(pictures.last()).toHaveAttribute('src', second);
+		const [scene, away] = [join(site.root, 'scenes/note'), join(site.root, '../note-away')];
+		await rename(scene, away);
+		await expect(pictures).toHaveCount(0, { timeout: 90_000 });
+		// 브라우저가 떼어 낸 그림을 메모리에서 내려놓게 한다. 그러면 돌아온 구간의 그림을 서버에 다시 청한다
+		await page.requestGC();
+		await rename(away, scene);
+		await loaded(pictures, 2);
+		expect(new Set(await sources())).toEqual(new Set([before]));
+		await writeFile(join(site.root, 'scenes/note/Scene.svelte'), note('뒤'));
+		await expect(page.frameLocator('[data-editor-stage] iframe').getByText('뒤 고친 글')).toBeVisible({ timeout: 90_000 });
+		// 새 그림을 받는 동안에는 자리마다 앞 그림이 함께 있다
+		await expect(page.locator('[data-editor-list] [data-kept]')).toHaveCount(0, { timeout: 90_000 });
+		await loaded(pictures, 2);
+		const after = await sources();
+		expect(new Set(after).size).toBe(1);
+		expect(after[0]).not.toBe(before);
+	});
+});
+
+test.describe('구간이 많은 덱', () => {
+	const long: DeckJson = {
+		...book, id: 'long', title: '긴 책', segments: Array.from({ length: 14 }, (_, index) => ({
+			...first, id: 'n' + (index + 1), seed: 60 + index, props: { title: index + 1 + '번째' }
+		}))
+	};
+	test.use({ more: { decks: [long] } });
+
+	/** 구간의 줄 전체가 목록 상자 안에 있는지 */
+	const seen = (page: Page, id: string) => expect.poll(() => heading(page, id).evaluate((node) => {
+		const [row, box] = [node.closest('[data-segment-index]'), node.closest('[data-list-scroll]')].map((item) => item?.getBoundingClientRect());
+		return !!row && !!box && row.top >= box.top - 1 && row.bottom <= box.bottom + 1;
+	})).toBe(true);
+
+	test('덱을 열거나 방향키로 가거나 구간을 옮기거나 검색을 지우면 지금 구간의 줄 전체가 보이고, 좁은 화면에서도 목록만 움직인다', async ({ page, site }) => {
+		const address = site.url + '/decks/long/edit?segment=n9';
+		await page.goto(address);
+		await order(page, long.segments);
+		await expect(heading(page, 'n9')).toHaveAttribute('aria-current', 'true');
+		for (const id of ['n8', 'n9', 'n10']) await seen(page, id);
+		await heading(page, 'n9').focus();
+		for (const id of ['n10', 'n11', 'n12', 'n13', 'n14']) {
+			await page.keyboard.press('ArrowDown');
+			await expect(heading(page, id)).toHaveAttribute('aria-current', 'true');
+			await seen(page, id);
+		}
+		const search = page.getByRole('searchbox', { name: '구간 검색' });
+		await search.fill('1번째');
+		await order(page, long.segments.filter(({ id }) => id === 'n1' || id === 'n11'));
+		await search.fill('');
+		await order(page, long.segments);
+		await seen(page, 'n14');
+
+		await page.setViewportSize({ width: 390, height: 844 });
+		await page.goto(address);
+		await order(page, long.segments);
+		await seen(page, 'n9');
+		expect(await page.evaluate(() => window.scrollY)).toBe(0);
+
+		await page.setViewportSize({ width: 1440, height: 900 });
+		await page.goto(address);
+		await expect(button(page, '장면 넣기')).toBeEnabled();
+		await heading(page, 'n9').focus();
+		const moved = long.segments.filter(({ id }) => id !== 'n9');
+		for (const at of [9, 10, 11, 12]) {
+			await page.keyboard.press('Alt+ArrowDown');
+			await order(page, moved.toSpliced(at, 0, long.segments[8]));
+			await seen(page, 'n9');
+		}
+	});
 });
 
 test('스페이스로 집어 취소한 뒤 두 칸을 옮기고 한 번에 되돌리고 다시 실행한다', async ({ page, site }) => {
@@ -243,6 +362,12 @@ for (const mode of ['끌기', '팔레트', '단추']) {
 		await expect(search).toBeFocused();
 		await search.fill('title');
 		const choice = page.locator('[data-editor-list] [data-scene-id="title"]');
+		if (mode === '단추') {
+			// 이름이 긴 장면이 있어도 목록의 칸을 넓히지 않는다.
+			await choice.locator('.font-medium').evaluate((node) => { node.textContent = '이름이 긴 장면 '.repeat(20); });
+			const [inner, outer] = [await page.locator('[data-scene-browser]').boundingBox(), await page.locator('[data-editor-list]').boundingBox()];
+			expect(inner?.width).toBeLessThanOrEqual(outer?.width ?? 0);
+		}
 		const writing = nextWrite(page);
 		if (mode === '끌기') {
 			await drag(page, choice, heading(page, 'a'), true);

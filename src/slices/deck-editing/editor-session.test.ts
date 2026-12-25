@@ -299,6 +299,18 @@ describe('덱 편집 탭', () => {
 		expect(await left).toBe(false);
 	});
 
+	it('읽기 전용 덱을 다시 읽는 동안에는 저장이 끝나기를 기다리면 다 읽은 뒤에 참이다', async () => {
+		const t = tab();
+		await t.open(read(original, 'a', false));
+		const slow = Promise.withResolvers<Response>();
+		t.responses.push(slow.promise);
+		void t.saving.refresh();
+		expect(t.view).toMatchObject({ readOnly: true, savedTag: null });
+		const waiting = t.actions.saved(new AbortController().signal);
+		slow.resolve(read(original, 'b', false));
+		expect(await waiting).toBe(true);
+	});
+
 	it('다른 덱의 단독 구간은 새 묶음, 같은 덱의 단독 구간은 독립 복사로 붙인다', async () => {
 		const t = tab();
 		await t.open();
@@ -428,6 +440,24 @@ it('입력 칸, 한글 조합, 팔레트와 사이드바 밖에서만 키를 쓴
 	unbind();
 	expect(press(row, { key: 'Delete' })).toBe(true);
 	expect(t.view.deck.segments).toHaveLength(1);
+});
+
+it('편집기를 감싼 요소에 초점이 있어도 키를 쓴다. WebKit은 누른 단추 대신 그 요소에 초점을 둔다', async () => {
+	const t = tab();
+	await t.open();
+	const run = vi.fn();
+	const main = document.createElement('main');
+	const root = document.createElement('div');
+	main.tabIndex = -1;
+	main.append(root);
+	document.body.append(main);
+	stops.push(bindEditorKeys(root, t, run));
+	main.focus();
+	for (const code of ['KeyZ', 'KeyS']) {
+		document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, metaKey: true, code }));
+	}
+	expect(run.mock.calls.flat()).toEqual(['undo', 'save']);
+	main.remove();
 });
 
 it('선택한 목록 단추는 같은 탭에서 한 번만 초점을 되찾고 먼저 맞춘 초점을 빼앗지 않는다', async () => {
@@ -884,6 +914,15 @@ describe('다른 덱과 함께 바꾸는 요청', () => {
 		expect(t.step('redo')).toBe(false);
 	});
 
+	it('옮기는 동안 저장이 끝나기를 기다리면 옮긴 뒤에 참이다', async () => {
+		const { t, begin } = await moving();
+		const move = begin();
+		const waiting = t.actions.saved(new AbortController().signal);
+		move.gate.resolve(tag('b'));
+		expect(await waiting).toBe(true);
+		expect(t.view.savedTag).toBe(tag('b'));
+	});
+
 	it('답을 받은 뒤의 화면은 새 덱과 새 태그를 함께 보이고, 이력까지 맞은 뒤에 편집을 연다', async () => {
 		const { t, begin } = await moving();
 		const move = begin();
@@ -941,7 +980,7 @@ describe('다른 덱과 함께 바꾸는 요청', () => {
 		expect(ids()).toBe('abcde');
 	});
 
-	it('이력의 칸을 그 칸을 만든 연산으로 가리고, 잊은 이동과 그 뒤의 편집은 다시 실행하지 않는다', async () => {
+	it('이력의 칸을 그 칸을 만든 연산으로 가리고, 구간을 잊으면 그것을 뺀 이동과 그 뒤의 편집은 다시 실행하지 않는다', async () => {
 		const { t, begin, ids } = await moving();
 		const first: EditJson = { kind: 'setDeck', title: '앞' };
 		const moved: EditJson = { kind: 'remove', ids: ['c', 'd'] };
@@ -964,15 +1003,15 @@ describe('다른 덱과 함께 바꾸는 요청', () => {
 		expect(stand()).toEqual([true, true, false]);
 		t.step('undo');
 		t.step('undo');
-		t.actions.forget(moved);
+		t.actions.forget(['c', 'd']);
 		expect(t.state.canRedo).toBe(true);
 		expect(t.step('redo')).toBe(true);
 		expect(t.step('redo')).toBe(false);
 		expect(t.view.deck.title).toBe('앞');
 		expect(ids()).toBe('abcde');
 		expect(stand()).toEqual([true, false, false]);
-		// 되돌리지 않은 칸은 잊지 않는다.
-		t.actions.forget(first);
+		// 그 구간이 있는 칸은 잊지 않는다.
+		t.actions.forget(['c', 'd']);
 		expect(t.actions.stands(first)).toBe(true);
 		// 바깥 판을 받아 이력이 새로 시작하면 어느 칸도 남지 않는다.
 		t.responses.push(saved('d'));

@@ -87,3 +87,7 @@ export const PAGES: readonly HubPage[] = [DECKS, SCENES, LIBRARY, ASSETS, THEMES
 
 /** 경로 이름이 가리키는 페이지. 목록에 없으면 null 이다 */
 export const pageAt = (routeId: string | null): HubPage | null => PAGES.find((page) => page.route.holds(routeId)) ?? null;
+
+/** 머리줄의 제목. 비교 화면은 실험에만 있어 페이지 목록에 올리지 않는다 */
+export const titleAt = (routeId: string | null): string =>
+	routeId === '/(hub)/w/[name]/changes' ? '바뀐 구간' : pageAt(routeId)?.label ?? '';

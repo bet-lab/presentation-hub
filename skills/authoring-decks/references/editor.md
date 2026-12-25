@@ -11,8 +11,11 @@ Choose the deck title in the grid or table to open the editor. Use the separate 
 - When the receiving deck has the other shape, sent and pasted segments keep the shape they were made in, centered. `다시 그리기` in the send window or in the notice after pasting redraws them for the new shape. Segments that already record a `canvas` keep it and their `fit`.
 - If you copy only some of the segments that share a `part`, the notice offers `모두 고르기` to select the rest. Copies of the whole group stay linked to each other. A segment copied alone becomes independent.
 - Undo and redo also save. Wait for `저장됨`, then open a fresh tab and check the saved stop. Reopen the presentation separately to inspect transitions.
-- Text becomes an edit when you press Enter or leave the field. While the header shows `입력 중`, that text is not saved yet. `⌘S` or `Ctrl+S` confirms the field and saves at once. Clearing a duration field and applying it removes the value and restores the default.
+- `발표` at the right end of the header presents from the selected stop in a new tab. The command palette (`⌘K` or `Ctrl+K`) also has `이 자리부터 발표` and `처음부터 발표`. When edits are not saved yet, the tab waits for the save and then starts. If the save fails, the tab closes and the editor says so.
+- `이력` at the top right lists the saved versions of the deck. Choose one to see it in the segment list and on the stage. Nothing can be edited while it shows. `이 판으로 되돌리기` restores the whole deck and `이 구간만 되돌리기` only the segment on the stage. Both undo as one step. Escape or `지금 판 보기` returns to the current version. When a button is off, the line above the stage gives the reason.
+- Text becomes an edit when you press Enter or leave the field. In a field with several lines, such as notes, Enter starts a new line, and Escape applies the text and leaves the field. In a one-line or number field, Escape drops what you typed. While the header shows `입력 중`, that text is not saved yet. `⌘S` or `Ctrl+S` confirms the field and saves at once. Clearing a duration field and applying it removes the value and restores the default.
 - A checkbox saves as soon as you click it or press Space. Text under a field name explains the field, and the text at the end of a number box is its unit. Type the number alone.
+- In a list field, `추가` appends an item. On a free-layout stage it adds a text box, slightly offset from the selected box. Set its text, kind and place in the panel.
 - On a free-layout stage, Delete removes only the selected box. On any other stage, Delete with an element selected does nothing to the segment. Remove text and pictures in their field.
 - Choose or drop one file per media field. Press Escape to cancel while the editor reads it. Each file can be up to 100 MiB. A save accepts up to 64 distinct originals with a combined limit of 128 MiB. The hub verifies the bytes and commits the deck, new metadata and derivative links together. Keep the original `media:<sha256>` reference.
 - For a library asset, review the source and usage terms in `애셋 선택`, then confirm with `넣기`. Opening an asset link alone leaves the deck unchanged. Closing the picker returns focus to its button if the same field is still available.
@@ -29,7 +32,7 @@ Open `덱 설정` in the panel on the right.
 
 ## Adjust one element
 
-Click text or a picture on the stage. `고른 요소` opens at the top of the `내용` tab and writes the segment's [`adjust`](format.md#override-type-and-layout).
+Click text or a picture on the stage. `고른 요소` opens at the top of the `내용` tab and writes the segment's [`adjust`](format.md#override-type-and-layout). When the text belongs to a list item, the list field below opens that item, so its words can be edited there.
 
 - **Text.** Change the font, weight, size and alignment. For an item of a plain text list, choose `이 글만` for that item or `이 칸의 글 모두` for the whole list. Text that takes turns at one place across stops starts with the whole list.
 - **Position and width.** Drag the element, or press the arrow keys for 1 px and Shift with an arrow for 10 px. Drag the handle on the right edge, or type numbers. `상위 요소` or another click selects the group around it. Escape lets go of the element.
