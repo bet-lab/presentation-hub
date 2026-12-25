@@ -448,6 +448,31 @@ for (const mode of ['끌기', '팔레트', '단추']) {
 	});
 }
 
+test('장면을 그림으로 보고 방향키로 옮기며, 찾는 말을 적고 Enter를 누르면 첫 결과를 넣는다', async ({ page, site }) => {
+	await open(page, site);
+	await button(page, '장면 넣기').click();
+	const search = page.getByRole('searchbox', { name: '장면 검색' });
+	const cells = page.locator('[data-scene-browser] [data-scene-id]');
+	await expect(search).toBeFocused();
+	await expect(cells.first().locator('[data-scene-picture]')).toHaveAttribute('data-scene-picture', 'drawn', { timeout: 60_000 });
+	// 찾는 말이 없으면 Enter로 아무것도 넣지 않는다.
+	await search.press('Enter');
+	await search.press('ArrowDown');
+	await expect(cells.first()).toBeFocused();
+	for (const [key, at] of [['ArrowRight', 1], ['ArrowDown', 3], ['ArrowLeft', 2], ['ArrowUp', 0]] as const) {
+		await page.keyboard.press(key);
+		await expect(cells.nth(at)).toBeFocused();
+	}
+	await page.keyboard.press('ArrowUp');
+	await expect(search).toBeFocused();
+	await expect(button(page, '되돌리기')).toBeDisabled();
+	await search.fill('title');
+	const writing = nextWrite(page);
+	await search.press('Enter');
+	const id = await added(page, 1);
+	await saved(page, site, { ...book, segments: book.segments.toSpliced(1, 0, inserted(await writing, id)) });
+});
+
 test('구간 제목과 장면은 오래 눌렀다 떼도 끌리지 않고 골라진다', async ({ page, site }) => {
 	await open(page, site);
 	// 끌기는 포인터를 옮겨야 시작한다. 화면이 바쁘면 짧게 눌러도 놓기가 늦게 전해진다.

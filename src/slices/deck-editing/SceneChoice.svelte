@@ -1,21 +1,17 @@
 <script lang="ts">
+	/** 구간 목록으로 끌어 놓을 수 있는 장면 칸 */
 	import { createDraggable } from '@dnd-kit/svelte';
-	import GripVertical from '@lucide/svelte/icons/grip-vertical';
-	import type { Snippet } from 'svelte';
+	import type { ComponentProps } from 'svelte';
 	import { dragSensors } from './drag.client.ts';
+	import SceneCell from './SceneCell.svelte';
 
-	let { id, disabled, choose, children }: {
-		id: string; disabled: boolean; choose(): void; children: Snippet;
-	} = $props();
+	let props: ComponentProps<typeof SceneCell> = $props();
 	const drag = createDraggable({
 		sensors: dragSensors,
-		get id() { return 'scene:' + id; },
-		get disabled() { return disabled; }
+		get id() { return 'scene:' + props.scene.id; },
+		get disabled() { return !!props.disabled; }
 	});
 </script>
 
-<button type="button" class="flex w-full cursor-grab items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-accent focus-visible:ring-2"
-	data-scene-id={id} tabindex="0" {disabled} onclick={choose} {@attach drag.attach}>
-	<GripVertical size={14} aria-hidden="true" class="shrink-0 touch-none text-muted-foreground" />
-	{@render children()}
-</button>
+<!-- 손가락으로 쓸면 목록이 넘어가고, 누르고 있으면 집는다. -->
+<SceneCell {...props} class="cursor-grab touch-pan-y touch-pinch-zoom" {@attach drag.attach} />
