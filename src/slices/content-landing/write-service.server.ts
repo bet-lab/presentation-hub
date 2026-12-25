@@ -143,9 +143,9 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 			}
 			await experiments?.start(writer);
 			return { tx, writer, site };
-		} catch {
-			// 복구할 기록을 배제할 수 있을 때만 기존 읽기 경로를 연다. 확인하지 못한 파일에는 쓰지 않는다.
-			if (mode === 'inspect' || await pendingRecord(roots.contentRoot) || await standingLock(writer)) return undefined;
+		} catch (cause) {
+			// 복구할 기록을 배제할 수 있을 때만 기존 읽기 경로를 연다. 확인하지 못한 파일에는 쓰지 않는다. 모두 닫히므로 이유를 로그에 남긴다.
+			if (mode === 'inspect' || await pendingRecord(roots.contentRoot) || await standingLock(writer)) throw cause;
 			console.warn('[content-landing] read-only: unsupported-checkout');
 			disabledMessage = 'Git 파일을 확인할 수 없어 읽기만 허용합니다. 링크·서브모듈과 폴더 읽기 권한을 확인하세요.';
 			return null;

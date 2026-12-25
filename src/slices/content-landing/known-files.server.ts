@@ -5,8 +5,8 @@ import type { Checkout } from './checkout.server.ts';
 const RECHECK_MS = 24 * 60 * 60 * 1000;
 // 시각을 성기게 적는 파일 시스템에서는 읽은 바로 뒤의 변경이 같은 시각을 가질 수 있다.
 const SETTLED_MS = 2000;
-// 서버가 대조하는 라이브 폴더는 하나다. 폴더를 다시 등록해 신원이 달라져도 옛 기억이 쌓이지 않게 한다.
-const CHECKOUT_LIMIT = 4;
+// 라이브와 실험의 폴더를 함께 기억한다. 지우거나 다시 등록한 폴더의 옛 기억이 쌓이지 않게 오래 대조하지 않은 것부터 잊는다.
+const CHECKOUT_LIMIT = 16;
 
 /** 읽은 객체 이름과 그때의 상태, 읽은 시각이다. */
 export type KnownFile = { oid: string; stat: BigIntStats; at: number };
