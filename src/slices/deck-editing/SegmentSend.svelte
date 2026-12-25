@@ -208,7 +208,7 @@
 
 	/** 옮긴 구간이 이 덱에 돌아오거나 다시 빠질 때마다 받는 덱에 남은 것을 알린다. 다시 실행으로 빠졌으면 알림을 걷는다. */
 	$effect(() => {
-		const here = new Set(view.deck.segments.map(({ id }) => id));
+		const here = new Set((view.peek?.now ?? view.deck).segments.map(({ id }) => id));
 		untrack(() => {
 			for (const move of moves) {
 				const back = move.sent.moved.every((id) => here.has(id));

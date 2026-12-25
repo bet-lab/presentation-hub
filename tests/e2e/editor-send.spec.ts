@@ -113,6 +113,13 @@ test('옮긴 뒤 ⌘Z로 돌아온 구간은 받는 덱에 남았다고 알리�
 	const sent = toast(page, '이동했습니다.');
 	const left = toast(page, '되돌린 구간이 「글」 덱에도 남아 있습니다.');
 	await expect(sent).toBeVisible(SAVE);
+	// 옮기기 전의 판에 있는 구간은 이 덱에 돌아온 것이 아니다. 받는 덱의 것이 하나뿐인 사본이다
+	await button(page, '이력').click();
+	await page.locator('[data-version]').nth(1).click();
+	await order(page, outline.segments);
+	await expect(sent).toBeVisible();
+	await expect(left).toHaveCount(0);
+	await button(page, '이력 닫기').click();
 	await page.keyboard.press('ControlOrMeta+z');
 	await expect(left).toBeVisible();
 	await expect(sent).toHaveCount(0);
