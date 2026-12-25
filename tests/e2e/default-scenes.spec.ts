@@ -403,6 +403,31 @@ test.describe('기본 장면', () => {
 		}
 	});
 
+	test('표는 8행 6열까지 20px 이상의 글자로 여백 안에 들고, 수의 열은 오른쪽에 맞추며, 고른 행과 열만 강조한다', async ({ page }) => {
+		const columns = ['건물 용도', '건물 수', '학습 전', '학습 후', '줄어든 오차', '하루 최대 부하'];
+		const row = ['사무소', '42', '18.4%', '9.7%', '8.7%p', '1,024 kW'];
+		const table = { title: '용도마다 줄어든 오차', columns, rows: Array.from({ length: 8 }, () => row), focusRow: 5, focusColumn: 4, caption: '표 아래의 설명' };
+		await writePropsDecks(root, 'tables', 'table', [table, { ...table, focusRow: 0, focusColumn: 0 }]);
+		for (const height of CANVASES) {
+			const frame = await openAt(page, hub.url, `tables-${height}`, 0);
+			const { layout, boxes } = await boxesOf(frame, { table: 'table', row: 'tr', caption: 'figcaption' });
+			const where = `1280×${height} ${JSON.stringify({ table: boxes['table'], caption: boxes['caption'] })}`;
+			expect(boxes['row'], where).toHaveLength(9);
+			expect(only(boxes, 'table').left, where).toBeGreaterThanOrEqual((layout['margin-left'] ?? 0) - 0.5);
+			expect(only(boxes, 'table').right, where).toBeLessThanOrEqual(1280 - (layout['margin-right'] ?? 0) + 0.5);
+			expect(only(boxes, 'caption').bottom, where).toBeLessThanOrEqual(height - (layout['margin-bottom'] ?? 0) + 0.5);
+			const cells = await stylesOf(frame, 'tbody td', ['font-size', 'text-align', 'background-color', 'font-weight']);
+			expect(Number.parseFloat(cells[0]?.['font-size'] ?? '')).toBeGreaterThanOrEqual(20);
+			expect(cells.slice(0, 6).map((cell) => cell['text-align'])).toEqual(['start', 'end', 'end', 'end', 'end', 'end']);
+			const bold = (list: Record<string, string>[]) => list.flatMap((cell, i) => (Number(cell['font-weight']) >= 600 ? [i] : []));
+			// 다섯째 행의 여섯 칸과, 행마다 넷째 칸
+			expect(bold(cells)).toEqual(Array.from({ length: 48 }, (_, i) => i).filter((i) => Math.floor(i / 6) === 4 || i % 6 === 3));
+			expect(new Set(cells.filter((_, i) => i % 6 === 3).map((cell) => cell['background-color'])).size).toBe(1);
+			expect(cells[3]?.['background-color']).not.toBe(cells[0]?.['background-color']);
+			expect(bold(await stylesOf(await openAt(page, hub.url, `tables-${height}`, 1), 'tbody td', ['font-weight']))).toEqual([]);
+		}
+	});
+
 	test('두 단의 그림은 비율을 지키며 설명과 함께 아래 여백 위에 들고, 넘치지 않는 그림은 단의 너비를 채운다', async ({ page }) => {
 		for (const height of CANVASES) {
 			for (const [at, picture] of COLUMN_PICTURES.entries()) {
