@@ -3,6 +3,7 @@ import {
 	CanvasOverflow,
 	Drawn,
 	Jumped,
+	ObjectsMisnamed,
 	PathMismatch,
 	RenderFailed,
 	Returned,
@@ -140,17 +141,19 @@ describe('findingsOf', () => {
 	const [canvas] = Canvas.ALL;
 	if (canvas === undefined) throw new Error('캔버스가 있어야 한다');
 
-	it('찍은 화면의 어긋남과 잰 넘침을 그 캔버스의 찾은 것으로 모은다', () => {
+	it('찍은 화면의 어긋남, 잰 넘침, 틀린 이름을 그 캔버스의 찾은 것으로 모은다', () => {
 		const walked = shot(0, new Walked(), ...WHITE, ...WHITE);
 		const rewound = shot(0, new Rewound(), ...WHITE, ...BLACK);
 		const overflow = new CanvasOverflow(canvas, walked.progress, walked.screen, [Detail.of('p 가 캔버스 밖으로 나간다')]);
-		const found = findingsOf(new Drawn(canvas, [walked, rewound], [overflow]));
-		expect(found).toHaveLength(2);
-		const [differ, over] = found;
+		const misnamed = new ObjectsMisnamed(canvas, walked.progress, [Detail.of('이름이 빈 물체가 있다')]);
+		const found = findingsOf(new Drawn(canvas, [walked, rewound], [overflow], [misnamed]));
+		expect(found).toHaveLength(3);
+		const [differ, over, name] = found;
 		expect(differ).toBeInstanceOf(ScreensDiffer);
 		expect(differ instanceof ScreensDiffer ? differ.canvas : null).toBe(canvas);
 		expect(differ instanceof ScreensDiffer ? differ.mismatch : null).toBeInstanceOf(RewindMismatch);
 		expect(over).toBe(overflow);
+		expect(name).toBe(misnamed);
 	});
 
 	it('어긋남도 넘침도 없으면 찾은 것이 없고, 그리지 못한 캔버스는 그 실패 하나다', () => {

@@ -36,7 +36,7 @@ import type { CaptureDocument, CaptureScreens, ExpandDeck, HasMedia, ServeMedia 
 import { render } from './render.server.ts';
 
 // 그려 보는 검사의 실행. 세대의 장면을 미리보기로 실제 브라우저에 그려, 같은 진행도가 늘 같은 화면인지(되감기와 여러 길)와 캔버스를
-// 넘치는 곳이 없는지를 본다.
+// 넘치는 곳이 없는지, 물체에 붙인 이름이 틀리지 않은지를 본다.
 
 export type ScenePorts = {
 	expandDeck: ExpandDeck; hasMedia: HasMedia; serveMedia: ServeMedia; captureDocument: CaptureDocument; captureScreens: CaptureScreens;
@@ -207,10 +207,12 @@ export async function checkScenes(
 			serveMedia: ports.serveMedia
 		});
 		try {
-			const drawn = await runSeveral(toDraw, CONCURRENCY, async ({ drawable, canvas, deck }): Promise<Finding[]> => {
+			const drawn = await runSeveral(toDraw, CONCURRENCY, async ({ drawable, canvas, theme, deck }): Promise<Finding[]> => {
 				try {
 					const url = server.add(await ports.captureDocument(deck));
-					return findingsOf(await render(url, canvas, png, ports.captureScreens, drawable.progress));
+					// 이름은 장면의 코드와 칸이 정한다. 테마와 캔버스마다 같은 잘못을 되풀이해 적지 않는다
+					const names = theme === ThemeName.DEFAULT && canvas === Canvas.ALL[0];
+					return findingsOf(await render(url, canvas, png, ports.captureScreens, drawable.progress, names));
 				} catch (error) {
 					return [new RenderFailed(canvas, Detail.of(`캡처 문서를 만들지 못했다: ${reasonOf(error)}`))];
 				}

@@ -25,6 +25,29 @@ export type RequestCatalogJson = ReferenceCatalogJson & {
 /** 허브가 화면 좌표를 논리 캔버스의 왼쪽 위 기준 px로 바꾼 결과다. */
 export type RegionJson = { x: number; y: number; w: number; h: number };
 
+/** 코드의 한 줄이다. 파일은 내용 리포 안의 경로이고, hub/ 로 시작하면 허브에 든 장면의 파일이다. */
+type LineJson = { file: string; line: number };
+
+/** 물체를 그린 줄이다. 한 줄이 여럿을 그렸으면 of 개 가운데 nth 번째이고, by 는 그 줄을 부른 다른 자리를 안쪽부터 적은 것이다. */
+export type CodeJson = LineJson & { nth?: number; of?: number; by?: LineJson[] };
+
+/**
+ * 영역 안에서 누른 그림 속 물체다. 이름과 자료는 장면이 붙인 그대로이고, 붙이지 않았으면 이름은 글·사각형 같은 종류다.
+ * from 은 이 물체의 값이 덱 파일에 있는 자리다. 구간의 props 에서 시작하는 JSON 포인터로 적는다.
+ */
+export class PickedObject {
+	declare private readonly nominal: void;
+	private constructor(
+		readonly name: string, readonly id?: string, readonly data?: Readonly<Record<string, string>>, readonly from?: string,
+		readonly drawnBy?: CodeJson
+	) {}
+
+	/** 이름은 비어 있지 않은 한 줄이다. 물체와 줄이 지금도 그대로인지는 그림을 그려야 알 수 있어 검사하지 않는다. */
+	static parse({ name, id, data, from }: { name: string; id?: string; data?: Record<string, string>; from?: string }, drawnBy?: CodeJson): PickedObject | null {
+		return name.trim() && name.isWellFormed() && id !== '' ? new PickedObject(name, id, data, from, drawnBy) : null;
+	}
+}
+
 /** 그릴 수 있는 사각형이다. 어느 캔버스에 들어가는지는 덱을 찾은 뒤 검사한다. */
 export class Region {
 	declare private readonly nominal: void;
@@ -58,12 +81,12 @@ export class BeatAt {
 /** 구간 id는 덱 안의 비어 있지 않은 글이다. 경로에 넣지 않는다. */
 export class SegmentTarget {
 	declare private readonly nominal: void;
-	private constructor(readonly segment: string, readonly beat?: BeatAt, readonly region?: Region) {}
+	private constructor(readonly segment: string, readonly beat?: BeatAt, readonly region?: Region, readonly object?: PickedObject) {}
 
 	/** 이름은 덱에 적힌 그대로 둔다. 도착 자리는 beat를 생략한다. */
-	static parse({ segment, beat, region }: { segment: string; beat?: BeatAt; region?: Region }): SegmentTarget | null {
+	static parse({ segment, beat, region, object }: { segment: string; beat?: BeatAt; region?: Region; object?: PickedObject }): SegmentTarget | null {
 		if (!segment.length || !segment.isWellFormed()) return null;
-		return new SegmentTarget(segment, beat, region);
+		return new SegmentTarget(segment, beat, region, object);
 	}
 }
 

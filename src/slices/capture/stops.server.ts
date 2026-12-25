@@ -85,10 +85,17 @@ export type ScreenRequest = {
 	url: string;
 	canvas: { w: number; h: number };
 	stops: number;
-	steps: { at: number; inspect: boolean }[];
+	steps: { at: number; inspect: boolean; names?: boolean }[];
 };
 
-export type ScreenResult = Taken<{ png: Uint8Array; findings: string[] }>;
+export type ScreenResult = Taken<{ png: Uint8Array; findings: string[]; misnamed: string[] }>;
+
+/** 문서 안에서 돈다. 지금 선 장면이 물체에 붙인 이름 가운데 틀린 것을 한 줄씩 받는다(stage 의 object-names.client.ts) */
+const misnamedInPage = (): string[] => {
+	const read: unknown = Reflect.get(window, '__deckObjects');
+	if (typeof read !== 'function') throw new Error('플레이어 문서에 물체의 이름을 읽는 창구(window.__deckObjects)가 없다');
+	return read();
+};
 
 /** 같은 문서 안에서 지정한 순서로 다시 그려 찍는다. 검사할 곳과 판정은 그려 보는 검사가 정한다. */
 export function captureScreens(
@@ -102,7 +109,7 @@ export function captureScreens(
 			const png = await page.screenshot();
 			const findings = o.steps[step]?.inspect ? await page.evaluate(inspect, o.canvas) : [];
 			if (typeof findings === 'string') throw new Error(findings);
-			return { png, findings };
+			return { png, findings, misnamed: o.steps[step]?.names ? await page.evaluate(misnamedInPage) : [] };
 		});
 		if (!broken || result.ok || !result.message.startsWith('ready-failed:')) return result;
 		return { ...result, message: [result.message, ...broken()].join('; ') };

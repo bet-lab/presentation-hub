@@ -760,14 +760,16 @@ export function sceneGuard(o: SceneGuardOptions): SceneGuard {
 		},
 
 		generateBundle(_options, bundle) {
-			// 청크의 CSS 는 묶인 모듈에서 만든 것이다. 그 모듈은 위 generateBundle 과 PostCSS 판정이 본다
-			const moduleCss = new Set<string>();
+			// 청크의 CSS 와 소스맵은 묶인 모듈에서 만든 것이다. 그 모듈은 위 generateBundle 과 PostCSS 판정이 본다
+			const fromModules = new Set<string>();
 			for (const item of Object.values(bundle)) {
-				if (item.type === 'chunk') for (const css of item.viteMetadata?.importedCss ?? []) moduleCss.add(css);
+				if (item.type !== 'chunk') continue;
+				for (const css of item.viteMetadata?.importedCss ?? []) fromModules.add(css);
+				if (item.sourcemapFileName) fromModules.add(item.sourcemapFileName);
 			}
 			const failures: Refused[] = [];
 			for (const item of Object.values(bundle)) {
-				if (item.type === 'chunk' || moduleCss.has(item.fileName)) continue;
+				if (item.type === 'chunk' || fromModules.has(item.fileName)) continue;
 				const scene = sceneOfAsset(bundle, item.fileName);
 				// 어디서 왔는지 모르는 자산(워커 묶음 등)은 받지 않는다
 				if (item.originalFileNames.length === 0) failures.push(new ImportOutsideSceneRoot(scene, ImportSpec.of(item.fileName)));

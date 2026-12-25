@@ -1,0 +1,5 @@
+{
+	"title": "Talks in each session",
+	"labels": ["Opening", "Morning", "Afternoon", "Evening"],
+	"values": [2, 6, 8, 3]
+}

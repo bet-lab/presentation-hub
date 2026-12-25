@@ -9,8 +9,8 @@ import {
 	OutsideCanvas, type DeckTargetError, type ReferenceTargetError
 } from './target.model.ts';
 import {
-	BeatAt, DeckTargets, ReferenceList, Region, SceneTarget, SegmentTarget, type ReferenceCatalogJson, type RegionJson, type RequestCatalogJson,
-	type RequestScopeJson, type RequestTarget
+	BeatAt, DeckTargets, PickedObject, ReferenceList, Region, SceneTarget, SegmentTarget, type CodeJson, type ReferenceCatalogJson, type RegionJson,
+	type RequestCatalogJson, type RequestScopeJson, type RequestTarget
 } from './target.values.ts';
 
 export type { RequestIssueJson, ReferenceCatalogJson, RequestCatalogJson, RequestScopeJson };
@@ -24,8 +24,11 @@ const referenceSchema = v.union([
 /** 복사한 참조 글과 라이브러리 요청이 공유하는 대상이다. */
 export type ReferenceTargetJson = v.InferInput<typeof referenceSchema>;
 
+/** 누른 물체다. 모르는 것은 칸을 적지 않는다. */
+export type ObjectJson = { name: string; id?: string; data?: Record<string, string>; from?: string; code?: CodeJson };
+
 /** 한 종류만 적는다. beat가 없으면 구간 도착을 뜻한다. */
-export type RequestTargetJson = ReferenceTargetJson | { scene: string } | { segment: string; beat?: number; region?: RegionJson };
+export type RequestTargetJson = ReferenceTargetJson | { scene: string } | { segment: string; beat?: number; region?: RegionJson; object?: ObjectJson };
 
 /** 파일에 작업 공간과 덱 이름은 중복 기록하지 않는다. */
 export type RequestJson = { id: string; at: string; target: RequestTargetJson; text: string } & (
@@ -136,8 +139,26 @@ const regionSchema = v.pipe(
 );
 const beatSchema = v.pipe(v.number(), v.transform(BeatAt.parse),
 	v.custom<BeatAt>((value) => value instanceof BeatAt, '멈춤점은 0보다 크고 1 이하인 진행도로 적는다'));
+const count = v.pipe(v.number(), v.safeInteger(), v.minValue(1));
+const codeLine = { file: v.pipe(v.string(), v.nonEmpty()), line: count };
+const codeSchema = v.pipe(
+	v.strictObject({
+		...codeLine, nth: v.exactOptional(count), of: v.exactOptional(count), by: v.exactOptional(v.array(v.strictObject(codeLine)))
+	}),
+	v.check(({ nth, of }) => (nth ?? 0) <= (of ?? 0) && (nth === undefined) === (of === undefined), '차례는 그 줄이 그린 수와 함께, 그 수를 넘지 않게 적는다')
+);
+const objectSchema = v.pipe(
+	v.strictObject({
+		name: v.string(), id: v.exactOptional(v.string()), data: v.exactOptional(v.record(v.string(), v.string())),
+		from: v.exactOptional(v.pipe(v.string(), v.startsWith('/', '덱의 자리는 구간의 props 에서 시작하는 JSON 포인터로 적는다'))),
+		code: v.exactOptional(codeSchema)
+	}),
+	v.transform(({ code, ...object }) => PickedObject.parse(object, code)), v.custom<PickedObject>((value) => value instanceof PickedObject, '물체의 이름을 적는다')
+);
 const segmentSchema = v.pipe(
-	v.strictObject({ segment: v.string(), beat: v.exactOptional(beatSchema), region: v.exactOptional(regionSchema) }),
+	v.strictObject({
+		segment: v.string(), beat: v.exactOptional(beatSchema), region: v.exactOptional(regionSchema), object: v.exactOptional(objectSchema)
+	}),
 	v.transform(SegmentTarget.parse)
 );
 const sceneSchema = v.pipe(v.strictObject({ scene: v.string() }), v.transform(SceneTarget.parse));
@@ -158,12 +179,20 @@ function pointer(path?: readonly { key: unknown }[]): string {
 	return (path ?? []).map(({ key }) => '/' + String(key).replaceAll('~', '~0').replaceAll('/', '~1')).join('');
 }
 
+/** 적지 않은 칸과 빈 자료는 생략한다. */
+const objectJson = ({ name, id, data, from, drawnBy }: PickedObject): ObjectJson => ({
+	name, ...(id !== undefined && { id }), ...(data && Object.keys(data).length && { data: { ...data } }),
+	...(from !== undefined && { from }), ...(drawnBy && { code: drawnBy })
+});
+
 /** 대상 클래스와 영역을 일반 JSON으로 풀어 파일에 기록한다. */
 function targetJson(target: RequestTarget): RequestTargetJson {
 	if (target instanceof SceneTarget) return { scene: target.scene };
 	if (target instanceof SegmentTarget) {
-		const { segment, beat, region } = target;
-		return { segment, ...(beat && { beat: beat.value }), ...(region && { region: { ...region } }) };
+		const { segment, beat, region, object } = target;
+		return {
+			segment, ...(beat && { beat: beat.value }), ...(region && { region: { ...region } }), ...(object && { object: objectJson(object) })
+		};
 	}
 	return referenceJson(target);
 }
