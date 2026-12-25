@@ -44,7 +44,9 @@
 	} = $props();
 
 	const editor = shareEditor();
-	const current = $derived(pageAt(page.route.id));
+	/** 열려던 것이 없으면 어느 페이지에도 있지 않다 */
+	const lost = $derived(page.status === 404);
+	const current = $derived(lost ? null : pageAt(page.route.id));
 	const summary = shareGeneration(() => generation);
 	const scenes = $derived(summary.current ? paletteScenesOf(summary.current) : []);
 	/** 첫 문서가 스스로 받던 세대는 다시 받고, 서버가 뒤에 보내기로 한 세대는 레이아웃을 다시 읽어야 새로 온다 */
@@ -105,7 +107,7 @@
 	<ShellKeys {current} bind:paletteOpen bind:tableOpen />
 	<Sidebar {current} {workspace} {modifier} bind:width bind:resizing onfind={() => (paletteOpen = true)} />
 	<SidebarPart.Inset bind:ref={main} tabindex={-1} class="min-w-0">
-		<Header title={editor.active ? '덱 편집' : current?.label ?? ''} {workspace} themeErrors={summary.current?.themeErrors ?? []} {reviewAction} onreview={() => void review?.openFromSync()} onfallback={() => main?.focus()} bind:experiment />
+		<Header title={lost ? '없는 화면' : editor.active ? '덱 편집' : current?.label ?? ''} {workspace} themeErrors={summary.current?.themeErrors ?? []} {reviewAction} onreview={() => void review?.openFromSync()} onfallback={() => main?.focus()} bind:experiment />
 		<span id="content" bind:this={start} tabindex="-1" class="sr-only">본문</span>
 		{#if workspace === null}
 			<WriteReview bind:this={review} bind:reviewAction bind:stopped={writeStopped} focusMain={() => main?.focus()} />
