@@ -4,14 +4,15 @@
 	import * as Field from '$hub-ui/ui/field/index.ts';
 	import InspectorChoice from './InspectorChoice.svelte';
 	import InspectorMedia from './InspectorMedia.svelte';
-	import { fieldName, initialValue, itemName, mediaKind, sameItem, type Change, type InspectorContext } from './inspector.client.ts';
+	import { fieldName, initialValue, itemAt, itemName, mediaKind, sameItem, type Change, type FieldPath, type InspectorContext } from './inspector.client.ts';
 	import type { ItemShift } from './edit.client.ts';
 	import type { JsonValue } from './format.wire.ts';
+	import { newBox, sceneSpace } from './free-layout.client.ts';
 	import type { FieldJson } from './ports.ts';
 
-	let { context, field, items, examples, change, children, name, description }: {
+	let { context, field, items, examples, change, children, name, path, description }: {
 		context: InspectorContext; field: FieldJson; items: JsonValue[]; examples: JsonValue[];
-		change: Change; children: Snippet<[number]>; name: string; description?: string | null;
+		change: Change; children: Snippet<[number]>; name: string; path: FieldPath; description?: string | null;
 	} = $props();
 	const { view, actions } = $derived(context);
 	const id = $props.id();
@@ -33,6 +34,15 @@
 	let issue = $state('');
 	const options = $derived(items.map((item, i) => ({ value: String(i), label: (i + 1) + '. ' + itemName(item, field) })));
 	const moving = $derived(drag !== null && drag.revision === view.revision && view.writable);
+	// 그 밖의 목록은 무대에서 고른 글이 든 항목을 따라간다. 다른 글을 고를 때만 옮기므로 여기서 고른 항목은 남는다.
+	const led = $derived(boxes ? undefined : context.at);
+	$effect(() => {
+		const at = led;
+		untrack(() => {
+			const to = itemAt(at, path);
+			if (to !== undefined && to < items.length) choose(to);
+		});
+	});
 	function choose(at: number) {
 		selected = Math.max(0, at);
 		if (boxes) context.pick(selected);
@@ -47,6 +57,11 @@
 	}
 	function append(value: JsonValue) {
 		return write([...items, value], items.length, { insert: items.length });
+	}
+	/** 새 항목의 첫 값. 자유 배치의 상자는 보기로 채우지 않는다. 보기의 첫 상자와 같은 자리에 겹치기 때문이다. */
+	function fresh() {
+		const { deck, segment } = view;
+		return boxes && segment ? newBox(items, index, sceneSpace(deck.canvas, segment)) : initialValue(field, examples);
 	}
 	function move(to: number, preview = false) {
 		if (!view.writable || to < 0 || to >= items.length) return;
@@ -101,7 +116,7 @@
 		<Button size="sm" variant="outline" disabled={!view.writable || items.length < 2}
 			aria-pressed={moving} onkeydown={arrows} onblur={cancel} onclick={grab}>{moving ? '놓기' : '순서 이동'}</Button>
 		<Button size="sm" variant="outline" disabled={!view.writable} aria-describedby={!items.length && description ? id : undefined}
-			onclick={() => field.kind === 'media' ? adding = !adding : append(initialValue(field, examples))}>{adding ? '취소' : '추가'}</Button>
+			onclick={() => field.kind === 'media' ? adding = !adding : append(fresh())}>{adding ? '취소' : '추가'}</Button>
 		<Button size="sm" variant="ghost" disabled={!view.writable || index < 0}
 			onclick={() => write(items.filter((_, i) => index !== i), index, { remove: index })}>삭제</Button>
 	</div>

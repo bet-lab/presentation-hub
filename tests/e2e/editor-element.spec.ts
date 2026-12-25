@@ -381,6 +381,47 @@ test('자유 배치에서는 상자 도구로 고른 글 상자의 글꼴과 정
 	await expect(panel(page)).toHaveCount(0);
 });
 
+test('무대에서 글을 고르면 속성의 목록도 그 글이 든 항목을 연다. 쓰던 글은 쓰던 항목에 저장하고, 목록에서 고른 항목은 남는다', async ({ page, controls }) => {
+	const props = await preview('timeline');
+	await controls.open((deck) => {
+		deck.segments = [{ id: 'line', scene: 'timeline', sceneVersion: 1, seed: 1, props, beats: [{ at: 1 }] }];
+	});
+	const list = page.locator('[data-field-group="list"]');
+	const order = list.getByRole('combobox', { name: '항목 순서' });
+	const name = list.getByRole('textbox', { name: '이름', exact: true });
+	const names = (deck: DeckJson) => {
+		const { items } = deck.segments[0].props;
+		return Array.isArray(items) ? items.map((item) => Object(item).name) : items;
+	};
+	await expect(order).toHaveText(/^1\./);
+	await name.fill('생명 게임 칼럼');
+	await controls.save('setProps', async () => { await pick(page, '규칙 110'); }, (_, deck) => {
+		expect(names(deck)).toEqual(['생명 게임 칼럼', '규칙 번호', '규칙 110', '전부 그려 보기', '상태 늘리기']);
+		return Promise.resolve();
+	});
+	await expect(order).toHaveText(/^3\./);
+	await expect(name).toHaveValue('규칙 110');
+
+	// 고치고 무대를 다시 그려도 무대에서 고른 글은 그대로이므로 목록에서 고른 항목이 남는다.
+	await order.click();
+	await page.getByRole('option', { name: /^2\./ }).click();
+	await controls.save('setProps', async () => {
+		await name.fill('규칙의 번호');
+		await name.press('Enter');
+	}, (_, deck) => {
+		expect(names(deck)).toEqual(['생명 게임 칼럼', '규칙의 번호', '규칙 110', '전부 그려 보기', '상태 늘리기']);
+		return Promise.resolve();
+	});
+	await expect(panel(page)).toContainText('규칙 110');
+	await expect(outline(page)).toBeVisible();
+	await expect(order).toHaveText(/^2\./);
+
+	await pick(page, '전부 그려 보기');
+	await expect(order).toHaveText(/^4\./);
+	await pick(page, props.title);
+	await expect(order).toHaveText(/^4\./);
+});
+
 test('읽기 전용에서는 요소를 고르고 참조를 복사할 수 있지만 바꾸거나 끌 수 없다', async ({ page, controls }) => {
 	await columns(page, controls, 1);
 	await page.route('**/api/decks/demo', async (route) => {

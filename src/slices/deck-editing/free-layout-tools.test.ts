@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { corners, dragBox, hitBox, shownBoxes, type Box } from './free-layout.client.ts';
+import { corners, dragBox, hitBox, newBox, shownBoxes, type Box } from './free-layout.client.ts';
 
 const shape: Box = { kind: 'shape', x: 20, y: 30, width: 80, height: 40, rotation: 0, appear: 0 };
 const canvas = { w: 1280, h: 720 };
@@ -31,5 +31,16 @@ describe('자유 배치의 조작', () => {
 		expect(dragBox(shape, null, { x: 0, y: 0 }, true, canvas)).toMatchObject({ x: 20, y: 30 });
 		expect(dragBox(shape, null, { x: 10, y: 3 }, true, canvas)).toMatchObject({ x: 32, y: 32 });
 		expect(dragBox(shape, null, { x: -700, y: 921 }, false, canvas)).toMatchObject({ x: 0, y: 680 });
+	});
+	it('새 상자는 고른 상자에서 비켜 화면 안에 놓이고, 다른 상자와 같은 자리에 겹치지 않는다', () => {
+		const first = newBox([shape], 0, canvas);
+		expect(first).toEqual({
+			kind: 'text', x: 44, y: 54, width: 320, height: 180, rotation: 0, appear: 0,
+			text: '글', color: '--color-text-primary', font: '--font-sans'
+		});
+		expect(newBox([shape, first], 0, canvas)).toMatchObject({ x: 68, y: 78 });
+		expect(newBox([{ ...shape, x: 1200, y: 700 }], 0, canvas)).toMatchObject({ x: 936, y: 516 });
+		expect(newBox([{ ...shape, x: -90, y: -40 }], 0, canvas)).toMatchObject({ x: 24, y: 24 });
+		expect(newBox([], -1, canvas)).toMatchObject({ x: 480, y: 270 });
 	});
 });
