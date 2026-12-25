@@ -6,6 +6,7 @@ import {
 	Checked,
 	Jumped,
 	NotDrawable,
+	ObjectsMisnamed,
 	PathMismatch,
 	PreviewMediaMissing,
 	PreviewMediaUnreadable,
@@ -63,7 +64,7 @@ export type ManifestJson = {
 };
 
 /**
- * 그려 본 결과. failures 는 찾은 것마다 장면, 규칙 이름(render-failed, rewind-mismatch, path-mismatch, canvas-overflow,
+ * 그려 본 결과. failures 는 찾은 것마다 장면, 규칙 이름(render-failed, rewind-mismatch, path-mismatch, canvas-overflow, object-name,
  * preview-media-missing), 캔버스(1280x720 이나 1280x800. 캔버스와 무관하면 null), 한국어 글, 남긴 화면의 경로(없으면 null)다.
  * skipped 는 미리보기가 없어 그려 보지 않은 장면이다
  */
@@ -341,6 +342,7 @@ export function ruleOf(finding: Finding): string {
 	if (finding instanceof RenderFailed || finding instanceof NotDrawable) return 'render-failed';
 	if (finding instanceof ScreensDiffer) return mismatchRule(finding.mismatch);
 	if (finding instanceof CanvasOverflow) return 'canvas-overflow';
+	if (finding instanceof ObjectsMisnamed) return 'object-name';
 	if (finding instanceof PreviewMediaMissing || finding instanceof PreviewMediaUnreadable) return 'preview-media-missing';
 	const unreachable: never = finding;
 	return unreachable;
@@ -348,7 +350,7 @@ export function ruleOf(finding: Finding): string {
 
 /** 찾은 것이 어느 캔버스의 일인지(1280x720). 캔버스와 무관하면 null 이다 */
 function canvasOf(finding: Finding): string | null {
-	if (finding instanceof RenderFailed || finding instanceof ScreensDiffer || finding instanceof CanvasOverflow) {
+	if (finding instanceof RenderFailed || finding instanceof ScreensDiffer || finding instanceof CanvasOverflow || finding instanceof ObjectsMisnamed) {
 		return finding.canvas.label;
 	}
 	if (finding instanceof NotDrawable || finding instanceof PreviewMediaMissing || finding instanceof PreviewMediaUnreadable) {
@@ -366,6 +368,7 @@ function messageOf(finding: Finding): string {
 	if (finding instanceof CanvasOverflow) {
 		return `진행도 ${finding.progress.value}: ${finding.elements.map((element) => element.text).join('; ')}`;
 	}
+	if (finding instanceof ObjectsMisnamed) return `진행도 ${finding.progress.value}: ${finding.problems.map((problem) => problem.text).join('; ')}`;
 	if (finding instanceof PreviewMediaMissing) return `미리보기가 가리키는 매체가 매체 폴더에 없다: media:${finding.hash.hex}`;
 	const unreachable: never = finding;
 	return unreachable;

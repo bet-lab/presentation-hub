@@ -229,8 +229,14 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		return stop === undefined ? '' : `구간 ${stop.segment.value + 1} / ${segments} · ${beatText(stop, beats)}`;
 	};
 
+	let shownNotes: string | null = null;
+
 	const drawNotes = (at: number): void => {
 		const stop = deck.stops[at];
+		// 멈춤점에 제 노트가 없으면 넘겨도 구간의 노트가 그대로다. 같은 글은 다시 그리지 않아 내려 읽던 곳이 남는다
+		const notes = JSON.stringify([stop?.beatNotes?.text ?? null, stop?.notes?.text ?? null]);
+		if (notes === shownNotes) return;
+		shownNotes = notes;
 		const blocks: HTMLElement[] = [];
 		if (stop?.beatNotes !== null && stop?.beatNotes !== undefined) {
 			blocks.push(...paragraphs(doc, stop.beatNotes.text, 'ph-presenter-beat-note'));
@@ -239,6 +245,8 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		parts.main.dataset.notes = blocks.length > 0 ? 'some' : 'none';
 		if (blocks.length === 0) blocks.push(element(doc, 'p', 'ph-presenter-no-notes', '이 화면에는 노트가 없습니다'));
 		parts.notes.replaceChildren(...blocks);
+		// 칸은 같은 요소라 앞 노트에서 내려 읽던 만큼이 남는다. 그대로 두면 새 노트의 첫 줄이 가려진다
+		parts.notes.scrollTop = 0;
 	};
 
 	const drawPlace = (at: number, total: number): void => {

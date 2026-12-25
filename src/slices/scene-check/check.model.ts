@@ -111,6 +111,16 @@ export class CanvasOverflow {
 	) {}
 }
 
+/** 장면이 물체에 붙인 이름이 틀렸다. problems 는 잘못마다 한 줄이다 */
+export class ObjectsMisnamed {
+	declare private readonly nominal: void;
+	constructor(
+		readonly canvas: Canvas,
+		readonly progress: Progress,
+		readonly problems: readonly Detail[]
+	) {}
+}
+
 /** 미리보기가 가리키는 매체가 매체 폴더에 없다 */
 export class PreviewMediaMissing {
 	declare private readonly nominal: void;
@@ -128,18 +138,20 @@ export type Finding =
 	| NotDrawable
 	| ScreensDiffer
 	| CanvasOverflow
+	| ObjectsMisnamed
 	| PreviewMediaMissing
 	| PreviewMediaUnreadable;
 
 // ---------- 한 캔버스에서 그린 결과 ----------
 
-/** 한 캔버스에서 모든 길을 찍었다. overflows 는 걸어서 닿은 화면마다 잰 넘침이다 */
+/** 한 캔버스에서 모든 길을 찍었다. overflows 와 misnamed 는 걸어서 닿은 화면마다 본 넘침과 틀린 이름이다 */
 export class Drawn {
 	declare private readonly nominal: void;
 	constructor(
 		readonly canvas: Canvas,
 		readonly shots: readonly Shot[],
-		readonly overflows: readonly CanvasOverflow[]
+		readonly overflows: readonly CanvasOverflow[],
+		readonly misnamed: readonly ObjectsMisnamed[] = []
 	) {}
 }
 

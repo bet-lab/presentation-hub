@@ -5,6 +5,7 @@ import {
 	Checked,
 	Jumped,
 	NotDrawable,
+	ObjectsMisnamed,
 	PathMismatch,
 	PreviewMediaMissing,
 	PreviewMediaUnreadable,
@@ -257,6 +258,7 @@ describe('sceneCheckJson', () => {
 	const undrawable = new NotDrawable(Detail.of('세대에 이 장면이 없다'));
 	const missing = new PreviewMediaMissing(hash(HASH_A));
 	const unreadable = new PreviewMediaUnreadable(Detail.of('매체 메타가 깨졌다'));
+	const misnamed = new ObjectsMisnamed(SMALL, MIDDLE, [Detail.of('물체 「막대」: 번호가 없다'), Detail.of('이름이 빈 물체가 있다')]);
 
 	it('찾은 것마다 규칙 이름, 캔버스, 한국어 글, 남긴 화면의 경로를 적는다', () => {
 		const images = new Map<Finding, string>([
@@ -264,7 +266,7 @@ describe('sceneCheckJson', () => {
 			[overflow, '/reports/b.png']
 		]);
 		const json = sceneCheckJson(
-			[new Checked(SceneName.of('bad'), [rewind, path, overflow, failed, undrawable, missing, unreadable])],
+			[new Checked(SceneName.of('bad'), [rewind, path, overflow, failed, undrawable, missing, unreadable, misnamed])],
 			images
 		);
 		expect(json.ok).toBe(false);
@@ -276,7 +278,8 @@ describe('sceneCheckJson', () => {
 			['bad', 'render-failed', '1280x720', null],
 			['bad', 'render-failed', null, null],
 			['bad', 'preview-media-missing', null, null],
-			['bad', 'preview-media-missing', null, null]
+			['bad', 'preview-media-missing', null, null],
+			['bad', 'object-name', '1280x720', null]
 		]);
 		const messages = json.failures.map((failure) => failure.message);
 		expect(messages[0]).toContain('진행도 0');
@@ -289,6 +292,7 @@ describe('sceneCheckJson', () => {
 		expect(messages[4]).toContain('세대에 이 장면이 없다');
 		expect(messages[5]).toContain(`media:${HASH_A}`);
 		expect(messages[6]).toContain('매체 메타가 깨졌다');
+		expect(messages[7]).toBe('진행도 0.5: 물체 「막대」: 번호가 없다; 이름이 빈 물체가 있다');
 	});
 
 	it('어긋난 화면의 글은 그 화면이 실제로 닿은 길을 말한다', () => {
@@ -366,13 +370,32 @@ describe('갈래가 있는 미리보기', () => {
 		const codec = { decode: () => screen(0, 0, 0, 255), encode: () => new Uint8Array() };
 		const result = await render('card', SMALL, codec, async ({ stops, steps }) => {
 			requests.push({ stops, at: steps.map((step) => step.at), inspected: steps.filter((step) => step.inspect).map((step) => step.at) });
-			return { ok: true, shots: steps.map(() => ({ png: new Uint8Array(), findings: [] })) };
+			return { ok: true, shots: steps.map(() => ({ png: new Uint8Array(), findings: [], misnamed: [] })) };
 		}, read.progress);
 		expect(result).not.toBeInstanceOf(RenderFailed);
 		expect(requests).toEqual([
 			{ stops: 5, at: [0, 2, 4, 2, 0], inspected: [0, 2, 4] },
 			{ stops: 5, at: [4, 0, 4, 2], inspected: [] }
 		]);
+	});
+
+	it('물체의 이름은 보라고 한 그림의 걸어서 닿은 화면에서만 보고, 같은 잘못은 처음 나온 화면에서 한 번만 적는다', async () => {
+		const codec = { decode: () => screen(0, 0, 0, 255), encode: () => new Uint8Array() };
+		const wrong = [['빈 이름'], ['빈 이름', '겹친 번호'], ['겹친 번호']];
+		const drawn = async (names: boolean) => {
+			const asked: number[] = [];
+			const result = await render('card', SMALL, codec, async ({ steps }) => ({
+				ok: true,
+				shots: steps.map(({ at, names }) => {
+					if (names) asked.push(at);
+					return { png: new Uint8Array(), findings: [], misnamed: names ? wrong[at] ?? [] : [] };
+				})
+			}), [0, 0.5, 1], names);
+			if (result instanceof RenderFailed) throw new Error(result.what.text);
+			return { asked, misnamed: result.misnamed.map((found) => [found.progress.value, found.problems.map(({ text }) => text)]) };
+		};
+		expect(await drawn(false)).toEqual({ asked: [], misnamed: [] });
+		expect(await drawn(true)).toEqual({ asked: [0, 1, 2], misnamed: [[0, ['빈 이름']], [0.5, ['겹친 번호']]] });
 	});
 
 	it('갈래 안의 잘못된 매체 참조는 매체 검사에서 칸 경로로 알려 준다', () => {

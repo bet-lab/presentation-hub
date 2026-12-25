@@ -5,7 +5,7 @@
 <script lang="ts">
 	import { getAbortSignal } from 'svelte';
 	import { goto } from '$app/navigation';
-	import { createDeckFile, deckIdIssue } from '../../../../../slices/deck-editing/index.ts';
+	import { createDeckFile, deckIdIssue, deleteDeckFile, restoreDeckFile } from '../../../../../slices/deck-editing/index.ts';
 	import { resolve } from '$app/paths';
 	import { SourcedDeckList } from '../../../../../slices/deck-catalog/index.ts';
 	import { createViewState } from '../../../../../slices/hub-shell/index.ts';
@@ -13,8 +13,16 @@
 
 	let { data }: PageProps = $props();
 
+	/** 삭제와 되돌리기는 화면을 떠나도 잇는다. 서버가 후보를 검사하는 시간까지 기다린다. */
+	const CHECK_MS = 120_000;
+
 	const name = $derived(data.workspace.name);
 	const scope = $derived({ workspace: name, signal: getAbortSignal() });
+	/** 알림은 화면을 떠난 뒤에도 부르므로 이름을 먼저 정해 둔다. */
+	const openList = $derived.by(() => {
+		const workspace = data.workspace.name;
+		return () => goto(resolve('/(hub)/w/[name]/decks', { name: workspace }));
+	});
 	const view = createViewState((search, options) => goto(resolve(`/(hub)/w/[name]/decks${search}`, { name: data.workspace.name }), options));
 </script>
 
@@ -30,6 +38,11 @@
 		deckIdIssue,
 		createDeckFile: (input) => createDeckFile({ ...input, signal: scope.signal }),
 		openEditor: (id) => goto(resolve('/(hub)/w/[name]/decks/[id]/edit', { name: data.workspace.name, id }))
+	}}
+	removal={{
+		deleteDeckFile: (input) => deleteDeckFile({ ...input, signal: AbortSignal.timeout(CHECK_MS) }),
+		restoreDeckFile: (input) => restoreDeckFile({ ...input, signal: AbortSignal.timeout(CHECK_MS) }),
+		openList
 	}}
 	presentUrl={(id) => resolve('/w/[name]/decks/[id]/present', { name: data.workspace.name, id })}
 	firstThumbnail={(id) => resolve('/w/[name]/decks/[id]/thumbnails/[stop]', { stop: '0', name: data.workspace.name, id })}

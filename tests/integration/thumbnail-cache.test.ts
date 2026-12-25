@@ -25,7 +25,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
 
 const canvas = { w: 4, h: 3 };
 const png = PNG.sync.write(new PNG({ width: canvas.w, height: canvas.h }));
-const shot = { ok: true, shots: [{ png, findings: [] }] };
+const shot = { ok: true, shots: [{ png, findings: [], misnamed: [] }] };
 const serveMedia = vi.fn<ServeMedia>();
 const verifyMedia = vi.fn<(sha: string) => Promise<boolean>>();
 let tmp: Awaited<ReturnType<typeof tempDir>>;

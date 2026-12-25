@@ -3,6 +3,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { devNull } from 'node:os';
 import { gitBytes, gitText } from '../../platform/git.server.ts';
 import { checkAnchor, type Checkout } from './checkout.server.ts';
+import { KEPT_TITLE } from './deck-history.wire.ts';
 import { bindLive } from './drop-checkout.server.ts';
 import { changed, dropPending, trashRef, type DropRecord } from './drop-journal.server.ts';
 import { blob, blobName, candidate, difference, treeOf, type Tree } from './objects.server.ts';
@@ -13,7 +14,7 @@ import type { FileChange } from './write.wire.ts';
 import type { WriterCheckout } from './writer-guard.server.ts';
 
 export type DropArchive = { name: string; ref: string; commit: string; archivedAt: number };
-const subject = (ref: string) => '실험 작업 사본 보관\n\n' + ref;
+const subject = (ref: string) => KEPT_TITLE + '\n\n' + ref;
 
 /** ls-tree의 크기와 이름이 맞아도 실제 Git 객체의 본문이 손상됐을 수 있다. 현재 판만 한 번씩 읽는다. */
 export async function verifyObjects(site: Checkout, commit: string) {

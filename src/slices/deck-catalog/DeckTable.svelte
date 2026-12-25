@@ -14,11 +14,12 @@
 	import IssueLines from './IssueLines.svelte';
 	import { canvasText, deckName, type DeckListJson } from './list.wire.ts';
 
-	let { list, presentUrl, workspace, duplicate }: {
+	let { list, presentUrl, workspace, duplicate, remove }: {
 		list: DeckListJson;
 		presentUrl(id: string): string;
 		workspace?: string;
 		duplicate?: (id: string, opener: HTMLElement) => void;
+		remove?: (id: string, name: string, etag: string, menu: HTMLElement) => void;
 	} = $props();
 
 	// 표의 머리는 작은 라벨이다: 11px, 굵게, 자간을 조금 벌리고 보조 글의 색으로
@@ -39,7 +40,7 @@
 			<Table.Head class="{HEAD} w-24">테마</Table.Head>
 			<Table.Head class="{HEAD} w-16 text-right">구간</Table.Head>
 			<Table.Head class="{HEAD} w-16 text-right">경고</Table.Head>
-			<Table.Head class="{HEAD} {LAST} w-32">동작</Table.Head>
+			<Table.Head class="{HEAD} {LAST} w-28 [@media(hover:none)]:w-36">동작</Table.Head>
 		</Table.Row>
 	</Table.Header>
 	<Table.Body>
@@ -73,7 +74,7 @@
 					{/if}
 				</Table.Cell>
 				<Table.Cell class="{CELL} {LAST}">
-					<DeckActions id={deck.id} {name} {presentUrl} {duplicate} />
+					<DeckActions id={deck.id} tag={deck.tag} {name} {presentUrl} {duplicate} {remove} />
 				</Table.Cell>
 			</Table.Row>
 		{/each}

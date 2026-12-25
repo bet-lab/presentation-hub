@@ -101,13 +101,13 @@ export type CaptureDeckJson = { title: string; theme: string; [key: string]: Jso
  */
 export type CaptureDocument = (deck: CaptureDeckJson) => Promise<string>;
 
-/** 새 문서에서 지정한 순서로 정지 자리를 찍는다. inspect가 켜진 자리만 넘침을 잰다. */
+/** 새 문서에서 지정한 순서로 정지 자리를 찍는다. inspect가 켜진 자리만 넘침을 재고, names가 켜진 자리만 물체의 이름을 본다. */
 export type CaptureScreens = (request: {
 	url: string;
 	canvas: { w: number; h: number };
 	stops: number;
-	steps: { at: number; inspect: boolean }[];
+	steps: { at: number; inspect: boolean; names?: boolean }[];
 }) => Promise<
-	| { ok: true; shots: { png: Uint8Array; findings: string[] }[] }
+	| { ok: true; shots: { png: Uint8Array; findings: string[]; misnamed: string[] }[] }
 	| { ok: false; stop: number | null; message: string }
 >;

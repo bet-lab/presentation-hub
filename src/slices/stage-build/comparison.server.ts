@@ -8,6 +8,8 @@ import { deckCaptureDocument, plainText, withCaptureTheme } from './serve.server
 
 export type ComparisonPorts = {
 	open(id: string): Promise<{ opened: OpenedDeckJson; derived: DerivedMediaJson }>;
+	/** 이력에 든 그 덱의 판을 연다. dropped는 지금의 장면으로 읽을 수 없어 뺀 구간의 id다. */
+	openVersion?(id: string, commit: string): Promise<{ opened: OpenedDeckJson; derived: DerivedMediaJson; dropped: string[] }>;
 	specimen?(height: 720 | 800): OpenedDeckJson;
 	expand: ExpandThumbnail;
 };
@@ -25,14 +27,19 @@ export function generationIssue(query: URLSearchParams, id: string): Issue | nul
 /** null은 견본 전용 경로에서만 받는다. 같은 이름의 내용 덱을 찾거나 없을 때 대신 열지 않는다. */
 export async function openComparison(
 	id: string | null, query: URLSearchParams, ports: ComparisonPorts
-): Promise<{ opened: OpenedDeckJson; derived: DerivedMediaJson } | Issue> {
-	let source;
+): Promise<{ opened: OpenedDeckJson; derived: DerivedMediaJson; dropped: string[] } | Issue> {
+	const commits = query.getAll('at');
+	if (commits.length > 1 || (id === null && commits.length)) return invalid(400, '판은 내용 덱에 하나만 지정합니다.');
+	let source: { opened: OpenedDeckJson; derived: DerivedMediaJson; dropped?: string[] };
 	if (id === null) {
 		const heights = query.getAll('height');
 		const height = heights[0] ?? '720';
 		if (heights.length > 1 || (height !== '720' && height !== '800')) return invalid(400, '견본 높이는 720 또는 800입니다.');
 		if (!ports.specimen) throw new Error('견본을 여는 함수가 없다');
 		source = { opened: ports.specimen(height === '720' ? 720 : 800), derived: [] };
+	} else if (commits.length) {
+		if (!ports.openVersion) throw new Error('지난 판을 여는 함수가 없다');
+		source = await ports.openVersion(id, commits[0]);
 	} else {
 		source = await ports.open(id);
 	}
@@ -44,7 +51,7 @@ export async function openComparison(
 	if (inputs.length > 1) return invalid(400, '견주기 입력은 하나만 지정합니다.');
 	const { derived } = source;
 	if (inputs.length && inputs[0] !== comparisonInput(id, opened, derived)) return invalid(409, '견줄 덱이 바뀌었습니다.');
-	return { opened, derived };
+	return { opened, derived, dropped: source.dropped ?? [] };
 }
 
 const failure = ({ status, message }: Issue) => plainText(status, message);
@@ -61,7 +68,7 @@ export async function comparisonResponse(
 	if (issue) return failure(issue);
 	const themes = query.getAll('theme');
 	if (view === 'capture') return deckCaptureDocument({ generations, ...source }, themes);
-	const { opened, derived } = source;
+	const { opened, derived, dropped } = source;
 	if (themes.length) {
 		const selected = withCaptureTheme(generations.generation, opened, themes);
 		if ('issue' in selected) return failure(invalid(400, selected.issue));
@@ -72,6 +79,7 @@ export async function comparisonResponse(
 	if ('errors' in timeline) return failure(invalid(422, timeline.errors.map((e) => e.message).join('\n')));
 	return Response.json({
 		title: opened.deck.title, canvas: timeline.canvas, stops: timeline.stops.length, generation, input: comparisonInput(id, opened, derived),
+		dropped,
 		...(timeline.type !== undefined && { withoutType: true })
 	}, { headers: { 'cache-control': 'no-store' } });
 }

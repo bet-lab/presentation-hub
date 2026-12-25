@@ -1,4 +1,5 @@
 import { checkRequestTarget, type RequestTargetJson } from './request.wire.ts';
+import { objectName } from './object.values.ts';
 import type { RegionJson } from './target.values.ts';
 
 export type Region = RegionJson;
@@ -94,7 +95,7 @@ export function pinLabel(target: RequestTargetJson) {
 	if ('scene' in target) return '장면 · ' + target.scene;
 	if (!('segment' in target)) return '';
 	const place = target.beat === undefined ? '도착' : Number((100 * target.beat).toFixed(4)) + '% 멈춤점';
-	return [target.segment, place, target.region && '영역'].filter(Boolean).join(' · ');
+	return [target.segment, place, target.object ? objectName(target.object) : target.region && '영역'].filter(Boolean).join(' · ');
 }
 
 type Point = { x: number; y: number };

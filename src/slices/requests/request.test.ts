@@ -100,6 +100,36 @@ describe('요청 파일 경계', () => {
 	});
 });
 
+describe('영역에서 누른 물체', () => {
+	const code = { file: 'scenes/load/mount.ts', line: 7, nth: 2, of: 4, by: [{ file: 'scenes/load/chart.ts', line: 30 }] };
+	const bar = { name: '막대', id: '2', data: { 값: '41 kW' }, from: '/values/1', code };
+	const on = (object: unknown) => ({ ...open, target: { ...target, object } });
+
+	it.each([bar, { name: '사각형', code: { file: code.file, line: 7 } }, { name: '글', from: '/title' }])(
+		'이름·번호·자료·덱의 자리·코드의 줄이 적은 대로 왕복한다: %j', (object) => {
+			const result = validateRequest(null, deckFile, on(object), catalog);
+			if (!result.ok) throw new Error(JSON.stringify(result.issues));
+			expect(JSON.parse(formatRequest(result.value))).toStrictEqual(on(object));
+		}
+	);
+
+	it.each([
+		null, '막대', {}, { name: ' ' }, { ...bar, id: '' }, { ...bar, id: 2 }, { ...bar, data: { 값: 41 } }, { ...bar, from: 'values/1' },
+		{ ...bar, id: undefined }, { ...bar, rect: region }, { ...bar, code: { line: 7 } }, { ...bar, code: { ...code, file: '' } },
+		{ ...bar, code: { ...code, line: 0 } }, { ...bar, code: { file: code.file, line: 7, nth: 2 } }, { ...bar, code: { ...code, nth: 5 } }
+	])('맞지 않는 물체 %j를 거절하고 그 칸을 짚는다', (object) => {
+		const result = readRequest(deckFile, on(object));
+		if (result.ok) throw new Error('잘못된 물체를 읽었다');
+		expect(result.issues.every(({ path }) => path.startsWith('/target/object'))).toBe(true);
+	});
+
+	it('물체를 적어도 구간과 영역은 그대로 대조한다. 라이브러리 요청에는 적을 수 없다', () => {
+		expect(checkRequestTarget(scope, { ...target, segment: '없음', object: bar }, catalog)).toMatchObject({ path: '/segment' });
+		expect(checkRequestTarget(scope, { ...target, region: { ...region, x: 1200 }, object: bar }, catalog)).toMatchObject({ path: '/region' });
+		expect(readRequest(libraryFile, { ...open, target: { item: 'deck-a', object: bar } }).ok).toBe(false);
+	});
+});
+
 describe('한 공간의 요청 대상', () => {
 	it.each([
 		['talk', { segment: '없음' }, 'segment'], ['talk', { scene: 'gone' }, 'scene'],

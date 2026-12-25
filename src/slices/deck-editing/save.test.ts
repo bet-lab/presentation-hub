@@ -2,7 +2,7 @@
 import { expect, it } from 'vitest';
 import { openDeckText } from './deck.wire.ts';
 import { formatDeck, type DeckJson } from './format.wire.ts';
-import { createDeckFile, createDeckSave, type DeckSaveState } from './save.client.ts';
+import { createDeckFile, createDeckSave, deleteDeckFile, restoreDeckFile, type DeckSaveState } from './save.client.ts';
 import { confirmed, readRevision } from './save-api.wire.ts';
 import { appendEdit, reconcile, rejected } from './save-state.decide.ts';
 import { Editing, SaveConflict, Sent, type SaveState } from './save-state.model.ts';
@@ -1080,6 +1080,104 @@ it('조회 권한이 거절되면 되묻기를 멈춘다', async () => {
 	expect(tab.view).toMatchObject({ writable: false, error: '거절됨' });
 	await tab.save.probe();
 	expect(tab.calls).toHaveLength(length);
+});
+
+/** 작업 공간은 있고 덱만 없다는 답이다. */
+const missing = () => Response.json({ message: '덱을 찾지 못했습니다.' }, { status: 404, headers: { 'x-deck-missing': '1' } });
+
+it('열어 둔 덱이 지워지면 보내지 않고 모으다가, 되돌아오면 누르지 않아도 한 번에 저장한다', async () => {
+	const tab = await opened();
+	const [one, two] = [deck('지운 뒤 하나'), deck('지운 뒤 둘')];
+	tab.responses.push(missing());
+	await tab.save.refresh();
+	expect(tab.view).toMatchObject({
+		label: '저장 못 함', writable: true, error: '덱이 지워졌습니다. 되돌리면 이어서 편집할 수 있습니다.'
+	});
+	expect(tab.save.confirm('setProps', one)).toBe(true);
+	await tab.save.flush();
+	expect(tab.save.confirm('setProps', two)).toBe(true);
+	await tab.save.flush();
+	expect(tab.writes).toHaveLength(0);
+	expect(tab.view).toMatchObject({ pending: 2, conflict: null });
+	tab.responses.push(missing());
+	await tab.save.probe();
+	expect(tab.writes).toHaveLength(0);
+	// 알림을 놓쳐도 되물어 돌아온 것을 안다.
+	tab.responses.push(revision(), revision(), saved('b'));
+	await tab.save.probe();
+	expect(tab.writes).toEqual([[tag('a'), 'setProps,setProps', formatDeck(two)]]);
+	expect(tab.view).toMatchObject({ label: '저장됨', pending: 0, error: null });
+	expect(tab.history).toEqual([deck()]);
+});
+
+it.each([['412', () => new Response(null, { status: 412 })], ['끊긴 연결', () => new Error()]])(
+	'%s로 끝난 저장이 덱이 지워진 탓이면 충돌로 보지 않고, 돌아온 판이 다르면 고르게 한다', async (_, lost) => {
+		for (const digit of ['a', 'b']) {
+			const tab = await opened();
+			const local = deck('보내던 글');
+			tab.responses.push(lost(), missing());
+			tab.save.confirm('setProps', local);
+			await tab.save.flush();
+			expect(tab.view).toMatchObject({ pending: 1, conflict: null, error: expect.stringContaining('지워졌습니다') });
+			if (digit === 'a') tab.responses.push(revision(), saved('c'));
+			else tab.responses.push(revision('b', deck('다시 만든 덱')));
+			await tab.save.refresh();
+			expect(tab.writes).toHaveLength(digit === 'a' ? 2 : 1);
+			expect(tab.view).toMatchObject(digit === 'a' ? { label: '저장됨', pending: 0 } : { pending: 1, conflict: expect.any(Number) });
+		}
+	}
+);
+
+it('처음 여는 없는 덱과 작업 공간이 사라진 404는 지워진 덱으로 안내하지 않는다', async () => {
+	const fresh = editor();
+	fresh.responses.push(missing());
+	await fresh.save.refresh();
+	expect(fresh.view).toMatchObject({ error: '덱을 찾지 못했습니다.' });
+	const tab = await opened();
+	tab.responses.push(Response.json({ message: '작업 공간을 찾지 못했습니다.' }, { status: 404 }));
+	await tab.save.refresh();
+	expect(tab.view).toMatchObject({ error: '작업 공간을 찾지 못했습니다.' });
+	await tab.save.probe();
+	expect(tab.responses).toHaveLength(0);
+});
+
+it('삭제와 되돌리기는 판과 커밋을 조건으로 한 번만 보내고, 모르는 결과는 확인하라고 알린다', async () => {
+	const calls: { url: string; init: RequestInit }[] = [];
+	const responses: (Response | Error)[] = [];
+	const { signal } = new AbortController();
+	const target = {
+		id: 'demo', workspace: 'test', signal,
+		request: async (url: RequestInfo | URL, init: RequestInit = {}) => {
+			calls.push({ url: String(url), init });
+			const next = responses.shift();
+			if (!next || next instanceof Error) throw next ?? new Error('예정하지 않은 요청');
+			return next;
+		}
+	};
+	const commit = 'c'.repeat(40);
+	responses.push(Response.json({ commit }), new Response(null, { status: 201, headers: { etag: tag('a') } }));
+	expect(await deleteDeckFile({ ...target, etag: tag('a') })).toEqual({ ok: true, commit });
+	expect(await restoreDeckFile({ ...target, commit })).toEqual({ ok: true, etag: tag('a') });
+	expect(calls.map(({ url, init }) => {
+		const headers = new Headers(init.headers);
+		return [url, init.method, headers.get('if-match'), headers.get('if-none-match'), init.body];
+	})).toEqual([
+		['/api/w/test/decks/demo', 'DELETE', tag('a'), null, undefined],
+		['/api/w/test/decks/demo', 'POST', null, '*', JSON.stringify({ undelete: commit })]
+	]);
+	for (const [result, message] of [
+		[refused(409), '거절됨'], [refused(500), '확인'], [new Error(), '확인'], [Response.json({}), '확인'], [new Response(null, { status: 412 }), '못했습니다']
+	] as const) {
+		responses.push(result, result instanceof Error ? result : result.clone());
+		for (const run of [() => deleteDeckFile({ ...target, etag: tag('a') }), () => restoreDeckFile({ ...target, commit })]) {
+			expect(await run()).toEqual({ ok: false, message: expect.stringContaining(message) });
+		}
+	}
+	expect(calls).toHaveLength(12);
+	expect((await deleteDeckFile({ ...target, etag: '*' })).ok).toBe(false);
+	expect((await deleteDeckFile({ ...target, id: '../demo', etag: tag('a') })).ok).toBe(false);
+	expect((await restoreDeckFile({ ...target, workspace: '..', commit })).ok).toBe(false);
+	expect(calls).toHaveLength(12);
 });
 
 it('바깥 변경이 거듭돼도 덮어쓰기가 버릴 것은 내 편집이 출발한 판부터 센다', async () => {

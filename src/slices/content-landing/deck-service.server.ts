@@ -4,10 +4,14 @@ import { join } from 'node:path';
 import { gitBytes, gitText } from '../../platform/git.server.ts';
 import { bindCheckout } from './checkout.server.ts';
 import { readDeckFolder, readMediaFiles } from './committed-files.server.ts';
+import { createDeckHistory } from './deck-history.server.ts';
+import { DECK_ACTIONS } from './deck-history.wire.ts';
 import { prepareDeckMedia } from './deck-media.server.ts';
+import { createDeckRemoval } from './deck-removal.server.ts';
 import { createDeckUploads } from './deck-upload.server.ts';
+import { available } from './deleted-decks.server.ts';
 import { validWorkspace } from './library.wire.ts';
-import type { DeckSavePorts, EditorMediaPorts } from './ports.ts';
+import type { DeckSavePorts, EditorMediaPorts, RequestPorts } from './ports.ts';
 import type { Access, ResourceAccess } from './resource-access.server.ts';
 import { regularFile } from './worktree.server.ts';
 import { conditionalJson, decode, fileTag, invalid, refused, responseHeaders, stale } from './write-request.server.ts';
@@ -15,12 +19,18 @@ import { uniqueLibraryFields } from './write-request.wire.ts';
 import type { FileChange } from './write.wire.ts';
 
 const missing = () => refused(404, '덱을 찾지 못했습니다.');
+/** 덱만 없다는 답이다. 작업 공간이 없거나 주소가 틀린 404와 가른다. */
+function absent() {
+	const response = missing();
+	response.headers.set('x-deck-missing', '1');
+	return response;
+}
 const deckPath = (id: string) => 'decks/' + id + '/deck.json';
 
 const closed: Access = { writable: false, held: null };
 
 function present(bytes: Uint8Array | null, { writable, held }: Access) {
-	if (!bytes) return missing();
+	if (!bytes) return absent();
 	const headers = responseHeaders(fileTag(bytes));
 	headers.set('x-deck-writable', writable ? '1' : '0');
 	if (held) headers.set('x-deck-held', held);
@@ -34,7 +44,7 @@ async function readOnly(root: string, path: string) {
 	}
 	const entry = await gitText(root, ['ls-tree', '--full-tree', '-z', 'HEAD', '--', path]);
 	const [, oid, name] = /^100(?:644|755) blob ([0-9a-f]{40}|[0-9a-f]{64})\t([^\0]+)\0$/.exec(entry) ?? [];
-	if (!oid || name !== path) return missing();
+	if (!oid || name !== path) return absent();
 	return present(await gitBytes(root, ['cat-file', 'blob', oid]), closed);
 }
 
@@ -47,37 +57,36 @@ function presence(access: ResourceAccess, media: EditorMediaPorts, request: Requ
 	return access.read(request, name, {
 		readOnly: async () => refused(403, '읽기 전용입니다.'),
 		async committed({ writer, tx, head }) {
-			if (!(await tx.read(path, head)).bytes) return missing();
+			if (!(await tx.read(path, head)).bytes) return absent();
 			const files = await readMediaFiles(await bindCheckout(writer), head, refs);
 			return Response.json({ missing: await media.unusable(writer.commonDir, files, refs) }, { headers: responseHeaders() });
 		}
 	});
 }
 
-/** 비어 있거나 Git에서 무시하는 파일만 든 폴더도 기존 덱의 자리다. */
-function available(root: string, id: string) {
-	const decks = join(root, 'decks');
-	const parent = lstatSync(decks, { throwIfNoEntry: false });
-	return !parent || (parent.isDirectory() && !lstatSync(join(decks, id), { throwIfNoEntry: false }));
-}
-
-/** 복제는 주소의 작업 공간 안에서만 한다. 클라이언트는 경로나 파일 목록을 지정할 수 없다. */
+/** 복제와 되돌리기는 주소의 작업 공간 안에서만 한다. 클라이언트는 경로나 파일 목록을 지정할 수 없다. */
 function source(text: string, ports: DeckSavePorts) {
 	const raw: unknown = JSON.parse(text);
 	if (raw && typeof raw === 'object') {
 		const keys = Object.keys(raw);
 		if (keys.length === 1 && Object.hasOwn(raw, 'deck')) return null;
+		if (keys.length === 1 && 'undelete' in raw && typeof raw.undelete === 'string') return { undelete: raw.undelete };
 		if (keys.length === 2 && 'from' in raw && typeof raw.from === 'string' && !ports.idIssue(raw.from) &&
 			'etag' in raw && typeof raw.etag === 'string') return { from: raw.from, tag: raw.etag };
 	}
-	return refused(400, '새 덱이나 복제할 원본과 태그를 확인해 주세요.');
+	return refused(400, '새 덱이나 복제할 원본과 태그, 되돌릴 커밋을 확인해 주세요.');
 }
 
 /** 매체 전송은 쓰기 후보를 만들지 않는다. 최종 PUT이 덱과 매체를 한 후보로 검사·저장한다. */
-export function createDeckService(access: ResourceAccess, ports?: DeckSavePorts) {
+export function createDeckService(access: ResourceAccess, ports?: DeckSavePorts, requests?: RequestPorts) {
 	const uploads = createDeckUploads(access);
-	return async (request: Request, { id, name, media }: { id: string; name?: string; media?: true }) => {
-		if (!ports || !validWorkspace(name) || ports.idIssue(id)) return missing();
+	const removal = ports && createDeckRemoval(access, ports, requests);
+	const versions = ports && createDeckHistory(access, ports);
+	return async (
+		request: Request, { id, name, media, history, commit }: { id: string; name?: string; media?: true; history?: true; commit?: string }
+	) => {
+		if (!ports || !removal || !versions || !validWorkspace(name) || ports.idIssue(id)) return missing();
+		if (history) return versions(request, id, { name, commit });
 		const path = deckPath(id);
 		if (media) {
 			if (!ports.media) return missing();
@@ -90,6 +99,7 @@ export function createDeckService(access: ResourceAccess, ports?: DeckSavePorts)
 				committed: async ({ tx, head }, access) => present((await tx.read(path, head)).bytes, access)
 			});
 		}
+		if (request.method === 'DELETE') return removal.remove(request, id, name);
 		const create = request.method === 'POST';
 		if (!create && request.method !== 'PUT') return refused(405, '허용하지 않는 요청입니다.');
 		const input = await conditionalJson(request, 512 * 1024, access.localOrigin, create);
@@ -99,6 +109,7 @@ export function createDeckService(access: ResourceAccess, ports?: DeckSavePorts)
 		if (!uniqueLibraryFields(input.text)) return refused(400, '중복된 칸이 없는 JSON을 입력해 주세요.');
 		const copy = create ? source(input.text, ports) : null;
 		if (copy instanceof Response) return copy;
+		if (copy?.undelete !== undefined) return removal.restore(id, copy.undelete, name);
 		const suffix = ports.summary(request.headers.get('x-deck-operations'));
 		if (suffix === null) return refused(400, '덱 편집 연산 이름을 확인해 주세요.');
 
@@ -144,7 +155,7 @@ export function createDeckService(access: ResourceAccess, ports?: DeckSavePorts)
 			const target = changes.find((file) => file.path === path);
 			if (target) target.bytes = result.bytes;
 			else changes.push({ path, bytes: result.bytes });
-			const action = copy ? '복제 (원본 ' + copy.from + ')' : create ? '생성' : '저장' + suffix;
+			const action = copy ? DECK_ACTIONS.copy + ' (원본 ' + copy.from + ')' : create ? DECK_ACTIONS.create : DECK_ACTIONS.save + suffix;
 			const report = await tx.save({
 				expected: head, changes, message: '덱 ' + id + ' ' + action + message,
 				validate: async (commit) => await access.validate(commit) &&
