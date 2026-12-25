@@ -33,13 +33,13 @@ function fixture() {
 			v: 1, id: 'example', title: '한 묶음', theme: 'old', canvas: { w: 1280, h: 720 },
 			segments: [segment, { ...segment, id: 'b', beats: [{ at: 1 }] }]
 		},
-		segment, generation: { id: 'v1', scenes: {}, player: '', themes: { default: { css: '', fonts: [] } }, sceneMetas: { scenes: [meta] } },
+		segment, chosen: [segment.id], generation: { id: 'v1', scenes: {}, player: '', themes: { default: { css: '', fonts: [] } }, sceneMetas: { scenes: [meta] } },
 		asset: 'asset-2', library: 1, revision: 3, target: { segment: 'a', beat: 0 }, writable: true,
 		previews: {}, preview: null, warnings: [], savedTag: null
 	};
 	const actions = {
 		current: vi.fn(() => view), commit: vi.fn<(op: EditJson) => boolean>(() => true), preview: vi.fn(() => true),
-		media: vi.fn(), freshId: vi.fn(), select: vi.fn(), cancel: vi.fn(), notify: vi.fn(),
+		media: vi.fn(), freshId: vi.fn(), select: vi.fn(), choose: vi.fn(), cancel: vi.fn(), notify: vi.fn(),
 		draft: vi.fn(() => () => undefined), lost: vi.fn()
 	};
 	return { view, actions } satisfies EditorPart;

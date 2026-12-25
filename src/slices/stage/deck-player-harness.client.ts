@@ -205,7 +205,7 @@ export type Harness = {
 	 * 배선이 하듯 해시의 자리, 해시에 적는 함수, 발표자 보기를 여는 함수를 넘겨 시작한다. remember 를 부른 때의 자리
 	 * (linkSource.state().at)를 remembered 에 적는다. open 이 없으면 발표자 보기는 늘 열린다
 	 */
-	begin(initialAt: number | null, open?: OpenPresenter): void;
+	begin(initialAt: number | null, open?: OpenPresenter, elapsedMs?: number): void;
 	/** remember 를 부른 때마다 그때의 자리 */
 	remembered: number[];
 	/** 전체화면의 가짜. 넣고 빼기를 부른 차례(calls)를 적고, set 으로 전체화면 여부를 바꿔 듣는 쪽에 알린다 */
@@ -416,8 +416,8 @@ export function start(o: HarnessOptions = {}): Harness {
 		imported,
 		deck: player.deck,
 		linkSource: player.linkSource,
-		begin: (initialAt, open = () => 'opened') =>
-			player.start(initialAt, () => remembered.push(player.linkSource.state().at), open),
+		begin: (initialAt, open = () => 'opened', elapsedMs) =>
+			player.start(initialAt, () => remembered.push(player.linkSource.state().at), open, elapsedMs),
 		remembered,
 		fullscreen: {
 			calls: screenCalls,
