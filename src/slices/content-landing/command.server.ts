@@ -16,6 +16,7 @@ import { deckHistory, deckRestore, type DeckPorts } from './command-history.serv
 import { staleError, type ConnectHub } from './command-line.server.ts';
 import { requestList, requestShow, type RequestReadPorts } from './command-requests.server.ts';
 import { deckSegment, type SegmentPorts } from './command-segment.server.ts';
+import { deckTake, type TakePorts } from './command-take.server.ts';
 import { COMMAND_WAIT_MINUTES, commandDeadline, post } from './command-post.server.ts';
 import {
 	HUB_EXPERIMENT_PATH, readExperimentCommand, readExperimentCommandResponse, validDeckId,
@@ -50,6 +51,8 @@ const USAGE = [
 	'  hub deck segment dup|rm <덱> <구간 id...>',
 	'  hub deck segment mv <덱> <구간 id...> [--to <덱>] (--first | --last | --after <구간 id>) [--fit keep|redraw]',
 	'  hub deck segment cp <덱> <구간 id...> --to <덱> [--first | --last | --after <구간 id>] [--fit keep|redraw]',
+	'  hub deck take ls <덱> [<구간 id>] | keep <덱> <구간 id> | add <덱> <구간 id> --from <커밋>',
+	'  hub deck take use|rm <덱> <구간 id> <버전> | name <덱> <구간 id> <버전> <새 이름> | pair <덱> [--off] <구간 id> <버전> ...',
 	'  hub deck history [<덱>] [--more <커밋>] [--json]',
 	'  hub deck restore <덱> <커밋>',
 	'  hub request list [--deck <덱>] [--all] [--json]',
@@ -141,6 +144,7 @@ type HubPorts = {
 	pdf: (args: string[]) => Promise<number>;
 	deckCheck: (args: string[]) => Promise<number>;
 	segments: SegmentPorts;
+	takes: TakePorts;
 	decks: DeckPorts;
 };
 
@@ -309,6 +313,7 @@ async function ownCommand(args: string[], env: NodeJS.ProcessEnv, cwd: string, p
 	};
 	switch (group + ' ' + name) {
 		case 'deck segment': return deckSegment(own, cwd, env, connect, ports.segments);
+		case 'deck take': return deckTake(own, cwd, env, connect, ports.takes);
 		case 'deck history': return deckHistory(own, cwd, env, ports.decks);
 		case 'deck restore': return deckRestore(own, cwd, env, connect, ports.decks);
 		case 'request list': return requestList(own, cwd, env, ports.readRequests);

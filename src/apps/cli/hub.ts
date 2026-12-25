@@ -6,13 +6,14 @@ import { THEME_CONTRACT, THEME_FONT_FAMILY_NAMES } from '../../scene-kit/core.ts
 import { hubMain } from '../../slices/content-landing/index.server.ts';
 import { committedDeckHashes } from '../../slices/deck-catalog/index.server.ts';
 import {
-	differenceLines, editSegments, formatDeck, openDeckText, passSegments, readDeckShape, segmentTitle, textDifference
+	addSegmentTake, differenceLines, editSegments, formatDeck, keepSegmentTake, labelSegmentTake, listTakes, openDeckText, pairSegmentTakes,
+	passSegments, readDeckShape, removeSegmentTake, segmentTitle, textDifference, useSegmentTake
 } from '../../slices/deck-editing/index.server.ts';
 import { ENCODING, prepareExperimentMedia } from '../../slices/media/index.server.ts';
 import { formatReference, readRequest, requestPath } from '../../slices/requests/index.server.ts';
 import { readCheckout } from '../../slices/workspaces/index.server.ts';
 import { scanScenes } from '../../slices/scene-catalog/index.server.ts';
-import { deckCheckMain, pdfMain } from '../../slices/stage-build/index.server.ts';
+import { deckCheckMain, pdfMain, sceneCode } from '../../slices/stage-build/index.server.ts';
 import { expandDeck } from '../../slices/timeline/index.ts';
 import { requestApi } from '../requests.server.ts';
 import { checkMedia } from './check-media.ts';
@@ -46,6 +47,10 @@ process.exitCode = await hubMain(process.argv.slice(2), process.env, process.cwd
 		drawStops: drawDeckStops
 	}),
 	segments: { editSegments, passSegments },
+	takes: {
+		sceneCode: (root) => sceneCode(root, hubRoot),
+		listTakes, keepSegmentTake, addSegmentTake, useSegmentTake, labelSegmentTake, pairSegmentTakes, removeSegmentTake
+	},
 	decks: {
 		difference: textDifference, differenceLines, segmentTitle, openDeckText, mediaHashes: committedDeckHashes,
 		hubThemes: join(hubRoot, 'src/themes')
