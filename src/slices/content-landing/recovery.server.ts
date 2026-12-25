@@ -5,13 +5,13 @@ import { gitBytes, withTemporaryIndex } from '../../platform/git.server.ts';
 import { readHead, type Checkout } from './checkout.server.ts';
 import { checkDeletedDecks } from './deleted-decks.server.ts';
 import { keepsIgnored } from './ignore-rules.server.ts';
-import { advances, blob, difference, readIndex, treeOf, type Tree } from './objects.server.ts';
+import { advances, blob, difference, knownTree, readIndex, treeOf, type Tree } from './objects.server.ts';
 import { confirmWriter, recheckWriter } from './writer-guard.server.ts';
 import { decideRecovery } from './recovery.decide.ts';
 import type { RecoveryResult } from './recovery-schedule.server.ts';
 import { indexSnapshot, installIndex, reclaimIndexLock, sameIndex, withIndexLock } from './index-lock.server.ts';
 import { pendingRestore, replaceBatch, resumeRestore, type Sides } from './restore-batch.server.ts';
-import { compareDisk, publishFile, regularFile, sameChanges } from './worktree.server.ts';
+import { compareLive, publishFile, regularFile, sameChanges } from './worktree.server.ts';
 import {
 	BrokenRecord, CancelWrite, CheckIndex, FinishWrite, NoRecord, PreserveRecord, ReviewChanges, WriteRecord,
 	type Journal
@@ -68,7 +68,7 @@ export async function cancelUnmoved(
 	await recheckWriter(site);
 	return withIndexLock(site, async (held) => {
 		// 잠금을 기다리는 동안에도 파일이 바뀔 수 있어 잠금 안에서 읽는다.
-		const disk = await compareDisk(site, before, after);
+		const disk = await compareLive(site, before, after);
 		const current = await readHead(site);
 		confirmWriter(site);
 		if (disk && disk.changes.length === disk.different.length &&
@@ -94,8 +94,8 @@ export async function inspect(site: Checkout): Promise<WriteInspection> {
 	const head = await readHead(site);
 	const record = journalAt(site);
 	if (pendingRestore(site) || !(record instanceof NoRecord)) return { ...report(head, 'journal'), changes: [] };
-	const tree = await treeOf(site, head);
-	const disk = await compareDisk(site, tree);
+	const tree = await knownTree(site, head);
+	const disk = await compareLive(site, tree);
 	if (!disk) return { ...report(head, 'external'), changes: [] };
 	const index = await readIndex(site);
 	if (!await stillCurrent(site, head, record) || pendingRestore(site)) return { ...report(head, 'conflict'), changes: [] };
@@ -143,7 +143,7 @@ async function restore(
 	const verify = async (completed: boolean) => {
 		await recheckWriter(site);
 		if (!await stillCurrent(site, head, record)) return false;
-		const disk = await compareDisk(site, tree, other);
+		const disk = await compareLive(site, tree, other);
 		if (!disk || !sameIndex(site, index) || !sameRecord(site, record)) return false;
 		confirmWriter(site);
 		if (completed) return disk.different.length === 0;
@@ -169,7 +169,7 @@ async function undoReplacement(
 	const raw = record instanceof WriteRecord ? encodeRecord(record) : null;
 	const scope = record instanceof WriteRecord ? new Set(record.paths.map((path) => path.text)) : undefined;
 	if (scope && foreignIndex(site, await readIndex(site), sides.tree, sides.other)) return 'person';
-	const disk = await compareDisk(site, sides.tree, sides.other);
+	const disk = await compareLive(site, sides.tree, sides.other);
 	if (!disk || (scope && disk.different.some((path) => !scope.has(path.text)))) return 'person';
 	if (!await stillCurrent(site, head, record) || !sameIndex(site, index)) return 'retry';
 	confirmWriter(site);
@@ -192,16 +192,16 @@ async function alignIndex(
 		await recheckWriter(site);
 		return withIndexLock(site, async (held) => {
 			if (!held() || !sameIndex(site, snapshot) || !await stillCurrent(site, head, record) ||
-				(await compareDisk(site, tree, other))?.different.length !== 0) return false;
+				(await compareLive(site, tree, other))?.different.length !== 0) return false;
 			confirmWriter(site);
-			// 복구 도중에 생긴 무시 파일은 compareDisk에 보이지 않는다. 잠금 안에서 다시 확인한다.
+			// 복구 도중에 생긴 무시 파일은 compareLive에 보이지 않는다. 잠금 안에서 다시 확인한다.
 			if (record instanceof WriteRecord && !checkDeletedDecks(site, record, tree)) return false;
 			if (!installIndex(site, candidate, snapshot, held)) return false;
 			await progress?.('index');
 			await recheckWriter(site);
 			const index = await readIndex(site);
 			if (!index || difference(tree, index).length ||
-				(await compareDisk(site, tree, other))?.different.length !== 0 ||
+				(await compareLive(site, tree, other))?.different.length !== 0 ||
 				!await stillCurrent(site, head, record) || !held()) return false;
 			confirmWriter(site);
 			if (record instanceof WriteRecord) {
@@ -242,7 +242,7 @@ export async function prepareRecovery(site: Checkout): Promise<RecoveryResult | 
 	if (stopped) return stopped;
 	if (record instanceof NoRecord) return (await inspect(site)).problem === 'external' ? 'person' : null;
 	if (foreignIndex(site, await readIndex(site), tree, other)) return 'person';
-	const disk = await compareDisk(site, tree, other);
+	const disk = await compareLive(site, tree, other);
 	if (!disk) return 'person';
 	const action = decideRecovery(head, record, disk.different, disk.unknown);
 	if (action instanceof PreserveRecord) return 'person';
@@ -264,7 +264,7 @@ export async function recover(site: Checkout, progress?: WriteProgress, expected
 	const { tree, other } = pair;
 	const snapshot = indexSnapshot(site);
 	if (await undoReplacement(site, head, pair, record, snapshot)) return report(head, 'journal');
-	const disk = await compareDisk(site, tree, other);
+	const disk = await compareLive(site, tree, other);
 	if (!disk) return report(head, record instanceof WriteRecord ? 'journal' : 'external');
 	const paths = disk.different.map((path) => path.text);
 	const action = decideRecovery(head, record, disk.different, disk.unknown);
@@ -297,7 +297,7 @@ export async function recover(site: Checkout, progress?: WriteProgress, expected
 	} else if (action instanceof CancelWrite) {
 		await recheckWriter(site);
 		const cleared = await withIndexLock(site, async (held) => {
-			const now = await compareDisk(site, tree, other);
+			const now = await compareLive(site, tree, other);
 			if (!now || !sameChanges(now.changes, disk.changes) || now.different.length !== disk.different.length ||
 				!await stillCurrent(site, head, record) || !sameIndex(site, snapshot) || !held()) return false;
 			confirmWriter(site);

@@ -125,6 +125,9 @@ export function createRequestService(access: ResourceAccess, ports?: RequestPort
 		const workspace = name ?? null;
 		if (request.method === 'GET' || request.method === 'HEAD') {
 			return access.read(request, name, {
+				kind: 'requests',
+				resource: 'requests',
+				revision: path ? undefined : () => name === undefined ? ports.eventRevision?.() : ports.workspaceEventRevision?.(name),
 				readOnly: async (root) => {
 					const { requests, rows } = await ports.folder(workspace, root);
 					return show(workspace, { writable: false, held: null }, path, requests, rows);
@@ -148,7 +151,7 @@ export function createRequestService(access: ResourceAccess, ports?: RequestPort
 		const raw: JsonValue = JSON.parse(text);
 		const input = requestInput(raw, !path);
 		if (!input) return badInput();
-		return access.write(name, async (site) => {
+		return access.write(name, ['requests'], async (site) => {
 			if ('deck' in input) {
 				if (!raw || typeof raw !== 'object' || !('target' in raw)) return badInput();
 				const { deck, text } = input;
@@ -167,7 +170,7 @@ export function createRequestService(access: ResourceAccess, ports?: RequestPort
 		if (tag instanceof Response) return commandResponse(tag);
 		const { branch, deck, id } = command;
 		const name = branch === 'main' ? undefined : branch;
-		return commandResponse(await access.write(undefined, async (live) => {
+		return commandResponse(await access.write(undefined, ['requests'], async (live) => {
 			const site = await commandSite(live, command, byName);
 			if (site instanceof Response) return site;
 			const patch = command.action === 'read' ? null : {

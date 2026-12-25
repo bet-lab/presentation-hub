@@ -22,6 +22,7 @@ import {
 } from './experiment-save.server.ts';
 import { createExperimentRecovery } from './experiment-recovery.server.ts';
 import { createExperimentWatch } from './experiment-watch.server.ts';
+import { explainedFailure } from './failure-log.server.ts';
 import { indexLocked } from './index-lock.server.ts';
 import { openWriteTransaction } from './transaction.server.ts';
 import type { WriterCheckout, WriterPorts } from './writer-guard.server.ts';
@@ -159,7 +160,7 @@ export function createExperimentService(
 			try {
 				saved = await save(tree, before);
 				// 실패한 저장의 head는 다른 쓰기가 만든 커밋일 수 있어 이력에 넣지 않는다.
-				if (saved.problem) throw new Error(saved.problem);
+				if (saved.problem) throw explainedFailure(saved.problem);
 				followSave(name, before, saved.head);
 			} catch (error) {
 				await stopped(tree, saved);

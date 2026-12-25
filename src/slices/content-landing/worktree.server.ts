@@ -8,7 +8,8 @@ import { basename, dirname, join } from 'node:path';
 import { setImmediate as turn } from 'node:timers/promises';
 import { GIT_BUFFER_LIMIT } from '../../platform/git.server.ts';
 import { checkAnchor, REPLACED_TRIES, type Checkout } from './checkout.server.ts';
-import { blobName, visibleFiles, type Entry, type Tree } from './objects.server.ts';
+import { knownFile, rememberFiles, unchanged, type KnownFile } from './known-files.server.ts';
+import { blobName, visibleFiles, type Entry, type ReadonlyTree } from './objects.server.ts';
 import { WritePath } from './write.values.ts';
 import type { FileChange, FileMode } from './write.wire.ts';
 
@@ -89,6 +90,8 @@ export function replacedFile(file: string): ReturnType<typeof regularFile> {
 	}
 }
 
+const modeOf = (stat: BigIntStats): FileMode => stat.mode & 0o100n ? '100755' : '100644';
+
 /** 열린 파일도 검사해 이름 검사 뒤 링크나 장치로 바뀌면 읽거나 덮지 않는다. */
 function readRegular(file: string, original: BigIntStats): Exclude<Image, null> {
 	if (!original.isFile() || original.nlink !== 1n || original.size > BigInt(GIT_BUFFER_LIMIT)) {
@@ -104,7 +107,7 @@ function readRegular(file: string, original: BigIntStats): Exclude<Image, null> 
 		if (stat.ctimeNs !== fstatSync(fd, { bigint: true }).ctimeNs || BigInt(bytes.length) !== stat.size) {
 			throw new Error('읽는 동안 파일이 달라졌습니다.');
 		}
-		return { bytes, mode: stat.mode & 0o100n ? '100755' : '100644' };
+		return { bytes, mode: modeOf(stat) };
 	} finally {
 		closeSync(fd);
 	}
@@ -121,13 +124,10 @@ function readDisk(site: Checkout, path: WritePath): Image | typeof unsafe {
 }
 
 const statOf = (path: string) => lstatSync(path, { throwIfNoEntry: false, bigint: true });
-const unchanged = (before: BigIntStats, now: BigIntStats | undefined): boolean => now !== undefined &&
-	before.dev === now.dev && before.ino === now.ino && before.size === now.size &&
-	before.mtimeNs === now.mtimeNs && before.ctimeNs === now.ctimeNs;
 
 /**
  * 대조 한 번이 함께 쓰는 폴더의 확인. 폴더를 처음 만날 때 실제로 있는 이름까지 읽어 두고, 파일마다 조상과 실제 이름을 다시 풀지 않는다.
- * read는 확인할 수 없는 경로에서 던진다. still은 읽은 뒤로 파일과 그 위의 폴더가 모두 그대로인지 본다.
+ * find와 read는 확인할 수 없는 경로에서 던진다. find는 파일을 열지 않는다. still은 읽은 뒤로 파일과 그 위의 폴더가 모두 그대로인지 본다.
  */
 function openDisk(site: Checkout) {
 	type Folder = { stat: BigIntStats; names: Set<string> };
@@ -168,13 +168,14 @@ function openDisk(site: Checkout) {
 	}
 
 	return {
-		read({ text }: WritePath): { stat: BigIntStats; image: Exclude<Image, null> } | null {
+		find({ text }: WritePath): BigIntStats | null {
 			const parent = folder(dirname(text));
 			const stat = parent ? statOf(at(text)) : undefined;
 			if (!parent || !stat) return null;
 			if (!lists(parent, text)) throw new Error('일반 파일을 확인할 수 없습니다.');
-			return { stat, image: readRegular(at(text), stat) };
+			return stat;
 		},
+		read: ({ text }: WritePath, stat: BigIntStats) => readRegular(at(text), stat),
 		still({ text }: WritePath, stat: BigIntStats): boolean {
 			try {
 				const parent = settle(dirname(text));
@@ -198,9 +199,24 @@ function matches(site: Checkout, file: Image | typeof unsafe, entry?: Entry): bo
  * 읽는 동안에는 다른 요청에 차례를 주고, 마지막에는 쉬지 않고 모든 파일이 읽은 그대로인지 다시 본다.
  * 결과는 끝난 순간의 차이다. 다만 추적하지 않는 파일의 목록은 시작할 때 한 번 읽으므로, 도는 동안 새로 생긴 파일은 다음 대조가 찾는다.
  */
-export async function compareDisk(
-	site: Checkout, head: Tree, other: Tree = head, only: (path: string) => boolean = () => true
+export function compareDisk(
+	site: Checkout, head: ReadonlyTree, other: ReadonlyTree = head, only: (path: string) => boolean = () => true
 ): Promise<DiskChanges | null> {
+	return compare(site, head, other, only);
+}
+
+/**
+ * 라이브의 대조다. 폴더의 이름과 모든 파일의 상태는 똑같이 매번 읽고, 앞에서 읽은 뒤로 상태가 그대로이면서 head와 같았던 파일만 다시
+ * 열지 않는다. head와 다른 파일은 늘 원문을 읽으므로 덮거나 지울 파일을 기억으로 판정하는 일은 없다. all은 모든 파일을 다시 읽는다.
+ */
+export function compareLive(site: Checkout, head: ReadonlyTree, other: ReadonlyTree = head, all = false): Promise<DiskChanges | null> {
+	return compare(site, head, other, () => true, { all });
+}
+
+async function compare(
+	site: Checkout, head: ReadonlyTree, other: ReadonlyTree, only: (path: string) => boolean, live?: { all: boolean }
+): Promise<DiskChanges | null> {
+	const at = Date.now();
 	const paths = new Set([...head.keys(), ...other.keys(), ...await visibleFiles(site)].filter(only));
 	if (!distinctPaths(paths)) return null;
 	checkAnchor(site);
@@ -208,14 +224,22 @@ export async function compareDisk(
 	const judge = (path: WritePath, file: Image | typeof unsafe): Change | null =>
 		matches(site, file, head.get(path.text)) ? null : { file, expected: matches(site, file, other.get(path.text)) };
 	const disk = openDisk(site);
-	const seen: { path: WritePath; stat?: BigIntStats; change: Change | null }[] = [];
+	const known = (path: WritePath, stat: BigIntStats): KnownFile | null => {
+		const file = live && !live.all ? knownFile(site, path.text, stat) : null;
+		const entry = head.get(path.text);
+		return file && file.oid === entry?.oid && modeOf(stat) === entry.mode ? file : null;
+	};
+	const same = new Map<string, KnownFile>();
+	const seen: { path: WritePath; stat?: BigIntStats; change: Change | null; file?: KnownFile | null }[] = [];
 	let since = performance.now();
 	for (const name of [...paths].sort()) {
 		const path = WritePath.parse(name);
 		if (!path) return null;
 		try {
-			const file = disk.read(path);
-			seen.push({ path, stat: file?.stat, change: judge(path, file && file.image) });
+			const stat = disk.find(path);
+			const file = stat && known(path, stat);
+			seen.push(stat ? { path, stat, file, change: file ? null : judge(path, disk.read(path, stat)) } :
+				{ path, change: judge(path, null) });
 		} catch {
 			seen.push({ path, change: judge(path, unsafe) });
 		}
@@ -229,14 +253,18 @@ export async function compareDisk(
 	const unknown: WritePath[] = [];
 	const unsafePaths: WritePath[] = [];
 	const changes: FileChange[] = [];
-	for (const { path, stat, change } of seen) {
-		const now = stat && disk.still(path, stat) ? change : judge(path, readDisk(site, path));
+	for (const { path, stat, change, file } of seen) {
+		const still = !!stat && disk.still(path, stat);
+		const now = still ? change : judge(path, readDisk(site, path));
+		const entry = head.get(path.text);
+		if (still && !now && entry) same.set(path.text, file ?? { oid: entry.oid, stat, at });
 		if (!now) continue;
 		different.push(path);
 		if (!now.expected) unknown.push(path);
 		if (now.file === unsafe) unsafePaths.push(path);
 		else changes.push(now.file ? { path: path.text, ...now.file } : { path: path.text, bytes: null });
 	}
+	if (live) rememberFiles(site, same);
 	return { different, unknown, changes: unsafePaths.length ? [] : changes, unsafe: unsafePaths };
 }
 
