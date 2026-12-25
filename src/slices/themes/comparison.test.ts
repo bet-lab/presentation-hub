@@ -37,6 +37,20 @@ it('묶음을 벗어난 선택과 없는 id는 보이는 테마 안에서 결정
 	expect(comparison(themes, new URLSearchParams('theme=default')).selected).toBe(plain);
 });
 
+it('고른 덱이 쓰는 테마는 기본 테마이거나 묶음 밖이어도 격자의 맨 위에 두고, 나란히의 상대로 먼저 고른다', () => {
+	expect(comparison(themes, new URLSearchParams(), undefined, 'ink').rows).toEqual([other, paper, night]);
+	expect(comparison(themes, new URLSearchParams(), undefined, 'default').rows).toEqual([plain, paper, night, other]);
+	const outside = new URLSearchParams('set=reading');
+	expect(comparison(themes, outside, undefined, 'ink').rows).toEqual([other, paper, night]);
+	expect(comparison(themes, outside, undefined, 'ink').selected).toBe(paper);
+	expect(comparison(themes, new URLSearchParams('set=reading&theme=ink'), undefined, 'ink').selected).toBe(other);
+	const pair = comparison(themes, new URLSearchParams('view=pair&theme=night'), undefined, 'default');
+	expect(pair.other).toBe(plain);
+	expect(pair.rows).toEqual([night, plain]);
+	expect(comparison(themes, new URLSearchParams('view=pair&theme=night&other=ink'), undefined, 'default').other).toBe(other);
+	expect(comparison(themes, new URLSearchParams(), undefined, 'gone').rows).toEqual([paper, night, other]);
+});
+
 it('자동 선택의 앞에 후보가 끼면 주소에 원래 대상을 남기고, 직접 고른 테마와 뒤로 간 주소는 우선한다', () => {
 	const initial = new URLSearchParams();
 	const first = comparison([paper, night, plain], initial);

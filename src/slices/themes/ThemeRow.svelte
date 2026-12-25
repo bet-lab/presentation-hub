@@ -10,7 +10,7 @@
 	import type { ThemeMeta } from './theme.wire.ts';
 	import ThemeSlide from './ThemeSlide.svelte';
 
-	let { theme, chosen, problem, visible, stop, ratio, caption, src, check, watchPicture, choose, show, sources, copyButton }: {
+	let { theme, chosen, problem, visible, stop, ratio, caption, src, check, watchPicture, choose, show, use, sources, copyButton }: {
 		theme: ThemeMeta;
 		/** 지금 판정하는 테마인지 */
 		chosen: boolean;
@@ -25,12 +25,13 @@
 		choose: () => void;
 		/** 그 자리를 크게 본다. id 는 닫을 때 초점이 돌아올 요소다 */
 		show: (index: number, id: string) => void;
-		sources: Snippet<[ThemeMeta]>; copyButton: Snippet<[ThemeMeta]>;
+		/** 비교하는 덱에 이 테마를 쓰는지와 쓰게 하는 단추 */
+		use: Snippet<[ThemeMeta]>; sources: Snippet<[ThemeMeta]>; copyButton: Snippet<[ThemeMeta]>;
 	} = $props();
 </script>
 
 <section class="min-w-0" data-theme-row={theme.id} aria-label={theme.name}>
-	<div class="mb-2 flex flex-wrap items-center gap-1">
+	<div class="mb-2 flex flex-wrap items-center gap-1 [@media(hover:none)]:[&_[data-slot=button]]:min-h-11">
 		<button type="button" aria-pressed={chosen} data-choose={theme.id}
 			class="flex min-w-0 max-w-full items-center gap-2 py-1 pr-1 text-left text-base font-semibold hover:underline aria-pressed:text-selected"
 			onclick={choose}>
@@ -39,6 +40,7 @@
 		</button>
 		<span class="text-2xs text-muted-foreground">{statuses[theme.status]}</span>
 		{@render copyButton(theme)}
+		{@render use(theme)}
 		<Button variant="outline" class="ml-auto" data-expand={theme.id} id={'expand-' + theme.id} disabled={!visible.length}
 			aria-label={theme.name + ' 크게 보기'} onclick={() => show(stop, 'expand-' + theme.id)}>
 			<Expand />크게 보기

@@ -10,9 +10,11 @@
 	import { built, readDecks, type Positions } from './comparison.wire.ts';
 	import { comparison, loadStops, problems, readJson } from './comparison.client.ts';
 	import { comparisonSession, type Directory, type PageProps } from './comparison.svelte.ts';
+	import { deckThemes } from './deck-theme.svelte.ts';
 	import ThemeRow from './ThemeRow.svelte';
 	import ThemeToolbar from './ThemeToolbar.svelte';
 	import ThemeStage from './ThemeStage.svelte';
+	import ThemeUse from './ThemeUse.svelte';
 	import ThemeReview from './ThemeReview.svelte';
 	import Reinterpretation from './Reinterpretation.svelte';
 
@@ -47,7 +49,11 @@
 	const source = $derived({ id: generation?.id ?? null, scenes: generation?.scenes ?? [], prefix, revision });
 	const themes = $derived(catalog?.themes.toReversed() ?? []);
 	let automatic = $state.raw<{ set: string | null; id: string }>();
-	const selection = $derived(comparison(themes, params, automatic?.set === params.get('set') ? automatic.id : undefined));
+	/** 비교하는 덱이 지금 쓰는 테마의 id. 견본 덱을 보면 없다 */
+	const using = $derived(catalog?.decks.find((item) => item.id === deck)?.theme);
+	const nameOf = (id: string) => themes.find((theme) => theme.id === id)?.name ?? id;
+	const title = $derived(decks.find((item) => item.id === deck)?.title || deck);
+	const selection = $derived(comparison(themes, params, automatic?.set === params.get('set') ? automatic.id : undefined, using));
 	const { selected, other, rows } = $derived(selection);
 	const selectedId = $derived(selected?.id);
 	const editor = $derived(selectedId ? session.editor(selectedId) : undefined);
@@ -185,6 +191,19 @@
 	function jump(index: number) {
 		if (index >= 0 && index < total) void update({ stop: String(index) });
 	}
+	// 쓰는 테마의 줄은 맨 위로 옮겨 가고 누른 단추는 사라진다. 초점을 그 테마로 보낸다.
+	const applied = deckThemes(async (theme) => {
+		await session.refresh();
+		await tick();
+		if (using !== theme || document.activeElement !== document.body) return;
+		document.querySelector<HTMLElement>(`[data-choose="${theme}"]`)?.focus();
+	});
+	function apply(theme: ThemeMeta) {
+		if (using) void applied.change({
+			url: '/api' + prefix + '/decks/' + encodeURIComponent(deck), title,
+			from: { id: using, name: nameOf(using) }, to: { id: theme.id, name: theme.name }
+		});
+	}
 	async function show(theme: ThemeMeta, index: number, id: string) {
 		opener = id;
 		await choose(theme.id, { stop: String(index), large: '1' });
@@ -223,6 +242,13 @@
 	<Sources {theme} {source} {directory} {format} onopen={(value) => modal = value} />
 {/snippet}
 
+{#snippet use(theme: ThemeMeta)}
+	{#if using}
+		<ThemeUse {theme} {using} use={() => apply(theme)}
+			locked={applied.busy || !!session.problem || !catalog?.deckWritable || !!errorFor(theme.id)} />
+	{/if}
+{/snippet}
+
 {#snippet copyButton(theme: ThemeMeta)}
 	<Button variant="ghost" size="icon" aria-label={theme.name + ' 참조 복사'} title={'theme:' + theme.id} onclick={() => copy(theme)}><Copy /></Button>
 {/snippet}
@@ -237,6 +263,9 @@
 	{/each}
 	{#if catalog && themes.every((theme) => theme.id === 'default')}
 		<p>기본 테마만 있습니다. <a class="underline underline-offset-4" href="https://github.com/bet-lab/presentation-hub/blob/main/skills/absorbing-themes/SKILL.md">테마 흡수 방법</a></p>
+	{/if}
+	{#if using && !rows.some((theme) => theme.id === using)}
+		<p data-using-elsewhere>‘{title}’ 덱은 지금 ‘{nameOf(using)}’ 테마를 씁니다.</p>
 	{/if}
 	{#if info?.withoutType}<p class="text-muted-foreground" data-without-type>덱 전체 글자 설정은 비교에 반영하지 않습니다.</p>{/if}
 	<div bind:clientWidth={width} class="min-w-0">
@@ -259,6 +288,7 @@
 								{/key}
 							{/if}
 						{/if}
+						{#if using}<div>{@render use(selected)}</div>{/if}
 						{@render sources(selected)}
 					</div>
 					{#key selected.id}<Reinterpretation theme={selected} />{/key}
@@ -276,7 +306,7 @@
 							{#each rows as theme (theme.id)}
 								<ThemeRow {theme} chosen={theme === selected} problem={errorFor(theme.id)} {visible} {stop} {ratio} {caption}
 									src={(index) => url(theme, 'thumbnails/' + index)} {check} {watchPicture}
-									choose={() => choose(theme.id)} show={(index, id) => show(theme, index, id)} {sources} {copyButton} />
+									choose={() => choose(theme.id)} show={(index, id) => show(theme, index, id)} {use} {sources} {copyButton} />
 							{/each}
 						</div>
 					</div>

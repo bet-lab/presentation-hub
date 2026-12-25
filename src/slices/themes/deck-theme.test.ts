@@ -1,0 +1,97 @@
+/** 테마 화면에서 덱의 테마를 바꾼다. 화면이 보인 테마에서만 바꾸고, 그 사이 다른 탭이 고친 덱의 나머지는 그대로 남긴다. */
+import { expect, it } from 'vitest';
+import { changeDeckTheme } from './deck-theme.client.ts';
+
+const first = { v: 1, id: 'rules', title: '규칙', theme: 'default', segments: [{ id: 'a', seed: 1, props: { title: '처음' } }] };
+
+/** 태그를 확인하고 한 판씩 저장하는 덱 한 개. before 는 그 번째 PUT 이 닿기 직전에 다른 탭이 하는 일이다. */
+function server({ before = [], answers = [], headers = {} }: {
+	before?: (() => void)[]; answers?: ((save: () => void) => Response)[]; headers?: Record<string, string>;
+} = {}) {
+	let deck: Record<string, unknown> = structuredClone(first);
+	let version = 1;
+	const puts: Headers[] = [];
+	const tag = () => '"' + String(version).padStart(64, '0') + '"';
+	const write = (next: Record<string, unknown>) => { deck = next; version += 1; };
+	const request: typeof fetch = async (url, init) => {
+		expect(url).toBe('/api/decks/rules');
+		if (init?.method !== 'PUT') {
+			return new Response(JSON.stringify(deck), { headers: { etag: tag(), 'x-deck-writable': '1', ...headers } });
+		}
+		puts.push(new Headers(init.headers));
+		before.shift()?.();
+		const save = () => write(JSON.parse(String(init.body)));
+		const answer = answers.shift();
+		if (answer) return answer(save);
+		if (new Headers(init.headers).get('if-match') !== tag()) return new Response(null, { status: 412 });
+		save();
+		return new Response(null, { status: 204, headers: { etag: tag() } });
+	};
+	return { request, puts, get deck() { return deck; }, edit: (patch: Record<string, unknown>) => write({ ...deck, ...patch }) };
+}
+
+const move = (request: typeof fetch, from = 'default', to = 'paper') => changeDeckTheme({ url: '/api/decks/rules', from, to }, request);
+
+it('읽은 판의 태그로 테마만 바꾸고, 같은 길로 되돌린다', async () => {
+	const site = server();
+	expect(await move(site.request)).toEqual({ ok: true });
+	expect(site.deck).toEqual({ ...first, theme: 'paper' });
+	expect(site.puts[0]?.get('if-match')).toMatch(/^"0{63}1"$/);
+	expect(site.puts[0]?.get('x-deck-operations')).toBe('setDeck');
+	expect(await move(site.request, 'paper', 'default')).toEqual({ ok: true });
+	expect(site.deck).toEqual(first);
+});
+
+it('저장이 닿기 전에 다른 탭이 제목을 고쳤으면 그 제목을 남긴 채 테마를 바꾼다', async () => {
+	const site = server({ before: [() => site.edit({ title: '새 제목' })] });
+	expect(await move(site.request)).toEqual({ ok: true });
+	expect(site.deck).toEqual({ ...first, title: '새 제목', theme: 'paper' });
+	expect(site.puts).toHaveLength(2);
+});
+
+it('다른 탭이 테마를 바꿨으면 덮지 않는다. 되돌리기도 같다', async () => {
+	const site = server({ before: [() => site.edit({ theme: 'night' })] });
+	expect(await move(site.request)).toEqual({ ok: false, message: '다른 곳에서 이 덱의 테마를 바꿨습니다. 지금 쓰는 테마를 확인해 주세요.' });
+	expect(site.deck.theme).toBe('night');
+	expect(await move(site.request, 'paper', 'default')).toMatchObject({ ok: false });
+	expect(site.deck.theme).toBe('night');
+	expect(site.puts).toHaveLength(1);
+});
+
+it('계속 고쳐지는 덱에는 세 번까지만 보낸다', async () => {
+	const site = server({ before: Array.from({ length: 9 }, (_, i) => () => site.edit({ title: '제목 ' + i })) });
+	expect(await move(site.request)).toMatchObject({ ok: false });
+	expect(site.puts).toHaveLength(3);
+	expect(site.deck.theme).toBe('default');
+});
+
+it('답을 받지 못했으면 다시 읽어 바뀌었는지 확인한다', async () => {
+	const done = server({ answers: [(save) => { save(); throw new TypeError('끊겼다'); }] });
+	expect(await move(done.request)).toEqual({ ok: true });
+	expect(done.puts).toHaveLength(1);
+	const lost = server({ answers: Array.from({ length: 3 }, () => () => new Response(null, { status: 503 })) });
+	expect(await move(lost.request)).toEqual({ ok: false, message: '저장 결과를 확인하지 못했습니다.' });
+	expect(lost.deck.theme).toBe('default');
+});
+
+it('서버가 덱을 거절하면 다시 보내지 않고 그 이유를 전한다', async () => {
+	const site = server({ answers: [() => Response.json({ message: '덱의 내용을 확인해 주세요.', issues: [{ message: '없는 장면' }] }, { status: 422 })] });
+	expect(await move(site.request)).toEqual({ ok: false, message: '덱의 내용을 확인해 주세요. 없는 장면' });
+	expect(site.puts).toHaveLength(1);
+});
+
+it.each([
+	[{ 'x-deck-writable': '0' }, '이 작업 공간에서는 덱을 저장할 수 없습니다.'],
+	[{ 'x-deck-writable': '0', 'x-deck-held': 'live' }, '외부 변경이 있어 저장을 잠시 멈췄습니다.']
+])('쓸 수 없는 곳에는 보내지 않는다', async (headers, message) => {
+	const site = server({ headers });
+	expect(await move(site.request)).toEqual({ ok: false, message });
+	expect(site.puts).toHaveLength(0);
+});
+
+it('덱이 없거나 덱이 아닌 답이면 보내지 않는다', async () => {
+	const gone = await changeDeckTheme({ url: '/x', from: 'default', to: 'paper' }, async () => new Response(null, { status: 404 }));
+	expect(gone).toEqual({ ok: false, message: '덱을 찾지 못했습니다.' });
+	const broken = await changeDeckTheme({ url: '/x', from: 'default', to: 'paper' }, async () => new Response('<html>'));
+	expect(broken).toEqual({ ok: false, message: '덱을 불러오지 못했습니다.' });
+});

@@ -95,6 +95,13 @@ test('격자와 나란히가 선택을 공유하고 얕은 주소·새로고침�
 	await stop(page).selectOption('5');
 	await choose(page, NIGHT).click();
 	await expect(review(page, NIGHT)).toBeVisible();
+	// 덱이 지금 쓰는 테마는 묶음 밖이어도 맨 위에 있고, 나란히에서는 첫 상대가 된다.
+	await expect(page.locator('[data-theme-row]')).toHaveCount(3);
+	await expect(page.locator('[data-theme-row]').first()).toHaveAttribute('data-theme-row', 'default');
+	await button(page, '나란히').click();
+	await expect(row(page, 'default')).toContainText('지금 쓰는 테마');
+	await page.getByRole('combobox', { name: '상대 테마' }).selectOption(PAPER);
+	await expect(page.locator('[data-using-elsewhere]')).toContainText('지금 ‘default’ 테마를 씁니다.');
 	for (const mode of ['나란히', '격자', '나란히']) {
 		await button(page, mode).click();
 		await expect(button(page, mode)).toHaveAttribute('aria-pressed', 'true');

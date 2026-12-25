@@ -27,6 +27,24 @@ export const readPositions = (raw: unknown) => v.parse(position, raw);
 export const readDecks = (raw: unknown) => v.parse(deckList, raw).decks;
 export const readListing = (raw: unknown) => v.parse(listing, raw);
 
+const themed = v.looseObject({ theme: v.string() });
+/** 테마만 갈아 끼울 덱 원문. 나머지 칸은 읽지 않고 그대로 되돌려 보낸다. */
+export function readDeckFile(text: string) {
+	try {
+		const deck = v.safeParse(themed, JSON.parse(text));
+		return deck.success ? deck.output : null;
+	} catch {
+		return null;
+	}
+}
+
+const refusal = v.object({ message: v.string(), issues: v.optional(v.array(v.object({ message: v.string() })), []) });
+/** 서버가 저장을 거절한 이유. 다른 꼴의 답이면 null 이다. */
+export function readRefusal(raw: unknown) {
+	const answer = v.safeParse(refusal, raw);
+	return answer.success ? [answer.output.message, ...answer.output.issues.map((issue) => issue.message)].join(' ') : null;
+}
+
 export function built(text: string) {
 	try {
 		const data = v.safeParse(v.object({ ok: v.literal(true), generation: v.string() }), JSON.parse(text));

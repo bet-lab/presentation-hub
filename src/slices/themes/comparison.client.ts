@@ -18,7 +18,8 @@ export function catalogOf(raw: unknown) {
 		if (!theme || index.has(theme.id)) throw new Error('테마 목록의 이름과 형식을 확인해 주세요.');
 		index.set(theme.id, theme);
 	}
-	return { ...data, themes: [...index.values()], writable: data.writable && !data.issues.length };
+	// 테마 폴더의 문제는 테마 저장만 막는다. 덱은 그대로 저장할 수 있다.
+	return { ...data, themes: [...index.values()], deckWritable: data.writable, writable: data.writable && !data.issues.length };
 }
 
 export type Catalog = ReturnType<typeof catalogOf>;
@@ -81,19 +82,26 @@ export function themeSubmission(base: ThemeMeta, latest: ThemeMeta, draft: Theme
 	return { send, split, matches, remaining };
 }
 
-/** 선택이 바뀌어도 두 테마가 놓인 방향은 바꾸지 않는다. 기본 테마는 직접 골라 비교할 수 있다. */
-export function comparison(themes: ThemeMeta[], query: URLSearchParams, automatic?: string) {
+/**
+ * 선택이 바뀌어도 두 테마가 놓인 방향은 바꾸지 않는다. 기본 테마는 직접 골라 비교할 수 있다.
+ * using 은 비교하는 덱이 지금 쓰는 테마다. 묶음 밖이어도 고를 수 있고 격자에서는 맨 위에 놓인다.
+ */
+export function comparison(themes: ThemeMeta[], query: URLSearchParams, automatic?: string, using?: string) {
 	const set = query.get('set');
-	const choices = themes.filter((theme) => !set || theme.set === set || theme.id === 'default');
-	const alternatives = choices.filter((theme) => theme.id !== 'default');
+	const inside = (theme: ThemeMeta) => !set || theme.set === set;
+	const choices = themes.filter((theme) => inside(theme) || theme.id === 'default' || theme.id === using);
+	const alternatives = choices.filter((theme) => inside(theme) && theme.id !== 'default');
 	const first = alternatives[0] ?? choices[0];
 	const requested = query.get('theme');
 	const selected = choices.find((theme) => theme.id === (requested || automatic)) ?? first;
 	// 최초 주소는 그대로 둔다. 목록 변경으로 주소와 실제 선택이 달라진 때에만 현재 선택을 적는다.
 	const replaceTheme = (requested || first?.id) !== selected?.id ? selected?.id : undefined;
-	const other = choices.find((theme) => theme.id === query.get('other') && theme !== selected)
-		?? alternatives.find((theme) => theme !== selected) ?? choices.find((theme) => theme !== selected);
-	const rows = choices.filter((theme) => theme === selected || theme === other || (query.get('view') !== 'pair' && theme.id !== 'default'));
+	const current = choices.find((theme) => theme.id === using);
+	const other = [choices.find((theme) => theme.id === query.get('other')), current, ...alternatives, ...choices]
+		.find((theme) => theme && theme !== selected);
+	const pair = query.get('view') === 'pair';
+	const shown = choices.filter((theme) => theme === selected || theme === other || (!pair && theme.id !== 'default'));
+	const rows = !pair && current ? [current, ...shown.filter((theme) => theme !== current)] : shown;
 	return { selected, other, choices, rows, replaceTheme };
 }
 
