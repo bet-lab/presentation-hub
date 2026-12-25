@@ -106,6 +106,11 @@ describe('evaluateSceneMetas', () => {
 		expect(await causes({ fine: good('fine'), later: good('later') }, 1)).toEqual([['fine', 'process'], ['later', 'process']]);
 	});
 
+	it('장면 없이 부르면 평가하는 프로세스가 끝까지 도는지만 알린다', async () => {
+		expect((await evaluate({})).result.ok).toBe(true);
+		expect((await evaluate({}, 1)).result.ok).toBe(false);
+	});
+
 	it('장면이 불러올 때 연 타이머가 남아 있어도 결과를 다 적으면 끝난다. 제한 시간을 기다리지 않는다', async () => {
 		const started = Date.now();
 		const holder = `setInterval(() => {}, 60_000);\n${good('holder')}`;
