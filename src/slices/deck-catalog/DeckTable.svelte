@@ -22,7 +22,7 @@
 		/** 덱에서 보관한 최종본의 수 */
 		finalsOf: (id: string) => number;
 		duplicate?: (id: string, opener: HTMLElement) => void;
-		keep?: (id: string, title: string, etag: string, opener: HTMLElement) => void;
+		keep?: (id: string, title: string, opener: HTMLElement) => void;
 		remove?: (id: string, name: string, etag: string, menu: HTMLElement) => void;
 	} = $props();
 

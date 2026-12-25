@@ -128,8 +128,13 @@
 		next?.focus();
 	}
 
-	/** 목록이 본 판을 보관한다. 그사이 덱이 바뀌었으면 서버가 거절한다. */
-	const keep = (id: string, title: string, etag: string, opener: HTMLElement) => keeper.show({ id, title, tag: async () => etag }, opener);
+	/** 누를 때마다 목록에 지금 있는 판을 보관한다. 목록이 아직 모르는 변경은 서버가 거절하고, 새 목록이 오면 그 판으로 다시 보관한다. */
+	const keep = (id: string, title: string, opener: HTMLElement) => keeper.show({ id, title, tag: async () => tagOf(id) }, opener);
+	function tagOf(id: string): string | { message: string } {
+		const same = (deck: { id: string }) => deck.id === id;
+		if (list?.unreadable.some(same)) return { message: '덱 파일을 읽을 수 없어 보관하지 않았습니다.' };
+		return list?.decks.find(same)?.tag ?? { message: '덱 목록에 이 덱이 없어 보관하지 않았습니다. 다른 곳에서 지웠는지 확인해 주세요.' };
+	}
 
 	/** 덱마다 보관한 최종본의 수. 최종본은 라이브에만 있고, 읽지 못했으면 적지 않는다 */
 	let kept = $state.raw<readonly string[]>([]);

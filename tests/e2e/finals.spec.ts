@@ -7,7 +7,7 @@ import { ready } from '../helpers/baked-deck.ts';
 import { deckMenu, pressDeckMenu } from '../helpers/deck-menu.ts';
 import { axe, hydrated, hydratedNarrow } from '../helpers/hub-screen.ts';
 import { drawn } from '../helpers/hub-editing.ts';
-import { DECK, ORIGINAL_TITLE, test } from '../helpers/working-copy-e2e.ts';
+import { deck, DECK, ORIGINAL_TITLE, test } from '../helpers/working-copy-e2e.ts';
 
 const WAIT = { timeout: 45_000 };
 const NAME = '봄 학회 발표';
@@ -250,6 +250,37 @@ test('알림 연결이 끊겼다 다시 붙으면 덱 목록의 최종본 수를
 	await expect(count).toHaveText('최종본 3개', { timeout: 10_000 });
 	await page.waitForTimeout(500);
 	expect(reads).toEqual([1, 3]);
+});
+
+test('덱 목록에서 연 보관 창은 누를 때마다 목록의 지금 판을 보내고, 덱이 사라졌으면 그렇게 말한다', async ({ page, site }) => {
+	test.setTimeout(120_000);
+	await site.start(120_000);
+	const asked = await keeping(page, [say(412, {}), say(412, {})]);
+	await page.goto(site.url + '/decks');
+	const card = page.locator('[data-testid="deck-card"][data-deck-id="' + DECK + '"]');
+	await pressDeckMenu(card, ORIGINAL_TITLE);
+	await page.getByRole('menuitem', { name: /최종본으로 보관/ }).press('Enter');
+	await press(dialog(page), '보관');
+	await expect(dialog(page).getByRole('alert')).toHaveText('그사이 덱이 바뀌어 보관하지 않았습니다. 다시 보관해 주세요.');
+
+	const address = site.url + '/api/decks/' + DECK;
+	const send = async (method: string, type: string, body?: string) => {
+		const { headers } = await fetch(address, { method: 'HEAD' });
+		return fetch(address, { method, body, headers: { origin: site.url, 'content-type': type, 'if-match': headers.get('etag') ?? '' } });
+	};
+	const saved = await send('PUT', 'application/json', deck('다른 탭에서 고친 제목'));
+	expect(saved.status).toBe(204);
+	await expect(card).toContainText('다른 탭에서 고친 제목', WAIT);
+	await press(dialog(page), '보관');
+	await expect.poll(() => asked.length).toBe(2);
+	expect(asked[1].etag).toBe(saved.headers.get('etag'));
+	expect(asked[0].etag).not.toBe(asked[1].etag);
+
+	expect((await send('DELETE', 'application/octet-stream')).status).toBe(200);
+	await expect(card).toHaveCount(0, WAIT);
+	await press(dialog(page), '보관');
+	await expect(dialog(page).getByRole('alert')).toHaveText('덱 목록에 이 덱이 없어 보관하지 않았습니다. 다른 곳에서 지웠는지 확인해 주세요.');
+	expect(asked.length).toBe(2);
 });
 
 test('쓸 수 없는 허브에서는 보관과 고치기가 잠기고 발표와 내려받기는 된다', async ({ page }) => {

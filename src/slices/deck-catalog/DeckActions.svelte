@@ -12,7 +12,7 @@
 		presentUrl(id: string): string;
 		duplicate?: (id: string, opener: HTMLElement) => void;
 		/** 최종본으로 보관한다. 라이브에만 있다 */
-		keep?: (id: string, title: string, etag: string, opener: HTMLElement) => void;
+		keep?: (id: string, title: string, opener: HTMLElement) => void;
 		remove?: (id: string, name: string, etag: string, menu: HTMLElement) => void;
 	} = $props();
 
@@ -42,7 +42,7 @@
 		<DropdownMenu.Content align="end" class="w-40 outline-none" onCloseAutoFocus={(event) => { if (picked) event.preventDefault(); }}>
 			<DropdownMenu.Item class={TOUCH} disabled={!duplicate} onSelect={() => pick((opener) => duplicate?.(id, opener))}>복제</DropdownMenu.Item>
 			{#if tag && keep}
-				<DropdownMenu.Item class={TOUCH} onSelect={() => pick((opener) => keep(id, name, tag, opener))}>최종본으로 보관…</DropdownMenu.Item>
+				<DropdownMenu.Item class={TOUCH} onSelect={() => pick((opener) => keep(id, name, opener))}>최종본으로 보관…</DropdownMenu.Item>
 			{/if}
 			{#if tag}
 				<DropdownMenu.Separator />

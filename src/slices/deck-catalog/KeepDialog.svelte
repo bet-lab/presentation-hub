@@ -17,8 +17,11 @@
 	import type { FinalRow } from './final.wire.ts';
 	import { DeckQuery, QUERY_VIEW } from './list-view.values.ts';
 
-	/** tag 는 보관할 판의 태그다. 편집 화면은 미룬 저장을 마친 뒤에 답하고, 저장하지 못했으면 null 이다 */
-	type Target = { id: string; title: string; tag(signal: AbortSignal): Promise<string | null> };
+	/**
+	 * tag 는 보관할 판의 태그이고, 보관을 누를 때마다 묻는다. 편집 화면은 미룬 저장을 마친 뒤에 답하고, 저장하지 못했으면 null 이다.
+	 * 보관할 판이 없으면 그 까닭을 준다
+	 */
+	type Target = { id: string; title: string; tag(signal: AbortSignal): Promise<string | { message: string } | null> };
 
 	const SHOWN = 3;
 	const uid = $props.id();
@@ -64,7 +67,9 @@
 		problem = null;
 		step = 'saving';
 		const etag = await tag(signal);
-		const result: Kept = etag === null ? { state: 'failed', message: '저장하지 못한 변경이 있어 보관하지 않았습니다.' } : await keepFinal({
+		const result: Kept = typeof etag !== 'string' ? {
+			state: 'failed', message: etag?.message ?? '저장하지 못한 변경이 있어 보관하지 않았습니다.'
+		} : await keepFinal({
 			url: resolve('/api/finals'), deck, etag, name: name.trim(), anyway, signal, checking: () => { step = 'checking'; }
 		});
 		if (signal.aborted) return;
