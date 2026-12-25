@@ -524,6 +524,40 @@ describe('편집기의 되돌리기로 돌아온 구간', () => {
 		expect(names(part.server.read('to'))).toBe('abxy');
 	});
 
+	it.each([
+		{ name: '거절되면 지우지 않는다', refused: true, state: 'failed', left: 'abxy' },
+		{ name: '저장되면 지운다', refused: false, state: 'done', left: 'xy' }
+	])('받는 덱을 읽는 사이에 다시 실행한 것이 저장되고 또 되돌렸으면 원본을 다시 저장하고, $name', async ({ refused, state, left }) => {
+		const part = await back();
+		let undone = false;
+		part.server.state.fault = async ({ method, path }, act) => {
+			if (method === 'GET' && path.endsWith('/to')) {
+				part.session.step('redo');
+				await vi.waitFor(() => expect(names(part.server.read('from'))).toBe('cd'), { timeout: 5_000 });
+				part.session.step('undo');
+				undone = true;
+			}
+			if (refused && undone && method === 'PUT' && path.endsWith('/from')) return Response.json({ message: '거절' }, { status: 422 });
+			return act();
+		};
+		expect(await clear(part)).toMatchObject({ state });
+		expect(names(part.server.read('from'))).toBe(refused ? 'cd' : 'abcd');
+		expect(names(part.server.read('to'))).toBe(left);
+	});
+
+	it('받는 덱을 읽는 사이에 다른 탭이 그 구간을 뺀 원본을 저장해 충돌했으면 지우지 않는다', async () => {
+		const part = await back();
+		part.server.state.fault = ({ method, path }) => {
+			if (method === 'GET' && path.endsWith('/to')) {
+				part.session.actions.commit({ kind: 'setDeck', title: '고치는 중' });
+				part.server.files.set('from', formatDeck(deckOf('from', from().segments.slice(2))));
+			}
+			return null;
+		};
+		expect(await clear(part)).toMatchObject({ state: 'failed', message: expect.stringContaining('저장되지 않아') });
+		expect(names(part.server.read('to'))).toBe('abxy');
+	});
+
 	it('다시 실행으로 원본에서 빠졌거나 원본을 저장하지 못했으면 지우지 않는다', async () => {
 		const part = await back();
 		part.session.step('redo');
