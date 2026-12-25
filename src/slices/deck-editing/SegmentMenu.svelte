@@ -1,5 +1,6 @@
 <!-- 고른 구간의 메뉴. ⋯ 단추와 오른쪽 누르기가 함께 연다. -->
 <script lang="ts">
+	import { flushSync } from 'svelte';
 	import ClipboardCopy from '@lucide/svelte/icons/clipboard-copy';
 	import Copy from '@lucide/svelte/icons/copy';
 	import CopyPlus from '@lucide/svelte/icons/copy-plus';
@@ -33,6 +34,9 @@
 
 	/** 다시 할 때도 처음 담으려던 구간만 다룬다. */
 	async function take(cut: boolean, from = part()) {
+		// 쓰기가 메뉴보다 먼저 끝나면 아직 열린 메뉴를 새로 시작한 다른 일로 읽어 지운 자리의 이웃으로 가지 않는다.
+		open = false;
+		flushSync();
 		const result = await clipSelection(from, cut);
 		if (typeof result === 'string') showFailure(result, () => void take(cut, from));
 		else if (result) showClipped(actions, result);
