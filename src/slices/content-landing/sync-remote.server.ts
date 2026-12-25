@@ -32,6 +32,12 @@ export async function connect(site: SyncSite) {
 	const git = await openGitRemote(site.root, site.remote);
 	const observe = async (name: string) => (await advertised(site, git)).get(name) ?? null;
 
+	/** 커밋의 객체만 받고 추적 목록은 그대로 둔다. 이미 가진 커밋이면 원격에 묻지 않는다. */
+	async function take(oid: string): Promise<void> {
+		checkAnchor(site);
+		if (await gitText(site.root, ['cat-file', '-t', oid]).catch(() => '') !== 'commit') await git.fetch([oid]);
+	}
+
 	/** 가리키는 객체를 모두 확인한 뒤에만 앞서 본 추적 목록을 교체한다. */
 	async function fetch(): Promise<string> {
 		const before = await tracking(site);
@@ -76,5 +82,5 @@ export async function connect(site: SyncSite) {
 		return { remote: next, problem: null };
 	}
 
-	return { fetch, observe, deliver };
+	return { fetch, observe, take, deliver };
 }

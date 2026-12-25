@@ -72,13 +72,21 @@ describe('버전을 보이기', () => {
 });
 
 describe('남기고 이어서 고치기', () => {
-	it('이름과 메모는 새 버전이 받고, 다른 구간은 글자 하나 바뀌지 않는다', async () => {
+	it('이름과 메모는 이어서 고칠 버전이 받고, 다른 구간은 글자 하나 바뀌지 않는다', async () => {
 		const done = await keepSegmentTakes(file(plain), ['a'], { name: '시안', why: '더 크게' }, steady, '2026-12-25', counter());
-		expect(done).toMatchObject({ ok: true, rows: [{ kept: { id: 'new-1', name: '버전 1' }, next: { id: 'new-2', name: '시안' } }] });
+		expect(done).toMatchObject({ ok: true, rows: [{ kept: { id: 'new-1', name: '버전 1' }, next: { id: 'a', name: '시안' } }] });
 		expect(done.ok && done.text).toBe(formatDeck({ ...plain, segments: [{ ...plain.segments[0], takes: [
 			{ ...kept('new-1', 'a', { name: '버전 1', made: '2026-12-25', at: NOW, notes: '말' }) },
-			{ id: 'new-2', name: '시안', made: '2026-12-25', why: '더 크게', use: true }
+			{ id: 'a', name: '시안', made: '2026-12-25', why: '더 크게', use: true }
 		] }, ...plain.segments.slice(1)] }));
+	});
+
+	it('버전이 있던 구간에서도 이어서 고치는 버전이 id를 지키고, 남긴 모습이 앞 이름과 새 id를 갖는다', async () => {
+		const done = await keepSegmentTakes(file(many), ['a'], { name: '시안' }, steady, '2026-12-25', counter());
+		expect(done).toMatchObject({ ok: true, rows: [{ kept: { id: 'new-1', name: '첫 그림' }, next: { id: 'one', name: '시안' } }] });
+		expect(read(done).segments[0]?.takes).toMatchObject([
+			{ id: 'new-1', name: '첫 그림', pair: 'p1', at: NOW }, { id: 'one', name: '시안', use: true }, { id: 'two', name: '흰 배경' }
+		]);
 	});
 
 	it('이어진 구간과, 커밋을 정할 수 없는 장면은 거절한다. 이미 묶인 장면은 커밋을 묻지 않는다', async () => {
@@ -171,10 +179,10 @@ describe('앞 커밋의 모습을 더하기', () => {
 	it('버전이 없던 구간은 지금 모습이 먼저 버전이 되고, 쓰는 모습은 그대로다', async () => {
 		const then = deckOf([row('a', { props: { label: '옛 글' }, notes: '옛 말' })]);
 		const done = await add(plain, old(then));
-		expect(done).toMatchObject({ ok: true, rows: [{ added: { id: 'new-2', name: '버전 2' }, first: { id: 'new-1', name: '버전 1' } }] });
+		expect(done).toMatchObject({ ok: true, rows: [{ added: { id: 'new-1', name: '버전 2' }, first: { id: 'a', name: '버전 1' } }] });
 		expect(read(done).segments[0]).toEqual({ ...plain.segments[0], takes: [
-			{ id: 'new-1', name: '버전 1', made: '2026-12-25', use: true },
-			kept('new-2', '옛 글', { name: '버전 2', made: '2026-12-01', notes: '옛 말' })
+			{ id: 'a', name: '버전 1', made: '2026-12-25', use: true },
+			kept('new-1', '옛 글', { name: '버전 2', made: '2026-12-01', notes: '옛 말' })
 		] });
 	});
 

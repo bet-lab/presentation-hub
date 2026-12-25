@@ -113,7 +113,7 @@ export function stepTake(part: EditorPart, step: 1 | -1): void {
 export function keepLook(part: EditorPart): void {
 	const { actions } = part;
 	change(part, part.view.segment?.id, ({ generation }, { id }) => ({
-		kind: 'keepTake', id, kept: actions.freshId(), next: actions.freshId(), made: today(), commit: generation.commit ?? null
+		kind: 'keepTake', id, kept: actions.freshId(), made: today(), commit: generation.commit ?? null
 	}), ({ generation }, { scene }) => {
 		if (!generation.commit && !isPinned(scene)) {
 			actions.notify('이 장면의 코드가 아직 커밋되지 않아, 남긴 버전도 장면을 고치면 함께 바뀝니다.');

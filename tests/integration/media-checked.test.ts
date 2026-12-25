@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { link, lstat, mkdir, open, readFile, rename, symlink, unlink, utimes, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { beforeEach, expect, it, onTestFinished, vi } from 'vitest';
-import { downloadMedia, openSyncStores, uploadMedia, type MediaObjectJson, type SyncChecked } from '../../src/slices/media/index.server.ts';
+import { downloadMedia, MediaNotUploaded, openSyncStores, uploadMedia, type MediaObjectJson, type SyncChecked } from '../../src/slices/media/index.server.ts';
 import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
 import { tempDir } from '../helpers/build.ts';
 import { gitIn } from '../helpers/content-repo.ts';
@@ -40,10 +40,10 @@ beforeEach(async () => {
 	const probe = await open(at.remote(first));
 	const read = vi.spyOn(Object.getPrototypeOf(probe) as typeof probe, 'read');
 	await probe.close();
-	checked = { device: new Map(), remote: new Map() };
+	checked = { device: new Map(), remote: new Map(), landed: new Map() };
 	vi.useFakeTimers({ toFake: ['Date'], now: Date.now() });
 	later = (ms) => { vi.setSystemTime(Date.now() + ms); };
-	openStores = () => openSyncStores({ contentRoot, hubRoot: join(dir, 'hub'), mediaFolder }, readCheckout, checked);
+	openStores = () => openSyncStores({ contentRoot, hubRoot: join(dir, 'hub'), place: { folder: mediaFolder } }, readCheckout, checked);
 	/** 서버의 회차처럼 저장소를 새로 열어 받고 올린다. 매체를 읽은 횟수를 돌려준다. */
 	round = async () => {
 		read.mockClear();
@@ -110,7 +110,7 @@ it('기기에서 정리한 매체를 커밋이 다시 가리키면 원격에서 
 	}
 	await unlink(at.device(first));
 	await unlink(at.remote(first));
-	await expect(round()).rejects.toThrow('매체가 없습니다. ' + first.sha256);
+	await expect(round()).rejects.toBeInstanceOf(MediaNotUploaded);
 });
 
 it.each(['사라지면', '바뀌면'])('새 매체를 보내는 동안 앞서 확인한 매체가 %s 올리기를 거절한다', async (what) => {

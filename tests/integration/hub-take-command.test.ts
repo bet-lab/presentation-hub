@@ -72,7 +72,9 @@ describe('hub deck take', () => {
 		const { take, text, segments, edit, save, sceneAt } = await setup();
 		const keep = await take('keep', 'talk', 'a', '--name', '시안', '--why', '글을 줄였다');
 		expect(keep).toMatchObject({ code: 0, stderr: '' });
-		const [first = '', second = ''] = idIn(keep.stdout);
+		const [first = ''] = idIn(keep.stdout);
+		// 이어서 고칠 버전은 버전이 없던 구간의 모습 그대로라 구간과 id가 같다.
+		const second = 'a';
 		expect(keep.stdout).toBe(`talk · 1번 「a」 (a)의 「버전 1」 (${first}) 버전을 남김 · 이어서 고칠 새 버전 「시안」 (${second})\n`);
 		const at = await sceneAt();
 		expect((await segments())[0]).toMatchObject({ takes: [

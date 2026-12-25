@@ -1,91 +1,10 @@
 /** 동기화의 권한, 중단, 재개를 실제 Git·폴더·쓰기 큐에서 검증한다. 실패 지점은 검사·게시 포트로 만든다. */
-import { mkdir, readFile, rename, symlink, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
-import { delimiter, join } from 'node:path';
+import { join } from 'node:path';
 import { expect, it, onTestFinished, vi } from 'vitest';
-import { syncPorts } from '../../src/apps/hub-server/sync-media.server.ts';
-import {
-	commandCheckout, createWriteService, readTransferCommandResponse, type SyncOptions, HUB_COMMAND_VERSION
-} from '../../src/slices/content-landing/index.server.ts';
-import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
-import { HUB } from '../helpers/build.ts';
-import { gitIn } from '../helpers/content-repo.ts';
-import { syncRepos } from '../helpers/sync-repos.ts';
-
-const origin = 'http://127.0.0.1:3075';
-const headers = { origin, 'content-type': 'application/json', 'x-hub-command-version': HUB_COMMAND_VERSION };
-const syncUrl = origin + '/api/hub/sync';
-
-/** 요청에 폴더를 넣을 수 없다. 브랜치와 체크아웃 식별자만 전달한다. */
-const post = (input: object | string, extra: Record<string, string> = {}) => new Request(origin + '/api/hub/transfer', {
-	method: 'POST', headers: { ...headers, ...extra }, body: typeof input === 'string' ? input : JSON.stringify(input)
-});
-
-/** 관리 기록과 편집 링크를 실제로 준비한다. 장면의 유효성 판정과 게시 시점을 시험이 선택한다. */
-async function fixture() {
-	const repos = await syncRepos();
-	const { dir, first, second, a, b, store, close } = repos;
-	const hubRoot = join(dir, 'hub');
-	await mkdir(hubRoot);
-	await gitIn(hubRoot)('init', '-b', 'main');
-	for (const file of ['node_modules', 'skills']) await symlink(join(HUB, file), join(hubRoot, file));
-	const roots = { hubRoot, contentRoot: first };
-	const config = syncPorts({ HUB_SYNC_REMOTE: 'origin', HUB_MEDIA_STORE: store }, roots);
-	const policy = { valid: true, prepared: true, interrupt: false, publishing: true };
-	const published: string[] = [];
-
-	/** 원격에만 커밋을 만들고 두 번째 기기에서 보낸다. */
-	async function advance(text: string, name = 'main') {
-		await writeFile(join(second, 'article.txt'), text);
-		await b('commit', '-qam', '다른 기기 변경');
-		await b('push', '-q', 'origin', 'HEAD:refs/heads/' + name);
-		return (await b('rev-parse', 'HEAD')).trim();
-	}
-
-	/** 같은 서버에서 CLI와 브라우저 상태가 한 회차를 함께 본다. */
-	function open(overrides: Partial<SyncOptions> = {}, firstBuild?: () => Promise<void>) {
-		const writes = createWriteService(roots, {
-			readCheckout, firstBuild, validate: async () => true, sync: { ...config, ...overrides },
-			experiments: {
-				delayMs: 120000,
-				prepare: async () => {
-					if (!policy.prepared) throw new Error('설치 중단');
-					return true;
-				},
-				authoring: async (commit) => ({ state: 'checked', commit, errors: [] }),
-				builds: { pause: async () => {}, resume: async () => {}, errors: async () => [] }
-			},
-			landing: {
-				withCandidate: async (commit, use) => {
-					if (!policy.valid) return false;
-					await use({ commit });
-					return true;
-				},
-				publish: async (candidate, apply) => {
-					if (!policy.publishing) throw new Error('게시 종료');
-					if (policy.interrupt) {
-						policy.interrupt = false;
-						await writeFile(join(first, '.git/index.lock'), '');
-					}
-					if (await apply() !== true) return false;
-					published.push(candidate.commit);
-					return true;
-				}
-			}
-		}, { testResources: true, localOrigin: origin });
-		close.push(writes.close);
-		const run = async () => {
-			const response = await writes.transfer(post({ action: 'sync' }));
-			const result = readTransferCommandResponse(await response.json());
-			if (result?.state !== 'sync') throw new Error('동기화 응답 오류 ' + JSON.stringify(result));
-			return result.report;
-		};
-		const status = async () => (await writes.sync(new Request(syncUrl))).json();
-		return { ...writes, run, status };
-	}
-	const head = async () => (await a('rev-parse', 'HEAD')).trim();
-	return { ...repos, open, advance, head, policy, published, config };
-}
+import { commandCheckout, readTransferCommandResponse } from '../../src/slices/content-landing/index.server.ts';
+import { manualClock, origin, post, silentRemote, syncService as fixture, syncUrl } from '../helpers/sync-service.ts';
 
 it('첫 설치의 임시 파일은 빌드가 끝난 뒤 다시 확인하고 실제 외부 수정은 그대로 막는다', async () => {
 	const { open, first, head, advance } = await fixture();
@@ -233,24 +152,6 @@ it('충돌 실험의 따라잡기 중에는 공유를 차단하고 해결을 반
 	expect(await bare('show', 'main:article.txt')).toBe('함께\n');
 });
 
-/** 예약한 시간과 신호를 붙잡아 두고, 시험이 정한 때에만 만료시킨다. */
-function manualClock() {
-	const ticks = new Map<() => void, number>();
-	return {
-		ticks,
-		clock: (ms: number, tick: () => void) => {
-			ticks.set(tick, ms);
-			return () => { ticks.delete(tick); };
-		},
-		expire: () => {
-			for (const tick of [...ticks.keys()]) {
-				ticks.delete(tick);
-				tick();
-			}
-		}
-	};
-}
-
 it('재시작해도 마지막 성공 시각과 수동 중단을 유지하고 명시적 재시도로만 다시 켠다', async () => {
 	const { open, policy, advance, head, base } = await fixture();
 	const first = open({ now: () => 12345 });
@@ -330,35 +231,6 @@ it.each([
 	expect((await a('merge-base', lost, tip)).trim()).toBe(lost);
 });
 
-/**
- * 원격을 ssh로 바꾸고 그 ssh를 시험이 맡는다. 연결은 받되 문을 열기 전에는 답하지 않는다. answer로 열면 이 시험의 원격 저장소로 이어 주고,
- * cut으로 열면 끊는다.
- */
-async function silentRemote({ dir, a, remote }: Pick<Awaited<ReturnType<typeof syncRepos>>, 'dir' | 'a' | 'remote'>) {
-	const at = (name: string) => join(dir, 'ssh', name);
-	await mkdir(at('bin'), { recursive: true });
-	await writeFile(at('asked'), '');
-	// git은 원격에서 실행할 명령을 ssh의 마지막 인자로 준다
-	await writeFile(at('bin/ssh'), `#!/bin/sh
-for last; do :; done
-service=\${last%% *}
-echo "$service" >> '${at('asked')}'
-while [ -d '${at('')}' ] && [ ! -e '${at('answer')}' ] && [ ! -e '${at('cut')}' ]; do sleep 0.02; done
-[ -e '${at('answer')}' ] || exit 255
-exec git "\${service#git-}" '${remote}'
-`, { mode: 0o755 });
-	vi.stubEnv('PATH', at('bin') + delimiter + process.env.PATH);
-	// 시험이 중간에 실패해도 기다리던 회차가 바로 끝난다. 그사이 폴더가 지워지면 ssh 도 스스로 끝난다
-	onTestFinished(() => writeFile(at('cut'), ''));
-	await a('remote', 'set-url', 'origin', 'ssh://hub.invalid/local.git');
-	return {
-		/** 원격에 물은 명령을 물은 차례대로 */
-		asked: async () => (await readFile(at('asked'), 'utf8')).split('\n').filter(Boolean),
-		open: (how: 'answer' | 'cut') => writeFile(at(how), ''),
-		shut: (how: 'answer' | 'cut') => unlink(at(how))
-	};
-}
-
 it('원격이 연결만 받고 답하지 않는 동안에도 저장과 반영을 받는다. 끊기면 다시 묻지 않고 알리고, 답하면 그사이의 반영까지 올린다', async () => {
 	const { open, advance, head, a, bare, first, ...repos } = await fixture();
 	const lost = await advance('답이 없는 동안 온 변경');
@@ -430,17 +302,18 @@ it('추적 브랜치가 커밋을 가리키지 않으면 원격에 묻지 않고
 });
 
 it('원격에 묻는 사이에 쓰기 표시가 사라지면 답이 와도 라이브를 옮기지 않는다', async () => {
-	const { open, advance, first, base, head, ...repos } = await fixture();
+	const { open, advance, first, base, head, a, ...repos } = await fixture();
 	await advance('묻는 사이에 온 변경');
-	const remote = await silentRemote(repos);
+	const refs = await a('for-each-ref');
+	const remote = await silentRemote({ a, ...repos });
 	const round = open().transfer(post({ action: 'sync' }));
 	await expect.poll(remote.asked, { timeout: 10_000 }).toHaveLength(1);
 	const marker = join(first, '.git/presentation-hub-writer');
 	await rename(marker, marker + '.away');
 	await remote.open('answer');
 	expect((await round).status).toBe(409);
-	expect(await remote.asked()).toHaveLength(1);
 	expect(await head()).toBe(base);
+	expect(await a('for-each-ref')).toBe(refs);
 });
 
 /** 받을 커밋을 원격에 두고, 회차가 원격에 묻는 동안 서버를 끈다. 받아야 할 커밋과 동기화를 요청한 쪽이 받은 답을 준다 */
@@ -559,7 +432,8 @@ it('원본이 빠지면 미게시 커밋을 유지하고 보충 뒤 CLI와 화�
 	} finally {
 		release.resolve();
 	}
-	expect(uploads).toBe(2);
+	// 앞 회차는 차례를 잡기 전에 실패해 한 번, 합류한 회차는 차례를 잡기 전과 뒤에 한 번씩이다.
+	expect(uploads).toBe(3);
 	expect((await bare('rev-parse', 'main')).trim()).toBe(tip);
 	expect(await readFile(join(store, 'objects', part, sha256))).toEqual(bytes);
 });

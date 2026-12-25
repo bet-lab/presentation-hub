@@ -46,10 +46,11 @@ export function cleanupSettings(env: NodeJS.ProcessEnv) {
 
 /** 원격은 명시적으로 지정한 이름만 사용한다. 서버를 열 때 Git 설정이나 원격 매체 폴더를 탐색하지 않는다. */
 export function syncSettings(env: NodeJS.ProcessEnv) {
+	const remote = env.HUB_SYNC_REMOTE || null;
 	const folder = env.HUB_MEDIA_STORE;
 	return {
-		remote: env.HUB_SYNC_REMOTE || null,
-		mediaFolder: folder && isAbsolute(folder) ? folder : null,
+		remote,
+		mediaPlace: folder ? (isAbsolute(folder) ? { folder } : null) : remote ? { remote } : null,
 		intervalMs: timerDelay(env.HUB_SYNC_INTERVAL_MS),
 		quietMs: timerDelay(env.HUB_SYNC_QUIET_MS)
 	};

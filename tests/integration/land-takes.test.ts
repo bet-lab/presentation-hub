@@ -106,7 +106,7 @@ describe('남기는 것', { timeout: 120_000 }, () => {
 
 	it('에이전트가 앞 모습을 스스로 남겼거나 있던 버전으로 바꿨으면 늘지 않는다', async () => {
 		const f = await openChanges();
-		const own = keepTake(segment('a'), { kept: 'one', next: 'two' }, '2026-12-25', await f.tip(f.git));
+		const own = keepTake(segment('a'), 'one', '2026-12-25', await f.tip(f.git));
 		if (!own) throw new Error('버전을 남기지 못했습니다.');
 		await f.edit({ [path]: format(deck({ ...own, props: { title: '고침' } }, segment('b'), segment('c'))) });
 		const source = await f.tip();

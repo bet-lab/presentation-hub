@@ -92,11 +92,23 @@ export function registeredObjects(files: readonly MediaFileJson[], hashes: reado
 	}
 }
 
-/** 공유·동기화에서는 미사용 메타도 전송한다. 원본이 메타 목록에서 통째로 빠진 경우도 전송 전에 잡는다. */
+/**
+ * 커밋이 바이트까지 담은 매체를 뺀다. 그 커밋을 받은 기기에 이미 있어 저장소를 거칠 까닭이 없고, 기기의 매체 폴더에는 없을 수 있다.
+ * carried는 담은 파일의 해시와 크기다. 메타와 크기가 다르면 다른 파일이므로 빼지 않는다.
+ */
+export function withoutCarried(plan: readonly MediaObjectJson[], carried: ReadonlyMap<string, number>): MediaObjectJson[] {
+	return plan.filter(({ sha256, size }) => carried.get(sha256) !== size);
+}
+
+/**
+ * 공유·동기화에서는 미사용 메타도 전송한다. 원본이 메타 목록에서 통째로 빠진 경우도 전송 전에 잡는다.
+ * 참조와 용도는 커밋이 담은 매체까지 모두 확인하고, 나를 것만 돌려준다.
+ */
 export function contentTransferPlan(
 	files: readonly MediaFileJson[],
 	library: { ok: true; mediaUses: readonly LibraryMediaUse[]; value: { hashes: readonly string[] } } | { ok: false },
-	deckHashes: readonly string[]
+	deckHashes: readonly string[],
+	carried: ReadonlyMap<string, number> = new Map()
 ): MediaObjectJson[] {
 	if (!library.ok) throw new Error('라이브러리의 참조를 확인하세요.');
 	const all = mediaTransferPlan(files);
@@ -105,5 +117,5 @@ export function contentTransferPlan(
 		if (!registered.has(hash)) throw new Error(`참조한 매체의 메타가 없습니다. ${hash}`);
 	}
 	verifyMediaUses(library.mediaUses, all);
-	return all;
+	return withoutCarried(all, carried);
 }

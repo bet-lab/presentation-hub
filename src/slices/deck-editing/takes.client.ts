@@ -94,37 +94,39 @@ export function useTakes(segments: readonly SegmentJson[], segment: string, id: 
 
 const NUMBERED = /^버전 (\d+)$/;
 
-/** 버전이 없던 구간이면 지금 모습 하나를 「버전 1」로 본 목록 */
-const takesOf = ({ takes }: SegmentJson, id: string, made: string): TakeJson[] => takes ?? [{ id, name: '버전 1', made, use: true }];
+/**
+ * 버전이 없던 구간이면 지금 모습 하나를 「버전 1」로 본 목록. 그 버전은 구간의 id 를 그대로 쓴다. 버전이 생기기 전에 갈라진 실험이 고친 것이
+ * 어느 버전의 것인지를 합칠 때 이 id 로 가린다
+ */
+const takesOf = ({ id, takes }: SegmentJson, made: string): TakeJson[] => takes ?? [{ id, name: '버전 1', made, use: true }];
 
 /** 새로 더하는 버전의 이름. 앞의 번호를 다시 쓰지 않는다 */
 const nextName = (takes: readonly TakeJson[]): string =>
 	`버전 ${Math.max(takes.length, ...takes.map(({ name }) => Number(NUMBERED.exec(name)?.[1] ?? 0))) + 1}`;
 
 /**
- * 지금 모습을 남기고 새 버전으로 이어서 고친다. 이름·메모·짝은 남긴 쪽을 따라가고, 새로 쓰는 버전은 그 바로 뒤에서 다음 번호를 받는다.
- * 버전이 없던 구간이면 남긴 것이 「버전 1」이고 ids.kept 를 id 로 갖는다. 이어진 구간(part)이거나 id 가 겹치면 null 이다
+ * 지금 모습을 남기고 이어서 고친다. 이름·메모·짝은 남긴 쪽을 따라가고, 이어서 고치는 버전은 그 바로 뒤에서 다음 번호를 받는다. 버전이 없던
+ * 구간이면 남긴 것이 「버전 1」이다. id 는 반대로 이어서 고치는 쪽이 갖고 남긴 쪽이 새로 받는다(copy). 그래야 같은 구간을 고치던 실험을
+ * 합칠 때 고친 것이 남긴 모습이 아니라 이어진 버전에 들어간다. 이어진 구간(part)이거나 id 가 겹치면 null 이다
  */
-export function keepTake(
-	segment: SegmentJson, ids: { kept: string; next: string }, made: string, commit: string | null
-): SegmentJson | null {
-	const before = takesOf(segment, ids.kept, made);
-	if (segment.part !== undefined || before.some((take) => take.id === ids.next)) return null;
+export function keepTake(segment: SegmentJson, copy: string, made: string, commit: string | null): SegmentJson | null {
+	const before = takesOf(segment, made);
+	if (segment.part !== undefined || before.some((take) => take.id === copy)) return null;
 	return {
 		...segment,
 		takes: before.flatMap((take): TakeJson[] => take.use
-			? [kept(labelOf(take), lookOf(segment), commit), { id: ids.next, name: nextName(before), made, use: true }] : [take])
+			? [kept({ ...labelOf(take), id: copy }, lookOf(segment), commit), { id: take.id, name: nextName(before), made, use: true }] : [take])
 	};
 }
 
 /**
  * 다른 데서 가져온 모습을 쓰지 않는 버전으로 맨 뒤에 더한다. 쓰는 버전은 그대로다. commit 은 그 모습의 장면 코드가 있던 커밋이다.
- * 버전이 없던 구간이면 지금 모습이 「버전 1」이 되고 first 의 id 와 날을 갖는다. 이어진 구간(part)이거나 id 가 겹치면 null 이다
+ * 버전이 없던 구간이면 지금 모습이 today 에 만든 「버전 1」이 된다. 이어진 구간(part)이거나 id 가 겹치면 null 이다
  */
 export function addTake(
-	segment: SegmentJson, look: LookJson, added: { id: string; made: string; commit: string }, first: { id: string; made: string }
+	segment: SegmentJson, look: LookJson, added: { id: string; made: string; commit: string }, today: string
 ): SegmentJson | null {
-	const before = takesOf(segment, first.id, first.made);
+	const before = takesOf(segment, today);
 	if (segment.part !== undefined || before.some((take) => take.id === added.id)) return null;
 	const { id, made, commit } = added;
 	return { ...segment, takes: [...before, kept({ id, name: nextName(before), made }, lookOf(look), commit)] };

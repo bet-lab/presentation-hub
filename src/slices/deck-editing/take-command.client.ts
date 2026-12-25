@@ -175,7 +175,7 @@ async function together<T extends object>(
 	};
 }
 
-/** 이름과 메모는 이어서 고칠 새 버전의 것이다. 구간을 여럿 적으면 모두 같은 이름과 메모를 받는다 */
+/** 이름과 메모는 이어서 고칠 버전의 것이다. 구간을 여럿 적으면 모두 같은 이름과 메모를 받는다 */
 export async function keepSegmentTakes(
 	file: File, ids: readonly string[], label: Label, code: SceneCode, today: string, freshId: () => string
 ): Promise<Written & { rows: { kept: TakeRef; next: TakeRef }[] } | Refused> {
@@ -189,12 +189,12 @@ export async function keepSegmentTakes(
 		if (segment.part !== undefined) return linked(place);
 		const at = await commitFor([segment], code);
 		if (!at.ok) return at;
-		const fresh = { kept: freshId(), next: freshId() };
-		const keeping = keepTake(segment, fresh, today, at.commit);
-		const next = keeping && labelTake(keeping, fresh.next, label);
+		const kept = freshId();
+		const own = segment.takes?.find(({ use }) => use)?.id ?? segment.id;
+		const keeping = keepTake(segment, kept, today, at.commit);
+		const next = keeping && labelTake(keeping, own, label);
 		if (!next) return wrong(deck.id);
-		const kept = segment.takes?.find(({ use }) => use)?.id ?? fresh.kept;
-		return { ok: true, next, row: { kept: lastOf(next, place, kept), next: lastOf(next, place, fresh.next) } };
+		return { ok: true, next, row: { kept: lastOf(next, place, kept), next: lastOf(next, place, own) } };
 	});
 	if (!all.ok) return all;
 	const done = write(file, deck, all.rows.map(({ next }) => next));
@@ -249,11 +249,11 @@ export async function addSegmentTakes(
 			return { ok: true, next: null, row: { same: take ? { segment: place, name: take.name, id: take.id } : place } };
 		}
 
-		const fresh = { first: freshId(), added: freshId() };
-		const adding = addTake(segment, look, { id: fresh.added, made: old.made, commit: old.commit }, { id: fresh.first, made: today });
-		const next = adding && labelTake(adding, fresh.added, label);
+		const added = freshId();
+		const adding = addTake(segment, look, { id: added, made: old.made, commit: old.commit }, today);
+		const next = adding && labelTake(adding, added, label);
 		if (!next) return wrong(deck.id);
-		return { ok: true, next, row: { added: lastOf(next, place, fresh.added), first: segment.takes ? null : lastOf(next, place, fresh.first) } };
+		return { ok: true, next, row: { added: lastOf(next, place, added), first: segment.takes ? null : lastOf(next, place, segment.id) } };
 	});
 	if (!all.ok) return all;
 	const rows = all.rows.map(({ row }): Adding => row);
