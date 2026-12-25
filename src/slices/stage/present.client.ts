@@ -134,6 +134,11 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 	let controls: ScreenControls | null = null;
 	/** 남은 구간의 파일을 미리 받는 일. 발표 문서가 덱을 연 동안만 있다 */
 	let warmUp: WarmUp | null = null;
+	/** 닿은 자리에서 미리 받기를 잇는다 */
+	const warm = (): void => {
+		const position = o.decks.position();
+		if (position !== null) warmUp?.stand(position.segment);
+	};
 	/** 화면 가리기. 발표 문서가 덱을 연 동안만 있다 */
 	let cover: ScreenCover | null = null;
 	/** 다음과 이전. 화면을 가렸으면 걷기만 하고 넘기지 않는다 */
@@ -168,12 +173,12 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 			// 해시를 먼저 적는다. ready 를 기다리던 쪽이 깨어 주소를 읽을 때 이미 그 자리다
 			arrived: (at) => {
 				remember?.();
-				warmUp?.stand();
+				warm();
 				o.capture.arrived(at);
 			},
 			failed: (at, outcome) => {
 				remember?.();
-				warmUp?.stand();
+				warm();
 				o.capture.failed(at, outcome);
 			},
 			rejected,
