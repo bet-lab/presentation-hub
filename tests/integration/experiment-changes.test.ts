@@ -179,6 +179,17 @@ describe('승인', () => {
 		expect(checked).toEqual([]);
 	}, 60_000);
 
+	it('노트를 다른 멈춤점으로 옮긴 구간을 라이브에서도 고쳤으면 거절한다', async () => {
+		const beats = (...notes: (string | undefined)[]) => ({ beats: [{ at: 0.5, notes: notes[0] }, { at: 1, notes: notes[1] }] });
+		const { edit, changes, post, tip, git, commitLive } = await openChanges(deck(segment('a', 'a', beats('말')), segment('b')));
+		await edit({ [path]: format(deck(segment('a', 'a', beats(undefined, '말')), segment('b'))) });
+		await commitLive({ [path]: format(deck(segment('a', '라이브', beats('말')), segment('b'))) });
+		const body = await changes();
+		expect(rows(body)).toEqual([['a', 'changed', 'notes', true]]);
+		expect(await post('land', body.tag)).toMatchObject({ status: 409, body: { message: body.blocks[0].message } });
+		expect(await tip(git)).toBe(body.live);
+	}, 60_000);
+
 	it('저장하지 않은 변경, 겹친 줄과 검사 거절의 까닭을 알리고 라이브를 그대로 둔다', async () => {
 		const { edit, changes, post, tip, git, commitLive, landing, put, work } = await openChanges();
 		await edit({ 'memo.txt': '실험\n' });

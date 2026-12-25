@@ -89,14 +89,18 @@ const FIELDS: [ChangeCause, string[]][] = [
 	['beats', ['range', 'beats']], ['enter', ['enter', 'part']], ['source', ['source']], ['pageFrame', ['pageFrame']],
 	['notes', ['notes', 'beatNotes']]
 ];
-/** 멈춤점에 적은 노트는 화면을 바꾸지 않으므로 멈춤점의 변경과 가른다. */
-function field(segment: Segment, key: string): unknown {
+/** 멈춤점에 적은 노트는 화면을 바꾸지 않으므로 멈춤점의 변경과 가른다. placed면 어느 멈춤점의 노트인지도 견준다. */
+function field(segment: Segment, key: string, placed = false): unknown {
 	if (key === 'beats') return segment.beats.map((beat) => ({ ...beat, notes: undefined }));
-	if (key === 'beatNotes') return segment.beats.map((beat): unknown => Reflect.get(beat, 'notes') ?? null).filter((note) => note !== null);
-	return Reflect.get(segment, key);
+	if (key !== 'beatNotes') return Reflect.get(segment, key);
+	const notes = segment.beats.map((beat): unknown => Reflect.get(beat, 'notes') ?? null);
+	return placed ? notes : notes.filter((note) => note !== null);
 }
-const causesOf = (a: Segment, b: Segment) => FIELDS
-	.filter(([, keys]) => keys.some((key) => !same(field(a, key), field(b, key)))).map(([cause]) => cause);
+function causesOf(a: Segment, b: Segment) {
+	// 멈춤점이 달라졌으면 따라 움직인 노트까지 고친 것으로 세지 않는다.
+	const placed = same(field(a, 'beats'), field(b, 'beats'));
+	return FIELDS.filter(([, keys]) => keys.some((key) => !same(field(a, key, placed), field(b, key, placed)))).map(([cause]) => cause);
+}
 
 function sidesOf(deck: Deck | null) {
 	const sides = new Map<string, ChangeSide>();

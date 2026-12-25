@@ -55,6 +55,23 @@ describe('바뀐 구간', () => {
 			.toEqual([['a', 'changed', 'notes', false]]);
 	});
 
+	it('멈춤점은 그대로인데 노트만 다른 멈춤점으로 옮기면 노트의 변경이고, 라이브도 고쳤으면 막는다', () => {
+		const base = deck(segment('a', { beats: [{ at: 0.5, notes: '말' }, { at: 1 }] }));
+		const next = deck(segment('a', { beats: [{ at: 0.5 }, { at: 1, notes: '말' }] }));
+		expect(brief(compare({ base, now: base, next }))).toEqual([['a', 'changed', 'notes', false]]);
+		const now = deck({ ...base.segments[0], props: { title: '라이브' } });
+		expect(brief(compare({ base, now, next }))).toEqual([['a', 'changed', 'notes', true]]);
+	});
+
+	it.each([
+		['멈춤점의 자리를 옮겼다', [{ at: 0.6, notes: '말' }, { at: 1 }]],
+		['노트가 없는 멈춤점을 지웠다', [{ at: 0.5, notes: '말' }]],
+		['앞에 멈춤점을 더했다', [{ at: 0.2 }, { at: 0.5, notes: '말' }, { at: 1 }]]
+	])('멈춤점과 함께 움직인 노트는 까닭에 덧붙이지 않는다: %s', (_, beats) => {
+		const base = deck(segment('a', { beats: [{ at: 0.5, notes: '말' }, { at: 1 }] }));
+		expect(brief(compare({ base, now: base, next: deck(segment('a', { beats })) }))).toEqual([['a', 'changed', 'beats', false]]);
+	});
+
 	it('장면 코드와 테마가 바뀌면 글이 그대로인 구간도 싣고, 그 장면을 쓰지 않는 구간은 뺀다', () => {
 		const base = deck(a, segment('b', { scene: 'chart' }));
 		expect(brief(compare({ base, now: base, next: base }, { ...untouched, scenes: new Set(['chart']) })))
