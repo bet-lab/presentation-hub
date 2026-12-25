@@ -11,7 +11,7 @@ const report = v.object({
 	stage: v.picklist(['fetch', 'download', 'land', 'conflict', 'upload', 'push', 'done']),
 	problem: v.fallback(v.nullable(v.picklist([
 		'external', 'journal', 'conflict', 'invalid', 'branch', 'unrelated', 'merge', 'validation', 'prepare',
-		'apply', 'recovery', 'fetch', 'metadata', 'requests', 'offline', 'transfer', 'experiment', 'changed', 'push', 'unknown', 'ahead'
+		'apply', 'recovery', 'fetch', 'metadata', 'requests', 'offline', 'absent', 'oversize', 'transfer', 'experiment', 'changed', 'push', 'unknown', 'ahead'
 	])), 'unknown'),
 	retry: v.picklist(['none', 'next', 'manual', 'land', 'recover']),
 	experiment: v.fallback(v.nullable(v.pipe(v.string(), v.regex(/^[a-z0-9][a-z0-9-]*$/))), null)

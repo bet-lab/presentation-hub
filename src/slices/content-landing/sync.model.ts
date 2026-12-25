@@ -6,8 +6,8 @@ export class AutomaticSync {
 	declare private readonly nominal: void;
 }
 
-/** 원격이나 매체 저장소에 닿지 못했다. 저장이 이어져도 다음 주기에만 다시 시도한다. */
-export class WaitForConnection {
+/** 원격이나 매체 저장소에 닿지 못했거나, 다른 허브가 매체를 올리기를 기다린다. 저장이 이어져도 다음 주기에만 다시 시도한다. */
+export class WaitForOthers {
 	declare private readonly nominal: void;
 }
 
@@ -33,4 +33,4 @@ export class LandBeforeSync {
 }
 
 /** 중단 중에도 라이브 저장과 반영 자체는 계속 허용한다. */
-export type SyncPolicy = AutomaticSync | WaitForConnection | ManualSync | RecoverSync | LandBeforeSync;
+export type SyncPolicy = AutomaticSync | WaitForOthers | ManualSync | RecoverSync | LandBeforeSync;

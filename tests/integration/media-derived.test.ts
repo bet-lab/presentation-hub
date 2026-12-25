@@ -290,6 +290,20 @@ describe('영상을 들이지 못하는 경우', { timeout: 180_000 }, () => {
 		expect(added(await add(draft, [from.path('figure.png')], { encoding: absent })).added).toHaveLength(1);
 	});
 
+	it('원본은 한도 안이어도 재생용 파생본이 100 MiB를 넘으면 그 까닭을 알리고 아무것도 들이지 않는다', async () => {
+		const content = await repo();
+		const draft = await content.addWorktree('draft', 'draft');
+		const from = await files({ 'talk.mp4': await clip(work, [BLUE]) });
+		const growing = join(work, 'growing-ffmpeg');
+		await writeFile(growing, `#!/usr/bin/env node
+			const args = process.argv.slice(2);
+			require('node:child_process').execFileSync('ffmpeg', args, { stdio: 'inherit' });
+			if (args.includes('libx264')) require('node:fs').truncateSync(args.at(-1), 104857601);
+		`, { mode: 0o755 });
+		const message = await refusedUntouched(content, draft, add(draft, [from.path('talk.mp4')], { encoding: { ...ENCODING, ffmpeg: growing } }));
+		expect(message).toContain(`100.1 MiB 다: ${from.path('talk.mp4')} (재생용 파생본)`);
+	});
+
 	it('소리만 든 파일과 풀 수 없는 영상은 거절하고, 함께 넘긴 파일도 들이지 않는다', async () => {
 		const content = await repo();
 		const draft = await content.addWorktree('draft', 'draft');

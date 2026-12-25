@@ -1,7 +1,7 @@
 /** 주기와 변경, 종료, 겹친 요청의 경합을 실제 대기 없이 일으킨다. */
 import { expect, it } from 'vitest';
 import { afterLiveChange } from './sync.decide.ts';
-import { AutomaticSync, LandBeforeSync, ManualSync, RecoverSync, WaitForConnection } from './sync.model.ts';
+import { AutomaticSync, LandBeforeSync, ManualSync, RecoverSync, WaitForOthers } from './sync.model.ts';
 import { createSyncSchedule, type ScheduledReport, type SyncSchedulePorts } from './sync-schedule.server.ts';
 import { ConflictExperiment, SyncDelay } from './sync.values.ts';
 
@@ -265,7 +265,7 @@ it('관리 실험 이름을 그대로 대조한다. 경로와 비슷한 이름, 
 	if (!exact) throw new Error('관리 실험이 필요합니다.');
 	const wait = new LandBeforeSync(exact);
 	const manual = new ManualSync();
-	const offlineWait = new WaitForConnection();
+	const offlineWait = new WaitForOthers();
 	let seed = 42;
 	for (let i = 0; i < 100; i++) {
 		seed = (seed * 16807) % 2147483647;
