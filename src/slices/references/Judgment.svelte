@@ -72,7 +72,7 @@
 	{/if}
 	<label class="grid gap-1.5 font-medium">
 		메모
-		<Textarea class="resize-y bg-background font-normal" disabled={!editor.editable} value={mark.note}
+		<Textarea class="resize-y font-normal" disabled={!editor.editable} value={mark.note}
 			oninput={(event) => update({ note: event.currentTarget.value })} />
 	</label>
 	{#if pending}

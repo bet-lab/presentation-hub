@@ -50,7 +50,7 @@
 	class="sticky top-bar z-5 flex h-bar shrink-0 items-center justify-between gap-2 sm:gap-4 border-b bg-background px-page"
 	data-testid="deck-toolbar"
 >
-	<InputGroup.Root class="min-w-0 max-w-xs bg-background dark:bg-background">
+	<InputGroup.Root class="min-w-0 max-w-xs">
 		<InputGroup.Addon>
 			<SearchIcon />
 		</InputGroup.Addon>

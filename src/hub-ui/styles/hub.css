@@ -45,3 +45,20 @@
 	background-color: var(--scrim);
 	backdrop-filter: none;
 }
+
+/*
+ * 쓸 수 있는 칸은 본문과 같은 면에 서고, 꺼졌거나 읽기만 하는 칸만 회색이다. 부품은 쓸 수 있는 칸에도 회색을 깔아 꺼진 칸처럼 보이게 한다.
+ * 부품 소스는 CLI 가 만들므로 여기서 덮는다. 부품의 유틸리티 층보다 앞서야 하므로 층 밖에 둔다.
+ */
+[data-slot='input'],
+[data-slot='textarea'],
+[data-slot='select-trigger'],
+[data-slot='input-group'] {
+	background-color: var(--background);
+}
+[data-slot='input']:is(:disabled, [readonly]),
+[data-slot='textarea']:is(:disabled, [readonly]),
+[data-slot='select-trigger']:disabled,
+[data-slot='input-group']:has([data-slot='input-group-control']:is(:disabled, [readonly])) {
+	background-color: var(--secondary);
+}

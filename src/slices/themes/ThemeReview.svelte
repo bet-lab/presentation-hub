@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { tick } from 'svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
+	import { Textarea } from '$hub-ui/ui/textarea/index.ts';
 	import ThumbsUp from '@lucide/svelte/icons/thumbs-up';
 	import ThumbsDown from '@lucide/svelte/icons/thumbs-down';
 	import Lock from '@lucide/svelte/icons/lock-keyhole';
@@ -12,7 +13,7 @@
 	let { theme, reasons, editor, writable }: {
 		theme: ThemeMeta; reasons: ThemeReasons; editor?: ThemeEditor; writable: boolean;
 	} = $props();
-	let note: HTMLTextAreaElement;
+	let note: HTMLTextAreaElement | null = $state(null);
 	const base = $derived(editor?.base?.value ?? theme);
 	const fields = $derived(judgement(base, editor?.draft));
 	const choices = $derived(fields.like === false ? reasons.dislike : reasons.like);
@@ -38,15 +39,13 @@
 		const target = editor;
 		const area = note;
 		const button = document.activeElement;
-		const start = area.selectionStart;
-		const end = area.selectionEnd;
-		const direction = area.selectionDirection;
+		const selection = area && [area.selectionStart, area.selectionEnd, area.selectionDirection] as const;
 		await target?.submit(tag);
 		await tick();
-		if (area.isConnected && (target?.failure || target?.remote || target?.readError || target?.partial)
+		if (area?.isConnected && selection && (target?.failure || target?.remote || target?.readError || target?.partial)
 			&& (document.activeElement === button || document.activeElement === document.body)) {
 			area.focus({ preventScroll: true });
-			area.setSelectionRange(start, end, direction);
+			area.setSelectionRange(...selection);
 		}
 	}
 </script>
@@ -93,9 +92,9 @@
 			</select>
 		</label>
 		<label class="note grid min-w-0 gap-2 font-medium">메모
-			<textarea aria-label="메모" rows="2" bind:this={note} disabled={!writable && !editor?.draft}
+			<Textarea aria-label="메모" bind:ref={note} disabled={!writable && !editor?.draft}
 				readonly={locked} value={fields.note} oninput={(e) => edit({ note: e.currentTarget.value })}
-				class="w-full resize-y rounded-md border border-input bg-background px-2 py-1 font-normal leading-5"></textarea>
+				class="min-h-13 resize-y py-1 font-normal" />
 		</label>
 		<div class="save flex flex-col gap-2">
 			<span role="status" class="flex items-center gap-1 text-2xs text-muted-foreground">
@@ -151,7 +150,7 @@
 		fieldset, .note, .save { grid-column: 1 / -1; }
 		label:not(.note) { grid-row: 1; grid-column: 2; }
 		.save { flex-direction: row; align-items: center; justify-content: space-between; }
-		textarea { min-height: 5.625rem; }
+		.review :global(textarea) { min-height: 5.625rem; }
 	}
 	@container (max-width: 17rem) {
 		.review-fields { grid-template-columns: 1fr; }
