@@ -6,7 +6,7 @@ import type { HubApp } from '../../src/apps/hub-server/compose.ts';
 /** 시험이 하나씩 여는 출구 */
 export const DECK_EXITS = [
 	'present', 'presenter', 'presenter-card', 'card', 'capture', 'stops', 'thumbnail', 'version-capture', 'version-stops', 'version-thumbnail',
-	'picture', 'version-picture', 'embed', 'list', 'bake-input', 'baked-file', 'pdf', 'check', 'review'
+	'picture', 'version-picture', 'embed', 'list', 'bake-input', 'baked-file', 'pdf', 'check', 'review', 'final'
 ] as const;
 export type DeckExit = (typeof DECK_EXITS)[number];
 
@@ -27,8 +27,8 @@ export const HUB_ANSWERS = {
 	picture: ['picture', 'version-picture'], workspacePicture: ['picture', 'version-picture'],
 	embedTestPage: ['embed'],
 	decks: ['list', 'bake-input'], workspaceDecks: ['list'],
-	// 원문이 아닌 답은 실험을 견준 것과 검사한 후보를 찍는 명령(썸네일과 같은 길)이다
-	writes: { editing: '편집 화면과 명령이 덱과 지난 판의 원문을 받는다', exits: ['review', 'thumbnail'] },
+	// 원문이 아닌 답은 실험을 견준 것과 검사한 후보를 찍는 명령(썸네일과 같은 길), 보관한 최종본(HTML 은 자동 굽기와 같은 길)이다
+	writes: { editing: '편집 화면과 명령이 덱과 지난 판의 원문을 받는다', exits: ['review', 'thumbnail', 'final', 'baked-file'] },
 	stage: { without: '장면과 테마' }, workspaceStage: { without: '장면과 테마' },
 	editorStage: { without: '장면과 테마' }, workspaceEditorStage: { without: '장면과 테마' },
 	summary: { without: '세대의 요약' }, workspaceShell: { without: '이름과 세대의 요약' },
@@ -39,7 +39,9 @@ export const HUB_ANSWERS = {
 } as const satisfies Record<keyof HubApp, readonly DeckExit[] | NoDeck | ForEditing>;
 
 /** 덱 슬라이스에서 덱 파일의 글을 읽는 함수. 배선의 열기 함수는 시험이 그 모듈에서 스스로 찾는다 */
-export const DECK_READERS = ['openDeckText', 'openDeckVersion', 'openUsedVersion', 'readDeckShape', 'readerFor', 'deckReviewApi', 'deckSaveApi'];
+export const DECK_READERS = [
+	'openDeckText', 'openDeckVersion', 'openUsedVersion', 'readDeckShape', 'readerFor', 'deckReviewApi', 'deckSaveApi', 'keptDeck', 'reopenedDeck'
+];
 
 /**
  * 배선에서 덱을 여는 자리와 그 함수. 새로 여는 곳이 생기면 시험이 여기 없다고 알린다. 밖으로 나가면 쓰지 않는 버전을 뗀 openDeck 이나
@@ -60,7 +62,8 @@ export const DECK_OPENED_AT: Record<string, readonly string[]> = {
 	'src/apps/cli/print-deck.ts': ['openDeckToCheck', 'openDeckWithMedia'],
 	'src/apps/hub-server/authoring.server.ts': ['openDeckWithMedia'],
 	'src/apps/hub-server/compose.ts': [
-		'deckReviewApi', 'deckSaveApi', 'listDecks', 'openBakeDeck', 'openDeck', 'openDeckText', 'openDeckWithMedia', 'openLookWithMedia', 'openVersionWithMedia'
+		'deckReviewApi', 'deckSaveApi', 'keptDeck', 'listDecks', 'openBakeDeck', 'openDeck', 'openDeckText', 'openDeckWithMedia', 'openLookWithMedia',
+		'openVersionWithMedia', 'reopenedDeck'
 	],
 	'src/apps/hub-server/validate-write.server.ts': ['listDecksToCheck']
 };

@@ -218,6 +218,22 @@ it('참조를 다 읽지 못했거나 덱·항목에 메타가 빠졌으면 다�
 	for (const { path, bytes } of [missing, other]) expect(readFileSync(path)).toEqual(bytes);
 });
 
+it('최종본이 부르는 매체에 등록 기록이 없어도 정리를 멈추지 않고, 기록이 남은 매체는 덱을 지운 뒤에도 지우지 않는다', async () => {
+	const { device, git, run, root } = await fixture();
+	const kept = device('kept');
+	const orphan = device('orphan');
+	const folder = 'finals/2026-12-28-1a2b3c4d/';
+	const files = {
+		...kept.meta, [folder + 'deck.html']: '<!doctype html>', [folder + 'final.json']: '{}',
+		[folder + 'deck.json']: JSON.stringify({ a: 'media:' + kept.sha256, b: 'media:' + 'f'.repeat(64) })
+	};
+	for (const [path, text] of Object.entries(files)) write(join(root, path), text);
+	await git('add', '.');
+	await git('commit', '-m', 'final');
+	expect((await run()).map(({ name }) => name)).toEqual([orphan.name]);
+	expect(readFileSync(kept.path)).toEqual(kept.bytes);
+});
+
 it('Git이 목록에서 생략하는 손상된 ref와 잠금, 얕은 저장소를 빈 목록으로 보지 않는다', async () => {
 	const { device, live, run, base } = await fixture();
 	const file = device('orphan');

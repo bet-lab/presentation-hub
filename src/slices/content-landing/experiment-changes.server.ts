@@ -9,6 +9,7 @@ import { compareCommits, crossedNames, type Comparison } from './experiment-comp
 import { withFailureLog } from './failure-log.server.ts';
 import { mediaPending } from './experiment-media.server.ts';
 import type { ExperimentOwner, ManagedExperiment } from './experiment-owner.server.ts';
+import { finalsMessage, heldFinals, type HeldFinal } from './final-guard.server.ts';
 import { validWorkspace } from './library.wire.ts';
 import type { ReviewPorts } from './ports.ts';
 import { unavailable, type ResourceAccess } from './resource-access.server.ts';
@@ -44,19 +45,23 @@ const conflictMessage = (owner: Owner, base: string, paths: readonly string[]) =
  * 두 커밋을 합쳐 본 결과로 정하는 까닭이다. 목록과 합치는 차례가 같은 답을 내도록 함께 쓴다.
  * both와 conflict는 푸는 방법이 같다. 둘 다면 고친 자리를 적은 both만 알려 비슷한 문장이 두 번 나오지 않게 한다.
  */
-function mergeBlocks({ base, decks, conflict, build }: Compared, owner: Owner): ChangeBlock[] {
+function mergeBlocks({ base, decks, conflict, build, finals }: Compared, owner: Owner): ChangeBlock[] {
 	// 공통 커밋이 없으면 모두 양쪽에서 고친 것이 되고, 라이브를 따라잡아도 풀리지 않는다.
 	const names = base ? crossedNames(decks) : [];
 	return [
 		...(build ? [{ code: 'build' as const, message: build === 'failed' ? blockMessages.build[owner] : blockMessages.unopened }] : []),
 		...(names.length ? [{ code: 'both' as const, message: bothMessage(owner, names) }] : []),
-		...(conflict && !names.length ? [{ code: 'conflict' as const, message: conflictMessage(owner, base, conflict) }] : [])
+		...(conflict && !names.length ? [{ code: 'conflict' as const, message: conflictMessage(owner, base, conflict) }] : []),
+		...(finals.length ? [{ code: 'finals' as const, message: finalsMessage(owner, finals) }] : [])
 	];
 }
 
 type Target = { root: string; name: string; live: string; head: string };
-/** build는 실험의 마지막 빌드가 실패했거나, 세대가 아직 지금 파일의 것이 아니거나, 바뀐 장면을 쓰는 구간을 알 수 없다는 뜻이다. */
-type Compared = Comparison & { build: 'failed' | 'unopened' | null; built: ChangesJson['built'] };
+/**
+ * build는 실험의 마지막 빌드가 실패했거나, 세대가 아직 지금 파일의 것이 아니거나, 바뀐 장면을 쓰는 구간을 알 수 없다는 뜻이다.
+ * finals는 합치면 바뀌거나 지워질 라이브의 최종본이다.
+ */
+type Compared = Comparison & { build: 'failed' | 'unopened' | null; built: ChangesJson['built']; finals: HeldFinal[] };
 
 /** 장면이 바뀌지 않았으면 always일 때만 작업 공간을 연다. */
 async function compare({ root, name, live, head }: Target, review: ReviewPorts, { trial, always }: { trial: boolean; always: boolean }): Promise<Compared> {
@@ -75,7 +80,7 @@ async function compare({ root, name, live, head }: Target, review: ReviewPorts, 
 			return opened?.scenes ?? [];
 		}
 	});
-	return { ...found, build, built };
+	return { ...found, build, built, finals: await heldFinals(root, { live, head }, found.outside) };
 }
 
 /**

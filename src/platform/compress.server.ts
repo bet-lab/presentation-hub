@@ -1,4 +1,7 @@
-/** 큰 JSON과 화면 HTML만 gzip으로 줄여 보낸다. 알림 연결과 매체는 종류로, 범위로 나눠 보내는 응답은 머리로 가려 그대로 둔다. */
+/**
+ * 큰 JSON과 화면 HTML만 gzip으로 줄여 보낸다. 알림 연결과 매체는 종류로, 범위로 나눠 보내는 응답과 바꾸지 말라고(no-transform) 적은 응답은
+ * 머리로 가려 그대로 둔다. 보관한 최종본이 그렇다. 몇 MB를 줄이는 데 0.1초 안팎이 걸리는데, 바뀌지 않는 파일이라 브라우저는 한 번만 받는다.
+ */
 import { Duplex } from 'node:stream';
 import { promisify } from 'node:util';
 import { constants, createGzip, gzip } from 'node:zlib';
@@ -22,7 +25,8 @@ function acceptsGzip(request: Request): boolean {
 export async function compressed(request: Request, response: Response): Promise<Response> {
 	const { headers, status } = response;
 	const [type] = (headers.get('content-type') ?? '').split(';', 1);
-	if ((type !== 'application/json' && type !== 'text/html') || headers.has('accept-ranges') || headers.has('content-encoding')) return response;
+	if ((type !== 'application/json' && type !== 'text/html') || headers.has('accept-ranges') || headers.has('content-encoding') ||
+		/\bno-transform\b/.test(headers.get('cache-control') ?? '')) return response;
 	headers.append('vary', 'accept-encoding');
 	const tag = headers.get('etag');
 	if (request.method !== 'GET' || status !== 200 || !response.body || request.headers.has('range') || !acceptsGzip(request) ||

@@ -13,7 +13,7 @@ import * as printOpeners from '../../src/apps/cli/print-deck.ts';
 import { bakePorts } from '../../src/apps/cli/bake-ports.ts';
 import { card, present, presenter } from '../../src/apps/hub-server/compose.ts';
 import { compareCommits } from '../../src/slices/content-landing/experiment-compare.server.ts';
-import { deckReviewApi, type DeckJson } from '../../src/slices/deck-editing/index.server.ts';
+import { deckReviewApi, keptDeck, reopenedDeck, type DeckJson, type SceneCodes } from '../../src/slices/deck-editing/index.server.ts';
 import { lookName, pictureUrl, shownTake } from '../../src/slices/deck-editing/picture-look.client.ts';
 import { openMediaShelf } from '../../src/slices/media/index.server.ts';
 import { previewDeck, scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
@@ -221,7 +221,16 @@ function openExit(id: string): Record<DeckExit, () => Promise<string>> {
 			content.root, { live: commits.before, head: commits.after },
 			{ ...deckReviewApi(async () => scenes), build: async (_, paths) => ({ failed: false, settled: true, built: { now: '', next: '' }, scenes: paths.map(() => null) }) },
 			{ use: async (paths) => paths.map(() => null), trial: true }
-		))
+		)),
+		// 보관하는 덱 파일과, 그것으로 다시 만든 덱이다
+		final: async () => {
+			const codes: SceneCodes = { commitOf: async () => commits.after, same: async (pairs) => pairs.map(() => true) };
+			const file = await content.git('show', `HEAD:decks/${id}/deck.json`);
+			const kept = await keptDeck({ id, text: file, head: commits.after, scenes: ['edited'] }, codes);
+			if (!kept.ok) return kept.message;
+			const again = await reopenedDeck({ text: kept.text, source: id, id: 'again', title: kept.title, head: commits.after }, codes, scenes);
+			return JSON.stringify([kept, again]);
+		}
 	};
 }
 

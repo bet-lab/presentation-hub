@@ -2,11 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { error } from '@sveltejs/kit';
 import { createBakeQueue, type BakeJob } from './bake-queue.server.ts';
-import { publicationStamp } from './bake-store.server.ts';
+import { publicationStamp, readPublishedHtml } from './bake-store.server.ts';
 import { deckStamp, watchBakeInputs, type BakeChangeJson } from './bake-watch.server.ts';
 import { buildEventOf, buildNotice, greeting, sceneMetasOf, type BuildNoticeJson, type BuiltGenerationJson, type DeckIssueJson, type DerivedMediaJson, type GenerationsJson, type SceneMetaListJson, type SourcePinJson } from './generation.wire.ts';
 import { inputOf, mediaStamp, type OpenedInput, readLiveInput, renderKey, type InputPorts, type LiveInput } from './live-input.server.ts';
-import { publishLive, type BakeStatusJson, type PublishOptions } from './live-publish.server.ts';
+import { bakeStatus, publishLive, type BakeStatusJson, type PublishOptions } from './live-publish.server.ts';
 import { readLiveSource } from './source-check.server.ts';
 import type { WatchMode } from './tree-watch.server.ts';
 import { rememberGeneration } from './generation-use.server.ts';
@@ -23,6 +23,18 @@ export type LiveListJson = {
 	generation: string | null;
 	revision: string;
 };
+/**
+ * 지금 저장된 덱으로 구운 HTML. differs와 placeholder는 대조에 걸린 판이지만 파일은 온전하다. 번호는 1부터 센 정지 자리다.
+ * unchecked는 대조를 마치지 못한 자리이고, 한도를 넘은 파일은 본문 없이 크기만 준다.
+ */
+export type FinishedBakeJson =
+	| {
+		state: 'ready' | 'differs' | 'placeholder'; html: Uint8Array; sha256: string;
+		stops: number; slides: number; different: number[]; unchecked: number[];
+	}
+	| { state: 'too-large'; size: number }
+	| { state: 'checking' | 'empty' }
+	| { state: 'failed'; message: string };
 type Notice = { event: 'decks'; data: { revision: string } };
 type Options = PublishOptions & InputPorts & {
 	builderJs: string;
@@ -60,8 +72,8 @@ export function createLiveBakes(o: Options) {
 	let retry: ReturnType<typeof setTimeout> | undefined;
 	let closing: Promise<void> | undefined;
 	const entries = new Map<string, Entry>();
-	// 장면 필드가 맞지 않으면 입력 서명을 만들 수 없다. 파일이 남은 덱만 다음 성공 세대에서 다시 연다.
-	const rejected = new Set<string>();
+	// 장면 필드가 맞지 않으면 입력 서명을 만들 수 없다. 파일이 남은 덱만 다음 성공 세대에서 다시 연다. 값은 그때 읽은 파일의 서명이다.
+	const rejected = new Map<string, string>();
 	const byMedia = new Map<string, Set<string>>();
 	const reading = new Map<string, Promise<void>>();
 	const pending = new Set<Promise<void>>();
@@ -112,7 +124,7 @@ export function createLiveBakes(o: Options) {
 	const remember = (id: string, source: LiveInput | null, stamp: string | undefined) => {
 		const old = entries.get(id);
 		forget(id);
-		if (!source && stamp !== undefined) rejected.add(id);
+		if (!source && stamp !== undefined) rejected.set(id, stamp);
 		else rejected.delete(id);
 		if (!source) return;
 		// 한꺼번에 입력을 바꿀 때에도 무관한 덱은 앞 판정과 보관본의 서명을 지킨다.
@@ -264,7 +276,7 @@ export function createLiveBakes(o: Options) {
 	/** 삭제된 덱도 이전 역색인에서 걷는다. */
 	async function allIds(current: GenerationsJson) {
 		const list = await o.list(sceneMetasOf(current));
-		return new Set([...entries.keys(), ...rejected, ...list.decks.map(({ id }) => id), ...list.unreadable.map(({ id }) => id)]);
+		return new Set([...entries.keys(), ...rejected.keys(), ...list.decks.map(({ id }) => id), ...list.unreadable.map(({ id }) => id)]);
 	}
 	async function scan() {
 		const current = await generations.current();
@@ -301,7 +313,7 @@ export function createLiveBakes(o: Options) {
 			o.publish(buildNotice(event));
 			track(generations.current().then((current) => {
 				if (closed) return;
-				const ids = event.ok ? [...rejected].filter((id) => !reading.has(id)) : [];
+				const ids = event.ok ? [...rejected.keys()].filter((id) => !reading.has(id)) : [];
 				for (const [id, { source, retryOnBuild }] of entries) {
 					if (reading.has(id)) continue;
 					if (source.render !== renderKey(current, source) || (event.ok && (source.stageFailed || retryOnBuild))) ids.push(id);
@@ -370,6 +382,55 @@ export function createLiveBakes(o: Options) {
 			return read.value;
 		});
 		return inputs.every((input) => input !== null) ? inputs : null;
+	}
+
+	/**
+	 * 지금 저장된 덱의 구운 파일을 읽는다. deck은 부르는 쪽이 확인한 덱 파일의 sha256이고, 작업 트리의 덱이 그 글이 아니면 checking이다.
+	 * 판정이 failed여도 파일은 있을 수 있으므로 상태가 아니라 보관본에 적힌 입력으로 가린다. 굽기도 빌드도 기다리지 않고, 게시 잠금도 잡지 않는다.
+	 */
+	async function finished(id: string, { deck, limit }: { deck: string; limit: number }): Promise<FinishedBakeJson> {
+		const waiting = { state: 'checking' } as const;
+		// 켠 직후에는 첫 빌드가 끝나기를 기다리지 않고 답한다.
+		if (!stage.snapshot().lastBuild) return waiting;
+		return read(async (current): Promise<FinishedBakeJson> => {
+			const failed = (message: string) => ({ state: 'failed', message }) as const;
+			const entry = entries.get(id);
+			const stamp = deckStamp(contentRoot, id);
+			if (reading.has(id) || !current.lastBuild) return waiting;
+			if (!entry && stamp !== undefined && rejected.get(id) === stamp) {
+				return failed('덱을 지금의 장면으로 열 수 없어 구운 파일이 없습니다. 편집기에서 덱의 잘못을 먼저 고치세요.');
+			}
+			// 감시가 아직 보지 못한 저장이다. 알림을 기다리지 않고 바로 다시 읽게 한다.
+			if (!entry || entry.stamp !== stamp) {
+				void refresh(id);
+				return waiting;
+			}
+			const { source } = entry;
+			if (entry.status.state === 'empty') return { state: 'empty' };
+			if (!current.lastBuild.ok) return failed('장면 빌드가 실패해 지금 덱의 구운 파일을 확인할 수 없습니다. 빌드 오류를 먼저 고치세요.');
+			if (source.state === 'failed') return failed('장면이나 그림·영상을 찾지 못해 구운 파일이 없습니다. 덱 목록의 경고를 먼저 확인하세요.');
+			if (o.skipBake) return failed('이 허브는 덱을 굽지 않습니다.');
+			if (entry.status.state === 'checking') return waiting;
+
+			const file = await readLiveSource(join(contentRoot, 'decks', id, 'deck.json'));
+			const again = await readLiveInput(contentRoot, id, current, o);
+			const same = () => !closed && entries.get(id) === entry && !reading.has(id) && entry.stamp === deckStamp(contentRoot, id) &&
+				generations.confirmSources(source);
+			if (file?.digest !== deck || again?.input !== source.input || !same()) return waiting;
+			const found = await readPublishedHtml({ ...o, id, inputHash: source.input }, limit);
+			if (!same()) return waiting;
+			if (!found) {
+				// 준비됐다던 판이 사라졌으면 감시가 다시 굽는다.
+				return entry.status.state === 'failed' ? failed(entry.lockWarning ?? '덱을 굽지 못해 구운 파일이 없습니다. 허브의 로그를 확인하세요.') : waiting;
+			}
+			const { record, size, html } = found;
+			if (!html) return { state: 'too-large', size };
+			const { state, different, unchecked = [] } = bakeStatus(record);
+			return {
+				state: state === 'failed' ? 'differs' : state === 'placeholder' ? 'placeholder' : 'ready',
+				html, sha256: record.htmlHash, stops: record.segmentIds.length, slides: new Set(record.segmentIds).size, different, unchecked
+			};
+		});
 	}
 
 	async function publishValidated(candidate: Candidate, apply: () => Promise<boolean | 'interrupted' | 'unmoved'>): Promise<boolean | 'external'> {
@@ -458,7 +519,7 @@ export function createLiveBakes(o: Options) {
 	}
 
 	return {
-		generations, read, publishValidated,
+		generations, read, publishValidated, finished,
 		/** 여는 동안 다음 세대가 나와도 문서에 실제로 실은 세대와 덱, 파생본 표의 판을 돌려준다. */
 		async documentInput(current: GenerationsJson, deck: OpenedInput): Promise<{ input?: string; derived: DerivedMediaJson }> {
 			if (!current.generation || !deck.opened.ok || closed) return { derived: [] };

@@ -40,7 +40,7 @@ export type DeckChange = {
 	both: boolean;
 	segments: SegmentChange[];
 };
-export type ChangeBlock = { code: 'dirty' | 'catchup' | 'build' | 'both' | 'conflict' | 'readonly'; message: string };
+export type ChangeBlock = { code: 'dirty' | 'catchup' | 'build' | 'both' | 'conflict' | 'finals' | 'readonly'; message: string };
 export type ChangesJson = {
 	live: string;
 	head: string;

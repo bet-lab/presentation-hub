@@ -116,6 +116,21 @@ it('커밋의 library/inbox 폴더는 목록·전송·요청 어느 쪽에서도
 	await expectPaths(await commit([{ path: 'library/inbox', oid }]), ['library/inbox', ...files]);
 });
 
+it('보관한 최종본의 파일은 매체 전송과 목록이 읽지 않는다', async () => {
+	const { site, store, commit } = await fixture();
+	const oid = await store(Buffer.from('{}'));
+	const html = await store(Buffer.from('구운 덱'));
+	const folder = 'finals/2026-12-28-1a2b3c4d/';
+	const head = await commit([
+		{ path: 'decks/a/deck.json', oid }, { path: folder + 'deck.html', oid: html }, { path: folder + 'deck.json', oid: html }, { path: folder + 'final.json', oid: html }
+	]);
+	const read = vi.spyOn(git, 'gitBytes');
+	const results = [await readCatalogFiles(site, head, true)];
+	for (const scope of ['all', 'library', 'requests'] as const) results.push(await readTransferFiles(site, head, scope));
+	expect(results.flatMap((result) => Object.values(result).flat()).filter((file) => !(typeof file === 'string' ? file : file.path).startsWith('decks/'))).toEqual([]);
+	expect(read.mock.calls.filter(([, args, options]) => args[0] === 'cat-file' && (args.join(' ') + options?.input).includes(html))).toEqual([]);
+});
+
 it('해시를 얻지 못하는 관계 파일이 있어도 물은 원본의 메타와 관계만 읽는다', async () => {
 	const { site, store, commit } = await fixture();
 	const oid = await store(Buffer.from('{}'));

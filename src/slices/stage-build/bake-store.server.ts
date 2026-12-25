@@ -96,7 +96,7 @@ function sameInput(input: BakeStoreInput, record: BakeCompletionJson): boolean {
 		&& input.segmentIds.length === segmentIds.length && segmentIds.every((id, i) => id === input.segmentIds[i]);
 }
 
-const digest = (text: string) => createHash('sha256').update(text).digest('hex');
+const digest = (bytes: string | Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 const missing = (error: unknown) => error instanceof Error && 'code' in error && error.code === 'ENOENT';
 const entry = (path: string) => lstat(path).catch((error: unknown) => {
 	if (missing(error)) return null;
@@ -267,6 +267,42 @@ async function openShelf(input: BakeStoreInput): Promise<Shelf> {
 	const home = await shelf(input);
 	await recoverBakeWork(home, () => reserved(home));
 	return home;
+}
+
+/** 게시가 잇달아 앞 판을 치워도 요청 하나가 오래 매달리지 않게 한다. */
+const READ_TURNS = 5;
+
+/** 그 입력으로 구워 게시한 판의 HTML과 완료 기록. 한도보다 크면 본문을 읽지 않고 크기만 준다. */
+export type PublishedHtml = { record: BakeCompletionJson; size: number; html: Buffer | null };
+
+/**
+ * 폴더를 만들거나 앞 판을 걷거나 게시 잠금을 잡지 않고 읽기만 한다. 링크를 한 번 읽어 고정한 폴더에서 기록과 파일을 함께 꺼내므로 다른 판의
+ * 것이 섞이지 않는다. 그사이 새 판이 게시되어 폴더가 사라졌으면 처음부터 다시 읽는다. 그 입력의 온전한 판이 없으면 null이다.
+ */
+export async function readPublishedHtml(
+	{ dataDir, hubRoot, contentRoot, id, inputHash }: Pick<BakeStoreInput, 'dataDir' | 'hubRoot' | 'contentRoot' | 'id' | 'inputHash'>, limit: number
+): Promise<PublishedHtml | null> {
+	const home = { dir: shelfDir(dataDir, id), prefix: prefixOf(hubRoot, contentRoot, id) };
+	const read = async (name: string): Promise<PublishedHtml | null> => {
+		const record = await readRecord(home, name);
+		if (!record || record.id !== id || record.inputHash !== inputHash) return null;
+		const path = join(home.dir, name, 'latest', 'deck.html');
+		const file = await lstat(path);
+		if (!file.isFile()) return null;
+		if (file.size > limit) return { record, size: file.size, html: null };
+		const html = await readFile(path);
+		return digest(html) === record.htmlHash ? { record, size: html.length, html } : null;
+	};
+	for (let turn = 0; turn < READ_TURNS; turn++) {
+		const name = current(home);
+		if (!name) return null;
+		const found = await read(name).catch((error: unknown) => {
+			if (missing(error)) return null;
+			throw error;
+		});
+		if (found || current(home) === name) return found;
+	}
+	return null;
 }
 
 /** ZIP에는 작성 시각도 들어간다. 같은 입력을 다시 구워서 이전 판정을 옮기지 않고, 확인한 바이트 그대로 대조한다. */

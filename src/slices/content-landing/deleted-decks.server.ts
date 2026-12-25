@@ -1,4 +1,7 @@
-/** 목록이 decks/<id> 폴더를 덱으로 읽으므로, 마지막 파일과 함께 사라질 덱 폴더를 확인한다. */
+/**
+ * 목록이 decks/<id> 폴더를 덱으로 읽으므로, 마지막 파일과 함께 사라질 덱 폴더를 확인한다. 폴더 하나가 하나인 최종본(finals/<id>)도 같은
+ * 규칙으로 걷는다.
+ */
 import { lstatSync, readdirSync, rmdirSync, unlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { checkAnchor, type Checkout } from './checkout.server.ts';
@@ -7,13 +10,15 @@ import { locate } from './worktree.server.ts';
 import type { WriteRecord } from './write.model.ts';
 import { WritePath } from './write.values.ts';
 
-const deckFolder = (name: string) => /^decks\/[^/]+(?=\/)/.exec(name)?.[0];
+const itemFolder = (name: string) => /^(?:decks|finals)\/[^/]+(?=\/)/.exec(name)?.[0];
+/** 이 파일이 사라지면 그 폴더의 덱이나 최종본이 없어진 것이다. */
+const itemFile = (name: string) => /^(?:decks\/[^/]+\/deck|finals\/[^/]+\/final)\.json$/.test(name);
 
 /** 비어 있거나 Git에서 무시하는 파일만 든 폴더도 기존 덱의 자리다. */
-export function available(root: string, id: string) {
-	const decks = join(root, 'decks');
-	const parent = lstatSync(decks, { throwIfNoEntry: false });
-	return !parent || (parent.isDirectory() && !lstatSync(join(decks, id), { throwIfNoEntry: false }));
+export function available(root: string, id: string, folder: 'decks' | 'finals' = 'decks') {
+	const items = join(root, folder);
+	const parent = lstatSync(items, { throwIfNoEntry: false });
+	return !parent || (parent.isDirectory() && !lstatSync(join(items, id), { throwIfNoEntry: false }));
 }
 
 /** Finder는 폴더를 열기만 해도 이 파일을 남긴다. 같은 이름의 폴더와 링크는 사람이 만든 것이다. */
@@ -22,8 +27,8 @@ const finderFile = (dir: string, name: string) => name === '.DS_Store' && lstatS
 /** Finder 등이 만든 한글 이름은 디스크에는 풀어 적은 꼴(NFD)로, Git에는 완성형(NFC)으로 남는다. 두 쪽을 완성형으로 견준다. */
 const nfc = (name: string) => name.normalize('NFC');
 
-/** 커밋에 없는 첫 파일이나 폴더를 덱 폴더 기준의 이름으로 돌려준다. 커밋한 파일이 없는 하위 폴더도 여기에 든다. */
-export function unknownInDeck(site: Checkout, folder: string, tree: Tree): string | null {
+/** 커밋에 없는 첫 파일이나 폴더를 받은 폴더 기준의 이름으로 돌려준다. 커밋한 파일이 없는 하위 폴더도 여기에 든다. */
+export function unknownInFolder(site: Checkout, folder: string, tree: Tree): string | null {
 	checkAnchor(site);
 	const files = new Set([...tree.keys()].filter((name) => name.startsWith(folder + '/')).map(nfc));
 	const walk = (dir: string): string | null => {
@@ -47,19 +52,19 @@ export function unknownInDeck(site: Checkout, folder: string, tree: Tree): strin
 
 /** 다른 파일이 남는 덱과 decks 자체는 대상이 아니다. 파일을 이미 지운 뒤에도 기록에서 같은 목록을 얻는다. */
 function removedFolders(record: WriteRecord, tree: Tree): Map<string, WritePath> {
-	const decks = new Set<string>();
+	const removed = new Set<string>();
 	for (const { text } of record.paths) {
-		if (/^decks\/[^/]+\/deck\.json$/.test(text) && !tree.has(text)) decks.add(dirname(text));
+		if (itemFile(text) && !tree.has(text)) removed.add(dirname(text));
 	}
 	const folders = new Map<string, WritePath>();
-	if (!decks.size) return folders;
+	if (!removed.size) return folders;
 	for (const name of tree.keys()) {
-		const folder = deckFolder(name);
-		if (folder) decks.delete(folder);
+		const folder = itemFolder(name);
+		if (folder) removed.delete(folder);
 	}
 	for (const path of record.paths) {
-		const root = deckFolder(path.text);
-		if (!root || !decks.has(root)) continue;
+		const root = itemFolder(path.text);
+		if (!root || !removed.has(root)) continue;
 		// 각 폴더의 바로 아래 경로 하나를 보관한다. locate가 그 폴더까지 모든 조상을 확인한다.
 		let child: WritePath | null = path;
 		while (child) {
