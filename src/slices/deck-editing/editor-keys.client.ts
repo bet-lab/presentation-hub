@@ -57,11 +57,12 @@ export function bindEditorKeys(
 	/** 글을 조합하는 중이거나 편집이 잠긴 때다. */
 	const held = () => locked() || composing;
 
+	/** WebKit은 마우스로 누른 단추 대신 그 단추를 감싼 요소에 초점을 둔다. 그 요소가 편집기를 감싸도 편집기의 키다. */
+	const ours = (at: Element) => root.contains(at) || at.contains(root);
+
 	function accepts(event: Event) {
 		const at = event.target;
-		if (event.defaultPrevented || !(at instanceof Element)) return false;
-		if (!root.contains(at) && at !== document.body && at !== document.documentElement) return false;
-		return !held() && !writing(at);
+		return !event.defaultPrevented && at instanceof Element && ours(at) && !held() && !writing(at);
 	}
 
 	/** 초점이 있는 줄이 고른 것에 없으면 그 줄을 먼저 고른다. 검색에 가려진 구간이 대신 지워지지 않는다. */
@@ -84,8 +85,7 @@ export function bindEditorKeys(
 	function saves(event: KeyboardEvent) {
 		const at = event.target;
 		return (event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.code === 'KeyS' &&
-			!event.defaultPrevented && at instanceof Element && !layered(at) &&
-			(root.contains(at) || at === document.body || at === document.documentElement);
+			!event.defaultPrevented && at instanceof Element && !layered(at) && ours(at);
 	}
 
 	window.addEventListener('compositionstart', () => { composing = true; }, { signal });

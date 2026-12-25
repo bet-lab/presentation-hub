@@ -430,6 +430,24 @@ it('입력 칸, 한글 조합, 팔레트와 사이드바 밖에서만 키를 쓴
 	expect(t.view.deck.segments).toHaveLength(1);
 });
 
+it('편집기를 감싼 요소에 초점이 있어도 키를 쓴다. WebKit은 누른 단추 대신 그 요소에 초점을 둔다', async () => {
+	const t = tab();
+	await t.open();
+	const run = vi.fn();
+	const main = document.createElement('main');
+	const root = document.createElement('div');
+	main.tabIndex = -1;
+	main.append(root);
+	document.body.append(main);
+	stops.push(bindEditorKeys(root, t, run));
+	main.focus();
+	for (const code of ['KeyZ', 'KeyS']) {
+		document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, metaKey: true, code }));
+	}
+	expect(run.mock.calls.flat()).toEqual(['undo', 'save']);
+	main.remove();
+});
+
 it('선택한 목록 단추는 같은 탭에서 한 번만 초점을 되찾고 먼저 맞춘 초점을 빼앗지 않는다', async () => {
 	const t = tab();
 	await t.open();
