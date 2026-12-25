@@ -15,17 +15,14 @@ import { readBlobs } from '../../platform/git-blobs.server.ts';
 import { scopeClass } from './drawing-style.server.ts';
 import { committedScenes, type TreeFile } from './pinned-scenes.server.ts';
 import { readSceneCodesRequest, type SceneCodePairJson, type SceneCodesReplyJson } from './scene-codes.wire.ts';
+import { OTHER_STYLE, UNKNOWN_PLACE } from './scene-files.server.ts';
 import { importRefs, valueRefs } from './style-refs.server.ts';
 import { SCENE_COMPILER_OPTIONS } from './svelte-options.server.ts';
 
 const CODE = /\.[cm]?[jt]sx?$/;
 const TEXT = /\.(?:[cm]?[jt]sx?|svelte|css|json|svg)$/;
-// 따로 변환하는 스타일. 장면이 쓰지 않는 것이라 가리지 않고 다르다고 본다
-const OTHER_STYLE = /\.(?:module\.css|scss|sass|less|styl|stylus|p(?:ost)?css|sss)$/;
 // Vite 가 확장자를 붙여 보는 차례
 const EXTENSIONS = ['.mjs', '.js', '.mts', '.ts', '.jsx', '.tsx', '.json'];
-// 묶는 도구가 따라가지 않는 자리. 무엇을 부르는지 글만으로는 알 수 없다
-const UNKNOWN_PLACE = /\bimport\.meta\b|\bimport\s*\((?!\s*(?:'[^']*'|"[^"]*")\s*\))/;
 // 부르기만 해서는 그림이 바뀌지 않는 허브의 패키지
 const QUIET = /^(?:svelte|@presentation-hub\/scene-kit)(?:\/|$)/;
 const OUTSIDE = /^(?:data:|https?:|#|\/\/)/i;

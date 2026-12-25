@@ -1,32 +1,46 @@
 /**
- * 두 커밋의 장면 코드가 같은 그림을 그리는지 서버가 묻는 자리. 닿을 수 있는 파일이 모두 같은 장면은 Git 의 파일 이름만으로 가리고,
- * 나머지만 따로 띄운 프로세스에서 묶어 견준다(scene-bundle.server.ts). 가리지 못하면 다르다고 답하고 던지지 않는다.
+ * 두 커밋의 장면 코드가 같은 그림을 그리는지 서버가 묻는 자리. 부를 수 있는 파일이 모두 같은 장면은 글과 Git 의 파일 이름만으로
+ * 가리고(scene-files.server.ts), 나머지만 따로 띄운 프로세스에서 묶어 견준다(scene-bundle.server.ts). 가리지 못하면 다르다고 답하고
+ * 던지지 않는다.
  */
 import { runJsonChild } from '../../platform/child-json.server.ts';
 import { gitText } from '../../platform/git.server.ts';
 import { committedReach, committedScenes, type TreeFile } from './pinned-scenes.server.ts';
 import { readSceneCodesReply, type SceneCodePairJson, type SceneCodesRequestJson } from './scene-codes.wire.ts';
+import { committedSceneFiles } from './scene-files.server.ts';
 
 const TIMEOUT_MS = 30_000;
 
-/** 파일 이름만으로 가린 답. 묶어 봐야 알면 null 이다 */
-async function sameFiles(repository: string, { scene, a, b }: SceneCodePairJson): Promise<boolean | null> {
+const listed = (files: readonly TreeFile[]): string => files.map(({ path, oid, link }) => [path, oid, link].join('\0')).sort().join('\n');
+
+/** 파일만으로 가린 답. 묶어 봐야 알면 null 이다 */
+async function sameFiles(
+	repository: string, { scene, a, b }: SceneCodePairJson, filesOf: (commit: string) => ReturnType<typeof committedSceneFiles>
+): Promise<boolean | null> {
 	const [first, second] = await Promise.all([committedScenes(repository, a), committedScenes(repository, b)]);
 	if (!first || !second) return false;
 	const [had, has] = [first, second].map((files) => files.some(({ path }) => path === scene + '/scene.ts'));
 	// 내용의 커밋에 없는 장면은 허브의 장면이다. 앞 모습과 새 모습을 같은 허브가 그린다
 	if (!had || !has) return had === has;
+	const [was, now] = (await Promise.all([filesOf(a), filesOf(b)])).map((called) => called?.(scene) ?? null);
+	if (was && now) return listed(was) === listed(now) || null;
+	// 무엇을 부르는지 글만으로 알 수 없는 장면은 닿을 수 있는 폴더까지 넓혀 견준다
 	const reach = await committedReach(repository, a, scene);
 	if (!reach) return false;
-	const names = (files: readonly TreeFile[]) => files.filter(({ path }) => reach.some((prefix) => path.startsWith(prefix)))
-		.map(({ path, oid, link }) => [path, oid, link].join('\0')).sort().join('\n');
-	return names(first) === names(second) || null;
+	const within = (files: readonly TreeFile[]) => listed(files.filter(({ path }) => reach.some((prefix) => path.startsWith(prefix))));
+	return within(first) === within(second) || null;
 }
 
 /** script 는 견주는 프로세스의 파일이다 */
 export function createSceneCodes(repository: string, script: string) {
 	async function same(pairs: readonly SceneCodePairJson[]): Promise<boolean[]> {
-		const known = await Promise.all(pairs.map((pair) => sameFiles(repository, pair).catch(() => false)));
+		const opened = new Map<string, ReturnType<typeof committedSceneFiles>>();
+		const filesOf = (commit: string) => {
+			const files = opened.get(commit) ?? committedSceneFiles(repository, commit).catch(() => null);
+			opened.set(commit, files);
+			return files;
+		};
+		const known = await Promise.all(pairs.map((pair) => sameFiles(repository, pair, filesOf).catch(() => false)));
 		const rest = pairs.filter((_, index) => known[index] === null);
 		if (!rest.length) return known.map((answer) => answer === true);
 		const input: SceneCodesRequestJson = { repository, pairs: rest };
