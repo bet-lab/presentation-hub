@@ -3,10 +3,10 @@ const names = new Map(Object.entries({
 	palette: '색 묶음', type: '글자', layout: '배치', chart: '차트',
 	background: '바탕', text: '글자', fill: '채움', accent: '강조', color: '색', share: '비율',
 	display: '큰 제목', title: '제목', subtitle: '부제', body: '본문', caption: '캡션', footnote: '각주',
-	size: '크기', font: '서체', weight: '굵기', margins: '여백', top: '위', bottom: '아래', left: '왼쪽', right: '오른쪽',
+	size: '크기', font: '글꼴', weight: '굵기', margins: '여백', top: '위', bottom: '아래', left: '왼쪽', right: '오른쪽',
 	x: '가로 위치', y: '세로 위치', maxWidth: '최대 폭', columns: '단', count: '개수', gap: '간격',
 	pageNumber: '쪽 번호', sourceLine: '출처 줄', axis: '축', grid: '격자', width: '두께', bars: '막대', lines: '선',
-	tickFont: '눈금 서체', tabular: '고정폭 숫자', characters: '글자 수', imageArea: '그림 면적',
+	tickFont: '눈금 글꼴', tabular: '고정폭 숫자', characters: '글자 수', imageArea: '그림 면적',
 	pdf: 'PDF', image: '그림', manual: '직접 측정'
 }));
 

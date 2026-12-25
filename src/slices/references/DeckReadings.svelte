@@ -18,7 +18,7 @@
 			onclick={() => choose('page-' + (index + 1))}>{index + 1}쪽</ToggleButton>
 	{/each}
 	{#if sheet.overlay}
-		<ToggleButton size="sm" pressed={overlay} onclick={toggle}>확인 그림</ToggleButton>
+		<ToggleButton size="sm" pressed={overlay} onclick={toggle}>측정 위치 표시</ToggleButton>
 	{/if}
 </div>
 <div class="space-y-1">
@@ -32,7 +32,7 @@
 	{#if sheet.width && sheet.height}<p class="text-muted-foreground">{sheet.width} × {sheet.height}</p>{/if}
 	{#if values.length}
 		<details>
-			<summary class="cursor-pointer py-1 font-medium">잰 값</summary>
+			<summary class="cursor-pointer py-1 font-medium">측정값</summary>
 			<dl class="divide-y divide-border">
 				{#each values as row, index (index)}
 					<div class="grid grid-cols-2 gap-2 py-1">

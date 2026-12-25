@@ -72,7 +72,7 @@
 		class="pointer-events-none absolute inset-0 size-full" class:invisible={drawn !== stop}></iframe>
 	{/if}
 	<div class="absolute inset-0 grid place-items-center">
-		{#if failed}<p role="alert">장표를 그리지 못했습니다. <Button variant="outline" onclick={() => failed = false}>다시 시도</Button></p>
-		{:else if drawn !== stop}<p role="status">장표를 준비하고 있습니다.</p>{/if}
+		{#if failed}<p role="alert">슬라이드를 표시하지 못했습니다. <Button variant="outline" onclick={() => failed = false}>다시 시도</Button></p>
+		{:else if drawn !== stop}<p role="status">슬라이드를 준비하고 있습니다.</p>{/if}
 	</div>
 </div>

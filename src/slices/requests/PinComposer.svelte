@@ -317,14 +317,14 @@
 				</div>
 				{#if sending}
 					<p role="status">{sending === 'posting' ? '요청을 남기는 중입니다.' :
-						listing?.error ? '요청 목록을 다시 읽는 중입니다.' :
+						listing?.error ? '요청 목록을 다시 불러오는 중입니다.' :
 							lock ? '외부 변경을 확인하면 이어서 남깁니다.' : '덱 저장을 기다리는 중입니다.'}</p>
 				{:else if block || failure}
 					<p role="status" class="text-2xs break-words text-destructive" data-pin-error>{block?.message ?? failure}</p>
 				{/if}
 				{#if uncertain}
 					<p class="text-2xs">이미 저장됐을 수 있습니다. 요청 목록에서 같은 글을 먼저 확인해 주세요.</p>
-					<Button variant="outline" size="sm" onclick={() => void client?.refresh()}>목록 다시 읽기</Button>
+					<Button variant="outline" size="sm" onclick={() => void client?.refresh()}>목록 다시 불러오기</Button>
 					{#each rows.filter((item) => item.request?.text === text) as match (match.file)}
 						<p class="break-words text-2xs">{match.request && pinLabel(match.request.target)} · {match.request?.at}</p>
 					{:else}
@@ -374,7 +374,7 @@
 	{#if listing?.error || listing?.disconnected}
 		<div class="flex flex-wrap items-center gap-1 border-b p-3">
 			<p class="text-warning" role="status">{listing.error ?? '요청 알림 연결이 끊겼습니다.'}</p>
-			<Button size="sm" variant="outline" onclick={() => void client?.refresh()}>요청 다시 읽기</Button>
+			<Button size="sm" variant="outline" onclick={() => void client?.refresh()}>요청 다시 불러오기</Button>
 		</div>
 	{/if}
 {/snippet}

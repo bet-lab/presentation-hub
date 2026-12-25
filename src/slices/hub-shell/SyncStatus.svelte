@@ -214,10 +214,10 @@
 			<div class="space-y-2 rounded-md border border-warning/30 bg-warning/5 p-3">
 				<p role="status">
 					{#if readFailed}최신 상태를 확인하지 못했습니다. 마지막으로 확인한 상태를 표시합니다.
-					{:else}동기화 요청의 응답을 받지 못했습니다. 서버에서 다시 읽은 상태를 표시합니다.{/if}
+					{:else}동기화 요청의 응답을 받지 못했습니다. 서버에서 다시 확인한 상태를 표시합니다.{/if}
 				</p>
 				{#if readFailed}
-					<Button variant="outline" aria-disabled={reading} onclick={() => void refresh()}>상태 다시 읽기</Button>
+					<Button variant="outline" aria-disabled={reading} onclick={() => void refresh()}>상태 다시 확인</Button>
 				{/if}
 			</div>
 		{/if}

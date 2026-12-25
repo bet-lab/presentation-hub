@@ -31,7 +31,7 @@
 	{:else if outcome === 'failed'}
 		<div class="absolute inset-0 flex flex-col items-center justify-center gap-1.5 px-pane text-center text-destructive">
 			<CircleAlertIcon class="size-4" aria-hidden="true" />
-			<p class="font-medium">그리지 못했습니다</p>
+			<p class="font-medium">미리보기를 만들지 못했습니다.</p>
 		</div>
 	{:else if request}
 		{#if outcome === 'drawing'}

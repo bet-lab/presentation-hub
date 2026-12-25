@@ -53,7 +53,7 @@
 </script>
 
 {#snippet unlock()}
-	{#if !writable}<Button variant="outline" onclick={() => editor?.reload()}>다시 읽기</Button>{/if}
+	{#if !writable}<Button variant="outline" onclick={() => editor?.reload()}>다시 불러오기</Button>{/if}
 {/snippet}
 
 <section aria-label={theme.name + ' 판정과 상태'} data-review={theme.id} class="review min-w-0 border border-border bg-muted p-3">
@@ -70,10 +70,10 @@
 			</div>
 		</div>
 		<fieldset class="min-w-0 space-y-2">
-			<legend class="font-medium">까닭</legend>
+			<legend class="font-medium">이유</legend>
 			<div class="flex flex-wrap gap-1">
 				{#if fields.like === null || reversing || !choices.length}
-					<p class="py-1 text-muted-foreground">{reversing ? '판정을 저장하면 까닭이 비워집니다.' : fields.like === null ? '판정 후 고를 수 있습니다.' : '등록한 까닭이 없습니다.'}</p>
+					<p class="py-1 text-muted-foreground">{reversing ? '판정을 저장하면 선택한 이유가 지워집니다.' : fields.like === null ? '판정 후 고를 수 있습니다.' : '등록한 이유가 없습니다.'}</p>
 				{:else}
 					{#each choices as word (word)}
 						<ToggleButton pressed={fields.reasons.includes(word)} disabled={locked}
@@ -89,7 +89,7 @@
 				}}>
 				<option value="candidate">후보</option>
 				<option value="adopted">채택</option>
-				<option value="retired">은퇴</option>
+				<option value="retired">사용 안 함</option>
 			</NativeSelect>
 		</label>
 		<label class="note grid min-w-0 gap-2 font-medium">메모
@@ -114,15 +114,15 @@
 		{@const choice = fields.like ? '좋아요' : '싫어요'}
 		<p id={hint} data-reason-notice aria-live="polite" class="mt-3 wrap-anywhere">
 			{#if editor?.split && !locked && !editor.readError}
-				내 초안을 저장하면 판정이 먼저 ‘{choice}’로 바뀝니다. 선택한 까닭({fields.reasons.join(' · ')})은 초안에 남습니다.
+				내 초안을 저장하면 판정이 먼저 ‘{choice}’로 바뀝니다. 선택한 이유({fields.reasons.join(' · ')})은 초안에 남습니다.
 			{:else}
-				‘{choice}’에 선택한 까닭({fields.reasons.join(' · ')})은 아직 초안입니다.
-				{#if !editor?.remote && !locked && !editor?.readError}까닭을 확인한 뒤 저장을 눌러 주세요.{/if}
+				‘{choice}’에 선택한 이유({fields.reasons.join(' · ')})은 아직 초안입니다.
+				{#if !editor?.remote && !locked && !editor?.readError}이유를 확인하고 저장을 누르세요.{/if}
 			{/if}
 		</p>
 	{/if}
 	{#if editor?.readError}
-		<p role="alert" class="mt-3">{editor.readError} <Button variant="outline" onclick={() => editor?.reload()}>다시 읽기</Button></p>
+		<p role="alert" class="mt-3">{editor.readError} <Button variant="outline" onclick={() => editor?.reload()}>다시 불러오기</Button></p>
 	{:else if editor?.remote}
 		{@const other = editor.remote}
 		<p role="alert" class="mt-3 wrap-anywhere">다른 곳에서 변경했습니다. {editor.failure} 서버 값 · {describe(other.value)}</p>

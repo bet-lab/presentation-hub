@@ -52,7 +52,7 @@
 		submitting = true;
 		error = null;
 		const message = await submitDeck(ports, signal, id.trim(), title, from && etag ? { from, etag } : null)
-			.catch(() => '생성 결과를 확인하지 못했습니다. 덱 목록을 다시 읽어 주세요.');
+			.catch(() => '덱을 만들었는지 확인하지 못했습니다. 덱 목록을 다시 불러와 확인하세요.');
 		if (signal.aborted) return;
 		submitting = false;
 		error = message;
@@ -94,7 +94,7 @@
 			{#if error}
 				<p role="alert" class="break-words text-destructive">{error}</p>
 			{:else if !writable}
-				<p role="alert">쓰기 권한이 없습니다.</p>
+				<p role="alert">읽기 전용이라 덱을 만들 수 없습니다.</p>
 			{:else if from && !etag}
 				<p role="status">원본 확인 중</p>
 			{/if}

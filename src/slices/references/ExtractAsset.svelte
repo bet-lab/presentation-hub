@@ -18,7 +18,7 @@
 	let request: AbortController | undefined;
 	let selected = $state('');
 	let heading: HTMLHeadingElement | undefined = $state();
-	const leave = () => !saving && (!dirty || window.confirm('뽑던 애셋을 저장하지 않고 나갈까요?'));
+	const leave = () => !saving && (!dirty || window.confirm('저장하지 않은 애셋이 있습니다. 나갈까요?'));
 
 	beforeNavigate((navigation) => {
 		if (!navigation.willUnload && !leave()) navigation.cancel();
@@ -68,7 +68,7 @@
 	onMount(() => {
 		if (from !== null) {
 			if (sources.some((item) => item.id === from)) void choose(from);
-			else error = '뽑을 수 있는 원본을 찾지 못했습니다.';
+			else error = '가져올 수 있는 원본을 찾지 못했습니다.';
 		}
 		return () => request?.abort();
 	});
@@ -79,12 +79,12 @@
 }} />
 
 <div class="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
-	<h2 bind:this={heading} tabindex="-1" class="text-base font-semibold outline-none">참고에서 뽑기</h2>
+	<h2 bind:this={heading} tabindex="-1" class="text-base font-semibold outline-none">참고에서 가져오기</h2>
 	<Button variant="outline" disabled={saving} onclick={back}>{selected && !from ? '다른 참고 고르기' : '닫기'}</Button>
 </div>
 {#if error}
 	<p class="pt-4" role="alert">{error}
-		{#if selected}<Button variant="outline" onclick={() => choose(selected)}>다시 읽기</Button>{/if}
+		{#if selected}<Button variant="outline" onclick={() => choose(selected)}>다시 불러오기</Button>{/if}
 	</p>
 {:else if pending}
 	<p class="pt-4" role="status">원본을 불러오는 중입니다.</p>
@@ -104,7 +104,7 @@
 				</button>
 			</li>
 		{:else}
-			<li class="py-6">그림, 영상, 색이나 서체가 있는 참고가 없습니다. <Button variant="link" href={library}>참고 보기</Button></li>
+			<li class="py-6">그림, 영상, 색이나 글꼴이 있는 참고가 없습니다. <Button variant="link" href={library}>참고 보기</Button></li>
 		{/each}
 	</ul>
 {/if}

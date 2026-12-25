@@ -43,7 +43,7 @@ export function confirmed(actual: ThemeMeta, sent: ThemePatch) {
 	return changed(actual, judgement(actual, sent)) === null;
 }
 
-export const statuses = { candidate: '후보', adopted: '채택', retired: '은퇴' };
+export const statuses = { candidate: '후보', adopted: '채택', retired: '사용 안 함' };
 
 /** 되돌린 변경은 빼고 판정과 함께만 까닭을 뒤집는다. */
 export function changed(theme: ThemeMeta, next: ReturnType<typeof judgement>): ThemePatch | null {

@@ -61,8 +61,8 @@
 		{/each}
 	</div>
 	{#if mark.like !== null && options.length}
-		{#if reversing}<p>바뀐 판정을 저장한 다음 새 까닭을 고를 수 있습니다.</p>{/if}
-		<div class="flex flex-wrap gap-1" role="group" aria-label="까닭">
+		{#if reversing}<p>판정을 저장한 뒤 이유를 다시 고르세요.</p>{/if}
+		<div class="flex flex-wrap gap-1" role="group" aria-label="이유">
 			{#each options as reason (reason)}
 				{@const selected = mark.reasons.includes(reason)}
 				<ToggleButton size="sm" pressed={selected} disabled={!editor.editable || reversing}
@@ -79,11 +79,11 @@
 	{#if pending}
 		<p id={hint} role="status" class="wrap-anywhere">
 			{#if editor.split && editor.editable && !editor.readError}
-				내 초안을 저장하면 판정이 먼저 ‘{choice}’로 바뀝니다. 선택한 까닭({mark.reasons.join(' · ')})은 초안에 남습니다.
+				내 초안을 저장하면 판정이 먼저 ‘{choice}’로 바뀝니다. 선택한 이유({mark.reasons.join(' · ')})은 초안에 남습니다.
 			{:else}
-				‘{choice}’에 선택한 까닭({mark.reasons.join(' · ')})은 아직 초안입니다.
+				‘{choice}’에 선택한 이유({mark.reasons.join(' · ')})은 아직 초안입니다.
 			{/if}
-			{#if !editor.remote && editor.editable && !editor.readError}까닭을 확인한 뒤 판정 저장을 눌러 주세요.{/if}
+			{#if !editor.remote && editor.editable && !editor.readError}이유를 확인하고 「판정 저장」을 누르세요.{/if}
 		</p>
 	{/if}
 	<Button aria-describedby={pending ? hint : undefined} disabled={!editor.editable || !editor.draft || !!editor.remote || !!editor.readError}

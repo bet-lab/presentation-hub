@@ -2,7 +2,7 @@ import { parseResult, parseStatus, type ExperimentCommand } from './experiment.w
 import { readWriteMessage } from './write-review.wire.ts';
 
 const unknown = '처리 결과를 확인하지 못했습니다. 다시 실행하기 전에 실험 상태와 보관 목록을 확인하세요.';
-const unreadable = '실험 상태를 읽지 못했습니다. 연결을 확인하고 다시 시도하세요.';
+const unreadable = '실험 상태를 불러오지 못했습니다. 연결을 확인하고 다시 시도하세요.';
 const options = { cache: 'no-store', redirect: 'error', mode: 'same-origin' } as const;
 
 async function reason(response: Response, fallback: string) {

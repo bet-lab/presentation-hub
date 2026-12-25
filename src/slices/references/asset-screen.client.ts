@@ -6,8 +6,8 @@ import { envelope, readLinks, readTag, errorMessage } from './screen.wire.ts';
 export type Asset = Extract<LibraryItemJson, { kind: 'asset' }>;
 export type Selection = NonNullable<ReturnType<typeof readAssetSelection>>;
 export type Original = Extract<LibraryItemJson, { kind: 'site' | 'deck' | 'effect' }>;
-export const names = { crop: '캡처 영역', clip: '녹화 구간', page: 'PDF 한 쪽', palette: '색', font: '서체' };
-export const kinds = { image: '그림', video: '영상', svg: 'SVG', palette: '색', font: '서체', scale: '크기' };
+export const names = { crop: '캡처 영역', clip: '녹화 구간', page: 'PDF 한 쪽', palette: '색', font: '글꼴' };
+export const kinds = { image: '그림', video: '영상', svg: 'SVG', palette: '색', font: '글꼴', scale: '크기' };
 
 export function original(item: LibraryItemJson): item is Original {
 	return item.kind === 'site' || item.kind === 'effect' || item.kind === 'deck';

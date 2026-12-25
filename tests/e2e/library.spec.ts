@@ -37,7 +37,7 @@ test('종류와 태그·즐겨찾기·id 검색은 해당 항목만 남기고 �
 	await expect.poll(() => entries(page)).toEqual([DECK]);
 });
 
-test('묶음 차례와 지정한 쪽을 열고 확인 그림·측정값을 보며 항목·쪽·조각·묶음을 각각 복사한다', async ({ page }) => {
+test('묶음 차례와 지정한 쪽을 열고 측정 위치 표시·측정값을 보며 항목·쪽·조각·묶음을 각각 복사한다', async ({ page }) => {
 	const copies = await clipboard(page);
 	await page.goto('/library');
 	const group = page.getByRole('region', { name: '규칙을 한눈에 보여 주는 화면' });
@@ -63,12 +63,12 @@ test('묶음 차례와 지정한 쪽을 열고 확인 그림·측정값을 보�
 	const picture = detail(page).getByRole('img');
 	await loaded(picture);
 	const original = await picture.getAttribute('src');
-	await button(panel, '확인 그림').click();
-	await expect(picture).toHaveAccessibleName(TITLE + ' 4쪽 확인 그림');
+	await button(panel, '측정 위치 표시').click();
+	await expect(picture).toHaveAccessibleName(TITLE + ' 4쪽 측정 위치 표시');
 	if (!original) throw new Error('덱의 쪽 그림 주소가 없습니다.');
 	await expect(picture).not.toHaveAttribute('src', original);
 	await loaded(picture);
-	await panel.getByText('잰 값', { exact: true }).click();
+	await panel.getByText('측정값', { exact: true }).click();
 	await expect(panel.locator('dl > div').filter({ hasText: '글자 수' })).toContainText(/91\s*PDF/);
 	await button(panel, '항목 참조 복사').click();
 	await button(panel, '쪽 참조 복사').click();
@@ -116,7 +116,7 @@ test('서로 다른 조각으로 반복한 묶음 구성원은 새로고침 뒤�
 	await expect(second).toHaveAttribute('aria-pressed', 'true');
 	await detail(page).getByText('쪽 본문', { exact: true }).click();
 	await expect(detail(page).getByText(/이웃 세 칸이 다음 한 칸을 정한다/)).toBeVisible();
-	await button(page, '크게 보기 닫기').click();
+	await button(page, '닫기').click();
 	await expect(second).toBeFocused();
 });
 
@@ -258,7 +258,7 @@ test('아직 수집하지 않은 종류마다 빈 탭에서 해당 수집 방법
 	const list = await page.request.get(hub.url + '/api/library');
 	expect(await list.json()).toMatchObject({ items: [], themeIssues: [] });
 	await page.goto(hub.url + '/library');
-	await expect(page.getByRole('status').filter({ hasText: '아직 모은 참고가 없습니다.' })).toContainText('pnpm --dir <허브> ref:site <주소>');
+	await expect(page.getByRole('status').filter({ hasText: '아직 모은 참고가 없습니다.' })).toContainText('에이전트에게 참고할 사이트 주소를 주고');
 	const kind = page.getByRole('group', { name: '종류' });
 	for (const [label, instruction] of [
 		['사이트', 'pnpm --dir <허브> ref:site <주소>'],

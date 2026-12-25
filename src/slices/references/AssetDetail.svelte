@@ -71,7 +71,7 @@
 			{:else}
 				<p class="text-muted-foreground">출처로 쓴 테마가 없습니다.</p>
 			{/each}
-			{#if usage.issues.length}<p>읽지 못한 테마가 있습니다.</p>{/if}
+			{#if usage.issues.length}<p>불러오지 못한 테마가 있습니다.</p>{/if}
 		{/if}
 	</div>
 	<Button variant="outline" href={library + '?item=' + asset.id}>참고에서 보기</Button>

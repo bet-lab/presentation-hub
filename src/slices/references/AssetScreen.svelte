@@ -124,7 +124,7 @@
 		</div>
 		{#snippet end()}
 			{#if catalog}<p class="text-2xs text-muted-foreground tabular-nums">애셋 {catalog.assets.length}개</p>{/if}
-			<Button bind:ref={add} disabled={!writable} onclick={() => view('?new=1')}>참고에서 뽑기</Button>
+			<Button bind:ref={add} disabled={!writable} onclick={() => view('?new=1')}>참고에서 가져오기</Button>
 		{/snippet}
 	</Toolbar>
 {/if}
@@ -144,7 +144,7 @@
 			{#if !catalog.assets.length}
 				<div class="space-y-2 py-12 text-center">
 					<p class="text-sm font-semibold">아직 애셋이 없습니다.</p>
-					<p class="text-muted-foreground">참고에서 그림, 영상, 색이나 서체를 골라 보관하세요.</p>
+					<p class="text-muted-foreground">참고에서 그림, 영상, 색이나 글꼴을 골라 보관하세요.</p>
 					<Button variant="outline" href={library}>참고 보기</Button>
 				</div>
 			{:else}

@@ -83,7 +83,7 @@
 				<Table.Cell class="{CELL} {FIRST}">
 					<span class="flex items-center gap-1.5 font-medium text-destructive">
 						<CircleAlertIcon class="size-3.5 shrink-0" aria-hidden="true" />
-						<span class="truncate">읽지 못했습니다</span>
+						<span class="truncate">덱을 불러오지 못했습니다.</span>
 					</span>
 				</Table.Cell>
 				<Table.Cell class="{CELL} truncate font-mono text-2xs text-muted-foreground" title={deck.id}>{deck.id}</Table.Cell>

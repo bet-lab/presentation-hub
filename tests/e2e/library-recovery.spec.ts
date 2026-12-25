@@ -88,7 +88,7 @@ for (const how of ['되돌리고 다시 읽으면', '밖에서 커밋하면 저�
 		await expect(alert).toContainText('외부 변경', { timeout: 20_000 });
 		await expect(memo(page)).toBeDisabled();
 		await expect(button(judgment(page), '다시 시도')).toHaveCount(0);
-		const reread = button(judgment(page), '다시 읽기');
+		const reread = button(judgment(page), '다시 불러오기');
 		await expect(reread).toBeEnabled();
 		if (how.startsWith('되돌리고')) {
 			await writeFile(file, original);
@@ -135,8 +135,8 @@ test('반영으로 사라진 항목과 진술의 초안을 복사하고 버릴 �
 	await page.setViewportSize({ width: 390, height: 844 });
 	await page.goto(hub.url + address + '&tag=' + encodeURIComponent('이미지'));
 	const guess = page.getByRole('article', { name: /차트에서 먼저/ });
-	await expect(button(guess, '고쳐 쓰기')).toBeEnabled();
-	await button(guess, '고쳐 쓰기').press('Enter');
+	await expect(button(guess, '수정')).toBeEnabled();
+	await button(guess, '수정').press('Enter');
 	await guess.getByRole('textbox').fill('남길 취향 문장');
 	await memo(page).fill('지우기 전의 메모');
 	await memo(page).scrollIntoViewIfNeeded();
@@ -171,7 +171,7 @@ test('같은 화면 안에서는 묻지 않고 다른 화면으로 이동할 때
 	});
 	await page.goto(hub.url + address);
 	await memo(page).fill('떠나기 전의 메모');
-	await button(page, '크게 보기 닫기').press('Enter');
+	await button(page, '닫기').press('Enter');
 	await tile(page, SITE).press('Enter');
 	expect(messages).toEqual([]);
 	const link = page.getByRole('link', { name: '덱', exact: true }).first();

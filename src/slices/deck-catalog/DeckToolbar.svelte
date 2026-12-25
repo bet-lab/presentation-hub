@@ -47,8 +47,8 @@
 <Toolbar bind:element data-testid="deck-toolbar">
 	<SearchField
 		value={query.text}
-		label="덱 거르기"
-		placeholder="제목이나 id 로 거르기"
+		label="덱 검색"
+		placeholder="제목이나 id로 검색"
 		disabled={!onquery}
 		oninput={(event) => onquery?.(event.currentTarget.value)}
 	/>
@@ -56,7 +56,7 @@
 		{#if count !== null}
 			<p class="text-2xs text-muted-foreground tabular-nums max-sm:sr-only" data-testid="deck-count">{count}</p>
 		{/if}
-		<ToggleGroup.Root type="single" variant="outline" aria-label="목록의 꼴" disabled={!onform} bind:value={() => form.name, pick}>
+		<ToggleGroup.Root type="single" variant="outline" aria-label="보기 방식" disabled={!onform} bind:value={() => form.name, pick}>
 			{#each FORMS as item (item.form.name)}
 				<Tooltip.Root>
 					<Tooltip.Trigger>

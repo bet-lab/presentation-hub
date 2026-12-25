@@ -130,7 +130,7 @@ test('390px 폭에서 가로로 넘치지 않고 사이드바가 시트로 바�
 				const panel = page.getByRole('complementary', { name: TITLE });
 				await expect(panel).toBeFocused();
 				await expectNoHorizontalOverflow(page);
-				await button(panel, '크게 보기 닫기').click();
+				await button(panel, '닫기').click();
 				await expect(tile(page, DECK)).toBeFocused();
 			} else if (path === '/decks/demo/edit') {
 				await firstEditorScene(page);
@@ -206,13 +206,13 @@ test('키보드만으로 사이드바 → 페이지 → 동작 → 대화창 열
 		await expect(page).toHaveURL(/\/decks$/);
 		await expect(page.locator('[data-deck-picture="demo"] [data-picture]')).toHaveAttribute('data-picture', 'drawn', { timeout: 45_000 });
 
-		const filter = page.getByRole('searchbox', { name: '덱 거르기' });
+		const filter = page.getByRole('searchbox', { name: '덱 검색' });
 		await tabTo(page, filter);
 		await page.keyboard.type('무늬');
 		await expect(page).toHaveURL(/\/decks\?q=/);
 		await expect(page.getByTestId('deck-count')).toHaveText('2개 가운데 1개');
 
-		const form = (name: string): Locator => page.getByRole('group', { name: '목록의 꼴' }).getByRole('radio', { name });
+		const form = (name: string): Locator => page.getByRole('group', { name: '보기 방식' }).getByRole('radio', { name });
 		await page.keyboard.press(tabKey(page));
 		await expect(form('카드로 보기')).toBeFocused();
 		await page.keyboard.press('ArrowRight');

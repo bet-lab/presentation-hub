@@ -306,7 +306,7 @@ test('실패한 그림은 새 세대에서 한 번만 다시 받고 같은 세�
 	data = { ...list('c', deck('demo', 'failed')), generation: 'two' };
 	await notify(page, 'c');
 	await expect(page.locator('[data-bake="failed"]')).toBeVisible();
-	await expect(picture).toHaveText('그리지 못했습니다');
+	await expect(picture).toHaveText('미리보기를 만들지 못했습니다.');
 	expect(calls).toBe(2);
 	data = { ...list('d', deck('demo', 'ready')), generation: 'three' };
 	await notify(page, 'd');

@@ -8,7 +8,7 @@ import { themeCss } from '../helpers/theme.ts';
 
 // 빌드를 붙잡은 채 문서 끝, 수화, 페이지 이동과 오류 처리를 확인한다. 푼 뒤에는 실제 세대와 첫 그림을 기다린다.
 const stateOf = (page: Page) => page.getByText('덱 목록을 불러오는 중입니다.', { exact: true });
-const filter = (page: Page) => page.getByRole('searchbox', { name: '덱 거르기' });
+const filter = (page: Page) => page.getByRole('searchbox', { name: '덱 검색' });
 const first = (page: Page) => page.locator('[data-deck-id="demo"] [data-picture="drawn"]');
 
 test('첫 덱 문서를 닫은 뒤 실제 세대를 한 번 받고, 열어 둔 주소와 테마, 팔레트와 그림을 함께 갱신한다', async ({ page, context }) => {

@@ -21,11 +21,11 @@
 		{/if}
 	</div>
 	{#if !usage}
-		<p class="text-muted-foreground">사용처를 읽지 못했습니다.</p>
+		<p class="text-muted-foreground">사용처를 불러오지 못했습니다.</p>
 	{:else}
 		{#if usage.issues.length}
 			<details>
-				<summary class="cursor-pointer font-medium">일부 테마 정보를 읽지 못했습니다. 오류 {usage.issues.length}건</summary>
+				<summary class="cursor-pointer font-medium">일부 테마 정보를 불러오지 못했습니다. 오류 {usage.issues.length}건</summary>
 				<ul class="space-y-1 py-1 text-muted-foreground">
 					{#each usage.issues as issue, index (index)}
 						<li>{issue.file}{issue.path ? '#' + issue.path : ''} · {issue.message}</li>

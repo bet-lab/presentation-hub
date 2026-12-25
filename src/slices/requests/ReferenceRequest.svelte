@@ -107,14 +107,14 @@
 	{/if}
 	{#if draft.error || snapshot.error || snapshot.disconnected}
 		<p role="alert">{draft.error || snapshot.error || '요청 알림에 다시 연결하고 있습니다.'}
-			{#if snapshot.error}<Button variant="outline" onclick={() => client.refresh()}>요청 다시 읽기</Button>{/if}
+			{#if snapshot.error}<Button variant="outline" onclick={() => client.refresh()}>요청 다시 불러오기</Button>{/if}
 		</p>
 	{/if}
 	{#if problem}
 		<p role="alert">{problem} <Button variant="outline" onclick={() => retry++}>요청 다시 확인</Button></p>
 	{/if}
 	{#if draft.saved && snapshot.error}
-		<p role="status">요청을 남겼습니다. 목록을 다시 읽으면 확인할 수 있습니다.</p>
+		<p role="status">요청을 남겼습니다. 목록을 다시 불러오면 확인할 수 있습니다.</p>
 	{/if}
 	<div aria-live="polite" class="divide-y divide-border">
 		{#each rows as row (row.id)}

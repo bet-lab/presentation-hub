@@ -18,8 +18,8 @@ const GUIDE = 'https://github.com/bet-lab/presentation-hub/blob/main/skills/auth
 
 const card = (page: Page, id: string): Locator => page.locator(`[data-testid="deck-card"][data-deck-id="${id}"]`);
 const row = (page: Page, id: string): Locator => page.locator(`[data-testid="deck-row"][data-deck-id="${id}"]`);
-const filter = (page: Page): Locator => page.getByRole('searchbox', { name: '덱 거르기' });
-const formGroup = (page: Page): Locator => page.getByRole('group', { name: '목록의 꼴' });
+const filter = (page: Page): Locator => page.getByRole('searchbox', { name: '덱 검색' });
+const formGroup = (page: Page): Locator => page.getByRole('group', { name: '보기 방식' });
 const formItem = (page: Page, name: '카드로 보기' | '표로 보기'): Locator => formGroup(page).getByRole('radio', { name });
 const toast = (page: Page): Locator => page.locator('[data-sonner-toast]');
 const picture = (page: Page, id: string): Locator => page.locator(`[data-deck-picture="${id}"]`);
@@ -341,12 +341,12 @@ test('첫 목록을 받는 동안 빌드 알림이 와도 늦으면 뼈대가 �
 	await expect(skeleton).toHaveCount(0);
 });
 
-test('거르개에 맞는 덱이 없으면 그렇게 적는다', async ({ page }) => {
+test('검색 결과가 없으면 그렇게 적는다', async ({ page }) => {
 	await openDecks(page, '/decks', 'demo');
 	// 예제 내용의 덱은 demo 와 pages 둘이다
 	await expect(page.getByTestId('deck-count')).toHaveText('덱 2개');
 	await filter(page).fill('없는 덱');
-	await expect(page.getByTestId('deck-list-no-match')).toHaveText('거르개에 맞는 덱이 없습니다.');
+	await expect(page.getByTestId('deck-list-no-match')).toHaveText('검색 결과가 없습니다.');
 	await expect(page.getByTestId('deck-count')).toHaveText('2개 가운데 0개');
 	await expect(card(page, 'demo')).toHaveCount(0);
 	// 조작부 줄은 그대로다
@@ -442,7 +442,7 @@ test.describe('덱이 여럿인 목록', () => {
 	test('읽지 못한 덱은 그 카드(표에서는 그 줄)만 오류로 보이고 나머지는 보인다', async ({ page }) => {
 		await openDecks(page, `${site.hub.url}/decks`, 'demo');
 		const broken = card(page, 'broken-deck');
-		await expect(broken).toContainText('읽지 못했습니다');
+		await expect(broken).toContainText('덱을 불러오지 못했습니다.');
 		await expect(broken).toContainText('broken-deck');
 		await expect(broken.getByTestId('deck-issue')).toContainText('deck-shape');
 		await expect(broken.getByRole('link')).toHaveCount(0);
@@ -457,7 +457,7 @@ test.describe('덱이 여럿인 목록', () => {
 			['warned-deck', '경고가 붙은 덱']
 		]) {
 			await expect(card(page, id).getByRole('link', { name: title, exact: true })).toBeVisible();
-			await expect(card(page, id)).not.toContainText('읽지 못했습니다');
+			await expect(card(page, id)).not.toContainText('덱을 불러오지 못했습니다.');
 		}
 		await expect(card(page, 'quarterly-review')).toContainText('구간 0개');
 		// 경고가 있는 덱은 경고 수와 규칙 이름, 글을 보인다
@@ -468,12 +468,12 @@ test.describe('덱이 여럿인 목록', () => {
 
 		await formItem(page, '표로 보기').click();
 		const brokenRow = row(page, 'broken-deck');
-		await expect(brokenRow).toContainText('읽지 못했습니다');
+		await expect(brokenRow).toContainText('덱을 불러오지 못했습니다.');
 		await expect(brokenRow.getByTestId('deck-issue')).toContainText('deck-shape');
 		await expect(brokenRow.getByRole('link')).toHaveCount(0);
 		await expect(row(page, 'demo').getByRole('link', { name: DEMO_TITLE, exact: true })).toBeVisible();
 		await expect(row(page, 'warned-deck').getByTestId('deck-warning-count')).toHaveText('경고 1');
-		await expect(row(page, 'quarterly-review')).not.toContainText('읽지 못했습니다');
+		await expect(row(page, 'quarterly-review')).not.toContainText('덱을 불러오지 못했습니다.');
 	});
 
 	test('덱 카드가 첫 정지 자리의 PNG 를 무대 틀에 맞게 보인다', async ({ page }) => {
@@ -612,7 +612,7 @@ test.describe('스크롤이 필요한 긴 목록', () => {
 		await openDecks(page, `${site.hub.url}/decks`, 'deck-01');
 		const failed = pictureState(page, 'deck-02');
 		await expect(failed).toHaveAttribute('data-picture', 'failed', { timeout: WAIT });
-		await expect(failed).toHaveText('그리지 못했습니다');
+		await expect(failed).toHaveText('미리보기를 만들지 못했습니다.');
 		// 읽지 못한 덱의 카드처럼 아이콘과 글이 함께 선다
 		await expect(failed.locator('svg')).toHaveCount(1);
 		await expect(failed.locator('svg')).toBeVisible();
@@ -620,7 +620,7 @@ test.describe('스크롤이 필요한 긴 목록', () => {
 			await expect(pictureState(page, id)).toHaveAttribute('data-picture', 'drawn', { timeout: WAIT });
 		}
 		// 그 카드에서만 알린다. 알림 띄우기나 다른 카드의 글은 없다
-		await expect(page.getByText('그리지 못했습니다')).toHaveCount(1);
+		await expect(page.getByText('미리보기를 만들지 못했습니다.')).toHaveCount(1);
 		await expect(toast(page)).toHaveCount(0);
 		// 못 그린 카드도 발표 링크는 그대로다
 		await expectDeckLinks(card(page, 'deck-02'), 'deck-02');
@@ -714,7 +714,7 @@ test.describe('제목이 빈 덱', () => {
 		await openDecks(page, `${site.hub.url}/decks`, 'demo');
 		// 덱 검사가 제목을 거절하므로, 격자와 표 어디에도 높이가 0 이거나 이름이 없는 발표 링크가 생기지 않는다
 		const unreadable = async (item: Locator, id: string): Promise<void> => {
-			await expect(item, id).toContainText('읽지 못했습니다');
+			await expect(item, id).toContainText('덱을 불러오지 못했습니다.');
 			await expect(item, id).toContainText(id);
 			await expect(item.getByTestId('deck-issue'), id).toContainText('deck-shape');
 			await expect(item.getByRole('link'), id).toHaveCount(0);

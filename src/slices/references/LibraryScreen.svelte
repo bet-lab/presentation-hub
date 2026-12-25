@@ -185,7 +185,7 @@
 {#snippet statements()}
 	{#if data?.statements.length}
 		<section aria-labelledby="library-statements" class="space-y-2">
-			<h2 id="library-statements" class="text-sm font-semibold">취향 진술</h2>
+			<h2 id="library-statements" class="text-sm font-semibold">취향 메모</h2>
 			<div class="divide-y divide-border border border-border">
 				{#each data.statements as item (item.id)}
 					{@const editor = session.statements.get(item.id)}
@@ -267,7 +267,7 @@
 							<p class="text-muted-foreground">{[kinds[item.kind], ...item.tags].join(' · ')}</p>
 							<h2 id="library-detail-title" class="text-base font-semibold">{item.title}</h2>
 						</div>
-						<Button variant="ghost" size="icon" aria-label="크게 보기 닫기" onclick={close}><XIcon /></Button>
+						<Button variant="ghost" size="icon" aria-label="닫기" onclick={close}><XIcon /></Button>
 					</div>
 					<div class="flex flex-wrap items-center justify-between gap-2 border-y border-border py-2">
 						<span class="text-muted-foreground">{selectedIndex >= 0 ? `항목 ${selectedIndex + 1} / ${visible.length}` : '선택한 항목'}</span>

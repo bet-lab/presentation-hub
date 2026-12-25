@@ -41,7 +41,7 @@ test('키보드만으로 빈 목록에서 애셋 요청을 작성·취소·저�
 	test.setTimeout(180_000);
 	const { url } = await library.start();
 	await page.goto(url + '/requests');
-	await expect(page.getByText('열린 요청이 없습니다.')).toBeVisible(OPEN);
+	await expect(page.getByText('아직 요청이 없습니다.')).toBeVisible(OPEN);
 	await tabTo(page, page.getByRole('link', { name: '애셋', exact: true }));
 	await page.keyboard.press('Enter');
 	await expect(page).toHaveURL(url + '/assets');

@@ -37,7 +37,7 @@ const liveItem = (page: Page): Locator => menu(page).getByTestId('workspace-menu
 const workspaceItem = (page: Page, name: string): Locator => menu(page).locator(`[data-testid="workspace-menu-item"][data-workspace-name="${name}"]`);
 
 /** 감시가 멈췄다는 알림의 문장 */
-const STOPPED = '파일을 고쳐도 이 화면이 따라오지 않습니다. 다시 읽으면 다시 따라옵니다.';
+const STOPPED = '파일 변경이 이 화면에 자동으로 반영되지 않습니다. 화면을 새로고침하세요.';
 const stoppedNotice = (page: Page): Locator => page.locator('[data-sonner-toast]').filter({ hasText: STOPPED });
 
 /** 머리줄의 작업 공간 메뉴를 열고, 열 때 받은 목록의 응답을 기다린다 */
@@ -1063,7 +1063,7 @@ test.describe('감시 한도', () => {
 			await expect.poll(() => eventSources(first)).toEqual([{ path: '/w/one/events', state: 2 }]);
 			expect((await rawGet(crowd.hub.url, '/w/one/events')).status).toBe(204);
 			await expect(stoppedNotice(first)).toBeVisible();
-			await expect(stoppedNotice(first).getByRole('button', { name: '다시 읽기' })).toBeVisible();
+			await expect(stoppedNotice(first).getByRole('button', { name: '새로고침' })).toBeVisible();
 			// 나머지 넷의 구독은 열려 있고 알림이 없다
 			for (const [i, page] of pages.slice(1).entries()) {
 				const name = NAMES[i + 1];
@@ -1138,7 +1138,7 @@ test.describe('감시 한도', () => {
 		}
 	});
 
-	test('감시가 멈춘 알림의 다시 읽기를 누르면 화면을 다시 읽어 알림이 걷히고 구독이 다시 붙는다', async ({ browser }) => {
+	test('감시가 멈춘 알림의 새로고침을 누르면 화면을 다시 읽어 알림이 걷히고 구독이 다시 붙는다', async ({ browser }) => {
 		test.setTimeout(120_000);
 		const contexts: BrowserContext[] = [];
 		try {
@@ -1150,7 +1150,7 @@ test.describe('감시 한도', () => {
 			await expect(stoppedNotice(page)).toBeVisible();
 
 			const reloaded = page.waitForEvent('load');
-			await stoppedNotice(page).getByRole('button', { name: '다시 읽기' }).click();
+			await stoppedNotice(page).getByRole('button', { name: '새로고침' }).click();
 			await reloaded;
 			// 문서를 다시 읽었다. 서버가 그 작업 공간을 다시 열어 새 구독이 열린다
 			expect(await page.evaluate(() => Reflect.get(window, '__sameDocument'))).toBeUndefined();

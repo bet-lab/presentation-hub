@@ -94,7 +94,7 @@
 				<div class="border-b p-pane">
 					<div class="flex aspect-video flex-col items-center justify-center gap-1.5 text-destructive">
 						<CircleAlertIcon class="size-4" aria-hidden="true" />
-						<p class="font-medium">읽지 못했습니다</p>
+						<p class="font-medium">덱을 불러오지 못했습니다.</p>
 					</div>
 				</div>
 				<div class="flex min-w-0 flex-col gap-1 px-pane py-2">

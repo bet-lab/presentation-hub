@@ -37,7 +37,7 @@ export async function readOnly(page: Page) {
 	await expect(mark.getByRole('textbox', { name: '메모' })).toBeDisabled();
 	for (const label of ['즐겨찾기', '좋아요', '싫어요', '판정 저장']) await expect(button(mark, label)).toBeDisabled();
 	const guess = page.getByRole('article', { name: /차트에서 먼저/ });
-	for (const label of ['확인', '거절', '고쳐 쓰기']) await expect(button(guess, label)).toBeDisabled();
+	for (const label of ['확인', '거절', '수정']) await expect(button(guess, label)).toBeDisabled();
 }
 
 /** 실물 클립보드는 기기 전체가 공유한다. 브라우저가 운영체제에 넘기는 문자열만 문서 안에서 받는다. */

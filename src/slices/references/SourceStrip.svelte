@@ -56,7 +56,7 @@
 					<span class="short text-2xs" class:text-only={!image}>{item.kind === 'deck' && ref.piece ? tilePiece(item, ref.piece) : kinds[item.kind]}</span>
 				</button>
 			{:else if directory}
-				<span>출처를 읽지 못했습니다.</span>
+				<span>출처를 불러오지 못했습니다.</span>
 			{/if}
 		{/each}
 	</div>

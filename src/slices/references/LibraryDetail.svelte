@@ -50,7 +50,7 @@
 		{#key video}<Recording src={video} poster={scene ?? picture} title={item.title} />{/key}
 	{:else}
 		<LibraryPicture src={overlayUrl ?? (still ? undefined : scene)} fallback={overlayUrl ? undefined : picture}
-			alt={sheet ? `${item.title} ${page}쪽${overlayUrl ? ' 확인 그림' : ''}` : item.title} contain />
+			alt={sheet ? `${item.title} ${page}쪽${overlayUrl ? ' 측정 위치 표시' : ''}` : item.title} contain />
 	{/if}
 	{#if video && images.length}
 		<ToggleButton pressed={still} onclick={() => still = !still}>캡처 보기</ToggleButton>
@@ -80,7 +80,7 @@
 		{#if writable !== undefined && item.kind === 'asset'}
 			<Button variant="outline" href={assets + '?item=' + item.id}>애셋에서 보기</Button>
 		{:else if writable !== undefined && original(item) && choices(item).available.length}
-			<Button data-extract disabled={!writable} href={writable ? assets + '?from=' + item.id + selection : undefined}>애셋 뽑기</Button>
+			<Button data-extract disabled={!writable} href={writable ? assets + '?from=' + item.id + selection : undefined}>애셋으로 저장</Button>
 		{/if}
 		<Button variant="outline" onclick={() => copy({ item: item.id })}>항목 참조 복사</Button>
 		{#if sheet}

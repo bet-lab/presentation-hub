@@ -33,10 +33,10 @@
 </script>
 
 <article class="min-w-0 space-y-2 p-3" aria-label={item.text}>
-	<p class="text-muted-foreground">{item.basis === 'said' ? '직접 말한 취향' : '짐작한 취향'} · {labels[decision]}</p>
+	<p class="text-muted-foreground">{item.basis === 'said' ? '직접 말한 취향' : '추정한 취향'} · {labels[decision]}</p>
 	{#if draft && 'text' in draft}
 		<label class="grid gap-1">
-			진술
+			취향 메모
 			<Textarea bind:ref={field} rows={2} value={draft.text} disabled={!editable}
 				oninput={(event) => change({ text: event.currentTarget.value })} />
 		</label>
@@ -50,7 +50,7 @@
 				onclick={() => decide('confirmed')}>확인</ToggleButton>
 			<ToggleButton disabled={!editable || locked || decision === 'rejected'} pressed={decision === 'rejected'}
 				onclick={() => decide('rejected')}>거절</ToggleButton>
-			<Button bind:ref={editButton} variant="ghost" class="[@media(hover:none)]:min-h-11" disabled={!editable || locked} onclick={() => edit(true)}>고쳐 쓰기</Button>
+			<Button bind:ref={editButton} variant="ghost" class="[@media(hover:none)]:min-h-11" disabled={!editable || locked} onclick={() => edit(true)}>수정</Button>
 		</div>
 	{/if}
 	{@render children()}

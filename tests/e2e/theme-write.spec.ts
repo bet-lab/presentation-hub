@@ -222,7 +222,7 @@ test('204 뒤에 파일과 목록을 읽지 못하면 쓰기는 잠그고 한 �
 	const response = page.waitForResponse((r) => r.url() === hub.url + api && r.request().method() === 'PUT');
 	await save(page).click();
 	expect((await response).status()).toBe(204);
-	const refresh = button(review(page), '다시 읽기');
+	const refresh = button(review(page), '다시 불러오기');
 	const banner = page.getByRole('alert').filter({ hasText: '테마 목록을 불러오지 못했습니다.' });
 	await expect(refresh).toBeEnabled();
 	await expect(banner).toHaveCount(1, { timeout: WAIT });
@@ -401,10 +401,10 @@ test('외부 변경으로 막힌 저장은 풀린 뒤 새로고침 없이 이어
 	await save(page).click();
 	const alert = review(page).getByRole('alert');
 	await expect(alert).toContainText('외부 변경', { timeout: WAIT });
-	await expect(button(alert, '다시 읽기')).toBeEnabled();
+	await expect(button(alert, '다시 불러오기')).toBeEnabled();
 	await expect(button(alert, '다시 시도')).toHaveCount(0);
 	await expect(note(page)).not.toBeEditable();
-	await button(alert, '다시 읽기').click();
+	await button(alert, '다시 불러오기').click();
 	await expect(note(page)).not.toBeEditable();
 	await writeFile(outside, original);
 	await expect(note(page)).toBeEditable({ timeout: WAIT });

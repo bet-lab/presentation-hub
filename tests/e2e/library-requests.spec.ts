@@ -90,9 +90,9 @@ test('같은 참고의 쪽·조각·항목 전체를 구별하고 판정과 진�
 	const memo = mark.getByRole('textbox', { name: '메모' });
 	await memo.fill('그림 크기는 충분하다.');
 	await button(mark, '좋아요').click();
-	const guess = page.getByRole('article').filter({ hasText: '짐작한 취향' });
-	await button(guess, '고쳐 쓰기').click();
-	const statement = guess.getByRole('textbox', { name: '진술' });
+	const guess = page.getByRole('article').filter({ hasText: '추정한 취향' });
+	await button(guess, '수정').click();
+	const statement = guess.getByRole('textbox', { name: '취향 메모' });
 	await statement.fill('먼저 읽을 계열을 제목에 쓴다.');
 	const ids: string[] = [];
 	for (const [piece, copy, text] of [
@@ -252,7 +252,7 @@ test('실험과 라이브를 함께 열어도 저장이 섞이지 않고 파일 
 	await expect(field(page)).toHaveValue(draft);
 	await expect(field(page)).not.toBeEditable();
 	await expect(button(page, '요청 남기기')).toBeDisabled();
-	await expect(button(page, '요청 다시 읽기')).toBeVisible();
+	await expect(button(page, '요청 다시 불러오기')).toBeVisible();
 	await page.reload();
 	await expect(saved.row).toContainText(text, { timeout: WAIT });
 	await expect(button(page, make)).toBeDisabled();

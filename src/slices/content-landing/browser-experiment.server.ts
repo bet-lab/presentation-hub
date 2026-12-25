@@ -41,7 +41,7 @@ type Service = {
 const disabled = () => refused(403, '읽기 전용입니다.');
 const blocked = () => refused(409, '라이브의 외부 변경이나 중단 기록을 먼저 확인하세요.');
 const unknown = () => refused(503, '처리 결과를 확인할 수 없습니다. 다시 실행하기 전에 현재 상태를 확인하세요.');
-const unavailable = () => refused(503, '실험 상태를 읽지 못했습니다. 잠시 후 다시 확인하세요.');
+const unavailable = () => refused(503, '실험 상태를 불러오지 못했습니다. 잠시 후 다시 확인하세요.');
 const reply = (body: object, tag?: string) => Response.json(body, { headers: responseHeaders(tag) });
 const tagOf = (...parts: unknown[]) => fileTag(Buffer.from(JSON.stringify(parts)));
 

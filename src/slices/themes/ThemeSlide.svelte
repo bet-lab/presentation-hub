@@ -18,7 +18,7 @@
 
 {#if outcome === 'failed'}
 	<div data-stop={index} class="grid place-content-center gap-1 bg-canvas text-center text-xs ring-1 ring-stage-line" style:aspect-ratio={ratio}>
-		<p>그리지 못했습니다.</p>
+		<p>미리보기를 만들지 못했습니다.</p>
 		<button type="button" class="underline" aria-label={name + ' 다시 시도'} onclick={retry}>다시 시도</button>
 	</div>
 {:else}

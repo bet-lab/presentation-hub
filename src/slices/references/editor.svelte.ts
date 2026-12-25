@@ -78,7 +78,7 @@ export function createEditor<T, P>(port: FilePort<T, P>) {
 			accepted = null;
 			saved = false;
 			remote = next;
-			failure = '저장 뒤 다시 읽은 값이 달라졌습니다.';
+			failure = '저장한 뒤 확인한 값이 다릅니다.';
 			return;
 		}
 		if (accepted || draft === null) {
@@ -116,12 +116,12 @@ export function createEditor<T, P>(port: FilePort<T, P>) {
 			const tag = readTag(response.headers.get('etag'));
 			const value = response.ok && tag ? parse(raw) : null;
 			if (!tag || !value) {
-				readError = errorMessage(raw, '파일과 판 정보를 다시 읽지 못했습니다.');
+				readError = errorMessage(raw, '파일과 버전 정보를 다시 불러오지 못했습니다.');
 				return;
 			}
 			apply(value, tag);
 		} catch {
-			if (mine === sequence && !signal.aborted) readError = '파일을 다시 읽지 못했습니다.';
+			if (mine === sequence && !signal.aborted) readError = '파일을 다시 불러오지 못했습니다.';
 		} finally {
 			// 저장 직후 알림으로 다시 읽었다면 그 응답까지 기다린다.
 			if (mine === sequence) verifying = false;

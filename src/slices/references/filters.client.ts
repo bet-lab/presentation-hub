@@ -32,5 +32,5 @@ export function matches(item: LibraryItemJson, filters: Filters) {
 /** 조건으로 숨겨진 항목과 아직 수집하지 않은 종류를 구별한다. */
 export function emptyText(items: LibraryItemJson[], filters: Filters) {
 	if (items.some((item) => !filters.tab || item.kind === filters.tab)) return '조건에 맞는 참고가 없습니다.';
-	return instructions.get(filters.tab) ?? '아직 모은 참고가 없습니다. 작업 사본에서 pnpm --dir <허브> ref:site <주소>로 시작하세요.';
+	return instructions.get(filters.tab) ?? '아직 모은 참고가 없습니다. 에이전트에게 참고할 사이트 주소를 주고 추가해 달라고 하세요.';
 }

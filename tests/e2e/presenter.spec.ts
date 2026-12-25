@@ -523,7 +523,7 @@ test.describe('발표자 보기', () => {
 			expect(focused?.outline, `${focused?.name} 의 초점 테두리`).not.toBe('none');
 			names.push(focused?.name ?? '');
 		}
-		expect(names.slice(0, 4)).toEqual(['다시 재기', '이전', '다음', '전체 보기']);
+		expect(names.slice(0, 4)).toEqual(['타이머 초기화', '이전', '다음', '전체 보기']);
 		expect(names.slice(4).map((n) => /^자리 (\d+),/.exec(n)?.[1])).toEqual(Array.from({ length: STOPS }, (_, i) => String(i + 1)));
 		// 마지막 자리 단추에 초점이 있다. 여섯째 자리 단추로 돌아가 Enter 로 누른다
 		await presenter.locator('.ph-presenter-stop[data-at="5"]').focus();

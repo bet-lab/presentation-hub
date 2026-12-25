@@ -27,7 +27,7 @@ export function syncExplanation(report: SyncReport | null | undefined): string {
 			if (report.problem === 'ahead' || report.problem === 'changed') return '동기화 중 원격에 새 변경이 생겼습니다. 다음 시도에서 다시 가져옵니다.';
 			return '이 기기의 커밋을 저장했습니다. Git 원격에 올리지 못했습니다.';
 		default:
-			return '동기화를 마치지 못했습니다.';
+			return '동기화하지 못했습니다. 다시 시도해도 같으면 허브 서버 로그를 확인하세요.';
 	}
 }
 

@@ -16,7 +16,7 @@ const WAIT = 60_000;
 /** 처음과 같은 파일의 메모에 초점이 남는지도 본다. */
 const memo = (page: Page) => judgment(page).getByRole('textbox', { name: '메모' });
 /** 고쳐 쓰면 진술의 이름도 달라진다. 근거의 종류는 바뀌지 않는다. */
-const guess = (page: Page) => page.getByRole('article').filter({ hasText: '짐작한 취향' });
+const guess = (page: Page) => page.getByRole('article').filter({ hasText: '추정한 취향' });
 /** 관리 주체가 다른 사본을 섞지 않도록 매번 이 폴더에서 직접 읽는다. */
 const head = async (root: string) => (await gitIn(root)('rev-parse', 'HEAD')).trim();
 
@@ -150,8 +150,8 @@ test('짐작을 확인·거절·고쳐 쓰면 각각 한 판만 저장하며 새
 		await expect(button(guess(other), label)).toHaveAttribute('aria-pressed', 'true');
 		await other.close();
 	}
-	await button(row, '고쳐 쓰기').click();
-	const field = row.getByRole('textbox', { name: '진술' });
+	await button(row, '수정').click();
+	const field = row.getByRole('textbox', { name: '취향 메모' });
 	await expect(field).toBeFocused();
 	const text = '먼저 읽을 계열의 이름을 제목에 쓴다.';
 	await field.fill(text);
@@ -363,7 +363,7 @@ test('서버가 복구 기록 때문에 503을 보내면 항목별 초안을 그
 	await expect(memo(page)).toHaveValue('덱의 초안');
 	await expect(button(judgment(page), '판정 저장')).toBeDisabled();
 	await unlink(journal);
-	await button(judgment(page), '다시 읽기').click();
+	await button(judgment(page), '다시 불러오기').click();
 	await expect(button(judgment(page), '판정 저장')).toBeEnabled({ timeout: WAIT });
 	await expect(banner).toHaveCount(0);
 	await expect(memo(page)).toHaveValue('덱의 초안');

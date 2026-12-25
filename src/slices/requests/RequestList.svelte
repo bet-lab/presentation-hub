@@ -145,7 +145,8 @@
 	{:else if !view.count}
 		{#if !listing.error}
 			<p class="rounded-md border px-4 py-5 text-sm text-muted-foreground">
-				{!listing.requests.length || (!view.q && ['active','open'].includes(view.filter)) ? '열린 요청이 없습니다.' : '조건에 맞는 요청이 없습니다.'}
+				{view.q || !['active', 'open', 'all'].includes(view.filter) ? '조건에 맞는 요청이 없습니다.'
+					: view.filter === 'all' ? '아직 요청이 없습니다.' : '열린 요청이 없습니다.'}
 			</p>
 		{/if}
 	{:else}

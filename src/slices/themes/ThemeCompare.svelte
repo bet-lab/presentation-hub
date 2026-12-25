@@ -335,9 +335,9 @@
 		{#snippet end()}
 			{@render paging()}
 			{#if large}
-				<Button variant="outline" id="close-stage" onclick={close}><X />크게 보기 닫기</Button>
+				<Button variant="outline" id="close-stage" onclick={close}><X />닫기</Button>
 			{:else}
-				<div role="group" aria-label="견주기 방식" class="flex gap-1">
+				<div role="group" aria-label="비교 방식" class="flex gap-1">
 					<ToggleButton pressed={!pair} onclick={() => update({ view: 'grid', theme: selectedId })}><Grid />격자</ToggleButton>
 					<ToggleButton pressed={pair} onclick={() => update({ view: 'pair', theme: selectedId, other: other?.id ?? null })}><Columns />나란히</ToggleButton>
 				</div>
@@ -352,12 +352,12 @@
 	{#if catalog && themes.every((theme) => theme.id === 'default')}
 		<p>기본 테마만 있습니다. <a class="underline underline-offset-4" href="https://github.com/bet-lab/presentation-hub/blob/main/skills/absorbing-themes/SKILL.md">테마 흡수 방법</a></p>
 	{/if}
-	{#if info?.withoutType}<p class="text-muted-foreground" data-without-type>덱 전체 글자 설정은 빼고 견줍니다.</p>{/if}
+	{#if info?.withoutType}<p class="text-muted-foreground" data-without-type>덱 전체 글자 설정은 비교에 반영하지 않습니다.</p>{/if}
 	<div bind:clientWidth={width} class="min-w-0">
 		{#if !catalog || (!info && !failure)}
 			{#if !session.problem}<p role="status">테마를 준비하고 있습니다.</p>{/if}
 		{:else if !selected}
-			<p>견줄 테마가 없습니다.</p>
+			<p>비교할 테마가 없습니다.</p>
 		{:else}
 			<div class="comparison grid min-w-0 items-start gap-4" class:large>
 				{#if large}

@@ -66,7 +66,7 @@ export function pinBlock(lock: Block | null, save: Saving, offline: boolean, dra
 	// 덱 저장은 잠긴 까닭을 오류로도 알리지만, 풀리면 스스로 이어서 저장한다.
 	const failed = save.error === save.hold ? null : save.error;
 	const conflict = save.conflict !== null || (save.label === '저장 못 함' && !save.error);
-	const message = failed ?? (conflict ? '덱의 바깥 변경을 먼저 확인해 주세요.' : draft);
+	const message = failed ?? (conflict ? '덱의 외부 변경을 먼저 확인해 주세요.' : draft);
 	return message ? { message, waits: false } : lock;
 }
 

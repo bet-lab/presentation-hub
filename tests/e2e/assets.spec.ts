@@ -43,7 +43,7 @@ test('공개 예제의 읽기 전용 목록에서 새로고침과 키보드 복�
 	await expect(panel).toBeVisible();
 	await expect(panel).toContainText('발표 허브에서 직접 만든 공개 자료');
 	await expect(panel).toContainText('같은 매체를 쓴 덱 · pages');
-	await expect(button(page, '참고에서 뽑기')).toBeDisabled();
+	await expect(button(page, '참고에서 가져오기')).toBeDisabled();
 	await expect(button(page, '덱에 쓰기')).toBeDisabled();
 	await page.reload();
 	await expect(panel).toBeVisible();
@@ -74,8 +74,8 @@ test('내용이 비어도 참고를 안내하고, 휴대폰에서 가로로 넘�
 	await page.setViewportSize({ width: 390, height: 844 });
 	await page.goto(hub.url + '/assets');
 	await expect(page.getByText('아직 애셋이 없습니다.')).toBeVisible(READ);
-	await button(page, '참고에서 뽑기').click();
-	await expect(page.getByText(/그림, 영상, 색이나 서체가 있는 참고가 없습니다/)).toBeVisible();
+	await button(page, '참고에서 가져오기').click();
+	await expect(page.getByText(/그림, 영상, 색이나 글꼴이 있는 참고가 없습니다/)).toBeVisible();
 	expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
 	await page.getByRole('link', { name: '참고 보기' }).click();
 	await expect(page).toHaveURL(hub.url + '/library');
@@ -102,7 +102,7 @@ test('외부 변경으로 잠긴 채 연 화면은 변경을 되돌리거나 커
 	test.setTimeout(120_000);
 	const outside = join(library.repo.root, 'decks/pages/deck.json');
 	const original = await readFile(outside, 'utf8');
-	const extract = button(page, '참고에서 뽑기');
+	const extract = button(page, '참고에서 가져오기');
 	const read = readsOf(page, '/api/library');
 	const hub = await library.start();
 	await writeFile(outside, original + '\n');
@@ -132,7 +132,7 @@ test('그림을 뽑아 기존 덱에 넣고 새 탭과 되돌리기 뒤의 저�
 	await other.goto(hub.url + '/assets');
 	await expect(button(other, title)).toBeVisible(READ);
 	await page.goto(hub.url + '/library?item=' + SITE);
-	await page.getByRole('link', { name: '애셋 뽑기' }).click();
+	await page.getByRole('link', { name: '애셋으로 저장' }).click();
 	const width = page.getByRole('spinbutton', { name: '너비 (px)' });
 	await expect(width).toHaveValue('1280', READ);
 	// 끌던 영역만 놓고 폼과 앞의 범위는 그대로 둔다.
@@ -213,7 +213,7 @@ test('작업 공간에서 녹화·PDF·색·서체를 뽑고 라이브와 분리
 	const hub = await library.start();
 	const base = hub.url + '/w/paper';
 	await page.goto(base + '/assets');
-	await button(page, '참고에서 뽑기').click();
+	await button(page, '참고에서 가져오기').click();
 	await page.getByRole('button', { name: /생명 게임의 세대 전환/ }).click();
 	await button(page, '녹화 구간').click();
 	await page.getByRole('spinbutton', { name: '시작 (초)' }).fill('0.5');
@@ -223,7 +223,7 @@ test('작업 공간에서 녹화·PDF·색·서체를 뽑고 라이브와 분리
 	await page.getByRole('combobox', { name: '덱', exact: true }).selectOption('pages');
 	await expect(page.getByRole('link', { name: '덱에 쓰기' })).toHaveAttribute('href', '/w/paper/decks/pages/edit?asset=asset-motion');
 	await page.goto(base + '/library?item=' + DECK + '&piece=page-2');
-	await page.getByRole('link', { name: '애셋 뽑기' }).click();
+	await page.getByRole('link', { name: '애셋으로 저장' }).click();
 	await expect(page.getByRole('combobox', { name: 'PDF 쪽 번호' })).toHaveValue('2', { timeout: 30_000 });
 	const source = await (await page.request.get(hub.url + '/api/w/paper/library/items/' + DECK)).json();
 	const sheet = await save(page, 'sheet', '둘째 쪽');
@@ -236,7 +236,7 @@ test('작업 공간에서 녹화·PDF·색·서체를 뽑고 라이브와 분리
 	expect(palette.detail.value).toEqual(['#0072b2', '#ffffff']);
 	await expect(page.getByRole('link', { name: '덱에 쓰기' })).toHaveCount(0);
 	await page.goto(base + '/assets?from=' + SITE);
-	await button(page, '서체').click();
+	await button(page, '글꼴').click();
 	expect((await save(page, 'face', '표제 서체')).detail.value).toBe('Pretendard');
 	await button(page.getByRole('group', { name: '애셋 종류' }), '색').click();
 	await expect(page.locator('[data-asset]')).toHaveCount(1);
@@ -281,6 +281,6 @@ test('입력 중 다른 탭에서 원본이 바뀌어도 이전 태그로 거절
 	await click;
 	await expect(field).toHaveValue('글자');
 	page.once('dialog', (dialog) => dialog.accept());
-	await button(page, '원본 다시 읽기').click();
+	await button(page, '원본 다시 불러오기').click();
 	await expect(field).toHaveValue('');
 });

@@ -90,7 +90,7 @@ function build(root: HTMLElement, deck: PresenterDeck): Parts {
 	const clock = element(doc, 'time', 'ph-presenter-clock', clockText(0));
 	clock.setAttribute('role', 'timer');
 	clock.setAttribute('aria-label', '지난 시간 0초');
-	const reset = button(doc, 'ph-presenter-reset', '다시 재기');
+	const reset = button(doc, 'ph-presenter-reset', '타이머 초기화');
 	timer.append(clock, reset);
 	bar.append(title, place, timer);
 
@@ -290,7 +290,7 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		let text = STATUS[link];
 		if (cardExpired) text = '이 버전의 화면을 불러올 수 없습니다. 두 창을 다시 열어 주세요.';
 		else if (mismatch) text = '발표 화면과 이 창이 서로 다른 버전입니다. 두 창을 다시 열어 주세요.';
-		else if (link === 'linked' && different) text = '덱이 바뀌었습니다. 발표 화면과 이 창을 다시 열면 새 판을 볼 수 있습니다.';
+		else if (link === 'linked' && different) text = '덱이 바뀌었습니다. 발표 화면과 이 창을 다시 열면 새 버전을 볼 수 있습니다.';
 		if (parts.status.textContent !== text) parts.status.textContent = text;
 	};
 

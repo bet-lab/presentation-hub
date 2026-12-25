@@ -346,11 +346,11 @@ test('장표 한 칸의 일시 실패와 검사에서 빠진 테마가 정상 �
 	await expect(issue).toBeVisible();
 	await expect(issue).toContainText('--color-accent');
 	const failed = cell(page, PAPER, 0);
-	await expect(failed).toContainText('그리지 못했습니다', { timeout: WAIT });
+	await expect(failed).toContainText('미리보기를 만들지 못했습니다.', { timeout: WAIT });
 	await loaded(cell(page, PAPER, 1).locator('img'));
 	await failed.getByRole('button', { name: /다시|재시도/ }).click();
 	await loaded(failed.locator('img'));
-	await expect(failed).not.toContainText('그리지 못했습니다');
+	await expect(failed).not.toContainText('미리보기를 만들지 못했습니다.');
 	await cell(page, PAPER, 1).click();
 	await readyStage(page, PAPER, 1);
 });
