@@ -259,7 +259,8 @@ test('이름과 메모를 적고 지웠다가 되살리며, 쓰는 버전은 지
 	await stripIs(page);
 	await expect(row(page, 'two').locator('[data-take-count]')).toHaveCount(0);
 	const single = await savedDeck(page, () => site.raw('labels'), named);
-	expect(single.segments[0]).toEqual({ ...site.original('labels').segments[0], takes: undefined });
+	// 하나만 남은 버전의 id가 구간의 id와 다르면 그 id를 덱에 적는다
+	expect(single.segments[0]).toEqual({ ...site.original('labels').segments[0], takes: undefined, take: 'now' });
 	await button(page, '되돌리기').click();
 	await stripIs(page, '*now', 'old');
 	await expect(row(page, 'two').locator('[data-take-count]')).toHaveText('버전 2');
