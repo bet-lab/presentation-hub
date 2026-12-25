@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import Clock from '@lucide/svelte/icons/clock';
 	import ImageOff from '@lucide/svelte/icons/image-off';
 	import RotateCw from '@lucide/svelte/icons/rotate-cw';
@@ -25,20 +26,27 @@
 	/** 덱이 막 바뀌었으면 새 주소를 받기 전이라 두 주소가 같을 수 있다. */
 	const layers = $derived([...new Set([shown.url, failed ? '' : src])].filter(Boolean));
 
-	/** 다 받거나 실패하거나 주소가 바뀌면 다음 그림에 자리를 내준다. 떼어 낸 그림의 늦은 응답은 듣지 않는다. */
+	/**
+	 * 다 받거나 실패하거나 주소가 바뀌면 다음 그림에 자리를 내준다. 떼어 낸 그림의 늦은 응답은 듣지 않는다. 어느 look의 그림인지는 청한 때에
+	 * 정해진다. 주소가 같으면 다시 매달지 않아, 장면이 바뀐 뒤에도 옛 그림이 새 look의 그림으로 적히지 않는다.
+	 */
 	function receive(url: string) {
-		return (image: HTMLImageElement) => {
+		return (image: HTMLImageElement) => untrack(() => {
+			const drawn = url === shown.url ? shown.look : look;
 			const leave = watchPicture(image, url);
 			image.onload = () => {
 				leave();
-				shown = { url, look };
+				shown = { url, look: drawn };
 			};
-			image.onerror = () => { failure = url; };
+			image.onerror = () => {
+				leave();
+				failure = url;
+			};
 			return () => {
 				image.onload = image.onerror = null;
 				leave();
 			};
-		};
+		});
 	}
 
 	function reconnect() {

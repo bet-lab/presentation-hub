@@ -31,7 +31,7 @@ export const outline: DeckJson = {
 };
 
 export const format = (deck: DeckJson) => JSON.stringify(deck, null, 2) + '\n';
-export type Site = { url: string; git: ReturnType<typeof gitIn> };
+export type Site = { url: string; root: string; git: ReturnType<typeof gitIn> };
 
 /** 덱을 넣기 전에 그때의 파일로 남긴 커밋이다. 글이 null이면 그 파일을 지운다. */
 type Past = { at: string; title: string; files: Record<string, string | null> };
@@ -85,7 +85,7 @@ export const test = base.extend<{ more: More; site: Site }>({
 				}
 			});
 			try {
-				await use({ url: hub.url, git });
+				await use({ url: hub.url, root, git });
 			} finally {
 				if (test.info().status !== test.info().expectedStatus) await test.info().attach('hub.log', { body: hub.output() });
 				await hub.close();
