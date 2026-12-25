@@ -1,14 +1,15 @@
 import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { link, mkdir, open, readdir, readFile, readlink, realpath, rename, rmdir, stat, symlink, unlink, utimes, writeFile } from 'node:fs/promises';
+import fs, { link, mkdir, open, readdir, readFile, readlink, realpath, rename, rmdir, stat, symlink, unlink, utimes, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { dataDirPath } from '../../src/platform/settings.server.ts';
 import { recoverBakeWork } from '../../src/slices/stage-build/bake-recovery.server.ts';
 import {
-	parseBakeCompletion, restoreBake, withBakeStaging, type BakeComparisonJson, type BakeResultJson, type BakeStoreInput
+	parseBakeCompletion, readPublishedHtml, restoreBake, withBakeStaging, type BakeComparisonJson, type BakeResultJson, type BakeStoreInput
 } from '../../src/slices/stage-build/bake-store.server.ts';
 import { bakeStatus } from '../../src/slices/stage-build/live-publish.server.ts';
 import { tempDir } from '../helpers/build.ts';
@@ -160,6 +161,52 @@ it('출력 실패·부분 작성·해시 불일치·게시 직전 변경이면 �
 	await expectPair('latest', input);
 	await expectPair('last-passed', input);
 	expect((await readdir(deck)).filter((name) => name.startsWith('.'))).toHaveLength(2);
+});
+
+it('구운 HTML은 그 입력으로 게시한 온전한 판에서만 읽고, 폴더와 잠금과 앞 판에 손대지 않는다', async () => {
+	const limit = 1024;
+	expect(await readPublishedHtml(input, limit)).toBeNull();
+	expect(await readdir(tmp.dir)).not.toContain('data');
+	const record = await publish(input, false);
+	const listed = async () => (await readdir(deck, { recursive: true })).sort();
+	const before = await listed();
+	const html = Buffer.from('html-' + input.inputHash);
+	expect(await readPublishedHtml(input, limit)).toEqual({ record, size: html.length, html });
+	expect(await readPublishedHtml(input, html.length)).toMatchObject({ html });
+	expect(await readPublishedHtml(input, html.length - 1)).toEqual({ record, size: html.length, html: null });
+	for (const other of [{ inputHash: hash('b') }, { id: 'pages' }]) {
+		expect(await readPublishedHtml({ ...input, ...other }, limit)).toBeNull();
+	}
+	await expect(readPublishedHtml({ ...input, hubRoot: join(tmp.dir, 'another') }, limit)).rejects.toThrow('다른 허브');
+	expect(await listed()).toEqual(before);
+	await writeFile(join(deck, 'latest/deck.html'), html.toString().replace('html', 'HTML'));
+	expect(await readPublishedHtml(input, limit)).toBeNull();
+});
+
+it('HTML을 읽는 사이 새 판이 게시되어 앞 판이 사라지면 새 판에서 다시 읽는다', async () => {
+	await publish(input);
+	const next = { ...input, inputHash: hash('b') };
+	const pointer = await readlink(join(deck, '.current'));
+	const lstat = fs.lstat;
+	let published = false;
+	fs.lstat = (async (...args: Parameters<typeof lstat>) => {
+		if (!published && String(args[0]) === join(deck, pointer, 'latest', 'completion.json')) {
+			published = true;
+			await publish(next);
+		}
+		return lstat(...args);
+	}) as typeof lstat;
+	syncBuiltinESMExports();
+	try {
+		expect(await readPublishedHtml(next, 1024)).toMatchObject({
+			record: { inputHash: next.inputHash }, html: Buffer.from('html-' + next.inputHash)
+		});
+	} finally {
+		fs.lstat = lstat;
+		syncBuiltinESMExports();
+	}
+	expect(published).toBe(true);
+	expect(await readlink(join(deck, '.current'))).not.toBe(pointer);
 });
 
 it('게시 직전 프로세스가 죽어도 새 프로세스는 최신 링크가 가리키는 완성본만 복원한다', async () => {
