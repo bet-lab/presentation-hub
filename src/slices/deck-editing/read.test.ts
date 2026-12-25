@@ -1,13 +1,13 @@
 // 덱 글 하나를 읽는 일(판 옮기기, 꼴, 장면 칸 검사로 가는 길)을 파일 없이 본다. 파일과 폴더를 읽는 경우는
 // tests/integration/deck-catalog.test.ts 가 본다.
 import { describe, expect, it } from 'vitest';
-import { parseDeck, readDeck, readDeckShape, readSceneMetas } from './deck.wire.ts';
+import { openDeckVersion, parseDeck, readDeck, readDeckShape, readSceneMetas } from './deck.wire.ts';
 import { UpgradeStep, UpgradeSteps } from './deck.model.ts';
 import { formatDeck } from './format.wire.ts';
 import { InvalidValue } from './deck-id.values.ts';
 import { DeckVersion } from './version.values.ts';
 
-const SCENES = readSceneMetas({
+const LIST = {
 	scenes: [
 		{
 			id: 'quote-card',
@@ -22,7 +22,8 @@ const SCENES = readSceneMetas({
 			variantOf: null
 		}
 	]
-});
+};
+const SCENES = readSceneMetas(LIST);
 
 const segment = (over: Record<string, unknown> = {}) => ({
 	id: 'one',
@@ -321,5 +322,38 @@ describe('장면과 판', () => {
 		const ghost = segment({ id: 'ghost', scene: 'pie-chart' });
 		const result = read(deck({ segments: [ghost, segment({ id: 'ghost' })] }));
 		expect(rules(result)).toEqual([['duplicate-segment-id', '/segments/1/id']]);
+	});
+});
+
+describe('지난 판', () => {
+	const open = (value: unknown, id = 'sample') =>
+		openDeckVersion({ id, read: async () => typeof value === 'string' ? value : JSON.stringify(value) }, LIST);
+
+	it('지금의 장면으로 읽을 수 없는 구간을 모두 빼고 그 id를 준다', async () => {
+		const gone = segment({ id: 'gone', props: { text: '옛 칸' } });
+		const { opened, dropped } = await open(deck({
+			segments: [gone, segment(), segment({ id: 'odd', beats: '옛 꼴' }), segment({ id: 7 }), segment({ id: 'two' })]
+		}));
+		// 꼴이 틀린 둘을 뺀 뒤에야 칸이 바뀐 구간을 찾는다.
+		expect(dropped).toEqual(['odd', '', 'gone']);
+		expect(opened).toMatchObject({ ok: true, deck: { segments: [{ id: 'one' }, { id: 'two' }] } });
+		expect(await open(deck({ segments: [gone] }))).toMatchObject({ opened: { ok: true, deck: { segments: [] } }, dropped: ['gone'] });
+	});
+
+	it('판이 낮거나 장면이 없는 구간은 빼지 않는다', async () => {
+		const { opened, dropped } = await open(deck({
+			segments: [segment({ sceneVersion: 1, props: { text: '옛 칸' } }), segment({ id: 'ghost', scene: 'pie-chart' })]
+		}));
+		expect([opened.ok, dropped]).toEqual([true, []]);
+	});
+
+	it('구간 밖의 잘못은 그대로 알리고, 이력에 없는 판과 덱 id가 아닌 주소는 없는 덱으로 답한다', async () => {
+		expect((await open('<<<<<<<')).opened.ok).toBe(false);
+		expect((await open(deck({ v: 99 }))).opened).toMatchObject({ ok: false, errors: [{ rule: 'deck-version-newer' }] });
+		expect((await openDeckVersion({ id: 'sample', read: async () => null }, LIST)).opened)
+			.toMatchObject({ ok: false, errors: [{ rule: 'deck-not-found' }] });
+		const read = async () => { throw new Error('파일을 읽었다'); };
+		expect((await openDeckVersion({ id: '../sample', read }, LIST)).opened)
+			.toMatchObject({ ok: false, errors: [{ rule: 'invalid-deck-id' }] });
 	});
 });

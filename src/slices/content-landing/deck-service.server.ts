@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import { gitBytes, gitText } from '../../platform/git.server.ts';
 import { bindCheckout } from './checkout.server.ts';
 import { readDeckFolder, readMediaFiles } from './committed-files.server.ts';
+import { createDeckHistory } from './deck-history.server.ts';
+import { DECK_ACTIONS } from './deck-history.wire.ts';
 import { prepareDeckMedia } from './deck-media.server.ts';
 import { moveSegments } from './deck-move.server.ts';
 import { createDeckRemoval } from './deck-removal.server.ts';
@@ -80,8 +82,13 @@ function source(text: string, ports: DeckSavePorts) {
 export function createDeckService(access: ResourceAccess, ports?: DeckSavePorts, requests?: RequestPorts) {
 	const uploads = createDeckUploads(access);
 	const removal = ports && createDeckRemoval(access, ports, requests);
-	return async (request: Request, { id, name, media, move }: { id: string; name?: string; media?: true; move?: true }) => {
-		if (!ports || !removal || !validWorkspace(name) || ports.idIssue(id)) return missing();
+	const versions = ports && createDeckHistory(access, ports);
+	return async (
+		request: Request,
+		{ id, name, media, move, history, commit }: { id: string; name?: string; media?: true; move?: true; history?: true; commit?: string }
+	) => {
+		if (!ports || !removal || !versions || !validWorkspace(name) || ports.idIssue(id)) return missing();
+		if (history) return versions(request, id, { name, commit });
 		const path = deckPath(id);
 		if (media) {
 			if (!ports.media) return missing();
@@ -151,7 +158,7 @@ export function createDeckService(access: ResourceAccess, ports?: DeckSavePorts,
 			const target = changes.find((file) => file.path === path);
 			if (target) target.bytes = result.bytes;
 			else changes.push({ path, bytes: result.bytes });
-			const action = copy ? '복제 (원본 ' + copy.from + ')' : create ? '생성' : '저장' + suffix;
+			const action = copy ? DECK_ACTIONS.copy + ' (원본 ' + copy.from + ')' : create ? DECK_ACTIONS.create : DECK_ACTIONS.save + suffix;
 			const report = await tx.save({
 				expected: head, changes, message: '덱 ' + id + ' ' + action + message,
 				validate: async (commit) => await access.validate(commit) &&
