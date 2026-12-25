@@ -73,6 +73,28 @@ describe('스킬의 글과 예제', () => {
 		expect(text).toMatch(/^hub request reply --library [a-f0-9-]{36} --stdin /m);
 	});
 
+	it('스킬이 적은 덱과 요청의 명령이 모두 실제 hub 도움말에 있다', async () => {
+		const help = await run(process.execPath, [join(HUB, 'build/hub.js'), '--help'], HUB);
+		expect(help.code, help.output).toBe(0);
+		const named = (await skillTexts()).flatMap(({ text }) =>
+			[...text.matchAll(/\bhub (deck segment [a-z]+|deck [a-z]+|request [a-z]+)/g)].map((match) => match[1] ?? '')
+		);
+		const listed = help.output.replace('deck segment dup|rm', 'deck segment dup | deck segment rm');
+		for (const command of new Set(named)) expect(listed).toContain(command);
+		for (const command of [
+			'deck segment dup',
+			'deck segment rm',
+			'deck segment mv',
+			'deck segment cp',
+			'deck history',
+			'deck restore',
+			'request list',
+			'request show'
+		]) {
+			expect(named).toContain(command);
+		}
+	});
+
 	it('흡수 스킬의 참조 글과 나란히 보기 주소가 같은 공개 묶음의 조각과 두 후보를 가리킨다', async () => {
 		const text = await readFile(join(SKILLS, 'absorbing-themes', 'SKILL.md'), 'utf8');
 		const root = join(HUB, 'examples/content');
