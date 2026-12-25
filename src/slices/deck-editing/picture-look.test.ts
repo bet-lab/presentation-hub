@@ -1,7 +1,7 @@
 /** 그림의 이름이 보이는 것이 달라질 때만 바뀌고, 서버가 그 이름의 그림만 그리는지 본다. */
 import { describe, expect, it } from 'vitest';
 import { formatDeck, type DeckJson, type KeptTakeJson, type SegmentJson } from './format.wire.ts';
-import { lookName, pictureDeck, pictureUrl, readPictureWant, shownTake, type PictureWant } from './picture-look.client.ts';
+import { lookName, openLook, pictureDeck, pictureUrl, readPictureWant, shownTake, type PictureWant } from './picture-look.client.ts';
 import { useTakes } from './takes.client.ts';
 
 const generation = { id: 'a'.repeat(16) };
@@ -112,7 +112,7 @@ describe('버전의 이름과 그릴 덱', () => {
 
 	it('저장된 덱에 청한 모습이 없으면 바뀌었다고 하고, 장면을 그릴 수 없으면 그렇다고 한다', () => {
 		const ask = want('own', 0, 'old');
-		const edited = { ...deck, segments: deck.segments.map((row) => row.id === 'own' ? { ...row, takes: [{ ...old, seed: 7 }, ...own.takes!.slice(1)] } : row) };
+		const edited = { ...deck, segments: deck.segments.map((row) => row.id === 'own' ? { ...row, takes: [{ ...old, seed: 7 }, ...own.takes?.slice(1) ?? []] } : row) };
 		for (const [from, asked] of [
 			[edited, ask], [{ ...deck, theme: 'other' }, ask], [{ ...deck, segments: deck.segments.toSpliced(1, 1) }, ask],
 			[deck, { ...ask, beat: 3 }], [deck, { ...ask, take: 'none' }], [deck, { ...ask, segment: 'none' }], [deck, { ...ask, look: '0'.repeat(16) }]
@@ -143,5 +143,48 @@ describe('그림 주소', () => {
 			'', 'segment=a&beat=0', `beat=0&look=${look}`, `segment=a&look=${look}`, good + '&segment=b', good + '&take=a&take=b', good + '&at=a&at=b',
 			good.replace('beat=0', 'beat=-1'), good.replace('beat=0', 'beat=01'), good.replace('beat=0', 'beat=1.5'), good.replace(look, 'x')
 		]) expect(readPictureWant(new URLSearchParams(bad)), bad).toBeNull();
+	});
+});
+
+describe('그림 주소의 답', () => {
+	const at = 'c'.repeat(40);
+	const old: KeptTakeJson = { id: 'old', name: '버전 1', scene: 'text', at, sceneVersion: 1, seed: 5, props: { title: '앞' }, beats: [{ at: 1 }] };
+	const own: SegmentJson = { id: 'own', scene: 'text', sceneVersion: 1, seed: 6, props: { title: '지금' }, beats: [], takes: [old, { id: 'now', name: '버전 2', use: true }] };
+	const deck: DeckJson = { ...base, segments: [segment, own] };
+	const past: DeckJson = { ...base, segments: [segment, { ...own, props: { title: '지난 판' }, takes: undefined }] };
+	const manifest = { ...generation, scenes: { text: {}, [`text@${at}`]: {} } };
+	const drawnScene = ({ scene, at }: { scene: string; at?: string }, { failedPins }: { failedPins: { name: string }[] }) => {
+		const name = at === undefined ? scene : `${scene}@${at}`;
+		return failedPins.some((pin) => pin.name === name) ? null : name;
+	};
+	const lost = { ok: false as const, errors: [{ rule: 'deck-not-found', path: '', message: '이 덱의 이력에 없는 판이다' }] };
+	const ask = (query: string, made: Parameters<typeof openLook>[1] = manifest) => openLook(new URLSearchParams(query), made, {
+		open: async () => ({ ok: true, deck, warnings: [] }),
+		openAt: async (commit) => commit === at ? { ok: true, deck: past, warnings: [] } : lost,
+		drawnScene, draw: async (opened, stop) => opened.ok ? { titles: opened.deck.segments.map(({ props }) => props.title), stop } : opened
+	});
+	const look = (segment: SegmentJson | null) => {
+		if (!segment) throw new Error('그릴 수 없다');
+		return lookName({ deck, generation }, { segment, index: 1 });
+	};
+	const now = `segment=own&beat=0&look=${look(own)}`;
+	const kept = `segment=own&take=old&beat=1&look=${look(shownTake(own, old, () => `text@${at}`))}`;
+
+	it('쓰는 모습도 남긴 버전도 지난 판도 그 모습 하나로 그린다', async () => {
+		expect(await ask(now)).toEqual({ titles: ['지금'], stop: '0' });
+		expect(await ask(kept)).toEqual({ titles: ['앞'], stop: '1' });
+		expect(await ask(`segment=own&beat=0&look=${look(past.segments[1])}&at=${at}`)).toEqual({ titles: ['지난 판'], stop: '0' });
+	});
+
+	it('그릴 수 없으면 까닭마다 다른 상태로 답하고, 덱을 열지 못하면 연 결과를 그대로 넘긴다', async () => {
+		expect(await ask('segment=own')).toMatchObject({ status: 400 });
+		expect(await openLook(new URLSearchParams(now), undefined, {
+			open: () => { throw new Error('열지 않는다'); }, openAt: () => { throw new Error('열지 않는다'); }, drawnScene, draw: async () => 'drawn'
+		})).toMatchObject({ status: 503 });
+		expect(await ask(now.replace(/look=.*/, 'look=' + '0'.repeat(16)))).toMatchObject({ status: 409 });
+		// 청한 모습이 지난 판에만 있으면 지금 덱에서는 바뀐 것이다
+		expect(await ask(`segment=own&beat=0&look=${look(past.segments[1])}`)).toMatchObject({ status: 409 });
+		expect(await ask(kept, { ...manifest, failedPins: [{ name: `text@${at}`, message: '깨졌다' }] })).toMatchObject({ status: 422 });
+		expect(await ask(now + '&at=' + 'd'.repeat(40))).toEqual(lost);
 	});
 });

@@ -60,7 +60,7 @@ export const DECK_OPENED_AT: Record<string, readonly string[]> = {
 	'src/apps/cli/print-deck.ts': ['openDeckToCheck', 'openDeckWithMedia'],
 	'src/apps/hub-server/authoring.server.ts': ['openDeckWithMedia'],
 	'src/apps/hub-server/compose.ts': [
-		'deckReviewApi', 'deckSaveApi', 'listDecks', 'openBakeDeck', 'openDeck', 'openDeckText', 'openDeckWithMedia', 'openLook', 'openVersionWithMedia'
+		'deckReviewApi', 'deckSaveApi', 'listDecks', 'openBakeDeck', 'openDeck', 'openDeckText', 'openDeckWithMedia', 'openLookWithMedia', 'openVersionWithMedia'
 	],
 	'src/apps/hub-server/validate-write.server.ts': ['listDecksToCheck']
 };

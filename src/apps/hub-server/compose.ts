@@ -4,7 +4,7 @@
 // 목록이 자동으로 청한 그림은 기존 감시만 쓴다. 감시가 멈췄으면 문이나 풀의 current 가 503 을 던진다.
 import { openBakeDeck, openDeckWithMedia } from '../open-deck.server.ts';
 import { openVersionWithMedia } from '../deck-version.server.ts';
-import { openLook } from '../look-picture.server.ts';
+import { openLookWithMedia } from '../look-picture.server.ts';
 import { requestApi } from '../requests.server.ts';
 import { libraryApi } from './library-api.server.ts';
 import { assetApi } from './asset-api.server.ts';
@@ -373,13 +373,12 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 			snapshot, target, new URL(request.url).searchParams, document, thumbnailPorts(contentRoot, sceneMetasOf(snapshot), checkout)
 		));
 	const picture = (request: Request, id: string, withSnapshot: Snapshot, checkout = contentRoot): ReadThumbnail =>
-		(document) => withSnapshot(async (snapshot, contentRoot) => {
-			const look = await openLook({ checkout, contentRoot, id }, new URL(request.url).searchParams, snapshot, shelf);
-			if ('status' in look) return look;
-			return thumbnailSource(snapshot, { deck: id, stop: look.stop }, new URLSearchParams(), document, {
+		(document) => withSnapshot((snapshot, contentRoot) => openLookWithMedia(
+			{ checkout, contentRoot, id }, new URL(request.url).searchParams, snapshot, shelf,
+			(look, stop) => thumbnailSource(snapshot, { deck: id, stop }, new URLSearchParams(), document, {
 				...thumbnailPorts(contentRoot, sceneMetasOf(snapshot)), open: async () => look
-			});
-		});
+			})
+		));
 	/** 작업 공간은 요청마다 한 번만 연다. 목록이 스스로 청한 그림은 이미 도는 감시만 쓴다. */
 	const inWorkspace = (name: string, request: Request, source: (withSnapshot: Snapshot, checkout: string) => ReadThumbnail) =>
 		pictures.serve(request, {

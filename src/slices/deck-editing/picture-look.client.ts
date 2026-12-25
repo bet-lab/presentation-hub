@@ -2,12 +2,15 @@
  * 작은 그림의 이름을 그 그림을 정하는 것만으로 짓는다. 화면은 이 이름으로 받은 그림을 다시 찾고, 서버는 저장된 덱에서 이름을 다시 지어
  * 청한 것과 같을 때만 그린다. 그래서 저장 앞뒤나 바깥 변경과 겹쳐도 다른 모습의 그림이 오지 않는다. 화면과 서버가 함께 쓴다.
  */
+import type { OpenDeckJson } from './deck.wire.ts';
 import type { DeckJson, SegmentJson, TakeJson } from './format.wire.ts';
 import { deckUrl, type DeckAddress } from './save-api.wire.ts';
 import { lookOf, withoutTakes, type TakeCode } from './takes.client.ts';
 
 /** 그릴 덱과 세대 */
 type Pictured = { deck: DeckJson; generation: { id: string } };
+/** 그 세대에서 장면을 찾는 데 쓰는 것 */
+type Drawing = { scenes: Record<string, unknown>; failedPins?: { name: string; message: string }[] };
 /** 덱의 index번째 구간. 버전을 끼웠으면 그 버전의 모습이다 */
 type Placed = { segment: SegmentJson; index: number };
 
@@ -107,4 +110,30 @@ export function pictureDeck(
 		deck: withoutTakes({ ...deck, segments: [...before, segment] }),
 		stop: before.reduce((sum, { beats }) => sum + 1 + beats.length, want.beat)
 	};
+}
+
+type LookPorts<Drawn> = {
+	/** 저장된 덱을 쓰지 않는 버전까지 든 채로 연다 */
+	open(): Promise<OpenDeckJson>;
+	/** 이력에 든 지난 판을 연다 */
+	openAt(commit: string): Promise<OpenDeckJson>;
+	drawnScene(look: { scene: string; at?: string }, from: Required<Drawing>): string | null;
+	/** 그 모습 하나만 든 덱의 자리를 찍는다. 덱을 열지 못했으면 연 결과를 그대로 받아, 다른 작은 그림과 같은 글로 까닭을 답한다 */
+	draw(opened: OpenDeckJson, stop: string): Promise<Drawn>;
+};
+
+/** 그림 주소의 물음에 답한다. 쓰지 않는 버전도 그리지만, 찍을 덱에 다른 버전의 글은 없다 */
+export async function openLook<Drawn>(
+	query: URLSearchParams, generation: (Drawing & { id: string }) | undefined, { open, openAt, drawnScene, draw }: LookPorts<Drawn>
+): Promise<Drawn | { status: number; message: string }> {
+	const want = readPictureWant(query);
+	if (!want) return { status: 400, message: '그림 주소가 올바르지 않습니다.' };
+	if (!generation) return { status: 503, message: '아직 성공한 세대가 없습니다.' };
+	const opened = await (want.at === undefined ? open() : openAt(want.at));
+	if (!opened.ok) return draw(opened, '0');
+	const { scenes, failedPins = [] } = generation;
+	const found = pictureDeck({ deck: opened.deck, generation }, want, (look) => drawnScene(look, { scenes, failedPins }));
+	if (found === 'changed') return { status: 409, message: '저장된 덱에 그 모습이 없습니다.' };
+	if (found === 'undrawable') return { status: 422, message: '그 버전의 장면을 지금 그릴 수 없습니다.' };
+	return draw({ ok: true, deck: found.deck, warnings: [] }, String(found.stop));
 }

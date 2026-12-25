@@ -145,13 +145,12 @@ async function lookPicture(id: string, take?: string, at?: string): Promise<stri
 	const look = lookName({ deck, generation: manifest }, { segment, index: 0 });
 	const url = pictureUrl({ id }, { segment: home.id, beat: 0, look, ...(take === undefined ? {} : { take }), ...(at === undefined ? {} : { at }) });
 	const shelf = openMediaShelf({ hubRoot: HUB, contentRoot: content.root }, { readCheckout });
-	const found = await lookOpeners.openLook(
-		{ checkout: content.root, contentRoot: content.root, id }, new URL(url ?? '', 'http://hub').searchParams, current, shelf
+	const source = await lookOpeners.openLookWithMedia(
+		{ checkout: content.root, contentRoot: content.root, id }, new URL(url ?? '', 'http://hub').searchParams, current, shelf,
+		(found, stop) => thumbnailSource(current, { deck: id, stop }, new URLSearchParams(), true, {
+			open: async () => found, expand: (deck) => expandDeck(deck, scenes), preview: previewDeck, hashes: () => [], hasMedia: async () => true
+		})
 	);
-	if ('status' in found) throw new Error(`${found.status} ${found.message}`);
-	const source = await thumbnailSource(current, { deck: id, stop: found.stop }, new URLSearchParams(), true, {
-		open: async () => found, expand: (deck) => expandDeck(deck, scenes), preview: previewDeck, hashes: () => [], hasMedia: async () => true
-	});
 	if ('status' in source) throw new Error(`${source.status} ${source.message}`);
 	return JSON.stringify(source);
 }
