@@ -6,25 +6,50 @@
 // 방향키는 단추에 초점이 있어도 덱을 넘긴다(자리 띠의 단추를 누른 뒤에도 방향키로 이어 넘긴다).
 // O 는 전체 보기를 열고 닫는다. 열려 있는 동안 방향키와 Home·End 는 칸의 초점만 옮기고 덱은 넘기지 않으며, Escape 는 닫는다. PageDown 과
 // PageUp 은 그때도 덱을 넘긴다(발표용 리모컨이 이 키를 쓴다). 방향키를 누르고 있으면 칸을 이어서 지난다.
+// 숫자를 누르고 Enter 를 누르면 그 번호의 슬라이드로 간다. 숫자를 누른 뒤의 Enter 는 단추에 초점이 있어도 번호의 것이다.
+// B 와 . 은 청중 화면을 검게, W 는 희게 가린다. 발표 화면과 같은 키다.
+// Shift 를 누른 아래·위 방향키는 노트를 내려 읽고 올린다. 누르고 있으면 이어서 움직인다. + 와 - 는 노트의 글자를 키우고 줄인다.
 
 /** 전체 보기에서 초점을 옮길 곳. here 는 옮기지 않고 초점을 칸으로 되돌린다 */
 export type TileStep = 'left' | 'right' | 'up' | 'down' | 'first' | 'last' | 'here';
 export type OverviewKeys = { isOpen(): boolean; toggle(): void; close(): void; move(step: TileStep): void };
-export type ViewKeys = { next(): void; prev(): void; first(): void; last(): void; overview: OverviewKeys };
+export type ViewKeys = {
+	next(): void;
+	prev(): void;
+	first(): void;
+	last(): void;
+	/** 청중 화면을 검게, 희게 가린다 */
+	black(): void;
+	white(): void;
+	/** 노트를 내려 읽고(1) 올린다(-1), 글자를 키우고(1) 줄인다(-1) */
+	notes: { scroll(way: 1 | -1): void; resize(way: 1 | -1): void };
+	/** 번호로 가기(slide-number.client.ts) */
+	number: { handles(code: string): boolean; press(code: string): void; clear(): void };
+	overview: OverviewKeys;
+};
 
 const NEXT = new Set(['ArrowRight', 'ArrowDown', 'PageDown', 'Space']);
 const PREV = new Set(['ArrowLeft', 'ArrowUp', 'PageUp']);
+const LARGER = new Set(['Equal', 'NumpadAdd']);
+const SMALLER = new Set(['Minus', 'NumpadSubtract']);
 const CONTROL_KEYS = new Set(['Space', 'Enter', 'NumpadEnter']);
 const TILE_STEPS = new Map<string, TileStep>([
 	['ArrowLeft', 'left'], ['ArrowRight', 'right'], ['ArrowUp', 'up'], ['ArrowDown', 'down'],
 	['Home', 'first'], ['End', 'last'], ['Space', 'here'], ['Enter', 'here'], ['NumpadEnter', 'here']
 ]);
+/** 목표 시간 칸에서 그 칸의 것인 키. 나머지는 칸을 떠나 제 일을 한다. 분을 적은 채로 리모컨을 눌러도 덱이 넘어가야 한다 */
+const FIELD_KEYS = /^(?:Digit\d|Numpad\d|Backspace|Delete|Tab)$/;
+const LEAVE_KEYS = new Set(['Enter', 'NumpadEnter', 'Escape']);
 const OWN_KEYS = 'input, textarea, select, button, a[href], [contenteditable]:not([contenteditable="false"])';
 
 const fromControl = (target: EventTarget | null): boolean => target instanceof Element && target.closest(OWN_KEYS) !== null;
 
 const actionOf = (code: string, o: ViewKeys): (() => void) | null => {
 	if (code === 'KeyO') return o.overview.toggle;
+	if (code === 'KeyB' || code === 'Period') return o.black;
+	if (code === 'KeyW') return o.white;
+	if (LARGER.has(code)) return () => o.notes.resize(1);
+	if (SMALLER.has(code)) return () => o.notes.resize(-1);
 	if (o.overview.isOpen()) {
 		if (code === 'Escape') return o.overview.close;
 		const step = TILE_STEPS.get(code);
@@ -42,18 +67,39 @@ export function listenViewKeys(doc: Document, o: ViewKeys): () => void {
 	const held = new Set<string>();
 	const down = (event: KeyboardEvent): void => {
 		if (event.ctrlKey || event.metaKey || event.altKey) return;
-		if (CONTROL_KEYS.has(event.code) && fromControl(event.target)) {
+		const field = event.target instanceof HTMLInputElement ? event.target : null;
+		if (field !== null && FIELD_KEYS.test(event.code)) return;
+		if (field !== null && LEAVE_KEYS.has(event.code)) {
+			event.preventDefault();
+			field.blur();
+			return;
+		}
+		if (field === null && o.number.handles(event.code)) {
+			event.preventDefault();
+			if (event.repeat || held.has(event.code)) return;
+			held.add(event.code);
+			o.number.press(event.code);
+			return;
+		}
+		if (field === null && CONTROL_KEYS.has(event.code) && fromControl(event.target)) {
 			// 엔터를 누르고 있으면 브라우저가 단추를 되풀이해 누른다. 전체 보기를 연 엔터가 칸까지 고르지 않게 막는다
 			if (event.repeat && event.code !== 'Space') event.preventDefault();
 			return;
 		}
+		if (event.shiftKey && !o.overview.isOpen() && (event.code === 'ArrowDown' || event.code === 'ArrowUp')) {
+			event.preventDefault();
+			o.notes.scroll(event.code === 'ArrowDown' ? 1 : -1);
+			return;
+		}
 		const action = actionOf(event.code, o);
 		if (action === null) return;
+		field?.blur();
 		// 받는 키의 기본 동작(쪽 굴리기)은 되풀이되는 누름에서도 막는다
 		event.preventDefault();
 		const browsing = o.overview.isOpen() && event.code.startsWith('Arrow');
 		if (!browsing && (event.repeat || held.has(event.code))) return;
 		held.add(event.code);
+		o.number.clear();
 		action();
 	};
 	const up = (event: KeyboardEvent): void => {

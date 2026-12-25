@@ -97,7 +97,8 @@ test('밀기 351ms에 창 밖 단추로 Tab을 보내도 화면은 그대로이�
 	expect(await button.evaluate((el) => el.getBoundingClientRect().left)).toBeGreaterThan(1280);
 	const before = await positions(page);
 	await page.keyboard.press(tab);
-	if (await page.locator('.ph-fullscreen:focus').count()) await page.keyboard.press(tab);
+	// 장면보다 앞에 발표 화면의 단추가 둘 있으면 지나간다
+	for (let i = 0; i < 2 && (await page.locator('.ph-control:focus').count()) > 0; i++) await page.keyboard.press(tab);
 	await expect(button).toBeFocused();
 	await advance(page, 0);
 	expect(await positions(page)).toEqual(before);

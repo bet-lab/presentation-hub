@@ -1,22 +1,35 @@
 // 두 창 사이의 경계. 원시 JSON 과 주소 해시를 도메인 클래스로 바꾸고 되돌린다.
 // 메시지 형식은 종류 문자열을 가진 JSON 이다(Handbook 「발표 화면과 발표자 보기 통신 프로토콜」).
 import * as v from 'valibot';
-import { Command, GoTo, Next, Prev, ResetClock } from './command.model.ts';
+import { Command, CoverBlack, CoverWhite, GoTo, Next, Prev, ResetClock } from './command.model.ts';
 import {
 	Ack,
 	Bye,
+	Claim,
 	CommandMessage,
+	CoveredBlack,
+	CoveredWhite,
+	Found,
 	Hello,
 	InvalidMessage,
+	LateClaim,
+	LoadFailed,
+	Loading,
 	NoRole,
 	StageGone,
 	Offer,
+	PictureBlank,
+	PictureKept,
 	PresenterRole,
 	PresenterState,
+	Seek,
 	StageRole,
-	StateMessage
+	StateMessage,
+	Taken,
+	Unseen
 } from './message.model.ts';
 import {
+	ClockWaiting,
 	CommandSeq,
 	DeckInput,
 	Elapsed,
@@ -33,14 +46,20 @@ import {
 
 // ---------- 메시지 ----------
 
+const UnseenShape = v.object({ at: v.number(), failed: v.boolean(), next: v.nullable(v.number()), blank: v.boolean() });
+
 const StateShape = v.object({
 	restart: v.string(),
 	rev: v.number(),
 	at: v.number(),
 	total: v.number(),
+	// 아직 재지 않는다. 그때 elapsedMs 는 0 이라, 이 칸을 모르는 앞 문서도 상태를 읽는다
+	clockWaiting: v.optional(v.literal(true)),
 	time: v.number(),
 	elapsedMs: v.number(),
-	input: v.optional(v.string())
+	input: v.optional(v.string()),
+	cover: v.optional(v.picklist(['black', 'white'])),
+	unseen: v.optional(UnseenShape)
 });
 
 const sender = { win: v.string(), seq: v.number(), restart: v.string() };
@@ -49,7 +68,9 @@ const CommandShape = v.variant('kind', [
 	v.object({ ...sender, kind: v.literal('next') }),
 	v.object({ ...sender, kind: v.literal('prev') }),
 	v.object({ ...sender, kind: v.literal('goto'), at: v.number() }),
-	v.object({ ...sender, kind: v.literal('resetClock') })
+	v.object({ ...sender, kind: v.literal('resetClock') }),
+	v.object({ ...sender, kind: v.literal('coverBlack') }),
+	v.object({ ...sender, kind: v.literal('coverWhite') })
 ]);
 
 const MessageShape = v.variant('t', [
@@ -66,6 +87,25 @@ const OfferShape = v.object({ ph: v.literal('presenter-link'), v: v.literal(1), 
 type StateWire = v.InferOutput<typeof StateShape>;
 type CommandWire = v.InferOutput<typeof CommandShape>;
 
+/** 그림이 나오지 않은 자리를 읽는다 */
+export const readUnseen = (raw: v.InferOutput<typeof UnseenShape>): Unseen | InvalidNumber => {
+	const at = StopIndex.parse(raw.at);
+	const next = raw.next === null ? null : StopIndex.parse(raw.next);
+	if (at instanceof InvalidNumber) return at;
+	if (next instanceof InvalidNumber) return next;
+	return new Unseen(at, raw.failed ? new LoadFailed() : new Loading(), next, raw.blank ? new PictureBlank() : new PictureKept());
+};
+
+/** 화면을 가린 색을 읽는다. 없으면 가리지 않았다 */
+export const readCover = (raw: StateWire['cover']): CoveredBlack | CoveredWhite | null => {
+	if (raw === undefined) return null;
+	return raw === 'black' ? new CoveredBlack() : new CoveredWhite();
+};
+
+/** 화면을 가린 색을 JSON 의 칸으로. 가리지 않았으면 칸이 없다 */
+export const coverJson = (cover: CoveredBlack | CoveredWhite | null): { cover?: 'black' | 'white' } =>
+	cover === null ? {} : { cover: cover instanceof CoveredBlack ? 'black' : 'white' };
+
 /** 입력 판이 없는 상태도 기존 운반에서 받는다. 명시한 값이 잘못되면 상태 전체를 버린다. */
 const readState = (raw: StateWire): PresenterState | InvalidMessage => {
 	const restart = RestartId.parse(raw.restart);
@@ -73,14 +113,16 @@ const readState = (raw: StateWire): PresenterState | InvalidMessage => {
 	const at = StopIndex.parse(raw.at);
 	const total = StopIndex.parse(raw.total);
 	const time = SceneTime.parse(raw.time);
-	const elapsed = Elapsed.parse(raw.elapsedMs);
+	const elapsed = raw.clockWaiting === true ? new ClockWaiting() : Elapsed.parse(raw.elapsedMs);
 	const input = raw.input === undefined ? null : DeckInput.parse(raw.input);
 	if (restart instanceof InvalidId || input instanceof InvalidId) return new InvalidMessage();
 	if (rev instanceof InvalidNumber || at instanceof InvalidNumber || total instanceof InvalidNumber) {
 		return new InvalidMessage();
 	}
 	if (time instanceof InvalidNumber || elapsed instanceof InvalidNumber) return new InvalidMessage();
-	return new PresenterState(restart, rev, at, total, time, elapsed, input);
+	const unseen = raw.unseen === undefined ? null : readUnseen(raw.unseen);
+	if (unseen instanceof InvalidNumber) return new InvalidMessage();
+	return new PresenterState(restart, rev, at, total, time, elapsed, input, readCover(raw.cover), unseen);
 };
 
 const readCommand = (raw: CommandWire): Command | InvalidMessage => {
@@ -97,6 +139,10 @@ const readCommand = (raw: CommandWire): Command | InvalidMessage => {
 			return new Command(win, seq, restart, new Prev());
 		case 'resetClock':
 			return new Command(win, seq, restart, new ResetClock());
+		case 'coverBlack':
+			return new Command(win, seq, restart, new CoverBlack());
+		case 'coverWhite':
+			return new Command(win, seq, restart, new CoverWhite());
 		case 'goto': {
 			const at = StopIndex.parse(raw.at);
 			return at instanceof InvalidNumber ? new InvalidMessage() : new Command(win, seq, restart, new GoTo(at));
@@ -134,6 +180,14 @@ export function parseMessage(data: unknown): LinkMessage | InvalidMessage {
 	}
 }
 
+/** 그림이 나오지 않은 자리를 JSON 으로. 두 창의 메시지와 셸에 내는 상태가 같은 꼴이다 */
+export const unseenJson = ({ at, progress, next, audience }: Unseen): v.InferOutput<typeof UnseenShape> => ({
+	at: at.value,
+	failed: progress instanceof LoadFailed,
+	next: next === null ? null : next.value,
+	blank: audience instanceof PictureBlank
+});
+
 const commandWire = (c: Command): CommandWire => {
 	const base = { win: c.win.value, seq: c.seq.value, restart: c.restart.value };
 	const action = c.action;
@@ -141,6 +195,8 @@ const commandWire = (c: Command): CommandWire => {
 	if (action instanceof Prev) return { ...base, kind: 'prev' };
 	if (action instanceof GoTo) return { ...base, kind: 'goto', at: action.at.value };
 	if (action instanceof ResetClock) return { ...base, kind: 'resetClock' };
+	if (action instanceof CoverBlack) return { ...base, kind: 'coverBlack' };
+	if (action instanceof CoverWhite) return { ...base, kind: 'coverWhite' };
 	const unreachable: never = action;
 	return unreachable;
 };
@@ -161,8 +217,10 @@ export function serializeMessage(m: LinkMessage): unknown {
 				at: s.at.value,
 				total: s.total.value,
 				time: s.time.value,
-				elapsedMs: s.elapsed.value,
-				...(s.input === null ? {} : { input: s.input.value })
+				...(s.elapsed instanceof ClockWaiting ? { clockWaiting: true, elapsedMs: 0 } : { elapsedMs: s.elapsed.value }),
+				...(s.input === null ? {} : { input: s.input.value }),
+				...coverJson(s.cover),
+				...(s.unseen === null ? {} : { unseen: unseenJson(s.unseen) })
 			}
 		};
 	}
@@ -188,6 +246,53 @@ export function parseOffer(data: unknown): Offer | InvalidMessage {
 /** 허브에서 두 창이 함께 여는 BroadcastChannel 의 이름. 세션 토큰이 들어가 같은 덱의 두 세션이 섞이지 않는다 */
 export function channelName(token: SessionToken): string {
 	return `ph-presenter-link-${token.value}`;
+}
+
+/** 짝을 잃은 발표자 보기와 발표 화면이 서로를 찾는 채널의 이름. deck 은 그 덱의 발표자 보기 주소(경로)다 */
+export function seekChannelName(deck: string): string {
+	return `ph-presenter-seek-${deck}`;
+}
+
+const SeekShape = v.variant('t', [
+	v.object({ t: v.literal('seek'), win: v.string() }),
+	v.object({ t: v.literal('found'), win: v.string(), token: v.string() })
+]);
+
+export const serializeSeek = (m: Seek | Found): v.InferOutput<typeof SeekShape> =>
+	m instanceof Seek ? { t: 'seek', win: m.win.value } : { t: 'found', win: m.win.value, token: m.token.value };
+
+export function parseSeek(data: unknown): Seek | Found | InvalidMessage {
+	const result = v.safeParse(SeekShape, data);
+	if (!result.success) return new InvalidMessage();
+	const win = WindowId.parse(result.output.win);
+	if (win instanceof InvalidId) return new InvalidMessage();
+	if (result.output.t === 'seek') return new Seek(win);
+	const token = SessionToken.parse(result.output.token);
+	return token instanceof InvalidToken ? new InvalidMessage() : new Found(win, token);
+}
+
+/** 한 토큰을 발표 화면 하나만 쓰도록 묻고 답하는 채널의 이름 */
+export function claimChannelName(token: SessionToken): string {
+	return `ph-presenter-claim-${token.value}`;
+}
+
+const ClaimShape = v.variant('t', [
+	v.object({ t: v.literal('claim'), restart: v.string(), at: v.number() }),
+	v.object({ t: v.literal('taken'), restart: v.string() })
+]);
+
+/** now 는 보내는 때(Date.now)다. 물음에 실어, 멈춰 있다가 늦게 읽은 화면이 알아보게 한다 */
+export const serializeClaim = (m: Claim | Taken, now: number): v.InferOutput<typeof ClaimShape> =>
+	m instanceof Claim ? { t: 'claim', restart: m.restart.value, at: now } : { t: 'taken', restart: m.restart.value };
+
+/** 물은 지 withinMs 를 넘긴 물음은 LateClaim 이다 */
+export function parseClaim(data: unknown, now: number, withinMs: number): Claim | LateClaim | Taken | InvalidMessage {
+	const result = v.safeParse(ClaimShape, data);
+	if (!result.success) return new InvalidMessage();
+	const restart = RestartId.parse(result.output.restart);
+	if (restart instanceof InvalidId) return new InvalidMessage();
+	if (result.output.t === 'taken') return new Taken(restart);
+	return now - result.output.at > withinMs ? new LateClaim(restart) : new Claim(restart);
 }
 
 // ---------- 주소 해시 ----------

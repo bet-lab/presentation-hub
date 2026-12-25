@@ -224,6 +224,8 @@ for (const kind of ['push', 'zoom', 'crossfade']) {
 			}
 			// 실제 포인터가 원래 화면까지 닿아야 한다. 입력으로 나타나는 전체화면 단추는 픽셀 비교 뒤에 연다.
 			await title.evaluate((el) => el.addEventListener('click', (event) => {
+				// 장면이 쓰는 누름이라 덱을 넘기지 않는다
+				event.preventDefault();
 				if (event.isTrusted) el.setAttribute('data-clicked', 'true');
 			}, { once: true }));
 			await title.click();
@@ -504,6 +506,7 @@ for (const scenario of ['한 번', '컷 연타', '교차 연타', '밀기 연타
 			}
 			const origin = page.locator(live + (rapid ? ' h1' : ' .board'));
 			await origin.evaluate((node) => node.addEventListener('click', (event) => {
+				event.preventDefault();
 				if (event.isTrusted) node.setAttribute('data-tap', 'yes');
 			}, { once: true }));
 			const before = await pixels(page);

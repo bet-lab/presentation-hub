@@ -1,7 +1,50 @@
 import type { Command } from './command.model.ts';
-import type { DeckInput, Elapsed, RestartId, Revision, SceneTime, SessionToken, StopIndex, WindowId } from './session.values.ts';
+import type { ClockWaiting, DeckInput, Elapsed, RestartId, Revision, SceneTime, SessionToken, StopIndex, WindowId } from './session.values.ts';
 
-/** 발표 화면이 정본으로 가진 상태. 발표자 보기는 받은 값을 그대로 그린다. */
+/** 발표 화면을 검게 가려 두었다 */
+export class CoveredBlack {
+	declare private readonly nominal: void;
+}
+
+/** 발표 화면을 희게 가려 두었다 */
+export class CoveredWhite {
+	declare private readonly nominal: void;
+}
+
+/** 그림을 불러오는 중이다 */
+export class Loading {
+	declare private readonly nominal: void;
+}
+
+/** 그림을 불러오지 못했다 */
+export class LoadFailed {
+	declare private readonly nominal: void;
+}
+
+/** 청중 화면에 앞 그림이 남아 있다 */
+export class PictureKept {
+	declare private readonly nominal: void;
+}
+
+/** 청중 화면에 남은 그림이 없다 */
+export class PictureBlank {
+	declare private readonly nominal: void;
+}
+
+/** 청중 화면에 그림이 나오지 않은 자리. next 는 다음을 눌렀을 때 갈 자리(덱의 끝이면 null)다 */
+export class Unseen {
+	declare private readonly nominal: void;
+	constructor(
+		readonly at: StopIndex,
+		readonly progress: Loading | LoadFailed,
+		readonly next: StopIndex | null,
+		readonly audience: PictureKept | PictureBlank
+	) {}
+}
+
+/**
+ * 발표 화면이 정본으로 가진 상태. 발표자 보기는 받은 값을 그대로 그린다. at 은 청중이 보는 자리다. cover 는 화면을 가렸을 때만 있다
+ */
 export class PresenterState {
 	declare private readonly nominal: void;
 	constructor(
@@ -10,8 +53,10 @@ export class PresenterState {
 		readonly at: StopIndex,
 		readonly total: StopIndex,
 		readonly time: SceneTime,
-		readonly elapsed: Elapsed,
-		readonly input: DeckInput | null = null
+		readonly elapsed: Elapsed | ClockWaiting,
+		readonly input: DeckInput | null = null,
+		readonly cover: CoveredBlack | CoveredWhite | null = null,
+		readonly unseen: Unseen | null = null
 	) {}
 }
 
@@ -57,6 +102,39 @@ export class InvalidMessage {
 export class Offer {
 	declare private readonly nominal: void;
 	constructor(readonly token: SessionToken) {}
+}
+
+/** 짝을 잃은 발표자 보기가 같은 덱의 발표 화면을 찾는다 */
+export class Seek {
+	declare private readonly nominal: void;
+	constructor(readonly win: WindowId) {}
+}
+
+/** 발표자 보기가 붙지 않은 발표 화면이 찾던 창에 제 토큰을 알린다 */
+export class Found {
+	declare private readonly nominal: void;
+	constructor(
+		readonly win: WindowId,
+		readonly token: SessionToken
+	) {}
+}
+
+/** 이 토큰을 먼저 쓰는 발표 화면이 있는지 묻는다 */
+export class Claim {
+	declare private readonly nominal: void;
+	constructor(readonly restart: RestartId) {}
+}
+
+/** 답할 수 있는 때를 넘겨 읽은 물음. 그사이 물은 화면이 이 토큰으로 발표를 잇고 있다 */
+export class LateClaim {
+	declare private readonly nominal: void;
+	constructor(readonly restart: RestartId) {}
+}
+
+/** 물은 문서(restart)에 먼저 쓰는 화면이 있다고 답한다 */
+export class Taken {
+	declare private readonly nominal: void;
+	constructor(readonly restart: RestartId) {}
 }
 
 // 주소 해시가 가리키는 역할

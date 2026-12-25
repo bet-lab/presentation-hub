@@ -100,7 +100,7 @@ test('저장 도중의 판을 버리고 두 파일의 불일치를 거둔 뒤 �
 		const checkingFrame = await frame(first);
 		await expect(presenter.getByRole('status')).toContainText('발표 화면과 이 창을 다시 열면');
 		await expect(stage).toHaveURL(/&at=1$/);
-		await expect(presenter.locator('.ph-presenter-place-now')).toHaveText('2');
+		await expect(presenter.locator('.ph-presenter-stop[aria-current="step"]')).toHaveAttribute('data-at', '1');
 		await expect(presenter.locator('.ph-presenter-notes-body')).toHaveText('처음');
 		await presenter.close();
 		await stage.close();

@@ -19,17 +19,22 @@ export const button = (doc: Document, className: string, text: string): HTMLButt
 	return made;
 };
 
-/** 구간마다 멈춤점 수 */
-export const beatsBySegment = (deck: PresenterDeck): Map<number, number> => {
-	const beats = new Map<number, number>();
-	for (const stop of deck.stops) beats.set(stop.segment.value, Math.max(beats.get(stop.segment.value) ?? 0, stop.beat.value));
-	return beats;
+/** 구간마다 서는 자리 수(도착 화면과 멈춤점) */
+export const placesBySegment = (deck: PresenterDeck): Map<number, number> => {
+	const places = new Map<number, number>();
+	for (const stop of deck.stops) places.set(stop.segment.value, (places.get(stop.segment.value) ?? 0) + 1);
+	return places;
 };
 
-/** 그 자리가 구간 안 어디인지. 도착 화면은 「도착」, 멈춤점은 「멈춤 k / n」이다 */
-export const beatText = (stop: StopNotes, beats: Map<number, number>): string =>
-	stop.beat.value === 0 ? '도착' : `멈춤 ${stop.beat.value} / ${beats.get(stop.segment.value) ?? 0}`;
+/** 슬라이드 번호. 청중 화면에 찍히는 쪽 번호와 같은 수라, 그 번호를 숨긴 덱에서도 몇째 슬라이드인지로 읽힌다 */
+export const slideNumber = (stop: StopNotes): number => stop.segment.value + 1;
+
+/** 그 슬라이드 안의 몇째 자리인지 「2 / 3」으로. 한 번만 서는 슬라이드면 빈 글이다 */
+export const beatText = (stop: StopNotes, places: Map<number, number>): string => {
+	const count = places.get(stop.segment.value) ?? 1;
+	return count > 1 ? `${stop.beat.value + 1} / ${count}` : '';
+};
 
 /** 자리를 고르는 단추의 이름. 단추에 보이는 수를 낱말로 품는다(보이는 글로 단추를 부르는 음성 조작이 닿는다) */
-export const stopLabel = (stop: StopNotes, at: number, beats: Map<number, number>): string =>
-	`자리 ${at + 1}, 구간 ${stop.segment.value + 1} ${beatText(stop, beats)}`;
+export const stopLabel = (stop: StopNotes, places: Map<number, number>): string =>
+	[`슬라이드 ${slideNumber(stop)}`, beatText(stop, places)].filter((part) => part !== '').join(', ');

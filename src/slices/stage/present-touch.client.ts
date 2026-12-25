@@ -1,13 +1,16 @@
-/** 발표 문서에서 한 손가락을 뗄 때만 넘긴다. 마우스와 트랙패드 입력은 받지 않는다. */
+/**
+ * 발표 문서에서 한 손가락을 뗄 때만 넘긴다. 마우스와 트랙패드 입력은 받지 않는다. 화면의 오른쪽 3분의 1 을 누르면 다음, 왼쪽 3분의 1 을
+ * 누르면 이전이다. 가운데를 누르면 넘기지 않고 middle 을 부른다(화면의 단추를 보인다). 쓸기는 어디서 시작해도 넘긴다.
+ */
 import type { DeckPlayer } from './deck-player.client.ts';
 
-const CONTROLS = 'button, a[href], input, select, textarea, label, summary, video[controls], audio[controls], [contenteditable], [role="button"], [role="link"], [role="slider"]';
+export const CONTROLS = 'button, a[href], input, select, textarea, label, summary, video[controls], audio[controls], [contenteditable], [role="button"], [role="link"], [role="slider"]';
 const TAP_RADIUS = 12;
 const TAP_MS = 500;
 const SWIPE_DISTANCE = 40;
 
 /** 단추 등에서 시작한 동작과 확대·세로 이동은 브라우저에 맡긴다. 반환한 함수로 문서의 감시를 모두 거둔다. */
-export function listenPresentTouch(doc: Document, decks: Pick<DeckPlayer, 'next' | 'prev'>): () => void {
+export function listenPresentTouch(doc: Document, decks: Pick<DeckPlayer, 'next' | 'prev'> & { middle(): void }): () => void {
 	let start: TouchEvent | null = null;
 	/** 여러 손가락이 닿거나 브라우저가 동작을 가져가면 남은 손가락도 무시한다. */
 	const cancel = (): void => { start = null; };
@@ -31,7 +34,9 @@ export function listenPresentTouch(doc: Document, decks: Pick<DeckPlayer, 'next'
 		const tap = Math.hypot(dx, dy) <= TAP_RADIUS && event.timeStamp - first.timeStamp < TAP_MS;
 		if (!tap && !(Math.abs(dx) >= SWIPE_DISTANCE && Math.abs(dx) > Math.abs(dy) * 1.5)) return;
 		event.preventDefault();
-		if (tap ? from.clientX >= doc.documentElement.clientWidth / 2 : dx < 0) decks.next();
+		const width = doc.documentElement.clientWidth;
+		if (tap && from.clientX >= width / 3 && from.clientX < (width * 2) / 3) decks.middle();
+		else if (tap ? from.clientX >= width / 2 : dx < 0) decks.next();
 		else decks.prev();
 	};
 

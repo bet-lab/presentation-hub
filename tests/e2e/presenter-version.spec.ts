@@ -107,7 +107,7 @@ test('카드 요청 사이에 저장하고 되돌려도 지금·다음 화면과
 async function expectMismatch(view: Page) {
 	await expect(view.getByRole('status')).toHaveText(mismatch);
 	await expect(view.locator('main')).toHaveAttribute('data-link', 'stale');
-	await expect(view.getByRole('button', { name: '다시 재기' })).toBeDisabled();
+	await expect(view.locator('.ph-presenter-reset')).toBeDisabled();
 	await expect(view.getByRole('button', { name: '다음', exact: true })).toBeDisabled();
 }
 
@@ -222,7 +222,7 @@ test('저장 후 어느 창부터 갱신해도 판이 다르면 알리고 두 �
 			const matched = async () => {
 				await expect(view.locator('main')).toHaveAttribute('data-link', 'linked');
 				await expect(status).toBeEmpty();
-				await expect(view.getByRole('button', { name: '다시 재기' })).toBeEnabled();
+				await expect(view.locator('.ph-presenter-reset')).toBeEnabled();
 			};
 			await view.goto(address);
 			await matched();

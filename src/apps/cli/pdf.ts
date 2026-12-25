@@ -4,11 +4,13 @@
 import { THEME_CONTRACT, THEME_FONT_FAMILY_NAMES } from '../../scene-kit/core.ts';
 import { scanScenes } from '../../slices/scene-catalog/index.server.ts';
 import { pdfMain } from '../../slices/stage-build/index.server.ts';
+import { expandDeck } from '../../slices/timeline/index.ts';
 import { openPrintDeck, printDeck } from './print-deck.ts';
 
 process.exitCode = await pdfMain(process.argv.slice(2), process.env, process.cwd(), import.meta.url, {
 	listScenes: scanScenes,
 	themeContract: { names: THEME_CONTRACT, fontFamilies: THEME_FONT_FAMILY_NAMES },
 	openDeck: openPrintDeck,
+	expandDeck,
 	capturePdf: printDeck
 });
