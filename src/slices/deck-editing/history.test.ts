@@ -78,7 +78,7 @@ describe('때와 말', () => {
 	it.each([
 		['save', '편집기에서 저장'], ['files', '파일로 고침'], ['create', '덱을 만듦'], ['copy', '덱을 복제함'],
 		['move', '다른 덱으로 구간을 옮김'], ['unmove', '옮긴 구간을 되돌림'], ['delete', '덱을 지움'], ['undelete', '덱을 되돌림'],
-		['merge', '실험을 합침'], ['other', '허브 밖의 변경']
+		['restore', '이력에서 되돌림'], ['merge', '실험을 합침'], ['other', '허브 밖의 변경']
 	] as const)('%s 판은 「%s」이다', (kind, word) => {
 		expect(versionNote(version(1, { kind }), clockIn('UTC'))).toBe(word);
 	});

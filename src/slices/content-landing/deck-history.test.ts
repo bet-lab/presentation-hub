@@ -36,7 +36,9 @@ const versions = async (rows: Row[]) => (await page(line(rows)).result)?.version
 
 it.each([
 	['덱 book 저장', 'save'], ['덱 book 저장 (setProps ×3, moveSegment)', 'save'],
-	['덱 book 생성', 'create'], ['덱 book-2 복제 (원본 book)', 'copy'],
+	['덱 book 저장 (restoreDeck)', 'restore'], ['덱 book 저장 (restoreSegment ×2)', 'restore'],
+	['덱 book 저장 (setProps ×3, restoreSegment ×2, undo)', 'restore'], ['덱 book 저장 (restoreDeckLater)', 'save'],
+	['덱 book 생성', 'create'], ['덱 book-2 복제 (원본 book)', 'copy'], ['덱 book-2 복제 (restoreDeck)', 'copy'],
 	['덱 book 구간 3개 이동 (받은 덱 article)', 'move'], ['덱 book 구간 3개 이동 되돌리기 (받은 덱 article)', 'unmove'],
 	['덱 book 삭제', 'delete'], ['덱 book 삭제 되돌리기', 'undelete'], ['실험 작업 사본 저장', 'files'],
 	['허브 밖에서 변경한 내용 반영', 'other'], ['덱 book 저장소 정리', 'other'], ['덱 제목을 고침', 'other'], ['덱 삭제', 'other'],
@@ -63,6 +65,17 @@ it('같은 종류의 저장은 10분까지 이어 묶고, 넘거나 종류가 �
 		{ commit: 'c3', tag: '"d"', at: 21 * MINUTE, from: MINUTE, count: 3, kind: 'save', difference: { ...none, changed: ['a>d'] } },
 		{ commit: 'c0', tag: '"a"', at: 0, from: 0, count: 1, kind: 'create', difference: { ...none, added: ['a'] } }
 	]);
+});
+
+it('지난 판으로 되돌린 저장은 앞뒤의 저장과 묶지 않아, 고친 것과 되돌린 것이 모두 목록에 남는다', async () => {
+	const rows: Row[] = [{ minute: 0, text: '처음', title: '덱 book 생성' }];
+	for (let n = 1; n <= 12; n++) rows.push({ minute: 20 + n, text: 'v' + n, title: '덱 book 저장 (setProps)' });
+	rows.push({ minute: 35, text: '처음', title: '덱 book 저장 (restoreDeck)' }, { minute: 38, text: '더 고침', title: '덱 book 저장 (setProps ×2)' });
+	expect((await versions(rows))?.map(({ commit, kind, count, difference }) => [commit, kind, count, difference?.changed])).toEqual([
+		['c14', 'save', 1, ['처음>더 고침']], ['c13', 'restore', 1, ['v12>처음']], ['c12', 'save', 12, ['처음>v12']], ['c0', 'create', 1, []]
+	]);
+	expect(await versions([{ minute: 0, text: 'a' }, ...['b', 'c'].map((text, i) =>
+		({ minute: i + 1, text, title: '덱 book 저장 (restoreSegment)' }))])).toHaveLength(3);
 });
 
 it('시계를 되돌린 뒤의 저장도 10분 안에서만 묶고, 처음 때가 마지막 때보다 늦지 않다', async () => {

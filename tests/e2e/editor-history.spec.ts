@@ -240,8 +240,9 @@ test('덱 전체와 구간 하나를 한 단계로 되돌리고, 알림의 취�
 	await expect(state(page)).toHaveText('저장됨', SAVE);
 	expect(await raw(site)).toBe(format(outline));
 
-	// 되돌렸다가 곧 취소한 저장은 처음과 같아 이력에 판을 남기지 않는다
-	await openHistory(page, 6);
+	// 되돌린 저장은 앞뒤의 저장과 묶지 않아, 곧 취소해도 되돌린 판이 목록에 남는다
+	await openHistory(page, 8);
+	await expect(rows(page).nth(1)).toContainText('이력에서 되돌림');
 	await look(page, at(page, '11:25'), old);
 	await heading(page, 'x').click();
 	await one(page).click();

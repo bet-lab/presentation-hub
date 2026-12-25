@@ -33,7 +33,7 @@ export function clockIn(timeZone?: string) {
 export type HistoryClock = ReturnType<typeof clockIn>;
 
 const KINDS: Record<DeckVersion['kind'], string> = {
-	save: '편집기에서 저장', files: '파일로 고침', create: '덱을 만듦', copy: '덱을 복제함', move: '다른 덱으로 구간을 옮김',
+	save: '편집기에서 저장', restore: '이력에서 되돌림', files: '파일로 고침', create: '덱을 만듦', copy: '덱을 복제함', move: '다른 덱으로 구간을 옮김',
 	unmove: '옮긴 구간을 되돌림', delete: '덱을 지움', undelete: '덱을 되돌림', merge: '실험을 합침', other: '허브 밖의 변경'
 };
 const NAMED = 3;

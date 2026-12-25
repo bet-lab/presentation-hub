@@ -1,7 +1,7 @@
 // 덱 이력의 답을 읽는다. 서버가 늘린 종류는 허브 밖의 변경으로, 모르는 설정은 없는 것으로 본다.
 import * as v from 'valibot';
 
-const KINDS = ['save', 'files', 'create', 'copy', 'move', 'unmove', 'delete', 'undelete', 'merge', 'other'] as const;
+const KINDS = ['save', 'restore', 'files', 'create', 'copy', 'move', 'unmove', 'delete', 'undelete', 'merge', 'other'] as const;
 const setting = v.picklist(['title', 'canvas', 'theme', 'derivedFrom', 'pageFrame', 'type']);
 const commit = v.pipe(v.string(), v.regex(/^[0-9a-f]{40,64}$/));
 const time = v.pipe(v.number(), v.finite());
