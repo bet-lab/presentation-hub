@@ -45,3 +45,12 @@
 	background-color: var(--scrim);
 	backdrop-filter: none;
 }
+
+/*
+ * 사라지는 움직임(0.1초) 동안의 메뉴는 마우스를 받지 않는다. bits-ui 의 항목은 마우스가 지나가면 초점을 가져가므로, 메뉴를 닫으며 옮긴
+ * 초점이 곧 사라질 항목으로 돌아갔다가 없어진다. WebKit 은 배치가 바뀌면 마우스를 움직이지 않아도 같은 사건을 보낸다.
+ * 메뉴가 pointer-events 를 제 style 에 적으므로 !important 로 덮는다.
+ */
+[data-slot='dropdown-menu-content'][data-state='closed'] {
+	pointer-events: none !important;
+}

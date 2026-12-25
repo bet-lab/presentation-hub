@@ -563,7 +563,8 @@ test('메뉴로 잘라 내 다른 자리에 붙이고, 이어진 구간의 일�
 	const added = (await ids(page)).slice(4);
 	await chosen(page, added, added[0] ?? '');
 	await saved(page, site, { ...outline, segments: [r, s, t, u, { ...p, id: added[0] ?? '' }, { ...q, id: added[1] ?? '' }] });
-	expect(await site.git('log', '-1', '--format=%s')).toContain('remove, duplicate');
+	// 자른 뒤에 붙이기까지가 저장을 기다리는 시간보다 길면 두 커밋으로 나뉜다
+	expect(await site.git('log', '-2', '--reverse', '--format=%s')).toMatch(/remove[^]*duplicate/);
 
 	// 고르지 않은 줄에서 열면 그 줄을 고른다
 	await heading(page, 's').hover();
@@ -663,6 +664,26 @@ test('마지막 구간을 지우면 앞 구간으로, 여럿을 지우면 다음
 	await order(page, []);
 	await expect(menu(page)).toHaveCount(0);
 	await expect(page.locator('[data-editor-stage] [data-scene-browser] input')).toBeFocused();
+});
+
+test('메뉴가 사라지는 동안 마우스가 그 위를 지나가도 초점은 복제한 구간에 남는다', async ({ page, site }) => {
+	await open(page, site, outline);
+	// 사라지는 움직임을 멈춰 두고 그 위에서 마우스를 움직인다
+	const hold = await page.addStyleTag({ content: '[data-segment-menu][data-state="closed"] { animation-play-state: paused !important; }' });
+	await heading(page, 'q').click({ button: 'right' });
+	const item = menu(page).getByRole('menuitem', { name: /^복제/ });
+	const box = await item.boundingBox();
+	if (!box) throw new Error('메뉴의 줄을 찾지 못했다');
+	await item.click();
+	await expect.poll(async () => (await ids(page)).length).toBe(7);
+	const [, , added = ''] = await ids(page);
+	await expect(heading(page, added)).toBeFocused();
+	await expect(page.locator('[data-segment-menu]')).toHaveAttribute('data-state', 'closed');
+	await page.mouse.move(box.x + 8, box.y + box.height / 2, { steps: 4 });
+	await expect(heading(page, added)).toBeFocused();
+	await hold.evaluate((style: Element) => style.remove());
+	await expect(page.locator('[data-segment-menu]')).toHaveCount(0);
+	await expect(heading(page, added)).toBeFocused();
 });
 
 test.describe('손가락 화면', () => {
