@@ -161,6 +161,34 @@ it('같은 파일은 먼저 온 한 건만, 다른 파일은 직전 커밋 위�
 	expect(await git('status', '--porcelain')).toBe('');
 });
 
+it('두 탭이 서로 다른 이유를 적어 저장하면 판정과 이유 목록이 한 커밋에 들어가고 먼저 더한 낱말도 남는다', async () => {
+	const { git, initial, start, at } = await fixture();
+	const other = { ...site, id: 'site-hill', title: '언덕' };
+	const text = JSON.stringify(other);
+	await writeFile(at('library/items/site-hill.json'), text);
+	await git('add', 'library/items/site-hill.json');
+	await git('commit', '-qm', '항목 더하기');
+	const hub = await start();
+	const tag = '"' + createHash('sha256').update(text).digest('hex') + '"';
+	const patch = (word: string) => ({ marks: { like: true, reasons: [word] }, newReasons: [word] });
+	const both = await Promise.all([
+		put(hub, api + item, firstTag, patch('첫인상')), put(hub, api + '/items/site-hill', tag, patch('넓은 여백'))
+	]);
+	expect(both.map((r) => r.status), hub.output()).toEqual([204, 204]);
+	const { value } = await get(hub, api + '/reasons');
+	expect(value.like.toSorted()).toEqual(['넓은 여백', '명료함', '첫인상']);
+	expect(value.dislike).toEqual(['혼잡함']);
+	expect((await git('rev-list', '--count', initial + '..HEAD')).trim()).toBe('3');
+	expect((await git('diff', '--name-only', 'HEAD~1', 'HEAD')).trim().split('\n')).toHaveLength(2);
+
+	// 먼저 저장된 판정 위에 이유를 더하려던 탭은 다시 읽어야 한다. 이유 목록도 그대로다.
+	const before = await git('rev-parse', 'HEAD');
+	expect((await put(hub, api + item, firstTag, patch('늦은 이유'))).status).toBe(412);
+	expect((await put(hub, api + item, (await get(hub, api + item)).tag, { marks: { reasons: ['밝히지 않은 이유'] } })).status).toBe(422);
+	expect(await git('rev-parse', 'HEAD')).toBe(before);
+	expect(await git('status', '--porcelain')).toBe('');
+});
+
 const command = (hub: Hub, endpoint: string, payload: object) => fetch(hub.url + '/api/hub/' + endpoint, {
 	method: 'POST', headers: { origin: hub.url, 'content-type': 'application/json', 'x-hub-command-version': HUB_COMMAND_VERSION },
 	body: JSON.stringify(payload)

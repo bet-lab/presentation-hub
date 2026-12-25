@@ -55,7 +55,8 @@ export type LibraryPorts = {
 	verifyRegistered(
 		root: string, commonDir: string, media: readonly MediaFile[], hashes: readonly string[]
 	): Promise<void>;
-	edit(files: readonly LibraryFile[], path: string, patch: Uint8Array): LibraryResult<LibraryFile>;
+	/** with의 파일은 고른 파일과 한 커밋에 넣는다. */
+	edit(files: readonly LibraryFile[], path: string, patch: Uint8Array): LibraryResult<LibraryFile & { with?: LibraryFile[] }>;
 	eventRevision(): string;
 	workspaceEventRevision(name: string): string | undefined;
 	changed(): void;

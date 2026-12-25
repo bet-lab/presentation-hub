@@ -2,7 +2,7 @@
 import { constants } from 'node:fs';
 import { lstat, open, readdir, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { ChangeItem, DecodeLibraryJson, LibraryFile, LibraryResult } from './ports.ts';
+import type { ChangeItem, DecodeLibraryJson, LibraryEdit, LibraryFile, LibraryResult } from './ports.ts';
 import { ItemId, type PieceListJson } from './set.values.ts';
 import { readRefSet, type RefSetJson } from './set.wire.ts';
 import { editTasteStatement, readTasteStatement, type TasteStatementJson } from './statement.wire.ts';
@@ -74,11 +74,11 @@ export function collectLibrary<Catalog extends { targets: readonly PieceListJson
 	return issues.length ? { ok: false, issues } : { ok: true, value: { ...references.value, sets, statements } };
 }
 
-/** 기존 파일에만 적용한다. 항목 편집과 진술 편집 모두 다른 파일의 내용이나 소속을 바꾸지 않는다. */
+/** 기존 파일에만 적용한다. 항목 편집은 이유 목록에 낱말을 더할 수 있고, 그 밖에는 다른 파일의 내용이나 소속을 바꾸지 않는다. */
 export function editLibraryFile(
 	files: readonly LibraryFile[], path: string, patch: Uint8Array,
 	result: LibraryResult<Groups & { targets: readonly PieceListJson[] }>, changeItem: ChangeItem, decode: DecodeLibraryJson
-): LibraryResult<LibraryFile> {
+): LibraryResult<LibraryEdit> {
 	if (!result.ok) return result;
 	const item = result.value.targets.find(({ id }) => path === `library/items/${id}.json`);
 	if (item) return changeItem(files.filter(itemFile), item.id, patch);

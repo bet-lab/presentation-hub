@@ -2,8 +2,8 @@
 import * as v from 'valibot';
 import { issue, jsonTree, pointer } from './file.values.ts';
 import {
-	Asset, Deck, Disliked, Effect, Liked, Site, Taste, Undecided,
-	type LibraryItem, type Opinion, type ReasonBook
+	Asset, Deck, Disliked, Effect, Liked, ReasonBook, Site, Taste, Undecided,
+	type LibraryItem, type Opinion
 } from './item.model.ts';
 import { ItemId, OriginalIds, PieceId, ReasonWord } from './item.values.ts';
 import { allowedReasons, nextReasons } from './marks.decide.ts';
@@ -42,7 +42,8 @@ const marks = v.pipe(v.unknown(), v.check((value) => !Array.isArray(value)), v.s
 }));
 const patchSchema = v.pipe(v.strictObject({
 	favorite: v.exactOptional(v.boolean()),
-	marks: v.exactOptional(v.pipe(marks, v.minEntries(1)))
+	marks: v.exactOptional(v.pipe(marks, v.minEntries(1))),
+	newReasons: v.exactOptional(reasonWords)
 }), v.minEntries(1));
 
 const common = {
@@ -151,7 +152,7 @@ const item = v.variant('kind', [
 
 /** 한 파일이 가진 모든 칸. 종류에 맞는 세부 값과 원본만 노출한다. */
 export type LibraryItemJson = v.InferOutput<typeof item>;
-/** 수집한 내용은 건드리지 못하는 변경 요청이다. */
+/** 수집한 내용은 건드리지 못하는 변경 요청이다. newReasons는 이번 판정에 고른 이유 가운데 목록에 없어 함께 더할 낱말이다. */
 export type ItemPatchJson = v.InferOutput<typeof patchSchema>;
 
 /** 스키마로 확인한 값을 도메인에서 쓰기 위한 변환이다. 실패는 경계와 생성 규칙이 어긋난 결함이다. */
@@ -303,16 +304,26 @@ export function sameMarking(before: LibraryItemJson, after: LibraryItemJson): bo
 		(a?.note ?? '') === (b?.note ?? '') && JSON.stringify(a?.reasons ?? []) === JSON.stringify(b?.reasons ?? []);
 }
 
-/** 기존 판정에서 지정한 칸만 합친다. 반전 요청에 따라온 이전 까닭은 저장하지 않는다. */
+/** 고른 방향의 목록에만 새 이유를 잇는다. */
+function withReasons(book: ReasonBook, like: boolean | null | undefined, added: readonly string[]) {
+	const words = added.map((word) => checked(ReasonWord.parse(word)));
+	if (like === true) return new ReasonBook([...book.likes, ...words], book.dislikes);
+	return like === false ? new ReasonBook(book.likes, [...book.dislikes, ...words]) : book;
+}
+
+/** 기존 판정에서 지정한 칸만 합친다. 반전 요청에 따라온 이전 까닭은 저장하지 않는다. added는 이유 목록에 더할 낱말이다. */
 export function editItem(file: string, current: LibraryItemJson, raw: unknown, book: ReasonBook) {
 	const parsed = v.safeParse(patchSchema, raw);
 	if (!parsed.success) return { ok: false as const, issues: formatIssues(file, parsed.issues) };
 	if (!jsonTree(raw)) return { ok: false as const, issues: [issue(file, '', 'json', '올바른 JSON 값이어야 한다.')] };
-	const patch = parsed.output;
+	const { newReasons = [], ...patch } = parsed.output;
 	const value = { ...current, ...patch };
+	const like = patch.marks?.like === undefined ? current.marks?.like : patch.marks.like;
+	const known = new Set(allowedReasons(book, opinion(like)).map((word) => word.text));
 	if (patch.marks) {
 		const updated = { ...current.marks, ...patch.marks };
-		const issues = marksIssues(file, book, updated, current.marks);
+		// 새 이유로 밝힌 낱말만 목록에 있는 것처럼 고를 수 있다. 밝히지 않은 낱말은 잘못 적은 것으로 보고 거절한다.
+		const issues = marksIssues(file, withReasons(book, like, newReasons), updated, current.marks);
 		if (issues.length) return { ok: false as const, issues };
 		const reasons = nextReasons(
 			opinion(current.marks?.like), opinion(updated.like), chosen(current.marks?.reasons), chosen(patch.marks.reasons)
@@ -320,5 +331,9 @@ export function editItem(file: string, current: LibraryItemJson, raw: unknown, b
 		if (reasons) updated.reasons = reasons.map((word) => word.text);
 		value.marks = updated;
 	}
-	return { ok: true as const, value };
+	const unused = newReasons.flatMap((word, i) => value.marks?.reasons?.includes(word) ? [] : [
+		issue(file, '/newReasons/' + i, 'unused-reason', '새 이유는 이번 판정에 고른 것만 목록에 더한다.')
+	]);
+	if (unused.length) return { ok: false as const, issues: unused };
+	return { ok: true as const, value, added: newReasons.filter((word) => !known.has(word)) };
 }

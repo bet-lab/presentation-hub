@@ -129,7 +129,7 @@ export function createLibraryService(o: ResourceAccess, ports?: LibraryPorts, as
 			const expected = themes ? themeTag(path, source?.bytes) : source && fileTag(source.bytes);
 			if (input.tag !== expected) return stale();
 			const before = [...files.library, ...files.themes];
-			const result = themes && target.id
+			const result: ReturnType<LibraryPorts['edit']> = themes && target.id
 				? ports.themes.edit(before, target.id, input.bytes)
 				: ports.edit(files.library, path, input.bytes);
 			if (!result.ok) return rejected(result);
@@ -138,14 +138,16 @@ export function createLibraryService(o: ResourceAccess, ports?: LibraryPorts, as
 			if (source && Buffer.compare(source.bytes, result.value.bytes) === 0) {
 				return new Response(null, { status: 204, headers: responseHeaders() });
 			}
+			const changes = [{ path, bytes: result.value.bytes }, ...result.value.with ?? []];
 			const report = await tx.save({
-				expected: head, changes: [{ path, bytes: result.value.bytes }],
+				expected: head, changes,
 				message: (themes ? '테마 판정과 상태 저장 ' : target.collection === 'items' ? '참고 항목 판정과 즐겨찾기 저장 ' : '취향 진술 저장 ') + target.id,
 				validate: themes ? o.validate : (commit) => o.validate(commit, before)
 			});
 			// 거절 사유도 처음 고정한 판과 저장하려던 원문으로만 재현한다.
 			if (!themes && report.problem === 'invalid') {
-				const after = before.map((file) => file.path === path ? result.value : file);
+				const paths = new Set(changes.map((file) => file.path));
+				const after = [...before.filter((file) => !paths.has(file.path)), ...changes];
 				const issues = ports.themes.introduced(before, after);
 				if (issues.length) return rejected({ ok: false, issues });
 			}

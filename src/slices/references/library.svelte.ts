@@ -47,11 +47,12 @@ export function librarySession(api: string, readers: Readers) {
 		if (!editor) {
 			editor = createEditor<LibraryItemJson, ItemPatchJson>({
 				...port('items/' + id),
-				prepare: prepareJudgment,
+				prepare: (base, draft, latest) => prepareJudgment(base, draft, latest, catalog?.reasons),
 				parse: (raw) => {
 					const data = catalog;
 					if (!data) return null;
-					const found = readLibraryItem(`library/items/${id}.json`, raw, data.reasons, data.items.map((item) => item.id));
+					// 저장한 원문은 서버가 같은 커밋의 이유 목록과 대조했다. 방금 더한 이유는 이 화면의 목록에 아직 없을 수 있다.
+					const found = readLibraryItem(`library/items/${id}.json`, raw, null, data.items.map((item) => item.id));
 					return found.ok ? found.value : null;
 				}
 			});

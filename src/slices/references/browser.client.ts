@@ -135,8 +135,8 @@ export function reviseJudgment(
 	return Object.keys(patch).length ? patch : null;
 }
 
-/** 까닭만 고쳐도 방향은 초안의 일부다. 나머지 칸은 승인한 판에서 바뀐 것만 보낸다. */
-export function prepareJudgment(base: LibraryItemJson, draft: ItemPatchJson, latest: LibraryItemJson) {
+/** 까닭만 고쳐도 방향은 초안의 일부다. 나머지 칸은 승인한 판에서 바뀐 것만 보낸다. 직접 적어 목록에 없는 이유는 목록에도 더해 달라고 밝힌다. */
+export function prepareJudgment(base: LibraryItemJson, draft: ItemPatchJson, latest: LibraryItemJson, book?: ReasonsJson) {
 	const choice = marking(base, draft, latest);
 	const before = latest.marks?.like;
 	// 반전 저장은 서버에서 까닭을 비운다. 새 방향을 확인한 다음 사용자가 까닭을 따로 저장한다.
@@ -149,9 +149,12 @@ export function prepareJudgment(base: LibraryItemJson, draft: ItemPatchJson, lat
 		return changes(value, next);
 	}
 
+	// 이미 같은 값이어도 사용자가 승인한 태그가 여전히 유효한지 확인한다.
+	const patch = difference(latest) ?? draft;
+	const known = book && (choice.like ? book.like : book.dislike);
+	const newReasons = patch.marks?.reasons?.filter((word) => known && !known.includes(word)) ?? [];
 	return {
-		// 이미 같은 값이어도 사용자가 승인한 태그가 여전히 유효한지 확인한다.
-		patch: difference(latest) ?? draft,
+		patch: newReasons.length ? { ...patch, newReasons } : patch,
 		remaining,
 		matches: (value: LibraryItemJson) => difference(value) === null
 	};

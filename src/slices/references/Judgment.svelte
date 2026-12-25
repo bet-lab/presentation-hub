@@ -1,6 +1,7 @@
 <!-- 판정과 메모를 조건부로 저장한다. 반대 판정과 충돌하면 새 까닭의 저장은 따로 확인한다. -->
 <script lang="ts">
 	import { Button } from '$hub-ui/ui/button/index.ts';
+	import { Input } from '$hub-ui/ui/input/index.ts';
 	import { Textarea } from '$hub-ui/ui/textarea/index.ts';
 	import ToggleButton from '$hub-ui/parts/ToggleButton.svelte';
 	import SaveNotice from './SaveNotice.svelte';
@@ -15,17 +16,27 @@
 	const original = $derived(editor.base?.value ?? item);
 	const latest = $derived(editor.remote?.value ?? original);
 	const mark = $derived(marking(original, editor.draft, latest));
-	const options = $derived(mark.like ? reasons.like : reasons.dislike);
+	/** 목록에 있는 이유 뒤에, 여기서 적어 고른 이유를 잇는다. */
+	const options = $derived([...new Set([...(mark.like ? reasons.like : reasons.dislike), ...mark.reasons])]);
 	const reversing = $derived(latest.marks?.like != null && latest.marks.like !== mark.like && !editor.split);
 	const choice = $derived(mark.like ? '좋아요' : '싫어요');
 	const pending = $derived(!editor.saving && !!editor.draft?.marks?.reasons?.length &&
 		(editor.partial || !!editor.remote || !!editor.failure));
 	const hint = $props.id();
+	let typed = $state('');
 	let section: HTMLElement;
 
 	/** 9A는 방향을 반전하는 저장에서 까닭을 모두 비운다. */
 	function update(next: Partial<typeof mark>) {
 		editor.change(reviseJudgment(original, editor.draft, latest, next));
+	}
+
+	/** 적은 이유를 고른 이유에 넣는다. 목록에는 판정을 저장할 때 함께 더한다. */
+	function write() {
+		if (!editor.editable) return;
+		const word = typed.trim().replace(/\s+/g, ' ');
+		typed = '';
+		if (word && !mark.reasons.includes(word)) update({ reasons: [...mark.reasons, word] });
 	}
 
 	/** 저장 단추가 사라지거나 비활성화되기 전에 상세 안에 초점을 둔다. */
@@ -60,15 +71,24 @@
 		<ToggleButton class="ml-auto" pressed={mark.favorite} disabled={!editor.editable}
 			onclick={() => update({ favorite: !mark.favorite })}>즐겨찾기</ToggleButton>
 	</div>
-	{#if mark.like !== null && options.length}
-		{#if reversing}<p>판정을 저장한 뒤 이유를 다시 고르세요.</p>{/if}
-		<div class="flex flex-wrap gap-1" role="group" aria-label="이유">
+	{#if mark.like !== null}
+		{#if reversing}<p>판정을 저장한 뒤 이유를 다시 고르세요.</p>
+		{:else if !options.length && editor.editable}<p class="text-muted-foreground">고를 이유가 아직 없습니다. 적으면 다음부터 고를 수 있습니다.</p>{/if}
+		<div class="flex flex-wrap items-center gap-1" role="group" aria-label="이유">
 			{#each options as reason (reason)}
 				{@const selected = mark.reasons.includes(reason)}
 				<ToggleButton size="sm" pressed={selected} disabled={!editor.editable || reversing}
 					onclick={() => update({ reasons: selected
 						? mark.reasons.filter((word) => word !== reason) : [...mark.reasons, reason] })}>{reason}</ToggleButton>
 			{/each}
+			{#if !reversing}
+				<form class="flex min-w-40 flex-1 gap-1" onsubmit={(event) => { event.preventDefault(); write(); }}>
+					<!-- 엔터뿐 아니라 칸을 떠날 때도 넣는다. 적다 만 이유가 저장에서 빠지지 않는다. -->
+					<Input aria-label="새 이유" placeholder="이유 직접 적기" maxlength={40} autocomplete="off" disabled={!editor.editable}
+						class="[@media(hover:none)]:h-11" bind:value={typed} onchange={write} />
+					<Button type="submit" variant="outline" class="[@media(hover:none)]:min-h-11" disabled={!editor.editable || !typed.trim()}>추가</Button>
+				</form>
+			{/if}
 		</div>
 	{/if}
 	<div class="flex items-end gap-2">
