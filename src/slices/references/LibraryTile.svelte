@@ -7,8 +7,8 @@
 	import type { marking } from './browser.client.ts';
 	import type { LibraryItemJson } from './item.wire.ts';
 
-	let { item, piece, source, mark }: {
-		item: LibraryItemJson; piece?: string; source: SceneSource; mark: ReturnType<typeof marking>;
+	let { item, piece, found, source, mark }: {
+		item: LibraryItemJson; piece?: string; found?: number; source: SceneSource; mark: ReturnType<typeof marking>;
 	} = $props();
 	const scene = $derived(sceneImage(item, source));
 	const picture = $derived(capture(item, piece));
@@ -30,6 +30,7 @@
 <span class="grid w-full min-w-0 gap-0.5 px-3 py-2">
 	<span class="text-muted-foreground">{[kinds[item.kind], item.tags[0]].filter(Boolean).join(' · ')}</span>
 	{#if shown}<span class="font-semibold">{item.title}</span>{/if}
-	{#if piece}<span class="text-muted-foreground">{tilePiece(item, piece)}</span>{/if}
+	{#if found}<span class="text-muted-foreground">{found}쪽 본문에서 찾음</span>
+	{:else if piece}<span class="text-muted-foreground">{tilePiece(item, piece)}</span>{/if}
 	{#if opinion}<span class="text-muted-foreground">{opinion}</span>{/if}
 </span>

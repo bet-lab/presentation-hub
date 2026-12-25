@@ -12,7 +12,7 @@
 	import { panelEscape } from './keyboard.client.ts';
 	import { builtGeneration } from './screen.wire.ts';
 	import { tiles, marking, type Tile } from './browser.client.ts';
-	import { readFilters, matches, kinds, emptyText } from './filters.client.ts';
+	import { countOpinions, emptyText, find, kinds, matches, readFilters } from './filters.client.ts';
 	import LibraryUsage from './LibraryUsage.svelte';
 	import LibraryDetail from './LibraryDetail.svelte';
 	import LibraryTile from './LibraryTile.svelte';
@@ -31,10 +31,22 @@
 	const group = $derived(data?.sets.find((set) => set.id === query.get('set')));
 	const tags = $derived([...new Set(data?.items.flatMap((item) => item.tags))]);
 	const available = $derived(tiles(data?.items ?? [], group));
-	const visible = $derived(available.filter(({ item }) => matches(item, filters)));
 	const candidates = $derived(available.filter(({ item }) => item.id === query.get('item')));
 	const selected = $derived(candidates.find((tile) => tile.member === Number(query.get('member'))) ?? candidates[0]);
-	const selectedIndex = $derived(selected ? visible.indexOf(selected) : -1);
+	/** 보던 항목은 판정을 저장해 필터에서 벗어나도 넘길 때까지 목록에 남는다. 그래야 다음 항목으로 이어진다. */
+	let held = $state<string>();
+	$effect.pre(() => {
+		if (!selected) held = undefined;
+		else if (matches(selected.item, filters)) held = selected.key;
+		else if (untrack(() => held) !== selected.key) held = undefined;
+	});
+	const visible = $derived(available.flatMap((entry): Tile[] => {
+		if (!matches(entry.item, filters)) return entry.key === held ? [entry] : [];
+		// 묶음에서 정한 조각은 검색해도 바꾸지 않는다.
+		const found = entry.piece ? undefined : find(entry.item, filters.search)?.page;
+		return [found ? { ...entry, piece: 'page-' + found, found } : entry];
+	}));
+	const selectedIndex = $derived(visible.findIndex((entry) => entry.key === selected?.key));
 	const selectedId = $derived(selected?.item.id);
 	// 묶음의 조각에서 항목 전체를 고르면 같은 위치를 유지하되 기본 조각을 다시 고르지 않는다.
 	const piece = $derived(query.has('piece') ? query.get('piece') || undefined : selected?.piece);
@@ -205,7 +217,7 @@
 {/snippet}
 
 <div class="min-w-0 wrap-anywhere break-keep [&_button]:transition-none" data-library>
-<Filters {filters} {tags} status={pending ? '장면을 준비하고 있습니다.' : ''} change={filter} bind:height={toolbar} />
+<Filters {filters} {tags} counts={countOpinions(available.map(({ item }) => item), filters)} status={pending ? '장면을 준비하고 있습니다.' : ''} change={filter} bind:height={toolbar} />
 <div class="space-y-4 p-page">
 	{#if session.error && data}
 		<LoadFailure inline message={session.error} detail={session.detail} retry={() => session.refresh()} />
@@ -240,7 +252,7 @@
 								onkeydown={(event) => navigate(event, index)} onclick={() => open(entry, true)}
 								class="flex min-w-0 flex-col overflow-hidden border border-border bg-card text-left *:pointer-events-none hover:bg-muted aria-pressed:border-selected focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
 								<!-- 누르고 있는 사이에 누른 요소가 바뀌면 브라우저가 클릭을 버린다. 그래서 누르는 대상은 단추 하나로 둔다. -->
-								<LibraryTile {item} piece={entry.piece} {source} {mark} />
+								<LibraryTile {item} piece={entry.piece} found={entry.found} {source} {mark} />
 							</button>
 						{/each}
 					</div>

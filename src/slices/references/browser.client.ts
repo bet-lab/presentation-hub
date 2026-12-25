@@ -72,6 +72,8 @@ export function readCatalog(raw: unknown, readers: Readers): Catalog | null {
 /** 소속과 관계없는 항목은 고유 id로, 묶음 안에서는 같은 항목의 각 자리를 따로 식별한다. */
 export type Tile = {
 	key: string; item: LibraryItemJson; piece?: string; note?: string; member?: number;
+	/** 검색어를 찾은 쪽. piece 도 그 쪽을 가리킨다. */
+	found?: number;
 };
 
 /** 전체 목록은 그림이 있는 것부터 파일 이름순으로 놓는다. 묶음은 정렬하거나 중복을 없애지 않는다. */

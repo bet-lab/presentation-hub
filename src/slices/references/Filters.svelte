@@ -4,10 +4,10 @@
 	import SearchField from '$hub-ui/parts/SearchField.svelte';
 	import ToggleButton from '$hub-ui/parts/ToggleButton.svelte';
 	import Toolbar from '$hub-ui/parts/Toolbar.svelte';
-	import { kinds, type Filters } from './filters.client.ts';
+	import { kinds, opinions, type Filters } from './filters.client.ts';
 
-	let { tags, filters, status, change, height = $bindable(0) }: {
-		tags: string[]; filters: Filters; status: string; change: (name: string, value: string | null) => void; height?: number;
+	let { tags, counts, filters, status, change, height = $bindable(0) }: {
+		tags: string[]; counts: Record<keyof typeof opinions, number>; filters: Filters; status: string; change: (name: string, value: string | null) => void; height?: number;
 	} = $props();
 </script>
 
@@ -25,6 +25,15 @@
 		<NativeSelect class="w-32" aria-label="태그" value={filters.tag} onchange={(event) => change('tag', event.currentTarget.value)}>
 			<option value="">전체</option>
 			{#each tags as option (option)}<option value={option}>{option}</option>{/each}
+		</NativeSelect>
+	</label>
+	<label class="flex min-w-0 items-center gap-2 text-muted-foreground">
+		판정
+		<NativeSelect class="w-28" aria-label="판정" value={filters.mark} onchange={(event) => change('mark', event.currentTarget.value)}>
+			<option value="">전체</option>
+			<option value="like">{opinions.like} {counts.like}</option>
+			<option value="dislike">{opinions.dislike} {counts.dislike}</option>
+			<option value="none">{opinions.none} {counts.none}</option>
 		</NativeSelect>
 	</label>
 	<ToggleButton pressed={filters.favorites} onclick={() => change('favorites', filters.favorites ? null : '1')}>즐겨찾기</ToggleButton>
