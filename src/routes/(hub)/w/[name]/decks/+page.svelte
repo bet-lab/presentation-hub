@@ -49,5 +49,6 @@
 	presentUrl={(id) => resolve('/w/[name]/decks/[id]/present', { name: data.workspace.name, id })}
 	firstThumbnail={(id) => resolve('/w/[name]/decks/[id]/thumbnails/[stop]', { stop: '0', name: data.workspace.name, id })}
 	{view}
+	rememberedForm={data.form}
 	generation={data.generation.id}
 />

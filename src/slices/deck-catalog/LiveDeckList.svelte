@@ -5,13 +5,14 @@
 	import DeckList from './DeckList.svelte';
 	import DeckSkeleton from './DeckSkeleton.svelte';
 	import DeckToolbar from './DeckToolbar.svelte';
+	import { preferredForm } from './list-form.client.ts';
 	import { DeckQuery, FORM_VIEW, ListForm, QUERY_VIEW } from './list-view.values.ts';
 
 	let { summary, ...props }: Omit<ComponentProps<typeof DeckList>, 'generation' | 'firstSkeleton'> & {
 		summary: { readonly current: { id: string | null } | null; readonly pending: boolean; retry(): void };
 	} = $props();
 	const firstSkeleton = untrack(() => summary.pending);
-	const form = $derived(ListForm.of(props.view.get(FORM_VIEW)));
+	const form = $derived(ListForm.of(props.view.get(FORM_VIEW) ?? preferredForm(props.rememberedForm).search));
 	const query = $derived(DeckQuery.of(props.view.get(QUERY_VIEW)));
 </script>
 

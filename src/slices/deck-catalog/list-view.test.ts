@@ -125,6 +125,13 @@ describe('거르기', () => {
 		expect(DeckQuery.of(' a ').active).toBe(true);
 	});
 
+	it('띄어 쓴 낱말은 차례와 자리를 가리지 않고 모두 있어야 맞는다', () => {
+		const query = DeckQuery.of('2026  무늬 작은');
+		expect(query.hits('작은 무늬의 규칙', 'talk-2026')).toBe(true);
+		expect(query.hits('작은 무늬의 규칙', 'talk')).toBe(false);
+		expect(DeckQuery.of('무늬').hits('작은 무늬의 규칙')).toBe(true);
+	});
+
 	it('읽지 못한 덱은 id 로 거른다', () => {
 		expect(filterList(LIST, DeckQuery.of('broken'))).toEqual({ decks: [], unreadable: LIST.unreadable });
 		// 읽지 못한 덱의 오류 글은 거르는 대상이 아니다

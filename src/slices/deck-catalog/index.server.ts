@@ -7,5 +7,6 @@ export { committedDeckHashes, openedDeckMedia, openedDeckMediaUses, segmentMedia
 export type { JsonObject, JsonValue } from './deck.values.ts';
 export type { BeatJson, DeckJson, SegmentJson, TransitionJson } from './ports.ts';
 export type { DeckListJson } from './list.wire.ts';
+export { FORM_COOKIE } from './list-view.values.ts';
 export type { FieldJson, SceneMetaJson, SceneMetaListJson, OpenDeckJson } from './ports.ts';
 export { presenterDeck, type PresenterDeckJson, type PresenterStopJson } from './presenter-notes.server.ts';

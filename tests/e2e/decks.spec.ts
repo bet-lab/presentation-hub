@@ -356,14 +356,63 @@ test('검색 결과가 없으면 그렇게 적는다', async ({ page }) => {
 	// 예제 내용의 덱은 demo 와 pages 둘이다
 	await expect(page.getByTestId('deck-count')).toHaveText('덱 2개');
 	await filter(page).fill('없는 덱');
-	await expect(page.getByTestId('deck-list-no-match')).toHaveText('검색 결과가 없습니다.');
+	const none = page.getByTestId('deck-list-no-match');
+	await expect(none.getByText('검색 결과가 없습니다.')).toBeVisible();
 	await expect(page.getByTestId('deck-count')).toHaveText('2개 가운데 0개');
 	await expect(card(page, 'demo')).toHaveCount(0);
 	// 조작부 줄은 그대로다
 	await expect(formGroup(page)).toBeVisible();
 	await formItem(page, '표로 보기').click();
-	await expect(page.getByTestId('deck-list-no-match')).toBeVisible();
+	await expect(none).toBeVisible();
 	await expect(page.getByRole('table')).toHaveCount(0);
+	// 필터를 지우면 목록이 돌아오고 초점은 검색 칸에 있다
+	await none.getByRole('button', { name: '필터 지우기' }).click();
+	await expect(row(page, 'demo')).toBeVisible();
+	await expect(filter(page)).toHaveValue('');
+	await expect(filter(page)).toBeFocused();
+	await expect(page).toHaveURL(/\/decks\?view=table$/);
+});
+
+test('표로 보기와 필터, 차례가 다른 화면에 다녀와도 남고 주소에 적힌다', async ({ page, context }) => {
+	const sidebar = page.getByRole('link', { name: '덱', exact: true });
+	await openDecks(page, '/decks', 'demo');
+	await formItem(page, '표로 보기').click();
+	await page.getByRole('button', { name: '제목', exact: true }).click();
+	await filter(page).fill('무늬 작은');
+	await expect(page).toHaveURL((url) => url.searchParams.get('q') === '무늬 작은' && url.searchParams.get('sort') === 'title');
+	const address = page.url();
+	await expect(row(page, 'demo')).toBeVisible();
+	await expect(row(page, 'pages')).toHaveCount(0);
+
+	await row(page, 'demo').getByTestId('deck-edit').click();
+	await expect(page.locator('[data-deck-editor="demo"]')).toBeVisible();
+	await sidebar.click();
+	await expect(row(page, 'demo')).toBeVisible();
+	await expect(row(page, 'pages')).toHaveCount(0);
+	await expect(filter(page)).toHaveValue('무늬 작은');
+	await expect.poll(() => new URLSearchParams(new URL(page.url()).search).toString().split('&').sort())
+		.toEqual(new URLSearchParams(new URL(address).search).toString().split('&').sort());
+
+	// 목록을 보면서 「덱」을 누르면 필터는 비고 표는 남는다
+	await sidebar.click();
+	await expect(filter(page)).toHaveValue('');
+	await expect(row(page, 'pages')).toBeVisible();
+	await expect(page).toHaveURL(/\/decks\?view=table$/);
+
+	// 새 탭의 첫 문서부터 표로 그린다. 주소에 적힌 꼴이 기억한 꼴보다 앞선다
+	const html = await (await context.request.get('/decks')).text();
+	expect(html).toMatch(/aria-checked="true"[^>]*aria-label="표로 보기"|aria-label="표로 보기"[^>]*aria-checked="true"/);
+	const tab = await context.newPage();
+	await openDecks(tab, '/decks?view=grid', 'demo');
+	await expect(card(tab, 'demo')).toBeVisible();
+	await openDecks(tab, '/decks', 'demo');
+	await expect(row(tab, 'demo')).toBeVisible();
+	await expect(tab).toHaveURL(/\/decks\?view=table$/);
+	await formItem(tab, '카드로 보기').click();
+	await expect(tab).toHaveURL(/\/decks$/);
+	await tab.reload();
+	await expect(card(tab, 'demo')).toBeVisible();
+	await expect(tab).toHaveURL(/\/decks$/);
 });
 
 test('편집기에서 뒤로 돌아오면 목록을 새로 받기 전에도 보던 자리에 있다', async ({ page }) => {
