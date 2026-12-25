@@ -40,6 +40,8 @@ export type DeckWatch = {
 	began(move: number): void;
 	/** 그 이동이 화면을 두었다(지금 구간까지 프레임 하나를 다 그렸다). 이동마다 많아야 한 번이다 */
 	placed(move: number): void;
+	/** 청중이 보는 자리가 바뀌었다: 가는 자리의 그림이 나오기 시작했다(닿기 전이다) */
+	appeared(): void;
 	/** 가장 새 이동이 at 에 닿았다(허브에는 stop 으로 답한다) */
 	arrived(at: number): void;
 	/** 가장 새 이동이 at 에서 준비되지 못했다(허브에는 stop-failed 로 답한다) */
@@ -175,6 +177,7 @@ export function createCaptureWindow(o: CaptureOptions): { window: DeckWindow; wa
 				placed = true;
 				if (seeking?.move === number) endSeek(null);
 			},
+			appeared: () => {},
 			arrived: () => {
 				ended = true;
 				endSeek(null);

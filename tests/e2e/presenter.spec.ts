@@ -187,7 +187,8 @@ test.describe('발표자 보기', () => {
 		});
 		await page.keyboard.press('ArrowRight');
 		await expect(page.locator('.ph-morph')).toHaveCount(1);
-		expect(await placeOf(page)).toBe(3);
+		// 도착 그림을 겹쳐 그리기 시작하면 두 창과 해시가 가는 자리를 가리킨다
+		await expect.poll(() => placeOf(page)).toBe(4);
 		await presenter.keyboard.press('ArrowRight');
 		await expect(page.locator('.ph-morph')).toHaveCount(0);
 		await page.evaluate(() => { Reflect.deleteProperty(performance, 'now'); });

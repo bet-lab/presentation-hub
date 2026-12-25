@@ -408,6 +408,15 @@ html[data-presenter] body {
 	font-size: 0.9375rem;
 	pointer-events: none;
 }
+/* 청중 화면에 그리지 못한 자리가 있다. 발표자가 바로 손을 써야 하므로 색을 바꾸고, 글이 길어도 노트의 첫 줄을 가리지 않게 왼쪽에 붙인다 */
+.ph-presenter-status.ph-presenter-missed {
+	left: 1.5rem;
+	box-sizing: border-box;
+	max-width: calc(100% - 3rem);
+	transform: none;
+	border-color: var(--warning);
+	color: var(--warning);
+}
 .ph-presenter-status:empty {
 	padding: 0;
 	border: 0;

@@ -151,6 +151,12 @@ export type KeyCommand = (key: { code: string; repeat: boolean }) => PlaybackEve
 // 돌려준 해시의 자리와 해시에 적는 함수를 무대의 start 에 넘긴다. 꼴이 presenter-link 의 StageSource 와 서로 대입되는지는 계약 시험
 // (tests/contract/stage-link.test.ts)이 본다.
 
+/**
+ * 청중 화면에 그림이 나오지 않은 자리. failed 가 거짓이면 불러오는 중이고 참이면 불러오지 못했다. next 는 다음을 누르면 갈 자리(덱의 끝이면
+ * null)이고, blank 면 청중 화면에 남은 그림도 없다
+ */
+export type UnseenJson = { at: number; failed: boolean; next: number | null; blank: boolean };
+
 /** 무대의 지금 자리. at 은 정지 자리 번호(0부터), total 은 정지 자리 수, time 은 장면 시각(초), elapsedMs 는 발표 시계(ms)다 */
 export type LinkSnapshotJson = {
 	at: number;
@@ -159,6 +165,8 @@ export type LinkSnapshotJson = {
 	clockWaiting?: true;
 	time: number;
 	elapsedMs: number;
+	/** 청중 화면에 그림이 나오지 않은 자리. at 은 청중이 보는 자리 그대로다 */
+	unseen?: UnseenJson;
 	/** 화면을 가렸으면 그 색 */
 	cover?: 'black' | 'white';
 };

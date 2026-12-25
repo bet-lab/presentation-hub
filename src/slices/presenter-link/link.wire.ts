@@ -10,13 +10,18 @@ import {
 	CoveredWhite,
 	Hello,
 	InvalidMessage,
+	LoadFailed,
+	Loading,
 	NoRole,
 	StageGone,
 	Offer,
+	PictureBlank,
+	PictureKept,
 	PresenterRole,
 	PresenterState,
 	StageRole,
-	StateMessage
+	StateMessage,
+	Unseen
 } from './message.model.ts';
 import {
 	ClockWaiting,
@@ -36,6 +41,8 @@ import {
 
 // ---------- 메시지 ----------
 
+const UnseenShape = v.object({ at: v.number(), failed: v.boolean(), next: v.nullable(v.number()), blank: v.boolean() });
+
 const StateShape = v.object({
 	restart: v.string(),
 	rev: v.number(),
@@ -46,7 +53,8 @@ const StateShape = v.object({
 	time: v.number(),
 	elapsedMs: v.number(),
 	input: v.optional(v.string()),
-	cover: v.optional(v.picklist(['black', 'white']))
+	cover: v.optional(v.picklist(['black', 'white'])),
+	unseen: v.optional(UnseenShape)
 });
 
 const sender = { win: v.string(), seq: v.number(), restart: v.string() };
@@ -74,6 +82,15 @@ const OfferShape = v.object({ ph: v.literal('presenter-link'), v: v.literal(1), 
 type StateWire = v.InferOutput<typeof StateShape>;
 type CommandWire = v.InferOutput<typeof CommandShape>;
 
+/** 그림이 나오지 않은 자리를 읽는다 */
+export const readUnseen = (raw: v.InferOutput<typeof UnseenShape>): Unseen | InvalidNumber => {
+	const at = StopIndex.parse(raw.at);
+	const next = raw.next === null ? null : StopIndex.parse(raw.next);
+	if (at instanceof InvalidNumber) return at;
+	if (next instanceof InvalidNumber) return next;
+	return new Unseen(at, raw.failed ? new LoadFailed() : new Loading(), next, raw.blank ? new PictureBlank() : new PictureKept());
+};
+
 /** 화면을 가린 색을 읽는다. 없으면 가리지 않았다 */
 export const readCover = (raw: StateWire['cover']): CoveredBlack | CoveredWhite | null => {
 	if (raw === undefined) return null;
@@ -98,7 +115,9 @@ const readState = (raw: StateWire): PresenterState | InvalidMessage => {
 		return new InvalidMessage();
 	}
 	if (time instanceof InvalidNumber || elapsed instanceof InvalidNumber) return new InvalidMessage();
-	return new PresenterState(restart, rev, at, total, time, elapsed, input, readCover(raw.cover));
+	const unseen = raw.unseen === undefined ? null : readUnseen(raw.unseen);
+	if (unseen instanceof InvalidNumber) return new InvalidMessage();
+	return new PresenterState(restart, rev, at, total, time, elapsed, input, readCover(raw.cover), unseen);
 };
 
 const readCommand = (raw: CommandWire): Command | InvalidMessage => {
@@ -156,6 +175,14 @@ export function parseMessage(data: unknown): LinkMessage | InvalidMessage {
 	}
 }
 
+/** 그림이 나오지 않은 자리를 JSON 으로. 두 창의 메시지와 셸에 내는 상태가 같은 꼴이다 */
+export const unseenJson = ({ at, progress, next, audience }: Unseen): v.InferOutput<typeof UnseenShape> => ({
+	at: at.value,
+	failed: progress instanceof LoadFailed,
+	next: next === null ? null : next.value,
+	blank: audience instanceof PictureBlank
+});
+
 const commandWire = (c: Command): CommandWire => {
 	const base = { win: c.win.value, seq: c.seq.value, restart: c.restart.value };
 	const action = c.action;
@@ -187,7 +214,8 @@ export function serializeMessage(m: LinkMessage): unknown {
 				time: s.time.value,
 				...(s.elapsed instanceof ClockWaiting ? { clockWaiting: true, elapsedMs: 0 } : { elapsedMs: s.elapsed.value }),
 				...(s.input === null ? {} : { input: s.input.value }),
-				...coverJson(s.cover)
+				...coverJson(s.cover),
+				...(s.unseen === null ? {} : { unseen: unseenJson(s.unseen) })
 			}
 		};
 	}

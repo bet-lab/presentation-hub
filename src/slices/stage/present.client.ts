@@ -22,7 +22,8 @@ import { createWarmUp, deckFileJobs, type DeckFiles, type WarmUp } from './warm-
 // - embed(허브 화면의 iframe): 부모 창의 메시지로 움직인다. 시작(start)에 할 일이 없고, 해시를 읽지도 적지도 않으며 문서의 키를 듣지
 //   않는다. 발표자 보기의 명령도 받지 않는다.
 // - present(발표 주소): 부모 창의 메시지를 기다리지 않고 부트 값의 덱을 펴서 시작한다. 주소의 해시가 가리킨 자리에서 열고(없거나 덱
-//   밖이면 첫 자리), 시작할 때 한 번과 정지 자리에 닿을 때마다(준비되지 못한 자리도) remember 를 불러 해시에 자리를 적게 한다.
+//   밖이면 첫 자리), 시작할 때 한 번, 가는 자리의 그림이 나오기 시작할 때와 정지 자리에 닿을 때마다(준비되지 못한 자리도) remember 를
+//   불러 해시에 청중이 보는 자리를 적게 한다.
 //   문서의 키와 터치를 듣고, 발표자 보기의 명령(다음·이전·자리로·시계 다시)을 받는다. P 키나 화면의 단추로 발표자 보기를 연다
 //   (screen-controls.client.ts). 발표하는 동안 기기의 화면이 꺼지지 않게 한다. 정지 자리에 서 있는 동안 아직 보이지 않은 구간의
 //   파일을 미리 받는다(warm-up.client.ts).
@@ -56,6 +57,8 @@ export type DeckDocument = {
 	readonly sceneMode: Mode;
 	/** 자동 진행 대기가 있는 자리에서 그 시간 뒤에 스스로 다음으로 가는지 */
 	readonly advances: boolean;
+	/** 그리지 못한 자리 뒤의 다음과 이전을 청중이 보는 자리에서 다시 세는지 */
+	readonly retries: boolean;
 	/** 덱 길이 덱과 이동에 생긴 일을 알리는 곳 */
 	readonly watch: DeckWatch;
 	/** 발표 주소의 해시와 발표자 보기를 잇는 쪽에 내는 면 */
@@ -89,6 +92,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 		return {
 			sceneMode: Mode.capture(),
 			advances: false,
+			retries: false,
 			watch: o.capture,
 			linkSource: { state: () => NOWHERE, onCommand: () => {} },
 			start: () => {},
@@ -99,6 +103,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 		return {
 			sceneMode: Mode.edit(),
 			advances: true,
+			retries: false,
 			watch: o.capture,
 			linkSource: { state: () => NOWHERE, onCommand: () => {} },
 			start: () => {},
@@ -117,7 +122,8 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 		const elapsedMs = clock.elapsed();
 		const color = cover?.color() ?? null;
 		return {
-			at: position.at,
+			at: position.seen,
+			...(position.unseen === null ? {} : { unseen: position.unseen }),
 			total: position.total,
 			...(elapsedMs === null ? { clockWaiting: true } : {}),
 			time: position.time,
@@ -165,6 +171,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 	return {
 		sceneMode: presenting ? Mode.present() : Mode.capture(),
 		advances: presenting,
+		retries: presenting,
 		watch: {
 			opened: () => o.capture.opened(),
 			began: (move) => {
@@ -176,6 +183,10 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 				o.capture.began(move);
 			},
 			placed: (move) => o.capture.placed(move),
+			appeared: () => {
+				remember?.();
+				o.capture.appeared();
+			},
 			// 해시를 먼저 적는다. ready 를 기다리던 쪽이 깨어 주소를 읽을 때 이미 그 자리다
 			arrived: (at) => {
 				remember?.();

@@ -940,7 +940,8 @@ test.describe('덱 파일의 가장자리', () => {
 		// 전환이 돌고 있다: 들어오는 낱장이 위에서 짙어지는 중이고, 아직 닿지 않았다
 		await expect.poll(() => enteringOnTop(page)).toBeGreaterThan(0);
 		expect(await enteringOnTop(page)).toBeLessThan(1);
-		expect(await placeOf(page)).toBe(8);
+		// 들어오는 낱장이 나오기 시작했으므로 해시는 가는 자리를 가리킨다
+		await expect.poll(() => placeOf(page)).toBe(9);
 		// 전환 도중의 다음: 전환을 끝내고 한 칸만 더 가서(at 10) 선다
 		await press(page, 'ArrowRight', 10);
 		const look = await seen(page);
@@ -963,7 +964,7 @@ test.describe('덱 파일의 가장자리', () => {
 		// 60초 걸리는 멈춤점(at 7)으로 가기 시작한다: 보드가 옮겨 가기 시작했다
 		await page.keyboard.press('ArrowRight');
 		await expect.poll(async () => (await seen(page)).pan ?? 0).toBeGreaterThan(0);
-		expect(await placeOf(page)).toBe(6);
+		await expect.poll(() => placeOf(page)).toBe(7);
 		// 가는 도중의 이전: 떠난 자리(at 6)로 돌아와 선다
 		await press(page, 'ArrowLeft', 6);
 		const look = await seen(page);

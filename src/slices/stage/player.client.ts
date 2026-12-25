@@ -262,6 +262,7 @@ export function createPlayer(o: PlayerOptions): Player {
 		keyCommand: o.keyCommand,
 		sceneMode: page.sceneMode,
 		advances: page.advances,
+		retries: page.retries,
 		readiness,
 		begin,
 		reply,

@@ -57,6 +57,8 @@ To find a stop in a long deck, press O or select All stops (`전체 보기`). Ev
 
 The audience view determines the synchronized position. Controls disable during a disconnect and recover when the audience view returns. If the stop count changes, reload the presenter to match the audience view.
 
+If a slide cannot load, the audience keeps seeing the previous picture without any message. The presenter's slide number and notes stay with that picture, and a line above it names the slide that failed and what to press. Next requests the same slide again. After two failures in a row, Next moves past it.
+
 A live save, even one that changes only notes, can show Deck changed (`덱이 바뀌었습니다`). If both windows still show the same version, they keep the existing frames and notes and you can continue presenting. When the windows show different versions, presenter controls stop sending navigation even if the stop counts match. This can happen when reopening one window or opening presenter view after a save. The hub keeps the most recent 32 presenter card documents across live decks for the current and next frames. Reopen both windows to use edits, or if the hub reports that this version's frames cannot load (`이 버전의 화면을 불러올 수 없습니다`) after a restart or eviction from that cache. Workspaces and baked presentations do not show this live-save notice.
 
 A missing scene prevents baking. The live deck can still show available scenes and display an error at the missing scene. Edits to available scenes can update the deck's version and first thumbnail. Reopen both windows to present the edited version.

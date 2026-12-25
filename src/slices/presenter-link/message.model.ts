@@ -11,7 +11,40 @@ export class CoveredWhite {
 	declare private readonly nominal: void;
 }
 
-/** 발표 화면이 정본으로 가진 상태. 발표자 보기는 받은 값을 그대로 그린다. cover 는 화면을 가렸을 때만 있다 */
+/** 그림을 불러오는 중이다 */
+export class Loading {
+	declare private readonly nominal: void;
+}
+
+/** 그림을 불러오지 못했다 */
+export class LoadFailed {
+	declare private readonly nominal: void;
+}
+
+/** 청중 화면에 앞 그림이 남아 있다 */
+export class PictureKept {
+	declare private readonly nominal: void;
+}
+
+/** 청중 화면에 남은 그림이 없다 */
+export class PictureBlank {
+	declare private readonly nominal: void;
+}
+
+/** 청중 화면에 그림이 나오지 않은 자리. next 는 다음을 눌렀을 때 갈 자리(덱의 끝이면 null)다 */
+export class Unseen {
+	declare private readonly nominal: void;
+	constructor(
+		readonly at: StopIndex,
+		readonly progress: Loading | LoadFailed,
+		readonly next: StopIndex | null,
+		readonly audience: PictureKept | PictureBlank
+	) {}
+}
+
+/**
+ * 발표 화면이 정본으로 가진 상태. 발표자 보기는 받은 값을 그대로 그린다. at 은 청중이 보는 자리다. cover 는 화면을 가렸을 때만 있다
+ */
 export class PresenterState {
 	declare private readonly nominal: void;
 	constructor(
@@ -22,7 +55,8 @@ export class PresenterState {
 		readonly time: SceneTime,
 		readonly elapsed: Elapsed | ClockWaiting,
 		readonly input: DeckInput | null = null,
-		readonly cover: CoveredBlack | CoveredWhite | null = null
+		readonly cover: CoveredBlack | CoveredWhite | null = null,
+		readonly unseen: Unseen | null = null
 	) {}
 }
 
