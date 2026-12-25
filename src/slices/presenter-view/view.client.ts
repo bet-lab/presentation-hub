@@ -331,8 +331,10 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		port.send(action, at);
 	};
 
-	const press = (action: LinkAction, at?: number) => (event: Event): void => {
+	const press = (action: LinkAction, at?: number) => (event: MouseEvent): void => {
 		event.preventDefault();
+		// 마우스나 손가락으로 눌렀으면 단추에 초점을 남기지 않는다. 남기면 다음 스페이스가 덱을 넘기지 않고 그 단추를 다시 누른다
+		if (event.detail > 0 && event.currentTarget instanceof HTMLElement) event.currentTarget.blur();
 		send(action, at);
 	};
 	const onPrev = press('prev');

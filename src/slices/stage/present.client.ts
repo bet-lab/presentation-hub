@@ -13,6 +13,7 @@ import { showPresenterButton, type PresenterButton } from './presenter-button.cl
 import { listenPresentKeys } from './present-keys.client.ts';
 import { listenPresentTouch } from './present-touch.client.ts';
 import { InvalidValue, LoadSeq, Mode } from './scene-input.values.ts';
+import { createWarmUp, deckFileJobs, type DeckFiles, type WarmUp } from './warm-up.client.ts';
 
 // 문서의 모드마다 다른 행동. 플레이어(player.client.ts)가 부트 값의 모드로 하나를 만들어 덱 길과 잇는다.
 // - embed(허브 화면의 iframe): 부모 창의 메시지로 움직인다. 시작(start)에 할 일이 없고, 해시를 읽지도 적지도 않으며 문서의 키를 듣지
@@ -20,7 +21,8 @@ import { InvalidValue, LoadSeq, Mode } from './scene-input.values.ts';
 // - present(발표 주소): 부모 창의 메시지를 기다리지 않고 부트 값의 덱을 펴서 시작한다. 주소의 해시가 가리킨 자리에서 열고(없거나 덱
 //   밖이면 첫 자리), 시작할 때 한 번과 정지 자리에 닿을 때마다(준비되지 못한 자리도) remember 를 불러 해시에 자리를 적게 한다.
 //   문서의 키와 터치를 듣고, 발표자 보기의 명령(다음·이전·자리로·시계 다시)을 받는다. P 키로 발표자 보기를 연다. 브라우저가 창을 막으면
-//   「발표자 보기 열기」 단추를 보이고, 그 단추를 누르면 다시 연다. 발표하는 동안 기기의 화면이 꺼지지 않게 한다.
+//   「발표자 보기 열기」 단추를 보이고, 그 단추를 누르면 다시 연다. 발표하는 동안 기기의 화면이 꺼지지 않게 한다. 정지 자리에 서
+//   있는 동안 아직 보이지 않은 구간의 파일을 미리 받는다(warm-up.client.ts).
 // - capture(화면을 찍는 문서): 부트 값의 덱을 첫 자리에서 연다. 해시를 읽지도 적지도 않고 키도 듣지 않는다. 캡처 창구
 //   (window.__deck)로만 움직인다. 자동 진행 대기가 있는 자리에 서도 스스로 넘어가지 않아, 찍는 화면이 늘 청한 자리다.
 // - presenter(발표자 보기 문서): 무대는 아무것도 하지 않는다. 그 문서는 presenter-view 가 그린다.
@@ -37,6 +39,8 @@ export type DeckDocumentOptions = {
 	wake: ScreenWake;
 	/** 덱 길. 이 문서가 덱을 열고 키와 명령을 넣는다 */
 	decks: Pick<DeckPlayer, 'open' | 'key' | 'next' | 'prev' | 'seek' | 'position'>;
+	/** 덱의 파일을 받는 길. 발표 문서가 아직 보이지 않은 구간의 파일을 미리 받는다 */
+	files: DeckFiles;
 	/** 캡처 창구가 듣는 곳. 이 문서가 받은 알림을 그대로 넘긴다 */
 	capture: DeckWatch;
 };
@@ -109,6 +113,8 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 	let awake: ScreenAwake | null = null;
 	/** 브라우저가 발표자 보기의 창을 막았을 때 보이는 단추 */
 	let presenterButton: PresenterButton | null = null;
+	/** 남은 구간의 파일을 미리 받는 일. 발표 문서가 덱을 연 동안만 있다 */
+	let warmUp: WarmUp | null = null;
 	/** 발표자 보기를 연다. 막히면 단추를 보이고, 열리면 단추를 거둔다 */
 	let openPresenter: (() => void) | null = null;
 	// 오류 화면에는 넘길 덱이 없다. 전체화면 단추를 거두고 문서의 키와 터치도 그만 듣는다(방향키와 스페이스가 문제의 목록을 굴린다).
@@ -122,6 +128,8 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 		awake = null;
 		presenterButton?.close();
 		presenterButton = null;
+		warmUp?.close();
+		warmUp = null;
 		openPresenter = null;
 		showErrorScreen(o.root, cause);
 		o.capture.rejected(cause);
@@ -133,6 +141,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 		watch: {
 			opened: () => o.capture.opened(),
 			began: (move) => {
+				warmUp?.leave();
 				awake?.renew();
 				o.capture.began(move);
 			},
@@ -140,10 +149,12 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 			// 해시를 먼저 적는다. ready 를 기다리던 쪽이 깨어 주소를 읽을 때 이미 그 자리다
 			arrived: (at) => {
 				remember?.();
+				warmUp?.stand();
 				o.capture.arrived(at);
 			},
 			failed: (at, outcome) => {
 				remember?.();
+				warmUp?.stand();
 				o.capture.failed(at, outcome);
 			},
 			rejected,
@@ -173,6 +184,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 			const at = hashed instanceof InvalidValue ? StopIndex.first() : hashed;
 			if (presenting) {
 				clockFrom = o.effects.now() - elapsedMs;
+				warmUp = createWarmUp(deckFileJobs(deck, o.files), o.effects);
 				remember = rememberPlace;
 				awake = keepScreenAwake({ doc: o.root.ownerDocument, effects: o.effects, wake: o.wake });
 				screen = o.fullscreen.supported() ? createFullscreenControl({ root: o.root, effects: o.effects, fullscreen: o.fullscreen }) : null;
@@ -211,6 +223,8 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 			awake = null;
 			presenterButton?.close();
 			presenterButton = null;
+			warmUp?.close();
+			warmUp = null;
 			openPresenter = null;
 			remember = null;
 		}

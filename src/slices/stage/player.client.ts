@@ -138,6 +138,8 @@ export type PlayerOptions = PlayerPorts & {
 	resolver: (ref: string) => string;
 	/** 허브는 확인한 세대 주소로 청크를 불러오고, 구운 문서는 이름으로 내장 모듈을 찾는다 */
 	importChunk(url: string): Promise<unknown>;
+	/** 파일을 끝까지 받아 브라우저 캐시에 남긴다. 받지 못하면 거절한다 */
+	readFile(url: string): Promise<void>;
 	/** 문서에 건 스타일이 읽히면 끝난다. 읽지 못하면 거절한다 */
 	styleLoaded(link: HTMLLinkElement): Promise<void>;
 	/** 테마 CSS(link)가 싣는 글꼴 파일 하나를 받아 무대에서 쓸 수 있게 되면 끝난다. 받지 못하면 거절한다 */
@@ -222,6 +224,11 @@ export function createPlayer(o: PlayerOptions): Player {
 		mode: o.mode,
 		effects: o.effects,
 		fullscreen: o.fullscreen,
+		files: {
+			importChunk: (url) => o.importChunk(url),
+			read: (url) => o.readFile(url),
+			resolver: (ref) => o.resolver(ref)
+		},
 		wake: o.wake,
 		decks: {
 			open: (message, outside) => decks.open(message, outside),
@@ -580,6 +587,18 @@ function linkLoaded(link: HTMLLinkElement): Promise<void> {
 	});
 }
 
+/** 이보다 큰 영상은 미리 받지 않는다. 브라우저의 캐시가 한 파일에 내주는 자리보다 크면 받아도 남지 않는다 */
+const CACHED_VIDEO_BYTES = 32 * 1024 * 1024;
+
+/** 주소가 내용으로 정해진 파일을 끝까지 받아 브라우저 캐시에 남긴다 */
+async function cacheFile(url: string): Promise<void> {
+	const response = await fetch(url);
+	if (!response.ok) throw new Error(`파일을 받지 못했다(${response.status}): ${url}`);
+	const video = response.headers.get('content-type')?.startsWith('video/') ?? false;
+	if (video && Number(response.headers.get('content-length')) > CACHED_VIDEO_BYTES) await response.body?.cancel();
+	else await response.arrayBuffer();
+}
+
 /** 문서의 효과와 재생 포트를 같은 무대에 건다. 구운 파일은 청크를 가져오지 않고 이름으로 내장 모듈을 찾는다. */
 function documentPlayer(
 	root: HTMLElement,
@@ -608,6 +627,7 @@ function documentPlayer(
 		stepPlayback: ports.stepPlayback,
 		keyCommand: ports.keyCommand,
 		importChunk: framed === null ? importChunk : (url) => Promise.all([importChunk(url), framed]).then(([module]) => module),
+		readFile: cacheFile,
 		styleLoaded: linkLoaded,
 		fontLoaded: themeFontLoaded,
 		dropFonts,
