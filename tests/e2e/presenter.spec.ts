@@ -334,6 +334,44 @@ test.describe('발표자 보기', () => {
 		expect(wrapped).toEqual([]);
 	});
 
+	test('긴 노트를 내려 읽다가 넘기면 다음 노트를 첫 줄부터 보이고, 같은 자리에서는 읽던 곳을 지킨다', async ({ page, context }) => {
+		// 예제 덱의 노트는 한두 문장이다. 받은 문서의 노트만 칸보다 긴 글로 바꾼다
+		await context.route(/\/decks\/demo\/presenter(\?.*)?$/, async (route) => {
+			const response = await route.fetch();
+			const body = (await response.text()).replace(/(id="ph-boot">)([^<]*)/, (_, open: string, json: string) => {
+				const boot = JSON.parse(json);
+				boot.stops = boot.stops.map((stop: object, at: number) => ({
+					...stop,
+					notes: Array.from({ length: 60 }, (_line, line) => `${at + 1}번째 자리의 ${line + 1}번째 줄`).join('\n')
+				}));
+				return open + JSON.stringify(boot);
+			});
+			await route.fulfill({ response, body });
+		});
+		await openStage(page);
+		const presenter = await openByKey(page);
+		await expectBoth(page, presenter, 0);
+		const notes = presenter.locator('.ph-presenter-notes-body');
+		const scrolled = () => notes.evaluate((el) => Math.round(el.scrollTop));
+		await notes.hover();
+		await presenter.mouse.wheel(0, 300);
+		await expect.poll(scrolled).toBeGreaterThan(100);
+		// 발표 화면은 자리가 그대로여도 상태를 되풀이해 보낸다. 부드럽게 굴러가는 것이 멎은 뒤의 자리로 견준다
+		let reading = -1;
+		await expect.poll(async () => {
+			const before = reading;
+			reading = await scrolled();
+			return reading === before;
+		}).toBe(true);
+		const since = await clockSeconds(presenter);
+		await expect.poll(() => clockSeconds(presenter), { timeout: 5_000 }).toBeGreaterThan(since + 1);
+		expect(await scrolled()).toBe(reading);
+		await presenter.keyboard.press('ArrowRight');
+		await expectBoth(page, presenter, 1);
+		await expect(notes).toContainText('2번째 자리의 1번째 줄');
+		expect(await scrolled()).toBe(0);
+	});
+
 	test('키보드만으로 발표자 보기를 걷는다: 단추마다 초점이 보이고, 자리 단추를 Enter 로 누르면 그 자리로 간다', async ({ page, browserName }) => {
 		// Safari(WebKit)는 Tab 이 단추를 건너뛰지 않게 Option+Tab 을 누른다
 		const tab = browserName === 'webkit' ? 'Alt+Tab' : 'Tab';

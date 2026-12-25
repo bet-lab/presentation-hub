@@ -172,6 +172,17 @@ describe('발표자 보기 화면', () => {
 		expect(v.text('.ph-presenter-next .ph-presenter-where')).toBe('');
 	});
 
+	it('자리가 바뀌면 노트를 첫 줄부터 보이고, 같은 자리의 상태를 다시 받을 때는 내려 읽던 곳을 지킨다', () => {
+		const v = open();
+		v.state({ at: 0 });
+		const notes = v.q<HTMLElement>('.ph-presenter-notes-body');
+		notes.scrollTop = 120;
+		v.state({ at: 0, elapsedMs: 3000 });
+		expect(notes.scrollTop).toBe(120);
+		v.state({ at: 1 });
+		expect(notes.scrollTop).toBe(0);
+	});
+
 	it('끊기면 알리고 단추를 끄며, 다시 이어지면 되살린다', () => {
 		const v = open();
 		v.state({ at: 2 });

@@ -239,6 +239,8 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		parts.main.dataset.notes = blocks.length > 0 ? 'some' : 'none';
 		if (blocks.length === 0) blocks.push(element(doc, 'p', 'ph-presenter-no-notes', '이 화면에는 노트가 없습니다'));
 		parts.notes.replaceChildren(...blocks);
+		// 칸은 같은 요소라 앞 노트에서 내려 읽던 만큼이 남는다. 그대로 두면 새 노트의 첫 줄이 가려진다
+		parts.notes.scrollTop = 0;
 	};
 
 	const drawPlace = (at: number, total: number): void => {
