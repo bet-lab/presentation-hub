@@ -1,6 +1,8 @@
+import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test, type Frame, type Page } from '@playwright/test';
+import sharp from 'sharp';
 import { copyExampleContent, HUB } from '../helpers/build.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
 import { boardClipsOf, overflowsOf } from '../helpers/overflow.ts';
@@ -61,6 +63,37 @@ async function writeUnreadDeck(root: string, { id, scene, field }: (typeof UNREA
 	const deck = { v: 1, id, title: id, canvas: { w: 1280, h: 720 }, theme: 'default', segments: [{ id: scene, scene, sceneVersion: 1, seed: 1, props, beats: [] }] };
 	await mkdir(join(root, 'decks', id), { recursive: true });
 	await writeFile(join(root, 'decks', id, 'deck.json'), `${JSON.stringify(deck, null, 2)}\n`);
+}
+
+/** 두 단에 넣을 그림의 크기. 정사각과 세로로 긴 그림은 단의 너비를 채우면 화면을 넘고, 가로로 긴 그림은 넘지 않는다 */
+const COLUMN_PICTURES = [
+	{ id: 'square', width: 900, height: 900 },
+	{ id: 'tall', width: 400, height: 1200 },
+	{ id: 'wide', width: 1200, height: 500 }
+] as const;
+
+/** 단색 그림을 매체 저장소에 넣고, 저마다 두 단 장면에 둔 덱을 캔버스마다 써 넣는다 */
+async function writeColumnDecks(root: string): Promise<void> {
+	const segments = await Promise.all(COLUMN_PICTURES.map(async ({ id, width, height }, i) => {
+		const bytes = await sharp({ create: { width, height, channels: 3, background: '#0072b2' } }).png().toBuffer();
+		const sha = createHash('sha256').update(bytes).digest('hex');
+		for (const [folder, name, data] of [
+			['objects', sha, bytes],
+			['meta', `${sha}.json`, JSON.stringify({ sha256: sha, size: bytes.length, type: 'image/png', source: '시험에서 만든 그림' })]
+		] as const) {
+			const dir = join(root, 'media', folder, sha.slice(0, 2));
+			await mkdir(dir, { recursive: true });
+			await writeFile(join(dir, name), data);
+		}
+		const props = { title: '그림의 비율', points: ['요점'], image: `media:${sha}`, caption: '그림 아래의 설명' };
+		return { id, scene: 'two-column', sceneVersion: 1, seed: i + 1, props, beats: [] };
+	}));
+	for (const height of CANVASES) {
+		const id = `columns-${height}`;
+		const deck = { v: 1, id, title: id, canvas: { w: 1280, h: height }, theme: 'default', segments };
+		await mkdir(join(root, 'decks', id), { recursive: true });
+		await writeFile(join(root, 'decks', id, 'deck.json'), `${JSON.stringify(deck, null, 2)}\n`);
+	}
 }
 
 /** 차트 값만 바꾼 테마의 값. 기본 테마의 값과 모두 다르다 */
@@ -215,6 +248,7 @@ test.describe('기본 장면', () => {
 		for (const height of CANVASES) decks.set(height, await writeScenesDeck(content.root, height));
 		for (const unread of UNREAD) await writeUnreadDeck(content.root, unread);
 		await writeChartTheme(content.root);
+		await writeColumnDecks(content.root);
 		hub = await startHub({ content: content.root, env: { HUB_TEST_PAGES: '1' } });
 	});
 
@@ -277,6 +311,26 @@ test.describe('기본 장면', () => {
 				)
 			);
 			expect(atReady, `${scene} 발표`).toEqual({ failure: null, unread: 1, media: 0, drawn: true });
+		}
+	});
+
+	test('두 단의 그림은 비율을 지키며 설명과 함께 아래 여백 위에 들고, 넘치지 않는 그림은 단의 너비를 채운다', async ({ page }) => {
+		for (const height of CANVASES) {
+			for (const [at, picture] of COLUMN_PICTURES.entries()) {
+				const frame = await openAt(page, hub.url, `columns-${height}`, at);
+				const { layout, boxes } = await boxesOf(frame, { column: '[data-column]:last-child', image: 'img', caption: 'figcaption' });
+				const where = `1280×${height} ${picture.id} ${JSON.stringify(boxes)}`;
+				const image = only(boxes, 'image');
+				const caption = only(boxes, 'caption');
+				// 테두리는 그림 바깥에 1px 씩 둘린다
+				const drawn = { width: image.right - image.left - 2, height: image.bottom - image.top - 2 };
+				expect(drawn.width / drawn.height / (picture.width / picture.height), where).toBeCloseTo(1, 2);
+				expect(caption.top, where).toBeGreaterThan(image.bottom);
+				expect(caption.bottom, where).toBeLessThanOrEqual(height - (layout['margin-bottom'] ?? 0) + 0.5);
+				const column = only(boxes, 'column');
+				if (picture.id === 'wide') expect(drawn.width, where).toBeCloseTo(column.right - column.left, 0);
+				else expect(caption.bottom, where).toBeCloseTo(height - (layout['margin-bottom'] ?? 0), 0);
+			}
 		}
 	});
 

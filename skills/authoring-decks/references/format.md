@@ -57,7 +57,7 @@ The twelve built-ins use version 1. Fields below are strings unless marked other
 | --- | --- | --- |
 | `title` | `title` | Cover, closing or single statement |
 | `section` | `index` (e.g. `"01"`), `title`, `subtitle` | Divider on `--color-surface` |
-| `two-column` | `title`, `points` (array of strings), `image` (image media), `caption` | Points beside an image |
+| `two-column` | `title`, `points` (array of strings), `image` (image media), `caption` | Points beside an image. The image fills the column width and shrinks when it would push the caption past the bottom margin |
 | `big-number` | `value`, `unit`, `description` | Keep the unwrapped value short |
 | `chart` | `title`, `form` (`bar` or `line`), `categories` and `series` (strings in arrays), `values` (rows of numbers) | Put units in the title |
 | `full-image` | `image` (image media), `caption` | Image to top and sides, caption above the default frame |
