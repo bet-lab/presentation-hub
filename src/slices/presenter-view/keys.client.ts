@@ -7,6 +7,7 @@
 // O 는 전체 보기를 열고 닫는다. 열려 있는 동안 방향키와 Home·End 는 칸의 초점만 옮기고 덱은 넘기지 않으며, Escape 는 닫는다. PageDown 과
 // PageUp 은 그때도 덱을 넘긴다(발표용 리모컨이 이 키를 쓴다). 방향키를 누르고 있으면 칸을 이어서 지난다.
 // B 와 . 은 청중 화면을 검게, W 는 희게 가린다. 발표 화면과 같은 키다.
+// Shift 를 누른 아래·위 방향키는 노트를 내려 읽고 올린다. 누르고 있으면 이어서 움직인다. + 와 - 는 노트의 글자를 키우고 줄인다.
 
 /** 전체 보기에서 초점을 옮길 곳. here 는 옮기지 않고 초점을 칸으로 되돌린다 */
 export type TileStep = 'left' | 'right' | 'up' | 'down' | 'first' | 'last' | 'here';
@@ -19,11 +20,15 @@ export type ViewKeys = {
 	/** 청중 화면을 검게, 희게 가린다 */
 	black(): void;
 	white(): void;
+	/** 노트를 내려 읽고(1) 올린다(-1), 글자를 키우고(1) 줄인다(-1) */
+	notes: { scroll(way: 1 | -1): void; resize(way: 1 | -1): void };
 	overview: OverviewKeys;
 };
 
 const NEXT = new Set(['ArrowRight', 'ArrowDown', 'PageDown', 'Space']);
 const PREV = new Set(['ArrowLeft', 'ArrowUp', 'PageUp']);
+const LARGER = new Set(['Equal', 'NumpadAdd']);
+const SMALLER = new Set(['Minus', 'NumpadSubtract']);
 const CONTROL_KEYS = new Set(['Space', 'Enter', 'NumpadEnter']);
 const TILE_STEPS = new Map<string, TileStep>([
 	['ArrowLeft', 'left'], ['ArrowRight', 'right'], ['ArrowUp', 'up'], ['ArrowDown', 'down'],
@@ -40,6 +45,8 @@ const actionOf = (code: string, o: ViewKeys): (() => void) | null => {
 	if (code === 'KeyO') return o.overview.toggle;
 	if (code === 'KeyB' || code === 'Period') return o.black;
 	if (code === 'KeyW') return o.white;
+	if (LARGER.has(code)) return () => o.notes.resize(1);
+	if (SMALLER.has(code)) return () => o.notes.resize(-1);
 	if (o.overview.isOpen()) {
 		if (code === 'Escape') return o.overview.close;
 		const step = TILE_STEPS.get(code);
@@ -67,6 +74,11 @@ export function listenViewKeys(doc: Document, o: ViewKeys): () => void {
 		if (field === null && CONTROL_KEYS.has(event.code) && fromControl(event.target)) {
 			// 엔터를 누르고 있으면 브라우저가 단추를 되풀이해 누른다. 전체 보기를 연 엔터가 칸까지 고르지 않게 막는다
 			if (event.repeat && event.code !== 'Space') event.preventDefault();
+			return;
+		}
+		if (event.shiftKey && !o.overview.isOpen() && (event.code === 'ArrowDown' || event.code === 'ArrowUp')) {
+			event.preventDefault();
+			o.notes.scroll(event.code === 'ArrowDown' ? 1 : -1);
 			return;
 		}
 		const action = actionOf(event.code, o);

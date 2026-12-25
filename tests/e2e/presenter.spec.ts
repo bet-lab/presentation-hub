@@ -527,7 +527,7 @@ test.describe('발표자 보기', () => {
 		await presenter.keyboard.press('ArrowRight');
 		await expectBoth(page, presenter, 1);
 		const names: string[] = [];
-		const controls = ['목표 시간(분)', '다시 재기', '이전', '다음', '전체 보기', '화면 가리기'];
+		const controls = ['목표 시간(분)', '다시 재기', '가− 노트 글자 작게', '가+ 노트 글자 크게', '이전', '다음', '전체 보기', '화면 가리기'];
 		for (let i = 0; i < controls.length + STOPS; i++) {
 			await presenter.keyboard.press(tab);
 			const focused = await presenter.evaluate(() => {

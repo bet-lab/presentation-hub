@@ -22,6 +22,7 @@ function listen(open = false): string[] {
 		last: () => calls.push('last'),
 		black: () => calls.push('black'),
 		white: () => calls.push('white'),
+		notes: { scroll: (way) => calls.push(`노트 ${way}`), resize: (way) => calls.push(`글자 ${way}`) },
 		overview: { isOpen: () => open, toggle: flip('toggle'), close: flip('close'), move: (step) => calls.push(`칸 ${step}`) }
 	});
 	return calls;

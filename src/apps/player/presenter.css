@@ -290,6 +290,76 @@ html[data-presenter] body {
 	color: var(--muted-foreground);
 	font-size: 1rem;
 }
+/* 글자 크기 단추는 이름과 같은 줄에 선다. 줄의 높이는 이름의 것 그대로다 */
+.ph-presenter-notes .ph-presenter-head {
+	align-items: center;
+}
+.ph-presenter-notes-size {
+	display: flex;
+	flex: none;
+	gap: 0.25rem;
+	margin-block: -0.375rem;
+	margin-left: auto;
+}
+.ph-presenter-notes-size button {
+	min-width: 2.25rem;
+	height: 1.75rem;
+	padding: 0 0.375rem;
+	font-size: 0.8125rem;
+	line-height: 1;
+}
+/* 칸을 넘은 글이 아래에 더 있다 */
+.ph-presenter-notes[data-more] .ph-presenter-notes-body {
+	mask-image: linear-gradient(to bottom, black calc(100% - 6rem), transparent calc(100% - 2.5rem));
+}
+.ph-presenter-notes-more {
+	position: absolute;
+	bottom: 0;
+	left: 50%;
+	padding: 0.375rem 0.75rem;
+	transform: translateX(-50%);
+	font-size: 0.875rem;
+	white-space: nowrap;
+}
+.ph-presenter-notes-more[hidden] {
+	display: none;
+}
+.ph-presenter-notes-key {
+	margin-left: 0.5rem;
+	color: var(--muted-foreground);
+	font-size: 0.75rem;
+}
+@container (max-width: 18rem) {
+	.ph-presenter-notes-key {
+		display: none;
+	}
+}
+/* 휴대폰의 좁은 칸에는 이름과 단추가 함께 들어가지 않는다. 이름은 화면 읽기 프로그램에만 남긴다 */
+@container (max-width: 9rem) {
+	.ph-presenter-notes .ph-presenter-label {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+	}
+}
+@media (pointer: coarse) {
+	.ph-presenter-notes-size {
+		margin-block: -0.75rem;
+	}
+	.ph-presenter-notes-size button {
+		min-width: 2.75rem;
+		height: 2.75rem;
+		font-size: 1rem;
+	}
+	.ph-presenter-notes-more {
+		min-height: 2.75rem;
+	}
+	.ph-presenter-notes-key {
+		display: none;
+	}
+}
 
 /* 이전·다음 단추와 자리 띠 */
 .ph-presenter-nav {
@@ -683,10 +753,11 @@ html[data-presenter] body {
 .ph-presenter-next .ph-presenter-where {
 	white-space: normal;
 }
-/* 노트의 글자는 칸을 따라 20px 에서 32px 까지 커진다 */
+/* 노트의 글자는 칸을 따라 20px 에서 32px 까지 커진다. 발표자가 정한 배율을 거기에 곱한다 */
 .ph-presenter-notes {
+	position: relative;
 	container-type: size;
 }
 .ph-presenter-notes-body {
-	font-size: clamp(1.25rem, min(4.9cqi, 3.7cqb), 2rem);
+	font-size: calc(clamp(1.25rem, min(4.9cqi, 3.7cqb), 2rem) * var(--ph-notes-scale, 1));
 }

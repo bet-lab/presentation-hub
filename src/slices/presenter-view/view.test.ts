@@ -180,7 +180,9 @@ describe('발표자 보기 화면', () => {
 		v.changed(false);
 		expect(v.link()).toBe('stale');
 		expect(v.text('.ph-presenter-status')).toBe('이 버전의 화면을 불러올 수 없습니다. 두 창을 다시 열어 주세요.');
-		expect([...v.root.querySelectorAll('button')].filter((b) => b !== v.all && !b.hidden).every((b) => b.disabled)).toBe(true);
+		// 전체 보기와 노트의 단추는 발표 화면에 보내는 명령이 아니다
+		const commands = [...v.root.querySelectorAll('button')].filter((b) => b !== v.all && !b.hidden && b.closest('.ph-presenter-notes') === null);
+		expect(commands.every((b) => b.disabled)).toBe(true);
 		v.key('ArrowRight');
 		v.next.click();
 		v.q<HTMLButtonElement>('.ph-presenter-reset').click();

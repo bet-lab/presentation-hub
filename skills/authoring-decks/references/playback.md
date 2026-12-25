@@ -17,6 +17,8 @@ The workspace uses its own deck, scenes and themes. A limited number of workspac
 | Toggle fullscreen | Use the lower-right control when available | F, or Esc to exit |
 | Open presenter view | Use the lower-right button (`발표자 보기`) | P |
 | Show or hide all stops in presenter view | | O |
+| Scroll long notes in presenter view | | Shift+Down, Shift+Up |
+| Make the notes text larger or smaller in presenter view | | `+` or `-` |
 
 Advancing during travel completes the current move and starts the next. Use one finger on the stage away from interactive controls. Pinch zoom, vertical gestures and touches while zoomed in stay with the browser. Physical keys work across input languages. Held keys fire once. Ctrl, Cmd, Alt and focused controls retain their browser behavior. Move the pointer to reveal the presenter view and fullscreen buttons. Browsers without fullscreen support, including iPhone Safari, omit the fullscreen button.
 
@@ -54,6 +56,8 @@ Opening a copy of the audience address in another tab of the same browser starts
 The dark presenter view shows the title, current and next frames, position, notes, elapsed time and controls. Use navigation keys, previous/next buttons or a numbered stop. Space and Enter activate a focused button.
 
 Positions read as slide numbers (`슬라이드 13 / 26`), the same number the audience sees as the page number. When a slide has several stops, a smaller count such as `2 / 3` gives the stop within that slide, counting the arrival frame as 1. In the bottom row, the first button of each group is the slide number and the smaller ones after it are the stops of that slide.
+
+When the notes do not fit, their lower edge fades and a button (`더 읽기`) scrolls down. The two buttons beside the notes label change the text size, and that browser remembers the size for every deck.
 
 To find a stop in a long deck, press O or select All stops (`전체 보기`). Every stop appears as a picture with its number, covering the frames and notes while the clock stays visible. Choose a stop to move both windows there. Focus then lands on Next (`다음`), so Space continues from that stop. Choosing the current stop only closes the view. Arrow keys, Home and End move the focus, Enter or Space chooses, and Esc or O closes without moving. PageUp and PageDown still change the slide, so a clicker keeps working. Pictures load one at a time, only while the view is open. The first pass over a new version of the deck takes about half a second or more per stop, so open the view once before the talk and leave it open until the pictures you need appear. A stop without a picture shows its number and the first line of its notes. That happens before the picture arrives, when the deck changed after you opened the window, and in every baked presentation.
 

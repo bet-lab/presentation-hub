@@ -2,6 +2,7 @@ import type { PresenterDeck } from './boot.model.ts';
 import { createStopFrame, type ConnectFrame, type StopFrame } from './frame.client.ts';
 import { listenViewKeys } from './keys.client.ts';
 import { FORGETFUL, type Memory } from './memory.client.ts';
+import { createNotes } from './notes.client.ts';
 import { createOverview } from './overview.client.ts';
 import { beatText, button, element, placesBySegment, slideNumber, stopLabel } from './parts.client.ts';
 import type { LoadPicture } from './pictures.client.ts';
@@ -11,7 +12,7 @@ import { unseenText, type UnseenState } from './unseen.client.ts';
 // 발표자 보기 화면. 발표 화면이 보낸 상태만 그린다: 지금 자리, 전체 자리 수, 경과 시간, 이어져 있는지. 스스로 자리를 정하지 않고,
 // 누른 단추와 키는 명령으로 보내기만 한다(발표 화면이 처리하고 새 상태로 답한다).
 // 자리는 슬라이드 번호(청중 화면의 쪽 번호)로 적고, 한 슬라이드에서 여러 번 멈추면 그 안의 몇째인지를 작게 덧붙인다.
-// 화면은 머리 띠(덱 제목, 전체 위치, timer.client.ts 의 시계 자리), 지금 화면, 다음 화면, 노트, 자리 띠(정지 자리마다 단추), 이전·다음·전체 보기
+// 화면은 머리 띠(덱 제목, 전체 위치, timer.client.ts 의 시계 자리), 지금 화면, 다음 화면, 노트(notes.client.ts), 자리 띠(정지 자리마다 단추), 이전·다음·전체 보기
 // 단추와 이음 상태다. 전체 보기는 overview.client.ts 가 그린다. 배치와 밝기는 플레이어 문서의 presenter.css 가 정한다.
 // 경과 시간은 받은 값에 받은 뒤 지난 시간을 더해 그린다. 끊기면 마지막 값에서 멈춘다.
 
@@ -65,7 +66,6 @@ type Parts = {
 	readonly placeBeat: HTMLElement;
 	readonly where: HTMLElement;
 	readonly nextWhere: HTMLElement;
-	readonly notes: HTMLElement;
 	readonly status: HTMLElement;
 	readonly prev: HTMLButtonElement;
 	readonly next: HTMLButtonElement;
@@ -85,8 +85,8 @@ type Parts = {
 const COVER_LABEL = { open: '화면 가리기', covered: '화면 보이기' };
 const COVERED = { black: '청중 화면을 검게 가렸습니다', white: '청중 화면을 희게 가렸습니다' };
 
-/** 화면의 뼈대를 만든다. 값은 render 가 채운다. timer 는 머리 띠의 끝에 놓을 시계 자리다 */
-function build(root: HTMLElement, deck: PresenterDeck, timer: HTMLElement): Parts {
+/** 화면의 뼈대를 만든다. 값은 render 가 채운다. timer 는 머리 띠의 끝에 놓을 시계 자리이고 notesBox 는 노트 칸이다 */
+function build(root: HTMLElement, deck: PresenterDeck, timer: HTMLElement, notesBox: HTMLElement): Parts {
 	const doc = root.ownerDocument;
 	const main = element(doc, 'main', 'ph-presenter');
 	main.style.setProperty('--ph-canvas', `${deck.canvas.w} / ${deck.canvas.h}`);
@@ -137,13 +137,6 @@ function build(root: HTMLElement, deck: PresenterDeck, timer: HTMLElement): Part
 	nextFit.append(nextFrame);
 	nextBox.append(nextHead, nextFit);
 
-	const notesBox = element(doc, 'section', 'ph-presenter-notes');
-	notesBox.setAttribute('aria-labelledby', 'ph-presenter-notes-label');
-	const notesLabel = element(doc, 'h2', 'ph-presenter-label', '노트');
-	notesLabel.id = 'ph-presenter-notes-label';
-	const notes = element(doc, 'div', 'ph-presenter-notes-body');
-	notesBox.append(notesLabel, notes);
-
 	const nav = element(doc, 'nav', 'ph-presenter-nav');
 	nav.setAttribute('aria-label', '정지 자리');
 	const steps = element(doc, 'div', 'ph-presenter-steps');
@@ -179,18 +172,10 @@ function build(root: HTMLElement, deck: PresenterDeck, timer: HTMLElement): Part
 	root.append(main);
 	const covered = [nowLabel, where, nowFit, nextBox, notesBox];
 	return {
-		main, place, placeNow, placeBeat, where, nextWhere, notes, status, prev, next, all, covered, notesBox, stops, nowFrame, nextFrame,
+		main, place, placeNow, placeBeat, where, nextWhere, status, prev, next, all, covered, notesBox, stops, nowFrame, nextFrame,
 		cover, coveredNotice, reopen
 	};
 }
-
-/** 노트 글을 문단으로. 빈 줄이 문단을 가르고, 문단 안의 줄바꿈은 그대로 둔다 */
-const paragraphs = (doc: Document, text: string, className: string): HTMLParagraphElement[] =>
-	text
-		.split(/\n\s*\n/)
-		.map((part) => part.trim())
-		.filter((part) => part !== '')
-		.map((part) => element(doc, 'p', className, part));
 
 /** 발표자 보기를 어둡게 그린다. 발표장은 어둡고, 발표자의 화면이 밝으면 청중 쪽으로 빛이 샌다 */
 const DARK = true;
@@ -214,12 +199,14 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 	doc.title = `발표자 보기 · ${deck.title.text}`;
 	doc.documentElement.dataset.presenter = '';
 	doc.documentElement.classList.toggle('dark', DARK);
+	const memory = o.memory ?? FORGETFUL;
+	const notes = createNotes(doc, memory);
 	const timer = createTimer(doc, {
-		memory: o.memory ?? FORGETFUL,
+		memory,
 		deck: new URL(deck.frame.href).pathname,
 		wall: o.wall ?? (() => new Date())
 	});
-	const parts = build(root, deck, timer.element);
+	const parts = build(root, deck, timer.element, notes.element);
 	const places = placesBySegment(deck);
 	let cardExpired = false;
 	const expired = (): void => {
@@ -262,26 +249,6 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		parts.place.setAttribute('aria-label', `슬라이드 ${places.size}장 가운데 ${slideNumber(stop)}번째${beat}`);
 	};
 
-	let shownNotes: string | null = null;
-
-	const drawNotes = (at: number): void => {
-		const stop = deck.stops[at];
-		// 멈춤점에 제 노트가 없으면 넘겨도 구간의 노트가 그대로다. 같은 글은 다시 그리지 않아 내려 읽던 곳이 남는다
-		const notes = JSON.stringify([stop?.beatNotes?.text ?? null, stop?.notes?.text ?? null]);
-		if (notes === shownNotes) return;
-		shownNotes = notes;
-		const blocks: HTMLElement[] = [];
-		if (stop?.beatNotes !== null && stop?.beatNotes !== undefined) {
-			blocks.push(...paragraphs(doc, stop.beatNotes.text, 'ph-presenter-beat-note'));
-		}
-		if (stop?.notes !== null && stop?.notes !== undefined) blocks.push(...paragraphs(doc, stop.notes.text, 'ph-presenter-note'));
-		parts.main.dataset.notes = blocks.length > 0 ? 'some' : 'none';
-		if (blocks.length === 0) blocks.push(element(doc, 'p', 'ph-presenter-no-notes', '이 화면에는 노트가 없습니다'));
-		parts.notes.replaceChildren(...blocks);
-		// 칸은 같은 요소라 앞 노트에서 내려 읽던 만큼이 남는다. 그대로 두면 새 노트의 첫 줄이 가려진다
-		parts.notes.scrollTop = 0;
-	};
-
 	const drawPlace = (at: number, total: number): void => {
 		if (at === shownAt) return;
 		shownAt = at;
@@ -292,7 +259,7 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		parts.main.dataset.last = following === null ? 'true' : 'false';
 		nowFrame.show(at);
 		nextFrame.show(following);
-		drawNotes(at);
+		parts.main.dataset.notes = notes.draw(deck.stops[at]) ? 'some' : 'none';
 		for (const go of parts.stops) {
 			if (Number(go.dataset.at) === at) go.setAttribute('aria-current', 'step');
 			else go.removeAttribute('aria-current');
@@ -413,6 +380,7 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		last: () => send('goto', deck.stops.length - 1),
 		black: () => send('coverBlack'),
 		white: () => send('coverWhite'),
+		notes,
 		overview
 	});
 	const stopTicking = o.every(250, () => {
@@ -438,6 +406,7 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		parts.next.removeEventListener('click', onNext);
 		timer.reset.removeEventListener('click', onReset);
 		timer.stop();
+		notes.stop();
 		parts.cover.removeEventListener('click', onCover);
 		parts.reopen.removeEventListener('click', onReopen);
 		parts.stops.forEach((go, at) => {
