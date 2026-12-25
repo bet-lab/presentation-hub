@@ -30,14 +30,18 @@ export async function readBodies(site: Checkout, chosen: readonly ChosenFile[]):
 	}
 }
 
-/** 고정한 커밋에서 고른 경로의 파일을 트리 순서대로 돌려준다. */
-async function readFiles(site: Checkout, commit: string, include: (path: string) => boolean): Promise<SourceFile[]> {
+/** 고정한 커밋의 파일 목록이다. 커밋이 아닌 이름은 거절한다. */
+async function treeAt(site: Checkout, commit: string) {
 	const id = ObjectName.parse(commit, site.format);
 	checkAnchor(site);
 	if (!id || (!recallTree(site, id) && await gitText(site.root, ['cat-file', '-t', id.text]) !== 'commit')) {
 		throw new Error('파일을 읽을 커밋을 확인하세요.');
 	}
-	const tree = await knownTree(site, id);
+	return knownTree(site, id);
+}
+
+/** 목록에서 고른 경로의 파일을 트리 순서대로 돌려준다. */
+async function readFrom(site: Checkout, tree: ReadonlyMap<string, SizedEntry>, include: (path: string) => boolean): Promise<SourceFile[]> {
 	const files: SourceFile[] = [];
 	const chosen: ChosenFile[] = [];
 	const empty = new Uint8Array();
@@ -57,6 +61,21 @@ async function readFiles(site: Checkout, commit: string, include: (path: string)
 	return files;
 }
 
+/** 고정한 커밋에서 고른 경로의 파일을 트리 순서대로 돌려준다. */
+async function readFiles(site: Checkout, commit: string, include: (path: string) => boolean): Promise<SourceFile[]> {
+	return readFrom(site, await treeAt(site, commit), include);
+}
+
+/** 커밋이 바이트까지 담은 매체의 해시와 파일 크기다. 이 커밋을 받은 기기에는 이미 있으므로 따로 나르지 않는다. */
+function carriedMedia(tree: ReadonlyMap<string, SizedEntry>): ReadonlyMap<string, number> {
+	const carried = new Map<string, number>();
+	for (const [path, { mode, size }] of tree) {
+		const [, folder, hash] = /^media\/objects\/([0-9a-f]{2})\/([0-9a-f]{64})$/.exec(path) ?? [];
+		if (hash?.startsWith(folder) && mode === '100644') carried.set(hash, size);
+	}
+	return carried;
+}
+
 /** 경로별 ETag를 계산할 때도 같은 커밋의 라이브러리 전체를 읽는다. */
 export function readLibraryFiles(site: Checkout, commit: string): Promise<SourceFile[]> {
 	return readFiles(site, commit, libraryPath);
@@ -74,13 +93,15 @@ export async function readCatalogFiles(site: Checkout, commit: string, withDecks
 
 /** 전송 목록과 참조 검사의 입력을 한 트리에서 나눈다. 매체 바이트 자체는 Git에서 읽지 않는다. */
 export async function readTransferFiles(site: Checkout, commit: string, scope: 'all' | 'library' | 'requests' = 'all') {
-	const files = await readFiles(site, commit, (path) =>
+	const tree = await treeAt(site, commit);
+	const files = await readFrom(site, tree, (path) =>
 		(scope !== 'requests' && mediaPath(path)) || libraryPath(path) || themePath(path) ||
 		(scope !== 'library' && (deckPath(path) || requestPath(path) || scenePath(path))));
 	return {
 		requests: files.filter(({ path }) => requestPath(path) && !extraPath(path)),
 		scenePaths: files.filter(({ path }) => scenePath(path)).map(({ path }) => path),
 		media: files.filter(({ path }) => mediaPath(path)),
+		carried: carriedMedia(tree),
 		themes: files.filter(({ path }) => themePath(path)),
 		library: files.filter(({ path }) => libraryPath(path)),
 		decks: files.filter(({ path }) => deckPath(path))

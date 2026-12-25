@@ -72,7 +72,7 @@ The following is `themes/line-study/theme.json` for the hub's public example set
 ## Add media
 
 1. In the file-editing experiment from `hub try`, confirm save and conflict status with `hub status`. Use `hub save` first to keep unrelated edits separate.
-2. Pass one or more files to `hub media add cover.png clip.mp4`. Video requires `ffmpeg`. The local command imports originals and derivatives. The server verifies metadata and relationship files and saves them with any pending edits. Original filenames appear in the commit message.
+2. Pass one or more files to `hub media add cover.png clip.mp4`. Video requires `ffmpeg`. Each file can be up to 100 MiB. The local command imports originals and derivatives. The server verifies metadata and relationship files and saves them with any pending edits. Original filenames appear in the commit message.
 3. Copy the returned original `media:<sha256>` into the deck or scene preview and run `hub check`. Importing alone leaves the deck unchanged.
 4. After an interruption or lost response, check the current commit and retry `hub media add` with the same files in the same order. A different list is rejected. `hub status` reports an unfinished import separately from the saved state. Until it finishes, autosave, takeover, `hub deck new`, catchup, sharing, landing and removal stay blocked across restarts. Keep all files and records intact.
 
@@ -80,7 +80,7 @@ In a manually linked worktree, run `./.hub/media-add <file>...` at the root. Thi
 
 ## Continue on another device
 
-Use each device's own hub. Both need the same content remote and media store configured for transfers. Keep device paths and remote addresses out of content files.
+Use each device's own hub. Both need the same content remote configured. Images and videos travel over that remote too, unless every hub of the repository was given the same media folder. Keep device paths and remote addresses out of content files.
 
 1. In your managed file-editing experiment on the sending device, run `hub share`. It saves remaining changes, uploads media first and shares that commit. Unshared experiments stay local. Repeat when you want to share a later change.
 2. On the receiving device, run `hub sync` from any folder to sync live. Run `hub shared` and inspect `name` and `commit` under `experiments` in the JSON. This command only lists the last tracked experiments. It never refreshes them or creates a worktree.
@@ -89,7 +89,9 @@ Use each device's own hub. Both need the same content remote and media store con
 By default live sync runs five seconds after a change and every five minutes otherwise. The live header shows the last success and any reason for stopping. Sync now and `hub sync` join an active run.
 
 - **Conflict.** Open the named experiment with `hub try <name>`, resolve conflicts below and land it with `hub land`. Sync stays paused until that experiment lands.
-- **Remote or media store unreachable.** Sync retries by itself on the next cycle, even after a server restart. Local saving and landing continue meanwhile and upload with that retry. Use Sync now or `hub sync` to retry immediately. If the notice persists, check the remote address and access, then the media store setting.
+- **Remote or media store unreachable.** Sync retries by itself on the next cycle, even after a server restart. Local saving and landing continue meanwhile and upload with that retry. Use Sync now or `hub sync` to retry immediately. If the notice persists, check the remote address and access, then the media folder setting if one is used.
+- **Media not uploaded yet (`absent`).** The remote commit uses a file that no hub has uploaded. Live stays as it was and sync retries by itself, and this hub still uploads the files it has. The file arrives after the hub that added it syncs. Ask that person to open their hub and run `hub sync`.
+- **Media over 100 MiB (`oversize`).** The commit stays local. The hub server log names the file. Add a smaller file with `hub media add`, change the references, delete the old file's `media/meta` and `media/derived` records and land. The next sync uploads the rest.
 - **Rejected remote setting (missing name or unsupported address form), received media or validation failure.** Fix the cause and run sync manually. If live writes are restricted, check review and recovery first.
 - **Upload failure.** Local commits remain. Ordinary live push failures retry next cycle. For a failed experiment share, inspect the rejection and commit before running `hub share` again in that experiment. Never blindly replay an uncertain request or overwrite the remote.
 

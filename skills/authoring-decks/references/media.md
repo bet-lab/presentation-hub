@@ -2,7 +2,7 @@
 
 ## Import originals in a managed experiment
 
-Run `hub media add cover.png walkthrough.mov` in the folder returned by `hub try`. Video requires `ffmpeg`. The hub saves metadata, derivative relationships and pending edits together. Use the original `media:<sha256>` in the prop and run `hub check`. After an interruption check `hub status` and retry the same files in the same order. To move the experiment, use `hub share` followed by `hub sync` and `hub shared` on the receiving device before opening the shared experiment there.
+Run `hub media add cover.png walkthrough.mov` in the folder returned by `hub try`. Video requires `ffmpeg`. Each file can be up to 100 MiB, and so can the playback file made from a video. If one is larger, export a shorter or lower-resolution version, or lower the bitrate, and add that file. The hub saves metadata, derivative relationships and pending edits together. Use the original `media:<sha256>` in the prop and run `hub check`. After an interruption check `hub status` and retry the same files in the same order. To move the experiment, use `hub share` followed by `hub sync` and `hub shared` on the receiving device before opening the shared experiment there.
 
 ## Import originals in a manually linked worktree
 

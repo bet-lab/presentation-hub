@@ -31,7 +31,7 @@ export async function prepareDeckMedia(
 	const plan = await ports.prepare(site.writer.root, site.writer.commonDir, originals).catch(() => null);
 	if (!plan || !plan.files.length || plan.added.length !== inputs.length ||
 		inputs.some(({ hash }, i) => plan.added[i].ref !== 'media:' + hash)) {
-		return refused(422, '그림이나 영상을 들이지 못했습니다. 파일의 형식과 내용을 확인해 주세요.');
+		return refused(422, '그림이나 영상을 넣지 못했습니다. 파일의 형식과 내용을 확인해 주세요. 영상은 재생용으로 바꾼 파일도 100 MiB를 넘을 수 없습니다.');
 	}
 	const changes = await mediaChanges(site.tx, site.head, plan.files);
 	if (changes instanceof Response) return changes;

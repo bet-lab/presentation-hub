@@ -93,7 +93,7 @@ it('수집할 새 그림과 이전 그림의 녹화 겸용을 저장 전에 막�
 	expect(await trial('status', '--porcelain')).toBe('');
 	const metadata = media.files.map(({ path, text }) => ({ path, bytes: Buffer.from(text), mode: '100644' }));
 	const sync = syncPorts({}, { contentRoot: root, hubRoot: HUB });
-	const plan = (text: string) => sync.media.plan(metadata, [{ path, bytes: Buffer.from(text), mode: '100644' }], [], []);
+	const plan = (text: string) => sync.media.plan(metadata, [{ path, bytes: Buffer.from(text), mode: '100644' }], [], [], new Map());
 	expect(() => plan(bad.text)).toThrow(path + '#/detail/recording');
 	expect(plan(good.text)).toContainEqual(expect.objectContaining({ sha256: ref.slice(6), type: 'image/png' }));
 	await land();

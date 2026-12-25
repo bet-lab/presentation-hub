@@ -2,7 +2,7 @@
 # 허브를 macOS 사용자 LaunchAgent 로 띄우고, 테일넷 전용 HTTPS 주소(Tailscale Serve)에 잇는다.
 #
 #   ops/macos/install.sh --name <이름> --port <포트> --https-port <포트> [--checkout <경로>] [--content <경로>]
-#     [--sync-remote <원격 이름> --media-store <경로>] [--dry-run]
+#     [--sync-remote <원격 이름> [--media-store <경로>]] [--dry-run]
 #
 # 하는 일: 체크아웃의 Node 판 확인 → Serve 의 HTTPS 포트가 비었는지 확인 → pnpm install·build → plist 를 쓰고
 # launchctl bootstrap → 그 HTTPS 포트 하나만 Serve 에 더함 → 프로세스와 HTTPS 응답을 확인하고 주소를 낸다.
@@ -29,6 +29,7 @@ content=''
 sync=0
 sync_remote=''
 media_store=''
+media_folder=0
 dry_run=0
 # 다음 인자가 옵션이면 값을 빠뜨린 것이다. 그대로 받으면 그 뒤의 값을 모르는 인자라고 알리게 된다
 value() {
@@ -42,7 +43,7 @@ while [ $# -gt 0 ]; do
 	--checkout) value "$@"; checkout=$2; shift 2 ;;
 	--content) value "$@"; content=$2; shift 2 ;;
 	--sync-remote) value "$@"; sync=1; sync_remote=$2; shift 2 ;;
-	--media-store) value "$@"; sync=1; media_store=$2; shift 2 ;;
+	--media-store) value "$@"; sync=1; media_folder=1; media_store=$2; shift 2 ;;
 	--dry-run) dry_run=1; shift ;;
 	*) fail "모르는 인자: $1 (--name, --port, --https-port, --checkout, --content, --sync-remote, --media-store, --dry-run)" ;;
 	esac
@@ -58,9 +59,12 @@ check_port --https-port "$https_port"
 [ -n "$content" ] || content="$checkout/examples/content"
 [ -d "$content" ] || fail "내용 폴더가 아니다: $content"
 
-# 원격만 있고 매체 폴더가 없으면 서버가 회차마다 멈춘다
+# 매체 폴더를 주지 않으면 그림·영상도 커밋과 같은 원격으로 주고받는다. 빈 셸 변수를 넘긴 설치가 조용히 그쪽으로 가지 않게 한다
 if [ "$sync" = 1 ]; then
-	if [ -z "$sync_remote" ] || [ -z "$media_store" ]; then fail '동기화하려면 --sync-remote 와 --media-store 를 함께 준다'; fi
+	[ -n "$sync_remote" ] || fail '동기화하려면 --sync-remote 에 내용 저장소의 원격 이름을 준다'
+fi
+if [ "$media_folder" = 1 ]; then
+	[ -n "$media_store" ] || fail '--media-store 의 값이 비었다. 그림·영상을 Git 원격으로 주고받으려면 이 인자를 뺀다'
 	[ -d "$media_store" ] || fail "매체 폴더가 없다. 서버는 이 폴더를 만들지 않으므로 먼저 만들거나 연결한다: $media_store"
 fi
 
@@ -87,9 +91,9 @@ if [ "$dry_run" = 1 ] || [ "$example" = 1 ]; then writer_hook_proof=''; fi
 if [ "$sync" = 1 ]; then
 	[ "$example" = 0 ] || fail '예제 내용은 동기화하지 않는다. --content 에 따로 둔 내용 저장소를 준다'
 	# 서버는 링크를 거친 폴더를 거절한다
-	media_store=$(physical_dir "$media_store")
+	if [ "$media_folder" = 1 ]; then media_store=$(physical_dir "$media_store"); fi
 	# 서버가 받지 않을 설정이면 회차마다 멈추는 서비스를 띄우지 않고 여기서 까닭을 낸다
-	"$node_real" "$here/../../scripts/verify-sync-settings.ts" "$content" "$checkout" "$sync_remote" "$media_store" || exit 1
+	"$node_real" "$here/../../scripts/verify-sync-settings.ts" "$content" "$checkout" "$sync_remote" ${media_store:+"$media_store"} || exit 1
 fi
 
 pnpm_cmd=${HUB_PNPM:-$(command -v pnpm || true)}
