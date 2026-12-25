@@ -7,13 +7,14 @@
 	import { Textarea } from '$hub-ui/ui/textarea/index.ts';
 	import { createRequestClient, type KeepDrafts, type OpenEvents, type RequestClient, type RequestState } from './request.client.ts';
 	import {
-		atPin, pinBlock, pinIssue, pinLabel, pinLock, positionOfPin, stopOf,
+		atPin, pinBlock, pinIssue, pinLock, pinParts, positionOfPin, stopOf,
 		type PinView, type Position, type PinTarget, type Region, type Saving
 	} from './pin.client.ts';
 	import type { ObjectPick } from './object.client.ts';
 	import ObjectData from './ObjectData.svelte';
-	import type { ObjectJson, RequestTargetJson } from './request.wire.ts';
+	import type { ObjectJson } from './request.wire.ts';
 	import PinOverlay from './PinOverlay.svelte';
+	import PinPlace from './PinPlace.svelte';
 
 	let { view, address, keepDrafts, openEvents, save, offline, busy, name, select, flush, dirty, children }: {
 		view: PinView;
@@ -57,7 +58,6 @@
 		refresh: async () => client?.refresh()
 	});
 
-	const label = (at: RequestTargetJson) => pinLabel(at, 'segment' in at ? name(at.segment) : undefined);
 	const id = $derived(address.get('request'));
 	const rows = $derived(listing?.requests.filter((row) => row.workspace === workspace && row.deck === deck) ?? []);
 	const row = $derived(id === null ? undefined : rows.find((item) => item.id === id));
@@ -309,7 +309,7 @@
 				aria-labelledby="pin-composer-title" data-pin-composer onsubmit={(event) => { event.preventDefault(); submit(); }}>
 				<div>
 					<h3 id="pin-composer-title" class="font-semibold">요청 남기기</h3>
-					<p class="line-clamp-2 text-2xs break-words text-muted-foreground" title={label(target)} data-pin-target>{label(target)}</p>
+					<PinPlace {target} {name} />
 				</div>
 				{#if object}<ObjectData {object} />{/if}
 				<div class="grid gap-1">
@@ -328,7 +328,7 @@
 					<p class="text-2xs">이미 저장됐을 수 있습니다. 요청 목록에서 같은 글을 먼저 확인해 주세요.</p>
 					<Button variant="outline" size="sm" onclick={() => void client?.refresh()}>목록 다시 읽기</Button>
 					{#each rows.filter((item) => item.request?.text === text) as match (match.file)}
-						<p class="break-words text-2xs">{match.request && label(match.request.target)} · {match.request?.at}</p>
+						<p class="break-words text-2xs">{match.request && pinParts(match.request.target, name).join(' · ')} · {match.request?.at}</p>
 					{:else}
 						{#if !listing?.error}<Button size="sm" variant="outline" onclick={() => uncertain = false}>같은 글이 없어 다시 작성</Button>{/if}
 					{/each}
@@ -353,7 +353,7 @@
 			{#if !listing || listing.loading}<p role="status">요청을 읽는 중입니다.</p>
 			{:else if issue || (!saved && !listing.error)}<p role="status" class="text-warning">{issue ?? '이 덱에서 요청을 찾을 수 없습니다.'}</p>{/if}
 			{#if saved}
-				<p class="line-clamp-2 text-2xs break-words text-muted-foreground" title={label(saved.target)} data-pin-target>{label(saved.target)}</p>
+				<PinPlace target={saved.target} {name} />
 				{#if 'segment' in saved.target && saved.target.object}<ObjectData object={saved.target.object} />{/if}
 				<p class="whitespace-pre-wrap [overflow-wrap:anywhere]">{saved.text}</p>
 				{#if !here && position}
