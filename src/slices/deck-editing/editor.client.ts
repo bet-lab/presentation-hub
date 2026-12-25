@@ -6,7 +6,7 @@ import type { DeckJson, JsonObject, SegmentJson } from './format.wire.ts';
 import type { MissingValueJson, PreviewGenerationJson, PreviewState, PreviewTargetJson } from './preview.client.ts';
 
 export type EditorPosition = { segment: string; beat: number };
-export type EditorCommand = 'insert' | 'undo' | 'redo' | 'save' | 'addBeat';
+export type EditorCommand = 'insert' | 'undo' | 'redo' | 'save' | 'addBeat' | 'present' | 'presentAll';
 /** 보이는 그림만 줄을 세워 받게 한다. 돌려준 함수를 불러야 다음 그림이 자리를 얻는다. 라우트가 장면 목록의 것을 건넨다. */
 export type WatchPicture = (image: HTMLImageElement, src: string) => () => void;
 export type EditorProps = {

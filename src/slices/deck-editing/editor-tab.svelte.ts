@@ -8,6 +8,7 @@ import type { EditorActions, EditorCommand, EditorProps } from './editor.client.
 import { bindEditorKeys } from './editor-keys.client.ts';
 import { createEditorSession, type EditorSnapshot } from './editor-session.client.ts';
 import type { DeckJson } from './format.wire.ts';
+import { openPresent } from './present-link.client.ts';
 import { chooseAll } from './segment-list.client.ts';
 
 type Controls = {
@@ -102,7 +103,13 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 	});
 
 	function run(name: EditorCommand) {
-		if (disposed || !snapshot?.view || (name !== 'save' && controls.locked())) return;
+		if (disposed || !snapshot?.view) return;
+		// 덱을 바꾸지 않아 장면을 조작하거나 핀을 찍는 동안에도 연다.
+		if (name === 'present' || name === 'presentAll') {
+			void openPresent(session.actions, name === 'present' ? 'here' : 'start');
+			return;
+		}
+		if (name !== 'save' && controls.locked()) return;
 		if (name === 'undo' || name === 'redo') {
 			session.step(name, !!document.activeElement?.closest('[data-editor-list]'));
 		} else if (name === 'save') {

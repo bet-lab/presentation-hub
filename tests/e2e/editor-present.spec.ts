@@ -1,0 +1,99 @@
+/** 편집하던 자리에서 발표를 연다. 발표 문서는 저장한 판을 읽으므로 저장이 끝나기 전에는 발표로 가지 않는다. */
+import { expect, type Page } from '@playwright/test';
+import type { DeckJson } from '../../src/slices/deck-editing/index.ts';
+import { book, button, first, open, test } from './editor-list-fixture.ts';
+
+/** 정지 자리는 차례로 처음(0), 가운데의 도착과 두 멈춤점(1, 2, 3), 끝(4)이다. 목록의 그림과 발표의 주소가 같은 번호를 쓴다. */
+const talk: DeckJson = { ...book, id: 'talk', title: '이야기', segments: [
+	{ ...first, props: { title: '처음' } },
+	{ ...first, id: 'b', props: { title: '가운데' }, beats: [{ at: 0.4 }, { at: 0.8 }] },
+	{ ...first, id: 'c', props: { title: '끝' } }
+] };
+const deck = '**/api/decks/talk';
+const wait = { timeout: 90_000 };
+test.use({ more: { decks: [talk] } });
+test.describe.configure({ timeout: 240_000 });
+
+const present = (page: Page) => button(page, '이 자리부터 발표 (새 탭)');
+const stop = (page: Page, index: number) => page.locator(`[data-editor-list] [data-stop="${index}"]`);
+const at = (stop: number) => new RegExp('/decks/talk/present#s=[0-9a-f]{32}&at=' + stop + '$');
+const token = (tab: Page) => new URL(tab.url()).hash.split('&')[0];
+const slide = (tab: Page) => tab.locator('.ph-stage:not([inert]) h1');
+
+async function opened(page: Page, act: () => Promise<void>) {
+	const [tab] = await Promise.all([page.waitForEvent('popup'), act()]);
+	return tab;
+}
+
+test('보던 멈춤점부터 새 탭에서 발표하고, 다시 열면 따로 넘기는 발표다', async ({ page, site }) => {
+	await open(page, site, talk);
+	await stop(page, 3).click();
+	const tab = await opened(page, () => present(page).click());
+	await expect(tab).toHaveURL(at(3));
+	await expect(slide(tab)).toHaveText('가운데', wait);
+	expect(await tab.evaluate(() => window.opener)).toBeNull();
+	const again = await opened(page, () => present(page).click());
+	await expect(again).toHaveURL(at(3));
+	expect(token(again)).not.toBe(token(tab));
+	await tab.bringToFront();
+	await tab.keyboard.press('ArrowRight');
+	await expect(slide(tab)).toHaveText('끝');
+	await expect(tab).toHaveURL(at(4));
+	await expect(again).toHaveURL(at(3));
+});
+
+test('저장하지 않은 편집은 저장한 뒤에 발표하고, 저장하지 못하면 탭을 닫고 알린다', async ({ page, site }) => {
+	await open(page, site, talk);
+	await stop(page, 2).click();
+	const title = page.getByRole('textbox', { name: '제목', exact: true });
+	const held = Promise.withResolvers<void>();
+	await page.route(deck, async (route) => {
+		if (route.request().method() === 'PUT') await held.promise;
+		await route.continue();
+	});
+	await title.fill('고친 가운데');
+	const tab = await opened(page, () => present(page).click());
+	await expect(tab.getByRole('status')).toHaveText('저장하는 중입니다. 저장이 끝나면 발표가 열립니다.');
+	await expect(tab).toHaveTitle('발표 준비');
+	expect(tab.url()).toBe('about:blank');
+	held.resolve();
+	await expect(tab).toHaveURL(at(2), wait);
+	await expect(slide(tab)).toHaveText('고친 가운데', wait);
+	await tab.close();
+
+	await page.unroute(deck);
+	await page.route(deck, (route) => route.request().method() === 'PUT' ? route.fulfill({ status: 500, body: '' }) : route.continue());
+	await title.fill('저장하지 못할 제목');
+	const lost = await opened(page, () => present(page).click());
+	await expect.poll(() => lost.isClosed(), wait).toBe(true);
+	await expect(page.getByRole('status').filter({ hasText: '덱을 저장하지 못해 발표를 열지 않았습니다.' })).toBeVisible();
+});
+
+test('명령 팔레트에서는 쓰기 권한이 없어도 이 자리부터나 처음부터 발표한다', async ({ page, site }) => {
+	await page.route('**/api/library', async (route) => {
+		const response = await route.fetch(wait);
+		await route.fulfill({ response, json: { ...await response.json(), writable: false } });
+	});
+	await open(page, site, talk);
+	await stop(page, 2).click();
+	const palette = page.getByRole('dialog', { name: '명령 팔레트' });
+	const find = palette.getByPlaceholder('페이지, 덱, 장면, 참고 찾기');
+	const command = (name: string) => palette.getByRole('option', { name, exact: true });
+	const read = page.waitForResponse('**/api/library', wait);
+	await page.keyboard.press('ControlOrMeta+k');
+	await read;
+	await expect(command('장면 넣기')).toBeDisabled();
+	await find.fill('이 자리부터');
+	await expect(command('이 자리부터 발표')).toBeEnabled();
+	const tab = await opened(page, () => page.keyboard.press('Enter'));
+	await expect(tab).toHaveURL(at(2));
+	await expect(slide(tab)).toHaveText('가운데', wait);
+	await page.bringToFront();
+	await expect(palette).toBeHidden();
+	await page.keyboard.press('ControlOrMeta+k');
+	const whole = await opened(page, () => command('처음부터 발표').click());
+	await expect(whole).toHaveURL(at(0));
+	await expect(slide(whole)).toHaveText('처음', wait);
+	// 다시 연 팔레트의 읽기가 남아 있을 수 있다
+	await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
