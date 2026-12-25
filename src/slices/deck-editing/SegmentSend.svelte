@@ -155,7 +155,7 @@
 			resolve(`/(hub)/w/[name]/decks/[id]/edit${search}`, { name: workspace, id }));
 	}
 
-	/** 이 덱에서 옮긴 것들. back은 옮긴 구간이 편집기의 되돌리기로 모두 돌아온 것이다. */
+	/** 이 덱에서 옮긴 것들. back은 옮긴 구간이 이 덱에 모두 돌아와 있는 것이다. */
 	type Move = { sent: Sent; notice: string; back: boolean };
 	let moves: Move[] = [];
 	let serial = 0;
@@ -195,7 +195,7 @@
 
 	const undo = (move: Move) => follow(move, '되돌리는 중입니다.', '되돌렸습니다.', () => undoSent(actions, move.sent));
 
-	/** 이동이 이력의 되돌리기로 돌아왔거나 다시 실행으로 또 빠졌을 때마다 받는 덱에 남은 것을 알리거나 그 알림을 걷는다. */
+	/** 옮긴 구간이 이 덱에 돌아오거나 다시 빠질 때마다 받는 덱에 남은 것을 알린다. 다시 실행으로 빠졌으면 알림을 걷는다. */
 	$effect(() => {
 		const here = new Set(view.deck.segments.map(({ id }) => id));
 		untrack(() => {
@@ -204,12 +204,16 @@
 				if (back === move.back) continue;
 				move.back = back;
 				hideResult(move.notice);
-				if (!back) continue;
-				const { title } = move.sent.to;
-				showResult(`되돌린 구간이 「${title}」 덱에도 남아 있습니다.`, { id: move.notice, action: {
-					label: '받는 덱에서 지우기',
-					run: () => void follow(move, '받는 덱에서 지우는 중입니다.', `「${title}」 덱에서 지웠습니다.`, () => clearReceived(actions, move.sent))
-				} });
+				const { op, ids: [first], to: { id, title } } = move.sent;
+				if (back) {
+					showResult(`되돌린 구간이 「${title}」 덱에도 남아 있습니다.`, { id: move.notice, action: {
+						label: '받는 덱에서 지우기',
+						run: () => void follow(move, '받는 덱에서 지우는 중입니다.', `「${title}」 덱에서 지웠습니다.`, () => clearReceived(actions, move.sent))
+					} });
+				} else if (op && !actions.stands(op)) {
+					// 다시 실행이 아니라 새로 지우거나 옮긴 것이다. 받는 덱의 사본이 하나뿐일 수 있어 지우는 단추는 주지 않는다.
+					showResult(`「${title}」 덱에 보낸 구간이 남아 있습니다.`, { id: move.notice, action: { label: '덱 열기', run: () => openDeck(id, first) } });
+				}
 			}
 		});
 	});

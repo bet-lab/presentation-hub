@@ -205,6 +205,8 @@ export type Sent = {
 	moved: string[];
 	/** 받는 덱에 새로 준 id */
 	ids: string[];
+	/** 이동에 쓴 연산. 편집기의 이력에서 그 이동을 가린다. 복사에는 없다 */
+	op?: EditJson;
 	undoable: boolean;
 	before: { from: DeckJson; to: DeckJson };
 	tags: { from: string; to: string } | null;
@@ -241,9 +243,10 @@ export async function sendSegments(
 	if (!copied.ok) return { state: 'failed', message: CHOSEN_CHANGED };
 	const received = receive(now.receiver, copied.clip, { place, redraw, freshId: actions.freshId }, sceneMetas);
 	if (!received.ok) return { state: 'failed', message: received.message };
+	const op: EditJson = { kind: 'remove', ids };
 	const sent = (tags: Sent['tags']): SendResult => ({ state: 'sent', sent: {
 		way, to: { id: target.id, title: target.title }, moved: copied.clip.segments.map(({ id }) => id), ids: received.ids,
-		undoable: tags !== null, before: { from: origin, to: target }, tags
+		...(way === 'move' && { op }), undoable: tags !== null, before: { from: origin, to: target }, tags
 	} });
 	const stale = async (): Promise<SendResult> => {
 		const next = await reopen();
@@ -261,7 +264,7 @@ export async function sendSegments(
 		}
 	}
 	const result = await exchange(
-		actions, { kind: 'remove', ids }, { to: received.deck, tag, moved: ids, ids: received.ids }, afterRemoval(origin, ids), request
+		actions, op, { to: received.deck, tag, moved: ids, ids: received.ids }, afterRemoval(origin, ids), request
 	);
 	switch (result.state) {
 		case 'done': return sent(result.tags);

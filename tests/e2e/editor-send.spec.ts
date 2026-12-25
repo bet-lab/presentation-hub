@@ -172,6 +172,37 @@ test('제목을 고치고 곧바로 이동하면 저장을 마치고 옮긴다. 
 	expect(titles(await deck(site, 'article'))).toEqual(['글의 시작', '고친 제목']);
 });
 
+test('⌘Z로 돌아온 구간을 다른 덱으로 다시 옮겨도 먼저 보낸 덱에 남은 것을 알린다', async ({ page, site }) => {
+	await open(page, site, outline);
+	await pickTwo(page);
+	await openSend(page, '이동', 'article');
+	await go(page, '이동').click();
+	await expect(toast(page, '「글」 덱으로 이동했습니다.')).toBeVisible(SAVE);
+	const back = toast(page, '되돌린 구간이 「글」 덱에도 남아 있습니다.');
+	await page.keyboard.press('ControlOrMeta+z');
+	await expect(back).toBeVisible();
+
+	await pickTwo(page);
+	await openSend(page, '이동', '책');
+	await go(page, '이동').click();
+	await expect(toast(page, '「책」 덱으로 이동했습니다.')).toBeVisible(SAVE);
+	const left = toast(page, '「글」 덱에 보낸 구간이 남아 있습니다.');
+	await expect(left).toBeVisible();
+	await expect(left.getByRole('button', { name: '받는 덱에서 지우기' })).toHaveCount(0);
+	await expect(back).toHaveCount(0);
+
+	await page.keyboard.press('ControlOrMeta+z');
+	await expect(button(back, '받는 덱에서 지우기')).toHaveCount(1);
+	await expect(left).toHaveCount(0);
+	await expect(toast(page, '되돌린 구간이 「책」 덱에도 남아 있습니다.')).toHaveCount(1);
+	await page.keyboard.press('ControlOrMeta+Shift+z');
+	await expect(left).toHaveCount(1);
+	const [, added] = (await deck(site, 'article')).segments;
+	await button(left, '덱 열기').press('Enter');
+	await expect(page.locator('[data-deck-editor="article"]')).toBeVisible(SAVE);
+	await expect(heading(page, added?.id ?? '')).toHaveAttribute('aria-current', 'true');
+});
+
 test('자리를 고르는 사이 받는 덱이 바뀌면 보내지 않고 자리를 다시 고르게 하고, 덱 열기는 새 구간을 연다', async ({ page, site }) => {
 	await open(page, site, outline);
 	await heading(page, 'q').click();
