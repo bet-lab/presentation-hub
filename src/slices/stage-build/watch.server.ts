@@ -1,5 +1,4 @@
 import { join } from 'node:path';
-import { watchDeckInputs } from './bake-watch.server.ts';
 import { createBuildQueue } from './build-queue.server.ts';
 import { runBuilder } from './builder-process.server.ts';
 import { rememberGeneration, withGenerationJob } from './generation-use.server.ts';
@@ -15,6 +14,9 @@ import {
 	type SourcePinJson
 } from './generation.wire.ts';
 import { createLostChanges } from './lost-changes.server.ts';
+import { pinOf } from './pinned-scene.wire.ts';
+import { createPinWatch } from './pin-watch.server.ts';
+import { coversPins } from './pinned-scenes.server.ts';
 import { affected, liveSourcePins, sourceChanges, type SourceUse } from './source-check.server.ts';
 import { serveGenerationFile } from './serve.server.ts';
 import { DEFAULT_WATCH_MODE, watchTree, type TreeWatch, type WatchMode } from './tree-watch.server.ts';
@@ -23,6 +25,7 @@ import { DEFAULT_WATCH_MODE, watchTree, type TreeWatch, type WatchMode } from '.
 // 감시는 늘 있는 위쪽 폴더(허브의 src/, 내용 뿌리)에 걸고, 바뀐 경로는 TrackedPath.parse 로 가린다.
 // 아직 없는 폴더(themes/)에는 감시를 걸 수 없고, 폴더째 지웠다 다시 만들면 바뀐 경로가 그 폴더 이름으로 온다.
 // 감시를 거는 방식은 기기마다 다르다(tree-watch.server.ts).
+// 덱과 라이브러리는 세대에 들지 않는다. 그것들이 부르는 커밋에 묶은 장면이 세대에 없을 때만 빌드를 부른다(pin-watch.server.ts).
 
 /** 변화가 멈춘 뒤 빌드를 시작하기까지 */
 const SETTLE_MS = 150;
@@ -106,6 +109,8 @@ export function createGenerationWatch(o: Options, startBlocked = false) {
 		pins = sources;
 		fontNoticeFolders = folders;
 		changes = pins && sourceChanges(request, pins);
+		// 빌더가 덱을 읽은 뒤에 저장한 덱이 있을 수 있다.
+		pinned.changed();
 	};
 
 	const buildOnce = async (): Promise<void> => withGenerationJob(request.cacheDir, async () => {
@@ -232,24 +237,16 @@ export function createGenerationWatch(o: Options, startBlocked = false) {
 			console.error(`감시를 걸지 못했다: ${base}`, error);
 		}
 	};
+	const pinned = createPinWatch({
+		...request, manifest: () => generation?.manifest, ready: () => !closed && !paused,
+		idle: () => queue.idle(), missing: () => queue.changed()
+	});
 	// 감시를 첫 빌드보다 먼저 건다. 훑어 견주는 감시의 첫 훑기가 첫 빌드가 읽기 전에 끝난다(알림은 이 함수가 끝난 뒤에 온다)
 	const start = () => {
 		watchRoot('hub-src', join(request.hubRoot, 'src'));
 		watchRoot('content', request.contentRoot);
 		if (lost) watchers.push(lost.watch());
-		const announce = o.onDeckChange;
-		if (!announce) return;
-		// 저장 도중의 잘라 쓰기와 폴더 교체에서 연달아 온 알림을 모은다. 따라잡기 때는 감시와 함께 끊는다.
-		let timer: ReturnType<typeof setTimeout> | undefined;
-		const decks = watchDeckInputs({
-			contentRoot: request.contentRoot, watchMode: mode,
-			onChange: () => {
-				clearTimeout(timer);
-				timer = setTimeout(announce, SETTLE_MS);
-				timer.unref();
-			}
-		});
-		watchers.push({ close() { clearTimeout(timer); decks.close(); } });
+		watchers.push(pinned.watch(mode, o.onDeckChange));
 	};
 	if (!startBlocked) start();
 
@@ -274,6 +271,11 @@ export function createGenerationWatch(o: Options, startBlocked = false) {
 		confirmSources(source) {
 			if (closed || !lastBuild?.ok) return false;
 			if (!changes) throw new Error('세대 빌더가 원본 파일 상태를 보내지 않았다');
+			const pinnedScenes = source.scenes.flatMap((name) => (pinOf(name) ? [{ name, written: true }] : []));
+			if (generation && !coversPins(generation.manifest, pinnedScenes)) {
+				pinned.changed();
+				return false;
+			}
 			const relevant = changes().filter((change) => affected(change, inputs, fontNoticeFolders)(source));
 			if (!relevant.length) return true;
 			// 주기 감시는 이전 훑기도 함께 전진시켜 같은 저장을 다음 주기에 또 빌드하지 않는다.
@@ -288,7 +290,7 @@ export function createGenerationWatch(o: Options, startBlocked = false) {
 			for (const { base, path } of pending.values()) changed(base, path);
 			return false;
 		},
-		settled: () => paused || (queue.work() === null && !!changes && !changes().length),
+		settled: () => paused || (queue.work() === null && !!changes && !changes().length && pinned.covered()),
 		// 사본과 세대가 어긋나면 영향 범위를 모른다. 반영 중에도 허브 쪽 변경 가능성은 재개 때 대조한다.
 		rebuild: () => { changed('hub-src', null); },
 		close: async () => {
@@ -298,6 +300,7 @@ export function createGenerationWatch(o: Options, startBlocked = false) {
 			// 도는 빌더는 끝내고, 그 프로세스가 끝날 때까지 기다린다
 			stop.abort();
 			await queue.close();
+			await pinned.idle();
 		}
 	};
 	return {
@@ -347,6 +350,7 @@ export function createGenerationWatch(o: Options, startBlocked = false) {
 			if (confirmAdopted && !pendingContent) queue.changed();
 			else if (pendingContent || pendingHub) changed(pendingHub ? 'hub-src' : 'content', null);
 			pendingContent = false;
+			pinned.changed();
 		}
 	};
 }
