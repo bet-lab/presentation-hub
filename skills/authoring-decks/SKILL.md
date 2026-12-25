@@ -103,7 +103,7 @@ hub deck take use forum opening "버전 1"
 
 When the change is already decided, edit the segment without `keep`. Landing keeps the previous look as a version.
 
-- **Slides that continue each other.** If the picture runs on from one slide to the next, make the alternative on each and tie them with `hub deck take pair forum opening <version> detail <version>`. Using one then uses the other. `pair forum --off <segment id> <version>` unties a version.
+- **Slides that continue each other.** If the picture runs on from one slide to the next, make the alternative on each and tie them with `hub deck take pair forum opening <version> detail <version>`. Pair the original versions with each other the same way, so that going back returns both slides. Using one version then uses its partner. `pair forum --off <segment id> <version>` unties a version.
 - **An earlier look.** Find the commit with `hub deck history forum`, then run `hub deck take add forum opening --from <commit>`. It adds that look without using it. Add `--segment <id>` if the segment had another ID then. The commit must be in this checkout's history, so run `hub catchup` first if it is only in live.
 - **Naming a version.** Use its ID from `ls`, or its name when only one version of that segment has it. `hub deck take name` changes the name or, with `--why`, the note. `hub deck take rm` deletes a version that is not in use.
 - **Refusals.** A segment with `part` cannot hold versions. `keep` and `use` record the commit whose scene code drew the look, so they refuse while that scene has unsaved changes. Run `hub save` and repeat the command.
