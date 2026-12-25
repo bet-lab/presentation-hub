@@ -83,8 +83,9 @@ export type AdjustJson = {
 	swap?: true;
 };
 
-export type SegmentJson = {
-	id: string;
+/** 구간의 모습. 버전마다 다른 것이고, 구간의 id 와 part 는 버전이 함께 쓴다 */
+export type LookJson = {
+	/** 장면 id. `<장면>@<커밋>` 은 그 커밋의 장면 코드로 그린다는 뜻이다 */
 	scene: string;
 	sceneVersion: number;
 	seed: number;
@@ -92,7 +93,6 @@ export type SegmentJson = {
 	range?: [number, number];
 	beats: BeatJson[];
 	enter?: TransitionJson;
-	part?: string;
 	notes?: string;
 	/** 출처 줄. 쪽 틀이 이 구간의 화면 아래에 적는다 */
 	source?: string;
@@ -101,6 +101,21 @@ export type SegmentJson = {
 	canvas?: SegmentCanvasJson;
 	adjust?: AdjustJson[];
 };
+
+/** 버전의 이름표. made 는 만든 날(YYYY-MM-DD), pair 가 같은 다른 구간의 버전은 함께 쓴다 */
+export type TakeLabelJson = { id: string; name: string; made?: string; why?: string; pair?: string };
+/** 쓰는 버전. 모습은 구간 자신이 갖고 여기에는 자리만 둔다 */
+export type UsedTakeJson = TakeLabelJson & { use: true };
+/** 쓰지 않는 버전. at 은 이 모습을 남길 때 장면 코드가 있던 커밋이고, 장면 이름이 커밋에 묶이지 않았을 때만 적는다 */
+export type KeptTakeJson = TakeLabelJson & LookJson & { at?: string; use?: never };
+/** 화면에서는 「버전」이라고 부른다 */
+export type TakeJson = UsedTakeJson | KeptTakeJson;
+
+/**
+ * takes 는 둘 이상이고 그 가운데 하나만 쓴다. part 가 있는 구간에는 두지 않는다.
+ * take 는 takes 가 없는 구간이 쓰는 버전의 id 다. 적지 않으면 구간의 id 가 곧 그 id 다
+ */
+export type SegmentJson = LookJson & { id: string; part?: string; take?: string; takes?: TakeJson[] };
 
 /** 덱 파일 하나(decks/<id>/deck.json). 지금 판이다 */
 export type DeckJson = {

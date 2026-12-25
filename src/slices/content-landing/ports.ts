@@ -8,6 +8,21 @@ export type WritePorts = {
 	validate: ValidateWrite;
 };
 
+/** 앞 모습을 버전으로 남긴 덱의 구간과, 남기지 못한 까닭이다. deck이 null이면 어느 덱도 견주지 못했다. */
+export type KeptLooks = {
+	kept: { deck: string; segments: string[] }[];
+	unkept: { deck: string | null; message: string }[];
+};
+/**
+ * 합치기 전과 뒤의 덱을 받아 앞 모습을 더한 덱의 글을 준다. 읽지 못한 덱의 글은 null이다. made는 오늘의 날짜다.
+ * 더한 구간의 scene은 그 앞 모습을 그릴, 커밋에 묶은 장면의 이름이다.
+ */
+export type KeepLooks = (landed: {
+	live: string; merged: string; made: string; decks: readonly { id: string; before: string | null; after: string | null }[];
+}) => Promise<{
+	decks: { id: string; text: string; segments: { id: string; scene: string }[] }[]; unkept: { deck: string; message: string }[];
+}>;
+
 /** 한 판에서 꺼낸 원문만 검사 조립부에 넘긴다. 검사 결과가 다른 파일을 지정해도 저장할 수 없다. */
 export type LibraryFile = { path: string; bytes: Uint8Array };
 export type MediaFile = { path: string; bytes: Uint8Array; mode: string };

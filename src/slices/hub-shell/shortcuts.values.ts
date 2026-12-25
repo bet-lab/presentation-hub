@@ -97,11 +97,18 @@ const PAGE_SHORTCUTS: Record<PageId['name'], readonly Shortcut[]> = { decks: [],
 export const shortcutsOf = (page: HubPage | null): readonly Shortcut[] =>
 	page === null ? SHELL_SHORTCUTS : [...SHELL_SHORTCUTS, ...PAGE_SHORTCUTS[page.id.name]];
 
-/** 편집기 안의 입력과 끌기는 각 부품이 처리한다. 틀은 표에 키 조합을 함께 보인다. */
-export const EDIT_SHORTCUTS = [
-	['저장', 'Mod', 'S'],
-	['되돌리기', 'Mod', 'Z'],
-	['다시 실행', 'Shift', 'Mod', 'Z'],
+/** 화면 안의 부품이 듣는 키. 틀은 표에 키 조합을 보일 뿐이다 */
+const written = (rows: string[][]) => rows.map(([label, ...keys]) => ({
+	label,
+	keys: (modifier: ModifierKeyLabel) => keys.map((key) => key === 'Mod' ? modifier.text : key)
+}));
+const SAVING = [['저장', 'Mod', 'S'], ['되돌리기', 'Mod', 'Z'], ['다시 실행', 'Shift', 'Mod', 'Z']];
+
+/** 편집기 안의 입력과 끌기는 각 부품이 처리한다 */
+export const EDIT_SHORTCUTS = written([
+	...SAVING,
+	['다음 버전', 'V'],
+	['앞 버전', 'Shift', 'V'],
 	['구간 선택', 'Enter'],
 	['구간 이어서 선택', 'Shift', '↑ / ↓'],
 	['구간 복제', 'Mod', 'D'],
@@ -114,7 +121,16 @@ export const EDIT_SHORTCUTS = [
 	['집은 구간 옮기기', '↑ / ↓'],
 	['구간 한 칸 옮기기', 'Alt', '↑ / ↓'],
 	['조작 취소', 'Esc']
-].map(([label, ...keys]) => ({
-	label,
-	keys: (modifier: ModifierKeyLabel) => keys.map((key) => key === 'Mod' ? modifier.text : key)
-}));
+]);
+
+/** 버전 고르기 화면. 버전을 넘겨 보고 쓰는 키는 하나만 크게 볼 때 듣는다 */
+export const CHOOSE_SHORTCUTS = written([
+	...SAVING,
+	['앞·다음 단계', '← / →'],
+	['앞·다음 슬라이드', '↑ / ↓'],
+	['다음 버전 보기', 'V'],
+	['앞 버전 보기', 'Shift', 'V'],
+	['보고 있는 버전 쓰기', 'Enter'],
+	['화면 가득 넘겨 보기', 'F'],
+	['화면 가득 보기 끝내기', 'Esc']
+]);

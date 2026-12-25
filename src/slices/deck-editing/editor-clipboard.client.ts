@@ -5,6 +5,7 @@ import type { EditorView } from './editor.client.ts';
 import type { DeckJson, SegmentJson } from './format.wire.ts';
 import { mediaRefs } from './media.client.ts';
 import { isJsonObject } from './props.values.ts';
+import { keptCount, withoutTakes } from './takes.client.ts';
 
 const prefix = 'presentation-hub/segments@1\n';
 
@@ -39,10 +40,12 @@ export function clipChosen(view: EditorView, cut: boolean): (Clipped & { text: s
 	if (text.length > LIMIT) return `구간이 너무 커서 ${cut ? '잘라내지' : '복사하지'} 않았습니다. 나누어 담으세요.`;
 	const { deck, chosen } = view;
 	const linked = partlyChosen(deck, chosen);
+	const kept = cut ? keptCount(deck.segments.filter(({ id }) => chosen.includes(id))) : 0;
 	return {
 		text, all: linked.length ? [...new Set([...chosen, ...linked])] : null,
 		message: `구간 ${chosen.length}개를 ${cut ? '잘라냈습니다' : '복사했습니다'}. ${shortcut('V')}로 붙여넣으세요.` +
-			(linked.length ? ` 이어진 구간 ${linked.length}개 가운데 일부입니다.` : '')
+			(linked.length ? ` 이어진 구간 ${linked.length}개 가운데 일부입니다.` : '') +
+			(kept ? ` 쓰지 않는 버전 ${kept}개는 담지 않고 함께 지웠습니다.` : '')
 	};
 }
 
@@ -109,7 +112,7 @@ export function pastedEdit(text: string, view: EditorView, freshId: () => string
 		id: value.deckId, scenes: generation.sceneMetas
 	});
 	if (!read.ok) return read.errors[0]?.message ?? '붙여넣을 수 없는 구간입니다.';
-	const { segments, canvas, id: deckId } = read.deck;
+	const { segments, canvas, id: deckId } = withoutTakes(read.deck);
 	if (!segments.length) return '복사한 구간이 없습니다.';
 	return placeClip(deck, { deckId, canvas, segments }, deck.segments.findIndex((row) => row.id === after) + 1, freshId);
 }

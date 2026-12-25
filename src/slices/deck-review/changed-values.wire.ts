@@ -9,11 +9,13 @@ export type AdjustItem = {
 	at: string; text?: string; tag?: string; of?: number; font?: string; size?: number; weight?: number;
 	align?: 'left' | 'center' | 'right'; move?: [number, number]; width?: number; cols?: [number, number]; swap?: true;
 };
+/** 버전의 이름표다. 쓰지 않는 버전의 내용은 오지 않는다. */
+type Take = { id: string; name: string; use?: true };
 /** 덱 파일에 적힌 구간이다. 서버가 이미 읽어 확인했다. */
 export type ValueSegment = {
 	id: string; scene: string; sceneVersion?: number; seed?: number; props: Table; beats: readonly Beat[]; range?: [number, number];
 	enter?: { kind: string; dur?: number; ease?: string; [key: string]: unknown }; part?: string; notes?: string; source?: string;
-	pageFrame?: boolean; canvas?: Canvas & { fit?: string }; adjust?: readonly AdjustItem[];
+	pageFrame?: boolean; canvas?: Canvas & { fit?: string }; adjust?: readonly AdjustItem[]; takes?: readonly Take[];
 };
 type DeckType = { scale?: number; title?: { font?: string; weight?: number }; body?: { font?: string; weight?: number } };
 export type ValueDeck = { title: string; canvas: Canvas; theme: string; derivedFrom?: string; pageFrame?: boolean; type?: DeckType };
@@ -78,7 +80,8 @@ export function changedValues({ now, next, moved, both, causes }: Row, scenes: r
 		...tell('beats', () => beatValues(a, b)),
 		...tell('source', () => row('출처', a.source, b.source, a.source ?? '', b.source ?? '')),
 		...tell('pageFrame', () => row('쪽 틀', a.pageFrame, b.pageFrame, frame(a), frame(b))),
-		...tell('notes', () => noteValues(a, b))
+		...tell('notes', () => noteValues(a, b)),
+		...tell('takes', () => takeValues(a, b, causes.includes('takes')))
 	];
 }
 
@@ -227,6 +230,17 @@ function noteValues(a: ValueSegment, b: ValueSegment) {
 		...note('구간 노트', a.notes, b.notes), ...placed.flatMap(({ label, old, beat }) => note(label + ' 노트', old.notes, beat.notes)),
 		...added.flatMap(({ label, beat }) => note(label + ' 노트', '', beat.notes)), ...lost.flatMap(({ notes }) => note('뺀 멈춤점의 노트', notes, ''))
 	];
+}
+
+/** 이름표가 그대로인데 까닭이 버전이면 쓰지 않는 버전의 내용이 달라진 것이다. 양쪽에 목록이 없으면 하나만 남긴 버전이 서로 다른 것이다. */
+function takeValues({ takes: a = [] }: ValueSegment, { takes: b = [] }: ValueSegment, edited: boolean): ChangedValue[] {
+	const used = (takes: readonly Take[]) => takes.find(({ use }) => use);
+	const names = (takes: readonly Take[]) => takes.map(({ name }) => name).join(', ');
+	const found = [
+		...row('쓰는 버전', used(a)?.id, used(b)?.id, used(a)?.name ?? '', used(b)?.name ?? '', '버전'), ...row('버전', names(a), names(b), names(a), names(b))
+	];
+	if (found.length || !edited) return found;
+	return [a.length ? { label: '쓰지 않는 버전', before: '이전 내용', after: '새 내용' } : { label: '쓰는 버전', before: '이전 버전', after: '새 버전' }];
 }
 
 /** settings는 서버가 달라졌다고 한 덱 설정이다. */

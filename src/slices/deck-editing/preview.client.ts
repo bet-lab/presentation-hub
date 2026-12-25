@@ -2,6 +2,7 @@
 import type { DeckJson } from './format.wire.ts';
 import type { SceneMetaListJson } from './ports.ts';
 import { readPreviewReply, type MissingValueJson, type PreviewLayoutJson, type PreviewMessageJson, type PreviewResultJson, type PreviewTargetJson } from './preview.wire.ts';
+import { withoutTakes } from './takes.client.ts';
 export { readPreviewReply, type MissingValueJson, type PreviewLayoutJson, type PreviewMessageJson, type PreviewReplyJson, type PreviewResultJson, type PreviewTargetJson } from './preview.wire.ts';
 
 export type PreviewGenerationJson = {
@@ -10,6 +11,10 @@ export type PreviewGenerationJson = {
 	scenes: Record<string, { js: string; css: string[] }>;
 	themes: Record<string, { css: string; fonts: string[] }>;
 	sceneMetas: SceneMetaListJson;
+	/** 버전이 묶은 옛 장면 가운데 짓지 못한 것과 그 까닭 */
+	failedPins?: { name: string; message: string }[];
+	/** 이 세대의 장면 코드와 내용이 같은 커밋. 커밋하지 않은 변경이 있으면 null이다 */
+	commit?: string | null;
 };
 export type PreviewState =
 	| { pending: true; result: null; error: null }
@@ -101,7 +106,7 @@ export function createDeckPreview({ frame, generation, publish, missed, timeoutM
 		}
 		const { deck, target } = selected;
 		// 편집 이력의 덱은 불변이다. 같은 판에서 눈금만 바뀌면 전체 덱을 다시 보내지 않는다.
-		const input = loaded === deck ? undefined : { deck, scenes, themes, sceneMetas };
+		const input = loaded === deck ? undefined : { deck: withoutTakes(deck), scenes, themes, sceneMetas };
 		if (input) {
 			loaded = deck;
 			load = next;

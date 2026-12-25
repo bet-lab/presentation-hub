@@ -13,7 +13,8 @@ const page = v.object({
 		kind: v.fallback(v.picklist(KINDS), 'other'),
 		difference: v.nullable(v.object({
 			added: ids, removed: ids, changed: ids, moved: ids,
-			settings: v.pipe(ids, v.transform((names) => names.filter((name) => v.is(setting, name))))
+			settings: v.pipe(ids, v.transform((names) => names.filter((name) => v.is(setting, name)))),
+			takes: v.exactOptional(v.array(v.object({ id: v.string(), look: v.boolean() })))
 		}))
 	})),
 	more: v.nullable(commit)

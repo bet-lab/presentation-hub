@@ -24,7 +24,7 @@ export class SaveText {
 const operations = [
 	'insert', 'move', 'duplicate', 'remove', 'split', 'unlinkPart', 'setProps', 'swapScene',
 	'setBeats', 'setRange', 'setEnter', 'setNotes', 'setFrame', 'setDeck', 'setCanvas', 'setFit', 'setAdjust', 'spreadAdjust',
-	'restoreDeck', 'restoreSegment', 'undo', 'redo'
+	'restoreDeck', 'restoreSegment', 'useTake', 'keepTake', 'labelTake', 'removeTake', 'undo', 'redo'
 ] as const;
 
 /** 커밋 요약에 올리는 확정 연산 한 건이다. */

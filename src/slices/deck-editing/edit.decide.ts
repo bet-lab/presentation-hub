@@ -1,8 +1,8 @@
 // 선택·끌기는 여기까지 오지 않는다. 한 번 확정한 변경은 이전 판과 함께 하나의 후보가 된다.
 import type { PartName, SegmentId } from './deck-id.values.ts';
-import { PartSegment, Unset, type Segment, type SegmentBody } from './deck.model.ts';
+import { KeptTake, PartSegment, StandaloneSegment, Unset, type Segment, type SegmentBody } from './deck.model.ts';
 import {
-	CannotSplit, Changed, Duplicate, DuplicateRedrawn, Insert, InvalidCopies, InvalidParts, LinkedSegment, MixedFit, MoveSegments, NoCanvas, NoPart,
+	CannotSplit, Changed, Duplicate, DuplicateRedrawn, HasTakes, Insert, InvalidCopies, InvalidParts, LinkedSegment, MixedFit, MoveSegments, NoCanvas, NoPart,
 	NotABeat, OtherScene, OutsideDeck, Remove, RepeatedSegment, Restore, RestoreDeck, RestoreSegment, SegmentGone, SegmentsGone, SetAdjust, SetBeats, SetCanvas, SetDeck, SetEnter, SetFit,
 	SetFrame, SetNotes, SetProps, SetRange, Split, SpreadAdjust, SwapScene, UnlinkPart, WrongShift, type Edit, type Entry, type Refusal, type Revision
 } from './edit.model.ts';
@@ -15,8 +15,16 @@ const partOf = (segment: Segment): PartName | null => segment instanceof PartSeg
 const partsIn = (deck: Revision): PartName[] =>
 	deck.entries.flatMap(({ segment }) => segment instanceof PartSegment ? [segment.part] : []);
 
+/** 모든 버전의 비율에 같은 규칙을 건다. 쓰는 버전의 모습은 구간 자신이 갖는다 */
+function reshaped({ segment, original }: Entry, shape: (look: Fields, made: SegmentBody['made']) => Fields): Fields {
+	return shape(original, segment.body.made).eachTake((look, index) => {
+		const take = segment instanceof StandaloneSegment ? segment.takes[index] : undefined;
+		return take instanceof KeptTake ? shape(look, take.body.made) : look;
+	});
+}
+
 /** 다른 판이나 덱에서 온 구간. 만든 비율은 받는 덱과 다를 때만 적고, 전부터 적혀 있던 맞춤은 그대로 둔다 */
-function placedOn(deck: Revision, op: Duplicate | RestoreSegment, { made }: SegmentBody, row: Fields): Fields {
+function placedOn(deck: Revision, op: Duplicate | RestoreSegment, made: SegmentBody['made'], row: Fields): Fields {
 	const from = op instanceof RestoreSegment ? op.version : op.clip;
 	if ((made instanceof Unset ? from.canvas : made.canvas).equals(deck.canvas)) return row.madeOnDeck();
 	return made instanceof Unset ? row.madeOn(from.canvas, op instanceof DuplicateRedrawn) : row;
@@ -41,7 +49,7 @@ function copiedRows(deck: Revision, op: Duplicate): Fields[] | InvalidCopies | I
 		if (!next) throw new Error('복사할 구간 수와 새 id 수가 다르다');
 		const name = partOf(segment);
 		const copied = original.asCopy(next, name ? renamed.get(name.text) ?? null : null);
-		return placedOn(deck, op, segment.body, copied);
+		return placedOn(deck, op, segment.body.made, copied);
 	});
 }
 
@@ -52,7 +60,7 @@ function withPast(deck: Revision, op: RestoreSegment): Fields[] | SegmentGone | 
 	const from = version.entries.findIndex(isTarget);
 	const past = version.entries[from];
 	if (!past) return new SegmentGone(id);
-	const row = placedOn(deck, op, past.segment.body, past.original);
+	const row = reshaped(past, (look, made) => placedOn(deck, op, made, look));
 	const now = deck.entries.find(isTarget);
 	const names = [now, past].flatMap((entry) => (entry && partOf(entry.segment)?.text) ?? []);
 	const linked = deck.entries.filter((entry) => entry !== now && names.some((name) => name === partOf(entry.segment)?.text));
@@ -93,9 +101,11 @@ function onCanvas(deck: Revision, op: SetCanvas): Fields | SegmentGone | Repeate
 	const redraw = chosen(deck, op.redraw);
 	if (!Array.isArray(redraw)) return redraw;
 	const rows = deck.entries.map((entry) => {
-		const { made } = entry.segment.body;
-		const canvas = made instanceof Unset ? deck.canvas : made.canvas;
-		return canvas.equals(op.canvas) ? entry.original.madeOnDeck() : entry.original.madeOn(canvas, pickedWith(redraw, entry) !== null);
+		const redrawn = pickedWith(redraw, entry) !== null;
+		return reshaped(entry, (look, made) => {
+			const canvas = made instanceof Unset ? deck.canvas : made.canvas;
+			return canvas.equals(op.canvas) ? look.madeOnDeck() : look.madeOn(canvas, redrawn);
+		});
 	});
 	return deck.original.onCanvas(op.canvas).withSegments(rows);
 }
@@ -110,8 +120,9 @@ function fitted(deck: Revision, op: SetFit): Fields | SegmentGone | RepeatedSegm
 		if (pickedWith(keep, entry) && pickedWith(redraw, entry)) return new MixedFit(at);
 	}
 	return deck.original.withSegments(deck.entries.map((entry) => {
-		const { made } = entry.segment.body;
-		return made instanceof Unset || !pickedWith(picked, entry) ? entry.original : entry.original.madeOn(made.canvas, pickedWith(redraw, entry) !== null);
+		if (!pickedWith(picked, entry)) return entry.original;
+		const redrawn = pickedWith(redraw, entry) !== null;
+		return reshaped(entry, (look, made) => made instanceof Unset ? look : look.madeOn(made.canvas, redrawn));
 	}));
 }
 
@@ -193,6 +204,7 @@ export function decideEdit(deck: Revision, op: Edit | Restore, scenes: SceneMeta
 		if (!part) return new NoPart(at);
 		rows[at.index] = original.unlinked();
 	} else if (op instanceof Split) {
+		if (segment instanceof StandaloneSegment && segment.takes.length) return new HasTakes(at);
 		const scene = scenes.find(segment.body.scene);
 		if (!(scene?.continuation instanceof CanContinue)) return new CannotSplit(at);
 		const boundary = Position.each(segment.body.beats).find(([beat]) => beat.at.equals(op.at));

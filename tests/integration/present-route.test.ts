@@ -90,7 +90,8 @@ describe('/decks/<id>/present', () => {
 		// 예제 매체에는 관계 파일이 없다. 파생본 표는 비어 있고 플레이어는 원본을 쓴다
 		expect(boot.derived).toEqual([]);
 		const metaIds = list(record(boot.sceneMetas).scenes).map((s) => record(s).id);
-		expect(metaIds).toEqual(expect.arrayContaining(['pan-board', 'sample-card', 'title']));
+		// 세대에는 다른 장면도 있지만 발표 문서에는 이 덱이 쓰는 것만 싣는다
+		expect(metaIds).toEqual(['pan-board', 'title', 'two-column']);
 		const scenes = record(boot.scenes);
 		const themes = record(boot.themes);
 		expect(Object.keys(scenes).sort()).toEqual([...metaIds].sort());

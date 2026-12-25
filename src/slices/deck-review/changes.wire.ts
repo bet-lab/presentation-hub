@@ -19,10 +19,12 @@ const segment = v.looseObject({
 	props: v.record(text, v.unknown()), beats: v.array(beat), range: v.exactOptional(pair),
 	enter: v.exactOptional(v.looseObject({ kind: text, dur: v.exactOptional(v.number()), ease: v.exactOptional(text) })),
 	part: v.exactOptional(text), notes: v.exactOptional(text), source: v.exactOptional(text), pageFrame: v.exactOptional(v.boolean()),
-	canvas: v.exactOptional(canvas), adjust: v.exactOptional(v.array(adjust))
+	canvas: v.exactOptional(canvas), adjust: v.exactOptional(v.array(adjust)),
+	/** 구간의 버전. 이름만 온다 */
+	takes: v.exactOptional(v.array(v.object({ id: text, name: text, use: v.exactOptional(v.literal(true)) })))
 });
 const side = v.object({ number: count, first: count, count, segment });
-const cause = v.picklist(['props', 'scene', 'code', 'theme', 'adjust', 'canvas', 'beats', 'enter', 'source', 'pageFrame', 'notes']);
+const cause = v.picklist(['props', 'scene', 'code', 'theme', 'adjust', 'canvas', 'beats', 'enter', 'source', 'pageFrame', 'notes', 'takes']);
 const change = v.object({
 	id: text, kind: v.picklist(['changed', 'added', 'removed', 'moved']), moved: v.boolean(), causes: v.array(cause),
 	both: v.boolean(), behind: v.boolean(), now: v.nullable(side), next: v.nullable(side)
@@ -58,7 +60,20 @@ export const readGone = (raw: unknown) => read(v.object({ gone: v.array(v.object
 /** parent는 요청을 더하기 바로 앞의 커밋이다. */
 export const readReturned = (raw: unknown) =>
 	read(v.object({ commit: v.pipe(text, v.nonEmpty()), parent: v.pipe(text, v.nonEmpty()), requests: v.array(text) }), raw);
-export const readLanded = (raw: unknown) => read(v.object({ state: v.picklist(['landed', 'unchanged']) }), raw)?.state ?? null;
+
+const looks = v.object({
+	state: v.picklist(['landed', 'unchanged']),
+	kept: v.exactOptional(v.array(v.object({ segments: v.array(text) })), []),
+	unkept: v.exactOptional(v.array(v.object({ deck: v.nullable(text), message: text })), [])
+});
+/** 합친 답이면 버전으로 남긴 앞 모습의 장수와 남기지 못한 까닭을 알리는 줄이다. 합친 답이 아니면 null이다. */
+export function readLanded(raw: unknown): string[] | null {
+	const found = read(looks, raw);
+	if (!found) return null;
+	const total = found.kept.reduce((sum, { segments }) => sum + segments.length, 0);
+	return [...(total ? [`슬라이드 ${total}장의 앞 모습을 버전으로 남겼습니다.`] : []),
+		...found.unkept.map(({ deck, message }) => (deck === null ? '' : deck + ': ') + message)];
+}
 
 const versions = v.object({ versions: v.array(v.object({ commit: v.pipe(text, v.nonEmpty()), tag: text })) });
 /** 이력의 맨 위 판이다. 태그가 없으면 덱을 지운 판이라 열 것이 없다. */

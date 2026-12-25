@@ -330,6 +330,8 @@ it('촬영 중 합류한 요청의 입력이 달라지면 저장 직전에 그 �
 it.each(['촬영 전', '저장 전'])('%s 작업 공간의 감시가 멈춰도 같은 그림을 기다리는 라이브 요청은 성공한다', async (when) => {
 	const stopped = new Error('작업 공간의 감시가 멈췄습니다');
 	const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+	// 브라우저의 판을 파일에서 찾으면 두 요청 가운데 누가 먼저 끝날지 모른다. 작업 공간의 요청이 먼저 촬영을 열어야 한다.
+	running.mockReturnValue(true);
 	let checks = 0;
 	const workspace = pictures.serve(request(), (document) => {
 		// 감시가 곧바로 재개돼도 이미 실패한 요청에 다른 쪽의 결과를 주지 않는다.

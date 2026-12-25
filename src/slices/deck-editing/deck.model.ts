@@ -1,6 +1,6 @@
 // 지금 판의 덱. 파일의 kind 와 선택 열쇠의 유무를 경우별 클래스로 나눈다.
 // 덱의 제목, 노트, derivedFrom 처럼 규칙이 걸리지 않는 글은 파일의 꼴(DeckJson)에만 두고 여기에는 싣지 않는다.
-import type { DeckId, EaseName, PartName, SceneId, SegmentId, ThemeId, TransitionName } from './deck-id.values.ts';
+import type { CommitName, DeckId, EaseName, PartName, SceneId, SegmentId, ThemeId, TransitionName } from './deck-id.values.ts';
 import type { Adjustments } from './overlay.values.ts';
 import type { Canvas, Millis, Progress, ProgressRange, Seed } from './progress.values.ts';
 import type { Props, TransitionParams } from './props.values.ts';
@@ -139,13 +139,32 @@ export class SegmentBody {
 	) {}
 }
 
-/** 나눈 장면에 속하지 않은 구간 */
-export class StandaloneSegment {
+/** 쓰는 버전. 모습은 구간 자신이 갖고, 버전의 차례에는 자리만 있다 */
+export class UsedTake {
 	declare private readonly nominal: void;
-	constructor(readonly body: SegmentBody) {}
 }
 
-/** 한 장면을 나눈 구간 가운데 하나 */
+/** 쓰지 않는 버전. madeAt 은 이 모습을 남길 때 장면 코드가 있던 커밋이다 */
+export class KeptTake {
+	declare private readonly nominal: void;
+	constructor(
+		readonly body: SegmentBody,
+		readonly madeAt: CommitName | Unset
+	) {}
+}
+
+export type Take = UsedTake | KeptTake;
+
+/** 나눈 장면에 속하지 않은 구간. 버전을 두지 않은 구간의 takes 는 비어 있다 */
+export class StandaloneSegment {
+	declare private readonly nominal: void;
+	constructor(
+		readonly body: SegmentBody,
+		readonly takes: readonly Take[]
+	) {}
+}
+
+/** 한 장면을 나눈 구간 가운데 하나. 버전을 둘 수 없다 */
 export class PartSegment {
 	declare private readonly nominal: void;
 	constructor(

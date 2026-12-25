@@ -56,11 +56,13 @@ export function bakeStatus(record: BakeCompletionJson): BakeStatusJson {
 /**
  * 대기 중, 사본 작성 중, 대조 중, 큰 파일을 다시 해시하는 동안에도 입력은 바뀔 수 있다.
  * confirm은 매번 현재 덱과 실제 매체를 다시 대조하고, 일치하면 그때의 세대 id를 돌려준다.
+ * pins 는 마지막으로 확인한 세대가 가진 묶은 장면의 열쇠다. 굽는 자식이 같은 세대를 짓게 한다.
  * observedPublication은 보관본 변경 알림으로 들어온 판이다. 그 판 자체의 실패로 두 허브가 서로 재시작하지 않는다.
  */
 export async function publishLive(
 	o: PublishOptions, job: BakeJob, source: LiveInput, confirm: () => Promise<string | null>, unchanged: () => boolean,
-	observedPublication?: string
+	observedPublication?: string,
+	pins: () => readonly string[] = () => []
 ): Promise<{ bake: BakeStatusJson; stamp: string } | Interrupted | 'changed' | null> {
 	const { hubRoot, contentRoot, cacheDir, cachePath, dataDir, verifier } = o;
 	const { id, signal } = job;
@@ -87,7 +89,7 @@ export async function publishLive(
 	const build = async (stagingDir: string) => {
 		const start = await confirm();
 		if (!start || !job.isCurrent()) return null;
-		const built = await runAutoBake({ ...roots, cacheDir: cachePath, stagingDir, id }, signal, job.shutdown);
+		const built = await runAutoBake({ ...roots, cacheDir: cachePath, stagingDir, id, pins: [...pins()] }, signal, job.shutdown);
 		if (!job.isCurrent()) return null;
 		if (!built.ok) {
 			if (built.reason === 'busy') interrupted = 'busy';

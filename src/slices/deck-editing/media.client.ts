@@ -8,12 +8,13 @@ const LIMIT = 128 * 1024 * 1024;
 const FILE_LIMIT = 100 * 1024 * 1024;
 const TICKET = 'x-deck-media';
 
-/** 구간의 내용에 든 글을 깊이와 관계없이 모은다. 노트나 열쇠는 보지 않는다. */
+/** 구간의 내용에 든 글을 깊이와 관계없이 모은다. 쓰지 않는 버전의 내용도 덱 파일에 남으므로 함께 본다. 노트나 열쇠는 보지 않는다. */
 function contentStrings(segments: readonly unknown[]) {
 	const found = new Set<string>();
 	for (const segment of segments) {
 		if (!isJsonObject(segment)) continue;
-		const values = [segment.props];
+		const takes = Array.isArray(segment.takes) ? segment.takes : [];
+		const values = [segment, ...takes].flatMap((look) => (isJsonObject(look) && look.props !== undefined ? [look.props] : []));
 		for (let value = values.pop(); value !== undefined; value = values.pop()) {
 			if (typeof value === 'string') found.add(value);
 			else if (value && typeof value === 'object') {

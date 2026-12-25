@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ASSETS, DECKS, LIBRARY, PAGES, REQUESTS, SCENES, THEMES, pageAt, titleAt } from './pages.values.ts';
+import { ASSETS, DECKS, LIBRARY, PAGES, REQUESTS, SCENES, THEMES, choosingAt, pageAt, titleAt } from './pages.values.ts';
 
 describe('페이지 목록', () => {
 	it('페이지 목록은 덱, 장면, 참고, 애셋, 테마, 요청이다', () => {
@@ -43,6 +43,13 @@ describe('페이지 목록', () => {
 		expect(titleAt('/(hub)/w/[name]/changes')).toBe('바뀐 구간');
 		expect(pageAt('/(hub)/w/[name]/changes')).toBeNull();
 		expect(titleAt(null)).toBe('');
+	});
+
+	it('덱의 버전 고르기 화면은 덱 페이지 안에 있고 제 이름을 갖는다', () => {
+		for (const route of ['/(hub)/(live)/decks/[id]/versions', '/(hub)/w/[name]/decks/[id]/versions']) {
+			expect([choosingAt(route), titleAt(route), pageAt(route)]).toEqual([true, '버전 고르기', DECKS]);
+		}
+		for (const route of ['/(hub)/(live)/decks/[id]/edit', '/(hub)/(live)/scenes/[id]/versions', '/(hub)/(live)/decks', null]) expect(choosingAt(route)).toBe(false);
 	});
 
 	it('이름이 앞만 같은 경로 이름, 목록에 없는 경로 이름, 경로 이름이 없는 화면은 지금 페이지가 아니다', () => {

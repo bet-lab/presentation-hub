@@ -289,27 +289,129 @@ const RangeShape = v.pipe(
 	v.check(([start, end]) => !(ProgressRange.parse(start, end) instanceof InvalidValue), RANGE)
 );
 
-const SegmentShape = v.strictObject(
-	{
-		id: Named(SegmentId.parse, '구간 id 는 비지 않은 글이다'),
-		scene: Named(SceneId.parse, '장면 id 는 소문자·숫자 덩어리를 하이픈으로 잇는다(변형은 <원본>--<변형>)'),
-		sceneVersion: Num(SceneVersion.parse, 'sceneVersion 은 1 이상의 정수다'),
-		seed: Num(Seed.parse, 'seed 는 0 이상 4294967295(2³²−1) 이하의 정수다'),
-		props: FiniteObject('props 는 칸 이름을 열쇠로 둔 JSON 객체다'),
-		range: v.optional(RangeShape),
-		beats: v.array(BeatShape, 'beats 는 멈춤점의 배열이다. 멈춤점이 없으면 [] 로 둔다'),
-		enter: v.optional(TransitionShape),
-		part: v.optional(Named(PartName.parse, 'part 는 비지 않은 글이다')),
-		notes: v.optional(Text('발표자 노트(notes)는 글이다')),
-		source: v.optional(Named(SourceLine.parse, '출처 줄(source)은 비지 않은 글이다. 출처가 없으면 열쇠를 지운다')),
-		// 구간은 쪽 틀을 끄기만 한다. 덱이 켜지 않은 쪽 틀을 구간 하나가 켜는 길은 없다
-		pageFrame: v.optional(
-			v.literal(false, '구간의 pageFrame 에는 false 만 적는다(이 구간에서 쪽 틀을 끈다). 쪽 틀을 켜는 것은 덱의 pageFrame 이다')
-		),
-		canvas: v.optional(SegmentCanvasShape),
-		adjust: v.optional(AdjustShape)
-	},
-	'구간은 객체다. 열쇠는 id·scene·sceneVersion·seed·props·range·beats·enter·part·notes·source·pageFrame·canvas·adjust 다'
+/** 모습의 열쇠. 구간이 쓰는 모습과 쓰지 않는 버전이 같은 규칙을 따른다 */
+const LookEntries = {
+	scene: Named(
+		SceneId.parse,
+		'장면 id 는 소문자·숫자 덩어리를 하이픈으로 잇는다(변형은 <원본>--<변형>). 커밋에 묶으면 뒤에 @<커밋 40자>를 붙인다'
+	),
+	sceneVersion: Num(SceneVersion.parse, 'sceneVersion 은 1 이상의 정수다'),
+	seed: Num(Seed.parse, 'seed 는 0 이상 4294967295(2³²−1) 이하의 정수다'),
+	props: FiniteObject('props 는 칸 이름을 열쇠로 둔 JSON 객체다'),
+	range: v.optional(RangeShape),
+	beats: v.array(BeatShape, 'beats 는 멈춤점의 배열이다. 멈춤점이 없으면 [] 로 둔다'),
+	enter: v.optional(TransitionShape),
+	notes: v.optional(Text('발표자 노트(notes)는 글이다')),
+	source: v.optional(Named(SourceLine.parse, '출처 줄(source)은 비지 않은 글이다. 출처가 없으면 열쇠를 지운다')),
+	// 구간은 쪽 틀을 끄기만 한다. 덱이 켜지 않은 쪽 틀을 구간 하나가 켜는 길은 없다
+	pageFrame: v.optional(
+		v.literal(false, '구간의 pageFrame 에는 false 만 적는다(이 구간에서 쪽 틀을 끈다). 쪽 틀을 켜는 것은 덱의 pageFrame 이다')
+	),
+	canvas: v.optional(SegmentCanvasShape),
+	adjust: v.optional(AdjustShape)
+};
+
+// ---------- 구간의 버전 ----------
+
+// 쓰지 않는 버전은 펴지 않는다. 덱을 여는 쪽(deck-editing 의 deck.wire.ts)과 같은 꼴을 적어 같은 자리에서 거절하는지만 본다
+
+const TAKE_NAME = '버전의 이름(name)은 비지 않은 한 줄이다';
+const TAKE_MADE = '버전을 만든 날(made)은 있는 날짜를 YYYY-MM-DD 로 적는다';
+const TAKE_WHY = '버전의 메모(why)는 비지 않은 글이다. 메모가 없으면 열쇠를 지운다';
+const TAKE_AT = '버전의 at 은 이 모습을 남길 때 장면 코드가 있던 커밋이고, 소문자 16진수 40자다';
+const isBlank = (text: string): boolean => text.trim() === '';
+const isDay = (text: string): boolean => {
+	const day = /^\d{4}-\d{2}-\d{2}$/.test(text) ? new Date(`${text}T00:00:00Z`) : null;
+	return day !== null && !Number.isNaN(day.getTime()) && day.toISOString().startsWith(text);
+};
+
+const TakeEntries = {
+	id: v.pipe(v.string('버전의 id 는 비지 않은 글이다'), v.minLength(1, '버전의 id 는 비지 않은 글이다')),
+	name: v.pipe(v.string(TAKE_NAME), v.check((text) => !isBlank(text) && !/[\n\r\u2028\u2029]/.test(text), TAKE_NAME)),
+	made: v.optional(v.pipe(v.string(TAKE_MADE), v.check(isDay, TAKE_MADE))),
+	why: v.optional(v.pipe(v.string(TAKE_WHY), v.check((text) => !isBlank(text), TAKE_WHY))),
+	pair: v.optional(v.pipe(
+		v.string('짝의 이름(pair)은 비지 않은 글이다. 짝이 없으면 열쇠를 지운다'),
+		v.minLength(1, '짝의 이름(pair)은 비지 않은 글이다. 짝이 없으면 열쇠를 지운다')
+	))
+};
+
+const UsedTakeShape = v.strictObject(
+	{ ...TakeEntries, use: v.literal(true, 'use 에는 true 만 적는다(지금 쓰는 버전). 쓰지 않는 버전은 열쇠를 지우고 모습을 적는다') },
+	'쓰는 버전의 모습은 구간에 적는다. 열쇠는 id·name·made·why·pair·use 뿐이다'
+);
+
+const KeptTakeShape = v.pipe(
+	v.strictObject(
+		{ ...TakeEntries, ...LookEntries, at: v.optional(v.pipe(v.string(TAKE_AT), v.regex(/^[0-9a-f]{40}$/, TAKE_AT))) },
+		'버전은 객체다. 쓰는 버전은 id·name·made·why·pair 와 "use": true 를, 쓰지 않는 버전은 use 대신 at 과 모습(구간의 열쇠에서 id·part·takes 를 뺀 것)을 적는다'
+	),
+	v.rawCheck(({ dataset, addIssue }) => {
+		if (!dataset.typed) return;
+		const take = dataset.value;
+		if (take.at === undefined || !take.scene.includes('@')) return;
+		addIssue({
+			message: '장면 이름이 이미 커밋에 묶여 있으면 at 을 적지 않는다',
+			input: take.at, path: [{ type: 'unknown', origin: 'value', input: take, key: 'at', value: take.at }]
+		});
+	})
+);
+
+const TAKES = '버전(takes)은 둘 이상을 적은 배열이다. 버전을 두지 않으면 열쇠를 지운다';
+const TAKE_ID = 'take 는 버전 목록이 없는 구간이 쓰는 버전의 id 이고 비지 않은 글이다. 구간의 id 와 같으면 열쇠를 지운다';
+/** 구간의 takes */
+const TakesShape = v.pipe(
+	v.array(v.lazy((input: unknown) => (isObject(input) && Object.hasOwn(input, 'use') ? UsedTakeShape : KeptTakeShape)), TAKES),
+	v.minLength(2, TAKES),
+	v.rawCheck(({ dataset, addIssue }) => {
+		if (!dataset.typed) return;
+		const takes = dataset.value;
+		const at = (index: number, key: 'id' | 'pair' | 'use', message: string): void => {
+			const take = takes[index];
+			addIssue({
+				message, input: take, path: [
+					{ type: 'array', origin: 'value', input: takes, key: index, value: take },
+					{ type: 'unknown', origin: 'value', input: take, key, value: take }
+				]
+			});
+		};
+		const [used, ...others] = takes.flatMap((take, index) => ('use' in take ? [index] : []));
+		if (used === undefined) addIssue({ message: '쓰는 버전이 없다. 버전 하나에만 "use": true 를 적고 그 모습은 구간에 둔다' });
+		for (const index of others) at(index, 'use', '쓰는 버전은 하나다. use 를 한 버전에만 적는다');
+		takes.forEach(({ id, pair }, index) => {
+			const before = takes.slice(0, index);
+			if (before.some((take) => take.id === id)) at(index, 'id', '앞 버전과 id 가 같다. 한 구간 안에서 버전마다 다른 id 를 쓴다');
+			if (pair !== undefined && before.some((take) => take.pair === pair)) {
+				at(index, 'pair', '앞 버전과 짝의 이름(pair)이 같다. 짝은 서로 다른 구간의 버전끼리 맺는다');
+			}
+		});
+	})
+);
+
+const SegmentShape = v.pipe(
+	v.strictObject(
+		{
+			id: Named(SegmentId.parse, '구간 id 는 비지 않은 글이다'),
+			...LookEntries,
+			part: v.optional(Named(PartName.parse, 'part 는 비지 않은 글이다')),
+			take: v.optional(v.pipe(v.string(TAKE_ID), v.minLength(1, TAKE_ID))),
+			takes: v.optional(TakesShape)
+		},
+		'구간은 객체다. 열쇠는 id·scene·sceneVersion·seed·props·range·beats·enter·part·notes·source·pageFrame·canvas·adjust·take·takes 다'
+	),
+	v.rawCheck(({ dataset, addIssue }) => {
+		if (!dataset.typed) return;
+		const segment = dataset.value;
+		const refuse = (key: 'take' | 'takes', message: string) => addIssue({
+			message, input: segment[key], path: [{ type: 'unknown', origin: 'value', input: segment, key, value: segment[key] }]
+		});
+		if (segment.takes === undefined) {
+			if (segment.take === segment.id) refuse('take', TAKE_ID);
+			return;
+		}
+		if (segment.part !== undefined) refuse('takes', '이어진 구간(part)에는 버전(takes)을 적지 않는다. 이어진 것을 풀거나 버전을 지운다');
+		if (segment.take !== undefined) refuse('take', '버전 목록(takes)이 있으면 take 를 적지 않는다. 쓰는 버전은 목록의 "use": true 가 정한다');
+	})
 );
 
 const DECK_ID = '덱 id 는 소문자·숫자 덩어리를 하이픈으로 잇는다';
@@ -346,11 +448,11 @@ const shapeIssue = (found: v.BaseIssue<unknown>): Issue => {
 // ---------- 멈춤점의 차례와 range ----------
 
 /** 멈춤점은 range[0] 보다 크고 range[1] 이하이며, 앞 멈춤점보다 크다. 정지 자리가 겹치거나 거꾸로 가지 않게 한다 */
-const beatIssues = (segment: ReadSegmentJson, index: number): Issue[] => {
-	const [start, end] = segment.range ?? [0, 1];
-	return segment.beats.flatMap((beat, b): Issue[] => {
-		const at = ['segments', index, 'beats', b];
-		const previous = segment.beats[b - 1];
+const lookBeatIssues = (look: Pick<ReadSegmentJson, 'range' | 'beats'>, place: readonly (string | number)[]): Issue[] => {
+	const [start, end] = look.range ?? [0, 1];
+	return look.beats.flatMap((beat, b): Issue[] => {
+		const at = [...place, 'beats', b];
+		const previous = look.beats[b - 1];
 		const found: Issue[] = [];
 		if (previous !== undefined && beat.at <= previous.at) {
 			found.push(issue('beat-order', at, '멈춤점은 앞 멈춤점보다 큰 진행도로 오름차순으로 적는다'));
@@ -363,6 +465,11 @@ const beatIssues = (segment: ReadSegmentJson, index: number): Issue[] => {
 		return found;
 	});
 };
+
+const beatIssues = (segment: ReadSegmentJson, index: number): Issue[] => [
+	...lookBeatIssues(segment, ['segments', index]),
+	...(segment.takes ?? []).flatMap((take, at) => ('use' in take ? [] : lookBeatIssues(take, ['segments', index, 'takes', at])))
+];
 
 // ---------- 도메인 값으로 ----------
 

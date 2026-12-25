@@ -7,7 +7,7 @@
 	import { currentEditor, type EditorAction, type EntryProps } from './editor-commands.svelte.ts';
 	import { leavingEditor, positionSearch, readPosition, watchEditor, type Position } from './editor-entry.client.ts';
 
-	let { id, workspace, eventsUrl, openEvents, Editor, screen, watchPicture }: EntryProps<G, P> = $props();
+	let { id, workspace, eventsUrl, openEvents, Editor, screen }: EntryProps<G, P> = $props();
 	const editor = currentEditor();
 	const url = $derived(page.shallow?.url ?? page.url);
 	let current = $state.raw(untrack(() => screen));
@@ -42,6 +42,17 @@
 		});
 	});
 
+	/** 화면 자료를 새로 받는다. 구간을 고르는 이동과 겹치면 응답이 버려지므로 받을 때까지 몇 번 다시 청한다. */
+	async function reread() {
+		const before = screen;
+		for (let tries = 0; tries < 4; tries++) {
+			await refreshAll();
+			await tick();
+			if (screen !== before) return;
+		}
+		throw new Error('화면 자료를 새로 받지 못했다');
+	}
+
 	/** 감시가 닫힌 작업 공간은 세대를 먼저 열고 다시 구독한다. 편집 중인 덱은 유지한다. */
 	async function reopen() {
 		notice = null;
@@ -75,5 +86,5 @@
 {#if current}
 	<Editor {id} {workspace} asset={url.searchParams.get('asset') ?? undefined} {...current}
 		position={readPosition(url.search)} onposition={select} ondirty={(value) => dirty = value}
-		{command} {watchPicture} {...changes} />
+		{reread} {command} {...changes} />
 {/if}

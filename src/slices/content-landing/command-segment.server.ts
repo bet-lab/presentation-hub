@@ -7,7 +7,7 @@ import { decode } from './write-request.server.ts';
 
 type Place = 'first' | 'last' | { after: string };
 type DeckText = { id: string; text: string };
-type Edited = { text: string; ids: string[]; count: number; linked: number };
+type Edited = { text: string; ids: string[]; count: number; linked: number; kept: number };
 type Refused = { ok: false; message: string };
 /** 연산과 덱의 검사는 편집 슬라이스가 맡는다. */
 export type SegmentPorts = {
@@ -73,7 +73,8 @@ export async function deckSegment(args: string[], cwd: string, env: NodeJS.Proce
 	const freshId = () => randomUUID();
 	const from = load(id);
 	const count = (words: string, { count, ids: made }: Edited) => [`구간 ${count}개 ${words}`, ...(made.length ? ['새 id ' + made.join(', ')] : [])];
-	const linked = (done: Edited) => {
+	const noted = (done: Edited) => {
+		if (done.kept) console.log(line(id, `쓰지 않는 버전 ${done.kept}개가 함께 지워졌습니다.`));
 		if (done.linked) console.log(line(id, `이어진 구간 ${done.linked}개 가운데 일부입니다.`));
 	};
 
@@ -87,7 +88,7 @@ export async function deckSegment(args: string[], cwd: string, env: NodeJS.Proce
 		}
 		write(id, from.bytes, done.text);
 		console.log(line(id, ...count({ dup: '복제', rm: '지움', mv: '옮김' }[change.kind], done)));
-		linked(done);
+		noted(done);
 		return 0;
 	}
 
@@ -126,6 +127,6 @@ export async function deckSegment(args: string[], cwd: string, env: NodeJS.Proce
 	}
 	console.log(added);
 	if (done.left !== null) console.log(line(id, `구간 ${done.count}개 뺌`));
-	linked(done);
+	noted(done);
 	return 0;
 }

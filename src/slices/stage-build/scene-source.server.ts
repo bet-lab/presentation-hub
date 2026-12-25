@@ -68,6 +68,17 @@ export function sourceDigest(hubVersion: string, files: readonly GenerationInput
 	return hash.digest('hex');
 }
 
+/** 두 장면이 쓴 파일이 이름과 내용까지 모두 같은가. 링크는 푼 자리로 견준다. 내용의 장면이 쓴 것만 같을 수 있다 */
+export function sameSources(a: readonly TrackedFile[], b: readonly GenerationInput[] | undefined): boolean {
+	const table = (files: readonly GenerationInput[]) =>
+		new Map(files.map((file) => [`${roleLabel(file.path.root)}\0${(file.target ?? file.path.path).normalize('NFC')}`, file.bytes]));
+	const [left, right] = [table(a), table(b ?? [])];
+	return left.size > 0 && left.size === right.size && [...left].every(([key, bytes]) => {
+		const other = right.get(key);
+		return bytes !== null && other !== undefined && other !== null && Buffer.compare(bytes, other) === 0;
+	});
+}
+
 /** 스냅샷의 두 패키지 뿌리, 실제 경로별 원문, 세대 해시에 넣을 논리 경로별 목록. */
 export type SourceSnapshot = {
 	hub: string;
@@ -439,7 +450,7 @@ const addAlias = (aliases: Aliases, alias: string, objects: ReadonlySet<string>)
 	return true;
 };
 
-const scriptKind = (ts: typeof Ts, file: string): Ts.ScriptKind => {
+export const scriptKind = (ts: typeof Ts, file: string): Ts.ScriptKind => {
 	if (file.endsWith('.tsx')) return ts.ScriptKind.TSX;
 	if (file.endsWith('.jsx')) return ts.ScriptKind.JSX;
 	if (/\.[cm]?ts$/.test(file)) return ts.ScriptKind.TS;
@@ -614,7 +625,7 @@ const scanTs = (ts: typeof Ts, text: string, file: string): string[] => {
 // Svelte 파일. 두 스크립트와 템플릿의 식을 모두 본다. svelte/compiler 의 AST 는 ESTree 꼴이다.
 type EsNode = { type: string; [key: string]: unknown };
 
-const isEsNode = (value: unknown): value is EsNode =>
+export const isEsNode = (value: unknown): value is EsNode =>
 	typeof value === 'object' && value !== null && 'type' in value && typeof value.type === 'string';
 
 const ES_WRAPPERS = new Set(['TSAsExpression', 'TSNonNullExpression', 'TSSatisfiesExpression', 'TSTypeAssertion', 'ChainExpression']);
@@ -646,7 +657,7 @@ const esName = (raw: unknown): string | null => {
 };
 
 // AST 의 모든 마디를 한 번씩
-const eachEsNode = (root: unknown, visit: (node: EsNode) => void): void => {
+export const eachEsNode = (root: unknown, visit: (node: EsNode) => void): void => {
 	const seen = new Set<unknown>();
 	const go = (value: unknown): void => {
 		if (typeof value !== 'object' || value === null || seen.has(value)) return;
@@ -824,7 +835,7 @@ type Compilers = { ts: typeof Ts; parse: (typeof import('svelte/compiler'))['par
 let compilers: Promise<Compilers> | null = null;
 
 // 쓸 때 한 번 불러온다
-const loadCompilers = (): Promise<Compilers> => {
+export const loadCompilers = (): Promise<Compilers> => {
 	compilers ??= (async () => ({
 		ts: (await import('typescript')).default,
 		parse: (await import('svelte/compiler')).parse
@@ -919,7 +930,7 @@ export async function findForbiddenApis(
 // ---------- scene.ts 의 id ----------
 
 /** 기본 내보내기를 같은 파일의 상수까지 따라간다. 재수출, 변하는 값, 순환 참조는 확정할 수 없다. */
-function exportedScene(ts: typeof Ts, sf: Ts.SourceFile): Ts.ObjectLiteralExpression | null {
+export function exportedScene(ts: typeof Ts, sf: Ts.SourceFile): Ts.ObjectLiteralExpression | null {
 	const declarations = new Map<string, Ts.Expression>();
 	const factories = new Set<string>();
 	const exports: Ts.Expression[] = [];
@@ -967,7 +978,7 @@ function exportedScene(ts: typeof Ts, sf: Ts.SourceFile): Ts.ObjectLiteralExpres
 }
 
 /** 마지막으로 id 를 정하는 속성만 유효하다. 그 뒤의 펼침이나 계산한 이름이 값을 덮을 수 있으면 거절한다. */
-const declaredId = (ts: typeof Ts, text: string): string | null => {
+export const declaredId = (ts: typeof Ts, text: string): string | null => {
 	const sf = ts.createSourceFile('scene.ts', text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
 	const arg = exportedScene(ts, sf);
 	if (arg === null) return null;

@@ -1,13 +1,19 @@
 /** 실험을 합치면 라이브에서 달라지는 것을 덱과 구간으로 가른다. Git과 파일은 서버가 읽고, 여기서는 읽은 덱만 견준다. */
 import * as v from 'valibot';
+import { same } from './json.values.ts';
 
 type Json = string | number | boolean | null | readonly Json[] | { [key: string]: Json };
 /** 편집 슬라이스의 덱을 그대로 받는다. 견주는 데 이름으로 읽는 칸만 적는다. */
-type Segment = { id: string; scene: string; props: { [key: string]: Json }; beats: readonly { at: number }[] };
+type Take = { id: string; name: string; use?: true };
+type Segment = { id: string; scene: string; props: { [key: string]: Json }; beats: readonly { at: number }[]; takes?: readonly Take[] };
+/** 구간이 커밋에 묶어 쓴 장면(`<장면>@<커밋>`)도 원래 장면의 이름으로 센다. */
+export const sourceScene = (scene: string): string => scene.split('@', 1)[0] ?? scene;
 type Canvas = { w: number; h: number };
 type Deck = { title: string; canvas: Canvas; theme: string; segments: readonly Segment[] };
 
-export type ChangeCause = 'props' | 'scene' | 'code' | 'theme' | 'adjust' | 'canvas' | 'beats' | 'enter' | 'source' | 'pageFrame' | 'notes';
+/** takes는 「버전」이다. 까닭이 takes 하나뿐이면 쓰지 않는 버전만 달라졌고 보이는 모습은 그대로다. */
+export type ChangeCause =
+	| 'props' | 'scene' | 'code' | 'theme' | 'adjust' | 'canvas' | 'beats' | 'enter' | 'source' | 'pageFrame' | 'notes' | 'takes';
 /** number는 그 덱에서의 구간 번호이고, first는 덱 전체에서 센 첫 정지 자리, count는 도착까지 센 정지 자리의 수다. */
 export type ChangeSide = { number: number; first: number; count: number; segment: Segment };
 export type SegmentChange = {
@@ -90,16 +96,10 @@ type Reach = { now: ReadonlySet<string>; next: ReadonlySet<string> };
 export type Touched = { scenes: Reach; themes: Reach };
 type Difference = (before: Deck | null, after: Deck) => { moved: string[]; settings: string[] };
 
-/** 열쇠를 적은 차례만 다른 값은 같은 글이 된다. */
-const canonical = (value: unknown) => JSON.stringify(value, (_, entry: unknown) =>
-	entry && typeof entry === 'object' && !Array.isArray(entry)
-		? Object.fromEntries(Object.entries(entry).sort(([a], [b]) => (a < b ? -1 : 1))) : entry) ?? '';
-const same = (a: unknown, b: unknown) => canonical(a) === canonical(b);
-
 const FIELDS: [ChangeCause, string[]][] = [
 	['props', ['props']], ['scene', ['scene', 'sceneVersion', 'seed']], ['adjust', ['adjust']], ['canvas', ['canvas']],
 	['beats', ['range', 'beats']], ['enter', ['enter', 'part']], ['source', ['source']], ['pageFrame', ['pageFrame']],
-	['notes', ['notes', 'beatNotes']]
+	['notes', ['notes', 'beatNotes']], ['takes', ['take', 'takes']]
 ];
 /** 멈춤점에 적은 노트는 화면을 바꾸지 않으므로 멈춤점의 변경과 가른다. placed면 어느 멈춤점의 노트인지도 견준다. */
 function field(segment: Segment, key: string, placed = false): unknown {
@@ -122,6 +122,11 @@ function sidesOf(deck: Deck | null): ChangeSide[] {
 		return { number: at + 1, first: first - count, count, segment };
 	});
 }
+
+const labelOf = ({ id, name, use }: Take): Take => use ? { id, name, use } : { id, name };
+/** 버전은 이름만 싣는다. 쓰지 않는 버전의 글과 노트는 견주는 데만 쓴다. */
+const named = (side: ChangeSide | null): ChangeSide | null =>
+	side?.segment.takes ? { ...side, segment: { ...side.segment, takes: side.segment.takes.map(labelOf) } } : side;
 
 const read = (deck: Deck | null | undefined, key: string): unknown => deck ? Reflect.get(deck, key) : undefined;
 /** 실험이 조상에서 바꿨으면 실험의 것이, 아니면 라이브의 것이 남아야 한다. */
@@ -196,6 +201,7 @@ export function deckChange(
 		if (!edited && !now && !crossed) return [];
 		const texts = edited && from ? causesOf(from, to) : [];
 		const left = now ? texts.filter((cause) => causesOf(now.segment, to).includes(cause)) : texts;
+		// 커밋에 묶은 장면은 지금 코드를 고쳐도 그림이 그대로다. 묶은 이름은 바뀐 장면의 목록에 없다
 		const [recoded, stale] = [touched.scenes.now, touched.scenes.next].map((scenes) => scenes.has(to.scene));
 		const added = edited && !from;
 		const causes: ChangeCause[] = added ? [] : [
@@ -220,7 +226,8 @@ export function deckChange(
 		: !!base && settings.some((key) => !same(read(base, key), read(now, key))));
 	const whole = kind === 'added' || (kind === 'removed' && !merged);
 	if (!whole && !segments.length && !settings.length && !recolored && !both) return null;
-	return { ...deck, settings, theme: recolored, both, segments: segments.sort((a, b) => place(a) - place(b)) };
+	const shown = segments.sort((a, b) => place(a) - place(b)).map((row) => ({ ...row, now: named(row.now), next: named(row.next) }));
+	return { ...deck, settings, theme: recolored, both, segments: shown };
 }
 
 const note = v.strictObject({

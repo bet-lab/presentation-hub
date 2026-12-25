@@ -65,6 +65,13 @@ describe('때와 말', () => {
 		expect(title({ ...none, removed: ['a', 'b'], settings: ['theme', 'canvas'] })).toBe('「첫 장」 외 1개 뺌 · 테마·화면 비율 바꿈');
 	});
 
+	it('버전을 바꾼 구간은 고친 것과 가르고, 보이는 모습이 그대로면 목록만 바뀌었다고 적는다', () => {
+		const titled = (takes: DeckDifference['takes']) =>
+			versionTitle(version(1, { difference: { ...none, changed: ['a', 'b', 'c'], ...(takes && { takes }) } }), (id) => ({ a: '첫 장', b: '둘째 장' })[id]);
+		expect(titled(undefined)).toBe('「첫 장」 외 2개 고침');
+		expect(titled([{ id: 'a', look: true }, { id: 'b', look: false }])).toBe('구간 1개 고침 · 「첫 장」 버전 바꿈 · 「둘째 장」 버전 목록 바꿈');
+	});
+
 	it('달라진 것을 적을 수 없는 판은 종류를 적고 아랫줄에 되풀이하지 않는다', () => {
 		const saved = version(1, { kind: 'files', difference: none, count: 3, from: at('2026-12-24T01:08:00Z'), at: at('2026-12-24T01:20:00Z') });
 		const seoul = clockIn('Asia/Seoul');
@@ -104,6 +111,14 @@ describe('되돌리면 달라지는 것과 되돌릴 수 없는 까닭', () => {
 			.toBe('되돌리면 화면 비율·덱 전체 글자 설정이 바뀝니다.');
 	});
 
+	it('버전 목록만 달라진 구간은 모습이 바뀌는 구간과 가르고, 하나만 되돌릴 수 있다', () => {
+		const takes: SegmentJson['takes'] = [
+			{ id: 'old', name: '버전 1', scene: 'title', sceneVersion: 1, seed: 1, props: { title: '옛 글' }, beats: [] }, { id: 'new', name: '버전 2', use: true }
+		];
+		expect(look('a', { deck: deck([segment('a', { takes }), segment('b', { notes: '처음' }), segment('c')]) }))
+			.toEqual(['되돌리면 구간 1개가 바뀌고 1개의 버전 목록이 바뀝니다.', 'restoreDeck', 'restoreSegment']);
+	});
+
 	it('지금 판과 같으면 두 단추를 모두 끈다', () => {
 		expect(look('a', { deck: { ...now } })).toEqual(['지금 판과 내용이 같습니다.', undefined, undefined]);
 	});
@@ -132,6 +147,12 @@ describe('되돌리면 달라지는 것과 되돌릴 수 없는 까닭', () => {
 		const lost = segment('b', { scene: 'gone', props: {} });
 		expect(look('b', { deck: { ...now, segments: [segment('a'), lost, segment('c')] } }))
 			.toEqual(['되돌리면 구간 1개가 바뀝니다. 장면이 없는 구간 1개는 되돌려도 그려지지 않습니다.', 'restoreDeck', 'restoreSegment']);
+	});
+
+	it('옛 장면 코드에 묶인 장면이 아직 지어지지 않았으면 되돌린 뒤에 보인다고 알린다', () => {
+		const old = segment('b', { scene: 'title@' + oid(7) });
+		expect(look('b', { deck: { ...now, segments: [segment('a'), old, segment('c')] } })[0])
+			.toBe('되돌리면 구간 1개가 바뀝니다. 옛 장면 코드로 그리는 구간 1개는 되돌린 뒤에 보입니다.');
 	});
 
 	it.each<[string, Partial<DeckSaveState>, boolean, string]>([

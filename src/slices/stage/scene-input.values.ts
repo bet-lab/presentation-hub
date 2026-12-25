@@ -26,8 +26,8 @@ export class LoadSeq {
 	}
 }
 
-// 설계 6.3절의 장면 id. `--` 뒤는 변형이다
-export const SCENE_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*(?:--[a-z0-9]+(?:-[a-z0-9]+)*)?$/;
+// 설계 6.3절의 장면 id. `--` 뒤는 변형이고 `@` 뒤는 장면 코드가 있던 커밋이다
+export const SCENE_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*(?:--[a-z0-9]+(?:-[a-z0-9]+)*)?(?:@[0-9a-f]{40})?$/;
 
 export class SceneName {
 	declare private readonly nominal: void;

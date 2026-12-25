@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
 	applyEdit, formatDeck, type DeckJson, type EditJson, type SceneMetaListJson, type SegmentJson
 } from './index.ts';
+import { lookOf } from './takes.client.ts';
 
 const scenes: SceneMetaListJson = { scenes: ['title', 'other'].map((id) => ({
 	id, version: 1, name: id, kind: 'continuous', fields: { title: { kind: 'text', label: '제목', description: null } },
@@ -80,6 +81,27 @@ describe('구간 하나를 지난 판으로', () => {
 		expect(one(now, then, 'b').segments[1]).toStrictEqual(segment('b'));
 		const fitted = segment('a', { canvas: { ...high, fit: 'redraw' } });
 		expect(one(now, deck([fitted]), 'a').segments[0]).toStrictEqual(fitted);
+	});
+});
+
+describe('버전이 있는 구간을 지난 판으로', () => {
+	const kept = (id: string, change: Partial<SegmentJson> = {}) => ({ id, name: id, ...lookOf(segment('b', { props: { title: id }, ...change })) });
+	const takes = (...rows: ReturnType<typeof kept>[]): SegmentJson['takes'] => [...rows, { id: 'used', name: '쓰는 것', use: true }];
+
+	it('그 판에 있던 버전까지 그대로 돌아오고 그 뒤에 만든 버전은 그 판의 것으로 바뀐다', () => {
+		const old = segment('b', { takes: takes(kept('첫째')) });
+		const then = deck([segment('a'), old]);
+		const now = deck([segment('a'), segment('b', { notes: '새', takes: takes(kept('첫째'), kept('둘째')) })]);
+		expect(one(now, then, 'b').segments[1]).toStrictEqual(old);
+	});
+
+	it('그 판의 덱 비율이 지금과 다르면 남겨 둔 버전에도 저마다 만든 비율을 적는다', () => {
+		const high = { w: 1280, h: 800 } as const;
+		const wide = { w: 1280, h: 720 } as const;
+		const then = deck([segment('b', { takes: takes(kept('높게'), kept('넓게', { canvas: wide }), kept('다시', { canvas: { ...high, fit: 'redraw' } })) })], { canvas: high });
+		const [back] = one(deck([segment('b')]), then, 'b').segments;
+		expect(back.canvas).toStrictEqual(high);
+		expect(back.takes).toStrictEqual(takes(kept('높게', { canvas: high }), kept('넓게'), kept('다시', { canvas: { ...high, fit: 'redraw' } })));
 	});
 });
 

@@ -8,6 +8,7 @@ import type { EditorActions, EditorCommand, EditorProps } from './editor.client.
 import { bindEditorKeys } from './editor-keys.client.ts';
 import { createEditorSession, type EditorSnapshot } from './editor-session.client.ts';
 import type { DeckJson } from './format.wire.ts';
+import { shelf } from './picture-shelf.svelte.ts';
 import { openPresent } from './present-link.client.ts';
 import { chooseAll } from './segment-list.client.ts';
 
@@ -19,14 +20,16 @@ type Controls = {
 	addBeat(): void;
 	/** 보던 지난 판에서 지금 판으로 돌아간다 */
 	leave(): void;
+	/** 되돌리거나 다시 실행했다 */
+	stepped?(): void;
 };
 
-/** 붙여 넣기 전의 매체 확인이 0.4초를 넘길 때만 진행을 알린다. */
-function checking() {
-	const timer = setTimeout(() => showWorking('deck-paste', '그림을 확인하는 중입니다.'), 400);
+/** 서버에 묻는 일이 0.4초를 넘길 때만 진행을 알린다. */
+function checking(id: string, text: string) {
+	const timer = setTimeout(() => showWorking(id, text), 400);
 	return () => {
 		clearTimeout(timer);
-		hideResult('deck-paste');
+		hideResult(id);
 	};
 }
 
@@ -93,6 +96,14 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 		notify: (message) => { notice = message; },
 		lost: (label, text) => { lost = [...lost, { label, text }]; },
 		kept: () => hideResult('deck-restore'),
+		async reread() {
+			const done = checking('take-commit', '장면이 커밋됐는지 확인하는 중입니다.');
+			try {
+				await read().reread?.();
+			} finally {
+				done();
+			}
+		},
 		focus: controls.focus,
 		publish(state) {
 			if (disposed) return;
@@ -112,6 +123,7 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 		if (name !== 'save' && controls.locked()) return;
 		if (name === 'undo' || name === 'redo') {
 			session.step(name, !!document.activeElement?.closest('[data-editor-list]'));
+			controls.stepped?.();
 		} else if (name === 'save') {
 			if (snapshot.save.error || !snapshot.save.writable) void session.saving.retry();
 			else void session.saving.flush();
@@ -157,7 +169,7 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 		const root = controls.root();
 		if (!root) return;
 		return bindEditorKeys(
-			root, session, run, controls.locked, checking,
+			root, session, run, controls.locked, () => checking('deck-paste', '그림을 확인하는 중입니다.'),
 			(result) => showClipped(session.actions, result), (ids, canvas) => showReshaped(session.actions, ids, canvas), controls.leave
 		);
 	});
@@ -186,8 +198,10 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 				input = sources();
 			}
 			session.update({ ...input, library, asset });
-			if (reconnect) void session.saving.retry();
-			else if (refresh && !changed) void session.saving.refresh();
+			if (reconnect) {
+				void session.saving.retry();
+				shelf.retry();
+			} else if (refresh && !changed) void session.saving.refresh();
 		});
 	});
 

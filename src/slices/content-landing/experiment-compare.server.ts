@@ -1,7 +1,7 @@
 /** 라이브와, 실험을 합친 결과를 견준다. 객체만 읽으므로 쓰기 차례 밖에서 돌아도 되고, 저장과 겹쳐도 같은 답이 나온다. */
 import { readBlobs, sizedBlobs } from '../../platform/git-blobs.server.ts';
 import { gitBytes, gitText } from '../../platform/git.server.ts';
-import { deckChange, mismatched, type DeckChange } from './experiment-changes.wire.ts';
+import { deckChange, mismatched, sourceScene, type DeckChange } from './experiment-changes.wire.ts';
 import { mergeCommits } from './land-merge.server.ts';
 import type { ReviewDeck, ReviewPorts } from './ports.ts';
 import { decode } from './write-request.server.ts';
@@ -29,7 +29,7 @@ const regular = (file: File | null) => file && (file.mode === '100644' || file.m
 /** 이름은 견주고 보이기만 하고 파일을 여는 데 쓰지 않는다. UTF-8이 아닌 이름이 있어도 멈추지 않는다. */
 const lines = (output: Buffer) => new TextDecoder('utf-8', { ignoreBOM: true }).decode(output).split('\0').slice(0, -1);
 
-async function changesOf(root: string, from: string, to: string): Promise<Map<string, Change>> {
+export async function changesOf(root: string, from: string, to: string): Promise<Map<string, Change>> {
 	const output = lines(await gitBytes(root, ['diff-tree', '-r', '--raw', '--no-abbrev', '--no-renames', '-z', from, to]));
 	const changes = new Map<string, Change>();
 	for (let i = 0; i < output.length; i += 2) {
@@ -41,7 +41,7 @@ async function changesOf(root: string, from: string, to: string): Promise<Map<st
 }
 
 /** 장면이나 테마가 바뀌면 덱 파일이 그대로인 덱에도 닿는다. */
-async function deckFiles(root: string, commit: string, only: string[]): Promise<Map<string, File>> {
+export async function deckFiles(root: string, commit: string, only: string[]): Promise<Map<string, File>> {
 	const files = new Map<string, File>();
 	for (const line of lines(await gitBytes(root, ['ls-tree', '-r', '-z', '--full-tree', commit, '--', ...only]))) {
 		const tab = line.indexOf('\t');
@@ -65,15 +65,20 @@ async function related(root: string, { live, head }: Commits) {
 /** 이력이 이어지지 않으면 빈 트리의 이름이다. */
 export const ancestorOf = async (root: string, commits: Commits) => (await related(root, commits)).base;
 
-/** 같은 원문은 한 번만 읽고 푼다. 읽을 수 없는 덱 하나가 다른 덱을 막지 않는다. */
-async function openDecks(root: string, files: readonly (File | null)[], ports: Pick<ReviewPorts, 'deck'>) {
+/** 덱 파일의 글. 같은 원문은 한 번만 읽는다. 일반 파일이 아니거나 너무 크거나 UTF-8이 아니면 null이다. */
+export async function deckTexts(root: string, files: readonly (File | null)[]): Promise<(file: File | null) => string | null> {
 	const names = [...new Set(files.flatMap((file) => regular(file)?.oid ?? []))];
 	const texts = new Map<string, string | null>();
 	const small = (await sizedBlobs(root, names)).filter(({ size }) => size <= DECK_LIMIT);
 	for await (const batch of readBlobs(root, small)) {
 		for (const [{ oid }, bytes] of batch) texts.set(oid, decode(bytes));
 	}
-	const text = (file: File | null) => regular(file) && file ? texts.get(file.oid) ?? null : null;
+	return (file) => regular(file) && file ? texts.get(file.oid) ?? null : null;
+}
+
+/** 같은 원문은 한 번만 푼다. 읽을 수 없는 덱 하나가 다른 덱을 막지 않는다. */
+async function openDecks(root: string, files: readonly (File | null)[], ports: Pick<ReviewPorts, 'deck'>) {
+	const text = await deckTexts(root, files);
 	const decks = new Map<string, ReviewDeck | null>();
 	const deck = (file: File | null, id: string): ReviewDeck | null => {
 		const source = text(file);
@@ -107,10 +112,10 @@ const themeOf = (path: string) => /^themes\/([^/]+)\//.exec(path)?.slice(1) ?? [
 /** 구간의 그림을 정하는 파일이다. */
 const drawn = (path: string) => !!deckId(path) || /^(?:scenes|themes)\//.test(path);
 
-/** 반영과 같은 방법으로 합쳐 보고, 그 커밋에서 바뀐 파일을 읽는다. 합칠 수 없으면 충돌한 파일의 이름이다. */
+/** 줄로 합쳐 보고, 그 커밋에서 바뀐 파일과 반영이 어긋났다고 거절할 덱을 읽는다. 합칠 수 없으면 충돌한 파일의 이름이다. */
 async function tryMerge(root: string, base: string, { live, head }: Commits) {
-	const merged = await mergeCommits({ root, ours: live, theirs: head });
-	if (merged.commit !== null) return changesOf(root, base, merged.commit);
+	const merged = await mergeCommits({ root, ours: live, theirs: head, decks: 'lines' });
+	if (merged.commit !== null) return { changes: await changesOf(root, base, merged.commit), strays: merged.strays ?? [] };
 	return merged.problem === 'merge' ? merged.paths : [];
 }
 
@@ -133,7 +138,8 @@ export async function compareCommits(
 		changesOf(root, base, commits.head), changesOf(root, base, commits.live), trial && forked ? tryMerge(root, base, commits) : null
 	]);
 	const failed = Array.isArray(tried);
-	const merged = failed ? null : tried ?? (base === commits.live ? ours : base === commits.head ? theirs : null);
+	const merged = failed ? null : tried?.changes ?? (base === commits.live ? ours : base === commits.head ? theirs : null);
+	const judged = new Map(failed ? [] : tried?.strays.map(({ path, segments }) => [path, segments]));
 	const split = differing(ours, theirs);
 	/** 합치면 라이브에서 달라지는 경로와 실험에서 달라지는 경로다. */
 	const [changed, lacking] = merged
@@ -142,7 +148,10 @@ export async function compareCommits(
 	const both = new Set(lacking);
 	const mixed = new Set(merged ? changed.filter((path) => both.has(path)) : []);
 	// 이름을 바꾼 파일에는 Git이 다른 쪽의 변경을 이어 붙인다. 한쪽만 바꾼 파일인데 합치면 어느 쪽과도 다르다.
-	const broken = new Set(failed ? tried : [...mixed].filter((path) => drawn(path) && !(ours.has(path) && theirs.has(path))));
+	const broken = new Set(failed ? tried : [
+		...[...mixed].filter((path) => drawn(path) && !(ours.has(path) && theirs.has(path))),
+		...[...judged].flatMap(([path, segments]) => segments.length ? [] : [path])
+	]);
 
 	const sources = [...new Set([...changed, ...lacking])].filter((path) => path.startsWith('scenes/'));
 	const owners = await use(sources);
@@ -179,13 +188,14 @@ export async function compareCommits(
 			if (known && made && deckChange({ ...deck, next: made }, touched, ports.difference)) broken.add(path);
 			else if (!changed.includes(path)) continue;
 		}
-		const stray = known && !unreadable ? mismatched(deck, made) : new Set<string>();
+		// 쓰지 않는 버전만 엇갈린 구간은 보이는 모습이 라이브 그대로라 mismatched가 고르지 않는다. 반영이 거절할 것이므로 함께 막는다.
+		const stray = known && !unreadable ? mismatched(deck, made).union(new Set(judged.get(path))) : new Set<string>();
 		const found = deckChange(deck, touched, ports.difference, stray);
 		if (!found) continue;
 		decks.push(found);
 		for (const { id, now, next } of found.segments) {
 			const drawn = known && !stray.has(id) ? made?.segments.filter((segment) => segment.id === id) : [now, next].flatMap((side) => side?.segment ?? []);
-			for (const { scene } of drawn ?? []) reached.scenes.add(scene);
+			for (const { scene } of drawn ?? []) reached.scenes.add(sourceScene(scene));
 		}
 		const style = known ? made : next;
 		if (style) reached.themes.add(style.theme);

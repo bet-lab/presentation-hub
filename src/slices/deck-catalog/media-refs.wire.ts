@@ -1,4 +1,5 @@
-// 덱 파일의 글에서 구간마다 props 가 가리키는 매체(media:<sha256>)를 모은다. 덱을 검사하지 않고 JSON 으로만 읽는다:
+// 덱 파일의 글에서 구간마다 props 가 가리키는 매체(media:<sha256>)를 모은다. 쓰지 않는 버전(takes)의 props 도 본다: 나중에 그
+// 버전으로 바꿀 때 매체가 있어야 하므로, 검사하고 옮기고 남길 매체에 함께 든다. 덱을 검사하지 않고 JSON 으로만 읽는다:
 // 장면의 칸 선언과 견주지 않으므로 세대 없이도 돌고, 검사에 걸리는 덱이 가리키는 매체도 나온다. 매체 참조 꼴인 글이면
 // 어느 칸에 있든(목록 안, 객체 안) 가리키는 것으로 센다.
 
@@ -29,6 +30,10 @@ export const mediaHashesIn = (value: unknown): string[] => {
 	return [...found];
 };
 
+/** 그 구간의 모든 버전의 props. 쓰는 버전의 것은 구간에 적혀 있어 맨 앞이다 */
+const propsOf = (segment: Record<string, unknown>): unknown[] =>
+	[segment, ...(Array.isArray(segment.takes) ? segment.takes : [])].map((look: unknown) => (isObject(look) ? look.props : undefined));
+
 /** 덱(JSON 으로 읽은 값)이 가리키는 매체. 구간 차례다. 구간 목록이나 props 가 없는 덱은 가리키는 것이 없다 */
 const refsOfDeck = (deck: unknown): DeckMediaRefJson[] => {
 	const segments = isObject(deck) && Array.isArray(deck.segments) ? deck.segments : [];
@@ -36,7 +41,7 @@ const refsOfDeck = (deck: unknown): DeckMediaRefJson[] => {
 	for (const segment of segments) {
 		if (!isObject(segment)) continue;
 		const id = typeof segment.id === 'string' ? segment.id : null;
-		for (const sha256 of mediaHashesIn(segment.props)) refs.push({ segment: id, sha256 });
+		for (const sha256 of mediaHashesIn(propsOf(segment))) refs.push({ segment: id, sha256 });
 	}
 	return refs;
 };
