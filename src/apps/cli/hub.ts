@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { hubRootFrom } from '../../platform/settings.server.ts';
 import { THEME_CONTRACT, THEME_FONT_FAMILY_NAMES } from '../../scene-kit/core.ts';
 import { hubMain } from '../../slices/content-landing/index.server.ts';
-import { formatDeck, segmentTitle } from '../../slices/deck-editing/index.server.ts';
+import { editSegments, formatDeck, passSegments, segmentTitle } from '../../slices/deck-editing/index.server.ts';
 import { ENCODING, prepareExperimentMedia } from '../../slices/media/index.server.ts';
 import { readRequest, requestPath } from '../../slices/requests/index.server.ts';
 import { readCheckout } from '../../slices/workspaces/index.server.ts';
@@ -34,5 +34,6 @@ process.exitCode = await hubMain(process.argv.slice(2), process.env, process.cwd
 		expandDeck,
 		segmentTitle,
 		drawStops: drawDeckStops
-	})
+	}),
+	segments: { editSegments, passSegments }
 });
