@@ -41,6 +41,8 @@ export type ChangesJson = {
 	base: string;
 	tag: string;
 	owner: 'hub' | 'files';
+	/** 멈춘 그림을 그릴 라이브와 실험의 세대다. 커밋이 그대로여도 장면이 새로 빌드되면 달라지고, 열지 못한 쪽은 비어 있다. */
+	built: { now: string; next: string };
 	blocks: ChangeBlock[];
 	decks: DeckChange[];
 	outside: string[];
@@ -64,7 +66,7 @@ export const blockMessages = {
 		files: '실험의 마지막 빌드가 실패했습니다. hub status로 오류를 확인하고 고친 뒤 hub save를 실행하세요.',
 		hub: '실험의 마지막 빌드가 실패했습니다. 실험 관리에서 「파일 편집자에게 인계」를 눌러 장면이나 테마를 고치게 하세요.'
 	},
-	unopened: '실험의 장면을 열지 못해 어느 구간이 바뀌는지 확인하지 못했습니다. 잠시 뒤 다시 확인하세요.',
+	unopened: '실험의 장면을 아직 읽지 못해 어느 구간이 바뀌는지 확인하지 못했습니다. 잠시 뒤 다시 확인하세요.',
 	both: {
 		files: '작업 사본에서 hub catchup으로 라이브를 받아 어느 쪽을 쓸지 정하세요.',
 		hub: '실험 관리에서 「라이브 따라잡기」를 눌러 어느 쪽을 쓸지 정하세요.'

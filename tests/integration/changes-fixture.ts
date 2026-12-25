@@ -39,7 +39,12 @@ export async function openChanges(
 	const other = { ...book, id: 'article', segments: [segment('z', '글', { scene: 'quote' })] };
 	await commitLive({ [path]: format(first), 'decks/article/deck.json': format(other), ...files });
 
-	const build = { failed: false, broken: false, settled: true, uses: {} as Record<string, string[]>, asked: [] as string[][] };
+	const build = {
+		failed: false, broken: false, settled: true, built: { now: 'gen-live', next: 'gen-paper' },
+		uses: {} as Record<string, string[]>, asked: [] as string[][]
+	};
+	/** 커밋을 읽는 화면에 알린 실험의 이름이다. */
+	const saves: string[] = [];
 	const checked: string[] = [];
 	const validated: string[] = [];
 	const notices: { deck: string | null; id: string }[] = [];
@@ -52,7 +57,7 @@ export async function openChanges(
 			return true;
 		},
 		library: { ...libraryApi, eventRevision: () => '', workspaceEventRevision: () => undefined, changed() {}, workspaceChanged() {} },
-		decks: { ...deckSaveApi(metas, metas), workspaceChanged() {}, workspaceSaved() {} },
+		decks: { ...deckSaveApi(metas, metas), workspaceChanged() {}, workspaceSaved: (name) => { saves.push(name); } },
 		requests: {
 			...requestApi(HUB), changed() {}, workspaceListChanged() {}, workspaceChanged: (_, target) => { notices.push(target); }
 		},
@@ -61,7 +66,7 @@ export async function openChanges(
 			build: async (_, paths) => {
 				build.asked.push([...paths]);
 				if (build.broken) throw new Error('세대를 열지 못했습니다.');
-				return { failed: build.failed, settled: build.settled, scenes: paths.map((path) => build.uses[path] ?? null) };
+				return { failed: build.failed, settled: build.settled, built: build.built, scenes: paths.map((path) => build.uses[path] ?? null) };
 			}
 		},
 		experiments: {
@@ -139,7 +144,7 @@ export async function openChanges(
 		return Promise.all(names.map(async (file) => JSON.parse(await readFile(join(folder, file), 'utf8'))));
 	};
 	return {
-		root, work, git, trial, dir, build, checked, validated, notices, landing,
+		root, work, git, trial, dir, build, saves, checked, validated, notices, landing,
 		put, commitLive, command, edit, changes, post, back, tip, requests
 	};
 }

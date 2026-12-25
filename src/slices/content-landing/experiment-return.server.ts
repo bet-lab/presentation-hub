@@ -98,7 +98,8 @@ async function returnNotes(tree: ManagedExperiment, live: string, notes: readonl
 	if (problem) return problem === 'journal' || head !== site.head ? unknown()
 		: kept('저장하는 사이에 작업 사본이 바뀌었습니다. 다시 보내세요.');
 	for (const target of written) ports.requests.workspaceChanged(tree.name, target);
-	return Response.json({ commit: head, requests: written.map(({ id }) => id) }, { status: 201, headers: responseHeaders() });
+	// 함께 저장한 편집이 있으면 parent는 화면이 본 커밋이 아니다.
+	return Response.json({ commit: head, parent: site.head, requests: written.map(({ id }) => id) }, { status: 201, headers: responseHeaders() });
 }
 
 export function createExperimentReturn(o: Service) {

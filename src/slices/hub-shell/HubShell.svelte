@@ -11,7 +11,7 @@
 	import * as SidebarPart from '$hub-ui/ui/sidebar/index.ts';
 	import CommandPalette from './CommandPalette.svelte';
 	import Header from './Header.svelte';
-	import { pageAt } from './pages.values.ts';
+	import { pageAt, titleAt } from './pages.values.ts';
 	import ShortcutTable from './ShortcutTable.svelte';
 	import ShellKeys from './ShellKeys.svelte';
 	import { EDIT_SHORTCUTS, ModifierKeyLabel, shortcutsOf } from './shortcuts.values.ts';
@@ -84,7 +84,7 @@
 	<ShellKeys {current} bind:paletteOpen bind:tableOpen />
 	<Sidebar {current} {workspace} {modifier} bind:width bind:resizing onfind={() => (paletteOpen = true)} />
 	<SidebarPart.Inset bind:ref={main} tabindex={-1} class="min-w-0">
-		<Header title={editor.active ? '덱 편집' : current?.label ?? ''} {workspace} themeErrors={summary.current?.themeErrors ?? []} {reviewAction} onreview={() => void review?.openFromSync()} onfallback={() => main?.focus()} />
+		<Header title={editor.active ? '덱 편집' : titleAt(page.route.id)} {workspace} themeErrors={summary.current?.themeErrors ?? []} {reviewAction} onreview={() => void review?.openFromSync()} onfallback={() => main?.focus()} />
 		{#if workspace === null}
 			<WriteReview bind:this={review} bind:reviewAction focusMain={() => main?.focus()} />
 		{/if}

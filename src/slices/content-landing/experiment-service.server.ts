@@ -121,7 +121,7 @@ export function createExperimentService(
 		return block;
 	}
 
-	/** 파일 편집자의 저장은 미완성 자료도 보존한다. 목록이 읽을 파일이 바뀌면 해당 실험에만 알린다. */
+	/** 파일 편집자의 저장은 미완성 자료도 보존한다. 목록이 읽을 파일이 바뀌면 해당 실험에만 알리고, 새 커밋은 무엇이 바뀌었든 알린다. */
 	async function save(tree: ManagedExperiment, before: string) {
 		const saved = await saveExperiment(tree, before);
 		if (!saved.problem) {
@@ -131,7 +131,7 @@ export function createExperimentService(
 				notifyRequests(requests, saved.paths, tree.name);
 				if (saved.paths.some((path) => /^library\/(?!(?:requests|inbox)\/)/.test(path) ||
 					/^themes\/[^/]+\/theme\.json$/.test(path))) library?.workspaceChanged(tree.name);
-				if (saved.paths.some((path) => /^decks\/[^/]+\/deck\.json$/.test(path))) decks?.workspaceSaved(tree.name);
+				decks?.workspaceSaved(tree.name);
 			}
 		}
 		return saved;
@@ -379,13 +379,15 @@ export function createExperimentService(
 	async function media(live: WriterCheckout, command: MediaCommand) {
 		if (dropPending(live, command.branch)) throw new Error(dropping);
 		if (!ports.verifyMediaAdd) throw new Error('매체 검증을 사용할 수 없습니다.');
-		return runExperimentMedia(live, command, {
+		const done = await runExperimentMedia(live, command, {
 			byName: owner.byName, pause, track, verifyMediaAdd: ports.verifyMediaAdd,
 			recover: async (tree) => {
 				if (mediaPending(tree) && catchupActive(tree)) throw new Error(unfinished(tree));
 				return recover(tree);
 			}
 		});
+		if (done.state === 'media-saved') decks?.workspaceSaved(command.branch);
+		return done;
 	}
 
 	/** 같은 충돌을 다시 만나도 기존 실험의 편집 주체와 감시 상태를 보존한다. */

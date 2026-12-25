@@ -87,6 +87,7 @@ hub deck segment cp forum method result --to seminar --after opening
 2. Run `hub check` in a managed experiment or `./.hub/check` in a manually linked worktree for scene builds, themes, preview rendering, types and referenced media. `hub check` also lists up to five problems for each deck it cannot open. `./.hub/check` scans decks for media only. If the manual links are missing, run `pnpm content:link <content>` from the built hub checkout or ask its operator to restore them.
 3. Open `/decks/` for live content or `/w/<worktree>/decks` for a workspace. The live list follows watched deck changes. Reload the workspace list after editing its `deck.json`. Opening a deck reports the same structure and prop errors as `hub deck check`.
 4. Open `/decks/<id>/present` under the same prefix. Check the intended theme, every arrival, beat, transition, source and media item. Seek backward and reload to compare reference frames. Report which checks ran and any remaining warnings or unavailable assets.
+5. In a managed experiment, run `hub save`, then `hub deck check <id>`, and give the person `/w/<name>/changes`. It puts each segment that landing would change beside the live one. Wait until they land it there or send notes back, unless they have already told you to finish without asking. Follow step 6 of “Work in a managed experiment” in `presentation-hub-landing-content`.
 
 ## Example with a split scene
 

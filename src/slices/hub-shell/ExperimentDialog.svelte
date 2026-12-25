@@ -250,6 +250,9 @@
 						<p class="text-xs break-keep text-muted-foreground">해결을 마칠 때까지 자동 저장과 빌드가 멈춥니다. 각 항목에서 남길 내용을 고르세요.</p>
 					</div>
 				{/if}
+				{#if !manage.parent}
+					<Button variant="outline" class="h-10" href={resolve('/(hub)/w/[name]/changes', { name: work })} data-sveltekit-preload-data={false} onclick={onclose}>바뀐 구간 보기</Button>
+				{/if}
 				{#if manage.owner === 'files'}
 					<p class="text-sm break-keep">파일 편집자가 작업 중입니다. 허브에서는 읽기 전용입니다.</p>
 					<Button class="h-10" disabled={locked || manage.dirty} onclick={() => confirm('take')}>허브로 인수</Button>
