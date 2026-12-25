@@ -20,13 +20,15 @@
 	import SlidePicture from './SlidePicture.svelte';
 	import { shotOf } from './take-view.client.ts';
 
-	let { view, actions, row, excerpt, small, instruction, moving, placement, onkey, chosen, pick, menu, menuOpen }: EditorPart & {
+	let { view, actions, row, excerpt, small, instruction, moving, stop, placement, onkey, chosen, pick, menu, menuOpen }: EditorPart & {
 		row: Row;
 		/** 제목 밖에서 찾았으면 맞은 자리의 글 */
 		excerpt: Excerpt | null;
 		/** 작은 그림 옆에 제목을 놓고, 단계 번호는 지금 구간만 펼친다 */
 		small: boolean;
 		instruction: string; moving: boolean;
+		/** Tab이 멈추는 줄. 다른 줄과 이 줄의 전환·단계 단추에는 방향키로 간다 */
+		stop: boolean;
 		placement: 'before' | 'after' | null; onkey(event: KeyboardEvent, row: Row): void;
 		chosen: boolean;
 		pick(event: MouseEvent, row: Row, beat?: number): void;
@@ -86,28 +88,28 @@
 <li data-segment-index={row.index} data-drop={placement} class:moving>
 	{#if entry.warning}
 		<button type="button" class="entrance flex w-full items-center gap-2 px-2 text-left text-2xs text-warning hover:bg-accent"
-			data-entry={row.id} data-warning={row.id} aria-label={entry.title + ', ' + row.title} aria-pressed={entering}
-			title={entry.warning} onclick={enter}>
+			tabindex="-1" data-entry={row.id} data-warning={row.id} aria-label={entry.title + ', ' + row.title} aria-pressed={entering}
+			title={entry.warning} onclick={enter} onkeydown={(event) => onkey(event, row)}>
 			<TriangleAlert size={14} aria-hidden="true" />
 			<span class="truncate">{entry.title}</span>
 		</button>
 	{/if}
 	<!-- svelte-ignore a11y_no_static_element_interactions (같은 명령이 ⋯ 단추와 단축키에도 있다) -->
 	<div class="segment border-b" class:small class:chosen class:current={selected} class:found={excerpt} data-group={row.id}
-		oncontextmenu={(event) => { event.preventDefault(); menu({ x: event.clientX, y: event.clientY }, row); }}>
+		onkeydown={(event) => onkey(event, row)} oncontextmenu={(event) => { event.preventDefault(); menu({ x: event.clientX, y: event.clientY }, row); }}>
 		<div class="relative">
 			{#if entry.visible && !entry.warning}
 				<button type="button" class="turn absolute grid place-items-center rounded-sm text-muted-foreground hover:bg-background hover:text-foreground"
-					data-entry={row.id} aria-label={entry.title + ', ' + row.title} aria-pressed={entering} title={entry.title} onclick={enter}>
+					tabindex="-1" data-entry={row.id} aria-label={entry.title + ', ' + row.title} aria-pressed={entering} title={entry.title} onclick={enter}>
 					<EntryIcon size={14} aria-hidden="true" />
 				</button>
 			{/if}
 			<h3>
 				<button type="button" class="card grid w-full text-left hover:bg-accent" class:cursor-grab={view.writable} data-segment-id={row.id}
-					tabindex="0" aria-current={selected ? 'true' : undefined} aria-pressed={chosen}
+					tabindex={stop ? 0 : -1} aria-current={selected ? 'true' : undefined} aria-pressed={chosen}
 					aria-describedby={marked && !small ? instruction + ' ' + uid : instruction}
 					title={row.title + ' · ' + row.scene} onclick={(event) => pick(event, row)}
-					onmousedown={keepSelection} onkeydown={(event) => onkey(event, row)} {@attach view.writable ? drag.attach : undefined}>
+					onmousedown={keepSelection} {@attach view.writable ? drag.attach : undefined}>
 					<span class="number text-2xs tabular-nums text-muted-foreground">{row.index + 1}</span>
 					<SlidePicture {shot} canvas={view.deck.canvas} />
 					<span class={['name font-medium', small ? 'line-clamp-2' : 'truncate']}>{row.title}</span>
@@ -122,9 +124,9 @@
 					{/if}
 				</button>
 			</h3>
-			<!-- 방향키로 지금 구간을 바꾸므로 Tab은 지금 구간의 메뉴에만 멈춘다 -->
+			<!-- Tab은 한 줄의 제목과 이 단추에만 멈춘다 -->
 			<button type="button" class="more absolute grid size-7 place-items-center rounded-md text-muted-foreground hover:bg-background hover:text-foreground"
-				tabindex={selected ? 0 : -1} aria-label={row.title + ' 메뉴'} aria-haspopup="menu" aria-expanded={menuOpen} title="구간 메뉴"
+				tabindex={stop ? 0 : -1} aria-label={row.title + ' 메뉴'} aria-haspopup="menu" aria-expanded={menuOpen} title="구간 메뉴"
 				onclick={(event) => menu(event.currentTarget, row)}><Ellipsis size={16} aria-hidden="true" /></button>
 		</div>
 		{#if stepped || failed || (marked && !small)}
@@ -133,7 +135,7 @@
 					<div class="flex min-w-0 flex-wrap" role="group" aria-label={row.title + ' 단계'} data-stop-grid={row.id}>
 						{#each points as progress, at (at)}
 							{@const name = (at ? '멈춤점 ' + at : '도착') + ', 진행도 ' + Math.round(progress * 100) + '%'}
-							<button type="button" class="point rounded-sm text-2xs tabular-nums" data-stop={row.first + at} aria-pressed={beat === at}
+							<button type="button" class="point rounded-sm text-2xs tabular-nums" tabindex="-1" data-stop={row.first + at} aria-pressed={beat === at}
 								aria-label={`${row.title}, 단계 ${at + 1}, ${name}`} title={name}
 								onmousedown={keepSelection} onclick={(event) => pick(event, row, at)}>{at + 1}</button>
 						{/each}
@@ -141,7 +143,7 @@
 				{/if}
 				<span class="marks ml-auto flex shrink-0 items-center gap-1 text-2xs">
 					{#if shot && failed}
-						<button type="button" class="again flex items-center gap-1 rounded-sm px-1 hover:bg-accent"
+						<button type="button" class="again flex items-center gap-1 rounded-sm px-1 hover:bg-accent" tabindex={stop ? 0 : -1}
 							aria-label={row.title + ' 그림 다시 시도'} title="그림 다시 시도" onclick={() => shelf.retry(shot.key)}>
 							<RotateCw size={12} aria-hidden="true" />다시
 						</button>

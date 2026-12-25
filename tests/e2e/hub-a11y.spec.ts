@@ -348,9 +348,12 @@ test('편집기와 애셋의 두 밝기에서 키보드로 연 대화창·메뉴
 				await page.keyboard.press('Escape');
 				await expect(settings).toBeFocused();
 
+				// Tab은 지금 구간에만 멈추고, 다른 구간에는 방향키로 간다
 				const segment = page.locator('[data-segment-id="rule-30"]');
-				await tabTo(page, segment, 40, true);
-				await page.keyboard.press('Enter');
+				await tabTo(page, page.locator('[data-segment-id="board-rules"]'), 40, true);
+				await page.keyboard.press('ArrowDown');
+				await page.keyboard.press('ArrowDown');
+				await expect(segment).toBeFocused();
 				await drawn(page, 'rule-30');
 				const choose = button(page, '애셋 선택');
 				await tabTo(page, choose);

@@ -6,7 +6,7 @@ import {
 	article, book, button, first, heading, missing, open, order, outline, roundTrip, saved, second, test
 } from './editor-list-fixture.ts';
 import { deckMenu, deckMenuItem, pressDeckMenu } from '../helpers/deck-menu.ts';
-import { loaded } from '../helpers/library-e2e.ts';
+import { loaded, tabTo } from '../helpers/library-e2e.ts';
 import { press } from '../helpers/pointer.ts';
 import { holdingRelay } from '../helpers/relay.ts';
 import type { DeckJson } from '../../src/slices/deck-editing/index.ts';
@@ -205,6 +205,17 @@ test.describe('구간이 많은 덱', () => {
 			await order(page, moved.toSpliced(at, 0, long.segments[8]));
 			await seen(page, 'n9');
 		}
+	});
+
+	test('편집기가 한 줄로 쌓인 넓은 창에서도 PageDown은 한 화면만 간다', async ({ page, site }) => {
+		await page.setViewportSize({ width: 700, height: 600 });
+		await open(page, site, long);
+		// 목록 상자가 화면보다 길어 상자의 높이로는 한 화면을 알 수 없다
+		expect(await page.locator('[data-list-scroll]').evaluate((list) => list.clientHeight - innerHeight)).toBeGreaterThan(0);
+		await heading(page, 'n1').focus();
+		await page.keyboard.press('PageDown');
+		await expect(heading(page, 'n1')).not.toHaveAttribute('aria-current', 'true');
+		await expect(heading(page, 'n14')).not.toHaveAttribute('aria-current', 'true');
 	});
 });
 
@@ -954,6 +965,82 @@ test('검색하는 동안 키보드로 옮기면 보이는 줄만 건너간다',
 	await order(page, [p, q, r, u]);
 	await search.fill('');
 	await order(page, [p, q, s, t, r, u]);
+});
+
+test.describe('키보드로 오가기', () => {
+	const walk: DeckJson = { ...outline, id: 'walk', segments: outline.segments.map((row) =>
+		row.id === 'r' ? { ...row, enter: { kind: 'fade' }, beats: [{ at: 0.5 }] } : row) };
+	test.use({ more: { decks: [walk] } });
+
+	test('Tab은 지금 구간의 줄에만 멈추고, 방향키로 단계와 전환, Home·End와 한 화면, 무대에서는 앞뒤 구간으로 간다', async ({ page, site }) => {
+		await open(page, site, walk);
+		const more = (id: string) => page.locator('[data-group="' + id + '"]').getByRole('button', { name: / 메뉴$/ });
+		const now = (id: string) => expect(heading(page, id)).toHaveAttribute('aria-current', 'true');
+		const search = page.getByRole('searchbox', { name: '구간 검색' });
+		await heading(page, 'r').click();
+		await search.focus();
+		await tabTo(page, heading(page, 'r'), 1);
+		await tabTo(page, more('r'), 1);
+		await tabTo(page, button(page, '장면 넣기'), 1);
+		await tabTo(page, heading(page, 'r'), 2, true);
+
+		const steps = page.locator('[data-stop-grid="r"]').getByRole('button');
+		const icon = page.locator('[data-entry="r"]');
+		await page.keyboard.press('ArrowRight');
+		await expect(steps.nth(1)).toHaveAttribute('aria-pressed', 'true');
+		await page.keyboard.press('ArrowRight');
+		await expect(steps.nth(1)).toHaveAttribute('aria-pressed', 'true');
+		await page.keyboard.press('ArrowLeft');
+		await page.keyboard.press('ArrowLeft');
+		await expect(icon).toHaveAttribute('aria-pressed', 'true');
+		await expect(heading(page, 'r')).toBeFocused();
+		// 누른 단계 단추에서도 방향키로 이어 간다
+		await steps.nth(1).click();
+		await page.keyboard.press('ArrowLeft');
+		await expect(steps.nth(0)).toHaveAttribute('aria-pressed', 'true');
+		await expect(heading(page, 'r')).toBeFocused();
+
+		await page.keyboard.press('End');
+		await now('u');
+		await page.keyboard.press('PageUp');
+		await expect(heading(page, 'u')).not.toHaveAttribute('aria-current', 'true');
+		await page.keyboard.press('Home');
+		await now('p');
+		await expect(heading(page, 'p')).toBeFocused();
+		await page.keyboard.press('Shift+End');
+		await chosen(page, ['p', 'q', 'r', 's', 't', 'u'], 'u');
+
+		const stage = page.locator('[data-editor-stage] [data-slot="covered-frame-cover"]');
+		await stage.focus();
+		await page.keyboard.press('PageUp');
+		await now('t');
+		await page.keyboard.press('PageDown');
+		await now('u');
+		await page.keyboard.press('PageDown');
+		await now('u');
+		await expect(stage).toBeFocused();
+		// 위의 단추를 누른 뒤에도, 어디에도 초점이 없을 때도 이어서 넘긴다
+		await button(page, '내용 접기').focus();
+		await page.keyboard.press('PageUp');
+		await now('t');
+		await expect(stage).toBeFocused();
+		await stage.blur();
+		await page.keyboard.press('PageDown');
+		await now('u');
+		await page.getByRole('textbox', { name: '제목', exact: true }).focus();
+		await page.keyboard.press('PageUp');
+		await now('u');
+		// 멈춤점의 손잡이에서는 받지 않아 옮기던 것이 남는다
+		await heading(page, 'r').click();
+		const knob = page.locator('[data-beat="1"]');
+		await knob.focus();
+		await page.keyboard.press('Space');
+		await page.keyboard.press('ArrowRight');
+		await page.keyboard.press('PageDown');
+		await now('r');
+		await expect(knob).toBeFocused();
+		await expect(page.getByText(/멈춤점 이동 중/)).not.toHaveCount(0);
+	});
 });
 
 test.describe('본문과 노트에서 찾기', () => {
