@@ -19,6 +19,8 @@ type Body = {
 const rows = ({ decks }: Body) =>
 	decks.flatMap(({ segments }) => segments.map(({ id, kind, causes, both }) => [id, kind, causes.join(), both]));
 const codes = ({ blocks }: Body) => blocks.map(({ code }) => code);
+/** 합치면서 저절로 남긴 버전을 뺀 덱의 글이다. 남기는 규칙은 land-takes.test.ts가 본다. */
+const shown = (text: string) => format(JSON.parse(text, (key, value) => (key === 'takes' ? undefined : value)));
 
 describe('비교', () => {
 	it('공통 조상에서 실험으로 바뀐 구간만 싣고, 라이브에서만 바뀐 구간과 양쪽에서 고친 구간을 가른다', async () => {
@@ -299,7 +301,7 @@ describe('승인', () => {
 		expect(codes(body)).toEqual([]);
 		expect(body.outside).toEqual([]);
 		expect((await post('land', body.tag)).status).toBe(200);
-		expect([await git('show', 'HEAD:' + path), await git('show', 'HEAD:' + code)]).toEqual([next, lined('1', '라이브')]);
+		expect([shown(await git('show', 'HEAD:' + path)), await git('show', 'HEAD:' + code)]).toEqual([next, lined('1', '라이브')]);
 	}, 60_000);
 
 	it('장면을 열지 못했거나 빌드가 깨졌으면 목록에서 막고, 목록을 본 뒤에 그렇게 돼도 같은 까닭으로 승인을 거절한다', async () => {
@@ -401,7 +403,7 @@ describe('승인', () => {
 		expect(body.blocks).toEqual([]);
 		expect(rows(body)).toEqual([['a', 'changed', 'props', false]]);
 		expect((await post('land', body.tag)).status).toBe(200);
-		expect(await git('show', 'HEAD:' + path)).toBe(titled('실험 2'));
+		expect(shown(await git('show', 'HEAD:' + path))).toBe(titled('실험 2'));
 	}, 60_000);
 
 	it('라이브와 공통 커밋이 없으면 따라잡으라고 하지 않고 새 실험으로 옮기라고 한다', async () => {
@@ -733,9 +735,12 @@ it('실제 허브의 세대로 장면 코드를 쓰는 구간을 가리고, 빌�
 	const seen = await changes();
 	const landed = await land(seen.tag);
 	expect(landed.status, hub.output()).toBe(200);
-	expect(await landed.json()).toEqual({ state: 'landed', commit: seen.head });
-	expect((await git('rev-parse', 'HEAD')).trim()).toBe(seen.head);
+	const { commit, ...result } = await landed.json();
+	expect(result).toEqual({ state: 'landed', kept: [{ deck: 'book', segments: ['one', 'two'] }] });
+	expect((await git('rev-list', '--parents', '-n', '1', 'HEAD')).trim().split(' ')).toEqual([commit, before, seen.head]);
 	expect(await changes()).toMatchObject({ owner: 'files', decks: [], outside: [], blocks: [] });
+	// 라이브의 덱에 버전이 더해졌다. 이어 고치기 전에 받는다.
+	await cli(work, 'catchup');
 
 	// 라이브의 셋째 장면이 실험이 고친 파일을 쓰기 시작했다. 라이브를 다시 짓기 전에는 셋째 구간을 모르므로 까닭을 바꿔 막는다.
 	await put(work, { 'scenes/shared/mark.ts': "export const mark = '◆ ';\n" });

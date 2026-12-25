@@ -34,6 +34,9 @@ const book = (value: string) => deckJson({
 	id: 'book', title: value, segments: [{ id: 'card', scene: 'sample-card', sceneVersion: 1, seed: 1, props: { title: value }, beats: [] }]
 });
 
+/** 반영이 저절로 남긴 버전을 뺀 덱의 글이다. */
+const shown = (text: string) => JSON.parse(text, (key, value) => (key === 'takes' ? undefined : value));
+
 async function commit(root: string) {
 	const git = gitIn(root);
 	await git('add', '-A');
@@ -344,18 +347,24 @@ it.each(['sha1', 'sha256'] as const)('%s 고정 뒤 실험이 이동해도 검�
 	await barrier.open();
 	const landed = await landing;
 	expect(landed.code, landed.output + hub.output()).toBe(0);
-	expect(landed.output).toContain(expected);
+	const now = await head();
+	expect(landed.output).toContain(now);
+	// 버전에는 40자 커밋만 적는다. sha256 저장소에서는 앞 모습을 남기지 않고 실험의 커밋으로 앞당긴다.
+	expect(landed.output).toContain(format === 'sha1' ? '앞 모습을 버전으로 남긴 슬라이드 · book: card' : '앞 모습을 버전으로 남기지 못한 덱 · book: ');
+	const parents = (await git('rev-list', '--parents', '-n', '1', 'HEAD')).trim().split(' ');
+	expect(parents).toEqual(format === 'sha1' ? [now, initial, expected] : [expected, initial]);
+	// 직접 만든 작업 사본은 허브가 맞추지 않고 할 일만 알린다.
+	expect(landed.output.includes('직접 만든 사본은 main 합치기')).toBe(format === 'sha1');
 	expect((await stale).status).toBe(412);
-	expect(await head()).toBe(expected);
 	expect((await git('rev-parse', branch)).trim()).toBe(late);
-	expect(await readFile(join(root, deck), 'utf8')).toBe(book('검사한 판'));
+	expect(shown(await readFile(join(root, deck), 'utf8'))).toEqual(JSON.parse(book('검사한 판')));
 	expect(await readFile(join(draft, deck), 'utf8')).toBe(book('늦은 변경'));
 	expect(await git('status', '--porcelain')).toBe('');
 	const after = await list(hub);
 	expect(after.generation).not.toBe(before.generation);
 	expect(after.revision).not.toBe(before.revision);
 	expect(after.decks.find((item) => item.id === 'book')?.title).toBe('검사한 판');
-	expect(await (await post(hub, { branch: 'direct' })).json()).toEqual({ state: 'unchanged', head: expected });
+	expect(await (await post(hub, { branch: 'direct' })).json()).toEqual({ state: 'unchanged', head: now });
 	expect(await barrier.starts()).toBe(builds + 1);
 	expect(events()).toEqual([...notices(before), ...notices(after)]);
 	await subscribe(hub, after);
@@ -389,7 +398,8 @@ it('저장을 검사하는 동안 들어온 직접 만든 브랜치는 저장 �
 	expect((await git('rev-parse', 'HEAD^2')).trim()).toBe(source);
 	expect(await git('show', 'HEAD^1:' + file)).toBe(title('저장'));
 	expect(await readFile(join(root, file), 'utf8')).toBe(title('저장'));
-	expect(await readFile(join(root, deck), 'utf8')).toBe(book('다른 파일'));
+	expect(shown(await readFile(join(root, deck), 'utf8'))).toEqual(JSON.parse(book('다른 파일')));
+	expect(result.output).toContain('이어 고치려면 먼저 그 작업 사본에 라이브를 받으세요');
 	expect(await git('status', '--porcelain')).toBe('');
 });
 
@@ -406,9 +416,12 @@ it.each(['다음 저장', '서버 재시작'])('인덱스를 맞추다가 끊긴
 	const interrupted = await post(hub, { branch });
 	expect(interrupted.status, hub.output()).toBe(503);
 	expect(await interrupted.json()).toMatchObject({ state: 'unknown', code: 'recovery-needed' });
-	expect(await head()).toBe(target);
+	// sha1 저장소의 반영은 앞 모습을 더한 새 커밋으로 옮긴다. 복구도 그 커밋으로 끝난다.
+	const moved = await head();
+	expect((await git('rev-list', '--parents', '-n', '1', 'HEAD')).trim().split(' ').slice(1))
+		.toEqual(when === '서버 재시작' ? [initial, target] : [initial]);
 	const record = await readFile(join(root, journal), 'utf8');
-	expect(JSON.parse(record)).toMatchObject({ from: initial, to: target });
+	expect(JSON.parse(record)).toMatchObject({ from: initial, to: moved });
 	expect(await (await fetch(hub.url + review)).json()).toMatchObject({ state: 'blocked' });
 	for (const path of [
 		'/decks.json', '/decks/book/present', '/decks/book/card', '/decks/book/capture', '/decks/book/presenter',
@@ -444,7 +457,8 @@ it.each(['다음 저장', '서버 재시작'])('인덱스를 맞추다가 끊긴
 		expect(events()).toEqual([...notices(first), ...notices(after)]);
 	}
 	expect((await list(hub)).decks.find((item) => item.id === 'book')?.title).toBe('재개한 판');
-	expect(await head()).toBe(target);
+	expect(await head()).toBe(moved);
+	expect((await readFile(join(root, deck), 'utf8')).includes('"takes"')).toBe(when === '서버 재시작');
 	expect(await git('status', '--porcelain')).toBe('');
 	await expect(stat(join(root, journal))).rejects.toMatchObject({ code: 'ENOENT' });
 	expect(await (await fetch(hub.url + review)).json()).toMatchObject({ state: 'clean' });

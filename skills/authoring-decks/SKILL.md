@@ -20,6 +20,7 @@ To delete a deck, remove its whole folder in the experiment and land that change
 - Import originals with `hub media add cover.png`. The import also saves pending edits. Put the returned `media:<sha256>` in the appropriate prop. To continue on another device, run `hub share` here, then `hub sync` and `hub shared` there. Confirm the name and commit before opening the experiment there with `hub try <name>`.
 - After editing a deck named `forum`, run `hub deck check forum` before `hub save` and fix what it lists. It reads the current files and writes nothing. Then run `hub check` and `hub shot forum 0`. Each saves first. Compare both commit IDs and inspect the PNG. Run `hub land` to validate the merge with live. Existing presentation windows keep their original version.
 - To duplicate, delete, move or copy segments, follow “Rearrange segments and restore versions” below. Do not cut and paste segment JSON by hand.
+- When someone asks for alternatives to a slide, follow “Offer versions of a slide” below instead of overwriting it.
 - For conflicts, follow “Resolve conflicts” in `presentation-hub-landing-content`. Previews may show the previous deck or return 503 until you finish. For removal, stop editing and review the pending paths and unlanded commits with `hub drop <name> --preview`. Deleting a shared branch needs separate confirmation. Use `hub restore` to list local archives. Follow “Archive and restore an experiment” in the same skill.
 
 In a worktree you manage yourself, use `./.hub/media-add <file>...` and `./.hub/check` at the root after linking it with `pnpm content:link <content>` from the hub. Commit your intended changes yourself. Only committed changes reach live.
@@ -74,13 +75,40 @@ hub deck segment cp forum method result --to seminar --after opening
 ```
 
 - The result matches the same action in the editor. New IDs are printed, so use them in the next command. Several segments keep their deck order. `mv` needs a place: `--first`, `--last` or `--after <segment id>`. `cp` without one adds to the end. Segments moved to another deck with `mv --to` also get new IDs, and open requests stay with the original deck.
-- A segment can hold several versions of itself in `takes`. The one in use sits in the segment's own fields, and its entry in `takes` has `"use": true` and no content. Edit the segment's own fields and leave the other entries as they are. Presentations and exports show only the version in use. `dup`, `cp` and `mv --to` carry only that version. When `rm` or `mv --to` deletes unused versions with a segment, the output says how many. Use `hub deck restore` to get them back.
+- `dup`, `cp` and `mv --to` carry only the [version in use](#offer-versions-of-a-slide). When `rm` or `mv --to` deletes unused versions with a segment, the output says how many. Use `hub deck restore` to get them back.
 - When the decks differ in shape, segments keep the shape they were made in. Add `--fit redraw` to redraw them for the receiving deck.
 - The command refuses a deck that already has errors. Run `hub deck check <id>` and fix them. If it names a missing scene you have just written, run `hub save` first. If the work copy was saved in the meantime, run the same command again.
 - A deck can be saved only up to 512 KiB. A command that would grow it past that writes nothing, so remove segments or split the deck.
 - A move to another deck writes the receiving deck first. If the second write fails, it takes the segments back out of the receiving deck. Run the same command again. If it cannot take them back, it says that the segments are in both decks and prints two `hub deck segment rm` commands. Do not repeat the move. Compare the segments and run one of the two.
 
 `hub deck history forum` lists versions of the deck, newest first, with the segments each one changed. `hub deck history` alone lists decks deleted from live. `hub deck restore forum <commit>` puts one back. For a deck that exists it changes only `deck.json`. For a deleted deck it restores the whole folder, and the commit that deleted it works too. Unsaved edits to that `deck.json` are replaced, so run `hub save` first if you may want them. If the commit is only in live, run `hub catchup` first. Then run `hub deck check forum` and land the change.
+
+## Offer versions of a slide
+
+A segment can hold several versions of itself in `takes`. The one in use sits in the segment's own fields, and its entry in `takes` has `"use": true` and no content. Edit only the segment's own fields and change `takes` with `hub deck take`. Presentations and exports show only the version in use. A person swaps versions in the browser editor.
+
+When the request is for alternatives, keep the current version and add yours beside it.
+
+```sh
+hub deck take ls forum opening
+hub deck take keep forum opening --name "Large number" --why "One figure instead of three"
+hub deck check forum
+hub deck take use forum opening "버전 1"
+```
+
+1. Run `ls` and note the version in use. A segment without versions has none listed, and its current look becomes `버전 1` on the first `keep`.
+2. Run `keep` once per alternative, then edit the segment's own fields. `keep` and `add` accept several segment IDs and write the deck once, which is much faster than one command per slide. If one segment cannot be done, nothing is written and each reason is printed. `--name` and `--why` then apply to every slide. The name and note belong to the new version. Each `keep` starts from the look in use, so run `use` first if the next alternative should start from the original.
+3. If an alternative needs a different picture, run `hub scenes copy <scene> <scene>--<variant>`, set the segment's `scene` to the new ID and edit that copy. Editing the scene in place ties the original version to the older code.
+4. Run `hub deck check forum`, then `hub save` if you touched a scene, then `use` to put the original version back. Tell the person which versions you made and on which slides. They choose on screen.
+
+When the change is already decided, edit the segment without `keep`. Landing keeps the previous look as a version.
+
+- **Slides that continue each other.** If the picture runs on from one slide to the next, make the alternative on each and tie them with `hub deck take pair forum opening <version> detail <version>`. Pair the original versions with each other the same way, so that going back returns both slides. Using one version then uses its partner. `pair forum --off <segment id> <version>` unties a version.
+- **An earlier look.** Find the commit with `hub deck history forum`, then run `hub deck take add forum opening --from <commit>`. It adds that look without using it. Add `--segment <id>` if the segment had another ID then. The commit must be in this checkout's history, so run `hub catchup` first if it is only in live.
+- **Naming a version.** Use its ID from `ls`, or its name when only one version of that segment has it. `hub deck take name` changes the name or, with `--why`, the note. `hub deck take rm` deletes a version that is not in use.
+- **What is checked.** `keep`, `name`, `pair` and `rm` do not wait for scene declarations, so they skip prop values and missing scenes. Run `hub deck check` afterwards. `add` and `use` wait for the hub to build the saved scenes and check everything.
+- **Refusals.** A segment with `part` cannot hold versions. `keep` and `use` record the commit whose scene code drew the look, so they refuse while that scene has unsaved changes. Run `hub save` and repeat the command.
+- **Scenes tied to a commit.** If the scene code changed after a version was kept, `use` writes `<scene>@<commit>` in the segment's `scene`, and the slide is drawn with that commit's code. Editing the files in `scenes/` does not change it. To change that picture, take the code out with `hub scenes copy <scene>@<commit> <scene>--<variant>`, set the segment's `scene` to the new ID and edit the copy. Its props stay as they are.
 
 ## Verify in the content checkout
 

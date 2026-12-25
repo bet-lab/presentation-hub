@@ -88,6 +88,24 @@ describe('evaluateSceneMetas', () => {
 		expect(found[0]?.[1]).toContain('끝나지 않았다');
 	});
 
+	it('장면의 잘못과 가려지지 않은 끝을 나눠 알린다', async () => {
+		const result = "process.getBuiltinModule('node:fs').chmodSync(new URL('./_result.jsonl', import.meta.url), 0o400);\n";
+		const causes = async (modules: Record<string, string>, timeoutMs?: number) => {
+			const { result } = await evaluate(modules, timeoutMs);
+			return result.ok ? [] : result.failures.map(({ scene, cause }) => [scene, cause]);
+		};
+		expect(await causes({ thrower: "throw new Error('던졌다');\n", empty: 'export {};\n', renamed: good('other') }))
+			.toEqual([['thrower', 'scene'], ['empty', 'scene'], ['renamed', 'scene']]);
+		expect(await causes({ fine: good('fine'), quitter: 'process.exit(0);\n' })).toEqual([['quitter', 'scene']]);
+		expect(await causes({ fine: good('fine'), spinner: 'for (;;) {}\n' }, 5000)).toEqual([['spinner', 'timeout']]);
+		expect(await causes({ fine: good('fine'), killed: "process.kill(process.pid, 'SIGKILL');\nfor (;;) {}\n" })).toEqual([['killed', 'process']]);
+		// 장면을 읽다가 난 기기의 실패와, 결과를 적지 못한 것
+		expect(await causes({ crowded: "throw new Error('EMFILE: too many open files, open');\n" })).toEqual([['crowded', 'process']]);
+		expect(await causes({ full: result + good('full') })).toEqual([['full', 'process']]);
+		// 시작도 적지 못했으면 시간을 넘겼어도 어느 장면의 것인지 모른다
+		expect(await causes({ fine: good('fine'), later: good('later') }, 1)).toEqual([['fine', 'process'], ['later', 'process']]);
+	});
+
 	it('장면이 불러올 때 연 타이머가 남아 있어도 결과를 다 적으면 끝난다. 제한 시간을 기다리지 않는다', async () => {
 		const started = Date.now();
 		const holder = `setInterval(() => {}, 60_000);\n${good('holder')}`;

@@ -63,6 +63,8 @@ export type SceneGuardOptions = {
 	sources: ReadonlyMap<string, Buffer>;
 	/** 세대 빌드에서만 실제 장면 파일과 glob 기준 폴더에 닿은 모든 진입점을 모은다. */
 	modules?: Map<string, Set<string>> | undefined;
+	/** 장면마다 부르는 스타일 시트와 그 시트가 다시 부르는 시트·자산. modules 와 함께 줄 때만 채운다 */
+	styles?: Map<string, Set<string>> | undefined;
 	scenes: SceneEntryJson[];
 	/** 굽기: 셸의 boot 를 부르는 진입점 하나로 묶는다 */
 	single?: SingleEntry;
@@ -716,6 +718,9 @@ export function sceneGuard(o: SceneGuardOptions): SceneGuard {
 					owners.add(scene.id);
 					o.modules.set(file, owners);
 				}
+				const styles = new Set([...sources].filter((file) => resolvers.isCSSRequest(file)));
+				for (const file of styles) for (const next of extraInputs.get(file) ?? []) styles.add(next);
+				o.styles?.set(scene.id, styles);
 			}
 			// 검사기가 실제로 읽었지만 어느 진입점에도 연결되지 않은 입력만 같은 장면 뿌리 전체로 넓힌다.
 			if (o.modules) {

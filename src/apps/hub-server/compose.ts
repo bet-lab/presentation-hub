@@ -22,7 +22,7 @@ import { createBakeVerifier, createThumbnails, type ReadThumbnail } from '../../
 import { previewDeck } from '../../slices/scene-catalog/index.server.ts';
 import { specimenDeck, specimenDiagram } from '../../slices/themes/index.server.ts';
 import { expandDeck } from '../../slices/timeline/index.ts';
-import { checkPreview, deckReviewApi, deckSaveApi, openDeckText } from '../../slices/deck-editing/index.server.ts';
+import { checkPreview, deckReviewApi, deckSaveApi, keepFormerLooks, openDeckText } from '../../slices/deck-editing/index.server.ts';
 import { deckSourcePaths, listDecks, openDeck } from '../decks.server.ts';
 import { committedDeckHashes, segmentMediaUses, type DeckListJson } from '../../slices/deck-catalog/index.server.ts';
 import {
@@ -38,6 +38,7 @@ import {
 	createGenerationPool,
 	createLiveBakes,
 	createPresenterCards,
+	createSceneCodes,
 	editorScreen,
 	ensureInstalled,
 	embedTestPage,
@@ -259,6 +260,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 	};
 	// 저장·명령·반영이 빌더의 답과 통과한 그림의 기록을 함께 쓴다
 	const memory: BuildMemory = new Map();
+	const sceneCodes = createSceneCodes(contentRoot, join(hubRoot, 'build', 'compare-scenes.js'));
 	const candidate = (commit: string) => ({ hubRoot, contentRoot, commit, testResources: options.testResources, memory, cacheDir });
 	const writes: HubApp['writes'] = createWriteService<CheckedCandidate>({ hubRoot, contentRoot }, {
 		readCheckout,
@@ -328,7 +330,8 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 			withCandidate: (commit, use, reportLibrary, report) => withValidatedWriteCandidate({
 				...candidate(commit), reportLibrary, report: (_, brief) => report?.(brief)
 			}, use),
-			publish: (checked, apply): Promise<boolean | 'external'> => live.read((active) => active.publishValidated(checked.generation, apply))
+			publish: (checked, apply): Promise<boolean | 'external'> => live.read((active) => active.publishValidated(checked.generation, apply)),
+			keepLooks: (landed) => keepFormerLooks(landed, sceneCodes)
 		}
 	}, { ...options, building });
 	const live = writes.startPublication(() => createLiveBakes({
