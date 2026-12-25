@@ -255,6 +255,7 @@ export function recordCanvases(root: Element) {
 	const layers = new WeakMap<HTMLCanvasElement, Context>();
 	const boxes = new WeakMap<Paint, Box | null>();
 	let copied = 0;
+	let on = true;
 	const own = HTMLCanvasElement.prototype.getContext;
 
 	/**
@@ -376,8 +377,10 @@ export function recordCanvases(root: Element) {
 	}
 
 	return {
-		/** 적기를 마친다. 복사본 밖의 캔버스에 걸어 둔 것은 모두 푼다 */
+		/** 적기를 마친다. 복사본 밖의 캔버스에 걸어 둔 것은 모두 푼다. 다시 불러도 그사이 시작한 다른 기록을 건드리지 않는다 */
 		stop(): void {
+			if (!on) return;
+			on = false;
 			HTMLCanvasElement.prototype.getContext = own;
 			for (const [canvas, { unwatch }] of watched) {
 				if (root.contains(canvas)) continue;

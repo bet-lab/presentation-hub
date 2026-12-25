@@ -51,7 +51,7 @@ export function standObjects(win: Window, picker: ObjectPicker, deck: ObjectDeck
 	/** 이미 누른 요소. 주석을 마칠 때까지 남긴다 */
 	const kept = new Set<Stand>();
 	/** 물체를 찾을 채비가 끝나기 전에 누른 자리. 도구는 주석을 보낼 때 요소를 읽으므로 그 전에 채운다 */
-	const waiting = new Map<HTMLElement, { readonly on: ObjectStage; readonly point: Point }>();
+	const waiting = new Map<HTMLElement, { readonly on: ObjectStage; readonly input: ObjectStage['segment']['input']; readonly point: Point }>();
 	/** JSON 을 적어 둔 장면의 요소와 그 앞의 값 */
 	const noted = new Map<Element, string | null>();
 	/** 그 밖에 문서에 더한 요소 */
@@ -136,8 +136,9 @@ export function standObjects(win: Window, picker: ObjectPicker, deck: ObjectDeck
 
 	/** 채비하는 사이 누른 자리를 채운다 */
 	const fill = (): void => {
-		for (const [element, { on, point }] of waiting) {
-			const found = picker.find(on, point.x, point.y);
+		for (const [element, { on, input, point }] of waiting) {
+			// 그사이 다음 그림으로 넘겼으면 그 자리에는 다른 물체가 있을 수 있다
+			const found = on.segment.input === input ? picker.find(on, point.x, point.y) : null;
 			if (found === 'later') continue;
 			if (found) {
 				if (found.object.id !== null) element.id = found.object.id;
@@ -185,7 +186,7 @@ export function standObjects(win: Window, picker: ObjectPicker, deck: ObjectDeck
 		if (hover !== null) kept.add(hover);
 		else if (seen === 'later' && on && frame) {
 			const element = build(doc, '물체');
-			waiting.set(element, { on, point: { x: event.clientX, y: event.clientY } });
+			waiting.set(element, { on, input: on.segment.input, point: { x: event.clientX, y: event.clientY } });
 			element.setAttribute(NOTE, JSON.stringify({ segment: on.id, scene: on.scene }));
 			frame.stage.append(element);
 			fit(element, { x: 0, y: 0, w: on.canvas.width, h: on.canvas.height }, on);
