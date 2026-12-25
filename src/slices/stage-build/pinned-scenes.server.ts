@@ -18,7 +18,7 @@ import type { SceneListJson } from './ports.ts';
 
 type SceneJson = SceneListJson['scenes'][number];
 /** 커밋의 scenes/ 아래 파일 하나. path 는 scenes/ 기준이다 */
-type TreeFile = { path: string; oid: string; size: number; link: boolean };
+export type TreeFile = { path: string; oid: string; size: number; link: boolean };
 /** 지금 내용에서 scenes/ 기준의 앞머리로 시작하는 파일의 경로와 블롭 이름. 링크가 있거나 읽지 못해 견줄 수 없으면 null */
 export type CurrentFiles = (prefix: string) => Promise<ReadonlyMap<string, string> | null>;
 
@@ -101,7 +101,7 @@ const trees = new Map<string, Promise<TreeFile[] | null>>();
 const reaches = new Map<string, Promise<string[] | null>>();
 
 /** 커밋의 scenes/ 목록. 그 커밋이 저장소에 없으면 null */
-const committedScenes = (repository: string, commit: string): Promise<TreeFile[] | null> =>
+export const committedScenes = (repository: string, commit: string): Promise<TreeFile[] | null> =>
 	remember(trees, TREES, repository + '\0' + commit, async () => {
 		const listed = await gitBytes(repository, ['ls-tree', '-rz', '--long', commit, '--', 'scenes']).catch((error: unknown) => {
 			// Git 이 답한 실패만 없는 커밋으로 본다. 시간 초과 같은 실패를 기록에 남기지 않는다

@@ -19,6 +19,7 @@ export { embedTestPage, type OpenDeck } from './embed-page.server.ts';
 export { createGenerationPool, type GenerationPool } from './generation-pool.server.ts';
 export type { ManifestJson } from './generation.values.ts';
 export { buildErrors, buildNotice, generationSummary, greeting, sceneMetasOf } from './generation.wire.ts';
+export { copyScene } from './copy-scene.server.ts';
 export { sceneCode } from './scene-code.server.ts';
 export { sceneUse } from './scene-use.server.ts';
 export { editorScreen, stageScreen } from './screen.server.ts';
