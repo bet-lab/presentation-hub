@@ -9,7 +9,7 @@ import { createWarmUp, deckFileJobs, WARM_UP_GAP_MS, WARM_UP_REST_MS } from './w
 const HASH = (digit: string): string => 'media:' + digit.repeat(64);
 
 /** 부트 값의 덱에 segments 를 넣어 읽는다 */
-function bootedDeck(segments: unknown[]): BootDeck {
+function bootedDeck(segments: unknown): BootDeck {
 	const read = readBoot(JSON.stringify({ ...deckBoot('present'), deck: { v: 1, id: 'demo', segments } }), BASE);
 	if (!('mode' in read) || !(read.mode instanceof PresentMode) || !(read.mode.deck instanceof BootDeck)) throw new Error('시험의 결함: 덱의 부트 값이 아니다');
 	return read.mode.deck;
@@ -54,8 +54,7 @@ describe('미리 받는 파일', () => {
 	});
 
 	it('구간을 읽을 수 없는 덱에서는 받지 않는다', () => {
-		const deck = bootedDeck([]);
-		expect(deckFileJobs({ ...deck, source: { ...deck.source, deck: null } }, { importChunk: async () => {}, read: async () => {}, resolver: (ref) => ref })).toEqual([]);
+		expect(deckFileJobs(bootedDeck('구간이 아니다'), { importChunk: async () => {}, read: async () => {}, resolver: (ref) => ref })).toEqual([]);
 	});
 });
 

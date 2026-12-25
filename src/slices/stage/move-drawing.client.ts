@@ -80,6 +80,8 @@ export type Move = {
 	draw(frame: Frame, tick?: number, progress?: Progress): void;
 	/** 재생이 이 이동의 settle 을 냈다. 그릴 것을 다 그리면 준비됨을 기다려 결과를 알린다 */
 	settle(): void;
+	/** 닿은 자리를 세워 두거나 푼다. 이 이동이 흐르게 한 CSS 움직임을 그린 시각에 멈추고, 풀면 그 시각에서 다시 흐르게 한다 */
+	rest(on: boolean): void;
 };
 
 export type MoveDrawingOptions = {
@@ -170,6 +172,7 @@ type ThemeState = 'unknown' | 'applying' | 'known' | 'failed';
  * - tracks: 구간마다 이 이동이 기다리는 것(Tracking). settle 이 그 가운데 그때까지 끝나지 않은 것을 기다린다.
  * - removed: 이 이동에서 실패해 거둔 구간. 같은 이동의 뒤 프레임은 다시 올리지 않는다. failure 는 이 이동의 첫 실패의 글이다.
  * - flowing: 이 이동에서 움직임을 흐르게 한 구간. 앞으로 가는 동안의 프레임마다 다시 맞추거나 흐르게 하지 않는다.
+ * - rested: 닿은 자리를 세워 두었다(Move.rest). 그동안 늦게 끝난 그리기가 건 움직임도 멈춘다.
  * - broken: 화면을 둔 답(stop 으로 이어진 준비됨, 시간 넘김) 뒤에 그리지 못한 구간. 화면은 그대로 두고 이 이동에서는 더 update 하지
  *   않는다. 답으로 알릴 길이 없어 콘솔에 한 번 적는다.
  * - fallback: 지금 구간이 실패하면 되돌릴 무대(advance 가 바꾸거나 놓는다). restored 는 실제로 되돌린 무대다. 그 뒤의 실패로는 거두지
@@ -196,6 +199,7 @@ type MoveWork = {
 	readonly tracks: Map<number, Tracking>;
 	readonly removed: Set<number>;
 	readonly flowing: WeakSet<Segment>;
+	rested: boolean;
 	readonly broken: Set<number>;
 	failure: SettleFailed | null;
 	settleAsked: boolean;
@@ -437,6 +441,14 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 		screen.flow(segment);
 	};
 
+	/** 닿은 자리를 세워 두거나 푼다. 건너뛰거나 그리지 못해 되돌려서 멈춰 있던 구간은 풀어도 흐르지 않는다 */
+	const rest = (work: MoveWork, on: boolean): void => {
+		work.rested = on;
+		for (const segment of screen.current()?.segments.values() ?? []) {
+			if (work.flowing.has(segment) && segment !== work.restored) (on ? screen.hold : screen.flow)(segment);
+		}
+	};
+
 	/** 이 이동이 그 구간에서 따로 기다리던 것(gate)이 다 끝났으면 그 기다림을 푼다 */
 	const release = (tracking: Tracking, segment: Segment): void => {
 		if (tracking.gate === null || segment.first !== 'done' || segment.preload !== 'done' || (tracking.adopted && (segment.latest !== 'done' || segment.drawing.pending > 0))) return;
@@ -480,6 +492,7 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 						try {
 							if (flows()) {
 								if (tracking.drew && !work.flowing.has(segment)) flow(work, segment);
+								if (work.rested && work.flowing.has(segment)) screen.hold(segment);
 							} else if (segment.latest === 'done' && (!segment.held || (tracking.adopted && tracking.gate !== null && segment.drawing.pending === 0))) {
 								// 이어받은 그리기가 다 끝난 때에는 이미 멈춘 구간도 한 번 더 멈춘다. 가장 새 그리기보다 늦게 끝난 그리기가 건 움직임이 있다
 								screen.hold(segment);
@@ -1222,6 +1235,7 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 				tracks: new Map(),
 				removed,
 				flowing: new WeakSet(),
+				rested: false,
 				broken: new Set(),
 				failure: failed,
 				settleAsked: false,
@@ -1241,7 +1255,8 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 				settle: () => {
 					work.settleAsked = true;
 					trySettle(work);
-				}
+				},
+				rest: (on) => rest(work, on)
 			};
 		},
 		placed: (showing, index) => {

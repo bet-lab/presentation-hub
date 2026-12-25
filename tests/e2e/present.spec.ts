@@ -6,6 +6,7 @@ import { copyExampleContent } from '../helpers/build.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
 import { overflowsOf } from '../helpers/overflow.ts';
 import { differingPixels, differingPixelsIn, pixelChange, pixelsUnlikeCorner, type Rect } from '../helpers/png.ts';
+import { recordWakes, wakes } from '../helpers/wakes.ts';
 
 // 발표 주소(/decks/<id>/present). 플레이어 문서가 허브 화면 없이 혼자 서서 부트 값의 덱을 편다. 문서의 키로 넘기고, 주소의 해시
 // (#s=<토큰>&at=<자리>)에서 열고 정지 자리에 닿을 때마다 해시에 자리를 적는다.
@@ -250,13 +251,17 @@ function watchErrors(page: Page): string[] {
 	return errors;
 }
 
-/** 문서가 숨었거나 다시 보인다고 알린다(탭을 뒤로 보냈다가 돌아온 것을 흉내 낸다) */
-const setHidden = (page: Page, hidden: boolean): Promise<void> =>
-	page.evaluate((value) => {
-		Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (value ? 'hidden' : 'visible') });
-		Object.defineProperty(document, 'hidden', { configurable: true, get: () => value });
+/**
+ * 문서가 숨었거나 다시 보인다고 알린다(탭을 뒤로 보냈다가 돌아온 것을 흉내 낸다). untouched 면 사용자가 방금 누른 것이 없는 때에 알린다.
+ * 누른 효력은 몇 초 이어지고, WebKit 은 evaluate 도 누른 것으로 친다. 그래서 효력이 다할 때까지 문서 안에서 기다린다
+ */
+const setHidden = (page: Page, hidden: boolean, untouched = false): Promise<void> =>
+	page.evaluate(async (o) => {
+		while (o.untouched && navigator.userActivation.isActive) await new Promise((done) => setTimeout(done, 100));
+		Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (o.hidden ? 'hidden' : 'visible') });
+		Object.defineProperty(document, 'hidden', { configurable: true, get: () => o.hidden });
 		document.dispatchEvent(new Event('visibilitychange'));
-	}, hidden);
+	}, { hidden, untouched });
 
 const isFullscreen = (page: Page): Promise<boolean> =>
 	page.evaluate(() => {
@@ -717,6 +722,34 @@ test.describe('예제 덱의 발표', () => {
 		await expect(button).toHaveCSS('opacity', '0');
 		expect(errors).toEqual([]);
 	});
+
+	test('발표하는 동안 기기의 화면을 켜 두고, 가렸다 다시 보이면 또 켜 둔다. 찍는 문서와 발표자 보기는 켜 두지 않는다', async ({ page, browserName }) => {
+		const errors = watchErrors(page);
+		await recordWakes(page);
+		await open(page, 0);
+		// Safari(WebKit)는 사용자가 이 문서에서 무엇을 누른 뒤에만 받아 준다
+		if (browserName !== 'webkit') await expect.poll(() => wakes(page)).toEqual([true]);
+		// 덱을 넘기지 않는 클릭에서도 청한다
+		await page.mouse.click(400, 300);
+		await expect.poll(() => wakes(page)).toEqual([true]);
+		expect(await placeOf(page)).toBe(0);
+		// 문서가 가려지면 브라우저가 거둔다
+		await page.evaluate(() => window.__wakes?.[0]?.release());
+		await setHidden(page, true);
+		expect(await wakes(page)).toEqual([false]);
+		// 다시 보이면, 누른 것이 없어도 또 켜 둔다
+		await setHidden(page, false, true);
+		await expect.poll(() => wakes(page)).toEqual([false, true]);
+		for (const mode of ['capture', 'card']) {
+			await page.goto(`/decks/demo/${mode}`);
+			await ready(page);
+			expect(await wakes(page), mode).toEqual([]);
+		}
+		await page.goto('/decks/demo/presenter');
+		await expect(page.locator('main.ph-presenter')).toBeVisible();
+		expect(await wakes(page), 'presenter').toEqual([]);
+		expect(errors).toEqual([]);
+	});
 });
 
 test.describe('덱 파일의 가장자리', () => {
@@ -955,8 +988,13 @@ test.describe('덱 파일의 가장자리', () => {
 		expect(await top()).toBe(0);
 		// WebKit은 키를 누르고 있는 동안 굴린다. 첫 프레임보다 먼저 떼면 굴리지 않으므로 사람이 누르는 만큼 누른다.
 		const held = { delay: 100 };
+		const scrolled = await screen.evaluateHandle((el) => ({
+			end: new Promise<void>((done) => el.addEventListener('scrollend', () => done(), { once: true }))
+		}));
 		await page.keyboard.press('ArrowDown', held);
 		await expect.poll(top).toBeGreaterThan(0);
+		// Chrome은 앞의 굴리기가 끝날 무렵에 누른 키를 버리기도 한다. 다 굴린 뒤에 다음 키를 누른다.
+		await scrolled.evaluate((o) => o.end);
 		const down = await top();
 		await page.keyboard.press('PageDown', held);
 		await expect.poll(top).toBeGreaterThan(down);

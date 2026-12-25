@@ -61,7 +61,9 @@ function phData(html: string) {
 }
 
 function checkShell(html: string, root: string): void {
-	for (const mark of ['--tw-', 'data-slot', 'data-sonner-toaster', 'mode-watcher-mode', 'sourceMappingURL', '__PH_', HUB, root]) {
+	// 그린 줄의 표시(data-code)와 물체를 고르는 코드는 허브가 연 발표에만 있다
+	const picking = ['data-code', 'data-t3code-annotation', '__deckObjects', 'elementsFromPoint'];
+	for (const mark of ['--tw-', 'data-slot', 'data-sonner-toaster', 'mode-watcher-mode', 'sourceMappingURL', '__PH_', ...picking, HUB, root]) {
 		expect(html.includes(mark), mark).toBe(false);
 	}
 	expect(/<(?:link\b|script[^>]*\bsrc=)|\bimport\s*\(|\bnew (?:Shared)?Worker\b/.test(html)).toBe(false);

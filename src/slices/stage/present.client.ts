@@ -1,3 +1,4 @@
+import { keepScreenAwake, type ScreenAwake, type ScreenWake } from './awake.client.ts';
 import { DeckUnopened, EmbedMode, PresentMode, PresenterMode, type PlayerMode } from './boot.model.ts';
 import type { DeckWatch } from './capture.client.ts';
 import { DeckFileProblem, DeckMessage, KeyPress, type PlayerFault } from './deck.model.ts';
@@ -20,8 +21,8 @@ import { createWarmUp, deckFileJobs, type DeckFiles, type WarmUp } from './warm-
 // - present(발표 주소): 부모 창의 메시지를 기다리지 않고 부트 값의 덱을 펴서 시작한다. 주소의 해시가 가리킨 자리에서 열고(없거나 덱
 //   밖이면 첫 자리), 시작할 때 한 번과 정지 자리에 닿을 때마다(준비되지 못한 자리도) remember 를 불러 해시에 자리를 적게 한다.
 //   문서의 키와 터치를 듣고, 발표자 보기의 명령(다음·이전·자리로·시계 다시)을 받는다. P 키로 발표자 보기를 연다. 브라우저가 창을 막으면
-//   「발표자 보기 열기」 단추를 보이고, 그 단추를 누르면 다시 연다. 정지 자리에 서 있는 동안 아직 보이지 않은 구간의 파일을 미리 받는다
-//   (warm-up.client.ts).
+//   「발표자 보기 열기」 단추를 보이고, 그 단추를 누르면 다시 연다. 발표하는 동안 기기의 화면이 꺼지지 않게 한다. 정지 자리에 서
+//   있는 동안 아직 보이지 않은 구간의 파일을 미리 받는다(warm-up.client.ts).
 // - capture(화면을 찍는 문서): 부트 값의 덱을 첫 자리에서 연다. 해시를 읽지도 적지도 않고 키도 듣지 않는다. 캡처 창구
 //   (window.__deck)로만 움직인다. 자동 진행 대기가 있는 자리에 서도 스스로 넘어가지 않아, 찍는 화면이 늘 청한 자리다.
 // - presenter(발표자 보기 문서): 무대는 아무것도 하지 않는다. 그 문서는 presenter-view 가 그린다.
@@ -34,6 +35,8 @@ export type DeckDocumentOptions = {
 	effects: StageEffects;
 	/** 문서를 전체화면에 넣고 빼는 길 */
 	fullscreen: Fullscreen;
+	/** 기기의 화면을 켜 두는 길 */
+	wake: ScreenWake;
 	/** 덱 길. 이 문서가 덱을 열고 키와 명령을 넣는다 */
 	decks: Pick<DeckPlayer, 'open' | 'key' | 'next' | 'prev' | 'seek' | 'position'>;
 	/** 덱의 파일을 받는 길. 발표 문서가 아직 보이지 않은 구간의 파일을 미리 받는다 */
@@ -106,6 +109,8 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 	let stopInput: (() => void) | null = null;
 	/** 전체화면 단추. 발표 문서가 덱을 열고, 브라우저가 문서를 전체화면에 넣을 수 있을 때만 있다 */
 	let screen: FullscreenControl | null = null;
+	/** 기기의 화면을 켜 두는 일. 발표 문서가 덱을 연 동안만 있다 */
+	let awake: ScreenAwake | null = null;
 	/** 브라우저가 발표자 보기의 창을 막았을 때 보이는 단추 */
 	let presenterButton: PresenterButton | null = null;
 	/** 남은 구간의 파일을 미리 받는 일. 발표 문서가 덱을 연 동안만 있다 */
@@ -119,6 +124,8 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 		stopInput = null;
 		screen?.close();
 		screen = null;
+		awake?.close();
+		awake = null;
 		presenterButton?.close();
 		presenterButton = null;
 		warmUp?.close();
@@ -135,6 +142,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 			opened: () => o.capture.opened(),
 			began: (move) => {
 				warmUp?.leave();
+				awake?.renew();
 				o.capture.began(move);
 			},
 			placed: (move) => o.capture.placed(move),
@@ -156,6 +164,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 			state,
 			onCommand: (order) => {
 				if (!presenting || !started) return;
+				awake?.renew();
 				if (order.action === 'next') o.decks.next();
 				else if (order.action === 'prev') o.decks.prev();
 				else if (order.action === 'resetClock') clockFrom = o.effects.now();
@@ -177,6 +186,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 				clockFrom = o.effects.now() - elapsedMs;
 				warmUp = createWarmUp(deckFileJobs(deck, o.files), o.effects);
 				remember = rememberPlace;
+				awake = keepScreenAwake({ doc: o.root.ownerDocument, effects: o.effects, wake: o.wake });
 				screen = o.fullscreen.supported() ? createFullscreenControl({ root: o.root, effects: o.effects, fullscreen: o.fullscreen }) : null;
 				openPresenter = () => {
 					if (open() === 'opened') {
@@ -209,6 +219,8 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 			stopInput = null;
 			screen?.close();
 			screen = null;
+			awake?.close();
+			awake = null;
 			presenterButton?.close();
 			presenterButton = null;
 			warmUp?.close();
