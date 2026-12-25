@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
-import { listSearch, requestDay, requestView, targetHref, targetName } from './list.client.ts';
+import { listSearch, requestDay, requestView, targetHref } from './list.client.ts';
+import { groupName, targetName } from './place.client.ts';
 import type { RequestRow } from './request.client.ts';
 import { requestPath, type RequestTargetJson } from './request.wire.ts';
 
@@ -70,7 +71,7 @@ it('대상 소실과 형식 오류를 검색하고 원문을 다시 열되 대�
 	expect(requestView(all, '?q=없습니다').count).toBe(2);
 	expect(requestView(all, '?q=오류').count).toBe(1);
 	expect(requestView(all, listSearch('', broken)).selected).toBe(broken);
-	expect(requestView(all, '').groups.map(([deck]) => deck)).toEqual(['demo']);
+	expect(requestView(all, '').groups.map(([, group]) => groupName(group[0]))).toEqual(['덱 · demo']);
 	expect(targetHref(broken, '')).toBeNull();
 	expect(targetHref(missing, '')).toBeNull();
 });

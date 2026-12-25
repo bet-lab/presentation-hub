@@ -100,7 +100,9 @@ test('두 덱과 참고에 같은 요청 번호가 있어도 상태·검색·선
 		await expect(button(page, name)).toHaveAttribute('aria-pressed', 'true');
 		await expect(page.locator('[data-request-row]')).toHaveCount(count);
 	}
-	await expect(page.locator('[data-request-list] h2')).toHaveText([/덱 · demo\s*1건/, /덱 · pages\s*1건/, /참고\s*4건/]);
+	await expect(page.locator('[data-request-list] h2')).toHaveText([
+		/덱 · 세포 자동자를 알린 세 편의 글\s*1건/, /덱 · 작은 규칙이 만드는 무늬\s*1건/, /참고\s*2건/, /애셋\s*1건/, /테마\s*1건/
+	]);
 	// 조합 도중 입력에 대한 주소 이동은 한글 조합을 끊을 수 있다.
 	const before = page.url();
 	await search(page).dispatchEvent('compositionstart');
@@ -121,6 +123,10 @@ test('두 덱과 참고에 같은 요청 번호가 있어도 상태·검색·선
 	await expect(page.getByText('조건에 맞는 요청이 없습니다.')).toBeVisible();
 	await search(page).fill('');
 	await row(page, 'decks/demo').click();
+	await expect(detail(page).locator('[data-detail-heading]')).toHaveText('1번 작은 규칙이 무늬가 되기까지 · 멈춤점 2 · 고른 영역');
+	const picture = detail(page).locator('[data-request-picture]');
+	await expect.poll(() => picture.locator('img').evaluate((image: HTMLImageElement) => image.naturalWidth), OPEN).toBeGreaterThan(0);
+	await expect(picture.locator('[data-request-area]')).toBeVisible();
 	await expect(target(page)).toHaveAttribute('href', '/decks/demo/edit?request=' + same);
 	await target(page).click();
 	await expect(page.locator(`[data-pin-request="${same}"]`)).toContainText('격자 가운데를 짚어 주세요.', OPEN);

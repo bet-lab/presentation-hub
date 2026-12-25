@@ -1,5 +1,6 @@
 /** 목록과 개별 파일의 HTTP 응답. 요청 본문과 경로는 저장 때와 같은 파일 판독기로 확인한다. */
 import * as v from 'valibot';
+import { placeSchema, type RequestPlaceJson } from './place.wire.ts';
 import {
 	formatRequest, parseRequestPath, readRequest, requestPath,
 	type RequestIssueJson, type RequestJson, type RequestLocationJson, type RequestTargetJson
@@ -14,6 +15,8 @@ export type RequestRow = {
 	raw: string;
 	request: RequestJson | null;
 	issues: RequestIssueJson[];
+	/** 대상을 사람이 부르는 이름. 대상이 없어졌으면 null이다 */
+	place?: RequestPlaceJson | null;
 };
 export type RequestDraft = { deck: string | null; target: RequestTargetJson; text: string };
 export type RequestChange = { status: 'open' | 'doing' } | { status: 'done'; reply: string };
@@ -30,7 +33,7 @@ const listing = v.object({
 	workspace: nullableName, writable: v.boolean(), held: v.boolean(),
 	requests: v.array(v.object({
 		file: v.string(), deck: nullableName, id: nullableName, etag: tag, raw: v.string(),
-		request: v.unknown(), issues: v.array(issue)
+		request: v.unknown(), issues: v.array(issue), place: v.optional(v.nullable(placeSchema), null)
 	}))
 });
 
@@ -83,6 +86,8 @@ export async function readList(response: Response, workspace: string | null, pre
 	const data = v.parse(listing, await body(response));
 	if (data.workspace !== workspace) return null;
 	const old = new Map(previous.map((row) => [row.file, row]));
+	// 이름과 자리는 요청 파일이 그대로여도 덱이나 참고가 바뀌면 달라진다.
+	const seenAs = ({ issues, place }: RequestRow) => JSON.stringify([issues, place]);
 	const seen = new Set<string>();
 	const requests: RequestRow[] = [];
 	for (const raw of data.requests) {
@@ -91,7 +96,7 @@ export async function readList(response: Response, workspace: string | null, pre
 		seen.add(row.file);
 		const before = old.get(row.file);
 		requests.push(before && before.etag === row.etag && before.raw === row.raw &&
-			JSON.stringify(before.issues) === JSON.stringify(row.issues) ? before : row);
+			seenAs(before) === seenAs(row) ? before : row);
 	}
 	const same = previous.length === requests.length && requests.every((row, i) => previous[i] === row);
 	return { writable: data.writable, held: data.held, requests: same ? previous : requests };

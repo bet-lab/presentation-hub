@@ -130,7 +130,13 @@ export type RequestFiles = {
 };
 export type RequestChange = { target: JsonValue; text: string } | { status: 'open' | 'doing' | 'done'; reply?: string };
 type RequestBody = { id: string; at: string; text: string; target: JsonValue; status: string; reply?: string };
-export type RequestRow = { file: string; deck: string | null; id: string | null; request: RequestBody | null; issues: SourceIssue[] };
+/** 화면이 대상을 부르는 이름과 그림의 자리다. 저장소는 읽지 않고 목록의 답에 그대로 싣는다. */
+type RequestPlace = {
+	deck?: string; name?: string; number?: number; beat?: number; stop?: number; canvas?: { w: number; h: number }; piece?: string; image?: string;
+};
+export type RequestRow = {
+	file: string; deck: string | null; id: string | null; request: RequestBody | null; issues: SourceIssue[]; place?: RequestPlace | null;
+};
 export type RequestPorts = {
 	path(deck: string | null, id: string): string | null;
 	location(path: string): { deck: string | null; id: string } | null;

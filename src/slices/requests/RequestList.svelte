@@ -9,11 +9,14 @@
 	import ToggleButton from '$hub-ui/parts/ToggleButton.svelte';
 	import Toolbar from '$hub-ui/parts/Toolbar.svelte';
 	import { createRequestClient, type KeepDrafts, type RequestRow, type RequestState } from './request.client.ts';
-	import { filters, listSearch, replyChanged, requestDay, requestView, statusNames, targetName, type ReplyDraft } from './list.client.ts';
+	import { filters, listSearch, replyChanged, requestDay, requestView, statusNames, type ReplyDraft } from './list.client.ts';
+	import { groupName, placeName } from './place.client.ts';
 	import RequestListDetail from './RequestListDetail.svelte';
 
-	let { workspace, query, move, keepDrafts }: {
+	let { workspace, generation, query, move, keepDrafts }: {
 		workspace: string | null;
+		/** 대상의 그림을 읽을 세대. 아직 모르면 null이다 */
+		generation: { id: string | null } | null;
 		query: string;
 		move: (search: '' | `?${string}`) => Promise<void>;
 		keepDrafts: KeepDrafts;
@@ -21,6 +24,7 @@
 
 	const narrow = new MediaQuery('(max-width: 720px)');
 	let listing = $state.raw<RequestState>();
+	const requests = $derived(listing?.requests ?? []);
 	let search = $state<HTMLInputElement | null>(null);
 	/** 도구 줄의 높이. 옆에 붙는 상세가 그 아래에 선다 */
 	let toolbar = $state(0);
@@ -28,7 +32,8 @@
 	let side = $state<HTMLElement>();
 	// 줄이나 거르개를 바꾸면 상세가 사라지므로 쓰던 답은 목록이 파일별로 갖는다.
 	const drafts = new SvelteMap<string, ReplyDraft>();
-	const view = $derived(requestView(listing?.requests ?? [], query));
+	const view = $derived(requestView(requests, query));
+	const pictures = $derived({ generation: generation?.id ?? null, revision: listing?.revision ?? 0 });
 	const selected = $derived(view.selected);
 	const shown = $derived(listing && !listing.loading && !listing.error ? listing : undefined);
 	// 작업 공간을 바꾸면 먼저 이전 연결을 닫고, 새 구독의 빈 상태부터 그린다.
@@ -152,10 +157,10 @@
 	{:else}
 		<div class="request-columns">
 			<div class="min-w-0 space-y-2" data-request-list>
-				{#each view.groups as [deck, group], i (deck)}
+				{#each view.groups as [key, group], i (key)}
 					<section class="overflow-hidden rounded-md border bg-background" aria-labelledby={'request-group-' + i}>
 						<h2 class="border-b bg-muted px-3 py-2 text-xs font-semibold break-words" id={'request-group-' + i}>
-							{deck === null ? '참고' : '덱 · ' + deck}
+							{groupName(group[0])}
 							<span class="ml-1 font-normal tabular-nums text-muted-foreground">{group.length}건</span>
 						</h2>
 						<ul class="divide-y">
@@ -168,7 +173,7 @@
 										data-request-select={row.id ?? row.file} data-request-file={row.file} onclick={() => choose(row)}>
 										<span class="min-w-0 break-words">
 											<span class="line-clamp-1 font-medium">{request?.text ?? row.file}</span>
-											{#if request}<span class="block text-xs text-muted-foreground">{targetName(request.target)}</span>{/if}
+											{#if request}<span class="block text-xs text-muted-foreground">{placeName(row)}</span>{/if}
 											{#if row.issues[0]}<span class="mt-0.5 block text-xs font-medium">{row.issues[0].message}</span>{/if}
 										</span>
 										{#if request}
@@ -180,7 +185,7 @@
 									</button>
 									{#if narrow.current && selected === row}
 										<div class="border-t" data-request-inline>
-											<RequestListDetail {row} {client} {drafts} writable={listing.writable} />
+											<RequestListDetail {row} {client} {drafts} {pictures} writable={listing.writable} />
 										</div>
 									{/if}
 								</li>
@@ -193,7 +198,7 @@
 				<aside class="side min-w-0 self-start rounded-md border bg-background" style:--covered={toolbar + 'px'} bind:this={side} aria-label="선택한 요청" data-request-side>
 					{#if selected}
 						{#key selected.file}
-							<RequestListDetail row={selected} {client} {drafts} writable={listing.writable} {close} />
+							<RequestListDetail row={selected} {client} {drafts} {pictures} writable={listing.writable} {close} />
 						{/key}
 					{:else}
 						<p class="px-4 py-5 text-sm text-muted-foreground">요청을 선택하면 내용을 볼 수 있습니다.</p>

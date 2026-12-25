@@ -1,7 +1,7 @@
 /** 목록은 서버가 판독한 행만 사용한다. 주소는 다른 작업 공간의 파일을 읽는 데 쓰지 않는다. */
 import type { RequestRow } from './request.client.ts';
-import { objectName } from './object.values.ts';
-import { formatReference, type RequestJson, type RequestTargetJson } from './request.wire.ts';
+import { deckOf, groupName, placeName, targetName } from './place.client.ts';
+import type { RequestJson } from './request.wire.ts';
 
 export const statusNames = { open: '열림', doing: '진행 중', done: '완료' };
 export const filters = { all: '전체', active: '미완료', ...statusNames };
@@ -17,16 +17,8 @@ export function replyChanged({ row, status, reply, saving }: ReplyDraft) {
 	return saving || status !== row.request?.status || reply !== (row.request.reply ?? '');
 }
 
-export function targetName(target: RequestTargetJson) {
-	if ('scene' in target) return '장면 ' + target.scene;
-	if (!('segment' in target)) return formatReference(target);
-	const { segment, beat, region, object } = target;
-	const parts = ['구간 ' + segment];
-	if (beat !== undefined) parts.push(`멈춤점 ${beat}`);
-	if (object) parts.push(objectName(object));
-	if (region) parts.push(`영역 ${region.x}, ${region.y} · ${region.w} × ${region.h}`);
-	return parts.join(' · ');
-}
+/** 덱이 아닌 대상을 묶는 차례. 사이드바와 같다. */
+const sections = ['참고', '애셋', '테마'];
 
 const normalize = (s: string) => s.normalize('NFC').toLowerCase().trim().replace(/\s+/g, ' ');
 
@@ -47,11 +39,16 @@ export function requestView(rows: readonly RequestRow[], search: string) {
 		const entry = row.request;
 		if (filter === 'active' ? !entry || entry.status === 'done' : filter !== 'all' && entry?.status !== filter) return false;
 		if (!term) return true;
-		return normalize([row.file, entry && targetName(entry.target), entry?.text, entry?.reply,
+		return normalize([row.file, groupName(row), placeName(row), entry && targetName(entry.target), entry?.text, entry?.reply,
 			...row.issues.map((issue) => issue.message), entry ? '' : row.raw].join(' ')).includes(term);
 	});
-	const groups = Map.groupBy(matches, (row) => row.deck ?? /^decks\/([^/]+)\//.exec(row.file)?.[1] ?? null);
-	const sorted = [...groups].sort(([a], [b]) => a === null ? 1 : b === null ? -1 : a.localeCompare(b));
+	// 제목이 같은 덱도 따로 묶는다. 덱을 앞에 두고 참고·애셋·테마가 뒤따른다.
+	const groups = Map.groupBy(matches, (row) => {
+		const deck = deckOf(row);
+		return deck === null ? groupName(row) : 'decks/' + deck;
+	});
+	const place = (row: RequestRow) => deckOf(row) === null ? sections.indexOf(groupName(row)) : -1;
+	const sorted = [...groups].sort(([, [a]], [, [b]]) => place(a) - place(b) || groupName(a).localeCompare(groupName(b)) || a.file.localeCompare(b.file));
 	for (const [, group] of sorted) group.sort((a, b) => (b.request ? Date.parse(b.request.at) : 0) - (a.request ? Date.parse(a.request.at) : 0) || a.file.localeCompare(b.file));
 	const selected = candidates.length === 1 ? matches.find((row) => row === candidates[0]) : undefined;
 	return { q, filter, groups: sorted, count: matches.length, selected, ambiguous: candidates.length > 1 };

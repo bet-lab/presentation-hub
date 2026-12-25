@@ -4,6 +4,7 @@ export { collectSite, type SiteCollection, type WebCollectionOptions } from './s
 export { collectEffect, type EffectCollection } from './effect.server.ts';
 /** CLI는 Svelte가 없는 환경에서 같은 JSON 경계를 쓴다. */
 export { changeItem, decodeLibraryJson, readReferences, withMediaUses } from './catalog.client.ts';
+export { capture, tilePiece } from './pictures.client.ts';
 export { collectCanvas, checkCanvases, serveCanvas } from './canvas.server.ts';
 export { planReferenceImport, type ReferenceImportOptions } from './import.server.ts';
 export { extractAsset } from './asset.server.ts';

@@ -1,12 +1,18 @@
 /** 한 번 연 목록의 같은 판에서 기존 글과 새 대상, 답을 확인한다. Git과 HTTP는 저장 서비스가 맡는다. */
 import type { RequestTargetPorts } from './ports.ts';
-import { formatRequest, parseRequestPath, readRequest, validateRequest, type RequestCatalogJson, type RequestIssueJson, type RequestJson } from './request.wire.ts';
+import type { RequestPlaceJson } from './place.wire.ts';
+import { formatRequest, parseRequestPath, readRequest, validateRequest, type RequestCatalogJson, type RequestIssueJson, type RequestJson, type RequestTargetJson } from './request.wire.ts';
 
 type File = { path: string; decoded: { ok: true; value: unknown } | { ok: false; issues: RequestIssueJson[] } };
 type Change = { target: unknown; text: string } | { status: 'open' | 'doing' | 'done'; reply?: string };
 
+/** 목록에 실을 대상의 이름. 검사와 저장에는 쓰지 않는다. */
+type FindPlace = (deck: string | null, target: RequestTargetJson) => RequestPlaceJson | null;
+
 /** 파일 형식이 맞으면 대상이 없어진 뒤에도 작성한 요청을 그대로 볼 수 있다. */
-export async function openRequests(workspace: string | null, files: readonly File[], ports: RequestTargetPorts) {
+export async function openRequests(
+	workspace: string | null, files: readonly File[], ports: RequestTargetPorts, findPlace: FindPlace = () => null
+) {
 	const catalog = await ports.readRequestCatalog(workspace);
 	const rows = files.map(({ path: file, decoded: raw }) => {
 		const location = parseRequestPath(file);
@@ -14,7 +20,8 @@ export async function openRequests(workspace: string | null, files: readonly Fil
 		const parsed = checked.ok || !raw.ok ? checked : readRequest(file, raw.value);
 		return {
 			file, deck: location?.deck ?? null, id: location?.id ?? null,
-			request: parsed.ok ? parsed.value : null, issues: checked.ok ? [] : checked.issues
+			request: parsed.ok ? parsed.value : null, issues: checked.ok ? [] : checked.issues,
+			place: parsed.ok && location ? findPlace(location.deck, parsed.value.target) : null
 		};
 	});
 

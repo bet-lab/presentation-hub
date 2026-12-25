@@ -97,7 +97,7 @@ async function readRows(cwd: string, env: NodeJS.ProcessEnv, ports: RequestReadP
 }
 type Row = Awaited<ReturnType<typeof readRows>>['rows'][number];
 
-const folderOf = ({ deck, file }: RequestRow) => deck ?? /^decks\/([^/]+)\//.exec(file)?.[1] ?? null;
+const folderOf = ({ deck, file }: Pick<RequestRow, 'deck' | 'file'>) => deck ?? /^decks\/([^/]+)\//.exec(file)?.[1] ?? null;
 const newest = (a: Row, b: Row) => (b.request ? Date.parse(b.request.at) : 0) - (a.request ? Date.parse(a.request.at) : 0) ||
 	(a.file < b.file ? -1 : 1);
 const nameOf = ({ id, number, segment }: Place, { opened }: Row, ports: RequestReadPorts) => segment && number !== null

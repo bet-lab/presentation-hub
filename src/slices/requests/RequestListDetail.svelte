@@ -4,17 +4,22 @@
 	import { Button, buttonVariants } from '$hub-ui/ui/button/index.ts';
 	import { Textarea } from '$hub-ui/ui/textarea/index.ts';
 	import NativeSelect from '$hub-ui/parts/NativeSelect.svelte';
-	import { requestDay, statusNames, targetHref, targetName, type ReplyDraft } from './list.client.ts';
+	import { requestDay, statusNames, targetHref, type ReplyDraft } from './list.client.ts';
+	import { groupName, placeName, placePicture } from './place.client.ts';
 	import type { RequestClient, RequestRow } from './request.client.ts';
 
-	let { row, client, writable, drafts, close }: {
+	let { row, client, writable, drafts, pictures, close }: {
 		row: RequestRow;
 		client: RequestClient;
 		writable: boolean;
 		drafts: Map<string, ReplyDraft>;
+		pictures: { generation: string | null; revision: number };
 		close?: () => void;
 	} = $props();
-	const href = $derived(targetHref(row, resolve('/').slice(0, -1)));
+	const base = resolve('/').slice(0, -1);
+	const href = $derived(targetHref(row, base));
+	const picture = $derived(placePicture(row, { base, ...pictures }));
+	let failed = $state<string>();
 	const editing = $derived(drafts.get(row.file));
 	let message = $state('');
 	let editButton = $state<HTMLButtonElement | null>(null);
@@ -55,11 +60,11 @@
 	<div class="flex items-start justify-between gap-2">
 		<div class="min-w-0">
 			<h3 tabindex="-1" class="text-base font-semibold focus-visible:ring-2 focus-visible:ring-ring" data-detail-heading>
-				{row.request ? targetName(row.request.target) : '요청 파일 확인 필요'}
+				{row.request ? placeName(row) : '요청 파일 확인 필요'}
 			</h3>
 			{#if row.request}
 				<p class="mt-1 text-xs text-muted-foreground" aria-live="polite">
-					{row.deck ?? '참고'} · {statusNames[row.request.status]} · <time datetime={row.request.at}>{requestDay(row.request.at)}</time>
+					{groupName(row)} · {statusNames[row.request.status]} · <time datetime={row.request.at}>{requestDay(row.request.at)}</time>
 				</p>
 			{/if}
 		</div>
@@ -68,6 +73,19 @@
 	{#each row.issues as issue, i (i)}
 		<p class="rounded-md border bg-muted px-3 py-2 text-xs" data-request-issue>{issue.path} {issue.message}</p>
 	{/each}
+	{#if picture}
+		<div class="relative w-full max-w-80 overflow-hidden bg-canvas ring-1 ring-border" style:aspect-ratio={picture.ratio} data-request-picture>
+			{#if failed === picture.src}
+				<p class="grid size-full place-items-center px-3 text-center text-xs text-muted-foreground">그림을 불러오지 못했습니다.</p>
+			{:else}
+				<img src={picture.src} alt={placeName(row)} class="size-full object-contain" onerror={() => { failed = picture.src; }} />
+				{#if picture.area}
+					<span class="absolute border-2 border-selected ring-1 ring-background" aria-hidden="true" data-request-area
+						style:left={picture.area.x + '%'} style:top={picture.area.y + '%'} style:width={picture.area.w + '%'} style:height={picture.area.h + '%'}></span>
+				{/if}
+			{/if}
+		</div>
+	{/if}
 	{#if row.request}
 		<div class="space-y-1">
 			<h4 class="font-semibold">요청</h4>

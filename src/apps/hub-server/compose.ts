@@ -292,7 +292,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 			}
 		},
 		requests: {
-			...requestApi(hubRoot),
+			...requestApi(hubRoot, async () => sceneMetasOf(await live.read((active) => active.generations.current()))),
 			eventRevision: notifier.revision,
 			workspaceEventRevision: pool.eventRevision,
 			changed: (data) => notifier.publish({ event: 'requests', data }),

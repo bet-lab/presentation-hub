@@ -3,27 +3,34 @@ import { join } from 'node:path';
 import {
 	requestIssues, requestsFromFolder, type RequestChange, type RequestFiles, type RequestHistory
 } from '../slices/content-landing/index.server.ts';
-import { readDeckShape } from '../slices/deck-editing/index.server.ts';
-import { decodeLibraryJson } from '../slices/references/index.server.ts';
-import { openRequests, parseRequestPath, requestCatalog, requestPath } from '../slices/requests/index.server.ts';
+import { readDeckShape, segmentTitle, type SceneMetaListJson } from '../slices/deck-editing/index.server.ts';
+import { capture, decodeLibraryJson, tilePiece } from '../slices/references/index.server.ts';
+import { openRequests, parseRequestPath, requestCatalog, requestPath, requestPlaces } from '../slices/requests/index.server.ts';
 import { scanCommittedScenes, scanScenes } from '../slices/scene-catalog/index.server.ts';
 import { checkLibraryMedia, readLibrary, readLibraryFolder, themeApi } from './library.server.ts';
 
-function connect(workspace: string | null, files: Omit<RequestFiles, 'scenePaths'>, scenes: Awaited<ReturnType<typeof scanScenes>>) {
+type SceneNames = SceneMetaListJson['scenes'];
+
+function connect(
+	workspace: string | null, files: Omit<RequestFiles, 'scenePaths'>, scenes: Awaited<ReturnType<typeof scanScenes>>, metas: SceneNames
+) {
 	const decoded = files.requests.map(({ path, bytes }) => ({ path, decoded: decodeLibraryJson(path, bytes) }));
+	const refs = readLibrary(files.library);
+	const { themes } = themeApi.read([...files.library, ...files.themes]);
+	const decks = files.decks.map(({ path, bytes }) => readDeckShape(new TextDecoder().decode(bytes), { id: path.split('/')[1] }));
 	return openRequests(workspace, decoded, {
-		readRequestCatalog: async (name) => requestCatalog(
-			name, readLibrary(files.library), themeApi.read([...files.library, ...files.themes]).themes,
-			files.decks.map(({ path, bytes }) => readDeckShape(new TextDecoder().decode(bytes), { id: path.split('/')[1] })),
-			scenes
-		)
-	});
+		readRequestCatalog: async (name) => requestCatalog(name, refs, themes, decks, scenes)
+	}, requestPlaces({ refs, themes, decks, scenes: metas }, {
+		segmentTitle: (segment) => segmentTitle(segment, metas.find(({ id }) => id === segment.scene)), pieceName: tilePiece, capture
+	}));
 }
 
-export function requestApi(hubRoot: string) {
+/** 장면의 이름은 라이브의 지금 세대에서 읽는다. 읽지 못했거나 실험에만 있는 장면은 id로 부른다. */
+export function requestApi(hubRoot: string, live: () => Promise<SceneMetaListJson> = async () => ({ scenes: [] })) {
 	const hubScenes = join(hubRoot, 'src/scenes');
+	const metas = () => live().then(({ scenes }) => scenes, (): SceneNames => []);
 	const open = async (workspace: string | null, files: RequestFiles) =>
-		connect(workspace, files, await scanCommittedScenes(hubScenes, files.scenePaths));
+		connect(workspace, files, await scanCommittedScenes(hubScenes, files.scenePaths), await metas());
 	return {
 		path: requestPath,
 		location: parseRequestPath,
@@ -32,7 +39,10 @@ export function requestApi(hubRoot: string) {
 			(await open(workspace, files)).change(file, patch),
 		folder: (workspace: string | null, root: string) => requestsFromFolder(root, {
 			folder: readLibraryFolder, themes: themeApi
-		}, async (files) => (await connect(workspace, files, await scanScenes({ hubScenes, contentScenes: join(root, 'scenes') }))).rows)
+		}, async (files) => {
+			const scenes = await scanScenes({ hubScenes, contentScenes: join(root, 'scenes') });
+			return (await connect(workspace, files, scenes, await metas())).rows;
+		})
 	};
 }
 
