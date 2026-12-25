@@ -73,7 +73,7 @@
 
 {#if snapshot && view}
 	<div class="chooser" data-take-chooser={view.deck.id}>
-		<div class="bar flex min-w-0 flex-wrap items-center gap-1 border-b bg-background px-3 py-2">
+		<div class="bar flex min-w-0 items-center gap-1 border-b bg-background px-3 py-2">
 			<h2 class="mr-auto min-w-0 truncate text-sm font-semibold" title={view.deck.title}>{view.deck.title}</h2>
 			{#if play.row}
 				<!-- 마우스로 고른 뒤에는 무대가 방향키를 받는다. -->
@@ -126,5 +126,9 @@
 	.notes:has(> *) { padding: 0.75rem 1.25rem 0; }
 	@media (max-width: 46rem) {
 		.chooser { height: auto; min-height: calc(100dvh - var(--spacing-bar)); grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr); }
+	}
+	@media (max-width: 30rem) {
+		.bar { flex-wrap: wrap; }
+		.bar h2 { flex-basis: 100%; }
 	}
 </style>

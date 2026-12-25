@@ -59,7 +59,7 @@
 
 <div class="panels min-w-0" class:small data-pin-active={pinActive ? true : undefined}>
 	<!-- 접을 때 높이가 달라지는 본문을 다시 관찰하지 않도록 같은 폭의 머리줄을 잰다. -->
-	<div bind:clientWidth={width} class="bar sticky z-10 flex min-w-0 items-center gap-1 border-b bg-background px-3 py-2">
+	<div bind:clientWidth={width} class="bar sticky z-10 flex min-w-0 items-center gap-1 border-b bg-background px-3 py-2" class:phone={width > 0 && width < 480}>
 		<h2 class="mr-auto min-w-0 truncate text-sm font-semibold" {title}>{title}</h2>
 		<Button size="icon" variant="ghost" aria-label="되돌리기" title="되돌리기" disabled={pinActive || !snapshot.canUndo} onclick={() => run('undo')}>
 			<Undo2 aria-hidden="true" />
@@ -113,6 +113,9 @@
 		grid-template-columns: minmax(0, 1fr);
 	}
 	.bar { top: var(--spacing-bar); }
+	/* 휴대폰 폭에서는 단추가 자리를 다 써 제목이 몇 글자만 남는다. 제목에 한 줄을 준다. */
+	.phone { flex-wrap: wrap; }
+	.phone h2 { flex-basis: 100%; }
 	.scroll { height: 100%; overflow: auto; }
 	/* 작은 폭에서도 같은 칸과 iframe을 그대로 쓴다. 크기를 바꾸며 쓰던 글과 초점이 남는다. */
 	.small { display: block; height: auto; }
