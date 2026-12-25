@@ -6,6 +6,7 @@ import { bindCheckout } from './checkout.server.ts';
 import { dropPending } from './drop.server.ts';
 import { blockMessages, type ChangeBlock, type ChangesJson } from './experiment-changes.wire.ts';
 import { compareCommits, crossedNames, type Comparison } from './experiment-compare.server.ts';
+import { withFailureLog } from './failure-log.server.ts';
 import { mediaPending } from './experiment-media.server.ts';
 import type { ExperimentOwner, ManagedExperiment } from './experiment-owner.server.ts';
 import { validWorkspace } from './library.wire.ts';
@@ -115,6 +116,7 @@ export function createExperimentChanges(o: Service) {
 	async function readOnly(request: Request, name: string): Promise<Seen | Response> {
 		const found: { root?: string } = {};
 		const response = await o.access.read(request, name, {
+			kind: 'changes',
 			readOnly: async (root) => {
 				found.root = root;
 				return new Response(null);
@@ -163,6 +165,7 @@ export function createExperimentChanges(o: Service) {
 	return async (request: Request, { name }: { name: string }): Promise<Response> => {
 		if (request.method !== 'GET' && request.method !== 'HEAD') return refused(405, '허용하지 않는 요청입니다.');
 		if (!o.review || !validWorkspace(name)) return missing();
-		return read(request, name, o.review).catch(unavailable);
+		const { review } = o;
+		return withFailureLog('changes', () => read(request, name, review)).catch(unavailable);
 	};
 }

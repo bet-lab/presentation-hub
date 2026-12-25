@@ -33,8 +33,8 @@ export type FileJob = {
 export type WarmUp = {
 	/** 그 구간의 정지 자리에 닿았다 */
 	stand(segment: number): void;
-	/** 이동을 시작했다. 받던 파일도 끊는다 */
-	leave(): void;
+	/** 그 구간으로 이동을 시작했다. 새로 받지 않고, 무대가 거기서 올릴 파일을 받던 중이면 끊는다 */
+	leave(to: number): void;
 	close(): void;
 };
 
@@ -67,35 +67,36 @@ export function deckFileJobs(deck: Pick<BootDeck | BakedDeck, 'source' | 'scenes
 	return [...code.values(), ...media.values()];
 }
 
-/** 정지 자리에 서 있는 동안 일을 하나씩 한다. 이동을 시작하면 하던 받기를 끊고 다음 자리에서 다시 받는다 */
+/** 정지 자리에 서 있는 동안 일을 하나씩 한다 */
 export function createWarmUp(jobs: readonly FileJob[], effects: Pick<StageEffects, 'after'>): WarmUp {
 	const waiting = [...jobs];
 	let failed: FileJob[] = [];
 	/** 지금 선 자리. 닿을 때마다 새 값이다 */
 	let here: { readonly segment: number } | null = null;
-	let busy: AbortController | null = null;
+	let busy: { readonly job: FileJob; readonly stop: AbortController } | null = null;
 	let cancel: (() => void) | null = null;
 	let closed = false;
 
-	/** 받을 차례인 일. 지금 구간과 앞뒤 구간의 파일은 무대가 받는다. 같은 영상을 함께 받으면 무대의 읽기가 이 받기가 끝날 때까지 선다 */
-	const next = (segment: number): number =>
-		waiting.findIndex((job) => ![segment - 1, segment, segment + 1].some((near) => job.segments.has(near)));
+	/** 그 구간에 설 때 무대가 올리는 파일인가. 같은 영상을 함께 받으면 무대의 읽기가 이 받기가 끝날 때까지 선다 */
+	const staged = (job: FileJob, segment: number): boolean => [segment - 1, segment, segment + 1].some((near) => job.segments.has(near));
+	const next = (segment: number): number => waiting.findIndex((job) => !staged(job, segment));
 	const later = (ms: number): void => {
-		if (here === null || busy !== null || next(here.segment) < 0) return;
 		cancel?.();
-		cancel = effects.after(ms, run);
+		cancel = here === null || busy !== null || next(here.segment) < 0 ? null : effects.after(ms, run);
 	};
 	const run = (): void => {
 		cancel = null;
 		if (here === null) return;
-		const [job] = waiting.splice(next(here.segment), 1);
-		if (job === undefined) return;
 		const from = here;
+		const at = next(from.segment);
+		const job = waiting[at];
+		if (job === undefined) return;
+		waiting.splice(at, 1);
 		const stop = new AbortController();
-		busy = stop;
-		// 받는 길이 약속을 내기 전에 던져도 실패로 센다. 이동하느라 끊은 파일은 맨 앞에 되돌린다
+		busy = { job, stop };
+		// 받는 길이 약속을 내기 전에 던져도 실패로 센다. 끊은 파일은 줄의 끝에 되돌려, 큰 파일 하나가 나머지를 막지 않게 한다
 		void Promise.resolve().then(() => job.run(stop.signal)).catch(() => {
-			if (stop.signal.aborted) waiting.unshift(job);
+			if (stop.signal.aborted) waiting.push(job);
 			else failed.push(job);
 		}).then(() => {
 			busy = null;
@@ -103,11 +104,10 @@ export function createWarmUp(jobs: readonly FileJob[], effects: Pick<StageEffect
 			later(here === from ? WARM_UP_GAP_MS : WARM_UP_REST_MS);
 		});
 	};
-	const leave = (): void => {
+	const rest = (): void => {
 		here = null;
 		cancel?.();
 		cancel = null;
-		busy?.abort();
 	};
 	return {
 		stand: (segment) => {
@@ -117,10 +117,14 @@ export function createWarmUp(jobs: readonly FileJob[], effects: Pick<StageEffect
 			failed = [];
 			later(WARM_UP_REST_MS);
 		},
-		leave,
+		leave: (to) => {
+			rest();
+			if (busy !== null && staged(busy.job, to)) busy.stop.abort();
+		},
 		close: () => {
 			closed = true;
-			leave();
+			rest();
+			busy?.stop.abort();
 		}
 	};
 }

@@ -2,7 +2,8 @@
 import { readBlobs } from '../../platform/git-blobs.server.ts';
 import { gitText } from '../../platform/git.server.ts';
 import { checkAnchor, type Checkout } from './checkout.server.ts';
-import { sizedTreeOf, type SizedEntry } from './objects.server.ts';
+import { keepBody, recallBody, recallTree } from './committed-memory.server.ts';
+import { knownTree, type SizedEntry } from './objects.server.ts';
 import { ObjectName } from './write.values.ts';
 import type { FileMode } from './write.wire.ts';
 
@@ -33,8 +34,10 @@ export async function readBodies(site: Checkout, chosen: readonly ChosenFile[]):
 async function treeAt(site: Checkout, commit: string) {
 	const id = ObjectName.parse(commit, site.format);
 	checkAnchor(site);
-	if (!id || await gitText(site.root, ['cat-file', '-t', id.text]) !== 'commit') throw new Error('파일을 읽을 커밋을 확인하세요.');
-	return sizedTreeOf(site, id);
+	if (!id || (!recallTree(site, id) && await gitText(site.root, ['cat-file', '-t', id.text]) !== 'commit')) {
+		throw new Error('파일을 읽을 커밋을 확인하세요.');
+	}
+	return knownTree(site, id);
 }
 
 /** 목록에서 고른 경로의 파일을 트리 순서대로 돌려준다. */
@@ -48,9 +51,12 @@ async function readFrom(site: Checkout, tree: ReadonlyMap<string, SizedEntry>, i
 		const file: SourceFile = { path, mode: entry.mode, bytes: empty };
 		files.push(file);
 		if (scenePath(path) || (themePath(path) && !/^themes\/[^/]+\/theme\.json$/.test(path))) continue;
-		chosen.push({ file, entry });
+		const bytes = recallBody(entry.oid);
+		if (bytes) file.bytes = bytes;
+		else chosen.push({ file, entry });
 	}
 	await readBodies(site, chosen);
+	for (const { file, entry } of chosen) keepBody(entry.oid, file.bytes);
 	checkAnchor(site);
 	return files;
 }
