@@ -43,6 +43,13 @@
 	/** 단추에 남은 초점을 거둔다 */
 	export function rest() { box?.focus({ preventScroll: true }); }
 
+	/** 크게 보고 있는 버전을 쓴다. 다음 슬라이드가 들어오는 동안이면 이미 보이는 그 슬라이드의 것이다 */
+	export function useSeen() {
+		play.land();
+		if (play.wanted?.take) use(play.wanted.id);
+		wake();
+	}
+
 	/** 누른 단추가 없어지면 쓰는 버전의 메뉴에서 이어 간다 */
 	function settle() {
 		if (document.activeElement !== document.body) return;
@@ -152,7 +159,7 @@
 			</p>
 			<Button variant="ghost" class="[@media(hover:none)]:min-h-11" onclick={(event: MouseEvent) => { play.flip(1); wake(); if (event.detail) rest(); }}>다음 버전 <Kbd class="keys">V</Kbd></Button>
 			{#if !chosen && wanted}
-				<Button class="[@media(hover:none)]:min-h-11" disabled={!view.writable} onclick={() => { use(wanted.id); wake(); rest(); }}>이걸로 쓰기 <Kbd class="keys">Enter</Kbd></Button>
+				<Button class="[@media(hover:none)]:min-h-11" disabled={!view.writable} onclick={() => { useSeen(); rest(); }}>이걸로 쓰기 <Kbd class="keys">Enter</Kbd></Button>
 			{/if}
 			<Button variant="ghost" size="icon" class="[@media(hover:none)]:size-11" aria-label="화면 가득 보기 끝내기" title="화면 가득 보기 끝내기 (Esc)" onclick={close}><X aria-hidden="true" /></Button>
 		</div>

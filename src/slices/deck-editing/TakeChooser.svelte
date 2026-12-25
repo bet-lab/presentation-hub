@@ -56,7 +56,7 @@
 			big: play.big, full: play.full, run: tab.run, slide, move: play.move,
 			// 앞에 누른 단추에 초점이 남으면 Enter가 보고 있는 버전을 쓰지 않고 그 단추를 다시 누른다.
 			flip: (by) => { play.flip(by); films?.rest(); films?.wake(); },
-			use: () => { if (play.wanted?.take) use(play.wanted.id); films?.wake(); },
+			use: () => films?.useSeen(),
 			open: () => void films?.open(), close: () => films?.close()
 		});
 	};
