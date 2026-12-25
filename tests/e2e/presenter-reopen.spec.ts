@@ -58,7 +58,7 @@ test('닫힌 청중 화면을 발표자 보기의 단추로 다시 열면 자리
 	const [stage] = await Promise.all([context.waitForEvent('page'), again.click()]);
 	await stage.waitForFunction(() => window.__deck !== undefined);
 	await stage.evaluate(() => window.__deck.ready());
-	await expect(stage).toHaveURL(new RegExp(`#s=${TOKEN}&at=4$`));
+	await expect(stage).toHaveURL(/#s=[0-9a-f]{32}&at=4$/);
 	await expect(again).toBeHidden(WAIT);
 	await expect(presenter.locator('.ph-presenter-place-now')).toHaveText('2');
 	expect(await seconds(presenter)).toBeGreaterThanOrEqual(before);

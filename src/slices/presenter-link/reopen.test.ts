@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeBus, hubWindow, type Bus } from './hub-harness.client.ts';
 import { startPresenterLink, startStageLink } from './index.ts';
-import { SEEK_AFTER_MS } from './seek.client.ts';
+import { SEEK_AFTER_MS, YIELDED_WAIT_MS } from './seek.client.ts';
 
-// 발표 화면이 닫힌 뒤 다시 잇는 두 길: 발표자 보기가 같은 토큰으로 다시 연다, 목록에서 새로 연 발표 화면을 찾아 그 토큰으로 옮긴다.
+// 발표 화면이 닫힌 뒤 다시 잇는 두 길: 발표자 보기가 새 토큰으로 다시 열고 옮겨 간다, 목록에서 새로 연 발표 화면을 찾아 그 토큰으로 옮긴다.
 
 const TOKEN = 'a1b2c3d4e5f60718293a4b5c6d7e8f90';
 const PRESENTER = '/decks/demo/presenter';
@@ -58,7 +58,7 @@ function presenter(bus: Bus, token = TOKEN) {
 }
 
 describe('닫힌 발표 화면을 다시 연다', () => {
-	it('같은 토큰과 마지막 자리로 열고, 지난 시간을 새 창이 읽을 곳에 적는다', async () => {
+	it('새 토큰과 마지막 자리로 열어 그 창으로 옮기고, 지난 시간을 새 창이 읽을 곳에 적는다', async () => {
 		const bus = fakeBus();
 		const s = stage(bus, { hash: `#s=${TOKEN}&at=4`, at: 4 });
 		const v = presenter(bus);
@@ -69,10 +69,40 @@ describe('닫힌 발표 화면을 다시 연다', () => {
 		s.close();
 		await run(4000);
 		expect(v.last()).toMatchObject({ connected: false });
+		// 창이 막히면 제 토큰에 남는다
 		v.link.reopen();
-		expect(v.opened).toEqual([`${address('/decks/demo/present')}#s=${TOKEN}&at=4`]);
-		const start = Number(v.saved.get(`ph-clock-${TOKEN}`));
+		expect(v.win.location.hash).toBe(`#presenter&s=${TOKEN}`);
+		v.opens({ closed: false, focus: vi.fn() });
+		v.link.reopen();
+		const hash = new URL(v.opened.at(-1) ?? '').hash;
+		const token = /^#s=([0-9a-f]{32})&at=4$/.exec(hash)?.[1] ?? '';
+		expect(token).not.toBe(TOKEN);
+		expect([v.win.location.hash, v.win.name]).toEqual([`#presenter&s=${token}`, `ph-presenter-${token}`]);
+		const start = Number(v.saved.get(`ph-clock-${token}`));
 		expect(Date.now() - start).toBeGreaterThanOrEqual(4000);
+		stage(bus, { hash, at: 4 });
+		await run(2000);
+		expect(v.last()).toMatchObject({ connected: true, at: 4 });
+	});
+
+	it('앞의 발표 화면이 느려졌을 뿐 남아 있어도 다시 연 창과 이어진다', async () => {
+		const bus = fakeBus();
+		const v = presenter(bus);
+		const first = stage(bus, { hash: `#s=${TOKEN}&at=4`, at: 4 });
+		await run(1000);
+		// 박동 없이 토큰 물음에만 답한다
+		first.close();
+		const slow = new bus.FakeChannel(`ph-presenter-claim-${TOKEN}`);
+		slow.addEventListener('message', (e) => {
+			const asked: unknown = e.data;
+			if (typeof asked === 'object' && asked !== null && 'restart' in asked) slow.postMessage({ t: 'taken', restart: asked.restart });
+		});
+		await run(4000);
+		v.opens({ closed: false, focus: vi.fn() });
+		v.link.reopen();
+		stage(bus, { hash: new URL(v.opened.at(-1) ?? '').hash, at: 4 });
+		await run(2000);
+		expect(v.last()).toMatchObject({ connected: true, at: 4 });
 	});
 });
 
@@ -119,6 +149,20 @@ describe('주소를 복사해 연 발표 화면이 함께 열려 있다', () => 
 		v.link.send('next');
 		await run(200);
 		expect([back.orders, copy.orders]).toEqual([['next'], []]);
+	});
+
+	it('원래 화면이 끝내 돌아오지 않으면 남은 복사본과 이어진다', async () => {
+		const bus = fakeBus();
+		const first = stage(bus, { hash: `#s=${TOKEN}&at=3`, at: 3 });
+		const v = presenter(bus);
+		await run(1000);
+		stage(bus, { hash: `#s=${TOKEN}&at=6`, at: 6 });
+		await run(1000);
+		first.close();
+		await run(SEEK_AFTER_MS + YIELDED_WAIT_MS - 1000);
+		expect(v.last()).toMatchObject({ connected: false });
+		await run(3000);
+		expect(v.last()).toMatchObject({ connected: true, at: 6 });
 	});
 
 	it('발표 화면에서 P 를 눌러 이 창의 해시가 바뀌면 그 발표 화면으로 옮긴다', async () => {

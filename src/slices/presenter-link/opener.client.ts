@@ -29,6 +29,8 @@ import {
 // 창에서 쓰는 면만 적는다. 실제 Window 가 그대로 들어가고, 시험은 이 모양의 가짜를 쓴다.
 export type LinkWindow = TransportWindow & {
 	readonly location: { readonly href: string; readonly hash: string };
+	/** 발표자 보기의 창 이름. 그 토큰의 발표 화면이 P 로 이 창을 다시 찾는다 */
+	name?: string;
 	readonly history: { replaceState(data: null, unused: string, url: string): void };
 	// 팝업이 막히면 null 이다
 	open(url: string, target: string, features: string): unknown;
@@ -52,7 +54,7 @@ export type StageSnapshot = {
 	elapsedMs: number;
 	// 화면을 가렸으면 그 색
 	cover?: 'black' | 'white';
-	// 청중 화면에 그림이 나오지 않은 자리. failed 가 거짓이면 불러오는 중이다. next 는 다음을 누르면 갈 자리다
+	// 청중 화면에 그림이 나오지 않은 자리. failed 가 거짓이면 불러오는 중이다. next 는 가던 쪽으로 다시 누르면 갈 자리다
 	unseen?: { at: number; failed: boolean; next: number | null; blank: boolean };
 };
 export type PresenterSnapshot = StageSnapshot & { connected: boolean; input?: string };
@@ -263,7 +265,11 @@ export function startStageLink(win: LinkWindow, o: StageSource, presenter: strin
 	const asked = hub !== null && role instanceof StageRole;
 	if (!asked) join();
 	claim(asked);
-	const stopAnswering = hub === null ? null : answerSeekers(hub.open, hub.deck, () => (published && !yielded && channel !== null && ends.size === 0 ? token : null));
+	const stopAnswering = hub === null ? null : answerSeekers(hub.open, hub.deck, {
+		token: () => (published && channel !== null && ends.size === 0 ? token : null),
+		yielded: () => yielded,
+		now: () => Date.now()
+	});
 
 	// 문서가 떠나면(닫기, 다시 불러오기) 붙은 발표자 보기에게 알린다. 다시 불러오는 동안 발표자 보기가 앞 문서를 보고 명령을 보내지 않는다
 	const onLeave = (): void => {
@@ -300,7 +306,7 @@ export function startStageLink(win: LinkWindow, o: StageSource, presenter: strin
 			// 발표자 보기는 이 토큰으로 이어진다. 첫 상태를 보내기 전에 다시 불러와도 같은 토큰으로 서게 먼저 적는다
 			remember();
 			// 토큰마다 이름이 하나라 이미 열린 발표자 보기가 있으면 새 창을 더 만들지 않고 그 창을 쓴다
-			const opened = win.open((presenter ?? withoutHash(win.location.href)) + presenterHash(token), `ph-presenter-${token.value}`, features);
+			const opened = win.open((presenter ?? withoutHash(win.location.href)) + presenterHash(token), presenterName(token), features);
 			return opened === null || opened === undefined ? 'blocked' : 'opened';
 		},
 		remember,
@@ -316,6 +322,9 @@ export function startStageLink(win: LinkWindow, o: StageSource, presenter: strin
 		}
 	};
 }
+
+/** 토큰마다 하나인 발표자 보기의 창 이름 */
+const presenterName = (token: SessionToken): string => `ph-presenter-${token.value}`;
 
 /** 다시 연 창이 이만큼 지나도 이어지지 않으면 다시 누를 때 새로 연다(ms) */
 const REOPEN_MS = 10_000;
@@ -406,6 +415,7 @@ export function startPresenterLink(win: LinkWindow, o: { onState(s: PresenterSna
 		show(false);
 		token = other;
 		transport = connect();
+		win.name = presenterName(token);
 		try {
 			win.history.replaceState(null, '', withoutHash(win.location.href) + presenterHash(token));
 		} catch {
@@ -443,11 +453,15 @@ export function startPresenterLink(win: LinkWindow, o: { onState(s: PresenterSna
 				opening.window.focus();
 				return;
 			}
+			// 새 토큰으로 연다. 가려져 느려졌을 뿐인 앞의 발표 화면이 남아 있으면 같은 토큰은 그 화면이 지킨다.
 			// 새 창은 연 창의 sessionStorage 를 복사해 받는다. 시계가 0이던 때를 여기 적어 두면 다시 연 발표 화면이 지난 시간을 잇는다
 			const { at, elapsed } = last;
-			sessionClock(win, token).follow(elapsed instanceof ClockWaiting ? null : elapsed.value + (Date.now() - takenAt));
-			const stage = win.open(stageAddress(win.location.href) + stageHash(token, at), '_blank', '');
+			const fresh = SessionToken.random();
+			sessionClock(win, fresh).follow(elapsed instanceof ClockWaiting ? null : elapsed.value + (Date.now() - takenAt));
+			const stage = win.open(stageAddress(win.location.href) + stageHash(fresh, at), '_blank', '');
+			if (stage === null || stage === undefined) return;
 			if (isPostTarget(stage)) reopened = stage;
+			move(fresh);
 			opening = isOpenedWindow(stage) ? { window: stage, since: Date.now() } : null;
 		},
 		close() {
