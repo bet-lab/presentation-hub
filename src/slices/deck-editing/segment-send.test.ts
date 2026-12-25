@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ClipJson } from './edit.client.ts';
-import { formatDeck, type DeckJson, type SegmentJson } from './format.wire.ts';
+import { formatDeck, type AdjustJson, type DeckJson, type SegmentJson } from './format.wire.ts';
 import { createEditorSession } from './editor-session.client.ts';
 import type { PreviewGenerationJson } from './preview.client.ts';
 import {
@@ -157,6 +157,23 @@ describe('받는 덱의 새 내용', () => {
 		expect(first.ok && names(first.deck)).toBe('abcxy');
 		const last = put(to(), 'last');
 		expect(last.ok && names(last.deck)).toBe('xyabc');
+	});
+
+	it('요소에 덧씌운 값은 그대로 옮기고, 만든 비율과 맞춤은 받는 덱의 비율과 다를 때 그대로 남긴다', () => {
+		const adjust: AdjustJson[] = [
+			{ at: '/label', font: 'body', size: 40, weight: 700, align: 'center', move: [12, -8], width: 300 },
+			{ at: '1/2', text: 'a 지도', tag: 'p', of: 2, move: [0, 0] },
+			{ at: '1', tag: 'div', of: 1, cols: [2, 1], swap: true }
+		];
+		const made = { w: 1280, h: 720, fit: 'redraw' } as const;
+		const adjusted: ClipJson = { ...clip, segments: [row('a', { adjust }), row('b', { adjust, canvas: made })] };
+		const send = (h: 720 | 800) => {
+			const done = receive({ deck: { ...to(), canvas: { w: 1280, h } }, tag: '' }, adjusted, { place: 'last', redraw: false, freshId }, scenes);
+			if (!done.ok) throw new Error(done.message);
+			return done.deck.segments.slice(2);
+		};
+		expect(send(800).map((item) => [item.adjust, item.canvas])).toEqual([[adjust, undefined], [adjust, made]]);
+		expect(send(720).map((item) => [item.adjust, item.canvas])).toEqual([[adjust, { w: 1280, h: 800 }], [adjust, undefined]]);
 	});
 
 	it('빈 덱에도 넣고, 고른 자리의 구간이 없으면 다른 자리에 넣지 않는다', () => {
@@ -369,6 +386,42 @@ describe('이동', () => {
 		expect(session.actions.current().deck).toEqual(from());
 		expect(session.step('redo')).toBe(false);
 		expect(session.actions.stands(sent.op ?? { kind: 'remove', ids: [] })).toBe(false);
+	});
+
+	it('요소의 값을 여러 구간에 적은 편집과 이동이 한 이력에서 차례로 되돌아가고 다시 실행된다', async () => {
+		const server = hub(from(), to());
+		const session = await opened(server);
+		const { actions } = session;
+		const sizes = () => actions.current().deck.segments.map(({ id, adjust }) => id + (adjust?.[0]?.size ?? '')).join(' ');
+		const spread = (id: string, ids: string[], size: number) =>
+			({ kind: 'spreadAdjust' as const, id, ids, items: [{ place: { at: '/label' }, values: { size } }, { place: { at: '1/2', tag: 'p', of: 2 }, values: null }] });
+		expect(actions.commit(spread('a', ['b', 'c'], 40))).toBe(true);
+		const result = await move(session, await receiverOf(server), server.request);
+		if (result.state !== 'sent' || !result.sent.op) throw new Error(JSON.stringify(result));
+		const { op } = result.sent;
+		expect(server.read('to').segments.map(({ adjust }) => adjust)).toEqual([undefined, undefined, undefined, [{ at: '/label', size: 40 }]]);
+		expect(actions.commit(spread('c', ['d'], 60))).toBe(true);
+		const steps = ['a b c d', 'a b40 c40 d', 'c40 d', 'c40 d60'];
+		const seen = [sizes()];
+		for (let step = 0; step < 3; step++) {
+			session.step('undo');
+			seen.unshift(sizes());
+		}
+		expect(seen).toEqual(steps);
+		expect(actions.stands(op)).toBe(false);
+		session.step('redo');
+		session.step('redo');
+		expect([sizes(), actions.stands(op)]).toEqual([steps[2], true]);
+
+		// 잊은 이동과 그 뒤의 편집만 다시 실행할 수 없다. 앞의 편집은 남는다.
+		session.step('undo');
+		actions.forget(op);
+		session.step('redo');
+		expect(sizes()).toBe(steps[1]);
+		session.step('undo');
+		expect(sizes()).toBe(steps[0]);
+		session.step('redo');
+		expect(sizes()).toBe(steps[1]);
 	});
 
 	it('그 뒤에 어느 덱이든 고쳤거나 다른 구간을 또 옮겼으면 되돌리지 않는다', async () => {
