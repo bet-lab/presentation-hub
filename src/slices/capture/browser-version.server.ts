@@ -6,6 +6,9 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
+/** 변경 시각은 커널이 틱마다 한 번 재는 시계로 적혀, 실제로 바꾼 때보다 10ms쯤 이를 수 있다. */
+const CLOCK_SLACK_MS = 100;
+
 type CaptureBrowser = {
 	version(): Promise<string>;
 	/** 이미 떠 있거나 뜨는 중인지다. */
@@ -48,7 +51,7 @@ export function browserVersion(cacheDir: string, engine: string, browser: Captur
 		try {
 			const executable = await browser.executable();
 			const now = executable && await identity(executable);
-			if (!now || now.changed >= started) return version;
+			if (!now || now.changed >= started - CLOCK_SLACK_MS) return version;
 			await mkdir(cacheDir, { recursive: true });
 			await writeFile(temporary, JSON.stringify({ executable, identity: now.text, version }), { flag: 'wx', mode: 0o600 });
 			await rename(temporary, file);

@@ -524,9 +524,9 @@ it('초기화한 캐시 폴더가 사라져도 동시 게시가 폴더를 복구
 async function restarted(launch?: (app: string) => Promise<void>) {
 	const app = join(tmp.dir, 'chrome');
 	await writeFile(app, 'chrome one');
-	// 띄우기 전에 놓인 실행 파일이어야 한다.
+	// 띄우기 한참 전에 놓인 실행 파일이어야 한다. 막 바뀐 파일은 띄운 뒤에 바뀌었을 수 있어 판을 적지 않는다.
 	const { ctimeMs } = await stat(app);
-	while (Date.now() <= ctimeMs + 1) await setImmediate();
+	while (Date.now() <= ctimeMs + 101) await delay(10);
 	executable.mockResolvedValue(app);
 	if (launch) version.mockImplementationOnce(async () => {
 		await launch(app);
