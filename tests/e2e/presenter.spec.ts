@@ -440,8 +440,9 @@ test.describe('발표자 보기', () => {
 		const presenter = await openByKey(page);
 		const status = presenter.locator('.ph-presenter-status.ph-presenter-input');
 		await expect(status).toContainText('덱이 바뀌었습니다');
-		// 앞의 둘은 자리 글을 줄이면 안내가 다 들어가는 크기다
-		const sizes = [{ width: 1100, height: 760 }, { width: 1100, height: 620 }, { width: 1280, height: 620 }, { width: 640, height: 720 }];
+		// 첫째는 P 로 열리는 크기다. 높이가 줄면 지금 화면이 좁아져 안내의 폭이 모자란다. 얼마부터 모자란지는 기기의 한글 글꼴에 달렸으므로 두 높이를 본다
+		const opened = { width: 1100, height: 760 };
+		const sizes = [opened, { width: 1100, height: 660 }, { width: 1100, height: 620 }, { width: 1280, height: 620 }, { width: 640, height: 720 }];
 		for (const size of sizes) {
 			const name = `${size.width}x${size.height}`;
 			await presenter.setViewportSize(size);
@@ -453,19 +454,20 @@ test.describe('발표자 보기', () => {
 				};
 				const note = document.querySelector('.ph-presenter-status');
 				const width = () => box('.ph-presenter-now .ph-presenter-frame').width;
-				const shown = { frame: width(), label: box('.ph-presenter-now .ph-presenter-label').height, note: box('.ph-presenter-status'), cell: box('.ph-presenter-now') };
+				const shown = { frame: width(), label: box('.ph-presenter-now .ph-presenter-label').height, note: box('.ph-presenter-status'), cell: box('.ph-presenter-now'), where: box('.ph-presenter-now .ph-presenter-where').width };
 				const cut = note === null ? 0 : note.scrollWidth - note.clientWidth;
 				const text = note?.textContent ?? '';
 				if (note !== null) note.textContent = '';
 				const plain = width();
 				if (note !== null) note.textContent = text;
-				return { frame: shown.frame, plain, label: shown.label, note: shown.note.height, noteRight: shown.note.right, cellRight: shown.cell.right, cut };
+				return { frame: shown.frame, plain, label: shown.label, note: shown.note.height, noteRight: shown.note.right, cellRight: shown.cell.right, where: shown.where, cut };
 			});
 			expect(at.frame, name).toBe(at.plain);
 			expect(at.label, name).toBeLessThan(24);
 			expect(at.note, name).toBeLessThan(24);
 			expect(at.noteRight, name).toBeLessThanOrEqual(at.cellRight + 1);
-			if (size.width === 1100) expect(at.cut, name).toBe(0);
+			// 모자란 폭은 구간 번호가 먼저 다 내준다
+			if (at.where > 0 || size === opened) expect(at.cut, name).toBe(0);
 		}
 		await overviewButton(presenter).click();
 		await expect(tiles(presenter)).toHaveCount(STOPS);
