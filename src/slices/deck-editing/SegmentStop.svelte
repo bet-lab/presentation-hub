@@ -41,6 +41,8 @@
 			image.onerror = () => {
 				leave();
 				failure = url;
+				// 장면이 빠졌다가 돌아오면 앞의 그림을 다시 청할 수 있고, 그사이 덱을 고쳤으면 그 주소는 낡았다. 잊고 지금 주소로 청한다.
+				if (url === shown.url) shown = { url: '', look: '' };
 			};
 			return () => {
 				image.onload = image.onerror = null;
