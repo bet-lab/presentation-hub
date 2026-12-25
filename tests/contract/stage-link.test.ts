@@ -29,7 +29,10 @@ const sameSnapshot: Same<LinkSnapshotJson, StageSnapshot> = true;
 const sameOrder: Same<LinkOrderJson, StageOrder> = true;
 // startStageLink 가 돌려준 자리와 함수가 무대의 start 가 받는 꼴에 대입된다(배선이 하는 넘김)
 type Start = ReturnType<typeof startPlayer>['start'];
-const startTakes: Assignable<[StageHandle['initialAt'], StageHandle['remember'], StageHandle['openPresenter']], Parameters<Start>> = true;
+const startTakes: Assignable<
+	[StageHandle['initialAt'], StageHandle['remember'], StageHandle['openPresenter'], StageHandle['initialElapsedMs']],
+	Parameters<Start>
+> = true;
 const sameRemember: Same<RememberPlace, StageHandle['remember']> = true;
 const sameOpen: Same<OpenPresenter, StageHandle['openPresenter']> = true;
 // 무대가 내는 발표자 보기의 주소가 startStageLink 가 받는 꼴에 대입된다
