@@ -34,6 +34,8 @@ export type ResolveExternal = SaveFiles & { action: 'accept' | 'discard' };
 export type WriteTransaction = {
 	read(path: string, commit?: string): Promise<CommittedFile>;
 	inspect(): Promise<WriteInspection>;
+	/** 지금 커밋의 이름만 읽는다. 큐 밖에서도 부를 수 있다. */
+	head(): Promise<string>;
 	prepareRecovery(): Promise<RecoveryResult | null>;
 	recover(): Promise<WriteReport>;
 	save(input: SaveFiles): Promise<WriteReport>;
@@ -174,6 +176,7 @@ export async function openWriteTransaction(target: WriteTarget, progress?: Write
 			return readCommitted(site, head, path);
 		},
 		inspect: () => inspect(site),
+		head: async () => (await readHead(site)).text,
 		prepareRecovery: () => writeInTurn(async () => {
 			await recheckWriter(site);
 			return prepareRecovery(site);

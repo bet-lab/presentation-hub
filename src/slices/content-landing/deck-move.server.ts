@@ -24,7 +24,7 @@ export async function moveSegments(
 		{ side: 'to', id: to.id, path: file(to.id), tag: to.etag, content: body.deck }
 	] as const;
 
-	return access.write(name, async ({ tx, head }) => {
+	return access.write(name, sides.map(({ path }) => path), async ({ tx, head }) => {
 		/** 화면이 읽은 판과 다른 덱을 답한다. 커밋을 주지 않으면 지금 HEAD에서 읽는다. */
 		const changedIn = async (commit?: string) => {
 			const changed = [];

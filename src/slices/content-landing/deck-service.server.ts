@@ -57,6 +57,7 @@ function presence(access: ResourceAccess, media: EditorMediaPorts, request: Requ
 	}
 	return access.read(request, name, {
 		kind: 'deck-media',
+		resource: path,
 		readOnly: async () => refused(403, '읽기 전용입니다.'),
 		async committed({ writer, tx, head }) {
 			if (!(await tx.read(path, head)).bytes) return absent();
@@ -100,6 +101,7 @@ export function createDeckService(access: ResourceAccess, ports?: DeckSavePorts,
 		if (request.method === 'GET' || request.method === 'HEAD') {
 			return access.read(request, name, {
 				kind: 'deck',
+				resource: path,
 				readOnly: (root) => readOnly(root, path),
 				committed: async ({ tx, head }, access) => present((await tx.read(path, head)).bytes, access)
 			});
@@ -118,7 +120,7 @@ export function createDeckService(access: ResourceAccess, ports?: DeckSavePorts,
 		const suffix = ports.summary(request.headers.get('x-deck-operations'));
 		if (suffix === null) return refused(400, '덱 편집 연산 이름을 확인해 주세요.');
 
-		return access.write(name, async (site) => {
+		return access.write(name, [path], async (site) => {
 			const { writer, tx, head } = site;
 			if (create && !available(writer.root, id)) return stale();
 			const changes: FileChange[] = [];

@@ -124,7 +124,14 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		target = writer;
 		try {
 			const opened = await openWriteTransaction(writer);
-			const tx = { ...opened, inspect: () => liveState.inspect(opened.inspect) };
+			const tx: WriteTransaction = {
+				...opened,
+				inspect: () => liveState.inspect(opened.inspect),
+				recover: () => liveState.step(opened.recover),
+				save: (input) => liveState.step(() => opened.save(input)),
+				apply: (input) => liveState.step(() => opened.apply(input)),
+				resolveExternal: (input) => liveState.step(() => opened.resolveExternal(input))
+			};
 			const recovery = await tx.recover();
 			if (recovery.problem !== null && recovery.problem !== 'external') return undefined;
 			const site = await bindWriter(writer);
@@ -244,7 +251,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		if (opened === undefined) return unknown();
 		if (opened === null) return disabled(disabledMessage);
 		const { tx, writer, site } = opened;
-		return inWriteQueue(() => liveState.write(() => withFailureLog(kind, async () => {
+		return liveState.queued(inWriteQueue(() => liveState.write(() => withFailureLog(kind, async () => {
 			// 첫 설치가 만드는 임시 파일을 외부 편집으로 분류하지 않는다. 이후에는 모든 경로를 그대로 대조한다.
 			if (firstBuild) {
 				await firstBuild();
@@ -271,7 +278,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 				const left = before && allLeftovers(writer).some((record) => !before?.includes(record));
 				return left || landing.interrupted() || await pendingRecord(roots.contentRoot) ? unknown() : disabled(message);
 			}
-		}))).catch(() => unknown()).finally(() => retries.check());
+		})))).catch(() => unknown()).finally(() => retries.check());
 	}
 
 	/** 라이브부터 마친다. 게시가 끊긴 반영은 authorized가 먼저 이어 가며, 다시 빌드하므로 사람을 기다리지 않는 기록이 남았을 때만 서두른다. */
@@ -455,7 +462,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 	const access = createResourceAccess({
 		openingWriter, contentRoot: roots.contentRoot, localOrigin: options.localOrigin,
 		listWorkspaces: ports.listWorkspaces,
-		inspectWriter, interrupted: landing.interrupted,
+		inspectWriter, interrupted: landing.interrupted, busy: liveState.busy, clean: liveState.recentlyClean,
 		byName: experiments?.byName, authorize: (apply) => authorized('save', apply, readOnly, uncertain),
 		validate, complete: (before, report, name) => name === undefined ? saved(before, report) : completed(report)
 	});

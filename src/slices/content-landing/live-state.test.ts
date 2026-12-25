@@ -72,3 +72,53 @@ it('실패한 쓰기 차례도 앞서 확인한 값을 잊는다', async () => {
 	await state.write(async () => { throw new Error('저장 실패'); }).catch(() => {});
 	expect(state.recentlyClean()).toBe(false);
 });
+
+it('긴 쓰기 차례가 도는 동안에는 시작할 때 확인한 값을 끝까지 쓰고, 오래된 값은 되살리지 않는다', async () => {
+	const { clock, state } = setup();
+	const turn = async (seen: boolean) => {
+		await state.write(async () => {
+			clock.now += 60_000;
+			expect(state.recentlyClean()).toBe(seen);
+		});
+		expect(state.recentlyClean()).toBe(false);
+	};
+	await state.inspect(clean);
+	await turn(true);
+	await state.inspect(clean);
+	clock.now += 20_000;
+	await turn(false);
+});
+
+it('차례 안의 단계가 끝날 때마다 그 답으로 바꾼다', async () => {
+	const { state } = setup();
+	const report = (problem: WriteInspection['problem']) => async () => ({ head: 'a', paths: [], problem });
+	await state.write(async () => {
+		expect(state.recentlyClean()).toBe(false);
+		await state.step(report(null));
+		expect(state.recentlyClean()).toBe(true);
+		const saving = Promise.withResolvers<Awaited<ReturnType<ReturnType<typeof report>>>>();
+		const step = state.step(() => saving.promise);
+		// 저장하는 동안의 기록과 잠금은 중단이 아니다.
+		expect(state.recentlyClean()).toBe(true);
+		saving.resolve({ head: 'b', paths: [], problem: 'journal' });
+		await step;
+		expect(state.recentlyClean()).toBe(false);
+		await state.step(report(null));
+		await state.step(async () => { throw new Error('허가가 사라짐'); }).catch(() => {});
+		expect(state.recentlyClean()).toBe(false);
+	});
+});
+
+it('큐에서 기다리는 쓰기부터 끝난 쓰기까지 센다', async () => {
+	const { state } = setup();
+	const [first, second] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+	expect(state.busy()).toBe(false);
+	const turns = [state.queued(first.promise), state.queued(second.promise).catch(() => {})];
+	expect(state.busy()).toBe(true);
+	first.resolve();
+	await turns[0];
+	expect(state.busy()).toBe(true);
+	second.reject(new Error('저장 실패'));
+	await turns[1];
+	expect(state.busy()).toBe(false);
+});

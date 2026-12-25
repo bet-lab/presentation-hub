@@ -1,4 +1,4 @@
-/** 요청 본문은 큐 밖에서 받는다. 그 외의 목록·원문·수정은 한 차례에 확인한 소유권과 같은 판에서 처리한다. */
+/** 요청 본문은 큐 밖에서 받는다. 그 외의 목록·원문·수정은 함께 확인한 소유권과 커밋 하나에서 처리한다. */
 import type { AssetPorts } from './asset-service.server.ts';
 import { bindCheckout } from './checkout.server.ts';
 import { readCatalogFiles, readLibraryFiles } from './committed-files.server.ts';
@@ -110,6 +110,7 @@ export function createLibraryService(o: ResourceAccess, ports?: LibraryPorts, as
 			const list = view.path === null;
 			return o.read(request, name, {
 				kind: themes ? 'themes' : 'library',
+				resource: 'library',
 				revision: list ? () => name === undefined ? ports.eventRevision() : ports.workspaceEventRevision(name) : undefined,
 				readOnly: (root) => fromFolder(ports, root, view),
 				committed: async ({ writer, head }, access) => present(ports, await committed(writer, head, view), view, access)
@@ -121,7 +122,7 @@ export function createLibraryService(o: ResourceAccess, ports?: LibraryPorts, as
 		if (input instanceof Response) return input;
 		if (!uniqueLibraryFields(input.text)) return refused(400, '중복된 칸이 없는 JSON을 입력해 주세요.');
 
-		return o.write(name, async ({ writer, tx, head }) => {
+		return o.write(name, ['library'], async ({ writer, tx, head }) => {
 			// 다른 파일만 먼저 저장했으면 그 커밋의 까닭·묶음·진술로 다시 검사한다.
 			const files = await readCatalogFiles(await bindCheckout(writer), head);
 			const source = (themes ? files.themes : files.library).find((file) => file.path === path);
