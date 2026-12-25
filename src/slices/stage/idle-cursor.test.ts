@@ -68,6 +68,13 @@ describe('발표 화면의 커서', () => {
 		document.querySelector = (selector: string) => (selector.includes(':hover') ? button : real(selector));
 		h.fire(CURSOR_IDLE_MS);
 		expect(hidden()).toBe(false);
+		// 누르고 그대로 두면 감춘다. 다시 움직이면 누르려는 때다
+		button.click();
+		h.fire(CURSOR_IDLE_MS);
+		expect(hidden()).toBe(true);
+		move(3);
+		h.fire(CURSOR_IDLE_MS);
+		expect(hidden()).toBe(false);
 		document.querySelector = real;
 		h.fire(CURSOR_IDLE_MS);
 		expect(hidden()).toBe(true);

@@ -31,6 +31,7 @@ const press = (code: string, target: EventTarget = document): boolean => {
 	return event.defaultPrevented;
 };
 const point = (): void => void document.dispatchEvent(new Event('pointermove', { bubbles: true }));
+const move = (x: number): void => void document.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, screenX: x, screenY: 10 }));
 const nexts = (h: Harness): number => h.playback.events.filter((e) => 'next' in e).length;
 
 describe('발표 화면의 단추', () => {
@@ -45,6 +46,26 @@ describe('발표 화면의 단추', () => {
 		expect(shown(h)).toEqual(['ph-control ph-presenter-open', 'ph-control ph-fullscreen']);
 		h.fire(2500);
 		expect(shown(h)).toEqual([]);
+	});
+
+	it('단추 위에 마우스를 둔 동안에는 숨기지 않지만, 누르고 그대로 두면 숨긴다', async () => {
+		const { h } = await present();
+		const button = presenter(h);
+		// jsdom 은 포인터의 자리를 모르므로 :hover 를 흉내 낸다
+		const real = button.matches.bind(button);
+		button.matches = (selector: string) => selector === ':hover' || real(selector);
+		move(1);
+		h.fire(2500);
+		expect(shown(h)).toHaveLength(2);
+		button.click();
+		h.fire(2500);
+		expect(shown(h)).toEqual([]);
+		// 전체화면이 되며 브라우저가 낸 움직임은 마우스의 자리가 그대로다
+		move(1);
+		expect(shown(h)).toEqual([]);
+		move(2);
+		h.fire(2500);
+		expect(shown(h)).toHaveLength(2);
 	});
 
 	it('누르면 발표자 보기를 열고 초점을 놓는다', async () => {

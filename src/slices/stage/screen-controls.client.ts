@@ -34,6 +34,10 @@ export function createScreenControls(o: {
 	group.className = 'ph-controls';
 	/** 막힌 발표자 보기를 다시 열게 단추를 세워 두었다 */
 	let asking = false;
+	/** 단추를 누른 뒤 마우스를 아직 움직이지 않았다. 전체화면에 넣고 그 자리에 둔 마우스 때문에 단추가 청중 화면에 남지 않게 한다 */
+	let used = false;
+	/** 마지막으로 본 마우스의 자리(화면 좌표). 화면이 바뀌면 브라우저가 마우스는 그대로인데 움직임을 낸다 */
+	let last: { x: number; y: number } | null = null;
 	/** 단추를 숨길 타이머를 거두는 함수 */
 	let cancelHide: (() => void) | null = null;
 
@@ -45,8 +49,8 @@ export function createScreenControls(o: {
 	};
 	const rest = (): void => {
 		cancelHide = null;
-		// 포인터가 단추 위에 멈춰 있거나 다시 열기를 기다리면 그대로 두고 다시 잰다
-		if (asking || buttons().some((button) => button.matches(':hover'))) cancelHide = o.effects.after(FULLSCREEN_CONTROL_IDLE_MS, rest);
+		// 포인터가 누르려고 단추 위에 멈춰 있거나 다시 열기를 기다리면 그대로 두고 다시 잰다
+		if (asking || !used && buttons().some((button) => button.matches(':hover'))) cancelHide = o.effects.after(FULLSCREEN_CONTROL_IDLE_MS, rest);
 		else hide();
 	};
 	const reveal = (): void => {
@@ -56,8 +60,15 @@ export function createScreenControls(o: {
 	};
 
 	const pointed = (event: PointerEvent): void => {
-		if (event.pointerType !== 'touch') reveal();
+		if (event.pointerType === 'touch') return;
+		if (event.type === 'pointermove') {
+			if (last !== null && last.x === event.screenX && last.y === event.screenY) return;
+			last = { x: event.screenX, y: event.screenY };
+			used = false;
+		}
+		reveal();
 	};
+	const clicked = (): void => { used = true; };
 
 	const openPresenter = (): void => {
 		asking = o.openPresenter() === 'blocked';
@@ -69,6 +80,7 @@ export function createScreenControls(o: {
 	const screen = o.fullscreen.supported() ? createFullscreenControl(doc, o.fullscreen) : null;
 	group.append(presenter.element);
 	if (screen !== null) group.append(screen.element);
+	group.addEventListener('click', clicked);
 	doc.addEventListener('pointermove', pointed);
 	doc.addEventListener('pointerdown', pointed);
 	o.root.append(group);
