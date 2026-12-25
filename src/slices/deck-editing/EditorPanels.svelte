@@ -1,12 +1,13 @@
 <script lang="ts">
 	import { untrack, type Snippet } from 'svelte';
-	import { PanelRight, Redo2, Undo2 } from '@lucide/svelte';
+	import { PanelLeftRightDashed, PanelRight, Redo2, Undo2 } from '@lucide/svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as Resizable from '$hub-ui/ui/resizable/index.ts';
 	import DeckScreenLink from './DeckScreenLink.svelte';
 	import { editorFinals } from './editor-finals.svelte.ts';
 	import { savedTag, type EditorActions } from './editor.client.ts';
 	import type { EditorSnapshot } from './editor-session.client.ts';
+	import { keepReopen, readReopen } from './list-look.client.ts';
 	import SaveStatus from './SaveStatus.svelte';
 
 	let { snapshot, actions, offline, run, pinActive, pinExpanded, past, setPast, outline, stage, details }: {
@@ -29,8 +30,13 @@
 	let width = $state(0);
 	/** 머리줄의 높이. 휴대폰 폭에서는 두 줄이 된다 */
 	let bar = $state(0);
+	let list: ReturnType<typeof Resizable.Pane> | undefined = $state();
 	let pane: ReturnType<typeof Resizable.Pane> | undefined = $state();
 	let collapsed = $state(false);
+	/** 구간 목록을 접고 슬라이드를 크게 본다. 내용 칸은 필요할 때 제 단추로 따로 펼친다 */
+	let wide = $state(false);
+	/** 넓게 보기 전에 내용 칸이 펼쳐져 있었다. 접은 배치처럼 브라우저에 남긴다 */
+	let reopen = readReopen();
 	const small = $derived(width > 0 && width < 740);
 	const view = $derived(snapshot.view);
 	const title = $derived((view?.peek?.now ?? view?.deck)?.title ?? '');
@@ -60,6 +66,40 @@
 		if (pane?.isCollapsed()) pane.expand();
 		else pane?.collapse();
 	}
+
+	/** 두 옆 칸을 함께 접는다. 끝내면 접기 전의 폭으로 돌아가고, 전부터 접어 둔 내용 칸은 접힌 채로 둔다. */
+	function widen() {
+		if (wide) {
+			list?.expand();
+			if (reopen) pane?.expand();
+			return;
+		}
+		// 목록을 먼저 접어야 그때의 내용 칸이 남는다.
+		list?.collapse();
+		pane?.collapse();
+	}
+
+	/** 손잡이의 Enter는 배치가 바뀐 것을 알리지 않고 목록만 접는다. 알리는 길로 접고 편다. */
+	function press(event: KeyboardEvent) {
+		if (event.key !== 'Enter' || event.defaultPrevented) return;
+		event.preventDefault();
+		if (wide) widen();
+		else list?.collapse();
+	}
+
+	/** 손잡이로 목록을 접어도 넓게 보기다. 처음 받는 배치는 이 브라우저에 남아 있던 것이다. */
+	let before: readonly number[] | null = null;
+	function arranged(sizes: readonly number[]) {
+		if (before?.[0] && sizes[0] === 0) keepReopen(reopen = before[2] !== 0);
+		before = sizes;
+		wide = sizes[0] === 0;
+		collapsed = sizes[2] === 0;
+	}
+
+	/** 목록에서 할 일이 있으면 접은 목록을 펼친다. */
+	export function showOutline() {
+		if (!small && wide) widen();
+	}
 </script>
 
 <div class="panels min-w-0" class:small style:--editor-bar="{bar}px" data-pin-active={pinActive ? true : undefined}>
@@ -83,6 +123,10 @@
 				class="relative px-2 after:absolute after:-inset-x-[3px] after:-inset-y-[9px] after:content-['']" />
 		{/if}
 		{#if !small}
+			<Button variant={wide ? 'secondary' : 'ghost'} size="icon" aria-label="넓게 보기" title={wide ? '넓게 보기 끝내기' : '넓게 보기'}
+				aria-pressed={wide} disabled={pinActive} onclick={widen}>
+				<PanelLeftRightDashed aria-hidden="true" />
+			</Button>
 			<Button variant="ghost" size="icon" aria-label={collapsed ? '내용 펼치기' : '내용 접기'} aria-expanded={!collapsed}
 				aria-controls="editor-details" disabled={pinExpanded} title={collapsed ? '내용 펼치기' : '내용 접기'} onclick={toggle}>
 				<PanelRight aria-hidden="true" />
@@ -96,13 +140,14 @@
 
 	<div class="columns min-h-0">
 		<Resizable.PaneGroup direction="horizontal" autoSaveId="deck-editor" keyboardResizeBy={2}
-			onLayoutChange={(sizes) => { collapsed = sizes[2] === 0; }}>
-			<Resizable.Pane defaultSize={23} minSize={17} maxSize={38} class="min-w-0" order={1}>
+			onLayoutChange={arranged}>
+			<Resizable.Pane id="editor-outline" bind:this={list} collapsible defaultSize={23} minSize={17} maxSize={38} class="min-w-0" order={1}
+				inert={!small && wide}>
 				<div class="scroll" inert={pinActive}>{@render outline()}</div>
 			</Resizable.Pane>
-			<Resizable.Handle class={handle} aria-label="구간 목록 너비" aria-orientation="vertical" />
+			<Resizable.Handle class={handle} aria-label="구간 목록 너비" aria-orientation="vertical" onkeydowncapture={press} />
 			<Resizable.Pane defaultSize={49} minSize={30} class="min-w-0" order={2}>
-				<div class="scroll">{@render stage(small)}</div>
+				<div class="scroll stage">{@render stage(small)}</div>
 			</Resizable.Pane>
 			<Resizable.Handle class={handle} aria-label="내용 너비" aria-orientation="vertical" />
 			<Resizable.Pane id="editor-details" bind:this={pane} collapsible defaultSize={28} minSize={23} maxSize={48}
@@ -127,6 +172,8 @@
 	.phone h2 { flex-basis: calc(100% - var(--spacing) * 16); }
 	.phone :global([data-save-status]) { margin-left: auto; }
 	.scroll { height: 100%; overflow: auto; }
+	/* 무대가 칸의 남은 높이를 채워, 슬라이드가 그 안에 다 들어온다. */
+	.stage { display: flex; flex-direction: column; }
 	/* 작은 폭에서도 같은 칸과 iframe을 그대로 쓴다. 크기를 바꾸며 쓰던 글과 초점이 남는다. */
 	.small { display: block; height: auto; }
 	.small .columns :global([data-pane-group]) {
@@ -138,5 +185,5 @@
 	.small .columns :global([data-pane]) { overflow: visible !important; }
 	.small .columns :global([data-pane-resizer]) { display: none; }
 	.small .columns :global([data-pane]:first-child) { order: 1; }
-	.small .scroll { height: auto; overflow: visible; }
+	.small .scroll { display: block; height: auto; overflow: visible; }
 </style>

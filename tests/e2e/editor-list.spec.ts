@@ -515,6 +515,79 @@ test('목록 폭을 기억하고 내용 패널을 접었다 펼쳐도 선택을 
 	await expect(button(page, '되돌리기')).toBeDisabled();
 });
 
+test('넓게 보기는 두 옆 칸을 접어 슬라이드를 키우고 접기 전의 폭으로 돌아온다', async ({ page, site }) => {
+	await open(page, site);
+	const panes = () => page.evaluate(() => ['editor-outline', 'editor-details'].map((id) => document.getElementById(id)?.clientWidth));
+	const slide = page.locator('[data-canvas-wrap]');
+	const size = () => slide.evaluate((el) => el.clientWidth);
+	await page.getByLabel('구간 목록 너비').press('ArrowRight');
+	await expect(page.getByLabel('구간 목록 너비')).toHaveAttribute('aria-valuenow', '25');
+	const before = { panes: await panes(), slide: await size() };
+	const wide = button(page, '넓게 보기');
+	await wide.click();
+	await expect(wide).toHaveAttribute('aria-pressed', 'true');
+	await expect.poll(panes).toEqual([0, 0]);
+	await expect.poll(size).toBeGreaterThan(before.slide);
+	// 폭이 넉넉해도 아래가 잘리지 않는다.
+	await expect(slide).toBeInViewport({ ratio: 1 });
+	// 내용 칸만 펼쳐도 목록은 접힌 채다.
+	await button(page, '내용 펼치기').click();
+	await expect(wide).toHaveAttribute('aria-pressed', 'true');
+	await expect.poll(panes).toEqual([0, before.panes[1]]);
+	await wide.click();
+	await expect(wide).toHaveAttribute('aria-pressed', 'false');
+	await expect.poll(panes).toEqual(before.panes);
+	await expect.poll(size).toBe(before.slide);
+	// 접어 두었던 내용 칸은 넓게 보기를 끝내도 접힌 채로 둔다.
+	await button(page, '내용 접기').click();
+	await wide.click();
+	await expect.poll(panes).toEqual([0, 0]);
+	await wide.click();
+	await expect.poll(panes).toEqual([before.panes[0], 0]);
+	// 새로 읽어도, 손잡이로 목록을 접었어도 같다.
+	await wide.click();
+	await expect.poll(panes).toEqual([0, 0]);
+	await expect.poll(() => page.evaluate(() => localStorage.getItem('paneforge:deck-editor'))).toContain('"layout":[0,100,0]');
+	await page.reload();
+	await expect(wide).toHaveAttribute('aria-pressed', 'true', { timeout: 45_000 });
+	await wide.click();
+	await expect.poll(panes).toEqual([before.panes[0], 0]);
+	const grip = page.getByLabel('구간 목록 너비');
+	for (const key of ['Home', 'Enter']) {
+		await grip.press(key);
+		await expect(wide).toHaveAttribute('aria-pressed', 'true');
+		await expect.poll(panes).toEqual([0, 0]);
+		await expect(page.locator('#editor-outline')).toHaveJSProperty('inert', true);
+		await wide.click();
+		await expect.poll(panes).toEqual([before.panes[0], 0]);
+	}
+	// 접은 채로 다시 연 뒤 손잡이의 Enter로 펴도 목록을 바로 쓴다.
+	await grip.press('Enter');
+	await expect.poll(() => page.evaluate(() => localStorage.getItem('paneforge:deck-editor'))).toContain('"layout":[0,100,0]');
+	await page.reload();
+	await expect(wide).toHaveAttribute('aria-pressed', 'true', { timeout: 45_000 });
+	await grip.press('Enter');
+	await expect(wide).toHaveAttribute('aria-pressed', 'false');
+	await expect.poll(panes).toEqual([before.panes[0], 0]);
+	await heading(page, 'b').click();
+	await expect(heading(page, 'b')).toHaveAttribute('aria-current', 'true');
+	await page.setViewportSize({ width: 390, height: 844 });
+	await expect(wide).toHaveCount(0);
+});
+
+test('넓게 보기에서 팔레트로 장면을 넣으면 접은 목록을 펼치고 장면 검색으로 간다', async ({ page, site }) => {
+	await open(page, site);
+	await button(page, '넓게 보기').click();
+	await expect(button(page, '넓게 보기')).toHaveAttribute('aria-pressed', 'true');
+	await page.keyboard.press('ControlOrMeta+k');
+	const palette = page.getByRole('dialog', { name: '명령 팔레트' });
+	await palette.getByPlaceholder('페이지, 덱, 장면, 참고 찾기').fill('장면 넣기');
+	await expect(palette.getByRole('option', { name: /장면 넣기/ })).toBeEnabled({ timeout: 45_000 });
+	await page.keyboard.press('Enter');
+	await expect(page.getByRole('searchbox', { name: '장면 검색' })).toBeFocused();
+	await expect(button(page, '넓게 보기')).toHaveAttribute('aria-pressed', 'false');
+});
+
 test('입력 칸과 한글 조합, 열린 대화창에서는 목록 단축키가 구간을 바꾸지 않는다', async ({ page, site }) => {
 	await open(page, site);
 	const source = heading(page, 'b');
