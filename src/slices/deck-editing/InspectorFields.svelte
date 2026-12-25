@@ -55,7 +55,7 @@
 	{@const change = update(path)}
 	{#if field.kind === 'list' && Array.isArray(value)}
 		{@const samples = examples.flatMap((example) => Array.isArray(example) ? example : [])}
-		<InspectorList {context} {name} description={field.description} field={field.item} items={value} examples={samples} {change}>
+		<InspectorList {context} {name} {path} description={field.description} field={field.item} items={value} examples={samples} {change}>
 			{#snippet children(index)}
 				{@render single(field.item, name, value[index], [...path, index], samples, branch, relatedMedia(field.item, value, index, preferred))}
 			{/snippet}

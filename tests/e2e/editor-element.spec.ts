@@ -381,6 +381,111 @@ test('자유 배치에서는 상자 도구로 고른 글 상자의 글꼴과 정
 	await expect(panel(page)).toHaveCount(0);
 });
 
+test('무대에서 글을 고르면 속성의 목록도 그 글이 든 항목을 연다. 쓰던 글은 쓰던 항목에 저장하고, 목록에서 고른 항목은 남는다', async ({ page, controls }) => {
+	const props = await preview('timeline');
+	await controls.open((deck) => {
+		deck.segments = [{ id: 'line', scene: 'timeline', sceneVersion: 1, seed: 1, props, beats: [{ at: 1 }] }];
+	});
+	const list = page.locator('[data-field-group="list"]');
+	const order = list.getByRole('combobox', { name: '항목 순서' });
+	const name = list.getByRole('textbox', { name: '이름', exact: true });
+	const names = (deck: DeckJson) => {
+		const { items } = deck.segments[0].props;
+		return Array.isArray(items) ? items.map((item) => Object(item).name) : items;
+	};
+	await expect(order).toHaveText(/^1\./);
+	await name.fill('생명 게임 칼럼');
+	await controls.save('setProps', async () => { await pick(page, '규칙 110'); }, (_, deck) => {
+		expect(names(deck)).toEqual(['생명 게임 칼럼', '규칙 번호', '규칙 110', '전부 그려 보기', '상태 늘리기']);
+		return Promise.resolve();
+	});
+	await expect(order).toHaveText(/^3\./);
+	await expect(name).toHaveValue('규칙 110');
+
+	// 고치고 무대를 다시 그려도 무대에서 고른 글은 그대로이므로 목록에서 고른 항목이 남는다.
+	await order.click();
+	await page.getByRole('option', { name: /^2\./ }).click();
+	await controls.save('setProps', async () => {
+		await name.fill('규칙의 번호');
+		await name.press('Enter');
+	}, (_, deck) => {
+		expect(names(deck)).toEqual(['생명 게임 칼럼', '규칙의 번호', '규칙 110', '전부 그려 보기', '상태 늘리기']);
+		return Promise.resolve();
+	});
+	await expect(panel(page)).toContainText('규칙 110');
+	await expect(outline(page)).toBeVisible();
+	await expect(order).toHaveText(/^2\./);
+
+	await pick(page, '전부 그려 보기');
+	await expect(order).toHaveText(/^4\./);
+	await pick(page, props.title);
+	await expect(order).toHaveText(/^4\./);
+});
+
+test('목록에서 고른 항목을 옮기거나 지워 무대에서 고른 글의 번호가 밀려도 목록은 그 항목에 머문다. 무대의 항목은 되돌리거나 옮겨 보는 동안에도 놓치지 않는다', async ({ page, controls }) => {
+	const props = await preview('timeline');
+	await controls.open((deck) => {
+		deck.segments = [{ id: 'line', scene: 'timeline', sceneVersion: 1, seed: 1, props, beats: [{ at: 1 }] }];
+	});
+	const list = page.locator('[data-field-group="list"]');
+	const order = list.getByRole('combobox', { name: '항목 순서' });
+	/** 무대가 다시 그려 고른 글을 새 자리에서 찾을 때까지 기다린다 */
+	const follows = (text: string) => expect.poll(async () => Math.abs((await boxNow(said(page, text))).x - (await boxNow(outline(page))).x)).toBeLessThan(20);
+	async function moves(act: () => Promise<void>, text: string) {
+		const from = (await box(outline(page))).x;
+		await act();
+		await expect.poll(async () => Math.abs((await boxNow(outline(page))).x - from), { message: '고른 글이 옮겨지지 않았다' }).toBeGreaterThan(20);
+		await follows(text);
+	}
+	const press = (name: string, text: string) => moves(() => button(list, name).click(), text);
+	const item = async (option: RegExp) => {
+		await order.click();
+		await page.getByRole('option', { name: option }).click();
+	};
+
+	// 목록은 항목을 번호와 때로 적는다. 다섯째(「다음 달」)를 두 번 올리면 무대에서 고른 셋째가 넷째로 밀린다
+	await pick(page, '규칙 110');
+	await expect(order).toHaveText(/^3\./);
+	await item(/^5\./);
+	await button(list, '위로').click();
+	await expect(order).toHaveText('4. 다음 달');
+	await press('위로', '규칙 110');
+	await expect(order).toHaveText('3. 다음 달');
+
+	// 첫째를 지우면 무대에서 고른 다섯째가 넷째로 당겨진다
+	await pick(page, '전부 그려 보기');
+	await expect(order).toHaveText(/^5\./);
+	await item(/^1\./);
+	await press('삭제', '전부 그려 보기');
+	await expect(order).toHaveText('1. 1983');
+	await expect(list.getByRole('textbox', { name: '이름', exact: true })).toHaveValue('규칙 번호');
+
+	// 무대에서 다시 고르면 그 항목을 열고, 그 항목을 옮긴 뒤에는 되돌려도 함께 간다
+	await pick(page, '규칙 110');
+	await expect(order).toHaveText('3. 2004');
+	await press('위로', '규칙 110');
+	await expect(order).toHaveText('2. 2004');
+	await button(page, '되돌리기').click();
+	await expect(order).toHaveText('3. 2004');
+	await follows('규칙 110');
+
+	// 방향키로 옮겨 보는 동안 무대는 옮긴 차례를 그리지만, 목록의 차례는 놓을 때 바뀐다
+	const carry = async (key: string) => {
+		await moves(() => page.keyboard.press(key), '규칙 110');
+		await expect(order).toHaveText('3. 2004');
+	};
+	await button(list, '순서 이동').press('Space');
+	await carry('ArrowUp');
+	await page.keyboard.press('Escape');
+	await expect(order).toHaveText('3. 2004');
+	await button(list, '순서 이동').press('Space');
+	for (const key of ['ArrowDown', 'ArrowUp', 'ArrowUp', 'ArrowUp']) await carry(key);
+	await page.keyboard.press('Space');
+	await expect(order).toHaveText('1. 2004');
+	await expect(list.getByRole('textbox', { name: '이름', exact: true })).toHaveValue('규칙 110');
+	await follows('규칙 110');
+});
+
 test('읽기 전용에서는 요소를 고르고 참조를 복사할 수 있지만 바꾸거나 끌 수 없다', async ({ page, controls }) => {
 	await columns(page, controls, 1);
 	await page.route('**/api/decks/demo', async (route) => {

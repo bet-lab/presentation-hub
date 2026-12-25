@@ -235,6 +235,31 @@ describe('고르기', () => {
 		expect(h.tool.picked?.text).toBe('가');
 	});
 
+	it('새로 고른 것만 고른 횟수로 센다. 그림이 바뀌어 같은 요소를 다시 찾으면 자리의 글이 달라져도 세지 않는다', () => {
+		const h = open([{ at: '/points/1', text: '나', size: 40 }]);
+		expect(h.tool.picks).toBe(0);
+		h.pick(point());
+		expect(h.tool.picks).toBe(1);
+		h.replace((deck) => ({ ...deck, segments: deck.segments.map((row) => ({ ...row, props: { ...row.props, points: ['가', '다', '나'] } })) }));
+		h.redraw();
+		h.answer(point({ place: { at: '/points/2', text: '나' } }));
+		expect(h.tool.picked?.place.at).toBe('/points/2');
+		expect(h.tool.picks).toBe(1);
+		h.pick(null);
+		expect(h.tool.picks).toBe(1);
+		h.pick(point());
+		h.tool.up();
+		h.answer(picked());
+		h.tool.choose({ at: '/points/1', text: '나' });
+		h.answer(point());
+		expect(h.tool.picks).toBe(4);
+		// 답을 받기 전에 그림이 바뀌었으면 새 그림에서 고른 것이다
+		h.tool.pick({ x: 10, y: 20 });
+		h.redraw();
+		h.answer(point());
+		expect(h.tool.picks).toBe(5);
+	});
+
 	it('내용 칸에 글을 적는 동안의 그림에서도 고른 채로 남는다. 덱은 아직 그대로다', () => {
 		const h = open();
 		h.pick(point());

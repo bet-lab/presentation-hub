@@ -31,7 +31,7 @@
 	let library = $state.raw<InspectorLibrary | null>(null);
 	let failed = $state(false);
 	let retry = $state(0);
-	const context = $derived({ view, actions, library, picked, pick });
+	const context = $derived({ view, actions, library, picked, pick, at: tool.picked?.place.at, picks: tool.picks });
 	const themes = $derived(library ? themeOptions(library, view.generation) : []);
 	const currentTheme = $derived(library?.themes.find((entry) => entry.id === view.deck.theme));
 	const asset = $derived(library?.assets.find((entry) => entry.id === view.asset));

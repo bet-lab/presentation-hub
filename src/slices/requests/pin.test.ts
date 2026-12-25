@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-	adjust, atPin, dragPin, pinBlock, pinIssue, pinLabel, pinLock, pointInPin, positionOfPin, projection, stopOf, type PinView
+	adjust, atPin, dragPin, pinBlock, pinIssue, pinLock, pinParts, pointInPin, positionOfPin, projection, stopOf, type PinView
 } from './pin.client.ts';
 
 const canvas = { w: 1280, h: 720 };
@@ -44,9 +44,13 @@ describe('편집기의 요청 대상', () => {
 		expect(positionOfPin(view, { scene: 'image' })).toBeNull();
 	});
 
-	it('물체를 고른 핀은 영역 대신 그 이름으로 부른다', () => {
-		expect(pinLabel(target)).toBe('opening · 70% 멈춤점 · 영역');
-		expect(pinLabel({ ...target, object: { name: '막대', id: '2' } })).toBe('opening · 70% 멈춤점 · 막대 2');
+	it('핀은 구간의 이름과 그 안의 자리로 부르고, 이름을 모르면 id로 부른다. 물체를 골랐으면 영역 대신 그 이름을 적는다', () => {
+		const name = (id: string) => id === 'opening' ? '1번 「첫 규칙」' : undefined;
+		expect(pinParts(target, name)).toEqual(['1번 「첫 규칙」', '70% 멈춤점 · 영역']);
+		expect(pinParts({ segment: 'opening' }, name)).toEqual(['1번 「첫 규칙」', '도착']);
+		expect(pinParts({ ...target, segment: 'gone' }, name)).toEqual(['gone', '70% 멈춤점 · 영역']);
+		expect(pinParts({ ...target, object: { name: '막대', id: '2' } }, name)).toEqual(['1번 「첫 규칙」', '70% 멈춤점 · 막대 2']);
+		expect(pinParts({ scene: 'title' }, name)).toEqual(['장면', 'title']);
 	});
 });
 

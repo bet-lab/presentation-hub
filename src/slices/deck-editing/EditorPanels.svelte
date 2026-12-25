@@ -5,7 +5,7 @@
 	import * as Resizable from '$hub-ui/ui/resizable/index.ts';
 	import type { EditorSnapshot } from './editor-session.client.ts';
 
-	let { snapshot, offline, step, pinActive, pinExpanded, past, setPast, outline, stage, details }: {
+	let { snapshot, offline, run, pinActive, pinExpanded, past, setPast, outline, stage, details }: {
 		snapshot: EditorSnapshot;
 		offline: boolean;
 		pinActive: boolean;
@@ -13,7 +13,7 @@
 		/** 내용 자리에 이력을 열어 두었다 */
 		past: boolean;
 		setPast(open: boolean): void;
-		step(direction: 'undo' | 'redo'): void;
+		run(name: 'undo' | 'redo' | 'present'): void;
 		outline: Snippet;
 		stage: Snippet;
 		details: Snippet;
@@ -57,10 +57,10 @@
 	<!-- 접을 때 높이가 달라지는 본문을 다시 관찰하지 않도록 같은 폭의 머리줄을 잰다. -->
 	<div bind:clientWidth={width} class="bar sticky z-10 flex min-w-0 items-center gap-1 border-b bg-background px-3 py-2">
 		<h2 class="mr-auto min-w-0 truncate text-sm font-semibold" {title}>{title}</h2>
-		<Button size="icon" variant="ghost" aria-label="되돌리기" title="되돌리기" disabled={pinActive || !snapshot.canUndo} onclick={() => step('undo')}>
+		<Button size="icon" variant="ghost" aria-label="되돌리기" title="되돌리기" disabled={pinActive || !snapshot.canUndo} onclick={() => run('undo')}>
 			<Undo2 aria-hidden="true" />
 		</Button>
-		<Button size="icon" variant="ghost" aria-label="다시 실행" title="다시 실행" disabled={pinActive || !snapshot.canRedo} onclick={() => step('redo')}>
+		<Button size="icon" variant="ghost" aria-label="다시 실행" title="다시 실행" disabled={pinActive || !snapshot.canRedo} onclick={() => run('redo')}>
 			<Redo2 aria-hidden="true" />
 		</Button>
 		<Button variant={past ? 'secondary' : 'ghost'} class="relative px-2 after:absolute after:-inset-x-[3px] after:-inset-y-[9px] after:content-['']"
@@ -88,6 +88,9 @@
 			{/if}
 			{label}
 		</div>
+		<Button variant="outline" class="relative after:absolute after:-inset-x-[2px] after:-inset-y-[9px] after:content-['']"
+			aria-label="이 자리부터 발표 (새 탭)" title="이 자리부터 발표 (새 탭)" data-present
+			disabled={!!snapshot.view?.peek || !snapshot.view?.deck.segments.length} onclick={() => run('present')}>발표</Button>
 	</div>
 
 	<div class="columns min-h-0">

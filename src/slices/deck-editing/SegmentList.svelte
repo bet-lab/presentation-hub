@@ -141,6 +141,20 @@
 		return Array.from(list.querySelectorAll<HTMLButtonElement>('[data-segment-id]')).find((item) => item.dataset.segmentId === id);
 	}
 
+	/**
+	 * 구간의 줄 전체를 목록 상자 안에서 보이게 한다. 상자만 스크롤하므로 좁은 화면에서도 무대가 밀려나지 않는다.
+	 * 줄이 걸쳐 있으면 가까운 쪽으로 맞추고, 아예 벗어나 있으면 앞뒤 구간도 보이게 가운데에 둔다.
+	 */
+	function reveal(id: string) {
+		const row = list && button(id)?.closest('[data-segment-index]')?.getBoundingClientRect();
+		if (!row) return;
+		const box = list.getBoundingClientRect();
+		const [above, below] = [row.top - box.top, row.bottom - box.bottom];
+		// 상자보다 긴 줄은 머리부터 보인다.
+		if (row.bottom <= box.top || row.top >= box.bottom) list.scrollTop += Math.min(above, (above + below) / 2);
+		else if ((above < 0) !== (below > 0)) list.scrollTop += Math.abs(above) < Math.abs(below) ? above : below;
+	}
+
 	export function focusSegment(id: string) {
 		if (!shown.some((item) => item.id === id)) filter = '';
 		void tick().then(() => {
@@ -148,20 +162,19 @@
 			const target = button(id) ?? (current.segment && button(current.segment.id)) ?? opener;
 			target?.focus({ preventScroll: true });
 			target?.scrollIntoView({ block: 'nearest' });
+			// 단추만 보이고 그림이 가려질 수 있어 줄 전체를 맞춘다.
+			if (target?.dataset.segmentId) reveal(target.dataset.segmentId);
 		});
 	}
 
-	// 지난 판을 고르거나 지금 판으로 돌아오면 목록이 보던 구간을 따라간다. 좁은 화면에서는 무대가 밀려나므로 두고 본다.
+	// 덱을 열거나, 다른 구간으로 가거나, 보는 판이 바뀌거나, 검색을 지우면 지금 구간이 보이게 한다.
+	const current = $derived(view.segment?.id);
 	const commit = $derived(view.peek?.commit);
-	let followed: string | undefined;
+	const searching = $derived(!!filter);
 	$effect(() => {
-		if (commit === followed) return;
-		followed = commit;
-		if (panel.closest('.small')) return;
-		void tick().then(() => {
-			const id = actions.current().segment?.id;
-			if (id) button(id)?.closest('[data-segment-index]')?.scrollIntoView({ block: 'nearest' });
-		});
+		void [commit, searching];
+		const id = current;
+		if (id) void tick().then(() => reveal(id));
 	});
 
 	// 같은 구간은 키로 유지한다. 바깥 변경으로 초점이 있던 단추가 사라졌을 때만 이웃을 찾는다.
@@ -340,7 +353,8 @@
 </DragDropProvider>
 
 <style>
-	.outline-panel { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; height: 100%; min-height: 0; }
+	/* 이름이 긴 장면이 목록을 넓히지 않게 열의 폭을 상자에 묶는다. */
+	.outline-panel { display: grid; grid-template: auto auto minmax(0, 1fr) auto / minmax(0, 1fr); height: 100%; min-height: 0; }
 	.segments { overscroll-behavior: contain; }
 	@media (max-width: 680px) {
 		.outline-panel { height: auto; max-height: 85dvh; }

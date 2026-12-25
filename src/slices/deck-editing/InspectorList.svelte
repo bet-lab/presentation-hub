@@ -4,14 +4,15 @@
 	import * as Field from '$hub-ui/ui/field/index.ts';
 	import InspectorChoice from './InspectorChoice.svelte';
 	import InspectorMedia from './InspectorMedia.svelte';
-	import { fieldName, initialValue, itemName, mediaKind, sameItem, type Change, type InspectorContext } from './inspector.client.ts';
+	import { fieldName, initialValue, itemAt, itemName, mediaKind, sameItem, type Change, type FieldPath, type InspectorContext } from './inspector.client.ts';
 	import type { ItemShift } from './edit.client.ts';
 	import type { JsonValue } from './format.wire.ts';
+	import { newBox, sceneSpace } from './free-layout.client.ts';
 	import type { FieldJson } from './ports.ts';
 
-	let { context, field, items, examples, change, children, name, description }: {
+	let { context, field, items, examples, change, children, name, path, description }: {
 		context: InspectorContext; field: FieldJson; items: JsonValue[]; examples: JsonValue[];
-		change: Change; children: Snippet<[number]>; name: string; description?: string | null;
+		change: Change; children: Snippet<[number]>; name: string; path: FieldPath; description?: string | null;
 	} = $props();
 	const { view, actions } = $derived(context);
 	const id = $props.id();
@@ -33,20 +34,46 @@
 	let issue = $state('');
 	const options = $derived(items.map((item, i) => ({ value: String(i), label: (i + 1) + '. ' + itemName(item, field) })));
 	const moving = $derived(drag !== null && drag.revision === view.revision && view.writable);
+	// 그 밖의 목록은 무대에서 글을 고르면 그 글이 든 항목을 연다. 그 뒤로 항목의 차례가 바뀌면 함께 가고, 여기서 다른 항목을 고르거나 더하거나
+	// 지우면 무대에서 다시 고를 때까지 그 항목에 머문다. 고친 뒤 무대가 글을 다시 찾기 전의 번호는 낡은 것이라, 번호나 고른 횟수가 바뀔 때만 옮긴다.
+	// 방향키로 옮겨 보는 동안의 번호는 무대에만 그린 차례의 것이라 따르지 않는다. 놓으면 write가 그 자리를 열고, 그만두면 번호가 되돌아온다.
+	const led = $derived(boxes ? undefined : itemAt(context.at, path));
+	const picks = $derived(context.picks);
+	let seen = -1;
+	let following = false;
+	$effect(() => {
+		const to = led;
+		if (picks !== seen) following = to !== undefined;
+		seen = picks;
+		untrack(() => {
+			if (following && !moving && to !== undefined && to < items.length) show(to);
+		});
+	});
 	function choose(at: number) {
+		following = at === led;
+		show(at);
+		return '';
+	}
+	function show(at: number) {
 		selected = Math.max(0, at);
 		if (boxes) context.pick(selected);
 		issue = '';
 		adding = false;
-		return '';
 	}
 	function write(next: JsonValue[], at: number, shift: ItemShift) {
 		issue = change(next, false, shift);
-		if (!issue) choose(Math.min(at, next.length - 1));
-		return issue;
+		if (issue) return issue;
+		if (!('move' in shift)) following = false;
+		show(Math.min(at, next.length - 1));
+		return '';
 	}
 	function append(value: JsonValue) {
 		return write([...items, value], items.length, { insert: items.length });
+	}
+	/** 새 항목의 첫 값. 자유 배치의 상자는 보기로 채우지 않는다. 보기의 첫 상자와 같은 자리에 겹치기 때문이다. */
+	function fresh() {
+		const { deck, segment } = view;
+		return boxes && segment ? newBox(items, index, sceneSpace(deck.canvas, segment)) : initialValue(field, examples);
 	}
 	function move(to: number, preview = false) {
 		if (!view.writable || to < 0 || to >= items.length) return;
@@ -101,7 +128,7 @@
 		<Button size="sm" variant="outline" disabled={!view.writable || items.length < 2}
 			aria-pressed={moving} onkeydown={arrows} onblur={cancel} onclick={grab}>{moving ? '놓기' : '순서 이동'}</Button>
 		<Button size="sm" variant="outline" disabled={!view.writable} aria-describedby={!items.length && description ? id : undefined}
-			onclick={() => field.kind === 'media' ? adding = !adding : append(initialValue(field, examples))}>{adding ? '취소' : '추가'}</Button>
+			onclick={() => field.kind === 'media' ? adding = !adding : append(fresh())}>{adding ? '취소' : '추가'}</Button>
 		<Button size="sm" variant="ghost" disabled={!view.writable || index < 0}
 			onclick={() => write(items.filter((_, i) => index !== i), index, { remove: index })}>삭제</Button>
 	</div>
