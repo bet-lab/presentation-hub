@@ -3,6 +3,7 @@
 // data-code 에 그 줄이 있고, 캔버스는 object-picker.client.ts 가 찾는다. 발표와 그림에는 쓰지 않는다. 고칠 물체를 고를 때만 부른다.
 import type { ObjectLabel, SceneObject } from '@presentation-hub/scene-kit/core';
 import type { LogicalCanvas } from './canvas.values.ts';
+import type { Drawing } from './canvas-record.client.ts';
 import { codePlace } from './code-line.client.ts';
 import type { MountedSceneModule } from './mount.client.ts';
 import type { MoveDrawing, Showing } from './move-drawing.client.ts';
@@ -17,19 +18,22 @@ export type CanvasObject = {
 	readonly kind: string; readonly text: string | null; readonly label: ObjectLabel | null; readonly box: DOMRect; readonly code: FoundObject['code'];
 	readonly solid: boolean;
 };
+/** 두 물음의 later 는 채비를 마친 뒤 다시 물어야 한다, unknown 은 가를 수 없다는 답이다 */
 export type Canvases = {
-	/** clear 는 그 점에 그린 것이 없어 뒤가 보인다, later 는 채비를 마친 뒤 다시 물어야 한다, unknown 은 무엇인지 가를 수 없다 */
-	ask(canvas: HTMLCanvasElement, x: number, y: number): CanvasObject | 'clear' | 'later' | 'unknown';
-	/** 2D 로 그린 캔버스인지. 아직 그린 것이 없어 알 수 없으면 false 다 */
-	flat(canvas: HTMLCanvasElement): boolean;
-	/** 읽으면 비어 있어도 화면에는 그린 것이 보일 수 있는 캔버스인지. later 는 채비를 마친 뒤 다시 물어야 한다 */
-	veils(canvas: HTMLCanvasElement): boolean | 'later';
+	/** 누른 점이나 그 곁의 한 점에 보이는 것. clear 는 그린 것이 없어 뒤가 보이고, cover 는 바탕만 칠해 뒤가 보이지 않는다 */
+	ask(canvas: HTMLCanvasElement, x: number, y: number): CanvasObject | 'clear' | 'cover' | 'later' | 'unknown';
+	drawing(canvas: HTMLCanvasElement): Drawing | 'later' | 'unknown';
 };
 /** element 는 그 물체의 요소다. 캔버스에 그린 것에는 요소가 없다. weak 는 뒤나 곁에 보이는 것이 없을 때만 고를 것이다 */
 export type Found = { readonly object: FoundObject; readonly element: Element | null; readonly weak?: boolean };
 
-/** 가는 선이나 좁은 틈을 짚으면 이만큼 떨어진 곁의 물체를 고른다(화면 px) */
-const NEAR = [0, -4, 4].flatMap((dy) => [0, -4, 4].map((dx) => [dx, dy] as const));
+/** 누른 점에 댈 것이 없으면 이만큼 떨어진 곁까지 살핀다. 가는 선은 꼭 맞게 누르기 어렵다(화면 px) */
+export const REACH = 4;
+/** 그 곁의 점들. 가까운 것부터다. 격자로 놓으면 1px 보다 가는 가로선과 세로선이 줄 사이로 빠지므로, 조금씩 돌려 가며 고르게 흩는다 */
+const NEAR = Array.from({ length: 48 }, (_, i) => {
+	const [far, turn] = [REACH * Math.sqrt((i + 0.5) / 48), i * Math.PI * (3 - Math.sqrt(5))];
+	return [far * Math.cos(turn), far * Math.sin(turn)] as const;
+});
 /** 선처럼 두께가 없는 물체도 이만큼은 두른다(논리 px) */
 const THIN = 8;
 const LONG = 200;
@@ -106,33 +110,42 @@ function shape({ localName: name }: SVGElement, { fill, fillOpacity, stroke, str
 	return !filled && name === 'path' ? '선' : SHAPES[name] ?? null;
 }
 
-/** 뒤가 비치지 않는 바탕색인지. 요소나 그것을 담은 요소가 옅으면 비친다 */
+/** 뒤가 비치지 않게 칠한 바탕인지. 그림을 깐 바탕은 비치는 자리가 있는지 알 수 없어 가린 것으로 친다. 요소나 그것을 담은 요소가 옅으면 비친다 */
 function opaque(element: Element, target: Element): boolean {
-	const { backgroundColor } = getComputedStyle(element);
-	if (CLEAR.test(backgroundColor) || /^rgba|\//.test(backgroundColor)) return false;
+	const { backgroundColor, backgroundImage } = getComputedStyle(element);
+	// 반투명한 색은 rgba( 나 / 로 적힌다. 주소에 든 / 는 색이 아니다
+	const solid = (paint: string): boolean => !CLEAR.test(paint) && !/rgba\(|\//.test(paint.replace(/url\(".*?"\)/g, ''));
+	if (!solid(backgroundColor) && !solid(backgroundImage)) return false;
 	for (let up: Element | null = element; up && up !== target; up = up.parentElement) if (parseFloat(getComputedStyle(up).opacity) < 1) return false;
 	return true;
 }
 
 /**
- * 이름 없는 요소가 그 점에 보이는 것의 종류. 상자, 그리고 칠하지 않은 글 상자에서 글자가 없는 자리는 weak 다. 장면의 자리를 다 덮는
- * 상자는 물체가 아니라 바탕이고, 그 색이 불투명하면(cover) 그 뒤에는 보이는 것이 없다
+ * 이름 없는 요소가 그 점에 보이는 것의 종류. 요소는 보여도 그 점에는 칠한 것이 없으면 hollow 다. 글 상자에서 글자가 없는 자리와 테두리만 있는
+ * 상자의 안쪽이 그렇다. 장면의 자리를 다 덮는 상자는 물체가 아니라 바탕이고, 불투명하면(cover) 그 뒤에는 보이는 것이 없다
  */
-function kind(element: Element, target: Element, x: number, y: number): { readonly name: string; readonly weak: boolean } | 'cover' | null {
-	if (element instanceof HTMLImageElement || element.localName === 'image') return { name: '그림', weak: false };
-	if (element instanceof HTMLVideoElement) return { name: '영상', weak: false };
+function kind(element: Element, target: Element, x: number, y: number): { readonly name: string; readonly hollow: boolean } | 'cover' | null {
+	if (element instanceof HTMLImageElement || element.localName === 'image') return { name: '그림', hollow: false };
+	if (element instanceof HTMLVideoElement) return { name: '영상', hollow: false };
 	const style = getComputedStyle(element);
-	const text = [...element.childNodes].some((node) => node.nodeType === Node.TEXT_NODE && node.textContent?.trim());
+	// 캔버스 요소에 적은 글은 캔버스를 그리지 못할 때만 보인다
+	const text = !(element instanceof HTMLCanvasElement) && [...element.childNodes].some((node) => node.nodeType === Node.TEXT_NODE && node.textContent?.trim());
 	if (element instanceof SVGElement && element.localName !== 'svg') {
 		const name = text ? '글' : shape(element, style);
-		return name === null ? null : { name, weak: false };
+		return name === null ? null : { name, hollow: false };
 	}
-	const painted = style.backgroundImage !== 'none' || !CLEAR.test(style.backgroundColor) ||
-		[style.borderTopWidth, style.borderRightWidth, style.borderBottomWidth, style.borderLeftWidth].some((edge) => parseFloat(edge) > 0);
-	if (text) return { name: '글', weak: !painted && !onText(element, x, y) };
-	const [{ width, height }, whole] = [element.getBoundingClientRect(), target.getBoundingClientRect()];
-	if (width >= whole.width - 1 && height >= whole.height - 1) return opaque(element, target) ? 'cover' : null;
-	return painted ? { name: BOX, weak: true } : null;
+	const filled = style.backgroundImage !== 'none' || !CLEAR.test(style.backgroundColor);
+	const edges = [style.borderTopWidth, style.borderRightWidth, style.borderBottomWidth, style.borderLeftWidth].map(parseFloat);
+	const painted = filled || edges.some((edge) => edge > 0);
+	if (text) return { name: '글', hollow: !painted && !onText(element, x, y) };
+	const [box, whole] = [element.getBoundingClientRect(), target.getBoundingClientRect()];
+	if (box.width >= whole.width - 1 && box.height >= whole.height - 1) return opaque(element, target) ? 'cover' : null;
+	if (!painted) return null;
+	const shrink = element instanceof HTMLElement ? box.width / element.offsetWidth : 1;
+	const [top, right, bottom, left] = edges.map((edge) => edge * shrink);
+	const inner = x > box.left + left && x < box.right - right && y > box.top + top && y < box.bottom - bottom;
+	const [width, length] = [box.width, box.height].sort((p, q) => p - q);
+	return { name: width <= REACH && length > THIN ? '선' : BOX, hollow: !filled && inner };
 }
 
 /**
@@ -180,8 +193,6 @@ function readData(element: Element): Record<string, string> {
 	return text === '' ? data : { ...data, text: data.text ?? text };
 }
 
-type At = { readonly on: ObjectStage; readonly stage: DOMRect; readonly scale: number };
-
 /** 이름표를 붙여 그린 물체 */
 const labelled = ({ on, rect, code }: { on: ObjectStage; rect: FoundObject['rect']; code: FoundObject['code'] }, { name, id, data = {}, from }: ObjectLabel): Found => ({
 	element: null,
@@ -200,102 +211,118 @@ function offered(mounted: MountedSceneModule, x: number, y: number): SceneObject
 }
 
 /**
- * 장면이 objectAt 으로 내놓은 물체를 이 캔버스가 그렸다고 볼지. 장면은 어느 캔버스인지 말하지 않는다. 2D 로 그린 것은 허브가 찾으므로, 뒤에
- * 2D 가 아닌 캔버스가 있으면 그쪽이 그린 것이다. clear 는 이 캔버스가 그 점에 그린 것이 없다는 뜻이고 behind 는 뒤에 겹친 캔버스다
+ * 장면이 objectAt 으로 내놓은 물체를 그렸을 캔버스. all 은 그 점에 겹친 캔버스로, 앞의 것부터다. 장면은 어느 캔버스인지 말하지 않는다. 2D 로
+ * 그린 것은 허브가 스스로 찾으므로 2D 가 아닌 것이 먼저고, 그 점에 그린 것이 없는 캔버스는 뺀다. 그래도 여럿이면 맨 앞의 것으로 치되(sure 가
+ * 아니다) 줄은 말하지 않는다
  */
-function owns(canvas: HTMLCanvasElement, clear: boolean, behind: readonly HTMLCanvasElement[], flat: Canvases['flat']): boolean {
-	if (behind.length === 0 || (!clear && !flat(canvas))) return true;
-	return behind.every(flat) && !(clear && flat(canvas));
+function painter(all: readonly HTMLCanvasElement[], { ask, drawing }: Canvases, x: number, y: number): { readonly canvas: HTMLCanvasElement; readonly sure: boolean } | 'later' {
+	if (all.length === 1) return { canvas: all[0], sure: true };
+	const each = all.map((canvas) => ({ canvas, way: drawing(canvas) }));
+	if (each.some(({ way }) => way === 'later')) return 'later';
+	const shows = ({ canvas, way }: typeof each[number]): boolean => way === 'fades' || way === 'unknown' || ask(canvas, x, y) !== 'clear';
+	const deep = each.filter(({ way }) => way !== '2d' && way !== 'none');
+	const [first, ...more] = deep.some(shows) ? deep.filter(shows) : deep;
+	return first ? { canvas: first.canvas, sure: more.length === 0 } : { canvas: (each.find(shows) ?? each[0]).canvas, sure: true };
 }
 
-/** 그 점에서 맨 앞에 보이는 물체. elements 는 그 점에 겹친 요소로, 앞의 것부터다 */
-function atPoint(at: At, canvases: Canvases, x: number, y: number, elements = document.elementsFromPoint(x, y)): Found | null | 'later' | 'unknown' {
-	const [{ on, stage, scale }, { ask, flat, veils }] = [at, canvases];
+const once = <T>(make: () => T): (() => T) => {
+	let made: { readonly value: T } | null = null;
+	return () => (made ??= { value: make() }).value;
+};
+
+type At = { readonly on: ObjectStage; readonly canvases: Canvases; readonly stage: DOMRect; readonly scale: number };
+/** 한 점에서 얻은 답. unknown 은 그 점에 보이는 것이 무엇인지 가를 수 없다는 뜻이다 */
+type Answer = Found | null | 'later' | 'unknown';
+
+/** 그 점에서 맨 앞에 보이는 물체 */
+function atPoint({ on, canvases, stage, scale }: At, x: number, y: number): Answer {
 	const { mounted, frame: { target, within: { scale: { value: shrink }, offset } } } = on.segment.placed;
-	const inside = (element: Element): boolean => element !== target && target.contains(element) && seen(element);
+	const elements = document.elementsFromPoint(x, y).filter((element) => element !== target && target.contains(element) && seen(element));
 	const logical = (box: DOMRect): FoundObject['rect'] => {
 		const [w, h] = [Math.max(THIN, box.width / scale), Math.max(THIN, box.height / scale)];
 		return { x: (box.x + box.width / 2 - stage.x) / scale - w / 2, y: (box.y + box.height / 2 - stage.y) / scale - h / 2, w, h };
 	};
-	for (const [i, element] of elements.entries()) {
-		if (!inside(element)) continue;
-		const rest = elements.slice(i + 1);
+	// 장면은 제 px 로 묻고 답한다. 만든 비율을 지켜 줄여 놓은 장면이면 덱의 px 과 다르다
+	const given = once(() => {
+		const object = offered(mounted, ((x - stage.x) / scale - offset.x) / shrink, ((y - stage.y) / scale - offset.y) / shrink);
+		if (object === null) return null;
+		const by = painter(elements.filter((element) => element instanceof HTMLCanvasElement), canvases, x, y);
+		return by === 'later' ? by : { ...by, object };
+	});
+
+	/** 앞에서 i 번째 요소와 그 뒤에서 보이는 것 */
+	const from = (i: number): Answer => {
+		if (i === elements.length) return null;
+		const element = elements[i];
+		const behind = (): Answer => from(i + 1);
 		const named = element.closest('[data-object]');
 		const name = named?.getAttribute('data-object')?.trim();
 		if (named && name && target.contains(named)) {
-			const [id, from] = [named.getAttribute('data-object-id') || null, deckPlace(on.props, named.getAttribute('data-object-from'))];
-			return { element: named, object: { name, id, from, data: readData(named), rect: logical(named.getBoundingClientRect()), code: codeOf(named, target), named: true } };
+			const [id, place] = [named.getAttribute('data-object-id') || null, deckPlace(on.props, named.getAttribute('data-object-from'))];
+			return { element: named, object: { name, id, from: place, data: readData(named), rect: logical(named.getBoundingClientRect()), code: codeOf(named, target), named: true } };
 		}
-		if (element instanceof HTMLCanvasElement) {
-			let drawn = ask(element, x, y);
-			if (drawn === 'later') return drawn;
-			const found = typeof drawn === 'string' ? null : { ...drawn, rect: logical(drawn.box) };
-			if (found?.label) return labelled({ on, rect: found.rect, code: found.code }, found.label);
-			// 장면은 제 px 로 묻고 답한다. 만든 비율을 지켜 줄여 놓은 장면이면 덱의 px 과 다르다
-			const given = (dx: number, dy: number): SceneObject | null =>
-				offered(mounted, ((x + dx - stage.x) / scale - offset.x) / shrink, ((y + dy - stage.y) / scale - offset.y) / shrink);
-			let object = given(0, 0);
-			if (drawn === 'clear' && object === null) {
-				// 뒤에서 무엇을 찾았으면, 비어 보이는 이 캔버스가 화면에서는 그것을 가렸을지 가려 본다
-				const behind = atPoint(at, canvases, x, y, rest);
-				const veiled = behind !== null && typeof behind !== 'string' && veils(element);
-				if (!veiled) return behind;
-				if (veiled === 'later') return veiled;
-				drawn = 'unknown';
-			}
-			// 속을 가를 수 없는 그림에서도 장면이 내놓은 것은 곁까지 살핀다
-			if (drawn === 'unknown') for (const [dx, dy] of NEAR) object ??= given(dx, dy);
-			if (object && owns(element, drawn === 'clear', rest.filter((one) => one instanceof HTMLCanvasElement).filter(inside), flat)) {
-				const { rect } = object;
-				const within = { x: rect.x * shrink + offset.x, y: rect.y * shrink + offset.y, w: rect.width * shrink, h: rect.height * shrink };
-				return labelled({ on, rect: within, code: codeOf(element, target) }, object);
-			}
-			if (drawn === 'unknown') return drawn;
-			// 이름 없는 것이 옅게 겹쳤으면 비쳐 보이는 물체를 고른다
-			if (found === null || (object && !found.solid)) continue;
-			const { text, rect, code } = found;
+		const plain = (): Answer => {
+			const look = kind(element, target, x, y);
+			if (look === 'cover') return null;
+			const under = look === null || look.hollow ? behind() : null;
+			if (look === null || typeof under === 'string' || (under && !under.weak)) return under;
+			const chosen = look.name === '글' ? paragraph(element, target, on.props) : element;
+			// 이름 없이 덱의 자리만 적은 요소도 있다. 적지 않은 글은 덱에서 같은 글을 찾는다
+			const place = deckPlace(on.props, chosen.closest('[data-object-from]')?.getAttribute('data-object-from'));
 			return {
-				element: null,
+				element: chosen, weak: look.hollow || look.name === BOX,
 				object: {
-					name: found.kind, id: null, named: false, rect, code, from: textPlace(on.props, text),
-					data: text === null ? {} : { text: short(line(text)) }
+					name: look.name, id: null, named: false, data: readData(chosen), rect: logical(chosen.getBoundingClientRect()), code: codeOf(chosen, target),
+					from: place ?? (look.name === '글' ? textPlace(on.props, chosen.textContent) : null)
 				}
 			};
+		};
+		if (!(element instanceof HTMLCanvasElement)) return plain();
+
+		const drawn = canvases.ask(element, x, y);
+		if (drawn === 'later') return drawn;
+		if (typeof drawn !== 'string' && drawn.label) return labelled({ on, rect: logical(drawn.box), code: drawn.code }, drawn.label);
+		const told = given();
+		if (told === 'later') return told;
+		if (told?.canvas === element) {
+			const { object, object: { rect }, sure } = told;
+			const within = { x: rect.x * shrink + offset.x, y: rect.y * shrink + offset.y, w: rect.width * shrink, h: rect.height * shrink };
+			return labelled({ on, rect: within, code: sure ? codeOf(element, target) : null }, object);
 		}
-		const plain = kind(element, target, x, y);
-		if (plain === null) continue;
-		if (plain === 'cover') return null;
-		if (plain.weak && plain.name !== BOX) {
-			const behind = atPoint(at, canvases, x, y, rest);
-			if (behind !== null && (typeof behind === 'string' || !behind.weak)) return behind;
+		if (drawn === 'cover') return null;
+		if (drawn === 'unknown') return drawn;
+		if (drawn === 'clear') {
+			const under = plain();
+			if (under === null || typeof under === 'string') return under;
+			// 읽으면 비어 있는 캔버스가 화면에서는 그것을 가렸을 수 있다
+			const way = canvases.drawing(element);
+			return way === 'later' ? way : way === 'fades' || way === 'unknown' ? 'unknown' : under;
 		}
-		const chosen = plain.name === '글' ? paragraph(element, target, on.props) : element;
-		// 이름 없이 덱의 자리만 적은 요소도 있다. 적지 않은 글은 덱에서 같은 글을 찾는다
-		const from = deckPlace(on.props, chosen.closest('[data-object-from]')?.getAttribute('data-object-from'));
+		// 이름 없는 것이 옅게 겹쳤으면 비쳐 보이는 이름 붙인 물체를 고른다
+		const under = drawn.solid ? null : behind();
+		if (under === 'later' || (under && under !== 'unknown' && under.object.named)) return under;
+		const { text, box, code } = drawn;
 		return {
-			element: chosen, weak: plain.weak,
+			element: null,
 			object: {
-				name: plain.name, id: null, named: false, data: readData(chosen), rect: logical(chosen.getBoundingClientRect()), code: codeOf(chosen, target),
-				from: from ?? (plain.name === '글' ? textPlace(on.props, chosen.textContent) : null)
+				name: drawn.kind, id: null, named: false, rect: logical(box), code, from: textPlace(on.props, text),
+				data: text === null ? {} : { text: short(line(text)) }
 			}
 		};
-	}
-	return null;
+	};
+	return from(0);
 }
 
-/** 화면의 한 점(문서의 CSS px)에서 맨 앞에 보이는 물체. 숨은 앞뒤 구간은 보지 않는다 */
+/** 화면의 한 점(문서의 CSS px)에서 맨 앞에 보이는 물체. 그 점에 댈 것이 없으면 곁에서 가장 가까운 것이다. 숨은 앞뒤 구간은 보지 않는다 */
 export function findObject(on: ObjectStage, canvases: Canvases, x: number, y: number): Found | null | 'later' {
 	const stage = on.segment.placed.frame.stage.getBoundingClientRect();
-	const at = { on, stage, scale: stage.width / on.canvas.width };
-	let weak: Found | null = null;
-	for (const [i, [dx, dy]] of NEAR.entries()) {
-		// 캔버스는 스스로 둘레를 살핀다
-		const found = atPoint(at, i === 0 ? canvases : { ...canvases, ask: () => 'clear' }, x + dx, y + dy);
-		if (found === 'later') return found;
-		if (found === 'unknown' && i === 0) return null;
-		if (found === null || found === 'unknown') continue;
-		if (!found.weak) return found;
-		if (i === 0) weak = found;
+	const at = { on, canvases, stage, scale: stage.width / on.canvas.width };
+	const here = atPoint(at, x, y);
+	if (here === 'later' || (here && here !== 'unknown' && !here.weak)) return here;
+	for (const [dx, dy] of NEAR) {
+		const near = atPoint(at, x + dx, y + dy);
+		if (near === 'later') return near;
+		if (near && near !== 'unknown' && !near.weak) return near;
 	}
-	return weak;
+	return here === 'unknown' ? null : here;
 }

@@ -1,13 +1,13 @@
 // 캔버스에 그린 것을 누르면 그것을 칠한 코드의 줄을 찾는다. 같은 장면을 같은 입력으로 하나 더, 보이지 않게 올리면서 캔버스에 내린 명령을
 // 모두 적고(canvas-record.client.ts), 그 명령을 다시 그려 누른 점을 칠한 것을 가린다. 장면이 따로 할 일은 없고 보이는 장면도 건드리지
 // 않는다. 다시 그린 것이 화면과 다른 자리에서는 틀린 물체를 대는 대신 말하지 않는다. 복사본은 물을 때 만들고 쓰지 않으면 거둔다.
-import { recordCanvases, type CanvasFound } from './canvas-record.client.ts';
+import { recordCanvases, type Box, type CanvasFound, type Drawing } from './canvas-record.client.ts';
 import { createCodeLines } from './code-line.client.ts';
 import type { MountedSceneModule } from './mount.client.ts';
-import { CALLERS, findObject, type Canvases, type Found, type ObjectStage } from './object.client.ts';
+import { CALLERS, findObject, REACH, type Canvases, type Found, type ObjectStage } from './object.client.ts';
 import type { CodePlace, FoundObject } from './object.wire.ts';
 import { discardFrame, removePlaced } from './place.client.ts';
-import { canvasesIn } from './webgl.client.ts';
+import { canvasesIn, existingWebGL, keepsDrawing } from './webgl.client.ts';
 
 /** 물체를 고를 그림과 그 안의 점(문서의 CSS px) */
 export type ObjectSpot = { readonly on: ObjectStage; readonly x: number; readonly y: number };
@@ -20,20 +20,28 @@ export type ObjectPicker = {
 	warm(on: ObjectStage): Promise<void>;
 	release(): void;
 };
-/** 보이는 캔버스의 짝. find 는 복사본에서 찾는 함수이고 자리는 캔버스 px 다. fades 면 화면에 낸 뒤에는 그린 것을 읽을 수 없다 */
-type Twin = { readonly fades: boolean; find(x: number, y: number, reach: number): CanvasFound | null };
+/** 보이는 캔버스의 짝. agrees 는 캔버스 px 의 그 자리에 화면과 같은 것을 그렸는지, look 은 area 의 화소마다 무엇이 보이는지다 */
+type Twin = { readonly drawing: Drawing; agrees(x: number, y: number): boolean; look(area: Box): (pixel: number) => CanvasFound | null };
 type Twins = ReadonlyMap<HTMLCanvasElement, Twin>;
 /** of 는 이 복사본이 그린 구간과 입력, 그때의 창이다. twins 는 채비를 마칠 때까지 null 이다 */
 type Copy = { readonly of: readonly unknown[]; readonly stop: AbortController; readonly prepared: Promise<void>; twins: Twins | null };
 
-/** 이 거리 안의 가장 가까운 화소를 고른다(화면 px) */
-const REACH = 4;
 /** 이보다 옅은 화소는 보이지 않는 것으로 친다(255 가운데) */
 const FAINT = 20;
 /** 복사본의 그리기를 한 번에 이만큼만 기다린다(ms) */
 const READY = 3000;
 /** 편집 화면이 이만큼 묻지 않으면 복사본을 거둔다(ms) */
 const IDLE = 15_000;
+
+/** 캔버스마다 한 번만 부른다 */
+const perCanvas = <T>(make: (canvas: HTMLCanvasElement) => T): ((canvas: HTMLCanvasElement) => T) => {
+	const made = new Map<HTMLCanvasElement, T>();
+	return (canvas) => {
+		const known = made.get(canvas) ?? make(canvas);
+		made.set(canvas, known);
+		return known;
+	};
+};
 
 /** 문서의 점을 캔버스 px 로 옮긴다. 돌리거나, 안쪽 여백을 두거나, 비율을 지켜 맞춘 캔버스는 그림의 자리를 셈하지 못해 null 이다 */
 function pixelAt(canvas: HTMLCanvasElement, x: number, y: number) {
@@ -82,23 +90,13 @@ export function createObjectPicker(win: Window, fetchMap: (url: string) => Promi
 		probe.drawImage(canvas, ...box, 0, 0, w, h);
 		return probe.getImageData(0, 0, w, h).data;
 	};
-	/** 그 점 둘레에 그린 것이 있는지와, 그 점을 다 가렸는지 */
-	const inked = (canvas: HTMLCanvasElement, x: number, y: number, reach: number): { readonly near: boolean; readonly solid: boolean } => {
-		const r = Math.ceil(reach), size = r * 2 + 1;
-		const data = pixels(canvas, [Math.floor(x) - r, Math.floor(y) - r, size, size], size, size);
-		const alphas = Array.from({ length: data.length / 4 }, (_, i) => data[i * 4 + 3]);
-		return {
-			near: alphas.some((alpha, i) => alpha >= FAINT && Math.hypot((i % size) - r, Math.floor(i / size) - r) <= Math.max(reach, 0.5)),
-			solid: alphas[r * size + r] > 255 - FAINT
-		};
-	};
-	/** 알아낸 캔버스의 종류. 컨텍스트가 한 번 생기면 바뀌지 않는다 */
-	const kinds = new WeakMap<HTMLCanvasElement, boolean>();
+	/** 알아낸 캔버스의 방식. 컨텍스트가 한 번 생기면 바뀌지 않는다 */
+	const known = new WeakMap<HTMLCanvasElement, Drawing>();
 	/** 그린 것이 있는 캔버스에만 부른다. 컨텍스트가 아직 없는 캔버스에 물으면 새로 생겨 장면이 다른 종류를 쓰지 못한다 */
-	const is2D = (canvas: HTMLCanvasElement): boolean => {
-		const known = kinds.get(canvas) ?? canvas.getContext('2d') !== null;
-		kinds.set(canvas, known);
-		return known;
+	const tell = (canvas: HTMLCanvasElement): Drawing => {
+		const way = known.get(canvas) ?? (canvas.getContext('2d') !== null ? '2d' : keepsDrawing(existingWebGL(canvas)) ? 'kept' : 'fades');
+		known.set(canvas, way);
+		return way;
 	};
 	/** 캔버스 어딘가에 그린 것이 있는지. 반으로 줄이면 이웃한 화소가 섞여 가는 선도 빠지지 않는다 */
 	const drew = (canvas: HTMLCanvasElement): boolean => {
@@ -107,20 +105,23 @@ export function createObjectPicker(win: Window, fetchMap: (url: string) => Promi
 	};
 	const flat = (canvas: HTMLCanvasElement): boolean => {
 		try {
-			return kinds.get(canvas) ?? (drew(canvas) && is2D(canvas));
+			return known.has(canvas) || drew(canvas) ? tell(canvas) === '2d' : false;
 		} catch {
 			return false;
 		}
 	};
-	const veils = (on: ObjectStage): Canvases['veils'] => (canvas) => {
-		try {
-			if (kinds.get(canvas) || drew(canvas)) return false;
-		} catch {
-			return true;
-		}
+	/** 비어 보이는 캔버스에는 물을 수 없으므로 복사본이 같은 캔버스에 그린 방식을 본다 */
+	const drawing = (on: ObjectStage) => perCanvas((canvas): ReturnType<Canvases['drawing']> => {
 		const twins = current(on)?.twins;
-		return twins ? twins.get(canvas)?.fades ?? true : 'later';
-	};
+		const way = known.get(canvas) ?? twins?.get(canvas)?.drawing;
+		if (way) return way;
+		try {
+			if (drew(canvas)) return tell(canvas);
+		} catch {
+			return 'unknown';
+		}
+		return twins ? 'unknown' : 'later';
+	});
 
 	/** 숨은 복사본을 올려 그리는 명령을 적는다. 올리지 못했거나 화면의 캔버스와 짝이 맞지 않으면 빈 표다 */
 	async function raise({ segment }: ObjectStage, signal: AbortSignal): Promise<Twins> {
@@ -151,8 +152,7 @@ export function createObjectPicker(win: Window, fetchMap: (url: string) => Promi
 		const shown = canvasesIn(segment.placed.frame.target), again = canvasesIn(frame.target);
 		if (signal.aborted || shown.length !== again.length) return new Map();
 		return new Map(shown.map((canvas, i) => {
-			const agrees = record.agrees(again[i], canvas);
-			return [canvas, { fades: record.fades(again[i]), find: (x, y, reach) => (agrees(x, y) ? record.find(again[i], x, y, reach) : null) }];
+			return [canvas, { drawing: record.drawing(again[i]), agrees: record.agrees(again[i], canvas), look: (area) => record.look(again[i], area) }];
 		}));
 	}
 
@@ -168,28 +168,51 @@ export function createObjectPicker(win: Window, fetchMap: (url: string) => Promi
 		return { ...place, nth: of > 1 ? nth : null, of: of > 1 ? of : null, by };
 	};
 
-	const askCanvas = (on: ObjectStage): Canvases['ask'] => (canvas, x, y) => {
+	/** 누른 점(x, y) 둘레에서 이 캔버스의 화소를 한 번만 읽어 두고, 그 안의 점마다 무엇이 보이는지 답한다 */
+	const around = (on: ObjectStage, x: number, y: number) => perCanvas((canvas): ((px: number, py: number) => ReturnType<Canvases['ask']>) => {
 		const at = pixelAt(canvas, x, y);
-		if (at === null) return 'unknown';
-		const reach = REACH * at.across;
-		let ink: ReturnType<typeof inked>;
+		if (at === null) return () => 'unknown';
+		// 화면 px 하나에 든 화소는 모두 그 점의 것으로 친다
+		const dot = Math.max(0.5, at.across / 2), out = Math.ceil(dot);
+		const dots = Array.from({ length: (out * 2 + 1) ** 2 }, (_, i) => [(i % (out * 2 + 1)) - out, Math.floor(i / (out * 2 + 1)) - out] as const)
+			.filter(([dx, dy]) => Math.hypot(dx, dy) <= dot).sort((a, b) => Math.hypot(...a) - Math.hypot(...b));
+		const r = Math.ceil(REACH * at.across) + out + 1, size = r * 2 + 1;
+		const area = { x: Math.floor(at.x) - r, y: Math.floor(at.y) - r, width: size, height: size };
+		let data: Uint8ClampedArray;
 		try {
-			ink = inked(canvas, at.x, at.y, reach);
-			if (!ink.near) return 'clear';
-			if (!is2D(canvas)) return 'unknown';
+			data = pixels(canvas, [area.x, area.y, size, size], size, size);
 		} catch {
-			return 'unknown';
+			return () => 'unknown';
 		}
-		const twins = current(on)?.twins;
-		if (!twins) return 'later';
-		const found = twins.get(canvas)?.find(at.x, at.y, reach);
-		if (!found) return 'unknown';
-		const { kind, text, label, box } = found;
-		return {
-			kind, text, label, solid: ink.solid, code: codeAt(found),
-			box: new DOMRect(at.shown.x + box.x / at.across, at.shown.y + box.y / at.down, box.width / at.across, box.height / at.down)
+		let look: ReturnType<Twin['look']> | null = null;
+		return (px, py) => {
+			const [cx, cy] = [Math.floor(at.x + (px - x) * at.across), Math.floor(at.y + (py - y) * at.down)];
+			const inked = dots.map(([dx, dy]) => ({ x: cx + dx, y: cy + dy, pixel: (cy + dy - area.y) * size + cx + dx - area.x }))
+				.filter(({ pixel }) => data[pixel * 4 + 3] >= FAINT);
+			if (inked.length === 0) return 'clear';
+			try {
+				if (tell(canvas) !== '2d') return 'unknown';
+			} catch {
+				return 'unknown';
+			}
+			const twins = current(on)?.twins;
+			if (!twins) return 'later';
+			const twin = twins.get(canvas);
+			if (!twin || !inked.every((one) => twin.agrees(one.x, one.y))) return 'unknown';
+			look ??= twin.look(area);
+			const solid = data[((cy - area.y) * size + cx - area.x) * 4 + 3] > 255 - FAINT;
+			for (const { pixel } of inked) {
+				const found = look(pixel);
+				if (found === null) continue;
+				const { kind, text, label, box } = found;
+				return {
+					kind, text, label, solid, code: codeAt(found),
+					box: new DOMRect(at.shown.x + box.x / at.across, at.shown.y + box.y / at.down, box.width / at.across, box.height / at.down)
+				};
+			}
+			return solid ? 'cover' : 'clear';
 		};
-	};
+	});
 
 	const prepare = (on: ObjectStage): Promise<void> => {
 		const known = current(on);
@@ -208,7 +231,10 @@ export function createObjectPicker(win: Window, fetchMap: (url: string) => Promi
 	};
 
 	return {
-		find: (on, x, y) => findObject(on, { ask: askCanvas(on), flat, veils: veils(on) }, x, y),
+		find: (on, x, y) => {
+			const look = around(on, x, y);
+			return findObject(on, { ask: (canvas, px, py) => look(canvas)(px, py), drawing: drawing(on) }, x, y);
+		},
 		prepare,
 		warm: async (on) => {
 			if (canvasesIn(on.segment.placed.frame.target).some(flat)) await prepare(on);

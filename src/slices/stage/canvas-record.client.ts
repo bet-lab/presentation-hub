@@ -2,6 +2,7 @@
 // 자리를 계산하지 않고 적은 그대로 다시 그려서 찾으므로, 그림을 고쳐도 누르는 자리가 어긋나지 않는다.
 // 보이는 장면은 적지 않는다. 같은 입력으로 숨겨 올린 복사본(object-picker.client.ts)의 캔버스를 처음부터 적는다.
 import type { ObjectLabel } from '@presentation-hub/scene-kit/core';
+import { keepsDrawing } from './webgl.client.ts';
 
 type Context = CanvasRenderingContext2D;
 export type Box = { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
@@ -15,6 +16,8 @@ type Step = { readonly run: (context: Context) => void; readonly paint: Paint | 
 /** 캔버스 하나에 적은 것. from 앞의 그림은 통째로 지워졌거나 가려졌다 */
 type Log = { steps: Step[]; from: number; readonly attributes: CanvasRenderingContext2DSettings };
 
+/** 캔버스에 그리는 방식. 2D 가 아닌 것은 그린 것을 나중에도 읽을 수 있는 것(kept)과, 화면에 낸 뒤에는 읽으면 비어 있는 것(fades)으로 가른다 */
+export type Drawing = '2d' | 'kept' | 'fades' | 'none';
 /** 캔버스에서 찾은 물체 하나. 자리는 캔버스 px 다 */
 export type CanvasFound = {
 	readonly kind: string; readonly text: string | null; readonly label: ObjectLabel | null; readonly box: Box;
@@ -250,7 +253,8 @@ export type CanvasRecord = ReturnType<typeof recordCanvases>;
 /** root 안의 캔버스에 내린 명령을 적기 시작한다. 장면을 올리기 전에 부르고, 첫 그리기가 끝나면 stop 한다 */
 export function recordCanvases(root: Element) {
 	const watched = new Map<HTMLCanvasElement, Watched>();
-	const deep = new WeakMap<HTMLCanvasElement, WebGLRenderingContext | WebGL2RenderingContext>();
+	/** 2D 가 아닌 컨텍스트를 만든 캔버스와 그 컨텍스트 */
+	const deep = new WeakMap<HTMLCanvasElement, object>();
 	const copies = new WeakMap<object, { mark: unknown; count: number; canvas: HTMLCanvasElement }>();
 	const layers = new WeakMap<HTMLCanvasElement, Context>();
 	const boxes = new WeakMap<Paint, Box | null>();
@@ -294,10 +298,9 @@ export function recordCanvases(root: Element) {
 	Reflect.set(HTMLCanvasElement.prototype, 'getContext', function (this: HTMLCanvasElement, ...args: unknown[]): unknown {
 		const context: unknown = Reflect.apply(own, this, args);
 		// 이 문서에는 보이는 장면도 있다. 다른 자리에 붙은 캔버스는 적지 않는다
-		if (context instanceof CanvasRenderingContext2D && !watched.has(this) && (!this.isConnected || root.contains(this))) {
-			watched.set(this, watch(this, context, copy));
-		}
-		if (context instanceof WebGLRenderingContext || context instanceof WebGL2RenderingContext) deep.set(this, context);
+		if (context instanceof CanvasRenderingContext2D) {
+			if (!watched.has(this) && (!this.isConnected || root.contains(this))) watched.set(this, watch(this, context, copy));
+		} else if (typeof context === 'object' && context !== null) deep.set(this, context);
 		return context;
 	});
 
@@ -392,10 +395,10 @@ export function recordCanvases(root: Element) {
 		stacks(): ReadonlySet<string> {
 			return new Set([...watched.values()].flatMap(({ log }) => log.steps.flatMap(({ paint }) => (paint ? [paint.named?.stack ?? paint.stack] : []))));
 		},
-		/** 화면에 낸 뒤에는 그린 것을 읽을 수 없는 캔버스인지. WebGL 은 preserveDrawingBuffer 를 켜지 않으면 화면에 낸 다음 버퍼를 비운다 */
-		fades(canvas: HTMLCanvasElement): boolean {
+		/** 이 캔버스에 그린 방식 */
+		drawing(canvas: HTMLCanvasElement): Drawing {
 			const context = deep.get(canvas);
-			return context !== undefined && context.getContextAttributes()?.preserveDrawingBuffer !== true;
+			return watched.has(canvas) ? '2d' : context === undefined ? 'none' : keepsDrawing(context) ? 'kept' : 'fades';
 		},
 		/** 적은 그대로 다시 그린 것이 화면의 캔버스와 같은 자리에서만 참이다 */
 		agrees(canvas: HTMLCanvasElement, shown: HTMLCanvasElement): (x: number, y: number) => boolean {
@@ -416,15 +419,13 @@ export function recordCanvases(root: Element) {
 				return () => false;
 			}
 		},
-		/** 점 (x, y) 에서 reach 안의 가장 가까운 것. 겹친 자리에서는 맨 위에 보이는 것이다 */
-		find(canvas: HTMLCanvasElement, x: number, y: number, reach: number): CanvasFound | null {
+		/** area 의 화소마다 맨 위에 보이는 것을 가려 두고, 화소의 번호(윗줄 왼쪽부터)를 주면 그것을 말하는 함수를 돌려준다. 바탕만 보이면 null 이다 */
+		look(canvas: HTMLCanvasElement, area: Box): (pixel: number) => CanvasFound | null {
 			const log = watched.get(canvas)?.log;
-			if (!log) return null;
-			const r = Math.ceil(reach), size = r * 2 + 1;
-			const area = { x: Math.floor(x) - r, y: Math.floor(y) - r, width: size, height: size };
+			if (!log) return () => null;
 			/** 화소마다 아직 보이는 것과 그 남은 진하기. 아래에 깔린 것부터 적는다 */
-			const piles: { readonly paint: Paint; readonly left: number }[][] = Array.from({ length: size * size }, () => []);
-			const had = new Float32Array(size * size);
+			const piles: { readonly paint: Paint; readonly left: number }[][] = Array.from({ length: area.width * area.height }, () => []);
+			const had = new Float32Array(piles.length);
 			sweep(canvas, log, area, ({ paint }, _, data, mode) => {
 				for (let i = 0; i < piles.length; i++) {
 					const alpha = data[i * 4 + 3];
@@ -441,24 +442,21 @@ export function recordCanvases(root: Element) {
 			});
 			// 이름 있는 물체 위에 이름 없는 것이 옅게 겹쳤으면 그 물체를 고른다
 			const top = piles.map((pile) => (pile.findLast(({ paint }) => paint.named !== null) ?? pile.at(-1))?.paint ?? null);
-			let best: Paint | null = null;
-			let near = Infinity;
-			for (const [i, paint] of top.entries()) {
-				const far = Math.hypot((i % size) - r, Math.floor(i / size) - r);
-				if (paint !== null && far < near && far <= Math.max(reach, 0.5)) [best, near] = [paint, far];
-			}
-			if (best === null) return null;
-			const { named, kind } = best;
-			const paints = log.steps.slice(log.from).flatMap(({ paint }) => (paint ? [paint] : []));
-			const mine = named === null ? [best] : paints.filter(({ named: one }) => one === named ||
-				(named.label.id !== undefined && one?.label.name === named.label.name && one.label.id === named.label.id));
-			const box = boxOf(canvas, log, new Set(mine), mine[0] ?? best);
-			if (box === null) return null;
-			// 이름을 붙인 물체는 칠한 명령이 아니라 물체를 센다
-			const thing = named ?? best;
-			const same = [...new Set(paints.map((paint) => paint.named ?? paint))].filter((one) => one.stack === thing.stack);
-			const text = mine.flatMap((paint) => (paint.text === null ? [] : [paint.text])).join(' ');
-			return { kind, label: named?.label ?? null, box, stack: thing.stack, text: text || null, nth: same.indexOf(thing) + 1, of: same.length };
+			return (pixel) => {
+				const best = top[pixel] ?? null;
+				if (best === null) return null;
+				const { named, kind } = best;
+				const paints = log.steps.slice(log.from).flatMap(({ paint }) => (paint ? [paint] : []));
+				const mine = named === null ? [best] : paints.filter(({ named: one }) => one === named ||
+					(named.label.id !== undefined && one?.label.name === named.label.name && one.label.id === named.label.id));
+				const box = boxOf(canvas, log, new Set(mine), mine[0] ?? best);
+				if (box === null) return null;
+				// 이름을 붙인 물체는 칠한 명령이 아니라 물체를 센다
+				const thing = named ?? best;
+				const same = [...new Set(paints.map((paint) => paint.named ?? paint))].filter((one) => one.stack === thing.stack);
+				const text = mine.flatMap((paint) => (paint.text === null ? [] : [paint.text])).join(' ');
+				return { kind, label: named?.label ?? null, box, stack: thing.stack, text: text || null, nth: same.indexOf(thing) + 1, of: same.length };
+			};
 		}
 	};
 }
