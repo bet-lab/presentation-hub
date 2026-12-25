@@ -180,7 +180,7 @@ describe('발표자 보기 화면', () => {
 		v.changed(false);
 		expect(v.link()).toBe('stale');
 		expect(v.text('.ph-presenter-status')).toBe('이 버전의 화면을 불러올 수 없습니다. 두 창을 다시 열어 주세요.');
-		expect([...v.root.querySelectorAll('button')].filter((b) => b !== v.all).every((b) => b.disabled)).toBe(true);
+		expect([...v.root.querySelectorAll('button')].filter((b) => b !== v.all && !b.hidden).every((b) => b.disabled)).toBe(true);
 		v.key('ArrowRight');
 		v.next.click();
 		v.q<HTMLButtonElement>('.ph-presenter-reset').click();
@@ -265,7 +265,7 @@ describe('발표자 보기 화면', () => {
 		const v = open();
 		v.state({ at: 1 });
 		closeView();
-		expect(v.life).toEqual({ portClosed: true, ticking: false });
+		expect(v.life).toMatchObject({ portClosed: true, ticking: false });
 		expect(v.root.querySelector('.ph-presenter')).toBeNull();
 		v.key('ArrowRight');
 		expect(v.sent).toEqual([]);

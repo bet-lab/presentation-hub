@@ -7,8 +7,9 @@ import { coverJson, parseHash, presenterHash, readCover, readUnseen, stageHash, 
 import { CommandMessage, PresenterRole, PresenterState, StageGone, StageRole, StateMessage } from './message.model.ts';
 import { acceptBroadcast, connectBroadcast, type Channel } from './broadcast-transport.client.ts';
 import { sessionClock, type ClockStorage } from './clock.client.ts';
-import { acceptPresenter, connectToOpener, type TransportWindow } from './port-transport.client.ts';
-import type { PresenterEnd, PresenterListener, StageEnd } from './transport.client.ts';
+import { acceptPresenter, connectToOpener, type PostTarget, type TransportWindow } from './port-transport.client.ts';
+import { answerSeekers, seekStage } from './seek.client.ts';
+import type { PresenterEnd, PresenterListener, PresenterTransport, StageEnd } from './transport.client.ts';
 import {
 	ClockWaiting,
 	CommandSeq,
@@ -78,6 +79,8 @@ export type StageHandle = {
 
 export type PresenterHandle = {
 	send(action: Action, at?: number): void;
+	// 끊긴 발표 화면을 같은 토큰과 마지막 자리로 다시 연다. 이어져 있거나 이은 적이 없으면 아무것도 하지 않는다
+	reopen(): void;
 	close(): void;
 };
 
@@ -211,6 +214,10 @@ export function startStageLink(win: LinkWindow, o: StageSource, presenter: strin
 	const stopPorts = acceptPresenter(win, token, listener);
 	const Broadcast = win.BroadcastChannel;
 	const channel = Broadcast === undefined ? null : acceptBroadcast((name) => new Broadcast(name), token, listener);
+	// 허브의 발표 문서만 답한다. 편집기와 캡처 문서는 발표자 보기의 주소가 없다
+	const stopAnswering = Broadcast === undefined || presenter === null
+		? null
+		: answerSeekers((name) => new Broadcast(name), new URL(presenter, win.location.href).pathname, () => (published && ends.size === 0 ? token : null));
 
 	// 문서가 떠나면(닫기, 다시 불러오기) 붙은 발표자 보기에게 알린다. 다시 불러오는 동안 발표자 보기가 앞 문서를 보고 명령을 보내지 않는다
 	const onLeave = (): void => {
@@ -260,20 +267,36 @@ export function startStageLink(win: LinkWindow, o: StageSource, presenter: strin
 			win.removeEventListener('pagehide', onLeave);
 			stopPorts();
 			channel?.stop();
+			stopAnswering?.();
 			ends.clear();
 		}
 	};
 }
 
-/** 마지막으로 받은 문서의 판과 재생 상태를 함께 알리며 끊긴 동안에는 명령을 버린다. */
+const isPostTarget = (opened: unknown): opened is PostTarget => typeof opened === 'object' && opened !== null && 'postMessage' in opened;
+
+/** 이 발표자 보기의 덱을 발표하는 주소. 허브는 두 주소가 따로이고, 구운 파일은 한 파일이 두 역할을 한다 */
+const stageAddress = (href: string): string => withoutHash(href).replace(/\/presenter(?=\?|$)/, '/present');
+
+/**
+ * 마지막으로 받은 문서의 판과 재생 상태를 함께 알리며 끊긴 동안에는 명령을 버린다. 발표 화면이 돌아오지 않으면 같은 덱의 다른 발표 화면을
+ * 찾아 그 토큰으로 옮겨 잇는다(seek.client.ts)
+ */
 export function startPresenterLink(win: LinkWindow, o: { onState(s: PresenterSnapshot): void }): PresenterHandle {
 	const role = parseHash(win.location.hash);
-	if (!(role instanceof PresenterRole)) return { send: () => {}, close: () => {} };
+	if (!(role instanceof PresenterRole)) return { send: () => {}, reopen: () => {}, close: () => {} };
 
+	let { token } = role;
 	const me = WindowId.random();
 	let seq = 0;
 	let last: PresenterState | null = null;
 	let end: PresenterEnd | null = null;
+	/** 짝이 없어진 때. 이어져 있으면 null 이다. 처음 이을 때까지도 짝이 없다 */
+	let lostAt: number | null = Date.now();
+	/** 마지막 상태를 받은 때 */
+	let takenAt = 0;
+	/** 이 창이 다시 연 발표 화면. 구운 파일은 창을 거쳐서만 이으므로 그 창에 연결을 청한다 */
+	let reopened: PostTarget | null = null;
 
 	/** 판을 보내지 않는 이전 발표 화면에 연결되면 앞 문서의 판도 버린다. */
 	const show = (connected: boolean): void => {
@@ -295,27 +318,48 @@ export function startPresenterLink(win: LinkWindow, o: { onState(s: PresenterSna
 		const same = last !== null && last.restart.equals(state.restart);
 		if (same && last !== null && !state.rev.isAfter(last.rev)) return;
 		last = state;
+		takenAt = Date.now();
 		show(true);
 	};
 
 	const listener: PresenterListener = {
 		open: (l, first) => {
 			end = l;
+			lostAt = null;
 			take(first);
 		},
 		message: (m) => take(m.state),
 		lost: () => {
 			end = null;
+			lostAt = Date.now();
 			show(false);
 		}
 	};
 	// 구운 파일(file://)은 BroadcastChannel 이 브라우저마다 닿지 않을 수 있어 window.opener 와 포트로 잇는다. 허브는 채널로 잇는다:
 	// 발표 화면이 연 창이 아니어도(주소를 옮겨 연 창) 이어진다
 	const Broadcast = win.BroadcastChannel;
-	const transport =
-		win.location.href.startsWith('file:') || Broadcast === undefined
-			? connectToOpener(win, role.token, me, listener)
-			: connectBroadcast((name) => new Broadcast(name), role.token, me, listener);
+	const Hub = win.location.href.startsWith('file:') ? undefined : Broadcast;
+	const connect = (): PresenterTransport =>
+		Hub === undefined
+			? connectToOpener({ get opener() { return reopened ?? win.opener; } }, token, me, listener)
+			: connectBroadcast((name) => new Hub(name), token, me, listener);
+	let transport = connect();
+	// 찾은 발표 화면의 토큰으로 옮긴다. 이 창을 다시 불러와도 그 발표 화면과 이어지게 해시도 고친다
+	const stopSeeking = Hub === undefined ? null : seekStage((name) => new Hub(name), new URL(win.location.href).pathname, me, {
+		lostAt: () => lostAt,
+		now: () => Date.now(),
+		found: (other) => {
+			if (other.equals(token)) return;
+			transport.stop();
+			token = other;
+			transport = connect();
+			try {
+				win.history.replaceState(null, '', withoutHash(win.location.href) + presenterHash(token));
+			} catch {
+				// 주소를 못 고쳐도 이어진다
+			}
+		}
+	});
 	// 창을 닫거나 다시 불러오면 발표 화면이 이 창을 바로 잊도록 떠난다고 알린다
 	const onLeave = (): void => transport.leave();
 	win.addEventListener('pagehide', onLeave);
@@ -330,8 +374,17 @@ export function startPresenterLink(win: LinkWindow, o: { onState(s: PresenterSna
 			seq += 1;
 			end.send(new CommandMessage(new Command(me, next, last.restart, order)));
 		},
+		reopen() {
+			if (end !== null || last === null) return;
+			// 새 창은 연 창의 sessionStorage 를 복사해 받는다. 시계가 0이던 때를 여기 적어 두면 다시 연 발표 화면이 지난 시간을 잇는다
+			const { at, elapsed } = last;
+			sessionClock(win, token).follow(elapsed instanceof ClockWaiting ? null : elapsed.value + (Date.now() - takenAt));
+			const stage = win.open(stageAddress(win.location.href) + stageHash(token, at), '_blank', '');
+			if (isPostTarget(stage)) reopened = stage;
+		},
 		close() {
 			win.removeEventListener('pagehide', onLeave);
+			stopSeeking?.();
 			transport.stop();
 			end = null;
 		}

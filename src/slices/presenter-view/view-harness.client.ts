@@ -60,7 +60,7 @@ export function openView(more: Partial<ViewOptions> = {}) {
 	let changed: ((different: boolean) => void) | null = null;
 	const sent: [LinkAction, number | undefined][] = [];
 	const ticks: (() => void)[] = [];
-	const life = { portClosed: false, ticking: true };
+	const life = { portClosed: false, ticking: true, reopened: 0 };
 	const root = document.createElement('div');
 	document.body.append(root);
 	close = startView(root, sampleDeck(), {
@@ -74,6 +74,9 @@ export function openView(more: Partial<ViewOptions> = {}) {
 			receive = onState;
 			return {
 				send: (action, at) => sent.push([action, at]),
+				reopen: () => {
+					life.reopened += 1;
+				},
 				close: () => {
 					life.portClosed = true;
 				}

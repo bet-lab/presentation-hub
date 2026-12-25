@@ -119,7 +119,7 @@ export function acceptPresenter(win: TransportWindow, token: SessionToken, on: S
  * 상태가 없거나 이어진 발표 화면이 떠난다고 알리면 lost 를 부른다. 연결된 동안 heartbeatMs 마다 살아 있다고 알린다. 포트를 놓을 때는
  * 떠난다고 알리고 닫는다.
  */
-export function connectToOpener(win: TransportWindow, token: SessionToken, me: WindowId, on: PresenterListener, t: Partial<Timing> = {}): PresenterTransport {
+export function connectToOpener(win: Pick<TransportWindow, 'opener'>, token: SessionToken, me: WindowId, on: PresenterListener, t: Partial<Timing> = {}): PresenterTransport {
 	const timing = { ...LINK_TIMING, ...t };
 	let port: MessagePort | null = null;
 	let link: { end: PresenterEnd; kill(): void } | null = null;

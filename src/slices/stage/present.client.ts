@@ -8,6 +8,7 @@ import type { StageEffects } from './effects.client.ts';
 import { issuesText, showErrorScreen } from './error-screen.client.ts';
 import type { Fullscreen } from './fullscreen.client.ts';
 import { hideIdleCursor } from './idle-cursor.client.ts';
+import { guardLeaving, type LeaveGuard } from './leave-guard.client.ts';
 import { PLAYER_KEYS } from './message.wire.ts';
 import type { LinkSnapshotJson, LinkSource, OpenPresenter, RememberPlace } from './ports.ts';
 import { listenPresentKeys } from './present-keys.client.ts';
@@ -28,6 +29,7 @@ import { createWarmUp, deckFileJobs, type DeckFiles, type WarmUp } from './warm-
 //   (screen-controls.client.ts). 발표하는 동안 기기의 화면이 꺼지지 않게 한다. 정지 자리에 서 있는 동안 아직 보이지 않은 구간의
 //   파일을 미리 받는다(warm-up.client.ts).
 //   발표 시계는 처음 넘길 때부터 잰다(talk-clock.client.ts).
+//   넘긴 뒤에 탭을 닫거나 다시 불러오려 하면 브라우저가 묻게 한다(leave-guard.client.ts).
 //   마우스가 멈춰 있으면 커서를 감춘다(idle-cursor.client.ts).
 //   B·. 과 W 키, 발표자 보기의 명령으로 화면을 가린다(screen-cover.client.ts).
 // - capture(화면을 찍는 문서): 부트 값의 덱을 첫 자리에서 연다. 해시를 읽지도 적지도 않고 키도 듣지 않는다. 캡처 창구
@@ -144,6 +146,8 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 	let controls: ScreenControls | null = null;
 	/** 남은 구간의 파일을 미리 받는 일. 발표 문서가 덱을 연 동안만 있다 */
 	let warmUp: WarmUp | null = null;
+	/** 발표 도중에 닫히기 전에 묻는 일. 발표 문서가 덱을 연 동안만 있다 */
+	let leaving: LeaveGuard | null = null;
 	/** 닿은 자리에서 미리 받기를 잇는다 */
 	const warm = (): void => {
 		const position = o.decks.position();
@@ -178,6 +182,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 				const position = o.decks.position();
 				if (position !== null) clock?.stood(position.at);
 				warmUp?.leave();
+				if (position !== null) leaving?.moved(position.at);
 				awake?.renew();
 				controls?.moved();
 				o.capture.began(move);
@@ -243,6 +248,14 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 					wake.close();
 					awake = null;
 				});
+				if (doc.defaultView !== null) {
+					const guard = guardLeaving(doc.defaultView);
+					leaving = guard;
+					held.push(() => {
+						guard.close();
+						leaving = null;
+					});
+				}
 				const sheet = createScreenCover(o.root, { hold: o.decks.cover, changed: () => remember?.() });
 				cover = sheet;
 				for (const code of BLACK_KEYS) ownKeys.set(code, () => sheet.toggle('black'));

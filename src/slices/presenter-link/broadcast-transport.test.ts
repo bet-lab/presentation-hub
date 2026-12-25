@@ -441,7 +441,8 @@ describe('허브의 채널 운반', () => {
 	it('발표자 보기를 닫으면 채널을 닫는다', async () => {
 		const bus = fakeBus();
 		const v = presenter(bus);
-		expect(bus.openCount()).toBe(1);
+		// 제 토큰의 채널과, 짝을 잃었을 때 다른 발표 화면을 찾는 채널
+		expect(bus.openCount()).toBe(2);
 		v.p.close();
 		expect(bus.openCount()).toBe(0);
 	});

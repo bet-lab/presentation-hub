@@ -8,6 +8,7 @@ import {
 	CommandMessage,
 	CoveredBlack,
 	CoveredWhite,
+	Found,
 	Hello,
 	InvalidMessage,
 	LoadFailed,
@@ -19,6 +20,7 @@ import {
 	PictureKept,
 	PresenterRole,
 	PresenterState,
+	Seek,
 	StageRole,
 	StateMessage,
 	Unseen
@@ -241,6 +243,29 @@ export function parseOffer(data: unknown): Offer | InvalidMessage {
 /** 허브에서 두 창이 함께 여는 BroadcastChannel 의 이름. 세션 토큰이 들어가 같은 덱의 두 세션이 섞이지 않는다 */
 export function channelName(token: SessionToken): string {
 	return `ph-presenter-link-${token.value}`;
+}
+
+/** 짝을 잃은 발표자 보기와 발표 화면이 서로를 찾는 채널의 이름. deck 은 그 덱의 발표자 보기 주소(경로)다 */
+export function seekChannelName(deck: string): string {
+	return `ph-presenter-seek-${deck}`;
+}
+
+const SeekShape = v.variant('t', [
+	v.object({ t: v.literal('seek'), win: v.string() }),
+	v.object({ t: v.literal('found'), win: v.string(), token: v.string() })
+]);
+
+export const serializeSeek = (m: Seek | Found): v.InferOutput<typeof SeekShape> =>
+	m instanceof Seek ? { t: 'seek', win: m.win.value } : { t: 'found', win: m.win.value, token: m.token.value };
+
+export function parseSeek(data: unknown): Seek | Found | InvalidMessage {
+	const result = v.safeParse(SeekShape, data);
+	if (!result.success) return new InvalidMessage();
+	const win = WindowId.parse(result.output.win);
+	if (win instanceof InvalidId) return new InvalidMessage();
+	if (result.output.t === 'seek') return new Seek(win);
+	const token = SessionToken.parse(result.output.token);
+	return token instanceof InvalidToken ? new InvalidMessage() : new Found(win, token);
 }
 
 // ---------- 주소 해시 ----------

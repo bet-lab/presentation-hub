@@ -183,6 +183,7 @@ html[data-presenter] body {
 	font-variant-numeric: tabular-nums;
 }
 .ph-presenter-fit {
+	position: relative;
 	container-type: size;
 	min-height: 0;
 }
@@ -248,6 +249,20 @@ html[data-presenter] body {
 .ph-presenter[data-cover] .ph-presenter-cover {
 	border-color: var(--warning);
 	color: var(--warning);
+}
+
+/* 발표 화면이 닫혔을 때 지금 화면 한가운데에 내는 단추. 그림 위에서도 읽히게 바탕을 채운다 */
+.ph-presenter-reopen {
+	position: absolute;
+	inset: 0;
+	width: max-content;
+	height: max-content;
+	margin: auto;
+	padding: 0.625rem 1rem;
+	background: var(--popover);
+}
+.ph-presenter-reopen[hidden] {
+	display: none;
 }
 
 /* 노트 */

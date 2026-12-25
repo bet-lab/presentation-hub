@@ -56,7 +56,7 @@ function open(loadPicture?: LoadPicture) {
 		loadPicture,
 		connect: (onState) => {
 			receive = onState;
-			return { send: (action, at) => sent.push([action, at]), close: () => undefined };
+			return { send: (action, at) => sent.push([action, at]), reopen: () => undefined, close: () => undefined };
 		},
 		now: () => 0,
 		every: () => () => undefined

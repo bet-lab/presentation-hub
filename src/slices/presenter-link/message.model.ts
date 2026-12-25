@@ -104,6 +104,21 @@ export class Offer {
 	constructor(readonly token: SessionToken) {}
 }
 
+/** 짝을 잃은 발표자 보기가 같은 덱의 발표 화면을 찾는다 */
+export class Seek {
+	declare private readonly nominal: void;
+	constructor(readonly win: WindowId) {}
+}
+
+/** 발표자 보기가 붙지 않은 발표 화면이 찾던 창에 제 토큰을 알린다 */
+export class Found {
+	declare private readonly nominal: void;
+	constructor(
+		readonly win: WindowId,
+		readonly token: SessionToken
+	) {}
+}
+
 // 주소 해시가 가리키는 역할
 export class StageRole {
 	declare private readonly nominal: void;

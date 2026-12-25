@@ -32,7 +32,12 @@ export type LinkState = {
 };
 export type LinkAction = 'next' | 'prev' | 'goto' | 'resetClock' | 'coverBlack' | 'coverWhite';
 /** 발표 화면과 잇는 쪽(presenter-link 의 PresenterHandle 과 같은 꼴) */
-export type LinkPort = { send(action: LinkAction, at?: number): void; close(): void };
+export type LinkPort = {
+	send(action: LinkAction, at?: number): void;
+	/** 끊긴 발표 화면을 마지막 자리에서 다시 연다 */
+	reopen(): void;
+	close(): void;
+};
 
 export type ViewOptions = {
 	/** 허브가 이 문서와 지금 덱의 입력이 다른지 알린다. 돌려준 함수가 구독을 거둔다. */
@@ -67,6 +72,7 @@ type Parts = {
 	readonly all: HTMLButtonElement;
 	readonly cover: HTMLButtonElement;
 	readonly coveredNotice: HTMLElement;
+	readonly reopen: HTMLButtonElement;
 	/** 전체 보기가 덮는 것. 상태 글은 덮인 동안에도 읽히게 뺀다 */
 	readonly covered: readonly HTMLElement[];
 	readonly notesBox: HTMLElement;
@@ -113,7 +119,9 @@ function build(root: HTMLElement, deck: PresenterDeck, timer: HTMLElement): Part
 	const coveredNotice = element(doc, 'p', 'ph-presenter-covered');
 	coveredNotice.setAttribute('aria-live', 'polite');
 	nowFrame.append(coveredNotice);
-	nowFit.append(nowFrame);
+	const reopen = button(doc, 'ph-presenter-reopen', '발표 화면 다시 열기');
+	reopen.hidden = true;
+	nowFit.append(nowFrame, reopen);
 	nowBox.append(nowHead, nowFit);
 
 	const nextBox = element(doc, 'section', 'ph-presenter-next');
@@ -172,7 +180,7 @@ function build(root: HTMLElement, deck: PresenterDeck, timer: HTMLElement): Part
 	const covered = [nowLabel, where, nowFit, nextBox, notesBox];
 	return {
 		main, place, placeNow, placeBeat, where, nextWhere, notes, status, prev, next, all, covered, notesBox, stops, nowFrame, nextFrame,
-		cover, coveredNotice
+		cover, coveredNotice, reopen
 	};
 }
 
@@ -190,9 +198,15 @@ const DARK = true;
 const STATUS = {
 	waiting: '발표 화면을 기다리는 중입니다',
 	lost: '발표 화면과 끊겼습니다. 다시 잇는 중입니다',
+	gone: '발표 화면이 닫혔거나 끊겼습니다',
 	stale: '발표 화면의 덱이 바뀌었습니다. 이 창을 다시 불러오세요',
 	linked: ''
 };
+/** 발표 화면과의 이음. gone 은 lost 가 길어진 것이다 */
+type Link = Exclude<keyof typeof STATUS, 'gone'>;
+
+/** 끊긴 뒤 이만큼 지나도 돌아오지 않으면 발표 화면이 닫힌 것으로 보고 다시 여는 단추를 낸다(ms). 다시 불러오는 화면은 그 안에 돌아온다 */
+const GONE_AFTER_MS = 3000;
 
 /** 발표자 보기를 root 에 그리고 발표 화면과 잇는다. 돌려준 함수가 화면을 거두고 잇기를 그만둔다 */
 export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions): () => void {
@@ -219,6 +233,8 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 	/** 마지막 상태를 받은 시각 */
 	let receivedAt = 0;
 	let shownAt: number | null = null;
+	/** 끊긴 때. 이어져 있으면 null 이다 */
+	let lostAt: number | null = null;
 
 	const elapsed = (): number => {
 		if (last === null) return 0;
@@ -291,21 +307,24 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		opened !== null && state.input !== undefined && state.input !== opened;
 
 	/** 다른 판의 자리 번호로 명령을 보내지 않는다. 같은 옛 판에서는 계속 발표할 수 있다. */
-	const linkOf = (state: LinkState | null): keyof typeof STATUS => {
+	const linkOf = (state: LinkState | null): Link => {
 		if (cardExpired) return 'stale';
 		if (state === null) return 'waiting';
 		if (!state.connected) return 'lost';
 		return mismatched(state) || state.total !== deck.stops.length ? 'stale' : 'linked';
 	};
 
+	/** 끊긴 발표 화면이 돌아오지 않는다 */
+	const gone = (): boolean => lostAt !== null && o.now() - lostAt >= GONE_AFTER_MS;
+
 	let different = false;
 	/** 두 문서가 다른 경우에는 최신 목록이 어느 쪽과 같든 두 창을 모두 안내한다. */
-	const drawStatus = (link: keyof typeof STATUS): void => {
+	const drawStatus = (link: Link): void => {
 		const mismatch = link === 'stale' && last !== null && mismatched(last);
 		const unseen = link === 'linked' ? last?.unseen : undefined;
 		parts.status.classList.toggle('ph-presenter-input', cardExpired || mismatch || (link === 'linked' && different && unseen === undefined));
 		parts.status.classList.toggle('ph-presenter-missed', unseen?.failed === true);
-		let text = STATUS[link];
+		let text = STATUS[link === 'lost' && gone() ? 'gone' : link];
 		if (cardExpired) text = '이 버전의 화면을 불러올 수 없습니다. 두 창을 다시 열어 주세요.';
 		else if (mismatch) text = '발표 화면과 이 창이 서로 다른 버전입니다. 두 창을 다시 열어 주세요.';
 		else if (last !== null && unseen !== undefined) text = unseenText(deck, last.at, unseen);
@@ -326,6 +345,7 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		const state = last;
 		const link = linkOf(state);
 		parts.main.dataset.link = link;
+		parts.reopen.hidden = link !== 'lost' || !gone();
 		drawStatus(link);
 		const usable = link === 'linked';
 		// 가린 동안에는 이전과 다음이 걷기만 하므로 처음과 마지막 자리에서도 쓸 수 있다
@@ -354,6 +374,7 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 	const port = o.connect((state) => {
 		last = state;
 		receivedAt = o.now();
+		lostAt = state.connected ? null : lostAt ?? o.now();
 		draw();
 	});
 
@@ -372,6 +393,8 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 	const onPrev = press('prev');
 	const onNext = press('next');
 	const onReset = press('resetClock');
+	const onReopen = (): void => port.reopen();
+	parts.reopen.addEventListener('click', onReopen);
 	// 가린 색을 다시 청하면 걷힌다
 	const onCover = (event: MouseEvent): void => press(last?.cover === 'white' ? 'coverWhite' : 'coverBlack')(event);
 	parts.cover.addEventListener('click', onCover);
@@ -392,7 +415,11 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		white: () => send('coverWhite'),
 		overview
 	});
-	const stopTicking = o.every(250, drawClock);
+	const stopTicking = o.every(250, () => {
+		drawClock();
+		// 끊긴 채 기다린 시간이 차면 다시 그린다
+		if (parts.reopen.hidden && gone()) draw();
+	});
 	draw();
 	const stopWatching = o.watchInput?.((changed) => {
 		different = changed;
@@ -412,6 +439,7 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		timer.reset.removeEventListener('click', onReset);
 		timer.stop();
 		parts.cover.removeEventListener('click', onCover);
+		parts.reopen.removeEventListener('click', onReopen);
 		parts.stops.forEach((go, at) => {
 			const listener = onStops[at];
 			if (listener !== undefined) go.removeEventListener('click', listener);
