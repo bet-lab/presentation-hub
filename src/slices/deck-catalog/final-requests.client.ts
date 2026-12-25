@@ -7,11 +7,14 @@ type Request = typeof fetch;
 /** 허브가 검사를 마치기를 기다리며 다시 묻는 간격 */
 const AGAIN_MS = 1_500;
 
-/** 답이 200 이 아니거나 꼴이 틀리거나 닿지 못하면 null 이다 */
-export async function loadFinals(url: string, signal: AbortSignal, request: Request = fetch): Promise<FinalListJson | null> {
+/** revision 은 이 목록을 읽을 때까지 허브가 보낸 알림의 판이다. 답이 200 이 아니거나 꼴이 틀리거나 닿지 못하면 null 이다 */
+export async function loadFinals(
+	url: string, signal: AbortSignal, request: Request = fetch
+): Promise<(FinalListJson & { revision: string | null }) | null> {
 	try {
 		const response = await request(url, { cache: 'no-store', redirect: 'error', signal });
-		return response.status === 200 ? readFinalList(await response.json()) : null;
+		const list = response.status === 200 ? readFinalList(await response.json()) : null;
+		return list && { ...list, revision: response.headers.get('X-Hub-Event-Revision') };
 	} catch {
 		return null;
 	}

@@ -17,7 +17,9 @@ const order = { url: '/api/finals', deck: 'talk', etag, name: '학회 발표', a
 
 it('목록을 읽고, 꼴이 틀리거나 닿지 못하면 null 이다', async () => {
 	const list = { writable: true, finals: [final], unreadable: [{ id: '2026-12-01-00000000', message: '기록을 읽지 못했습니다.' }] };
-	expect(await loadFinals('/finals.json', signal, answers([200, list]))).toEqual(list);
+	expect(await loadFinals('/finals.json', signal, answers([200, list]))).toEqual({ ...list, revision: null });
+	const told = vi.fn<typeof fetch>().mockResolvedValue(Response.json(list, { headers: { 'X-Hub-Event-Revision': 'now' } }));
+	expect((await loadFinals('/finals.json', signal, told))?.revision).toBe('now');
 	expect(await loadFinals('/finals.json', signal, answers([200, { ...list, finals: [{ ...final, stops: -1 }] }]))).toBeNull();
 	expect(await loadFinals('/finals.json', signal, answers([503, list]))).toBeNull();
 	expect(await loadFinals('/finals.json', signal, vi.fn<typeof fetch>().mockRejectedValue(new TypeError('끊김')))).toBeNull();

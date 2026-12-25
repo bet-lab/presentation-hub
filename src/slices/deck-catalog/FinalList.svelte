@@ -44,6 +44,8 @@
 	let failed = $state(false);
 	let skeleton = $state(false);
 	let turn: AbortController | undefined;
+	/** 마지막에 시작한 조회가 돌려줄 알림의 판 */
+	let latest: Promise<string | null> | undefined;
 	let create: CreateDeck;
 	let naming: RenameFinal;
 	let toolbar = $state<HTMLElement | null>(null);
@@ -58,6 +60,7 @@
 		const { signal } = (turn = new AbortController());
 		const settle = settleOnLoad();
 		const pending = loadFinals(resolve('/finals.json'), signal);
+		latest = pending.then((list) => list?.revision ?? null);
 		const list = received ? await pending : await revealWhenSlow(pending, { win: window, slow: () => { skeleton = !signal.aborted; } });
 		if (signal.aborted) return;
 		skeleton = false;
@@ -69,13 +72,25 @@
 		} else showFailure(UNREADABLE, () => void load());
 	}
 
+	/** 구독할 때 오는 인사의 판이 마지막 조회의 판과 같으면 그 사이에 빠진 알림이 없다. 다르거나 판을 모르면 다시 읽는다. */
+	async function told(event: Event) {
+		const id = event instanceof MessageEvent ? event.lastEventId : '';
+		if (id.startsWith('greeting:')) {
+			const reading = latest;
+			const revision = await reading;
+			// 기다리는 사이에 시작한 조회는 구독보다 늦어 빠진 것이 없다. 화면을 떠났으면 읽지 않는다.
+			if (latest !== reading || turn?.signal.aborted || id === 'greeting:' + revision) return;
+		}
+		await load();
+	}
+
 	$effect(() => {
 		// 읽은 목록을 다시 읽으므로, 목록이 올 때마다 연결부터 새로 하지 않게 한다.
 		untrack(() => void load());
 		const detach = attachList(SHELF, load);
 		const events = new EventSource(eventsUrl);
 		let connected = false;
-		for (const kind of ['finals', 'decks']) events.addEventListener(kind, () => void load());
+		for (const kind of ['finals', 'decks']) events.addEventListener(kind, (event) => void told(event));
 		// 끊긴 동안의 알림은 오지 않는다. 다시 붙으면 한 번 읽는다.
 		events.addEventListener('open', () => { if (connected) void load(); connected = true; });
 		watchEventsEnd(events, {
