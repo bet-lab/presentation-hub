@@ -25,7 +25,19 @@ HOST=127.0.0.1 PORT=3000 pnpm start
 
 브라우저에서 `http://127.0.0.1:3000`을 열면 예제 덱 두 개가 나옵니다. 예제는 읽기 전용이라 발표해 볼 수는 있지만 고칠 수는 없습니다.
 
-내 덱을 만들려면 내용을 담을 Git 저장소를 따로 두고 `PRESENTATION_CONTENT`에 그 경로를 줍니다. 허브를 늘 켜 두는 방법은 [서비스 운영 안내](ops/README.md)에 있습니다.
+내 덱을 만들려면 내용을 담을 Git 저장소를 이 저장소 밖에 따로 둡니다. 예제를 복사해 `main` 브랜치에 첫 커밋을 만들고, 그 경로를 `PRESENTATION_CONTENT`에 줍니다. 앞에서 띄운 허브는 `Ctrl+C`로 끄고 실행합니다.
+
+```sh
+mkdir ~/my-decks
+git archive HEAD:examples/content | tar -x -C ~/my-decks
+echo 'node_modules/' > ~/my-decks/.gitignore
+git -C ~/my-decks init -b main
+git -C ~/my-decks add .
+git -C ~/my-decks commit -m "Start from the examples"
+PRESENTATION_CONTENT=~/my-decks HOST=127.0.0.1 PORT=3000 pnpm start
+```
+
+브라우저에서 고친 내용은 이 내용 저장소에 커밋으로 남습니다. 허브를 늘 켜 두는 방법은 [서비스 운영 안내](ops/README.md)에 있습니다.
 
 ## 문서
 
