@@ -101,7 +101,7 @@ const Response = v.variant('state', [
 	v.strictObject({
 		state: v.literal('scenes'), commit: Oid, scenes: v.array(Scene),
 		// 버전을 바꾸는 명령이 화면과 같은 장면을 고르게, 짓지 못한 묶은 장면과 지금 장면과 같다고 판정한 이름도 준다.
-		failedPins: v.array(v.strictObject({ name: Text, message: Text })), samePins: v.array(Text)
+		failedPins: v.array(v.strictObject({ name: Text, message: Text, against: v.exactOptional(Text) })), samePins: v.array(Text)
 	}),
 	v.strictObject({
 		state: v.literal('themes'), commit: Oid, themes: v.array(Text),

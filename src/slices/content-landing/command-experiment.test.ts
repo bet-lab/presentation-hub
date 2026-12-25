@@ -43,3 +43,9 @@ it('커밋 없는 결과, 알 수 없는 상태, 불완전한 장면과 모순�
 		{ state: 'updated', commit, active: false, unresolved: [{ kind: 'text', path: 'a' }] }
 	]) expect(readExperimentCommandResponse(reply)).toBeNull();
 });
+
+it('묶은 장면끼리 겹쳐 뺀 까닭이 든 장면 목록도 읽는다', () => {
+	const [name, against] = ['card@' + commit, 'card@' + 'b'.repeat(40)];
+	const reply = { state: 'scenes', commit, scenes: [], failedPins: [{ name, message: '스타일을 함께 실을 수 없다', against }], samePins: [against] };
+	expect(readExperimentCommandResponse(reply)).toEqual(reply);
+});
