@@ -9,6 +9,7 @@ export type FitWay = 'each' | 'keep' | 'redraw';
 /** 읽은 그림의 수. 저장을 기다리는 동안에는 둘 다 0이다 */
 export type RatioSearch = { done: number; total: number };
 
+/** 이만큼 새 그림이 오지 않으면 그만 찾는다. 구간이 많은 덱은 다 읽는 데 몇 분이 걸린다 */
 const WAIT_MS = 90_000;
 const UNREAD = '그림을 다 확인하지 못해 모두 만든 모양 그대로 두었습니다. 아래에서 구간마다 고칠 수 있습니다.';
 const CHANGED = '찾는 동안 덱이 바뀌었습니다. 다시 누르세요.';
@@ -64,10 +65,16 @@ export function createDeckRatio({ current, commit, saved, regions, publish, tell
 		const stop = new AbortController();
 		const { signal } = stop;
 		const { deck } = current();
-		const own = { stop, deck, before: formatDeck(deck), timer: setTimeout(() => { stop.abort(); }, WAIT_MS) };
+		const wait = () => setTimeout(() => { stop.abort(); }, WAIT_MS);
+		const own = { stop, deck, before: formatDeck(deck), timer: wait() };
 		running = own;
 		publish({ done: 0, total: 0 });
-		const progress = (done: number, total: number) => { if (running === own) publish({ done, total }); };
+		const progress = (done: number, total: number) => {
+			if (running !== own) return;
+			clearTimeout(own.timer);
+			own.timer = wait();
+			publish({ done, total });
+		};
 		const result = await saved(signal) ? await find(current(), { ids, signal, progress }) : null;
 		check();
 		if (running !== own) return;
