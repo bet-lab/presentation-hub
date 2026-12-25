@@ -26,7 +26,8 @@ export type CleanupEntry = v.InferOutput<typeof entry>;
 /** 두 조회 포트는 기존 쓰기 큐에 새 요청을 넣지 않는다. 권한은 run에서 다시 확인한다. */
 export type SyncStatusPorts = {
 	localOrigin?: string;
-	writeBlocked: () => boolean | Promise<boolean>;
+	/** 동기화를 시작하려는 요청이면 참을 받아 라이브를 새로 대조한다. 상태만 읽을 때는 방금 확인한 값을 쓸 수 있다. */
+	writeBlocked: (starting: boolean) => boolean | Promise<boolean>;
 	cleanup?: () => readonly CleanupEntry[] | Promise<readonly CleanupEntry[]>;
 };
 
@@ -61,9 +62,9 @@ export function createSyncStatus(schedule: SyncSchedule, ports: SyncStatusPorts)
 	let submitting: Promise<boolean> | undefined;
 
 	/** 진단이 불확실하면 화면의 수동 실행을 잠근다. */
-	async function blocked() {
+	async function blocked(starting: boolean) {
 		try {
-			return await ports.writeBlocked() !== false;
+			return await ports.writeBlocked(starting) !== false;
 		} catch {
 			return true;
 		}
@@ -74,7 +75,7 @@ export function createSyncStatus(schedule: SyncSchedule, ports: SyncStatusPorts)
 		const before = schedule.read();
 		if (!before) return true;
 		if (!before.running) {
-			if (before.report?.retry === 'recover' || await blocked()) return false;
+			if (before.report?.retry === 'recover' || await blocked(true)) return false;
 			if (schedule.read()?.report !== before.report) return true;
 		}
 		return await schedule.manual() !== null;
@@ -92,7 +93,7 @@ export function createSyncStatus(schedule: SyncSchedule, ports: SyncStatusPorts)
 			submitting ??= submit().finally(() => { submitting = undefined; });
 			accepted = await submitting;
 		}
-		const [writeBlocked, cleanup] = await Promise.all([blocked(), history(ports.cleanup)]);
+		const [writeBlocked, cleanup] = await Promise.all([blocked(post), history(ports.cleanup)]);
 		const state = schedule.read();
 		const report = state && visibleReport(state.report);
 		const sync = state && { report, running: state.running, lastSyncedAt: state.lastSyncedAt };

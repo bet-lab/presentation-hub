@@ -7,7 +7,7 @@ export type Notifier = {
 	/** 조회와 구독 사이에 놓친 알림이 있는지 대조한다. 알리미를 다시 만들어도 앞 판을 재사용하지 않는다. */
 	revision(): string;
 	publish(notice: Notice): void;
-	/** text/event-stream 응답. 인사는 정해지는 대로 먼저 보낸다 */
+	/** text/event-stream 응답. 구독한 때의 판을 `subscribed`로 바로 보내고, 인사는 정해지는 대로 먼저 보낸다 */
 	subscribe(greeting: Promise<Notice[]>): Response;
 	/** 붙어 있는 연결을 모두 닫는다. 서버가 끝날 때 열린 연결이 종료를 붙잡지 않게 한다 */
 	close(): void;
@@ -65,6 +65,8 @@ export function createNotifier(): Notifier {
 					const welcome = 'greeting:' + revision;
 					const sent = new Set<string>();
 					greetingSent.set(controller, sent);
+					// 첫 빌드를 기다리거나 보낼 상태가 없는 인사와 별개로, 놓친 알림이 있는지는 판만으로 가릴 수 있다.
+					send(controller, frame({ event: 'subscribed', data: {} }, welcome));
 					greeting.then(
 						(notices) => {
 							greetingSent.delete(controller);

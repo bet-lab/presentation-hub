@@ -2,6 +2,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import type { WriteTransaction } from './transaction.server.ts';
 import type { FileMode, WriteInspection } from './write.wire.ts';
+import { withFailureLog } from './failure-log.server.ts';
 import { decode, fileTag, responseHeaders } from './write-request.server.ts';
 import { singleStringField } from './write-request.wire.ts';
 
@@ -130,7 +131,7 @@ export function createReviewReader<Target>(
 		if (pause > 0) await delay(pause);
 		const result = await inTurn(() => {
 			waiting = undefined;
-			return inspect(target);
+			return withFailureLog('review', () => inspect(target));
 		}).catch(() => blocked());
 		last = performance.now();
 		return result;

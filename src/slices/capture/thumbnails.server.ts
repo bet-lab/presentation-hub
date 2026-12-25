@@ -4,6 +4,7 @@ import { createCaptureBrowser, type WithPage } from '../../platform/capture-brow
 import { readWhileActive } from '../../platform/read-while-active.server.ts';
 import { startCaptureServer } from '../../platform/capture-server.server.ts';
 import type { ReadThumbnail, ServeMedia, ThumbnailInput } from './ports.ts';
+import { browserVersion } from './browser-version.server.ts';
 import { captureScreens } from './stops.server.ts';
 import { thumbnailCache } from './thumbnail-cache.server.ts';
 
@@ -87,6 +88,7 @@ export function createThumbnails(o: {
 	verifyMedia(sha: string): Promise<boolean>;
 }) {
 	const browser = createCaptureBrowser(o.engine);
+	const engineVersion = browserVersion(o.cacheDir, o.engine, browser);
 	const cache = thumbnailCache(o.cacheDir);
 	const jobs = new Map<JobKey, Job>();
 	// 캐시 조회는 촬영 차례를 기다리지 않는다. 라이브와 모든 작업 공간을 통틀어 최대 두 페이지만 연다.
@@ -114,13 +116,17 @@ export function createThumbnails(o: {
 		});
 	};
 	/** 재사용할 수 없는 요청도 같은 대기열에서 촬영한다. 유효한 요청이 남지 않으면 결과를 버린다. */
-	const draw = async (first: ThumbnailInput, key: JobKey, signal: AbortSignal, waiting: Set<Current>): Promise<Picture | null> => {
+	const draw = async (
+		first: ThumbnailInput, key: JobKey, version: string, signal: AbortSignal, waiting: Set<Current>
+	): Promise<Picture | null> => {
 		if (typeof key === 'string') {
 			const cached = await readWhileActive(signal, () => cache.read(key, first.canvas));
 			if (cached) return { bytes: cached, hit: true };
 		}
 		if (!await acquire(signal)) return null;
 		try {
+			// 적어 둔 판으로 열쇠를 만든 뒤 Chrome이 올라갔을 수 있다. 새 Chrome의 그림을 옛 열쇠로 남기지 않는다.
+			if (await readWhileActive(signal, browser.version) !== version) return null;
 			const input = await firstCurrent(waiting, true);
 			if (!input || signal.aborted) return null;
 			const picture = await shoot(input, o.serveMedia, browser.withPage, signal);
@@ -141,7 +147,7 @@ export function createThumbnails(o: {
 		const input = await readWhileActive(signal, () => read(false));
 		if (!input || signal.aborted) return changed();
 		if ('status' in input) return fail(input.status, input.message);
-		const version = await readWhileActive(signal, browser.version);
+		const version = await readWhileActive(signal, engineVersion);
 		if (version === null || signal.aborted) return changed();
 		// 입력 서명에 잡히지 않는 촬영 절차가 바뀌면 thumbnail-v2의 판을 올린다.
 		const key = input.cacheable
@@ -167,7 +173,7 @@ export function createThumbnails(o: {
 		} else {
 			const stop = new AbortController();
 			const waiting = new Set([current]);
-			const result = draw(input, key, stop.signal, waiting).finally(() => {
+			const result = draw(input, key, version, stop.signal, waiting).finally(() => {
 				if (jobs.get(key)?.stop === stop) jobs.delete(key);
 			});
 			job = { result, stop, waiting };

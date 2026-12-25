@@ -5,7 +5,7 @@
 	import { Input } from '$hub-ui/ui/input/index.ts';
 	import { assetCatalog, kinds, type AssetCatalog } from './asset-screen.client.ts';
 	import { panelEscape } from './keyboard.client.ts';
-	import { watchHold } from './library-events.client.ts';
+	import { isGreeting, watchHold, watchMissed } from './library-events.client.ts';
 	import { openEvents, type Events } from './shared-events.client.ts';
 	import AssetPicture from './AssetPicture.svelte';
 	import AssetDetail from './AssetDetail.svelte';
@@ -37,19 +37,26 @@
 	const visible = $derived(catalog?.assets.filter((asset) => (!filter || asset.detail?.kind === filter) &&
 		[asset.title, asset.id, asset.from, titles.get(asset.from), ...asset.tags].join(' ').toLowerCase().includes(term)) ?? []);
 
-	async function reload() {
+	const missed = watchMissed(() => { void reload(); });
+	const reload = () => missed.reading(load());
+	const changed = (event: Event) => { if (!isGreeting(event)) void reload(); };
+
+	/** 읽기 시작한 때의 알림 판을 돌려준다. 읽지 못했으면 null이다. */
+	async function load(): Promise<string | null> {
 		request?.abort();
 		const current = request = new AbortController();
 		try {
 			const response = await fetch(api, { signal: current.signal, cache: 'no-store' });
 			const next = response.ok && assetCatalog(await response.json());
 			if (!next) throw new Error();
-			if (current.signal.aborted) return;
+			if (current.signal.aborted) return null;
 			catalog = next;
 			failure = '';
 			if (events?.readyState === EventSource.OPEN) disconnected = false;
+			return response.headers.get('X-Hub-Event-Revision');
 		} catch {
 			if (!current.signal.aborted) failure = '애셋 목록을 불러오지 못했습니다.';
+			return null;
 		}
 	}
 
@@ -61,8 +68,9 @@
 	function connect() {
 		events?.close();
 		events = openEvents(eventsUrl);
-		events.addEventListener('decks', reload);
-		events.addEventListener('library', reload);
+		events.addEventListener('subscribed', missed.subscribed);
+		events.addEventListener('decks', changed);
+		events.addEventListener('library', changed);
 		events.addEventListener('error', () => disconnected = true);
 		events.addEventListener('open', () => {
 			if (disconnected) void reload();
