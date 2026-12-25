@@ -42,3 +42,27 @@ test('이미 있는 id면 그렇다고 말하고 id 칸으로 초점을 옮긴�
 	}
 	expect((await site.git('log', '-1', '--format=%s')).trim()).toBe('책과 글');
 });
+
+test('제목만 적으면 만들 수 있다. id는 영문 제목이나 날짜로 채우고, 고치면 고친 것을 쓴다', async ({ page, site }) => {
+	const dialog = await start(page, site.url);
+	const title = dialog.getByLabel('제목');
+	const id = dialog.getByLabel('덱 id');
+	await expect(id).toHaveValue('');
+	await title.fill('세포 자동자');
+	await expect(id).toHaveValue(/^deck-\d{4}-\d{2}-\d{2}$/);
+	await title.fill('Book');
+	await expect(id).toHaveValue('book-2');
+	await id.fill('Two Words');
+	await title.fill('Rule 110');
+	await expect(id).toHaveValue('Two Words');
+	await button(dialog, '만들기').click();
+	await expect(dialog.getByRole('alert')).toHaveText('id는 영문 소문자와 숫자로 쓰고, 단어는 하이픈으로 이어 주세요.');
+	await expect(id).toBeFocused();
+
+	await page.keyboard.press('Escape');
+	await button(page, '새 덱').click();
+	await title.fill('Rule 110');
+	await page.keyboard.press('Enter');
+	await expect(page).toHaveURL((url) => url.pathname === '/decks/rule-110/edit', WAIT);
+	expect(JSON.parse(await site.git('show', 'HEAD:decks/rule-110/deck.json'))).toMatchObject({ id: 'rule-110', title: 'Rule 110', segments: [] });
+});

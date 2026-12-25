@@ -39,7 +39,7 @@ it('빈 제목, 잘못된 이름과 같은 id 복제는 보내지 않는다. 생
 	const ports = creation();
 	const { signal } = new AbortController();
 	expect(await submitDeck(ports, signal, 'one', '   ', null, free)).toEqual({ message: '제목을 입력해 주세요.', field: 'title' });
-	expect(await submitDeck(ports, signal, '', '이름', null, free)).toEqual({ message: 'id 필요', field: 'id' });
+	expect(await submitDeck(ports, signal, '', '이름', null, free)).toEqual({ message: 'id는 영문 소문자와 숫자로 쓰고, 단어는 하이픈으로 이어 주세요.', field: 'id' });
 	expect(await submitDeck(ports, signal, 'one', '', { from: 'one', etag }, free)).toEqual({ message: '원본과 다른 id를 입력해 주세요.', field: 'id' });
 	expect(ports.createDeckFile).not.toHaveBeenCalled();
 	expect(await submitDeck(ports, signal, 'one', '새 발표', null, free)).toBeNull();

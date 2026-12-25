@@ -37,8 +37,7 @@ export async function submitDeck(
 ): Promise<DeckRefusal | null> {
 	if (signal.aborted) return null;
 	if (!copy && !title.trim()) return { message: '제목을 입력해 주세요.', field: 'title' };
-	const issue = ports.deckIdIssue(id);
-	if (issue) return { message: issue.message, field: 'id' };
+	if (ports.deckIdIssue(id)) return { message: 'id는 영문 소문자와 숫자로 쓰고, 단어는 하이픈으로 이어 주세요.', field: 'id' };
 	if (copy?.from === id) return { message: '원본과 다른 id를 입력해 주세요.', field: 'id' };
 	if (taken(id)) return { message: TAKEN, field: 'id' };
 	const result = await ports.createDeckFile({

@@ -7,6 +7,7 @@
 	import { Input } from '$hub-ui/ui/input/index.ts';
 	import { Label } from '$hub-ui/ui/label/index.ts';
 	import { sourceTag, submitDeck, type DeckRefusal } from './create-deck.client.ts';
+	import { copiedDeckId, newDeckId } from './deck-id.client.ts';
 	import type { DeckCreation } from './ports.ts';
 
 	let { ports, writable, taken, retry }: {
@@ -17,9 +18,11 @@
 		retry(): void;
 	} = $props();
 	let open = $state(false);
-	let id = $state('');
 	let title = $state('');
 	let from = $state<string | null>(null);
+	/** 사람이 적은 id. 손대기 전에는 제목이나 원본에서 지은 이름을 채워 둔다 */
+	let written = $state<string | null>(null);
+	const id = $derived(written ?? (from ? copiedDeckId(from, taken) : newDeckId(title, new Date(), taken)));
 	let etag = $state<string | null>(null);
 	let error = $state<DeckRefusal | null>(null);
 	const fields = $state<Record<'title' | 'id', HTMLElement | null>>({ title: null, id: null });
@@ -37,9 +40,8 @@
 		const { signal } = request;
 		opener = trigger;
 		from = source;
-		id = source ? source + '-copy' : '';
 		title = '';
-		etag = error = null;
+		written = etag = error = null;
 		submitting = composing = false;
 		open = true;
 		if (!source) return;
@@ -60,6 +62,8 @@
 		submitting = true;
 		error = null;
 		const name = id.trim();
+		// 저장하는 동안 목록에 이 덱이 실려도 칸에 채운 이름은 그대로 둔다
+		written = name;
 		const refusal = await submitDeck(ports, signal, name, title, from && etag ? { from, etag } : null, taken)
 			.catch((): DeckRefusal => ({ message: '덱을 만들었는지 확인하지 못했습니다. 덱 목록을 다시 불러와 확인하세요.' }));
 		// 목록을 받은 뒤 다른 탭이 만든 덱이면 서버가 거절한다. 그때도 고칠 칸은 id다.
@@ -111,9 +115,9 @@
 				<Label for="deck-id">덱 id</Label>
 				<Input id="deck-id" bind:ref={fields.id} aria-invalid={error?.field === 'id' || undefined}
 					aria-describedby={error?.field === 'id' ? 'deck-error deck-id-rule' : 'deck-id-rule'}
-					class="font-mono" autocapitalize="none" spellcheck={false} bind:value={id} oninput={() => mended('id')}
+					class="font-mono" autocapitalize="none" spellcheck={false} bind:value={() => id, (value) => written = value} oninput={() => mended('id')}
 					disabled={submitting} required />
-				<p class="text-2xs text-muted-foreground" id="deck-id-rule">영문 소문자와 숫자를 쓰고 단어는 하이픈으로 잇습니다.</p>
+				<p class="text-2xs text-balance text-muted-foreground" id="deck-id-rule">주소에 쓰는 이름입니다. 영문 소문자와 숫자를 쓰고 단어는 하이픈으로 잇습니다.</p>
 			</div>
 			{#if error}
 				<p id="deck-error" role="alert" class="wrap-break-word text-destructive">{error.message}</p>
