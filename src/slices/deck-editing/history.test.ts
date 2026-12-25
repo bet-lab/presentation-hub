@@ -244,6 +244,58 @@ describe('목록 읽기', () => {
 		expect([t.listed(), t.state.failed]).toEqual([[1], '이력을 읽지 못했습니다.']);
 	});
 
+	it('첫 목록을 읽는 사이에 저장이 끝났으면 한 번 더 읽는다', async () => {
+		const slow = Promise.withResolvers<Response>();
+		const t = await opened({ [LIST]: [slow.promise, list([version(3), version(2), version(1)])] });
+		const started = t.history.start();
+		await vi.waitFor(() => { expect(t.calls).toContain('GET ' + LIST); });
+		t.session.actions.commit({ kind: 'setDeck', title: '새 책' });
+		await t.session.saving.flush();
+		t.sync();
+		slow.resolve(list([version(2), version(1)]));
+		await started;
+		await vi.waitFor(() => { expect([t.listed(), t.state.reading]).toEqual([[3, 2, 1], false]); });
+		expect(t.calls.filter((call) => call.endsWith(LIST))).toHaveLength(2);
+	});
+
+	it.each([
+		['새 판이 되면', [version(5), version(4)], [5, 4, 3, 2, 1]],
+		['맨 위의 묶음에 들면', [version(5), version(3)], [5, 3, 2, 1]]
+	])('이전 이력을 읽는 사이에 끝난 저장이 %s 이전 이력을 붙인 뒤 첫 쪽을 다시 읽는다', async (_, first, all) => {
+		const slow = Promise.withResolvers<Response>();
+		const t = await opened({
+			[LIST]: [list([version(4), version(3)], oid(3)), list(first, oid(first[1].commit === oid(4) ? 4 : 3))],
+			[LIST + '?before=' + oid(3)]: [slow.promise]
+		});
+		await t.history.start();
+		const more = t.history.more();
+		t.session.actions.commit({ kind: 'setDeck', title: '새 책' });
+		await t.session.saving.flush();
+		t.sync();
+		expect(t.state.reading).toBe(true);
+		slow.resolve(list([version(2), version(1)]));
+		await more;
+		await vi.waitFor(() => { expect([t.listed(), t.state.reading]).toEqual([all, false]); });
+		expect(t.state).toMatchObject({ more: null, failed: null });
+	});
+
+	it('이전 이력을 읽지 못했으면 그 까닭을 남기고, 그사이 저장이 끝났어도 새로 읽어 지우지 않는다', async () => {
+		const slow = Promise.withResolvers<Response>();
+		const t = await opened({
+			[LIST]: [list([version(4), version(3)], oid(3))], [LIST + '?before=' + oid(3)]: [slow.promise, list([version(2)])]
+		});
+		await t.history.start();
+		const more = t.history.more();
+		t.session.actions.commit({ kind: 'setDeck', title: '새 책' });
+		await t.session.saving.flush();
+		t.sync();
+		slow.resolve(new Response(null, { status: 503 }));
+		await more;
+		expect(t.state).toMatchObject({ failed: '이력을 읽지 못했습니다.', reading: false, more: oid(3) });
+		await t.history.more();
+		expect(t.listed()).toEqual([4, 3, 2]);
+	});
+
 	it('이력을 연 채 바깥 변경과 어긋나면 목록을 다시 읽어 바깥에서 저장한 판을 보인다', async () => {
 		const t = await opened({ [LIST]: [list([version(1)]), list([version(2), version(1)])] });
 		await t.history.start();

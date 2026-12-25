@@ -171,6 +171,8 @@ export function createDeckHistory({ session, save, publish, request = fetch }: {
 	let peeking = false;
 	/** 첫 쪽을 읽기 시작할 때의 저장 */
 	let listed: string | null = null;
+	/** 이전 이력을 읽는 중이다 */
+	let older = false;
 	let generation = session.actions.current().generation.id;
 
 	const { workspace, deck: { id } } = session.actions.current();
@@ -198,16 +200,23 @@ export function createDeckHistory({ session, save, publish, request = fetch }: {
 		listing.abort();
 		listing = new AbortController();
 		const signal = AbortSignal.any([life.signal, listing.signal]);
-		if (before === null) listed = saved();
+		const first = !state.versions;
+		older = before !== null;
+		if (!older) listed = saved();
 		set({ reading: true, failed: null });
 		try {
 			const response = await request(url + (before === null ? '' : '?before=' + before), options(signal));
 			const page = response.ok ? readHistory(await response.json()) : null;
 			if (signal.aborted) return;
 			if (!page) throw new Error('이력의 답');
+			older = false;
 			set({ reading: false, ...(before === null ? joined(page, state) : { versions: [...state.versions ?? [], ...page.versions], more: page.more }) });
+			// 처음 읽거나 이전 이력을 읽는 사이에 끝난 저장은 sync가 넘겼다. 그 뒤의 저장은 sync가 맡는다.
+			if ((first || before !== null) && outdated()) await list(null);
 		} catch {
-			if (!signal.aborted) set({ reading: false, failed: '이력을 읽지 못했습니다.' });
+			if (signal.aborted) return;
+			older = false;
+			set({ reading: false, failed: '이력을 읽지 못했습니다.' });
 		}
 	}
 
@@ -304,7 +313,8 @@ export function createDeckHistory({ session, save, publish, request = fetch }: {
 				picked = null;
 				set({ opening: null });
 			}
-			if (state.versions && outdated()) void list(null);
+			// 이전 이력을 읽는 요청을 끊지 않는다. 그 답을 붙인 뒤에 첫 쪽을 다시 읽는다
+			if (state.versions && !older && outdated()) void list(null);
 		},
 		dispose() { life.abort(); }
 	};
