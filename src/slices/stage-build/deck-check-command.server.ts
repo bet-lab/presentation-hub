@@ -211,6 +211,8 @@ async function checkOpened(
 	const media = await mediaErrors(roots, read.deck, segments, ports);
 	const skipped = new Set(media.undrawable);
 	const unbuilt = pinFindings(built, pins);
+	/** 장면을 적은 구간이나 버전의 자리. 묶은 장면은 scene 이나 at 에 적혀 있다 */
+	const lookPlace = (path: string | null) => path?.replace(/\/(?:scene|at)$/, '');
 	const findings: DeckFindingJson[] = [...theme, ...media.errors, ...unbuilt];
 	if (segments.length === 0) {
 		findings.push({
@@ -224,7 +226,7 @@ async function checkOpened(
 		const unplayable = UNPLAYABLE.has(rule) && !place.path?.startsWith('/takes/');
 		if (unplayable && place.segment !== null) skipped.add(place.segment);
 		// 짓지 못한 묶은 장면은 까닭과 함께 이미 알렸다
-		if (rule === 'unknown-scene' && unbuilt.some(({ segment, path }) => segment === place.segment && path === place.path)) continue;
+		if (rule === 'unknown-scene' && unbuilt.some(({ segment, path }) => segment === place.segment && lookPlace(path) === lookPlace(place.path))) continue;
 		findings.push({ level: unplayable ? 'error' : 'warning', rule, message, stop: null, ...place });
 	}
 	for (const [segment, { warnings: texts }] of plan.segments.entries()) {

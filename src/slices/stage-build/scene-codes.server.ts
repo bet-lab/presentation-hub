@@ -5,7 +5,7 @@
  */
 import { runJsonChild } from '../../platform/child-json.server.ts';
 import { gitText } from '../../platform/git.server.ts';
-import { committedReach, committedScenes, type TreeFile } from './pinned-scenes.server.ts';
+import { committedReach, committedScenes, within, type TreeFile } from './pinned-scenes.server.ts';
 import { readSceneCodesReply, type SceneCodePairJson, type SceneCodesRequestJson } from './scene-codes.wire.ts';
 import { committedSceneFiles } from './scene-files.server.ts';
 
@@ -26,9 +26,9 @@ async function sameFiles(
 	if (was && now) return listed(was) === listed(now) || null;
 	// 무엇을 부르는지 글만으로 알 수 없는 장면은 닿을 수 있는 폴더까지 넓혀 견준다
 	const reach = await committedReach(repository, a, scene);
-	if (!reach) return false;
-	const within = (files: readonly TreeFile[]) => listed(files.filter(({ path }) => reach.some((prefix) => path.startsWith(prefix))));
-	return within(first) === within(second) || null;
+	// 읽지 못한 파일이 있으면 그 파일이 무엇을 부르는지 모른다
+	if (!reach?.whole) return false;
+	return listed(within(first, reach.prefixes)) === listed(within(second, reach.prefixes)) || null;
 }
 
 /** script 는 견주는 프로세스의 파일이다 */

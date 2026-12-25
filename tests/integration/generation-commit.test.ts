@@ -1,8 +1,9 @@
 /** 편집 화면에 주는 세대의 커밋. 그 세대의 장면 코드와 내용이 모두 같은 커밋만 주고, 틀릴 수 있으면 주지 않는다. */
-import { symlink } from 'node:fs/promises';
+import { readdir, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { createGenerations, editorScreen, type BuildEventJson } from '../../src/slices/stage-build/index.server.ts';
+import { sceneCommit } from '../../src/slices/stage-build/pinned-scenes.server.ts';
 import { BUILDER } from '../helpers/build.ts';
 import { deckJson } from '../helpers/decks.ts';
 import { pinnedRepo, sceneSvelte, sceneTs, segment } from '../helpers/pinned.ts';
@@ -58,3 +59,40 @@ it('장면을 커밋한 그대로 지은 세대에만 커밋을 주고, 커밋�
 	await rebuilt(6);
 	expect(await commit()).toBeNull();
 }, 240_000);
+
+it.each([['NFC', 'NFD'], ['NFD', 'NFC']])('한글 이름의 자모를 커밋은 %s 로, 폴더는 %s 로 적었어도 같은 이름으로 견준다', async (...forms) => {
+	const repo = await pinnedRepo();
+	onTestFinished(repo.cleanup);
+	const text = "export const words = '글';\n";
+	const [committed, kept] = forms.map((form) => 'scenes/title/그림 글.ts'.normalize(form));
+	// macOS 의 Git 은 이름을 합쳐 적는다. 다른 기기에서 풀어 적은 채 커밋한 리포도 있다
+	const git = (...args: string[]) => repo.git('-c', 'core.precomposeunicode=false', ...args);
+	await repo.put({ 'scenes/title/scene.ts': sceneTs('title'), 'scenes/title/Scene.svelte': sceneSvelte('제목'), [committed]: text });
+	await git('add', '--all');
+	await git('commit', '--quiet', '-m', '내용');
+	expect((await git('ls-tree', '-rz', '--name-only', 'HEAD', '--', 'scenes')).split('\0')).toContain(committed);
+	await repo.put({ [committed]: null });
+	await repo.put({ [kept]: text });
+	expect(await readdir(join(repo.root, 'scenes/title'))).toContain(kept.split('/').at(-1));
+
+	expect(await sceneCommit(repo.root)).toBe((await git('rev-parse', 'HEAD')).trim());
+	await repo.put({ [kept]: text + '// 고친 글\n' });
+	expect(await sceneCommit(repo.root)).toBeNull();
+});
+
+it('.gitignore 로 무시한 파일은 견주지 않고, 무시하지 않은 새 파일이 있으면 커밋이 없다', async () => {
+	const repo = await pinnedRepo();
+	onTestFinished(repo.cleanup);
+	const commit = await repo.commit({
+		'.gitignore': 'node_modules/\n*~\n*.log\n/scenes/title/임시 폴더/\n',
+		'scenes/title/scene.ts': sceneTs('title'), 'scenes/title/Scene.svelte': sceneSvelte('제목')
+	});
+	await repo.put({
+		'scenes/title/Scene.svelte~': sceneSvelte('편집기가 남긴 앞 글'), 'scenes/title/notes.log': '적어 둔 글\n',
+		'scenes/title/임시 폴더/a.ts': 'export {};\n'
+	});
+	await symlink('Scene.svelte', join(repo.root, 'scenes/title/last.log'));
+	expect(await sceneCommit(repo.root)).toBe(commit);
+	await repo.put({ 'scenes/title/new.ts': 'export {};\n' });
+	expect(await sceneCommit(repo.root)).toBeNull();
+});

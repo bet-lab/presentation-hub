@@ -11,9 +11,8 @@ import { once } from 'node:events';
 import { posix } from 'node:path';
 import { createInterface } from 'node:readline';
 import type { Plugin } from 'vite';
-import { readBlobs } from '../../platform/git-blobs.server.ts';
 import { scopeClass } from './drawing-style.server.ts';
-import { committedScenes, type TreeFile } from './pinned-scenes.server.ts';
+import { committedScenes, readFiles, type TreeFile } from './pinned-scenes.server.ts';
 import { readSceneCodesRequest, type SceneCodePairJson, type SceneCodesReplyJson } from './scene-codes.wire.ts';
 import { OTHER_STYLE, UNKNOWN_PLACE } from './scene-files.server.ts';
 import { importRefs, valueRefs } from './style-refs.server.ts';
@@ -157,16 +156,13 @@ async function openCommits(repository: string, names: readonly string[]): Promis
 	for (const name of names) trees.set(name, new Map((await committedScenes(repository, name))?.map((file) => [file.path, file])));
 	const wanted = new Map([...trees.values()].flatMap((files) =>
 		[...files.values()].flatMap((file): [string, TreeFile][] => (!file.link && TEXT.test(file.path) ? [[file.oid, file]] : []))));
-	const texts = new Map<string, string>();
-	for await (const batch of readBlobs(repository, [...wanted.values()])) {
-		for (const [{ oid }, bytes] of batch) texts.set(oid, bytes.toString('utf8'));
-	}
+	const texts = await readFiles(repository, [...wanted.values()]);
 	const loaded = new Map<string, Promise<Loaded>>();
 	return new Map([...trees].map(([name, files]) => [name, {
 		files,
 		load(path) {
 			const file = files.get(path);
-			const text = file && texts.get(file.oid);
+			const text = file && texts.get(file.oid)?.toString('utf8');
 			if (!file || text === undefined) return Promise.reject(new Error(`${path} 를 읽을 수 없습니다.`));
 			const key = file.oid + ' ' + path;
 			const found = loaded.get(key) ?? transform(path, text);

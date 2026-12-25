@@ -206,7 +206,8 @@ export function deckChange(
 		if (!edited && !now && !crossed) return [];
 		const texts = edited && from ? causesOf(from, to) : [];
 		const left = now ? texts.filter((cause) => causesOf(now.segment, to).includes(cause)) : texts;
-		const [recoded, stale] = [touched.scenes.now, touched.scenes.next].map((scenes) => scenes.has(sourceScene(to.scene)));
+		// 커밋에 묶은 장면은 지금 코드를 고쳐도 그림이 그대로다. 묶은 이름은 바뀐 장면의 목록에 없다
+		const [recoded, stale] = [touched.scenes.now, touched.scenes.next].map((scenes) => scenes.has(to.scene));
 		const added = edited && !from;
 		const causes: ChangeCause[] = added ? [] : [
 			...(left.length ? left : texts), ...(recoded ? ['code' as const] : []), ...(recolored ? ['theme' as const] : [])

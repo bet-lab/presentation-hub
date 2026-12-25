@@ -4,8 +4,7 @@
  * 어디를 가리키는지 글만으로 알 수 없으면 null 이다.
  */
 import { posix } from 'node:path';
-import { readBlobs } from '../../platform/git-blobs.server.ts';
-import { committedScenes, type TreeFile } from './pinned-scenes.server.ts';
+import { committedScenes, nameKey, readFiles, within, type TreeFile } from './pinned-scenes.server.ts';
 
 const TEXT = /\.(?:[cm]?[jt]sx?|svelte|css|json)$/i;
 const STYLED = /\.(?:svelte|css)$/i;
@@ -32,7 +31,7 @@ function prefixesIn(path: string, text: string): string[] | null {
 		if (/[*${}[\]!%\\]/.test(name)) return null;
 		const at = (posix.join(from, name) + end).replace(/^\.\//, '');
 		if (at.startsWith('..') || at === '.') return null;
-		prefixes.push(at.replace(/\.[cm]?jsx?$/, '.'));
+		prefixes.push(nameKey(at.replace(/\.[cm]?jsx?$/, '.')));
 	}
 	return prefixes;
 }
@@ -47,8 +46,8 @@ export function sceneFiles(files: readonly TreeFile[], textOf: (oid: string) => 
 		if (!TEXT.test(file.path)) return [];
 		const text = textOf(file.oid);
 		const prefixes = text === undefined ? null : prefixesIn(file.path, text);
-		if (!prefixes || prefixes.some((prefix) => links.some(({ path }) => prefix.startsWith(path + '/')))) return null;
-		return files.filter(({ path }) => prefixes.some((prefix) => path.startsWith(prefix)));
+		if (!prefixes || prefixes.some((prefix) => links.some(({ path }) => prefix.startsWith(nameKey(path) + '/')))) return null;
+		return within(files, prefixes);
 	}
 
 	return (scene) => {
@@ -69,9 +68,6 @@ export async function committedSceneFiles(repository: string, commit: string): P
 	const files = await committedScenes(repository, commit);
 	if (!files) return null;
 	const wanted = new Map(files.filter(({ path, link }) => !link && TEXT.test(path)).map((file) => [file.oid, file]));
-	const texts = new Map<string, string>();
-	for await (const batch of readBlobs(repository, [...wanted.values()])) {
-		for (const [{ oid }, bytes] of batch) texts.set(oid, bytes.toString('utf8'));
-	}
-	return sceneFiles(files, (oid) => texts.get(oid));
+	const texts = await readFiles(repository, [...wanted.values()]);
+	return sceneFiles(files, (oid) => texts.get(oid)?.toString('utf8'));
 }

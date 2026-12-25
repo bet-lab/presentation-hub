@@ -51,6 +51,12 @@ describe('부를 수 있는 파일', () => {
 			.toEqual([path, '_kit/grain.svg', '_kit/other.ts'].sort());
 	});
 
+	it('코드에 적은 이름과 커밋의 파일 이름이 한글 자모만 다르게 적혔어도 그 파일을 넣는다', () => {
+		const path = '_kit/그림.ts'.normalize('NFD');
+		expect(reached(svelte(`import x from '../_kit/그림.ts';`), { [path]: 'a' })).toEqual([path]);
+		expect(reached(svelte(`import x from '../${path}';`), { '_kit/그림.ts': 'a' })).toEqual(['_kit/그림.ts']);
+	});
+
 	it('그림 안의 요소를 가리키는 url 은 파일이 아니다', () => {
 		const files = { '_kit/Frame.svelte': `<rect fill="url(#ink)" />\n<style>.a { mask: url( "#cut" ); }</style>` };
 		expect(reached(svelte(`import Frame from '../_kit/Frame.svelte';`), files)).toEqual(['_kit/Frame.svelte']);
