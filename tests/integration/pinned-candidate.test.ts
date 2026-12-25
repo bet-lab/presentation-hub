@@ -115,6 +115,6 @@ it('짓지 못하는 묶은 장면이 있어도 받고, 이력에 없는 커밋�
 	const { generation: { manifest } = {}, failedPins = [] } = use.mock.calls[0]?.[0] ?? {};
 	expect(failedPins.map(({ name }) => name)).toEqual([`never@${first}`]);
 	for (const { message } of failedPins) expect(message).not.toContain(repo.root);
-	expect(manifest?.pins).toEqual([`edited@${aside}`, `never@${first}`]);
+	expect(manifest?.pins).toEqual([`edited@${aside}`, `never@${first}:missing`]);
 	expect(Object.keys(manifest?.scenes ?? {})).toContain(`edited@${aside}`);
 }, 240_000);
