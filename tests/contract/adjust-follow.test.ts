@@ -133,6 +133,15 @@ describe('한 목록에 같은 글의 항목이 여럿일 때 자식 차례로 �
 		expect(hitsFrom({ points: ['나', '결론', '결론'] }, draw, at(1, 3), { points: ['결론', '결론', '나'], shift: { move: [0, 2] } })).toEqual(['p0']);
 	});
 
+	it('목록 앞의 다른 형제 때문에 차례가 밀려 있으면, 뒤 항목의 글을 고쳐도 앞 항목에 남는다', () => {
+		// 마지막 항목은 다음 멈춤점에 나온다
+		const late = ({ points }: Content) =>
+			`<ul><li>머리</li>${points.slice(0, 2).map((point, index) => `<li id="p${index}">${point}</li>`).join('')}</ul>`;
+		const first: AdjustJson = { at: '1/2', tag: 'li', of: 3, text: '결론', size: 40 };
+		expect(hitsFrom({ points: ['결론', '결론', '나'] }, late, first)).toEqual(['p0']);
+		expect(hitsFrom({ points: ['결론', '결론', '나'] }, late, first, { points: ['결론', '끝', '나'] })).toEqual(['p0']);
+	});
+
 	it('다른 칸의 요소에 적은 값은 같은 글의 항목을 옮긴 뒤 그 칸을 고쳐도 남는다', () => {
 		const left: AdjustJson = { at: '1/1', tag: 'li', of: 1, text: '결론', size: 40 };
 		expect(hitsFrom({ left: '결론' }, draw, left, { points: ['가', '나', '결론'], shift: { move: [1, 2] } }, { left: '왼쪽' })).toEqual(['left']);
@@ -145,4 +154,14 @@ it('묶음 안에 그린 항목은 어느 항목인지 가릴 수 없으므로, 
 	const place: AdjustJson = { at: '2/2/1', tag: 'b', of: 1, text: '결론', size: 40 };
 	expect(hits(draw, place, { points: ['가', '나', '결론'], shift: { move: [1, 2] } }, { title: '새 제목' })).toEqual(['p2']);
 	expect(hits(draw, place, { points: ['가', '나'], shift: { remove: 1 } })).toEqual([]);
+});
+
+it.each([
+	['U+00AD', '\u00AD'], ['U+200B', '\u200B'], ['U+200C', '\u200C'], ['U+200D', '\u200D'], ['U+2060', '\u2060']
+])('무대가 빼고 적는 보이지 않는 글자 %s가 내용에 있어도, 글을 고치면 값이 따라간다', (_, unseen) => {
+	const draw = ({ points }: Content) => points.map((point, index) => `<p id="p${index}">${point}</p>`).join('');
+	const start = { points: ['가', `데이터${unseen}센터`, '나'] };
+	const edit: Edit = { points: ['가', `고친${unseen} 글`, '나'] };
+	expect(hitsFrom(start, draw, { at: '/points/1', text: '데이터센터', size: 40 }, edit)).toEqual(['p1']);
+	expect(hitsFrom(start, draw, { at: '2', tag: 'p', of: 3, text: '데이터센터', size: 40 }, edit)).toEqual(['p1']);
 });
