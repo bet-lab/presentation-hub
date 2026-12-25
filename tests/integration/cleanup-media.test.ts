@@ -234,6 +234,21 @@ it('최종본이 부르는 매체에 등록 기록이 없어도 정리를 멈추
 	expect(readFileSync(kept.path)).toEqual(kept.bytes);
 });
 
+it('등록 기록이 어느 브랜치에도 없는 매체도 최종본의 덱이 부르면 남기고, 그 최종본을 지운 뒤에만 지운다', async () => {
+	const { device, git, run, root } = await fixture();
+	const [used, orphan] = [device('used'), device('orphan')];
+	const folder = 'finals/2026-12-28-1a2b3c4d/';
+	const bodies = { 'deck.html': '<!doctype html>', 'final.json': '{}', 'deck.json': JSON.stringify({ a: 'media:' + used.sha256 }) };
+	for (const [file, text] of Object.entries(bodies)) write(join(root, folder + file), text);
+	await git('add', '.');
+	await git('commit', '-m', 'final');
+	expect((await run()).map(({ name }) => name)).toEqual([orphan.name]);
+	expect(readFileSync(used.path)).toEqual(used.bytes);
+	await git('rm', '-rq', folder);
+	await git('commit', '-m', 'remove');
+	expect((await run()).map(({ name }) => name)).toEqual([used.name]);
+});
+
 it('Git이 목록에서 생략하는 손상된 ref와 잠금, 얕은 저장소를 빈 목록으로 보지 않는다', async () => {
 	const { device, live, run, base } = await fixture();
 	const file = device('orphan');
