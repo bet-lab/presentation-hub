@@ -101,7 +101,7 @@ test('지우면 답을 기다리지 않고 카드가 빠지고, 되돌리면 같
 	await remove(page, '책');
 	await expect(deck(page, 'book')).toHaveCount(0);
 	await expect(toast(page, '「책」 덱을 지우는 중입니다')).toBeVisible();
-	await expect(deckMenu(page, '글')).toBeFocused();
+	await expect(deckMenu(page, '차례')).toBeFocused();
 	await expect.poll(() => held.seen, WAIT).toEqual(['/api/decks/book']);
 
 	// 지우는 중에 온 목록이 그 덱을 다시 보이지 않는다. 서버가 덱 파일만 지운 순간의 목록에는 읽지 못한 덱으로 실린다.
@@ -118,7 +118,7 @@ test('지우면 답을 기다리지 않고 카드가 빠지고, 되돌리면 같
 	await site.git('commit', '-qam', '글의 제목');
 	await expect(deck(page, 'article')).toContainText('고친 글', LANDED);
 	await expect(deck(page, 'book')).toHaveCount(0);
-	await expect(page.getByText('덱 1개', { exact: true })).toBeVisible();
+	await expect(page.getByText('덱 2개', { exact: true })).toBeVisible();
 
 	await page.unroute('**/decks.json');
 	held.release();
@@ -230,32 +230,27 @@ test('지운 덱을 연 편집기는 저장을 멈추고 알리며, 되돌아오
 test('키보드로 메뉴를 열어 지우면 다음 카드, 앞 카드, 새 덱 단추의 차례로 초점이 옮겨 간다', async ({ page, site }) => {
 	const held = await hold(page, (route) => route.abort());
 	await list(page, site.url);
-	const ids = await page.locator('[data-deck-menu]').evaluateAll((all) => all.map((one) => one.getAttribute('data-deck-menu')));
-	const [front, back] = ids.map((id) => id === book.id ? book.title : article.title);
+	const names = await page.locator('[data-deck-menu]').evaluateAll((all) => all.map((one) => one.getAttribute('aria-label')));
+	expect(names).toEqual(['글 메뉴', '책 메뉴', '차례 메뉴']);
 	const removal = page.getByRole('menuitem', { name: '삭제', exact: true });
 
-	await pressDeckMenu(page, back);
+	await pressDeckMenu(page, '책');
 	await expect(removal).toBeEnabled();
 	await page.keyboard.press('Escape');
-	await expect(deckMenu(page, back)).toBeFocused();
+	await expect(deckMenu(page, '책')).toBeFocused();
 
-	await page.keyboard.press('Enter');
-	await expect(page.getByRole('menuitem', { name: '복제', exact: true })).toBeFocused();
-	await page.keyboard.press('ArrowDown');
-	await expect(removal).toBeFocused();
-	await page.keyboard.press('Enter');
-	await expect(deckMenu(page, back)).toHaveCount(0);
-	await expect(deckMenu(page, front)).toBeFocused();
-
-	await page.keyboard.press('Enter');
-	await expect(page.getByRole('menuitem', { name: '복제', exact: true })).toBeFocused();
-	await page.keyboard.press('End');
-	await expect(removal).toBeFocused();
-	await page.keyboard.press('Enter');
-	await expect(page.locator('[data-deck-menu]')).toHaveCount(0);
-	await expect(button(page, '새 덱')).toBeFocused();
+	// 가운데 덱을 지우면 다음 덱, 마지막 덱을 지우면 앞 덱, 하나 남은 덱을 지우면 새 덱 단추다.
+	for (const [title, next] of [['책', '차례'], ['차례', '글'], ['글', null]] as const) {
+		await page.keyboard.press('Enter');
+		await expect(page.getByRole('menuitem', { name: '복제', exact: true })).toBeFocused();
+		await page.keyboard.press('ArrowDown');
+		await expect(removal).toBeFocused();
+		await page.keyboard.press('Enter');
+		await expect(deckMenu(page, title)).toHaveCount(0);
+		await expect(next ? deckMenu(page, next) : button(page, '새 덱')).toBeFocused();
+	}
 	held.release();
-	await expect(page.locator('[data-deck-menu]')).toHaveCount(2, WAIT);
+	await expect(page.locator('[data-deck-menu]')).toHaveCount(3, WAIT);
 });
 
 test('덱 다섯을 이어서 지워도 알림을 펼치면 맨 처음 덱까지 되돌릴 수 있다', async ({ page, site }) => {
