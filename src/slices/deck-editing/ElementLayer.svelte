@@ -15,14 +15,15 @@
 
 	let { view, actions, frame, tool }: EditorPart & { frame: HTMLIFrameElement; tool: ElementTool } = $props();
 	type Point = { x: number; y: number };
-	/** 누른 손. at은 누른 자리(장면의 px)이고, tap이면 움직이지 않고 뗄 때 그 자리를 고른다. held는 끌기를 잡은 적이 있는지다 */
-	type Press = { id: number; kind: Drag['kind']; at: Point; client: Point; tap: boolean; moved: boolean; held: boolean };
+	/** 누른 손. at은 누른 자리(장면의 px)이고, tap이면 움직이지 않고 뗄 때 그 자리를 고른다. held는 끌기를 잡은 적이 있고, soon은 앞의 누르기에 바로 이은 것이다 */
+	type Press = { id: number; kind: Drag['kind']; at: Point; client: Point; tap: boolean; moved: boolean; held: boolean; soon: boolean };
 	const START_PX = 4;
 	const STICK_PX = 5;
 	/** 단 경계로 치는 거리(화면 px) */
 	const SPLIT_PX = 28;
-	/** 이 안에 다시 누른 것은 두 번 누르기다. 상위 요소로 올라가지 않는다 */
+	/** 이 안에 거의 같은 자리(SAME_PX)를 다시 누른 것은 두 번 누르기라 고르기로 세지 않는다. 다른 자리면 그 자리의 요소를 고른다 */
 	const DOUBLE_MS = 500;
+	const SAME_PX = 4;
 	const REFUSAL = '장면에 든 글과 그림은 여기서 지울 수 없습니다. 내용 칸에서 지우세요.';
 	const ARROWS = new Map([['ArrowLeft', [-1, 0]], ['ArrowRight', [1, 0]], ['ArrowUp', [0, -1]], ['ArrowDown', [0, 1]]]);
 
@@ -31,7 +32,7 @@
 	/** 포인터가 끌 수 있는 상자 안에 있다 */
 	let over = $state(false);
 	let press: Press | null = null;
-	let last = 0;
+	let last: { time: number; client: Point } | null = null;
 	const layout = $derived(view.preview?.result?.layout);
 	/** 앞 그림의 배치와 그때의 구간과 비율 */
 	let known = $state.raw<{ layout: NonNullable<typeof layout>; made: string }>();
@@ -95,12 +96,15 @@
 			cover.focus({ preventScroll: true });
 			event.preventDefault();
 			if (actions.current().chosen.length > 1) actions.choose([]);
-			const again = event.timeStamp - last < DOUBLE_MS;
-			last = event.timeStamp;
+			const client = { x: event.clientX, y: event.clientY };
+			const soon = !!last && event.timeStamp - last.time < DOUBLE_MS;
+			const again = soon && !!last && Math.hypot(client.x - last.client.x, client.y - last.client.y) <= SAME_PX;
+			last = { time: event.timeStamp, client };
 			const inside = tool.box !== null && isInside(tool.box, at);
 			const isTouch = event.pointerType === 'touch';
-			press = { id: event.pointerId, kind, at, client: { x: event.clientX, y: event.clientY }, tap: kind === 'move' && (inside || isTouch) && !again, moved: false, held: false };
-			if (kind === 'move' && !inside && !isTouch) tool.pick(at);
+			const chooses = kind === 'move' && !again;
+			press = { id: event.pointerId, kind, at, client, tap: chooses && (inside || isTouch), moved: false, held: false, soon };
+			if (chooses && !press.tap) tool.pick(at, soon);
 			cover.setPointerCapture(event.pointerId);
 		}, options);
 
@@ -125,10 +129,10 @@
 
 		const lift = (event: PointerEvent, keep: boolean) => {
 			if (press?.id !== event.pointerId) return;
-			const { moved, tap, at } = press;
+			const { moved, tap, at, soon } = press;
 			press = null;
 			if (moved) tool.drop(keep);
-			else if (keep && tap) tool.pick(at);
+			else if (keep && tap) tool.pick(at, soon);
 		};
 		root.addEventListener('pointerup', (event) => lift(event, true), options);
 		root.addEventListener('pointercancel', (event) => lift(event, false), options);

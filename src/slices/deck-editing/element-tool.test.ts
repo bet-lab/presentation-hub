@@ -193,6 +193,19 @@ describe('고르기', () => {
 		expect(h.tool.holding).toBe(false);
 	});
 
+	it('이어서 다른 자리를 누른 것은 무대가 앞의 누르기를 잊게 한 뒤 묻는다. 같은 글이어도 위 묶음으로 올라가지 않는다', () => {
+		const h = open();
+		h.tool.pick({ x: 10, y: 20 });
+		const early = h.sent.at(-1);
+		h.tool.pick({ x: 50, y: 20 }, true);
+		expect(h.sent.slice(-2)).toMatchObject([{ act: 'look', place: null }, { act: 'pick', x: 50, y: 20 }]);
+		h.reply({ picked: null, columns: null }, h.sent.at(-2));
+		h.reply({ picked: picked({ text: '앞의 답' }), columns: null }, early);
+		expect([h.tool.holding, h.tool.picked]).toEqual([true, null]);
+		h.answer(picked());
+		expect(h.tool.picked?.text).toBe('제목');
+	});
+
 	it('무대가 답하지 않으면 2초 뒤에 그만둔다', () => {
 		const h = open();
 		h.pick(null, columns);

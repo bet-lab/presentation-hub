@@ -174,7 +174,8 @@ export function createElementTool(actions: EditorActions) {
 		}
 		ask({ act: 'look', place: wanted?.place ?? null });
 	}
-	function pick(at: Point) {
+	/** 누른 자리의 요소를 고른다. 무대는 같은 요소를 다시 누르면 위 묶음으로 올라간다. fresh면 앞의 누르기를 먼저 잊게 한다 */
+	function pick(at: Point, fresh = false) {
 		// 다시 그리는 중이면 새 그림에서 묻는다. 무대가 그리지 못했으면 물을 그림이 오지 않는다
 		if (paused || inTransition || isFree() || !(picture ?? view?.preview?.pending)) return;
 		settle();
@@ -182,7 +183,9 @@ export function createElementTool(actions: EditorActions) {
 		intent = at;
 		others = [];
 		again = false;
-		if (picture) ask({ act: 'pick', x: at.x, y: at.y });
+		if (!picture) return;
+		if (fresh) send({ act: 'look', place: null });
+		ask({ act: 'pick', x: at.x, y: at.y });
 	}
 	function up() {
 		if (inTransition) return;

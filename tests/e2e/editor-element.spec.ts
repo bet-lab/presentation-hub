@@ -550,6 +550,24 @@ test('전환을 보는 동안 무대를 눌러도 요소를 고르지 않고, �
 	await expect(segments(page)).toHaveCount(3);
 });
 
+test('아주 빠르게 두 번 눌러도 누른 글에 머물고, 곧바로 다른 자리를 누르면 그 자리의 글을 고른다', async ({ page, controls }) => {
+	await columns(page, controls);
+	const title = await middle(said(page, TITLE));
+	const point = await middle(said(page, POINT));
+	const name = panel(page).locator('p').first();
+	await page.mouse.dblclick(title.x, title.y);
+	await expect(name).toHaveText('제목 · ' + TITLE);
+	await page.waitForTimeout(600);
+	await page.mouse.click(point.x, point.y);
+	await page.mouse.click(title.x, title.y);
+	await page.mouse.click(title.x + 30, title.y);
+	await expect(name).toHaveText('제목 · ' + TITLE);
+	// 시간을 두고 다시 누르면 위 묶음으로 올라간다
+	await page.waitForTimeout(600);
+	await page.mouse.click(title.x + 30, title.y);
+	await expect(name).toContainText('묶음 · ');
+});
+
 test.describe('손가락으로 쓰는 좁은 화면', () => {
 	test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
