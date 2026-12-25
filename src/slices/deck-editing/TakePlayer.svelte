@@ -15,7 +15,8 @@
 		onstop(at?: number): void;
 	} = $props();
 	let frame = $state<HTMLIFrameElement>();
-	let loaded = $state(false);
+	/** 플레이어 문서를 읽은 횟수. 버전의 차례가 바뀌어 iframe의 자리를 옮기면 브라우저가 문서를 새로 읽는다 */
+	let loads = $state(0);
 	let drawn = $state(false);
 	let problem = $state<string | null>(null);
 	let seq = 0;
@@ -24,7 +25,7 @@
 	const post = (message: object) => frame?.contentWindow?.postMessage(message, location.origin);
 
 	$effect(() => {
-		if (!loaded) return;
+		if (!loads) return;
 		const next = { deck, slide, at };
 		untrack(() => {
 			const step = placed?.deck === next.deck ? next.at - placed.at : null;
@@ -49,12 +50,20 @@
 		onstop(typeof data.at === 'number' ? data.at : placed.at);
 	}
 
+	/** 새로 읽은 문서에는 덱이 없다. 앞 문서에 그린 것을 잊고 처음부터 보낸다 */
+	function load() {
+		placed = null;
+		drawn = false;
+		onstop();
+		loads++;
+	}
+
 	$effect(() => () => onstop());
 </script>
 
 <svelte:window onmessage={receive} />
 <iframe bind:this={frame} src={generation.player} {title} tabindex="-1" data-drawn={drawn ? at : undefined}
-	class="pointer-events-none absolute inset-0 block size-full border-0" class:invisible={!drawn} onload={() => { loaded = true; }}></iframe>
+	class="pointer-events-none absolute inset-0 block size-full border-0" class:invisible={!drawn} onload={load}></iframe>
 {#if problem !== null}
 	<p role="status" class="problem absolute inset-x-0 bottom-0 bg-background/90 px-3 py-1.5 text-2xs text-warning" title={problem}>이 버전을 다 그리지 못했습니다.</p>
 {/if}
