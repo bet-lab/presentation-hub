@@ -135,6 +135,13 @@ export type HistoryState = {
 export const closedReason = ({ closed }: Pick<HistoryState, 'closed'>, { commit, tag }: DeckVersion) =>
 	tag ? closed.get(commit) ?? null : '덱이 지워진 판이라 볼 내용이 없습니다.';
 
+/**
+ * 맨 위의 판이 지금 판이면 그 커밋이다. 저장을 모으거나 보내는 짧은 동안에는 그대로 둔다. 바깥 변경과 어긋났거나 저장하지 못했거나
+ * 잠겼으면 맨 위의 판은 편집기의 덱이 아니므로, 지금 판이라고 적지 않고 다른 판처럼 읽어 보인다
+ */
+export const currentCommit = (versions: HistoryState['versions'], { label, hold }: DeckSaveState) =>
+	label === '저장 못 함' || hold ? undefined : versions?.[0]?.commit;
+
 /** 새로 읽은 첫 쪽에 이미 읽어 둔 이전 판을 잇는다. 이을 자리가 없으면 첫 쪽만 남긴다 */
 function joined(page: { versions: DeckVersion[]; more: string | null }, known: Pick<HistoryState, 'versions' | 'more'>) {
 	const last = page.versions.at(-1)?.commit;
@@ -147,8 +154,9 @@ const SAVE_WAIT = 90_000;
 const whole = '이 판 전체로는 되돌릴 수 없습니다.';
 
 /** 이력을 여는 동안 하나를 둔다. 닫을 때 dispose를 부르고, 편집기의 상태가 바뀔 때마다 sync를 부른다 */
-export function createDeckHistory({ session, publish, request = fetch }: {
+export function createDeckHistory({ session, save, publish, request = fetch }: {
 	session: EditorSession;
+	save(): DeckSaveState;
 	publish(state: HistoryState): void;
 	request?: typeof fetch;
 }) {
@@ -159,7 +167,8 @@ export function createDeckHistory({ session, publish, request = fetch }: {
 	/** 보고 있거나 여는 중인 판 */
 	let picked: DeckVersion | null = null;
 	let peeking = false;
-	let savedTag: string | null = null;
+	/** 첫 쪽을 읽기 시작할 때의 저장 */
+	let listed: string | null = null;
 	let generation = session.actions.current().generation.id;
 
 	const { workspace, deck: { id } } = session.actions.current();
@@ -172,11 +181,22 @@ export function createDeckHistory({ session, publish, request = fetch }: {
 		publish(state);
 	}
 
+	/** 목록이 달라졌을 저장을 가리는 이름. 저장하는 중이면 null이다. 어긋난 동안에는 바깥에서 저장한 판이 맨 위에 있다 */
+	function saved() {
+		const { conflict } = save();
+		return session.actions.current().savedTag ?? (conflict === null ? null : '충돌 ' + conflict);
+	}
+
+	const outdated = () => {
+		const now = saved();
+		return now !== null && now !== listed;
+	};
+
 	async function list(before: string | null) {
 		listing.abort();
 		listing = new AbortController();
 		const signal = AbortSignal.any([life.signal, listing.signal]);
-		if (before === null) savedTag = session.actions.current().savedTag;
+		if (before === null) listed = saved();
 		set({ reading: true, failed: null });
 		try {
 			const response = await request(url + (before === null ? '' : '?before=' + before), options(signal));
@@ -228,7 +248,7 @@ export function createDeckHistory({ session, publish, request = fetch }: {
 		picking.abort();
 		picking = new AbortController();
 		const signal = AbortSignal.any([life.signal, picking.signal]);
-		if (version.commit === state.versions?.[0]?.commit) {
+		if (version.commit === currentCommit(state.versions, save())) {
 			picked = null;
 			set({ opening: null, issue: null });
 			session.peek(null, firstIn(session.now().segments, version));
@@ -272,7 +292,7 @@ export function createDeckHistory({ session, publish, request = fetch }: {
 				picked = null;
 				set({ opening: null });
 			}
-			if (state.versions && view.savedTag !== null && view.savedTag !== savedTag) void list(null);
+			if (state.versions && outdated()) void list(null);
 		},
 		dispose() { life.abort(); }
 	};

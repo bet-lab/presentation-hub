@@ -2,10 +2,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DeckDifference } from './deck-difference.wire.ts';
 import type { Peek } from './editor.client.ts';
-import { createEditorSession } from './editor-session.client.ts';
+import { createEditorSession, type EditorSnapshot } from './editor-session.client.ts';
 import { formatDeck, type DeckJson, type SegmentJson } from './format.wire.ts';
 import {
-	clockIn, closedReason, createDeckHistory, restoring, versionNote, versionTitle, type HistoryState
+	clockIn, closedReason, createDeckHistory, currentCommit, restoring, versionNote, versionTitle, type HistoryState
 } from './history.client.ts';
 import type { DeckVersion } from './history.wire.ts';
 import type { PreviewGenerationJson } from './preview.client.ts';
@@ -157,27 +157,44 @@ type Answer = Response | Promise<Response>;
 /** 저장과 이력을 함께 답하는 허브. 주소마다 정한 답을 차례대로 주고, 마지막 답은 되풀이한다. */
 async function opened(answers: Record<string, Answer[]>, first = now) {
 	const calls: string[] = [];
+	const server = { text: formatDeck(first), tag: tag('a'), refused: false };
 	const request = vi.fn(async (input: RequestInfo | URL, init: RequestInit = {}) => {
 		const path = String(input);
 		calls.push((init.method ?? 'GET') + ' ' + path);
 		if (path === '/api/decks/demo') {
-			return init.method === 'PUT' ? new Response(null, { status: 204, headers: { etag: tag('b') } }) :
-				new Response(formatDeck(first), { headers: { etag: tag('a'), 'x-deck-writable': '1' } });
+			if (init.method !== 'PUT') return new Response(server.text, { headers: { etag: server.tag, 'x-deck-writable': '1' } });
+			if (server.refused) return Response.json({ message: '거절' }, { status: 422 });
+			if (new Headers(init.headers).get('if-match') !== server.tag) return Response.json({ message: '바뀌었습니다.' }, { status: 412 });
+			Object.assign(server, { text: String(init.body), tag: tag('b') });
+			return new Response(null, { status: 204, headers: { etag: server.tag } });
 		}
 		const list = answers[path] ?? [];
 		const answer = await (list.length > 1 ? list.shift() : list[0]);
 		if (!answer) throw new Error('끊김');
 		return answer.clone();
 	});
+	let snapshot: EditorSnapshot | null = null;
 	const session = createEditorSession({
-		id: 'demo', generation, previews: {}, library: 0, position: null, onposition() {}, focus() {}, notify() {}, publish() {}, request
+		id: 'demo', generation, previews: {}, library: 0, position: null, onposition() {}, focus() {}, notify() {}, request,
+		publish(next) { snapshot = next; }
 	});
+	const save = () => {
+		if (!snapshot) throw new Error('편집기의 상태가 없다');
+		return snapshot.save;
+	};
 	await session.saving.refresh();
 	const states: HistoryState[] = [];
-	const history = createDeckHistory({ session, publish: (state) => { states.push(state); }, request });
+	const history = createDeckHistory({ session, save, publish: (state) => { states.push(state); }, request });
 	stops.push(() => { history.dispose(); session.dispose(); });
 	return {
-		session, history, calls, answers,
+		session, history, calls, answers, server, save,
+		/** 다른 탭이 저장한다. */
+		outside(deck: DeckJson) { Object.assign(server, { text: formatDeck(deck), tag: tag('c') }); },
+		/** 장면이 다시 지어진다. */
+		async rebuild(id: string, sceneMetas = generation.sceneMetas) {
+			await session.update({ generation: { ...generation, id: id.repeat(16), sceneMetas }, previews: {}, library: 0 });
+			history.sync(session.actions.current());
+		},
 		get state() { return states[states.length - 1]; },
 		get view() { return session.actions.current(); },
 		listed: () => states[states.length - 1]?.versions?.map(({ commit }) => Number(commit)) ?? null,
@@ -225,6 +242,19 @@ describe('목록 읽기', () => {
 		expect(t.state).toMatchObject({ failed: null });
 		await t.history.again();
 		expect([t.listed(), t.state.failed]).toEqual([[1], '이력을 읽지 못했습니다.']);
+	});
+
+	it('이력을 연 채 바깥 변경과 어긋나면 목록을 다시 읽어 바깥에서 저장한 판을 보인다', async () => {
+		const t = await opened({ [LIST]: [list([version(1)]), list([version(2), version(1)])] });
+		await t.history.start();
+		t.outside(past);
+		t.session.actions.commit({ kind: 'setDeck', title: '내 제목' });
+		await t.session.saving.flush();
+		expect(t.save().conflict).not.toBeNull();
+		t.sync();
+		await vi.waitFor(() => { expect(t.listed()).toEqual([2, 1]); });
+		t.sync();
+		expect(t.calls.filter((call) => call.endsWith(LIST))).toHaveLength(2);
 	});
 
 	it('저장하지 못해도 목록은 읽는다', async () => {
@@ -328,6 +358,55 @@ describe('판 열기', () => {
 		expect(t.view.peek).toBeNull();
 		await t.history.open(busy);
 		expect([t.view.peek?.commit, t.state.issue]).toEqual([oid(1), null]);
+	});
+
+	it('바깥 변경과 어긋난 동안 맨 위의 판을 고르면 바깥에서 저장한 덱을 읽어 보이고, 돌아오면 내가 고치던 덱이다', async () => {
+		const t = await opened({ [LIST]: [list([version(2), version(1)])], [at(2)]: [text(past)] });
+		t.outside(past);
+		t.session.actions.commit({ kind: 'setDeck', title: '내 제목' });
+		await t.history.start();
+		expect(t.save().conflict).not.toBeNull();
+		await t.history.open(t.state.versions?.[0]);
+		expect(t.calls).toContain('GET ' + at(2));
+		expect(t.view).toMatchObject({ deck: past, peek: { commit: oid(2), now: { title: '내 제목' } } });
+		expect(currentCommit(t.state.versions, t.save())).toBeUndefined();
+		t.session.peek(null);
+		expect(t.view.deck.title).toBe('내 제목');
+	});
+
+	it('저장하지 못한 편집이 있으면 맨 위의 판은 지금 판이 아니다', async () => {
+		const t = await opened({ [LIST]: [list([version(1)])], [at(1)]: [text(now)] });
+		t.server.refused = true;
+		t.session.actions.commit({ kind: 'setDeck', title: '내 제목' });
+		await t.history.start();
+		await t.history.open(t.state.versions?.[0]);
+		expect(t.view).toMatchObject({ deck: { title: '책' }, peek: { commit: oid(1) } });
+	});
+
+	it('저장을 모으거나 보내는 동안에는 맨 위의 판이 그대로 지금 판이다', async () => {
+		const t = await opened({ [LIST]: [list([version(2), version(1)])], [at(1)]: [text(past)] });
+		await t.history.start();
+		await t.history.open(t.state.versions?.[1]);
+		t.session.peek(null);
+		t.session.actions.commit({ kind: 'setDeck', title: '내 제목' });
+		const calls = t.calls.length;
+		const sending = t.session.saving.flush();
+		for (const label of ['저장 중', '저장됨']) {
+			expect([t.save().label, currentCommit(t.state.versions, t.save())]).toEqual([label, oid(2)]);
+			await t.history.open(t.state.versions?.[0]);
+			expect(t.view).toMatchObject({ deck: { title: '내 제목' }, peek: null });
+			await sending;
+		}
+		expect(t.calls.slice(calls)).toEqual(['PUT /api/decks/demo']);
+	});
+
+	it.each<[string, Partial<DeckSaveState>]>([
+		['충돌', { label: '저장 못 함', conflict: 1 }], ['충돌한 판을 다시 확인하는 중', { label: '저장 못 함' }],
+		['저장 실패', { label: '저장 못 함', error: '저장하지 못했습니다.' }], ['저장 잠김', { hold: '잠겼습니다.' }]
+	])('%s이면 「지금 판」인 줄이 없다', (_, state) => {
+		const save: DeckSaveState = { label: '저장 중', pending: 1, writable: true, readOnly: false, conflict: null, hold: null, error: null };
+		expect([currentCommit([version(2)], save), currentCommit([version(2)], { ...save, ...state }), currentCommit(null, save)])
+			.toEqual([oid(2), undefined, undefined]);
 	});
 
 	it('장면이 다시 지어지면 보던 판을 새 장면으로 다시 연다', async () => {

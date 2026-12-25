@@ -379,6 +379,10 @@ test('저장하지 못한 동안에는 이력을 보이되 되돌리지 못하�
 	await button(page, '구간 삭제').click();
 	await page.keyboard.press('ControlOrMeta+s');
 	await expect(state(page)).toHaveText('저장 못 함', READ);
+	// 저장하지 못한 편집이 있으면 맨 위의 판은 편집기의 덱이 아니다. 고르면 저장된 덱을 보인다
+	await expect(rows(page).first()).not.toContainText('지금 판');
+	await look(page, rows(page).first(), outline);
+	await expect(bar(page)).toContainText('되돌리면 구간 1개가 돌아옵니다. 지금 판을 저장하지 못해 되돌릴 수 없습니다.');
 	await look(page, at(page, '11:25'), old);
 	await expect(bar(page)).toContainText('지금 판을 저장하지 못해 되돌릴 수 없습니다.');
 	await expect(whole(page)).toBeDisabled();
@@ -386,6 +390,7 @@ test('저장하지 못한 동안에는 이력을 보이되 되돌리지 못하�
 	await page.unroute(deck);
 	await page.keyboard.press('ControlOrMeta+s');
 	await expect(state(page)).toHaveText('저장됨', SAVE);
+	await expect(rows(page).first()).toContainText('지금 판', READ);
 	await expect(whole(page)).toBeEnabled();
 	await order(page, old.segments);
 });

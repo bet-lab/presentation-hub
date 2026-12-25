@@ -102,7 +102,7 @@
 					{/snippet}
 					{#snippet details()}
 						{#if past}
-							<HistoryPanel {view} {session} close={closePast} />
+							<HistoryPanel {view} {session} save={snapshot.save} close={closePast} />
 						{:else}
 							{@render pins.side()}
 							<div inert={pins.active && pins.expanded}><Inspector {view} {actions} regions={pins.regions} {tool} undo={() => tab.run('undo')} bind:picked /></div>

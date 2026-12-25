@@ -6,20 +6,21 @@
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import type { EditorSession } from './editor-session.client.ts';
 	import type { EditorView } from './editor.client.ts';
-	import { clockIn, closedReason, createDeckHistory, versionNote, versionTitle, type HistoryState } from './history.client.ts';
+	import { clockIn, closedReason, createDeckHistory, currentCommit, versionNote, versionTitle, type HistoryState } from './history.client.ts';
 	import type { DeckVersion } from './history.wire.ts';
+	import type { DeckSaveState } from './save.client.ts';
 	import { segmentRows } from './segment-list.client.ts';
 
-	let { view, session, close }: { view: EditorView; session: EditorSession; close(): void } = $props();
+	let { view, session, save, close }: { view: EditorView; session: EditorSession; save: DeckSaveState; close(): void } = $props();
 	const uid = $props.id();
 	const clock = clockIn();
 	let list = $state.raw<HistoryState | null>(null);
 	let title = $state<HTMLElement>();
 	let rows = $state<HTMLElement>();
-	const history = untrack(() => createDeckHistory({ session, publish: (next) => { list = next; } }));
+	const history = untrack(() => createDeckHistory({ session, save: () => save, publish: (next) => { list = next; } }));
 
 	const versions = $derived(list?.versions ?? null);
-	const latest = $derived(versions?.[0]?.commit);
+	const latest = $derived(currentCommit(versions, save));
 	const titles = $derived(new Map(segmentRows({ deck: view.peek?.now ?? view.deck, generation: view.generation }).rows.map((row) => [row.id, row.title])));
 	const days = $derived.by(() => {
 		const now = Date.now();
