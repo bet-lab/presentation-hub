@@ -2,8 +2,8 @@
 import * as v from 'valibot';
 import { InvalidValue, PartName, SceneId, SegmentId } from './deck-id.values.ts';
 import {
-	CannotSplit, Duplicate, DuplicateRedrawn, Insert, InvalidCopies, InvalidParts, MixedFit, MoveSegments, NoCanvas, NoPart, NotABeat,
-	OtherScene, OutsideDeck, Remove, RepeatedSegment, Restore, SegmentGone, SegmentsGone, SetAdjust, SetBeats, SetCanvas, SetDeck, SetEnter, SetFit,
+	CannotSplit, Duplicate, DuplicateRedrawn, Insert, InvalidCopies, InvalidParts, LinkedSegment, MixedFit, MoveSegments, NoCanvas, NoPart,
+	NotABeat, OtherScene, OutsideDeck, Remove, RepeatedSegment, Restore, RestoreDeck, RestoreSegment, SegmentGone, SegmentsGone, SetAdjust, SetBeats, SetCanvas, SetDeck, SetEnter, SetFit,
 	SetFrame, SetNotes, SetProps, SetRange, Split, SpreadAdjust, SwapScene, UnlinkPart, WrongShift, type Edit, type Refusal, type Revision
 } from './edit.model.ts';
 import { Fields, Slot } from './edit.values.ts';
@@ -31,6 +31,7 @@ export function refusalJson(refused: Refusal): Errors {
 	if (refused instanceof MixedFit) return fail('mixed-fit', `/segments/${refused.at.index}/canvas`, '이어진 구간은 맞춤을 한 가지로 고른다');
 	if (refused instanceof OtherScene) return fail('other-scene', `/segments/${refused.at.index}/scene`, '장면과 장면 판이 같은 구간에만 값을 적용한다');
 	if (refused instanceof WrongShift) return fail('list-mismatch', '/list', '끼우거나 빼거나 옮긴 항목이 새 내용의 목록과 맞지 않는다');
+	if (refused instanceof LinkedSegment) return fail('linked-segment', '/id', `이어진 구간은 함께 되돌린다. ${refused.id.text}`);
 	const unreachable: never = refused;
 	return unreachable;
 }
@@ -82,6 +83,8 @@ const action = v.variant('kind', [
 	}),
 	v.strictObject({ kind: v.literal('setCanvas'), canvas, redraw: v.array(target) }),
 	v.strictObject({ kind: v.literal('setFit'), keep: v.array(target), redraw: v.array(target) }),
+	v.strictObject({ kind: v.literal('restoreDeck'), deck: required }),
+	v.strictObject({ kind: v.literal('restoreSegment'), deck: required, id: target }),
 	v.strictObject({ kind: v.literal('restore'), deck: v.record(v.string(), required), expected: v.string() })
 ]);
 
@@ -89,6 +92,7 @@ export function readEdit(
 	input: unknown,
 	scenes: SceneMetas,
 	readClip: (clip: { deckId: string; canvas?: unknown; segments: unknown[] }) => Revision | Errors,
+	readVersion: (deck: unknown) => Revision | Errors,
 	matches: (expected: string) => boolean
 ): Edit | Restore | Errors {
 	const parsed = v.safeParse(action, input);
@@ -105,6 +109,12 @@ export function readEdit(
 		case 'restore':
 			if (!matches(op.expected)) return fail('stale-inverse', '', '그 뒤 덱이 바뀌었다. 지금 판의 편집 이력을 사용한다');
 			return new Restore(new Fields(op.deck));
+		case 'restoreDeck':
+		case 'restoreSegment': {
+			const version = readVersion(op.deck);
+			if ('errors' in version) return version;
+			return op.kind === 'restoreDeck' ? new RestoreDeck(version) : new RestoreSegment(version, op.id);
+		}
 		case 'insert':
 		case 'swapScene': {
 			const id = SceneId.parse(op.scene);

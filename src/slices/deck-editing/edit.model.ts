@@ -127,8 +127,21 @@ export class SetFit {
 	constructor(readonly keep: readonly SegmentId[], readonly redraw: readonly SegmentId[]) {}
 }
 
+/** 덱 전체를 이 덱의 지난 판으로 바꾼다 */
+export class RestoreDeck {
+	declare private readonly nominal: void;
+	constructor(readonly version: Revision) {}
+}
+
+/** 구간 하나만 이 덱의 지난 판의 것으로 바꾼다 */
+export class RestoreSegment {
+	declare private readonly nominal: void;
+	constructor(readonly version: Revision, readonly id: SegmentId) {}
+}
+
 export type Edit = Insert | MoveSegments | Duplicate | Remove | Split | UnlinkPart | SetProps | SwapScene
-	| SetBeats | SetRange | SetEnter | SetNotes | SetFrame | SetDeck | SetCanvas | SetFit | SetAdjust | SpreadAdjust;
+	| SetBeats | SetRange | SetEnter | SetNotes | SetFrame | SetDeck | SetCanvas | SetFit | SetAdjust | SpreadAdjust
+	| RestoreDeck | RestoreSegment;
 
 /** 역연산은 이전 판의 열쇠와 순서를 복구한다. 복구할 때도 현재 장면 메타로 다시 검사한다. */
 export class Restore {
@@ -208,5 +221,11 @@ export class WrongShift {
 	declare private readonly nominal: void;
 }
 
+/** 이어진 구간과 함께 되돌려야 하는 구간이다 */
+export class LinkedSegment {
+	declare private readonly nominal: void;
+	constructor(readonly id: SegmentId) {}
+}
+
 export type Refusal = SegmentGone | SegmentsGone | OutsideDeck | NoPart | CannotSplit | NotABeat | InvalidParts | InvalidCopies
-	| RepeatedSegment | NoCanvas | MixedFit | OtherScene | WrongShift;
+	| RepeatedSegment | NoCanvas | MixedFit | OtherScene | WrongShift | LinkedSegment;
