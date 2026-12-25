@@ -25,7 +25,10 @@ const files = {
 	'scenes/_shared/types.ts': 'export type Point = { x: number };\n',
 	'scenes/_shared/index.ts': `export { default as Frame } from './Frame.svelte';\nexport { default as Other } from './Other.svelte';\nexport * from './shapes.ts';\n`,
 	'scenes/_shared/Frame.svelte': FRAME,
-	'scenes/_shared/Other.svelte': FRAME.replaceAll('frame', 'other'),
+	'scenes/_shared/Other.svelte': FRAME.replaceAll('frame', 'other').replace('\tlet', `\timport './boot.ts';\n\timport './boot.css';\n\timport { quiet } from './quiet.ts';\n\tvoid quiet();\n\tlet`),
+	'scenes/_shared/boot.ts': `document.documentElement.dataset.size = 'wide';\n`,
+	'scenes/_shared/boot.css': 'p { letter-spacing: 1px; }\n',
+	'scenes/_shared/quiet.ts': 'export const quiet = () => 1;\n',
 	'scenes/_shared/state.svelte.ts': 'export function counter() { let n = $state(0); return { get n() { return n; }, add() { n += 1; } }; }\n',
 	'scenes/_shared/labels.json': JSON.stringify({ title: '제목', other: '다른 글' }),
 	'scenes/_shared/paper.css': `@import './base.css';\n.paper { background: url('./grain.svg'); }\n`,
@@ -99,6 +102,13 @@ it.each([
 	['함께 쓰는 파일에 부작용이 있는 문을 더한다', { 'scenes/_shared/shapes.ts': SHAPES + `console.warn('부른다');\n` }, ['moves', 'frames']],
 	['쓰지 않는 컴포넌트에 모든 요소에 걸리는 스타일을 더한다', shared('Other.svelte', '.other {', ':global(p) { margin: 0; } .other {'), ['frames']],
 	['쓰지 않는 컴포넌트에 모듈 스크립트를 더한다', shared('Other.svelte', '<script', `<script module>console.warn('부른다');</script>\n<script`), ['frames']],
+	// 컴포넌트를 쓰지 않아도 빌더는 그 컴포넌트가 부르는 것까지 돌리고 싣는다
+	['쓰지 않는 컴포넌트가 부르는 부작용 모듈을 고친다', shared('boot.ts', 'dataset.size', 'dataset.wide'), ['frames']],
+	['쓰지 않는 컴포넌트가 부르는 CSS 를 고친다', shared('boot.css', '1px', '2px'), ['frames']],
+	['쓰지 않는 컴포넌트가 부르는 부작용 없는 모듈을 고친다', shared('quiet.ts', '=> 1', '=> 2'), []],
+	['쓰지 않는 컴포넌트에 부작용 모듈을 더 부르게 한다', {
+		...shared('Other.svelte', `import './boot.ts';`, `import './boot.ts';\n\timport './more.ts';`), 'scenes/_shared/more.ts': `console.warn('부른다');\n`
+	}, ['frames']],
 	['CSS 가 부르는 CSS 를 고친다', shared('base.css', '1px', '2px'), ['papers']],
 	['CSS 가 부르는 그림을 고친다', shared('grain.svg', '/>', '><g/></svg>'), ['papers']],
 	['아무 묶음에도 없는 그림을 고친다', shared('loose.svg', '<g/>', '<a/>'), []],

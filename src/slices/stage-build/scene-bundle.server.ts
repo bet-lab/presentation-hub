@@ -28,6 +28,7 @@ const OUTSIDE = /^(?:data:|https?:|#|\/\/)/i;
 
 // 이름 끝을 바꿔 Vite 가 확장자를 보고 제 변환을 걸지 않게 한다. 모듈의 꼴은 load 가 정한다
 const MODULE = '\0scenes/';
+const BODY = '\0svelte/';
 const ASSET = '\0blob/';
 const ENTRY = '\0entry/';
 const END = ':module';
@@ -37,7 +38,9 @@ const nameIn = (kind: string, id: string): string | null =>
 
 const q = (text: string): string => JSON.stringify(text);
 
-type Loaded = { code: string; moduleType: 'js' | 'json'; moduleSideEffects: boolean };
+type Module = { code: string; moduleType: 'js' | 'json'; moduleSideEffects: boolean };
+/** body 는 컴포넌트의 본체다. 컴포넌트의 파일은 본체를 그대로 내보내는 겉이 된다 */
+type Loaded = Module & { body?: Module };
 type Commit = {
 	files: ReadonlyMap<string, TreeFile>;
 	/** 고친 적 없는 파일은 두 커밋이 함께 쓰므로 변환한 것을 파일 이름과 내용으로 기억한다 */
@@ -59,6 +62,19 @@ async function sheet(css: string): Promise<{ imports: string; effect: string }> 
 	};
 }
 
+/**
+ * 컴포넌트를 겉과 본체로 가른다. 그리지 않는 컴포넌트의 본체는 그림에 나오지 않지만, 스크립트가 부르는 부작용 모듈과 스타일시트는
+ * 부르기만 해도 돌고 붙어 빌더가 싣는다. 그래서 겉은 부작용이 있는 모듈로 두고 부르는 문만 이름 없이 옮겨 적는다
+ */
+async function component(path: string, code: string, body: Module): Promise<Loaded> {
+	const { parseAst } = await import('vite');
+	const called = parseAst(code).body.flatMap((node) => (node.type === 'ImportDeclaration' ? [`import ${q(node.source.value)};`] : []));
+	const from = q(idOf(BODY, path));
+	return {
+		code: [...called, `export { default } from ${from};`, `export * from ${from};`].join('\n'), moduleType: 'js', moduleSideEffects: true, body
+	};
+}
+
 async function transform(path: string, text: string): Promise<Loaded> {
 	if (path.endsWith('.json')) return { code: text, moduleType: 'json', moduleSideEffects: false };
 	if (path.endsWith('.css')) {
@@ -67,22 +83,26 @@ async function transform(path: string, text: string): Promise<Loaded> {
 	}
 	const { transformWithOxc } = await import('vite');
 	const { compile, compileModule } = await import('svelte/compiler');
-	let code: string;
-	let moduleSideEffects = true;
+	const known = (code: string): string => {
+		if (UNKNOWN_PLACE.test(code)) throw new Error(`${path}: 부르는 파일을 가릴 수 없습니다.`);
+		return code;
+	};
 	if (path.endsWith('.svelte')) {
 		const { js, css, ast } = compile(text, {
 			...SCENE_COMPILER_OPTIONS, runes: true, filename: path, css: 'external', cssHash: () => scopeClass(path)
 		});
 		const style = css?.code ? await sheet(css.code) : { imports: '', effect: '' };
-		code = [style.imports, js.code, style.effect].join('\n');
-		// 컴포넌트는 그려야 그림에 나온다. 제 요소 밖에도 걸리는 스타일과 모듈 스크립트는 부르기만 해도 붙거나 돈다
-		moduleSideEffects = css?.hasGlobal === true || Boolean(ast.module);
-	} else {
-		code = (await transformWithOxc(text, path, { sourcemap: false })).code;
-		if (/\.svelte\.[cm]?[jt]s$/.test(path)) code = compileModule(code, { ...SCENE_COMPILER_OPTIONS, filename: path }).js.code;
+		// 제 요소 밖에도 걸리는 스타일과 모듈 스크립트는 그리지 않고 부르기만 해도 붙거나 돈다
+		return component(path, js.code, {
+			code: known([style.imports, js.code, style.effect].join('\n')), moduleType: 'js',
+			moduleSideEffects: css?.hasGlobal === true || Boolean(ast.module)
+		});
 	}
-	if (UNKNOWN_PLACE.test(code)) throw new Error(`${path}: 부르는 파일을 가릴 수 없습니다.`);
-	return { code, moduleType: 'js', moduleSideEffects };
+	const { code } = await transformWithOxc(text, path, { sourcemap: false });
+	const runes = /\.svelte\.[cm]?[jt]s$/.test(path);
+	return {
+		code: known(runes ? compileModule(code, { ...SCENE_COMPILER_OPTIONS, filename: path }).js.code : code), moduleType: 'js', moduleSideEffects: true
+	};
 }
 
 function resolve(files: Commit['files'], from: string, ref: string): string {
@@ -105,18 +125,19 @@ const plugin = ({ files, load }: Commit): Plugin => ({
 	name: 'presentation-hub:scene-code',
 	enforce: 'pre',
 	resolveId(id, importer) {
-		if ([MODULE, ASSET, ENTRY].some((kind) => nameIn(kind, id) !== null)) return id;
+		if ([MODULE, BODY, ASSET, ENTRY].some((kind) => nameIn(kind, id) !== null)) return id;
 		// 나중에 부르는 모듈을 묶을 때 Vite 가 넣는 도움 모듈
 		if (id.startsWith('\0')) return null;
-		const from = importer === undefined ? null : nameIn(MODULE, importer);
+		const from = importer === undefined ? null : nameIn(MODULE, importer) ?? nameIn(BODY, importer);
 		if (from === null || /^[/#]/.test(id)) throw new Error(`${id} 를 찾을 수 없습니다.`);
 		if (!id.startsWith('.')) return { id, external: true, moduleSideEffects: !QUIET.test(id) };
 		return resolve(files, from, id);
 	},
-	load(id) {
+	async load(id) {
 		const scene = nameIn(ENTRY, id);
 		const asset = nameIn(ASSET, id);
 		const path = nameIn(MODULE, id);
+		const drawn = nameIn(BODY, id);
 		if (scene !== null) {
 			const at = (file: string) => q(idOf(MODULE, scene + '/' + file));
 			// 빌더의 장면 진입 모듈과 같은 것을 부른다(resolve-plugin.server.ts)
@@ -128,7 +149,10 @@ const plugin = ({ files, load }: Commit): Plugin => ({
 			].join('\n');
 		}
 		if (asset !== null) return { code: `export default ${q(asset)};`, moduleType: 'js', moduleSideEffects: false };
-		return path === null ? null : load(path);
+		if (drawn !== null) return (await load(drawn)).body ?? null;
+		if (path === null) return null;
+		const { code, moduleType, moduleSideEffects } = await load(path);
+		return { code, moduleType, moduleSideEffects };
 	}
 });
 
