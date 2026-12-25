@@ -19,6 +19,7 @@ import {
 	type Rejection
 } from './build.model.ts';
 import { GenerationId, InvalidGenerationId, type DrawingSignaturesJson, type JsonValue, type ManifestJson, type ThemeErrorJson } from './generation.values.ts';
+import { FailedPinsShape, PinsShape, type PinsJson } from './pinned-scene.wire.ts';
 import {
 	SceneCssFontForeign,
 	SceneCssFontUnresolved,
@@ -55,7 +56,8 @@ export type SourcePinJson = [base: 'hub-src' | 'content', path: string, stamp: s
 export type FontNoticeFolderJson = [base: 'hub-src' | 'content', folder: string, theme: string];
 /** drawing 은 방금 묶은 세대에만 있다. 캐시에서 찾은 세대는 묶기 전의 모듈을 모른다. */
 export type BuildJson = (({ ok: true; sourcePins?: SourcePinJson[]; fontNoticeFolders?: FontNoticeFolderJson[]; drawing?: DrawingSignaturesJson } & BuiltGenerationJson) | { ok: false; errors: BuildErrorJson[] }) & ScanNotes;
-export type BuildRequestJson = { hubRoot: string; contentRoot: string; cacheDir: string; isolatedInstall?: boolean };
+/** pins 는 커밋에 묶은 장면의 목록이다. 주지 않으면 빌더가 contentRoot 의 덱과 라이브러리에서 읽는다 */
+export type BuildRequestJson = { hubRoot: string; contentRoot: string; cacheDir: string; isolatedInstall?: boolean; pins?: PinsJson };
 
 /**
  * 장면 메타의 칸. 꼴의 정본은 scene-kit 의 meta.ts 다. 이 슬라이스는 scene-kit 을 import하지 않으므로 같은 꼴을
@@ -97,7 +99,8 @@ export type SceneMetaListJson = { scenes: SceneMetaJson[] };
 const AbsolutePath = v.pipe(v.string(), v.regex(/^(?:[A-Za-z]:)?[/\\]/));
 
 const RequestShape = v.object({
-	hubRoot: AbsolutePath, contentRoot: AbsolutePath, cacheDir: AbsolutePath, isolatedInstall: v.optional(v.boolean())
+	hubRoot: AbsolutePath, contentRoot: AbsolutePath, cacheDir: AbsolutePath, isolatedInstall: v.exactOptional(v.boolean()),
+	pins: v.exactOptional(PinsShape)
 });
 
 const ErrorShape = v.object({ rule: v.string(), scene: v.nullable(v.string()), message: v.string() });
@@ -197,7 +200,10 @@ const ManifestShape = v.object({
 	id: v.string(),
 	player: v.object({ html: v.string(), js: v.string(), css: v.array(v.string()) }),
 	scenes: TableShape,
-	themes: TableShape
+	themes: TableShape,
+	pins: v.optional(v.array(v.string())),
+	failedPins: v.optional(FailedPinsShape),
+	samePins: v.optional(v.array(v.string()))
 });
 
 const ThemeErrorShape = v.object({ theme: v.string(), rule: v.string(), message: v.string() });
@@ -261,7 +267,10 @@ const manifestOf = (out: v.InferOutput<typeof ManifestShape>): ManifestJson | nu
 	return {
 		id: out.id, player: out.player, scenes, themes,
 		...(out.signatures && { signatures: out.signatures }),
-		...(out.sceneInputs && { sceneInputs: out.sceneInputs })
+		...(out.sceneInputs && { sceneInputs: out.sceneInputs }),
+		...(out.pins && { pins: out.pins }),
+		...(out.failedPins && { failedPins: out.failedPins }),
+		...(out.samePins && { samePins: out.samePins })
 	};
 };
 

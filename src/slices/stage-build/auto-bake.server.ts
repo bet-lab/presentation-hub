@@ -5,6 +5,7 @@ import { readAutoBakeRequest, type AutoBakeRequestJson, type AutoBakeResultJson 
 import { buildDeck, type BakePorts } from './bake-command.server.ts';
 import { stagingFolder, withBakeLock, writeStaged } from './bake-output.server.ts';
 import { bakeInputHashes, protectedRoots } from './bake-sources.server.ts';
+import { pinsOfKeys } from './pinned-scene.wire.ts';
 
 const failed = (message: string): AutoBakeResultJson => ({ ok: false, reason: 'failed', message });
 
@@ -21,7 +22,8 @@ export async function autoBake(req: AutoBakeRequestJson, ports: BakePorts): Prom
 		if (await stagingFolder(stagingDir, protectedPaths) !== stage) return failed('자동 굽기 폴더가 바뀌었다');
 		const inlineDir = join(cacheDir, 'inline');
 		const folderDir = join(cacheDir, 'folder');
-		const result = await buildDeck({ ...roots, cacheDir }, id, ports, async (input, build, { generationId, deck }) => {
+		const pins = req.pins && { pins: pinsOfKeys(contentRoot, req.pins) };
+		const result = await buildDeck({ ...roots, cacheDir, ...pins }, id, ports, async (input, build, { generationId, deck }) => {
 			const pair = await ports.bakePair(roots, { ...input, inlineDir, folderDir }, build);
 			if (!pair.ok) return pair;
 			const { media, data: { aliases, presenter } } = input;

@@ -8,6 +8,7 @@ import { withBakeLock, writeExport } from './bake-output.server.ts';
 import { protectedRoots, type BakeSourcePorts, type Roots } from './bake-sources.server.ts';
 import { withBakeSources, type SingleFileJson } from './builder.server.ts';
 import type { BuildRequestJson, OpenedDeckJson, PresenterDeckJson, SceneMetaListJson } from './generation.wire.ts';
+import { deckPinNames } from './pinned-scenes.server.ts';
 import type { ListScenes, ThemeContractJson } from './ports.ts';
 import { themeCssForBake, withEmbeddedFonts } from './theme-css.server.ts';
 
@@ -109,6 +110,7 @@ export async function buildDeck<T>(
 	render: (input: BakeInput, build: Build, source: { generationId: string; deck: Extract<Opened, { ok: true }>['deck'] }) => Promise<T>
 ): Promise<T | BakeFailure> {
 	const { hubRoot, contentRoot } = req;
+	const pinned = await deckPinNames(contentRoot, id);
 	return withBakeSources<T | BakeFailure>(req, ports.listScenes, ports.themeContract, async (source) => {
 		const { opened, presenter, uses } = await ports.openDeck({ contentRoot, id, scenes: source.scenes });
 		if (!opened.ok) {
@@ -151,7 +153,7 @@ export async function buildDeck<T>(
 			const urls = await ports.subsetFonts({ fonts: theme.fonts, js: built.js, css: styles(css), data });
 			return { ...built, css: styles(withEmbeddedFonts(css, urls)), theme: await source.metadata(theme) };
 		}, { generationId: source.generationId, deck });
-	});
+	}, pinned);
 }
 
 function usage(message?: string): number {

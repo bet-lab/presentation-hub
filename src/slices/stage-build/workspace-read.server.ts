@@ -5,7 +5,7 @@ import { error } from '@sveltejs/kit';
 import { snapshotId } from './builder.server.ts';
 import { failureKind } from './candidate-folder.server.ts';
 import { extractCandidate } from './candidate-source.server.ts';
-import { TrackedPath } from './generation.values.ts';
+import { TrackedPath, type ManifestJson } from './generation.values.ts';
 import type { GenerationsJson } from './generation.wire.ts';
 import { captureSources } from './scene-source.server.ts';
 
@@ -17,14 +17,14 @@ const needed = (path: string) => TrackedPath.parse('content', path) !== null ||
 	path.startsWith('decks/') || path.startsWith('media/derived/');
 
 /** 같은 빌더의 세대 키만 대조한다. 충돌 중에는 설치·빌드·감시를 새로 시작하지 않는다. */
-async function freeze(hubRoot: string, pin: PinnedExperiment, id: string, bake: string) {
+async function freeze(hubRoot: string, pin: PinnedExperiment, { id, pins }: ManifestJson, bake: string) {
 	const dir = await mkdtemp(join(await realpath(tmpdir()), 'ph-workspace-read-'));
 	const close = () => rm(dir, { recursive: true, force: true });
 	try {
 		const root = join(dir, 'fixed');
 		if (await extractCandidate(pin.root, pin.commit, root, false, needed)) {
 			const snapshot = await captureSources(dir, hubRoot, root, []);
-			if ('files' in snapshot && await snapshotId({ hubRoot, snapshot }, bake) === id) return { root, close };
+			if ('files' in snapshot && await snapshotId({ hubRoot, snapshot }, bake, pins) === id) return { root, close };
 		}
 	} catch (cause) {
 		// 파일·객체를 확인하지 못해도 작업 사본을 대신 읽지 않는다.
@@ -45,7 +45,7 @@ export function createWorkspaceRead(hubRoot: string, contentRoot: string) {
 		const manifest = current.generation?.manifest;
 		// 충돌 중에는 빌더를 다시 돌리지 않는다. 고정한 세대의 굽기 코드 서명으로 원본을 대조한다.
 		if (!pin || !manifest?.signatures || !await pin.valid().catch(() => false)) error(503, UNAVAILABLE);
-		const fixed = await (copy ??= freeze(hubRoot, pin, manifest.id, manifest.signatures.bake));
+		const fixed = await (copy ??= freeze(hubRoot, pin, manifest, manifest.signatures.bake));
 		if (!fixed || !await pin.valid().catch(() => false)) error(503, UNAVAILABLE);
 		return fixed.root;
 	}
