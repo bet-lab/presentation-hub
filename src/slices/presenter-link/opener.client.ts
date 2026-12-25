@@ -5,7 +5,8 @@ import { Accepted, Gate } from './gate.model.ts';
 import { Command, CoverBlack, CoverWhite, GoTo, Next, Prev, ResetClock } from './command.model.ts';
 import { coverJson, parseHash, presenterHash, readCover, readUnseen, stageHash, unseenJson } from './link.wire.ts';
 import { CommandMessage, PresenterRole, PresenterState, StageGone, StageRole, StateMessage } from './message.model.ts';
-import { acceptBroadcast, connectBroadcast, type Channel } from './broadcast-transport.client.ts';
+import { acceptBroadcast, connectBroadcast, type Channel, type StageBroadcast } from './broadcast-transport.client.ts';
+import { claimToken } from './claim.client.ts';
 import { sessionClock, type ClockStorage } from './clock.client.ts';
 import { acceptPresenter, connectToOpener, type PostTarget, type TransportWindow } from './port-transport.client.ts';
 import { answerSeekers, seekStage } from './seek.client.ts';
@@ -62,7 +63,8 @@ export type StageSource = {
 };
 
 export type StageHandle = {
-	token: string;
+	// 지금 토큰. 같은 토큰을 먼저 쓰는 발표 화면이 있으면 연 뒤에 새 토큰으로 바뀐다
+	readonly token: string;
 	// 주소 해시(#s=<토큰>&at=<n>)에 든 자리. 없으면 null 이다. 셸이 이 자리를 화면에 적용한 뒤 publish() 를 처음 부른다.
 	initialAt: number | null;
 	// 이 발표의 시계가 0이던 때부터 문서를 열 때까지 흐른 시간(ms). 아직 재지 않은 발표면 null 이다.
@@ -127,12 +129,13 @@ const INERT_STAGE: StageHandle = {
 export function startStageLink(win: LinkWindow, o: StageSource, presenter: string | null = null, input: string | null = null): StageHandle {
 	const role = parseHash(win.location.hash);
 	if (role instanceof PresenterRole && presenter === null) return INERT_STAGE;
-	const token = role instanceof StageRole ? role.token : SessionToken.random();
+	let token = role instanceof StageRole ? role.token : SessionToken.random();
 	const initialAt = role instanceof StageRole ? role.at.value : null;
 	const opened = input === null ? null : DeckInput.parse(input);
 	if (opened instanceof InvalidId) throw new Error('발표 문서의 덱 입력 판이 잘못되었다');
 	const restart = RestartId.random(); // 문서를 불러올 때마다 새로 발급한다
-	const clock = sessionClock(win, token);
+	let clock = sessionClock(win, token);
+	const initialElapsedMs = clock.elapsedMs;
 	let gate = Gate.empty();
 	let rev = 0;
 	let published = false;
@@ -211,13 +214,53 @@ export function startStageLink(win: LinkWindow, o: StageSource, presenter: strin
 		},
 		beat: () => (published ? capture() : null)
 	};
-	const stopPorts = acceptPresenter(win, token, listener);
 	const Broadcast = win.BroadcastChannel;
-	const channel = Broadcast === undefined ? null : acceptBroadcast((name) => new Broadcast(name), token, listener);
-	// 허브의 발표 문서만 답한다. 편집기와 캡처 문서는 발표자 보기의 주소가 없다
-	const stopAnswering = Broadcast === undefined || presenter === null
-		? null
-		: answerSeekers((name) => new Broadcast(name), new URL(presenter, win.location.href).pathname, () => (published && ends.size === 0 ? token : null));
+	const open = Broadcast === undefined ? null : (name: string): Channel => new Broadcast(name);
+	let stopPorts: (() => void) | null = null;
+	let channel: StageBroadcast | null = null;
+	/** 지금 토큰으로 발표자 보기를 받기 시작한다 */
+	const join = (): void => {
+		stopPorts = acceptPresenter(win, token, listener);
+		channel = open === null ? null : acceptBroadcast(open, token, listener);
+	};
+	const part = (): void => {
+		stopPorts?.();
+		channel?.stop();
+		stopPorts = null;
+		channel = null;
+		ends.clear();
+	};
+
+	// 허브의 발표 문서만 토큰을 묻고 찾는 창에 답한다. 편집기와 캡처 문서는 발표자 보기의 주소가 없고, 구운 파일의 발표자 보기는 저를 연
+	// 창의 포트로만 이어 주소를 복사한 창과 섞이지 않는다
+	const hub = open !== null && presenter !== null ? { open, deck: new URL(presenter, win.location.href).pathname } : null;
+	let stopClaiming: (() => void) | null = null;
+	const claim = (ask: boolean): void => {
+		if (hub === null) return;
+		stopClaiming = claimToken(hub.open, token, restart, ask, {
+			// 묻는 동안 보내지 못한 첫 상태를 이제 알린다
+			settled: () => {
+				join();
+				const m = published ? capture() : null;
+				if (m !== null) channel?.announce(m);
+			},
+			taken: () => {
+				stopClaiming?.();
+				part();
+				token = SessionToken.random();
+				clock = sessionClock(win, token);
+				join();
+				claim(false);
+				if (published) publish();
+				else remember();
+			}
+		});
+	};
+	// 주소에서 읽은 토큰은 먼저 쓰는 화면이 있을 수 있다. 물어보는 동안에는 아무것도 받거나 보내지 않는다
+	const asked = hub !== null && role instanceof StageRole;
+	if (!asked) join();
+	claim(asked);
+	const stopAnswering = hub === null ? null : answerSeekers(hub.open, hub.deck, () => (published && channel !== null && ends.size === 0 ? token : null));
 
 	// 문서가 떠나면(닫기, 다시 불러오기) 붙은 발표자 보기에게 알린다. 다시 불러오는 동안 발표자 보기가 앞 문서를 보고 명령을 보내지 않는다
 	const onLeave = (): void => {
@@ -243,19 +286,18 @@ export function startStageLink(win: LinkWindow, o: StageSource, presenter: strin
 	};
 	win.addEventListener('hashchange', onHash);
 
-	const name = `ph-presenter-${token.value}`;
 	// features 가 없으면 Chromium·Safari 는 탭으로 연다. 탭이면 발표 화면이 가려지거나 전체 화면에서 밀려나고,
 	// 가려진 쪽은 타이머가 크게 느려져 박동이 quietMs 를 넘긴다. 그래서 popup 으로 별도 창을 연다.
 	const features = 'popup,width=1100,height=760';
 	return {
-		token: token.value,
+		get token() { return token.value; },
 		initialAt,
-		initialElapsedMs: clock.elapsedMs,
+		initialElapsedMs,
 		openPresenter() {
 			// 발표자 보기는 이 토큰으로 이어진다. 첫 상태를 보내기 전에 다시 불러와도 같은 토큰으로 서게 먼저 적는다
 			remember();
-			// 같은 이름이라 이미 열린 발표자 보기가 있으면 새 창을 더 만들지 않고 그 창을 쓴다
-			const opened = win.open((presenter ?? withoutHash(win.location.href)) + presenterHash(token), name, features);
+			// 토큰마다 이름이 하나라 이미 열린 발표자 보기가 있으면 새 창을 더 만들지 않고 그 창을 쓴다
+			const opened = win.open((presenter ?? withoutHash(win.location.href)) + presenterHash(token), `ph-presenter-${token.value}`, features);
 			return opened === null || opened === undefined ? 'blocked' : 'opened';
 		},
 		remember,
@@ -265,10 +307,9 @@ export function startStageLink(win: LinkWindow, o: StageSource, presenter: strin
 		close() {
 			win.removeEventListener('hashchange', onHash);
 			win.removeEventListener('pagehide', onLeave);
-			stopPorts();
-			channel?.stop();
+			stopClaiming?.();
 			stopAnswering?.();
-			ends.clear();
+			part();
 		}
 	};
 }

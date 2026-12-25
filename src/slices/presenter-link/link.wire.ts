@@ -5,12 +5,14 @@ import { Command, CoverBlack, CoverWhite, GoTo, Next, Prev, ResetClock } from '.
 import {
 	Ack,
 	Bye,
+	Claim,
 	CommandMessage,
 	CoveredBlack,
 	CoveredWhite,
 	Found,
 	Hello,
 	InvalidMessage,
+	LateClaim,
 	LoadFailed,
 	Loading,
 	NoRole,
@@ -23,6 +25,7 @@ import {
 	Seek,
 	StageRole,
 	StateMessage,
+	Taken,
 	Unseen
 } from './message.model.ts';
 import {
@@ -266,6 +269,30 @@ export function parseSeek(data: unknown): Seek | Found | InvalidMessage {
 	if (result.output.t === 'seek') return new Seek(win);
 	const token = SessionToken.parse(result.output.token);
 	return token instanceof InvalidToken ? new InvalidMessage() : new Found(win, token);
+}
+
+/** 한 토큰을 발표 화면 하나만 쓰도록 묻고 답하는 채널의 이름 */
+export function claimChannelName(token: SessionToken): string {
+	return `ph-presenter-claim-${token.value}`;
+}
+
+const ClaimShape = v.variant('t', [
+	v.object({ t: v.literal('claim'), restart: v.string(), at: v.number() }),
+	v.object({ t: v.literal('taken'), restart: v.string() })
+]);
+
+/** now 는 보내는 때(Date.now)다. 물음에 실어, 멈춰 있다가 늦게 읽은 화면이 알아보게 한다 */
+export const serializeClaim = (m: Claim | Taken, now: number): v.InferOutput<typeof ClaimShape> =>
+	m instanceof Claim ? { t: 'claim', restart: m.restart.value, at: now } : { t: 'taken', restart: m.restart.value };
+
+/** 물은 지 withinMs 를 넘긴 물음은 LateClaim 이다 */
+export function parseClaim(data: unknown, now: number, withinMs: number): Claim | LateClaim | Taken | InvalidMessage {
+	const result = v.safeParse(ClaimShape, data);
+	if (!result.success) return new InvalidMessage();
+	const restart = RestartId.parse(result.output.restart);
+	if (restart instanceof InvalidId) return new InvalidMessage();
+	if (result.output.t === 'taken') return new Taken(restart);
+	return now - result.output.at > withinMs ? new LateClaim(restart) : new Claim(restart);
 }
 
 // ---------- 주소 해시 ----------

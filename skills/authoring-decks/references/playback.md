@@ -49,6 +49,8 @@ Read `count`, `median`, `p95` and `max` in each series. Times are in millisecond
 
 Press P in the audience view, or move the mouse and use the lower-right button (`발표자 보기`). If the browser blocks the window that P opens, the button stays on screen until you click it or advance. P reuses the existing window. Keep that window on the speaker's display. The same browser can also open `/decks/<id>/presenter#presenter&s=<token>` with the matching workspace prefix and audience token. Multiple controllers can share a session. Different tokens isolate separate presentations.
 
+Opening a copy of the audience address in another tab of the same browser starts a separate presentation. The copy opens at the stop in the address but takes a new token, so the presenter view keeps driving the original window only. To move the talk to the copy, close the original; the presenter view then attaches to the copy after several seconds.
+
 The dark presenter view shows the title, current and next frames, position, notes, elapsed time and controls. Use navigation keys, previous/next buttons or a numbered stop. Space and Enter activate a focused button.
 
 Positions read as slide numbers (`슬라이드 13 / 26`), the same number the audience sees as the page number. When a slide has several stops, a smaller count such as `2 / 3` gives the stop within that slide, counting the arrival frame as 1. In the bottom row, the first button of each group is the slide number and the smaller ones after it are the stops of that slide.

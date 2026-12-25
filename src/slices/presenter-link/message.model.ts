@@ -119,6 +119,24 @@ export class Found {
 	) {}
 }
 
+/** 이 토큰을 먼저 쓰는 발표 화면이 있는지 묻는다 */
+export class Claim {
+	declare private readonly nominal: void;
+	constructor(readonly restart: RestartId) {}
+}
+
+/** 답할 수 있는 때를 넘겨 읽은 물음. 그사이 물은 화면이 이 토큰으로 발표를 잇고 있다 */
+export class LateClaim {
+	declare private readonly nominal: void;
+	constructor(readonly restart: RestartId) {}
+}
+
+/** 물은 문서(restart)에 먼저 쓰는 화면이 있다고 답한다 */
+export class Taken {
+	declare private readonly nominal: void;
+	constructor(readonly restart: RestartId) {}
+}
+
 // 주소 해시가 가리키는 역할
 export class StageRole {
 	declare private readonly nominal: void;

@@ -61,7 +61,7 @@ describe('닫힌 발표 화면을 다시 연다', () => {
 		const bus = fakeBus();
 		const s = stage(bus, { hash: `#s=${TOKEN}&at=4`, at: 4 });
 		const v = presenter(bus);
-		await run(200);
+		await run(500);
 		v.link.reopen();
 		// 이어져 있는 동안에는 열지 않는다
 		expect(v.opened).toEqual([]);
