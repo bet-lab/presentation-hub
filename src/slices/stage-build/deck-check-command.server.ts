@@ -16,6 +16,7 @@ import {
 } from './generation.wire.ts';
 import { ContentPackageFile } from './generation.values.ts';
 import type { OpenPrintDeck } from './pdf-command.server.ts';
+import { deckPins, pinsOf, type PinUseJson } from './pinned-scene.wire.ts';
 import type { CheckMedia, ListScenes, ThemeContractJson } from './ports.ts';
 import { captureThemeIssue, playerDocument } from './serve.server.ts';
 
@@ -99,9 +100,11 @@ async function quietly<T>(run: () => Promise<T>): Promise<T> {
 
 /**
  * 내용 폴더를 임시 폴더에 빌드한다. 의존성을 아직 설치하지 않은 내용이면 빌더가 내용 폴더에 설치하므로, 장면과 테마를 임시 폴더로
- * 옮겨 거기에 설치하고 빌드한다. 빌드하지 못하면 그 까닭이다
+ * 옮겨 거기에 설치하고 빌드한다. 커밋에 묶은 장면은 이 덱이 적은 것(pins)만 원래 폴더의 저장소에서 꺼낸다. 빌드하지 못하면 그 까닭이다
  */
-async function build({ contentRoot, hubRoot }: Roots, dir: string, ports: DeckCheckPorts): Promise<BuiltGenerationJson | string> {
+async function build(
+	{ contentRoot, hubRoot }: Roots, dir: string, pins: readonly PinUseJson[], ports: DeckCheckPorts
+): Promise<BuiltGenerationJson | string> {
 	let source = contentRoot;
 	if (!(await isInstalled(contentRoot))) {
 		source = join(dir, 'content');
@@ -113,7 +116,8 @@ async function build({ contentRoot, hubRoot }: Roots, dir: string, ports: DeckCh
 		}
 	}
 	const built = await quietly(() => buildGeneration(
-		{ hubRoot, contentRoot: source, cacheDir: join(dir, 'cache'), isolatedInstall: true }, ports.listScenes, ports.themeContract, () => {}
+		{ hubRoot, contentRoot: source, cacheDir: join(dir, 'cache'), isolatedInstall: true, pins: pinsOf(contentRoot, pins) },
+		ports.listScenes, ports.themeContract, () => {}
 	));
 	if (built.ok) return built;
 	return [
@@ -132,6 +136,21 @@ function themeErrors(built: BuiltGenerationJson, theme: string): DeckFindingJson
 	return captureThemeIssue(built, theme) === null ? [] : [{
 		...at, rule: 'theme-missing', message: `테마 ${theme}를 찾지 못했습니다. theme을 있는 테마의 id로 고치거나 그 테마를 더하세요.`
 	}];
+}
+
+/** 이 덱이 적은 묶은 장면 가운데 지금 허브에서 짓지 못한 것. 쓰지 않는 버전의 것은 발표에 나가지 않으므로 경고다 */
+function pinFindings({ manifest }: BuiltGenerationJson, pins: readonly PinUseJson[]): DeckFindingJson[] {
+	const failed = new Map(manifest.failedPins?.map(({ name, message }) => [name, message]));
+	return pins.flatMap(({ name, path }): DeckFindingJson[] => {
+		const why = failed.get(name);
+		if (why === undefined) return [];
+		const place = placeOf(path);
+		const kept = place.path?.startsWith('/takes/');
+		return [{
+			level: kept ? 'warning' : 'error', rule: 'pinned-scene', stop: null, ...place,
+			message: `${kept ? '쓰지 않는 버전의 장면' : '장면'} ${name} 을 그릴 수 없습니다. ${why}`
+		}];
+	});
 }
 
 /** 이 덱이 가리키는 매체 가운데 빠진 것. 원본이 이 기기에 없는 구간(undrawable)은 그릴 수 없다 */
@@ -170,7 +189,7 @@ type Checked = { segments: ReturnType<typeof segmentsOf>; scenes: SceneMetaListJ
 /** 연 덱의 값, 테마, 매체와 전환을 보고 멈춤점마다 그려 본다 */
 async function checkOpened(
 	roots: Roots, built: BuiltGenerationJson, scenes: SceneMetaListJson,
-	opened: Extract<OpenedDeckJson, { ok: true }>, derived: DerivedMediaJson, read: Args, ports: DeckCheckPorts
+	opened: Extract<OpenedDeckJson, { ok: true }>, derived: DerivedMediaJson, pins: readonly PinUseJson[], read: Args, ports: DeckCheckPorts
 ): Promise<Checked> {
 	const { deck, warnings } = opened;
 	const segments = segmentsOf(deck);
@@ -181,7 +200,8 @@ async function checkOpened(
 	const theme = themeErrors(built, deck.theme);
 	const media = await mediaErrors(roots, read.deck, segments, ports);
 	const skipped = new Set(media.undrawable);
-	const findings: DeckFindingJson[] = [...theme, ...media.errors];
+	const unbuilt = pinFindings(built, pins);
+	const findings: DeckFindingJson[] = [...theme, ...media.errors, ...unbuilt];
 	if (segments.length === 0) {
 		findings.push({
 			level: 'error', rule: 'no-segments', segment: null, stop: null, path: '/segments',
@@ -191,6 +211,8 @@ async function checkOpened(
 	for (const { rule, path, message } of warnings) {
 		const place = placeOf(path);
 		if (UNPLAYABLE.has(rule) && place.segment !== null) skipped.add(place.segment);
+		// 짓지 못한 묶은 장면은 까닭과 함께 이미 알렸다
+		if (rule === 'unknown-scene' && unbuilt.some(({ segment, path }) => segment === place.segment && path === place.path)) continue;
 		findings.push({ level: UNPLAYABLE.has(rule) ? 'error' : 'warning', rule, message, stop: null, ...place });
 	}
 	for (const [segment, { warnings: texts }] of plan.segments.entries()) {
@@ -245,11 +267,12 @@ async function check(roots: Roots, read: Args, dir: string, ports: DeckCheckPort
 		const none = { scenes: [] };
 		const { opened: first } = await open(none);
 		if (!first.ok && first.errors.every(({ path }) => placeOf(path).segment === null)) return rejected(first.errors, before, none);
-		const built = await build(roots, dir, ports);
+		const pins = deckPins(parsed(before));
+		const built = await build(roots, dir, pins, ports);
 		if (typeof built === 'string') return built;
 		const scenes = sceneMetasOf({ generation: built, lastBuild: null });
 		const { opened, derived } = await open(scenes);
-		return opened.ok ? checkOpened(roots, built, scenes, opened, derived, read, ports) : rejected(opened.errors, before, scenes);
+		return opened.ok ? checkOpened(roots, built, scenes, opened, derived, pins, read, ports) : rejected(opened.errors, before, scenes);
 	};
 
 	const before = await bytes();
