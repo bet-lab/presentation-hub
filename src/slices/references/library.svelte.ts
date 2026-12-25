@@ -5,10 +5,14 @@ import { prepareJudgment, readCatalog, type Catalog, type Readers, type Statemen
 import { createEditor, type Editor } from './editor.svelte.ts';
 import { errorMessage } from './screen.wire.ts';
 
+const unreadable = '참고 목록을 불러오지 못했습니다.';
+
 /** 재조회 때도 화면이 쓰던 Editor 인스턴스는 유지한다. */
 export function librarySession(api: string, readers: Readers) {
 	let catalog = $state.raw<Catalog | null>(null);
 	let error = $state('');
+	/** 서버가 준 까닭. 화면이 정한 문장 뒤에 접어 둔다. */
+	let detail = $state('');
 	let revision = $state(0);
 	const items = new SvelteMap<string, Editor<LibraryItemJson, ItemPatchJson>>();
 	const statements = new SvelteMap<string, Editor<Statement, StatementPatch>>();
@@ -78,10 +82,11 @@ export function librarySession(api: string, readers: Readers) {
 			const received = response.headers.get('X-Hub-Event-Revision');
 			const data = response.ok ? readCatalog(raw, readers) : null;
 			if (!data) {
-				error = errorMessage(raw, '참고 목록을 읽지 못했습니다.');
+				error = unreadable;
+				detail = errorMessage(raw, '');
 				return received;
 			}
-			error = '';
+			error = detail = '';
 			catalog = data;
 			revision++;
 			for (const { tag, ...item } of data.statements) {
@@ -94,7 +99,9 @@ export function librarySession(api: string, readers: Readers) {
 			}
 			return received;
 		} catch {
-			if (!signal.aborted && mine === sequence) error = '참고 목록을 읽지 못했습니다.';
+			if (signal.aborted || mine !== sequence) return;
+			error = unreadable;
+			detail = '';
 		}
 	}
 
@@ -102,7 +109,7 @@ export function librarySession(api: string, readers: Readers) {
 		get catalog() { return catalog; },
 		/** 커밋과 겹친 조회는 실패할 수 있다. 다시 읽을 때까지는 마지막 목록이 알린 잠금을 믿고 계속 확인한다. */
 		get held() { return catalog?.held === true; },
-		get drafting() { return [...items.values(), ...statements.values()].some((editor) => editor.draft); }, get error() { return error; }, get revision() { return revision; },
+		get drafting() { return [...items.values(), ...statements.values()].some((editor) => editor.draft); }, get error() { return error; }, get detail() { return detail; }, get revision() { return revision; },
 		items, statements, open, stop, refresh
 	};
 }

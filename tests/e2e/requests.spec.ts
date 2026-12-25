@@ -257,7 +257,7 @@ test('외부 변경을 되돌리면 새로고침 없이 답할 수 있고, 답�
 	await page.goto(url + '/requests');
 	const header = page.locator('[data-request-header]');
 	const held = '외부 변경을 확인하는 동안 읽기 전용입니다.';
-	await expect(button(page, '다시 읽기')).toBeVisible(OPEN);
+	await expect(button(page, '다시 불러오기')).toBeVisible(OPEN);
 	busy = false;
 	await expect(row(page, 'decks/demo')).toBeVisible(OPEN);
 	await writeFile(outside, original + '\n');

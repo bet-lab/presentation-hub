@@ -4,6 +4,7 @@
 	import { SvelteURLSearchParams } from 'svelte/reactivity';
 	import XIcon from '@lucide/svelte/icons/x';
 	import { Button } from '$hub-ui/ui/button/index.ts';
+	import LoadFailure from '$hub-ui/parts/LoadFailure.svelte';
 	import type Library from './Library.svelte';
 	import { librarySession } from './library.svelte.ts';
 	import { keepDrafts } from './drafts.client.ts';
@@ -202,11 +203,8 @@
 {/snippet}
 
 <div class="min-w-0 space-y-4 p-4 wrap-anywhere break-keep md:p-6 [&_button]:transition-none" data-library>
-	{#if session.error}
-		<div role="alert" class="space-y-2">
-			<p class="whitespace-pre-line">{session.error}</p>
-			<Button variant="outline" onclick={() => session.refresh()}>다시 읽기</Button>
-		</div>
+	{#if session.error && data}
+		<LoadFailure inline message={session.error} detail={session.detail} retry={() => session.refresh()} />
 	{/if}
 	{#if disconnected}
 		<p role="alert">변경 알림이 끊겼습니다. 초안을 유지한 채 다시 연결하고 있습니다.</p>
@@ -215,7 +213,7 @@
 	{#if pending}
 		<p role="status" class="text-muted-foreground">장면을 준비하고 있습니다.</p>
 	{:else if !generation}
-		<p role="alert">장면 정보를 읽지 못했습니다. <Button variant="outline" onclick={refresh}>장면 다시 읽기</Button></p>
+		<LoadFailure inline message="장면 정보를 불러오지 못했습니다." retry={refresh} />
 	{/if}
 	<Filters {filters} {tags} change={filter} />
 	{#if data}
@@ -291,7 +289,9 @@
 				</aside>
 			{/if}
 		</div>
-	{:else if !session.error}
+	{:else if session.error}
+		<LoadFailure message={session.error} detail={session.detail} retry={() => session.refresh()} />
+	{:else}
 		<p role="status" class="text-muted-foreground">참고 목록을 불러오는 중입니다. 쓰기 권한을 확인할 때까지 읽기 전용입니다.</p>
 		<div class="library-grid grid gap-3" aria-hidden="true">
 			{#each [1, 2, 3, 4] as slot (slot)}<div class="aspect-video bg-canvas"></div>{/each}

@@ -68,7 +68,7 @@ test('422가 가리키는 파일과 칸과 규칙을 보고 고친 뒤 같은 �
 	await expect(alert).toContainText('unknown-field');
 	expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
 	await writeFile(file, original);
-	await button(alert, '다시 읽기').press('Enter');
+	await button(alert, '다시 불러오기').press('Enter');
 	await expect(tile(page, SITE)).toBeVisible({ timeout: 20_000 });
 	await expect(alert).toHaveCount(0);
 });
@@ -98,8 +98,10 @@ for (const how of ['되돌리고 다시 읽으면', '밖에서 커밋하면 저�
 			await page.route('**/api/library', (route) => route.fulfill({ status: 503, json: { message: '현재 상태를 확인할 수 없습니다.' } }), { times: 1 });
 			await read();
 			await repo.git('commit', '-qam', '밖에서 커밋');
-			// 판정 칸이 같은 조회를 기다리던 때에는 화면 위와 판정 칸 두 곳에 뜬다
-			await expect(page.getByText('현재 상태를 확인할 수 없습니다.').first()).toBeVisible({ timeout: 20_000 });
+			// 목록은 남고 위에 한 줄로 알린다. 서버가 준 글은 「자세히」에 접혀 있다
+			const failure = page.locator('[data-slot="load-failure"]');
+			await expect(failure).toBeVisible({ timeout: 20_000 });
+			await expect(failure).toContainText('현재 상태를 확인할 수 없습니다.');
 		}
 		await expect(memo(page)).toBeEnabled({ timeout: 20_000 });
 		await expect(memo(page)).toHaveValue('막힌 동안의 초안');

@@ -3,9 +3,9 @@
 	import { resolve } from '$app/paths';
 	import { tick, untrack } from 'svelte';
 	import { MediaQuery, SvelteMap } from 'svelte/reactivity';
-	import { Button } from '$hub-ui/ui/button/index.ts';
 	import { Input } from '$hub-ui/ui/input/index.ts';
 	import { Skeleton } from '$hub-ui/ui/skeleton/index.ts';
+	import LoadFailure from '$hub-ui/parts/LoadFailure.svelte';
 	import ToggleButton from '$hub-ui/parts/ToggleButton.svelte';
 	import { createRequestClient, type KeepDrafts, type RequestRow, type RequestState } from './request.client.ts';
 	import { filters, listSearch, replyChanged, requestDay, requestView, statusNames, targetName, type ReplyDraft } from './list.client.ts';
@@ -132,8 +132,8 @@
 		{#if listing?.disconnected}
 			<p class="rounded-md border bg-muted px-3 py-2 text-xs" role="status" data-request-offline>연결이 끊겼습니다. 다시 연결되면 요청을 갱신합니다.</p>
 		{/if}
-		{#if listing?.error}
-			<div role="alert">{listing.error} <Button variant="outline" onclick={() => client.refresh()}>다시 읽기</Button></div>
+		{#if listing?.error && listing.requests.length}
+			<LoadFailure inline message={listing.error} detail={listing.detail} retry={() => client.refresh()} />
 		{/if}
 		{#if view.ambiguous}<p role="status">같은 번호의 요청이 여러 개입니다. 목록에서 선택하세요.</p>{/if}
 	</header>
@@ -142,6 +142,8 @@
 		<div class="mt-4 space-y-2" role="status" aria-label="요청 불러오는 중">
 			{#each [1, 2, 3, 4] as line (line)}<Skeleton class="h-12 w-full" />{/each}
 		</div>
+	{:else if listing.error && !listing.requests.length}
+		<LoadFailure message={listing.error} detail={listing.detail} retry={() => client.refresh()} />
 	{:else if !view.count}
 		{#if !listing.error}
 			<p class="mt-4 rounded-md border px-4 py-5 text-sm text-muted-foreground">

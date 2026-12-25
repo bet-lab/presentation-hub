@@ -225,7 +225,7 @@ test('카드 격자가 기본이고, 표로 바꾼 보기가 주소에 남아 �
 	await expect(card(page, 'demo')).toContainText('구간 4개');
 });
 
-test('목록을 받지 못하면 실패 알림과 다시 하기가 보이고, 다시 받으면 목록이 보인다', async ({ page }) => {
+test('첫 목록을 받지 못하면 목록 자리에만 실패와 다시 불러오기가 보이고, 다시 받으면 목록이 보인다', async ({ page }) => {
 	let asked = 0;
 	let failing = true;
 	await page.route('**/decks.json', async (route) => {
@@ -236,31 +236,27 @@ test('목록을 받지 못하면 실패 알림과 다시 하기가 보이고, �
 	await page.goto('/decks');
 	const failure = page.getByTestId('deck-list-failure');
 	await expect(failure).toBeVisible();
-	await expect(failure).toContainText('덱 목록을 읽지 못했습니다.');
-	await expect(toast(page)).toHaveCount(1);
-	await expect(toast(page)).toContainText('덱 목록을 읽지 못했습니다.');
+	await expect(failure).toContainText('덱 목록을 불러오지 못했습니다.');
 	expect(asked).toBe(1);
 
-	// 목록 자리의 다시 하기. 또 실패하면 알림은 하나로 남는다
-	await failure.getByRole('button', { name: '다시 하기' }).click();
+	// 또 실패해도 같은 말을 알림으로 겹쳐 띄우지 않는다
+	await failure.getByRole('button', { name: '다시 불러오기' }).click();
 	await expect.poll(() => asked).toBe(2);
 	await expect(failure).toBeVisible();
-	await expect(toast(page)).toHaveCount(1);
+	await expect(toast(page)).toHaveCount(0);
 
-	// 알림의 다시 하기. 받으면 목록이 보이고 알림은 걷힌다
 	failing = false;
-	await toast(page).getByRole('button', { name: '다시 하기' }).click();
+	await failure.getByRole('button', { name: '다시 불러오기' }).click();
 	await expect(card(page, 'demo')).toBeVisible();
 	expect(asked).toBe(3);
 	await expect(failure).toHaveCount(0);
-	await expect(toast(page)).toHaveCount(0);
 
 	// 꼴이 맞지 않는 답도 받지 못한 것이다
 	await page.unrouteAll({ behavior: 'wait' });
 	await page.route('**/decks.json', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{"decks":[]}' }));
 	await page.reload();
 	await expect(failure).toBeVisible();
-	await expect(toast(page)).toHaveCount(1);
+	await expect(toast(page)).toHaveCount(0);
 });
 
 test('덱 목록 화면을 떠난 뒤에 끝난 받기는 실패 알림을 띄우지 않는다', async ({ page }) => {
@@ -309,20 +305,6 @@ test('덱 목록 화면을 떠난 뒤에 끝난 받기는 실패 알림을 띄�
 	await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 	await expect(toast(page)).toHaveCount(0);
 	expect(asked).toBe(1);
-});
-
-test('덱 목록을 읽지 못한 알림은 덱 화면을 떠나면 걷힌다', async ({ page }) => {
-	await page.route('**/decks.json', (route) => route.fulfill({ status: 503, body: 'no' }));
-	await page.goto('/decks');
-	await expect(page.getByTestId('deck-list-failure')).toBeVisible();
-	await expect(toast(page)).toHaveCount(1);
-	await expect(toast(page)).toContainText('덱 목록을 읽지 못했습니다.');
-
-	// 사이드바로 장면 화면에 간다. 덱 화면의 다시 하기는 거기서 할 일이 없다
-	await page.locator('[data-slot="sidebar"]').getByRole('link', { name: '장면' }).click();
-	await expect(page).toHaveURL(/\/scenes$/);
-	await expect(page.getByTestId('deck-list')).toHaveCount(0);
-	await expect(toast(page)).toHaveCount(0);
 });
 
 test('첫 목록을 받는 동안 빌드 알림이 와도 늦으면 뼈대가 뜬다', async ({ page }) => {
@@ -801,12 +783,18 @@ test.describe('새 세대', () => {
 		failing = true;
 		await writeFile(scene, `${original}\n<!-- 둘째 고침 -->\n`);
 		await expect(toast(page)).toHaveCount(1, { timeout: WAIT });
-		await expect(toast(page)).toContainText('덱 목록을 읽지 못했습니다.');
+		await expect(toast(page)).toContainText('덱 목록을 불러오지 못했습니다.');
 		await expect(list).not.toHaveAttribute('data-generation', second);
 		await expect(card(page, 'added-later')).toBeVisible();
 		await expect(card(page, 'demo')).toBeVisible();
 		await expect(page.getByTestId('deck-list-failure')).toHaveCount(0);
 		expect(await skeletons()).toEqual([]);
+
+		// 사이드바로 장면 화면에 간다. 덱 화면의 다시 불러오기는 거기서 할 일이 없어 알림이 걷힌다
+		await page.locator('[data-slot="sidebar"]').getByRole('link', { name: '장면' }).click();
+		await expect(page).toHaveURL(/\/scenes$/);
+		await expect(page.getByTestId('deck-list')).toHaveCount(0);
+		await expect(toast(page)).toHaveCount(0);
 	});
 
 	test('빌드 알림으로 다시 읽는 동안 거르개에 글을 쳤다 지우고 다시 쳐도 새 세대를 알고, 친 글이 남는다', async ({ page }) => {

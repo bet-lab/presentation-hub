@@ -175,7 +175,8 @@ it('목록은 아직 읽지 못해도 파일이 돌아왔으면 다시 읽기로
 	editor.change({ text: '저장한 글' });
 	request.mockResolvedValueOnce(new Response(null, { status: 204 })).mockImplementation(async () => broken());
 	await editor.submit();
-	await vi.waitFor(() => expect(session.error).toBe('현재 상태를 확인할 수 없습니다.'));
+	await vi.waitFor(() => expect(session.error).toBe('참고 목록을 불러오지 못했습니다.'));
+	expect(session.detail).toBe('현재 상태를 확인할 수 없습니다.');
 	expect(editor.readError).toBe('현재 상태를 확인할 수 없습니다.');
 	expect(editor.saved).toBe(false);
 

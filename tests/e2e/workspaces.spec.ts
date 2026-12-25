@@ -496,7 +496,7 @@ async function holdThenFail(page: Page, glob: string): Promise<() => void> {
 
 test('작업 공간을 바꾸면 명령 팔레트에 앞 작업 공간의 덱이 남지 않고, 앞 작업 공간에서 늦게 실패한 받기는 알림을 띄우지 않는다', async ({ page }) => {
 	await page.setViewportSize(WIDE);
-	const decksUnreadable = page.locator('[data-sonner-toast]').filter({ hasText: '덱 목록을 읽지 못했습니다.' });
+	const decksUnreadable = page.locator('[data-sonner-toast]').filter({ hasText: '덱 목록을 불러오지 못했습니다.' });
 	const draftOnly = (): Locator => palette(page).getByRole('option', { name: /palette-draft/ });
 	// draft 에만 있는 덱을 둔다
 	await putDeck(site.draft, 'palette-draft', deckJson({ id: 'palette-draft', title: '초안에만 있는 덱' }));
@@ -803,23 +803,23 @@ test('작업 공간 목록이 늦게 와도 메뉴에서 누를 수 있는 줄�
 	await expect(workspaceItem(page, 'other')).toBeVisible();
 });
 
-test('작업 공간 목록을 받지 못하면 메뉴가 그 사실과 다시 하기를 보이고, 다시 하기로 다시 받는다', async ({ page }) => {
+test('작업 공간 목록을 받지 못하면 메뉴가 그 사실과 다시 불러오기를 보이고, 누르면 다시 받는다', async ({ page }) => {
 	await page.setViewportSize(WIDE);
 	await open(page, `${site.hub.url}/decks`);
 	await page.route('**/workspaces.json', (route) => route.fulfill({ status: 503, contentType: 'text/plain; charset=utf-8', body: '작업 공간 목록을 읽지 못했습니다' }));
 	await openMenu(page);
-	await expect(menu(page).getByText('작업 공간 목록을 읽지 못했습니다.', { exact: true })).toBeVisible();
+	await expect(menu(page).getByText('작업 공간 목록을 불러오지 못했습니다.', { exact: true })).toBeVisible();
 	await expect(workspaceItem(page, 'draft')).toHaveCount(0);
 	// 라이브로 가는 줄은 그대로 있다
 	await expect(liveItem(page)).toBeVisible();
 
 	await page.unrouteAll({ behavior: 'wait' });
 	const listed = page.waitForResponse((response) => new URL(response.url()).pathname === '/workspaces.json' && response.status() === 200);
-	await menu(page).getByRole('menuitem', { name: '다시 하기' }).click();
+	await menu(page).getByRole('menuitem', { name: '다시 불러오기' }).click();
 	await listed;
 	// 메뉴는 열린 채로 목록을 보인다
 	await expect(workspaceItem(page, 'draft')).toBeVisible();
-	await expect(menu(page).getByText('작업 공간 목록을 읽지 못했습니다.', { exact: true })).toHaveCount(0);
+	await expect(menu(page).getByText('작업 공간 목록을 불러오지 못했습니다.', { exact: true })).toHaveCount(0);
 });
 
 test('워크트리가 없는 허브의 작업 공간 메뉴에는 라이브와 다른 워크트리가 없다는 줄, 실험을 만들고 되살리는 줄만 있다', async ({ page }) => {

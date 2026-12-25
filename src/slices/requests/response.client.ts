@@ -101,10 +101,13 @@ export function failure(message: string, status = 0, unknown = false, issues: Re
 	return { ok: false as const, message, status, unknown, issues };
 }
 
+/** 서버가 까닭을 주지 않은 답에 붙이는 글. 덧붙여 보일 것이 없다. */
+export const unexplained = '요청을 처리하지 못했습니다.';
+
 export async function problem(response: Response, writing: boolean) {
 	const parsed = v.safeParse(error, await body(response).catch(() => null));
 	const unknown = writing && response.status >= 500;
-	const fallback = unknown ? '저장 결과를 확인할 수 없습니다. 요청 목록을 확인해 주세요.' : '요청을 처리하지 못했습니다.';
+	const fallback = unknown ? '저장 결과를 확인할 수 없습니다. 요청 목록을 확인해 주세요.' : unexplained;
 	return parsed.success
 		? failure(parsed.output.message, response.status, unknown, parsed.output.issues)
 		: failure(fallback, response.status, unknown);

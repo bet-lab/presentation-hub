@@ -2,6 +2,7 @@
 	import { onMount, tick, untrack } from 'svelte';
 	import { SvelteURLSearchParams } from 'svelte/reactivity';
 	import { Button } from '$hub-ui/ui/button/index.ts';
+	import LoadFailure from '$hub-ui/parts/LoadFailure.svelte';
 	import NativeSelect from '$hub-ui/parts/NativeSelect.svelte';
 	import ToggleButton from '$hub-ui/parts/ToggleButton.svelte';
 	import Grid from '@lucide/svelte/icons/grid-2x2';
@@ -70,6 +71,7 @@
 	const url = (theme: ThemeMeta, path: string) => base + '/' + path + '?' + new SvelteURLSearchParams({
 		theme: theme.id, generation: info?.generation ?? '', comparison: info?.input ?? ''
 	});
+	const unread = $derived([session.problem, failure, sourceError && '출처를 불러오지 못했습니다.', deckError && '덱 목록을 불러오지 못했습니다.'].filter(Boolean).join(' '));
 	const errors = $derived(problems(generation?.themeErrors, catalog?.issues));
 	const errorFor = (id: string) => errors.filter((error) => error.theme === id).map((error) => error.message).join(' ');
 
@@ -166,10 +168,16 @@
 			failure = value.failure;
 		}).catch(() => {
 			if (!abort.signal.aborted) failure = info
-				? '정지 자리를 다시 읽지 못했습니다. 마지막으로 확인한 덱을 표시합니다.' : '정지 자리를 읽지 못했습니다.';
+				? '정지 자리를 다시 불러오지 못했습니다. 마지막으로 확인한 덱을 표시합니다.' : '정지 자리를 불러오지 못했습니다.';
 		}).finally(() => { if (!abort.signal.aborted) checkPending = false; });
 		return () => abort.abort();
 	});
+
+	function reread() {
+		revision++;
+		reload++;
+		void session.refresh();
+	}
 
 	function update(patch: Record<string, string | null>) {
 		const next = new SvelteURLSearchParams(query);
@@ -337,11 +345,7 @@
 			{/if}
 		</div>
 	</div>
-	{#if session.problem || sourceError || deckError || failure}
-		<p role="alert">{session.problem} {failure} {sourceError ? '출처를 읽지 못했습니다.' : ''} {deckError ? '덱 목록을 읽지 못했습니다.' : ''}
-			<Button variant="outline" onclick={() => { revision++; reload++; void session.refresh(); }}>다시 읽기</Button>
-		</p>
-	{/if}
+	{#if unread}<LoadFailure inline={!!catalog} message={unread} retry={reread} />{/if}
 	{#each errors.filter((entry) => !(large ? entry.theme === selectedId : rows.some((t) => t.id === entry.theme))) as error, i (i)}
 		<p data-theme-error={error.theme}>{error.theme} {error.message}</p>
 	{/each}

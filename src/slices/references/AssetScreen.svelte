@@ -3,6 +3,7 @@
 	import { SvelteURLSearchParams } from 'svelte/reactivity';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import { Input } from '$hub-ui/ui/input/index.ts';
+	import LoadFailure from '$hub-ui/parts/LoadFailure.svelte';
 	import ToggleButton from '$hub-ui/parts/ToggleButton.svelte';
 	import { assetCatalog, kinds, type AssetCatalog } from './asset-screen.client.ts';
 	import { panelEscape } from './keyboard.client.ts';
@@ -109,7 +110,7 @@
 <svelte:window onkeydown={escape} onoffline={offline} ononline={connect} />
 
 <div class="min-w-0 space-y-4 p-4 wrap-anywhere break-keep md:p-6" data-library>
-	{#if failure}<p role="alert">{failure} <Button variant="outline" onclick={reload}>다시 읽기</Button></p>{/if}
+	{#if failure}<LoadFailure inline={!!catalog} message={failure} retry={reload} />{/if}
 	{#if disconnected}<p role="status">연결이 끊겼습니다. 다시 연결되면 목록을 갱신합니다. <Button variant="outline" onclick={connect}>다시 연결</Button></p>{/if}
 	{#if message}<p role="status">{message}</p>{/if}
 	{#if !catalog}

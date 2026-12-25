@@ -28,6 +28,6 @@ it('다른 작업 공간, 덱 사본, 판독 오류, 항목 전체와 다른 조
 		{ ...valid, deck: 'demo' }, { ...valid, workspace: 'live' }, { ...valid, request: null },
 		{ ...valid, issues: [{ file: valid.file, path: '/target', rule: 'missing', message: '없음' }] }
 	];
-	expect(referenceRequests({ workspace: null, requests, writable: false, held: false, error: null, loading: false, disconnected: false },
+	expect(referenceRequests({ workspace: null, requests, writable: false, held: false, error: null, detail: null, loading: false, disconnected: false },
 		'item:deck-paper/page-1')).toEqual([valid.request]);
 });

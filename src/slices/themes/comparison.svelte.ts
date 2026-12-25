@@ -71,7 +71,7 @@ function themeEditor(file: FileEditor) {
 		get draft() { return intent?.draft ?? null; }, get saved() { return !intent && file.saved; },
 		get editable() { return file.editable && !checking; }, get saving() { return file.saving; },
 		get partial() { return partial; }, get split() { return !!plan?.split; },
-		get failure() { return mismatch ? '저장 뒤 다시 읽은 값이 달라졌습니다.' : file.failure; },
+		get failure() { return mismatch ? '저장한 뒤 확인한 값이 다릅니다.' : file.failure; },
 		get readError() { return file.readError; },
 		change, discard, submit,
 		async refresh() {
@@ -137,7 +137,7 @@ export function comparisonSession(api: string, openEditor: OpenEditor) {
 			}
 			return revision;
 		} catch {
-			if (!signal.aborted && request === turn) problem = '테마 목록을 읽지 못했습니다.';
+			if (!signal.aborted && request === turn) problem = '테마 목록을 불러오지 못했습니다.';
 			return null;
 		}
 	}
@@ -176,5 +176,7 @@ export type PageProps<Book extends Directory> = {
 		theme: ThemeMeta; directory: Book | null; format: (target: unknown) => string | null;
 		source: { id: string | null; scenes: string[]; prefix: string; revision: number };
 		onopen: (value: boolean) => void;
+		/** 한 줄로 접어 둔다. 누르면 펴진다 */
+		folded: boolean;
 	}>;
 };

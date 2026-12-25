@@ -353,7 +353,7 @@ test('서버가 복구 기록 때문에 503을 보내면 항목별 초안을 그
 	await writeFile(journal, '{', { flag: 'wx' });
 	// 끊겼던 알림이 이어지면 목록도 다시 읽는다. 항목보다 먼저 503을 받게 해 저장이 잠긴 때를 늘 만든다.
 	offline = false;
-	const banner = page.getByRole('alert').filter({ has: button(page, '다시 읽기') }).filter({ hasText: '현재 상태를 확인할 수 없습니다.' });
+	const banner = page.getByRole('alert').filter({ has: button(page, '다시 불러오기') }).filter({ hasText: '현재 상태를 확인할 수 없습니다.' });
 	await expect(banner).toHaveCount(1, { timeout: WAIT });
 	const url = resource(page, deck);
 	const failed = page.waitForResponse(url);

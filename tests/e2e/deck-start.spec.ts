@@ -46,8 +46,8 @@ test('첫 덱 문서를 닫은 뒤 실제 세대를 한 번 받고, 열어 둔 �
 		await table.route('**/decks/__data.json*', (route) => route.fulfill({ status: 500, body: 'unavailable' }), { times: 1 });
 		const address = hub.url + '/decks?view=table&q=demo';
 		await table.goto(address);
-		await expect(table.getByText('덱 목록을 준비하지 못했습니다.')).toBeVisible();
-		await table.getByRole('button', { name: '다시 하기' }).click();
+		await expect(table.getByText('덱 목록을 불러오지 못했습니다.')).toBeVisible();
+		await table.getByRole('button', { name: '다시 불러오기' }).click();
 		await expect(table.getByTestId('deck-skeleton')).toHaveAttribute('data-form', 'table');
 		await expect(filter(table)).toHaveValue('demo');
 

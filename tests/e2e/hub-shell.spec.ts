@@ -530,7 +530,7 @@ test('실패 토스트는 오른쪽 아래에 남고 다시 하기를 준다', a
 		await expect(palette(page)).toBeVisible();
 		const toast = page.locator('[data-sonner-toast]');
 		await expect(toast).toHaveCount(1);
-		await expect(toast).toContainText('덱 목록을 읽지 못했습니다.');
+		await expect(toast).toContainText('덱 목록을 불러오지 못했습니다.');
 		expect(asked).toBe(1);
 		await page.keyboard.press('Escape');
 		await expect(palette(page)).toHaveCount(0);
@@ -546,9 +546,9 @@ test('실패 토스트는 오른쪽 아래에 남고 다시 하기를 준다', a
 		expect(box.x).toBeGreaterThan(WIDE.width / 2);
 		expect(box.y + box.height).toBeGreaterThan(WIDE.height - 64);
 
-		// 다시 하기는 팔레트를 다시 열어 덱 목록을 다시 받는다. 받으면 덱이 팔레트에 보이고 실패 알림은 걷힌다
+		// 다시 불러오기는 팔레트를 다시 열어 덱 목록을 다시 받는다. 받으면 덱이 팔레트에 보이고 실패 알림은 걷힌다
 		failing = false;
-		await toast.getByRole('button', { name: '다시 하기' }).click();
+		await toast.getByRole('button', { name: '다시 불러오기' }).click();
 		await expect(palette(page)).toBeVisible();
 		await expect(palette(page).getByRole('option', { name: /작은 규칙이 만드는 무늬/ })).toBeVisible();
 		expect(asked).toBe(2);
@@ -556,7 +556,7 @@ test('실패 토스트는 오른쪽 아래에 남고 다시 하기를 준다', a
 		await page.keyboard.press('Escape');
 		await expect(palette(page)).toHaveCount(0);
 
-		// 다시 하기를 누르지 않고 나중에 연 팔레트가 덱 목록을 받아도 실패 알림은 걷힌다
+		// 다시 불러오기를 누르지 않고 나중에 연 팔레트가 덱 목록을 받아도 실패 알림은 걷힌다
 		failing = true;
 		await page.keyboard.press('ControlOrMeta+k');
 		await expect(toast).toHaveCount(1);
