@@ -1,3 +1,4 @@
+import { existsSync, readdirSync } from 'node:fs';
 import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
@@ -6,6 +7,8 @@ import { fileURLToPath } from 'node:url';
 // 세대 빌드 시험이 함께 쓰는 도움 함수. 시험이 만드는 것은 모두 리포 밖 임시 폴더에 둔다.
 
 export const HUB = await realpath(fileURLToPath(new URL('../..', import.meta.url)));
+/** 허브의 기본 장면 id. 장면을 더할 때 시험을 고치지 않게 src/scenes 의 폴더에서 읽는다 */
+export const HUB_SCENES: readonly string[] = readdirSync(join(HUB, 'src/scenes')).filter((name) => existsSync(join(HUB, 'src/scenes', name, 'scene.ts'))).sort();
 export const FIXTURE_CONTENT = fileURLToPath(new URL('../fixtures/content/', import.meta.url));
 /** 빌더 프로세스. 관문 명령에서 pnpm build 가 통합 시험보다 앞이다 */
 export const BUILDER = join(HUB, 'build/builder.js');

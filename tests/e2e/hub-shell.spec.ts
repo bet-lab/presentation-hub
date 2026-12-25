@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { BASELINE_PLATFORM, BASELINE_SHOTS } from '../helpers/baseline.ts';
+import { HUB_SCENES } from '../helpers/build.ts';
 import { assetGrid, editorPictures, firstEditorScene } from '../helpers/hub-editing.ts';
 import { hydrated, hydratedNarrow } from '../helpers/hub-screen.ts';
 import { button, DECK, detail, loaded, tabKey, tabTo, tile, TITLE } from '../helpers/library-e2e.ts';
@@ -87,7 +88,7 @@ for (const screen of ['decks', 'scenes', 'library', 'themes', 'decks/demo/edit',
 						await expect.poll(() => visiblePictures(page)).not.toContain('drawing');
 					} else if (screen === 'scenes') {
 						// 목록의 그림과 고른 장면의 무대가 모두 그려진 뒤에 찍는다
-						await expect(page.getByTestId('scene-item').locator('[data-picture="drawn"] img')).toHaveCount(13, { timeout: 45_000 });
+						await expect(page.getByTestId('scene-item').locator('[data-picture="drawn"] img')).toHaveCount(HUB_SCENES.length + 1, { timeout: 45_000 });
 						await expect(page.locator('iframe')).toHaveCount(1);
 						await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'big-number');
 					} else if (screen === 'themes') {

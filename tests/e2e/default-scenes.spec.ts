@@ -3,22 +3,18 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test, type Frame, type Page } from '@playwright/test';
 import sharp from 'sharp';
-import { copyExampleContent, HUB } from '../helpers/build.ts';
+import { copyExampleContent, HUB, HUB_SCENES } from '../helpers/build.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
 import { boardClipsOf, overflowsOf } from '../helpers/overflow.ts';
 
-// 허브의 기본 장면 열둘과 예제 덱. 장면을 두 캔버스에서 그리는 시험은 예제 내용의 사본에 덱 둘을 써 넣고 그 사본으로 허브를
+// 허브의 기본 장면과 예제 덱. 장면을 두 캔버스에서 그리는 시험은 예제 내용의 사본에 덱 둘을 써 넣고 그 사본으로 허브를
 // 띄운다. 자유 배치는 기본 멈춤점 셋을, 나머지는 0.5·1 을 쓴다. 같은 사본에 매체를 읽지 못하는 덱 셋과,
 // 차트 값만 바꾼 테마로 차트를 그리는 덱 하나도 둔다.
 // 예제 덱의 시험은 공유 서버(예제 내용)의 demo 덱을 연다. 도착 신호는 허브 문서의 embed-stop 에 적힌 플레이어의 답(stop)이다.
 
-const SCENES = [
-	'big-number', 'chart', 'comparison', 'free-layout', 'full-image', 'key-question', 'pan-board', 'placeholder', 'section', 'timeline', 'title',
-	'two-column'
-] as const;
 const CANVASES = [720, 800] as const;
 const beatsOf = (scene: string) => scene === 'free-layout' ? [0.17, 0.83, 1] : [0.5, 1];
-const stops = SCENES.flatMap((scene) => [0, ...beatsOf(scene)].map((progress) => ({ scene, progress })));
+const stops = HUB_SCENES.flatMap((scene) => [0, ...beatsOf(scene)].map((progress) => ({ scene, progress })));
 
 const stage = (page: Page) => page.locator('[data-slot="covered-frame-document"]');
 const cover = (page: Page) => page.locator('[data-slot="covered-frame-cover"]');
@@ -34,10 +30,22 @@ const versionOf = async (scene: string): Promise<number> => {
 	return Number(version);
 };
 
+/** 장면 하나를 props 만 바꿔 이어 놓은 덱을 캔버스마다 써 넣는다. 덱의 이름은 `<name>-<높이>`다. 멈춤점이 없어 구간의 차례가 정지 자리다 */
+async function writePropsDecks(root: string, name: string, scene: string, list: readonly object[]): Promise<void> {
+	const sceneVersion = await versionOf(scene);
+	const segments = list.map((props, i) => ({ id: `${scene}-${i}`, scene, sceneVersion, seed: i + 1, props, beats: [] }));
+	for (const height of CANVASES) {
+		const id = `${name}-${height}`;
+		const deck = { v: 1, id, title: id, canvas: { w: 1280, h: height }, theme: 'default', segments };
+		await mkdir(join(root, 'decks', id), { recursive: true });
+		await writeFile(join(root, 'decks', id, 'deck.json'), `${JSON.stringify(deck, null, 2)}\n`);
+	}
+}
+
 async function writeScenesDeck(root: string, height: number): Promise<string> {
 	const id = `scenes-${height}`;
 	const segments = await Promise.all(
-		SCENES.map(async (scene, i) => ({
+		HUB_SCENES.map(async (scene, i) => ({
 			id: scene,
 			scene,
 			sceneVersion: await versionOf(scene),
@@ -82,7 +90,7 @@ const COLUMN_PICTURES = [
 /** 단색 그림을 매체 저장소에 넣고, 저마다 두 단 장면에 둔 덱과 큰 그림 장면에 자르지 않고 둔 덱을 캔버스마다 써 넣는다 */
 async function writeColumnDecks(root: string): Promise<void> {
 	const refs = new Map<string, string>();
-	const segments = await Promise.all(COLUMN_PICTURES.map(async ({ id, width, height }, i) => {
+	const columns = await Promise.all(COLUMN_PICTURES.map(async ({ id, width, height }) => {
 		const bytes = await sharp({ create: { width, height, channels: 3, background: '#0072b2' } }).png().toBuffer();
 		const sha = createHash('sha256').update(bytes).digest('hex');
 		for (const [folder, name, data] of [
@@ -94,9 +102,9 @@ async function writeColumnDecks(root: string): Promise<void> {
 			await writeFile(join(dir, name), data);
 		}
 		refs.set(id, `media:${sha}`);
-		const props = { title: '그림의 비율', points: ['요점'], image: `media:${sha}`, caption: '그림 아래의 설명' };
-		return { id, scene: 'two-column', sceneVersion: 1, seed: i + 1, props, beats: [] };
+		return { title: '그림의 비율', points: ['요점'], image: `media:${sha}`, caption: '그림 아래의 설명' };
 	}));
+	await writePropsDecks(root, 'columns', 'two-column', columns);
 	const caption = '그림 아래의 설명';
 	const whole = [
 		...COLUMN_PICTURES.map(({ id }) => ({ id, sceneVersion: 2, props: { image: refs.get(id), caption, fit: '전체 보이기' } })),
@@ -104,12 +112,10 @@ async function writeColumnDecks(root: string): Promise<void> {
 		{ id: 'first-version', sceneVersion: 1, props: { image: refs.get('square'), caption } }
 	].map((segment) => ({ ...segment, scene: 'full-image', seed: 1, beats: [] }));
 	for (const height of CANVASES) {
-		for (const [name, list] of [['columns', segments], ['whole', whole]] as const) {
-			const id = `${name}-${height}`;
-			const deck = { v: 1, id, title: id, canvas: { w: 1280, h: height }, theme: 'default', segments: list };
-			await mkdir(join(root, 'decks', id), { recursive: true });
-			await writeFile(join(root, 'decks', id, 'deck.json'), `${JSON.stringify(deck, null, 2)}\n`);
-		}
+		const id = `whole-${height}`;
+		const deck = { v: 1, id, title: id, canvas: { w: 1280, h: height }, theme: 'default', segments: whole };
+		await mkdir(join(root, 'decks', id), { recursive: true });
+		await writeFile(join(root, 'decks', id, 'deck.json'), `${JSON.stringify(deck, null, 2)}\n`);
 	}
 }
 
@@ -300,18 +306,20 @@ async function press(page: Page, key: 'ArrowRight' | 'ArrowLeft' | 'Home' | 'End
 
 test.describe('기본 장면', () => {
 	let hub: Hub;
+	let root: string;
 	let cleanup: () => Promise<void>;
 	const decks = new Map<number, string>();
 
 	test.beforeAll(async () => {
 		const content = await copyExampleContent();
 		cleanup = content.cleanup;
-		for (const height of CANVASES) decks.set(height, await writeScenesDeck(content.root, height));
-		for (const unread of UNREAD) await writeUnreadDeck(content.root, unread);
-		await writeChartTheme(content.root);
-		await writeColumnDecks(content.root);
-		await writeTitlesDecks(content.root);
-		hub = await startHub({ content: content.root, env: { HUB_TEST_PAGES: '1' } });
+		root = content.root;
+		for (const height of CANVASES) decks.set(height, await writeScenesDeck(root, height));
+		for (const unread of UNREAD) await writeUnreadDeck(root, unread);
+		await writeChartTheme(root);
+		await writeColumnDecks(root);
+		await writeTitlesDecks(root);
+		hub = await startHub({ content: root, env: { HUB_TEST_PAGES: '1' } });
 	});
 
 	test.afterAll(async () => {
@@ -319,11 +327,11 @@ test.describe('기본 장면', () => {
 		await cleanup?.();
 	});
 
-	test('기본 장면 열둘이 두 캔버스에서 도착 화면과 멈춤점을 넘침 없이 그린다', async ({ page }) => {
-		// 장면 목록(/scenes/)은 열두 장면을 preview.json 으로 그린다
+	test('기본 장면이 두 캔버스에서 도착 화면과 멈춤점을 넘침 없이 그린다', async ({ page }) => {
+		// 장면 목록(/scenes/)은 기본 장면을 preview.json 으로 그린다
 		await page.goto(`${hub.url}/scenes/`);
 		await expect(page.getByTestId('build-error')).toHaveCount(0);
-		for (const scene of SCENES) {
+		for (const scene of HUB_SCENES) {
 			const item = page.getByRole('button', { name: scene })
 				.and(page.locator(`[data-testid="scene-item"][data-scene-id="${scene}"]`));
 			await expect(item.locator('[data-scene-key]')).toHaveText(scene);
@@ -432,7 +440,7 @@ test.describe('기본 장면', () => {
 
 	test('새 낱장 넷이 두 캔버스에서 테마의 배치 값 자리에 놓인다', async ({ page }) => {
 		/** 장면의 끝 정지 자리(진행도 1) */
-		const lastStopOf = (scene: (typeof SCENES)[number]): number => stops.findLastIndex((stop) => stop.scene === scene);
+		const lastStopOf = (scene: string): number => stops.findLastIndex((stop) => stop.scene === scene);
 		for (const height of CANVASES) {
 			const deck = decks.get(height) ?? '';
 			const bottom = (layout: Record<string, number>): number => height - (layout['margin-bottom'] ?? 0);

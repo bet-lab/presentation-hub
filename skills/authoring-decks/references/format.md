@@ -51,7 +51,7 @@ A `beat` field stores an integer from 0 through this segment's `beats.length`. N
 
 In the scene list, choose a variant to compare it with its original using the original's preview and beats. Choose `변형만 열기` to inspect its own preview. To use the variant, set the segment's `scene` and `sceneVersion` and check its actual props, range and beats in the deck.
 
-The twelve built-ins use version 1 unless the table names another. Fields below are strings unless marked otherwise.
+The built-ins use version 1 unless the table names another. Fields below are strings unless marked otherwise.
 
 | Scene | Required props | Layout |
 | --- | --- | --- |

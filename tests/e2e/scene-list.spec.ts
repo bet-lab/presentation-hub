@@ -1,7 +1,7 @@
 import { cp, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test, type Frame, type Page, type Request, type Route } from '@playwright/test';
-import { copyExampleContent } from '../helpers/build.ts';
+import { copyExampleContent, HUB_SCENES } from '../helpers/build.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
 import { unlessNavigating } from '../helpers/navigating.ts';
 import { press } from '../helpers/pointer.ts';
@@ -15,28 +15,14 @@ const FIRST = 'big-number';
 const FIRST_VALUE = '256';
 const examplePng = join(import.meta.dirname, 'present.spec.ts-snapshots', 'stop-1-chrome-linux.png');
 
-test('/scenes/ 에 허브의 기본 장면 열둘과 sample-card 가 보이고, 고르면 플레이어가 그 장면을 그린다', async ({ page }) => {
+test('/scenes/ 에 허브의 기본 장면과 sample-card 가 보이고, 고르면 플레이어가 그 장면을 그린다', async ({ page }) => {
 	test.setTimeout(90_000);
 	const response = await page.goto('/scenes/');
 	expect(response?.status()).toBe(200);
 	const items = page.getByTestId('scene-item');
-	await expect(items.locator('[data-scene-key]')).toHaveText([
-		'big-number',
-		'chart',
-		'comparison',
-		'free-layout',
-		'full-image',
-		'key-question',
-		'pan-board',
-		'placeholder',
-		'sample-card',
-		'section',
-		'timeline',
-		'title',
-		'two-column'
-	]);
+	await expect(items.locator('[data-scene-key]')).toHaveText([...HUB_SCENES, 'sample-card'].sort());
 	await expect(page.getByTestId('build-error')).toHaveCount(0);
-	await expect(items.locator('[data-picture="drawn"] img')).toHaveCount(13, { timeout: 45_000 });
+	await expect(items.locator('[data-picture="drawn"] img')).toHaveCount(HUB_SCENES.length + 1, { timeout: 45_000 });
 	for (const item of await items.all()) {
 		const id = await item.getAttribute('data-scene-id');
 		const image = item.locator('img');
@@ -96,7 +82,7 @@ for (const fail of [false, true]) {
 		}
 		if (fail) await expect(page.getByTestId('scene-failure')).toContainText(FIRST);
 		else await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', FIRST);
-		await expect(items.locator('img')).toHaveCount(13);
+		await expect(items.locator('img')).toHaveCount(HUB_SCENES.length + 1);
 	});
 }
 
@@ -109,7 +95,7 @@ test('플레이어 문서를 받지 못해도 목록 그림은 15초 뒤에 청�
 	await page.clock.fastForward(6_000);
 	await expect(items.locator('img')).toHaveCount(0);
 	await page.clock.fastForward(9_000);
-	await expect(items.locator('img')).toHaveCount(13);
+	await expect(items.locator('img')).toHaveCount(HUB_SCENES.length + 1);
 	await expect(items.locator('img[src]').first()).toBeAttached();
 });
 
