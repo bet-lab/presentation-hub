@@ -219,6 +219,39 @@ test('이름 바꾸기는 한글을 조합하는 동안의 Enter 로 보내지 �
 	await expect(cardNames(page).first()).toHaveText('봄 학회 발표');
 });
 
+test('알림 연결이 끊겼다 다시 붙으면 덱 목록의 최종본 수를 한 번 다시 센다', async ({ page }) => {
+	let finals = [row(1, '처음')];
+	const reads: number[] = [];
+	const revision = () => 'finals-' + finals.length;
+	await page.route('**/finals.json', (route) => {
+		reads.push(finals.length);
+		return route.fulfill({ json: { writable: true, finals, unreadable: [] }, headers: { 'X-Hub-Event-Revision': revision() } });
+	});
+	let connections = 0;
+	const back = Promise.withResolvers<void>();
+	await page.route('**/events', async (route) => {
+		connections += 1;
+		const turn = connections;
+		// 첫 연결은 인사만 하고 끊긴다. 둘째는 시험이 풀어 줄 때 붙고, 그 뒤는 붙지 않는다
+		if (turn > 2) return;
+		if (turn === 2) await back.promise;
+		await route.fulfill({
+			contentType: 'text/event-stream', headers: { 'cache-control': 'no-store' },
+			body: `retry: 300\nid: greeting:${revision()}\nevent: subscribed\ndata: {}\n\n`
+		}).catch(() => {});
+	});
+	await page.goto('/decks');
+	const count = page.locator('[data-testid="deck-card"][data-deck-id="demo"]').getByTestId('deck-finals');
+	await expect(count).toHaveText('최종본 1개', WAIT);
+	await expect.poll(() => connections).toBe(2);
+	expect(reads).toEqual([1]);
+	finals = [row(3, '셋째'), row(2, '둘째'), row(1, '처음')];
+	back.resolve();
+	await expect(count).toHaveText('최종본 3개', { timeout: 10_000 });
+	await page.waitForTimeout(500);
+	expect(reads).toEqual([1, 3]);
+});
+
 test('쓸 수 없는 허브에서는 보관과 고치기가 잠기고 발표와 내려받기는 된다', async ({ page }) => {
 	await editable(page, '0');
 	await answer(page, FINALS, { writable: false });

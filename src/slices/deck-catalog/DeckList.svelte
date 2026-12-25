@@ -134,12 +134,24 @@
 	/** 덱마다 보관한 최종본의 수. 최종본은 라이브에만 있고, 읽지 못했으면 적지 않는다 */
 	let kept = $state.raw<readonly string[]>([]);
 	let counting: AbortController | undefined;
+	/** 마지막에 시작한 조회가 돌려줄 알림의 판 */
+	let counted: Promise<string | null> | undefined;
 	const finalsOf = (id: string): number => kept.filter((deck) => deck === id).length;
 	async function countFinals(): Promise<void> {
 		counting?.abort();
 		const { signal } = (counting = new AbortController());
-		const list = await loadFinals(resolve('/finals.json'), signal);
+		const pending = loadFinals(resolve('/finals.json'), signal);
+		counted = pending.then((list) => list?.revision ?? null);
+		const list = await pending;
 		if (!signal.aborted && list) kept = list.finals.map(({ deck }) => deck.id);
+	}
+
+	/** 구독할 때 오는 인사의 판이 마지막 조회의 판과 다르면 그 사이에 바뀐 것을 놓쳤을 수 있어 다시 센다. */
+	async function recount(greeting: string): Promise<void> {
+		const reading = counted;
+		const revision = await reading;
+		// 기다리는 사이에 시작한 조회는 구독보다 늦어 빠진 것이 없다. 화면을 떠났으면 읽지 않는다.
+		if (counted === reading && !counting?.signal.aborted && greeting !== 'greeting:' + revision) await countFinals();
 	}
 
 	const actions = $derived({ workspace, presentUrl, finalsOf, ...(access?.writable && { duplicate, remove, ...(live && { keep }) }) });
@@ -261,13 +273,16 @@
 		if (live) {
 			void countFinals();
 			events.addEventListener('finals', () => void countFinals(), { signal });
+			events.addEventListener('subscribed', ({ lastEventId }: MessageEvent<string>) => void recount(lastEventId), { signal });
 		}
 		events.addEventListener('error', () => { interrupted = true; }, { signal });
 		events.addEventListener('open', () => {
 			if (connected || interrupted) {
 				refreshAccess();
+				// 끊긴 동안의 최종본 알림은 오지 않는다. 다시 붙으면 한 번 센다.
+				if (live) void countFinals();
 				// 작업 공간의 인사는 끊긴 동안 놓친 덱 변경을 알려주지 않는다. 같은 세대여도 한 번 읽는다.
-				if (!live) {
+				else {
 					greeted = false;
 					void load(listUrl, list !== null);
 				}
