@@ -1,15 +1,18 @@
 <script lang="ts">
-	import type { Snippet } from 'svelte';
+	import { untrack, type Snippet } from 'svelte';
 	import { AlertTriangle, Check, LoaderCircle, PanelRight, PenLine, Redo2, Undo2 } from '@lucide/svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as Resizable from '$hub-ui/ui/resizable/index.ts';
 	import type { EditorSnapshot } from './editor-session.client.ts';
 
-	let { snapshot, offline, step, pinActive, pinExpanded, outline, stage, details }: {
+	let { snapshot, offline, step, pinActive, pinExpanded, past, setPast, outline, stage, details }: {
 		snapshot: EditorSnapshot;
 		offline: boolean;
 		pinActive: boolean;
 		pinExpanded: boolean;
+		/** 내용 자리에 이력을 열어 두었다 */
+		past: boolean;
+		setPast(open: boolean): void;
 		step(direction: 'undo' | 'redo'): void;
 		outline: Snippet;
 		stage: Snippet;
@@ -23,12 +26,26 @@
 	const save = $derived(snapshot.save);
 	/** 칸을 떠나지 않은 글이 있으면 앞의 저장이 끝났어도 저장됐다고 하지 않는다. */
 	const label = $derived(offline && save.pending > 0 ? '저장 못 함' : save.label === '저장됨' && snapshot.drafting ? '입력 중' : save.label);
-	const title = $derived(snapshot.view?.deck.title ?? '');
+	const title = $derived((snapshot.view?.peek?.now ?? snapshot.view?.deck)?.title ?? '');
 	const handle = 'z-10 after:w-2 hover:bg-ring focus-visible:bg-ring';
 
 	$effect(() => {
 		if (pinExpanded && !small && collapsed) pane?.expand();
 	});
+
+	// 요청을 고르거나 쓰기 시작하면 같은 자리를 내준다.
+	const pinned = $derived(pinExpanded || pinActive);
+	$effect(() => {
+		if (pinned) untrack(() => setPast(false));
+	});
+
+	function togglePast(event: MouseEvent & { currentTarget: HTMLElement }) {
+		const open = !past;
+		setPast(open);
+		if (open && !small && collapsed) pane?.expand();
+		// WebKit은 누른 단추에 초점을 두지 않는다. 열면 이력의 제목이 받는다.
+		if (!open) event.currentTarget.focus();
+	}
 
 	function toggle() {
 		if (pane?.isCollapsed()) pane.expand();
@@ -46,6 +63,8 @@
 		<Button size="icon" variant="ghost" aria-label="다시 실행" title="다시 실행" disabled={pinActive || !snapshot.canRedo} onclick={() => step('redo')}>
 			<Redo2 aria-hidden="true" />
 		</Button>
+		<Button variant={past ? 'secondary' : 'ghost'} class="relative px-2 after:absolute after:-inset-x-[3px] after:-inset-y-[9px] after:content-['']"
+			aria-pressed={past} data-history-open disabled={pinActive} onclick={togglePast}>이력</Button>
 		{#if !small}
 			<Button variant="ghost" size="icon" aria-label={collapsed ? '내용 펼치기' : '내용 접기'} aria-expanded={!collapsed}
 				aria-controls="editor-details" disabled={pinExpanded} title={collapsed ? '내용 펼치기' : '내용 접기'} onclick={toggle}>

@@ -37,8 +37,8 @@ function readJson(command, env = {}) {
 const SECONDS = {
 	'editor-save': 260, 'library-requests': 250, requests: 250, 'theme-judgment-conflict': 240, 'editor-list': 220,
 	'check-scenes': 200, 'request-pins': 200, 'editor-controls': 160, 'editor-inspector': 160, assets: 150, 'free-layout-editor': 140,
-	'theme-write': 130, 'editor-workspaces': 110, 'editor-adjust': 110, 'editor-element': 350, 'editor-ratio': 110, 'editor-send': 290, 'library-write': 100, 'request-roundtrip': 100, 'scene-watch': 90,
-	'experiment-cleanup': 80, 'working-copy': 80, 'inspector-media-focus': 70, workspaces: 70, 'hub-a11y': 70,
+	'editor-history': 185, 'theme-write': 130, 'editor-workspaces': 110, 'editor-adjust': 110, 'editor-element': 350, 'editor-ratio': 110, 'editor-send': 290, 'library-write': 100, 'request-roundtrip': 100, 'scene-watch': 90,
+	'experiment-cleanup': 80, 'working-copy': 80, 'inspector-media-focus': 70, workspaces: 70, 'hub-a11y': 100,
 	present: 60, presenter: 60, 'editor-media': 50, 'editor-transitions': 50, 'free-layout': 50, 'library-judgment-conflict': 50,
 	'request-objects': 50, themes: 50, 'baked-deck': 40, 'hub-shell': 40, 'library-recovery': 40, offline: 40, pdf: 40, 'live-bakes': 40,
 	'scene-recovery': 40, 'bake-equivalence': 30, decks: 30, 'editor-theme': 30, 'library-initial': 30, 'morph-pseudo': 30,

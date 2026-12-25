@@ -39,7 +39,10 @@ export type EditJson =
 	| { kind: 'spreadAdjust'; id: string; ids: string[]; items: { place: AdjustPlace; values: AdjustValues | null }[] }
 	| { kind: 'setCanvas'; canvas: DeckJson['canvas']; redraw: string[] }
 	| { kind: 'setFit'; keep: string[]; redraw: string[] }
-	| { kind: 'setDeck'; title?: string; theme?: string; pageFrame?: boolean | null; type?: DeckTypeJson | null };
+	| { kind: 'setDeck'; title?: string; theme?: string; pageFrame?: boolean | null; type?: DeckTypeJson | null }
+	/** deck은 이 덱의 지난 판이다. 역연산 restore와 달리 저장하는 새 편집이다 */
+	| { kind: 'restoreDeck'; deck: DeckJson }
+	| { kind: 'restoreSegment'; deck: DeckJson; id: string };
 
 export type InverseJson = { kind: 'restore'; deck: Readonly<Record<string, unknown>>; expected: string };
 type Failure = { ok: false; errors: DeckIssueJson[] };
@@ -66,6 +69,9 @@ export function applyEdit(deck: DeckJson, op: EditJson | InverseJson, scenes: Sc
 			...source.deck, id: clip.deckId, canvas: clip.canvas ?? source.deck.canvas, segments: clip.segments
 		}, { id: clip.deckId, scenes: metas });
 		return copied.ok ? revision(copied.deck) : copied;
+	}, (version) => {
+		const past = parseDeck(version, { id: deck.id, scenes: metas });
+		return past.ok ? revision(past.deck) : past;
 	}, (expected) => expected === formatDeck(source.deck));
 	if ('errors' in command) return command;
 	const result = decideEdit(revision(source.deck), command, metas);

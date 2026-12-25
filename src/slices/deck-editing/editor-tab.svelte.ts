@@ -16,6 +16,8 @@ type Controls = {
 	focus(id: string | null): void;
 	insert(): void;
 	addBeat(): void;
+	/** 보던 지난 판에서 지금 판으로 돌아간다 */
+	leave(): void;
 };
 
 /** 붙여 넣기 전의 매체 확인이 0.4초를 넘길 때만 진행을 알린다. */
@@ -89,6 +91,7 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 		onposition: (position) => read().onposition(position),
 		notify: (message) => { notice = message; },
 		lost: (label, text) => { lost = [...lost, { label, text }]; },
+		kept: () => hideResult('deck-restore'),
 		focus: controls.focus,
 		publish(state) {
 			if (disposed) return;
@@ -137,6 +140,7 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 			hideResult('deck-clip');
 			hideResult('deck-ratio');
 			hideResult('element-spread');
+			hideResult('deck-restore');
 			if (failure) clearFailure(failure);
 			if (dirty) read().ondirty?.(false);
 		};
@@ -147,8 +151,14 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 		if (!root) return;
 		return bindEditorKeys(
 			root, session, run, controls.locked, checking,
-			(result) => showClipped(session.actions, result), (ids, canvas) => showReshaped(session.actions, ids, canvas)
+			(result) => showClipped(session.actions, result), (ids, canvas) => showReshaped(session.actions, ids, canvas), controls.leave
 		);
+	});
+
+	// 지난 판을 보는 동안에는 다시 그릴 수 없다. 눌러도 아무 일 없는 단추를 남기지 않는다.
+	const peeking = $derived(!!snapshot?.view?.peek);
+	$effect(() => {
+		if (peeking) hideResult('deck-ratio');
 	});
 
 	$effect(() => {

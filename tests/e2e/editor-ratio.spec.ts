@@ -82,6 +82,17 @@ test('찾는 중에 취소하거나 덱을 고치면 비율을 바꾸지 않는�
 	await expect(radio(ratio(page), '16:9')).toBeFocused();
 	await controls.unchanged();
 
+	// 이력은 덱 설정의 자리를 쓴다. 찾기를 거두어, 보던 판에 비율을 적지 않는다
+	await next.click();
+	await expect(searching(page)).toBeVisible();
+	await button(page, '이력').click();
+	await expect(page.locator('[data-version]').first()).toBeVisible(wait);
+	await button(page, '이력 닫기').click();
+	await settings(page);
+	await expect(searching(page)).toHaveCount(0);
+	await expect(radio(ratio(page), '16:9')).toBeChecked();
+	await controls.unchanged();
+
 	await next.click();
 	await expect(searching(page)).toBeVisible();
 	await controls.save('setDeck', async () => {

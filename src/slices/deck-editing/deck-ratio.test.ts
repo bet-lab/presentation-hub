@@ -35,7 +35,7 @@ function open({ canvas = wide, segments = [row('a'), row('b'), row('c')], region
 		return true;
 	};
 	const view = (): EditorView => ({
-		deck: history.deck, segment: null, chosen: [], target: null, warnings: [], preview: null, writable: true, readOnly: false, savedTag: '"a"', revision: 1, library: 0,
+		deck: history.deck, segment: null, chosen: [], target: null, warnings: [], preview: null, writable: true, peek: null, readOnly: false, savedTag: '"a"', revision: 1, library: 0,
 		previews: {}, generation: { id: 'a'.repeat(16), player: '', scenes: {}, themes: {}, sceneMetas: scenes }
 	});
 	const commit = vi.fn((op: EditJson) => {

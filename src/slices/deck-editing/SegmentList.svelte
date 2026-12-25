@@ -53,7 +53,7 @@
 	const entries = $derived(segmentRows(view));
 	const pictureDeck = $derived(view.deck);
 	const shown = $derived(entries.rows.filter((row) => matchesSearch(filter, row.scene, row.title, row.id)));
-	const stamp = $derived(JSON.stringify([view.deck.id, view.workspace, view.savedTag, view.generation.id, entries.count, retry]));
+	const stamp = $derived(JSON.stringify([view.deck.id, view.workspace, view.peek?.commit ?? view.savedTag, view.generation.id, entries.count, retry]));
 
 	/** 고른 것이 목록에 모두 보여야 한다. 검색어를 적으면 하나로 줄이고, 놓은 구간이 검색에 가려지면 검색을 걷는다. */
 	$effect(() => {
@@ -116,8 +116,9 @@
 		void pictureDeck;
 		const snapshot = untrack(() => view);
 		const count = untrack(() => entries.count);
-		source = { state: snapshot.savedTag ? 'loading' : 'saving' };
-		if (!snapshot.savedTag || !count) return;
+		const saved = !!snapshot.savedTag || !!snapshot.peek;
+		source = { state: saved ? 'loading' : 'saving' };
+		if (!saved || !count) return;
 		const controller = new AbortController();
 		void readPictures(snapshot, count, controller.signal).then((result) => {
 			if (!controller.signal.aborted) source = result;
@@ -149,6 +150,19 @@
 			target?.scrollIntoView({ block: 'nearest' });
 		});
 	}
+
+	// 지난 판을 고르거나 지금 판으로 돌아오면 목록이 보던 구간을 따라간다. 좁은 화면에서는 무대가 밀려나므로 두고 본다.
+	const commit = $derived(view.peek?.commit);
+	let followed: string | undefined;
+	$effect(() => {
+		if (commit === followed) return;
+		followed = commit;
+		if (panel.closest('.small')) return;
+		void tick().then(() => {
+			const id = actions.current().segment?.id;
+			if (id) button(id)?.closest('[data-segment-index]')?.scrollIntoView({ block: 'nearest' });
+		});
+	});
 
 	// 같은 구간은 키로 유지한다. 바깥 변경으로 초점이 있던 단추가 사라졌을 때만 이웃을 찾는다.
 	$effect.pre(() => {

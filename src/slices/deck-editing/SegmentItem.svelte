@@ -25,6 +25,13 @@
 	const issues = $derived(view.warnings.filter(({ path }) => path.startsWith('/segments/' + row.index + '/')));
 	/** Shift를 누른 채 누르면 브라우저가 앞서 누른 자리부터 글을 고른다. 그러면 복사와 복제 키를 브라우저가 받는다. */
 	const keepSelection = (event: MouseEvent) => { if (event.shiftKey) event.preventDefault(); };
+	/** 보는 지난 판이 이 구간에 한 일 */
+	const mark = $derived.by(() => {
+		const did = view.peek?.difference;
+		if (!did) return '';
+		return [did.changed.includes(row.id) ? '고침' : '', did.added.includes(row.id) ? '더함' : '', did.moved.includes(row.id) ? '옮김' : '']
+			.filter(Boolean).join(' · ');
+	});
 	const points = $derived([row.segment.range?.[0] ?? 0, ...row.segment.beats.map(({ at }) => at)]);
 </script>
 
@@ -49,6 +56,7 @@
 				onmousedown={keepSelection} onkeydown={(event) => onkey(event, row)} {@attach view.writable ? drag.attach : undefined}>
 				<span class="text-2xs tabular-nums text-muted-foreground">{row.index + 1}</span>
 				<span class="min-w-0 flex-1 truncate font-medium">{row.title}</span>
+				{#if mark}<span class="shrink-0 text-2xs font-medium text-warning" data-version-mark>{mark}</span>{/if}
 			</button>
 			<!-- 방향키로 지금 구간을 바꾸므로 Tab은 지금 구간의 메뉴에만 멈춘다 -->
 			<button type="button" class="more absolute inset-y-0 right-1.5 my-auto grid size-7 place-items-center rounded-md text-muted-foreground hover:bg-background hover:text-foreground"
