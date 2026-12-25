@@ -257,7 +257,7 @@ test('연결이 끊긴 사이 저장한 것은 덮어쓰기 전에 이름으로 
 	}
 });
 
-test('바깥에서 덱의 내용이 그대로면 덮어쓰기 창은 내 편집을 저장한다고 적는다', async ({ site, page, context }) => {
+test('바깥에서 덱의 내용이 그대로면 덮어쓰기 창은 내 편집을 저장한다고 적고, 다른 덱이 저장돼도 그대로 쓸 수 있다', async ({ site, page, context }) => {
 	await titles(page, site);
 	const mine = { ...site.original, title: '나의 무늬' };
 	await context.setOffline(true);
@@ -268,9 +268,17 @@ test('바깥에서 덱의 내용이 그대로면 덮어쓰기 창은 내 편집�
 	await context.setOffline(false);
 	await expect(page.locator('[data-save-banner]')).toContainText('바깥에서 바뀜', wait);
 	await button(page, '덮어쓰기').click();
-	await expect(overwriting(page)).toContainText('바깥에서 덱의 내용은 바뀌지 않았습니다. 내 편집을 저장합니다.');
-	await expect(overwriting(page).getByRole('listitem')).toHaveCount(0);
-	await overwriting(page).getByRole('button', { name: '덮어쓰기' }).click();
+	const dialog = overwriting(page);
+	await expect(dialog).toContainText('바깥에서 덱의 내용은 바뀌지 않았습니다. 내 편집을 저장합니다.');
+	await expect(dialog.getByRole('listitem')).toHaveCount(0);
+	// 다른 덱이 저장되면 이 덱도 다시 읽는다. 판이 그대로라 새로 확인할 것이 없다.
+	const again = page.waitForResponse((r) => new URL(r.url()).pathname === api && r.request().method() === 'GET', wait);
+	const other = await page.request.post(site.url + '/api/decks/other', {
+		headers: { Origin: site.url, 'If-None-Match': '*' }, data: { deck: { ...site.original, id: 'other' } }
+	});
+	expect(other.status(), await other.text()).toBe(201);
+	await again;
+	await dialog.getByRole('button', { name: '덮어쓰기' }).click();
 	await saved(page);
 	expect(await readFile(join(site.root, 'decks/demo/deck.json'), 'utf8')).toBe(source(mine));
 });

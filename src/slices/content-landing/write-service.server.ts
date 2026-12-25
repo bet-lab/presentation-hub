@@ -30,7 +30,7 @@ import type { WriteReport } from './write.wire.ts';
 import { createRecoverySchedule, type RecoveryResult, type RecoverySchedulePorts } from './recovery-schedule.server.ts';
 import { allLeftovers, leftoverRecords, lockMessage, pendingRecord, standingLock } from './write-blocks.server.ts';
 import { blocked, createReviewReader, diagnose, notice, reviewTag } from './write-review.server.ts';
-import { conditionalJson, fileTag, invalid, refused, responseHeaders, stale } from './write-request.server.ts';
+import { conditionalJson, fileTag, invalid, refused, responseHeaders, stale, uncertain } from './write-request.server.ts';
 import { reviewAction, singleStringField } from './write-request.wire.ts';
 import { testFile, testPath, TEST_FILE_LIMIT } from './test-resource.server.ts';
 
@@ -55,8 +55,6 @@ type Options = { testResources: boolean; localOrigin?: string; building?: boolea
 /** 정상과 읽기 전용은 기존대로 시작한다. 복구가 끝나지 않았을 때만 최초 게시를 막는다. */
 export type WriteStartup = { startBlocked?: true };
 
-/** ref 이동 뒤 장애도 여기로 온다. 재시도가 안전하다고 단정하지 않는다. */
-const uncertain = () => refused(503, '저장 결과를 확인할 수 없습니다. 현재 상태를 다시 확인해 주세요.');
 const paused = () => refused(409, '외부 변경이나 중단 기록을 먼저 확인해 주세요.');
 
 /** 검증 거절과 판 경합을 구분한다. 성공 후 파일과 검토 상태는 새 GET으로 읽는다. */
@@ -229,6 +227,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 				firstBuild = undefined;
 			}
 			if (signal?.aborted) return disabled(disabledMessage);
+			let before: string[] | undefined;
 			try {
 				// 설치는 처음 한 번으로 끝낸다. 실험 저장과 미완 반영 재개에도 시작 때 고정한 자격이 필요하다.
 				await recheckWriter(site);
@@ -238,13 +237,15 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 					if (left) return unknown(left);
 					await recheckWriter(site);
 				}
+				before = allLeftovers(writer);
 				return await apply(tx, writer);
 			} catch (cause) {
 				const reason = writerRefusal(cause);
 				if (!reason) throw cause;
 				const message = explainReadOnly(reason);
-				// 미완료 기록이나 게시 대기가 남으면 단순 거절로 답하지 않는다.
-				return landing.interrupted() || await pendingRecord(roots.contentRoot) ? unknown() : disabled(message);
+				// 미완료 기록이나 게시 대기가 남으면 단순 거절로 답하지 않는다. 실험의 기록은 이번에 새로 생긴 것만 센다.
+				const left = before && allLeftovers(writer).some((record) => !before?.includes(record));
+				return left || landing.interrupted() || await pendingRecord(roots.contentRoot) ? unknown() : disabled(message);
 			}
 		}).catch(() => unknown()).finally(() => retries.check());
 	}

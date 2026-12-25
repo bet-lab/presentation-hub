@@ -37,7 +37,7 @@ function start() {
 	});
 	let view: EditorView = {
 		deck: { id: 'small', v: 1, title: '작은 규칙', canvas: { w: 1280, h: 720 }, theme: 'default', segments: [segment] },
-		segment, chosen: [segment.id], target: { segment: segment.id, beat: 0 }, generation, writable: true, revision: 1,
+		segment, chosen: [segment.id], target: { segment: segment.id, beat: 0 }, generation, writable: true, readOnly: false, revision: 1,
 		previews: {}, warnings: [], library: 0, savedTag: null,
 		preview: { pending: false, error: null, result: { type: 'preview-drawn', ...stamp, layout,
 			at: 0, time: 0, progress: 0, warnings: [], transition: null } }

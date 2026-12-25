@@ -1,7 +1,8 @@
 // 대화창, 글 입력, 사이드바와 키보드 끌기가 먼저 소비한 키는 편집기로 되돌리지 않는다.
-import { clipChosen, pastedEdit, unknownMedia, type Clipped } from './editor-clipboard.client.ts';
+import { clipChosen, otherRatio, pastedEdit, unknownMedia, type Clipped } from './editor-clipboard.client.ts';
 import type { EditorCommand, EditorView } from './editor.client.ts';
 import type { EditorSession } from './editor-session.client.ts';
+import type { DeckJson } from './format.wire.ts';
 import { duplicateSelection, layered, lifted, placeSegments, removeSelection, untouched, writing } from './segment-list.client.ts';
 
 // 주소에 선택이 남는다. 이 탭에서 문서를 새로 읽을 때만 같은 조작부로 초점을 되돌린다.
@@ -34,16 +35,23 @@ function keepFocus(root: HTMLElement, signal: AbortSignal) {
 const rowAt = (at: Element | null) =>
 	at?.closest('[data-segment-index]')?.querySelector<HTMLElement>('[data-segment-id]')?.dataset.segmentId;
 
-/** checking은 매체를 확인하는 동안을 알리고, 돌려준 함수가 그 끝을 알린다. clipped는 클립보드에 담은 것을 알린다. */
+/** checking은 매체를 확인하는 동안을 알리고, 돌려준 함수가 그 끝을 알린다. clipped는 클립보드에 담은 것을 알린다.
+ * reshaped는 비율이 다른 덱에서 와 모양 그대로 놓은 구간과 그 비율을 알린다. */
 export function bindEditorKeys(
 	root: HTMLElement, session: EditorSession, run: (name: EditorCommand) => void, locked = () => false,
-	checking: () => () => void = () => () => undefined, clipped: (result: Clipped) => void = () => undefined
+	checking: () => () => void = () => () => undefined, clipped: (result: Clipped) => void = () => undefined,
+	reshaped: (ids: string[], canvas: DeckJson['canvas']) => void = () => undefined
 ) {
 	const { actions } = session;
 	const events = new AbortController();
 	const { signal } = events;
 	let composing = false;
 	keepFocus(root, signal);
+
+	function pasted(deck: DeckJson, op: Exclude<ReturnType<typeof pastedEdit>, string | null>) {
+		const ids = otherRatio(deck, op);
+		if (op.clip.canvas && ids.length) reshaped(ids, op.clip.canvas);
+	}
 
 	/** 글을 조합하는 중이거나 편집이 잠긴 때다. */
 	const held = () => locked() || composing;
@@ -63,7 +71,7 @@ export function bindEditorKeys(
 	}
 
 	/**
-	 * 시간축이나 자유 배치 도구에 초점이 있거나 상자를 고른 채다. 이때의 ⌘X와 ⌘D는 구간을 보고 누른 것이 아니므로 받아서 버린다.
+	 * 시간축이나 자유 배치 도구에 초점이 있거나 무대에서 상자나 요소를 고른 채다. 이때의 ⌘X, ⌘D, ⌫는 구간을 보고 누른 것이 아니므로 받아서 버린다.
 	 * 초점이 목록의 줄에 있으면 구간의 일이다.
 	 */
 	function elsewhere() {
@@ -111,7 +119,7 @@ export function bindEditorKeys(
 		} else if (!event.shiftKey && !event.repeat && (event.key === 'Delete' || event.key === 'Backspace') &&
 			at instanceof Element && at.closest('[data-segment-id],[data-slot="covered-frame-cover"]')) {
 			event.preventDefault();
-			if (actions.current().writable && !lifted()) removeSelection({ view: focused(), actions });
+			if (actions.current().writable && !lifted() && !elsewhere()) removeSelection({ view: focused(), actions });
 		}
 	}, { signal });
 
@@ -173,6 +181,7 @@ export function bindEditorKeys(
 			if (!placeSegments(actions, op)) return;
 			arrived = actions.current();
 		}
+		pasted(view.deck, op);
 		const last = op.ids.at(-1) ?? '';
 		placed.set(after, last).set(end, last);
 	}
@@ -213,7 +222,7 @@ export function bindEditorKeys(
 		}
 		const hashes = unknownMedia(text, op.clip.segments, view, session.chosen);
 		if (hashes.length || waiting) later(text, hashes, view);
-		else placeSegments(actions, op);
+		else if (placeSegments(actions, op)) pasted(view.deck, op);
 	}, { signal });
 	return () => events.abort();
 }

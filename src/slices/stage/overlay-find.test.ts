@@ -65,16 +65,41 @@ describe('칸의 자리로 찾기', () => {
 		expect(found(html, { steps }, { at: '/steps/0', text: '둘째 주' })).toEqual([['c', 'd']]);
 	});
 
-	it('내용의 여러 자리에 같은 글이 있으면 모두 한 목록에 있고 요소의 수가 같을 때만 차례로 짝짓는다', () => {
-		const two = '<li id="a">같음</li><li id="b">다름</li><li id="c">같음</li>';
+	it('같은 글이 가리킨 자리 밖의 칸에도 있으면 어느 칸의 요소인지 몰라 걸지 않는다', () => {
+		const html = '<li id="a">같음</li><li id="b">다름</li><li id="c">같음</li>';
 		const points = ['같음', '다름', '같음'];
-		expect(found(two, { points }, { at: '/points/2', text: '같음' }, { at: '/points/0', text: '같음' })).toEqual([['c'], ['a']]);
-		// 하나만 보이면 어느 항목인지 모른다
-		expect(found('<li id="a">같음</li>', { points }, { at: '/points/2', text: '같음' })).toEqual([[]]);
-		// 다른 칸에도 같은 글이 있으면 수가 같아도 걸지 않는다
+		expect(found(html, { points }, { at: '/points/2', text: '같음' }, { at: '/points/0', text: '같음' }, { at: '/points/1' })).toEqual([[], [], ['b']]);
+		// 목록 전체를 가리키면 모두 그 칸의 글이다
+		expect(found(html, { points }, { at: '/points' })).toEqual([['a', 'b', 'c']]);
 		expect(found('<h1 id="t">같음</h1><li id="a">같음</li>', { title: '같음', points: ['같음'] }, { at: '/title' }, { at: '/points/0' })).toEqual([[], []]);
-		// 한 항목 안의 두 칸이 같은 글이어도 같다
-		expect(found('<b id="a">같음</b><i id="b">같음</i>', { steps: [{ title: '같음', note: '같음' }] }, { at: '/steps/0/title' })).toEqual([[]]);
+		// 한 항목 안의 두 칸이 같은 글이면 그 항목만 가리킬 수 있다
+		const steps = [{ title: '같음', note: '같음' }];
+		expect(found('<b id="a">같음</b><i id="b">같음</i>', { steps }, { at: '/steps/0/title' }, { at: '/steps/0' })).toEqual([[], ['a', 'b']]);
+	});
+
+	it('놓인 꼴이 목록처럼 보여도 같은 글의 칸과 요소를 짝짓지 않는다', () => {
+		// 한 항목의 두 칸을 한 부모에 평평하게 놓은 목록. 이웃한 두 글이 서로 바뀔 수 있다
+		const rows = [{ from: '석탄', to: '가스' }, { from: '가스', to: '수소' }];
+		const flat = '<span id="0f">석탄</span><span id="0t">가스</span><span id="1f">가스</span><span id="1t">수소</span>';
+		expect(found(flat, { rows }, { at: '/rows/0/to' }, { at: '/rows/1/from' }, { at: '/rows/0/from' })).toEqual([[], [], ['0f']]);
+		// 둘째 항목이 아직 서지 않았는데 같은 글을 보이는 다른 칸이 있는 멈춤점
+		const points = ['가', '같음'];
+		const early = [{ at: '/points/1', text: '같음' }, { at: '/points' }, { at: '/note' }];
+		expect(found('<p id="0">가</p><p id="n">같음</p>', { points, note: '같음' }, ...early)).toEqual([[], ['0'], []]);
+		// 제목이 화면에 없고 항목 하나를 다른 꼴로 강조한 화면
+		const strong = '<ul><li id="0">가</li><li><strong id="1">같음</strong></li></ul>';
+		expect(found(strong, { title: '같음', points }, { at: '/title' }, { at: '/points/1' })).toEqual([[], []]);
+		// 역순으로 그린 목록
+		const reversed = '<p id="2">같음</p><p id="1">가</p><p id="0">같음</p>';
+		expect(found(reversed, { points: ['같음', '가', '같음'] }, { at: '/points/0' }, { at: '/points/2' })).toEqual([[], []]);
+	});
+
+	it('제목과 같은 글이 되풀이되는 큰 목록에서도 글마다 내용 전체를 다시 훑지 않는다', () => {
+		const points = Array.from({ length: 1000 }, (_, index) => (index % 2 ? '같음' : `항목 ${index}`));
+		const html = `<h1 id="t">같음</h1><ul>${points.map((point, index) => `<li id="p${index}">${point}</li>`).join('')}</ul>`;
+		// 다시 훑으면 십수 초가 걸려 시험의 시간 한도를 넘는다
+		const [title, list, first, same] = found(html, { title: '같음', points }, { at: '/title' }, { at: '/points' }, { at: '/points/0' }, { at: '/points/1' });
+		expect([title, list?.length, first, same]).toEqual([[], 500, ['p0'], []]);
 	});
 
 	it('글은 요소가 직접 가진 글을 먼저 견주고, 없으면 안의 글 전체가 같은 가장 안쪽 요소에 건다', () => {
@@ -118,17 +143,35 @@ describe('칸의 자리로 찾기', () => {
 		expect(found(sentence, { word: '중요한', line: '중요한 **모델**' }, { at: '/word' })).toEqual([[]]);
 	});
 
+	it('장면이 걷어 내고 그린 강조 표시는 빼고 견준다. 표시째 그린 글도 찾는다', () => {
+		const titles = ['**핵심** 값', '두 번째 제목'];
+		const first = { at: '/titles/0', text: '**핵심** 값' };
+		expect(found('<h1 id="a">핵심 값</h1>', { titles }, first, { at: '/titles' }, { at: '/titles/1' })).toEqual([['a'], ['a'], []]);
+		expect(found('<h1 id="a"><b id="b">핵심</b> <i>값</i></h1>', { titles }, first)).toEqual([['a']]);
+		expect(found('<h1 id="a">**핵심** 값</h1>', { titles }, first)).toEqual([['a']]);
+		expect(found('<h1 id="a">두 번째 제목</h1>', { titles }, first)).toEqual([[]]);
+		// 괄호와 수식의 기호, 두 줄에 걸친 강조, 낱말 사이에 넣은 보이지 않는 글자
+		const note = (text: string, html: string) => found(`<p id="a">${html}</p>`, { note: text }, { at: '/note' });
+		expect(note('[비슷한 크기]의 {건물}', '비슷한 크기의 건물')).toEqual([['a']]);
+		expect(note('목표 $y_{L+1:H}$', '목표 y<sub>L+1:H</sub>')).toEqual([['a']]);
+		expect(note('**첫 줄\n둘째** 줄', '첫 줄<br>둘째 줄')).toEqual([['a']]);
+		expect(note('per-target model', 'per\u2060-\u2060target model')).toEqual([['a']]);
+	});
+
+	it('표시를 걷은 글이 다른 칸의 글과 같으면 어느 칸인지 가리지 않는다', () => {
+		expect(found('<h1 id="a">핵심 값</h1>', { title: '**핵심** 값', note: '핵심 값' }, { at: '/title' }, { at: '/note' })).toEqual([[], []]);
+	});
+
+	it('값에 붙은 기호는 표시가 아니다', () => {
+		expect(found('<b id="a">5%</b><b id="b">12</b>', { rate: '~5%', price: '$12' }, { at: '/rate' }, { at: '/price' })).toEqual([[], []]);
+	});
+
 	it('번호나 단위를 곁에 둔 글은 조각이 아니다', () => {
 		const ranked = '<li id="r"><i id="n">2</i><span id="s">모델</span></li>';
 		expect(found(ranked, { rank: 2, name: '모델' }, { at: '/rank' }, { at: '/name' })).toEqual([['n'], ['s']]);
 		expect(found('<li id="r"><i>2</i>모델</li>', { name: '모델' }, { at: '/name' })).toEqual([['r']]);
 		// 숫자만 다른 글과 기호만 다른 글은 다른 글이다
 		expect(found('<p id="p">12<small id="s">%</small></p>', { value: '12', label: '12%' }, { at: '/value' }, { at: '/label' })).toEqual([[], ['p']]);
-	});
-
-	it('한 항목을 두 곳에 보여 수가 우연히 맞으면 짝짓지 않는다', () => {
-		const html = '<ol><li id="n">공통</li></ol><section><h2 id="t">공통</h2></section>';
-		expect(found(html, { points: ['공통', '다름', '공통'] }, { at: '/points/0' }, { at: '/points/2' })).toEqual([[], []]);
 	});
 
 	it('줄바꿈이 든 글은 한 요소에 담겨도, 한 줄씩 나뉘어도 찾는다', () => {
@@ -147,7 +190,9 @@ describe('칸의 자리로 찾기', () => {
 	});
 
 	it('수를 담은 칸은 그 수를 그대로 보이는 요소를 찾는다', () => {
-		expect(found('<b id="a">12</b><b id="b">30</b>', { values: [12, 30], x: 12 }, { at: '/values/1' }, { at: '/values/0' })).toEqual([['b'], []]);
+		expect(found('<b id="a">12</b><b id="b">30</b>', { values: [12, 30], x: 15 }, { at: '/values/1' }, { at: '/values/0' })).toEqual([['b'], ['a']]);
+		// 좌표에도 같은 수를 썼으면 화면의 수가 어느 칸의 것인지 모른다
+		expect(found('<b id="a">12</b><b id="b">30</b>', { values: [12, 30], x: 12 }, { at: '/values/0' }, { at: '/x' })).toEqual([[], []]);
 		// 글의 칸은 화면에 보이지 않는 수와 겹쳐도 찾는다
 		expect(found('<b id="a">12</b>', { label: '12', x: 12 }, { at: '/label' })).toEqual([['a']]);
 	});
@@ -199,9 +244,32 @@ describe('자식 차례로 찾기', () => {
 		expect(found('<p id="z">앞</p><b id="a">단위: mm</b>', { z: '앞' }, { at: '1', tag: 'p', of: 1, text: '단위: mm' })).toEqual([[]]);
 	});
 
+	it('적어 둔 자리에 그 글이 그대로 있으면, 같은 글을 통째로 가진 다른 요소가 있어도 그 자리다', () => {
+		const html = '<h1 id="ghost">제목</h1><h1 id="a"><i>제</i><i>목</i></h1>';
+		expect(found(html, {}, { at: '2', tag: 'h1', of: 2, text: '제목' }, { at: '1', tag: 'h1', of: 2, text: '제목' })).toEqual([['a'], ['ghost']]);
+	});
+
 	it('같은 글이 여럿이고 자리가 밀렸으면 걸지 않는다', () => {
 		const item = { at: '2', tag: 'p', of: 2, text: '눈금' };
 		expect(found('<p id="z">앞</p><p id="a">눈금</p><p id="b">눈금</p>', {}, item)).toEqual([[]]);
+	});
+
+	it('그 글이 내용의 여러 칸에 있으면, 지금 하나만 보여도 다른 자리의 요소를 따라가지 않는다', () => {
+		const html = '<p id="a">같음</p><p id="b">가</p>';
+		const moved = { at: '2', tag: 'p', of: 3, text: '같음' };
+		expect(found(html, { points: ['같음', '가', '같음'] }, moved)).toEqual([[]]);
+		expect(found(html, { points: ['가', '같음'] }, moved)).toEqual([['a']]);
+		// 표시를 걷고 그린 글도 그 글이다
+		expect(found(html, { points: ['**같음**', '가'], note: '같음' }, moved)).toEqual([[]]);
+		// 적힌 자리에 그대로 있으면 형제가 늘거나 줄어도 그 요소다
+		expect(found(html, { points: ['같음', '가', '같음'] }, { ...moved, at: '1' })).toEqual([['a']]);
+	});
+
+	it('형제의 수를 적지 않은 값은 적힌 자리를 믿지 않고, 화면과 내용에 하나뿐인 글만 따라간다', () => {
+		const item = { at: '2', tag: 'p', text: '같음' };
+		expect(found('<p id="a">같음</p><p id="b">같음</p>', {}, item)).toEqual([[]]);
+		expect(found('<p id="a">같음</p><p id="b">가</p>', { points: ['가', '같음'] }, item)).toEqual([['a']]);
+		expect(found('<p id="a">가</p><p id="b">같음</p>', { points: ['같음', '가', '같음'] }, item)).toEqual([[]]);
 	});
 
 	it('올라가는 숫자처럼 글이 바뀌어도 자리와 형제의 수가 같으면 건다', () => {
@@ -210,14 +278,16 @@ describe('자식 차례로 찾기', () => {
 		expect(found('<p id="a">37%</p><p id="b">100%</p>', {}, { at: '1', tag: 'p', of: 2, text: '100%' })).toEqual([[]]);
 	});
 
-	it('적어 둔 글이 내용에서 사라지고 그 자리에 내용의 다른 글이 들어와 있으면 걸지 않는다', () => {
+	it('적어 둔 자리에 내용의 다른 글이 들어와 있으면 걸지 않는다', () => {
 		const item = { at: '1/2', tag: 'li', of: 2, text: '나' };
 		const html = '<ul id="u"><li id="a">가</li><li id="d">라</li></ul>';
 		expect(found(html, { points: ['가', '라'] }, item)).toEqual([[]]);
-		// 적어 둔 글이 아직 내용에 있으면 진행도에 따라 바뀐 것이다
-		expect(found(html, { points: ['가', '라', '나'] }, item)).toEqual([['d']]);
+		// 적어 둔 글이 내용에 남아 있어도, 그 요소가 아직 서지 않은 것인지 진행도에 따라 글이 바뀐 것인지 모른다
+		expect(found(html, { points: ['가', '라', '나'] }, item)).toEqual([[]]);
 		// 그 자리의 글이 내용의 글이 아니면 장면이 만든 글이 바뀐 것이다
 		expect(found(html, { points: ['가'] }, item)).toEqual([['d']]);
+		// 강조 표시를 걷고 그린 글도 내용의 글이다
+		expect(found(html, { points: ['가', '**라**'] }, item)).toEqual([[]]);
 	});
 
 	it('글이 없는 그림과 묶음은 태그와 형제의 수로 찾는다', () => {

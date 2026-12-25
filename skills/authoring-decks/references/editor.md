@@ -5,13 +5,15 @@ Choose the deck title in the grid or table to open the editor. Use the separate 
 - Edit only in a writable live deck or a hub-owned experiment. After `hub try <name>` hands the experiment to a file editor, that workspace turns read-only in the browser and shows the last committed deck. Finish file edits and save before returning control to the hub.
 - Drag a segment by its title, or focus the title, press Space, move with Up or Down and press Space again. Escape cancels the move.
 - Select several segments with Shift+click for a range and Cmd+click (Ctrl+click outside macOS) to add or remove one. From the keyboard, use Shift+Up or Shift+Down. Escape returns to one segment. Moving, copying, cutting, duplicating and deleting then act on all of them and undo as one step. Duplicated and pasted segments land after the last selected one.
-- The `⋯` button on a segment, or a right click, opens the segment menu: `복제`, `복사`, `잘라내기`, `에이전트용 참조 복사` and `삭제`. In a read-only editor, only the two copy items work.
+- The `⋯` button on a segment, or a right click, opens the segment menu: `복제`, `복사`, `잘라내기`, `다른 덱으로 복사…`, `다른 덱으로 이동…`, `에이전트용 참조 복사` and `삭제`. In a read-only editor, only the copy items work.
 - `에이전트용 참조 복사` copies text for an agent: the deck file, then each selected segment's number, title, scene, `segments[<index>]`, id and editor address. When someone pastes that text to you, find the segment by its `id`. The number and index are from the moment of copying and change when segments move.
+- `다른 덱으로 복사…` and `다른 덱으로 이동…` send the selected segments to another deck in the same workspace. Choose the deck and the place, then confirm. A copy saves the receiving deck. A move changes both decks in one commit. Open requests stay with the original deck. `되돌리기` in the notice restores every deck that changed, unless someone edited one of them since. `Cmd+Z` restores only the open deck, and the notice then offers `받는 덱에서 지우기` for the segments left in the other deck.
+- When the receiving deck has the other shape, sent and pasted segments keep the shape they were made in, centered. `다시 그리기` in the send window or in the notice after pasting redraws them for the new shape. Segments that already record a `canvas` keep it and their `fit`.
 - If you copy only some of the segments that share a `part`, the notice offers `모두 고르기` to select the rest. Copies of the whole group stay linked to each other. A segment copied alone becomes independent.
 - Undo and redo also save. Wait for `저장됨`, then open a fresh tab and check the saved stop. Reopen the presentation separately to inspect transitions.
 - Text becomes an edit when you press Enter or leave the field. While the header shows `입력 중`, that text is not saved yet. `⌘S` or `Ctrl+S` confirms the field and saves at once. Clearing a duration field and applying it removes the value and restores the default.
 - A checkbox saves as soon as you click it or press Space. Text under a field name explains the field, and the text at the end of a number box is its unit. Type the number alone.
-- On a free-layout stage, Delete removes only the selected box.
+- On a free-layout stage, Delete removes only the selected box. On any other stage, Delete with an element selected does nothing to the segment. Remove text and pictures in their field.
 - Choose or drop one file per media field. Press Escape to cancel while the editor reads it. A save accepts up to 64 distinct originals with a combined limit of 128 MiB. The hub verifies the bytes and commits the deck, new metadata and derivative links together. Keep the original `media:<sha256>` reference.
 - For a library asset, review the source and usage terms in `애셋 선택`, then confirm with `넣기`. Opening an asset link alone leaves the deck unchanged. Closing the picker returns focus to its button if the same field is still available.
 - Use adopted themes first. Candidates carry the `후보` label. A retired theme can still render an existing deck but is unavailable for new selections.
@@ -24,6 +26,18 @@ Open `덱 설정` in the panel on the right.
 - **Fit.** When some segments were made in the other shape, the same place sets all of them at once: `구간마다 맞춤` searches again, `모양 그대로` centers and `다시 그리기` redraws. For one segment use `화면 맞춤` in the `내용` tab. Segments with the same `part` change together. A solid box over more than half of the picture can be misread, so look at the list after a change.
 - **Type.** `덱 전체 글자` scales all text in steps and sets the font and weight of titles and body text. It offers only the fonts the deck's theme ships and the weights each font has. `테마 값으로` removes the whole `type`.
 - Pins that mark a region do not move with the shape. Check them when the hub reports open requests.
+
+## Adjust one element
+
+Click text or a picture on the stage. `고른 요소` opens at the top of the `내용` tab and writes the segment's [`adjust`](format.md#override-type-and-layout).
+
+- **Text.** Change the font, weight, size and alignment. For an item of a plain text list, choose `이 글만` for that item or `이 칸의 글 모두` for the whole list. Text that takes turns at one place across stops starts with the whole list.
+- **Position and width.** Drag the element, or press the arrow keys for 1 px and Shift with an arrow for 10 px. Drag the handle on the right edge, or type numbers. `상위 요소` or another click selects the group around it. Escape lets go of the element.
+- **Columns.** When the scene has a two-column grid, `단 비율` sets the ratio and swaps the sides. The border on the stage can be dragged too.
+- **Same scene.** `같은 장면 N개에도 적용` copies the element's values to the other segments with the same scene and version. The notice offers one undo for all of them.
+- **Undo a value.** `원래대로` clears the selected element. `고친 요소 N개` lists every value of the segment with its own `되돌리기`, and marks values whose element is not on this stop.
+- On a free-layout stage, select a text box to change its font, weight, size and alignment. Its position and size belong to the box.
+- `참조 복사` copies the segment reference with one more line: `요소`, the text, the element's name, its `at`, then the changed values. A number in `(장면 56px)` is what the scene draws without the value. When someone pastes that to you, find the `adjust` item by `at` and, for a list item, `text`.
 
 ## Resolve a changed deck
 

@@ -60,8 +60,13 @@ export function moveDecks(input: DeckAddress & {
 // save.client.ts. 저장기를 잡아 둔 채 다른 요청이 이 덱을 바꾼다. send가 새 태그를 주면 deck이 저장된 판이 되고, null이면 서버에서 다시 읽는다
 transfer(deck: DeckJson, send: (tag: string) => Promise<string | null>): Promise<boolean>;
 
-// editor.client.ts. 성공하면 change가 이력 한 칸이 된다. 'undo'는 이력의 마지막 칸을 되돌린다
-EditorActions.transfer(change: EditJson | 'undo', send: (at: { tag: string; before: DeckJson; after: DeckJson }) => Promise<string | null>): Promise<boolean>;
+// editor.client.ts. 성공하면 change가 이력 한 칸이 된다. 되돌릴 때는 이동하기 전의 원본을 to로 받아, 이력의 마지막 칸을 되돌린 덱이 그것과 같을 때만 보낸다
+export type UndoMove = { kind: 'undo'; to: DeckJson };
+export type Transferred = 'done' | 'failed' | 'changed' | 'reset';   // changed는 뒤에 고친 것이 있어서, reset은 이력이 비워져서 보내지 않은 것이다
+EditorActions.transfer(
+	change: EditJson | UndoMove, send: (at: { tag: string; before: DeckJson; after: DeckJson }) => Promise<string | null>,
+	target?: PreviewTargetJson, focus?: boolean
+): Promise<Transferred>;
 ```
 
 **결정.**
@@ -197,3 +202,11 @@ export type DeckCheckJson = {
 - `hub deck check`가 여러 덱을 한 번에 검사하기.
 - 의존성이 설치되지 않은 내용에서 설치 중에 명령에만 SIGTERM이 가면 작은 임시 폴더가 남는다.
 - `hub check`, `hub land`와 `hub deck check --no-draw`는 옛 판 구간의 `migrate`가 던지거나 칸을 잃는 것을 알지 못한다. `migrate`는 브라우저에서 그릴 때만 돈다. `--no-draw`는 이런 구간을 견주지 않았다고도 말하지 않는다. 테마 오류가 있으면 그리지 않으므로 테마를 고친 뒤에야 나온다.
+- 답을 잃은 이동 요청이 서버에서 뒤늦게 실행되면 「두 덱 모두 그대로입니다.」라고 알린 뒤에 옮겨질 수 있다.
+- 검사하는 사이 다른 파일의 커밋이나 커밋하지 않은 변경과 겹친 412에는 어느 덱이 바뀌었는지(`changed`)가 없다. 화면은 두 덱의 태그를 읽어 가린다.
+- `fit: redraw`가 적힌 구간을 비율이 다른 덱에 보냈다가 되가져오면 `fit`이 사라진다. 비율이 같아지면 `canvas`를 지우기 때문이다.
+- `hub-a11y.spec.ts`의 테마 화면 메뉴(어두운 화면)가 WebKit에서 색 대비로 한 번 실패하고 세 번 다시 돌렸을 때는 통과했다.
+- 「받는 덱에서 지우기」나 알림의 「되돌리기」가 도는 동안 ⌘Z나 ⌘⇧Z를 누르고 그 요청이 실패하면, 구간이 두 덱에 남아 있어도 알림이 다시 뜨지 않는다. 구간은 사라지지 않는다.
+- 보내는 도중 편집기를 떠나고 연결도 끊겨 보내지 못한 것을 확인했으면 「「글」 덱으로 복사하지 못했습니다. 복사하지 못했습니다. 받는 덱은 그대로입니다.」처럼 앞말이 겹친다.
+- 받는 덱을 다시 읽는 동안 편집기를 떠났고 그 읽기가 실패하면 까닭이 「받는 덱을 읽지 못했습니다.」로만 나온다.
+- 결과를 확인하지 못한 알림은 문장이 같으면 하나로 합쳐진다. 두 번째 보내기의 알림이 첫 번째 알림을 대신한다.

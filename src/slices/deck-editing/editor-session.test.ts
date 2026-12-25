@@ -5,7 +5,7 @@ import { copyText, pastedEdit } from './editor-clipboard.client.ts';
 import type { EditorPosition } from './editor.client.ts';
 import { createEditorSession, type EditorSnapshot } from './editor-session.client.ts';
 import { formatDeck, type DeckJson } from './format.wire.ts';
-import type { PreviewGenerationJson, PreviewMessageJson } from './preview.client.ts';
+import type { PreviewGenerationJson, PreviewMessageJson, PreviewTargetJson } from './preview.client.ts';
 import { sameLayout, sameSelection } from './timeline-controls.client.ts';
 
 const generation: PreviewGenerationJson = {
@@ -491,6 +491,24 @@ async function pasting(workspace?: string, locked = () => false) {
 	return { ...t, unbind, busy, images, asked, answer, get view() { return t.view; } };
 }
 
+it('비율이 다른 덱에서 복사한 구간은 만든 비율을 적어 붙이고, 비율이 없는 옛 글도 받는다', async () => {
+	const t = tab();
+	await t.open(read({ ...original, canvas: { w: 1280, h: 800 } }));
+	const text = copyText(t.view)?.replace('"deckId":"demo"', '"deckId":"other"');
+	if (!text) throw new Error('선택한 구간이 없다');
+	const wide = tab();
+	await wide.open();
+	const place = (source: string) => {
+		const op = pastedEdit(source, wide.view, wide.actions.freshId);
+		if (!op || typeof op === 'string') throw new Error('붙이지 못했다');
+		expect(wide.actions.commit(op, { segment: op.ids[0], beat: 0 })).toBe(true);
+		return wide.view.segment?.canvas;
+	};
+	expect(place(text)).toEqual({ w: 1280, h: 800 });
+	expect(place(text.replace(/"canvas":\{[^}]*\},/, ''))).toBeUndefined();
+	expect(typeof pastedEdit(text.replace('"h":800', '"h":801'), wide.view, wide.actions.freshId)).toBe('string');
+});
+
 it('복사한 글은 허브 주소와 작업 공간을 싣고, 둘 다 같은 것과 이 덱·이 탭의 그림은 묻지 않고 바로 붙인다', async () => {
 	const t = await pasting('paper');
 	expect(copyText(t.view)).toContain('"origin":"' + location.origin + '"');
@@ -509,6 +527,24 @@ it('복사한 글은 허브 주소와 작업 공간을 싣고, 둘 다 같은 �
 	paste(foreign('z', chosen.ref));
 	expect(known.view.deck.segments).toHaveLength(5);
 	expect([...t.asked(), ...known.asked()]).toEqual([]);
+});
+
+it('비율이 달라 만든 비율을 새로 적은 구간을 붙였을 때만 그 구간을 알린다', async () => {
+	const t = await pasting('paper');
+	const pasted = vi.fn();
+	t.unbind();
+	stops.push(bindEditorKeys(document.body, t, vi.fn(), () => false, undefined, undefined, pasted));
+	const tall = (id: string, canvas?: object) => foreign(id, photo('1'), 'paper').replace('"segments"', '"canvas":{"w":1280,"h":800},"segments"')
+		.replace('"beats"', (canvas ? '"canvas":' + JSON.stringify(canvas) + ',' : '') + '"beats"');
+	paste(tall('x'));
+	expect(pasted).toHaveBeenCalledExactlyOnceWith([t.view.segment?.id], { w: 1280, h: 800 });
+	expect(t.view.segment?.canvas).toEqual({ w: 1280, h: 800 });
+	paste(tall('y', { w: 1280, h: 720 }));
+	paste(foreign('z', photo('1')));
+	expect(pasted).toHaveBeenCalledOnce();
+	paste(tall('w').replace('"workspace":"paper"', '"workspace":"other"').replace(photo('1'), photo('8')));
+	t.responses.push(t.answer([]));
+	await vi.waitFor(() => expect(pasted).toHaveBeenCalledTimes(2));
 });
 
 it.each([
@@ -688,7 +724,7 @@ async function keyed(names: string, writable = true) {
 	row.dataset.segmentId = 'a';
 	const field = document.createElement('input');
 	root.innerHTML = [...names].map((id) => `<li data-segment-index><button data-segment-id="${id}"></button><button data-stop="${id}"></button></li>`).join('')
-		+ '<section data-scrub><button id="slider"></button></section><div data-slot="free-layout-tools"><button id="snap"></button></div>';
+		+ '<section data-scrub><button id="slider"></button></section><div data-slot="free-layout-tools"><button id="snap"></button></div><div data-slot="covered-frame-cover" tabindex="0"></div>';
 	root.append(row, field);
 	document.body.append(root);
 	const focus = (selector: string) => root.querySelector<HTMLElement>(selector)?.focus();
@@ -799,6 +835,222 @@ it('읽기 전용이면 복사만 하고 복제·잘라내기·지우기는 아�
 	expect(t.clipped).toHaveBeenCalledOnce();
 });
 
+describe('다른 덱과 함께 바꾸는 요청', () => {
+	/** 덱 abcde에서 c와 d를 골라 둔 탭이다. */
+	async function moving() {
+		const t = tab();
+		await t.open(read(letters('abcde')));
+		t.actions.choose(['c', 'd'], { segment: 'd', beat: 0 });
+		const begin = (change: Parameters<typeof t.actions.transfer>[0] = { kind: 'remove', ids: ['c', 'd'] }, target?: PreviewTargetJson) => {
+			const gate = Promise.withResolvers<string | null>();
+			const send = vi.fn<Parameters<typeof t.actions.transfer>[1]>(() => gate.promise);
+			return { gate, send, result: t.actions.transfer(change, send, target) };
+		};
+		return { t, begin, ids: () => t.view.deck.segments.map(({ id }) => id).join('') };
+	}
+
+	const back = { kind: 'undo', to: letters('abcde') } as const;
+
+	it('답보다 먼저 온 알림이 있어도 이력 한 칸이 되고, 되돌리기 한 번에 구간이 돌아오며 다시 하기로 빠진다', async () => {
+		const { t, begin, ids } = await moving();
+		const move = begin();
+		const before = letters('abcde');
+		const after = { ...before, segments: before.segments.filter(({ id }) => id !== 'c' && id !== 'd') };
+		expect(move.send).toHaveBeenCalledExactlyOnceWith({ tag: tag('a'), before, after });
+		expect(t.state).toMatchObject({ canUndo: false, canRedo: false, save: { label: '저장 중', pending: 1, writable: false, error: null } });
+		expect(t.view).toMatchObject({ writable: false, readOnly: false, savedTag: null });
+		expect(t.actions.commit({ kind: 'setDeck', title: '끼어듦' })).toBe(false);
+		await t.saving.refresh();
+		expect(t.requests).toHaveLength(1);
+		expect(ids()).toBe('abcde');
+		t.responses.push(read(after, 'b'));
+		move.gate.resolve(tag('b'));
+		expect(await move.result).toBe('done');
+		await vi.waitFor(() => expect(t.view.savedTag).toBe(tag('b')));
+		expect(t.requests).toHaveLength(2);
+		expect(ids()).toBe('abe');
+		expect(t.view.chosen).toEqual(['e']);
+		expect(t.state).toMatchObject({ canUndo: true, canRedo: false, save: { label: '저장됨', pending: 0, writable: true } });
+
+		expect(t.step('undo')).toBe(true);
+		expect(t.view.deck).toEqual(before);
+		expect(t.view.segment?.id).toBe('d');
+		t.responses.push(saved('c'));
+		await t.saving.flush();
+		const put = t.requests[2].init;
+		expect([put.method, new Headers(put.headers).get('if-match'), put.body]).toEqual(['PUT', tag('b'), formatDeck(before)]);
+		expect(t.step('redo')).toBe(true);
+		expect(ids()).toBe('abe');
+		expect(t.step('redo')).toBe(false);
+	});
+
+	it('답을 받은 뒤의 화면은 새 덱과 새 태그를 함께 보이고, 이력까지 맞은 뒤에 편집을 연다', async () => {
+		const { t, begin } = await moving();
+		const move = begin();
+		const start = t.snapshots.length;
+		move.gate.resolve(tag('b'));
+		await move.result;
+		const after = t.snapshots.slice(start);
+		expect(after.at(-1)).toMatchObject({ canUndo: true, save: { label: '저장됨' } });
+		for (const { view, canUndo } of after) {
+			expect([view?.deck.segments.length, view?.savedTag, view?.writable]).toEqual([3, tag('b'), canUndo]);
+		}
+	});
+
+	it('실패하면 덱과 이력, 고른 구간이 그대로이고 서버의 판을 확인한다', async () => {
+		const { t, begin } = await moving();
+		t.actions.commit({ kind: 'setNotes', id: 'a', notes: '앞의 편집' });
+		t.responses.push(saved('b'));
+		await t.saving.flush();
+		const { deck, chosen, target } = t.view;
+		const move = begin();
+		t.responses.push(read(deck, 'b'));
+		move.gate.resolve(null);
+		expect(await move.result).toBe('failed');
+		expect(t.requests).toHaveLength(3);
+		expect(t.view).toMatchObject({ savedTag: tag('b'), chosen, target, writable: true });
+		expect(t.view.deck).toBe(deck);
+		expect(t.state).toMatchObject({ canUndo: true, canRedo: false });
+		expect(t.step('undo')).toBe(true);
+		expect(t.view.deck).toEqual(letters('abcde'));
+	});
+
+	it('함께 되돌리는 요청은 이력의 마지막 칸을 되돌리고 다시 실행할 칸을 비우며, 실패하면 그 칸을 남긴다', async () => {
+		const { t, begin, ids } = await moving();
+		const move = begin(undefined, { segment: 'b', beat: 0 });
+		move.gate.resolve(tag('b'));
+		await move.result;
+		expect(t.view.segment?.id).toBe('b');
+		const moved = t.view.deck;
+		const failed = begin(back);
+		t.responses.push(read(moved, 'b'));
+		failed.gate.resolve(null);
+		expect(await failed.result).toBe('failed');
+		expect(t.state).toMatchObject({ canUndo: true, canRedo: false });
+		expect(ids()).toBe('abe');
+
+		const undone = begin(back);
+		expect(undone.send).toHaveBeenCalledExactlyOnceWith({ tag: tag('b'), before: moved, after: letters('abcde') });
+		undone.gate.resolve(tag('a'));
+		expect(await undone.result).toBe('done');
+		expect(t.view.deck).toEqual(letters('abcde'));
+		expect(t.view.segment?.id).toBe('d');
+		expect(t.state).toMatchObject({ canUndo: false, canRedo: false, save: { label: '저장됨', pending: 0 } });
+		expect(t.requests).toHaveLength(2);
+		expect(t.step('redo')).toBe(false);
+		expect(ids()).toBe('abcde');
+	});
+
+	it('이력의 칸을 그 칸을 만든 연산으로 가리고, 잊은 이동과 그 뒤의 편집은 다시 실행하지 않는다', async () => {
+		const { t, begin, ids } = await moving();
+		const first: EditJson = { kind: 'setDeck', title: '앞' };
+		const moved: EditJson = { kind: 'remove', ids: ['c', 'd'] };
+		const later: EditJson = { kind: 'setNotes', id: 'a', notes: '뒤' };
+		const stand = () => [first, moved, later].map((op) => t.actions.stands(op));
+		t.actions.commit(first);
+		t.responses.push(saved('b'));
+		await t.saving.flush();
+		const move = begin(moved);
+		move.gate.resolve(tag('c'));
+		await move.result;
+		t.actions.commit(later);
+		expect(stand()).toEqual([true, true, true]);
+		// 내용이 같은 다른 연산은 그 칸이 아니다.
+		expect(t.actions.stands({ ...moved })).toBe(false);
+		t.step('undo');
+		t.step('undo');
+		expect(stand()).toEqual([true, false, false]);
+		t.step('redo');
+		expect(stand()).toEqual([true, true, false]);
+		t.step('undo');
+		t.step('undo');
+		t.actions.forget(moved);
+		expect(t.state.canRedo).toBe(true);
+		expect(t.step('redo')).toBe(true);
+		expect(t.step('redo')).toBe(false);
+		expect(t.view.deck.title).toBe('앞');
+		expect(ids()).toBe('abcde');
+		expect(stand()).toEqual([true, false, false]);
+		// 되돌리지 않은 칸은 잊지 않는다.
+		t.actions.forget(first);
+		expect(t.actions.stands(first)).toBe(true);
+		// 바깥 판을 받아 이력이 새로 시작하면 어느 칸도 남지 않는다.
+		t.responses.push(saved('d'));
+		await t.saving.flush();
+		t.responses.push(read(letters('xyz'), 'e'));
+		await t.saving.refresh();
+		expect(t.actions.stands(first)).toBe(false);
+	});
+
+	it('보낼 수 없는 편집, 저장하지 않은 편집, 되돌릴 것 없는 이력에서는 보내지 않는다', async () => {
+		const { t, begin, ids } = await moving();
+		const refused = async (change?: Parameters<typeof begin>[0], reason = 'failed') => {
+			const { send, result } = begin(change);
+			expect(await result).toBe(reason);
+			expect(send).not.toHaveBeenCalled();
+		};
+		await refused(back, 'reset');
+		await refused({ kind: 'remove', ids: ['gone'] });
+		expect(t.notify).toHaveBeenCalledOnce();
+		await refused({ kind: 'move', ids: ['a'], index: 0 });
+		t.actions.commit({ kind: 'setDeck', title: '저장 전' });
+		await refused();
+		await refused({ kind: 'undo', to: letters('abcde') });
+		expect(t.step('undo')).toBe(true);
+		await t.open(read(letters('abcde'), 'a', false));
+		expect(t.view).toMatchObject({ writable: false, readOnly: true });
+		await refused();
+		expect(ids()).toBe('abcde');
+	});
+
+	it('함께 되돌리려던 이동 뒤에 다른 칸이 쌓였으면 덱과 태그가 같아도 보내지 않고, 다시 이동까지 되돌리면 보낸다', async () => {
+		const { t, begin, ids } = await moving();
+		const move = begin();
+		move.gate.resolve(tag('b'));
+		await move.result;
+		const moved = t.view.deck;
+		t.actions.commit({ kind: 'setDeck', pageFrame: true });
+		t.actions.commit({ kind: 'setDeck', pageFrame: null });
+		expect([t.view.deck, t.view.savedTag]).toEqual([moved, tag('b')]);
+		const refused = begin(back);
+		expect(await refused.result).toBe('changed');
+		expect(refused.send).not.toHaveBeenCalled();
+		expect(ids()).toBe('abe');
+		expect(t.notify).not.toHaveBeenCalled();
+		t.step('undo');
+		t.step('undo');
+		const undone = begin(back);
+		expect(undone.send).toHaveBeenCalledExactlyOnceWith({ tag: tag('b'), before: moved, after: letters('abcde') });
+		undone.gate.resolve(tag('a'));
+		expect(await undone.result).toBe('done');
+	});
+
+	it('이동한 뒤 장면이 다시 지어져 이력이 새로 시작했으면 뒤에 고친 것과 구별해 답한다', async () => {
+		const { t, begin } = await moving();
+		const move = begin();
+		move.gate.resolve(tag('b'));
+		await move.result;
+		t.responses.push(read(t.view.deck, 'b'));
+		await t.update({ generation: { ...generation, id: 'fedcba9876543210' }, previews: {}, library: 0 });
+		expect(t.view.savedTag).toBe(tag('b'));
+		const refused = begin(back);
+		expect(await refused.result).toBe('reset');
+		expect(refused.send).not.toHaveBeenCalled();
+	});
+
+	it('답을 기다리다 떠난 탭은 늦은 성공을 이력이나 주소에 반영하지 않는다', async () => {
+		const { t, begin, ids } = await moving();
+		const move = begin();
+		const [count, position] = [t.snapshots.length, t.onposition.mock.calls.length];
+		t.dispose();
+		move.gate.resolve(tag('b'));
+		expect(await move.result).toBe('failed');
+		expect(t.snapshots).toHaveLength(count);
+		expect(t.onposition).toHaveBeenCalledTimes(position);
+		expect(ids()).toBe('abcde');
+	});
+});
+
 it('초점이 줄 안의 그림이나 단추에 있어도 그 줄의 구간을 담고 자르고 복제한다', async () => {
 	const t = await keyed('abcde');
 	t.actions.choose(['b'], { segment: 'b', beat: 0 });
@@ -814,7 +1066,7 @@ it('초점이 줄 안의 그림이나 단추에 있어도 그 줄의 구간을 �
 	expect(t.view.deck.segments.map(({ id }) => id).toSpliced(1, 1)).toEqual([...'abce']);
 });
 
-it('시간축이나 자유 배치 도구에 초점이 있거나 상자를 고른 채면 ⌘X와 ⌘D는 구간에 닿지 않는다. 목록의 줄에서는 구간의 일이다', async () => {
+it('시간축이나 자유 배치 도구에 초점이 있거나 상자나 요소를 고른 채면 ⌘X와 ⌘D, 무대의 ⌫는 구간에 닿지 않는다. 목록의 줄에서는 구간의 일이다', async () => {
 	const t = await keyed('abc');
 	const untouched = () => {
 		expect([t.clip('cut'), t.press(duplicate)]).toEqual([true, true]);
@@ -829,9 +1081,19 @@ it('시간축이나 자유 배치 도구에 초점이 있거나 상자를 고른
 	t.focus('input');
 	t.field.blur();
 	untouched();
+	const stage = '[data-slot="covered-frame-cover"]';
+	t.focus(stage);
+	const cover = document.activeElement ?? undefined;
+	untouched();
+	expect([t.press({ key: 'Backspace' }, cover), t.press({ key: 'Delete' }, cover)]).toEqual([true, true]);
+	expect(t.order()).toBe('abc');
 	t.focus('[data-segment-id="a"]');
 	t.clip('cut');
 	expect(t.order()).toBe('bc');
+	tools?.removeAttribute('data-picked');
+	t.focus(stage);
+	t.press({ key: 'Backspace' }, cover);
+	expect(t.order()).toBe('c');
 });
 
 it('⌘X를 누르고 있으면 처음 한 번만 자르고, 구간을 집고 있는 동안에는 담지도 않는다', async () => {

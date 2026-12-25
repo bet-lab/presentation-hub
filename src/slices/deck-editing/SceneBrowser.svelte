@@ -31,7 +31,7 @@
 		{/if}
 	</div>
 	<Input type="search" aria-label="장면 검색" placeholder="장면 검색" bind:value={filter} bind:ref={search} />
-	{#if !view.writable}
+	{#if view.readOnly}
 		<p class="py-2 text-muted-foreground">읽기 전용 덱입니다.</p>
 	{/if}
 	<ul class="mt-2" aria-label="넣을 장면">

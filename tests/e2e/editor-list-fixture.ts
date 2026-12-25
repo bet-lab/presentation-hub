@@ -1,11 +1,11 @@
 /** 공개 가능한 덱과 첨부 파일만 넣은 일회용 Git 저장소에서 빌드한 허브를 실행한다. */
-import { copyFile, mkdir, writeFile } from 'node:fs/promises';
+import { copyFile, cp, mkdir, writeFile } from 'node:fs/promises';
 import { devNull } from 'node:os';
 import { dirname, join } from 'node:path';
 import { webkit } from 'playwright';
-import { expect, test as base, type Page } from '@playwright/test';
+import { expect, test as base, type Locator, type Page } from '@playwright/test';
 import type { DeckJson, SegmentJson } from '../../src/slices/deck-editing/index.ts';
-import { HUB, tempDir } from '../helpers/build.ts';
+import { FIXTURE_CONTENT, HUB, tempDir } from '../helpers/build.ts';
 import { gitIn } from '../helpers/content-repo.ts';
 import { startHub } from '../helpers/hub.ts';
 
@@ -31,19 +31,29 @@ export const outline: DeckJson = {
 };
 
 const format = (deck: DeckJson) => JSON.stringify(deck, null, 2) + '\n';
-type Site = { url: string; git: ReturnType<typeof gitIn> };
+export type Site = { url: string; git: ReturnType<typeof gitIn> };
 
-export const test = base.extend<{ site: Site }>({
-	site: async ({ browserName }, use) => {
+/** decks는 더 넣을 덱, files는 내용 폴더에서 시작하는 경로와 글, themes는 시험용 내용에서 가져올 테마다. */
+type More = { decks?: DeckJson[]; files?: Record<string, string>; themes?: string[] };
+export const test = base.extend<{ more: More; site: Site }>({
+	more: [{}, { option: true }],
+	site: async ({ browserName, more }, use) => {
 		const { dir, cleanup } = await tempDir('ph-editor-list-');
 		try {
 			const root = join(dir, 'live');
-			for (const deck of [book, article, outline]) {
+			for (const deck of [book, article, outline, ...more.decks ?? []]) {
 				const folder = join(root, 'decks', deck.id);
 				await mkdir(folder, { recursive: true });
 				await writeFile(join(folder, 'deck.json'), format(deck));
 			}
 			await writeFile(join(root, 'decks/book/notes.txt'), '부록');
+			for (const [file, text] of Object.entries(more.files ?? {})) {
+				await mkdir(dirname(join(root, file)), { recursive: true });
+				await writeFile(join(root, file), text);
+			}
+			for (const theme of more.themes ?? []) {
+				await cp(join(FIXTURE_CONTENT, 'themes', theme), join(root, 'themes', theme), { recursive: true });
+			}
 			for (const file of ['package.json', 'pnpm-lock.yaml']) {
 				await copyFile(join(HUB, 'examples/content', file), join(root, file));
 			}
@@ -73,7 +83,7 @@ export const test = base.extend<{ site: Site }>({
 });
 
 export const heading = (page: Page, id: string) => page.locator('[data-segment-id="' + id + '"]');
-export const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
+export const button = (page: Page | Locator, name: string) => page.getByRole('button', { name, exact: true });
 
 /** 화면의 제목 순서를 구간 id로 읽어 같은 제목의 복제본도 구별한다. */
 export async function order(page: Page, segments: SegmentJson[]) {

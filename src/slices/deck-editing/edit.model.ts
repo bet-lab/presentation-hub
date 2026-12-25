@@ -42,6 +42,11 @@ export class Duplicate {
 	) {}
 }
 
+/** 만든 비율을 새로 적는 구간을 덱의 비율로 다시 그리는 복사 */
+export class DuplicateRedrawn extends Duplicate {
+	declare private readonly redrawn: void;
+}
+
 export class Remove {
 	declare private readonly nominal: void;
 	constructor(readonly ids: readonly SegmentId[]) {}
@@ -74,10 +79,10 @@ export class SetAdjust {
 	constructor(readonly id: SegmentId, readonly change: Fields) {}
 }
 
-/** 요소 하나의 값을 같은 장면의 구간(to)에 적거나 지운다 */
+/** 요소마다의 값을 같은 장면의 구간(to)에 차례로 적거나 지운다 */
 export class SpreadAdjust {
 	declare private readonly nominal: void;
-	constructor(readonly id: SegmentId, readonly to: readonly SegmentId[], readonly spread: Spread) {}
+	constructor(readonly id: SegmentId, readonly to: readonly SegmentId[], readonly spreads: readonly Spread[]) {}
 }
 
 export class SetBeats {

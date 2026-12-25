@@ -2,6 +2,8 @@
 import { DeckFileProblem, PlayerFault, type DeckMessage } from './deck.model.ts';
 import { Detail, Fraction } from './deck.values.ts';
 import { readFrame } from './frame.wire.ts';
+import { createElementTool, type ElementTool } from './element-tool.client.ts';
+import { elementReply, type ElementCommandJson, type ElementStateJson } from './element-tool.wire.ts';
 import type { LayoutCommandJson } from './free-layout.wire.ts';
 import { previewStamp, sceneInputJson, type PreviewLayoutJson, type PreviewReplyJson, type TransitionJson } from './message.wire.ts';
 import type { PreviewRequest } from './preview.model.ts';
@@ -91,6 +93,9 @@ export function createPreviewDrawing(o: PreviewOptions) {
 	let batch = 0;
 	let serial = 0;
 	let restore: (() => void) | null = null;
+	/** 지금 그림에 붙인 요소 도구와 그 명령의 번호 */
+	let element: ElementTool | null = null;
+	let elementSerial = 0;
 	/** 편집기에 마지막으로 알린, 걸지 못한 덧씌운 값. 처음에는 빈 것으로 친다 */
 	let told = '[]';
 
@@ -104,19 +109,26 @@ export function createPreviewDrawing(o: PreviewOptions) {
 		o.reply({ type: 'values-missing', ...previewStamp(active.request), missing });
 	}
 
-	/** 무대가 가진 원래 입력을 보존하고, 한 프레임에서 상자와 손잡이를 같은 기하로 그린다. */
-	async function layoutTool(command: LayoutCommandJson): Promise<boolean> {
-		if (!active?.ready || !showing || !layout || command.serial <= serial) return false;
+	/** 명령이 지금 화면에 다 그린 그림의 것이면 그 구간. 낡은 표식, 준비 전, 전환 중, 배치가 바뀐 뒤의 명령이면 null 이다 */
+	function addressed(command: LayoutCommandJson | ElementCommandJson) {
+		if (!active?.ready || !showing || !layout) return null;
 		const { request, selection } = active;
 		const stamp = previewStamp(request);
 		if (command.seq !== stamp.seq || command.document !== stamp.document || command.load !== stamp.load ||
 			command.generation !== stamp.generation || command.segment !== request.segment.text || command.batch !== layout.batch ||
 			selection.frame.transition instanceof Transition || o.view.innerWidth !== layout.width ||
-			o.view.innerHeight !== layout.height || o.view.devicePixelRatio !== layout.dpr) return false;
+			o.view.innerHeight !== layout.height || o.view.devicePixelRatio !== layout.dpr) return null;
 		const index = showing.timeline.stops[selection.frame.stop.value]?.segment;
-		if (index === undefined || showing.timeline.segments[index]?.scene !== 'free-layout') return false;
-		const segment = o.drawing.placed(showing, index);
-		if (!segment || segment.input.phase.name !== 'active' || segment.input.mode.name !== 'edit') return false;
+		const segment = index === undefined ? null : o.drawing.placed(showing, index);
+		if (index === undefined || !segment || segment.input.phase.name !== 'active' || segment.input.mode.name !== 'edit') return null;
+		return { request, layout, segment, isFreeLayout: showing.timeline.segments[index]?.scene === 'free-layout' };
+	}
+
+	/** 무대가 가진 원래 입력을 보존하고, 한 프레임에서 상자와 손잡이를 같은 기하로 그린다. */
+	async function layoutTool(command: LayoutCommandJson): Promise<boolean> {
+		const drawn = addressed(command);
+		if (!drawn?.isFreeLayout || command.serial <= serial) return false;
+		const { request, layout, segment } = drawn;
 		const input = sceneInputJson(segment.input.withProps(segment.props));
 		const boxes = input.props.boxes;
 		const { pick, rect, grid } = command;
@@ -144,10 +156,25 @@ export function createPreviewDrawing(o: PreviewOptions) {
 		return await paint(props) && active?.request === request && command.serial === serial;
 	}
 
+	/** 요소를 고르고 잰다. 처음 부를 때 도구를 붙이고, 다른 그림을 그리거나 배치가 바뀌면 걷는다 */
+	async function elementTool(command: ElementCommandJson): Promise<ElementStateJson | null> {
+		const drawn = addressed(command);
+		if (!drawn || command.serial <= elementSerial) return null;
+		// 자유 배치의 상자는 상자 도구가 고른다
+		if (drawn.isFreeLayout && command.act !== 'look' && command.act !== 'try') return null;
+		elementSerial = command.serial;
+		element ??= createElementTool(drawn.segment.placed.frame);
+		const answer = await element.run(command);
+		return answer && elementReply(command, answer);
+	}
+
 	function clearTool() {
 		restore?.();
 		restore = null;
 		serial = 0;
+		element?.close();
+		element = null;
+		elementSerial = 0;
 	}
 
 	/** 실제 무대와 같은 기기 픽셀 보정을 적용한다. 같은 배치 안의 그림은 번호를 공유한다. */
@@ -217,6 +244,7 @@ export function createPreviewDrawing(o: PreviewOptions) {
 	return {
 		draw,
 		layoutTool,
+		elementTool,
 		valuesChanged: tell,
 		reset() { clearTool(); showing = null; active = null; layout = null; told = '[]'; },
 		fit() {

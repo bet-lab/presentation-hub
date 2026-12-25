@@ -31,8 +31,9 @@ const countAt = (props: Props, path: Path): number => {
 	return Array.isArray(list) ? list.length : 0;
 };
 
-/** 무대가 화면의 글을 견주는 꼴: 빈칸은 하나로, 앞뒤는 떼고, 앞 80자 */
-const plain = (text: string): string => [...text.replace(/\s+/g, ' ').trim()].slice(0, 80).join('').trimEnd();
+/** 무대가 화면의 글을 견주는 꼴: 보이지 않는 글자를 빼고, 빈칸은 하나로, 앞뒤는 떼고, 앞 80자 */
+const plain = (text: string): string =>
+	[...text.replace(/[\u00AD\u200B-\u200D\u2060]+/g, '').replace(/\s+/g, ' ').trim()].slice(0, 80).join('').trimEnd();
 
 /** 내용에 든 글 하나, 또는 여러 줄 글의 한 줄(line) */
 type Spot = { readonly path: Path; readonly line: number | null };
@@ -200,13 +201,20 @@ function followField(item: Item, path: Path, change: PropsChange): Item | null |
 	return first === undefined || texts.includes(wanted) ? placed : withText(placed, first);
 }
 
-/** 형제가 그 목록의 항목 수만큼이고 적힌 차례의 항목이 그 글이면 그 항목의 요소로 본다. 항목이 하나뿐인 목록은 다른 칸의 요소와 가릴 수 없다 */
+/**
+ * 형제가 그 목록의 항목 수만큼이고 적힌 차례의 항목이 그 글이면 그 항목의 요소로 본다. 항목이 하나뿐인 목록은 다른 칸의 요소와 가릴 수
+ * 없다. 같은 글이 앞의 항목에도 있으면, 목록 앞에 선 다른 형제 때문에 차례가 밀린 그 항목일 수 있다
+ */
 function listedSpot({ at, of }: Item, spots: readonly Spot[], props: Props): Spot | null {
 	const place = Number(at.split('/').at(-1)) - 1;
 	const found = spots.filter(({ path }) => {
 		const step = listStep(props, path);
-		const count = step === -1 ? 0 : countAt(props, path.slice(0, step));
-		return count > 1 && count === of && Number(path[step]) === place;
+		const list = path.slice(0, step);
+		const count = step === -1 ? 0 : countAt(props, list);
+		return (
+			count > 1 && count === of && Number(path[step]) === place &&
+			!spots.some((other) => listStep(props, other.path) === step && covers(list, other.path) && Number(other.path[step]) < place)
+		);
 	});
 	const [first] = found;
 	return first && found.every(({ path }) => samePath(path, first.path)) ? first : null;

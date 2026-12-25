@@ -12,7 +12,9 @@ export function showFailure(message: string, retry: () => void, action = '다시
 		id,
 		duration: Number.POSITIVE_INFINITY,
 		closeButton: true,
-		action: { label: action, onClick: retry }
+		action: { label: action, onClick: retry },
+		// 같은 id 로 뜬 결과 알림의 둘째 단추를 남기지 않는다
+		cancel: undefined
 	});
 }
 
