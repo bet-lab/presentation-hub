@@ -1,6 +1,7 @@
 <script lang="ts">
 	/** 대화창을 연 시점의 구간을 편집한다. 닫기와 Esc는 입력을 버리고 확정값을 유지한다. */
 	import { Button } from '$hub-ui/ui/button/index.ts';
+	import { showResult } from '$hub-ui/parts/result-toast.ts';
 	import * as Dialog from '$hub-ui/ui/dialog/index.ts';
 	import { Input } from '$hub-ui/ui/input/index.ts';
 	import * as Select from '$hub-ui/ui/select/index.ts';
@@ -8,7 +9,7 @@
 	import type { EditorPart, EditorView } from './editor.client.ts';
 	import { formatDeck } from './format.wire.ts';
 	import type { PreviewTargetJson } from './preview.client.ts';
-	import { beatChange, entrances, percent, sameSelection, timelinePosition, timingWritable, transitionValue } from './timeline-controls.client.ts';
+	import { beatChange, droppedValues, entrances, percent, sameSelection, timelinePosition, timingWritable, transitionValue } from './timeline-controls.client.ts';
 
 	let { view, actions, mode, index = -1, disabled }: EditorPart & {
 		mode: 'beat' | 'segment' | 'transition';
@@ -63,7 +64,12 @@
 			problems = result.errors.map((issue) => issue.path + ' · ' + issue.message);
 			return;
 		}
-		if (formatDeck(source.deck) === formatDeck(result.deck) || actions.commit(op, target)) open = false;
+		if (formatDeck(source.deck) === formatDeck(result.deck)) open = false;
+		else if (actions.commit(op, target)) {
+			open = false;
+			const dropped = op.kind === 'swapScene' ? droppedValues(source.deck, result.deck) : 0;
+			if (dropped) showResult(`새 장면에 없는 요소에 적용한 값 ${dropped}개를 뺐습니다.`);
+		}
 	}
 
 	/** 범위를 좁혀도 무대는 새 범위 안에 둔다. 위치가 바뀐 멈춤점은 자동으로 지우지 않는다. */

@@ -16,6 +16,15 @@ Choose the deck title in the grid or table to open the editor. Use the separate 
 - For a library asset, review the source and usage terms in `애셋 선택`, then confirm with `넣기`. Opening an asset link alone leaves the deck unchanged. Closing the picker returns focus to its button if the same field is still available.
 - Use adopted themes first. Candidates carry the `후보` label. A retired theme can still render an existing deck but is unavailable for new selections.
 
+## Change the deck shape and type
+
+Open `덱 설정` in the panel on the right.
+
+- **Shape.** `화면 비율` switches the deck between 16:9 and 16:10. Going to 16:10, the hub reads the picture of every stop, redraws the segments whose picture reaches the top or bottom edge and centers the rest in the shape they were made in. Going to 16:9 keeps every shape, because a redraw could cut off the bottom. Wait for the search to finish. `취소` or any edit to the deck stops it and leaves the shape as it was. One undo brings everything back.
+- **Fit.** When some segments were made in the other shape, the same place sets all of them at once: `구간마다 맞춤` searches again, `모양 그대로` centers and `다시 그리기` redraws. For one segment use `화면 맞춤` in the `내용` tab. Segments with the same `part` change together. A solid box over more than half of the picture can be misread, so look at the list after a change.
+- **Type.** `덱 전체 글자` scales all text in steps and sets the font and weight of titles and body text. It offers only the fonts the deck's theme ships and the weights each font has. `테마 값으로` removes the whole `type`.
+- Pins that mark a region do not move with the shape. Check them when the hub reports open requests.
+
 ## Resolve a changed deck
 
 Another tab or a landed experiment can change the same deck. The editor sends the file's strong `ETag` in `If-Match`. HTTP 412 means the version you edited has changed. Keep the tab open. Unsaved edits live only in that tab. Compare the outside version in a separate tab before choosing.

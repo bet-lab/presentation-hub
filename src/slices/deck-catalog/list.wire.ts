@@ -126,7 +126,7 @@ export function countText(all: DeckListJson, shown: DeckListJson, query: DeckQue
 	return query.active ? `${sizeOf(all)}개 가운데 ${sizeOf(shown)}개` : `덱 ${sizeOf(all)}개`;
 }
 
-/** 캔버스의 크기. 폭×높이 */
-export function canvasText(canvas: { w: number; h: number }): string {
-	return `${canvas.w}×${canvas.h}`;
+/** 덱의 화면 비율. 편집기의 덱 설정과 같은 말로 적는다 */
+export function canvasText(canvas: { w: 1280; h: 720 | 800 }): string {
+	return canvas.h === 720 ? '16:9' : '16:10';
 }
