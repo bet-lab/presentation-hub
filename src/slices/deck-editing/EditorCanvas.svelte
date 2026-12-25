@@ -19,7 +19,7 @@
 	import { nearShots, shotOf, usedTake } from './take-view.client.ts';
 	import TakeStrip from './TakeStrip.svelte';
 
-	let { session, view, save, offline, pins, tool, picked = $bindable(), interactive = $bindable(false),
+	let { session, view, save, offline, pins, tool, stacked, picked = $bindable(), interactive = $bindable(false),
 		scrubbing = $bindable(false), layoutBusy = $bindable(false) }: {
 		pins: PinPanel;
 		tool: ElementTool;
@@ -30,6 +30,8 @@
 		view: EditorView;
 		save: DeckSaveState;
 		offline: boolean;
+		/** 칸을 위아래로 쌓은 좁은 화면이다 */
+		stacked: boolean;
 		picked: BoxPick | null;
 	} = $props();
 	let frame = $state<HTMLIFrameElement | null>(null);
@@ -173,7 +175,7 @@
 				</div>
 			{/if}
 			<TakeStrip {view} actions={session.actions} {segment} />
-			<Timeline {view} actions={session.actions} bind:this={timeline} bind:scrubbing />
+			<Timeline {view} actions={session.actions} {stacked} bind:this={timeline} bind:scrubbing />
 		</div>
 	{/if}
 </section>

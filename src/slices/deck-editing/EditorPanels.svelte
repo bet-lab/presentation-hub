@@ -20,7 +20,8 @@
 		setPast(open: boolean): void;
 		run(name: 'undo' | 'redo' | 'present'): void;
 		outline: Snippet;
-		stage: Snippet;
+		/** 칸을 위아래로 쌓은 좁은 화면인지 넘긴다 */
+		stage: Snippet<[stacked: boolean]>;
 		details: Snippet;
 	} = $props();
 
@@ -101,7 +102,7 @@
 			</Resizable.Pane>
 			<Resizable.Handle class={handle} aria-label="구간 목록 너비" aria-orientation="vertical" />
 			<Resizable.Pane defaultSize={49} minSize={30} class="min-w-0" order={2}>
-				<div class="scroll">{@render stage()}</div>
+				<div class="scroll">{@render stage(small)}</div>
 			</Resizable.Pane>
 			<Resizable.Handle class={handle} aria-label="내용 너비" aria-orientation="vertical" />
 			<Resizable.Pane id="editor-details" bind:this={pane} collapsible defaultSize={28} minSize={23} maxSize={48}

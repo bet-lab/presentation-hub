@@ -5,6 +5,7 @@
 	import { showResult } from '$hub-ui/parts/result-toast.ts';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as ToggleGroup from '$hub-ui/ui/toggle-group/index.ts';
+	import BeatHandle from './BeatHandle.svelte';
 	import type { EditorPart, EditorView } from './editor.client.ts';
 	import type { TransitionJson } from './format.wire.ts';
 	import TimelineSettings from './TimelineSettings.svelte';
@@ -13,7 +14,7 @@
 		sameLayout, sameSelection, splitAt, switchEntrance, timelinePosition, timingWritable
 	} from './timeline-controls.client.ts';
 
-	let { view, actions, scrubbing = $bindable(false) }: EditorPart & { scrubbing?: boolean } = $props();
+	let { view, actions, stacked = false, scrubbing = $bindable(false) }: EditorPart & { stacked?: boolean; scrubbing?: boolean } = $props();
 
 	/** index가 없는 조작은 아래 진행도 막대, 포인터가 없는 조작은 키보드로 집은 손잡이다. */
 	type Grab = {
@@ -40,6 +41,8 @@
 	const segment = $derived(view.segment);
 	const target = $derived(view.target);
 	const transition = $derived(!!target && 't' in target);
+	/** 칸을 쌓은 좁은 화면에서 멈춤점이 없으면 접는다. 나란한 화면에서는 슬라이드가 커지지 않고 구간마다 위아래로 움직이기만 해 접지 않는다. */
+	const folded = $derived(stacked && !transition && !segment?.beats.length);
 	const range = $derived(transition ? [0, 1] : segment?.range ?? [0, 1]);
 	const [from, to] = $derived(range);
 	const steps = $derived(Math.max(1, Math.round((to - from) * 1000)));
@@ -283,9 +286,10 @@
 <svelte:window onpointermove={drag} onpointerup={end} onpointercancel={lost} onkeydown={escape} onblur={cancel} />
 
 {#if segment && target}
-	<section bind:this={section} class="@container flex min-w-0 shrink-0 flex-col border-t bg-background p-3 text-xs" aria-label="시간축" data-scrub data-value={value}>
-		<div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-			<h2 class="font-semibold">{transition ? '진입 전환' : '진행도와 멈춤점'}</h2>
+	<section bind:this={section} class={['@container flex min-w-0 shrink-0 border-t bg-background text-xs', folded ? 'folded' : 'flex-col p-3']}
+		aria-label="시간축" data-scrub data-value={value} data-folded={folded || undefined}>
+		<div class="head flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+			<h2 class="font-semibold">{transition ? '진입 전환' : folded ? '진행도' : '진행도와 멈춤점'}</h2>
 			{#if transition}
 				<ToggleGroup.Root type="single" variant="outline" spacing={1} class="mr-auto flex-wrap @max-[34rem]:order-last @max-[34rem]:w-full"
 					aria-label="전환 종류" data-kinds disabled={!available || !!grab} bind:value={() => kind, pickKind}>
@@ -294,26 +298,18 @@
 					{/each}
 				</ToggleGroup.Root>
 			{/if}
-			<span class="text-muted-foreground tabular-nums">{transition ? percent(value) : percent(value) + ' · ' + beats.length + '개'}</span>
+			<span class="now text-muted-foreground tabular-nums">{percent(value)}{transition || folded ? '' : ' · ' + beats.length + '개'}</span>
 		</div>
-		<div class="px-6" bind:this={track} data-timeline>
-			{#if !transition}
+		<div class="track px-6" bind:this={track} data-timeline>
+			{#if !transition && !folded}
 				<div class="relative mt-1" style:height={rows * 46 + 'px'} role="group" aria-label="멈춤점 손잡이" data-handle-lane>
 					{#each marks as mark (mark.index)}
-						<button type="button" class="beat" class:dragging={grab?.index === mark.index}
-							style:left={mark.position + '%'} style:top={mark.row * 46 + 'px'}
-							aria-label={percent(mark.at) + ' 멈춤점'} aria-keyshortcuts="ArrowLeft ArrowRight Delete Space Enter Escape"
-							aria-pressed={selected === mark.index} data-beat={mark.index + 1} data-at={mark.at}
-							onkeydown={(event) => key(event, mark.index)}
-							onpointerdown={(event) => begin(event, mark.index)}
+						<BeatHandle {mark} dragging={grab?.index === mark.index} chosen={selected === mark.index}
+							onkeydown={(event) => key(event, mark.index)} onpointerdown={(event) => begin(event, mark.index)}
 							onlostpointercapture={lost} onblur={() => { if (grab?.index === mark.index) cancel(); }}
 							onclick={(event) => {
-								if (!event.detail && segment && !grab && sameSelection(view, actions.current())) {
-									actions.select({ segment: segment.id, beat: mark.index + 1 });
-								}
-							}}>
-							<span class="dot"></span><span class="text-2xs tabular-nums">{percent(mark.at)}</span>
-						</button>
+								if (!event.detail && segment && !grab && sameSelection(view, actions.current())) actions.select({ segment: segment.id, beat: mark.index + 1 });
+							}} />
 					{/each}
 				</div>
 			{/if}
@@ -325,7 +321,7 @@
 					else if (grab || event.isComposing || event.keyCode === 229) event.stopPropagation();
 				}}>
 				<Slider.Root type="single" disabled={to === from} min={0} max={steps} step={1} value={sliderValue} thumbPositioning="exact"
-					onValueChange={scrub} class="slider relative flex h-8 items-center">
+					onValueChange={scrub} class="slider relative flex items-center">
 					<span class="rail" aria-hidden="true"></span>
 					<Slider.Range class="fill" />
 					{#each marks as mark (mark.index)}
@@ -335,14 +331,14 @@
 						class="thumb size-7 rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" />
 				</Slider.Root>
 			</div>
-			<div class="flex justify-between gap-1 text-2xs text-muted-foreground tabular-nums">
+			<div class="ends flex justify-between gap-1 text-2xs text-muted-foreground tabular-nums">
 				<span aria-hidden="true">{percent(from)}</span>
-				<!-- 단추 옆에 자리가 없는 폭에서는 이유를 막대 밑에 적어 단추 줄이 늘지 않게 한다 -->
-				{#if refusal && !transition}<span id={uid} class="truncate @min-[34rem]:hidden" data-beat-refusal>{refusal}</span>{/if}
+				<!-- 단추 옆에 자리가 없는 폭과 접은 줄에서는 이유를 막대 밑에 적어 단추 줄이 늘지 않게 한다 -->
+				{#if refusal && !transition}<span id={uid} class={['truncate', !folded && '@min-[34rem]:hidden']} data-beat-refusal>{refusal}</span>{/if}
 				<span aria-hidden="true">{percent(to)}</span>
 			</div>
 		</div>
-		<div class="mt-2 flex flex-wrap items-center gap-1" data-beat-actions>
+		<div class="actions mt-2 flex flex-wrap items-center gap-1" data-beat-actions>
 			{#if transition}
 				<Button variant="outline" size="sm" disabled={!!grab} onclick={() => look({ beat: 0 })}>도착 화면</Button>
 				{#if kind !== 'cut'}
@@ -350,16 +346,18 @@
 				{/if}
 			{:else}
 				<!-- 이유는 두 줄까지 단추의 높이 안에서 꺾이고, 나머지 단추는 오른쪽 끝에 서서 이유가 사라져도 움직이지 않는다 -->
-				<div class="flex min-w-0 items-center gap-2 @min-[34rem]:flex-1 @min-[34rem]:basis-40">
+				<div class="add flex min-w-0 items-center gap-2 @min-[34rem]:flex-1 @min-[34rem]:basis-40">
 					<Button variant="outline" size="sm" data-add-beat disabled={!canAdd || !!grab} aria-describedby={refusal ? uid : undefined} onclick={addBeat}>멈춤점 추가</Button>
-					{#if refusal}<span class="-my-1 min-w-0 text-2xs leading-tight text-muted-foreground @max-[34rem]:hidden" aria-hidden="true">{refusal}</span>{/if}
+					{#if refusal && !folded}<span class="-my-1 min-w-0 text-2xs leading-tight text-muted-foreground @max-[34rem]:hidden" aria-hidden="true">{refusal}</span>{/if}
 				</div>
-				<TimelineSettings {view} {actions} mode="beat" index={selected} disabled={!!grab || !available || !beats[selected]} />
-				<Button variant="ghost" size="sm" disabled={!!grab || !available || !beats[selected]} onclick={() => removeBeat(selected)}>멈춤점 삭제</Button>
-				{#if scene?.continuable}
-					<Button variant="ghost" size="sm" disabled={!!grab || !canSplit} onclick={split}>여기서 나누기</Button>
+				{#if !folded}
+					<TimelineSettings {view} {actions} mode="beat" index={selected} disabled={!!grab || !available || !beats[selected]} />
+					<Button variant="ghost" size="sm" disabled={!!grab || !available || !beats[selected]} onclick={() => removeBeat(selected)}>멈춤점 삭제</Button>
+					{#if scene?.continuable}
+						<Button variant="ghost" size="sm" disabled={!!grab || !canSplit} onclick={split}>여기서 나누기</Button>
+					{/if}
 				{/if}
-				<TimelineSettings {view} {actions} mode="segment" disabled={!!grab || !view.writable} />
+				<TimelineSettings {view} {actions} mode="segment" compact={folded} disabled={!!grab || !view.writable} />
 				{#if view.deck.segments[0]?.id !== segment.id}
 					<Button variant="ghost" size="sm" data-look disabled={!!grab} onclick={() => look({ t: 0.5 })}>전환: {entrances.get(kind) ?? kind}</Button>
 				{/if}
@@ -381,28 +379,31 @@
 {/if}
 
 <style>
-	.beat {
-		position: absolute;
-		width: 44px;
-		height: 44px;
-		display: grid;
-		justify-items: center;
-		align-content: center;
-		transform: translateX(-50%);
-		touch-action: none;
-		user-select: none;
-		border-radius: var(--radius);
-	}
-	.beat:hover, .beat.dragging { background: var(--accent); }
-	.beat:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
-	.dot { width: 0.5rem; height: 0.5rem; border: 1px solid var(--muted-foreground); border-radius: 50%; }
-	.beat[aria-pressed="true"] .dot, .beat.dragging .dot { background: var(--selected); border-color: var(--selected); }
 	@media (hover: none) { [data-beat-actions] :global(button) { min-height: 2.75rem; } }
 	.axis { position: relative; touch-action: none; }
+	.axis :global(.slider) { height: var(--slider, 2rem); }
 	.rail, .axis :global(.fill) { position: absolute; height: 0.25rem; border-radius: var(--radius); }
 	.rail { width: 100%; background: var(--muted); border: 1px solid var(--input); }
 	.axis :global(.fill) { background: var(--selected); }
 	.tick { width: 2px; height: 0.75rem; position: absolute; transform: translateX(-50%); background: var(--muted-foreground); pointer-events: none; }
 	.axis :global(.thumb) { z-index: 1; display: grid; place-items: center; }
 	.axis :global(.thumb)::after { content: ''; width: 0.875rem; height: 0.875rem; border: 2px solid var(--background); border-radius: 50%; background: var(--selected); }
+
+	/* 접은 한 줄: 제목, 막대, 지금 %, 넣기, 설정, 전환 차례로 늘어놓는다. 양 끝의 %와 이유는 막대의 칸 안에 두어 높이가 바뀌지 않는다. */
+	.folded { --bar: 2.625rem; flex-wrap: wrap; align-items: center; column-gap: 0.5rem; padding: 0.125rem 0.75rem 0.375rem; }
+	.folded > p { order: 5; flex-basis: 100%; }
+	.folded .head, .folded .actions { display: contents; }
+	.folded .track { order: 1; flex: 1 1 8rem; min-width: 0; padding-inline: 0.875rem; }
+	.folded .axis { height: var(--bar); --slider: calc(var(--bar) - 0.875rem); }
+	.folded .ends { height: 0.875rem; margin: -0.875rem -0.875rem 0; pointer-events: none; }
+	.folded .now { order: 2; flex: none; width: 4rem; text-align: right; } /* 끄는 동안 폭이 바뀌면 막대도 바뀌어 끌기가 취소된다. */
+	.folded .add { order: 3; flex: none; }
+	.folded .actions > :global(button) { order: 4; }
+	@media (hover: none) { .folded { --bar: 2.75rem; } }
+	@container (width < 32rem) { /* 좁으면 막대와 넣기를 둘째 줄로 내린다. 빈 상자가 줄을 가른다. */
+		.folded::before { content: ''; order: 3; flex-basis: 100%; }
+		.folded .now { order: 0; width: auto; margin-right: auto; text-align: left; }
+		.folded .actions > :global(button) { order: 2; }
+		.folded .track, .folded .add { order: 4; margin-bottom: 0.125rem; }
+	}
 </style>

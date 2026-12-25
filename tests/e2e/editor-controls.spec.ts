@@ -135,6 +135,41 @@ test('쪽 틀 켜기와 묶음 출처 수정, 한 구간만 끄기의 저장 범
 	});
 });
 
+test('좁은 화면에서만 멈춤점이 없는 구간의 시간축을 접고, 넣고 지우는 동안 초점을 잃지 않는다', async ({ page, controls }) => {
+	await controls.open((deck) => { deck.segments[0].beats = []; });
+	const timeline = page.getByRole('region', { name: '시간축' });
+	const height = async () => (await timeline.boundingBox())?.height ?? 0;
+	const full = await height();
+	await expect(timeline.getByRole('heading', { name: '진행도와 멈춤점' })).toBeVisible();
+	await page.setViewportSize({ width: 390, height: 844 });
+	await expect(timeline).toHaveAttribute('data-folded');
+	await timeline.scrollIntoViewIfNeeded();
+	const folded = await height();
+	expect(folded).toBeLessThan(full * 0.65);
+	await expect(timeline.locator('[data-beat-refusal]')).toHaveText('진행도를 옮기면 넣을 수 있습니다.');
+	const axis = await page.locator('[data-axis]').boundingBox();
+	if (!axis) throw new Error('시간축을 찾을 수 없습니다.');
+	await page.mouse.move(axis.x + 2, axis.y + axis.height / 2);
+	await page.mouse.down();
+	await page.mouse.move(axis.x + axis.width / 2, axis.y + axis.height / 2, { steps: 8 });
+	expect(await height()).toBe(folded);
+	await page.mouse.up();
+	await expect(timeline.locator('[data-beat-refusal]')).toHaveCount(0);
+	expect(await height()).toBe(folded);
+	await button(page, '멈춤점 추가').click();
+	const beat = page.locator('[data-beat="1"]');
+	await expect(beat).toBeFocused();
+	expect(await height()).toBeGreaterThan(folded * 1.5);
+	await beat.press('Delete');
+	await expect(page.getByRole('slider', { name: '진행도' })).toBeFocused();
+	expect(await height()).toBe(folded);
+	const settings = button(page, '구간 설정');
+	await settings.click();
+	await expect(page.getByRole('dialog', { name: '구간 설정' })).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(settings).toBeFocused();
+});
+
 test('멈춤점을 넣을 수 없으면 단추 옆에 이유를 적고, B 키를 누르면 같은 이유를 알린다', async ({ page, controls }) => {
 	await controls.open();
 	const add = button(page, '멈춤점 추가');

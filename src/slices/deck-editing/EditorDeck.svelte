@@ -82,7 +82,7 @@
 					{#snippet outline()}
 						<SegmentList {view} {actions} send={(way) => sender?.open(way)} bind:this={list} />
 					{/snippet}
-					{#snippet stage()}
+					{#snippet stage(stacked)}
 						<HistoryBar {view} {session} save={snapshot.save} offline={tab.offline} {leave} close={closePast} />
 						{#if tab.notice}
 							<div class="flex items-start gap-2 bg-muted p-2">
@@ -99,7 +99,7 @@
 								<Textarea readonly rows={3} class="bg-background" aria-label={'저장하지 못한 ' + entry.label} value={entry.text} />
 							</div>
 						{/each}
-						<EditorCanvas bind:this={canvas} {pins} {tool} bind:interactive bind:scrubbing bind:layoutBusy {session} {view}
+						<EditorCanvas bind:this={canvas} {pins} {tool} bind:interactive bind:scrubbing bind:layoutBusy {session} {view} {stacked}
 							save={snapshot.save} offline={tab.offline} bind:picked />
 					{/snippet}
 					{#snippet details()}

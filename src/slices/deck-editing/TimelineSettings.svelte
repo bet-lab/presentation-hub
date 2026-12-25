@@ -1,5 +1,6 @@
 <script lang="ts">
 	/** 대화창을 연 시점의 구간을 편집한다. 닫기와 Esc는 입력을 버리고 확정값을 유지한다. */
+	import Settings2 from '@lucide/svelte/icons/settings-2';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import { showResult } from '$hub-ui/parts/result-toast.ts';
 	import * as Dialog from '$hub-ui/ui/dialog/index.ts';
@@ -11,9 +12,11 @@
 	import type { PreviewTargetJson } from './preview.client.ts';
 	import { beatChange, droppedValues, percent, rangeFrom, sameSelection, timelinePosition, timingWritable, toPercent, transitionValue } from './timeline-controls.client.ts';
 
-	let { view, actions, mode, index = -1, disabled }: EditorPart & {
+	let { view, actions, mode, index = -1, compact = false, disabled }: EditorPart & {
 		mode: 'beat' | 'segment' | 'transition';
 		index?: number;
+		/** 여는 단추를 그림으로 줄인다 */
+		compact?: boolean;
 		disabled: boolean;
 	} = $props();
 	const title = $derived(({ beat: '멈춤점 설정', segment: '구간 설정', transition: '전환 설정' })[mode]);
@@ -122,7 +125,13 @@
 <Dialog.Root bind:open onOpenChange={opened}>
 	<Dialog.Trigger {disabled}>
 		{#snippet child({ props })}
-			<Button variant="ghost" size="sm" {...props} bind:ref={trigger}>{title}</Button>
+			{#if compact}
+				<Button variant="ghost" size="icon-sm" class="[@media(hover:none)]:min-w-11" {...props} aria-label={title} {title} bind:ref={trigger}>
+					<Settings2 aria-hidden="true" />
+				</Button>
+			{:else}
+				<Button variant="ghost" size="sm" {...props} bind:ref={trigger}>{title}</Button>
+			{/if}
 		{/snippet}
 	</Dialog.Trigger>
 	<Dialog.Content class="max-h-[85dvh] overflow-y-auto" onEscapeKeydown={(event) => {
