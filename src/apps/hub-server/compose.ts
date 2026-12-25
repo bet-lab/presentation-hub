@@ -284,9 +284,10 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		assets: assetApi(hubRoot, readCheckout),
 		review: {
 			...deckReviewApi(async () => sceneMetasOf(await live.read((active) => active.generations.current()))),
-			build: async (name, paths) => sceneUse(
-				paths, await live.read((active) => active.generations.current()), (await openWorkspace(name)).generations
-			)
+			build: async (name, paths) => {
+				const main = await live.read(async ({ generations }) => ({ ...await generations.current(), settled: generations.settled() }));
+				return sceneUse(paths, main, await pool.settled(await requireWorkspace(gate, name)));
+			}
 		},
 		requests: {
 			...requestApi(hubRoot),

@@ -103,8 +103,11 @@ export type ReviewPorts = {
 	deck(text: string, id: string): ReviewDeck | null;
 	difference(before: ReviewDeck | null, after: ReviewDeck): { moved: string[]; settings: string[] };
 	name(segment: ReviewSegment): Promise<string>;
-	/** 라이브와 그 실험의 세대에서 읽는다. scenes는 경로마다 그 파일을 쓰는 장면이고, 어느 세대도 모르는 장면의 파일이면 null이다. */
-	build(name: string, paths: readonly string[]): Promise<{ failed: boolean; scenes: (string[] | null)[] }>;
+	/**
+	 * 라이브와 그 실험의 세대에서 읽는다. scenes는 경로마다 그 파일을 쓰는 장면이고, 어느 세대도 모르는 장면의 파일이면 null이다.
+	 * failed는 실험의 마지막 빌드가 실패했다는 뜻이고, settled가 거짓이면 세대가 아직 지금 파일의 것이 아니다.
+	 */
+	build(name: string, paths: readonly string[]): Promise<{ failed: boolean; settled: boolean; scenes: (string[] | null)[] }>;
 };
 
 /** 요청 파일의 경로와 응답 본문은 요청 슬라이스의 파일 해석기로 검사한다. */

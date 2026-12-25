@@ -7,12 +7,15 @@ type Segment = Deck['segments'][number];
 const segment = (id: string, more: object = {}): Segment => ({ id, scene: 'title', props: { title: id }, beats: [], ...more });
 const deck = (...segments: Segment[]): Deck => ({ title: '책', canvas: { w: 1280, h: 720 }, theme: 'plain', segments });
 const [a, b, c] = ['a', 'b', 'c'].map((id) => segment(id));
-const text = (id: string, title: string) => segment(id, { props: { title } });
-const untouched = { scenes: new Map<string, boolean>(), themes: new Map<string, boolean>() };
+const text = (id: string, title: string, more: object = {}) => segment(id, { props: { title }, ...more });
+const none = { now: new Set<string>(), next: new Set<string>() };
+const untouched = { scenes: none, themes: none };
+/** 합치면 라이브와 달라지는 장면이나 테마와, 실험과 달라지는 것을 적는다. */
+const touch = (kind: 'scenes' | 'themes', now: string[], next: string[] = []) => ({ ...untouched, [kind]: { now: new Set(now), next: new Set(next) } });
 
 /** 옮긴 구간과 덱 설정을 고르는 일은 편집 슬라이스의 몫이라 여기서는 시험이 정한다. */
 const compare = (sides: Partial<DeckSides>, touched = untouched, moved: string[] = [], settings: string[] = [], stray: string[] = []) => deckChange(
-	{ id: 'book', files: { base: true, next: true }, base: null, now: null, next: null, ...sides }, touched,
+	{ id: 'book', files: { base: true, now: true, next: true }, base: null, now: null, next: null, ...sides }, touched,
 	(before, after) => JSON.stringify(before) === JSON.stringify(after) ? { moved: [], settings: [] } : { moved, settings },
 	new Set(stray)
 );
@@ -75,15 +78,15 @@ describe('바뀐 구간', () => {
 
 	it('장면 코드와 테마가 바뀌면 글이 그대로인 구간도 싣고, 그 장면을 쓰지 않는 구간은 뺀다', () => {
 		const base = deck(a, segment('b', { scene: 'chart' }));
-		expect(brief(compare({ base, now: base, next: base }, { ...untouched, scenes: new Map([['chart', false]]) })))
+		expect(brief(compare({ base, now: base, next: base }, touch('scenes', ['chart']))))
 			.toEqual([['b', 'changed', 'code', false]]);
-		const themed = compare({ base, now: base, next: base }, { ...untouched, themes: new Map([['plain', false]]) });
+		const themed = compare({ base, now: base, next: base }, touch('themes', ['plain']));
 		expect(themed?.theme).toBe(true);
 		expect(brief(themed)).toEqual([['a', 'changed', 'theme', false], ['b', 'changed', 'theme', false]]);
 	});
 
 	it('장면 코드만 바뀐 구간을 라이브에서 지웠으면 합친 뒤에도 없으므로 뺀다', () => {
-		expect(compare({ base: deck(a, b), now: deck(b), next: deck(a, b) }, { ...untouched, scenes: new Map([['title', false]]) })
+		expect(compare({ base: deck(a, b), now: deck(b), next: deck(a, b) }, touch('scenes', ['title']))
 			?.segments.map(({ id }) => id)).toEqual(['b']);
 	});
 });
@@ -109,12 +112,12 @@ describe('양쪽에서 고친 장면 코드와 테마', () => {
 	const base = deck(a, segment('b', { scene: 'chart' }), c);
 	it('라이브도 다르게 고친 장면의 구간만 막고, 지운 구간과 다른 장면의 구간은 막지 않는다', () => {
 		const next = deck(text('a', '실험'), base.segments[1]);
-		expect(brief(compare({ base, now: base, next }, { ...untouched, scenes: new Map([['title', true], ['chart', false]]) })))
+		expect(brief(compare({ base, now: base, next }, touch('scenes', ['title', 'chart'], ['title']))))
 			.toEqual([['a', 'changed', 'props,code', true], ['b', 'changed', 'code', false], ['c', 'removed', '', false]]);
 	});
 
 	it('라이브도 다르게 고친 테마면 그 덱에 실린 구간을 모두 막는다', () => {
-		expect(brief(compare({ base, now: base, next: base }, { ...untouched, themes: new Map([['plain', true]]) })))
+		expect(brief(compare({ base, now: base, next: base }, touch('themes', ['plain'], ['plain']))))
 			.toEqual(['a', 'b', 'c'].map((id) => [id, 'changed', 'theme', true]));
 	});
 });
@@ -133,7 +136,10 @@ describe('병합한 덱과 화면에 보인 것', () => {
 		['양쪽이 같은 값으로 고쳤다', deck(trial, b, c), deck(trial, c), deck(trial, c), []],
 		['양쪽이 같은 구간을 지웠다', deck(a, c), deck(trial, c), deck(trial, c), []],
 		['한쪽만 옮기고 다른 쪽은 다른 구간을 고쳤다', deck(live, b, c), deck(a, c, b), deck(live, c, b), []],
-		['양쪽이 저마다 구간을 더했다', deck(a, b, c, d), deck(segment('e'), a, b, c), deck(segment('e'), a, b, c, d), []]
+		['양쪽이 저마다 구간을 더했다', deck(a, b, c, d), deck(segment('e'), a, b, c), deck(segment('e'), a, b, c, d), []],
+		['실험이 고친 것이 라이브에 이미 들어 있고 라이브가 더 고쳤다', deck(text('a', '실험', { notes: '라이브' }), b, c), deck(trial, b, c), deck(text('a', '실험', { notes: '라이브' }), b, c), []],
+		['실험이 베껴 고친 구간만 남았다', deck(b, c), deck(a, trial, b, c), deck(trial, b, c), []],
+		['실험이 베껴 고친 구간 대신 라이브가 지운 원본이 남았다', deck(b, c), deck(a, trial, b, c), deck(a, b, c), ['a']]
 	])('%s', (_, now, next, merged, ids) => {
 		expect([...mismatched({ base, now, next }, merged)].sort()).toEqual(ids);
 	});
@@ -141,7 +147,7 @@ describe('병합한 덱과 화면에 보인 것', () => {
 	it('실험이 옮기고 라이브가 지운 구간을 싣고 막는다', () => {
 		const found = compare({ base, now: deck(a, c), next: deck(a, c, b) }, untouched, ['b'], [], ['b']);
 		expect(found?.segments).toEqual([{
-			id: 'b', kind: 'moved', moved: true, causes: [], both: true, now: null, next: { number: 3, first: 2, count: 1, segment: b }
+			id: 'b', kind: 'moved', moved: true, causes: [], both: true, behind: false, now: null, next: { number: 3, first: 2, count: 1, segment: b }
 		}]);
 	});
 
@@ -156,10 +162,77 @@ describe('병합한 덱과 화면에 보인 것', () => {
 	});
 });
 
+describe('라이브와 합친 결과', () => {
+	const base = deck(a, b, c);
+	const long = segment('a', { notes: '라이브', beats: [{ at: 0.5 }, { at: 1 }] });
+	const row = (found: ReturnType<typeof compare>, key: string) => found?.segments.find(({ id }) => id === key);
+
+	it.each([
+		['라이브에 없고 합치면 생긴다', deck(a, b), deck(a, b, c), deck(a, b, c), [['c', 'added', '', false]]],
+		['라이브에 있고 합치면 없어진다', base, deck(a, c), deck(a, c), [['b', 'removed', '', false]]],
+		['까닭은 라이브와 합친 구간을 견준 것이다', deck(text('a', '함께'), b, c), deck(text('a', '함께', { notes: '말' }), b, c),
+			deck(text('a', '함께', { notes: '말' }), b, c), [['a', 'changed', 'notes', false]]],
+		['실험이 고친 것이 라이브에 이미 들어 있다', deck(text('a', '함께', { notes: '말' }), b, c), deck(text('a', '함께'), b, c),
+			deck(text('a', '함께', { notes: '말' }), b, c), undefined],
+		['라이브에만 있는 구간은 달라지지 않는다', deck(a, b, c, segment('d')), deck(a, text('b', '실험'), c), deck(a, text('b', '실험'), c, segment('d')),
+			[['b', 'changed', 'props', false]]]
+	])('%s', (_, now, next, merged, rows) => {
+		expect(brief(compare({ base, now, next, merged }))).toEqual(rows);
+	});
+
+	it('장면과 테마는 합친 덱이 쓰는 것으로 본다', () => {
+		const now = { ...deck(segment('a', { scene: 'chart' }), b), theme: 'dark' };
+		const next = deck(a, b);
+		expect(brief(compare({ base: next, now, next, merged: now }, touch('scenes', ['title'])))).toEqual([['b', 'changed', 'code', false]]);
+		expect(compare({ base: next, now, next, merged: now }, touch('themes', ['plain']))).toBeNull();
+		expect(compare({ base: next, now, next, merged: now }, touch('themes', ['dark']))).toMatchObject({ theme: true, segments: [{ behind: true }, { behind: true }] });
+	});
+
+	it('같은 id가 여럿이면 합친 구간과 같은 것을 실제 자리에서 고른다', () => {
+		const next = deck(long, b, text('a', '베낀 구간'), c);
+		expect(compare({ base: deck(long, b, c), now: deck(b, c), next, merged: deck(b, text('a', '베낀 구간'), c) })?.segments)
+			.toMatchObject([{ id: 'a', kind: 'added', both: false, behind: false, now: null, next: { number: 3, first: 4, segment: text('a', '베낀 구간') } }]);
+	});
+
+	it('실험의 그림에 라이브의 수정이 없으면 behind다', () => {
+		const [now, next] = [deck(long, b, c), deck(b, a, c)];
+		const sides = { base, now, next, merged: deck(b, long, c) };
+		expect(row(compare(sides, untouched, ['a']), 'a')).toMatchObject({ kind: 'moved', both: false, behind: true, next: { number: 2 } });
+		expect(row(compare({ ...sides, now: base, merged: next }, untouched, ['a']), 'a')).toMatchObject({ kind: 'moved', behind: false });
+
+		const edited = deck(text('a', '실험'), b, c);
+		const behind = (merged: Deck, touched = untouched) => row(compare({ base, now: base, next: edited, merged }, touched), 'a')?.behind;
+		expect(behind(edited)).toBe(false);
+		expect(behind(edited, touch('scenes', [], ['title']))).toBe(true);
+		expect(behind(edited, touch('scenes', [], ['chart']))).toBe(false);
+		expect(behind(edited, touch('themes', [], ['plain']))).toBe(true);
+		expect(behind({ ...edited, theme: 'dark' })).toBe(true);
+		expect(behind({ ...edited, canvas: { w: 1280, h: 800 } })).toBe(true);
+		expect(behind({ ...edited, title: '라이브의 제목' })).toBe(false);
+	});
+
+	it('합친 결과를 모르면 실험이 손대지 않은 값과 라이브만 고친 장면과 설정으로 behind를 정한다', () => {
+		const sides = { base, now: deck(long, b, c), next: deck(b, a, c) };
+		expect(row(compare(sides, untouched, ['a']), 'a')).toMatchObject({ kind: 'moved', both: false, behind: true });
+		const next = deck(text('a', '실험'), b, c);
+		expect(row(compare({ base, now: base, next }), 'a')?.behind).toBe(false);
+		expect(row(compare({ base, now: base, next }, touch('scenes', [], ['title'])), 'a')?.behind).toBe(true);
+		expect(row(compare({ base, now: { ...base, theme: 'dark' }, next }), 'a')?.behind).toBe(true);
+		expect(row(compare({ base, now: base, next: { ...next, theme: 'dark' } }), 'a')?.behind).toBe(false);
+	});
+
+	it('어긋난 구간과 지운 구간은 behind가 아니다', () => {
+		const sides = { base, now: deck(long, b, c), next: deck(a, c), merged: deck(long, c) };
+		expect(row(compare(sides, touch('themes', [], ['plain'])), 'b')).toMatchObject({ kind: 'removed', behind: false });
+		expect(row(compare({ base, now: deck(long, b, c), next: deck(b, a, c), merged: deck(long, b, a, c) }, untouched, ['a'], [], ['a']), 'a'))
+			.toMatchObject({ both: true, behind: false });
+	});
+});
+
 describe('덱', () => {
 	it('새 덱과 지운 덱, 설정만 바뀐 덱을 가른다', () => {
-		expect(compare({ files: { base: false, next: true }, next: deck(a) })).toMatchObject({ kind: 'added', canvas: { now: null } });
-		expect(compare({ files: { base: true, next: false }, base: deck(a), now: deck(a) }))
+		expect(compare({ files: { base: false, now: false, next: true }, next: deck(a) })).toMatchObject({ kind: 'added', canvas: { now: null } });
+		expect(compare({ files: { base: true, now: true, next: false }, base: deck(a), now: deck(a) }))
 			.toMatchObject({ kind: 'removed', canvas: { next: null }, segments: [{ kind: 'removed', both: false }] });
 		expect(compare({ base: deck(a), now: deck(a), next: { ...deck(a), title: '새 책' } }, untouched, [], ['title']))
 			.toMatchObject({ kind: 'changed', title: '새 책', settings: ['title'], segments: [] });
@@ -173,6 +246,15 @@ describe('덱', () => {
 		expect(both({ ...base, theme: 'dark' }, next, ['title'])).toBe(false);
 		expect(both(base, next, ['title'])).toBe(false);
 		expect(both({ ...base, title: '라이브' }, { ...base, theme: 'dark' }, ['theme'])).toBe(false);
+	});
+
+	it('합친 설정이 한쪽의 것 그대로면 두고, 두 값이 섞였으면 막는다', () => {
+		const base = deck(a);
+		const typed = (scale: number, weight: number) => ({ ...base, type: { scale, weight } });
+		const both = (now: Deck, next: Deck, merged: Deck) => compare({ base: typed(1, 400), now, next, merged }, untouched, [], ['type'])?.both;
+		expect(both(typed(1.2, 400), typed(1, 600), typed(1.2, 600))).toBe(true);
+		expect(both(typed(1, 400), typed(1, 600), typed(1, 600))).toBe(false);
+		expect(compare({ base: typed(1, 400), now: typed(1.2, 600), next: typed(1.2, 400), merged: typed(1.2, 600) })).toBeNull();
 	});
 
 	it('실험의 덱을 읽을 수 없으면 구간 없이 싣고, 라이브의 덱을 읽을 수 없으면 앞 화면 없이 싣는다', () => {

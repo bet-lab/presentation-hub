@@ -177,11 +177,12 @@ esac`);
 		expect(readdirSync(f.scratch)).toEqual([]);
 	});
 
-	it('충돌하면 기존 HEAD·인덱스 원문·작업 파일·세대와 등록된 워크트리를 유지한다', async () => {
+	it('충돌하면 그 파일을 알리고 기존 HEAD·인덱스 원문·작업 파일·세대와 등록된 워크트리를 유지한다', async () => {
 		const f = setup();
 		const ours = f.change('deck', 'conflicting');
 		const before = f.live();
-		expect(await landBranch({ root: f.root, branch }, f.ports)).toMatchObject({ head: ours, problem: 'merge', commit: null });
+		expect(await mergeCommits({ root: f.root, ours, theirs: f.source })).toEqual({ commit: null, problem: 'merge', paths: ['deck'] });
+		expect(await landBranch({ root: f.root, branch }, f.ports)).toMatchObject({ head: ours, problem: 'merge', commit: null, paths: [] });
 		expect(f.live()).toEqual(before);
 		expect(f.checked).toEqual([]);
 		expect(readdirSync(f.scratch)).toEqual([]);
