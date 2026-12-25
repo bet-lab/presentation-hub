@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { gitBytes, gitText } from '../../platform/git.server.ts';
 import { requestCheckout } from './command-checkout.server.ts';
 import { validDeckId } from './command-experiment.wire.ts';
-import { cell, line, openWork, readOptions, usage, type ConnectHub, type SceneList } from './command-line.server.ts';
+import { cell, line, openWork, readOptions, segmentName, time, usage, type ConnectHub, type SceneList } from './command-line.server.ts';
 import { readWholeDeck } from './committed-files.server.ts';
 import { placeDeckFolder, readDeckFile, replaceDeckFile } from './deck-file.server.ts';
 import { deckSaves, placeOf, textsOf, type Place } from './deck-history.server.ts';
@@ -41,7 +41,6 @@ const KINDS: Record<VersionKind, string> = { ...DECK_ACTIONS, files: '파일 저
 const SHOWN = 5;
 const isCommit = (text: string) => /^[0-9a-f]{4,64}$/.test(text);
 const short = (commit: string) => commit.slice(0, 12);
-const time = (at: number) => new Date(at).toLocaleString('sv-SE').slice(0, 16);
 const isTable = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
 function rowsOf(text: string | null): unknown[] {
@@ -53,14 +52,14 @@ function rowsOf(text: string | null): unknown[] {
 	}
 }
 
-/** 구간을 번호와 이름으로 부르고 뒤이은 명령에 넣을 id를 잇는다. 뺀 구간은 앞 판의 번호다. */
+/** 뺀 구간은 앞 판의 번호로 부른다. */
 function namer(before: string | null, after: string, title: DeckPorts['segmentTitle']) {
 	const names = new Map<string, string>();
 	for (const text of [after, before]) {
 		for (const [at, row] of rowsOf(text).entries()) {
 			if (!isTable(row) || typeof row.id !== 'string' || names.has(row.id)) continue;
 			const name = title({ scene: String(row.scene), props: isTable(row.props) ? row.props : {} }, undefined);
-			names.set(row.id, `${at + 1}번 「${name.length > 40 ? name.slice(0, 40) + '…' : name}」 (${row.id})`);
+			names.set(row.id, segmentName(at + 1, name, row.id));
 		}
 	}
 	return (id: string) => names.get(id) ?? id;

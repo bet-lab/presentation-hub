@@ -14,6 +14,7 @@ import { collectionNotice } from './command-status.server.ts';
 import { prepareDeck } from './command-deck.server.ts';
 import { deckHistory, deckRestore, type DeckPorts } from './command-history.server.ts';
 import { STALE, type ConnectHub } from './command-line.server.ts';
+import { requestList, requestShow, type RequestReadPorts } from './command-requests.server.ts';
 import { deckSegment, type SegmentPorts } from './command-segment.server.ts';
 import { COMMAND_WAIT_MINUTES, commandDeadline, post } from './command-post.server.ts';
 import {
@@ -50,7 +51,9 @@ const USAGE = [
 	'  hub deck segment mv <덱> <구간 id...> [--to <덱>] (--first | --last | --after <구간 id>) [--fit keep|redraw]',
 	'  hub deck segment cp <덱> <구간 id...> --to <덱> [--first | --last | --after <구간 id>] [--fit keep|redraw]',
 	'  hub deck history [<덱>] [--more <커밋>] [--json]',
-	'  hub deck restore <덱> <커밋>'
+	'  hub deck restore <덱> <커밋>',
+	'  hub request list [--deck <덱>] [--all] [--json]',
+	'  hub request show <요청 id> [--deck <덱>] [--json]'
 ].join('\n');
 const UNKNOWN = '라이브 HEAD와 허브의 쓰기 복구 상태를 확인하세요. 중단 원인을 없앤 뒤 같은 hub land 명령을 다시 실행하면 복구부터 진행합니다. 시작 복구가 막혔다면 서버를 다시 시작하세요.';
 
@@ -128,6 +131,7 @@ async function land(server: URL, command: LandCommandJson): Promise<number> {
 
 type HubPorts = {
 	requests: ReplyPorts;
+	readRequests: RequestReadPorts;
 	prepareMedia: PrepareMedia;
 	emptyDeck: (id: string) => string;
 	pdf: (args: string[]) => Promise<number>;
@@ -301,6 +305,8 @@ async function ownCommand(args: string[], env: NodeJS.ProcessEnv, cwd: string, p
 		case 'deck segment': return deckSegment(own, cwd, env, connect, ports.segments);
 		case 'deck history': return deckHistory(own, cwd, env, ports.decks);
 		case 'deck restore': return deckRestore(own, cwd, env, connect, ports.decks);
+		case 'request list': return requestList(own, cwd, env, ports.readRequests);
+		case 'request show': return requestShow(own, cwd, env, ports.readRequests, ports.requests.requestPath);
 	}
 	return null;
 }

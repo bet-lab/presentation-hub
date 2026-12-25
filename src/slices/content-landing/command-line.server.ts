@@ -10,6 +10,11 @@ import { unfinished } from './experiment-media-files.server.ts';
 export const cell = (text: string) => text.replace(/[\p{Cc}\p{Zl}\p{Zp}\u202a-\u202e\u2066-\u2069]+/gu, ' ');
 export const line = (...cells: string[]) => cells.map(cell).join(' · ');
 
+export const time = (at: number) => new Date(at).toLocaleString('sv-SE').slice(0, 16);
+/** 구간을 번호와 이름으로 부르고, 뒤이은 명령에 넣을 id를 잇는다. */
+export const segmentName = (number: number, title: string, id: string) =>
+	`${number}번 「${title.length > 40 ? title.slice(0, 40) + '…' : title}」 (${id})`;
+
 /** 모르는 옵션, 값이 없는 옵션, 두 번 적은 옵션이면 null이다. */
 export function readOptions<O extends NonNullable<ParseArgsConfig['options']>>(args: string[], options: O) {
 	try {
