@@ -12,7 +12,12 @@
 	import type { WriteAction, WriteReviewJson } from './write-review.wire.ts';
 	import WriteReviewFiles from './WriteReviewFiles.svelte';
 
-	let { focusMain, reviewAction = $bindable(null) }: { focusMain: () => void; reviewAction?: string | null } = $props();
+	let { focusMain, reviewAction = $bindable(null), stopped = $bindable(null) }: {
+		focusMain: () => void;
+		reviewAction?: string | null;
+		/** 마지막으로 읽은 상태에서 쓰기가 멈췄는지다. 상태를 다시 읽지 못한 동안에는 앞 값을 그대로 둔다. */
+		stopped?: boolean | null;
+	} = $props();
 
 	const url = resolve('/') + 'api/hub/write-review';
 	const id = $props.id();
@@ -47,6 +52,10 @@
 
 	$effect(() => {
 		reviewAction = changed && !recheck ? '변경 검토 열기' : visible ? '쓰기 상태 확인' : null;
+	});
+
+	$effect(() => {
+		if (review) stopped = changed !== null || blocked !== null;
 	});
 
 	/** Move focus from the sync dialog to the existing review, refreshing its state if needed. */

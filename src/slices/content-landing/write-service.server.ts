@@ -23,6 +23,7 @@ import { createAssetService, type AssetPorts } from './asset-service.server.ts';
 import { createDeckService } from './deck-service.server.ts';
 import { notifyRequests, requestPublication } from './request-notices.server.ts';
 import { createRequestService } from './request-service.server.ts';
+import { createAccessService } from './access-service.server.ts';
 import { createLibraryService } from './library-service.server.ts';
 import { rejectedThemeReview } from './theme-service.server.ts';
 import type { DeckSavePorts, LibraryPorts, RequestPorts, ReviewPorts, ValidateWrite, WritePorts as BaseWritePorts } from './ports.ts';
@@ -480,5 +481,5 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		await ready;
 		return cleanup ? cleanup.runOnce() : 'skipped' as const;
 	};
-	return { ready, review, library, themes, decks, assets, requests, requestReply, testResource, commandVersion, land, experiment, browserExperiments, changes, returnChanges, transfer, collect, drop, sync, cleanupOnce, startPublication, close };
+	return { ready, review, access: createAccessService(access), library, themes, decks, assets, requests, requestReply, testResource, commandVersion, land, experiment, browserExperiments, changes, returnChanges, transfer, collect, drop, sync, cleanupOnce, startPublication, close };
 }

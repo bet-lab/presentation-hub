@@ -187,6 +187,40 @@ test('포커스와 같은 탭의 주기 확인이 변경을 발견하고 열린 
 	expect(writes).toBe(0);
 });
 
+test('외부 변경을 처리하거나 새로 찾으면 열어 둔 덱 목록의 새 덱도 새로고침 없이 따라 바뀐다', async ({ page }) => {
+	let stopped = true;
+	await page.clock.install();
+	await page.route(ENDPOINT, async (route) => {
+		if (route.request().method() === 'GET') return fulfill(route, stopped ? changed() : CLEAN);
+		stopped = false;
+		await route.fulfill({ status: 204 });
+	});
+	let reads = 0;
+	await page.route('**/api/access', (route) => {
+		reads++;
+		return route.fulfill({ json: { writable: !stopped, held: stopped } });
+	});
+	await page.goto('/decks');
+	const create = page.locator('[data-new-deck]');
+	const menu = page.locator('[data-deck-menu]').first();
+	await expect(menu).toBeDisabled();
+	await button(page, '변경 검토').click();
+	await expect(create).toBeDisabled();
+	await confirm(page);
+	await expect(create).toBeEnabled();
+	await expect(menu).toBeEnabled();
+
+	// 바뀐 것이 없는 동안의 주기 조회는 권한을 다시 묻지 않는다.
+	const before = reads;
+	await page.clock.runFor(15_000);
+	stopped = true;
+	await page.clock.runFor(15_000);
+	await expect(status(page)).toBeVisible();
+	await expect(create).toBeDisabled();
+	await expect(menu).toBeDisabled();
+	expect(reads).toBe(before + 1);
+});
+
 test('화면을 열 때 라이브 상태의 조회는 본문 조회보다 늦게 나간다', async ({ page }) => {
 	const sent: string[] = [];
 	page.on('request', (request) => {
