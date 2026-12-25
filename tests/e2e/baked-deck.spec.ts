@@ -203,7 +203,8 @@ for (const mode of ['inline', 'folder'] as const) {
 			check();
 		});
 
-		test('닫힌 발표 화면을 발표자 보기의 단추로 다시 열면 자리가 이어지고 두 창이 함께 움직인다', async ({ page, context }) => {
+		test('닫힌 발표 화면을 발표자 보기의 단추로 다시 열면 자리가 이어지고 두 창이 함께 움직인다', async ({ page, context, browserName }) => {
+			test.skip(browserName === 'webkit', 'WebKit은 파일을 연 창이 닫힌 뒤에 그 창이 연 창에서 같은 파일을 새로 읽지 못하게 한다');
 			const check = await offline(page, demo);
 			await page.keyboard.press('ArrowRight');
 			await at(page, 1);
