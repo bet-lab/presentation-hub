@@ -10,14 +10,17 @@
 	import * as Table from '$hub-ui/ui/table/index.ts';
 	import DeckEditLink from './DeckEditLink.svelte';
 	import DeckActions from './DeckActions.svelte';
+	import FinalsLink from './FinalsLink.svelte';
 	import BakeStatus from './BakeStatus.svelte';
 	import IssueLines from './IssueLines.svelte';
 	import { canvasText, deckName, type DeckListJson } from './list.wire.ts';
 
-	let { list, presentUrl, workspace, duplicate, keep, remove }: {
+	let { list, presentUrl, workspace, finalsOf, duplicate, keep, remove }: {
 		list: DeckListJson;
 		presentUrl(id: string): string;
 		workspace?: string;
+		/** 덱에서 보관한 최종본의 수 */
+		finalsOf: (id: string) => number;
 		duplicate?: (id: string, opener: HTMLElement) => void;
 		keep?: (id: string, title: string, etag: string, opener: HTMLElement) => void;
 		remove?: (id: string, name: string, etag: string, menu: HTMLElement) => void;
@@ -40,6 +43,7 @@
 			<Table.Head class="{HEAD} w-24">화면 비율</Table.Head>
 			<Table.Head class="{HEAD} w-24">테마</Table.Head>
 			<Table.Head class="{HEAD} w-16 text-right">구간</Table.Head>
+			{#if workspace === undefined}<Table.Head class="{HEAD} w-16 text-right">최종본</Table.Head>{/if}
 			<Table.Head class="{HEAD} w-16 text-right">경고</Table.Head>
 			<Table.Head class="{HEAD} {LAST} w-28 [@media(hover:none)]:w-36">동작</Table.Head>
 		</Table.Row>
@@ -65,6 +69,9 @@
 				<Table.Cell class="{CELL} tabular-nums">{canvasText(deck.canvas)}</Table.Cell>
 				<Table.Cell class="{CELL} truncate font-mono text-2xs" title={deck.theme}>{deck.theme}</Table.Cell>
 				<Table.Cell class="{CELL} text-right tabular-nums">{deck.segmentCount}</Table.Cell>
+				{#if workspace === undefined}
+					<Table.Cell class="{CELL} text-right"><FinalsLink id={deck.id} count={finalsOf(deck.id)} bare /></Table.Cell>
+				{/if}
 				<Table.Cell class="{CELL} text-right">
 					{#if deck.warnings.length > 0}
 						<span class="inline-flex items-center gap-1 font-medium text-warning tabular-nums" data-testid="deck-warning-count">
@@ -88,7 +95,7 @@
 					</span>
 				</Table.Cell>
 				<Table.Cell class="{CELL} truncate font-mono text-2xs text-muted-foreground" title={deck.id}>{deck.id}</Table.Cell>
-				<Table.Cell colspan={5} class="{CELL} {LAST} py-1.5 whitespace-normal">
+				<Table.Cell colspan={workspace === undefined ? 6 : 5} class="{CELL} {LAST} py-1.5 whitespace-normal">
 					<IssueLines issues={deck.errors} tone="destructive" />
 				</Table.Cell>
 			</Table.Row>

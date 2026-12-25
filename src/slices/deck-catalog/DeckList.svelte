@@ -28,6 +28,7 @@
 	import DeckTable from './DeckTable.svelte';
 	import DeckToolbar from './DeckToolbar.svelte';
 	import KeepDialog from './KeepDialog.svelte';
+	import { loadFinals } from './final-requests.client.ts';
 	import { EVENTS_ENDED, watchEventsEnd } from './events-end.client.ts';
 	import { loadDeckList, revealWhenSlow } from './list-load.client.ts';
 	import { createListSync, createRevisionSync } from './list-sync.client.ts';
@@ -130,7 +131,18 @@
 	/** 목록이 본 판을 보관한다. 그사이 덱이 바뀌었으면 서버가 거절한다. */
 	const keep = (id: string, title: string, etag: string, opener: HTMLElement) => keeper.show({ id, title, tag: async () => etag }, opener);
 
-	const actions = $derived({ workspace, presentUrl, ...(access?.writable && { duplicate, remove, ...(live && { keep }) }) });
+	/** 덱마다 보관한 최종본의 수. 최종본은 라이브에만 있고, 읽지 못했으면 적지 않는다 */
+	let kept = $state.raw<readonly string[]>([]);
+	let counting: AbortController | undefined;
+	const finalsOf = (id: string): number => kept.filter((deck) => deck === id).length;
+	async function countFinals(): Promise<void> {
+		counting?.abort();
+		const { signal } = (counting = new AbortController());
+		const list = await loadFinals(resolve('/finals.json'), signal);
+		if (!signal.aborted && list) kept = list.finals.map(({ deck }) => deck.id);
+	}
+
+	const actions = $derived({ workspace, presentUrl, finalsOf, ...(access?.writable && { duplicate, remove, ...(live && { keep }) }) });
 	// 라이브의 그림은 덱의 입력에만 묶는다. 작업 공간은 첫 자리만 고쳐도 목록의 요약과 세대가 같을 수 있다.
 	let pictureTurn = $state(0);
 	/** 작업 공간은 세대와 그림 차례를 함께 보내 감시가 멈춘 곳을 다시 열지 않는다. */
@@ -230,6 +242,7 @@
 	// 화면을 떠나면 제 실패 알림도 걷는다. 다른 화면에서는 그 알림의 다시 하기가 할 일이 없다
 	onDestroy(() => {
 		checking?.abort();
+		counting?.abort();
 		turns.stop();
 		sync.stop();
 		clearFailure(DECKS_UNREADABLE);
@@ -245,6 +258,10 @@
 		const { signal } = listeners;
 		refreshAccess();
 		events.addEventListener('library', refreshAccess, { signal });
+		if (live) {
+			void countFinals();
+			events.addEventListener('finals', () => void countFinals(), { signal });
+		}
 		events.addEventListener('error', () => { interrupted = true; }, { signal });
 		events.addEventListener('open', () => {
 			if (connected || interrupted) {
