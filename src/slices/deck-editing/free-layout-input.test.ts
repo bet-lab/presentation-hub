@@ -42,14 +42,15 @@ function start() {
 		preview: { pending: false, error: null, result: { type: 'preview-drawn', ...stamp, layout,
 			at: 0, time: 0, progress: 0, warnings: [], transition: null } }
 	};
-	const commit = vi.fn(() => true), notify = vi.fn(), publish = vi.fn();
-	const tools = bindLayoutTools(frame, { commit, notify, current: () => view }, publish);
+	const commit = vi.fn(() => true), notify = vi.fn(), publish = vi.fn(), write = vi.fn();
+	const tools = bindLayoutTools(frame, { commit, notify, current: () => view }, publish, undefined, write);
 	if (!tools) throw new Error('편집 도구가 없다');
 	cleanup.push(tools.dispose);
 	tools.sync(view);
-	const pointer = (type: string, dx = 0, id = 1) => {
+	const pointer = (type: string, dx = 0, id = 1, time?: number) => {
 		const event = new MouseEvent(type, { clientX: 165 + dx, clientY: 155, button: 0, cancelable: true });
 		Object.assign(event, { isPrimary: id === 1, pointerId: id, pointerType: 'touch' });
+		if (time !== undefined) Object.defineProperty(event, 'timeStamp', { value: time });
 		cover.dispatchEvent(event);
 	};
 	function drop() {
@@ -66,7 +67,7 @@ function start() {
 	/** 편집 판이 바뀌면 새 그림이 올 때까지 앞 그림을 쓰지 않는다. */
 	const sync = (change: Partial<EditorView>) => { update(change); tools.sync(view); };
 	const { preview } = view;
-	return { frame, cover, commands, tools, pointer, drop, reply, commit, notify, publish, update, sync, preview };
+	return { frame, cover, commands, tools, pointer, drop, reply, commit, notify, publish, write, update, sync, preview };
 }
 
 describe('자유 배치 입력의 수명', () => {
@@ -118,6 +119,35 @@ describe('자유 배치 입력의 수명', () => {
 		// 아직 나타나지 않은 셋째 상자는 건너뛴다
 		expect(picks).toEqual([3, 1, 0, 3]);
 	});
+	it('글 상자를 두 번 누르고 떼면 글을 고치러 간다. 끌거나, 늦게 다시 누르거나, 글이 아닌 상자면 가지 않는다', () => {
+		const h = start();
+		const words = { ...box, kind: 'text', text: '글', color: '--color-accent', font: '--font-sans' };
+		let time = 1000;
+		const press = (later: number, dx = 0) => {
+			time += later;
+			h.pointer('pointerdown', 0, 1, time);
+			if (dx) h.pointer('pointermove', dx, 1, time);
+			h.pointer('pointerup', dx, 1, time);
+		};
+		press(0);
+		press(100);
+		expect(h.write).not.toHaveBeenCalled();
+		h.sync({ revision: 2, segment: { ...segment, props: { boxes: [words] } } });
+		press(5000);
+		press(100);
+		expect(h.write).toHaveBeenCalledExactlyOnceWith(0);
+		press(5000);
+		press(600);
+		press(5000);
+		press(100, 30);
+		expect(h.write).toHaveBeenCalledOnce();
+		h.cover.blur();
+		press(5000);
+		press(100, 3);
+		expect(h.write).toHaveBeenCalledTimes(2);
+		// 손이 떨린 만큼은 옮기지 않는다
+		expect(h.commands.at(-1)).toMatchObject({ rect: { x: words.x, y: words.y } });
+	});
 	it('응답이 없어도 원위치로 돌아오고 늦은 응답과 다음 놓기를 구분한다', () => {
 		vi.useFakeTimers();
 		const h = start();
@@ -130,6 +160,56 @@ describe('자유 배치 입력의 수명', () => {
 		expect(h.commit).not.toHaveBeenCalled();
 		h.reply(next);
 		expect(h.commit).toHaveBeenCalledOnce();
+	});
+	it('쓰던 글을 확정하느라 다시 그리는 사이에 눌러도 새 그림에서 그 상자를 고르고, 두 번 눌렀으면 그 글을 고치러 간다', () => {
+		const h = start();
+		const words = { ...box, kind: 'text', text: '글', color: '--color-accent', font: '--font-sans' };
+		const boxes = [{ ...box, x: 700 }, words];
+		const redraw = (revision: number, next: (typeof box)[]) => h.sync({ revision, segment: { ...segment, props: { boxes: next } }, preview: null });
+		redraw(2, boxes);
+		h.sync({ preview: h.preview });
+		h.tools.choose(0);
+		h.pointer('pointerdown', 0, 1, 1000);
+		redraw(3, boxes);
+		h.pointer('pointerup', 0, 1, 1040);
+		h.pointer('pointerdown', 0, 1, 1100);
+		h.pointer('pointerup', 0, 1, 1140);
+		expect(h.write).not.toHaveBeenCalled();
+		h.sync({ preview: h.preview });
+		expect(h.commands.at(-1)).toMatchObject({ pick: 1 });
+		expect(h.write).toHaveBeenCalledExactlyOnceWith(1);
+
+		// 한 번만 눌렀으면 고르기만 하고, 그사이 다른 칸으로 옮겨 갔으면 초점을 빼앗지 않는다
+		h.tools.choose(0);
+		h.pointer('pointerdown', 0, 1, 5000);
+		redraw(4, boxes);
+		h.sync({ preview: h.preview });
+		expect(h.commands.at(-1)).toMatchObject({ pick: 1 });
+		h.tools.choose(0);
+		h.pointer('pointerdown', 0, 1, 9000);
+		redraw(5, boxes);
+		h.pointer('pointerdown', 0, 1, 9100);
+		h.cover.dispatchEvent(new FocusEvent('blur'));
+		h.sync({ preview: h.preview });
+		// 그 번호에 다른 상자가 와 있으면 고르지 않는다
+		h.tools.choose(1);
+		h.pointer('pointerdown', 0, 1, 12000);
+		redraw(6, [words, { ...box, x: 700 }]);
+		h.sync({ preview: h.preview });
+		expect(h.commands.at(-1)).toMatchObject({ pick: null });
+		expect(h.write).toHaveBeenCalledOnce();
+	});
+	it('손가락으로 두 번 누르면 뒤따르는 click을 막는다. 한 번 누른 것은 막지 않는다', () => {
+		const h = start();
+		h.sync({ revision: 2, segment: { ...segment, props: { boxes: [{ ...box, kind: 'text', text: '글', color: '--color-accent', font: '--font-sans' }] } } });
+		const tap = (time: number) => {
+			h.pointer('pointerdown', 0, 1, time);
+			h.pointer('pointerup', 0, 1, time);
+			const event = new Event('touchend', { cancelable: true });
+			h.cover.dispatchEvent(event);
+			return event.defaultPrevented;
+		};
+		expect([tap(1000), tap(1100), tap(5000)]).toEqual([false, true, false]);
 	});
 	it('다른 손가락·한글 조합은 무시하고 덮개의 취소·초점 이동·캡처 상실을 복원한다', () => {
 		const h = start();

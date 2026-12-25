@@ -2,9 +2,9 @@ import { applyEdit, type EditJson, type ItemShift } from './edit.client.ts';
 import type { BoxPick, EditorPart, EditorView } from './editor.client.ts';
 import type { JsonObject, JsonValue } from './format.wire.ts';
 import type { InspectorAsset, InspectorLibrary } from './inspector.wire.ts';
-import { pointerOf } from './overlay.values.ts';
+import { pathOf, pointerOf, textHolders } from './overlay.values.ts';
 import type { FieldJson } from './ports.ts';
-import { isJsonObject } from './props.values.ts';
+import { isJsonObject, Props } from './props.values.ts';
 
 export type FieldPath = (string | number)[];
 export type Option = { value: string; label: string };
@@ -50,6 +50,48 @@ export function propAt(value: JsonValue, steps: FieldPath): JsonValue | undefine
 		else return undefined;
 	}
 	return found;
+}
+
+/** 칸의 자리(JSON 포인터)를 칸 이름과 번호로 나눈다. 자식 차례로 적은 자리면 null이다 */
+export const stepsOf = (at: string): FieldPath | null =>
+	pathOf(at)?.map((key) => (/^\d+$/.test(key) ? Number(key) : key)) ?? null;
+
+/** 그 자리의 칸을 장면이 무엇으로 선언했는지 */
+function fieldAt(fields: Record<string, FieldJson>, props: JsonObject, path: FieldPath): FieldJson | undefined {
+	const [first] = path;
+	let field = typeof first === 'string' && Object.hasOwn(fields, first) ? fields[first] : undefined;
+	path.slice(1).forEach((step, index) => {
+		const value = propAt(props, path.slice(0, index + 1));
+		if (field?.kind === 'list') field = typeof step === 'number' ? field.item : undefined;
+		else if (field?.kind === 'variant' && isJsonObject(value)) field = field.cases[String(value[field.tag])]?.[step];
+		else field = undefined;
+	});
+	return field;
+}
+
+/**
+ * 고른 글을 고치는 칸의 자리. 장면이 스스로 적은 글, 여러 칸에 똑같이 적혀 어느 것인지 모르는 글, 속성에 칸이 나오지 않는 판의 장면이면
+ * null이다
+ */
+export function textField({ segment, generation }: Pick<EditorView, 'segment' | 'generation'>, { at, text }: { at: string; text?: string | undefined }): string | null {
+	const scene = generation.sceneMetas.scenes.find(({ id }) => id === segment?.scene);
+	const props = segment && Props.parse(segment.props);
+	if (!segment || !(props instanceof Props) || scene?.version !== segment.sceneVersion) return null;
+	const named = stepsOf(at);
+	const isCell = named !== null && ['string', 'number'].includes(typeof propAt(segment.props, named));
+	const { exact } = isCell || text === undefined ? { exact: [] } : textHolders(props, text);
+	const found = isCell ? at : exact.length === 1 && exact[0] ? pointerOf(exact[0].cell.path) : null;
+	const path = found === null ? null : stepsOf(found);
+	const kind = path && fieldAt(scene.fields, segment.props, path)?.kind;
+	return kind === 'text' || kind === 'number' ? found : null;
+}
+
+/** 속성에서 그 자리의 칸을 보이는 데로 가져오고 글을 모두 고른다 */
+export function openField(panel: HTMLElement | undefined, at: string) {
+	const field = panel?.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[data-at="${CSS.escape(at)}"]`);
+	field?.focus({ preventScroll: true });
+	field?.select();
+	field?.scrollIntoView({ block: 'center' });
 }
 
 /** 무대에서 고른 글이 그 목록의 몇째 항목에 든 것인지. 그 목록의 글이 아니면 undefined다 */

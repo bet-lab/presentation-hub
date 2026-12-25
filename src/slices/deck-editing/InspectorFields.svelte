@@ -8,6 +8,7 @@
 	import { changeProp, initialValue, mediaKind, optionName, type FieldPath, type InspectorContext } from './inspector.client.ts';
 	import type { ItemShift } from './edit.client.ts';
 	import type { JsonObject, JsonValue } from './format.wire.ts';
+	import { pointerOf } from './overlay.values.ts';
 	import type { FieldJson } from './ports.ts';
 	import { isJsonObject } from './props.values.ts';
 
@@ -66,9 +67,9 @@
 			{@render group(field.cases[tag], value, path, examples.filter(isJsonObject).filter((item) => item[field.tag] === tag), tag)}
 		{/key}
 	{:else if field.kind === 'text' && typeof value === 'string'}
-		<InspectorInput part={context} label={field.label} description={field.description} {name} {value} {change} multiline={value.includes('\n') || name === 'text' || name === 'description' || name === 'note'} />
+		<InspectorInput part={context} label={field.label} description={field.description} {name} at={pointerOf(path)} {value} {change} multiline={value.includes('\n') || name === 'text' || name === 'description' || name === 'note'} />
 	{:else if field.kind === 'number' && typeof value === 'number'}
-		<InspectorInput part={context} label={field.label} description={field.description} {name} {value} {change} number={field} />
+		<InspectorInput part={context} label={field.label} description={field.description} {name} at={pointerOf(path)} {value} {change} number={field} />
 	{:else if field.kind === 'media' && typeof value === 'string'}
 		<InspectorMedia {context} label={field.label} description={field.description} kind={mediaKind(field.label, name, branch)} {value} {change} />
 	{:else if field.kind === 'boolean' && typeof value === 'boolean'}

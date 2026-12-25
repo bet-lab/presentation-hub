@@ -10,7 +10,7 @@
 	import { keepReopen, readReopen } from './list-look.client.ts';
 	import SaveStatus from './SaveStatus.svelte';
 
-	let { snapshot, actions, offline, run, pinActive, pinExpanded, past, setPast, outline, stage, details }: {
+	let { snapshot, actions, offline, run, pinActive, pinExpanded, past, setPast, trips, outline, stage, details }: {
 		snapshot: EditorSnapshot;
 		actions: EditorActions;
 		offline: boolean;
@@ -19,6 +19,8 @@
 		/** 내용 자리에 이력을 열어 두었다 */
 		past: boolean;
 		setPast(open: boolean): void;
+		/** 무대의 글을 고치러 간 횟수 */
+		trips: number;
 		run(name: 'undo' | 'redo' | 'present'): void;
 		outline: Snippet;
 		/** 칸을 위아래로 쌓은 좁은 화면인지 넘긴다 */
@@ -52,6 +54,13 @@
 	const pinned = $derived(pinExpanded || pinActive);
 	$effect(() => {
 		if (pinned) untrack(() => setPast(false));
+	});
+	// 무대의 글을 고치러 가면 이력을 닫고 접힌 속성을 펼친다.
+	$effect(() => {
+		if (trips) untrack(() => {
+			setPast(false);
+			if (!small && collapsed) pane?.expand();
+		});
 	});
 
 	function togglePast(event: MouseEvent & { currentTarget: HTMLElement }) {
@@ -171,7 +180,8 @@
 	.phone { flex-wrap: wrap; }
 	.phone h2 { flex-basis: calc(100% - var(--spacing) * 16); }
 	.phone :global([data-save-status]) { margin-left: auto; }
-	.scroll { height: 100%; overflow: auto; }
+	/* 칸 속의 숨긴 선택 상자(position: absolute)가 문서 높이를 늘리면, 칸으로 갈 때 페이지까지 밀린다. */
+	.scroll { position: relative; height: 100%; overflow: auto; }
 	/* 무대가 칸의 남은 높이를 채워, 슬라이드가 그 안에 다 들어온다. */
 	.stage { display: flex; flex-direction: column; }
 	/* 작은 폭에서도 같은 칸과 iframe을 그대로 쓴다. 크기를 바꾸며 쓰던 글과 초점이 남는다. */

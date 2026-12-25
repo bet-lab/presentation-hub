@@ -1,3 +1,4 @@
+import { isDouble, isNear, type PressSpot } from './double-press.client.ts';
 import type { EditorActions, EditorView } from './editor.client.ts';
 import type { JsonValue } from './format.wire.ts';
 import { dragBox, hitBox, sceneSpace, shownBoxes, type Box, type Hit } from './free-layout.client.ts';
@@ -5,8 +6,9 @@ import { layoutMessage, readLayoutReceipt, sameLayout, type LayoutCommandJson, t
 import { sameItem } from './inspector.client.ts';
 import { logicalPoint, type PreviewResultJson } from './preview.client.ts';
 
+/** again은 글 상자를 두 번 누른 둘째 손이다. 움직이지 않고 떼면 그 글을 고치러 간다 */
 type Drag = Hit & {
-	pointer: number; box: Box; x: number; y: number; width: number; height: number; previous: number | null; moved: boolean;
+	pointer: number; box: Box; x: number; y: number; width: number; height: number; previous: number | null; again: boolean; moved: boolean;
 };
 type Pending = { command: LayoutCommandJson; drag: Drag; rect: Rect };
 /** 구간이 바뀌는 중에도 pick이 어느 구간의 번호인지 함께 알린다. */
@@ -25,8 +27,11 @@ export function drawing(view: EditorView) {
 const unchanged = (box: Rect, rect: Rect) =>
 	box.x === rect.x && box.y === rect.y && box.width === rect.width && box.height === rect.height;
 
-/** 허브가 잡은 포인터 하나만 쓴다. 새 그림·배치·문서나 편집 판이 오면 진행 중인 손을 놓는다. */
-export function bindLayoutTools(frame: HTMLIFrameElement, actions: Pick<EditorActions, 'current' | 'commit' | 'notify'>, publish: (state: State) => void, busy?: (value: boolean) => void) {
+/** 허브가 잡은 포인터 하나만 쓴다. 새 그림·배치·문서나 편집 판이 오면 진행 중인 손을 놓는다. write는 두 번 누른 글 상자의 번호를 받는다. */
+export function bindLayoutTools(
+	frame: HTMLIFrameElement, actions: Pick<EditorActions, 'current' | 'commit' | 'notify'>, publish: (state: State) => void,
+	busy?: (value: boolean) => void, write?: (index: number) => void
+) {
 	const cover = frame.parentElement?.querySelector<HTMLElement>('[data-slot="covered-frame-cover"]');
 	const host = frame.ownerDocument.defaultView;
 	if (!cover || !host) return null;
@@ -43,8 +48,11 @@ export function bindLayoutTools(frame: HTMLIFrameElement, actions: Pick<EditorAc
 	let wanted: number | null | undefined;
 	let grid = false;
 	let drag: Drag | null = null;
-	/** 누르는 사이에 다시 그려 놓친 상자와 그때의 목록. 쓰던 글을 저장하면 그렇게 된다. 새 그림의 그 번호가 같은 상자이면 고른다. */
-	let missed: { index: number; items: JsonValue[] } | null = null;
+	let last: PressSpot | null = null;
+	/** 누르는 사이에 다시 그려 놓친 손. 쓰던 글을 확정하면 그렇게 된다. 새 그림의 그 번호가 같은 상자이면 고르고, 두 번 눌렀으면 그 글을 고치러 간다. */
+	let missed: { index: number; items: JsonValue[]; text: boolean; again: boolean } | null = null;
+	/** 손가락의 둘째 누르기다. 글 칸을 열며 화면이 옮겨지므로 뒤따르는 click을 막지 않으면 그 자리에 온 단추가 눌린다. */
+	let doubled = false;
 	let pending: Pending | null = null;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const visible = () => view.segment && picture ? shownBoxes(view.segment, picture.progress) : [];
@@ -95,7 +103,7 @@ export function bindLayoutTools(frame: HTMLIFrameElement, actions: Pick<EditorAc
 			wanted = undefined;
 			missed = null;
 		} else if (held) {
-			missed = { index: held.index, items: items() };
+			missed = { index: held.index, items: items(), text: held.box.kind === 'text', again: held.again };
 			pick = held.index;
 		}
 		view = next;
@@ -105,14 +113,16 @@ export function bindLayoutTools(frame: HTMLIFrameElement, actions: Pick<EditorAc
 			pick = wanted;
 			wanted = undefined;
 		}
-		if (missed && fresh()) {
-			pick = sameItem(missed.items, items(), missed.index) ? missed.index : null;
+		const caught = missed && fresh() ? missed : null;
+		if (caught) {
 			missed = null;
+			pick = sameItem(caught.items, items(), caught.index) ? caught.index : null;
 		}
 		if (picture && !selected()) pick = null;
 		if (cover) cover.style.touchAction = picture ? 'none' : touch;
 		if (picture && (grid || pick !== null)) send();
 		show();
+		if (caught?.again && caught.index === pick) write?.(pick);
 	}
 
 	function choose(index: number | null) {
@@ -178,22 +188,36 @@ export function bindLayoutTools(frame: HTMLIFrameElement, actions: Pick<EditorAc
 	}
 
 	cover.addEventListener('pointerdown', (event) => {
-		if (event.defaultPrevented || !event.isPrimary || event.button !== 0 || drag || pending || !fresh()) return;
+		doubled = false;
+		if (event.defaultPrevented || !event.isPrimary || event.button !== 0 || drag || pending) return;
+		const spot = { time: event.timeStamp, x: event.clientX, y: event.clientY, segment: view.segment?.id };
+		const again = isDouble(last, spot);
+		if (!fresh()) {
+			if (!missed || !again) return;
+			event.preventDefault();
+			missed.again = doubled = missed.text;
+			return;
+		}
 		const p = point(event, true);
 		if (!p) return;
 		const hit = hitBox(visible(), p, pick, p.radius);
 		const box = visible().find(({ index }) => index === hit?.index)?.box;
 		event.preventDefault();
 		cover.focus({ preventScroll: true });
+		last = spot;
 		if (!hit || !box) return choose(null);
 		if (!fresh()) {
 			// 초점을 잃은 칸이 그 자리에서 글이나 수를 확정했다. 한글을 조합하던 중이면 늘 그렇다.
-			missed = { index: hit.index, items: items() };
+			missed = { index: hit.index, items: items(), text: box.kind === 'text', again: false };
 			return;
 		}
 		const previous = pick;
 		choose(hit.index);
-		drag = { ...hit, ...p, pointer: event.pointerId, box, previous, moved: false };
+		drag = {
+			...hit, ...p, pointer: event.pointerId, box, previous,
+			again: again && previous === hit.index && !hit.corner && box.kind === 'text', moved: false
+		};
+		doubled = drag.again;
 		busy?.(true);
 	}, options);
 
@@ -207,23 +231,30 @@ export function bindLayoutTools(frame: HTMLIFrameElement, actions: Pick<EditorAc
 		}
 		if (drag.pointer !== event.pointerId) return;
 		if (!p || !view.segment || p.width !== drag.width || p.height !== drag.height) return cancel();
-		const delta = { x: p.x - drag.x, y: p.y - drag.y };
+		// 두 번 누르며 손이 떨린 만큼은 옮기지 않는다. 그보다 움직이면 끌기다.
+		drag.again &&= !!last && isNear(last, { x: event.clientX, y: event.clientY });
+		const delta = drag.again ? { x: 0, y: 0 } : { x: p.x - drag.x, y: p.y - drag.y };
 		const rect = dragBox(drag.box, drag.corner, delta, grid, sceneSpace(view.deck.canvas, view.segment));
 		drag.moved ||= !unchanged(drag.box, rect);
 		const command = send(rect);
 		if (!command) return cancel();
 		show(rect);
 		if (event.type !== 'pointerup') return;
-		const last = drag;
+		const held = drag;
 		drag = null;
-		if (unchanged(last.box, rect)) return show();
+		if (unchanged(held.box, rect)) {
+			show();
+			if (held.again) write?.(held.index);
+			return;
+		}
 		// 마지막 자리를 같은 배치에서 실제로 그린 뒤에만 놓기를 확정한다.
-		pending = { command, drag: last, rect };
+		pending = { command, drag: held, rect };
 		timer = setTimeout(() => {
 			cancel();
 			actions.notify('상자를 놓지 못했습니다. 다시 시도해 주세요.');
 		}, 2000);
 	}
+	cover.addEventListener('touchend', (event) => { if (doubled && event.cancelable) event.preventDefault(); }, { ...options, passive: false });
 	cover.addEventListener('pointermove', move, options);
 	cover.addEventListener('pointerup', move, options);
 	for (const name of ['pointercancel', 'lostpointercapture'] as const) {
@@ -277,7 +308,11 @@ export function bindLayoutTools(frame: HTMLIFrameElement, actions: Pick<EditorAc
 		event.preventDefault();
 		event.stopPropagation();
 	}, options);
-	cover.addEventListener('blur', cancel, options);
+	cover.addEventListener('blur', () => {
+		// 다른 칸으로 옮겨 갔으면 늦게 온 그림이 초점을 빼앗지 않는다.
+		if (missed) missed.again = false;
+		cancel();
+	}, options);
 	host.addEventListener('blur', cancel, options);
 	frame.addEventListener('load', cancel, options);
 	frame.ownerDocument.addEventListener('visibilitychange', cancel, options);

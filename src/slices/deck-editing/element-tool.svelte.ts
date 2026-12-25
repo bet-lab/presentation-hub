@@ -6,9 +6,8 @@ import {
 	elementMessage, isAbout, readElementState, type BoxJson, type ColumnsJson, type ElementActJson, type PickedJson, type PlaceJson
 } from './element-tool.wire.ts';
 import type { AdjustJson, DeckJson } from './format.wire.ts';
-import { propAt, submit, type FieldPath } from './inspector.client.ts';
+import { propAt, stepsOf, submit, textField } from './inspector.client.ts';
 import { patchAdjust, patchList, type AdjustPatch } from './overlay.client.ts';
-import { pathOf } from './overlay.values.ts';
 import type { PreviewResultJson } from './preview.client.ts';
 
 // 무대에서 고른 요소의 상태. 무대 위의 층(ElementLayer)과 속성 칸(ElementPanel, ColumnPanel, AdjustList)이 함께 쓴다.
@@ -44,7 +43,7 @@ const find = (list: readonly AdjustJson[] | undefined, place: AdjustPlace | null
 const hasLetters = (item: AdjustJson | undefined): boolean => LETTERS.some((key) => item?.[key] !== undefined);
 
 function lengthOf({ segment }: EditorView, at: string | null): number | null {
-	const path = at === null ? null : pathOf(at)?.map((key): FieldPath[number] => (/^\d+$/.test(key) ? Number(key) : key));
+	const path = at === null ? null : stepsOf(at);
 	const value = path && segment && propAt(segment.props, path);
 	return Array.isArray(value) ? value.length : null;
 }
@@ -87,14 +86,22 @@ export function createElementTool(actions: EditorActions) {
 	const base = $derived<Move>(all?.move ?? NO_MOVE);
 	const move = $derived<Move>(own?.move ?? base);
 	const editable = $derived(!!view?.writable && !paused);
+	/** 자유 배치에서 상자 도구가 고른 글 상자의 칸. 무대는 그 칸을 그린 상자의 자리로 답할 수 있어 wanted와 따로 둔다 */
+	let boxAt = $state<string | null>(null);
+	/** 고른 글을 고치는 속성의 칸. 없으면 null이다 */
+	const field = $derived(view && picked ? textField(view, boxAt === null ? picked.place : { at: boxAt }) : null);
+	/** 글을 고치러 갈 칸. 속성이 그 칸을 찾아간 뒤 비운다 */
+	let goal = $state.raw<{ readonly at: string } | null>(null);
+	/** 글을 고치러 간 횟수 */
+	let trips = $state(0);
 
 	let frame: HTMLIFrameElement | null = null;
 	let picture: PreviewResultJson | null = null;
 	/** 답을 받은 때의 덱이나 그 뒤에 이 도구가 저장한 덱. 지금 덱이 이것이 아니면 다시 고를 때까지 값을 쓰지 않는다 */
 	let trusted: DeckJson | null = null;
 	let wanted: Wanted | null = null;
-	/** 자유 배치에서 상자 도구가 고른 글 상자의 칸. 무대는 그 칸을 그린 상자의 자리로 답할 수 있어 wanted와 따로 둔다 */
-	let boxAt: string | null = null;
+	/** 답이 오면 그 글을 고치러 간다 */
+	let writing = false;
 	/** 답을 받기 전에 그림이 바뀌면 새 그림에서 다시 할 일 */
 	let intent: Point | 'up' | null = null;
 	/** 찾지 못했을 때 이어서 찾아볼 자리 */
@@ -163,7 +170,9 @@ export function createElementTool(actions: EditorActions) {
 			ownPlace = adjust[next.own ?? -1] ?? null;
 			wanted = { place: next.place, list: next.list?.at ?? null, size: lengthOf(view, next.list?.at ?? null) };
 			if (climb) up();
+			else if (writing) go();
 		}
+		writing = false;
 		if (attempt && !worn && !asked) wear();
 	}
 	/** 새 그림에서는 무대가 고른 것을 잊는다. 하려던 일이 있으면 그것을 하고, 아니면 같은 요소를 다시 고른다 */
@@ -188,6 +197,7 @@ export function createElementTool(actions: EditorActions) {
 	/** 누른 자리의 요소를 고른다. 무대는 같은 요소를 다시 누르면 위 묶음으로 올라간다. fresh면 앞의 누르기를 먼저 잊게 한다 */
 	function pick(at: Point, fresh = false) {
 		// 다시 그리는 중이면 새 그림에서 묻는다. 무대가 그리지 못했으면 물을 그림이 오지 않는다
+		writing = false;
 		if (paused || inTransition || isFree() || !(picture ?? view?.preview?.pending)) return;
 		settle();
 		choosing = true;
@@ -198,7 +208,25 @@ export function createElementTool(actions: EditorActions) {
 		if (fresh) send({ act: 'look', place: null });
 		ask({ act: 'pick', x: at.x, y: at.y });
 	}
+	/** 그 칸으로 간다. 자유 배치에서는 상자 도구가 두 번 누른 글 상자의 칸을 준다 */
+	function go(at = field) {
+		if (!editable || at === null) return;
+		goal = { at };
+		trips++;
+	}
+	/** 글을 고치는 칸으로 간다. 자리를 주면 그 자리의 글이고, 앞의 누르기가 묶음으로 올라갔어도 글부터 다시 고른다 */
+	function write(at?: Point) {
+		if (at) {
+			pick(at, true);
+			writing = choosing;
+			return;
+		}
+		// 목록 칸에서 다른 항목을 열어 두었어도 이 글의 항목으로 돌아오게 새로 고른 것으로 센다
+		if (editable && field !== null) picks++;
+		go();
+	}
 	function up() {
+		writing = false;
 		if (inTransition) return;
 		settle();
 		intent = 'up';
@@ -215,6 +243,7 @@ export function createElementTool(actions: EditorActions) {
 		if (picture) look();
 	}
 	function clear() {
+		writing = false;
 		settle();
 		forget();
 		intent = null;
@@ -446,6 +475,7 @@ export function createElementTool(actions: EditorActions) {
 			columns = columnPlace = boxAt = null;
 		}
 		if (elsewhere || inTransition || preview?.error) {
+			writing = false;
 			intent = null;
 			choosing = false;
 		}
@@ -492,6 +522,11 @@ export function createElementTool(actions: EditorActions) {
 		get away() { return isAway ? AWAY : ''; },
 		get dragging() { return dragging; },
 		get breaks() { return breaks; },
+		get field() { return field; },
+		get goal() { return goal; },
+		/** 글을 고치러 간 횟수. 늘면 접힌 속성을 펼친다 */
+		get trips() { return trips; },
+		arrive() { goal = null; },
 		connect(next: HTMLIFrameElement) {
 			frame = next;
 			const host = next.ownerDocument.defaultView;
@@ -508,7 +543,7 @@ export function createElementTool(actions: EditorActions) {
 				asked = 0;
 			};
 		},
-		sync, pick, up, choose, clear, leave, change, cancel, reset, spread, remove, grab, drag, drop, nudge, settle,
+		sync, pick, write, go, up, choose, clear, leave, change, cancel, reset, spread, remove, grab, drag, drop, nudge, settle,
 		point(at: Point) {
 			hoverNext = at;
 			if (!hoverAsked) point();

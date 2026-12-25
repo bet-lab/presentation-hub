@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onDestroy, untrack } from 'svelte';
+	import { onDestroy, tick, untrack } from 'svelte';
 	import { showResult } from '$hub-ui/parts/result-toast.ts';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as Field from '$hub-ui/ui/field/index.ts';
@@ -13,7 +13,7 @@
 	import type { BoxPick, EditorPart } from './editor.client.ts';
 	import type { ElementTool } from './element-tool.svelte.ts';
 	import ElementPanel from './ElementPanel.svelte';
-	import { beatNotes, submit, themeOptions } from './inspector.client.ts';
+	import { beatNotes, openField, submit, themeOptions } from './inspector.client.ts';
 	import { readInspectorLibrary, type InspectorLibrary } from './inspector.wire.ts';
 	import InspectorFields from './InspectorFields.svelte';
 	import InspectorChoice from './InspectorChoice.svelte';
@@ -66,6 +66,14 @@
 			})
 			.catch(() => { if (!controller.signal.aborted) failed = true; });
 		return () => controller.abort();
+	});
+
+	// 무대의 글을 고치러 오면 어느 탭을 보고 있었든 그 칸을 연다.
+	$effect(() => {
+		const to = tool.goal;
+		if (!to) return;
+		untrack(() => { tool.arrive(); tab = 'content'; issue = ''; });
+		void tick().then(() => openField(panel, to.at));
 	});
 
 	function pick(index: number) {

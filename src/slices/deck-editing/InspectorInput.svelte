@@ -10,9 +10,11 @@
 	import type { FieldJson } from './ports.ts';
 	import { lookOwner } from './take-view.client.ts';
 
-	let { part, label, value, change, multiline = false, number, name, description, shared = false }: {
+	let { part, label, value, change, multiline = false, number, name, at, description, shared = false }: {
 		part: EditorPart; label: string; value: string | number; change: Change; multiline?: boolean; description?: string | null;
 		number?: Extract<FieldJson, { kind: 'number' }>; name?: string;
+		/** 구간의 내용에서 이 칸이 고치는 자리(JSON 포인터). 무대의 글을 고치러 올 때 이 자리로 찾는다. */
+		at?: string;
 		/** 덱 전체의 값이라 구간을 바꿔도 같은 칸이다. */
 		shared?: boolean;
 	} = $props();
@@ -157,17 +159,17 @@
 	<Field.Label for={id}>{label}</Field.Label>
 	{#if description}<Field.Description id={id + '-description'}>{description}</Field.Description>{/if}
 	{#if multiline}
-		<Textarea {id} bind:ref={field} data-field={name} rows={2} class="min-h-16 resize-y" value={shown} readonly={!writable}
+		<Textarea {id} bind:ref={field} data-field={name} data-at={at} rows={2} class="min-h-16 resize-y" value={shown} readonly={!writable}
 			aria-invalid={!!issue} aria-describedby={described} {...handlers} />
 	{:else if unit}
 		<InputGroup.Root class="h-8">
-			<InputGroup.Input {id} bind:ref={field} data-field={name} data-number={name} class="h-full min-w-0" value={shown}
+			<InputGroup.Input {id} bind:ref={field} data-field={name} data-at={at} data-number={name} class="h-full min-w-0" value={shown}
 				readonly={!writable} inputmode="decimal" aria-invalid={!!issue} aria-describedby={described} {...handlers} />
 			<InputGroup.Addon align="inline-end"><InputGroup.Text id={id + '-unit'}>{unit}</InputGroup.Text></InputGroup.Addon>
 		</InputGroup.Root>
 	{:else}
-		<Input {id} bind:ref={field} data-field={name} data-number={number ? name : undefined} class="h-8" value={shown} readonly={!writable}
-			inputmode={number ? 'decimal' : undefined} aria-invalid={!!issue} aria-describedby={described} {...handlers} />
+		<Input {id} bind:ref={field} data-field={name} data-at={at} data-number={number ? name : undefined} class="h-8" value={shown}
+			readonly={!writable} inputmode={number ? 'decimal' : undefined} aria-invalid={!!issue} aria-describedby={described} {...handlers} />
 	{/if}
 	{#if moved}
 		<div id={id + '-moved'} role="alert" class="grid gap-1 text-warning" data-draft-moved>

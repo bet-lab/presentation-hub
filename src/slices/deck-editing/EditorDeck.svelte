@@ -85,7 +85,7 @@
 		select={actions.select} flush={session.saving.flush} dirty={tab.pinDirty}>
 		{#snippet children(pins)}
 			<div bind:this={root} class="min-w-0 scroll-mt-bar" data-deck-editor={view.deck.id}>
-				<EditorPanels {snapshot} {actions} offline={tab.offline} run={tab.run} pinActive={pins.active} pinExpanded={pins.expanded} {past} {setPast} bind:this={panels}>
+				<EditorPanels {snapshot} {actions} offline={tab.offline} run={tab.run} pinActive={pins.active} pinExpanded={pins.expanded} {past} {setPast} trips={tool.trips} bind:this={panels}>
 					{#snippet outline()}
 						<SegmentList {view} {actions} send={(way) => sender?.open(way)} bind:this={list} />
 					{/snippet}

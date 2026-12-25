@@ -173,7 +173,8 @@
 		<div inert={blocked} class="shrink-0">
 			{#if frame && segment.scene === 'free-layout'}
 				<div class="border-t bg-background px-3 py-2">
-					<FreeLayoutTools {blocked} bind:busy={layoutBusy} {view} actions={session.actions} {frame} bind:picked bind:box />
+					<FreeLayoutTools {blocked} bind:busy={layoutBusy} {view} actions={session.actions} {frame} bind:picked bind:box
+						write={(index) => tool.go('/boxes/' + index + '/text')} />
 				</div>
 			{/if}
 			<TakeStrip {view} actions={session.actions} {segment} />

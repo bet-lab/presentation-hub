@@ -6,8 +6,10 @@
 	import { bindLayoutTools, drawing } from './free-layout-input.client.ts';
 	import type { Rect } from './free-layout.wire.ts';
 
-	let { view, actions, frame, blocked, picked = $bindable(), box = $bindable(null), busy = $bindable(false) }: EditorPart & {
+	let { view, actions, frame, blocked, write, picked = $bindable(), box = $bindable(null), busy = $bindable(false) }: EditorPart & {
 		frame: HTMLIFrameElement; blocked: boolean; picked: BoxPick | null; busy?: boolean;
+		/** 두 번 누른 글 상자의 글을 고치러 간다 */
+		write(index: number): void;
 		/** 지금 고른 상자. 고른 것을 풀면 null이다 */
 		box?: number | null;
 	} = $props();
@@ -34,7 +36,12 @@
 			if (segment && next.pick !== null && next.pick !== selection.pick) picked = { segment, index: next.pick, by: 'stage' };
 			selection = next;
 			box = next.pick;
-		}, (value) => busy = value));
+		}, (value) => busy = value, (index) => {
+			// 이 상자를 고른 뒤 목록에서 다른 상자를 열었을 수 있다.
+			const { segment } = commands.current();
+			if (segment) picked = { segment: segment.id, index, by: 'stage' };
+			write(index);
+		}));
 		controls = binding;
 		return () => { binding?.dispose(); busy = false; box = null; };
 	});

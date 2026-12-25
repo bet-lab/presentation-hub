@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { applyEdit, type EditJson } from './edit.client.ts';
 import type { EditorPart, EditorView } from './editor.client.ts';
-import { beatNotes, changeProp, compatible, initialValue, itemAt, itemFor, itemName, mediaKind, numericInput, propAt, sameItem, sameSelection, shownNumber, submit, themeOptions } from './inspector.client.ts';
+import { beatNotes, changeProp, compatible, initialValue, itemAt, itemFor, itemName, mediaKind, numericInput, propAt, sameItem, sameSelection, shownNumber, submit, textField, themeOptions } from './inspector.client.ts';
 import { readInspectorLibrary } from './inspector.wire.ts';
 import type { JsonValue } from './format.wire.ts';
 import type { FieldJson, SceneMetaJson } from './ports.ts';
@@ -182,6 +182,23 @@ describe('같은 작업 공간에서 읽은 애셋과 테마', () => {
 		expect(assets[0]).toMatchObject({ source: '원본', rights: { note: '표시' } });
 		expect(compatible(listing.assets, mediaKind('영상', 'src'), 'asset-0').map((item) => item.id)).toEqual(['asset-1']);
 		expect(compatible(listing.assets, 'either')).toHaveLength(3);
+	});
+	it('고른 글의 자리로 그 글을 고치는 칸을 찾는다. 여러 줄 글의 한 줄은 그 글의 칸이고, 어느 칸인지 모르거나 칸이 없으면 찾지 않는다', () => {
+		const { view } = fixture();
+		const text = (value: string) => ({ kind: 'text', width: 20, appear: 1, 'a/b~c': value });
+		const at = (items: JsonValue[], place: { at: string; text?: string }, version = 1) =>
+			textField({ ...view, segment: view.segment && { ...view.segment, sceneVersion: version, props: { boxes: items } } }, place);
+		const boxes = [text('첫 줄\n둘째 줄'), text('같은 글'), text('같은 글'), { kind: 'image', width: 20, appear: 1, src: ref }];
+		expect(at(boxes, { at: '/boxes/0/a~1b~0c' })).toBe('/boxes/0/a~1b~0c');
+		expect(at(boxes, { at: '/boxes/0/width' })).toBe('/boxes/0/width');
+		expect(at(boxes, { at: '1/3', text: '둘째 줄' })).toBe('/boxes/0/a~1b~0c');
+		expect(at(boxes, { at: '/boxes/0', text: '첫 줄' })).toBe('/boxes/0/a~1b~0c');
+		expect(at(boxes, { at: '1/3', text: '같은 글' })).toBeNull();
+		expect(at(boxes, { at: '1/3', text: '장면이 적은 글' })).toBeNull();
+		expect(at(boxes, { at: '1/3' })).toBeNull();
+		expect(at(boxes, { at: '/boxes/3/src' })).toBeNull();
+		expect(at(boxes, { at: '/boxes/9/width' })).toBeNull();
+		expect(at(boxes, { at: '/boxes/0/width' }, 2)).toBeNull();
 	});
 	it('애셋을 고르고 들어오면 그 종류를 받는 첫 항목을 연다. 받을 항목이 없으면 고르지 않는다', () => {
 		const items: JsonValue[] = [{ kind: 'text' }, { kind: 'image', src: ref }, { kind: 'video', src: ref }];

@@ -260,6 +260,59 @@ describe('고르기', () => {
 		expect(h.tool.picks).toBe(5);
 	});
 
+	it('두 번 누른 글을 고치는 칸을 알린다. 이미 고른 글이어도 위 묶음으로 올라가지 않고, 답이 오기 전에는 알리지 않는다', () => {
+		const h = open();
+		h.pick(point());
+		expect(h.tool.field).toBe('/points/1');
+		h.tool.write({ x: 10, y: 20 });
+		expect(h.sent.slice(-2)).toMatchObject([{ act: 'look', place: null }, { act: 'pick', x: 10, y: 20 }]);
+		expect([h.tool.goal, h.tool.trips]).toEqual([null, 0]);
+		h.answer(point());
+		expect([h.tool.goal, h.tool.trips, h.tool.picks]).toEqual([{ at: '/points/1' }, 1, 2]);
+		h.tool.arrive();
+		expect([h.tool.goal, h.tool.trips]).toEqual([null, 1]);
+		// 단추로 가면 묻지 않고 바로 간다. 목록에서 다른 항목을 열어 두었어도 따라오게 새로 고른 것으로 센다
+		const { length } = h.sent;
+		h.tool.write();
+		expect([h.tool.goal, h.tool.picks, h.sent.length]).toEqual([{ at: '/points/1' }, 3, length]);
+	});
+
+	it.each([
+		['고칠 칸이 없는 글', point({ place: { at: '1/2', text: '장면이 적은 글', tag: 'p', of: 1 }, list: null, text: '장면이 적은 글' })],
+		['글이 아닌 묶음', picked({ place: { at: '1', tag: 'div', of: 1 }, text: '' })], ['빈 자리', null]
+	])('%s을 두 번 누르면 어디로도 가지 않는다', (_, found) => {
+		const h = open();
+		h.tool.write({ x: 1, y: 2 });
+		h.answer(found);
+		expect([h.tool.field, h.tool.goal, h.tool.trips]).toEqual([null, null, 0]);
+		h.tool.write();
+		expect(h.tool.goal).toBeNull();
+		// 이어서 누른 다른 글로 앞의 일이 넘어가지 않는다
+		h.pick(point());
+		expect(h.tool.goal).toBeNull();
+	});
+
+	it('답을 기다리는 사이 다른 것을 누르거나 다른 구간으로 가면 글을 고치러 가지 않는다. 다시 그리는 동안 두 번 누른 것은 새 그림에서 간다', () => {
+		const h = open();
+		h.tool.write({ x: 1, y: 2 });
+		h.tool.pick({ x: 50, y: 2 });
+		h.answer(point());
+		expect(h.tool.goal).toBeNull();
+		h.tool.write({ x: 1, y: 2 });
+		h.go('b');
+		h.redraw();
+		h.answer(picked());
+		expect(h.tool.goal).toBeNull();
+		h.tool.write({ x: 1, y: 2 });
+		h.redraw();
+		h.answer(picked());
+		expect(h.tool.goal).toEqual({ at: '/title' });
+		h.tool.arrive();
+		h.lock();
+		h.tool.write();
+		expect(h.tool.goal).toBeNull();
+	});
+
 	it('내용 칸에 글을 적는 동안의 그림에서도 고른 채로 남는다. 덱은 아직 그대로다', () => {
 		const h = open();
 		h.pick(point());
