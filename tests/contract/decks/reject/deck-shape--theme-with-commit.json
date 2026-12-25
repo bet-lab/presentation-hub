@@ -1,0 +1,11 @@
+{
+  "v": 1,
+  "id": "deck-shape-theme-with-commit",
+  "title": "테마는 커밋에 묶지 않는다",
+  "canvas": {
+    "w": 1280,
+    "h": 720
+  },
+  "theme": "default@111111111111111111111111111111111111111a",
+  "segments": []
+}

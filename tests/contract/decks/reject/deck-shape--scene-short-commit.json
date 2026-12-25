@@ -1,0 +1,24 @@
+{
+  "v": 1,
+  "id": "deck-shape-scene-short-commit",
+  "title": "짧은 커밋",
+  "canvas": {
+    "w": 1280,
+    "h": 720
+  },
+  "theme": "default",
+  "segments": [
+    {
+      "id": "one",
+      "scene": "quote-card@1a2b3c4",
+      "sceneVersion": 1,
+      "seed": 11,
+      "props": {
+        "quote": "물",
+        "accent": "--color-accent",
+        "align": "center"
+      },
+      "beats": []
+    }
+  ]
+}
