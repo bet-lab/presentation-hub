@@ -5,7 +5,11 @@ import type { LibraryItemJson } from './item.wire.ts';
 export type SceneSource = { prefix: string; id: string | null; scenes: string[]; revision: number };
 
 /** 화면과 검증된 항목의 매체 경계 사이에서만 접두사를 뺀다. */
-export const mediaUrl = (ref?: string) => ref ? '/media/' + ref.slice('media:'.length) : undefined;
+export function mediaUrl(ref: string): string;
+export function mediaUrl(ref?: string): string | undefined;
+export function mediaUrl(ref?: string) {
+	return ref ? '/media/' + ref.slice('media:'.length) : undefined;
+}
 
 /** 쪽 번호는 1부터 센다. 유효한 쪽을 선택하지 않았으면 첫 쪽이다. */
 export function pageNumber(item: LibraryItemJson, piece?: string, sheet?: string | null) {

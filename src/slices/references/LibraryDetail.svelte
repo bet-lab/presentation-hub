@@ -2,11 +2,13 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import { page as route } from '$app/state';
+	import Maximize2Icon from '@lucide/svelte/icons/maximize-2';
 	import { choices, original } from './asset-screen.client.ts';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import NativeSelect from '$hub-ui/parts/NativeSelect.svelte';
 	import ToggleButton from '$hub-ui/parts/ToggleButton.svelte';
 	import LibraryPicture from './LibraryPicture.svelte';
+	import PictureViewer from './PictureViewer.svelte';
 	import Recording from './Recording.svelte';
 	import DeckReadings from './DeckReadings.svelte';
 	import { itemPieces, type LibraryItemJson } from './item.wire.ts';
@@ -33,6 +35,12 @@
 	// 타일이 장면에서 왔더라도 쪽과 여러 캡처 중에서 고른 그림을 썸네일로 가리지 않는다.
 	const scene = $derived(sheet || images.length > 1 ? undefined : sceneImage(item, source));
 	const overlayUrl = $derived(overlay ? mediaUrl(sheet?.overlay) : undefined);
+	/** 창 가득 볼 그림. 덱은 모든 쪽, 캡처가 여럿이면 모든 캡처를 넘겨 본다. */
+	const views = $derived(deck ? deck.pages.map((entry, i) => ({ src: (i === page - 1 && overlayUrl) || mediaUrl(entry.image), name: `${item.title} ${i + 1}쪽` })) :
+		images.length > 1 ? images.map((ref, i) => ({ src: mediaUrl(ref), name: `${item.title} 캡처 ${i + 1}` })) :
+			[scene ?? picture].flatMap((src) => src ? [{ src, name: item.title }] : []));
+	let viewing = $state(false);
+	let opener = $state<HTMLButtonElement>();
 	const assets = $derived(route.params.name
 		? resolve('/(hub)/w/[name]/assets', { name: route.params.name }) : resolve('/(hub)/(live)/assets'));
 	const selection = $derived(deck ? '&kind=page&page=' + page : video && !still ? '&kind=clip' :
@@ -49,8 +57,18 @@
 	{:else if video && !still}
 		{#key video}<Recording src={video} poster={scene ?? picture} title={item.title} />{/key}
 	{:else}
-		<LibraryPicture src={overlayUrl ?? (still ? undefined : scene)} fallback={overlayUrl ? undefined : picture}
-			alt={sheet ? `${item.title} ${page}쪽${overlayUrl ? ' 측정 위치 표시' : ''}` : item.title} contain />
+		<div class="relative">
+			<LibraryPicture src={overlayUrl ?? (still ? undefined : scene)} fallback={overlayUrl ? undefined : picture}
+				alt={sheet ? `${item.title} ${page}쪽${overlayUrl ? ' 측정 위치 표시' : ''}` : item.title} contain />
+			{#if views.length}
+				<button type="button" bind:this={opener} aria-label="화면 가득 보기" title="화면 가득 보기" aria-haspopup="dialog" onclick={() => viewing = true}
+					class="absolute inset-0 flex cursor-zoom-in items-end justify-end p-2 focus-visible:outline-2 focus-visible:outline-ring">
+					<span class="grid size-7 place-items-center rounded-md border border-border bg-background"><Maximize2Icon class="size-3.5" /></span>
+				</button>
+			{/if}
+		</div>
+		<PictureViewer bind:open={viewing} title={item.title} pictures={views} index={deck ? page - 1 : images.length > 1 ? captureIndex : 0}
+			choose={(index) => { if (deck) choose('page-' + (index + 1)); else captureIndex = index; }} restore={() => opener?.focus()} />
 	{/if}
 	{#if video && images.length}
 		<ToggleButton pressed={still} onclick={() => still = !still}>캡처 보기</ToggleButton>
