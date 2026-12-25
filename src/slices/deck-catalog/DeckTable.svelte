@@ -1,6 +1,7 @@
 <!--
 	덱 목록의 표. 줄과 열을 1px 선으로 가른다. 제목 열이 남는 폭을 받고 나머지 열은 폭이 정해져 있어, 넓은 화면에서도 값의 세로줄이
 	흩어지지 않는다. 표가 본문보다 넓어지는 좁은 화면에서는 표 안에서 가로로 민다(표 부품의 칸이 넘침을 맡는다).
+	머리를 누르면 그 열의 차례로 놓는다. 읽지 못한 덱은 어느 차례에서나 맨 뒤다.
 	제목을 고르면 편집 화면이 열린다. 경고가 있는 덱은 제목 아래에 경고마다 규칙 이름과 글을 둔다.
 	읽지 못한 덱의 줄은 id 와 「읽지 못했습니다」, 규칙 이름과 글만 보이고 발표 링크가 없다.
 -->
@@ -11,11 +12,17 @@
 	import DeckEditLink from './DeckEditLink.svelte';
 	import DeckActions from './DeckActions.svelte';
 	import BakeStatus from './BakeStatus.svelte';
+	import EditedAt from './EditedAt.svelte';
 	import IssueLines from './IssueLines.svelte';
+	import SortHead from './SortHead.svelte';
+	import type { DeckSort } from './list-view.values.ts';
 	import { canvasText, deckName, type DeckListJson } from './list.wire.ts';
 
-	let { list, presentUrl, workspace, duplicate, remove }: {
+	let { list, sort, onsort, presentUrl, workspace, duplicate, remove }: {
+		/** 이미 sort의 차례대로 놓인 목록 */
 		list: DeckListJson;
+		sort: DeckSort;
+		onsort(sort: DeckSort): void;
 		presentUrl(id: string): string;
 		workspace?: string;
 		duplicate?: (id: string, opener: HTMLElement) => void;
@@ -31,15 +38,16 @@
 	const ROW = 'h-row hover:bg-muted';
 </script>
 
-<Table.Root class="min-w-3xl table-fixed border-b" aria-label="덱">
+<Table.Root class="min-w-4xl table-fixed border-b" aria-label="덱">
 	<Table.Header class="bg-muted">
 		<Table.Row class="hover:bg-transparent">
-			<Table.Head class="{HEAD} {FIRST}">제목</Table.Head>
-			<Table.Head class="{HEAD} w-36">id</Table.Head>
-			<Table.Head class="{HEAD} w-24">화면 비율</Table.Head>
-			<Table.Head class="{HEAD} w-24">테마</Table.Head>
-			<Table.Head class="{HEAD} w-16 text-right">구간</Table.Head>
-			<Table.Head class="{HEAD} w-16 text-right">경고</Table.Head>
+			<SortHead class="{HEAD} {FIRST}" column="title" label="제목" {sort} {onsort} />
+			<SortHead class="{HEAD} w-36" column="id" label="id" {sort} {onsort} />
+			<SortHead class="{HEAD} w-26" column="edited" label="마지막 수정" {sort} {onsort} />
+			<SortHead class="{HEAD} w-24" column="canvas" label="화면 비율" {sort} {onsort} />
+			<SortHead class="{HEAD} w-24" column="theme" label="테마" {sort} {onsort} />
+			<SortHead class="{HEAD} w-16" column="segments" label="구간" end {sort} {onsort} />
+			<SortHead class="{HEAD} w-16" column="warnings" label="경고" end {sort} {onsort} />
 			<Table.Head class="{HEAD} {LAST} w-28 [@media(hover:none)]:w-36">동작</Table.Head>
 		</Table.Row>
 	</Table.Header>
@@ -61,6 +69,7 @@
 					{/if}
 				</Table.Cell>
 				<Table.Cell class="{CELL} truncate font-mono text-2xs text-muted-foreground" title={deck.id}>{deck.id}</Table.Cell>
+				<Table.Cell class={CELL}>{#if deck.edited !== undefined}<EditedAt at={deck.edited} />{/if}</Table.Cell>
 				<Table.Cell class="{CELL} tabular-nums">{canvasText(deck.canvas)}</Table.Cell>
 				<Table.Cell class="{CELL} truncate font-mono text-2xs" title={deck.theme}>{deck.theme}</Table.Cell>
 				<Table.Cell class="{CELL} text-right tabular-nums">{deck.segmentCount}</Table.Cell>
@@ -87,7 +96,7 @@
 					</span>
 				</Table.Cell>
 				<Table.Cell class="{CELL} truncate font-mono text-2xs text-muted-foreground" title={deck.id}>{deck.id}</Table.Cell>
-				<Table.Cell colspan={5} class="{CELL} {LAST} py-1.5 whitespace-normal">
+				<Table.Cell colspan={6} class="{CELL} {LAST} py-1.5 whitespace-normal">
 					<IssueLines issues={deck.errors} tone="destructive" />
 				</Table.Cell>
 			</Table.Row>

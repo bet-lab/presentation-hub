@@ -1,4 +1,4 @@
-import { readFile, rm, writeFile } from 'node:fs/promises';
+import { readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test, type Locator, type Page, type Request } from '@playwright/test';
 import sharp from 'sharp';
@@ -79,6 +79,16 @@ async function copyDemo(root: string, id: string, title: string): Promise<void> 
 	const demo: unknown = JSON.parse(await readFile(join(root, 'decks', 'demo', 'deck.json'), 'utf8'));
 	await putDeck(root, id, `${JSON.stringify(Object.assign({}, demo, { id, title }), null, 2)}\n`);
 }
+
+/** 덱을 그 날에 고친 것으로 적는다. 사본은 Git 저장소가 아니라서 파일의 때가 목록의 차례가 된다 */
+const editedAt = (root: string, id: string, day: number): Promise<void> => {
+	const at = new Date(Date.UTC(2026, 0, day));
+	return utimes(join(root, 'decks', id, 'deck.json'), at, at);
+};
+
+/** 화면에 놓인 덱의 차례 */
+const order = (page: Page, testId: 'deck-card' | 'deck-row'): Promise<(string | undefined)[]> =>
+	page.getByTestId(testId).evaluateAll((decks) => decks.map((deck) => deck.dataset.deckId));
 
 /** 예제 내용을 복사해 prepare 로 고친 뒤 허브를 띄운다. */
 async function openSite(prepare: (root: string) => Promise<void>): Promise<Site> {
@@ -197,7 +207,7 @@ test('카드 격자가 기본이고, 표로 바꾼 보기가 주소에 남아 �
 	await expect(row(page, 'demo').locator('[data-bake="ready"]')).toHaveText('발표 가능');
 	await expect(card(page, 'demo')).toHaveCount(0);
 	// 구간 수가 표의 열에 보인다
-	await expect(row(page, 'demo').getByRole('cell').nth(4)).toHaveText('4');
+	await expect(row(page, 'demo').getByRole('cell').nth(5)).toHaveText('4');
 
 	await page.reload();
 	await expect(page).toHaveURL(/\/decks\?view=table$/);
@@ -400,6 +410,10 @@ test.describe('덱이 여럿인 목록', () => {
 			await putDeck(root, 'quarterly-review', emptyDeck('quarterly-review', 'Quarterly Review'));
 			await putDeck(root, 'warned-deck', warnedDeck('warned-deck', '경고가 붙은 덱'));
 			await putDeck(root, 'broken-deck', '{ "v": 1');
+			await editedAt(root, 'demo', 2);
+			await editedAt(root, 'pages', 4);
+			await editedAt(root, 'quarterly-review', 1);
+			await editedAt(root, 'warned-deck', 3);
 		});
 	});
 
@@ -437,6 +451,34 @@ test.describe('덱이 여럿인 목록', () => {
 		await expect(page).toHaveURL(/\/decks$/);
 		await expect(page.getByTestId('deck-card')).toHaveCount(5);
 		await expect(page.getByTestId('deck-count')).toHaveText('덱 5개');
+	});
+
+	test('최근에 고친 덱부터 놓고, 표는 머리를 눌러 차례를 바꾼다. 차례는 주소에 남는다', async ({ page }) => {
+		const recent = ['pages', 'warned-deck', 'demo', 'quarterly-review', 'broken-deck'];
+		await openDecks(page, `${site.hub.url}/decks`, 'demo');
+		expect(await order(page, 'deck-card')).toEqual(recent);
+		await expect(card(page, 'pages').getByTestId('deck-edited')).toHaveAttribute('title', '2026년 1월 4일 09:00에 수정');
+
+		await formItem(page, '표로 보기').click();
+		const head = (name: string) => page.getByRole('columnheader', { name });
+		await expect(head('마지막 수정')).toHaveAttribute('aria-sort', 'descending');
+		expect(await order(page, 'deck-row')).toEqual(recent);
+
+		await head('id').getByRole('button').click();
+		await expect(head('id')).toHaveAttribute('aria-sort', 'ascending');
+		await expect(head('마지막 수정')).not.toHaveAttribute('aria-sort');
+		await expect(page).toHaveURL(/[?&]sort=id/);
+		expect(await order(page, 'deck-row')).toEqual(['demo', 'pages', 'quarterly-review', 'warned-deck', 'broken-deck']);
+		await page.reload();
+		await expect(head('id')).toHaveAttribute('aria-sort', 'ascending');
+
+		// 키보드로도 바꾸고, 세 번째에는 최근에 고친 차례로 돌아온다
+		await head('id').getByRole('button').press('Enter');
+		await expect(page).toHaveURL(/[?&]sort=-id/);
+		expect(await order(page, 'deck-row')).toEqual(['warned-deck', 'quarterly-review', 'pages', 'demo', 'broken-deck']);
+		await head('id').getByRole('button').press('Enter');
+		await expect(page).not.toHaveURL(/sort=/);
+		expect(await order(page, 'deck-row')).toEqual(recent);
 	});
 
 	test('읽지 못한 덱은 그 카드(표에서는 그 줄)만 오류로 보이고 나머지는 보인다', async ({ page }) => {
@@ -553,7 +595,12 @@ test.describe('스크롤이 필요한 긴 목록', () => {
 	test.beforeAll(async () => {
 		test.setTimeout(120_000);
 		site = await openSite(async (root) => {
-			for (let n = 1; n <= 24; n++) await copyDemo(root, `deck-${String(n).padStart(2, '0')}`, `무늬 ${n}`);
+			for (let n = 1; n <= 24; n++) {
+				const id = `deck-${String(n).padStart(2, '0')}`;
+				await copyDemo(root, id, `무늬 ${n}`);
+				await editedAt(root, id, 30 - n);
+			}
+			for (const id of ['demo', 'pages']) await editedAt(root, id, 1);
 		});
 	});
 	test.afterAll(async () => {
@@ -653,6 +700,16 @@ test.describe('스크롤이 필요한 긴 목록', () => {
 		await expect(card(page, 'deck-01').getByTestId('deck-edit')).toBeFocused();
 		await expect(pictureState(page, 'deck-01')).toHaveAttribute('data-picture', 'drawn');
 		expect(calls).toBe(2);
+	});
+
+	test('고친 덱이 맨 앞으로 옮겨 가도 그 제목의 초점이 남는다', async ({ page }) => {
+		await openDecks(page, `${site.hub.url}/decks`, 'deck-06');
+		const title = card(page, 'deck-06').getByTestId('deck-edit');
+		await title.focus();
+		await copyDemo(site.root, 'deck-06', '고친 제목');
+		await expect(title).toHaveText('고친 제목');
+		expect((await order(page, 'deck-card'))[0]).toBe('deck-06');
+		await expect(title).toBeFocused();
 	});
 });
 

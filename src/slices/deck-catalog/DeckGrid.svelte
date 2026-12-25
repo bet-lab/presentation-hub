@@ -14,6 +14,7 @@
 	import DeckEditLink from './DeckEditLink.svelte';
 	import DeckActions from './DeckActions.svelte';
 	import BakeStatus from './BakeStatus.svelte';
+	import EditedAt from './EditedAt.svelte';
 	import IssueLines from './IssueLines.svelte';
 	import { canvasText, deckName, type DeckListJson } from './list.wire.ts';
 
@@ -76,7 +77,10 @@
 					{#if deck.bake}
 						<BakeStatus id={deck.id} {name} bake={deck.bake} />
 					{/if}
-					<p class="truncate font-mono text-2xs text-muted-foreground" title={deck.id}>{deck.id}</p>
+					<div class="flex min-w-0 items-baseline gap-3 text-2xs text-muted-foreground">
+						<p class="min-w-0 flex-1 truncate font-mono" title={deck.id}>{deck.id}</p>
+						{#if deck.edited !== undefined}<EditedAt at={deck.edited} />{/if}
+					</div>
 					<p class="flex min-w-0 flex-wrap items-center gap-x-3 text-2xs text-muted-foreground">
 						<span class="tabular-nums">{canvasText(deck.canvas)}</span>
 						<span class="min-w-0 truncate font-mono" title={deck.theme}>{deck.theme}</span>

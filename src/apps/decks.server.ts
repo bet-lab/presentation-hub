@@ -7,5 +7,7 @@ const reader = (scenes: catalog.SceneMetaListJson) => ({ deckIdIssue, openDeckTe
 
 export const openDeck = async (o: Folder & { id: string }) => catalog.openDeck(reader(o.scenes), o.contentRoot, o.id);
 export const listDecks = async (o: Folder) => catalog.listDecks(reader(o.scenes), o);
+/** 사람이 보는 목록이다. 쓰기 검사처럼 덱만 보는 곳은 고친 때를 찾지 않는 listDecks를 쓴다. */
+export const listDecksForScreen = async (o: Folder) => catalog.withEditTimes(o.contentRoot, await listDecks(o));
 export const deckSourcePaths = (contentRoot: string) => catalog.deckSourcePaths(contentRoot, deckIdIssue);
 export const listDeckMedia = (o: { contentRoot: string }) => catalog.listDeckMedia(o, deckIdIssue);

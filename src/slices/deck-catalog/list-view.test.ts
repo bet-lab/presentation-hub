@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { DeckQuery, ListForm } from './list-view.values.ts';
-import { canvasText, countText, deckName, filterList, readBuildGeneration, readDeckList, withoutHidden, type DeckListJson } from './list.wire.ts';
+import { agoText, DeckQuery, DeckSort, ListForm } from './list-view.values.ts';
+import { canvasText, countText, deckName, filterList, readBuildGeneration, readDeckList, sortList, withoutHidden, type DeckListJson } from './list.wire.ts';
 
 const issue = (rule: string): { rule: string; path: string; message: string } => ({ rule, path: '', message: `${rule} 의 글` });
 
@@ -27,6 +27,85 @@ describe('목록의 꼴', () => {
 		expect(ListForm.TABLE.search).toBe('table');
 		expect(ListForm.of(ListForm.TABLE.search)).toBe(ListForm.TABLE);
 		expect(ListForm.of(ListForm.GRID.search)).toBe(ListForm.GRID);
+	});
+});
+
+describe('차례', () => {
+	const deck = (id: string, title: string, edited: number | undefined, o: Partial<DeckListJson['decks'][number]> = {}) =>
+		({ id, title, canvas: { w: 1280, h: 720 }, theme: 'default', segmentCount: 1, warnings: [], edited, ...o }) satisfies DeckListJson['decks'][number];
+	const MANY: DeckListJson = {
+		decks: [
+			deck('a', '10월 보고', 300, { theme: 'plotter', segmentCount: 9 }),
+			deck('b', '2월 보고', 100, { canvas: { w: 1280, h: 800 }, warnings: [issue('unknown-scene')] }),
+			deck('c', 'Annual', undefined),
+			deck('d', '가을 발표', 300, { segmentCount: 4 })
+		],
+		unreadable: LIST.unreadable
+	};
+	const order = (sort: DeckSort) => sortList(MANY, sort).decks.map(({ id }) => id).join('');
+
+	it('적지 않으면 최근에 고친 덱이 앞이고, 때를 모르는 덱은 뒤다. 때가 같으면 id 차례다', () => {
+		expect(DeckSort.of(null)).toBe(DeckSort.RECENT);
+		expect(order(DeckSort.RECENT)).toBe('adbc');
+		expect(order(DeckSort.of('edited'))).toBe('badc');
+	});
+
+	it('열마다 그 값의 차례로 놓는다. 제목의 수는 크기로 견준다', () => {
+		expect(order(DeckSort.of('title'))).toBe('badc');
+		expect(order(DeckSort.of('-title'))).toBe('cdab');
+		expect(order(DeckSort.of('id'))).toBe('abcd');
+		expect(order(DeckSort.of('canvas'))).toBe('acdb');
+		expect(order(DeckSort.of('theme'))).toBe('bcda');
+		expect(order(DeckSort.of('-segments'))).toBe('adbc');
+		expect(order(DeckSort.of('-warnings'))).toBe('bacd');
+	});
+
+	it('읽지 못한 덱은 차례를 바꿔도 그대로 따로 남고, 받은 목록은 고치지 않는다', () => {
+		const before = structuredClone(MANY);
+		expect(sortList(MANY, DeckSort.of('-title')).unreadable).toEqual(LIST.unreadable);
+		expect(MANY).toEqual(before);
+	});
+
+	it('모르는 값은 기본 차례이고, 기본 차례는 주소에서 지운다', () => {
+		for (const raw of ['', 'name', '--title', '-', 'TITLE']) expect(DeckSort.of(raw), raw).toBe(DeckSort.RECENT);
+		expect(DeckSort.of('-edited')).toBe(DeckSort.RECENT);
+		expect(DeckSort.RECENT.search).toBeNull();
+		expect(DeckSort.of('-title').search).toBe('-title');
+	});
+
+	it('머리를 누르면 그 열의 먼저 볼 쪽, 반대쪽, 기본 차례로 돈다', () => {
+		const steps = (column: Parameters<DeckSort['pressed']>[0]) => {
+			let sort = DeckSort.RECENT;
+			return [1, 2, 3].map(() => (sort = sort.pressed(column)).search);
+		};
+		expect(steps('title')).toEqual(['title', '-title', null]);
+		expect(steps('segments')).toEqual(['-segments', 'segments', null]);
+		expect(steps('edited')).toEqual(['edited', null, 'edited']);
+		expect(DeckSort.of('-title').pressed('id').search).toBe('id');
+	});
+
+	it('어느 열의 어느 쪽 차례인지 안다', () => {
+		expect([DeckSort.RECENT.by('edited'), DeckSort.RECENT.by('title'), DeckSort.RECENT.descending]).toEqual([true, false, true]);
+		expect([DeckSort.of('title').by('title'), DeckSort.of('title').descending]).toEqual([true, false]);
+	});
+});
+
+describe('고친 때의 글', () => {
+	const MINUTE = 60_000;
+	const HOUR = 60 * MINUTE;
+	const DAY = 24 * HOUR;
+
+	it('지난 시간을 가장 큰 단위 하나로 내려 적는다', () => {
+		const now = Date.parse('2026-12-25T12:00:00Z');
+		for (const [past, text] of [
+			[0, '방금'], [MINUTE - 1, '방금'], [MINUTE, '1분 전'], [HOUR - 1, '59분 전'], [HOUR, '1시간 전'], [DAY - 1, '23시간 전'],
+			[DAY, '1일 전'], [3 * DAY, '3일 전'], [7 * DAY - 1, '6일 전'], [7 * DAY, '1주 전'], [29 * DAY, '4주 전'], [30 * DAY, '1개월 전'],
+			[364 * DAY, '11개월 전'], [365 * DAY, '1년 전'], [800 * DAY, '2년 전']
+		] as const) expect(agoText(now - past, now), String(past)).toBe(text);
+	});
+
+	it('이 기기의 시계보다 앞선 때는 방금이다', () => {
+		expect(agoText(5000, 0)).toBe('방금');
 	});
 });
 
@@ -101,6 +180,15 @@ describe('목록 JSON 읽기', () => {
 		for (const wrong of [null, 1, '', 'a'.repeat(64), 'W/' + tag, tag.toUpperCase(), tag + ' ']) {
 			const list = readDeckList({ decks: [{ ...first, tag: wrong }, { ...second, tag }], unreadable: [] });
 			expect(list?.decks, JSON.stringify(wrong)).toEqual([first, { ...second, tag }]);
+		}
+	});
+
+	it('고친 때는 날짜로 적을 수 있는 정수만 받고, 틀리면 그 덱의 때만 버린다', () => {
+		const [first, second] = LIST.decks;
+		expect(readDeckList({ decks: [{ ...first, edited: 1_700_000_000_000 }], unreadable: [] })?.decks).toEqual([{ ...first, edited: 1_700_000_000_000 }]);
+		for (const wrong of [null, '어제', -1, 1.5, 1e18]) {
+			const list = readDeckList({ decks: [{ ...first, edited: wrong }, { ...second, edited: 7 }], unreadable: [] });
+			expect(list?.decks, String(wrong)).toEqual([first, { ...second, edited: 7 }]);
 		}
 	});
 

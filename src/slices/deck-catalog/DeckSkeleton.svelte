@@ -17,11 +17,12 @@
 <p role="status" class="sr-only">덱 목록을 불러오는 중입니다.</p>
 <div aria-busy="true" aria-hidden="true" data-testid="deck-skeleton" data-form={form.name}>
 	{#if form === ListForm.TABLE}
-		<Table.Root class="min-w-3xl table-fixed border-b">
+		<Table.Root class="min-w-4xl table-fixed border-b">
 			<Table.Header class="bg-muted **:data-[slot=skeleton]:bg-muted-foreground/30">
 				<Table.Row class="hover:bg-transparent">
 					<Table.Head class="{HEAD} pl-(--spacing-page)"><Skeleton class="h-2.5 w-10" /></Table.Head>
 					<Table.Head class="{HEAD} w-36"><Skeleton class="h-2.5 w-6" /></Table.Head>
+					<Table.Head class="{HEAD} w-26"><Skeleton class="h-2.5 w-12" /></Table.Head>
 					<Table.Head class="{HEAD} w-24"><Skeleton class="h-2.5 w-10" /></Table.Head>
 					<Table.Head class="{HEAD} w-24"><Skeleton class="h-2.5 w-8" /></Table.Head>
 					<Table.Head class="{HEAD} w-16"><Skeleton class="ml-auto h-2.5 w-6" /></Table.Head>
@@ -39,6 +40,7 @@
 							{/if}
 						</Table.Cell>
 						<Table.Cell class={CELL}><Skeleton class="h-3 w-24" /></Table.Cell>
+						<Table.Cell class={CELL}><Skeleton class="h-3 w-12" /></Table.Cell>
 						<Table.Cell class={CELL}><Skeleton class="h-3 w-14" /></Table.Cell>
 						<Table.Cell class={CELL}><Skeleton class="h-3 w-12" /></Table.Cell>
 						<Table.Cell class={CELL}><Skeleton class="ml-auto h-3 w-4" /></Table.Cell>

@@ -22,7 +22,7 @@ import { previewDeck } from '../../slices/scene-catalog/index.server.ts';
 import { specimenDeck, specimenDiagram } from '../../slices/themes/index.server.ts';
 import { expandDeck } from '../../slices/timeline/index.ts';
 import { checkPreview, deckReviewApi, deckSaveApi, openDeckText } from '../../slices/deck-editing/index.server.ts';
-import { deckSourcePaths, listDecks, openDeck } from '../decks.server.ts';
+import { deckSourcePaths, listDecksForScreen, openDeck } from '../decks.server.ts';
 import { committedDeckHashes, segmentMediaUses, type DeckListJson } from '../../slices/deck-catalog/index.server.ts';
 import {
 	bakeCandidates, cleanupDeviceMedia, mediaSourcePaths, mediaTransferPlan, objectHomes, openMediaShelf, withBuiltinSvg, verifyExperimentMedia, verifyReferenceMedia,
@@ -334,7 +334,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		publish: notifier.publish,
 		...sources,
 		objectHomes: () => objectHomes({ hubRoot, contentRoot }, readCheckout),
-		list: (scenes) => listDecks({ contentRoot, scenes }),
+		list: (scenes) => listDecksForScreen({ contentRoot, scenes }),
 		openDeck: openBakeDeck,
 		candidates: (uses) => bakeCandidates(contentRoot, uses),
 		select: (uses) => shelf.selectForBake({ contentRoot, uses }),
@@ -427,7 +427,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		},
 		workspaceStage: async (name) => stageScreen((await openWorkspace(name)).generations, checkPreview),
 		workspaceDecks: (name) => readWorkspace(name, ({ contentRoot, generations }) =>
-			listDecks({ contentRoot, scenes: sceneMetasOf(generations) })),
+			listDecksForScreen({ contentRoot, scenes: sceneMetasOf(generations) })),
 		workspacePresent: (name, id) => readWorkspace(name, (input) =>
 			present({ ...input, id, base: workspaceDeckBase(name, id) })),
 		workspaceCard: (name, id) => readWorkspace(name, (input) =>

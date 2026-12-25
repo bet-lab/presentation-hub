@@ -77,6 +77,13 @@ for (const screen of ['decks', 'scenes', 'library', 'themes', 'decks/demo/edit',
 				const context = await browser.newContext({ baseURL, viewport: shot.viewport, colorScheme: shot.colorScheme });
 				try {
 					const page = await context.newPage();
+					// 파일을 내려받은 때에 따라 「3일 전」과 카드의 차례가 달라지지 않게 두 덱의 때를 정해 준다
+					if (screen === 'decks') await page.route('**/decks.json', async (route) => {
+						const response = await route.fetch();
+						const list = await response.json();
+						for (const deck of list.decks) deck.edited = Date.now() - 3 * 86_400_000;
+						await route.fulfill({ response, json: list });
+					});
 					await open(page, `/${screen}`);
 					await expect(page.locator('html')).toHaveClass(shot.colorScheme === 'dark' ? /\bdark\b/ : /^(?!.*\bdark\b)/);
 					if (screen === 'decks') {

@@ -14,7 +14,7 @@ import { withPreparedGeneration } from './validated-generation.server.ts';
 import { createGenerationWatch } from './watch.server.ts';
 
 type List = {
-	decks: { id: string; tag?: string; title: string; canvas: { w: 1280; h: 720 | 800 }; theme: string; segmentCount: number; warnings: DeckIssueJson[] }[];
+	decks: { id: string; tag?: string; title: string; canvas: { w: 1280; h: 720 | 800 }; theme: string; segmentCount: number; edited?: number; warnings: DeckIssueJson[] }[];
 	unreadable: { id: string; errors: DeckIssueJson[] }[];
 };
 export type LiveListJson = {
