@@ -96,7 +96,7 @@ export const segment = (id: string, look: { scene: string; [key: string]: unknow
 	({ id, sceneVersion: 1, seed: 0, props: { title: id }, beats: [], ...look });
 
 /** 쓰는 버전과 남겨 둔 버전 하나씩을 가진 구간 */
-export const withTake = (id: string, scene: string, take: { scene: string; at?: string }) => segment(id, {
+export const withTake = (id: string, scene: string, take: { scene: string; at?: string; [key: string]: unknown }) => segment(id, {
 	scene,
 	takes: [
 		{ id: 'old', name: '앞 버전', sceneVersion: 1, seed: 0, props: { title: id }, beats: [], ...take },

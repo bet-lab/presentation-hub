@@ -3,7 +3,7 @@
 // 하는지도 덱 제목으로 함께 본다. 새 출구나 덱을 새로 여는 자리가 생기면 목록과 어긋나 실패한다.
 // build/ 없이 소스의 빌드를 이 프로세스에서 부른다. 만드는 것은 모두 리포 밖 임시 폴더에 둔다.
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import * as deckOpeners from '../../src/apps/decks.server.ts';
 import * as versionOpeners from '../../src/apps/deck-version.server.ts';
@@ -26,6 +26,7 @@ import { loadRepo } from '../architecture/source-files.ts';
 import { HUB, quietLog, tempDir } from '../helpers/build.ts';
 import { contentRepo, type ContentRepo } from '../helpers/content-repo.ts';
 import { DECK_EXITS, DECK_OPENED_AT, DECK_READERS, type DeckExit } from '../helpers/deck-exits.ts';
+import { sceneSvelte, sceneTs } from '../helpers/pinned.ts';
 import { HUB_THEME_CONTRACT } from '../helpers/theme.ts';
 
 const ID = 'marked';
@@ -42,7 +43,7 @@ const HIDDEN = {
 	'쓰는 버전의 이름': 'leak-used-name', '쓰는 버전의 메모': 'leak-used-why', '쓰는 버전의 짝': 'leak-used-pair', '쓰는 버전의 id': 'leak-used-id'
 };
 
-const marked = (id: string, over: { title?: string; hidden?: string } = {}) => ({
+const marked = (id: string, over: { title?: string; hidden?: string; old?: string } = {}) => ({
 	v: 1, id, title: SEEN, canvas: { w: 1280, h: 720 }, theme: 'default', pageFrame: true,
 	segments: [
 		{
@@ -65,7 +66,11 @@ const marked = (id: string, over: { title?: string; hidden?: string } = {}) => (
 				},
 				{
 					id: 'pinned', name: '묶은 장면', scene: HIDDEN.장면 + '@' + HIDDEN['묶은 장면의 커밋'], sceneVersion: 1, seed: 5, props: {}, beats: []
-				}
+				},
+				// 장면을 그 뒤에 고쳐서 세대가 이 커밋의 코드도 함께 짓는다
+				...(over.old ? [{
+					id: 'old', name: '옛 코드', at: over.old, scene: 'edited', sceneVersion: 1, seed: 6, props: { title: '옛 글' }, beats: []
+				}] : [])
 			]
 		},
 		{ id: 'last', scene: 'full-image', sceneVersion: 1, seed: 1, props: { image: 'media:' + PICTURE, caption: '쓰는 그림' }, beats: [] }
@@ -84,24 +89,31 @@ let content: ContentRepo;
 let cache: { dir: string; cleanup(): Promise<void> };
 let current: GenerationsJson;
 let commits: { before: string; after: string };
+/** 쓰지 않는 버전이 부른 옛 장면의 커밋. 세대에는 이 커밋의 코드로 지은 장면이 있다 */
+let old: string;
 
-const put = async (deck: { id: string }) => {
-	await mkdir(join(content.root, 'decks', deck.id), { recursive: true });
-	await writeFile(join(content.root, 'decks', deck.id, 'deck.json'), JSON.stringify(deck, null, 2));
+const commit = async (files: Record<string, string>) => {
+	for (const [path, text] of Object.entries(files)) {
+		await mkdir(dirname(join(content.root, path)), { recursive: true });
+		await writeFile(join(content.root, path), text);
+	}
 	await content.git('add', '--all');
-	await content.git('commit', '--quiet', '-m', deck.id);
+	await content.git('commit', '--quiet', '-m', '내용');
 	return (await content.git('rev-parse', 'HEAD')).trim();
 };
+const put = (deck: { id: string }) => commit({ [`decks/${deck.id}/deck.json`]: JSON.stringify(deck, null, 2) });
 
 beforeAll(async () => {
 	content = await contentRepo();
 	cache = await tempDir('ph-contract-leak-');
+	old = await commit({ 'scenes/edited/scene.ts': sceneTs('edited'), 'scenes/edited/Scene.svelte': sceneSvelte('고치기 전') });
+	await commit({ 'scenes/edited/Scene.svelte': sceneSvelte('고친 뒤') });
+	const before = await put(marked(ID, { title: '앞서 쓰던 글', old }));
+	commits = { before, after: await put(marked(ID, { hidden: HIDDEN.글 + '-고침', old })) };
+	await put(refused());
 	const built = await buildGeneration({ hubRoot: HUB, contentRoot: content.root, cacheDir: cache.dir }, scanScenes, HUB_THEME_CONTRACT, quietLog);
 	if (!built.ok) throw new Error(JSON.stringify(built.errors.map((e) => [e.rule, e.scene])));
 	current = { generation: { dir: built.dir, manifest: built.manifest, themeErrors: built.themeErrors }, lastBuild: null };
-	const before = await put(marked(ID, { title: '앞서 쓰던 글' }));
-	commits = { before, after: await put(marked(ID, { hidden: HIDDEN.글 + '-고침' })) };
-	await put(refused());
 }, 300_000);
 
 afterAll(async () => {
@@ -186,14 +198,21 @@ function openExit(id: string): Record<DeckExit, () => Promise<string>> {
 
 const LABELS: ReadonlySet<string> = new Set(['이름', 'id', '쓰는 버전의 이름', '쓰는 버전의 id']);
 /** 답에 들어 있는 표식의 이름 */
-const leaked = (answer: string): string[] => Object.entries(HIDDEN).filter(([, value]) => answer.includes(value)).map(([name]) => name);
+const leaked = (answer: string): string[] =>
+	Object.entries({ ...HIDDEN, '옛 장면의 커밋': old }).filter(([, value]) => answer.includes(value)).map(([name]) => name);
 
 describe('쓰지 않는 버전', () => {
 	it('덱 파일에는 표식이 모두 있고, 쓰지 않는 버전까지 여는 함수는 그것을 준다', async () => {
 		const file = await readFile(join(content.root, 'decks', ID, 'deck.json'), 'utf8');
-		expect(leaked(file)).toEqual(Object.keys(HIDDEN));
+		expect(leaked(file)).toEqual([...Object.keys(HIDDEN), '옛 장면의 커밋']);
 		const opened = await deckOpeners.openDeckWithTakes({ contentRoot: content.root, id: ID, scenes: sceneMetasOf(current) });
-		expect(leaked(JSON.stringify(opened))).toEqual(Object.keys(HIDDEN));
+		expect(leaked(JSON.stringify(opened))).toEqual([...Object.keys(HIDDEN), '옛 장면의 커밋']);
+	});
+
+	it('세대에는 쓰지 않는 버전이 부른 옛 장면과, 짓지 못한 장면의 이름이 있다', () => {
+		const { scenes, failedPins } = current.generation?.manifest ?? { scenes: {} };
+		expect(Object.keys(scenes)).toContain('edited@' + old);
+		expect(failedPins?.map(({ name }) => name)).toContain(`${HIDDEN.장면}@${HIDDEN['묶은 장면의 커밋']}`);
 	});
 
 	it.each(DECK_EXITS)('%s 로 새지 않는다', async (exit) => {

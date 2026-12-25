@@ -9,7 +9,7 @@ import { openPrintDeck } from '../../src/apps/cli/print-deck.ts';
 import { runAuthoring, type AuthoringCommand } from '../../src/apps/hub-server/authoring.server.ts';
 import { segmentTitle } from '../../src/slices/deck-editing/index.server.ts';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
-import { deckCheckMain, pdfMain, type DeckCheckPorts, type PdfRequestJson } from '../../src/slices/stage-build/index.server.ts';
+import { deckCheckMain, pdfMain, type DeckCheckPorts } from '../../src/slices/stage-build/index.server.ts';
 import { expandDeck } from '../../src/slices/timeline/index.ts';
 import { HUB } from '../helpers/build.ts';
 import { deckJson } from '../helpers/decks.ts';
@@ -36,7 +36,12 @@ beforeAll(async () => {
 			segments: [segment('old', { scene: `edited@${first}` }), segment('new', { scene: 'edited', props: { title: 'old' } })]
 		}),
 		// 다른 덱의 묶은 장면은 이 덱의 결과에 남지 않는다
-		'decks/aside/deck.json': deckJson({ id: 'aside', title: '다른 덱', segments: [segment('one', { scene: `other@${first}` })] })
+		'decks/aside/deck.json': deckJson({ id: 'aside', title: '다른 덱', segments: [segment('one', { scene: `other@${first}` })] }),
+		// 쓰지 않는 버전이 부른 옛 장면도 세대에는 있지만 이 덱의 결과에는 남지 않는다
+		'decks/versions/deck.json': deckJson({
+			id: 'versions', title: '버전 덱',
+			segments: [withTake('one', 'edited', { scene: 'other', at: first, name: 'leak-name', props: { title: 'leak-text' }, notes: 'leak-notes' })]
+		})
 	});
 });
 afterAll(() => repo.cleanup());
@@ -60,6 +65,38 @@ const check = (id: string, over: Partial<DeckCheckPorts> = {}) => printed(() =>
 		...over
 	}));
 
+/** 오프라인 파일로 굽고 그 안의 덱과 글을 준다 */
+async function baked(id: string) {
+	const cache = join(repo.dir, 'bake-cache');
+	const child = spawn(process.execPath, ['build/bake.js', id, '--content', repo.root], {
+		cwd: HUB, env: { ...process.env, INIT_CWD: HUB, HUB_CACHE_DIR: cache }, stdio: ['ignore', 'ignore', 'pipe']
+	});
+	let err = '';
+	child.stderr.setEncoding('utf8').on('data', (text) => { err += text; });
+	expect(await new Promise((resolve) => child.once('close', resolve)), err).toBe(0);
+	const html = await readFile(join(cache, `exports/${id}.html`), 'utf8');
+	const { data } = JSON.parse(/<script type="application\/json" id="ph-data">(.*?)<\/script>/s.exec(html)?.[1] ?? '{}');
+	return { html, scenes: data.sceneMetas.scenes.map(({ id }: { id: string }) => id).sort() };
+}
+
+/** 찍을 문서와, 그 문서가 싣는 장면마다의 코드. 세대는 명령이 끝나면 지워진다 */
+const pdfOf = async (id: string) => {
+	let document = '';
+	const codes: Record<string, string> = {};
+	const ran = await printed(() => pdfMain([id, '--content', repo.root, '--out', join(repo.dir, id + '.pdf')], {}, HUB, MODULE, {
+		listScenes: scanScenes, themeContract: HUB_THEME_CONTRACT, openDeck: openPrintDeck,
+		capturePdf: async (o) => {
+			document = o.document;
+			for (const [scene, { js }] of Object.entries<{ js: string }>(boot(document).scenes)) {
+				codes[scene] = await readFile(join(o.generationDir, js.split('/').slice(3).join('/')), 'utf8');
+			}
+			return { ok: true, pdf: new TextEncoder().encode('%PDF-1.7\n'), pages: 2 };
+		}
+	}));
+	expect(ran.code, ran.err).toBe(0);
+	return { document, codes };
+};
+
 describe('묶은 장면을 쓰는 덱', { timeout: 120_000 }, () => {
 	it('덱 검사가 의존성을 설치하지 않은 내용에서도 원래 저장소의 커밋을 꺼내 모두 그린다', async () => {
 		const scenes: string[][] = [];
@@ -79,20 +116,7 @@ describe('묶은 장면을 쓰는 덱', { timeout: 120_000 }, () => {
 		const segments = [segment('used', { scene: `edited@${lost}` }), withTake('kept', 'edited', { scene: 'edited', at: lost })];
 		await repo.put({ 'decks/broken/deck.json': deckJson({ id: 'broken', title: '깨진 덱', segments }) });
 		try {
-			const ran = await check('broken', {
-				// 버전이 있는 덱의 꼴은 덱을 읽는 쪽이 본다. 여기서는 쓰지 않는 버전을 뗀 덱을 준다
-				openDeck: async (o) => {
-					const plain = deckJson({ id: 'broken', title: '깨진 덱', segments: [segments[0], segment('kept', { scene: 'edited' })] });
-					const known = o.scenes.scenes.map(({ id }) => id);
-					return {
-						derived: [],
-						opened: {
-							ok: true, deck: JSON.parse(plain),
-							warnings: known.includes(`edited@${lost}`) ? [] : [{ rule: 'unknown-scene', path: '/segments/0/scene', message: '장면이 없다' }]
-						}
-					};
-				}
-			});
+			const ran = await check('broken');
 			expect(ran.code, ran.out + ran.err).toBe(1);
 			const { issues, drawn } = JSON.parse(ran.out);
 			expect(drawn).toBe(1);
@@ -106,34 +130,24 @@ describe('묶은 장면을 쓰는 덱', { timeout: 120_000 }, () => {
 	});
 
 	it('PDF 는 그 덱이 쓰는 장면만 실은 문서를 찍는다', async () => {
-		const asked: PdfRequestJson[] = [];
-		const out = join(repo.dir, 'talk.pdf');
-		const ran = await printed(() => pdfMain(['talk', '--content', repo.root, '--out', out], {}, HUB, MODULE, {
-			listScenes: scanScenes, themeContract: HUB_THEME_CONTRACT, openDeck: openPrintDeck,
-			capturePdf: async (o) => {
-				asked.push(o);
-				const { scenes } = boot(o.document);
-				const file = scenes[`edited@${first}`].js.split('/').slice(3).join('/');
-				expect(await readFile(join(o.generationDir, file), 'utf8')).toContain('고치기 전');
-				return { ok: true, pdf: new TextEncoder().encode('%PDF-1.7\n'), pages: 2 };
-			}
-		}));
-		expect(ran.code, ran.err).toBe(0);
-		expect(Object.keys(boot(asked[0]?.document ?? '').scenes)).toEqual(['edited', `edited@${first}`]);
-		expect(asked[0]?.document).not.toContain('other@');
+		const { document, codes } = await pdfOf('talk');
+		expect(Object.keys(codes)).toEqual(['edited', `edited@${first}`]);
+		expect(codes[`edited@${first}`]).toContain('고치기 전');
+		expect(document).not.toContain('other@');
+	});
+
+	it('쓰지 않는 버전의 옛 장면과 글은 PDF 와 오프라인 파일에 남지 않는다', async () => {
+		const { document, codes } = await pdfOf('versions');
+		const { html, scenes } = await baked('versions');
+		expect([Object.keys(codes), scenes]).toEqual([['edited'], ['edited']]);
+		expect(html).toContain('고친 뒤');
+		const kept = ['leak-', '다른 덱의', first];
+		expect([document, html].map((text) => kept.filter((word) => text.includes(word)))).toEqual([[], []]);
 	});
 
 	it('오프라인 파일에 그 커밋의 장면을 싣고, 다른 덱의 장면은 싣지 않는다', async () => {
-		const cache = join(repo.dir, 'bake-cache');
-		const child = spawn(process.execPath, ['build/bake.js', 'talk', '--content', repo.root], {
-			cwd: HUB, env: { ...process.env, INIT_CWD: HUB, HUB_CACHE_DIR: cache }, stdio: ['ignore', 'ignore', 'pipe']
-		});
-		let err = '';
-		child.stderr.setEncoding('utf8').on('data', (text) => { err += text; });
-		expect(await new Promise((resolve) => child.once('close', resolve)), err).toBe(0);
-		const html = await readFile(join(cache, 'exports/talk.html'), 'utf8');
-		const { data } = JSON.parse(/<script type="application\/json" id="ph-data">(.*?)<\/script>/s.exec(html)?.[1] ?? '{}');
-		expect(data.sceneMetas.scenes.map(({ id }: { id: string }) => id).sort()).toEqual(['edited', `edited@${first}`]);
+		const { html, scenes } = await baked('talk');
+		expect(scenes).toEqual(['edited', `edited@${first}`]);
 		for (const text of ['고치기 전', '고친 뒤']) expect(html).toContain(text);
 		expect(html).not.toContain('다른 덱의');
 	});

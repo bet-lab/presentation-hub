@@ -813,7 +813,11 @@ const byKey = <T>([a]: [string, T], [b]: [string, T]): number => (a < b ? -1 : a
 export function embedPage(current: GenerationsJson, deck: OpenedDeckJson, at: number): EmbedPageJson {
 	const generation = current.generation;
 	if (generation === null) return { generation: null, deck, at };
-	const { id, player, scenes, themes } = generation.manifest;
+	const { id, player, themes } = generation.manifest;
+	// 커밋에 묶은 장면은 이 덱이 쓰는 것만 싣는다
+	const scenes = {
+		...withoutPins(generation.manifest.scenes), ...(deck.ok ? usedScenes(deck.deck, generation.manifest.scenes) : {})
+	};
 	const url = (path: string): string => `${GENERATION_ROUTE}/${id}/${path}`;
 	return {
 		generation: {
@@ -822,7 +826,7 @@ export function embedPage(current: GenerationsJson, deck: OpenedDeckJson, at: nu
 			playerFiles: [player.js, ...player.css],
 			scenes: sceneUrls({ id }, scenes),
 			themes: themeUrls(themes, url),
-			sceneMetas: sceneMetasOf(current)
+			sceneMetas: sceneMetasOf({ generation: { manifest: { ...generation.manifest, scenes } }, lastBuild: null })
 		},
 		deck,
 		at
