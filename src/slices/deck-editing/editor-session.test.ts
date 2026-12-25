@@ -941,6 +941,47 @@ describe('다른 덱과 함께 바꾸는 요청', () => {
 		expect(ids()).toBe('abe');
 	});
 
+	it('이력의 칸을 그 칸을 만든 연산으로 가리고, 잊은 이동과 그 뒤의 편집은 다시 실행하지 않는다', async () => {
+		const { t, begin, ids } = await moving();
+		const first: EditJson = { kind: 'setDeck', title: '앞' };
+		const moved: EditJson = { kind: 'remove', ids: ['c', 'd'] };
+		const later: EditJson = { kind: 'setNotes', id: 'a', notes: '뒤' };
+		const stand = () => [first, moved, later].map((op) => t.actions.stands(op));
+		t.actions.commit(first);
+		t.responses.push(saved('b'));
+		await t.saving.flush();
+		const move = begin(moved);
+		move.gate.resolve(tag('c'));
+		await move.result;
+		t.actions.commit(later);
+		expect(stand()).toEqual([true, true, true]);
+		// 내용이 같은 다른 연산은 그 칸이 아니다.
+		expect(t.actions.stands({ ...moved })).toBe(false);
+		t.step('undo');
+		t.step('undo');
+		expect(stand()).toEqual([true, false, false]);
+		t.step('redo');
+		expect(stand()).toEqual([true, true, false]);
+		t.step('undo');
+		t.step('undo');
+		t.actions.forget(moved);
+		expect(t.state.canRedo).toBe(true);
+		expect(t.step('redo')).toBe(true);
+		expect(t.step('redo')).toBe(false);
+		expect(t.view.deck.title).toBe('앞');
+		expect(ids()).toBe('abcde');
+		expect(stand()).toEqual([true, false, false]);
+		// 되돌리지 않은 칸은 잊지 않는다.
+		t.actions.forget(first);
+		expect(t.actions.stands(first)).toBe(true);
+		// 바깥 판을 받아 이력이 새로 시작하면 어느 칸도 남지 않는다.
+		t.responses.push(saved('d'));
+		await t.saving.flush();
+		t.responses.push(read(letters('xyz'), 'e'));
+		await t.saving.refresh();
+		expect(t.actions.stands(first)).toBe(false);
+	});
+
 	it('보낼 수 없는 편집, 저장하지 않은 편집, 되돌릴 것 없는 이력에서는 보내지 않는다', async () => {
 		const { t, begin, ids } = await moving();
 		const refused = async (change?: Parameters<typeof begin>[0], reason = 'failed') => {

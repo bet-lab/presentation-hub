@@ -67,6 +67,10 @@ export type EditorActions = {
 		change: EditJson | UndoMove, send: (at: { tag: string; before: DeckJson; after: DeckJson }) => Promise<string | null>,
 		target?: PreviewTargetJson, focus?: boolean
 	): Promise<Transferred>;
+	/** 그 연산이 이력에 살아 있는가. 되돌렸거나 이력이 비었으면 거짓이고, 다시 실행하면 참이다 */
+	stands(op: EditJson): boolean;
+	/** 되돌린 그 연산을 다시 실행할 수 없게 한다. 그 뒤에 되돌린 것도 함께 지운다 */
+	forget(op: EditJson): void;
 	preview(op: EditJson | null, target?: PreviewTargetJson): boolean;
 	cancel(): void;
 	current(): EditorView;

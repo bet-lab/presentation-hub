@@ -1,6 +1,6 @@
 // 한 덱을 연 한 탭. 저장과 그리기는 같은 확정 이력을 읽지만 임시 그림은 저장 쪽에 보내지 않는다.
 import { openDeckText, validateDeck, type DeckIssueJson } from './deck.wire.ts';
-import { applyEdit, edit, redo, startHistory, undo, type EditHistory } from './edit.client.ts';
+import { applyEdit, edit, redo, startHistory, undo, type EditHistory, type EditJson } from './edit.client.ts';
 import { formatDeck, type DeckJson } from './format.wire.ts';
 import type { EditorActions, EditorPosition, EditorProps, EditorView } from './editor.client.ts';
 import { positionOf, samePosition, sameTarget, targetIn } from './editor-position.client.ts';
@@ -49,8 +49,10 @@ export function createEditorSession(options: Options) {
 	const drafts = new Set<symbol>();
 	/** 저장이 끝나기를 기다리는 곳. 저장 상태가 바뀔 때마다 다시 본다. */
 	const waiting = new Set<() => void>();
-	const past: (PreviewTargetJson | null)[] = [];
-	const future: (PreviewTargetJson | null)[] = [];
+	/** history의 past, future와 나란한 목록이다. 칸마다 되돌아갈 자리와 그 칸을 만든 연산을 둔다. */
+	type Step = { target: PreviewTargetJson | null; op: EditJson };
+	const past: Step[] = [];
+	const future: Step[] = [];
 
 	const saving = createDeckSave({
 		id, workspace, request: media.request, format: formatDeck,
@@ -160,19 +162,23 @@ export function createEditorSession(options: Options) {
 		return result;
 	}
 
+	type Change = EditJson | 'undo' | 'redo';
+	const kindOf = (change: Change): SaveOperation => typeof change === 'string' ? change : change.kind;
+
 	/** 저장 쪽이 받아들인 결과를 이력과 선택에 적는다. */
-	function record(result: NonNullable<ReturnType<typeof changed>>, kind: SaveOperation, next: PreviewTargetJson | null = target, focus = false) {
+	function record(result: NonNullable<ReturnType<typeof changed>>, change: Change, next: PreviewTargetJson | null = target, focus = false) {
+		const kind = kindOf(change);
 		const { deck } = result.history;
 		const index = history?.deck.segments.findIndex((row) => row.id === target?.segment);
-		if (kind === 'undo') {
-			future.push(target);
-			next = past.pop() ?? null;
-		} else {
-			past.push(target);
-			if (kind === 'redo') next = future.pop() ?? null;
-			else future.length = 0;
+		if (typeof change !== 'string') past.push({ target, op: change });
+		else {
+			const [from, to] = change === 'undo' ? [past, future] : [future, past];
+			const step = from.pop();
+			if (step) to.push({ target, op: step.op });
+			next = step?.target ?? null;
 		}
 		history = result.history;
+		if (!history.future.length) future.length = 0;
 		warnings = result.warnings;
 		const landed = landing(deck, next, index);
 		// 새 구간만 넣었거나 비율과 맞춤만 바꿨고 고른 자리가 같으면 편집하던 것은 그대로다. 열어 둔 설정 창과 확인 중인 파일이 이어진다.
@@ -180,20 +186,20 @@ export function createEditorSession(options: Options) {
 		show(landed, focus, beside && sameTarget(landed, target));
 	}
 
-	function accept(result: ReturnType<typeof edit>, kind: SaveOperation, next?: PreviewTargetJson | null, focus?: boolean) {
+	function accept(result: ReturnType<typeof edit>, change: Change, next?: PreviewTargetJson | null, focus?: boolean) {
 		const ready = changed(result);
 		if (!ready) return false;
 		// confirm은 publish를 동기로 부른다. 새 덱과 선택까지 모두 맞춘 뒤에 알린다.
 		confirming = true;
 		try {
-			if (!saving.confirm(kind, ready.history.deck)) {
+			if (!saving.confirm(kindOf(change), ready.history.deck)) {
 				cancel();
 				return false;
 			}
 		} finally {
 			confirming = false;
 		}
-		record(ready, kind, next, focus);
+		record(ready, change, next, focus);
 		return true;
 	}
 
@@ -256,7 +262,7 @@ export function createEditorSession(options: Options) {
 		},
 		commit(op, wanted, focus) {
 			if (closed || !history || !save.writable) return false;
-			return accept(edit(history, op, generation.sceneMetas), op.kind, wanted, focus);
+			return accept(edit(history, op, generation.sceneMetas), op, wanted, focus);
 		},
 		async transfer(change, send, wanted, focus) {
 			if (closed || !history) return 'failed';
@@ -270,8 +276,17 @@ export function createEditorSession(options: Options) {
 			const ready = changed(result);
 			if (!ready) return 'failed';
 			const after = ready.history.deck;
-			const done = await saving.transfer(after, (tag) => send({ tag, before, after }), () => record(ready, change.kind, wanted, focus));
+			const done = await saving.transfer(after, (tag) => send({ tag, before, after }), () => record(ready, change.kind === 'undo' ? 'undo' : change, wanted, focus));
 			return done ? 'done' : 'failed';
+		},
+		stands: (op) => past.some((step) => step.op === op),
+		forget(op) {
+			const index = future.findIndex((step) => step.op === op);
+			if (!history || index < 0) return;
+			// 다음에 다시 실행할 것이 마지막 칸이라, 이 연산 뒤에 다시 실행할 칸은 그 앞에 있다.
+			future.splice(0, index + 1);
+			history = { ...history, future: history.future.slice(index + 1) };
+			publish();
 		},
 		preview(op, wanted = target ?? undefined) {
 			if (closed || !history || !bridge || !wanted || (op && !save.writable)) return false;
