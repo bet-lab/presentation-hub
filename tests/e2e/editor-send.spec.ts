@@ -67,6 +67,11 @@ test('둘을 옮기는 동안 창이 닫히지 않고, 커밋 하나로 두 덱�
 	let release = () => {};
 	const held = new Promise<void>((done) => { release = done; });
 	await page.route('**/api/decks/outline/move', async (route) => { await held; await route.continue(); });
+	// 닫히는 동안에만 번쩍이는 경고도 놓치지 않게 누를 때부터 창 안을 지켜본다.
+	await dialog(page).evaluate((node) => new MutationObserver(() => {
+		const alert = node.querySelector('[role="alert"]');
+		if (alert) document.body.dataset.alerted = alert.textContent ?? '';
+	}).observe(node, { subtree: true, childList: true }));
 	await go(page, '이동').click();
 	await expect(button(dialog(page), '이동 중')).toBeVisible();
 	await page.keyboard.press('Escape');
@@ -77,6 +82,7 @@ test('둘을 옮기는 동안 창이 닫히지 않고, 커밋 하나로 두 덱�
 	release();
 	await expect(toast(page, '구간 2개를 「글」 덱으로 이동했습니다.')).toBeVisible(SAVE);
 	await expect(dialog(page)).toHaveCount(0);
+	expect(await page.evaluate(() => document.body.dataset.alerted)).toBeUndefined();
 	await expect(heading(page, 's')).toBeFocused();
 	await expect(heading(page, 's')).toHaveAttribute('aria-current', 'true');
 	await order(page, outline.segments.filter(({ id }) => id !== 'q' && id !== 'r'));

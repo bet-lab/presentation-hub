@@ -60,7 +60,8 @@
 	const letters = $derived(!!receiver && JSON.stringify(receiver.deck.type ?? null) !== JSON.stringify(view.deck.type ?? null));
 	const asked = $derived(way === 'move' ? requests(ids) : 0);
 	const linked = $derived(partlyChosen(view.deck, ids).length);
-	const gone = $derived(!busy && !ids.every((id) => view.deck.segments.some((row) => row.id === id)));
+	/** 창이 닫히는 동안에도 내용은 그려져 있고, 옮긴 구간은 이 덱에 없는 것이 맞다. */
+	const gone = $derived(shown && !busy && !ids.every((id) => view.deck.segments.some((row) => row.id === id)));
 	const ready = $derived(!!receiver && !gone && places.some(({ value }) => value === place));
 	const message = $derived(gone ? CHOSEN_CHANGED : issue);
 
@@ -115,7 +116,7 @@
 	}
 
 	async function send() {
-		if (!receiver || !ready || busy) return;
+		if (!shown || !receiver || !ready || busy) return;
 		// 결과를 아는 때에는 창에서 다른 덱을 골랐을 수 있다.
 		const { id } = receiver.deck;
 		issue = '';
