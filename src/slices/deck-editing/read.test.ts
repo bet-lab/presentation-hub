@@ -1,7 +1,7 @@
 // 덱 글 하나를 읽는 일(판 옮기기, 꼴, 장면 칸 검사로 가는 길)을 파일 없이 본다. 파일과 폴더를 읽는 경우는
 // tests/integration/deck-catalog.test.ts 가 본다.
 import { describe, expect, it } from 'vitest';
-import { openDeckVersion, parseDeck, readDeck, readDeckShape, readSceneMetas } from './deck.wire.ts';
+import { openDeckVersion, openUsedVersion, parseDeck, readDeck, readDeckShape, readSceneMetas } from './deck.wire.ts';
 import { UpgradeStep, UpgradeSteps } from './deck.model.ts';
 import { formatDeck } from './format.wire.ts';
 import { InvalidValue } from './deck-id.values.ts';
@@ -326,8 +326,8 @@ describe('장면과 판', () => {
 });
 
 describe('지난 판', () => {
-	const open = (value: unknown, id = 'sample') =>
-		openDeckVersion({ id, read: async () => typeof value === 'string' ? value : JSON.stringify(value) }, LIST);
+	const open = (value: unknown, id = 'sample', opener = openDeckVersion) =>
+		opener({ id, read: async () => typeof value === 'string' ? value : JSON.stringify(value) }, LIST);
 
 	it('지금의 장면으로 읽을 수 없는 구간을 모두 빼고 그 id를 준다', async () => {
 		const gone = segment({ id: 'gone', props: { text: '옛 칸' } });
@@ -347,16 +347,21 @@ describe('지난 판', () => {
 		expect([opened.ok, dropped]).toEqual([true, []]);
 	});
 
-	it('쓰지 않는 버전은 읽기 전에 떼어, 그 버전의 잘못으로 구간이 빠지거나 글이 남지 않는다', async () => {
+	it('되돌려 저장할 판은 버전까지 그대로 연다', async () => {
+		const kept = segment({ takes: [{ id: 'a', name: '쓰는 버전', use: true }, { ...segment(), id: 'b', name: '남긴 버전', notes: '남긴 노트' }] });
+		expect((await open(deck({ segments: [kept] }))).opened).toMatchObject({ ok: true, deck: { segments: [kept] } });
+	});
+
+	it('그려서 보일 판에서는 쓰지 않는 버전을 읽기 전에 떼어, 그 버전의 잘못으로 구간이 빠지거나 글이 남지 않는다', async () => {
 		const takes = [{ id: 'a', name: '쓰는 버전', use: true }, { id: 'b', name: '표식', scene: 'marker-scene', beats: '옛 꼴', notes: '표식' }];
-		const result = await open(deck({ segments: [segment({ takes }), segment({ id: 'odd', beats: '옛 꼴', takes }), segment({ id: 'two', takes: '표식' })] }));
+		const result = await open(deck({ segments: [segment({ takes }), segment({ id: 'odd', beats: '옛 꼴', takes }), segment({ id: 'two', takes: '표식' })] }), 'sample', openUsedVersion);
 		expect(result).toMatchObject({ opened: { ok: true, warnings: [], deck: { segments: [segment(), segment({ id: 'two' })] } }, dropped: ['odd'] });
 		expect(JSON.stringify(result)).not.toMatch(/표식|marker-scene|takes/);
 	});
 
 	it('버전이 없는 판은 원문 그대로 읽어, 유한하지 않은 수가 든 구간을 빼는 것이 달라지지 않는다', async () => {
 		const far = segment({ id: 'far', enter: { kind: 'spin', angle: '@' } });
-		const { opened, dropped } = await open(JSON.stringify(deck({ segments: [segment(), far] })).replace('"@"', '1e400'));
+		const { opened, dropped } = await open(JSON.stringify(deck({ segments: [segment(), far] })).replace('"@"', '1e400'), 'sample', openUsedVersion);
 		expect([opened.ok, dropped]).toEqual([true, ['far']]);
 	});
 

@@ -913,7 +913,7 @@ export function openDeckText(deck: { id: string; text: string }, scenes: unknown
 	return readerFor(scenes)(deck);
 }
 
-/** 읽기 전에 쓰지 않는 버전을 뗀 글. 그 버전의 잘못으로 구간이 통째로 빠지지 않고, 경고에도 버전의 글이 남지 않는다 */
+/** 쓰지 않는 버전을 뗀 덱의 글 */
 function usedOnly(text: string): string {
 	let deck: unknown;
 	try {
@@ -930,14 +930,13 @@ function usedOnly(text: string): string {
 }
 
 /**
- * 지난 판을 쓰는 버전만, 지금의 장면 선언으로 연다. 그 뒤에 칸이 바뀌어 읽을 수 없는 구간은 빼고 그 id를 준다. id를 적지 않은 구간은 빈 글이다.
+ * 지난 판을 버전까지 지금의 장면 선언으로 연다. 되돌려 저장할 덱이라 버전을 떼지 않는다. 그 뒤에 칸이 바뀌어 읽을 수 없는 구간은 빼고 그 id를 준다. id를 적지 않은 구간은 빈 글이다.
  * 구간 밖의 잘못은 그대로 알린다. read가 null을 주면 이 덱의 판이 아니다.
  */
 export async function openDeckVersion(deck: { id: string; read(): Promise<string | null> }, scenes: unknown) {
 	const open = readerFor(scenes);
 	const wrong = deckIdIssue(deck.id);
-	const read = wrong ? null : await deck.read();
-	let text = read === null ? null : usedOnly(read);
+	let text = wrong ? null : await deck.read();
 	const dropped: string[] = [];
 	while (text !== null) {
 		const opened = open({ id: deck.id, text });
@@ -954,6 +953,17 @@ export async function openDeckVersion(deck: { id: string; read(): Promise<string
 	}
 	return { opened: rejected([wrong ?? issue('deck-not-found', [], '이 덱의 이력에 없는 판이다')]), dropped };
 }
+
+/**
+ * 그려서 보일 지난 판. 쓰지 않는 버전을 읽기 전에 떼므로, 그 버전의 잘못으로 구간이 통째로 빠지지 않고 경고에도 버전의 글이 남지 않는다
+ */
+export const openUsedVersion = (deck: { id: string; read(): Promise<string | null> }, scenes: unknown) => openDeckVersion({
+	id: deck.id,
+	read: async () => {
+		const text = await deck.read();
+		return text === null ? null : usedOnly(text);
+	}
+}, scenes);
 
 export function validateDeck(raw: unknown, o: { id: string; scenes: unknown }): OpenDeckJson {
 	return parseDeck(raw, { id: o.id, scenes: readSceneMetas(o.scenes) });

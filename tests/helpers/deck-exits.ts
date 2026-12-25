@@ -37,7 +37,7 @@ export const HUB_ANSWERS = {
 } as const satisfies Record<keyof HubApp, readonly DeckExit[] | NoDeck | ForEditing>;
 
 /** 덱 슬라이스에서 덱 파일의 글을 읽는 함수. 배선의 열기 함수는 시험이 그 모듈에서 스스로 찾는다 */
-export const DECK_READERS = ['openDeckText', 'openDeckVersion', 'readDeckShape', 'readerFor', 'deckReviewApi', 'deckSaveApi'];
+export const DECK_READERS = ['openDeckText', 'openDeckVersion', 'openUsedVersion', 'readDeckShape', 'readerFor', 'deckReviewApi', 'deckSaveApi'];
 
 /**
  * 배선에서 덱을 여는 자리와 그 함수. 새로 여는 곳이 생기면 시험이 여기 없다고 알린다. 밖으로 나가면 쓰지 않는 버전을 뗀 openDeck 이나
@@ -46,7 +46,7 @@ export const DECK_READERS = ['openDeckText', 'openDeckVersion', 'readDeckShape',
 export const DECK_OPENED_AT: Record<string, readonly string[]> = {
 	'src/apps/decks.server.ts': ['readerFor'],
 	'src/apps/open-deck.server.ts': ['openDeck'],
-	'src/apps/deck-version.server.ts': ['openDeckVersion'],
+	'src/apps/deck-version.server.ts': ['openUsedVersion'],
 	// 매체 검사는 쓰지 않는 버전의 매체까지 이름만 모은다
 	'src/apps/library.server.ts': ['listDeckMedia'],
 	'src/apps/cli/check-media.ts': ['listDeckMedia'],
