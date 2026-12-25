@@ -32,23 +32,26 @@
 	let press: Press | null = null;
 	let last = 0;
 	const layout = $derived(view.preview?.result?.layout);
-	let known = $state.raw<typeof layout>();
+	/** 앞 그림의 배치와 그때의 구간과 비율 */
+	let known = $state.raw<{ layout: NonNullable<typeof layout>; made: string }>();
+	const made = $derived(JSON.stringify([view.segment?.id, view.segment?.canvas, view.deck.canvas]));
 	const space = $derived(view.segment && sceneSpace(view.deck.canvas, view.segment));
 	const free = $derived(view.segment?.scene === 'free-layout');
 	const columns = $derived(free ? null : tool.columns);
 	const box = $derived(free ? null : tool.box);
 	const shown = $derived(!tool.paused && !free);
 
-	// 다시 그리는 동안에도 앞 그림의 배치로 윤곽선을 둔다.
-	$effect.pre(() => { if (layout) known = layout; });
+	// 다시 그리는 동안에도 앞 그림의 배치로 윤곽선을 두고 누른 자리를 셈한다.
+	$effect.pre(() => { if (layout) known = { layout, made }; });
 	$effect(() => tool.connect(frame));
 
 	/** 장면의 px를 무대 틀에 대한 비율로 적는다. 창 크기가 바뀌어도 새 그림이 올 때까지 어긋나지 않는다 */
 	function percent(value: number, axis: 'x' | 'y', isLength = false): string {
 		if (!known || !space) return '0';
-		const [inner, outer, size] = axis === 'x' ? [space.ox, known.ox, known.width] : [space.oy, known.oy, known.height];
-		const along = value * space.s * known.s;
-		return `${(isLength ? along : along + inner * known.s + outer) / size * 100}%`;
+		const { s, ox, oy, width, height } = known.layout;
+		const [inner, outer, size] = axis === 'x' ? [space.ox, ox, width] : [space.oy, oy, height];
+		const along = value * space.s * s;
+		return `${(isLength ? along : along + inner * s + outer) / size * 100}%`;
 	}
 	const css = ({ x, y, w, h }: BoxJson) =>
 		`left:${percent(x, 'x')};top:${percent(y, 'y')};width:${percent(w, 'x', true)};height:${percent(h, 'y', true)}`;
@@ -56,12 +59,14 @@
 	/** 누른 자리를 장면의 px로 바꾼다. scale은 장면 1px의 화면 px다 */
 	function locate(event: PointerEvent) {
 		const bounds = frame.getBoundingClientRect();
-		if (!layout || !space || !bounds.width || !bounds.height) return null;
-		const zoom = bounds.width / layout.width;
-		const scale = zoom * layout.s * space.s;
+		// 구간이나 비율이 달라졌으면 앞 그림의 배치는 맞지 않는다
+		const placed = layout ?? (known?.made === made ? known.layout : null);
+		if (!placed || !space || !bounds.width || !bounds.height) return null;
+		const zoom = bounds.width / placed.width;
+		const size = placed.s * space.s;
 		return {
-			x: ((event.clientX - bounds.left) / zoom - layout.ox - space.ox * layout.s) / (layout.s * space.s),
-			y: ((event.clientY - bounds.top) / zoom - layout.oy - space.oy * layout.s) / (layout.s * space.s), scale
+			x: ((event.clientX - bounds.left) / zoom - placed.ox - space.ox * placed.s) / size,
+			y: ((event.clientY - bounds.top) / zoom - placed.oy - space.oy * placed.s) / size, scale: zoom * size
 		};
 	}
 	const isInside = ({ x, y, w, h }: BoxJson, at: Point) => at.x >= x && at.x <= x + w && at.y >= y && at.y <= y + h;

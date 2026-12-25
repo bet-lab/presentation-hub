@@ -48,9 +48,10 @@ function open(adjust?: AdjustJson[]) {
 		warnings: [], layout: { batch: 1, s: 0.5, ox: 0, oy: 0, width: 640, height: 360, dpr: 1 }
 	});
 	let drawn: PreviewResultJson | null = drawing();
+	let error: string | null = null;
 	const current = (): EditorView => ({
 		deck, segment: deck.segments.find(({ id }) => id === at.segment) ?? null, chosen: [at.segment], target: at, generation, previews: {}, writable, warnings: [],
-		preview: drawn ? { pending: false, result: drawn, error: null } : { pending: true, result: null, error: null }, revision: 1, library: 1, savedTag: null
+		preview: drawn ? { pending: false, result: drawn, error: null } : error ? { pending: false, result: null, error } : { pending: true, result: null, error: null }, revision: 1, library: 1, savedTag: null
 	});
 	const draft = vi.fn();
 	const commit = vi.fn((op: EditJson) => {
@@ -94,6 +95,8 @@ function open(adjust?: AdjustJson[]) {
 		},
 		go(segment: string, beat = 0) { at = { segment, beat }; drawn = null; sync(); },
 		lock() { writable = false; sync(); },
+		/** 무대가 그리지 못했다 */
+		fail() { drawn = null; error = '무대가 답하지 않습니다.'; sync(); },
 		get adjust() { return deck.segments.find(({ id }) => id === 'a')?.adjust; },
 		get acts() { return sent.map(({ act }) => act); }
 	};
@@ -172,6 +175,20 @@ describe('고르기', () => {
 		expect(h.sent.at(-1)).toMatchObject({ act: 'look', place: { at: '/title' } });
 		h.answer(picked());
 		expect(h.sent.at(-1)?.act).toBe('up');
+		h.answer(picked());
+		h.replace((deck) => ({ ...deck, title: '또 바깥' }));
+		const { length } = h.sent;
+		h.tool.pick({ x: 30, y: 40 });
+		expect([h.tool.holding, h.sent.length]).toEqual([true, length]);
+		h.redraw();
+		expect(h.sent.at(-1)).toMatchObject({ act: 'pick', x: 30, y: 40 });
+	});
+
+	it('무대가 그리지 못한 때에 누른 것은 고르는 중으로 남기지 않는다', () => {
+		const h = open();
+		h.fail();
+		h.tool.pick({ x: 10, y: 20 });
+		expect(h.tool.holding).toBe(false);
 	});
 
 	it('무대가 답하지 않으면 2초 뒤에 그만둔다', () => {

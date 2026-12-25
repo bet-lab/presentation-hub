@@ -173,7 +173,8 @@ export function createElementTool(actions: EditorActions) {
 		ask({ act: 'look', place: wanted?.place ?? null });
 	}
 	function pick(at: Point) {
-		if (paused || isFree()) return;
+		// 다시 그리는 중이면 새 그림에서 묻는다. 무대가 그리지 못했으면 물을 그림이 오지 않는다
+		if (paused || isFree() || !(picture ?? view?.preview?.pending)) return;
 		settle();
 		choosing = true;
 		intent = at;

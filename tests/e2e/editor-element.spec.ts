@@ -474,6 +474,38 @@ test('끄는 중에 ⌘Z를 누르면 그 끌기는 끝난 것이라, 더 움직
 	await expect(panel(page)).toContainText(TITLE);
 });
 
+test('화면을 다시 그리는 동안 누른 자리도 새 그림에서 고른다', async ({ page, controls }) => {
+	await columns(page, controls);
+	const next = await middle(said(page, POINT));
+	const at = await pick(page, TITLE);
+	// 화살표로 옮긴 값은 다음 누르기가 저장하므로, 누른 때에는 늘 다시 그리는 중이다
+	await cover(page).press('ArrowRight');
+	await page.mouse.click(next.x, next.y);
+	await expect(panel(page)).toContainText(POINT);
+	await page.waitForTimeout(600);
+
+	// 새 그림의 답을 붙들어, 크기를 바꾼 직후를 만든다
+	await page.evaluate(() => {
+		const held: MessageEvent<unknown>[] = [];
+		const hold = (event: MessageEvent<unknown>) => {
+			if (!event.isTrusted || !event.data || typeof event.data !== 'object' || !('type' in event.data) || event.data.type !== 'preview-drawn') return;
+			event.stopImmediatePropagation();
+			held.push(event);
+		};
+		window.addEventListener('message', hold, { capture: true });
+		window.addEventListener('let-go', () => {
+			window.removeEventListener('message', hold, { capture: true });
+			for (const { data, origin, source } of held) window.dispatchEvent(new MessageEvent('message', { data, origin, source }));
+		}, { once: true });
+	});
+	await field(page, 'size').fill('30');
+	await field(page, 'size').press('Enter');
+	await page.mouse.click(at.x, at.y);
+	await page.evaluate(() => window.dispatchEvent(new Event('let-go')));
+	await expect(panel(page)).toContainText(TITLE);
+	await expect(outline(page)).toBeVisible();
+});
+
 test.describe('손가락으로 쓰는 좁은 화면', () => {
 	test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
