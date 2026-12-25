@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { expect, type Browser, type Page } from '@playwright/test';
 import { copyExampleContent } from '../helpers/build.ts';
@@ -471,6 +471,46 @@ test('무대에서 고른 요소와 단 비율, 고친 요소 목록의 두 밝�
 				await expectNoSeriousViolations(page, 'editor-element-' + scheme);
 			});
 		});
+	}
+});
+
+test('이력을 연 편집기와 지난 판을 보는 편집기의 두 밝기와 두 폭에서 axe serious·critical 이 0 이다', async ({ browser, library }) => {
+	test.setTimeout(240_000);
+	const { root, git } = library.repo;
+	const file = join(root, 'decks/demo/deck.json');
+	const text = await readFile(file, 'utf8');
+	const deck: { segments: { id: string; part?: string; props: object }[] } = JSON.parse(text);
+	for (const segment of deck.segments) if (segment.part) Object.assign(segment.props, { title: '첫 제목' });
+	// 고칠 수 있는 판, 고를 수 없는 지운 판과 지금 판이 함께 나온다
+	for (const [title, now] of [['저장 (setProps)', JSON.stringify(deck, null, 2) + '\n'], ['삭제', null], ['삭제 되돌리기', text]] as const) {
+		if (now === null) await rm(file);
+		else await putDeck(root, 'demo', now);
+		await git('add', '-A');
+		await git('commit', '-qm', '덱 demo ' + title);
+	}
+	const hub = await library.start();
+	for (const [scheme, label] of SCHEMES) {
+		for (const [viewport, width] of [[WIDE, '넓게'], [NARROW, '좁게']] as const) {
+			await inContext(browser, hub.url, { scheme, viewport }, async (page) => {
+				await test.step(`이력과 지난 판 · ${label} · ${width}`, async () => {
+					const name = scheme + '-' + viewport.width;
+					await page.goto('/decks/demo/edit');
+					await (viewport === WIDE ? hydrated(page) : hydratedNarrow(page));
+					await expectScheme(page, scheme);
+					await firstEditorScene(page);
+					await button(page, '이력').click();
+					const versions = page.locator('[data-history] [data-version]');
+					await expect(versions).toHaveCount(4, { timeout: WAIT });
+					await expectNoSeriousViolations(page, 'editor-history-' + name);
+					await versions.filter({ hasText: '편집기에서 저장' }).click();
+					// 첫 구간은 이어진 구간이라 하나만 되돌리는 단추가 꺼진다
+					await expect(page.locator('[data-history-bar]')).toContainText('이어진 구간은 함께 되돌려야 합니다.', { timeout: WAIT });
+					await expect(page.locator('[data-version-mark]')).toHaveCount(2);
+					await drawn(page, 'board-rules');
+					await expectNoSeriousViolations(page, 'editor-past-version-' + name);
+				});
+			});
+		}
 	}
 });
 
