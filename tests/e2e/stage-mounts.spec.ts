@@ -127,6 +127,7 @@ for (const reverse of [false, true]) {
 				await requested;
 				const time = await page.locator(active).getAttribute('data-time');
 				await page.locator(active).evaluate((node) => node.addEventListener('click', (event) => {
+					event.preventDefault();
 					if (event.isTrusted) node.dataset.clicked = 'yes';
 				}, { once: true }));
 				await page.keyboard.press(key);

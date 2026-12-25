@@ -750,7 +750,7 @@ test.describe('예제 덱의 발표', () => {
 		// Safari(WebKit)는 사용자가 이 문서에서 무엇을 누른 뒤에만 받아 준다
 		if (browserName !== 'webkit') await expect.poll(() => wakes(page)).toEqual([true]);
 		// 덱을 넘기지 않는 클릭에서도 청한다
-		await page.mouse.click(400, 300);
+		await page.mouse.click(400, 300, { button: 'middle' });
 		await expect.poll(() => wakes(page)).toEqual([true]);
 		expect(await placeOf(page)).toBe(0);
 		// 문서가 가려지면 브라우저가 거둔다

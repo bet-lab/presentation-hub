@@ -24,6 +24,8 @@ The workspace uses its own deck, scenes and themes. A limited number of workspac
 
 Advancing during travel completes the current move and starts the next. Use one finger on the stage away from interactive controls. Pinch zoom, vertical gestures and touches while zoomed in stay with the browser. Physical keys work across input languages. Held keys fire once. Ctrl, Cmd, Alt and focused controls retain their browser behavior. Move the pointer to reveal the presenter view and fullscreen buttons. Browsers without fullscreen support, including iPhone Safari, omit the fullscreen button.
 
+Clicking the audience screen with the left mouse button also advances. The click that brings the window to the front, a drag, and clicks on buttons, links, fields and video controls do not. A scene that handles its own clicks must keep them: use a real button or link, set `cursor: pointer` on the clickable element, or call `preventDefault()` in its click handler.
+
 While the audience screen is covered, the same key, Advance or Return only uncovers it and the deck stays on the same stop. Home, End and a jump uncover it and go there. Playback and automatic advance pause under the cover. The presenter view says that the screen is covered and has a button for it (`화면 가리기`).
 
 While the audience view is visible, it asks the browser to keep the display on, in the hub and in baked files alike, so the projector does not go dark while the speaker stays on one frame. The request ends an hour after the window was last used (a move, any key or mouse press in it, a clock reset from the presenter view, or coming back to it from another window) and starts again with the next use. Safari grants it only after the first key or mouse press in that window.

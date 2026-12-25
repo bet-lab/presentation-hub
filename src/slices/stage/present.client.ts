@@ -11,6 +11,7 @@ import { hideIdleCursor } from './idle-cursor.client.ts';
 import { guardLeaving, type LeaveGuard } from './leave-guard.client.ts';
 import { PLAYER_KEYS } from './message.wire.ts';
 import type { LinkSnapshotJson, LinkSource, OpenPresenter, RememberPlace } from './ports.ts';
+import { listenPresentClick } from './present-click.client.ts';
 import { listenPresentKeys } from './present-keys.client.ts';
 import { listenPresentTouch } from './present-touch.client.ts';
 import { InvalidValue, LoadSeq, Mode } from './scene-input.values.ts';
@@ -32,6 +33,7 @@ import { createWarmUp, deckFileJobs, type DeckFiles, type WarmUp } from './warm-
 //   발표 시계는 처음 넘길 때부터 잰다(talk-clock.client.ts).
 //   넘긴 뒤에 탭을 닫거나 다시 불러오려 하면 브라우저가 묻게 한다(leave-guard.client.ts).
 //   마우스가 멈춰 있으면 커서를 감춘다(idle-cursor.client.ts).
+//   마우스 왼쪽으로 누르면 다음으로 간다(present-click.client.ts).
 //   숫자와 Enter 로 그 번호의 슬라이드로 간다(slide-number.client.ts).
 //   B·. 과 W 키, 발표자 보기의 명령으로 화면을 가린다(screen-cover.client.ts).
 // - capture(화면을 찍는 문서): 부트 값의 덱을 첫 자리에서 연다. 해시를 읽지도 적지도 않고 키도 듣지 않는다. 캡처 창구
@@ -301,6 +303,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 					})
 				);
 				held.push(listenPresentTouch(doc, { next: () => turn(o.decks.next), prev: () => turn(o.decks.prev), middle: buttons.tapped }));
+				held.push(listenPresentClick(doc, { next: () => turn(o.decks.next) }));
 			}
 			o.decks.open(new DeckMessage(LoadSeq.boot(), deck.source, deck.scenes, deck.themes, at), 'first');
 			// 해시가 없던 주소에 토큰과 첫 자리를 단다. 연 덱이 없으면(펴지 못했다) 적을 자리가 없어 그대로다
