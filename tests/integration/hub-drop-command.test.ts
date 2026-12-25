@@ -36,7 +36,7 @@ const server = createServer(async (req, res) => {
 	calls.push({ url: req.url, method: req.method, origin: req.headers.origin, version: req.headers['x-hub-command-version'], body });
 	if (req.url === '/api/hub/command-version' && version === 'duplicate') {
 		res.writeHead(200, { 'content-type': 'application/json' });
-		res.end('{"version":"2","version":"1"}');
+		res.end('{"version":"3","version":"1"}');
 	} else if (req.url === '/api/hub/command-version') json(res, { version });
 	else await reply(res, body);
 });

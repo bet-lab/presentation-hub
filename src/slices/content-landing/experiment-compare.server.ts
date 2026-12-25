@@ -29,7 +29,7 @@ const regular = (file: File | null) => file && (file.mode === '100644' || file.m
 /** 이름은 견주고 보이기만 하고 파일을 여는 데 쓰지 않는다. UTF-8이 아닌 이름이 있어도 멈추지 않는다. */
 const lines = (output: Buffer) => new TextDecoder('utf-8', { ignoreBOM: true }).decode(output).split('\0').slice(0, -1);
 
-async function changesOf(root: string, from: string, to: string): Promise<Map<string, Change>> {
+export async function changesOf(root: string, from: string, to: string): Promise<Map<string, Change>> {
 	const output = lines(await gitBytes(root, ['diff-tree', '-r', '--raw', '--no-abbrev', '--no-renames', '-z', from, to]));
 	const changes = new Map<string, Change>();
 	for (let i = 0; i < output.length; i += 2) {
@@ -41,7 +41,7 @@ async function changesOf(root: string, from: string, to: string): Promise<Map<st
 }
 
 /** 장면이나 테마가 바뀌면 덱 파일이 그대로인 덱에도 닿는다. */
-async function deckFiles(root: string, commit: string, only: string[]): Promise<Map<string, File>> {
+export async function deckFiles(root: string, commit: string, only: string[]): Promise<Map<string, File>> {
 	const files = new Map<string, File>();
 	for (const line of lines(await gitBytes(root, ['ls-tree', '-r', '-z', '--full-tree', commit, '--', ...only]))) {
 		const tab = line.indexOf('\t');
@@ -65,15 +65,20 @@ async function related(root: string, { live, head }: Commits) {
 /** 이력이 이어지지 않으면 빈 트리의 이름이다. */
 export const ancestorOf = async (root: string, commits: Commits) => (await related(root, commits)).base;
 
-/** 같은 원문은 한 번만 읽고 푼다. 읽을 수 없는 덱 하나가 다른 덱을 막지 않는다. */
-async function openDecks(root: string, files: readonly (File | null)[], ports: Pick<ReviewPorts, 'deck'>) {
+/** 덱 파일의 글. 같은 원문은 한 번만 읽는다. 일반 파일이 아니거나 너무 크거나 UTF-8이 아니면 null이다. */
+export async function deckTexts(root: string, files: readonly (File | null)[]): Promise<(file: File | null) => string | null> {
 	const names = [...new Set(files.flatMap((file) => regular(file)?.oid ?? []))];
 	const texts = new Map<string, string | null>();
 	const small = (await sizedBlobs(root, names)).filter(({ size }) => size <= DECK_LIMIT);
 	for await (const batch of readBlobs(root, small)) {
 		for (const [{ oid }, bytes] of batch) texts.set(oid, decode(bytes));
 	}
-	const text = (file: File | null) => regular(file) && file ? texts.get(file.oid) ?? null : null;
+	return (file) => regular(file) && file ? texts.get(file.oid) ?? null : null;
+}
+
+/** 같은 원문은 한 번만 푼다. 읽을 수 없는 덱 하나가 다른 덱을 막지 않는다. */
+async function openDecks(root: string, files: readonly (File | null)[], ports: Pick<ReviewPorts, 'deck'>) {
+	const text = await deckTexts(root, files);
 	const decks = new Map<string, ReviewDeck | null>();
 	const deck = (file: File | null, id: string): ReviewDeck | null => {
 		const source = text(file);

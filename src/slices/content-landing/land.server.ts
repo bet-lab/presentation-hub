@@ -1,5 +1,7 @@
 /** 큐 안에서 고정한 두 커밋의 검사·반영과, 게시 전에 끊긴 작업의 복구를 잇는다. */
 import { mergeCommits, readExperiment } from './land-merge.server.ts';
+import { HISTORY, withFormerLooks } from './land-takes.server.ts';
+import type { KeepLooks, KeptLooks } from './ports.ts';
 import { writerRefusal } from './writer-guard.server.ts';
 export { mergeCommits, type MergeReport } from './land-merge.server.ts';
 
@@ -24,6 +26,8 @@ export type LandPorts<C extends { commit: string }> = {
 	) => Promise<boolean>;
 	/** external은 커밋·파일·인덱스를 맞춘 직후 다른 저장이 들어와 게시를 새 빌드에 넘긴 경우다. */
 	publish: (candidate: C, apply: Apply, expected?: string) => Promise<boolean | 'external'>;
+	/** 실험을 합칠 때 그림이 달라진 구간의 앞 모습을 고른다. 없으면 남기지 않는다. 동기화에서는 부르지 않는다. */
+	keepLooks?: KeepLooks;
 };
 
 /** 서버 응답용 자료. recovery면 head는 마지막 관찰값일 뿐이다. 같은 라이브의 다음 쓰기 전에 이 자료로 복구한다. */
@@ -36,7 +40,7 @@ export type LandReport = {
 	commit: string | null;
 	paths: string[];
 	problem: WriteResult['problem'] | 'branch' | 'unrelated' | 'merge' | 'validation' | 'prepare' | 'apply' | 'recovery';
-};
+} & Partial<KeptLooks>;
 
 /** 쓰기 큐에서 관리 실험의 저장과 라이브 쓰기 권한 확인을 마친 뒤 호출한다. root는 서버가 확인한 라이브 경로다. */
 export async function landBranch<C extends { commit: string }>(
@@ -69,8 +73,23 @@ async function land<C extends { commit: string }>(
 ): Promise<LandReport> {
 	const merged = await mergeCommits({ root, ours: expected, theirs: source });
 	const report = { ...merged, expected, head: expected, source, paths: [] };
-	const commit = merged.commit;
-	if (commit === null || commit === expected) return report;
+	const plain = merged.commit;
+	if (plain === null || plain === expected) return report;
+	const { keepLooks } = ports;
+	if (!detailed || !keepLooks) return enter(report, plain, ports, detailed);
+	const { commit, kept, unkept } = await withFormerLooks({ root, live: expected, merged: plain, source }, keepLooks);
+	const outcome = await enter({ ...report, commit, kept, unkept }, commit, ports, detailed);
+	if (commit === plain || outcome.problem !== 'validation') return outcome;
+	// 실험에는 잘못이 없는데 더한 앞 모습이 검사에 걸렸을 수 있다. 앞 모습 때문에 반영이 막히지 않게 합친 결과만으로 한 번 더 본다.
+	const failed = kept.map(({ deck }) => ({ deck, message: '앞 모습을 더한 덱이 검사를 통과하지 못해 버전으로 남기지 못했습니다. ' + HISTORY }));
+	return enter({ ...report, kept: [], unkept: [...unkept, ...failed] }, plain, ports, detailed);
+}
+
+/** 고정한 커밋 하나를 검사하고, 통과하면 라이브를 그 커밋으로 옮겨 게시한다. */
+async function enter<C extends { commit: string }>(
+	report: LandReport, commit: string, ports: LandPorts<C>, detailed: boolean
+): Promise<LandReport> {
+	const { expected } = report;
 	let refusal: unknown;
 	const outcome = await activate(report, commit, ports, async () => {
 		let result: WriteResult;

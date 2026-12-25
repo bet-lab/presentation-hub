@@ -94,7 +94,8 @@ async function landed(response: Response, owner: ManagedExperiment['owner']) {
 		}
 		return refused(response.status, '라이브에 합치지 못했습니다. 현재 커밋과 라이브 쓰기 상태를 확인하세요.');
 	}
-	return reply({ state: result.state, commit: result.head });
+	const { state, head, ...looks } = result;
+	return reply({ state, commit: head, ...looks });
 }
 
 export function createBrowserExperiments(o: Service) {

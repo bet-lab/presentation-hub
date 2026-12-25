@@ -50,9 +50,11 @@ export async function landRequest(request: Request, localOrigin?: string): Promi
 }
 
 function result(report: LandReport, managed: boolean): Response {
-	const { problem, expected, head } = report;
+	const { problem, expected, head, kept, unkept } = report;
 	switch (problem) {
-		case null: return reply(200, { state: expected === head ? 'unchanged' : 'landed', head });
+		case null: return reply(200, expected === head ? { state: 'unchanged', head } : {
+			state: 'landed', head, ...(kept?.length && { kept }), ...(unkept?.length && { unkept })
+		});
 		case 'recovery': return landUnknown();
 		case 'branch': return reject(404, problem, '허브에서 실험 브랜치를 찾을 수 없습니다.');
 		case 'merge': return reject(409, 'conflict', managed
