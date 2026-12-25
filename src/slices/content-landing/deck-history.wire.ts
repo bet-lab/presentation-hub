@@ -1,7 +1,10 @@
 /** 덱을 바꾼 커밋의 목록을 사람이 읽는 판으로 묶는다. 커밋 제목은 저장하는 쪽과 여기서 같은 말을 쓴다. */
 
 export type VersionKind = 'save' | 'files' | 'create' | 'copy' | 'move' | 'unmove' | 'delete' | 'undelete' | 'merge' | 'other';
-export type DeckDifference = { added: string[]; removed: string[]; changed: string[]; moved: string[]; settings: string[] };
+/** takes는 changed 가운데 버전이 달라진 구간이고, look은 화면에 보이는 모습도 달라졌는지다. 버전이 달라지지 않았으면 두지 않는다. */
+export type DeckDifference = {
+	added: string[]; removed: string[]; changed: string[]; moved: string[]; settings: string[]; takes?: { id: string; look: boolean }[];
+};
 export type DeckVersionJson = {
 	/** 묶음의 마지막 커밋과 그 판의 태그다. 덱이 없는 판의 태그는 빈 글이다. */
 	commit: string; tag: string;

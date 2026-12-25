@@ -3,11 +3,13 @@ import * as v from 'valibot';
 
 type Json = string | number | boolean | null | readonly Json[] | { [key: string]: Json };
 /** 편집 슬라이스의 덱을 그대로 받는다. 견주는 데 이름으로 읽는 칸만 적는다. */
-type Segment = { id: string; scene: string; props: { [key: string]: Json }; beats: readonly { at: number }[] };
+type Segment = { id: string; scene: string; props: { [key: string]: Json }; beats: readonly { at: number }[]; takes?: unknown };
 type Canvas = { w: number; h: number };
 type Deck = { title: string; canvas: Canvas; theme: string; segments: readonly Segment[] };
 
-export type ChangeCause = 'props' | 'scene' | 'code' | 'theme' | 'adjust' | 'canvas' | 'beats' | 'enter' | 'source' | 'pageFrame' | 'notes';
+/** takes는 「버전」이다. 까닭이 takes 하나뿐이면 쓰지 않는 버전만 달라졌고 보이는 모습은 그대로다. */
+export type ChangeCause =
+	| 'props' | 'scene' | 'code' | 'theme' | 'adjust' | 'canvas' | 'beats' | 'enter' | 'source' | 'pageFrame' | 'notes' | 'takes';
 /** number는 그 덱에서의 구간 번호이고, first는 덱 전체에서 센 첫 정지 자리, count는 도착까지 센 정지 자리의 수다. */
 export type ChangeSide = { number: number; first: number; count: number; segment: Segment };
 export type SegmentChange = {
@@ -97,7 +99,7 @@ const same = (a: unknown, b: unknown) => canonical(a) === canonical(b);
 const FIELDS: [ChangeCause, string[]][] = [
 	['props', ['props']], ['scene', ['scene', 'sceneVersion', 'seed']], ['adjust', ['adjust']], ['canvas', ['canvas']],
 	['beats', ['range', 'beats']], ['enter', ['enter', 'part']], ['source', ['source']], ['pageFrame', ['pageFrame']],
-	['notes', ['notes', 'beatNotes']]
+	['notes', ['notes', 'beatNotes']], ['takes', ['takes']]
 ];
 /** 멈춤점에 적은 노트는 화면을 바꾸지 않으므로 멈춤점의 변경과 가른다. placed면 어느 멈춤점의 노트인지도 견준다. */
 function field(segment: Segment, key: string, placed = false): unknown {
@@ -120,6 +122,10 @@ function sidesOf(deck: Deck | null): ChangeSide[] {
 		return { number: at + 1, first: first - count, count, segment };
 	});
 }
+
+/** 버전은 견주는 데만 쓴다. 쓰지 않는 버전의 글과 노트는 답에 싣지 않는다. */
+const used = (side: ChangeSide | null): ChangeSide | null =>
+	side?.segment.takes === undefined ? side : { ...side, segment: { ...side.segment, takes: undefined } };
 
 const read = (deck: Deck | null | undefined, key: string): unknown => deck ? Reflect.get(deck, key) : undefined;
 /** 실험이 조상에서 바꿨으면 실험의 것이, 아니면 라이브의 것이 남아야 한다. */
@@ -218,7 +224,8 @@ export function deckChange(
 		: !!base && settings.some((key) => !same(read(base, key), read(now, key))));
 	const whole = kind === 'added' || (kind === 'removed' && !merged);
 	if (!whole && !segments.length && !settings.length && !recolored && !both) return null;
-	return { ...deck, settings, theme: recolored, both, segments: segments.sort((a, b) => place(a) - place(b)) };
+	const shown = segments.sort((a, b) => place(a) - place(b)).map((row) => ({ ...row, now: used(row.now), next: used(row.next) }));
+	return { ...deck, settings, theme: recolored, both, segments: shown };
 }
 
 const note = v.strictObject({
