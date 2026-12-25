@@ -152,8 +152,8 @@ export type KeyCommand = (key: { code: string; repeat: boolean }) => PlaybackEve
 // (tests/contract/stage-link.test.ts)이 본다.
 
 /**
- * 청중 화면에 그림이 나오지 않은 자리. failed 가 거짓이면 불러오는 중이고 참이면 불러오지 못했다. next 는 다음을 누르면 갈 자리(덱의 끝이면
- * null)이고, blank 면 청중 화면에 남은 그림도 없다
+ * 청중 화면에 그림이 나오지 않은 자리. failed 가 거짓이면 불러오는 중이고 참이면 불러오지 못했다. next 는 가던 쪽으로 다시 누르면 갈 자리(덱의
+ * 끝이면 null)이고, blank 면 청중 화면에 남은 그림도 없다
  */
 export type UnseenJson = { at: number; failed: boolean; next: number | null; blank: boolean };
 

@@ -115,6 +115,21 @@ describe('그리지 못한 자리 뒤의 다음과 이전', () => {
 		expect(audience.reroute('next')).toBeNull();
 	});
 
+	it('뒤로 멀리 가다 못 그렸으면 다음은 못 그린 자리에서 한 칸 돌아온다', () => {
+		const { audience, reach, miss } = setup();
+		reach(5);
+		miss(2, 4);
+		expect(audience.reroute('next')).toBeNull();
+	});
+
+	it('보던 자리를 다시 부르다 못 그렸어도 이전과 다음은 그 옆이다', () => {
+		const { audience, reach, miss } = setup();
+		reach(3);
+		miss(3, 2);
+		expect(audience.reroute('prev')).toBeNull();
+		expect(audience.reroute('next')).toEqual({ stand: 3, then: true });
+	});
+
 	it('멀리 건너뛰다 못 그렸으면 다음은 보던 자리의 바로 다음이다', () => {
 		const { audience, reach, miss } = setup();
 		reach(1);
@@ -180,5 +195,24 @@ describe('멈춤점이 여럿인 구간을 불러오지 못할 때', () => {
 		for (const at of [3, 3, 0, 0]) miss(at, 2);
 		expect(audience.reroute('prev')).toEqual({ stand: 4, then: true });
 		expect(audience.reroute('next')).toEqual({ stand: 4, then: false });
+	});
+
+	it('그 구간의 끝에서 연 문서는 이전을 두 번 눌러 앞 구간으로 간다', () => {
+		const { audience, miss } = setup(3, several);
+		miss(3, null);
+		expect(audience.reroute('prev')).toBeNull();
+		miss(2, null);
+		expect(audience.reroute('prev')).toEqual({ stand: 0, then: false });
+	});
+
+	it('장면이 화면에 있는데 멈춤점 하나를 못 그리면 그 멈춤점만 지나간다', () => {
+		const { audience, reach, miss } = setup(0, several);
+		reach(1);
+		for (const next of [2, 3]) {
+			miss(2, 1);
+			expect(audience.unseen()).toMatchObject({ at: 2, next });
+		}
+		// 재생이 2 에 있으므로 다음을 그대로 넣으면 3 이다
+		expect(audience.reroute('next')).toBeNull();
 	});
 });
