@@ -203,6 +203,27 @@ for (const mode of ['inline', 'folder'] as const) {
 			check();
 		});
 
+		test('닫힌 발표 화면을 발표자 보기의 단추로 다시 열면 자리가 이어지고 두 창이 함께 움직인다', async ({ page, context }) => {
+			const check = await offline(page, demo);
+			await page.keyboard.press('ArrowRight');
+			await at(page, 1);
+			const presenter = await openView(page);
+			await presenter.keyboard.press('PageDown');
+			await at(page, 2, presenter);
+			await page.close();
+			const again = presenter.getByRole('button', { name: '발표 화면 다시 열기' });
+			await expect(again).toBeVisible({ timeout: 15_000 });
+			const [stage] = await Promise.all([context.waitForEvent('page'), again.click()]);
+			await stage.waitForFunction(() => window.__deck !== undefined);
+			await at(stage, 2, presenter);
+			await expect(again).toBeHidden();
+			await presenter.keyboard.press('PageDown');
+			await at(stage, 3, presenter);
+			await stage.keyboard.press('ArrowRight');
+			await at(stage, 4, presenter);
+			check();
+		});
+
 		test('팝업 차단 뒤 다시 열어 본 노트와 시계, 두 미리보기가 양쪽 입력과 창마다의 새로고침을 따른다', async ({ page }) => {
 			// 라이브에서만 필요한 목록 요청과 구독 코드는 구운 두 형식 모두에 싣지 않는다.
 			const html = await readFile(new URL(demo.url), 'utf8');
