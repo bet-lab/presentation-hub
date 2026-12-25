@@ -13,7 +13,7 @@ import { ENCODING, prepareExperimentMedia } from '../../slices/media/index.serve
 import { formatReference, readRequest, requestPath } from '../../slices/requests/index.server.ts';
 import { readCheckout } from '../../slices/workspaces/index.server.ts';
 import { scanScenes } from '../../slices/scene-catalog/index.server.ts';
-import { deckCheckMain, pdfMain, sceneCode } from '../../slices/stage-build/index.server.ts';
+import { copyScene, deckCheckMain, pdfMain, sceneCode } from '../../slices/stage-build/index.server.ts';
 import { expandDeck } from '../../slices/timeline/index.ts';
 import { requestApi } from '../requests.server.ts';
 import { checkMedia } from './check-media.ts';
@@ -51,6 +51,7 @@ process.exitCode = await hubMain(process.argv.slice(2), process.env, process.cwd
 		sceneCode: (root) => sceneCode(root, hubRoot),
 		listTakes, keepSegmentTake, addSegmentTake, useSegmentTake, labelSegmentTake, pairSegmentTakes, removeSegmentTake
 	},
+	copyScene: (root, wanted, id) => copyScene(root, hubRoot, wanted, id),
 	decks: {
 		difference: textDifference, differenceLines, segmentTitle, openDeckText, mediaHashes: committedDeckHashes,
 		hubThemes: join(hubRoot, 'src/themes')

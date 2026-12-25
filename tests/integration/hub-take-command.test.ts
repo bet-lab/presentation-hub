@@ -215,3 +215,30 @@ describe('hub deck take', () => {
 		expect(await text()).toBe(seed[DECK]);
 	}, 60_000);
 });
+
+describe('hub scenes copy', () => {
+	it('묶인 장면을 새 폴더로 꺼내고 결과를 알린다. 이미 있거나 읽지 못하면 아무것도 만들지 않는다', async () => {
+		const { root, hub, save, sceneAt, trial, text } = await setup();
+		const at = await sceneAt();
+		await put(root, { 'scenes/_shared/line.ts': "export const line = '고친 줄';\n", 'scenes/card/Scene.svelte': sceneSvelte('고친 그림') });
+		await save();
+		const deck = await text();
+		expect(await hub('scenes', 'copy', `card@${at}`, 'card--old')).toEqual({ code: 0, stderr: '', stdout: [
+			`${at.slice(0, 12)} 커밋의 card 장면을 card--old로 복사함 · scenes/card--old · 파일 3개`,
+			'함께 쓰는 파일 1개는 지금과 달라 새 폴더 안으로 가져옴 · _shared/line.ts', ''
+		].join('\n') });
+		const file = (path: string) => readFile(join(root, 'scenes/card--old', path), 'utf8');
+		expect(await file('Scene.svelte')).toBe(sceneSvelte('처음 그림', "import { line } from './_shared/line.ts';\n\tvoid line;"));
+		expect(await file('_shared/line.ts')).toBe("export const line = '첫 줄';\n");
+		expect(await file('scene.ts')).toContain("id: 'card--old', variantOf: 'card'");
+		expect(await text()).toBe(deck);
+
+		const before = await trial('status', '--porcelain', '--untracked-files=all');
+		expect(await hub('scenes', 'copy', 'card', 'card--old')).toMatchObject({ code: 1, stderr: expect.stringContaining('이미 있습니다') });
+		expect(await hub('scenes', 'copy', 'none', 'other')).toMatchObject({ code: 1, stderr: expect.stringContaining('none 장면이') });
+		expect(await hub('scenes', 'copy', 'card')).toMatchObject({ code: 2, stderr: expect.stringContaining('사용법: hub scenes copy') });
+		expect(await trial('status', '--porcelain', '--untracked-files=all')).toBe(before);
+		// 목록 명령의 출력은 그대로다
+		expect(JSON.parse((await hub('scenes')).stdout)).toMatchObject({ scenes: [{ id: 'card' }, { id: 'plain' }] });
+	});
+});

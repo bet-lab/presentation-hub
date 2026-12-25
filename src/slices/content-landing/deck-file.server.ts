@@ -6,7 +6,6 @@ import {
 import { dirname, join } from 'node:path';
 import { catchupActive } from './catchup-state.server.ts';
 import { checkAnchor, type Checkout } from './checkout.server.ts';
-import { available } from './deleted-decks.server.ts';
 import { mediaPending, unfinished } from './experiment-media-files.server.ts';
 import { experimentRegistration } from './experiment-owner.server.ts';
 import type { MediaFile } from './ports.ts';
@@ -51,7 +50,7 @@ function steady(site: DeckSite) {
 /** 임시 파일을 Git에 보이지 않는 관리 폴더에 두려면 이름만 바꿔 옮길 수 있어야 한다. */
 function sameDevice(site: Checkout, dir: string) {
 	if (lstatSync(site.gitDir).dev !== lstatSync(dir).dev) {
-		throw new Error('작업 사본과 Git 관리 폴더가 서로 다른 장치에 있어 덱을 안전하게 바꿀 수 없습니다.');
+		throw new Error('작업 사본과 Git 관리 폴더가 서로 다른 장치에 있어 파일을 안전하게 바꿀 수 없습니다.');
 	}
 }
 
@@ -82,12 +81,21 @@ export function replaceDeckFile(site: DeckSite, id: string, before: Uint8Array, 
 
 /** 지운 덱의 폴더를 되살린다. 비어 있거나 무시한 파일만 든 폴더도 덮지 않는다. */
 export function placeDeckFolder(site: DeckSite, id: string, files: readonly MediaFile[]): void {
-	const decks = join(site.root, 'decks');
-	const folder = join(decks, id);
+	placeFolder(site, 'decks', id, files, `decks/${id} 폴더가 이미 있어 되살리지 않았습니다. 폴더를 옮긴 뒤 다시 실행하세요.`);
+}
+
+/** 새 장면의 폴더를 놓는다. */
+export function placeSceneFolder(site: DeckSite, id: string, files: readonly MediaFile[]): void {
+	placeFolder(site, 'scenes', id, files, `scenes/${id}가 이미 있습니다. 다른 이름을 고르세요.`);
+}
+
+function placeFolder(site: DeckSite, top: 'decks' | 'scenes', id: string, files: readonly MediaFile[], taken: string): void {
+	const parent = join(site.root, top);
+	const folder = join(parent, id);
 	const free = () => {
 		steady(site);
-		directory(decks);
-		if (!available(site.root, id)) throw new Error(`decks/${id} 폴더가 이미 있어 되살리지 않았습니다. 폴더를 옮긴 뒤 다시 실행하세요.`);
+		directory(parent);
+		if (lstatSync(folder, { throwIfNoEntry: false })) throw new Error(taken);
 	};
 	free();
 	sameDevice(site, site.root);
@@ -95,7 +103,7 @@ export function placeDeckFolder(site: DeckSite, id: string, files: readonly Medi
 	mkdirSync(staging);
 	try {
 		for (const { path, bytes, mode } of files) {
-			const file = join(staging, path.slice(`decks/${id}/`.length));
+			const file = join(staging, path.slice(`${top}/${id}/`.length));
 			mkdirSync(dirname(file), { recursive: true });
 			const fd = openSync(file, 'wx', 0o600);
 			try {
@@ -106,7 +114,7 @@ export function placeDeckFolder(site: DeckSite, id: string, files: readonly Medi
 			}
 		}
 		free();
-		mkdirSync(decks, { recursive: true });
+		mkdirSync(parent, { recursive: true });
 		renameSync(staging, folder);
 	} finally {
 		rmSync(staging, { recursive: true, force: true });

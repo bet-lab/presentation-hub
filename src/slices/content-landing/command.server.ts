@@ -12,6 +12,7 @@ import { HUB_REQUEST_PATH } from './command-reply.wire.ts';
 import type { ReplyPorts } from './ports.ts';
 import { collectionNotice } from './command-status.server.ts';
 import { prepareDeck } from './command-deck.server.ts';
+import { scenesCopy, type CopyPort } from './command-copy.server.ts';
 import { deckHistory, deckRestore, type DeckPorts } from './command-history.server.ts';
 import { staleError, type ConnectHub } from './command-line.server.ts';
 import { requestList, requestShow, type RequestReadPorts } from './command-requests.server.ts';
@@ -53,6 +54,7 @@ const USAGE = [
 	'  hub deck segment cp <덱> <구간 id...> --to <덱> [--first | --last | --after <구간 id>] [--fit keep|redraw]',
 	'  hub deck take ls <덱> [<구간 id>] | keep <덱> <구간 id> | add <덱> <구간 id> --from <커밋>',
 	'  hub deck take use|rm <덱> <구간 id> <버전> | name <덱> <구간 id> <버전> <새 이름> | pair <덱> [--off] <구간 id> <버전> ...',
+	'  hub scenes copy <장면>[@<커밋>] <새 장면 id>',
 	'  hub deck history [<덱>] [--more <커밋>] [--json]',
 	'  hub deck restore <덱> <커밋>',
 	'  hub request list [--deck <덱>] [--all] [--json]',
@@ -145,6 +147,7 @@ type HubPorts = {
 	deckCheck: (args: string[]) => Promise<number>;
 	segments: SegmentPorts;
 	takes: TakePorts;
+	copyScene: CopyPort;
 	decks: DeckPorts;
 };
 
@@ -314,6 +317,7 @@ async function ownCommand(args: string[], env: NodeJS.ProcessEnv, cwd: string, p
 	switch (group + ' ' + name) {
 		case 'deck segment': return deckSegment(own, cwd, env, connect, ports.segments);
 		case 'deck take': return deckTake(own, cwd, env, connect, ports.takes);
+		case 'scenes copy': return scenesCopy(own, cwd, env, connect, ports.copyScene);
 		case 'deck history': return deckHistory(own, cwd, env, ports.decks);
 		case 'deck restore': return deckRestore(own, cwd, env, connect, ports.decks);
 		case 'request list': return requestList(own, cwd, env, ports.readRequests);
