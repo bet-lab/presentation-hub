@@ -91,6 +91,21 @@ describe('장면이 닿을 수 있는 자리', () => {
 		expect(outsideRefs('card/parts/a.ts', "import a from '../b.ts'; import c from '../../_shared/c.ts';")).toEqual(['_shared/']);
 		expect(outsideRefs('card/parts/a.ts', "import a from './x/../../b.ts';")).toEqual(['b.ts']);
 	});
+
+	it.each([
+		['card/scene.ts', '.././_shared/a.ts', ['_shared/']],
+		['card/parts/a.ts', '.././../_shared/a.ts', ['_shared/']],
+		['card/parts/a.ts', '..//../_shared/a.ts', ['_shared/']],
+		['card/parts/a.ts', './.././/./.././_shared/a.ts', ['_shared/']],
+		['card/parts/a.ts', '../.././../a.ts', ['']],
+		// 올라갔다가 내려간 뒤 또 올라가면 어디인지 따지지 않는다
+		['card/parts/a.ts', '../../x/../_shared/a.ts', ['']],
+		['card/parts/a.ts', '../../한 글 (1)/../_shared/a.ts', ['']],
+		['card/parts/a.ts', '../x/../y.ts', ['']],
+		['card/parts/a.ts', '../x/y.ts', []]
+	])('%s 의 %s 를 정리한 자리로 본다', (path, ref, refs) => {
+		expect(outsideRefs(path, `import a from '${ref}';`)).toEqual(refs);
+	});
 });
 
 describe('짓기 전에 보는, 지금 장면이 부를 수 있는 파일', () => {

@@ -157,13 +157,18 @@ const TEXT = /\.(?:[cm]?[jt]sx?|svelte|p?css|scss|less|svg|html?)$/i;
 const HIDDEN_DOT = /\\(?:x2e|u002e|u\{0*2e\}|0*2e)|&#0*46;|&#x0*2e;|%2e/i;
 // 두 점 사이에 역슬래시를 끼운 상위 경로. '.\./a' 는 '../a' 와 같다. 정규식의 '\.' 하나는 걸리지 않는다
 const SPLIT_DOTS = /\.\\(?:\r?\n)?\.(?=[/\\'"`$)])/;
+// 뜻이 없는 마디. '.././../a' 와 '..//../a' 는 '../../a' 와 같다
+const EMPTY_STEPS = /(?<=\/)(?:\.?\/)+/g;
+// 올라갔다가 내려간 뒤 또 올라가는 경로. 잇달아 올라간 수만으로는 어디인지 알 수 없다
+const UP_AGAIN = /(?<!\.)\.\.\/(?!\.\.(?!\.))[^'"`;\n]*?\/\.\.(?!\.)/;
 
 /**
  * 파일이 제 장면 폴더 밖에서 닿을 수 있는 자리. scenes/ 기준의 앞머리이고, 빈 글은 어디인지 알 수 없다는 뜻이다(모두 본다).
  * 주석 속 글도 함께 걸린다. 넓게 잡는 쪽은 틀려도 한 번 더 지어 볼 뿐이다.
  */
-export function outsideRefs(path: string, text: string): string[] {
-	if (HIDDEN_DOT.test(text) || SPLIT_DOTS.test(text)) return [''];
+export function outsideRefs(path: string, written: string): string[] {
+	const text = written.replace(EMPTY_STEPS, '');
+	if (HIDDEN_DOT.test(text) || SPLIT_DOTS.test(text) || UP_AGAIN.test(text)) return [''];
 	const depth = path.split('/').length - 1;
 	const found = new Set<string>();
 	for (const match of text.matchAll(/(?<!\.)\.\.(?=[/\\'"`$)])/g)) {
