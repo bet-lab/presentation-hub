@@ -12,6 +12,8 @@
 	import SegmentList from './SegmentList.svelte';
 	import SegmentSend from './SegmentSend.svelte';
 	import Inspector from './Inspector.svelte';
+	import HistoryBar from './HistoryBar.svelte';
+	import HistoryPanel from './HistoryPanel.svelte';
 
 	let props: EditorProps = $props();
 	const { Composer, address, keepDrafts, openEvents } = editorPins();
@@ -23,6 +25,8 @@
 	let sender = $state<ReturnType<typeof SegmentSend>>();
 	let canvas = $state<ReturnType<typeof EditorCanvas>>();
 	let picked = $state.raw<BoxPick | null>(null);
+	/** 이력을 열었다. 지난 판을 보는 것은 그동안뿐이다 */
+	let past = $state(false);
 	/** 없으면 비어 있는 덱의 장면 검색으로 간다. */
 	function focus(id: string | null) {
 		void tick().then(() => {
@@ -36,29 +40,48 @@
 		locked: () => interactive || !!root?.querySelector('[data-pin-active]'),
 		addBeat: () => canvas?.addBeat(),
 		insert: () => list?.openInsert(),
-		focus
+		focus, leave
 	});
 	const snapshot = $derived(tab.snapshot);
 	const view = $derived(snapshot?.view);
 	const { session } = tab;
 	const { actions } = session;
 	const tool = createElementTool(actions);
+
+	/** 지금 판으로 돌아간다. 누르던 것이 함께 사라지므로 초점은 이력 단추가 받는다. */
+	function leave() {
+		session.peek(null);
+		root?.querySelector<HTMLElement>('[data-history-open]')?.focus({ preventScroll: true });
+	}
+
+	function setPast(open: boolean) {
+		if (open === past) return;
+		past = open;
+		// 고른 요청과 이력은 같은 자리를 쓴다.
+		if (open) void address.set('request', null, { shallow: true });
+	}
+
+	function closePast() {
+		past = false;
+		leave();
+	}
 </script>
 
 <svelte:head>
-	<title>{view?.deck.title ?? props.id} · 덱 편집</title>
+	<title>{(view?.peek?.now ?? view?.deck)?.title ?? props.id} · 덱 편집</title>
 </svelte:head>
 
 {#if snapshot && view}
 	<Composer {view} {address} {keepDrafts} {openEvents} save={snapshot.save} offline={tab.offline}
-		busy={interactive || scrubbing || layoutBusy} select={actions.select} flush={session.saving.flush} dirty={tab.pinDirty}>
+		busy={interactive || scrubbing || layoutBusy || !!view.peek} select={actions.select} flush={session.saving.flush} dirty={tab.pinDirty}>
 		{#snippet children(pins)}
 			<div bind:this={root} class="min-w-0" data-deck-editor={view.deck.id}>
-				<EditorPanels {snapshot} offline={tab.offline} step={tab.run} pinActive={pins.active} pinExpanded={pins.expanded}>
+				<EditorPanels {snapshot} offline={tab.offline} step={tab.run} pinActive={pins.active} pinExpanded={pins.expanded} {past} {setPast}>
 					{#snippet outline()}
 						<SegmentList {view} {actions} watchPicture={props.watchPicture} send={(way) => sender?.open(way)} bind:this={list} />
 					{/snippet}
 					{#snippet stage()}
+						<HistoryBar {view} {session} save={snapshot.save} offline={tab.offline} {leave} close={closePast} />
 						{#if tab.notice}
 							<div class="flex items-start gap-2 bg-muted p-2">
 								<p role="status" class="min-w-0 grow text-warning">{tab.notice}</p>
@@ -78,8 +101,12 @@
 							save={snapshot.save} offline={tab.offline} bind:picked />
 					{/snippet}
 					{#snippet details()}
-						{@render pins.side()}
-						<div inert={pins.active && pins.expanded}><Inspector {view} {actions} regions={pins.regions} {tool} undo={() => tab.run('undo')} bind:picked /></div>
+						{#if past}
+							<HistoryPanel {view} {session} close={closePast} />
+						{:else}
+							{@render pins.side()}
+							<div inert={pins.active && pins.expanded}><Inspector {view} {actions} regions={pins.regions} {tool} undo={() => tab.run('undo')} bind:picked /></div>
+						{/if}
 					{/snippet}
 				</EditorPanels>
 				<SegmentSend {view} {actions} save={snapshot.save} requests={pins.requests} bind:this={sender}

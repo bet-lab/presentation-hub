@@ -279,6 +279,22 @@ describe('저장 판과 정지 자리의 결합', () => {
 		expect(pictures.url(2)).toBe('/w/new-deck/decks/demo/thumbnails/2?generation=' + generation + '&comparison=' + input);
 	});
 
+	it('지난 판을 보는 동안에는 저장 중이어도 그 판의 정지 자리와 그림을 읽고 지금 파일과 견주지 않는다', async () => {
+		const { view } = setup();
+		const commit = 'd'.repeat(40);
+		const past = { ...view, savedTag: null, writable: false, peek: {
+			deck: view.deck, now: { ...base, segments: [] }, commit, at: 0, difference: null, dropped: 0, blocked: null, unregistered: []
+		} };
+		const request = reply(view.deck);
+		const pictures = await readPictures(past, 3, new AbortController().signal, request);
+		if (pictures.state !== 'ready') throw new Error(pictures.state);
+		const query = '?generation=' + generation + '&at=' + commit;
+		expect(request.mock.calls.map(([url]) => url)).toEqual(['/decks/demo/stops' + query]);
+		expect(pictures.url(2)).toBe('/decks/demo/thumbnails/2' + query + '&comparison=' + input);
+		// 서버가 세는 자리와 다르면 다른 구간의 그림일 수 있다
+		expect(await readPictures(past, 2, new AbortController().signal, request)).toEqual({ state: 'failed' });
+	});
+
 	it('저장 중, 취소, 정지 자리 수·세대·태그·본문 불일치와 연결 실패 때 지난 그림을 내지 않는다', async () => {
 		const { view } = setup();
 		const controller = new AbortController();
