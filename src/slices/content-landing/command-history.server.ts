@@ -162,7 +162,7 @@ export async function deckRestore(args: string[], cwd: string, env: NodeJS.Proce
 	if (read?.values.help) return usage(RESTORE, true);
 	const [id, prefix, ...rest] = read?.positionals ?? [];
 	if (!read || rest.length || id === undefined || prefix === undefined || !validDeckId(id) || !isCommit(prefix)) return usage(RESTORE);
-	const { site, scenes } = await openWork(cwd, env, connect(read.values.server));
+	const { site, scenes } = await openWork(cwd, env, connect(read.values.server).ask);
 	const { root } = site;
 	const place = await placeOf(root);
 	const save = place && saveNamed(await deckSaves(place, id), prefix);

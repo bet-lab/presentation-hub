@@ -13,7 +13,7 @@ import type { ReplyPorts } from './ports.ts';
 import { collectionNotice } from './command-status.server.ts';
 import { prepareDeck } from './command-deck.server.ts';
 import { deckHistory, deckRestore, type DeckPorts } from './command-history.server.ts';
-import { STALE, type ConnectHub } from './command-line.server.ts';
+import { staleError, type ConnectHub } from './command-line.server.ts';
 import { requestList, requestShow, type RequestReadPorts } from './command-requests.server.ts';
 import { deckSegment, type SegmentPorts } from './command-segment.server.ts';
 import { COMMAND_WAIT_MINUTES, commandDeadline, post } from './command-post.server.ts';
@@ -56,6 +56,9 @@ const USAGE = [
 	'  hub request show <요청 id> [--deck <덱>] [--json]'
 ].join('\n');
 const UNKNOWN = '라이브 HEAD와 허브의 쓰기 복구 상태를 확인하세요. 중단 원인을 없앤 뒤 같은 hub land 명령을 다시 실행하면 복구부터 진행합니다. 시작 복구가 막혔다면 서버를 다시 시작하세요.';
+
+/** 이어서 실행할 명령의 앞부분이다. 기본 주소가 아니면 서버를 붙인다. */
+const hubCommand = (server: URL) => server.origin === DEFAULT_SERVER ? 'hub' : `HUB_SERVER=${server.origin} hub`;
 
 const isLoopback = (url: URL) => ['127.0.0.1', '[::1]', 'localhost'].includes(url.hostname);
 
@@ -160,7 +163,7 @@ export async function fileExperiment(cwd: string, env: NodeJS.ProcessEnv, raw?: 
 	return () => checkAnchor(site);
 }
 
-async function experiment(server: URL, command: ExperimentCommandJson, stale?: string) {
+async function experiment(server: URL, command: ExperimentCommandJson, stale?: Error) {
 	await checkVersion(server);
 	const uncertain = '실험의 상태를 확인하지 못했습니다. hub status로 확인하세요.';
 	const deadline = commandDeadline();
@@ -173,7 +176,7 @@ async function experiment(server: URL, command: ExperimentCommandJson, stale?: s
 	if (result && 'message' in result) {
 		const detail = [clean(result.message), result.commit].filter(Boolean).join(' ');
 		if (result.state === 'rejected' && response.status >= 400 && response.status < 500) {
-			if (stale && result.code === 'conflict') throw new Error(stale);
+			if (stale && result.code === 'conflict') throw stale;
 			throw new Error(`실험 요청이 거절됐습니다 (${response.status}). ${detail}`);
 		}
 		throw new Error(`${detail} ${uncertain}`);
@@ -299,7 +302,7 @@ async function ownCommand(args: string[], env: NodeJS.ProcessEnv, cwd: string, p
 		if (server.protocol !== 'http:' || server.hostname !== '127.0.0.1') {
 			throw new Error('같은 기기의 허브에 설정된 127.0.0.1 HTTP 주소로 실행하세요.');
 		}
-		return (command) => experiment(server, command, STALE);
+		return { ask: (command) => experiment(server, command, staleError()), hub: hubCommand(server) };
 	};
 	switch (group + ' ' + name) {
 		case 'deck segment': return deckSegment(own, cwd, env, connect, ports.segments);
@@ -350,7 +353,7 @@ export async function hubMain(args: string[], env: NodeJS.ProcessEnv, cwd: strin
 			const client = {
 				checkVersion: () => checkVersion(server),
 				send: (command: DropCommandJson) => post(server, HUB_DROP_PATH, command),
-				hub: server.origin === DEFAULT_SERVER ? 'hub' : `HUB_SERVER=${server.origin} hub`
+				hub: hubCommand(server)
 			};
 			if (action === 'restore') return await restore(first, second, client);
 			if (second !== undefined) throw new Error(USAGE);

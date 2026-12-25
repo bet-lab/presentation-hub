@@ -1,8 +1,8 @@
 /** 편집기와 같은 연산으로 실험의 덱 파일을 고친다. 저장은 하지 않으므로 자동 저장이나 hub save가 커밋한다. */
 import { randomUUID } from 'node:crypto';
 import { validDeckId } from './command-experiment.wire.ts';
-import { line, openWork, readOptions, usage, type ConnectHub, type SceneList } from './command-line.server.ts';
-import { readDeckFile, replaceDeckFile } from './deck-file.server.ts';
+import { cell, line, openWork, readOptions, usage, type ConnectHub, type SceneList } from './command-line.server.ts';
+import { edited, readDeckFile, replaceDeckFile } from './deck-file.server.ts';
 import { decode } from './write-request.server.ts';
 
 type Place = 'first' | 'last' | { after: string };
@@ -53,7 +53,8 @@ export async function deckSegment(args: string[], cwd: string, env: NodeJS.Proce
 	const input = read && readArgs(read);
 	if (!input) return usage(USAGE);
 	const { kind, deck: id, ids, place, redraw } = input;
-	const { site, scenes } = await openWork(cwd, env, connect(read.values.server));
+	const { ask, hub } = connect(read.values.server);
+	const { site, scenes } = await openWork(cwd, env, ask);
 	const load = (name: string) => {
 		const bytes = readDeckFile(site, name);
 		if (!bytes) throw new Error(`decks/${name}/deck.json이 없습니다. 덱 id를 확인하세요.`);
@@ -73,7 +74,7 @@ export async function deckSegment(args: string[], cwd: string, env: NodeJS.Proce
 	if (input.to === null || (kind === 'mv' && input.to === id)) {
 		const change = kind === 'dup' || kind === 'rm' ? { kind } : { kind: 'mv' as const, place };
 		const done = ports.editSegments({ id, text: from.text }, ids, change, scenes, freshId);
-		if (!done.ok) throw new Error(done.message);
+		if (!done.ok) throw new Error(cell(done.message));
 		if (change.kind === 'mv' && done.text === from.text) {
 			console.log(line(id, '구간이 이미 그 자리에 있습니다.'));
 			return 0;
@@ -86,9 +87,9 @@ export async function deckSegment(args: string[], cwd: string, env: NodeJS.Proce
 
 	const to = input.to === id ? from : load(input.to);
 	const done = ports.passSegments({ id, text: from.text }, { id: input.to, text: to.text }, ids, { place, redraw, move: kind === 'mv' }, scenes, freshId);
-	if (!done.ok) throw new Error(done.message);
+	if (!done.ok) throw new Error(cell(done.message));
 	// 받는 덱을 먼저 쓴다. 사이에 끊겨도 구간이 사라지지 않고 두 덱에 남는다.
-	if (done.left !== null && !load(id).bytes.equals(from.bytes)) throw new Error(`그사이 decks/${id}/deck.json이 바뀌어 고치지 않았습니다. 같은 명령을 다시 실행하세요.`);
+	if (done.left !== null && !load(id).bytes.equals(from.bytes)) throw edited(id);
 	write(input.to, to.bytes, done.text);
 	console.log(line(input.to, ...count('넣음', done)));
 	if (done.left !== null) {
@@ -97,8 +98,10 @@ export async function deckSegment(args: string[], cwd: string, env: NodeJS.Proce
 		} catch (cause) {
 			// 고른 id는 덱에 있는 것뿐이고 셸이 풀어 읽는 글자가 있으면 따옴표로 싼다.
 			const names = ids.map((name) => /^[\w.-]+$/.test(name) ? name : `'${name.replaceAll("'", String.raw`'\''`)}'`);
-			const again = ['hub deck segment rm', id, ...(ids.some((name) => name.startsWith('-')) ? ['--'] : []), ...names].join(' ');
-			throw new Error(`${cause instanceof Error ? cause.message : String(cause)} 구간이 두 덱에 남았습니다. 원본에서 빼려면 ${again} 명령을 실행하세요.`, { cause });
+			const again = [hub, 'deck segment rm', id, ...(ids.some((name) => name.startsWith('-')) ? ['--'] : []), ...names].join(' ');
+			// 같은 이동을 다시 실행하면 받는 덱에 구간이 두 벌 들어간다. 다시 실행하라는 말은 뺀다.
+			const why = !(cause instanceof Error) ? String(cause) : 'fact' in cause ? String(cause.fact) : cause.message;
+			throw new Error(`${why} 구간이 두 덱에 남았습니다. 이동을 다시 실행하지 말고 ${again} 명령으로 원본에서 빼세요.`, { cause });
 		}
 		console.log(line(id, `구간 ${done.count}개 뺌`));
 	}

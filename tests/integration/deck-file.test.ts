@@ -1,7 +1,9 @@
 /** 명령이 덱 파일을 바꾸는 순간을 실제 Git 작업 사본에서 본다. 자동 저장은 Git에 보이는 파일을 언제든 커밋한다. */
 import { execFileSync } from 'node:child_process';
 import type * as Fs from 'node:fs';
-import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import {
+	chmodSync, existsSync, linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync
+} from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { beforeEach, expect, it, onTestFinished, vi } from 'vitest';
@@ -53,12 +55,16 @@ async function checkout() {
 	await git('commit', '-qm', 'seed');
 	await git('worktree', 'add', '-q', '-b', 'paper', root);
 	const gitDir = (await gitIn(root)('rev-parse', '--absolute-git-dir')).trim();
-	const site = await bindCheckout({ root, commonDir: join(live, '.git'), gitDir, branch: 'paper' });
+	/** 허브의 소유 등록이다. 명령은 원문이 그대로인지만 본다. */
+	const registry = join(live, '.git/presentation-hub-experiments/paper');
+	await mkdir(join(live, '.git/presentation-hub-experiments'));
+	await writeFile(registry, 'files');
+	const site = { ...await bindCheckout({ root, commonDir: join(live, '.git'), gitDir, branch: 'paper' }), registration: 'files' };
 	const file = join(root, 'decks/book/deck.json');
 	/** 자동 저장이 커밋할 파일의 목록이다. */
 	const visible = () => execFileSync('git', ['-C', root, 'status', '--porcelain', '-uall'], { encoding: 'utf8' });
 	const pending = () => readdirSync(gitDir).filter((name) => name.startsWith('hub-pending-'));
-	return { site, root, gitDir, file, visible, pending };
+	return { site, root, gitDir, file, registry, visible, pending };
 }
 
 it('임시 파일은 이름을 바꾸기 직전까지 Git에 보이지 않고, 바꾼 뒤에도 권한이 그대로다', async () => {
@@ -121,6 +127,32 @@ it('따라잡기나 매체 추가가 시작됐거나 관리 폴더가 다른 장
 	hooks.now.device = gitDir;
 	expect(write).toThrow('장치');
 	expect(readFileSync(file, 'utf8')).toBe(old);
+});
+
+it('읽어 둔 소유 등록이 달라졌거나 없거나 링크이면 덱도 폴더도 놓지 않는다', async () => {
+	const { site, root, file, registry, pending } = await checkout();
+	const write = () => replaceDeckFile(site, 'book', bytes(old), bytes(next));
+	const place = () => placeDeckFolder(site, 'talk', files);
+	for (const change of [
+		() => writeFileSync(registry, 'hub'),
+		() => rmSync(registry, { force: true }),
+		() => {
+			rmSync(registry, { force: true });
+			symlinkSync(file, registry);
+		}
+	]) {
+		for (const run of [write, place]) {
+			// 쓰기 시작한 뒤에 바뀌어도 이름을 바꾸기 전에 본다.
+			hooks.now.chmod = change;
+			expect(run).toThrow('파일 편집 권한이 없습니다. hub try로 실험을 먼저 이어받으세요.');
+			hooks.now = {};
+			expect(run).toThrow('파일 편집 권한이 없습니다.');
+			rmSync(registry, { force: true });
+			writeFileSync(registry, 'files');
+		}
+	}
+	expect(readFileSync(file, 'utf8')).toBe(old);
+	expect([existsSync(join(root, 'decks/talk')), pending()]).toEqual([false, []]);
 });
 
 const files = [
