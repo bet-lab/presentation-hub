@@ -247,7 +247,8 @@
 				{#if manage.parent}
 					<div class="space-y-1">
 						<h3 class="text-sm font-semibold">남은 충돌 {manage.items.length}개</h3>
-						<p class="text-xs break-keep text-muted-foreground">해결을 마칠 때까지 자동 저장과 빌드가 멈춥니다. 각 항목에서 남길 내용을 고르세요.</p>
+						<p class="text-xs break-keep text-muted-foreground">해결을 마칠 때까지 자동 저장과 빌드가 멈춥니다. 각 항목에서 남길 내용을 고르세요.
+							덱은 고른 쪽을 통째로 씁니다. 고르지 않은 쪽이 다른 슬라이드에서 고친 것도 빠집니다.</p>
 					</div>
 				{/if}
 				{#if !manage.parent}
