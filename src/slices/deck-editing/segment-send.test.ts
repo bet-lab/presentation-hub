@@ -416,7 +416,7 @@ describe('이동', () => {
 
 		// 잊은 이동과 그 뒤의 편집만 다시 실행할 수 없다. 앞의 편집은 남는다.
 		session.step('undo');
-		actions.forget(op, ['c']);
+		actions.forget(result.sent.moved);
 		session.step('redo');
 		expect(sizes()).toBe(steps[1]);
 		session.step('undo');
@@ -699,23 +699,24 @@ describe('편집기의 되돌리기로 돌아온 구간', () => {
 	});
 });
 
-/** 이력에서 되돌린 구간은 되돌리는 연산으로 돌아온 것이라, 그 연산을 거슬러 가면 원본에서 다시 빠진다. */
-describe('이력에서 되돌린 구간을 받는 덱에서 지웠을 때', () => {
+/** 구간이 원본에만 남은 뒤에 되돌리기나 다시 실행으로 그 구간이 빠지면 두 덱에서 모두 사라진다. */
+describe('원본에 돌아온 구간을 받는 덱에서 지웠을 때', () => {
 	const past = (deck = from()): Peek =>
 		({ deck, commit: '1'.repeat(40), at: 0, difference: null, dropped: 0, blocked: null, unregistered: [] });
-	async function moving(ids = ['a']) {
+	async function moving(ids = ['a'], first?: (session: ReturnType<typeof createEditorSession>) => void) {
 		const server = hub(from(), to());
 		const kept = vi.fn();
 		const session = await opened(server, 'from', kept);
 		const edit = (notes: string) => { session.actions.commit({ kind: 'setNotes', id: 'c', notes }); };
-		edit('옮기기 전');
-		const result = await sendSegments(session.actions, { way: 'move', ids, receiver: await receiverOf(server), place: 'last', redraw: false }, never, server.request);
-		if (result.state !== 'sent') throw new Error(JSON.stringify(result));
 		const restore = (op: Parameters<typeof session.restore>[0]) => {
 			session.peek(past(op.deck));
 			expect(session.restore(op)).toBe(true);
 			return op;
 		};
+		edit('옮기기 전');
+		first?.(session);
+		const result = await sendSegments(session.actions, { way: 'move', ids, receiver: await receiverOf(server), place: 'last', redraw: false }, never, server.request);
+		if (result.state !== 'sent') throw new Error(JSON.stringify(result));
 		return {
 			server, session, kept, edit, restore,
 			clear: () => clearReceived(session.actions, result.sent, server.request),
@@ -773,5 +774,42 @@ describe('이력에서 되돌린 구간을 받는 덱에서 지웠을 때', () =
 		expect(session.step('undo')).toBe(true);
 		expect(now()).toEqual(['abcd', undefined]);
 		expect(kept).not.toHaveBeenCalled();
+	});
+
+	it('새로 넣은 구간을 옮겼다가 ⌘Z로 돌려놓고 다른 것을 고쳤어도, 넣기와 그 앞의 편집까지 되돌릴 수 있다', async () => {
+		const { session, edit, clear, both, now } = await moving(['n'], ({ actions }) => {
+			actions.commit({ kind: 'insert', index: 0, id: 'n', scene: 'map', seed: 1, props: { label: 'n 지도' } });
+		});
+		session.step('undo');
+		edit('돌아온 뒤');
+		expect(await clear()).toEqual({ state: 'done' });
+		expect(both()).toEqual(['nabcd', 'xy']);
+		const seen = [now()];
+		while (session.step('undo')) seen.push(now());
+		expect(seen).toEqual([['nabcd', '돌아온 뒤'], ['nabcd', '옮기기 전'], ['abcd', '옮기기 전'], ['abcd', undefined]]);
+	});
+
+	it('되돌린 뒤에 지웠다가 ⌘Z로 돌려놓은 구간을 다시 실행으로 빼지 않는다', async () => {
+		const { session, restore, clear, both } = await moving();
+		restore({ kind: 'restoreSegment', deck: from(), id: 'a' });
+		session.actions.commit({ kind: 'remove', ids: ['a'] });
+		session.step('undo');
+		expect(await clear()).toEqual({ state: 'done' });
+		expect([session.step('redo'), session.step('undo')]).toEqual([false, false]);
+		expect(both()).toEqual(['abcd', 'xy']);
+	});
+
+	it('이력에서 되돌린 뒤에 옮겼다가 ⌘Z로 돌려놓았어도, 되돌린 것을 취소해 두 덱에서 모두 빼지 않는다', async () => {
+		const op = { kind: 'restoreSegment', deck: from(), id: 'a' } as const;
+		const { session, kept, clear, both } = await moving(['a'], (tab) => {
+			tab.actions.commit({ kind: 'remove', ids: ['a'] });
+			tab.peek(past());
+			tab.restore(op);
+		});
+		session.step('undo');
+		expect(await clear()).toEqual({ state: 'done' });
+		expect([session.takeBack(op), session.step('undo'), session.step('redo')]).toEqual([false, false, false]);
+		expect(both()).toEqual(['abcd', 'xy']);
+		expect(kept).toHaveBeenCalledOnce();
 	});
 });

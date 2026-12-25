@@ -93,10 +93,11 @@ export type EditorActions = {
 	/** 그 연산이 이력에 살아 있는가. 되돌렸거나 이력이 비었으면 거짓이고, 다시 실행하면 참이다 */
 	stands(op: EditJson): boolean;
 	/**
-	 * 옮긴 구간들이 이 덱에만 남기 전에, 되돌리기와 다시 실행이 그것을 빼는 길을 거둔다. 되돌린 이동이면 그 이동과 그 뒤에 되돌린
-	 * 것을 다시 실행할 수 없게 한다. 이력의 판에서 돌아왔으면 돌아온 칸과 그 앞의 편집을 되돌릴 수 없게 한다
+	 * 옮긴 구간들이 이 덱에만 남기 전에, 되돌리기와 다시 실행이 그것을 빼는 길을 거둔다. 구간이 빠지는 칸과 그 뒤의 편집은 다시 실행할
+	 * 수 없게 하고, 이력의 판에서 돌아온 구간이면 돌아온 칸과 그 앞의 편집을 되돌릴 수 없게 한다. 새로 넣은 구간은 넣기 앞으로 되돌릴
+	 * 수 있다
 	 */
-	forget(op: EditJson, ids: readonly string[]): void;
+	forget(ids: readonly string[]): void;
 	preview(op: EditJson | null, target?: PreviewTargetJson): boolean;
 	cancel(): void;
 	current(): EditorView;

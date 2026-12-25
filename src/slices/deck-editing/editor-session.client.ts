@@ -29,10 +29,12 @@ type Options = Sources & Pick<EditorProps, 'id' | 'workspace' | 'position' | 'on
 	request?: typeof fetch;
 };
 
-/** 되돌리면 그 구간들이 모두 있는 덱이 되는 칸인가 */
-function returnsAll({ deck: { segments } }: InverseJson, ids: readonly string[]) {
-	return Array.isArray(segments) && ids.every((id) => segments.some((row) => row.id === id));
+/** 그 칸으로 가면 그 구간들 가운데 빠지는 것이 있는가 */
+function losesAny({ deck: { segments } }: InverseJson, ids: readonly string[]) {
+	return !Array.isArray(segments) || !ids.every((id) => segments.some((row) => row.id === id));
 }
+/** 이력의 판에서 되돌리는 연산 */
+const RESTORES = new Set<EditJson['kind']>(['restoreDeck', 'restoreSegment']);
 
 export function createEditorSession(options: Options) {
 	const { id, workspace, request = fetch } = options;
@@ -337,22 +339,14 @@ export function createEditorSession(options: Options) {
 			return done ? 'done' : 'failed';
 		},
 		stands: (op) => past.some((step) => step.op === op),
-		forget(op, ids) {
+		forget(ids) {
 			if (!history) return;
-			const undone = future.findIndex((step) => step.op === op);
-			if (undone >= 0) {
-				// 다음에 다시 실행할 것이 마지막 칸이라, 이 연산 뒤에 다시 실행할 칸은 그 앞에 있다.
-				future.splice(0, undone + 1);
-				history = { ...history, future: history.future.slice(undone + 1) };
-				publish();
-				return;
-			}
-			// 바깥 변경으로 이력이 비었으면 이 이동이 없다. 그때는 남은 칸을 모두 본다.
-			const from = past.findIndex((step) => step.op === op) + 1;
-			const back = history.past.findLastIndex((inverse, index) => index >= from && !returnsAll(inverse, ids));
-			if (back < 0) return;
-			const dropped = past.splice(0, back + 1);
-			history = { ...history, past: history.past.slice(back + 1) };
+			// 지금에서 가까운 것이 마지막 칸이다. 구간이 빠지는 칸 가운데 가장 가까운 것까지, 앞의 칸을 모두 거둔다.
+			const back = history.past.findLastIndex((step, index) => RESTORES.has(past[index].op.kind) && losesAny(step, ids)) + 1;
+			const ahead = history.future.findLastIndex((step) => losesAny(step, ids)) + 1;
+			const dropped = past.splice(0, back);
+			future.splice(0, ahead);
+			history = { ...history, past: history.past.slice(back), future: history.future.slice(ahead) };
 			if (dropped.some((step) => step.op === restored)) options.kept?.();
 			publish();
 		},

@@ -321,7 +321,7 @@ export async function undoSent(actions: Port, { way, before, tags, moved, ids }:
 }
 
 /** 편집기의 되돌리기로 원본에 돌아온 구간을 받는 덱에서 뺀다. 원본에 저장된 것을 확인하기 전에는 지우지 않는다 */
-export async function clearReceived(actions: Port, { to, moved, ids, op }: Sent, request: typeof fetch = fetch): Promise<UndoResult> {
+export async function clearReceived(actions: Port, { to, moved, ids }: Sent, request: typeof fetch = fetch): Promise<UndoResult> {
 	const kept: UndoResult = { state: 'failed', message: '이 덱에 되돌린 구간이 저장되지 않아 받는 덱에서 지우지 않았습니다.' };
 	if (!await actions.saved(AbortSignal.timeout(WRITE_MS))) return kept;
 	const { workspace, generation: { sceneMetas } } = actions.current();
@@ -338,7 +338,7 @@ export async function clearReceived(actions: Port, { to, moved, ids, op }: Sent,
 	// 받는 덱을 읽는 사이에 다시 실행했거나 원본의 판이 바뀌었을 수 있다. 되돌린 구간이 원본의 파일에 있는 것을 다시 확인한다.
 	if (!await actions.saved(AbortSignal.timeout(WRITE_MS)) || !here()) return kept;
 	// 사본을 지우는 동안이나 뒤의 다시 실행과 되돌리기가 두 덱에서 모두 없애지 않게 보내기 전에 거둔다.
-	if (op) actions.forget(op, moved);
+	actions.forget(moved);
 	if (!next) return { state: 'done' };
 	const result = await write(address, { tag: receiver.tag, deck: next.deck }, 'remove', sceneMetas, request);
 	switch (result.state) {

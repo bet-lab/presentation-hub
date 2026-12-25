@@ -136,11 +136,17 @@ export const closedReason = ({ closed }: Pick<HistoryState, 'closed'>, { commit,
 	tag ? closed.get(commit) ?? null : '덱이 지워진 판이라 볼 내용이 없습니다.';
 
 /**
- * 맨 위의 판이 지금 판이면 그 커밋이다. 저장을 모으거나 보내는 짧은 동안에는 그대로 둔다. 바깥 변경과 어긋났거나 저장하지 못했거나
- * 잠겼으면 맨 위의 판은 편집기의 덱이 아니므로, 지금 판이라고 적지 않고 다른 판처럼 읽어 보인다
+ * 맨 위의 판이 편집기의 덱이면 그 커밋이다. 모두 저장한 덱은 태그로 가린다. 저장을 모으거나 보내는 동안과 그 저장이 든 목록을 읽는
+ * 동안에는 그대로 둔다. 어긋났거나, 저장하지 못한 편집이 있거나, 저장한 판이 목록에 없으면 지금 판이라고 적지 않고 다른 판처럼 읽어
+ * 보인다
  */
-export const currentCommit = (versions: HistoryState['versions'], { label, hold }: DeckSaveState) =>
-	label === '저장 못 함' || hold ? undefined : versions?.[0]?.commit;
+export function currentCommit(
+	{ versions, reading }: Pick<HistoryState, 'versions' | 'reading'>, { label, hold }: DeckSaveState, savedTag: string | null
+) {
+	const top = versions?.[0];
+	if (top?.tag === savedTag) return top?.commit;
+	return label === '저장 못 함' || hold || (savedTag !== null && !reading) ? undefined : top?.commit;
+}
 
 /** 새로 읽은 첫 쪽에 이미 읽어 둔 이전 판을 잇는다. 이을 자리가 없으면 첫 쪽만 남긴다 */
 function joined(page: { versions: DeckVersion[]; more: string | null }, known: Pick<HistoryState, 'versions' | 'more'>) {
@@ -264,7 +270,7 @@ export function createDeckHistory({ session, save, publish, request = fetch }: {
 		picking.abort();
 		picking = new AbortController();
 		const signal = AbortSignal.any([life.signal, picking.signal]);
-		if (version.commit === currentCommit(state.versions, save())) {
+		if (version.commit === currentCommit(state, save(), session.actions.current().savedTag)) {
 			picked = null;
 			set({ opening: null, issue: null });
 			session.peek(null, firstIn(session.now().segments, version));

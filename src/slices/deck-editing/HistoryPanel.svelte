@@ -20,7 +20,7 @@
 	const history = untrack(() => createDeckHistory({ session, save: () => save, publish: (next) => { list = next; } }));
 
 	const versions = $derived(list?.versions ?? null);
-	const latest = $derived(currentCommit(versions, save));
+	const latest = $derived(list ? currentCommit(list, save, view.savedTag) : undefined);
 	const titles = $derived(new Map(segmentRows({ deck: view.peek?.now ?? view.deck, generation: view.generation }).rows.map((row) => [row.id, row.title])));
 	const days = $derived.by(() => {
 		const now = Date.now();

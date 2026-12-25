@@ -371,7 +371,7 @@ describe('다른 덱으로 옮긴 것과 섞인 이력', () => {
 		t.step('undo');
 		expect(t.view.deck).toEqual(now);
 		expect(t.actions.stands(move)).toBe(false);
-		t.actions.forget(move, ['c']);
+		t.actions.forget(['c']);
 		expect(t.state.canRedo).toBe(false);
 	});
 

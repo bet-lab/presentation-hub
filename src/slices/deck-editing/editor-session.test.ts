@@ -959,7 +959,7 @@ describe('다른 덱과 함께 바꾸는 요청', () => {
 		expect(ids()).toBe('abcde');
 	});
 
-	it('이력의 칸을 그 칸을 만든 연산으로 가리고, 잊은 이동과 그 뒤의 편집은 다시 실행하지 않는다', async () => {
+	it('이력의 칸을 그 칸을 만든 연산으로 가리고, 구간을 잊으면 그것을 뺀 이동과 그 뒤의 편집은 다시 실행하지 않는다', async () => {
 		const { t, begin, ids } = await moving();
 		const first: EditJson = { kind: 'setDeck', title: '앞' };
 		const moved: EditJson = { kind: 'remove', ids: ['c', 'd'] };
@@ -982,15 +982,15 @@ describe('다른 덱과 함께 바꾸는 요청', () => {
 		expect(stand()).toEqual([true, true, false]);
 		t.step('undo');
 		t.step('undo');
-		t.actions.forget(moved, ['c', 'd']);
+		t.actions.forget(['c', 'd']);
 		expect(t.state.canRedo).toBe(true);
 		expect(t.step('redo')).toBe(true);
 		expect(t.step('redo')).toBe(false);
 		expect(t.view.deck.title).toBe('앞');
 		expect(ids()).toBe('abcde');
 		expect(stand()).toEqual([true, false, false]);
-		// 되돌리지 않은 칸은 잊지 않는다.
-		t.actions.forget(first, ['c', 'd']);
+		// 그 구간이 있는 칸은 잊지 않는다.
+		t.actions.forget(['c', 'd']);
 		expect(t.actions.stands(first)).toBe(true);
 		// 바깥 판을 받아 이력이 새로 시작하면 어느 칸도 남지 않는다.
 		t.responses.push(saved('d'));
