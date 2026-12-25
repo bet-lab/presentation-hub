@@ -106,7 +106,8 @@
 			return;
 		}
 		void finder?.find(hit.point).then((found) => {
-			if (!drag && selecting) hover = found;
+			// 답이 오기 전에 마우스가 떠났으면 그 물체는 이제 마우스 아래에 없다
+			if (!drag && selecting && pointing) hover = found;
 		});
 	}
 

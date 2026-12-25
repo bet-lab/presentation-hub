@@ -96,9 +96,9 @@ export function clipping(): { follow(name: string): void; on(): boolean } {
 	};
 }
 
-/** 지금 칠하면 앞의 그림을 다 가리는가. 반투명한 색은 rgba( 나 / 로 적힌다 */
-export const opaque = ({ globalAlpha, globalCompositeOperation, fillStyle }: Context): boolean =>
-	globalAlpha === 1 && globalCompositeOperation === 'source-over' && typeof fillStyle === 'string' && !/^rgba|\//.test(fillStyle);
+/** 지금 칠하면 앞의 그림을 다 가리는가. 반투명한 색은 rgba( 나 / 로 적힌다. filter 로도 옅게 칠할 수 있는데, 이 값이 없는 브라우저도 있다 */
+export const opaque = ({ globalAlpha, globalCompositeOperation, fillStyle, filter = 'none' }: Context): boolean =>
+	globalAlpha === 1 && globalCompositeOperation === 'source-over' && filter === 'none' && typeof fillStyle === 'string' && !/^rgba|\//.test(fillStyle);
 
 /** 캔버스 하나의 명령을 적기 시작한다. 그리는 일은 그대로 한다 */
 function watch(canvas: HTMLCanvasElement, context: Context, copy: (source: unknown) => unknown): Watched {

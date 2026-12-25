@@ -4,7 +4,7 @@ import * as v from 'valibot';
 /** 고칠 코드의 자리. file 은 내용 리포 안의 경로이고, hub/ 로 시작하면 허브 장면의 파일이다 */
 export type CodePlace = { readonly file: string; readonly line: number };
 
-/** 고른 물체. 둘레는 장면 왼쪽 위 기준 논리 px 다 */
+/** 고른 물체. 둘레는 덱 캔버스의 왼쪽 위 기준 논리 px 다. 다른 비율로 만든 장면에서는 장면의 px 과 다르다 */
 export type FoundObject = {
 	/** 장면이 붙인 이름. 붙이지 않았으면 글·그림·사각형 같은 종류다 */
 	readonly name: string;

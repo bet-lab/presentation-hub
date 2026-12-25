@@ -28,6 +28,8 @@ type Copy = { readonly of: readonly unknown[]; readonly stop: AbortController; r
 
 /** 이보다 옅은 화소는 보이지 않는 것으로 친다(255 가운데) */
 const FAINT = 20;
+/** 화면 1px 에 든 화소가 한쪽으로 이보다 많은 캔버스는 읽지 않는다. 아주 작게 줄여 놓은 큰 캔버스는 몇 px 둘레에도 화소가 수천만이다 */
+const DENSE = 16;
 /** 복사본의 그리기를 한 번에 이만큼만 기다린다(ms) */
 const READY = 3000;
 /** 편집 화면이 이만큼 묻지 않으면 복사본을 거둔다(ms) */
@@ -43,7 +45,7 @@ const perCanvas = <T>(make: (canvas: HTMLCanvasElement) => T): ((canvas: HTMLCan
 	};
 };
 
-/** 문서의 점을 캔버스 px 로 옮긴다. 돌리거나, 안쪽 여백을 두거나, 비율을 지켜 맞춘 캔버스는 그림의 자리를 셈하지 못해 null 이다 */
+/** 문서의 점을 캔버스 px 로 옮긴다. 돌리거나, 안쪽 여백을 두거나, 비율을 지켜 맞춘 캔버스는 그림의 자리를 셈하지 못해 null 이다. 아주 작게 줄인 것도 그렇다 */
 function pixelAt(canvas: HTMLCanvasElement, x: number, y: number) {
 	for (let node: Element | null = canvas; node; node = node.parentElement) {
 		const { transform, rotate } = getComputedStyle(node);
@@ -55,12 +57,15 @@ function pixelAt(canvas: HTMLCanvasElement, x: number, y: number) {
 		style.borderBottomWidth, style.borderLeftWidth];
 	const shown = canvas.getBoundingClientRect();
 	const [across, down] = [canvas.width / shown.width, canvas.height / shown.height];
-	if (!(across > 0 && down > 0) || inset.some((edge) => parseFloat(edge) > 0) || (style.objectFit !== 'fill' && Math.abs(across / down - 1) > 0.01)) return null;
+	if (!(across > 0 && down > 0) || Math.max(across, down) > DENSE || inset.some((edge) => parseFloat(edge) > 0) ||
+		(style.objectFit !== 'fill' && Math.abs(across / down - 1) > 0.01)) return null;
 	return { x: (x - shown.x) * across, y: (y - shown.y) * down, across, down, shown };
 }
 
-const wait = (ms: number, signal: AbortSignal): Promise<void> => new Promise((resolve) => {
-	const timer = setTimeout(resolve, ms);
+/** 거둘 때까지 기다린다. ms 를 주면 그만큼만 기다린다 */
+const until = (signal: AbortSignal, ms?: number): Promise<void> => new Promise((resolve) => {
+	if (signal.aborted) return resolve();
+	const timer = ms === undefined ? undefined : setTimeout(resolve, ms);
 	signal.addEventListener('abort', () => {
 		clearTimeout(timer);
 		resolve();
@@ -142,13 +147,14 @@ export function createObjectPicker(win: Window, fetchMap: (url: string) => Promi
 		};
 		try {
 			mounted = hidden.mount(signal);
-			await Promise.race([drawn(mounted.ready), wait(READY, signal)]);
-			if (!signal.aborted) await Promise.race([drawn(hidden.update(mounted, signal)), wait(READY, signal)]);
+			await Promise.race([drawn(mounted.ready), until(signal, READY)]);
+			if (!signal.aborted) await Promise.race([drawn(hidden.update(mounted, signal)), until(signal, READY)]);
 		} catch {
 			// 그리지 못한 복사본은 아래에서 화면과 다르다고 드러난다
 		}
 		record.stop();
-		await lines.load(record.stacks());
+		// 거둔 복사본의 소스맵을 기다리느라 다음 채비가 막히지 않게 한다
+		await Promise.race([lines.load(record.stacks()), until(signal)]);
 		const shown = canvasesIn(segment.placed.frame.target), again = canvasesIn(frame.target);
 		if (signal.aborted || shown.length !== again.length) return new Map();
 		return new Map(shown.map((canvas, i) => {
@@ -172,22 +178,27 @@ export function createObjectPicker(win: Window, fetchMap: (url: string) => Promi
 	const around = (on: ObjectStage, x: number, y: number) => perCanvas((canvas): ((px: number, py: number) => ReturnType<Canvases['ask']>) => {
 		const at = pixelAt(canvas, x, y);
 		if (at === null) return () => 'unknown';
-		// 화면 px 하나에 든 화소는 모두 그 점의 것으로 친다
-		const dot = Math.max(0.5, at.across / 2), out = Math.ceil(dot);
-		const dots = Array.from({ length: (out * 2 + 1) ** 2 }, (_, i) => [(i % (out * 2 + 1)) - out, Math.floor(i / (out * 2 + 1)) - out] as const)
-			.filter(([dx, dy]) => Math.hypot(dx, dy) <= dot).sort((a, b) => Math.hypot(...a) - Math.hypot(...b));
-		const r = Math.ceil(REACH * at.across) + out + 1, size = r * 2 + 1;
-		const area = { x: Math.floor(at.x) - r, y: Math.floor(at.y) - r, width: size, height: size };
+		// 화면 px 하나에 든 화소는 모두 그 점의 것으로 친다. 가로와 세로를 다르게 줄인 캔버스도 있다
+		const side = (dense: number) => {
+			const dot = Math.max(0.5, dense / 2), out = Math.ceil(dot);
+			return { dot, out, dots: out * 2 + 1, reach: Math.ceil(REACH * dense) + out + 1 };
+		};
+		const [wide, tall] = [side(at.across), side(at.down)];
+		const far = ([dx, dy]: readonly [number, number]): number => Math.hypot(dx / wide.dot, dy / tall.dot);
+		const dots = Array.from({ length: wide.dots * tall.dots }, (_, i) => [(i % wide.dots) - wide.out, Math.floor(i / wide.dots) - tall.out] as const)
+			.filter((one) => far(one) <= 1).sort((a, b) => far(a) - far(b));
+		const [width, height] = [wide.reach * 2 + 1, tall.reach * 2 + 1];
+		const area = { x: Math.floor(at.x) - wide.reach, y: Math.floor(at.y) - tall.reach, width, height };
 		let data: Uint8ClampedArray;
 		try {
-			data = pixels(canvas, [area.x, area.y, size, size], size, size);
+			data = pixels(canvas, [area.x, area.y, width, height], width, height);
 		} catch {
 			return () => 'unknown';
 		}
 		let look: ReturnType<Twin['look']> | null = null;
 		return (px, py) => {
 			const [cx, cy] = [Math.floor(at.x + (px - x) * at.across), Math.floor(at.y + (py - y) * at.down)];
-			const inked = dots.map(([dx, dy]) => ({ x: cx + dx, y: cy + dy, pixel: (cy + dy - area.y) * size + cx + dx - area.x }))
+			const inked = dots.map(([dx, dy]) => ({ x: cx + dx, y: cy + dy, pixel: (cy + dy - area.y) * width + cx + dx - area.x }))
 				.filter(({ pixel }) => data[pixel * 4 + 3] >= FAINT);
 			if (inked.length === 0) return 'clear';
 			try {
@@ -200,7 +211,7 @@ export function createObjectPicker(win: Window, fetchMap: (url: string) => Promi
 			const twin = twins.get(canvas);
 			if (!twin || !inked.every((one) => twin.agrees(one.x, one.y))) return 'unknown';
 			look ??= twin.look(area);
-			const solid = data[((cy - area.y) * size + cx - area.x) * 4 + 3] > 255 - FAINT;
+			const solid = data[((cy - area.y) * width + cx - area.x) * 4 + 3] > 255 - FAINT;
 			for (const { pixel } of inked) {
 				const found = look(pixel);
 				if (found === null) continue;

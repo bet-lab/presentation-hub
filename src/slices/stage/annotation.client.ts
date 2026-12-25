@@ -35,11 +35,14 @@ function build(doc: Document, name: string): HTMLElement {
 	return element;
 }
 
-/** 물체의 둘레에 맞춘다. 무대 밖으로 나간 몫은 자른다. 그대로 두면 도구의 입력 창이 화면 끝까지 밀려 도구 막대를 덮는다 */
+/**
+ * 물체의 둘레에 맞춘다. 장면이 위로 올려 둔 것보다도 앞에 세운다. 무대 밖으로 나간 몫은 자른다. 그대로 두면 도구의 입력 창이 화면 끝까지 밀려
+ * 도구 막대를 덮는다
+ */
 function fit(element: HTMLElement, { x, y, w, h }: Found['object']['rect'], { canvas: { width, height } }: ObjectStage): void {
 	const [left, top] = [Math.max(0, x), Math.max(0, y)];
 	Object.assign(element.style, {
-		display: 'block', position: 'absolute', zIndex: '1', pointerEvents: 'auto', left: `${left}px`, top: `${top}px`,
+		display: 'block', position: 'absolute', zIndex: '2147483647', pointerEvents: 'auto', left: `${left}px`, top: `${top}px`,
 		width: `${Math.min(width, x + w) - left}px`, height: `${Math.min(height, y + h) - top}px`
 	});
 }
@@ -139,7 +142,11 @@ export function standObjects(win: Window, picker: ObjectPicker, deck: ObjectDeck
 		for (const [element, { on, input, point }] of waiting) {
 			// 그사이 다음 그림으로 넘겼으면 그 자리에는 다른 물체가 있을 수 있다
 			const found = on.segment.input === input ? picker.find(on, point.x, point.y) : null;
-			if (found === 'later') continue;
+			if (found === 'later') {
+				// 앞 그림을 채비하는 동안 넘긴 그림을 눌렀다
+				void prepare(on, 'prepare');
+				continue;
+			}
 			if (found) {
 				if (found.object.id !== null) element.id = found.object.id;
 				element.setAttribute(NOTE, noteOf(found.object, on));
@@ -162,9 +169,10 @@ export function standObjects(win: Window, picker: ObjectPicker, deck: ObjectDeck
 	};
 
 	// 장면의 코드가 이 도구를 위해 마우스 아래를 스스로 찾기도 한다. 그때 허브가 세운 요소가 맨 앞에 있으면 장면은 없을 때와 다른 답을 내고,
-	// 허브는 그 답을 보고 비켜서, 마우스를 움직일 때마다 둘레가 깜빡인다. 그래서 장면이 보기 전에 치웠다가, 장면이 본 뒤에 세운다
+	// 허브는 그 답을 보고 비켜서, 마우스를 움직일 때마다 둘레가 깜빡인다. 그래서 장면이 보기 전에 치웠다가, 장면이 본 뒤에 세운다. 채비하는 동안
+	// 누른 자리의 요소는 무대를 다 덮으므로, 도구가 고른 다음에는 다른 것을 누를 수 있게 비켜선다
 	const hide = (): void => {
-		if (hover !== null) hover.element.style.pointerEvents = 'none';
+		for (const element of [...waiting.keys(), ...(hover === null ? [] : [hover.element])]) element.style.pointerEvents = 'none';
 	};
 	const move = (event: PointerEvent): Look | null | 'later' => {
 		last = { x: event.clientX, y: event.clientY };

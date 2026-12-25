@@ -102,12 +102,23 @@ function onText(element: Element, x: number, y: number): boolean {
 	});
 }
 
-/** 이름 없는 도형의 종류. 입력만 받으려고 둔 투명한 도형은 보이지 않으므로 물체가 아니다. use 의 칠은 가리킨 그림에 있어 여기서 알 수 없다 */
-function shape({ localName: name }: SVGElement, { fill, fillOpacity, stroke, strokeOpacity, strokeWidth }: CSSStyleDeclaration): string | null {
-	const filled = name !== 'line' && !CLEAR.test(fill) && parseFloat(fillOpacity) > 0;
+type Kind = { readonly name: string; readonly hollow: boolean };
+
+/**
+ * 이름 없는 도형의 종류. 입력만 받으려고 둔 투명한 도형은 보이지 않으므로 물체가 아니다. 선만 보이는 도형도 투명한 색으로 칠해 두었으면 빈
+ * 안쪽이 눌린다. use 의 칠은 가리킨 그림에 있어 여기서 알 수 없다
+ */
+function shape(element: SVGElement, { fill, fillOpacity, stroke, strokeOpacity, strokeWidth }: CSSStyleDeclaration, x: number, y: number): Kind | null {
+	const { localName } = element;
+	const inside = localName !== 'line' && fill !== 'none';
+	const filled = inside && !CLEAR.test(fill) && parseFloat(fillOpacity) > 0;
 	const lined = !CLEAR.test(stroke) && parseFloat(strokeOpacity) > 0 && parseFloat(strokeWidth) > 0;
-	if (!filled && !lined && name !== 'use') return null;
-	return !filled && name === 'path' ? '선' : SHAPES[name] ?? null;
+	if (!filled && !lined && localName !== 'use') return null;
+	const name = !filled && localName === 'path' ? '선' : SHAPES[localName];
+	if (!name) return null;
+	const hollow = inside && !filled && element instanceof SVGGeometryElement &&
+		!element.isPointInStroke(new DOMPoint(x, y).matrixTransform(element.getScreenCTM()?.inverse()));
+	return { name, hollow };
 }
 
 /** 뒤가 비치지 않게 칠한 바탕인지. 그림을 깐 바탕은 비치는 자리가 있는지 알 수 없어 가린 것으로 친다. 요소나 그것을 담은 요소가 옅으면 비친다 */
@@ -124,16 +135,13 @@ function opaque(element: Element, target: Element): boolean {
  * 이름 없는 요소가 그 점에 보이는 것의 종류. 요소는 보여도 그 점에는 칠한 것이 없으면 hollow 다. 글 상자에서 글자가 없는 자리와 테두리만 있는
  * 상자의 안쪽이 그렇다. 장면의 자리를 다 덮는 상자는 물체가 아니라 바탕이고, 불투명하면(cover) 그 뒤에는 보이는 것이 없다
  */
-function kind(element: Element, target: Element, x: number, y: number): { readonly name: string; readonly hollow: boolean } | 'cover' | null {
+function kind(element: Element, target: Element, x: number, y: number): Kind | 'cover' | null {
 	if (element instanceof HTMLImageElement || element.localName === 'image') return { name: '그림', hollow: false };
 	if (element instanceof HTMLVideoElement) return { name: '영상', hollow: false };
 	const style = getComputedStyle(element);
 	// 캔버스 요소에 적은 글은 캔버스를 그리지 못할 때만 보인다
 	const text = !(element instanceof HTMLCanvasElement) && [...element.childNodes].some((node) => node.nodeType === Node.TEXT_NODE && node.textContent?.trim());
-	if (element instanceof SVGElement && element.localName !== 'svg') {
-		const name = text ? '글' : shape(element, style);
-		return name === null ? null : { name, hollow: false };
-	}
+	if (element instanceof SVGElement && element.localName !== 'svg') return text ? { name: '글', hollow: false } : shape(element, style, x, y);
 	const filled = style.backgroundImage !== 'none' || !CLEAR.test(style.backgroundColor);
 	const edges = [style.borderTopWidth, style.borderRightWidth, style.borderBottomWidth, style.borderLeftWidth].map(parseFloat);
 	const painted = filled || edges.some((edge) => edge > 0);
@@ -298,8 +306,8 @@ function atPoint({ on, canvases, stage, scale }: At, x: number, y: number): Answ
 			const way = canvases.drawing(element);
 			return way === 'later' ? way : way === 'fades' || way === 'unknown' ? 'unknown' : under;
 		}
-		// 이름 없는 것이 옅게 겹쳤으면 비쳐 보이는 이름 붙인 물체를 고른다
-		const under = drawn.solid ? null : behind();
+		// 이름 없는 것이 옅게 겹쳤으면 비쳐 보이는 이름 붙인 물체를 고른다. 캔버스 요소에 불투명한 바탕을 주었으면 비치지 않는다
+		const under = drawn.solid || opaque(element, target) ? null : behind();
 		if (under === 'later' || (under && under !== 'unknown' && under.object.named)) return under;
 		const { text, box, code } = drawn;
 		return {
