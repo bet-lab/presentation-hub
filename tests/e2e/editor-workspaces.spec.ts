@@ -244,7 +244,8 @@ test.describe('좁은 화면에서 보관과 복원', () => {
 		await expect(page.getByText(/미반영 커밋 [1-9]/)).toBeVisible(wait);
 		await check(page, '버리기');
 		await button(page, '보관하고 버리기').tap();
-		await page.getByRole('link', { name: '라이브로 돌아가기' }).tap({ timeout: 30_000 });
+		await expect(button(page, '라이브로 돌아가기')).toBeVisible(wait);
+		await page.keyboard.press('Escape');
 		await expect(page).toHaveURL(site.url + '/decks', wait);
 		await menu(page).tap();
 		await expect(page.getByTestId('workspace-menu-item')).toHaveCount(0);

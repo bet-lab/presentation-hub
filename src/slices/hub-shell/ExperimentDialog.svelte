@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount, tick, untrack } from 'svelte';
+	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import ToggleButton from '$hub-ui/parts/ToggleButton.svelte';
@@ -50,6 +51,8 @@
 	const manage = $derived(status?.data.state === 'managed' ? status.data : null);
 	const catalog = $derived(status?.data.state === 'live' ? status.data : null);
 	const locked = $derived(pending !== null || dirty());
+	/** 보던 실험을 버렸다. 창 뒤의 화면은 이제 없는 실험의 것이다 */
+	const gone = $derived(completed?.name === null && current !== null && current === target);
 	const title = $derived(mode === 'create' ? '새 실험' : mode === 'restore' ? '버린 실험 복원' : '실험 관리');
 	const description = $derived(mode === 'create'
 		? '현재 라이브에서 시작합니다. 합치기 전까지 실험에서 편집한 내용은 라이브에 반영되지 않습니다.'
@@ -89,6 +92,13 @@
 			await tick();
 			input?.focus();
 		} else await focusHeading();
+	}
+
+	/** 없어진 실험의 화면에는 어떻게 닫아도 남지 않는다. 뒤로 가기로 돌아올 주소도 바꿔 둔다 */
+	function close() {
+		const leaving = gone;
+		onclose();
+		if (leaving) void goto(resolve('/(hub)/(live)/decks'), { replace: true });
 	}
 
 	function confirm(action: Confirmation) {
@@ -139,7 +149,7 @@
 	}
 </script>
 
-<Dialog.Root open onOpenChange={(value) => { if (!value && pending !== 'write') onclose(); }}>
+<Dialog.Root open onOpenChange={(value) => { if (!value && pending !== 'write') close(); }}>
 	<Dialog.Content
 		class="max-h-[90dvh] min-w-0 overflow-y-auto sm:max-w-md"
 		closable={false}
@@ -167,8 +177,8 @@
 				{#if completed.name}
 					<p class="font-medium wrap-anywhere">{completed.name}</p>
 					<Button href={resolve('/w/[name]', { name: completed.name })} target="_blank" rel="noopener" data-sveltekit-preload-data={false}>새 탭에서 열기</Button>
-				{:else if current === target}
-					<Button href={resolve('/')}>라이브로 돌아가기</Button>
+				{:else if gone}
+					<Button onclick={close}>라이브로 돌아가기</Button>
 				{/if}
 			</div>
 		{:else if pending === 'read'}
@@ -293,7 +303,7 @@
 			{#if !completed && (error || (manage && !confirmation && !preview))}
 				<Button variant="ghost" disabled={!!pending} onclick={() => refresh()}>상태 다시 확인</Button>
 			{/if}
-			<Button variant="outline" disabled={pending === 'write'} onclick={onclose}>닫기</Button>
+			{#if !gone}<Button variant="outline" disabled={pending === 'write'} onclick={close}>닫기</Button>{/if}
 		</Dialog.Footer>
 	</Dialog.Content>
 </Dialog.Root>
