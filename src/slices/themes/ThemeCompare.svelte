@@ -3,24 +3,15 @@
 	import { SvelteURLSearchParams } from 'svelte/reactivity';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import LoadFailure from '$hub-ui/parts/LoadFailure.svelte';
-	import NativeSelect from '$hub-ui/parts/NativeSelect.svelte';
 	import ToggleButton from '$hub-ui/parts/ToggleButton.svelte';
-	import Toolbar from '$hub-ui/parts/Toolbar.svelte';
-	import Grid from '@lucide/svelte/icons/grid-2x2';
-	import Columns from '@lucide/svelte/icons/columns-2';
-	import Circle from '@lucide/svelte/icons/circle';
-	import Check from '@lucide/svelte/icons/circle-check';
 	import Copy from '@lucide/svelte/icons/copy';
-	import Expand from '@lucide/svelte/icons/maximize-2';
-	import Left from '@lucide/svelte/icons/chevron-left';
-	import Right from '@lucide/svelte/icons/chevron-right';
-	import X from '@lucide/svelte/icons/x';
 	import type { ThemeMeta } from './theme.wire.ts';
 	import { DeckId } from './theme.values.ts';
 	import { built, readDecks, type Positions } from './comparison.wire.ts';
-	import { comparison, loadStops, problems, readJson, statuses } from './comparison.client.ts';
+	import { comparison, loadStops, problems, readJson } from './comparison.client.ts';
 	import { comparisonSession, type Directory, type PageProps } from './comparison.svelte.ts';
-	import ThemeSlide from './ThemeSlide.svelte';
+	import ThemeRow from './ThemeRow.svelte';
+	import ThemeToolbar from './ThemeToolbar.svelte';
 	import ThemeStage from './ThemeStage.svelte';
 	import ThemeReview from './ThemeReview.svelte';
 	import Reinterpretation from './Reinterpretation.svelte';
@@ -57,10 +48,9 @@
 	const themes = $derived(catalog?.themes.toReversed() ?? []);
 	let automatic = $state.raw<{ set: string | null; id: string }>();
 	const selection = $derived(comparison(themes, params, automatic?.set === params.get('set') ? automatic.id : undefined));
-	const { selected, other, choices, rows } = $derived(selection);
+	const { selected, other, rows } = $derived(selection);
 	const selectedId = $derived(selected?.id);
 	const editor = $derived(selectedId ? session.editor(selectedId) : undefined);
-	const sets = $derived([...new Set(themes.flatMap((t) => t.set ? [t.set] : []))]);
 	const used = $derived(catalog?.decks.filter((item) => item.theme === selectedId) ?? []);
 	const total = $derived(info?.stops ?? 0);
 	const ratio = $derived(info ? info.canvas.w + '/' + info.canvas.h : '16/9');
@@ -233,117 +223,13 @@
 	<Sources {theme} {source} {directory} {format} onopen={(value) => modal = value} />
 {/snippet}
 
-{#snippet paging()}
-	<div class="flex items-center gap-1" role="group" aria-label="정지 자리">
-		<!-- design-lint: arrow-only — 이전 정지 자리 -->
-		<Button variant="outline" size="icon" aria-label="이전 정지 자리" disabled={stop <= 0} onclick={() => jump(stop - 1)}><Left /></Button>
-		<NativeSelect aria-label="정지 자리 선택" class="w-30 tabular-nums" disabled={!total} value={stop} onchange={(e) => jump(Number(e.currentTarget.value))}>
-			{#if !total}<option value={0}>자리 없음</option>{/if}
-			{#each Array.from({ length: total }, (_, i) => i) as i (i)}<option value={i}>{caption(i)} / {total}</option>{/each}
-		</NativeSelect>
-		<!-- design-lint: arrow-only — 다음 정지 자리 -->
-		<Button variant="outline" size="icon" aria-label="다음 정지 자리" disabled={stop >= total - 1} onclick={() => jump(stop + 1)}><Right /></Button>
-	</div>
-{/snippet}
-
 {#snippet copyButton(theme: ThemeMeta)}
 	<Button variant="ghost" size="icon" aria-label={theme.name + ' 참조 복사'} title={'theme:' + theme.id} onclick={() => copy(theme)}><Copy /></Button>
 {/snippet}
 
-{#snippet row(theme: ThemeMeta)}
-	<section class="min-w-0" data-theme-row={theme.id} aria-label={theme.name}>
-		<div class="mb-2 flex flex-wrap items-center gap-1">
-			<button type="button" aria-pressed={theme === selected} data-choose={theme.id}
-				class="flex min-w-0 max-w-full items-center gap-2 py-1 pr-1 text-left text-base font-semibold hover:underline aria-pressed:text-selected"
-				onclick={() => choose(theme.id)}>
-				{#if theme === selected}<Check class="size-4" />{:else}<Circle class="size-4 text-muted-foreground" />{/if}
-				{theme.name}
-			</button>
-			<span class="text-2xs text-muted-foreground">{statuses[theme.status]}</span>
-			{@render copyButton(theme)}
-			<Button variant="outline" class="ml-auto" data-expand={theme.id} id={'expand-' + theme.id} disabled={!total}
-				aria-label={theme.name + ' 크게 보기'} onclick={() => show(theme, stop, 'expand-' + theme.id)}>
-				<Expand />크게 보기
-			</Button>
-		</div>
-		{#if errorFor(theme.id)}
-			<p data-theme-error={theme.id} class="py-2">{errorFor(theme.id)}</p>
-		{:else if total}
-			<div class="grid gap-2" style:grid-template-columns={'repeat(' + count + ', minmax(0, 1fr))'} data-slides>
-				{#each visible as index (index)}
-					{@const id = 'slide-' + theme.id + '-' + index}
-					{@const src = url(theme, 'thumbnails/' + index)}
-					{#key src}
-						<ThemeSlide {id} {src} {ratio} {index} {check} {watchPicture} name={theme.name + ' ' + caption(index)}
-							current={index === stop && theme === selected} show={() => show(theme, index, id)} />
-					{/key}
-				{/each}
-			</div>
-		{/if}
-		<div class="mt-2">{@render sources(theme)}</div>
-	</section>
-{/snippet}
-
-{#snippet selector()}
-	<label>테마
-		<NativeSelect aria-label="테마 선택" class="w-36 max-sm:w-32" disabled={!choices.length} value={selectedId} onchange={(e) => choose(e.currentTarget.value)}>
-			{#each choices as theme (theme.id)}<option value={theme.id}>{theme.name}</option>{/each}
-		</NativeSelect>
-	</label>
-{/snippet}
-
 <div class="min-w-0 break-keep wrap-anywhere [&_button]:transition-none" data-comparison>
-	<Toolbar wrap status={copied}>
-			{#if large}
-				<div class="flex min-w-0 flex-wrap items-center gap-1" role="group" aria-label="테마 선택">
-					{#each rows as theme (theme.id)}
-						<ToggleButton pressed={selected === theme}
-							class="h-auto min-h-control max-w-full whitespace-normal" data-choose={theme.id} onclick={() => choose(theme.id)}>{theme.name}</ToggleButton>
-					{/each}
-					{#if selected}{@render copyButton(selected)}{/if}
-				</div>
-				{#if choices.length > rows.length}{@render selector()}{/if}
-			{:else}
-				<label>덱
-					<NativeSelect aria-label="비교할 덱" class="w-44" value={deck} onchange={(e) => update({ deck: e.currentTarget.value, stop: '0' })}>
-						<option value="">테마 견본 덱</option>
-						{#if deck && !decks.some((d) => d.id === deck)}<option value={deck}>{deck}</option>{/if}
-						{#each decks as choice (choice.id)}<option value={choice.id}>{choice.title || choice.id}</option>{/each}
-					</NativeSelect>
-				</label>
-				<label>묶음
-					<NativeSelect aria-label="묶음" class="w-36 max-sm:w-32" value={params.get('set') ?? ''} onchange={(e) => update({ set: e.currentTarget.value, theme: null, other: null })}>
-						<option value="">전체</option>
-						{#each sets as id (id)}
-							{@const name = directory?.sets.find((set) => set.id === id)?.name ?? id}
-							<!-- Chrome은 있던 option의 글자만 바뀌면 칸 폭을 다시 재지 않는다. 이름이 도착하면 option을 새로 만든다. -->
-							{#key name}<option value={id}>{name}</option>{/key}
-						{/each}
-					</NativeSelect>
-				</label>
-				{@render selector()}
-				{#if pair && other}
-					<label>상대
-						<NativeSelect aria-label="상대 테마" class="w-36 max-sm:w-32" value={other.id} onchange={(e) => update({ other: e.currentTarget.value })}>
-							{#each choices.filter((theme) => theme !== selected) as theme (theme.id)}
-								<option value={theme.id}>{theme.name}</option>
-							{/each}
-						</NativeSelect>
-					</label>
-				{/if}
-			{/if}
-		{#snippet end()}
-			{@render paging()}
-			{#if large}
-				<Button variant="outline" id="close-stage" onclick={close}><X />닫기</Button>
-			{:else}
-				<div role="group" aria-label="비교 방식" class="flex gap-1">
-					<ToggleButton pressed={!pair} onclick={() => update({ view: 'grid', theme: selectedId })}><Grid />격자</ToggleButton>
-					<ToggleButton pressed={pair} onclick={() => update({ view: 'pair', theme: selectedId, other: other?.id ?? null })}><Columns />나란히</ToggleButton>
-				</div>
-			{/if}
-		{/snippet}
-	</Toolbar>
+	<ThemeToolbar {selection} {themes} {directory} {decks} {deck} set={params.get('set') ?? ''} {pair} {large} {total} {stop} {caption}
+		status={copied} {update} {choose} {jump} {close} {copyButton} />
 	<div class="space-y-4 p-page">
 	{#if unread}<LoadFailure inline={!!catalog} message={unread} retry={reread} />{/if}
 	{#each errors.filter((entry) => !(large ? entry.theme === selectedId : rows.some((t) => t.id === entry.theme))) as error, i (i)}
@@ -387,7 +273,11 @@
 							</div>
 						{/if}
 						<div class={['grid gap-4', pair && width >= 640 && rows.length > 1 ? 'grid-cols-2' : 'grid-cols-1']}>
-							{#each rows as theme (theme.id)}{@render row(theme)}{/each}
+							{#each rows as theme (theme.id)}
+								<ThemeRow {theme} chosen={theme === selected} problem={errorFor(theme.id)} {visible} {stop} {ratio} {caption}
+									src={(index) => url(theme, 'thumbnails/' + index)} {check} {watchPicture}
+									choose={() => choose(theme.id)} show={(index, id) => show(theme, index, id)} {sources} {copyButton} />
+							{/each}
 						</div>
 					</div>
 				{/if}
@@ -410,9 +300,6 @@
 
 <style>
 	[data-comparison] { container-type: inline-size; }
-	button { cursor: pointer; }
-	label { display: flex; align-items: center; gap: 0.5rem; min-width: 0; max-width: 100%; font-weight: 500; }
-	button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 	.comparison { grid-template-columns: minmax(0, 1fr); }
 	@container (min-width: 56rem) {
 		.large { grid-template-columns: minmax(0, 1.7fr) minmax(22rem, 1fr); }
