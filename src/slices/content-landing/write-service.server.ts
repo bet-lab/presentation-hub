@@ -31,6 +31,7 @@ import { openWriteTransaction, type WriteTransaction } from './transaction.serve
 import type { WriteReport } from './write.wire.ts';
 import { createRecoverySchedule, type RecoveryResult, type RecoverySchedulePorts } from './recovery-schedule.server.ts';
 import { allLeftovers, leftoverRecords, lockMessage, pendingRecord, standingLock } from './write-blocks.server.ts';
+import { createLiveState } from './live-state.server.ts';
 import { blocked, createReviewReader, diagnose, notice, reviewTag } from './write-review.server.ts';
 import { withFailureLog } from './failure-log.server.ts';
 import { conditionalJson, fileTag, invalid, refused, responseHeaders, stale, uncertain } from './write-request.server.ts';
@@ -104,6 +105,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		return authorized('autosave', (_, writer) => save(writer), failed, failed, signal);
 	}, () => cleanup?.held() ?? [], ports.library, ports.decks, ports.requests);
 	const authoring = createAuthoringTurns();
+	const liveState = createLiveState();
 	let history: SyncHistory | undefined;
 	let firstBuild = ports.firstBuild;
 	let schedule: SyncSchedule;
@@ -120,7 +122,8 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		}
 		target = writer;
 		try {
-			const tx = await openWriteTransaction(writer);
+			const opened = await openWriteTransaction(writer);
+			const tx = { ...opened, inspect: () => liveState.inspect(opened.inspect) };
 			const recovery = await tx.recover();
 			if (recovery.problem !== null && recovery.problem !== 'external') return undefined;
 			const site = await bindWriter(writer);
@@ -195,7 +198,8 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		status = createSyncStatus(schedule, {
 			cleanup: cleanup?.read,
 			localOrigin: options.localOrigin,
-			writeBlocked: () => withFailureLog('sync-status', async () => !tx || landing.interrupted() || (await tx.inspect()).problem !== null)
+			writeBlocked: (starting) => withFailureLog('sync-status', async () => !tx || landing.interrupted() ||
+				(starting || !liveState.recentlyClean()) && (await tx.inspect()).problem !== null)
 		});
 		// 읽기 전용이거나 시작 복구를 마치지 못했으면 다시 시도하지 않는다.
 		if (tx) retries.check();
@@ -239,7 +243,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		if (opened === undefined) return unknown();
 		if (opened === null) return disabled(disabledMessage);
 		const { tx, writer, site } = opened;
-		return inWriteQueue(() => withFailureLog(kind, async () => {
+		return inWriteQueue(() => liveState.write(() => withFailureLog(kind, async () => {
 			// 첫 설치가 만드는 임시 파일을 외부 편집으로 분류하지 않는다. 이후에는 모든 경로를 그대로 대조한다.
 			if (firstBuild) {
 				await firstBuild();
@@ -266,7 +270,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 				const left = before && allLeftovers(writer).some((record) => !before?.includes(record));
 				return left || landing.interrupted() || await pendingRecord(roots.contentRoot) ? unknown() : disabled(message);
 			}
-		})).catch(() => unknown()).finally(() => retries.check());
+		}))).catch(() => unknown()).finally(() => retries.check());
 	}
 
 	/** 라이브부터 마친다. 게시가 끊긴 반영은 authorized가 먼저 이어 가며, 다시 빌드하므로 사람을 기다리지 않는 기록이 남았을 때만 서두른다. */

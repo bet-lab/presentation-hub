@@ -187,6 +187,17 @@ test('포커스와 같은 탭의 주기 확인이 변경을 발견하고 열린 
 	expect(writes).toBe(0);
 });
 
+test('화면을 열 때 라이브 상태의 조회는 본문 조회보다 늦게 나간다', async ({ page }) => {
+	const sent: string[] = [];
+	page.on('request', (request) => {
+		const { pathname } = new URL(request.url());
+		if (['/api/library', '/api/hub/write-review', '/api/hub/sync'].includes(pathname)) sent.push(pathname);
+	});
+	await page.goto('/library');
+	await expect.poll(() => new Set(sent).size).toBe(3);
+	expect(sent[0]).toBe('/api/library');
+});
+
 test('복구 중지와 예제 쓰기 비활성은 동작 없이 표시되며 좁은 화면에서도 검토할 수 있다', async ({ page }) => {
 	let snapshot: typeof CLEAN | ReturnType<typeof changed> = { state: 'disabled', message: '', changes: [] };
 	await page.setViewportSize({ width: 390, height: 844 });

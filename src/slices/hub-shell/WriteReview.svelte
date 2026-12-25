@@ -7,6 +7,7 @@
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as Dialog from '$hub-ui/ui/dialog/index.ts';
 	import { scrollFocus } from './scroll-focus.client.ts';
+	import { FIRST_CHECK_DELAY } from './first-check.client.ts';
 	import { applyWriteReview, loadWriteReview } from './write-review.client.ts';
 	import type { WriteAction, WriteReviewJson } from './write-review.wire.ts';
 	import WriteReviewFiles from './WriteReviewFiles.svelte';
@@ -62,12 +63,13 @@
 				void read();
 			}
 		};
-		check();
+		const first = window.setTimeout(check, FIRST_CHECK_DELAY);
 		window.addEventListener('focus', check);
 		document.addEventListener('visibilitychange', check);
 		const timer = window.setInterval(check, pollInterval);
 		return () => {
 			mounted = false;
+			window.clearTimeout(first);
 			window.clearInterval(timer);
 			window.removeEventListener('focus', check);
 			document.removeEventListener('visibilitychange', check);

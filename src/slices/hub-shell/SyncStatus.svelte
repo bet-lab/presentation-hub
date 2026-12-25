@@ -10,6 +10,7 @@
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as Dialog from '$hub-ui/ui/dialog/index.ts';
 	import CleanupHistory from './CleanupHistory.svelte';
+	import { FIRST_CHECK_DELAY } from './first-check.client.ts';
 	import { requestSyncStatus } from './sync-status.client.ts';
 	import { syncExplanation, syncNextStep } from './sync-status-copy.client.ts';
 	import type { SyncSnapshot } from './sync-status.wire.ts';
@@ -109,11 +110,14 @@
 		const timer = window.setInterval(() => {
 			if (performance.now() - lastRead >= (open || running ? 2_000 : 15_000)) check();
 		}, 2_000);
-		check();
+		const first = window.setTimeout(() => {
+			if (lastRead === -Infinity) check();
+		}, FIRST_CHECK_DELAY);
 		window.addEventListener('focus', check);
 		document.addEventListener('visibilitychange', check);
 		return () => {
 			mounted = false;
+			window.clearTimeout(first);
 			window.clearInterval(timer);
 			window.removeEventListener('focus', check);
 			document.removeEventListener('visibilitychange', check);
