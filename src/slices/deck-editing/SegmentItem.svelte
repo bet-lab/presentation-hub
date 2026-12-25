@@ -15,12 +15,13 @@
 	import type { EditorPart } from './editor.client.ts';
 	import { changedWord } from './history.client.ts';
 	import { shelf } from './picture-shelf.svelte.ts';
+	import type { PreviewTargetJson } from './preview.wire.ts';
 	import { entrance, type Row } from './segment-list.client.ts';
 	import type { Excerpt } from './segment-search.client.ts';
 	import SlidePicture from './SlidePicture.svelte';
 	import { shotOf } from './take-view.client.ts';
 
-	let { view, actions, row, excerpt, small, instruction, moving, stop, placement, onkey, chosen, pick, menu, menuOpen }: EditorPart & {
+	let { view, row, excerpt, small, instruction, moving, stop, placement, onkey, chosen, pick, visit, menu, menuOpen }: Pick<EditorPart, 'view'> & {
 		row: Row;
 		/** 제목 밖에서 찾았으면 맞은 자리의 글 */
 		excerpt: Excerpt | null;
@@ -32,6 +33,7 @@
 		placement: 'before' | 'after' | null; onkey(event: KeyboardEvent, row: Row): void;
 		chosen: boolean;
 		pick(event: MouseEvent, row: Row, beat?: number): void;
+		visit(target: PreviewTargetJson): void;
 		menu(at: { x: number; y: number } | HTMLElement, row: Row): void; menuOpen: boolean;
 	} = $props();
 	const uid = $props.id();
@@ -73,7 +75,7 @@
 	const takes = $derived(row.segment.takes?.length ?? 0);
 	const stepped = $derived(points.length > 1 && (!small || selected));
 	const marked = $derived(!!mark || takes > 0);
-	const enter = () => actions.select({ segment: row.id, t: 0.5 });
+	const enter = () => visit({ segment: row.id, t: 0.5 });
 </script>
 
 {#snippet marks()}

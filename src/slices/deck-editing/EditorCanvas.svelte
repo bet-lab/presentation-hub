@@ -14,6 +14,7 @@
 	import type { ElementTool } from './element-tool.svelte.ts';
 	import FreeLayoutTools from './FreeLayoutTools.svelte';
 	import { shelf } from './picture-shelf.svelte.ts';
+	import SegmentTurns from './SegmentTurns.svelte';
 	import SlidePicture from './SlidePicture.svelte';
 	import { nearShots, shotOf, usedTake } from './take-view.client.ts';
 	import TakeStrip from './TakeStrip.svelte';
@@ -108,7 +109,7 @@
 	<div class="stage-title flex flex-wrap items-center justify-between gap-1 border-b bg-background px-3 py-2">
 		<h2 class="font-semibold">무대</h2>
 		{#if segment}
-			<span class="count mr-auto text-2xs tabular-nums text-muted-foreground">구간 {index + 1} / {view.deck.segments.length}</span>
+			<SegmentTurns {view} actions={session.actions} disabled={pins.active} />
 			<div class="flex flex-wrap items-center gap-1">
 				{@render pins.tools()}
 				<Button bind:ref={trigger} variant="ghost" size="icon-sm" aria-label="상호작용 모드"
@@ -179,7 +180,6 @@
 
 <style>
 	section { container-type: inline-size; }
-	@container (max-width: 21rem) { .count { display: none; } }
 	.stage-body { padding: clamp(0.75rem, 2vw, 2rem); }
 	.cover :global([data-picture]) { height: 100%; border: 0; }
 </style>

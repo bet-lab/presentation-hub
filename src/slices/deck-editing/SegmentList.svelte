@@ -15,7 +15,8 @@
 		destination, drop, duplicateSelection, entrance, landing, liftRow, neighbor, nextStep, pickRow, removeSelection, segmentRows,
 		type Lift, type Row
 	} from './segment-list.client.ts';
-	import { placeAfter, rowAfter, showRow } from './segment-moves.client.ts';
+	import type { PreviewTargetJson } from './preview.wire.ts';
+	import { placeAfter, rowAfter, showRow, showStage } from './segment-moves.client.ts';
 	import { searchRows } from './segment-search.client.ts';
 	import ListLookToggle from './ListLookToggle.svelte';
 	import SceneBrowser from './SceneBrowser.svelte';
@@ -97,14 +98,16 @@
 	/** 제목을 누르면 그 구간 하나, 멈춤점을 누르면 고른 것을 둔 채 그 자리로 간다. 맥의 Ctrl 클릭은 오른쪽 누르기다. */
 	function pick(event: MouseEvent, row: Row, beat?: number) {
 		const toggled = event.metaKey || (event.ctrlKey && !onApple());
-		if (toggled || event.shiftKey) {
-			choose(row, toggled ? 'toggle' : 'range');
-			return;
-		}
+		if (toggled || event.shiftKey) return choose(row, toggled ? 'toggle' : 'range');
 		anchor = row.id;
-		// WebKit은 누른 단추에 초점을 두지 않는다
-		if (beat === undefined) actions.choose([row.id], { segment: row.id, beat: 0 }, true);
-		else actions.select({ segment: row.id, beat });
+		if (beat !== undefined) return visit({ segment: row.id, beat });
+		actions.choose([row.id], { segment: row.id, beat: 0 }, !showStage(panel, row.id));
+	}
+
+	/** 단계나 전환의 단추를 눌러 그 자리로 간다. */
+	function visit(target: PreviewTargetJson) {
+		showStage(panel, target.segment);
+		actions.select(target);
 	}
 
 	function openMenu(at: { x: number; y: number } | HTMLElement, row: Row) {
@@ -161,9 +164,9 @@
 			const current = actions.current();
 			const target = button(id) ?? (current.segment && button(current.segment.id)) ?? opener;
 			target?.focus({ preventScroll: true });
-			target?.scrollIntoView({ block: 'nearest' });
-			// 단추만 보이고 그림이 가려질 수 있어 줄 전체를 맞춘다.
+			// 목록 상자 안에서 줄 전체를 맞춘 뒤 화면을 옮긴다. 거꾸로 하면 맞추며 밀린 만큼 줄이 화면 밖에 남는다.
 			if (target?.dataset.segmentId) reveal(target.dataset.segmentId);
+			(target?.closest('[data-segment-index]') ?? target)?.scrollIntoView({ block: 'nearest' });
 		});
 	}
 
@@ -352,8 +355,8 @@
 		<div class="segments min-h-0 overflow-auto" data-list-scroll data-empty={!entries.count || undefined} bind:this={list}>
 			<ol aria-label="덱 순서">
 				{#each found as { row, excerpt } (row.id)}
-					<SegmentItem {view} {actions} {row} {excerpt} small={look === 'small'} instruction={uid + '-keys'} moving={lifted?.kind === 'move' && lifted.ids.includes(row.id)}
-						stop={row.id === stop} placement={mark(row)} {onkey} chosen={view.chosen.includes(row.id)} {pick} menu={openMenu}
+					<SegmentItem {view} {row} {excerpt} small={look === 'small'} instruction={uid + '-keys'} moving={lifted?.kind === 'move' && lifted.ids.includes(row.id)}
+						stop={row.id === stop} placement={mark(row)} {onkey} chosen={view.chosen.includes(row.id)} {pick} {visit} menu={openMenu}
 						menuOpen={menuOpen && menuFrom?.row === row.id} />
 				{:else}
 					<li class="p-3 text-muted-foreground" class:bg-accent={position === 0}>

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { EditorActions } from './editor.client.ts';
 import type { SegmentJson } from './format.wire.ts';
 import type { PreviewTargetJson } from './preview.wire.ts';
-import { placeAfter, rowAfter, stepSegment } from './segment-moves.client.ts';
+import { placeAfter, rowAfter, stageAway, stepSegment } from './segment-moves.client.ts';
 
 const segment = (id: string, ats: number[] = [], rest: Partial<SegmentJson> = {}): SegmentJson =>
 	({ id, scene: 'text', sceneVersion: 1, seed: 1, props: {}, beats: ats.map((at) => ({ at })), ...rest });
@@ -66,4 +66,16 @@ it('앞뒤 구간의 도착으로 가고, 끝이거나 빈 덱이면 하지 않�
 	expect(step('a', 1)).toEqual([true, [['b'], { segment: 'b', beat: 0 }]]);
 	expect(step('c', -1)).toEqual([true, [['b'], { segment: 'b', beat: 0 }]]);
 	for (const [now, by] of [['a', -1], ['c', 1], [null, 1]] as const) expect(step(now, by)).toEqual([false]);
+});
+
+it('무대가 목록과 다른 높이에 있고 화면에 다 보이지 않을 때만 무대로 화면을 옮긴다', () => {
+	const span = (top: number, bottom: number) => ({ top, bottom });
+	// 휴대폰에서 아래로 내려가 목록을 보고 있다
+	expect(stageAway(span(-900, -320), span(40, 757), 844)).toBe(true);
+	// 쌓였지만 무대가 이미 다 보인다
+	expect(stageAway(span(111, 500), span(520, 1200), 844)).toBe(false);
+	// 무대가 화면 아래로 걸쳐 있다
+	expect(stageAway(span(520, 1100), span(40, 500), 844)).toBe(true);
+	// 넓은 화면에서는 나란히 있다
+	expect(stageAway(span(87, 1300), span(87, 900), 900)).toBe(false);
 });

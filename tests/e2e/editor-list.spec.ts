@@ -792,6 +792,58 @@ test.describe('손가락 화면', () => {
 		await expect(heading(page, added)).toBeFocused();
 	});
 
+	test('목록의 구간이나 전환을 누르면 무대로 화면을 옮기고, 방향키로는 옮기지 않는다', async ({ page, site }) => {
+		// 부드럽게 옮기는 도중에 방향키를 누르면 멈추는 자리가 몇 px 흔들린다
+		await page.emulateMedia({ reducedMotion: 'reduce' });
+		await open(page, site);
+		const stage = page.locator('[data-canvas-wrap]');
+		const head = page.locator('[data-editor-stage] .stage-title');
+		for (const target of [heading(page, 'b'), page.locator('[data-entry="b"]')]) {
+			await target.tap();
+			await expect(stage).toBeInViewport({ ratio: 1 });
+			// 머리줄은 위에 붙은 덱의 머리줄에 가리지 않는다
+			await expect(head.getByRole('button', { name: '다음 구간' })).toBeInViewport({ ratio: 1 });
+		}
+		await heading(page, 'b').tap();
+		await expect(stage).toBeInViewport({ ratio: 1 });
+		await expect(heading(page, 'b')).toBeFocused();
+		await page.keyboard.press('ArrowUp');
+		await expect(heading(page, 'a')).toBeInViewport({ ratio: 1 });
+		await expect(stage).not.toBeInViewport();
+	});
+
+	test.describe('경고가 있는 전환', () => {
+		test.use({ more: { decks: [broken] } });
+		test('화면 아래쪽에서 눌러도 무대로 간다', async ({ page, site }) => {
+			await page.emulateMedia({ reducedMotion: 'reduce' });
+			await open(page, site, broken);
+			const warning = page.locator('[data-warning="r"]');
+			await expect(warning).toBeVisible({ timeout: 45_000 });
+			await warning.evaluate((node) => { window.scrollBy(0, node.getBoundingClientRect().bottom - innerHeight + 8); });
+			await warning.tap();
+			await expect(warning).toHaveAttribute('aria-pressed', 'true');
+			await expect(page.locator('[data-canvas-wrap]')).toBeInViewport({ ratio: 1 });
+			await expect(heading(page, 'r')).toBeFocused();
+			await expect(page.locator('[data-editor-stage] iframe')).toHaveAttribute('data-drawn-stop', /.+/);
+			await expect(page.locator('[data-canvas-wrap]')).toBeInViewport({ ratio: 1 });
+		});
+	});
+
+	test('무대 머리줄은 한 줄이고 앞뒤 구간 단추는 44px 이상이다', async ({ page, site }) => {
+		await open(page, site);
+		const head = page.locator('[data-editor-stage] .stage-title');
+		for (const name of ['이전 구간', '다음 구간']) {
+			const box = await button(head, name).boundingBox();
+			expect(Math.min(box?.width ?? 0, box?.height ?? 0)).toBeGreaterThanOrEqual(44);
+		}
+		const line = await head.evaluate((node) => {
+			const items = [...node.querySelectorAll('h2, .count, button')].map((item) => item.getBoundingClientRect());
+			return { over: node.scrollWidth - node.clientWidth, middles: items.map(({ top, bottom }) => (top + bottom) / 2) };
+		});
+		expect(line.over).toBeLessThanOrEqual(0);
+		expect(Math.max(...line.middles) - Math.min(...line.middles)).toBeLessThanOrEqual(2);
+	});
+
 	test('전환 아이콘은 44px 이상이고 그림을 가리지 않는다', async ({ page, site }) => {
 		await open(page, site);
 		const [box, slide] = [await page.locator('[data-entry="b"]').boundingBox(), await picture(page, 'b').boundingBox()];
@@ -1041,6 +1093,33 @@ test.describe('키보드로 오가기', () => {
 		await expect(knob).toBeFocused();
 		await expect(page.getByText(/멈춤점 이동 중/)).not.toHaveCount(0);
 	});
+});
+
+test('무대 머리줄의 단추로 앞뒤 구간에 가고, 끝에서는 꺼지며 초점은 돌아가는 단추가 받는다', async ({ page, site }) => {
+	await open(page, site, outline);
+	const stage = page.locator('[data-editor-stage]');
+	const [back, next] = [button(stage, '이전 구간'), button(stage, '다음 구간')];
+	const now = (id: string) => expect(heading(page, id)).toHaveAttribute('aria-current', 'true');
+	await expect(stage.getByText('구간 1 / 6')).toBeVisible();
+	await expect(back).toBeDisabled();
+	// 검색에 가려진 구간에도 덱의 차례로 간다
+	await page.getByRole('searchbox', { name: '구간 검색' }).fill('구간 6');
+	await order(page, [u]);
+	await next.click();
+	await expect(stage.getByText('구간 2 / 6')).toBeVisible();
+	await expect(next).toBeFocused();
+	await expect(stage.getByText('2번 「구간 2」')).toHaveRole('status');
+	await page.getByRole('searchbox', { name: '구간 검색' }).fill('');
+	await now('q');
+	await heading(page, 't').click();
+	await next.focus();
+	await page.keyboard.press('Enter');
+	await now('u');
+	await expect(next).toBeDisabled();
+	await expect(back).toBeFocused();
+	await page.keyboard.press('Enter');
+	await now('t');
+	await expect(back).toBeFocused();
 });
 
 test.describe('본문과 노트에서 찾기', () => {

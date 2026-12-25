@@ -1,4 +1,5 @@
 // 키보드와 단추로 구간과 단계를 오가는 규칙. 어느 줄, 어느 자리로 갈지와 그 줄을 보이는 스크롤을 정한다.
+import { tick } from 'svelte';
 import type { EditorActions } from './editor.client.ts';
 import type { DeckJson, SegmentJson } from './format.wire.ts';
 import type { PreviewTargetJson } from './preview.wire.ts';
@@ -35,6 +36,27 @@ export function showRow(list: HTMLElement, line: Element) {
 	// 상자보다 긴 줄은 머리부터 보인다.
 	if (row.bottom <= box.top || row.top >= box.bottom) list.scrollTop += Math.min(above, (above + below) / 2);
 	else if ((above < 0) !== (below > 0)) list.scrollTop += Math.abs(above) < Math.abs(below) ? above : below;
+}
+
+type Span = Pick<DOMRect, 'top' | 'bottom'>;
+
+/** 편집기가 한 줄로 쌓여 무대와 목록이 위아래로 떨어져 있고, 무대가 화면에 다 보이지 않는다. */
+export const stageAway = (stage: Span, list: Span, height: number) =>
+	(stage.bottom <= list.top || list.bottom <= stage.top) && (stage.top < 0 || stage.bottom > height);
+
+/**
+ * 목록에서 누른 것이 보이게 화면을 무대로 옮긴다. 쌓인 편집기에서는 무대가 맨 위에 있어 편집기의 머리로 간다.
+ * 이미 보이거나 목록과 나란히 있으면 그대로 두고 false를 준다. 옮겼으면 초점은 화면을 움직이지 않고 그 구간의 제목에 둔다.
+ * WebKit은 누른 단추에 초점을 두지 않고 전환의 단추는 고르면 바뀔 수 있어, 초점을 되찾느라 화면을 그 줄로 되돌리기 때문이다.
+ */
+export function showStage(list: Element, id: string) {
+	const editor = list.closest('[data-deck-editor]');
+	const stage = editor?.querySelector('[data-editor-stage]');
+	if (!editor || !stage || !stageAway(stage.getBoundingClientRect(), list.getBoundingClientRect(), innerHeight)) return false;
+	const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+	editor.scrollIntoView({ block: 'start', behavior: still ? 'instant' : 'smooth' });
+	void tick().then(() => list.querySelector<HTMLElement>(`[data-segment-id="${CSS.escape(id)}"]`)?.focus({ preventScroll: true }));
+	return true;
 }
 
 /**

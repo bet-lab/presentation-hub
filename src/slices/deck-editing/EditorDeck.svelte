@@ -77,7 +77,7 @@
 		busy={interactive || scrubbing || layoutBusy || !!view.peek} name={(id) => segmentName(view, id)}
 		select={actions.select} flush={session.saving.flush} dirty={tab.pinDirty}>
 		{#snippet children(pins)}
-			<div bind:this={root} class="min-w-0" data-deck-editor={view.deck.id}>
+			<div bind:this={root} class="min-w-0 scroll-mt-bar" data-deck-editor={view.deck.id}>
 				<EditorPanels {snapshot} {actions} offline={tab.offline} run={tab.run} pinActive={pins.active} pinExpanded={pins.expanded} {past} {setPast}>
 					{#snippet outline()}
 						<SegmentList {view} {actions} send={(way) => sender?.open(way)} bind:this={list} />
