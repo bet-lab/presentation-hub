@@ -30,7 +30,7 @@
 	/** 발표 문서는 토큰이 있어야 자리를 읽는다. 연 창끼리 이어지지 않게 누를 때마다 새로 짓는다. */
 	const token = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
 	let session = $state.raw(token());
-	const renew = () => { setTimeout(() => { session = token(); }); };
+	const renew = () => { view.keep(); setTimeout(() => { session = token(); }); };
 	function present(which: Which, at: number) {
 		const [id, hash] = [view.deck?.id ?? '', `#s=${session}&at=${at}` as const];
 		return which === 'now' ? resolve(`/decks/[id]/present${hash}`, { id }) : resolve(`/w/[name]/decks/[id]/present${hash}`, { name, id });
@@ -93,7 +93,7 @@
 				</div>
 			{/if}
 			{#if row.now && row.next}
-				<ToggleGroup.Root type="single" variant="outline" aria-label="보는 방법" bind:value={() => mode, (next) => { if (next === 'side' || next === 'over') chosen = next; }}>
+				<ToggleGroup.Root type="single" variant="outline" aria-label="보는 방법" bind:value={() => mode, (next) => { if (next === 'side' || next === 'over') chosen = next; view.keep(); }}>
 					<ToggleGroup.Item value="side" class={ITEM}>나란히</ToggleGroup.Item>
 					<ToggleGroup.Item value="over" class={ITEM}>겹쳐 보기</ToggleGroup.Item>
 				</ToggleGroup.Root>

@@ -30,7 +30,8 @@ export function createReviewView({ name, base, query, move, scenes, names, openE
 	let book = $state.raw<NotesState>({ notes: [], drafts: {} });
 	let deckId = $state(start.deck);
 	let segment = $state(start.segment);
-	let stop = $state(start.stop);
+	/** null이면 구간을 처음 여는 자리다. */
+	let stop = $state(start.segment ? start.stop : null);
 	let opened = $state.raw<Record<string, DeckPictures | null>>({});
 	let looks = $state.raw<Record<string, Looks>>({});
 	let foldedIds = $state.raw<Record<string, string[]>>({});
@@ -52,11 +53,11 @@ export function createReviewView({ name, base, query, move, scenes, names, openE
 	const folded = $derived(doubtful.filter(({ id }) => foldedIds[deck?.id ?? '']?.includes(id)));
 	const seen = $derived(all.filter((item) => !folded.includes(item)));
 	const rows = $derived([...seen, ...folded]);
-	// 처음 보이는 구간은 견주기가 끝나도 접히지 않는 것으로 고른다. 접히면서 보던 자리가 바뀌지 않는다.
-	const row = $derived(all.find(({ id }) => id === segment) ?? all.find((item) => !quiet(item)) ?? all[0]);
+	// 아직 손대지 않았으면 견줘도 접히지 않는 구간을 보인다. 장면 코드만 바뀐 덱이면 다 견준 뒤 처음 다른 구간으로 간다.
+	const row = $derived(all.find(({ id }) => id === segment) ?? all.find((item) => !quiet(item)) ?? seen[0] ?? all[0]);
 	const at = $derived(row ? rows.indexOf(row) : -1);
 	const most = $derived(Math.max(row?.now?.count ?? 1, row?.next?.count ?? 1));
-	const shown = $derived(Math.min(stop, most - 1));
+	const shown = $derived(Math.min(stop ?? (row ? opening(row) : 0), most - 1));
 	const values = $derived(row ? changedValues(row, scenes(), names) : []);
 	const strays = $derived(book.notes.filter((note) => !decks.some(({ id, segments }) => id === note.deck && segments.some((item) => item.id === note.segment))));
 	const pending = $derived(book.notes.length + Object.values(book.drafts).filter((text) => text.trim()).length);
@@ -181,6 +182,10 @@ export function createReviewView({ name, base, query, move, scenes, names, openE
 		return typeof found === 'number' ? found : 0;
 	}
 
+	/** 넘기거나 쓰기 시작한 구간은 접히더라도 그대로 보인다. */
+	function keep() {
+		if (row && (segment !== row.id || stop === null)) [segment, stop] = [row.id, shown];
+	}
 	const remember = () => { if (deck) move(placeSearch({ deck: deck.id, segment: row?.id ?? '', stop: shown })); };
 	function choose(id: string) {
 		const item = all.find((entry) => entry.id === id);
@@ -222,8 +227,8 @@ export function createReviewView({ name, base, query, move, scenes, names, openE
 		titleOf, numberOf, address, choose,
 		notesOf: (id: string) => book.notes.filter((note) => note.deck === deck?.id && note.segment === id),
 		chooseDeck(id: string) {
-			[deckId, segment, stop] = [id, '', 0];
-			remember();
+			[deckId, segment, stop] = [id, '', null];
+			move(placeSearch({ deck: id, segment: '', stop: 0 }));
 		},
 		step(by: number) {
 			const next = rows[at + by];
@@ -232,10 +237,11 @@ export function createReviewView({ name, base, query, move, scenes, names, openE
 		turn(by: number) {
 			const next = shown + by;
 			if (next < 0 || next >= most) return;
+			keep();
 			stop = next;
 			remember();
 		},
-		reopen,
+		keep, reopen,
 		refresh: () => session?.refresh(),
 		land: () => session?.land(),
 		async giveBack() {
@@ -248,7 +254,10 @@ export function createReviewView({ name, base, query, move, scenes, names, openE
 			} else notes?.lost(result.gone);
 		},
 		closeSent() { sent = ''; },
-		write(text: string) { if (deck && row) notes?.write(deck.id, row.id, text); },
+		write(text: string) {
+			keep();
+			if (deck && row) notes?.write(deck.id, row.id, text);
+		},
 		/** 멈춤점은 실험에 있는 것을 가리키고, 실험에 없으면 라이브의 것을 가리킨다. */
 		leave() {
 			if (!here || !row) return;

@@ -8,4 +8,4 @@ export function readPlace(search: string): Place {
 }
 
 export const placeSearch = ({ deck, segment, stop }: Place): `?${string}` =>
-	`?${new URLSearchParams({ deck, segment, beat: String(stop) })}`;
+	`?${new URLSearchParams({ deck, ...(segment && { segment, beat: String(stop) }) })}`;
