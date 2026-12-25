@@ -415,7 +415,7 @@ test.describe('발표자 보기', () => {
 			expect(at.notes.left, name).toBeGreaterThan(at.nowCell.right);
 			expect(at.nav.top, name).toBeGreaterThan(at.notes.bottom);
 		}
-		// 처음 연 창에서는 지금 화면이 폭의 세 몫 가운데 둘에 가깝고, 납작한 창에서는 줄어든 만큼을 노트가 받는다
+		// 처음 연 창에서는 지금 화면이 폭의 3분의 2에 가깝고, 납작한 창에서는 줄어든 만큼을 노트가 받는다
 		expect(opened.now.w).toBeGreaterThan(660);
 		expect(opened.notes.h).toBeGreaterThan(opened.now.h + opened.next.h);
 		expect(flat.notes.w).toBeGreaterThan(flat.now.w);
