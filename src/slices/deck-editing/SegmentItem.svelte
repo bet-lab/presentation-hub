@@ -19,6 +19,7 @@
 		pick(event: MouseEvent, row: Row, beat?: number): void;
 		menu(at: { x: number; y: number } | HTMLElement, row: Row): void; menuOpen: boolean;
 	} = $props();
+	const uid = $props.id();
 	const drag = createDraggable({
 		sensors: dragSensors,
 		get id() { return 'segment:' + row.id; },
@@ -61,7 +62,8 @@
 		<div class="relative">
 			<h3>
 				<button type="button" class="card grid w-full text-left hover:bg-accent" class:cursor-grab={view.writable} data-segment-id={row.id}
-					tabindex="0" aria-current={selected ? 'true' : undefined} aria-pressed={chosen} aria-describedby={instruction}
+					tabindex="0" aria-current={selected ? 'true' : undefined} aria-pressed={chosen}
+					aria-describedby={mark || takes ? instruction + ' ' + uid : instruction}
 					title={row.title + ' · ' + row.scene} onclick={(event) => pick(event, row)}
 					onmousedown={keepSelection} onkeydown={(event) => onkey(event, row)} {@attach view.writable ? drag.attach : undefined}>
 					<span class="number text-2xs tabular-nums text-muted-foreground">{row.index + 1}</span>
@@ -81,7 +83,7 @@
 						{#each points as progress, at (at)}
 							{@const name = (at ? '멈춤점 ' + at : '도착') + ', 진행도 ' + Math.round(progress * 100) + '%'}
 							<button type="button" class="point rounded-sm text-2xs tabular-nums" data-stop={row.first + at} aria-pressed={beat === at}
-								aria-label={`${row.title}, ${at + 1}단계, ${name}`} title={name}
+								aria-label={`${row.title}, 단계 ${at + 1}, ${name}`} title={name}
 								onmousedown={keepSelection} onclick={(event) => pick(event, row, at)}>{at + 1}</button>
 						{/each}
 					</div>
@@ -93,8 +95,12 @@
 							<RotateCw size={12} aria-hidden="true" />다시
 						</button>
 					{/if}
-					{#if mark}<span class="font-medium text-warning" data-version-mark>{mark}</span>{/if}
-					{#if takes}<span class="rounded-sm bg-muted px-1.5 font-medium tabular-nums text-muted-foreground" data-take-count>버전 {takes}</span>{/if}
+					{#if mark || takes}
+						<span id={uid} class="flex items-center gap-1">
+							{#if mark}<span class="font-medium text-warning" data-version-mark>{mark}</span>{/if}
+							{#if takes}<span class="rounded-sm bg-muted px-1.5 font-medium tabular-nums text-muted-foreground" data-take-count>버전 {takes}</span>{/if}
+						</span>
+					{/if}
 				</span>
 			</div>
 		{/if}
