@@ -5,18 +5,20 @@
 	import { seen } from './replies.svelte.ts';
 	import type { RequestClient, RequestState } from './request.client.ts';
 	import { formatReference, type ReferenceTargetJson } from './request.wire.ts';
-	import { referenceRequests, referenceSearch, type ReferenceDraft } from './reference-request.client.ts';
+	import { asksOf, referenceRequests, referenceSearch, requestText, type Ask, type ReferenceDraft } from './reference-request.client.ts';
 
+	const uid = $props.id();
+	const touch = '[@media(hover:none)]:min-h-11';
 	let { client, snapshot, reference, target, linked, writable, drafts, draftKey }: {
 		client: RequestClient; snapshot: RequestState; reference: string; target: ReferenceTargetJson;
 		linked: string | null; writable: boolean; drafts: Map<string, ReferenceDraft>; draftKey: string;
 	} = $props();
 	const draft = $state<ReferenceDraft>(untrack(() => drafts.get(draftKey) ?? {
-		workspace: snapshot.workspace, text: '', saving: false, error: '', saved: ''
+		workspace: snapshot.workspace, ask: null, text: '', saving: false, error: '', saved: ''
 	}));
 	untrack(() => drafts.set(draftKey, draft));
 	let open = $state(false);
-	let trigger = $state<HTMLButtonElement | null>(null);
+	const triggers = $state<Record<Ask['id'], HTMLButtonElement | null>>({ theme: null, scene: null, change: null });
 	let input = $state<HTMLTextAreaElement | null>(null);
 	const answer = (id: string) => snapshot.requests.find((row) => row.deck === null && row.id === id);
 	let verified = $state('');
@@ -24,7 +26,10 @@
 	let problem = $state('');
 	const enabled = $derived(writable && snapshot.writable && !snapshot.disconnected);
 	const rows = $derived(referenceRequests(snapshot, reference));
-	const action = $derived('theme' in target ? '이 테마 고쳐 줘' : '이런 장면 만들어 줘');
+	const asks = $derived(asksOf(target));
+	const ask = $derived(asks.find(({ id }) => id === draft.ask) ?? asks[0]);
+	/** 보낼 글 전체다. 첫 줄이 정해진 일은 더 적지 않아도 된다. */
+	const wording = $derived(requestText(ask, draft.text));
 
 	$effect(() => {
 		const id = linked;
@@ -53,16 +58,24 @@
 	async function toggle(value: boolean) {
 		open = value;
 		await tick();
-		(value ? input : trigger)?.focus();
+		(value ? input : triggers[ask.id])?.focus();
+	}
+
+	/** 열어 둔 채 다른 일을 고르면 쓰던 글에 첫 줄만 바꾼다. */
+	function choose(next: Ask) {
+		const same = open && ask.id === next.id;
+		draft.ask = next.id;
+		void toggle(!same);
 	}
 
 	async function send() {
-		if (!enabled || draft.saving || !draft.text.trim()) return;
-		const text = draft.text;
+		if (!enabled || draft.saving || !wording.trim()) return;
+		const { text } = draft;
+		const sent = wording;
 		draft.saving = true;
 		draft.error = '';
 		draft.saved = '';
-		const result = await client.create({ deck: null, target, text });
+		const result = await client.create({ deck: null, target, text: sent });
 		draft.saving = false;
 		if (!result.ok) {
 			draft.error = result.message + (result.unknown ? ' 다시 보내기 전에 요청 목록을 확인하세요.' : '');
@@ -92,18 +105,24 @@
 
 <section class="min-w-0 max-w-xl space-y-2 wrap-anywhere" aria-label={reference + ' 요청'} data-reference-request={reference}>
 	<div class="flex flex-wrap items-center gap-2">
-		<Button variant="outline" bind:ref={trigger} aria-expanded={open} onclick={() => toggle(!open)}
-			disabled={!enabled && !draft.text && !open}>{action}</Button>
+		{#each asks as entry (entry.id)}
+			<!-- 묶음은 테마의 재료로 모은다. 작성하는 동안에는 보내는 단추만 채운다. -->
+			<Button variant={'set' in target && entry.id === 'theme' && !open ? 'default' : 'outline'} class={touch} bind:ref={triggers[entry.id]}
+				aria-expanded={open && ask.id === entry.id} onclick={() => choose(entry)} disabled={!enabled && !draft.text && !open}>{entry.action}</Button>
+		{/each}
 		<span class="text-xs text-muted-foreground">{reference}</span>
 	</div>
 	{#if open}
 		<form class="space-y-2" onsubmit={(event) => { event.preventDefault(); void send(); }}>
-			<label class="grid gap-1 font-medium">요청 글
-				<Textarea class="max-h-48 resize-y font-normal" bind:ref={input} bind:value={draft.text} readonly={!enabled} />
-			</label>
+			<div class="grid gap-1">
+				<label class="font-medium" for={uid + '-text'}>요청 글</label>
+				{#if ask.line}<p id={uid + '-line'} data-request-line>{ask.line}</p>{/if}
+				<Textarea id={uid + '-text'} class="max-h-48 resize-y" aria-describedby={ask.line ? uid + '-line' : undefined}
+					placeholder={ask.line ? '더 바라는 점이 있으면 이어서 적어 주세요.' : undefined} bind:ref={input} bind:value={draft.text} readonly={!enabled} />
+			</div>
 			<div class="flex justify-end gap-2">
-				<Button variant="ghost" onclick={() => toggle(false)}>취소</Button>
-				<Button type="submit" disabled={!enabled || draft.saving || !draft.text.trim()}>{draft.saving ? '저장 중' : '요청 남기기'}</Button>
+				<Button variant="ghost" class={touch} onclick={() => toggle(false)}>취소</Button>
+				<Button type="submit" class={touch} disabled={!enabled || draft.saving || !wording.trim()}>{draft.saving ? '저장 중' : '요청 남기기'}</Button>
 			</div>
 		</form>
 	{/if}

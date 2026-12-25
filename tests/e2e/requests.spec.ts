@@ -50,7 +50,7 @@ test('키보드만으로 빈 목록에서 애셋 요청을 작성·취소·저�
 	await tabTo(page, page.getByRole('button', { name: /규칙 90의 반복무늬/ }));
 	await page.keyboard.press('Enter');
 	const composer = page.locator('[data-reference-request="item:asset-rule-90"]');
-	const start = button(composer, '이런 장면 만들어 줘');
+	const start = button(composer, '이런 장면 만들기');
 	await expect(start).toBeEnabled(OPEN);
 	await tabTo(page, start);
 	await page.keyboard.press('Enter');
