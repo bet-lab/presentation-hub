@@ -731,6 +731,52 @@ test('넓은 화면에서는 장면 목록과 무대가 나란히 서고, 목록
 	expect((await page.getByTestId('scene-player').boundingBox())?.width).toBeGreaterThan(stage.width);
 });
 
+test('미리보기의 테마와 화면비를 고르면 진행도를 그대로 두고 다시 그리고, 주소에 남아 다른 장면과 새로 고침에도 이어진다', async ({ page }) => {
+	test.setTimeout(90_000);
+	const stage = page.getByTestId('scene-player');
+	const theme = page.getByRole('combobox', { name: '미리보기 테마' });
+	const wide = page.getByRole('button', { name: '16:10', exact: true });
+	const looks = async (id: string, height: number) => {
+		await expect(stage.contentFrame().locator('.ph-stage:not([inert]) .ph-theme')).toHaveAttribute('data-theme', id, { timeout: 45_000 });
+		await expect.poll(async () => {
+			const box = await stage.boundingBox();
+			return box && Math.round(box.height / box.width * 1280);
+		}).toBe(height);
+		await expect(stage.contentFrame().locator('.ph-stage:not([inert])')).toHaveCSS('height', height + 'px');
+	};
+	await openScenes(page, '/scenes?scene=title', 'title');
+	await expect(theme).toHaveValue('default');
+	await expect(theme.locator('option[value="paper-register"]')).toHaveText('종이 색인');
+	await page.getByRole('slider', { name: '진행도' }).press('End');
+	await expect(stage).toHaveAttribute('data-progress', '1');
+	await looks('default', 720);
+
+	await theme.selectOption('paper-register');
+	await looks('paper-register', 720);
+	await expect(stage).toHaveAttribute('data-progress', '1');
+	await wide.click();
+	await expect(wide).toHaveAttribute('aria-pressed', 'true');
+	await looks('paper-register', 800);
+	await expect(page).toHaveURL(/\/scenes\?scene=title&theme=paper-register&ratio=16%3A10$/);
+
+	await sceneItem(page, 'section').click();
+	await expect(stage).toHaveAttribute('data-mounted', 'section');
+	await looks('paper-register', 800);
+	await page.reload();
+	await expect(stage).toHaveAttribute('data-mounted', 'section', { timeout: 45_000 });
+	await expect(theme).toHaveValue('paper-register');
+	await looks('paper-register', 800);
+
+	// 기본값은 주소에서 뺀다. 없는 테마와 화면비는 기본값으로 그린다.
+	await theme.selectOption('default');
+	await page.getByRole('button', { name: '16:9', exact: true }).click();
+	await looks('default', 720);
+	await expect(page).toHaveURL(/\/scenes\?scene=section$/);
+	await page.goto('/scenes?scene=section&theme=gone&ratio=4:3');
+	await expect(stage).toHaveAttribute('data-mounted', 'section', { timeout: 45_000 });
+	await looks('default', 720);
+});
+
 test('주소의 scene 이 목록에 없는 id 면 첫 장면을 고른다', async ({ page }) => {
 	await openScenes(page, '/scenes?scene=gone', FIRST);
 	await expect(sceneItem(page, FIRST)).toHaveAttribute('aria-pressed', 'true');

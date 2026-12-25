@@ -57,6 +57,15 @@ describe('loadMessage', () => {
 		expect(message).toMatchObject({ type: 'load', seq: 3, scene: { id: 'title', js: scene.js, css: scene.css } });
 	});
 
+	it('고른 테마와 캔버스를 싣는다. 고르지 않으면 1280×720이다', () => {
+		const brand = { css: `${GEN}/themes/brand/theme-e.css`, fonts: [] };
+		const canvas = { width: 1280, height: 800 } as const;
+		const message = loadMessage(3, scene, { brand, default: defaultTheme }, 0.5, { theme: 'brand', canvas });
+		expect(Reflect.get(message, 'theme')).toEqual({ id: 'brand', ...brand });
+		expect(message.input).toMatchObject({ progress: 0.5, canvas });
+		expect(loadMessage(3, scene, { default: defaultTheme }).input.canvas).toEqual({ width: 1280, height: 720 });
+	});
+
 	it('세대의 테마에 기본 테마가 없으면 theme 칸 없이 보낸다', () => {
 		const message = loadMessage(3, scene, { brand: { css: `${GEN}/themes/brand/theme-e.css`, fonts: [] } });
 		expect('theme' in message).toBe(false);

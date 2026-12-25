@@ -1,5 +1,6 @@
 /** 장면 무대 하나의 올리기와 훑기. 갖고 있던 창이 다른 문서를 띄우면 그 창도 더 쓰지 않는다. */
 import { progressMessage, readPlayerReply, type LoadMessageJson } from './catalog.wire.ts';
+import { DEFAULT_THEME } from './preview-look.values.ts';
 
 /** 문서가 바뀌거나 무대를 내릴 때 닫아 아직 보내지 않은 프레임과 답을 버린다. */
 export type Preview = {
@@ -60,7 +61,7 @@ export function startPreview(frame: HTMLIFrameElement, load: LoadMessageJson, re
 		if (reply.type === 'theme-unavailable' || reply.type === 'font-unavailable') {
 			if (!waiting || !('theme' in load) || reply.theme !== load.theme.id) return;
 			notice = reply.type === 'theme-unavailable'
-				? '기본 테마를 불러오지 못해 테마 없이 표시합니다.'
+				? `${load.theme.id === DEFAULT_THEME ? '기본' : '고른'} 테마를 불러오지 못해 테마 없이 표시합니다.`
 				: '일부 글꼴을 불러오지 못해 대체 글꼴로 표시합니다.';
 			return;
 		}
