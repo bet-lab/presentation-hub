@@ -19,24 +19,27 @@ const MIN_GIT = '2.36';
 
 /** 갖췄다. */
 class Ready {
+	/** @param {string} text */
 	constructor(text) { this.text = text; }
 }
 /** 고쳐야 허브를 띄우거나 저장할 수 있다. how 는 할 일을 한 줄씩 적은 것이다. */
 class Missing {
+	/** @param {string} text @param {string[]} how */
 	constructor(text, ...how) { this.text = text; this.how = how; }
 }
 /** 없어도 허브는 쓸 수 있다. */
 class Optional {
+	/** @param {string} text @param {string[]} how */
 	constructor(text, ...how) { this.text = text; this.how = how; }
 }
 
-/** 명령을 셸 없이 돌려 표준 출력을 준다. 없는 명령이거나 실패하면 null 이다. */
+/** 명령을 셸 없이 돌려 표준 출력을 준다. 없는 명령이거나 실패하면 null 이다. @param {string} command @param {string[]} args */
 function read(command, ...args) {
 	const result = spawnSync(command, args, { cwd: homedir(), encoding: 'utf8', timeout: 20_000 });
 	return result.status === 0 ? result.stdout.trim() : null;
 }
 
-/** 점으로 나눈 판을 숫자로 견준다. */
+/** 점으로 나눈 판을 숫자로 견준다. @param {string} version @param {string} wanted */
 function atLeast(version, wanted) {
 	const have = version.split('.').map(Number);
 	for (const [at, need] of wanted.split('.').map(Number).entries()) {
@@ -45,9 +48,10 @@ function atLeast(version, wanted) {
 	return true;
 }
 
-/** 운영체제에 맞는 설치 명령. Linux 는 Ubuntu·Debian 의 것을 적는다. */
+/** 운영체제에 맞는 설치 명령. Linux 는 Ubuntu·Debian 의 것을 적는다. @param {string} name */
 const install = (name) => MAC ? `brew install ${name}` : `sudo apt install ${name}`;
 
+/** Git 의 판과, 저장할 때 커밋에 적을 이름과 이메일을 본다. */
 function git() {
 	const version = read('git', '--version')?.match(/\d+(?:\.\d+)+/)?.[0];
 	if (!version) return [new Missing('Git이 없습니다.', install('git'))];
@@ -60,6 +64,7 @@ function git() {
 		'git config --global user.name "<이름>"', 'git config --global user.email "<이메일>"')];
 }
 
+/** 허브가 받는 가장 낮은 판보다 낮으면 고쳐야 하고, 시험한 판과 다르기만 하면 권하기만 한다. */
 function node() {
 	const version = process.versions.node;
 	const wanted = readFileSync(join(HUB, '.node-version'), 'utf8').trim();
@@ -70,6 +75,7 @@ function node() {
 		: new Optional(`Node ${version}입니다. 허브는 ${wanted}에서만 시험하므로 맞추기를 권합니다.`, how);
 }
 
+/** 영상을 들일 때 쓰는 두 프로그램을 본다. */
 function ffmpeg() {
 	return read('ffmpeg', '-version') && read('ffprobe', '-version') ? new Ready('ffmpeg')
 		: new Optional('ffmpeg가 없습니다. 영상을 넣을 때만 필요합니다.', install('ffmpeg'));
@@ -96,6 +102,7 @@ async function chrome() {
 	}
 }
 
+/** 빌드가 있는지, 받은 커밋보다 먼저 만든 것은 아닌지 본다. */
 function build() {
 	const at = statSync(join(HUB, 'build/hub.js'), { throwIfNoEntry: false });
 	if (!at || !existsSync(join(HUB, 'build/index.js'))) return new Missing('허브를 빌드하지 않았습니다.', 'pnpm build');
@@ -104,7 +111,7 @@ function build() {
 		? new Optional('빌드가 받은 코드보다 오래됐습니다.', 'pnpm build') : new Ready('허브의 빌드');
 }
 
-/** 떠 있는 허브에 저장할 수 있는지 묻는다. 까닭은 허브가 답한 말을 그대로 옮긴다. */
+/** 떠 있는 허브에 저장할 수 있는지 묻는다. 까닭은 허브가 답한 말을 그대로 옮긴다. @param {string} server */
 async function hub(server) {
 	const start = 'PRESENTATION_CONTENT=<내용 폴더> HOST=127.0.0.1 PORT=3000 pnpm start';
 	const at = ` (${server})`;
@@ -124,7 +131,7 @@ async function hub(server) {
 		: new Missing('떠 있는 허브가 읽기 전용입니다. ' + message + at);
 }
 
-/** 앞의 것이 없으면 볼 수 없는 것은 건너뛴다. */
+/** 앞의 것이 없으면 볼 수 없는 것은 건너뛴다. @param {string} server */
 async function inspect(server) {
 	if (process.platform === 'win32') {
 		return [new Missing('Windows에서는 허브로 저장하거나 발표할 수 없습니다. WSL의 Ubuntu 안에 설치합니다.', 'wsl --install')];
@@ -137,6 +144,7 @@ async function inspect(server) {
 	];
 }
 
+/** 줄의 말머리. @param {Ready | Missing | Optional} found */
 const label = (found) => found instanceof Ready ? '  됨    ' : found instanceof Missing ? '  필요  ' : '  선택  ';
 
 const args = process.argv.slice(2);
