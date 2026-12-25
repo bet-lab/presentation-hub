@@ -71,7 +71,7 @@ describe('비교', () => {
 		const guessed = await changes();
 		expect(rows(guessed)).toEqual([['a', 'changed', 'code', false]]);
 		expect(guessed.outside).toEqual(['scenes/shared/axis.ts']);
-		expect(guessed.blocks).toEqual([]);
+		expect(codes(guessed)).toEqual(['build']);
 	}, 60_000);
 
 	it('테마 폴더가 바뀌면 그 테마의 덱 전체에 닿고, 덱과 이어지지 않는 파일은 따로 싣는다', async () => {
@@ -268,6 +268,137 @@ describe('승인', () => {
 		expect(body.outside).toEqual([]);
 		expect((await post('land', body.tag)).status).toBe(200);
 		expect([await git('show', 'HEAD:' + path), await git('show', 'HEAD:' + code)]).toEqual([next, lined('1', '라이브')]);
+	}, 60_000);
+
+	it('장면을 열지 못했거나 빌드가 깨졌으면 목록에서 막고, 목록을 본 뒤에 그렇게 돼도 같은 까닭으로 승인을 거절한다', async () => {
+		const { edit, changes, post, tip, git, commitLive, build, checked } = await openChanges(drawn, { [axis]: lined('1', '1') });
+		build.uses = { [axis]: ['title'] };
+		await edit({ [axis]: lined('실험', '1') });
+		await commitLive({ [axis]: lined('1', '라이브') });
+		const seen = await changes();
+		expect(codes(seen)).toEqual(['both']);
+		const unopened = '실험의 장면을 열지 못해 어느 구간이 바뀌는지 확인하지 못했습니다. 잠시 뒤 다시 확인하세요.';
+		for (const [state, text] of [
+			[{ broken: true }, unopened], [{ settled: false }, unopened], [{ failed: true }, '실험의 마지막 빌드가 실패했습니다.']
+		] as const) {
+			Object.assign(build, { broken: false, settled: true, failed: false, ...state });
+			const body = await changes();
+			expect(codes(body)[0]).toBe('build');
+			expect(body.blocks[0].message).toContain(text);
+			expect(body.tag).toBe(seen.tag);
+			expect(await post('land', seen.tag)).toMatchObject({ status: 409, body: { message: body.blocks[0].message } });
+		}
+		expect(await tip(git)).toBe(seen.live);
+		expect(checked).toEqual([]);
+	}, 60_000);
+
+	it('글만 고친 실험은 작업 공간을 열지 않고 합친다', async () => {
+		const { edit, changes, post, build, commitLive } = await openChanges();
+		await edit({ [path]: format(deck(segment('a', '실험'), segment('b'), segment('c'))) });
+		await commitLive({ 'memo.txt': '라이브\n' });
+		const { tag } = await changes();
+		expect(build.asked).toEqual([[]]);
+		build.broken = true;
+		expect((await post('land', tag)).status).toBe(200);
+		expect(build.asked).toHaveLength(1);
+	}, 60_000);
+
+	it('실험이 자리만 옮긴 구간을 라이브에서 고쳤으면 그림에 없다고 알리고, 라이브의 글을 새 자리에 둔다', async () => {
+		const long = (title: string) => segment('a', title, {
+			notes: '노트', source: '출처', beats: [{ at: 0.5, notes: '첫 멈춤' }, { at: 1, notes: '끝' }]
+		});
+		const [b, ...rest] = ['b', 'c', 'd'].map((id) => segment(id));
+		const { edit, changes, post, git, commitLive } = await openChanges(deck(long('처음 글'), b, ...rest));
+		await edit({ [path]: format(deck(b, long('처음 글'), ...rest)) });
+		await commitLive({ [path]: format(deck(long('라이브가 고친 글'), b, ...rest)) });
+		const body = await changes();
+		expect(body.blocks).toEqual([]);
+		expect(body.decks[0].segments).toMatchObject([{
+			id: 'a', kind: 'moved', moved: true, causes: [], both: false, behind: true,
+			now: { number: 1, segment: { props: { title: '라이브가 고친 글' } } },
+			next: { number: 2, first: 1, segment: { props: { title: '처음 글' } } }
+		}]);
+		expect((await post('land', body.tag)).status).toBe(200);
+		expect(await git('show', 'HEAD:' + path)).toBe(format(deck(b, long('라이브가 고친 글'), ...rest)));
+	}, 60_000);
+
+	it.each([
+		['원본을 라이브에서 지웠으면 새 구간으로 싣고 보인 대로 합친다', 'abcdf', 'added', false],
+		['원본이 라이브에 있으면 합친 덱에 두 번 들어가므로 막는다', 'abcdef', 'changed', true]
+	])('실험이 같은 id로 베껴 고친 구간은, %s', async (_, now, kind, both) => {
+		const { edit, changes, post, git, tip, commitLive } = await openChanges(letters('abcdef'));
+		const copied = segment('e', '베껴서 고친 글');
+		await edit({ [path]: format(deck(copied, ...letters('abcdef').segments)) });
+		await commitLive({ [path]: format(letters(now)), 'memo.txt': '라이브\n' });
+		const body = await changes();
+		expect(rows(body)).toEqual([['e', kind, both ? 'props' : '', both]]);
+		expect(body.decks[0].segments[0]).toMatchObject({ behind: false, next: { number: 1, first: 0, segment: copied } });
+		expect(codes(body)).toEqual(both ? ['both'] : []);
+		expect((await post('land', body.tag)).status).toBe(both ? 409 : 200);
+		if (both) expect(await tip(git)).toBe(body.live);
+		else expect(await git('show', 'HEAD:' + path)).toBe(format(deck(copied, ...letters('abcdf').segments)));
+	}, 60_000);
+
+	it.each([
+		['구간의 장면', { [code]: lined('실험', '1') }, { segments: [segment('a', 'a', { scene: 'chart' })] }, code],
+		['덱의 테마', { [theme]: ':root{color:red}\n' }, { theme: 'dark' }, theme]
+	])('라이브가 갈아 끼운 것이 %s이면, 실험이 고친 옛 파일은 구간에 닿지 않는다', async (_, next, swapped, file) => {
+		const first = { ...deck(segment('a')), theme: 'paper' };
+		const { edit, changes, post, git, commitLive, build } = await openChanges(first, { [code]: lined('1', '1'), [theme]: ':root{}\n' });
+		build.uses = { [code]: ['title'] };
+		await edit(next);
+		await commitLive({ [path]: format({ ...first, ...swapped }) });
+		const body = await changes();
+		expect(body).toMatchObject({ blocks: [], decks: [], outside: [file] });
+		expect((await post('land', body.tag)).status).toBe(200);
+		expect(await git('show', 'HEAD:' + path)).toBe(format({ ...first, ...swapped }));
+	}, 60_000);
+
+	it('공통 조상이 둘인 이력에서도 보인 대로 합쳐지는 실험은 막지 않는다', async () => {
+		const { edit, changes, post, git, trial, tip, commitLive } = await openChanges();
+		const titled = (title: string) => format(deck(segment('a', title), segment('b'), segment('c')));
+		await edit({ [path]: titled('실험 1') });
+		const first = await tip();
+		await commitLive({ 'memo.txt': '라이브\n' });
+		const live = await tip(git);
+		await git('merge', '-q', '--no-ff', '-m', '다른 기기의 합치기', first);
+		await trial('merge', '-q', '--no-ff', '-m', '다른 기기의 따라잡기', live);
+		await edit({ [path]: titled('실험 2') });
+		expect((await git('merge-base', '--all', 'main', name)).trim().split('\n')).toHaveLength(2);
+		const body = await changes();
+		expect(body.blocks).toEqual([]);
+		expect(rows(body)).toEqual([['a', 'changed', 'props', false]]);
+		expect((await post('land', body.tag)).status).toBe(200);
+		expect(await git('show', 'HEAD:' + path)).toBe(titled('실험 2'));
+	}, 60_000);
+
+	it('폴더의 이름을 바꿔 생긴 충돌에도 까닭이 된 파일을 적는다', async () => {
+		const request = '{ "text": "라이브와 실험이 함께 가진 요청" }\n';
+		const { edit, changes, post, git, tip, commitLive, work } = await openChanges(undefined, { 'decks/book/requests/zero.json': request });
+		await rm(join(work, 'decks/book'), { recursive: true });
+		await edit({ 'decks/novel/deck.json': format({ ...letters('abc'), id: 'novel' }), 'decks/novel/requests/zero.json': request });
+		await commitLive({ 'decks/book/requests/one.json': '{}\n' });
+		const body = await changes();
+		expect(codes(body)).toEqual(['conflict']);
+		expect(body.blocks[0].message).toMatch(/^라이브와 실험의 변경이 겹쳐 자동으로 합칠 수 없습니다\(decks\/novel\/requests\/one\.json\)\. 작업 사본에서 hub catchup으로/);
+		expect((await post('land', body.tag)).status).toBe(409);
+		expect(await tip(git)).toBe(body.live);
+	}, 60_000);
+
+	it('실험에서는 읽을 수 없는 덱이 합친 결과에서 달라지면, 보일 화면이 없으므로 막는다', async () => {
+		const chart = 'scenes/chart/Scene.svelte';
+		const { edit, changes, post, git, tip, commitLive, build } = await openChanges(undefined, { [path]: '{', [code]: '1\n', [chart]: '1\n' });
+		build.uses = { [code]: ['title'], [chart]: ['chart'] };
+		await edit({ [chart]: '2\n' });
+		await commitLive({ [path]: format(deck(segment('a'))) });
+		expect(await changes()).toMatchObject({ blocks: [], decks: [], outside: [chart] });
+		await edit({ [code]: '2\n' });
+		const body = await changes();
+		expect(codes(body)).toEqual(['conflict']);
+		expect(body.blocks[0].message).toContain('(' + path + ')');
+		expect(body.decks).toMatchObject([{ id: 'book', canvas: { next: null }, segments: [] }]);
+		expect((await post('land', body.tag)).status).toBe(409);
+		expect(await tip(git)).toBe(body.live);
 	}, 60_000);
 
 	it('줄이 떨어진 덱 전체 글자를 양쪽에서 다르게 고쳤으면 덱을 막고, 다른 설정이면 막지 않는다', async () => {
@@ -473,7 +604,7 @@ describe('요청 파일만 더하는 저장', () => {
 	}, 60_000);
 });
 
-it('실제 허브의 세대로 장면 코드를 쓰는 구간을 가리고, 빌드가 깨져도 돌려보내고, 고친 뒤 검사를 거쳐 합친다', async () => {
+it('실제 허브의 세대로 장면 코드를 쓰는 구간을 가리고, 빌드가 깨지면 막지만 돌려보낼 수 있고, 고친 뒤 검사를 거쳐 합친다', async () => {
 	const { root, git, start } = await fixture();
 	const sample = join(HUB, 'examples/content/scenes/sample-card');
 	const [declaration, preview] = await Promise.all(['scene.ts', 'preview.json'].map((file) => readFile(join(sample, file), 'utf8')));
@@ -520,7 +651,11 @@ it('실제 허브의 세대로 장면 코드를 쓰는 구간을 가리고, 빌�
 
 	await put(work, { 'scenes/one/Scene.svelte': '<p>{닫지 않은' });
 	await cli(work, 'save');
-	await vi.waitFor(async () => expect(codes(await changes())).toEqual(['build']), { timeout: 60_000, interval: 500 });
+	const broken = await vi.waitFor(async () => {
+		const body = await changes();
+		expect(body.blocks.map(({ message }: { message: string }) => message)).toEqual([expect.stringContaining('실험의 마지막 빌드가 실패했습니다.')]);
+		return body;
+	}, { timeout: 60_000, interval: 500 });
 	const returned = await fetch(hub.url + '/api/w/' + name + '/changes/return', {
 		method: 'POST', headers: { origin: hub.url, 'content-type': 'application/json' },
 		body: JSON.stringify({ notes: [{ deck: 'book', segment: 'one', beat: null, text: '별표를 빼 주세요' }] })
@@ -534,11 +669,17 @@ it('실제 허브의 세대로 장면 코드를 쓰는 구간을 가리고, 빌�
 		method: 'POST', headers: { origin: hub.url, 'content-type': 'application/json', 'if-match': tag }, body: JSON.stringify({ action: 'land', name })
 	});
 	const before = (await git('rev-parse', 'HEAD')).trim();
+	const unbuilt = await land((await changes()).tag);
+	expect(unbuilt.status).toBe(409);
+	expect((await unbuilt.json()).message).toBe(broken.blocks[0].message);
+	await put(work, { 'scenes/one/Scene.svelte': scene('../shared/mark.ts'), [path]: '검사를 통과하지 못하는 덱\n' });
+	await cli(work, 'save');
+	await vi.waitFor(async () => expect(codes(await changes())).toEqual([]), { timeout: 60_000, interval: 500 });
 	const refused = await land((await changes()).tag);
 	expect(refused.status).toBe(422);
 	expect((await refused.json()).message.split('\n').length).toBeGreaterThan(1);
 	expect((await git('rev-parse', 'HEAD')).trim()).toBe(before);
-	await put(work, { 'scenes/one/Scene.svelte': scene('../shared/mark.ts') });
+	await writeFile(join(work, path), await readFile(join(root, path)));
 	await cli(work, 'save');
 	await cli(work, 'request', 'reply', 'book', requests[0], '--reply', '다시 그렸습니다');
 	await vi.waitFor(async () => expect(codes(await changes())).toEqual([]), { timeout: 60_000, interval: 500 });
@@ -548,4 +689,17 @@ it('실제 허브의 세대로 장면 코드를 쓰는 구간을 가리고, 빌�
 	expect(await landed.json()).toEqual({ state: 'landed', commit: seen.head });
 	expect((await git('rev-parse', 'HEAD')).trim()).toBe(seen.head);
 	expect(await changes()).toMatchObject({ owner: 'files', decks: [], outside: [], blocks: [] });
+
+	// 라이브의 셋째 장면이 실험이 고친 파일을 쓰기 시작했다. 라이브를 다시 짓기 전에는 셋째 구간을 모르므로 까닭을 바꿔 막는다.
+	await put(work, { 'scenes/shared/mark.ts': "export const mark = '◆ ';\n" });
+	await cli(work, 'save');
+	await put(root, { 'scenes/three/Scene.svelte': scene('../shared/mark.ts') });
+	await git('add', '-A');
+	await git('commit', '-qm', '셋째 장면');
+	const settled = await vi.waitFor(async () => {
+		const body = await changes();
+		expect(codes(body)).not.toContain('build');
+		return body;
+	}, { timeout: 60_000, interval: 50 });
+	expect(rows(settled)).toEqual([['one', 'changed', 'code', false], ['two', 'changed', 'code', false], ['three', 'changed', 'code', true]]);
 }, 240_000);

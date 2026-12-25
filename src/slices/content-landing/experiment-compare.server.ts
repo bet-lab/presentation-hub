@@ -1,4 +1,4 @@
-/** 조상·라이브·실험의 세 커밋을 견준다. 객체만 읽으므로 쓰기 차례 밖에서 돌아도 되고, 저장과 겹쳐도 같은 답이 나온다. */
+/** 라이브와, 실험을 합친 결과를 견준다. 객체만 읽으므로 쓰기 차례 밖에서 돌아도 되고, 저장과 겹쳐도 같은 답이 나온다. */
 import { readBlobs, sizedBlobs } from '../../platform/git-blobs.server.ts';
 import { gitBytes, gitText } from '../../platform/git.server.ts';
 import { deckChange, mismatched, type DeckChange } from './experiment-changes.wire.ts';
@@ -65,7 +65,7 @@ async function related(root: string, { live, head }: Commits) {
 /** 이력이 이어지지 않으면 빈 트리의 이름이다. */
 export const ancestorOf = async (root: string, commits: Commits) => (await related(root, commits)).base;
 
-/** 같은 원문은 한 번만 읽는다. 읽을 수 없는 덱 하나가 다른 덱을 막지 않는다. */
+/** 같은 원문은 한 번만 읽고 푼다. 읽을 수 없는 덱 하나가 다른 덱을 막지 않는다. */
 async function openDecks(root: string, files: readonly (File | null)[], ports: Pick<ReviewPorts, 'deck'>) {
 	const names = [...new Set(files.flatMap((file) => regular(file)?.oid ?? []))];
 	const texts = new Map<string, string | null>();
@@ -74,9 +74,14 @@ async function openDecks(root: string, files: readonly (File | null)[], ports: P
 		for (const [{ oid }, bytes] of batch) texts.set(oid, decode(bytes));
 	}
 	const text = (file: File | null) => regular(file) && file ? texts.get(file.oid) ?? null : null;
+	const decks = new Map<string, ReviewDeck | null>();
 	const deck = (file: File | null, id: string): ReviewDeck | null => {
 		const source = text(file);
-		return source === null ? null : ports.deck(source, id);
+		if (source === null || !file) return null;
+		const key = id + ' ' + file.oid;
+		const deck = decks.has(key) ? decks.get(key) ?? null : ports.deck(source, id);
+		decks.set(key, deck);
+		return deck;
 	};
 	return { text, deck };
 }
@@ -97,102 +102,107 @@ export type SceneUse = (paths: readonly string[]) => Promise<(string[] | null)[]
 /** 매체의 메타와 관계는 그 원본을 쓰는 덱과 이어진다. */
 const mediaHash = (path: string) => /^media\/(?:derived|(?:meta|objects)\/[0-9a-f]{2})\/([0-9a-f]{64})/.exec(path)?.[1];
 
+const themeOf = (path: string) => /^themes\/([^/]+)\//.exec(path)?.slice(1) ?? [];
+
 /** 구간의 그림을 정하는 파일이다. */
 const drawn = (path: string) => !!deckId(path) || /^(?:scenes|themes)\//.test(path);
 
-/** 합쳐 본 커밋에서 바뀐 파일이다. 한쪽만 나아갔으면 그쪽이 곧 결과라 null이고, 합칠 수 없으면 false다. */
+/** 반영과 같은 방법으로 합쳐 보고, 그 커밋에서 바뀐 파일을 읽는다. 합칠 수 없으면 충돌한 파일의 이름이다. */
 async function tryMerge(root: string, base: string, { live, head }: Commits) {
-	if (base === live || base === head) return null;
-	const { commit } = await mergeCommits({ root, ours: live, theirs: head });
-	return commit !== null && changesOf(root, base, commit);
+	const merged = await mergeCommits({ root, ours: live, theirs: head });
+	if (merged.commit !== null) return changesOf(root, base, merged.commit);
+	return merged.problem === 'merge' ? merged.paths : [];
 }
 
-/** side가 바꾼 파일 가운데 other와 결과가 다른 것이다. */
-const apartFrom = (side: Map<string, Change>, other: Map<string, Change>) => [...side].filter(([path, { after }]) => {
-	const against = other.get(path);
-	return !against || !sameFile(against.after, after);
-}).map(([path]) => path);
+/** 결과가 서로 다른 경로다. 한쪽에만 있는 경로는 다른 쪽에서 조상의 파일 그대로다. */
+const differing = (a: Map<string, Change>, b: Map<string, Change>) => [...new Set([...a.keys(), ...b.keys()])].filter((path) => {
+	const [one, other] = [a.get(path), b.get(path)];
+	return !one || !other || !sameFile(one.after, other.after);
+});
 
-/** trial이면 반영과 같은 방법으로 합쳐 보고 그 덱까지 읽는다. */
+/**
+ * trial이면 반영과 같은 방법으로 합쳐 본다. 한쪽만 나아갔으면 그쪽이 곧 합친 결과라 합쳐 보지 않아도 안다.
+ * 합친 결과를 모르면 조상에서 실험으로 바뀐 것을 싣는다. 그때는 다른 까닭이 이미 합치기를 막는다.
+ */
 export async function compareCommits(
 	root: string, commits: Commits, ports: ReviewPorts, { use, trial }: { use: SceneUse; trial: boolean }
 ): Promise<Comparison> {
 	const { base, joined } = await related(root, commits);
-	const [ours, theirs, merged] = await Promise.all([
-		changesOf(root, base, commits.head), changesOf(root, base, commits.live), trial ? tryMerge(root, base, commits) : null
+	const forked = base !== commits.live && base !== commits.head;
+	const [ours, theirs, tried] = await Promise.all([
+		changesOf(root, base, commits.head), changesOf(root, base, commits.live), trial && forked ? tryMerge(root, base, commits) : null
 	]);
-	const [apart, lone] = [apartFrom(ours, theirs), apartFrom(theirs, ours)];
-	const crossed = new Set(apart.filter((path) => theirs.has(path)));
-	/** 합쳐 본 커밋의 파일이다. 거기서 바뀌지 않았으면 조상의 것이다. */
-	const result = (path: string) => {
-		const change = merged ? merged.get(path) : undefined;
-		return change ? change.after : (ours.get(path) ?? theirs.get(path))?.before ?? null;
-	};
-	const broken = merged === false ? [...crossed] : [];
-	if (merged) {
-		// 이름을 바꾼 파일에는 Git이 다른 쪽의 변경을 이어 붙인다. 한쪽만 바꾼 파일도 그쪽과 같은지 본다.
-		for (const path of new Set([...ours.keys(), ...theirs.keys(), ...merged.keys()])) {
-			const side = ours.get(path) ?? theirs.get(path);
-			if (drawn(path) && !crossed.has(path) && !sameFile(result(path), side?.after ?? null)) broken.push(path);
-		}
-	}
+	const failed = Array.isArray(tried);
+	const merged = failed ? null : tried ?? (base === commits.live ? ours : base === commits.head ? theirs : null);
+	const split = differing(ours, theirs);
+	/** 합치면 라이브에서 달라지는 경로와 실험에서 달라지는 경로다. */
+	const [changed, lacking] = merged
+		? [differing(theirs, merged), differing(ours, merged)]
+		: [ours, theirs].map((side) => split.filter((path) => side.has(path)));
+	const both = new Set(lacking);
+	const mixed = new Set(merged ? changed.filter((path) => both.has(path)) : []);
+	// 이름을 바꾼 파일에는 Git이 다른 쪽의 변경을 이어 붙인다. 한쪽만 바꾼 파일인데 합치면 어느 쪽과도 다르다.
+	const broken = new Set(failed ? tried : [...mixed].filter((path) => drawn(path) && !(ours.has(path) && theirs.has(path))));
 
-	const paths = [...new Set([...apart, ...lone])];
-	const sources = paths.filter((path) => path.startsWith('scenes/'));
+	const sources = [...new Set([...changed, ...lacking])].filter((path) => path.startsWith('scenes/'));
 	const owners = await use(sources);
 	const scenes = new Map(sources.map((path, i) => [path, owners[i] ?? [path.split('/')[1]]]));
-	const themes = new Map(paths.flatMap((path) => {
-		const id = /^themes\/([^/]+)\//.exec(path)?.[1];
-		return id ? [[path, [id]]] : [];
-	}));
-	const reach = (owned: Map<string, string[]>) => {
-		const [own, other] = [apart, lone].map((paths) => new Set(paths.flatMap((path) => owned.get(path) ?? [])));
-		return new Map([...own].map((id) => [id, other.has(id)]));
-	};
-	const touched = { scenes: reach(scenes), themes: reach(themes) };
-	const all = touched.scenes.size || touched.themes.size ? await deckFiles(root, commits.head, ['decks']) : new Map<string, File>();
-	const ids = new Set([...all.keys(), ...apart.flatMap((path) => deckId(path) ?? [])]);
+	const reach = (find: (path: string) => readonly string[]) => ({ now: new Set(changed.flatMap(find)), next: new Set(lacking.flatMap(find)) });
+	const touched = { scenes: reach((path) => scenes.get(path) ?? []), themes: reach(themeOf) };
+	const all = touched.scenes.now.size || touched.themes.now.size ? await deckFiles(root, commits.head, ['decks']) : new Map<string, File>();
+	const ids = new Set([...all.keys(), ...[...changed, ...split.filter((path) => ours.has(path))].flatMap((path) => deckId(path) ?? [])]);
 	const sides = [...ids].sort().map((id) => {
-		const [own, other] = [ours.get(deckFile(id)), theirs.get(deckFile(id))];
-		const before = own ? own.before : other ? other.before : all.get(id) ?? null;
-		// 한쪽만 바꾼 덱은 위에서 파일로 견줬다.
-		const mixed = !!merged && crossed.has(deckFile(id));
-		return {
-			id, base: before, now: other ? other.after : before, next: own ? own.after : before,
-			mixed, merged: mixed ? result(deckFile(id)) : null
-		};
+		const [own, other, made] = [ours, theirs, merged].map((side) => side?.get(deckFile(id)));
+		const change = own ?? other ?? made;
+		const before = change ? change.before : all.get(id) ?? null;
+		const [next, now, result] = [own, other, made].map((change) => change ? change.after : before);
+		return { id, base: before, now, next, merged: result };
 	});
 
 	const opened = await openDecks(root, sides.flatMap(({ base, now, next, merged }) => [base, now, next, merged]), ports);
 	const decks: DeckChange[] = [];
 	const reached = { scenes: new Set<string>(), themes: new Set<string>() };
 	const texts: string[] = [];
-	for (const { id, mixed, ...files } of sides) {
-		const [base, now, next, both] = [files.base, files.now, files.next, files.merged].map((file) => opened.deck(file, id));
-		const readable = both !== null || files.merged === null;
-		if (!readable) broken.push(deckFile(id));
-		const found = deckChange(
-			{ id, files: { base: files.base !== null, next: files.next !== null }, base, now, next }, touched, ports.difference,
-			mixed && readable ? mismatched({ base, now, next }, both) : undefined
-		);
+	for (const { id, ...files } of sides) {
+		const path = deckFile(id);
+		const [base, now, next, made] = [files.base, files.now, files.next, files.merged].map((file) => opened.deck(file, id));
+		// 어느 쪽과도 다른 덱을 읽을 수 없으면 무엇이 나올지 모른다.
+		if (files.merged && !made && mixed.has(path)) broken.add(path);
+		const known = !!merged && !broken.has(path);
+		const deck = {
+			id, base, now, next, merged: known ? made : undefined,
+			files: { base: files.base !== null, now: files.now !== null, next: files.next !== null }
+		};
+		const unreadable = files.next !== null && !next;
+		if (unreadable) {
+			// 라이브가 달라지는데 실험의 화면을 보일 수 없다.
+			if (known && made && deckChange({ ...deck, next: made }, touched, ports.difference)) broken.add(path);
+			else if (!changed.includes(path)) continue;
+		}
+		const stray = known && !unreadable ? mismatched(deck, made) : new Set<string>();
+		const found = deckChange(deck, touched, ports.difference, stray);
 		if (!found) continue;
 		decks.push(found);
-		for (const { now, next } of found.segments) for (const side of [now, next]) if (side) reached.scenes.add(side.segment.scene);
-		if (next) reached.themes.add(next.theme);
-		texts.push(opened.text(files.next) ?? '');
+		for (const { id, now, next } of found.segments) {
+			const drawn = known && !stray.has(id) ? made?.segments.filter((segment) => segment.id === id) : [now, next].flatMap((side) => side?.segment ?? []);
+			for (const { scene } of drawn ?? []) reached.scenes.add(scene);
+		}
+		const style = known ? made : next;
+		if (style) reached.themes.add(style.theme);
+		texts.push(opened.text(known ? files.merged : files.next) ?? '');
 	}
 
 	const listed = new Set(decks.map(({ id }) => id));
 	const tied = (path: string) => {
-		const [id, hash, theme] = [deckId(path), mediaHash(path), themes.get(path)];
+		const [id, hash, [theme]] = [deckId(path), mediaHash(path), themeOf(path)];
 		if (id) return listed.has(id);
 		if (hash) return texts.some((text) => text.includes('media:' + hash));
-		if (theme) return theme.some((id) => reached.themes.has(id));
+		if (theme) return reached.themes.has(theme);
 		return !!scenes.get(path)?.some((scene) => reached.scenes.has(scene));
 	};
 	return {
-		base: joined ? base : '', decks, outside: apart.filter((path) => !tied(path)).sort(),
-		conflict: merged === false || broken.length ? broken.sort() : null
+		base: joined ? base : '', decks, outside: changed.filter((path) => !tied(path)).sort(),
+		conflict: failed || broken.size ? [...broken].sort() : null
 	};
 }
 

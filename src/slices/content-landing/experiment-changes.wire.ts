@@ -1,4 +1,4 @@
-/** 실험이 라이브에 더할 것을 덱과 구간으로 가른다. Git과 파일은 서버가 읽고, 여기서는 읽은 덱만 견준다. */
+/** 실험을 합치면 라이브에서 달라지는 것을 덱과 구간으로 가른다. Git과 파일은 서버가 읽고, 여기서는 읽은 덱만 견준다. */
 import * as v from 'valibot';
 
 type Json = string | number | boolean | null | readonly Json[] | { [key: string]: Json };
@@ -17,6 +17,8 @@ export type SegmentChange = {
 	causes: ChangeCause[];
 	/** 합치면 화면에 보인 것과 다른 결과가 나올 수 있다. 어느 쪽을 쓸지 정하기 전에는 합칠 수 없다. */
 	both: boolean;
+	/** 실험의 그림에 라이브에서 고친 내용이 없다. 합치면 그 내용이 남아 그림이 next와 달라진다. */
+	behind: boolean;
 	now: ChangeSide | null;
 	next: ChangeSide | null;
 };
@@ -62,22 +64,28 @@ export const blockMessages = {
 		files: '실험의 마지막 빌드가 실패했습니다. hub status로 오류를 확인하고 고친 뒤 hub save를 실행하세요.',
 		hub: '실험의 마지막 빌드가 실패했습니다. 실험 관리에서 「파일 편집자에게 인계」를 눌러 장면이나 테마를 고치게 하세요.'
 	},
+	unopened: '실험의 장면을 열지 못해 어느 구간이 바뀌는지 확인하지 못했습니다. 잠시 뒤 다시 확인하세요.',
 	both: {
 		files: '작업 사본에서 hub catchup으로 라이브를 받아 어느 쪽을 쓸지 정하세요.',
 		hub: '실험 관리에서 「라이브 따라잡기」를 눌러 어느 쪽을 쓸지 정하세요.'
 	}
 };
 
-/** 조상·라이브·실험의 같은 덱이다. 파일이 없거나 읽을 수 없으면 null이고, 있는지는 files로 따로 받는다. */
+/**
+ * 조상·라이브·실험과 합친 결과의 같은 덱이다. 파일이 없거나 읽을 수 없으면 null이고, 있는지는 files로 따로 받는다.
+ * 합친 결과를 모르면 merged가 undefined다.
+ */
 export type DeckSides = {
 	id: string;
-	files: { base: boolean; next: boolean };
+	files: { base: boolean; now: boolean; next: boolean };
 	base: Deck | null;
 	now: Deck | null;
 	next: Deck | null;
+	merged?: Deck | null | undefined;
 };
-/** 실험이 파일을 바꾼 장면과 테마다. 라이브도 그 장면이나 테마를 다르게 고쳤으면 값이 참이다. */
-export type Touched = { scenes: ReadonlyMap<string, boolean>; themes: ReadonlyMap<string, boolean> };
+/** now는 합치면 라이브와 파일이 달라지는 장면이나 테마이고, next는 실험과 달라지는 것이다. 둘 다에 있으면 두 수정이 섞인다. */
+type Reach = { now: ReadonlySet<string>; next: ReadonlySet<string> };
+export type Touched = { scenes: Reach; themes: Reach };
 type Difference = (before: Deck | null, after: Deck) => { moved: string[]; settings: string[] };
 
 /** 열쇠를 적은 차례만 다른 값은 같은 글이 된다. */
@@ -104,90 +112,113 @@ function causesOf(a: Segment, b: Segment) {
 	return FIELDS.filter(([, keys]) => keys.some((key) => !same(field(a, key, placed), field(b, key, placed)))).map(([cause]) => cause);
 }
 
-function sidesOf(deck: Deck | null) {
-	const sides = new Map<string, ChangeSide>();
+function sidesOf(deck: Deck | null): ChangeSide[] {
 	let first = 0;
-	for (const segment of deck?.segments ?? []) {
+	return (deck?.segments ?? []).map((segment, at) => {
 		const count = 1 + segment.beats.length;
-		sides.set(segment.id, { number: sides.size + 1, first, count, segment });
 		first += count;
-	}
-	return sides;
+		return { number: at + 1, first: first - count, count, segment };
+	});
 }
 
+const read = (deck: Deck | null | undefined, key: string): unknown => deck ? Reflect.get(deck, key) : undefined;
+/** 실험이 조상에서 바꿨으면 실험의 것이, 아니면 라이브의 것이 남아야 한다. */
+const expected = <T>(from: T, now: T, next: T) => same(from, next) ? now : next;
+/** 구간의 그림에 닿는 덱 설정이다. */
+const DRAWN = ['canvas', 'theme', 'type', 'pageFrame'];
+
 /**
- * 줄 단위로 합친 덱이 화면에 보인 것과 다르게 나온 구간이다. 실험이 바꾼 구간은 실험의 것이, 나머지는 라이브의 것이 한 번만 있어야 한다.
+ * 줄 단위로 합친 덱이 기대와 다르게 나온 구간이다. 실험이 바꾼 구간은 실험의 것이, 나머지는 라이브의 것이 한 번만 있어야 한다.
  * 한쪽이 옮긴 구간을 다른 쪽이 지우거나 옮기면 줄이 겹치지 않아 구간이 되살아나거나 두 번 들어갈 수 있다.
+ * 실험에 같은 id가 여럿이면 조상과 다른 것이 실험이 바꾼 것이다.
+ * 실험이 고친 것이 라이브에 이미 들어 있어 라이브의 구간이 그대로 남으면 어긋난 것이 아니다.
  */
 export function mismatched({ base, now, next }: Pick<DeckSides, 'base' | 'now' | 'next'>, merged: Deck | null): Set<string> {
 	const all = [base, now, next, merged].flatMap((deck) => deck?.segments.map(({ id }) => id) ?? []);
 	const pick = (deck: Deck | null, id: string) => deck?.segments.filter((segment) => segment.id === id) ?? [];
 	return new Set(all.filter((id) => {
-		const [from, live, trial] = [base, now, next].map((deck) => pick(deck, id)[0]);
-		const expected = same(from, trial) ? live : trial;
-		return !same(pick(merged, id), expected ? [expected] : []);
+		const [[from], [live], trials, [found, ...more]] = [base, now, next, merged].map((deck) => pick(deck, id));
+		const wanted = (trials.length ? trials : [undefined]).filter((trial) => !same(from, trial));
+		if (!wanted.length || (trials.length && live)) wanted.push(live);
+		return more.length > 0 || !wanted.some((segment) => same(segment, found));
 	}));
 }
 
 /**
- * 조상에서 실험으로 바뀐 것만 고른다. 라이브에서만 바뀐 구간과 라이브에 이미 같은 결과가 있는 구간은 합쳐도 달라지지 않으므로 뺀다.
- * stray는 합친 덱에서 어긋난 구간(mismatched)이고 늘 싣는다. 달라진 것이 없는 덱은 null이다.
+ * 합친 결과를 알면 라이브와 합친 결과를 견줘, 승인하면 달라지는 것만 고른다. 모르면 조상에서 실험으로 바뀐 것을 고른다.
+ * stray는 합친 덱에서 어긋난 구간(mismatched)이다. 늘 싣고, 합친 결과를 알아도 조상과 견준 꼴로 적는다.
+ * 달라지는 것이 없는 덱은 null이다.
  */
 export function deckChange(
-	{ id, files, ...decks }: DeckSides, touched: Touched, difference: Difference, stray: ReadonlySet<string> = new Set()
+	{ id, files, base, now, next, merged }: DeckSides, touched: Touched, difference: Difference, stray: ReadonlySet<string> = new Set()
 ): DeckChange | null {
-	const { base, now, next } = decks;
-	const kind = !files.next ? 'removed' : files.base || (now && same(now, next)) ? 'changed' : 'added';
+	const known = merged !== undefined;
+	const after = known ? merged : next;
+	const kind = !files.next ? 'removed' : (merged ? files.now : files.base || (now && same(now, next))) ? 'changed' : 'added';
 	const deck = {
-		id, kind, title: (next ?? now ?? base)?.title ?? id,
+		id, kind, title: (after ?? next ?? now ?? base)?.title ?? id,
 		canvas: { now: now && now.canvas, next: next && next.canvas }
 	} as const;
 	if (files.next && !next) return { ...deck, settings: [], theme: false, both: false, segments: [] };
 
-	const [old, live, trial] = [sidesOf(base), sidesOf(now), sidesOf(next)];
-	const own = base && next ? difference(base, next) : { moved: [], settings: [] };
-	const apart = now && next ? difference(now, next) : null;
-	const theme = next !== null && touched.themes.has(next.theme);
-	const themed = next !== null && !!touched.themes.get(next.theme);
+	const before = known ? now : base;
+	const own = before && after ? difference(before, after) : { moved: [], settings: [] };
+	const apart = known ? own : now && next ? difference(now, next) : null;
+	const settings = own.settings.filter((key) => !apart || apart.settings.includes(key));
+	const strayed = stray.size && base && next ? difference(base, next).moved : [];
+	const [recolored, lacking] = [touched.themes.now, touched.themes.next].map((themes) => !!next && !!after && themes.has(after.theme));
+	const settled = (key: string) => known || !now ? read(after, key) : expected(read(base, key), read(now, key), read(next, key));
+	const redrawn = lacking || DRAWN.some((key) => !same(read(next, key), settled(key)));
 
-	const segments = [...new Set([...trial.keys(), ...old.keys(), ...stray])].flatMap((key): SegmentChange[] => {
-		const from = old.get(key)?.segment;
-		const now = live.get(key) ?? null;
-		const next = trial.get(key) ?? null;
+	const [old, live, trial, result] = [base, now, next, merged ?? null].map(sidesOf);
+	const segments = [...new Set([...trial, ...old, ...live].map(({ segment }) => segment.id).concat(...stray))].flatMap((key): SegmentChange[] => {
+		const pick = (sides: readonly ChangeSide[]) => sides.filter(({ segment }) => segment.id === key);
 		const crossed = stray.has(key);
-		if (!next) {
-			// 실험에서만 지운 구간이다. 라이브에서도 지웠으면 바뀌는 것이 없다.
-			const removed = from && now;
+		const sure = known && !crossed;
+		const [origin, made] = [old, result].map((sides) => pick(sides)[0]?.segment);
+		const now = pick(live)[0] ?? null;
+		const trials = pick(trial);
+		const next = (sure && trials.find(({ segment }) => same(segment, made))) ||
+			(trials.find(({ segment }) => !same(segment, origin)) ?? trials[0] ?? null);
+		const from = sure ? now?.segment : origin;
+		const to = sure ? made : next?.segment;
+		if (!next || !to) {
+			// 라이브에만 있는 구간은 합쳐도 남는다.
+			const removed = !to && from && now;
 			if (!removed && !crossed) return [];
-			return [{ id: key, kind: removed ? 'removed' : 'changed', moved: false, causes: [], both: crossed || !same(from, now?.segment), now, next }];
+			const both = crossed || !same(from, now?.segment);
+			return [{ id: key, kind: removed ? 'removed' : 'changed', moved: false, causes: [], both, behind: false, now, next }];
 		}
-		const settled = now && same(now.segment, next.segment);
-		const edited = !settled && !same(from, next.segment);
+		const edited = !(now && same(now.segment, to)) && !same(from, to);
 		// 실험이 손대지 않은 구간을 라이브에서 지웠으면 합친 뒤에도 없다.
 		if (!edited && !now && !crossed) return [];
-		const texts = edited && from ? causesOf(from, next.segment) : [];
-		const left = now ? texts.filter((cause) => causesOf(now.segment, next.segment).includes(cause)) : texts;
+		const texts = edited && from ? causesOf(from, to) : [];
+		const left = now ? texts.filter((cause) => causesOf(now.segment, to).includes(cause)) : texts;
+		const [recoded, stale] = [touched.scenes.now, touched.scenes.next].map((scenes) => scenes.has(to.scene));
 		const added = edited && !from;
 		const causes: ChangeCause[] = added ? [] : [
-			...(left.length ? left : texts),
-			...(touched.scenes.has(next.segment.scene) ? ['code' as const] : []), ...(theme ? ['theme' as const] : [])
+			...(left.length ? left : texts), ...(recoded ? ['code' as const] : []), ...(recolored ? ['theme' as const] : [])
 		];
+		const moved = crossed ? strayed.includes(key) : own.moved.includes(key) && apart?.moved.length !== 0;
+		if (!edited && !causes.length && !moved && !crossed) return [];
 		// 두 수정이 섞인 장면이나 테마는 어느 쪽 화면에도 없던 그림이다.
-		const mixed = themed || !!touched.scenes.get(next.segment.scene);
-		const moved = own.moved.includes(key) && (crossed || apart?.moved.length !== 0);
-		if (!added && !causes.length && !moved && !crossed) return [];
+		const both = crossed || (recoded && stale) || (recolored && lacking) || (edited && !same(from, now?.segment));
+		const kept = sure || edited || !now ? to : now.segment;
 		return [{
-			id: key, kind: added ? 'added' : causes.length || !moved ? 'changed' : 'moved', moved, causes,
-			both: crossed || mixed || (edited && !same(from, now?.segment)), now, next
+			id: key, kind: added ? 'added' : causes.length || !moved ? 'changed' : 'moved', moved, causes, both,
+			behind: !both && (redrawn || stale || !same(next.segment, kept)), now, next
 		}];
 	});
 	// 지운 구간은 라이브에서 있던 자리 바로 앞에 둔다.
 	const place = ({ now, next }: SegmentChange) => next?.number ?? (now ? now.number - 0.5 : 0);
-	const settings = own.settings.filter((key) => !apart || apart.settings.includes(key));
-	if (kind === 'changed' && !segments.length && !settings.length && !theme) return null;
 	// 덱 전체 글자처럼 여러 줄인 설정은 고친 줄이 떨어져 있으면 충돌 없이 섞인다.
-	const both = !!base && !!now && settings.some((key) => !same(Reflect.get(base, key), Reflect.get(now, key)));
-	return { ...deck, settings, theme, both, segments: segments.sort((a, b) => place(a) - place(b)) };
+	const both = !!now && !!next && (merged
+		? Object.keys({ ...base, ...now, ...next, ...merged }).some((key) => key !== 'segments' && !same(read(merged, key), read(now, key)) &&
+			!same(read(merged, key), expected(read(base, key), read(now, key), read(next, key))))
+		: !!base && settings.some((key) => !same(read(base, key), read(now, key))));
+	const whole = kind === 'added' || (kind === 'removed' && !merged);
+	if (!whole && !segments.length && !settings.length && !recolored && !both) return null;
+	return { ...deck, settings, theme: recolored, both, segments: segments.sort((a, b) => place(a) - place(b)) };
 }
 
 const note = v.strictObject({
