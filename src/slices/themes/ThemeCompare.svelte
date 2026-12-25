@@ -377,8 +377,8 @@
 						{#if !pair && total}
 							<div class="grid gap-2" style:grid-template-columns={'repeat(' + count + ', minmax(0, 1fr))'}>
 								{#each visible as index (index)}
-									<Button variant={index === stop ? 'secondary' : 'ghost'} class="min-w-0 px-1 aria-pressed:text-selected"
-										aria-pressed={index === stop} onclick={() => jump(index)}>{caption(index)}</Button>
+									<ToggleButton variant="ghost" class="min-w-0 px-1 aria-pressed:text-selected" pressed={index === stop}
+										onclick={() => jump(index)}>{caption(index)}</ToggleButton>
 								{/each}
 							</div>
 						{/if}

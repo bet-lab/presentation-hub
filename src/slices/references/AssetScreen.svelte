@@ -3,6 +3,7 @@
 	import { SvelteURLSearchParams } from 'svelte/reactivity';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import { Input } from '$hub-ui/ui/input/index.ts';
+	import ToggleButton from '$hub-ui/parts/ToggleButton.svelte';
 	import { assetCatalog, kinds, type AssetCatalog } from './asset-screen.client.ts';
 	import { panelEscape } from './keyboard.client.ts';
 	import { isGreeting, watchHold, watchMissed } from './library-events.client.ts';
@@ -134,10 +135,10 @@
 			{:else}
 				<div class="flex flex-wrap items-center justify-between gap-2 border-y border-border py-2">
 					<div role="group" aria-label="애셋 종류" class="flex flex-wrap gap-1">
-						<Button variant={filter ? 'ghost' : 'secondary'} aria-pressed={!filter} onclick={() => filter = ''}>전체</Button>
+						<ToggleButton variant="ghost" pressed={!filter} onclick={() => filter = ''}>전체</ToggleButton>
 						{#each Object.entries(kinds) as [kind, name] (kind)}
 							{#if available.has(kind)}
-								<Button variant={filter === kind ? 'secondary' : 'ghost'} aria-pressed={filter === kind} onclick={() => filter = kind}>{name}</Button>
+								<ToggleButton variant="ghost" pressed={filter === kind} onclick={() => filter = kind}>{name}</ToggleButton>
 							{/if}
 						{/each}
 					</div>

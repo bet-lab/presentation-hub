@@ -5,6 +5,7 @@
 	import { choices, original } from './asset-screen.client.ts';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import NativeSelect from '$hub-ui/parts/NativeSelect.svelte';
+	import ToggleButton from '$hub-ui/parts/ToggleButton.svelte';
 	import LibraryPicture from './LibraryPicture.svelte';
 	import Recording from './Recording.svelte';
 	import DeckReadings from './DeckReadings.svelte';
@@ -52,13 +53,13 @@
 			alt={sheet ? `${item.title} ${page}쪽${overlayUrl ? ' 확인 그림' : ''}` : item.title} contain />
 	{/if}
 	{#if video && images.length}
-		<Button variant="outline" aria-pressed={still} onclick={() => still = !still}>{still ? '영상 보기' : '캡처 보기'}</Button>
+		<ToggleButton pressed={still} onclick={() => still = !still}>캡처 보기</ToggleButton>
 	{/if}
 	{#if (!video || still) && images.length > 1}
 		<div class="flex flex-wrap gap-1" role="group" aria-label="캡처 선택">
 			{#each images as ref, index (index + ref)}
-				<Button size="sm" variant={captureIndex === index ? 'secondary' : 'ghost'}
-					aria-pressed={captureIndex === index} onclick={() => captureIndex = index}>캡처 {index + 1}</Button>
+				<ToggleButton size="sm" variant="ghost" pressed={captureIndex === index}
+					onclick={() => captureIndex = index}>캡처 {index + 1}</ToggleButton>
 			{/each}
 		</div>
 	{/if}

@@ -2,6 +2,7 @@
 	import { onMount, tick, untrack } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { Button } from '$hub-ui/ui/button/index.ts';
+	import ToggleButton from '$hub-ui/parts/ToggleButton.svelte';
 	import * as Dialog from '$hub-ui/ui/dialog/index.ts';
 	import { Input } from '$hub-ui/ui/input/index.ts';
 	import { Label } from '$hub-ui/ui/label/index.ts';
@@ -221,9 +222,7 @@
 					<p>라이브 미반영 커밋 {preview.unlanded}개와 저장하지 않은 파일 변경 {preview.changed}개를 보관하고 작업 공간을 닫습니다.</p>
 					{#if preview.remote}
 						<p>공유 커밋 <code>{preview.remote.slice(0, 9)}</code>은 기본적으로 유지합니다.</p>
-						<Button variant="outline" class="h-10" aria-pressed={removeShared} disabled={locked} onclick={() => (removeShared = !removeShared)}>
-							{removeShared ? '공유 브랜치 삭제 취소' : '공유 브랜치도 삭제'}
-						</Button>
+						<ToggleButton class="h-10" pressed={removeShared} disabled={locked} onclick={() => (removeShared = !removeShared)}>공유 브랜치도 삭제</ToggleButton>
 						{#if removeShared}<p>다른 기기가 쓰는 공유 브랜치도 삭제합니다. 실험을 복원해도 공유는 복구되지 않습니다.</p>{/if}
 					{/if}
 				</div>

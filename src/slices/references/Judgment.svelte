@@ -51,8 +51,8 @@
 	class="min-w-0 space-y-3 border border-border bg-muted p-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
 	<div class="flex flex-wrap items-center justify-between gap-2">
 		<h3 id="library-mark-heading" class="text-sm font-semibold">판정</h3>
-		<Button variant={mark.favorite ? 'secondary' : 'ghost'} aria-pressed={mark.favorite}
-			disabled={!editor.editable} onclick={() => update({ favorite: !mark.favorite })}>즐겨찾기</Button>
+		<ToggleButton pressed={mark.favorite} disabled={!editor.editable}
+			onclick={() => update({ favorite: !mark.favorite })}>즐겨찾기</ToggleButton>
 	</div>
 	<div class="flex flex-wrap gap-1" role="group" aria-label="좋아요 또는 싫어요">
 		{#each [true, false] as like (like)}
@@ -65,9 +65,9 @@
 		<div class="flex flex-wrap gap-1" role="group" aria-label="까닭">
 			{#each options as reason (reason)}
 				{@const selected = mark.reasons.includes(reason)}
-				<Button size="sm" disabled={!editor.editable || reversing} variant={selected ? 'secondary' : 'outline'}
-					aria-pressed={selected} onclick={() => update({ reasons: selected
-						? mark.reasons.filter((word) => word !== reason) : [...mark.reasons, reason] })}>{reason}</Button>
+				<ToggleButton size="sm" pressed={selected} disabled={!editor.editable || reversing}
+					onclick={() => update({ reasons: selected
+						? mark.reasons.filter((word) => word !== reason) : [...mark.reasons, reason] })}>{reason}</ToggleButton>
 			{/each}
 		</div>
 	{/if}

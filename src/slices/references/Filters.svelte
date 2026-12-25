@@ -1,8 +1,8 @@
 <!-- 모든 거르개는 주소에서 복원하고 한글 조합 중에는 이동을 미룬다. -->
 <script lang="ts">
 	import { Input } from '$hub-ui/ui/input/index.ts';
-	import { Button } from '$hub-ui/ui/button/index.ts';
 	import NativeSelect from '$hub-ui/parts/NativeSelect.svelte';
+	import ToggleButton from '$hub-ui/parts/ToggleButton.svelte';
 	import { kinds, type Filters } from './filters.client.ts';
 
 	let { tags, filters, change }: {
@@ -16,16 +16,13 @@
 			oninput={(event) => { if (!(event instanceof InputEvent && event.isComposing)) change('q', event.currentTarget.value); }}
 			oncompositionend={(event) => change('q', event.currentTarget.value)} />
 	</div>
-	<Button variant={filters.favorites ? 'secondary' : 'outline'} aria-pressed={filters.favorites}
-		onclick={() => change('favorites', filters.favorites ? null : '1')}>즐겨찾기</Button>
-	<Button variant="outline" aria-pressed={filters.dense}
-		onclick={() => change('dense', filters.dense ? null : '1')}>작은 타일</Button>
+	<ToggleButton pressed={filters.favorites} onclick={() => change('favorites', filters.favorites ? null : '1')}>즐겨찾기</ToggleButton>
+	<ToggleButton pressed={filters.dense} onclick={() => change('dense', filters.dense ? null : '1')}>작은 타일</ToggleButton>
 </div>
 <div class="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-2">
 	<div class="flex flex-wrap gap-1" role="group" aria-label="종류">
 		{#each Object.entries(kinds) as [key, name] (key)}
-			<Button variant={filters.tab === key ? 'secondary' : 'ghost'} aria-pressed={filters.tab === key}
-				onclick={() => change('tab', key)}>{name}</Button>
+			<ToggleButton variant="ghost" pressed={filters.tab === key} onclick={() => change('tab', key)}>{name}</ToggleButton>
 		{/each}
 	</div>
 	<label class="flex min-w-0 items-center gap-2 text-muted-foreground">

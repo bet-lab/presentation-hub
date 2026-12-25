@@ -3,6 +3,7 @@
 	import { tick, type Snippet } from 'svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import { Textarea } from '$hub-ui/ui/textarea/index.ts';
+	import ToggleButton from '$hub-ui/parts/ToggleButton.svelte';
 	import type { TasteStatementJson } from './statement.wire.ts';
 
 	type Patch = { text: string } | { state: 'confirmed' | 'rejected' };
@@ -45,11 +46,11 @@
 		<p class="font-medium">{item.text}</p>
 		{#if item.from}<p class="text-muted-foreground">근거 · {item.from}</p>{/if}
 		<div class="flex flex-wrap gap-1">
-			<Button variant="outline" disabled={!editable || locked || decision === 'confirmed'} aria-pressed={decision === 'confirmed'}
-				onclick={() => decide('confirmed')}>확인</Button>
-			<Button variant="outline" disabled={!editable || locked || decision === 'rejected'} aria-pressed={decision === 'rejected'}
-				onclick={() => decide('rejected')}>거절</Button>
-			<Button bind:ref={editButton} variant="ghost" disabled={!editable || locked} onclick={() => edit(true)}>고쳐 쓰기</Button>
+			<ToggleButton disabled={!editable || locked || decision === 'confirmed'} pressed={decision === 'confirmed'}
+				onclick={() => decide('confirmed')}>확인</ToggleButton>
+			<ToggleButton disabled={!editable || locked || decision === 'rejected'} pressed={decision === 'rejected'}
+				onclick={() => decide('rejected')}>거절</ToggleButton>
+			<Button bind:ref={editButton} variant="ghost" class="[@media(hover:none)]:min-h-11" disabled={!editable || locked} onclick={() => edit(true)}>고쳐 쓰기</Button>
 		</div>
 	{/if}
 	{@render children()}

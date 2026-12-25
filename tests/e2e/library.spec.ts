@@ -183,7 +183,8 @@ test('영상은 상세 한 곳에서만 무음으로 돌고 동작 줄이기에�
 	await button(detail(page), '캡처 보기').press('Enter');
 	await expect(video).toHaveCount(0);
 	await loaded(detail(page).getByRole('img'));
-	await button(detail(page), '영상 보기').press('Enter');
+	await expect(button(detail(page), '캡처 보기')).toHaveAttribute('aria-pressed', 'true');
+	await button(detail(page), '캡처 보기').press('Enter');
 	await expect(video).toHaveJSProperty('paused', true);
 	await button(detail(page), '재생').press('Enter');
 	await playing(video);

@@ -4,6 +4,7 @@
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import { Input } from '$hub-ui/ui/input/index.ts';
 	import NativeSelect from '$hub-ui/parts/NativeSelect.svelte';
+	import ToggleButton from '$hub-ui/parts/ToggleButton.svelte';
 	import { mediaUrl } from './pictures.client.ts';
 	import { readAssetSelection } from './asset.wire.ts';
 	import { choices, cropRect, names, saveAsset, type Snapshot } from './asset-screen.client.ts';
@@ -132,8 +133,8 @@
 	<fieldset class="min-w-0 space-y-4" disabled={!writable || saving}>
 		<div class="flex flex-wrap gap-1" role="group" aria-label="뽑을 종류">
 			{#each options.available as option (option)}
-				<Button aria-pressed={kind === option} variant={option === kind ? 'secondary' : 'ghost'}
-					onclick={() => { kind = option; issue = ''; mediaError = false; cancelDrag(); }}>{names[option]}</Button>
+				<ToggleButton variant="ghost" pressed={kind === option}
+					onclick={() => { kind = option; issue = ''; mediaError = false; cancelDrag(); }}>{names[option]}</ToggleButton>
 			{/each}
 		</div>
 		<div class="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_20rem]">

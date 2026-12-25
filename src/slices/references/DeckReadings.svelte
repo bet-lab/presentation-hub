@@ -1,6 +1,6 @@
 <!-- 확인 그림은 원래 쪽 그림과 같은 자리에서 번갈아 본다. -->
 <script lang="ts">
-	import { Button } from '$hub-ui/ui/button/index.ts';
+	import ToggleButton from '$hub-ui/parts/ToggleButton.svelte';
 	import { readings } from './readings.client.ts';
 	import type { LibraryItemJson } from './item.wire.ts';
 
@@ -14,11 +14,11 @@
 
 <div class="flex flex-wrap items-center gap-1" role="group" aria-label="쪽 선택">
 	{#each deck.pages as entry, index (index + entry.image)}
-		<Button size="sm" variant={page === index + 1 ? 'secondary' : 'ghost'}
-			aria-pressed={page === index + 1} onclick={() => choose('page-' + (index + 1))}>{index + 1}쪽</Button>
+		<ToggleButton size="sm" variant="ghost" pressed={page === index + 1}
+			onclick={() => choose('page-' + (index + 1))}>{index + 1}쪽</ToggleButton>
 	{/each}
 	{#if sheet.overlay}
-		<Button variant="outline" size="sm" aria-pressed={overlay} onclick={toggle}>확인 그림</Button>
+		<ToggleButton size="sm" pressed={overlay} onclick={toggle}>확인 그림</ToggleButton>
 	{/if}
 </div>
 <div class="space-y-1">

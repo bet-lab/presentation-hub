@@ -6,6 +6,7 @@
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import { Input } from '$hub-ui/ui/input/index.ts';
 	import { Skeleton } from '$hub-ui/ui/skeleton/index.ts';
+	import ToggleButton from '$hub-ui/parts/ToggleButton.svelte';
 	import { createRequestClient, type KeepDrafts, type RequestRow, type RequestState } from './request.client.ts';
 	import { filters, listSearch, replyChanged, requestDay, requestView, statusNames, targetName, type ReplyDraft } from './list.client.ts';
 	import RequestListDetail from './RequestListDetail.svelte';
@@ -120,8 +121,8 @@
 				oncompositionend={(event) => { composing = false; edit(event); }} class="w-full sm:w-52" />
 			<div class="flex flex-wrap gap-1" role="group" aria-label="요청 상태" data-request-filters>
 				{#each Object.entries(filters) as [status, label] (status)}
-					<Button variant={view.filter === status ? 'secondary' : 'ghost'} aria-pressed={view.filter === status}
-						onclick={() => move(listSearch(query, undefined, { status }))}>{label}</Button>
+					<ToggleButton variant="ghost" pressed={view.filter === status}
+						onclick={() => move(listSearch(query, undefined, { status }))}>{label}</ToggleButton>
 				{/each}
 			</div>
 			{#if listing && !listing.loading && !listing.error}
