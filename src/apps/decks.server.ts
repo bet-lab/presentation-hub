@@ -1,11 +1,23 @@
 // 덱 목록은 장면 메타를 한 번만 읽는다. 읽기·편집·저장 모두 같은 판독기를 쓴다.
 import * as catalog from '../slices/deck-catalog/index.server.ts';
-import { deckIdIssue, readerFor } from '../slices/deck-editing/index.server.ts';
+import { deckIdIssue, openedToCheck, openedWithoutTakes, readerFor } from '../slices/deck-editing/index.server.ts';
 
 type Folder = { contentRoot: string; scenes: catalog.SceneMetaListJson };
-const reader = (scenes: catalog.SceneMetaListJson) => ({ deckIdIssue, openDeckText: readerFor(scenes) });
+const readerWithTakes = (scenes: catalog.SceneMetaListJson) => ({ deckIdIssue, openDeckText: readerFor(scenes) });
+/** 덱을 여는 기본. 쓰지 않는 버전의 글·노트·매체와 그 버전의 경고를 뗀다 */
+const reader = (scenes: catalog.SceneMetaListJson) => {
+	const open = readerFor(scenes);
+	return { deckIdIssue, openDeckText: (file: { id: string; text: string }) => openedWithoutTakes(open(file)) };
+};
 
+/** 쓰지 않는 버전까지 든 덱. 덱 파일을 고치는 쪽만 쓴다. 편집 화면과 hub deck 명령은 원문을 받아 스스로 읽는다 */
+export const openDeckWithTakes = async (o: Folder & { id: string }) => catalog.openDeck(readerWithTakes(o.scenes), o.contentRoot, o.id);
+/** 그리거나 밖으로 내보내는 덱 */
 export const openDeck = async (o: Folder & { id: string }) => catalog.openDeck(reader(o.scenes), o.contentRoot, o.id);
+/** 검사하고 그려 볼 덱. 쓰지 않는 버전에서 찾은 잘못도 알리지만 그 버전의 내용은 없다 */
+export const openDeckToCheck = async (o: Folder & { id: string }) => openedToCheck(await openDeckWithTakes(o));
 export const listDecks = async (o: Folder) => catalog.listDecks(reader(o.scenes), o);
+/** 저장할 후보의 덱. 쓰지 않는 버전의 잘못도 어디가 왜 틀렸는지 그대로 알린다 */
+export const listDecksToCheck = async (o: Folder) => catalog.listDecks(readerWithTakes(o.scenes), o);
 export const deckSourcePaths = (contentRoot: string) => catalog.deckSourcePaths(contentRoot, deckIdIssue);
 export const listDeckMedia = (o: { contentRoot: string }) => catalog.listDeckMedia(o, deckIdIssue);

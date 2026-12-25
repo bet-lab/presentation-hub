@@ -16,7 +16,7 @@ import { deckCheckMain, pdfMain } from '../../slices/stage-build/index.server.ts
 import { expandDeck } from '../../slices/timeline/index.ts';
 import { requestApi } from '../requests.server.ts';
 import { checkMedia } from './check-media.ts';
-import { drawDeckStops, openPrintDeck, printDeck } from './print-deck.ts';
+import { drawDeckStops, openCheckedDeck, openPrintDeck, printDeck } from './print-deck.ts';
 
 const hubRoot = hubRootFrom(fileURLToPath(import.meta.url));
 
@@ -39,7 +39,7 @@ process.exitCode = await hubMain(process.argv.slice(2), process.env, process.cwd
 	deckCheck: (args) => deckCheckMain(args, process.env, process.cwd(), new URL('./pdf.js', import.meta.url).href, {
 		listScenes: scanScenes,
 		themeContract: { names: THEME_CONTRACT, fontFamilies: THEME_FONT_FAMILY_NAMES },
-		openDeck: openPrintDeck,
+		openDeck: openCheckedDeck,
 		checkMedia,
 		expandDeck,
 		segmentTitle,

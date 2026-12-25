@@ -139,28 +139,38 @@ async function mediaErrors(roots: Roots, id: string, segments: ReturnType<typeof
 	const { missing, derived } = await ports.checkMedia(roots);
 	const errors: DeckFindingJson[] = [];
 	const undrawable = new Set<number>();
-	const add = (one: { segment: string | null; sha256: string }, rule: string, message: string): number => {
+	/** drawn이 false면 그 매체 없이는 그 구간을 그릴 수 없다 */
+	const add = (one: { segment: string | null; sha256: string }, rule: string, message: string, drawn = true): void => {
+		const name = ` (media:${one.sha256})`;
 		const index = segments.findIndex((segment) =>
 			(one.segment === null || segment.id === one.segment) && mediaPath(segment, one.sha256) !== null);
+		if (index >= 0) {
+			errors.push({
+				level: 'error', rule, message: message + (drawn ? '' : ' 이 구간은 그려 보지 않았습니다.') + name,
+				segment: index, stop: null, path: mediaPath(segments[index], one.sha256)
+			});
+			if (!drawn) undrawable.add(index);
+			return;
+		}
+		// 그리는 덱에는 쓰는 버전만 있다. 구간의 내용에 없으면 쓰지 않는 버전이 가리키는 매체다
+		const kept = segments.findIndex(({ id }) => id === one.segment);
 		errors.push({
-			level: 'error', rule, message, segment: index < 0 ? null : index, stop: null, path: mediaPath(segments[index], one.sha256)
+			level: 'error', rule, message: (kept < 0 ? '' : '쓰지 않는 버전이 가리킵니다. ') + message + name,
+			segment: kept < 0 ? null : kept, stop: null, path: kept < 0 ? null : '/takes'
 		});
-		return index;
 	};
 	const again = '원본 파일을 hub media add로 다시 넣으세요.';
 	for (const one of missing.filter(({ deck }) => deck === id)) {
-		const name = `media:${one.sha256}`;
 		if (one.bytes) {
-			add(one, 'media-meta-missing', `매체의 정보 파일이 media/meta에 없습니다. ${again} (${name})`);
+			add(one, 'media-meta-missing', `매체의 정보 파일이 media/meta에 없습니다. ${again}`);
 			continue;
 		}
 		const both = one.meta ? '이 기기에 매체 파일이 없습니다.' : '이 기기에 매체 파일이 없고 media/meta에 정보 파일도 없습니다.';
-		undrawable.add(add(one, 'media-missing', `${both} ${again} 이 구간은 그려 보지 않았습니다. (${name})`));
+		add(one, 'media-missing', `${both} ${again}`, false);
 	}
 	for (const one of derived.filter(({ deck }) => deck === id)) {
 		const what = one.bytes ? '정보 파일이 media/meta에 없습니다.' : '파일이 이 기기에 없습니다.';
-		add(one, one.bytes ? 'media-derived-meta-missing' : 'media-derived-missing',
-			`발표 때 쓸 파생본(${one.role})의 ${what} ${again} (media:${one.sha256})`);
+		add(one, one.bytes ? 'media-derived-meta-missing' : 'media-derived-missing', `발표 때 쓸 파생본(${one.role})의 ${what} ${again}`);
 	}
 	return { errors, undrawable };
 }
@@ -190,8 +200,10 @@ async function checkOpened(
 	}
 	for (const { rule, path, message } of warnings) {
 		const place = placeOf(path);
-		if (UNPLAYABLE.has(rule) && place.segment !== null) skipped.add(place.segment);
-		findings.push({ level: UNPLAYABLE.has(rule) ? 'error' : 'warning', rule, message, stop: null, ...place });
+		// 쓰지 않는 버전은 발표에 나가지 않으므로 그 장면을 그릴 수 없어도 경고다
+		const unplayable = UNPLAYABLE.has(rule) && !place.path?.startsWith('/takes/');
+		if (unplayable && place.segment !== null) skipped.add(place.segment);
+		findings.push({ level: unplayable ? 'error' : 'warning', rule, message, stop: null, ...place });
 	}
 	for (const [segment, { warnings: texts }] of plan.segments.entries()) {
 		for (const message of texts) findings.push({ level: 'warning', rule: 'transition', message, segment, stop: null, path: '/enter' });

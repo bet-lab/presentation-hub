@@ -2,6 +2,7 @@
 import type { DeckJson } from './format.wire.ts';
 import type { SceneMetaListJson } from './ports.ts';
 import { readPreviewReply, type MissingValueJson, type PreviewLayoutJson, type PreviewMessageJson, type PreviewResultJson, type PreviewTargetJson } from './preview.wire.ts';
+import { withoutTakes } from './takes.wire.ts';
 export { readPreviewReply, type MissingValueJson, type PreviewLayoutJson, type PreviewMessageJson, type PreviewReplyJson, type PreviewResultJson, type PreviewTargetJson } from './preview.wire.ts';
 
 export type PreviewGenerationJson = {
@@ -101,7 +102,7 @@ export function createDeckPreview({ frame, generation, publish, missed, timeoutM
 		}
 		const { deck, target } = selected;
 		// 편집 이력의 덱은 불변이다. 같은 판에서 눈금만 바뀌면 전체 덱을 다시 보내지 않는다.
-		const input = loaded === deck ? undefined : { deck, scenes, themes, sceneMetas };
+		const input = loaded === deck ? undefined : { deck: withoutTakes(deck), scenes, themes, sceneMetas };
 		if (input) {
 			loaded = deck;
 			load = next;

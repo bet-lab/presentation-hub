@@ -69,6 +69,20 @@ describe('편집기 창의 미리보기', () => {
 		expect(h.requests.at(-1)).toMatchObject({ target });
 	});
 
+	it('쓰지 않는 버전은 틀에 보내지 않고, 그 덱에서 눈금만 바뀌면 덱을 다시 보내지 않는다', () => {
+		const h = open();
+		h.frame.dispatchEvent(new Event('load'));
+		h.ready();
+		const [one] = deck.segments;
+		const look = { scene: 'title', sceneVersion: 1, seed: 2, props: { title: '쓰지 않는 글' }, beats: [] };
+		const versions: DeckJson = { ...deck, segments: [{ ...one, takes: [{ id: 'a', name: '지금', use: true }, { id: 'b', name: '다른 것', ...look }] }] };
+		h.bridge.show(versions, target);
+		expect(h.requests.at(-1)).toMatchObject({ input: { deck } });
+		expect(JSON.stringify(h.requests)).not.toContain('쓰지 않는 글');
+		h.bridge.show(versions, { segment: 'one', progress: 0.3 });
+		expect(h.requests.at(-1)).not.toHaveProperty('input');
+	});
+
 	it('다른 창·출처·문서·세대·덱·그림, 늦은 실패와 중복을 무시한다', () => {
 		const h = open();
 		h.ready();

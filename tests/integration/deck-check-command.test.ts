@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { checkMedia } from '../../src/apps/cli/check-media.ts';
-import { openPrintDeck } from '../../src/apps/cli/print-deck.ts';
+import { openCheckedDeck } from '../../src/apps/cli/print-deck.ts';
 import { segmentTitle } from '../../src/slices/deck-editing/index.server.ts';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
 import { deckCheckMain, type DrawDeckStops } from '../../src/slices/stage-build/index.server.ts';
@@ -38,7 +38,7 @@ async function run(args: string[], draw: DrawDeckStops = noDraw): Promise<{ code
 	vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => { seen.out += String(chunk); return true; });
 	vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => { seen.err += String(chunk); return true; });
 	const code = await deckCheckMain([...args, '--content', root], {}, HUB, MODULE, {
-		listScenes: scanScenes, themeContract: HUB_THEME_CONTRACT, openDeck: openPrintDeck, checkMedia, expandDeck, segmentTitle, drawStops: draw
+		listScenes: scanScenes, themeContract: HUB_THEME_CONTRACT, openDeck: openCheckedDeck, checkMedia, expandDeck, segmentTitle, drawStops: draw
 	});
 	return { code, ...seen };
 }
@@ -171,6 +171,33 @@ describe('덱 검사 명령의 본체', { timeout: 120_000 }, () => {
 		expect(asked[0]?.documents.map(({ indices }) => indices)).toEqual([[0]]);
 		await put('theme', [title('one')], { theme: 'absent' });
 		expect(await run(['theme'])).toMatchObject({ code: 1, out: expect.stringContaining('오류 · 덱 전체 · /theme · 테마 absent를 찾지 못했습니다') });
+	});
+
+	it('쓰지 않는 버전은 그리지 않되, 그 버전에서 찾은 것은 버전의 자리와 함께 알린다', async () => {
+		const other = (id: string, over: object = {}) => ({ ...title(id), name: `버전 ${id}`, ...over });
+		const takes = (...rest: object[]) => ({ takes: [{ id: 'now', name: '지금', use: true }, ...rest] });
+		// 그 커밋의 장면은 지금 세대에 없다. 발표에는 나가지 않으므로 경고다
+		await put('kept', [title('one', takes(other('gone', { scene: 'absent', at: 'c'.repeat(40) }))), title('two')]);
+		const asked: Request[] = [];
+		const kept = await run(['kept'], async (o) => { asked.push(o); return clean(o); });
+		expect(kept.code, kept.out + kept.err).toBe(0);
+		expect(kept.out).toMatch(/^덱 kept · 구간 2개 · 정지 자리 2개\n경고 · 1번 「제목 one」 · \/takes\/1/);
+		expect(kept.out).toMatch(/오류 0개 · 경고 1개\n$/);
+		expect(asked[0]?.documents.map(({ indices }) => indices)).toEqual([[0], [1]]);
+		expect(asked[0]?.documents.map(({ document }) => document).join('')).not.toMatch(/버전 gone|absent/);
+
+		await put('kept-wrong', [title('one', takes(other('wrong', { props: { title: 3 } })))]);
+		expect(await run(['kept-wrong', '--no-draw'])).toMatchObject({
+			code: 1, out: expect.stringMatching(/^오류 · 1번 「제목 one」 · \/takes\/1\/props\/title · 이 칸의 값은 글\(문자열\)이어야 한다$/m)
+		});
+
+		await put('kept-media', [title('one', takes(other('picture', { scene: 'full-image', props: { image: MISSING, caption: '그림' } })))]);
+		const media = await run(['kept-media'], clean);
+		expect(media).toMatchObject({
+			code: 1, out: expect.stringMatching(/^오류 · 1번 「제목 one」 · \/takes · 쓰지 않는 버전이 가리킵니다\. 이 기기에 매체 파일이 없고/m)
+		});
+		expect(media.out).toMatch(/^덱 kept-media · 구간 1개 · 정지 자리 1개\n/);
+		expect(media.out).not.toContain('그려 보지 않았습니다');
 	});
 
 	it('짝을 잃은 전환과 넘친 글, 모든 멈춤점에서 걸지 못한 값은 경고로 적고 0으로 끝난다', async () => {
