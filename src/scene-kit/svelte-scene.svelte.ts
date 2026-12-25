@@ -1,7 +1,8 @@
-import { flushSync, getContext, mount as mountComponent, unmount, type Component } from 'svelte';
-import type { Mount, MountedScene, SceneInput } from './contract.ts';
+import { flushSync, getContext, onDestroy, mount as mountComponent, unmount, type Component } from 'svelte';
+import type { Mount, MountedScene, ObjectAt, SceneInput } from './contract.ts';
 
 const HOLD = Symbol('presentation-hub.hold');
+const OBJECTS = Symbol('presentation-hub.objects');
 
 // 장면 인스턴스마다 하나. mount·update 가 도는 동안에만 열린다.
 // fault 는 닫힌 때 부른 hold 의 잘못이다. 그 장면의 다음 update 가 이것으로 실패한다
@@ -25,6 +26,17 @@ export function useHold(): (pending: Promise<void>) => void {
 		}
 		registry.pending.push(pending);
 	};
+}
+
+/**
+ * 캔버스에 그린 물체를 누를 수 있게 내놓는다. 컴포넌트를 만들 때 한 번 부르고, 그 컴포넌트가 내려가면 함께 거둔다.
+ * 한 장면에서 여러 번 부르면 나중에 부른 것부터 묻는다
+ */
+export function useObjectAt(find: ObjectAt): void {
+	const finds = getContext<Set<ObjectAt> | undefined>(OBJECTS);
+	if (finds === undefined) throw new Error('useObjectAt 은 svelteScene 이 띄운 컴포넌트 안에서만 쓸 수 있다');
+	finds.add(find);
+	onDestroy(() => finds.delete(find));
 }
 
 // 모인 약속이 없으면 undefined, 있으면 모두 끝났을 때 끝나고 하나라도 거절되면 거절된다
@@ -67,6 +79,9 @@ function removeOwned(target: HTMLElement, owned: readonly ChildNode[]): void {
 export function svelteScene<P>(component: Component<SceneInput<P>>): Mount<P> {
 	return (target, input): MountedScene<P> => {
 		const registry: HoldRegistry = { open: false, pending: [], fault: null };
+		// 화면을 그리는 값이 아니라 누를 때만 읽는 목록이다
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity
+		const finds = new Set<ObjectAt>();
 		const state = $state<Writable<SceneInput<P>>>({ ...input });
 		// $state 는 객체를 넣을 때마다 새 프록시로 감싸 바뀐 것으로 센다. 같은 객체면 넣지 않아야
 		// props·canvas 를 읽는 효과(영상 src, 텍스처 올리기)가 프레임마다 다시 돌지 않는다
@@ -102,7 +117,7 @@ export function svelteScene<P>(component: Component<SceneInput<P>>): Mount<P> {
 					props: state,
 					// mount 가 받는 context 는 일반 Map 이고 반응형일 이유가 없다
 					// eslint-disable-next-line svelte/prefer-svelte-reactivity
-					context: new Map([[HOLD, registry]])
+					context: new Map<symbol, unknown>([[HOLD, registry], [OBJECTS, finds]])
 				});
 			});
 		} catch (e) {
@@ -124,6 +139,13 @@ export function svelteScene<P>(component: Component<SceneInput<P>>): Mount<P> {
 
 		return {
 			ready: first ?? Promise.resolve(),
+			objectAt(x, y) {
+				for (const find of [...finds].reverse()) {
+					const object = find(x, y);
+					if (object !== null) return object;
+				}
+				return null;
+			},
 			update(next) {
 				if (app === undefined) throw new Error('이미 destroy 한 장면이다');
 				// 그리기 밖에서 부른 hold 의 잘못을 이 장면의 오류로 알린다. 입력은 넣지 않고, 알린 잘못은 지운다

@@ -6,6 +6,7 @@ import { bake, offline, ready, type Exported } from '../helpers/baked-deck.ts';
 import { copyExampleContent, tempDir } from '../helpers/build.ts';
 import { startHub } from '../helpers/hub.ts';
 import { themeCss, themeRoot } from '../helpers/theme.ts';
+import { recordWakes, wakes } from '../helpers/wakes.ts';
 
 const LIVE = '.ph-stage:not([inert])';
 const VIEW = 'main.ph-presenter';
@@ -187,6 +188,15 @@ for (const mode of ['inline', 'folder'] as const) {
 			await at(page, 5);
 			expect(page.url()).toBe(address);
 			await expect(live.locator('h1, h2')).toHaveText(COLUMNS);
+			check();
+		});
+
+		test('발표하는 동안 기기의 화면을 켜 둔다', async ({ page }) => {
+			await recordWakes(page);
+			const check = await offline(page, demo);
+			await page.keyboard.press('ArrowRight');
+			await at(page, 1);
+			await expect.poll(() => wakes(page)).toEqual([true]);
 			check();
 		});
 

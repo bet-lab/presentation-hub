@@ -57,7 +57,9 @@ it('대상마다 같은 작업 공간과 번호를 유지한다', () => {
 	expect(targetHref(row(null, { item: 'asset-rule-90' }), '/hub')).toBe(root + '/assets?item=asset-rule-90&request=' + id);
 	expect(targetHref(row(null, { set: 'reading-patterns' }), '/hub')).toBe(root + '/library?set=reading-patterns&request=' + id);
 	expect(targetHref(row(null, { theme: 'night-field' }), '/hub')).toBe(root + '/themes?theme=night-field&request=' + id);
-	expect(targetName({ segment: 'a', beat: 0.4, region: { x: 0, y: 1, w: 4.5, h: 6 } })).toContain('0.4 · 영역 0, 1 · 4.5 × 6');
+	const region = { x: 0, y: 1, w: 4.5, h: 6 };
+	expect(targetName({ segment: 'a', beat: 0.4, region })).toContain('0.4 · 영역 0, 1 · 4.5 × 6');
+	expect(targetName({ segment: 'a', region, object: { name: '막대', id: '2' } })).toBe('구간 a · 막대 2 · 영역 0, 1 · 4.5 × 6');
 });
 
 it('대상 소실과 형식 오류를 검색하고 원문을 다시 열되 대상으로 이동하지 않는다', () => {

@@ -198,7 +198,7 @@ describe('scene-kit 의 두 면', () => {
 		const coreNames = Object.keys(core).sort();
 		const entryNames = Object.keys(entry).sort();
 		for (const name of coreNames) expect(Reflect.get(entry, name), name).toBe(Reflect.get(core, name));
-		expect(entryNames.filter((name) => !coreNames.includes(name))).toEqual(['svelteScene', 'useHold']);
+		expect(entryNames.filter((name) => !coreNames.includes(name))).toEqual(['svelteScene', 'useHold', 'useObjectAt']);
 		expect(coreNames).toEqual(
 			[
 				'CANVASES',
@@ -211,6 +211,7 @@ describe('scene-kit 의 두 면', () => {
 				'color',
 				'configureMedia',
 				'defineScene',
+				'drawObject',
 				'ease',
 				'followClip',
 				'list',
