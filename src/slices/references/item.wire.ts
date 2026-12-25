@@ -28,6 +28,9 @@ const address = v.pipe(text, v.url(), v.check((value) => {
 	return url !== null && /^https?:\/\//i.test(value) && !/[\s\\]/u.test(value) && !url.username && !url.password;
 }));
 
+/** 항목의 url 칸에 적을 수 있는 웹 주소인가. */
+export const isWebAddress = (value: string): boolean => v.is(address, value);
+
 /** 꼴이 같은 낱말도 목록에 두 번 적으면 거절한다. 차례는 그대로 둔다. */
 function unique(values: string[]): boolean {
 	return new Set(values).size === values.length;

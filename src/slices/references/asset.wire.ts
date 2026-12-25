@@ -2,10 +2,11 @@
 import * as v from 'valibot';
 import { ItemId } from './item.values.ts';
 
+const line = v.pipe(v.string(), v.check((value) => value.isWellFormed() && !!value.trim()));
 const request = v.strictObject({
 	source: v.pipe(v.string(), v.check((id) => ItemId.parse(id)?.isOriginal() === true)),
 	etag: v.pipe(v.string(), v.regex(/^"[0-9a-f]{64}"$/)),
-	title: v.pipe(v.string(), v.check((value) => value.isWellFormed() && !!value.trim())),
+	title: line,
 	selection: v.pipe(v.unknown(), v.check((raw) => !!raw && typeof raw === 'object' && !Array.isArray(raw)))
 });
 
@@ -26,6 +27,18 @@ const selection = v.variant('kind', [
 /** HTTP의 조건과 원본 이름을 먼저 확인한다. 범위는 해당 항목과 함께 검사한다. */
 export function readAssetRequest(raw: unknown) {
 	const parsed = v.safeParse(request, raw);
+	return parsed.success ? parsed.output : null;
+}
+
+/** 직접 올리는 파일의 제목, 출처와 이용 조건. 어느 하나도 비울 수 없다. 파일은 따로 전송한다. 주소에 든 로그인 정보는 저장하지 않는다. */
+const source = v.pipe(line, v.check((value) => {
+	const url = URL.parse(value.trim());
+	return !url?.username && !url?.password;
+}));
+const upload = v.strictObject({ title: line, source, rights: line });
+
+export function readUploadRequest(raw: unknown) {
+	const parsed = v.safeParse(upload, raw);
 	return parsed.success ? parsed.output : null;
 }
 

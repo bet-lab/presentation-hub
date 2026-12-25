@@ -131,6 +131,12 @@ const isSvg = (head: Uint8Array): boolean => {
 	return /^<svg[\s>/]/.test(text);
 };
 
+/** 매체로 받는 바이트의 형식 글. 받지 않는 형식이면 null 이다 */
+export function mediaTypeOf(bytes: Uint8Array): string | null {
+	const type = readFormat(bytes.subarray(0, FORMAT_HEAD_BYTES));
+	return type instanceof UnsupportedFormat ? null : type.text;
+}
+
 /** 파일의 머리(앞 FORMAT_HEAD_BYTES 바이트까지)에서 형식을 읽는다 */
 export function readFormat(head: Uint8Array): MediaType | UnsupportedFormat {
 	if (startsWith(head, PNG)) return MediaType.PNG;

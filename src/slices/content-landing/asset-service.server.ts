@@ -1,7 +1,8 @@
-/** 항목 생성은 원본 파일의 판과 새 이름의 부재를 같은 쓰기 차례에서 확인한다. */
+/** 항목 생성은 원본 파일의 판과 새 이름의 부재를 같은 쓰기 차례에서 확인한다. 직접 올린 파일은 새 이름의 부재만 확인한다. */
 import { bindCheckout } from './checkout.server.ts';
 import { readTransferFiles } from './committed-files.server.ts';
 import { mediaChanges } from './deck-media.server.ts';
+import { createDeckUploads } from './deck-upload.server.ts';
 import type { PreparedMedia } from './experiment-media.wire.ts';
 import { libraryResource } from './library.wire.ts';
 import type { DeckMediaPorts, LibraryFile, LibraryPorts, MediaFile } from './ports.ts';
@@ -11,12 +12,24 @@ import { uniqueLibraryFields } from './write-request.wire.ts';
 
 type MediaObject = { sha256: string; size: number; type: string };
 type AssetRequest = { source: string; etag: string; title: string; selection: unknown };
+type UploadRequest = { title: string; source: string; rights: string };
+type Prepare = (root: string, inputs: Parameters<DeckMediaPorts['prepare']>[2]) => Promise<PreparedMedia>;
+type NewAsset = { id: string; name?: string; path: string };
 export type AssetPorts = DeckMediaPorts & {
 	parse(raw: unknown): AssetRequest | null;
 	extract(root: string, input: { id: string; title: string; source: LibraryFile; selection: unknown }, media: {
 		read(ref: string): Promise<{ type: string; bytes: AsyncIterable<Uint8Array> }>;
-		prepare(root: string, inputs: Parameters<DeckMediaPorts['prepare']>[2]): Promise<PreparedMedia>;
+		prepare: Prepare;
 	}): Promise<{ file: LibraryFile; files: PreparedMedia['files'] } | null>;
+	/** 직접 올릴 때 받는 제목, 출처와 이용 조건이다. */
+	parseUpload(raw: unknown): UploadRequest | null;
+	/** 바이트에서 읽은 형식이다. 받지 않는 형식이면 null이다. */
+	type(bytes: Uint8Array): string | null;
+	/** 그림이 아니면 null이다. files에는 원본 항목과 애셋이 함께 들고, asset은 그 가운데 애셋이다. */
+	upload(root: string, input: UploadRequest & { id: string; file: { name: string; bytes: Uint8Array } }, media: {
+		type(bytes: Uint8Array): string | null;
+		prepare: Prepare;
+	}): Promise<{ files: LibraryFile[]; asset: LibraryFile; media: PreparedMedia['files'] } | null>;
 	objects(files: readonly MediaFile[], hashes: string[]): MediaObject[];
 	open(root: string, commonDir: string): Promise<{
 		has(hash: string): Promise<boolean>;
@@ -33,14 +46,54 @@ async function* singleChunk(bytes: Uint8Array) {
 }
 
 export function createAssetService(access: ResourceAccess, library?: LibraryPorts, ports?: AssetPorts) {
-	return async (request: Request, { id, name }: { id: string; name?: string }) => {
+	const uploads = createDeckUploads(access);
+
+	/** 커밋한 새 애셋을 알리고 그 원문을 돌려준다. */
+	function created(asset: LibraryFile, name?: string) {
+		if (name === undefined) library?.changed();
+		else library?.workspaceChanged(name);
+		return new Response(Buffer.from(asset.bytes), { status: 201, headers: responseHeaders(fileTag(asset.bytes)) });
+	}
+
+	/** 다 받은 파일과 출처를 한 커밋으로 저장한다. 원본 항목을 함께 만들어 출처와 이용 조건이 참고에도 남는다. */
+	async function upload(request: Request, ports: AssetPorts, { id, name, path }: NewAsset, key: string, input: { text: string; tag: string }) {
+		const data = uniqueLibraryFields(input.text) && ports.parseUpload(JSON.parse(input.text));
+		if (!data || !/^[a-f0-9]{32}$/.test(key)) return refused(400, '제목, 출처와 이용 조건을 확인해 주세요.');
+		return access.write(name, ['library'], async ({ writer: { root, commonDir }, tx, head }) => {
+			if (request.signal.aborted) return cancelled();
+			if ((await tx.read(path, head)).bytes) return stale();
+			const files = uploads.take(key, path, name, input.tag);
+			if (files instanceof Response) return files;
+			const [file] = files;
+			if (!file || files.length > 1) return refused(400, '한 번에 파일 하나만 올릴 수 있습니다.');
+			const result = await ports.upload(root, { ...data, id, file: { name: file.name, bytes: file.bytes } }, {
+				type: ports.type, prepare: (root, inputs) => ports.prepare(root, commonDir, inputs)
+			}).catch(() => null);
+			if (!result || result.asset.path !== path) return refused(422, '그림이나 SVG 파일만 올릴 수 있습니다. 파일의 형식과 내용을 확인해 주세요.');
+			if (request.signal.aborted) return cancelled();
+			const changes = await mediaChanges(tx, head, result.media);
+			if (changes instanceof Response) return changes;
+			const report = await tx.save({
+				expected: head, changes: [...result.files, ...changes], message: '애셋 ' + id + ' 올리기\n\n' + file.name,
+				validate: async (commit) => !request.signal.aborted && await access.validate(commit) && !request.signal.aborted
+			});
+			if (report.problem === 'invalid' && request.signal.aborted) return cancelled();
+			const response = access.complete(head, report, name);
+			return response.ok ? created(result.asset, name) : response;
+		});
+	}
+
+	return async (request: Request, { id, name, media }: { id: string; name?: string; media?: true }) => {
 		const target = libraryResource({ name, collection: 'items', id });
 		if (!ports || !library || !target?.path || !id.startsWith('asset-') || id.length > 250) {
 			return refused(404, '애셋 이름을 확인해 주세요.');
 		}
+		if (media) return uploads.receive(request, target.path, name, true);
 		if (request.method !== 'POST') return refused(405, '허용하지 않는 요청입니다.');
 		const input = await conditionalJson(request, 64 * 1024, access.localOrigin, true);
 		if (input instanceof Response) return input;
+		const key = request.headers.get('x-deck-media');
+		if (key !== null) return upload(request, ports, { id, name, path: target.path }, key, input);
 		const data = uniqueLibraryFields(input.text) && ports.parse(JSON.parse(input.text));
 		if (!data) return refused(400, '애셋을 뽑을 원본과 요청 형식을 확인해 주세요.');
 		const path = libraryResource({ collection: 'items', id: data.source })?.path;
@@ -78,10 +131,7 @@ export function createAssetService(access: ResourceAccess, library?: LibraryPort
 			});
 			if (report.problem === 'invalid' && request.signal.aborted) return cancelled();
 			const response = access.complete(head, report, name);
-			if (!response.ok) return response;
-			if (name === undefined) library.changed();
-			else library.workspaceChanged(name);
-			return new Response(Buffer.from(result.file.bytes), { status: 201, headers: responseHeaders(fileTag(result.file.bytes)) });
+			return response.ok ? created(result.file, name) : response;
 		});
 	};
 }

@@ -14,6 +14,7 @@
 	import AssetPicture from './AssetPicture.svelte';
 	import AssetDetail from './AssetDetail.svelte';
 	import ExtractAsset from './ExtractAsset.svelte';
+	import UploadAsset from './UploadAsset.svelte';
 
 	let { requests, api, eventsUrl, move, library, decks, search }: {
 		api: string; eventsUrl: string; move: (search: '' | `?${string}`) => Promise<void>; library: string; decks: string; search: string;
@@ -30,11 +31,13 @@
 	const selected = $derived(catalog?.assets.find((item) => item.id === query.get('item')));
 	const opened = $derived(selected !== undefined);
 	let deckTitles = $state.raw<ReadonlyMap<string, string>>(new Map());
-	const extracting = $derived(from !== null || query.has('new'));
+	const uploading = $derived(query.has('upload'));
+	const adding = $derived(uploading || from !== null || query.has('new'));
 	const writable = $derived(!!catalog?.writable && !failure && !disconnected);
 	let panel: HTMLDivElement | undefined = $state();
 	let grid: HTMLDivElement | undefined = $state();
 	let add: HTMLButtonElement | null = $state(null);
+	let upload: HTMLButtonElement | null = $state(null);
 	let filter = $state('');
 	let text = $state('');
 	const available = $derived(new Set<string | undefined>(catalog?.assets.map((item) => item.detail?.kind)));
@@ -101,20 +104,21 @@
 		return () => { settle(); request?.abort(); events?.close(); };
 	});
 
-	/** 상세의 주소만 바꾸고 돌아올 때 선택했던 타일로 초점을 복원한다. */
+	/** 상세의 주소만 바꾸고 돌아올 때 선택했던 타일이나 눌렀던 단추로 초점을 복원한다. */
 	async function view(value: '' | `?${string}`, saved = false) {
 		const previous = selected?.id;
+		const uploaded = uploading;
 		message = saved ? '애셋을 저장했습니다.' : '';
 		if (saved) { filter = ''; text = ''; await reload(); }
 		await move(value);
 		await tick();
 		if (value) panel?.focus();
 		else (Array.from(grid?.querySelectorAll<HTMLButtonElement>('[data-asset]') ?? [])
-			.find((button) => button.dataset.asset === previous) ?? add)?.focus();
+			.find((button) => button.dataset.asset === previous) ?? (uploaded ? upload : add))?.focus();
 	}
 
 	function escape(event: KeyboardEvent) {
-		if (!extracting && selected && panelEscape(event)) {
+		if (!adding && selected && panelEscape(event)) {
 			event.preventDefault();
 			void view('');
 		}
@@ -124,7 +128,7 @@
 <svelte:window onkeydown={escape} onoffline={offline} ononline={connect} />
 
 <div class="min-w-0 wrap-anywhere break-keep" data-library>
-{#if !extracting}
+{#if !adding}
 	<Toolbar wrap status={message || (catalog && !catalog.writable ? '읽기 전용' : '')}>
 		<SearchField label="애셋 검색" placeholder="제목, 태그, 원본 검색" bind:value={text} />
 		<div role="group" aria-label="애셋 종류" class="flex flex-wrap gap-1">
@@ -137,6 +141,7 @@
 		</div>
 		{#snippet end()}
 			{#if catalog}<p class="text-2xs text-muted-foreground tabular-nums">애셋 {catalog.assets.length}개</p>{/if}
+			<Button variant="outline" bind:ref={upload} disabled={!writable} onclick={() => view('?upload=1')}>파일 올리기</Button>
 			<Button bind:ref={add} disabled={!writable} onclick={() => view('?new=1')}>참고에서 가져오기</Button>
 		{/snippet}
 	</Toolbar>
@@ -147,17 +152,21 @@
 	{#if !catalog}
 		{#if !failure}<p role="status">애셋을 불러오는 중입니다.</p>{/if}
 	{:else}
-		{#if extracting}
+		{#if adding}
 			{#if !catalog.writable}<p class="text-muted-foreground">읽기 전용</p>{/if}
 			<div bind:this={panel} tabindex="-1" class="outline-none">
-				<ExtractAsset {api} {library} {writable} sources={catalog.sources} {from} query={search}
-					close={() => view('')} saved={(id) => view(`?item=${id}`, true)} />
+				{#if uploading}
+					<UploadAsset {api} {writable} close={() => view('')} saved={(id) => view(`?item=${id}`, true)} />
+				{:else}
+					<ExtractAsset {api} {library} {writable} sources={catalog.sources} {from} query={search}
+						close={() => view('')} saved={(id) => view(`?item=${id}`, true)} />
+				{/if}
 			</div>
 		{:else}
 			{#if !catalog.assets.length}
 				<div class="space-y-2 py-12 text-center">
 					<p class="text-sm font-semibold">아직 애셋이 없습니다.</p>
-					<p class="text-muted-foreground">참고에서 그림, 영상, 색이나 글꼴을 골라 보관하세요.</p>
+					<p class="text-muted-foreground">참고에서 그림, 영상, 색이나 글꼴을 고르거나 그림 파일을 올려 보관하세요.</p>
 					<Button variant="outline" href={library}>참고 보기</Button>
 				</div>
 			{:else}
