@@ -342,12 +342,12 @@ async function silentRemote({ dir, a, remote }: Pick<Awaited<ReturnType<typeof s
 for last; do :; done
 service=\${last%% *}
 echo "$service" >> '${at('asked')}'
-while [ ! -e '${at('answer')}' ] && [ ! -e '${at('cut')}' ]; do sleep 0.02; done
+while [ -d '${at('')}' ] && [ ! -e '${at('answer')}' ] && [ ! -e '${at('cut')}' ]; do sleep 0.02; done
 [ -e '${at('answer')}' ] || exit 255
 exec git "\${service#git-}" '${remote}'
 `, { mode: 0o755 });
 	vi.stubEnv('PATH', at('bin') + delimiter + process.env.PATH);
-	// 시험이 중간에 실패해도 기다리던 회차가 바로 끝난다
+	// 시험이 중간에 실패해도 기다리던 회차가 바로 끝난다. 그사이 폴더가 지워지면 ssh 도 스스로 끝난다
 	onTestFinished(() => writeFile(at('cut'), ''));
 	await a('remote', 'set-url', 'origin', 'ssh://hub.invalid/local.git');
 	return {
@@ -395,6 +395,41 @@ it('원격이 연결만 받고 답하지 않는 동안에도 저장과 반영을
 	const tip = await head();
 	expect((await bare('rev-parse', 'main')).trim()).toBe(tip);
 	for (const commit of [lost, before, after]) expect((await a('merge-base', commit, tip)).trim()).toBe(commit);
+});
+
+it.each(['쓰기 표시가 사라진', '바깥 수정이 남은', '끊긴 반영을 마치지 못한'])('서버를 켠 뒤에 %s 라이브의 회차는 원격에 묻지 않고 바로 끝난다', async (why) => {
+	const { open, advance, first, policy, ...repos } = await fixture();
+	const server = open();
+	await server.ready;
+	const marker = join(first, '.git/presentation-hub-writer');
+	if (why === '쓰기 표시가 사라진') await rename(marker, marker + '.away');
+	else if (why === '바깥 수정이 남은') await writeFile(join(first, 'article.txt'), '바깥 수정');
+	else {
+		await advance('게시하다 끊긴 변경');
+		policy.interrupt = true;
+		expect(await server.run()).toMatchObject({ stage: 'land', retry: 'recover' });
+	}
+	const remote = await silentRemote(repos);
+	const log = vi.spyOn(console, 'warn').mockReturnValue();
+	onTestFinished(() => log.mockRestore());
+	expect((await server.transfer(post({ action: 'sync' }))).status).toBe(409);
+	expect(await remote.asked()).toEqual([]);
+	// 한 회차에서 같은 까닭을 되풀이해 적지 않는다
+	expect(log.mock.calls.length).toBeLessThanOrEqual(1);
+});
+
+it('원격에 묻는 사이에 쓰기 표시가 사라지면 답이 와도 라이브를 옮기지 않는다', async () => {
+	const { open, advance, first, base, head, ...repos } = await fixture();
+	await advance('묻는 사이에 온 변경');
+	const remote = await silentRemote(repos);
+	const round = open().transfer(post({ action: 'sync' }));
+	await expect.poll(remote.asked, { timeout: 10_000 }).toHaveLength(1);
+	const marker = join(first, '.git/presentation-hub-writer');
+	await rename(marker, marker + '.away');
+	await remote.open('answer');
+	expect((await round).status).toBe(409);
+	expect(await remote.asked()).toHaveLength(1);
+	expect(await head()).toBe(base);
 });
 
 it('연결하기 전에 드러난 원격 설정 오류는 주기로 되풀이하지 않고 사람이 다시 요청할 때까지 멈춘다', async () => {

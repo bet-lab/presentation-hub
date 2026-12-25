@@ -9,7 +9,7 @@ import { experimentDisabled, experimentRequest, experimentUnknown } from './expe
 import { createAuthoringTurns, type AuthoringJob } from './experiment-authoring.server.ts';
 import { createExperimentService, type ExperimentPorts } from './experiment-service.server.ts';
 import { commandVersion, createLanding, landDisabled, landRequest, landUnknown, type LandingPorts } from './land-service.server.ts';
-import { remoteAnswers, syncMain } from './sync-flow.server.ts';
+import { remoteAnswers, syncMain, type SyncPorts, type SyncReport, type SyncTarget } from './sync-flow.server.ts';
 import { openSyncHistory, unsafeHistory, type SyncHistory } from './sync-history.server.ts';
 import { createSyncSchedule, type SyncSchedule } from './sync-schedule.server.ts';
 import { createSyncStatus } from './sync-status.server.ts';
@@ -139,35 +139,40 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		}
 	}).catch(() => undefined);
 
-	/** 원격이 답하는지는 쓰기 차례를 잡기 전에 묻는다. 원격을 열지 않을 회차는 묻지 않는다. */
-	const run = async () => {
-		const opened = await openingWriter;
-		const remote = ports.sync?.remote;
-		const asks = opened && remote && publication && history?.current();
-		return synchronize(asks ? !await remoteAnswers({ live: opened.writer, remote }) : false);
-	};
+	/** 쓰기 허가, 남은 복구, 회차 기록을 확인한 차례에서만 원격을 연다. 통과하지 못하면 그 답으로 회차를 끝낸다. */
+	const inTurn = <T>(use: (target: SyncTarget, ports: SyncPorts<C>, history: SyncHistory) => Promise<T>) =>
+		authorized<T | SyncReport | null>(async (tx, live) => {
+			if (!ports.sync?.remote || !publication || (await tx.recover()).problem !== null) return null;
+			if (!history?.current()) return unsafeHistory;
+			return use({ live, remote: ports.sync.remote }, {
+				media: ports.sync.media,
+				landing: { ...publication, tx },
+				interrupted: landing.interruptedLand,
+				conflict: async (commit) => {
+					if (!experiments) throw new Error('충돌을 풀 실험을 만들 수 없습니다.');
+					return experiments.conflict(live, commit);
+				}
+			}, history);
+		}, () => null, () => null);
 
-	/** 큐가 회차 하나를 소유한다. 원격 반영이 게시를 마치지 못하면 일반 쓰기와 같은 복구 슬롯에 남긴다. */
-	const synchronize = (silent: boolean) => authorized(async (tx, live) => {
-		if (!ports.sync?.remote || !publication || (await tx.recover()).problem !== null) return null;
-		if (!history?.current()) return unsafeHistory;
-		const result = await syncMain({ live, remote: ports.sync.remote }, {
-			silent,
-			media: ports.sync.media,
-			landing: { ...publication, tx },
-			interrupted: landing.interruptedLand,
-			conflict: async (commit) => {
-				if (!experiments) throw new Error('충돌을 풀 실험을 만들 수 없습니다.');
-				return experiments.conflict(live, commit);
+	/**
+	 * 큐의 차례를 둘로 나눈다. 첫 차례는 확인만 하고 비운다. 원격이 답하는지는 두 차례 사이에 물어, 답을 기다리는 동안에도 저장과 조회를
+	 * 받는다. 둘째 차례가 회차 하나를 소유한다. 원격 반영이 게시를 마치지 못하면 일반 쓰기와 같은 복구 슬롯에 남긴다.
+	 */
+	const run = async () => {
+		const checked = await inTurn(async (target) => target);
+		if (!checked || !('live' in checked)) return checked;
+		const silent = !await remoteAnswers(checked);
+		return inTurn(async (target, ports, history) => {
+			const result = await syncMain(target, { ...ports, silent });
+			try {
+				history.record(result);
+			} catch {
+				return unsafeHistory;
 			}
+			return result;
 		});
-		try {
-			history.record(result);
-		} catch {
-			return unsafeHistory;
-		}
-		return result;
-	}, () => null, () => null);
+	};
 
 	/** 충돌·수동 정지를 복원한 뒤에만 최초 타이머를 연다. 타이머와 상태 조회는 쓰기 차례 밖에 둔다. */
 	const startup = openingWriter.then((opened) => {
