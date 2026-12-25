@@ -80,6 +80,8 @@ export function createStopFrame(
 			box.dataset.state = 'failed';
 			return;
 		}
+		// 끝 표시는 iframe 을 숨긴다. 파일로 연 덱의 iframe 은 다른 출처라 숨은 동안 그리지 못해 옮기기가 끝나지 않으니, 먼저 보인다
+		if (box.dataset.state === 'end') box.dataset.state = 'loading';
 		deck.seek(at).then(
 			() => {
 				if (!closed && mine === turn) box.dataset.state = 'shown';
