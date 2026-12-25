@@ -1,6 +1,6 @@
 import type { BoxJson, LettersJson, ShiftJson } from './element-tool.wire.ts';
 import type { StageFrame } from './mount.client.ts';
-import { isInline, ownFamilyName, sideOf } from './overlay.client.ts';
+import { isInline, lineBoxOf, ownFamilyName, selfAlignOf, type SelfAlign } from './overlay.client.ts';
 import {
 	contentTexts, hasOwnText, leavesOf, readScreen, textKeys, valueAt, type ScreenReading, type Seen, type TextKeys
 } from './overlay-find.client.ts';
@@ -125,7 +125,13 @@ export function createRuler({ target, scene }: StageFrame): Ruler {
 			}
 			return thousandths(unit);
 		},
-		shiftOf: (element) => trying(element, (move) => {
+		shiftOf: (element) => trying(element, (wear) => {
+			// 값을 걸 때와 같은 상자다(overlay.client.ts). 글 속의 조각은 상자가 아니라 옮겨지지 않는다
+			const boxed = isInline(element) ? 'display:inline-block!important;' : '';
+			const move = (x: number, y: number): DOMRect => {
+				wear(`${boxed}translate:${x}px ${y}px!important`);
+				return element.getBoundingClientRect();
+			};
 			const start = move(0, 0);
 			const [x, y] = [move(TRIAL, 0), move(0, TRIAL)].map(({ left, top }): [number, number] =>
 				[tenThousandths((left - start.left) / scale / TRIAL), tenThousandths((top - start.top) / scale / TRIAL)]);
@@ -138,24 +144,20 @@ export function createRuler({ target, scene }: StageFrame): Ruler {
 const TRIAL = 10;
 
 /**
- * 요소에 옮긴 자리를 잠깐 걸어 가며 읽고, 끝나면 인라인 스타일을 되돌린다. 돌리거나 기울인 묶음에서는 값의 가로가 화면의 가로가 아니라서 실제로
- * 옮겨 보아야 안다. 한 차례 안에서 끝나 화면에는 보이지 않는다
+ * 요소에 스타일을 잠깐 걸어 가며 읽고, 끝나면 인라인 스타일을 되돌린다. 돌리거나 기울인 묶음에서는 값의 가로가 화면의 가로가 아니라서 실제로 옮겨
+ * 보아야 안다. 한 차례 안에서 끝나 화면에는 보이지 않는다
  */
-function trying<T>(element: Element, read: (move: (x: number, y: number) => DOMRect) => T): T {
+function trying<T>(element: Element, read: (wear: (style: string) => void) => T): T {
 	const written = element.getAttribute('style');
 	// 전환은 길이만 없앤다. 전환할 속성을 바꾸면 돌던 전환이 끊긴다
 	const still = `${written ?? ''};transition-duration:0s!important;transition-delay:0s!important`;
-	// 값을 걸 때와 같은 상자다(overlay.client.ts). 글 속의 조각은 상자가 아니라 옮겨지지 않는다
-	const boxed = isInline(element) ? ';display:inline-block!important' : '';
-	const wear = (style: string): DOMRect => {
-		element.setAttribute('style', style);
-		return element.getBoundingClientRect();
-	};
+	const wear = (style: string): void => element.setAttribute('style', `${still};${style}`);
 	try {
-		return read((x, y) => wear(`${still}${boxed};translate:${x}px ${y}px!important`));
+		return read(wear);
 	} finally {
-		// 옮긴 자리를 걷은 스타일을 계산해 둔 뒤에 전환을 돌려준다. 함께 걷으면 그 차이만큼 전환이 시작된다
-		wear(still);
+		// 건 스타일을 걷은 채로 계산해 둔 뒤에 전환을 돌려준다. 함께 걷으면 그 차이만큼 전환이 시작된다
+		wear('');
+		void element.getBoundingClientRect();
 		if (written === null) element.removeAttribute('style');
 		else element.setAttribute('style', written);
 	}
@@ -212,13 +214,28 @@ export function firstText(seen: Seen, ruler: Ruler): Element | null {
 	return null;
 }
 
-export function lettersOf({ target, theme }: StageFrame, element: Element): LettersJson {
+/** 상자가 부모 안에서 놓인 쪽이 곧 글이 놓인 쪽이면 그 쪽. 상자 안에 줄이 움직일 자리가 있으면 null 이고, 그때는 글의 정렬이 그 쪽이다 */
+function sideOf(element: Element, target: Element, ruler: Ruler): SelfAlign['side'] | null {
+	const box = isInline(element) ? lineBoxOf(element, target) : element;
+	const self = box && selfAlignOf(box);
+	if (box === null || self === null) return null;
+	const hasRoom = trying(box, (wear) => {
+		const [left = [], right = []] = ['left', 'right'].map((side) => {
+			wear(`text-align:${side}!important`);
+			return textLines(box, ruler);
+		});
+		return haveMoved(left, right);
+	});
+	return hasRoom ? null : self.side;
+}
+
+export function lettersOf({ target, theme }: StageFrame, element: Element, ruler: Ruler): LettersJson {
 	const css = getComputedStyle(element);
 	const [start, end] = css.direction === 'rtl' ? (['right', 'left'] as const) : (['left', 'right'] as const);
 	const align = css.textAlign.replace(/^-(?:webkit|moz)-/, '');
 	return {
 		family: ownFamilyName(element.ownerDocument, theme, css.fontFamily), size: hundredths(Number.parseFloat(css.fontSize)), weight: Number(css.fontWeight),
-		align: sideOf(element, target) ?? (align === 'center' || align === 'left' || align === 'right' ? align : align === 'end' ? end : start)
+		align: sideOf(element, target, ruler) ?? (align === 'center' || align === 'left' || align === 'right' ? align : align === 'end' ? end : start)
 	};
 }
 
@@ -227,6 +244,12 @@ export function widthOf(element: Element, ruler: Ruler): number | null {
 	if (element instanceof HTMLElement) return element.offsetWidth;
 	return element.parentElement instanceof SVGElement ? null : hundredths(ruler.boxOf(element).w / ruler.unitOf(element));
 }
+
+/** 같은 글의 줄이 0.5px 넘게 옮겨 갔는지 */
+export const haveMoved = (before: readonly BoxJson[], after: readonly BoxJson[]): boolean => before.some(({ x, y }, i) => {
+	const line = after[i];
+	return line !== undefined && Math.hypot(line.x - x, line.y - y) > 0.5;
+});
 
 /** 글이 실제로 차지한 줄마다의 상자. 글 상자는 글보다 넓을 수 있다 */
 export function textLines(element: Element, ruler: Ruler): readonly BoxJson[] {

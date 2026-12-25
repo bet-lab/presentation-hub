@@ -1,8 +1,8 @@
 import { readAdjust, readPlace } from './deck-plan.wire.ts';
 import { placeOf, pointer } from './element-place.client.ts';
 import {
-	columnsNear, createRuler, elementAt, firstText, groupOf, isPair, lettersOf, nameOf, readSight, splitOf, textLines, tracksOf, widthOf, type Ruler,
-	type Sight
+	columnsNear, createRuler, elementAt, firstText, groupOf, haveMoved, isPair, lettersOf, nameOf, readSight, splitOf, textLines, tracksOf, widthOf,
+	type Ruler, type Sight
 } from './element-read.client.ts';
 import type { BoxJson, ColumnsJson, ElementAnswerJson, ElementCommandJson, ElementWarningJson, PickedJson, PlaceJson } from './element-tool.wire.ts';
 import type { StageFrame } from './mount.client.ts';
@@ -61,7 +61,7 @@ export function createElementTool(frame: StageFrame): ElementTool {
 		if (placed === null) return null;
 		const { others, texts, pictures } = around(screen, ruler, element);
 		const text = firstText(seen, ruler);
-		const letters = () => text && lettersOf(frame, text);
+		const letters = () => text && lettersOf(frame, text, ruler);
 		const now = { letters: letters(), width: widthOf(element, ruler) };
 		const mine = worn.filter((one) => one.seen.some((found) => found.element === element));
 		const own = mine.findLast((one) => isOwn(content, one)) ?? null;
@@ -110,9 +110,8 @@ export function createElementTool(frame: StageFrame): ElementTool {
 		const adjust = readAdjust([{ ...place, align: side === 'right' ? 'left' : 'right' }]);
 		const [item] = adjust instanceof InvalidValue ? [] : adjust;
 		if (item === undefined) return false;
-		const starts = (): readonly number[] => textLines(seen.element, ruler).map(({ x }) => x);
-		const before = starts();
-		return values.trying(seen, item, starts).some((x, line) => Math.abs(x - (before[line] ?? x)) > 0.5);
+		const lines = (): Lines => textLines(seen.element, ruler);
+		return haveMoved(lines(), values.trying(seen, item, lines));
 	};
 
 	const columnsOf = (content: SceneProps, screen: Sight, ruler: Ruler, element: Element | null, worn: readonly Worn[]): ColumnsJson | null => {

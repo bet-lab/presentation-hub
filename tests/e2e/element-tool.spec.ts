@@ -72,6 +72,49 @@ export default defineScene({
 </style>
 `
 };
+/** 가운데로 모은 세로 묶음과 왼쪽으로 모은 격자. 폭을 정한 상자와 글에 맡긴 상자를 섞어 둔다. 두 묶음은 모두 가로 140 부터 1140 까지다 */
+const ALIGN_SCENE = {
+	'scene.ts': `import { defineScene, text } from '@presentation-hub/scene-kit';
+
+export default defineScene({
+	id: 'align-lab', version: 1, name: '정렬 시험', kind: 'slide',
+	props: {
+		full: text({ label: '온 폭' }), fixed: text({ label: '정한 폭' }), wrapped: text({ label: '여러 줄' }), hugging: text({ label: '한 줄' }),
+		least: text({ label: '가장 좁은 폭' }), middle: text({ label: '가운데 글' }), label: text({ label: '이름표' })
+	}
+});
+`,
+	'preview.json': '{ "full": "온 폭", "fixed": "정한 폭", "wrapped": "여러 줄", "hugging": "한 줄", "least": "가장 좁은 폭", "middle": "가운데 글", "label": "이름표" }\n',
+	'Scene.svelte': `<script lang="ts">
+	import type { SceneInput } from '@presentation-hub/scene-kit';
+
+	let { props, canvas }: SceneInput = $props();
+</script>
+
+<section style:width="{canvas.width}px" style:height="{canvas.height}px">
+	<div class="column">
+		<p id="full">{props.full}</p><p id="fixed">{props.fixed}</p><p id="wrapped">{props.wrapped}</p><p id="hugging">{props.hugging}</p><p id="least">{props.least}</p>
+	</div>
+	<div class="grid"><p id="middle">{props.middle}</p><p id="label">{props.label}</p></div>
+</section>
+
+<style>
+	section { box-sizing: border-box; padding: 40px 140px; background: var(--color-slide-bg); color: var(--color-text-primary); font-family: var(--font-sans); }
+	section, section :global(*) { transition: all 1s; }
+	p { margin: 0; font-size: 30px; }
+	.column { display: flex; flex-direction: column; align-items: center; }
+	.grid { display: grid; justify-items: start; margin-top: 40px; }
+	#full { width: 100%; }
+	#fixed { width: 600px; }
+	#wrapped { max-width: 300px; }
+	#least { min-width: 500px; }
+	#middle { width: 600px; text-align: center; }
+</style>
+`
+};
+const ALIGN_PROPS = { full: '온 폭의 글', fixed: '폭을 정한 글', wrapped: '폭의 끝에 닿아 여러 줄로 접히는 조금 긴 글', hugging: '한 줄로 끝난 글', least: '더 좁아지지 않는 글', middle: '가운데로 맞춘 글', label: '이름표의 글' };
+const CATEGORIES = ['규칙 30', '아주 길어서 막대 아래에서 여러 줄로 접히는 범주의 이름', '규칙 110', '규칙 184'];
+
 const PROPS = { title: '덧씌운 값을 재는 장', points: ['칸 전체와 항목의 값을 함께 가진 글', '칸 전체의 값만 가진 글'], axis: '가로축', card: '절반으로 줄인 글', floor: '바닥에 눕힌 글' };
 
 let content: Awaited<ReturnType<typeof copyExampleContent>>;
@@ -81,9 +124,11 @@ test.use({ viewport: { width: 1000, height: 640 } });
 test.beforeAll(async () => {
 	test.setTimeout(120_000);
 	content = await copyExampleContent();
-	const dir = join(content.root, 'scenes/element-lab');
-	await mkdir(dir, { recursive: true });
-	for (const [name, text] of Object.entries(SCENE)) await writeFile(join(dir, name), text);
+	for (const [scene, files] of [['element-lab', SCENE], ['align-lab', ALIGN_SCENE]] as const) {
+		const dir = join(content.root, 'scenes', scene);
+		await mkdir(dir, { recursive: true });
+		for (const [name, text] of Object.entries(files)) await writeFile(join(dir, name), text);
+	}
 	const segment = (id: string, over: object = {}) => ({ id, scene: 'element-lab', sceneVersion: 1, seed: 1, props: PROPS, beats: [{ at: 1, dur: 200 }], ...over });
 	await putDeck(content.root, 'elements', JSON.stringify({
 		v: 1, id: 'elements', title: 'elements', canvas: { w: 1280, h: 720 }, theme: 'default',
@@ -92,7 +137,15 @@ test.beforeAll(async () => {
 				canvas: { w: 1280, h: 800 },
 				adjust: [{ at: '/points', size: 30 }, { at: '/points/0', text: PROPS.points[0], size: 40, weight: 700 }, { at: '/title', move: [12, 5], width: 700 }]
 			}),
-			segment('redrawn', { canvas: { w: 1280, h: 800, fit: 'redraw' } })
+			segment('redrawn', { canvas: { w: 1280, h: 800, fit: 'redraw' } }),
+			segment('aligned', { scene: 'align-lab', props: ALIGN_PROPS }),
+			segment('saved', {
+				scene: 'align-lab', props: ALIGN_PROPS,
+				adjust: [{ at: '/wrapped', align: 'right' }, { at: '/hugging', align: 'right', width: 400 }, { at: '/fixed', align: 'right', width: 400 }]
+			}),
+			segment('bars', {
+				scene: 'chart', props: { title: '막대', form: 'bar', categories: CATEGORIES, series: ['한 계열'], values: [[26.1, 6.1, 14.6, 0.4]] }
+			})
 		]
 	}));
 	hub = await startHub({ content: content.root });
@@ -228,6 +281,69 @@ test('끈 거리를 옮긴 자리의 값으로 바꿔 걸면 줄이거나 돌리
 			await ask(page, { act: 'try', adjust: null });
 		}
 		expect(await html()).toBe(plain);
+	}
+});
+
+/** 글의 줄마다 왼쪽 끝과 오른쪽 끝. 장면의 px 다 */
+const linesOf = (page: Page, id: string, { layout }: Drawn): Promise<number[][]> => player(page).evaluate(([name, s, ox]) => {
+	const range = document.createRange();
+	range.selectNodeContents(document.querySelector(`.ph-stage:not([inert]) #${name}`)!);
+	return [...range.getClientRects()].map(({ left, right }) => [(left - ox) / s, (right - ox) / s]);
+}, [id, layout.s, layout.ox] as const);
+const SAME = { s: 1, ox: 0, oy: 0 };
+
+test('정렬은 장면이 폭을 정한 상자를 옮기지 않고 그 안의 줄을 맞춘다. 폭을 글에 맡긴 상자는 함께 옮긴다', async ({ page }) => {
+	await connect(page);
+	const drawn = await draw(page, { segment: 'aligned', beat: 0 });
+	expect(await linesOf(page, 'wrapped', drawn)).toHaveLength(2);
+	/** 모든 줄이 이 자리의 그쪽에 붙었다 */
+	const flush = async (id: string, side: 'left' | 'center' | 'right', [from, to]: readonly [number, number]): Promise<void> => {
+		for (const [left = 0, right = 0] of await linesOf(page, id, drawn)) {
+			const off = { left: left - from, center: (left + right - from - to) / 2, right: right - to }[side];
+			expect(Math.abs(off), `${id} ${side} ${left} ${right}`).toBeLessThanOrEqual(0.5);
+		}
+	};
+	for (const [id, now, area] of [
+		['full', 'left', [140, 1140]], ['fixed', 'left', [340, 940]], ['wrapped', 'left', [140, 1140]], ['hugging', 'center', [140, 1140]],
+		['least', 'left', [140, 1140]], ['middle', 'center', [140, 740]], ['label', 'left', [140, 1140]]
+	] as const) {
+		expect((await look(page, { at: `/${id}` })).picked, id).toMatchObject({ aligns: true, letters: { now: { align: now } } });
+		for (const side of ['left', 'center', 'right'] as const) {
+			await ask(page, { act: 'try', adjust: [{ at: `/${id}`, align: side }] });
+			await flush(id, side, area);
+			expect((await look(page, { at: `/${id}` })).picked?.letters?.now.align, `${id} ${side}`).toBe(side);
+		}
+	}
+
+	// 폭을 함께 주어도 옮길 상자는 장면이 놓은 대로 가린다. 덱에 적힌 값도 같은 자리다
+	const wide = [{ at: '/hugging', align: 'right', width: 400 }, { at: '/fixed', align: 'right', width: 400 }];
+	await ask(page, { act: 'try', adjust: wide });
+	for (const segment of ['aligned', 'saved']) {
+		if (segment === 'saved') await draw(page, { segment, beat: 0 });
+		near(await boxOf(page, 'hugging', drawn, SAME), { ...await boxOf(page, 'hugging', drawn, SAME), x: 740, w: 400 });
+		near(await boxOf(page, 'fixed', drawn, SAME), { ...await boxOf(page, 'fixed', drawn, SAME), x: 440, w: 400 });
+		await flush('hugging', 'right', [740, 1140]);
+		await flush('fixed', 'right', [440, 840]);
+	}
+	await flush('wrapped', 'right', [140, 1140]);
+});
+
+test('차트의 범주 이름은 정렬을 주어도 막대 아래에 남는다. 접힌 이름은 줄만 맞춘다', async ({ page }) => {
+	await connect(page);
+	const drawn = await draw(page, { segment: 'bars', beat: 0 });
+	await player(page).evaluate(() => {
+		document.querySelectorAll('.ph-stage:not([inert]) .category').forEach((label, i) => { label.id = `category-${i}`; });
+	});
+	for (const [item, aligns] of [[0, false], [1, true], [3, false]] as const) {
+		const place = { at: `/categories/${item}`, text: CATEGORIES[item] };
+		const id = `category-${item}`;
+		const plain = await boxOf(page, id, drawn, SAME);
+		expect((await look(page, place)).picked, id).toMatchObject({ aligns, letters: { now: { align: 'center' } } });
+		for (const align of ['left', 'center', 'right']) {
+			await ask(page, { act: 'try', adjust: [{ ...place, align }] });
+			near(await boxOf(page, id, drawn, SAME), plain);
+		}
+		await ask(page, { act: 'try', adjust: null });
 	}
 });
 
