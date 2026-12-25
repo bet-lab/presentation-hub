@@ -16,7 +16,7 @@ export type NotesState = { notes: Note[]; drafts: Record<string, string> };
 type Spot = Omit<Note, 'id' | 'text' | 'gone'>;
 type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
-export const draftKey = (deck: string, segment: string) => deck + '/' + segment;
+export const placeKey = (deck: string, segment: string) => deck + '/' + segment;
 
 /** 저장소를 막은 브라우저에서는 읽기만 해도 던진다. */
 export function tabStorage(): Store | null {
@@ -56,7 +56,7 @@ export function createNotes(name: string, store: Store | null, publish: (state: 
 
 	return {
 		write(deck: string, segment: string, text: string) {
-			const key = draftKey(deck, segment);
+			const key = placeKey(deck, segment);
 			put({ drafts: { ...without(key), ...(text && { [key]: text }) } });
 		},
 		/** 적은 글은 목록으로 옮기고 쓰던 자리를 비운다. */
@@ -64,7 +64,7 @@ export function createNotes(name: string, store: Store | null, publish: (state: 
 			const words = text.trim().toWellFormed();
 			if (!words || state.notes.length >= MOST) return false;
 			const id = 1 + Math.max(0, ...state.notes.map(({ id }) => id));
-			put({ notes: [...state.notes, { ...spot, id, text: words, gone: false }], drafts: without(draftKey(spot.deck, spot.segment)) });
+			put({ notes: [...state.notes, { ...spot, id, text: words, gone: false }], drafts: without(placeKey(spot.deck, spot.segment)) });
 			return true;
 		},
 		remove(note: Note) { put({ notes: state.notes.filter(({ id }) => id !== note.id) }); },

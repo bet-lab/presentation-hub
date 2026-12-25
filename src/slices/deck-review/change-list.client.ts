@@ -1,5 +1,5 @@
 /** 바뀐 구간의 목록과 에이전트에게 부탁할 글에 쓰는 말이다. */
-import type { ChangeCause, SegmentChange } from './changes.wire.ts';
+import type { ChangeCause, DeckChange, SegmentChange } from './changes.wire.ts';
 
 const kinds: Record<SegmentChange['kind'], string> = { changed: '바뀐 구간', added: '새 구간', removed: '지운 구간', moved: '옮긴 구간' };
 const causes: Record<ChangeCause, string> = {
@@ -18,11 +18,16 @@ export const causeText = (item: SegmentChange) => [
 /** 0은 도착이다. 편집기와 요청 명령이 같은 자리를 같은 말로 부른다. */
 export const stopName = (stop: number) => stop === 0 ? '도착' : '멈춤점 ' + stop;
 
-export function summaryText({ total, folded, looked, doubtful }: { total: number; folded: number; looked: number; doubtful: number }) {
-	if (!total) return '바뀐 구간이 없습니다.';
-	if (looked < doubtful) return `구간 ${total}개가 바뀌었습니다. 화면을 견주는 중 ${looked}/${doubtful}`;
-	if (folded === total) return `구간 ${total}개의 장면 코드가 바뀌었고 멈춘 화면은 모두 같습니다.`;
-	return `구간 ${total}개가 바뀌었습니다.` + (folded ? ` 그 가운데 ${folded}개는 멈춘 화면이 같습니다.` : '');
+type Summary = { kind: DeckChange['kind']; total: number; folded: number; looked: number; doubtful: number; settings: number };
+
+export function summaryText({ kind, total, folded, looked, doubtful, settings }: Summary) {
+	if (kind === 'added') return `새 덱입니다. 구간 ${total}개가 있습니다.`;
+	if (kind === 'removed') return `실험에서 지운 덱입니다. 구간 ${total}개가 라이브에서 사라집니다.`;
+	if (!total) return settings ? `덱 설정 ${settings}개가 바뀌었습니다.` : '바뀐 구간이 없습니다.';
+	const rest = settings ? ` 덱 설정도 ${settings}개 바뀌었습니다.` : '';
+	if (looked < doubtful) return `구간 ${total}개가 바뀌었습니다.${rest} 화면을 견주는 중 ${looked}/${doubtful}`;
+	if (folded === total) return `구간 ${total}개의 장면 코드가 바뀌었고 멈춘 화면은 모두 같습니다.` + rest;
+	return `구간 ${total}개가 바뀌었습니다.` + (folded ? ` 그 가운데 ${folded}개는 멈춘 화면이 같습니다.` : '') + rest;
 }
 
 type Spot = { deck: string; segment: string; number: number; title: string; stop: number };

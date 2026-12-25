@@ -25,7 +25,7 @@ function source() {
 function session(...replies: (Response | Error | Promise<Response>)[]) {
 	const states: ReviewState[] = [];
 	const [workspace, live] = [source(), source()];
-	const request = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => {
+	const request = vi.fn<typeof fetch>(async () => {
 		const reply = replies.shift();
 		if (!reply) throw new Error('준비한 응답보다 많이 불렀다');
 		if (reply instanceof Error) throw reply;
@@ -221,7 +221,7 @@ it('승인의 결과를 모르면 다시 보내지 않고 목록부터 읽는다
 it('고칠 점은 한 번에 보내고, 제가 만든 커밋이면 다시 보라고 하지 않는다', async () => {
 	const gate = Promise.withResolvers<Response>();
 	const own = changes({ head: 'returned', tag: '"tag-2"', outside: ['decks/talk/requests/a.json'] });
-	const { review, request, state, workspace } = await opened(gate.promise, Response.json(own));
+	const { review, request, state, workspace } = await opened(gate.promise, Response.json(own), Response.json(changes({ head: 'later' })));
 	const sending = [review.giveBack([note]), review.giveBack([note])];
 	expect(state().doing).toBe('return');
 	workspace.tell('requests');
@@ -233,6 +233,10 @@ it('고칠 점은 한 번에 보내고, 제가 만든 커밋이면 다시 보라
 	expect(await Promise.all(sending)).toEqual([{ sent: true, gone: [] }, null]);
 	await tick();
 	expect(state()).toMatchObject({ doing: null, stale: false, problem: null, changes: { head: 'returned', tag: '"tag-2"' } });
+	// 요청 파일만 더한 커밋이라 받아 둔 그림을 그대로 쓴다
+	expect(state().shown).toEqual({ live: 'live-1', head: 'head-1' });
+	await review.refresh();
+	expect(state().shown).toEqual({ live: 'live-1', head: 'later' });
 });
 
 it('돌려보내는 사이 다른 저장이 끼었으면 다시 보게 한다', async () => {

@@ -14,6 +14,7 @@
 <script lang="ts">
 	import CheckIcon from '@lucide/svelte/icons/check';
 	import ChevronsUpDownIcon from '@lucide/svelte/icons/chevrons-up-down';
+	import Columns2Icon from '@lucide/svelte/icons/columns-2';
 	import GitBranchIcon from '@lucide/svelte/icons/git-branch';
 	import ArchiveRestoreIcon from '@lucide/svelte/icons/archive-restore';
 	import SlidersHorizontalIcon from '@lucide/svelte/icons/sliders-horizontal';
@@ -180,6 +181,15 @@
 			<DropdownMenu.Separator />
 			<DropdownMenu.Group>
 				<DropdownMenu.GroupHeading>실험</DropdownMenu.GroupHeading>
+				{#if workspace}
+					<DropdownMenu.Item class="min-h-9">
+						{#snippet child({ props })}
+							<a {...props} href={resolve('/(hub)/w/[name]/changes', { name: workspace.name })} data-sveltekit-preload-data="false" data-testid="workspace-menu-changes">
+								<Columns2Icon aria-hidden="true" />바뀐 구간 보기
+							</a>
+						{/snippet}
+					</DropdownMenu.Item>
+				{/if}
 				{#if workspace || workspaces?.some((item) => item.openable)}
 					<DropdownMenu.Item class="min-h-9" onSelect={() => (mode = 'manage')}>
 						<SlidersHorizontalIcon aria-hidden="true" />실험 관리

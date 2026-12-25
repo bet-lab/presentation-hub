@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readChanges, readGone, readMessage, type ChangesJson } from './changes.wire.ts';
+import { placeSearch, readPlace } from './place.client.ts';
 import { askText, causeText, quiet, returnedText, stopName, summaryText, type AskNote } from './change-list.client.ts';
 
 const segment = { id: 'one', scene: 'rule', sceneVersion: 1, seed: 1, props: { title: '제목' }, beats: [{ at: 0.5 }] };
@@ -58,15 +59,27 @@ describe('목록의 말', () => {
 	});
 
 	it('견주는 동안과 접은 뒤의 요약을 적는다', () => {
-		expect(summaryText({ total: 6, folded: 0, looked: 2, doubtful: 4 })).toBe('구간 6개가 바뀌었습니다. 화면을 견주는 중 2/4');
-		expect(summaryText({ total: 6, folded: 3, looked: 4, doubtful: 4 })).toBe('구간 6개가 바뀌었습니다. 그 가운데 3개는 멈춘 화면이 같습니다.');
-		expect(summaryText({ total: 3, folded: 3, looked: 3, doubtful: 3 })).toBe('구간 3개의 장면 코드가 바뀌었고 멈춘 화면은 모두 같습니다.');
-		expect(summaryText({ total: 0, folded: 0, looked: 0, doubtful: 0 })).toBe('바뀐 구간이 없습니다.');
+		const text = (more: object) => summaryText({ kind: 'changed', total: 0, folded: 0, looked: 0, doubtful: 0, settings: 0, ...more });
+		expect(text({ total: 6, looked: 2, doubtful: 4 })).toBe('구간 6개가 바뀌었습니다. 화면을 견주는 중 2/4');
+		expect(text({ total: 6, folded: 3, looked: 4, doubtful: 4 })).toBe('구간 6개가 바뀌었습니다. 그 가운데 3개는 멈춘 화면이 같습니다.');
+		expect(text({ total: 3, folded: 3, looked: 3, doubtful: 3 })).toBe('구간 3개의 장면 코드가 바뀌었고 멈춘 화면은 모두 같습니다.');
+		expect(text({ total: 2, settings: 1 })).toBe('구간 2개가 바뀌었습니다. 덱 설정도 1개 바뀌었습니다.');
+		expect(text({ settings: 2 })).toBe('덱 설정 2개가 바뀌었습니다.');
+		expect(text({})).toBe('바뀐 구간이 없습니다.');
+		expect(text({ kind: 'added', total: 4 })).toBe('새 덱입니다. 구간 4개가 있습니다.');
+		expect(text({ kind: 'removed', total: 4 })).toBe('실험에서 지운 덱입니다. 구간 4개가 라이브에서 사라집니다.');
 	});
 
 	it('정지 자리는 편집기와 같이 도착과 멈춤점으로 부른다', () => {
 		expect([0, 1, 2].map(stopName)).toEqual(['도착', '멈춤점 1', '멈춤점 2']);
 	});
+});
+
+it('보던 자리를 주소에 적고 다시 읽는다. 틀린 자리는 덱의 처음으로 본다', () => {
+	const place = { deck: 'talk', segment: '한 줄&둘', stop: 2 };
+	expect(placeSearch(place)).toBe('?deck=talk&segment=%ED%95%9C+%EC%A4%84%26%EB%91%98&beat=2');
+	expect(readPlace(placeSearch(place))).toEqual(place);
+	for (const beat of ['-1', '1.5', 'x', '', '1e3']) expect(readPlace('?segment=a&beat=' + beat)).toEqual({ deck: '', segment: 'a', stop: 0 });
 });
 
 describe('에이전트에게 부탁할 글', () => {

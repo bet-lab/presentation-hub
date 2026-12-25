@@ -1,0 +1,39 @@
+<!-- 돌려보낸 뒤 붙여 넣을 글과, 적은 글을 두고 합칠 때의 확인 -->
+<script lang="ts">
+	import Copy from '@lucide/svelte/icons/copy';
+	import { resolve } from '$app/paths';
+	import { Button } from '$hub-ui/ui/button/index.ts';
+	import * as Dialog from '$hub-ui/ui/dialog/index.ts';
+	import type { ReviewView } from './review-view.svelte.ts';
+
+	let { view, name, copy, asking = $bindable() }: { view: ReviewView; name: string; copy: (text: string) => void; asking: boolean } = $props();
+	const TALL = '[@media(hover:none)]:h-11';
+</script>
+
+<Dialog.Root bind:open={() => !!view.sent, (open) => { if (!open) view.closeSent(); }}>
+	<Dialog.Content class="gap-3 p-5 sm:max-w-lg">
+		<Dialog.Header class="text-left">
+			<Dialog.Title class="text-base font-semibold">고칠 점을 요청으로 남겼습니다.</Dialog.Title>
+			<Dialog.Description class="text-sm break-keep">아래 글을 에이전트 대화에 붙여 넣으면 요청을 읽고 이어서 고칩니다.</Dialog.Description>
+		</Dialog.Header>
+		<!-- 긴 글은 키보드로도 내려 읽을 수 있어야 한다 -->
+		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+		<pre class="max-h-60 overflow-y-auto rounded-md bg-muted p-3 font-sans text-xs whitespace-pre-wrap wrap-anywhere" tabindex="0" data-ask>{view.sent}</pre>
+		<Dialog.Footer class="flex-row justify-end gap-2">
+			<Button size="lg" variant="outline" class={TALL} href={resolve('/(hub)/w/[name]/requests', { name })}>요청 목록 열기</Button>
+			<Button size="lg" class={TALL} onclick={() => copy(view.sent)}><Copy />글 복사</Button>
+		</Dialog.Footer>
+	</Dialog.Content>
+</Dialog.Root>
+<Dialog.Root bind:open={asking}>
+	<Dialog.Content class="gap-3 p-5 sm:max-w-sm">
+		<Dialog.Header class="text-left">
+			<Dialog.Title class="text-base font-semibold">고칠 점을 보내지 않고 합칠까요?</Dialog.Title>
+			<Dialog.Description class="text-sm break-keep">적어 둔 고칠 점 {view.pending}개는 사라집니다.</Dialog.Description>
+		</Dialog.Header>
+		<Dialog.Footer class="flex-row justify-end gap-2">
+			<Button size="lg" variant="outline" class={TALL} onclick={() => { asking = false; }}>취소</Button>
+			<Button size="lg" class={TALL} onclick={() => { asking = false; void view.land(); }}>합치기</Button>
+		</Dialog.Footer>
+	</Dialog.Content>
+</Dialog.Root>

@@ -7,6 +7,8 @@ export type OpenEvents = (url: string) => Events;
 type Gone = { deck: string; segment: string };
 export type ReviewState = {
 	changes: ChangesJson | null;
+	/** 그림을 그릴 두 커밋이다. 다시 읽을 때만 바뀌어, 요청 파일을 더한 커밋에서는 받아 둔 그림을 그대로 쓴다. */
+	shown: { live: string; head: string } | null;
 	/** 화면이 기다리는 읽기다. 뒤에서 확인하는 읽기는 알리지 않는다. */
 	reading: boolean;
 	failure: { missing: boolean; message: string } | null;
@@ -28,6 +30,7 @@ const UNSURE = '합쳤는지 확인하지 못했습니다. 다시 읽은 목록�
 const LOST = '저장했는지 확인하지 못했습니다. 다시 보내기 전에 요청 목록에 같은 글이 있는지 확인하세요.';
 const LONG = '고칠 점이 너무 깁니다. 글을 줄이거나 나눠 보내세요. 쓴 글은 그대로 있습니다.';
 
+export const started: ReviewState = { changes: null, shown: null, reading: false, failure: null, stale: false, doing: null, problem: null, landed: false };
 export const approvable = ({ tag, blocks }: ChangesJson) => tag !== '' && !blocks.length;
 const sameDecks = (a: ChangesJson, b: ChangesJson) => JSON.stringify(a.decks) === JSON.stringify(b.decks);
 const jsonOf = (response: Response): Promise<unknown> => response.json().catch(() => null);
@@ -37,7 +40,7 @@ export function createReview({ name, base, publish, openEvents, request = fetch 
 }) {
 	const over = new AbortController();
 	const lines = new Set<{ close(): void }>();
-	let state: ReviewState = { changes: null, reading: false, failure: null, stale: false, doing: null, problem: null, landed: false };
+	let state = started;
 	let reading: Promise<void> | null = null;
 	let queued: 'show' | 'quiet' | null = null;
 	/** 일하는 동안 온 알림은 제 결과일 수 있어 끝난 뒤에 본다. */
@@ -91,7 +94,8 @@ export function createReview({ name, base, publish, openEvents, request = fetch 
 		const before = state.changes;
 		if (show || !before) {
 			unsure = false;
-			put({ changes: found, reading: false, failure: null, stale: false, problem: null });
+			const { live, head } = found;
+			put({ changes: found, shown: { live, head }, reading: false, failure: null, stale: false, problem: null });
 		} else if (unsure && !found.decks.length && !found.outside.length) {
 			put({ landed: true, problem: null });
 		} else if (found.live !== before.live || (found.head !== before.head && found.head !== own)
