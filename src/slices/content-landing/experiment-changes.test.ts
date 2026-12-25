@@ -165,9 +165,19 @@ describe('덱', () => {
 			.toMatchObject({ kind: 'changed', title: '새 책', settings: ['title'], segments: [] });
 	});
 
+	it('양쪽에서 다르게 고친 덱 설정만 막는다', () => {
+		const base = deck(a);
+		const next = { ...base, title: '실험' };
+		const both = (now: Deck, trial: Deck, settings: string[]) => compare({ base, now, next: trial }, untouched, [], settings)?.both;
+		expect(both({ ...base, title: '라이브' }, next, ['title'])).toBe(true);
+		expect(both({ ...base, theme: 'dark' }, next, ['title'])).toBe(false);
+		expect(both(base, next, ['title'])).toBe(false);
+		expect(both({ ...base, title: '라이브' }, { ...base, theme: 'dark' }, ['theme'])).toBe(false);
+	});
+
 	it('실험의 덱을 읽을 수 없으면 구간 없이 싣고, 라이브의 덱을 읽을 수 없으면 앞 화면 없이 싣는다', () => {
 		expect(compare({ base: deck(a), now: deck(a) }))
-			.toEqual({ id: 'book', kind: 'changed', title: '책', canvas: { now: { w: 1280, h: 720 }, next: null }, settings: [], theme: false, segments: [] });
+			.toEqual({ id: 'book', kind: 'changed', title: '책', canvas: { now: { w: 1280, h: 720 }, next: null }, settings: [], theme: false, both: false, segments: [] });
 		expect(brief(compare({ next: deck(a) }))).toEqual([['a', 'added', '', false]]);
 	});
 });

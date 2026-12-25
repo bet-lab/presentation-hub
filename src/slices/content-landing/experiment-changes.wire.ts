@@ -28,6 +28,8 @@ export type DeckChange = {
 	canvas: { now: Canvas | null; next: Canvas | null };
 	settings: string[];
 	theme: boolean;
+	/** 같은 덱 설정을 라이브에서도 다르게 고쳤다. */
+	both: boolean;
 	segments: SegmentChange[];
 };
 export type ChangeBlock = { code: 'dirty' | 'catchup' | 'build' | 'both' | 'conflict' | 'readonly'; message: string };
@@ -140,7 +142,7 @@ export function deckChange(
 		id, kind, title: (next ?? now ?? base)?.title ?? id,
 		canvas: { now: now && now.canvas, next: next && next.canvas }
 	} as const;
-	if (files.next && !next) return { ...deck, settings: [], theme: false, segments: [] };
+	if (files.next && !next) return { ...deck, settings: [], theme: false, both: false, segments: [] };
 
 	const [old, live, trial] = [sidesOf(base), sidesOf(now), sidesOf(next)];
 	const own = base && next ? difference(base, next) : { moved: [], settings: [] };
@@ -183,7 +185,9 @@ export function deckChange(
 	const place = ({ now, next }: SegmentChange) => next?.number ?? (now ? now.number - 0.5 : 0);
 	const settings = own.settings.filter((key) => !apart || apart.settings.includes(key));
 	if (kind === 'changed' && !segments.length && !settings.length && !theme) return null;
-	return { ...deck, settings, theme, segments: segments.sort((a, b) => place(a) - place(b)) };
+	// 덱 전체 글자처럼 여러 줄인 설정은 고친 줄이 떨어져 있으면 충돌 없이 섞인다.
+	const both = !!base && !!now && settings.some((key) => !same(Reflect.get(base, key), Reflect.get(now, key)));
+	return { ...deck, settings, theme, both, segments: segments.sort((a, b) => place(a) - place(b)) };
 }
 
 const note = v.strictObject({

@@ -34,7 +34,7 @@ const headOf = (root: string) => gitText(root, ['rev-parse', '--verify', 'HEAD^{
 const few = (names: readonly string[]) => names.slice(0, 3).join(', ') + (names.length > 3 ? ' 외 ' + (names.length - 3) + '곳' : '');
 
 const bothMessage = (owner: Owner, names: readonly string[]) =>
-	'라이브와 실험에서 같은 구간을 다르게 고쳤습니다(' + few(names) + '). ' + blockMessages.both[owner];
+	'라이브와 실험에서 같은 구간이나 그 구간의 장면, 테마를 다르게 고쳤습니다(' + few(names) + '). ' + blockMessages.both[owner];
 const conflictMessage = (owner: Owner, base: string, paths: readonly string[]) => base
 	? '라이브와 실험에서 고친 줄이 겹쳐 자동으로 합칠 수 없습니다(' + few(paths) + '). ' + blockMessages.both[owner]
 	: '실험과 라이브의 공통 커밋이 없어 합칠 수 없습니다. 필요한 파일을 새 실험으로 옮기세요.';

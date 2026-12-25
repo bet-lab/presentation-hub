@@ -270,6 +270,21 @@ describe('승인', () => {
 		expect([await git('show', 'HEAD:' + path), await git('show', 'HEAD:' + code)]).toEqual([next, lined('1', '라이브')]);
 	}, 60_000);
 
+	it('줄이 떨어진 덱 전체 글자를 양쪽에서 다르게 고쳤으면 덱을 막고, 다른 설정이면 막지 않는다', async () => {
+		const typed = (more: object, type: object) => format({ ...letters('ab'), ...more, type });
+		const type = { scale: 1, title: { font: 'sans', weight: 700 }, body: { font: 'sans', weight: 400 } };
+		const { edit, changes, post, tip, git, commitLive } = await openChanges(undefined, { [path]: typed({}, type) });
+		await edit({ [path]: typed({}, { ...type, scale: 1.2 }) });
+		await commitLive({ [path]: typed({ title: '라이브' }, type) });
+		expect(await changes()).toMatchObject({ blocks: [], decks: [{ settings: ['type'], both: false }] });
+		await commitLive({ [path]: typed({}, { ...type, body: { ...type.body, weight: 500 } }) });
+		const body = await changes();
+		expect(body.decks).toMatchObject([{ settings: ['type'], both: true, segments: [] }]);
+		expect(body.blocks).toEqual([{ code: 'both', message: '라이브와 실험에서 같은 구간이나 그 구간의 장면, 테마를 다르게 고쳤습니다(「책」 덱 설정). 작업 사본에서 hub catchup으로 라이브를 받아 어느 쪽을 쓸지 정하세요.' }]);
+		expect(await post('land', body.tag)).toMatchObject({ status: 409, body: { message: body.blocks[0].message } });
+		expect(await tip(git)).toBe(body.live);
+	}, 60_000);
+
 	it('노트를 다른 멈춤점으로 옮긴 구간을 라이브에서도 고쳤으면 거절한다', async () => {
 		const beats = (...notes: (string | undefined)[]) => ({ beats: [{ at: 0.5, notes: notes[0] }, { at: 1, notes: notes[1] }] });
 		const { edit, changes, post, tip, git, commitLive } = await openChanges(deck(segment('a', 'a', beats('말')), segment('b')));

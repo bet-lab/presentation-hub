@@ -196,9 +196,11 @@ export async function compareCommits(
 	};
 }
 
-/** 막는 까닭에 적을 구간이다. 화면처럼 덱의 제목과 구간 번호로 부른다. */
-export const crossedNames = (decks: readonly DeckChange[]) => decks.flatMap(({ title, segments }) =>
-	segments.filter(({ both }) => both).map(({ now, next }) => {
+/** 막는 까닭에 적을 덱 설정과 구간이다. 화면처럼 덱의 제목과 구간 번호로 부른다. */
+export const crossedNames = (decks: readonly DeckChange[]) => decks.flatMap(({ title, both, segments }) => {
+	const crossed = segments.filter(({ both }) => both).map(({ now, next }) => {
 		const side = next ?? now;
 		return '「' + title + '」' + (side ? ' ' + side.number + '번' : '');
-	}));
+	});
+	return both ? ['「' + title + '」 덱 설정', ...crossed] : crossed;
+});
