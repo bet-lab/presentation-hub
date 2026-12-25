@@ -75,7 +75,14 @@ describe('장면이 닿을 수 있는 자리', () => {
 		["import a from '../../secret/a.ts';", ['']],
 		["import a from '\\x2e./other/a.ts';", ['']],
 		['.a { background: url(\\2e\\2e/other/a.svg) }', ['']],
-		["import a from '..\\/other/a.ts';", ['']]
+		["import a from '..\\/other/a.ts';", ['']],
+		["import a from '.\\./_shared/a.ts';", ['']],
+		["import a from '\\../_shared/a.ts';", ['_shared/']],
+		["import a from '\\.\\./_shared/a.ts';", ['']],
+		["import a from '.\\\n./_shared/a.ts';", ['']],
+		['.a { background: url(.\\./_art/a.svg) }', ['']],
+		['const ext = /\\.(?:png|svg)$/; const num = /^\\d+\\.\\d*$/; const end = /[^.]\\.$/;', []],
+		["const parts = name.split(/\\./); const rest = [...parts];", []]
 	])('%s', (text, refs) => {
 		expect(outsideRefs('card/scene.ts', text)).toEqual(refs);
 	});
