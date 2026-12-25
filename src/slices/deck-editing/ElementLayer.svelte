@@ -32,7 +32,7 @@
 	/** 포인터가 끌 수 있는 상자 안에 있다 */
 	let over = $state(false);
 	let press: Press | null = null;
-	let last: { time: number; client: Point } | null = null;
+	let last: { time: number; client: Point; segment: string | undefined } | null = null;
 	const layout = $derived(view.preview?.result?.layout);
 	/** 앞 그림의 배치와 그때의 구간과 비율 */
 	let known = $state.raw<{ layout: NonNullable<typeof layout>; made: string }>();
@@ -97,9 +97,11 @@
 			event.preventDefault();
 			if (actions.current().chosen.length > 1) actions.choose([]);
 			const client = { x: event.clientX, y: event.clientY };
-			const soon = !!last && event.timeStamp - last.time < DOUBLE_MS;
+			// 그사이 다른 구간으로 갔으면 두 번 누른 것이 아니다
+			const segment = view.segment?.id;
+			const soon = !!last && last.segment === segment && event.timeStamp - last.time < DOUBLE_MS;
 			const again = soon && !!last && Math.hypot(client.x - last.client.x, client.y - last.client.y) <= SAME_PX;
-			last = { time: event.timeStamp, client };
+			last = { time: event.timeStamp, client, segment };
 			const inside = tool.box !== null && isInside(tool.box, at);
 			const isTouch = event.pointerType === 'touch';
 			const chooses = kind === 'move' && !again;
