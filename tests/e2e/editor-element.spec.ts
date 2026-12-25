@@ -422,7 +422,7 @@ test('무대에서 글을 고르면 속성의 목록도 그 글이 든 항목을
 	await expect(order).toHaveText(/^4\./);
 });
 
-test('목록에서 고른 항목을 옮기거나 지워 무대에서 고른 글의 번호가 밀려도 목록은 그 항목에 머문다. 무대의 항목을 옮긴 것은 되돌려도 함께 간다', async ({ page, controls }) => {
+test('목록에서 고른 항목을 옮기거나 지워 무대에서 고른 글의 번호가 밀려도 목록은 그 항목에 머문다. 무대의 항목은 되돌리거나 옮겨 보는 동안에도 놓치지 않는다', async ({ page, controls }) => {
 	const props = await preview('timeline');
 	await controls.open((deck) => {
 		deck.segments = [{ id: 'line', scene: 'timeline', sceneVersion: 1, seed: 1, props, beats: [{ at: 1 }] }];
@@ -431,12 +431,13 @@ test('목록에서 고른 항목을 옮기거나 지워 무대에서 고른 글�
 	const order = list.getByRole('combobox', { name: '항목 순서' });
 	/** 무대가 다시 그려 고른 글을 새 자리에서 찾을 때까지 기다린다 */
 	const follows = (text: string) => expect.poll(async () => Math.abs((await boxNow(said(page, text))).x - (await boxNow(outline(page))).x)).toBeLessThan(20);
-	async function press(name: string, text: string) {
+	async function moves(act: () => Promise<void>, text: string) {
 		const from = (await box(outline(page))).x;
-		await button(list, name).click();
+		await act();
 		await expect.poll(async () => Math.abs((await boxNow(outline(page))).x - from), { message: '고른 글이 옮겨지지 않았다' }).toBeGreaterThan(20);
 		await follows(text);
 	}
+	const press = (name: string, text: string) => moves(() => button(list, name).click(), text);
 	const item = async (option: RegExp) => {
 		await order.click();
 		await page.getByRole('option', { name: option }).click();
@@ -466,6 +467,22 @@ test('목록에서 고른 항목을 옮기거나 지워 무대에서 고른 글�
 	await expect(order).toHaveText('2. 2004');
 	await button(page, '되돌리기').click();
 	await expect(order).toHaveText('3. 2004');
+	await follows('규칙 110');
+
+	// 방향키로 옮겨 보는 동안 무대는 옮긴 차례를 그리지만, 목록의 차례는 놓을 때 바뀐다
+	const carry = async (key: string) => {
+		await moves(() => page.keyboard.press(key), '규칙 110');
+		await expect(order).toHaveText('3. 2004');
+	};
+	await button(list, '순서 이동').press('Space');
+	await carry('ArrowUp');
+	await page.keyboard.press('Escape');
+	await expect(order).toHaveText('3. 2004');
+	await button(list, '순서 이동').press('Space');
+	for (const key of ['ArrowDown', 'ArrowUp', 'ArrowUp', 'ArrowUp']) await carry(key);
+	await page.keyboard.press('Space');
+	await expect(order).toHaveText('1. 2004');
+	await expect(list.getByRole('textbox', { name: '이름', exact: true })).toHaveValue('규칙 110');
 	await follows('규칙 110');
 });
 

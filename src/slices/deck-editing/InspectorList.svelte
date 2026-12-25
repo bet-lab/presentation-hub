@@ -36,6 +36,7 @@
 	const moving = $derived(drag !== null && drag.revision === view.revision && view.writable);
 	// 그 밖의 목록은 무대에서 글을 고르면 그 글이 든 항목을 연다. 그 뒤로 항목의 차례가 바뀌면 함께 가고, 여기서 다른 항목을 고르거나 더하거나
 	// 지우면 무대에서 다시 고를 때까지 그 항목에 머문다. 고친 뒤 무대가 글을 다시 찾기 전의 번호는 낡은 것이라, 번호나 고른 횟수가 바뀔 때만 옮긴다.
+	// 방향키로 옮겨 보는 동안의 번호는 무대에만 그린 차례의 것이라 따르지 않는다. 놓으면 write가 그 자리를 열고, 그만두면 번호가 되돌아온다.
 	const led = $derived(boxes ? undefined : itemAt(context.at, path));
 	const picks = $derived(context.picks);
 	let seen = -1;
@@ -45,7 +46,7 @@
 		if (picks !== seen) following = to !== undefined;
 		seen = picks;
 		untrack(() => {
-			if (following && to !== undefined && to < items.length) show(to);
+			if (following && !moving && to !== undefined && to < items.length) show(to);
 		});
 	});
 	function choose(at: number) {
