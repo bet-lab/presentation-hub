@@ -11,6 +11,7 @@
 	import LibraryPicture from './LibraryPicture.svelte';
 	import PictureViewer from './PictureViewer.svelte';
 	import Recording from './Recording.svelte';
+	import Swatches from './Swatches.svelte';
 	import DeckReadings from './DeckReadings.svelte';
 	import { itemPieces, type LibraryItemJson } from './item.wire.ts';
 	import { capture, mediaUrl, missingPicture, pageNumber, recording, sceneImage, type SceneSource } from './pictures.client.ts';
@@ -97,7 +98,7 @@
 			{#if item.detail?.use}<p>{item.detail.use}</p>{/if}
 		{/if}
 		{#if item.detail?.fonts?.length}<p>{item.detail.fonts.join(' · ')}</p>{/if}
-		{#if item.detail?.colors?.length}<p>{item.detail.colors.join(' · ')}</p>{/if}
+		{#if item.detail?.colors?.length}<Swatches colors={item.detail.colors.map((color) => ({ color }))} />{/if}
 	{:else if item.kind === 'asset' && item.detail}
 		{#if Array.isArray(item.detail.value)}<p>{item.detail.value.join(' · ')}</p>
 		{:else if item.detail.kind === 'font'}<p>{item.detail.value}</p>{/if}
