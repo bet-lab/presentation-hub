@@ -81,6 +81,17 @@ it('권한 확인 중에 겹친 POST와 그 사이 끝난 자동 회차는 이�
 	await schedule.close();
 });
 
+it('상태만 읽을 때와 달리 실행을 접수할 때는 라이브를 새로 확인한다', async () => {
+	const schedule = manual();
+	// 상태 조회가 방금 확인한 값을 쓰는 동안 라이브가 바뀌었다.
+	const handle = createSyncStatus(schedule, { writeBlocked: (starting) => starting });
+	expect(await (await handle(new Request(url))).json()).toMatchObject({ writeBlocked: false });
+	const response = await handle(post());
+	expect(response.status).toBe(409);
+	expect(await response.json()).toMatchObject({ sync: { report: null }, writeBlocked: true });
+	await schedule.close();
+});
+
 it('쓰기 제한과 진단 예외는 실행을 닫고 최신 상태만 보여 준다', async () => {
 	const schedule = manual();
 	for (const writeBlocked of [() => true, () => Promise.reject(new Error('/private/secret'))]) {

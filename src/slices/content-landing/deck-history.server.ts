@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { readBlobs, sizedBlobs } from '../../platform/git-blobs.server.ts';
 import { gitBytes, gitText } from '../../platform/git.server.ts';
 import { versionPage, type DeckSave } from './deck-history.wire.ts';
+import { withFailureLog } from './failure-log.server.ts';
 import { inHistory } from './objects.server.ts';
 import type { DeckSavePorts } from './ports.ts';
 import { unavailable, type ResourceAccess } from './resource-access.server.ts';
@@ -96,6 +97,7 @@ export function createDeckHistory(access: ResourceAccess, ports: DeckSavePorts) 
 	async function locate(request: Request, name?: string) {
 		const found: { place: Place | null } = { place: null };
 		const response = await access.read(request, name, {
+			kind: 'deck-history',
 			async readOnly(root) {
 				found.place = await placeOf(root);
 				return new Response(null);
@@ -113,7 +115,7 @@ export function createDeckHistory(access: ResourceAccess, ports: DeckSavePorts) 
 		const found = await locate(request, name);
 		if (found instanceof Response) return found;
 		const { place } = found;
-		try {
+		return withFailureLog('deck-history', async () => {
 			if (commit !== undefined) {
 				const bytes = place && await versionBytes(place, id, commit);
 				return bytes ? new Response(new Uint8Array(bytes), { headers: responseHeaders(fileTag(bytes)) }) : missing();
@@ -123,8 +125,6 @@ export function createDeckHistory(access: ResourceAccess, ports: DeckSavePorts) 
 				(names) => textsOf(place?.root ?? '', names), ports.difference
 			);
 			return page ? Response.json(page, { headers: responseHeaders() }) : missing();
-		} catch {
-			return unavailable();
-		}
+		}).catch(unavailable);
 	};
 }

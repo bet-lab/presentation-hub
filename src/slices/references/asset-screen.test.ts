@@ -1,5 +1,6 @@
 /** 화면이 내보낼 번호, 사본별로 받은 읽기 권한과 매체 사용처를 검사한다. */
-import { expect, it } from 'vitest';
+import { expect, it, onTestFinished, vi } from 'vitest';
+import { showAssets } from './asset-screen-harness.client.ts';
 import { assetCatalog, choices, cropRect, type Original } from './asset-screen.client.ts';
 
 const picture = 'media:' + '1'.repeat(64);
@@ -52,3 +53,49 @@ it('정수 화소 두 점을 어느 순서로 짚어도 두 모서리를 정확�
 		expect([box.y, box.y + box.height].sort()).toEqual([a.y, b.y].sort());
 	}
 });
+
+it.each<[string, () => Response, number]>([
+	['같은 판이면 받은 첫 답을 그대로 쓰고', () => reply('첫 무늬', 'now'), 1],
+	['판이 다르면 그 사이의 변경을 다시 읽고', () => reply('첫 무늬', 'before'), 2],
+	['판을 싣지 않은 답이면 다시 읽고', () => reply('첫 무늬'), 2],
+	['첫 조회가 실패했으면 다시 읽고', () => Response.json({}, { status: 503, headers: { 'X-Hub-Event-Revision': 'now' } }), 2]
+])('구독한 때와 첫 조회가 %s, 연결과 답 가운데 무엇이 먼저 와도 같다', async (_, answer, reads) => {
+	for (const early of [true, false]) {
+		const first = Promise.withResolvers<Response>();
+		const request = vi.fn<typeof fetch>().mockReturnValueOnce(first.promise);
+		if (reads === 2) request.mockResolvedValueOnce(reply('새 무늬', 'now'));
+		vi.stubGlobal('fetch', request);
+		const source = Object.assign(new EventTarget(), { readyState: 1, close: vi.fn() });
+		vi.stubGlobal('EventSource', Object.assign(function open() { return source; }, { OPEN: 1, CLOSED: 2 }));
+		onTestFinished(() => { vi.unstubAllGlobals(); });
+		const { target, close } = showAssets('/events-' + early);
+		const connect = () => {
+			for (const type of ['open', 'subscribed', 'build', 'decks']) {
+				source.dispatchEvent(new MessageEvent(type, { data: '{}', lastEventId: 'greeting:now' }));
+			}
+		};
+		if (early) connect();
+		first.resolve(answer());
+		await settle();
+		if (!early) connect();
+		await settle();
+		expect(request).toHaveBeenCalledTimes(reads);
+		expect(target.textContent).toContain(reads === 1 ? '첫 무늬' : '새 무늬');
+		// 구독한 뒤의 실제 알림은 판을 비교하지 않고 읽는다.
+		request.mockResolvedValueOnce(reply('바뀐 무늬', 'later'));
+		source.dispatchEvent(new MessageEvent('library', { data: '{}', lastEventId: 'later' }));
+		await settle();
+		expect(request).toHaveBeenCalledTimes(reads + 1);
+		expect(target.textContent).toContain('바뀐 무늬');
+		await close();
+	}
+});
+
+const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+function reply(title: string, revision?: string) {
+	const asset = { ...fields, title, id: 'asset-one', kind: 'asset', from: source.id, detail: { kind: 'image', value: picture } };
+	return Response.json({
+		items: [asset, source], reasons: {}, sets: [], statements: [], statementTags: [], assetUsage: [], writable: true
+	}, { headers: revision ? { 'X-Hub-Event-Revision': revision } : {} });
+}

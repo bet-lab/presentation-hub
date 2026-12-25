@@ -11,7 +11,7 @@ import {
 } from './recovery.server.ts';
 import type { RecoveryResult } from './recovery-schedule.server.ts';
 import { indexSnapshot, sameIndex } from './index-lock.server.ts';
-import { compareDisk, distinctPaths, sameChanges } from './worktree.server.ts';
+import { compareLive, distinctPaths, sameChanges } from './worktree.server.ts';
 import { NoRecord, WriteRecord } from './write.model.ts';
 import { ObjectName, WritePath } from './write.values.ts';
 import type { CommittedFile, FileChange, WriteInspection, WriteReport } from './write.wire.ts';
@@ -34,6 +34,8 @@ export type ResolveExternal = SaveFiles & { action: 'accept' | 'discard' };
 export type WriteTransaction = {
 	read(path: string, commit?: string): Promise<CommittedFile>;
 	inspect(): Promise<WriteInspection>;
+	/** 지금 커밋의 이름만 읽는다. 큐 밖에서도 부를 수 있다. */
+	head(): Promise<string>;
 	prepareRecovery(): Promise<RecoveryResult | null>;
 	recover(): Promise<WriteReport>;
 	save(input: SaveFiles): Promise<WriteReport>;
@@ -77,7 +79,8 @@ async function unchanged(
 	if (!reviewed.length && !await keepsIgnored(site, before, after, record.paths.map(path => path.text))) return false;
 	const index = await readIndex(site);
 	if (!index || difference(before, index).length) return false;
-	const disk = await compareDisk(site, before, after);
+	// 브랜치를 옮기기 직전에는 앞에서 확인한 파일도 모두 다시 읽는다.
+	const disk = await compareLive(site, before, after, recorded);
 	if (!disk || disk.different.length !== reviewed.length || !sameChanges(disk.changes, reviewed)) return false;
 	// 전체 파일을 읽는 동안 등록이나 Git의 훅 경로가 바뀔 수 있다. 마지막에 자격과 HEAD·기록을 함께 본다.
 	await recheckWriter(site);
@@ -173,6 +176,7 @@ export async function openWriteTransaction(target: WriteTarget, progress?: Write
 			return readCommitted(site, head, path);
 		},
 		inspect: () => inspect(site),
+		head: async () => (await readHead(site)).text,
 		prepareRecovery: () => writeInTurn(async () => {
 			await recheckWriter(site);
 			return prepareRecovery(site);

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { cp, readFile, readdir, writeFile } from 'node:fs/promises';
+import { cp, readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { PNG } from 'pngjs';
@@ -79,6 +79,12 @@ test('두 덱의 모든 자리와 작업 공간을 따로 찍고 같은 자리�
 	expect(first.engine).toContain(browserName + '/');
 	expect(first.tag).toMatch(/^"[a-f0-9]{64}"$/);
 	expect((await read(path)).cache).toBe('hit');
+	// 다시 켠 허브는 실제 Chrome의 실행 파일이 그대로인지 이 기록과 대조한다.
+	if (browserName === 'chromium') {
+		const { executable, version } = JSON.parse(await readFile(join(cache.dir, 'capture-browser-chromium.json'), 'utf8'));
+		expect((await stat(executable)).isFile()).toBe(true);
+		expect(version).toBe(first.engine);
+	}
 	const fresh = await get(path, { 'if-none-match': first.tag });
 	expect(fresh.status).toBe(304);
 	expect((await fresh.arrayBuffer()).byteLength).toBe(0);
