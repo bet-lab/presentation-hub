@@ -92,8 +92,8 @@ export type DeckPlayerOptions = {
 	release(): void;
 };
 
-/** 지금 덱에서 선 자리: 마지막으로 그린 프레임의 정지 자리(가는 중이면 가는 자리)와 그 시각(초), 덱의 정지 자리 수 */
-export type DeckPosition = { readonly at: number; readonly total: number; readonly time: number };
+/** 지금 덱에서 선 자리: 마지막으로 그린 프레임의 정지 자리(가는 중이면 가는 자리)와 그 시각(초), 덱의 정지 자리 수, 그 자리의 구간 번호(0부터) */
+export type DeckPosition = { readonly at: number; readonly total: number; readonly time: number; readonly segment: number };
 
 export type DeckPlayer = {
 	preview(request: PreviewRequest): void;
@@ -508,7 +508,11 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 			if (session !== null) feed({ prev: true }, session);
 		},
 		seek,
-		position: () => (session === null ? null : { at: session.place.value, total: session.showing.plan.stops.length, time: session.time }),
+		position: () => {
+			if (session === null) return null;
+			const { stops } = session.showing.plan;
+			return { at: session.place.value, total: stops.length, time: session.time, segment: stops[session.place.value]?.segment.value ?? 0 };
+		},
 		missing: () => drawing.missing(),
 		// 고른 테마를 바꾸고 지금 자리(가는 중이면 가던 자리)로 건너뛰어 그 테마로 다시 그린다. key·theme 에는 번호가 없어 덱의 seq 로 답한다
 		theme: (change) => {
