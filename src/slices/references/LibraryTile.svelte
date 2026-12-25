@@ -7,8 +7,10 @@
 	import type { marking } from './browser.client.ts';
 	import type { LibraryItemJson } from './item.wire.ts';
 
-	let { item, piece, found, source, mark }: {
+	let { item, piece, found, source, mark, unsaved }: {
 		item: LibraryItemJson; piece?: string; found?: number; source: SceneSource; mark: ReturnType<typeof marking>;
+		/** 저장하지 않은 초안이 있을 때 그 상태. 저장된 판정과 모양을 달리한다. */
+		unsaved?: string;
 	} = $props();
 	const scene = $derived(sceneImage(item, source));
 	const picture = $derived(capture(item, piece));
@@ -32,5 +34,6 @@
 	{#if shown}<span class="font-semibold">{item.title}</span>{/if}
 	{#if found}<span class="text-muted-foreground">{found}쪽 본문에서 찾음</span>
 	{:else if piece}<span class="text-muted-foreground">{tilePiece(item, piece)}</span>{/if}
-	{#if opinion}<span class="text-muted-foreground">{opinion}</span>{/if}
+	{#if unsaved}<span class="mt-0.5 justify-self-start rounded-sm border border-dashed border-foreground/60 px-1.5">{[opinion, unsaved].filter(Boolean).join(' · ')}</span>
+	{:else if opinion}<span class="text-muted-foreground">{opinion}</span>{/if}
 </span>

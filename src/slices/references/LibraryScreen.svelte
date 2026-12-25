@@ -7,7 +7,7 @@
 	import LoadFailure from '$hub-ui/parts/LoadFailure.svelte';
 	import type Library from './Library.svelte';
 	import { librarySession } from './library.svelte.ts';
-	import { keepDrafts } from './drafts.client.ts';
+	import { draftState, keepDrafts } from './drafts.client.ts';
 	import { watchLibrary } from './library-events.client.ts';
 	import { panelEscape } from './keyboard.client.ts';
 	import { builtGeneration } from './screen.wire.ts';
@@ -72,6 +72,7 @@
 	});
 
 	keepDrafts(session);
+	const drafts = $derived([...session.items.values()].filter((editor) => editor.draft).length);
 
 	// 다른 곳에서 지운 항목은 더 이상 선택하지 않는다. 초안 자체는 복사하거나 버릴 때까지 남긴다.
 	$effect(() => {
@@ -252,7 +253,7 @@
 								onkeydown={(event) => navigate(event, index)} onclick={() => open(entry, true)}
 								class="flex min-w-0 flex-col overflow-hidden border border-border bg-card text-left *:pointer-events-none hover:bg-muted aria-pressed:border-selected focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
 								<!-- 누르고 있는 사이에 누른 요소가 바뀌면 브라우저가 클릭을 버린다. 그래서 누르는 대상은 단추 하나로 둔다. -->
-								<LibraryTile {item} piece={entry.piece} found={entry.found} {source} {mark} />
+								<LibraryTile {item} piece={entry.piece} found={entry.found} {source} {mark} unsaved={editor ? draftState(editor) : undefined} />
 							</button>
 						{/each}
 					</div>
@@ -288,7 +289,7 @@
 						{/if}
 						<!-- 이유와 알림으로 판정 칸이 길어져도 넘기는 단추는 같은 자리에 있다. -->
 						<div class="flex items-center justify-between gap-2 border-t border-border px-3 py-1.5">
-							<span class="text-muted-foreground">{selectedIndex >= 0 ? `항목 ${selectedIndex + 1} / ${visible.length}` : '선택한 항목'}{data.writable ? '' : ' · 읽기 전용'}</span>
+							<span class="text-muted-foreground">{selectedIndex >= 0 ? `항목 ${selectedIndex + 1} / ${visible.length}` : '선택한 항목'}{drafts ? ` · 저장 전 ${drafts}개` : ''}{data.writable ? '' : ' · 읽기 전용'}</span>
 							<div class="flex gap-1">
 								<Button variant="ghost" class="[@media(hover:none)]:min-h-11" disabled={selectedIndex <= 0} onclick={() => open(visible[selectedIndex - 1])}>이전 항목</Button>
 								<Button variant="ghost" class="[@media(hover:none)]:min-h-11" disabled={selectedIndex >= visible.length - 1} onclick={() => open(visible[selectedIndex + 1])}>다음 항목</Button>
