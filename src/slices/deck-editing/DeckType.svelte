@@ -7,42 +7,19 @@
 	import type { EditorPart } from './editor.client.ts';
 	import { submit } from './inspector.client.ts';
 	import InspectorChoice from './InspectorChoice.svelte';
-	import { themeFonts, weightLabel, type ThemeFonts } from './theme-fonts.client.ts';
+	import { EVERY_WEIGHT, weightLabel } from './theme-fonts.client.ts';
+	import { readThemeFonts } from './theme-fonts.svelte.ts';
 
 	let { view, actions }: EditorPart = $props();
 	const uid = $props.id();
 	const THEME = 'theme';
 	const type = $derived(view.deck.type);
-	const theme = $derived(view.deck.theme);
-	const css = $derived(view.generation.themes[theme]?.css);
+	const theme = readThemeFonts(() => ({ css: view.generation.themes[view.deck.theme]?.css, theme: view.deck.theme }));
+	const fonts = $derived(theme.fonts);
 	const scale = $derived(type?.scale ?? 1);
-	let loaded = $state.raw<{ css: string | undefined; fonts: ThemeFonts | null } | null>(null);
-	let retry = $state(0);
 	let issue = $state('');
-	// 테마를 바꾼 직후에는 앞 테마의 글꼴을 보이지 않는다.
-	const fonts = $derived(loaded?.css === css ? loaded?.fonts ?? null : null);
-	const failed = $derived(loaded?.css === css && !!loaded && !loaded.fonts);
 	const roles: { role: TypeRole; name: string }[] = [{ role: 'title', name: '제목' }, { role: 'body', name: '본문' }];
 	const roleNames = new Map([['heading', '제목 글꼴'], ['sans', '본문 글꼴'], ['mono', '고정폭 글꼴']]);
-	const every = [100, 200, 300, 400, 500, 600, 700, 800, 900];
-
-	$effect(() => {
-		void retry;
-		const url = css;
-		const id = theme;
-		const controller = new AbortController();
-		const { signal } = controller;
-		loaded = null;
-		void (async () => {
-			let next: ThemeFonts | null = null;
-			try {
-				const response = url === undefined ? null : await fetch(url, { signal, redirect: 'error' });
-				if (response?.ok) next = themeFonts(await response.text(), id);
-			} catch { /* 아래에서 읽지 못했다고 알린다 */ }
-			if (!signal.aborted) loaded = { css: url, fonts: next };
-		})();
-		return () => controller.abort();
-	});
 
 	const change = (patch: Parameters<typeof patchType>[1]) =>
 		submit({ view, actions }, { kind: 'setDeck', type: patchType(actions.current().deck.type, patch) });
@@ -82,16 +59,16 @@
 				onclick={(event) => press(event.currentTarget, smaller, () => step(1))}><Plus aria-hidden="true" /></Button>
 		</div>
 	</div>
-	{#if failed}
+	{#if theme.failed}
 		<div role="status" class="flex items-center gap-2 text-warning">
 			<p class="min-w-0 grow">테마의 글꼴을 읽지 못했습니다.</p>
-			<Button size="sm" variant="outline" class="[@media(hover:none)]:h-11" onclick={() => retry++}>다시 읽기</Button>
+			<Button size="sm" variant="outline" class="[@media(hover:none)]:h-11" onclick={theme.retry}>다시 읽기</Button>
 		</div>
 	{/if}
 	{#each roles as { role, name } (role)}
 		{@const choice = type?.[role]}
 		{@const picked = fonts && roleFont(fonts, role, choice?.font)}
-		{@const weights = picked?.family?.weights ?? every}
+		{@const weights = picked?.family?.weights ?? EVERY_WEIGHT}
 		<div class="fonts grid grid-cols-2 items-end gap-2">
 			<InspectorChoice label={name + ' 글꼴'} name={role + '-font'} disabled={!view.writable || !fonts}
 				description={picked?.missing ? '이 테마에 없는 글꼴입니다.' : null}

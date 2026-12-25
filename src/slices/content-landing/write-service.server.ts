@@ -16,6 +16,8 @@ import { createSyncStatus } from './sync-status.server.ts';
 import { transferBlocked, transferDisabled, transferInTurn, transferRequest, transferUnknown, type SyncOptions } from './transfer-service.server.ts';
 import { collectInTurn, collectRequest, type VerifyReferenceMedia } from './collect-service.server.ts';
 import { createBrowserExperiments } from './browser-experiment.server.ts';
+import { createExperimentReturn } from './experiment-return.server.ts';
+import { bothProblem, createExperimentChanges } from './experiment-changes.server.ts';
 import { createResourceAccess } from './resource-access.server.ts';
 import { createAssetService, type AssetPorts } from './asset-service.server.ts';
 import { createDeckService } from './deck-service.server.ts';
@@ -23,14 +25,14 @@ import { notifyRequests, requestPublication } from './request-notices.server.ts'
 import { createRequestService } from './request-service.server.ts';
 import { createLibraryService } from './library-service.server.ts';
 import { rejectedThemeReview } from './theme-service.server.ts';
-import type { DeckSavePorts, LibraryPorts, RequestPorts, ValidateWrite, WritePorts as BaseWritePorts } from './ports.ts';
+import type { DeckSavePorts, LibraryPorts, RequestPorts, ReviewPorts, ValidateWrite, WritePorts as BaseWritePorts } from './ports.ts';
 import { bindWriter, prepareWriter, recheckWriter, writerRefusal, type WriterCheckout } from './writer-guard.server.ts';
 import { openWriteTransaction, type WriteTransaction } from './transaction.server.ts';
 import type { WriteReport } from './write.wire.ts';
 import { createRecoverySchedule, type RecoveryResult, type RecoverySchedulePorts } from './recovery-schedule.server.ts';
 import { allLeftovers, leftoverRecords, lockMessage, pendingRecord, standingLock } from './write-blocks.server.ts';
 import { blocked, createReviewReader, diagnose, notice, reviewTag } from './write-review.server.ts';
-import { conditionalJson, fileTag, invalid, refused, responseHeaders, stale } from './write-request.server.ts';
+import { conditionalJson, fileTag, invalid, refused, responseHeaders, stale, uncertain } from './write-request.server.ts';
 import { reviewAction, singleStringField } from './write-request.wire.ts';
 import { testFile, testPath, TEST_FILE_LIMIT } from './test-resource.server.ts';
 
@@ -46,6 +48,7 @@ export type WritePorts<C extends { commit: string } = { commit: string }> = Base
 	decks?: DeckSavePorts;
 	assets?: AssetPorts;
 	requests?: RequestPorts;
+	review?: ReviewPorts;
 	verifyReferenceMedia?: VerifyReferenceMedia;
 	cleanup?: CleanupOptions;
 	recoveryClock?: RecoverySchedulePorts['clock'];
@@ -55,8 +58,6 @@ type Options = { testResources: boolean; localOrigin?: string; building?: boolea
 /** 정상과 읽기 전용은 기존대로 시작한다. 복구가 끝나지 않았을 때만 최초 게시를 막는다. */
 export type WriteStartup = { startBlocked?: true };
 
-/** ref 이동 뒤 장애도 여기로 온다. 재시도가 안전하다고 단정하지 않는다. */
-const uncertain = () => refused(503, '저장 결과를 확인할 수 없습니다. 현재 상태를 다시 확인해 주세요.');
 const paused = () => refused(409, '외부 변경이나 중단 기록을 먼저 확인해 주세요.');
 
 /** 검증 거절과 판 경합을 구분한다. 성공 후 파일과 검토 상태는 새 GET으로 읽는다. */
@@ -156,6 +157,13 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		}, () => null, () => null);
 
 	/**
+	 * 서버를 끄면 도는 회차를 기다리는 동안 검사와 게시가 먼저 닫혀 멀쩡한 변경도 반영하지 못한다. 그 결과를 사람을 기다리는 것으로 적으면
+	 * 다시 켠 서버가 스스로 이어 가지 않는다. 그래서 끄기 시작한 뒤에는 사람에게 넘기는 결과를 요청한 쪽에 답하기만 하고 적지 않는다. 정말
+	 * 사람이 풀 문제면 다음 회차가 다시 찾는다.
+	 */
+	let closing = false;
+
+	/**
 	 * 큐의 차례를 둘로 나눈다. 첫 차례는 회차를 시작해도 되는지 보고 비운다. 끊긴 반영이나 쓰기가 남았으면 여느 쓰기처럼 거기서 먼저 마친다.
 	 * 원격이 답하는지는 두 차례 사이에 물어, 답을 기다리는 동안에도 저장과 조회를 받는다. 둘째 차례가 회차 하나를 소유한다. 원격 반영이
 	 * 게시를 마치지 못하면 일반 쓰기와 같은 복구 슬롯에 남긴다.
@@ -166,6 +174,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		const silent = !await remoteAnswers(checked);
 		return inTurn(async (target, ports, history) => {
 			const result = await syncMain(target, { ...ports, silent });
+			if (closing && result.retry === 'manual') return result;
 			try {
 				history.record(result);
 			} catch {
@@ -244,6 +253,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 				firstBuild = undefined;
 			}
 			if (signal?.aborted) return disabled(disabledMessage);
+			let before: string[] | undefined;
 			try {
 				// 설치는 처음 한 번으로 끝낸다. 실험 저장과 미완 반영 재개에도 시작 때 고정한 자격이 필요하다.
 				await recheckWriter(site);
@@ -253,13 +263,15 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 					if (left) return unknown(left);
 					await recheckWriter(site);
 				}
+				before = allLeftovers(writer);
 				return await apply(tx, writer);
 			} catch (cause) {
 				const reason = writerRefusal(cause);
 				if (!reason) throw cause;
 				const message = explainReadOnly(reason);
-				// 미완료 기록이나 게시 대기가 남으면 단순 거절로 답하지 않는다.
-				return landing.interrupted() || await pendingRecord(roots.contentRoot) ? unknown() : disabled(message);
+				// 미완료 기록이나 게시 대기가 남으면 단순 거절로 답하지 않는다. 실험의 기록은 이번에 새로 생긴 것만 센다.
+				const left = before && allLeftovers(writer).some((record) => !before?.includes(record));
+				return left || landing.interrupted() || await pendingRecord(roots.contentRoot) ? unknown() : disabled(message);
 			}
 		}).catch(() => unknown()).finally(() => retries.check());
 	}
@@ -434,6 +446,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		authorize: (apply) => authorized(apply, () => readOnly('이 작업 공간은 읽기 전용입니다.'), uncertain),
 		storage: (live) => separateStorage(live, roots, ports.cleanup),
 		land: (tx, live, branch, commit, expected) => landing.apply({ branch }, live, tx, async () => ({ commit }), expected),
+		crossed: async ({ root, name, owner }, live, head) => ports.review ? bothProblem({ root, name, live, head }, owner, ports.review) : null,
 		changed: (name) => {
 			ports.library?.workspaceChanged(name);
 			ports.decks?.workspaceChanged(name);
@@ -452,8 +465,17 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 	const assets = createAssetService(access, ports.library, ports.assets);
 	const decks = createDeckService(access, ports.decks, ports.requests);
 	const { requests, requestReply } = createRequestService(access, ports.requests, experiments?.byName);
+	const changes = createExperimentChanges({
+		openingWriter, inspectWriter, interrupted: landing.interrupted, contentRoot: roots.contentRoot,
+		byName: experiments?.byName, access, review: ports.review
+	});
+	const returnChanges = createExperimentReturn({
+		localOrigin: options.localOrigin, experiments, review: ports.review, requests: ports.requests,
+		authorize: (apply) => authorized(apply, () => readOnly('이 작업 공간은 읽기 전용입니다.'), uncertain)
+	});
 
 	const close = async () => {
+		closing = true;
 		authoring.close();
 		await ready;
 		await Promise.all([schedule.close(), retries.close(), experiments?.close(), cleanup?.close()]);
@@ -462,5 +484,5 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		await ready;
 		return cleanup ? cleanup.runOnce() : 'skipped' as const;
 	};
-	return { ready, review, library, themes, decks, assets, requests, requestReply, testResource, commandVersion, land, experiment, browserExperiments, transfer, collect, drop, sync, cleanupOnce, startPublication, close };
+	return { ready, review, library, themes, decks, assets, requests, requestReply, testResource, commandVersion, land, experiment, browserExperiments, changes, returnChanges, transfer, collect, drop, sync, cleanupOnce, startPublication, close };
 }

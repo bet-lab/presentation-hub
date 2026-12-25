@@ -6,6 +6,7 @@ import { NoTheme } from './deck.model.ts';
 import { SegmentIndex, ThemeName } from './deck.values.ts';
 import { readAdjust, readDeckType } from './deck-plan.wire.ts';
 import { createStageFrame, type StageFrame } from './mount.client.ts';
+import { readScreen } from './overlay-find.client.ts';
 import { SegmentOverlay } from './overlay.model.ts';
 import { InvalidValue, SceneProps } from './scene-input.values.ts';
 
@@ -77,12 +78,17 @@ beforeEach(() => {
 		configurable: true,
 		value: { forEach: (each: (face: unknown) => void) => { for (const family of families) each({ family, status: 'loaded', loaded: Promise.resolve() }); } }
 	});
+	// jsdom 에 없는 것이다. 배치를 하지 않으므로 적힌 값이 그대로 나온다
+	Object.defineProperty(Element.prototype, 'computedStyleMap', {
+		configurable: true, value(this: Element) { return { get: (name: string) => getComputedStyle(this).getPropertyValue(name) || 'auto' }; }
+	});
 });
 afterEach(() => {
 	for (const frame of frames.splice(0)) frame.remove();
 	document.head.replaceChildren();
 	document.body.replaceChildren();
 	Reflect.deleteProperty(document, 'fonts');
+	Reflect.deleteProperty(Element.prototype, 'computedStyleMap');
 	vi.restoreAllMocks();
 	expect(document.adoptedStyleSheets).toHaveLength(0);
 });
@@ -262,12 +268,86 @@ describe('요소에 거는 값', () => {
 		expect(css('h').textAlign).toBe('center');
 	});
 
+	it('글 폭만큼만 놓인 상자는 정렬을 주면 부모 안에서 함께 옮긴다. 늘여 놓은 상자와 가로로 늘어선 자식은 그대로 둔다', () => {
+		const html = `
+			<div style="display: grid; justify-items: start"><p id="label"><span>머리글</span></p><p id="own" style="justify-self: center">제 자리</p></div>
+			<div style="display: grid; justify-items: stretch"><p id="wide">늘인 글</p></div>
+			<div style="display: flex; flex-direction: column; align-items: flex-end"><p id="column">세로</p><p id="full" style="align-self: stretch">늘임</p></div>
+			<div style="display: flex; align-items: center"><p id="row">가로</p></div>
+			<div style="display: grid; justify-items: start; direction: rtl"><p id="rtl">방향</p></div>`;
+		const props = { label: '머리글', own: '제 자리', wide: '늘인 글', column: '세로', full: '늘임', row: '가로', rtl: '방향' };
+		open({ html, props, adjust: Object.keys(props).map((name) => ({ at: `/${name}`, align: name === 'column' ? 'left' : 'right' })) });
+		const self = (id: string, name: string): string => css(id).getPropertyValue(name);
+		expect(['label', 'own', 'wide', 'rtl'].map((id) => self(id, 'justify-self'))).toEqual(['end', 'end', 'auto', 'start']);
+		expect(['column', 'full', 'row'].map((id) => self(id, 'align-self'))).toEqual(['start', 'stretch', 'auto']);
+		expect(css('label').textAlign).toBe('right');
+	});
+
+	it('장면이 폭을 정했거나 가로로 비켜 세운 상자는 옮기지 않고 그 안의 글만 맞춘다. 덱이 준 폭은 장면이 정한 폭이 아니다', () => {
+		const html = `<div style="display: grid; justify-items: start">
+			<p id="fixed" style="width: 600px">정한 폭</p><p id="shifted" style="position: relative; left: 30%">비킨 글</p>
+			<p id="lowered" style="position: relative; top: 30%">내린 글</p><p id="given">덱이 준 폭</p><p id="capped" style="max-width: 300px">가장 넓은 폭</p>
+			<h2 id="title" style="width: 600px"><span id="piece">조각</span></h2><img id="picture" style="width: 200px"></div>`;
+		const props = { fixed: '정한 폭', shifted: '비킨 글', lowered: '내린 글', given: '덱이 준 폭', capped: '가장 넓은 폭', piece: '조각' };
+		const frame = open({
+			html, props,
+			adjust: [
+				...Object.keys(props).map((name) => ({ at: `/${name}`, align: 'right', ...(name === 'given' ? { width: 400 } : {}) })),
+				{ at: '1/7', tag: 'img', of: 1, align: 'right' }
+			]
+		});
+		const sides = () => ['fixed', 'shifted', 'lowered', 'given', 'capped', 'title', 'picture'].map((id) => css(id).getPropertyValue('justify-self'));
+		const expected = ['auto', 'auto', 'end', 'end', 'end', 'auto', 'end'];
+		expect(sides()).toEqual(expected);
+		expect(['fixed', 'shifted', 'title'].map((id) => css(id).textAlign)).toEqual(['right', 'right', 'right']);
+		expect([css('fixed').width, css('given').width]).toEqual(['600px', '400px']);
+		// 화면이 바뀌어 다시 걸어도 같다
+		expect(document.adoptedStyleSheets).toHaveLength(1);
+		at('given').textContent = '덱이 준 폭';
+		frame.sync();
+		expect(sides()).toEqual(expected);
+	});
+
+	it('폭만 준 글에 나중에 정렬을 걸어 보아도 장면이 폭을 정한 상자인지 가린다', () => {
+		const { values } = open({
+			html: '<div style="display: grid; justify-items: start"><p id="a" style="width: 600px">정한 폭</p><p id="b">맡긴 폭</p></div>',
+			props: { a: '정한 폭', b: '맡긴 폭' }, adjust: [{ at: '/a', width: 300 }, { at: '/b', width: 300 }]
+		});
+		values.wear(must(readAdjust([{ at: '/a', width: 300, align: 'right' }, { at: '/b', width: 300, align: 'right' }])));
+		expect(['a', 'b'].map((id) => css(id).getPropertyValue('justify-self'))).toEqual(['auto', 'end']);
+		values.wear(null);
+		expect(['a', 'b'].map((id) => css(id).getPropertyValue('justify-self'))).toEqual(['auto', 'auto']);
+	});
+
+	it('정렬을 얹어 읽은 뒤 되돌린다. 값이 없던 틀에는 표시도 감시도 스타일시트도 남지 않는다', () => {
+		const { target, values } = open({ html: '<div style="display: grid; justify-items: start"><p id="a">글</p></div>', props: { a: '글' } });
+		const [seen] = readScreen(target).all.filter(({ element }) => element.id === 'a');
+		const [item] = must(readAdjust([{ at: '/a', align: 'right' }]));
+		if (!seen || !item) throw new Error('얹을 값이 없다');
+		expect(values.trying(seen, item, () => css('a').getPropertyValue('justify-self'))).toBe('end');
+		expect(css('a').getPropertyValue('justify-self')).toBe('auto');
+		expect(document.adoptedStyleSheets).toHaveLength(0);
+		expect(document.querySelector('[data-ph-value]')).toBeNull();
+	});
+
 	it('가로로 늘어선 묶음의 자식은 늘거나 줄지 않게 해야 폭이 듣는다', () => {
 		open({
 			html: '<div style="display: flex"><p id="a" style="flex: 1">가</p></div><div style="display: flex; flex-direction: column"><p id="b" style="flex: 1">나</p></div>',
 			adjust: [{ at: '1/1', tag: 'p', width: 300 }, { at: '2/1', tag: 'p', width: 300 }]
 		});
 		expect([css('a').flexGrow, css('b').flexGrow]).toEqual(['0', '1']);
+	});
+
+	it('숨은 채 찾은 요소는 장면이 보일 때 상자를 다시 읽는다', () => {
+		const frame = open({
+			html: '<p><span id="s" style="display: none">조각</span></p><div id="row" style="display: none"><p id="c" style="flex: 1">가</p></div>',
+			adjust: [{ at: '1/1', tag: 'span', move: [1, 2] }, { at: '2/1', tag: 'p', width: 300 }]
+		});
+		expect(css('s').display).toBe('none');
+		at('s').style.display = '';
+		at('row').style.display = 'flex';
+		frame.sync();
+		expect([css('s').display, css('c').flexGrow]).toEqual(['inline-block', '0']);
 	});
 });
 
@@ -331,6 +411,100 @@ describe('다시 찾기', () => {
 		open({ html: '<h1 id="a">하나</h1>', props, adjust });
 		open({ html: '<h1 id="b">하나</h1>', props, adjust: [{ at: '/titles', size: 30 }] });
 		expect([css('a').fontSize, css('b').fontSize]).toEqual(['60px', '30px']);
+	});
+});
+
+describe('잠깐 거는 다른 목록', () => {
+	const html = '<h1 id="a">하나</h1><p id="b">둘</p>';
+	const props = { title: '하나', note: '둘' };
+	const items = (...adjust: Record<string, unknown>[]) => must(readAdjust(adjust));
+	const hush = (): boolean => document.adoptedStyleSheets.some((sheet) => [...sheet.cssRules].some((rule) => rule.cssText.includes('transition-duration')));
+
+	it('덱의 값 대신 걸고, null 이면 덱의 값으로 돌아온다. 걸지 못한 값은 덱의 것만 센다', () => {
+		const frame = open({ html, props, adjust: [{ at: '/title', size: 60 }, { at: '/none', size: 20 }] });
+		frame.values.wear(items({ at: '/note', size: 30 }, { at: '/gone', size: 30 }));
+		expect([css('a').fontSize === '60px', css('b').fontSize]).toEqual([false, '30px']);
+		expect(at('a').hasAttribute('data-ph-value')).toBe(false);
+		expect(frame.missing()).toEqual([{ segment: 3, item: 1, font: null }]);
+		frame.values.wear([]);
+		expect(css('b').fontSize).not.toBe('30px');
+		frame.values.wear(null);
+		expect(css('a').fontSize).toBe('60px');
+		expect(at('b').hasAttribute('data-ph-value')).toBe(false);
+		expect(hush()).toBe(false);
+	});
+
+	it('값이 없는 틀에도 걸고, 거두면 표시도 감시도 스타일시트도 남지 않는다', async () => {
+		const frame = open({ html, props });
+		const before = frame.stage.outerHTML;
+		const stop = vi.spyOn(MutationObserver.prototype, 'disconnect');
+		frame.values.wear(items({ at: '/title', size: 60, move: [3, 4] }));
+		expect([css('a').fontSize, css('a').translate]).toEqual(['60px', '3px 4px']);
+		// 거는 동안 장면이 스스로 그린 글도 따라간다
+		at('a').textContent = '';
+		at('b').textContent = '하나';
+		await Promise.resolve();
+		expect(css('b').fontSize).toBe('60px');
+		at('a').textContent = '하나';
+		at('b').textContent = '둘';
+		frame.values.wear(null);
+		expect(frame.stage.outerHTML).toBe(before);
+		expect(document.adoptedStyleSheets).toHaveLength(0);
+		expect(stop).toHaveBeenCalledTimes(1);
+		at('a').textContent = '둘';
+		frame.sync();
+		expect(frame.stage.innerHTML).not.toContain('data-ph-value');
+	});
+
+	it('거둔 틀에는 걸지 않는다', () => {
+		const frame = open({ html, props });
+		frame.remove();
+		frame.values.wear(items({ at: '/title', size: 60 }));
+		expect(document.adoptedStyleSheets).toHaveLength(0);
+	});
+
+	it('건 값과 그 요소를 덮는 차례로 낸다. 장면이 바꾼 화면을 먼저 받아들인다', () => {
+		const frame = open({ html, props, adjust: [{ at: '1', tag: 'h1', of: 1, size: 60 }, { at: '/title', size: 50 }] });
+		const worn = () => frame.values.worn().map(({ index, seen }) => [index, ...seen.map(({ element }) => element.id)]);
+		expect(worn()).toEqual([[1, 'a'], [0, 'a']]);
+		at('a').textContent = '';
+		at('b').textContent = '하나';
+		expect(worn()).toEqual([[1, 'b'], [0, 'a']]);
+	});
+
+	it('값을 빼고 읽은 뒤 되돌린다. 그동안만 전환을 끄고, 표시는 고치지 않는다', async () => {
+		const frame = open({ html, props, adjust: [{ at: '1', tag: 'h1', of: 1, size: 60 }, { at: '/title', size: 50 }, { at: '/note', size: 20 }] });
+		const marks = vi.fn();
+		const watch = new MutationObserver(marks);
+		watch.observe(frame.stage, { attributes: true, childList: true, subtree: true });
+		const sizes = (): string[] => ['a', 'b'].map((id) => css(id).fontSize);
+		const read = frame.values.peek((hide) => {
+			hide(({ index }) => index === 0);
+			const without = [...sizes(), hush()];
+			hide(() => true);
+			return [without, [sizes().includes('50px'), sizes().includes('20px'), hush()]];
+		});
+		expect(read).toEqual([['50px', '20px', true], [false, false, true]]);
+		expect([...sizes(), hush()]).toEqual(['60px', '20px', false]);
+		expect(() => frame.values.peek((hide) => { hide(() => true); throw new Error('재다가 실패했다'); })).toThrow('재다가 실패했다');
+		expect([...sizes(), hush()]).toEqual(['60px', '20px', false]);
+		await Promise.resolve();
+		expect(marks).not.toHaveBeenCalled();
+		watch.disconnect();
+	});
+
+	it('조각의 정렬을 맡은 상자도 값을 뺀 만큼 따라 바뀌고, 되돌리면 표시가 남지 않는다', () => {
+		const pick = { html: '<h2 id="h"><span id="w">질문</span></h2>', props: { question: '질문' } };
+		const sides = (): boolean[] => ['w', 'h'].map((id) => css(id).textAlign === 'right');
+		const alone = open({ ...pick, adjust: [{ at: '/question', align: 'right' }] });
+		expect(sides()).toEqual([true, true]);
+		expect(alone.values.peek((hide) => { hide(() => true); return sides(); })).toEqual([false, false]);
+		expect(sides()).toEqual([true, true]);
+		alone.remove();
+		const wide = open({ ...pick, adjust: [{ at: '/question', width: 300 }, { at: '1/1', tag: 'span', align: 'right' }] });
+		expect(sides()).toEqual([true, false]);
+		expect(wide.values.peek((hide) => { hide(({ index }) => index === 0); return sides(); })).toEqual([true, true]);
+		expect([sides(), at('h').hasAttribute('data-ph-value')]).toEqual([[true, false], false]);
 	});
 });
 

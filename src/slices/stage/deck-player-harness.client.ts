@@ -20,7 +20,7 @@ export { fakePlayback, type FakePlayback };
 // 재생의 가짜는 playback-fake.client.ts 에 있다.
 
 const ORIGIN = 'http://hub.test';
-const BASE = `${ORIGIN}/g/0123456789abcdef/player.html`;
+export const BASE = `${ORIGIN}/g/0123456789abcdef/player.html`;
 export const GEN = '/g/0123456789abcdef';
 export const abs = (path: string): string => `${ORIGIN}${path}`;
 
@@ -182,6 +182,8 @@ export type Harness = {
 	frames(): number;
 	/** 기다리는 프레임을 모두 부른다(프레임 하나가 지났다) */
 	frame(): void;
+	/** 창 크기를 바꾸고 알린다 */
+	resize(width: number, height: number): void;
 	/** 시계를 ms 만큼 옮긴다 */
 	advance(ms: number): void;
 	/** 문서를 숨기거나 다시 보이고, 가시성을 듣는 쪽에 알린다 */
@@ -227,6 +229,8 @@ type HarnessOptions = {
 	fontsReady?: () => Promise<void>;
 	/** 재생의 가짜. 없으면 다음이 바로 닿는 가짜다 */
 	playback?: FakePlayback;
+	/** 파일을 끝까지 받는 약속. 없으면 바로 끝난다 */
+	readFile?: (url: string, signal: AbortSignal) => Promise<void>;
 	/** 진행도 포트. 없으면 정지 자리의 진행도를 돌려준다(기준 화면만 그린다) */
 	moveProgress?: PlayerOptions['moveProgress'];
 	/** 이징 포트. 없으면 받은 t 를 그대로 돌려준다 */
@@ -252,20 +256,19 @@ afterEach(() => {
 /** 시험 문서와 수동 시계로 무대를 열고 시험이 끝나면 닫는다. */
 export function start(o: HarnessOptions = {}): Harness {
 	const listeners = new Set<(event: PlayerMessageEvent) => void>();
+	const resizeListeners = new Set<(event: PlayerMessageEvent) => void>();
+	const listenersOf = (type: 'message' | 'resize') => (type === 'message' ? listeners : resizeListeners);
 	const replies: unknown[] = [];
 	const parent = { postMessage: (message: unknown) => replies.push(message) };
+	const view = { innerWidth: 1280, innerHeight: 800 };
 	const win: PlayerWindow = {
 		parent,
 		location: { href: BASE, origin: ORIGIN },
-		innerWidth: 1280,
-		innerHeight: 800,
+		get innerWidth() { return view.innerWidth; },
+		get innerHeight() { return view.innerHeight; },
 		devicePixelRatio: 1,
-		addEventListener: (type: 'message' | 'resize', listener: (event: PlayerMessageEvent) => void) => {
-			if (type === 'message') listeners.add(listener);
-		},
-		removeEventListener: (type: 'message' | 'resize', listener: (event: PlayerMessageEvent) => void) => {
-			if (type === 'message') listeners.delete(listener);
-		}
+		addEventListener: (type: 'message' | 'resize', listener: (event: PlayerMessageEvent) => void) => listenersOf(type).add(listener),
+		removeEventListener: (type: 'message' | 'resize', listener: (event: PlayerMessageEvent) => void) => listenersOf(type).delete(listener)
 	};
 	const root = document.createElement('div');
 	document.body.append(root);
@@ -317,6 +320,7 @@ export function start(o: HarnessOptions = {}): Harness {
 			if (chunk === undefined) return Promise.reject(new Error(`없는 청크: ${url}`));
 			return o.chunk?.(url, chunk) ?? Promise.resolve(chunk);
 		},
+		readFile: o.readFile ?? (() => Promise.resolve()),
 		styleLoaded: o.styleLoaded ?? (async () => {}),
 		fontLoaded: (link, url) => {
 			fontCalls.push({ theme: link.dataset.themeStyle, url });
@@ -404,6 +408,10 @@ export function start(o: HarnessOptions = {}): Harness {
 				frame.live = false;
 				frame.done();
 			}
+		},
+		resize: (innerWidth, innerHeight) => {
+			Object.assign(view, { innerWidth, innerHeight });
+			for (const listener of [...resizeListeners]) listener({ data: null, origin: ORIGIN, source: null });
 		},
 		advance: (ms) => {
 			now += ms;

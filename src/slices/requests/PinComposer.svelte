@@ -30,7 +30,8 @@
 		flush(): Promise<void>;
 		dirty(value: boolean): void;
 		children: Snippet<[{
-			active: boolean; expanded: boolean; regions: number; side: Snippet; tools: Snippet; overlay: Snippet<[HTMLIFrameElement | null]>;
+			active: boolean; expanded: boolean; regions: number; requests: (segments: readonly string[]) => number;
+			side: Snippet; tools: Snippet; overlay: Snippet<[HTMLIFrameElement | null]>;
 		}]>;
 	} = $props();
 
@@ -72,8 +73,10 @@
 	const stageAllowed = $derived(!busy && writable && !!segment);
 	let target = $state.raw<PinTarget | null>(null);
 	// 쓰는 중인 요청의 영역도 비율이 바뀌면 어긋난다. 작성 칸은 늘 새 요청을 만들어 저장된 것과 겹쳐 세지 않는다.
-	const regions = $derived(rows.filter(({ request }) => request && request.status !== 'done' &&
-		'segment' in request.target && request.target.region).length + (target && 'segment' in target && target.region ? 1 : 0));
+	const open = $derived(rows.flatMap(({ request }) =>
+		request && request.status !== 'done' && 'segment' in request.target ? [request.target] : []));
+	const regions = $derived(open.filter(({ region }) => region).length + (target && 'segment' in target && target.region ? 1 : 0));
+	const requests = (segments: readonly string[]) => open.filter(({ segment }) => segments.includes(segment)).length;
 	let selecting = $state(false);
 	let text = $state('');
 	let composing = $state(false);
@@ -376,7 +379,7 @@
 	{/if}
 {/snippet}
 
-{@render children({ tools, side, overlay, active, regions, expanded: writing || (!active && id !== null) })}
+{@render children({ tools, side, overlay, active, regions, requests, expanded: writing || (!active && id !== null) })}
 
 <Dialog.Root bind:open={dialog}>
 	<Dialog.Content showCloseButton={false} onCloseAutoFocus={(event) => {

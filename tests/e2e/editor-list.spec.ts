@@ -424,7 +424,7 @@ test('메뉴로 잘라 내 다른 자리에 붙이고, 이어진 구간의 일�
 	await heading(page, 'q').click({ modifiers: ['Shift'] });
 	await heading(page, 'q').click({ button: 'right' });
 	await expect(menu(page)).toContainText('구간 2개');
-	await expect(menu(page).getByRole('menuitem')).toHaveText([/^복제/, /^복사/, /^잘라내기/, '에이전트용 참조 복사', /^삭제/]);
+	await expect(menu(page).getByRole('menuitem')).toHaveText([/^복제/, /^복사/, /^잘라내기/, '다른 덱으로 복사…', '다른 덱으로 이동…', '에이전트용 참조 복사', /^삭제/]);
 	await menu(page).getByRole('menuitem', { name: /^잘라내기/ }).click();
 	await order(page, [r, s, t, u]);
 	await expect(page.getByText(/^구간 2개를 잘라냈습니다\. .+로 붙여넣으세요\.$/)).toBeVisible();
@@ -548,7 +548,7 @@ test.describe('손가락 화면', () => {
 		await more.tap();
 		await expect(menu(page)).toHaveCSS('outline-style', 'none');
 		const rows = menu(page).getByRole('menuitem');
-		await expect(rows).toHaveCount(5);
+		await expect(rows).toHaveCount(7);
 		await expect.poll(() => rows.evaluateAll((items) => Math.min(...items.map((item) => item.getBoundingClientRect().height)))).toBeGreaterThanOrEqual(44);
 		await rows.filter({ hasText: '복제' }).tap();
 		await expect.poll(async () => (await ids(page)).length).toBe(7);

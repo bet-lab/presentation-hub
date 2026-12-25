@@ -34,13 +34,14 @@ function fixture() {
 			segments: [segment, { ...segment, id: 'b', beats: [{ at: 1 }] }]
 		},
 		segment, chosen: [segment.id], generation: { id: 'v1', scenes: {}, player: '', themes: { default: { css: '', fonts: [] } }, sceneMetas: { scenes: [meta] } },
-		asset: 'asset-2', library: 1, revision: 3, target: { segment: 'a', beat: 0 }, writable: true,
+		asset: 'asset-2', library: 1, revision: 3, target: { segment: 'a', beat: 0 }, writable: true, readOnly: false,
 		previews: {}, preview: null, warnings: [], savedTag: null
 	};
 	const actions = {
 		current: vi.fn(() => view), commit: vi.fn<(op: EditJson) => boolean>(() => true), preview: vi.fn(() => true),
 		media: vi.fn(), freshId: vi.fn(), select: vi.fn(), choose: vi.fn(), cancel: vi.fn(), notify: vi.fn(),
-		draft: vi.fn(() => () => undefined), lost: vi.fn(), saved: async () => true
+		draft: vi.fn(() => () => undefined), lost: vi.fn(), saved: async () => true, transfer: vi.fn(),
+		stands: vi.fn(), forget: vi.fn(), unsent: vi.fn()
 	};
 	return { view, actions } satisfies EditorPart;
 }

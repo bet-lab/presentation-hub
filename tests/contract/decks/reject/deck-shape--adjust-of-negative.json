@@ -1,6 +1,6 @@
 {
   "v": 1,
-  "id": "deck-shape-adjust-of-zero",
+  "id": "deck-shape-adjust-of-negative",
   "title": "덧씌운 값",
   "canvas": {
     "w": 1280,
@@ -23,7 +23,7 @@
         {
           "at": "1/2",
           "tag": "p",
-          "of": 0,
+          "of": -1,
           "size": 64
         }
       ]

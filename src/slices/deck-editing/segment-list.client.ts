@@ -3,7 +3,7 @@ import { openDeckText } from './deck.wire.ts';
 import { copySegments, type EditJson } from './edit.client.ts';
 import { clipChosen, placeClip, type Clipped } from './editor-clipboard.client.ts';
 import type { EditorActions, EditorPart, EditorView } from './editor.client.ts';
-import { formatDeck, type SegmentJson } from './format.wire.ts';
+import { formatDeck, type DeckJson, type SegmentJson } from './format.wire.ts';
 import { deckUrl } from './save-api.wire.ts';
 import { readPositions } from './segment-list.wire.ts';
 import { segmentTitle } from './segment-title.wire.ts';
@@ -19,7 +19,7 @@ export type Row = {
 };
 
 /** 덱의 원래 순서로 그림 주소를 부여한 뒤 검색한다. 시간과 전환의 짝은 무대에서 받는다. */
-export function segmentRows({ deck, generation }: EditorView) {
+export function segmentRows({ deck, generation }: Pick<EditorView, 'deck' | 'generation'>) {
 	const metas = new Map(generation.sceneMetas.scenes.map((meta) => [meta.id, meta]));
 	let count = 0;
 	const rows = deck.segments.map((segment, index): Row => {
@@ -108,12 +108,16 @@ export function duplicateSelection({ view, actions }: EditorPart) {
 	return placeSegments(actions, placeClip(view.deck, copied.clip, last + 1, actions.freshId));
 }
 
-/** 지운 자리의 다음 구간으로 가고, 없으면 앞 구간으로 간다. stay면 고른 것과 초점을 둔다. */
+/** 구간들을 뺀 뒤에 갈 자리. 다음 구간이고 없으면 앞 구간이다. */
+export function afterRemoval({ segments }: DeckJson, ids: readonly string[]) {
+	const next = segments[segments.findLastIndex(({ id }) => ids.includes(id)) + 1] ?? segments.findLast(({ id }) => !ids.includes(id));
+	return next && { segment: next.id, beat: 0 };
+}
+
+/** 지운 자리의 이웃으로 간다. stay면 고른 것과 초점을 둔다. */
 export function removeSelection({ view, actions }: EditorPart, ids: readonly string[] = view.chosen, stay = false) {
 	if (!view.writable || !ids.length) return false;
-	const { segments } = view.deck;
-	const next = segments[segments.findLastIndex(({ id }) => ids.includes(id)) + 1] ?? segments.findLast(({ id }) => !ids.includes(id));
-	return actions.commit({ kind: 'remove', ids: [...ids] }, stay || !next ? undefined : { segment: next.id, beat: 0 }, !stay);
+	return actions.commit({ kind: 'remove', ids: [...ids] }, stay ? undefined : afterRemoval(view.deck, ids), !stay);
 }
 
 /**

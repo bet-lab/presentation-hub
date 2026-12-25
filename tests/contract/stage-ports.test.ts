@@ -140,7 +140,7 @@ describe('무대의 포트 계약', () => {
 		expect(plan.typography).toMatchObject({ scale: { value: 1.1 }, title: { font: { text: 'heading' }, weight: { value: 700 } } });
 		// 만든 모양을 그대로 두는 구간만 제 비율을 갖는다
 		expect(plan.segments.map((segment) => segment.kept?.height ?? null)).toEqual([720, null, null]);
-		expect(plan.segments.map((segment) => segment.adjust.length)).toEqual([6, 1, 0]);
+		expect(plan.segments.map((segment) => segment.adjust.length)).toEqual([7, 1, 0]);
 
 		const rejected = (await readdir(join(DECKS, 'reject'))).filter((name) => /^deck-shape--(?:type|segment-canvas|adjust)-/.test(name));
 		expect(rejected.length).toBeGreaterThan(30);

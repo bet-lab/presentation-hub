@@ -2,10 +2,12 @@ import { onMount, untrack } from 'svelte';
 import { toast } from 'svelte-sonner';
 import { clearFailure, showFailure } from '$hub-ui/parts/failure-toast.ts';
 import { hideResult, showResult, showWorking } from '$hub-ui/parts/result-toast.ts';
+import { madeWith, ratioName } from './deck-ratio.client.ts';
 import type { Clipped } from './editor-clipboard.client.ts';
 import type { EditorActions, EditorCommand, EditorProps } from './editor.client.ts';
 import { bindEditorKeys } from './editor-keys.client.ts';
 import { createEditorSession, type EditorSnapshot } from './editor-session.client.ts';
+import type { DeckJson } from './format.wire.ts';
 import { chooseAll } from './segment-list.client.ts';
 
 type Controls = {
@@ -28,6 +30,28 @@ function checking() {
 /** 클립보드에 담은 것을 알린다. 이어진 구간을 일부만 담았으면 모두 고를 수 있게 한다. */
 export function showClipped(actions: EditorActions, { message, all }: Clipped) {
 	showResult(message, { id: 'deck-clip', ...(all && { action: { label: '모두 고르기', run: () => chooseAll(actions, all) } }) });
+}
+
+/** 비율이 다른 덱에서 와 모양 그대로 놓은 구간을 알린다. 그사이 지운 구간은 다시 그리지 않는다. */
+function showReshaped(actions: EditorActions, ids: string[], canvas: DeckJson['canvas']) {
+	const redraw = () => {
+		const { deck, writable } = actions.current();
+		const left = deck.segments.filter((row) => row.canvas && ids.includes(row.id)).map(({ id }) => id);
+		if (writable && left.length) actions.commit({ kind: 'setFit', keep: [], redraw: left });
+	};
+	showResult(`${madeWith(ratioName(canvas))} 구간이라 모양 그대로 가운데에 놓았습니다.`, {
+		id: 'deck-ratio', action: { label: '다시 그리기', run: redraw }
+	});
+}
+
+/** 에이전트 대화에 붙여 넣을 글을 담는다. */
+export async function copyReference(text: string) {
+	try {
+		await navigator.clipboard.writeText(text);
+		showResult('참조를 복사했습니다. 에이전트 대화에 붙여넣으세요.', { id: 'deck-clip' });
+	} catch {
+		showFailure('참조를 클립보드에 담지 못했습니다.', () => void copyReference(text));
+	}
 }
 
 /** 사본과 덱 id에 묶여 있다. 조회·저장 중에도 컴포넌트와 편집 중인 칸은 유지한다. */
@@ -111,6 +135,8 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 			events.abort();
 			session.dispose();
 			hideResult('deck-clip');
+			hideResult('deck-ratio');
+			hideResult('element-spread');
 			if (failure) clearFailure(failure);
 			if (dirty) read().ondirty?.(false);
 		};
@@ -118,7 +144,11 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 
 	$effect(() => {
 		const root = controls.root();
-		if (root) return bindEditorKeys(root, session, run, controls.locked, checking, (result) => showClipped(session.actions, result));
+		if (!root) return;
+		return bindEditorKeys(
+			root, session, run, controls.locked, checking,
+			(result) => showClipped(session.actions, result), (ids, canvas) => showReshaped(session.actions, ids, canvas)
+		);
 	});
 
 	$effect(() => {

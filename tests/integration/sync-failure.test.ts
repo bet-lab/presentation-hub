@@ -31,7 +31,7 @@ async function fixture() {
 	for (const file of ['node_modules', 'skills']) await symlink(join(HUB, file), join(hubRoot, file));
 	const roots = { hubRoot, contentRoot: first };
 	const config = syncPorts({ HUB_SYNC_REMOTE: 'origin', HUB_MEDIA_STORE: store }, roots);
-	const policy = { valid: true, prepared: true, interrupt: false };
+	const policy = { valid: true, prepared: true, interrupt: false, publishing: true };
 	const published: string[] = [];
 
 	/** 원격에만 커밋을 만들고 두 번째 기기에서 보낸다. */
@@ -62,6 +62,7 @@ async function fixture() {
 					return true;
 				},
 				publish: async (candidate, apply) => {
+					if (!policy.publishing) throw new Error('게시 종료');
 					if (policy.interrupt) {
 						policy.interrupt = false;
 						await writeFile(join(first, '.git/index.lock'), '');
@@ -440,6 +441,48 @@ it('원격에 묻는 사이에 쓰기 표시가 사라지면 답이 와도 라�
 	expect((await round).status).toBe(409);
 	expect(await remote.asked()).toHaveLength(1);
 	expect(await head()).toBe(base);
+});
+
+/** 받을 커밋을 원격에 두고, 회차가 원격에 묻는 동안 서버를 끈다. 받아야 할 커밋과 동기화를 요청한 쪽이 받은 답을 준다 */
+async function closeDuringRound({ open, advance, ...repos }: Awaited<ReturnType<typeof fixture>>, closing = () => {}) {
+	const tip = await advance('끄는 사이에 온 변경');
+	const remote = await silentRemote(repos);
+	const server = open();
+	const round = server.transfer(post({ action: 'sync' }));
+	await expect.poll(remote.asked, { timeout: 10_000 }).toHaveLength(1);
+	closing();
+	const closed = server.close();
+	await remote.open('answer');
+	const [answer] = await Promise.all([round, closed]);
+	return { tip, answer };
+}
+
+it('서버를 끄느라 반영하지 못한 회차는 사람을 기다리지 않는다. 다시 켠 서버가 예약한 회차로 마저 받는다', async () => {
+	const repos = await fixture();
+	const { open, head, base, policy } = repos;
+	// 서버는 회차를 기다리는 동안 게시와 빌드를 먼저 닫는다
+	const { tip, answer } = await closeDuringRound(repos, () => { policy.publishing = false; });
+	expect(await head()).toBe(base);
+	// 기록하지 않아도 요청한 쪽에는 어디서 멈췄는지 답한다
+	expect(await answer.json()).toMatchObject({ report: { state: 'stopped', stage: 'land', retry: 'manual' } });
+
+	policy.publishing = true;
+	const { ticks, clock, expire } = manualClock();
+	const server = open({ clock, intervalMs: 300_000 });
+	await server.ready;
+	expect([...ticks.values()]).toEqual([300_000]);
+	expire();
+	await expect.poll(server.status, { timeout: 10_000 }).toMatchObject({ sync: { running: false, report: { state: 'synced', retry: 'none' } } });
+	expect(await head()).toBe(tip);
+});
+
+it('서버를 끄는 동안 끝까지 마친 회차는 기록한다. 다시 켠 서버가 마지막으로 성공한 시각을 안다', async () => {
+	const repos = await fixture();
+	const { tip } = await closeDuringRound(repos);
+	expect(await repos.head()).toBe(tip);
+	const server = repos.open();
+	await server.ready;
+	expect(await server.status()).toMatchObject({ sync: { report: { state: 'synced' }, lastSyncedAt: expect.any(String) } });
 });
 
 it('연결하기 전에 드러난 원격 설정 오류는 주기로 되풀이하지 않고 사람이 다시 요청할 때까지 멈춘다', async () => {

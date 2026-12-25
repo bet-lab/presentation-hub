@@ -93,11 +93,15 @@ it('화면과 같은 기기 명령의 경계, 읽기 전용, 권한 인계 뒤 �
 	expect((await post(hub, create, '*')).status).toBe(409);
 	expect((await save(hub, file, '늦은 저장', deckTag)).status).toBe(403);
 	expect((await post(hub, { action: 'land', name }, first.tag)).status).toBe(412);
-	for (const action of ['land', 'catchup', 'preview']) {
-		expect((await post(hub, { action, name }, files.tag)).status).toBe(403);
+	const id = '0'.repeat(64);
+	for (const input of [{ action: 'catchup' }, { action: 'finish' }, { action: 'abort' }, { action: 'preview' },
+		{ action: 'resolve', item: id, choice: 'ours' }, { action: 'drop', token: id, remote: null }]) {
+		expect((await post(hub, { ...input, name }, files.tag)).status, input.action).toBe(403);
 	}
 	const edited = join(root + '.workspaces', name, path);
 	await writeFile(edited, '편집 중');
+	expect((await post(hub, { action: 'land', name }, files.tag)).status).toBe(412);
+	expect((await post(hub, { action: 'land', name }, (await get(hub)).tag)).status).toBe(409);
 	expect((await post(hub, { action: 'take', name }, files.tag)).status).toBe(412);
 	expect((await post(hub, { action: 'take', name }, (await get(hub)).tag)).status).toBe(409);
 	expect(await readFile(edited, 'utf8')).toBe('편집 중');

@@ -311,10 +311,24 @@ test('편집기와 애셋의 두 밝기에서 키보드로 연 대화창·메뉴
 				await expect(page.locator('[data-list-count]')).toContainText('2개 고름');
 				await expectNoSeriousViolations(page, 'editor-chosen-' + scheme);
 				const now = page.locator('[data-segment-id][aria-current="true"]');
-				await tabTo(page, page.locator('[data-group]').filter({ has: now }).getByRole('button', { name: / 메뉴$/ }));
+				const more = page.locator('[data-group]').filter({ has: now }).getByRole('button', { name: / 메뉴$/ });
+				await tabTo(page, more);
 				await page.keyboard.press('Enter');
 				await expect(page.getByRole('menu', { name: '구간 메뉴' })).toContainText('구간 2개');
 				await expectNoSeriousViolations(page, 'editor-segment-menu-' + scheme);
+				await page.getByRole('menuitem', { name: '다른 덱으로 이동…' }).press('Enter');
+				const send = page.getByRole('dialog', { name: '구간 2개를 다른 덱으로 보내기' });
+				const receiver = send.getByRole('radio', { name: /^세포 자동자를 알린 세 편의 글/ });
+				await tabTo(page, receiver);
+				await page.keyboard.press('Space');
+				await expect(receiver).toBeChecked();
+				await expect(send.getByRole('combobox', { name: '놓을 자리' })).toBeEnabled();
+				await expectNoSeriousViolations(page, 'editor-send-' + scheme);
+				await page.keyboard.press('Escape');
+				await expect(send).toHaveCount(0);
+				await expect(more).toBeFocused();
+				await page.keyboard.press('Enter');
+				await expect(page.getByRole('menu', { name: '구간 메뉴' })).toBeVisible();
 				await page.keyboard.press('Escape');
 				await expect(page.getByRole('menu')).toHaveCount(0);
 				await expect(now).toBeFocused();
@@ -423,6 +437,38 @@ test('만든 비율이 다른 덱의 화면 맞춤과 덱 설정의 두 밝기�
 				await expect(page.locator('[data-ratio-fit]')).toBeVisible();
 				await expect(page.getByLabel('제목 글꼴')).toBeEnabled();
 				await expectNoSeriousViolations(page, 'editor-deck-settings-' + scheme);
+			});
+		});
+	}
+});
+
+test('무대에서 고른 요소와 단 비율, 고친 요소 목록의 두 밝기에서 axe serious·critical 이 0 이다', async ({ browser, library }) => {
+	test.setTimeout(120_000);
+	const { root, git } = library.repo;
+	const deck: { segments: { id: string; adjust?: object[] }[] } = JSON.parse(await readFile(join(root, 'decks/demo/deck.json'), 'utf8'));
+	for (const segment of deck.segments) if (segment.id === 'rule-30') segment.adjust = [{ at: '/title', size: 60 }, { at: '/nothing', size: 20 }];
+	await putDeck(root, 'demo', JSON.stringify(deck, null, 2) + '\n');
+	await git('add', '-A');
+	await git('commit', '-qm', '고친 요소가 있는 덱');
+	const hub = await library.start();
+	for (const [scheme, label] of SCHEMES) {
+		await inContext(browser, hub.url, { scheme, viewport: WIDE }, async (page) => {
+			await test.step(`고른 요소 · ${label}`, async () => {
+				await page.goto('/decks/demo/edit');
+				await hydrated(page);
+				await expectScheme(page, scheme);
+				await firstEditorScene(page);
+				await page.locator('[data-segment-id="rule-30"]').click();
+				await drawn(page, 'rule-30');
+				const list = page.locator('[data-adjust-list]');
+				await list.locator('summary').click();
+				await expect(list).toContainText('이 멈춤점에 없음');
+				// 고친 요소의 이름을 누르면 무대에서 그 요소를 고른다. 자판만으로 고르는 길이다
+				await list.getByRole('button', { name: /글자 크기 60px/ }).press('Enter');
+				await expect(page.locator('[data-element-box]')).toBeVisible();
+				await expect(page.locator('[data-element-panel]')).toBeVisible();
+				await expect(page.locator('[data-column-split]')).toBeVisible();
+				await expectNoSeriousViolations(page, 'editor-element-' + scheme);
 			});
 		});
 	}

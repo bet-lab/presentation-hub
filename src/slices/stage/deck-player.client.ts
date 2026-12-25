@@ -23,6 +23,7 @@ import type { ViewSource } from './mount.client.ts';
 import { createMoveDrawing, type Job, type Move, type MoveDirection, type Showing } from './move-drawing.client.ts';
 import { settleFailureText } from './place.client.ts';
 import { createPreviewDrawing } from './preview.client.ts';
+import type { ElementCommandJson, ElementStateJson } from './element-tool.wire.ts';
 import type { LayoutCommandJson } from './free-layout.wire.ts';
 import { objectStage, type ObjectStage } from './object.client.ts';
 import type { ObjectSpot } from './object-picker.client.ts';
@@ -91,12 +92,14 @@ export type DeckPlayerOptions = {
 	release(): void;
 };
 
-/** 지금 덱에서 선 자리: 마지막으로 그린 프레임의 정지 자리(가는 중이면 가는 자리)와 그 시각(초), 덱의 정지 자리 수 */
-export type DeckPosition = { readonly at: number; readonly total: number; readonly time: number };
+/** 지금 덱에서 선 자리: 마지막으로 그린 프레임의 정지 자리(가는 중이면 가는 자리)와 그 시각(초), 덱의 정지 자리 수, 그 자리의 구간 번호(0부터) */
+export type DeckPosition = { readonly at: number; readonly total: number; readonly time: number; readonly segment: number };
 
 export type DeckPlayer = {
 	preview(request: PreviewRequest): void;
 	layoutTool(command: LayoutCommandJson): Promise<boolean>;
+	/** 편집기가 무대의 요소를 고르고 재는 명령. 답하지 않을 명령이면 null 이다 */
+	elementTool(command: ElementCommandJson): Promise<ElementStateJson | null>;
 	/** 편집기가 물은 정지 화면과 그 안의 점. 그 그림이 이제 없으면 null 이다 */
 	objectSpot(query: ObjectQueryJson): ObjectSpot | null;
 	/** 발표 화면에 지금 선 구간. 이동하거나 장면 시각이 흐르는 동안에는 그림이 바뀌고 있으므로 null 이다 */
@@ -481,6 +484,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 	return {
 		preview: editing.draw,
 		layoutTool: editing.layoutTool,
+		elementTool: editing.elementTool,
 		objectSpot: editing.objectSpot,
 		standing: () => (session === null || (ticking && !resting()) ? null : objectStage(drawing, session.showing, session.place.value)),
 		freeze: (on) => {
@@ -504,7 +508,11 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 			if (session !== null) feed({ prev: true }, session);
 		},
 		seek,
-		position: () => (session === null ? null : { at: session.place.value, total: session.showing.plan.stops.length, time: session.time }),
+		position: () => {
+			if (session === null) return null;
+			const { stops } = session.showing.plan;
+			return { at: session.place.value, total: stops.length, time: session.time, segment: stops[session.place.value]?.segment.value ?? 0 };
+		},
 		missing: () => drawing.missing(),
 		// 고른 테마를 바꾸고 지금 자리(가는 중이면 가던 자리)로 건너뛰어 그 테마로 다시 그린다. key·theme 에는 번호가 없어 덱의 seq 로 답한다
 		theme: (change) => {

@@ -101,7 +101,7 @@ async function opened() {
 	const tab = editor();
 	tab.responses.push(revision());
 	await tab.save.refresh();
-	expect(tab.view).toEqual({ label: '저장됨', pending: 0, conflict: null, writable: true, hold: null, error: null });
+	expect(tab.view).toEqual({ label: '저장됨', pending: 0, conflict: null, writable: true, readOnly: false, hold: null, error: null });
 	return tab;
 }
 
@@ -350,12 +350,57 @@ it('장면이 바뀌면 덱 태그가 같아도 다시 연다. 편집 중이면 
 	expect(tab.history).toHaveLength(2);
 	tab.save.confirm('setDeck', deck('편집'));
 	await tab.save.refresh('scenes');
-	const choice = tab.choice;
 	await tab.save.retry();
-	await tab.save.overwrite(choice);
 	expect(tab.writes).toEqual([]);
 	await tab.save.overwrite(tab.choice);
 	expect(tab.writes).toEqual([[tag('a'), 'setDeck', formatDeck(deck('편집'))]]);
+});
+
+it('보고 있던 판이 그대로면 다시 읽어도 그 확인이 남는다. 판이나 장면이 바뀌거나 더 고치면 새로 고른다', async () => {
+	const tab = await opened();
+	const outside = () => revision('b', deck('바깥'));
+	tab.save.confirm('move', deck('내 것'));
+	tab.responses.push(outside());
+	await tab.save.refresh();
+	const seen: number[] = [tab.choice];
+	// 다른 덱이 저장되거나 연결이 돌아올 때마다 같은 판을 다시 읽는다.
+	tab.responses.push(outside(), outside());
+	await tab.save.refresh();
+	await tab.save.retry();
+	expect(tab.choice).toBe(seen[0]);
+	expect(tab.save.outside(tab.choice)).toEqual({ before: deck(), after: deck('바깥') });
+
+	tab.responses.push(outside());
+	await tab.save.refresh('scenes');
+	seen.push(tab.choice);
+	tab.save.confirm('setNotes', deck('더 고침'));
+	seen.push(tab.choice);
+	tab.responses.push(revision('c', deck('바깥 2')));
+	await tab.save.refresh();
+	seen.push(tab.choice);
+	expect(new Set(seen).size).toBe(4);
+	for (const old of seen.slice(0, -1)) await tab.save.overwrite(old);
+	expect(tab.writes).toEqual([]);
+	tab.responses.push(saved('d'));
+	await tab.save.overwrite(tab.choice);
+	expect(tab.writes).toEqual([[tag('c'), 'move,setNotes', formatDeck(deck('더 고침'))]]);
+});
+
+it('같은 판을 다시 읽는 동안에는 확인을 받지 않는다', async () => {
+	const tab = await opened();
+	tab.save.confirm('move', deck('내 것'));
+	tab.responses.push(revision('b', deck('바깥')));
+	await tab.save.refresh();
+	const { choice } = tab;
+	const late = Promise.withResolvers<Response>();
+	tab.responses.push(late.promise);
+	const reading = tab.save.refresh();
+	expect(tab.view).toMatchObject({ conflict: null, error: null });
+	await tab.save.overwrite(choice);
+	late.resolve(revision('b', deck('바깥')));
+	await reading;
+	expect(tab.writes).toEqual([]);
+	expect(tab.choice).toBe(choice);
 });
 
 it('422와 작업 사본의 쓰기 중지 동안 입력을 보존하고 재확인한 권한으로만 보낸다', async () => {
@@ -839,7 +884,7 @@ it('외부 변경으로 409가 오면 잠긴 까닭을 알리고, 풀린 것을 
 	tab.responses.push(revision(), revision(), saved('b'));
 	await tab.save.probe();
 	expect(tab.writes.map(([match]) => match)).toEqual([tag('a'), tag('a')]);
-	expect(tab.view).toEqual({ label: '저장됨', writable: true, pending: 0, conflict: null, hold: null, error: null });
+	expect(tab.view).toEqual({ label: '저장됨', writable: true, readOnly: false, pending: 0, conflict: null, hold: null, error: null });
 	const { length: calls } = tab.calls;
 	await tab.save.probe();
 	expect(tab.calls).toHaveLength(calls);
@@ -944,7 +989,7 @@ it.each([
 	tab.responses.push(revision(after, now), revision(after, now), saved('c'));
 	await tab.save.probe();
 	expect(tab.writes.slice(1)).toEqual([[tag(after), after === 'b' ? 'setDeck' : 'move,setDeck', formatDeck(deck('뒤'))]]);
-	expect(tab.view).toEqual({ label: '저장됨', writable: true, pending: 0, conflict: null, hold: null, error: null });
+	expect(tab.view).toEqual({ label: '저장됨', writable: true, readOnly: false, pending: 0, conflict: null, hold: null, error: null });
 	const { length: calls } = tab.calls;
 	await tab.save.probe();
 	expect(tab.calls).toHaveLength(calls);
@@ -968,7 +1013,7 @@ it.each([
 	tab.responses.push(revision(), revision(), saved('b'));
 	await tab.save.probe();
 	expect(tab.writes).toEqual(['a', 'a'].map((digit) => [tag(digit), 'setDeck', formatDeck(deck('내 글'))]));
-	expect(tab.view).toEqual({ label: '저장됨', writable: true, pending: 0, conflict: null, hold: null, error: null });
+	expect(tab.view).toEqual({ label: '저장됨', writable: true, readOnly: false, pending: 0, conflict: null, hold: null, error: null });
 	const { length } = tab.calls;
 	await tab.save.probe();
 	expect(tab.calls).toHaveLength(length);
@@ -1177,4 +1222,148 @@ it('저장을 보낸 동안 바깥이 바뀌어도 보낸 편집이 출발한 �
 	gate.resolve(refused(412));
 	await writing;
 	expect(tab.save.outside(tab.choice)).toEqual({ before: deck(), after: deck('바깥') });
+});
+
+/** 답을 시험이 정한 때에 주는 다른 요청이다. */
+function transfer(tab: Awaited<ReturnType<typeof opened>>, value = deck('뺀 뒤')) {
+	const gate = Promise.withResolvers<string | null>();
+	const sent: string[] = [];
+	let applied = 0;
+	const result = tab.save.transfer(value, (from) => {
+		sent.push(from);
+		return gate.promise;
+	}, () => { applied++; });
+	return { gate, sent, result, get applied() { return applied; } };
+}
+
+it('다른 요청이 덱을 바꾸는 동안 편집과 조회를 미루고, 새 태그를 받은 뒤 확인해 이력을 남긴다', async () => {
+	const tab = await opened();
+	const { save } = tab;
+	const move = transfer(tab);
+	expect(move.sent).toEqual([tag('a')]);
+	expect(tab.view).toMatchObject({ label: '저장 중', pending: 1, writable: false, readOnly: false, conflict: null, error: null, hold: null });
+	expect(save.savedTag).toBeNull();
+	expect(save.confirm('setDeck', deck('끼어듦'))).toBe(false);
+	// 서버의 알림과 재연결, 저장 단축키가 답보다 먼저 온다.
+	await save.refresh();
+	await save.retry();
+	await save.flush();
+	await save.probe();
+	expect(tab.calls).toHaveLength(1);
+	expect(move.applied).toBe(0);
+	tab.responses.push(revision('b', deck('뺀 뒤')));
+	move.gate.resolve(tag('b'));
+	expect(await move.result).toBe(true);
+	await expect.poll(() => save.savedTag).toBe(tag('b'));
+	expect(move.applied).toBe(1);
+	expect(tab.calls).toHaveLength(2);
+	expect(tab.history).toEqual([deck()]);
+	expect(tab.view).toEqual({ label: '저장됨', pending: 0, conflict: null, writable: true, readOnly: false, hold: null, error: null });
+	expect(tab.views.filter(({ error }) => error)).toEqual([]);
+	// 다음 편집은 새 판에서 출발하고, 옮긴 결과까지 되돌리면 보낼 것이 없다.
+	tab.responses.push(saved('c'));
+	save.confirm('undo', deck());
+	await save.flush();
+	expect(tab.writes).toEqual([[tag('b'), 'undo', formatDeck(deck())]]);
+	save.confirm('redo', deck('뺀 뒤'));
+	save.confirm('undo', deck());
+	await save.flush();
+	expect(tab.writes).toHaveLength(1);
+});
+
+it('알림이 없었으면 새 태그만 받아들이고 다시 읽지 않는다', async () => {
+	const tab = await opened();
+	const move = transfer(tab);
+	move.gate.resolve(tag('b'));
+	expect(await move.result).toBe(true);
+	expect(tab.save.savedTag).toBe(tag('b'));
+	expect(tab.calls).toHaveLength(1);
+	expect(tab.view).toMatchObject({ label: '저장됨', pending: 0, writable: true });
+});
+
+it.each(['null', '틀린 태그', '예외'])('요청이 %s로 끝나면 서버의 판을 다시 읽어 그대로면 이력을 남기고 바뀌었으면 바꾼다', async (kind) => {
+	for (const next of [revision(), revision('b', deck('뺀 뒤'))]) {
+		const tab = await opened();
+		const move = transfer(tab);
+		tab.responses.push(next);
+		if (kind === '예외') move.gate.reject(new Error('끊김'));
+		else move.gate.resolve(kind === 'null' ? null : 'W/' + tag('b'));
+		expect(await move.result).toBe(false);
+		await expect.poll(() => tab.save.savedTag).toBeTruthy();
+		expect(move.applied).toBe(0);
+		expect(tab.calls).toHaveLength(2);
+		expect(tab.history).toEqual(next.headers.get('etag') === tag('a') ? [deck()] : [deck(), deck('뺀 뒤')]);
+		expect(tab.view).toMatchObject({ label: '저장됨', pending: 0, writable: true, error: null });
+	}
+});
+
+it('결과를 모르는 요청 뒤에는 서버의 판을 읽을 때까지 저장 중이고 편집을 받지 않는다', async () => {
+	const after = deck('뺀 뒤');
+	for (const [answer, history, view] of [
+		[revision(), [deck()], { label: '저장됨', writable: true, error: null }],
+		[revision('b', after), [deck(), after], { label: '저장됨', writable: true, error: null }],
+		[refused(503), [deck()], { label: '저장 못 함', error: '거절됨' }],
+		[new Error('끊김'), [deck()], { label: '저장 못 함', error: '덱과 판 정보를 다시 읽지 못했습니다.' }]
+	] as const) {
+		const tab = await opened();
+		const gate = Promise.withResolvers<Response>();
+		tab.responses.push(gate.promise);
+		const move = transfer(tab);
+		const from = tab.views.length;
+		move.gate.resolve(null);
+		await expect.poll(() => tab.calls.length).toBe(2);
+		expect(tab.view).toMatchObject({ label: '저장 중', pending: 1, writable: false, readOnly: false, error: null });
+		expect(tab.save.savedTag).toBeNull();
+		expect(tab.save.confirm('setNotes', deck('그사이 편집'))).toBe(false);
+		if (answer instanceof Error) gate.reject(answer);
+		else gate.resolve(answer);
+		expect(await move.result).toBe(false);
+		expect(tab.view).toMatchObject({ pending: 0, conflict: null, ...view });
+		expect(tab.history).toEqual(history);
+		// 답이 온 뒤에 한 번에 바뀐다
+		const seen = tab.views.slice(from).map(({ label, writable }) => label + writable);
+		expect(new Set(seen.slice(0, -1))).toEqual(new Set(['저장 중false']));
+		expect(tab.writes).toEqual([]);
+	}
+});
+
+it('저장한 판이 아니거나 쓸 수 없으면 요청을 시작하지 않고, 도는 동안 또 시작하지 않는다', async () => {
+	const tab = await opened();
+	const never = async () => { throw new Error('보내면 안 된다'); };
+	const start = () => tab.save.transfer(deck('뺀 뒤'), never);
+	expect(await tab.save.transfer(deck('다름', 'other'), never)).toBe(false);
+	tab.save.confirm('setDeck', deck('고치는 중'));
+	expect(await start()).toBe(false);
+	const gate = Promise.withResolvers<Response>();
+	tab.responses.push(gate.promise);
+	const writing = tab.save.flush();
+	expect(await start()).toBe(false);
+	gate.resolve(saved('b'));
+	await writing;
+	const move = transfer(tab);
+	expect(await start()).toBe(false);
+	move.gate.resolve(tag('c'));
+	expect(await move.result).toBe(true);
+	tab.responses.push(refused(503));
+	await tab.save.refresh();
+	expect(await start()).toBe(false);
+	tab.responses.push(revision('c', deck('뺀 뒤'), '0'));
+	await tab.save.retry();
+	expect(tab.view).toMatchObject({ label: '저장됨', writable: false, readOnly: true });
+	expect(await start()).toBe(false);
+	expect(await editor().save.transfer(deck(), never)).toBe(false);
+});
+
+it('요청이 도는 동안 저장기를 해제하면 늦은 답을 버리고 화면도 조회도 움직이지 않는다', async () => {
+	const tab = await opened();
+	const move = transfer(tab);
+	await tab.save.refresh();
+	tab.save.dispose();
+	const count = tab.views.length;
+	move.gate.resolve(tag('b'));
+	expect(await move.result).toBe(false);
+	expect(move.applied).toBe(0);
+	expect(tab.views).toHaveLength(count);
+	expect(tab.calls).toHaveLength(1);
+	expect(tab.save.savedTag).toBeNull();
 });

@@ -29,6 +29,8 @@ export type GenerationPool = {
 	 * 화면을 다시 읽으면 다시 연다)
 	 */
 	current(o: { name: string }): Promise<GenerationsJson>;
+	/** current와 같고, 그 세대가 지금 파일로 지은 것인지도 준다. */
+	settled(o: { name: string }): Promise<GenerationsJson & { settled: boolean }>;
 	/**
 	 * 그 이름의 빌드 알림 스트림. 라이브의 알림과 같은 꼴이고, 붙으면 지금 세대부터 받는다. 작업 공간을 열지 않는다.
 	 * 시작하지 않은 이름이면 본문 없는 204 다. 브라우저의 EventSource 는 204 를 받으면 다시 붙지 않는다
@@ -138,6 +140,7 @@ export function createGenerationPool(o: { settings: { hubRoot: string; cacheDir:
 			}
 		},
 		current: ({ name }) => current(name, async (snapshot) => snapshot),
+		settled: ({ name }) => current(name, async (snapshot, { generations }) => ({ ...snapshot, settled: generations.settled() })),
 		read: ({ name }, use) => current(name, (snapshot, workspace) =>
 			workspace.files.read(snapshot, paused.has(name), (root) => use(snapshot, root))),
 		publish: (name, notice) => running.get(name)?.notifier.publish(notice),
