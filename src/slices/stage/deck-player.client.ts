@@ -23,6 +23,7 @@ import type { ViewSource } from './mount.client.ts';
 import { createMoveDrawing, type Job, type Move, type MoveDirection, type Showing } from './move-drawing.client.ts';
 import { settleFailureText } from './place.client.ts';
 import { createPreviewDrawing } from './preview.client.ts';
+import type { ElementCommandJson, ElementStateJson } from './element-tool.wire.ts';
 import type { LayoutCommandJson } from './free-layout.wire.ts';
 import { objectStage, type ObjectStage } from './object.client.ts';
 import type { ObjectSpot } from './object-picker.client.ts';
@@ -97,6 +98,8 @@ export type DeckPosition = { readonly at: number; readonly total: number; readon
 export type DeckPlayer = {
 	preview(request: PreviewRequest): void;
 	layoutTool(command: LayoutCommandJson): Promise<boolean>;
+	/** 편집기가 무대의 요소를 고르고 재는 명령. 답하지 않을 명령이면 null 이다 */
+	elementTool(command: ElementCommandJson): Promise<ElementStateJson | null>;
 	/** 편집기가 물은 정지 화면과 그 안의 점. 그 그림이 이제 없으면 null 이다 */
 	objectSpot(query: ObjectQueryJson): ObjectSpot | null;
 	/** 발표 화면에 지금 선 구간. 이동하거나 장면 시각이 흐르는 동안에는 그림이 바뀌고 있으므로 null 이다 */
@@ -481,6 +484,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 	return {
 		preview: editing.draw,
 		layoutTool: editing.layoutTool,
+		elementTool: editing.elementTool,
 		objectSpot: editing.objectSpot,
 		standing: () => (session === null || (ticking && !resting()) ? null : objectStage(drawing, session.showing, session.place.value)),
 		freeze: (on) => {

@@ -4,7 +4,7 @@ import { Fraction, ThemeName } from './deck.values.ts';
 import type { NoTheme } from './deck.model.ts';
 import { fitCanvas, fitScene } from './fit.decide.ts';
 import type { MissingValueJson, SceneModule } from './message.wire.ts';
-import { createOverlayLayer } from './overlay.client.ts';
+import { createOverlayLayer, type OverlayProbe } from './overlay.client.ts';
 import type { SegmentOverlay } from './overlay.model.ts';
 import { createPageFrameLayer } from './page-frame.client.ts';
 import { EnteringLayer, Hidden, LeavingLayer, type NoPageFrame, type PageFrame, type Shown } from './segment.model.ts';
@@ -80,6 +80,10 @@ export type StageFrame = {
 	settled(): Promise<void>;
 	/** 지금 화면에서 걸지 못한 덧씌운 값 */
 	missing(): readonly MissingValueJson[];
+	/** 요소 도구가 덧씌운 값을 바꿔 걸고 재는 길과, 그때 견줄 테마와 내용 */
+	readonly values: OverlayProbe;
+	readonly theme: ThemeName | NoTheme;
+	readonly overlay: SegmentOverlay;
 	/** 창 크기가 바뀌면 다시 맞춘다 */
 	fit(): void;
 	/**
@@ -200,7 +204,7 @@ export function createStageFrame({ root, view, canvas, scene, theme, overlay, ch
 		if (target !== themeRoot) themeRoot.style.background = backgroundOf(target);
 	};
 	return {
-		stage, scene, within, target, fit, setVisibility, setPageFrame: (frame) => pageFrame.set(frame),
+		stage, scene, within, target, values, theme, overlay, fit, setVisibility, setPageFrame: (frame) => pageFrame.set(frame),
 		sync: () => {
 			values.sync();
 			paintMargin();

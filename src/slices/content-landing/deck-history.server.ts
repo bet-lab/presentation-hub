@@ -11,7 +11,7 @@ import { decode, fileTag, refused, responseHeaders } from './write-request.serve
 import { ObjectName } from './write.values.ts';
 
 /** 작업 공간의 폴더와 그때의 HEAD다. 커밋은 바뀌지 않으므로 이 뒤의 읽기는 저장과 겹쳐도 된다. */
-type Place = { root: string; head: string };
+export type Place = { root: string; head: string };
 
 const LOG = [
 	'log', '--raw', '--no-abbrev', '--no-renames', '-z', '--format=%H%x00%P%x00%ct%x00%s',
@@ -43,7 +43,7 @@ async function deckRows(root: string, from: string, id: string, walk: readonly s
 	});
 }
 
-async function deckSaves({ root, head }: Place, id: string): Promise<DeckSave[]> {
+export async function deckSaves({ root, head }: Place, id: string): Promise<DeckSave[]> {
 	const [rows, names] = await Promise.all([
 		deckRows(root, head, id, WHOLE),
 		// 줄인 이력에는 덱을 바꾸지 않은 쪽의 부모가 빠져 있다. 합치기인지는 줄이지 않은 이력에서 본다.
@@ -60,7 +60,7 @@ async function deckSaves({ root, head }: Place, id: string): Promise<DeckSave[]>
 }
 
 /** 같은 원문을 두 번 읽지 않는다. UTF-8이 아닌 원문은 태그만 있다. */
-async function textsOf(root: string, names: readonly string[]) {
+export async function textsOf(root: string, names: readonly string[]) {
 	const texts = new Map<string, { tag: string; text: string | null }>();
 	for await (const batch of readBlobs(root, await sizedBlobs(root, names))) {
 		for (const [{ oid }, bytes] of batch) texts.set(oid, { tag: fileTag(bytes), text: decode(bytes) });
@@ -69,7 +69,7 @@ async function textsOf(root: string, names: readonly string[]) {
 }
 
 /** Git 저장소가 아닌 내용 폴더에는 이력이 없다. */
-async function placeOf(root: string): Promise<Place | null> {
+export async function placeOf(root: string): Promise<Place | null> {
 	if (!lstatSync(join(root, '.git'), { throwIfNoEntry: false })) return null;
 	return { root, head: await gitText(root, ['rev-parse', '--verify', 'HEAD^{commit}']) };
 }

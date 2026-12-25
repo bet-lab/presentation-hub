@@ -18,6 +18,7 @@ import {
 	ThemeOutcome,
 	type ThemeNotice
 } from './deck.model.ts';
+import { readElementCommand } from './element-tool.wire.ts';
 import { navigatorWake, type ScreenWake } from './awake.client.ts';
 import { layoutReceipt, readLayoutCommand } from './free-layout.wire.ts';
 import { standObjects, type ObjectDeck } from './annotation.client.ts';
@@ -462,6 +463,15 @@ export function createPlayer(o: PlayerOptions): Player {
 				if (command.document === editor) {
 					void decks.layoutTool(command).then((drawn) => {
 						if (drawn && command.document === editor) o.win.parent.postMessage(layoutReceipt(command), event.origin);
+					});
+				}
+				return;
+			}
+			const element = readElementCommand(event.data);
+			if (element) {
+				if (element.document === editor) {
+					void decks.elementTool(element).then((state) => {
+						if (state && state.document === editor) o.win.parent.postMessage(state, event.origin);
 					});
 				}
 				return;

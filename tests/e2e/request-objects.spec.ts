@@ -858,3 +858,66 @@ test('장면이 주석 도구를 위해 스스로 물체를 찾으면, 허브가
 	await cover.evaluate((text) => text.remove());
 	await always('창문');
 });
+
+test('요소 고르기와 요청 핀을 번갈아 쓴다. 핀은 고친 요소의 자리를 두르고, 핀을 그만두면 다시 요소를 고르고 끈다', async ({ page, pins }) => {
+	await page.goto(pins.url + '/decks/objects/edit?segment=bars');
+	await expect(entry(page)).toBeEnabled(OPEN);
+	const [title, bars] = [shown(page).locator('h2'), shown(page).locator('canvas')];
+	const [panel, outline, size] = [page.locator('[data-element-panel]'), page.locator('[data-element-box]'), page.locator('[data-field="element-size"]')];
+	const adjust = async () => JSON.parse(await pins.file('decks/objects/deck.json')).segments[0].adjust;
+	await expect(title).toBeVisible(OPEN);
+	const small = await title.boundingBox();
+
+	await page.mouse.click(...await at(title, 0.2, 0.5));
+	await expect(panel).toContainText('세션마다 이어진 발표');
+	await expect(outline).toBeVisible();
+	await size.fill('90');
+	await size.press('Enter');
+	await expect.poll(adjust, OPEN).toEqual([{ at: '/title', size: 90 }]);
+	await expect(title).toHaveCSS('font-size', '90px');
+
+	// 핀을 놓는 동안에는 고른 요소의 윤곽선이 없고, 누른 물체의 둘레는 커진 제목의 자리다
+	await entry(page).click();
+	await expect(outline).toHaveCount(0);
+	await hover(page, await at(title, 0.2, 0.5), '글');
+	await page.mouse.down();
+	await page.mouse.up();
+	await expect(facts(page)).toContainText('named-bars/Scene.svelte', OPEN);
+	const [frame, large, pin] = [await shown(page).boundingBox(), await title.boundingBox(), await region(page)];
+	if (!frame || !small || !large) throw new Error('그림이 없다');
+	expect(large.height).toBeGreaterThan(small.height * 1.2);
+	expect((pin[3] ?? 0) * frame.width / 1280).toBeGreaterThan(small.height * 1.1);
+	expect(await adjust()).toEqual([{ at: '/title', size: 90 }]);
+	await button(page, '취소').click();
+
+	// 핀을 그만두면 다시 요소를 고르고 끈다
+	await page.waitForTimeout(600);
+	const from = await at(title, 0.2, 0.5);
+	await page.mouse.click(...from);
+	await expect(outline).toBeVisible();
+	await page.waitForTimeout(600);
+	await page.mouse.move(...from);
+	await page.mouse.down();
+	await page.mouse.move(from[0] + 20, from[1] + 10, { steps: 4 });
+	await page.mouse.move(from[0] + 40, from[1] + 20, { steps: 4 });
+	await page.mouse.up();
+	await expect.poll(adjust, OPEN).toEqual([{ at: '/title', size: 90, move: [expect.any(Number), expect.any(Number)] }]);
+
+	// 같은 그림을 요소로는 통째로, 핀으로는 막대 하나로 고른다
+	await page.mouse.click(...await at(bars, 5 / 8, 0.8));
+	await expect(panel).not.toContainText('세션마다 이어진 발표');
+	await entry(page).click();
+	await hover(page, await at(bars, 5 / 8, 0.8), 'bar 3');
+	await page.mouse.down();
+	await page.mouse.up();
+	await expect(facts(page)).toContainText('오후', OPEN);
+	await page.keyboard.insertText('이 막대만 연한 색으로 바꿔 주세요.');
+	const posted = page.waitForResponse((res) => res.request().method() === 'POST' && new URL(res.url()).pathname === '/api/requests');
+	await page.keyboard.press('Control+Enter');
+	expect((await posted).status()).toBe(201);
+
+	// 요청을 남긴 뒤에도 되돌리기는 마지막 편집인 끌기를 되돌린다
+	await expect(page.locator('[data-pin-request]')).toBeVisible(OPEN);
+	await button(page, '되돌리기').first().click();
+	await expect.poll(adjust, OPEN).toEqual([{ at: '/title', size: 90 }]);
+});

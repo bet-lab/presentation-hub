@@ -4,10 +4,14 @@
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as Field from '$hub-ui/ui/field/index.ts';
 	import * as ToggleGroup from '$hub-ui/ui/toggle-group/index.ts';
+	import AdjustList from './AdjustList.svelte';
+	import ColumnPanel from './ColumnPanel.svelte';
 	import { createDeckRatio, type RatioSearch } from './deck-ratio.client.ts';
 	import DeckRatio from './DeckRatio.svelte';
 	import DeckType from './DeckType.svelte';
 	import type { BoxPick, EditorPart } from './editor.client.ts';
+	import type { ElementTool } from './element-tool.svelte.ts';
+	import ElementPanel from './ElementPanel.svelte';
 	import { beatNotes, submit, themeOptions } from './inspector.client.ts';
 	import { readInspectorLibrary, type InspectorLibrary } from './inspector.wire.ts';
 	import InspectorFields from './InspectorFields.svelte';
@@ -15,7 +19,9 @@
 	import InspectorInput from './InspectorInput.svelte';
 	import SegmentFit from './SegmentFit.svelte';
 
-	let { view, actions, regions, picked = $bindable() }: EditorPart & { regions: number; picked: BoxPick | null } = $props();
+	let { view, actions, regions, tool, undo, picked = $bindable() }: EditorPart & {
+		regions: number; tool: ElementTool; undo(): void; picked: BoxPick | null;
+	} = $props();
 	const part = $derived({ view, actions });
 	const segment = $derived(view.segment);
 	const scene = $derived(view.generation.sceneMetas.scenes.find((item) => item.id === segment?.scene));
@@ -76,7 +82,7 @@
 			<ToggleGroup.Item class="h-8 flex-1 aria-checked:bg-accent aria-checked:font-semibold" value="notes" disabled={!segment}>노트</ToggleGroup.Item>
 			<ToggleGroup.Item class="h-8 flex-1 aria-checked:bg-accent aria-checked:font-semibold" value="deck">덱 설정</ToggleGroup.Item>
 		</ToggleGroup.Root>
-		{#if !view.writable}<span class="text-muted-foreground">읽기 전용</span>{/if}
+		{#if view.readOnly}<span class="text-muted-foreground">읽기 전용</span>{/if}
 		{#if failed}
 			<div role="status">테마와 애셋 목록을 읽지 못했습니다.
 				<Button size="sm" variant="outline" onclick={() => retry++}>다시 읽기</Button>
@@ -120,6 +126,9 @@
 							}} />
 					{/each}
 				{:else}
+					<ElementPanel {view} {actions} {tool} {undo} />
+					{#if segment.scene !== 'free-layout'}<ColumnPanel {tool} />{/if}
+					<AdjustList {view} {tool} />
 					<div class="grid gap-1">
 						<h2 class="font-semibold">{scene?.name ?? segment.scene}</h2>
 						{#if segment.part}

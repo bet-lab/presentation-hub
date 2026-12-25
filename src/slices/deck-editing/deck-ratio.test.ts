@@ -35,7 +35,7 @@ function open({ canvas = wide, segments = [row('a'), row('b'), row('c')], region
 		return true;
 	};
 	const view = (): EditorView => ({
-		deck: history.deck, segment: null, chosen: [], target: null, warnings: [], preview: null, writable: true, savedTag: '"a"', revision: 1, library: 0,
+		deck: history.deck, segment: null, chosen: [], target: null, warnings: [], preview: null, writable: true, readOnly: false, savedTag: '"a"', revision: 1, library: 0,
 		previews: {}, generation: { id: 'a'.repeat(16), player: '', scenes: {}, themes: {}, sceneMetas: scenes }
 	});
 	const commit = vi.fn((op: EditJson) => {
@@ -142,7 +142,7 @@ describe('찾는 중', () => {
 	});
 
 	it.each([
-		['90초 안에 다 읽지 못하면', {}, async () => { await vi.advanceTimersByTimeAsync(90_000); }],
+		['90초 동안 새 그림이 오지 않으면', {}, async () => { await vi.advanceTimersByTimeAsync(90_000); }],
 		['저장하지 못했으면', { saves: false }, async () => { await vi.advanceTimersByTimeAsync(0); }],
 		['그림 하나를 읽지 못했으면', { find: async () => ({ complete: false, changed: false, ids: ['b'] }) }, async () => { await vi.advanceTimersByTimeAsync(0); }]
 	] satisfies [string, Parameters<typeof open>[0], () => Promise<void>][])('%s 모두 모양 그대로 바꾸고 알린다', async (_, options, wait) => {
@@ -152,6 +152,23 @@ describe('찾는 중', () => {
 		expect(t.commit).toHaveBeenCalledExactlyOnceWith({ kind: 'setCanvas', canvas: tall, redraw: [] });
 		expect(fits(t.deck)).toEqual(['keep', 'keep', 'keep']);
 		expect(t.tell).toHaveBeenCalledExactlyOnceWith(UNREAD);
+	});
+
+	it('그림이 이어서 오면 90초를 넘겨도 끝까지 찾고, 끊기면 그때부터 90초를 센다', async () => {
+		const [slow, stuck] = [open(), open()];
+		for (const t of [slow, stuck]) t.ratio.change('16:10');
+		for (const done of [0, 1, 2]) {
+			await vi.advanceTimersByTimeAsync(80_000);
+			for (const t of [slow, stuck]) t.find.mock.calls[0][1].progress(done, 3);
+		}
+		slow.found(['b']);
+		await vi.advanceTimersByTimeAsync(89_000);
+		expect(slow.commit).toHaveBeenCalledExactlyOnceWith({ kind: 'setCanvas', canvas: tall, redraw: ['b'] });
+		expect(slow.tell).not.toHaveBeenCalled();
+		expect(stuck.commit).not.toHaveBeenCalled();
+		await vi.advanceTimersByTimeAsync(1000);
+		expect(stuck.commit).toHaveBeenCalledExactlyOnceWith({ kind: 'setCanvas', canvas: tall, redraw: [] });
+		expect(stuck.tell).toHaveBeenCalledExactlyOnceWith(UNREAD);
 	});
 
 	it.each([

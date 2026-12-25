@@ -2,7 +2,7 @@
 import type { PartName, SegmentId } from './deck-id.values.ts';
 import { PartSegment, Unset, type Segment } from './deck.model.ts';
 import {
-	CannotSplit, Changed, Duplicate, Insert, InvalidCopies, InvalidParts, MixedFit, MoveSegments, NoCanvas, NoPart, NotABeat,
+	CannotSplit, Changed, Duplicate, DuplicateRedrawn, Insert, InvalidCopies, InvalidParts, MixedFit, MoveSegments, NoCanvas, NoPart, NotABeat,
 	OtherScene, OutsideDeck, Remove, RepeatedSegment, Restore, SegmentGone, SegmentsGone, SetAdjust, SetBeats, SetCanvas, SetDeck, SetEnter, SetFit,
 	SetFrame, SetNotes, SetProps, SetRange, Split, SpreadAdjust, SwapScene, UnlinkPart, WrongShift, type Edit, type Entry, type Refusal, type Revision
 } from './edit.model.ts';
@@ -15,7 +15,10 @@ const partOf = (segment: Segment): PartName | null => segment instanceof PartSeg
 const partsIn = (deck: Revision): PartName[] =>
 	deck.entries.flatMap(({ segment }) => segment instanceof PartSegment ? [segment.part] : []);
 
-/** 복사한 묶음의 첫 등장 순서로 새 이름을 하나씩 쓴다. 서로 다른 묶음을 한 이름으로 합치지 않는다. */
+/**
+ * 복사한 묶음의 첫 등장 순서로 새 이름을 하나씩 쓴다. 서로 다른 묶음을 한 이름으로 합치지 않는다.
+ * 만든 비율은 받는 덱과 다를 때만 적고, 전부터 적혀 있던 맞춤은 그대로 둔다.
+ */
 function copiedRows(deck: Revision, op: Duplicate): Fields[] | InvalidCopies | InvalidParts {
 	const { clip, ids, parts } = op;
 	const originalIds = new Set(clip.entries.map(({ segment }) => segment.body.id.text));
@@ -33,7 +36,10 @@ function copiedRows(deck: Revision, op: Duplicate): Fields[] | InvalidCopies | I
 		const next = ids[index];
 		if (!next) throw new Error('복사할 구간 수와 새 id 수가 다르다');
 		const name = partOf(segment);
-		return original.asCopy(next, name ? renamed.get(name.text) ?? null : null);
+		const copied = original.asCopy(next, name ? renamed.get(name.text) ?? null : null);
+		const { made } = segment.body;
+		if ((made instanceof Unset ? clip.canvas : made.canvas).equals(deck.canvas)) return copied.madeOnDeck();
+		return made instanceof Unset ? copied.madeOn(clip.canvas, op instanceof DuplicateRedrawn) : copied;
 	});
 }
 
@@ -92,7 +98,7 @@ function rewritten({ segment, original }: Entry, from: Segment, op: SetProps | S
 	return original.withProps(op.props).withAdjust(adjust.follow(from.body.props, op.props, op.list));
 }
 
-/** 받는 구간마다 그 요소의 값만 바꾼다 */
+/** 받는 구간마다 그 요소들의 값만 바꾼다 */
 function spreadRows(deck: Revision, from: readonly [Entry, Position], op: SpreadAdjust): Fields[] | SegmentGone | RepeatedSegment | OtherScene {
 	const to = chosen(deck, op.to);
 	if (!Array.isArray(to)) return to;
@@ -103,7 +109,10 @@ function spreadRows(deck: Revision, from: readonly [Entry, Position], op: Spread
 	return deck.entries.map((entry) => {
 		if (!pickedWith(to, entry)) return entry.original;
 		const { body } = entry.segment;
-		return entry.original.withAdjust(pickedWith([from], entry) ? body.adjust.accept(op.spread, props) : body.adjust.receive(op.spread, props, body.props));
+		const isLinked = pickedWith([from], entry) !== null;
+		return entry.original.withAdjust(op.spreads.reduce(
+			(adjust, spread) => isLinked ? adjust.accept(spread, props) : adjust.receive(spread, props, body.props), body.adjust
+		));
 	});
 }
 

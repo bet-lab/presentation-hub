@@ -13,6 +13,7 @@ Leave live `main` untouched. On the hub device, run `hub try <name>` and edit fi
 
 - Import originals with `hub media add cover.png`. The import also saves pending edits. Put the returned `media:<sha256>` in the appropriate prop. To continue on another device, run `hub share` here, then `hub sync` and `hub shared` there. Confirm the name and commit before opening the experiment there with `hub try <name>`.
 - After editing a deck named `forum`, run `hub deck check forum` before `hub save` and fix what it lists. It reads the current files and writes nothing. Then run `hub check` and `hub shot forum 0`. Each saves first. Compare both commit IDs and inspect the PNG. Run `hub land` to validate the merge with live. Existing presentation windows keep their original version.
+- Run `hub save` after adding a scene and before `hub deck segment`. That command checks decks against the last saved scene declarations.
 - For conflicts, follow “Resolve conflicts” in `presentation-hub-landing-content`. Previews may show the previous deck or return 503 until you finish. For removal, stop editing and review the pending paths and unlanded commits with `hub drop <name> --preview`. Deleting a shared branch needs separate confirmation. Use `hub restore` to list local archives. Follow “Archive and restore an experiment” in the same skill.
 
 In a worktree you manage yourself, use `./.hub/media-add <file>...` and `./.hub/check` at the root after linking it with `pnpm content:link <content>` from the hub. Commit your intended changes yourself. Only committed changes reach live.
@@ -29,7 +30,7 @@ In a worktree you manage yourself, use `./.hub/media-add <file>...` and `./.hub/
 
 ## Create or edit a scene
 
-1. Inspect the current declaration and any decks using it. To start a new scene, copy the bundled `examples/scenes/hello/` folder into `scenes/`. See its [declaration](examples/scenes/hello/scene.ts), [Svelte renderer](examples/scenes/hello/Scene.svelte) and [preview props](examples/scenes/hello/preview.json).
+1. Inspect the current declaration and any decks using it. When the work starts from a request, `hub request show <request id>` prints the scene's files, the stop, the marked region and the current props of that segment. To start a new scene, copy the bundled `examples/scenes/hello/` folder into `scenes/`. See its [declaration](examples/scenes/hello/scene.ts), [Svelte renderer](examples/scenes/hello/Scene.svelte) and [preview props](examples/scenes/hello/preview.json).
 2. Match the folder name and literal `id` in `scene.ts`. Use lowercase alphanumeric groups joined by single hyphens. For a distinct variation, create `<original>--<variant>` and set `variantOf` to the original ID. Preserve the original.
 3. Default-export `defineScene(...)`. Start at version 1. On a prop shape change, raise the version and provide a synchronous `migrate(props, from)` that brings any supported old version directly to the current one.
 4. Supply exactly one renderer, `Scene.svelte` or `mount.ts`. Show meaningful content at progress zero, including when mounted out of order. Draw narrative changes from `progress` and ambient motion from `time` or CSS keyframes. Use the supplied `seed` and canvas dimensions. Leave navigation to the hub.

@@ -2,11 +2,11 @@
 import { cp, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { sceneMeta } from '@presentation-hub/scene-kit/core';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import steps from '../../skills/authoring-decks/examples/scenes/steps-path/scene.ts';
 import title from '../../src/scenes/title/scene.ts';
 import {
-	createDeckFile, createDeckSave, edit, formatDeck, openDeckText, redo, startHistory, undo,
+	createDeckFile, createDeckSave, edit, formatDeck, moveDecks, openDeckText, redo, startHistory, undo,
 	type DeckSaveState, type EditHistory, type EditJson, type SaveOperation, type SceneMetaListJson
 } from '../../src/slices/deck-editing/index.ts';
 import { HUB } from '../helpers/build.ts';
@@ -59,6 +59,7 @@ async function tab(repo: Repo, request: typeof fetch, options: Options = {}) {
 	}
 	return {
 		save, change, puts,
+		adopt(next: EditHistory) { history = next; },
 		get state() { return state; },
 		get history() { return history; },
 		choice() {
@@ -276,6 +277,73 @@ it('브랜치 이동 직후 PUT 응답을 잃으면 재시작한 서버에서 �
 	expect((await repo.git('log', '--format=%s', repo.initial + '..HEAD')).trim().split('\n')).toEqual([
 		'덱 book 저장 (setNotes ×2)', '덱 book 저장 (setDeck)'
 	]);
+	expect(await repo.git('status', '--porcelain')).toBe('');
+}, 120_000);
+
+/** 원본의 이력과 받는 덱의 저장기를 요청 하나로 함께 바꾼다. 보내는 사이 할 일은 시험이 끼운다. */
+async function sending(author: Awaited<ReturnType<typeof tab>>, receiver: Awaited<ReturnType<typeof tab>>, request: typeof fetch, during = async () => {}) {
+	const moved = edit(author.history, { kind: 'remove', ids: [author.history.deck.segments[0].id] }, { scenes: [sceneMeta(title)] });
+	if (!moved.ok) throw new Error(JSON.stringify(moved.errors));
+	const to = { id: receiver.history.deck.id, etag: receiver.save.savedTag ?? '' };
+	const next = { ...receiver.history.deck, segments: author.history.deck.segments.slice(0, 1).map((row) => ({ ...row, id: 'received' })) };
+	const states: string[] = [];
+	const done = await author.save.transfer(moved.history.deck, async (etag) => {
+		const outcome = await moveDecks({
+			id: author.history.deck.id, etag, to, count: 1, undo: false, from: moved.history.deck, deck: next,
+			signal: AbortSignal.timeout(60_000), request
+		});
+		states.push(outcome.state);
+		await during();
+		return outcome.state === 'moved' ? outcome.from : null;
+	}, () => author.adopt(moved.history));
+	return { done, states, from: moved.history.deck, to: next };
+}
+
+it('덱을 옮긴 답보다 알림이 먼저 와도 이력이 남고, 받는 덱의 탭은 새 구간을 읽는다', async () => {
+	const repo = await fixture();
+	const hub = await repo.start();
+	const request = connection(() => hub);
+	const author = await tab(repo, request);
+	const receiver = await tab(repo, request, { id: 'article' });
+	const first = author.history.deck;
+	const next = await listen(repo, hub);
+	const sent = await sending(author, receiver, request, async () => {
+		await next();
+		await author.save.refresh();
+		expect(author.state).toMatchObject({ label: '저장 중', writable: false });
+	});
+	expect([sent.done, sent.states]).toEqual([true, ['moved']]);
+	await vi.waitFor(() => expect(author.state).toMatchObject({ pending: 0, label: '저장됨', writable: true }));
+	await receiver.save.refresh();
+	expect(receiver.history.deck).toEqual(sent.to);
+	expect((await repo.git('rev-list', '--count', repo.initial + '..HEAD')).trim()).toBe('1');
+	author.change('undo');
+	expect(author.history.deck).toEqual(first);
+	await author.save.flush();
+	expect(author.puts).toEqual([204]);
+	expect(await repo.git('show', 'HEAD:' + path)).toBe(formatDeck(first));
+	expect(await repo.git('status', '--porcelain')).toBe('');
+}, 120_000);
+
+it('브랜치를 옮긴 직후 이동의 답을 잃으면 다시 보내지 않고, 서버가 돌아온 뒤 두 덱의 판을 읽는다', async () => {
+	const repo = await fixture();
+	let hub = await repo.start(interrupt('after', 'main'));
+	const request = connection(() => hub);
+	const author = await tab(repo, request);
+	const receiver = await tab(repo, request, { id: 'article' });
+	const kept = author.history;
+	const sent = await sending(author, receiver, request);
+	expect([sent.done, sent.states]).toEqual([false, ['unknown']]);
+	expect(author.history).toBe(kept);
+	expect(author.save.savedTag).toBeNull();
+	expect(author.state).toMatchObject({ label: '저장 못 함', error: expect.any(String) });
+	hub = await repo.start();
+	await Promise.all([author.save.refresh(), receiver.save.refresh()]);
+	expect(author.history).toEqual(startHistory(sent.from));
+	expect(receiver.history.deck).toEqual(sent.to);
+	expect(author.state).toMatchObject({ pending: 0, label: '저장됨', error: null });
+	expect(author.puts).toEqual([]);
+	expect((await repo.git('rev-list', '--count', repo.initial + '..HEAD')).trim()).toBe('1');
 	expect(await repo.git('status', '--porcelain')).toBe('');
 }, 120_000);
 

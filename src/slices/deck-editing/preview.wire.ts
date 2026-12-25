@@ -49,6 +49,7 @@ const shape = v.variant('type', [
 ]);
 export type PreviewReplyJson = v.InferOutput<typeof shape>;
 export type PreviewLayoutJson = v.InferOutput<typeof layout>;
+export type MissingValueJson = Extract<PreviewReplyJson, { type: 'values-missing' }>['missing'][number];
 export type PreviewResultJson = Extract<PreviewReplyJson, { type: 'preview-drawn' }>;
 
 /** 세대와 그림의 겉봉 외에 전환의 구간·순번과 실제 짝의 일관성도 확인한다. */

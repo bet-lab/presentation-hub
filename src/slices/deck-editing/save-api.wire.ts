@@ -26,6 +26,12 @@ export function confirmed<D extends { id: string }>(op: SaveOperation, deck: D, 
 	return step && deck.id === port.id ? new SaveBatch([step], new SaveText(port.format(deck))) : null;
 }
 
+/** 이 덱을 함께 바꾼 다른 요청의 답에서 새 판을 읽는다. 태그가 없으면 결과를 모르는 것이다. */
+export function savedAs<D extends { id: string }>(raw: string | null, deck: D, port: DeckCodec<D>) {
+	const tag = SaveTag.parse(raw);
+	return tag && new SavedDeck(tag, new SaveText(port.format(deck)));
+}
+
 /** 허브 밖의 변경 때문에 저장이 잠긴 곳이다. 실험은 라이브가 잠겨도 함께 멈춘다. */
 export type DeckHold = 'live' | 'experiment';
 
@@ -92,6 +98,8 @@ export function readFailure(raw: unknown, fallback: string) {
 export type DeckSaveState = {
 	label: '저장됨' | '저장 중' | '저장 못 함';
 	writable: boolean;
+	/** 화면에 「읽기 전용」이라고 적을 때다. 다른 덱과 함께 저장하느라 잠시 막은 동안은 아니다. */
+	readOnly: boolean;
 	pending: number;
 	conflict: number | null;
 	/** 잠시 잠긴 까닭이다. 풀리면 새로고침 없이 이어서 저장한다. */
@@ -107,6 +115,6 @@ export function saveView(
 		current instanceof Sent ? current.batch.steps.length + (current.later?.steps.length ?? 0) : current.draft.steps.length;
 	return {
 		label: error || current instanceof SaveConflict ? '저장 못 함' : current instanceof SavedDeck ? '저장됨' : '저장 중',
-		...access, pending, conflict: choice, error
+		...access, readOnly: current !== null && !access.writable, pending, conflict: choice, error
 	};
 }

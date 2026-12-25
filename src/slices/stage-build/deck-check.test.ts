@@ -88,6 +88,14 @@ describe('덱 검사의 보고', () => {
 	});
 });
 
+it('덧씌운 값을 걸지 못한 까닭이 요소가 없어서인지, 어느 글의 값인지 잃어서인지 가려 적는다', () => {
+	const adjust = [{ at: '9', tag: 'img', width: 200 }, { at: '1/2', text: '가', tag: 'p', of: 0, size: 40 }];
+	const missing = [0, 1].map((item) => ({ segment: 0, item, font: null }));
+	const found = drawnFindings({ segments: [{ adjust }] }, [{ segment: 0 }], [{ at: 0, ok: true, findings: [], missing }], new Set());
+	expect(found.map(({ rule, path }) => [rule, path])).toEqual([['adjust-not-applied', '/adjust/0'], ['adjust-not-applied', '/adjust/1']]);
+	expect(found.map(({ message }) => message.includes('어느 글의 값인지 잃었습니다'))).toEqual([false, true]);
+});
+
 describe('안내 상자로 그려진 구간', () => {
 	const box = '장면 bad-migrate 를 그리지 못했습니다. 옮기는 함수(migrate)가 던졌다: 깨졌다';
 	const stops = [{ segment: 0 }, { segment: 1 }, { segment: 1 }, { segment: 2 }];

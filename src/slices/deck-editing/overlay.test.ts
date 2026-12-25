@@ -31,6 +31,17 @@ describe('요소 하나에 얹기', () => {
 		expect(patchAdjust(list, { place: { at: '/title' }, index: null }, { size: 50 }))
 			.toEqual([{ at: '/title', size: 50, weight: 700 }, list[1]]);
 	});
+
+	it('어느 글의 값인지 잃은 값은 새 값에 섞지 않는다. 같은 자리에 새로 적을 때만 대신하고, 적은 값이 없으면 남긴다', () => {
+		const place = { at: '1/2', text: '글', tag: 'p', of: 2 };
+		const lost: AdjustJson = { ...place, of: 0, size: 34, weight: 700 };
+		expect(patchAdjust([lost], { place, index: null }, { size: 20 })).toEqual([{ ...place, size: 20 }]);
+		expect(patchAdjust([lost], { place, index: null }, { size: null })).toEqual([lost]);
+		// 낡은 자리의 값을 잃은 값과 같은 자리로 고쳐 적는다
+		const own: AdjustJson = { ...place, at: '1/3', size: 50 };
+		expect(patchAdjust([lost, own], { place, index: 1 }, { align: 'center' })).toEqual([{ ...place, size: 50, align: 'center' }]);
+		expect(patchAdjust([lost, own], { place, index: 1 }, { size: null })).toEqual([lost]);
+	});
 });
 
 describe('목록 칸 전체에 얹기', () => {

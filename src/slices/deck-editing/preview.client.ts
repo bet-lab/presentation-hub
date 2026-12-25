@@ -1,8 +1,8 @@
 // 한 편집기와 한 iframe의 연결. 작업 공간·세대·덱을 바꾸기 전에 dispose한다.
 import type { DeckJson } from './format.wire.ts';
 import type { SceneMetaListJson } from './ports.ts';
-import { readPreviewReply, type PreviewLayoutJson, type PreviewMessageJson, type PreviewResultJson, type PreviewTargetJson } from './preview.wire.ts';
-export { readPreviewReply, type PreviewLayoutJson, type PreviewMessageJson, type PreviewReplyJson, type PreviewResultJson, type PreviewTargetJson } from './preview.wire.ts';
+import { readPreviewReply, type MissingValueJson, type PreviewLayoutJson, type PreviewMessageJson, type PreviewResultJson, type PreviewTargetJson } from './preview.wire.ts';
+export { readPreviewReply, type MissingValueJson, type PreviewLayoutJson, type PreviewMessageJson, type PreviewReplyJson, type PreviewResultJson, type PreviewTargetJson } from './preview.wire.ts';
 
 export type PreviewGenerationJson = {
 	id: string;
@@ -21,6 +21,8 @@ type Options = {
 	frame: HTMLIFrameElement;
 	generation: PreviewGenerationJson;
 	publish(state: PreviewState): void;
+	/** 덧씌운 값 가운데 지금 화면에서 걸지 못한 것이 달라졌다 */
+	missed?(missing: readonly MissingValueJson[]): void;
 	timeoutMs?: number;
 };
 
@@ -38,7 +40,7 @@ export function projectPoint({ s, ox, oy }: PreviewLayoutJson, x: number, y: num
 let sequence = 0;
 
 /** show는 취소 기준을 정한다. preview는 그 기준을 유지한다. 둘 다 확정·저장에는 관여하지 않는다. */
-export function createDeckPreview({ frame, generation, publish, timeoutMs = 20_000 }: Options) {
+export function createDeckPreview({ frame, generation, publish, missed, timeoutMs = 20_000 }: Options) {
 	const host = frame.ownerDocument.defaultView;
 	if (!host) throw new Error('편집기 창이 없다');
 	const origin = host.location.origin;
@@ -124,18 +126,23 @@ export function createDeckPreview({ frame, generation, publish, timeoutMs = 20_0
 		if (closed || event.origin !== origin || !event.source || event.source !== frame.contentWindow ||
 			!page || page !== frame.contentDocument || !selected || !seq) return;
 		const reply = readPreviewReply(event.data);
-		if (!reply || reply.generation !== id || reply.seq !== seq) return;
+		if (!reply || reply.generation !== id) return;
+		// 무대는 걸지 못한 값이 달라질 때만 알린다. 그사이 새 그림을 청했어도 같은 문서의 마지막 답이 지금 상태다
+		if (reply.type === 'values-missing') {
+			if (reply.document === document) missed?.(reply.missing);
+			return;
+		}
+		if (reply.seq !== seq) return;
 		if (reply.type === 'preview-ready') {
 			if (!document && page.URL === player.href) {
 				connected = true;
 				document = reply.document;
+				missed?.([]);
 				draw();
 			}
 			return;
 		}
 		if (reply.document !== document || reply.load !== load) return;
-		// 걸지 못한 덧씌운 값을 보일 자리는 아직 없다
-		if (reply.type === 'values-missing') return;
 		if (reply.type === 'preview-layout') {
 			if (reply.layout.batch <= batch) return;
 			batch = reply.layout.batch;

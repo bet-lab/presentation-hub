@@ -112,7 +112,7 @@ ops/macos/install.sh --name <이름> --port <포트> --https-port <포트> [--ch
 
 이전 판에 경로 기록이 없으면 설치 당시의 plist 를 읽고 기존 굽기 보관본의 `.current` 링크와 대조한다. 기록된 폴더가 사라지거나 링크로 바뀌었을 때, 다른 경로 쌍의 보관본이 섞였을 때, 서비스를 걷은 뒤 plist 가 없을 때는 기존 자료를 그대로 두고 `roots/<해시>/` 를 쓴다. 분리할 폴더가 이미 있는데 소유 기록이 없거나 저장 경로에 링크가 있으면 설치를 멈춘다. 자료를 보존한 채 다른 이름과 포트로 설치할 수 있다.
 
-서비스의 기본 환경은 `HOST=127.0.0.1`, `PORT`, `PRESENTATION_CONTENT`, `HUB_CACHE_DIR`, `HUB_DATA_DIR`, `PATH` 다. `PATH` 에는 Node 의 폴더, `pnpm` 과 `git` 의 폴더, 시스템 폴더만 넣는다. 빌더가 내용 폴더의 의존성을 `pnpm` 으로 설치하는데, launchd 의 기본 `PATH` 에는 `pnpm` 이 없다. 동기화를 켜면 `HUB_SYNC_REMOTE` 와 `HUB_MEDIA_STORE` 가 더 들어간다.
+서비스의 기본 환경은 `HOST=127.0.0.1`, `PORT`, `PRESENTATION_CONTENT`, `HUB_CACHE_DIR`, `HUB_DATA_DIR`, `BODY_SIZE_LIMIT`, `PATH` 다. `BODY_SIZE_LIMIT` 은 허브가 받는 가장 큰 요청에 맞춘 2,105,344바이트다. 정하지 않으면 512 KiB 를 넘는 요청이 허브에 닿기 전에 끊긴다. `PATH` 에는 Node 의 폴더, `pnpm` 과 `git` 의 폴더, 시스템 폴더만 넣는다. 빌더가 내용 폴더의 의존성을 `pnpm` 으로 설치하는데, launchd 의 기본 `PATH` 에는 `pnpm` 이 없다. 동기화를 켜면 `HUB_SYNC_REMOTE` 와 `HUB_MEDIA_STORE` 가 더 들어간다.
 
 ## 상태 보기와 걷기
 

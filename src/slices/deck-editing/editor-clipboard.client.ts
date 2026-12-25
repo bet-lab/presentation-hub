@@ -24,15 +24,20 @@ export function copyText({ deck, chosen, workspace }: EditorView) {
 /** 담은 결과의 알림. all은 이어진 구간을 일부만 담았을 때 모두 고르면 고를 구간이다. */
 export type Clipped = { message: string; all: string[] | null };
 
+/** 이어진 구간을 일부만 골랐으면 그 묶음의 구간 전부다. */
+export function partlyChosen({ segments }: DeckJson, chosen: readonly string[]) {
+	const left = new Set(segments.flatMap(({ id, part }) => part === undefined || chosen.includes(id) ? [] : [part]));
+	const taken = new Set(segments.flatMap(({ id, part }) => part !== undefined && chosen.includes(id) ? [part] : []));
+	return segments.filter(({ part }) => part !== undefined && left.has(part) && taken.has(part)).map(({ id }) => id);
+}
+
 /** 클립보드에 쓸 글과 다 쓴 뒤의 알림. 붙일 수 없는 크기면 담지 않는 까닭을, 담을 것이 없으면 null을 돌려준다. */
 export function clipChosen(view: EditorView, cut: boolean): (Clipped & { text: string }) | string | null {
 	const text = copyText(view);
 	if (!text) return null;
 	if (text.length > LIMIT) return `구간이 너무 커서 ${cut ? '잘라내지' : '복사하지'} 않았습니다. 나누어 담으세요.`;
-	const { deck: { segments }, chosen } = view;
-	const left = new Set(segments.flatMap(({ id, part }) => part === undefined || chosen.includes(id) ? [] : [part]));
-	const taken = new Set(segments.flatMap(({ id, part }) => part !== undefined && chosen.includes(id) ? [part] : []));
-	const linked = segments.filter(({ part }) => part !== undefined && left.has(part) && taken.has(part)).map(({ id }) => id);
+	const { deck, chosen } = view;
+	const linked = partlyChosen(deck, chosen);
 	return {
 		text, all: linked.length ? [...new Set([...chosen, ...linked])] : null,
 		message: `구간 ${chosen.length}개를 ${cut ? '잘라냈습니다' : '복사했습니다'}. ${shortcut('V')}로 붙여넣으세요.` +
@@ -46,6 +51,12 @@ export function placeClip(deck: DeckJson, clip: ClipJson, index: number, freshId
 	for (const { part } of clip.segments) if (part !== undefined) groups.set(part, (groups.get(part) ?? 0) + 1);
 	const parts = [...groups.values()].filter((count) => count > 1 || clip.deckId !== deck.id).map(freshId);
 	return { kind: 'duplicate', clip, index, ids: clip.segments.map(freshId), parts } satisfies EditJson;
+}
+
+/** 붙이는 덱과 비율이 달라 만든 비율을 새로 적을 구간의 새 id */
+export function otherRatio({ canvas }: DeckJson, { clip, ids }: EditJson & { kind: 'duplicate' }) {
+	if (!clip.canvas || clip.canvas.h === canvas.h) return [];
+	return ids.filter((_, index) => !clip.segments[index]?.canvas);
 }
 
 /** 붙이기 전에 이 작업 공간에 있는지 물어야 하는 매체 해시. 같은 허브의 같은 작업 공간의 것, 이 덱의 것, 이 탭에서 고른 것은 묻지 않는다. */
@@ -86,11 +97,11 @@ export function pastedEdit(text: string, view: EditorView, freshId: () => string
 	}
 	if (!isJsonObject(value) || typeof value.deckId !== 'string') return '복사한 덱을 알 수 없습니다.';
 	const { deck, generation } = view;
-	const read = validateDeck({ ...deck, id: value.deckId, segments: value.segments }, {
+	const read = validateDeck({ ...deck, id: value.deckId, canvas: value.canvas ?? deck.canvas, segments: value.segments }, {
 		id: value.deckId, scenes: generation.sceneMetas
 	});
 	if (!read.ok) return read.errors[0]?.message ?? '붙여넣을 수 없는 구간입니다.';
-	const { segments, id: deckId } = read.deck;
+	const { segments, canvas, id: deckId } = read.deck;
 	if (!segments.length) return '복사한 구간이 없습니다.';
-	return placeClip(deck, { deckId, segments }, deck.segments.findIndex((row) => row.id === after) + 1, freshId);
+	return placeClip(deck, { deckId, canvas, segments }, deck.segments.findIndex((row) => row.id === after) + 1, freshId);
 }

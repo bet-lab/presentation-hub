@@ -227,7 +227,7 @@ export function createSegmentScreen(o: SegmentScreenOptions): SegmentScreen {
 		const adjust = typeof fresh !== 'string' && props instanceof SceneProps ? draw.segment.adjust : [];
 		const look = {
 			root: o.root, view: o.view, canvas: plan.canvas, scene: draw.input.canvas, theme,
-			overlay: new SegmentOverlay(draw.segment.index, plan.typography, adjust, props instanceof SceneProps ? props : null)
+			overlay: new SegmentOverlay(draw.segment.index, plan.typography, adjust, typeof fresh !== 'string' && props instanceof SceneProps ? props : null)
 		};
 		const frame = createStageFrame({ ...look, changed: () => o.valuesChanged() });
 		frame.setVisibility(draw.visibility);

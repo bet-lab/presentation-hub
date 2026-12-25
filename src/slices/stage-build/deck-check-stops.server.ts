@@ -141,9 +141,12 @@ export function drawnFindings(
 		const [segment = 0, item = 0] = key.split(' ').map(Number);
 		const path = `/adjust/${item}`;
 		if (times < stops.filter((stop) => stop.segment === segment).length || known.has(`/segments/${segment}${path}/at`)) continue;
+		const adjust = segments[segment]?.adjust[item];
 		found.push({
 			level: 'warning', rule: 'adjust-not-applied', segment, stop: null, path,
-			message: '덧씌운 값을 걸 요소를 이 구간의 어느 화면에서도 찾지 못했습니다. 화면에는 테마의 값이 보입니다. at을 고치거나 이 항목을 지우세요.'
+			message: isTable(adjust) && adjust.of === 0
+				? '같은 글이 여러 곳에 있어 어느 글의 값인지 잃었습니다. 화면에는 테마의 값이 보입니다. 편집기의 「고친 요소」에서 되돌리고 다시 적으세요.'
+				: '덧씌운 값을 걸 요소를 이 구간의 어느 화면에서도 찾지 못했습니다. 화면에는 테마의 값이 보입니다. at을 고치거나 이 항목을 지우세요.'
 		});
 	}
 	for (const key of fonts) {
