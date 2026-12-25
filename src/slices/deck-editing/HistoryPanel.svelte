@@ -23,15 +23,13 @@
 	const titles = $derived(new Map(segmentRows({ deck: view.peek?.now ?? view.deck, generation: view.generation }).rows.map((row) => [row.id, row.title])));
 	const days = $derived.by(() => {
 		const now = Date.now();
-		const seen = new Map<string, number>();
 		const groups: { day: string; key: string; name: string; versions: DeckVersion[] }[] = [];
 		for (const version of versions ?? []) {
 			const day = clock.key(version.at);
 			let group = groups.at(-1);
 			if (group?.day !== day) {
 				// 합친 브랜치나 되돌린 시계 때문에 같은 날이 떨어져 다시 나올 수 있다
-				const turn = (seen.get(day) ?? 0) + 1;
-				seen.set(day, turn);
+				const turn = groups.filter((each) => each.day === day).length;
 				groups.push(group = { day, key: day + '/' + turn, name: clock.day(version.at, now), versions: [] });
 			}
 			group.versions.push(version);
