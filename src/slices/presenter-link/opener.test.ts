@@ -17,6 +17,8 @@ type FakeWindow = {
 	removeEventListener: LinkWindow['removeEventListener'];
 	/** 사람이 주소 창에서 해시를 고친 것처럼 해시를 바꾸고 hashchange 를 일으킨다 */
 	editHash(hash: string): void;
+	/** 창이 닫힐 때까지 남는 저장소. 다시 불러온 문서에도 같은 것을 넘긴다 */
+	sessionStorage?: LinkWindow['sessionStorage'];
 };
 
 // 가짜 창: postMessage 가 받는 창 쪽에 { data, ports } 로 도착한다.
@@ -149,6 +151,111 @@ describe('isOpenKey', () => {
 				false
 			);
 		}
+	});
+});
+
+describe('발표 시계의 시작', () => {
+	/** 창마다 따로인 저장소. 적힌 값을 시험이 들여다본다 */
+	const storage = () => {
+		const kept = new Map<string, string>();
+		return {
+			kept,
+			getItem: (key: string) => kept.get(key) ?? null,
+			setItem: (key: string, value: string) => {
+				kept.set(key, value);
+			}
+		};
+	};
+	const open = (store: LinkWindow['sessionStorage'], hash = '') => {
+		const win = fakeWindow(hash);
+		win.sessionStorage = store;
+		const link = startStageLink(win, source());
+		teardown.push(link.close);
+		return { win, link };
+	};
+
+	it('새 발표는 0에서 시작하고, 다시 불러온 문서는 그동안 흐른 시간을 이어 받는다', () => {
+		const store = storage();
+		const first = open(store);
+		expect(first.link.initialElapsedMs).toBe(0);
+		first.link.publish();
+		vi.advanceTimersByTime(754_000);
+		const again = open(store, first.win.location.hash);
+		expect(again.link.token).toBe(first.link.token);
+		expect(again.link.initialElapsedMs).toBe(754_000);
+		// 두 번 다시 불러와도 처음 연 때부터 센다
+		again.link.publish();
+		vi.advanceTimersByTime(6_000);
+		expect(open(store, again.win.location.hash).link.initialElapsedMs).toBe(760_000);
+	});
+
+	it('다시 재기를 받은 뒤에 다시 불러오면 다시 잰 때부터 센다', async () => {
+		const store = storage();
+		const { win, link } = open(store);
+		link.publish();
+		const presenter = fakeWindow(`#presenter&s=${link.token}`);
+		presenter.opener = win;
+		const states: unknown[] = [];
+		const p = startPresenterLink(presenter, { onState: (s) => states.push(s) });
+		teardown.push(p.close);
+		await vi.advanceTimersByTimeAsync(60_000);
+		await settle();
+		expect(states.length).toBeGreaterThan(0);
+		p.send('next');
+		await settle();
+		expect(open(store, win.location.hash).link.initialElapsedMs).toBe(60_000);
+		p.send('resetClock');
+		await settle();
+		vi.advanceTimersByTime(2_500);
+		expect(open(store, win.location.hash).link.initialElapsedMs).toBe(2_500);
+	});
+
+	it('다른 발표의 시작은 쓰지 않고, 자리를 알리지 않은 문서는 아무것도 적지 않는다', () => {
+		const store = storage();
+		const { link } = open(store);
+		link.openPresenter();
+		expect([...store.kept]).toEqual([]);
+		link.publish();
+		expect(store.kept.size).toBe(1);
+		vi.advanceTimersByTime(9_000);
+		expect(open(store, `#s=${TOKEN}&at=0`).link.initialElapsedMs).toBe(0);
+		expect(open(store).link.initialElapsedMs).toBe(0);
+	});
+
+	it.each(['', 'abc', '-5', '1e3', '12.5', '99999999999999'])('적힌 값이 %j 처럼 지난 때가 아니면 0에서 시작한다', (raw) => {
+		const store = storage();
+		const first = open(store);
+		first.link.publish();
+		for (const key of store.kept.keys()) store.kept.set(key, raw);
+		expect(open(store, first.win.location.hash).link.initialElapsedMs).toBe(0);
+	});
+
+	it('저장소가 없거나 막혀 있어도 발표는 0에서 시작해 이어진다', () => {
+		const refused = {
+			getItem: () => {
+				throw new DOMException('막힘', 'SecurityError');
+			},
+			setItem: () => {
+				throw new DOMException('가득 참', 'QuotaExceededError');
+			}
+		};
+		for (const store of [undefined, refused]) {
+			const { win, link } = open(store);
+			expect(link.initialElapsedMs).toBe(0);
+			link.publish();
+			expect(win.location.hash).toBe(`#s=${link.token}&at=0`);
+		}
+		// 저장소를 막은 브라우저는 창의 칸을 읽는 것부터 던진다
+		const win = fakeWindow();
+		Object.defineProperty(win, 'sessionStorage', {
+			get: () => {
+				throw new DOMException('막힘', 'SecurityError');
+			}
+		});
+		const link = startStageLink(win, source());
+		teardown.push(link.close);
+		link.publish();
+		expect([link.initialElapsedMs, win.location.hash]).toEqual([0, `#s=${link.token}&at=0`]);
 	});
 });
 

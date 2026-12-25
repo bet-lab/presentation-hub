@@ -6,6 +6,7 @@ import { Command, GoTo, Next, Prev, ResetClock } from './command.model.ts';
 import { parseHash, presenterHash, stageHash } from './link.wire.ts';
 import { CommandMessage, PresenterRole, PresenterState, StageGone, StageRole, StateMessage } from './message.model.ts';
 import { acceptBroadcast, connectBroadcast, type Channel } from './broadcast-transport.client.ts';
+import { sessionClock, type ClockStorage } from './clock.client.ts';
 import { acceptPresenter, connectToOpener, type TransportWindow } from './port-transport.client.ts';
 import type { PresenterEnd, PresenterListener, StageEnd } from './transport.client.ts';
 import {
@@ -30,6 +31,8 @@ export type LinkWindow = TransportWindow & {
 	open(url: string, target: string, features: string): unknown;
 	// 허브의 운반. 없는 브라우저면 포트로 잇는다
 	readonly BroadcastChannel?: new (name: string) => Channel;
+	// 발표 시계가 0이던 때를 다시 불러온 문서에 넘긴다
+	readonly sessionStorage?: ClockStorage;
 	// 발표 화면은 주소의 해시가 바뀌는 것을, 발표자 보기는 문서가 떠나는 것을 듣는다
 	addEventListener(type: 'hashchange' | 'pagehide', listener: () => void): void;
 	removeEventListener(type: 'hashchange' | 'pagehide', listener: () => void): void;
@@ -49,6 +52,8 @@ export type StageHandle = {
 	token: string;
 	// 주소 해시(#s=<토큰>&at=<n>)에 든 자리. 없으면 null 이다. 셸이 이 자리를 화면에 적용한 뒤 publish() 를 처음 부른다.
 	initialAt: number | null;
+	// 이 발표의 시계가 0이던 때부터 문서를 열 때까지 흐른 시간(ms). 새 발표면 0 이다.
+	initialElapsedMs: number;
 	// 발표자 보기를 열고, 다시 불러온 문서가 같은 세션으로 서도록 해시에 토큰과 지금 자리를 적는다.
 	openPresenter(): 'opened' | 'blocked';
 	// 해시에 토큰과 지금 자리만 적는다. 발표자 보기에는 보내지 않는다. 셸은 자리를 옮길 때마다 부른다(첫 publish 전에도).
@@ -87,6 +92,7 @@ const withoutHash = (href: string): string => {
 const INERT_STAGE: StageHandle = {
 	token: '',
 	initialAt: null,
+	initialElapsedMs: 0,
 	openPresenter: () => 'blocked',
 	remember: () => {},
 	publish: () => {},
@@ -109,6 +115,8 @@ export function startStageLink(win: LinkWindow, o: StageSource, presenter: strin
 	const opened = input === null ? null : DeckInput.parse(input);
 	if (opened instanceof InvalidId) throw new Error('발표 문서의 덱 입력 판이 잘못되었다');
 	const restart = RestartId.random(); // 문서를 불러올 때마다 새로 발급한다
+	const clock = sessionClock(win, token);
+	const initialElapsedMs = clock.elapsed();
 	let gate = Gate.empty();
 	let rev = 0;
 	let published = false;
@@ -156,6 +164,8 @@ export function startStageLink(win: LinkWindow, o: StageSource, presenter: strin
 	const publish = (): void => {
 		const first = !published;
 		published = true;
+		// 허브의 편집기와 캡처 문서도 이 함수를 지난다. 발표하는 문서만 자리를 알리므로 그때 적는다
+		if (first) clock.keep();
 		const m = capture();
 		if (m === null) return;
 		if (m.state.at.isWithin(m.state.total)) writeHash(m.state.at);
@@ -178,6 +188,7 @@ export function startStageLink(win: LinkWindow, o: StageSource, presenter: strin
 			const decision = decide(gate, cm.command, restart);
 			if (!(decision instanceof Accepted)) return;
 			gate = decision.gate;
+			if (cm.command.action instanceof ResetClock) clock.restart();
 			o.onCommand(orderOf(cm.command.action));
 			publish(); // 처리할 때마다 전체 상태를 회신한다
 		},
@@ -218,6 +229,7 @@ export function startStageLink(win: LinkWindow, o: StageSource, presenter: strin
 	return {
 		token: token.value,
 		initialAt,
+		initialElapsedMs,
 		openPresenter() {
 			// 발표자 보기는 이 토큰으로 이어진다. 첫 상태를 보내기 전에 다시 불러와도 같은 토큰으로 서게 먼저 적는다
 			remember();
