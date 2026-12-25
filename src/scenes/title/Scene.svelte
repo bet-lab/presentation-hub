@@ -34,6 +34,7 @@
 		letter-spacing: var(--tracking-title-hero);
 		text-align: var(--layout-title-align);
 		text-wrap: balance;
+		white-space: pre-line;
 		word-break: keep-all;
 		color: var(--color-text-primary);
 	}

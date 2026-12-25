@@ -58,6 +58,7 @@
 		line-height: var(--leading-title-hero);
 		letter-spacing: var(--tracking-title-hero);
 		text-align: var(--layout-title-align);
+		white-space: pre-line;
 		word-break: keep-all;
 		text-wrap: balance;
 		color: var(--color-text-primary);

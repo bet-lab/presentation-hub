@@ -27,13 +27,20 @@ const cover = (page: Page) => page.locator('[data-slot="covered-frame-cover"]');
 const previewOf = async (scene: string): Promise<unknown> =>
 	JSON.parse(await readFile(join(HUB, 'src/scenes', scene, 'preview.json'), 'utf8'));
 
+/** 장면의 지금 version(scene.ts 에 적힌 수) */
+const versionOf = async (scene: string): Promise<number> => {
+	const version = /\bversion: (\d+)/.exec(await readFile(join(HUB, 'src/scenes', scene, 'scene.ts'), 'utf8'))?.[1];
+	if (version === undefined) throw new Error(`${scene} 의 scene.ts 에서 version 을 찾지 못했다`);
+	return Number(version);
+};
+
 async function writeScenesDeck(root: string, height: number): Promise<string> {
 	const id = `scenes-${height}`;
 	const segments = await Promise.all(
 		SCENES.map(async (scene, i) => ({
 			id: scene,
 			scene,
-			sceneVersion: 1,
+			sceneVersion: await versionOf(scene),
 			seed: i + 1,
 			props: await previewOf(scene),
 			beats: beatsOf(scene).map((at) => ({ at }))
@@ -90,6 +97,26 @@ async function writeColumnDecks(root: string): Promise<void> {
 	}));
 	for (const height of CANVASES) {
 		const id = `columns-${height}`;
+		const deck = { v: 1, id, title: id, canvas: { w: 1280, h: height }, theme: 'default', segments };
+		await mkdir(join(root, 'decks', id), { recursive: true });
+		await writeFile(join(root, 'decks', id, 'deck.json'), `${JSON.stringify(deck, null, 2)}\n`);
+	}
+}
+
+/** 제목 자리를 가진 장면. 한 구간에는 나눈 제목을, 다음 구간에는 나누지 않은 긴 제목을 둔다 */
+const TITLED = ['title', 'section', 'two-column', 'chart', 'comparison', 'timeline', 'pan-board'] as const;
+const SPLIT_TITLE = ['규칙은 짧고', '따라가 본 결과는 길다'];
+const LONG_TITLE = '건물 에너지 예측을 위한 연합 전이학습 기반 개인정보 보호 프레임워크의 설계와 검증';
+
+async function writeTitlesDecks(root: string): Promise<void> {
+	const segments = (await Promise.all(TITLED.map(async (scene) => {
+		const [preview, sceneVersion] = await Promise.all([previewOf(scene), versionOf(scene)]);
+		return [SPLIT_TITLE.join('\n'), LONG_TITLE].map((title, i) => ({
+			id: `${scene}-${i === 0 ? 'split' : 'long'}`, scene, sceneVersion, seed: 1, props: { ...(preview as object), title }, beats: []
+		}));
+	}))).flat();
+	for (const height of CANVASES) {
+		const id = `titles-${height}`;
 		const deck = { v: 1, id, title: id, canvas: { w: 1280, h: height }, theme: 'default', segments };
 		await mkdir(join(root, 'decks', id), { recursive: true });
 		await writeFile(join(root, 'decks', id, 'deck.json'), `${JSON.stringify(deck, null, 2)}\n`);
@@ -192,6 +219,30 @@ const only = (boxes: Record<string, Box[]>, name: string): Box => {
 	return box;
 };
 
+/** 보이는 구간의 장면에서 셀렉터에 맞는 첫 요소의 글을 화면에 그려진 줄마다 나눈다. 줄 끝의 빈칸은 뺀다 */
+const linesOf = (frame: Frame, selector: string): Promise<string[]> =>
+	frame.evaluate((selector) => {
+		const shown = [...document.querySelectorAll('.ph-stage')].find((s) => !s.hasAttribute('inert'));
+		const el = shown?.querySelector(selector);
+		if (el === null || el === undefined) throw new Error(`${selector} 을 찾지 못했다`);
+		const lines: { top: number; text: string }[] = [];
+		const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+		while (walker.nextNode() !== null) {
+			const node = walker.currentNode as Text;
+			for (let i = 0; i < node.length; i++) {
+				const range = document.createRange();
+				range.setStart(node, i);
+				range.setEnd(node, i + 1);
+				const box = range.getClientRects()[0];
+				if (box === undefined || box.width === 0) continue;
+				const last = lines.at(-1);
+				if (last !== undefined && Math.abs(last.top - box.top) < box.height / 2) last.text += node.data[i];
+				else lines.push({ top: box.top, text: node.data[i] ?? '' });
+			}
+		}
+		return lines.map((line) => line.text.trim());
+	}, selector);
+
 /** 보이는 구간의 장면에서 셀렉터에 맞는 요소마다 계산된 스타일 속성의 값 */
 const stylesOf = (frame: Frame, selector: string, properties: readonly string[]): Promise<Record<string, string>[]> =>
 	frame.evaluate(
@@ -249,6 +300,7 @@ test.describe('기본 장면', () => {
 		for (const unread of UNREAD) await writeUnreadDeck(content.root, unread);
 		await writeChartTheme(content.root);
 		await writeColumnDecks(content.root);
+		await writeTitlesDecks(content.root);
 		hub = await startHub({ content: content.root, env: { HUB_TEST_PAGES: '1' } });
 	});
 
@@ -330,6 +382,18 @@ test.describe('기본 장면', () => {
 				const column = only(boxes, 'column');
 				if (picture.id === 'wide') expect(drawn.width, where).toBeCloseTo(column.right - column.left, 0);
 				else expect(caption.bottom, where).toBeCloseTo(height - (layout['margin-bottom'] ?? 0), 0);
+			}
+		}
+	});
+
+	test('제목 자리는 제목에 적은 줄에서 나뉘고, 나누지 않은 긴 제목은 낱말 사이에서만 줄이 바뀐다', async ({ page }) => {
+		for (const height of CANVASES) {
+			for (const [i, scene] of TITLED.entries()) {
+				const heading = scene === 'title' ? 'h1' : 'h2';
+				expect(await linesOf(await openAt(page, hub.url, `titles-${height}`, i * 2), heading), `1280×${height} ${scene}`).toEqual(SPLIT_TITLE);
+				const lines = await linesOf(await openAt(page, hub.url, `titles-${height}`, i * 2 + 1), heading);
+				expect(lines.length, `1280×${height} ${scene}`).toBeGreaterThan(1);
+				expect(lines.join(' '), `1280×${height} ${scene}`).toBe(LONG_TITLE);
 			}
 		}
 	});
