@@ -61,9 +61,9 @@ function overLimits(what: string, d: PixelDifference, lumaLimit: number): string
 const MISSING = '0'.repeat(64);
 /** 매체 칸이 있는 기본 장면과 그 칸. 그 칸만 저장소에 없는 매체로 바꾼 덱을 찍는다 */
 const LOST = [
-	{ scene: 'two-column', field: 'image' },
-	{ scene: 'full-image', field: 'image' },
-	{ scene: 'pan-board', field: 'clip' }
+	{ scene: 'two-column', sceneVersion: 1, field: 'image' },
+	{ scene: 'full-image', sceneVersion: 2, field: 'image' },
+	{ scene: 'pan-board', sceneVersion: 1, field: 'clip' }
 ] as const;
 
 const BOARD = '작은 규칙이 무늬가 되기까지';
@@ -193,11 +193,11 @@ test.beforeAll(async () => {
 	await mkdir(scene, { recursive: true });
 	for (const [name, text] of Object.entries(NEVER_READY)) await writeFile(join(scene, name), text);
 	await putDeck(content.root, 'stuck', afterThree('stuck', { id: 'stuck', scene: 'never-ready', sceneVersion: 1, seed: 1, props: {}, beats: [] }));
-	for (const { scene, field } of LOST) {
+	for (const { scene, sceneVersion, field } of LOST) {
 		const preview: unknown = JSON.parse(await readFile(join(HUB, 'src/scenes', scene, 'preview.json'), 'utf8'));
 		if (typeof preview !== 'object' || preview === null) throw new Error(`${scene} 의 preview.json 이 객체가 아니다`);
 		const props = { ...preview, [field]: `media:${MISSING}` };
-		await putDeck(content.root, `lost-${scene}`, afterThree(`lost-${scene}`, { id: 'lost', scene, sceneVersion: 1, seed: 1, props, beats: [] }));
+		await putDeck(content.root, `lost-${scene}`, afterThree(`lost-${scene}`, { id: 'lost', scene, sceneVersion, seed: 1, props, beats: [] }));
 	}
 });
 

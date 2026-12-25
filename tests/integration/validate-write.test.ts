@@ -212,7 +212,7 @@ describe('쓰기 후보의 커밋 검사', { timeout: 180_000 }, () => {
 		const bytes = await readFile(join(FIXTURE_CONTENT, object));
 		await put(deckFile, deckJson({
 			id: 'book', title: '기록',
-			segments: [{ ...segment, scene: 'full-image', props: { image: PROBE_IMAGE, caption: '그림' } }]
+			segments: [{ ...segment, scene: 'full-image', sceneVersion: 2, props: { image: PROBE_IMAGE, caption: '그림', fit: '채우기' } }]
 		}));
 		const noMeta = await commit();
 		await put(meta, await readFile(join(FIXTURE_CONTENT, meta)));

@@ -81,7 +81,7 @@ export async function putOverlayDecks(root: string): Promise<void> {
 				{ kind: 'shape', x: 80, y: 200, width: 300, height: 200, rotation: 0, appear: 0, shape: 'rect', fill: '--color-accent', stroke: '--color-accent' }
 			]
 		}, { adjust: [{ at: '/boxes/0/text', text: '옮긴 상자', size: 48 }, { at: '/boxes/1', move: [200, 40], width: 500 }] }),
-		segment('picture', 'full-image', picture, { adjust: [{ at: '/image', width: 900 }] }),
+		segment('picture', 'full-image', picture, { sceneVersion: 2, adjust: [{ at: '/image', width: 900 }] }),
 		segment('board', 'pan-board', board, { range: [1, 1], adjust: [{ at: '/clip', move: [30, 0] }] })
 	]);
 

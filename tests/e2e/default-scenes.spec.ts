@@ -67,7 +67,7 @@ async function writeUnreadDeck(root: string, { id, scene, field }: (typeof UNREA
 	const preview = await previewOf(scene);
 	if (typeof preview !== 'object' || preview === null) throw new Error(`${scene} 의 preview.json 이 객체가 아니다`);
 	const props = { ...preview, [field]: MISSING_MEDIA };
-	const deck = { v: 1, id, title: id, canvas: { w: 1280, h: 720 }, theme: 'default', segments: [{ id: scene, scene, sceneVersion: 1, seed: 1, props, beats: [] }] };
+	const deck = { v: 1, id, title: id, canvas: { w: 1280, h: 720 }, theme: 'default', segments: [{ id: scene, scene, sceneVersion: await versionOf(scene), seed: 1, props, beats: [] }] };
 	await mkdir(join(root, 'decks', id), { recursive: true });
 	await writeFile(join(root, 'decks', id, 'deck.json'), `${JSON.stringify(deck, null, 2)}\n`);
 }
@@ -79,8 +79,9 @@ const COLUMN_PICTURES = [
 	{ id: 'wide', width: 1200, height: 500 }
 ] as const;
 
-/** 단색 그림을 매체 저장소에 넣고, 저마다 두 단 장면에 둔 덱을 캔버스마다 써 넣는다 */
+/** 단색 그림을 매체 저장소에 넣고, 저마다 두 단 장면에 둔 덱과 큰 그림 장면에 자르지 않고 둔 덱을 캔버스마다 써 넣는다 */
 async function writeColumnDecks(root: string): Promise<void> {
+	const refs = new Map<string, string>();
 	const segments = await Promise.all(COLUMN_PICTURES.map(async ({ id, width, height }, i) => {
 		const bytes = await sharp({ create: { width, height, channels: 3, background: '#0072b2' } }).png().toBuffer();
 		const sha = createHash('sha256').update(bytes).digest('hex');
@@ -92,14 +93,23 @@ async function writeColumnDecks(root: string): Promise<void> {
 			await mkdir(dir, { recursive: true });
 			await writeFile(join(dir, name), data);
 		}
+		refs.set(id, `media:${sha}`);
 		const props = { title: '그림의 비율', points: ['요점'], image: `media:${sha}`, caption: '그림 아래의 설명' };
 		return { id, scene: 'two-column', sceneVersion: 1, seed: i + 1, props, beats: [] };
 	}));
+	const caption = '그림 아래의 설명';
+	const whole = [
+		...COLUMN_PICTURES.map(({ id }) => ({ id, sceneVersion: 2, props: { image: refs.get(id), caption, fit: '전체 보이기' } })),
+		// 그림 맞춤이 없던 때 만든 구간
+		{ id: 'first-version', sceneVersion: 1, props: { image: refs.get('square'), caption } }
+	].map((segment) => ({ ...segment, scene: 'full-image', seed: 1, beats: [] }));
 	for (const height of CANVASES) {
-		const id = `columns-${height}`;
-		const deck = { v: 1, id, title: id, canvas: { w: 1280, h: height }, theme: 'default', segments };
-		await mkdir(join(root, 'decks', id), { recursive: true });
-		await writeFile(join(root, 'decks', id, 'deck.json'), `${JSON.stringify(deck, null, 2)}\n`);
+		for (const [name, list] of [['columns', segments], ['whole', whole]] as const) {
+			const id = `${name}-${height}`;
+			const deck = { v: 1, id, title: id, canvas: { w: 1280, h: height }, theme: 'default', segments: list };
+			await mkdir(join(root, 'decks', id), { recursive: true });
+			await writeFile(join(root, 'decks', id, 'deck.json'), `${JSON.stringify(deck, null, 2)}\n`);
+		}
 	}
 }
 
@@ -383,6 +393,28 @@ test.describe('기본 장면', () => {
 				if (picture.id === 'wide') expect(drawn.width, where).toBeCloseTo(column.right - column.left, 0);
 				else expect(caption.bottom, where).toBeCloseTo(height - (layout['margin-bottom'] ?? 0), 0);
 			}
+		}
+	});
+
+	test('큰 그림의 전체 보이기는 그림을 자르지 않고 설명과 함께 여백 안에 놓으며, 그림 맞춤이 없던 구간은 그대로 채운다', async ({ page }) => {
+		for (const height of CANVASES) {
+			for (const [at, picture] of COLUMN_PICTURES.entries()) {
+				const { layout, boxes } = await boxesOf(await openAt(page, hub.url, `whole-${height}`, at), { image: 'img', caption: 'figcaption' });
+				const where = `1280×${height} ${picture.id} ${JSON.stringify(boxes)}`;
+				const image = only(boxes, 'image');
+				const caption = only(boxes, 'caption');
+				// 그림 둘레에는 1px 테두리가 있다
+				expect((image.right - image.left - 2) / (image.bottom - image.top - 2) / (picture.width / picture.height), where).toBeCloseTo(1, 2);
+				expect(image.top, where).toBeGreaterThanOrEqual((layout['margin-top'] ?? 0) - 0.5);
+				expect(image.left, where).toBeGreaterThanOrEqual((layout['margin-left'] ?? 0) - 0.5);
+				expect(image.right, where).toBeLessThanOrEqual(1280 - (layout['margin-right'] ?? 0) + 0.5);
+				expect(caption.top, where).toBeGreaterThan(image.bottom);
+				expect(caption.left, where).toBeCloseTo(image.left, 0);
+				expect(caption.bottom, where).toBeLessThanOrEqual(height - (layout['margin-bottom'] ?? 0) + 0.5);
+				expect((caption.left + caption.right) / 2, where).toBeCloseTo(640, 0);
+			}
+			const { boxes } = await boxesOf(await openAt(page, hub.url, `whole-${height}`, COLUMN_PICTURES.length), { image: 'img' });
+			expect(only(boxes, 'image'), JSON.stringify(boxes)).toMatchObject({ left: 0, top: 0, right: 1280 });
 		}
 	});
 

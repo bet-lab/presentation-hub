@@ -24,7 +24,7 @@ async function edgeDeck(deck: DeckJson) {
 	const props = JSON.parse(await readFile(join(HUB, 'src/scenes/full-image/preview.json'), 'utf8'));
 	deck.segments = [
 		...deck.segments.filter(({ id }) => id === 'local-rule'),
-		{ id: 'whole', scene: 'full-image', sceneVersion: 1, seed: 1, props, beats: [] }
+		{ id: 'whole', scene: 'full-image', sceneVersion: 2, seed: 1, props, beats: [] }
 	];
 }
 

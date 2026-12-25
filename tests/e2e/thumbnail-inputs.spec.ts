@@ -13,7 +13,7 @@ let content: ContentRepo;
 let hub: Hub;
 
 const title = (id: string) => ({ id, scene: 'title', sceneVersion: 1, seed: 1, props: { title: id }, beats: [] });
-const image = (hash: string) => ({ ...title('next'), scene: 'full-image', props: { image: 'media:' + hash, caption: '' } });
+const image = (hash: string) => ({ ...title('next'), scene: 'full-image', sceneVersion: 2, props: { image: 'media:' + hash, caption: '', fit: '채우기' } });
 const missing = image('0'.repeat(64));
 const put = (id: string, segments: unknown[], root = content.root) =>
 	putDeck(root, id, deckJson({ id, title: id, segments }));

@@ -186,7 +186,8 @@ describe('장면 메타 계약', () => {
 		const hub = Object.entries(declared).filter(([path]) => path.startsWith('../../src/scenes/')).map(([, def]) => sceneMeta(def));
 		const seen = hub.flatMap((meta) => Object.values(meta.fields).flatMap(choices).map((value) => ({ scene: meta.id, value })));
 		expect(seen).toContainEqual({ scene: 'free-layout', value: 'ellipse' });
-		expect(seen.filter(({ value }) => optionName(value) === value)).toEqual([]);
+		// 값 자체가 우리말이면 편집기의 이름표에 없어도 그대로 보인다
+		expect(seen.filter(({ value }) => !/[가-힣]/.test(optionName(value)))).toEqual([]);
 	});
 
 	it('적지 않은 열쇠는 빠지지 않고 null·false·빈 배열·800 으로 채워진다', () => {

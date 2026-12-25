@@ -13,7 +13,7 @@ let hub: Hub;
 
 const title = (id: string) => ({ id, scene: 'title', sceneVersion: 1, seed: 1, props: { title: id }, beats: [] });
 const wait = (id: string) => ({ ...title(id), scene: 'wait', props: {} });
-const broken = { ...title('bad-image'), scene: 'full-image', props: { caption: '', image: `media:${'0'.repeat(64)}` } };
+const broken = { ...title('bad-image'), scene: 'full-image', sceneVersion: 2, props: { caption: '', image: `media:${'0'.repeat(64)}`, fit: '채우기' } };
 
 test.beforeAll(async () => {
 	test.setTimeout(120_000);
