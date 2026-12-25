@@ -235,6 +235,8 @@ export function startStageLink(win: LinkWindow, o: StageSource, presenter: strin
 	// 창의 포트로만 이어 주소를 복사한 창과 섞이지 않는다
 	const hub = open !== null && presenter !== null ? { open, deck: new URL(presenter, win.location.href).pathname } : null;
 	let stopClaiming: (() => void) | null = null;
+	/** 먼저 쓰는 화면이 있어 새 토큰으로 물러났다 */
+	let yielded = false;
 	const claim = (ask: boolean): void => {
 		if (hub === null) return;
 		stopClaiming = claimToken(hub.open, token, restart, ask, {
@@ -247,6 +249,7 @@ export function startStageLink(win: LinkWindow, o: StageSource, presenter: strin
 			taken: () => {
 				stopClaiming?.();
 				part();
+				yielded = true;
 				token = SessionToken.random();
 				clock = sessionClock(win, token);
 				join();
@@ -260,7 +263,7 @@ export function startStageLink(win: LinkWindow, o: StageSource, presenter: strin
 	const asked = hub !== null && role instanceof StageRole;
 	if (!asked) join();
 	claim(asked);
-	const stopAnswering = hub === null ? null : answerSeekers(hub.open, hub.deck, () => (published && channel !== null && ends.size === 0 ? token : null));
+	const stopAnswering = hub === null ? null : answerSeekers(hub.open, hub.deck, () => (published && !yielded && channel !== null && ends.size === 0 ? token : null));
 
 	// 문서가 떠나면(닫기, 다시 불러오기) 붙은 발표자 보기에게 알린다. 다시 불러오는 동안 발표자 보기가 앞 문서를 보고 명령을 보내지 않는다
 	const onLeave = (): void => {
@@ -314,6 +317,11 @@ export function startStageLink(win: LinkWindow, o: StageSource, presenter: strin
 	};
 }
 
+/** 다시 연 창이 이만큼 지나도 이어지지 않으면 다시 누를 때 새로 연다(ms) */
+const REOPEN_MS = 10_000;
+
+type OpenedWindow = { readonly closed: boolean; focus(): void };
+const isOpenedWindow = (opened: unknown): opened is OpenedWindow => typeof opened === 'object' && opened !== null && 'closed' in opened && 'focus' in opened;
 const isPostTarget = (opened: unknown): opened is PostTarget => typeof opened === 'object' && opened !== null && 'postMessage' in opened;
 
 /** 이 발표자 보기의 덱을 발표하는 주소. 허브는 두 주소가 따로이고, 구운 파일은 한 파일이 두 역할을 한다 */
@@ -338,6 +346,8 @@ export function startPresenterLink(win: LinkWindow, o: { onState(s: PresenterSna
 	let takenAt = 0;
 	/** 이 창이 다시 연 발표 화면. 구운 파일은 창을 거쳐서만 이으므로 그 창에 연결을 청한다 */
 	let reopened: PostTarget | null = null;
+	/** 다시 연 창이 아직 이어지지 않았다. 그동안 단추를 또 누르면 창을 더 열지 않고 그 창을 앞으로 가져온다 */
+	let opening: { readonly window: OpenedWindow; readonly since: number } | null = null;
 
 	/** 판을 보내지 않는 이전 발표 화면에 연결되면 앞 문서의 판도 버린다. */
 	const show = (connected: boolean): void => {
@@ -367,6 +377,7 @@ export function startPresenterLink(win: LinkWindow, o: { onState(s: PresenterSna
 		open: (l, first) => {
 			end = l;
 			lostAt = null;
+			opening = null;
 			take(first);
 		},
 		message: (m) => take(m.state),
@@ -385,22 +396,33 @@ export function startPresenterLink(win: LinkWindow, o: { onState(s: PresenterSna
 			? connectToOpener({ get opener() { return reopened ?? win.opener; } }, token, me, listener)
 			: connectBroadcast((name) => new Hub(name), token, me, listener);
 	let transport = connect();
-	// 찾은 발표 화면의 토큰으로 옮긴다. 이 창을 다시 불러와도 그 발표 화면과 이어지게 해시도 고친다
+	/** 다른 발표 화면의 토큰으로 옮긴다. 이 창을 다시 불러와도 그 발표 화면과 이어지게 해시도 고친다 */
+	const move = (other: SessionToken): void => {
+		if (other.equals(token)) return;
+		transport.leave();
+		transport.stop();
+		end = null;
+		lostAt = Date.now();
+		show(false);
+		token = other;
+		transport = connect();
+		try {
+			win.history.replaceState(null, '', withoutHash(win.location.href) + presenterHash(token));
+		} catch {
+			// 주소를 못 고쳐도 이어진다
+		}
+	};
 	const stopSeeking = Hub === undefined ? null : seekStage((name) => new Hub(name), new URL(win.location.href).pathname, me, {
 		lostAt: () => lostAt,
 		now: () => Date.now(),
-		found: (other) => {
-			if (other.equals(token)) return;
-			transport.stop();
-			token = other;
-			transport = connect();
-			try {
-				win.history.replaceState(null, '', withoutHash(win.location.href) + presenterHash(token));
-			} catch {
-				// 주소를 못 고쳐도 이어진다
-			}
-		}
+		found: move
 	});
+	// 발표 화면에서 P 를 누르면 이 창의 해시만 그 발표 화면의 토큰으로 바뀐다. 다른 발표 화면에 붙어 있었으면 돌아간다
+	const onHash = (): void => {
+		const now = parseHash(win.location.hash);
+		if (now instanceof PresenterRole) move(now.token);
+	};
+	win.addEventListener('hashchange', onHash);
 	// 창을 닫거나 다시 불러오면 발표 화면이 이 창을 바로 잊도록 떠난다고 알린다
 	const onLeave = (): void => transport.leave();
 	win.addEventListener('pagehide', onLeave);
@@ -417,14 +439,20 @@ export function startPresenterLink(win: LinkWindow, o: { onState(s: PresenterSna
 		},
 		reopen() {
 			if (end !== null || last === null) return;
+			if (opening !== null && !opening.window.closed && Date.now() - opening.since < REOPEN_MS) {
+				opening.window.focus();
+				return;
+			}
 			// 새 창은 연 창의 sessionStorage 를 복사해 받는다. 시계가 0이던 때를 여기 적어 두면 다시 연 발표 화면이 지난 시간을 잇는다
 			const { at, elapsed } = last;
 			sessionClock(win, token).follow(elapsed instanceof ClockWaiting ? null : elapsed.value + (Date.now() - takenAt));
 			const stage = win.open(stageAddress(win.location.href) + stageHash(token, at), '_blank', '');
 			if (isPostTarget(stage)) reopened = stage;
+			opening = isOpenedWindow(stage) ? { window: stage, since: Date.now() } : null;
 		},
 		close() {
 			win.removeEventListener('pagehide', onLeave);
+			win.removeEventListener('hashchange', onHash);
 			stopSeeking?.();
 			transport.stop();
 			end = null;

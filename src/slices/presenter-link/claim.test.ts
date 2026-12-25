@@ -88,6 +88,17 @@ describe('같은 토큰을 쓰는 발표 화면이 둘이면', () => {
 	});
 });
 
+describe('원래 화면이 늦거나 끊겨도', () => {
+	it('무거운 장면을 그리느라 0.4초 늦게 읽은 물음에는 답하고 제 토큰을 지킨다', async () => {
+		const bus = fakeBus();
+		const first = stage(bus, 3);
+		await run(CLAIM_MS);
+		bus.inject(`ph-presenter-claim-${TOKEN}`, { t: 'claim', restart: 'fedcba9876543210', at: Date.now() - 400 });
+		await run(200);
+		expect(first.link.token).toBe(TOKEN);
+	});
+});
+
 describe('같은 토큰을 쓰는 다른 화면이 없으면', () => {
 	it('다시 불러온 발표 화면은 제 토큰을 지키고, 기다리던 발표자 보기가 이어진다', async () => {
 		const bus = fakeBus();

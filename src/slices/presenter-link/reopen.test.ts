@@ -42,18 +42,19 @@ function stage(bus: Bus, o: { hash?: string; deck?: string; at?: number } = {}) 
 
 function presenter(bus: Bus, token = TOKEN) {
 	const opened: string[] = [];
+	let child: unknown = null;
 	const saved = new Map<string, string>();
 	const shown: { at: number; connected: boolean }[] = [];
 	const win = Object.assign(hubWindow(bus, `#presenter&s=${token}`, address(PRESENTER)), {
 		open: (url: string) => {
 			opened.push(url);
-			return null;
+			return child;
 		},
 		sessionStorage: { getItem: (key: string) => saved.get(key) ?? null, setItem: (key: string, value: string) => void saved.set(key, value) }
 	});
 	const link = startPresenterLink(win, { onState: (s) => shown.push(s) });
 	teardown.push(link.close);
-	return { win, link, opened, saved, last: () => shown.at(-1) };
+	return { win, link, opened, saved, opens: (next: unknown) => (child = next), last: () => shown.at(-1) };
 }
 
 describe('닫힌 발표 화면을 다시 연다', () => {
@@ -61,7 +62,7 @@ describe('닫힌 발표 화면을 다시 연다', () => {
 		const bus = fakeBus();
 		const s = stage(bus, { hash: `#s=${TOKEN}&at=4`, at: 4 });
 		const v = presenter(bus);
-		await run(500);
+		await run(1000);
 		v.link.reopen();
 		// 이어져 있는 동안에는 열지 않는다
 		expect(v.opened).toEqual([]);
@@ -72,6 +73,65 @@ describe('닫힌 발표 화면을 다시 연다', () => {
 		expect(v.opened).toEqual([`${address('/decks/demo/present')}#s=${TOKEN}&at=4`]);
 		const start = Number(v.saved.get(`ph-clock-${TOKEN}`));
 		expect(Date.now() - start).toBeGreaterThanOrEqual(4000);
+	});
+});
+
+describe('다시 여는 단추를 또 누른다', () => {
+	it('연 창이 아직 이어지지 않았으면 창을 더 열지 않고 그 창을 앞으로 가져온다. 닫았거나 오래 걸리면 새로 연다', async () => {
+		const bus = fakeBus();
+		const s = stage(bus, { hash: `#s=${TOKEN}&at=4`, at: 4 });
+		const v = presenter(bus);
+		await run(1000);
+		s.close();
+		await run(4000);
+		const child = { closed: false, focus: vi.fn() };
+		v.opens(child);
+		v.link.reopen();
+		await run(800);
+		v.link.reopen();
+		expect(v.opened).toHaveLength(1);
+		expect(child.focus).toHaveBeenCalledTimes(1);
+		child.closed = true;
+		v.link.reopen();
+		expect(v.opened).toHaveLength(2);
+		v.opens({ closed: false, focus: vi.fn() });
+		v.link.reopen();
+		await run(11_000);
+		v.link.reopen();
+		expect(v.opened).toHaveLength(4);
+	});
+});
+
+describe('주소를 복사해 연 발표 화면이 함께 열려 있다', () => {
+	it('원래 화면이 오래 끊겨도 발표자 보기는 복사본으로 옮기지 않고, 돌아온 원래 화면과 잇는다', async () => {
+		const bus = fakeBus();
+		const first = stage(bus, { hash: `#s=${TOKEN}&at=3`, at: 3 });
+		const v = presenter(bus);
+		await run(1000);
+		const copy = stage(bus, { hash: `#s=${TOKEN}&at=6`, at: 6 });
+		await run(1000);
+		expect(copy.link.token).not.toBe(TOKEN);
+		first.close();
+		await run(SEEK_AFTER_MS + 2000);
+		const back = stage(bus, { hash: `#s=${TOKEN}&at=3`, at: 3 });
+		await run(2000);
+		expect(v.last()).toMatchObject({ connected: true, at: 3 });
+		v.link.send('next');
+		await run(200);
+		expect([back.orders, copy.orders]).toEqual([['next'], []]);
+	});
+
+	it('발표 화면에서 P 를 눌러 이 창의 해시가 바뀌면 그 발표 화면으로 옮긴다', async () => {
+		const bus = fakeBus();
+		stage(bus, { hash: `#s=${TOKEN}&at=4`, at: 4 });
+		const other = stage(bus, { at: 2 });
+		const v = presenter(bus);
+		await run(1000);
+		expect(v.last()).toMatchObject({ connected: true, at: 4 });
+		v.win.location.hash = `#presenter&s=${other.link.token}`;
+		v.win.fire('hashchange');
+		await run(1000);
+		expect(v.last()).toMatchObject({ connected: true, at: 2 });
 	});
 });
 

@@ -2,6 +2,7 @@
 // 제 토큰의 채널에서 아무도 만나지 못한다. 발표자 보기가 덱마다 하나인 채널에 찾는다고 알리면, 발표자 보기가 붙지 않은 발표 화면이 제
 // 토큰을 알려 준다.
 // - 토큰은 청한 발표자 보기에만 답으로 간다. 발표 화면이 먼저 알리지 않는다.
+// - 주소를 복사해 열어 제 토큰으로 물러난 발표 화면은 답하지 않는다. 원래 화면이 잠깐 끊긴 사이에 발표자 보기가 옮겨 가면 안 된다.
 // - 발표자 보기가 붙은 발표 화면은 답하지 않고, 이어져 있는 발표자 보기는 찾지 않는다. 그래서 같은 덱의 두 발표가 섞이지 않는다.
 // - 허브의 문서만 쓴다. 채널은 같은 출처의 문서에만 닿는다. file:// 에서는 다른 로컬 파일도 같은 채널을 열 수 있어, 토큰을 알리면 추측할
 //   수 없다는 성질이 깨진다.
@@ -21,7 +22,7 @@ const listen = (channel: Channel, hear: (message: Seek | Found) => void): void =
 		if (message instanceof Seek || message instanceof Found) hear(message);
 	});
 
-/** 발표 화면 쪽. deck 은 그 덱의 발표자 보기 주소다. token 이 null 이면(발표자 보기가 붙어 있다) 답하지 않는다 */
+/** 발표 화면 쪽. deck 은 그 덱의 발표자 보기 주소다. token 이 null 이면 답하지 않는다 */
 export function answerSeekers(open: OpenChannel, deck: string, token: () => SessionToken | null): () => void {
 	const channel = open(seekChannelName(deck));
 	listen(channel, (message) => {

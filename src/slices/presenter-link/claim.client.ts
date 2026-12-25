@@ -9,10 +9,10 @@ import { claimChannelName, parseClaim, serializeClaim } from './link.wire.ts';
 import { Claim, LateClaim, Taken } from './message.model.ts';
 import type { RestartId, SessionToken } from './session.values.ts';
 
-/** 먼저 쓰는 화면의 답을 기다리는 시간(ms) */
-export const CLAIM_MS = 300;
+/** 먼저 쓰는 화면의 답을 기다리는 시간(ms). 청중에게 보이는 화면이 무거운 장면을 그리느라 늦게 읽어도 제 토큰을 지킬 만큼 둔다 */
+export const CLAIM_MS = 600;
 /** 물음이 이보다 오래됐으면 늦게 읽은 것이다(ms). 기다리는 시간보다 짧아, 답한 것이 늘 기다리는 동안에 닿는다 */
-const ANSWER_MS = 200;
+const ANSWER_MS = 450;
 
 export type ClaimListener = {
 	/** 이 토큰을 써도 된다. 묻지 않았으면 부르지 않는다 */

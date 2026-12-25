@@ -47,7 +47,7 @@ export function fakeBus() {
 
 export type Bus = ReturnType<typeof fakeBus>;
 
-export type FakeWindow = LinkWindow & { fire(type: 'pagehide'): void; location: { href: string; hash: string } };
+export type FakeWindow = LinkWindow & { fire(type: 'hashchange' | 'pagehide'): void; location: { href: string; hash: string } };
 
 // 허브의 창. 주소가 https 이고 BroadcastChannel 이 있다. opener 는 없다(채널로만 잇는다)
 export function hubWindow(bus: Bus, hash: string, page = 'https://hub.test/decks/demo/present'): FakeWindow {
