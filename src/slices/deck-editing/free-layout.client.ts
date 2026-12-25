@@ -76,15 +76,28 @@ export function hitBox(shown: Drawing[], point: Point, selected: number | null, 
 	return null;
 }
 
-/** 새 상자의 크기와, 고른 상자에서 비켜 놓는 거리 */
-const FRESH = { width: 320, height: 180, step: 24 };
+/** 새로 놓을 상자. 그림과 영상은 매체를 고른 뒤에만 만들 수 있다 */
+export type NewBox = { kind: 'text' } | { kind: 'shape' } | { kind: 'image' | 'video'; src: string };
+/** 종류마다 처음 놓는 크기. 글은 두 줄, 그림과 영상은 16:9다 */
+const FRESH: Record<NewBox['kind'], [number, number]> = { text: [480, 80], image: [480, 270], shape: [320, 180], video: [480, 270] };
+export const boxKinds: readonly NewBox['kind'][] = ['text', 'image', 'shape', 'video'];
+/** 고른 상자에서 비켜 놓는 거리 */
+const step = 24;
+
+function contents(what: NewBox): JsonObject {
+	if (what.kind === 'text') return { text: '글', color: '--color-text-primary', font: '--font-sans' };
+	if (what.kind === 'shape') return { shape: 'rect', fill: '--color-accent-muted', stroke: '--color-accent-muted' };
+	return { src: what.src, alt: '' };
+}
 
 /**
- * 목록에 더할 글 상자. 고른 상자에서 조금 비켜, 고른 것이 없으면 가운데에 놓는다. 그 자리에 상자가 있으면 빈 자리가 나올 때까지 같은 쪽으로 더
+ * 목록에 더할 상자. 고른 상자에서 조금 비켜, 고른 것이 없으면 가운데에 놓는다. 그 자리에 상자가 있으면 빈 자리가 나올 때까지 같은 쪽으로 더
  * 비키고, 화면 끝에 닿으면 벽에 부딪힌 공처럼 방향을 돌린다.
  */
-export function newBox(boxes: readonly JsonValue[], chosen: number, canvas: { w: number; h: number }): JsonObject {
-	const { width, height, step } = FRESH;
+export function newBox(boxes: readonly JsonValue[], chosen: number, canvas: { w: number; h: number }, what: NewBox): JsonObject {
+	const [w, h] = FRESH[what.kind];
+	const scale = Math.min(1, canvas.w * 0.75 / w, canvas.h * 0.75 / h);
+	const width = Math.round(w * scale), height = Math.round(h * scale);
 	const right = canvas.w - width, bottom = canvas.h - height;
 	const from = boxes[chosen];
 	const taken = new Set(boxes.filter(isBox).map(({ x, y }) => x + ',' + y));
@@ -102,7 +115,7 @@ export function newBox(boxes: readonly JsonValue[], chosen: number, canvas: { w:
 	}
 	// 한 자리는 두 대각선을 오가며 많아야 네 번 지나므로, 상자 수의 네 배면 빈 자리가 나온다.
 	for (let tries = 4 * taken.size; tries > 0 && taken.has(x + ',' + y); tries--) next();
-	return { kind: 'text', x, y, width, height, rotation: 0, appear: 0, text: '글', color: '--color-text-primary', font: '--font-sans' };
+	return { kind: what.kind, x, y, width, height, rotation: 0, appear: 0, ...contents(what) };
 }
 
 /** 매번 누른 시점에서 다시 계산한다. 크기는 상자 축에서 바꾸고 이동한 대각선의 절반만큼 중심을 옮긴다. */

@@ -1,13 +1,17 @@
 <script lang="ts">
-	import { untrack, type Snippet } from 'svelte';
+	import { tick, untrack, type Snippet } from 'svelte';
+	import { Image, Shapes, Type, Video } from '@lucide/svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
+	import * as DropdownMenu from '$hub-ui/ui/dropdown-menu/index.ts';
 	import * as Field from '$hub-ui/ui/field/index.ts';
 	import InspectorChoice from './InspectorChoice.svelte';
 	import InspectorMedia from './InspectorMedia.svelte';
-	import { fieldName, initialValue, itemAt, itemFor, itemName, mediaKind, sameItem, type Change, type FieldPath, type InspectorContext } from './inspector.client.ts';
+	import {
+		fieldName, initialValue, itemAt, itemFor, itemName, mediaKind, optionName, sameItem, type Change, type FieldPath, type InspectorContext, type MediaKind
+	} from './inspector.client.ts';
 	import type { ItemShift } from './edit.client.ts';
 	import type { JsonValue } from './format.wire.ts';
-	import { newBox, sceneSpace } from './free-layout.client.ts';
+	import { boxKinds, newBox, sceneSpace, type NewBox } from './free-layout.client.ts';
 	import type { FieldJson } from './ports.ts';
 
 	let { context, field, items, examples, change, children, name, path, description }: {
@@ -30,7 +34,13 @@
 		return last.slot;
 	});
 	let drag = $state<{ to: number; revision: number } | null>(null);
-	let adding = $state(false);
+	/** 새 항목에 넣을 매체를 고르는 중이다. 고르기 전에는 덱에 아무것도 더하지 않는다. */
+	let adding = $state<MediaKind | null>(null);
+	let root = $state<HTMLElement>();
+	/** 메뉴에서 고른 상자의 종류. 고르지 않고 닫았으면 null이다. */
+	let landing: NewBox['kind'] | null = null;
+	const icons = { text: Type, image: Image, shape: Shapes, video: Video };
+	const touch = '[@media(hover:none)]:h-11';
 	let issue = $state('');
 	const options = $derived(items.map((item, i) => ({ value: String(i), label: (i + 1) + '. ' + itemName(item, field) })));
 	const moving = $derived(drag !== null && drag.revision === view.revision && view.writable);
@@ -71,7 +81,7 @@
 		selected = Math.max(0, at);
 		if (boxes) context.pick(selected);
 		issue = '';
-		adding = false;
+		adding = null;
 	}
 	function write(next: JsonValue[], at: number, shift: ItemShift) {
 		issue = change(next, false, shift);
@@ -83,10 +93,42 @@
 	function append(value: JsonValue) {
 		return write([...items, value], items.length, { insert: items.length });
 	}
-	/** 새 항목의 첫 값. 자유 배치의 상자는 보기로 채우지 않는다. 보기의 첫 상자와 같은 자리에 겹치기 때문이다. */
-	function fresh() {
+	/** 자유 배치의 상자는 보기로 채우지 않는다. 보기의 첫 상자와 같은 자리에 겹치기 때문이다. */
+	function place(what: NewBox) {
 		const { deck, segment } = view;
-		return boxes && segment ? newBox(items, index, sceneSpace(deck.canvas, segment)) : initialValue(field, examples);
+		return segment ? append(newBox(items, index, sceneSpace(deck.canvas, segment), what)) : '';
+	}
+	const focus = (target: string) => {
+		const node = root?.querySelector<HTMLElement>(target);
+		node?.focus();
+		if (node instanceof HTMLTextAreaElement) node.select();
+	};
+	/** 그림과 영상은 매체를 고른 뒤에 상자를 만든다. 빈 참조를 저장하지 않는다. */
+	function choice(kind: NewBox['kind']) {
+		if (kind === 'image' || kind === 'video' || !place({ kind })) landing = kind;
+	}
+	/** 글은 그 글 칸이, 그림과 영상은 새로 연 매체 칸이 초점을 받는다. 매체 칸을 열면 메뉴가 사라지므로 메뉴가 닫힌 뒤에 연다. */
+	function land(event: Event) {
+		if (landing !== null && landing !== 'shape') event.preventDefault();
+		if (landing === 'text') focus('textarea[data-field="text"]');
+		else if (landing === 'image' || landing === 'video') {
+			adding = landing;
+			void tick().then(() => focus('[data-drop-zone]'));
+		}
+		landing = null;
+	}
+	/** 매체 칸이 준 참조로 새 항목을 만든다. 칸이 사라지므로 초점은 「추가」로 돌아간다. */
+	function received(value: JsonValue) {
+		const said = boxes && typeof value === 'string' && (adding === 'image' || adding === 'video') ? place({ kind: adding, src: value }) : append(value);
+		if (!said) void tick().then(() => focus('[data-add-item]'));
+		return said;
+	}
+	function add() {
+		if (adding) {
+			adding = null;
+			void tick().then(() => focus('[data-add-item]'));
+		} else if (field.kind === 'media') adding = mediaKind(label, name);
+		else append(initialValue(field, examples));
 	}
 	function move(to: number, preview = false) {
 		if (!view.writable || to < 0 || to >= items.length) return;
@@ -127,7 +169,7 @@
 	}
 </script>
 
-<div class="grid min-w-0 gap-2" data-field-group="list">
+<div class="grid min-w-0 gap-2" data-field-group="list" bind:this={root}>
 	{#if items.length}
 		<InspectorChoice label={label + ' 순서'} {description} value={String(index)} {options} name="list" onkeydown={arrows}
 			choose={(v) => choose(Number(v))} />
@@ -136,21 +178,39 @@
 		{#if description}<Field.Description {id}>{description}</Field.Description>{/if}
 	{/if}
 	<div class="flex flex-wrap gap-1">
-		<Button size="sm" variant="outline" disabled={!view.writable || index <= 0} onclick={() => move(index - 1)}>위로</Button>
-		<Button size="sm" variant="outline" disabled={!view.writable || index >= items.length - 1} onclick={() => move(index + 1)}>아래로</Button>
-		<Button size="sm" variant="outline" disabled={!view.writable || items.length < 2}
+		<Button size="sm" variant="outline" class={touch} disabled={!view.writable || index <= 0} onclick={() => move(index - 1)}>위로</Button>
+		<Button size="sm" variant="outline" class={touch} disabled={!view.writable || index >= items.length - 1} onclick={() => move(index + 1)}>아래로</Button>
+		<Button size="sm" variant="outline" class={touch} disabled={!view.writable || items.length < 2}
 			aria-pressed={moving} onkeydown={arrows} onblur={cancel} onclick={grab}>{moving ? '놓기' : '순서 이동'}</Button>
-		<Button size="sm" variant="outline" disabled={!view.writable} aria-describedby={!items.length && description ? id : undefined}
-			onclick={() => field.kind === 'media' ? adding = !adding : append(fresh())}>{adding ? '취소' : '추가'}</Button>
-		<Button size="sm" variant="ghost" disabled={!view.writable || index < 0}
+		{#if boxes && !adding}
+			<DropdownMenu.Root>
+				<DropdownMenu.Trigger>
+					{#snippet child({ props })}
+						<Button {...props} size="sm" variant="outline" class={touch} disabled={!view.writable} data-add-item>추가</Button>
+					{/snippet}
+				</DropdownMenu.Trigger>
+				<DropdownMenu.Content align="start" class="w-32" collisionPadding={8} aria-label="더할 상자" onCloseAutoFocus={land}>
+					{#each boxKinds as kind (kind)}
+						{@const Icon = icons[kind]}
+						<DropdownMenu.Item class="[@media(hover:none)]:min-h-11" disabled={!view.writable} onSelect={() => choice(kind)}>
+							<Icon aria-hidden="true" />{optionName(kind)}
+						</DropdownMenu.Item>
+					{/each}
+				</DropdownMenu.Content>
+			</DropdownMenu.Root>
+		{:else}
+			<Button size="sm" variant="outline" class={touch} disabled={!view.writable} data-add-item
+				aria-describedby={!items.length && description ? id : undefined} onclick={add}>{adding ? '취소' : '추가'}</Button>
+		{/if}
+		<Button size="sm" variant="ghost" class={touch} disabled={!view.writable || index < 0}
 			onclick={() => write(items.filter((_, i) => index !== i), index, { remove: index })}>삭제</Button>
 	</div>
 	{#if moving && drag}
 		<span role="status">위아래 방향키로 옮기고 Space로 놓으세요. {drag.to + 1}번째 자리</span>
 	{/if}
 	{#if issue}<Field.Error>{issue}</Field.Error>{/if}
-	{#if adding && field.kind === 'media'}
-		<InspectorMedia {context} label={label + ' 추가'} description={field.description} kind={mediaKind(label, name)} value="" change={append} />
+	{#if adding}
+		<InspectorMedia {context} label={(boxes ? optionName(adding) : label) + ' 추가'} description={field.description} kind={adding} value="" change={received} />
 	{/if}
 	{#if index >= 0}
 		{#key slot}

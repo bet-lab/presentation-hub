@@ -487,14 +487,42 @@ test('무대와 속성의 상자 목록은 같은 상자를 고르고 속성은 
 	await selection(stage);
 
 	// 새 상자는 고른 상자에서 조금 비켜 놓이고 곧바로 골라진다. 보기의 첫 상자와 겹쳐 묻히지 않는다.
-	await list.getByRole('button', { name: '추가' }).click();
+	async function add(kind: string) {
+		await list.getByRole('button', { name: '추가', exact: true }).click();
+		await page.getByRole('menuitem', { name: kind, exact: true }).click();
+	}
+	async function sized(...values: [number, number, number, number]) {
+		for (const [at, label] of ['가로 위치', '세로 위치', '폭', '높이'].entries()) {
+			await expect(list.getByLabel(label, { exact: true })).toHaveValue(String(values[at]));
+		}
+	}
+	await add('글');
 	await expect(order).toHaveText('5. 글');
 	await picked(4);
 	await selection(stage, 4);
 	await expect(stage.locator('[data-box="4"]')).toHaveText('글');
-	for (const [label, value] of [['가로 위치', right.x + 24], ['세로 위치', right.y + 24], ['폭', 320], ['높이', 180]] as const) {
-		await expect(list.getByLabel(label, { exact: true })).toHaveValue(String(value));
-	}
+	await sized(right.x + 24, right.y + 24, 480, 80);
+	// 글 칸이 모두 골라진 채라 그대로 적으면 바뀐다
+	const text = list.getByLabel('글', { exact: true });
+	await expect(text).toBeFocused();
+	await page.keyboard.type('더한 글');
+	await expect(text).toHaveValue('더한 글');
+	await page.keyboard.press('Escape');
+	await expect(order).toHaveText('5. 더한 글');
+
+	await add('도형');
+	await expect(order).toHaveText('6. 도형');
+	await sized(right.x + 48, right.y + 48, 320, 180);
+	await expect(list.getByRole('button', { name: '추가', exact: true })).toBeFocused();
+
+	// 그림은 매체를 고르기 전에는 상자도 저장도 없다. 그만두면 「추가」로 돌아온다
+	await add('그림');
+	await expect(list.getByRole('button', { name: /^그림 추가/ })).toBeFocused();
+	await expect(order).toHaveText('6. 도형');
+	await expect(stage.locator('[data-box="6"]')).toHaveCount(0);
+	await list.getByRole('button', { name: '취소', exact: true }).click();
+	await expect(list.getByRole('button', { name: '추가', exact: true })).toBeFocused();
+	await expect(order).toHaveText('6. 도형');
 });
 
 /** 실제로 선택된 매체를 읽는다. 압축을 푼 ZIP의 옆 파일은 문서의 fetch로 읽을 수 없다. */
