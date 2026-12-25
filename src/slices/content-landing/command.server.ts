@@ -1,5 +1,6 @@
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { gitText } from '../../platform/git.server.ts';
 import { hubRootFrom } from '../../platform/settings.server.ts';
 import { transfer, type PrepareMedia } from './command-transfer.server.ts';
 import { HUB_TRANSFER_PATH } from './command-transfer.wire.ts';
@@ -118,6 +119,10 @@ const keptLines = ({ kept = [], unkept = [] }: Extract<LandCommandResponseJson, 
 
 const RECEIVE = '이 실험에서 이어 고치려면 먼저 그 작업 사본에 라이브를 받으세요. hub try로 받은 사본은 hub catchup, 직접 만든 사본은 main 합치기입니다.';
 
+/** 이 저장소의 실험 브랜치가 라이브의 그 커밋을 아직 품지 않았다. 그 커밋이 여기 없으면(다른 저장소의 허브) 알 수 없어 아니라고 답한다. */
+const behind = (branch: string, head: string, cwd: string): Promise<boolean> =>
+	gitText(cwd, ['rev-list', '--max-count=1', head, `^refs/heads/${branch}`]).then((left) => left !== '', () => false);
+
 /**
  * 반영이 라이브의 덱에 버전을 더하면 작업 사본의 덱은 한 판 뒤처진다. 그대로 이어 고치면 다음 반영에서 부딪힐 수 있어 바로 맞춘다.
  * 이미 끝난 반영의 결과는 바꾸지 않는다.
@@ -142,7 +147,8 @@ async function follow(server: URL, branch: string, cwd: string, env: NodeJS.Proc
 	}
 }
 
-async function land(server: URL, command: LandCommandJson, landed: () => Promise<void>): Promise<number> {
+/** receive는 작업 사본을 라이브에 맞춘다. 둘째 인자가 거짓이면 라이브보다 뒤인지 보고 나서 맞춘다. */
+async function land(server: URL, command: LandCommandJson, receive: (head: string, added: boolean) => Promise<void>): Promise<number> {
 	await checkVersion(server);
 	// 버전 확인과 별개다. 클라이언트가 기다리기를 멈춰도 큐에 들어간 서버 작업은 계속될 수 있다.
 	const deadline = commandDeadline();
@@ -152,11 +158,14 @@ async function land(server: URL, command: LandCommandJson, landed: () => Promise
 		deadline.throwIfAborted();
 		if (response.status === 200 && result?.state === 'landed') {
 			console.log([`라이브에 반영했습니다. HEAD ${result.head}`, ...keptLines(result)].join('\n'));
-			if (result.kept) await landed();
+			// 남기지 못했다는 덱에도 그릴 수 없는 버전이 더해졌을 수 있다
+			if (result.kept || result.unkept) await receive(result.head, !!result.kept);
 			return 0;
 		}
 		if (response.status === 200 && result?.state === 'unchanged') {
 			console.log(`라이브에 이미 포함되어 있습니다. HEAD ${result.head}`);
+			// 앞선 반영의 응답을 잃고 다시 불렀으면 그때 더한 버전이 작업 사본에는 없다
+			await receive(result.head, false);
 			return 0;
 		}
 		const detail = result !== null && 'message' in result ? result.message.split('\n').map(clean).join('\n') : null;
@@ -383,7 +392,10 @@ export async function hubMain(args: string[], env: NodeJS.ProcessEnv, cwd: strin
 			if (command === null) throw new Error(first === undefined
 				? '연결된 실험 작업 사본에서 실행하거나 hub land <브랜치>로 실험을 지정하세요.'
 				: '유효한 실험 브랜치 이름을 지정하세요.');
-			return await land(server, command, () => follow(server, command.branch, cwd, env));
+			const { branch } = command;
+			return await land(server, command, async (head, added) => {
+				if (added || await behind(branch, head, cwd)) await follow(server, branch, cwd, env);
+			});
 		}
 		if (server.protocol !== 'http:' || server.hostname !== '127.0.0.1') {
 			throw new Error('같은 기기의 허브에 설정된 127.0.0.1 HTTP 주소로 실행하세요.');
