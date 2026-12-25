@@ -122,10 +122,7 @@ for (const { name, open, footer } of DIALOGS) {
 			sync: { report: { state: 'synced', stage: 'done', problem: null, retry: 'none', experiment: null }, lastSyncedAt: '2026-12-21T18:39:00Z', running: false },
 			writeBlocked: false, cleanup: null
 		} }));
-		await page.route('**/api/library', async (route) => {
-			const response = await route.fetch();
-			await route.fulfill({ response, json: { ...await response.json(), writable: true } });
-		});
+		await page.route('**/api/access', (route) => route.fulfill({ json: { writable: true, held: false } }));
 		await page.goto('/decks');
 		await expect(page.getByRole('button', { name: /동기화 상태$/ })).toBeVisible();
 		await open(page);
