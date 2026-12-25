@@ -309,14 +309,30 @@ describe('보관', () => {
 });
 
 describe('여는 주소', () => {
-	it('구운 파일을 바뀌지 않는 HTML 로, 내려받을 때는 이름을 붙여 준다', async () => {
+	it('열 때마다 같은 파일인지 확인하게 하고, 지운 뒤에는 연 적이 있는 브라우저에도 주지 않는다', async () => {
+		const f = await openFinals();
+		const final = await f.kept();
+		const again = async () => {
+			const html = await f.get(final.id, '', { 'if-none-match': tagOf(page(sha(format(f.deck)))) });
+			const cover = await f.cover(final.id, { 'if-none-match': tagOf('그림') });
+			return [html, cover].map(({ status, headers }) => [status, headers.get('cache-control')]);
+		};
+		const same = [304, 'no-cache, no-transform'];
+		expect(await again()).toEqual([same, same]);
+		expect((await f.cover(final.id)).headers.get('cache-control')).toBe('no-cache, no-transform');
+		expect((await f.change('DELETE', final.id, null, { 'if-match': final.etag })).status).toBe(200);
+		const gone = [404, 'no-store'];
+		expect(await again()).toEqual([gone, gone]);
+	});
+
+	it('구운 파일을 바이트 그대로의 HTML 로, 내려받을 때는 이름을 붙여 준다', async () => {
 		const f = await openFinals();
 		const final = await f.kept({ name: '봄/여름: "최종" (1)' });
 		const html = page(sha(format(f.deck)));
 		const opened = await f.get(final.id);
 		expect(Object.fromEntries(opened.headers)).toEqual({
 			'content-type': 'text/html; charset=utf-8', 'content-length': String(html.length), etag: tagOf(html),
-			'cache-control': 'public, max-age=31536000, immutable, no-transform', 'x-content-type-options': 'nosniff'
+			'cache-control': 'no-cache, no-transform', 'x-content-type-options': 'nosniff'
 		});
 		expect(Buffer.from(await opened.arrayBuffer())).toEqual(html);
 		expect((await f.get(final.id, '', { 'if-none-match': tagOf(html) })).status).toBe(304);

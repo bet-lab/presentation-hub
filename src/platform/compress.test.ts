@@ -31,7 +31,7 @@ it.each<[string, Request, Response]>([
 	['범위로 나눠 보내는 매체', request(), json({ 'accept-ranges': 'bytes' })],
 	['이미 줄인 응답', request(), json({ 'content-encoding': 'br' })],
 	['바꾸지 말라고 적은 HTML', request(), new Response(text, {
-		headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'public, max-age=31536000, immutable, no-transform' }
+		headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache, no-transform' }
 	})],
 	['알림 연결', request(), new Response(text, { headers: { 'content-type': 'text/event-stream' } })],
 	['그림', request(), new Response(text, { headers: { 'content-type': 'image/png' } })],

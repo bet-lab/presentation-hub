@@ -95,7 +95,7 @@ it('구운 그대로 보관하고, 덱을 지우고 장면을 고치고 굽기�
 	expect(html.bytes.equals(baked)).toBe(true);
 	expect(Object.fromEntries(html.headers)).toMatchObject({
 		'content-type': 'text/html; charset=utf-8', 'content-length': String(baked.length), etag: tagOf(baked),
-		'cache-control': 'public, max-age=31536000, immutable, no-transform'
+		'cache-control': 'no-cache, no-transform'
 	});
 	expect(html.headers.has('content-encoding')).toBe(false);
 	expect((await f.get(hub, at, { 'if-none-match': tagOf(baked) })).status).toBe(304);

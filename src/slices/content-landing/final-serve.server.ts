@@ -6,8 +6,8 @@ import { createHash } from 'node:crypto';
 import { finalFolder, findFinal, openStored } from './final-store.server.ts';
 import { coverType, FINAL_FILES, isFinalId } from './final.wire.ts';
 
-/** 한 번 쓴 id는 다시 쓰지 않고 파일도 고치지 않는다. 중간에서 다시 줄이거나 바꾸지 말라는 뜻도 함께 적는다. */
-const IMMUTABLE = 'public, max-age=31536000, immutable, no-transform';
+/** 지운 최종본이 앞서 연 브라우저에서 계속 열리지 않게 매번 묻게 한다. 파일은 바뀌지 않으므로 답은 대개 304다. 중간에서 줄이거나 바꾸지 못하게도 한다. */
+const CHECKED = 'no-cache, no-transform';
 
 /** 새 탭에서 여는 주소이므로 까닭을 글로 보인다. */
 const plain = (status: number, message: string) => new Response(message, {
@@ -29,7 +29,7 @@ function attachment(id: string, name: string): string {
 
 function body(request: Request, bytes: Uint8Array, headers: Record<string, string>): Response {
 	const tag = '"' + createHash('sha256').update(bytes).digest('hex') + '"';
-	const shared = { 'cache-control': IMMUTABLE, etag: tag, 'x-content-type-options': 'nosniff', ...headers };
+	const shared = { 'cache-control': CHECKED, etag: tag, 'x-content-type-options': 'nosniff', ...headers };
 	if (request.headers.get('if-none-match') === tag) return new Response(null, { status: 304, headers: shared });
 	return new Response(Buffer.from(bytes), { headers: { ...shared, 'content-length': String(bytes.length) } });
 }

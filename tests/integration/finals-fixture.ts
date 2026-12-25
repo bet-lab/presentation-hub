@@ -132,7 +132,8 @@ export async function openFinals({ writer = true, files = {} }: { writer?: boole
 	};
 	const get = async (id: string, query = '', headers: Record<string, string> = {}) =>
 		service.finals.open(new Request(origin + '/finals/' + id + query, { headers }), { id });
-	const cover = async (id: string) => service.finals.cover(new Request(origin + '/finals/' + id + '/cover'), { id });
+	const cover = async (id: string, headers: Record<string, string> = {}) =>
+		service.finals.cover(new Request(origin + '/finals/' + id + '/cover', { headers }), { id });
 	const decks = (method: string, id: string, body: object | string | null, headers: Record<string, string>) =>
 		service.decks(send(method, '/api/decks/' + id, body, headers), { id });
 	const save = async (deck: object, id = 'talk') => {
