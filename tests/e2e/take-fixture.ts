@@ -1,5 +1,5 @@
 /**
- * 슬라이드의 버전을 보는 두 시험이 함께 쓰는 허브. 새로 지은 덱만 넣은 일회용 Git 저장소를 연다. 허브는 작업자마다 하나이고 시험마다 제 덱을
+ * 슬라이드의 버전을 보는 시험들이 함께 쓰는 허브. 새로 지은 덱만 넣은 일회용 Git 저장소를 연다. 허브는 작업자마다 하나이고 시험마다 제 덱을
  * 고치므로, 시험끼리 차례를 가리지 않는다.
  */
 import { copyFile, mkdir, writeFile } from 'node:fs/promises';
@@ -54,12 +54,15 @@ export const kept = (id: string, name: string, title: string, { at, why, pair, .
 export const deckOf = (id: string, segments: SegmentJson[]): DeckJson =>
 	({ v: 1, id, title: '버전 ' + id, canvas: { w: 1280, h: 720 }, theme: 'default', segments });
 
+/** 시험이 더 넣을 장면의 이름과 그리는 코드 */
+type Scenes = Record<string, string>;
+
 /** bare는 장면을 넣기 전의 커밋이다 */
-async function openSite(engine: string, decks: (bare: string) => DeckJson[]) {
+async function openSite(engine: string, decks: (bare: string) => DeckJson[], scenes: Scenes) {
 	const { dir, cleanup } = await tempDir('ph-takes-');
 	try {
 		const root = join(dir, 'live');
-		await mkdir(join(root, 'scenes/steps'), { recursive: true });
+		await mkdir(root, { recursive: true });
 		const git = gitIn(root);
 		const commit = async (title: string) => {
 			await git('add', '--all');
@@ -70,9 +73,13 @@ async function openSite(engine: string, decks: (bare: string) => DeckJson[]) {
 		await writeFile(join(root, '.gitignore'), 'node_modules/\n.hub/\n.agents/skills/\n.claude/skills/\n');
 		await git('init', '-q', '-b', 'main');
 		const originals = new Map(decks(await commit('빈 내용')).map((deck) => [deck.id, deck]));
-		await writeFile(join(root, 'scenes/steps/scene.ts'), sceneTs('steps'));
-		await writeFile(join(root, 'scenes/steps/Scene.svelte'), SCENE);
-		await writeFile(join(root, 'scenes/steps/preview.json'), '{ "title": "미리보기" }\n');
+		const code = (scene: string, svelte: string) => writeFile(join(root, 'scenes', scene, 'Scene.svelte'), svelte);
+		for (const [scene, svelte] of Object.entries({ steps: SCENE, ...scenes })) {
+			await mkdir(join(root, 'scenes', scene), { recursive: true });
+			await writeFile(join(root, 'scenes', scene, 'scene.ts'), sceneTs(scene));
+			await writeFile(join(root, 'scenes', scene, 'preview.json'), '{ "title": "미리보기" }\n');
+			await code(scene, svelte);
+		}
 		for (const deck of originals.values()) {
 			await mkdir(join(root, 'decks', deck.id), { recursive: true });
 			await writeFile(join(root, 'decks', deck.id, 'deck.json'), format(deck));
@@ -91,6 +98,19 @@ async function openSite(engine: string, decks: (bare: string) => DeckJson[]) {
 			url: hub.url, original, output: hub.output,
 			/** 저장된 덱의 원문 */
 			raw: (id: string) => git('show', 'HEAD:decks/' + id + '/deck.json'),
+			/** 장면의 코드를 고친다. 커밋하지는 않는다 */
+			code,
+			/** 허브 밖에서 커밋하고 그 이름을 준다 */
+			commit,
+			/** 다른 탭이 저장하듯 그 덱으로 바꾼다 */
+			async save(deck: DeckJson) {
+				const at = hub.url + '/api/decks/' + deck.id;
+				const etag = (await fetch(at)).headers.get('etag') ?? '';
+				const saved = await fetch(at, {
+					method: 'PUT', body: format(deck), headers: { origin: hub.url, 'content-type': 'application/json', 'if-match': etag }
+				});
+				if (!saved.ok) throw new Error('덱을 저장하지 못했다: ' + saved.status + ' ' + await saved.text());
+			},
 			/** 허브가 맡는 실험을 만든다 */
 			async experiment(name: string) {
 				const { base }: { base: string } = await (await fetch(hub.url + '/api/experiments')).json();
@@ -111,10 +131,10 @@ async function openSite(engine: string, decks: (bare: string) => DeckJson[]) {
 
 export type Site = Awaited<ReturnType<typeof openSite>>;
 
-/** 파일마다 넣을 덱을 정해 시험을 만든다 */
-export const testWith = (decks: (bare: string) => DeckJson[]) => base.extend<{ log: void }, { site: Site }>({
+/** 파일마다 넣을 덱과 장면을 정해 시험을 만든다 */
+export const testWith = (decks: (bare: string) => DeckJson[], scenes: Scenes = {}) => base.extend<{ log: void }, { site: Site }>({
 	site: [async ({ browserName }, use) => {
-		const site = await openSite(browserName, decks);
+		const site = await openSite(browserName, decks, scenes);
 		try {
 			await use(site);
 		} finally {
