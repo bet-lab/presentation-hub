@@ -52,7 +52,7 @@ async function pickTwo(page: Page) {
 }
 
 const raw = (site: Site, id: string, at = 'HEAD') => site.git('show', `${at}:decks/${id}/deck.json`);
-const deck = async (site: Site, id: string): Promise<DeckJson> => JSON.parse(await raw(site, id));
+const deck = async (site: Site, id: string, at?: string): Promise<DeckJson> => JSON.parse(await raw(site, id, at));
 const head = async (site: Site) => (await site.git('rev-parse', 'HEAD')).trim();
 
 test('둘을 옮기는 동안 창이 닫히지 않고, 커밋 하나로 두 덱이 바뀌며, 되돌리기로 두 파일이 처음 바이트가 된다', async ({ page, site }) => {
