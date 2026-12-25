@@ -235,6 +235,8 @@ type HarnessOptions = {
 	boot?: Record<string, unknown>;
 	/** 문서를 전체화면에 넣을 수 있는 브라우저인지. 없으면 넣을 수 있다 */
 	fullscreenSupported?: boolean;
+	/** 기기의 화면을 켜 두는 길. 없으면 켜 둘 수 없는 브라우저다 */
+	wake?: PlayerOptions['wake'];
 };
 
 export let cleanup: Array<() => void> = [];
@@ -304,6 +306,7 @@ export function start(o: HarnessOptions = {}): Harness {
 				return () => screenListeners.delete(entry);
 			}
 		},
+		wake: o.wake ?? { supported: () => false, request: () => Promise.reject(new Error('화면을 켜 둘 수 없는 브라우저에 청했다')) },
 		resolver: (ref) => ref,
 		importChunk: (url) => {
 			imported.push(url);

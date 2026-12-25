@@ -6,6 +6,7 @@ import { copyExampleContent } from '../helpers/build.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
 import { overflowsOf } from '../helpers/overflow.ts';
 import { differingPixels, differingPixelsIn, pixelChange, pixelsUnlikeCorner, type Rect } from '../helpers/png.ts';
+import { recordWakes, wakes } from '../helpers/wakes.ts';
 
 // 발표 주소(/decks/<id>/present). 플레이어 문서가 허브 화면 없이 혼자 서서 부트 값의 덱을 편다. 문서의 키로 넘기고, 주소의 해시
 // (#s=<토큰>&at=<자리>)에서 열고 정지 자리에 닿을 때마다 해시에 자리를 적는다.
@@ -700,6 +701,31 @@ test.describe('예제 덱의 발표', () => {
 		await page.mouse.move(200, 200);
 		await expect(button).not.toHaveAttribute('data-shown', '');
 		await expect(button).toHaveCSS('opacity', '0');
+		expect(errors).toEqual([]);
+	});
+
+	test('발표하는 동안 기기의 화면을 켜 두고, 가렸다 다시 보이면 또 켜 둔다. 찍는 문서와 발표자 보기는 켜 두지 않는다', async ({ page, browserName }) => {
+		const errors = watchErrors(page);
+		await recordWakes(page);
+		await open(page, 0);
+		// Safari(WebKit)는 사용자가 이 문서에서 무엇을 누른 뒤에만 받아 준다
+		if (browserName !== 'webkit') await expect.poll(() => wakes(page)).toEqual([true]);
+		await press(page, 'ArrowRight', 1);
+		await expect.poll(() => wakes(page)).toEqual([true]);
+		// 문서가 가려지면 브라우저가 거둔다
+		await page.evaluate(() => window.__wakes?.[0]?.release());
+		await setHidden(page, true);
+		expect(await wakes(page)).toEqual([false]);
+		await setHidden(page, false);
+		await expect.poll(() => wakes(page)).toEqual([false, true]);
+		for (const mode of ['capture', 'card']) {
+			await page.goto(`/decks/demo/${mode}`);
+			await ready(page);
+			expect(await wakes(page), mode).toEqual([]);
+		}
+		await page.goto('/decks/demo/presenter');
+		await expect(page.locator('main.ph-presenter')).toBeVisible();
+		expect(await wakes(page), 'presenter').toEqual([]);
 		expect(errors).toEqual([]);
 	});
 });

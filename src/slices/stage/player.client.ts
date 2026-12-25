@@ -18,6 +18,7 @@ import {
 	ThemeOutcome,
 	type ThemeNotice
 } from './deck.model.ts';
+import { navigatorWake, type ScreenWake } from './awake.client.ts';
 import { layoutReceipt, readLayoutCommand } from './free-layout.wire.ts';
 import { PreviewClose, PreviewConnect, PreviewRequest } from './preview.model.ts';
 import { createDeckPlayer, type DeckPlayer } from './deck-player.client.ts';
@@ -137,6 +138,8 @@ export type PlayerOptions = PlayerPorts & {
 	mode: PlayerMode;
 	/** 문서를 전체화면에 넣고 빼는 길. 발표 문서만 쓴다 */
 	fullscreen: Fullscreen;
+	/** 기기의 화면을 켜 두는 길. 발표 문서만 쓴다 */
+	wake: ScreenWake;
 	/** 무대 뿌리 안의 CSS 움직임 */
 	motions(root: HTMLElement): Motions;
 };
@@ -205,6 +208,7 @@ export function createPlayer(o: PlayerOptions): Player {
 		mode: o.mode,
 		effects: o.effects,
 		fullscreen: o.fullscreen,
+		wake: o.wake,
 		decks: {
 			open: (message, outside) => decks.open(message, outside),
 			key: (press) => decks.key(press),
@@ -568,6 +572,7 @@ function documentPlayer(
 		fontTimeout,
 		mode,
 		fullscreen: documentFullscreen(root.ownerDocument),
+		wake: navigatorWake(win.navigator),
 		motions: stageMotions
 	});
 	installDeckWindow(win, player.deck);
