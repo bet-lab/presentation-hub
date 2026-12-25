@@ -11,10 +11,10 @@
 	import * as SidebarPart from '$hub-ui/ui/sidebar/index.ts';
 	import CommandPalette from './CommandPalette.svelte';
 	import Header from './Header.svelte';
-	import { pageAt, titleAt } from './pages.values.ts';
+	import { choosingAt, pageAt, titleAt } from './pages.values.ts';
 	import ShortcutTable from './ShortcutTable.svelte';
 	import ShellKeys from './ShellKeys.svelte';
-	import { EDIT_SHORTCUTS, ModifierKeyLabel, shortcutsOf } from './shortcuts.values.ts';
+	import { CHOOSE_SHORTCUTS, EDIT_SHORTCUTS, ModifierKeyLabel, shortcutsOf } from './shortcuts.values.ts';
 	import Sidebar from './Sidebar.svelte';
 	import { shareEditor } from './editor-commands.svelte.ts';
 	import { shareGeneration } from './first-generation.svelte.ts';
@@ -41,6 +41,8 @@
 
 	const editor = shareEditor();
 	const current = $derived(pageAt(page.route.id));
+	const choosing = $derived(choosingAt(page.route.id));
+	const shortcuts = $derived([...shortcutsOf(current), ...(!editor.active ? [] : choosing ? CHOOSE_SHORTCUTS : EDIT_SHORTCUTS)]);
 	const summary = shareGeneration(() => generation);
 	const scenes = $derived(summary.current ? paletteScenesOf(summary.current) : []);
 
@@ -84,7 +86,7 @@
 	<ShellKeys {current} bind:paletteOpen bind:tableOpen />
 	<Sidebar {current} {workspace} {modifier} bind:width bind:resizing onfind={() => (paletteOpen = true)} />
 	<SidebarPart.Inset bind:ref={main} tabindex={-1} class="min-w-0">
-		<Header title={editor.active ? '덱 편집' : titleAt(page.route.id)} {workspace} themeErrors={summary.current?.themeErrors ?? []} {reviewAction} onreview={() => void review?.openFromSync()} onfallback={() => main?.focus()} />
+		<Header title={editor.active && !choosing ? '덱 편집' : titleAt(page.route.id)} {workspace} themeErrors={summary.current?.themeErrors ?? []} {reviewAction} onreview={() => void review?.openFromSync()} onfallback={() => main?.focus()} />
 		{#if workspace === null}
 			<WriteReview bind:this={review} bind:reviewAction focusMain={() => main?.focus()} />
 		{/if}
@@ -93,4 +95,4 @@
 	</SidebarPart.Inset>
 </SidebarPart.Provider>
 
-<ShortcutTable bind:open={tableOpen} shortcuts={editor.active ? [...shortcutsOf(current), ...EDIT_SHORTCUTS] : shortcutsOf(current)} {modifier} />
+<ShortcutTable bind:open={tableOpen} {shortcuts} {modifier} />
