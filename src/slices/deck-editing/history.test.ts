@@ -409,6 +409,33 @@ describe('판 열기', () => {
 			.toEqual([oid(2), undefined, undefined]);
 	});
 
+	it.each([['잠깐 읽지 못한', 503], ['볼 수 없는', 404]])('%s 판은 장면이 다시 지어져도 저절로 열리지 않고 지금 판에 머문다', async (_, status) => {
+		const t = await opened({ [LIST]: [list([version(2), version(1)])], [at(1)]: [new Response(null, { status }), text(past)] });
+		await t.history.start();
+		await t.history.open(t.state.versions?.[1]);
+		expect(t.view.peek).toBeNull();
+		await t.rebuild('b');
+		await vi.waitFor(() => { expect(t.state.opening).toBeNull(); });
+		expect(t.view.peek).toBeNull();
+		expect(t.calls.filter((call) => call.endsWith(at(1)))).toHaveLength(1);
+	});
+
+	it.each([['잠깐 읽지 못했으면', 503], ['볼 수 없으면', 404]])('다른 판을 보다가 고른 판을 %s 장면이 다시 지어질 때 보던 판을 다시 연다', async (_, status) => {
+		const t = await opened({
+			[LIST]: [list([version(3), version(2), version(1)])], [at(2)]: [text(past)], [at(1)]: [new Response(null, { status }), text(now)]
+		});
+		await t.history.start();
+		await t.history.open(t.state.versions?.[1]);
+		t.sync();
+		await t.history.open(t.state.versions?.[2]);
+		expect(t.view.peek?.commit).toBe(oid(2));
+		await t.rebuild('b');
+		await vi.waitFor(() => { expect(t.calls.filter((call) => call.endsWith(at(2)))).toHaveLength(2); });
+		await vi.waitFor(() => { expect(t.state.opening).toBeNull(); });
+		expect(t.view.peek?.commit).toBe(oid(2));
+		expect(t.calls.filter((call) => call.endsWith(at(1)))).toHaveLength(1);
+	});
+
 	it('장면이 다시 지어지면 보던 판을 새 장면으로 다시 연다', async () => {
 		const [meta] = generation.sceneMetas.scenes;
 		const old = deck([segment('a'), segment('b')]);

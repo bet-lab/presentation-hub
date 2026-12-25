@@ -166,6 +166,8 @@ export function createDeckHistory({ session, save, publish, request = fetch }: {
 	let state: HistoryState = { versions: null, more: null, reading: false, failed: null, opening: null, issue: null, closed: new Map() };
 	/** 보고 있거나 여는 중인 판 */
 	let picked: DeckVersion | null = null;
+	/** 마지막으로 보인 판 */
+	let seen: DeckVersion | null = null;
 	let peeking = false;
 	/** 첫 쪽을 읽기 시작할 때의 저장 */
 	let listed: string | null = null;
@@ -243,6 +245,11 @@ export function createDeckHistory({ session, save, publish, request = fetch }: {
 		return segments.find((row) => ids.has(row.id))?.id;
 	}
 
+	/** 고른 판을 열지 못해 보던 판에 머문다. 장면이 다시 지어질 때 열지 못한 판이 저절로 열리지 않게 한다 */
+	function stay() {
+		picked = session.actions.current().peek ? seen : null;
+	}
+
 	async function open(version: DeckVersion | undefined) {
 		if (!version || closedReason(state, version)) return;
 		picking.abort();
@@ -259,13 +266,18 @@ export function createDeckHistory({ session, save, publish, request = fetch }: {
 		try {
 			const result = await read(version, signal);
 			if (signal.aborted) return;
-			if (typeof result === 'string') set({ opening: null, closed: new Map(state.closed).set(version.commit, result) });
-			else {
+			if (typeof result === 'string') {
+				stay();
+				set({ opening: null, closed: new Map(state.closed).set(version.commit, result) });
+			} else {
+				seen = version;
 				set({ opening: null });
 				session.peek(result, firstIn(result.deck.segments, version));
 			}
 		} catch {
-			if (!signal.aborted) set({ opening: null, issue: '이 판을 읽지 못했습니다. 다시 고르세요.' });
+			if (signal.aborted) return;
+			stay();
+			set({ opening: null, issue: '이 판을 읽지 못했습니다. 다시 고르세요.' });
 		}
 	}
 
