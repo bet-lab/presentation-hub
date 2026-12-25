@@ -3,7 +3,14 @@ import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { devNull } from 'node:os';
 import { isAbsolute } from 'node:path';
-import { GIT_BUFFER_LIMIT, gitText } from './git.server.ts';
+import { GIT_BUFFER_LIMIT, gitText, objectPlace } from './git.server.ts';
+
+// 응답 하나를 기다리는 시한과, 파일을 나를 때 느린 회선에 더 주는 시간(1밀리초에 64바이트, 곧 초당 64 KB)이다.
+const ANSWER_MS = 60_000;
+const BYTES_PER_MS = 64;
+
+/** 커밋이 아닌 객체를 이 저장소 밖의 폴더에 두고 나를 때의 조건이다. bytes는 시한을 정하는 데만 쓴다. */
+type Freight = { objects: string; bytes: number; signal?: AbortSignal };
 
 /** fetch와 push가 다른 곳을 보거나 여러 곳에 쓸 수 있으면 시작하지 않는다. */
 export async function openGitRemote(root: string, name: string) {
@@ -29,11 +36,13 @@ export async function openGitRemote(root: string, name: string) {
 	};
 
 	/** 부모의 Git 경로와 추적 설정은 물려받지 않는다. 연결이 끊기거나 응답이 잘렸으면 일부도 쓰지 않는다. */
-	function run(args: string[], input?: string): Promise<string> {
+	async function run(args: string[], input?: string, freight?: Partial<Freight>): Promise<string> {
+		const place = freight?.objects ? await objectPlace(root, freight.objects) : undefined;
 		return new Promise((resolve, reject) => {
 			const failed = () => reject(new Error('Git 원격 응답을 확인하지 못했습니다.'));
 			const child = execFile('git', ['-c', 'core.hooksPath=' + devNull, ...args], {
-				cwd: root, env, encoding: 'buffer', timeout: 60_000, maxBuffer: GIT_BUFFER_LIMIT
+				cwd: root, env: { ...env, ...place }, encoding: 'buffer', maxBuffer: GIT_BUFFER_LIMIT, signal: freight?.signal,
+				timeout: ANSWER_MS + Math.ceil((freight?.bytes ?? 0) / BYTES_PER_MS)
 			}, (error, stdout) => {
 				if (error || broken) return failed();
 				try {
@@ -49,13 +58,29 @@ export async function openGitRemote(root: string, name: string) {
 	}
 
 	const push = ['push', '--porcelain', '--no-follow-tags', '--recurse-submodules=no'];
+	// 이름을 다시 풀거나 FETCH_HEAD와 추적 ref에 쓰지 않는다. 추적 ref는 호출자가 별도 트랜잭션으로 갱신한다.
+	const fetch = [
+		'fetch', '--no-tags', '--no-recurse-submodules', '--no-write-fetch-head', '--no-prune',
+		'--no-auto-maintenance', '--refmap=', '--stdin', alias
+	];
+	// 그림과 영상은 이미 줄인 바이트다. 서로의 차이를 찾거나 세게 압축하느라 시간을 쓰지 않는다.
+	const plain = ['-c', 'core.compression=1', '-c', 'pack.window=0', '-c', 'core.bigFileThreshold=1m'];
 	return {
 		heads: () => run(['ls-remote', '--heads', '--refs', alias]),
-		// 이름을 다시 풀거나 FETCH_HEAD와 추적 ref에 쓰지 않는다. 추적 ref는 호출자가 별도 트랜잭션으로 갱신한다.
-		fetch: (oids: string[]) => run([
-			'fetch', '--no-tags', '--no-recurse-submodules', '--no-write-fetch-head', '--no-prune',
-			'--no-auto-maintenance', '--refmap=', '--stdin', alias
-		], oids.join('\n') + '\n'),
+		// 브랜치가 아닌 ref도 읽는다. 끝부분만 맞는 다른 이름이 섞일 수 있어 호출자가 이름을 다시 확인한다.
+		refs: (prefix: string, signal?: AbortSignal) => run(['ls-remote', '--refs', alias, prefix + '*'], undefined, { signal }),
+		fetch: (oids: string[]) => run(fetch, oids.join('\n') + '\n'),
+		// 받은 객체를 freight.objects에만 둔다. 이 저장소가 가진 커밋을 원격에 알리지 않는다.
+		fetchApart: (oids: readonly string[], freight: Freight) =>
+			run(['-c', 'fetch.negotiationAlgorithm=noop', ...fetch], oids.join('\n') + '\n', freight),
+		// freight.objects에 둔 객체로 새 ref를 만든다. 이미 있는 ref를 다른 객체로 바꾸지 않는다. 하나라도 거절되면 실패다.
+		pushApart: (items: readonly { oid: string; ref: string }[], freight: Freight) =>
+			run([...plain, ...push, alias, ...items.map(({ oid, ref }) => oid + ':' + ref)], undefined, freight),
+		// 본 값 그대로인 ref만 지운다. 하나라도 달라졌으면 아무것도 지우지 않는다.
+		deleteAll: (items: readonly { oid: string; ref: string }[]) => run([
+			...push, '--atomic', ...items.map(({ oid, ref }) => '--force-with-lease=' + ref + ':' + oid),
+			alias, ...items.map(({ ref }) => ':' + ref)
+		]),
 		// OID와 같은 이름의 로컬 브랜치가 있어도 커밋 식으로 해석한다. 강제 갱신은 허용하지 않는다.
 		push: (ref: string, oid: string) => run([...push, alias, oid + '^{commit}:' + ref]),
 		delete: (ref: string, expected: string) => run([...push, '--force-with-lease=' + ref + ':' + expected, alias, ':' + ref])

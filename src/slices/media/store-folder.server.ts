@@ -10,7 +10,7 @@ import type { MediaHash } from './media-hash.values.ts';
 import type { ReadCheckout } from './ports.ts';
 import { inspect, isError, pin, pinStoreFolder, same } from './store-root.server.ts';
 import {
-	checkedBytes, consume, MediaStoreUnavailable, storeHash, storeObject, type MediaObjectJson, type MediaStore
+	checkedBytes, consume, MediaNotUploaded, MediaStoreUnavailable, storeHash, storeObject, type MediaObjectJson, type MediaStore
 } from './store.server.ts';
 
 const CHUNK = 256 * 1024;
@@ -149,7 +149,7 @@ function folder(root: string, media: string, check: () => Promise<void>, remote:
 	async function* read(object: MediaObjectJson): AsyncGenerator<Uint8Array> {
 		const hash = storeHash(object.sha256);
 		const before = await io(() => find(hash));
-		if (!before) throw new Error(`매체가 없습니다. ${hash.hex}`);
+		if (!before) throw remote ? MediaNotUploaded.of([hash.hex]) : new Error(`매체가 없습니다. ${hash.hex}`);
 		const file = await io(() => open(objectFile(objects, hash), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK));
 		try {
 			yield* checkedBytes(object, readFileBytes(file, object, before));

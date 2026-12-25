@@ -4,6 +4,8 @@ import { SaveTag } from './save-state.values.ts';
 
 const CHUNK = 512 * 1024;
 const LIMIT = 128 * 1024 * 1024;
+// 서버의 넣기 한도(매체 슬라이스의 MEDIA_FILE_LIMIT)와 같다. GitHub로 주고받을 수 있는 파일 하나의 크기다.
+const FILE_LIMIT = 100 * 1024 * 1024;
 const TICKET = 'x-deck-media';
 
 /** 구간의 내용에 든 글을 깊이와 관계없이 모은다. 노트나 열쇠는 보지 않는다. */
@@ -47,7 +49,10 @@ export function createDeckMedia(send: typeof fetch = fetch) {
 		const stopped = () => controller.signal.aborted || signal?.aborted;
 		const cancelled = { ok: false as const, message: '파일 선택을 취소했습니다.' };
 		if (stopped()) return cancelled;
-		if (!file.size || file.size > LIMIT) return { ok: false, message: '비어 있지 않은 128 MiB 이하의 파일을 선택해 주세요.' };
+		if (!file.size) return { ok: false, message: '파일이 비어 있습니다. 다른 파일을 선택해 주세요.' };
+		if (file.size > FILE_LIMIT) {
+			return { ok: false, message: '파일 하나는 100 MiB까지 넣을 수 있습니다. 영상은 길이나 해상도를 줄여 다시 내보내고, 그림은 크기를 줄인 뒤 선택해 주세요.' };
+		}
 		if (!file.name || file.name === '.' || file.name === '..' || /[/\\\p{Cc}\p{Zl}\p{Zp}]/u.test(file.name) ||
 			new TextEncoder().encode(file.name).length > 255) return { ok: false, message: '파일 이름을 확인해 주세요.' };
 		try {

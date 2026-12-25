@@ -6,6 +6,8 @@ import { checkOrigin, fileTag, limitedBody, refused, responseHeaders, stale, wri
 // adapter-node 기본 요청 한도에 맞춘다. 비정상 종료나 탭 이탈로 남은 묶음도 회수한다.
 const CHUNK = 512 * 1024;
 const MAX_BATCH = 128 * 1024 * 1024;
+// 매체 슬라이스의 MEDIA_FILE_LIMIT과 같다. 여기서 먼저 거절하면 조각을 모두 받은 뒤에 알리지 않는다.
+const MAX_FILE = 100 * 1024 * 1024;
 const MAX_BUFFERED = 2 * MAX_BATCH;
 const TIMEOUT = 120_000;
 
@@ -16,6 +18,7 @@ type Batch = { scope: string; files: Upload[]; size: number; timer: NodeJS.Timeo
 const expired = () => refused(409, '매체 전송을 다시 시작해 주세요.');
 const invalid = () => refused(400, '매체의 이름과 전송 범위를 확인해 주세요.');
 const full = () => refused(413, '한 번에 매체 64개, 합계 128 MiB까지 저장할 수 있습니다.');
+const tooLarge = () => refused(413, '파일 하나는 100 MiB까지 넣을 수 있습니다. 파일을 줄인 뒤 다시 선택해 주세요.');
 
 /** 파일 이름·순번·해시 외의 메타와 경로는 전달받지 않는다. */
 function part(headers: Headers) {
@@ -23,7 +26,7 @@ function part(headers: Headers) {
 	const hash = headers.get('x-file-sha256') ?? '';
 	if (!range || !/^[a-f0-9]{64}$/.test(hash)) return invalid();
 	const [offset, end, size] = range.slice(1).map(Number);
-	if (size > MAX_BATCH) return full();
+	if (size > MAX_FILE) return tooLarge();
 	if (offset >= size || offset % CHUNK || end !== Math.min(size, offset + CHUNK) - 1) return invalid();
 	try {
 		const name = decodeURIComponent(headers.get('x-file-name') ?? '');
