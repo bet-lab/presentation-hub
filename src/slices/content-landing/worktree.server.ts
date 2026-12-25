@@ -9,7 +9,7 @@ import { setImmediate as turn } from 'node:timers/promises';
 import { GIT_BUFFER_LIMIT } from '../../platform/git.server.ts';
 import { checkAnchor, REPLACED_TRIES, type Checkout } from './checkout.server.ts';
 import { knownFile, rememberFiles, unchanged, type KnownFile } from './known-files.server.ts';
-import { blobName, visibleFiles, type Entry, type Tree } from './objects.server.ts';
+import { blobName, visibleFiles, type Entry, type ReadonlyTree } from './objects.server.ts';
 import { WritePath } from './write.values.ts';
 import type { FileChange, FileMode } from './write.wire.ts';
 
@@ -200,7 +200,7 @@ function matches(site: Checkout, file: Image | typeof unsafe, entry?: Entry): bo
  * 결과는 끝난 순간의 차이다. 다만 추적하지 않는 파일의 목록은 시작할 때 한 번 읽으므로, 도는 동안 새로 생긴 파일은 다음 대조가 찾는다.
  */
 export function compareDisk(
-	site: Checkout, head: Tree, other: Tree = head, only: (path: string) => boolean = () => true
+	site: Checkout, head: ReadonlyTree, other: ReadonlyTree = head, only: (path: string) => boolean = () => true
 ): Promise<DiskChanges | null> {
 	return compare(site, head, other, only);
 }
@@ -209,12 +209,12 @@ export function compareDisk(
  * 라이브의 대조다. 폴더의 이름과 모든 파일의 상태는 똑같이 매번 읽고, 앞에서 읽은 뒤로 상태가 그대로이면서 head와 같았던 파일만 다시
  * 열지 않는다. head와 다른 파일은 늘 원문을 읽으므로 덮거나 지울 파일을 기억으로 판정하는 일은 없다. all은 모든 파일을 다시 읽는다.
  */
-export function compareLive(site: Checkout, head: Tree, other: Tree = head, all = false): Promise<DiskChanges | null> {
+export function compareLive(site: Checkout, head: ReadonlyTree, other: ReadonlyTree = head, all = false): Promise<DiskChanges | null> {
 	return compare(site, head, other, () => true, { all });
 }
 
 async function compare(
-	site: Checkout, head: Tree, other: Tree, only: (path: string) => boolean, live?: { all: boolean }
+	site: Checkout, head: ReadonlyTree, other: ReadonlyTree, only: (path: string) => boolean, live?: { all: boolean }
 ): Promise<DiskChanges | null> {
 	const at = Date.now();
 	const paths = new Set([...head.keys(), ...other.keys(), ...await visibleFiles(site)].filter(only));

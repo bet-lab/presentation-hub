@@ -5,7 +5,7 @@ import { gitBytes, withTemporaryIndex } from '../../platform/git.server.ts';
 import { readHead, type Checkout } from './checkout.server.ts';
 import { checkDeletedDecks } from './deleted-decks.server.ts';
 import { keepsIgnored } from './ignore-rules.server.ts';
-import { advances, blob, difference, readIndex, treeOf, type Tree } from './objects.server.ts';
+import { advances, blob, difference, knownTree, readIndex, treeOf, type Tree } from './objects.server.ts';
 import { confirmWriter, recheckWriter } from './writer-guard.server.ts';
 import { decideRecovery } from './recovery.decide.ts';
 import type { RecoveryResult } from './recovery-schedule.server.ts';
@@ -94,7 +94,7 @@ export async function inspect(site: Checkout): Promise<WriteInspection> {
 	const head = await readHead(site);
 	const record = journalAt(site);
 	if (pendingRestore(site) || !(record instanceof NoRecord)) return { ...report(head, 'journal'), changes: [] };
-	const tree = await treeOf(site, head);
+	const tree = await knownTree(site, head);
 	const disk = await compareLive(site, tree);
 	if (!disk) return { ...report(head, 'external'), changes: [] };
 	const index = await readIndex(site);
