@@ -2,38 +2,40 @@
 import { gitText } from '../../platform/git.server.ts';
 import { ancestorOf, changesOf } from './experiment-compare.server.ts';
 import { finalFolder, listFinals, openStored } from './final-store.server.ts';
-import { finalPath } from './final.wire.ts';
+import { isFinalId } from './final.wire.ts';
 
 /** name은 화면에 보이는 이름이다. 기록을 읽을 수 없으면 폴더의 이름이다. */
 export type HeldFinal = { id: string; name: string };
+
+/** 그 파일이 든 폴더의 최종본이다. 허브가 만들지 않은 파일도 폴더에 들었으면 그 최종본의 것이다. */
+const finalsOf = (paths: Iterable<string>) => new Set([...paths].flatMap((path) => {
+	const [folder, id, file] = path.split('/');
+	return folder === 'finals' && file !== undefined && isFinalId(id) ? id : [];
+}));
 
 /**
  * 합치면 바뀌거나 지워질 라이브의 최종본이다. paths는 합치면 라이브에서 달라지는 경로이고, live와 head는 라이브와 실험의 커밋이다.
  * 실험이 새로 더한 최종본은 막지 않는다.
  */
 export async function heldFinals(root: string, { live, head }: { live: string; head: string }, paths: Iterable<string>): Promise<HeldFinal[]> {
-	const touched = [...paths].flatMap((path) => {
-		const id = finalPath(path)?.id;
-		return id ? [{ path, id }] : [];
-	});
-	if (!touched.length) return [];
+	const touched = finalsOf(paths);
+	if (!touched.size) return [];
 	const files = await openStored(root, ['finals'], live);
-	const kept = new Set([...files.sizes.keys()].map((path) => finalPath(path)?.id));
-	const own = touched.filter(({ id }) => kept.has(id));
+	const own = [...finalsOf(files.sizes.keys())].filter((id) => touched.has(id));
 	if (!own.length) return [];
-	// 다른 기기의 라이브가 공통 커밋 뒤에 바꾼 그대로면 그 기기에서 고치거나 지운 것이다. 동기화가 충돌을 풀려고 만든 실험에 이런 변경이 있다.
-	// 그 라이브에 없는 것만으로는 지웠다고 보지 않는다. 아직 원격에 올리지 않은 최종본도 거기에 없다.
+	// 폴더째 다른 기기의 라이브가 공통 커밋 뒤에 바꾼 그대로면 그 기기에서 고치거나 지운 것이다. 동기화가 충돌을 풀려고 만든 실험에 이런 변경이
+	// 있다. 그 라이브에 없는 것만으로는 지웠다고 보지 않는다. 아직 원격에 올리지 않은 최종본도 거기에 없다.
 	const tips = await gitText(root, ['for-each-ref', '--format=%(objectname)', 'refs/remotes/*/main']);
 	const elsewhere = await Promise.all([...new Set(tips.split('\n').filter(Boolean))].map(async (tip) => {
-		const theirs = await changesOf(root, await ancestorOf(root, { live, head: tip }), tip);
-		const edited = await changesOf(root, tip, head);
-		return (path: string) => theirs.has(path) && !edited.has(path);
+		const theirs = finalsOf((await changesOf(root, await ancestorOf(root, { live, head: tip }), tip)).keys());
+		const edited = finalsOf((await changesOf(root, tip, head)).keys());
+		return (id: string) => theirs.has(id) && !edited.has(id);
 	}));
-	const held = new Set(own.filter(({ path }) => !elsewhere.some((made) => made(path))).map(({ id }) => id));
-	if (!held.size) return [];
+	const held = own.filter((id) => !elsewhere.some((made) => made(id)));
+	if (!held.length) return [];
 	const { finals } = await listFinals(files);
 	const names = new Map(finals.map(({ record }) => [record.id, record.name]));
-	return [...held].sort().map((id) => ({ id, name: names.get(id) ?? id }));
+	return held.sort().map((id) => ({ id, name: names.get(id) ?? id }));
 }
 
 /** 비교 화면과 합치는 명령이 같은 말로 알린다. 되돌리는 방법은 실험을 누가 맡았는지에 따라 다르다. */
