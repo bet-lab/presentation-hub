@@ -4,6 +4,7 @@
 // 목록이 자동으로 청한 그림은 기존 감시만 쓴다. 감시가 멈췄으면 문이나 풀의 current 가 503 을 던진다.
 import { openBakeDeck, openDeckWithMedia } from '../open-deck.server.ts';
 import { openVersionWithMedia } from '../deck-version.server.ts';
+import { openLook } from '../look-picture.server.ts';
 import { requestApi } from '../requests.server.ts';
 import { libraryApi } from './library-api.server.ts';
 import { assetApi } from './asset-api.server.ts';
@@ -150,6 +151,9 @@ export type HubApp = {
 	writes: ReturnType<typeof createWriteService>;
 	thumbnail(request: Request, target: ThumbnailTarget): Promise<Response>;
 	workspaceThumbnail(name: string, request: Request, target: ThumbnailTarget): Promise<Response>;
+	/** 편집 화면의 목록과 버전 줄에 놓을 그림. 저장된 덱에 청한 모습이 없으면 409다 */
+	picture(request: Request, id: string): Promise<Response>;
+	workspacePicture(name: string, request: Request, id: string): Promise<Response>;
 	/** 장면 화면이 그릴 세대. 첫 빌드가 끝날 때까지 기다린다 */
 	stage(): Promise<StageScreenJson>;
 	/** 편집기는 해당 공간의 세대 하나에서 장면과 미리보기 입력을 함께 받는다. */
@@ -354,19 +358,35 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		specimen: (height) => openDeckText(specimenDeck(height, media.ref), scenes),
 		expand: (deck) => expandDeck(deck, scenes)
 	});
+	type Snapshot = <T>(use: (snapshot: GenerationsJson, root: string) => Promise<T>) => Promise<T>;
+	const liveSnapshot: Snapshot = (use) => read((snapshot) => use(snapshot, contentRoot));
+	const thumbnailPorts = (contentRoot: string, scenes: ReturnType<typeof sceneMetasOf>, checkout?: string) => ({
+		...comparison(contentRoot, scenes, checkout),
+		preview: previewDeck,
+		hashes: (segment: Parameters<typeof segmentMediaUses>[0][number]) =>
+			segmentMediaUses([segment], scenes).map(({ ref }) => ref.slice('media:'.length)),
+		hasMedia: media.verified
+	});
 	// 소스를 다시 확인할 때마다 새로 읽는다. 촬영이나 응답을 기다리는 동안에는 쓰기를 막지 않는다.
-	const thumbnail = (
-		request: Request, target: ThumbnailTarget,
-		withSnapshot: <T>(use: (snapshot: GenerationsJson, root: string) => Promise<T>) => Promise<T>, checkout?: string
-	): ReadThumbnail =>
+	const thumbnail = (request: Request, target: ThumbnailTarget, withSnapshot: Snapshot, checkout?: string): ReadThumbnail =>
+		(document) => withSnapshot((snapshot, contentRoot) => thumbnailSource(
+			snapshot, target, new URL(request.url).searchParams, document, thumbnailPorts(contentRoot, sceneMetasOf(snapshot), checkout)
+		));
+	const picture = (request: Request, id: string, withSnapshot: Snapshot, checkout = contentRoot): ReadThumbnail =>
 		(document) => withSnapshot(async (snapshot, contentRoot) => {
-			const scenes = sceneMetasOf(snapshot);
-			return thumbnailSource(snapshot, target, new URL(request.url).searchParams, document, {
-				...comparison(contentRoot, scenes, checkout),
-				preview: previewDeck,
-				hashes: (segment) => segmentMediaUses([segment], scenes).map(({ ref }) => ref.slice('media:'.length)),
-				hasMedia: media.verified
+			const look = await openLook({ checkout, contentRoot, id }, new URL(request.url).searchParams, snapshot, shelf);
+			if ('status' in look) return look;
+			return thumbnailSource(snapshot, { deck: id, stop: look.stop }, new URLSearchParams(), document, {
+				...thumbnailPorts(contentRoot, sceneMetasOf(snapshot)), open: async () => look
 			});
+		});
+	/** 작업 공간은 요청마다 한 번만 연다. 목록이 스스로 청한 그림은 이미 도는 감시만 쓴다. */
+	const inWorkspace = (name: string, request: Request, source: (withSnapshot: Snapshot, checkout: string) => ReadThumbnail) =>
+		pictures.serve(request, {
+			async open(signal, fromList) {
+				const opened = await requireWorkspace(gate, name, { signal, watchedOnly: fromList });
+				return source((use) => pool.read(opened, use), opened.path);
+			}
 		});
 	/** 덱이나 매체 관계 파일을 읽는 구간을 세대와 함께 고정한다. */
 	const readWorkspace = async <T>(name: string, use: (input: Omit<DeckPageInput, 'id' | 'base'>, checkout: string) => Promise<T>) => {
@@ -380,13 +400,10 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 	};
 	return {
 		writes,
-		thumbnail: (request, target) => pictures.serve(request, thumbnail(request, target, (use) => read((snapshot) => use(snapshot, contentRoot)))),
-		workspaceThumbnail: (name, request, target) => pictures.serve(request, {
-			async open(signal, fromList) {
-				const opened = await requireWorkspace(gate, name, { signal, watchedOnly: fromList });
-				return thumbnail(request, target, (use) => pool.read(opened, use), opened.path);
-			}
-		}),
+		thumbnail: (request, target) => pictures.serve(request, thumbnail(request, target, liveSnapshot)),
+		workspaceThumbnail: (name, request, target) => inWorkspace(name, request, (...place) => thumbnail(request, target, ...place)),
+		picture: (request, id) => pictures.serve(request, picture(request, id, liveSnapshot)),
+		workspacePicture: (name, request, id) => inWorkspace(name, request, (...place) => picture(request, id, ...place)),
 		editorStage: () => live.read(async (active) => editorScreen(await active.generations.withCommit(), checkPreview)),
 		workspaceEditorStage: async (name) => editorScreen(await pool.withCommit(await requireWorkspace(gate, name)), checkPreview),
 		stage: () => live.read(async (active) => stageScreen(await active.generations.current(), checkPreview)),

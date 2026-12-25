@@ -6,7 +6,7 @@ import type { HubApp } from '../../src/apps/hub-server/compose.ts';
 /** 시험이 하나씩 여는 출구 */
 export const DECK_EXITS = [
 	'present', 'presenter', 'presenter-card', 'card', 'capture', 'stops', 'thumbnail', 'version-capture', 'version-stops', 'version-thumbnail',
-	'embed', 'list', 'bake-input', 'baked-file', 'pdf', 'check', 'review'
+	'picture', 'version-picture', 'embed', 'list', 'bake-input', 'baked-file', 'pdf', 'check', 'review'
 ] as const;
 export type DeckExit = (typeof DECK_EXITS)[number];
 
@@ -23,6 +23,8 @@ export const HUB_ANSWERS = {
 	capture: ['capture', 'stops', 'version-capture', 'version-stops'],
 	workspaceCapture: ['capture', 'stops', 'version-capture', 'version-stops'],
 	thumbnail: ['thumbnail', 'version-thumbnail'], workspaceThumbnail: ['thumbnail', 'version-thumbnail'],
+	// 편집 화면이 쓰지 않는 버전을 골라 청하면 그 버전 하나를 그린다. 고르지 않은 버전은 나가지 않는다
+	picture: ['picture', 'version-picture'], workspacePicture: ['picture', 'version-picture'],
 	embedTestPage: ['embed'],
 	decks: ['list', 'bake-input'], workspaceDecks: ['list'],
 	// 원문이 아닌 답은 실험을 견준 것과 검사한 후보를 찍는 명령(썸네일과 같은 길)이다
@@ -47,6 +49,7 @@ export const DECK_OPENED_AT: Record<string, readonly string[]> = {
 	'src/apps/decks.server.ts': ['readerFor'],
 	'src/apps/open-deck.server.ts': ['openDeck'],
 	'src/apps/deck-version.server.ts': ['openUsedVersion'],
+	'src/apps/look-picture.server.ts': ['openDeckVersion', 'openDeckWithTakes'],
 	// 매체 검사는 쓰지 않는 버전의 매체까지 이름만 모은다
 	'src/apps/library.server.ts': ['listDeckMedia'],
 	'src/apps/cli/check-media.ts': ['listDeckMedia'],
@@ -57,7 +60,7 @@ export const DECK_OPENED_AT: Record<string, readonly string[]> = {
 	'src/apps/cli/print-deck.ts': ['openDeckToCheck', 'openDeckWithMedia'],
 	'src/apps/hub-server/authoring.server.ts': ['openDeckWithMedia'],
 	'src/apps/hub-server/compose.ts': [
-		'deckReviewApi', 'deckSaveApi', 'listDecks', 'openBakeDeck', 'openDeck', 'openDeckText', 'openDeckWithMedia', 'openVersionWithMedia'
+		'deckReviewApi', 'deckSaveApi', 'listDecks', 'openBakeDeck', 'openDeck', 'openDeckText', 'openDeckWithMedia', 'openLook', 'openVersionWithMedia'
 	],
 	'src/apps/hub-server/validate-write.server.ts': ['listDecksToCheck']
 };

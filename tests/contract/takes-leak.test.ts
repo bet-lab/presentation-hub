@@ -7,12 +7,14 @@ import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import * as deckOpeners from '../../src/apps/decks.server.ts';
 import * as versionOpeners from '../../src/apps/deck-version.server.ts';
+import * as lookOpeners from '../../src/apps/look-picture.server.ts';
 import * as mediaOpeners from '../../src/apps/open-deck.server.ts';
 import * as printOpeners from '../../src/apps/cli/print-deck.ts';
 import { bakePorts } from '../../src/apps/cli/bake-ports.ts';
 import { card, present, presenter } from '../../src/apps/hub-server/compose.ts';
 import { compareCommits } from '../../src/slices/content-landing/experiment-compare.server.ts';
-import { deckReviewApi } from '../../src/slices/deck-editing/index.server.ts';
+import { deckReviewApi, type DeckJson } from '../../src/slices/deck-editing/index.server.ts';
+import { lookName, pictureUrl, shownTake } from '../../src/slices/deck-editing/picture-look.client.ts';
 import { openMediaShelf } from '../../src/slices/media/index.server.ts';
 import { previewDeck, scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
 import { buildDeck } from '../../src/slices/stage-build/bake-command.server.ts';
@@ -20,7 +22,7 @@ import {
 	buildGeneration, comparisonResponse, createPresenterCards, embedTestPage, playerDocument, sceneMetasOf, thumbnailSource,
 	type ComparisonPorts, type GenerationsJson
 } from '../../src/slices/stage-build/index.server.ts';
-import { expandDeck } from '../../src/slices/timeline/index.ts';
+import { drawnScene, expandDeck } from '../../src/slices/timeline/index.ts';
 import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
 import { loadRepo } from '../architecture/source-files.ts';
 import { HUB, quietLog, tempDir } from '../helpers/build.ts';
@@ -128,6 +130,32 @@ const text = async (response: Promise<Response>): Promise<string> => {
 	return body;
 };
 
+/** 편집 화면처럼 연 덱에서 첫 구간의 모습 하나를 골라, 허브가 찍을 문서까지 짓는다. take 가 없으면 쓰는 모습이다 */
+async function lookPicture(id: string, take?: string, at?: string): Promise<string> {
+	const scenes = sceneMetasOf(current);
+	const generation = current.generation;
+	if (generation === null) throw new Error('세대가 없다');
+	const text = await content.git('show', `${at ?? 'HEAD'}:decks/${id}/deck.json`);
+	const deck: DeckJson = JSON.parse(text);
+	const [home] = deck.segments;
+	const row = home.takes?.find((row) => row.id === take);
+	const { manifest } = generation;
+	const segment = row ? shownTake(home, row, (look) => drawnScene(look, { scenes: manifest.scenes, failedPins: manifest.failedPins ?? [] })) : home;
+	if (!segment) throw new Error('지금 그릴 수 없는 버전이다');
+	const look = lookName({ deck, generation: manifest }, { segment, index: 0 });
+	const url = pictureUrl({ id }, { segment: home.id, beat: 0, look, ...(take === undefined ? {} : { take }), ...(at === undefined ? {} : { at }) });
+	const shelf = openMediaShelf({ hubRoot: HUB, contentRoot: content.root }, { readCheckout });
+	const found = await lookOpeners.openLook(
+		{ checkout: content.root, contentRoot: content.root, id }, new URL(url ?? '', 'http://hub').searchParams, current, shelf
+	);
+	if ('status' in found) throw new Error(`${found.status} ${found.message}`);
+	const source = await thumbnailSource(current, { deck: id, stop: found.stop }, new URLSearchParams(), true, {
+		open: async () => found, expand: (deck) => expandDeck(deck, scenes), preview: previewDeck, hashes: () => [], hasMedia: async () => true
+	});
+	if ('status' in source) throw new Error(`${source.status} ${source.message}`);
+	return JSON.stringify(source);
+}
+
 /** 출구마다 허브와 명령이 쓰는 배선으로 덱을 열고 나가는 글을 준다 */
 function openExit(id: string): Record<DeckExit, () => Promise<string>> {
 	const roots = { hubRoot: HUB, contentRoot: content.root };
@@ -166,6 +194,8 @@ function openExit(id: string): Record<DeckExit, () => Promise<string>> {
 		'version-capture': () => compared('capture', past),
 		'version-stops': () => compared('stops', past),
 		'version-thumbnail': () => picture(past),
+		picture: () => lookPicture(id),
+		'version-picture': () => lookPicture(id, undefined, commits.before),
 		embed: async () => JSON.stringify(await embedTestPage({ testPages: true }, {
 			current: async () => current, openDeck: (o) => deckOpeners.openDeck({ contentRoot: content.root, ...o }), deck: id, at: null,
 			notFound: () => { throw new Error('시험용 페이지가 닫혀 있다'); }
@@ -222,6 +252,14 @@ describe('쓰지 않는 버전', () => {
 		expect(leaked(answer).filter((name) => exit !== 'review' || !LABELS.has(name))).toEqual([]);
 	});
 
+	it('편집 화면이 고른 버전의 그림에는 그 버전의 모습만 있다', async () => {
+		expect(leaked(await lookPicture(ID, 'steps'))).toEqual(['멈춤점 노트', '매체']);
+		expect(leaked(await lookPicture(ID, 'old'))).toEqual(['옛 장면의 커밋']);
+		expect(leaked(await lookPicture(ID, HIDDEN['쓰는 버전의 id']))).toEqual([]);
+		await expect(lookPicture(ID, HIDDEN.id)).rejects.toThrow('지금 그릴 수 없는 버전이다');
+		await expect(lookPicture(ID, 'pinned')).rejects.toThrow('장면이나 테마를 찾을 수 없습니다.');
+	});
+
 	it('쓰지 않는 버전의 잘못으로 덱을 열지 못한 문서에도 그 내용이 없다', async () => {
 		const exits = openExit('refused');
 		for (const exit of ['present', 'presenter', 'card', 'capture', 'embed', 'list', 'bake-input'] as const) {
@@ -234,7 +272,7 @@ describe('쓰지 않는 버전', () => {
 
 it('덱을 여는 자리는 tests/helpers/deck-exits.ts 의 목록과 같다', () => {
 	// 배선의 모듈에 여는 함수가 늘면 그 이름도 스스로 찾는다
-	const wired = [deckOpeners, versionOpeners, mediaOpeners, printOpeners].flatMap((module) => Object.keys(module)).filter((name) => /^(?:open|list)/.test(name));
+	const wired = [deckOpeners, versionOpeners, mediaOpeners, printOpeners, lookOpeners].flatMap((module) => Object.keys(module)).filter((name) => /^(?:open|list)/.test(name));
 	const openers = [...new Set([...DECK_READERS, ...wired])];
 	const used = new Map<string, string[]>();
 	for (const { path, text } of loadRepo()) {

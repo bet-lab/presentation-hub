@@ -1,0 +1,110 @@
+/**
+ * 작은 그림의 이름을 그 그림을 정하는 것만으로 짓는다. 화면은 이 이름으로 받은 그림을 다시 찾고, 서버는 저장된 덱에서 이름을 다시 지어
+ * 청한 것과 같을 때만 그린다. 그래서 저장 앞뒤나 바깥 변경과 겹쳐도 다른 모습의 그림이 오지 않는다. 화면과 서버가 함께 쓴다.
+ */
+import type { DeckJson, SegmentJson, TakeJson } from './format.wire.ts';
+import { deckUrl, type DeckAddress } from './save-api.wire.ts';
+import { lookOf, withoutTakes, type TakeCode } from './takes.client.ts';
+
+/** 그릴 덱과 세대 */
+type Pictured = { deck: DeckJson; generation: { id: string } };
+/** 덱의 index번째 구간. 버전을 끼웠으면 그 버전의 모습이다 */
+type Placed = { segment: SegmentJson; index: number };
+
+/** 열쇠를 적은 차례는 그림에 나오지 않는다. 손으로 쓴 덱과 다시 쓴 덱이 같은 이름을 갖는다 */
+const sorted = (_: string, value: unknown): unknown => value !== null && typeof value === 'object' && !Array.isArray(value)
+	? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : 1)) : value;
+
+/** 브라우저의 암호 해시는 답을 기다려야 해서 64비트를 바로 센다. 남이 지어낸 값을 가리는 데는 쓰지 않는다 */
+function print(value: unknown): string {
+	const text = JSON.stringify(value, sorted);
+	let a = 0xdeadbeef, b = 0x41c6ce57;
+	for (let at = 0; at < text.length; at++) {
+		const code = text.charCodeAt(at);
+		a = Math.imul(a ^ code, 2654435761);
+		b = Math.imul(b ^ code, 1597334677);
+	}
+	a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+	b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+	return [a, b].map((half) => (half >>> 0).toString(16).padStart(8, '0')).join('');
+}
+
+const drawn = new WeakMap<SegmentJson, string>();
+/** 구간이 정하는 것. 노트와 들어오는 전환은 멈춘 그림에 나오지 않는다. 고치지 않은 구간은 같은 객체라 다시 세지 않는다 */
+function drawnIn(segment: SegmentJson): string {
+	const known = drawn.get(segment);
+	if (known !== undefined) return known;
+	const name = print({ ...lookOf(segment), notes: undefined, enter: undefined, beats: segment.beats.map(({ at, dur }) => [at, dur ?? null]) });
+	drawn.set(segment, name);
+	return name;
+}
+
+/** 쪽 번호를 그리는 구간인지. 번호는 덱의 차례라 자리를 옮기면 그림이 바뀐다 */
+const numbered = ({ pageFrame }: DeckJson, segment: SegmentJson) => pageFrame === true && segment.pageFrame !== false;
+
+/** 이어진 구간은 앞 구간의 이동 시간까지 세어 멈춘 자리의 기준 시각을 정한다 */
+const linkedBefore = ({ segments }: DeckJson, { part }: SegmentJson, index: number) =>
+	part === undefined ? [] : segments.slice(0, index).filter((row) => row.part === part);
+
+/** 구간의 멈춘 그림들의 이름. 같으면 덱을 고쳐 저장했어도 같은 그림이다 */
+export function lookName({ deck, generation }: Pictured, { segment, index }: Placed): string {
+	return print([
+		generation.id, deck.theme, deck.canvas, deck.type ?? null, numbered(deck, segment) ? index : null,
+		linkedBefore(deck, segment, index).map(({ scene, beats }) => [scene, beats.map(({ dur }) => dur ?? null)]), drawnIn(segment)
+	]);
+}
+
+const shown = new WeakMap<TakeJson, SegmentJson>();
+/** 그 버전을 쓰면 보일 구간. 지금 그릴 수 없으면 null이다. 짝은 이 구간의 그림에 나오지 않아 보지 않는다 */
+export function shownTake(segment: SegmentJson, take: TakeJson, sceneOf: TakeCode['sceneOf']): SegmentJson | null {
+	if (take.use) return segment;
+	const scene = sceneOf(take);
+	if (scene === null) return null;
+	const known = shown.get(take);
+	if (known?.scene === scene && known.id === segment.id) return known;
+	const next = { id: segment.id, ...lookOf(take), scene };
+	shown.set(take, next);
+	return next;
+}
+
+/** 청하는 그림 하나. take가 없으면 그 구간이 쓰는 모습이고, at은 이력에 든 지난 판의 커밋이다 */
+export type PictureWant = { segment: string; take?: string; beat: number; look: string; at?: string };
+
+/** 그림의 주소. 덱이나 작업 공간의 이름이 주소에 쓸 수 없는 것이면 null이다 */
+export function pictureUrl(deck: DeckAddress, { segment, take, beat, look, at }: PictureWant): string | null {
+	const api = deckUrl(deck);
+	const query = new URLSearchParams({ segment, beat: String(beat), look, ...(take === undefined ? {} : { take }), ...(at === undefined ? {} : { at }) });
+	return api && api.slice('/api'.length) + '/picture?' + query;
+}
+
+/** pictureUrl이 지은 주소의 물음을 읽는다. 꼴이 다르거나 같은 것을 두 번 적었으면 null이다 */
+export function readPictureWant(query: URLSearchParams): PictureWant | null {
+	const [segment, beat, look, take, at] = ['segment', 'beat', 'look', 'take', 'at'].map((key) => query.getAll(key));
+	if ([segment, beat, look].some(({ length }) => length !== 1) || take.length > 1 || at.length > 1) return null;
+	if (!/^(0|[1-9][0-9]{0,3})$/.test(beat[0]) || !/^[0-9a-f]{16}$/.test(look[0])) return null;
+	return {
+		segment: segment[0], beat: Number(beat[0]), look: look[0],
+		...(take.length ? { take: take[0] } : {}), ...(at.length ? { at: at[0] } : {})
+	};
+}
+
+/**
+ * 그 그림을 그릴 덱과 정지 자리. 보이는 그림을 정하는 구간만 남기므로 다른 슬라이드를 고쳐도 찍어 둔 그림을 다시 쓴다. changed는 저장된
+ * 덱에 청한 모습이 없다는 뜻이고, undrawable은 그 버전의 장면을 지금 그릴 수 없다는 뜻이다.
+ */
+export function pictureDeck(
+	{ deck, generation }: Pictured, want: PictureWant, sceneOf: TakeCode['sceneOf']
+): { deck: DeckJson; stop: number } | 'changed' | 'undrawable' {
+	const index = deck.segments.findIndex(({ id }) => id === want.segment);
+	const home = index < 0 ? undefined : deck.segments[index];
+	const take = want.take === undefined ? undefined : home?.takes?.find(({ id }) => id === want.take);
+	if (!home || (want.take !== undefined && !take)) return 'changed';
+	const segment = take ? shownTake(home, take, sceneOf) : home;
+	if (!segment) return 'undrawable';
+	if (lookName({ deck, generation }, { segment, index }) !== want.look || want.beat > segment.beats.length) return 'changed';
+	const before = numbered(deck, segment) ? deck.segments.slice(0, index) : linkedBefore(deck, segment, index);
+	return {
+		deck: withoutTakes({ ...deck, segments: [...before, segment] }),
+		stop: before.reduce((sum, { beats }) => sum + 1 + beats.length, want.beat)
+	};
+}
