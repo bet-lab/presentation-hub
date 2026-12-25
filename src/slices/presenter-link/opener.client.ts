@@ -2,8 +2,8 @@
 // 창 열기, 주소 해시 쓰기, 키 판정이 여기 있고, 도메인 클래스는 이 파일 안에서만 만들고 푼다.
 import { decide } from './gate.decide.ts';
 import { Accepted, Gate } from './gate.model.ts';
-import { Command, GoTo, Next, Prev, ResetClock } from './command.model.ts';
-import { parseHash, presenterHash, stageHash } from './link.wire.ts';
+import { Command, CoverBlack, CoverWhite, GoTo, Next, Prev, ResetClock } from './command.model.ts';
+import { coverJson, parseHash, presenterHash, readCover, stageHash } from './link.wire.ts';
 import { CommandMessage, PresenterRole, PresenterState, StageGone, StageRole, StateMessage } from './message.model.ts';
 import { acceptBroadcast, connectBroadcast, type Channel } from './broadcast-transport.client.ts';
 import { sessionClock, type ClockStorage } from './clock.client.ts';
@@ -38,9 +38,16 @@ export type LinkWindow = TransportWindow & {
 	removeEventListener(type: 'hashchange' | 'pagehide', listener: () => void): void;
 };
 
-export type Action = 'next' | 'prev' | 'goto' | 'resetClock';
+export type Action = 'next' | 'prev' | 'goto' | 'resetClock' | 'coverBlack' | 'coverWhite';
 export type StageOrder = { action: Action; at?: number };
-export type StageSnapshot = { at: number; total: number; time: number; elapsedMs: number };
+export type StageSnapshot = {
+	at: number;
+	total: number;
+	time: number;
+	elapsedMs: number;
+	// 화면을 가렸으면 그 색
+	cover?: 'black' | 'white';
+};
 export type PresenterSnapshot = StageSnapshot & { connected: boolean; input?: string };
 
 export type StageSource = {
@@ -79,6 +86,8 @@ const orderOf = (action: Command['action']): StageOrder => {
 	if (action instanceof Prev) return { action: 'prev' };
 	if (action instanceof GoTo) return { action: 'goto', at: action.at.value };
 	if (action instanceof ResetClock) return { action: 'resetClock' };
+	if (action instanceof CoverBlack) return { action: 'coverBlack' };
+	if (action instanceof CoverWhite) return { action: 'coverWhite' };
 	const unreachable: never = action;
 	return unreachable;
 };
@@ -135,7 +144,7 @@ export function startStageLink(win: LinkWindow, o: StageSource, presenter: strin
 		const revision = Revision.parse(rev);
 		if (at instanceof InvalidNumber || total instanceof InvalidNumber || revision instanceof InvalidNumber) return null;
 		if (time instanceof InvalidNumber || elapsed instanceof InvalidNumber) return null;
-		return new StateMessage(new PresenterState(restart, revision, at, total, time, elapsed, opened));
+		return new StateMessage(new PresenterState(restart, revision, at, total, time, elapsed, opened, readCover(s.cover)));
 	};
 
 	// 새로고침해도 같은 세션과 자리를 잇도록 해시에 토큰과 지금 자리를 적는다. 보내기와 따로 둔다: 다시 불러온 문서가
@@ -270,6 +279,7 @@ export function startPresenterLink(win: LinkWindow, o: { onState(s: PresenterSna
 			time: last.time.value,
 			elapsedMs: last.elapsed.value,
 			...(last.input === null ? {} : { input: last.input.value }),
+			...coverJson(last.cover),
 			connected
 		});
 	};
@@ -330,6 +340,10 @@ const actionOf = (action: Action, at: number | undefined): Command['action'] | n
 			return new Prev();
 		case 'resetClock':
 			return new ResetClock();
+		case 'coverBlack':
+			return new CoverBlack();
+		case 'coverWhite':
+			return new CoverWhite();
 		case 'goto': {
 			const index = at === undefined ? new InvalidNumber() : StopIndex.parse(at);
 			return index instanceof InvalidNumber ? null : new GoTo(index);

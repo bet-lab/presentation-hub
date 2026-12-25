@@ -1,7 +1,17 @@
 import type { Command } from './command.model.ts';
 import type { DeckInput, Elapsed, RestartId, Revision, SceneTime, SessionToken, StopIndex, WindowId } from './session.values.ts';
 
-/** 발표 화면이 정본으로 가진 상태. 발표자 보기는 받은 값을 그대로 그린다. */
+/** 발표 화면을 검게 가려 두었다 */
+export class CoveredBlack {
+	declare private readonly nominal: void;
+}
+
+/** 발표 화면을 희게 가려 두었다 */
+export class CoveredWhite {
+	declare private readonly nominal: void;
+}
+
+/** 발표 화면이 정본으로 가진 상태. 발표자 보기는 받은 값을 그대로 그린다. cover 는 화면을 가렸을 때만 있다 */
 export class PresenterState {
 	declare private readonly nominal: void;
 	constructor(
@@ -11,7 +21,8 @@ export class PresenterState {
 		readonly total: StopIndex,
 		readonly time: SceneTime,
 		readonly elapsed: Elapsed,
-		readonly input: DeckInput | null = null
+		readonly input: DeckInput | null = null,
+		readonly cover: CoveredBlack | CoveredWhite | null = null
 	) {}
 }
 

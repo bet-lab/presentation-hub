@@ -1,11 +1,13 @@
 // 두 창 사이의 경계. 원시 JSON 과 주소 해시를 도메인 클래스로 바꾸고 되돌린다.
 // 메시지 형식은 종류 문자열을 가진 JSON 이다(Handbook 「발표 화면과 발표자 보기 통신 프로토콜」).
 import * as v from 'valibot';
-import { Command, GoTo, Next, Prev, ResetClock } from './command.model.ts';
+import { Command, CoverBlack, CoverWhite, GoTo, Next, Prev, ResetClock } from './command.model.ts';
 import {
 	Ack,
 	Bye,
 	CommandMessage,
+	CoveredBlack,
+	CoveredWhite,
 	Hello,
 	InvalidMessage,
 	NoRole,
@@ -40,7 +42,8 @@ const StateShape = v.object({
 	total: v.number(),
 	time: v.number(),
 	elapsedMs: v.number(),
-	input: v.optional(v.string())
+	input: v.optional(v.string()),
+	cover: v.optional(v.picklist(['black', 'white']))
 });
 
 const sender = { win: v.string(), seq: v.number(), restart: v.string() };
@@ -49,7 +52,9 @@ const CommandShape = v.variant('kind', [
 	v.object({ ...sender, kind: v.literal('next') }),
 	v.object({ ...sender, kind: v.literal('prev') }),
 	v.object({ ...sender, kind: v.literal('goto'), at: v.number() }),
-	v.object({ ...sender, kind: v.literal('resetClock') })
+	v.object({ ...sender, kind: v.literal('resetClock') }),
+	v.object({ ...sender, kind: v.literal('coverBlack') }),
+	v.object({ ...sender, kind: v.literal('coverWhite') })
 ]);
 
 const MessageShape = v.variant('t', [
@@ -66,6 +71,16 @@ const OfferShape = v.object({ ph: v.literal('presenter-link'), v: v.literal(1), 
 type StateWire = v.InferOutput<typeof StateShape>;
 type CommandWire = v.InferOutput<typeof CommandShape>;
 
+/** 화면을 가린 색을 읽는다. 없으면 가리지 않았다 */
+export const readCover = (raw: StateWire['cover']): CoveredBlack | CoveredWhite | null => {
+	if (raw === undefined) return null;
+	return raw === 'black' ? new CoveredBlack() : new CoveredWhite();
+};
+
+/** 화면을 가린 색을 JSON 의 칸으로. 가리지 않았으면 칸이 없다 */
+export const coverJson = (cover: CoveredBlack | CoveredWhite | null): { cover?: 'black' | 'white' } =>
+	cover === null ? {} : { cover: cover instanceof CoveredBlack ? 'black' : 'white' };
+
 /** 입력 판이 없는 상태도 기존 운반에서 받는다. 명시한 값이 잘못되면 상태 전체를 버린다. */
 const readState = (raw: StateWire): PresenterState | InvalidMessage => {
 	const restart = RestartId.parse(raw.restart);
@@ -80,7 +95,7 @@ const readState = (raw: StateWire): PresenterState | InvalidMessage => {
 		return new InvalidMessage();
 	}
 	if (time instanceof InvalidNumber || elapsed instanceof InvalidNumber) return new InvalidMessage();
-	return new PresenterState(restart, rev, at, total, time, elapsed, input);
+	return new PresenterState(restart, rev, at, total, time, elapsed, input, readCover(raw.cover));
 };
 
 const readCommand = (raw: CommandWire): Command | InvalidMessage => {
@@ -97,6 +112,10 @@ const readCommand = (raw: CommandWire): Command | InvalidMessage => {
 			return new Command(win, seq, restart, new Prev());
 		case 'resetClock':
 			return new Command(win, seq, restart, new ResetClock());
+		case 'coverBlack':
+			return new Command(win, seq, restart, new CoverBlack());
+		case 'coverWhite':
+			return new Command(win, seq, restart, new CoverWhite());
 		case 'goto': {
 			const at = StopIndex.parse(raw.at);
 			return at instanceof InvalidNumber ? new InvalidMessage() : new Command(win, seq, restart, new GoTo(at));
@@ -141,6 +160,8 @@ const commandWire = (c: Command): CommandWire => {
 	if (action instanceof Prev) return { ...base, kind: 'prev' };
 	if (action instanceof GoTo) return { ...base, kind: 'goto', at: action.at.value };
 	if (action instanceof ResetClock) return { ...base, kind: 'resetClock' };
+	if (action instanceof CoverBlack) return { ...base, kind: 'coverBlack' };
+	if (action instanceof CoverWhite) return { ...base, kind: 'coverWhite' };
 	const unreachable: never = action;
 	return unreachable;
 };
@@ -162,7 +183,8 @@ export function serializeMessage(m: LinkMessage): unknown {
 				total: s.total.value,
 				time: s.time.value,
 				elapsedMs: s.elapsed.value,
-				...(s.input === null ? {} : { input: s.input.value })
+				...(s.input === null ? {} : { input: s.input.value }),
+				...coverJson(s.cover)
 			}
 		};
 	}

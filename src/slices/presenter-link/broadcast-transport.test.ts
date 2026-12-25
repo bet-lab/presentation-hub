@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { LINK_TIMING, startPresenterLink, startStageLink } from './index.ts';
+import { LINK_TIMING, startPresenterLink, startStageLink, type StageOrder } from './index.ts';
 import type { Channel, ChannelEvent } from './broadcast-transport.client.ts';
 import { channelName, parseMessage, serializeMessage } from './link.wire.ts';
 import { Bye, CommandMessage, Hello, StageGone, StateMessage } from './message.model.ts';
@@ -115,7 +115,7 @@ afterEach(() => {
 });
 
 type Shown = { at: number; total: number; time: number; elapsedMs: number; connected: boolean };
-type Order = { action: 'next' | 'prev' | 'goto' | 'resetClock'; at?: number };
+type Order = StageOrder;
 
 // 발표 화면 하나. 받은 명령대로 자리를 옮긴다
 function stage(bus: Bus, token = TOKEN) {

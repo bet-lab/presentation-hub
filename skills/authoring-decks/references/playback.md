@@ -13,11 +13,14 @@ The workspace uses its own deck, scenes and themes. A limited number of workspac
 | Advance | Tap the right half or swipe left | Right, Down, Space, PageDown |
 | Return to the previous reference frame | Tap the left half or swipe right | Left, Up, PageUp |
 | First or last reference frame | | Home or End |
+| Cover the audience screen in black or white, or uncover it | | B or `.` for black, W for white, in either window |
 | Toggle fullscreen | Use the lower-right control when available | F, or Esc to exit |
 | Open presenter view | | P |
 | Show or hide all stops in presenter view | | O |
 
 Advancing during travel completes the current move and starts the next. Use one finger on the stage away from interactive controls. Pinch zoom, vertical gestures and touches while zoomed in stay with the browser. Physical keys work across input languages. Held keys fire once. Ctrl, Cmd, Alt and focused controls retain their browser behavior. Move the pointer to reveal fullscreen controls. Browsers without fullscreen support, including iPhone Safari, omit the control.
+
+While the audience screen is covered, the same key, Advance or Return only uncovers it and the deck stays on the same stop. Home, End and a jump uncover it and go there. Playback and automatic advance pause under the cover. The presenter view says that the screen is covered and has a button for it (`화면 가리기`).
 
 While the audience view is visible, it asks the browser to keep the display on, in the hub and in baked files alike, so the projector does not go dark while the speaker stays on one frame. The request ends an hour after the window was last used (a move, any key or mouse press in it, a clock reset from the presenter view, or coming back to it from another window) and starts again with the next use. Safari grants it only after the first key or mouse press in that window.
 

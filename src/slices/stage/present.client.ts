@@ -14,6 +14,7 @@ import { showPresenterButton, type PresenterButton } from './presenter-button.cl
 import { listenPresentKeys } from './present-keys.client.ts';
 import { listenPresentTouch } from './present-touch.client.ts';
 import { InvalidValue, LoadSeq, Mode } from './scene-input.values.ts';
+import { createScreenCover, type ScreenCover } from './screen-cover.client.ts';
 import { createWarmUp, deckFileJobs, type DeckFiles, type WarmUp } from './warm-up.client.ts';
 
 // 문서의 모드마다 다른 행동. 플레이어(player.client.ts)가 부트 값의 모드로 하나를 만들어 덱 길과 잇는다.
@@ -25,6 +26,7 @@ import { createWarmUp, deckFileJobs, type DeckFiles, type WarmUp } from './warm-
 //   「발표자 보기 열기」 단추를 보이고, 그 단추를 누르면 다시 연다. 발표하는 동안 기기의 화면이 꺼지지 않게 한다. 정지 자리에 서
 //   있는 동안 아직 보이지 않은 구간의 파일을 미리 받는다(warm-up.client.ts).
 //   마우스가 멈춰 있으면 커서를 감춘다(idle-cursor.client.ts).
+//   B·. 과 W 키, 발표자 보기의 명령으로 화면을 가린다(screen-cover.client.ts).
 // - capture(화면을 찍는 문서): 부트 값의 덱을 첫 자리에서 연다. 해시를 읽지도 적지도 않고 키도 듣지 않는다. 캡처 창구
 //   (window.__deck)로만 움직인다. 자동 진행 대기가 있는 자리에 서도 스스로 넘어가지 않아, 찍는 화면이 늘 청한 자리다.
 // - presenter(발표자 보기 문서): 무대는 아무것도 하지 않는다. 그 문서는 presenter-view 가 그린다.
@@ -40,7 +42,7 @@ export type DeckDocumentOptions = {
 	/** 기기의 화면을 켜 두는 길 */
 	wake: ScreenWake;
 	/** 덱 길. 이 문서가 덱을 열고 키와 명령을 넣는다 */
-	decks: Pick<DeckPlayer, 'open' | 'key' | 'next' | 'prev' | 'seek' | 'position'>;
+	decks: Pick<DeckPlayer, 'open' | 'key' | 'next' | 'prev' | 'seek' | 'position' | 'cover'>;
 	/** 덱의 파일을 받는 길. 발표 문서가 아직 보이지 않은 구간의 파일을 미리 받는다 */
 	files: DeckFiles;
 	/** 캡처 창구가 듣는 곳. 이 문서가 받은 알림을 그대로 넘긴다 */
@@ -68,6 +70,12 @@ export type DeckDocument = {
 const FULLSCREEN_KEY = 'KeyF';
 /** 발표자 보기를 여는 물리 키(P). 한글 자판에서도 KeyP 다 */
 const PRESENTER_KEY = 'KeyP';
+/** 화면을 검게 가리는 물리 키(B 와 마침표). 발표용 리모컨의 화면 끄기 단추는 이 둘 가운데 하나를 보낸다 */
+const BLACK_KEYS = ['KeyB', 'Period'];
+/** 화면을 희게 가리는 물리 키(W) */
+const WHITE_KEY = 'KeyW';
+/** 처음과 끝으로 가는 키. 화면을 가렸을 때 다음·이전과 달리 걷고 그 자리로 간다 */
+const EDGE_KEYS = ['Home', 'End'];
 
 /** 연 덱이 없을 때의 자리. 정지 자리가 0 개라 어느 자리도 덱 안이 아니다 */
 const NOWHERE: LinkSnapshotJson = { at: 0, total: 0, time: 0, elapsedMs: 0 };
@@ -104,7 +112,14 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 	const state: LinkSource['state'] = () => {
 		const position = o.decks.position();
 		if (clockFrom === null || position === null) return NOWHERE;
-		return { at: position.at, total: position.total, time: position.time, elapsedMs: Math.max(0, Math.round(o.effects.now() - clockFrom)) };
+		const color = cover?.color() ?? null;
+		return {
+			at: position.at,
+			total: position.total,
+			time: position.time,
+			elapsedMs: Math.max(0, Math.round(o.effects.now() - clockFrom)),
+			...(color === null ? {} : { cover: color })
+		};
 	};
 	/** 해시에 자리를 적는 함수. 발표 문서가 시작한 뒤에만 있다 */
 	let remember: RememberPlace | null = null;
@@ -119,6 +134,17 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 	let presenterButton: PresenterButton | null = null;
 	/** 남은 구간의 파일을 미리 받는 일. 발표 문서가 덱을 연 동안만 있다 */
 	let warmUp: WarmUp | null = null;
+	/** 화면 가리기. 발표 문서가 덱을 연 동안만 있다 */
+	let cover: ScreenCover | null = null;
+	/** 다음과 이전. 화면을 가렸으면 걷기만 하고 넘기지 않는다 */
+	const turn = (go: () => void): void => {
+		if (cover?.lift() !== true) go();
+	};
+	/** 자리를 정해 가는 것. 화면을 가렸으면 걷고 간다 */
+	const jump = (at: number): void => {
+		cover?.lift();
+		o.decks.seek(at);
+	};
 	// 오류 화면에는 넘길 덱이 없다. 전체화면 단추를 거두고 문서의 키와 터치도 그만 듣는다(방향키와 스페이스가 문제의 목록을 굴린다).
 	// 캡처 창구에는 그 까닭을 그대로 넘긴다
 	const rejected = (cause: DeckFileProblem | PlayerFault): void => {
@@ -157,11 +183,13 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 			onCommand: (order) => {
 				if (!presenting || !started) return;
 				awake?.renew();
-				if (order.action === 'next') o.decks.next();
-				else if (order.action === 'prev') o.decks.prev();
+				if (order.action === 'next') turn(o.decks.next);
+				else if (order.action === 'prev') turn(o.decks.prev);
 				else if (order.action === 'resetClock') clockFrom = o.effects.now();
+				else if (order.action === 'coverBlack') cover?.toggle('black');
+				else if (order.action === 'coverWhite') cover?.toggle('white');
 				// 자리가 없는 「자리로」 명령은 버린다
-				else if (order.at !== undefined) o.decks.seek(order.at);
+				else if (order.at !== undefined) jump(order.at);
 			}
 		},
 		start: (initialAt, rememberPlace, open, elapsedMs = 0) => {
@@ -192,6 +220,14 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 					wake.close();
 					awake = null;
 				});
+				const sheet = createScreenCover(o.root, { hold: o.decks.cover, changed: () => remember?.() });
+				cover = sheet;
+				for (const code of BLACK_KEYS) ownKeys.set(code, () => sheet.toggle('black'));
+				ownKeys.set(WHITE_KEY, () => sheet.toggle('white'));
+				held.push(() => {
+					sheet.close();
+					cover = null;
+				});
 				held.push(hideIdleCursor(doc, o.effects));
 				if (o.fullscreen.supported()) {
 					const screen = createFullscreenControl({ root: o.root, effects: o.effects, fullscreen: o.fullscreen });
@@ -217,12 +253,19 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 						handles: (code) => PLAYER_KEYS.includes(code) || ownKeys.has(code),
 						press: (code) => {
 							const own = ownKeys.get(code);
-							if (own === undefined) o.decks.key(new KeyPress(KeyCode.of(code)));
-							else own();
+							const play = (): void => o.decks.key(new KeyPress(KeyCode.of(code)));
+							if (own !== undefined) {
+								own();
+							} else if (EDGE_KEYS.includes(code)) {
+								cover?.lift();
+								play();
+							} else {
+								turn(play);
+							}
 						}
 					})
 				);
-				held.push(listenPresentTouch(doc, o.decks));
+				held.push(listenPresentTouch(doc, { next: () => turn(o.decks.next), prev: () => turn(o.decks.prev) }));
 			}
 			o.decks.open(new DeckMessage(LoadSeq.boot(), deck.source, deck.scenes, deck.themes, at), 'first');
 			// 해시가 없던 주소에 토큰과 첫 자리를 단다. 연 덱이 없으면(펴지 못했다) 적을 자리가 없어 그대로다

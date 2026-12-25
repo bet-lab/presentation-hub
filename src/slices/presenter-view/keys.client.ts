@@ -6,11 +6,21 @@
 // 방향키는 단추에 초점이 있어도 덱을 넘긴다(자리 띠의 단추를 누른 뒤에도 방향키로 이어 넘긴다).
 // O 는 전체 보기를 열고 닫는다. 열려 있는 동안 방향키와 Home·End 는 칸의 초점만 옮기고 덱은 넘기지 않으며, Escape 는 닫는다. PageDown 과
 // PageUp 은 그때도 덱을 넘긴다(발표용 리모컨이 이 키를 쓴다). 방향키를 누르고 있으면 칸을 이어서 지난다.
+// B 와 . 은 청중 화면을 검게, W 는 희게 가린다. 발표 화면과 같은 키다.
 
 /** 전체 보기에서 초점을 옮길 곳. here 는 옮기지 않고 초점을 칸으로 되돌린다 */
 export type TileStep = 'left' | 'right' | 'up' | 'down' | 'first' | 'last' | 'here';
 export type OverviewKeys = { isOpen(): boolean; toggle(): void; close(): void; move(step: TileStep): void };
-export type ViewKeys = { next(): void; prev(): void; first(): void; last(): void; overview: OverviewKeys };
+export type ViewKeys = {
+	next(): void;
+	prev(): void;
+	first(): void;
+	last(): void;
+	/** 청중 화면을 검게, 희게 가린다 */
+	black(): void;
+	white(): void;
+	overview: OverviewKeys;
+};
 
 const NEXT = new Set(['ArrowRight', 'ArrowDown', 'PageDown', 'Space']);
 const PREV = new Set(['ArrowLeft', 'ArrowUp', 'PageUp']);
@@ -25,6 +35,8 @@ const fromControl = (target: EventTarget | null): boolean => target instanceof E
 
 const actionOf = (code: string, o: ViewKeys): (() => void) | null => {
 	if (code === 'KeyO') return o.overview.toggle;
+	if (code === 'KeyB' || code === 'Period') return o.black;
+	if (code === 'KeyW') return o.white;
 	if (o.overview.isOpen()) {
 		if (code === 'Escape') return o.overview.close;
 		const step = TILE_STEPS.get(code);

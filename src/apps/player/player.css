@@ -26,6 +26,16 @@ html[data-cursor-hidden],
 html[data-cursor-hidden] * {
 	cursor: none !important;
 }
+/* 발표 화면 가리기. 무대와 그 바깥까지 다 덮는다. 화면의 단추보다는 아래다 */
+.ph-cover {
+	position: fixed;
+	inset: 0;
+	z-index: 4;
+	background: #000;
+}
+.ph-cover[data-color='white'] {
+	background: #fff;
+}
 /* 발표 화면의 전체화면 단추. 무대 밖 오른쪽 아래에 있고, 포인터가 움직인 뒤 잠깐과 키보드 초점이 있을 때만 보인다 */
 .ph-fullscreen {
 	position: fixed;

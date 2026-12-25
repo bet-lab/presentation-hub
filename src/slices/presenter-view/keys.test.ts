@@ -20,6 +20,8 @@ function listen(open = false): string[] {
 		prev: () => calls.push('prev'),
 		first: () => calls.push('first'),
 		last: () => calls.push('last'),
+		black: () => calls.push('black'),
+		white: () => calls.push('white'),
 		overview: { isOpen: () => open, toggle: flip('toggle'), close: flip('close'), move: (step) => calls.push(`칸 ${step}`) }
 	});
 	return calls;

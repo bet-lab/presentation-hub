@@ -12,8 +12,17 @@ import type { LoadPicture } from './pictures.client.ts';
 // 경과 시간은 받은 값에 받은 뒤 지난 시간을 더해 그린다. 끊기면 마지막 값에서 멈춘다.
 
 /** 발표 화면이 보낸 상태(presenter-link 의 PresenterSnapshot 과 같은 꼴) */
-export type LinkState = { at: number; total: number; time: number; elapsedMs: number; connected: boolean; input?: string };
-export type LinkAction = 'next' | 'prev' | 'goto' | 'resetClock';
+export type LinkState = {
+	at: number;
+	total: number;
+	time: number;
+	elapsedMs: number;
+	connected: boolean;
+	input?: string;
+	/** 청중 화면을 가렸으면 그 색 */
+	cover?: 'black' | 'white';
+};
+export type LinkAction = 'next' | 'prev' | 'goto' | 'resetClock' | 'coverBlack' | 'coverWhite';
 /** 발표 화면과 잇는 쪽(presenter-link 의 PresenterHandle 과 같은 꼴) */
 export type LinkPort = { send(action: LinkAction, at?: number): void; close(): void };
 
@@ -65,6 +74,8 @@ type Parts = {
 	readonly prev: HTMLButtonElement;
 	readonly next: HTMLButtonElement;
 	readonly all: HTMLButtonElement;
+	readonly cover: HTMLButtonElement;
+	readonly coveredNotice: HTMLElement;
 	/** 전체 보기가 덮는 것. 상태 글은 덮인 동안에도 읽히게 뺀다 */
 	readonly covered: readonly HTMLElement[];
 	readonly notesBox: HTMLElement;
@@ -72,6 +83,10 @@ type Parts = {
 	readonly nowFrame: HTMLElement;
 	readonly nextFrame: HTMLElement;
 };
+
+/** 화면 가리기 단추의 글. 가렸으면 걷는 단추가 된다 */
+const COVER_LABEL = { open: '화면 가리기', covered: '화면 보이기' };
+const COVERED = { black: '청중 화면을 검게 가렸습니다', white: '청중 화면을 희게 가렸습니다' };
 
 /** 화면의 뼈대를 만든다. 값은 render 가 채운다 */
 function build(root: HTMLElement, deck: PresenterDeck): Parts {
@@ -105,6 +120,9 @@ function build(root: HTMLElement, deck: PresenterDeck): Parts {
 	nowHead.append(nowLabel, status, where);
 	const nowFrame = element(doc, 'div', 'ph-presenter-frame');
 	const nowFit = element(doc, 'div', 'ph-presenter-fit');
+	const coveredNotice = element(doc, 'p', 'ph-presenter-covered');
+	coveredNotice.setAttribute('aria-live', 'polite');
+	nowFrame.append(coveredNotice);
 	nowFit.append(nowFrame);
 	nowBox.append(nowHead, nowFit);
 
@@ -134,7 +152,9 @@ function build(root: HTMLElement, deck: PresenterDeck): Parts {
 	const prev = button(doc, 'ph-presenter-step', '이전');
 	const next = button(doc, 'ph-presenter-step', '다음');
 	const all = button(doc, 'ph-presenter-step', '전체 보기');
-	steps.append(prev, next, all);
+	const cover = button(doc, 'ph-presenter-step ph-presenter-cover', COVER_LABEL.open);
+	cover.setAttribute('aria-keyshortcuts', 'B');
+	steps.append(prev, next, all, cover);
 	const strip = element(doc, 'ol', 'ph-presenter-strip');
 	const beats = beatsBySegment(deck);
 	const stops: HTMLButtonElement[] = [];
@@ -161,7 +181,8 @@ function build(root: HTMLElement, deck: PresenterDeck): Parts {
 	root.append(main);
 	const covered = [nowLabel, where, nowFit, nextBox, notesBox];
 	return {
-		main, place, placeNow, clock, reset, where, nextWhere, notes, status, prev, next, all, covered, notesBox, stops, nowFrame, nextFrame
+		main, place, placeNow, clock, reset, where, nextWhere, notes, status, prev, next, all, covered, notesBox, stops, nowFrame, nextFrame,
+		cover, coveredNotice
 	};
 }
 
@@ -294,14 +315,27 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		if (parts.status.textContent !== text) parts.status.textContent = text;
 	};
 
+	/** 청중 화면을 가렸는지 알린다. 끊긴 동안에는 청중이 무엇을 보는지 모르므로 알리지 않는다 */
+	const drawCover = (color: LinkState['cover'] | null): void => {
+		const text = color === undefined || color === null ? '' : COVERED[color];
+		if (text === '') delete parts.main.dataset.cover;
+		else parts.main.dataset.cover = color ?? '';
+		if (parts.coveredNotice.textContent !== text) parts.coveredNotice.textContent = text;
+		parts.cover.textContent = text === '' ? COVER_LABEL.open : COVER_LABEL.covered;
+	};
+
 	const draw = (): void => {
 		const state = last;
 		const link = linkOf(state);
 		parts.main.dataset.link = link;
 		drawStatus(link);
 		const usable = link === 'linked';
-		parts.prev.disabled = !usable || state === null || state.at <= 0;
-		parts.next.disabled = !usable || state === null || state.at >= state.total - 1;
+		// 가린 동안에는 이전과 다음이 걷기만 하므로 처음과 마지막 자리에서도 쓸 수 있다
+		const covered = state?.cover !== undefined;
+		parts.prev.disabled = !usable || state === null || (state.at <= 0 && !covered);
+		parts.next.disabled = !usable || state === null || (state.at >= state.total - 1 && !covered);
+		parts.cover.disabled = !usable;
+		drawCover(usable ? state?.cover : null);
 		parts.reset.disabled = !usable;
 		for (const go of parts.stops) go.disabled = !usable;
 		overview.draw(state?.at ?? null, usable);
@@ -340,6 +374,9 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 	const onPrev = press('prev');
 	const onNext = press('next');
 	const onReset = press('resetClock');
+	// 가린 색을 다시 청하면 걷힌다
+	const onCover = (event: MouseEvent): void => press(last?.cover === 'white' ? 'coverWhite' : 'coverBlack')(event);
+	parts.cover.addEventListener('click', onCover);
 	parts.prev.addEventListener('click', onPrev);
 	parts.next.addEventListener('click', onNext);
 	parts.reset.addEventListener('click', onReset);
@@ -353,6 +390,8 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		prev: () => send('prev'),
 		first: () => send('goto', 0),
 		last: () => send('goto', deck.stops.length - 1),
+		black: () => send('coverBlack'),
+		white: () => send('coverWhite'),
 		overview
 	});
 	const stopTicking = o.every(250, drawClock);
@@ -373,6 +412,7 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		parts.prev.removeEventListener('click', onPrev);
 		parts.next.removeEventListener('click', onNext);
 		parts.reset.removeEventListener('click', onReset);
+		parts.cover.removeEventListener('click', onCover);
 		parts.stops.forEach((go, at) => {
 			const listener = onStops[at];
 			if (listener !== undefined) go.removeEventListener('click', listener);

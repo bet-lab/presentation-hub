@@ -173,6 +173,33 @@ html[data-presenter] body {
 	opacity: 0.4;
 }
 
+/* 청중 화면을 가린 동안. 지금 화면을 어둡게 덮고 그 위에 적는다. 발표자 보기는 어두워야 하므로 희게 가렸을 때도 어둡게 덮는다 */
+.ph-presenter-covered {
+	position: absolute;
+	inset: 0;
+	z-index: 1;
+	width: max-content;
+	max-width: calc(100% - 1rem);
+	height: max-content;
+	margin: auto;
+	text-align: center;
+	pointer-events: none;
+}
+/* 글은 그림의 글과 겹쳐도 읽히게 제 바탕에 적고, 나머지 그림은 퍼진 그림자로 어둡게 덮는다(액자가 넘친 것을 자른다) */
+.ph-presenter-covered:not(:empty) {
+	padding: 0.625rem 1rem;
+	border: 1px solid var(--warning);
+	border-radius: var(--radius);
+	background: var(--popover);
+	box-shadow: 0 0 0 200vmax rgb(0 0 0 / 0.72);
+	color: var(--warning);
+	font-weight: 600;
+}
+.ph-presenter[data-cover] .ph-presenter-cover {
+	border-color: var(--warning);
+	color: var(--warning);
+}
+
 /* 노트 */
 .ph-presenter-notes {
 	grid-area: notes;
@@ -250,6 +277,25 @@ html[data-presenter] body {
 	background: var(--selected);
 	color: var(--selected-foreground);
 	opacity: 1;
+}
+
+/* 좁고 긴 창에서는 단추 넷이 한 줄을 채우고 자리 띠가 그 아래로 내려간다. 낮은 창에서는 지금 화면의 높이가 아까워 한 줄로 둔다 */
+@media (max-width: 40rem) and (min-height: 35rem) {
+	.ph-presenter-nav {
+		flex-wrap: wrap;
+		gap: 0.75rem;
+	}
+	.ph-presenter-steps {
+		flex: 1 1 100%;
+	}
+	.ph-presenter-step {
+		flex: 1 1 auto;
+		min-width: 0;
+		padding-inline: 0.5rem;
+	}
+	.ph-presenter-strip {
+		flex: 1 1 100%;
+	}
 }
 
 /* 이음 상태. 연결을 기다리거나 다시 열어야 할 때 상단에 띄운다. */

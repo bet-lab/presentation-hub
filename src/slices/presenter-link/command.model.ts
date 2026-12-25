@@ -18,6 +18,16 @@ export class ResetClock {
 	declare private readonly nominal: void;
 }
 
+/** 발표 화면을 검게 가린다. 이미 검게 가렸으면 푼다 */
+export class CoverBlack {
+	declare private readonly nominal: void;
+}
+
+/** 발표 화면을 희게 가린다. 이미 희게 가렸으면 푼다 */
+export class CoverWhite {
+	declare private readonly nominal: void;
+}
+
 /** 어느 창의 몇 번째 조작인지, 어느 재시작 번호를 보고 보냈는지를 붙인 명령 */
 export class Command {
 	declare private readonly nominal: void;
@@ -25,6 +35,6 @@ export class Command {
 		readonly win: WindowId,
 		readonly seq: CommandSeq,
 		readonly restart: RestartId,
-		readonly action: Next | Prev | GoTo | ResetClock
+		readonly action: Next | Prev | GoTo | ResetClock | CoverBlack | CoverWhite
 	) {}
 }

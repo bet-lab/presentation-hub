@@ -152,10 +152,17 @@ export type KeyCommand = (key: { code: string; repeat: boolean }) => PlaybackEve
 // (tests/contract/stage-link.test.ts)이 본다.
 
 /** 무대의 지금 자리. at 은 정지 자리 번호(0부터), total 은 정지 자리 수, time 은 장면 시각(초), elapsedMs 는 발표 시계(ms)다 */
-export type LinkSnapshotJson = { at: number; total: number; time: number; elapsedMs: number };
+export type LinkSnapshotJson = {
+	at: number;
+	total: number;
+	time: number;
+	elapsedMs: number;
+	/** 화면을 가렸으면 그 색 */
+	cover?: 'black' | 'white';
+};
 
-/** 발표자 보기가 보낸 명령. goto 는 at 을 싣는다 */
-export type LinkOrderJson = { action: 'next' | 'prev' | 'goto' | 'resetClock'; at?: number };
+/** 발표자 보기가 보낸 명령. goto 는 at 을 싣는다. cover 로 시작하는 둘은 그 색으로 가리고, 이미 그 색이면 푼다 */
+export type LinkOrderJson = { action: 'next' | 'prev' | 'goto' | 'resetClock' | 'coverBlack' | 'coverWhite'; at?: number };
 
 /** 무대가 내는 면: 지금 자리를 읽게 하고 명령을 받는다 */
 export type LinkSource = { state(): LinkSnapshotJson; onCommand(order: LinkOrderJson): void };
