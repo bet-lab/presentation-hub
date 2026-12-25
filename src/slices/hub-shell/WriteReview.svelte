@@ -27,6 +27,8 @@
 	let recheck = $state(false);
 	let notice = $state('');
 	let unavailable = false;
+	// 변경을 처리한 뒤 상태를 확인하지 못했다. 이때만 사람이 다시 확인할 때까지 자동 조회를 멈춘다.
+	let unresolved = false;
 	let mounted = false;
 	let request: AbortController | null = null;
 	let lastRead = -Infinity;
@@ -56,7 +58,7 @@
 	onMount(() => {
 		mounted = true;
 		const check = () => {
-			if (document.visibilityState === 'visible' && !unavailable && !recheck && performance.now() - lastRead >= focusInterval) {
+			if (document.visibilityState === 'visible' && !unavailable && !unresolved && performance.now() - lastRead >= focusInterval) {
 				void read();
 			}
 		};
@@ -81,11 +83,13 @@
 	}
 
 	async function read(explicit = false, reason: 'stale' | 'resolved' | null = null) {
-		if (request || applying) return;
+		if (applying || reading || (request && !explicit)) return;
+		request?.abort();
 		const controller = new AbortController();
 		const timeout = AbortSignal.timeout(10_000);
 		request = controller;
-		reading = true;
+		// 자동 조회는 단추를 잠그지 않는다. 잠그면 그 단추에 둔 초점이 사라진다. 그동안 누르면 새 조회가 자동 조회를 대신한다.
+		reading = explicit;
 		lastRead = performance.now();
 		try {
 			const next = await loadWriteReview(url, AbortSignal.any([controller.signal, timeout]));
@@ -104,18 +108,21 @@
 			unavailable = next === null || next.state === 'disabled';
 			review = next;
 			recheck = false;
+			unresolved = false;
 			if (oldTag !== newTag || explicit || reason !== null) notice = '';
 			if (next?.state !== 'changed') expanded = false;
 			if (newTag && (reason === 'stale' || (superseded && reason !== 'resolved'))) {
 				notice = '검토 중 파일이 바뀌었습니다. 최신 변경을 확인한 뒤 다시 선택하세요.';
 			}
-			if ((reason === 'stale' || wasRechecking) && next?.state === 'clean') toast.info('현재 검토할 변경이 없습니다.');
+			// 스스로 회복한 탭은 알리지 않는다. 서버를 다시 켤 때마다 열린 탭 모두가 알리게 된다.
+			if ((reason === 'stale' || (wasRechecking && explicit)) && next?.state === 'clean') toast.info('현재 검토할 변경이 없습니다.');
 			if (reason === 'resolved' && next?.state === 'clean') toast.success('변경을 처리했습니다. 라이브 쓰기를 다시 사용할 수 있습니다.');
-			if (reason !== null || explicit || (wasFocused && superseded)) await focusStatus();
+			if (reason !== null || explicit || (wasFocused && (superseded || wasRechecking))) await focusStatus();
 		} catch {
 			if (controller.signal.aborted || !mounted) return;
-			// 긴 쓰기 뒤에 줄 선 자동 조회는 다음 주기나 포커스에서 다시 읽는다. 쓰기 결과 확인은 수동으로 남긴다.
+			// 긴 쓰기 뒤에 줄 선 자동 조회는 알리지 않는다. 다른 실패도 알리기만 하고 다음 주기나 포커스에서 다시 읽는다.
 			if (!explicit && timeout.aborted) return;
+			unresolved ||= reason !== null;
 			stopForRecheck('라이브 상태를 읽지 못했습니다. 현재 상태를 다시 확인하세요.');
 			if (reason !== null || explicit) await focusStatus();
 		} finally {
@@ -171,6 +178,7 @@
 		} catch {
 			if (!mounted) return;
 			applying = false;
+			unresolved = true;
 			stopForRecheck('처리 결과를 확인하지 못했습니다. 현재 커밋과 파일을 다시 확인하세요.');
 			await focusStatus();
 		}

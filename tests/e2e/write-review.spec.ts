@@ -104,6 +104,60 @@ test('응답 유실 후에는 명시적인 상태 확인만 하며 쓰기를 다
 	expect(writes).toBe(1);
 });
 
+test('자동 조회의 실패는 다음 주기에 스스로 회복하고, 처리한 뒤의 상태를 읽지 못했으면 사람이 확인할 때까지 멈춘다', async ({ page }) => {
+	let reads = 0;
+	let writes = 0;
+	let answer: 'clean' | 'changed' | 'lost' = 'changed';
+	await page.clock.install();
+	await page.route(ENDPOINT, async (route) => {
+		if (route.request().method() === 'GET') {
+			reads++;
+			return answer === 'lost' ? route.abort('failed') : fulfill(route, answer === 'clean' ? CLEAN : changed());
+		}
+		writes++;
+		answer = 'lost';
+		await route.fulfill({ status: 204 });
+	});
+	await page.goto('/decks');
+	await button(page, '변경 검토').click();
+
+	answer = 'lost';
+	await page.clock.runFor(15_000);
+	await expect(page.getByRole('alert').filter({ hasText: '라이브 상태를 읽지 못했습니다.' })).toBeVisible();
+	await expect(button(page, '받아들이기')).toBeDisabled();
+	await button(page, '상태 다시 확인').focus();
+
+	// 서버가 다시 답하면 누르지 않아도 다음 주기에 경고를 걷고, 사라진 단추의 초점을 옮긴다.
+	answer = 'changed';
+	await page.clock.runFor(15_000);
+	await expect(button(page, '상태 다시 확인')).toHaveCount(0);
+	await expect(page.getByRole('alert')).toHaveCount(0);
+	await expect(button(page, '받아들이기')).toBeEnabled();
+	await expect(page.getByRole('heading', { name: '라이브 변경 검토' })).toBeFocused();
+
+	answer = 'lost';
+	await page.clock.runFor(15_000);
+	await expect(button(page, '상태 다시 확인')).toBeVisible();
+	answer = 'clean';
+	await page.clock.runFor(15_000);
+	await expect(status(page)).toHaveCount(0);
+	await expect(page.getByText('현재 검토할 변경이 없습니다.')).toHaveCount(0);
+
+	answer = 'changed';
+	await page.clock.runFor(15_000);
+	await button(page, '변경 검토').click();
+	await confirm(page);
+	await expect(button(page, '상태 다시 확인')).toBeEnabled();
+	answer = 'clean';
+	const before = reads;
+	await page.clock.runFor(31_000);
+	await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+	expect(reads).toBe(before);
+	await button(page, '상태 다시 확인').click();
+	await expect(status(page)).toHaveCount(0);
+	expect(writes).toBe(1);
+});
+
 test('포커스와 같은 탭의 주기 확인이 변경을 발견하고 열린 확인은 새 변경에 적용되지 않는다', async ({ page }) => {
 	let snapshot: typeof CLEAN | ReturnType<typeof changed> = CLEAN;
 	let tag = '"version:1"';
