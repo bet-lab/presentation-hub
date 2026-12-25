@@ -1,6 +1,7 @@
 import type { PresenterDeck } from './boot.model.ts';
 import { createStopFrame, type ConnectFrame, type StopFrame } from './frame.client.ts';
 import { listenViewKeys } from './keys.client.ts';
+import type { Memory } from './memory.client.ts';
 import { createOverview } from './overview.client.ts';
 import { beatText, button, element, placesBySegment, slideNumber, stopLabel } from './parts.client.ts';
 import type { LoadPicture } from './pictures.client.ts';
@@ -36,6 +37,8 @@ export type ViewOptions = {
 	connectFrame?: ConnectFrame;
 	/** 발표 화면과 잇는다. 상태를 받을 때마다 onState 를 부른다 */
 	connect(onState: (state: LinkState) => void): LinkPort;
+	/** 발표자가 정한 것을 이 브라우저에 기억한다. 없으면 기억하지 않는다 */
+	memory?: Memory;
 	/** 지금 시각(ms, 단조) */
 	now(): number;
 	/** ms 마다 부른다. 돌려준 함수가 그만 부른다 */
