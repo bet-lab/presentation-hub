@@ -102,17 +102,23 @@ function wholeFile({ ours, theirs }: Sides<string>, name: string): string {
 
 /**
  * 어긋난 구간만 구간째 견줘 다시 합친 덱이다. 한쪽만 고친 구간은 표시 없이 합쳐지고, 둘 다 고친 구간은 양쪽 것이 통째로 든 표시가 남는다.
- * 새로 어긋난 구간이 없을 때까지 되풀이한다. 처음부터 어긋난 것이 없으면 null이다.
+ * 새로 어긋난 구간이 없을 때까지 되풀이한다. Git이 충돌로 낸 덱은 세 쪽을 같은 꼴로 적어 먼저 합친다. 내용이 같아도 들여쓰기가 다르면
+ * 줄로는 파일 전체가 부딪치기 때문이다. Git의 글을 그대로 쓰면 null이다.
  */
-async function mergedAgain(dir: string, texts: Sides<string>, merged: string, theirs: string): Promise<string | null> {
+async function mergedAgain(
+	dir: string, texts: Sides<string>, merged: { text: string; conflicted: boolean }, theirs: string
+): Promise<string | null> {
 	const ids = new Set<string>();
-	let text: string | null = null;
-	for (let stray = strayDeck(texts, merged); stray; stray = strayDeck(texts, text)) {
+	const bySegment = async () => {
+		const lined = segmentLines(texts, ids);
+		return lined && lined.whole(await mergeLines(dir, lined.texts, theirs));
+	};
+	let text = merged.conflicted ? await bySegment() : null;
+	for (let stray = strayDeck(texts, text ?? merged.text); stray; stray = strayDeck(texts, text)) {
 		const known = ids.size;
 		for (const id of stray.segments) ids.add(id);
-		const lined = ids.size > known ? segmentLines(texts, ids) : null;
-		if (!lined) return wholeFile(texts, theirs);
-		text = lined.whole(await mergeLines(dir, lined.texts, theirs));
+		text = ids.size > known ? await bySegment() : null;
+		if (text === null) return wholeFile(texts, theirs);
 	}
 	return text;
 }
@@ -147,7 +153,7 @@ function markedFile(dir: string, path: string) {
 	return file;
 }
 
-/** Git이 합친 덱 가운데 어긋난 것을 다시 합친다. 표시가 남지 않은 덱은 자동 병합분이 되고, 나머지는 충돌로 옮겨 그 글을 돌려준다. */
+/** Git이 어긋나게 합쳤거나 충돌로 낸 덱을 다시 합친다. 표시가 남지 않은 덱은 자동 병합분이 되고, 나머지는 충돌로 옮겨 그 글을 돌려준다. */
 async function repairDecks(
 	site: Checkout, dir: string, trees: Sides<Tree>, clean: Tree, unmerged: Set<string>, name: string
 ): Promise<Map<string, Buffer>> {
@@ -160,8 +166,9 @@ async function repairDecks(
 			return (await blob(site, entry)).toString('utf8');
 		};
 		const [base, ours, theirs] = [await read(trees.base), await read(trees.ours), await read(trees.theirs)];
-		const merged = unmerged.has(path) ? Buffer.from(markedFile(dir, path).bytes).toString('utf8') : await read(clean);
-		const text = await mergedAgain(dir, { base, ours, theirs }, merged, name);
+		const conflicted = unmerged.has(path);
+		const merged = conflicted ? Buffer.from(markedFile(dir, path).bytes).toString('utf8') : await read(clean);
+		const text = await mergedAgain(dir, { base, ours, theirs }, { text: merged, conflicted }, name);
 		if (text === null) continue;
 		const bytes = Buffer.from(text);
 		if (hasMarkers(bytes)) {
