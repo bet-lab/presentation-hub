@@ -114,6 +114,19 @@ it('찾는 말을 친 채 다시 받은 목록에서 빠진 덱의 줄은 남지
 	await vi.waitFor(() => expect(options()).toEqual([expect.stringContaining('작은 규칙이 만드는 무늬')]));
 });
 
+it('장면은 화면의 이름과 id를 함께 보이고, 낱말의 차례를 바꿔 이름으로 찾아도 나온다', async () => {
+	const onscenes = () => {};
+	({ close } = showPalette({ scenes: [
+		{ id: 'comparison', name: '두 안 비교', search: '?scene=comparison' }, { id: 'two-column', name: '두 단', search: '?scene=two-column' }
+	], sceneList: 'ready', onscenes, workspace: null }));
+	await answer('/decks.json', Response.json(DECKS));
+	await answer('/api/library', Response.json(LIBRARY));
+	await search('비교 두');
+	await vi.waitFor(() => expect(options()).toEqual(['두 안 비교 comparison']));
+	await search('column');
+	await vi.waitFor(() => expect(options()).toEqual(['두 단 two-column']));
+});
+
 it('장면 목록을 틀이 받는 중이거나 받지 못했으면 장면 묶음에 그렇다고 한다', async () => {
 	show('loading');
 	await row('장면 목록을 불러오는 중입니다.');

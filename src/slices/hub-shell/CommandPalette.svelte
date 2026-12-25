@@ -10,7 +10,6 @@
 	import { currentEditor, EDIT_ACTIONS, type EditorAction } from './editor-commands.svelte.ts';
 	import CircleAlertIcon from '@lucide/svelte/icons/circle-alert';
 	import PresentationIcon from '@lucide/svelte/icons/presentation';
-	import { computeCommandScore } from 'bits-ui';
 	import { tick, untrack, type ComponentProps } from 'svelte';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
@@ -22,6 +21,7 @@
 	import { LIBRARY, SCENES, PAGES, type HubPage } from './pages.values.ts';
 	import { readPaletteCatalog, type PaletteItem } from './palette-items.wire.ts';
 	import { statusOf, type ListState } from './palette-lists.values.ts';
+	import { paletteScore } from './palette-search.values.ts';
 	import { loadPaletteDecks } from './palette-decks.client.ts';
 	import { paletteDeckName, type PaletteDeckJson } from './palette-decks.wire.ts';
 	import type { PaletteSceneJson } from './shell-generation.wire.ts';
@@ -51,8 +51,7 @@
 	const ITEM = 'data-selected:bg-accent [@media(hover:none)]:min-h-11';
 	// 목록의 형편을 적은 줄의 값은 이 말로 시작한다. 찾는 말과 상관없이 남는다
 	const STATUS = 'status ';
-	const score: typeof computeCommandScore = (value, words, keywords) =>
-		value.startsWith(STATUS) ? 0.001 : computeCommandScore(value, words, keywords);
+	const score: typeof paletteScore = (value, search, keywords) => value.startsWith(STATUS) ? 0.001 : paletteScore(value, search, keywords);
 
 	// 장면 줄의 아이콘은 사이드바의 장면 페이지와 같다
 	const LibraryIcon = PAGE_ICONS.library;
@@ -271,9 +270,10 @@
 					<Command.Group heading="장면" class={GROUP}>
 						{#each scenes as scene (scene.id)}
 							<div>
-								<Command.Item value={`scene ${scene.id}`} keywords={[scene.id]} onSelect={() => pick(scene)} class={ITEM}>
+								<Command.Item value={`scene ${scene.id}`} keywords={[scene.name, scene.id]} onSelect={() => pick(scene)} class={ITEM}>
 									<SceneIcon />
-									<span class="min-w-0 flex-1 truncate font-mono">{scene.id}</span>
+									<span class="min-w-0 flex-1 truncate">{scene.name}</span>
+									<span class="shrink-0 font-mono text-2xs text-muted-foreground">{scene.id}</span>
 								</Command.Item>
 							</div>
 						{/each}

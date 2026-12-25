@@ -736,9 +736,9 @@ export function sceneMetasOf(
 
 /**
  * 허브 화면이 지금 세대에서 쓰는 것. id 는 그 세대의 id(세대가 없으면 null), themeErrors 는 그 세대를 만들 때 테마 정적 검사에
- * 걸린 것, scenes 는 장면 id(id 순)다
+ * 걸린 것, scenes 는 장면 id(id 순), sceneNames 는 같은 차례의 장면 이름이다
  */
-export type GenerationSummaryJson = { id: string | null; themeErrors: ThemeErrorJson[]; scenes: string[] };
+export type GenerationSummaryJson = { id: string | null; themeErrors: ThemeErrorJson[]; scenes: string[]; sceneNames: string[] };
 
 /**
  * 지금 세대의 요약. 아직 성공한 세대가 없으면 id 가 null 이고 테마 오류도 장면도 없다. 화면은 id 를 빌드 알림의 세대와 견준다.
@@ -747,11 +747,13 @@ export type GenerationSummaryJson = { id: string | null; themeErrors: ThemeError
  */
 export function generationSummary(current: GenerationsJson): GenerationSummaryJson {
 	const generation = current.generation;
-	if (generation === null) return { id: null, themeErrors: [], scenes: [] };
+	if (generation === null) return { id: null, themeErrors: [], scenes: [], sceneNames: [] };
+	const { scenes } = sceneMetasOf(current);
 	return {
 		id: generation.manifest.id,
 		themeErrors: generation.themeErrors,
-		scenes: Object.keys(generation.manifest.scenes).toSorted((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+		scenes: scenes.map(({ id }) => id),
+		sceneNames: scenes.map(({ name }) => name)
 	};
 }
 

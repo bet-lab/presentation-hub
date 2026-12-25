@@ -693,8 +693,11 @@ test('명령 팔레트에서 장면을 고르면 그 장면이 골라진 장면 
 	await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'pan-board');
 	await page.keyboard.press('ControlOrMeta+k');
 	await expect(palette).toBeVisible();
-	await page.keyboard.type('two-column');
-	await expect(palette.getByRole('option', { name: 'two-column' })).toHaveAttribute('aria-selected', 'true');
+	// 화면에 보이는 이름의 낱말을 차례를 바꿔 친다
+	await page.keyboard.type('비교 두');
+	await expect(palette.getByRole('option', { name: '두 안 비교 comparison' })).toHaveAttribute('aria-selected', 'true');
+	await page.getByRole('combobox').fill('두 단');
+	await expect(palette.getByRole('option', { name: '두 단 two-column' })).toHaveAttribute('aria-selected', 'true');
 	await page.keyboard.press('Enter');
 	await expect(page).toHaveURL(/\/scenes\?scene=two-column$/);
 	await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'two-column');
