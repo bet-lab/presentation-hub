@@ -12,15 +12,18 @@ import { dirname, join, posix, sep } from 'node:path';
 import { readBlobs } from '../../platform/git-blobs.server.ts';
 import { gitBytes, gitText } from '../../platform/git.server.ts';
 import { TrackedPath, type ManifestJson } from './generation.values.ts';
-import { pinOf, type PinsJson } from './pinned-scene.values.ts';
+import { machineTrouble, twice } from './machine-trouble.server.ts';
+import { pinOf, type FailedPinJson, type PinsJson } from './pinned-scene.values.ts';
 import { deckPins, libraryPins, pinsOf, type PinUseJson } from './pinned-scene.wire.ts';
 import type { SceneListJson } from './ports.ts';
 
 type SceneJson = SceneListJson['scenes'][number];
-/** 커밋의 scenes/ 아래 파일 하나. path 는 scenes/ 기준이다 */
-export type TreeFile = { path: string; oid: string; size: number; link: boolean };
-/** 지금 내용에서 scenes/ 기준의 앞머리로 시작하는 파일의 경로와 블롭 이름. 링크가 있거나 읽지 못해 견줄 수 없으면 null */
+/** 커밋의 scenes/ 아래 파일 하나. path 는 scenes/ 기준이다. 저장소에 그 객체가 없으면 크기를 몰라 size 가 null 이다 */
+export type TreeFile = { path: string; oid: string; size: number | null; link: boolean };
+/** 지금 내용에서 scenes/ 기준의 앞머리로 시작하는 파일의 경로(nameKey)와 블롭 이름. 링크가 있거나 읽지 못해 견줄 수 없으면 null */
 export type CurrentFiles = (prefix: string) => Promise<ReadonlyMap<string, string> | null>;
+/** 견줄 때 쓰는 이름. macOS 의 폴더와 Git 이 같은 한글 이름의 자모를 다르게 적을 수 있어 합친 꼴로 맞춘다 */
+const nameKey = (path: string): string => path.normalize('NFC');
 
 /** 이번 세대에 넣을 묶은 장면. problem 은 커밋이나 장면을 찾지 못한 까닭이다 */
 export type NeededPin = { name: string; written: boolean; problem: string | null };
@@ -85,48 +88,81 @@ export async function deckPinNames(contentRoot: string, id: string): Promise<str
 // 커밋의 내용은 바뀌지 않는다. 서버가 덱을 저장할 때마다 같은 커밋을 다시 읽지 않게 가까운 것만 기억한다
 const TREES = 64;
 const REACHES = 512;
-const remember = <T>(memory: Map<string, Promise<T | null>>, limit: number, key: string, read: () => Promise<T | null>): Promise<T | null> => {
+const remember = <T>(
+	memory: Map<string, Promise<T | null>>, limit: number, key: string, whole: (value: T) => boolean, read: () => Promise<T | null>
+): Promise<T | null> => {
 	const known = memory.get(key);
 	if (known) return known;
 	const reading = read();
 	memory.set(key, reading);
 	const oldest = memory.keys().next();
 	if (memory.size > limit && !oldest.done) memory.delete(oldest.value);
-	// 아직 받아 오지 않은 커밋은 나중에 생길 수 있다
-	reading.then((value) => { if (value === null) memory.delete(key); }, () => memory.delete(key));
+	// 아직 받아 오지 않은 커밋과 객체는 나중에 생길 수 있다
+	reading.then((value) => { if (value === null || !whole(value)) memory.delete(key); }, () => memory.delete(key));
 	return reading;
 };
 
 const trees = new Map<string, Promise<TreeFile[] | null>>();
-const reaches = new Map<string, Promise<string[] | null>>();
+/** 장면이 닿을 수 있는 자리의 앞머리. 읽지 못한 파일이 있으면 whole 이 false 이고, 그 파일이 가리키는 자리는 빠져 있다 */
+type Reach = { prefixes: string[]; whole: boolean };
+const reaches = new Map<string, Promise<Reach | null>>();
+
+/** 객체가 없거나, 깨졌거나, 한 번에 읽기에 너무 커서 난 실패인가. Git 을 띄우지 못했거나 기기의 사정으로 끊긴 것은 아니다 */
+const badObject = (error: unknown): boolean => error instanceof Error && !machineTrouble(error) &&
+	(!('code' in error) || typeof error.code === 'number' || error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER');
+
+/** 블롭 이름마다의 원문. 묶어 읽은 것 가운데 읽지 못하는 객체가 섞이면 반씩 나눠 그것만 뺀다 */
+async function readFiles(repository: string, files: readonly TreeFile[]): Promise<Map<string, Buffer>> {
+	const found = new Map<string, Buffer>();
+	const read = async (part: readonly { oid: string; size: number }[]): Promise<void> => {
+		try {
+			await twice(async () => {
+				for await (const batch of readBlobs(repository, part)) for (const [{ oid }, bytes] of batch) found.set(oid, bytes);
+			});
+		} catch (error) {
+			if (!badObject(error)) throw error;
+			if (part.length === 1) return;
+			const half = Math.ceil(part.length / 2);
+			await read(part.slice(0, half));
+			await read(part.slice(half));
+		}
+	};
+	await read(files.flatMap(({ oid, size }) => (size === null ? [] : [{ oid, size }])));
+	return found;
+}
+
+const unread = (commit: string, { path }: TreeFile): string =>
+	`커밋 ${commit.slice(0, 12)} 의 scenes/${path} 파일을 저장소에서 읽지 못했습니다. 그 파일의 Git 객체가 없거나 깨졌습니다.`;
 
 /** 커밋의 scenes/ 목록. 그 커밋이 저장소에 없으면 null */
 export const committedScenes = (repository: string, commit: string): Promise<TreeFile[] | null> =>
-	remember(trees, TREES, repository + '\0' + commit, async () => {
-		const listed = await gitBytes(repository, ['ls-tree', '-rz', '--long', commit, '--', 'scenes']).catch((error: unknown) => {
+	remember(trees, TREES, repository + '\0' + commit, (files) => files.every(({ size }) => size !== null), async () => {
+		const listed = await twice(() => gitBytes(repository, ['ls-tree', '-rz', '--long', commit, '--', 'scenes'])).catch((error: unknown) => {
 			// Git 이 답한 실패만 없는 커밋으로 본다. 시간 초과 같은 실패를 기록에 남기지 않는다
-			if (error instanceof Error && 'code' in error && typeof error.code === 'number') return null;
+			if (error instanceof Error && 'code' in error && typeof error.code === 'number' && !machineTrouble(error)) return null;
 			throw error;
 		});
 		if (listed === null) return null;
 		return listed.toString('utf8').split('\0').flatMap((entry) => {
-			const [, mode, oid, size, path] = /^(100644|100755|120000) blob ([0-9a-f]+) +(\d+)\tscenes\/(.+)$/s.exec(entry) ?? [];
+			const [, mode, oid, size, path] = /^(100644|100755|120000) blob ([0-9a-f]+) +(\d+|BAD)\tscenes\/(.+)$/s.exec(entry) ?? [];
 			// 숨은 파일과 설치 폴더, 구분자로 읽힐 이름은 지금 장면을 지을 때도 빼는 것이다
 			if (!mode || !oid || !size || !path || path.includes('\\') || TrackedPath.parse('content', 'scenes/' + path) === null) return [];
-			return [{ path, oid, size: Number(size), link: mode === '120000' }];
+			return [{ path, oid, size: size === 'BAD' ? null : Number(size), link: mode === '120000' }];
 		});
 	});
 
 const TEXT = /\.(?:[cm]?[jt]sx?|svelte|p?css|scss|less|svg|html?)$/i;
 // 글자 그대로가 아닌 점. 어디를 가리키는지 훑어서는 알 수 없다
 const HIDDEN_DOT = /\\(?:x2e|u002e|u\{0*2e\}|0*2e)|&#0*46;|&#x0*2e;|%2e/i;
+// 두 점 사이에 역슬래시를 끼운 상위 경로. '.\./a' 는 '../a' 와 같다. 정규식의 '\.' 하나는 걸리지 않는다
+const SPLIT_DOTS = /\.\\(?:\r?\n)?\.(?=[/\\'"`$)])/;
 
 /**
  * 파일이 제 장면 폴더 밖에서 닿을 수 있는 자리. scenes/ 기준의 앞머리이고, 빈 글은 어디인지 알 수 없다는 뜻이다(모두 본다).
  * 주석 속 글도 함께 걸린다. 넓게 잡는 쪽은 틀려도 한 번 더 지어 볼 뿐이다.
  */
 export function outsideRefs(path: string, text: string): string[] {
-	if (HIDDEN_DOT.test(text)) return [''];
+	if (HIDDEN_DOT.test(text) || SPLIT_DOTS.test(text)) return [''];
 	const depth = path.split('/').length - 1;
 	const found = new Set<string>();
 	for (const match of text.matchAll(/(?<!\.)\.\.(?=[/\\'"`$)])/g)) {
@@ -143,23 +179,24 @@ export function outsideRefs(path: string, text: string): string[] {
 }
 
 /** 그 커밋에서 장면이 닿을 수 있는 자리. 저장소에 커밋이 없으면 null */
-const committedReach = (repository: string, commit: string, scene: string): Promise<string[] | null> =>
-	remember(reaches, REACHES, [repository, commit, scene].join('\0'), async () => {
+const committedReach = (repository: string, commit: string, scene: string): Promise<Reach | null> =>
+	remember(reaches, REACHES, [repository, commit, scene].join('\0'), ({ whole }) => whole, async () => {
 		const files = await committedScenes(repository, commit);
 		if (files === null) return null;
 		const reach = new Set([scene + '/']);
 		const seen = new Set<TreeFile>();
+		let whole = true;
 		for (;;) {
-			if (reach.has('')) return [''];
+			if (reach.has('')) return { prefixes: [''], whole };
 			const next = files.filter((file) => !seen.has(file) && (file.link || TEXT.test(file.path)) &&
-				[...reach].some((prefix) => file.path.startsWith(prefix)));
-			if (next.length === 0) return [...reach].sort();
-			for await (const batch of readBlobs(repository, next)) {
-				for (const [file, bytes] of batch) {
-					seen.add(file);
-					const text = bytes.toString('utf8');
-					for (const prefix of file.link ? linkRefs(file.path, text) : outsideRefs(file.path, text)) reach.add(prefix);
-				}
+				[...reach].some((prefix) => nameKey(file.path).startsWith(prefix)));
+			if (next.length === 0) return { prefixes: [...reach].sort(), whole };
+			const texts = await readFiles(repository, next);
+			for (const file of next) {
+				seen.add(file);
+				const text = texts.get(file.oid)?.toString('utf8');
+				if (text === undefined) whole = false;
+				else for (const prefix of file.link ? linkRefs(file.path, text) : outsideRefs(file.path, text)) reach.add(nameKey(prefix));
 			}
 		}
 	});
@@ -168,7 +205,7 @@ const linkRefs = (path: string, target: string): string[] =>
 	target.startsWith('/') ? [''] : outsideRefs(path, `'${target}'`);
 
 const within = (files: readonly TreeFile[], reach: readonly string[]): TreeFile[] =>
-	files.filter((file) => reach.some((prefix) => file.path.startsWith(prefix)));
+	files.filter((file) => reach.some((prefix) => nameKey(file.path).startsWith(prefix)));
 
 /** 장면이 닿을 수 있는 자리의 파일이 모두 같은가 */
 async function sameFiles(files: readonly TreeFile[], reach: readonly string[], current: CurrentFiles): Promise<boolean> {
@@ -179,7 +216,7 @@ async function sameFiles(files: readonly TreeFile[], reach: readonly string[], c
 		if (found === null) return false;
 		for (const [path, oid] of found) now.set(path, oid);
 	}
-	return files.length === now.size && files.every((file) => now.get(file.path) === file.oid);
+	return files.length === now.size && files.every((file) => now.get(nameKey(file.path)) === file.oid);
 }
 
 /**
@@ -201,9 +238,13 @@ export async function neededPins(
 			if (!written && (await current(own))?.size === 0 && await inHub(pin.scene)) return [];
 			return [{ name, written, problem: `커밋 ${pin.commit.slice(0, 12)} 에 ${pin.scene} 장면이 없습니다.` }];
 		}
-		if (written) return [{ name, written, problem: null }];
+		if (written && files.every(({ size }) => size !== null)) return [{ name, written, problem: null }];
 		const reach = await committedReach(repository, pin.commit, pin.scene);
-		return reach !== null && await sameFiles(within(files, reach), reach, current) ? [] : [{ name, written, problem: null }];
+		const near = within(files, reach?.prefixes ?? []);
+		if (!written && reach?.whole && await sameFiles(near, reach.prefixes, current)) return [];
+		// 없는 객체는 나중에 받아 올 수 있다. 커밋이 없을 때처럼 여기서 알려, 생긴 뒤에는 다른 세대로 다시 짓게 한다
+		const lost = near.find(({ size }) => size === null);
+		return [{ name, written, problem: lost ? unread(pin.commit, lost) : null }];
 	};
 	const names = [...written.map((name) => ({ name, written: true })), ...kept.map((name) => ({ name, written: false }))];
 	const found: NeededPin[] = [];
@@ -216,14 +257,14 @@ export async function neededPins(
 
 /**
  * 세대 id 와 저장 검사의 열쇠에 넣을 글. 같은 코드여도 이름으로 적은 것은 싣고 at 으로 남긴 것은 빼므로 둘을 가르고,
- * 커밋을 받아 오기 전과 뒤의 세대가 같은 id 를 갖지 않게 찾지 못한 것도 가른다
+ * 커밋이나 객체를 받아 오기 전과 뒤의 세대가 같은 id 를 갖지 않게 찾지 못한 것도 가른다
  */
 export const pinKeys = (pins: readonly NeededPin[]): string[] =>
 	pins.map(({ name, written, problem }) => name + (written ? '' : ':at') + (problem === null ? '' : ':missing'));
 
 /**
  * 이미 가진 세대가 필요한 묶은 장면을 모두 아는가. 지었거나, 짓지 못했거나, 지어 보니 지금 장면과 같았던 것이다.
- * 그때 커밋을 찾지 못했는데 지금은 있는 것은 모르는 것으로 친다
+ * 그때 커밋이나 객체를 찾지 못했는데 지금은 있는 것은 모르는 것으로 친다
  */
 export function coversPins(
 	{ scenes, pins = [], failedPins = [], samePins = [] }: Pick<ManifestJson, 'scenes' | 'pins' | 'failedPins' | 'samePins'>,
@@ -234,12 +275,26 @@ export function coversPins(
 			(problem !== null || !pins.some((key) => key.startsWith(name + ':') && key.endsWith(':missing')))));
 }
 
+/**
+ * 필요한 것 가운데 이미 가진 세대로는 넉넉하지 않아 다시 지어야 하는 것. needed 는 그 내용에 필요한 것 전부다.
+ * 지금 장면이 없으면 묶은 장면끼리 견주어 하나만 남기기도 한다. 남긴 쪽이 이제 쓰이지 않으면 뺐던 쪽을 다시 짓는다
+ */
+export function lackingPins(manifest: Parameters<typeof coversPins>[0], needed: readonly NeededPin[]): string[] {
+	const names = new Set(needed.map(({ name }) => name));
+	const freed = (name: string): boolean => {
+		const scene = pinOf(name)?.scene ?? '';
+		return !Object.hasOwn(manifest.scenes, name) && !Object.hasOwn(manifest.scenes, scene) &&
+			Object.keys(manifest.scenes).some((other) => pinOf(other)?.scene === scene && !names.has(other));
+	};
+	return needed.filter((pin) => !coversPins(manifest, [pin]) || freed(pin.name)).map(({ name }) => name);
+}
+
 // ---------- 지금 내용의 파일 ----------
 
 const blobName = (bytes: Uint8Array): string => createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
 
-/** 저장한 파일. 닿을 수 있는 폴더만 읽는다 */
-export const folderFiles = (contentRoot: string): CurrentFiles => {
+/** 저장한 파일. 닿을 수 있는 폴더만 읽는다. ignored 는 견주지 않을 파일의 이름(nameKey)이다 */
+export const folderFiles = (contentRoot: string, ignored: ReadonlySet<string> = new Set()): CurrentFiles => {
 	const root = join(contentRoot, 'scenes');
 	return async (prefix) => {
 		const out = new Map<string, string>();
@@ -250,11 +305,12 @@ export const folderFiles = (contentRoot: string): CurrentFiles => {
 			});
 			for (const entry of entries) {
 				const path = dir + entry.name;
-				if (!(path + '/').startsWith(prefix) && !path.startsWith(prefix)) continue;
-				if (TrackedPath.parse('content', 'scenes/' + path) === null) continue;
+				const name = nameKey(path);
+				if (!(name + '/').startsWith(prefix) && !name.startsWith(prefix)) continue;
+				if (ignored.has(name) || TrackedPath.parse('content', 'scenes/' + path) === null) continue;
 				if (entry.isDirectory()) {
 					if (!await visit(path + '/')) return false;
-				} else if (entry.isFile()) out.set(path, blobName(await readFile(join(root, path))));
+				} else if (entry.isFile()) out.set(name, blobName(await readFile(join(root, path))));
 				else return false;
 			}
 			return true;
@@ -264,13 +320,21 @@ export const folderFiles = (contentRoot: string): CurrentFiles => {
 	};
 };
 
+/** 저장한 파일 가운데 커밋에 실리는 것. .gitignore 로 무시한 파일은 커밋에 실릴 일이 없으므로 견주지 않는다 */
+export const savedFiles = (contentRoot: string): CurrentFiles => async (prefix) => {
+	const listed = await gitText(contentRoot, ['ls-files', '--others', '--ignored', '--exclude-standard', '-z', '--', 'scenes']);
+	const ignored = new Set(listed.split('\0').map((path) => nameKey(path.slice('scenes/'.length))));
+	return folderFiles(contentRoot, ignored)(prefix);
+};
+
 /** 커밋이나 목록에서 이미 얻은 파일 이름과 블롭. 값이 null 인 것은 링크다 */
 export const listedFiles = (files: ReadonlyMap<string, string | null>): CurrentFiles => async (prefix) => {
 	const out = new Map<string, string>();
 	for (const [path, oid] of files) {
-		if (!path.startsWith(prefix)) continue;
+		const name = nameKey(path);
+		if (!name.startsWith(prefix)) continue;
 		if (oid === null) return null;
-		out.set(path, oid);
+		out.set(name, oid);
 	}
 	return out;
 };
@@ -305,7 +369,7 @@ export async function sceneCommit(contentRoot: string): Promise<string | null> {
 		const commit = await lastSceneCommit(contentRoot);
 		if (commit === null) return null;
 		const files = await committedScenes(contentRoot, commit);
-		return files !== null && await sameFiles(files, [''], folderFiles(contentRoot)) ? commit : null;
+		return files !== null && await sameFiles(files, [''], savedFiles(contentRoot)) ? commit : null;
 	} catch {
 		return null;
 	}
@@ -328,23 +392,30 @@ export async function strayCommits(repository: string, head: string, files: read
 
 // ---------- 꺼내기 ----------
 
+/** 두 이름이 한 자리에 부딪혔다. 대소문자나 자모만 다른 이름을 가르지 않는 기기에서 난다 */
+const clashed = (error: unknown): boolean =>
+	error instanceof Error && 'code' in error && (error.code === 'EEXIST' || error.code === 'ENOTDIR' || error.code === 'EISDIR');
+
 /**
  * 커밋에서 장면이 닿을 수 있는 파일만 꺼내 dir/<커밋>/scenes 에 둔다. 같은 내용은 한 번만 읽고, 원문을 sources 에 더한다.
- * 그 커밋의 장면은 지금의 의존성으로 짓는다. 그래서 커밋 폴더마다 지금 내용의 package.json 과 설치 폴더를 건다
+ * 그 커밋의 장면은 지금의 의존성으로 짓는다. 그래서 커밋 폴더마다 지금 내용의 package.json 과 설치 폴더를 건다.
+ * 꺼내지 못한 파일이 있으면 그 파일에 닿는 장면만 빼고 까닭을 failed 로 돌려준다
  */
 export async function capturePins(o: {
 	pins: readonly NeededPin[]; repository: string; dir: string; packageJson: Uint8Array; install: string; sources: Map<string, Buffer>;
-}): Promise<{ scenes: SceneJson[]; packages: string[] }> {
+}): Promise<{ scenes: SceneJson[]; packages: string[]; failed: FailedPinJson[] }> {
 	const scenes: SceneJson[] = [];
 	const packages: string[] = [];
-	const places = new Map<string, { size: number; paths: string[] }>();
+	/** 꺼낼 파일과 거기 닿는 묶은 장면의 이름 */
+	const wanted: { file: TreeFile; commit: string; root: string; users: string[] }[] = [];
 	for (const [commit, pins] of Map.groupBy(o.pins, (pin) => pinOf(pin.name)?.commit ?? '')) {
 		const root = join(o.dir, commit);
 		const files = await committedScenes(o.repository, commit) ?? [];
-		const reach = new Set<string>();
+		const users = new Map(files.map((file): [TreeFile, string[]] => [file, []]));
 		for (const { name } of pins) {
 			const scene = pinOf(name)?.scene ?? '';
-			for (const prefix of await committedReach(o.repository, commit, scene) ?? []) reach.add(prefix);
+			const reach = await committedReach(o.repository, commit, scene);
+			for (const file of within(files, reach?.prefixes ?? [])) users.get(file)?.push(name);
 			scenes.push({
 				id: name, root: 'content', dir: join(root, 'scenes', scene), preview: null,
 				entry: files.some((file) => file.path === scene + '/Scene.svelte') ? 'svelte' : 'module'
@@ -354,30 +425,40 @@ export async function capturePins(o: {
 		await writeFile(join(root, 'package.json'), o.packageJson, { flag: 'wx', mode: 0o400 });
 		await symlink(o.install, join(root, 'node_modules'));
 		packages.push(root);
-		for (const file of within(files, [...reach])) {
-			const dest = join(root, 'scenes', ...file.path.split('/'));
-			if (!file.link) {
-				const place = places.get(file.oid) ?? { size: file.size, paths: [] };
-				place.paths.push(dest);
-				places.set(file.oid, place);
-				continue;
-			}
-			// 그 커밋의 장면 뿌리 안을 가리키는 링크만 다시 건다
-			const target = (await gitBytes(o.repository, ['cat-file', 'blob', file.oid])).toString('utf8');
-			if (target.startsWith('/') || posix.normalize(posix.join('scenes', dirname(file.path), target)).split('/')[0] !== 'scenes') continue;
-			await mkdir(dirname(dest), { recursive: true });
-			await symlink(target, dest);
-		}
+		for (const [file, names] of users) if (names.length > 0) wanted.push({ file, commit, root, users: names });
 	}
-	const wanted = [...places].map(([oid, place]) => ({ oid, ...place }));
-	for await (const batch of readBlobs(o.repository, wanted)) {
-		for (const [{ paths }, bytes] of batch) {
-			for (const path of paths) {
-				await mkdir(dirname(path), { recursive: true });
-				await writeFile(path, bytes, { flag: 'wx', mode: 0o400 });
-				o.sources.set(path, bytes);
-			}
+	const blobs = await readFiles(o.repository, [...new Map(wanted.map(({ file }) => [file.oid, file])).values()]);
+	const failed = new Map<string, string>();
+	for (const { file, commit, root, users } of wanted) {
+		const dest = join(root, 'scenes', ...file.path.split('/'));
+		const bytes = blobs.get(file.oid);
+		let problem = bytes ? null : unread(commit, file);
+		try {
+			if (bytes) await place(file, dest, bytes, o.sources);
+		} catch (error) {
+			if (!clashed(error)) throw error;
+			problem = `커밋 ${commit.slice(0, 12)} 의 scenes/${file.path} 파일을 꺼내지 못했습니다. ` +
+				'이 기기는 대소문자나 한글 자모만 다른 이름을 나눠 두지 못하는데, 그 커밋에 그런 파일이 함께 있습니다.';
 		}
+		if (problem !== null) for (const name of users) failed.set(name, failed.get(name) ?? problem);
 	}
-	return { scenes: scenes.sort((a, b) => (a.id < b.id ? -1 : 1)), packages };
+	return {
+		packages,
+		scenes: scenes.filter(({ id }) => !failed.has(id)).sort((a, b) => (a.id < b.id ? -1 : 1)),
+		failed: [...failed].map(([name, message]) => ({ name, message }))
+	};
+}
+
+async function place(file: TreeFile, dest: string, bytes: Buffer, sources: Map<string, Buffer>): Promise<void> {
+	if (!file.link) {
+		await mkdir(dirname(dest), { recursive: true });
+		await writeFile(dest, bytes, { flag: 'wx', mode: 0o400 });
+		sources.set(dest, bytes);
+		return;
+	}
+	// 그 커밋의 장면 뿌리 안을 가리키는 링크만 다시 건다
+	const target = bytes.toString('utf8');
+	if (target.startsWith('/') || posix.normalize(posix.join('scenes', dirname(file.path), target)).split('/')[0] !== 'scenes') return;
+	await mkdir(dirname(dest), { recursive: true });
+	await symlink(target, dest);
 }

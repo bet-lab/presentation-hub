@@ -4,7 +4,7 @@
  */
 import { gitText } from '../../platform/git.server.ts';
 import { pinOf } from './pinned-scene.values.ts';
-import { committedFiles, folderFiles, inHubScenes, lastSceneCommit, neededPins } from './pinned-scenes.server.ts';
+import { committedFiles, inHubScenes, lastSceneCommit, neededPins, savedFiles } from './pinned-scenes.server.ts';
 
 /** 묶인 이름(`<장면>@<커밋>`)이면 at 이 없고, 묶이지 않은 이름에 at 이 없으면 작업 폴더의 지금 코드다 */
 type Drawn = { scene: string; at?: string };
@@ -20,7 +20,7 @@ function once<T>(read: (key: string) => Promise<T>): (key: string) => Promise<T>
 }
 
 export function sceneCode(contentRoot: string, hubRoot: string) {
-	const folder = once(folderFiles(contentRoot));
+	const folder = once(savedFiles(contentRoot));
 	const lastCommit = once((from) => lastSceneCommit(contentRoot, from));
 	const inHub = inHubScenes(hubRoot);
 	const judge = (name: string, written: boolean, current = folder) => neededPins(

@@ -80,9 +80,10 @@ async function commitSource(contentRoot: string, commit: string): Promise<Source
 	return {
 		files: new Map(listed.map(({ path, oid }) => [path, oid])),
 		read: async (paths) => {
-			const wanted = paths.flatMap((path) => files.get(path) ?? []);
-			const link = wanted.find((file) => file.link);
-			if (link) stop(`그 커밋의 scenes/${link.path}가 링크라서 복사하지 않았습니다.`);
+			const wanted = paths.flatMap((path) => files.get(path) ?? []).map(({ path, oid, size, link }) => {
+				if (link) stop(`그 커밋의 scenes/${path}가 링크라서 복사하지 않았습니다.`);
+				return { path, oid, size: size ?? stop(`그 커밋의 scenes/${path}를 저장소에서 읽을 수 없어 복사하지 않았습니다. 그 파일의 Git 객체가 없거나 깨졌습니다.`) };
+			});
 			const out = new Map<string, Buffer>();
 			for await (const batch of readBlobs(contentRoot, wanted)) for (const [{ path }, bytes] of batch) out.set(path, bytes);
 			return out;

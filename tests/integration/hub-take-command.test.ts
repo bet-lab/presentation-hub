@@ -18,7 +18,7 @@ const seed = {
 	[DECK]: formatDeck(talk),
 	'package.json': '{ "name": "take-test-content", "private": true, "type": "module" }\n',
 	'pnpm-lock.yaml': "lockfileVersion: '9.0'\n\nsettings:\n  autoInstallPeers: true\n  excludeLinksFromLockfile: false\n\nimporters:\n\n  .: {}\n",
-	'.gitignore': 'node_modules/\n',
+	'.gitignore': 'node_modules/\n*.log\n',
 	'scenes/_shared/line.ts': "export const line = '첫 줄';\n",
 	'scenes/card/scene.ts': sceneTs('card'),
 	'scenes/card/Scene.svelte': sceneSvelte('처음 그림', "import { line } from '../_shared/line.ts';\n\tvoid line;"),
@@ -82,7 +82,7 @@ describe('hub deck take', () => {
 		expect(await text()).toBe(seed[DECK]);
 	}, 60_000);
 
-	it('저장하지 않은 장면 변경이 있으면 그 장면의 구간만 거절하고 파일을 그대로 둔다', async () => {
+	it('저장하지 않은 장면 변경이 있으면 그 장면의 구간만 거절하고 파일을 그대로 둔다. 무시한 파일은 변경이 아니다', async () => {
 		const { take, text, root, save, trial } = await setup();
 		await put(root, { 'scenes/_shared/line.ts': "export const line = '고친 줄';\n" });
 		expect(await take('keep', 'talk', 'a')).toMatchObject({
@@ -92,6 +92,7 @@ describe('hub deck take', () => {
 		expect(await trial('status', '--porcelain')).toBe(' M scenes/_shared/line.ts\n');
 		expect(await take('keep', 'talk', 'd')).toMatchObject({ code: 0 });
 		await save();
+		await put(root, { 'scenes/card/notes.log': '적어 둔 글\n' });
 		expect(await take('keep', 'talk', 'a')).toMatchObject({ code: 0 });
 		expect(await take('keep', 'talk', 'c')).toMatchObject({ code: 1, stderr: expect.stringContaining('(part)') });
 	}, 60_000);
