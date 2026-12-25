@@ -38,6 +38,20 @@ export type RequestJson = { id: string; at: string; target: RequestTargetJson; t
 /** 폴더를 직접 복사하면 같은 요청 id가 다른 덱에도 생긴다. 경로로 가른다. */
 export type RequestLocationJson = { deck: string | null; id: string };
 
+const ANSWERED = '\n\n[이전 답]\n';
+const AGAIN = '\n\n[더 필요한 점]\n';
+
+/** 답이 모자란 요청을 다시 열 때의 글이다. 이전 답과 더 필요한 점을 이어 적어, 화면과 명령이 같은 파일에서 지나온 말을 모두 읽는다. */
+export function continued(text: string, reply: string, more: string) {
+	return text + ANSWERED + reply + AGAIN + more;
+}
+
+/** 다시 연 요청에서 마지막으로 적은 더 필요한 점이다. 다시 연 적이 없으면 null이다. */
+export function latestAsk(text: string) {
+	const at = text.lastIndexOf(AGAIN);
+	return at > 0 && text.slice(0, at).includes(ANSWERED) ? text.slice(at + AGAIN.length) : null;
+}
+
 /** API와 검사 명령에서 같은 파일 위치와 진단을 사용한다. */
 export type RequestResult = { ok: true; value: RequestJson } | { ok: false; issues: RequestIssueJson[] };
 

@@ -4,7 +4,7 @@ import * as v from 'valibot';
 const deck = v.nullable(v.string());
 const create = v.strictObject({ deck, target: v.unknown(), text: v.string() });
 const status = { status: v.picklist(['open', 'doing', 'done']), reply: v.exactOptional(v.string()) };
-const change = v.strictObject(status);
+const change = v.strictObject({ ...status, more: v.exactOptional(v.string()) });
 const source = {
 	branch: v.pipe(v.string(), v.maxLength(64), v.regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)),
 	root: v.pipe(v.string(), v.startsWith('/')),

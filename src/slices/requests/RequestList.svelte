@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { snapshot } from '$app/navigation';
+	import { goto, snapshot } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { tick, untrack } from 'svelte';
 	import { MediaQuery, SvelteMap, SvelteSet } from 'svelte/reactivity';
@@ -13,6 +13,7 @@
 	import { groupName, placeName } from './place.client.ts';
 	import { unseen } from './replies.svelte.ts';
 	import RequestListDetail from './RequestListDetail.svelte';
+	import { isWithdrawn, settle, withdraw } from './withdrawal.svelte.ts';
 
 	let { workspace, generation, query, move, keepDrafts }: {
 		workspace: string | null;
@@ -25,7 +26,7 @@
 
 	const narrow = new MediaQuery('(max-width: 720px)');
 	let listing = $state.raw<RequestState>();
-	const requests = $derived(listing?.requests ?? []);
+	const requests = $derived((listing?.requests ?? []).filter((row) => !isWithdrawn(row)));
 	let search = $state<HTMLInputElement | null>(null);
 	/** 도구 줄의 높이. 옆에 붙는 상세가 그 아래에 선다 */
 	let toolbar = $state(0);
@@ -42,7 +43,11 @@
 	const selected = $derived(view.selected);
 	const shown = $derived(listing && !listing.loading && !listing.error ? listing : undefined);
 	// 작업 공간을 바꾸면 먼저 이전 연결을 닫고, 새 구독의 빈 상태부터 그린다.
-	const client = $derived(createRequestClient({ workspace, base: resolve('/').slice(0, -1), publish: (next) => { listing = next; } }));
+	const base = resolve('/').slice(0, -1);
+	const client = $derived(createRequestClient({ workspace, base, publish: (next) => {
+		listing = next;
+		if (!next.loading && !next.error) settle(next.workspace, next.requests);
+	} }));
 	$effect(() => {
 		const current = client;
 		untrack(() => current.start());
@@ -82,6 +87,15 @@
 		await move(listSearch(query));
 		await tick();
 		if (file) entry(file)?.focus();
+	}
+
+	/** 거두는 동안 다른 화면으로 떠났을 수 있어, 알림에서 이 요청을 열 때는 주소로 간다. */
+	function remove(row: RequestRow) {
+		const page = base + (row.workspace === null ? '' : '/w/' + encodeURIComponent(row.workspace)) + '/requests';
+		void withdraw(row, {
+			// eslint-disable-next-line svelte/no-navigation-without-resolve -- page includes the configured base and workspace.
+			base, refresh: client.refresh, open: () => void goto(page + listSearch('', row))
+		});
 	}
 
 	async function choose(row: RequestRow) {
@@ -197,7 +211,7 @@
 									</button>
 									{#if narrow.current && selected === row}
 										<div class="border-t" data-request-inline>
-											<RequestListDetail {row} {client} {drafts} {pictures} writable={listing.writable} />
+											<RequestListDetail {row} {client} {drafts} {pictures} {remove} writable={listing.writable} />
 										</div>
 									{/if}
 								</li>
@@ -210,7 +224,7 @@
 				<aside class="side min-w-0 self-start rounded-md border bg-background" style:--covered={toolbar + 'px'} bind:this={side} aria-label="선택한 요청" data-request-side>
 					{#if selected}
 						{#key selected.file}
-							<RequestListDetail row={selected} {client} {drafts} {pictures} writable={listing.writable} {close} />
+							<RequestListDetail row={selected} {client} {drafts} {pictures} {remove} writable={listing.writable} {close} />
 						{/key}
 					{:else}
 						<p class="px-4 py-5 text-sm text-muted-foreground">요청을 선택하면 내용을 볼 수 있습니다.</p>

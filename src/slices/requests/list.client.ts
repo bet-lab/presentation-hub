@@ -15,10 +15,14 @@ const day = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul', dateStyle
 export const requestDay = (at: string) => day.format(new Date(at));
 
 /** row는 편집을 시작할 때의 판이다. 그 뒤 도착한 변경 위에 저장하지 않는다. */
-export type ReplyDraft = { row: RequestRow; status: RequestJson['status']; reply: string; saving: boolean; error: string };
+export type ReplyDraft = {
+	row: RequestRow; status: RequestJson['status']; reply: string; saving: boolean; error: string;
+	/** 끝난 요청을 다시 열며 적는 더 필요한 점이다. 상태를 바꾸는 중이면 null이다. */
+	more: string | null;
+};
 
-export function replyChanged({ row, status, reply, saving }: ReplyDraft) {
-	return saving || status !== row.request?.status || reply !== (row.request.reply ?? '');
+export function replyChanged({ row, status, reply, more, saving }: ReplyDraft) {
+	return saving || (more !== null ? more.trim() !== '' : status !== row.request?.status || reply !== (row.request.reply ?? ''));
 }
 
 /** 덱이 아닌 대상을 묶는 차례. 사이드바와 같다. */

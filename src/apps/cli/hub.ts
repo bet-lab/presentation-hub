@@ -9,7 +9,7 @@ import {
 	differenceLines, editSegments, formatDeck, openDeckText, passSegments, readDeckShape, segmentTitle, textDifference
 } from '../../slices/deck-editing/index.server.ts';
 import { ENCODING, prepareExperimentMedia } from '../../slices/media/index.server.ts';
-import { formatReference, readRequest, requestPath } from '../../slices/requests/index.server.ts';
+import { formatReference, latestAsk, readRequest, requestPath } from '../../slices/requests/index.server.ts';
 import { readCheckout } from '../../slices/workspaces/index.server.ts';
 import { scanScenes } from '../../slices/scene-catalog/index.server.ts';
 import { deckCheckMain, pdfMain } from '../../slices/stage-build/index.server.ts';
@@ -23,7 +23,7 @@ const hubRoot = hubRootFrom(fileURLToPath(import.meta.url));
 process.exitCode = await hubMain(process.argv.slice(2), process.env, process.cwd(), {
 	requests: { readRequest, requestPath },
 	readRequests: {
-		folder: requestApi(hubRoot).folder, readDeckShape, formatReference, segmentTitle, scanScenes, hubScenes: join(hubRoot, 'src/scenes')
+		folder: requestApi(hubRoot).folder, readDeckShape, formatReference, latestAsk, segmentTitle, scanScenes, hubScenes: join(hubRoot, 'src/scenes')
 	},
 	prepareMedia: (contentDir, files, report) => prepareExperimentMedia(
 		{ contentDir, hubRoot, files, encoding: ENCODING },

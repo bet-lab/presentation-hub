@@ -368,6 +368,94 @@ test('요청대로 고쳐 대상이 사라진 요청에도 답해 완료로 저�
 	expect(JSON.parse(await git('show', 'HEAD:decks/demo/requests/' + lost + '.json'))).toMatchObject({ status: 'done', reply });
 });
 
+test('열린 요청은 거두었다가 되돌리고, 다른 탭에서 그 사이 답한 요청은 거두지 않고 답을 보인다', async ({ page, context, library }) => {
+	test.setTimeout(240_000);
+	const { repo } = library;
+	await seedRequests(repo);
+	const { url } = await library.start();
+	await page.goto(url + '/requests');
+	const toast = (text: string) => page.locator('[data-sonner-toast]').filter({ hasText: text });
+	const file = 'decks/demo/requests/' + same + '.json';
+	const raw = await repo.git('show', 'HEAD:' + file);
+	const before = (await repo.git('rev-parse', 'HEAD')).trim();
+	await row(page, 'decks/demo').click(OPEN);
+	await button(detail(page), '요청 거두기').click();
+	// 저장을 기다리지 않고 줄과 상세가 사라지고, 초점은 검색으로 간다.
+	await expect(row(page, 'decks/demo')).toHaveCount(0);
+	await expect(detail(page)).toHaveCount(0);
+	await expect(search(page)).toBeFocused();
+	await expect(toast('「격자 가운데를 짚어 주세요.」 요청을 거두었습니다.')).toBeVisible(SAVE);
+	expect((await repo.git('diff', '--name-status', before, 'HEAD')).trim()).toBe('D\t' + file);
+	await toast('요청을 거두었습니다.').getByRole('button', { name: '되돌리기' }).click();
+	await expect(row(page, 'decks/demo')).toBeVisible(SAVE);
+	expect(await repo.git('show', 'HEAD:' + file)).toBe(raw);
+
+	// 진행 중이거나 끝난 요청에는 거두는 단추가 없다.
+	await row(page, 'library', theme).click();
+	await expect(button(detail(page), '상태 변경')).toBeEnabled();
+	await expect(button(detail(page), '요청 거두기')).toHaveCount(0);
+
+	// 이 탭이 새 목록을 받기 전에 다른 탭이 답한다.
+	await row(page, 'decks/demo').click();
+	let release = () => {};
+	const held = new Promise<void>((done) => { release = done; });
+	await page.route('**/api/requests', async (route) => {
+		await held;
+		await route.continue().catch(() => undefined);
+	});
+	const other = await context.newPage();
+	await other.goto(url + '/requests');
+	await row(other, 'decks/demo').click(OPEN);
+	await button(detail(other), '상태 변경').click();
+	await status(other).selectOption('done');
+	await written(other).fill('가운데 칸에 표시했습니다.');
+	await button(detail(other), '저장').click();
+	await expect(detail(other).getByRole('status')).toHaveText('저장했습니다.', SAVE);
+	const answered = (await repo.git('rev-parse', 'HEAD')).trim();
+	await button(detail(page), '요청 거두기').click();
+	release();
+	const failed = toast('그 사이 요청이 바뀌어 거두지 않았습니다.');
+	await expect(failed).toBeVisible(SAVE);
+	expect((await repo.git('rev-parse', 'HEAD')).trim()).toBe(answered);
+	await failed.getByRole('button', { name: '요청 보기' }).click();
+	await expect(detail(page).locator('[data-request-reply]')).toHaveText('가운데 칸에 표시했습니다.', OPEN);
+});
+
+test('답이 모자라면 더 필요한 점을 적어 다시 열고, 다른 탭이 먼저 열었으면 쓰던 글을 두고 알린다', async ({ page, context, library }) => {
+	test.setTimeout(240_000);
+	const { repo } = library;
+	await seedRequests(repo);
+	const { url } = await library.start();
+	const other = await context.newPage();
+	const more = (tab: Page) => detail(tab).getByRole('textbox', { name: '더 필요한 점' });
+	for (const tab of [page, other]) {
+		await tab.goto(url + '/requests?status=done');
+		await row(tab, 'decks/pages').click(OPEN);
+		await button(detail(tab), '다시 열기').click();
+		await expect(more(tab)).toBeFocused();
+		await expect(button(detail(tab), '다시 열기').last()).toBeDisabled();
+	}
+	await more(page).fill('글꼴도 같게 해 주세요.');
+	await more(other).fill('여백도 봐 주세요.');
+	await detail(page).locator('form').getByRole('button', { name: '다시 열기' }).click();
+	const text = '표지의 연도를 확인해 주세요.\n\n[이전 답]\n' + answer + '\n\n[더 필요한 점]\n글꼴도 같게 해 주세요.';
+	await expect(row(page, 'decks/pages')).toHaveCount(0, SAVE);
+	expect(JSON.parse(await repo.git('show', 'HEAD:decks/pages/requests/' + same + '.json'))).toMatchObject({ status: 'open', text });
+	await page.getByRole('button', { name: /^열림/ }).click();
+	await row(page, 'decks/pages').click();
+	await expect(detail(page).locator('[data-request-text]')).toHaveText(text);
+
+	// 뒤진 탭은 새 글을 보이고, 쓰던 글은 옮겨 적을 수 있게 남긴다.
+	await other.getByRole('button', { name: /^전체/ }).click();
+	await row(other, 'decks/pages').click(OPEN);
+	await expect(detail(other).locator('[data-request-text]')).toHaveText(text, OPEN);
+	await expect(more(other)).toHaveValue('여백도 봐 주세요.');
+	await expect(detail(other).getByRole('alert')).toContainText('다른 변경이 도착했습니다.');
+	await expect(detail(other).locator('form').getByRole('button', { name: '다시 열기' })).toBeDisabled();
+	await button(detail(other), '취소').click();
+	await expect(more(other)).toHaveCount(0);
+});
+
 test('다른 곳에서 구간을 지우면 열어 둔 요청에도 새로고침 없이 까닭이 붙는다', async ({ page, library }) => {
 	test.setTimeout(180_000);
 	await seedRequests(library.repo);

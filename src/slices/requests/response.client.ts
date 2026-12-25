@@ -2,7 +2,7 @@
 import * as v from 'valibot';
 import { placeSchema, type RequestPlaceJson } from './place.wire.ts';
 import {
-	formatRequest, parseRequestPath, readRequest, requestPath,
+	continued, formatRequest, parseRequestPath, readRequest, requestPath,
 	type RequestIssueJson, type RequestJson, type RequestLocationJson, type RequestTargetJson
 } from './request.wire.ts';
 
@@ -19,7 +19,8 @@ export type RequestRow = {
 	place?: RequestPlaceJson | null;
 };
 export type RequestDraft = { deck: string | null; target: RequestTargetJson; text: string };
-export type RequestChange = { status: 'open' | 'doing' } | { status: 'done'; reply: string };
+/** more는 완료한 요청을 다시 열 때 더 필요한 점이다. 서버가 이전 답과 함께 요청 글 뒤에 잇는다. */
+export type RequestChange = { status: 'open' | 'doing' } | { status: 'open'; more: string } | { status: 'done'; reply: string };
 export type RequestOutcome =
 	| { ok: true; request: RequestJson; etag: string }
 	| { ok: false; status: number; message: string; issues: RequestIssueJson[]; unknown: boolean };
@@ -58,6 +59,16 @@ function json(text: string): unknown {
 async function body(response: Response) {
 	const bytes = await response.arrayBuffer();
 	return json(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes));
+}
+
+/** base는 허브를 둔 폴더의 주소다. 라이브의 workspace는 null이다. */
+export function requestsUrl(base: string, workspace: string | null) {
+	return base + '/api' + (workspace === null ? '' : '/w/' + encodeURIComponent(workspace)) + '/requests';
+}
+
+export function requestUrl(base: string, workspace: string | null, { deck, id }: RequestLocationJson) {
+	const folder = deck === null ? '/library/' : '/decks/' + encodeURIComponent(deck) + '/';
+	return requestsUrl(base, workspace) + folder + encodeURIComponent(id);
 }
 
 export function requestNotice(data: string) {
@@ -132,9 +143,10 @@ export async function outcome(
 	if (!result.ok) return null;
 	const request = result.value;
 	if (sent) {
-		const input = v.parse(v.record(v.string(), v.unknown()), json(sent.body));
-		const expected = readRequest(file, sent.old
-			? { id, at: sent.old.at, target: sent.old.target, text: sent.old.text, ...input }
+		const { more, ...input } = v.parse(v.record(v.string(), v.unknown()), json(sent.body));
+		const { old } = sent;
+		const expected = readRequest(file, old
+			? { id, at: old.at, target: old.target, text: typeof more === 'string' ? continued(old.text, old.reply ?? '', more) : old.text, ...input }
 			: { id, at: request.at, target: input.target, text: input.text, status: 'open' });
 		if (!expected.ok || formatRequest(expected.value) !== formatRequest(request)) return null;
 	}

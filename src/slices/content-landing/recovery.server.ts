@@ -3,7 +3,7 @@ import { lstatSync, unlinkSync, type BigIntStats } from 'node:fs';
 import { join } from 'node:path';
 import { gitBytes, withTemporaryIndex } from '../../platform/git.server.ts';
 import { readHead, type Checkout } from './checkout.server.ts';
-import { checkDeletedDecks } from './deleted-decks.server.ts';
+import { checkDeletedDecks, pruneRequestFolders } from './deleted-decks.server.ts';
 import { keepsIgnored } from './ignore-rules.server.ts';
 import { advances, blob, difference, knownTree, readIndex, treeOf, type Tree } from './objects.server.ts';
 import { confirmWriter, recheckWriter } from './writer-guard.server.ts';
@@ -207,6 +207,7 @@ async function alignIndex(
 			if (record instanceof WriteRecord) {
 				// 빈 덱 폴더까지 정리해야 복구를 마친다. 새 파일이나 폴더가 있으면 기록을 보존한다.
 				if (!checkDeletedDecks(site, record, tree, true)) return false;
+				pruneRequestFolders(site, record, tree);
 				unlinkSync(journalFile(site));
 			}
 			return true;

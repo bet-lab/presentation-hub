@@ -73,6 +73,32 @@ function removedFolders(record: WriteRecord, tree: Tree): Map<string, WritePath>
 	return folders;
 }
 
+/**
+ * 덱의 마지막 요청을 거두면 빈 요청 폴더가 남는다. 그대로 두면 나중에 그 덱을 지울 때 허브가 모르는 폴더로 걸린다. 비었을 때만 걷고, 걷지
+ * 못해도 저장은 끝난 것이다.
+ */
+export function pruneRequestFolders(site: Checkout, record: WriteRecord, tree: Tree) {
+	const emptied = new Map<string, WritePath>();
+	for (const path of record.paths) {
+		if (/^decks\/[^/]+\/requests\/[^/]+$/.test(path.text) && !tree.has(path.text)) emptied.set(dirname(path.text), path);
+	}
+	if (!emptied.size) return;
+	for (const name of tree.keys()) emptied.delete(dirname(name));
+	for (const path of emptied.values()) {
+		try {
+			const file = locate(site, path, false);
+			if (!file) continue;
+			const full = dirname(file);
+			const names = readdirSync(full);
+			if (!names.every((name) => finderFile(full, name))) continue;
+			if (names.length) unlinkSync(join(full, '.DS_Store'));
+			rmdirSync(full);
+		} catch {
+			// 다른 프로그램이 그 폴더를 쓰는 중이면 그대로 둔다.
+		}
+	}
+}
+
 /** 모르는 파일이나 빈 하위 폴더가 있으면 지우지 않는다. 마지막 단계에서만 확인한 폴더를 깊은 쪽부터 Finder 파일과 함께 지운다. */
 export function checkDeletedDecks(site: Checkout, record: WriteRecord, tree: Tree, prune = false): boolean {
 	const folders = removedFolders(record, tree);

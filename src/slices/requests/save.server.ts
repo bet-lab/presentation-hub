@@ -1,10 +1,11 @@
 /** 한 번 연 목록의 같은 판에서 기존 글과 새 대상, 답을 확인한다. Git과 HTTP는 저장 서비스가 맡는다. */
 import type { RequestTargetPorts } from './ports.ts';
 import type { RequestPlaceJson } from './place.wire.ts';
-import { formatRequest, parseRequestPath, readRequest, validateRequest, type RequestCatalogJson, type RequestIssueJson, type RequestJson, type RequestTargetJson } from './request.wire.ts';
+import { continued, formatRequest, parseRequestPath, readRequest, validateRequest, type RequestCatalogJson, type RequestIssueJson, type RequestJson, type RequestTargetJson } from './request.wire.ts';
 
 type File = { path: string; decoded: { ok: true; value: unknown } | { ok: false; issues: RequestIssueJson[] } };
-type Change = { target: unknown; text: string } | { status: 'open' | 'doing' | 'done'; reply?: string };
+/** more는 완료한 요청을 다시 열 때 더 필요한 점이다. */
+type Change = { target: unknown; text: string } | { status: 'open' | 'doing' | 'done'; reply?: string; more?: string };
 
 /** 목록에 실을 대상의 이름. 검사와 저장에는 쓰지 않는다. */
 type FindPlace = (deck: string | null, target: RequestTargetJson) => RequestPlaceJson | null;
@@ -38,12 +39,22 @@ export async function openRequests(
 		} else {
 			if (!old) throw new Error('기존 요청 파일을 확인하세요.');
 			// 요청대로 구간을 지우거나 멈춤점을 옮기면 대상이 사라진다. 그 뒤에도 답하고 상태를 바꿀 수 있어야 한다.
-			const { id, at, target, text } = old;
-			checked = readRequest(file, { id, at, target, text, ...patch });
+			const { id, at, target } = old;
+			const { more, ...next } = patch;
+			let { text } = old;
+			if (more !== undefined) {
+				const issue = { file, path: '', rule: 'request-reopen' };
+				if (old.status !== 'done' || next.status !== 'open') {
+					return { ok: false as const, issues: [{ ...issue, message: '완료한 요청만 더 필요한 점을 적어 다시 연다' }] };
+				}
+				if (!more.trim()) return { ok: false as const, issues: [{ ...issue, message: '더 필요한 점을 적는다' }] };
+				text = continued(text, old.reply, more);
+			}
+			checked = readRequest(file, { id, at, target, text, ...next });
 		}
 		if (!checked.ok) return checked;
 		const request: RequestJson = checked.value;
-		const unchanged = old && old.status === request.status && old.reply === request.reply;
+		const unchanged = old && old.status === request.status && old.reply === request.reply && old.text === request.text;
 		return {
 			ok: true as const, request,
 			bytes: unchanged ? null : new TextEncoder().encode(formatRequest(request))
