@@ -115,6 +115,8 @@ export type DeckPlayer = {
 	standing(): ObjectStage | null;
 	/** 켜 둔 동안 닿은 자리의 그림을 세워 두고 저절로 넘기지 않는다. 끄면 멈춘 시각에서 이어 흐른다 */
 	freeze(on: boolean): void;
+	/** freeze 로 세워 둔 동안이다 */
+	frozen(): boolean;
 	/** 화면을 가린 동안 freeze 처럼 세워 둔다. 걷으면 이어 흐르고, 자동 진행의 대기는 처음부터 다시 센다(걷자마자 넘어가지 않게) */
 	cover(on: boolean): void;
 	/**
@@ -545,6 +547,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 			overdue = null;
 			go?.();
 		},
+		frozen: () => frozen,
 		cover: (on) => {
 			if (covered === on) return;
 			covered = on;

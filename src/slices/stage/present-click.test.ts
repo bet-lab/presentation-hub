@@ -13,7 +13,8 @@ afterEach(() => {
 function setup(html = '<p>글</p>') {
 	document.body.innerHTML = html;
 	const next = vi.fn();
-	close = listenPresentClick(document, { next });
+	const frozen = vi.fn(() => false);
+	close = listenPresentClick(document, { next, frozen });
 	/** ms 는 사건이 난 때다 */
 	const at = <E extends Event>(event: E, ms: number): E => Object.defineProperty(event, 'timeStamp', { value: ms });
 	const press = (o: { on?: string; x?: number; to?: number; ms?: number; type?: string; init?: MouseEventInit } = {}): void => {
@@ -24,7 +25,7 @@ function setup(html = '<p>글</p>') {
 		target?.dispatchEvent(at(new MouseEvent('click', { ...init, clientX: o.to ?? x }), ms + 80));
 	};
 	const window_ = (type: 'focus' | 'blur', ms: number): void => void window.dispatchEvent(at(new Event(type), ms));
-	return { next, press, window_ };
+	return { next, frozen, press, window_ };
 }
 
 describe('발표 화면의 마우스 누름', () => {
@@ -46,12 +47,12 @@ describe('발표 화면의 마우스 누름', () => {
 		expect(next).toHaveBeenCalledTimes(1);
 	});
 
-	it('주석 도구로 물체를 고르는 동안에는 넘기지 않고, 도구를 끄면 다시 넘긴다', () => {
-		const { next, press } = setup();
-		document.documentElement.setAttribute('data-t3code-annotation-tool', 'select');
+	it('주석 도구가 그림을 세워 둔 동안에는 넘기지 않고, 도구를 끄면 다시 넘긴다', () => {
+		const { next, frozen, press } = setup();
+		frozen.mockReturnValue(true);
 		press();
 		expect(next).not.toHaveBeenCalled();
-		document.documentElement.removeAttribute('data-t3code-annotation-tool');
+		frozen.mockReturnValue(false);
 		press();
 		expect(next).toHaveBeenCalledTimes(1);
 	});

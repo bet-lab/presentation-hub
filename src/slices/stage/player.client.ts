@@ -239,6 +239,7 @@ export function createPlayer(o: PlayerOptions): Player {
 			seek: (at) => decks.seek(at),
 			position: () => decks.position(),
 			arrival: (slide) => decks.arrival(slide),
+			frozen: () => decks.frozen(),
 			cover: (on) => decks.cover(on)
 		},
 		capture: capture.watch

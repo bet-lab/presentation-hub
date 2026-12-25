@@ -51,7 +51,7 @@ export type DeckDocumentOptions = {
 	/** 기기의 화면을 켜 두는 길 */
 	wake: ScreenWake;
 	/** 덱 길. 이 문서가 덱을 열고 키와 명령을 넣는다 */
-	decks: Pick<DeckPlayer, 'open' | 'key' | 'next' | 'prev' | 'seek' | 'position' | 'arrival' | 'cover'>;
+	decks: Pick<DeckPlayer, 'open' | 'key' | 'next' | 'prev' | 'seek' | 'position' | 'arrival' | 'cover' | 'frozen'>;
 	/** 덱의 파일을 받는 길. 발표 문서가 아직 보이지 않은 구간의 파일을 미리 받는다 */
 	files: DeckFiles;
 	/** 캡처 창구가 듣는 곳. 이 문서가 받은 알림을 그대로 넘긴다 */
@@ -303,7 +303,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 					})
 				);
 				held.push(listenPresentTouch(doc, { next: () => turn(o.decks.next), prev: () => turn(o.decks.prev), middle: buttons.tapped }));
-				held.push(listenPresentClick(doc, { next: () => turn(o.decks.next) }));
+				held.push(listenPresentClick(doc, { next: () => turn(o.decks.next), frozen: o.decks.frozen }));
 			}
 			o.decks.open(new DeckMessage(LoadSeq.boot(), deck.source, deck.scenes, deck.themes, at), 'first');
 			// 해시가 없던 주소에 토큰과 첫 자리를 단다. 연 덱이 없으면(펴지 못했다) 적을 자리가 없어 그대로다
