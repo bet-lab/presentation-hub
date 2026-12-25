@@ -175,12 +175,13 @@ type Side = { number: number; first: number; count: number; segment: SegmentJson
 type Cause = 'props' | 'scene' | 'code' | 'theme' | 'adjust' | 'canvas' | 'beats' | 'enter' | 'source' | 'pageFrame' | 'notes';
 type ChangesJson = {
 	live: string; head: string; base: string;                // 견준 세 커밋
-	tag: string;                                              // 승인할 때 If-Match로 보내는 태그
+	tag: string;                                              // 승인할 때 If-Match로 보내는 태그. 승인할 수 없으면 빈 글
 	owner: 'hub' | 'files';
-	blocks: { code: 'dirty' | 'catchup' | 'build' | 'both' | 'conflict'; message: string }[];   // 비어 있으면 승인할 수 있다
+	blocks: { code: 'dirty' | 'catchup' | 'build' | 'both' | 'conflict' | 'readonly'; message: string }[];   // 비어 있으면 승인할 수 있다
 	decks: {
 		id: string; title: string; kind: 'changed' | 'added' | 'removed';
 		canvas: { now: CanvasJson | null; next: CanvasJson | null }; settings: DeckSetting[]; theme: boolean;
+		both: boolean;                                        // 같은 덱 설정을 양쪽에서 다르게 고쳤다
 		segments: { id: string; kind: 'changed' | 'added' | 'removed' | 'moved'; moved: boolean; causes: Cause[]; both: boolean; now: Side | null; next: Side | null }[];
 	}[];
 	outside: string[];                                        // 어느 구간과도 이어지지 않는 바뀐 경로
@@ -191,15 +192,16 @@ type ChangesJson = {
 201 { commit: string; requests: string[] }
 409 { message: string; gone: { deck: string; segment: string }[] }                   // 하나라도 가리킬 곳이 없으면 아무것도 쓰지 않는다
 
-// 승인은 지금 있는 POST /api/hub/experiments의 { action: 'land', name }이다. If-Match는 위의 tag다
+// 승인은 지금 있는 POST /api/experiments의 { action: 'land', name }이다. If-Match는 위의 tag다
 ```
 
 **결정.**
-- 바뀐 구간은 공통 조상과 실험을 견줘 정한다. 라이브에서만 바뀐 구간은 싣지 않는다. 조상과 견줘 라이브에서도 바뀐 구간이고 두 결과가 다르면 `both`다.
+- 바뀐 구간은 공통 조상과 실험을 견줘 정한다. 라이브에서만 바뀐 구간은 싣지 않는다.
+- 승인하면 실험이 바꾼 구간은 화면에 보인 것이, 나머지는 라이브의 것이 되어야 한다. 다르게 나올 수 있는 구간은 `both`다. 양쪽에서 값을 다르게 고쳤거나, 그 구간의 장면이나 테마를 양쪽에서 다르게 고쳤거나, 시험 병합한 덱에 기대한 값으로 한 번만 나오지 않는 구간이다. 마지막 경우는 실험이 바꾸지 않은 구간도 싣는다. 같은 덱 설정을 다르게 고쳤으면 덱의 `both`가 참이다.
 - 장면 코드는 바뀐 경로를 두 세대의 `sceneInputs`에서 찾아 그 장면을 쓰는 구간에 `code`를 붙인다. 세대가 없으면 `scenes/<장면>/` 폴더로만 가린다. 테마 폴더가 바뀌면 그 테마를 쓰는 덱에 `theme`을 참으로 하고 구간의 까닭에 `theme`을 넣는다.
 - 태그와 두 커밋은 쓰기 차례 안에서 함께 정하고, 견주기와 시험 병합은 차례를 내준 뒤에 한다.
-- **막는 까닭.** 저장하지 않은 파일 변경은 `dirty`, 따라잡는 중은 `catchup`, 실험의 마지막 빌드 실패는 `build`, 같은 구간을 다르게 고침은 `both`, 시험 병합의 충돌은 `conflict`다. 문장에 무엇을 하면 풀리는지 적는다. 파일 편집자가 맡은 실험이면 `hub catchup`이나 `hub save`를, 허브가 맡은 실험이면 화면의 단추를 가리킨다.
-- **승인.** `land`만 파일 편집자가 맡은 실험에도 연다. 나머지 동작은 지금처럼 허브가 맡은 실험에만 한다. 태그가 맞아도 `dirty`이거나 `both`이면 409다. 합친 뒤에도 소유와 감시가 그대로다. 검사가 거절하면 `hub land`와 같은 까닭을 준다.
+- **막는 까닭.** 저장하지 않은 파일 변경은 `dirty`, 따라잡는 중은 `catchup`, 실험의 마지막 빌드 실패는 `build`, `both`인 구간이나 덱이 있으면 `both`, 시험 병합이 충돌하거나 합친 덱을 읽을 수 없으면 `conflict`, 이 허브에서 합칠 수 없는 작업 공간은 `readonly`다. 문장에 무엇을 하면 풀리는지 적는다. 파일 편집자가 맡은 실험이면 `hub catchup`이나 `hub save`를, 허브가 맡은 실험이면 화면의 단추를 가리킨다.
+- **승인.** `land`만 파일 편집자가 맡은 실험에도 연다. 나머지 동작은 지금처럼 허브가 맡은 실험에만 한다. 태그가 맞아도 `dirty`, `both`, `conflict`이면 409다. 합친 뒤에도 소유와 감시가 그대로다. 검사가 거절하면 `hub land`와 같은 까닭을 준다.
 - **돌려보내기.** 파일 편집자가 맡은 실험이면 자동 저장과 같은 저장을 한 번 하고, 막혀 있으면 그 까닭을 409로 준다. 요청 파일을 모두 한 커밋에 더한다. 제목은 `요청 N개 등록`이다. 후보 전체 검사는 건너뛰고 요청 파일의 검사는 그대로 한다.
 - 구간이 실험에서 지워졌으면 남아 있는 앞 구간(없으면 뒤 구간)을 가리키고 글 앞에 「지워진 구간 「<이름>」(<id>)에 대한 요청입니다.」를 붙인다. 덱이 없거나 읽을 수 없거나 구간이 없으면 `gone`이다.
 - 기다리는 사이 실험이 바뀌어도 돌려보내기는 받는다. 글이 가리키는 것은 커밋이 아니라 구간이다.
@@ -244,3 +246,6 @@ type ChangesJson = {
 - 겹쳐 보기에 쓸 더 큰 그림. 작은 그림을 겹쳐도 자리의 차이는 보인다.
 - 실험끼리의 비교와 여러 실험의 한꺼번에 승인.
 - 비교 화면에서 고른 구간만 합치기. 커밋을 나누어야 한다.
+- 라이브에만 있는 구간이나 덱이 실험에서 고친 장면이나 테마를 쓰면 승인 뒤 그림이 달라진다. 지금은 목록에 싣지 않는다.
+- `decks/<id>/requests`가 폴더가 아니라 커밋된 파일이면 돌려보내기가 늘 다시 보내라고만 답한다.
+- 돌려보내기 도중 프로세스가 죽으면 다시 보낸 요청이 두 벌이 될 수 있다.
