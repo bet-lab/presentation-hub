@@ -3,12 +3,15 @@
 	import { causeText } from './change-list.client.ts';
 	import type { SegmentChange } from './changes.wire.ts';
 	import ListPicture from './ListPicture.svelte';
+	import { placeKey } from './notes.client.ts';
 	import type { ReviewView } from './review-view.svelte.ts';
 
 	let { view, outside }: { view: ReviewView; outside: readonly string[] } = $props();
 	let unfolded = $state(false);
 	const deck = $derived(view.deck);
 	const { pictures } = $derived(view);
+	/** 복제한 덱은 구간의 이름이 원본과 같다. 덱을 바꾸면 줄을 새로 만들어 앞 덱의 그림이 남지 않게 한다. */
+	const keyOf = ({ id }: SegmentChange) => placeKey(deck?.id ?? '', id);
 	const ratio = (item: SegmentChange) => {
 		const canvas = deck?.canvas[item.next ? 'next' : 'now'];
 		return canvas ? canvas.w + '/' + canvas.h : '16/9';
@@ -49,11 +52,11 @@
 			{#if deck.both}<p class="mt-1 text-2xs font-medium text-warning">라이브에서도 고침</p>{/if}
 		</section>
 	{/if}
-	{#if view.seen.length}<ol class="segments">{#each view.seen as item (item.id)}{@render change(item)}{/each}</ol>{/if}
+	{#if view.seen.length}<ol class="segments">{#each view.seen as item (keyOf(item))}{@render change(item)}{/each}</ol>{/if}
 	{#if view.folded.length}
 		<details class="segments" bind:open={unfolded} data-folded>
 			<summary class="cursor-pointer px-3 py-2.5 text-xs text-muted-foreground hover:text-foreground">멈춘 화면이 같은 구간 {view.folded.length}개</summary>
-			<ol>{#each view.folded as item (item.id)}{@render change(item)}{/each}</ol>
+			<ol>{#each view.folded as item (keyOf(item))}{@render change(item)}{/each}</ol>
 		</details>
 	{/if}
 	{#if outside.length}

@@ -3,7 +3,7 @@ import type { GenerationsJson } from './generation.wire.ts';
 import { scenePathKey } from './scene-source.server.ts';
 
 /**
- * 마지막에 준 세대가 실험의 것이다. 어느 세대도 모르는 장면의 파일이면 그 자리가 null이다.
+ * 처음에 준 세대가 라이브의 것이고 마지막에 준 세대가 실험의 것이다. 어느 세대도 모르는 장면의 파일이면 그 자리가 null이다.
  * settled가 거짓이면 아직 없거나 옛 파일로 지은 세대라 장면을 잘못 가릴 수 있다. 빌드가 실패한 쪽은 기다려도 달라지지 않는다.
  */
 export function sceneUse(paths: readonly string[], ...snapshots: readonly (GenerationsJson & { settled: boolean })[]) {
@@ -17,5 +17,7 @@ export function sceneUse(paths: readonly string[], ...snapshots: readonly (Gener
 		return found.size || known.has(path.split('/')[1]) ? [...found].sort() : null;
 	});
 	const settled = snapshots.every(({ generation, lastBuild, settled }) => lastBuild?.ok === false || (generation !== null && settled));
-	return { failed: snapshots.at(-1)?.lastBuild?.ok === false, settled, scenes };
+	const id = (snapshot?: GenerationsJson) => snapshot?.generation?.manifest.id ?? '';
+	const built = { now: id(snapshots.at(0)), next: id(snapshots.at(-1)) };
+	return { failed: snapshots.at(-1)?.lastBuild?.ok === false, settled, built, scenes };
 }

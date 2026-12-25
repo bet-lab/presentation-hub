@@ -34,7 +34,9 @@ const deck = v.object({
 });
 const changes = v.object({
 	live: text, head: text, base: text, tag: text, owner: v.picklist(['hub', 'files']),
-	blocks: v.array(v.object({ code: text, message: text })), decks: v.array(deck), outside: v.array(text)
+	blocks: v.array(v.object({ code: text, message: text })),
+	/** 라이브와 실험의 그림을 그린 세대다. 아직 없으면 빈 글이다. */
+	built: v.object({ now: text, next: text }), decks: v.array(deck), outside: v.array(text)
 });
 
 export type ChangeCause = v.InferOutput<typeof cause>;
@@ -53,7 +55,9 @@ export const readChanges = (raw: unknown) => read(changes, raw);
 export const readMessage = (raw: unknown) => read(v.object({ message: text }), raw)?.message ?? '';
 /** 돌려보낸 글 가운데 실험에서 가리킬 구간을 찾지 못한 것이다. */
 export const readGone = (raw: unknown) => read(v.object({ gone: v.array(v.object({ deck: text, segment: text })) }), raw)?.gone ?? [];
-export const readReturned = (raw: unknown) => read(v.object({ commit: v.pipe(text, v.nonEmpty()), requests: v.array(text) }), raw);
+/** parent는 요청을 더하기 바로 앞의 커밋이다. */
+export const readReturned = (raw: unknown) =>
+	read(v.object({ commit: v.pipe(text, v.nonEmpty()), parent: v.pipe(text, v.nonEmpty()), requests: v.array(text) }), raw);
 export const readLanded = (raw: unknown) => read(v.object({ state: v.picklist(['landed', 'unchanged']) }), raw)?.state ?? null;
 
 const versions = v.object({ versions: v.array(v.object({ commit: v.pipe(text, v.nonEmpty()), tag: text })) });

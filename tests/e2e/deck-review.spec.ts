@@ -1,12 +1,12 @@
 /** 실험의 비교 화면. 공개 예제의 사본에서 만든 실험을 빌드한 허브로 열어, 견주고 돌려보내고 합친다. */
-import { readdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, type Page } from '@playwright/test';
 import type { DeckJson, SegmentJson } from '../../src/slices/deck-editing/index.ts';
 import { gitIn } from '../helpers/content-repo.ts';
 import { hydrated } from '../helpers/hub-screen.ts';
 import { clipboard } from '../helpers/library-e2e.ts';
-import { editPages, editScene, open, test, type Trial } from './deck-review-fixture.ts';
+import { cards, editPages, editScene, open, SCENE, test, type Trial } from './deck-review-fixture.ts';
 
 test.setTimeout(240_000);
 const SLOW = { timeout: 60_000 };
@@ -17,7 +17,9 @@ const approve = (page: Page) => page.locator('[data-approve]:visible');
 const row = (page: Page, id: string) => page.locator(`[data-change="${id}"]`);
 const field = (page: Page) => page.getByRole('textbox', { name: '고칠 점' });
 const back = (page: Page, count: number) => page.getByRole('button', { name: `고칠 점 ${count}개 돌려보내기` }).and(shown(page));
-const copy = (page: Page) => page.getByRole('button', { name: '부탁할 글 복사' }).and(shown(page)).click();
+const again = (page: Page) => notice(page).getByRole('button', { name: '다시 읽기' }).click();
+const ask = (page: Page) => page.getByRole('button', { name: '부탁할 글 복사' }).and(shown(page));
+const copy = (page: Page) => ask(page).click();
 const leave = async (page: Page, text: string) => {
 	await field(page).fill(text);
 	await page.getByRole('button', { name: '남기기' }).click();
@@ -127,6 +129,31 @@ test('장면 코드만 바뀐 구간은 멈춘 화면이 같으면 접고, 다�
 	await expect(row(page, 'second')).toBeVisible();
 });
 
+test('장면을 새로 짓는 동안에는 앞 세대의 그림으로 견주거나 접지 않고, 다 지으면 새 그림으로 견준다', async ({ page, site }) => {
+	const trial = await site.take('building');
+	await open(page, site, 'building');
+	const release = site.holdBuilds();
+	try {
+		// 장면 파일만 저장해도 보던 화면에 알린다.
+		await editScene(trial);
+		await trial.save();
+		await expect(notice(page)).toContainText('내용이 바뀌었습니다. 다시 보세요.', SLOW);
+		await again(page);
+		await expect(page.locator('[data-block=build]')).toBeVisible(SLOW);
+		await expect(page.locator('[data-change]')).toHaveCount(4);
+		await drawn(page);
+		await expect(page.locator('[data-summary]')).toHaveText('구간 4개가 바뀌었습니다.');
+		await expect(page.locator('[data-folded]')).toHaveCount(0);
+		await expect(approve(page)).toBeDisabled();
+	} finally {
+		await release();
+	}
+	await expect(page.locator('[data-summary]')).toHaveText('구간 4개가 바뀌었습니다. 그 가운데 3개는 멈춘 화면이 같습니다.', SLOW);
+	await expect(page.locator('[data-review=late]')).toContainText('멈춤점 1부터 다름');
+	await expect(notice(page)).toHaveCount(0);
+	await expect(approve(page)).toBeEnabled();
+});
+
 test('고칠 점을 여러 구간에 적어 두고 한 커밋으로 돌려보낸다', async ({ page, site }) => {
 	const copies = await clipboard(page);
 	const trial = await site.take('notes');
@@ -184,6 +211,69 @@ test('고칠 점을 여러 구간에 적어 두고 한 커밋으로 돌려보낸
 	await expect(field(page)).toHaveValue('아직 쓰는 글');
 });
 
+test('돌려보낼 때 함께 저장된 장면 수정은 다시 본 뒤에 승인하게 한다', async ({ page, site }) => {
+	const trial = await site.take('along');
+	await editScene(trial);
+	await trial.save();
+	// 알림이 끊겨 파일이 다시 바뀐 것을 모르는 화면이다. 바뀐 구간의 목록도 그대로다.
+	await page.route('**/events', (route) => route.abort());
+	await open(page, site, 'along', '?deck=cards&segment=late');
+	await leave(page, '글을 줄여 주세요.');
+	const file = join(trial.root, SCENE);
+	await writeFile(file, (await readFile(file, 'utf8')).replace('두 번째 화면에만 있는 글', '아직 보지 못한 글'));
+	await back(page, 1).click();
+	const sent = page.getByRole('dialog', { name: '고칠 점을 요청으로 남겼습니다.' });
+	await expect(sent).toBeVisible(SLOW);
+	await expect(notice(page)).toContainText('내용이 바뀌었습니다. 다시 보세요.', SLOW);
+	await expect(approve(page)).toBeDisabled();
+	// 돌려보내는 단추는 사라졌으므로 늘 있는 단추로 초점이 간다.
+	await page.keyboard.press('Escape');
+	await expect(sent).toHaveCount(0);
+	await expect(ask(page)).toBeFocused();
+	expect(await gitIn(trial.root)('log', '-2', '--format=%s')).toBe('요청 1개 등록\n실험 작업 사본 저장\n');
+});
+
+test('다시 읽어도 보던 덱과 구간에 머물고, 목록에서 빠진 구간에 쓰던 글도 보고 지운다', async ({ page, site }) => {
+	const trial = await site.take('stay');
+	const pages = await trial.read('pages');
+	await trial.write('pages', changed(pages, { life: { notes: '고친 노트' }, closing: { notes: '고친 노트' } }));
+	await trial.save();
+	await open(page, site, 'stay');
+	await row(page, 'closing').click();
+	await field(page).fill('맺는 말에 쓰던 글');
+
+	// 이름이 앞서는 덱과, 구간의 이름이 그 덱과 같은 사본이 함께 바뀐다.
+	await retitle(trial, 'first', '원래 덱에서 고친 제목');
+	await mkdir(join(trial.root, 'decks/cards-copy'));
+	await trial.write('cards-copy', { ...cards, id: 'cards-copy', title: '카드 묶음 사본' });
+	await trial.save();
+	await expect(notice(page)).toContainText('내용이 바뀌었습니다. 다시 보세요.', SLOW);
+	await again(page);
+	const decks = page.getByRole('combobox', { name: '바뀐 덱' });
+	await expect(decks).toHaveValue('pages', SLOW);
+	await expect(page.locator('[data-review=closing]')).toBeVisible();
+	await expect(field(page)).toHaveValue('맺는 말에 쓰던 글');
+
+	// 덱을 바꾸면 이름이 같은 구간의 줄에 앞 덱의 그림이 남지 않는다.
+	const picture = row(page, 'first').locator('img');
+	await page.route('**/decks/cards-copy/thumbnails/**', (route) => route.fulfill({ status: 404 }));
+	await decks.selectOption('cards');
+	await expect(picture).toBeVisible(SLOW);
+	await decks.selectOption('cards-copy');
+	await expect(page.locator('[data-change]')).toHaveCount(4);
+	await expect(picture).toHaveCount(0);
+
+	await trial.write('pages', pages);
+	await trial.save();
+	await expect(notice(page)).toContainText('내용이 바뀌었습니다. 다시 보세요.', SLOW);
+	await again(page);
+	await expect(decks).toHaveValue('cards-copy', SLOW);
+	const strays = page.locator('[data-strays]');
+	await expect(strays).toContainText(/남기지 않은 글\s*맺는 말에 쓰던 글/);
+	await strays.getByRole('button', { name: '고칠 점 지우기' }).click();
+	await expect(strays).toHaveCount(0);
+});
+
 test('보는 동안 실험이 바뀌면 쓰던 글을 남긴 채 다시 보게 하고, 모르고 승인해도 합치지 않는다', async ({ page, site }) => {
 	const trial = await site.take('moving');
 	await retitle(trial, 'second', '처음 고친 제목');
@@ -199,7 +289,7 @@ test('보는 동안 실험이 바뀌면 쓰던 글을 남긴 채 다시 보게 �
 	await expect(approve(page)).toBeDisabled();
 	await expect(values).toContainText('처음 고친 제목');
 	await expect(field(page)).toHaveValue('쓰던 글');
-	await notice(page).getByRole('button', { name: '다시 읽기' }).click();
+	await again(page);
 	await expect(values).toContainText('다시 고친 제목', SLOW);
 	await expect(field(page)).toHaveValue('쓰던 글');
 	await expect(notice(page)).toHaveCount(0);
@@ -264,7 +354,8 @@ test('승인을 막는 까닭을 서버의 문장으로 보이고, 부탁할 글
 	await writeFile(join(broken.root, 'scenes/sample-card/Scene.svelte'), '{#if}');
 	await broken.save();
 	await site.edit(null, 'cards', (deck) => changed(deck, { second: { props: { title: '라이브의 제목' } }, late: { props: { title: '늦게 고친 라이브 카드' } } }));
-	await blocked('crossed', 'conflict', 'decks/cards/deck.json');
+	await blocked('crossed', 'both', '「카드 묶음」 2번');
+	await expect(page.locator('[data-block]')).toHaveCount(1);
 	await blocked('mixed', 'both', '라이브 따라잡기');
 	await expect(row(page, 'late')).toContainText('라이브에서도 고침');
 	await blocked('broken', 'build', 'hub status');
@@ -327,14 +418,37 @@ test('거절당하거나 결과를 모르면 까닭을 남기고, 적은 글과 
 	await leave(page, '보내지 못할 글');
 	await answer(RETURN, 503, { message: '확인하지 못했습니다.' });
 	await back(page, 1).click();
-	await expect(notice(page)).toContainText('저장했는지 확인하지 못했습니다.');
+	await expect(notice(page)).toContainText('보낸 고칠 점이 저장됐는지 확인하지 못했습니다.');
 	await expect(notice(page).getByRole('link', { name: '요청 목록 열기' })).toHaveAttribute('href', '/w/refused/requests');
 	await answer(RETURN, 409, { message: '실험에서 가리킬 구간을 찾지 못했습니다.', gone: [{ deck: 'cards', segment: 'third' }] });
 	await back(page, 1).click();
 	await expect(notice(page)).toContainText('실험에서 가리킬 구간을 찾지 못했습니다.');
+	await expect(notice(page)).toContainText('찾지 못한 구간: 「카드 묶음」 3번 「거절당할 제목」');
 	await expect(page.locator('[data-note]')).toContainText('보내지 못할 글');
 	await expect(page.locator('[data-note]')).toContainText('실험에 가리킬 구간이 없어 보내지 못했습니다.');
 	await expect(back(page, 1)).toBeEnabled();
+
+	// 답을 받기 전에 새로 고치면 저장됐는지 모른다. 그림도 잇달아 받지 못하면 멈추고 다시 시도하게 한다.
+	const arrived = Promise.withResolvers<void>();
+	await page.unroute('**' + RETURN);
+	await page.route('**' + RETURN, async (route) => {
+		await route.fetch();
+		arrived.resolve();
+	});
+	await back(page, 1).click();
+	await arrived.promise;
+	const PICTURES = '**/w/refused/decks/cards/thumbnails/**';
+	await page.route(PICTURES, (route) => route.fulfill({ status: 409 }));
+	await page.reload();
+	await expect(notice(page)).toContainText('보낸 고칠 점이 저장됐는지 확인하지 못했습니다.', SLOW);
+	await expect(notice(page).getByRole('link', { name: '요청 목록 열기' })).toBeVisible();
+	await expect(page.locator('[data-note]')).toContainText('보내지 못할 글');
+	expect(await requests(trial.root, 'cards')).toHaveLength(1);
+	const picture = page.locator('[data-side=next] [data-picture]');
+	await expect(picture).toHaveAttribute('data-picture', 'error', SLOW);
+	await page.unroute(PICTURES);
+	await picture.getByRole('button', { name: '다시 시도' }).click();
+	await drawn(page);
 });
 
 test('좁은 화면에서는 위아래로 놓고, 고르개로 넘기며 아래 막대에서 정한다', async ({ browser, site }) => {
@@ -354,8 +468,12 @@ test('좁은 화면에서는 위아래로 놓고, 고르개로 넘기며 아래 
 		await page.getByRole('combobox', { name: '바뀐 구간 고르기' }).selectOption('life');
 		await page.getByRole('button', { name: '다음 멈춤점' }).tap();
 		await expect(page.getByRole('group', { name: '멈춤점' })).toContainText('멈춤점 1 / 2');
+		// 단추가 둘일 때는 글도 보이고, 셋이면 아이콘만 남긴다.
+		const label = page.getByText('부탁할 글 복사', { exact: true }).and(shown(page));
+		await expect(label).toBeInViewport({ ratio: 1 });
 		await leave(page, '휴대폰에서 적은 글');
 		await expect(back(page, 1)).toBeInViewport();
+		await expect(label).toHaveCount(0);
 		await expect(approve(page)).toHaveAttribute('data-approve', 'bottom');
 		const small = await page.locator('[data-changes]').evaluate((root) => [...root.querySelectorAll('button, a, select, summary, input')]
 			.filter((item) => item.checkVisibility()).map((item) => ({ name: item.textContent?.trim() || item.getAttribute('aria-label'), height: item.getBoundingClientRect().height }))

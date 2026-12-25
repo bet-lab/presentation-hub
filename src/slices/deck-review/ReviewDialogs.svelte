@@ -1,17 +1,23 @@
 <!-- 돌려보낸 뒤 붙여 넣을 글과, 적은 글을 두고 합칠 때의 확인 -->
 <script lang="ts">
 	import Copy from '@lucide/svelte/icons/copy';
+	import { tick } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as Dialog from '$hub-ui/ui/dialog/index.ts';
 	import type { ReviewView } from './review-view.svelte.ts';
 
-	let { view, name, copy, asking = $bindable() }: { view: ReviewView; name: string; copy: (text: string) => void; asking: boolean } = $props();
+	let { view, name, copy, refocus, asking = $bindable() }: {
+		view: ReviewView; name: string; copy: (text: string) => void;
+		/** 돌려보내는 단추는 보내고 나면 사라진다. 늘 있는 단추로 초점을 옮긴다. */
+		refocus: () => void;
+		asking: boolean;
+	} = $props();
 	const TALL = '[@media(hover:none)]:h-11';
 </script>
 
 <Dialog.Root bind:open={() => !!view.sent, (open) => { if (!open) view.closeSent(); }}>
-	<Dialog.Content class="gap-3 p-5 sm:max-w-lg">
+	<Dialog.Content class="gap-3 p-5 sm:max-w-lg" onCloseAutoFocus={(event) => { event.preventDefault(); void tick().then(refocus); }}>
 		<Dialog.Header class="text-left">
 			<Dialog.Title class="text-base font-semibold">고칠 점을 요청으로 남겼습니다.</Dialog.Title>
 			<Dialog.Description class="text-sm break-keep">아래 글을 에이전트 대화에 붙여 넣으면 요청을 읽고 이어서 고칩니다.</Dialog.Description>

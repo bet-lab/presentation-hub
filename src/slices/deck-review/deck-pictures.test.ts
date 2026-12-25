@@ -25,6 +25,7 @@ function open(replies: Record<string, Response | Error>, workspace: string | nul
 
 it('라이브와 실험의 그림을 덱을 마지막으로 바꾼 커밋과 읽은 세대로 청한다', async () => {
 	const live = await open({ [LIVE]: history(), '/hub/decks/talk/stops?at=c1': stops() }, null);
+	expect(live?.generation).toBe('gen 1');
 	expect(live?.address(side('a', 0, 3), 1)).toBe('/hub/decks/talk/thumbnails/1?generation=gen+1&at=c1');
 	const trial = await open({ [TRIAL]: history(), '/hub/w/new%20look/decks/talk/stops?at=c1': stops() });
 	expect(trial?.address(side('c', 4, 2), 1)).toBe('/hub/w/new%20look/decks/talk/thumbnails/5?generation=gen+1&at=c1');

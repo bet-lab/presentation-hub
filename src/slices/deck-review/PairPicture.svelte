@@ -8,8 +8,8 @@
 		/** 덱을 여는 중이면 undefined, 그릴 수 없으면 null이다. */
 		src: string | null | undefined;
 		ratio: string; name: string;
-		/** again이면 사용자가 다시 시도한 것이다. */
-		reopen: (again?: boolean) => void;
+		/** again이면 사용자가 다시 시도한 것이다. 다시 열지 않았으면 거짓이다. */
+		reopen: (again?: boolean) => boolean;
 	} = $props();
 
 	/** 이보다 오래 걸리면 앞 그림을 지우고 받는 중임을 알린다. */
@@ -26,7 +26,7 @@
 		const clock = setTimeout(() => { late = true; }, PATIENCE);
 		const target = src;
 		const release = target ? pictures.want(target, 0, (result) => {
-			if (result === 'changed') reopen();
+			if (result === 'changed') failed = !reopen();
 			else if (result === 'failed') failed = true;
 			else drawn = { src: target, url: result.url };
 		}) : undefined;

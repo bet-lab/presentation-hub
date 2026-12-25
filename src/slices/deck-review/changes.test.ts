@@ -10,7 +10,7 @@ const deck = {
 	id: 'talk', title: '발표', kind: 'changed', canvas: { now: { w: 1280, h: 720 }, next: { w: 1280, h: 720 } },
 	settings: [], theme: false, both: false, segments: [row]
 };
-const body = { live: 'a', head: 'b', base: 'c', tag: '"t"', owner: 'files', blocks: [], decks: [deck], outside: [] };
+const body = { live: 'a', head: 'b', base: 'c', tag: '"t"', owner: 'files', blocks: [], built: { now: 'g1', next: '' }, decks: [deck], outside: [] };
 const changesOf = (raw: unknown): ChangesJson => {
 	const changes = readChanges(raw);
 	if (!changes) throw new Error('비교의 꼴이 맞지 않다');
@@ -26,7 +26,7 @@ describe('서버의 답', () => {
 	});
 
 	it('꼴이 틀린 답은 읽지 않는다', () => {
-		for (const wrong of [null, {}, { ...body, tag: undefined }, { ...body, decks: [{ ...deck, segments: [{ ...row, kind: 'other' }] }] }]) {
+		for (const wrong of [null, {}, { ...body, tag: undefined }, { ...body, built: undefined }, { ...body, decks: [{ ...deck, segments: [{ ...row, kind: 'other' }] }] }]) {
 			expect(readChanges(wrong)).toBeNull();
 		}
 	});

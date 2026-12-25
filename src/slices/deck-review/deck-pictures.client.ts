@@ -3,6 +3,8 @@ import { readDeck, readStops, type ChangeSide } from './changes.wire.ts';
 import { deckVersion, workspacePath, type DeckPlace } from './deck-version.client.ts';
 
 export type DeckPictures = {
+	/** 그림을 그린 세대다. */
+	generation: string;
 	/** 지금 장면으로 그릴 수 없는 구간이면 null이다. */
 	address(side: Pick<ChangeSide, 'first' | 'count' | 'segment'>, stop: number): string | null;
 };
@@ -28,6 +30,7 @@ export async function openDeckPictures(place: DeckPlace): Promise<DeckPictures |
 		if (!missing) return null;
 		const query = '?' + new URLSearchParams({ generation: stops.generation, at });
 		return {
+			generation: stops.generation,
 			address({ first, count, segment }, stop) {
 				if (dropped.has(segment.id)) return null;
 				const before = missing.slice(0, Math.max(0, missing.findIndex(({ id }) => id === segment.id)));

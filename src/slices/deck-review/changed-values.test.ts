@@ -21,7 +21,7 @@ const scenes: SceneMeta[] = [
 			}
 		}
 	},
-	{ id: 'quote', name: '인용', fields: { title: text('제목') } }
+	{ id: 'quote', name: '인용', fields: { title: text('인용한 글') } }
 ];
 const names: EditorNames = {
 	title: ({ scene, props }) => String(props.title ?? scene),
@@ -81,9 +81,10 @@ describe('내용', () => {
 });
 
 describe('내용 밖의 까닭', () => {
-	it('장면을 바꾸면 장면의 이름과 새 장면의 칸 이름으로 적는다', () => {
-		expect(values({}, { scene: 'quote', props: { title: '새 제목' } })).toEqual([
-			{ label: '장면', before: '규칙 하나', after: '인용' }, { label: '제목', before: '첫 제목', after: '새 제목' }
+	it('장면을 바꾸면 새 장면의 칸 이름으로 적고, 앞 장면에만 있던 칸은 앞 장면의 이름과 단위로 적는다', () => {
+		expect(values({ props: { title: '첫 제목', points: ['하나', '둘'], gap: 8 } }, { scene: 'quote', props: { title: '새 제목' } })).toEqual([
+			{ label: '장면', before: '규칙 하나', after: '인용' }, { label: '인용한 글', before: '첫 제목', after: '새 제목' },
+			{ label: '줄', before: '하나, 둘', after: null }, { label: '간격', before: '8 px', after: null }
 		]);
 		expect(values({}, { sceneVersion: 2, seed: 7 })).toEqual([
 			{ label: '장면 버전', before: '1', after: '2' }, { label: '장면의 무작위 값', before: '1', after: '7' }
@@ -104,6 +105,15 @@ describe('내용 밖의 까닭', () => {
 			{ props: { points: ['둘째'] }, adjust: [{ at: '/points/0', text: '둘째', size: 20 }] },
 			{ props: { points: ['첫째', '둘째'] }, adjust: [{ at: '/points/1', text: '둘째', size: 20 }] }
 		)).toEqual([{ label: '줄 1', before: null, after: '첫째' }]);
+	});
+
+	it('같은 글이 두 칸에 있을 때 값을 다른 칸으로 옮겨 달면 두 칸을 모두 적는다', () => {
+		const props = { title: '같은  글\n둘째 줄', points: ['같은 글'] };
+		expect(values(
+			{ props, adjust: [{ at: '/title', text: '같은 글', size: 20 }] }, { props, adjust: [{ at: '/points/0', text: '같은 글', size: 20 }] }
+		)).toEqual([
+			{ label: '같은 글', before: '손대지 않음', after: '글자 크기 20px' }, { label: '같은 글', before: '글자 크기 20px', after: '손대지 않음' }
+		]);
 	});
 
 	it('비율, 전환, 묶음, 출처, 쪽 틀을 적는다', () => {

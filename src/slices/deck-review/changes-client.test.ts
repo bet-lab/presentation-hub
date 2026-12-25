@@ -10,10 +10,16 @@ const deck = (...ids: string[]) => ({
 	segments: ids.map((id) => ({ id, kind: 'changed', moved: false, causes: ['props'], both: false, behind: false, now: side(id), next: side(id) }))
 });
 const changes = (more: object = {}) => ({
-	live: 'live-1', head: 'head-1', base: 'base', tag: '"tag-1"', owner: 'files', blocks: [], decks: [deck('one')], outside: [], ...more
+	live: 'live-1', head: 'head-1', base: 'base', tag: '"tag-1"', owner: 'files', blocks: [], built: { now: 'live-gen', next: 'trial-gen' },
+	decks: [deck('one')], outside: [], ...more
 });
+const drawnBy = (next: string) => ({ built: { now: 'live-gen', next } });
+const building = { blocks: [{ code: 'build', message: '장면을 짓는 중입니다.' }] };
+/** 요청을 더한 커밋이다. parent는 그 바로 앞의 커밋이다. */
+const returned = (parent = 'head-1', commit = 'returned') => Response.json({ commit, parent, requests: ['a'] }, { status: 201 });
 const refused = (status: number, message: string, more: object = {}) => Response.json({ message, ...more }, { status });
 const note = { id: 1, deck: 'talk', segment: 'one', beat: null, stop: 0, number: 1, title: 'one', text: '고쳐 주세요.' };
+const LOST = '보낸 고칠 점이 저장됐는지 확인하지 못했습니다. 다시 보내기 전에 요청 목록에 같은 글이 있는지 확인하세요.';
 
 function source() {
 	return Object.assign(new EventTarget(), {
@@ -22,7 +28,10 @@ function source() {
 	});
 }
 
-function session(...replies: (Response | Error | Promise<Response>)[]) {
+type Reply = Response | Error | Promise<Response>;
+const session = (...replies: Reply[]) => resumed([], ...replies);
+/** lost는 앞서 보내고 답을 받지 못한 글이 있는 덱이다. */
+function resumed(lost: string[], ...replies: Reply[]) {
 	const states: ReviewState[] = [];
 	const [workspace, live] = [source(), source()];
 	const request = vi.fn<typeof fetch>(async () => {
@@ -32,14 +41,14 @@ function session(...replies: (Response | Error | Promise<Response>)[]) {
 		return reply;
 	});
 	const review = createReview({
-		name: 'new-look', base: '/hub', request, publish: (state) => states.push(state),
+		name: 'new-look', base: '/hub', lost, request, publish: (state) => states.push(state),
 		openEvents: (url) => url.startsWith('/hub/w/') ? workspace : live
 	});
 	const last = () => states[states.length - 1];
-	return { review, request, workspace, live, state: last, reply: (...more: typeof replies) => replies.push(...more) };
+	return { review, request, workspace, live, state: last, reply: (...more: Reply[]) => replies.push(...more) };
 }
 
-async function opened(...replies: Parameters<typeof session>) {
+async function opened(...replies: Reply[]) {
 	const found = session(Response.json(changes()), ...replies);
 	found.review.start();
 	await tick();
@@ -132,6 +141,46 @@ it('커밋이 그대로면 막힌 까닭과 태그만 새로 받는다. 승인�
 	expect(state()).toMatchObject({ stale: true });
 });
 
+it('승인할 수 있던 목록의 장면이 새로 빌드되면 다시 보게 한다. 막혀 있던 목록은 새 세대를 그대로 받는다', async () => {
+	for (const built of [{ now: 'live-gen', next: 'new-gen' }, { now: 'new-gen', next: 'trial-gen' }]) {
+		const { workspace, state } = await opened(Response.json(changes({ built })));
+		workspace.tell('build');
+		await tick();
+		expect(state()).toMatchObject({ stale: true, changes: drawnBy('trial-gen') });
+	}
+
+	const held = session(Response.json(changes(building)), Response.json(changes(drawnBy('new-gen'))));
+	held.review.start();
+	await tick();
+	const shown = held.state().shown;
+	held.workspace.tell('build');
+	await tick();
+	expect(held.state()).toMatchObject({ stale: false, changes: { blocks: [], ...drawnBy('new-gen') } });
+	expect(held.state().shown).toBe(shown);
+
+	// 세대를 잠깐 읽지 못한 답은 바뀐 것이 아니다. 앞에서 읽은 세대를 그대로 둔다
+	held.reply(Response.json(changes({ built: { now: '', next: '' } })), Response.json(changes(drawnBy('newer-gen'))));
+	held.workspace.tell('build');
+	await tick();
+	expect(held.state()).toMatchObject({ stale: false, changes: drawnBy('new-gen') });
+	held.workspace.tell('build');
+	await tick();
+	expect(held.state()).toMatchObject({ stale: true });
+});
+
+it('장면을 짓는 동안 열었으면 알림이 이어진 뒤 한 번 더 읽어, 그사이 끝난 빌드를 놓치지 않는다', async () => {
+	for (const early of [true, false]) {
+		const { review, request, workspace, state } = session(Response.json(changes(building)), Response.json(changes()));
+		review.start();
+		if (early) workspace.dispatchEvent(new Event('open'));
+		await tick();
+		if (!early) workspace.dispatchEvent(new Event('open'));
+		await tick();
+		expect(request).toHaveBeenCalledTimes(2);
+		expect(state()).toMatchObject({ stale: false, reading: false, changes: { blocks: [] } });
+	}
+});
+
 it('뒤에서 다시 읽다 실패하면 보던 목록을 둔다. 작업 공간이 사라졌으면 알린다', async () => {
 	const { workspace, state, reply } = await opened(refused(503, '읽지 못했습니다.'));
 	workspace.tell();
@@ -201,7 +250,7 @@ it('거절한 까닭은 줄마다 나눠 남긴다. 막힌 까닭이 달라졌�
 });
 
 it('승인의 결과를 모르면 다시 보내지 않고 목록부터 읽는다. 남은 것이 없으면 합쳐진 것이다', async () => {
-	const done = await opened(refused(503, '모릅니다.'), Response.json(changes({ live: 'live-2', decks: [], outside: [] })));
+	const done = await opened(refused(503, '모릅니다.'), Response.json(changes({ live: 'live-2', base: 'head-1', decks: [], outside: [] })));
 	await done.review.land();
 	await tick();
 	expect(done.state()).toMatchObject({ landed: true, problem: null, stale: false });
@@ -216,6 +265,14 @@ it('승인의 결과를 모르면 다시 보내지 않고 목록부터 읽는다
 	await moved.review.land();
 	await tick();
 	expect(moved.state()).toMatchObject({ landed: false, stale: true });
+
+	// 합치지 않은 채 실험의 수정을 모두 되돌려도 바뀐 구간이 없어진다
+	const undone = await opened(refused(503, '모릅니다.'), Response.json(changes()), Response.json(changes({ head: 'head-2', decks: [] })));
+	await undone.review.land();
+	await tick();
+	undone.workspace.tell();
+	await tick();
+	expect(undone.state()).toMatchObject({ landed: false, stale: true });
 });
 
 it('고칠 점은 한 번에 보내고, 제가 만든 커밋이면 다시 보라고 하지 않는다', async () => {
@@ -229,8 +286,8 @@ it('고칠 점은 한 번에 보내고, 제가 만든 커밋이면 다시 보라
 	expect(request).toHaveBeenCalledTimes(2);
 	expect(request.mock.calls[1]?.[0]).toBe('/hub/api/w/new-look/changes/return');
 	expect(request.mock.calls[1]?.[1]?.body).toBe('{"notes":[{"deck":"talk","segment":"one","beat":null,"text":"고쳐 주세요."}]}');
-	gate.resolve(Response.json({ commit: 'returned', requests: ['a'] }, { status: 201 }));
-	expect(await Promise.all(sending)).toEqual([{ sent: true, gone: [] }, null]);
+	gate.resolve(returned());
+	expect(await Promise.all(sending)).toEqual([{ sent: true, unsure: false, gone: [] }, null]);
 	await tick();
 	expect(state()).toMatchObject({ doing: null, stale: false, problem: null, changes: { head: 'returned', tag: '"tag-2"' } });
 	// 요청 파일만 더한 커밋이라 받아 둔 그림을 그대로 쓴다
@@ -241,29 +298,60 @@ it('고칠 점은 한 번에 보내고, 제가 만든 커밋이면 다시 보라
 
 it('돌려보내는 사이 다른 저장이 끼었으면 다시 보게 한다', async () => {
 	for (const more of [{ head: 'returned', decks: [deck('one', 'two')] }, { head: 'later' }, { head: 'returned', live: 'live-2' }]) {
-		const { review, state } = await opened(Response.json({ commit: 'returned', requests: ['a'] }, { status: 201 }), Response.json(changes(more)));
+		const { review, state } = await opened(returned(), Response.json(changes(more)));
 		await review.giveBack([note]);
 		await tick();
 		expect(state()).toMatchObject({ stale: true, changes: { head: 'head-1' } });
 	}
 });
 
+it('돌려보내며 보지 못한 저장을 함께 남겼으면 다시 보게 한다. 제 커밋 위에 이어 보낸 것이면 그대로 둔다', async () => {
+	// 장면 코드만 더 고치면 비교의 목록은 그대로다
+	const mixed = await opened(returned('autosaved'), Response.json(changes({ head: 'returned', tag: '"tag-2"' })));
+	await mixed.review.giveBack([note]);
+	await tick();
+	expect(mixed.state()).toMatchObject({ stale: true, problem: null, changes: { head: 'head-1', tag: '"tag-1"' } });
+
+	const twice = await opened(returned(), refused(503, '읽지 못했습니다.'), returned('returned', 'again'), Response.json(changes({ head: 'again', tag: '"tag-3"' })));
+	await twice.review.giveBack([note]);
+	await tick();
+	await twice.review.giveBack([note]);
+	await tick();
+	expect(twice.state()).toMatchObject({ stale: false, changes: { head: 'again', tag: '"tag-3"' } });
+});
+
+it('앞서 보내고 답을 받지 못한 글이 있으면 처음 읽은 목록과 함께 알리고, 다시 읽으면 걷는다', async () => {
+	const problem = { lines: [LOST], decks: ['talk'] };
+	const { review, state, workspace, reply } = resumed(['talk'], refused(503, '읽지 못했습니다.'), Response.json(changes()), Response.json(changes()));
+	review.start();
+	await tick();
+	expect(state()).toMatchObject({ changes: null, failure: { message: '읽지 못했습니다.' } });
+	await review.refresh();
+	expect(state()).toMatchObject({ changes: { head: 'head-1' }, problem });
+	workspace.tell();
+	await tick();
+	expect(state().problem).toEqual(problem);
+	reply(Response.json(changes()));
+	await review.refresh();
+	expect(state().problem).toBeNull();
+});
+
 it('돌려보내지 못한 까닭마다 글을 남기게 답한다', async () => {
 	const gone = [{ deck: 'talk', segment: 'one' }];
-	const lost = '저장했는지 확인하지 못했습니다. 다시 보내기 전에 요청 목록에 같은 글이 있는지 확인하세요.';
 	for (const [reply, lines, decks, missing] of [
-		[refused(409, '갈 곳이 없습니다.', { gone }), ['갈 곳이 없습니다.'], [], gone],
+		// 여러 덱에 적은 글이면 어느 것인지 목록에서 찾기 어렵다
+		[refused(409, '갈 곳이 없습니다.', { gone }), ['갈 곳이 없습니다.', '찾지 못한 구간: 「발표」 1번 「one」'], [], gone],
 		[refused(409, '라이브를 따라잡는 중입니다.'), ['라이브를 따라잡는 중입니다.'], [], []],
 		[refused(403, '요청을 남길 수 없습니다.'), ['요청을 남길 수 없습니다.'], [], []],
 		[refused(422, '요청과 대상을 확인하세요.'), ['요청과 대상을 확인하세요.'], [], []],
 		[new Response('', { status: 413 }), ['고칠 점이 너무 깁니다. 글을 줄이거나 나눠 보내세요. 쓴 글은 그대로 있습니다.'], [], []],
 		[new Response('', { status: 400 }), ['고칠 점을 보내지 못했습니다. 쓴 글은 그대로 있습니다.'], [], []],
-		[refused(503, '모릅니다.'), [lost], ['talk'], []],
-		[new Error('끊김'), [lost], ['talk'], []],
-		[Response.json({ commit: '' }, { status: 201 }), [lost], ['talk'], []]
+		[refused(503, '모릅니다.'), [LOST], ['talk'], []],
+		[new Error('끊김'), [LOST], ['talk'], []],
+		[Response.json({ commit: 'returned', requests: ['a'] }, { status: 201 }), [LOST], ['talk'], []]
 	] as const) {
 		const { review, state } = await opened(reply, Response.json(changes()));
-		expect(await review.giveBack([note])).toEqual({ sent: false, gone: missing });
+		expect(await review.giveBack([note])).toEqual({ sent: false, unsure: lines[0] === LOST, gone: missing });
 		expect(state()).toMatchObject({ doing: null, landed: false });
 		expect(state().problem).toEqual({ lines, decks });
 	}

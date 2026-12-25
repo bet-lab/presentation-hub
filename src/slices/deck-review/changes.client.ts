@@ -19,7 +19,9 @@ export type ReviewState = {
 	problem: { lines: string[]; decks: string[] } | null;
 	landed: boolean;
 };
-type NoteInput = { deck: string; segment: string; beat: number | null; text: string };
+type NoteInput = { deck: string; segment: string; number: number; title: string; beat: number | null; text: string };
+/** unsure는 답을 받지 못해 남았는지 모른다는 뜻이고, gone은 실험에서 가리킬 구간을 찾지 못한 글이다. */
+type Returned = { sent: boolean; unsure: boolean; gone: Gone[] };
 
 const KINDS = ['decks', 'build', 'library', 'requests', 'request-list'];
 const CLOSED = 2;
@@ -27,16 +29,24 @@ const CLOSED = 2;
 const LAND_LIMIT = 30 * 60_000;
 const UNREAD = '바뀐 구간을 읽지 못했습니다. 연결을 확인하고 다시 읽으세요.';
 const UNSURE = '합쳤는지 확인하지 못했습니다. 다시 읽은 목록에 바뀐 구간이 남아 있으면 아직 합치지 않은 것입니다.';
-const LOST = '저장했는지 확인하지 못했습니다. 다시 보내기 전에 요청 목록에 같은 글이 있는지 확인하세요.';
+const LOST = '보낸 고칠 점이 저장됐는지 확인하지 못했습니다. 다시 보내기 전에 요청 목록에 같은 글이 있는지 확인하세요.';
 const LONG = '고칠 점이 너무 깁니다. 글을 줄이거나 나눠 보내세요. 쓴 글은 그대로 있습니다.';
 
 export const started: ReviewState = { changes: null, shown: null, reading: false, failure: null, stale: false, doing: null, problem: null, landed: false };
 export const approvable = ({ tag, blocks }: ChangesJson) => tag !== '' && !blocks.length;
+/** 장면을 짓는 중이거나 짓지 못했다. 그림은 지금의 파일로 그린 것이 아니다. */
+export const building = ({ blocks }: ChangesJson) => blocks.some(({ code }) => code === 'build');
 const sameDecks = (a: ChangesJson, b: ChangesJson) => JSON.stringify(a.decks) === JSON.stringify(b.decks);
+/** 어느 한쪽의 세대를 읽지 못했으면 바뀌었다고 하지 않는다. */
+const redrawn = ({ built: a }: ChangesJson, { built: b }: ChangesJson) =>
+	[[a.now, b.now], [a.next, b.next]].some(([before, after]) => before && after && before !== after);
 const jsonOf = (response: Response): Promise<unknown> => response.json().catch(() => null);
+const doubt = (decks: readonly string[]) => ({ lines: [LOST], decks: [...new Set(decks)] });
 
-export function createReview({ name, base, publish, openEvents, request = fetch }: {
-	name: string; base: string; publish: (state: ReviewState) => void; openEvents: OpenEvents; request?: typeof fetch;
+export function createReview({ name, base, publish, openEvents, lost = [], request = fetch }: {
+	name: string; base: string; publish: (state: ReviewState) => void; openEvents: OpenEvents;
+	/** 앞서 보내고 답을 받지 못한 글이 있는 덱이다. 처음 읽은 목록과 함께 알린다. */
+	lost?: readonly string[]; request?: typeof fetch;
 }) {
 	const over = new AbortController();
 	const lines = new Set<{ close(): void }>();
@@ -45,9 +55,12 @@ export function createReview({ name, base, publish, openEvents, request = fetch 
 	let queued: 'show' | 'quiet' | null = null;
 	/** 일하는 동안 온 알림은 제 결과일 수 있어 끝난 뒤에 본다. */
 	let held = false;
+	/** 읽는 사이에 알림이 이어졌다. 그 앞에 끝난 빌드의 알림은 받지 못했다. */
+	let late = false;
 	/** 돌려보내며 만든 커밋이다. 이 커밋으로 바뀐 것은 다시 보지 않아도 된다. */
 	let own = '';
 	let unsure = false;
+	let left = lost.length ? doubt(lost) : null;
 
 	function put(next: Partial<ReviewState>) {
 		if (over.signal.aborted) return;
@@ -64,6 +77,8 @@ export function createReview({ name, base, publish, openEvents, request = fetch 
 			for (let next: typeof queued = mode; next; next = queued) {
 				queued = null;
 				await readOnce(next === 'show' || !state.changes);
+				if (late && state.changes && building(state.changes)) queued ??= 'quiet';
+				late = false;
 			}
 		})().finally(() => { reading = null; });
 		return reading;
@@ -95,13 +110,18 @@ export function createReview({ name, base, publish, openEvents, request = fetch 
 		if (show || !before) {
 			unsure = false;
 			const { live, head } = found;
-			put({ changes: found, shown: { live, head }, reading: false, failure: null, stale: false, problem: null });
-		} else if (unsure && !found.decks.length && !found.outside.length) {
-			put({ landed: true, problem: null });
-		} else if (found.live !== before.live || (found.head !== before.head && found.head !== own)
-			|| (!sameDecks(found, before) && (found.head === own || approvable(before)))) {
-			put({ stale: true });
-		} else put({ changes: found, failure: null });
+			put({ changes: found, shown: { live, head }, reading: false, failure: null, stale: false, problem: left });
+			left = null;
+			return;
+		}
+		const empty = !found.decks.length && !found.outside.length;
+		// 실험의 수정을 모두 되돌려도 바뀐 것이 없다. 합쳤으면 라이브가 실험의 커밋을 품고 있다.
+		if (unsure && empty && found.base === found.head) return put({ landed: true, problem: null });
+		const moved = found.live !== before.live || (found.head !== before.head && found.head !== own);
+		const differs = !sameDecks(found, before);
+		if (moved || (approvable(before) ? differs || redrawn(before, found) : differs && found.head === own)) return put({ stale: true });
+		const { now, next } = before.built;
+		put({ changes: { ...found, built: { now: found.built.now || now, next: found.built.next || next } }, failure: null });
 	}
 
 	/** 답을 잃었거나 거절당했으면 목록부터 다시 확인한다. */
@@ -138,7 +158,8 @@ export function createReview({ name, base, publish, openEvents, request = fetch 
 		const open = () => {
 			source = openEvents(url);
 			source.addEventListener('open', () => {
-				if (opened) check();
+				if (opened || (state.changes && building(state.changes))) check();
+				else late = !state.changes;
 				opened = true;
 			});
 			// 구독할 때 오는 인사는 방금 읽은 상태다.
@@ -155,6 +176,13 @@ export function createReview({ name, base, publish, openEvents, request = fetch 
 		};
 		open();
 		lines.add({ close() { clearTimeout(clock); source?.close(); } });
+	}
+
+	/** 여러 덱에 적은 글이면 어느 글이 갈 곳을 잃었는지 목록에서 찾기 어렵다. */
+	function placesOf(gone: readonly Gone[], notes: readonly NoteInput[]) {
+		const places = notes.filter(({ deck, segment }) => gone.some((place) => place.deck === deck && place.segment === segment))
+			.map(({ deck, number, title }) => `「${state.changes?.decks.find(({ id }) => id === deck)?.title ?? deck}」 ${number}번 「${title}」`);
+		return places.length ? ['찾지 못한 구간: ' + [...new Set(places)].join(', ')] : [];
 	}
 
 	return {
@@ -180,7 +208,7 @@ export function createReview({ name, base, publish, openEvents, request = fetch 
 			finish({ problem: { lines: message.split('\n').filter((line) => line.trim()), decks: [] } }, reply.status === 409);
 		},
 		/** 여러 구간에 적은 글을 한 커밋으로 남긴다. 보내기 시작하지 않았으면 null이다. */
-		async giveBack(notes: readonly NoteInput[]): Promise<{ sent: boolean; gone: Gone[] } | null> {
+		async giveBack(notes: readonly NoteInput[]): Promise<Returned | null> {
 			if (!notes.length || state.doing || state.landed) return null;
 			put({ doing: 'return', problem: null });
 			const reply = await post(workspacePath('/api', name) + '/changes/return', {
@@ -188,16 +216,19 @@ export function createReview({ name, base, publish, openEvents, request = fetch 
 			});
 			const made = reply?.status === 201 && readReturned(reply.body);
 			if (made) {
-				own = made.commit;
+				// 서버가 파일의 다른 수정을 먼저 저장했으면 그 수정은 아직 보지 않은 것이다.
+				if (made.parent === state.changes?.head || made.parent === own) own = made.commit;
 				finish({}, true);
-				return { sent: true, gone: [] };
+				return { sent: true, unsure: false, gone: [] };
 			}
-			const gone = readGone(reply?.body);
-			const lost = !reply || reply.status >= 500 || reply.status === 201;
-			const lines = lost ? [LOST] : reply.status === 413 ? [LONG]
-				: (readMessage(reply.body) || '고칠 점을 보내지 못했습니다. 쓴 글은 그대로 있습니다.').split('\n');
-			finish({ problem: { lines, decks: lost ? [...new Set(notes.map(({ deck }) => deck))] : [] } }, lost || reply.status === 409);
-			return { sent: false, gone };
+			if (!reply || reply.status >= 500 || reply.status === 201) {
+				finish({ problem: doubt(notes.map(({ deck }) => deck)) }, true);
+				return { sent: false, unsure: true, gone: [] };
+			}
+			const gone = readGone(reply.body);
+			const message = readMessage(reply.body) || '고칠 점을 보내지 못했습니다. 쓴 글은 그대로 있습니다.';
+			finish({ problem: { lines: reply.status === 413 ? [LONG] : [...message.split('\n'), ...placesOf(gone, notes)], decks: [] } }, reply.status === 409);
+			return { sent: false, unsure: false, gone };
 		},
 		dispose() {
 			over.abort();

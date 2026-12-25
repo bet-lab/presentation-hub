@@ -61,6 +61,7 @@ export function changedValues({ now, next, moved, both, causes }: Row, scenes: r
 	const [a, b] = [now.segment, next.segment];
 	const metaOf = (id: string) => scenes.find((scene) => scene.id === id);
 	const scene = (id: string) => metaOf(id)?.name ?? id;
+	const [old, made] = [metaOf(a.scene)?.fields, metaOf(b.scene)?.fields];
 	const tell = (cause: string, found: () => ChangedValue[]) => both || causes.includes(cause) ? found() : [];
 	return [
 		...tell('scene', () => [
@@ -68,7 +69,8 @@ export function changedValues({ now, next, moved, both, causes }: Row, scenes: r
 			...(a.scene === b.scene ? row('장면 버전', a.sceneVersion, b.sceneVersion, String(a.sceneVersion ?? ''), String(b.sceneVersion ?? '')) : []),
 			...row('장면의 무작위 값', a.seed, b.seed, String(a.seed ?? ''), String(b.seed ?? ''))
 		]),
-		...tell('props', () => tableValues('', metaOf(b.scene)?.fields ?? {}, a.props, b.props, names)),
+		// 장면을 바꾸면 앞 장면에만 있던 칸도 뺀 값으로 나온다.
+		...tell('props', () => tableValues('', { ...made, ...old, ...made }, a.props, b.props, names)),
 		...tell('adjust', () => elementValues(a, b, scenes, names)),
 		...tell('canvas', () => fitValues(a, b, names)),
 		...(moved ? row('자리', now.number, next.number, now.number + '번째', next.number + '번째') : []),
@@ -148,7 +150,21 @@ function paired(a: readonly unknown[], b: readonly unknown[]): [number | null, n
 	return pairs;
 }
 
-/** 목록의 줄이 밀리면 자리가 따라 바뀐다. 자리가 같은 것을 먼저, 나머지는 적어 둔 글과 태그로 짝짓는다. */
+/** 편집기는 빈칸을 줄이고 앞 80자만 적어 둔다. 여러 줄 글이면 한 줄만 적기도 한다. */
+const noted = (text: string) =>
+	[...text.replace(/[\u00AD\u200B-\u200D\u2060]+/g, '').replace(/\s+/g, ' ').trim()].slice(0, 80).join('').trimEnd();
+/** 칸의 자리에 적어 둔 글이 그대로 있는지. 자식 차례로 적은 자리는 어느 칸인지 알 수 없다. */
+function stays({ at, text }: AdjustItem, props: Table): boolean {
+	if (!at.startsWith('/')) return false;
+	const value = at.slice(1).split('/').map((key) => key.replaceAll('~1', '/').replaceAll('~0', '~'))
+		.reduce<unknown>((inner, key) => typeof inner === 'object' && inner !== null ? Reflect.get(inner, key) : undefined, props);
+	return typeof value === 'string' && [value, ...value.split('\n')].some((line) => noted(line) === text);
+}
+
+/**
+ * 목록의 줄이 밀리면 자리가 따라 바뀐다. 자리가 같은 것을 먼저, 나머지는 적어 둔 글과 태그로 짝짓는다. 앞의 칸에 그 글이 그대로 있으면
+ * 밀린 것이 아니라 같은 글의 다른 칸에 옮겨 단 것이다.
+ */
 function elementValues(a: ValueSegment, b: ValueSegment, scenes: readonly SceneMeta[], names: EditorNames): ChangedValue[] {
 	const rest = [...a.adjust ?? []];
 	const take = (found: (item: AdjustItem) => boolean) => {
@@ -159,7 +175,7 @@ function elementValues(a: ValueSegment, b: ValueSegment, scenes: readonly SceneM
 		item, from: take((old) => old.at === item.at && old.of === item.of && (old.text === item.text || (b.adjust ?? []).every(({ text }) => text !== old.text)))
 	}));
 	const pairs = after.map(({ item, from }): [AdjustItem | undefined, AdjustItem | undefined] =>
-		[from ?? take((old) => old.text !== undefined && old.text === item.text && old.tag === item.tag), item]);
+		[from ?? take((old) => old.text !== undefined && old.text === item.text && old.tag === item.tag && !stays(old, b.props)), item]);
 	return [...pairs, ...rest.map((item): [AdjustItem, undefined] => [item, undefined])].flatMap(([old, made]) => {
 		const [before, now] = [old && names.element(a, scenes, old), made && names.element(b, scenes, made)];
 		const label = now?.name ?? before?.name ?? '';

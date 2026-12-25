@@ -2,11 +2,11 @@
 import { onMount, untrack } from 'svelte';
 import { askText, quiet, returnedText, type AskNote } from './change-list.client.ts';
 import { changedValues, type ChangedValue, type EditorNames, type SceneMeta } from './changed-values.wire.ts';
-import { approvable, createReview, started, type OpenEvents } from './changes.client.ts';
-import type { ChangeSide, DeckChange, SegmentChange } from './changes.wire.ts';
+import { approvable, building, createReview, started, type OpenEvents } from './changes.client.ts';
+import type { ChangeSide, ChangesJson, DeckChange, SegmentChange } from './changes.wire.ts';
 import { openDeckPictures, type DeckPictures } from './deck-pictures.client.ts';
 import { loadDeckSettings } from './deck-settings.client.ts';
-import { createNotes, MOST, placeKey, tabStorage, type NotesState } from './notes.client.ts';
+import { createNotes, doubted, MOST, placeKey, tabStorage, type Draft, type NotesState } from './notes.client.ts';
 import { createPictures, type Picture } from './picture-queue.client.ts';
 import { placeSearch, readPlace } from './place.client.ts';
 import { firstDifference, samePicture } from './same-picture.client.ts';
@@ -27,7 +27,7 @@ const REOPENS = 5;
 export function createReviewView({ name, base, query, move, scenes, names, openEvents }: ReviewInput) {
 	const start = readPlace(query);
 	let review = $state.raw(started);
-	let book = $state.raw<NotesState>({ notes: [], drafts: {} });
+	let book = $state.raw<NotesState>({ notes: [], drafts: {}, unsure: [] });
 	let deckId = $state(start.deck);
 	let segment = $state(start.segment);
 	/** null이면 구간을 처음 여는 자리다. */
@@ -42,25 +42,32 @@ export function createReviewView({ name, base, query, move, scenes, names, openE
 	let session: ReturnType<typeof createReview> | undefined;
 	let notes: ReturnType<typeof createNotes> | undefined;
 	const pictures = createPictures();
-	const reopened: Record<string, number> = {};
+	/** 덱마다 새 세대를 얻지 못한 채 잇달아 다시 연 수와, 두 쪽을 마지막으로 연 세대다. */
+	let reopened: Record<string, number> = {};
+	const drawnBy: Record<string, string> = {};
 
 	const decks = $derived(review.changes?.decks ?? []);
 	const deck = $derived(decks.find(({ id }) => id === deckId) ?? decks[0]);
 	const all = $derived(deck?.segments ?? []);
-	const doubtful = $derived(all.filter(quiet));
+	/** 새 장면을 짓기 전의 그림은 견줘도 뜻이 없다. 다 지을 때까지 견주지도 접지도 않는다. */
+	const doubtful = $derived(review.changes && !building(review.changes) ? all.filter(quiet) : []);
 	const seenLooks = $derived(looks[deck?.id ?? ''] ?? {});
 	const looked = $derived(doubtful.filter(({ id }) => id in seenLooks).length);
 	const folded = $derived(doubtful.filter(({ id }) => foldedIds[deck?.id ?? '']?.includes(id)));
 	const seen = $derived(all.filter((item) => !folded.includes(item)));
 	const rows = $derived([...seen, ...folded]);
+	/** 복제한 덱끼리는 구간의 이름이 같다. 고른 덱이 목록에서 빠졌으면 다른 덱의 같은 이름을 고른 것으로 보지 않는다. */
+	const chosen = $derived(!deckId || deck?.id === deckId ? all.find(({ id }) => id === segment) : undefined);
 	// 아직 손대지 않았으면 견줘도 접히지 않는 구간을 보인다. 장면 코드만 바뀐 덱이면 다 견준 뒤 처음 다른 구간으로 간다.
-	const row = $derived(all.find(({ id }) => id === segment) ?? all.find((item) => !quiet(item)) ?? seen[0] ?? all[0]);
+	const row = $derived(chosen ?? all.find((item) => !quiet(item)) ?? seen[0] ?? all[0]);
 	const at = $derived(row ? rows.indexOf(row) : -1);
 	const most = $derived(Math.max(row?.now?.count ?? 1, row?.next?.count ?? 1));
-	const shown = $derived(Math.min(stop ?? (row ? opening(row) : 0), most - 1));
+	const shown = $derived(Math.min((chosen && stop) ?? (row ? opening(row) : 0), most - 1));
 	const values = $derived(row ? changedValues(row, scenes(), names) : []);
-	const strays = $derived(book.notes.filter((note) => !decks.some(({ id, segments }) => id === note.deck && segments.some((item) => item.id === note.segment))));
-	const pending = $derived(book.notes.length + Object.values(book.drafts).filter((text) => text.trim()).length);
+	const listed = ({ deck, segment }: Pick<Draft, 'deck' | 'segment'>) =>
+		decks.some(({ id, segments }) => id === deck && segments.some((item) => item.id === segment));
+	const drafts = $derived(Object.values(book.drafts).filter(({ text }) => text.trim()));
+	const strays = $derived({ notes: book.notes.filter((note) => !listed(note)), drafts: drafts.filter((draft) => !listed(draft)) });
 	const blocks = $derived(review.changes?.blocks ?? []);
 
 	const metaOf = (id: string) => scenes().find((scene) => scene.id === id);
@@ -82,19 +89,37 @@ export function createReviewView({ name, base, query, move, scenes, names, openE
 	onMount(() => {
 		notes = createNotes(name, tabStorage(), (state) => { book = state; });
 		session = createReview({
-			name, base, openEvents, publish(state) {
+			name, base, openEvents, lost: doubted(book), publish(state) {
+				if (state.changes !== review.changes) stay();
 				// 요청한 읽기로 받은 새 목록이면 앞 목록의 그림과 견준 결과를 쓰지 않는다.
-				if (state.shown !== review.shown) [opened, looks, foldedIds, settings] = [{}, {}, {}, {}];
+				if (state.shown !== review.shown) [opened, looks, foldedIds, settings, reopened] = [{}, {}, {}, {}, {}];
+				else if (state.changes && review.changes) redraw(state.changes.built, review.changes.built);
 				if (state.landed && !review.landed) notes?.clear();
 				review = state;
 			}
 		});
 		session.start();
 		return () => {
+			notes?.close();
 			session?.dispose();
 			pictures.dispose();
 		};
 	});
+
+	/** 새 목록을 받아도 보던 덱과 구간에 머문다. 견준 뒤에 접힐 수 있는 구간은 고른 때만 붙든다. */
+	function stay() {
+		if (!deck) return;
+		const kept = chosen ? stop : null;
+		[deckId, segment, stop] = [deck.id, row && (chosen || !quiet(row)) ? row.id : '', kept];
+	}
+
+	/** 막힌 목록을 보는 동안 장면이 새로 빌드됐다. 앞 세대로 연 덱을 다시 열고, 그 그림으로 견준 결과를 버린다. */
+	function redraw(built: ChangesJson['built'], before: ChangesJson['built']) {
+		if (built.now === before.now && built.next === before.next) return;
+		opened = Object.fromEntries(Object.entries(opened).filter(([key, pictures]) => pictures?.generation === (key.endsWith('/now') ? built.now : built.next)));
+		[looks, foldedIds, reopened] = [{}, {}, {}];
+		reopening += 1;
+	}
 
 	$effect(() => {
 		const target = deck;
@@ -104,7 +129,9 @@ export function createReviewView({ name, base, query, move, scenes, names, openE
 			const key = sideKey(target.id, which);
 			if (!target.canvas[which] || untrack(() => key in opened)) return;
 			void openDeckPictures({ base, workspace: which === 'now' ? null : name, deck: target.id, signal: abort.signal }).then((found) => {
-				if (!abort.signal.aborted) opened = { ...opened, [key]: found };
+				if (abort.signal.aborted) return;
+				if (found && drawnBy[key] !== found.generation) [drawnBy[key], reopened[target.id]] = [found.generation, 0];
+				opened = { ...opened, [key]: found };
 			});
 		};
 		void reopening;
@@ -157,16 +184,20 @@ export function createReviewView({ name, base, query, move, scenes, names, openE
 		return promise.finally(release);
 	}
 
-	/** 견준 뒤에 장면이 새로 빌드됐거나 덱을 열지 못했다. 접어 둔 것은 다시 견줄 때까지 그대로 둔다. */
-	function reopen(again = false) {
-		if (!deck) return;
+	/**
+	 * 견준 뒤에 장면이 새로 빌드됐거나 덱을 열지 못했다. 접어 둔 것은 다시 견줄 때까지 그대로 둔다. 잇달아 다시 열어도 새 세대를 얻지
+	 * 못했으면 거짓이고, 그때는 사용자가 다시 시도한다.
+	 */
+	function reopen(again = false): boolean {
+		if (!deck) return false;
 		const count = again ? 0 : (reopened[deck.id] ?? 0) + 1;
-		if (count > REOPENS) return;
+		if (count > REOPENS) return false;
 		reopened[deck.id] = count;
 		const keys = [sideKey(deck.id, 'now'), sideKey(deck.id, 'next')];
 		opened = Object.fromEntries(Object.entries(opened).filter(([key]) => !keys.includes(key)));
 		looks = { ...looks, [deck.id]: {} };
 		reopening += 1;
+		return true;
 	}
 
 	// 다음 멈춤점과 앞뒤 구간의 첫 그림을 먼저 받아 둔다.
@@ -184,14 +215,13 @@ export function createReviewView({ name, base, query, move, scenes, names, openE
 
 	/** 넘기거나 쓰기 시작한 구간은 접히더라도 그대로 보인다. */
 	function keep() {
-		if (row && (segment !== row.id || stop === null)) [segment, stop] = [row.id, shown];
+		if (deck && row && (!chosen || stop === null)) [deckId, segment, stop] = [deck.id, row.id, shown];
 	}
 	const remember = () => { if (deck) move(placeSearch({ deck: deck.id, segment: row?.id ?? '', stop: shown })); };
 	function choose(id: string) {
 		const item = all.find((entry) => entry.id === id);
-		if (!item) return;
-		segment = id;
-		stop = opening(item);
+		if (!deck || !item) return;
+		[deckId, segment, stop] = [deck.id, id, opening(item)];
 		remember();
 	}
 	const here = $derived(deck && row ? { deck: deck.id, segment: row.id, number: numberOf(row), title: titleOf(row), stop: shown } : null);
@@ -212,11 +242,12 @@ export function createReviewView({ name, base, query, move, scenes, names, openE
 		get stop() { return shown; },
 		get stops() { return most; },
 		get notes() { return book.notes; },
+		/** 지금 목록에 없는 구간에 적은 글이다. 남기지 않고 쓰던 글도 여기서 보고 지운다. */
 		get strays() { return strays; },
 		/** 보내지 않은 글의 수다. 남기지 않고 쓰다 만 글도 센다. */
-		get pending() { return pending; },
+		get pending() { return book.notes.length + drafts.length; },
 		get full() { return book.notes.length >= MOST; },
-		get draft() { return deck && row ? book.drafts[placeKey(deck.id, row.id)] ?? '' : ''; },
+		get draft() { return deck && row ? book.drafts[placeKey(deck.id, row.id)]?.text ?? '' : ''; },
 		get sent() { return sent; },
 		/** 읽기 전용이면 글을 보낼 곳이 없다. */
 		get returnable() { return !!book.notes.length && !review.doing && !blocks.some(({ code }) => code === 'readonly'); },
@@ -246,18 +277,21 @@ export function createReviewView({ name, base, query, move, scenes, names, openE
 		land: () => session?.land(),
 		async giveBack() {
 			const sending = book.notes;
+			if (!sending.length || review.doing || review.landed) return;
+			notes?.sending(sending);
 			const result = await session?.giveBack(sending);
-			if (!result) return;
-			if (result.sent) {
+			if (result?.sent) {
 				sent = returnedText(name, sending);
 				notes?.sent(sending);
-			} else notes?.lost(result.gone);
+			} else if (!result?.unsure) notes?.refused(result?.gone ?? []);
 		},
 		closeSent() { sent = ''; },
 		write(text: string) {
 			keep();
-			if (deck && row) notes?.write(deck.id, row.id, text);
+			if (deck && row) notes?.write({ deck: deck.id, segment: row.id, number: numberOf(row), title: titleOf(row) }, text);
 		},
+		/** 남기지 않고 쓰던 글을 지운다. */
+		erase(draft: Draft) { notes?.write(draft, ''); },
 		/** 멈춤점은 실험에 있는 것을 가리키고, 실험에 없으면 라이브의 것을 가리킨다. */
 		leave() {
 			if (!here || !row) return;

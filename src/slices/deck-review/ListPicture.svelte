@@ -5,14 +5,19 @@
 
 	let { pictures, src, ratio, faded }: { pictures: Pictures; src: string | null | undefined; ratio: string; faded: boolean } = $props();
 	let near = $state(false);
-	let url = $state('');
+	let drawn = $state.raw<{ src: string; url: string } | null>(null);
+	/** 덱을 다시 여는 동안에는 앞 그림을 두고, 새 그림의 주소가 나오면 받을 때까지 비운다. */
+	const url = $derived(drawn && (src === undefined || src === drawn.src) ? drawn.url : '');
 
 	const watch: Attachment = (box) => {
 		const observer = new IntersectionObserver((entries) => { if (entries.some(({ isIntersecting }) => isIntersecting)) near = true; });
 		observer.observe(box);
 		return () => observer.disconnect();
 	};
-	$effect(() => near && src ? pictures.want(src, 2, (result) => { if (typeof result !== 'string') url = result.url; }) : undefined);
+	$effect(() => {
+		const target = src;
+		return near && target ? pictures.want(target, 2, (result) => { if (typeof result !== 'string') drawn = { src: target, url: result.url }; }) : undefined;
+	});
 </script>
 
 <span class="block overflow-hidden bg-canvas ring-1 ring-stage-line" style:aspect-ratio={ratio} {@attach watch}>

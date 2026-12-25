@@ -216,7 +216,9 @@ it('막지 않은 목록은 합친 결과와 같고, 목록에 없는 것은 달
 		.map((ref) => ref.split(' ') as [string, string]));
 
 	const users = (path: string) => Object.keys(USES).filter((scene) => USES[scene].includes(path));
-	const ports = { ...deckReviewApi(async () => ({ scenes: [] })), build: async () => ({ failed: false, settled: true, scenes: [] }) };
+	const ports = {
+		...deckReviewApi(async () => ({ scenes: [] })), build: async () => ({ failed: false, settled: true, built: { now: '', next: '' }, scenes: [] })
+	};
 	type Result = { at: number; found: Comparison; commits: string[] };
 	const results: Result[] = [];
 	const queue = cases.map((_, at) => at);

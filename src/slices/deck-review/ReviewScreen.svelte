@@ -25,12 +25,13 @@
 	const TALL = '[@media(hover:none)]:h-11';
 
 	let asking = $state(false);
+	let root = $state<HTMLElement>();
 	const review = $derived(view.review);
 	const changes = $derived(review.changes);
 	const deck = $derived(view.deck);
 	const unreadable = $derived(!!deck && deck.kind !== 'removed' && !deck.canvas.next);
 	const total = $derived(view.decks.reduce((sum, { segments }) => sum + segments.length, 0));
-	const some = $derived(!!deck || !!changes?.outside.length || !!view.notes.length);
+	const some = $derived(!!deck || !!changes?.outside.length || !!view.pending);
 	const summary = $derived(!deck ? changes?.outside.length ? `구간 밖의 파일 ${changes.outside.length}개가 바뀌었습니다.` : '바뀐 구간이 없습니다.'
 		: unreadable ? '실험의 덱 파일을 읽을 수 없습니다.' : summaryText({ ...view.summary, kind: deck.kind }));
 	/** 저장만 안 한 실험이면 바뀐 구간은 없어도 부탁할 말이 있다. */
@@ -81,7 +82,7 @@
 	<Button size="lg" variant="outline" class={TALL} disabled={review.reading || !!review.doing} onclick={() => { void reload(); void view.refresh(); }}>{review.reading ? '읽는 중' : '다시 읽기'}</Button>
 {/snippet}
 
-<div class="changes" data-changes>
+<div class="changes" bind:this={root} data-changes>
 	{#if review.landed}
 		<section class="grid justify-items-start gap-3 p-page md:p-6" role="status" data-landed>
 			<h2 class="text-xl font-semibold">라이브에 합쳤습니다.</h2>
@@ -129,8 +130,11 @@
 							<p><a class="underline underline-offset-4" href={resolve('/(hub)/w/[name]/requests', { name })}>요청 목록 열기</a></p>
 						{/if}
 					{/if}
-					{#each changes.blocks as block, index (index)}
-						{#if !review.problem?.lines.includes(block.message)}<p data-block={block.code}>{block.message}</p>{/if}
+					{#each changes.blocks as { code, message }, index (index)}
+						{#if !review.problem?.lines.includes(message)}
+							{@const end = message.indexOf('. ') + 1 || message.length}
+							<p data-block={code}><strong class="font-semibold">{message.slice(0, end)}</strong>{message.slice(end)}</p>
+						{/if}
 					{/each}
 				</div>
 				{@render again()}
@@ -152,11 +156,11 @@
 		{:else}
 			<section class="p-page md:p-6" data-empty><p>라이브와 달라진 구간이 없습니다.</p></section>
 		{/if}
-		{#if barred}<div class="bottom border-t bg-background">{@render decide('bottom')}</div>{/if}
+		{#if barred}<div class={['bottom border-t bg-background', { full: view.notes.length }]}>{@render decide('bottom')}</div>{/if}
 	{/if}
 </div>
 
-<ReviewDialogs {view} {name} {copy} bind:asking />
+<ReviewDialogs {view} {name} {copy} refocus={() => [...root?.querySelectorAll<HTMLElement>('.ask') ?? []].find((button) => button.checkVisibility())?.focus()} bind:asking />
 
 <style>
 	.changes { --review-bar: 3.75rem; container-type: inline-size; min-width: 0; }
@@ -172,6 +176,7 @@
 		.top { position: static; }
 		.bottom { position: sticky; bottom: 0; z-index: 5; display: flex; justify-content: flex-end; gap: 0.5rem; padding: 0.625rem var(--spacing-page); }
 		.bottom :global(.ask) { margin-right: auto; }
-		.bottom :global(.ask span) { display: none; }
+		/* 돌려보내는 단추까지 셋이면 글이 다 들어가지 않는다. */
+		.bottom.full :global(.ask span) { display: none; }
 	}
 </style>

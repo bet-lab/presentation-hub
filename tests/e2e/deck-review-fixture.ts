@@ -2,6 +2,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { devNull } from 'node:os';
 import { dirname, join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { webkit } from 'playwright';
 import { expect, test as base, type Page } from '@playwright/test';
 import type { DeckJson, SegmentJson } from '../../src/slices/deck-editing/index.ts';
@@ -20,7 +21,7 @@ export const deckOf = (id: string, title: string, segments: SegmentJson[]): Deck
 export const cards = deckOf('cards', '카드 묶음', [
 	card('first', '첫째 카드'), card('second', '둘째 카드'), card('third', '셋째 카드'), card('late', '늦게 달라지는 카드', { beats: [{ at: 0.5 }, { at: 1 }] })
 ]);
-const SCENE = 'scenes/sample-card/Scene.svelte';
+export const SCENE = 'scenes/sample-card/Scene.svelte';
 /** 이 두 파일이 없으면 처음 만드는 실험이 커밋해, 손대지 않은 실험에도 구간 밖의 변경으로 나온다. */
 const SETUP = {
 	'.gitignore': ['node_modules/', '.hub/', '.DS_Store', '.agents/skills/presentation-hub-*', '.claude/skills/presentation-hub-*', ''].join('\n'),
@@ -36,6 +37,14 @@ const SETUP = {
 
 export type Trial = { root: string; read(id: string): Promise<DeckJson>; write(id: string, deck: DeckJson): Promise<void>; save(): Promise<string> };
 type ReviewSite = Awaited<ReturnType<typeof reviewSite>>;
+
+function signal(pid: number, name: 'SIGSTOP' | 'SIGCONT') {
+	try {
+		process.kill(pid, name);
+	} catch {
+		// 그 사이에 끝난 프로세스다.
+	}
+}
 
 /** 저장을 기다리지 않게 자동 저장을 미뤄 두고, 실험은 hub save로 저장한다. */
 export async function reviewSite(engine: 'chromium' | 'webkit' = 'chromium') {
@@ -89,6 +98,27 @@ export async function reviewSite(engine: 'chromium' | 'webkit' = 'chromium') {
 				const deck: DeckJson = await before.json();
 				const saved = await send(path, 'PUT', format(change(deck)), { 'if-match': before.headers.get('etag') ?? '' });
 				if (!saved.ok) throw new Error('저장하지 못했다: ' + saved.status + ' ' + await saved.text());
+			},
+			/** 허브가 띄우는 빌더를 붙들어 새 세대가 나오지 않게 한다. 돌려주는 함수를 부르면 이어서 짓는다. */
+			holdBuilds() {
+				const held = new Set<number>();
+				let holding = true;
+				const watching = (async () => {
+					for (; holding; await sleep(100)) {
+						const { output } = await run('ps', ['-A', '-o', 'pid=,ppid=,command='], home);
+						for (const line of output.split('\n')) {
+							const [, pid, parent, command = ''] = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line) ?? [];
+							if (Number(parent) !== hub.pid || !command.includes('builder.js')) continue;
+							held.add(Number(pid));
+							signal(Number(pid), 'SIGSTOP');
+						}
+					}
+				})();
+				return async () => {
+					holding = false;
+					await watching;
+					for (const pid of held) signal(pid, 'SIGCONT');
+				};
 			},
 			output: hub.output,
 			close: () => cleanAll([() => hub.close(), repo.cleanup])
