@@ -93,6 +93,20 @@ export type DeckSavePorts = {
 	workspaceSaved(name: string): void;
 };
 
+/** 견주는 데 이름으로 읽는 칸만 적는다. 나머지 칸도 그대로 들어 있다. */
+type ReviewSegment = { id: string; scene: string; props: { [key: string]: JsonValue }; beats: readonly { at: number }[] };
+export type ReviewDeck = {
+	title: string; canvas: { w: number; h: number }; theme: string; segments: readonly ReviewSegment[];
+};
+/** 실험을 견주고 돌려보낼 때는 덱의 꼴만 읽는다. 장면 선언과 매체는 합칠 때 검사한다. */
+export type ReviewPorts = {
+	deck(text: string, id: string): ReviewDeck | null;
+	difference(before: ReviewDeck | null, after: ReviewDeck): { moved: string[]; settings: string[] };
+	name(segment: ReviewSegment): Promise<string>;
+	/** 라이브와 그 실험의 세대에서 읽는다. scenes는 경로마다 그 파일을 쓰는 장면이고, 어느 세대도 모르는 장면의 파일이면 null이다. */
+	build(name: string, paths: readonly string[]): Promise<{ failed: boolean; scenes: (string[] | null)[] }>;
+};
+
 /** 요청 파일의 경로와 응답 본문은 요청 슬라이스의 파일 해석기로 검사한다. */
 export type ReplyPorts = {
 	requestPath(deck: string | null, id: string): string | null;

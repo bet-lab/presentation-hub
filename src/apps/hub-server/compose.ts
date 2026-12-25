@@ -21,7 +21,7 @@ import { createBakeVerifier, createThumbnails, type ReadThumbnail } from '../../
 import { previewDeck } from '../../slices/scene-catalog/index.server.ts';
 import { specimenDeck, specimenDiagram } from '../../slices/themes/index.server.ts';
 import { expandDeck } from '../../slices/timeline/index.ts';
-import { checkPreview, deckSaveApi, openDeckText } from '../../slices/deck-editing/index.server.ts';
+import { checkPreview, deckReviewApi, deckSaveApi, openDeckText } from '../../slices/deck-editing/index.server.ts';
 import { deckSourcePaths, listDecks, openDeck } from '../decks.server.ts';
 import { committedDeckHashes, segmentMediaUses, type DeckListJson } from '../../slices/deck-catalog/index.server.ts';
 import {
@@ -45,6 +45,7 @@ import {
 	presenterDocument,
 	protectedRoots,
 	sceneMetasOf,
+	sceneUse,
 	serveGenerationFile,
 	stageScreen,
 	sweepCandidateFolders,
@@ -281,6 +282,12 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 			workspaceSaved: (name) => pool.publish(name, { event: 'decks', data: { revision: randomUUID(), saved: true } })
 		},
 		assets: assetApi(hubRoot, readCheckout),
+		review: {
+			...deckReviewApi(async () => sceneMetasOf(await live.read((active) => active.generations.current()))),
+			build: async (name, paths) => sceneUse(
+				paths, await live.read((active) => active.generations.current()), (await openWorkspace(name)).generations
+			)
+		},
 		requests: {
 			...requestApi(hubRoot),
 			changed: (data) => notifier.publish({ event: 'requests', data }),

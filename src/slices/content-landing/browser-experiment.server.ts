@@ -51,7 +51,7 @@ function label(path: string, index: number) {
 }
 
 /** 같은 이름으로 복원해도 등록이 다르다. 해결 중 파일의 원문·실행 권한도 확인 뒤에 바뀔 수 있다. */
-async function inspectTree(home: Checkout, live: string, tree: ManagedExperiment) {
+export async function inspectTree(home: Checkout, live: string, tree: ManagedExperiment) {
 	const site = await bindCheckout(tree);
 	const current = await (await openWriteTransaction(tree)).inspect();
 	const record = readRecord(site);

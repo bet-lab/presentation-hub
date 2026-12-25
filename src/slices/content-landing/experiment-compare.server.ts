@@ -1,0 +1,158 @@
+/** 조상·라이브·실험의 세 커밋을 견준다. 객체만 읽으므로 쓰기 차례 밖에서 돌아도 되고, 저장과 겹쳐도 같은 답이 나온다. */
+import { readBlobs, sizedBlobs } from '../../platform/git-blobs.server.ts';
+import { gitBytes, gitText } from '../../platform/git.server.ts';
+import { deckChange, type DeckChange } from './experiment-changes.wire.ts';
+import type { ReviewDeck, ReviewPorts } from './ports.ts';
+import { decode } from './write-request.server.ts';
+
+type File = { mode: string; oid: string };
+type Change = { before: File | null; after: File | null };
+type Commits = { live: string; head: string };
+export type Comparison = {
+	base: string;
+	decks: DeckChange[];
+	outside: string[];
+	/** 양쪽에서 다르게 고친 파일이다. */
+	crossed: string[];
+};
+
+/** 이보다 큰 덱 파일은 읽지 않는다. 화면에서 저장할 수 있는 덱은 이것의 16분의 1이다. */
+const DECK_LIMIT = 8 * 1024 * 1024;
+const deckFile = (id: string) => 'decks/' + id + '/deck.json';
+const deckId = (path: string) => /^decks\/([^/]+)\/deck\.json$/.exec(path)?.[1];
+const sameFile = (a: File | null, b: File | null) => a?.oid === b?.oid && a?.mode === b?.mode;
+
+/** 링크와 서브모듈도 이름과 모드로만 견준다. 덱으로 읽는 것은 일반 파일뿐이다. */
+const regular = (file: File | null) => file && (file.mode === '100644' || file.mode === '100755') ? file : null;
+
+/** 이름은 견주고 보이기만 하고 파일을 여는 데 쓰지 않는다. UTF-8이 아닌 이름이 있어도 멈추지 않는다. */
+const lines = (output: Buffer) => new TextDecoder('utf-8', { ignoreBOM: true }).decode(output).split('\0').slice(0, -1);
+
+async function changesOf(root: string, from: string, to: string): Promise<Map<string, Change>> {
+	const output = lines(await gitBytes(root, ['diff-tree', '-r', '--raw', '--no-abbrev', '--no-renames', '-z', from, to]));
+	const changes = new Map<string, Change>();
+	for (let i = 0; i < output.length; i += 2) {
+		const [mode, nextMode, oid, next] = output[i].slice(1).split(' ');
+		const file = (mode: string, oid: string) => mode === '000000' ? null : { mode, oid };
+		changes.set(output[i + 1], { before: file(mode, oid), after: file(nextMode, next) });
+	}
+	return changes;
+}
+
+/** 장면이나 테마가 바뀌면 덱 파일이 그대로인 덱에도 닿는다. */
+async function deckFiles(root: string, commit: string, only: string[]): Promise<Map<string, File>> {
+	const files = new Map<string, File>();
+	for (const line of lines(await gitBytes(root, ['ls-tree', '-r', '-z', '--full-tree', commit, '--', ...only]))) {
+		const tab = line.indexOf('\t');
+		const [mode, , oid] = line.slice(0, tab).split(' ');
+		const id = deckId(line.slice(tab + 1));
+		if (id) files.set(id, { mode, oid });
+	}
+	return files;
+}
+
+/** 이력이 이어지지 않으면 아무 파일도 없는 트리를 조상으로 본다. */
+async function ancestor(root: string, { live, head }: Commits) {
+	try {
+		return { base: await gitText(root, ['merge-base', live, head]), related: true };
+	} catch (error) {
+		if (!(error instanceof Error && 'code' in error && error.code === 1)) throw error;
+		return { base: await gitText(root, ['hash-object', '-t', 'tree', '--stdin'], { input: '' }), related: false };
+	}
+}
+
+/** 같은 원문은 한 번만 읽는다. 읽을 수 없는 덱 하나가 다른 덱을 막지 않는다. */
+async function openDecks(root: string, files: readonly (File | null)[], ports: Pick<ReviewPorts, 'deck'>) {
+	const names = [...new Set(files.flatMap((file) => regular(file)?.oid ?? []))];
+	const texts = new Map<string, string | null>();
+	const small = (await sizedBlobs(root, names)).filter(({ size }) => size <= DECK_LIMIT);
+	for await (const batch of readBlobs(root, small)) {
+		for (const [{ oid }, bytes] of batch) texts.set(oid, decode(bytes));
+	}
+	const text = (file: File | null) => regular(file) && file ? texts.get(file.oid) ?? null : null;
+	const deck = (file: File | null, id: string): ReviewDeck | null => {
+		const source = text(file);
+		return source === null ? null : ports.deck(source, id);
+	};
+	return { text, deck };
+}
+
+/** 한 커밋에서 고른 덱을 읽는다. 없거나 읽을 수 없는 덱은 빠진다. */
+export async function decksAt(root: string, commit: string, ids: readonly string[], ports: Pick<ReviewPorts, 'deck'>) {
+	const files = await deckFiles(root, commit, ids.map(deckFile));
+	const opened = await openDecks(root, [...files.values()], ports);
+	return new Map([...files].flatMap(([id, file]) => {
+		const deck = opened.deck(file, id);
+		return deck ? [[id, { deck, text: opened.text(file) ?? '' }] as const] : [];
+	}));
+}
+
+/** 어느 장면이 쓰는지 모르는 경로는 null이고, 그때는 장면의 폴더로만 가린다. */
+export type SceneUse = (paths: readonly string[]) => Promise<(string[] | null)[]>;
+
+/** 매체의 메타와 관계는 그 원본을 쓰는 덱과 이어진다. */
+const mediaHash = (path: string) => /^media\/(?:derived|(?:meta|objects)\/[0-9a-f]{2})\/([0-9a-f]{64})/.exec(path)?.[1];
+
+/** use가 없으면 덱 파일이 바뀐 덱만 본다. */
+export async function compareCommits(root: string, commits: Commits, ports: ReviewPorts, use?: SceneUse): Promise<Comparison> {
+	const { base, related } = await ancestor(root, commits);
+	const [ours, theirs] = await Promise.all([changesOf(root, base, commits.head), changesOf(root, base, commits.live)]);
+	const apart = [...ours].filter(([path, { after }]) => {
+		const other = theirs.get(path);
+		return !other || !sameFile(other.after, after);
+	}).map(([path]) => path);
+
+	const shared = use ? apart : [];
+	const sources = shared.filter((path) => path.startsWith('scenes/'));
+	const owners = await use?.(sources);
+	const scenes = new Map(sources.map((path, i) => [path, owners?.[i] ?? [path.split('/')[1]]]));
+	const themes = new Map(shared.flatMap((path) => {
+		const id = /^themes\/([^/]+)\//.exec(path)?.[1];
+		return id ? [[path, id]] : [];
+	}));
+	const all = scenes.size || themes.size ? await deckFiles(root, commits.head, ['decks']) : new Map<string, File>();
+	const ids = new Set([...all.keys(), ...apart.flatMap((path) => deckId(path) ?? [])]);
+	const sides = [...ids].sort().map((id) => {
+		const [own, other] = [ours.get(deckFile(id)), theirs.get(deckFile(id))];
+		const before = own ? own.before : other ? other.before : all.get(id) ?? null;
+		return { id, base: before, now: other ? other.after : before, next: own ? own.after : before };
+	});
+
+	const opened = await openDecks(root, sides.flatMap(({ base, now, next }) => [base, now, next]), ports);
+	const touched = { scenes: new Set([...scenes.values()].flat()), themes: new Set(themes.values()) };
+	const decks: DeckChange[] = [];
+	const reached = { scenes: new Set<string>(), themes: new Set<string>() };
+	const texts: string[] = [];
+	for (const { id, ...files } of sides) {
+		const next = opened.deck(files.next, id);
+		const found = deckChange({
+			id, files: { base: files.base !== null, next: files.next !== null },
+			base: opened.deck(files.base, id), now: opened.deck(files.now, id), next
+		}, touched, ports.difference);
+		if (!found) continue;
+		decks.push(found);
+		for (const { now, next } of found.segments) for (const side of [now, next]) if (side) reached.scenes.add(side.segment.scene);
+		if (next) reached.themes.add(next.theme);
+		texts.push(opened.text(files.next) ?? '');
+	}
+
+	const listed = new Set(decks.map(({ id }) => id));
+	const tied = (path: string) => {
+		const [id, hash, theme] = [deckId(path), mediaHash(path), themes.get(path)];
+		if (id) return listed.has(id);
+		if (hash) return texts.some((text) => text.includes('media:' + hash));
+		if (theme) return reached.themes.has(theme);
+		return !!scenes.get(path)?.some((scene) => reached.scenes.has(scene));
+	};
+	return {
+		base: related ? base : '', decks, outside: apart.filter((path) => !tied(path)).sort(),
+		crossed: apart.filter((path) => theirs.has(path)).sort()
+	};
+}
+
+/** 막는 까닭에 적을 구간이다. 화면처럼 덱의 제목과 구간 번호로 부른다. */
+export const crossedNames = (decks: readonly DeckChange[]) => decks.flatMap(({ title, segments }) =>
+	segments.filter(({ both }) => both).map(({ now, next }) => {
+		const side = next ?? now;
+		return '「' + title + '」' + (side ? ' ' + side.number + '번' : '');
+	}));

@@ -1,0 +1,34 @@
+import { expect, it } from 'vitest';
+import type { GenerationsJson } from './generation.wire.ts';
+import { scenePathKey } from './scene-source.server.ts';
+import { sceneUse } from './scene-use.server.ts';
+
+const built = (scenes: string[], inputs: Record<string, string[]> | null, ok = true): GenerationsJson => ({
+	generation: {
+		dir: '/cache/g', themeErrors: [],
+		manifest: {
+			id: '0123456789abcdef', player: { html: '', js: '', css: [] }, themes: {},
+			scenes: Object.fromEntries(scenes.map((id) => [id, { js: '', css: [], preview: null, meta: {} }])),
+			...(inputs && { sceneInputs: Object.entries(inputs).map(([path, ids]): [string, string[]] => [scenePathKey('content', path), ids]) })
+		}
+	},
+	lastBuild: ok ? { ok: true, generation: '0123456789abcdef', themeErrors: [] } : { ok: false, errors: [] }
+});
+
+it('두 세대에서 그 파일을 쓰는 장면을 모으고, 아는 장면의 쓰지 않는 파일은 빈 목록이다', () => {
+	const live = built(['title', 'chart'], { 'scenes/shared/axis.ts': ['chart'], 'scenes/title/old.ts': ['title'] });
+	const trial = built(['title', 'chart'], { 'scenes/shared/axis.ts': ['title'], ['scenes/title/' + '축'.normalize('NFD') + '.ts']: ['title'] });
+	const paths = ['scenes/shared/axis.ts', 'scenes/title/old.ts', 'scenes/title/' + '축'.normalize('NFC') + '.ts', 'scenes/title/notes.md'];
+	expect(sceneUse(paths, live, trial).scenes).toEqual([['chart', 'title'], ['title'], ['title'], []]);
+});
+
+it('어느 세대도 모르는 장면이거나 입력을 적지 않은 옛 세대이면 알 수 없다고 답한다', () => {
+	expect(sceneUse(['scenes/fresh/Scene.svelte'], built(['title'], {})).scenes).toEqual([null]);
+	expect(sceneUse(['scenes/title/Scene.svelte'], built(['title'], null)).scenes).toEqual([null]);
+	expect(sceneUse(['scenes/title/Scene.svelte'], { generation: null, lastBuild: null }).scenes).toEqual([null]);
+});
+
+it('실험의 마지막 빌드만 실패로 센다', () => {
+	expect(sceneUse([], built([], {}, false), built([], {})).failed).toBe(false);
+	expect(sceneUse([], built([], {}), built([], {}, false)).failed).toBe(true);
+});
