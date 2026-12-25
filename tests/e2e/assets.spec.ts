@@ -42,7 +42,8 @@ test('공개 예제의 읽기 전용 목록에서 새로고침과 키보드 복�
 	const panel = page.getByRole('region', { name: new RegExp(title) });
 	await expect(panel).toBeVisible();
 	await expect(panel).toContainText('발표 허브에서 직접 만든 공개 자료');
-	await expect(panel).toContainText('같은 매체를 쓴 덱 · pages');
+	await expect(panel).toContainText('같은 매체를 쓴 덱 · 세포 자동자를 알린 세 편의 글');
+	await expect(panel.getByRole('combobox', { name: '덱', exact: true }).locator('option[value="pages"]')).toHaveText('세포 자동자를 알린 세 편의 글');
 	await expect(button(page, '참고에서 가져오기')).toBeDisabled();
 	await expect(button(page, '덱에 쓰기')).toBeDisabled();
 	await page.reload();

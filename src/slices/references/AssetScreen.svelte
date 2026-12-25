@@ -7,6 +7,7 @@
 	import ToggleButton from '$hub-ui/parts/ToggleButton.svelte';
 	import Toolbar from '$hub-ui/parts/Toolbar.svelte';
 	import { assetCatalog, kinds, type AssetCatalog } from './asset-screen.client.ts';
+	import { readDeckTitles } from './deck-titles.wire.ts';
 	import { panelEscape } from './keyboard.client.ts';
 	import { isGreeting, watchHold, watchMissed } from './library-events.client.ts';
 	import { openEvents, type Events } from './shared-events.client.ts';
@@ -27,6 +28,8 @@
 	const query = $derived(new SvelteURLSearchParams(search));
 	const from = $derived(query.get('from'));
 	const selected = $derived(catalog?.assets.find((item) => item.id === query.get('item')));
+	const opened = $derived(selected !== undefined);
+	let deckTitles = $state.raw<ReadonlyMap<string, string>>(new Map());
 	const extracting = $derived(from !== null || query.has('new'));
 	const writable = $derived(!!catalog?.writable && !failure && !disconnected);
 	let panel: HTMLDivElement | undefined = $state();
@@ -62,6 +65,16 @@
 			return null;
 		}
 	}
+
+	// 덱 이름은 상세에서만 쓴다. 목록을 다시 읽을 때마다 함께 맞추고, 읽지 못하면 앞의 이름이나 id 로 보인다.
+	$effect(() => {
+		if (!opened || !catalog) return;
+		const controller = new AbortController();
+		fetch(decks + '.json', { signal: controller.signal, cache: 'no-store' }).then(async (response) => {
+			deckTitles = (response.ok && readDeckTitles(await response.json())) || deckTitles;
+		}).catch(() => {});
+		return () => controller.abort();
+	});
 
 	function offline() {
 		disconnected = true;
@@ -167,7 +180,7 @@
 					</div>
 					{#if selected}
 						<div tabindex="-1" class="min-w-0 outline-none" bind:this={panel}>
-							{#key selected.id}<AssetDetail {requests} asset={selected} {catalog} {decks} {library} {writable} close={() => view('')} />{/key}
+							{#key selected.id}<AssetDetail {requests} asset={selected} {catalog} {decks} {deckTitles} {library} {writable} close={() => view('')} />{/key}
 						</div>
 					{:else if query.has('item')}
 						<p role="status">이 애셋을 찾을 수 없습니다. <Button variant="outline" onclick={() => view('')}>목록 보기</Button></p>
