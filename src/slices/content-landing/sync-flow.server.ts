@@ -163,12 +163,14 @@ async function synchronize<C extends { commit: string }>(
 
 /**
  * 쓰기 큐 밖에서 원격이 답하는지만 묻는다. 연결만 받고 답하지 않는 원격은 Git 명령의 시한까지 걸리는데, 큐 안에서 기다리면 저장과 조회도
- * 함께 기다린다. 물을 수 없는 설정이면 답한 것으로 친다. 그 까닭은 큐 안의 회차가 판정한다.
+ * 함께 기다린다. 원격 설정이나 추적 브랜치가 잘못돼 회차가 원격에 닿기 전에 멈출 때는 답한 것으로 친다. 그 까닭은 큐 안의 회차가 판정한다.
  */
 export async function remoteAnswers(target: SyncTarget): Promise<boolean> {
 	let git: Connection;
 	try {
-		git = await connect(await bindSync(target));
+		const site = await bindSync(target);
+		await tracking(site);
+		git = await connect(site);
 	} catch {
 		return true;
 	}

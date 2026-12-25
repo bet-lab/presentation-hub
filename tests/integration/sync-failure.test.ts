@@ -418,6 +418,16 @@ it.each(['쓰기 표시가 사라진', '바깥 수정이 남은', '끊긴 반영
 	expect(log.mock.calls.length).toBeLessThanOrEqual(1);
 });
 
+it('추적 브랜치가 커밋을 가리키지 않으면 원격에 묻지 않고 가져오기 실패로 끝낸다', async () => {
+	const { open, a, ...repos } = await fixture();
+	const server = open();
+	await server.ready;
+	await a('update-ref', 'refs/remotes/origin/main', (await a('rev-parse', 'HEAD:article.txt')).trim());
+	const remote = await silentRemote({ a, ...repos });
+	expect(await server.run()).toMatchObject({ state: 'stopped', stage: 'fetch', problem: 'fetch', retry: 'next' });
+	expect(await remote.asked()).toEqual([]);
+});
+
 it('원격에 묻는 사이에 쓰기 표시가 사라지면 답이 와도 라이브를 옮기지 않는다', async () => {
 	const { open, advance, first, base, head, ...repos } = await fixture();
 	await advance('묻는 사이에 온 변경');
