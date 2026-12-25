@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-	adjust, atPin, dragPin, pinBlock, pinIssue, pinLock, pointInPin, positionOfPin, projection, stopOf, type PinView
+	adjust, atPin, dragPin, pinBlock, pinIssue, pinLabel, pinLock, pointInPin, positionOfPin, projection, stopOf, type PinView
 } from './pin.client.ts';
 
 const canvas = { w: 1280, h: 720 };
@@ -42,6 +42,11 @@ describe('편집기의 요청 대상', () => {
 		expect(positionOfPin(view, { scene: 'gone' })).toBeNull();
 		expect(pinIssue(view, { scene: 'image' })).toBeNull();
 		expect(positionOfPin(view, { scene: 'image' })).toBeNull();
+	});
+
+	it('물체를 고른 핀은 영역 대신 그 이름으로 부른다', () => {
+		expect(pinLabel(target)).toBe('opening · 70% 멈춤점 · 영역');
+		expect(pinLabel({ ...target, object: { name: '막대', id: '2' } })).toBe('opening · 70% 멈춤점 · 막대 2');
 	});
 });
 

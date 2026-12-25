@@ -72,13 +72,17 @@ test('둘을 옮기는 동안 창이 닫히지 않고, 커밋 하나로 두 덱�
 		const alert = node.querySelector('[role="alert"]');
 		if (alert) document.body.dataset.alerted = alert.textContent ?? '';
 	}).observe(node, { subtree: true, childList: true }));
+	const moving = page.waitForRequest('**/api/decks/outline/move', READ);
 	await go(page, '이동').click();
 	await expect(button(dialog(page), '이동 중')).toBeVisible();
+	await moving;
 	await page.keyboard.press('Escape');
 	await page.mouse.click(5, 5);
 	await expect(button(dialog(page), '취소')).toBeDisabled();
 	await expect(dialog(page)).toBeVisible();
+	// 잠깐 막힌 동안에는 읽기 전용처럼 보이거나 속성 칸의 안내가 사라져 칸이 밀리지 않는다.
 	await expect(page.getByText('읽기 전용')).toHaveCount(0);
+	await expect(page.locator('[data-element-hint]')).toBeVisible();
 	release();
 	await expect(toast(page, '구간 2개를 「글」 덱으로 이동했습니다.')).toBeVisible(SAVE);
 	await expect(dialog(page)).toHaveCount(0);

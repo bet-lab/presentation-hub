@@ -6,6 +6,7 @@
 	import { editorPins } from './editor-pins.svelte.ts';
 	import { openEditorTab } from './editor-tab.svelte.ts';
 	import type { BoxPick, EditorProps } from './editor.client.ts';
+	import { createElementTool } from './element-tool.svelte.ts';
 	import EditorPanels from './EditorPanels.svelte';
 	import EditorCanvas from './EditorCanvas.svelte';
 	import SegmentList from './SegmentList.svelte';
@@ -41,6 +42,7 @@
 	const view = $derived(snapshot?.view);
 	const { session } = tab;
 	const { actions } = session;
+	const tool = createElementTool(actions);
 </script>
 
 <svelte:head>
@@ -72,12 +74,12 @@
 								<Textarea readonly rows={3} class="bg-background" aria-label={'저장하지 못한 ' + entry.label} value={entry.text} />
 							</div>
 						{/each}
-						<EditorCanvas bind:this={canvas} {pins} bind:interactive bind:scrubbing bind:layoutBusy {session} {view}
+						<EditorCanvas bind:this={canvas} {pins} {tool} bind:interactive bind:scrubbing bind:layoutBusy {session} {view}
 							save={snapshot.save} offline={tab.offline} bind:picked />
 					{/snippet}
 					{#snippet details()}
 						{@render pins.side()}
-						<div inert={pins.active}><Inspector {view} {actions} regions={pins.regions} bind:picked /></div>
+						<div inert={pins.active && pins.expanded}><Inspector {view} {actions} regions={pins.regions} {tool} undo={() => tab.run('undo')} bind:picked /></div>
 					{/snippet}
 				</EditorPanels>
 				<SegmentSend {view} {actions} save={snapshot.save} requests={pins.requests} bind:this={sender}

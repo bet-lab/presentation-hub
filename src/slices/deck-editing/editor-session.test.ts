@@ -724,7 +724,7 @@ async function keyed(names: string, writable = true) {
 	row.dataset.segmentId = 'a';
 	const field = document.createElement('input');
 	root.innerHTML = [...names].map((id) => `<li data-segment-index><button data-segment-id="${id}"></button><button data-stop="${id}"></button></li>`).join('')
-		+ '<section data-scrub><button id="slider"></button></section><div data-slot="free-layout-tools"><button id="snap"></button></div>';
+		+ '<section data-scrub><button id="slider"></button></section><div data-slot="free-layout-tools"><button id="snap"></button></div><div data-slot="covered-frame-cover" tabindex="0"></div>';
 	root.append(row, field);
 	document.body.append(root);
 	const focus = (selector: string) => root.querySelector<HTMLElement>(selector)?.focus();
@@ -1066,7 +1066,7 @@ it('초점이 줄 안의 그림이나 단추에 있어도 그 줄의 구간을 �
 	expect(t.view.deck.segments.map(({ id }) => id).toSpliced(1, 1)).toEqual([...'abce']);
 });
 
-it('시간축이나 자유 배치 도구에 초점이 있거나 상자를 고른 채면 ⌘X와 ⌘D는 구간에 닿지 않는다. 목록의 줄에서는 구간의 일이다', async () => {
+it('시간축이나 자유 배치 도구에 초점이 있거나 상자나 요소를 고른 채면 ⌘X와 ⌘D, 무대의 ⌫는 구간에 닿지 않는다. 목록의 줄에서는 구간의 일이다', async () => {
 	const t = await keyed('abc');
 	const untouched = () => {
 		expect([t.clip('cut'), t.press(duplicate)]).toEqual([true, true]);
@@ -1081,9 +1081,19 @@ it('시간축이나 자유 배치 도구에 초점이 있거나 상자를 고른
 	t.focus('input');
 	t.field.blur();
 	untouched();
+	const stage = '[data-slot="covered-frame-cover"]';
+	t.focus(stage);
+	const cover = document.activeElement ?? undefined;
+	untouched();
+	expect([t.press({ key: 'Backspace' }, cover), t.press({ key: 'Delete' }, cover)]).toEqual([true, true]);
+	expect(t.order()).toBe('abc');
 	t.focus('[data-segment-id="a"]');
 	t.clip('cut');
 	expect(t.order()).toBe('bc');
+	tools?.removeAttribute('data-picked');
+	t.focus(stage);
+	t.press({ key: 'Backspace' }, cover);
+	expect(t.order()).toBe('c');
 });
 
 it('⌘X를 누르고 있으면 처음 한 번만 자르고, 구간을 집고 있는 동안에는 담지도 않는다', async () => {

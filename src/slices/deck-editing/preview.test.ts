@@ -1,7 +1,7 @@
 // iframe의 실제 창 식별자와 postMessage 수신 경계에서 편집 입력의 수명을 검사한다.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DeckJson } from './format.wire.ts';
-import { createDeckPreview, logicalPoint, projectPoint, type PreviewMessageJson, type PreviewState } from './preview.client.ts';
+import { createDeckPreview, logicalPoint, projectPoint, type MissingValueJson, type PreviewMessageJson, type PreviewState } from './preview.client.ts';
 
 const id = '0123456789abcdef';
 const player = '/g/' + id + '/player.html';
@@ -35,8 +35,9 @@ function open() {
 		requests.push(value);
 	});
 	const states: PreviewState[] = [];
+	const missed: (readonly MissingValueJson[])[] = [];
 	const connect = () => {
-		const bridge = createDeckPreview({ frame, generation, publish: (state) => states.push(state), timeoutMs: 1000 });
+		const bridge = createDeckPreview({ frame, generation, publish: (state) => states.push(state), missed: (next) => missed.push(next), timeoutMs: 1000 });
 		disposals.push(bridge.dispose);
 		bridge.show(deck, target);
 		return bridge;
@@ -51,7 +52,7 @@ function open() {
 		return { type: 'preview-drawn', generation: id, document, seq, load, layout, at: 0, segment: 'one', progress: 0, time: 0,
 			transition: null, warnings: [] };
 	};
-	return { frame, bridge: connect(), connect, requests, states, reply, ready, result };
+	return { frame, bridge: connect(), connect, requests, states, missed, reply, ready, result };
 }
 
 describe('편집기 창의 미리보기', () => {
@@ -80,7 +81,6 @@ describe('편집기 창의 미리보기', () => {
 		h.reply(good);
 		h.reply({ ...good, type: 'preview-failed', message: '늦은 실패' });
 		h.reply({ ...good, time: 5 });
-		h.reply({ type: 'values-missing', seq: good.seq, generation: id, document: good.document, load: good.load, missing: [{ segment: 0, item: 0, font: null }] });
 		expect(h.states.at(-1)?.result).toEqual(good);
 		h.bridge.preview(deck, { segment: 'one', progress: 0.6 });
 		const old = h.result();
@@ -89,6 +89,25 @@ describe('편집기 창의 미리보기', () => {
 		expect(h.states.at(-1)?.pending).toBe(true);
 		expect(h.requests.at(-1)).toMatchObject({ target, load: good.load });
 		expect(h.requests.at(-1)).not.toHaveProperty('input');
+	});
+
+	it('걸지 못한 값은 순번이 지난 답이어도 같은 문서의 마지막 것을 내고, 문서가 바뀌면 빈 것으로 시작한다', () => {
+		const h = open();
+		h.ready();
+		const good = h.result();
+		h.reply(good);
+		const missing = [{ segment: 0, item: 1, font: null }];
+		const told = { type: 'values-missing', seq: good.seq, generation: id, document: good.document, load: good.load, missing };
+		h.bridge.preview(deck, { segment: 'one', progress: 0.6 });
+		h.reply(told);
+		h.reply({ ...told, document: 'b'.repeat(32), missing: [] });
+		h.reply({ ...told, generation: 'a'.repeat(16), missing: [] });
+		expect(h.missed).toEqual([[], missing]);
+		expect(h.states.at(-1)?.pending).toBe(true);
+		h.bridge.retry();
+		h.ready('1'.repeat(32));
+		h.reply(told);
+		expect(h.missed.slice(2)).toEqual([[]]);
 	});
 
 	it('응답을 잃어도 새 입력을 보내며 시간이 지난 뒤 재연결하고 닫은 사본의 결과를 버린다', () => {

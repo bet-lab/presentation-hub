@@ -1,7 +1,7 @@
 // 구간의 adjust 목록에 요소 하나나 목록 칸 전체의 값을 얹는다. 화면이 고른 값을 편집 연산(setAdjust)에 넘길 목록으로 만든다.
 import type { AdjustPlace, AdjustValues } from './edit.client.ts';
 import type { AdjustJson } from './format.wire.ts';
-import { covers, pathOf } from './overlay.values.ts';
+import { covers, isLost, pathOf } from './overlay.values.ts';
 
 /** null 은 그 값을 지운다 */
 export type AdjustPatch = { [K in keyof AdjustValues]?: AdjustValues[K] | null };
@@ -29,12 +29,13 @@ export function patchAdjust(
 	patch: AdjustPatch
 ): AdjustJson[] | null {
 	const items = list ?? [];
-	const at = to.index ?? items.findIndex((item) => isSamePlace(item, to.place));
+	const at = to.index ?? items.findIndex((item) => isSamePlace(item, to.place) && !isLost(item));
 	const now = items[at];
 	const next = patched({ ...now, ...to.place }, patch);
 	for (const key of ['text', 'tag', 'of'] as const) if (to.place[key] === undefined) delete next[key];
-	// 자리를 새로 적어 다른 항목과 겹치면 고른 요소의 것만 남긴다. 같은 자리의 항목 둘은 덱이 받지 않는다
-	const rest = items.map((item, index) => (index === at ? next : item)).filter((item) => item === next || !isSamePlace(item, to.place));
+	// 자리를 새로 적어 다른 항목과 겹치면 고른 요소의 것만 남긴다. 같은 자리의 항목 둘은 덱이 받지 않는다. 적은 값이 없으면 잃은 값은 둔다
+	const isReplaced = (item: AdjustJson): boolean => isSamePlace(item, to.place) && !(isLost(item) && isEmpty(next));
+	const rest = items.map((item, index) => (index === at ? next : item)).filter((item) => item === next || !isReplaced(item));
 	return listed(now ? rest : [...rest, next]);
 }
 

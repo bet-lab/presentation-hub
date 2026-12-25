@@ -222,64 +222,101 @@ describe('글을 따라가기', () => {
 			{ title: '다\n다' }, undefined, { title: '가\n나' })).toEqual([{ at: '/title', text: '다', size: 50, weight: 700 }]);
 	});
 
-	it('자식 차례가 목록의 항목이면 그 항목의 차례와 형제 수, 글을 따라 적고, 항목을 지우면 값도 지운다', () => {
+	it('내용에 보이지 않는 글자가 있어도 적어 둔 글의 항목을 알아보고, 새 글에서는 그 글자를 뺀다', () => {
+		const before = { points: ['A', '데이터\u00AD센터', 'C'] };
+		const items: AdjustJson[] = [
+			{ at: '/points/1', text: '데이터센터', size: 40 },
+			{ at: '1/2', text: '데이터센터', tag: 'p', of: 3, size: 20 }
+		];
+		for (const item of items) {
+			expect(follow([item], { points: ['A', '고친\u200B 글', 'C'] }, undefined, before)).toEqual([{ ...item, text: '고친 글' }]);
+			expect(follow([item], { points: ['A', 'C'] }, { at: points, remove: 1 }, before)).toBeUndefined();
+		}
+	});
+
+	it('자식 차례의 글이 한 칸에만 있으면 그 칸을 따라간다: 고친 글을 적고, 옮겨졌으면 형제 수를 빼고, 지웠으면 값도 지운다', () => {
 		const order: AdjustJson = { at: '1/2', text: 'B', tag: 'p', of: 3, size: 20 };
-		// 같은 글이 제목에도 있다
-		const before = { title: 'B' };
-		expect(follow([order], { points: ['A', 'C', 'B'] }, { at: points, move: [1, 2] }, before)).toEqual([{ ...order, at: '1/3' }]);
-		expect(follow([order], { points: ['D', 'A', 'B', 'C'] }, { at: points, insert: 0 }, before)).toEqual([{ ...order, at: '1/3', of: 4 }]);
-		expect(follow([order], { points: ['B', 'C'] }, { at: points, remove: 0 }, before)).toEqual([{ ...order, at: '1/1', of: 2 }]);
-		expect(follow([order], { points: ['A', 'B'] }, { at: points, remove: 2 }, before)).toEqual([{ ...order, of: 2 }]);
-		expect(follow([order], { points: ['A', 'C'] }, { at: points, remove: 1 }, before)).toBeUndefined();
-		// 글을 고치면 새 글이고 비우면 뺀다. 다른 칸의 글은 보지 않는다
-		expect(follow([order], { points: ['A', '새 글', 'C'] }, undefined, before)).toEqual([{ ...order, text: '새 글' }]);
-		expect(follow([order], { points: ['A', '', 'C'] }, undefined, before)).toEqual([{ at: '1/2', tag: 'p', of: 3, size: 20 }]);
-		expect(follow([order], { title: '새 제목' }, undefined, before)).toEqual([order]);
-		// 옮기며 글도 함께 고쳤다
-		expect(follow([order], { points: ['A', 'C', 'N'] }, { at: points, move: [1, 2] }, before)).toEqual([{ ...order, at: '1/3', text: 'N' }]);
-	});
-
-	it('자식 차례가 어느 칸의 요소인지 알 수 없으면 글만 따라가고, 같은 글의 일부만 바뀌면 글을 빼고 차례와 형제 수만 남긴다', () => {
-		const order: AdjustJson = { at: '1/2', text: 'B', tag: 'p', of: 2, size: 20 };
-		const placed: AdjustJson = { at: '1/2', tag: 'p', of: 2, size: 20 };
-		expect(follow([order], { points: ['A', '새 글', 'C'] })).toEqual([{ ...order, text: '새 글' }]);
-		// 같은 글이던 칸 하나만 바뀌었거나 비웠다
-		expect(follow([order], { points: ['A', '새 글', 'C'] }, undefined, { title: 'B' })).toEqual([placed]);
-		expect(follow([order], { title: '새 제목' }, undefined, { title: 'B' })).toEqual([placed]);
-		expect(follow([order], { points: ['A', '', 'C'] })).toEqual([placed]);
-		// 새 글이 다른 칸의 글과 같아도 따라간다
-		expect(follow([order], { points: ['A', 'C', 'C'] })).toEqual([{ ...order, text: 'C' }]);
-	});
-
-	it('어느 칸의 요소인지 알 수 없을 때, 그 요소가 들었을 수 있는 항목이 옮겨지거나 지워지면 형제 수를 빼고 글로만 찾게 한다', () => {
-		const order: AdjustJson = { at: '1/2/1', text: 'B', tag: 'b', of: 1, size: 20 };
-		const found: AdjustJson = { at: '1/2/1', text: 'B', tag: 'b', size: 20 };
+		const found: AdjustJson = { at: '1/2', text: 'B', tag: 'p', size: 20 };
 		const moves: [string[], ListShift][] = [
-			[['A', 'C', 'B'], { at: points, move: [1, 2] }],
-			[['D', 'A', 'B', 'C'], { at: points, insert: 0 }],
-			[['B', 'C'], { at: points, remove: 0 }]
+			[['A', 'C', 'B'], { at: points, move: [1, 2] }], [['D', 'A', 'B', 'C'], { at: points, insert: 0 }], [['B', 'C'], { at: points, remove: 0 }]
 		];
 		for (const [next, list] of moves) {
-			expect(follow([order], { points: next }, list, { title: 'B' })).toEqual([found]);
+			expect(follow([order], { points: next }, list)).toEqual([found]);
 			// 이어 다른 칸의 글을 고쳐도 글을 둔다
-			expect(follow([found], { title: '새 제목', points: next }, undefined, { title: 'B', points: next })).toEqual([found]);
+			expect(follow([found], { title: '새 제목', points: next }, undefined, { points: next })).toEqual([found]);
 		}
-		expect(follow([order], { points: ['A', 'C'] }, { at: points, remove: 1 }, { title: 'B' })).toEqual([found]);
+		expect(follow([order], { points: ['A', 'B'] }, { at: points, remove: 2 })).toEqual([order]);
+		expect(follow([order], { points: ['A', 'C'] }, { at: points, remove: 1 })).toBeUndefined();
+		// 듣지 못한 변경은 어디로 갔는지 알 수 없다. 옛 글로 찾게 하고, 그 글이 남아 있지 않으면 잃은 값이다
+		expect(follow([order], { points: ['A', 'C', 'B'] })).toEqual([found]);
+		expect(follow([order], { points: ['A', 'C'] })).toEqual([{ ...order, of: 0 }]);
+		// 옮기며 글도 함께 고쳤다
 		expect(follow([order], { points: ['A', 'C', 'N'] }, { at: points, move: [1, 2] })).toEqual([{ ...found, text: 'N' }]);
-		// 번호가 그대로인 항목이거나, 적힌 차례가 그 항목 안일 수 없으면 낡지 않았다
-		expect(follow([order], { points: ['A', 'B'] }, { at: points, remove: 2 }, { title: 'B' })).toEqual([order]);
-		const outside: AdjustJson = { ...order, at: '1/1' };
-		expect(follow([outside], { points: ['A', 'C', 'B'] }, { at: points, move: [1, 2] }, { title: 'B' })).toEqual([outside]);
+		// 제자리에서 고치면 새 글이고, 비우면 글을 뺀다. 새 글이 다른 칸의 글과 같아도 그 요소의 글이다
+		expect(follow([order], { points: ['A', '**새** 글', 'C'] })).toEqual([{ ...order, text: '새 글' }]);
+		expect(follow([order], { points: ['A', 'C', 'C'] })).toEqual([{ ...order, text: 'C' }]);
+		expect(follow([order], { points: ['A', '', 'C'] })).toEqual([{ at: '1/2', tag: 'p', of: 3, size: 20 }]);
+		expect(follow([order], { title: '새 제목' })).toEqual([order]);
 	});
 
-	it('자식 차례의 글이 그대로이거나 차례만으로 가릴 수 없으면 적힌 그대로 둔다', () => {
+	it('같은 글이 여러 칸에 있으면 그 칸들이 제자리에 있을 때만 따라가고, 하나라도 옮기거나 지우면 잃은 값이다', () => {
+		const order: AdjustJson = { at: '1/2', text: 'B', tag: 'p', of: 3, size: 20 };
+		const lost: AdjustJson = { ...order, of: 0 };
+		const same = { title: '**B**' };
+		const shifts: [string[], ListShift | undefined][] = [
+			[['A', 'C', 'B'], { at: points, move: [1, 2] }], [['D', 'A', 'B', 'C'], { at: points, insert: 0 }],
+			[['A', 'C'], { at: points, remove: 1 }], [['A', 'C', 'B'], undefined], [['A', 'B'], undefined]
+		];
+		for (const [next, list] of shifts) expect(follow([order], { points: next }, list, same), JSON.stringify(list)).toEqual([lost]);
+		// 그 칸들과 상관없는 편집이거나, 모두 같은 새 글이 되었다
+		expect(follow([order], { points: ['A', 'B'] }, { at: points, remove: 2 }, same)).toEqual([order]);
+		expect(follow([order], { points: ['Z', 'B', 'C'] }, undefined, same)).toEqual([order]);
+		expect(follow([order], { title: 'N', points: ['A', 'N', 'C'] }, undefined, same)).toEqual([{ ...order, text: 'N' }]);
+		// 일부의 글만 달라졌으면 글을 빼고 차례와 형제 수로 찾게 한다
+		const placed: AdjustJson = { at: '1/2', tag: 'p', of: 3, size: 20 };
+		expect(follow([order], { points: ['A', '새 글', 'C'] }, undefined, same)).toEqual([placed]);
+		expect(follow([order], { title: '새 제목' }, undefined, same)).toEqual([placed]);
+		expect(follow([order], { title: '', points: ['A', '', 'C'] }, undefined, same)).toEqual([placed]);
+	});
+
+	it('차례만으로 가릴 수 없는 값은 글을 빼지 않고 잃은 값으로 둔다', () => {
 		const order: AdjustJson = { at: '1/2', text: 'B', tag: 'p', of: 2, size: 20 };
-		expect(follow([order], { title: '다른 제목' })).toEqual([order]);
+		// 형제 수를 적지 않았거나, 멈춤점마다 다른 요소가 같은 차례에 선다
 		const open: AdjustJson = { at: '1/2', text: 'B', tag: 'p', size: 20 };
-		expect(follow([open], { points: ['A', '', 'C'] })).toEqual([open]);
-		// 멈춤점마다 다른 요소가 같은 차례에 선다
+		expect(follow([open], { points: ['A', '', 'C'] })).toEqual([{ ...open, of: 0 }]);
 		const other: AdjustJson = { ...order, text: 'X', weight: 700 };
-		expect(follow([order, other], { points: ['A', '', 'C'] })).toEqual([order, other]);
+		expect(follow([order, other], { points: ['A', '', 'C'] })).toEqual([{ ...order, of: 0 }, other]);
+		// 글을 뺀 값은 글 칸의 자리나 줄의 수가 달라지면 그 차례에 다른 글이 선다. 묶음은 글로 찾지 않아 그대로다
+		const placed: AdjustJson = { at: '1/2', tag: 'p', of: 2, size: 20 };
+		const group: AdjustJson = { at: '1', tag: 'ul', of: 1, width: 400 };
+		expect(follow([placed, group], { points: ['B', 'C'] }, { at: points, remove: 0 })).toEqual([{ ...placed, of: 0 }, group]);
+		expect(follow([placed, group], { points: ['A', 'B\nN', 'C'] })).toEqual([{ ...placed, of: 0 }, group]);
+		expect(follow([placed, group], { points: ['A', 'N', 'C'] })).toEqual([placed, group]);
+		// 같은 차례에 선 두 요소의 글이 같아지면 글이 바뀐 쪽을 잃는다
+		const twin: AdjustJson = { ...order, text: 'C', weight: 700 };
+		expect(follow([order, twin], { points: ['A', 'C', 'C'] })).toEqual([{ ...order, of: 0 }, twin]);
+	});
+
+	it('잃은 값은 뒤의 편집에서도 그대로고, 같은 요소에 다시 적으면 새 값이 대신한다', () => {
+		const lost: AdjustJson = { at: '1/2', text: 'B', tag: 'p', of: 0, size: 20, weight: 700 };
+		expect(follow([lost], { points: ['A', '새 글', 'C'] })).toEqual([lost]);
+		expect(follow([lost], { points: ['A', 'C'] }, { at: points, remove: 1 })).toEqual([lost]);
+		const place = { at: '1/2', text: 'B', tag: 'p', of: 3 };
+		const spread = (values: { size: number } | null) => adjusts(apply(
+			deckOf([lined('a', { part: 'pair', adjust: [lost] }), lined('b', { part: 'pair', adjust: [lost] }), lined('c', { adjust: [lost] })]),
+			{ kind: 'spreadAdjust', id: 'a', ids: ['b', 'c'], items: [{ place, values }] }
+		));
+		// 이어진 구간은 자리를 그대로 적고, 다른 구간은 글과 형제 수를 빼고 적는다. 잃은 값의 굵기는 이 요소의 값이 아니다
+		const own = [{ ...place, size: 44 }];
+		expect(spread({ size: 44 })).toEqual([own, own, [lost, { at: '1/2', tag: 'p', size: 44 }]]);
+		expect(spread(null)).toEqual([[lost], [lost], [lost]]);
+	});
+
+	it('장면이 번호를 붙여 그린 글은 그 안의 옛 글만 바꾼다', () => {
+		const order: AdjustJson = { at: '1/2', text: '2. B', tag: 'li', of: 3, size: 20 };
+		expect(follow([order], { points: ['A', '새 글', 'C'] })).toEqual([{ ...order, text: '2. 새 글' }]);
+		expect(follow([order], { points: ['A', 'C'] }, { at: points, remove: 1 })).toBeUndefined();
+		expect(follow([order], { points: ['A', 'B'] }, { at: points, remove: 0 }, { points: ['A', 'B', 'B'] })).toEqual([{ ...order, of: 0 }]);
 	});
 
 	it('자식 차례의 글이 수 칸의 수와 우연히 같으면 그 수를 고쳐도 그대로다', () => {
@@ -300,7 +337,7 @@ describe('글을 따라가기', () => {
 describe('같은 장면에 퍼뜨리기', () => {
 	const values = { size: 44 };
 	const spread = (deck: DeckJson, ids: string[], place: AdjustJson, next: Omit<AdjustJson, 'at'> | null = values) =>
-		adjusts(apply(deck, { kind: 'spreadAdjust', id: 'a', ids, place, values: next }));
+		adjusts(apply(deck, { kind: 'spreadAdjust', id: 'a', ids, items: [{ place, values: next }] }));
 
 	it('목록의 항목은 받는 구간의 글을 적고, 그 항목이 없는 구간은 건너뛴다', () => {
 		const deck = deckOf([
@@ -335,9 +372,9 @@ describe('같은 장면에 퍼뜨리기', () => {
 		const deck = deckOf([
 			lined('a', { adjust: [{ ...place, size: 44 }] }), lined('b'), lined('c', { adjust: [{ ...place, text: 'X', weight: 700 }] }), lined('d', { adjust: two })
 		]);
-		const changed = apply(deck, { kind: 'spreadAdjust', id: 'a', ids: ['b', 'c', 'd'], place, values });
+		const changed = apply(deck, { kind: 'spreadAdjust', id: 'a', ids: ['b', 'c', 'd'], items: [{ place, values }] });
 		expect(adjusts(changed)).toEqual([deck.segments[0]?.adjust, [open], [open], [...two, open]]);
-		expect(adjusts(apply(changed, { kind: 'spreadAdjust', id: 'a', ids: ['b', 'c', 'd'], place, values: null })))
+		expect(adjusts(apply(changed, { kind: 'spreadAdjust', id: 'a', ids: ['b', 'c', 'd'], items: [{ place, values: null }] })))
 			.toEqual([deck.segments[0]?.adjust, undefined, undefined, two]);
 		// 같은 차례라도 태그가 다르면 다른 요소다
 		const heading: AdjustJson[] = [{ at: '1/2', tag: 'h2', size: 60 }];
@@ -372,6 +409,17 @@ describe('같은 장면에 퍼뜨리기', () => {
 		expect(spread(deck, ['b'], place, null)[1]).toBeUndefined();
 	});
 
+	it('여러 요소의 값을 한 번에 적고, 되돌리기 한 번에 모두 걷는다', () => {
+		const deck = deckOf([
+			lined('a', { part: 'own' }), lined('b', { props: content({ points: ['X', 'Y'] }), adjust: [{ at: points, size: 64 }, { at: '/title', size: 60 }] }), lined('c', { part: 'own' })
+		]);
+		const op: EditJson = { kind: 'spreadAdjust', id: 'a', ids: ['b', 'c'], items: [
+			{ place: { at: points }, values }, { place: { at: '/points/1', text: 'B' }, values: { move: [3, 4] } }
+		] };
+		const own = [{ at: points, size: 44 }, { at: '/points/1', text: 'B', move: [3, 4] }];
+		expect(adjusts(apply(deck, op))).toEqual([own, [{ at: points, size: 44 }, { at: '/title', size: 60 }, { at: '/points/1', text: 'Y', move: [3, 4] }], own]);
+	});
+
 	it('이어진 구간에는 하나만 골라도 함께 적는다', () => {
 		const deck = deckOf([lined('a', { part: 'own' }), lined('b', { part: 'pair' }), lined('c', { part: 'pair' }), lined('d', { part: 'own' })]);
 		const place = { at: '/points/1', text: 'B' };
@@ -382,12 +430,13 @@ describe('같은 장면에 퍼뜨리기', () => {
 
 	it('장면이나 장면 판이 다른 구간, 없거나 겹친 구간, 틀린 값은 거절한다', () => {
 		const deck = deckOf([lined('a'), lined('b'), segment('other'), lined('old', { scene: 'gone' })]);
-		const op = (ids: string[]): EditJson => ({ kind: 'spreadAdjust', id: 'a', ids, place: { at: '/title' }, values });
+		const op = (ids: string[]): EditJson => ({ kind: 'spreadAdjust', id: 'a', ids, items: [{ place: { at: '/title' }, values }] });
 		expect(refuse(deck, op(['b', 'other']))).toEqual(['other-scene']);
 		expect(refuse(deck, op(['old']))).toEqual(['other-scene']);
 		expect(refuse(deck, op(['nope']))).toEqual(['segment-not-found']);
 		expect(refuse(deck, op(['b', 'b']))).toEqual(['repeated-segment']);
-		expect(refuse(deck, { kind: 'spreadAdjust', id: 'a', ids: ['b'], place: { at: '/title' }, values: { size: 1000 } })).toHaveLength(1);
+		expect(refuse(deck, { kind: 'spreadAdjust', id: 'a', ids: ['b'], items: [{ place: { at: '/title' }, values: { size: 1000 } }] })).toHaveLength(1);
+		expect(refuse(deck, { kind: 'spreadAdjust', id: 'a', ids: ['b'], items: [] })).toEqual(['edit-shape']);
 		const older = deckOf([lined('a', { sceneVersion: 1 }), lined('b')]);
 		const newer = { scenes: scenes.scenes.map((one) => ({ ...one, version: 2 })) };
 		const mixed = { ...older, segments: older.segments.map((one, index) => ({ ...one, sceneVersion: index + 1 })) };
@@ -411,7 +460,7 @@ it('값이 없는 덱에서는 어떤 편집도 덧씌운 값의 열쇠를 만�
 	const ops: EditJson[] = [
 		{ kind: 'setProps', id: 'a', props: content({ points: ['B', 'C'] }), list: { at: points, remove: 0 } },
 		{ kind: 'swapScene', id: 'a', scene: 'lines--night' }, { kind: 'setAdjust', id: 'a', adjust: [] },
-		{ kind: 'spreadAdjust', id: 'a', ids: ['b'], place: { at: '/title' }, values: null },
+		{ kind: 'spreadAdjust', id: 'a', ids: ['b'], items: [{ place: { at: '/title' }, values: null }] },
 		{ kind: 'setDeck', theme: 'night' }, { kind: 'setNotes', id: 'c', notes: '노트' }, { kind: 'move', ids: ['c'], index: 0 }
 	];
 	for (const op of ops) expect(formatDeck(apply(deck, op)), op.kind).not.toMatch(/"(?:adjust|type|fit)"/);

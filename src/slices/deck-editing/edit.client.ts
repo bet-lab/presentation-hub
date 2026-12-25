@@ -35,7 +35,8 @@ export type EditJson =
 	| { kind: 'setNotes'; id: string; notes: string | null }
 	| { kind: 'setFrame'; id: string; source?: string | null; pageFrame?: false | null }
 	| { kind: 'setAdjust'; id: string; adjust: AdjustJson[] | null }
-	| { kind: 'spreadAdjust'; id: string; ids: string[]; place: AdjustPlace; values: AdjustValues | null }
+	/** 요소마다의 값을 차례로 적는다. values가 null이면 그 요소의 값을 지운다 */
+	| { kind: 'spreadAdjust'; id: string; ids: string[]; items: { place: AdjustPlace; values: AdjustValues | null }[] }
 	| { kind: 'setCanvas'; canvas: DeckJson['canvas']; redraw: string[] }
 	| { kind: 'setFit'; keep: string[]; redraw: string[] }
 	| { kind: 'setDeck'; title?: string; theme?: string; pageFrame?: boolean | null; type?: DeckTypeJson | null };

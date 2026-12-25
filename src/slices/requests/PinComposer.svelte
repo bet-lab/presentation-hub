@@ -10,6 +10,9 @@
 		atPin, pinBlock, pinIssue, pinLabel, pinLock, positionOfPin, stopOf,
 		type PinView, type Position, type PinTarget, type Region, type Saving
 	} from './pin.client.ts';
+	import type { ObjectPick } from './object.client.ts';
+	import ObjectData from './ObjectData.svelte';
+	import type { ObjectJson } from './request.wire.ts';
 	import PinOverlay from './PinOverlay.svelte';
 
 	let { view, address, keepDrafts, openEvents, save, offline, busy, select, flush, dirty, children }: {
@@ -87,8 +90,10 @@
 	let details = $state<HTMLElement>();
 	let opened: string | null = null;
 	let area = $state(false);
+	/** 아직 사람이 잡지 않은 처음 사각형을 보이는 중이다 */
+	let suggested = $state(false);
 	/** 쓰던 요청의 영역을 다시 잡기 전의 값이다. 조정을 취소하면 글을 둔 채 이 영역으로 돌아간다. */
-	let before = $state.raw<Region | null>(null);
+	let before = $state.raw<{ region: Region; object?: ObjectJson } | null>(null);
 
 	const active = $derived(target !== null);
 	const writing = $derived(active && !selecting);
@@ -96,6 +101,11 @@
 	const region = $derived.by(() => {
 		if (target) return 'segment' in target && !draftIssue && atPin(view, target) ? target.region : null;
 		return here && saved && 'segment' in saved.target ? saved.target.region : null;
+	});
+	/** 지금 보이는 영역이 물체를 눌러 고른 것이면 그 물체다. */
+	const object = $derived.by(() => {
+		const shown = target ?? (here ? saved?.target : undefined);
+		return shown && 'segment' in shown && region ? shown.object : undefined;
 	});
 	const block = $derived(pinBlock(lock, save, offline,
 		draftIssue ?? (target && 'segment' in target && target.region && !region ? '선택한 자리로 돌아가 주세요.' : null)));
@@ -131,12 +141,23 @@
 	function beginArea() {
 		if (!picture || !stop) return;
 		const previous = here && saved && 'segment' in saved.target ? saved.target.region : null;
+		suggested = previous === null;
 		const box = previous ?? { x: 314, y: 188, w: 540, h: 254 };
 		begin({ segment: stop.segment, ...(stop.beat !== undefined && { beat: stop.beat }), region: box });
 	}
 
 	function change(box: Region) {
-		if (target && 'segment' in target) target = { ...target, region: box };
+		if (target && 'segment' in target) {
+			suggested = false;
+			const { segment, beat } = target;
+			target = { segment, ...(beat !== undefined && { beat }), region: box };
+		}
+	}
+
+	function pick(found: ObjectPick) {
+		if (!target || !('segment' in target)) return;
+		target = { ...target, ...found };
+		endSelection();
 	}
 
 	function focusField() {
@@ -148,7 +169,7 @@
 	}
 
 	function adjustArea() {
-		before = region ?? null;
+		before = region ? { region, ...(object && { object }) } : null;
 		selecting = true;
 	}
 
@@ -179,7 +200,7 @@
 		if (sending === 'posting') return;
 		sending = null;
 		if (selecting && before) {
-			change(before);
+			if (target && 'segment' in target) target = { ...target, ...before };
 			endSelection();
 		} else if (text) dialog = true;
 		else clear();
@@ -275,7 +296,7 @@
 
 {#snippet overlay(frame: HTMLIFrameElement | null)}
 	{#if picture && region}
-		<PinOverlay {frame} {picture} canvas={view.deck.canvas} {region} {selecting} {change} {complete} />
+		<PinOverlay {frame} {picture} canvas={view.deck.canvas} {region} {object} {suggested} {selecting} {change} {pick} {complete} />
 	{/if}
 {/snippet}
 
@@ -288,6 +309,7 @@
 					<h3 id="pin-composer-title" class="font-semibold">요청 남기기</h3>
 					<p class="text-2xs break-all text-muted-foreground" data-pin-target>{pinLabel(target)}</p>
 				</div>
+				{#if object}<ObjectData {object} />{/if}
 				<div class="grid gap-1">
 					<label for="pin-request-text">요청 내용</label>
 					<Textarea id="pin-request-text" rows={2} class="max-h-56" bind:ref={field} bind:value={text} readonly={!!sending}
@@ -330,6 +352,7 @@
 			{:else if issue || (!saved && !listing.error)}<p role="status" class="text-warning">{issue ?? '이 덱에서 요청을 찾을 수 없습니다.'}</p>{/if}
 			{#if saved}
 				<p class="text-2xs break-all text-muted-foreground" data-pin-target>{pinLabel(saved.target)}</p>
+				{#if 'segment' in saved.target && saved.target.object}<ObjectData object={saved.target.object} />{/if}
 				<p class="whitespace-pre-wrap [overflow-wrap:anywhere]">{saved.text}</p>
 				{#if !here && position}
 					{@const place = position}

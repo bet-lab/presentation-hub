@@ -23,7 +23,11 @@ import type { ViewSource } from './mount.client.ts';
 import { createMoveDrawing, type Job, type Move, type MoveDirection, type Showing } from './move-drawing.client.ts';
 import { settleFailureText } from './place.client.ts';
 import { createPreviewDrawing } from './preview.client.ts';
+import type { ElementCommandJson, ElementStateJson } from './element-tool.wire.ts';
 import type { LayoutCommandJson } from './free-layout.wire.ts';
+import { objectStage, type ObjectStage } from './object.client.ts';
+import type { ObjectSpot } from './object-picker.client.ts';
+import type { ObjectQueryJson } from './object.wire.ts';
 import type { PreviewRequest } from './preview.model.ts';
 import type { Readiness } from './ready.client.ts';
 import { SettleFailed, SettleTimedOut } from './ready.model.ts';
@@ -94,6 +98,14 @@ export type DeckPosition = { readonly at: number; readonly total: number; readon
 export type DeckPlayer = {
 	preview(request: PreviewRequest): void;
 	layoutTool(command: LayoutCommandJson): Promise<boolean>;
+	/** 편집기가 무대의 요소를 고르고 재는 명령. 답하지 않을 명령이면 null 이다 */
+	elementTool(command: ElementCommandJson): Promise<ElementStateJson | null>;
+	/** 편집기가 물은 정지 화면과 그 안의 점. 그 그림이 이제 없으면 null 이다 */
+	objectSpot(query: ObjectQueryJson): ObjectSpot | null;
+	/** 발표 화면에 지금 선 구간. 이동하거나 장면 시각이 흐르는 동안에는 그림이 바뀌고 있으므로 null 이다 */
+	standing(): ObjectStage | null;
+	/** 켜 둔 동안 닿은 자리의 그림을 세워 두고 저절로 넘기지 않는다. 끄면 멈춘 시각에서 이어 흐른다 */
+	freeze(on: boolean): void;
 	/**
 	 * 새 deck. 번호는 플레이어가 이미 보았다. 처음 자리가 덱 밖이면 거절한다(허브가 보낸 deck). outside 가 first 면 거절하지 않고
 	 * 첫 자리에서 연다(주소의 해시로 받은 자리)
@@ -121,7 +133,7 @@ export type DeckPlayer = {
 
 /**
  * 지금 덱: 가장 큰 seq 의 deck. 그리는 덱(편 덱과 그 JSON, 고른 테마, 마지막 테마 판정), 재생의 상태(뜻 모르는 JSON), 마지막으로 그린
- * 프레임의 정지 자리와 시각(초), 지금 이동을 함께 둔다
+ * 프레임의 정지 자리와 시각(초), 지금 이동과 그것이 끝났는지를 함께 둔다
  */
 type Session = {
 	readonly showing: Showing;
@@ -129,6 +141,8 @@ type Session = {
 	place: StopIndex;
 	time: number;
 	move: Move | null;
+	/** 지금 이동의 준비가 끝났다(실패도). 앞으로 재생해 닿은 자리라면 이제 장면 시각만 흐른다 */
+	settled: boolean;
 };
 /** 재생에 넣을 사건 하나와 그것이 속한 덱. resumes 는 숨었던 문서가 다시 보여 가던 자리에 다시 서는 사건이다 */
 type Fed = { readonly event: PlaybackEventJson; readonly session: Session; readonly resumes: boolean };
@@ -143,6 +157,28 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 	let ticking = false;
 	let cancelTick: (() => void) | null = null;
 	let cancelAuto: (() => void) | null = null;
+	let frozen = false;
+	/** 세워 둔 동안 때가 된 자동 진행. 풀면 넘어간다 */
+	let overdue: (() => void) | null = null;
+	/** 재생이 마지막으로 받은 때와, 세워 두느라 재생에 알리지 않은 시간 */
+	let clocked = 0;
+	let away = 0;
+	const clock = (): number => (clocked = o.effects.now() - away);
+	/** 닿은 자리에 세워 두었는지 */
+	const resting = (): boolean => frozen && session !== null && session.settled;
+	/** 세워 둔 이동. 장면 시각과 CSS 움직임이 함께 멈춰 있다 */
+	let rested: Move | null = null;
+	/** 지금 이동을 세울 때면 세우고, 풀 때면 멈춘 데서 잇는다. 그사이 시작한 새 이동은 움직임을 스스로 맞춘다 */
+	const rest = (): void => {
+		const move = resting() ? session?.move ?? null : null;
+		if (move === rested) return;
+		if (rested !== null) {
+			away = o.effects.now() - clocked;
+			if (rested === session?.move) rested.rest(false);
+		}
+		move?.rest(true);
+		rested = move;
+	};
 	let stopListening: (() => void) | null = null;
 
 	/**
@@ -186,6 +222,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 			const current = session;
 			if (current === null) return editing.settled(showing, move, outcome);
 			if (current.showing !== showing) return;
+			current.settled = true;
 			const text = settleFailureText(outcome);
 			if (text !== null) answer(showing, stopFailedJson(showing.message.seq, at, text));
 			if (outcome instanceof SettleFailed || outcome instanceof SettleTimedOut) o.watch.failed(at.value, outcome);
@@ -202,6 +239,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 	const stopAuto = (): void => {
 		cancelAuto?.();
 		cancelAuto = null;
+		overdue = null;
 	};
 
 	/** 다음 틱과 프레임 간격의 시작점을 함께 거둔다. */
@@ -211,9 +249,13 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		cancelTick = null;
 	};
 
-	/** 앞으로 가는 동안이고 두 기준 화면의 준비가 끝나고 문서가 보이면 다음 프레임에 tick 을 넣게 한다. 아니면 청한 프레임을 거둔다 */
+	/**
+	 * 앞으로 가는 동안이고 두 기준 화면의 준비가 끝나고 문서가 보이고 세워 두지 않았으면 다음 프레임에 tick 을 넣게 한다. 아니면 청한
+	 * 프레임을 거둔다
+	 */
 	const schedule = (): void => {
-		if (session === null || !ticking || session.move?.preparing() || o.effects.hidden()) {
+		rest();
+		if (session === null || !ticking || session.move?.preparing() || o.effects.hidden() || resting()) {
 			stopTicks();
 			return;
 		}
@@ -221,7 +263,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		const target = session;
 		cancelTick = o.effects.frame(() => {
 			cancelTick = null;
-			feed({ tick: o.effects.now() }, target);
+			feed({ tick: clock() }, target);
 		});
 	};
 
@@ -256,6 +298,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 			stopAuto();
 			move = drawing.begin(current.showing, json.move, direction, frame);
 			current.move = move;
+			current.settled = false;
 			if (changed) o.watch.began(json.move);
 		}
 		move.draw(frame, tick);
@@ -288,9 +331,11 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 				stopAuto();
 				if (!o.advances) continue;
 				const { move, ms } = effect.autoAfter;
+				const go = (): void => feed({ autoDue: move }, current);
 				cancelAuto = o.effects.after(ms, () => {
 					cancelAuto = null;
-					feed({ autoDue: move }, current);
+					if (frozen) overdue = go;
+					else go();
 				});
 			} else {
 				const at = StopIndex.parse(effect.arrived);
@@ -415,7 +460,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		const at = place.value;
 		let state: PlaybackJson;
 		try {
-			state = o.initialPlayback(timeline, at, o.effects.now());
+			state = o.initialPlayback(timeline, at, clock());
 		} catch (error) {
 			reject(message, new PlayerFault(Detail.of(`재생을 시작하지 못했다: ${errorMessage(error)}`)));
 			return;
@@ -425,7 +470,8 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 			state,
 			place,
 			time: 0,
-			move: null
+			move: null,
+			settled: false
 		};
 		session = opened;
 		stopListening = o.effects.onVisibilityChange(onVisibility);
@@ -438,6 +484,17 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 	return {
 		preview: editing.draw,
 		layoutTool: editing.layoutTool,
+		elementTool: editing.elementTool,
+		objectSpot: editing.objectSpot,
+		standing: () => (session === null || (ticking && !resting()) ? null : objectStage(drawing, session.showing, session.place.value)),
+		freeze: (on) => {
+			if (frozen === on) return;
+			frozen = on;
+			schedule();
+			const go = overdue;
+			overdue = null;
+			go?.();
+		},
 		open,
 		key: (press) => {
 			const current = session;

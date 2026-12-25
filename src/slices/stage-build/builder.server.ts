@@ -17,6 +17,7 @@ import {
 	ThemeOutsideRoot,
 	type Rejection
 } from './build.model.ts';
+import { asWritten, codeMaps, hasMark, markCode, withoutMarks } from './code-place.server.ts';
 import { drawingCodes, withoutFolders } from './drawing-code.server.ts';
 import { scopeClass } from './drawing-style.server.ts';
 import { installGeneration } from './generation-files.server.ts';
@@ -269,7 +270,7 @@ async function buildIdentity(prepared: Prepared) {
 const viteLogger = (log: BuildLog): Logger => {
 	const warned = new Set<string>();
 	const write = (msg: string): void => {
-		log(`${msg}\n`);
+		log(`${withoutMarks(msg)}\n`);
 	};
 	const logger: Logger = {
 		hasWarned: false,
@@ -298,6 +299,8 @@ type ViteContext = {
 	single?: SingleEntry;
 	/** 장면 메타를 얻는 묶음. 장면 진입 모듈이 메타만 내보낸다 */
 	meta?: boolean;
+	/** 줄을 표시해 묶는 파일마다 표시한 글. 경고를 원본의 자리로 되돌릴 때 쓴다 */
+	marked?: ReadonlyMap<string, string>;
 };
 
 /**
@@ -365,7 +368,8 @@ async function viteConfig(ctx: ViteContext, rejected: Rejection[]): Promise<Inli
 					cssHash: ({ filename }) => scopeClass(withoutFolders(filename, folders))
 				},
 				// .svelte.ts 모듈은 플러그인이 컴파일 직전에 환경에서 dev를 다시 정한다.
-				dynamicCompileOptions: ({ filename }) => ({ ...SCENE_COMPILER_OPTIONS, ...sceneDynamicOptions(filename) })
+				dynamicCompileOptions: ({ filename }) => ({ ...SCENE_COMPILER_OPTIONS, ...sceneDynamicOptions(filename) }),
+				onwarn: (warning, print) => print(asWritten(warning, ctx.marked?.get(warning.filename ?? '')))
 			}),
 			guard.urls,
 			guard.output
@@ -575,42 +579,58 @@ async function writeGeneration(
 	await mkdir(gens, { recursive: true });
 	const tmp = await mkdtemp(join(gens, `.tmp-${id}-`));
 	try {
-		const rejected: Rejection[] = [];
-		const modules = new Map<string, Set<string>>();
-		const base = await viteConfig({ prepared, cacheDir, log, modules }, rejected);
 		const playerHtml = await realOrSame(join(prepared.hubRoot, PLAYER_DIR, PLAYER_HTML));
-		const asyncCss: AsyncCss[] = [];
-		const collected: Collected = { digests: new Map(), code: new Map(), player: null, scenes: new Map() };
 		const input: Record<string, string> = { [PLAYER_INPUT]: playerHtml };
 		for (const scene of prepared.scenes) input[scene.id] = sceneEntryId(scene.id);
-		try {
-			await vite.build({
-				...base,
-				plugins: [...(base.plugins ?? []), checkAsyncCss(asyncCss), collectPlugin(playerHtml, prepared.folders, collected)],
-				build: {
-					...base.build,
-					outDir: tmp,
-					emptyOutDir: true,
-					reportCompressedSize: false,
-					modulePreload: { polyfill: false },
-					rolldownOptions: {
-						input,
-						// 플레이어는 장면 모듈을 주소로 불러오므로 묶는 쪽이 보기엔 쓰는 곳이 없다. 진입점의 export 를 지키게 한다
-						preserveEntrySignatures: 'strict',
-						output: {
-							entryFileNames: (chunk) =>
-								sceneIdOfFacade(chunk.facadeModuleId) === null ? 'assets/[name]-[hash].js' : 'scenes/[name]-[hash].js',
-							chunkFileNames: 'chunks/[name]-[hash].js',
-							assetFileNames: 'assets/[name]-[hash][extname]'
+		const sources = dirname(prepared.snapshot.hub);
+		const pack = async (marked: boolean) => {
+			const rejected: Rejection[] = [];
+			const modules = new Map<string, Set<string>>();
+			const texts = new Map<string, string>();
+			const base = await viteConfig({ prepared, cacheDir, log, modules, marked: texts }, rejected);
+			const asyncCss: AsyncCss[] = [];
+			const collected: Collected = { digests: new Map(), code: new Map(), player: null, scenes: new Map() };
+			try {
+				await vite.build({
+					...base,
+					plugins: [
+						...(marked ? [await markCode(sources, texts)] : []), ...(base.plugins ?? []), checkAsyncCss(asyncCss),
+						collectPlugin(playerHtml, prepared.folders, collected)
+					],
+					build: {
+						...base.build,
+						outDir: tmp,
+						emptyOutDir: true,
+						sourcemap: 'hidden',
+						reportCompressedSize: false,
+						modulePreload: { polyfill: false },
+						rolldownOptions: {
+							input,
+							// 플레이어는 장면 모듈을 주소로 불러오므로 묶는 쪽이 보기엔 쓰는 곳이 없다. 진입점의 export 를 지키게 한다
+							preserveEntrySignatures: 'strict',
+							output: {
+								...codeMaps(sources),
+								entryFileNames: (chunk) =>
+									sceneIdOfFacade(chunk.facadeModuleId) === null ? 'assets/[name]-[hash].js' : 'scenes/[name]-[hash].js',
+								chunkFileNames: 'chunks/[name]-[hash].js',
+								assetFileNames: 'assets/[name]-[hash][extname]'
+							}
 						}
 					}
-				}
-			});
-		} catch (error) {
-			if (asyncCss[0]) return asyncCss[0];
-			if (rejected.length > 0) return new BuildRejected(rejected);
-			return new BuildRejected([compilerError(error, prepared.scenes)]);
-		}
+				});
+			} catch (error) {
+				if (asyncCss[0]) return asyncCss[0];
+				if (rejected.length > 0) return new BuildRejected(rejected);
+				return { error };
+			}
+			return { collected, modules };
+		};
+		// 오류가 인용한 줄에 끼워 넣은 표시가 있으면 적힌 글과 칸 번호가 원본과 다르다. 표시 없이 다시 묶어 원래 오류를 낸다
+		let packed = await pack(true);
+		if ('error' in packed && hasMark(errorText(packed.error))) packed = await pack(false);
+		if ('error' in packed) return new BuildRejected([compilerError(packed.error, prepared.scenes)]);
+		if (!('collected' in packed)) return packed;
+		const { collected, modules } = packed;
 		if (collected.player === null) {
 			return new BuildRejected([new CompileFailed(Detail.of('플레이어의 진입 청크를 찾지 못했다'))]);
 		}

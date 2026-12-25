@@ -329,22 +329,24 @@ function readKeptShape(raw: unknown): LogicalCanvas | null | InvalidValue {
 
 const LOOKS = ['font', 'size', 'weight', 'align', 'move', 'width', 'cols', 'swap'];
 
-const readAdjustment = (raw: unknown): Adjustment | InvalidValue => {
-	if (!isRecordWith(raw, ['at', 'text', 'tag', 'of', ...LOOKS]) || !LOOKS.some((key) => Object.hasOwn(raw, key))) return new InvalidValue();
+/** 요소의 자리를 읽는다. 내용 칸의 자리이거나 장면 안의 자식 차례다 */
+export function readPlace(raw: Readonly<Record<string, unknown>>): FieldPlace | OrderPlace | InvalidValue {
 	const { read, wrong } = reader(raw);
 	const text = read('text', ElementText.parse);
 	const tag = read('tag', TagName.parse);
 	const siblings = read('of', SiblingCount.parse);
 	const path = FieldPath.parse(raw.at);
 	const order = ChildOrder.parse(raw.at);
-	let place: FieldPlace | OrderPlace;
-	if (path instanceof FieldPath) {
-		if (tag !== null || siblings !== null) return new InvalidValue();
-		place = new FieldPlace(path, text);
-	} else {
-		if (order instanceof InvalidValue || tag === null) return new InvalidValue();
-		place = new OrderPlace(order, tag, siblings, text);
-	}
+	if (wrong()) return new InvalidValue();
+	if (path instanceof FieldPath) return tag === null && siblings === null ? new FieldPlace(path, text) : new InvalidValue();
+	return order instanceof InvalidValue || tag === null ? new InvalidValue() : new OrderPlace(order, tag, siblings, text);
+}
+
+const readAdjustment = (raw: unknown): Adjustment | InvalidValue => {
+	if (!isRecordWith(raw, ['at', 'text', 'tag', 'of', ...LOOKS]) || !LOOKS.some((key) => Object.hasOwn(raw, key))) return new InvalidValue();
+	const { read, wrong } = reader(raw);
+	const place = readPlace(raw);
+	if (place instanceof InvalidValue) return place;
 	const item = new Adjustment(
 		place,
 		read('font', FontName.parse),

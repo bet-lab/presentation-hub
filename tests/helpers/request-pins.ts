@@ -30,9 +30,13 @@ type PinSite = {
 	bake(deck: string): Promise<URL>;
 };
 
-/** 공개 예제에는 16:9만 있어 같은 임시 리포에 기본 자유 배치 장면의 16:10 덱을 함께 둔다. */
-export const test = base.extend<{ pins: PinSite }>({
-	pins: async ({ browserName }, use, info) => {
+/**
+ * 공개 예제에는 16:9만 있어 같은 임시 리포에 기본 자유 배치 장면의 16:10 덱을 함께 둔다.
+ * 시험에만 쓰는 장면과 덱은 own.fill이 내용 뿌리에 더한다.
+ */
+export const test = base.extend<{ pins: PinSite; own: { fill(root: string): Promise<void> } }>({
+	own: [{ fill: async () => {} }, { option: true }],
+	pins: async ({ browserName, own }, use, info) => {
 		const { dir: home, cleanup } = await tempDir('ph-request-pins-');
 		const root = join(home, 'content');
 		const isolated = {
@@ -64,6 +68,7 @@ export const test = base.extend<{ pins: PinSite }>({
 					}] }
 				}]
 			}));
+			await own.fill(root);
 			await writeFile(join(root, '.gitignore'), 'node_modules/\n');
 			await git('init', '--quiet', '--template=', '-b', 'main');
 			await git('add', '--all');
