@@ -7,6 +7,7 @@ import { applyEdit, copySegments, type ClipJson, type EditJson } from './edit.cl
 import { placeClip } from './editor-clipboard.client.ts';
 import type { EditorActions, EditorView, UndoMove } from './editor.client.ts';
 import { formatDeck, type DeckJson } from './format.wire.ts';
+import { mediaRefs } from './media.client.ts';
 import { moveDecks } from './move.client.ts';
 import type { SceneMetaListJson } from './ports.ts';
 import { deckUrl, fitsRequest, readFailure, readRevision, type DeckAddress } from './save-api.wire.ts';
@@ -139,7 +140,7 @@ async function write(
 	return { state: now.tag === tag ? 'not-done' : 'unclear' };
 }
 
-type Port = Pick<EditorActions, 'current' | 'saved' | 'transfer' | 'freshId' | 'forget'>;
+type Port = Pick<EditorActions, 'current' | 'saved' | 'transfer' | 'freshId' | 'forget' | 'unsent'>;
 type Exchanged =
 	/** 두 덱의 새 태그. 뒤에 다른 편집이 얹혀 이 판의 태그를 모르면 null이다 */
 	| { state: 'done'; tags: { from: string; to: string } | null }
@@ -217,7 +218,7 @@ export type SendResult =
 	| { state: 'stale'; receiver: Receiver }
 	/** 원본이 바뀌었다 */
 	| { state: 'gone'; message: string }
-	/** 원본의 저장이 막혀 시작하지 않았다 */
+	/** 원본의 저장이 막혀 시작하지 않았다. 복사는 올리지 않은 파일이 있을 때만 저장을 기다린다 */
 	| { state: 'blocked' }
 	/** 보내지 않은 것이 확실하다 */
 	| { state: 'failed'; message: string }
@@ -228,6 +229,10 @@ export async function sendSegments(
 	actions: Port, { way, ids, receiver, place, redraw }: { way: SendWay; ids: string[]; receiver: Receiver; place: Place; redraw: boolean },
 	signal: AbortSignal, request: typeof fetch = fetch
 ): Promise<SendResult> {
+	const saved = () => actions.saved(AbortSignal.any([signal, AbortSignal.timeout(WRITE_MS)]));
+	// 이 탭에서 고른 파일은 이 덱을 저장할 때 올라간다. 그 전에 받는 덱에 참조를 보내면 없는 매체로 거절된다.
+	const refs = mediaRefs(actions.current().deck.segments.filter((row) => ids.includes(row.id)));
+	if (way === 'copy' && [...refs].some((ref) => actions.unsent(ref)) && !await saved()) return { state: 'blocked' };
 	const { workspace, generation: { sceneMetas } } = actions.current();
 	const address = { id: receiver.deck.id, workspace };
 	const reopen = () => openReceiver(address, sceneMetas, signal, request);
@@ -237,7 +242,7 @@ export async function sendSegments(
 	if (tag !== receiver.tag) return { state: 'stale', receiver: now.receiver };
 
 	// 저장을 기다린 뒤로는 옮길 때까지 네트워크를 기다리지 않는다. 그 사이에 온 변경 알림이 저장기를 다시 읽는 중으로 만든다.
-	if (way === 'move' && !await actions.saved(AbortSignal.any([signal, AbortSignal.timeout(WRITE_MS)]))) return { state: 'blocked' };
+	if (way === 'move' && !await saved()) return { state: 'blocked' };
 	const { deck: origin } = actions.current();
 	const copied = copySegments(origin, ids);
 	if (!copied.ok) return { state: 'failed', message: CHOSEN_CHANGED };

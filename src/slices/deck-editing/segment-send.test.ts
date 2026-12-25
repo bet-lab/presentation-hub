@@ -237,6 +237,50 @@ describe('복사', () => {
 		expect(await copy(session, receiver, server.request)).toEqual({ state: 'unclear', message: '복사했는지 확인하지 못했습니다. 받는 덱을 확인하세요.' });
 	});
 
+	it('이 탭에서 고르고 아직 저장하지 않은 그림이 든 구간은 이 덱을 저장한 뒤 복사한다', async () => {
+		const server = hub(from(), to());
+		let saved = false;
+		const session = createEditorSession({
+			id: 'from', generation, previews: {}, library: 0, position: null, onposition: vi.fn(), focus: vi.fn(), notify: vi.fn(),
+			publish: vi.fn(), request: async (url, init) => {
+				if (String(url).endsWith('/from/media')) return new Response(null, { status: 204, headers: { 'x-deck-media': 'a'.repeat(32) } });
+				const response = await server.request(url, init);
+				saved ||= init?.method === 'PUT';
+				return response;
+			}
+		});
+		stops.push(session.dispose);
+		await session.saving.refresh();
+		const picked = await session.actions.media(new File(['그림'], 'a.png'));
+		if (!picked.ok) throw new Error(picked.message);
+		session.actions.commit({ kind: 'setProps', id: 'b', props: { label: picked.ref } });
+		expect(session.actions.unsent(picked.ref)).toBe(true);
+		const copied = await copy(session, await receiverOf(server), async (url, init) => {
+			expect(saved).toBe(true);
+			return server.request(url, init);
+		});
+		expect(copied).toMatchObject({ state: 'sent' });
+		expect(session.actions.unsent(picked.ref)).toBe(false);
+		expect(server.sent()).toEqual(['PUT /api/decks/from', 'PUT /api/decks/to']);
+	});
+
+	it('그 그림을 저장하지 못하면 복사를 시작하지 않는다. 다른 구간의 그림이면 저장을 기다리지 않는다', async () => {
+		const server = hub(from(), to());
+		const session = await opened(server);
+		const picked = await session.actions.media(new File(['그림'], 'a.png'));
+		if (!picked.ok) throw new Error(picked.message);
+		session.actions.commit({ kind: 'setProps', id: 'd', props: { label: picked.ref } });
+		const receiver = await receiverOf(server);
+		expect(await copy(session, receiver, server.request)).toMatchObject({ state: 'sent' });
+		expect(server.sent()).toEqual(['PUT /api/decks/to']);
+		// 그림을 받지 않으면 이 덱의 저장이 거절된다.
+		server.state.fault = ({ method, path }) => method === 'POST' && path.endsWith('/media') ? Response.json({ message: '거절' }, { status: 422 }) : null;
+		expect(await sendSegments(
+			session.actions, { way: 'copy', ids: ['d'], receiver: await receiverOf(server), place: 'last', redraw: false }, never, server.request
+		)).toEqual({ state: 'blocked' });
+		expect(server.sent().filter((line) => line === 'PUT /api/decks/to')).toHaveLength(1);
+	});
+
 	it('뒤에 고친 받는 덱은 되돌리지 않고, 거절되면 그 까닭을 돌려준다', async () => {
 		const server = hub(from(), to());
 		const session = await opened(server);

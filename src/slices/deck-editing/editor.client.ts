@@ -79,6 +79,8 @@ export type EditorActions = {
 	saved(signal: AbortSignal): Promise<boolean>;
 	freshId(): string;
 	media(file: File, signal?: AbortSignal): Promise<{ ok: true; ref: string } | { ok: false; message: string }>;
+	/** 이 탭에서 골라 아직 저장하지 않은 파일인가 */
+	unsent(ref: string): boolean;
 	notify(message: string): void;
 	/** 아직 확정하지 않은 글이 있음을 알린다. 반환값을 부르면 거둔다. */
 	draft(): () => void;

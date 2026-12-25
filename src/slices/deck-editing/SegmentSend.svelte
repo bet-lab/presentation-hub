@@ -135,8 +135,8 @@
 				issue = RECEIVER_CHANGED;
 				return;
 			case 'blocked':
-				issue = '이 덱을 저장하지 못해 이동하지 않았습니다. ' + (save.error ?? save.hold ??
-					(save.conflict === null ? '잠시 뒤 다시 누르세요.' : '바깥에서 바뀐 내용을 먼저 확인하세요.'));
+				issue = (way === 'move' ? '이 덱을 저장하지 못해 이동하지 않았습니다. ' : '새로 넣은 그림이나 영상을 저장하지 못해 복사하지 않았습니다. ') +
+					(save.error ?? save.hold ?? (save.conflict === null ? '잠시 뒤 다시 누르세요.' : '바깥에서 바뀐 내용을 먼저 확인하세요.'));
 				return;
 			case 'failed':
 				issue = result.message;

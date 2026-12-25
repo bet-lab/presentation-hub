@@ -205,6 +205,7 @@ export function createEditorSession(options: Options) {
 
 	const actions: EditorActions = {
 		current, notify, cancel,
+		unsent: media.chosen,
 		freshId: () => crypto.randomUUID(),
 		draft() {
 			const key = Symbol('draft');
