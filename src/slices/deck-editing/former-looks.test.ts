@@ -34,7 +34,7 @@ async function land(before: DeckJson, after: DeckJson, answers: SceneCodes = cod
 	const read = readDeckShape(found.text, { id: 'demo' });
 	if (!read.ok) throw new Error(JSON.stringify(read.errors));
 	expect(found.text).toBe(formatDeck(read.deck));
-	return { deck: read.deck, segments: found.segments, unkept };
+	return { deck: read.deck, segments: found.segments.map(({ id }) => id), scenes: found.segments.map(({ scene }) => scene), unkept };
 }
 
 describe('남기는 구간', () => {
@@ -80,7 +80,8 @@ describe('남기는 구간', () => {
 		const pinned = row('one', '글', { scene: 'chart@' + OLD });
 		expect((await land(deck(pinned), deck(pinned), answers)).deck).toBeNull();
 		expect(answers.same).not.toHaveBeenCalled();
-		const { deck: after } = await land(deck(pinned), deck(row('one', '글', { scene: 'chart' })), answers);
+		const { deck: after, scenes } = await land(deck(pinned), deck(row('one', '글', { scene: 'chart' })), answers);
+		expect(scenes).toEqual(['chart@' + OLD]);
 		expect(answers.same.mock.calls[0]?.[0]).toEqual([{ scene: 'chart', a: OLD, b: MERGED }]);
 		expect(after?.segments[0]?.takes?.[0]).toMatchObject({ scene: 'chart@' + OLD });
 		expect(after?.segments[0]?.takes?.[0]).not.toHaveProperty('at');
@@ -108,6 +109,19 @@ describe('이미 있는 버전', () => {
 		const after = deck(row('one', '뒤', { scene: 'chart', takes: [kept('v1', '앞', { scene: 'chart', at: OLD }), used('v2')] }));
 		const { deck: found } = await land(before, after, codes('chart'));
 		expect(found?.segments[0]?.takes?.map(({ name }) => name)).toEqual(['이름 v1', '버전 3', '이름 v2']);
+	});
+
+	it('장면 코드는 쓰는 모습의 앞뒤부터 묻고, 달라진 구간만 나머지 버전과 견주며, 같은 짝을 두 번 묻지 않는다', async () => {
+		const takes = (scene: string) => [kept('v1', '글', { scene, at: OLD }), kept('v2', '글', { scene, at: SCENES }), kept('v3', '글', { scene }), used('v4')];
+		const rows = (scene: string, ...ids: string[]) => ids.map((id) => row(id, '글', { scene, takes: takes(scene) }));
+		const both = deck(...rows('chart', 'one', 'two'), ...rows('quiet', 'three', 'four'));
+		const answers = codes('chart');
+		expect((await land(both, both, answers)).segments).toEqual(['one', 'two']);
+		// v3 은 라이브와 합친 결과를 견준 첫 물음과 같은 짝이다
+		expect(answers.same.mock.calls).toEqual([
+			[[{ scene: 'chart', a: LIVE, b: MERGED }, { scene: 'quiet', a: LIVE, b: MERGED }]],
+			[[{ scene: 'chart', a: LIVE, b: OLD }, { scene: 'chart', a: LIVE, b: SCENES }]]
+		]);
 	});
 
 	it('쓰던 버전을 고쳤으면 그 이름표가 앞 모습에 남는다', async () => {
@@ -170,6 +184,23 @@ describe('짝', () => {
 	});
 });
 
+describe('이미 이은 짝', () => {
+	const moved = (id: string, title: string, pair?: string): SegmentJson => row(id, title + ' 시안', {
+		takes: [kept('now', title, { at: OLD, pair: 'loop' }), kept('edited', '고치던 것'), used('trial', { ...(pair !== undefined && { pair }) })]
+	});
+	const former = (id: string, title: string): SegmentJson => row(id, title + ' 고침', { takes: [kept('old', title), used('now', { pair: 'loop' })] });
+
+	it.each([
+		{ pairs: ['trial', 'trial'], what: '모두' }, { pairs: ['trial', undefined], what: '일부만' }
+	])('새로 쓰는 버전에 짝이 $what 있으면 이름을 새로 짓지 않는다', async ({ pairs }) => {
+		const after = deck(moved('one', '앞1', pairs[0]), moved('two', '앞2', pairs[1]));
+		const { deck: found, segments, unkept } = await land(deck(former('one', '앞1'), former('two', '앞2')), after);
+		expect(unkept).toEqual([]);
+		expect(segments).toEqual(['one', 'two']);
+		expect(found?.segments.map(({ takes }) => takes?.find((take) => 'use' in take)?.pair)).toEqual(pairs);
+	});
+});
+
 describe('남기지 못하는 덱', () => {
 	it('비율이 바뀌었거나 읽을 수 없는 덱은 까닭을 주고, 다른 덱은 그대로 남긴다', async () => {
 		const before = deck(row('one', '앞'));
@@ -183,7 +214,7 @@ describe('남기지 못하는 덱', () => {
 				input('demo', formatDeck(before), formatDeck(after))
 			]
 		}, codes());
-		expect(decks.map(({ id, segments }) => [id, segments])).toEqual([['demo', ['one']]]);
+		expect(decks.map(({ id, segments }) => [id, segments])).toEqual([['demo', [{ id: 'one', scene: 'title@' + SCENES }]]]);
 		expect(unkept.map(({ deck }) => deck)).toEqual(['wide', 'broken', 'huge']);
 		for (const { message } of unkept) expect(message).toMatch(/니다\.$/);
 		expect(unkept[0]?.message).toContain('비율');

@@ -568,7 +568,7 @@ it('실험 반영 뒤 실제 라이브 원본을 대조해 한 번만 게시하�
 });
 
 it('기록 삭제 직후 외부에서 저장한 덱과 장면은 후보로 게시하지 않고 같은 서버에서 다시 빌드한다', { timeout: 90_000 }, async () => {
-	const { root, draft, head, start } = await setup();
+	const { root, git, initial, draft, head, start } = await setup();
 	await putDeck(draft, 'book', book('실험'));
 	const commitId = await commit(draft);
 	const hook = join(dirname(root), 'after-journal.mjs');
@@ -591,7 +591,12 @@ it('기록 삭제 직후 외부에서 저장한 덱과 장면은 후보로 게�
 	const before = await list(hub);
 	const events = await subscribe(hub, before);
 	const response = await post(hub, { branch });
-	expect(await head()).toBe(commitId);
+	// 반영한 것은 실험의 커밋에 앞 모습을 더한 새 커밋이다
+	const landed = await head();
+	expect((await git('rev-list', '--parents', '-n', '1', landed)).trim().split(' ')).toEqual([landed, initial, commitId]);
+	const text = await git('show', landed + ':' + deck);
+	expect(shown(text)).toEqual(JSON.parse(book('실험')));
+	expect(JSON.parse(text).segments[0].takes).toMatchObject([{ props: { title: '처음' } }, { use: true }]);
 	expect(await readFile(join(root, deck), 'utf8')).toBe(book('밖에서 저장'));
 	expect(await readFile(join(root, component), 'utf8')).toContain('외부 ');
 	expect(response.status).toBe(409);

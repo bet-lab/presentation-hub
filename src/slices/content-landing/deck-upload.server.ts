@@ -100,7 +100,7 @@ export function createDeckUploads(access: ResourceAccess) {
 		if (bytes.length !== chunk.length || request.signal.aborted) return invalid();
 		if (key !== null) return append(key, target, chunk, bytes);
 		if (chunk.offset) return invalid();
-		return access.write(name, async ({ tx, head }) => {
+		return access.write(name, [path], async ({ tx, head }) => {
 			const file = await tx.read(path, head);
 			if (!file.bytes || fileTag(file.bytes) !== tag) return stale();
 			if (request.signal.aborted) return invalid();

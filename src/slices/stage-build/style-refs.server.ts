@@ -124,3 +124,15 @@ export function refCandidates(ref: string): string[] {
 	const unescaped = cssUnescape(path);
 	return [...new Set([path, decodeOrSame(path), vitePath, decodeOrSame(vitePath), unescaped, decodeOrSame(unescaped)])];
 }
+
+const COMMENT = String.raw`\/\*[^*]*\*+(?:[^/*][^*]*\*+)*\/`;
+const GAP = String.raw`(?:\s|${COMMENT})`;
+// 따옴표·이스케이프·주소는 그대로 두고, 빈칸이 뜻을 갖지 않는 글자 곁의 빈칸과 주석을 뺀다
+const SHEET = new RegExp(
+	String.raw`("[^"\\]*(?:\\.[^"\\]*)*"|'[^'\\]*(?:\\.[^'\\]*)*'|\\.|url\([^'")]*\))|${GAP}*([{};,>])${GAP}*|([(:])${GAP}+|${GAP}+(\))|(${GAP}+)`, 'gis'
+);
+
+/** 두 시트를 견줄 때의 글. 주석과 뜻 없는 빈칸만 다르면 같다 */
+export const sheetText = (text: string): string =>
+	text.replace(SHEET, (_all, kept?: string, mark?: string, open?: string, close?: string, gap = '') =>
+		kept ?? mark ?? open ?? close ?? (/\s/.test(gap.replace(new RegExp(COMMENT, 'g'), '')) ? ' ' : '/**/')).trim();

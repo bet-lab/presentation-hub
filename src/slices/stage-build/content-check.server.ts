@@ -8,6 +8,7 @@ import { buildGeneration } from './builder.server.ts';
 import {
 	BuildFailed,
 	BuildPassed,
+	DeckMediaIssue,
 	MediaFailed,
 	MediaNotRun,
 	MediaPassed,
@@ -17,6 +18,7 @@ import {
 	ScenesFailed,
 	ScenesNotRun,
 	ScenesPassed,
+	SharedMediaIssue,
 	TsconfigMissing,
 	TypesFailed,
 	TypesPassed,
@@ -25,12 +27,13 @@ import {
 	type MediaStep,
 	type TypeStep
 } from './content-check.model.ts';
-import { Detail, FsPath, InvalidPath, SceneName, type DrawingSignaturesJson } from './generation.values.ts';
+import { DeckName, Detail, FsPath, InvalidPath, SceneName, type DrawingSignaturesJson } from './generation.values.ts';
 import { isJsonValue, type BuiltGenerationJson } from './generation.wire.ts';
 import { withoutPins } from './pinned-scene.values.ts';
 import type {
 	CheckMedia,
 	CheckScenes,
+	ContentIssueJson,
 	ListScenes,
 	MediaCheckJson,
 	SceneCheckInputJson,
@@ -251,20 +254,23 @@ async function mediaStep(
 ): Promise<MediaStep> {
 	try {
 		const result = await checkMedia({ hubRoot, contentRoot });
-		const lines = (result.issues ?? []).map(({ file, path, rule, message }) => {
+		const found = (result.issues ?? []).map(({ file, path, rule, message }): DeckMediaIssue | SharedMediaIssue => {
 			const where = file + (path ? '#' + path : '');
 			if (file.startsWith('library/')) reportLibrary?.(`[${rule}] ${where}`);
-			return Detail.of(`[${rule}] ${where} ${message}`);
+			const deck = /^decks\/([^/]+)\/deck\.json$/.exec(file)?.[1];
+			const line = Detail.of(`[${rule}] ${where} ${message}`);
+			return deck === undefined ? new SharedMediaIssue(line) : new DeckMediaIssue(DeckName.of(deck), line);
 		});
-		lines.push(
-			...result.unreadable.map((deck) =>
+		found.push(
+			...result.unreadable.map((deck) => new DeckMediaIssue(
+				DeckName.of(deck),
 				Detail.of(`[deck-unreadable] 덱 ${deck}: 덱 파일을 읽지 못해 가리키는 매체를 보지 못했다(JSON 이 아니거나 읽을 수 없다)`)
-			),
-			...result.missing.map(missingLine),
-			...result.derived.map(derivedLine)
+			)),
+			...result.missing.map((m) => new DeckMediaIssue(DeckName.of(m.deck), missingLine(m))),
+			...result.derived.map((m) => new DeckMediaIssue(DeckName.of(m.deck), derivedLine(m)))
 		);
 		const items = result.items ? `와 참고 항목 ${result.items}개` : '';
-		return lines.length > 0 ? new MediaFailed(lines) : new MediaPassed(Detail.of(`덱 ${result.decks}개${items}가 가리키는 매체 ${result.media}개`));
+		return found.length > 0 ? new MediaFailed(found) : new MediaPassed(Detail.of(`덱 ${result.decks}개${items}가 가리키는 매체 ${result.media}개`));
 	} catch (error) {
 		return new MediaNotRun(Detail.of(error instanceof Error ? error.message : String(error)));
 	}
@@ -340,22 +346,24 @@ export async function checkCandidateContent(
 	config: string | null,
 	ports: { listScenes: ListScenes; checkMedia: CheckMedia; checkScenes: CheckScenes; reportLibrary?: (issue: string) => void },
 	enter: (step: 'media' | 'type' | 'scene') => void
-): Promise<string[] | null> {
+): Promise<ContentIssueJson[] | null> {
 	const { hubRoot, contentRoot } = roots;
 	enter('media');
 	const media = await mediaStep(hubRoot, contentRoot, ports.checkMedia, ports.reportLibrary);
-	if (media instanceof MediaFailed) return media.lines.map((line) => line.text);
-	if (!(media instanceof MediaPassed)) return ['매체 검사를 실행하지 못했습니다.'];
+	if (media instanceof MediaFailed) {
+		return media.found.map((issue) => ({ line: issue.line.text, ...(issue instanceof DeckMediaIssue && { deck: issue.deck.text }) }));
+	}
+	if (!(media instanceof MediaPassed)) return [{ line: '매체 검사를 실행하지 못했습니다.' }];
 	if (config === null) return null;
 	enter('type');
 	const types = await typeStep(hubRoot, contentRoot, config);
-	if (!(types instanceof TypesPassed || types instanceof NoSceneSources)) return ['장면 타입 검사에 실패했습니다.'];
+	if (!(types instanceof TypesPassed || types instanceof NoSceneSources)) return [{ line: '장면 타입 검사에 실패했습니다.' }];
 	enter('scene');
 	const listed = await ports.listScenes({ hubScenes: join(hubRoot, 'src/scenes'), contentScenes: join(contentRoot, SCENES) });
-	if (!listed.ok) return ['장면 목록을 읽지 못했습니다.', ...listed.errors.map(({ message }) => message)];
+	if (!listed.ok) return ['장면 목록을 읽지 못했습니다.', ...listed.errors.map(({ message }) => message)].map((line) => ({ line }));
 	const draw = await drawStep(generation, listed.list, scenesToDraw(hubRoot, contentRoot), roots, ports.checkScenes);
-	if (draw instanceof ScenesFailed) return draw.lines.map((line) => line.text);
-	return draw instanceof ScenesPassed ? null : ['장면을 그려 보는 검사를 실행하지 못했습니다.'];
+	if (draw instanceof ScenesFailed) return draw.lines.map((line) => ({ line: line.text }));
+	return draw instanceof ScenesPassed ? null : [{ line: '장면을 그려 보는 검사를 실행하지 못했습니다.' }];
 }
 
 /** 빌드 갈래의 결과를 알린다. 통과면 true */
@@ -413,8 +421,8 @@ function reportMedia(step: MediaStep): boolean {
 		return true;
 	}
 	if (step instanceof MediaFailed) {
-		for (const line of step.lines) say(line.text);
-		say(`매체 검사: 실패(찾은 것 ${step.lines.length}건)`);
+		for (const { line } of step.found) say(line.text);
+		say(`매체 검사: 실패(찾은 것 ${step.found.length}건)`);
 		return false;
 	}
 	if (step instanceof MediaNotRun) {

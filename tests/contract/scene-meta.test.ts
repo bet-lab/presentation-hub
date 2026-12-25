@@ -269,7 +269,7 @@ describe('장면 메타 계약', () => {
 		expect(readExpanderInput(deck, scenes)).toEqual({ deck, scenes });
 		expect(checkedMetasOf(JSON.parse(JSON.stringify(built.manifest))).scenes.map((meta) => meta.id).sort())
 			.toEqual(scenes.scenes.map((meta: KitSceneMetaJson) => meta.id));
-		expect(readExperimentCommandResponse({ state: 'scenes', commit: 'a'.repeat(40), scenes: scenes.scenes }))
+		expect(readExperimentCommandResponse({ state: 'scenes', commit: 'a'.repeat(40), scenes: scenes.scenes, failedPins: [], samePins: [] }))
 			.toMatchObject({ scenes: scenes.scenes });
 		await mkdir(join(content.root, 'decks/field-kinds'), { recursive: true });
 		await writeFile(join(content.root, 'decks/field-kinds/deck.json'), `${JSON.stringify(deck, null, 2)}\n`);

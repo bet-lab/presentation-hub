@@ -12,15 +12,19 @@ const day = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul', dateStyle
 const deckPath = (id: string) => 'decks/' + id + '/deck.json';
 
 /** 남기지 못했다는 글의 끝에 붙여, 앞 모습을 볼 자리를 알린다. */
-export const HISTORY = '앞 모습은 덱의 이력에서 볼 수 있습니다.';
+const HISTORY = '앞 모습은 덱의 이력에서 볼 수 있습니다.';
+const REFUSED = '앞 모습을 더한 덱이 검사를 통과하지 못해 버전으로 남기지 못했습니다. ' + HISTORY;
 
 /** live와 merged는 합치기 전과 뒤의 라이브이고, source는 실험의 커밋이다. */
 type Landing = { root: string; live: string; merged: string; source: string };
+/** 앞 모습을 더한 덱 하나다. 구간의 scene은 앞 모습을 그릴, 커밋에 묶은 장면의 이름이다. */
+type FormerDeck = { deck: string; segments: { id: string; scene: string }[]; path: string; mode: string; text: string };
+/** commit은 게시할 커밋이다. 더한 덱이 없으면 합친 결과 그대로다. */
+export type FormerLooks = { commit: string; decks: FormerDeck[]; unkept: KeptLooks['unkept'] };
 
-/** commit은 게시할 커밋이다. 남긴 것이 없으면 합친 결과 그대로다. 던지지 않는다. */
-export async function withFormerLooks(
-	{ root, live, merged, source }: Landing, keep: KeepLooks
-): Promise<KeptLooks & { commit: string }> {
+/** 앞 모습을 더할 덱을 고르고 그 덱까지 담은 커밋을 만든다. 던지지 않는다. */
+export async function withFormerLooks(landing: Landing, keep: KeepLooks): Promise<FormerLooks> {
+	const { root, live, merged } = landing;
 	try {
 		const changed = await changesOf(root, live, merged);
 		const scenes = [...changed.keys()].some((path) => path.startsWith('scenes/'));
@@ -30,7 +34,7 @@ export async function withFormerLooks(
 			const before = was.get(id);
 			return before && (scenes || changed.has(deckPath(id))) ? [{ id, before, after }] : [];
 		});
-		if (!rows.length) return { commit: merged, kept: [], unkept: [] };
+		if (!rows.length) return { commit: merged, decks: [], unkept: [] };
 		const textOf = await deckTexts(root, rows.flatMap(({ before, after }) => [before, after]));
 		const { decks, unkept } = await keep({
 			live, merged, made: day.format(new Date()),
@@ -40,15 +44,47 @@ export async function withFormerLooks(
 		const refused = large.map(({ id }) => ({
 			deck: id, message: '앞 모습을 더하면 덱 파일이 512 KiB를 넘어 버전으로 남기지 못했습니다. ' + HISTORY
 		}));
-		const files = small.map(({ id, text }) => ({ path: deckPath(id), mode: now.get(id)?.mode ?? '100644', text }));
-		return {
-			commit: files.length ? await commitDecks(root, merged, [live, source], files) : merged,
-			kept: small.map(({ id, segments }) => ({ deck: id, segments })), unkept: [...unkept, ...refused]
-		};
+		return await commitLooks(landing, small.map(({ id, segments, text }) => ({
+			deck: id, segments, path: deckPath(id), mode: now.get(id)?.mode ?? '100644', text
+		})), [...unkept, ...refused]);
 	} catch (error) {
 		console.error('[content-landing] former looks not kept', error);
-		return { commit: merged, kept: [], unkept: [{ deck: null, message: '앞 모습을 견주지 못해 버전으로 남기지 못했습니다. ' + HISTORY }] };
+		return { commit: merged, decks: [], unkept: [{ deck: null, message: '앞 모습을 견주지 못해 버전으로 남기지 못했습니다. ' + HISTORY }] };
 	}
+}
+
+/** 검사에 걸린 덱에서 앞 모습을 빼고 나머지 덱의 것만 담은 커밋을 다시 만든다. 만들지 못하면 모두 뺀다. 던지지 않는다. */
+export async function withoutLooks(
+	landing: Landing, { decks, unkept }: FormerLooks, dropped: readonly FormerDeck[]
+): Promise<FormerLooks> {
+	const refused = (list: readonly FormerDeck[]) => [...unkept, ...list.map(({ deck }) => ({ deck, message: REFUSED }))];
+	try {
+		return await commitLooks(landing, decks.filter((one) => !dropped.includes(one)), refused(dropped));
+	} catch (error) {
+		console.error('[content-landing] former looks not kept', error);
+		return { commit: landing.merged, decks: [], unkept: refused(decks) };
+	}
+}
+
+async function commitLooks(
+	{ root, live, merged, source }: Landing, decks: FormerDeck[], unkept: KeptLooks['unkept']
+): Promise<FormerLooks> {
+	return { commit: decks.length ? await commitDecks(root, merged, [live, source], decks) : merged, decks, unkept };
+}
+
+/** 덱에는 더했어도 검사한 세대가 그리지 못한 앞 모습은 남겼다고 하지 않는다. 덱마다 같은 까닭은 한 번만 적는다. */
+export function drawnLooks({ decks, unkept }: FormerLooks, failed: readonly { name: string; message: string }[]): KeptLooks {
+	// 컴파일러가 낸 글은 둘째 줄부터 소스를 옮겨 적는다.
+	const reasons = new Map(failed.map(({ name, message }) => [name, message.split('\n', 1).join('')]));
+	const kept = decks.flatMap(({ deck, segments }) => {
+		const drawn = segments.flatMap(({ id, scene }) => (reasons.has(scene) ? [] : [id]));
+		return drawn.length ? [{ deck, segments: drawn }] : [];
+	});
+	const lost = decks.flatMap(({ deck, segments }) =>
+		[...new Set(segments.flatMap(({ scene }) => reasons.get(scene) ?? []))].map((reason) => (
+			{ deck, message: '앞 모습을 버전으로 더했지만 지금은 그릴 수 없습니다: ' + reason }
+		)));
+	return { kept, unkept: [...unkept, ...lost] };
 }
 
 /** 앞당기기로 합쳐지는 때에도 두 부모를 적는다. 실험의 커밋이 라이브의 조상으로 남고 덱의 이력에는 한 판으로 보인다. */

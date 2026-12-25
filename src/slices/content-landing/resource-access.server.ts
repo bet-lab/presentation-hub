@@ -1,9 +1,10 @@
-/** 덱·참고·테마가 같은 큐에서 같은 작업 공간과 편집 주체를 확인한다. */
+/** 덱·참고·테마가 같은 작업 공간과 편집 주체를 확인한다. 쓰기는 모두 큐에 서고, 조회도 쓰기와 겹치지 않으면 큐에서 확인한다. */
 import { lstatSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { inWriteQueue } from '../../platform/write-queue.server.ts';
 import { catchupActive } from './catchup.server.ts';
 import { dropPending } from './drop.server.ts';
+import { withFailureLog } from './failure-log.server.ts';
 import { mediaPending } from './experiment-media.server.ts';
 import type { ExperimentOwner } from './experiment-owner.server.ts';
 import { inspectWorkspaceHold } from './experiment-service.server.ts';
@@ -22,6 +23,10 @@ type Service = {
 	openingWriter: Promise<Opening>;
 	inspectWriter(): Promise<WriterCheckout | WriterReadOnly>;
 	interrupted(): boolean;
+	/** 쓰기가 차례를 기다리거나 도는 중이다. */
+	busy(): boolean;
+	/** 라이브에 검토할 변경이나 중단 기록이 없다고 마지막 대조가 확인했다. */
+	clean(): boolean;
 	byName?: ExperimentOwner['byName'];
 	authorize(apply: Turn): Promise<Response>;
 	validate: ValidateWrite;
@@ -31,7 +36,14 @@ type Site = { writer: WriterCheckout; tx: WriteTransaction; head: string };
 /** held는 쓸 수 있는 곳이 외부 변경 때문에 잠시 잠겼다는 뜻이다. 풀려도 알림이 없으므로 화면이 다시 읽어 확인한다. */
 export type Access = { writable: boolean; held: 'live' | 'experiment' | null };
 type Reader = {
-	/** 목록을 읽기 시작한 때의 변경 알림 판이다. */
+	/** 실패했을 때 로그에 적을 조회의 종류다. */
+	kind: string;
+	/**
+	 * 커밋만 읽어 답하는 자료의 이름이다. 라이브에서는 다른 자료를 쓰는 동안 줄을 서지 않는다. 같은 이름을 먼저 저장하고 있으면 그 결과를
+	 * 기다린다. 저장의 응답을 잃은 화면이 이 조회로 저장됐는지 판단하기 때문이다. 이름이 없으면 늘 줄을 선다.
+	 */
+	resource?: string;
+	/** 요청이 온 때의 변경 알림 판이다. */
 	revision?(): string | undefined;
 	readOnly(root: string): Promise<Response>;
 	committed(site: Site, access: Access): Promise<Response>;
@@ -55,6 +67,9 @@ export function saveProblem(
 }
 
 export function createResourceAccess(o: Service) {
+	/** 라이브에 저장하려고 기다리거나 저장하는 중인 요청마다 바꿀 자료의 이름이다. */
+	const saving = new Set<{ resources: readonly string[] }>();
+
 	/** 목록에서 열 수 있다고 확인한 폴더만 읽는다. 주소의 이름으로 폴더를 만들지 않는다. */
 	async function workspace(name: string) {
 		const list = await o.listWorkspaces?.(o.contentRoot);
@@ -96,20 +111,51 @@ export function createResourceAccess(o: Service) {
 		return reader.committed({ writer: tree, tx, head: inspection.head }, { writable: held === null, held });
 	}
 
-	/** GET은 복구나 인수를 하지 않는다. 훅이 사라진 라이브도 처음 고정한 핸들로 읽는다. 기다리다 끊긴 요청은 읽지 않는다. */
-	async function read({ signal }: Request, name: string | undefined, reader: Reader) {
-		const opened = await o.openingWriter;
-		if (opened === undefined) return unavailable();
-		return inWriteQueue(async () => {
-			// 조회를 끝낸 뒤의 판을 붙이면 그 사이에 온 변경까지 읽었다고 오인한다.
-			const revision = reader.revision?.();
-			const response = await inspect(opened, name, reader);
-			if (revision) response.headers.set('X-Hub-Event-Revision', revision);
-			return response;
-		}, signal).catch(unavailable);
+	/**
+	 * 쓰기가 기다리거나 도는 동안 라이브의 커밋 하나에서 답한다. 브랜치는 검사를 마친 커밋으로만 한 번에 옮겨지므로 어느 순간의 HEAD나 온전한
+	 * 판이다. 그동안 보이는 기록과 잠금은 그 쓰기의 것이라 중단으로 치지 않는다. 쓰기 가능 여부는 마지막 대조의 값이고, 실제 저장은 시작할 때
+	 * 다시 대조한다. 끊긴 반영이 남았거나, 마지막 대조가 깨끗하지 않았거나, 허가를 확인하지 못하면 null을 돌려주어 줄을 서게 한다.
+	 */
+	async function alongside(opened: Opening, name: string | undefined, { resource, committed }: Reader) {
+		if (name !== undefined || !opened || resource === undefined || !o.busy() || o.interrupted() || !o.clean() ||
+			[...saving].some(({ resources }) => resources.includes(resource))) return null;
+		try {
+			if ('message' in await o.inspectWriter()) return null;
+			const { writer, tx } = opened;
+			return await committed({ writer, tx, head: await tx.head() }, { writable: true, held: null });
+		} catch {
+			return null;
+		}
 	}
 
-	async function write(name: string | undefined, apply: (site: Site) => Promise<Response>) {
+	/** GET은 복구나 인수를 하지 않는다. 훅이 사라진 라이브도 처음 고정한 핸들로 읽는다. 기다리다 끊긴 요청은 읽지 않는다. */
+	async function read({ signal }: Request, name: string | undefined, reader: Reader) {
+		// 조회를 끝낸 뒤의 판을 붙이면 그 사이에 온 변경까지 읽었다고 오인한다. 차례를 기다린 뒤의 판도 쓰지 않는다. 화면이 함께 보낸
+		// 다른 조회는 먼저 답을 받아, 기다리는 동안 온 변경을 담지 못했을 수 있다.
+		const revision = reader.revision?.();
+		const opened = await o.openingWriter;
+		if (opened === undefined) return unavailable();
+		const stamp = (response: Response) => {
+			if (revision) response.headers.set('X-Hub-Event-Revision', revision);
+			return response;
+		};
+		const early = await alongside(opened, name, reader);
+		if (early) return stamp(early);
+		return inWriteQueue(() => withFailureLog(reader.kind, async () => stamp(await inspect(opened, name, reader))), signal).catch(unavailable);
+	}
+
+	/** resources에는 이 저장이 바꿀 자료를 모두 적는다. 빠뜨리면 저장이 끝나기 전의 판을 저장 결과로 알린다. */
+	async function write(name: string | undefined, resources: readonly string[], apply: (site: Site) => Promise<Response>) {
+		const entry = { resources };
+		if (name === undefined) saving.add(entry);
+		try {
+			return await save(name, apply);
+		} finally {
+			saving.delete(entry);
+		}
+	}
+
+	async function save(name: string | undefined, apply: (site: Site) => Promise<Response>) {
 		if (await o.openingWriter === undefined) return unavailable();
 		return o.authorize(async (tx, live) => {
 			const current = await tx.recover();

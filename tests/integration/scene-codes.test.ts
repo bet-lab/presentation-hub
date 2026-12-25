@@ -1,6 +1,8 @@
 /** 두 커밋에서 장면이 실제로 쓰는 코드가 같은지 본다. 실제 Git 저장소에 새로 지은 장면을 두고, 함께 쓰는 파일을 여러 가지로 고친다. */
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { runJsonChild } from '../../src/platform/child-json.server.ts';
 import { createSceneCodes, sameSceneBundles } from '../../src/slices/stage-build/index.server.ts';
 import { HUB } from '../helpers/build.ts';
 import { pinnedRepo, sceneSvelte, sceneTs, type PinnedRepo } from '../helpers/pinned.ts';
@@ -25,7 +27,10 @@ const files = {
 	'scenes/_shared/types.ts': 'export type Point = { x: number };\n',
 	'scenes/_shared/index.ts': `export { default as Frame } from './Frame.svelte';\nexport { default as Other } from './Other.svelte';\nexport * from './shapes.ts';\n`,
 	'scenes/_shared/Frame.svelte': FRAME,
-	'scenes/_shared/Other.svelte': FRAME.replaceAll('frame', 'other'),
+	'scenes/_shared/Other.svelte': FRAME.replaceAll('frame', 'other').replace('\tlet', `\timport './boot.ts';\n\timport './boot.css';\n\timport { quiet } from './quiet.ts';\n\tvoid quiet();\n\tlet`),
+	'scenes/_shared/boot.ts': `document.documentElement.dataset.size = 'wide';\n`,
+	'scenes/_shared/boot.css': 'p { letter-spacing: 1px; }\n',
+	'scenes/_shared/quiet.ts': 'export const quiet = () => 1;\n',
 	'scenes/_shared/state.svelte.ts': 'export function counter() { let n = $state(0); return { get n() { return n; }, add() { n += 1; } }; }\n',
 	'scenes/_shared/labels.json': JSON.stringify({ title: '제목', other: '다른 글' }),
 	'scenes/_shared/paper.css': `@import './base.css';\n.paper { background: url('./grain.svg'); }\n`,
@@ -99,6 +104,13 @@ it.each([
 	['함께 쓰는 파일에 부작용이 있는 문을 더한다', { 'scenes/_shared/shapes.ts': SHAPES + `console.warn('부른다');\n` }, ['moves', 'frames']],
 	['쓰지 않는 컴포넌트에 모든 요소에 걸리는 스타일을 더한다', shared('Other.svelte', '.other {', ':global(p) { margin: 0; } .other {'), ['frames']],
 	['쓰지 않는 컴포넌트에 모듈 스크립트를 더한다', shared('Other.svelte', '<script', `<script module>console.warn('부른다');</script>\n<script`), ['frames']],
+	// 컴포넌트를 쓰지 않아도 빌더는 그 컴포넌트가 부르는 것까지 돌리고 싣는다
+	['쓰지 않는 컴포넌트가 부르는 부작용 모듈을 고친다', shared('boot.ts', 'dataset.size', 'dataset.wide'), ['frames']],
+	['쓰지 않는 컴포넌트가 부르는 CSS 를 고친다', shared('boot.css', '1px', '2px'), ['frames']],
+	['쓰지 않는 컴포넌트가 부르는 부작용 없는 모듈을 고친다', shared('quiet.ts', '=> 1', '=> 2'), []],
+	['쓰지 않는 컴포넌트에 부작용 모듈을 더 부르게 한다', {
+		...shared('Other.svelte', `import './boot.ts';`, `import './boot.ts';\n\timport './more.ts';`), 'scenes/_shared/more.ts': `console.warn('부른다');\n`
+	}, ['frames']],
 	['CSS 가 부르는 CSS 를 고친다', shared('base.css', '1px', '2px'), ['papers']],
 	['CSS 가 부르는 그림을 고친다', shared('grain.svg', '/>', '><g/></svg>'), ['papers']],
 	['아무 묶음에도 없는 그림을 고친다', shared('loose.svg', '<g/>', '<a/>'), []],
@@ -127,6 +139,23 @@ it('닿을 수 있는 파일이 같은 장면은 묶지 않고, 나머지만 따
 	expect(report).toHaveBeenCalledTimes(1);
 	report.mockRestore();
 	expect(await codes.same([])).toEqual([]);
+}, 60_000);
+
+it('기한 안에 견주지 못한 짝만 다르다고 보고, 끝난 짝의 답은 살린다', async () => {
+	const { commit } = await changed({ 'scenes/_shared/shapes.ts': SHAPES + 'export function extra(n: number) { return helper(n) + n; }\n' });
+	const script = join(repo.root, '../late.mjs');
+	await writeFile(script, `let text = ''; for await (const part of process.stdin) text += part;
+const { pairs, withinMs } = JSON.parse(text);
+console.log(JSON.stringify({ same: pairs.map((_, index) => (withinMs > 0 && index === 0 ? true : null)) }));
+`);
+	const report = vi.spyOn(console, 'error').mockImplementation(() => {});
+	expect(await createSceneCodes(repo.root, script).same(pairsWith(commit, ['plain', 'moves', 'frames']))).toEqual([true, true, false]);
+	expect(report.mock.calls).toEqual([[expect.stringContaining('1짝을 시간 안에')]]);
+	report.mockRestore();
+	// 실제 프로세스도 기한이 지나면 남은 일을 기다리지 않고 답하고 끝난다
+	const input = { repository: repo.root, pairs: pairsWith(commit), withinMs: 1 };
+	const reply = await runJsonChild({ command: process.execPath, args: [join(HUB, 'build/compare-scenes.js')], input, timeoutMs: 30_000 });
+	expect(reply).toEqual({ ok: true, value: { same: SCENES.map(() => null) } });
 }, 60_000);
 
 it('허브의 장면은 내용의 커밋에 없어도 같고, 한쪽에만 있거나 커밋이 없으면 다르다', async () => {

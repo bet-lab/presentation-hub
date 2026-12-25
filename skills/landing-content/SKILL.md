@@ -44,9 +44,10 @@ The new look stays in use and the landing is one merge commit. The command print
 | --- | --- |
 | `앞 모습을 버전으로 남긴 슬라이드 · <deck>: <segment>, <segment>` | The former look of each listed segment is now a version. |
 | `앞 모습을 버전으로 남기지 못한 덱 · <deck>: <reason>` | The landing succeeded without versions for that deck. Tell the person. The former look is in `hub deck history <deck>`. |
+| The same line with `앞 모습을 버전으로 더했지만 지금은 그릴 수 없습니다: <reason>` | The version is in the deck, but the current hub cannot draw it. Tell the person the reason. Leave the version in place. |
 | `작업 사본도 라이브에 맞췄습니다. HEAD <commit>` | The command also ran a catchup in your managed worktree. Reread the deck files before editing them. |
 
-**Before you continue in the same experiment, bring those versions into it.** `hub land` does this itself when you run it inside the managed worktree. After an approval on the comparison page, a landing by name from another folder or a message that the worktree was not updated, run `hub catchup` first. In a manual worktree, merge live `main`. If you skip this, the comparison page blocks the next approval and `hub land` can report a conflict in `deck.json`. When you resolve one, keep the `takes` from live.
+**Before you continue in the same experiment, bring those versions into it.** `hub land` does this itself when you run it inside the managed worktree. If you lost the response to a landing, run `hub land` there again. It reports `라이브에 이미 포함되어 있습니다` and updates the worktree when it is behind live. After an approval on the comparison page, a landing by name from another folder or a message that the worktree was not updated, run `hub catchup` first. In a manual worktree, merge live `main`. If you skip this, the comparison page blocks the next approval and `hub land` can report a conflict in `deck.json`. When you resolve one, keep the `takes` from live.
 
 ## Collect and check references
 

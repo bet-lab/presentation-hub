@@ -98,9 +98,14 @@ export function comparison(themes: ThemeMeta[], query: URLSearchParams, automati
 }
 
 export async function readJson(path: string, signal: AbortSignal): Promise<unknown> {
+	return (await readListed(path, signal)).data;
+}
+
+/** 목록과 함께, 그 목록을 읽기 시작한 때의 알림 판을 돌려준다. */
+export async function readListed(path: string, signal: AbortSignal): Promise<{ data: unknown; revision: string | null }> {
 	const response = await fetch(path, { signal, redirect: 'error', cache: 'no-store' });
 	if (!response.ok) throw new Error('읽지 못했습니다.');
-	return response.json();
+	return { data: await response.json(), revision: response.headers.get('X-Hub-Event-Revision') };
 }
 
 /** 덱 자체가 삭제됐거나 검사를 통과하지 못한 경우와 일시적인 조회 오류를 구별한다. */

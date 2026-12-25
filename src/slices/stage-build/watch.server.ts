@@ -16,7 +16,7 @@ import {
 import { createLostChanges } from './lost-changes.server.ts';
 import { pinOf } from './pinned-scene.values.ts';
 import { createPinWatch } from './pin-watch.server.ts';
-import { coversPins, sceneCommit } from './pinned-scenes.server.ts';
+import { coversPins, sceneCommit, usedIn } from './pinned-scenes.server.ts';
 import { affected, liveSourcePins, sourceChanges, type SourceUse } from './source-check.server.ts';
 import { serveGenerationFile } from './serve.server.ts';
 import { DEFAULT_WATCH_MODE, watchTree, type TreeWatch, type WatchMode } from './tree-watch.server.ts';
@@ -278,7 +278,7 @@ export function createGenerationWatch(o: Options, startBlocked = false) {
 			await queue.ready;
 			const now = snapshot();
 			if (!now.generation || !sameScenes(now.generation)) return { ...now, commit: null };
-			const commit = await sceneCommit(request.contentRoot);
+			const commit = await sceneCommit(request.contentRoot, usedIn(now.generation.manifest));
 			// 커밋과 견주는 사이 장면을 고쳤으면 그 커밋은 이 세대의 것이 아닐 수 있다
 			return { ...now, commit: sameScenes(now.generation) ? commit : null };
 		},

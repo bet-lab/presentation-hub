@@ -35,7 +35,7 @@ export function createDeckRemoval(access: ResourceAccess, ports: DeckSavePorts, 
 	async function remove(request: Request, id: string, name?: string): Promise<Response> {
 		const tag = checkOrigin(request, access.localOrigin) ?? writeTag(request);
 		if (tag instanceof Response) return tag;
-		return access.write(name, async ({ writer, tx, head }) => {
+		return access.write(name, ['decks/' + id + '/deck.json'], async ({ writer, tx, head }) => {
 			const folder = 'decks/' + id;
 			const { bytes } = await tx.read(folder + '/deck.json', head);
 			if (!bytes) return missing();
@@ -61,7 +61,7 @@ export function createDeckRemoval(access: ResourceAccess, ports: DeckSavePorts, 
 	}
 
 	function restore(id: string, removal: string, name?: string): Promise<Response> {
-		return access.write(name, async ({ writer, tx, head }) => {
+		return access.write(name, ['decks/' + id + '/deck.json'], async ({ writer, tx, head }) => {
 			const site = await bindCheckout(writer);
 			const parent = await beforeRemoval(site, head, removal, id);
 			if (!parent) return refused(400, '이 덱을 지운 커밋이 아닙니다.');

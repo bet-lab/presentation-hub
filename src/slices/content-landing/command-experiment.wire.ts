@@ -98,7 +98,11 @@ const Response = v.variant('state', [
 	v.strictObject({ state: v.literal('updated'), commit: Oid, ...Conflict, kept: v.optional(Kept) }),
 	v.strictObject({ state: v.literal('checked'), commit: Oid, errors: v.array(Text) }),
 	v.strictObject({ state: v.literal('shot'), commit: Oid, file: Absolute }),
-	v.strictObject({ state: v.literal('scenes'), commit: Oid, scenes: v.array(Scene) }),
+	v.strictObject({
+		state: v.literal('scenes'), commit: Oid, scenes: v.array(Scene),
+		// 버전을 바꾸는 명령이 화면과 같은 장면을 고르게, 짓지 못한 묶은 장면과 지금 장면과 같다고 판정한 이름도 준다.
+		failedPins: v.array(v.strictObject({ name: Text, message: Text })), samePins: v.array(Text)
+	}),
 	v.strictObject({
 		state: v.literal('themes'), commit: Oid, themes: v.array(Text),
 		themeErrors: v.array(v.strictObject({ theme: Text, rule: Text, message: Text })),

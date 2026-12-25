@@ -110,7 +110,7 @@ export async function deckCommands(files: Record<string, string | Uint8Array>) {
 			return json(response, { state: 'rejected', code: 'conflict', message: '작업 사본의 커밋이 달라졌습니다. hub status로 다시 확인하세요.' }, 409);
 		}
 		if (action === 'scenes') await answer.after?.();
-		json(response, action === 'scenes' ? { state: 'scenes', commit, scenes: metas, ...answer.scenes } : {
+		json(response, action === 'scenes' ? { state: 'scenes', commit, scenes: metas, failedPins: [], samePins: [], ...answer.scenes } : {
 			state: 'ready', branch: 'paper', commit, root, owner: 'files', dirty: false, errors: [], active: false, unresolved: [],
 			mediaPending: false, cleanupHeld: [], ...answer.ready
 		});

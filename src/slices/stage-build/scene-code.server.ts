@@ -39,15 +39,13 @@ export function sceneCode(contentRoot: string, hubRoot: string) {
 				`${scene} 장면이 쓰는 코드에 저장하지 않은 변경이 있어, 지금 모습을 어느 커밋의 코드로 그리는지 적을 수 없습니다. hub save를 먼저 실행하세요.` :
 				`${scene} 장면의 코드를 커밋 ${commit.slice(0, 12)}에서 확인할 수 없습니다. 장면이 없거나 링크를 거쳐 쓰는 파일이 있습니다.` };
 		},
-		/** 그 모습을 그릴 장면 이름. 그때와 지금의 코드가 같으면 지금 장면이다 */
-		async drawn(look: Drawn): Promise<{ scene: string } | { problem: string }> {
+		/** 그 커밋이나 그 커밋의 장면을 찾지 못한 까닭 */
+		async missing(look: Drawn): Promise<string | null> {
 			const { scene, commit } = placeOf(look);
-			if (commit === null) return { scene };
+			if (commit === null) return null;
 			const name = `${scene}@${commit}`;
-			const written = look.scene === name;
-			const [pin] = await judge(name, written);
-			if (!pin) return { scene };
-			return pin.problem === null ? { scene: name } : { problem: pin.problem };
+			const [pin] = await judge(name, look.scene === name);
+			return pin?.problem ?? null;
 		},
 		/** 두 모습이 같은 장면을 같은 코드로 그리는가 */
 		async same(a: Drawn, b: Drawn): Promise<boolean> {

@@ -96,3 +96,25 @@ it('.gitignore 로 무시한 파일은 견주지 않고, 무시하지 않은 새
 	await repo.put({ 'scenes/title/new.ts': 'export {};\n' });
 	expect(await sceneCommit(repo.root)).toBeNull();
 });
+
+it('무시한 파일이라도 지은 장면이 쓰면 커밋을 주지 않는다', async () => {
+	const repo = await pinnedRepo();
+	onTestFinished(repo.cleanup);
+	const glob = "const words = Object.values(import.meta.glob<string>('./data/*.ts', { eager: true, import: 'word' })).join();";
+	const commit = await repo.commit({
+		'.gitignore': 'node_modules/\n*.local.ts\n', 'scenes/title/scene.ts': sceneTs('title'),
+		'scenes/title/Scene.svelte': sceneSvelte('{words}', glob), 'scenes/title/data/a.ts': "export const word = '가';\n"
+	});
+	await repo.put({ 'scenes/title/aside.local.ts': "export const word = '쓰지 않는 글';\n" });
+	const read = async () => {
+		const generations = createGenerations({ settings: repo.request, builderJs: BUILDER, onBuild: () => {} });
+		try {
+			return (await generations.withCommit()).commit;
+		} finally {
+			await generations.close();
+		}
+	};
+	expect(await read()).toBe(commit);
+	await repo.put({ 'scenes/title/data/b.local.ts': "export const word = '나';\n" });
+	expect(await read()).toBeNull();
+}, 120_000);

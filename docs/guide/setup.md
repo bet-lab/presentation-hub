@@ -1,0 +1,185 @@
+# 설치하기
+
+내 컴퓨터에 발표 허브를 설치하고, 내 덱을 담을 폴더를 만들어 첫 덱을 고치는 데까지 갑니다.
+
+누가 띄워 둔 허브의 주소를 받았다면 설치하지 않아도 됩니다. 브라우저로 주소를 열고 [작업 방식](workflow.md)으로 갑니다. 내 덱을 따로 만들거나 내 컴퓨터의 에이전트에게 덱을 맡기려면 설치합니다.
+
+## 에이전트에게 맡기기
+
+Claude Code나 Codex 같은 에이전트를 쓰면 아래 글을 그대로 붙여 넣습니다. 직접 설치하려면 [필요한 프로그램](#1-필요한-프로그램)부터 읽습니다. Windows에서는 [Ubuntu를 먼저 설치](#windows)하고, 그 안에서 에이전트를 실행합니다.
+
+```text
+https://github.com/bet-lab/presentation-hub 의 docs/guide/setup.md 를 읽고
+이 컴퓨터에 발표 허브를 순서대로 설치해 줘.
+관리자 암호가 필요한 명령은 내가 직접 실행할 테니 그때 알려 줘.
+Git에 적을 이름과 이메일은 나에게 물어봐.
+끝나면 node scripts/setup/check.mjs 의 결과와 허브 주소를 보여 줘.
+```
+
+## 1. 필요한 프로그램
+
+운영체제에 맞는 것 하나만 따라 합니다. 끝나면 터미널을 닫고 새로 엽니다. 그래야 방금 설치한 `pnpm`을 찾습니다.
+
+### Linux
+
+Ubuntu와 Debian의 명령입니다. 다른 배포판이면 같은 프로그램과 Google Chrome을 그 배포판의 방법으로 설치합니다.
+
+```sh
+sudo apt update
+sudo apt install -y git curl ffmpeg libatomic1
+curl -fsSL https://get.pnpm.io/install.sh | sh -
+```
+
+Ubuntu 22.04에 들어 있는 Git 2.34로는 덱을 저장할 수 없습니다. `git --version`이 2.36보다 낮으면 새 판을 설치합니다.
+
+```sh
+sudo add-apt-repository -y ppa:git-core/ppa
+sudo apt install -y git
+```
+
+### macOS
+
+[Homebrew](https://brew.sh/ko/)를 먼저 설치한 뒤 실행합니다.
+
+```sh
+brew install git ffmpeg
+curl -fsSL https://get.pnpm.io/install.sh | sh -
+```
+
+### Windows
+
+허브는 Windows에서 바로 실행되지 않습니다. Windows가 제공하는 WSL로 Ubuntu를 설치하고, 그 안에서 허브를 실행합니다.
+
+1. PowerShell을 관리자 권한으로 열고 `wsl --install -d Ubuntu-24.04`를 실행합니다.
+2. 컴퓨터를 다시 시작합니다.
+3. 시작 메뉴에서 Ubuntu를 열고, 안내에 따라 사용자 이름과 암호를 정합니다.
+4. 그 창에서 [Linux](#linux)의 명령을 실행합니다. 이 문서의 나머지 명령도 모두 Ubuntu 창에서 실행합니다.
+
+허브와 덱은 Ubuntu의 홈 폴더(`~`)에 둡니다. Windows의 드라이브(`/mnt/c`)에 두면 저장할 수 없습니다. 허브 화면은 평소 쓰는 Windows의 브라우저로 엽니다.
+
+## 2. 허브 설치하기
+
+1. Git에 이름과 이메일을 적습니다. 뒤에서 [내 덱 폴더](#3-내-덱-폴더-만들기)의 첫 기록을 만들 때 씁니다. 이미 적었으면 건너뜁니다.
+
+   ```sh
+   git config --global user.name "홍길동"
+   git config --global user.email "gildong@example.com"
+   ```
+
+2. 허브를 내려받아 빌드합니다.
+
+   ```sh
+   git clone https://github.com/bet-lab/presentation-hub.git ~/presentation-hub
+   cd ~/presentation-hub
+   pnpm runtime set node "$(cat .node-version)" -g
+   pnpm install
+   pnpm exec playwright install chrome
+   pnpm build
+   ```
+
+   세 번째 줄은 허브가 쓰는 판의 Node를 설치합니다. Chrome을 설치하는 줄은 관리자 암호를 물을 수 있습니다. 이미 Chrome이 있으면 그 줄은 건너뜁니다. 빌드하는 동안 `deprecated`라고 적힌 경고가 여러 줄 나오지만 그대로 두어도 됩니다.
+
+3. 빠진 것이 없는지 봅니다.
+
+   ```sh
+   node scripts/setup/check.mjs
+   ```
+
+   이 명령은 확인만 하고 아무것도 바꾸지 않습니다. ‘필요’로 나온 줄은 이어지는 설명이나 명령대로 해결합니다. 아직 허브를 띄우지 않았으므로 ‘떠 있는 허브가 없습니다’는 그대로 두어도 됩니다.
+
+## 3. 내 덱 폴더 만들기
+
+덱은 허브와 다른 폴더에 둡니다. 허브 폴더는 새 판을 받을 때마다 바뀌고, 누구나 볼 수 있는 공개 저장소이기 때문입니다. 예제 덱 두 개와 예제 테마를 복사해 시작합니다. `~/my-decks`가 이미 있으면 `mkdir`에서 멈추고 있던 파일은 바뀌지 않습니다.
+
+```sh
+cd ~/presentation-hub
+mkdir ~/my-decks &&
+git archive HEAD:examples/content | tar -x -C ~/my-decks &&
+git -C ~/my-decks init -b main &&
+git -C ~/my-decks add . &&
+git -C ~/my-decks commit -q -m "Start from the examples" &&
+pnpm content:link ~/my-decks
+```
+
+마지막 줄은 이 폴더에서 일하는 에이전트가 덱 만드는 법을 찾아 읽도록 허브의 스킬을 잇습니다.
+
+이 폴더의 파일은 직접 고치지 않습니다. 허브가 파일을 고치고 그때마다 Git에 기록합니다. 덱에 넣은 그림과 영상도 이 폴더의 `.git` 안에 있으니, 백업할 때는 폴더를 통째로 복사합니다.
+
+## 4. 허브 띄우기
+
+```sh
+cd ~/presentation-hub
+PRESENTATION_CONTENT=~/my-decks HOST=127.0.0.1 PORT=3000 pnpm start
+```
+
+브라우저에서 `http://127.0.0.1:3000`을 엽니다. 덱 목록에 예제 덱 두 개가 나오면 됩니다. Windows에서도 같은 주소를 Windows의 브라우저로 엽니다.
+
+허브는 이 터미널이 열려 있는 동안만 떠 있습니다. 끌 때는 `Ctrl+C`를 누르고, 다시 쓸 때는 위의 두 줄을 실행합니다. 이 주소는 내 컴퓨터에서만 열립니다.
+
+## 5. `hub` 명령 잇기
+
+에이전트는 `hub` 명령으로 덱을 만들고 검사합니다. 새 터미널을 열어 한 번만 실행합니다.
+
+```sh
+ln -sf ~/presentation-hub/build/hub.js "$(pnpm bin -g)/hub"
+```
+
+허브가 떠 있는 채로 다시 점검합니다.
+
+```sh
+cd ~/presentation-hub
+node scripts/setup/check.mjs
+```
+
+‘떠 있는 허브에 저장할 수 있습니다’와 ‘필요한 것을 모두 갖췄습니다’가 나오면 설치가 끝났습니다.
+
+## 6. 첫 덱 만들기
+
+에이전트를 `~/my-decks` 폴더에서 열고 부탁합니다.
+
+```text
+hello 라는 덱을 새로 만들어 줘.
+제목 한 장, 글과 그림이 나란한 한 장, 차트 한 장이면 돼.
+라이브에 합치기 전에 확인할 화면 주소를 알려 줘.
+```
+
+에이전트는 라이브를 건드리지 않는 사본인 실험을 만들어 그 안에서 작업합니다. 알려 준 주소를 열어 보고 마음에 들면 라이브에 합쳐 달라고 합니다.
+
+직접 고치려면 덱 목록에서 예제 덱의 제목을 눌러 편집기를 엽니다. 무엇을 직접 고치고 무엇을 에이전트에게 맡길지는 [작업 방식](workflow.md)에 있습니다.
+
+## 새 판 받기
+
+띄워 둔 허브를 `Ctrl+C`로 끈 뒤 실행하고, 다시 띄웁니다. 내 덱 폴더는 바뀌지 않습니다.
+
+```sh
+cd ~/presentation-hub
+git pull
+pnpm install
+pnpm build
+pnpm content:link ~/my-decks
+node scripts/setup/check.mjs
+```
+
+## 막혔을 때
+
+먼저 허브 폴더에서 `node scripts/setup/check.mjs`를 실행합니다. ‘필요’로 나온 줄부터 해결합니다.
+
+| 보이는 것 | 할 일 |
+| --- | --- |
+| `pnpm: command not found` | 터미널을 새로 엽니다. 그래도 같으면 [필요한 프로그램](#1-필요한-프로그램)의 pnpm 설치 줄을 다시 실행합니다 |
+| `libatomic.so.1`을 찾을 수 없다는 오류 | `sudo apt install -y libatomic1`을 실행합니다 |
+| `Author identity unknown` | [허브 설치하기](#2-허브-설치하기)의 1번대로 Git에 이름과 이메일을 적고, [내 덱 폴더 만들기](#3-내-덱-폴더-만들기)의 마지막 두 줄을 다시 실행합니다 |
+| `EADDRINUSE` | 3000번 포트를 다른 프로그램이나 먼저 띄운 허브가 쓰고 있습니다. `PORT=3100`처럼 다른 번호로 띄우고, `hub`를 쓰는 터미널에서 `export HUB_SERVER=http://127.0.0.1:3100`을 실행합니다 |
+| 허브 화면에 ‘읽기 전용’이 나오고 저장되지 않음 | 점검 명령이 알려 주는 까닭을 봅니다. 예제를 보고 있으면 [허브 띄우기](#4-허브-띄우기)의 명령으로 다시 띄웁니다 |
+| 허브 화면에 ‘변경 검토’가 나오고 저장되지 않음 | 내 덱 폴더의 파일을 허브 밖에서 고쳤다는 뜻입니다. ‘변경 검토’를 눌러 바뀐 파일을 확인합니다 |
+| 허브 화면에 ‘복구 확인이 필요합니다’가 나오고 저장되지 않음 | 함께 나온 까닭을 읽습니다. 내 덱 폴더에 직접 만든 파일이 있으면 다른 곳으로 옮기고 ‘상태 다시 확인’을 누릅니다 |
+
+해결되지 않으면 점검 명령의 출력 전체와 오류 글을 에이전트에게 보여 주거나, 허브를 운영하는 사람에게 보냅니다.
+
+## 이 문서를 따라 설치하는 에이전트에게
+
+- 명령을 위에서부터 하나씩 실행하고, 실패하면 다음으로 넘어가지 않습니다. 오류 글을 사람에게 그대로 보여 줍니다.
+- 암호를 대화창으로 받지 않습니다. `sudo`가 암호를 물으면 그 명령을 사람에게 건네 직접 실행하게 합니다.
+- 이미 있는 것을 덮어쓰지 않습니다. `~/presentation-hub`나 `~/my-decks`가 있으면 먼저 안을 보고, 이어 쓸지 다른 이름으로 만들지 묻습니다. Git에 이름과 이메일이 이미 있으면 그대로 둡니다.
+- 허브 폴더의 파일을 고쳐서 문제를 풀지 않습니다. 허브의 결함으로 보이면 오류와 점검 결과를 사람에게 알립니다.
+- 내 덱 폴더로 허브를 띄운 채 `node scripts/setup/check.mjs`를 실행해 ‘떠 있는 허브에 저장할 수 있습니다’가 나오고 `hub --help`가 실행되면 끝난 것입니다. 허브가 꺼져 있어도 종료 코드는 0이므로 종료 코드만 보지 않습니다. 허브 주소와 다시 띄우는 명령을 사람에게 알려 줍니다.

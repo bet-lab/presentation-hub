@@ -1,4 +1,5 @@
 /** 쓰기와 검토가 같은 Git을 볼 때, 실제 기록·잠금이 있는 차례에 조회를 보낸다. */
+import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -148,6 +149,35 @@ it('실제 중단과 권한 회수는 계속 막고 복구 후 새 외부 편집
 		const changed = await read();
 		expect(changed.headers.get('etag')).toMatch(/^"[0-9a-f]{64}"$/);
 		expect(await changed.json()).toMatchObject({ state: 'changed', changes: [{ path, before: seed, after: next }] });
+	} finally {
+		await service.close();
+	}
+});
+
+it('동기화 상태는 방금 확인한 라이브를 다시 대조하지 않고, 실행과 쓰기 뒤에는 새로 대조한다', async () => {
+	const { service, read, file } = await fixture();
+	const url = origin + '/api/hub/sync';
+	const blocked = async (request = new Request(url)) => {
+		const { writeBlocked } = await (await service.sync(request)).json() as { writeBlocked: boolean };
+		return writeBlocked;
+	};
+	const tag = '"' + createHash('sha256').update(seed).digest('hex') + '"';
+	try {
+		expect(await (await read()).json()).toMatchObject({ state: 'clean' });
+		await writeFile(file, '{"title":"밖에서 고침"}');
+		expect(await blocked()).toBe(false);
+		expect(await blocked(new Request(url, { method: 'POST', headers: { origin } }))).toBe(true);
+		// 새 대조가 변경을 찾았으면 앞서 확인한 값으로 돌아가지 않는다.
+		expect(await blocked()).toBe(true);
+
+		await writeFile(file, seed);
+		expect(await (await read()).json()).toMatchObject({ state: 'clean' });
+		const saved = await service.testResource(new Request(origin + '/api/hub/write-tests/a', {
+			method: 'PUT', body: next, headers: { origin, 'content-type': 'application/json', 'if-match': tag }
+		}), 'a');
+		expect(saved.status).toBe(204);
+		await writeFile(file, '{"title":"저장 뒤 밖에서 고침"}');
+		expect(await blocked()).toBe(true);
 	} finally {
 		await service.close();
 	}

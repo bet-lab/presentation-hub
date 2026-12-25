@@ -4,7 +4,7 @@
  */
 import { watchDeckInputs, watchLibraryInputs } from './bake-watch.server.ts';
 import type { ManifestJson } from './generation.values.ts';
-import { folderFiles, inHubScenes, lackingPins, neededPins, readPins } from './pinned-scenes.server.ts';
+import { inHubScenes, lackingPins, neededPins, readPins, savedFiles, usedIn } from './pinned-scenes.server.ts';
 import type { TreeWatch, WatchMode } from './tree-watch.server.ts';
 
 /** 저장 도중의 잘라 쓰기와 폴더 교체에서 연달아 온 알림을 모은다 */
@@ -26,22 +26,29 @@ export function createPinWatch(o: {
 	let again = false;
 	/** 마지막으로 견준 세대와, 필요한 것을 모두 가졌는지 */
 	let last: { manifest: ManifestJson; covered: boolean } | undefined;
-	/** 이미 청한 빌드. 그 빌드로도 갖지 못한 것을 다음 저장까지 되풀이해 청하지 않는다 */
-	let asked: string | undefined;
+	/** 마지막으로 청한 빌드. 거절되면 세대가 그대로이고, 그때는 다음 저장이 다시 청한다 */
+	let asked: { manifest: ManifestJson; names: string[] } | undefined;
+	/** 청한 빌드가 성공했는데도 갖지 못한 것. 다시 지어도 같으므로 그 내용의 세대에서는 청하지 않는다 */
+	let barren: { id: string; names: string[] } | undefined;
 
 	const check = async (): Promise<void> => {
 		// 도는 빌드가 이미 읽은 덱일 수 있다. 끝난 세대와 견준다
 		await o.idle();
 		const manifest = o.manifest();
 		if (!o.ready() || !manifest) return;
-		const needed = await neededPins(await readPins(o.contentRoot), folderFiles(o.contentRoot), inHubScenes(o.hubRoot));
+		const needed = await neededPins(await readPins(o.contentRoot), savedFiles(o.contentRoot, usedIn(manifest)), inHubScenes(o.hubRoot));
 		// 그사이 새 세대가 나왔으면 그때 다시 부른다
 		if (!o.ready() || manifest !== o.manifest()) return;
 		const lacking = lackingPins(manifest, needed);
 		last = { manifest, covered: lacking.length === 0 };
-		const wanted = [manifest.id, ...lacking].join('\n');
-		if (last.covered || asked === wanted) return;
-		asked = wanted;
+		if (asked && asked.manifest !== manifest) {
+			const { names } = asked;
+			barren = { id: manifest.id, names: lacking.filter((name) => names.includes(name)) };
+			asked = undefined;
+		}
+		const known = [...asked?.names ?? [], ...(barren?.id === manifest.id ? barren.names : [])];
+		if (lacking.every((name) => known.includes(name))) return;
+		asked = { manifest, names: lacking };
 		o.missing();
 	};
 

@@ -87,6 +87,7 @@
 		<section class="grid justify-items-start gap-3 p-page md:p-6" role="status" data-landed>
 			<h2 class="text-xl font-semibold">라이브에 합쳤습니다.</h2>
 			<p class="text-muted-foreground break-keep">{total ? `구간 ${total}개가 라이브 덱에 들어갔습니다. 덱 이력에서 합치기 전으로 되돌릴 수 있습니다.` : '실험에서 바꾼 파일이 라이브에 들어갔습니다.'}</p>
+			{#each review.looks as line, index (index)}<p class="text-muted-foreground break-keep wrap-anywhere">{line}</p>{/each}
 			{#if deck && deck.kind !== 'removed'}
 				<Button size="lg" class={TALL} href={landed}>라이브 덱 열기</Button>
 			{:else}

@@ -1,5 +1,10 @@
 # AGENTS.md
 
+이 문서는 허브의 코드와 문서를 고치는 에이전트가 따른다. 하려는 일이 다르면 먼저 그 자리로 간다.
+
+- **허브를 설치하거나 띄우는 일을 돕는다.** `docs/guide/setup.md` 를 순서대로 따른다. 모자란 것은 허브 폴더에서 `node scripts/setup/check.mjs` 로 찾는다. 이 리포의 파일은 고치지 않는다.
+- **발표할 덱이나 거기에 쓸 장면, 테마를 만들거나 고친다.** 이 리포가 아니라 내용 리포에서 `hub try` 로 실험을 만들어 일한다. 그 폴더의 `AGENTS.md` 와 `presentation-hub-*` 스킬을 따른다. 허브에 든 기본 장면(`src/scenes/`), 기본 테마(`src/themes/`), 예제(`examples/content/`)는 이 리포의 코드라 이 문서를 따른다.
+
 ## Handbook 탐색
 
 - 작업을 시작하기 전에 `docs/handbook/index.md` 를 읽는다. catalog 의 `read or update when` 칸을 이번 작업과 맞춰, 해당하는 topic 만 골라 읽는다.

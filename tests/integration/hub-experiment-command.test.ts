@@ -175,6 +175,36 @@ it('반영이 앞 모습을 버전으로 남기면 덱마다 알리고 그 작�
 	expect(asked()).toEqual([landed, ['/api/hub/land', { branch }]]);
 });
 
+it('앞선 반영의 응답을 잃고 다시 불러도 작업 사본이 라이브보다 뒤면 맞춘다', async () => {
+	await git(live, 'commit', '--allow-empty', '-m', '앞 모습을 담은 반영');
+	const ahead = await git(live, 'rev-parse', 'HEAD');
+	const updated = { state: 'updated', commit: ahead, active: false, unresolved: [] };
+	const replies = (answer: object) => {
+		reply = (res) => json(res, calls.at(-1)?.url === '/api/hub/land' ? answer : updated);
+	};
+	const asked = () => calls.splice(0).filter(({ method }) => method === 'POST').map(({ url }) => url);
+	const both = ['/api/hub/land', '/api/hub/experiment'];
+
+	replies({ state: 'unchanged', head: ahead });
+	expect(await cli(['land'])).toEqual({
+		code: 0, stderr: '', stdout: `라이브에 이미 포함되어 있습니다. HEAD ${ahead}\n작업 사본도 라이브에 맞췄습니다. HEAD ${ahead}\n`
+	});
+	expect(asked()).toEqual(both);
+	expect(await cli(['land', branch], live)).toMatchObject({ code: 0, stdout: expect.stringContaining('먼저 그 작업 사본에 라이브를 받으세요') });
+	expect(asked()).toEqual(['/api/hub/land']);
+	// 더했지만 그릴 수 없는 버전만 있을 때도 덱은 한 판 뒤처진다
+	replies({ state: 'landed', head: ahead, unkept: [{ deck: 'book', message: '앞 모습을 버전으로 더했지만 지금은 그릴 수 없습니다: 까닭' }] });
+	expect((await cli(['land'])).code).toBe(0);
+	expect(asked()).toEqual(both);
+
+	// 라이브를 이미 품었거나 이 저장소에 없는 커밋이면 건드리지 않는다
+	for (const head of [commit, 'b'.repeat(40)]) {
+		replies({ state: 'unchanged', head });
+		expect((await cli(['land'])).stdout).toBe(`라이브에 이미 포함되어 있습니다. HEAD ${head}\n`);
+		expect(asked()).toEqual(['/api/hub/land']);
+	}
+});
+
 it('조회는 메타와 테마 오류를 JSON에 싣고 검사와 촬영은 저장 후 고정한 커밋을 보인다', async () => {
 	const scene = {
 		id: 'title--dark', name: '제목', version: 1, kind: 'slide', anchors: [], variantOf: 'title',
@@ -182,7 +212,7 @@ it('조회는 메타와 테마 오류를 JSON에 싣고 검사와 촬영은 저�
 		beats: [0.5, 1], beatDur: 600, continuable: false
 	};
 	// 커밋에 묶은 장면은 그것을 적은 덱만 쓴다. 고를 목록에는 없다
-	accept({ state: 'scenes', commit, scenes: [scene, { ...scene, id: `${scene.id}@${'c'.repeat(40)}` }] });
+	accept({ state: 'scenes', commit, scenes: [scene, { ...scene, id: `${scene.id}@${'c'.repeat(40)}` }], failedPins: [], samePins: [] });
 	expect(JSON.parse((await cli(['scenes'])).stdout)).toEqual({ commit, scenes: [{ ...scene, beatCount: 2 }] });
 	const error = { theme: 'broken', rule: 'theme-var', message: '색 이름 확인' };
 	accept({ state: 'themes', commit, themes: ['default'], themeErrors: [error] });

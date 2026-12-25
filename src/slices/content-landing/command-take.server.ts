@@ -4,11 +4,11 @@ import { gitBytes, gitText } from '../../platform/git.server.ts';
 import { bindCheckout, type Checkout } from './checkout.server.ts';
 import { requestCheckout } from './command-checkout.server.ts';
 import { validDeckId } from './command-experiment.wire.ts';
-import { cell, line, openWork, readOptions, segmentName, usage, type ConnectHub, type SceneList } from './command-line.server.ts';
+import { cell, line, openWork, readOptions, segmentName, usage, type ConnectHub, type PinnedScenes, type SceneList } from './command-line.server.ts';
 import { readDeckFile, replaceDeckFile } from './deck-file.server.ts';
 import { decode } from './write-request.server.ts';
 
-type File = { deck: { id: string; text: string }; scenes: SceneList };
+type File = { deck: { id: string; text: string }; scenes: SceneList; pins: PinnedScenes };
 type Segment = { number: number; title: string; id: string };
 type Take = { segment: Segment; name: string; id: string };
 type Row = Take & { made?: string; why?: string; used: boolean; pair?: string; partners: Take[] };
@@ -17,13 +17,14 @@ type Refused = { ok: false; message: string; each?: string[] };
 type Done<T> = ({ ok: true; text: string } & T) | Refused;
 type Drawn = { scene: string; at?: string };
 type SceneCode = {
+	drawnScene(look: Drawn, generation: { scenes: Record<string, unknown>; failedPins: PinnedScenes['failedPins'] }): string | null;
 	keptAt(scene: string): Promise<{ commit: string } | { problem: string }>;
-	drawn(look: Drawn): Promise<{ scene: string } | { problem: string }>;
+	missing(look: Drawn): Promise<string | null>;
 	same(a: Drawn, b: Drawn): Promise<boolean>;
 	/** 그 커밋에서 닿는, 장면 코드를 마지막으로 바꾼 커밋 */
 	lastSceneCommit(from: string): Promise<string | null>;
 };
-/** 버전의 규칙은 편집 슬라이스가, 장면 코드를 커밋과 견주는 일은 빌드 슬라이스가 맡는다. */
+/** 버전의 규칙은 편집 슬라이스가, 장면 코드를 커밋과 견주는 일은 빌드 슬라이스가, 그릴 장면을 고르는 규칙은 재생과 함께 timeline이 맡는다. */
 export type TakePorts = {
 	sceneCode(root: string): SceneCode;
 	listTakes(deck: File['deck'], segment?: string): { ok: true; rows: { segment: Segment; takes: Row[] }[] } | Refused;
@@ -225,9 +226,9 @@ export async function deckTake(args: string[], cwd: string, env: NodeJS.ProcessE
 	if (!input) return usage(USAGE);
 	if (input.kind === 'ls') return list(input.deck, input.id, cwd, env, ports);
 	// 새 모습이 들어오거나 그릴 장면이 바뀌는 것은 add와 use뿐이다. 나머지는 장면 선언이 없으면 칸의 값만 보지 못한다.
-	const { site, scenes } = await openWork(cwd, env, connect(read.values.server).ask, input.kind === 'add' || input.kind === 'use');
+	const { site, scenes, pins } = await openWork(cwd, env, connect(read.values.server).ask, input.kind === 'add' || input.kind === 'use');
 	const { bytes, text } = readText(site, input.deck);
-	const done = await change(input, { deck: { id: input.deck, text }, scenes }, site.root, ports);
+	const done = await change(input, { deck: { id: input.deck, text }, scenes, pins }, site.root, ports);
 	if (done.text !== null) replaceDeckFile(site, input.deck, bytes, Buffer.from(done.text));
 	for (const row of done.lines) console.log(row);
 	return 0;

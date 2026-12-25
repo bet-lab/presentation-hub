@@ -32,13 +32,30 @@ function localEnvironment(index?: string): NodeJS.ProcessEnv {
 	};
 }
 
+const failures = new WeakMap<Error, string>();
+
+/** 이 모듈이 던진 실패면 그 하위 명령의 이름이다. 경로와 내용이 든 인자는 따로 남기지 않는다. */
+export function failedGitCommand(cause: unknown): string | null {
+	return cause instanceof Error ? failures.get(cause) ?? null : null;
+}
+
+/** 앞에 붙은 전역 옵션과 `-c`의 값은 건너뛴다. */
+function subcommand(args: readonly string[]): string {
+	const name = args.find((arg, i) => !arg.startsWith('-') && args[i - 1] !== '-c');
+	return name && /^[a-z][a-z-]*$/.test(name) ? name : 'command';
+}
+
 /** 이진 출력과 NUL 구분 목록을 그대로 받는다. 실패·잘림·시간 초과 시 일부만 반환하지 않는다. */
 export function gitBytes(root: string, args: readonly string[], options: GitOptions = {}): Promise<Buffer> {
 	const command = [
 		'-c', 'core.fsmonitor=false', '-c', 'core.untrackedCache=false', '-c', 'core.splitIndex=false',
 		'-c', 'core.sparseCheckout=false', '-c', 'core.ignoreCase=false', ...args
 	];
-	return new Promise((resolve, reject) => {
+	return new Promise((resolve, refuse) => {
+		const reject = (error: Error) => {
+			failures.set(error, subcommand(args));
+			refuse(error);
+		};
 		let inputFailure: Error | undefined;
 		const child = execFile('git', command, {
 			cwd: root, env: localEnvironment(options.index), encoding: 'buffer',

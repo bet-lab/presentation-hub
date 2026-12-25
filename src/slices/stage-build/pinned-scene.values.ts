@@ -21,8 +21,8 @@ export const withoutPins = <T>(scenes: Record<string, T>): Record<string, T> =>
  */
 export type PinsJson = { repository: string; written: string[]; kept: string[] };
 
-/** 지금 허브에서 짓지 못한 묶은 장면과 그 까닭 */
-export type FailedPinJson = { name: string; message: string };
+/** 지금 허브에서 짓지 못한 묶은 장면과 그 까닭. against 는 함께 실을 수 없어 뺀 까닭이 다른 묶은 장면뿐일 때 그 이름이다 */
+export type FailedPinJson = { name: string; message: string; against?: string };
 
 /** 이미 지은 세대의 열쇠(ManifestJson.pins)에서 되살린 목록. 덱이 그 뒤 바뀌었어도 같은 세대를 다시 짓게 한다 */
 export function pinsOfKeys(repository: string, keys: readonly string[]): PinsJson {

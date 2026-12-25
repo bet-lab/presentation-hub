@@ -60,7 +60,20 @@ export const readGone = (raw: unknown) => read(v.object({ gone: v.array(v.object
 /** parent는 요청을 더하기 바로 앞의 커밋이다. */
 export const readReturned = (raw: unknown) =>
 	read(v.object({ commit: v.pipe(text, v.nonEmpty()), parent: v.pipe(text, v.nonEmpty()), requests: v.array(text) }), raw);
-export const readLanded = (raw: unknown) => read(v.object({ state: v.picklist(['landed', 'unchanged']) }), raw)?.state ?? null;
+
+const looks = v.object({
+	state: v.picklist(['landed', 'unchanged']),
+	kept: v.exactOptional(v.array(v.object({ segments: v.array(text) })), []),
+	unkept: v.exactOptional(v.array(v.object({ deck: v.nullable(text), message: text })), [])
+});
+/** 합친 답이면 버전으로 남긴 앞 모습의 장수와 남기지 못한 까닭을 알리는 줄이다. 합친 답이 아니면 null이다. */
+export function readLanded(raw: unknown): string[] | null {
+	const found = read(looks, raw);
+	if (!found) return null;
+	const total = found.kept.reduce((sum, { segments }) => sum + segments.length, 0);
+	return [...(total ? [`슬라이드 ${total}장의 앞 모습을 버전으로 남겼습니다.`] : []),
+		...found.unkept.map(({ deck, message }) => (deck === null ? '' : deck + ': ') + message)];
+}
 
 const versions = v.object({ versions: v.array(v.object({ commit: v.pipe(text, v.nonEmpty()), tag: text })) });
 /** 이력의 맨 위 판이다. 태그가 없으면 덱을 지운 판이라 열 것이 없다. */

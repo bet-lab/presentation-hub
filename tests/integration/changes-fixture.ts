@@ -52,11 +52,15 @@ export async function openChanges(
 	const landing = {
 		ok: true, during: async () => {}, after: async () => {}, external: false,
 		/** 검사에서 떨어뜨릴 커밋이다. */
-		refuses: (commit: string) => !commit
+		refuses: async (commit: string) => !commit,
+		/** 떨어뜨릴 때 까닭이 가리키는 덱이다. 비면 덱과 무관한 실패다. */
+		blames: ['book'] as (string | null)[],
+		/** 검사한 세대가 짓지 못한 묶은 장면이다. */
+		failedPins: [] as { name: string; message: string }[]
 	};
 	const codes = createSceneCodes(root, join(HUB, 'build/compare-scenes.js'));
 	const metas = async () => ({ scenes: [] });
-	const writes = createWriteService({ hubRoot: HUB, contentRoot: root }, {
+	const writes = createWriteService<{ commit: string; failedPins: { name: string; message: string }[] }>({ hubRoot: HUB, contentRoot: root }, {
 		readCheckout: writer ? readCheckout : async () => null, listWorkspaces,
 		validate: async (commit) => {
 			validated.push(commit);
@@ -82,12 +86,13 @@ export async function openChanges(
 		landing: {
 			withCandidate: async (commit, use, _, report) => {
 				checked.push(commit);
-				if (!landing.ok || landing.refuses(commit)) {
-					report?.('덱 book · 1번 「a」 · 읽지 못했다');
+				if (!landing.ok || await landing.refuses(commit)) {
+					if (landing.blames.length) for (const id of landing.blames) report?.('덱 book · 1번 「a」 · 읽지 못했다', id);
+					else report?.('[compile] card');
 					return false;
 				}
 				await landing.during();
-				await use({ commit });
+				await use({ commit, failedPins: landing.failedPins });
 				return true;
 			},
 			publish: async (_, apply) => {

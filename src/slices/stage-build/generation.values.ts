@@ -170,7 +170,7 @@ export type ManifestJson = {
 	/** 세대를 지을 때 넣으려 한 커밋에 묶은 장면의 열쇠(pinKeys). 세대 id 에 들어 있고, 같은 id 의 세대를 다시 지을 때 그대로 넘긴다 */
 	pins?: string[];
 	/** 커밋에 묶은 장면(`<장면>@<커밋>`) 가운데 이 허브에서 짓지 못한 것과 그 까닭. 지은 것은 scenes 에 그 이름으로 있다 */
-	failedPins?: { name: string; message: string }[];
+	failedPins?: { name: string; message: string; against?: string }[];
 	/** 함께 지어 보니 지금 장면과 쓴 파일이 모두 같아 scenes 에 싣지 않은 것. 지금 장면으로 그린다 */
 	samePins?: string[];
 };
@@ -302,6 +302,16 @@ export class ThemeName {
 
 	static of(raw: string): ThemeName {
 		return new ThemeName(raw);
+	}
+}
+
+/** 덱 id. 검사가 이미 폴더 이름으로 읽은 것이므로 여기서는 글로만 다룬다. */
+export class DeckName {
+	declare private readonly nominal: void;
+	private constructor(readonly text: string) {}
+
+	static of(raw: string): DeckName {
+		return new DeckName(raw);
 	}
 }
 

@@ -202,7 +202,7 @@ const ManifestShape = v.object({
 	scenes: TableShape,
 	themes: TableShape,
 	pins: v.optional(v.array(v.string())),
-	failedPins: v.optional(v.array(v.object({ name: v.string(), message: v.string() }))),
+	failedPins: v.optional(v.array(v.object({ name: v.string(), message: v.string(), against: v.exactOptional(v.string()) }))),
 	samePins: v.optional(v.array(v.string()))
 });
 

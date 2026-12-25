@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { GIT_BUFFER_LIMIT, gitBytes, gitText, withTemporaryIndex } from '../../platform/git.server.ts';
 import { checkAnchor, type Checkout } from './checkout.server.ts';
+import { keepBody, keepTree, recallBody, recallTree } from './committed-memory.server.ts';
 import { ObjectName, WritePath } from './write.values.ts';
 import type { CommittedFile, FileChange, FileMode } from './write.wire.ts';
 
@@ -10,6 +11,8 @@ import type { CommittedFile, FileChange, FileMode } from './write.wire.ts';
 export type Entry = { mode: FileMode; oid: string };
 /** 경로가 없으면 해당 트리에서 그 파일이 없다는 뜻이다. */
 export type Tree = Map<string, Entry>;
+/** 여러 조회가 함께 보는 트리는 고치지 않는다. */
+export type ReadonlyTree = ReadonlyMap<string, Entry>;
 /** 본문을 나눠 읽을 때는 객체의 바이트 수도 안다. */
 export type SizedEntry = Entry & { size: number };
 
@@ -62,6 +65,15 @@ export function sizedTreeOf(site: Checkout, commit: ObjectName): Promise<Map<str
 	return readTree(site, commit, undefined, (mode, oid, size) => ({ mode, oid, size }));
 }
 
+/** 조회만 하는 쪽이 쓴다. 최근에 읽은 커밋이면 Git에 다시 묻지 않는다. */
+export async function knownTree(site: Checkout, commit: ObjectName): Promise<ReadonlyMap<string, SizedEntry>> {
+	const known = recallTree(site, commit);
+	if (known) return known;
+	const tree = await sizedTreeOf(site, commit);
+	keepTree(site, commit, tree);
+	return tree;
+}
+
 /** 병합 중인 항목이 없는 일반 파일(stage 0)만 온전한 인덱스로 본다. */
 export async function readIndex(site: Checkout): Promise<Tree | null> {
 	const tree: Tree = new Map();
@@ -81,7 +93,7 @@ export function blobName(site: Checkout, bytes: Uint8Array): string {
 }
 
 /** 파일 추가·삭제도 두 트리의 차이다. 이름 변경은 삭제와 추가로 다룬다. */
-export function difference(left: Tree, right: Tree): string[] {
+export function difference(left: ReadonlyTree, right: ReadonlyTree): string[] {
 	return [...new Set([...left.keys(), ...right.keys()])].filter((path) => {
 		const a = left.get(path);
 		const b = right.get(path);
@@ -99,6 +111,13 @@ export async function blob(site: Checkout, entry: Entry): Promise<Buffer> {
 /** 경로를 리비전 식으로 해석하지 않는다. 폴더나 링크는 없는 파일로도 취급하지 않는다. */
 export async function readCommitted(site: Checkout, head: ObjectName, name: string): Promise<CommittedFile> {
 	const path = WritePath.parse(name);
+	// 기억한 트리에 없는 이름은 폴더인지 없는 파일인지 가리지 못하므로 Git에 묻는다.
+	const known = path && recallTree(site, head)?.get(name);
+	if (known) {
+		let bytes = recallBody(known.oid);
+		if (!bytes) keepBody(known.oid, bytes = await blob(site, known));
+		return { head: head.text, bytes, mode: known.mode };
+	}
 	if (!path || await gitText(site.root, ['cat-file', '-t', head.text]) !== 'commit') {
 		throw new Error('커밋 파일을 읽을 수 없습니다.');
 	}

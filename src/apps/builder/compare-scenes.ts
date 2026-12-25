@@ -2,3 +2,5 @@
 import { compareScenesMain } from '../../slices/stage-build/index.server.ts';
 
 await compareScenesMain(process.stdin, process.stdout);
+// 기한을 넘겨 버린 묶기를 기다리지 않는다
+process.exit();

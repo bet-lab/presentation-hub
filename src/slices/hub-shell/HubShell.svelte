@@ -23,6 +23,7 @@
 	import type { ShellWorkspaceJson } from './shell-workspace.wire.ts';
 	import { SidebarWidth } from './sidebar-width.values.ts';
 	import WriteReview from './WriteReview.svelte';
+	import { shareWriteState } from './write-state.client.ts';
 
 	let {
 		settings,
@@ -48,6 +49,8 @@
 
 	let review: WriteReview | undefined = $state();
 	let reviewAction = $state<string | null>(null);
+	let writeStopped = $state<boolean | null>(null);
+	shareWriteState(() => workspace === null ? writeStopped : null);
 	let main: HTMLElement | null = $state(null);
 	let open = $state(untrack(() => settings.open));
 	let width = $state(untrack(() => SidebarWidth.clamped(settings.width)));
@@ -88,7 +91,7 @@
 	<SidebarPart.Inset bind:ref={main} tabindex={-1} class="min-w-0">
 		<Header title={editor.active && !choosing ? '덱 편집' : titleAt(page.route.id)} {workspace} themeErrors={summary.current?.themeErrors ?? []} {reviewAction} onreview={() => void review?.openFromSync()} onfallback={() => main?.focus()} />
 		{#if workspace === null}
-			<WriteReview bind:this={review} bind:reviewAction focusMain={() => main?.focus()} />
+			<WriteReview bind:this={review} bind:reviewAction bind:stopped={writeStopped} focusMain={() => main?.focus()} />
 		{/if}
 		{@render children()}
 		<CommandPalette bind:open={paletteOpen} {scenes} {workspace} />
