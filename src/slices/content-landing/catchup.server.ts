@@ -3,7 +3,7 @@ import { writeInTurn } from '../../platform/write-queue.server.ts';
 import { hasMarkers, images, mergeResolution, overlay, planConflicts, storeBlob } from './catchup-merge.server.ts';
 import { beginStep, editing, inspect, moveAway, resume, stopped, type Ends } from './catchup-recovery.server.ts';
 import { hiddenFiles, plan, readRecord, report, same, snapshot, unchanged, type Plan, type Snapshot } from './catchup-state.server.ts';
-import type { CatchupChoice, CatchupImage, CatchupRecord, CatchupReport, KeptEdits } from './catchup.wire.ts';
+import { finalPlace, type CatchupChoice, type CatchupImage, type CatchupRecord, type CatchupReport, type KeptEdits } from './catchup.wire.ts';
 import { bindCheckout, readHead, type Checkout } from './checkout.server.ts';
 import { keepEdits } from './drop-archive.server.ts';
 import { bindExperiment } from './experiment-owner.server.ts';
@@ -129,7 +129,9 @@ export function resolveCatchup(
 		const hidden = (await hiddenFiles(site, view, disk.tree)).filter((path) => before.some((file) => file.path === path));
 		if (hidden.length) return moveAway(report(head, record, 'external', disk.tree), hidden);
 		const resolved = choice === 'current' ? before : item.files.map((file) => ({ path: file.path, entry: file[choice] }));
-		if (!force && await marked(site, resolved, choice === 'current' ? disk : undefined)) {
+		// 최종본의 한쪽을 통째로 고르면 그때 구운 파일을 그대로 쓴다. 그 안에 충돌 표시와 같은 글이 있어도 묻지 않는다.
+		const whole = choice !== 'current' && finalPlace(item.files.map((file) => file.path));
+		if (!force && !whole && await marked(site, resolved, choice === 'current' ? disk : undefined)) {
 			return report(head, record, 'markers', disk.tree);
 		}
 		const items = record.items.map((other) => item === other ? { ...item, resolved } : other);
