@@ -117,7 +117,7 @@
 - **검사.** 쓰지 않는 버전도 구간과 같은 규칙으로 검사하고 자리는 `/segments/<n>/takes/<m>`에서 시작한다. `at`이 있는 버전의 칸이 지금 장면과 맞지 않고 그 커밋의 장면이 세대에 없으면 `take-fields-differ` 경고다. `part`가 있는 구간에는 `takes`를 적지 못한다.
 - **밖으로 나가는 것.** 발표, 발표자 보기, 정지 자리, 썸네일, PDF, 오프라인 파일, 지난 판의 그림에는 쓰는 버전만 있다. [덱을 여는 자리](architecture.md#2단계에서-들어온-것)가 나머지를 뗀다. 매체 검사만 모든 버전을 본다.
 
-`deck-editing/takes.client.ts`의 순수 함수가 버전을 바꾸고(`useTakes`), 남기고(`keepTake`), 이름과 메모를 고치고(`labelTake`), 지우고(`removeTake`), 뗀다(`withoutTakes`). 이를 부르는 편집 연산과 화면은 아직 없다. 있던 조작이 버전을 다루는 법은 [편집 연산](#편집-연산)에 있다.
+`deck-editing/takes.client.ts`의 순수 함수가 버전을 바꾸고(`useTakes`), 남기고(`keepTake`), 이름과 메모를 고치고(`labelTake`), 지우고(`removeTake`), 다른 데서 가져온 모습을 쓰지 않는 버전으로 더하고(`addTake`), 뗀다(`withoutTakes`). 에이전트는 작업 사본에서 [`hub deck take`](operations.md#버전-다루기)로 부른다. 편집 연산과 화면은 아직 없다. 있던 조작이 버전을 다루는 법은 [편집 연산](#편집-연산)에 있다.
 
 출처: [ADR-0029](../adr/0029-slide-versions.md) 「결정」.
 
