@@ -14,8 +14,8 @@
 
 <!--
 	논리 캔버스 px 로 그린다. 제목과 부제는 한 묶음으로 바깥 여백 안의 세로 가운데에, 발표자·소속·날짜는 아래 여백 위에 붙여 둔다. 어느
-	칸을 비워도 나머지의 자리는 그대로다. 아래 묶음이 비면 제목만 있는 표지가 되고, 묶음이 커져 닿을 만하면 제목이 위로 밀린다. 제목은
-	길수록 작은 단계의 글자를 쓴다. 가로 정렬과 최대 너비는 제목 자리의 값을 따른다. 진행도와 무관한 낱장이라 data-progress-part 를 달지 않는다
+	칸을 비워도 나머지의 자리는 그대로다. 아래 묶음이 비면 제목만 있는 표지가 되고, 묶음이 커져 닿을 만하면 제목이 위로 밀린다. 네 줄에
+	들지 않을 긴 제목은 슬라이드 제목과 같은 크기로 놓는다. 가로 정렬과 최대 너비는 제목 자리의 값을 따른다. 진행도와 무관한 낱장이라 data-progress-part 를 달지 않는다
 -->
 <section class="cover" style:width="{canvas.width}px" style:height="{canvas.height}px">
 	<div class="heading">
@@ -69,19 +69,15 @@
 
 	h1 {
 		font-family: var(--font-heading);
-		font-size: var(--font-size-6xl);
+		font-size: var(--font-size-3xl);
 		font-weight: var(--font-weight-title);
 		line-height: var(--leading-title-hero);
 		letter-spacing: var(--tracking-title-hero);
 		color: var(--color-text-primary);
 	}
 
-	h1.medium {
-		font-size: var(--font-size-5xl);
-	}
-
 	h1.long {
-		font-size: var(--font-size-4xl);
+		font-size: var(--font-size-xl);
 	}
 
 	.subtitle {

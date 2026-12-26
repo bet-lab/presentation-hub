@@ -35,7 +35,7 @@
 	.index {
 		margin: 0;
 		font-family: var(--font-heading);
-		font-size: var(--font-size-3xl);
+		font-size: var(--font-size-xl);
 		font-weight: var(--font-weight-title);
 		font-variant-numeric: tabular-nums;
 		line-height: var(--leading-snug);
@@ -53,7 +53,7 @@
 	h2 {
 		margin: 0;
 		font-family: var(--font-heading);
-		font-size: var(--font-size-6xl);
+		font-size: var(--font-size-3xl);
 		font-weight: var(--font-weight-title);
 		line-height: var(--leading-title-hero);
 		letter-spacing: var(--tracking-title-hero);

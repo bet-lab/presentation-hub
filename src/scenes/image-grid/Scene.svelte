@@ -25,7 +25,7 @@
 </script>
 
 <!--
-	논리 캔버스 px 로 그린다. 제목은 제목 자리에, 그림은 제목 아래 제목 간격만큼 떨어져 바깥 여백 안에 같은 너비의 칸으로 놓는다. 한 줄의
+	논리 캔버스 px 로 그린다. 제목은 제목 자리에, 그림은 제목 아래에 남은 자리의 세로 가운데에 같은 너비의 칸으로 놓는다. 한 줄의
 	장 수는 그림의 비율에서 그림이 가장 크게 보이는 쪽을 고른다. 한 줄의 그림은 아래 끝을, 설명은 위 끝을 맞춘다. 진행도와 무관한
 	낱장이라 data-progress-part 를 달지 않는다
 -->
@@ -66,7 +66,7 @@
 		max-width: var(--layout-title-max-width);
 		margin: 0;
 		font-family: var(--font-heading);
-		font-size: var(--font-title-large);
+		font-size: var(--font-size-xl);
 		font-weight: var(--font-weight-title);
 		line-height: var(--leading-title-content);
 		letter-spacing: var(--tracking-title-content);
@@ -89,7 +89,7 @@
 		--scene-cell: ((100cqw - (var(--scene-columns) - 1) * var(--scene-gap)) / var(--scene-columns));
 		display: grid;
 		grid-template-columns: repeat(var(--scene-tracks), minmax(0, 1fr));
-		align-content: start;
+		align-content: safe center;
 		column-gap: var(--scene-gap);
 		height: 100%;
 	}

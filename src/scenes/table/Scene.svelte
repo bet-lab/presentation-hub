@@ -16,7 +16,7 @@
 </script>
 
 <!--
-	논리 캔버스 px 로 그린다. 제목은 제목 자리에, 표는 제목 아래 제목 간격만큼 떨어져 바깥 여백의 너비를 채운다. 글자는 표의 어림 크기가
+	논리 캔버스 px 로 그린다. 제목은 제목 자리에, 표는 제목 아래에 남은 자리의 세로 가운데에 바깥 여백의 너비를 채워 놓는다. 글자는 표의 어림 크기가
 	남은 자리에 드는 만큼 커지되 테마의 가장 작은 글자와 중간 글자 사이에 머문다. 칸이 적은 표는 너비를 다 채우지 않는다. 수만 있는
 	열은 오른쪽에 맞춘다. 강조한 행과 열은 옅은 강조색 바탕과 굵은 글자로 구별한다. 진행도와 무관한 낱장이라 data-progress-part 를 달지 않는다
 -->
@@ -72,7 +72,7 @@
 		max-width: var(--layout-title-max-width);
 		margin: 0;
 		font-family: var(--font-heading);
-		font-size: var(--font-title-large);
+		font-size: var(--font-size-xl);
 		font-weight: var(--font-weight-title);
 		line-height: var(--leading-title-content);
 		letter-spacing: var(--tracking-title-content);
@@ -85,6 +85,8 @@
 
 	.room {
 		container-type: size;
+		display: grid;
+		align-content: safe center;
 		min-height: 0;
 	}
 
