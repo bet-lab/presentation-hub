@@ -12,6 +12,8 @@ import { createSceneMedia } from './scene-media.client.ts';
 import { deckUrl } from './save-api.wire.ts';
 import { createDeckSave, type DeckSaveState, type SaveOperation } from './save.client.ts';
 import { segmentTitle } from './segment-title.wire.ts';
+import { followersOf } from './take-follow.client.ts';
+import { sceneIn } from './take-view.client.ts';
 
 export type EditorSnapshot = {
 	view: EditorView | null;
@@ -80,6 +82,12 @@ export function createEditorSession(options: Options) {
 	let restored: EditJson | null = null;
 	/** 장면의 커밋을 서버에 묻는 동안의 답. 물었으면 참이다 */
 	let asking: Promise<boolean> | null = null;
+
+	/** 고친 내용은 지금 세대에서 그림이 다른 버전에도 적는다 */
+	const following = (op: EditJson): EditJson => {
+		const segment = op.kind === 'setProps' ? history?.deck.segments.find((row) => row.id === op.id) : undefined;
+		return op.kind === 'setProps' && segment?.takes ? { ...op, follow: followersOf(segment, sceneIn(generation)) } : op;
+	};
 
 	const saving = createDeckSave({
 		id, workspace, request: sceneMedia.request, format: formatDeck,
@@ -393,7 +401,7 @@ export function createEditorSession(options: Options) {
 		commit(op, wanted, focus) {
 			if (closed || !history || !save.writable) return false;
 			if (op.kind === 'insert') sceneMedia.inserted(op.props);
-			return accept(edit(history, op, generation.sceneMetas), op, wanted, focus);
+			return accept(edit(history, following(op), generation.sceneMetas), op, wanted, focus);
 		},
 		async transfer(change, send, wanted, focus) {
 			// 지난 판을 보는 동안에는 앞서 옮긴 것을 되돌리는 알림에서만 온다. 바뀌는 덱을 보이게 지금 판으로 돌아간다.
