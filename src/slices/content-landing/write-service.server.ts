@@ -68,7 +68,7 @@ export type WriteStartup = { startBlocked?: true };
 /** 나르는 사이에 새 매체가 생기면 다시 나른다. 저장이나 다른 허브의 커밋이 이어져도 회차가 끝나도록 정한 한도다. */
 const CARRY_ROUNDS = 3;
 
-const paused = () => refused(409, '외부 변경이나 중단 기록을 먼저 확인해 주세요.');
+const paused = () => refused(409, '허브 밖에서 바뀐 파일이나 중단 기록을 먼저 확인해 주세요.');
 
 /** 검증 거절과 판 경합을 구분한다. 성공 후 파일과 검토 상태는 새 GET으로 읽는다. */
 function completed(report: WriteReport): Response {

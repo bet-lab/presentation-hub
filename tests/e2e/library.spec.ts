@@ -48,7 +48,7 @@ test('묶음 차례와 지정한 쪽을 열고 측정 위치 표시·측정값�
 	await expect(group).toContainText('세포 자동자를 처음 접하는 발표 청중');
 	await expect.poll(() => entries(page)).toEqual(members);
 	await expect(page).toHaveURL((url) => url.searchParams.get('set') === SET);
-	await button(group, '묶음 참조 복사').click();
+	await button(group, '에이전트용 주소 복사').click();
 	const deck = tile(page, DECK);
 	await deck.focus();
 	await page.keyboard.press('ArrowRight');
@@ -75,7 +75,7 @@ test('묶음 차례와 지정한 쪽을 열고 측정 위치 표시·측정값�
 	await expect(panel.locator('dl > div').filter({ hasText: '글자 수' })).toContainText(/91\s*PDF/);
 	// 대상 고르개 하나가 참조 복사와 요청의 대상을 함께 정한다. 항목 전체를 골라도 보던 쪽은 그대로다.
 	const piece = panel.getByRole('combobox', { name: '대상' });
-	const copyTarget = button(panel, '참조 복사');
+	const copyTarget = button(panel, '에이전트용 주소 복사');
 	await expect(piece).toHaveValue('page-4');
 	// 묶음이 정한 쪽을 다시 고르지 않게 빈 값을 주소에 남긴다.
 	await piece.selectOption('');
@@ -89,7 +89,7 @@ test('묶음 차례와 지정한 쪽을 열고 측정 위치 표시·측정값�
 	await expect(button(panel, '4쪽')).toHaveAttribute('aria-pressed', 'true');
 	await copyTarget.click();
 	await expect.poll(() => copies).toEqual([`set:${SET}`, `item:${DECK}`, `item:${DECK}/page-4`, `item:${DECK}/chart`]);
-	await expect(page.getByText('참조를 복사했습니다.')).toBeVisible();
+	await expect(page.getByText('주소를 복사했습니다.')).toBeVisible();
 	await page.reload();
 	await expect(piece).toHaveValue('chart');
 	await expect(button(panel, '4쪽')).toHaveAttribute('aria-pressed', 'true');
@@ -144,7 +144,7 @@ test('묶음이 지정한 캔버스 조각을 격리된 문서로 열고 다른 
 	const piece = detail(page).getByRole('combobox', { name: '대상' });
 	await expect(piece).toHaveValue('generations');
 	await piece.selectOption('neighborhood');
-	await button(detail(page), '참조 복사').click();
+	await button(detail(page), '에이전트용 주소 복사').click();
 	await expect.poll(() => copies).toEqual([`item:${TASTE}/neighborhood`]);
 	await page.reload();
 	await expect(piece).toHaveValue('neighborhood');

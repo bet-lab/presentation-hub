@@ -113,7 +113,7 @@
 				onchange={(event) => { pick(event.currentTarget.files?.[0]); event.currentTarget.value = ''; }} />
 			<!-- 놓는 자리는 마우스의 지름길이다. 키보드와 손가락은 안의 단추로 같은 일을 한다. -->
 			<div class={['grid aspect-video place-items-center overflow-hidden border border-dashed border-input bg-canvas', hovering && 'bg-accent']}
-				role="group" aria-label="올릴 파일 놓는 자리" data-drop-zone
+				role="group" aria-label="올릴 파일을 놓는 곳" data-drop-zone
 				ondragover={(event) => { event.preventDefault(); hovering = true; }} ondragleave={() => hovering = false} ondrop={drop}>
 				{#if preview && !unreadable}
 					<img src={preview} alt="고른 파일 미리보기" class="size-full object-contain" onerror={() => unreadable = true} />
@@ -147,7 +147,7 @@
 				<summary class="cursor-pointer text-muted-foreground [@media(hover:none)]:py-3">파일 이름 직접 정하기</summary>
 				<label class="flex items-center gap-1">asset-<Input aria-label="애셋 파일 이름" aria-invalid={!named} aria-describedby={uid + '-slug-hint'}
 					bind:value={slug} maxlength={244} /></label>
-				<p id={uid + '-slug-hint'} class="text-muted-foreground">영문 소문자와 숫자를 붙임표로 이으세요. 비우면 자동으로 정합니다.</p>
+				<p id={uid + '-slug-hint'} class="text-muted-foreground">영문 소문자와 숫자를 하이픈으로 이으세요. 비우면 자동으로 정합니다.</p>
 				{#if !named}<p role="status" class="text-destructive">쓸 수 없는 파일 이름입니다. 예: river-map-2</p>{/if}
 			</details>
 			<p class="text-muted-foreground">저장한 애셋은 참고 목록에서도 볼 수 있습니다.</p>

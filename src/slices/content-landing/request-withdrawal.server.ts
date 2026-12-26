@@ -30,11 +30,11 @@ export function createRequestWithdrawal(access: ResourceAccess, ports: RequestPo
 			const files = await readTransferFiles(await bindCheckout(writer), head, 'requests');
 			const source = files.requests.find((file) => file.path === path);
 			if (!source) return missing();
-			if (fileTag(source.bytes) !== tag) return refused(412, '그 사이 요청이 바뀌어 거두지 않았습니다. 최신 내용을 확인해 주세요.');
+			if (fileTag(source.bytes) !== tag) return refused(412, '그 사이 요청이 바뀌어 취소하지 않았습니다. 최신 내용을 확인해 주세요.');
 			const row = (await ports.read(name ?? null, files)).find((entry) => entry.file === path);
 			if (row?.request?.status !== 'open') return refused(409, '열린 요청만 거둘 수 있습니다.');
 			const report = await tx.save({ expected: head, changes: [{ path, bytes: null }], message: '요청 거두기 ' + id, validate: access.validate });
-			const failed = saveProblem(access, head, report, name, '내용 검사를 통과하지 못해 요청을 거두지 않았습니다.');
+			const failed = saveProblem(access, head, report, name, '내용 검사를 통과하지 못해 요청을 취소하지 않았습니다.');
 			if (failed) return failed;
 			notifyRequests(ports, [path], name);
 			return Response.json({ commit: report.head }, { headers: responseHeaders() });
@@ -50,7 +50,7 @@ export function createRequestWithdrawal(access: ResourceAccess, ports: RequestPo
 		return access.write(name, ['requests'], async ({ writer, tx, head }) => {
 			const site = await bindCheckout(writer);
 			const bytes = await beforeRemoval(site, head, removal, path);
-			if (!bytes) return refused(400, '이 요청을 거둔 커밋이 아닙니다.');
+			if (!bytes) return refused(400, '이 요청을 취소한 커밋이 아닙니다.');
 			if ((await tx.read(path, head)).bytes) return refused(412, '요청이 이미 있어 되돌리지 않았습니다.');
 			if (deck !== null && !(await tx.read('decks/' + deck + '/deck.json', head)).bytes) {
 				return refused(409, '요청을 남긴 덱이 없어 되돌리지 못했습니다.');

@@ -25,9 +25,9 @@ function refusal(view: EditorView, { scene }: Arrival, asset: unknown) {
 	if (view.peek) return '지난 버전을 보는 중이라 장면을 넣지 않았습니다. 지금 버전으로 돌아가 다시 넣으세요.';
 	if (view.readOnly) return '읽기 전용 덱이라 장면을 넣지 못했습니다.';
 	const meta = view.generation.sceneMetas.scenes.find(({ id }) => id === scene);
-	if (!meta) return '넣으려던 장면이 이 작업 공간에 없습니다.';
+	if (!meta) return '넣으려던 장면이 여기에 없습니다.';
 	if (!Object.hasOwn(view.previews, scene)) return `‘${meta.name}’ 장면은 미리보기를 그리지 못해 넣지 못했습니다.`;
-	return asset === undefined ? '넣으려던 애셋이 이 작업 공간에 없습니다.' : null;
+	return asset === undefined ? '넣으려던 애셋이 여기에 없습니다.' : null;
 }
 
 export function takeArrival(read: () => EditorProps, tab: ReturnType<typeof openEditorTab>) {
@@ -87,7 +87,7 @@ export function takeArrival(read: () => EditorProps, tab: ReturnType<typeof open
 		arrival.taken();
 		if (!insertScene({ view: { ...view, previews }, actions }, scene, index)) return;
 		placed = actions.current().deck;
-		showResult(`${asset ? `‘${asset.title}’ 그림을` : `‘${name}’ 장면을`} ${index + 1}번째 구간으로 넣었습니다.`, {
+		showResult(`${asset ? `‘${asset.title}’ 그림을` : `‘${name}’ 장면을`} ${index + 1}번째 슬라이드로 넣었습니다.`, {
 			id: TOLD, action: { label: '되돌리기', run: () => tab.run('undo') }
 		});
 	}

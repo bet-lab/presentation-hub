@@ -18,6 +18,6 @@ it('이름 칸에는 오늘 날짜를 적고, 같은 이름의 최종본이 있�
 });
 
 it('길이와 크기를 읽기 쉬운 단위로 적는다', () => {
-	expect(lengthText({ slides: 26, stops: 60 })).toBe('슬라이드 26장 · 60단계');
+	expect(lengthText({ slides: 26, stops: 60 })).toBe('슬라이드 26장 · 화면 60개');
 	expect([13_902_113, 1_000_000, 999_400, 300].map(sizeText)).toEqual(['13.9MB', '1.0MB', '999KB', '1KB']);
 });

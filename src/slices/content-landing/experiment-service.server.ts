@@ -75,7 +75,7 @@ function catchupMessage(report: CatchupReport, problem: NonNullable<CatchupRepor
 		markers: '충돌 표시가 남았습니다. 표시를 지우거나 --force로 확정하세요.',
 		unresolved: '모든 충돌 항목을 hub resolve로 확정한 뒤 저장하세요.',
 		inactive: '진행 중인 따라잡기가 없습니다.',
-		library: '한쪽에서 지운 참고를 다른 쪽에서 쓰고 있습니다. 쓰는 곳에서 뺀 뒤 다시 가져오세요.'
+		library: '한쪽에서 삭제한 참고를 다른 쪽에서 쓰고 있습니다. 쓰는 곳에서 뺀 뒤 다시 가져오세요.'
 	};
 	return messages[problem];
 }
@@ -293,7 +293,7 @@ export function createExperimentService(
 					throw error;
 				}));
 				const opened = await openShared(target, tip, source.media, install, previous ? install : undefined);
-				if (opened.state !== 'synced') return reject('shared', refusal ?? '공유 실험의 커밋과 매체를 확인한 뒤 다시 여세요.');
+				if (opened.state !== 'synced') return reject('shared', refusal ?? '공유 실험의 커밋과 그림·영상을 확인한 뒤 다시 여세요.');
 			}
 		}
 		if (previous && !('message' in previous)) {

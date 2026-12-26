@@ -139,7 +139,7 @@ function build(root: HTMLElement, deck: PresenterDeck, timer: HTMLElement, notes
 	nextBox.append(nextHead, nextFit);
 
 	const nav = element(doc, 'nav', 'ph-presenter-nav');
-	nav.setAttribute('aria-label', '정지 자리');
+	nav.setAttribute('aria-label', '화면');
 	const steps = element(doc, 'div', 'ph-presenter-steps');
 	const prev = button(doc, 'ph-presenter-step', '이전');
 	const next = button(doc, 'ph-presenter-step', '다음');
@@ -303,7 +303,7 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		else if (mismatch) text = '발표 화면과 이 창이 서로 다른 버전입니다. 두 창을 다시 열어 주세요.';
 		else if (last !== null && unseen !== undefined) text = unseenText(deck, last.at, unseen);
 		else if (link === 'linked' && typed !== '') text = typed;
-		else if (link === 'linked' && different) text = '덱이 바뀌었습니다. 발표 화면과 이 창을 다시 열면 새 판을 볼 수 있습니다.';
+		else if (link === 'linked' && different) text = '덱이 바뀌었습니다. 발표 화면과 이 창을 다시 열면 바뀐 덱을 볼 수 있습니다.';
 		if (parts.status.textContent !== text) parts.status.textContent = text;
 	};
 

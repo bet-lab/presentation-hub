@@ -54,7 +54,7 @@
 			{#if tag}
 				<DropdownMenu.Separator />
 				<DropdownMenu.Item class={TOUCH} variant="destructive" disabled={!remove}
-					onSelect={() => pick((opener) => remove?.(id, name, tag, opener))}>지우기</DropdownMenu.Item>
+					onSelect={() => pick((opener) => remove?.(id, name, tag, opener))}>삭제</DropdownMenu.Item>
 			{/if}
 		</DropdownMenu.Content>
 	</DropdownMenu.Root>

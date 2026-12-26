@@ -26,8 +26,8 @@ const READ_MS = 30_000;
 /** 앞에 밀린 저장과 내용 검사까지 기다린다 */
 const WRITE_MS = 90_000;
 const UNREAD = '받는 덱을 읽지 못했습니다. 다시 시도하세요.';
-export const RECEIVER_CHANGED = '받는 덱이 그 사이 바뀌었습니다. 놓을 자리를 확인하고 다시 누르세요.';
-export const CHOSEN_CHANGED = '고른 구간이 바뀌었습니다. 다시 고르세요.';
+export const RECEIVER_CHANGED = '받는 덱이 그 사이 바뀌었습니다. 넣을 위치를 확인하고 다시 누르세요.';
+export const CHOSEN_CHANGED = '고른 슬라이드가 바뀌었습니다. 다시 고르세요.';
 
 /** 보내고 되돌리는 것은 지난 판을 보고 있어도 지금 판의 구간이다. 창을 연 뒤에 그 판이 나타날 수도 있다 */
 export const currentDeck = ({ deck, peek }: Pick<EditorView, 'deck' | 'peek'>) => peek?.now ?? deck;
@@ -50,7 +50,7 @@ async function readNow(address: DeckAddress, scenes: SceneMetaListJson, signal: 
 	try {
 		if (!url) return UNREAD;
 		const response = await request(url, { cache: 'no-store', redirect: 'error', signal });
-		if (response.headers.get('x-deck-missing') === '1') return '받는 덱이 지워졌습니다. 다른 덱을 고르세요.';
+		if (response.headers.get('x-deck-missing') === '1') return '받는 덱이 삭제됐습니다. 다른 덱을 고르세요.';
 		if (response.status !== 200) return UNREAD;
 		const read = readRevision<DeckJson>(await response.arrayBuffer(), response.headers, {
 			...address, format: formatDeck,
@@ -74,7 +74,7 @@ export async function openReceiver(
 	if (typeof now === 'string') return { ok: false, message: now };
 	const { deck, tag, writable, held } = now;
 	if (writable) return { ok: true, receiver: { deck, tag } };
-	return { ok: false, message: held ? '받는 덱에 외부 변경이 있어 저장이 잠겨 있습니다. 그 변경을 커밋하거나 검토한 뒤 다시 고르세요.' :
+	return { ok: false, message: held ? '허브 밖에서 받는 덱의 파일이 바뀌어 저장이 잠겨 있습니다. 그 변경을 커밋하거나 검토한 뒤 다시 고르세요.' :
 		'받는 덱은 읽기 전용입니다.' };
 }
 
@@ -99,7 +99,7 @@ export function receive(
 	if (after === -1) return { ok: false, message: RECEIVER_CHANGED };
 	const op = placeClip(deck, clip, after !== null ? after + 1 : place === 'first' ? 0 : segments.length, freshId);
 	const next = applyEdit(deck, { ...op, ...(redraw && { redraw }) }, scenes);
-	if (!next.ok) return { ok: false, message: next.errors[0]?.message ?? '받는 덱에 넣을 수 없는 구간입니다.' };
+	if (!next.ok) return { ok: false, message: next.errors[0]?.message ?? '받는 덱에 넣을 수 없는 슬라이드입니다.' };
 	return { ok: true, deck: next.deck, ids: op.ids };
 }
 
@@ -325,7 +325,7 @@ export async function undoSent(actions: Port, { way, before, tags, moved, ids }:
 
 /** 편집기의 되돌리기로 원본에 돌아온 구간을 받는 덱에서 뺀다. 원본에 저장된 것을 확인하기 전에는 지우지 않는다 */
 export async function clearReceived(actions: Port, { to, moved, ids }: Sent, request: typeof fetch = fetch): Promise<UndoResult> {
-	const kept: UndoResult = { state: 'failed', message: '이 덱에 되돌린 구간이 저장되지 않아 받는 덱에서 지우지 않았습니다.' };
+	const kept: UndoResult = { state: 'failed', message: '이 덱에 되돌린 슬라이드가 저장되지 않아 받는 덱에서 삭제하지 않았습니다.' };
 	if (!await actions.saved(AbortSignal.timeout(WRITE_MS))) return kept;
 	const { workspace, generation: { sceneMetas } } = actions.current();
 	// 보던 판에만 있으면 받는 덱의 것이 하나뿐인 사본이다.
@@ -347,7 +347,7 @@ export async function clearReceived(actions: Port, { to, moved, ids }: Sent, req
 	switch (result.state) {
 		case 'saved': return { state: 'done' };
 		case 'refused': return { state: 'failed', message: result.message };
-		case 'changed': case 'not-done': return { state: 'failed', message: '받는 덱에서 지우지 못했습니다. 받는 덱은 그대로입니다.' };
-		case 'unclear': return { state: 'unclear', message: '받는 덱에서 지웠는지 확인하지 못했습니다. 받는 덱을 확인하세요.' };
+		case 'changed': case 'not-done': return { state: 'failed', message: '받는 덱에서 삭제하지 못했습니다. 받는 덱은 그대로입니다.' };
+		case 'unclear': return { state: 'unclear', message: '받는 덱에서 삭제했는지 확인하지 못했습니다. 받는 덱을 확인하세요.' };
 	}
 }

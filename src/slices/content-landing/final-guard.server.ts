@@ -43,7 +43,7 @@ export async function heldFinals(root: string, { live, head }: { live: string; h
 /** 비교 화면과 합치는 명령이 같은 말로 알린다. 되돌리는 방법은 실험을 누가 맡았는지에 따라 다르다. */
 export function finalsMessage(owner: 'files' | 'hub', finals: readonly HeldFinal[]): string {
 	const names = finals.slice(0, 3).map(({ name }) => '「' + name + '」').join(', ') + (finals.length > 3 ? ' 외 ' + (finals.length - 3) + '개' : '');
-	return '라이브의 최종본은 실험에서 고치거나 지울 수 없습니다(' + names + '). ' + (owner === 'files'
+	return '라이브의 최종본은 실험에서 고치거나 삭제할 수 없습니다(' + names + '). ' + (owner === 'files'
 		? '작업 사본에서 git restore --source=main -- ' + finals.map(({ id }) => finalFolder(id)).join(' ') + ' 를 실행하고 hub save를 실행한 뒤 다시 합치세요.'
-		: '실험 관리에서 「파일 편집자에게 인계」를 눌러 그 최종본의 폴더를 라이브의 것으로 되돌리게 하세요.');
+		: '실험 관리에서 「파일로 편집하기」를 눌러 그 최종본의 폴더를 라이브의 것으로 되돌리게 하세요.');
 }

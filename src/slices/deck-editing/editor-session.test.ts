@@ -695,8 +695,8 @@ it('앞의 것이 들어가 골라진 뒤에 누른 붙여넣기는 아직 기�
 });
 
 it.each([
-	['없는', [photo('2').slice(6)], '이 작업 공간에 없는 그림이나 영상이 1개 있어 붙여넣지 않았습니다. 원래 작업 공간을 라이브에 먼저 반영하거나 그 파일을 여기에 다시 넣으세요.'],
-	['확인하지 못한', null, '그림이 이 작업 공간에 있는지 확인하지 못해 붙여넣지 않았습니다. 다시 붙여넣으세요.']
+	['없는', [photo('2').slice(6)], '여기에 없는 그림이나 영상이 1개 있어 붙여넣지 않았습니다. 원래 실험을 라이브에 먼저 합치거나 그 파일을 여기에 다시 넣으세요.'],
+	['확인하지 못한', null, '그림이 여기에 있는지 확인하지 못해 붙여넣지 않았습니다. 다시 붙여넣으세요.']
 ])('%s 그림이 있으면 붙이지 않고 알리며, 알림은 뒤따른 붙여넣기에 지워지지 않는다', async (_, missing, message) => {
 	const t = await pasting();
 	const reply = Promise.withResolvers<Response>();
@@ -789,7 +789,7 @@ it('여러 구간의 복제와 붙여넣기는 고른 것의 마지막 뒤에 �
 	expect(t.view.chosen).toEqual(['b']);
 	t.actions.choose(['a', 'c'], { segment: 'c', beat: 0 });
 	expect(t.clip('copy')).toBe(true);
-	expect(t.clipped).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ message: expect.stringContaining('구간 2개를 복사했습니다.') }));
+	expect(t.clipped).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ message: expect.stringContaining('슬라이드 2장을 복사했습니다.') }));
 	t.actions.choose(['b', 'd'], { segment: 'b', beat: 0 });
 	paste(t.held());
 	expect(t.view.chosen).toEqual(t.view.deck.segments.slice(4, 6).map(({ id }) => id));
@@ -802,7 +802,7 @@ it('잘라내기는 담은 구간을 모두 지우고, 담지 못했으면 지�
 	t.actions.choose(['b', 'c'], { segment: 'c', beat: 0 });
 	expect(t.clip('cut', false)).toBe(true);
 	expect(t.order()).toBe('abcde');
-	expect(t.notify).toHaveBeenCalledExactlyOnceWith('클립보드에 담지 못해 구간을 지우지 않았습니다.');
+	expect(t.notify).toHaveBeenCalledExactlyOnceWith('클립보드에 담지 못해 슬라이드를 삭제하지 않았습니다.');
 	expect(t.clipped).not.toHaveBeenCalled();
 	expect(t.clip('cut')).toBe(true);
 	expect(t.order()).toBe('ade');

@@ -35,7 +35,7 @@ export function fitMismatch(plan: DeckPlan, from: SegmentIndex, to: SegmentPlan)
 	const source = plan.segments.find((candidate) => candidate.index.is(from));
 	return source === undefined || sceneCanvas(plan, source).is(sceneCanvas(plan, to))
 		? null
-		: Detail.of('화면 맞춤이 다른 구간이라 교차로 재생합니다');
+		: Detail.of('화면 맞춤이 다른 슬라이드라 교차로 재생합니다');
 }
 
 /**

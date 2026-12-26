@@ -249,7 +249,7 @@ test('실험에만 있는 그림이 든 구간은 라이브에 붙이지 않고,
 	await page.bringToFront();
 	await select(page, 'rule-30');
 	await page.keyboard.press('ControlOrMeta+v');
-	await expect(page.getByRole('status').filter({ hasText: '이 작업 공간에 없는 그림이나 영상이 1개 있어 붙여넣지 않았습니다.' })).toBeVisible();
+	await expect(page.getByRole('status').filter({ hasText: '여기에 없는 그림이나 영상이 1개 있어 붙여넣지 않았습니다.' })).toBeVisible();
 	expect(asked).toHaveLength(1);
 	await expect(rows).toHaveCount(count);
 	expect(await git('rev-parse', 'HEAD')).toBe(before);
@@ -322,7 +322,7 @@ test('매체를 확인하는 동안 노트를 쓰고 있으면 구간만 넣고,
 
 	release = await paste();
 	await page.getByRole('radio', { name: '노트', exact: true }).click();
-	const note = page.getByRole('textbox', { name: '구간 노트', exact: true });
+	const note = page.getByRole('textbox', { name: '슬라이드 노트', exact: true });
 	await note.fill('확인을 기다리며 쓰는 글');
 	release();
 	await expect(rows).toHaveCount(count + 1);
@@ -349,8 +349,8 @@ test('매체를 확인하는 동안 연 설정 창과 새로 고른 구간은 �
 	};
 
 	let release = await paste();
-	await button(page, '구간 설정').click();
-	const settings = page.getByRole('dialog', { name: '구간 설정' });
+	await button(page, '슬라이드 설정').click();
+	const settings = page.getByRole('dialog', { name: '슬라이드 설정' });
 	const from = settings.getByLabel('범위 시작');
 	await from.fill('25');
 	release();
@@ -358,7 +358,7 @@ test('매체를 확인하는 동안 연 설정 창과 새로 고른 구간은 �
 	await expect(from).toHaveValue('25');
 	await button(page, '범위 적용').click();
 	await expect(settings).toBeHidden();
-	await button(page, '구간 설정').click();
+	await button(page, '슬라이드 설정').click();
 	await expect(from).toHaveValue('25');
 	await page.keyboard.press('Escape');
 	await undo(2);

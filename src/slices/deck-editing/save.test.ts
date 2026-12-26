@@ -1088,7 +1088,7 @@ it('외부 변경으로 409가 오면 잠긴 까닭을 알리고, 풀린 것을 
 	tab.save.confirm('setDeck', deck('내 글'));
 	await tab.save.flush();
 	expect(tab.view).toMatchObject({ label: '저장 못 함', writable: false, pending: 1 });
-	expect(tab.view.error).toContain('외부 변경');
+	expect(tab.view.error).toContain('허브 밖에서 바뀌어');
 	expect(tab.views.some((view) => view.error === '거절됨')).toBe(false);
 
 	const { length } = tab.views;
@@ -1133,7 +1133,7 @@ it('두 번째 409 뒤에야 잠긴 곳이 보여도 거절 문구를 띄웠다 
 	tab.responses.push(refused(409), revision(), refused(409), locked());
 	tab.save.confirm('setDeck', deck('내 글'));
 	await tab.save.flush();
-	expect(tab.view.error).toContain('외부 변경');
+	expect(tab.view.error).toContain('허브 밖에서 바뀌어');
 	expect(tab.views.some((view) => view.error === '거절됨')).toBe(false);
 });
 
@@ -1158,7 +1158,7 @@ it('편집이 없어도 잠긴 까닭을 알리고, 바깥 변경이 커밋되�
 	tab.responses.push(locked(), revision('c', outside), revision('c', outside));
 	await tab.save.refresh();
 	expect(tab.view).toMatchObject({ label: '저장됨', writable: false, pending: 0, error: null });
-	expect(tab.view.hold).toMatch(/^라이브에 외부 변경/);
+	expect(tab.view.hold).toMatch(/^라이브의 파일이 허브 밖에서 바뀌어/);
 	await tab.save.probe();
 	expect(tab.view).toMatchObject({ label: '저장됨', writable: true, hold: null });
 	expect(tab.history).toEqual([deck(), outside]);
@@ -1171,7 +1171,7 @@ it('잠긴 동안 되물어도 보고 있던 충돌의 선택은 무효가 되�
 	await tab.save.refresh();
 	tab.save.confirm('move', deck('내 글'));
 	await tab.save.flush();
-	expect(tab.view.hold).toMatch(/^외부 변경/);
+	expect(tab.view.hold).toMatch(/^파일이 허브 밖에서 바뀌어/);
 	const { choice } = tab;
 	await tab.save.probe();
 	expect(tab.choice).toBe(choice);
@@ -1310,7 +1310,7 @@ it('열어 둔 덱이 지워지면 보내지 않고 모으다가, 되돌아오�
 	tab.responses.push(missing());
 	await tab.save.refresh();
 	expect(tab.view).toMatchObject({
-		label: '저장 못 함', writable: true, error: '덱이 지워졌습니다. 되돌리면 이어서 편집할 수 있습니다.'
+		label: '저장 못 함', writable: true, error: '덱이 삭제됐습니다. 되돌리면 이어서 편집할 수 있습니다.'
 	});
 	expect(tab.save.confirm('setProps', one)).toBe(true);
 	await tab.save.flush();
@@ -1337,7 +1337,7 @@ it.each([['412', () => new Response(null, { status: 412 })], ['끊긴 연결', (
 			tab.responses.push(lost(), missing());
 			tab.save.confirm('setProps', local);
 			await tab.save.flush();
-			expect(tab.view).toMatchObject({ pending: 1, conflict: null, error: expect.stringContaining('지워졌습니다') });
+			expect(tab.view).toMatchObject({ pending: 1, conflict: null, error: expect.stringContaining('삭제됐습니다') });
 			if (digit === 'a') tab.responses.push(revision(), saved('c'));
 			else tab.responses.push(revision('b', deck('다시 만든 덱')));
 			await tab.save.refresh();
@@ -1522,7 +1522,7 @@ it('결과를 모르는 요청 뒤에는 서버의 판을 읽을 때까지 저�
 		[revision(), [deck()], { label: '저장됨', writable: true, error: null }],
 		[revision('b', after), [deck(), after], { label: '저장됨', writable: true, error: null }],
 		[refused(503), [deck()], { label: '저장 못 함', error: '거절됨' }],
-		[new Error('끊김'), [deck()], { label: '저장 못 함', error: '덱과 판 정보를 다시 읽지 못했습니다.' }]
+		[new Error('끊김'), [deck()], { label: '저장 못 함', error: '덱을 다시 읽지 못했습니다.' }]
 	] as const) {
 		const tab = await opened();
 		const gate = Promise.withResolvers<Response>();

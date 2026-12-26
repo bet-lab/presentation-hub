@@ -44,7 +44,7 @@
 				</DeckScreenLink>
 			{/if}
 			<Button bind:ref={keep} variant="ghost" size="sm" class="[@media(hover:none)]:min-h-11" disabled={!view.writable || linked} data-keep-look
-				title={linked ? '이어진 구간에는 버전을 남길 수 없습니다. 이어진 것을 먼저 푸세요.' : '지금 모습을 버전으로 남기고, 이어서 고치는 것은 새 버전에 적습니다'}
+				title={linked ? '이어진 슬라이드에는 버전을 남길 수 없습니다. 먼저 연결을 끊으세요.' : '지금 모습을 버전으로 남기고, 이어서 고치는 것은 새 버전에 적습니다'}
 				onclick={() => keepLook({ view: actions.current(), actions })}>
 				<CopyPlus aria-hidden="true" />지금 모습 남겨 두기
 			</Button>

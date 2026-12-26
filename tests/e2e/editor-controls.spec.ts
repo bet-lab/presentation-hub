@@ -48,7 +48,7 @@ test('30%를 훑고 멈춤점 추가·이동·삭제와 역순 복원 중 진행
 		[0.2, 0.4, 0.6], [0.2, 0.3, 0.4, 0.6], [0.2, 0.31, 0.4, 0.6], [0.2, 0.4, 0.6]
 	];
 	const actions = [
-		() => button(page, '멈춤점 추가').click(),
+		() => button(page, '멈춤 지점 추가').click(),
 		() => page.locator('[data-beat="2"]').press('ArrowRight'),
 		() => page.locator('[data-beat="2"]').press('Delete')
 	];
@@ -123,7 +123,7 @@ test('쪽 틀 켜기와 묶음 출처 수정, 한 구간만 끄기의 저장 범
 		await select(tab, 'board-life');
 		await expect(stage(tab).locator('.ph-page-source')).toHaveText(text);
 	});
-	await controls.roundTrip('setFrame', () => page.getByLabel('이 구간만 쪽 틀 끄기').check(), async (tab, deck, changed) => {
+	await controls.roundTrip('setFrame', () => page.getByLabel('이 슬라이드에는 표시하지 않기').check(), async (tab, deck, changed) => {
 		expect(deck.segments.map((s) => s.pageFrame)).toEqual([changed ? false : undefined, undefined, undefined, undefined]);
 		await expect(stage(tab).locator('.ph-page-number')).toHaveCount(changed ? 0 : 1);
 		await select(tab, 'board-life');
@@ -137,10 +137,10 @@ test('쪽 틀 켜기와 묶음 출처 수정, 한 구간만 끄기의 저장 범
 
 test('좁은 화면에서만 멈춤점이 없는 구간의 시간축을 접고, 넣고 지우는 동안 초점을 잃지 않는다', async ({ page, controls }) => {
 	await controls.open((deck) => { deck.segments[0].beats = []; });
-	const timeline = page.getByRole('region', { name: '시간축' });
+	const timeline = page.getByRole('region', { name: '타임라인' });
 	const height = async () => (await timeline.boundingBox())?.height ?? 0;
 	const full = await height();
-	await expect(timeline.getByRole('heading', { name: '진행도와 멈춤점' })).toBeVisible();
+	await expect(timeline.getByRole('heading', { name: '멈춤 지점' })).toBeVisible();
 	await page.setViewportSize({ width: 390, height: 844 });
 	await expect(timeline).toHaveAttribute('data-folded');
 	await timeline.scrollIntoViewIfNeeded();
@@ -156,37 +156,37 @@ test('좁은 화면에서만 멈춤점이 없는 구간의 시간축을 접고, 
 	await page.mouse.up();
 	await expect(timeline.locator('[data-beat-refusal]')).toHaveCount(0);
 	expect(await height()).toBe(folded);
-	await button(page, '멈춤점 추가').click();
+	await button(page, '멈춤 지점 추가').click();
 	const beat = page.locator('[data-beat="1"]');
 	await expect(beat).toBeFocused();
 	expect(await height()).toBeGreaterThan(folded * 1.5);
 	await beat.press('Delete');
 	await expect(page.getByRole('slider', { name: '진행도' })).toBeFocused();
 	expect(await height()).toBe(folded);
-	const settings = button(page, '구간 설정');
+	const settings = button(page, '슬라이드 설정');
 	await settings.click();
-	await expect(page.getByRole('dialog', { name: '구간 설정' })).toBeVisible();
+	await expect(page.getByRole('dialog', { name: '슬라이드 설정' })).toBeVisible();
 	await page.keyboard.press('Escape');
 	await expect(settings).toBeFocused();
 });
 
 test('멈춤점을 넣을 수 없으면 단추 옆에 이유를 적고, B 키를 누르면 같은 이유를 알린다', async ({ page, controls }) => {
 	await controls.open();
-	const add = button(page, '멈춤점 추가');
+	const add = button(page, '멈춤 지점 추가');
 	const reason = page.locator('[data-beat-refusal]');
 	await expect(reason).toHaveText('진행도를 옮기면 넣을 수 있습니다.');
 	await expect(add).toBeDisabled();
-	const beside = await button(page, '구간 설정').boundingBox();
+	const beside = await button(page, '슬라이드 설정').boundingBox();
 	await page.locator('[data-stop="1"]').click();
-	await expect(reason).toHaveText('이 자리에 이미 있습니다.');
-	await expect(add).toHaveAccessibleDescription('이 자리에 이미 있습니다.');
+	await expect(reason).toHaveText('이 진행도에 이미 있습니다.');
+	await expect(add).toHaveAccessibleDescription('이 진행도에 이미 있습니다.');
 	await page.locator('[data-segment-id]').first().press('b');
-	await expect(page.getByText('멈춤점을 넣지 못했습니다. 이 자리에 이미 있습니다.')).toBeVisible();
+	await expect(page.getByText('멈춤 지점을 추가하지 못했습니다. 이 진행도에 이미 있습니다.')).toBeVisible();
 	await controls.unchanged();
 	await middle(page);
 	await expect(add).toBeEnabled();
 	await expect(reason).toHaveCount(0);
-	expect(await button(page, '구간 설정').boundingBox()).toEqual(beside);
+	expect(await button(page, '슬라이드 설정').boundingBox()).toEqual(beside);
 });
 
 test('범위 거절 뒤 60%에서 나누면 경계 그림과 뒷구간의 두 멈춤점을 보존한다', async ({ page, controls }) => {
@@ -197,10 +197,10 @@ test('범위 거절 뒤 60%에서 나누면 경계 그림과 뒷구간의 두 �
 		delete board.range;
 		deck.segments.pop();
 	});
-	await button(page, '구간 설정').click();
+	await button(page, '슬라이드 설정').click();
 	await page.getByLabel('범위 끝').fill('70');
 	await button(page, '범위 적용').click();
-	await expect(page.getByRole('dialog').getByRole('alert')).toHaveText('범위 밖에 남는 멈춤점이 있습니다. 4번(80%), 5번(100%) 멈춤점을 먼저 옮기거나 지우세요.');
+	await expect(page.getByRole('dialog').getByRole('alert')).toHaveText('범위 밖에 남는 멈춤 지점이 있습니다. 4번(80%), 5번(100%) 지점을 먼저 옮기거나 삭제하세요.');
 	await page.keyboard.press('Escape');
 	await controls.unchanged();
 	await page.locator('[data-stop="3"]').click();

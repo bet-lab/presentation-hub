@@ -67,17 +67,17 @@ it('적은 이유를 고른 채 판정과 한 번에 저장한다', async () => 
 	await write('  첫인상이  또렷함 ');
 	expect(field().value).toBe('');
 	expect(button('첫인상이 또렷함', mark()).getAttribute('aria-pressed')).toBe('true');
-	await click('판정 저장');
+	await click('평가 저장');
 	await settle();
 	expect(sent).toEqual([{ marks: { like: true, reasons: ['첫인상이 또렷함'] }, newReasons: ['첫인상이 또렷함'] }]);
 	expect(mark().textContent).toContain('저장됨');
 
 	// 목록에 든 낱말은 다시 적어도 새 이유로 보내지 않는다.
 	await click('첫인상이 또렷함', mark());
-	await click('판정 저장');
+	await click('평가 저장');
 	await settle();
 	await write('첫인상이 또렷함');
-	await click('판정 저장');
+	await click('평가 저장');
 	expect(sent.slice(1)).toEqual([{ marks: { reasons: [] } }, { marks: { reasons: ['첫인상이 또렷함'] } }]);
 });
 
@@ -85,7 +85,7 @@ it('저장에 실패해도 적은 이유는 고른 채 남고, 다시 누르면 
 	const { mark, click, write, button } = await emptyBook(true);
 	await click('좋아요', mark());
 	await write('첫인상');
-	await click('판정 저장');
+	await click('평가 저장');
 	await settle();
 	expect(button('첫인상', mark()).getAttribute('aria-pressed')).toBe('true');
 	await click('첫인상', mark());

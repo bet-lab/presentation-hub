@@ -211,7 +211,7 @@ describe('메뉴로 담기', () => {
 		clipboard();
 		const part = lettered('aBcDe', 'aB');
 		expect(await clipSelection(part, false)).toMatchObject({
-			message: '구간 2개를 복사했습니다. ⌘V로 붙여넣으세요. 이어진 구간 2개 가운데 일부입니다.', all: ['a', 'B', 'D']
+			message: '슬라이드 2장을 복사했습니다. ⌘V로 붙여넣으세요. 이어진 슬라이드 2장 가운데 일부입니다.', all: ['a', 'B', 'D']
 		});
 		expect(JSON.parse(written.mock.calls[0]?.[0].split('\n')[1] ?? '').segments).toHaveLength(2);
 		expect(part.commit).not.toHaveBeenCalled();
@@ -219,22 +219,22 @@ describe('메뉴로 담기', () => {
 		expect(part.actions.choose).toHaveBeenCalledExactlyOnceWith(['a', 'B', 'D', 'gone'], undefined, true);
 		part.view.chosen = ['B', 'D'];
 		vi.stubGlobal('navigator', { platform: 'Win32', clipboard: { writeText: written } });
-		expect(await clipSelection(part, false)).toMatchObject({ message: '구간 2개를 복사했습니다. Ctrl+V로 붙여넣으세요.', all: null });
+		expect(await clipSelection(part, false)).toMatchObject({ message: '슬라이드 2장을 복사했습니다. Ctrl+V로 붙여넣으세요.', all: null });
 	});
 
 	it('잘라내기는 다 쓴 뒤에만 지운다. 쓰지 못했거나 그사이 덱이 바뀌었거나 읽기 전용이면 지우지 않는다', async () => {
 		clipboard();
 		const part = lettered('abcde', 'bc');
 		written.mockRejectedValueOnce(new Error('막힘'));
-		expect(await clipSelection(part, true)).toBe('클립보드에 담지 못해 구간을 지우지 않았습니다.');
+		expect(await clipSelection(part, true)).toBe('클립보드에 담지 못해 슬라이드를 삭제하지 않았습니다.');
 		written.mockImplementationOnce(async () => { part.view.deck = { ...part.view.deck, title: '다른 제목' }; });
-		expect(await clipSelection({ ...part, view: { ...part.view } }, true)).toMatchObject({ message: expect.stringContaining('지우지는 않았습니다.') });
+		expect(await clipSelection({ ...part, view: { ...part.view } }, true)).toMatchObject({ message: expect.stringContaining('삭제하지는 않았습니다.') });
 		part.view.writable = false;
 		expect(await clipSelection(part, true)).toBeNull();
 		expect(written).toHaveBeenCalledTimes(2);
 		expect(part.commit).not.toHaveBeenCalled();
 		part.view.writable = true;
-		expect(await clipSelection(part, true)).toMatchObject({ message: '구간 2개를 잘라냈습니다. ⌘V로 붙여넣으세요.', all: null });
+		expect(await clipSelection(part, true)).toMatchObject({ message: '슬라이드 2장을 잘라냈습니다. ⌘V로 붙여넣으세요.', all: null });
 		expect(part.order()).toBe('ade');
 	});
 
@@ -244,7 +244,7 @@ describe('메뉴로 담기', () => {
 		const [row] = part.view.deck.segments;
 		if (row) row.props = { title: '가'.repeat(1024 * 1024) };
 		expect(await clipSelection(part, true)).toBeNull();
-		expect(part.actions.notify).toHaveBeenCalledExactlyOnceWith('구간이 너무 커서 잘라내지 않았습니다. 나누어 담으세요.');
+		expect(part.actions.notify).toHaveBeenCalledExactlyOnceWith('슬라이드가 너무 커서 잘라내지 않았습니다. 나누어 담으세요.');
 		expect(written).not.toHaveBeenCalled();
 		expect(part.commit).not.toHaveBeenCalled();
 	});

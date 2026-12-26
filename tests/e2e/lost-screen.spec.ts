@@ -71,7 +71,7 @@ test('없는 덱의 편집 주소는 편집기와 실패 알림 대신 덱 목�
 	await hydrated(page);
 	await expect(page).toHaveTitle('없는 화면 · 발표 허브');
 	await expect(lost(page).getByRole('heading')).toHaveText('없는 덱입니다.');
-	await expect(lost(page)).toContainText('지웠거나 주소가 바뀐 덱일 수 있습니다.');
+	await expect(lost(page)).toContainText('삭제했거나 주소가 바뀐 덱일 수 있습니다.');
 	// 편집기가 서지 않았으므로 편집 화면처럼 사이드바를 접지 않는다
 	await expect(sidebar(page)).toHaveAttribute('data-state', 'expanded');
 	await expect(page.locator('[data-deck-editor]')).toHaveCount(0);

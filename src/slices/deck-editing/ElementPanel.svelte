@@ -77,7 +77,7 @@
 		if (typeof done === 'string') return;
 		const { count, cleared } = done;
 		const after = actions.current().deck;
-		showResult(cleared ? `같은 장면의 다른 구간 ${count}개에서 이 요소를 원래대로 되돌렸습니다.` : `같은 장면의 다른 구간 ${count}개에 이 요소의 값을 적용했습니다.`, {
+		showResult(cleared ? `같은 장면의 다른 슬라이드 ${count}장에서 이 요소를 원래대로 되돌렸습니다.` : `같은 장면의 다른 슬라이드 ${count}장에 이 요소의 값을 적용했습니다.`, {
 			id: 'element-spread', action: {
 				label: '되돌리기',
 				run() {
@@ -175,10 +175,10 @@
 		{/if}
 		<div class="flex flex-wrap gap-1">
 			{#if tool.field !== null}
-				<Button variant="outline" class={touch} {disabled} title="무대에서 이 글을 두 번 눌러도 됩니다" onclick={() => tool.write()} data-write-text>
+				<Button variant="outline" class={touch} {disabled} title="슬라이드에서 이 글을 두 번 눌러도 됩니다" onclick={() => tool.write()} data-write-text>
 					<TextCursorInput aria-hidden="true" />글 고치기</Button>
 			{/if}
-			<Button variant="outline" class={touch} onclick={copy}><Copy aria-hidden="true" />참조 복사</Button>
+			<Button variant="outline" class={touch} onclick={copy}><Copy aria-hidden="true" />에이전트용 주소 복사</Button>
 			{#if twins.length && !free}
 				<Button variant="outline" class={touch} {disabled} onclick={spread}>같은 장면 {twins.length}개에도 적용</Button>
 			{/if}
@@ -187,7 +187,7 @@
 	</section>
 {:else if !view.readOnly}
 	<p class="border-b pb-3 text-muted-foreground" data-element-hint>
-		{free ? '무대에서 글 상자를 누르면 글꼴, 굵기, 크기, 정렬을 바꿀 수 있습니다.' : '무대에서 글이나 그림을 누르면 글꼴, 굵기, 크기, 위치를 바꿀 수 있습니다.'}
+		{free ? '슬라이드에서 글 상자를 누르면 글꼴, 굵기, 크기, 정렬을 바꿀 수 있습니다.' : '슬라이드에서 글이나 그림을 누르면 글꼴, 굵기, 크기, 위치를 바꿀 수 있습니다.'}
 	</p>
 {/if}
 

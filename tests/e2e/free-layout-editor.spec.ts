@@ -104,7 +104,7 @@ async function openEditor(page: Page, url: string, root: string, git: ReturnType
 	/** 무대에서 고른 상자의 번호. 고른 것이 없으면 null이다 */
 	const picked = (index: number | null) => index === null ? expect(tools).not.toHaveAttribute('data-picked') :
 		expect(tools).toHaveAttribute('data-picked', String(index));
-	const cover = page.getByRole('application', { name: '편집 무대' });
+	const cover = page.getByRole('application', { name: '편집 화면' });
 	const stage = page.frameLocator('[data-editor-stage] iframe').locator('.ph-stage:not([inert])');
 	const undo = page.getByRole('button', { name: '되돌리기', exact: true });
 	const redo = page.getByRole('button', { name: '다시 실행', exact: true });

@@ -62,9 +62,9 @@
 				<AlertTriangle class="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
 			{/if}
 			<div>
-				<strong>{save.conflict !== null ? '바깥에서 바뀜' : offline ? '연결 끊김' : save.hold ? '저장 잠김' : '저장 못 함'}</strong>
+				<strong>{save.conflict !== null ? '다른 곳에서 바뀜' : offline ? '연결 끊김' : save.hold ? '저장 잠김' : '저장 못 함'}</strong>
 				<p class="text-2xs text-muted-foreground">
-					{offline ? '다시 연결되면 바깥 변경을 확인합니다.' : save.error ?? save.hold ?? '내 편집을 보존했습니다.'}
+					{offline ? '다시 연결되면 다른 곳에서 바뀐 내용을 확인합니다.' : save.error ?? save.hold ?? '내 편집을 보존했습니다.'}
 				</p>
 			</div>
 		</div>
@@ -88,12 +88,12 @@
 <Dialog.Root bind:open>
 	<Dialog.Content showCloseButton={false} onCloseAutoFocus={restore}>
 		<Dialog.Header>
-			<Dialog.Title>{overwriting ? '바깥 판을 덮어쓸까요?' : '바깥 판을 다시 읽을까요?'}</Dialog.Title>
+			<Dialog.Title>{overwriting ? '다른 곳에서 저장한 덱을 덮어쓸까요?' : '다른 곳에서 저장한 덱을 열까요?'}</Dialog.Title>
 			<Dialog.Description>
-				{moved ? '판이 바뀌었습니다. 취소하고 다시 확인해 주세요.'
-					: !overwriting ? (some ? '바깥 판을 열면 아직 저장하지 않은 아래 편집이 사라집니다.' : '내 편집은 덱의 내용을 바꾸지 않았습니다. 바깥 판을 엽니다.')
+				{moved ? '덱이 또 바뀌었습니다. 취소하고 다시 확인해 주세요.'
+					: !overwriting ? (some ? '그 덱을 열면 아직 저장하지 않은 아래 편집이 사라집니다.' : '내 편집은 덱의 내용을 바꾸지 않았습니다. 다른 곳에서 저장한 덱을 엽니다.')
 					: some ? '다른 곳에서 저장한 아래 내용이 사라집니다.'
-					: '바깥에서 덱의 내용은 바뀌지 않았습니다. 내 편집을 저장합니다.'}
+					: '다른 곳에서 덱의 내용은 바뀌지 않았습니다. 내 편집을 저장합니다.'}
 			</Dialog.Description>
 		</Dialog.Header>
 		{#if some && !moved}
@@ -110,7 +110,7 @@
 		<Dialog.Footer>
 			<Dialog.Close class={buttonVariants({ variant: 'outline', class: touch })}>취소</Dialog.Close>
 			<Button variant="destructive" class={touch} disabled={offline || held || (overwriting && !save.writable)} onclick={confirm}>
-				{overwriting ? '덮어쓰기' : '바깥 판 열기'}
+				{overwriting ? '덮어쓰기' : '그 덱 열기'}
 			</Button>
 		</Dialog.Footer>
 	</Dialog.Content>

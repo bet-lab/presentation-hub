@@ -168,7 +168,7 @@ const MANY = 3;
 export function joinedNotice(mine: DeckJson, joined: DeckJson, name: (id: string) => string) {
 	const { added, removed, changed, moved, settings } = deckDifference(mine, joined);
 	const number = (id: string) => joined.segments.findIndex((row) => row.id === id) + 1 + '번';
-	const list = (ids: string[], call: (id: string) => string) => (ids.length > MANY ? `구간 ${ids.length}개` : ids.map(call).join(', '));
+	const list = (ids: string[], call: (id: string) => string) => (ids.length > MANY ? `슬라이드 ${ids.length}장` : ids.map(call).join(', '));
 	const parts = [
 		changed.length && list(changed, number) + ' 고침', added.length && list(added, number) + ' 더함',
 		removed.length && list(removed, name) + ' 뺌', moved.length && list(moved, number) + ' 옮김',
@@ -177,5 +177,5 @@ export function joinedNotice(mine: DeckJson, joined: DeckJson, name: (id: string
 	if (!parts.length) return null;
 	const only = parts.length > 1 ? null : changed.length ? { word: '고친', ids: changed } : added.length ? { word: '더한', ids: added } : null;
 	if (!only) return '다른 곳에서 바뀐 것을 함께 담았습니다. ' + parts.join(' · ');
-	return `다른 곳에서 ${only.word} ${list(only.ids, number)}${only.ids.length > MANY ? '를' : ' 구간을'} 함께 담았습니다.`;
+	return `다른 곳에서 ${only.word} ${list(only.ids, number)}${only.ids.length > MANY ? '을' : ' 슬라이드를'} 함께 담았습니다.`;
 }

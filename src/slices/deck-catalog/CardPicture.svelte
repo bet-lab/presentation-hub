@@ -27,7 +27,7 @@
 
 <div class="relative aspect-video w-full overflow-hidden bg-canvas ring-1 ring-stage-line" data-picture={empty ? 'no-segments' : outcome}>
 	{#if empty}
-		<p class="absolute inset-0 flex items-center justify-center px-pane text-center text-2xs text-muted-foreground">구간이 없습니다</p>
+		<p class="absolute inset-0 flex items-center justify-center px-pane text-center text-2xs text-muted-foreground">슬라이드가 없습니다</p>
 	{:else if outcome === 'failed'}
 		<div class="absolute inset-0 flex flex-col items-center justify-center gap-1.5 px-pane text-center text-destructive">
 			<CircleAlertIcon class="size-4" aria-hidden="true" />

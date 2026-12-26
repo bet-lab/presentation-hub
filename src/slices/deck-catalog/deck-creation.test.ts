@@ -12,7 +12,7 @@ vi.mock('$hub-ui/parts/failure-toast.ts', () => ({ showFailure }));
 vi.mock('$hub-ui/parts/result-toast.ts', () => ({ showResult, showWorking, hideResult }));
 
 const etag = '"' + 'a'.repeat(64) + '"';
-const reason = '외부 변경이나 중단 기록을 먼저 확인해 주세요.';
+const reason = '허브 밖에서 바뀐 파일이나 중단 기록을 먼저 확인해 주세요.';
 const exists = async () => false;
 const theme = 'default';
 type Answer = Awaited<ReturnType<DeckCreation['createDeckFile']>>;

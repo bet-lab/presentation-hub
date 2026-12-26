@@ -83,12 +83,12 @@ export function beatRefusal(view: EditorView) {
 	const { segment, target } = view;
 	if (!segment || !target) return null;
 	if ('t' in target) return '전환을 보는 동안에는 넣을 수 없습니다.';
-	if (!timingWritable({ ...view, writable: true })) return '장면을 그릴 수 없는 구간입니다.';
+	if (!timingWritable({ ...view, writable: true })) return '장면을 그릴 수 없는 슬라이드입니다.';
 	const at = timelinePosition(segment, target);
 	if (insertBeat(segment, at)) return null;
 	const [from, to] = segment.range ?? [0, 1];
 	if (from === to) return '범위의 시작과 끝이 같습니다.';
-	return segment.beats.some((beat) => beat.at === at) ? '이 자리에 이미 있습니다.' : '진행도를 옮기면 넣을 수 있습니다.';
+	return segment.beats.some((beat) => beat.at === at) ? '이 진행도에 이미 있습니다.' : '진행도를 옮기면 넣을 수 있습니다.';
 }
 
 /** 한 눈금은 0.1%p다. 원래 값이 더 촘촘하면 경계를 둥글려 이웃을 넘거나 반대로 밀지 않는다. */
@@ -161,7 +161,7 @@ export function diagnostics(view: EditorView) {
 		messages.add(requested + ' 짝이 맞지 않아 교차로 표시합니다. ' + report.reason);
 	}
 	for (const { name, reason } of report?.excluded ?? []) {
-		messages.add('모핑에서 제외한 앵커 ' + name + ' · ' + reason);
+		messages.add('모핑에서 뺀 요소 ' + name + ' · ' + reason);
 	}
 	for (const warning of result.warnings) {
 		if (warning.segment !== segment.id || warning.message === report?.reason ||

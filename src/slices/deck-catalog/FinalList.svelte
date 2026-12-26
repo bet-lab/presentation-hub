@@ -182,7 +182,7 @@
 	{:else if received && query.active && shown.length === 0}
 		<div class={STATE} data-testid="final-list-no-match">
 			<p class="text-sm font-semibold text-balance">검색 결과가 없습니다.</p>
-			<Button variant="outline" class="mt-1 [@media(hover:none)]:h-11" onclick={clearQuery}>필터 지우기</Button>
+			<Button variant="outline" class="mt-1 [@media(hover:none)]:h-11" onclick={clearQuery}>필터 해제</Button>
 		</div>
 	{:else if received}
 		<div class="overflow-hidden">
@@ -206,7 +206,7 @@
 										href={resolve('/(hub)/(live)/decks/[id]/edit', { id: final.deck.id })} title={final.deck.title}>{final.deck.title}</a>
 								{:else}
 									<span class="truncate" title={final.deck.title}>{final.deck.title}</span>
-									<span class="shrink-0">(지운 덱)</span>
+									<span class="shrink-0">(삭제한 덱)</span>
 								{/if}
 							</p>
 							<p class="flex min-w-0 flex-wrap gap-x-3 text-2xs text-muted-foreground tabular-nums">

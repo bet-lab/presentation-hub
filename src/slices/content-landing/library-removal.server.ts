@@ -11,8 +11,8 @@ import type { FileChange } from './write.wire.ts';
 /** path는 항목이나 묶음의 파일이다. name이 없으면 라이브다. */
 type Target = { name?: string; id: string; path: string };
 
-const missing = () => refused(404, '이미 지웠거나 없는 자료입니다.');
-const unreadable = () => refused(422, '참고 자료에 잘못된 파일이 있어 지우지 않았습니다.');
+const missing = () => refused(404, '이미 삭제했거나 없는 자료입니다.');
+const unreadable = () => refused(422, '참고 자료에 잘못된 파일이 있어 삭제하지 않았습니다.');
 
 export function createLibraryRemoval(access: ResourceAccess, ports: LibraryPorts, requests?: RequestPorts) {
 	/** 쓰는 곳과 함께 지울 파일을 한 판에서 정한다. */
@@ -36,7 +36,7 @@ export function createLibraryRemoval(access: ResourceAccess, ports: LibraryPorts
 			const { files, plan } = await planAt(await bindCheckout(writer), head, target);
 			const source = files.library.find((file) => file.path === path);
 			if (!source) return missing();
-			if (fileTag(source.bytes) !== tag) return refused(412, '그 사이 내용이 바뀌어 지우지 않았습니다. 최신 내용을 확인하고 다시 지워 주세요.');
+			if (fileTag(source.bytes) !== tag) return refused(412, '그 사이 내용이 바뀌어 삭제하지 않았습니다. 최신 내용을 확인하고 다시 삭제해 주세요.');
 			if (!plan.ok) return unreadable();
 			if (plan.value.used) return refused(409, plan.value.used);
 			const before = [...files.library, ...files.themes];
@@ -44,7 +44,7 @@ export function createLibraryRemoval(access: ResourceAccess, ports: LibraryPorts
 				expected: head, changes: plan.value.paths.map((file) => ({ path: file, bytes: null })),
 				message: '참고 자료 지우기 ' + id, validate: (commit) => access.validate(commit, before)
 			});
-			const failed = saveProblem(access, head, report, name, '내용 검사를 통과하지 못해 지우지 않았습니다.');
+			const failed = saveProblem(access, head, report, name, '내용 검사를 통과하지 못해 삭제하지 않았습니다.');
 			if (failed) return failed;
 			notify(name);
 			return Response.json({ commit: report.head }, { headers: responseHeaders() });
@@ -59,7 +59,7 @@ export function createLibraryRemoval(access: ResourceAccess, ports: LibraryPorts
 			const removed = await removedBy(site, head, removal);
 			const planned = removed?.paths.includes(path) ? (await planAt(site, removed.parent.text, target)).plan : null;
 			if (!removed || !planned?.ok || planned.value.paths.join('\0') !== removed.paths.join('\0')) {
-				return refused(400, '이 자료를 지운 커밋이 아닙니다.');
+				return refused(400, '이 자료를 삭제한 커밋이 아닙니다.');
 			}
 			const changes: FileChange[] = [];
 			for (const file of removed.paths) {
@@ -74,7 +74,7 @@ export function createLibraryRemoval(access: ResourceAccess, ports: LibraryPorts
 			const report = await tx.save({
 				expected: head, changes, message: '참고 자료 지우기 되돌리기 ' + id, validate: (commit) => access.validate(commit, before)
 			});
-			const failed = saveProblem(access, head, report, name, '이 자료가 가리키는 참고나 묶음이 그 사이 없어져 되돌리지 못했습니다. 함께 지운 것이 있으면 그것부터 되돌려 주세요.');
+			const failed = saveProblem(access, head, report, name, '이 자료가 가리키는 참고나 묶음이 그 사이 없어져 되돌리지 못했습니다. 함께 삭제한 것이 있으면 그것부터 되돌려 주세요.');
 			if (failed) return failed;
 			notify(name);
 			return new Response(null, { status: 201, headers: responseHeaders(fileTag(bytes)) });

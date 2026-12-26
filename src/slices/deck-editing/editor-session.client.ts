@@ -345,7 +345,7 @@ export function createEditorSession(options: Options) {
 		},
 		async media(file, signal) {
 			if (closed || !save.writable) return { ok: false, message: '이 덱은 읽기 전용입니다.' };
-			if (peeked) return { ok: false, message: '지난 판을 보고 있어 파일을 넣지 않았습니다.' };
+			if (peeked) return { ok: false, message: '이력을 보고 있어 파일을 넣지 않았습니다.' };
 			const selected = revision;
 			const result = await media.select(file, signal);
 			if (closed || signal?.aborted || selected !== revision) return { ok: false, message: '파일 선택을 취소했습니다.' };

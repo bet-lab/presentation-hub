@@ -32,18 +32,17 @@
 <div class="turns mr-auto flex items-center gap-1">
 	<div class="flex">
 		<!-- design-lint: arrow-only — 앞 구간으로 가는 단추 -->
-		<Button bind:ref={back} variant="ghost" size="icon-sm" class={touch} aria-label="이전 구간" title="이전 구간 (PageUp)"
+		<Button bind:ref={back} variant="ghost" size="icon-sm" class={touch} aria-label="이전 슬라이드" title="이전 슬라이드 (PageUp)"
 			disabled={disabled || index <= 0} onclick={() => turn(-1)}><ChevronLeft class="size-3.5" aria-hidden="true" /></Button>
 		<!-- design-lint: arrow-only — 다음 구간으로 가는 단추 -->
-		<Button bind:ref={onward} variant="ghost" size="icon-sm" class={touch} aria-label="다음 구간" title="다음 구간 (PageDown)"
+		<Button bind:ref={onward} variant="ghost" size="icon-sm" class={touch} aria-label="다음 슬라이드" title="다음 슬라이드 (PageDown)"
 			disabled={disabled || index >= count - 1} onclick={() => turn(1)}><ChevronRight class="size-3.5" aria-hidden="true" /></Button>
 	</div>
-	<span class="count text-2xs whitespace-nowrap tabular-nums text-muted-foreground"><span class="word">구간</span> {index + 1} / {count}</span>
+	<span class="count text-2xs whitespace-nowrap tabular-nums text-muted-foreground">{index + 1} / {count}</span>
 	<p class="sr-only" role="status">{speech}</p>
 </div>
 
 <style>
-	/* 영역을 고르는 동안의 넓은 단추들과도 한 줄에 들도록 글을 줄이고, 더 좁으면 번호까지 접는다. 폭은 무대의 것이다. */
-	@container (max-width: 23.5rem) { .word { display: none; } }
+	/* 영역을 고르는 동안의 넓은 단추들과도 한 줄에 들도록 좁으면 번호를 접는다. 폭은 무대의 것이다. */
 	@container (max-width: 21.75rem) { .count { display: none; } }
 </style>

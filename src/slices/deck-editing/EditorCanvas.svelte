@@ -107,9 +107,9 @@
 	});
 </script>
 
-<section class="flex min-w-0 flex-col bg-canvas" aria-label="무대" data-editor-stage>
+<section class="flex min-w-0 flex-col bg-canvas" aria-label="슬라이드 편집" data-editor-stage>
 	<div class="stage-title flex flex-wrap items-center justify-between gap-1 border-b bg-background px-3 py-2">
-		<h2 class="font-semibold">무대</h2>
+		<h2 class="font-semibold">슬라이드</h2>
 		{#if segment}
 			<SegmentTurns {view} actions={session.actions} disabled={pins.active} />
 			<div class="flex flex-wrap items-center gap-1">
@@ -139,7 +139,7 @@
 									bind:frame
 									src={view.generation.player}
 									title={view.deck.title}
-									label="편집 무대"
+									label="편집 화면"
 									class="size-full"
 									frameData={{ 'data-drawn-stop': result?.at.toString(), 'data-drawn-segment': result?.segment }}
 								/>
@@ -160,11 +160,11 @@
 			{#if view.preview?.error}
 				<div role="status" class="mt-2 flex flex-wrap items-center gap-2 text-warning">
 					{view.preview.error}
-					<Button variant="outline" size="sm" onclick={() => session.retryPreview()}>무대 다시 그리기</Button>
+					<Button variant="outline" size="sm" onclick={() => session.retryPreview()}>화면 다시 그리기</Button>
 				</div>
 			{/if}
 		{:else if view.peek}
-			<p class="text-center text-muted-foreground">이 판에는 구간이 없습니다.</p>
+			<p class="text-center text-muted-foreground">그때의 덱에는 슬라이드가 없습니다.</p>
 		{:else}
 			<SceneBrowser {view} actions={session.actions} />
 		{/if}

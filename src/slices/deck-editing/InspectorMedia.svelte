@@ -149,7 +149,7 @@
 		<Dialog.Content onCloseAutoFocus={restoreFocus} showCloseButton={false} class="max-h-[90dvh] grid-rows-[auto_minmax(0,1fr)_auto] sm:max-w-lg">
 			<Dialog.Header>
 				<Dialog.Title>{label} 애셋 선택</Dialog.Title>
-				<Dialog.Description>이 작업 공간에서 쓸 애셋을 고르세요.</Dialog.Description>
+				<Dialog.Description>이 칸에 넣을 애셋을 고르세요.</Dialog.Description>
 			</Dialog.Header>
 			<div class="grid min-h-0 grid-cols-2 content-start gap-2 overflow-y-auto p-1">
 				{#each choices as row (row.id)}

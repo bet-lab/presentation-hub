@@ -139,7 +139,7 @@ describe('만든 비율이 다른 구간', () => {
 		const [report] = ofType(h, 'transition');
 		return report;
 	};
-	const REASON = '화면 맞춤이 다른 구간이라 교차로 재생합니다';
+	const REASON = '화면 맞춤이 다른 슬라이드라 교차로 재생합니다';
 
 	it('맞춤이 다르면 앵커를 견주기 전에 교차로 바꾸고, 같으면 앵커를 견준다', async () => {
 		const morph = entering({ kind: 'morph' });

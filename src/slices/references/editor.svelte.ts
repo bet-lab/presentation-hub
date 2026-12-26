@@ -170,7 +170,7 @@ export function createEditor<T, P>(port: FilePort<T, P>) {
 			}
 		} catch {
 			uncertainTag = tag;
-			failure = '저장 결과를 확인하지 못했습니다. 서버 값을 확인해 주세요.';
+			failure = '저장 결과를 확인하지 못했습니다. 저장된 값을 확인해 주세요.';
 		} finally {
 			saving = false;
 		}

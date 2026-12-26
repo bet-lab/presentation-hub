@@ -62,16 +62,16 @@ describe('때와 말', () => {
 		const title = (difference: DeckDifference | null, change: Partial<DeckVersion> = {}) =>
 			versionTitle(version(1, { difference, ...change }), (id) => names.get(id));
 		expect(title({ ...none, changed: ['a'] })).toBe('「첫 장」 고침');
-		expect(title({ ...none, changed: ['b', 'a', 'c'] })).toBe('「아주 길어서 한 줄에 다 들어가지 않는 두 번째…」 외 2개 고침');
-		expect(title({ ...none, changed: ['a', 'b', 'c', 'd'], added: ['e'], moved: ['a'] })).toBe('구간 4개 고침 · 구간 1개 더함 · 「첫 장」 옮김');
-		expect(title({ ...none, removed: ['a', 'b'], settings: ['theme', 'canvas'] })).toBe('「첫 장」 외 1개 뺌 · 테마·화면 비율 바꿈');
+		expect(title({ ...none, changed: ['b', 'a', 'c'] })).toBe('「아주 길어서 한 줄에 다 들어가지 않는 두 번째…」 외 2장 고침');
+		expect(title({ ...none, changed: ['a', 'b', 'c', 'd'], added: ['e'], moved: ['a'] })).toBe('슬라이드 4장 고침 · 1장 더함 · 「첫 장」 옮김');
+		expect(title({ ...none, removed: ['a', 'b'], settings: ['theme', 'canvas'] })).toBe('「첫 장」 외 1장 뺌 · 테마·화면 비율 바꿈');
 	});
 
 	it('버전을 바꾼 구간은 고친 것과 가르고, 보이는 모습이 그대로면 목록만 바뀌었다고 적는다', () => {
 		const titled = (takes: DeckDifference['takes']) =>
 			versionTitle(version(1, { difference: { ...none, changed: ['a', 'b', 'c'], ...(takes && { takes }) } }), (id) => ({ a: '첫 장', b: '둘째 장' })[id]);
-		expect(titled(undefined)).toBe('「첫 장」 외 2개 고침');
-		expect(titled([{ id: 'a', look: true }, { id: 'b', look: false }])).toBe('구간 1개 고침 · 「첫 장」 버전 바꿈 · 「둘째 장」 버전 목록 바꿈');
+		expect(titled(undefined)).toBe('「첫 장」 외 2장 고침');
+		expect(titled([{ id: 'a', look: true }, { id: 'b', look: false }])).toBe('슬라이드 1장 고침 · 「첫 장」 버전 바꿈 · 「둘째 장」 버전 목록 바꿈');
 	});
 
 	it('달라진 것을 적을 수 없는 판은 종류를 적고 아랫줄에 되풀이하지 않는다', () => {
@@ -86,7 +86,7 @@ describe('때와 말', () => {
 
 	it.each([
 		['save', '편집기에서 저장'], ['files', '파일로 고침'], ['create', '덱을 만듦'], ['copy', '덱을 복제함'],
-		['move', '다른 덱으로 구간을 옮김'], ['unmove', '옮긴 구간을 되돌림'], ['delete', '덱을 지움'], ['undelete', '덱을 되돌림'],
+		['move', '다른 덱으로 슬라이드를 옮김'], ['unmove', '옮긴 슬라이드를 되돌림'], ['delete', '덱을 삭제함'], ['undelete', '덱을 되돌림'],
 		['restore', '이력에서 되돌림'], ['merge', '실험을 합침'], ['other', '허브 밖의 변경']
 	] as const)('%s 판은 「%s」이다', (kind, word) => {
 		expect(versionNote(version(1, { kind }), clockIn('UTC'))).toBe(word);
@@ -106,9 +106,9 @@ describe('되돌리면 달라지는 것과 되돌릴 수 없는 까닭', () => {
 	};
 
 	it('바뀌고 돌아오고 빠지고 옮겨지는 수와 설정을 한 문장으로 적는다', () => {
-		expect(look('b')).toEqual(['되돌리면 구간 1개가 바뀌고 1개가 돌아오고 1개가 빠집니다.', 'restoreDeck', 'restoreSegment']);
+		expect(look('b')).toEqual(['되돌리면 슬라이드 1장이 바뀌고 1장이 돌아오고 1장이 빠집니다.', 'restoreDeck', 'restoreSegment']);
 		expect(look('a', { deck: deck([segment('b'), segment('a'), segment('c')], { title: '옛 책', theme: 'day' }) })[0])
-			.toBe('되돌리면 구간 1개의 자리가 바뀌고 덱 제목 설정이 바뀝니다. 이 구간은 지금 판과 같습니다.');
+			.toBe('되돌리면 슬라이드 1장의 순서가 바뀌고 덱 제목 설정이 바뀝니다. 이 슬라이드는 지금 덱과 같습니다.');
 		expect(look('a', { deck: { ...now, canvas: { w: 1280, h: 800 }, type: { scale: 1.2 } } })[0])
 			.toBe('되돌리면 화면 비율·덱 전체 글자 설정이 바뀝니다.');
 	});
@@ -118,17 +118,17 @@ describe('되돌리면 달라지는 것과 되돌릴 수 없는 까닭', () => {
 			{ id: 'old', name: '버전 1', scene: 'title', sceneVersion: 1, seed: 1, props: { title: '옛 글' }, beats: [] }, { id: 'new', name: '버전 2', use: true }
 		];
 		expect(look('a', { deck: deck([segment('a', { takes }), segment('b', { notes: '처음' }), segment('c')]) }))
-			.toEqual(['되돌리면 구간 1개가 바뀌고 1개의 버전 목록이 바뀝니다.', 'restoreDeck', 'restoreSegment']);
+			.toEqual(['되돌리면 슬라이드 1장이 바뀌고 1장의 버전 목록이 바뀝니다.', 'restoreDeck', 'restoreSegment']);
 	});
 
 	it('지금 판과 같으면 두 단추를 모두 끈다', () => {
-		expect(look('a', { deck: { ...now } })).toEqual(['지금 판과 내용이 같습니다.', undefined, undefined]);
+		expect(look('a', { deck: { ...now } })).toEqual(['지금 덱과 내용이 같습니다.', undefined, undefined]);
 	});
 
 	it('이어진 구간이라 하나만 되돌릴 수 없으면 누르기 전에 까닭을 적고 덱 전체는 되돌릴 수 있다', () => {
 		const pair = (title: string) => deck(['a', 'b'].map((id) => segment(id, { props: { title }, part: 'pair' })));
 		expect(look('a', { deck: pair('옛 글') }, {}, false, pair('새 글')))
-			.toEqual(['되돌리면 구간 2개가 바뀝니다. 이어진 구간은 함께 되돌려야 합니다.', 'restoreDeck', undefined]);
+			.toEqual(['되돌리면 슬라이드 2장이 바뀝니다. 이어진 슬라이드는 함께 되돌려야 합니다.', 'restoreDeck', undefined]);
 	});
 
 	it('빠진 구간이나 테마 때문에 전체로 되돌릴 수 없어도 보이는 구간은 되돌릴 수 있다', () => {
@@ -139,7 +139,7 @@ describe('되돌리면 달라지는 것과 되돌릴 수 없는 까닭', () => {
 		const then = deck([segment('a', { props: { title: photo('7') } }), segment('b', { notes: '처음' }), segment('c')]);
 		const blocked = '이 판의 그림이 없습니다.';
 		expect(look('a', { deck: then, blocked, unregistered: [photo('7')] }))
-			.toEqual([blocked + ' 이 구간의 그림이나 영상이 이 작업 공간에 없습니다.', undefined, undefined]);
+			.toEqual([blocked + ' 이 슬라이드의 그림이나 영상이 여기에 없습니다.', undefined, undefined]);
 		expect(look('b', { deck: then, blocked, unregistered: [photo('7')] })).toEqual([blocked, undefined, 'restoreSegment']);
 		expect(look('a', { deck: then, blocked, unregistered: null })[2]).toBeUndefined();
 		expect(look('b', { deck: then, blocked, unregistered: null })[2]).toBe('restoreSegment');
@@ -148,24 +148,24 @@ describe('되돌리면 달라지는 것과 되돌릴 수 없는 까닭', () => {
 	it('장면이 없는 구간은 알리고 되돌릴 수 있게 둔다', () => {
 		const lost = segment('b', { scene: 'gone', props: {} });
 		expect(look('b', { deck: { ...now, segments: [segment('a'), lost, segment('c')] } }))
-			.toEqual(['되돌리면 구간 1개가 바뀝니다. 장면이 없는 구간 1개는 되돌려도 그려지지 않습니다.', 'restoreDeck', 'restoreSegment']);
+			.toEqual(['되돌리면 슬라이드 1장이 바뀝니다. 장면이 없는 슬라이드 1장은 되돌려도 그려지지 않습니다.', 'restoreDeck', 'restoreSegment']);
 	});
 
 	it('옛 장면 코드에 묶인 장면이 아직 지어지지 않았으면 되돌린 뒤에 보인다고 알린다', () => {
 		const old = segment('b', { scene: 'title@' + oid(7) });
 		expect(look('b', { deck: { ...now, segments: [segment('a'), old, segment('c')] } })[0])
-			.toBe('되돌리면 구간 1개가 바뀝니다. 옛 장면 코드로 그리는 구간 1개는 되돌린 뒤에 보입니다.');
+			.toBe('되돌리면 슬라이드 1장이 바뀝니다. 옛 장면 코드로 그리는 슬라이드 1장은 되돌린 뒤에 보입니다.');
 	});
 
 	it.each<[string, Partial<DeckSaveState>, boolean, string]>([
-		['충돌', { conflict: 3 }, false, '바깥에서 바뀐 내용을 먼저 확인해야 되돌릴 수 있습니다.'],
+		['충돌', { conflict: 3 }, false, '다른 곳에서 바뀐 내용을 먼저 확인해야 되돌릴 수 있습니다.'],
 		['읽기 전용', { writable: false, readOnly: true }, false, '읽기 전용이라 되돌릴 수 없습니다.'],
-		['저장 실패', { error: '저장하지 못했습니다.' }, false, '지금 판을 저장하지 못해 되돌릴 수 없습니다.'],
-		['저장 잠김', { writable: false, hold: '잠겼습니다.' }, false, '지금 판을 저장하지 못해 되돌릴 수 없습니다.'],
-		['다른 덱과 함께 바꾸는 중', { writable: false, pending: 1 }, false, '지금 판을 저장하는 중이라 아직 되돌릴 수 없습니다.'],
+		['저장 실패', { error: '저장하지 못했습니다.' }, false, '지금 덱을 저장하지 못해 되돌릴 수 없습니다.'],
+		['저장 잠김', { writable: false, hold: '잠겼습니다.' }, false, '지금 덱을 저장하지 못해 되돌릴 수 없습니다.'],
+		['다른 덱과 함께 바꾸는 중', { writable: false, pending: 1 }, false, '지금 덱을 저장하는 중이라 아직 되돌릴 수 없습니다.'],
 		['끊김', {}, true, '연결이 끊겨 되돌릴 수 없습니다.']
 	])('%s이면 이력은 보이되 두 단추를 끄고 까닭을 적는다', (_, state, offline, reason) => {
-		expect(look('b', {}, state, offline)).toEqual(['되돌리면 구간 1개가 바뀌고 1개가 돌아오고 1개가 빠집니다. ' + reason, undefined, undefined]);
+		expect(look('b', {}, state, offline)).toEqual(['되돌리면 슬라이드 1장이 바뀌고 1장이 돌아오고 1장이 빠집니다. ' + reason, undefined, undefined]);
 	});
 
 	it('저장을 보내는 동안에는 막지 않는다', () => {
@@ -395,7 +395,7 @@ describe('판 열기', () => {
 		await t.history.open(t.state.versions?.[1]);
 		expect(t.view.deck.segments).toEqual([segment('b')]);
 		expect(t.view.peek).toMatchObject({
-			dropped: 1, blocked: '구간 1개는 그 뒤에 장면이 바뀌어 여기에 보이지 않고, 이 판 전체로는 되돌릴 수 없습니다.'
+			dropped: 1, blocked: '슬라이드 1장은 그 뒤에 장면이 바뀌어 여기에 보이지 않고, 덱 전체를 이때로 되돌릴 수 없습니다.'
 		});
 	});
 
@@ -406,13 +406,13 @@ describe('판 열기', () => {
 		const t = await opened({ [LIST]: [list([version(2), version(1)])], [at(1)]: [text(old)], [media]: [Response.json({ missing: ['2'.repeat(64)] }), new Response(null, { status: 503 })] }, current);
 		await t.history.start();
 		await t.history.open(t.state.versions?.[1]);
-		const theme = '이 판의 테마(night)가 지금 없어 이 판 전체로는 되돌릴 수 없습니다.';
+		const theme = '그때의 테마(night)가 지금 없어 덱 전체를 이때로 되돌릴 수 없습니다.';
 		expect(t.view.peek).toMatchObject({
-			unregistered: [photo('2')], blocked: theme + ' 이 판의 그림이나 영상 1개가 이 작업 공간에 없어 이 판 전체로는 되돌릴 수 없습니다.'
+			unregistered: [photo('2')], blocked: theme + ' 그때의 그림이나 영상 1개가 여기에 없어 덱 전체를 이때로 되돌릴 수 없습니다.'
 		});
 		await t.history.open(t.state.versions?.[1]);
 		expect(t.view.peek).toMatchObject({
-			unregistered: null, blocked: theme + ' 그림이 이 작업 공간에 있는지 확인하지 못해 되돌릴 수 없습니다. 이 판을 다시 고르세요.'
+			unregistered: null, blocked: theme + ' 그림이 여기에 있는지 확인하지 못해 되돌릴 수 없습니다. 다시 고르세요.'
 		});
 	});
 
@@ -425,15 +425,15 @@ describe('판 열기', () => {
 		await t.history.start();
 		const [, removed, unreadable, gone, busy] = t.state.versions ?? [];
 		const reason = (one: DeckVersion) => closedReason(t.state, one);
-		expect(reason(removed)).toBe('덱이 지워진 판이라 볼 내용이 없습니다.');
+		expect(reason(removed)).toBe('덱을 삭제한 때라 볼 내용이 없습니다.');
 		await t.history.open(removed);
 		expect(t.calls.some((call) => call.endsWith(removed.commit))).toBe(false);
 		expect(reason(unreadable)).toBeNull();
 		await t.history.open(unreadable);
 		await t.history.open(gone);
-		expect([reason(unreadable), reason(gone)]).toEqual(['지금 형식으로 열 수 없는 판입니다.', '이 덱의 이력에 없는 판입니다.']);
+		expect([reason(unreadable), reason(gone)]).toEqual(['지금 허브에서 열 수 없는 옛 형식입니다.', '이 덱의 이력에서 찾을 수 없습니다.']);
 		await t.history.open(busy);
-		expect([reason(busy), t.state.issue]).toEqual([null, '이 판을 읽지 못했습니다. 다시 고르세요.']);
+		expect([reason(busy), t.state.issue]).toEqual([null, '그때의 덱을 읽지 못했습니다. 다시 고르세요.']);
 		expect(t.view.peek).toBeNull();
 		await t.history.open(busy);
 		expect([t.view.peek?.commit, t.state.issue]).toEqual([oid(1), null]);

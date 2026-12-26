@@ -76,7 +76,7 @@ it('하나를 볼 때 장면 파일, 지금 칸의 값, 두 좌표의 영역, �
 	expect(done.stdout).toContain(`장면 · title · ${join(HUB, 'src/scenes/title/Scene.svelte')}`);
 	expect(done.stdout).toContain('멈춤점 · 도착\n');
 	expect(done.stdout).toMatch(/글 · 끝난 일\n답 · 고쳤습니다\.\n답 · 확인하세요\.\n$/);
-	expect((await show(fourth)).stdout).toContain('구간 · 없어진 구간 (gone) · 이 덱에서 구간을 찾을 수 없다\n');
+	expect((await show(fourth)).stdout).toContain('구간 · 없어진 구간 (gone) · 가리키는 곳이 이 덱에 없다\n');
 	expect((await show(fifth)).stdout).toContain('대상 · theme:none · 테마를 찾을 수 없다 (none)\n');
 	expect(JSON.parse((await show(second, '--json')).stdout)).toMatchObject({
 		id: second, segment: { number: 2, props: { points: ['하나', { text: '둘' }] }, files: ['scenes/map/Scene.svelte', 'scenes/map/scene.ts'], region: { x: 0, y: 0, w: 640, h: 400 } }

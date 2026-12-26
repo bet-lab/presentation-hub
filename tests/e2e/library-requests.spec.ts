@@ -61,7 +61,7 @@ test('키보드로 묶음을 복사하고 취소한 글을 되살린 뒤, 만들
 	await page.goto(hub.url + set);
 	const start = button(page, make);
 	await expect(start).toBeEnabled({ timeout: WAIT });
-	await tabTo(page, button(page, '묶음 참조 복사'));
+	await tabTo(page, button(page, '에이전트용 주소 복사'));
 	await page.keyboard.press('Enter');
 	await address(page, calls, 'set:' + SET);
 	await tabTo(page, start);
@@ -118,7 +118,7 @@ test('같은 참고의 쪽·조각·항목 전체를 구별하고 판정과 진�
 		const target = detail(page).getByRole('combobox', { name: '대상' });
 		if (piece !== 'page-4') await target.selectOption(piece);
 		await expect(target).toHaveValue(piece);
-		await button(detail(page), '참조 복사').click();
+		await button(detail(page), '에이전트용 주소 복사').click();
 		await address(page, calls, 'item:' + DECK + (piece ? '/' + piece : ''));
 		await button(page, make).click();
 		await expect(field(page)).toHaveValue('');
@@ -137,7 +137,7 @@ test('모바일에서 애셋 참조를 복사해 요청하고, 요청 화면에 
 	const hub = await library.start();
 	const calls = await clipboard(page);
 	await page.goto(hub.url + '/library?item=' + ASSET);
-	await button(detail(page), '참조 복사').click();
+	await button(detail(page), '에이전트용 주소 복사').click();
 	await page.getByRole('link', { name: '애셋에서 보기' }).click();
 	await expect(page).toHaveURL(hub.url + assets);
 	await address(page, calls, 'item:' + ASSET);
@@ -158,7 +158,7 @@ test('두 탭에서 테마 요청과 CLI 답변을 새로고침 없이 읽고 �
 	const hub = await library.start();
 	const calls = await clipboard(page);
 	await openReview(page, hub.url + theme, NIGHT);
-	await row(page, NIGHT).getByRole('button', { name: /참조 복사$/ }).click();
+	await row(page, NIGHT).getByRole('button', { name: /에이전트용 주소 복사$/ }).click();
 	await address(page, calls, 'theme:' + NIGHT);
 	const memo = review(page, NIGHT).getByRole('textbox', { name: '메모' });
 	await memo.fill('그림자와 여백 확인');

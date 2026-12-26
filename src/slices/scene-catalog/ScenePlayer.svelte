@@ -188,7 +188,7 @@
 			<CoveredFrame
 				bind:frame {src}
 				title={label + ' ' + scene.id}
-				label={label + ' 무대'}
+				label={label + ' 미리보기'}
 				class={['w-full bg-background ring-1 ring-stage-line', look.canvas.height === 800 ? 'aspect-16/10' : 'aspect-video',
 					drawn === null && (!preparing || failure !== null) && 'invisible'].filter(Boolean).join(' ')}
 				frameData={{

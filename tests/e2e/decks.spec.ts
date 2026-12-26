@@ -129,7 +129,7 @@ for (const form of ['카드', '표']) {
 		await expect(page.getByRole('button', { name: '새 덱' })).toBeDisabled();
 		// 읽기 전용이어도 파일은 받을 수 있다
 		await deckMenu(item, DEMO_TITLE).click();
-		for (const [name, disabled] of [['복제', 'true'], ['오프라인 파일 받기', null], ['지우기', 'true']] as const) {
+		for (const [name, disabled] of [['복제', 'true'], ['오프라인 파일 받기', null], ['삭제', 'true']] as const) {
 			const entry = page.getByRole('menuitem', { name, exact: true });
 			if (disabled) await expect(entry).toHaveAttribute('aria-disabled', disabled);
 			else await expect(entry).not.toHaveAttribute('aria-disabled', 'true');
@@ -154,7 +154,7 @@ for (const form of ['카드', '표']) {
 		await title.click();
 		await expect(page).toHaveURL((url) => url.pathname === '/decks/demo/edit');
 		await expect(page.locator('[data-deck-editor="demo"]')).toBeVisible();
-		for (const name of ['장면 넣기', '구간 복제', '구간 삭제']) {
+		for (const name of ['장면 넣기', '슬라이드 복제', '슬라이드 삭제']) {
 			await expect(page.getByRole('button', { name, exact: true })).toBeDisabled();
 		}
 	});
@@ -239,7 +239,7 @@ test('카드 격자가 기본이고, 표로 바꾼 보기가 주소에 남아 �
 	// 모르는 꼴은 카드 격자다
 	await openDecks(page, '/decks?view=list', 'demo');
 	await expect(card(page, 'demo')).toBeVisible();
-	await expect(card(page, 'demo')).toContainText('구간 4개');
+	await expect(card(page, 'demo')).toContainText('슬라이드 4장');
 });
 
 test('첫 목록을 받지 못하면 목록 자리에만 실패와 다시 불러오기가 보이고, 다시 받으면 목록이 보인다', async ({ page }) => {
@@ -374,7 +374,7 @@ test('검색 결과가 없으면 그렇게 적는다', async ({ page }) => {
 	await expect(none).toBeVisible();
 	await expect(page.getByRole('table')).toHaveCount(0);
 	// 필터를 지우면 목록이 돌아오고 초점은 검색 칸에 있다
-	await none.getByRole('button', { name: '필터 지우기' }).click();
+	await none.getByRole('button', { name: '필터 해제' }).click();
 	await expect(row(page, 'demo')).toBeVisible();
 	await expect(filter(page)).toHaveValue('');
 	await expect(filter(page)).toBeFocused();
@@ -472,7 +472,7 @@ test('받을 수 있는 오프라인 파일이 없으면 이유를 말하고, �
 	const get = dialog.getByRole('link', { name: '받기', exact: true });
 	for (const [next, text] of [
 		['checking', '파일을 만들고 검사하는 중입니다.'], ['failed', '검사에 실패해 받을 수 있는 파일이 없습니다.'],
-		['empty', '구간이 없어 만든 파일이 없습니다.'], ['placeholder', '자리 표시가 남은 구간도 그대로 들어 있습니다.'], ['ready', '']
+		['empty', '슬라이드가 없어 만든 파일이 없습니다.'], ['placeholder', '비워 둔 칸이 있는 슬라이드도 그대로 들어 있습니다.'], ['ready', '']
 	] as const) {
 		state = next;
 		await openDecks(page, '/decks', 'demo');
@@ -691,7 +691,7 @@ test.describe('덱이 여럿인 목록', () => {
 			await expect(card(page, id).getByRole('link', { name: title, exact: true })).toBeVisible();
 			await expect(card(page, id)).not.toContainText('덱을 불러오지 못했습니다.');
 		}
-		await expect(card(page, 'quarterly-review')).toContainText('구간 0개');
+		await expect(card(page, 'quarterly-review')).toContainText('슬라이드 0장');
 		// 경고가 있는 덱은 경고 수와 규칙 이름, 글을 보인다
 		const warned = card(page, 'warned-deck');
 		await expect(warned.getByTestId('deck-warning-count')).toHaveText('경고 1');
@@ -748,7 +748,7 @@ test.describe('덱이 여럿인 목록', () => {
 		await openDecks(page, `${site.hub.url}/decks`, 'quarterly-review');
 		const empty = pictureState(page, 'quarterly-review');
 		await expect(empty).toHaveAttribute('data-picture', 'no-segments');
-		await expect(empty).toHaveText('구간이 없습니다');
+		await expect(empty).toHaveText('슬라이드가 없습니다');
 		// 같은 화면의 다른 카드는 그린다
 		await expect(pictureState(page, 'demo')).toHaveAttribute('data-picture', 'drawn', { timeout: WAIT });
 		await expect(imageOf(page, 'quarterly-review')).toHaveCount(0);
@@ -760,7 +760,7 @@ test.describe('덱이 여럿인 목록', () => {
 		await expect(blank.getByRole('link')).toHaveCount(1);
 		await expect(blank.getByTestId('deck-edit')).toHaveAttribute('href', '/decks/quarterly-review/edit');
 		await expect(blank.getByTestId('deck-present')).toBeDisabled();
-		await expect(blank.getByText('구간이 없습니다')).toHaveCount(1);
+		await expect(blank.getByText('슬라이드가 없습니다')).toHaveCount(1);
 	});
 
 	test('카드의 그림은 초점과 키 입력을 받지 않는다', async ({ page }) => {

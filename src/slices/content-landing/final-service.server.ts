@@ -49,7 +49,7 @@ function usable(baked: BakedDeck, anyway: string | undefined): Usable | Response
 	const refuse = (code: string, message: string, more?: { sha256: string; stops?: number[] }) =>
 		answer(409, { state: 'refused', code, message, ...more });
 	if (baked.state === 'checking') return checking();
-	if (baked.state === 'empty') return refuse('empty', '구간이 없는 덱은 보관할 수 없습니다.');
+	if (baked.state === 'empty') return refuse('empty', '슬라이드가 없는 덱은 보관할 수 없습니다.');
 	if (baked.state === 'failed') return refuse('failed', baked.message);
 	if (baked.state === 'too-large') {
 		const [size, limit] = [baked.size, HTML_LIMIT].map((bytes) => Math.ceil(bytes / 1024 / 1024) + 'MB');
@@ -57,13 +57,13 @@ function usable(baked: BakedDeck, anyway: string | undefined): Usable | Response
 	}
 	const { sha256 } = baked;
 	if (baked.state === 'ready' || anyway === sha256) return baked;
-	if (baked.state === 'placeholder') return refuse('placeholder', '자리 표시가 남아 있습니다. 내용을 채우거나 이대로 보관할 수 있습니다.', { sha256 });
-	const places = [['다른 자리', baked.different], ['확인하지 못한 자리', baked.unchecked]] as const;
+	if (baked.state === 'placeholder') return refuse('placeholder', '비워 둔 칸이 남아 있습니다. 내용을 채우거나 이대로 보관할 수 있습니다.', { sha256 });
+	const places = [['다르게 그려진 화면', baked.different], ['확인하지 못한 화면', baked.unchecked]] as const;
 	const found = places.flatMap(([name, stops]) => stops.length ? [name + ' ' + stops.join(', ') + '번'] : []);
 	const stops = [...new Set([...baked.different, ...baked.unchecked])].sort((a, b) => a - b);
 	return refuse(
 		'differs', '구운 파일이 허브의 화면과 같은지 확인하지 못했습니다' + (found.length ? ': ' + found.join(' · ') : '') + '. ' +
-			(baked.placeholder ? '자리 표시도 남아 있습니다. ' : '') + '이대로 보관할 수도 있습니다.',
+			(baked.placeholder ? '비워 둔 칸도 남아 있습니다. ' : '') + '이대로 보관할 수도 있습니다.',
 		{ sha256, stops: stops.length ? stops : undefined }
 	);
 }
@@ -204,7 +204,7 @@ export function createFinalService(access: ResourceAccess, ports?: FinalPorts, d
 			if (!bytes) return missing();
 			if (fileTag(bytes) !== tag) return changed();
 			const removed = await removeFolder(site, finalFolder(id), '최종본 ' + id + ' 삭제');
-			if ('unknown' in removed) return refused(409, '최종본 폴더에 허브가 모르는 파일이 있어 지우지 않았습니다: ' + removed.unknown);
+			if ('unknown' in removed) return refused(409, '최종본 폴더에 허브가 모르는 파일이 있어 삭제하지 않았습니다: ' + removed.unknown);
 			const failed = saveProblem(access, site.head, removed.report, undefined, REJECTED);
 			if (failed) return failed;
 			ports.changed();
@@ -221,7 +221,7 @@ export function createFinalService(access: ResourceAccess, ports?: FinalPorts, d
 			const site = await bindCheckout(writer);
 			const folder = finalFolder(id);
 			const parent = await beforeRemoval(site, head, removal, { folder, main: FINAL_FILES.record });
-			if (!parent) return refused(400, '이 최종본을 지운 커밋이 아닙니다.');
+			if (!parent) return refused(400, '이 최종본을 삭제한 커밋이 아닙니다.');
 			if (!available(writer.root, id, 'finals')) return refused(412, '같은 최종본이 이미 있습니다. 목록을 다시 확인해 주세요.');
 			const final = await findFinal(await openStored(writer.root, [folder], parent.text), id);
 			if (!final || !('record' in final)) return refused(422, '기록을 읽을 수 없어 되돌리지 않았습니다. ' + (final?.message ?? ''));

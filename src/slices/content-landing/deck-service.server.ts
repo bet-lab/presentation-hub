@@ -58,7 +58,7 @@ async function readOnly(root: string, path: string) {
 function presence(access: ResourceAccess, media: EditorMediaPorts, request: Request, path: string, name?: string) {
 	const refs = new URL(request.url).searchParams.getAll('ref');
 	if (!refs.length || refs.length > 64 || !refs.every((ref) => /^[a-f0-9]{64}$/.test(ref))) {
-		return refused(400, '확인할 매체를 1개에서 64개까지 적어 주세요.');
+		return refused(400, '확인할 그림·영상을 1개에서 64개까지 적어 주세요.');
 	}
 	return access.read(request, name, {
 		kind: 'deck-media',
@@ -143,7 +143,7 @@ export function createDeckService(access: ResourceAccess, ports?: DeckSavePorts,
 		const input = await conditionalJson(request, 512 * 1024, access.localOrigin, create);
 		if (input instanceof Response) return input;
 		const key = request.headers.get('x-deck-media');
-		if (key !== null && (create || !/^[a-f0-9]{32}$/.test(key))) return refused(400, '매체 전송 번호를 확인해 주세요.');
+		if (key !== null && (create || !/^[a-f0-9]{32}$/.test(key))) return refused(400, '파일 전송 번호를 확인해 주세요.');
 		if (!uniqueLibraryFields(input.text)) return refused(400, '중복된 칸이 없는 JSON을 입력해 주세요.');
 		const copy = create ? source(input.text, ports, finals !== undefined && name === undefined) : null;
 		if (copy instanceof Response) return copy;

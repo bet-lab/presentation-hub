@@ -267,10 +267,10 @@
 	/** 복사 권한이 없으면 같은 참조 글을 직접 선택할 수 있게 남긴다. */
 	async function copy(target: { item: string; piece?: string } | { set: string }) {
 		const value = readers.format(target);
-		if (!value) { copied = '참조를 확인해 주세요.'; return; }
+		if (!value) { copied = '주소를 확인해 주세요.'; return; }
 		try {
 			await navigator.clipboard.writeText(value);
-			copied = '참조를 복사했습니다.';
+			copied = '주소를 복사했습니다.';
 		} catch {
 			copied = value;
 		}
@@ -309,7 +309,7 @@
 		<LoadFailure inline message={session.error} detail={session.detail} retry={() => session.refresh()} />
 	{/if}
 	{#if disconnected}
-		<p role="alert">변경 알림이 끊겼습니다. 초안을 유지한 채 다시 연결하고 있습니다.</p>
+		<p role="alert">변경 알림이 끊겼습니다. 저장하지 않은 내용을 둔 채 다시 연결하고 있습니다.</p>
 	{/if}
 	{#if session.catalog}<RemovedDrafts {session} data={session.catalog} />{/if}
 	{#if !pending && !generation}

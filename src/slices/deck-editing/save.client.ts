@@ -16,11 +16,11 @@ const GATHER_MS = 500;
 /** 보낼 때마다 바깥이 먼저 바뀌었으면 이만큼까지 얹어 다시 보내고, 그다음에는 사람에게 묻는다. */
 const MOST_JOINS = 5;
 export const TOO_LARGE = '저장할 덱이 512 KiB를 넘습니다.';
-const READ_FAILED = '덱과 판 정보를 다시 읽지 못했습니다.';
-const GONE = '덱이 지워졌습니다. 되돌리면 이어서 편집할 수 있습니다.';
+const READ_FAILED = '덱을 다시 읽지 못했습니다.';
+const GONE = '덱이 삭제됐습니다. 되돌리면 이어서 편집할 수 있습니다.';
 const UNKNOWN_WRITE = '저장 결과를 확인하지 못했습니다. 서버에 연결한 뒤 다시 시도해 주세요.';
-const READ_ONLY = '이 작업 공간에서는 덱을 저장할 수 없습니다.';
-const HELD = '외부 변경이 있어 저장을 잠시 멈췄습니다. 그 변경을 커밋하거나 검토하면 이어서 저장합니다.';
+const READ_ONLY = '여기에서는 덱을 저장할 수 없습니다.';
+const HELD = '파일이 허브 밖에서 바뀌어 저장을 잠시 멈췄습니다. 그 변경을 커밋하거나 검토하면 이어서 저장합니다.';
 
 /** 이력은 편집기가 소유한다. replace는 최초 열기 또는 서버 값 채택에만 쓴다. */
 type SavePort = DeckAddress & DeckCodec<DeckJson> & {
@@ -67,8 +67,8 @@ export async function deleteDeckFile(
 	const url = deckUrl(input);
 	const tag = SaveTag.parse(input.etag);
 	const { signal, request = fetch } = input;
-	const fallback = '덱을 지우지 못했습니다.';
-	const unknown = '덱이 지워졌는지 확인하지 못했습니다. 목록을 확인해 주세요.';
+	const fallback = '덱을 삭제하지 못했습니다.';
+	const unknown = '덱이 삭제됐는지 확인하지 못했습니다. 목록을 확인해 주세요.';
 	if (!url || !tag || signal.aborted) return { ok: false, message: fallback };
 	try {
 		const response = await request(url, {
@@ -166,7 +166,7 @@ export function createDeckSave(port: SavePort) {
 	/** 저장 대기 중에 쓰기 권한이 바뀌어도 입력과 오류는 남긴다. */
 	function publish() {
 		if (signal.aborted) return;
-		const hold = held && (held === 'live' && port.workspace !== undefined ? '라이브에 ' : '') + HELD;
+		const hold = held && (held === 'live' && port.workspace !== undefined ? '라이브의 ' : '') + HELD;
 		const locked = !writable && current && !(current instanceof SavedDeck) ? hold ?? READ_ONLY : null;
 		const view = saveView(current, { writable, hold }, readError ?? writeError ?? refused() ?? locked, approval());
 		port.publish(transferring ? { ...view, label: '저장 중', writable: false, readOnly: false, pending: 1 } : view);

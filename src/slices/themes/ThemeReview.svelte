@@ -46,7 +46,7 @@
 	}
 	function describe(value: ThemeMeta) {
 		const data = judgement(value);
-		const like = data.like === null ? '판정 없음' : data.like ? '좋아요' : '싫어요';
+		const like = data.like === null ? '평가 없음' : data.like ? '좋아요' : '싫어요';
 		return [statuses[data.status], like, ...data.reasons, data.note || '메모 없음'].join(' · ');
 	}
 	async function save(tag?: string) {
@@ -83,7 +83,7 @@
 	{/if}
 {/snippet}
 
-<section aria-label={theme.name + ' 판정과 상태'} data-review={theme.id}
+<section aria-label={theme.name + ' 평가와 상태'} data-review={theme.id}
 	class={['review min-w-0', boxed && 'border border-border bg-muted px-3 py-2']}>
 	<div class="flex flex-wrap items-center gap-x-4 gap-y-2">
 		<h2 class="min-w-0 max-w-full text-sm font-semibold">
@@ -91,7 +91,7 @@
 				class="flex min-h-control max-w-full cursor-pointer items-center gap-1.5 rounded-sm text-left hover:underline focus-visible:outline-2 focus-visible:outline-ring [@media(hover:none)]:min-h-11"
 				onclick={() => open = !open}>
 				<ChevronDown class={['size-3.5 shrink-0 text-muted-foreground', open && 'rotate-180']} aria-hidden="true" />
-				<span class="min-w-0 truncate">{theme.name} 판정</span>
+				<span class="min-w-0 truncate">{theme.name} 평가</span>
 				{#if !open}<span class="inside shrink-0 text-2xs font-normal text-muted-foreground">이유 · 상태 · 메모 · 요청</span>{/if}
 			</button>
 		</h2>
@@ -112,7 +112,7 @@
 			<legend class="font-medium">이유</legend>
 			<div class="flex flex-wrap gap-1">
 				{#if fields.like === null || reversing || !choices.length}
-					<p class="py-1 text-muted-foreground">{reversing ? '판정을 저장하면 선택한 이유가 지워집니다.' : fields.like === null ? '판정 후 고를 수 있습니다.' : '등록한 이유가 없습니다.'}</p>
+					<p class="py-1 text-muted-foreground">{reversing ? '평가를 저장하면 선택한 이유가 삭제됩니다.' : fields.like === null ? '평가한 뒤 고를 수 있습니다.' : '등록한 이유가 없습니다.'}</p>
 				{:else}
 					{#each choices as word (word)}
 						<ToggleButton pressed={fields.reasons.includes(word)} disabled={locked}
@@ -143,9 +143,9 @@
 		{@const choice = fields.like ? '좋아요' : '싫어요'}
 		<p id={hint} data-reason-notice aria-live="polite" class="mt-3 wrap-anywhere">
 			{#if editor?.split && !locked && !editor.readError}
-				내 초안을 저장하면 판정이 먼저 ‘{choice}’로 바뀝니다. 선택한 이유({fields.reasons.join(' · ')})은 초안에 남습니다.
+				내가 쓴 값을 저장하면 평가가 먼저 ‘{choice}’로 바뀝니다. 선택한 이유({fields.reasons.join(' · ')})는 저장하지 않은 채 남습니다.
 			{:else}
-				‘{choice}’에 선택한 이유({fields.reasons.join(' · ')})은 아직 초안입니다.
+				‘{choice}’에 선택한 이유({fields.reasons.join(' · ')})는 아직 저장하지 않았습니다.
 				{#if !editor?.remote && !locked && !editor?.readError}이유를 확인하고 저장을 누르세요.{/if}
 			{/if}
 		</p>
@@ -154,10 +154,10 @@
 		<p role="alert" class="mt-3">{editor.readError} <Button variant="outline" onclick={() => editor?.reload()}>다시 불러오기</Button></p>
 	{:else if editor?.remote}
 		{@const other = editor.remote}
-		<p role="alert" class="mt-3 wrap-anywhere">다른 곳에서 변경했습니다. {editor.failure} 서버 값 · {describe(other.value)}</p>
+		<p role="alert" class="mt-3 wrap-anywhere">다른 곳에서 변경했습니다. {editor.failure} 저장된 값 · {describe(other.value)}</p>
 		<div class="mt-2 flex flex-wrap gap-2">
-			<Button variant="outline" onclick={() => editor?.discard()}>서버 값 사용</Button>
-			<Button aria-describedby={pending ? hint : undefined} disabled={locked} onclick={() => save(other.tag)}>내 초안 저장</Button>
+			<Button variant="outline" onclick={() => editor?.discard()}>저장된 값 쓰기</Button>
+			<Button aria-describedby={pending ? hint : undefined} disabled={locked} onclick={() => save(other.tag)}>내가 쓴 값 저장</Button>
 			{@render unlock()}
 		</div>
 	{:else if editor?.failure}

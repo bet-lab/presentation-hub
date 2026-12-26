@@ -40,10 +40,10 @@ const region = { x: 128, y: 80, w: 640, h: 400 };
 
 describe('대상의 이름', () => {
 	it.each<[string | null, RequestTargetJson, string]>([
-		['talk', { segment: 'cover' }, '1번 표지 · 도착'],
-		['talk', { segment: 'rules', beat: 0.8 }, '2번 판의 규칙 · 멈춤점 2'],
-		['talk', { segment: 'rules', beat: 0.4, region }, '2번 판의 규칙 · 멈춤점 1 · 고른 영역'],
-		['talk', { segment: 'rules', region, object: { name: '막대', id: '3' } }, '2번 판의 규칙 · 도착 · 막대 3'],
+		['talk', { segment: 'cover' }, '1번 표지 · 첫 화면'],
+		['talk', { segment: 'rules', beat: 0.8 }, '2번 판의 규칙 · 3번째 화면'],
+		['talk', { segment: 'rules', beat: 0.4, region }, '2번 판의 규칙 · 2번째 화면 · 고른 영역'],
+		['talk', { segment: 'rules', region, object: { name: '막대', id: '3' } }, '2번 판의 규칙 · 첫 화면 · 막대 3'],
 		['talk', { scene: 'big-number' }, '장면 · 큰 숫자'],
 		[null, { item: 'deck-paper' }, '무늬 논문'],
 		[null, { item: 'deck-paper', piece: 'page-2' }, '무늬 논문 · 2쪽'],
@@ -55,9 +55,9 @@ describe('대상의 이름', () => {
 	});
 
 	it.each<[string | null, RequestTargetJson, string]>([
-		['talk', { segment: 'gone', beat: 0.4 }, '구간 gone · 멈춤점 0.4'],
-		['talk', { segment: 'rules', beat: 0.5 }, '2번 판의 규칙 · 없어진 멈춤점'],
-		['other', { segment: 'cover' }, '구간 cover'],
+		['talk', { segment: 'gone', beat: 0.4 }, '슬라이드 gone · 진행도 0.4'],
+		['talk', { segment: 'rules', beat: 0.5 }, '2번 판의 규칙 · 없어진 화면'],
+		['other', { segment: 'cover' }, '슬라이드 cover'],
 		['talk', { scene: 'gone' }, '장면 gone'],
 		[null, { item: 'site-gone' }, 'item:site-gone'],
 		[null, { theme: 'gone' }, 'theme:gone']

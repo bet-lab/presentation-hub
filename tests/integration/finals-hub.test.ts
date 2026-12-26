@@ -193,7 +193,7 @@ it('최종본이 쓰던 테마와 매체가 이제 없으면 저장 검사가 �
 	const hub = await f.start(undefined, { HUB_TEST_SKIP_BAKE: '1' });
 	const answer = await f.send(hub, 'POST', '/api/decks/again', { final: id, title: '다시 하는 발표' }, { 'if-none-match': '*' });
 	expect(answer, hub.output()).toEqual({ status: 422, body: {
-		message: '최종본으로 덱을 만들지 못했습니다. 테마 「gone」: 없거나 테마 검사에 걸려 쓸 수 없습니다. 2번 슬라이드의 「그림」 칸: 매체의 등록 기록이나 파일이 없습니다.'
+		message: '최종본으로 덱을 만들지 못했습니다. 테마 「gone」: 없거나 테마 검사에 걸려 쓸 수 없습니다. 2번 슬라이드의 「그림」 칸: 그림·영상의 등록 기록이나 파일이 없습니다.'
 	} });
 	expect(await f.head()).toBe(before);
 	await f.clean();

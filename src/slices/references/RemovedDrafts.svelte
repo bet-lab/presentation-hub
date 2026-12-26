@@ -28,9 +28,9 @@
 		const { favorite, marks } = draft;
 		const lines = [];
 		if (favorite !== undefined) lines.push(favorite ? '즐겨찾기' : '즐겨찾기 해제');
-		if (marks?.like !== undefined) lines.push(marks.like === null ? '판정 해제' : marks.like ? '좋아요' : '싫어요');
+		if (marks?.like !== undefined) lines.push(marks.like === null ? '평가 해제' : marks.like ? '좋아요' : '싫어요');
 		if (marks?.reasons) lines.push(marks.reasons.join(' · ') || '이유 삭제');
-		if (marks?.note !== undefined) lines.push(marks.note || '메모 지움');
+		if (marks?.note !== undefined) lines.push(marks.note || '메모 삭제');
 		return lines.join('\n');
 	}
 
@@ -42,9 +42,9 @@
 	async function copy(key: string, text: string) {
 		try {
 			await navigator.clipboard.writeText(text);
-			notice = { key, text: '초안을 복사했습니다.' };
+			notice = { key, text: '내용을 복사했습니다.' };
 		} catch {
-			notice = { key, text: '위의 초안을 직접 선택해 복사해 주세요.' };
+			notice = { key, text: '위의 글을 직접 선택해 복사해 주세요.' };
 		}
 	}
 
@@ -56,12 +56,12 @@
 </script>
 
 {#snippet recovered(key: string, title: string, text: string, saving: boolean, remove: () => void)}
-	<section aria-label={title + ' 초안'} tabindex="-1" data-removed-draft class="scroll-mt-12 space-y-2 border border-border bg-muted p-3">
-		<p role="alert"><strong class="block">{title}</strong>목록에서 삭제되어 이 초안을 저장할 수 없습니다.</p>
+	<section aria-label={title + '에 저장하지 않은 내용'} tabindex="-1" data-removed-draft class="scroll-mt-12 space-y-2 border border-border bg-muted p-3">
+		<p role="alert"><strong class="block">{title}</strong>목록에서 삭제되어 아래 내용을 저장할 수 없습니다.</p>
 		<p class="max-h-40 overflow-y-auto whitespace-pre-wrap select-all">{text}</p>
 		<div class="flex flex-wrap items-center gap-2">
-			<Button variant="outline" onclick={() => copy(key, text)}>초안 복사</Button>
-			<Button variant="ghost" disabled={saving} onclick={() => discard(remove)}>초안 버리기</Button>
+			<Button variant="outline" onclick={() => copy(key, text)}>내용 복사</Button>
+			<Button variant="ghost" disabled={saving} onclick={() => discard(remove)}>내용 삭제</Button>
 			{#if notice.key === key}<span role="status">{notice.text}</span>{/if}
 		</div>
 	</section>

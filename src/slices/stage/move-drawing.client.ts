@@ -1186,7 +1186,7 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 			if (refit !== null || enter.candidates.length === 0) {
 				o.transition({
 					type: 'transition', seq, move, segment: planned.id, requested: 'morph', actual: 'crossfade',
-					matched: [], excluded: [], reason: refit?.text ?? '공통으로 선언한 앵커가 없다'
+					matched: [], excluded: [], reason: refit?.text ?? '두 슬라이드에 이어질 요소가 없다'
 				});
 				return null;
 			}

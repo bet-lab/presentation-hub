@@ -105,7 +105,7 @@
 							<div role="alert" class="grid gap-1 bg-muted p-2" data-draft-lost>
 								<div class="flex items-start gap-2">
 									<p class="min-w-0 grow text-warning">{entry.label} 칸이 사라져 쓰던 글을 저장하지 못했습니다. 필요하면 옮겨 적으세요.</p>
-									<Button aria-label="남긴 글 지우기" variant="ghost" size="icon-sm" onclick={() => tab.forget(entry)}><X aria-hidden="true" /></Button>
+									<Button aria-label="남긴 글 삭제" variant="ghost" size="icon-sm" onclick={() => tab.forget(entry)}><X aria-hidden="true" /></Button>
 								</div>
 								<Textarea readonly rows={3} class="bg-background" aria-label={'저장하지 못한 ' + entry.label} value={entry.text} />
 							</div>

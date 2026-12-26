@@ -34,8 +34,8 @@ export async function openPresent(
 	open: (url: string, target: string, features?: string) => Tab | null = (...request) => window.open(...request)
 ) {
 	const { deck, peek, savedTag, target } = current();
-	if (peek) return notify('지난 판을 보고 있어 발표를 열지 않았습니다. 지금 판으로 돌아온 뒤 다시 여세요.');
-	if (!deck.segments.length) return notify('구간이 없어 발표를 열지 않았습니다.');
+	if (peek) return notify('이력을 보고 있어 발표를 열지 않았습니다. 지금 덱으로 돌아온 뒤 다시 여세요.');
+	if (!deck.segments.length) return notify('슬라이드가 없어 발표를 열지 않았습니다.');
 	// 기다리는 동안 편집기에서 다른 구간을 고르거나 지난 판을 열어도, 저장한 덱에서 누를 때 보던 자리다. 그 앞에 구간이 늘었으면 번호만 달라진다.
 	const url = () => {
 		const view = current();

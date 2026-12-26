@@ -42,7 +42,7 @@ const list = '[data-editor-list] ';
 const picture = (at: Locator) => at.locator('[data-picture] img');
 const source = (at: Locator) => picture(at).getAttribute('src');
 const titleField = (page: Page) => page.getByRole('textbox', { name: '제목', exact: true });
-const notesField = (page: Page) => page.getByRole('textbox', { name: '구간 노트', exact: true });
+const notesField = (page: Page) => page.getByRole('textbox', { name: '슬라이드 노트', exact: true });
 /** 줄에 보이는 버전과 그 가운데 눌린 것 */
 const strip = (page: Page) => page.locator('[data-takes] [data-take]').evaluateAll((all) =>
 	all.map((one) => (one.getAttribute('aria-pressed') === 'true' ? '*' : '') + one.getAttribute('data-take')));
@@ -200,7 +200,7 @@ test('지금 모습을 남긴 뒤에 고친 글과 노트는 새 버전에만 �
 	await page.locator('[data-segment-id="left"]').click();
 	await expect(page.locator('[data-takes="left"]')).toBeVisible();
 	await expect(keep).toBeDisabled();
-	await expect(keep).toHaveAttribute('title', /이어진 구간에는 버전을 남길 수 없습니다/);
+	await expect(keep).toHaveAttribute('title', /이어진 슬라이드에는 버전을 남길 수 없습니다/);
 });
 
 test('짝인 슬라이드의 버전은 함께 바뀌고 한 번에 함께 돌아온다', async ({ page, site }) => {
@@ -237,9 +237,9 @@ test('이름과 메모를 적고 지웠다가 되살리며, 쓰는 버전은 지
 	await openEditor(page, site.url, 'labels?segment=two');
 	const item = (name: string) => page.getByRole('menuitem', { name, exact: true });
 	await button(page, '버전 1 메뉴').click();
-	await expect(item('지우기')).toHaveAttribute('aria-disabled', 'true');
+	await expect(item('삭제')).toHaveAttribute('aria-disabled', 'true');
 	await page.keyboard.press('Escape');
-	await expect(item('지우기')).toHaveCount(0);
+	await expect(item('삭제')).toHaveCount(0);
 
 	await button(page, '버전 2 메뉴').click();
 	await item('이름과 메모…').click();
@@ -255,7 +255,7 @@ test('이름과 메모를 적고 지웠다가 되살리며, 쓰는 버전은 지
 
 	const named = await site.raw('labels');
 	await button(page, '짧은 글 메뉴').click();
-	await item('지우기').click();
+	await item('삭제').click();
 	await stripIs(page);
 	await expect(row(page, 'two').locator('[data-take-count]')).toHaveCount(0);
 	const single = await savedDeck(page, () => site.raw('labels'), named);

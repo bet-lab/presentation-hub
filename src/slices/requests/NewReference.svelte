@@ -41,7 +41,7 @@
 
 	const chosen = $derived(sets?.find(({ id }) => id === (picked ?? current)));
 	const reading = $derived(!sets || !snapshot || snapshot.loading);
-	const problem = $derived(snapshot?.error ?? (snapshot?.held ? '외부 변경을 확인한 뒤 남길 수 있습니다.' : ''));
+	const problem = $derived(snapshot?.error ?? (snapshot?.held ? '허브 밖에서 바뀐 파일을 확인한 뒤 남길 수 있습니다.' : ''));
 	/** 읽기 전용이면 글을 복사한다. */
 	const copying = $derived(!reading && !problem && !snapshot?.writable);
 	const notice = $derived(reading ? '' : problem || (copying ? '읽기 전용이라 요청을 남길 수 없습니다. 글을 복사해 에이전트에게 보내 주세요.' : ''));

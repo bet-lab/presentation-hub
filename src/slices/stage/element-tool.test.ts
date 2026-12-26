@@ -285,7 +285,7 @@ describe('위로 올라가기', () => {
 		const { pick, up } = open(nested, props);
 		expect(await up()).toBeNull();
 		expect(await pick(110, 110)).toMatchObject({ name: '제목', top: false });
-		expect(await up()).toMatchObject({ name: '묶음', text: '제목 본문', place: { at: '1/1', tag: 'section', of: 1 }, top: false });
+		expect(await up()).toMatchObject({ name: '그룹', text: '제목 본문', place: { at: '1/1', tag: 'section', of: 1 }, top: false });
 		expect(await up()).toMatchObject({ place: { at: '1', tag: 'main', of: 1 }, top: true });
 		expect(await up()).toMatchObject({ place: { at: '1', tag: 'main', of: 1 }, top: true });
 	});

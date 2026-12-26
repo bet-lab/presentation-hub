@@ -149,7 +149,7 @@
 				return;
 			case 'blocked':
 				issue = (way === 'move' ? '이 덱을 저장하지 못해 이동하지 않았습니다. ' : '새로 넣은 그림이나 영상을 저장하지 못해 복사하지 않았습니다. ') +
-					(save.error ?? save.hold ?? (save.conflict === null ? '잠시 뒤 다시 누르세요.' : '바깥에서 바뀐 내용을 먼저 확인하세요.'));
+					(save.error ?? save.hold ?? (save.conflict === null ? '잠시 뒤 다시 누르세요.' : '다른 곳에서 바뀐 내용을 먼저 확인하세요.'));
 				return;
 			case 'failed':
 				issue = result.message;
@@ -181,7 +181,7 @@
 		// 떠난 편집기에는 되돌려 넣을 수 없다. 복사는 받는 덱만 되돌리므로 떠나도 된다.
 		const kept = sent.undoable && (sent.way === 'copy' || !life.signal.aborted);
 		if (sent.way === 'move' && !life.signal.aborted) moves.push(move);
-		showResult(`구간 ${sent.moved.length}개를 「${sent.to.title}」 덱으로 ${sent.way === 'move' ? '이동했습니다' : '복사했습니다'}.`, {
+		showResult(`슬라이드 ${sent.moved.length}장을 「${sent.to.title}」 덱으로 ${sent.way === 'move' ? '이동했습니다' : '복사했습니다'}.`, {
 			id: notice, action: { label: '덱 열기', run: () => openDeck(sent.to.id, sent.ids[0]) },
 			...(kept && { second: { label: '되돌리기', run: () => void undo(move) } })
 		});
@@ -222,13 +222,13 @@
 				hideResult(move.notice);
 				const { op, ids: [first], to: { id, title } } = move.sent;
 				if (back) {
-					showResult(`되돌린 구간이 「${title}」 덱에도 남아 있습니다.`, { id: move.notice, action: {
-						label: '받는 덱에서 지우기',
-						run: () => void follow(move, '받는 덱에서 지우는 중입니다.', `「${title}」 덱에서 지웠습니다.`, () => clearReceived(actions, move.sent))
+					showResult(`되돌린 슬라이드가 「${title}」 덱에도 남아 있습니다.`, { id: move.notice, action: {
+						label: '받는 덱에서 삭제',
+						run: () => void follow(move, '받는 덱에서 삭제하는 중입니다.', `「${title}」 덱에서 삭제했습니다.`, () => clearReceived(actions, move.sent))
 					} });
 				} else if (op && !actions.stands(op)) {
 					// 다시 실행이 아니라 새로 지우거나 옮긴 것이다. 받는 덱의 사본이 하나뿐일 수 있어 지우는 단추는 주지 않는다.
-					showResult(`「${title}」 덱에 보낸 구간이 남아 있습니다.`, { id: move.notice, action: { label: '덱 열기', run: () => openDeck(id, first) } });
+					showResult(`「${title}」 덱에 보낸 슬라이드가 남아 있습니다.`, { id: move.notice, action: { label: '덱 열기', run: () => openDeck(id, first) } });
 				}
 			}
 		});
@@ -244,7 +244,7 @@
 	<Dialog.Content class="grid max-h-[85dvh] grid-rows-[auto_minmax(0,1fr)_auto] gap-4 sm:max-w-md" showCloseButton={false} data-send-dialog aria-busy={busy}
 		onCloseAutoFocus={(event) => { event.preventDefault(); closed(moved); }}>
 		<Dialog.Header>
-			<Dialog.Title>구간 {ids.length}개를 다른 덱으로 보내기</Dialog.Title>
+			<Dialog.Title>슬라이드 {ids.length}장을 다른 덱으로 보내기</Dialog.Title>
 		</Dialog.Header>
 		<div class="-mx-1 grid content-start gap-3 overflow-y-auto px-1 text-xs">
 			<ToggleGroup.Root type="single" variant="outline" class="w-full" aria-label="보내는 방법" disabled={busy}
@@ -260,7 +260,7 @@
 							<input type="radio" name={uid + '-deck'} value={deck.id} checked={to === deck.id} disabled={busy}
 								onchange={() => void choose(deck.id)} class="accent-primary" />
 							<span class="min-w-0 flex-1 truncate" title={deck.title + ' · ' + deck.id}>{deck.title}{#if twins.has(deck.title)}<span class="ml-1.5 text-2xs font-normal text-muted-foreground">{deck.id}</span>{/if}</span>
-							<span class="shrink-0 text-2xs font-normal tabular-nums text-muted-foreground">{#if receiver?.deck.id === deck.id}{ratioName(receiver.deck.canvas)} · {receiver.deck.segments.length}구간{:else}{ratioName(deck.canvas)} · {deck.segmentCount}구간{/if}</span>
+							<span class="shrink-0 text-2xs font-normal tabular-nums text-muted-foreground">{#if receiver?.deck.id === deck.id}{ratioName(receiver.deck.canvas)} · 슬라이드 {receiver.deck.segments.length}장{:else}{ratioName(deck.canvas)} · 슬라이드 {deck.segmentCount}장{/if}</span>
 						</label>
 					{:else}
 						<p class="p-3 text-muted-foreground" role="status">
@@ -273,14 +273,14 @@
 			</div>
 			{#if to}
 				<div class="[@media(hover:none)]:[&_[data-slot=select-trigger]]:h-11!" data-send-place>
-					<InspectorChoice label="놓을 자리" disabled={busy || !receiver} options={receiver ? places : [{ value: 'last', label: '맨 뒤' }]}
-						value={place} fallback="자리를 고르세요" choose={(next) => { place = next; issue = ''; return ''; }} />
+					<InspectorChoice label="넣을 위치" disabled={busy || !receiver} options={receiver ? places : [{ value: 'last', label: '맨 뒤' }]}
+						value={place} fallback="위치를 고르세요" choose={(next) => { place = next; issue = ''; return ''; }} />
 				</div>
 			{/if}
 			{#if target && reshaped}
 				<div class="grid gap-1" data-send-fit>
 					<span class="font-medium">받는 덱은 {ratioName(target.canvas)}입니다</span>
-					<ToggleGroup.Root type="single" variant="outline" class="w-full" aria-label="비율이 다른 구간" disabled={busy}
+					<ToggleGroup.Root type="single" variant="outline" class="w-full" aria-label="비율이 다른 슬라이드" disabled={busy}
 						bind:value={() => redraw ? 'redraw' : 'keep', (next) => { if (next) redraw = next === 'redraw'; }}>
 						<Choice value="keep">모양 그대로</Choice>
 						<Choice value="redraw">다시 그리기</Choice>
@@ -290,8 +290,8 @@
 			{#if letters}<p class="text-muted-foreground">덱 전체 글자의 크기, 글꼴, 굵기는 받는 덱의 설정을 따릅니다.</p>{/if}
 			{#if target && target.theme !== now.theme}<p class="text-muted-foreground">글꼴과 색은 받는 덱의 테마({target.theme})로 바뀝니다.</p>{/if}
 			{#if asked}<p class="text-muted-foreground">열린 요청 {asked}건은 원래 덱에 남습니다.</p>{/if}
-			{#if linked}<p class="text-muted-foreground">이어진 구간 {linked}개 가운데 일부입니다.</p>{/if}
-			{#if spare}<p class="text-muted-foreground" data-send-spare>쓰는 버전만 갑니다. 쓰지 않는 버전 {spare}개는 {way === 'move' ? '지워지고, 되돌리면 함께 돌아옵니다' : '이 덱에 남습니다'}.</p>{/if}
+			{#if linked}<p class="text-muted-foreground">이어진 슬라이드 {linked}장 가운데 일부입니다.</p>{/if}
+			{#if spare}<p class="text-muted-foreground" data-send-spare>쓰는 버전만 갑니다. 쓰지 않는 버전 {spare}개는 {way === 'move' ? '삭제되고, 되돌리면 함께 돌아옵니다' : '이 덱에 남습니다'}.</p>{/if}
 			{#if message}<p role="alert" class="break-words text-destructive">{message}</p>{/if}
 			{#if to && !receiver && !opening}
 				<Button variant="outline" size="sm" class="justify-self-start {touch}" onclick={() => { if (to) void choose(to); }}>받는 덱 다시 읽기</Button>

@@ -49,7 +49,7 @@ export function itemName(
 	if (item.text !== undefined) return item.text;
 	const path = pathOf(item.at);
 	if (item.cols ?? item.swap) return '두 단';
-	if (!path || !segment) return TAGS.get(item.tag ?? '') ?? '묶음';
+	if (!path || !segment) return TAGS.get(item.tag ?? '') ?? '그룹';
 	const value = propAt(segment.props, path.map((key) => (/^\d+$/.test(key) ? Number(key) : key)));
 	const label = labelOf(generation.sceneMetas.scenes.find(({ id }) => id === segment.scene)?.fields[path[0] ?? '']) ?? '내용';
 	if (Array.isArray(value)) return `${label} 칸의 글 모두`;
@@ -65,7 +65,7 @@ export function lackOf(view: EditorView, index: number): string {
 	const mine = missing.filter((one) => one.item === index && one.segment === deck.segments.indexOf(segment));
 	if (mine.some(({ font }) => font !== null)) return '이 테마에 없는 글꼴';
 	const counts = pathOf(item.at) !== null || item.text !== undefined || item.of !== undefined;
-	return counts && mine.length > 0 ? '이 멈춤점에 없음' : '';
+	return counts && mine.length > 0 ? '이 화면에 없음' : '';
 }
 
 /** 같은 장면과 버전의 다른 구간. 이어진 구간은 늘 함께 바뀌므로 뺀다 */
@@ -103,5 +103,5 @@ export function commitSpread(part: EditorPart, op: EditJson): number | string {
 	const issue = submit(part, op);
 	if (!issue) return changedCount(deck, part.actions.current().deck);
 	const tried = applyEdit(deck, op, generation.sceneMetas);
-	return tried.ok && changedCount(deck, tried.deck) === 0 ? '같은 장면의 다른 구간은 이미 이 값과 같습니다.' : issue;
+	return tried.ok && changedCount(deck, tried.deck) === 0 ? '같은 장면의 다른 슬라이드는 이미 이 값과 같습니다.' : issue;
 }

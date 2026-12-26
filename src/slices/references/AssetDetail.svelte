@@ -79,8 +79,8 @@
 		<div class="space-y-1 border-t border-border pt-3">
 			<h3 class="text-sm font-semibold">쓰인 곳</h3>
 			{#if media}
-				{#if !used}<p role="status">매체 사용처를 확인하지 못했습니다.</p>
-				{:else}<p>같은 매체를 쓴 덱 · {named(used)}</p>{/if}
+				{#if !used}<p role="status">쓰는 덱을 확인하지 못했습니다.</p>
+				{:else}<p>같은 파일을 쓰는 덱 · {named(used)}</p>{/if}
 			{/if}
 			{#if !usage}<p role="status">테마 사용처를 확인하지 못했습니다.</p>
 			{:else}

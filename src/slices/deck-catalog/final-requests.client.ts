@@ -101,7 +101,7 @@ export const removeFinal = ({ url, etag, signal, request = fetch }: Target & { e
 	// 본문이 없어도 형식을 적는다. SvelteKit은 형식 없는 DELETE를 폼 전송으로 보고 거절한다.
 	headers: { 'Content-Type': 'application/octet-stream', 'If-Match': etag },
 	read: (raw) => raw && typeof raw === 'object' && 'commit' in raw && typeof raw.commit === 'string' ? raw.commit : null,
-	failed: '최종본을 지우지 못했습니다.', unknown: '최종본이 지워졌는지 확인하지 못했습니다. 목록을 확인해 주세요.'
+	failed: '최종본을 삭제하지 못했습니다.', unknown: '최종본이 삭제됐는지 확인하지 못했습니다. 목록을 확인해 주세요.'
 });
 
 export const restoreFinal = ({ url, commit, signal, request = fetch }: Target & { commit: string }) => send<FinalRow>(url, {

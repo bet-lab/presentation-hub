@@ -47,7 +47,7 @@ describe('페이지 목록', () => {
 
 	it('머리줄의 제목은 페이지의 이름이고, 목록에 없는 비교 화면은 제 이름을 갖는다', () => {
 		expect(titleAt('/(hub)/w/[name]/requests')).toBe('요청');
-		expect(titleAt('/(hub)/w/[name]/changes')).toBe('바뀐 구간');
+		expect(titleAt('/(hub)/w/[name]/changes')).toBe('바뀐 슬라이드');
 		expect(pageAt('/(hub)/w/[name]/changes')).toBeNull();
 		expect(titleAt(null)).toBe('');
 	});

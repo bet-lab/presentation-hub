@@ -119,7 +119,7 @@
 		{#if kept}
 			<Dialog.Header>
 				<Dialog.Title bind:ref={heading} tabindex={-1} class="outline-none">최종본으로 보관했습니다</Dialog.Title>
-				<Dialog.Description class="break-keep">덱을 고치거나 버전을 지워도 이 최종본은 그대로입니다.</Dialog.Description>
+				<Dialog.Description class="break-keep">덱을 고치거나 버전을 삭제해도 이 최종본은 그대로입니다.</Dialog.Description>
 			</Dialog.Header>
 			<div class="grid gap-2" data-final-kept={kept.id}>
 				<FinalPicture final={kept} />
@@ -136,7 +136,7 @@
 			<Dialog.Header>
 				<Dialog.Title>최종본으로 보관</Dialog.Title>
 				<Dialog.Description class="break-keep wrap-anywhere">
-					「{target?.title.trim() || target?.id}」 덱의 지금 모습을 따로 남깁니다. 나중에 덱을 고치거나 버전을 지워도 바뀌지 않습니다.
+					「{target?.title.trim() || target?.id}」 덱의 지금 모습을 따로 남깁니다. 나중에 덱을 고치거나 버전을 삭제해도 바뀌지 않습니다.
 				</Dialog.Description>
 			</Dialog.Header>
 			<form class="grid gap-4" onsubmit={submit} oncompositionstart={() => { composing = true; }} oncompositionend={() => { composing = false; }}>

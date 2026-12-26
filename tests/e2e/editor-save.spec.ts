@@ -17,7 +17,7 @@ test.describe.configure({ timeout: 180_000 });
 const button = (page: Page, name: string) => page.locator('[data-deck-editor]').getByRole('button', { name, exact: true });
 /** 머리줄은 전송 중인 연산도 저장 전으로 표시해야 한다. */
 const status = (page: Page) => page.locator('[data-save-status]');
-const overwriting = (page: Page) => page.getByRole('dialog', { name: '바깥 판을 덮어쓸까요?' });
+const overwriting = (page: Page) => page.getByRole('dialog', { name: '다른 곳에서 저장한 덱을 덮어쓸까요?' });
 /** 배너에서 확인 창을 열고 덮어쓴다. */
 async function overwrite(page: Page) {
 	await button(page, '덮어쓰기').click();
@@ -47,7 +47,7 @@ async function open(page: Page, site: Site, deck = site.original) {
 		const stops = page.locator('[data-stop-grid="' + segment.id + '"] [data-stop]');
 		await expect(stops).toHaveText(points.map((_, at) => String(at + 1)));
 		expect(await stops.evaluateAll((buttons) => buttons.map((item) => item.getAttribute('title')))).toEqual(
-			points.map((point, at) => (at ? '멈춤점 ' + at : '도착') + ', 진행도 ' + Math.round(point * 100) + '%')
+			points.map((point, at) => '화면 ' + (at + 1) + ', 진행도 ' + Math.round(point * 100) + '%')
 		);
 	}
 }
@@ -133,7 +133,7 @@ async function conflict(page: Page, other: Page, before: DeckJson, mine: DeckJso
 		expect(response.status()).toBe(412);
 		expect(response.request().headers()['if-match']).toBe(tag(before));
 		expect(response.request().postData()).toBe(source(mine));
-		await expect(page.locator('[data-save-banner]')).toContainText('바깥에서 바뀜', wait);
+		await expect(page.locator('[data-save-banner]')).toContainText('다른 곳에서 바뀜', wait);
 		await expect(status(page)).toHaveText('저장 못 함');
 		await expect(status(page)).toHaveAttribute('data-pending', '1');
 		await expect(page.getByRole('textbox', { name: '덱 제목' })).toHaveValue(mine.title);
@@ -159,7 +159,7 @@ test('412 뒤 다시 읽기를 취소하면 편집을 보존하고 확인하면 
 	await expect(toast).toHaveCount(0);
 	await site.check(theirs, 'setDeck');
 
-	const dialog = page.getByRole('dialog', { name: '바깥 판을 다시 읽을까요?' });
+	const dialog = page.getByRole('dialog', { name: '다른 곳에서 저장한 덱을 열까요?' });
 	// 창을 띄운 사이 연결이 끊기면 그 단추는 누를 수 없다. 초점은 저장 상태로 간다.
 	await button(page, '다시 읽기').click();
 	await page.evaluate(() => window.dispatchEvent(new Event('offline')));
@@ -171,14 +171,14 @@ test('412 뒤 다시 읽기를 취소하면 편집을 보존하고 확인하면 
 	await expect(page.locator('[data-save-banner]')).toContainText('내 편집을 보존했습니다.', wait);
 
 	await button(page, '다시 읽기').click();
-	await expect(dialog).toContainText('바깥 판을 열면 아직 저장하지 않은 아래 편집이 사라집니다.');
+	await expect(dialog).toContainText('그 덱을 열면 아직 저장하지 않은 아래 편집이 사라집니다.');
 	await expect(dialog).toContainText('덱 설정: 덱 제목');
 	await expect(dialog.getByRole('listitem')).toHaveCount(0);
 	await dialog.getByRole('button', { name: '취소' }).click();
 	await expect(button(page, '다시 읽기')).toBeFocused();
 	await expect(page.getByRole('textbox', { name: '덱 제목' })).toHaveValue(mine.title);
 	await button(page, '다시 읽기').click();
-	await dialog.getByRole('button', { name: '바깥 판 열기' }).click();
+	await dialog.getByRole('button', { name: '그 덱 열기' }).click();
 	await saved(page);
 	await expect(page.getByRole('textbox', { name: '덱 제목' })).toHaveValue(theirs.title);
 	await expect(button(page, '되돌리기')).toBeDisabled();
@@ -260,13 +260,13 @@ test('두 탭이 서로 다른 곳을 고치면 묻지 않고 함께 저장하�
 	await segmentTitle(other, site.original, 'local-rule', '다른 탭의 규칙');
 	// 확정하지 않은 글이 있는 채로 합쳐진다.
 	await page.getByRole('radio', { name: '노트', exact: true }).click();
-	const notes = page.getByRole('textbox', { name: '구간 노트', exact: true });
+	const notes = page.getByRole('textbox', { name: '슬라이드 노트', exact: true });
 	await notes.fill('합치는 동안 쓰던 글');
 
 	const both = { ...theirs, title: '나의 무늬' };
 	// 알림은 합친 때 뜨고 몇 초 뒤 사라진다. 저장이 끝나기를 기다리면 늦는다.
 	const joining = saving.release();
-	await expect(merged(page)).toContainText('다른 곳에서 고친 2번 구간을 함께 담았습니다.', wait);
+	await expect(merged(page)).toContainText('다른 곳에서 고친 2번 슬라이드를 함께 담았습니다.', wait);
 	const response = await joining;
 	expect(response.request().headers()['if-match']).toBe(tag(theirs));
 	expect(response.request().postData()).toBe(source(both));
@@ -299,7 +299,7 @@ test('저장하는 사이 파일을 고친 커밋이 들어와도 겹치지 않�
 	await commit(site, '구간 더하기');
 
 	const joining = saving.release();
-	await expect(merged(page)).toContainText('다른 곳에서 더한 4번 구간을 함께 담았습니다.', wait);
+	await expect(merged(page)).toContainText('다른 곳에서 더한 4번 슬라이드를 함께 담았습니다.', wait);
 	await joining;
 	await saved(page);
 	await expect(rows(page)).toHaveCount(site.original.segments.length + 1);
@@ -326,7 +326,7 @@ test('연결이 끊긴 사이 저장한 것은 덮어쓰기 전에 이름으로 
 		await segmentTitle(other, site.original, 'local-rule', '다른 탭의 규칙');
 		const puts: Route[] = [];
 		await context.setOffline(false);
-		await expect(page.locator('[data-save-banner]')).toContainText('바깥에서 바뀜', wait);
+		await expect(page.locator('[data-save-banner]')).toContainText('다른 곳에서 바뀜', wait);
 		await page.route(match, (route) => {
 			if (route.request().method() === 'PUT') puts.push(route);
 			return route.continue();
@@ -342,10 +342,10 @@ test('연결이 끊긴 사이 저장한 것은 덮어쓰기 전에 이름으로 
 		const second = { ...first, title: '다른 탭의 제목' };
 		await other.getByRole('radio', { name: '덱 설정' }).click();
 		await write(other, first, () => rename(other, second.title));
-		await expect(dialog).toContainText('판이 바뀌었습니다. 취소하고 다시 확인해 주세요.', wait);
+		await expect(dialog).toContainText('덱이 또 바뀌었습니다. 취소하고 다시 확인해 주세요.', wait);
 		await expect(dialog.getByRole('button', { name: '덮어쓰기' })).toBeDisabled();
 		// 새 판을 다 읽으면 배너의 단추가 새로 생긴다. 창을 닫으면 그 단추로 돌아간다.
-		await expect(page.locator('[data-save-banner]')).toContainText('바깥에서 바뀜', wait);
+		await expect(page.locator('[data-save-banner]')).toContainText('다른 곳에서 바뀜', wait);
 		await dialog.getByRole('button', { name: '취소' }).click();
 		await expect(button(page, '덮어쓰기')).toBeFocused();
 
@@ -385,7 +385,7 @@ test('확인 창을 띄운 사이 다른 덱이 저장돼도 바깥 판이 그�
 	await writeFile(deckFile(site), source(theirs));
 	await commit(site, '바깥 제목');
 	const joined = saving.release();
-	await expect(page.locator('[data-save-banner]')).toContainText('바깥에서 바뀜', wait);
+	await expect(page.locator('[data-save-banner]')).toContainText('다른 곳에서 바뀜', wait);
 	await button(page, '덮어쓰기').click();
 	const dialog = overwriting(page);
 	await expect(dialog).toContainText('덱 설정: 덱 제목');
@@ -421,9 +421,9 @@ test('외부 파일 때문에 409로 멈추면 초안과 실패 알림을 남기
 	expect(blocked.status()).toBe(409);
 	await expect(status(page)).toHaveText('저장 못 함');
 	await expect(status(page)).toHaveAttribute('data-pending', '1');
-	const toast = page.locator('[data-sonner-toast]').filter({ hasText: '외부 변경' });
+	const toast = page.locator('[data-sonner-toast]').filter({ hasText: '허브 밖에서' });
 	await expect(toast).toBeVisible();
-	await expect(page.locator('[data-save-banner]')).toContainText('외부 변경');
+	await expect(page.locator('[data-save-banner]')).toContainText('허브 밖에서');
 	await expect(page.getByRole('textbox', { name: '덱 제목' })).toHaveValue(title);
 	expect(await readFile(note, 'utf8')).toBe('바깥에서 작성한 글');
 	await expect(toast.getByRole('button', { name: '다시 시도' })).toBeVisible();
@@ -550,7 +550,7 @@ test('바깥에서 고친 덱을 커밋하면 새로고침 없이 새 제목을 
 	await writeFile(deckFile(site), source(outside));
 	const banner = page.locator('[data-save-banner]');
 	await expect(banner).toContainText('저장 잠김', wait);
-	await expect(banner).toContainText('외부 변경');
+	await expect(banner).toContainText('허브 밖에서');
 	await expect(page.getByRole('textbox', { name: '덱 제목' })).not.toBeEditable();
 
 	await commit(site, '바깥 수정');
@@ -564,7 +564,7 @@ test('바깥에서 고친 덱을 커밋하면 새로고침 없이 새 제목을 
 test('칸을 떠나지 않은 글은 바깥 커밋 뒤에도 남고, 같은 칸이 바뀌면 고른 쪽만 저장한다', async ({ site, page }) => {
 	await titles(page, site);
 	await page.getByRole('radio', { name: '노트', exact: true }).click();
-	const notes = page.getByRole('textbox', { name: '구간 노트', exact: true });
+	const notes = page.getByRole('textbox', { name: '슬라이드 노트', exact: true });
 	await notes.fill('바깥 변경이 와도 남을 글');
 	await expect(status(page)).toHaveText('입력 중');
 	const [first, ...rest] = site.original.segments;
@@ -595,7 +595,7 @@ test('칸을 떠나지 않은 글은 바깥 커밋 뒤에도 남고, 같은 칸�
 test('쓰던 구간이 바깥에서 지워지면 글을 다른 구간에 쓰지 않고 옮겨 적게 남긴다', async ({ site, page }) => {
 	await titles(page, site);
 	await page.getByRole('radio', { name: '노트', exact: true }).click();
-	await page.getByRole('textbox', { name: '구간 노트', exact: true }).fill('지워진 구간의 글');
+	await page.getByRole('textbox', { name: '슬라이드 노트', exact: true }).fill('지워진 구간의 글');
 	const outside = { ...site.original, segments: site.original.segments.slice(1) };
 	await writeFile(deckFile(site), source(outside));
 	await commit(site, '첫 구간 삭제');
@@ -604,7 +604,7 @@ test('쓰던 구간이 바깥에서 지워지면 글을 다른 구간에 쓰지 
 	await expect(rows(page)).toHaveCount(outside.segments.length);
 	await saved(page);
 	expect(await readFile(deckFile(site), 'utf8')).toBe(source(outside));
-	await lost.getByRole('button', { name: '남긴 글 지우기' }).click();
+	await lost.getByRole('button', { name: '남긴 글 삭제' }).click();
 	await expect(lost).toHaveCount(0);
 });
 
@@ -633,7 +633,7 @@ test('쓰던 목록 항목이 바깥에서 지워지면 같은 글이던 다음 
 test('초점이 있던 칸이 걷히면 쓰던 글을 남기기만 하고 저장하지 않는다', async ({ site, page }) => {
 	await titles(page, site);
 	await page.getByRole('radio', { name: '노트', exact: true }).click();
-	await page.getByRole('textbox', { name: '구간 노트', exact: true }).fill('저장하지 않을 노트');
+	await page.getByRole('textbox', { name: '슬라이드 노트', exact: true }).fill('저장하지 않을 노트');
 	// 초점을 옮기지 않고 칸만 걷는다. Chromium은 요소를 떼기 직전에 blur를 보낸다.
 	await page.getByRole('radio', { name: '덱 설정', exact: true }).evaluate((node: HTMLElement) => node.click());
 	await expect(page.locator('[data-draft-lost]').getByRole('textbox')).toHaveValue('저장하지 않을 노트');
@@ -673,7 +673,7 @@ const leftovers = (page: Page) => page.locator('[data-kept-drafts]');
 async function closeWhileWriting(page: Page, site: Site, text: string) {
 	await open(page, site);
 	await page.getByRole('radio', { name: '노트', exact: true }).click();
-	await page.getByRole('textbox', { name: '구간 노트', exact: true }).fill(text);
+	await page.getByRole('textbox', { name: '슬라이드 노트', exact: true }).fill(text);
 	await expect.poll(() => kept(page)).toBe(1);
 }
 
@@ -691,7 +691,7 @@ test('확정하지 못하고 탭이 닫힌 글은 열려 있는 탭에는 보이
 	await expect(leftovers(other)).toContainText('탭과 함께 닫힌 글');
 	expect((await axe(other)).filter(({ impact }) => impact === 'serious' || impact === 'critical')).toEqual([]);
 	await leftovers(other).getByRole('button', { name: '이어서 쓰기' }).click();
-	const notes = other.getByRole('textbox', { name: '구간 노트', exact: true });
+	const notes = other.getByRole('textbox', { name: '슬라이드 노트', exact: true });
 	await expect(notes).toHaveValue('탭과 함께 닫힌 글');
 	await expect(notes).toBeFocused();
 	await expect(leftovers(other)).toHaveCount(0);
@@ -716,7 +716,7 @@ test('남은 글의 칸이 그사이 바뀌었으면 두 값에서 고르게 하
 	await leftovers(next).getByRole('button', { name: '이어서 쓰기' }).click();
 	const choice = next.locator('[data-draft-moved]');
 	await expect(choice).toContainText('그사이 바뀐 노트');
-	await expect(next.getByRole('textbox', { name: '구간 노트', exact: true })).toHaveValue('닫힌 탭의 노트');
+	await expect(next.getByRole('textbox', { name: '슬라이드 노트', exact: true })).toHaveValue('닫힌 탭의 노트');
 	expect(JSON.parse(await readFile(deckFile(site), 'utf8')).segments[0].notes).toBe('그사이 바뀐 노트');
 	await write(next, theirs, () => choice.getByRole('button', { name: '내 글 사용' }).click());
 	expect(await readFile(deckFile(site), 'utf8')).toBe(
@@ -742,5 +742,5 @@ test('덱이 잠긴 동안에는 남은 글을 복사할 수 있고, 넓게 보�
 	await button(next, '넓게 보기').click();
 	await row.getByRole('button', { name: '버리기' }).click();
 	await expect(leftovers(next)).toHaveCount(0);
-	await expect(next.getByRole('application', { name: '편집 무대' })).toBeFocused();
+	await expect(next.getByRole('application', { name: '편집 화면' })).toBeFocused();
 });

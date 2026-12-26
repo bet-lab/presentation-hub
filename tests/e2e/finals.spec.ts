@@ -48,7 +48,7 @@ test('고친 직후에 보관한 최종본이 목록에 서고, 이름을 바꾸
 	const kept = dialog(page).locator('[data-final-kept]');
 	await expect(kept).toBeVisible({ timeout: 120_000 });
 	await expect(kept).toContainText(NAME);
-	await expect(kept).toContainText('슬라이드 1장 · 1단계');
+	await expect(kept).toContainText('슬라이드 1장 · 화면 1개');
 	const id = await kept.getAttribute('data-final-kept');
 	const address = site.url + '/finals/' + id;
 	const [talk] = await Promise.all([page.waitForEvent('popup'), dialog(page).getByRole('link', { name: NAME + ' 발표 (새 탭)' }).click()]);
@@ -82,7 +82,7 @@ test('고친 직후에 보관한 최종본이 목록에 서고, 이름을 바꾸
 	// 이름만 바뀌고 보관한 화면은 그대로다
 	expect(await file()).toBe(html);
 
-	await pick(page, '봄 학회 (고친 판)', '지우기');
+	await pick(page, '봄 학회 (고친 판)', '삭제');
 	await expect(page.getByTestId('final-list-empty')).toBeVisible();
 	await expect.poll(async () => (await fetch(address)).status, WAIT).toBe(404);
 	await press(page, '되돌리기');
@@ -106,7 +106,7 @@ test('고친 직후에 보관한 최종본이 목록에 서고, 이름을 바꾸
 		method: 'DELETE', headers: { origin: site.url, 'content-type': 'application/octet-stream', 'if-match': headers.get('etag') ?? '' }
 	});
 	expect(removed.status).toBe(200);
-	await expect(cards(page)).toContainText('(지운 덱)', WAIT);
+	await expect(cards(page)).toContainText('(삭제한 덱)', WAIT);
 	expect(await file()).toBe(html);
 });
 
@@ -284,7 +284,7 @@ test('덱 목록에서 연 보관 창은 누를 때마다 목록의 지금 판�
 	expect((await send('DELETE', 'application/octet-stream')).status).toBe(200);
 	await expect(card).toHaveCount(0, WAIT);
 	await press(dialog(page), '보관');
-	await expect(dialog(page).getByRole('alert')).toHaveText('덱 목록에 이 덱이 없어 보관하지 않았습니다. 다른 곳에서 지웠는지 확인해 주세요.');
+	await expect(dialog(page).getByRole('alert')).toHaveText('덱 목록에 이 덱이 없어 보관하지 않았습니다. 다른 곳에서 삭제했는지 확인해 주세요.');
 	expect(asked.length).toBe(2);
 });
 
@@ -325,7 +325,7 @@ test('쓸 수 없는 허브에서는 보관과 고치기가 잠기고 발표와 
 	await page.goto('/decks/finals');
 	await expect(cards(page)).toHaveCount(3, WAIT);
 	await pressDeckMenu(page, '봄 학회');
-	for (const name of ['새 덱으로 만들기…', '이름 바꾸기…', '지우기']) {
+	for (const name of ['새 덱으로 만들기…', '이름 바꾸기…', '삭제']) {
 		await expect(page.getByRole('menuitem', { name, exact: true })).toHaveAttribute('aria-disabled', 'true');
 	}
 	await expect(page.getByRole('menuitem', { name: /^내려받기/ })).toHaveAttribute('href', '/finals/' + FINALS[0]?.id + '?download');
@@ -354,7 +354,7 @@ test('덱 목록의 최종본 수를 누르면 그 덱의 것만 걸러 보이�
 	await filter.fill('');
 	await expect(cards(page)).toHaveCount(5);
 	const gone = cards(page).filter({ hasText: '처음 발표' });
-	await expect(gone).toContainText('(지운 덱)');
+	await expect(gone).toContainText('(삭제한 덱)');
 	await expect(gone.getByRole('link', { name: '없는 덱' })).toHaveCount(0);
 	const broken = page.locator('[data-final-id][data-unreadable]');
 	await expect(broken).toContainText('보관한 파일이 기록과 다릅니다.');

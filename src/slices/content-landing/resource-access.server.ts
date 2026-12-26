@@ -50,7 +50,7 @@ type Reader = {
 };
 
 export const readOnly = () => refused(403, '읽기 전용입니다.');
-const paused = () => refused(409, '외부 변경이나 중단 기록을 먼저 확인해 주세요.');
+const paused = () => refused(409, '허브 밖에서 바뀐 파일이나 중단 기록을 먼저 확인해 주세요.');
 const missing = () => refused(404, '실험을 찾지 못했습니다.');
 export const unavailable = () => refused(503, '현재 상태를 확인할 수 없습니다.');
 

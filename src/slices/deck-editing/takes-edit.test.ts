@@ -66,7 +66,7 @@ describe('버전이 있는 구간의 편집', () => {
 	it('나누기는 까닭을 우리말로 알리고 거절한다', () => {
 		expect(applyEdit(deck, { kind: 'split', id: 'a', at: 0.3, newId: 'c', part: 'p' }, scenes)).toEqual({ ok: false, errors: [{
 			rule: 'has-takes', path: '/segments/0/takes',
-			message: '버전이 여러 개인 구간은 나눌 수 없습니다. 쓰지 않는 버전을 지우거나, 구간을 복제해 그 사본을 나누세요.'
+			message: '버전이 여러 개인 슬라이드는 나눌 수 없습니다. 쓰지 않는 버전을 삭제하거나, 슬라이드를 복제해 그 사본을 나누세요.'
 		}] });
 	});
 
@@ -129,7 +129,7 @@ describe('구간을 덱 밖으로 꺼내기', () => {
 			const clipped = clipChosen(view, cut);
 			return typeof clipped === 'object' ? clipped?.message : clipped;
 		};
-		expect(message(true)).toContain('쓰지 않는 버전 1개는 담지 않고 함께 지웠습니다.');
+		expect(message(true)).toContain('쓰지 않는 버전 1개는 담지 않고 함께 삭제했습니다.');
 		expect(message(false)).not.toContain('버전');
 	});
 
@@ -203,11 +203,11 @@ describe('버전을 다루는 연산', () => {
 	});
 
 	it('그사이 없어진 버전은 없다고 알린다', () => {
-		const gone = { rule: 'take-not-found', path: '/take', message: '그 버전이 없습니다. 이미 지웠거나 덱이 바뀌었습니다.' };
+		const gone = { rule: 'take-not-found', path: '/take', message: '그 버전이 없습니다. 이미 삭제했거나 덱이 바뀌었습니다.' };
 		expect(refused(deck, { kind: 'useTake', id: 'a', take: 'none', drawn, commit: null })).toEqual(gone);
 		expect(refused(deck, { kind: 'labelTake', id: 'a', take: 'none', name: '새 이름' })).toEqual(gone);
 		expect(refused(deck, { kind: 'removeTake', id: 'a', take: 'none' })).toEqual(gone);
-		expect(refused(deck, { kind: 'removeTake', id: 'a', take: 'now' }).message).toBe('쓰고 있는 버전은 지울 수 없습니다. 다른 버전으로 바꾼 뒤에 지우세요.');
+		expect(refused(deck, { kind: 'removeTake', id: 'a', take: 'now' }).message).toBe('쓰고 있는 버전은 삭제할 수 없습니다. 다른 버전으로 바꾼 뒤에 삭제하세요.');
 		for (const op of [
 			{ kind: 'useTake', id: 'none', take: 'old', drawn, commit: null }, { kind: 'removeTake', id: 'none', take: 'old' },
 			{ kind: 'keepTake', id: 'none', kept: 'k', made: '2026-12-25', commit: null }
@@ -221,7 +221,7 @@ describe('버전을 다루는 연산', () => {
 		] });
 		const linked = deckOf([{ ...plain, part: 'p' }]);
 		expect(refused(linked, { kind: 'keepTake', id: 'b', kept: 'k', made: '2026-12-25', commit: null }))
-			.toEqual({ rule: 'take-linked', path: '/id', message: '이어진 구간에는 버전을 남길 수 없습니다. 이어진 것을 먼저 푸세요.' });
+			.toEqual({ rule: 'take-linked', path: '/id', message: '이어진 슬라이드에는 버전을 남길 수 없습니다. 먼저 연결을 끊으세요.' });
 		expect(refused(deck, { kind: 'keepTake', id: 'a', kept: 'old', made: '2026-12-25', commit: null }))
 			.toEqual({ rule: 'take-repeated', path: '/kept', message: '새 버전의 id가 이미 있습니다. 다시 시도하세요.' });
 	});

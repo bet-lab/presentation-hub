@@ -7,7 +7,7 @@ const DAY = 86_400_000;
 const deck: DeckJson = {
 	v: 1, id: 'example', title: '덱 이름', theme: 'default', canvas: { w: 1280, h: 720 },
 	segments: [{
-		id: 'a', scene: 'scene', sceneVersion: 1, seed: 0, notes: '구간 노트', beats: [{ at: 0.3 }, { at: 1, notes: '둘째' }],
+		id: 'a', scene: 'scene', sceneVersion: 1, seed: 0, notes: '슬라이드 노트', beats: [{ at: 0.3 }, { at: 1, notes: '둘째' }],
 		props: { title: '제목', items: [{ text: '하나' }, { text: '둘' }], width: 3 }
 	}]
 };
@@ -44,7 +44,7 @@ async function open(shared: DraftBrowser | null, tab: string, time = 1000) {
 
 describe('칸에 지금 적힌 글', () => {
 	it.each([
-		['/title', 'a', '제목'], ['/items/1/text', 'a', '둘'], ['/items/2/text', 'a', null], ['/width', 'a', null], ['notes', 'a', '구간 노트'], ['source', 'a', ''],
+		['/title', 'a', '제목'], ['/items/1/text', 'a', '둘'], ['/items/2/text', 'a', null], ['/width', 'a', null], ['notes', 'a', '슬라이드 노트'], ['source', 'a', ''],
 		['notes@1', 'a', '둘째'], ['notes@0.3', 'a', ''], ['notes@0.5', 'a', null], ['title', null, '덱 이름'], ['/title', 'b', null]
 	])('%s (%s)', (at, segment, text) => {
 		expect(cellText(deck, { at, segment })).toBe(text);
@@ -155,7 +155,7 @@ describe('쓰던 글을 브라우저에 적어 두기', () => {
 		const { store, tick } = await open(shared, 'one');
 		store.keep(cell('/title'), name, { text: '가', origin: '제목' });
 		tick();
-		store.keep(cell('notes'), name, { text: '나', origin: '구간 노트' });
+		store.keep(cell('notes'), name, { text: '나', origin: '슬라이드 노트' });
 		// 둘째 글은 모으는 동안 확정했다
 		store.keep(cell('/title'), name, null, '가');
 		store.keep(cell('notes'), name, null, '나');

@@ -97,7 +97,7 @@ describe('다른 곳의 편집을 얹은 탭', () => {
 		expect(t.titles).toBe('Ab내d');
 		expect(t.view).toMatchObject({ revision, target, chosen: ['c', 'd'] });
 		expect(t.messages).toHaveLength(drawn);
-		expect(t.merged.mock.calls).toEqual([['다른 곳에서 고친 1번 구간을 함께 담았습니다.']]);
+		expect(t.merged.mock.calls).toEqual([['다른 곳에서 고친 1번 슬라이드를 함께 담았습니다.']]);
 		expect(t.state).toMatchObject({ canUndo: true, save: { label: '저장 중', pending: 1, conflict: null } });
 		await t.save('c');
 		expect(t.sent.segments.map(({ props }) => props.title).join('')).toBe('Ab내d');
@@ -115,7 +115,7 @@ describe('다른 곳의 편집을 얹은 탭', () => {
 		await t.outside(deck('exabCd'), 'c');
 		expect(t.titles).toBe('ex내bCd');
 		expect(t.view.segment?.id).toBe('c');
-		expect(t.merged.mock.calls.at(-1)).toEqual(['다른 곳에서 더한 1번, 2번 구간을 함께 담았습니다.']);
+		expect(t.merged.mock.calls.at(-1)).toEqual(['다른 곳에서 더한 1번, 2번 슬라이드를 함께 담았습니다.']);
 	});
 
 	it('보던 구간을 바깥이 지웠으면 가까운 구간으로 가고 이름으로 알린다', async () => {

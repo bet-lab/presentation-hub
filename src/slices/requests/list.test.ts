@@ -61,11 +61,11 @@ it('대상마다 같은 작업 공간과 번호를 유지한다', () => {
 	expect(targetHref(row(null, { theme: 'night-field' }), '/hub')).toBe(root + '/themes?theme=night-field&request=' + id);
 	const region = { x: 0, y: 1, w: 4.5, h: 6 };
 	expect(targetName({ segment: 'a', beat: 0.4, region })).toContain('0.4 · 영역 0, 1 · 4.5 × 6');
-	expect(targetName({ segment: 'a', region, object: { name: '막대', id: '2' } })).toBe('구간 a · 막대 2 · 영역 0, 1 · 4.5 × 6');
+	expect(targetName({ segment: 'a', region, object: { name: '막대', id: '2' } })).toBe('슬라이드 a · 막대 2 · 영역 0, 1 · 4.5 × 6');
 });
 
 it('대상 소실과 형식 오류를 검색하고 원문을 다시 열되 대상으로 이동하지 않는다', () => {
-	const issues = [{ file: demo.file, message: '구간이 없습니다.', path: '/target', rule: 'segment' }];
+	const issues = [{ file: demo.file, message: '슬라이드가 없습니다.', path: '/target', rule: 'segment' }];
 	const missing = { ...demo, issues };
 	const broken = { ...missing, file: 'decks/demo/requests/bad.json', deck: null, id: null, request: null, raw: '오류' };
 	const all = [missing, broken];

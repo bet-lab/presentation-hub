@@ -360,7 +360,7 @@ test('편집 무대를 누른 뒤 단축키 표를 닫으면 허브 덮개에 �
 	await page.keyboard.press('Shift+Slash');
 	const dialog = page.getByRole('dialog', { name: '단축키' });
 	await expect(dialog).toBeVisible();
-	for (const label of ['구간 집기·놓기', '구간 한 칸 옮기기', '구간 복사', '구간 붙여넣기', '선택 삭제', '되돌리기', '다시 실행']) {
+	for (const label of ['슬라이드 집기·놓기', '슬라이드 한 칸 옮기기', '슬라이드 복사', '슬라이드 붙여넣기', '선택 삭제', '되돌리기', '다시 실행']) {
 		await expect(dialog.getByText(label, { exact: true })).toBeVisible();
 	}
 	await page.keyboard.press('Escape');

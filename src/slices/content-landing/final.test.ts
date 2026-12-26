@@ -57,7 +57,7 @@ describe('기록', () => {
 	});
 
 	it.each<[string, unknown, string]>([
-		['객체가 아니다', 3, 'JSON 객체'], ['비었다', null, 'JSON 객체'], ['새로운 판이다', { ...record, v: 2 }, '새로운 판'],
+		['객체가 아니다', 3, 'JSON 객체'], ['비었다', null, 'JSON 객체'], ['새로운 판이다', { ...record, v: 2 }, '새로운 버전'],
 		['판이 없다', { ...record, v: undefined }, ': v'], ['이름이 비었다', { ...record, name: '' }, ': name'], ['날짜가 아니다', { ...record, made: '어제' }, ': made'],
 		['해시가 짧다', { ...record, html: { ...record.html, sha256: 'b' } }, ': html.sha256'],
 		['크기가 음수다', { ...record, html: { ...record.html, size: -1 } }, ': html.size'],

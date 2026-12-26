@@ -11,7 +11,7 @@ export type RatioSearch = { done: number; total: number };
 
 /** 이만큼 새 그림이 오지 않으면 그만 찾는다. 구간이 많은 덱은 다 읽는 데 몇 분이 걸린다 */
 const WAIT_MS = 90_000;
-const UNREAD = '그림을 다 확인하지 못해 모두 만든 모양 그대로 두었습니다. 아래에서 구간마다 고칠 수 있습니다.';
+const UNREAD = '그림을 다 확인하지 못해 모두 만든 모양 그대로 두었습니다. 아래에서 슬라이드마다 고칠 수 있습니다.';
 const CHANGED = '찾는 동안 덱이 바뀌었습니다. 다시 누르세요.';
 
 export const RATIOS: readonly Ratio[] = ['16:9', '16:10'];
@@ -91,7 +91,7 @@ export function createDeckRatio({ current, commit, saved, regions, publish, tell
 		const apply = (redraw: string[]) => {
 			if (!commit({ kind: 'setCanvas', canvas, redraw })) return false;
 			const count = regions();
-			if (count) tell(`열린 요청 ${count}건의 자리가 어긋날 수 있습니다.`);
+			if (count) tell(`열린 요청 ${count}건이 가리키는 위치가 어긋날 수 있습니다.`);
 			return true;
 		};
 		// 낮은 화면에 다시 그리면 아래가 잘릴 수 있어 모두 모양을 그대로 둔다

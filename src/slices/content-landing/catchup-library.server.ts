@@ -44,10 +44,10 @@ export function strandedMessage({ uses, issues }: Stranded, start: boolean): str
 	const stopped = start ? '라이브 변경을 가져오지 않았습니다. 실험은 그대로입니다.' : '해결한 내용을 저장하지 않았습니다.';
 	if (!uses.length) return [stopped + ' 합치면 참고 목록을 읽을 수 없습니다.', ...issues].join('\n');
 	const cases = [
-		['live', false, '라이브에서 지운 참고를 이 실험에서 쓰고 있습니다. 실험의 쓰는 곳에서 뺀 뒤 다시 가져오세요.'],
-		['live', true, '라이브에서 지운 자료의 일부만 남습니다. 다시 가져와 그 항목에서 「라이브 사용」을 고르세요.'],
-		['experiment', false, '이 실험에서 지운 참고를 라이브에서 쓰고 있습니다. 라이브의 쓰는 곳에서 뺀 뒤 다시 가져오세요.'],
-		['experiment', true, '이 실험에서 지운 자료의 일부만 남습니다. 다시 가져와 그 항목에서 「실험 사용」을 고르세요. 라이브의 자료를 남기려면 실험에서 지운 것을 먼저 되돌리세요.']
+		['live', false, '라이브에서 삭제한 참고를 이 실험에서 쓰고 있습니다. 실험의 쓰는 곳에서 뺀 뒤 다시 가져오세요.'],
+		['live', true, '라이브에서 삭제한 자료의 일부만 남습니다. 다시 가져와 그 항목에서 「라이브 사용」을 고르세요.'],
+		['experiment', false, '이 실험에서 삭제한 참고를 라이브에서 쓰고 있습니다. 라이브의 쓰는 곳에서 뺀 뒤 다시 가져오세요.'],
+		['experiment', true, '이 실험에서 삭제한 자료의 일부만 남습니다. 다시 가져와 그 항목에서 「실험 사용」을 고르세요. 라이브의 자료를 남기려면 실험에서 삭제한 것을 먼저 되돌리세요.']
 	] as const;
 	const parts = cases.flatMap(([by, chosen, next]) => {
 		const lines = uses.filter((use) => use.by === by && use.chosen === chosen).map(({ title, users }) => `「${title}」: ${users}에서 씁니다.`);

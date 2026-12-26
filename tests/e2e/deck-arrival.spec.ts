@@ -46,7 +46,7 @@ test('장면 화면에서 두 번 눌러 보내도 한 번만 들어가고, 새�
 	// 새 구간을 고르고 있고, 자리를 알린다
 	await expect(page).toHaveURL((url) => url.searchParams.get('segment') === id);
 	await drawn(page, id);
-	await expect(told(page, `‘두 안 비교’ 장면을 ${before.length + 1}번째 구간으로 넣었습니다.`)).toBeVisible();
+	await expect(told(page, `‘두 안 비교’ 장면을 ${before.length + 1}번째 슬라이드로 넣었습니다.`)).toBeVisible();
 
 	await page.reload();
 	await drawn(page, id);
@@ -70,7 +70,7 @@ test('고른 구간 뒤에 넣고, 알림의 되돌리기로 앞의 덱이 돌�
 	const stored = async (): Promise<DeckJson> => JSON.parse(await library.repo.git('show', file));
 	const third = deck.segments[2].id;
 	const open = () => page.goto(`${hub.url}/decks/demo/edit?segment=${third}&scene=section`);
-	const toast = told(page, '‘간지’ 장면을 4번째 구간으로 넣었습니다.');
+	const toast = told(page, '‘간지’ 장면을 4번째 슬라이드로 넣었습니다.');
 	await open();
 	await expect(segments(page).nth(3)).toBeFocused(READ);
 	// 알림은 30초 뒤에 걷힌다. 저장이 더 걸려도 남아 있게 포인터를 올려 둔다
@@ -84,7 +84,7 @@ test('고른 구간 뒤에 넣고, 알림의 되돌리기로 앞의 덱이 돌�
 
 	await open();
 	await expect(toast).toBeVisible(READ);
-	await button(page, '구간 복제').click();
+	await button(page, '슬라이드 복제').click();
 	await expect(segments(page)).toHaveCount(deck.segments.length + 2);
 	await expect(toast).toHaveCount(0);
 });
@@ -94,8 +94,8 @@ test('없는 장면과 없는 애셋은 까닭을 알리고 주소에서 거두�
 	const puts = putsOf(page);
 	const count = (await (await page.request.get(hub.url + api)).json()).segments.length;
 	for (const [query, reason] of [
-		['scene=gone', '넣으려던 장면이 이 작업 공간에 없습니다.'],
-		['scene=full-image&asset=asset-gone', '넣으려던 애셋이 이 작업 공간에 없습니다.']
+		['scene=gone', '넣으려던 장면이 여기에 없습니다.'],
+		['scene=full-image&asset=asset-gone', '넣으려던 애셋이 여기에 없습니다.']
 	]) {
 		await page.goto(`${hub.url}/decks/demo/edit?${query}`);
 		await expect(page.getByText(reason, { exact: true })).toBeVisible(READ);
@@ -201,7 +201,7 @@ test('애셋 화면에서 보낸 그림을 「큰 그림」에 담아 넣고, �
 	expect(puts).toHaveLength(0);
 	fail = false;
 	await failure.getByRole('button', { name: '다시 시도' }).click();
-	await expect(told(page, `‘${asset.title}’ 그림을 ${length + 1}번째 구간으로 넣었습니다.`)).toBeVisible(READ);
+	await expect(told(page, `‘${asset.title}’ 그림을 ${length + 1}번째 슬라이드로 넣었습니다.`)).toBeVisible(READ);
 	await settled(page);
 	await saved(page);
 	const deck: DeckJson = await (await page.request.get(hub.url + api)).json();

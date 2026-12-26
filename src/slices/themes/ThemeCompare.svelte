@@ -204,7 +204,7 @@
 			failure = value.failure;
 		}).catch(() => {
 			if (!abort.signal.aborted) failure = info
-				? '정지 자리를 다시 불러오지 못했습니다. 마지막으로 확인한 덱을 표시합니다.' : '정지 자리를 불러오지 못했습니다.';
+				? '화면 목록을 다시 불러오지 못했습니다. 마지막으로 확인한 덱을 표시합니다.' : '화면 목록을 불러오지 못했습니다.';
 		}).finally(() => { if (!abort.signal.aborted) checkPending = false; });
 		return () => abort.abort();
 	});
@@ -272,7 +272,7 @@
 		if (!text) return;
 		try {
 			await navigator.clipboard.writeText(text);
-			copied = theme.name + ' 참조를 복사했습니다.';
+			copied = theme.name + ' 주소를 복사했습니다.';
 		} catch { copied = '복사하지 못했습니다.'; }
 	}
 </script>
@@ -310,7 +310,7 @@
 {/snippet}
 
 {#snippet copyButton(theme: ThemeMeta)}
-	<Button variant="ghost" size="icon" aria-label={theme.name + ' 참조 복사'} title={'theme:' + theme.id} onclick={() => copy(theme)}><Copy /></Button>
+	<Button variant="ghost" size="icon" aria-label={theme.name + ' 에이전트용 주소 복사'} title={'theme:' + theme.id} onclick={() => copy(theme)}><Copy /></Button>
 {/snippet}
 
 <div class="min-w-0 break-keep wrap-anywhere [&_button]:transition-none" data-comparison>

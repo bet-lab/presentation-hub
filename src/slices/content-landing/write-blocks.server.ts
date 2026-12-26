@@ -9,8 +9,8 @@ import type { WriterCheckout } from './writer-guard.server.ts';
 /** 연결 워크트리의 인덱스는 개별 폴더에, 브랜치의 잠금은 공용 폴더에 있다. */
 function findLock(writer: WriterCheckout): { stat: Stats; message: string } | undefined {
 	for (const [path, message] of [
-		[join(writer.gitDir, 'index.lock'), 'Git 인덱스가 잠겨 있습니다(index.lock). 잠금을 지우지 말고 Git 작업이 끝난 뒤 다시 확인하세요.'],
-		[join(writer.commonDir, 'refs/heads/main.lock'), '라이브 브랜치가 잠겨 있습니다(main.lock). 잠금을 지우지 말고 Git 작업이 끝난 뒤 다시 확인하세요.']
+		[join(writer.gitDir, 'index.lock'), 'Git 인덱스가 잠겨 있습니다(index.lock). 잠금 파일을 삭제하지 말고 Git 작업이 끝난 뒤 다시 확인하세요.'],
+		[join(writer.commonDir, 'refs/heads/main.lock'), '라이브 브랜치가 잠겨 있습니다(main.lock). 잠금 파일을 삭제하지 말고 Git 작업이 끝난 뒤 다시 확인하세요.']
 	]) {
 		const stat = lstatSync(path, { throwIfNoEntry: false });
 		if (stat) return { stat, message };

@@ -79,7 +79,7 @@ export function blockedDeck({ text, id, media, themes }: BlockedInput, scenes: S
 	const { theme, segments } = read.deck;
 	const missing = new Set(media);
 	const lines = segments.flatMap((segment, index) => placesOf(segment.props, missing).map((keys) =>
-		index + 1 + '번 슬라이드의 ' + fieldAt(segment, keys, scenes).name + ': 매체의 등록 기록이나 파일이 없습니다.'));
+		index + 1 + '번 슬라이드의 ' + fieldAt(segment, keys, scenes).name + ': 그림·영상의 등록 기록이나 파일이 없습니다.'));
 	if (themes && !themes.includes(theme)) lines.unshift('테마 「' + theme + '」: 없거나 테마 검사에 걸려 쓸 수 없습니다.');
 	return lines.length ? refusal(lines) : null;
 }

@@ -160,7 +160,7 @@
 									style:width={rect.width * 100 / width + '%'} style:height={rect.height * 100 / height + '%'}></span>
 							{/if}
 						</div>
-						<p class="text-muted-foreground">그림을 드래그하거나 원본 화소로 범위를 입력하세요. {width} × {height} px</p>
+						<p class="text-muted-foreground">그림을 드래그하거나 원본 픽셀로 범위를 입력하세요. {width} × {height} px</p>
 					{:else if kind === 'clip'}
 						<video class="aspect-video w-full bg-canvas object-contain" aria-label="원본 녹화" bind:this={video}
 							controls muted playsinline src={mediaUrl(options.recording)} onerror={() => mediaError = true}
@@ -197,7 +197,7 @@
 					{/if}
 				{/key}
 				{#if mediaError}
-					<p role="alert">매체를 불러오지 못했습니다.
+					<p role="alert">파일을 불러오지 못했습니다.
 						<Button variant="outline" onclick={() => { attempt++; mediaError = false; }}>다시 보기</Button>
 					</p>
 				{/if}
@@ -246,7 +246,7 @@
 					<summary class="cursor-pointer text-muted-foreground [@media(hover:none)]:py-3">파일 이름 직접 정하기</summary>
 					<label class="flex items-center gap-1">asset-<Input aria-label="애셋 파일 이름" aria-invalid={!named} aria-describedby={hintId}
 						bind:value={slug} maxlength={244} /></label>
-					<p id={hintId} class="text-muted-foreground">영문 소문자와 숫자를 붙임표로 이으세요. 비우면 자동으로 정합니다.</p>
+					<p id={hintId} class="text-muted-foreground">영문 소문자와 숫자를 하이픈으로 이으세요. 비우면 자동으로 정합니다.</p>
 					{#if !named}<p role="status" class="text-destructive">쓸 수 없는 파일 이름입니다. 예: river-map-2</p>{/if}
 				</details>
 				<Button type="submit" class="w-full" disabled={!writable || saving}>{saving ? '저장 중' : '애셋 저장'}</Button>

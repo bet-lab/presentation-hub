@@ -71,7 +71,7 @@ export function usersOf(catalog: RemovalCatalog, target: RemovalTarget): string 
 }
 
 /** 화면과 서버가 같은 문장으로 알린다. */
-export const usedMessage = (users: string) => users + '에서 쓰고 있어 지우지 않았습니다.';
+export const usedMessage = (users: string) => users + '에서 쓰고 있어 삭제하지 않았습니다.';
 
 /** 올릴 때 함께 생긴 원본은 다른 곳에서 쓰지 않으면 애셋과 한 커밋에서 지운다. */
 export function removedItems(catalog: RemovalCatalog, id: string): string[] {

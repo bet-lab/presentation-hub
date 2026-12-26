@@ -89,14 +89,14 @@ test('키보드로 사이드바부터 복사와 판정까지 마치고 연결된
 	await expect(page.locator('button[data-entry]')).toHaveCount(1);
 	await tabTo(page, entry);
 	await page.keyboard.press('Enter');
-	await tabTo(page, button(detail(page), '참조 복사'));
+	await tabTo(page, button(detail(page), '에이전트용 주소 복사'));
 	await page.keyboard.press('Enter');
 	await expect.poll(() => copies).toEqual(['item:' + SITE]);
 	await page.keyboard.press('ControlOrMeta+k');
 	await expect(page.getByRole('dialog', { name: '명령 팔레트' })).toBeVisible();
 	await page.keyboard.press('Escape');
 	// 퇴장 애니메이션 도중이어도 초점이 돌아왔으면 다음 Esc는 패널을 닫아야 한다.
-	await expect(button(detail(page), '참조 복사')).toBeFocused();
+	await expect(button(detail(page), '에이전트용 주소 복사')).toBeFocused();
 	await page.keyboard.press('Escape');
 	await expect(entry).toBeFocused();
 	await expect(detail(page)).toHaveCount(0);
@@ -121,7 +121,7 @@ test('키보드로 사이드바부터 복사와 판정까지 마치고 연결된
 	await expect(memo(page)).toHaveValue(note);
 	await expect(entry).toContainText('좋아요');
 	expect(await head(root)).toBe(initial);
-	await save(page, root, site, button(mark, '판정 저장'), { favorite: true, marks: { like: true, reasons: ['여백'], note } }, true);
+	await save(page, root, site, button(mark, '평가 저장'), { favorite: true, marks: { like: true, reasons: ['여백'], note } }, true);
 	const other = await page.context().newPage();
 	await other.goto(page.url());
 	await expect(memo(other)).toHaveValue(note);
@@ -130,7 +130,7 @@ test('키보드로 사이드바부터 복사와 판정까지 마치고 연결된
 	}
 	await button(judgment(other), '싫어요').click();
 	await expect(button(judgment(other), '가독성')).toBeDisabled();
-	await save(other, root, site, button(judgment(other), '판정 저장'), { marks: { like: false, reasons: [] } });
+	await save(other, root, site, button(judgment(other), '평가 저장'), { marks: { like: false, reasons: [] } });
 	await expect(button(mark, '싫어요')).toHaveAttribute('aria-pressed', 'true', { timeout: WAIT });
 	await expect(memo(page)).toHaveValue(note);
 	expect(await head(repo.root)).toBe(initial);
@@ -188,10 +188,10 @@ test('두 탭의 같은 판을 겹쳐 저장하면 412 뒤 초안을 명시해�
 	});
 	const rejected = page.waitForResponse((r) => r.url() === url && r.request().method() === 'PUT', { timeout: WAIT });
 	try {
-		await button(judgment(page), '판정 저장').click();
+		await button(judgment(page), '평가 저장').click();
 		await arrived.promise;
 		await expect(judgment(page)).toContainText('저장 중');
-		await save(other, root, deck, button(judgment(other), '판정 저장'), {
+		await save(other, root, deck, button(judgment(other), '평가 저장'), {
 			marks: { note: '다른 탭의 메모', like: true, reasons: [] }
 		});
 	} finally {
@@ -201,21 +201,21 @@ test('두 탭의 같은 판을 겹쳐 저장하면 412 뒤 초안을 명시해�
 	const conflict = judgment(page).getByRole('alert');
 	await expect(conflict).toContainText('다른 탭의 메모');
 	await expect(memo(page)).toHaveValue('먼저 쓰던 메모');
-	await expect(button(judgment(page), '판정 저장')).toBeDisabled();
+	await expect(button(judgment(page), '평가 저장')).toBeDisabled();
 	expect(writes).toHaveLength(1);
-	await save(page, root, deck, button(judgment(page), '내 초안 저장'), { marks: { note: '먼저 쓰던 메모' } });
+	await save(page, root, deck, button(judgment(page), '내가 쓴 값 저장'), { marks: { note: '먼저 쓰던 메모' } });
 	expect(new Set(writes).size).toBe(2);
 	await expect(button(judgment(page), '좋아요')).toHaveAttribute('aria-pressed', 'true');
 	await expect(memo(other)).toHaveValue('먼저 쓰던 메모', { timeout: WAIT });
 
 	await memo(page).fill('나중에 버릴 초안');
 	await memo(other).fill('새 서버 값');
-	await save(other, root, deck, button(judgment(other), '판정 저장'), { marks: { note: '새 서버 값' } });
+	await save(other, root, deck, button(judgment(other), '평가 저장'), { marks: { note: '새 서버 값' } });
 	const latest = await head(root);
 	await expect(conflict).toContainText('새 서버 값', { timeout: WAIT });
 	await expect(memo(page)).toBeFocused();
 	await expect(memo(page)).toHaveValue('나중에 버릴 초안');
-	await button(judgment(page), '서버 값 사용').click();
+	await button(judgment(page), '저장된 값 쓰기').click();
 	await expect(memo(page)).toHaveValue('새 서버 값');
 	await expect(conflict).toHaveCount(0);
 	expect(writes).toHaveLength(2);
@@ -230,7 +230,7 @@ test('서버가 본문을 거절하면 초안을 유지하고 다른 항목을 �
 	const long = '메모'.repeat(11_000);
 	await memo(page).fill(long);
 	const response = page.waitForResponse((r) => r.url() === resource(page, deck) && r.request().method() === 'PUT');
-	await button(judgment(page), '판정 저장').click();
+	await button(judgment(page), '평가 저장').click();
 	expect((await response).status()).toBe(413);
 	await expect(judgment(page).getByRole('alert')).toContainText('요청 본문이 너무 큽니다.', { timeout: WAIT });
 	await tile(page, SITE).click();
@@ -250,7 +250,7 @@ test('열어 둔 덱의 4쪽과 메모·초점은 실험 반영 알림 뒤에도
 	item.title = '다시 본 세포 자동자';
 	item.marks = { note: '반영한 메모' };
 	await writeFile(file, JSON.stringify(item));
-	await gitIn(draft)('commit', '-qam', '읽는 순서와 판정');
+	await gitIn(draft)('commit', '-qam', '읽는 순서와 평가');
 	const hub = await library.start();
 	await page.goto(hub.url + FOURTH);
 	await memo(page).fill('화면에 남을 초안');
@@ -261,7 +261,7 @@ test('열어 둔 덱의 4쪽과 메모·초점은 실험 반영 알림 뒤에도
 	await expect(memo(page)).toHaveValue('화면에 남을 초안');
 	await expect(button(detail(page), '4쪽')).toHaveAttribute('aria-pressed', 'true');
 	await expect(page).toHaveURL(hub.url + FOURTH);
-	await button(judgment(page), '서버 값 사용').click();
+	await button(judgment(page), '저장된 값 쓰기').click();
 	await expect(memo(page)).toHaveValue('반영한 메모');
 });
 
@@ -286,7 +286,7 @@ test('허브 소유로 복원한 실험만 저장하고 파일 인수 뒤와 외
 	await command('restore', archive[1], archive[2]);
 	await page.goto(hub.url + '/w/paper' + FOURTH);
 	await memo(page).fill('실험에만 남긴다');
-	await save(page, root, deck, button(judgment(page), '판정 저장'), { marks: { note: '실험에만 남긴다' } });
+	await save(page, root, deck, button(judgment(page), '평가 저장'), { marks: { note: '실험에만 남긴다' } });
 	const saved = await head(root);
 	await command('try', 'paper');
 	await page.reload();
@@ -359,10 +359,10 @@ test('서버가 복구 기록 때문에 503을 보내면 항목별 초안을 그
 	expect((await failed).status()).toBe(503);
 	await expect(judgment(page).getByRole('alert')).toContainText('현재 상태를 확인할 수 없습니다.');
 	await expect(memo(page)).toHaveValue('덱의 초안');
-	await expect(button(judgment(page), '판정 저장')).toBeDisabled();
+	await expect(button(judgment(page), '평가 저장')).toBeDisabled();
 	await unlink(journal);
 	await button(judgment(page), '다시 불러오기').click();
-	await expect(button(judgment(page), '판정 저장')).toBeEnabled({ timeout: WAIT });
+	await expect(button(judgment(page), '평가 저장')).toBeEnabled({ timeout: WAIT });
 	await expect(banner).toHaveCount(0);
 	await expect(memo(page)).toHaveValue('덱의 초안');
 	await tile(page, SITE).click();
@@ -418,7 +418,7 @@ test.describe('좁은 화면에서 참고 주소 열기', () => {
 		const other = await page.context().newPage();
 		await other.goto(hub.url + '/library?item=' + SITE);
 		await button(judgment(other), '좋아요').click();
-		await save(other, library.repo.root, site, button(judgment(other), '판정 저장'), { marks: { like: true, reasons: [] } });
+		await save(other, library.repo.root, site, button(judgment(other), '평가 저장'), { marks: { like: true, reasons: [] } });
 		await expect(tile(page, SITE)).toContainText('좋아요', { timeout: WAIT });
 		await expect(field).toBeFocused();
 		await expect(field).toHaveValue('읽던 곳에 남을 초안');

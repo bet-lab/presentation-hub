@@ -75,17 +75,17 @@ export function changedValues({ now, next, moved, both, causes }: Row, scenes: r
 		...tell('props', () => tableValues('', { ...made, ...old, ...made }, a.props, b.props, names)),
 		...tell('adjust', () => elementValues(a, b, scenes, names)),
 		...tell('canvas', () => fitValues(a, b, names)),
-		...(moved ? row('자리', now.number, next.number, now.number + '번째', next.number + '번째') : []),
+		...(moved ? row('순서', now.number, next.number, now.number + '번째', next.number + '번째') : []),
 		...tell('enter', () => enterValues(a, b, names)),
 		...tell('beats', () => beatValues(a, b)),
 		...tell('source', () => row('출처', a.source, b.source, a.source ?? '', b.source ?? '')),
-		...tell('pageFrame', () => row('쪽 틀', a.pageFrame, b.pageFrame, frame(a), frame(b))),
+		...tell('pageFrame', () => row('쪽 번호와 출처', a.pageFrame, b.pageFrame, frame(a), frame(b))),
 		...tell('notes', () => noteValues(a, b)),
 		...tell('takes', () => takeValues(a, b, causes.includes('takes')))
 	];
 }
 
-const frame = ({ pageFrame }: ValueSegment) => pageFrame === false ? '이 구간만 끔' : '덱 설정을 따름';
+const frame = ({ pageFrame }: ValueSegment) => pageFrame === false ? '이 슬라이드만 끔' : '덱 설정을 따름';
 
 function word(field: Field | undefined, value: unknown, names: EditorNames): string {
 	if (value === undefined || value === null || value === '') return '';
@@ -96,8 +96,8 @@ function word(field: Field | undefined, value: unknown, names: EditorNames): str
 		return Object.entries(value).filter(([key]) => key !== field?.tag).map(([key, item]) => word(inner?.[key], item, names)).filter(Boolean).join(' · ');
 	}
 	const text = String(value);
-	if (field?.kind === 'media' || text.startsWith('media:')) return '매체';
-	if (field?.kind === 'beat') return value === 0 ? '도착' : '멈춤점 ' + text;
+	if (field?.kind === 'media' || text.startsWith('media:')) return '그림·영상';
+	if (field?.kind === 'beat') return value === 0 ? '첫 화면' : Number(value) + 1 + '번째 화면';
 	if (field?.kind === 'color' || field?.kind === 'select') return names.option(text);
 	return field?.unit ? text + (field.unit === '%' ? '' : ' ') + field.unit : text;
 }
@@ -115,8 +115,8 @@ function fieldValues(label: string, field: Field | undefined, a: unknown, b: unk
 		return tableValues(label, field.cases?.[String(a[field.tag])] ?? {}, a, b, names);
 	}
 	const [before, after] = [word(field, a, names), word(field, b, names)];
-	if (before !== '매체' || after !== '매체') return row(label, a, b, before, after);
-	return [{ label, before: '이전 매체', after: '새 매체' }];
+	if (before !== '그림·영상' || after !== '그림·영상') return row(label, a, b, before, after);
+	return [{ label, before: '이전 파일', after: '새 파일' }];
 }
 
 /** 장면이 선언한 차례로 적고, 선언에 없는 칸은 뒤에 둔다. */
@@ -196,14 +196,14 @@ function enterValues(a: ValueSegment, b: ValueSegment, names: EditorNames) {
 	const enter = ({ enter }: ValueSegment) => !enter ? names.entrance('cut')
 		: [names.entrance(enter.kind), enter.dur === undefined ? '' : seconds(enter.dur), enter.ease].filter(Boolean).join(' · ');
 	const part = ({ part }: ValueSegment) => part === undefined ? '' : '같은 그림에서 이어짐';
-	return [...row('들어오는 전환', a.enter ?? { kind: 'cut' }, b.enter ?? { kind: 'cut' }, enter(a), enter(b), '설정'), ...row('이어진 구간', a.part, b.part, part(a), part(b))];
+	return [...row('들어오는 전환', a.enter ?? { kind: 'cut' }, b.enter ?? { kind: 'cut' }, enter(a), enter(b), '설정'), ...row('이어진 슬라이드', a.part, b.part, part(a), part(b))];
 }
 
 /** 멈춤점은 진행도가 같은 것끼리 견준다. 수가 그대로면 차례로 견줘 옮긴 것까지 맞춘다. */
 function beatPairs(a: ValueSegment, b: ValueSegment) {
 	return b.beats.flatMap((beat, index) => {
 		const old = a.beats.length === b.beats.length ? a.beats[index] : a.beats.find(({ at }) => at === beat.at);
-		return old ? [{ label: '멈춤점 ' + (index + 1), old, beat }] : [];
+		return old ? [{ label: index + 2 + '번째 화면', old, beat }] : [];
 	});
 }
 
@@ -215,7 +215,7 @@ function beatValues(a: ValueSegment, b: ValueSegment) {
 	].filter(Boolean).join(' · ') || '기본값';
 	const at = ({ beats }: ValueSegment) => beats.map((beat) => beat.at);
 	return [
-		...row('구간 범위', a.range, b.range, range(a), range(b)), ...row('멈춤점', at(a), at(b), places(a), places(b)),
+		...row('슬라이드 범위', a.range, b.range, range(a), range(b)), ...row('멈춤 지점', at(a), at(b), places(a), places(b)),
 		...beatPairs(a, b).flatMap(({ label, old, beat }) => row(label, timing(old), timing(beat), timing(old), timing(beat)))
 	];
 }
@@ -225,10 +225,10 @@ function noteValues(a: ValueSegment, b: ValueSegment) {
 	const note = (label: string, before = '', after = '') => row(label, before, after, before, after);
 	const placed = a.beats.length === b.beats.length ? pairs : pairs.filter(({ old, beat }) => old.notes !== beat.notes);
 	const lost = a.beats.filter((beat) => beat.notes && !pairs.some(({ old }) => old === beat));
-	const added = b.beats.flatMap((beat, index) => beat.notes && !pairs.some((pair) => pair.beat === beat) ? [{ label: '멈춤점 ' + (index + 1), beat }] : []);
+	const added = b.beats.flatMap((beat, index) => beat.notes && !pairs.some((pair) => pair.beat === beat) ? [{ label: index + 2 + '번째 화면', beat }] : []);
 	return [
-		...note('구간 노트', a.notes, b.notes), ...placed.flatMap(({ label, old, beat }) => note(label + ' 노트', old.notes, beat.notes)),
-		...added.flatMap(({ label, beat }) => note(label + ' 노트', '', beat.notes)), ...lost.flatMap(({ notes }) => note('뺀 멈춤점의 노트', notes, ''))
+		...note('슬라이드 노트', a.notes, b.notes), ...placed.flatMap(({ label, old, beat }) => note(label + ' 노트', old.notes, beat.notes)),
+		...added.flatMap(({ label, beat }) => note(label + ' 노트', '', beat.notes)), ...lost.flatMap(({ notes }) => note('뺀 화면의 노트', notes, ''))
 	];
 }
 

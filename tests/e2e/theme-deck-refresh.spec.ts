@@ -31,8 +31,8 @@ test('유효하지 않거나 사라진 덱은 확대 무대와 이동을 멈추�
 			await expect(warning).toContainText(missing ? '덱을 찾지 못했습니다' : '덱을 열 수 없습니다', { timeout: WAIT });
 			await expect(stage(page)).toHaveCount(0);
 			await expect(stop(page)).toBeDisabled();
-			await expect(button(page, '이전 정지 자리')).toBeDisabled();
-			await expect(button(page, '다음 정지 자리')).toBeDisabled();
+			await expect(button(page, '이전 화면')).toBeDisabled();
+			await expect(button(page, '다음 화면')).toBeDisabled();
 			await page.keyboard.press('ArrowLeft');
 			await expect(page).toHaveURL(url);
 			if (missing) await rename(backup, file);

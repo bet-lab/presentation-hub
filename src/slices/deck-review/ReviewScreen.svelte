@@ -32,7 +32,7 @@
 	const unreadable = $derived(!!deck && deck.kind !== 'removed' && !deck.canvas.next);
 	const total = $derived(view.decks.reduce((sum, { segments }) => sum + segments.length, 0));
 	const some = $derived(!!deck || !!changes?.outside.length || !!view.pending);
-	const summary = $derived(!deck ? changes?.outside.length ? `구간 밖의 파일 ${changes.outside.length}개가 바뀌었습니다.` : '바뀐 구간이 없습니다.'
+	const summary = $derived(!deck ? changes?.outside.length ? `슬라이드 밖의 파일 ${changes.outside.length}개가 바뀌었습니다.` : '바뀐 슬라이드가 없습니다.'
 		: unreadable ? '실험의 덱 파일을 읽을 수 없습니다.' : summaryText({ ...view.summary, kind: deck.kind }));
 	/** 저장만 안 한 실험이면 바뀐 구간은 없어도 부탁할 말이 있다. */
 	const barred = $derived(some || !!changes?.blocks.length);
@@ -73,7 +73,7 @@
 {#snippet decide(place: string)}
 	<Button size="lg" variant="outline" class={['ask', TALL]} aria-label="부탁할 글 복사" title="부탁할 글 복사" onclick={() => copy(view.ask())}><Copy /><span>부탁할 글 복사</span></Button>
 	{#if view.notes.length}
-		<Button size="lg" class={TALL} disabled={!view.returnable} onclick={() => view.giveBack()}>{review.doing === 'return' ? '보내는 중' : `고칠 점 ${view.notes.length}개 돌려보내기`}</Button>
+		<Button size="lg" class={TALL} disabled={!view.returnable} onclick={() => view.giveBack()}>{review.doing === 'return' ? '보내는 중' : `고칠 점 ${view.notes.length}개 보내기`}</Button>
 	{/if}
 	<Button size="lg" class={TALL} variant={view.notes.length ? 'outline' : 'default'} disabled={!view.approvable} aria-describedby={notice ? id + '-notice' : undefined}
 		data-approve={place} onclick={approve}>{review.doing === 'land' ? '합치는 중' : '라이브에 합치기'}</Button>
@@ -86,7 +86,7 @@
 	{#if review.landed}
 		<section class="grid justify-items-start gap-3 p-page md:p-6" role="status" data-landed>
 			<h2 class="text-xl font-semibold">라이브에 합쳤습니다.</h2>
-			<p class="text-muted-foreground break-keep">{total ? `구간 ${total}개가 라이브 덱에 들어갔습니다. 덱 이력에서 합치기 전으로 되돌릴 수 있습니다.` : '실험에서 바꾼 파일이 라이브에 들어갔습니다.'}</p>
+			<p class="text-muted-foreground break-keep">{total ? `슬라이드 ${total}장이 라이브 덱에 들어갔습니다. 덱 이력에서 합치기 전으로 되돌릴 수 있습니다.` : '실험에서 바꾼 파일이 라이브에 들어갔습니다.'}</p>
 			{#each review.looks as line, index (index)}<p class="text-muted-foreground break-keep wrap-anywhere">{line}</p>{/each}
 			{#if deck && deck.kind !== 'removed'}
 				<Button size="lg" class={TALL} href={landed}>라이브 덱 열기</Button>
@@ -100,7 +100,7 @@
 				<p role="alert" class="break-keep">{review.failure.message}</p>
 				{@render again()}
 			{:else}
-				<p role="status" class="text-muted-foreground">바뀐 구간을 찾고 있습니다.</p>
+				<p role="status" class="text-muted-foreground">바뀐 슬라이드를 찾고 있습니다.</p>
 			{/if}
 		</section>
 	{:else}
@@ -150,12 +150,12 @@
 			<div class="body">
 				<ChangeList {view} outside={changes.outside} />
 				<section class="grid content-start gap-3 p-page">
-					{#if unreadable}<p role="status">실험의 덱 파일을 읽을 수 없습니다.</p>{:else}<p>바뀐 구간이 없습니다.</p>{/if}
+					{#if unreadable}<p role="status">실험의 덱 파일을 읽을 수 없습니다.</p>{:else}<p>바뀐 슬라이드가 없습니다.</p>{/if}
 					<ChangeNotes {view} />
 				</section>
 			</div>
 		{:else}
-			<section class="p-page md:p-6" data-empty><p>라이브와 달라진 구간이 없습니다.</p></section>
+			<section class="p-page md:p-6" data-empty><p>라이브와 달라진 슬라이드가 없습니다.</p></section>
 		{/if}
 		{#if barred}<div class={['bottom border-t bg-background', { full: view.notes.length }]}>{@render decide('bottom')}</div>{/if}
 	{/if}

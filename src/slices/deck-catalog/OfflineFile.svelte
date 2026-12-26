@@ -22,7 +22,7 @@
 	const WAITS = {
 		checking: '파일을 만들고 검사하는 중입니다. 끝나면 여기에서 받을 수 있습니다.',
 		failed: '검사에 실패해 받을 수 있는 파일이 없습니다. 덱을 고쳐 저장하면 파일을 다시 만듭니다.',
-		empty: '구간이 없어 만든 파일이 없습니다. 구간을 넣고 저장하면 파일을 만듭니다.'
+		empty: '슬라이드가 없어 만든 파일이 없습니다. 슬라이드를 넣고 저장하면 파일을 만듭니다.'
 	} satisfies Partial<Record<DeckBakeJson['state'], string>>;
 	const made = $derived(deck?.bake?.state);
 	const wait = $derived(made === 'ready' || made === 'placeholder' ? null : made === undefined ? '덱이 목록에 없습니다.' : WAITS[made]);
@@ -45,7 +45,7 @@
 		</Dialog.Header>
 		<div class="grid gap-2">
 			<p>발표자 노트도 파일에 함께 들어갑니다. 파일을 받은 사람이 노트를 읽을 수 있습니다.</p>
-			<p role="status" class="text-muted-foreground empty:hidden" data-testid="offline-state">{wait ?? (made === 'placeholder' ? '자리 표시가 남은 구간도 그대로 들어 있습니다.' : '')}</p>
+			<p role="status" class="text-muted-foreground empty:hidden" data-testid="offline-state">{wait ?? (made === 'placeholder' ? '비워 둔 칸이 있는 슬라이드도 그대로 들어 있습니다.' : '')}</p>
 		</div>
 		<Dialog.Footer>
 			<Button variant="outline" onclick={() => { open = false; }}>취소</Button>

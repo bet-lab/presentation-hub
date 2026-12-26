@@ -242,7 +242,7 @@ export async function pendingReason(target: WriterCheckout, name: string): Promi
 	} catch (error) {
 		const folder = nestedFolder(error);
 		if (folder === null) throw error;
-		return '실험을 지우기 전에 다른 Git 저장소이거나 읽을 수 없는 폴더를 찾아 멈췄습니다. ' +
+		return '실험을 삭제하기 전에 다른 Git 저장소이거나 읽을 수 없는 폴더를 찾아 멈췄습니다. ' +
 			JSON.stringify(join(moved, folder)) + ' 폴더를 작업 사본 밖으로 옮긴 뒤 허브 서버를 다시 시작하면 보관을 마칩니다.';
 	}
 }

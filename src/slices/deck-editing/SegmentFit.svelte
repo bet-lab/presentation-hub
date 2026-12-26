@@ -16,7 +16,7 @@
 {#if segment && made}
 	<div class="grid gap-1 border-b pb-4" data-segment-fit>
 		<h3 class="font-semibold">화면 맞춤</h3>
-		<p class="text-2xs text-muted-foreground">{madeWith(ratioName(made))} 구간입니다. {linked ? '이어진 구간이 함께 바뀝니다.' : ''}</p>
+		<p class="text-2xs text-muted-foreground">{madeWith(ratioName(made))} 슬라이드입니다. {linked ? '이어진 슬라이드가 함께 바뀝니다.' : ''}</p>
 		<ToggleGroup.Root type="single" variant="outline" class="w-full" aria-label="화면 맞춤" disabled={!view.writable}
 			bind:value={() => made.fit ?? 'keep', (next) => {
 				if (next) issue = submit({ view, actions }, { kind: 'setFit', keep: next === 'keep' ? [segment.id] : [], redraw: next === 'redraw' ? [segment.id] : [] });

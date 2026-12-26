@@ -84,9 +84,9 @@ function captureCanvas(screen: Screen, anchor: SceneAnchor, rect: MorphRect, siz
 }
 
 function visibleRect(screen: Screen, rect: MorphRect | InvalidValue): MorphRect | string {
-	if (rect instanceof InvalidValue) return '앵커 사각형이 비었거나 수가 유한하지 않다';
+	if (rect instanceof InvalidValue) return '요소의 크기가 0이거나 올바른 수가 아니다';
 	if (rect.x >= screen.width || rect.y >= screen.height || rect.x + rect.width <= 0 || rect.y + rect.height <= 0) {
-		return '무대 밖에 있다';
+		return '화면 밖에 있다';
 	}
 	return rect;
 }
@@ -96,7 +96,7 @@ export function capture(placed: Placed, screen: Screen, name: string): Picture |
 	try {
 		const elements = screen.nodes.get(name) ?? [];
 		const anchor = placed.mounted.collectAnchor?.(name);
-		if (elements.length + (anchor ? 1 : 0) > 1) return '같은 이름의 앵커가 여럿이다';
+		if (elements.length + (anchor ? 1 : 0) > 1) return '같은 이름의 요소가 여럿이다';
 		if (anchor) {
 			const { x, y, width, height } = anchor.rect;
 			// 장면은 제 좌표로 답한다. 무대에 줄여 놓은 장면이면 무대 좌표로 옮긴다
@@ -105,7 +105,7 @@ export function capture(placed: Placed, screen: Screen, name: string): Picture |
 			return typeof rect === 'string' ? rect : captureCanvas(screen, anchor, rect, { width, height }, placed.frame.target);
 		}
 		const source = elements[0];
-		if (!source) return '앵커가 없다';
+		if (!source) return '이어질 요소가 없다';
 		if (!(source instanceof HTMLElement)) return 'HTML 요소가 아니다';
 		const box = source.getBoundingClientRect();
 		const rect = visibleRect(screen, MorphRect.parse(

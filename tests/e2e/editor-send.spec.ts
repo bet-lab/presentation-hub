@@ -28,7 +28,7 @@ test.use({
 const dialog = (page: Page) => page.getByRole('dialog', { name: /다른 덱으로 보내기$/ });
 const more = (page: Page, title: string) => button(page, title + ' 메뉴');
 const deckRow = (page: Page, text: string) => dialog(page).locator('label').filter({ hasText: text });
-const place = (page: Page) => dialog(page).getByRole('combobox', { name: '놓을 자리' });
+const place = (page: Page) => dialog(page).getByRole('combobox', { name: '넣을 위치' });
 const go = (page: Page, word: '복사' | '이동') => button(dialog(page).locator('[data-slot="dialog-footer"]'), word);
 const toasts = (page: Page) => page.locator('[data-sonner-toast]');
 const toast = (page: Page, text: string) => toasts(page).filter({ hasText: text });
@@ -61,7 +61,7 @@ test('둘을 옮기는 동안 창이 닫히지 않고, 커밋 하나로 두 덱�
 	await open(page, site, outline);
 	await pickTwo(page);
 	await openSend(page, '이동', 'article');
-	await expect(dialog(page)).toContainText('구간 2개를 다른 덱으로 보내기');
+	await expect(dialog(page)).toContainText('슬라이드 2장을 다른 덱으로 보내기');
 	await expect(dialog(page)).toContainText('열린 요청 1건은 원래 덱에 남습니다.');
 	await expect(dialog(page)).not.toContainText('받는 덱은 16:');
 	let release = () => {};
@@ -84,7 +84,7 @@ test('둘을 옮기는 동안 창이 닫히지 않고, 커밋 하나로 두 덱�
 	await expect(page.getByText('읽기 전용')).toHaveCount(0);
 	await expect(page.locator('[data-element-hint]')).toBeVisible();
 	release();
-	await expect(toast(page, '구간 2개를 「글」 덱으로 이동했습니다.')).toBeVisible(SAVE);
+	await expect(toast(page, '슬라이드 2장을 「글」 덱으로 이동했습니다.')).toBeVisible(SAVE);
 	await expect(dialog(page)).toHaveCount(0);
 	expect(await page.evaluate(() => document.body.dataset.alerted)).toBeUndefined();
 	await expect(heading(page, 's')).toBeFocused();
@@ -111,7 +111,7 @@ test('옮긴 뒤 ⌘Z로 돌아온 구간은 받는 덱에 남았다고 알리�
 	await openSend(page, '이동', 'article');
 	await go(page, '이동').click();
 	const sent = toast(page, '이동했습니다.');
-	const left = toast(page, '되돌린 구간이 「글」 덱에도 남아 있습니다.');
+	const left = toast(page, '되돌린 슬라이드가 「글」 덱에도 남아 있습니다.');
 	await expect(sent).toBeVisible(SAVE);
 	// 옮기기 전의 판에 있는 구간은 이 덱에 돌아온 것이 아니다. 받는 덱의 것이 하나뿐인 사본이다
 	await button(page, '이력').click();
@@ -128,8 +128,8 @@ test('옮긴 뒤 ⌘Z로 돌아온 구간은 받는 덱에 남았다고 알리�
 	await expect(left).toHaveCount(0);
 	await page.keyboard.press('ControlOrMeta+z');
 	await expect(left).toBeVisible();
-	await button(left, '받는 덱에서 지우기').click();
-	await expect(toast(page, '「글」 덱에서 지웠습니다.')).toBeVisible(SAVE);
+	await button(left, '받는 덱에서 삭제').click();
+	await expect(toast(page, '「글」 덱에서 삭제했습니다.')).toBeVisible(SAVE);
 	expect(await raw(site, 'article')).toBe(before);
 	expect(await deck(site, 'outline')).toEqual(outline);
 	await expect(button(page, '다시 실행')).toBeDisabled();
@@ -176,7 +176,7 @@ test('제목을 고치고 곧바로 이동하면 저장을 마치고 옮긴다. 
 	await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
 	holding = false;
 	answer.resolve();
-	await expect(toast(page, '구간 1개를 「글」 덱으로 이동했습니다.')).toBeVisible(SAVE);
+	await expect(toast(page, '슬라이드 1장을 「글」 덱으로 이동했습니다.')).toBeVisible(SAVE);
 	await page.unrouteAll({ behavior: 'ignoreErrors' });
 	const [, edited = ''] = (await site.git('log', '--format=%H', start + '..HEAD', '--', 'decks/outline/deck.json')).trim().split('\n');
 	expect(titles(await deck(site, 'outline', edited))).toContain('고친 제목');
@@ -189,7 +189,7 @@ test('⌘Z로 돌아온 구간을 다른 덱으로 다시 옮겨도 먼저 보�
 	await openSend(page, '이동', 'article');
 	await go(page, '이동').click();
 	await expect(toast(page, '「글」 덱으로 이동했습니다.')).toBeVisible(SAVE);
-	const back = toast(page, '되돌린 구간이 「글」 덱에도 남아 있습니다.');
+	const back = toast(page, '되돌린 슬라이드가 「글」 덱에도 남아 있습니다.');
 	await page.keyboard.press('ControlOrMeta+z');
 	await expect(back).toBeVisible();
 
@@ -197,15 +197,15 @@ test('⌘Z로 돌아온 구간을 다른 덱으로 다시 옮겨도 먼저 보�
 	await openSend(page, '이동', '책');
 	await go(page, '이동').click();
 	await expect(toast(page, '「책」 덱으로 이동했습니다.')).toBeVisible(SAVE);
-	const left = toast(page, '「글」 덱에 보낸 구간이 남아 있습니다.');
+	const left = toast(page, '「글」 덱에 보낸 슬라이드가 남아 있습니다.');
 	await expect(left).toBeVisible();
-	await expect(left.getByRole('button', { name: '받는 덱에서 지우기' })).toHaveCount(0);
+	await expect(left.getByRole('button', { name: '받는 덱에서 삭제' })).toHaveCount(0);
 	await expect(back).toHaveCount(0);
 
 	await page.keyboard.press('ControlOrMeta+z');
-	await expect(button(back, '받는 덱에서 지우기')).toHaveCount(1);
+	await expect(button(back, '받는 덱에서 삭제')).toHaveCount(1);
 	await expect(left).toHaveCount(0);
-	await expect(toast(page, '되돌린 구간이 「책」 덱에도 남아 있습니다.')).toHaveCount(1);
+	await expect(toast(page, '되돌린 슬라이드가 「책」 덱에도 남아 있습니다.')).toHaveCount(1);
 	await page.keyboard.press('ControlOrMeta+Shift+z');
 	await expect(left).toHaveCount(1);
 	const [, added] = (await deck(site, 'article')).segments;
@@ -292,15 +292,15 @@ test('자리를 고르는 사이 받는 덱이 바뀌면 보내지 않고 자리
 	expect(put.status()).toBe(204);
 	const kept = await raw(site, 'book');
 	await go(page, '복사').click();
-	await expect(dialog(page).getByRole('alert')).toHaveText('받는 덱이 그 사이 바뀌었습니다. 놓을 자리를 확인하고 다시 누르세요.');
-	await expect(place(page)).toHaveText('자리를 고르세요');
-	await expect(deckRow(page, '책')).toContainText('2구간');
+	await expect(dialog(page).getByRole('alert')).toHaveText('받는 덱이 그 사이 바뀌었습니다. 넣을 위치를 확인하고 다시 누르세요.');
+	await expect(place(page)).toHaveText('위치를 고르세요');
+	await expect(deckRow(page, '책')).toContainText('슬라이드 2장');
 	await expect(go(page, '복사')).toBeDisabled();
 	expect(await raw(site, 'book')).toBe(kept);
 	await place(page).click();
 	await page.getByRole('option', { name: '맨 앞' }).click();
 	await go(page, '복사').click();
-	const sent = toast(page, '구간 1개를 「책」 덱으로 복사했습니다.');
+	const sent = toast(page, '슬라이드 1장을 「책」 덱으로 복사했습니다.');
 	await expect(sent).toBeVisible(SAVE);
 	const [added] = (await deck(site, 'book')).segments;
 	expect(added?.props.title).toBe('구간 2');
@@ -364,7 +364,7 @@ test('비율이 다른 덱으로 복사하면 모양이 같고, 붙여 넣은 �
 	await open(page, site, tall);
 	await heading(page, 'opening').press('Enter');
 	await page.keyboard.press('ControlOrMeta+v');
-	const pasted = toast(page, '16:9로 만든 구간이라 모양 그대로 가운데에 놓았습니다.');
+	const pasted = toast(page, '16:9로 만든 슬라이드라 모양 그대로 가운데에 놓았습니다.');
 	await expect(pasted).toBeVisible();
 	await button(pasted, '다시 그리기').click();
 	await expect(page.locator('[data-save-status]')).toHaveText('저장됨', SAVE);
@@ -388,7 +388,7 @@ test('읽기 전용 덱에서는 복사만 되고, 받는 덱이 읽기 전용�
 	await expect(page.getByRole('menuitem', { name: '다른 덱으로 이동…' })).toHaveAttribute('aria-disabled', 'true');
 	await page.getByRole('menuitem', { name: '다른 덱으로 복사…' }).click();
 	await expect(dialog(page).getByRole('radio', { name: '이동', exact: true })).toBeDisabled();
-	await expect(dialog(page)).toContainText('이어진 구간 2개 가운데 일부입니다.');
+	await expect(dialog(page)).toContainText('이어진 슬라이드 2장 가운데 일부입니다.');
 	await deckRow(page, '책').click();
 	await expect(dialog(page).getByRole('alert')).toHaveText('받는 덱은 읽기 전용입니다.', READ);
 	await expect(go(page, '복사')).toBeDisabled();
@@ -409,7 +409,7 @@ test('키보드만으로 창을 열어 보내고, 닫으면 메뉴를 연 단추
 	const menu = more(page, '구간 1');
 	await expect(menu).toBeEnabled();
 	await menu.press('Enter');
-	await expect(page.getByRole('menu', { name: '구간 메뉴' })).toBeVisible();
+	await expect(page.getByRole('menu', { name: '슬라이드 메뉴' })).toBeVisible();
 	const item = page.getByRole('menuitem', { name: '다른 덱으로 이동…' });
 	for (let i = 0; i < 8 && !await item.evaluate((node) => node === document.activeElement); i++) await page.keyboard.press('ArrowDown');
 	await page.keyboard.press('Enter');
@@ -435,7 +435,7 @@ test('키보드만으로 창을 열어 보내고, 닫으면 메뉴를 연 단추
 	await expect(place(page)).toHaveText('맨 앞');
 	await tabTo(page, go(page, '이동'));
 	await page.keyboard.press('Enter');
-	await expect(toast(page, '구간 1개를 「책」 덱으로 이동했습니다.')).toBeVisible(SAVE);
+	await expect(toast(page, '슬라이드 1장을 「책」 덱으로 이동했습니다.')).toBeVisible(SAVE);
 	await expect(heading(page, 'q')).toBeFocused();
 	expect(titles(await deck(site, 'book'))).toEqual(['구간 1', '처음', '가운데', '마지막']);
 });

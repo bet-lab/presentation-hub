@@ -79,7 +79,7 @@
 			options={field.options.map((option) => ({ value: option, label: optionName(option) }))} choose={(next) => change(next)} />
 	{:else if field.kind === 'beat'}
 		<InspectorChoice label={field.label} description={field.description} {name} value={String(value)} {disabled}
-			options={[{ value: '0', label: '도착' }, ...beats.map((_, i) => ({ value: String(i + 1), label: '멈춤점 ' + (i + 1) }))]}
+			options={[{ value: '0', label: '첫 화면' }, ...beats.map((_, i) => ({ value: String(i + 1), label: i + 2 + '번째 화면' }))]}
 			choose={(next) => change(Number(next))} />
 	{/if}
 {/snippet}

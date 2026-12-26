@@ -20,7 +20,7 @@ export function todayName(now: number, names: readonly string[]): string {
 	return name;
 }
 
-export const lengthText = ({ slides, stops }: Pick<FinalRow, 'slides' | 'stops'>): string => `슬라이드 ${slides}장 · ${stops}단계`;
+export const lengthText = ({ slides, stops }: Pick<FinalRow, 'slides' | 'stops'>): string => `슬라이드 ${slides}장 · 화면 ${stops}개`;
 
 /** 내려받을 파일의 크기. 1MB 보다 작으면 KB 로 적는다 */
 export const sizeText = (bytes: number): string =>

@@ -34,7 +34,7 @@ it.each(['카드', '표', '휴대폰의 표'] as const)('빈 덱의 발표는 �
 	open(form, listOf(row('blank', 'empty', 0), row('talk', 'ready')));
 	const present = deck('blank')?.querySelector<HTMLButtonElement>('[data-testid="deck-present"]');
 	expect([present?.disabled, present?.getAttribute('href')]).toEqual([true, null]);
-	expect(deck('blank')?.textContent.match(/구간이 없습니다/g) ?? []).toHaveLength(form === '표' ? 0 : 1);
+	expect(deck('blank')?.textContent.match(/슬라이드가 없습니다/g) ?? []).toHaveLength(form === '표' ? 0 : 1);
 	expect(deck('talk')?.querySelector('[data-testid="deck-present"]')?.getAttribute('href')).toBe('/talk');
 	// 그리지 않은 줄을 제목의 설명으로 가리키지 않는다
 	for (const link of document.querySelectorAll('[aria-describedby]')) {
@@ -53,7 +53,7 @@ it('카드에는 덱마다 다른 것만 적고, 뺀 것은 제목의 도움말�
 		return words.textContent.replace(/\s+/g, ' ');
 	};
 	expect(seen('wide')).toContain('default 테마');
-	expect(seen('wide')).toContain('구간 3개');
+	expect(seen('wide')).toContain('슬라이드 3장');
 	for (const left of ['발표 가능', '16:9']) expect(seen('wide'), left).not.toContain(left);
 	// 비율은 보통과 다를 때만 적는다
 	expect(seen('tall')).toContain('16:10');
@@ -72,7 +72,7 @@ it('표에는 id 와 비율, 판정이 그대로 있고 테마는 이름으로 �
 it.each(['카드', '표', '휴대폰의 표'] as const)('검사 중과 실패, 남은 자리 표시는 어디서나 글과 표시로 보인다: %s', (form) => {
 	const failed = row('failed', 'failed');
 	open(form, listOf(row('checking', 'checking'), { ...failed, bake: { input: 'x', state: 'failed', different: [3, 12], unchecked: [20] } }, row('placeholder', 'placeholder')));
-	const words = { checking: '검사 중', failed: '검사 실패', placeholder: '자리 표시가 남아 있습니다' };
+	const words = { checking: '검사 중', failed: '검사 실패', placeholder: '비워 둔 칸이 남아 있습니다' };
 	for (const [id, label] of Object.entries(words)) {
 		const status = deck(id)?.querySelector('[role="status"]');
 		expect(status?.textContent).toContain(label);
@@ -80,5 +80,5 @@ it.each(['카드', '표', '휴대폰의 표'] as const)('검사 중과 실패, �
 		expect(status?.classList.contains('sr-only'), label).toBe(false);
 	}
 	const numbers = deck('failed')?.querySelector('[role="status"]')?.textContent.replace(/\s+/g, ' ');
-	expect(numbers).toContain('다른 자리 3, 12번 확인하지 못한 자리 20번');
+	expect(numbers).toContain('다르게 그려진 화면 3, 12번 확인하지 못한 화면 20번');
 });

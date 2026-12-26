@@ -16,26 +16,26 @@ type Errors = { ok: false; errors: { rule: string; path: string; message: string
 const fail = (rule: string, path: string, message: string): Errors => ({ ok: false, errors: [{ rule, path, message }] });
 
 export function refusalJson(refused: Refusal): Errors {
-	if (refused instanceof SegmentGone) return fail('segment-not-found', '/id', `구간을 찾을 수 없다. ${refused.id.text}`);
+	if (refused instanceof SegmentGone) return fail('segment-not-found', '/id', `슬라이드를 찾을 수 없다. ${refused.id.text}`);
 	if (refused instanceof SegmentsGone) {
-		return fail('segment-not-found', '/ids', `구간을 찾을 수 없다. ${refused.ids.map(({ text }) => text).join(', ')}`);
+		return fail('segment-not-found', '/ids', `슬라이드를 찾을 수 없다. ${refused.ids.map(({ text }) => text).join(', ')}`);
 	}
-	if (refused instanceof OutsideDeck) return fail('invalid-position', '/index', '구간을 놓을 자리가 덱 밖이다');
-	if (refused instanceof NoPart) return fail('no-part', `/segments/${refused.at.index}/part`, '이미 묶음에서 떨어져 있는 구간이다');
+	if (refused instanceof OutsideDeck) return fail('invalid-position', '/index', '슬라이드를 넣을 위치가 덱 밖이다');
+	if (refused instanceof NoPart) return fail('no-part', `/segments/${refused.at.index}/part`, '이어진 슬라이드가 없다');
 	if (refused instanceof CannotSplit) return fail('cannot-split', `/segments/${refused.at.index}/scene`, '이어 가기를 선언한 장면만 나눌 수 있다');
 	if (refused instanceof HasTakes) {
 		return fail('has-takes', `/segments/${refused.at.index}/takes`,
-			'버전이 여러 개인 구간은 나눌 수 없습니다. 쓰지 않는 버전을 지우거나, 구간을 복제해 그 사본을 나누세요.');
+			'버전이 여러 개인 슬라이드는 나눌 수 없습니다. 쓰지 않는 버전을 삭제하거나, 슬라이드를 복제해 그 사본을 나누세요.');
 	}
-	if (refused instanceof NotABeat) return fail('not-a-beat', `/segments/${refused.at.index}/beats`, '나눌 위치가 이 구간의 멈춤점에 없다');
-	if (refused instanceof InvalidParts) return fail('invalid-part', '/part', '원래 묶음과 겹치지 않는 새 이름을 묶음마다 하나씩 준다');
-	if (refused instanceof InvalidCopies) return fail('invalid-copy', '/ids', '복사할 구간마다 원본과 다른 새 id를 하나씩 준다');
-	if (refused instanceof RepeatedSegment) return fail('repeated-segment', '/ids', `같은 구간을 두 번 골랐다. ${refused.id.text}`);
-	if (refused instanceof NoCanvas) return fail('no-canvas', `/segments/${refused.at.index}/canvas`, '덱과 같은 비율로 만든 구간이라 맞춤을 고를 수 없다');
-	if (refused instanceof MixedFit) return fail('mixed-fit', `/segments/${refused.at.index}/canvas`, '이어진 구간은 맞춤을 한 가지로 고른다');
-	if (refused instanceof OtherScene) return fail('other-scene', `/segments/${refused.at.index}/scene`, '장면과 장면 판이 같은 구간에만 값을 적용한다');
+	if (refused instanceof NotABeat) return fail('not-a-beat', `/segments/${refused.at.index}/beats`, '나눌 위치가 이 슬라이드의 멈춤 지점에 없다');
+	if (refused instanceof InvalidParts) return fail('invalid-part', '/part', '원래 연결과 겹치지 않는 새 이름을 연결마다 하나씩 준다');
+	if (refused instanceof InvalidCopies) return fail('invalid-copy', '/ids', '복사할 슬라이드마다 원본과 다른 새 id를 하나씩 준다');
+	if (refused instanceof RepeatedSegment) return fail('repeated-segment', '/ids', `같은 슬라이드를 두 번 골랐다. ${refused.id.text}`);
+	if (refused instanceof NoCanvas) return fail('no-canvas', `/segments/${refused.at.index}/canvas`, '덱과 같은 비율로 만든 슬라이드라 맞춤을 고를 수 없다');
+	if (refused instanceof MixedFit) return fail('mixed-fit', `/segments/${refused.at.index}/canvas`, '이어진 슬라이드는 맞춤을 한 가지로 고른다');
+	if (refused instanceof OtherScene) return fail('other-scene', `/segments/${refused.at.index}/scene`, '장면과 장면 버전이 같은 슬라이드에만 값을 적용한다');
 	if (refused instanceof WrongShift) return fail('list-mismatch', '/list', '끼우거나 빼거나 옮긴 항목이 새 내용의 목록과 맞지 않는다');
-	if (refused instanceof LinkedSegment) return fail('linked-segment', '/id', `이어진 구간은 함께 되돌린다. ${refused.id.text}`);
+	if (refused instanceof LinkedSegment) return fail('linked-segment', '/id', `이어진 슬라이드는 함께 되돌린다. ${refused.id.text}`);
 	const unreachable: never = refused;
 	return unreachable;
 }
@@ -112,7 +112,7 @@ export function readEdit(
 	const op = parsed.output;
 	switch (op.kind) {
 		case 'restore':
-			if (!matches(op.expected)) return fail('stale-inverse', '', '그 뒤 덱이 바뀌었다. 지금 판의 편집 이력을 사용한다');
+			if (!matches(op.expected)) return fail('stale-inverse', '', '그 뒤 덱이 바뀌었다. 지금 덱의 편집 이력을 사용한다');
 			return new Restore(new Fields(op.deck));
 		case 'restoreDeck':
 		case 'restoreSegment': {

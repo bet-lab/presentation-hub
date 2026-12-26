@@ -58,7 +58,7 @@ export function copySegments(deck: DeckJson, ids: readonly string[]): { ok: true
 	const selected = new Set(ids);
 	const segments = withoutTakes(deck).segments.filter((segment) => selected.has(segment.id));
 	if (!ids.length || selected.size !== ids.length || segments.length !== ids.length) {
-		return { ok: false, errors: [{ rule: 'invalid-selection', path: '/ids', message: '덱에서 복사할 구간을 겹치지 않게 고른다' }] };
+		return { ok: false, errors: [{ rule: 'invalid-selection', path: '/ids', message: '덱에서 복사할 슬라이드를 겹치지 않게 고른다' }] };
 	}
 	const clip: ClipJson = JSON.parse(JSON.stringify({ deckId: deck.id, canvas: deck.canvas, segments }));
 	return { ok: true, clip };

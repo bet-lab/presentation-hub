@@ -25,13 +25,13 @@ it('판정을 고르면 타일에 저장 전이라고 적고, 저장하면 저�
 	expect(tile('첫 화면').textContent).toContain('좋아요 · 저장 전');
 	expect(tile('다음 화면').textContent).not.toContain('저장');
 	await click('이전 항목');
-	await click('판정 저장');
+	await click('평가 저장');
 	await vi.waitFor(() => { expect(tile('첫 화면').textContent).not.toContain('저장'); });
 	expect(tile('첫 화면').textContent).toContain('좋아요');
 	expect(target.textContent).not.toContain('저장 전 1개');
 
 	refuse = true;
 	await click('싫어요', mark());
-	await click('판정 저장');
+	await click('평가 저장');
 	await vi.waitFor(() => { expect(tile('첫 화면').textContent).toContain('싫어요 · 저장 안 됨'); });
 });

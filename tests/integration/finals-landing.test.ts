@@ -49,7 +49,7 @@ it('실험이 라이브의 최종본을 지우거나 고치면 비교와 합치�
 		const found = await f.changes();
 		const command = 'git restore --source=main -- ' + ids.map((id) => 'finals/' + id).join(' ');
 		const names = ids.map((id) => id === spring ? '「봄 학회」' : '「가을 학회」').join(', ');
-		const message = '라이브의 최종본은 실험에서 고치거나 지울 수 없습니다(' + names + '). 작업 사본에서 ' + command + ' 를 실행하고 hub save를 실행한 뒤 다시 합치세요.';
+		const message = '라이브의 최종본은 실험에서 고치거나 삭제할 수 없습니다(' + names + '). 작업 사본에서 ' + command + ' 를 실행하고 hub save를 실행한 뒤 다시 합치세요.';
 		expect(found.blocks, reason).toEqual([{ code: 'finals', message }]);
 		expect(found.outside, reason).not.toEqual([]);
 		expect(await f.post('land', found.tag), reason).toEqual({ status: 409, body: { message } });

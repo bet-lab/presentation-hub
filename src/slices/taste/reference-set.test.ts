@@ -7,7 +7,7 @@ it('고르지 않은 묶음은 이름과 장수만 적은 단추 하나다', asy
 	expect(chips.map((chip) => chip.textContent?.trim().replace(/\s+/g, ' '))).toEqual(['차트 화면 3', '표지 0']);
 	expect(chips.map((chip) => chip.getAttribute('aria-pressed'))).toEqual(['false', 'false']);
 	expect(target.textContent).not.toContain('연구자');
-	expect(target.textContent).not.toContain('묶음 참조 복사');
+	expect(target.textContent).not.toContain('에이전트용 주소 복사');
 	chips[1].click();
 	expect(toggle).toHaveBeenCalledExactlyOnceWith('covers');
 	stop();
@@ -19,7 +19,7 @@ it('고른 묶음의 설명과 참조 복사만 단추 줄 아래에 편다', as
 	const open = Array.from(target.querySelectorAll('section'));
 	expect(open.map((section) => section.getAttribute('aria-label'))).toEqual(['차트 화면']);
 	expect(open[0].textContent).toContain('연구자');
-	Array.from(open[0].querySelectorAll('button')).find((button) => button.textContent?.trim() === '묶음 참조 복사')?.click();
+	Array.from(open[0].querySelectorAll('button')).find((button) => button.textContent?.trim() === '에이전트용 주소 복사')?.click();
 	expect(copy).toHaveBeenCalledExactlyOnceWith('screens');
 	chips[0].click();
 	expect(toggle).toHaveBeenCalledExactlyOnceWith('screens');

@@ -13,7 +13,7 @@ const scenes: EditorView['generation']['sceneMetas'] = { scenes: [{
 }] };
 const row = (id: string, more: Partial<SegmentJson> = {}): SegmentJson =>
 	({ id, scene: 'text', sceneVersion: 1, seed: 1, props: { title: '글' }, beats: [], ...more });
-const UNREAD = '그림을 다 확인하지 못해 모두 만든 모양 그대로 두었습니다. 아래에서 구간마다 고칠 수 있습니다.';
+const UNREAD = '그림을 다 확인하지 못해 모두 만든 모양 그대로 두었습니다. 아래에서 슬라이드마다 고칠 수 있습니다.';
 const CHANGED = '찾는 동안 덱이 바뀌었습니다. 다시 누르세요.';
 
 type Find = typeof edgeSegments;
@@ -109,7 +109,7 @@ describe('덱의 비율', () => {
 	it('영역을 가리키는 열린 요청이 있으면 비율을 바꾼 뒤에만 알린다', async () => {
 		const t = open({ canvas: tall, regions: 2 });
 		t.ratio.change('16:9');
-		expect(t.tell).toHaveBeenCalledExactlyOnceWith('열린 요청 2건의 자리가 어긋날 수 있습니다.');
+		expect(t.tell).toHaveBeenCalledExactlyOnceWith('열린 요청 2건이 가리키는 위치가 어긋날 수 있습니다.');
 		t.ratio.fit('redraw');
 		expect(t.commit).toHaveBeenCalledTimes(2);
 		expect(t.tell).toHaveBeenCalledOnce();

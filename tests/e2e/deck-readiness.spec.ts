@@ -81,7 +81,7 @@ test('같은 세대의 판정과 입력을 따로 반영하고 늦은 목록은 
 		await notify(page, 'b');
 		data = list('c', deck('demo', 'failed', 'demo', [3, 8]), deck('pages', 'ready'));
 		await notify(page, 'c');
-		await expect(link).toHaveAccessibleDescription('검사 실패 다른 자리 3, 8번');
+		await expect(link).toHaveAccessibleDescription('검사 실패 다르게 그려진 화면 3, 8번');
 	} finally {
 		release.resolve();
 	}
@@ -137,8 +137,8 @@ for (const colorScheme of ['light', 'dark'] as const) {
 			if (view === 'deck-row') await page.getByRole('radio', { name: '표로 보기' }).click();
 			const items = page.getByTestId(view);
 			const statuses = items.getByRole('status');
-			await expect(statuses).toHaveText([/다른 자리 1, 2, .*45번/, '발표 가능', '검사 중', '자리 표시가 남아 있습니다']);
-			await expect(items.first().getByTestId('deck-edit')).toHaveAccessibleDescription(/검사 실패 다른 자리 .*45번/);
+			await expect(statuses).toHaveText([/다르게 그려진 화면 1, 2, .*45번/, '발표 가능', '검사 중', '비워 둔 칸이 남아 있습니다']);
+			await expect(items.first().getByTestId('deck-edit')).toHaveAccessibleDescription(/검사 실패 다르게 그려진 화면 .*45번/);
 			// 카드의 「발표 가능」은 읽기 프로그램에만 있어 1px 자리에 접혀 있다
 			expect(await statuses.evaluateAll((nodes) => nodes.every((node) => node.clientWidth <= 1 || node.scrollWidth <= node.clientWidth))).toBe(true);
 			expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);

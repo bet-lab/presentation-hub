@@ -44,7 +44,7 @@ type Service = {
 };
 
 const disabled = () => refused(403, '읽기 전용입니다.');
-const blocked = () => refused(409, '라이브의 외부 변경이나 중단 기록을 먼저 확인하세요.');
+const blocked = () => refused(409, '허브 밖에서 바뀐 라이브 파일이나 중단 기록을 먼저 확인하세요.');
 const unknown = () => refused(503, '처리 결과를 확인할 수 없습니다. 다시 실행하기 전에 현재 상태를 확인하세요.');
 const unavailable = () => refused(503, '실험 상태를 불러오지 못했습니다. 잠시 후 다시 확인하세요.');
 const reply = (body: object, tag?: string) => Response.json(body, { headers: responseHeaders(tag) });
@@ -57,8 +57,8 @@ async function finalLabel({ root }: Checkout, id: string, { ours, theirs }: Catc
 		return final && ('record' in final ? final.record.name : id);
 	}));
 	const name = '최종본 「' + (own ?? other ?? id) + '」';
-	if (own === null) return name + ', 실험에서 지움';
-	if (other === null) return name + ', 라이브에서 지움';
+	if (own === null) return name + ', 실험에서 삭제함';
+	if (other === null) return name + ', 라이브에서 삭제함';
 	return own === other ? name : name + ', 라이브에서는 「' + other + '」';
 }
 

@@ -93,7 +93,7 @@ it('쓰기가 거절되면 서버의 글을, 답을 모르면 확인하라는 �
 	const url = '/api/finals/' + final.id;
 	expect(await removeFinal({ url, etag, signal, request: answers([412, { message: '그사이 이름이 바뀌었습니다.' }]) }))
 		.toEqual({ ok: false, message: '그사이 이름이 바뀌었습니다.' });
-	expect(await removeFinal({ url, etag, signal, request: answers([409, {}]) })).toEqual({ ok: false, message: '최종본을 지우지 못했습니다.' });
+	expect(await removeFinal({ url, etag, signal, request: answers([409, {}]) })).toEqual({ ok: false, message: '최종본을 삭제하지 못했습니다.' });
 	for (const reply of [[200, {}], [502, { message: '안쪽 오류' }]] satisfies [number, unknown][]) {
 		expect(await removeFinal({ url, etag, signal, request: answers(reply) })).toEqual({ ok: false, message: expect.stringContaining('확인하지 못했습니다') });
 	}

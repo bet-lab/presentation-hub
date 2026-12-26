@@ -49,7 +49,7 @@
 	const block = $derived(reading ? '' : listing?.error ??
 		(decks === null ? '덱 목록을 불러오지 못했습니다.'
 			: !decks?.using.length && !decks?.others.length ? '요청을 담을 덱이 없습니다. 덱을 먼저 만들어 주세요.'
-				: listing?.writable ? '' : listing?.held ? '외부 변경을 확인한 뒤 남길 수 있습니다.' : '읽기 전용이라 요청을 남길 수 없습니다.'));
+				: listing?.writable ? '' : listing?.held ? '허브 밖에서 바뀐 파일을 확인한 뒤 남길 수 있습니다.' : '읽기 전용이라 요청을 남길 수 없습니다.'));
 	/** 다른 막힌 까닭 없이 덱만 비어 있다 */
 	const missing = $derived(!reading && !block && !chosen);
 	const ready = $derived(!reading && !block && !sending && !!chosen && !!text.trim());

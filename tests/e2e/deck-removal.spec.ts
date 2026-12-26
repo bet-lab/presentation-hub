@@ -24,7 +24,7 @@ async function list(page: Page, url: string) {
 }
 
 async function remove(page: Page, title: string) {
-	await (await deckMenuItem(page, title, '지우기')).click();
+	await (await deckMenuItem(page, title, '삭제')).click();
 }
 
 /** 삭제 요청만 붙들어 서버의 답이 오기 전 화면을 본다. 답을 정하면 붙든 요청에 모두 적용한다. */
@@ -76,11 +76,11 @@ async function undoFirst(page: Page, url: string, use: 'hover' | 'tap') {
 		else {
 			// 마우스로 누르면 남은 포인터의 자리 때문에 뒤이은 터치가 알림을 펼치지 못한다. 휴대폰처럼 터치만 쓴다.
 			await deckMenu(page, title).tap();
-			await page.getByRole('menuitem', { name: '지우기', exact: true }).tap();
+			await page.getByRole('menuitem', { name: '삭제', exact: true }).tap();
 		}
-		await expect(toast(page, `「${title}」 덱을 지웠습니다`)).toHaveCount(1);
+		await expect(toast(page, `「${title}」 덱을 삭제했습니다`)).toHaveCount(1);
 	}
-	const toasts = titles.map((title) => toast(page, `「${title}」 덱을 지웠습니다`));
+	const toasts = titles.map((title) => toast(page, `「${title}」 덱을 삭제했습니다`));
 	await toasts[4][use]();
 	const { height } = page.viewportSize() ?? { height: 0 };
 	await expect.poll(async () => {
@@ -100,7 +100,7 @@ test('지우면 답을 기다리지 않고 카드가 빠지고, 되돌리면 같
 	await list(page, site.url);
 	await remove(page, '책');
 	await expect(deck(page, 'book')).toHaveCount(0);
-	await expect(toast(page, '「책」 덱을 지우는 중입니다')).toBeVisible();
+	await expect(toast(page, '「책」 덱을 삭제하는 중입니다')).toBeVisible();
 	await expect(deckMenu(page, '차례')).toBeFocused();
 	await expect.poll(() => held.seen, WAIT).toEqual(['/api/decks/book']);
 
@@ -122,8 +122,8 @@ test('지우면 답을 기다리지 않고 카드가 빠지고, 되돌리면 같
 
 	await page.unroute('**/decks.json');
 	held.release();
-	await expect(toast(page, '「책」 덱을 지웠습니다')).toBeVisible(LANDED);
-	await expect(toast(page, '지우는 중')).toHaveCount(0);
+	await expect(toast(page, '「책」 덱을 삭제했습니다')).toBeVisible(LANDED);
+	await expect(toast(page, '삭제하는 중')).toHaveCount(0);
 	expect(await site.git('ls-tree', '-r', 'HEAD', 'decks/book')).toBe('');
 	expect(await site.git('log', '-1', '--format=%s')).not.toContain('글의 제목');
 	await expect(deck(page, 'book')).toHaveCount(0);
@@ -140,7 +140,7 @@ test('지우면 답을 기다리지 않고 카드가 빠지고, 되돌리면 같
 });
 
 test('거절되면 까닭을 알리고 줄이 돌아오며, 답이 끊기면 다시 보내지 않고 목록을 읽어 실제 결과를 보인다', async ({ page, site }) => {
-	const reason = '덱 폴더에 허브가 모르는 파일이 있어 지우지 않았습니다: draft.txt';
+	const reason = '덱 폴더에 허브가 모르는 파일이 있어 삭제하지 않았습니다: draft.txt';
 	const refused = await hold(page, (route) => route.fulfill({ status: 409, json: { message: reason } }));
 	await list(page, site.url);
 	await page.getByRole('radio', { name: '표로 보기' }).click();
@@ -151,7 +151,7 @@ test('거절되면 까닭을 알리고 줄이 돌아오며, 답이 끊기면 다
 	refused.release();
 	await expect(toast(page, reason)).toBeVisible();
 	await expect(row).toBeVisible();
-	await expect(toast(page, '지우는 중')).toHaveCount(0);
+	await expect(toast(page, '삭제하는 중')).toHaveCount(0);
 
 	// 서버는 지웠지만 답이 화면에 닿지 않는다.
 	await page.unroute(DECK_API);
@@ -161,7 +161,7 @@ test('거절되면 까닭을 알리고 줄이 돌아오며, 답이 끊기면 다
 	});
 	lost.release();
 	await remove(page, '책');
-	await expect(toast(page, '덱이 지워졌는지 확인하지 못했습니다. 목록을 확인해 주세요.')).toBeVisible(LANDED);
+	await expect(toast(page, '덱이 삭제됐는지 확인하지 못했습니다. 목록을 확인해 주세요.')).toBeVisible(LANDED);
 	expect(await site.git('ls-tree', '-r', 'HEAD', 'decks/book')).toBe('');
 	await expect(row).toHaveCount(0);
 	expect(lost.seen).toEqual(['/api/decks/book']);
@@ -183,14 +183,14 @@ test('지우기 전에 다른 탭이 저장한 덱은 지우지 않고, 새 목�
 	]), { ...WAIT, intervals: [20] }).toBe('기다림');
 	await remove(page, '책');
 	await expect(deck(page, 'book')).toHaveCount(0);
-	await expect(toast(page, '「책」: 그 사이 덱이 바뀌었습니다. 목록을 확인하고 다시 지워 주세요.')).toBeVisible(LANDED);
+	await expect(toast(page, '「책」: 그 사이 덱이 바뀌었습니다. 목록을 확인하고 다시 삭제해 주세요.')).toBeVisible(LANDED);
 	expect((await saving).status).toBe(204);
 	await expect(deck(page, 'book')).toContainText('고친 책');
 	expect(await site.git('show', 'HEAD:decks/book/deck.json')).toBe(edited);
 	expect(asked).toEqual(['DELETE']);
 
 	await remove(page, '고친 책');
-	await expect(toast(page, '「고친 책」 덱을 지웠습니다')).toBeVisible(LANDED);
+	await expect(toast(page, '「고친 책」 덱을 삭제했습니다')).toBeVisible(LANDED);
 	expect(await site.git('ls-tree', '-r', 'HEAD', 'decks/book')).toBe('');
 });
 
@@ -202,11 +202,11 @@ test('지운 덱을 연 편집기는 저장을 멈추고 알리며, 되돌아오
 	await page.bringToFront();
 	await list(page, site.url);
 	await remove(page, '글');
-	await expect(toast(page, '「글」 덱을 지웠습니다')).toBeVisible(LANDED);
+	await expect(toast(page, '「글」 덱을 삭제했습니다')).toBeVisible(LANDED);
 
 	await editor.bringToFront();
 	const banner = editor.locator('[data-save-banner]');
-	await expect(banner).toContainText('덱이 지워졌습니다. 되돌리면 이어서 편집할 수 있습니다.', WAIT);
+	await expect(banner).toContainText('덱이 삭제됐습니다. 되돌리면 이어서 편집할 수 있습니다.', WAIT);
 	await expect(banner.getByRole('button', { name: '덮어쓰기' })).toHaveCount(0);
 	await editor.getByRole('radio', { name: '덱 설정' }).click();
 	const title = editor.getByRole('textbox', { name: '덱 제목' });
@@ -232,7 +232,7 @@ test('키보드로 메뉴를 열어 지우면 다음 카드, 앞 카드, 새 덱
 	await list(page, site.url);
 	const names = await page.locator('[data-deck-menu]').evaluateAll((all) => all.map((one) => one.getAttribute('aria-label')));
 	expect(names).toEqual(['글 메뉴', '책 메뉴', '차례 메뉴']);
-	const removal = page.getByRole('menuitem', { name: '지우기', exact: true });
+	const removal = page.getByRole('menuitem', { name: '삭제', exact: true });
 
 	await pressDeckMenu(page, '책');
 	await expect(removal).toBeEnabled();
@@ -265,7 +265,7 @@ test('다른 탭을 보는 동안에는 되돌릴 시간이 흐르지 않는다'
 	await page.clock.install();
 	await five(page, site.url);
 	await remove(page, '하나');
-	const notice = toast(page, '「하나」 덱을 지웠습니다');
+	const notice = toast(page, '「하나」 덱을 삭제했습니다');
 	await expect(notice).toBeVisible();
 	const hide = (hidden: boolean) => page.evaluate((value) => {
 		Object.defineProperty(document, 'hidden', { configurable: true, get: () => value });
@@ -291,7 +291,7 @@ test.describe('휴대폰 폭', () => {
 		await menu.scrollIntoViewIfNeeded();
 		await menu.tap();
 		const items = page.getByRole('menuitem');
-		await expect(items).toHaveText(['복제', '최종본으로 보관…', '오프라인 파일 받기', '지우기']);
+		await expect(items).toHaveText(['복제', '최종본으로 보관…', '오프라인 파일 받기', '삭제']);
 		await expect(items.last()).toBeEnabled(WAIT);
 		await expect.poll(async () => {
 			const boxes = await Promise.all([menu, ...await items.all()].map((one) => one.boundingBox()));
@@ -300,7 +300,7 @@ test.describe('휴대폰 폭', () => {
 		expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
 		await items.last().tap();
 		await expect(deck(page, 'book')).toHaveCount(0);
-		await expect(toast(page, '「책」 덱을 지웠습니다')).toBeVisible(LANDED);
+		await expect(toast(page, '「책」 덱을 삭제했습니다')).toBeVisible(LANDED);
 		const undo = button(page, '되돌리기');
 		expect((await undo.boundingBox())?.height).toBeGreaterThanOrEqual(44);
 		await undo.tap();

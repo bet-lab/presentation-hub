@@ -34,8 +34,8 @@ export function clockIn(timeZone?: string) {
 export type HistoryClock = ReturnType<typeof clockIn>;
 
 const KINDS: Record<DeckVersion['kind'], string> = {
-	save: '편집기에서 저장', restore: '이력에서 되돌림', files: '파일로 고침', create: '덱을 만듦', copy: '덱을 복제함', move: '다른 덱으로 구간을 옮김',
-	unmove: '옮긴 구간을 되돌림', delete: '덱을 지움', undelete: '덱을 되돌림', merge: '실험을 합침', other: '허브 밖의 변경'
+	save: '편집기에서 저장', restore: '이력에서 되돌림', files: '파일로 고침', create: '덱을 만듦', copy: '덱을 복제함', move: '다른 덱으로 슬라이드를 옮김',
+	unmove: '옮긴 슬라이드를 되돌림', delete: '덱을 삭제함', undelete: '덱을 되돌림', merge: '실험을 합침', other: '허브 밖의 변경'
 };
 const NAMED = 3;
 const LONG = 28;
@@ -49,12 +49,18 @@ export function changedWord({ changed, takes }: DeckDifference, id: string): '' 
 }
 
 function said(found: DeckDifference | null, titleOf: (id: string) => string | undefined) {
+	let counted = false;
 	const line = (ids: string[], word: string) => {
 		if (!ids.length) return [];
 		const title = ids.length <= NAMED ? titleOf(ids[0]) : undefined;
-		if (!title) return [`구간 ${ids.length}개 ${word}`];
+		if (!title) {
+			// 「슬라이드」는 처음 세는 데에만 붙인다
+			const lead = counted ? '' : '슬라이드 ';
+			counted = true;
+			return [`${lead}${ids.length}장 ${word}`];
+		}
 		const short = title.length > LONG ? title.slice(0, LONG - 1).trimEnd() + '…' : title;
-		return [`「${short}」 ${ids.length > 1 ? `외 ${ids.length - 1}개 ` : ''}${word}`];
+		return [`「${short}」 ${ids.length > 1 ? `외 ${ids.length - 1}장 ` : ''}${word}`];
 	};
 	if (!found) return '';
 	return [
@@ -78,20 +84,20 @@ function outcome(found: DeckDifference) {
 	const { added, removed, moved, settings } = found;
 	const listed = found.changed.filter((id) => changedWord(found, id) === '버전 목록 바꿈').length;
 	const counted = [
-		[found.changed.length - listed, '개가', '바뀌고', '바뀝니다'], [listed, '개의 버전 목록이', '바뀌고', '바뀝니다'], [added.length, '개가', '돌아오고', '돌아옵니다'],
-		[removed.length, '개가', '빠지고', '빠집니다'], [moved.length, '개의 자리가', '바뀌고', '바뀝니다']
+		[found.changed.length - listed, '장이', '바뀌고', '바뀝니다'], [listed, '장의 버전 목록이', '바뀌고', '바뀝니다'], [added.length, '장이', '돌아오고', '돌아옵니다'],
+		[removed.length, '장이', '빠지고', '빠집니다'], [moved.length, '장의 순서가', '바뀌고', '바뀝니다']
 	] as const;
-	const parts = counted.filter(([count]) => count).map(([count, what, and, end], index) => [(index ? '' : '구간 ') + count + what, and, end]);
+	const parts = counted.filter(([count]) => count).map(([count, what, and, end], index) => [(index ? '' : '슬라이드 ') + count + what, and, end]);
 	if (settings.length) parts.push([settingNames(settings, '·') + ' 설정이', '바뀌고', '바뀝니다']);
 	return parts.length ? '되돌리면 ' + parts.map(([what, and, end], index) => what + ' ' + (index === parts.length - 1 ? end : and)).join(' ') + '.' : '';
 }
 
 function held({ conflict, readOnly, writable, error, hold }: DeckSaveState, offline: boolean) {
 	if (offline) return '연결이 끊겨 되돌릴 수 없습니다.';
-	if (conflict !== null) return '바깥에서 바뀐 내용을 먼저 확인해야 되돌릴 수 있습니다.';
+	if (conflict !== null) return '다른 곳에서 바뀐 내용을 먼저 확인해야 되돌릴 수 있습니다.';
 	if (readOnly) return '읽기 전용이라 되돌릴 수 없습니다.';
-	if (error || hold) return '지금 판을 저장하지 못해 되돌릴 수 없습니다.';
-	return writable ? '' : '지금 판을 저장하는 중이라 아직 되돌릴 수 없습니다.';
+	if (error || hold) return '지금 덱을 저장하지 못해 되돌릴 수 없습니다.';
+	return writable ? '' : '지금 덱을 저장하는 중이라 아직 되돌릴 수 없습니다.';
 }
 
 type Restore = Extract<EditJson, { kind: 'restoreDeck' | 'restoreSegment' }>;
@@ -103,15 +109,15 @@ export function restoring({ peek, segment, generation }: Pick<EditorView, 'peek'
 	const change = outcome(deckDifference(now, deck));
 	const off = (...lines: string[]): { text: string; deck: Restore | null; segment: Restore | null } =>
 		({ text: lines.filter(Boolean).join(' '), deck: null, segment: null });
-	if (!change && !blocked) return off('지금 판과 내용이 같습니다.');
+	if (!change && !blocked) return off('지금 덱과 내용이 같습니다.');
 	const scenes = new Set(generation.sceneMetas.scenes.map(({ id }) => id));
 	const missing = deck.segments.filter(({ scene }) => !scenes.has(scene));
 	// 커밋에 묶인 장면은 덱이 다시 부르면 허브가 그때의 코드로 짓는다
 	const old = missing.filter(({ scene }) => isPinned(scene)).length;
 	const lost = missing.length - old;
 	const lines = [
-		blocked ?? change, old ? `옛 장면 코드로 그리는 구간 ${old}개는 되돌린 뒤에 보입니다.` : '',
-		lost ? `장면이 없는 구간 ${lost}개는 되돌려도 그려지지 않습니다.` : ''
+		blocked ?? change, old ? `옛 장면 코드로 그리는 슬라이드 ${old}장은 되돌린 뒤에 보입니다.` : '',
+		lost ? `장면이 없는 슬라이드 ${lost}장은 되돌려도 그려지지 않습니다.` : ''
 	];
 	const stopped = held(save, offline);
 	if (stopped) return off(...lines, stopped);
@@ -122,11 +128,11 @@ export function restoring({ peek, segment, generation }: Pick<EditorView, 'peek'
 		const known = mediaRefs(now.segments);
 		const op: Restore = { kind: 'restoreSegment', deck, id: segment.id };
 		const result = applyEdit(now, op, generation.sceneMetas);
-		if (unregistered?.some((ref) => refs.includes(ref))) lines.push('이 구간의 그림이나 영상이 이 작업 공간에 없습니다.');
+		if (unregistered?.some((ref) => refs.includes(ref))) lines.push('이 슬라이드의 그림이나 영상이 여기에 없습니다.');
 		else if (!result.ok) {
-			lines.push(result.errors.some(({ rule }) => rule === 'linked-segment') ? '이어진 구간은 함께 되돌려야 합니다.' :
-				'이 구간만 되돌릴 수 없습니다.');
-		} else if (!outcome(deckDifference(now, result.deck))) lines.push('이 구간은 지금 판과 같습니다.');
+			lines.push(result.errors.some(({ rule }) => rule === 'linked-segment') ? '이어진 슬라이드는 함께 되돌려야 합니다.' :
+				'이 슬라이드만 되돌릴 수 없습니다.');
+		} else if (!outcome(deckDifference(now, result.deck))) lines.push('이 슬라이드는 지금 덱과 같습니다.');
 		// 확인하지 못했으면 그 까닭은 blocked에 있다
 		else if (unregistered || refs.every((ref) => known.has(ref))) one = op;
 	}
@@ -151,7 +157,7 @@ export type HistoryState = {
 
 /** 고를 수 없는 판이면 그 까닭이다 */
 export const closedReason = ({ closed }: Pick<HistoryState, 'closed'>, { commit, tag }: DeckVersion) =>
-	tag ? closed.get(commit) ?? null : '덱이 지워진 판이라 볼 내용이 없습니다.';
+	tag ? closed.get(commit) ?? null : '덱을 삭제한 때라 볼 내용이 없습니다.';
 
 /**
  * 맨 위의 판이 편집기의 덱이면 그 커밋이다. 모두 저장한 덱은 태그로 가린다. 저장을 모으거나 보내는 동안과 그 저장이 든 목록을 읽는
@@ -175,7 +181,7 @@ function joined(page: { versions: DeckVersion[]; more: string | null }, known: P
 }
 
 const SAVE_WAIT = 90_000;
-const whole = '이 판 전체로는 되돌릴 수 없습니다.';
+const whole = '덱 전체를 이때로 되돌릴 수 없습니다.';
 
 /** 이력을 여는 동안 하나를 둔다. 닫을 때 dispose를 부르고, 편집기의 상태가 바뀔 때마다 sync를 부른다 */
 export function createDeckHistory({ session, save, publish, request = fetch }: {
@@ -244,7 +250,7 @@ export function createDeckHistory({ session, save, publish, request = fetch }: {
 		}
 	}
 
-	/** 지금 판에 없는 매체 가운데 이 작업 공간에 없는 것. 확인하지 못하면 null이다 */
+	/** 지금 판에 없는 매체 가운데 여기에 없는 것. 확인하지 못하면 null이다 */
 	async function unregisteredIn(segments: readonly unknown[], signal: AbortSignal) {
 		const known = mediaRefs(session.now().segments);
 		const unsure = [...mediaRefs(segments)].filter((ref) => !known.has(ref) && !session.chosen(ref));
@@ -255,18 +261,18 @@ export function createDeckHistory({ session, save, publish, request = fetch }: {
 	async function read(version: DeckVersion, signal: AbortSignal) {
 		const { generation } = session.actions.current();
 		const response = await request(url + '/' + version.commit, options(signal));
-		if (response.status === 404) return '이 덱의 이력에 없는 판입니다.';
+		if (response.status === 404) return '이 덱의 이력에서 찾을 수 없습니다.';
 		if (!response.ok) throw new Error('지난 판의 답');
 		const text = await response.text();
 		const { opened, dropped } = await openDeckVersion({ id, read: async () => text }, generation.sceneMetas);
-		if (!opened.ok) return '지금 형식으로 열 수 없는 판입니다.';
+		if (!opened.ok) return '지금 허브에서 열 수 없는 옛 형식입니다.';
 		const { deck } = opened;
 		const unregistered = await unregisteredIn(deck.segments, signal);
 		const blocked = [
-			dropped.length ? `구간 ${dropped.length}개는 그 뒤에 장면이 바뀌어 여기에 보이지 않고, ${whole}` : '',
-			Object.hasOwn(generation.themes, deck.theme) ? '' : `이 판의 테마(${deck.theme})가 지금 없어 ${whole}`,
-			unregistered?.length ? `이 판의 그림이나 영상 ${unregistered.length}개가 이 작업 공간에 없어 ${whole}` : '',
-			unregistered ? '' : '그림이 이 작업 공간에 있는지 확인하지 못해 되돌릴 수 없습니다. 이 판을 다시 고르세요.'
+			dropped.length ? `슬라이드 ${dropped.length}장은 그 뒤에 장면이 바뀌어 여기에 보이지 않고, ${whole}` : '',
+			Object.hasOwn(generation.themes, deck.theme) ? '' : `그때의 테마(${deck.theme})가 지금 없어 ${whole}`,
+			unregistered?.length ? `그때의 그림이나 영상 ${unregistered.length}개가 여기에 없어 ${whole}` : '',
+			unregistered ? '' : '그림이 여기에 있는지 확인하지 못해 되돌릴 수 없습니다. 다시 고르세요.'
 		].filter(Boolean).join(' ') || null;
 		const { commit, at, difference } = version;
 		return { deck, commit, at, difference, dropped: dropped.length, blocked, unregistered };
@@ -310,7 +316,7 @@ export function createDeckHistory({ session, save, publish, request = fetch }: {
 		} catch {
 			if (signal.aborted) return;
 			stay();
-			set({ opening: null, issue: '이 판을 읽지 못했습니다. 다시 고르세요.' });
+			set({ opening: null, issue: '그때의 덱을 읽지 못했습니다. 다시 고르세요.' });
 		}
 	}
 

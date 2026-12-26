@@ -31,5 +31,5 @@ export function enterChosen({ view, actions }: { view: EditorView; actions: Pick
 	const items = able.flatMap(({ id, enter }) => (enter?.kind ?? 'cut') === kind ? [] : [{ id, enter: switchEntrance(enter, kind, []) }]);
 	if (!view.writable || !items.length || !actions.commit({ kind: 'setEnters', items }) || view.chosen.length < 2) return null;
 	const rest = view.chosen.length - able.length;
-	return `구간 ${items.length}개를 「${entrances.get(kind) ?? kind}」 전환으로 바꿨습니다.` + (rest ? ` 이 전환을 쓸 수 없는 ${rest}개는 그대로입니다.` : '');
+	return `슬라이드 ${items.length}장을 「${entrances.get(kind) ?? kind}」 전환으로 바꿨습니다.` + (rest ? ` 이 전환을 쓸 수 없는 ${rest}장은 그대로입니다.` : '');
 }

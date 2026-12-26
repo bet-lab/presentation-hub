@@ -10,7 +10,7 @@ import { saveProblem, type ResourceAccess } from './resource-access.server.ts';
 import { checkOrigin, fileTag, refused, responseHeaders, uncertain, writeTag } from './write-request.server.ts';
 
 const missing = () => refused(404, '덱을 찾지 못했습니다.');
-const unknownFile = (file: string) => refused(409, '덱 폴더에 허브가 모르는 파일이 있어 지우지 않았습니다: ' + file);
+const unknownFile = (file: string) => refused(409, '덱 폴더에 허브가 모르는 파일이 있어 삭제하지 않았습니다: ' + file);
 const taken = () => refused(412, '같은 이름의 덱이 있어 되돌리지 못했습니다.');
 
 export function createDeckRemoval(access: ResourceAccess, ports: DeckSavePorts, requests?: RequestPorts) {
@@ -26,11 +26,11 @@ export function createDeckRemoval(access: ResourceAccess, ports: DeckSavePorts, 
 			const folder = 'decks/' + id;
 			const { bytes } = await tx.read(folder + '/deck.json', head);
 			if (!bytes) return missing();
-			if (fileTag(bytes) !== tag) return refused(412, '그 사이 덱이 바뀌었습니다. 목록을 확인하고 다시 지워 주세요.');
+			if (fileTag(bytes) !== tag) return refused(412, '그 사이 덱이 바뀌었습니다. 목록을 확인하고 다시 삭제해 주세요.');
 			const removed = await removeFolder({ writer, tx, head }, folder, '덱 ' + id + ' ' + DECK_ACTIONS.delete, access.validate);
 			if ('unknown' in removed) return unknownFile(removed.unknown);
 			const { report, paths } = removed;
-			const failed = saveProblem(access, head, report, name, '내용 검사를 통과하지 못해 덱을 지우지 않았습니다.');
+			const failed = saveProblem(access, head, report, name, '내용 검사를 통과하지 못해 덱을 삭제하지 않았습니다.');
 			if (failed) return failed;
 			notify(paths, name);
 			return Response.json({ commit: report.head }, { headers: responseHeaders() });
@@ -41,7 +41,7 @@ export function createDeckRemoval(access: ResourceAccess, ports: DeckSavePorts, 
 		return access.write(name, ['decks/' + id + '/deck.json'], async ({ writer, tx, head }) => {
 			const site = await bindCheckout(writer);
 			const parent = await beforeRemoval(site, head, removal, { folder: 'decks/' + id, main: 'deck.json' });
-			if (!parent) return refused(400, '이 덱을 지운 커밋이 아닙니다.');
+			if (!parent) return refused(400, '이 덱을 삭제한 커밋이 아닙니다.');
 			if (!available(writer.root, id)) return taken();
 			const changes = await readWholeDeck(site, parent.text, id);
 			const deck = changes.find(({ path }) => path === 'decks/' + id + '/deck.json');

@@ -8,7 +8,7 @@ export const MEDIA_FILE_LIMIT = 100 * 1024 * 1024;
 export class MediaStoreUnavailable extends Error {
 	declare private readonly nominal: void;
 	constructor(cause?: unknown) {
-		super('매체 저장소에 접근할 수 없습니다.', { cause });
+		super('그림·영상 저장소에 접근할 수 없습니다.', { cause });
 	}
 
 	static from(cause: unknown): MediaStoreUnavailable {
@@ -25,7 +25,7 @@ export class MediaNotUploaded extends Error {
 	declare private readonly nominal: void;
 
 	static of(hashes: readonly string[]): MediaNotUploaded {
-		return new MediaNotUploaded('저장소에 아직 올라오지 않은 매체가 있습니다. ' + listed(hashes));
+		return new MediaNotUploaded('저장소에 아직 올라오지 않은 그림·영상이 있습니다. ' + listed(hashes));
 	}
 }
 
@@ -34,6 +34,6 @@ export class MediaTooLarge extends Error {
 	declare private readonly nominal: void;
 
 	static of(hashes: readonly string[]): MediaTooLarge {
-		return new MediaTooLarge('저장소가 받지 않는 크기의 매체가 있습니다. ' + listed(hashes));
+		return new MediaTooLarge('저장소가 받지 않는 크기의 그림·영상이 있습니다. ' + listed(hashes));
 	}
 }

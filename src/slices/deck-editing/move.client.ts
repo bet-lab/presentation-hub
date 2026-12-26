@@ -37,7 +37,7 @@ function movedTag(raw: unknown, side: Side) {
 export async function moveDecks(input: Input): Promise<MoveOutcome> {
 	const { id, workspace, to, count, undo, from, deck, signal, request = fetch } = input;
 	const refused = (message: string, changed: Side[] = []): MoveOutcome => ({ state: 'refused', changed, message });
-	const fallback = '구간을 옮기지 못했습니다.';
+	const fallback = '슬라이드를 옮기지 못했습니다.';
 	const url = deckUrl({ id, workspace });
 	const tag = SaveTag.parse(input.etag);
 	if (!url || !tag || !deckUrl({ id: to.id, workspace }) || !SaveTag.parse(to.etag) || to.id === id ||

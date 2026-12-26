@@ -43,7 +43,7 @@ it('저장하는 동안에도 다음 항목을 바로 판정하고, 뒤에서 �
 	});
 	const mark = () => part(target, '[aria-labelledby="library-mark-heading"]');
 	await click('싫어요', mark());
-	await click('판정 저장');
+	await click('평가 저장');
 	await click('다음 항목');
 	expect(button('좋아요', mark()).disabled).toBe(false);
 	await click('좋아요', mark());
@@ -51,7 +51,7 @@ it('저장하는 동안에도 다음 항목을 바로 판정하고, 뒤에서 �
 	expect(showFailure).not.toHaveBeenCalled();
 	gate.resolve();
 	await vi.waitFor(() => { expect(showFailure).toHaveBeenCalledOnce(); });
-	expect(showFailure.mock.lastCall?.[0]).toBe('「첫 화면」의 판정을 저장하지 못했습니다. 저장 오류');
+	expect(showFailure.mock.lastCall?.[0]).toBe('「첫 화면」의 평가를 저장하지 못했습니다. 저장 오류');
 	expect(target.textContent).toContain('저장 안 됨 1개');
 	expect(tile('첫 화면').textContent).toContain('싫어요 · 저장 안 됨');
 	showFailure.mock.lastCall?.[1]();
@@ -80,7 +80,7 @@ it('실패한 참고가 지금 보는 묶음에 없으면, 알림의 「열기�
 	});
 	const mark = () => part(target, '[aria-labelledby="library-mark-heading"]');
 	await click('싫어요', mark());
-	await click('판정 저장');
+	await click('평가 저장');
 	await go('set=b');
 	gate.resolve();
 	await vi.waitFor(() => { expect(showFailure).toHaveBeenCalledOnce(); });

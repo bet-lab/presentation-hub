@@ -82,7 +82,7 @@ async function editInTab(work: Page) {
 		await request;
 		await open(work, '실험 관리');
 		await expect(work.getByRole('alert')).toContainText('저장 완료를 확인할 수 없습니다');
-		for (const name of ['파일 편집으로 넘기기', '라이브 변경 가져오기', '버리기']) {
+		for (const name of ['파일로 편집하기', '라이브 변경 가져오기', '버리기']) {
 			await expect(button(work, name)).toBeDisabled(wait);
 		}
 		// 아직 저장한 것이 없다. 만들 때 넣은 설정만으로는 합칠 것이 생기지 않는다
@@ -145,8 +145,8 @@ test('키보드로 새 실험을 만들면 그 탭에서 실험이 열리고, �
 	expect((await thumbnail(site.url)).equals(before)).toBe(true);
 	expect(await baked(site.url)).toBe(original);
 	await open(work, '실험 관리');
-	await button(work, '파일 편집으로 넘기기').click();
-	await button(work, '파일 편집으로 넘기기 확인').click();
+	await button(work, '파일로 편집하기').click();
+	await button(work, '파일로 편집하기 확인').click();
 	await expect(button(work, '허브에서 편집하기')).toBeVisible(wait);
 	await expect(work.locator('[data-inspector] input[type=file]')).toBeDisabled(wait);
 	expect(await edit(work, 'paper', '늦게 온 제목')).toBe(403);
