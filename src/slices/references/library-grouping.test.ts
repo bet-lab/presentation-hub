@@ -210,3 +210,15 @@ it('읽기 전용이면 들어간 묶음만 보이고 넣거나 뺄 수 없다',
 	expect(rows()).toEqual(['표지 · 항목 전체 빼기']);
 	expect([...box().querySelectorAll<HTMLButtonElement | HTMLSelectElement>('button, select')].every((one) => one.disabled)).toBe(true);
 });
+
+it('묶음 안의 타일은 고른 까닭을 제목 자리에 적고, 항목 이름과 쪽 번호는 그 아래 흐린 줄로 내린다', async () => {
+	const members = [{ item: deck.id, piece: 'page-2', note: '무리를 색으로 가른다' }, { item: deck.id, piece: 'page-1' }];
+	const { target, click } = await show(files({ chart: { name: '차트', members } }), 'set=chart');
+	const lines = (index: number) => [...target.querySelectorAll('button[data-entry]')[index].querySelectorAll('[data-line]')]
+		.map((line) => [line.getAttribute('data-line'), line.textContent.trim().replace(/\s+/g, ' ')]);
+	expect(lines(0)).toEqual([['title', '무리를 색으로 가른다'], ['source', '낮 발표 · 2쪽']]);
+	// 까닭이 없으면 항목 이름이 제목이다.
+	expect(lines(1)).toEqual([['title', '낮 발표'], ['source', '1쪽']]);
+	await click(part(target, 'button[data-entry]'));
+	expect(target.querySelector('#library-detail-title')?.textContent).toBe('낮 발표');
+});

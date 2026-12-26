@@ -305,7 +305,7 @@
 								onkeydown={(event) => navigate(event, index)} onclick={() => open(entry, true)}
 								class="flex min-w-0 flex-col overflow-hidden border border-border bg-card text-left *:pointer-events-none hover:bg-muted aria-pressed:border-selected focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
 								<!-- 누르고 있는 사이에 누른 요소가 바뀌면 브라우저가 클릭을 버린다. 그래서 누르는 대상은 단추 하나로 둔다. -->
-								<LibraryTile {item} piece={entry.piece} found={entry.found} {source} {...judged(item)} />
+								<LibraryTile {item} piece={entry.piece} note={entry.note} found={entry.found} {source} {...judged(item)} />
 							</button>
 						{/each}
 					</div>
