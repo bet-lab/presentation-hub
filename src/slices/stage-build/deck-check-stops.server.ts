@@ -5,9 +5,9 @@ import type { JsonValue } from './generation.values.ts';
 type Table = Record<string, unknown>;
 type SegmentJson = { id: string; scene: string; props: Table; beats: unknown[]; adjust: unknown[]; raw: Table };
 export type MissingValueJson = { segment: number | null; item: number | null; font: string | null };
-/** 그려 본 자리 하나의 결과. at 은 덱 전체에서 0부터 센 자리다 */
+/** 그려 본 자리 하나의 결과. at 은 덱 전체에서 0부터 센 자리다. body 는 본문에서 그림의 위와 아래에 남은 빈자리(px)이고, 잰 자리에만 있다 */
 export type DrawnStopJson = { at: number } & (
-	{ ok: true; findings: string[]; missing: MissingValueJson[]; unmigrated?: string } | { ok: false; message: string }
+	{ ok: true; findings: string[]; missing: MissingValueJson[]; unmigrated?: string; body?: { above: number; below: number } } | { ok: false; message: string }
 );
 
 const isTable = (value: unknown): value is Table => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -100,6 +100,17 @@ export function stopTally(
 	return { drawn: drawn.filter((stop) => stop.ok && stop.unmigrated === undefined).length, findings };
 }
 
+/** 그림 위와 아래의 빈자리가 이만큼(px)까지 달라도 알리지 않는다. 눈으로 보고 정한 값이다 */
+const UNEVEN = 32;
+
+/** 가운데에서 벗어난 그림의 글. 틀을 벗어난 장이 좋을 때도 있어, 고치라고 하지 않고 그대로 둘 길을 함께 적는다 */
+function offCenter({ above, below }: { above: number; below: number }): string | null {
+	if (Math.abs(above - below) <= UNEVEN) return null;
+	const by = Math.round(Math.abs(above - below) / 2);
+	return `본문 위 ${Math.round(above)}px, 아래 ${Math.round(below)}px로 ${above < below ? '위' : '아래'}로 ${by}px 쏠렸습니다. `
+		+ '의도한 배치면 그대로 두세요. 장면의 요소에 data-off-center를 달면 다시 알리지 않습니다.';
+}
+
 /**
  * 그려 본 자리에서 찾은 것을 구간과 그 구간의 멈춤점으로 옮긴다. stops 는 자리마다의 구간 번호이고, known 은 덱을 읽을 때 이미 알린
  * 항목의 경로다. 덧씌운 값은 구간의 멈춤점을 모두 그렸는데 어디에서도 걸리지 않았을 때만 잃은 것으로 본다
@@ -129,6 +140,8 @@ export function drawnFindings(
 				path: writtenAt(segments[segment], message), ...place
 			});
 		}
+		const uneven = stop.body && offCenter(stop.body);
+		if (uneven) found.push({ level: 'warning', rule: 'body-off-center', message: uneven, path: null, ...place });
 		for (const { item, font } of stop.missing) {
 			if (font !== null) fonts.add(JSON.stringify([item === null ? null : segment, item, font]));
 			else if (item !== null) lost.set(`${segment} ${item}`, (lost.get(`${segment} ${item}`) ?? 0) + 1);
@@ -161,4 +174,4 @@ export function drawnFindings(
 }
 
 export type ExpandDeckForCheck<Scenes> = (deck: JsonValue, scenes: Scenes) =>
-	{ segments: { warnings: string[] }[]; stops: { segment: number }[] } | { errors: { rule: string; path: string; message: string }[] };
+	{ segments: { warnings: string[]; continueFrom: number | null }[]; stops: { segment: number }[] } | { errors: { rule: string; path: string; message: string }[] };

@@ -17,6 +17,7 @@ import {
 import { ContentPackageFile } from './generation.values.ts';
 import type { OpenPrintDeck } from './pdf-command.server.ts';
 import { deckPins, pinsOf, type PinUseJson } from './pinned-scene.wire.ts';
+import { inHubScenes } from './pinned-scenes.server.ts';
 import type { CheckMedia, ListScenes, ThemeContractJson } from './ports.ts';
 import { captureThemeIssue, playerDocument } from './serve.server.ts';
 
@@ -34,10 +35,12 @@ const USAGE = [
 const UNPLAYABLE = new Set(['unknown-scene', 'scene-version-newer']);
 const CHANGED = '검사하는 동안 덱이 바뀌었습니다. 다시 돌리세요.';
 
-/** 정한 자리(indices)를 그려 본다. 잇달아 실패해 멈추면 돌려준 자리가 더 적다 */
+/**
+ * 정한 자리(indices)를 그려 보고, 내용이 다 든 자리(settled)에서는 본문의 세로 균형도 잰다. 잇달아 실패해 멈추면 돌려준 자리가 더 적다
+ */
 export type DrawDeckStops = (o: {
 	generationDir: string; generationId: string; canvas: { w: number; h: number }; stops: number;
-	documents: { document: string; indices: number[] }[];
+	documents: { document: string; indices: number[]; settled: number | null }[];
 	contentRoot: string; hubRoot: string;
 }) => Promise<DrawnStopJson[]>;
 
@@ -238,14 +241,19 @@ async function checkOpened(
 	const canvas = deckCanvas(deck);
 	if (canvas === null) throw new Error('연 덱에 캔버스(canvas)가 없습니다.');
 	const beatDur = (scene: string) => scenes.scenes.find(({ id }) => id === scene)?.beatDur;
-	const documents: { document: string; indices: number[] }[] = [];
-	for (const index of segments.keys()) {
+	const documents: Parameters<DrawDeckStops>[0]['documents'] = [];
+	const inHub = inHubScenes(roots.hubRoot);
+	for (const [index, { scene }] of segments.entries()) {
 		if (skipped.has(index)) continue;
+		const indices = plan.stops.flatMap((stop, at) => stop.segment === index ? [at] : []);
+		// 균형은 내용 폴더의 장면만 잰다. 허브의 장면은 자리를 스스로 정하고, 덱을 만드는 사람이 일부러 두었다고 표시할 길도 없다.
+		// 뒤 구간이 이어 그리는 장면은 이 구간의 끝에서 아직 다 들지 않았다
+		const measured = !(await inHub(scene)) && plan.segments.every(({ continueFrom }) => continueFrom !== index);
 		documents.push({
 			document: await playerDocument({
 				generation: built, mode: 'capture', opened: { ok: true, deck: onlySegment(deck, index, beatDur), warnings: [] }, derived
 			}),
-			indices: plan.stops.flatMap((stop, at) => stop.segment === index ? [at] : [])
+			indices, settled: measured ? indices.at(-1) ?? null : null
 		});
 	}
 	const drawn = documents.length === 0 ? [] : await ports.drawStops({

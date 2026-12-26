@@ -96,6 +96,26 @@ it('덧씌운 값을 걸지 못한 까닭이 요소가 없어서인지, 어느 �
 	expect(found.map(({ message }) => message.includes('어느 글의 값인지 잃었습니다'))).toEqual([false, true]);
 });
 
+describe('본문의 세로 균형', () => {
+	const stops = [{ segment: 0 }, { segment: 0 }];
+	const found = (body?: { above: number; below: number }) =>
+		drawnFindings({ segments: [{}] }, stops, [{ at: 1, ok: true, findings: [], missing: [], ...(body && { body }) }], new Set());
+
+	it('위나 아래로 쏠린 거리를 잰 멈춤점의 경고로 적고, 그대로 두거나 표시하는 길을 알린다', () => {
+		expect(found({ above: 40, below: 120 })).toEqual([{
+			level: 'warning', rule: 'body-off-center', segment: 0, stop: 1, path: null,
+			message: '본문 위 40px, 아래 120px로 위로 40px 쏠렸습니다. 의도한 배치면 그대로 두세요. '
+				+ '장면의 요소에 data-off-center를 달면 다시 알리지 않습니다.'
+		}]);
+		expect(found({ above: 130.4, below: 70 })[0]?.message).toContain('본문 위 130px, 아래 70px로 아래로 30px 쏠렸습니다.');
+	});
+
+	it('위아래의 차이가 32px까지이거나 재지 않은 자리면 알리지 않는다', () => {
+		expect([found({ above: 60, below: 92 }), found({ above: 92, below: 60 }), found()]).toEqual([[], [], []]);
+		expect(found({ above: 60, below: 93 })).toHaveLength(1);
+	});
+});
+
 describe('안내 상자로 그려진 구간', () => {
 	const box = '장면 bad-migrate 를 그리지 못했습니다. 옮기는 함수(migrate)가 던졌다: 깨졌다';
 	const stops = [{ segment: 0 }, { segment: 1 }, { segment: 1 }, { segment: 2 }];

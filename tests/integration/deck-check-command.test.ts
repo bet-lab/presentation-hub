@@ -1,6 +1,6 @@
 // 덱 검사 명령(hub deck check)의 본체. 실제 빌더로 예제 내용의 복사본을 빌드하고 덱은 배선이 쓰는 함수로 연다. 그려 보는 일은 가짜에
 // 맡긴다(브라우저가 필요 없다). 실제 화면에서 넘친 글과 걸지 못한 값은 e2e(tests/e2e/deck-check.spec.ts)가 본다.
-import { readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { cp, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -144,6 +144,33 @@ describe('덱 검사 명령의 본체', { timeout: 120_000 }, () => {
 		expect(second.map(({ scene }) => scene === 'title')).toEqual([false, true, false]);
 		expect(second[0]).toMatchObject({ part: 'p', beats: [{ at: 1, dur: expect.any(Number) }] });
 		expect(await stat(asked[0]?.generationDir ?? '').catch(() => null)).toBeNull();
+	});
+
+	it('본문의 균형은 내용 폴더의 장면을 다 든 자리에서만 재게 하고, 쏠린 장은 경고로 적고 0으로 끝난다', async () => {
+		// 이어 그릴 수 있는 장면은 예제에 없어 카드 장면을 고쳐 하나 둔다
+		const source = join(root, 'scenes/sample-card');
+		await cp(source, join(root, 'scenes/long-card'), { recursive: true });
+		const meta = await readFile(join(source, 'scene.ts'), 'utf8');
+		await writeFile(join(root, 'scenes/long-card/scene.ts'), meta.replace("id: 'sample-card',", "id: 'long-card', continuable: true,"));
+		const card = (id: string, over: object = {}) => title(id, { scene: 'long-card', ...over });
+		await put('balance', [
+			card('one', { beats: [{ at: 0.5 }, { at: 1 }] }),
+			title('two'),
+			card('three', { part: 'p', range: [0, 0.5], beats: [{ at: 0.5 }] }),
+			card('four', { part: 'p', range: [0.5, 1], beats: [{ at: 1 }], enter: { kind: 'continue' } })
+		]);
+		const asked: Request[] = [];
+		const ran = await run(['balance'], async (o) => {
+			asked.push(o);
+			return (await clean(o)).map((stop) => stop.ok && stop.at === 2 ? { ...stop, body: { above: 40, below: 120 } } : stop);
+		});
+		// 허브의 장면(title)과 뒤 구간이 이어 그리는 구간은 재지 않는다
+		expect(asked[0]?.documents.map(({ indices, settled }) => [indices, settled])).toEqual([
+			[[0, 1, 2], 2], [[3], null], [[4, 5], null], [[6, 7], 7]
+		]);
+		expect(ran.out).toMatch(/^경고 · 1번 .* · 멈춤점 2 · 본문 위 40px, 아래 120px로 위로 40px 쏠렸습니다\./m);
+		expect(ran.out).toMatch(/오류 0개 · 경고 1개\n$/);
+		expect(ran.code, ran.out + ran.err).toBe(0);
 	});
 
 	it('준비하지 못한 멈춤점과 그 때문에 그리지 못한 멈춤점을 저마다 오류로 적는다', async () => {
