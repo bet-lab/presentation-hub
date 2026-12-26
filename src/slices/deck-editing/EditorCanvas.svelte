@@ -14,11 +14,12 @@
 	import type { ElementTool } from './element-tool.svelte.ts';
 	import FreeLayoutTools from './FreeLayoutTools.svelte';
 	import { shelf } from './picture-shelf.svelte.ts';
+	import SegmentTurns from './SegmentTurns.svelte';
 	import SlidePicture from './SlidePicture.svelte';
 	import { nearShots, shotOf, usedTake } from './take-view.client.ts';
 	import TakeStrip from './TakeStrip.svelte';
 
-	let { session, view, save, offline, pins, tool, picked = $bindable(), interactive = $bindable(false),
+	let { session, view, save, offline, pins, tool, stacked, picked = $bindable(), interactive = $bindable(false),
 		scrubbing = $bindable(false), layoutBusy = $bindable(false) }: {
 		pins: PinPanel;
 		tool: ElementTool;
@@ -29,6 +30,8 @@
 		view: EditorView;
 		save: DeckSaveState;
 		offline: boolean;
+		/** 칸을 위아래로 쌓은 좁은 화면이다 */
+		stacked: boolean;
 		picked: BoxPick | null;
 	} = $props();
 	let frame = $state<HTMLIFrameElement | null>(null);
@@ -104,11 +107,11 @@
 	});
 </script>
 
-<section class="flex min-h-full min-w-0 flex-col bg-canvas" aria-label="무대" data-editor-stage>
+<section class="flex min-w-0 flex-col bg-canvas" aria-label="무대" data-editor-stage>
 	<div class="stage-title flex flex-wrap items-center justify-between gap-1 border-b bg-background px-3 py-2">
 		<h2 class="font-semibold">무대</h2>
 		{#if segment}
-			<span class="count mr-auto text-2xs tabular-nums text-muted-foreground">구간 {index + 1} / {view.deck.segments.length}</span>
+			<SegmentTurns {view} actions={session.actions} disabled={pins.active} />
 			<div class="flex flex-wrap items-center gap-1">
 				{@render pins.tools()}
 				<Button bind:ref={trigger} variant="ghost" size="icon-sm" aria-label="상호작용 모드"
@@ -119,38 +122,40 @@
 			</div>
 		{/if}
 	</div>
-	<div class="stage-body my-auto w-full">
+	<div class="stage-body">
 		<EditorConflict {save} {session} {offline} />
 		{#if segment}
 			{#each warnings as warning (warning)}
 				<p role="status" class="mb-2 text-warning">{warning.message}</p>
 			{/each}
-			<div class="relative overflow-hidden border border-stage-line" style:aspect-ratio={size.w + '/' + size.h} data-canvas-wrap>
-				{#key view.generation.id}
-					<!-- 비율 상자의 테두리를 뺀 뒤 두 덮개와 그림이 같은 원점과 높이를 쓴다. -->
-					<div class="relative size-full">
-						<div class="absolute inset-0" inert={pins.active}>
-							<CoveredFrame
-								{interactive}
-								bind:frame
-								src={view.generation.player}
-								title={view.deck.title}
-								label="편집 무대"
-								class="size-full"
-								frameData={{ 'data-drawn-stop': result?.at.toString(), 'data-drawn-segment': result?.segment }}
-							/>
-							{#if frame}<ElementLayer {view} actions={session.actions} {frame} {tool} />{/if}
-							{#if cover && segment}
-								{#key segment.id}
-									<div class="cover pointer-events-none absolute inset-0" class:invisible={!swapping} data-swapping={swapping || undefined}>
-										<SlidePicture shot={cover} canvas={size} />
-									</div>
-								{/key}
-							{/if}
+			<div class="room" style:--ratio={size.w / size.h}>
+				<div class="slide relative overflow-hidden border border-stage-line" data-canvas-wrap>
+					{#key view.generation.id}
+						<!-- 비율 상자의 테두리를 뺀 뒤 두 덮개와 그림이 같은 원점과 높이를 쓴다. -->
+						<div class="relative size-full">
+							<div class="absolute inset-0" inert={pins.active}>
+								<CoveredFrame
+									{interactive}
+									bind:frame
+									src={view.generation.player}
+									title={view.deck.title}
+									label="편집 무대"
+									class="size-full"
+									frameData={{ 'data-drawn-stop': result?.at.toString(), 'data-drawn-segment': result?.segment }}
+								/>
+								{#if frame}<ElementLayer {view} actions={session.actions} {frame} {tool} />{/if}
+								{#if cover && segment}
+									{#key segment.id}
+										<div class="cover pointer-events-none absolute inset-0" class:invisible={!swapping} data-swapping={swapping || undefined}>
+											<SlidePicture shot={cover} canvas={size} />
+										</div>
+									{/key}
+								{/if}
+							</div>
+							{#if !interactive}{@render pins.overlay(frame)}{/if}
 						</div>
-						{#if !interactive}{@render pins.overlay(frame)}{/if}
-					</div>
-				{/key}
+					{/key}
+				</div>
 			</div>
 			{#if view.preview?.error}
 				<div role="status" class="mt-2 flex flex-wrap items-center gap-2 text-warning">
@@ -168,18 +173,24 @@
 		<div inert={blocked} class="shrink-0">
 			{#if frame && segment.scene === 'free-layout'}
 				<div class="border-t bg-background px-3 py-2">
-					<FreeLayoutTools {blocked} bind:busy={layoutBusy} {view} actions={session.actions} {frame} bind:picked bind:box />
+					<FreeLayoutTools {blocked} bind:busy={layoutBusy} {view} actions={session.actions} {frame} bind:picked bind:box
+						write={(index) => tool.go('/boxes/' + index + '/text')} />
 				</div>
 			{/if}
 			<TakeStrip {view} actions={session.actions} {segment} />
-			<Timeline {view} actions={session.actions} bind:this={timeline} bind:scrubbing />
+			<Timeline {view} actions={session.actions} {stacked} bind:this={timeline} bind:scrubbing />
 		</div>
 	{/if}
 </section>
 
 <style>
-	section { container-type: inline-size; }
-	@container (max-width: 21rem) { .count { display: none; } }
-	.stage-body { padding: clamp(0.75rem, 2vw, 2rem); }
+	section { container-type: inline-size; flex: 1 1 0; min-height: 0; }
+	/* 알림과 슬라이드를 무대의 칸에 바로 세운다. 남는 높이는 위아래가 나눠 갖고, 모자라면 슬라이드만 줄어든다. */
+	.stage-body { display: contents; }
+	.stage-body::before, .stage-body::after { content: ''; flex: 1 0 0.75rem; }
+	.stage-body > :global(*) { width: calc(100% - 1.5rem); margin-inline: auto; }
+	/* 폭을 다 쓰는 슬라이드의 높이를 바라되, 칸이 낮으면 그 높이에 맞춘 폭으로 그린다. 아주 낮은 창에서는 스크롤한다. */
+	.room { display: grid; min-height: 11rem; aspect-ratio: var(--ratio); container-type: size; place-content: center; }
+	.slide { width: min(100cqw, 100cqh * var(--ratio)); aspect-ratio: var(--ratio); }
 	.cover :global([data-picture]) { height: 100%; border: 0; }
 </style>

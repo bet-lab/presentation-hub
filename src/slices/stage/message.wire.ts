@@ -2,7 +2,7 @@
 import type { Mount, SceneInput } from '@presentation-hub/scene-kit/core';
 import * as v from 'valibot';
 import { GenerationName } from './boot.values.ts';
-import { PreviewClose, PreviewConnect, PreviewRequest } from './preview.model.ts';
+import { PreviewClose, PreviewConnect, PreviewRequest, UnsavedFile } from './preview.model.ts';
 import { BeatIndex, PreviewDocument, SegmentName } from './preview.values.ts';
 import { InvalidCanvas, LogicalCanvas, MediaHash } from './canvas.values.ts';
 import { DeckSource, FieldName, Fraction, KeyCode, StopIndex, ThemeName } from './deck.values.ts';
@@ -130,7 +130,10 @@ export type PlayerReplyJson =
 	| { type: 'deck-rejected'; seq: number; message: string }
 	| { type: 'stop-failed'; seq: number; at: number; message: string };
 
-/** 편집기는 덱이 바뀔 때만 input을 싣는다. load는 그때의 seq, 이후의 훑기는 그 덱 안의 절대 진행도다. */
+/**
+ * 편집기는 덱이 바뀔 때만 input을 싣는다. load는 그때의 seq, 이후의 훑기는 그 덱 안의 절대 진행도다. files는 덱이 쓰지만 아직 저장하지
+ * 않은 파일이고 열쇠는 매체 참조다
+ */
 export type PreviewTargetJson = { segment: string } & ({ beat: number } | { progress: number } | { t: number });
 type PreviewAddress = { generation: string; seq: number };
 type PreviewStamp = PreviewAddress & { document: string; load: number };
@@ -139,7 +142,7 @@ export type PreviewMessageJson =
 	| (PreviewAddress & { type: 'preview-close'; document: string })
 	| (PreviewStamp & {
 			type: 'preview'; target: PreviewTargetJson;
-			input?: Pick<DeckMessageJson, 'deck' | 'sceneMetas' | 'scenes' | 'themes'>;
+			input?: Pick<DeckMessageJson, 'deck' | 'sceneMetas' | 'scenes' | 'themes'> & { files?: Record<string, Blob> };
 		});
 export type PreviewLayoutJson = { batch: number; s: number; ox: number; oy: number; width: number; height: number; dpr: number };
 export type PreviewResultJson = PreviewStamp & {
@@ -161,6 +164,19 @@ export type PreviewReplyJson =
 
 export function previewStamp({ generation, document, seq, load }: PreviewRequest): PreviewStamp {
 	return { generation: generation.text, document: document.text, seq: seq.value, load: load.value };
+}
+
+/** 편집기가 넘긴 저장 전 파일. 꼴이 틀리면 null이다. */
+function readFiles(files: unknown): UnsavedFile[] | null {
+	if (files === undefined) return [];
+	if (!isRecord(files)) return null;
+	const read: UnsavedFile[] = [];
+	for (const [ref, file] of Object.entries(files)) {
+		const media = MediaHash.parseRef(ref);
+		if (media instanceof InvalidValue || !(file instanceof Blob)) return null;
+		read.push(new UnsavedFile(media, file));
+	}
+	return read;
 }
 
 /** 기존 deck은 플레이어 파일이 같은 세대 사이에서 문서를 재사용한다. 편집기는 문서와 모든 파일의 세대도 고정한다. */
@@ -185,11 +201,13 @@ function readPreview(data: Record<string, unknown>, base: string): PreviewConnec
 	if (segment instanceof InvalidValue || position instanceof InvalidValue) return new OtherMessage();
 	if (data.input === undefined && seq.isAfter(load)) return new PreviewRequest(seq, generation, document, load, segment, position, null);
 	if (!isRecord(data.input) || load.value !== seq.value) return new OtherMessage();
+	const files = readFiles(data.input.files);
+	if (!files) return new OtherMessage();
 	const input = readDeckMessage({ ...data.input, seq: seq.value, at: 0 }, base);
 	if (input instanceof DeckRejected || !(input.scenes instanceof SceneLibrary) || !(input.themes instanceof ThemeLibrary)) return new OtherMessage();
 	if (!input.scenes.scenes.every((scene) => here(scene.js) && scene.css.every(here)) ||
 		!input.themes.themes.every((theme) => here(theme.css) && theme.fonts.every(here))) return new OtherMessage();
-	return new PreviewRequest(seq, generation, document, load, segment, position, input);
+	return new PreviewRequest(seq, generation, document, load, segment, position, input, files);
 }
 
 // ---------- load 읽기 ----------

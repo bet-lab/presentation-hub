@@ -1,6 +1,7 @@
 <script lang="ts">
 	import * as Field from '$hub-ui/ui/field/index.ts';
 	import * as ToggleGroup from '$hub-ui/ui/toggle-group/index.ts';
+	import Choice from './Choice.svelte';
 	import { madeWith, ratioName } from './deck-ratio.client.ts';
 	import type { EditorPart } from './editor.client.ts';
 	import { submit } from './inspector.client.ts';
@@ -21,7 +22,7 @@
 				if (next) issue = submit({ view, actions }, { kind: 'setFit', keep: next === 'keep' ? [segment.id] : [], redraw: next === 'redraw' ? [segment.id] : [] });
 			}}>
 			{#each [['keep', '모양 그대로'], ['redraw', '다시 그리기']] as [value, label] (value)}
-				<ToggleGroup.Item {value} class="h-8 flex-1 aria-checked:bg-accent aria-checked:font-semibold [@media(hover:none)]:h-11">{label}</ToggleGroup.Item>
+				<Choice {value}>{label}</Choice>
 			{/each}
 		</ToggleGroup.Root>
 		{#if issue}<Field.Error>{issue}</Field.Error>{/if}

@@ -33,7 +33,7 @@ it('장면에 이름을 붙이는 법과 전환, 비율, 덱 설정의 이름이
 	expect(editorNames.title({ scene: 'gone', props: {} }, undefined)).toBe('gone');
 	const next: SegmentJson = { ...segment, enter: { kind: 'morph', dur: 800 }, canvas: { w: 1280, h: 720 } };
 	expect(changedValues({ moved: false, both: true, causes: [], now: side(segment), next: side(next) }, scenes, editorNames)).toEqual([
-		{ label: '화면 맞춤', before: '덱의 비율', after: '16:9로 만든 모양 그대로' }, { label: '들어오는 전환', before: '자르기', after: '모핑 · 0.8초' }
+		{ label: '화면 맞춤', before: '덱의 비율', after: '16:9로 만든 모양 그대로' }, { label: '들어오는 전환', before: '바로 바꾸기', after: '모핑 · 0.8초' }
 	]);
 	const deck = { title: '덱', canvas: { w: 1280, h: 720 }, theme: 'default' };
 	const type = { scale: 1.1, title: { font: 'noto-serif', weight: 700 }, body: { font: 'mono' } };

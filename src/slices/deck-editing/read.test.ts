@@ -185,7 +185,7 @@ describe('꼴', () => {
 		}
 	});
 
-	it('자르기에는 dur·ease·params 를 적지 않는다', () => {
+	it('바로 바꾸기에는 dur·ease·params 를 적지 않는다', () => {
 		expect(rules(read(deck({ segments: [segment({ enter: { kind: 'cut', dur: 300 } })] })))).toEqual([
 			['deck-shape', '/segments/0/enter/dur']
 		]);

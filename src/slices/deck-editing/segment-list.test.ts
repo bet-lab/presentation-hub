@@ -117,7 +117,7 @@ describe('목록과 편집기의 경계', () => {
 			layout: { s: 1, ox: 0, oy: 0, width: 1280, height: 720, dpr: 1, batch: 1 },
 			segment: 'next', at: 2, progress: 0, time: 0, transition: null, warnings: [{ segment: 'next', message: '원본 없음' }]
 		} };
-		expect(entrance(view, row)).toEqual({ visible: true, title: '이어 가기 · 교차로 재생', warning: '원본 없음' });
+		expect(entrance(view, row)).toEqual({ kind: 'continue', visible: true, title: '이어 가기 · 교차로 재생', warning: '원본 없음' });
 		view.generation.id = 'd'.repeat(16);
 		expect(entrance(view, row).warning).toBe('');
 	});

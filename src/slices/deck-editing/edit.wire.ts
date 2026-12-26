@@ -3,7 +3,7 @@ import * as v from 'valibot';
 import { InvalidValue, PartName, SceneId, SegmentId } from './deck-id.values.ts';
 import {
 	CannotSplit, Duplicate, DuplicateRedrawn, HasTakes, Insert, InvalidCopies, InvalidParts, LinkedSegment, MixedFit, MoveSegments, NoCanvas, NoPart,
-	NotABeat, OtherScene, OutsideDeck, Remove, RepeatedSegment, Restore, RestoreDeck, RestoreSegment, SegmentGone, SegmentsGone, SetAdjust, SetBeats, SetCanvas, SetDeck, SetEnter, SetFit,
+	NotABeat, OtherScene, OutsideDeck, Remove, RepeatedSegment, Restore, RestoreDeck, RestoreSegment, SegmentGone, SegmentsGone, SetAdjust, SetBeats, SetCanvas, SetDeck, SetEnter, SetEnters, SetFit,
 	SetFrame, SetNotes, SetProps, SetRange, Split, SpreadAdjust, SwapScene, UnlinkPart, WrongShift, type Edit, type Refusal, type Revision
 } from './edit.model.ts';
 import { Fields, Slot } from './edit.values.ts';
@@ -79,6 +79,7 @@ const action = v.variant('kind', [
 	v.strictObject({ kind: v.literal('setBeats'), id: target, beats: required }),
 	v.strictObject({ kind: v.literal('setRange'), id: target, range: required }),
 	v.strictObject({ kind: v.literal('setEnter'), id: target, enter: required }),
+	v.strictObject({ kind: v.literal('setEnters'), items: v.pipe(v.array(v.strictObject({ id: target, enter: required })), v.minLength(1)) }),
 	v.strictObject({ kind: v.literal('setNotes'), id: target, notes: required }),
 	v.strictObject({ kind: v.literal('setFrame'), id: target, source: v.optional(required), pageFrame: v.optional(required) }),
 	v.strictObject({
@@ -150,6 +151,7 @@ export function readEdit(
 		case 'setBeats': return new SetBeats(op.id, new Fields({ beats: op.beats }));
 		case 'setRange': return new SetRange(op.id, new Fields({ range: op.range }));
 		case 'setEnter': return new SetEnter(op.id, new Fields({ enter: op.enter }));
+		case 'setEnters': return new SetEnters(op.items.map(({ id, enter }) => new SetEnter(id, new Fields({ enter }))));
 		case 'setNotes': return new SetNotes(op.id, new Fields({ notes: op.notes }));
 		case 'setFrame': return new SetFrame(op.id, new Fields({ source: op.source }), new Fields({ pageFrame: op.pageFrame }));
 		case 'setDeck': return new SetDeck(new Fields({ title: op.title, theme: op.theme, pageFrame: op.pageFrame, type: op.type }));

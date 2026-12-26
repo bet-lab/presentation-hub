@@ -1,8 +1,9 @@
 /** 실제 판독·저장 형식과 편집 탭의 공개 동작을 통해 응답 순서와 내보낸 HTTP 요청을 대조한다. */
 import { expect, it } from 'vitest';
+import { mergeDecks } from './deck-merge.client.ts';
 import { openDeckText } from './deck.wire.ts';
 import { formatDeck, type DeckJson } from './format.wire.ts';
-import { createDeckFile, createDeckSave, deleteDeckFile, restoreDeckFile, type DeckSaveState } from './save.client.ts';
+import { createDeckFile, createDeckSave, deleteDeckFile, restoreDeckFile, type DeckSaveState, type SaveOperation } from './save.client.ts';
 import { confirmed, readRevision } from './save-api.wire.ts';
 import { appendEdit, reconcile, rejected } from './save-state.decide.ts';
 import { Editing, SaveConflict, Sent, type SaveState } from './save-state.model.ts';
@@ -53,7 +54,7 @@ function codec(id: string) {
 }
 
 /** 네트워크에서만 응답 순서를 제어한다. 요청한 조건과 원문, 화면에 전달한 상태와 이력을 기록한다. */
-function editor(id = 'demo', workspace?: string) {
+function editor(id = 'demo', workspace?: string, merge?: Parameters<typeof createDeckSave>[0]['merge']) {
 	const responses: (Response | Promise<Response> | Error | (() => Promise<Response>))[] = [];
 	const calls: { url: string; init: RequestInit }[] = [];
 	const history: DeckJson[] = [];
@@ -61,7 +62,7 @@ function editor(id = 'demo', workspace?: string) {
 	const settled = Promise.withResolvers<void>();
 	const timers = new Map<() => void, number>();
 	const save = createDeckSave({
-		...codec(id), workspace,
+		...codec(id), workspace, merge,
 		replace: (value) => history.push(value),
 		publish(view) {
 			views.push(view);
@@ -104,6 +105,221 @@ async function opened() {
 	expect(tab.view).toEqual({ label: '저장됨', pending: 0, conflict: null, writable: true, readOnly: false, hold: null, error: null });
 	return tab;
 }
+
+/** 제목은 내가, 구간의 씨앗은 바깥이 고친다. 겹치지 않는지는 실제 규칙이 정한다. */
+const seeded = (seed: number, title?: string): DeckJson => {
+	const value = deck(title);
+	return { ...value, segments: value.segments.map((segment) => ({ ...segment, seed })) };
+};
+
+/** 바깥 편집을 얹을 줄 아는 탭이다. 얹은 덱을 받아 두었다가 다음 편집의 출발로 쓴다. */
+async function joining(workspace?: string) {
+	const joined: DeckJson[] = [];
+	const local = { deck: deck() };
+	const tab = editor('demo', workspace, (base, theirs) => {
+		const next = mergeDecks(base, local.deck, theirs);
+		return next && { deck: next, accept: () => { joined.push(local.deck = next); } };
+	});
+	tab.responses.push(revision());
+	await tab.save.refresh();
+	return Object.assign(tab, {
+		joined,
+		edit: (title: string, op: SaveOperation = 'setDeck') => tab.save.confirm(op, local.deck = { ...local.deck, title })
+	});
+}
+
+it('편집을 보내기 전에 바깥이 다른 곳을 고쳤으면 묻지 않고 그 판 위에 얹어 저장한다', async () => {
+	const tab = await joining();
+	tab.edit('내 제목');
+	tab.responses.push(revision('b', seeded(7)));
+	await tab.save.refresh();
+	expect(tab.view).toMatchObject({ label: '저장 중', pending: 1, conflict: null, error: null });
+	expect(tab.joined).toEqual([seeded(7, '내 제목')]);
+	expect(tab.writes).toEqual([]);
+	// 얹은 뒤의 편집도 같은 묶음이다.
+	tab.edit('더 고친 제목', 'setNotes');
+	tab.responses.push(saved('c'));
+	await tab.save.flush();
+	expect(tab.writes).toEqual([[tag('b'), 'setDeck,setNotes', formatDeck(seeded(7, '더 고친 제목'))]]);
+	expect(tab.view).toMatchObject({ label: '저장됨', pending: 0 });
+	expect(tab.history).toEqual([deck()]);
+	expect(tab.views.filter((view) => view.conflict !== null || view.error)).toEqual([]);
+});
+
+it('보낸 뒤에 바깥 판과 어긋났으면 그사이의 편집까지 얹어 새 태그로 다시 보낸다', async () => {
+	const tab = await joining();
+	tab.responses.push(refused(412), revision('b', seeded(7)), saved('c'));
+	tab.edit('내 제목');
+	const sending = tab.save.flush();
+	tab.edit('이어서 고친 제목', 'setNotes');
+	await sending;
+	await tab.save.flush();
+	expect(tab.writes).toEqual([
+		[tag('a'), 'setDeck', formatDeck(deck('내 제목'))], [tag('b'), 'setDeck,setNotes', formatDeck(seeded(7, '이어서 고친 제목'))]
+	]);
+	expect(tab.view).toMatchObject({ label: '저장됨', pending: 0, conflict: null, error: null });
+});
+
+it('보낼 때마다 바깥이 먼저 바뀌면 다섯 번까지 얹어 보내고 그다음에는 묻는다. 한 번 저장되면 다시 센다', async () => {
+	const tab = await joining();
+	const digit = (n: number) => n.toString(16);
+	const race = (from: number, times: number, title?: string) => {
+		for (let n = from; n < from + times; n++) tab.responses.push(refused(412), revision(digit(n), seeded(n, title)));
+	};
+	tab.edit('제목 1');
+	race(1, 5);
+	tab.responses.push(saved('a'));
+	await tab.save.flush();
+	expect(tab.view).toMatchObject({ label: '저장됨', conflict: null });
+	expect(tab.writes).toHaveLength(6);
+
+	tab.edit('제목 2');
+	race(6, 6, '제목 1');
+	await tab.save.flush();
+	expect(tab.writes).toHaveLength(12);
+	expect(tab.view).toMatchObject({ label: '저장 못 함', pending: 1 });
+	expect(tab.save.outside(tab.choice)).toEqual({ before: seeded(10, '제목 1'), after: seeded(11, '제목 1'), mine: seeded(10, '제목 2') });
+});
+
+it('겹치면 묻는다. 묻고 있는 동안 바깥이 다시 바뀌어 겹치지 않게 되어도 사람이 고를 때까지 둔다', async () => {
+	const tab = await joining();
+	tab.edit('내 제목');
+	tab.responses.push(revision('b', deck('바깥 제목')), revision('c', seeded(7)));
+	await tab.save.refresh();
+	const first = tab.choice;
+	await tab.save.refresh();
+	expect(tab.choice).not.toBe(first);
+	expect(tab.joined).toEqual([]);
+	expect(tab.writes).toEqual([]);
+	tab.responses.push(saved('d'));
+	await tab.save.overwrite(tab.choice);
+	expect(tab.writes).toEqual([[tag('c'), 'setDeck', formatDeck(deck('내 제목'))]]);
+});
+
+it.each(['닿지 못한', '저장하고 답만 잃은'] as const)('%s 저장 뒤에 바깥이 다른 곳을 고쳤으면 그사이 고친 것까지 얹는다', async (fate) => {
+	const tab = await joining();
+	tab.edit('내 제목');
+	// 연결이 끊긴 동안 더 고쳤다.
+	tab.responses.push(new Error(), new Error());
+	await tab.save.flush();
+	tab.edit('더 고친 제목', 'setNotes');
+	expect(tab.view).toMatchObject({ label: '저장 못 함', pending: 2 });
+	tab.responses.push(revision('b', seeded(7, fate === '닿지 못한' ? undefined : '내 제목')), saved('c'));
+	await tab.save.retry();
+	expect(tab.writes.slice(1)).toEqual([[tag('b'), 'setDeck,setNotes', formatDeck(seeded(7, '더 고친 제목'))]]);
+	expect(tab.view).toMatchObject({ label: '저장됨', pending: 0, conflict: null, error: null });
+});
+
+it('저장하고 답만 잃은 편집을 되돌렸으면 바깥이 다른 곳을 고친 뒤에도 되돌린 채로 저장한다', async () => {
+	const tab = await joining();
+	tab.edit('내 제목');
+	tab.responses.push(new Error(), new Error());
+	await tab.save.flush();
+	tab.edit('처음', 'undo');
+	tab.responses.push(revision('b', seeded(7, '내 제목')), saved('c'));
+	await tab.save.retry();
+	expect(tab.writes.slice(1)).toEqual([[tag('b'), 'setDeck,undo', formatDeck(seeded(7))]]);
+	expect(tab.view).toMatchObject({ label: '저장됨', pending: 0, conflict: null, error: null });
+});
+
+it('답을 잃은 저장이 다시 보내는 사이에 늦게 저장돼도 그 덱에서 견준다', async () => {
+	const tab = await joining();
+	tab.edit('내 제목');
+	// 처음 읽을 때는 저장되기 전이라 다시 보냈고, 그 요청이 닿기 전에 처음 것이 저장되고 바깥도 고쳤다.
+	tab.responses.push(new Error(), revision());
+	await tab.save.flush();
+	tab.edit('처음', 'undo');
+	tab.edit('다른 제목');
+	tab.responses.push(revision(), refused(412), revision('b', seeded(7, '내 제목')), saved('c'));
+	await tab.save.retry();
+	expect(tab.writes.slice(1)).toEqual([
+		[tag('a'), 'setDeck,undo,setDeck', formatDeck(deck('다른 제목'))], [tag('b'), 'setDeck,undo,setDeck', formatDeck(seeded(7, '다른 제목'))]
+	]);
+	expect(tab.view).toMatchObject({ label: '저장됨', pending: 0, conflict: null, error: null });
+});
+
+it('답을 잃은 저장과 같은 칸을 바깥이 또 바꿨으면 되돌린 뒤라도 묻는다', async () => {
+	const tab = await joining();
+	tab.edit('내 제목');
+	tab.responses.push(new Error(), new Error());
+	await tab.save.flush();
+	tab.edit('처음', 'undo');
+	tab.responses.push(revision('b', seeded(7, '바깥 제목')));
+	await tab.save.retry();
+	expect(tab.save.outside(tab.choice)).toEqual({ before: deck(), after: seeded(7, '바깥 제목'), mine: deck() });
+	expect(tab.writes).toHaveLength(1);
+	expect(tab.joined).toEqual([]);
+});
+
+it('답을 받은 뒤에는 앞서 답을 잃은 저장을 견주지 않는다', async () => {
+	const tab = await joining();
+	tab.edit('내 제목');
+	tab.responses.push(new Error(), revision());
+	await tab.save.flush();
+	tab.responses.push(revision(), saved('b'));
+	await tab.save.retry();
+	expect(tab.view).toMatchObject({ label: '저장됨', pending: 0 });
+	// 저장된 판에서 새로 고친 것이다. 바깥이 처음 제목으로 돌려놓은 것과 겹친다.
+	tab.edit('새 제목');
+	tab.responses.push(revision('c', seeded(7)));
+	await tab.save.refresh();
+	expect(tab.view.conflict).not.toBeNull();
+});
+
+it.each(['장면이 바뀐', '덮어쓰는'] as const)('%s 동안 어긋난 판은 겹치지 않아도 묻는다', async (when) => {
+	const tab = await joining();
+	tab.edit('내 제목');
+	if (when === '장면이 바뀐') {
+		tab.responses.push(revision('b', seeded(7)));
+		await tab.save.refresh('scenes');
+	} else {
+		tab.responses.push(revision('b', deck('바깥 제목')), refused(412), revision('c', seeded(7)));
+		await tab.save.refresh();
+		await tab.save.overwrite(tab.choice);
+	}
+	expect(tab.view).toMatchObject({ label: '저장 못 함', pending: 1 });
+	expect(tab.view.conflict).not.toBeNull();
+	expect(tab.joined).toEqual([]);
+});
+
+it('바깥이 내 편집까지 담았으면 새로 보내지 않고 저장된 것으로 본다', async () => {
+	const tab = await joining();
+	tab.edit('같은 제목');
+	tab.responses.push(revision('b', seeded(7, '같은 제목')));
+	await tab.save.refresh();
+	await tab.save.flush();
+	expect(tab.view).toMatchObject({ label: '저장됨', pending: 0, conflict: null });
+	expect(tab.save.savedTag).toBe(tag('b'));
+	expect(tab.joined).toEqual([seeded(7, '같은 제목')]);
+	expect(tab.writes).toEqual([]);
+	expect(tab.timers.size).toBe(0);
+	expect(tab.history).toEqual([deck()]);
+});
+
+it('아직 커밋하지 않은 바깥 편집도 얹어 두고, 고치던 것을 거두면 함께 걷히며, 잠금이 풀리면 이어서 저장한다', async () => {
+	const tab = await joining();
+	tab.edit('내 제목');
+	tab.responses.push(locked('b', seeded(7)), locked('c', seeded(8)), revision('a'), saved('d'));
+	await tab.save.refresh();
+	expect(tab.view).toMatchObject({ label: '저장 못 함', writable: false, pending: 1, conflict: null });
+	expect(tab.view.hold).toBeTruthy();
+	await tab.save.refresh();
+	expect(tab.joined).toEqual([seeded(7, '내 제목'), seeded(8, '내 제목')]);
+	expect(tab.writes).toEqual([]);
+	await tab.save.refresh();
+	await tab.save.flush();
+	expect(tab.writes).toEqual([[tag('a'), 'setDeck', formatDeck(deck('내 제목'))]]);
+	expect(tab.view).toMatchObject({ label: '저장됨', conflict: null });
+});
+
+it('늘 읽기 전용인 곳에서는 얹지 않고 내 편집을 그대로 둔다', async () => {
+	const tab = await joining();
+	tab.edit('내 제목');
+	tab.responses.push(revision('b', seeded(7), '0'));
+	await tab.save.refresh();
+	expect(tab.view.conflict).not.toBeNull();
+	expect(tab.joined).toEqual([]);
+});
 
 it('검사를 통과한 입력만 첫 확정부터 500ms 모으며, 다른 덱과 전송 전 되돌리기는 쓰지 않는다', async () => {
 	const tab = editor('demo', 'test-1');
@@ -368,7 +584,7 @@ it('보고 있던 판이 그대로면 다시 읽어도 그 확인이 남는다. 
 	await tab.save.refresh();
 	await tab.save.retry();
 	expect(tab.choice).toBe(seen[0]);
-	expect(tab.save.outside(tab.choice)).toEqual({ before: deck(), after: deck('바깥') });
+	expect(tab.save.outside(tab.choice)).toEqual({ before: deck(), after: deck('바깥'), mine: deck('내 것') });
 
 	tab.responses.push(outside());
 	await tab.save.refresh('scenes');
@@ -1183,35 +1399,35 @@ it('삭제와 되돌리기는 판과 커밋을 조건으로 한 번만 보내고
 	expect(calls).toHaveLength(12);
 });
 
-it('바깥 변경이 거듭돼도 덮어쓰기가 버릴 것은 내 편집이 출발한 판부터 센다', async () => {
+it('바깥 변경이 거듭돼도 덮어쓰기나 다시 읽기가 버릴 것은 내 편집이 출발한 판부터 센다', async () => {
 	const tab = await opened();
-	const left = (after: string, before = '처음') => ({ before: deck(before), after: deck(after) });
+	const left = (after: string, mine: string, before = '처음') => ({ before: deck(before), after: deck(after), mine: deck(mine) });
 	tab.save.confirm('setDeck', deck('내 제목'));
 	tab.responses.push(revision('b', deck('바깥 1')));
 	await tab.save.refresh();
 	const first = tab.choice;
-	expect(tab.save.outside(first)).toEqual(left('바깥 1'));
+	expect(tab.save.outside(first)).toEqual(left('바깥 1', '내 제목'));
 	tab.save.confirm('move', deck('더 고침'));
 	tab.responses.push(revision('c', deck('바깥 2')));
 	await tab.save.refresh();
 	expect(tab.save.outside(first)).toBeNull();
-	expect(tab.save.outside(tab.choice)).toEqual(left('바깥 2'));
+	expect(tab.save.outside(tab.choice)).toEqual(left('바깥 2', '더 고침'));
 	// 덮어쓰기를 골라도 저장을 확인하기 전까지는 처음 판이 남는다. 412와 422 모두 그렇다.
 	tab.responses.push(refused(412), revision('d', deck('바깥 3')));
 	await tab.save.overwrite(tab.choice);
-	expect(tab.save.outside(tab.choice)).toEqual(left('바깥 3'));
+	expect(tab.save.outside(tab.choice)).toEqual(left('바깥 3', '더 고침'));
 	tab.responses.push(refused(422));
 	await tab.save.overwrite(tab.choice);
 	tab.responses.push(revision('e', deck('바깥 4')));
 	await tab.save.refresh();
-	expect(tab.save.outside(tab.choice)).toEqual(left('바깥 4'));
+	expect(tab.save.outside(tab.choice)).toEqual(left('바깥 4', '더 고침'));
 	tab.responses.push(saved('f'));
 	await tab.save.overwrite(tab.choice);
 	// 저장을 확인한 뒤의 편집은 그 판에서 출발한다.
 	tab.save.confirm('setDeck', deck('다음 편집'));
 	tab.responses.push(revision('1', deck('바깥 5')));
 	await tab.save.refresh();
-	expect(tab.save.outside(tab.choice)).toEqual(left('바깥 5', '더 고침'));
+	expect(tab.save.outside(tab.choice)).toEqual(left('바깥 5', '다음 편집', '더 고침'));
 });
 
 it('저장을 보낸 동안 바깥이 바뀌어도 보낸 편집이 출발한 판부터 센다', async () => {
@@ -1224,7 +1440,7 @@ it('저장을 보낸 동안 바깥이 바뀌어도 보낸 편집이 출발한 �
 	tab.responses.push(revision('b', deck('바깥')));
 	gate.resolve(refused(412));
 	await writing;
-	expect(tab.save.outside(tab.choice)).toEqual({ before: deck(), after: deck('바깥') });
+	expect(tab.save.outside(tab.choice)).toEqual({ before: deck(), after: deck('바깥'), mine: deck('보낸 뒤') });
 });
 
 /** 답을 시험이 정한 때에 주는 다른 요청이다. */

@@ -6,7 +6,7 @@ import { missingMedia } from './editor-clipboard.client.ts';
 import { mediaRefs, type createDeckMedia } from './media.client.ts';
 import { isJsonObject, type JsonObject } from './props.values.ts';
 
-export function createSceneMedia(media: Pick<ReturnType<typeof createDeckMedia>, 'select' | 'request'>, send: typeof fetch) {
+export function createSceneMedia(media: Pick<ReturnType<typeof createDeckMedia>, 'carry' | 'request'>, send: typeof fetch) {
 	/** 넣은 장면이 가리키는 매체. 등록된 것을 확인하면 뺀다 */
 	const brought = new Set<string>();
 
@@ -23,7 +23,8 @@ export function createSceneMedia(media: Pick<ReturnType<typeof createDeckMedia>,
 			if (missing.includes(hash)) {
 				const response = await send('/media/' + hash, { redirect: 'error', signal }).catch(() => null);
 				if (!response?.ok) continue;
-				const picked = await media.select(new File([await response.arrayBuffer()], '장면 보기 ' + hash.slice(0, 8)), signal);
+				const type = response.headers.get('content-type') ?? '';
+				const picked = await media.carry(new File([await response.arrayBuffer()], '장면 보기 ' + hash.slice(0, 8), { type }), signal);
 				if (!picked.ok || picked.ref !== ref) continue;
 			}
 			brought.delete(ref);

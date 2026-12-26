@@ -34,6 +34,8 @@ export type EditJson =
 	| { kind: 'setBeats'; id: string; beats: BeatJson[] }
 	| { kind: 'setRange'; id: string; range: [number, number] | null }
 	| { kind: 'setEnter'; id: string; enter: TransitionJson | null }
+	/** 구간마다 전환을 따로 받아 한 번에 바꾼다 */
+	| { kind: 'setEnters'; items: { id: string; enter: TransitionJson | null }[] }
 	| { kind: 'setNotes'; id: string; notes: string | null }
 	| { kind: 'setFrame'; id: string; source?: string | null; pageFrame?: false | null }
 	| { kind: 'setAdjust'; id: string; adjust: AdjustJson[] | null }

@@ -129,29 +129,37 @@ test('요청의 상세와 작업 공간의 네 화면도 같고, 주소로 바�
 	for (const screen of [...Object.values(screens).map((make) => make(page)), requests(SIZES[0].width)]) await walk(page, url + '/w/paper', screen);
 
 	// 상세나 크게 보기를 연 동안 새 세대가 와도, 닫은 뒤 한 번 뒤로 가면 앞 화면이다.
+	// 뒤로 간 덱 목록은 새 세대를 듣고 자료를 다시 읽는다. 읽는 도중에 다음 주소로 가면 그 이동이 끊기므로 단계마다 새 탭에서 연다
+	const newTab = async () => {
+		const tab = await page.context().newPage();
+		await tab.setViewportSize(SIZES[0]);
+		await tab.goto(url + '/decks');
+		return tab;
+	};
 	const css = join(root, 'themes', PAPER, 'theme.css');
 	for (const make of [screens['참고의 상세'], screens['테마의 크게 보기']]) {
-		const { path, opener, opened, close } = make(page);
-		await page.goto(url + '/decks');
-		await page.goto(url + path);
+		const tab = await newTab();
+		const { path, opener, opened, close } = make(tab);
+		await tab.goto(url + path);
 		await opener.click(OPEN);
 		await expect(opened).toBeVisible(OPEN);
-		const read = page.waitForResponse((response) => response.url().includes('__data.json'), OPEN);
+		const read = tab.waitForResponse((response) => response.url().includes('__data.json'), OPEN);
 		await writeFile(css, (await readFile(css, 'utf8')) + '\n');
 		await (await read).finished();
 		await close.click();
 		await expect(opened).toHaveCount(0);
-		await page.goBack();
-		await expect(page).toHaveURL(url + '/decks');
+		await tab.goBack();
+		await expect(tab).toHaveURL(url + '/decks');
+		await tab.close();
 	}
 
-	await page.goto(url + '/decks');
-	await page.goto(url + '/library?item=deck-cellular-automata');
-	const detail = page.getByRole('complementary', { name: TITLE });
+	const tab = await newTab();
+	await tab.goto(url + '/library?item=deck-cellular-automata');
+	const detail = tab.getByRole('complementary', { name: TITLE });
 	await expect(detail).toBeVisible(OPEN);
-	const before = await count(page);
+	const before = await count(tab);
 	await button(detail, '닫기').click();
-	await expect(page).toHaveURL(url + '/library');
+	await expect(tab).toHaveURL(url + '/library');
 	await expect(detail).toHaveCount(0);
-	expect(await count(page)).toBe(before);
+	expect(await count(tab)).toBe(before);
 });

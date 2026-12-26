@@ -3,6 +3,8 @@
 import { expect, it } from 'vitest';
 import { createEditorSession } from './editor-session.client.ts';
 import type { DeckJson } from './format.wire.ts';
+import { createDeckMedia } from './media.client.ts';
+import { createSceneMedia } from './scene-media.client.ts';
 
 const tag = (letter: string) => '"' + letter.repeat(64) + '"';
 const ticket = '3'.repeat(32);
@@ -57,6 +59,30 @@ it('넣은 장면의 그림이 내용 저장소에 없으면 허브에서 받아
 	} finally {
 		session.dispose();
 	}
+});
+
+it('허브에서 받은 매체는 저장에 싣기만 하고, 무대가 그리던 주소를 이 탭의 파일로 바꾸지 않는다', async () => {
+	const ref = 'media:' + lent;
+	const segments = [{ props: { clip: ref } }];
+	const during: unknown[] = [];
+	const send: typeof fetch = async (address, init) => {
+		const url = String(address);
+		if (init?.method === 'POST') return new Response(null, { status: 204, headers: { 'x-deck-media': ticket } });
+		if (init?.method === 'PUT') {
+			const file = media.unsent(ref);
+			during.push([...media.unsaved(segments).keys()], file && file.type);
+			return new Response(null, { status: 204, headers: { etag: tag('b') } });
+		}
+		return url === '/media/' + lent ? new Response('hello', { headers: { 'content-type': 'video/mp4' } }) : Response.json({ missing: [lent] });
+	};
+	const media = createDeckMedia(send);
+	const sceneMedia = createSceneMedia(media, send);
+	sceneMedia.inserted({ clip: ref });
+	const saved = await sceneMedia.request('/api/decks/book', { method: 'PUT', headers: { 'if-match': tag('a') }, body: JSON.stringify({ ...deck, segments }) });
+	expect(saved.status).toBe(204);
+	expect(during).toEqual([[], 'video/mp4']);
+	expect(media.unsent(ref)).toBe(false);
+	media.dispose();
 });
 
 it('매체가 있는지 확인하지 못하면 덱만 보내 서버의 답을 따르고, 매체가 없는 장면은 묻지 않는다', async () => {

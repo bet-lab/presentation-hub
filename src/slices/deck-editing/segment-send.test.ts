@@ -272,7 +272,7 @@ describe('복사', () => {
 		const picked = await session.actions.media(new File(['그림'], 'a.png'));
 		if (!picked.ok) throw new Error(picked.message);
 		session.actions.commit({ kind: 'setProps', id: 'b', props: { label: picked.ref } });
-		expect(session.actions.unsent(picked.ref)).toBe(true);
+		expect(session.actions.unsent(picked.ref)).toBeInstanceOf(File);
 		const copied = await copy(session, await receiverOf(server), async (url, init) => {
 			expect(saved).toBe(true);
 			return server.request(url, init);
