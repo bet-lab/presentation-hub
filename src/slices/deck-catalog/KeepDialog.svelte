@@ -114,7 +114,8 @@
 </script>
 
 <Dialog.Root {open} onOpenChange={close}>
-	<Dialog.Content closable={false} class="max-h-[90dvh] overflow-y-auto sm:max-w-md"
+	<!-- 이 덱의 최종본은 창이 열린 뒤에 온다. 창의 위쪽을 고정해 아래로만 늘린다. 가운데에 두면 누르려던 단추가 위로 옮겨 간다. -->
+	<Dialog.Content closable={false} class="top-[20dvh] max-h-[75dvh] translate-y-0 overflow-y-auto sm:max-w-md"
 		onCloseAutoFocus={(event) => { event.preventDefault(); void tick().then(() => opener?.focus()); }}>
 		{#if kept}
 			<Dialog.Header>

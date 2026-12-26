@@ -314,6 +314,33 @@ test('보관을 보낸 뒤에 창을 닫으면 보관됐을 수 있다고 알리
 	expect(asked.length).toBe(1);
 });
 
+for (const [screen, viewport] of [['데스크톱', { width: 1440, height: 900 }], ['휴대폰', { width: 390, height: 844 }]] as const) {
+	test(`보관 창의 단추는 이 덱의 최종본 목록이 늦게 와도 제자리에 있다(${screen})`, async ({ page }) => {
+		await page.setViewportSize(viewport);
+		await editable(page, '1');
+		const late = Promise.withResolvers<void>();
+		await page.route('**/finals.json', async (route) => {
+			await late.promise;
+			await route.fulfill({ json: { writable: true, finals: [1, 2, 3, 4].map((n) => row(n, '발표 ' + n)), unreadable: [] } });
+		});
+		await page.goto('/decks/demo/edit');
+		await (viewport.width === 390 ? hydratedNarrow(page) : hydrated(page));
+		await page.locator('[data-keep-final]').click();
+		const cancel = dialog(page).getByRole('button', { name: '취소', exact: true });
+		await expect(cancel).toBeVisible();
+		await dialog(page).evaluate((box) => Promise.all(box.getAnimations().map((motion) => motion.finished)));
+		const before = await cancel.boundingBox();
+		late.resolve();
+		await expect(dialog(page).locator('[data-final-row]')).toHaveCount(3);
+		// 누르는 도중에 단추가 옮겨 가면 뗀 자리가 창의 여백이라 창이 닫히지 않는다
+		expect(await cancel.boundingBox()).toEqual(before);
+		const box = await dialog(page).boundingBox();
+		expect((box?.y ?? 0) + (box?.height ?? Infinity)).toBeLessThanOrEqual(viewport.height);
+		await cancel.click();
+		await expect(dialog(page)).toHaveCount(0);
+	});
+}
+
 test('쓸 수 없는 허브에서는 보관과 고치기가 잠기고 발표와 내려받기는 된다', async ({ page }) => {
 	await editable(page, '0');
 	await answer(page, FINALS, { writable: false });
