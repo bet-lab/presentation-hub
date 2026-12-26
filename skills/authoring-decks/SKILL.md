@@ -40,6 +40,20 @@ Check that the theme's `status` in `hub themes` is `ready`, and prefer themes wh
 
 Put citations the audience should see in the segment's `source`. Do not carry the references or judgments used to build the theme into the presentation text.
 
+## Start from an existing deck, Figma file or SVG
+
+The hub has no importer for PowerPoint, Keynote or Figma files. Read the material and rebuild it as scenes. Do not fill image fields with pictures of whole slides. The words in such a picture cannot be edited in the browser, ignore the theme and cannot appear one at a time.
+
+1. **Read every page.** Look at the PDF export of a PowerPoint or Keynote file page by page. A `.pptx` is also a zip archive. The text, the speaker notes, and the original pictures and videos are under `ppt/slides`, `ppt/notesSlides` and `ppt/media`. When a slide is one full-page picture there is no text to extract, so transcribe it by eye. For a Figma link, use a Figma tool if this agent has one. Otherwise ask the person to export the frames as SVG or PDF.
+2. **Plan before drawing.** In `record.md`, write one row per source slide that says whether it is kept, merged or dropped, and which segment it became. Keep the source's message. Its layout and bullet lists may change unless the person asked to keep them.
+3. **Carry numbers and quotations over unchanged** and record their source slide. If two source files disagree, show both values to the person instead of choosing one. Redraw a chart only from its data. Without the data, keep the original picture and ask for the data.
+4. **Report what differs.** List what was left out or changed when you show the preview.
+
+Choose how to use an SVG by what must happen to it.
+
+- **Shown as it is.** Import it with `hub media add` and put the reference in an image field. Text in that SVG uses fonts installed on the device that shows it, never the theme's fonts. Ask for a version with outlined text if its appearance matters.
+- **Edited, recolored or animated.** Put the SVG markup in a scene, following the scene authoring skill. Map its colors and fonts to theme tokens, give the parts that move their own groups, and prefix its `id` values so that gradients and clip paths do not collide with another SVG on the page. This needs live text, not outlines.
+
 ## Count beats and stops
 
 Use the hub's terminology when interpreting a request, including Korean requests. A **beat** (`멈춤점`) is an authored entry in `beats`. A **stop** (`정지 자리`) is a playable frame in the expanded timeline. Every segment adds an arrival before its beats, even when resuming a scene. Count one PDF page per stop and one frame number per segment.
