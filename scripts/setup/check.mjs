@@ -60,7 +60,7 @@ function git() {
 		: new Missing(`Git ${version}은 판이 낮아 저장할 수 없습니다. ${MIN_GIT} 이상이 필요합니다.`,
 			...MAC ? [install('git')] : ['sudo add-apt-repository -y ppa:git-core/ppa', install('git')]);
 	const known = read('git', 'config', '--get', 'user.name') && read('git', 'config', '--get', 'user.email');
-	return [found, known ? new Ready('Git에 적을 이름과 이메일') : new Missing('Git에 이름과 이메일이 없어 내 덱 폴더의 첫 기록을 만들 수 없습니다.',
+	return [found, known ? new Ready('Git에 적을 이름과 이메일') : new Missing('Git에 이름과 이메일이 없어 덱 폴더의 첫 기록을 만들 수 없습니다.',
 		'git config --global user.name "<이름>"', 'git config --global user.email "<이메일>"')];
 }
 
@@ -123,7 +123,7 @@ function build() {
 
 /** 떠 있는 허브에 저장할 수 있는지 묻는다. 까닭은 허브가 답한 말을 그대로 옮긴다. @param {string} server */
 async function hub(server) {
-	const start = 'PRESENTATION_CONTENT=<내용 폴더> HOST=127.0.0.1 PORT=3000 pnpm start';
+	const start = ['PRESENTATION_CONTENT=<내용 폴더> HOST=127.0.0.1 PORT=3000 pnpm start', '(여럿이 함께 쓰는 저장소면 맨 앞에 HUB_SYNC_REMOTE=origin 을 더합니다)'];
 	const at = ` (${server})`;
 	let answer;
 	try {
@@ -134,7 +134,7 @@ async function hub(server) {
 		if (error instanceof Error && error.name === 'TimeoutError') {
 			return new Missing('10초 안에 답이 없어 저장할 수 있는지 확인하지 못했습니다. 잠시 뒤 다시 점검합니다.' + at);
 		}
-		if (!(error instanceof SyntaxError)) return new Optional('떠 있는 허브가 없습니다.' + at, start);
+		if (!(error instanceof SyntaxError)) return new Optional('떠 있는 허브가 없습니다.' + at, ...start);
 	}
 	const message = String(answer?.message ?? '');
 	switch (answer?.state) {
@@ -142,7 +142,7 @@ async function hub(server) {
 			return new Ready('떠 있는 허브에 저장할 수 있습니다.' + at);
 		case 'disabled':
 			return message.includes('기본 예제')
-				? new Optional('떠 있는 허브가 예제를 보고 있어 저장할 수 없습니다. 내 내용 폴더로 다시 띄웁니다.' + at, start)
+				? new Optional('떠 있는 허브가 예제를 보고 있어 저장할 수 없습니다. 내 내용 폴더로 다시 띄웁니다.' + at, ...start)
 				: new Missing('떠 있는 허브가 읽기 전용입니다. ' + message + at);
 		case 'changed':
 			return new Missing('내용 폴더의 파일이 허브 밖에서 바뀌어 저장을 멈췄습니다. 허브 화면의 ‘변경 검토’를 눌러 확인합니다.' + at);
