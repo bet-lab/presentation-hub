@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, realpathSync } from 'node:fs';
 import { chmod, cp, mkdir, readdir, readFile, readlink, rename, stat, symlink, unlink, writeFile } from 'node:fs/promises';
+import { createServer, type AddressInfo } from 'node:net';
 import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
@@ -46,6 +47,8 @@ async function installation(curl = 'echo 200') {
 		launchctl: 'case "$1" in print) test -f "$HOME/running" || exit 1; echo "pid = 123" ;; bootstrap) touch "$HOME/running" ;; bootout) mv "$HOME/running" "$HOME/stopped" ;; esac',
 		curl,
 		lsof: 'echo 123',
+		// macOS 의 lsof 는 다른 계정의 프로그램을 보이지 않아, 듣는 곳은 netstat 으로 본다
+		netstat: '[ "$*" = "-an -p tcp" ] || exit 2; if [ -f "$HOME/running" ]; then echo "tcp4 0 0 127.0.0.1.18001 *.* LISTEN"; fi; cat "$HOME/ports" 2>/dev/null || :',
 		pnpm: 'test -f build/index.js'
 	});
 	const env = fakeEnv(ts);
@@ -497,6 +500,45 @@ describe('서비스 틀과 설치 스크립트', () => {
 		expect(unread.status).toBe(1);
 		expect(unread.stderr).toMatch(/Serve 상태를 읽지 못했다/);
 		expect(unread.stdout).toBe('');
+	});
+
+	it.each([
+		['다른 프로그램이 127.0.0.1 에서 그 포트를 들으면', 'tcp4 0 0 127.0.0.1.18001 *.* LISTEN', 'echo 77', '다른 프로그램이 이미 쓰는 포트다: 127.0.0.1:18001'],
+		['다른 계정의 프로그램이 모든 주소에서 그 포트를 들으면', 'tcp46 0 0 *.18001 *.* LISTEN', '', '다른 프로그램이 이미 쓰는 포트다: 127.0.0.1:18001'],
+		['듣는 포트를 읽지 못하면', null, 'echo 123', '듣는 포트를 읽지 못했다']
+	])('install.sh 는 %s 빌드하지 않고 멈춘다', async (_when, listener, lsof, message) => {
+		const { ts, plist, checkout, install } = await installation();
+		const hub = await checkout('hub');
+		await fakeCommands(dirname(ts.bin), { lsof, pnpm: 'touch "$HOME/built"', ...(listener === null && { netstat: 'exit 1' }) });
+		if (listener !== null) await writeFile(join(ts.home, 'ports'), listener + '\n');
+		const r = install(hub);
+		expect(r.status).toBe(1);
+		expect(r.stderr).toContain(message);
+		expect(await readdir(ts.home)).not.toContain('built');
+		await expect(stat(plist)).rejects.toMatchObject({ code: 'ENOENT' });
+	});
+
+	// 가짜 명령이 아니라 이 기기의 netstat·lsof 나 ss 가 실제로 내는 글을 읽는다. CI 는 Linux 다
+	it.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('실제 명령으로 그 포트를 듣는 주소와 프로세스를 읽는다', async () => {
+		const platform = process.platform === 'darwin' ? 'macos' : 'linux';
+		const server = createServer();
+		cleanups.push(() => server.close());
+		const read = async (host: string): Promise<{ port: number; addresses: string[]; pids: string[] }> => {
+			await new Promise<void>((done, failed) => server.once('error', failed).listen(0, host, done));
+			const { port } = server.address() as AddressInfo;
+			const script = '. "$1/platform.sh"; listening_addresses "$2"; echo --; listening_pids "$2"';
+			const r = spawnSync('bash', ['-euc', script, 'bash', join(HUB, 'ops', platform), String(port)], { encoding: 'utf8' });
+			expect(r.status, r.stderr).toBe(0);
+			const [addresses = '', pids = ''] = r.stdout.split('--\n');
+			await new Promise((done) => server.close(done));
+			return { port, addresses: addresses.trim().split('\n'), pids: pids.trim().split('\n') };
+		};
+		expect(await read('127.0.0.1')).toMatchObject({ addresses: ['127.0.0.1'], pids: [String(process.pid)] });
+		// 발표용 Mac 의 방화벽이 허락을 묻지 않게, 모든 주소에서 듣는 것은 Linux 에서만 본다
+		if (platform === 'linux') {
+			expect((await read('0.0.0.0')).addresses).toEqual(['0.0.0.0']);
+			expect((await read('::')).addresses).toEqual(['*']);
+		}
 	});
 
 	it('install.sh 는 같은 이름을 다른 포트로 다시 설치하지 않는다', async () => {

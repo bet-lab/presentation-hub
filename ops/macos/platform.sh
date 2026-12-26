@@ -17,7 +17,6 @@ legacy_plist_of() { definition_of "$1"; }
 
 domain="gui/$(id -u)"
 log_hint() { printf '로그: %s' "$(log_of "$name")"; }
-stop_hint() { printf 'launchctl bootout %s/%s' "$domain" "$label"; }
 
 # 서비스 관리자에 닿는지 본다. launchd 는 늘 있다
 manager_ready() { :; }
@@ -47,6 +46,13 @@ service_start() {
 # 지금 서비스의 pid. 없으면 빈 값이다
 service_pid() {
 	launchctl print "$domain/$label" 2>/dev/null | awk '$1 == "pid" && $2 == "=" { print $3; exit }'
+}
+
+# 그 포트를 듣는 주소를 한 줄에 하나씩 낸다. lsof 와 달리 다른 계정의 프로그램도 보인다. 모든 주소면 * 다
+listening_addresses() {
+	local out
+	out=$(netstat -an -p tcp) || return 1
+	printf '%s\n' "$out" | awk -v port="$1" '$NF == "LISTEN" && sub("\\." port "$", "", $4) { print $4 }'
 }
 
 # 127.0.0.1 의 그 포트를 듣는 프로세스의 pid 를 한 줄에 하나씩 낸다

@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # 두 운영체제의 install.sh 가 함께 쓰는 설치 차례. 따로 돌리지 않는다(source 한다). 쓰는 법은 ops/README.md 에 있다.
 #
-# 하는 일: 체크아웃의 Node 판 확인 → Serve 의 HTTPS 포트가 비었는지 확인 → pnpm install·build → 서비스 정의를 쓰고
+# 하는 일: 체크아웃의 Node 판 확인 → 두 포트를 다른 프로그램이 쓰지 않는지 확인 → pnpm install·build → 서비스 정의를 쓰고
 # 띄움 → 그 HTTPS 포트 하나만 Serve 에 더함 → 프로세스와 HTTPS 응답을 확인하고 주소를 낸다.
 # 같은 이름으로 다시 돌리면 서비스를 새 빌드로 다시 띄운다. 기존 Serve 설정은 지우거나 초기화하지 않는다.
 # --dry-run 은 확인만 하고, 바꿀 일을 'would:' 줄로, 훅 진단값을 뺀 서비스 정의를 그 뒤에 낸다. 아무것도 바꾸지 않는다.
@@ -129,9 +129,11 @@ serve_plan() {
 	case "$use" in
 	free) add_serve=1 ;;
 	"proxy $target") add_serve=0 ;;
-	*) fail "Serve 의 HTTPS 포트 $https_port 를 이미 다른 대상이 쓴다($use). 다른 --https-port 를 고른다. 기존 항목은 건드리지 않았다" ;;
+	*) fail "Serve 의 HTTPS 포트 $https_port 를 이미 다른 대상이 쓴다($use). 다른 --https-port 를 고른다. 기존 항목은 건드리지 않았다$left" ;;
 	esac
 }
+# 서비스를 띄운 뒤에 멈출 때 까닭 뒤에 붙이는 말
+left=''
 add_serve=''
 serve_plan
 # 관리자 권한은 --serve-sudo 를 주었을 때 이 명령 하나에만 쓴다. Serve 를 읽는 일은 늘 지금 계정으로 한다
@@ -177,10 +179,47 @@ if [ "$dry_run" = 1 ]; then
 	exit 0
 fi
 
+# 그 포트를 듣는 주소를 읽는다. 읽지 못하면 비었는지 모르는 것이므로 멈춘다
+addresses_of() {
+	listening_addresses "$1" || fail "듣는 포트를 읽지 못했다. $1 번이 비었는지 몰라 멈춘다$left"
+}
+
+# 127.0.0.1:$port 로 온 연결을 이 서비스가 아닌 프로그램이 받는지 본다
+port_taken() {
+	local addresses pid
+	addresses=$(addresses_of "$port") || exit 1
+	printf '%s\n' "$addresses" | grep -qxF -e 127.0.0.1 -e 0.0.0.0 -e '*' || return 1
+	pid=$(service_pid || true)
+	[ -z "$pid" ] || ! listening_pids "$port" | grep -qx "$pid"
+}
+port_ready() {
+	if port_taken; then
+		fail "다른 프로그램이 이미 쓰는 포트다: 127.0.0.1:$port. 다른 --port 를 고른다. 서비스와 Serve 는 건드리지 않았다"
+	fi
+}
+
+# Serve 에 새로 걸 HTTPS 포트를 다른 기기에서 닿는 주소에서 이미 듣는 프로그램이 있으면 멈춘다. Tailscale 은 Serve 에 걸린
+# 포트로 온 테일넷 연결을 모두 가로채므로, 그 프로그램에 테일넷으로 닿던 사람이 허브를 보게 된다
+https_port_ready() {
+	local addresses
+	addresses=$(addresses_of "$https_port") || exit 1
+	addresses=$(printf '%s\n' "$addresses" | awk 'NF && !/^127\./ && !/^\[?::1\]?$/ && !/^\[?::ffff:127\./' | sort -u | tr '\n' ' ')
+	[ -z "$addresses" ] ||
+		fail "HTTPS 포트 $https_port 에서 다른 프로그램이 이미 듣는다(${addresses% }). 다른 --https-port 를 고른다. 기존 것은 건드리지 않았다$left"
+}
+
+# sudo 로 그 명령을 부를 수 있는지 본다. 암호도 여기서 묻는다
+serve_sudo_ready() {
+	[ "$serve_sudo" = 1 ] || return 0
+	sudo -l "${serve_cmd[@]:1}" >/dev/null || fail "sudo 로 Serve 를 바꿀 수 없다(${serve_cmd[*]}). 기존 것은 건드리지 않았다$left"
+}
+
 platform_ready
-# 몇 분 걸리는 빌드를 마친 뒤에야 권한이 없다고 멈추지 않게, 그 명령을 부를 수 있는지 먼저 본다. 암호도 여기서 묻는다
-if [ "$add_serve" = 1 ] && [ "$serve_sudo" = 1 ]; then
-	sudo -l "${serve_cmd[@]:1}" >/dev/null || fail "sudo 로 Serve 를 바꿀 수 없다(${serve_cmd[*]}). 아무것도 바꾸지 않았다"
+# 몇 분 걸리는 빌드를 마친 뒤에야 멈추지 않게 먼저 본다. 빌드하는 사이에 달라질 수 있으므로 바꾸기 직전에 다시 본다
+port_ready
+if [ "$add_serve" = 1 ]; then
+	https_port_ready
+	serve_sudo_ready
 fi
 
 # 빌드 사이에 링크가 옮겨지거나 같은 자리에 다른 폴더가 들어오면 처음 고른 저장 폴더를 넘겨주지 않는다.
@@ -196,11 +235,13 @@ source_identity() {
 }
 before=$(source_identity) || fail '설치할 허브나 내용 폴더가 바뀌었다'
 echo "빌드: $checkout"
-(cd "$checkout" && "$pnpm_cmd" install --frozen-lockfile && "$pnpm_cmd" build)
+# pnpm 과 빌드 도구는 PATH 의 node 로 돈다. 셸 설정 없이 깐 Node 는 PATH 에 없을 수 있고, 있더라도 판이 다를 수 있다
+(cd "$checkout" && export PATH="$(dirname "$node_real"):$PATH" && "$pnpm_cmd" install --frozen-lockfile && "$pnpm_cmd" build)
 [ -f "$checkout/build/index.js" ] || fail "빌드 산출물이 없다: $checkout/build/index.js"
 
 after=$(source_identity) || fail '빌드 중 허브나 내용 폴더가 바뀌었다'
 [ "$before" = "$after" ] || fail '빌드 중 허브나 내용 폴더가 바뀌었다'
+port_ready
 storage_root "$root"
 mkdir -p "$(dirname "$definition")" "$cache" "$data"
 # 같은 폴더의 새 0600 파일에만 쓰고 검사에 실패해도 내용은 표시하지 않는다. 검사하는 도구가 파일 이름의 꼴을 보므로 새 폴더 안에 제 이름으로 쓴다
@@ -216,6 +257,17 @@ mkdir -p "$(dirname "$definition")" "$cache" "$data"
 
 # 다시 설치할 때 이미 올라간 서비스는 내리고 올린다
 service_start
+left=". 서비스는 올라가 있다. 걷으려면 uninstall.sh --name $name 을 돌린다. $(log_hint)"
+
+# 서비스가 제대로 뜨지 않았을 때 까닭 $1 을 내고 멈춘다. 다른 프로그램이 그 포트를 차지했으면 서비스를 내린다. 그대로 두면
+# 다시 뜨기를 되풀이하다가 그 프로그램이 잠깐 꺼진 사이에 포트를 차지한다
+not_up() {
+	if port_taken; then
+		service_stop || fail "다른 프로그램이 이미 쓰는 포트다: 127.0.0.1:$port. 서비스를 내리지도 못했다. uninstall.sh --name $name 으로 걷는다"
+		fail "다른 프로그램이 이미 쓰는 포트다: 127.0.0.1:$port. 그 포트를 두고 겨루지 않게 서비스를 내렸다. uninstall.sh --name $name 으로 걷고 다른 --port 로 설치한다"
+	fi
+	fail "$1$left"
+}
 
 pid=''
 for _ in $(seq 1 60); do
@@ -223,25 +275,23 @@ for _ in $(seq 1 60); do
 	[ -n "$pid" ] && break
 	sleep 0.5
 done
-[ -n "$pid" ] || fail "서비스가 뜨지 않았다. $(log_hint)"
+[ -n "$pid" ] || not_up '서비스가 뜨지 않았다'
 
 ok=0
 for _ in $(seq 1 120); do
 	if curl -fs -o /dev/null --max-time 5 "$target/"; then ok=1; break; fi
 	sleep 0.5
 done
-[ "$ok" = 1 ] || fail "서비스가 $target 에서 답하지 않는다. $(log_hint)"
+[ "$ok" = 1 ] || not_up "서비스가 $target 에서 답하지 않는다"
 
 # 답한 것이 이 서비스인지 본다. 다른 프로그램이 그 포트를 이미 쓰면 허브는 묶지 못하고 다시 뜨기를 되풀이하는데,
 # 그 프로그램이 답해 테일넷에 열리면 안 된다
 # 그 포트를 듣는 프로세스 가운데 지금 서비스의 pid 가 있어야 한다. pid 나 듣는 프로세스를 읽지 못하면 멈춘다
-pid=$(service_pid)
-listeners=$(listening_pids "$port")
+pid=$(service_pid || true)
 case "$pid" in
-'' | *[!0-9]*) fail "서비스의 pid 를 읽지 못했다. 다시 뜨기를 되풀이하는지 로그를 본다. $(log_hint)" ;;
+'' | *[!0-9]*) not_up '서비스의 pid 를 읽지 못했다. 다시 뜨기를 되풀이하는지 로그를 본다' ;;
 esac
-printf '%s\n' "$listeners" | grep -qx "$pid" ||
-	fail "127.0.0.1:$port 에서 듣는 프로세스(${listeners:-없음})가 이 서비스(pid $pid)가 아니다. 그 포트를 쓰는 프로그램을 확인하고 다른 --port 를 고른다. 서비스는 올라가 있다: $(stop_hint), $(log_hint)"
+listening_pids "$port" | grep -qx "$pid" || not_up "127.0.0.1:$port 에서 듣는 프로세스가 이 서비스(pid $pid)인지 확인하지 못했다"
 
 # 상태 폴더에 설치 값을 남긴다. uninstall.sh 가 이 서비스가 만든 Serve 항목만 걷을 때 읽는다.
 # $1 이 unknown 이면(이전 판의 기록을 이어받을 때) serveOwned 를 적지 않아 걷기가 계속 모른다고 알리게 한다
@@ -254,15 +304,20 @@ write_record() {
 	mv "$record.tmp" "$record"
 }
 
-# 빌드하는 동안 Serve 가 바뀌었을 수 있으므로 더하기 직전에 다시 읽는다. 더할 때는 기록을 먼저 쓴다. 더한 뒤 끊겨도
-# 다시 돌린 설치가 그 항목을 남이 만든 것으로 적지 않게 하기 위해서다(더하지 못했으면 걷기는 빈 포트를 보고 넘어간다)
+# 빌드하는 동안 Serve 와 듣는 프로그램이 바뀌었을 수 있으므로 더하기 직전에 다시 읽는다. sudo 가 암호를 다시 물으면
+# 기다리는 사이에도 바뀔 수 있어 그보다 뒤에 읽는다. 더할 때는 기록을 먼저 쓴다. 더한 뒤 끊겨도 다시 돌린 설치가 그 항목을
+# 남이 만든 것으로 적지 않게 하기 위해서다(더하지 못했으면 걷기는 빈 포트를 보고 넘어간다)
+if [ "$add_serve" = 1 ]; then serve_sudo_ready; fi
 serve_plan
 if [ "$add_serve" = 1 ]; then
+	https_port_ready
 	write_record true
-	if ! "${serve_cmd[@]}" >/dev/null; then
+	# 테일넷에서 Serve 나 HTTPS 인증서를 켜지 않았으면 tailscale 이 켜는 주소를 표준 출력에 낸다
+	if ! "${serve_cmd[@]}" >&2; then
 		write_record "$prev_owned"
-		fail "Serve 에 항목을 더하지 못했다(${serve_cmd[*]}). $(serve_denied_hint)서비스는 올라가 있다: $(stop_hint), $(log_hint)"
+		fail "Serve 에 항목을 더하지 못했다(${serve_cmd[*]}). $(serve_denied_hint)${left#. }"
 	fi
+	left=". 서비스와 Serve 항목은 남아 있다. 걷으려면 uninstall.sh --name $name 을 돌린다. $(log_hint)"
 else
 	write_record "$prev_owned"
 fi
@@ -274,8 +329,8 @@ dns=$("$ts" status --json | "$node_real" -e '
 url="https://$dns:$https_port/"
 # 뿌리(/)는 덱 목록으로 보낸다(307). 보냄을 따라가 응답을 끝까지 받은 뒤 최종 상태가 200 인지 본다
 code=$(curl -sSL -o /dev/null -w '%{http_code}' --max-time 15 "$url") ||
-	fail "HTTPS 주소의 응답을 끝까지 받지 못했다(curl 종료 코드 $?): $url"
-[ "$code" = 200 ] || fail "HTTPS 주소가 200 으로 답하지 않는다($code): $url"
+	fail "HTTPS 주소의 응답을 끝까지 받지 못했다(curl 종료 코드 $?): $url$left"
+[ "$code" = 200 ] || fail "HTTPS 주소가 200 으로 답하지 않는다($code): $url$left"
 
 echo "서비스: $label (pid $pid), $(log_hint)"
 echo "주소: $url"

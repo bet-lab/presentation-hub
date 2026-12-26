@@ -18,7 +18,6 @@ log_of() { :; }
 legacy_plist_of() { :; }
 
 log_hint() { printf '로그: journalctl --user -u %s' "$(unit_of "$name")"; }
-stop_hint() { printf 'systemctl --user stop %s' "$(unit_of "$name")"; }
 
 # 사용자 systemd 에 닿는지 본다. sudo 나 su 로 바꾼 셸은 그 계정의 systemd 에 닿지 못한다
 manager_ready() {
@@ -59,6 +58,13 @@ service_pid() {
 	local pid
 	pid=$(systemctl --user show "$(unit_of "$name")" -p MainPID --value 2>/dev/null || true)
 	if [ "$pid" != 0 ]; then printf '%s' "$pid"; fi
+}
+
+# 그 포트를 듣는 주소를 한 줄에 하나씩 낸다. 다른 계정의 프로그램도 보인다. 모든 주소면 0.0.0.0 이나 * 다
+listening_addresses() {
+	local out
+	out=$(ss -ltnH "sport = :$1") || return 1
+	printf '%s\n' "$out" | awk 'NF { sub(/:[0-9]+$/, "", $4); print $4 }'
 }
 
 # 127.0.0.1 의 그 포트를 듣는 프로세스의 pid 를 한 줄에 하나씩 낸다. 다른 계정의 프로세스는 pid 가 보이지 않는다
