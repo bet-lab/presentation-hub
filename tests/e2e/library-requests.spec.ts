@@ -91,9 +91,10 @@ test('키보드로 묶음을 복사하고 취소한 글을 되살린 뒤, 만들
 	await start.click();
 	await saveRequest(page, repo.root, { set: SET }, scene);
 	await tabTo(page, saved.link);
-	const [other] = await Promise.all([page.waitForEvent('popup'), page.keyboard.press('Enter')]);
-	await expect(other.locator('#request-' + saved.id)).toContainText(text, { timeout: WAIT });
-	await other.close();
+	await page.keyboard.press('Enter');
+	await expect(page).toHaveURL(hub.url + '/requests?request=' + saved.id);
+	await expect(page.getByRole('region', { name: '요청 내용' })).toContainText(text, { timeout: WAIT });
+	expect(page.context().pages()).toHaveLength(1);
 });
 
 test('같은 참고의 쪽·조각·항목 전체를 구별하고 판정과 진술 초안은 그대로 둔다', async ({ page, library }) => {
@@ -131,7 +132,7 @@ test('같은 참고의 쪽·조각·항목 전체를 구별하고 판정과 진�
 	}
 });
 
-test('모바일에서 애셋 참조를 복사해 요청하고 다른 탭에서도 같은 애셋으로 바로 연다', async ({ page, library }) => {
+test('모바일에서 애셋 참조를 복사해 요청하고, 요청 화면에 갔다가 같은 애셋의 그 요청으로 돌아온다', async ({ page, library }) => {
 	await page.setViewportSize({ width: 390, height: 844 });
 	const hub = await library.start();
 	const calls = await clipboard(page);
@@ -145,10 +146,11 @@ test('모바일에서 애셋 참조를 복사해 요청하고 다른 탭에서�
 	await field(page).fill(text);
 	expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 	const saved = await saveRequest(page, library.repo.root, { item: ASSET }, scene + '\n' + text);
-	const [other] = await Promise.all([page.waitForEvent('popup'), saved.link.click()]);
-	await expect(other.locator('#request-' + saved.id)).toContainText(text, { timeout: WAIT });
-	await expect(other).toHaveURL(hub.url + assets + '&request=' + saved.id);
-	await other.close();
+	await saved.link.click();
+	await expect(page).toHaveURL(hub.url + '/requests?request=' + saved.id);
+	await page.getByRole('link', { name: '대상 열기' }).click({ timeout: WAIT });
+	await expect(page).toHaveURL(hub.url + assets + '&request=' + saved.id);
+	await expect(page.locator('#request-' + saved.id)).toContainText(text, { timeout: WAIT });
 });
 
 test('두 탭에서 테마 요청과 CLI 답변을 새로고침 없이 읽고 다른 테마의 직접 링크는 거절한다', async ({ page, library }) => {
@@ -166,7 +168,8 @@ test('두 탭에서 테마 요청과 CLI 답변을 새로고침 없이 읽고 �
 	await expect(button(page, '요청 남기기')).toBeDisabled();
 	await field(page).fill(text);
 	const saved = await saveRequest(page, repo.root, { theme: NIGHT }, text);
-	const [other] = await Promise.all([page.waitForEvent('popup'), saved.link.click()]);
+	const other = await page.context().newPage();
+	await other.goto(hub.url + theme + '&request=' + saved.id);
 	const linked = other.locator('#request-' + saved.id);
 	await expect(linked).toContainText(text, { timeout: WAIT });
 	await button(page, change).click();
@@ -283,7 +286,6 @@ test('실험과 라이브를 함께 열어도 저장이 섞이지 않고 파일 
 test('새 참고의 주소를 묶음의 요청으로 남기고, 닫거나 틀리게 적어도 쓰던 글을 지킨다', async ({ page, library }) => {
 	const { repo } = library;
 	const hub = await library.start();
-	const calls = await clipboard(page);
 	await page.goto(hub.url + set);
 	const start = button(page, '참고 추가');
 	const dialog = page.getByRole('dialog', { name: '참고 추가' });
@@ -318,13 +320,39 @@ test('새 참고의 주소를 묶음의 요청으로 남기고, 닫거나 틀리
 	await expect(page).toHaveURL(hub.url + '/requests?request=' + id);
 	await expect(page.getByRole('main')).toContainText('첫 화면의 여백이 좋습니다.', { timeout: WAIT });
 
-	// 묶음을 찾지 못하면 요청을 담을 곳이 없다. 같은 글을 복사한다.
-	await repo.git('rm', '-r', '-q', 'library/sets', 'library/statements');
-	await repo.git('commit', '-q', '-m', '묶음을 지운다');
+	// 묶음을 보고 있지 않으면 넣지 않는 것이 첫 값이다. 요청은 참고 화면 전체에 남는다.
 	await page.goto(hub.url + '/library');
 	await start.click();
-	await expect(dialog.getByRole('status')).toContainText('요청을 담을 묶음을 찾지 못했습니다.', { timeout: WAIT });
-	await address.fill('https://example.com/work');
+	const into = dialog.getByRole('combobox', { name: '넣을 묶음' });
+	await expect(into.locator('option:checked')).toHaveText('묶음에 넣지 않음');
+	await expect(into.locator('option').first()).toHaveText('묶음에 넣지 않음');
+	await address.fill('https://example.com/other');
+	await expect(button(dialog, '요청 남기기')).toBeEnabled({ timeout: WAIT });
+	const again = page.waitForResponse((answer) => answer.request().method() === 'POST' && answer.url() === hub.url + '/api/requests', { timeout: 90_000 });
+	await address.press('Enter');
+	const loose = await (await again).json();
+	expect(JSON.parse(await repo.git('show', 'HEAD:library/requests/' + loose.id + '.json'))).toMatchObject({
+		target: { library: true }, text: '새 참고를 추가해 주세요.\nhttps://example.com/other', status: 'open'
+	});
+	await page.getByRole('button', { name: '요청 보기' }).click();
+	const kept = page.getByRole('region', { name: '요청 내용' });
+	await expect(kept).toContainText('https://example.com/other', { timeout: WAIT });
+	await expect(kept.getByRole('heading', { name: '참고 전체' })).toBeVisible();
+	await kept.getByRole('link', { name: '대상 열기' }).click();
+	await expect(page).toHaveURL(hub.url + '/library');
+});
+
+test('읽기 전용인 화면에서는 새 참고를 부탁하는 글을 복사한다', async ({ page }) => {
+	const calls = await clipboard(page);
+	await page.route('**/api/requests', async (route) => {
+		const response = await route.fetch();
+		await route.fulfill({ response, json: { ...await response.json(), writable: false } });
+	});
+	await page.goto('/library');
+	await button(page, '참고 추가').click();
+	const dialog = page.getByRole('dialog', { name: '참고 추가' });
+	await expect(dialog.getByRole('status')).toContainText('읽기 전용이라 요청을 남길 수 없습니다.', { timeout: WAIT });
+	await dialog.getByRole('textbox', { name: '주소' }).fill('https://example.com/work');
 	await button(dialog, '글 복사').click();
 	await expect(dialog.locator('[data-request-text]')).toHaveText('새 참고를 추가해 주세요.\nhttps://example.com/work', { useInnerText: true });
 	expect(calls.at(-1)).toBe('새 참고를 추가해 주세요.\nhttps://example.com/work');

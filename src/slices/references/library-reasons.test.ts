@@ -31,8 +31,9 @@ async function emptyBook(refuse = false) {
 	});
 	const mark = () => part(screen.target, '[aria-labelledby="library-mark-heading"]');
 	const field = () => part<HTMLInputElement>(mark(), '[aria-label="새 이유"]');
-	/** 글을 적고 칸을 떠난다. 엔터를 눌러도 브라우저는 change 를 먼저 보낸다. */
+	/** 접힌 칸을 열어 글을 적고 칸을 떠난다. 엔터를 눌러도 브라우저는 change 를 먼저 보낸다. */
 	async function write(text: string) {
+		if (!mark().querySelector('[aria-label="새 이유"]')) await screen.click('이유 추가', mark());
 		field().value = text;
 		field().dispatchEvent(new Event('input', { bubbles: true }));
 		field().dispatchEvent(new Event('change', { bubbles: true }));
@@ -41,11 +42,28 @@ async function emptyBook(refuse = false) {
 	return { ...screen, sent, mark, field, write };
 }
 
-it('이유 목록이 비어 있으면 그렇다고 말하고, 적은 이유를 고른 채 판정과 한 번에 저장한다', async () => {
-	const { mark, click, write, field, button, sent } = await emptyBook();
-	expect(mark().querySelector('[aria-label="새 이유"]')).toBeNull();
+it('글을 적는 칸은 메모 하나만 보이고, 새 이유는 「이유 추가」를 눌렀을 때만 적는다', async () => {
+	const { mark, click, field, button } = await emptyBook();
+	const fields = () => [...mark().querySelectorAll('input, textarea')].map((one) => one.getAttribute('placeholder'));
 	await click('좋아요', mark());
-	expect(mark().textContent).toContain('고를 이유가 아직 없습니다');
+	expect(fields()).toEqual(['왜 좋은지, 싫은지']);
+	expect(mark().textContent).not.toContain('고를 이유가 아직 없습니다');
+	await click('이유 추가', mark());
+	expect(document.activeElement).toBe(field());
+	field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+	await settle();
+	expect(fields()).toEqual(['왜 좋은지, 싫은지']);
+	expect(document.activeElement).toBe(button('이유 추가', mark()));
+	// 판정을 거두었다가 다시 해도 접힌 채다.
+	await click('이유 추가', mark());
+	await click('좋아요', mark());
+	await click('싫어요', mark());
+	expect(fields()).toEqual(['왜 좋은지, 싫은지']);
+});
+
+it('적은 이유를 고른 채 판정과 한 번에 저장한다', async () => {
+	const { mark, click, write, field, button, sent } = await emptyBook();
+	await click('좋아요', mark());
 	await write('  첫인상이  또렷함 ');
 	expect(field().value).toBe('');
 	expect(button('첫인상이 또렷함', mark()).getAttribute('aria-pressed')).toBe('true');
@@ -53,7 +71,6 @@ it('이유 목록이 비어 있으면 그렇다고 말하고, 적은 이유를 �
 	await settle();
 	expect(sent).toEqual([{ marks: { like: true, reasons: ['첫인상이 또렷함'] }, newReasons: ['첫인상이 또렷함'] }]);
 	expect(mark().textContent).toContain('저장됨');
-	expect(mark().textContent).not.toContain('고를 이유가 아직 없습니다');
 
 	// 목록에 든 낱말은 다시 적어도 새 이유로 보내지 않는다.
 	await click('첫인상이 또렷함', mark());
@@ -72,5 +89,5 @@ it('저장에 실패해도 적은 이유는 고른 채 남고, 다시 누르면 
 	await settle();
 	expect(button('첫인상', mark()).getAttribute('aria-pressed')).toBe('true');
 	await click('첫인상', mark());
-	expect(mark().textContent).toContain('고를 이유가 아직 없습니다');
+	expect(mark().textContent).not.toContain('첫인상');
 });

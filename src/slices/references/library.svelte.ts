@@ -39,14 +39,20 @@ export function librarySession(api: string, readers: Readers) {
 		};
 	}
 
-	/** 처음 연 항목과 열어 두었던 항목 모두 세부 파일을 읽는다. */
+	let last = Promise.resolve();
+	/** 저장 하나가 몇 초씩 걸린다. 다음 항목을 판정하는 동안 뒤에서 누른 차례대로 보내고, 앞의 것이 실패해도 이어 간다. */
+	function inTurn(job: () => Promise<void>) {
+		return last = last.then(job);
+	}
+
+	/** 목록에 실린 원문과 태그로 바로 연다. 목록을 읽지 못했거나 앞의 확인이 실패했으면 파일을 읽는다. */
 	function open(id: string | undefined) {
 		selected = id ?? '';
 		if (!id) return;
 		let editor = items.get(id);
 		if (!editor) {
 			editor = createEditor<LibraryItemJson, ItemPatchJson>({
-				...port('items/' + id),
+				...port('items/' + id), inTurn,
 				prepare: (base, draft, latest) => prepareJudgment(base, draft, latest, catalog?.reasons),
 				parse: (raw) => {
 					const data = catalog;
@@ -58,7 +64,10 @@ export function librarySession(api: string, readers: Readers) {
 			});
 			items.set(id, editor);
 		}
-		void editor.refresh();
+		const found = catalog?.items.find((item) => item.id === id);
+		const tag = catalog?.itemTags.get(id);
+		if (error || editor.readError || !found || !tag) void editor.refresh();
+		else if (!editor.base) editor.catalogReader()(found, tag);
 	}
 
 	/** 진술을 표시할 때 태그도 확인한다. */
@@ -91,6 +100,7 @@ export function librarySession(api: string, readers: Readers) {
 		const mine = ++sequence;
 		const { signal } = controller;
 		const receivers = new SvelteMap(Array.from(statements, ([id, editor]) => [id, editor.catalogReader()]));
+		const listeners = new SvelteMap(Array.from(items, ([id, editor]) => [id, editor.catalogReader()]));
 		try {
 			const response = await fetch(api, { signal, cache: 'no-store', redirect: 'error' });
 			const raw: unknown = await response.json().catch(() => null);
@@ -109,9 +119,14 @@ export function librarySession(api: string, readers: Readers) {
 				const receive = receivers.get(item.id) ?? sentence(item.id).catalogReader();
 				receive(item, tag);
 			}
+			const listed = new SvelteMap(data.items.map((item) => [item.id, item]));
 			for (const [id, editor] of items) {
-				if (id === selected || editor.draft) void editor.refresh();
-				else items.delete(id);
+				const receive = listeners.get(id);
+				const item = listed.get(id);
+				const tag = data.itemTags.get(id);
+				if (id !== selected && !editor.draft) items.delete(id);
+				else if (receive && item && tag) receive(item, tag);
+				else void editor.refresh();
 			}
 			return received;
 		} catch {

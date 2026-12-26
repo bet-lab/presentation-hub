@@ -1,18 +1,20 @@
 import { expect, it } from 'vitest';
-import { asksOf, referenceRequests, referenceSearch, requestText } from './reference-request.client.ts';
+import { asksOf, referenceRequests, requestHref, requestText } from './reference-request.client.ts';
+import { requestView } from './list.client.ts';
 import type { RequestRow } from './request.client.ts';
-import { formatReference, type ReferenceTargetJson } from './request.wire.ts';
+import type { ReferenceTargetJson } from './request.wire.ts';
 
 const id = 'ee3c728d-493a-4828-86ae-9865f13a3504';
 const piece = { item: 'deck-paper', piece: 'page-1' };
 
-it('새 탭의 물음은 항목과 조각을 구별하고 묶음·애셋·테마도 같은 참조 글로 돌아온다', () => {
-	for (const target of [piece, { item: piece.item }, { item: 'asset-ink' }, { set: 'ink' }, { theme: 'ink' }]) {
-		const query = new URLSearchParams(referenceSearch(target, id));
-		expect(query.get('request')).toBe(id);
-		query.delete('request');
-		expect(formatReference(Object.fromEntries(query))).toBe(formatReference(target));
-	}
+it('남긴 요청은 같은 작업 공간의 요청 화면에서 연다', () => {
+	expect(requestHref('', null, id)).toBe('/requests?request=' + id);
+	expect(requestHref('/hub', 'draft 1', id)).toBe('/hub/w/draft%201/requests?request=' + id);
+	const row: RequestRow = {
+		workspace: 'draft', file: 'library/requests/' + id + '.json', deck: null, id, etag: '', raw: '', issues: [],
+		request: { target: piece, id, at: '2026-12-22T00:00:00Z', text: '제목', status: 'open' }
+	};
+	expect(requestView([row], new URL(requestHref('', 'draft', id), 'http://hub').search).selected).toBe(row);
 });
 
 it('다른 작업 공간, 덱 사본, 판독 오류, 항목 전체와 다른 조각의 요청을 제외한다', () => {

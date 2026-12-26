@@ -6,6 +6,7 @@ import type { RequestRow } from './request.client.ts';
 /** 파일에 적힌 이름이다. 검색에도 써서 id로 찾던 사람도 그대로 찾는다. */
 export function targetName(target: RequestTargetJson) {
 	if ('scene' in target) return '장면 ' + target.scene;
+	if ('library' in target) return '참고 전체';
 	if (!('segment' in target)) return formatReference(target) ?? '';
 	const { segment, beat, region, object } = target;
 	const parts = ['구간 ' + segment];
@@ -46,7 +47,7 @@ type Picture = { src: string; ratio: string; area?: { x: number; y: number; w: n
 
 /** 굽는 그림은 지금 세대의 것만 부른다. 고른 영역은 그림 크기와 상관없도록 캔버스에 대한 비율(%)로 준다. */
 export function placePicture({ workspace, deck, request, place }: RequestRow, { base, generation, revision }: Source): Picture | null {
-	if (!request || !place?.name) return null;
+	if (!request || !place?.name || 'library' in request.target) return null;
 	const { target } = request;
 	if ('item' in target || 'set' in target) return place.image ? { src: base + place.image, ratio: '16/9' } : null;
 	if (generation === null) return null;

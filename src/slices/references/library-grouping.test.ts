@@ -8,13 +8,13 @@ vi.mock('$app/navigation', () => ({ beforeNavigate: () => {}, goto: async () => 
 vi.mock('$app/state', () => ({ page: { params: {} } }));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
 vi.mock('$hub-ui/parts/result-toast.ts', () => ({ showResult }));
-vi.mock('$hub-ui/parts/failure-toast.ts', () => ({ showFailure }));
+vi.mock('$hub-ui/parts/failure-toast.ts', () => ({ showFailure, clearFailure: () => {} }));
 beforeEach(() => { showResult.mockReset(); showFailure.mockReset(); });
 
 const deck: LibraryItemJson = {
 	...fields, id: 'deck-day', kind: 'deck', title: '낮 발표', media: [media(1), media(2)], detail: { pages: [{ image: media(1) }, { image: media(2) }] }
 };
-const site: LibraryItemJson = { ...fields, id: 'site-day', kind: 'site', title: '첫 화면' };
+const site: LibraryItemJson = { ...fields, id: 'site-day', kind: 'site', title: '첫 화면', media: [media(3)], detail: { captures: [media(3)] } };
 type Member = { item: string; piece?: string; note?: string };
 type Edit = { name?: string; add?: Member; remove?: Member; at?: number };
 type Stored = { name: string; members: Member[] };
@@ -209,4 +209,16 @@ it('읽기 전용이면 들어간 묶음만 보이고 넣거나 뺄 수 없다',
 	const { box, rows } = await show(files({ cover: { name: '표지', members: [{ item: deck.id }] } }, false), 'item=deck-day');
 	expect(rows()).toEqual(['표지 · 항목 전체 빼기']);
 	expect([...box().querySelectorAll<HTMLButtonElement | HTMLSelectElement>('button, select')].every((one) => one.disabled)).toBe(true);
+});
+
+it('묶음 안의 타일은 고른 까닭을 제목 자리에 적고, 항목 이름과 쪽 번호는 그 아래 흐린 줄로 내린다', async () => {
+	const members = [{ item: deck.id, piece: 'page-2', note: '무리를 색으로 가른다' }, { item: deck.id, piece: 'page-1' }];
+	const { target, click } = await show(files({ chart: { name: '차트', members } }), 'set=chart');
+	const lines = (index: number) => [...target.querySelectorAll('button[data-entry]')[index].querySelectorAll('[data-line]')]
+		.map((line) => [line.getAttribute('data-line'), line.textContent.trim().replace(/\s+/g, ' ')]);
+	expect(lines(0)).toEqual([['title', '무리를 색으로 가른다'], ['source', '낮 발표 · 2쪽']]);
+	// 까닭이 없으면 항목 이름이 제목이다.
+	expect(lines(1)).toEqual([['title', '낮 발표'], ['source', '1쪽']]);
+	await click(part(target, 'button[data-entry]'));
+	expect(target.querySelector('#library-detail-title')?.textContent).toBe('낮 발표');
 });

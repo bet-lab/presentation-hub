@@ -9,9 +9,9 @@ export function referenceRequests(state: RequestState, reference: string): Reque
 	).sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
 }
 
-/** 다른 탭에서 같은 화면을 열도록 경로는 두고 대상과 요청만 명시한다. */
-export function referenceSearch(target: ReferenceTargetJson, id: string) {
-	return '?' + new URLSearchParams({ ...target, request: id }).toString();
+/** 남긴 요청을 요청 화면에서 여는 주소다. 작업 공간의 요청은 그 공간의 화면에서 연다. */
+export function requestHref(base: string, workspace: string | null, id: string) {
+	return base + (workspace === null ? '' : '/w/' + encodeURIComponent(workspace)) + '/requests?' + new URLSearchParams({ request: id }).toString();
 }
 
 /** 대상에서 부탁할 수 있는 일 하나다. line은 요청 글의 첫 줄이 되어, 에이전트가 무엇을 만들지 이 줄로 가린다. */

@@ -13,7 +13,7 @@ const deck = (id: string, measurements?: object): LibraryItemJson => ({
 	detail: { pages: [{ image: media(1) }, { image: media(2) }], ...measurements && { measurements } }
 });
 const measured = deck('deck-day', { palette: [{ role: 'text', color: read('#111111'), share: read(0.1) }] });
-const site: LibraryItemJson = { ...fields, id: 'site-day', kind: 'site', title: '첫 화면' };
+const site: LibraryItemJson = { ...fields, id: 'site-day', kind: 'site', title: '첫 화면', media: [media(3)], detail: { captures: [media(3)] } };
 
 async function show(items: LibraryItemJson[], query: string) {
 	const copies: string[] = [];

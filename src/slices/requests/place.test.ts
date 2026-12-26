@@ -48,7 +48,8 @@ describe('대상의 이름', () => {
 		[null, { item: 'deck-paper' }, '무늬 논문'],
 		[null, { item: 'deck-paper', piece: 'page-2' }, '무늬 논문 · 2쪽'],
 		[null, { set: 'reading' }, '묶음 · 읽는 순서'],
-		[null, { theme: 'night-field' }, '밤의 시야']
+		[null, { theme: 'night-field' }, '밤의 시야'],
+		[null, { library: true }, '참고 전체']
 	])('%s의 %j는 %s이다', (deck, target, name) => {
 		expect(placeName(row(deck, target))).toBe(name);
 	});
@@ -66,7 +67,7 @@ describe('대상의 이름', () => {
 
 	it('덱은 제목으로, 참고·애셋·테마는 그 화면의 이름으로 묶고 이름으로도 찾는다', () => {
 		const rows = [
-			row(null, { theme: 'night-field' }), row(null, { item: 'asset-rule' }), row(null, { set: 'reading' }),
+			row(null, { theme: 'night-field' }), row(null, { item: 'asset-rule' }), row(null, { library: true }),
 			row('other', { segment: 'cover' }), row('talk', { segment: 'rules' })
 		];
 		const names = (search: string) => requestView(rows, search).groups.map(([, group]) => groupName(group[0]));
@@ -100,7 +101,7 @@ describe('대상의 그림', () => {
 
 	it.each<[string | null, RequestTargetJson]>([
 		['talk', { segment: 'gone' }], ['talk', { segment: 'rules', beat: 0.5 }], ['talk', { scene: 'gone' }],
-		[null, { item: 'asset-rule' }], [null, { set: 'bare' }], [null, { theme: 'gone' }]
+		[null, { item: 'asset-rule' }], [null, { set: 'bare' }], [null, { theme: 'gone' }], [null, { library: true }]
 	])('%s의 %j에는 그림이 없다', (deck, target) => {
 		expect(placePicture(row(deck, target), source)).toBeNull();
 	});
