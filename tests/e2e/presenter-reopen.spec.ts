@@ -17,6 +17,10 @@ const seconds = async (presenter: Page): Promise<number> => {
 	return m * 60 + s;
 };
 
+/** 떠나려 할 때 문서가 막는지. Playwright 의 WebKit 은 빈 문서도 runBeforeUnload 로는 닫지 않을 때가 있어, 창이 닫히는지로 보지 않는다 */
+const blocksLeaving = (page: Page): Promise<boolean> =>
+	page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', { cancelable: true })));
+
 /** 자리 3 에서 발표를 시작해 발표자 보기를 열고 다음으로 한 번 넘긴다 */
 async function presenting(page: Page): Promise<Page> {
 	await page.goto(`/decks/demo/present#s=${TOKEN}&at=3`);
@@ -33,11 +37,11 @@ test('넘긴 뒤에 청중 화면을 닫으려 하면 브라우저가 묻고, �
 	const early = await context.newPage();
 	await early.goto('/decks/demo/present');
 	await early.evaluate(() => window.__deck.ready());
-	await early.mouse.click(5, 5);
-	await early.close({ runBeforeUnload: true });
-	await expect.poll(() => early.isClosed()).toBe(true);
+	expect(await blocksLeaving(early)).toBe(false);
+	await early.close();
 
 	await presenting(page);
+	expect(await blocksLeaving(page)).toBe(true);
 	// 브라우저는 그 화면을 한 번이라도 누른 문서에만 묻는다. 위의 P 가 그 누름이다
 	const asked = page.waitForEvent('dialog');
 	await page.close({ runBeforeUnload: true });
