@@ -68,6 +68,38 @@ test('키보드로 참고를 지우면 다음 참고로 넘어가고, 되돌리�
 	expect(await repo.git('status', '--porcelain')).toBe('');
 });
 
+test('올린 애셋을 지우면 함께 생긴 원본까지 사라지고, 초점은 그 자리에 온 애셋으로 간다', async ({ page, library }) => {
+	const { repo } = library;
+	const made = { ...loose, title: '잘못 올린 색', collected: { at: '2026-12-26T01:02:03.000Z', how: '파일 올리기' } };
+	const before = await add(repo, {
+		'items/site-0123456789abcdef01234567': { ...made, id: 'site-0123456789abcdef01234567' },
+		'items/asset-0-first': { ...made, id: 'asset-0-first', kind: 'asset', from: 'site-0123456789abcdef01234567', detail: { kind: 'palette', value: ['#0072b2'] } }
+	});
+	const hub = await library.start();
+	await page.goto(hub.url + '/assets?item=asset-0-first');
+	await (await menu(page, made.title)).click();
+	await removal(page).click();
+	const asset = page.locator('[data-asset="asset-0-first"]');
+	await expect(asset).toHaveCount(0);
+	await expect(page).toHaveURL((url) => url.search === '');
+	await expect(page.locator('[data-asset]').first()).toBeFocused();
+	await expect(toast(page, `「${made.title}」 애셋을 지웠습니다.`)).toBeVisible(LANDED);
+	expect((await repo.git('diff', '--name-status', before, 'HEAD')).trim().split('\n')).toEqual([
+		'D\tlibrary/items/asset-0-first.json', 'D\tlibrary/items/site-0123456789abcdef01234567.json'
+	]);
+	await button(page, '되돌리기').click();
+	await expect(toast(page, `「${made.title}」 애셋을 되돌렸습니다.`)).toBeVisible(LANDED);
+	await expect(asset).toBeVisible();
+	expect((await repo.git('diff', '--name-status', before, 'HEAD')).trim()).toBe('');
+
+	// 덱이 쓰는 애셋은 덱 제목을 알리고 그대로 둔다.
+	await page.goto(hub.url + '/assets?item=asset-rule-90');
+	await (await menu(page, '규칙 90의 반복무늬')).click();
+	await expect(removal(page)).toBeDisabled();
+	await expect(page.getByRole('menu')).toHaveAccessibleDescription(/덱 「세포 자동자를 알린 세 편의 글」/);
+	await accessible(page);
+});
+
 test.describe('휴대폰', () => {
 	test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
 

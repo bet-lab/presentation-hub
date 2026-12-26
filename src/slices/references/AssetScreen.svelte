@@ -10,6 +10,7 @@
 	import { readDeckTitles } from './deck-titles.wire.ts';
 	import { panelEscape } from './keyboard.client.ts';
 	import { isGreeting, watchHold, watchMissed } from './library-events.client.ts';
+	import { attachList, present, settleOnLoad } from './removal.svelte.ts';
 	import { openEvents, type Events } from './shared-events.client.ts';
 	import AssetPicture from './AssetPicture.svelte';
 	import AssetDetail from './AssetDetail.svelte';
@@ -28,7 +29,8 @@
 	let message = $state('');
 	const query = $derived(new SvelteURLSearchParams(search));
 	const from = $derived(query.get('from'));
-	const selected = $derived(catalog?.assets.find((item) => item.id === query.get('item')));
+	const assets = $derived(catalog ? present(api, { items: catalog.assets, sets: [] }).items : []);
+	const selected = $derived(assets.find((item) => item.id === query.get('item')));
 	const opened = $derived(selected !== undefined);
 	let deckTitles = $state.raw<ReadonlyMap<string, string>>(new Map());
 	const uploading = $derived(query.has('upload'));
@@ -40,11 +42,11 @@
 	let upload: HTMLButtonElement | null = $state(null);
 	let filter = $state('');
 	let text = $state('');
-	const available = $derived(new Set<string | undefined>(catalog?.assets.map((item) => item.detail?.kind)));
+	const available = $derived(new Set<string | undefined>(assets.map((item) => item.detail?.kind)));
 	const titles = $derived(new Map(catalog?.items.map((item) => [item.id, item.title])));
 	const term = $derived(text.trim().toLowerCase());
-	const visible = $derived(catalog?.assets.filter((asset) => (!filter || asset.detail?.kind === filter) &&
-		[asset.title, asset.id, asset.from, titles.get(asset.from), ...asset.tags].join(' ').toLowerCase().includes(term)) ?? []);
+	const visible = $derived(assets.filter((asset) => (!filter || asset.detail?.kind === filter) &&
+		[asset.title, asset.id, asset.from, titles.get(asset.from), ...asset.tags].join(' ').toLowerCase().includes(term)));
 
 	const missed = watchMissed(() => { void reload(); });
 	const reload = () => missed.reading(load());
@@ -54,12 +56,14 @@
 	async function load(): Promise<string | null> {
 		request?.abort();
 		const current = request = new AbortController();
+		const settle = settleOnLoad();
 		try {
 			const response = await fetch(api, { signal: current.signal, cache: 'no-store' });
 			const next = response.ok && assetCatalog(await response.json());
 			if (!next) throw new Error();
 			if (current.signal.aborted) return null;
 			catalog = next;
+			settle();
 			failure = '';
 			if (events?.readyState === EventSource.OPEN) disconnected = false;
 			return response.headers.get('X-Hub-Event-Revision');
@@ -101,7 +105,8 @@
 		void reload();
 		// 커밋과 겹친 조회는 실패할 수 있다. 다시 읽을 때까지는 마지막 목록이 알린 잠금을 믿고 계속 확인한다.
 		const settle = watchHold(() => catalog?.held === true, reload);
-		return () => { settle(); request?.abort(); events?.close(); };
+		const detach = attachList(api, reload);
+		return () => { detach(); settle(); request?.abort(); events?.close(); };
 	});
 
 	/** 상세의 주소만 바꾸고 돌아올 때 선택했던 타일이나 눌렀던 단추로 초점을 복원한다. */
@@ -115,6 +120,14 @@
 		if (value) panel?.focus();
 		else (Array.from(grid?.querySelectorAll<HTMLButtonElement>('[data-asset]') ?? [])
 			.find((button) => button.dataset.asset === previous) ?? (uploaded ? upload : add))?.focus();
+	}
+
+	/** 상세를 닫고, 지운 자리에 올 타일로 초점을 옮긴다. */
+	async function leave() {
+		const at = visible.findIndex((asset) => asset === selected);
+		const next = visible[at + 1] ?? visible[at - 1];
+		await view('');
+		(Array.from(grid?.querySelectorAll<HTMLElement>('[data-asset]') ?? []).find(({ dataset }) => dataset.asset === next?.id) ?? upload)?.focus();
 	}
 
 	function escape(event: KeyboardEvent) {
@@ -141,7 +154,7 @@
 		</div>
 		{#snippet end()}
 			<!-- 도구 줄이 한 줄인 좁은 창에서는 잠긴 까닭을 적을 자리가 먼저다 -->
-			{#if catalog}<p class="text-2xs text-muted-foreground tabular-nums md:max-[1100px]:hidden">애셋 {catalog.assets.length}개</p>{/if}
+			{#if catalog}<p class="text-2xs text-muted-foreground tabular-nums md:max-[1100px]:hidden">애셋 {assets.length}개</p>{/if}
 			<Button variant="outline" bind:ref={upload} disabled={!writable} onclick={() => view('?upload=1')}>파일 올리기</Button>
 			<Button bind:ref={add} disabled={!writable} onclick={() => view('?new=1')}>참고에서 가져오기</Button>
 		{/snippet}
@@ -164,7 +177,7 @@
 				{/if}
 			</div>
 		{:else}
-			{#if !catalog.assets.length}
+			{#if !assets.length}
 				<div class="space-y-2 py-12 text-center">
 					<p class="text-sm font-semibold">아직 애셋이 없습니다.</p>
 					<p class="text-muted-foreground">참고에서 그림, 영상, 색이나 글꼴을 고르거나 그림 파일을 올려 보관하세요.</p>
@@ -190,7 +203,8 @@
 					</div>
 					{#if selected}
 						<div tabindex="-1" class="min-w-0 outline-none" bind:this={panel}>
-							{#key selected.id}<AssetDetail {requests} asset={selected} {catalog} {decks} {deckTitles} {library} {writable} close={() => view('')} />{/key}
+							{#key selected.id}<AssetDetail {requests} asset={selected} {catalog} {decks} {deckTitles} {library} {writable}
+								close={() => view('')} {api} {leave} />{/key}
 						</div>
 					{:else if query.has('item')}
 						<p role="status">이 애셋을 찾을 수 없습니다. <Button variant="outline" onclick={() => view('')}>목록 보기</Button></p>

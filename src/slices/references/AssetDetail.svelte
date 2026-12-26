@@ -4,9 +4,11 @@
 	import { usageFor } from './usage.client.ts';
 	import { kinds, type Asset, type AssetCatalog } from './asset-screen.client.ts';
 	import AssetPicture from './AssetPicture.svelte';
+	import RemoveMenu from './RemoveMenu.svelte';
 
-	let { requests, asset, catalog, library, decks, deckTitles, writable, close }: {
+	let { requests, asset, catalog, library, decks, deckTitles, writable, close, api, leave }: {
 		asset: Asset; catalog: AssetCatalog; library: string; decks: string; deckTitles: ReadonlyMap<string, string>; writable: boolean; close: () => void;
+		api: string; leave: () => Promise<void>;
 		requests: import('svelte').Snippet<[{ item: string }, boolean]>;
 	} = $props();
 	const source = $derived(catalog.items.find((item) => item.id === asset.from));
@@ -15,6 +17,7 @@
 	const options = $derived(catalog.links?.decks ?? []);
 	const media = $derived(asset.detail && ['image', 'video', 'svg'].includes(asset.detail.kind));
 	const named = (ids: readonly string[]) => ids.map((id) => deckTitles.get(id) ?? id).join(', ') || '없음';
+	const usedDecks = $derived(used?.map((id) => ({ title: named([id]), hashes: asset.media.map((ref) => ref.slice('media:'.length)) })));
 	let deck = $state('');
 	const chosen = $derived(options.find(({ id }) => id === deck)?.id ?? (!deck ? options[0]?.id : undefined));
 </script>
@@ -25,7 +28,10 @@
 			<p class="text-muted-foreground">{asset.detail ? kinds[asset.detail.kind] : '애셋'} · {asset.id}</p>
 			<h2 class="text-base font-semibold" id="asset-title">{asset.title}</h2>
 		</div>
-		<Button variant="ghost" onclick={close}>닫기</Button>
+		<div class="flex shrink-0">
+			<RemoveMenu {api} catalog={{ ...catalog, writable, decks: usedDecks }} target={{ item: asset.id }} kind="애셋" name={asset.title} {leave} />
+			<Button variant="ghost" class="[@media(hover:none)]:h-11" onclick={close}>닫기</Button>
+		</div>
 	</div>
 	<AssetPicture {asset} large />
 	{#if asset.detail && Array.isArray(asset.detail.value)}
