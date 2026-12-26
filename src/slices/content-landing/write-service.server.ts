@@ -487,7 +487,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		byName: experiments?.byName, authorize: (apply) => authorized('save', apply, readOnly, uncertain),
 		validate, complete: (before, report, name) => name === undefined ? saved(before, report) : completed(report)
 	});
-	const { library, themes } = createLibraryService(access, ports.library, ports.assets);
+	const { library, themes } = createLibraryService(access, ports.library, ports.assets, ports.requests);
 	const assets = createAssetService(access, ports.library, ports.assets);
 	const decks = createDeckService(access, ports.decks, ports.requests, ports.finals);
 	const finals = { ...createFinalService(access, ports.finals, ports.decks), ...createFinalFiles(roots.contentRoot) };

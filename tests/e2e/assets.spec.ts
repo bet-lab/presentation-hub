@@ -1,13 +1,13 @@
 /** 공개 참고를 별도 Git으로 연다. 주소와 매체 선택만으로는 덱을 쓰지 않아야 한다. */
 import { readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 import { inWriteQueue } from '../../src/platform/write-queue.server.ts';
 import { createExperimentOwner, prepareWriter } from '../../src/slices/content-landing/index.server.ts';
 import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
 import { HUB } from '../helpers/build.ts';
 import { axe, readsOf } from '../helpers/hub-screen.ts';
-import { button, DECK, SITE, test } from '../helpers/library-e2e.ts';
+import { button, DECK, loaded, SITE, test, tile } from '../helpers/library-e2e.ts';
 import { setAsideExampleLibrary } from '../helpers/content-repo.ts';
 
 const saved = 'asset-rule-90';
@@ -75,11 +75,47 @@ test('내용이 비어도 참고를 안내하고, 휴대폰에서 가로로 넘�
 	await page.setViewportSize({ width: 390, height: 844 });
 	await page.goto(hub.url + '/assets');
 	await expect(page.getByText('아직 애셋이 없습니다.')).toBeVisible(READ);
+	// 도구 줄까지 올라가지 않고 가운데에서 바로 올린다.
+	await button(page, '파일 올리기').last().click();
+	await expect(button(page, '파일 선택')).toBeVisible();
+	await button(page, '닫기').click();
 	await button(page, '참고에서 가져오기').click();
 	await expect(page.getByText(/그림, 영상, 색이나 글꼴이 있는 참고가 없습니다/)).toBeVisible();
 	expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
 	await page.getByRole('link', { name: '참고 보기' }).click();
 	await expect(page).toHaveURL(hub.url + '/library');
+});
+
+test('아래쪽 애셋을 골라도 화면이 맨 위로 튀지 않고, 고른 카드와 상세의 머리가 붙은 줄에 가리지 않는다', async ({ page, library }) => {
+	const { root, git } = library.repo;
+	const item = JSON.parse(await readFile(join(root, 'library/items/' + saved + '.json'), 'utf8'));
+	for (let i = 10; i < 34; i++) {
+		const color = { ...item, id: 'asset-color-' + i, title: '색 ' + i, media: [], detail: { kind: 'palette', value: ['#0072b2', '#0000' + i] } };
+		await writeFile(join(root, `library/items/${color.id}.json`), JSON.stringify(color));
+	}
+	await git('add', 'library/items');
+	await git('commit', '-qm', '여러 색');
+	const hub = await library.start();
+	/** 한가운데를 눌렀을 때 다른 층이 받지 않고, 네 변이 창 안에 있다. */
+	const clear = (target: Locator) => expect.poll(() => target.evaluate((node) => {
+		const { left, top, right, bottom } = node.getBoundingClientRect();
+		return left >= 0 && top >= 0 && right <= innerWidth && bottom <= innerHeight &&
+			node.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2));
+	})).toBe(true);
+	for (const [width, height] of [[1440, 900], [1280, 720], [1000, 768], [390, 844]]) {
+		await page.setViewportSize({ width, height });
+		await page.goto(hub.url + '/assets');
+		const card = button(page, '색 30');
+		await expect(card).toBeVisible(READ);
+		await card.scrollIntoViewIfNeeded();
+		await card.click();
+		const panel = page.getByRole('region', { name: '색 30' });
+		await clear(panel.getByRole('heading', { name: '색 30', exact: true }));
+		await clear(button(panel, '닫기'));
+		if (width >= 1024) await clear(page.getByRole('article').filter({ has: card }));
+		await button(panel, '닫기').click();
+		await expect(card).toBeFocused();
+	}
 });
 
 test('받는 그림, 없는 파일, 받지 못한 그림이 서로 다르게 보이고 나머지 정보와 출처를 연다', async ({ page, library }) => {
@@ -225,6 +261,7 @@ test('작업 공간에서 녹화·PDF·색·서체를 뽑고 라이브와 분리
 	const base = hub.url + '/w/paper';
 	await page.goto(base + '/assets');
 	await button(page, '참고에서 가져오기').click();
+	await loaded(page.getByRole('button', { name: /한 칸에서 시작하는 무늬/ }).locator('img'));
 	await page.getByRole('button', { name: /생명 게임의 세대 전환/ }).click();
 	await button(page, '녹화 구간').click();
 	await page.getByRole('spinbutton', { name: '시작 (초)' }).fill('0.5');
@@ -356,12 +393,18 @@ test('파일을 출처와 함께 올리고, 거절되면 고른 파일과 쓰던
 	await expect(button(other, '파란 원')).toBeVisible(READ);
 	expect(await page.evaluate(() => Reflect.get(window, 'opened'))).toBeUndefined();
 	expect(outside).toEqual([]);
-	await expect(panel.getByRole('link', { name: '파란 원', exact: true })).toHaveAttribute('href', '/library?item=' + asset.from);
+	// 올릴 때 함께 생긴 원본은 애셋과 같은 그림이므로 상세에서 잇지 않고 참고 목록에도 따로 나오지 않는다.
+	await expect(panel.getByRole('link', { name: '파란 원', exact: true })).toHaveCount(0);
 	// 저장해 연 상세에서 뒤로 가면 다 쓴 양식이 아니라 목록이다.
 	await page.goBack();
 	await expect(page).toHaveURL(hub.url + '/assets');
 	await expect(panel).toHaveCount(0);
 	await expect(button(page, '파란 원')).toBeVisible();
+	await page.goto(hub.url + '/library?q=' + encodeURIComponent('파란 원'));
+	await expect(tile(page, 'asset-circle')).toBeVisible(READ);
+	await expect(page.locator('button[data-entry]')).toHaveCount(1);
+	await page.goto(hub.url + '/library?item=' + asset.from);
+	await expect(page.locator('#library-detail-title')).toHaveText('파란 원', READ);
 	// 휴대폰에서도 넘치지 않고, 취소하면 눌렀던 단추로 돌아온다.
 	await page.setViewportSize({ width: 390, height: 844 });
 	await page.goto(hub.url + '/assets');

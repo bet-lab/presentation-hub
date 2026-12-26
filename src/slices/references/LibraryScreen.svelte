@@ -26,6 +26,9 @@
 	import SaveNotice from './SaveNotice.svelte';
 	import Steps from './Steps.svelte';
 	import RemovedDrafts from './RemovedDrafts.svelte';
+	import RemoveMenu from './RemoveMenu.svelte';
+	import { attachList, present } from './removal.svelte.ts';
+	import { uploadedSources } from './removal.wire.ts';
 
 	let { query: search, move, generation, pending, readers, api, eventsUrl, refresh, requests, add, GroupView, Row }: Omit<ComponentProps<typeof Library>, 'Requests' | 'workspace'> & {
 		requests: Snippet<[{ item: string; piece?: string } | { set: string }, boolean]>;
@@ -33,12 +36,15 @@
 		add: Snippet<[NonNullable<typeof data>['sets'] | null, string | undefined]>;
 	} = $props();
 	const session = untrack(() => librarySession(api, readers));
-	const data = $derived(session.catalog);
+	const data = $derived(session.catalog && present(api, session.catalog));
 	const query = $derived(new SvelteURLSearchParams(search));
 	const filters = $derived(readFilters(query));
 	const group = $derived(data?.sets.find((set) => set.id === query.get('set')));
 	const tags = $derived([...new Set(data?.items.flatMap((item) => item.tags))]);
-	const available = $derived(tiles(data?.items ?? [], group));
+	/** 올린 애셋의 원본은 주소로 열거나 묶음에 넣은 자리에서만 보인다. 애셋을 지우는 동안에도 거르도록 모두 든 목록으로 가린다. */
+	const uploaded = $derived(uploadedSources(session.catalog?.items ?? []));
+	const listed = $derived(data?.items.filter(({ id }) => group || id === query.get('item') || !uploaded.has(id)) ?? []);
+	const available = $derived(tiles(listed, group));
 	const candidates = $derived(available.filter(({ item }) => item.id === query.get('item')));
 	const selected = $derived(candidates.find((tile) => tile.member === Number(query.get('member'))) ?? candidates[0]);
 	/** 보던 항목은 판정을 저장해 필터에서 벗어나도 넘길 때까지 목록에 남는다. 그래야 다음 항목으로 이어진다. */
@@ -155,9 +161,11 @@
 				return true;
 			}
 		});
+		const detach = attachList(api, session.reread);
 		return () => {
 			left = true;
 			for (const id of session.items.keys()) clearUnsaved(id);
+			detach();
 			stop();
 			session.stop();
 		};
@@ -215,6 +223,21 @@
 		await update({ item: null, piece: null, sheet: null, member: null });
 		await tick();
 		(tile(key) ?? tile(focusKey) ?? document.getElementById('library-search'))?.focus();
+	}
+
+	/** 지우는 참고의 다음이나 앞 참고로 먼저 넘어간다. 더 볼 것이 없으면 상세를 닫는다. */
+	async function leaveItem(id: string, menu: HTMLElement) {
+		const other = (entry: Tile) => entry.item.id !== id;
+		const next = row.slice(selectedIndex + 1).find(other) ?? row.slice(0, Math.max(selectedIndex, 0)).findLast(other);
+		await (next ? open(next) : close());
+		(next ? menu : document.getElementById('library-search'))?.focus();
+	}
+
+	/** 보던 묶음을 지우면 전체 목록으로 돌아간다. */
+	async function leaveSet(id: string) {
+		if (group?.id === id) await filter('set', null);
+		await tick();
+		(tile(focusKey) ?? document.getElementById('library-search'))?.focus();
 	}
 
 	/** 실제 열 수를 읽어 타일 격자를 하나의 탭 위치로 쓴다. */
@@ -282,7 +305,7 @@
 	{#if disconnected}
 		<p role="alert">변경 알림이 끊겼습니다. 초안을 유지한 채 다시 연결하고 있습니다.</p>
 	{/if}
-	{#if data}<RemovedDrafts {session} {data} />{/if}
+	{#if session.catalog}<RemovedDrafts {session} data={session.catalog} />{/if}
 	{#if !pending && !generation}
 		<LoadFailure inline message="장면 정보를 불러오지 못했습니다." retry={refresh} />
 	{/if}
@@ -290,7 +313,9 @@
 		<div style:--covered={toolbar + 'px'} class={['library-columns grid items-start gap-4', selected && 'lg:grid-cols-[minmax(0,1fr)_minmax(22rem,36%)]']}>
 			<div bind:this={list} class="min-w-0 space-y-4">
 				{#if data.sets.length}
-					<GroupView groups={data.sets} {group} toggle={(id) => filter('set', group?.id === id ? null : id)} copy={(set) => copy({ set })} />
+					<GroupView groups={data.sets} {group} toggle={(id) => filter('set', group?.id === id ? null : id)} copy={(set) => copy({ set })}>
+						{#if group}<RemoveMenu {api} catalog={data} target={{ set: group.id }} kind="묶음" name={group.name} leave={() => leaveSet(group.id)} />{/if}
+					</GroupView>
 				{/if}
 				{#if group}
 					{#if !query.has('item')}{@render requests({ set: group.id }, data.writable)}{/if}
@@ -311,7 +336,7 @@
 					</div>
 				{:else if !blank.length}
 					<p class="border border-border p-6 text-muted-foreground" role="status">{group && !group.members.length
-						? '이 묶음에는 아직 참고가 없습니다. 참고를 열어 「묶음」에서 넣으세요.' : emptyText(data.items, filters)}</p>
+						? '이 묶음에는 아직 참고가 없습니다. 참고를 열어 「묶음」에서 넣으세요.' : emptyText(listed, filters)}</p>
 				{/if}
 				{#if blank.length}
 					<BlankList entries={blank} selected={selected?.key} bind:open={unfolded} alone={!shown.length}
@@ -329,7 +354,11 @@
 							<p class="text-muted-foreground">{[kinds[item.kind], ...item.tags].join(' · ')}</p>
 							<h2 id="library-detail-title" class="text-base font-semibold">{item.title}</h2>
 						</div>
-						<Button variant="ghost" size="icon" aria-label="닫기" onclick={close}><XIcon /></Button>
+						<div class="flex shrink-0">
+							<RemoveMenu {api} catalog={data} target={{ item: item.id }} kind={item.kind === 'asset' ? '애셋' : '참고'} name={item.title} {editor}
+								leave={(menu) => leaveItem(item.id, menu)} forget={(target) => 'item' in target && session.items.delete(target.item)} />
+							<Button variant="ghost" size="icon" class="[@media(hover:none)]:size-11" aria-label="닫기" onclick={close}><XIcon /></Button>
+						</div>
 					</div>
 					<div bind:this={content} class="library-detail-content space-y-3 p-3 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
 						{#if selected.note}<p>{selected.note}</p>{/if}

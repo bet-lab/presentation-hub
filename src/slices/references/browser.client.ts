@@ -26,10 +26,10 @@ export type Readers = {
 export type Catalog = {
 	items: LibraryItemJson[]; reasons: ReasonsJson; sets: Group[]; statements: (Statement & { tag: string })[];
 	writable: boolean; held: boolean;
-	/** 항목 파일마다의 저장 태그. 태그가 없는 항목은 파일을 읽어야 고칠 수 있다. */
-	itemTags: ReadonlyMap<string, string>;
 	canvasVersions?: Record<string, string>;
 	links: ReturnType<typeof readLinks>;
+	/** 항목과 묶음 파일의 태그. 화면이 본 판만 고치고 지우게 한다. 열쇠는 items/이름과 sets/이름이고, 태그가 없는 항목은 파일을 읽어야 고칠 수 있다. */
+	tags: ReadonlyMap<string, string>;
 };
 
 /** 같은 응답에서 읽은 항목, 조각, 묶음만 교차 참조하게 한다. */
@@ -65,8 +65,8 @@ export function readCatalog(raw: unknown, readers: Readers): Catalog | null {
 		statements.push({ ...statement, tag });
 	}
 	return {
-		items, itemTags: new Map(files.itemTags.map(({ id, tag }) => [id, tag])), reasons: reasons.value, sets, statements, writable: files.writable, held: files.held, canvasVersions,
-		links: readLinks(raw)
+		items, reasons: reasons.value, sets, statements, writable: files.writable, held: files.held, canvasVersions,
+		links: readLinks(raw), tags: new Map(files.fileTags.map(({ path, tag }) => [path, tag]))
 	};
 }
 

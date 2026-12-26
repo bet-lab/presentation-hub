@@ -1,12 +1,15 @@
 <!-- 묶음마다 이름과 장수만 한 줄로 세우고, 고른 묶음의 설명만 그 아래에 편다. 질문과 답은 내용 파일의 차례와 이름을 그대로 쓴다. -->
 <script lang="ts">
+	import type { Snippet } from 'svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import ToggleButton from '$hub-ui/parts/ToggleButton.svelte';
 	import type { RefSetJson } from './set.wire.ts';
 
 	type Group = Pick<RefSetJson, 'id' | 'name' | 'about' | 'members'>;
-	let { groups, group, toggle, copy }: {
+	let { groups, group, toggle, copy, children }: {
 		groups: readonly Group[]; group: Group | undefined; toggle: (id: string) => void; copy: (id: string) => void;
+		/** 고른 묶음의 단추 끝에 두는 메뉴. */
+		children?: Snippet;
 	} = $props();
 	const label = $props.id();
 </script>
@@ -28,6 +31,9 @@
 				{/each}
 			</dl>
 		{/if}
-		<Button variant="ghost" class="[@media(hover:none)]:min-h-11" onclick={() => copy(group.id)}>묶음 참조 복사</Button>
+		<div class="flex flex-wrap gap-1">
+			<Button variant="ghost" class="[@media(hover:none)]:min-h-11" onclick={() => copy(group.id)}>묶음 참조 복사</Button>
+			{@render children?.()}
+		</div>
 	</section>
 {/if}

@@ -12,7 +12,7 @@
 		api: string; eventsUrl: string; generation: { id: string | null; scenes: string[] } | null; pending: boolean;
 		query: string; move: (search: '' | `?${string}`) => Promise<void>; refresh: () => Promise<void>;
 		readers: Readers;
-		GroupView: Component<{ groups: readonly Group[]; group: Group | undefined; toggle: (id: string) => void; copy: (id: string) => void }>;
+		GroupView: Component<{ groups: readonly Group[]; group: Group | undefined; toggle: (id: string) => void; copy: (id: string) => void; children?: Snippet }>;
 		Row: Component<{
 			item: Statement; draft: StatementPatch | null; editable: boolean; locked: boolean;
 			change: (patch: StatementPatch | null) => void; save: () => void; children: Snippet;

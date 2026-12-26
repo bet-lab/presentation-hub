@@ -1,13 +1,13 @@
 /** 아직 시작하지 않은 요청 하나를 커밋 하나로 지우고, 그 커밋을 지목해 되돌린다. 덱의 삭제와 같은 쓰기 길을 쓴다. */
 import { bindCheckout, type Checkout } from './checkout.server.ts';
 import { readTransferFiles } from './committed-files.server.ts';
-import { difference, inHistory, onlyParent, readCommitted, treeOf } from './objects.server.ts';
+import { removedBy } from './folder-removal.server.ts';
+import { readCommitted } from './objects.server.ts';
 import type { RequestPorts } from './ports.ts';
 import { notifyRequests } from './request-notices.server.ts';
 import { saveProblem, type ResourceAccess } from './resource-access.server.ts';
 import { checkOrigin, conditionalJson, fileTag, refused, responseHeaders, writeTag } from './write-request.server.ts';
-import { uniqueLibraryFields } from './write-request.wire.ts';
-import { ObjectName } from './write.values.ts';
+import { singleStringField } from './write-request.wire.ts';
 
 /** path는 요청 파일의 경로다. name이 없으면 라이브다. */
 type Target = { name?: string; deck: string | null; id: string; path: string };
@@ -15,21 +15,10 @@ type Target = { name?: string; deck: string | null; id: string; path: string };
 const missing = () => refused(404, '요청을 찾지 못했습니다.');
 const badInput = () => refused(400, '되돌릴 커밋을 확인해 주세요.');
 
-function removalCommit(text: string): string | null {
-	if (!uniqueLibraryFields(text)) return null;
-	const raw: unknown = JSON.parse(text);
-	return raw && typeof raw === 'object' && Object.keys(raw).length === 1 && 'undelete' in raw && typeof raw.undelete === 'string' ? raw.undelete : null;
-}
-
 /** 이 요청 파일만 지운 커밋이면 그 앞의 원문이다. 합친 커밋과 다른 파일까지 바꾼 커밋은 되돌리지 않는다. */
 async function beforeRemoval(site: Checkout, head: string, input: string, path: string): Promise<Uint8Array | null> {
-	const [commit, current] = [input, head].map((name) => ObjectName.parse(name, site.format));
-	if (!commit || !current || !await inHistory(site, commit, current)) return null;
-	const parent = await onlyParent(site, commit);
-	if (!parent) return null;
-	const after = await treeOf(site, commit);
-	const changed = difference(await treeOf(site, parent), after);
-	return changed.length === 1 && changed[0] === path && !after.has(path) ? (await readCommitted(site, parent, path)).bytes : null;
+	const removed = await removedBy(site, head, input);
+	return removed?.paths.length === 1 && removed.paths[0] === path ? (await readCommitted(site, removed.parent, path)).bytes : null;
 }
 
 export function createRequestWithdrawal(access: ResourceAccess, ports: RequestPorts) {
@@ -56,7 +45,7 @@ export function createRequestWithdrawal(access: ResourceAccess, ports: RequestPo
 	async function restore(request: Request, { name, deck, id, path }: Target): Promise<Response> {
 		const input = await conditionalJson(request, 1024, access.localOrigin, true);
 		if (input instanceof Response) return input;
-		const removal = removalCommit(input.text);
+		const removal = singleStringField(input.text, 'undelete');
 		if (removal === null) return badInput();
 		return access.write(name, ['requests'], async ({ writer, tx, head }) => {
 			const site = await bindCheckout(writer);

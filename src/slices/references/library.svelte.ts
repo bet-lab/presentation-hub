@@ -3,6 +3,7 @@ import { SvelteMap } from 'svelte/reactivity';
 import { readLibraryItem, type LibraryItemJson, type ItemPatchJson } from './catalog.client.ts';
 import { prepareJudgment, readCatalog, type Catalog, type Readers, type Statement, type StatementPatch } from './browser.client.ts';
 import { createEditor, type Editor } from './editor.svelte.ts';
+import { settleOnLoad } from './removal.svelte.ts';
 import { errorMessage } from './screen.wire.ts';
 
 const unreadable = '참고 목록을 불러오지 못했습니다.';
@@ -65,7 +66,7 @@ export function librarySession(api: string, readers: Readers) {
 			items.set(id, editor);
 		}
 		const found = catalog?.items.find((item) => item.id === id);
-		const tag = catalog?.itemTags.get(id);
+		const tag = catalog?.tags.get('items/' + id);
 		if (error || editor.readError || !found || !tag) void editor.refresh();
 		else if (!editor.base) editor.catalogReader()(found, tag);
 	}
@@ -99,6 +100,7 @@ export function librarySession(api: string, readers: Readers) {
 	async function load() {
 		const mine = ++sequence;
 		const { signal } = controller;
+		const settle = settleOnLoad();
 		const receivers = new SvelteMap(Array.from(statements, ([id, editor]) => [id, editor.catalogReader()]));
 		const listeners = new SvelteMap(Array.from(items, ([id, editor]) => [id, editor.catalogReader()]));
 		try {
@@ -114,6 +116,7 @@ export function librarySession(api: string, readers: Readers) {
 			}
 			error = detail = '';
 			catalog = data;
+			settle();
 			revision++;
 			for (const { tag, ...item } of data.statements) {
 				const receive = receivers.get(item.id) ?? sentence(item.id).catalogReader();
@@ -123,7 +126,7 @@ export function librarySession(api: string, readers: Readers) {
 			for (const [id, editor] of items) {
 				const receive = listeners.get(id);
 				const item = listed.get(id);
-				const tag = data.itemTags.get(id);
+				const tag = data.tags.get('items/' + id);
 				if (id !== selected && !editor.draft) items.delete(id);
 				else if (receive && item && tag) receive(item, tag);
 				else void editor.refresh();

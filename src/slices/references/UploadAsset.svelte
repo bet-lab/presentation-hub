@@ -139,7 +139,7 @@
 				<p id={uid + '-slug-hint'} class="text-muted-foreground">영문 소문자와 숫자를 붙임표로 이으세요. 비우면 자동으로 정합니다.</p>
 				{#if !named}<p role="status" class="text-destructive">쓸 수 없는 파일 이름입니다. 예: river-map-2</p>{/if}
 			</details>
-			<p class="text-muted-foreground">참고에도 출처와 이용 조건을 적은 항목이 함께 저장됩니다.</p>
+			<p class="text-muted-foreground">저장한 애셋은 참고 목록에서도 볼 수 있습니다.</p>
 			<Button type="submit" class="w-full" disabled={!ready || !writable || saving}>{saving ? '저장 중' : '애셋 저장'}</Button>
 			{#if issue}<p role="alert">{issue}</p>{/if}
 		</div>

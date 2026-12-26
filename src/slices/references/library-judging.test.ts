@@ -37,7 +37,7 @@ it('저장하는 동안에도 다음 항목을 바로 판정하고, 뒤에서 �
 		if (init?.method === 'PUT') return gate.promise.then(() => Response.json({ message: '저장 오류' }, { status: 503 }));
 		if (url === '/api/library') return Response.json({
 			items, reasons: { v: 1, like: [], dislike: [] }, sets: [], statements: [], statementTags: [], writable: true,
-			itemTags: items.map(({ id }) => ({ id, tag: listed }))
+			fileTags: items.map(({ id }) => ({ path: 'items/' + id, tag: listed }))
 		});
 		return undefined;
 	});

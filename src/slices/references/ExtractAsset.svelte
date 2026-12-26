@@ -4,7 +4,9 @@
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import { choices, loadOriginal, names, type Original, type Snapshot } from './asset-screen.client.ts';
 	import { panelEscape } from './keyboard.client.ts';
+	import { capture } from './pictures.client.ts';
 	import AssetForm from './AssetForm.svelte';
+	import LibraryPicture from './LibraryPicture.svelte';
 
 	let { api, library, from, query, sources, writable, close, saved }: {
 		api: string; library: string; from: string | null; query: string; sources: Original[]; writable: boolean;
@@ -97,10 +99,13 @@
 	<ul class="divide-y divide-border">
 		{#each sources as item (item.id)}
 			<li>
-				<button type="button" class="flex w-full cursor-pointer flex-wrap items-center justify-between gap-2 px-2 py-4 text-left hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+				<button type="button" class="flex w-full cursor-pointer items-center gap-3 p-2 text-left hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
 					onclick={() => choose(item.id)}>
-					<span class="text-sm font-medium">{item.title}</span>
-					<span class="text-muted-foreground">{choices(item).available.map((kind) => names[kind]).join(' · ')}</span>
+					<span class="w-32 shrink-0 border border-border"><LibraryPicture fallback={capture(item)} alt="" /></span>
+					<span class="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-3 gap-y-1">
+						<span class="text-sm font-medium">{item.title}</span>
+						<span class="text-muted-foreground">{choices(item).available.map((kind) => names[kind]).join(' · ')}</span>
+					</span>
 				</button>
 			</li>
 		{:else}

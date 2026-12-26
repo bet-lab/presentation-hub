@@ -50,7 +50,7 @@ async function open(options: { tags?: boolean } = {}) {
 		}
 		return Response.json({
 			items: [...files.values()].map(({ item }) => item), sets: [], statements: [], statementTags: [], writable: true, reasons: { v: 1, like: [], dislike: [] },
-			...options.tags === false ? {} : { itemTags: [...files].map(([id, { version }]) => ({ id, tag: tag(version) })) }
+			...options.tags === false ? {} : { fileTags: [...files].map(([id, { version }]) => ({ path: 'items/' + id, tag: tag(version) })) }
 		});
 	});
 	const session = librarySession(api, readers);
