@@ -80,7 +80,7 @@ Both HTML and ZIP embed the text of font notices. Keep notice files beside the a
 
 ## Check an automatic bake in the live deck list
 
-Saving a live deck sets its grid card and table row to Checking (`검사 중`). The hub bakes both HTML and ZIP and compares every stop with the hub capture. Ready to present (`발표 가능`) requires at least one segment, no `placeholder` scene and a pass for both formats.
+Saving a live deck sets its grid card and table row to Checking (`검사 중`). The hub bakes both HTML and ZIP and compares every stop with the hub capture. Ready to present (`발표 가능`) requires at least one segment, no `placeholder` scene and a pass for both formats. The table row then shows `발표 가능`. The grid card shows no status once the deck is ready, so a card without a status line is ready to present.
 
 Under Check failed (`검사 실패`), Different stops (`다른 자리`) lists stops with a screen difference and Unchecked stops (`확인하지 못한 자리`) lists stops the verifier could not prepare or capture. A confirmed difference takes precedence when both happen at one stop. Subtract one from the displayed stop number for `window.__deck.seek()`. For a deck the hub could not read, repair the reported rule and location first. See Diagnose live bake failures in `presentation-hub-authoring-scenes` for frame comparisons.
 
