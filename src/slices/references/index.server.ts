@@ -10,4 +10,4 @@ export { planReferenceImport, type ReferenceImportOptions } from './import.serve
 export { extractAsset } from './asset.server.ts';
 export { uploadAsset } from './asset-upload.server.ts';
 export { assetUsage, readAssetRequest, readUploadRequest } from './asset.wire.ts';
-export { planRemoval } from './removal.server.ts';
+export { missingUses, planRemoval } from './removal.server.ts';

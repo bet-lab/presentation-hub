@@ -51,8 +51,9 @@
 	/** 이 창이 보고 있는 만들기. 창을 닫으면 놓아 주고 알림에 맡긴다 */
 	let work = $state.raw<ReturnType<typeof startDeck> | null>(null);
 	const submitting = $derived(work !== null);
-	/** 덱을 만들었고 편집기로 옮기는 중이다 */
-	let opening = $state(false);
+	/** 덱을 만들었고 편집기로 옮기는 중인 일. 그 이동이 늦는 동안 창을 닫고 다음 덱을 만들 수 있다 */
+	let arriving = $state.raw<typeof work>(null);
+	const opening = $derived(work !== null && work === arriving);
 	let seconds = $state(0);
 	let last = $state<number | null>(null);
 	let composing = false;
@@ -122,9 +123,8 @@
 			retry();
 			return refuse(refusal);
 		}
-		opening = true;
+		arriving = mine;
 		await ports.openEditor(draft.id);
-		opening = false;
 		if (work !== mine) return;
 		work = null;
 		open = false;

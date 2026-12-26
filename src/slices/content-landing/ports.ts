@@ -76,6 +76,10 @@ export type LibraryPorts = {
 	removal(
 		files: Pick<RequestFiles, 'library' | 'themes' | 'decks'>, path: string, rows: readonly RequestRow[]
 	): LibraryResult<{ paths: string[]; used: string | null }>;
+	/** files가 쓰는데 지워져 gone에만 있는 자료다. chosen은 conflicts의 파일만 쓴다는 뜻이다. */
+	missing(
+		files: Pick<RequestFiles, 'library' | 'themes'>, gone: readonly LibraryFile[], conflicts: readonly string[]
+	): { path: string; title: string; users: string; chosen: boolean }[];
 	eventRevision(): string;
 	workspaceEventRevision(name: string): string | undefined;
 	changed(): void;

@@ -94,7 +94,7 @@ export async function remove(removal: Removal): Promise<void> {
 	}
 	const recall = forget?.(target);
 	hidden.set(key, { done: true });
-	const kept = kind === '묶음' ? ' 안에 든 참고는 그대로 있습니다.' : recall ? ' 저장하지 않은 판정도 되돌리면 돌아옵니다.' : '';
+	const kept = kind === '묶음' ? ' 안에 든 참고는 그대로 있습니다.' : recall ? ' 이 화면을 떠나기 전에 되돌리면 저장하지 않은 판정도 돌아옵니다.' : '';
 	showResult(`${object} 지웠습니다.${kept}`, {
 		id: notice, action: { label: '되돌리기', run: () => void restore(removal, done.output.commit, recall) }
 	});

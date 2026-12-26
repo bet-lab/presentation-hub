@@ -63,6 +63,18 @@
 	let open = $state(false);
 	let trigger = $state<HTMLButtonElement | null>(null);
 
+	let dialog = $state<ExperimentDialog>();
+	/** 떠 있는 창이 맡은 일. 관리 창을 연 채 명령 팔레트에서 새 실험을 고를 수 있고, 창은 연 때의 일 하나만 안다. */
+	let shown = $state.raw<{ mode: ExperimentMode | null; name?: string }>({ mode: null });
+	$effect.pre(() => {
+		const next = { mode, name: workspace?.name };
+		untrack(() => {
+			// 합치거나 버리는 동안 바꾸면 그 결과와 거절된 까닭을 볼 자리가 없다. 일을 마친 창이 스스로 닫는 것은 막지 않는다
+			if (next.mode && dialog?.writing()) mode = shown.mode;
+			else if (next.mode !== shown.mode || next.name !== shown.name) shown = next;
+		});
+	});
+
 	async function closeExperiment() {
 		mode = null;
 		chosen = null;
@@ -219,9 +231,9 @@
 </DropdownMenu.Root>
 
 {#if mode}
-	<!-- 관리 창을 연 채 명령 팔레트에서 새 실험을 고를 수 있다. 창은 연 때의 일 하나만 안다. -->
-	{#key JSON.stringify([mode, workspace?.name])}
+	{#key shown}
 		<ExperimentDialog
+			bind:this={dialog}
 			{mode}
 			current={workspace?.name ?? null}
 			{chosen}

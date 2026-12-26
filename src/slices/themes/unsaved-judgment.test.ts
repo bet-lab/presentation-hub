@@ -2,10 +2,11 @@
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
 import { showThemes } from './compare-harness.svelte.ts';
 import { legacyTheme } from './theme.wire.ts';
+import { unsavedState, warnUnsaved } from './unsaved.svelte.ts';
 
 const { showFailure } = vi.hoisted(() => ({ showFailure: vi.fn() }));
 vi.mock('$hub-ui/parts/failure-toast.ts', () => ({ showFailure, clearFailure: vi.fn() }));
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); showFailure.mockClear(); });
 
 const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 const themes = ['paper', 'night'].map((id) => ({ ...legacyTheme(id), name: id }));
@@ -53,4 +54,13 @@ it('저장하는 동안 다른 테마로 넘어간 뒤 실패하면 그 테마�
 	expect([message, action]).toEqual(['「paper」의 판정을 저장하지 못했습니다. 저장 오류입니다.', '열기']);
 	open();
 	expect(moves.map((search) => new URLSearchParams(search).get('theme'))).toEqual(['paper']);
+});
+
+it('저장한 적 없는 초안의 파일을 다시 읽지 못한 것은 저장하지 못했다고 알리지 않는다', () => {
+	const editor = { draft: { favorite: true }, saving: false, failure: '', readError: '파일을 다시 불러오지 못했습니다.', remote: null };
+	expect(unsavedState(editor)).toBe('저장 안 됨');
+	warnUnsaved(themes[0], editor, () => {});
+	expect(showFailure).not.toHaveBeenCalled();
+	warnUnsaved(themes[0], { ...editor, remote: {} }, () => {});
+	expect(showFailure.mock.calls[0]?.[0]).toBe('「paper」의 판정을 저장하지 못했습니다. 다른 곳에서 먼저 바꿨습니다.');
 });

@@ -250,3 +250,40 @@ it('관리 창을 연 채 명령 팔레트에서 새 실험을 고르면 이름�
 	expect(dialog()).toContain('새 실험');
 	expect(dialog()).not.toContain('라이브에 합치기');
 });
+
+it('합치는 동안 새 실험을 골라도 창을 바꾸지 않아 거절된 까닭이 보이고, 그 뒤에 고르면 바뀐다', async () => {
+	const refused = Promise.withResolvers<Response>();
+	const message = '라이브와 겹치는 변경이 있어 합치지 않았습니다.';
+	vi.stubGlobal('fetch', vi.fn(async (_: string, init?: RequestInit) => init?.method === 'POST' ? refused.promise : answers.shift()));
+	answers = [status(managed)];
+	const menu = showWorkspaceMenu('paper', 'manage');
+	close = menu.close;
+	await press('라이브에 합치기');
+	await press('라이브에 합치기 확인');
+	menu.turn('create');
+	await new Promise((resolve) => setTimeout(resolve));
+	expect(dialog()).toContain('실험 관리');
+	refused.resolve(Response.json({ message }, { status: 409 }));
+	await vi.waitFor(() => { expect(dialog()).toContain(message); });
+	expect(dialog()).toContain('실험 관리');
+	answers = [status({ state: 'live', base: 'e'.repeat(64), archives: [] })];
+	menu.turn('create');
+	await vi.waitFor(() => { expect(document.querySelector('[role=dialog] input')).not.toBeNull(); });
+	expect(dialog()).not.toContain(message);
+});
+
+it('메뉴에서 연 창도 실험을 만들면 닫히고 그 실험으로 간다', async () => {
+	answers = [status({ state: 'live', base: 'e'.repeat(64), archives: [] }), Response.json({ state: 'created', name: 'draft' }, { status: 201 })];
+	const menu = showWorkspaceMenu('paper', 'create');
+	close = menu.close;
+	const input = await vi.waitFor(() => {
+		const found = document.querySelector<HTMLInputElement>('[role=dialog] input');
+		if (!found) throw new Error('이름 칸이 없다');
+		return found;
+	});
+	input.value = 'draft';
+	input.dispatchEvent(new Event('input', { bubbles: true }));
+	await press('실험 만들기');
+	await vi.waitFor(() => { expect(goto).toHaveBeenCalled(); });
+	await vi.waitFor(() => { expect(document.querySelector('[role=dialog]')).toBeNull(); });
+});

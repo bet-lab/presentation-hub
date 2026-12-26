@@ -33,11 +33,17 @@ export type CatchupReport = {
 /** 커밋 안에서는 catchup-abort/ 아래에 원래 경로로 둔다. */
 export type KeptEdits = { ref: string; commit: string; paths: string[] };
 
-/** 한쪽에서 지운 참고를 다른 쪽이 써서, 합치면 참고 목록을 읽을 수 없다. by는 지운 쪽이고, 어느 쪽인지 찾지 못하면 null이다. uses는 참고마다 어디에서 쓰는지 적은 줄이다. */
-export type Stranded = { by: 'live' | 'experiment' | null; uses: string[] };
+/**
+ * 한쪽에서 지운 참고를 다른 쪽이 써서, 합치면 참고 목록을 읽을 수 없다. uses는 지운 참고마다 하나이고 by는 지운 쪽, users는 쓰는 곳의 이름이다.
+ * chosen은 충돌에서 고른 항목만 그 참고를 쓴다는 뜻이다. 쓰는 곳을 찾지 못하면 issues에 검사가 짚은 파일을 싣는다.
+ */
+export type Stranded = {
+	uses: { by: 'live' | 'experiment'; title: string; users: string; chosen: boolean }[];
+	issues: string[];
+};
 
-/** 합친 커밋으로 브랜치를 옮기기 전에 부른다. 실험이 못 쓰게 되면 그 까닭을, 괜찮으면 null을 준다. */
-export type CheckMerged = (commit: string) => Promise<Stranded | null>;
+/** 합친 커밋으로 브랜치를 옮기기 전에 부른다. conflicts는 사용자가 고른 충돌 파일이다. 실험이 못 쓰게 되면 그 까닭을, 괜찮으면 null을 준다. */
+export type CheckMerged = (commit: string, conflicts: readonly string[]) => Promise<Stranded | null>;
 
 /** current는 작업 사본의 삭제도 확정한다. force는 표시가 남은 글을 허용할 뿐이다. */
 export type CatchupChoice = { path: string; choice?: 'current' | 'ours' | 'theirs'; force?: boolean };
