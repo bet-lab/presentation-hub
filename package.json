@@ -58,7 +58,7 @@
 		"@dnd-kit/svelte": "0.5.4",
 		"@eslint/js": "^10.0.1",
 		"@internationalized/date": "^3.12.4",
-		"@lucide/svelte": "^1.94.0",
+		"@lucide/svelte": "^1.95.0",
 		"@playwright/test": "^1.66.1",
 		"@sveltejs/adapter-node": "^6.0.7",
 		"@sveltejs/kit": "^3.5.3",
