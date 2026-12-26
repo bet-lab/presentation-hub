@@ -389,7 +389,8 @@
 	}
 	@media (width >= 64rem) {
 		:global(body:has(.library-detail) [data-sonner-toaster][data-x-position]) { right: calc(36% + 1rem); }
-		.library-detail { top: var(--top); max-height: calc(100dvh - var(--top) - var(--spacing-page)); }
+		/* 내용이 짧아도 같은 높이로 두어, 항목을 넘기고 판정해도 아래에 붙은 단추가 움직이지 않는다 */
+		.library-detail { top: var(--top); height: calc(100dvh - var(--top) - var(--spacing-page)); }
 	}
 
 	.library-grid.dense {
