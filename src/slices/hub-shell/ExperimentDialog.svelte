@@ -14,7 +14,8 @@
 	import { experimentGuard } from './experiment-guard.svelte.ts';
 	import { changeExperiment, landedText, loadExperiment } from './experiment.client.ts';
 	import {
-		validExperiment, type DropPreview, type ExperimentCommand, type ExperimentMode, type ExperimentResult, type ExperimentStatus
+		experimentNameProblem, validExperiment, type DropPreview, type ExperimentCommand, type ExperimentMode, type ExperimentResult,
+		type ExperimentStatus
 	} from './experiment.wire.ts';
 
 	let { mode, current, chosen = null, available, onclose }: {
@@ -61,6 +62,7 @@
 	const manage = $derived(status?.data.state === 'managed' ? status.data : null);
 	const catalog = $derived(status?.data.state === 'live' ? status.data : null);
 	const locked = $derived(pending !== null || dirty());
+	const problem = $derived(experimentNameProblem(name));
 	/** 보던 실험을 버렸다. 창 뒤의 화면은 이제 없는 실험의 것이다 */
 	const gone = $derived(dropped !== null && current !== null && current === target);
 	const title = $derived(mode === 'create' ? '새 실험' : mode === 'restore' ? '버린 실험 복원' : '실험 관리');
@@ -218,8 +220,11 @@
 				<Label for={id}>실험 이름</Label>
 				<Input id={id} bind:ref={input} bind:value={name} maxlength={64} autocapitalize="none" autocomplete="off" spellcheck={false}
 					class="text-base md:text-xs/relaxed" disabled={pending === 'write'}
-					aria-invalid={!!name && !validExperiment(name)} aria-describedby={id + '-help'} />
-				<p id={id + '-help'} class="text-xs break-keep text-muted-foreground">영문 소문자와 숫자를 하이픈으로 이을 수 있습니다. 최대 64자이며 main은 사용할 수 없습니다.</p>
+					aria-invalid={problem !== null} aria-describedby={id + '-help'} />
+				<p id={id + '-help'} aria-live="polite" class={['text-xs break-keep', problem === null ? 'text-muted-foreground' : 'text-destructive']}>
+					{#if problem !== null}<span class="font-medium">{problem}</span><br />{/if}
+					영문 소문자와 숫자를 하이픈으로 이을 수 있습니다. 최대 64자이며 main은 사용할 수 없습니다.
+				</p>
 				<Button type="submit" class="mt-2 w-full" disabled={locked || !validExperiment(name)}>실험 만들기</Button>
 			</form>
 		{:else if mode === 'restore' && catalog}

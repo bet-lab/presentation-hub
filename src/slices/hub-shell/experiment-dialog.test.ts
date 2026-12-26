@@ -1,6 +1,7 @@
 /** 실험 창이 서버의 답을 어떻게 보이고, 닫은 뒤 어디에 남기는지 본다. 실제 저장소를 고치는 흐름은 tests/e2e/editor-workspaces.spec.ts 가 본다 */
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { showExperiment } from './experiment-harness.client.ts';
+import { experimentNameProblem, validExperiment } from './experiment.wire.ts';
 
 const state = vi.hoisted((): { page: { route: object; params: { name?: string }; url: URL; shallow: null }; navigating: { to: object | null } } =>
 	({ page: { route: {}, params: {}, url: new URL('http://hub.test/'), shallow: null }, navigating: { to: null } }));
@@ -108,6 +109,12 @@ it('다른 화면에서 버렸으면 보던 화면에 남는다', async () => {
 const live = {
 	state: 'live', base: 'e'.repeat(64), archives: [{ id: 'f'.repeat(64), name: 'spring-talk', commit: 'b'.repeat(40), archivedAt: 1 }]
 };
+/** 새 실험의 이름을 적는 칸 */
+const nameField = () => vi.waitFor(() => {
+	const found = document.querySelector<HTMLInputElement>('[role=dialog] input');
+	if (!found) throw new Error('이름 칸이 없다: ' + dialog());
+	return found;
+});
 /** 라이브의 덱 목록에서 실험을 만들거나 복원한다. 서버의 답은 answer 를 부를 때 온다 */
 const begin = async (mode: 'create' | 'restore') => {
 	at('/(hub)/(live)/decks', '/decks?view=table');
@@ -118,11 +125,7 @@ const begin = async (mode: 'create' | 'restore') => {
 	const done = { answer: () => waiting.resolve(Response.json(mode === 'create'
 		? { state: 'created', name: 'spring-talk' } : { state: 'restored', name: 'spring-talk', commit: 'b'.repeat(40) })) };
 	if (mode === 'create') {
-		const input = await vi.waitFor(() => {
-			const found = document.querySelector<HTMLInputElement>('[role=dialog] input');
-			if (!found) throw new Error('이름 칸이 없다: ' + dialog());
-			return found;
-		});
+		const input = await nameField();
 		input.value = 'spring-talk';
 		input.dispatchEvent(new Event('input', { bubbles: true }));
 	}
@@ -161,6 +164,38 @@ it.each([
 	expect(action.label).toBe('실험 열기');
 	action.run();
 	expect(goto).toHaveBeenCalledOnce();
+});
+
+it('쓸 수 없는 이름을 적는 동안 까닭을 안내 글 앞에 붉게 적고, 고치면 거둔다', async () => {
+	answers.push(status(live));
+	show(null, 'create');
+	const input = await nameField();
+	const help = document.getElementById(input.getAttribute('aria-describedby') ?? '');
+	if (!help) throw new Error('이름 칸의 안내 글이 없다');
+	const type = async (value: string) => {
+		input.value = value;
+		input.dispatchEvent(new Event('input', { bubbles: true }));
+		await Promise.resolve();
+		return { invalid: input.getAttribute('aria-invalid'), red: help.classList.contains('text-destructive'), text: help.textContent.trim() };
+	};
+	const rule = /영문 소문자와 숫자를 하이픈으로 이을 수 있습니다\. 최대 64자이며 main은 사용할 수 없습니다\.$/;
+	expect(await type('')).toEqual({ invalid: 'false', red: false, text: expect.stringMatching(new RegExp('^' + rule.source)) });
+	expect(await type('봄 발표')).toEqual({ invalid: 'true', red: true, text: expect.stringMatching(/^한글과 띄어쓰기는 쓸 수 없습니다\. 예: spring-talk/) });
+	expect(help.textContent.trim()).toMatch(rule);
+	expect(await type('spring-talk')).toMatchObject({ invalid: 'false', red: false });
+});
+
+it.each([
+	['ㅂ', '한글과 띄어쓰기는'], ['spring talk', '한글과 띄어쓰기는'], ['Spring', '대문자는'], ['spring_talk', '하이픈이 아닌 기호는'],
+	['-spring', '하이픈은'], ['spring--talk', '하이픈은'], ['main', 'main은'],
+	// 아직 적는 중인 것과 쓸 수 있는 것
+	['', null], ['spring-', null], ['spring-talk-2026', null], ['main-talk', null]
+])('실험 이름 「%s」의 까닭: %s', (value, start) => {
+	const problem = experimentNameProblem(value);
+	if (start === null) expect(problem).toBeNull();
+	else expect(problem).toMatch(new RegExp(`^${start} .*예: spring-talk$`));
+	// 까닭이 있으면 만들 수 없는 이름이다
+	if (problem !== null) expect(validExperiment(value)).toBe(false);
 });
 
 it('떠나지 않기로 해 실험에 이르지 못했으면 알림에서 다시 열 수 있다', async () => {

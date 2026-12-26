@@ -50,6 +50,19 @@ export type ExperimentCommand =
 
 export const validExperiment = (value: string) => v.is(name, value);
 
+/**
+ * 실험 이름으로 쓸 수 없으면 적은 것에 맞는 까닭을 준다. 쓸 수 있거나 아직 적는 중이면(빈 칸, `spring-`) null.
+ * 글자 수는 입력 칸이 막는다
+ */
+export function experimentNameProblem(value: string): string | null {
+	if (value === 'main') return 'main은 라이브가 쓰는 이름입니다. 예: spring-talk';
+	if (/[\s\u1100-\u11ff\u3130-\u318f\uac00-\ud7a3]/.test(value)) return '한글과 띄어쓰기는 쓸 수 없습니다. 예: spring-talk';
+	if (/[A-Z]/.test(value)) return '대문자는 쓸 수 없습니다. 예: spring-talk';
+	if (/[^a-z0-9-]/.test(value)) return '하이픈이 아닌 기호는 쓸 수 없습니다. 예: spring-talk';
+	if (/^-|--/.test(value)) return '하이픈은 글자 사이에 하나씩만 넣을 수 있습니다. 예: spring-talk';
+	return null;
+}
+
 export function parseStatus(raw: unknown, tag: string | null, target: string | null): ExperimentStatus | null {
 	if (!tag || !/^"[a-f0-9]{64}"$/.test(tag)) return null;
 	const parsed = v.safeParse(status, raw);
