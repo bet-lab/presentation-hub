@@ -14,7 +14,7 @@
 	import { builtGeneration } from './screen.wire.ts';
 	import { tiles, marking, verdict, type Tile } from './browser.client.ts';
 	import { pictured } from './pictures.client.ts';
-	import { countOpinions, emptyText, find, kinds, matches, readFilters } from './filters.client.ts';
+	import { countOpinions, emptyText, find, kinds, matches, readFilters, shownKinds } from './filters.client.ts';
 	import Grouping from './Grouping.svelte';
 	import { errands } from './grouping.svelte.ts';
 	import LibraryUsage from './LibraryUsage.svelte';
@@ -274,7 +274,7 @@
 {/snippet}
 
 <div class="min-w-0 wrap-anywhere break-keep [&_button]:transition-none" data-library>
-<Filters {filters} {tags} counts={countOpinions(available.map(({ item }) => item), filters)} status={pending ? '장면을 준비하고 있습니다.' : ''} change={filter} bind:height={toolbar}>{@render add(data?.sets ?? (session.error ? [] : null), group?.id)}</Filters>
+<Filters {filters} {tags} kinds={shownKinds(data?.items ?? [], filters)} counts={countOpinions(available.map(({ item }) => item), filters)} status={pending ? '장면을 준비하고 있습니다.' : ''} change={filter} bind:height={toolbar}>{@render add(data?.sets ?? (session.error ? [] : null), group?.id)}</Filters>
 <div class="space-y-4 p-page">
 	{#if session.error && data}
 		<LoadFailure inline message={session.error} detail={session.detail} retry={() => session.refresh()} />

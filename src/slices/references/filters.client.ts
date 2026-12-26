@@ -3,13 +3,8 @@ import type { LibraryItemJson } from './item.wire.ts';
 
 export const kinds = { '': '전체', site: '사이트', deck: '발표 자료', effect: '효과', taste: '취향', asset: '애셋' };
 export const opinions = { like: '좋아요', dislike: '싫어요', none: '판정 전' };
-const instructions = new Map(Object.entries({
-	site: '사이트 화면과 스크롤 영상을 모읍니다. pnpm --dir <허브> ref:site <주소>',
-	deck: '발표 자료의 PDF와 쪽별 측정값을 모읍니다. pnpm --dir <허브> ref:deck <PDF 파일>',
-	effect: '눈여겨본 움직임을 모읍니다. pnpm --dir <허브> ref:effect <영상 파일 또는 주소> --from <초> --to <초>',
-	taste: '참고 항목에서 눈여겨본 배치와 움직임을 캔버스로 모읍니다. pnpm --dir <허브> ref:canvas <폴더> --from <원래 항목 id>',
-	asset: '참고에서 모은 그림, 영상, 색과 글꼴을 여기에 표시합니다.'
-}));
+/** 빈 종류를 말할 때의 주어. */
+const subjects = new Map(Object.entries({ site: '사이트가', deck: '발표 자료가', effect: '효과가', taste: '취향이', asset: '애셋이' }));
 
 /** 알려진 탭만 사용하고 검색어의 입력 중 공백은 보존한다. */
 export function readFilters(query: URLSearchParams) {
@@ -69,8 +64,14 @@ export function countOpinions(items: LibraryItemJson[], filters: Filters) {
 	return counts;
 }
 
-/** 조건으로 숨겨진 항목과 아직 수집하지 않은 종류를 구별한다. */
+/** 모은 것이 있는 종류와 지금 고른 종류만 단추로 둔다. */
+export function shownKinds(items: LibraryItemJson[], filters: Filters) {
+	return Object.entries(kinds).filter(([key]) => !key || key === filters.tab || items.some((item) => item.kind === key));
+}
+
+/** 조건으로 숨겨진 항목과 아직 모으지 않은 종류를 구별한다. */
 export function emptyText(items: LibraryItemJson[], filters: Filters) {
 	if (items.some((item) => !filters.tab || item.kind === filters.tab)) return '조건에 맞는 참고가 없습니다.';
-	return instructions.get(filters.tab) ?? '아직 모은 참고가 없습니다. 에이전트에게 참고할 사이트 주소를 주고 추가해 달라고 하세요.';
+	const subject = subjects.get(filters.tab);
+	return subject ? `아직 모은 ${subject} 없습니다.` : '아직 모은 참고가 없습니다. 에이전트에게 참고할 사이트 주소를 주고 추가해 달라고 하세요.';
 }

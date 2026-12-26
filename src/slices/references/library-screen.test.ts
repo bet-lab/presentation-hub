@@ -9,6 +9,24 @@ vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
 
 const items: LibraryItemJson[] = ['첫 화면', '다음 화면', '끝 화면'].map((title, i) => ({ ...fields, id: 'site-' + i, kind: 'site', title }));
 
+/** 도구 줄의 종류 단추를 차례대로 읽는다. */
+const kinds = (target: HTMLElement) => [...target.querySelectorAll('[role="group"][aria-label="종류"] button')].map((button) => button.textContent.trim());
+
+it('모은 것이 있는 종류의 단추만 보인다', async () => {
+	const { target } = await showLibrary([...items, { ...fields, id: 'effect-sun', kind: 'effect', title: '해' }]);
+	expect(kinds(target)).toEqual(['전체', '사이트', '효과']);
+});
+
+it('주소로 연 빈 종류는 그 단추를 누른 채 보이고 무엇이 없는지만 적는다', async () => {
+	const { target, button, click } = await showLibrary(items, 'tab=taste');
+	expect(kinds(target)).toEqual(['전체', '사이트', '취향']);
+	expect(button('취향').getAttribute('aria-pressed')).toBe('true');
+	expect(target.textContent).toContain('아직 모은 취향이 없습니다.');
+	expect(target.textContent).not.toContain('pnpm');
+	await click('전체');
+	expect(kinds(target)).toEqual(['전체', '사이트']);
+});
+
 it('타일을 열거나 넘기면 고른 타일을 가려지지 않는 가까운 자리로 옮긴다', async () => {
 	const { click, scrolls, tile } = await showLibrary(items);
 	await click(tile('끝 화면'));

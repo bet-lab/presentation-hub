@@ -5,9 +5,11 @@
 	import SearchField from '$hub-ui/parts/SearchField.svelte';
 	import ToggleButton from '$hub-ui/parts/ToggleButton.svelte';
 	import Toolbar from '$hub-ui/parts/Toolbar.svelte';
-	import { kinds, opinions, type Filters } from './filters.client.ts';
+	import { opinions, type Filters } from './filters.client.ts';
 
-	let { tags, counts, filters, status, change, height = $bindable(0), children }: {
+	let { kinds, tags, counts, filters, status, change, height = $bindable(0), children }: {
+		/** 단추로 둘 종류. 주소에 적는 값과 이름의 짝이다. */
+		kinds: [string, string][];
 		tags: string[]; counts: Record<keyof typeof opinions, number>; filters: Filters; status: string; change: (name: string, value: string | null) => void; height?: number;
 		/** 줄 끝에 놓을 단추. */
 		children: Snippet;
@@ -19,7 +21,7 @@
 		oninput={(event) => { if (!(event instanceof InputEvent && event.isComposing)) change('q', event.currentTarget.value); }}
 		oncompositionend={(event) => change('q', event.currentTarget.value)} />
 	<div class="flex flex-wrap gap-1" role="group" aria-label="종류">
-		{#each Object.entries(kinds) as [key, name] (key)}
+		{#each kinds as [key, name] (key)}
 			<ToggleButton variant="ghost" pressed={filters.tab === key} onclick={() => change('tab', key)}>{name}</ToggleButton>
 		{/each}
 	</div>

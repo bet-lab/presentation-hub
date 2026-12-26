@@ -266,7 +266,7 @@ test('작업 공간의 장면 그림은 같은 입력을 재사용하고 새 세
 	await expect(picture).toHaveAttribute('src', /^\/media\//);
 });
 
-test('아직 수집하지 않은 종류마다 빈 탭에서 해당 수집 방법을 안내한다', async ({ page, library }) => {
+test('모은 것이 없는 종류는 단추가 없고, 주소로 열면 무엇이 없는지만 적는다', async ({ page, library }) => {
 	await setAsideExampleLibrary(library.repo);
 	await library.repo.git('commit', '-qam', '참고를 모으기 전');
 	const hub = await library.start();
@@ -274,16 +274,12 @@ test('아직 수집하지 않은 종류마다 빈 탭에서 해당 수집 방법
 	expect(await list.json()).toMatchObject({ items: [], themeIssues: [] });
 	await page.goto(hub.url + '/library');
 	await expect(page.getByRole('status').filter({ hasText: '아직 모은 참고가 없습니다.' })).toContainText('에이전트에게 참고할 사이트 주소를 주고');
-	const kind = page.getByRole('group', { name: '종류' });
-	for (const [label, instruction] of [
-		['사이트', 'pnpm --dir <허브> ref:site <주소>'],
-		['발표 자료', 'pnpm --dir <허브> ref:deck <PDF 파일>'],
-		['효과', 'pnpm --dir <허브> ref:effect <영상 파일 또는 주소> --from <초> --to <초>'],
-		['취향', 'pnpm --dir <허브> ref:canvas <폴더> --from <원래 항목 id>'],
-		['애셋', '그림, 영상, 색과 글꼴']
-	]) {
-		await button(kind, label).click();
-		await expect(page.getByRole('status').filter({ hasText: instruction })).toBeVisible();
+	const kind = page.getByRole('group', { name: '종류' }).getByRole('button');
+	await expect(kind).toHaveText(['전체']);
+	for (const [tab, label, text] of [['effect', '효과', '아직 모은 효과가 없습니다.'], ['asset', '애셋', '아직 모은 애셋이 없습니다.']]) {
+		await page.goto(hub.url + '/library?tab=' + tab);
+		await expect(page.getByRole('status').filter({ hasText: text })).toHaveText(text);
+		await expect(kind).toHaveText(['전체', label]);
 		await expect(page.locator('button[data-entry]')).toHaveCount(0);
 	}
 });
