@@ -465,8 +465,8 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 			return { workspace: { name: opened.name }, generation: generationSummary(opened.generations) };
 		},
 		workspaceStage: async (name) => stageScreen((await openWorkspace(name)).generations, checkPreview),
-		workspaceDecks: (name) => readWorkspace(name, ({ contentRoot, generations }) =>
-			listDecksForScreen({ contentRoot, scenes: sceneMetasOf(generations) })),
+		workspaceDecks: (name) => readWorkspace(name, ({ contentRoot, generations }, checkout) =>
+			listDecksForScreen({ contentRoot, checkout, scenes: sceneMetasOf(generations) })),
 		workspacePresent: (name, id) => readWorkspace(name, (input) =>
 			present({ ...input, id, base: workspaceDeckBase(name, id) })),
 		workspaceCard: (name, id) => readWorkspace(name, (input) =>

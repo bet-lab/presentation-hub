@@ -10,7 +10,7 @@ type Edit = { at: number; before: string; after: string };
 /** touched는 파일이 바뀐 때, at은 그 내용을 담은 커밋의 때다. */
 type Known = { tag: string; touched: number; at: number };
 
-/** 내용 폴더마다 커밋에서 때를 찾은 덱이다. 파일이 그대로면 Git을 다시 부르지 않는다. 커밋 전의 덱은 넣지 않는다. */
+/** 체크아웃마다 커밋에서 때를 찾은 덱이다. 파일이 그대로면 Git을 다시 부르지 않는다. 커밋 전의 덱은 넣지 않는다. */
 const known = new Map<string, ReadonlyMap<string, Known>>();
 
 const tagOf = (bytes: Buffer) => '"' + createHash('sha256').update(bytes).digest('hex') + '"';
@@ -49,10 +49,13 @@ function committedAt(edits: readonly Edit[], bytes: Buffer): number | undefined 
 	return at;
 }
 
-/** 읽은 덱마다 고친 때를 더한다. 커밋하지 않은 덱과 Git 밖의 덱은 파일이 바뀐 때이고, 그것도 모르면 싣지 않는다. */
-export async function withEditTimes(root: string, list: DeckListJson): Promise<DeckListJson> {
+/**
+ * 읽은 덱마다 고친 때를 더한다. 커밋하지 않은 덱과 Git 밖의 덱은 파일이 바뀐 때이고, 그것도 모르면 싣지 않는다.
+ * checkout 은 이력을 읽을 체크아웃이다. 충돌을 푸는 동안에는 덱을 Git 밖에 꺼낸 사본에서 읽으므로 따로 받는다.
+ */
+export async function withEditTimes(root: string, list: DeckListJson, checkout = root): Promise<DeckListJson> {
 	const fileOf = (id: string) => join(root, 'decks', id, 'deck.json');
-	const before = known.get(root);
+	const before = known.get(checkout);
 	const after = new Map<string, Known>();
 	const times = new Map<string, number>();
 	const pending: { id: string; tag: string; touched: number }[] = [];
@@ -71,7 +74,7 @@ export async function withEditTimes(root: string, list: DeckListJson): Promise<D
 	}));
 	if (pending.length > 0) {
 		// 하위 폴더를 내용으로 쓰는 사본과 커밋이 없는 저장소는 파일의 때로 답한다.
-		const history = await lstat(join(root, '.git')).then(() => readHistory(root)).catch(() => undefined);
+		const history = await lstat(join(checkout, '.git')).then(() => readHistory(checkout)).catch(() => undefined);
 		await Promise.all(pending.map(async ({ id, tag, touched }) => {
 			const edits = history?.get(id);
 			const bytes = edits && await readFile(fileOf(id)).catch(() => undefined);
@@ -82,7 +85,7 @@ export async function withEditTimes(root: string, list: DeckListJson): Promise<D
 			times.set(id, at);
 		}));
 	}
-	known.set(root, after);
+	known.set(checkout, after);
 	return {
 		...list,
 		decks: list.decks.map((deck) => {

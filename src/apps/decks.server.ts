@@ -19,7 +19,7 @@ export const openDeckToCheck = async (o: Folder & { id: string }) => openedToChe
 export const listDecks = async (o: Folder) => catalog.listDecks(reader(o.scenes), o);
 /** 저장할 후보의 덱. 쓰지 않는 버전의 잘못도 어디가 왜 틀렸는지 그대로 알린다 */
 export const listDecksToCheck = async (o: Folder) => catalog.listDecks(readerWithTakes(o.scenes), o);
-/** 사람이 보는 목록이다. 쓰기 검사처럼 덱만 보는 곳은 고친 때를 찾지 않는 listDecks를 쓴다. */
-export const listDecksForScreen = async (o: Folder) => catalog.withEditTimes(o.contentRoot, await listDecks(o));
+/** 사람이 보는 목록이다. 쓰기 검사처럼 덱만 보는 곳은 고친 때를 찾지 않는 listDecks를 쓴다. checkout 은 내용 폴더가 사본일 때 이력을 읽을 곳이다. */
+export const listDecksForScreen = async (o: Folder & { checkout?: string }) => catalog.withEditTimes(o.contentRoot, await listDecks(o), o.checkout);
 export const deckSourcePaths = (contentRoot: string) => catalog.deckSourcePaths(contentRoot, deckIdIssue);
 export const listDeckMedia = (o: { contentRoot: string }) => catalog.listDeckMedia(o, deckIdIssue);
