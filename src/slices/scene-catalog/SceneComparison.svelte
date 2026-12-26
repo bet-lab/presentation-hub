@@ -1,4 +1,4 @@
-<!-- 같은 입력을 받는 장면만 나란히 그린다. 선택이 바뀌면 단독 보기와 직접 조작을 끝낸다. -->
+<!-- 같은 입력을 받는 장면만 나란히 그린다. 선택이 바뀌면 단독 보기와 재생을 끝낸다. -->
 <script lang="ts">
 	import { onDestroy, tick, untrack, type Snippet } from 'svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
@@ -28,7 +28,6 @@
 
 	let solo = $state(false);
 	let progress = $state(0);
-	let direct = $state<string | null>(null);
 	let firstStatus = $state<PreviewStatus>('loading');
 	let secondStatus = $state<PreviewStatus>('loading');
 	const comparison = $derived(previewScenes(generation.scenes, current, solo));
@@ -80,8 +79,6 @@
 		const selection = current;
 		void look;
 		untrack(() => {
-			if (direct !== null && document.activeElement instanceof HTMLIFrameElement) heading?.focus({ preventScroll: true });
-			direct = null;
 			stopPlay();
 			if (selection.id !== previous) {
 				previous = selection.id;
@@ -99,7 +96,6 @@
 
 	/** 같은 장면을 단독과 비교 사이에서 전환할 때도 입력의 기준이 달라진다. */
 	async function toggleSolo() {
-		direct = null;
 		seek(0);
 		solo = !solo;
 		await tick();
@@ -151,11 +147,11 @@
 			{/if}
 			<div class={comparison.second ? 'grid grid-cols-2 gap-field md:gap-pane' : 'mx-auto w-full max-w-5xl'}>
 				<ScenePlayer
-					{generation} scene={first} {look} {progress} playing={playing !== null} {onPreview} bind:direct bind:status={firstStatus}
-					label={solo ? '변형' : current.variantOf ? '원본' : '장면'}
+					{generation} scene={first} {look} {progress} playing={playing !== null} {onPreview} bind:status={firstStatus}
+					label={solo ? '변형' : current.variantOf ? '원본' : '장면'} named={current.variantOf !== null && !solo}
 				/>
 				{#if comparison.second}
-					<ScenePlayer {generation} scene={comparison.second} {look} {progress} playing={playing !== null} {onPreview} bind:direct bind:status={secondStatus} label="변형" />
+					<ScenePlayer {generation} scene={comparison.second} {look} {progress} playing={playing !== null} {onPreview} bind:status={secondStatus} label="변형" named />
 				{/if}
 			</div>
 		{/if}

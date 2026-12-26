@@ -73,23 +73,24 @@ async function open(page: Page, id = variant) {
 	return {
 		left, right, pick, slider: page.getByRole('slider'), confirmed: page.getByText(matched),
 		retry: page.getByRole('button', { name: '다시 그리기' }),
+		// 무대는 입력을 받지 않으므로 사건을 바로 보내 문서마다 다른 상태를 남긴다
+		mark: (frame: typeof left) => frame.contentFrame().locator('button').dispatchEvent('click'),
+		stage: (label: string) => page.locator(`[data-preview="${label}"]`),
 		leftText: left.contentFrame().locator('p'), rightText: right.contentFrame().locator('p')
 	};
 }
 
-test('직접 조작 중 링크가 틀을 바꾸면 그쪽만 덮고 초점을 재시도로 옮긴다', async ({ page }) => {
+test('무대 안의 문서가 다른 페이지로 옮겨 가면 그쪽만 덮고, 다시 그리면 초점이 그 무대에 선다', async ({ page }) => {
 	test.setTimeout(70_000);
-	const { left, right, pick, slider, confirmed, retry } = await open(page);
+	const { left, right, pick, slider, confirmed, retry, mark, stage } = await open(page);
 	await expect(confirmed).toBeVisible();
 	const url = page.url();
 	await slider.press('End');
-	await page.getByRole('button', { name: '원본 직접 조작' }).click();
-	const selection = left.contentFrame().getByRole('button');
-	await selection.click();
+	const selection = left.contentFrame().locator('button');
+	await mark(left);
 	for (const action of ['retry', 'choose']) {
-		await page.getByRole('button', { name: '변형 직접 조작' }).click();
-		await right.contentFrame().getByRole('link').click();
-		await expect(retry).toBeFocused({ timeout: 4000 });
+		await right.contentFrame().locator('a').dispatchEvent('click');
+		await expect(retry).toBeVisible({ timeout: 4000 });
 		await expect(retry).toHaveAccessibleDescription(/다른 페이지로 이동/);
 		await expect(page).toHaveURL(url);
 		await expect(confirmed).toHaveCount(0);
@@ -97,7 +98,7 @@ test('직접 조작 중 링크가 틀을 바꾸면 그쪽만 덮고 초점을 �
 		for (const frame of [left, right]) await expect(frame).toHaveJSProperty('inert', true);
 		if (action === 'retry') {
 			await retry.press('Enter');
-			await expect(page.getByRole('button', { name: '변형 직접 조작' })).toBeFocused();
+			await expect(stage('변형')).toBeFocused();
 			await expect(right).toHaveAttribute('data-progress', '1');
 		} else {
 			await pick(another);
@@ -108,10 +109,9 @@ test('직접 조작 중 링크가 틀을 바꾸면 그쪽만 덮고 초점을 �
 	}
 });
 
-test('직접 조작 무대에서 진행도 손잡이를 놓은 뒤 포인터만 옮겨도 값이 따라가지 않는다', async ({ page }) => {
+test('진행도 손잡이를 무대 위에서 놓은 뒤 포인터만 옮겨도 값이 따라가지 않는다', async ({ page }) => {
 	const { left, right, slider, confirmed } = await open(page);
 	await expect(confirmed).toBeVisible();
-	await page.getByRole('button', { name: '원본 직접 조작' }).click();
 	const thumb = await slider.boundingBox();
 	const stage = await left.boundingBox();
 	if (!thumb || !stage) throw new Error('손잡이나 무대가 보이지 않는다');
@@ -129,20 +129,16 @@ test('직접 조작 무대에서 진행도 손잡이를 놓은 뒤 포인터만 
 	await page.mouse.move(x + stage.width, y, { steps: 8 });
 	await expect(slider).toHaveAttribute('aria-valuenow', String(released));
 	for (const frame of [left, right]) await expect(frame).toHaveAttribute('data-progress', String(released));
-	await expect(left).toHaveJSProperty('inert', false);
-	await expect(right).toHaveJSProperty('inert', true);
-	await page.keyboard.press('Escape');
-	await expect(page.getByRole('button', { name: '원본 직접 조작' })).toBeFocused();
+	for (const frame of [left, right]) await expect(frame).toHaveJSProperty('inert', true);
+	await expect(slider).toBeFocused();
 });
 
 test('보류·늦은 성공·이전 순번·거절을 구분하고 현재 진행도로 변형만 다시 그린다', async ({ page }) => {
 	test.setTimeout(90_000);
-	const { left, right, leftText, rightText, slider, confirmed, retry } = await open(page);
+	const { left, right, leftText, rightText, slider, confirmed, retry, mark, stage } = await open(page);
 	await expect(confirmed).toBeVisible();
-	await page.getByRole('button', { name: '원본 직접 조작' }).click();
-	const selection = left.contentFrame().getByRole('button');
-	await selection.click();
-	await page.keyboard.press('Escape');
+	const selection = left.contentFrame().locator('button');
+	await mark(left);
 	await rightText.evaluate((text) => { text.dataset.hold = text.dataset.fail = 'yes'; });
 	await slider.press('End');
 	await expect(right).toHaveAttribute('data-progress', '1');
@@ -163,7 +159,7 @@ test('보류·늦은 성공·이전 순번·거절을 구분하고 현재 진행
 	await expect(right).toHaveAttribute('data-progress', '0.99');
 	await expect(confirmed).toBeVisible();
 	await expect(retry).toHaveCount(0);
-	await expect(page.getByRole('button', { name: '변형 직접 조작' })).toBeFocused();
+	await expect(stage('변형')).toBeFocused();
 	await slider.press('End');
 	await expect(right).toHaveAttribute('data-progress', '1');
 	await pause();
@@ -183,7 +179,7 @@ test('보류·늦은 성공·이전 순번·거절을 구분하고 현재 진행
 	await expect(leftText).toHaveText('0.99');
 	await expect(right).toHaveAttribute('data-progress', '0.99');
 	await expect(selection).toHaveText('선택함');
-	await expect(page.getByRole('button', { name: '변형 직접 조작' })).toBeFocused();
+	await expect(stage('변형')).toBeFocused();
 });
 
 for (const asset of ['테마', '글꼴']) {
@@ -192,19 +188,16 @@ for (const asset of ['테마', '글꼴']) {
 		const style = asset === '테마';
 		await page.route(style ? /\/themes\/default\/[^/]+\.css$/ : /\/themes\/default\/.*\.woff2$/,
 			(route) => route.fulfill({ status: 503, body: '' }), { times: 1 });
-		const { left, right, pick, slider, confirmed, retry } = await open(page, original);
+		const { left, right, pick, slider, confirmed, retry, mark, stage } = await open(page, original);
 		const theme = left.contentFrame().locator('.ph-theme[data-theme="default"]');
 		if (style) await expect(theme).toHaveCount(0);
 		const warning = page.locator('[data-preview="원본"] [role="status"]');
-		await expect(page.getByRole('button', { name: '장면 직접 조작' })).toBeEnabled();
 		await pick(variant);
 		await expect(right).toHaveAttribute('data-mounted', variant);
 		await expect(confirmed).toHaveCount(0);
 		await expect(warning).toContainText(style ? '기본 테마를 불러오지 못해' : '대체 글꼴');
-		await page.getByRole('button', { name: '변형 직접 조작' }).click();
-		const selection = right.contentFrame().getByRole('button');
-		await selection.click();
-		await page.keyboard.press('Escape');
+		const selection = right.contentFrame().locator('button');
+		await mark(right);
 		await slider.press('End');
 		for (const frame of [left, right]) await expect(frame).toHaveAttribute('data-progress', '1');
 		await expect(confirmed).toHaveCount(0);
@@ -213,17 +206,15 @@ for (const asset of ['테마', '글꼴']) {
 		await expect(theme).toHaveCount(1);
 		await expect(retry).toHaveCount(0);
 		await expect(selection).toHaveText('선택함');
-		await expect(page.getByRole('button', { name: '원본 직접 조작' })).toBeFocused();
+		await expect(stage('원본')).toBeFocused();
 	});
 }
 
 test('응답 없는 플레이어 문서는 그쪽만 다시 그리거나 다른 비교를 고르면 새로 연다', async ({ page }) => {
 	test.setTimeout(90_000);
-	const { left, right, pick, confirmed, retry } = await open(page, original);
-	await page.getByRole('button', { name: '장면 직접 조작' }).click();
-	const selection = left.contentFrame().getByRole('button');
-	await selection.click();
-	await page.keyboard.press('Escape');
+	const { left, right, pick, confirmed, retry, mark } = await open(page, original);
+	const selection = left.contentFrame().locator('button');
+	await mark(left);
 	for (const action of ['retry', 'switch']) {
 		await page.route(/\/g\/[a-f0-9]{16}\/player\.html$/, (route) =>
 			route.fulfill({ status: 503, contentType: 'text/html', body: '<p>unavailable</p>' }), { times: action === 'retry' ? 2 : 1 });

@@ -3,28 +3,28 @@
 	import { onMount, tick, untrack } from 'svelte';
 	import CoveredFrame from '$hub-ui/parts/CoveredFrame.svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
-	import ToggleButton from '$hub-ui/parts/ToggleButton.svelte';
 	import { loadMessage, type PreviewLookJson, type ScreenSceneJson, type SceneScreenJson } from './catalog.wire.ts';
 	import { createPlayerDocuments } from './player-documents.svelte.ts';
 	import { framePlayer, playerDocumentOf, type PlayerDocumentJson } from './player-frame.wire.ts';
 	import { startPreview, type Preview, type PreviewState, type PreviewStatus } from './preview.client.ts';
 
-	let { generation, scene, look, label, progress, playing, onPreview, direct = $bindable(), status = $bindable() }: {
+	let { generation, scene, look, label, named, progress, playing, onPreview, status = $bindable() }: {
 		generation: NonNullable<SceneScreenJson['generation']>;
 		scene: ScreenSceneJson;
 		look: PreviewLookJson;
 		label: string;
+		/** 나란히 설 때만 무대 위에 어느 쪽인지 적는다. 혼자면 화면의 제목이 그 이름이다 */
+		named: boolean;
 		progress: number;
 		/** 이어서 재생하는 중. 프레임마다 바뀌는 확인 값은 적지 않는다 */
 		playing: boolean;
 		onPreview: () => void;
-		direct: string | null;
 		status: PreviewStatus;
 	} = $props();
 
 	let frame = $state<HTMLIFrameElement | null>(null);
-	let control = $state<HTMLButtonElement | null>(null);
-	let retryBelow = $state<HTMLButtonElement | null>(null);
+	let region = $state<HTMLElement | null>(null);
+	let again = $state<HTMLButtonElement | null>(null);
 	let preview = $state.raw<Preview | null>(null);
 	const messageId = $props.id();
 	const loading = (): PreviewState => ({ drawn: null, pending: true, failure: null, notice: null });
@@ -41,7 +41,6 @@
 	let retry = $state(0);
 	const request = $derived({ scene, retry });
 	let restore: typeof request | null = null;
-	const interactive = $derived(direct === scene.id && drawn !== null && failure === null);
 	const documents = createPlayerDocuments();
 	let departed = $state.raw<HTMLIFrameElement | null>(null);
 	let preparing = $state(false);
@@ -56,15 +55,13 @@
 		return shown?.src ?? null;
 	});
 
-	/** 사라진 단추의 초점을 복구한다. 답을 기다리는 사이 다른 곳으로 옮긴 초점은 그대로 둔다. */
+	/** 「다시 그리기」가 사라지면 초점을 그 무대에 두고, 다시 실패하면 새 단추에 둔다. 그사이 다른 곳으로 옮긴 초점은 그대로 둔다. */
 	async function restoreFocus() {
 		const owner = request;
 		if (restore !== owner) return;
 		restore = null;
 		await tick();
-		if (owner === request && (document.activeElement === document.body || document.activeElement === frame)) {
-			control?.focus({ preventScroll: true });
-		}
+		if (owner === request && document.activeElement === document.body) (again ?? region)?.focus({ preventScroll: true });
 	}
 
 	// 플레이어 문서 자체가 안 오거나 load에 답이 없을 때도 복구할 수 있다.
@@ -97,7 +94,6 @@
 	});
 
 	function redraw() {
-		if (direct === scene.id) direct = null;
 		retry += 1;
 		restore = request;
 	}
@@ -107,12 +103,8 @@
 		if (!frame) return;
 		const doc = frame.contentDocument;
 		documents.note(doc);
-		// 같은 창이어도 링크로 다른 문서가 실리면 그쪽에 입력을 보내지 않는다.
+		// 같은 창이어도 장면이 다른 문서로 옮겨 가면 그쪽에 진행도를 보내지 않는다.
 		departed = documents.ready(src, doc) ? null : frame;
-		if (direct === scene.id) {
-			direct = null;
-			restore = request;
-		}
 	}
 	onMount(() => {
 		const doc = frame?.contentDocument;
@@ -120,7 +112,7 @@
 	});
 
 	$effect(() => {
-		// 준비 전에는 앞 문서의 연결을 닫은 채 기다린다. 진행도와 직접 조작은 올리기를 다시 일으키지 않는다.
+		// 준비 전에는 앞 문서의 연결을 닫은 채 기다린다. 진행도는 올리기를 다시 일으키지 않는다.
 		feedback = loading();
 		preview = null;
 		preparing = false;
@@ -139,13 +131,9 @@
 		// 지금 값을 한 번만 읽는다. 이후의 끌기는 이 연결에서 seek로만 보낸다.
 		const load = loadMessage(++seq, request.scene, generation.themes, untrack(() => progress), look);
 		const connection = startPreview(frame, load, (answer) => {
-			if (document.activeElement === retryBelow || (retryAbove && document.activeElement === control)) restore = request;
+			if (again && document.activeElement === again) restore = request;
 			feedback = answer;
 			if (answer.drawn !== null) occupant = { doc, id: scene.id };
-			if (answer.failure !== null && direct === scene.id) {
-				direct = null;
-				restore = request;
-			}
 			if (!answer.pending) {
 				onPreview();
 				void restoreFocus();
@@ -157,77 +145,51 @@
 
 	$effect(() => preview?.seek(progress));
 
-	/** 조작을 끝내면 허브의 같은 단추로 돌아온다. */
-	function stop() {
-		direct = null;
-		control?.focus({ preventScroll: true });
-	}
-
-	/** 대화창이 떠 있으면 그 층에서 먼저 Esc 를 받는다. */
-	function escape(event: KeyboardEvent) {
-		if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented || document.querySelector('[role="dialog"]')) return;
-		event.preventDefault();
-		event.stopPropagation();
-		stop();
-	}
-
+	// 덮개뿐 아니라 문서 안의 autofocus 도 막는다. 무대는 보이기만 하고 입력은 받지 않는다.
 	$effect(() => {
-		if (!frame) return;
-		// 덮개뿐 아니라 문서 안의 autofocus 도 막는다.
-		frame.inert = !interactive;
-		if (!interactive || !documents.ready(src, frame.contentDocument)) return;
-		const doc = frame.contentDocument;
-		doc?.addEventListener('keydown', escape, true);
-		window.addEventListener('keydown', escape);
-		frame.contentWindow?.focus();
-		return () => {
-			doc?.removeEventListener('keydown', escape, true);
-			window.removeEventListener('keydown', escape);
-		};
+		if (frame) frame.inert = true;
 	});
 </script>
 
-<section class="min-w-0" aria-label={label + ' ' + scene.id} data-preview={label}>
-	<div class="flex min-h-11 items-center justify-between gap-field pb-1.5 md:min-h-9">
-		<div class="flex min-w-0 flex-col md:flex-row md:items-baseline md:gap-1.5">
+{#snippet redrawButton()}
+	<Button bind:ref={again} variant="outline" class="[@media(hover:none)]:min-h-11" aria-describedby={messageId} onclick={redraw}>다시 그리기</Button>
+{/snippet}
+
+<section
+	bind:this={region} tabindex="-1" aria-label={label + ' ' + scene.id} data-preview={label}
+	class="min-w-0 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-4 focus-visible:ring-offset-canvas"
+>
+	{#if named}
+		<div class="flex min-w-0 flex-col pb-1.5 md:flex-row md:items-baseline md:gap-1.5">
 			<strong class="shrink-0 font-semibold">{label}</strong>
 			<code class="truncate font-mono text-3xs text-muted-foreground" title={scene.id}>{scene.id}</code>
 		</div>
-		{#if retryAbove}
-			<Button bind:ref={control} variant="outline" aria-describedby={messageId} onclick={redraw}>다시 그리기</Button>
-		{:else if scene.previewError === null}
-			<ToggleButton
-				bind:ref={control}
-				pressed={interactive}
-				class="max-md:h-9 max-md:px-1 max-md:text-3xs"
-				disabled={drawn === null}
-				aria-label={label + (interactive ? ' 조작 종료' : ' 직접 조작')}
-				onclick={() => interactive ? stop() : (direct = scene.id)}
-			>{interactive ? '조작 종료' : '직접 조작'}</ToggleButton>
-		{/if}
-	</div>
+	{/if}
 	{#if scene.previewError !== null}
 		<p class="rounded-md border bg-background p-pane wrap-anywhere text-destructive" role="status">
 			{scene.id} 미리보기 오류 · {scene.previewError}
 		</p>
 	{:else}
 		{#if retryAbove}
-			<p id={messageId} role="status" class="mb-2 wrap-anywhere text-destructive" data-testid="scene-failure">
-				{#if failure !== null}
-					장면을 그리지 못했습니다. {scene.id}: {failure}
-					{#if drawn !== null}마지막 확인 {percent(drawn)}{/if}
-					{#if feedback.notice}{feedback.notice}{/if}
-				{:else}
-					플레이어가 응답하지 않습니다.
-				{/if}
-			</p>
+			<div class="mb-2 flex flex-wrap items-center justify-between gap-field">
+				<p id={messageId} role="status" class="min-w-0 wrap-anywhere text-destructive" data-testid="scene-failure">
+					{#if failure !== null}
+						장면을 그리지 못했습니다. {scene.id}: {failure}
+						{#if drawn !== null}마지막 확인 {percent(drawn)}{/if}
+						{#if feedback.notice}{feedback.notice}{/if}
+					{:else}
+						플레이어가 응답하지 않습니다.
+					{/if}
+				</p>
+				{@render redrawButton()}
+			</div>
 		{/if}
 		{#key retry}
 			<CoveredFrame
-				bind:frame {src} {interactive}
+				bind:frame {src}
 				title={label + ' ' + scene.id}
 				label={label + ' 무대'}
-				class={['w-full bg-background', look.canvas.height === 800 ? 'aspect-16/10' : 'aspect-video', interactive ? 'ring-2 ring-ring' : 'ring-1 ring-stage-line',
+				class={['w-full bg-background ring-1 ring-stage-line', look.canvas.height === 800 ? 'aspect-16/10' : 'aspect-video',
 					drawn === null && (!preparing || failure !== null) && 'invisible'].filter(Boolean).join(' ')}
 				frameData={{
 					'data-testid': 'scene-player',
@@ -248,9 +210,7 @@
 					{/if}
 					{#if feedback.notice}<p>{feedback.notice}</p>{/if}
 				</div>
-				{#if blocked}
-					<Button bind:ref={retryBelow} variant="outline" aria-describedby={messageId} onclick={redraw}>다시 그리기</Button>
-				{/if}
+				{#if blocked}{@render redrawButton()}{/if}
 			</div>
 		{/if}
 	{/if}
