@@ -159,11 +159,14 @@ async function allRegistered(trees: WriterCheckout[]): Promise<boolean> {
 /** 실험을 준비할 때 라이브에만 적용되는 설정이나 등록 변경도 놓치지 않는다. */
 async function checkTarget(trees: WriterCheckout[]): Promise<WriterReadOnly | null> {
 	// 목록과 HEAD를 읽는 사이에 허브 밖의 커밋이 끼면 둘이 어긋난다. 등록이 달라진 것과 가르려고 새 목록으로 한 번 더 본다.
-	if (!(await allRegistered(trees)) && !(await allRegistered(trees))) {
-		return { message: '브랜치의 커밋과 이 브랜치를 쓰는 워크트리 한 곳을 확인하지 못했습니다.' };
-	}
-	// 훅 설정을 모두 읽은 뒤에 마지막 조회를 함께 시작한다. 한쪽이 먼저 끝나 다른 쪽을 기다리는 동안 바뀐 것을 놓치지 않는다.
-	const hooks = await together(trees, (tree) => writerHookPath(tree.root, tree.commonDir));
+	const listed = allRegistered(trees).then((found) => found || allRegistered(trees));
+	// 등록과 훅 설정은 서로의 답을 쓰지 않으므로 함께 읽는다. 등록이 틀리면 훅의 답은 쓰지 않는다.
+	const [registration, routes] = await Promise.allSettled([listed, together(trees, (tree) => writerHookPath(tree.root, tree.commonDir))]);
+	if (registration.status === 'rejected') throw registration.reason;
+	if (!registration.value) return { message: '브랜치의 커밋과 이 브랜치를 쓰는 워크트리 한 곳을 확인하지 못했습니다.' };
+	if (routes.status === 'rejected') throw routes.reason;
+	// 등록과 훅 설정을 모두 읽은 뒤에 마지막 조회를 함께 시작한다. 한쪽이 먼저 끝나 다른 쪽을 기다리는 동안 바뀐 것을 놓치지 않는다.
+	const hooks = routes.value;
 	const last = await together(trees, async (tree, at) => {
 		const path = await hooks[at];
 		return typeof path === 'string' ? changed(tree, path) : path;

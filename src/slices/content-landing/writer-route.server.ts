@@ -1,11 +1,8 @@
 /** 실제 Git이 고른 훅을 읽는다. 서버 쪽에는 훅을 실행하는 경로가 없다. */
-import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { accessSync, closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readlinkSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
-import { promisify } from 'node:util';
-
-const run = promisify(execFile);
+import { runGit } from '../../platform/git-runner.server.ts';
 
 // 서버가 아닌 단독 진단·준비에서는 호출 시점의 환경을 쓴다. 서버에서는 값이 없는 경우도 시작 때 고정한다.
 let serverProof: string | undefined;
@@ -23,9 +20,7 @@ export function writerEnvironment(): NodeJS.ProcessEnv {
 }
 
 export async function writerGit(root: string, ...args: string[]): Promise<string> {
-	const { stdout, stderr } = await run('git', ['-C', root, ...args], {
-		env: writerEnvironment(), encoding: 'buffer', timeout: 10_000
-	});
+	const { stdout, stderr } = await runGit(['-C', root, ...args], { env: writerEnvironment(), timeout: 10_000 });
 	if (stderr.length) throw new Error('Git 판독 경고');
 	return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(stdout);
 }

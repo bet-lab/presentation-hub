@@ -323,6 +323,7 @@ function stopAtMove(when: 'before' | 'after', branch: string) {
 	const module = `
 		import child from 'node:child_process';
 		import { syncBuiltinESMExports } from 'node:module';
+		process.env.HUB_TEST_DIRECT_GIT = '1';
 		child.execFile = new Proxy(child.execFile, {
 			apply(run, self, input) {
 				const [file, args, options, done] = input;

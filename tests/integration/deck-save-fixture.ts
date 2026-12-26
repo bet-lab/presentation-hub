@@ -89,6 +89,7 @@ export function interrupt(step: 'before' | 'after' | 'partial', branch: 'main' |
 		import child from 'node:child_process';
 		import fs from 'node:fs';
 		import { syncBuiltinESMExports } from 'node:module';
+		process.env.HUB_TEST_DIRECT_GIT = '1';
 		const stop = () => process.exit(79);
 		// promisify(execFile)의 stdout·stderr 반환 규약도 원본을 따라야 한다.
 		child.execFile = new Proxy(child.execFile, {
