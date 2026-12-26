@@ -131,5 +131,5 @@ it('라이브에서 손으로 고친 최종본은 외부 변경 검토에서 받
 	}
 	expect(f.finals.changed).toBe(1);
 	await writeFile(join(f.root, 'finals', spring, 'memo.txt'), '모르는 파일');
-	expect((await review()).body).toMatchObject({ state: 'blocked', message: expect.stringContaining('검토 범위 밖') });
+	expect((await review()).body).toMatchObject({ state: 'blocked', message: expect.stringContaining('검토하지 않는 종류') });
 });

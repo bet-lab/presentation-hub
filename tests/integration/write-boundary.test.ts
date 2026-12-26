@@ -520,7 +520,7 @@ it('쓰기 허가가 사라진 라이브도 중단 기록이 남아 있으면 �
 	const blocked = start();
 	expect(await blocked.ready).toEqual({ startBlocked: true });
 	expect(await (await blocked.review(new Request(endpoint))).json()).toMatchObject({
-		state: 'blocked', message: expect.stringContaining('중단 기록'), changes: []
+		state: 'blocked', message: expect.stringContaining('저장하다 끊긴 기록'), changes: []
 	});
 	expect(await readFile(record, 'utf8')).toBe('{');
 	expect(await readFile(file(first), 'utf8')).toBe(updated);

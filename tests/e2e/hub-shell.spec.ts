@@ -570,8 +570,8 @@ test('명령 팔레트는 덱 목록을 받는 동안과 받지 못했을 때 �
 			await held.promise;
 			await route.fulfill({ status: 500, body: 'no' });
 		});
-		// 덱 목록 화면은 열릴 때 덱 목록을 스스로 받으므로, 팔레트만 덱 목록을 받는 장면 화면에서 본다
-		await open(page, '/scenes');
+		// 덱 목록 화면과 장면 화면은 열릴 때 덱 목록을 스스로 받으므로, 팔레트만 덱 목록을 받는 요청 화면에서 본다
+		await open(page, '/requests');
 		await page.keyboard.press('ControlOrMeta+k');
 		const search = page.getByPlaceholder('동작, 테마, 페이지, 덱, 장면, 참고 찾기');
 		await expect(search).toBeFocused();
@@ -634,8 +634,8 @@ test('겹친 덱 목록 요청은 나중에 시작한 것의 결과만 쓴다', 
 			}
 		});
 		const settled = (): Promise<unknown> => page.evaluate(() => Reflect.apply(Reflect.get(window, '__settled'), window, []));
-		// 덱 목록 화면은 열릴 때 덱 목록을 스스로 받으므로, 팔레트만 덱 목록을 받는 장면 화면에서 본다
-		await open(page, '/scenes');
+		// 덱 목록 화면과 장면 화면은 열릴 때 덱 목록을 스스로 받으므로, 팔레트만 덱 목록을 받는 요청 화면에서 본다
+		await open(page, '/requests');
 
 		await page.keyboard.press('ControlOrMeta+k');
 		await expect(palette(page)).toBeVisible();

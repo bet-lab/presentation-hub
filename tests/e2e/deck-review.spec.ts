@@ -364,7 +364,7 @@ test('승인을 막는 까닭을 서버의 문장으로 보이고, 부탁할 글
 	await site.edit(null, 'cards', (deck) => changed(deck, { second: { props: { title: '라이브의 제목' } }, late: { props: { title: '늦게 고친 라이브 카드' } } }));
 	await blocked('crossed', 'both', '「카드 묶음」 2번');
 	await expect(page.locator('[data-block]')).toHaveCount(1);
-	await blocked('mixed', 'both', '라이브 따라잡기');
+	await blocked('mixed', 'both', '라이브 변경 가져오기');
 	await expect(row(page, 'late')).toContainText('라이브에서도 고침');
 	await blocked('broken', 'build', 'hub status');
 

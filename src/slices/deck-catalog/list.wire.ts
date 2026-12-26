@@ -56,6 +56,7 @@ const ListShape = v.object({
 			segmentCount: v.pipe(v.number(), v.integer(), v.minValue(0)),
 			// 차례와 「3일 전」에만 쓴다. 날짜로 적을 수 없는 값은 그 덱에서만 버린다
 			edited: v.fallback(v.optional(v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(8.64e15))), undefined),
+			scenes: v.optional(v.array(v.string())),
 			warnings: v.array(IssueShape),
 			bake: v.optional(BakeShape)
 		})
