@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { listedThemes, loadThemes, themeName } from './theme-names.svelte.ts';
+import { startingTheme, themeOptions } from './theme-names.wire.ts';
 
 const fetch = vi.fn<typeof globalThis.fetch>();
 vi.stubGlobal('fetch', fetch);
@@ -48,4 +49,22 @@ it('화면을 떠나 그만둔 조회는 이름을 바꾸지 않는다', async (
 	await answer.promise;
 	await new Promise((resolve) => setTimeout(resolve));
 	expect(themeName(url, 'day')).toBe('');
+});
+
+const shelf = [
+	{ id: 'draft', name: '초안', status: 'candidate' }, { id: 'old', name: '지난 것', status: 'retired' },
+	{ id: 'default', name: '기본', status: 'adopted' }, { id: 'day', name: '낮', status: 'adopted' }
+];
+
+it('새 덱에서는 쓰는 테마와 후보만 고르고, 후보는 뒤에 표시를 달아 둔다', () => {
+	expect(themeOptions(shelf, 'day')).toEqual([{ id: 'default', name: '기본' }, { id: 'day', name: '낮' }, { id: 'draft', name: '초안 · 후보' }]);
+	// 목록을 아직 읽지 못했어도 고른 것은 보인다
+	expect(themeOptions([], 'day')).toEqual([{ id: 'day', name: 'day' }]);
+	expect(themeOptions(shelf, 'old')[0]).toEqual({ id: 'old', name: '지난 것' });
+});
+
+it('새 덱의 테마는 가장 최근에 고친 덱의 것이고, 은퇴했거나 없어졌거나 덱이 없으면 기본 테마다', () => {
+	expect(startingTheme('day', shelf)).toBe('day');
+	expect(startingTheme('day', [])).toBe('day');
+	for (const recent of ['old', 'gone', undefined]) expect(startingTheme(recent, shelf), String(recent)).toBe('default');
 });

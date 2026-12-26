@@ -14,7 +14,7 @@
 		presentUrl(id: string): string;
 		/** 구워 둔 파일을 받는 창을 연다. 작업 공간의 덱은 굽지 않아 없다 */
 		offline?: (id: string, opener: HTMLElement) => void;
-		duplicate?: (id: string, opener: HTMLElement) => void;
+		duplicate?: (id: string, name: string, opener: HTMLElement) => void;
 		/** 최종본으로 보관한다. 라이브에만 있다 */
 		keep?: (id: string, title: string, opener: HTMLElement) => void;
 		remove?: (id: string, name: string, etag: string, menu: HTMLElement) => void;
@@ -44,7 +44,7 @@
 			{/snippet}
 		</DropdownMenu.Trigger>
 		<DropdownMenu.Content align="end" class="w-44 outline-none" onCloseAutoFocus={(event) => { if (picked) event.preventDefault(); }}>
-			<DropdownMenu.Item class={TOUCH} disabled={!duplicate} onSelect={() => pick((opener) => duplicate?.(id, opener))}>복제</DropdownMenu.Item>
+			<DropdownMenu.Item class={TOUCH} disabled={!duplicate} onSelect={() => pick((opener) => duplicate?.(id, name, opener))}>복제</DropdownMenu.Item>
 			{#if tag && keep}
 				<DropdownMenu.Item class={TOUCH} onSelect={() => pick((opener) => keep(id, name, opener))}>최종본으로 보관…</DropdownMenu.Item>
 			{/if}

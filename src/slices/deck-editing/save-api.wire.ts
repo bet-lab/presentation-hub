@@ -77,14 +77,14 @@ export function fitsRequest(text: string) {
 }
 
 /** 새 덱 또는 복제할 원본과 그 판이다. */
-export type DeckSource<D extends { id: string }> = { deck: D } | { from: string; etag: string } | { final: string; title: string };
+export type DeckSource<D extends { id: string }> = { deck: D } | { from: string; etag: string; title?: string } | { final: string; title: string };
 
 /** 허용된 필드만 사용한다. 원본의 태그로 새 덱을 덮어쓸 수는 없다. */
 export function creationBody<D extends { id: string }>(id: string, source: DeckSource<D>) {
 	if ('deck' in source) return source.deck.id === id ? JSON.stringify({ deck: source.deck }) : null;
 	if ('final' in source) return JSON.stringify({ final: source.final, title: source.title });
 	if (source.from === id || DeckId.parse(source.from) instanceof InvalidValue || !SaveTag.parse(source.etag)) return null;
-	return JSON.stringify({ from: source.from, etag: source.etag });
+	return JSON.stringify({ from: source.from, etag: source.etag, title: source.title });
 }
 
 /** 접속 오류나 중간 장비가 반환한 원문 대신 서버가 제공한 진단만 보여 준다. */

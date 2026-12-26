@@ -138,7 +138,7 @@ export type DeckCreation = {
 	createDeckFile(input: {
 		id: string;
 		workspace?: string;
-		source: { deck: DeckJson } | { from: string; etag: string } | { final: string; title: string };
+		source: { deck: DeckJson } | { from: string; etag: string; title: string } | { final: string; title: string };
 	}): Promise<{ ok: true; etag: string } | { ok: false; message: string }>;
 	openEditor(id: string): Promise<void>;
 	/** 다른 화면에 있을 때 만들기 창을 다시 열 목록이다. */

@@ -79,8 +79,11 @@ function source(text: string, ports: DeckSavePorts, live: boolean) {
 		const keys = Object.keys(raw);
 		if (keys.length === 1 && Object.hasOwn(raw, 'deck')) return null;
 		if (keys.length === 1 && 'undelete' in raw && typeof raw.undelete === 'string') return { undelete: raw.undelete };
-		if (keys.length === 2 && 'from' in raw && typeof raw.from === 'string' && !ports.idIssue(raw.from) &&
-			'etag' in raw && typeof raw.etag === 'string') return { from: raw.from, tag: raw.etag };
+		if ('from' in raw && typeof raw.from === 'string' && !ports.idIssue(raw.from) && 'etag' in raw && typeof raw.etag === 'string') {
+			// 제목을 보내지 않으면 원본의 제목에 「사본」을 붙인다.
+			if (keys.length === 2) return { from: raw.from, tag: raw.etag };
+			if (keys.length === 3 && 'title' in raw && typeof raw.title === 'string') return { from: raw.from, tag: raw.etag, title: raw.title };
+		}
 		if (live && keys.length === 2 && 'final' in raw && typeof raw.final === 'string' && isFinalId(raw.final) &&
 			'title' in raw && typeof raw.title === 'string') return { final: raw.final, title: raw.title };
 	}
@@ -170,7 +173,7 @@ export function createDeckService(access: ResourceAccess, ports?: DeckSavePorts,
 			}
 
 			const result = copy?.final !== undefined && finals
-				? await fromFinal(writer.root, head, id, copy, finals) : await ports.encode({ id, text, create, from: copy?.from }, name);
+				? await fromFinal(writer.root, head, id, copy, finals) : await ports.encode({ id, text, create, from: copy?.from, title: copy?.title }, name);
 			if (result instanceof Response) return result;
 			if (!result.ok) return Response.json({ message: '덱의 내용을 확인해 주세요.', issues: result.issues }, {
 				status: 422, headers: responseHeaders()

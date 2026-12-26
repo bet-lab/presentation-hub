@@ -5,7 +5,7 @@ import { button, test } from './editor-list-fixture.ts';
 const WAIT = { timeout: 45_000 };
 const TAKEN = '같은 id의 덱이 이미 있습니다. 다른 id를 적어 주세요.';
 
-test.use({ viewport: { width: 1440, height: 900 } });
+test.use({ viewport: { width: 1440, height: 900 }, more: { themes: ['plain'] } });
 test.setTimeout(180_000);
 
 const toast = (page: Page, text: string) => page.locator('[data-sonner-toast]').filter({ hasText: text });
@@ -84,6 +84,8 @@ test('만드는 동안 무엇을 하는지와 지난 시간이 보이고, 창을
 	const release = await hold(page, (route) => route.continue());
 	const dialog = await start(page, site.url);
 	await dialog.getByLabel('제목').fill('Rule 110');
+	await expect(dialog.getByLabel('테마')).toHaveValue('default');
+	await dialog.getByLabel('테마').selectOption('plain');
 	await button(dialog, '만들기').click();
 	await expect(dialog.getByRole('status')).toHaveText('내용 전체를 검사하고 저장하는 중입니다. 창을 닫아도 이어집니다.');
 	await expect(dialog.getByTestId('deck-creation-time')).toHaveText(/^[1-9]\d*초 지남$/);
@@ -99,6 +101,7 @@ test('만드는 동안 무엇을 하는지와 지난 시간이 보이고, 창을
 	const made = toast(page, '「Rule 110」 덱을 만들었습니다.');
 	await expect(made).toBeVisible({ timeout: 90_000 });
 	expect((await site.git('log', '-1', '--format=%s')).trim()).toBe('덱 rule-110 생성');
+	expect(JSON.parse(await site.git('show', 'HEAD:decks/rule-110/deck.json'))).toMatchObject({ theme: 'plain' });
 	await expect(page).toHaveURL((url) => url.pathname === '/scenes');
 	await button(made, '덱 열기').click();
 	await expect(page).toHaveURL((url) => url.pathname === '/decks/rule-110/edit');
@@ -107,6 +110,8 @@ test('만드는 동안 무엇을 하는지와 지난 시간이 보이고, 창을
 	await page.goto(site.url + '/decks');
 	await expect(button(page, '새 덱')).toBeEnabled(WAIT);
 	await button(page, '새 덱').click();
+	// 테마는 가장 최근에 고친 덱의 것으로 시작한다
+	await expect(dialog.getByLabel('테마')).toHaveValue('plain');
 	await dialog.getByLabel('제목').fill('Rule 90');
 	await button(dialog, '만들기').click();
 	await expect(dialog.getByTestId('deck-creation-time')).toHaveText(/^\d+초 지남 · 지난번에는 \d+초 걸렸습니다\.$/);

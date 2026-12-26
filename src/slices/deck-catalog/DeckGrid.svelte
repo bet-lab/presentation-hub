@@ -32,7 +32,7 @@
 		/** 덱에서 보관한 최종본의 수 */
 		finalsOf: (id: string) => number;
 		offline?: (id: string, opener: HTMLElement) => void;
-		duplicate?: (id: string, opener: HTMLElement) => void;
+		duplicate?: (id: string, name: string, opener: HTMLElement) => void;
 		keep?: (id: string, title: string, opener: HTMLElement) => void;
 		remove?: (id: string, name: string, etag: string, menu: HTMLElement) => void;
 		/** 테마 화면이 부르는 이름. 아직 모르면 빈 글이다 */

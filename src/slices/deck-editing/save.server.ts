@@ -18,14 +18,15 @@ function summary(header: string | null) {
 	return ' (' + [...counts].map(([op, n]) => n === 1 ? op : op + ' ×' + n).join(', ') + ')';
 }
 
-type Input = { id: string; text: string; create: boolean; from?: string };
+type Input = { id: string; text: string; create: boolean; from?: string; title?: string };
 
-/** 저장 경계에서 중복 키와 요청 형식을 검사한 원문이다. 복제할 때는 커밋에서 읽은 원본을 받는다. */
-function encodeDeckSave({ id, text, create, from }: Input, scenes: SceneMetaListJson) {
+/** 저장 경계에서 중복 키와 요청 형식을 검사한 원문이다. 복제할 때는 커밋에서 읽은 원본과, 정해 보냈으면 새 제목을 받는다. */
+function encodeDeckSave({ id, text, create, from, title }: Input, scenes: SceneMetaListJson) {
 	const read = create && from === undefined
 		? validateDeck(JSON.parse(text).deck, { id, scenes })
 		: openDeckText({ id: from ?? id, text }, scenes);
-	const result = read.ok && from !== undefined ? duplicateDeck(read.deck, id, scenes) : read;
+	const copied = read.ok && from !== undefined ? duplicateDeck(read.deck, id, scenes) : read;
+	const result = copied.ok && title !== undefined ? validateDeck({ ...copied.deck, title }, { id, scenes }) : copied;
 	if (!result.ok) return { ok: false as const, issues: result.errors };
 	return { ok: true as const, bytes: new TextEncoder().encode(formatDeck(result.deck)) };
 }

@@ -642,7 +642,7 @@ it('생성과 복제는 별도 주소에 각 조건을 담고 실패한 POST는 
 	};
 	const created = deck('새 덱', 'copy');
 	expect(await createDeckFile({ ...input, source: { deck: created } })).toEqual({ ok: true, etag: tag('c') });
-	const source = { from: 'demo', etag: tag('a') };
+	const source = { from: 'demo', etag: tag('a'), title: '가을 학기' };
 	expect(await createDeckFile({ ...input, source })).toEqual({ ok: false, message: '거절됨' });
 	expect((await createDeckFile({ ...input, source: { from: 'demo', etag: '*' } })).ok).toBe(false);
 	expect((await createDeckFile({ ...input, workspace: '..', source })).ok).toBe(false);

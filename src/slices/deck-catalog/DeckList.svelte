@@ -19,6 +19,7 @@
 	import { resolve } from '$app/paths';
 	import CreateDeck from './CreateDeck.svelte';
 	import { deckAccess } from './create-deck.client.ts';
+	import { copiedTitle } from './deck-id.client.ts';
 	import { attachList, isHidden, removeDeck, settleOnLoad } from './deck-removal.svelte.ts';
 	import type { DeckCreation, DeckRemoval } from './ports.ts';
 	import { navigating } from '$app/state';
@@ -39,7 +40,7 @@
 	import { nextPictureTurn, recallList, rememberList } from './list-memory.client.ts';
 	import { createListSync, createRevisionSync } from './list-sync.client.ts';
 	import { createLoadTurns } from './load-turns.client.ts';
-	import { loadThemes, themeName } from './theme-names.svelte.ts';
+	import { listedThemes, loadThemes, themeName } from './theme-names.svelte.ts';
 	import { DeckQuery, DeckSort, FORM_VIEW, ListForm, NEW_VIEW, QUERY_VIEW, SORT_VIEW } from './list-view.values.ts';
 	import { countText, filterList, readBuildGeneration, readDeckRevision, sortList, withoutHidden, type DeckListJson, type DeckView } from './list.wire.ts';
 
@@ -139,7 +140,9 @@
 
 	const taken = (id: string) => list !== null && [...list.decks, ...list.unreadable].some((deck) => deck.id === id);
 
-	const duplicate = (id: string, opener: HTMLElement) => dialog.show(id, opener);
+	const duplicate = (from: string, name: string, opener: HTMLElement) => dialog.show({
+		from, name, title: copiedTitle(name, (title) => list?.decks.some((deck) => deck.title === title) ?? false)
+	}, opener);
 
 	/** 카드가 사라지기 전에 이웃을 찾아 둔다. 다음 덱, 앞 덱, 새 덱 단추의 차례로 초점을 옮긴다. */
 	async function remove(id: string, name: string, etag: string, menu: HTMLElement) {
@@ -212,6 +215,7 @@
 	const query = $derived(DeckQuery.of(view.get(QUERY_VIEW)));
 	const sort = $derived(form === ListForm.TABLE ? DeckSort.of(view.get(SORT_VIEW)) : DeckSort.RECENT);
 	const shown = $derived(list === null ? null : sortList(filterList(list, query), sort, nameTheme));
+	const recent = $derived(list ? sortList(list, DeckSort.RECENT, nameTheme).decks[0] : undefined);
 	const count = $derived(list === null || shown === null ? null : countText(list, shown, query));
 
 	// 받기가 겹치면 마지막에 시작한 것의 결과만 쓴다(먼저 시작한 것이 늦게 끝나도 덮지 않는다). 화면이 사라진 뒤에는 어느 받기의
@@ -404,7 +408,8 @@
 <div class="flex min-w-0 flex-col" data-testid="deck-list" data-generation={generation ?? ''}>
 	<DeckToolbar {query} {form} {count} {live} onquery={setQuery} onform={setForm} bind:element={toolbar}
 		oncreate={access?.writable ? (opener) => dialog.show(null, opener) : undefined} />
-	<CreateDeck bind:this={dialog} ports={creation} writable={access?.writable === true} {taken} retry={refreshAccess} />
+	<CreateDeck bind:this={dialog} ports={creation} writable={access?.writable === true} {taken} retry={refreshAccess}
+		themes={listedThemes(themesUrl)} recentTheme={recent?.edited === undefined ? undefined : recent.theme} />
 	<KeepDialog bind:this={keeper} />
 	{#if offlineUrl}<OfflineFile bind:this={offlineFile} decks={list?.decks ?? []} {offlineUrl} />{/if}
 	{#if access === null && !(failed && list === null)}
