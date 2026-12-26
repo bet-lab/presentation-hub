@@ -11,7 +11,9 @@ import {
 	baseManifest,
 	captureDocument,
 	checkCandidate,
+	committedFiles,
 	sceneMetasOf,
+	warmedCheck,
 	withCheckedCandidate,
 	type CandidateInput,
 	type CandidatePorts,
@@ -64,3 +66,14 @@ export async function validateWriteCandidate(input: CandidateInput, referenceBas
 	const from = { ...input, base: input.commit + '^1' };
 	return checkCandidate(from, candidatePorts(from, referenceBase)).catch(() => false);
 }
+
+/** 편집기를 열 때 지금 커밋을 미리 지어 답을 기억해 둔다. 바뀐 것이 없는 판이라 장면은 그리지 않는다. */
+export const createWriteCheck = (candidate: (commit: string) => CandidateInput) => warmedCheck({
+	async prepare() {
+		const input = candidate('HEAD');
+		const { commit } = await committedFiles(input.contentRoot, input.commit);
+		const from = { ...input, commit, base: commit };
+		await checkCandidate(from, candidatePorts(from));
+	},
+	check: (commit: string, referenceBase?: ReferenceBase) => validateWriteCandidate(candidate(commit), referenceBase)
+});

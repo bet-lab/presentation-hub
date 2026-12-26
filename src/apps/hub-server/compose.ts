@@ -10,7 +10,7 @@ import { libraryApi } from './library-api.server.ts';
 import { assetApi } from './asset-api.server.ts';
 import { syncPorts } from './sync-media.server.ts';
 import { runAuthoring } from './authoring.server.ts';
-import { validateWriteCandidate, withValidatedWriteCandidate } from './validate-write.server.ts';
+import { createWriteCheck, withValidatedWriteCandidate } from './validate-write.server.ts';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { error } from '@sveltejs/kit';
@@ -271,11 +271,12 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 	const memory: BuildMemory = new Map();
 	const sceneCodes = createSceneCodes(contentRoot, join(hubRoot, 'build', 'compare-scenes.js'));
 	const candidate = (commit: string) => ({ hubRoot, contentRoot, commit, testResources: options.testResources, memory, cacheDir });
+	const writeCheck = createWriteCheck(candidate);
 	const writes: HubApp['writes'] = createWriteService<CheckedCandidate>({ hubRoot, contentRoot }, {
 		readCheckout,
 		listWorkspaces,
 		firstBuild: (): Promise<void> => live.read(async (active) => { await active.generations.current(); }),
-		validate: (commit, referenceBase) => validateWriteCandidate(candidate(commit), referenceBase),
+		validate: writeCheck.validate,
 		sync: syncPorts(env, { contentRoot, hubRoot }),
 		verifyReferenceMedia: (root, plan) => verifyReferenceMedia(root, plan, readCheckout),
 		decks: {
@@ -432,7 +433,11 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		workspaceThumbnail: (name, request, target) => inWorkspace(name, request, (...place) => thumbnail(request, target, ...place)),
 		picture: (request, id) => pictures.serve(request, picture(request, id, liveSnapshot)),
 		workspacePicture: (name, request, id) => inWorkspace(name, request, (...place) => picture(request, id, ...place)),
-		editorStage: () => live.read(async (active) => editorScreen(await active.generations.withCommit(), checkPreview)),
+		editorStage: () => live.read(async (active) => {
+			const current = await active.generations.withCommit();
+			writeCheck.warm();
+			return editorScreen(current, checkPreview);
+		}),
 		workspaceEditorStage: async (name) => editorScreen(await pool.withCommit(await requireWorkspace(gate, name)), checkPreview),
 		lacksDeck: (id) => read(() => lacksDeck(contentRoot, id)),
 		workspaceLacksDeck: (name, id) => readWorkspace(name, ({ contentRoot }) => lacksDeck(contentRoot, id)),

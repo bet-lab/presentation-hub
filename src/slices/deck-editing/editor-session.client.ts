@@ -203,6 +203,7 @@ export function createEditorSession(options: Options) {
 		temporary = false;
 		if (!kept) revision++;
 		const deck = shown(history);
+		if (next?.segment !== target?.segment) saving.settle();
 		target = next;
 		keep(deck, chosen);
 		const requested = positionOf(deck, next);

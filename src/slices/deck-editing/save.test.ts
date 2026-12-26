@@ -635,6 +635,48 @@ it('422와 작업 사본의 쓰기 중지 동안 입력을 보존하고 재확�
 	expect(tab.view.pending).toBe(0);
 });
 
+it('버전을 번갈아 보는 동안에는 저장하지 않고, 처음 것으로 돌아오면 저장할 것이 없다', async () => {
+	const tab = await opened();
+	for (const title of ['둘째', '셋째', '둘째']) {
+		tab.save.confirm('useTake', deck(title));
+		expect(tab.view).toMatchObject({ label: '둘러보는 중', pending: 1 });
+		// 바꿀 때마다 기다리는 시간을 새로 잰다
+		expect([...tab.timers.values()]).toEqual([4000]);
+	}
+	tab.save.confirm('useTake', deck());
+	expect(tab.view).toMatchObject({ label: '저장됨', pending: 0 });
+	expect(tab.timers.size).toBe(0);
+	tab.save.settle();
+	expect(tab.writes).toEqual([]);
+});
+
+it.each([
+	['머물면', (tab: ReturnType<typeof editor>) => { for (const run of [...tab.timers.keys()]) run(); }],
+	['다른 슬라이드로 가면', (tab: ReturnType<typeof editor>) => { tab.save.settle(); }]
+])('고른 버전에 %s 마지막 것만 한 번 저장한다', async (_, leave) => {
+	const tab = await opened();
+	tab.responses.push(saved('b'));
+	for (const title of ['둘째', '셋째', '넷째']) tab.save.confirm('useTake', deck(title));
+	leave(tab);
+	await tab.settled;
+	expect(tab.writes).toEqual([[tag('a'), 'useTake', formatDeck(deck('넷째'))]]);
+	expect(tab.view).toMatchObject({ label: '저장됨', pending: 0 });
+	expect(tab.timers.size).toBe(0);
+});
+
+it('버전을 보다가 다른 것을 고치면 여느 편집처럼 모아 저장하고, 고친 뒤에 버전을 바꿔도 미루지 않는다', async () => {
+	const tab = await opened();
+	tab.save.confirm('useTake', deck('둘째'));
+	tab.save.confirm('setProps', deck('고침'));
+	expect([...tab.timers.values()]).toEqual([500]);
+	expect(tab.view.label).toBe('저장 중');
+	tab.save.confirm('useTake', deck('셋째'));
+	expect([...tab.timers.values()]).toEqual([500]);
+	tab.responses.push(saved('b'));
+	await tab.save.flush();
+	expect(tab.writes).toEqual([[tag('a'), 'useTake,setProps,useTake', formatDeck(deck('셋째'))]]);
+});
+
 it.each(['먼저', '나중에'] as const)('거절된 묶음 뒤에 고친 내용은 답이 모으는 시간보다 %s 와도 누르지 않고 한 번 이어서 보낸다', async (order) => {
 	const tab = await opened();
 	const gate = Promise.withResolvers<Response>();

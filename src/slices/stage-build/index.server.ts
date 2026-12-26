@@ -1,7 +1,7 @@
 export { runAutoBake } from './auto-bake-process.server.ts';
 export { autoBakeMain } from './auto-bake.server.ts';
 export type { AutoBakeRequestJson, AutoBakeResultJson } from './auto-bake.wire.ts';
-export type { BuildMemory } from './build-memory.server.ts';
+export { committedFiles, type BuildMemory } from './build-memory.server.ts';
 export { bakeInputHashes, protectedRoots, type BakeSourcePorts } from './bake-sources.server.ts';
 export { cleanupGenerations } from './cleanup-generations.server.ts';
 export { buildGeneration, buildSingleFile } from './builder.server.ts';
@@ -76,3 +76,4 @@ export { thumbnailSource, type ThumbnailSourceJson, type ThumbnailTarget } from 
 export type { ExpandThumbnail, PreviewDeck } from './ports.ts';
 export { createLiveBakes, type FinishedBakeJson, type LiveListJson } from './live-bakes.server.ts';
 export { bakeStatus, type LiveVerifier, type BakeStatusJson } from './live-publish.server.ts';
+export { warmedCheck } from './warmed-check.server.ts';

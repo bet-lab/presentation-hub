@@ -159,6 +159,7 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 		window.addEventListener('online', () => { offline = false; }, { signal });
 		window.addEventListener('beforeunload', (event) => {
 			if (!dirty) return;
+			session.saving.settle();
 			event.preventDefault();
 			event.returnValue = true;
 		}, { signal });
@@ -170,7 +171,10 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 		// 외부 변경이 풀렸거나 서버가 복구됐다는 알림은 없다. 잠겼거나 읽지 못한 동안에만 묻는 probe를 보이는 탭에서 주기와 초점 때 부른다.
 		const check = () => {
 			if (document.visibilityState === 'visible') void session.saving.probe();
-			else drafts?.flush();
+			else {
+				session.saving.settle();
+				drafts?.flush();
+			}
 		};
 		const timer = window.setInterval(check, 5000);
 		window.addEventListener('focus', check, { signal });
