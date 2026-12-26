@@ -3,6 +3,7 @@
  * Git을 200번쯤 부르므로, 서버는 작은 자식 하나를 먼저 띄우고 그 자식이 대신 Git을 띄우게 한다. 어느 쪽이든 답과 실패의 꼴은 execFile과 같다.
  */
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { setTimeout as delay } from 'node:timers/promises';
 
 export type GitRun = { cwd?: string; env: NodeJS.ProcessEnv; timeout?: number; maxBuffer?: number; input?: Uint8Array | string };
 export type GitOutput = { stdout: Buffer; stderr: Buffer };
@@ -27,12 +28,18 @@ const HELPER = `
 const { execFile } = require('node:child_process');
 process.on('message', ({ id, args, input, options }) => {
 	let inputFailure;
-	const child = execFile('git', args, { ...options, encoding: 'buffer' }, (error, stdout, stderr) => {
-		const failure = error ?? inputFailure;
-		process.send({ id, stdout, stderr, failure: failure && {
-			message: failure.message, code: failure.code, killed: failure.killed, signal: failure.signal, cmd: failure.cmd, syscall: failure.syscall
-		} });
-	});
+	const answer = (failure, stdout, stderr) => process.send({ id, stdout, stderr, failure: failure && {
+		message: failure.message, code: failure.code, killed: failure.killed, signal: failure.signal, cmd: failure.cmd, syscall: failure.syscall
+	} });
+	let child;
+	try {
+		child = execFile('git', args, { ...options, encoding: 'buffer' }, (error, stdout, stderr) => answer(error ?? inputFailure, stdout, stderr));
+	} catch (error) {
+		// 인수가 잘못됐거나 폴더가 아닌 곳이면 부르자마자 던진다. 함께 맡은 다른 Git까지 잃지 않게 이 부름만 실패로 답한다.
+		answer(error, Buffer.alloc(0), Buffer.alloc(0));
+		return;
+	}
+	if (child.pid) process.send({ id, pid: child.pid });
 	child.stdin?.on('error', (error) => { inputFailure = error; });
 	child.stdin?.end(input?.length ? input : undefined);
 });
@@ -44,10 +51,26 @@ for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => {
 const SMALL = ['--max-semi-space-size=1', '--max-old-space-size=32'];
 
 type Answer = GitOutput & { id: number; failure?: { message: string } };
-type Waiting = { resolve(output: GitOutput): void; reject(error: Error): void };
+type Waiting = { pid?: number; resolve(output: GitOutput): void; reject(error: Error): void };
 
 const isAnswer = (raw: unknown): raw is Answer =>
 	typeof raw === 'object' && raw !== null && 'id' in raw && 'stdout' in raw && 'stderr' in raw;
+
+const isStarted = (raw: unknown): raw is { id: number; pid: number } => typeof raw === 'object' && raw !== null && 'id' in raw && 'pid' in raw;
+
+/** 대신 띄운 자식이 죽어도 Git은 남아서 끝까지 쓴다. 끝내게 하고, 정말 끝난 뒤에 돌아온다. */
+async function ended(pid: number): Promise<void> {
+	try {
+		process.kill(pid, 'SIGTERM');
+		// 거두는 프로세스가 없는 컨테이너에서는 끝난 Git도 이름이 남는다. 10초까지만 본다.
+		for (let i = 0; i < 1000; i++) {
+			await delay(10);
+			process.kill(pid, 0);
+		}
+	} catch {
+		// 더는 없는 프로세스다.
+	}
+}
 
 /** 자식 하나에 여러 Git을 함께 맡긴다. 자식이 죽으면 맡긴 것은 실패로 답하고 다음 부름에 새로 띄운다. */
 function openHelper(): (args: readonly string[], options: GitRun) => Promise<GitOutput> {
@@ -64,12 +87,20 @@ function openHelper(): (args: readonly string[], options: GitRun) => Promise<Git
 			helper = undefined;
 			const left = [...waiting.values()];
 			waiting.clear();
-			for (const { reject } of left) reject(new Error('Git을 띄우는 프로세스가 끝났습니다.'));
+			// 부른 쪽은 실패를 받으면 기록과 임시 인덱스를 치운다. 그 뒤에 Git이 브랜치를 옮기는 일이 없게 끝난 것을 보고 알린다.
+			for (const { pid, reject } of left) {
+				void (pid === undefined ? Promise.resolve() : ended(pid)).then(() => reject(new Error('Git을 띄우는 프로세스가 끝났습니다.')));
+			}
 		};
 		child.on('error', lost);
 		child.on('exit', lost);
 		child.on('disconnect', lost);
 		child.on('message', (raw: unknown) => {
+			if (isStarted(raw)) {
+				const started = waiting.get(raw.id);
+				if (started) started.pid = raw.pid;
+				return;
+			}
 			if (!isAnswer(raw)) return;
 			const row = waiting.get(raw.id);
 			waiting.delete(raw.id);

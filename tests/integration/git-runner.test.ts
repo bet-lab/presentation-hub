@@ -1,5 +1,7 @@
 /** 서버가 Git을 대신 띄우게 맡긴 자식도 직접 띄울 때와 같은 답과 실패를 주는지 본다. */
 import { execFileSync } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import type * as Runner from '../../src/platform/git-runner.server.ts';
 import { tempDir } from '../helpers/build.ts';
@@ -34,5 +36,28 @@ for (const [name, platform] of [['직접', 'darwin'], ['자식에게 맡겨', 'l
 		await expect(run(['cat-file', '--batch'], { env: { PATH: '/nowhere' } })).rejects.toMatchObject({ code: 'ENOENT' });
 		await expect(run(['cat-file', 'blob', oid], { maxBuffer: 2 })).rejects.toMatchObject({ code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' });
 		await expect(run(['-c', 'alias.wait=!exec sleep 20', 'wait'], { timeout: 200 })).rejects.toMatchObject({ killed: true, signal: 'SIGTERM' });
+		// 부르자마자 던지는 실패는 함께 맡긴 다른 Git을 건드리지 않는다
+		const beside = run(['--version']);
+		await expect(run(['a\0b'])).rejects.toMatchObject({ code: 'ERR_INVALID_ARG_VALUE' });
+		expect(String((await beside).stdout)).toMatch(/^git version /);
 	});
 }
+
+it('대신 띄우던 자식이 죽으면 맡긴 Git이 끝난 뒤에 실패로 알리고, 다음 부름에 새로 띄운다', async () => {
+	const { runGit } = await runner('linux');
+	const run = (args: string[]) => runGit(args, { cwd: dir, env: process.env });
+	const mark = join(dir, 'mark');
+	const slow = run(['-c', `alias.slow=!echo "$PPID $$" > '${mark}'; exec sleep 20`, 'slow']);
+	const failed = expect(slow).rejects.toThrow('끝났습니다');
+	const [git, shell] = (await vi.waitFor(async () => {
+		const found = (await readFile(mark, 'utf8')).trim().split(' ').map(Number);
+		expect(found).toHaveLength(2);
+		return found;
+	}));
+	const helper = Number(execFileSync('ps', ['-o', 'ppid=', '-p', String(git)]));
+	expect(shell).toBeGreaterThan(0);
+	process.kill(helper, 'SIGKILL');
+	await failed;
+	expect(() => process.kill(git, 0)).toThrow();
+	expect(String((await run(['--version'])).stdout)).toMatch(/^git version /);
+});

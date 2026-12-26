@@ -311,7 +311,7 @@ function watchArea(o: Omit<Options, 'objectHomes'>, area: Area, root: string): I
 		scan(force);
 		if (!force) sweep();
 		const now = performance.now();
-		idleUntil = now + (now - from) * REST;
+		if (!watcher || !RECURSIVE) idleUntil = now + (now - from) * REST;
 	}, POLL_MS);
 	timer.unref();
 	return {
