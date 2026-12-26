@@ -132,6 +132,9 @@ test('내용 폴더에 없는 예시 그림 때문에 저장이 거절돼도 고
 		expect((await inserted()).sort()).toEqual(refs.sort());
 	};
 
+	// 넣은 장면의 예시 그림은 허브에서 받아 함께 저장한다. 그 그림을 받지 못하면 저장은 거절된다.
+	await page.route('**/' + sample.replace(':', '/'), (route) => route.fulfill({ status: 503 }));
+
 	// 거절을 알린 뒤에 고른다.
 	await insert();
 	await expect(status).toHaveText('저장 못 함', { timeout: 60_000 });

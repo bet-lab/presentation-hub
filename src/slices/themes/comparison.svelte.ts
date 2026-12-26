@@ -119,8 +119,12 @@ export function comparisonSession(api: string, openEditor: OpenEditor) {
 		void editor.refresh();
 	}
 
+	/** 겹치면 앞 조회의 답은 버려진다. 부른 쪽이 새 목록을 보고 이어서 일하도록 마지막 조회까지 기다린다. */
 	async function refresh() {
-		await (latest = load());
+		latest = load();
+		let reading;
+		do await (reading = latest);
+		while (reading !== latest);
 	}
 
 	async function load(): Promise<string | null> {
