@@ -208,6 +208,35 @@ test('라이브 화면의 머리줄에는 작업 공간 이름이 없다', async
 	await expect(workspaceName(page)).toHaveCount(0);
 });
 
+/** 요소의 바탕색을 그린 대로 읽는다 */
+const backgroundOf = (item: Locator): Promise<string> => item.evaluate((el) => getComputedStyle(el).backgroundColor);
+
+test('실험의 머리줄은 사이드바와 같은 회색이고 단추에 실험이라고 적는다. 라이브의 머리줄은 본문과 같다', async ({ page }) => {
+	await page.setViewportSize(WIDE);
+	const header = page.locator('[data-slot="sidebar-inset"] > header');
+	const sidebar = page.locator('[data-slot="sidebar-inner"]');
+	for (const scheme of ['light', 'dark'] as const) {
+		await page.emulateMedia({ colorScheme: scheme });
+		await open(page, `${site.hub.url}/w/draft/decks`);
+		await expect(menuButton(page)).toHaveText(/^\s*실험 ·\s*draft\s*$/);
+		const side = await backgroundOf(sidebar);
+		expect(await backgroundOf(header), scheme).toBe(side);
+		await open(page, `${site.hub.url}/decks`);
+		await expect(menuButton(page)).toHaveText(/^\s*라이브\s*$/);
+		expect(await backgroundOf(header), scheme).not.toBe(side);
+	}
+});
+
+test('폭이 좁아도 실험의 이름이 잘리지 않고 머리줄이 넘치지 않는다', async ({ page }) => {
+	for (const width of [320, 390]) {
+		await page.setViewportSize({ width, height: 844 });
+		await page.goto(`${site.hub.url}/w/draft/decks/demo/edit`);
+		await expect(workspaceName(page)).toHaveText('draft', { timeout: WAIT });
+		expect(await workspaceName(page).evaluate((el) => el.scrollWidth - el.clientWidth), String(width)).toBe(0);
+		expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), String(width)).toBeLessThanOrEqual(0);
+	}
+});
+
 test('워크트리의 장면을 고치면 그 화면이 따라오고 라이브의 화면은 그대로다', async ({ browser }) => {
 	const context = await browser.newContext({ viewport: WIDE });
 	try {
@@ -651,7 +680,7 @@ test('머리줄의 작업 공간 메뉴에 워크트리가 나오고, 덱 목록
 	await expect(page).toHaveURL(`${site.hub.url}/w/draft/decks`, { timeout: WAIT });
 	await expect(menu(page)).toHaveCount(0);
 	await expect(workspaceName(page)).toHaveText('draft');
-	await expect(menuButton(page)).toHaveText('draft');
+	await expect(menuButton(page)).toHaveText('실험 · draft');
 	await expect(card(page, 'demo')).toBeVisible({ timeout: WAIT });
 	await expect(card(page, 'demo').getByTestId('deck-present')).toHaveAttribute('href', '/w/draft/decks/demo/present');
 });
