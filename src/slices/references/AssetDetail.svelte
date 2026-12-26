@@ -28,7 +28,7 @@
 <section aria-labelledby="asset-title" class="flex min-w-0 flex-col border border-border bg-background lg:max-h-(--tallest)">
 	<div class="flex items-start justify-between gap-2 border-b border-border p-3">
 		<div class="min-w-0 space-y-1">
-			<p class="text-muted-foreground">{asset.detail ? kinds[asset.detail.kind] : '애셋'} · {asset.id}</p>
+			<p class="text-muted-foreground">{asset.detail ? kinds[asset.detail.kind] : '애셋'}</p>
 			<h2 class="text-base font-semibold" id="asset-title">{asset.title}</h2>
 		</div>
 		<div class="flex shrink-0">

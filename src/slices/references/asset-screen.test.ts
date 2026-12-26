@@ -96,10 +96,8 @@ it.each<[string, () => Response, number]>([
 	}
 });
 
-it('파일로 올린 애셋의 원본은 가져올 참고에서 거르고 상세에서 잇지 않지만, 주소로 고르면 그대로 연다', async () => {
-	const uploaded = { ...fields, title: '강 지도', collected: { at: '2026-12-26T01:02:03.000Z', how: '파일 올리기' } };
-	const twin = { ...uploaded, id: 'site-river', kind: 'site', detail: { captures: [picture] } };
-	const items = [source, twin, { ...uploaded, id: 'asset-river', kind: 'asset', from: twin.id, detail: { kind: 'image', value: picture } }];
+/** 목록과 항목 파일을 돌려주는 허브를 대신하고 주소마다 화면을 하나씩 띄운다. */
+function shelf(items: { id: string }[]) {
 	vi.stubGlobal('fetch', async (url: string) => {
 		const item = items.find(({ id }) => url.endsWith('/items/' + id));
 		return Response.json(item ?? { items, reasons: {}, sets: [], statements: [], statementTags: [], assetUsage: [], writable: true }, { headers: { etag: `"${'a'.repeat(64)}"` } });
@@ -107,18 +105,40 @@ it('파일로 올린 애셋의 원본은 가져올 참고에서 거르고 상세
 	vi.stubGlobal('EventSource', Object.assign(function open() { return Object.assign(new EventTarget(), { readyState: 1, close() {} }); }, { OPEN: 1, CLOSED: 2 }));
 	vi.stubGlobal('ResizeObserver', function observer() { return { observe() {}, unobserve() {}, disconnect() {} }; });
 	onTestFinished(() => { vi.unstubAllGlobals(); });
-	const open = async (search: string) => {
-		const { target, close } = showAssets('/events-uploaded', search);
+	return async (search = '') => {
+		const { target, close } = showAssets('/events-shelf', search);
 		onTestFinished(close);
 		await settle();
 		await settle();
 		return target;
 	};
+}
+const twin = { ...fields, id: 'site-river', kind: 'site', title: '강 지도', collected: { at: '2026-12-26T01:02:03.000Z', how: '파일 올리기' }, detail: { captures: [picture] } };
+const river = { ...twin, id: 'asset-river', kind: 'asset', from: twin.id, detail: { kind: 'image', value: picture } };
+
+it('파일로 올린 애셋의 원본은 가져올 참고에서 거르고 상세에서 잇지 않지만, 주소로 고르면 그대로 연다', async () => {
+	const open = shelf([source, twin, river]);
 	expect([...(await open('?new=1')).querySelectorAll('li button')].map((button) => button.textContent)).toEqual([expect.stringContaining('무늬')]);
 	const detail = await open('?item=asset-river');
 	expect(detail.textContent).toContain('직접 제작');
 	expect([...detail.querySelectorAll('a')].map((link) => link.getAttribute('href'))).not.toContain('/library?item=site-river');
 	expect((await open('?from=site-river')).querySelector('[role=alert]')).toBeNull();
+});
+
+it('애셋이 없으면 가운데에서 바로 파일을 올리고, 가져올 참고는 작은 그림과 함께 고른다', async () => {
+	const open = shelf([source, { ...source, id: 'site-two', title: '색만 모은 화면', detail: { colors: ['#0072b2'] } }]);
+	const empty = await open();
+	expect([...empty.querySelectorAll('.text-center :is(a, button)')].map((button) => button.textContent.trim())).toEqual(['파일 올리기']);
+	const rows = [...(await open('?new=1')).querySelectorAll('li button')];
+	expect(rows.map((row) => row.querySelector('img')?.getAttribute('src'))).toEqual(['/media/' + '1'.repeat(64), undefined]);
+	expect(rows[1].textContent).toContain('그림 없음');
+});
+
+it('카드의 출처는 제목과 다를 때만 적고, 상세의 머리에는 파일 이름을 적지 않는다', async () => {
+	const open = shelf([source, twin, river, { ...river, id: 'asset-cut', title: '강의 하류', from: source.id }]);
+	const cards = [...(await open()).querySelectorAll('article')].map((card) => card.textContent.replace(/\s+/g, ' ').trim());
+	expect(cards).toEqual(['불러오는 중 그림 · 2026-12-26 강 지도', '불러오는 중 그림 · 2026-12-26 강의 하류 무늬']);
+	expect((await open('?item=asset-river')).querySelector('section')?.textContent).not.toContain('asset-river');
 });
 
 const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));

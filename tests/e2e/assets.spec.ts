@@ -7,7 +7,7 @@ import { createExperimentOwner, prepareWriter } from '../../src/slices/content-l
 import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
 import { HUB } from '../helpers/build.ts';
 import { axe, readsOf } from '../helpers/hub-screen.ts';
-import { button, DECK, SITE, test, tile } from '../helpers/library-e2e.ts';
+import { button, DECK, loaded, SITE, test, tile } from '../helpers/library-e2e.ts';
 import { setAsideExampleLibrary } from '../helpers/content-repo.ts';
 
 const saved = 'asset-rule-90';
@@ -75,6 +75,10 @@ test('내용이 비어도 참고를 안내하고, 휴대폰에서 가로로 넘�
 	await page.setViewportSize({ width: 390, height: 844 });
 	await page.goto(hub.url + '/assets');
 	await expect(page.getByText('아직 애셋이 없습니다.')).toBeVisible(READ);
+	// 도구 줄까지 올라가지 않고 가운데에서 바로 올린다.
+	await button(page, '파일 올리기').last().click();
+	await expect(button(page, '파일 선택')).toBeVisible();
+	await button(page, '닫기').click();
 	await button(page, '참고에서 가져오기').click();
 	await expect(page.getByText(/그림, 영상, 색이나 글꼴이 있는 참고가 없습니다/)).toBeVisible();
 	expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
@@ -257,6 +261,7 @@ test('작업 공간에서 녹화·PDF·색·서체를 뽑고 라이브와 분리
 	const base = hub.url + '/w/paper';
 	await page.goto(base + '/assets');
 	await button(page, '참고에서 가져오기').click();
+	await loaded(page.getByRole('button', { name: /한 칸에서 시작하는 무늬/ }).locator('img'));
 	await page.getByRole('button', { name: /생명 게임의 세대 전환/ }).click();
 	await button(page, '녹화 구간').click();
 	await page.getByRole('spinbutton', { name: '시작 (초)' }).fill('0.5');

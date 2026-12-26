@@ -191,7 +191,7 @@
 				<div class="space-y-2 py-12 text-center">
 					<p class="text-sm font-semibold">아직 애셋이 없습니다.</p>
 					<p class="text-muted-foreground">참고에서 그림, 영상, 색이나 글꼴을 고르거나 그림 파일을 올려 보관하세요.</p>
-					<Button variant="outline" href={library}>참고 보기</Button>
+					<Button variant="outline" class="[@media(hover:none)]:min-h-11" disabled={!writable} onclick={() => view('?upload=1')}>파일 올리기</Button>
 				</div>
 			{:else}
 				<div style:--covered={toolbar + 'px'} class={['asset-columns grid items-start gap-5', selected && 'lg:grid-cols-[minmax(0,1fr)_minmax(20rem,36%)]']}>
@@ -204,7 +204,7 @@
 									<button type="button" data-asset={asset.id} aria-pressed={selected?.id === asset.id}
 										class="cursor-pointer text-left text-sm font-semibold outline-none after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-ring"
 										onclick={() => view(`?item=${asset.id}`)}>{asset.title}</button>
-									<p class="text-muted-foreground">{titles.get(asset.from) ?? asset.from}</p>
+									{#if titles.get(asset.from) !== asset.title}<p class="text-muted-foreground">{titles.get(asset.from)}</p>{/if}
 								</div>
 							</article>
 						{:else}
