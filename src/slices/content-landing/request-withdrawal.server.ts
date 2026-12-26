@@ -22,7 +22,7 @@ async function beforeRemoval(site: Checkout, head: string, input: string, path: 
 }
 
 export function createRequestWithdrawal(access: ResourceAccess, ports: RequestPorts) {
-	/** 화면이 읽은 판의 열린 요청만 지운다. 에이전트가 시작했거나 답한 요청은 그 기록과 함께 남긴다. */
+	/** 화면이 읽은 판의 열린 요청만 지운다. 에이전트가 시작했거나 답한 요청은 그 기록과 함께 남긴다. 다시 연 요청은 글에 이전 답이 있어도 열린 요청이다. */
 	async function withdraw(request: Request, { name, id, path }: Target): Promise<Response> {
 		const tag = checkOrigin(request, access.localOrigin) ?? writeTag(request);
 		if (tag instanceof Response) return tag;
