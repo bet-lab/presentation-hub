@@ -8,7 +8,7 @@ import { startHub, type Hub } from '../helpers/hub.ts';
 import { syncRepos } from '../helpers/sync-repos.ts';
 import { gitIn } from '../helpers/content-repo.ts';
 import { deviceMedia, metaPath, objectAt, sha256 } from '../helpers/media-add.ts';
-import { book, fixture, path } from './deck-save-fixture.ts';
+import { article, book, fixture, path } from './deck-save-fixture.ts';
 import { HUB_COMMAND_VERSION } from '../../src/slices/content-landing/index.server.ts';
 
 const name = 'paper';
@@ -50,12 +50,12 @@ async function create(hub: Hub) {
 	return get(hub);
 }
 
-async function save(hub: Hub, route: string, title: string, old?: string) {
+async function save(hub: Hub, route: string, title: string, old?: string, deck: object = book) {
 	const tag = old ?? (await fetch(hub.url + route)).headers.get('etag');
 	if (!tag) throw new Error('덱이 열리지 않았습니다.');
 	return fetch(hub.url + route, {
 		method: 'PUT', headers: { 'content-type': 'application/json', origin: hub.url, 'if-match': tag },
-		body: JSON.stringify({ ...book, title })
+		body: JSON.stringify({ ...deck, title })
 	});
 }
 
@@ -163,6 +163,21 @@ it('실험과 라이브의 같은 덱을 고치고 재시작·인계·중단 후
 	expect(await head()).toBe(merged);
 	expect(await git('show', 'HEAD:' + path)).toContain('실험 제목');
 }, 180_000);
+
+it('라이브의 변경을 가져왔는지, 가져올 것이 없었는지 가려 답한다', async () => {
+	const { root, start, head } = await fixture();
+	const hub = await start();
+	const made = await create(hub);
+	expect(await apply(hub, { action: 'catchup' })).toEqual({ state: 'unchanged', commit: made.body.commit });
+	expect((await save(hub, file, '실험 제목')).status).toBe(204);
+	const ours = (await get(hub)).body.commit;
+	expect((await save(hub, '/api/decks/article', '라이브에서 고친 글', undefined, article)).status).toBe(204);
+	expect(await apply(hub, { action: 'catchup' })).toEqual({ state: 'updated' });
+	const work = gitIn(join(root + '.workspaces', name));
+	expect((await work('log', '-1', '--format=%P')).trim()).toBe(ours + ' ' + await head());
+	const { commit } = (await get(hub)).body;
+	expect(await apply(hub, { action: 'catchup' })).toEqual({ state: 'unchanged', commit });
+}, 120_000);
 
 it('보관 확인 뒤의 추가 편집과 같은 이름으로 복원한 새 사본을 구별한다', async () => {
 	const { root, start, git } = await fixture();

@@ -159,11 +159,14 @@
 				abort: '가져오기를 중단했습니다.' + (result.state === 'updated' && result.kept
 					? ` 충돌 파일에서 고친 내용 ${result.kept.files}개는 커밋 ${result.kept.commit.slice(0, 9)}에 보관했습니다.` : ''),
 				finish: '처음 두 커밋을 합쳐 저장했습니다.',
-				resolve: '선택한 항목을 확정했습니다.', catchup: '라이브와 실험의 변경을 대조했습니다.'
+				resolve: '선택한 항목을 확정했습니다.', catchup: '라이브의 변경을 가져왔습니다.'
 			};
 			const message = result.state === 'landed' ? landedText(result)
-				: result.state === 'unchanged' ? '이미 라이브에 반영된 커밋입니다.' : messages[command.action];
+				: result.state === 'updated' ? messages[command.action]
+					: command.action === 'catchup' ? '새로 가져올 것이 없습니다.' : '이미 라이브에 반영된 커밋입니다.';
 			await refresh(message);
+			// 고를 것이 남았으면 아직 가져온 것이 아니다. 무엇을 할지는 아래의 충돌 목록이 적는다
+			if (command.action === 'catchup' && manage?.parent) notice = '라이브와 실험이 같은 곳을 다르게 고쳤습니다.';
 			return;
 		}
 		await focusHeading();
@@ -280,7 +283,7 @@
 					</div>
 				{/if}
 				{#if !manage.parent}
-					<Button variant="outline" class="h-10" href={resolve('/(hub)/w/[name]/changes', { name: work })} data-sveltekit-preload-data={false} onclick={onclose}>바뀐 구간 보기</Button>
+					<Button variant="outline" href={resolve('/(hub)/w/[name]/changes', { name: work })} data-sveltekit-preload-data={false} onclick={onclose}>바뀐 구간 보기</Button>
 				{/if}
 				{#if manage.owner === 'files'}
 					<p class="break-keep">파일 편집자가 작업 중입니다. 허브에서는 읽기 전용입니다.</p>
@@ -324,11 +327,14 @@
 			{/if}
 		{/if}
 		{#if pending === 'write'}<p role="status">처리하고 있습니다. 완료될 때까지 기다려 주세요.</p>{/if}
-		<Dialog.Footer class="flex-row flex-wrap justify-end gap-2">
-			{#if !dropped && (error || (manage && !confirmation && !preview))}
-				<Button variant="ghost" disabled={!!pending} onclick={() => refresh()}>상태 다시 확인</Button>
-			{/if}
-			{#if !gone}<Button variant="outline" disabled={pending === 'write'} onclick={close}>닫기</Button>{/if}
-		</Dialog.Footer>
+		<!-- 확인을 받는 동안에는 「취소」와 실행 단추만 둔다. 셋이면 「취소」와 「닫기」 가운데 무엇이 그만두는 것인지 헷갈린다 -->
+		{#if !confirmation && !preview && !gone}
+			<Dialog.Footer class="flex-row flex-wrap justify-end gap-2">
+				{#if !dropped && (error || manage)}
+					<Button variant="ghost" disabled={!!pending} onclick={() => refresh()}>상태 다시 확인</Button>
+				{/if}
+				<Button variant="outline" disabled={pending === 'write'} onclick={close}>닫기</Button>
+			</Dialog.Footer>
+		{/if}
 	</Dialog.Content>
 </Dialog.Root>

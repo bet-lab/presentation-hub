@@ -71,8 +71,8 @@ export function parseResult(raw: unknown, command: ExperimentCommand) {
 		case 'restored': return command.action === 'restore' ? data : null;
 		case 'preview': return command.action === 'preview' ? data : null;
 		case 'dropped': return command.action === 'drop' ? data : null;
-		case 'landed':
-		case 'unchanged': return command.action === 'land' ? data : null;
+		case 'landed': return command.action === 'land' ? data : null;
+		case 'unchanged': return command.action === 'land' || command.action === 'catchup' ? data : null;
 		case 'updated': return ['take', 'give', 'catchup', 'resolve', 'finish', 'abort'].includes(command.action) ? data : null;
 	}
 }

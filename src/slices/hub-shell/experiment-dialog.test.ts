@@ -170,3 +170,35 @@ it('떠나지 않기로 해 실험에 이르지 못했으면 알림에서 다시
 	await vi.waitFor(() => expect(showResult).toHaveBeenCalledOnce());
 	expect(goto).toHaveBeenCalledOnce();
 });
+
+const conflicted = { ...managed, parent: 'a'.repeat(40), items: [{ id: '1'.repeat(64), label: '덱 paper', kind: 'text' }] };
+const caught = [{ state: 'updated' }, { ...managed, commit: 'c'.repeat(40) }] as const;
+
+it.each([
+	['가져온 것이 있으면', ...caught, '라이브의 변경을 가져왔습니다.'],
+	['가져올 것이 없으면', { state: 'unchanged', commit: managed.commit }, managed, '새로 가져올 것이 없습니다.'],
+	['고를 것이 남으면', { state: 'updated' }, conflicted, '라이브와 실험이 같은 곳을 다르게 고쳤습니다.']
+])('라이브 변경을 가져온 뒤 %s 그렇게 적는다', async (_, result, after, text) => {
+	answers.push(status(managed));
+	show('paper');
+	await vi.waitFor(() => expect(answers).toEqual([]));
+	answers.push(Response.json(result), status(after));
+	await press('라이브 변경 가져오기');
+	const told = () => [...document.querySelectorAll('[role=dialog] [role=status]')].map((one) => one.textContent.trim());
+	await vi.waitFor(() => expect(told()).toEqual([text]));
+});
+
+it('합치거나 버리는 것을 확인받는 동안에는 「취소」와 실행 단추만 두고, 취소하면 「닫기」가 돌아온다', async () => {
+	const names = () => [...document.querySelectorAll('[role=dialog] :is(button, a)')].map((one) => one.textContent.trim());
+	answers.push(status(managed));
+	show('paper');
+	await press('라이브에 합치기');
+	await vi.waitFor(() => expect(names()).toEqual(['취소', '라이브에 합치기 확인']));
+	await press('취소');
+	await vi.waitFor(() => expect(names()).toContain('닫기'));
+	answers.push(Response.json({ state: 'preview', token: 'd'.repeat(64), unlanded: 1, changed: 0, remote: null }));
+	await press('버리기');
+	await vi.waitFor(() => expect(names()).toEqual(['취소', '보관하고 버리기']));
+	await press('취소');
+	await vi.waitFor(() => expect(names()).toContain('닫기'));
+});

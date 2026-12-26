@@ -233,6 +233,8 @@ export function createBrowserExperiments(o: Service) {
 		} else return refused(409, '라이브 변경을 가져오는 중인지와 아직 해결하지 않은 항목을 확인하세요.');
 		if (result.problem === 'markers') return refused(409, '충돌 표시가 남아 있습니다. 실험 또는 라이브의 내용을 고르세요.');
 		if (result.problem) return refused(409, '라이브 변경을 가져오지 못했습니다. 파일과 남은 충돌을 다시 확인하세요.');
+		// 라이브의 커밋을 이미 모두 가진 실험은 그대로다
+		if (command.action === 'catchup' && !result.active && result.head === commit) return reply({ state: 'unchanged', commit });
 		o.changed(name);
 		return reply({ state: 'updated', ...(result.kept && { kept: { commit: result.kept.commit, files: result.kept.paths.length } }) });
 	}
