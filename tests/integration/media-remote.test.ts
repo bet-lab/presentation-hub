@@ -134,6 +134,7 @@ it('쓰는 법과 다르거나 라이브가 아닌 폴더, 없는 원격이면 �
 		raw('--content', second, '--remote', 'upstream'), raw('--content', join(second, 'media'), '--remote', 'origin')
 	]);
 	expect([missing.code, inside.code]).toEqual([1, 1]);
+	expect(missing.output).toContain('한 곳을 가리키는 원격이 필요합니다.');
 	expect(inside.output).toContain('맨 위 폴더');
 	await a('checkout', '-q', '-b', 'draft');
 	const draft = await command('--upload');

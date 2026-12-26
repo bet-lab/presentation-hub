@@ -2,6 +2,7 @@
 import { gitText } from '../../platform/git.server.ts';
 import { openGitRemote } from '../../platform/git-remote.server.ts';
 import { checkAnchor } from './checkout.server.ts';
+import { withFailureLog } from './failure-log.server.ts';
 import { experimentName, tracking, updateTracking, type SyncSite, type Tips } from './sync-refs.server.ts';
 import { ObjectName } from './write.values.ts';
 
@@ -27,15 +28,18 @@ async function advertised(site: SyncSite, git: Remote): Promise<Tips> {
 	return tips;
 }
 
+/** 화면은 가져오거나 올리지 못했다고만 답한다. 로그인이 풀렸는지, 닿지 않는지는 서버 로그에 남긴다. */
+const logged = <T>(job: () => Promise<T>) => withFailureLog('sync', job);
+
 /** 최초 허가 이후 원격 설정이 변경되어도 같은 회차에서 서로 다른 저장소를 읽고 쓰지 않는다. */
 export async function connect(site: SyncSite) {
-	const git = await openGitRemote(site.root, site.remote);
-	const observe = async (name: string) => (await advertised(site, git)).get(name) ?? null;
+	const git = await logged(() => openGitRemote(site.root, site.remote));
+	const observe = (name: string) => logged(async () => (await advertised(site, git)).get(name) ?? null);
 
 	/** 커밋의 객체만 받고 추적 목록은 그대로 둔다. 이미 가진 커밋이면 원격에 묻지 않는다. */
 	async function take(oid: string): Promise<void> {
 		checkAnchor(site);
-		if (await gitText(site.root, ['cat-file', '-t', oid]).catch(() => '') !== 'commit') await git.fetch([oid]);
+		if (await gitText(site.root, ['cat-file', '-t', oid]).catch(() => '') !== 'commit') await logged(() => git.fetch([oid]));
 	}
 
 	/** 가리키는 객체를 모두 확인한 뒤에만 앞서 본 추적 목록을 교체한다. */
@@ -43,7 +47,7 @@ export async function connect(site: SyncSite) {
 		const before = await tracking(site);
 		const tips = await advertised(site, git);
 		const main = tips.get('main');
-		if (!main) throw new Error('원격 main이 없습니다.');
+		if (!main) throw Object.assign(new Error('원격 main이 없습니다.'), { code: 'REMOTE_NO_MAIN' });
 		const ids = [...new Set(tips.values())];
 		checkAnchor(site);
 		await git.fetch(ids);
@@ -63,8 +67,8 @@ export async function connect(site: SyncSite) {
 		const ref = 'refs/heads/' + name;
 		checkAnchor(site);
 		try {
-			if (next) await git.push(ref, next);
-			else if (previous && experimentName(name)) await git.delete(ref, previous);
+			if (next) await logged(() => git.push(ref, next));
+			else if (previous && experimentName(name)) await logged(() => git.delete(ref, previous));
 			else return { remote: previous, problem: 'push' };
 		} catch {
 			let current;
@@ -82,5 +86,5 @@ export async function connect(site: SyncSite) {
 		return { remote: next, problem: null };
 	}
 
-	return { fetch, observe, take, deliver };
+	return { fetch: () => logged(fetch), observe, take, deliver };
 }

@@ -1,5 +1,6 @@
 /** 쓰기 큐 안에서 허가와 앞선 쓰기의 복구를 마친 호출자가 실행하는 동기화·공유 연산. */
 import { readHead } from './checkout.server.ts';
+import { logFailure } from './failure-log.server.ts';
 import { readExperiment } from './land-merge.server.ts';
 import { landCommit, type LandPorts, type LandReport } from './land.server.ts';
 import { readTransferFiles } from './committed-files.server.ts';
@@ -34,11 +35,12 @@ export type MediaProblem = 'offline' | 'absent' | 'oversize' | 'transfer';
 
 /**
  * 어느 매체가 왜 막혔는지는 화면에 싣지 않고 서버 로그에만 적는다. 거기서 이름을 찾아 그 메타 파일을 넣은 커밋을 볼 수 있다. 저장소에 닿지
- * 못한 것은 화면의 설명으로 충분하다.
+ * 못했으면 로그인이 풀렸는지, 연결이 없는지를 커밋을 나를 때와 같은 꼴의 줄로 적는다.
  */
 export function logTransfer(media: SyncMedia, error: unknown): MediaProblem {
 	const problem = media.problem(error);
 	if (problem !== 'offline') console.error(media.reason(error));
+	else if (error instanceof Error && error.cause) logFailure('sync', error.cause);
 	return problem;
 }
 

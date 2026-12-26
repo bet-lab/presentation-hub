@@ -41,6 +41,12 @@ export function failedGitCommand(cause: unknown): string | null {
 	return cause instanceof Error ? failures.get(cause) ?? null : null;
 }
 
+/** 실패에 그 하위 명령의 이름을 붙인다. */
+export function markGitFailure<E extends Error>(error: E, args: readonly string[]): E {
+	failures.set(error, subcommand(args));
+	return error;
+}
+
 /** 앞에 붙은 전역 옵션과 `-c`의 값은 건너뛴다. */
 function subcommand(args: readonly string[]): string {
 	const name = args.find((arg, i) => !arg.startsWith('-') && args[i - 1] !== '-c');
@@ -64,10 +70,7 @@ export async function objectPlace(root: string, folder: string): Promise<NodeJS.
 export async function gitBytes(root: string, args: readonly string[], options: GitOptions = {}): Promise<Buffer> {
 	const env = localEnvironment(options.index, options.objects ? await objectPlace(root, options.objects) : undefined);
 	return new Promise((resolve, refuse) => {
-		const reject = (error: Error) => {
-			failures.set(error, subcommand(args));
-			refuse(error);
-		};
+		const reject = (error: Error) => refuse(markGitFailure(error, args));
 		let inputFailure: Error | undefined;
 		const child = execFile('git', [...plain, ...args], {
 			cwd: root, env, encoding: 'buffer',
@@ -81,7 +84,8 @@ export async function gitBytes(root: string, args: readonly string[], options: G
 		});
 		// 자식이 끝나기 전에 임시 인덱스의 소유권을 놓지 않는다.
 		child.stdin?.on('error', (error) => { inputFailure = error; });
-		child.stdin?.end(options.input);
+		// 길이가 0인 입력도 쓰면 먼저 끝난 자식 때문에 EPIPE가 난다.
+		child.stdin?.end(options.input?.length ? options.input : undefined);
 	});
 }
 
