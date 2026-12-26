@@ -69,8 +69,8 @@
 	let main: HTMLElement | null = $state(null);
 	/** 머리줄 바로 다음 자리. 여기서 Tab 을 누르면 본문의 첫 조작부로 간다 */
 	let start: HTMLElement | null = $state(null);
-	/** 덱 편집 화면인지. 처음부터 없는 덱이면 편집기가 서지 않는다. 편집하는 동안 없어진 덱은 편집기가 남으므로 그대로 둔다 */
-	const editing = $derived(editingAt(page.route.id) && (editor.active || !page.data.missing));
+	/** 덱 편집 화면인지. 처음부터 없는 덱이거나 실험을 열지 못했으면 편집기가 서지 않는다. 편집하는 동안 없어진 덱은 편집기가 남으므로 그대로 둔다 */
+	const editing = $derived(editingAt(page.route.id) && (editor.active || (!page.error && !page.data.missing)));
 	const sidebar = untrack(() => createSidebarOpen(settings, () => editing));
 	let width = $state(untrack(() => SidebarWidth.clamped(settings.width)));
 	let resizing = $state(false);

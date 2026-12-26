@@ -83,6 +83,13 @@ test('없는 덱의 편집 주소는 편집기와 실패 알림 대신 덱 목�
 	await expect(page).toHaveURL((url) => url.pathname === '/decks');
 });
 
+test('없는 실험의 편집 주소도 편집기가 서지 않으므로 사이드바를 펼친 채 연다', async ({ page }) => {
+	expect((await page.goto('/w/spring-talk/decks/demo/edit'))?.status()).toBe(404);
+	await hydrated(page);
+	await expect(lost(page).getByRole('heading')).toHaveText('‘spring-talk’ 실험이 없습니다.');
+	await expect(sidebar(page)).toHaveAttribute('data-state', 'expanded');
+});
+
 test('편집하는 동안 덱이 없어져도 열어 둔 편집기를 걷지 않는다', async ({ page }) => {
 	const { promise: gone, resolve: remove } = Promise.withResolvers<void>();
 	await page.route('**/events', async (route) => {

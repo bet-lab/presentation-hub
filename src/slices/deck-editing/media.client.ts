@@ -46,6 +46,8 @@ export function pendingFiles(text: string, selected: ReadonlyMap<string, File>) 
 /** 덱마다 새 인스턴스를 만들고 createDeckSave에 request를 넘긴다. 탭을 떠날 때 둘 다 해제한다. */
 export function createDeckMedia(send: typeof fetch = fetch) {
 	const selected = new Map<string, File>();
+	/** selected 가운데 허브가 이미 /media/ 로 내주는 것 */
+	const served = new Set<string>();
 	const controller = new AbortController();
 
 	/** 파일의 확장자나 브라우저가 제시한 형식은 사용하지 않는다. 취소된 결과로 칸을 바꾸지 않는다. */
@@ -68,6 +70,13 @@ export function createDeckMedia(send: typeof fetch = fetch) {
 		} catch {
 			return { ok: false, message: '선택한 파일을 읽지 못했습니다.' };
 		}
+	}
+
+	/** 허브가 내주지만 내용 저장소에는 없는 파일을 다음 저장에 싣기만 한다. 무대는 그리던 주소를 그대로 쓴다. */
+	async function carry(file: File, signal?: AbortSignal) {
+		const picked = await select(file, signal);
+		if (picked.ok) served.add(picked.ref);
+		return picked;
 	}
 
 	/** 11B가 고정한 한 묶음의 원문에만 파일을 붙인다. 전송 뒤 편집은 다음 묶음의 원문을 따른다. */
@@ -139,7 +148,7 @@ export function createDeckMedia(send: typeof fetch = fetch) {
 	const chosen = (ref: string) => selected.has(ref);
 	const unsent = (ref: string) => selected.get(ref) ?? false;
 	/** 이 구간들이 쓰지만 아직 서버에 없는 파일. 무대가 저장을 기다리지 않고 그린다. */
-	const unsaved = (segments: readonly unknown[]) => usedFiles(segments, selected);
+	const unsaved = (segments: readonly unknown[]) => new Map([...usedFiles(segments, selected)].filter(([ref]) => !served.has(ref)));
 
-	return { select, request, chosen, unsent, unsaved, dispose };
+	return { select, carry, request, chosen, unsent, unsaved, dispose };
 }

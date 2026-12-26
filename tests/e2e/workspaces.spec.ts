@@ -6,6 +6,7 @@ import { expect, test, type Browser, type BrowserContext, type Locator, type Pag
 import { cleanAll } from '../helpers/clean-all.ts';
 import { contentRepo, gitIn, type ContentRepo } from '../helpers/content-repo.ts';
 import { deckJson, putDeck } from '../helpers/decks.ts';
+import { hydrated } from '../helpers/hub-screen.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
 
 // 작업 공간(내용 리포의 다른 워크트리)의 화면. 예제 내용을 git 리포로 만든 임시 내용 리포와 그 옆의 워크트리로 허브 하나를 띄운다.
@@ -50,10 +51,10 @@ async function openMenu(page: Page): Promise<void> {
 	await listed;
 }
 
-/** 페이지를 열고 하이드레이션이 끝날 때까지 기다린다(찾기 단추에 수정자 글자가 붙으면 끝난 것이다) */
+/** 페이지를 열고 하이드레이션이 끝날 때까지 기다린다 */
 async function open(page: Page, url: string): Promise<void> {
 	await page.goto(url);
-	await expect(page.locator('[data-slot="sidebar"] [data-slot="kbd"]').first()).toBeVisible({ timeout: WAIT });
+	await hydrated(page);
 }
 
 /**
