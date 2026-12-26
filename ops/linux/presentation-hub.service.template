@@ -1,0 +1,27 @@
+# 허브 서비스(systemd 사용자 서비스)의 틀. ops/linux/install.sh 가 대문자 자리 표시를 채워 쓴다. 이 파일에 기기의 경로를 적지 않는다
+[Unit]
+Description=Presentation Hub (@@NAME@@)
+# 몇 번 잇달아 실패해도 다시 띄우기를 그만두지 않는다
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+WorkingDirectory=@@CHECKOUT@@
+# 맨 앞의 콜론은 경로의 $ 를 환경 변수로 풀지 않게 한다
+ExecStart=":@@NODE@@" build/index.js
+Environment="HOST=127.0.0.1"
+Environment="PORT=@@PORT@@"
+Environment="PRESENTATION_CONTENT=@@CONTENT@@"
+Environment="HUB_CACHE_DIR=@@CACHE@@"
+Environment="HUB_DATA_DIR=@@DATA@@"
+Environment="BODY_SIZE_LIMIT=2105344"
+Environment="PATH=@@PATH@@"@@SYNC@@@@HOOKPROOF@@
+Restart=always
+RestartSec=2
+# 내릴 때 서버에만 먼저 알려 하던 저장을 마치게 한다. 서버가 끝나면 남은 자식(Git, 빌더, Chrome)을 끝낸다
+KillMode=mixed
+# 메모리가 모자라 자식 하나가 끝나도 서버는 내리지 않는다
+OOMPolicy=continue
+
+[Install]
+WantedBy=default.target

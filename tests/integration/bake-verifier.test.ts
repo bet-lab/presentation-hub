@@ -47,6 +47,12 @@ function setup() {
 	return { hub, inline, folder, close, run };
 }
 
+/** 브라우저가 끝내지 못했다고 알리는 요청의 대역. errorText 가 없으면 까닭을 모르는 것이다 */
+const failedRequest = (type: string, errorText?: string, { method = 'GET', answered = false } = {}) => ({
+	method: () => method, resourceType: () => type, failure: () => errorText === undefined ? null : { errorText },
+	existingResponse: () => answered ? {} : null
+});
+
 afterEach(() => { vi.useRealTimers(); });
 
 it('허브가 한 자리를 찍지 못하면 두 파일의 다시 그리기만 남기고 다음 자리는 다섯 검사를 모두 한다', async () => {
@@ -63,7 +69,7 @@ it('허브가 한 자리를 찍지 못하면 두 파일의 다시 그리기만 �
 
 it('늦은 요청 오류는 요청을 시작한 자리로 돌리고 응답이 온 자리의 촬영을 막지 않는다', async () => {
 	const { hub, run } = setup();
-	const request = { resourceType: () => 'image', failure: () => null };
+	const request = failedRequest('image');
 	hub.settle.mockImplementation(async (stop) => {
 		if (stop === 0) hub.emit('request', request);
 		if (stop === 1) hub.emit('requestfailed', request);
@@ -75,14 +81,17 @@ it('늦은 요청 오류는 요청을 시작한 자리로 돌리고 응답이 �
 	expect(report.checks).toHaveLength(15);
 });
 
-// Chrome 은 색인이 파일 끝에 있는 영상을 열 때 첫 요청을 스스로 끊는다. 실제로 끊는 것은 tests/e2e/check-scenes.spec.ts 의 tail-clip 이 본다
+// Chrome 은 색인이 파일 끝에 있는 영상을 열 때 첫 요청을 스스로 끊는다. 실제로 끊는 것은 tests/e2e/check-scenes.spec.ts 의 tail-clip 이 본다.
+// 옛 Chrome 은 크기만 묻는 요청(HEAD)의 답을 받고도 끊겼다고 알린다
 it.for([
-	{ type: 'media', why: 'net::ERR_ABORTED', ok: true },
-	{ type: 'media', why: 'net::ERR_CONNECTION_RESET', ok: false },
-	{ type: 'image', why: 'net::ERR_ABORTED', ok: false }
-])('$type 요청이 $why 로 끝나면 통과 여부는 $ok 다', async ({ type, why, ok }) => {
+	{ method: 'GET', type: 'media', why: 'net::ERR_ABORTED', answered: false, ok: true },
+	{ method: 'GET', type: 'media', why: 'net::ERR_CONNECTION_RESET', answered: false, ok: false },
+	{ method: 'GET', type: 'image', why: 'net::ERR_ABORTED', answered: false, ok: false },
+	{ method: 'HEAD', type: 'fetch', why: 'net::ERR_ABORTED', answered: true, ok: true },
+	{ method: 'HEAD', type: 'fetch', why: 'net::ERR_ABORTED', answered: false, ok: false }
+])('$type 의 $method 요청이 $why 로 끝나면(답을 받았는지 $answered) 통과 여부는 $ok 다', async ({ method, type, why, answered, ok }) => {
 	const { hub, run } = setup();
-	const request = { resourceType: () => type, failure: () => ({ errorText: why }) };
+	const request = failedRequest(type, why, { method, answered });
 	hub.settle.mockImplementation(async (stop) => {
 		if (stop === 0) { hub.emit('request', request); hub.emit('requestfailed', request); }
 		return 3;
