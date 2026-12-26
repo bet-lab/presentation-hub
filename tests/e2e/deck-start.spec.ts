@@ -69,6 +69,8 @@ test('첫 덱 문서를 닫은 뒤 실제 세대를 한 번 받고, 열어 둔 �
 		await expect(page.getByTestId('deck-list')).toHaveAttribute('data-generation', /.+/);
 		await expect(page.getByRole('button', { name: /^테마 오류/ })).toHaveText('테마 오류 1건');
 		await page.keyboard.press('Control+k');
+		// 장면은 치기 시작한 뒤에 보인다
+		await page.getByRole('dialog', { name: '명령 팔레트' }).getByRole('combobox').fill('sample-card');
 		await expect(page.getByRole('option', { name: 'sample-card' })).toBeVisible();
 		await page.keyboard.press('Escape');
 		await filter(page).fill('demo');
