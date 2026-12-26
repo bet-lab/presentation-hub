@@ -75,7 +75,7 @@ const marked = (id: string, over: { title?: string; hidden?: string; old?: strin
 				}] : [])
 			]
 		},
-		{ id: 'last', scene: 'full-image', sceneVersion: 1, seed: 1, props: { image: 'media:' + PICTURE, caption: '쓰는 그림' }, beats: [] }
+		{ id: 'last', scene: 'full-image', sceneVersion: 2, seed: 1, props: { image: 'media:' + PICTURE, caption: '쓰는 그림', fit: 'whole' }, beats: [] }
 	]
 });
 
