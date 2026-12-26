@@ -41,8 +41,11 @@ test('묶음 차례와 지정한 쪽을 열고 측정 위치 표시·측정값�
 	const copies = await clipboard(page);
 	await page.goto('/library');
 	const group = page.getByRole('region', { name: '규칙을 한눈에 보여 주는 화면' });
+	const pick = page.getByRole('group', { name: '묶음' }).getByRole('button', { name: '규칙을 한눈에 보여 주는 화면 ' + members.length });
+	await expect(pick).toHaveAttribute('aria-pressed', 'false');
+	await expect(group).toHaveCount(0);
+	await pick.click();
 	await expect(group).toContainText('세포 자동자를 처음 접하는 발표 청중');
-	await button(group, '묶음 보기').click();
 	await expect.poll(() => entries(page)).toEqual(members);
 	await expect(page).toHaveURL((url) => url.searchParams.get('set') === SET);
 	await button(group, '묶음 참조 복사').click();

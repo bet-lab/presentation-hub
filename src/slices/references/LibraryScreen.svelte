@@ -289,15 +289,13 @@
 	{#if data}
 		<div style:--covered={toolbar + 'px'} class={['library-columns grid items-start gap-4', selected && 'lg:grid-cols-[minmax(0,1fr)_minmax(22rem,36%)]']}>
 			<div bind:this={list} class="min-w-0 space-y-4">
-				{#each data.sets as set (set.id)}
-					<GroupView group={set} active={group?.id === set.id}
-						toggle={() => filter('set', group?.id === set.id ? null : set.id)}
-						copy={() => copy({ set: set.id })} />
-					{#if group?.id === set.id}
-						{#if !query.has('item')}{@render requests({ set: set.id }, data.writable)}{/if}
-						<LibraryUsage {data} target={{ set: set.id }} {copy} />
-					{/if}
-				{/each}
+				{#if data.sets.length}
+					<GroupView groups={data.sets} {group} toggle={(id) => filter('set', group?.id === id ? null : id)} copy={(set) => copy({ set })} />
+				{/if}
+				{#if group}
+					{#if !query.has('item')}{@render requests({ set: group.id }, data.writable)}{/if}
+					<LibraryUsage {data} target={{ set: group.id }} {copy} />
+				{/if}
 				{#if shown.length}
 					<div bind:this={grid} aria-label="참고 목록" role="group" class={['library-grid grid gap-3', filters.dense && 'dense']}>
 						{#each shown as entry, index (entry.key)}
