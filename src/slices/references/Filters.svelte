@@ -1,6 +1,7 @@
 <!-- 모든 거르개는 주소에서 복원하고 한글 조합 중에는 이동을 미룬다. -->
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import SmallTiles from '@lucide/svelte/icons/grid-3x3';
 	import NativeSelect from '$hub-ui/parts/NativeSelect.svelte';
 	import SearchField from '$hub-ui/parts/SearchField.svelte';
 	import ToggleButton from '$hub-ui/parts/ToggleButton.svelte';
@@ -43,7 +44,8 @@
 	</label>
 	<ToggleButton pressed={filters.favorites} onclick={() => change('favorites', filters.favorites ? null : '1')}>즐겨찾기</ToggleButton>
 	{#snippet end()}
-		<ToggleButton pressed={filters.dense} onclick={() => change('dense', filters.dense ? null : '1')}>작은 타일</ToggleButton>
+		<ToggleButton size="icon" class="[@media(hover:none)]:min-w-11" aria-label="작은 타일" title="작은 타일" pressed={filters.dense}
+			onclick={() => change('dense', filters.dense ? null : '1')}><SmallTiles /></ToggleButton>
 		{@render children()}
 	{/snippet}
 </Toolbar>

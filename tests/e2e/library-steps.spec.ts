@@ -26,3 +26,25 @@ test('항목을 넘기고 판정을 바꾸는 동안 「다음 항목」이 같�
 		await button(page, '닫기').click();
 	}
 });
+
+test('모은 종류가 둘이면 1280px 창에서도 도구 줄이 한 줄이고, 「작은 타일」은 이름이 있는 아이콘 단추다', async ({ page }) => {
+	await page.route('**/api/library', async (route) => {
+		const response = await route.fetch();
+		const list = await response.json();
+		const items = list.items.filter(({ kind }: { kind: string }) => ['site', 'deck'].includes(kind));
+		await route.fulfill({ response, json: { ...list, items, canvasVersions: {}, sets: [], statements: [], statementTags: [] } });
+	});
+	await page.setViewportSize({ width: 1280, height: 720 });
+	await page.goto('/library');
+	const bar = page.locator('[data-slot="toolbar"]');
+	await expect(bar.getByRole('group', { name: '종류' }).getByRole('button')).toHaveText(['전체', '사이트', '발표 자료']);
+	expect(await bar.evaluate((node: HTMLElement) => node.offsetHeight)).toBe(40);
+	const small = button(page, '작은 타일');
+	await expect(small).toHaveAttribute('title', '작은 타일');
+	expect(await small.evaluate((node: HTMLElement) => node.offsetWidth)).toBeLessThanOrEqual(32);
+	const width = () => page.locator('button[data-entry]').first().evaluate((node) => node.clientWidth);
+	const before = await width();
+	await small.press('Enter');
+	await expect(small).toHaveAttribute('aria-pressed', 'true');
+	expect(await width()).toBeLessThan(before);
+});
