@@ -66,7 +66,7 @@ Inspect custom themes in an actual deck. For offline delivery run `./.hub/bake <
 
 ## Compare an original and a variant
 
-Open `/scenes/?scene=hello--wide` for a variant whose `variantOf` is `hello`. The left stage shows the original and the right shows the variant. The hub checks the original's `preview.json` against both schemas and uses the original's beats on both sides. Read the explanation if the original is missing or the input is incompatible. Each gallery card and `변형만 열기` use the scene's own preview. Choose `비교로 돌아가기` to compare again or `원본만 열기` to select the original.
+Open `/scenes/?scene=hello--wide` for a variant whose `variantOf` is `hello`. The left stage shows the original and the right shows the variant. The hub checks the original's `preview.json` against both schemas and uses the original's beats on both sides. If the original is missing or its input is incompatible, the stage shows only the variant with its own preview and explains why. Each gallery card and `변형만 열기` use the scene's own preview. Choose `비교로 돌아가기` to compare again or `원본만 열기` to select the original.
 
 Drag between ticks, use the arrow keys for 1% steps and Home or End for the endpoints. Both stages share the theme and aspect ratio picked beside the progress bar. Without a pick they follow the deck chosen for `덱에 넣기`, or the default theme at 1280 × 720 when no deck is chosen. `time` and `seed` stay 0. CSS animations run independently, so drive synchronized movement with `progress`. Press `재생` to play from the current progress to the last beat, spending the scene's `beatDur` on each beat. Scenes without beats have no progress bar. The stages take no clicks or keys. Open a deck to try a scene that answers input.
 

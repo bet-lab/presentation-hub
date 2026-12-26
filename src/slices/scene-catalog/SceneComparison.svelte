@@ -49,7 +49,7 @@
 
 	// 미리보기 입력이 없으면 무대를 올리지 않으므로 기다릴 응답도 없다.
 	$effect(() => {
-		if (!comparison.first || comparison.first.previewError !== null) onPreview();
+		if (comparison.first.previewError !== null) onPreview();
 	});
 
 	function stopPlay() {
@@ -112,7 +112,7 @@
 		<h2 bind:this={heading} tabindex="-1" class="min-w-0 text-sm font-semibold wrap-anywhere outline-none focus-visible:ring-2 focus-visible:ring-ring">{current.name}</h2>
 		{#if comparison.second}
 			<span class="text-2xs text-muted-foreground">{comparisonText}</span>
-		{:else if solo}
+		{:else if current.variantOf !== null}
 			<span class="text-2xs text-muted-foreground">변형 단독</span>
 		{/if}
 		<div class="ml-auto">
@@ -124,7 +124,9 @@
 					{#if original}
 						<Button variant="ghost" onclick={() => showOriginal(original.id)}>원본만 열기</Button>
 					{/if}
-					<Button variant="outline" onclick={toggleSolo}>{solo ? '비교로 돌아가기' : '변형만 열기'}</Button>
+					{#if comparison.notice === null}
+						<Button variant="outline" onclick={toggleSolo}>{solo ? '비교로 돌아가기' : '변형만 열기'}</Button>
+					{/if}
 				</div>
 			{/if}
 			{@render tools()}
@@ -132,32 +134,30 @@
 	</div>
 	<div class="@container grid min-w-0 grid-cols-1 content-start gap-field p-pane md:p-page">
 		{#if comparison.notice}
-			<p role="status" class="rounded-md border bg-background p-pane wrap-anywhere text-warning">
-				두 장면을 비교할 수 없습니다. {comparison.notice}
+			<p role="status" class="wrap-anywhere text-muted-foreground">
+				원본과 나란히 볼 수 없어 이 장면만 보입니다. {comparison.notice}
 			</p>
 		{/if}
-		{#if comparison.first}
-			{@const first = comparison.first}
-			{#if first.previewError === null}
-				<!-- 멈춤점이 없는 장면은 진행도를 바꿔도 그림이 같다. 한 줄에 서는 폭에서는 진행도가 없어도 무대의 자리를 지킨다. -->
-				<div class="flex flex-wrap items-center gap-field @3xl:min-h-10.5">
-					{#if first.beats?.length}
-						<div class="min-w-0 flex-1 basis-md">
-							<SceneProgress {progress} beats={first.beats} playing={playing !== null} {seek} toggle={() => playing ? stopPlay() : play(first)} />
-						</div>
-					{/if}
-					<div class="@3xl:ml-auto"><PreviewLook themes={generation.themes} {theme} {ratio} {usual} {view} names={themeNames} /></div>
-				</div>
-			{/if}
-			<div class={comparison.second ? 'grid grid-cols-2 gap-field md:gap-pane' : 'mx-auto w-full max-w-5xl'}>
-				<ScenePlayer
-					{generation} scene={first} {look} {progress} playing={playing !== null} {onPreview} bind:status={firstStatus}
-					label={solo ? '변형' : current.variantOf ? '원본' : '장면'} named={current.variantOf !== null && !solo}
-				/>
-				{#if comparison.second}
-					<ScenePlayer {generation} scene={comparison.second} {look} {progress} playing={playing !== null} {onPreview} bind:status={secondStatus} label="변형" named />
+		{#if comparison.first.previewError === null}
+			<!-- 멈춤점이 없는 장면은 진행도를 바꿔도 그림이 같다. 한 줄에 서는 폭에서는 진행도가 없어도 무대의 자리를 지킨다. -->
+			<div class="flex flex-wrap items-center gap-field @3xl:min-h-10.5">
+				{#if comparison.first.beats?.length}
+					<div class="min-w-0 flex-1 basis-md">
+						<SceneProgress {progress} beats={comparison.first.beats} playing={playing !== null} {seek}
+							toggle={() => playing ? stopPlay() : play(comparison.first)} />
+					</div>
 				{/if}
+				<div class="@3xl:ml-auto"><PreviewLook themes={generation.themes} {theme} {ratio} {usual} {view} names={themeNames} /></div>
 			</div>
 		{/if}
+		<div class={comparison.second ? 'grid grid-cols-2 gap-field md:gap-pane' : 'mx-auto w-full max-w-5xl'}>
+			<ScenePlayer
+				{generation} scene={comparison.first} {look} {progress} playing={playing !== null} {onPreview} bind:status={firstStatus}
+				label={current.variantOf === null ? '장면' : comparison.second ? '원본' : '변형'} named={comparison.second !== null}
+			/>
+			{#if comparison.second}
+				<ScenePlayer {generation} scene={comparison.second} {look} {progress} playing={playing !== null} {onPreview} bind:status={secondStatus} label="변형" named />
+			{/if}
+		</div>
 	</div>
 </section>

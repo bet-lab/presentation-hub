@@ -107,8 +107,6 @@
 							<span class="text-3xs text-destructive">빌드 오류</span>
 						{:else if scene.previewError}
 							<span class="text-3xs text-destructive">{variant ? '단독 미리보기 오류' : '미리보기 오류'}</span>
-						{:else if scene.comparison?.ok === false}
-							<span class="text-3xs text-warning">비교 불가</span>
 						{:else if variant || family.length > 1}
 							<span class="text-3xs text-muted-foreground">{variant ? '변형' : '원본'}</span>
 						{/if}
