@@ -30,6 +30,13 @@ describe('페이지 목록', () => {
 		expect(pageAt('/(hub)/(live)/scenes')).toBe(SCENES);
 	});
 
+	it('바로 그 페이지인지는 아래에 있는 편집 화면이나 최종본과 가린다', () => {
+		for (const route of ['/(hub)/(live)/decks', '/(hub)/w/[name]/decks']) expect(DECKS.route.is(route)).toBe(true);
+		for (const route of ['/(hub)/(live)/decks/[id]/edit', '/(hub)/w/[name]/decks/[id]/edit', '/(hub)/(live)/decks/finals', '/(hub)/(live)/scenes', null]) {
+			expect(DECKS.route.is(route)).toBe(false);
+		}
+	});
+
 	it('작업 공간 화면에서도 지금 페이지를 안다', () => {
 		expect(pageAt('/(hub)/w/[name]/decks')).toBe(DECKS);
 		expect(pageAt('/(hub)/w/[name]/decks/[id]/edit')).toBe(DECKS);

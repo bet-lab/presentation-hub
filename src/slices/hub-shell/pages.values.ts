@@ -64,6 +64,11 @@ export class PageRoute {
 	holds(routeId: string | null): boolean {
 		return routeId !== null && (under(routeId, this.live.id) || under(routeId, this.workspace.id));
 	}
+
+	/** 지금 경로 이름이 바로 이 페이지인지. 덱의 편집 화면이나 최종본처럼 그 아래에 따로 있는 화면은 아니다 */
+	is(routeId: string | null): boolean {
+		return routeId === this.live.id || routeId === this.workspace.id;
+	}
 }
 
 /** 페이지 하나 */

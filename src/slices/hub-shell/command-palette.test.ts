@@ -4,8 +4,8 @@ import { showPalette } from './palette-harness.svelte.ts';
 import type { PaletteAction } from './palette-actions.svelte.ts';
 import type { PaletteSceneJson } from './shell-generation.wire.ts';
 
-const page = vi.hoisted((): { route: { id: string }; params: { id?: string }; url: URL } =>
-	({ route: { id: '' }, params: {}, url: new URL('http://hub.test/scenes') }));
+const page = vi.hoisted((): { route: { id: string }; params: { id?: string }; url: URL; state: App.PageState } =>
+	({ route: { id: '' }, params: {}, url: new URL('http://hub.test/scenes'), state: {} }));
 vi.mock('$app/state', () => ({ page }));
 const goto = vi.hoisted(() => vi.fn());
 vi.mock('$app/navigation', () => ({ goto }));
@@ -16,6 +16,7 @@ const LIBRARY = { items: [{ id: 'site-one', title: '차분한 표', tags: [] }],
 const EMPTY = '찾는 것이 없습니다.';
 
 let close: (() => Promise<void>) | undefined;
+let turn: (open: boolean) => void;
 /** 주소마다 다음 답을 손으로 준다 */
 let asked: { url: string; answer: (response: Response) => void }[];
 
@@ -23,6 +24,9 @@ beforeEach(() => {
 	asked = [];
 	page.route.id = '/(hub)/(live)/scenes';
 	page.params = {};
+	page.url = new URL('http://hub.test/scenes');
+	page.state = {};
+	goto.mockClear();
 	vi.stubGlobal('fetch', vi.fn((url: string) => new Promise<Response>((answer) => asked.push({ url, answer }))));
 	// 시험의 문서에는 배치가 없다
 	vi.stubGlobal('ResizeObserver', function observer() { return { observe() {}, unobserve() {}, disconnect() {} }; });
@@ -37,7 +41,7 @@ afterEach(async () => {
 });
 
 const show = (o: Partial<Parameters<typeof showPalette>[0]> = {}) => {
-	({ close } = showPalette({ actions: [], scenes: [], sceneList: 'ready', onscenes: () => {}, workspace: null, ...o }));
+	({ close, turn } = showPalette({ actions: [], scenes: [], sceneList: 'ready', onscenes: () => {}, workspace: null, ...o }));
 };
 /** 이 주소로 보낸 아직 답하지 않은 요청 가운데 가장 앞의 것에 답한다 */
 const answer = async (url: string, response: Response) => {
@@ -124,7 +128,7 @@ it('찾는 말을 친 채 다시 받은 목록에서 빠진 덱의 줄은 남지
 
 it('장면은 화면의 이름과 id를 함께 보이고, 낱말의 차례를 바꿔 이름으로 찾아도 나온다', async () => {
 	show({ scenes: [
-		{ id: 'comparison', name: '두 안 비교', search: '?scene=comparison' }, { id: 'two-column', name: '두 단', search: '?scene=two-column' }
+		{ id: 'comparison', name: '두 안 비교' }, { id: 'two-column', name: '두 단' }
 	] });
 	await answer('/decks.json', Response.json(DECKS));
 	await answer('/api/library', Response.json(LIBRARY));
@@ -174,11 +178,59 @@ it('테마를 이름으로 찾아 고르면 그 테마를 고른 테마 화면�
 	await search('시야');
 	await vi.waitFor(() => expect(options()).toEqual(['밤의 시야 night-field']));
 	(await row('밤의 시야')).click();
-	expect(goto).toHaveBeenCalledWith('/(hub)/(live)/themes?theme=night-field', { replace: false, shallow: false, reset: true });
+	expect(goto).toHaveBeenCalledExactlyOnceWith('/(hub)/(live)/themes?theme=night-field', undefined);
+});
+
+it('이미 그 화면이면 보던 덱과 화면비, 거르개를 지키고 고른 것만 바꾼다', async () => {
+	const stay = { reset: false, shallow: true, persistState: true };
+	const choose = async (words: string) => {
+		show({ scenes: [SCENE] });
+		await answer('/decks.json', Response.json(DECKS));
+		await answer('/api/library', Response.json({ ...LIBRARY, themes: [{ id: 'night-field', name: '밤의 시야', status: 'candidate' }] }));
+		await search(words);
+		(await row(words)).click();
+		await vi.waitFor(() => expect(goto).toHaveBeenCalledOnce());
+		await close?.();
+		const call: unknown = goto.mock.lastCall;
+		goto.mockClear();
+		return call;
+	};
+	page.url = new URL('http://hub.test/scenes?scene=pan-board&deck=demo&ratio=16:10');
+	expect(await choose('두 단')).toEqual(['/(hub)/(live)/scenes?scene=two-column&deck=demo&ratio=16%3A10', { ...stay, replace: true, state: {} }]);
+
+	page.route.id = '/(hub)/(live)/themes';
+	page.url = new URL('http://hub.test/themes?deck=demo&stop=3&large=1&theme=paper&request=one');
+	page.state = { opened: true };
+	expect(await choose('밤의 시야')).toEqual(['/(hub)/(live)/themes?deck=demo&stop=3&large=1&theme=night-field', { ...stay, replace: true, state: { opened: true } }]);
+
+	// 참고의 상세는 닫힌 화면에서 열 때만 방문 기록을 쌓는다. 보던 묶음에 없는 참고일 수 있어 묶음은 비운다.
+	page.route.id = '/(hub)/(live)/library';
+	page.url = new URL('http://hub.test/library?set=reading&mark=like');
+	page.state = {};
+	expect(await choose('차분한 표')).toEqual(['/(hub)/(live)/library?mark=like&item=site-one', { ...stay, replace: false, state: { opened: true } }]);
+	page.url = new URL('http://hub.test/library?item=site-two&piece=page-2');
+	page.state = { opened: true };
+	expect(await choose('차분한 표')).toEqual(['/(hub)/(live)/library?item=site-one', { ...stay, replace: true, state: { opened: true } }]);
+});
+
+it('다시 열어 목록을 새로 받는 동안에도 앞에서 안 쓰기 권한으로 동작을 고른다', async () => {
+	const run = vi.fn();
+	show({ actions: [action('new-deck', '새 덱', { writes: true, run })] });
+	await answer('/decks.json', Response.json(DECKS));
+	await answer('/api/library', Response.json(LIBRARY));
+	turn(false);
+	await vi.waitFor(() => expect(options()).toEqual([]));
+	turn(true);
+	const input = await search('새 덱');
+	const create = await row('새 덱');
+	expect(asked.map(({ url }) => url)).toContain('/api/library');
+	await vi.waitFor(() => expect([create.getAttribute('aria-disabled'), create.getAttribute('aria-selected')]).toEqual(['false', 'true']));
+	input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+	await vi.waitFor(() => expect(run).toHaveBeenCalledOnce());
 });
 
 const MANY = { decks: [1, 2, 3, 4, 5, 6, 7].map((n) => ({ id: 'deck-' + n, title: `덱 ${n}`, edited: n })) };
-const SCENE: PaletteSceneJson = { id: 'two-column', name: '두 단', search: '?scene=two-column' };
+const SCENE: PaletteSceneJson = { id: 'two-column', name: '두 단' };
 
 it('치기 전에는 최근에 고친 덱 다섯, 동작, 페이지 차례로 두고, 치면 모든 덱과 장면, 참고에서 찾고, 지우면 처음으로 돌아온다', async () => {
 	show({ scenes: [SCENE], actions: [action('new-deck', '새 덱')] });

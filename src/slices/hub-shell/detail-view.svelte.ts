@@ -14,10 +14,21 @@ type Place = { y: number; id: string };
 /** 같은 페이지에서 ? 뒤만 바꿔 이동한다. 페이지의 배선이 제 경로 이름으로 짓는다 */
 export type DetailGo = (search: Search, options: DetailMove) => Promise<void>;
 
+const has = (search: string, names: readonly string[]) => names.some((name) => ViewQuery.of(search).get(name) !== null);
+
+/** ? 뒤만 바꾸는 이동의 선택값. 상태는 새로 고쳐도 그 방문 기록에 남는다 */
+const shallow = (replace: boolean, state: App.PageState): DetailMove => ({ replace, reset: false, shallow: true, state, persistState: true });
+
+/** 같은 화면에서 보기만 바꾼다. 연 상세는 연 채로 둔다 */
+export const keepMove = (): DetailMove => shallow(true, page.state);
+
+/** 화면 밖(명령 팔레트)에서 상세를 연다. 닫힌 화면에서 열면 쌓고, 이미 열려 있으면 바꿔 쓴다 */
+export const openMove = (details: readonly string[]): DetailMove =>
+	has(currentViewSearch(), details) ? keepMove() : shallow(false, { opened: true });
+
 /** 되짚는 이동이 끝났다는 알림을 기다리는 가장 긴 시간(ms). 다른 이동이 끼어들면 알림이 오지 않는다 */
 const LANDING = 1000;
 
-const has = (search: string, names: readonly string[]) => names.some((name) => ViewQuery.of(search).get(name) !== null);
 const without = (search: string, names: readonly string[]) =>
 	names.reduce((query, name) => query.with(name, null), ViewQuery.of(search)).search;
 const place = (focused: Element | null): Place => ({ y: window.scrollY, id: focused?.id ?? '' });
@@ -49,7 +60,7 @@ export function createDetailView(go: DetailGo, details: readonly string[], forms
 
 	const current = (): Search => shown ?? ViewQuery.of(currentViewSearch()).search;
 	const step = (search: Search, replace: boolean, state: App.PageState) =>
-		moving = go(search, { replace, reset: false, shallow: true, state, persistState: true });
+		moving = go(search, shallow(replace, state));
 
 	function leave() {
 		beside = !!opener?.isConnected && visible(opener);

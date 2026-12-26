@@ -1,4 +1,5 @@
 /** 상세나 크게 보기를 여닫는 방문 기록. 여는 것만 쌓이고, 뒤로 가기는 화면을 떠나지 않고 연 것만 닫는다. */
+import { readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { expect, type Locator, type Page } from '@playwright/test';
 import { HUB } from '../helpers/build.ts';
@@ -126,6 +127,23 @@ test('요청의 상세와 작업 공간의 네 화면도 같고, 주소로 바�
 	}
 	await page.setViewportSize(SIZES[0]);
 	for (const screen of [...Object.values(screens).map((make) => make(page)), requests(SIZES[0].width)]) await walk(page, url + '/w/paper', screen);
+
+	// 상세나 크게 보기를 연 동안 새 세대가 와도, 닫은 뒤 한 번 뒤로 가면 앞 화면이다.
+	const css = join(root, 'themes', PAPER, 'theme.css');
+	for (const make of [screens['참고의 상세'], screens['테마의 크게 보기']]) {
+		const { path, opener, opened, close } = make(page);
+		await page.goto(url + '/decks');
+		await page.goto(url + path);
+		await opener.click(OPEN);
+		await expect(opened).toBeVisible(OPEN);
+		const read = page.waitForResponse((response) => response.url().includes('__data.json'), OPEN);
+		await writeFile(css, (await readFile(css, 'utf8')) + '\n');
+		await (await read).finished();
+		await close.click();
+		await expect(opened).toHaveCount(0);
+		await page.goBack();
+		await expect(page).toHaveURL(url + '/decks');
+	}
 
 	await page.goto(url + '/decks');
 	await page.goto(url + '/library?item=deck-cellular-automata');

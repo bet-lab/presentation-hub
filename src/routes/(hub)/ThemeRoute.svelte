@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { invalidateAll } from '$app/navigation';
+	import { refreshAll } from '$app/navigation';
 	import { createDetailView, currentGeneration, type DetailGo } from '../../slices/hub-shell/index.ts';
 	import { ThemePage } from '../../slices/themes/index.ts';
 	import { SourceStrip, readCatalog, createEditor, keepDrafts, openEvents } from '../../slices/references/index.ts';
@@ -14,5 +14,5 @@
 </script>
 
 <ThemePage Requests={ReferenceRequests} {workspace} {eventsUrl} move={view.move} query={view.search} generation={summary.current} pending={summary.pending}
-	refresh={invalidateAll} format={formatReference} openEditor={createEditor} {keepDrafts} {openEvents} {watchPicture} Sources={SourceStrip}
+	refresh={refreshAll} format={formatReference} openEditor={createEditor} {keepDrafts} {openEvents} {watchPicture} Sources={SourceStrip}
 	readDirectory={(raw) => readCatalog(raw, { group, statement, format: formatReference })} />

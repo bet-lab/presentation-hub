@@ -13,7 +13,8 @@ const Framed: Component<Props> = (internals, props) => {
 };
 
 // 틀 없이 팔레트만 연 채로 띄운다. command-palette.test.ts 만 부른다. 시험 파일은 화면을 띄우는 패키지를 부를 수 없고, 사이드바의 값은 .svelte.ts 만 걸 수 있다.
-export function showPalette(props: Omit<Props, 'open'>) {
-	const screen = mount(Framed, { target: document.body, props: { ...props, open: true } });
-	return { close: () => unmount(screen) };
+export function showPalette(given: Omit<Props, 'open'>) {
+	const props = $state({ ...given, open: true });
+	const screen = mount(Framed, { target: document.body, props });
+	return { close: () => unmount(screen), turn: (open: boolean) => { props.open = open; } };
 }

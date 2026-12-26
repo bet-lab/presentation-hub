@@ -7,7 +7,7 @@
 -->
 <script lang="ts">
 	import { onMount, untrack, type Snippet } from 'svelte';
-	import { invalidateAll } from '$app/navigation';
+	import { refreshAll } from '$app/navigation';
 	import { page } from '$app/state';
 	import * as SidebarPart from '$hub-ui/ui/sidebar/index.ts';
 	import CommandPalette from './CommandPalette.svelte';
@@ -57,7 +57,7 @@
 	const scenes = $derived(summary.current ? paletteScenesOf(summary.current) : []);
 	/** 첫 문서가 스스로 받던 세대는 다시 받고, 서버가 뒤에 보내기로 한 세대는 레이아웃을 다시 읽어야 새로 온다 */
 	const readScenes = (): void => {
-		if ('pending' in generation) void invalidateAll();
+		if ('pending' in generation) void refreshAll();
 		else summary.retry();
 	};
 
@@ -75,7 +75,7 @@
 	let tableOpen = $state(false);
 	/** 머리줄의 메뉴가 여는 실험 창. 팔레트의 「새 실험」도 이것으로 연다 */
 	let experiment = $state<ExperimentMode | null>(null);
-	const actions = $derived(shellActions({ workspace, current, newExperiment: () => (experiment = 'create') }));
+	const actions = $derived(shellActions({ workspace, routeId: page.route.id, newExperiment: () => (experiment = 'create') }));
 	// 수정자 글자는 브라우저가 알리는 플랫폼 이름으로 정하므로 하이드레이션 뒤에 안다
 	let modifier = $state<ModifierKeyLabel | null>(null);
 

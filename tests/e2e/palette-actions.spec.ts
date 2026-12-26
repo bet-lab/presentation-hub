@@ -28,4 +28,21 @@ test('팔레트의 새 덱은 어느 화면에서나 덱 목록의 새 덱 창�
 	await page.keyboard.press('Enter');
 	await expect(dialog).toBeVisible({ timeout: 45_000 });
 	await expect(page).toHaveURL(site.url + '/decks?view=table&q=book');
+
+	// 덱 목록 아래에 있는 화면에서는 목록으로 옮겨 가 연다. 뒤로 가면 보던 화면이다
+	for (const path of ['/decks/demo/edit', '/decks/finals']) {
+		await page.goto(site.url + path);
+		await hydrated(page);
+		await page.keyboard.press('ControlOrMeta+k');
+		await expect(search).toBeFocused();
+		await page.keyboard.type('새 덱');
+		await expect(palette.getByRole('option', { name: '새 덱' })).toHaveAttribute('aria-selected', 'true');
+		await page.keyboard.press('Enter');
+		await expect(dialog.getByLabel('제목')).toBeFocused({ timeout: 45_000 });
+		await expect(page).toHaveURL(site.url + '/decks');
+		await page.keyboard.press('Escape');
+		await expect(dialog).toHaveCount(0);
+		await page.goBack();
+		await expect(page).toHaveURL((url) => url.pathname === path);
+	}
 });

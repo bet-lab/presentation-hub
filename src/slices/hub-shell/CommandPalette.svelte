@@ -19,6 +19,7 @@
 	import * as Command from '$hub-ui/ui/command/index.ts';
 	import { useSidebar } from '$hub-ui/ui/sidebar/index.ts';
 	import { PAGE_ICONS } from './page-icons.svelte.ts';
+	import { keepMove, openMove } from './detail-view.svelte.ts';
 	import { DECKS, LIBRARY, SCENES, PAGES, THEMES, pageAt, type HubPage } from './pages.values.ts';
 	import type { PaletteAction } from './palette-actions.svelte.ts';
 	import { paletteItemKind, readPaletteCatalog, type PaletteItem, type PaletteTheme } from './palette-items.wire.ts';
@@ -28,6 +29,8 @@
 	import { paletteDeckName, recentDecks, type PaletteDeckJson } from './palette-decks.wire.ts';
 	import type { PaletteSceneJson } from './shell-generation.wire.ts';
 	import type { ShellWorkspaceJson } from './shell-workspace.wire.ts';
+	import { ViewQuery } from './view-query.values.ts';
+	import { currentViewSearch } from './view-state.svelte.ts';
 
 	let {
 		open = $bindable(false),
@@ -135,7 +138,6 @@
 	const load = async (): Promise<void> => {
 		started += 1;
 		const mine = started;
-		writable = false;
 		// 앞서 받은 목록은 보이는 채로 다시 받는다
 		if (itemList === 'failed') itemList = 'loading';
 		if (deckList === 'failed') deckList = 'loading';
@@ -208,34 +210,40 @@
 		action.run();
 	}
 
+	/** 그 화면에 이미 있으면 보던 덱, 화면비, 거르개를 지키고 고른 것만 바꾼다. drop 은 앞에 고른 것에만 맞는 이름이다. */
+	const choose = (same: boolean, name: string, id: string, drop: readonly string[] = []) =>
+		drop.reduce((query, old) => query.with(old, null), ViewQuery.of(same ? currentViewSearch() : '')).with(name, id).search;
+
 	const selectTheme = (id: string): void => {
 		leave();
-		const search = `?theme=${encodeURIComponent(id)}` as const;
-		const same = THEMES.route.holds(page.route.id);
+		const same = THEMES.route.is(page.route.id);
+		const search = choose(same, 'theme', id, ['request']);
 		void goto(workspace === null
 			? resolve(`/(hub)/(live)/themes${search}`)
 			: resolve(`/(hub)/w/[name]/themes${search}`, { name: workspace.name }),
-			{ replace: same, shallow: same, reset: !same });
+			same ? keepMove() : undefined);
 	};
 
-	/** 팔레트에서 같은 화면의 다른 항목을 고르면 보기를 바꿀 뿐이다. */
+	/** 보던 묶음에 없는 참고일 수 있어 묶음은 비운다. */
 	const selectItem = (id: string): void => {
 		leave();
-		const search = `?item=${encodeURIComponent(id)}` as const;
-		const same = LIBRARY.route.holds(page.route.id);
+		const same = LIBRARY.route.is(page.route.id);
+		const search = choose(same, 'item', id, ['set', 'piece', 'sheet', 'member', 'request']);
 		void goto(workspace === null
 			? resolve(`/(hub)/(live)/library${search}`)
 			: resolve(`/(hub)/w/[name]/library${search}`, { name: workspace.name }),
-			{ replace: same, shallow: same, reset: !same });
+			same ? openMove(['item']) : undefined);
 	};
 
+	/** 장면 화면이 같은 이름(scene)으로 고른 장면을 읽는다. */
 	const pick = (scene: PaletteSceneJson): void => {
 		leave();
-		const same = SCENES.route.holds(page.route.id);
+		const same = SCENES.route.is(page.route.id);
+		const search = choose(same, 'scene', scene.id);
 		void goto(workspace === null
-			? resolve(`/(hub)/(live)/scenes${scene.search}`)
-			: resolve(`/(hub)/w/[name]/scenes${scene.search}`, { name: workspace.name }),
-			{ replace: same, shallow: same, reset: !same });
+			? resolve(`/(hub)/(live)/scenes${search}`)
+			: resolve(`/(hub)/w/[name]/scenes${search}`, { name: workspace.name }),
+			same ? keepMove() : undefined);
 	};
 </script>
 

@@ -10,7 +10,7 @@ import type { Component } from 'svelte';
 import { goto } from '$app/navigation';
 import { resolve } from '$app/paths';
 import { counterpart } from './counterpart.svelte.ts';
-import { DECKS, type HubPage } from './pages.values.ts';
+import { DECKS } from './pages.values.ts';
 import type { ShellWorkspaceJson } from './shell-workspace.wire.ts';
 import { ViewQuery } from './view-query.values.ts';
 import { currentViewSearch } from './view-state.svelte.ts';
@@ -31,15 +31,15 @@ export type PaletteAction = {
 /** 어느 화면에서나 하는 동작. 라이브로 가기는 작업 공간 화면에만 있다 */
 export function shellActions(o: {
 	workspace: ShellWorkspaceJson | null;
-	/** 지금 페이지. 목록에 없는 주소면 null 이다 */
-	current: HubPage | null;
+	/** 지금 경로 이름. 맞는 라우트가 없으면 null 이다 */
+	routeId: string | null;
 	/** 새 실험 창을 연다 */
 	newExperiment: () => void;
 }): PaletteAction[] {
-	const { workspace, current } = o;
+	const { workspace, routeId } = o;
 	const dark = mode.current === 'dark';
 	return [
-		{ name: 'new-deck', label: '새 덱', words: ['덱 만들기', '추가'], Icon: PlusIcon, writes: true, run: () => newDeck(workspace, current === DECKS) },
+		{ name: 'new-deck', label: '새 덱', words: ['덱 만들기', '추가'], Icon: PlusIcon, writes: true, run: () => newDeck(workspace, DECKS.route.is(routeId)) },
 		{ name: 'new-experiment', label: '새 실험', words: ['실험 만들기', '브랜치', '추가'], Icon: GitBranchIcon, writes: false, run: o.newExperiment },
 		...(workspace === null ? [] : [{
 			name: 'live', label: '라이브로 가기', words: ['실험 나가기'], Icon: RadioIcon, writes: false,

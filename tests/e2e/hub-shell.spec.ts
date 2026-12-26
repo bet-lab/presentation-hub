@@ -797,5 +797,9 @@ test('390px에서 시트 위의 팔레트로 참고를 선택하면 두 층이 �
 	await expect(page).toHaveURL((url) => url.pathname === '/library' && url.searchParams.get('item') === DECK);
 	await expect(page.getByRole('dialog')).toHaveCount(0);
 	await expect(detail(page)).toBeVisible();
-	expect(await page.evaluate(() => history.length)).toBe(before);
+	// 연 상세만 방문 기록에 쌓인다. 뒤로 가면 참고 화면에 남고 상세만 닫힌다.
+	expect(await page.evaluate(() => history.length)).toBe(before + 1);
+	await page.goBack();
+	await expect(page).toHaveURL((url) => url.pathname === '/library' && !url.searchParams.has('item'));
+	await expect(detail(page)).toHaveCount(0);
 });

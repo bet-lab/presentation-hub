@@ -1,6 +1,6 @@
 <!-- 같은 작업 공간의 목록, 알림과 세대를 함께 연다. -->
 <script lang="ts">
-	import { goto, invalidateAll } from '$app/navigation';
+	import { goto, refreshAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { createDetailView, currentGeneration } from '../../../../../slices/hub-shell/index.ts';
 	import { Library } from '../../../../../slices/references/index.ts';
@@ -19,6 +19,6 @@
 </svelte:head>
 
 <Library Requests={ReferenceRequests} workspace={data.workspace.name} api={resolve('/api/w/[name]/library', { name: data.workspace.name })} eventsUrl={resolve('/w/[name]/events', { name: data.workspace.name })}
-	generation={summary.current} pending={summary.pending} query={view.search} refresh={invalidateAll}
+	generation={summary.current} pending={summary.pending} query={view.search} refresh={refreshAll}
 	readers={{ group, statement, format: formatReference }} GroupView={ReferenceSet} Row={StatementRow}
 	move={view.move} />
