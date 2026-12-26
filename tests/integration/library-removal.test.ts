@@ -277,6 +277,25 @@ describe('참고, 애셋, 묶음 지우기', { timeout: 150_000 }, () => {
 		expect((await listed(hub, paper)).ids).toEqual(kept.ids);
 	});
 
+	it('실험에서 지운 자료를 라이브가 쓰기 시작했으면 지운 쪽과 쓰는 곳을 바르게 알리고, 라이브에서 빼면 가져온다', async () => {
+		const repo = await stocked();
+		await experiment(repo.root);
+		const hub = await repo.start();
+		const catchup = async () => answer(await send(hub, 'POST', '/api/experiments', {
+			'if-match': (await fetch(hub.url + '/api/experiments?name=paper')).headers.get('etag') ?? ''
+		}, { name: 'paper', action: 'catchup' }));
+		const member = async (change: object) =>
+			expect((await send(hub, 'PUT', '/api/library/sets/spare', { 'if-match': (await listed(hub)).tag('sets/spare') }, change)).status, hub.output()).toBe(204);
+
+		await removed(hub, 'items/site-loose', paper);
+		await member({ add: { item: 'site-loose' } });
+		expect(await catchup()).toEqual([409, { message: '이 실험에서 지운 참고를 라이브에서 쓰고 있어 가져오지 않았습니다. 실험은 그대로입니다. 라이브의 쓰는 곳에서 먼저 뺀 뒤 다시 가져오세요.\n' +
+			'「남는 참고」: 묶음 「빈 묶음」에서 쓰고 있어 지우지 않았습니다.' }]);
+		await member({ remove: { item: 'site-loose' }, at: 0 });
+		expect(await catchup()).toEqual([200, { state: 'updated' }]);
+		expect((await listed(hub, paper)).ids).not.toContain('site-loose');
+	});
+
 	it('읽기 전용인 자료와, 외부 변경 때문에 쓰기를 멈춘 동안에는 지우지 않는다', async () => {
 		const repo = await stocked();
 		await experiment(repo.root);
