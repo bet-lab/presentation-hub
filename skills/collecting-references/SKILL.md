@@ -61,7 +61,7 @@ pnpm --dir "$HUB" ref:canvas "$CANVAS" --from site-coast --slug coast
 
 - Read the result at `/w/<name>/library?item=<item-id>` in the experiment you took over. For example, open the sea piece of `taste-coast` with `?item=taste-coast&piece=sea` and copy `item:taste-coast/sea`. Check a set's order with `?set=<set-id>` and refer to it as `set:<set-id>`.
 - The screen cannot save while you hold the experiment. For a person to record a judgment, open an experiment the hub owns, or live (`/library`) after landing. If another person's change shows up in the same file, compare the draft with the latest value and let the person choose. Never land just to open a screen.
-- Save drafts before leaving the reference screen. When your judgment and the other side's are opposite, press Save my draft (`내 초안 저장`), check the reasons that remain and finish with Save judgment (`판정 저장`). If notifications drop, wait for the reconnection. If the item was deleted and only the draft is left, copy the text you need first.
+- Save drafts before leaving the reference screen. When your judgment and the other side's are opposite, press Save what I wrote (`내가 쓴 값 저장`), check the reasons that remain and finish with Save judgment (`평가 저장`). If notifications drop, wait for the reconnection. If the item was deleted and only the draft is left, copy the text you need first.
 
 ## Find themes built from collected references
 
