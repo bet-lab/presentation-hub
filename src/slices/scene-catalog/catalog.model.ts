@@ -22,11 +22,6 @@ export class RootListing {
 	) {}
 }
 
-export class IgnoredFolder {
-	declare private readonly nominal: void;
-	constructor(readonly root: HubRoot | ContentRoot, readonly name: FolderName) {}
-}
-
 export class InvalidFolderId {
 	declare private readonly nominal: void;
 	constructor(readonly root: HubRoot | ContentRoot, readonly name: FolderName) {}
@@ -42,7 +37,7 @@ export class MissingEntry {
 	constructor(readonly root: HubRoot | ContentRoot, readonly name: FolderName) {}
 }
 
-export type SkippedFolder = IgnoredFolder | InvalidFolderId | MissingDefinition | MissingEntry;
+export type SkippedFolder = InvalidFolderId | MissingDefinition | MissingEntry;
 
 // ---------- 장면이 속한 뿌리 ----------
 

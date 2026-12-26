@@ -44,6 +44,15 @@ describe('toScanResult', () => {
 		expect(result.skipped.map((item) => item.path)).toEqual(['(이름 오류)', 'ok/bad\\file', 'half']);
 		expect(result.skipped.every((item) => item.reason.length > 0)).toBe(true);
 	});
+
+	it('장면이 함께 쓰는 폴더와 숨은 폴더, 설치 폴더는 고칠 것이 없으므로 알리지 않는다', () => {
+		const result = toScanResult({ hub: [], content: [
+			folder('_shared', '/c', ['tone.css', 'bad\\file']), folder('.git', '/c', []), folder('node_modules', '/c', []),
+			folder('Bad name', '/c', ['scene.ts', 'mount.ts']), folder('ok', '/c', ['scene.ts', 'mount.ts'])
+		] });
+		expect(result.ok && result.list.scenes.map((scene) => scene.id)).toEqual(['ok']);
+		expect(result.skipped.map((item) => item.path)).toEqual(['Bad name']);
+	});
 });
 
 describe('loadMessage', () => {
