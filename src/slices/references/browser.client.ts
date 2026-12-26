@@ -2,7 +2,6 @@
 import { itemPieces, readItems, type LibraryItemJson, type ItemPatchJson } from './item.wire.ts';
 import { readReasons, reasonBook, type ReasonsJson } from './reasons.wire.ts';
 import { envelope, readLinks } from './screen.wire.ts';
-import { pictured } from './pictures.client.ts';
 import type { ReferenceTarget } from './ports.ts';
 
 /** 묶음의 각 자리는 같은 항목의 서로 다른 조각일 수도 있다. */
@@ -76,9 +75,9 @@ export type Tile = {
 	found?: number;
 };
 
-/** 전체 목록은 그림이 있는 것부터 파일 이름순으로 놓는다. 묶음은 정렬하거나 중복을 없애지 않는다. */
+/** 전체 목록은 파일 이름순이다. 묶음은 정렬하거나 중복을 없애지 않는다. */
 export function tiles(items: LibraryItemJson[], group?: Group): Tile[] {
-	if (!group) return items.toSorted((a, b) => Number(pictured(b)) - Number(pictured(a))).map((item) => ({ item, key: item.id }));
+	if (!group) return items.map((item) => ({ item, key: item.id }));
 	const index = new Map(items.map((item) => [item.id, item]));
 	const counts = new Map<string, number>();
 	return group.members.flatMap((member, position) => {
@@ -99,6 +98,11 @@ export function marking(item: LibraryItemJson, patch: ItemPatchJson | null, late
 		favorite: patch?.favorite ?? latest.favorite ?? false, like: marks.like ?? null,
 		reasons: marks.reasons ?? [], note: patch?.marks?.note ?? latest.marks?.note ?? ''
 	};
+}
+
+/** 목록에 적을 판정. 저장하지 않은 초안이면 그 상태까지 잇는다. */
+export function verdict(mark: ReturnType<typeof marking>, unsaved?: string) {
+	return [mark.like === null ? '' : mark.like ? '좋아요' : '싫어요', mark.favorite ? '즐겨찾기' : '', unsaved].filter(Boolean).join(' · ');
 }
 
 /** 변경한 칸만 보낸다. 이웃의 메모나 즐겨찾기를 이전 값으로 덮지 않는다. */

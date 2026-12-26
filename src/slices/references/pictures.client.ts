@@ -29,9 +29,10 @@ export function capture(item: LibraryItemJson, piece?: string) {
 	}
 }
 
-/** 목록에서 앞에 놓을 만큼 볼 그림이 있는지. 장면은 빌드가 끝나야 확인되므로 출처로 정해 순서가 뒤늦게 바뀌지 않게 한다. */
+/** 격자에 놓을 만큼 볼 것이 있는지. 색과 글꼴, 캔버스, 영상은 그림 파일이 없어도 볼 수 있다. 장면은 빌드가 끝나야 확인되므로 출처로 정해 자리가 뒤늦게 바뀌지 않게 한다. */
 export function pictured(item: LibraryItemJson) {
-	return !!capture(item) || item.kind === 'asset' && !!item.detail || item.collected.how.startsWith('scene:');
+	return !!capture(item) || !!recording(item) || (item.kind === 'asset' || item.kind === 'taste') && !!item.detail ||
+		item.collected.how.startsWith('scene:');
 }
 
 /** 그림이 없는 이유. 불러오기에 실패한 것과 구별한다. */

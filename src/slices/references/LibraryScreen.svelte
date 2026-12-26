@@ -11,13 +11,15 @@
 	import { watchLibrary } from './library-events.client.ts';
 	import { panelEscape } from './keyboard.client.ts';
 	import { builtGeneration } from './screen.wire.ts';
-	import { tiles, marking, type Tile } from './browser.client.ts';
+	import { tiles, marking, verdict, type Tile } from './browser.client.ts';
+	import { pictured } from './pictures.client.ts';
 	import { countOpinions, emptyText, find, kinds, matches, readFilters } from './filters.client.ts';
 	import Grouping from './Grouping.svelte';
 	import { errands } from './grouping.svelte.ts';
 	import LibraryUsage from './LibraryUsage.svelte';
 	import LibraryDetail from './LibraryDetail.svelte';
 	import LibraryTile from './LibraryTile.svelte';
+	import BlankList from './BlankList.svelte';
 	import Filters from './Filters.svelte';
 	import Judgment from './Judgment.svelte';
 	import SaveNotice from './SaveNotice.svelte';
@@ -50,7 +52,11 @@
 		const found = entry.piece ? undefined : find(entry.item, filters.search)?.page;
 		return [found ? { ...entry, piece: 'page-' + found, found } : entry];
 	}));
-	const selectedIndex = $derived(visible.findIndex((entry) => entry.key === selected?.key));
+	const shown = $derived(visible.filter(({ item }) => pictured(item)));
+	const blank = $derived(visible.filter(({ item }) => !pictured(item)));
+	/** 앞뒤로 넘기는 줄. 연 항목이 있는 쪽을 따른다. */
+	const row = $derived(selected && !pictured(selected.item) ? blank : shown);
+	const selectedIndex = $derived(row.findIndex((entry) => entry.key === selected?.key));
 	const selectedId = $derived(selected?.item.id);
 	// 묶음의 조각에서 항목 전체를 고르면 같은 위치를 유지하되 기본 조각을 다시 고르지 않는다.
 	const piece = $derived(query.has('piece') ? query.get('piece') || undefined : selected?.piece);
@@ -58,6 +64,9 @@
 	/** 도구 줄의 높이. 옆에 붙는 상세가 그 아래에 선다 */
 	let toolbar = $state(0);
 	let grid: HTMLDivElement | undefined = $state();
+	let list: HTMLDivElement | undefined = $state();
+	/** 그림 없는 참고를 펼쳤는지. */
+	let unfolded = $state(false);
 	let panel: HTMLElement | undefined = $state();
 	let content: HTMLElement | undefined = $state();
 	/** 상세 아래에 붙은 판정 칸의 높이. 이유를 고르면 늘어난다. */
@@ -71,8 +80,11 @@
 	let disconnected = $state(false);
 	let latestBuild = $state<string>();
 	const source = $derived({ id: generation?.id ?? null, scenes: generation?.scenes ?? [], prefix: eventsUrl.slice(0, eventsUrl.lastIndexOf('/')), revision });
-	const focusKey = $derived(visible.find((entry) => entry.key === focused)?.key ??
-		visible.find((entry) => entry.key === selected?.key)?.key ?? visible[0]?.key);
+	const focusKey = $derived(shown.find((entry) => entry.key === focused)?.key ??
+		shown.find((entry) => entry.key === selected?.key)?.key ?? shown[0]?.key);
+
+	// 접힌 줄의 참고를 연 동안에는 그 줄이 보여야 한다. 상세를 닫은 뒤에도 그 제목으로 돌아간다.
+	$effect.pre(() => { if (selected && !pictured(selected.item)) unfolded = true; });
 
 	$effect(() => {
 		const id = selectedId;
@@ -149,6 +161,15 @@
 		return move(text ? `?${text}` : '');
 	}
 
+	/** 목록에 적을 판정과 저장하지 않은 초안의 상태. */
+	function judged(item: Tile['item']) {
+		const editor = session.items.get(item.id);
+		return {
+			mark: marking(editor?.base?.value ?? item, editor?.draft ?? null, editor?.remote?.value),
+			unsaved: editor ? draftState(editor) : undefined
+		};
+	}
+
 	/** 크기 변경은 크게 보기를 닫지 않는다. */
 	function filter(name: string, value: string | null) {
 		return update(name === 'dense' ? { dense: value } : { [name]: value, item: null, piece: null, sheet: null, member: null });
@@ -156,7 +177,7 @@
 
 	/** 목록을 다시 그려도 같은 항목의 같은 자리에 돌아간다. */
 	function tile(key?: string) {
-		return Array.from(grid?.querySelectorAll<HTMLButtonElement>('button[data-entry]') ?? [])
+		return Array.from(list?.querySelectorAll<HTMLButtonElement>('button[data-entry]') ?? [])
 			.find((button) => (button.dataset.key ?? button.dataset.entry) === key);
 	}
 
@@ -190,7 +211,7 @@
 		const step = steps[event.key];
 		if (!step) return;
 		event.preventDefault();
-		tile(visible[index + step]?.key)?.focus();
+		tile(shown[index + step]?.key)?.focus();
 	}
 
 	/** 상위 대화창, 입력과 한글 조합이 먼저 키를 받는다. */
@@ -253,7 +274,7 @@
 	{/if}
 	{#if data}
 		<div class={['grid items-start gap-4', selected && 'lg:grid-cols-[minmax(0,1fr)_minmax(22rem,36%)]']}>
-			<div class="min-w-0 space-y-4">
+			<div bind:this={list} class="min-w-0 space-y-4">
 				{#each data.sets as set (set.id)}
 					<GroupView group={set} active={group?.id === set.id}
 						toggle={() => filter('set', group?.id === set.id ? null : set.id)}
@@ -263,24 +284,26 @@
 						<LibraryUsage {data} target={{ set: set.id }} {copy} />
 					{/if}
 				{/each}
-				{#if visible.length}
+				{#if shown.length}
 					<div bind:this={grid} aria-label="참고 목록" role="group" class={['library-grid grid gap-3', filters.dense && 'dense']}>
-						{#each visible as entry, index (entry.key)}
+						{#each shown as entry, index (entry.key)}
 							{@const item = entry.item}
-							{@const editor = session.items.get(item.id)}
-							{@const mark = marking(editor?.base?.value ?? item, editor?.draft ?? null, editor?.remote?.value)}
 							<button type="button" data-entry={item.id} data-key={entry.member ? entry.key : undefined} tabindex={entry.key === focusKey ? 0 : -1}
 								aria-pressed={selected?.key === entry.key} onfocus={() => focused = entry.key}
 								onkeydown={(event) => navigate(event, index)} onclick={() => open(entry, true)}
 								class="flex min-w-0 flex-col overflow-hidden border border-border bg-card text-left *:pointer-events-none hover:bg-muted aria-pressed:border-selected focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
 								<!-- 누르고 있는 사이에 누른 요소가 바뀌면 브라우저가 클릭을 버린다. 그래서 누르는 대상은 단추 하나로 둔다. -->
-								<LibraryTile {item} piece={entry.piece} found={entry.found} {source} {mark} unsaved={editor ? draftState(editor) : undefined} />
+								<LibraryTile {item} piece={entry.piece} found={entry.found} {source} {...judged(item)} />
 							</button>
 						{/each}
 					</div>
-				{:else}
+				{:else if !blank.length}
 					<p class="border border-border p-6 text-muted-foreground" role="status">{group && !group.members.length
 						? '이 묶음에는 아직 참고가 없습니다. 참고를 열어 「묶음」에서 넣으세요.' : emptyText(data.items, filters)}</p>
+				{/if}
+				{#if blank.length}
+					<BlankList entries={blank} selected={selected?.key} bind:open={unfolded} alone={!shown.length}
+						state={({ item }) => { const { mark, unsaved } = judged(item); return verdict(mark, unsaved); }} choose={(entry) => open(entry, true)} />
 				{/if}
 				{#if !selected}{@render statements()}{/if}
 			</div>
@@ -312,10 +335,10 @@
 						{/if}
 						<!-- 이유와 알림으로 판정 칸이 길어져도 넘기는 단추는 같은 자리에 있다. -->
 						<div class="flex items-center justify-between gap-2 border-t border-border px-3 py-1.5">
-							<span class="text-muted-foreground">{selectedIndex >= 0 ? `항목 ${selectedIndex + 1} / ${visible.length}` : '선택한 항목'}{drafts ? ` · 저장 전 ${drafts}개` : ''}{data.writable ? '' : ' · 읽기 전용'}</span>
+							<span class="text-muted-foreground">{selectedIndex >= 0 ? `항목 ${selectedIndex + 1} / ${row.length}` : '선택한 항목'}{drafts ? ` · 저장 전 ${drafts}개` : ''}{data.writable ? '' : ' · 읽기 전용'}</span>
 							<div class="flex gap-1">
-								<Button variant="ghost" class="[@media(hover:none)]:min-h-11" disabled={selectedIndex <= 0} onclick={() => open(visible[selectedIndex - 1])}>이전 항목</Button>
-								<Button variant="ghost" class="[@media(hover:none)]:min-h-11" disabled={selectedIndex >= visible.length - 1} onclick={() => open(visible[selectedIndex + 1])}>다음 항목</Button>
+								<Button variant="ghost" class="[@media(hover:none)]:min-h-11" disabled={selectedIndex <= 0} onclick={() => open(row[selectedIndex - 1])}>이전 항목</Button>
+								<Button variant="ghost" class="[@media(hover:none)]:min-h-11" disabled={selectedIndex >= row.length - 1} onclick={() => open(row[selectedIndex + 1])}>다음 항목</Button>
 							</div>
 						</div>
 					</div>

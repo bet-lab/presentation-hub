@@ -14,7 +14,7 @@ beforeEach(() => { showResult.mockReset(); showFailure.mockReset(); });
 const deck: LibraryItemJson = {
 	...fields, id: 'deck-day', kind: 'deck', title: '낮 발표', media: [media(1), media(2)], detail: { pages: [{ image: media(1) }, { image: media(2) }] }
 };
-const site: LibraryItemJson = { ...fields, id: 'site-day', kind: 'site', title: '첫 화면' };
+const site: LibraryItemJson = { ...fields, id: 'site-day', kind: 'site', title: '첫 화면', media: [media(3)], detail: { captures: [media(3)] } };
 type Member = { item: string; piece?: string; note?: string };
 type Edit = { name?: string; add?: Member; remove?: Member; at?: number };
 type Stored = { name: string; members: Member[] };
