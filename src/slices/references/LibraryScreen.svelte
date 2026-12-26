@@ -181,7 +181,7 @@
 			.find((button) => (button.dataset.key ?? button.dataset.entry) === key);
 	}
 
-	/** 좁은 화면에서는 한 열에 이어지는 상세로 초점을 보낸다. */
+	/** 좁은 화면에서는 한 열에 이어지는 상세로 초점을 보낸다. 넓은 화면에서는 상세가 열려 줄이 다시 짜여도 고른 타일이 보이게 한다. */
 	async function open(entry: Tile, fromGrid = false) {
 		if (fromGrid) returnKey = entry.key;
 		focused = entry.key;
@@ -190,7 +190,7 @@
 		if (matchMedia('(width < 64rem)').matches) {
 			if (fromGrid) panel?.focus({ preventScroll: true });
 			panel?.scrollIntoView({ block: 'start' });
-		}
+		} else tile(entry.key)?.scrollIntoView({ block: 'nearest' });
 		if (content) content.scrollTop = 0;
 	}
 
@@ -273,7 +273,7 @@
 		<LoadFailure inline message="장면 정보를 불러오지 못했습니다." retry={refresh} />
 	{/if}
 	{#if data}
-		<div class={['grid items-start gap-4', selected && 'lg:grid-cols-[minmax(0,1fr)_minmax(22rem,36%)]']}>
+		<div style:--covered={toolbar + 'px'} class={['library-columns grid items-start gap-4', selected && 'lg:grid-cols-[minmax(0,1fr)_minmax(22rem,36%)]']}>
 			<div bind:this={list} class="min-w-0 space-y-4">
 				{#each data.sets as set (set.id)}
 					<GroupView group={set} active={group?.id === set.id}
@@ -310,7 +310,7 @@
 			{#if selected}
 				{@const item = selected.item}
 				{@const editor = session.items.get(item.id)}
-				<aside bind:this={panel} tabindex="-1" aria-labelledby="library-detail-title" style:--covered={toolbar + 'px'}
+				<aside bind:this={panel} tabindex="-1" aria-labelledby="library-detail-title"
 					class="library-detail min-w-0 border border-border bg-background lg:sticky lg:flex lg:flex-col">
 					<div class="flex items-start justify-between gap-2 border-b border-border p-3">
 						<div class="min-w-0 space-y-0.5" aria-live="polite">
@@ -369,11 +369,13 @@
 		grid-template-columns: repeat(auto-fill, minmax(min(100%, 10.5rem), 1fr));
 	}
 
-	.library-detail { scroll-margin-top: calc(var(--spacing-bar) + var(--spacing-field)); }
-	/* 도구 줄은 48rem 부터 붙는다 */
+	/* 붙어 있는 줄 아래의 자리. 도구 줄은 48rem 부터 붙는다 */
+	.library-columns { --top: calc(var(--spacing-bar) + var(--spacing-field)); }
 	@media (width >= 48rem) {
-		.library-detail { --top: calc(var(--spacing-bar) + var(--covered) + var(--spacing-page)); scroll-margin-top: var(--top); }
+		.library-columns { --top: calc(var(--spacing-bar) + var(--covered) + var(--spacing-page)); }
 	}
+	.library-detail { scroll-margin-top: var(--top); }
+	.library-columns :global([data-entry]) { scroll-margin-block: var(--top) var(--spacing-page); }
 	/* 좁은 화면의 판정 칸은 상세가 보이는 동안 창 아래에 붙는다. 낮은 창에서는 본문을 가리므로 붙이지 않는다 */
 	@media (width < 64rem) and (height >= 32rem) {
 		.library-detail-judgment { position: sticky; bottom: 0; z-index: 10; }

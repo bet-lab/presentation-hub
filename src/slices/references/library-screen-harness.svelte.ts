@@ -39,6 +39,9 @@ export async function showLibrary(items: LibraryItemJson[], query = '', reply?: 
 		return Object.assign(new EventTarget(), { readyState: 1, close() {} });
 	}, { OPEN: 1, CLOSED: 2 }));
 	vi.stubGlobal('matchMedia', () => ({ matches: false }));
+	// jsdom에는 자리가 없다. 무엇을 어떻게 보이려 했는지만 남긴다.
+	const scrolls: { element: Element; options: unknown }[] = [];
+	Element.prototype.scrollIntoView = function record(options) { scrolls.push({ element: this, options }); };
 
 	let current = $state(query);
 	const target = document.createElement('main');
@@ -80,7 +83,7 @@ export async function showLibrary(items: LibraryItemJson[], query = '', reply?: 
 		return found;
 	}
 	return {
-		target, button, tile, query: () => Object.fromEntries(new SvelteURLSearchParams(current)),
+		target, button, tile, scrolls, query: () => Object.fromEntries(new SvelteURLSearchParams(current)),
 		async press(key: string, on: Element = document.activeElement ?? document.body) {
 			const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
 			on.dispatchEvent(event);
