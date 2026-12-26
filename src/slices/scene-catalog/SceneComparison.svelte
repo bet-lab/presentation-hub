@@ -34,6 +34,8 @@
 	let firstStatus = $state<PreviewStatus>('loading');
 	let secondStatus = $state<PreviewStatus>('loading');
 	const comparison = $derived(previewScenes(generation.scenes, current, solo));
+	// 원본을 따로 기억한다. 변형만 바꿔 고를 때 원본의 무대를 다시 올리지 않는다.
+	const first = $derived(comparison.first);
 	const statuses = $derived(comparison.second ? [firstStatus, secondStatus] : [firstStatus]);
 	let playing = $state.raw<{ stop: () => void } | null>(null);
 	const comparisonText = $derived(
@@ -49,7 +51,7 @@
 
 	// 미리보기 입력이 없으면 무대를 올리지 않으므로 기다릴 응답도 없다.
 	$effect(() => {
-		if (comparison.first.previewError !== null) onPreview();
+		if (first.previewError !== null) onPreview();
 	});
 
 	function stopPlay() {
@@ -142,13 +144,13 @@
 				</details>
 			</div>
 		{/if}
-		{#if comparison.first.previewError === null}
+		{#if first.previewError === null}
 			<!-- 멈춤점이 없는 장면은 진행도를 바꿔도 그림이 같다. 한 줄에 서는 폭에서는 진행도가 없어도 무대의 자리를 지킨다. -->
 			<div class="flex flex-wrap items-center gap-field @3xl:min-h-10.5">
-				{#if comparison.first.beats?.length}
+				{#if first.beats?.length}
 					<div class="min-w-0 flex-1 basis-md">
-						<SceneProgress {progress} beats={comparison.first.beats} playing={playing !== null} {seek}
-							toggle={() => playing ? stopPlay() : play(comparison.first)} />
+						<SceneProgress {progress} beats={first.beats} playing={playing !== null} {seek}
+							toggle={() => playing ? stopPlay() : play(first)} />
 					</div>
 				{/if}
 				<div class="@3xl:ml-auto"><PreviewLook themes={generation.themes} {theme} {ratio} {usual} {view} names={themeNames} /></div>
@@ -156,7 +158,7 @@
 		{/if}
 		<div class={comparison.second ? 'grid grid-cols-2 gap-field md:gap-pane' : 'mx-auto w-full max-w-5xl'}>
 			<ScenePlayer
-				{generation} scene={comparison.first} {look} {progress} playing={playing !== null} {onPreview} bind:status={firstStatus}
+				{generation} scene={first} {look} {progress} playing={playing !== null} {onPreview} bind:status={firstStatus}
 				label={current.variantOf === null ? '장면' : comparison.second ? '원본' : '변형'} named={comparison.second !== null}
 			/>
 			{#if comparison.second}
