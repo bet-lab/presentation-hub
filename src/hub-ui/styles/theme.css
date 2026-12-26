@@ -120,3 +120,29 @@
 	--spacing-sidebar: calc(var(--spacing) * 58);
 	--spacing-sidebar-icon: calc(var(--spacing) * 12);
 }
+
+/* 손가락 화면의 머리줄은 아래 선 1px 을 빼고도 누르는 자리(44px)를 담는 높이다 */
+@media (hover: none) {
+	:root {
+		--spacing-bar: calc(var(--spacing) * 11 + 1px);
+	}
+}
+
+/* 모양은 그대로 두고 손가락이 누르는 자리만 44px 로 넓힌다. 단추를 키울 수 없는 머리줄과 글 링크에 쓴다 */
+@utility touch-target {
+	@media (hover: none) {
+		position: relative;
+
+		&::after {
+			position: absolute;
+			top: 50%;
+			left: 50%;
+			width: 100%;
+			min-width: 2.75rem;
+			height: 100%;
+			min-height: 2.75rem;
+			content: '';
+			transform: translate(-50%, -50%);
+		}
+	}
+}

@@ -23,7 +23,7 @@ import { previewDeck } from '../../slices/scene-catalog/index.server.ts';
 import { specimenDeck, specimenDiagram } from '../../slices/themes/index.server.ts';
 import { expandDeck } from '../../slices/timeline/index.ts';
 import { blockedDeck, checkPreview, deckReviewApi, deckSaveApi, keepFormerLooks, keptDeck, openDeckText, reopenedDeck } from '../../slices/deck-editing/index.server.ts';
-import { deckSourcePaths, listDecks, openDeck } from '../decks.server.ts';
+import { deckSourcePaths, listDecksForScreen, openDeck } from '../decks.server.ts';
 import { committedDeckHashes, segmentMediaUses, type DeckListJson } from '../../slices/deck-catalog/index.server.ts';
 import {
 	bakeCandidates, cleanupDeviceMedia, mediaSourcePaths, mediaTransferPlan, objectHomes, openMediaShelf, withBuiltinSvg, verifyExperimentMedia, verifyReferenceMedia,
@@ -163,7 +163,7 @@ export type HubApp = {
 	editorStage(): Promise<ReturnType<typeof editorScreen>>;
 	workspaceEditorStage(name: string): Promise<ReturnType<typeof editorScreen>>;
 	/**
-	 * 허브 화면이 지금 세대에서 쓰는 것(세대 id, 테마 정적 검사에 걸린 것, 장면 id). 허브 화면의 레이아웃이 싣고, 덱 목록은 세대 id 를
+	 * 허브 화면이 지금 세대에서 쓰는 것(세대 id, 테마 정적 검사에 걸린 것, 장면의 id와 이름). 허브 화면의 레이아웃이 싣고, 덱 목록은 세대 id 를
 	 * 빌드 알림의 세대와 견준다. 장면 화면과 같이 첫 빌드가 끝날 때까지 기다린다. 세대가 없거나 마지막 빌드가 실패했을 때의 값은
 	 * stage-build 의 generationSummary 가 정한다
 	 */
@@ -183,6 +183,8 @@ export type HubApp = {
 	 * 세대가 없으면 장면 메타는 빈 목록이다(sceneMetasOf 가 정한다)
 	 */
 	decks(): Promise<LiveListJson>;
+	/** 라이브가 구워 둔 덱의 HTML 파일(/decks/<id>/offline). 작업 공간의 덱은 굽지 않아 주소가 없다 */
+	offline(id: string): Promise<Response>;
 	/** 빌드 알림(SSE). 붙자마자 그때의 상태부터 보낸다 */
 	events(): Response;
 	/** 세대의 파일. 라이브와 작업 공간이 같은 캐시에 만든 세대를 id 로 찾는다 */
@@ -310,7 +312,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 			}
 		},
 		requests: {
-			...requestApi(hubRoot),
+			...requestApi(hubRoot, async () => sceneMetasOf(await live.read((active) => active.generations.current()))),
 			eventRevision: notifier.revision,
 			workspaceEventRevision: pool.eventRevision,
 			changed: (data) => notifier.publish({ event: 'requests', data }),
@@ -355,7 +357,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		publish: notifier.publish,
 		...sources,
 		objectHomes: () => objectHomes({ hubRoot, contentRoot }, readCheckout),
-		list: (scenes) => listDecks({ contentRoot, scenes }),
+		list: (scenes) => listDecksForScreen({ contentRoot, scenes }),
 		openDeck: openBakeDeck,
 		candidates: (uses) => bakeCandidates(contentRoot, uses),
 		select: (uses) => shelf.selectForBake({ contentRoot, uses }),
@@ -448,6 +450,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 			presenter({ contentRoot, generations, id, shelf, base: liveDeckBase(id) },
 				async (generation, deck) => ({ ...await input(generation, deck), cards }))),
 		decks: () => live.read((active) => active.decks()),
+		offline: (id) => live.read((active) => active.offline(id)),
 		events: () => notifier.subscribe(live.read((active) => active.greeting(), () => [])),
 		file: (generation, path) => serveGenerationFile(cacheDir, generation, path),
 		media: async (sha, range) => {
@@ -463,7 +466,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		},
 		workspaceStage: async (name) => stageScreen((await openWorkspace(name)).generations, checkPreview),
 		workspaceDecks: (name) => readWorkspace(name, ({ contentRoot, generations }) =>
-			listDecks({ contentRoot, scenes: sceneMetasOf(generations) })),
+			listDecksForScreen({ contentRoot, scenes: sceneMetasOf(generations) })),
 		workspacePresent: (name, id) => readWorkspace(name, (input) =>
 			present({ ...input, id, base: workspaceDeckBase(name, id) })),
 		workspaceCard: (name, id) => readWorkspace(name, (input) =>

@@ -6,11 +6,13 @@
 	import { createRequestClient, type KeepDrafts, type OpenEvents, type RequestClient, type RequestState } from './request.client.ts';
 	import { formatReference, type ReferenceTargetJson } from './request.wire.ts';
 	import type { ReferenceDraft } from './reference-request.client.ts';
+	import type { ReferenceSet } from './new-reference.client.ts';
+	import NewReference from './NewReference.svelte';
 	import ReferenceRequest from './ReferenceRequest.svelte';
 
 	let { workspace, query, keepDrafts, openEvents, children }: {
 		workspace: string | null; query: string; keepDrafts: KeepDrafts; openEvents: OpenEvents;
-		children: Snippet<[Snippet<[ReferenceTargetJson, boolean]>]>;
+		children: Snippet<[Snippet<[ReferenceTargetJson, boolean]>, Snippet<[readonly ReferenceSet[] | null, string | undefined]>]>;
 	} = $props();
 	const params = $derived(new SvelteURLSearchParams(query));
 	let client = $state.raw<RequestClient>();
@@ -46,4 +48,8 @@
 	{/if}
 {/snippet}
 
-{@render children(requests)}
+{#snippet add(sets: readonly ReferenceSet[] | null, current: string | undefined)}
+	{#key workspace}<NewReference {workspace} {client} {snapshot} {sets} {current} {keepDrafts} />{/key}
+{/snippet}
+
+{@render children(requests, add)}

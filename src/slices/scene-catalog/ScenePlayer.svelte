@@ -3,14 +3,16 @@
 	import { onMount, tick, untrack } from 'svelte';
 	import CoveredFrame from '$hub-ui/parts/CoveredFrame.svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
-	import { loadMessage, type ScreenSceneJson, type SceneScreenJson } from './catalog.wire.ts';
+	import ToggleButton from '$hub-ui/parts/ToggleButton.svelte';
+	import { loadMessage, type PreviewLookJson, type ScreenSceneJson, type SceneScreenJson } from './catalog.wire.ts';
 	import { createPlayerDocuments } from './player-documents.svelte.ts';
 	import { framePlayer, playerDocumentOf, type PlayerDocumentJson } from './player-frame.wire.ts';
 	import { startPreview, type Preview, type PreviewState, type PreviewStatus } from './preview.client.ts';
 
-	let { generation, scene, label, progress, onPreview, direct = $bindable(), status = $bindable() }: {
+	let { generation, scene, look, label, progress, onPreview, direct = $bindable(), status = $bindable() }: {
 		generation: NonNullable<SceneScreenJson['generation']>;
 		scene: ScreenSceneJson;
+		look: PreviewLookJson;
 		label: string;
 		progress: number;
 		onPreview: () => void;
@@ -81,11 +83,14 @@
 
 	// 실패한 CSS 주소는 같은 문서에서 다시 읽지 않는다. 응답 없는 문서도 다른 장면에 넘기지 않는다.
 	let previous = untrack(() => scene);
+	let worn = untrack(() => look);
 	$effect.pre(() => {
 		const selected = scene;
+		const wanted = look;
 		untrack(() => {
-			if (selected !== previous && (blocked || (drawn === null && selected.id !== previous.id))) retry += 1;
+			if ((selected !== previous || wanted !== worn) && (blocked || (drawn === null && selected.id !== previous.id))) retry += 1;
 			previous = selected;
+			worn = wanted;
 		});
 	});
 
@@ -130,7 +135,7 @@
 		occupant = { doc, id: same ? scene.id : null };
 		preparing = same;
 		// 지금 값을 한 번만 읽는다. 이후의 끌기는 이 연결에서 seek로만 보낸다.
-		const load = loadMessage(++seq, request.scene, generation.themes, untrack(() => progress));
+		const load = loadMessage(++seq, request.scene, generation.themes, untrack(() => progress), look);
 		const connection = startPreview(frame, load, (answer) => {
 			if (document.activeElement === retryBelow || (retryAbove && document.activeElement === control)) restore = request;
 			feedback = answer;
@@ -189,15 +194,14 @@
 		{#if retryAbove}
 			<Button bind:ref={control} variant="outline" aria-describedby={messageId} onclick={redraw}>다시 그리기</Button>
 		{:else if scene.previewError === null}
-			<Button
+			<ToggleButton
 				bind:ref={control}
-				variant={interactive ? 'default' : 'outline'}
+				pressed={interactive}
 				class="max-md:h-9 max-md:px-1 max-md:text-3xs"
 				disabled={drawn === null}
-				aria-pressed={interactive}
 				aria-label={label + (interactive ? ' 조작 종료' : ' 직접 조작')}
 				onclick={() => interactive ? stop() : (direct = scene.id)}
-			>{interactive ? '조작 종료' : '직접 조작'}</Button>
+			>{interactive ? '조작 종료' : '직접 조작'}</ToggleButton>
 		{/if}
 	</div>
 	{#if scene.previewError !== null}
@@ -221,7 +225,7 @@
 				bind:frame {src} {interactive}
 				title={label + ' ' + scene.id}
 				label={label + ' 무대'}
-				class={['aspect-video w-full bg-background', interactive ? 'ring-2 ring-ring' : 'ring-1 ring-stage-line',
+				class={['w-full bg-background', look.canvas.height === 800 ? 'aspect-16/10' : 'aspect-video', interactive ? 'ring-2 ring-ring' : 'ring-1 ring-stage-line',
 					drawn === null && (!preparing || failure !== null) && 'invisible'].filter(Boolean).join(' ')}
 				frameData={{
 					'data-testid': 'scene-player',

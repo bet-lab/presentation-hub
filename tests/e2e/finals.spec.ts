@@ -345,7 +345,7 @@ test('덱 목록의 최종본 수를 누르면 그 덱의 것만 걸러 보이�
 	await expect(cardNames(page)).toHaveText(['봄 학회', '연구실 발표'], WAIT);
 	await expect(page.getByTestId('final-count')).toHaveText('4개 가운데 2개');
 
-	const filter = page.getByRole('searchbox', { name: '최종본 거르기' });
+	const filter = page.getByRole('searchbox', { name: '최종본 검색' });
 	await expect(filter).toHaveValue('"demo"');
 	await filter.fill('demo');
 	await expect(cards(page)).toHaveCount(3);

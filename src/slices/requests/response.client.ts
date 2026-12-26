@@ -1,7 +1,8 @@
 /** 목록과 개별 파일의 HTTP 응답. 요청 본문과 경로는 저장 때와 같은 파일 판독기로 확인한다. */
 import * as v from 'valibot';
+import { placeSchema, type RequestPlaceJson } from './place.wire.ts';
 import {
-	formatRequest, parseRequestPath, readRequest, requestPath,
+	continued, formatRequest, parseRequestPath, readRequest, requestPath,
 	type RequestIssueJson, type RequestJson, type RequestLocationJson, type RequestTargetJson
 } from './request.wire.ts';
 
@@ -14,9 +15,12 @@ export type RequestRow = {
 	raw: string;
 	request: RequestJson | null;
 	issues: RequestIssueJson[];
+	/** 대상을 사람이 부르는 이름. 대상이 없어졌으면 null이다 */
+	place?: RequestPlaceJson | null;
 };
 export type RequestDraft = { deck: string | null; target: RequestTargetJson; text: string };
-export type RequestChange = { status: 'open' | 'doing' } | { status: 'done'; reply: string };
+/** more는 완료한 요청을 다시 열 때 더 필요한 점이다. 서버가 이전 답과 함께 요청 글 뒤에 잇는다. */
+export type RequestChange = { status: 'open' | 'doing' } | { status: 'open'; more: string } | { status: 'done'; reply: string };
 export type RequestOutcome =
 	| { ok: true; request: RequestJson; etag: string }
 	| { ok: false; status: number; message: string; issues: RequestIssueJson[]; unknown: boolean };
@@ -30,7 +34,7 @@ const listing = v.object({
 	workspace: nullableName, writable: v.boolean(), held: v.boolean(),
 	requests: v.array(v.object({
 		file: v.string(), deck: nullableName, id: nullableName, etag: tag, raw: v.string(),
-		request: v.unknown(), issues: v.array(issue)
+		request: v.unknown(), issues: v.array(issue), place: v.optional(v.nullable(placeSchema), null)
 	}))
 });
 
@@ -55,6 +59,16 @@ function json(text: string): unknown {
 async function body(response: Response) {
 	const bytes = await response.arrayBuffer();
 	return json(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes));
+}
+
+/** base는 허브를 둔 폴더의 주소다. 라이브의 workspace는 null이다. */
+export function requestsUrl(base: string, workspace: string | null) {
+	return base + '/api' + (workspace === null ? '' : '/w/' + encodeURIComponent(workspace)) + '/requests';
+}
+
+export function requestUrl(base: string, workspace: string | null, { deck, id }: RequestLocationJson) {
+	const folder = deck === null ? '/library/' : '/decks/' + encodeURIComponent(deck) + '/';
+	return requestsUrl(base, workspace) + folder + encodeURIComponent(id);
 }
 
 export function requestNotice(data: string) {
@@ -83,6 +97,8 @@ export async function readList(response: Response, workspace: string | null, pre
 	const data = v.parse(listing, await body(response));
 	if (data.workspace !== workspace) return null;
 	const old = new Map(previous.map((row) => [row.file, row]));
+	// 이름과 자리는 요청 파일이 그대로여도 덱이나 참고가 바뀌면 달라진다.
+	const seenAs = ({ issues, place }: RequestRow) => JSON.stringify([issues, place]);
 	const seen = new Set<string>();
 	const requests: RequestRow[] = [];
 	for (const raw of data.requests) {
@@ -91,7 +107,7 @@ export async function readList(response: Response, workspace: string | null, pre
 		seen.add(row.file);
 		const before = old.get(row.file);
 		requests.push(before && before.etag === row.etag && before.raw === row.raw &&
-			JSON.stringify(before.issues) === JSON.stringify(row.issues) ? before : row);
+			seenAs(before) === seenAs(row) ? before : row);
 	}
 	const same = previous.length === requests.length && requests.every((row, i) => previous[i] === row);
 	return { writable: data.writable, held: data.held, requests: same ? previous : requests };
@@ -101,10 +117,13 @@ export function failure(message: string, status = 0, unknown = false, issues: Re
 	return { ok: false as const, message, status, unknown, issues };
 }
 
+/** 서버가 까닭을 주지 않은 답에 붙이는 글. 덧붙여 보일 것이 없다. */
+export const unexplained = '요청을 처리하지 못했습니다.';
+
 export async function problem(response: Response, writing: boolean) {
 	const parsed = v.safeParse(error, await body(response).catch(() => null));
 	const unknown = writing && response.status >= 500;
-	const fallback = unknown ? '저장 결과를 확인할 수 없습니다. 요청 목록을 확인해 주세요.' : '요청을 처리하지 못했습니다.';
+	const fallback = unknown ? '저장 결과를 확인할 수 없습니다. 요청 목록을 확인해 주세요.' : unexplained;
 	return parsed.success
 		? failure(parsed.output.message, response.status, unknown, parsed.output.issues)
 		: failure(fallback, response.status, unknown);
@@ -124,9 +143,10 @@ export async function outcome(
 	if (!result.ok) return null;
 	const request = result.value;
 	if (sent) {
-		const input = v.parse(v.record(v.string(), v.unknown()), json(sent.body));
-		const expected = readRequest(file, sent.old
-			? { id, at: sent.old.at, target: sent.old.target, text: sent.old.text, ...input }
+		const { more, ...input } = v.parse(v.record(v.string(), v.unknown()), json(sent.body));
+		const { old } = sent;
+		const expected = readRequest(file, old
+			? { id, at: old.at, target: old.target, text: typeof more === 'string' ? continued(old.text, old.reply ?? '', more) : old.text, ...input }
 			: { id, at: request.at, target: input.target, text: input.text, status: 'open' });
 		if (!expected.ok || formatRequest(expected.value) !== formatRequest(request)) return null;
 	}

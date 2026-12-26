@@ -1,4 +1,4 @@
-<!-- 최종본 목록 화면. 거르개의 글은 주소의 보기 상태이고, 이동은 이 페이지의 경로 이름으로 짓는다 -->
+<!-- 최종본 목록 화면. 검색의 글은 주소의 보기 상태이고, 이동은 이 페이지의 경로 이름으로 짓는다 -->
 <script lang="ts">
 	import { getAbortSignal } from 'svelte';
 	import { goto } from '$app/navigation';
@@ -8,6 +8,7 @@
 	import { createViewState } from '../../../../../slices/hub-shell/index.ts';
 
 	const scope = $derived({ signal: getAbortSignal() });
+	const openFinals = () => goto(resolve('/(hub)/(live)/decks/finals'));
 	const view = createViewState((search, options) => goto(resolve(`/(hub)/(live)/decks/finals${search}`), options));
 </script>
 
@@ -20,8 +21,9 @@
 	creation={{
 		deckIdIssue,
 		createDeckFile: (input) => createDeckFile({ ...input, signal: scope.signal }),
-		openEditor: (id) => goto(resolve('/(hub)/(live)/decks/[id]/edit', { id }))
+		openEditor: (id) => goto(resolve('/(hub)/(live)/decks/[id]/edit', { id })),
+		openList: openFinals
 	}}
 	{view}
-	openFinals={() => goto(resolve('/(hub)/(live)/decks/finals'))}
+	{openFinals}
 />

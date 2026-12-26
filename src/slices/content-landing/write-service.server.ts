@@ -469,7 +469,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 	const browserExperiments = createBrowserExperiments({
 		openingWriter, experiments, localOrigin: options.localOrigin, library: ports.library, remote: ports.sync?.remote ?? null,
 		inspectWriter, interrupted: landing.interrupted,
-		authorize: (apply) => authorized('experiment', apply, () => readOnly('이 작업 공간은 읽기 전용입니다.'), uncertain),
+		authorize: (apply) => authorized('experiment', apply, () => readOnly('읽기 전용입니다.'), uncertain),
 		storage: (live) => separateStorage(live, roots, ports.cleanup),
 		land: (tx, live, branch, commit, expected) => landing.apply({ branch }, live, tx, async () => ({ commit }), expected),
 		crossed: async ({ root, name, owner }, live, head) => ports.review ? bothProblem({ root, name, live, head }, owner, ports.review) : null,
@@ -498,7 +498,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 	});
 	const returnChanges = createExperimentReturn({
 		localOrigin: options.localOrigin, experiments, review: ports.review, requests: ports.requests,
-		authorize: (apply) => authorized('return', apply, () => readOnly('이 작업 공간은 읽기 전용입니다.'), uncertain)
+		authorize: (apply) => authorized('return', apply, () => readOnly('읽기 전용입니다.'), uncertain)
 	});
 
 	const close = async () => {

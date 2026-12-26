@@ -3,7 +3,6 @@
 	이동은 그 작업 공간의 이 페이지 주소로 짓는다. 세대 id 와 작업 공간의 이름은 레이아웃 값에서 온다
 -->
 <script lang="ts">
-	import { getAbortSignal } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { createDeckFile, deckIdIssue, deleteDeckFile, restoreDeckFile } from '../../../../../slices/deck-editing/index.ts';
 	import { resolve } from '$app/paths';
@@ -13,15 +12,17 @@
 
 	let { data }: PageProps = $props();
 
-	/** 삭제와 되돌리기는 화면을 떠나도 잇는다. 서버가 후보를 검사하는 시간까지 기다린다. */
+	/** 만들기와 삭제, 되돌리기는 화면을 떠나도 잇는다. 서버가 후보를 검사하는 시간까지 기다린다. */
 	const CHECK_MS = 120_000;
 
-	const name = $derived(data.workspace.name);
-	const scope = $derived({ workspace: name, signal: getAbortSignal() });
 	/** 알림은 화면을 떠난 뒤에도 부르므로 이름을 먼저 정해 둔다. */
-	const openList = $derived.by(() => {
-		const workspace = data.workspace.name;
-		return () => goto(resolve('/(hub)/w/[name]/decks', { name: workspace }));
+	const place = $derived.by(() => {
+		const { name } = data.workspace;
+		return {
+			name,
+			openList: () => goto(resolve('/(hub)/w/[name]/decks', { name })),
+			openEditor: (id: string) => goto(resolve('/(hub)/w/[name]/decks/[id]/edit', { name, id }))
+		};
 	});
 	const view = createViewState((search, options) => goto(resolve(`/(hub)/w/[name]/decks${search}`, { name: data.workspace.name }), options));
 </script>
@@ -34,18 +35,20 @@
 	listUrl={resolve('/w/[name]/decks.json', { name: data.workspace.name })}
 	eventsUrl={resolve('/w/[name]/events', { name: data.workspace.name })}
 	creation={{
-		workspace: scope.workspace,
+		workspace: place.name,
 		deckIdIssue,
-		createDeckFile: (input) => createDeckFile({ ...input, signal: scope.signal }),
-		openEditor: (id) => goto(resolve('/(hub)/w/[name]/decks/[id]/edit', { name: data.workspace.name, id }))
+		createDeckFile: (input) => createDeckFile({ ...input, signal: AbortSignal.timeout(CHECK_MS) }),
+		openEditor: place.openEditor,
+		openList: place.openList
 	}}
 	removal={{
 		deleteDeckFile: (input) => deleteDeckFile({ ...input, signal: AbortSignal.timeout(CHECK_MS) }),
 		restoreDeckFile: (input) => restoreDeckFile({ ...input, signal: AbortSignal.timeout(CHECK_MS) }),
-		openList
+		openList: place.openList
 	}}
 	presentUrl={(id) => resolve('/w/[name]/decks/[id]/present', { name: data.workspace.name, id })}
 	firstThumbnail={(id) => resolve('/w/[name]/decks/[id]/thumbnails/[stop]', { stop: '0', name: data.workspace.name, id })}
 	{view}
+	rememberedForm={data.form}
 	generation={data.generation.id}
 />

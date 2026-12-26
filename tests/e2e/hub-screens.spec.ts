@@ -1,0 +1,144 @@
+import { expect, test, type Locator, type Page } from '@playwright/test';
+
+// 여러 허브 화면이 함께 지키는 것. 공유 허브(예제 내용)를 읽기만 한다.
+
+const SCREENS = ['/decks', '/scenes', '/library', '/assets', '/themes', '/requests'];
+
+test('화면마다 1단계 제목은 머리줄의 하나뿐이다', async ({ page }) => {
+	for (const path of SCREENS) {
+		await page.goto(path);
+		await expect(page.getByRole('status').first()).toBeAttached();
+		await expect(page.getByRole('heading', { level: 1 }), path).toHaveCount(1);
+	}
+});
+
+test('첫 Tab 에 본문으로 건너뛰는 링크가 나오고, 누르면 다음 Tab 이 본문의 첫 조작부로 간다', async ({ page, browserName }) => {
+	// Safari(WebKit)는 Tab 이 링크와 단추를 건너뛰지 않게 Option 을 함께 누른다
+	const tab = browserName === 'webkit' ? 'Alt+Tab' : 'Tab';
+	await page.goto('/decks');
+	await expect(page.getByTestId('deck-count')).toBeVisible();
+	const skip = page.getByRole('link', { name: '본문으로 건너뛰기' });
+	expect((await place(skip)).width).toBeLessThanOrEqual(1);
+	await page.keyboard.press(tab);
+	await expect(skip).toBeFocused();
+	expect((await place(skip)).height).toBeGreaterThanOrEqual(28);
+	await page.keyboard.press('Enter');
+	await expect(page.locator('#content')).toBeFocused();
+	await page.keyboard.press(tab);
+	await expect(page.getByRole('searchbox', { name: '덱 검색' })).toBeFocused();
+	await expect(page).toHaveURL(/\/decks$/);
+});
+
+/** 창 안에서 요소가 선 자리(반올림한 px) */
+async function place(target: Locator) {
+	await expect(target).toBeVisible();
+	const box = await target.boundingBox();
+	if (!box) throw new Error('요소의 자리를 재지 못했습니다.');
+	return { x: Math.round(box.x), y: Math.round(box.y), width: Math.round(box.width), height: Math.round(box.height) };
+}
+const toolbar = (page: Page) => page.locator('[data-slot="toolbar"]');
+/** 테두리를 가진 검색 칸 */
+const field = (page: Page) => page.locator('[data-slot="input-group"]').filter({ has: page.getByRole('searchbox') });
+
+test('메뉴를 옮겨도 도구 줄과 검색 칸이 같은 자리에 선다', async ({ page }) => {
+	await page.setViewportSize({ width: 1440, height: 900 });
+	await page.goto('/decks');
+	const line = await place(toolbar(page));
+	const search = await place(field(page));
+	expect(line).toMatchObject({ y: 40, height: 40 });
+	for (const path of ['/scenes', '/library', '/assets', '/requests']) {
+		await page.goto(path);
+		expect(await place(toolbar(page)), path).toEqual(line);
+		expect(await place(field(page)), path).toEqual(search);
+	}
+	await page.goto('/themes');
+	expect(await place(toolbar(page))).toEqual(line);
+	expect((await place(toolbar(page).locator('label').first())).x).toBe(search.x);
+});
+
+test('창이 좁아 도구 줄이 두 줄이 돼도 검색 칸의 자리가 같고 상태 글이 잘리지 않는다', async ({ page }) => {
+	await page.setViewportSize({ width: 900, height: 900 });
+	await page.goto('/decks');
+	const search = await place(field(page));
+	for (const path of ['/library', '/assets', '/requests']) {
+		await page.goto(path);
+		const now = await place(field(page));
+		expect({ x: now.x, width: now.width }, path).toEqual({ x: search.x, width: search.width });
+		expect(Math.abs(now.y - search.y), path).toBeLessThanOrEqual(1);
+		if (path === '/library') continue;
+		const status = toolbar(page).getByRole('status').filter({ hasText: '읽기 전용' });
+		await expect(status).toBeVisible();
+		expect(await status.evaluate((line) => line.scrollWidth - line.clientWidth), path).toBeLessThanOrEqual(0);
+	}
+});
+
+test.describe('손가락 화면', () => {
+	test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+	test('도구 줄의 조작부는 44px 이상이다', async ({ page }) => {
+		for (const path of ['/decks', '/scenes', '/library', '/assets', '/themes', '/requests']) {
+			await page.goto(path);
+			await expect(toolbar(page)).toBeVisible();
+			const low = await toolbar(page).locator('button, select, [data-slot="input-group"], a').evaluateAll((all) => all
+				.filter((one) => one.getBoundingClientRect().height > 0 && one.getBoundingClientRect().height < 44)
+				.map((one) => one.getAttribute('aria-label') ?? one.textContent.trim()));
+			expect(low, path).toEqual([]);
+		}
+	});
+});
+
+for (const [path, api, name] of [
+	['/library', '**/api/library', '작은 타일'], ['/assets', '**/api/library', '참고에서 가져오기'],
+	['/themes', '**/api/themes', '격자'], ['/requests', '**/api/requests', /^전체/]
+] as const) {
+	test(`${path} 의 자료가 늦게 와도 도구 줄의 단추가 움직이지 않는다`, async ({ page }) => {
+		await page.setViewportSize({ width: 1440, height: 900 });
+		let release = () => {};
+		const held = new Promise<void>((resolve) => { release = resolve; });
+		await page.route(api, async (route) => { await held; await route.continue(); });
+		await page.goto(path);
+		const target = toolbar(page).getByRole('button', { name, exact: true });
+		const before = await place(target);
+		const answered = page.waitForResponse((response) => new URL(response.url()).pathname === api.slice(2) && response.ok());
+		release();
+		await answered;
+		await expect(toolbar(page).getByRole('combobox', { name: '테마 선택' }).or(page.locator('[data-entry], [data-asset], [data-request-count]')).first()).toBeEnabled();
+		expect(await place(target)).toEqual(before);
+	});
+}
+
+// 창을 여는 법과, 아래에 닫는 단추가 따로 있으면 그 이름
+const DIALOGS: { name: string; open(page: Page): Promise<void>; footer?: string }[] = [
+	{ name: '새 덱', open: (page) => page.getByRole('button', { name: '새 덱', exact: true }).click(), footer: '취소' },
+	{ name: '단축키', open: (page) => page.keyboard.press('?') },
+	{ name: '새 실험', open: async (page) => {
+		await page.getByTestId('workspace-menu').click();
+		await page.getByRole('menuitem', { name: '새 실험' }).click();
+	}, footer: '닫기' },
+	{ name: '동기화', open: (page) => page.getByRole('button', { name: /동기화 상태$/ }).click() }
+];
+for (const { name, open, footer } of DIALOGS) {
+	test(`${name} 대화 상자의 제목 크기, 단추 높이와 닫는 단추는 다른 창과 같다`, async ({ page }) => {
+		await page.route('**/api/hub/sync', (route) => route.fulfill({ json: {
+			sync: { report: { state: 'synced', stage: 'done', problem: null, retry: 'none', experiment: null }, lastSyncedAt: '2026-12-21T18:39:00Z', running: false },
+			writeBlocked: false, cleanup: null
+		} }));
+		await page.route('**/api/access', (route) => route.fulfill({ json: { writable: true, held: false } }));
+		await page.goto('/decks');
+		await expect(page.getByRole('button', { name: /동기화 상태$/ })).toBeVisible();
+		await open(page);
+		const dialog = page.getByRole('dialog');
+		const title = dialog.locator('[data-slot="dialog-title"]');
+		await expect(title).toHaveCSS('font-size', '14px');
+		await expect(title).toHaveCSS('font-weight', '600');
+		await expect(title.locator('*').or(title).last()).toHaveCSS('font-size', '14px');
+		// 창을 넓히는 등장 움직임이 끝난 뒤 잰다
+		await dialog.evaluate((node) => Promise.all(node.getAnimations().map((animation) => animation.finished)));
+		const close = dialog.getByRole('button', { name: footer ?? '닫기', exact: true });
+		await expect(close).toHaveCount(1);
+		for (const button of await dialog.getByRole('button').all()) {
+			expect(await button.evaluate((node: HTMLElement) => node.offsetHeight)).toBe(footer === undefined && await button.getAttribute('aria-label') === '닫기' ? 24 : 28);
+		}
+		await close.click();
+		await expect(dialog).toHaveCount(0);
+	});
+}

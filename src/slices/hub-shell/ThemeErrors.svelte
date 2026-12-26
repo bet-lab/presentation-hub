@@ -5,7 +5,7 @@
 <script lang="ts">
 	import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
 	import { Button } from '$hub-ui/ui/button/index.ts';
-	import * as Dialog from '$hub-ui/ui/dialog/index.ts';
+	import * as Dialog from '$hub-ui/parts/dialog/index.ts';
 	import type { ShellThemeErrorJson } from './shell-generation.wire.ts';
 
 	let { errors }: { errors: readonly ShellThemeErrorJson[] } = $props();
@@ -31,10 +31,10 @@
 	</Button>
 
 	<Dialog.Root bind:open>
-		<Dialog.Content showCloseButton={false} class="gap-3 shadow-lg ring-border sm:max-w-lg">
+		<Dialog.Content class="gap-3 shadow-lg ring-border sm:max-w-lg">
 			<Dialog.Header>
-				<Dialog.Title class="font-semibold">테마 오류</Dialog.Title>
-				<Dialog.Description class="text-pretty">지금 세대를 만들 때 테마 정적 검사에 걸린 테마입니다. 걸린 테마는 세대에 싣지 않습니다.</Dialog.Description>
+				<Dialog.Title>테마 오류</Dialog.Title>
+				<Dialog.Description class="text-pretty">검사를 통과하지 못해 허브에서 쓸 수 없는 테마입니다. 아래 오류를 고치면 다시 나타납니다.</Dialog.Description>
 			</Dialog.Header>
 			<!-- 줄과 줄 사이만 선으로 가른다(마지막 줄 아래에는 선이 없다). 걸린 것이 많으면 목록 안에서 굴린다 -->
 			<ul class="max-h-96 divide-y overflow-y-auto">

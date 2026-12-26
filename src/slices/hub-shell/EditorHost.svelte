@@ -62,7 +62,7 @@
 			changes.library++;
 			retry++;
 		} catch {
-			notice = '장면을 다시 읽지 못했습니다.';
+			notice = '장면을 다시 불러오지 못했습니다.';
 		}
 	}
 

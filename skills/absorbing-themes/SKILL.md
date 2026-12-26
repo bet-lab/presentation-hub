@@ -11,7 +11,7 @@ Start from the judgments people left. Make candidates that are distinct from the
 
 On the hub device, run `hub try reading-study` and move into the printed checkout. Pick an experiment name that fits the work. Check the screen address and the save state in `hub status`. Only edit files inside this folder and leave saving, committing and landing to the hub. Do not touch live, the hub's files, branches or remotes. Follow `presentation-hub-landing-content` to choose a server and resolve conflicts.
 
-At `/w/<name>/library` in the workspace, choose the set and open items in the large view. Use Copy set reference (`묶음 참조 복사`), Copy item reference (`항목 참조 복사`) and, after selecting a page or a piece, its copy button (`쪽 참조 복사`, `조각 참조 복사`). This is how to find the same targets again in the public example.
+At `/w/<name>/library` in the workspace, choose the set and open items in the large view. Use Copy set reference (`묶음 참조 복사`) and Copy reference (`참조 복사`) in the large view, which copies whatever the target select (`대상`) beside it holds: the whole item (`항목 전체`), a page or a piece. This is how to find the same targets again in the public example.
 
 | Reference string | Where to check |
 | --- | --- |

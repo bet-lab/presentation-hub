@@ -1,8 +1,11 @@
 <!--
 	덱 목록 화면(/decks/). 새 덱과 복제본을 만들고 덱을 지우며 편집 화면으로 연결한다. 허브 틀의 본문 자리(<main>)에 조작부 줄과 목록을 그린다. 페이지 제목은 틀의 머리줄이 그린다.
-	목록은 브라우저가 listUrl 에서 받는다. 300ms 안에 받으면 뼈대를 띄우지 않고, 넘으면 지금 꼴의 뼈대를 띄운다. 받지 못하면 실패
-	알림을 띄우고, 앞 목록이 없으면 목록 자리에 같은 문장과 다시 하기를 둔다. 겹친 받기는 마지막에 시작한 것의 결과만 쓴다.
-	목록의 꼴(?view=)과 거르개의 글(?q=)은 주소의 보기 상태이고 화면이 따로 들고 있지 않는다. 둘 다 load 가 읽지 않아 얕게 바꾼다.
+	목록은 브라우저가 listUrl 에서 받는다. 300ms 안에 받으면 뼈대를 띄우지 않고, 넘으면 지금 꼴의 뼈대를 띄운다. 받지 못하면 앞 목록을
+	남긴 채 실패 알림을 띄우고, 앞 목록이 없으면 알림 대신 목록 자리에 실패와 다시 불러오기를 둔다. 겹친 받기는 마지막에 시작한 것의
+	결과만 쓴다. 다른 화면에 다녀오면 떠나기 전의 목록을 먼저 그리고 조용히 새로 받아, 보던 자리로 돌아온다.
+	목록의 꼴(?view=)과 거르개의 글(?q=), 표의 차례(?sort=)는 주소의 보기 상태이고 화면이 따로 들고 있지 않는다. load 가 읽지 않아 얕게
+	바꾼다. 다른 화면에 다녀오면 떠나기 전의 것을 주소에 되돌린다(kept-view.svelte.ts). 카드는 늘 최근에 고친 차례다. 차례를 바꾸고
+	알아볼 머리가 카드에는 없기 때문이다.
 	빌드 알림(eventsUrl)을 구독해 화면이 아는 세대(generation)와 다른 세대가 오면, 목록을 다시 받고 레이아웃을 다시 읽는다(틀의
 	테마 오류와 팔레트의 장면, generation 이 함께 새로워진다). 목록이 이미 있으면 뼈대 없이 조용히 받고, 첫 목록을 받는 도중이면 첫
 	받기처럼 늦을 때 뼈대를 띄운다. 화면을 떠나면 제 실패 알림을 걷는다. 탭 하나의 알림 연결은 이것 하나다.
@@ -11,7 +14,6 @@
 	카드 격자에서만 보이는 덱의 첫 정지 자리 그림을 청한다.
 -->
 <script lang="ts">
-	import CircleAlertIcon from '@lucide/svelte/icons/circle-alert';
 	import { onDestroy, tick, untrack } from 'svelte';
 	import { beforeNavigate, invalidateAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -21,20 +23,24 @@
 	import type { DeckCreation, DeckRemoval } from './ports.ts';
 	import { navigating } from '$app/state';
 	import { clearFailure, showFailure } from '$hub-ui/parts/failure-toast.ts';
+	import LoadFailure from '$hub-ui/parts/LoadFailure.svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import { stuckBottom } from './card-sight.client.ts';
+	import OfflineFile from './OfflineFile.svelte';
 	import DeckGrid from './DeckGrid.svelte';
 	import DeckSkeleton from './DeckSkeleton.svelte';
 	import DeckTable from './DeckTable.svelte';
 	import DeckToolbar from './DeckToolbar.svelte';
 	import KeepDialog from './KeepDialog.svelte';
 	import { loadFinals } from './final-requests.client.ts';
+	import { keepView } from './kept-view.svelte.ts';
 	import { EVENTS_ENDED, watchEventsEnd } from './events-end.client.ts';
 	import { loadDeckList, revealWhenSlow } from './list-load.client.ts';
+	import { nextPictureTurn, recallList, rememberList } from './list-memory.client.ts';
 	import { createListSync, createRevisionSync } from './list-sync.client.ts';
 	import { createLoadTurns } from './load-turns.client.ts';
-	import { DeckQuery, FORM_VIEW, ListForm, QUERY_VIEW } from './list-view.values.ts';
-	import { countText, filterList, readBuildGeneration, readDeckRevision, withoutHidden, type DeckListJson, type DeckView } from './list.wire.ts';
+	import { DeckQuery, DeckSort, FORM_VIEW, ListForm, NEW_VIEW, QUERY_VIEW, SORT_VIEW } from './list-view.values.ts';
+	import { countText, filterList, readBuildGeneration, readDeckRevision, sortList, withoutHidden, type DeckListJson, type DeckView } from './list.wire.ts';
 
 	let {
 		listUrl,
@@ -42,8 +48,10 @@
 		creation,
 		removal,
 		presentUrl,
+		offlineUrl,
 		firstThumbnail,
-		view,
+		view: address,
+		rememberedForm,
 		firstSkeleton = false,
 		writeStopped = null,
 		generation
@@ -57,10 +65,14 @@
 		removal: DeckRemoval;
 		/** 덱의 발표 주소 */
 		presentUrl: (id: string) => string;
+		/** 구워 둔 HTML 파일의 주소. 라이브에만 있다 */
+		offlineUrl?: (id: string) => string;
 		/** 작업 공간 접두사가 붙은 첫 자리 그림 주소 */
 		firstThumbnail: (id: string) => string;
-		/** 주소의 보기 상태. 목록의 꼴을 FORM_VIEW, 거르개의 글을 QUERY_VIEW 이름으로 읽고 바꾼다 */
+		/** 주소의 보기 상태. 목록의 꼴을 FORM_VIEW, 거르개의 글을 QUERY_VIEW, 표의 차례를 SORT_VIEW 이름으로 읽고 바꾼다 */
 		view: DeckView;
+		/** 페이지를 받을 때 쿠키에 있던 꼴. 주소에 꼴이 없으면 이것으로 그린다 */
+		rememberedForm: string | undefined;
 		/** 첫 문서에서 이미 보이던 뼈대는 목록이 도착할 때까지 유지한다. */
 		firstSkeleton?: boolean;
 		/** 허브 틀이 아는 라이브의 쓰기 중지. 아직 모르거나 작업 공간이면 null이다 */
@@ -70,16 +82,21 @@
 	} = $props();
 
 	const AUTHORING_GUIDE = 'https://github.com/bet-lab/presentation-hub/blob/main/skills/authoring-decks/SKILL.md';
-	const DECKS_UNREADABLE = '덱 목록을 읽지 못했습니다.';
+	const DECKS_UNREADABLE = '덱 목록을 불러오지 못했습니다.';
 
-	let received = $state<DeckListJson | null>(null);
+	const before = untrack(() => recallList(listUrl));
+	let received = $state<DeckListJson | null>(before);
+	/** 이 화면이 받은 목록이 있다. 떠나기 전의 목록만 보일 때는 아니다 */
+	let refreshed = false;
 	const workspace = untrack(() => creation.workspace);
 	/** 지우는 덱을 먼저 뺀다. 개수와 거르개, 빈 목록의 안내도 그 덱을 세지 않는다. */
 	const list = $derived(received && withoutHidden(received, (id) => isHidden(id, workspace)));
 	const live = workspace === undefined;
+	const view = untrack(() => keepView(address, listUrl, rememberedForm));
 	const revisions = createRevisionSync(live ? 'live' : 'workspace');
 	let dialog: CreateDeck;
 	let keeper: KeepDialog;
+	let offlineFile = $state<OfflineFile>();
 	let access = $state.raw<{ writable: boolean; held: boolean } | null>();
 	let checking: AbortController | undefined;
 
@@ -115,6 +132,8 @@
 			document.removeEventListener('visibilitychange', recheck);
 		};
 	});
+
+	const taken = (id: string) => list !== null && [...list.decks, ...list.unreadable].some((deck) => deck.id === id);
 
 	const duplicate = (id: string, opener: HTMLElement) => dialog.show(id, opener);
 
@@ -159,9 +178,11 @@
 		if (counted === reading && !counting?.signal.aborted && greeting !== 'greeting:' + revision) await countFinals();
 	}
 
-	const actions = $derived({ workspace, presentUrl, finalsOf, ...(access?.writable && { duplicate, remove, ...(live && { keep }) }) });
+	const offline = (id: string, opener: HTMLElement) => offlineFile?.show(id, opener);
+
+	const actions = $derived({ workspace, presentUrl, finalsOf, ...(offlineUrl && { offline }), ...(access?.writable && { duplicate, remove, ...(live && { keep }) }) });
 	// 라이브의 그림은 덱의 입력에만 묶는다. 작업 공간은 첫 자리만 고쳐도 목록의 요약과 세대가 같을 수 있다.
-	let pictureTurn = $state(0);
+	let pictureTurn = $state(before === null ? 0 : nextPictureTurn());
 	/** 작업 공간은 세대와 그림 차례를 함께 보내 감시가 멈춘 곳을 다시 열지 않는다. */
 	const thumbnailUrl = (id: string, input: string | undefined, turn: number): string => {
 		const path = firstThumbnail(id);
@@ -178,7 +199,8 @@
 
 	const form = $derived(ListForm.of(view.get(FORM_VIEW)));
 	const query = $derived(DeckQuery.of(view.get(QUERY_VIEW)));
-	const shown = $derived(list === null ? null : filterList(list, query));
+	const sort = $derived(form === ListForm.TABLE ? DeckSort.of(view.get(SORT_VIEW)) : DeckSort.RECENT);
+	const shown = $derived(list === null ? null : sortList(filterList(list, query), sort));
 	const count = $derived(list === null || shown === null ? null : countText(list, shown, query));
 
 	// 받기가 겹치면 마지막에 시작한 것의 결과만 쓴다(먼저 시작한 것이 늦게 끝나도 덮지 않는다). 화면이 사라진 뒤에는 어느 받기의
@@ -186,6 +208,15 @@
 	const turns = createLoadTurns();
 	let announced: string | undefined;
 	let loadingFor: string | undefined;
+
+	/** 고친 덱의 카드가 앞으로 옮겨 가면 브라우저가 그 안의 초점을 거둔다. 새 목록을 그린 뒤에도 남아 있는 요소면 초점을 돌려준다. */
+	function keepFocus() {
+		const focused = document.activeElement;
+		if (!(focused instanceof HTMLElement) || !focused.closest('[data-deck-id]')) return;
+		void tick().then(() => {
+			if (document.activeElement === document.body) focused.focus({ preventScroll: true });
+		});
+	}
 
 	/** 목록을 받는다. quiet 이면 뼈대를 띄우지 않고, 받지 못해도 앞 목록을 그대로 둔다 */
 	const load = async (url: string, quiet: boolean, revision?: string): Promise<void> => {
@@ -208,11 +239,14 @@
 		skeleton = false;
 		if (got === null) {
 			failed = true;
-			showFailure(DECKS_UNREADABLE, retry);
+			if (list !== null) showFailure(DECKS_UNREADABLE, retry, '다시 불러오기');
 		} else {
 			// 실패하거나 뒤늦은 응답은 앞 그림을 그대로 둔다. 새 세대는 주소 자체가 바뀐다.
-			if (!live && list !== null && (announced === undefined || announced === generation)) pictureTurn += 1;
+			if (!live && refreshed && (announced === undefined || announced === generation)) pictureTurn = nextPictureTurn();
+			keepFocus();
 			received = got;
+			refreshed = true;
+			rememberList(url, got);
 			settle();
 			failed = false;
 			clearFailure(DECKS_UNREADABLE);
@@ -220,6 +254,7 @@
 	};
 
 	const retry = (): void => {
+		if (access === null) refreshAccess();
 		void load(listUrl, list !== null);
 	};
 
@@ -256,7 +291,7 @@
 		}
 	});
 
-	// 화면을 떠나면 제 실패 알림도 걷는다. 다른 화면에서는 그 알림의 다시 하기가 할 일이 없다
+	// 화면을 떠나면 제 실패 알림도 걷는다. 다른 화면에서는 그 알림의 다시 불러오기가 할 일이 없다
 	onDestroy(() => {
 		checking?.abort();
 		counting?.abort();
@@ -298,7 +333,7 @@
 		events.addEventListener('build', (event: MessageEvent<string>) => {
 			const built = readBuildGeneration(event.data);
 			if (built === null) return;
-			if (greeted && built === generation) pictureTurn += 1;
+			if (greeted && built === generation) pictureTurn = nextPictureTurn();
 			greeted = true;
 			announced = built;
 			sync.built(built);
@@ -325,27 +360,46 @@
 		void view.set(QUERY_VIEW, text, { shallow: true });
 	};
 
+	/** 누른 단추가 사라지므로 초점을 검색 칸으로 옮긴다. */
+	const clearQuery = (): void => {
+		setQuery('');
+		toolbar?.querySelector('input')?.focus();
+	};
+
 	const setForm = (next: ListForm): void => {
 		void view.set(FORM_VIEW, next.search, { shallow: true });
+	};
+
+	const setSort = (next: DeckSort): void => {
+		void view.set(SORT_VIEW, next.search, { shallow: true });
 	};
 
 	/** 조작부 줄. 틀의 머리줄 바로 아래에 붙으므로, 붙은 줄의 아래 끝까지가 목록을 가리는 높이다 */
 	let toolbar = $state<HTMLElement | null>(null);
 	const covered = (): number => (toolbar === null ? 0 : stuckBottom(toolbar, window));
 
-	// 빈 상태와 실패의 자리. 목록 자리의 가운데에 선다
+	// 명령 팔레트의 「새 덱」. 쓰기 권한을 안 뒤에 열고, 닫으면 새 덱 단추로 초점이 간다
+	$effect(() => {
+		const button = toolbar?.querySelector<HTMLElement>('[data-new-deck]');
+		if (view.get(NEW_VIEW) === null || !access || !button) return;
+		untrack(() => dialog.show(null, button));
+		void view.set(NEW_VIEW, null, { shallow: true });
+	});
+
+	// 빈 상태의 자리. 목록 자리의 가운데에 선다
 	const STATE = 'flex flex-col items-center gap-1.5 px-page py-16 text-center';
 </script>
 
 <div class="flex min-w-0 flex-col" data-testid="deck-list" data-generation={generation ?? ''}>
 	<DeckToolbar {query} {form} {count} {live} onquery={setQuery} onform={setForm} bind:element={toolbar}
 		oncreate={access?.writable ? (opener) => dialog.show(null, opener) : undefined} />
-	<CreateDeck bind:this={dialog} ports={creation} writable={access?.writable === true} retry={refreshAccess} />
+	<CreateDeck bind:this={dialog} ports={creation} writable={access?.writable === true} {taken} retry={refreshAccess} />
 	<KeepDialog bind:this={keeper} />
-	{#if access === null}
+	{#if offlineUrl}<OfflineFile bind:this={offlineFile} decks={list?.decks ?? []} {offlineUrl} />{/if}
+	{#if access === null && !(failed && list === null)}
 		<div class="flex items-center gap-2 border-b px-page py-1 text-muted-foreground" role="status">
 			쓰기 권한을 확인하지 못했습니다.
-			<Button size="sm" variant="outline" onclick={refreshAccess}>다시 확인</Button>
+			<Button size="sm" variant="outline" class="[@media(hover:none)]:h-11" onclick={refreshAccess}>다시 확인</Button>
 		</div>
 	{/if}
 
@@ -360,27 +414,22 @@
 					href={AUTHORING_GUIDE}
 					target="_blank"
 					rel="noopener noreferrer"
-					class="mt-1 rounded-sm font-medium underline decoration-muted-foreground underline-offset-4 outline-none hover:decoration-foreground hover:decoration-2 focus-visible:ring-2 focus-visible:ring-ring">덱 작성 문서</a
+					class="touch-target mt-1 rounded-sm font-medium underline decoration-muted-foreground underline-offset-4 outline-none hover:decoration-foreground hover:decoration-2 focus-visible:ring-2 focus-visible:ring-ring">덱 작성 문서</a
 				>
 			</div>
 		{:else if shown.decks.length + shown.unreadable.length === 0}
 			<div class={STATE} data-testid="deck-list-no-match">
-				<p class="text-sm font-semibold text-balance">거르개에 맞는 덱이 없습니다.</p>
+				<p class="text-sm font-semibold text-balance">검색 결과가 없습니다.</p>
+				<Button variant="outline" class="mt-1 [@media(hover:none)]:h-11" onclick={clearQuery}>필터 지우기</Button>
 			</div>
 		{:else if form === ListForm.TABLE}
-			<DeckTable list={shown} {...actions} />
+			<DeckTable list={shown} {sort} onsort={setSort} {...actions} />
 		{:else}
 			<DeckGrid list={shown} {...actions} {thumbnailUrl} {covered} />
 		{/if}
 	{:else if skeleton}
 		<DeckSkeleton {form} {live} />
 	{:else if failed}
-		<div class={STATE} data-testid="deck-list-failure">
-			<p class="flex items-center gap-1.5 text-sm font-semibold text-balance">
-				<CircleAlertIcon class="size-4 shrink-0 text-destructive" aria-hidden="true" />
-				{DECKS_UNREADABLE}
-			</p>
-			<Button variant="outline" class="mt-1.5" onclick={retry}>다시 하기</Button>
-		</div>
+		<LoadFailure message={DECKS_UNREADABLE} {retry} data-testid="deck-list-failure" />
 	{/if}
 </div>

@@ -3,6 +3,8 @@
 	import { onDestroy, untrack } from 'svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import { Input } from '$hub-ui/ui/input/index.ts';
+	import NativeSelect from '$hub-ui/parts/NativeSelect.svelte';
+	import ToggleButton from '$hub-ui/parts/ToggleButton.svelte';
 	import { mediaUrl } from './pictures.client.ts';
 	import { readAssetSelection } from './asset.wire.ts';
 	import { choices, cropRect, names, saveAsset, type Snapshot } from './asset-screen.client.ts';
@@ -129,10 +131,10 @@
 		<Button href={library + '?item=' + item.id} variant="link" class="underline">원본 보기</Button>
 	</div>
 	<fieldset class="min-w-0 space-y-4" disabled={!writable || saving}>
-		<div class="flex flex-wrap gap-1" role="group" aria-label="뽑을 종류">
+		<div class="flex flex-wrap gap-1" role="group" aria-label="애셋 종류">
 			{#each options.available as option (option)}
-				<Button aria-pressed={kind === option} variant={option === kind ? 'secondary' : 'ghost'}
-					onclick={() => { kind = option; issue = ''; mediaError = false; cancelDrag(); }}>{names[option]}</Button>
+				<ToggleButton variant="ghost" pressed={kind === option}
+					onclick={() => { kind = option; issue = ''; mediaError = false; cancelDrag(); }}>{names[option]}</ToggleButton>
 			{/each}
 		</div>
 		<div class="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_20rem]">
@@ -175,14 +177,14 @@
 						<p class="text-muted-foreground">고른 순서로 저장합니다. 선택한 색 {indices.length}개</p>
 					{:else}
 						<fieldset class="min-w-0 divide-y divide-border border-y border-border">
-							<legend class="sr-only">원본 서체</legend>
+							<legend class="sr-only">원본 글꼴</legend>
 							{#each options.fonts as entry (entry.index)}
 								<label class="flex cursor-pointer items-center gap-3 px-2 py-4 text-base hover:bg-muted">
 									<input type="radio" bind:group={font} value={entry.index} />{entry.value}
 								</label>
 							{/each}
 						</fieldset>
-						<p class="text-muted-foreground">서체 이름을 저장합니다.</p>
+						<p class="text-muted-foreground">글꼴 이름을 저장합니다.</p>
 					{/if}
 				{/key}
 				{#if mediaError}
@@ -195,10 +197,10 @@
 				{#if kind === 'crop'}
 					{#if options.captures.length > 1}
 						<label class="grid gap-1">캡처
-							<select class="h-8 w-full rounded-md border border-input bg-background" bind:value={capture}
+							<NativeSelect class="w-full" bind:value={capture}
 								onchange={() => { width = height = 0; box.width = 0; attempt++; mediaError = false; }}>
 								{#each options.captures as ref, i (i + ref)}<option value={i}>캡처 {i + 1}</option>{/each}
-							</select>
+							</NativeSelect>
 						</label>
 					{/if}
 					<div class="grid grid-cols-2 gap-3">
@@ -222,9 +224,9 @@
 					{/if}
 				{:else if kind === 'page'}
 					<label class="grid gap-1">PDF 쪽 번호
-						<select class="h-8 w-full rounded-md border border-input bg-background" bind:value={page} onchange={() => mediaError = false}>
+						<NativeSelect class="w-full" bind:value={page} onchange={() => mediaError = false}>
 							{#each options.pages as sheet, i (i + sheet.image)}<option value={i + 1}>{i + 1}쪽</option>{/each}
-						</select>
+						</NativeSelect>
 					</label>
 				{/if}
 				<label class="grid gap-1">애셋 제목
@@ -241,7 +243,7 @@
 				<Button type="submit" class="w-full" disabled={!valid || !named || !title.trim() || !writable || saving}>{saving ? '저장 중' : '애셋 저장'}</Button>
 				{#if issue}
 					<p role="alert">{issue}</p>
-					<Button variant="outline" onclick={reload}>원본 다시 읽기</Button>
+					<Button variant="outline" onclick={reload}>원본 다시 불러오기</Button>
 				{/if}
 			</div>
 		</div>

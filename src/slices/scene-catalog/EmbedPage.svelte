@@ -5,7 +5,7 @@
 	import { setMode, userPrefersMode } from 'mode-watcher';
 	import CoveredFrame from '$hub-ui/parts/CoveredFrame.svelte';
 	import { buttonVariants } from '$hub-ui/ui/button/index.ts';
-	import * as Dialog from '$hub-ui/ui/dialog/index.ts';
+	import * as Dialog from '$hub-ui/parts/dialog/index.ts';
 	import * as DropdownMenu from '$hub-ui/ui/dropdown-menu/index.ts';
 	import { readBuildEvent } from './catalog.wire.ts';
 	import { createCoverKeys, isHubShortcut } from './cover-keys.client.ts';

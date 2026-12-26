@@ -6,14 +6,15 @@ import { readGeneration } from './shell-generation.wire.ts';
 const library = '/(hub)/(live)/library';
 const decks = '/(hub)/(live)/decks';
 const workspaceLibrary = '/(hub)/w/[name]/library';
-const ready = { id: 'abc', scenes: ['board'], themeErrors: [] };
+const ready = { id: 'abc', scenes: ['board'], sceneNames: ['보드'], themeErrors: [] };
+const none = { id: null, scenes: [], sceneNames: [], themeErrors: [] };
 
 it('라이브 참고는 빌드보다 먼저 열리고, 장면이 없는 세대도 대기와 구별한다', async () => {
-	const build = Promise.withResolvers<typeof ready | { id: null; scenes: []; themeErrors: [] }>();
+	const build = Promise.withResolvers<typeof ready | typeof none>();
 	const { generation } = await liveLayout(library, () => build.promise, false);
 	expect(generation).toHaveProperty('pending');
-	build.resolve({ id: null, scenes: [], themeErrors: [] });
-	expect('pending' in generation && await generation.pending).toEqual({ id: null, scenes: [], themeErrors: [] });
+	build.resolve(none);
+	expect('pending' in generation && await generation.pending).toEqual(none);
 });
 
 it('라이브 덱의 첫 문서만 빌드가 끝나기 전에 닫힌다. 대기 중인 약속은 문서에 싣지 않는다', async () => {
@@ -31,18 +32,18 @@ it('라이브 덱의 첫 문서만 빌드가 끝나기 전에 닫힌다. 대기 
 });
 
 it('준비된 세대는 첫 HTML에서 바로 쓰고, 빌드에 실패해 세대가 없을 때도 기다리지 않는다', async () => {
-	const empty = { id: null, scenes: [], themeErrors: [] };
 	await expect(liveLayout(decks, async () => ready, false)).resolves.toEqual({ generation: ready });
-	await expect(liveLayout(decks, async () => empty, false)).resolves.toEqual({ generation: empty });
-	await expect(liveLayout(decks, async () => empty, true)).resolves.toEqual({ generation: empty });
+	await expect(liveLayout(decks, async () => none, false)).resolves.toEqual({ generation: none });
+	await expect(liveLayout(decks, async () => none, true)).resolves.toEqual({ generation: none });
 });
 
 it('예비 요청에서 받은 테마 오류와 장면을 그대로 쓰고 대기 표식이나 깨진 답은 거절한다', () => {
 	const summary = { ...ready, themeErrors: [{ theme: 'dark', rule: 'font', message: '글꼴을 찾지 못했습니다.' }] };
 	expect(readGeneration({ generation: summary })).toEqual(summary);
-	expect(readGeneration({ generation: { id: null, scenes: [], themeErrors: [] } })).toEqual({ id: null, scenes: [], themeErrors: [] });
+	expect(readGeneration({ generation: none })).toEqual(none);
 	expect(readGeneration({ generation: { id: null, starting: true } })).toBeNull();
 	expect(readGeneration({ generation: { ...summary, scenes: [35] } })).toBeNull();
+	expect(readGeneration({ generation: { ...summary, sceneNames: [] } })).toBeNull();
 	expect(readGeneration({ generation: { ...summary, themeErrors: [{}] } })).toBeNull();
 });
 

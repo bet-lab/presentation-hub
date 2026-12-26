@@ -123,6 +123,26 @@ it('까닭 파일이 없는 리포는 등록하지 않은 까닭만 막고 빈 �
 	expect(changeItem([file(site)], site.id, bytes({ marks: { like: true, reasons: ['여백'] } })).ok).toBe(false);
 });
 
+it('직접 적은 이유는 판정과 함께 이유 목록에도 더하고, 먼저 있던 낱말과 다른 방향의 목록은 그대로 둔다', () => {
+	const patch = (reasons: string[], newReasons = reasons, like: boolean | null = true) =>
+		bytes({ marks: { like, reasons }, newReasons });
+	// 이유 파일이 없는 저장소에서는 그 낱말로 목록이 처음 생긴다.
+	const first = read(changeItem([file(site)], site.id, patch(['첫인상'])));
+	expect(read(readReferences([first, ...first.with!]))).toMatchObject({
+		items: [{ marks: { like: true, reasons: ['첫인상'] } }], reasons: { v: 1, like: ['첫인상'], dislike: [] }
+	});
+	const book = { path: vocabulary.path, bytes: new TextEncoder().encode('{\n  "v": 1,\n  "like": ["여백"],\n  "dislike": ["혼잡함"]\n}') };
+	const added = read(changeItem([file(site), book], site.id, patch(['여백', '첫인상'], ['첫인상'])));
+	expect(new TextDecoder().decode(added.with![0].bytes)).toBe(
+		'{\n  "v": 1,\n  "like": [\n    "여백",\n    "첫인상"\n  ],\n  "dislike": [\n    "혼잡함"\n  ]\n}'
+	);
+	// 다른 탭이 같은 낱말을 먼저 더했으면 목록은 고치지 않는다. 판정에 고르지 않은 낱말과 방향이 없는 낱말은 더하지 않는다.
+	expect(read(changeItem([file(site), book], site.id, patch(['여백']))).with).toBeUndefined();
+	for (const refused of [patch(['여백'], ['첫인상']), patch([], ['첫인상'], null), patch(['첫인상'], []), patch([' 첫인상'])]) {
+		expect(changeItem([file(site), book], site.id, refused).ok).toBe(false);
+	}
+});
+
 it('같은 판에 원본이 없거나 원본 파일이 잘못되면 가공 항목도 받아들이지 않는다', () => {
 	const result = readReferences([file(asset), file(taste), file({ ...site, title: ' ' })]);
 	if (result.ok) throw new Error('잘못된 원본이 통과했다.');

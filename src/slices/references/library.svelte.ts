@@ -5,10 +5,14 @@ import { prepareJudgment, readCatalog, type Catalog, type Readers, type Statemen
 import { createEditor, type Editor } from './editor.svelte.ts';
 import { errorMessage } from './screen.wire.ts';
 
+const unreadable = '참고 목록을 불러오지 못했습니다.';
+
 /** 재조회 때도 화면이 쓰던 Editor 인스턴스는 유지한다. */
 export function librarySession(api: string, readers: Readers) {
 	let catalog = $state.raw<Catalog | null>(null);
 	let error = $state('');
+	/** 서버가 준 까닭. 화면이 정한 문장 뒤에 접어 둔다. */
+	let detail = $state('');
 	let revision = $state(0);
 	const items = new SvelteMap<string, Editor<LibraryItemJson, ItemPatchJson>>();
 	const statements = new SvelteMap<string, Editor<Statement, StatementPatch>>();
@@ -43,11 +47,12 @@ export function librarySession(api: string, readers: Readers) {
 		if (!editor) {
 			editor = createEditor<LibraryItemJson, ItemPatchJson>({
 				...port('items/' + id),
-				prepare: prepareJudgment,
+				prepare: (base, draft, latest) => prepareJudgment(base, draft, latest, catalog?.reasons),
 				parse: (raw) => {
 					const data = catalog;
 					if (!data) return null;
-					const found = readLibraryItem(`library/items/${id}.json`, raw, data.reasons, data.items.map((item) => item.id));
+					// 저장한 원문은 서버가 같은 커밋의 이유 목록과 대조했다. 방금 더한 이유는 이 화면의 목록에 아직 없을 수 있다.
+					const found = readLibraryItem(`library/items/${id}.json`, raw, null, data.items.map((item) => item.id));
 					return found.ok ? found.value : null;
 				}
 			});
@@ -66,8 +71,23 @@ export function librarySession(api: string, readers: Readers) {
 		return editor;
 	}
 
+	let reading: Promise<string | null | undefined> | undefined;
+
+	function refresh() {
+		return reading = load();
+	}
+
+	/** 그사이 알림을 받고 시작한 조회까지 기다린다. 먼저 시작한 조회의 답은 버려지므로 그것만 기다리면 방금 저장한 것이 목록에 없을 수 있다. */
+	async function reread() {
+		void refresh();
+		for (let seen: typeof reading; seen !== reading;) {
+			seen = reading;
+			await seen;
+		}
+	}
+
 	/** 늦게 도착한 이전 목록과 읽기 권한은 적용하지 않는다. */
-	async function refresh() {
+	async function load() {
 		const mine = ++sequence;
 		const { signal } = controller;
 		const receivers = new SvelteMap(Array.from(statements, ([id, editor]) => [id, editor.catalogReader()]));
@@ -78,10 +98,11 @@ export function librarySession(api: string, readers: Readers) {
 			const received = response.headers.get('X-Hub-Event-Revision');
 			const data = response.ok ? readCatalog(raw, readers) : null;
 			if (!data) {
-				error = errorMessage(raw, '참고 목록을 읽지 못했습니다.');
+				error = unreadable;
+				detail = errorMessage(raw, '');
 				return received;
 			}
-			error = '';
+			error = detail = '';
 			catalog = data;
 			revision++;
 			for (const { tag, ...item } of data.statements) {
@@ -94,7 +115,9 @@ export function librarySession(api: string, readers: Readers) {
 			}
 			return received;
 		} catch {
-			if (!signal.aborted && mine === sequence) error = '참고 목록을 읽지 못했습니다.';
+			if (signal.aborted || mine !== sequence) return;
+			error = unreadable;
+			detail = '';
 		}
 	}
 
@@ -102,7 +125,7 @@ export function librarySession(api: string, readers: Readers) {
 		get catalog() { return catalog; },
 		/** 커밋과 겹친 조회는 실패할 수 있다. 다시 읽을 때까지는 마지막 목록이 알린 잠금을 믿고 계속 확인한다. */
 		get held() { return catalog?.held === true; },
-		get drafting() { return [...items.values(), ...statements.values()].some((editor) => editor.draft); }, get error() { return error; }, get revision() { return revision; },
-		items, statements, open, stop, refresh
+		get drafting() { return [...items.values(), ...statements.values()].some((editor) => editor.draft); }, get error() { return error; }, get detail() { return detail; }, get revision() { return revision; },
+		items, statements, open, stop, refresh, reread
 	};
 }

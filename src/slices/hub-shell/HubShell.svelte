@@ -7,17 +7,21 @@
 -->
 <script lang="ts">
 	import { onMount, untrack, type Snippet } from 'svelte';
+	import { invalidateAll } from '$app/navigation';
 	import { page } from '$app/state';
 	import * as SidebarPart from '$hub-ui/ui/sidebar/index.ts';
 	import CommandPalette from './CommandPalette.svelte';
 	import Header from './Header.svelte';
+	import { stopEarlyPresses } from './early-press.client.ts';
 	import { choosingAt, pageAt, titleAt } from './pages.values.ts';
 	import ShortcutTable from './ShortcutTable.svelte';
 	import ShellKeys from './ShellKeys.svelte';
 	import { CHOOSE_SHORTCUTS, EDIT_SHORTCUTS, ModifierKeyLabel, shortcutsOf } from './shortcuts.values.ts';
 	import Sidebar from './Sidebar.svelte';
 	import { shareEditor } from './editor-commands.svelte.ts';
+	import type { ExperimentMode } from './experiment.wire.ts';
 	import { shareGeneration } from './first-generation.svelte.ts';
+	import { shellActions } from './palette-actions.svelte.ts';
 	import { paletteScenesOf, type LayoutGeneration } from './shell-generation.wire.ts';
 	import type { ShellSettingsJson } from './shell-settings.wire.ts';
 	import type { ShellWorkspaceJson } from './shell-workspace.wire.ts';
@@ -29,6 +33,7 @@
 		settings,
 		generation,
 		workspace,
+		unread = 0,
 		children
 	}: {
 		/** 서버가 쿠키에서 읽은 사이드바의 펼침과 너비 */
@@ -37,30 +42,46 @@
 		generation: LayoutGeneration;
 		/** 작업 공간 화면이면 그 작업 공간, 라이브 화면이면 null 이다. 작업 공간 화면에서는 틀 안의 링크가 모두 그 작업 공간 안을 가리킨다 */
 		workspace: ShellWorkspaceJson | null;
+		/** 아직 보지 않은 답이 온 요청의 수 */
+		unread?: number;
 		children: Snippet;
 	} = $props();
 
 	const editor = shareEditor();
-	const current = $derived(pageAt(page.route.id));
+	/** 열려던 것이 없으면 어느 페이지에도 있지 않다 */
+	const lost = $derived(page.status === 404);
+	const current = $derived(lost ? null : pageAt(page.route.id));
 	const choosing = $derived(choosingAt(page.route.id));
 	const shortcuts = $derived([...shortcutsOf(current), ...(!editor.active ? [] : choosing ? CHOOSE_SHORTCUTS : EDIT_SHORTCUTS)]);
 	const summary = shareGeneration(() => generation);
 	const scenes = $derived(summary.current ? paletteScenesOf(summary.current) : []);
+	/** 첫 문서가 스스로 받던 세대는 다시 받고, 서버가 뒤에 보내기로 한 세대는 레이아웃을 다시 읽어야 새로 온다 */
+	const readScenes = (): void => {
+		if ('pending' in generation) void invalidateAll();
+		else summary.retry();
+	};
 
 	let review: WriteReview | undefined = $state();
 	let reviewAction = $state<string | null>(null);
 	let writeStopped = $state<boolean | null>(null);
 	shareWriteState(() => workspace === null ? writeStopped : null);
 	let main: HTMLElement | null = $state(null);
+	/** 머리줄 바로 다음 자리. 여기서 Tab 을 누르면 본문의 첫 조작부로 간다 */
+	let start: HTMLElement | null = $state(null);
 	let open = $state(untrack(() => settings.open));
 	let width = $state(untrack(() => SidebarWidth.clamped(settings.width)));
 	let resizing = $state(false);
 	let paletteOpen = $state(false);
 	let tableOpen = $state(false);
+	/** 머리줄의 메뉴가 여는 실험 창. 팔레트의 「새 실험」도 이것으로 연다 */
+	let experiment = $state<ExperimentMode | null>(null);
+	const actions = $derived(shellActions({ workspace, current, newExperiment: () => (experiment = 'create') }));
 	// 수정자 글자는 브라우저가 알리는 플랫폼 이름으로 정하므로 하이드레이션 뒤에 안다
 	let modifier = $state<ModifierKeyLabel | null>(null);
 
+	// 틀 안의 부품이 모두 실린 뒤에 돈다
 	onMount(() => {
+		stopEarlyPresses();
 		modifier = ModifierKeyLabel.forPlatform(navigator.platform);
 	});
 
@@ -86,15 +107,22 @@
 	style="--sidebar-width: {width.px}px; --sidebar-width-icon: var(--spacing-sidebar-icon);"
 	class={resizing ? '**:data-[slot=sidebar-container]:transition-none **:data-[slot=sidebar-gap]:transition-none' : ''}
 >
+	<!-- 문서의 첫 초점이다. 키보드로 왔을 때만 보인다 -->
+	<a href="#content" onclick={(event) => { event.preventDefault(); start?.focus(); }}
+		class="sr-only focus-visible:not-sr-only focus-visible:fixed focus-visible:top-1 focus-visible:left-2 focus-visible:z-20 focus-visible:flex focus-visible:h-8 focus-visible:items-center focus-visible:rounded-md focus-visible:border focus-visible:bg-background focus-visible:px-3 focus-visible:font-medium focus-visible:outline-2 focus-visible:outline-ring">
+		본문으로 건너뛰기
+	</a>
 	<ShellKeys {current} bind:paletteOpen bind:tableOpen />
-	<Sidebar {current} {workspace} {modifier} bind:width bind:resizing onfind={() => (paletteOpen = true)} />
+	<Sidebar {current} {workspace} {modifier} {unread} bind:width bind:resizing onfind={() => (paletteOpen = true)} />
 	<SidebarPart.Inset bind:ref={main} tabindex={-1} class="min-w-0">
-		<Header title={editor.active && !choosing ? '덱 편집' : titleAt(page.route.id)} {workspace} themeErrors={summary.current?.themeErrors ?? []} {reviewAction} onreview={() => void review?.openFromSync()} onfallback={() => main?.focus()} />
+		<Header title={lost ? '없는 화면' : editor.active && !choosing ? '덱 편집' : titleAt(page.route.id)} {workspace} {unread} themeErrors={summary.current?.themeErrors ?? []} {reviewAction} onreview={() => void review?.openFromSync()} onfallback={() => main?.focus()} bind:experiment />
+		<span id="content" bind:this={start} tabindex="-1" class="sr-only">본문</span>
 		{#if workspace === null}
 			<WriteReview bind:this={review} bind:reviewAction bind:stopped={writeStopped} focusMain={() => main?.focus()} />
 		{/if}
 		{@render children()}
-		<CommandPalette bind:open={paletteOpen} {scenes} {workspace} />
+		<CommandPalette bind:open={paletteOpen} {actions} {scenes} {workspace} onscenes={readScenes}
+			sceneList={summary.current ? 'ready' : summary.pending ? 'loading' : 'failed'} />
 	</SidebarPart.Inset>
 </SidebarPart.Provider>
 

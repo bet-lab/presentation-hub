@@ -2,11 +2,11 @@ import { parseResult, parseStatus, type ExperimentCommand, type ExperimentResult
 import { readWriteMessage } from './write-review.wire.ts';
 
 const unknown = '처리 결과를 확인하지 못했습니다. 다시 실행하기 전에 실험 상태와 보관 목록을 확인하세요.';
-const unreadable = '실험 상태를 읽지 못했습니다. 연결을 확인하고 다시 시도하세요.';
+const unreadable = '실험 상태를 불러오지 못했습니다. 연결을 확인하고 다시 시도하세요.';
 const options = { cache: 'no-store', redirect: 'error', mode: 'same-origin' } as const;
 
 async function reason(response: Response, fallback: string) {
-	if (response.status === 403) return '이 작업 공간은 읽기 전용입니다. 실험을 변경할 권한이 없습니다.';
+	if (response.status === 403) return '읽기 전용이라 실험을 바꿀 수 없습니다.';
 	if (response.status === 412) return '확인한 내용이나 편집 권한이 바뀌었습니다. 최신 상태를 다시 확인하세요.';
 	if (response.status === 409 || response.status === 422) {
 		return readWriteMessage(await response.json().catch(() => null)) ?? fallback;

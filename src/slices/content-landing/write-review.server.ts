@@ -18,6 +18,8 @@ type ChangeJson = {
 
 /** 검토에 함께 보일 항목이 너무 많거나 알 수 없는 경로가 섞이면 일부만 확인받지 않는다. */
 const MAX_FILES = 32;
+/** 한꺼번에 검토하지 못할 때 보이는 앞의 이름 수다. */
+const FIRST_NAMES = 5;
 const MAX_PREVIEW_BYTES = 8192;
 
 /** 공용 장면 코드와 테마 글꼴은 숨김 경로와 외부 패키지를 제외하고 이름만 검토한다. */
@@ -79,21 +81,40 @@ export function notice(state: 'clean' | 'blocked' | 'disabled', message: string)
 }
 
 /** 확인할 수 없는 파일의 이름이나 Git 오류 원문은 내보내지 않는다. */
-export const blocked = (message = '변경 전체를 확인할 수 없어 쓰기를 멈췄습니다. 파일과 중단 기록을 확인해 주세요.') =>
+export const blocked = (message = '저장하다 끊긴 기록이 남았거나 바뀐 파일을 다 읽지 못했습니다. ' +
+	'파일과 기록을 지우지 말고 잠시 뒤 상태를 다시 확인하세요. 그대로면 허브 서비스의 기록에서 원인을 보고 다시 시작하세요.') =>
 	notice('blocked', message);
+
+/** 허브 밖에서 바뀐 파일을 이 화면에서 검토할 수 없다. 전체 개수와, 검토에 보일 수 있는 종류의 앞 이름만 싣는다. */
+function unreviewable(message: string, count: number, names: string[] = []) {
+	const { body, tag } = blocked(message);
+	return { body: { ...body, files: { count, names: names.slice(0, FIRST_NAMES) } }, tag };
+}
 
 /** 검토한 변경이 있는 경우에만 사용자가 확인할 수 있는 태그를 내보낸다. */
 export async function diagnose(tx: WriteTransaction, testResources: boolean) {
 	const snapshot = await tx.inspect();
-	if (snapshot.problem === null) return notice('clean', '');
-	if (snapshot.issue === 'unmerged') return blocked('Git 인덱스에 병합 충돌이나 지원하지 않는 항목이 있습니다. 운영자에게 확인을 요청하세요.');
-	if (snapshot.issue === 'staged') return blocked('스테이징된 변경이 있습니다. git diff --cached로 내용을 확인하고, 스테이징에만 있는 내용은 따로 저장한 뒤 스테이징을 해제하고 다시 확인하세요.');
-	if (snapshot.paths.length > MAX_FILES) return blocked('변경 파일이 32개를 넘습니다. 운영자와 함께 전체 변경을 확인하세요.');
-	if (snapshot.paths.some((path) => !visiblePath(path, testResources))) {
-		return blocked('검토 범위 밖의 파일이 있습니다. 기기에서 무시 설정과 변경 파일을 확인하세요.');
+	const { problem, issue, paths } = snapshot;
+	if (problem === null) return notice('clean', '');
+	if (issue === 'unmerged') {
+		return blocked('Git 인덱스에 병합 충돌이나 허브가 다루지 않는 항목이 있습니다. ' +
+			'터미널에서 내용 폴더의 git status로 확인하고, 하던 병합을 끝내거나 취소한 뒤 다시 확인하세요.');
 	}
-	if (snapshot.problem === 'external' && !snapshot.changes.length) {
-		return blocked('확인할 수 없는 파일이 있습니다. 링크와 파일 형식, 읽기 권한을 확인하세요.');
+	if (issue === 'staged') return blocked('스테이징된 변경이 있습니다. git diff --cached로 내용을 확인하고, 스테이징에만 있는 내용은 따로 저장한 뒤 스테이징을 해제하고 다시 확인하세요.');
+	const visible = paths.filter((path) => visiblePath(path, testResources));
+	if (paths.length > MAX_FILES) {
+		return unreviewable(`바뀐 파일이 ${paths.length}개라 여기에서 검토할 수 없습니다(${MAX_FILES}개까지). ` +
+			`터미널에서 내용 폴더의 git status로 전체를 보고, 남길 파일은 실험으로 옮긴 뒤 라이브의 변경을 ${MAX_FILES}개 이하로 줄이세요.`,
+		paths.length, visible);
+	}
+	if (visible.length < paths.length) {
+		return unreviewable(`바뀐 파일 ${paths.length}개 가운데 ${paths.length - visible.length}개는 여기에서 검토하지 않는 종류입니다. ` +
+			'터미널에서 내용 폴더의 git status로 찾아, 새 파일은 다른 폴더로 옮기고 고친 파일은 되돌리세요.', paths.length);
+	}
+	if (problem === 'external' && !snapshot.changes.length) {
+		const message = '바뀐 파일 가운데 읽지 못한 것이 있습니다. ' +
+			'터미널에서 내용 폴더의 git status로 찾아 링크인지, 읽을 권한이 있는지 확인하세요.';
+		return paths.length ? unreviewable(message, paths.length) : blocked(message);
 	}
 	const tag = reviewTag(snapshot, testResources);
 	if (!tag) return blocked();
@@ -112,7 +133,7 @@ export async function diagnose(tx: WriteTransaction, testResources: boolean) {
 			modes: { before: before.mode, after: mode ?? null }
 		});
 	}
-	return { body: { state: 'changed', message: '변경된 파일 전체를 확인해 주세요. 덱은 제목만 표시합니다.', changes }, tag };
+	return { body: { state: 'changed', message: '바뀐 파일을 검토해 받아들이거나 버리면 다시 저장할 수 있습니다.', changes }, tag };
 }
 
 /**

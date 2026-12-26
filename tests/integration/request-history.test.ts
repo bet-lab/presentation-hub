@@ -82,8 +82,9 @@ it('요청대로 구간을 지우고 멈춤점을 옮긴 저장을 받고, 사�
 	const next = { ...deck, segments: [segment('second', 0.6)] };
 	expect((await live.save(next, 'remove')).status, hub.output()).toBe(204);
 	const after = await live.list();
-	expect(after.get(removed)).toEqual({ ...before.get(removed), issues: [expect.objectContaining({ path: '/target/segment' })] });
-	expect(after.get(moved)).toEqual({ ...before.get(moved), issues: [expect.objectContaining({ path: '/target/beat' })] });
+	// 없어진 구간의 이름과 그림 자리는 지어내지 않는다. 남은 구간은 새 차례로 부른다.
+	expect(after.get(removed)).toEqual({ ...before.get(removed), place: { deck: '책' }, issues: [expect.objectContaining({ path: '/target/segment' })] });
+	expect(after.get(moved)).toEqual({ ...before.get(moved), place: expect.objectContaining({ deck: '책', name: 'second', number: 1 }), issues: [expect.objectContaining({ path: '/target/beat' })] });
 	expect(after.get(broken)).toEqual(before.get(broken));
 
 	// 답한 뒤에도 같은 요청이다. 다음 저장과 새 요청, 다른 사본의 검사와 반영을 막지 않는다.

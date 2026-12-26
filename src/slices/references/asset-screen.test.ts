@@ -67,6 +67,8 @@ it.each<[string, () => Response, number]>([
 		vi.stubGlobal('fetch', request);
 		const source = Object.assign(new EventTarget(), { readyState: 1, close: vi.fn() });
 		vi.stubGlobal('EventSource', Object.assign(function open() { return source; }, { OPEN: 1, CLOSED: 2 }));
+		// 도구 줄이 제 높이를 잰다. 시험의 문서에는 배치가 없다
+		vi.stubGlobal('ResizeObserver', function observer() { return { observe() {}, unobserve() {}, disconnect() {} }; });
 		onTestFinished(() => { vi.unstubAllGlobals(); });
 		const { target, close } = showAssets('/events-' + early);
 		const connect = () => {

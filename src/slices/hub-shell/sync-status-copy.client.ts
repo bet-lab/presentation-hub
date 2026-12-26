@@ -29,7 +29,7 @@ export function syncExplanation(report: SyncReport | null | undefined): string {
 			if (report.problem === 'ahead' || report.problem === 'changed') return '동기화 중 원격에 새 변경이 생겼습니다. 다음 시도에서 다시 가져옵니다.';
 			return '이 기기의 커밋을 저장했습니다. Git 원격에 올리지 못했습니다.';
 		default:
-			return '동기화를 마치지 못했습니다.';
+			return '동기화하지 못했습니다. 다시 시도해도 같으면 허브 서버 로그를 확인하세요.';
 	}
 }
 
@@ -37,6 +37,6 @@ export const syncNextStep = {
 	none: '',
 	next: '다음 자동 동기화에서 다시 시도합니다.',
 	manual: '문제를 해결한 뒤 동기화를 다시 시도하세요.',
-	land: '원격 변경을 담은 실험에서 라이브를 따라잡아 충돌을 푼 뒤 그 실험을 반영하세요.',
+	land: '그 실험에서 「라이브 변경 가져오기」로 충돌을 풀고 라이브에 합치면 동기화를 다시 시작합니다.',
 	recover: ''
 };

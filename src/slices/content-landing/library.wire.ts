@@ -16,5 +16,5 @@ export function libraryResource({ name, collection, id, slug: canvas, file }: Li
 	if (collection === 'reasons' && id === undefined) return { path: 'library/reasons.json', editable: false };
 	if (collection !== 'items' && collection !== 'sets' && collection !== 'statements') return null;
 	if (!id || !(collection === 'items' ? item : slug).test(id)) return null;
-	return { path: 'library/' + collection + '/' + id + '.json', editable: collection !== 'sets' };
+	return { path: 'library/' + collection + '/' + id + '.json', editable: true };
 }

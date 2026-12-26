@@ -1,81 +1,158 @@
-<!-- 목록 한 곳에서 열고, 다른 작업 공간으로 떠나거나 닫으면 진행 중인 응답을 버린다. -->
+<!--
+	목록 한 곳에서 여는 새 덱과 복제 창. 만드는 동안 무엇을 하는지와 지난 시간을 보이고, 그대로 두면 편집기를 연다. 창을 닫거나 목록을
+	떠나도 일은 deck-creation.svelte.ts 에서 이어지고 알림이 결과를 말한다.
+-->
 <script lang="ts">
 	import { resolve } from '$app/paths';
-	import { onDestroy, tick } from 'svelte';
+	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
-	import * as Dialog from '$hub-ui/ui/dialog/index.ts';
+	import * as Dialog from '$hub-ui/parts/dialog/index.ts';
 	import { Input } from '$hub-ui/ui/input/index.ts';
 	import { Label } from '$hub-ui/ui/label/index.ts';
-	import { sourceTag, submitDeck } from './create-deck.client.ts';
+	import { draftIssue, sourceTag, type DeckDraft, type DeckRefusal } from './create-deck.client.ts';
+	import { lastCreation } from './creation-time.client.ts';
+	import { attachWindow, isMaking, startDeck } from './deck-creation.svelte.ts';
+	import { copiedDeckId, newDeckId } from './deck-id.client.ts';
 	import type { FinalRow } from './final.wire.ts';
 	import type { DeckCreation } from './ports.ts';
 
-	let { ports, writable, retry }: { ports: DeckCreation; writable: boolean; retry(): void } = $props();
+	const EXISTS_MS = 10_000;
+
+	let { ports, writable, taken, retry }: {
+		ports: DeckCreation;
+		writable: boolean;
+		/** 화면이 가진 목록에 그 id가 있는지다. 다른 탭이 방금 만든 덱은 서버가 가린다 */
+		taken(id: string): boolean;
+		retry(): void;
+	} = $props();
+	/** 작업 공간이 바뀌면 목록과 함께 새로 그린다. 화면을 떠난 뒤의 확인도 이 이름으로 묻는다 */
+	const workspace = untrack(() => ports.workspace);
 	let open = $state(false);
-	let id = $state('');
 	let title = $state('');
 	let from = $state<string | null>(null);
 	/** 이 최종본의 모습으로 시작한다 */
 	let final = $state.raw<FinalRow | null>(null);
+	/** 사람이 적은 id. 손대기 전에는 제목이나 원본에서 지은 이름을 채워 둔다 */
+	let written = $state<string | null>(null);
+	/** 새 id를 지을 원래 덱. 빈 덱이면 없다 */
+	const source = $derived(from ?? final?.deck.id ?? null);
+	const id = $derived(written ?? (source ? copiedDeckId(source, taken) : newDeckId(title, new Date(), taken)));
 	let etag = $state<string | null>(null);
-	let error = $state<string | null>(null);
-	let submitting = $state(false);
+	let error = $state<DeckRefusal | null>(null);
+	const fields = $state<Record<'title' | 'id', HTMLElement | null>>({ title: null, id: null });
+	/** 이 창이 보고 있는 만들기. 창을 닫으면 놓아 주고 알림에 맡긴다 */
+	let work = $state.raw<ReturnType<typeof startDeck> | null>(null);
+	const submitting = $derived(work !== null);
+	let seconds = $state(0);
+	let last = $state<number | null>(null);
 	let composing = false;
-	let opener: HTMLElement;
-	let request: AbortController;
+	let opener: HTMLElement | undefined;
+	let request: AbortController | undefined;
 	const ready = $derived(writable && !submitting && (from === null || etag !== null));
 
+	/** 복제할 덱의 id이거나, 그 모습으로 시작할 최종본이다. 빈 덱이면 null이다 */
+	type Wanted = string | { final: FinalRow } | null;
+
 	/** 복제 창을 연 시점의 원본 태그를 고정한다. 최종본은 바뀌지 않아 태그를 확인하지 않는다. */
-	export function show(wanted: string | { final: FinalRow } | null, trigger: HTMLElement) {
+	export function show(wanted: Wanted, trigger: HTMLElement) {
 		if (!writable || open) return;
+		start(wanted, trigger);
+	}
+
+	/** 창을 닫은 뒤 만들지 못한 덱을 적은 그대로 다시 연다. 목록을 막 열었으면 권한을 읽기 전이다. */
+	function resume(draft: DeckDraft, refusal: DeckRefusal) {
+		if (open) return;
+		start(draft.copy && 'from' in draft.copy ? draft.copy.from : draft.copy);
+		title = draft.title;
+		written = draft.id;
+		refuse(refusal);
+	}
+
+	function start(wanted: Wanted, trigger?: HTMLElement) {
 		request?.abort();
 		request = new AbortController();
 		const { signal } = request;
 		opener = trigger;
-		const source = typeof wanted === 'string' ? wanted : null;
-		from = source;
+		from = typeof wanted === 'string' ? wanted : null;
 		final = typeof wanted === 'string' ? null : wanted?.final ?? null;
-		id = source ? source + '-copy' : final ? final.deck.id + '-copy' : '';
 		title = final?.name ?? '';
-		etag = error = null;
-		submitting = composing = false;
+		written = etag = error = null;
+		composing = false;
 		open = true;
-		if (!source) return;
-		const url = ports.workspace === undefined ? resolve('/api/decks/[id]', { id: source })
-			: resolve('/api/w/[name]/decks/[id]', { name: ports.workspace, id: source });
-		void sourceTag(url, signal).then((tag) => {
+		if (!from) return;
+		void sourceTag(deckUrl(from), signal).then((tag) => {
 			if (signal.aborted) return;
 			etag = tag;
-			if (!tag) error = '원본을 확인하지 못했습니다. 복제 창을 다시 열어 주세요.';
+			if (!tag) error = { message: '원본을 확인하지 못했습니다. 복제 창을 다시 열어 주세요.' };
 		});
 	}
+
+	const deckUrl = (deck: string) => workspace === undefined ? resolve('/api/decks/[id]', { id: deck })
+		: resolve('/api/w/[name]/decks/[id]', { name: workspace, id: deck });
 
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
 		if (!ready || composing) return;
-		const { signal } = request;
-		submitting = true;
+		const draft: DeckDraft = { id: id.trim(), title, copy: from && etag ? { from, etag } : final && { final } };
+		// 저장하는 동안 목록에 이 덱이 실려도 칸에 채운 이름은 그대로 둔다
+		written = draft.id;
 		error = null;
-		const message = await submitDeck(ports, signal, id.trim(), title, from && etag ? { from, etag } : final && { final: final.id })
-			.catch(() => '생성 결과를 확인하지 못했습니다. 덱 목록을 다시 읽어 주세요.');
-		if (signal.aborted) return;
-		submitting = false;
-		error = message;
-		if (message) retry();
-		else open = false;
-	}
-
-	function close(value: boolean) {
-		if (value || submitting) return;
-		request.abort();
+		const issue = draftIssue(ports, draft, (name) => taken(name) || isMaking(name, workspace));
+		if (issue) return refuse(issue);
+		last = lastCreation();
+		seconds = 0;
+		const mine = work = startDeck({
+			draft, ports, exists: async (name) => await sourceTag(deckUrl(name), AbortSignal.timeout(EXISTS_MS)) !== null
+		});
+		const refusal = await mine.answer;
+		if (work !== mine) return;
+		if (refusal) {
+			work = null;
+			retry();
+			return refuse(refusal);
+		}
+		await ports.openEditor(draft.id);
+		work = null;
 		open = false;
 	}
 
-	onDestroy(() => request?.abort());
+	/** 이유를 보이고 고칠 칸으로 초점을 옮긴다. */
+	async function refuse(refusal: DeckRefusal) {
+		error = refusal;
+		await tick();
+		if (refusal.field) fields[refusal.field]?.focus();
+	}
+
+	$effect(() => {
+		if (!work) return;
+		const { since } = work;
+		const timer = setInterval(() => { seconds = Math.floor((performance.now() - since) / 1000); }, 250);
+		return () => clearInterval(timer);
+	});
+
+	/** 거절된 칸을 고치기 시작하면 앞의 이유를 걷는다. */
+	function mended(field: 'title' | 'id') {
+		if (error?.field === field) error = null;
+	}
+
+	function close(value: boolean) {
+		if (value) return;
+		release();
+		open = false;
+	}
+
+	function release() {
+		request?.abort();
+		work?.leave();
+		work = null;
+	}
+
+	onMount(() => attachWindow(workspace, resume));
+	onDestroy(release);
 </script>
 
 <Dialog.Root {open} onOpenChange={close}>
-	<Dialog.Content showCloseButton={false} class="max-h-[90dvh] overflow-y-auto sm:max-w-sm"
+	<Dialog.Content closable={false} class="max-h-[90dvh] overflow-y-auto sm:max-w-sm"
 		onCloseAutoFocus={(event) => { event.preventDefault(); void tick().then(() => opener?.focus()); }}>
 		<Dialog.Header>
 			<Dialog.Title>{from ? '덱 복제' : final ? '최종본으로 새 덱 만들기' : '새 덱'}</Dialog.Title>
@@ -87,25 +164,35 @@
 			{#if from === null}
 				<div class="grid gap-1.5">
 					<Label for="deck-title">제목</Label>
-					<Input id="deck-title" bind:value={title} disabled={submitting} required />
+					<Input id="deck-title" bind:ref={fields.title} aria-invalid={error?.field === 'title' || undefined}
+						bind:value={title} oninput={() => mended('title')} disabled={submitting} required />
 				</div>
 			{/if}
 			<div class="grid gap-1.5">
 				<Label for="deck-id">덱 id</Label>
-				<Input id="deck-id" aria-describedby="deck-id-rule" class="font-mono" autocapitalize="none" spellcheck={false}
-					bind:value={id} disabled={submitting} required />
-				<p class="text-2xs text-muted-foreground" id="deck-id-rule">영문 소문자와 숫자를 쓰고 단어는 하이픈으로 잇습니다.</p>
+				<Input id="deck-id" bind:ref={fields.id} aria-invalid={error?.field === 'id' || undefined}
+					aria-describedby={error?.field === 'id' ? 'deck-error deck-id-rule' : 'deck-id-rule'}
+					class="font-mono" autocapitalize="none" spellcheck={false} bind:value={() => id, (value) => written = value} oninput={() => mended('id')}
+					disabled={submitting} required />
+				<p class="text-2xs text-balance text-muted-foreground" id="deck-id-rule">주소에 쓰는 이름입니다. 영문 소문자와 숫자를 쓰고 단어는 하이픈으로 잇습니다.</p>
 			</div>
 			{#if error}
-				<p role="alert" class="break-words text-destructive">{error}</p>
+				<p id="deck-error" role="alert" class="wrap-break-word text-destructive">{error.message}</p>
+			{:else if work}
+				<div class="grid gap-0.5 text-muted-foreground">
+					<p role="status">내용 전체를 검사하고 저장하는 중입니다. 창을 닫아도 이어집니다.</p>
+					<p class="text-2xs tabular-nums" data-testid="deck-creation-time">
+						{seconds}초 지남{last === null ? '' : ` · 지난번에는 ${Math.max(1, Math.round(last / 1000))}초 걸렸습니다.`}
+					</p>
+				</div>
 			{:else if !writable}
-				<p role="alert">쓰기 권한이 없습니다.</p>
+				<p role="alert">읽기 전용이라 덱을 만들 수 없습니다.</p>
 			{:else if from && !etag}
 				<p role="status">원본 확인 중</p>
 			{/if}
 			<Dialog.Footer>
-				<Button variant="outline" onclick={() => close(false)} disabled={submitting}>취소</Button>
-				<Button type="submit" class="transition-none" disabled={!ready}>{submitting ? '저장 중' : from ? '복제' : '만들기'}</Button>
+				<Button variant="outline" onclick={() => close(false)}>{submitting ? '닫기' : '취소'}</Button>
+				<Button type="submit" class="transition-none" disabled={!ready}>{submitting ? '만드는 중' : from ? '복제' : '만들기'}</Button>
 			</Dialog.Footer>
 		</form>
 	</Dialog.Content>

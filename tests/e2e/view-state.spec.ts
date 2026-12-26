@@ -4,7 +4,7 @@ import { button, DECK, detail, tile, TITLE } from '../helpers/library-e2e.ts';
 // 보기 상태(허브 화면 계획 6.1절). 주소의 ? 뒤가 정본이고, load 가 읽지 않는 것은 얕게 바꾼다.
 // 덱 목록의 거르개 글과 참고 화면의 조건·조각 선택을 본다. 공유 서버(예제 내용)를 쓰고 내용을 고치지 않는다.
 
-const filter = (page: Page): Locator => page.getByRole('searchbox', { name: '덱 거르기' });
+const filter = (page: Page): Locator => page.getByRole('searchbox', { name: '덱 검색' });
 const demo = (page: Page): Locator => page.locator('[data-testid="deck-card"][data-deck-id="demo"]');
 
 /** 덱 목록을 열고 첫 목록이 그려질 때까지 기다린다. 목록은 브라우저가 받으므로 그려졌으면 하이드레이션도 끝났다 */
@@ -129,7 +129,7 @@ test('참고의 한글 검색·거르개·크기·조각은 방문 기록을 늘
 	page.on('request', (req) => {
 		if (req.isNavigationRequest() || new URL(req.url()).pathname.endsWith('/__data.json')) asked.push(req.url());
 	});
-	const field = page.getByRole('textbox', { name: '참고 검색' });
+	const field = page.getByRole('searchbox', { name: '참고 검색' });
 	await field.focus();
 	// 실제 한국어 입력기를 켤 수 없어 조합 중인 입력과 확정 사건을 따로 보낸다.
 	await field.evaluate((el: HTMLInputElement) => {

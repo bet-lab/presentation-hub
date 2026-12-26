@@ -2,6 +2,7 @@
 import { itemPieces, readItems, type LibraryItemJson, type ItemPatchJson } from './item.wire.ts';
 import { readReasons, reasonBook, type ReasonsJson } from './reasons.wire.ts';
 import { envelope, readLinks } from './screen.wire.ts';
+import { pictured } from './pictures.client.ts';
 import type { ReferenceTarget } from './ports.ts';
 
 /** 묶음의 각 자리는 같은 항목의 서로 다른 조각일 수도 있다. */
@@ -71,11 +72,13 @@ export function readCatalog(raw: unknown, readers: Readers): Catalog | null {
 /** 소속과 관계없는 항목은 고유 id로, 묶음 안에서는 같은 항목의 각 자리를 따로 식별한다. */
 export type Tile = {
 	key: string; item: LibraryItemJson; piece?: string; note?: string; member?: number;
+	/** 검색어를 찾은 쪽. piece 도 그 쪽을 가리킨다. */
+	found?: number;
 };
 
-/** 전체 목록과 달리 묶음은 파일 이름순으로 정렬하거나 중복을 없애지 않는다. */
+/** 전체 목록은 그림이 있는 것부터 파일 이름순으로 놓는다. 묶음은 정렬하거나 중복을 없애지 않는다. */
 export function tiles(items: LibraryItemJson[], group?: Group): Tile[] {
-	if (!group) return items.map((item) => ({ item, key: item.id }));
+	if (!group) return items.toSorted((a, b) => Number(pictured(b)) - Number(pictured(a))).map((item) => ({ item, key: item.id }));
 	const index = new Map(items.map((item) => [item.id, item]));
 	const counts = new Map<string, number>();
 	return group.members.flatMap((member, position) => {
@@ -132,8 +135,8 @@ export function reviseJudgment(
 	return Object.keys(patch).length ? patch : null;
 }
 
-/** 까닭만 고쳐도 방향은 초안의 일부다. 나머지 칸은 승인한 판에서 바뀐 것만 보낸다. */
-export function prepareJudgment(base: LibraryItemJson, draft: ItemPatchJson, latest: LibraryItemJson) {
+/** 까닭만 고쳐도 방향은 초안의 일부다. 나머지 칸은 승인한 판에서 바뀐 것만 보낸다. 직접 적어 목록에 없는 이유는 목록에도 더해 달라고 밝힌다. */
+export function prepareJudgment(base: LibraryItemJson, draft: ItemPatchJson, latest: LibraryItemJson, book?: ReasonsJson) {
 	const choice = marking(base, draft, latest);
 	const before = latest.marks?.like;
 	// 반전 저장은 서버에서 까닭을 비운다. 새 방향을 확인한 다음 사용자가 까닭을 따로 저장한다.
@@ -146,9 +149,12 @@ export function prepareJudgment(base: LibraryItemJson, draft: ItemPatchJson, lat
 		return changes(value, next);
 	}
 
+	// 이미 같은 값이어도 사용자가 승인한 태그가 여전히 유효한지 확인한다.
+	const patch = difference(latest) ?? draft;
+	const known = book && (choice.like ? book.like : book.dislike);
+	const newReasons = patch.marks?.reasons?.filter((word) => known && !known.includes(word)) ?? [];
 	return {
-		// 이미 같은 값이어도 사용자가 승인한 태그가 여전히 유효한지 확인한다.
-		patch: difference(latest) ?? draft,
+		patch: newReasons.length ? { ...patch, newReasons } : patch,
 		remaining,
 		matches: (value: LibraryItemJson) => difference(value) === null
 	};

@@ -141,6 +141,8 @@ export type DeckCreation = {
 		source: { deck: DeckJson } | { from: string; etag: string } | { final: string; title: string };
 	}): Promise<{ ok: true; etag: string } | { ok: false; message: string }>;
 	openEditor(id: string): Promise<void>;
+	/** 다른 화면에 있을 때 만들기 창을 다시 열 목록이다. */
+	openList(): Promise<void>;
 };
 
 /** 목록에서 덱을 지우고 되돌린다. openList는 다른 화면에 있을 때 목록을 연다. */

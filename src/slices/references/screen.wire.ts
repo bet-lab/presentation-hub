@@ -43,6 +43,16 @@ export function envelope(raw: unknown) {
 	return groups.every((group) => new Set(group.map(({ id }) => id)).size === group.length) ? parsed.output : null;
 }
 
+const group = v.object({
+	name: v.string(), members: v.array(v.object({ item: v.string(), piece: v.optional(v.string()), note: v.optional(v.string()) }))
+});
+
+/** 묶음에서 넣고 뺄 자리를 찾는 데 쓰는 칸만 읽는다. 나머지는 서버가 저장할 때 검사한다. */
+export function readMembers(raw: unknown) {
+	const parsed = v.safeParse(group, raw);
+	return parsed.success ? parsed.output : null;
+}
+
 /** 강한 태그 하나만 원래 따옴표와 함께 돌려준다. */
 export function readTag(text: string | null) {
 	return text && /^"[^"\s]+"$/.test(text) ? text : null;

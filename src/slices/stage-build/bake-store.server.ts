@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { createReadStream, lstatSync, readlinkSync, realpathSync, renameSync, symlinkSync } from 'node:fs';
+import { constants, createReadStream, lstatSync, readlinkSync, realpathSync, renameSync, symlinkSync, type BigIntStats } from 'node:fs';
 import { lstat, mkdir, open, readdir, readFile, readlink, realpath, rename, rmdir, symlink, unlink, writeFile } from 'node:fs/promises';
 import { join, sep } from 'node:path';
 import * as v from 'valibot';
@@ -173,10 +173,12 @@ function current(home: Shelf): string | null {
 	}
 }
 
+const statStamp = (file: BigIntStats) => [file.dev, file.ino, file.mode, file.nlink, file.size, file.mtimeNs, file.ctimeNs].join(':');
+
 /** 파일 본문은 복원 때만 읽는다. 링크는 따라가지 않고 같은 크기의 덮어쓰기와 이름 교체도 가려낸다. */
 function fileStamp(path: string): string {
 	const file = lstatSync(path, { bigint: true, throwIfNoEntry: false });
-	return file ? [file.dev, file.ino, file.mode, file.nlink, file.size, file.mtimeNs, file.ctimeNs].join(':') : '';
+	return file ? statStamp(file) : '';
 }
 
 /** 허브가 소유한 판만 내려간다. 검사 중이거나 다른 프로세스가 쓰는 미게시 임시 파일의 변화는 빼고 본다. */
@@ -200,6 +202,51 @@ export function publicationStamp(
 	} catch {
 		// 읽을 수 없는 동안에는 앞 판정을 쓸 수 없다. 복구되면 다시 다른 값이 된다.
 		return '';
+	}
+}
+
+/** 판정한 그 파일을 열어 읽는다. 링크는 따라가지 않고, 여는 사이에 바뀌었으면 한 바이트도 내지 않고 끊는다. */
+async function* judgedBytes(path: string, stamp: string): AsyncGenerator<Uint8Array> {
+	const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+	try {
+		if (statStamp(await file.stat({ bigint: true })) !== stamp) throw new Error('구워 둔 파일이 여는 사이에 바뀌었다');
+		for await (const bytes of file.createReadStream({ autoClose: false })) yield bytes;
+	} finally {
+		await file.close();
+	}
+}
+
+/**
+ * 판정한 판(stamp)의 HTML 파일. 그 뒤 판이 바뀌었으면 null 이다. 파일은 받는 쪽이 읽기 시작할 때 연다. 본문을 읽지 않고 버린 응답이
+ * 열린 파일을 남기지 않는다.
+ */
+export function publishedHtml(
+	o: Pick<BakeStoreInput, 'dataDir' | 'hubRoot' | 'contentRoot'>, id: string, stamp: string
+): { size: number; body: ReadableStream<Uint8Array> } | null {
+	if (!v.is(Name, id) || !stamp) return null;
+	try {
+		const dir = shelfDir(o.dataDir, id);
+		const name = current({ dir, prefix: prefixOf(o.hubRoot, o.contentRoot, id) });
+		if (!name) return null;
+		const path = join(dir, name, 'latest', 'deck.html');
+		const file = lstatSync(path, { bigint: true });
+		// 파일을 재고 나서 대조한다. 판의 서명에는 게시 링크와 이 파일이 들어 있어, 같으면 잰 것이 판정한 파일이다
+		if (!file.isFile() || file.nlink !== 1n || realpathSync(path) !== path || publicationStamp(o, id) !== stamp) return null;
+		const bytes = judgedBytes(path, statStamp(file));
+		return {
+			size: Number(file.size),
+			body: new ReadableStream({
+				async pull(controller) {
+					const { done, value } = await bytes.next();
+					if (done) controller.close();
+					else controller.enqueue(value);
+				},
+				cancel: async () => { await bytes.return(undefined); }
+			}, { highWaterMark: 0 })
+		};
+	} catch {
+		// 재는 사이에 판이 치워졌다
+		return null;
 	}
 }
 

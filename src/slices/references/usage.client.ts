@@ -30,7 +30,7 @@ export function usageFor({ links, items }: Pick<Catalog, 'links' | 'items'>, tar
 	for (const [id, { direct, via }] of paths) {
 		const theme = themes.get(id);
 		if (!theme) return null;
-		const status = { candidate: '후보', adopted: '채택', retired: '은퇴' }[theme.status];
+		const status = { candidate: '후보', adopted: '채택', retired: '사용 안 함' }[theme.status];
 		const routes = direct ? ['직접'] : [];
 		for (const item of via) routes.push((titles.get(item) ?? item) + ' 경유');
 		rows.set(id, { id, name: theme.name, status, routes, decks: [] });

@@ -10,7 +10,7 @@
 	import { resolve } from '$app/paths';
 	import { clearFailure, showFailure } from '$hub-ui/parts/failure-toast.ts';
 	import { Button } from '$hub-ui/ui/button/index.ts';
-	import * as Dialog from '$hub-ui/ui/dialog/index.ts';
+	import * as Dialog from '$hub-ui/parts/dialog/index.ts';
 	import { Input } from '$hub-ui/ui/input/index.ts';
 	import { Label } from '$hub-ui/ui/label/index.ts';
 	import FinalPicture from './FinalPicture.svelte';
@@ -114,7 +114,7 @@
 </script>
 
 <Dialog.Root {open} onOpenChange={close}>
-	<Dialog.Content showCloseButton={false} class="max-h-[90dvh] overflow-y-auto sm:max-w-md"
+	<Dialog.Content closable={false} class="max-h-[90dvh] overflow-y-auto sm:max-w-md"
 		onCloseAutoFocus={(event) => { event.preventDefault(); void tick().then(() => opener?.focus()); }}>
 		{#if kept}
 			<Dialog.Header>

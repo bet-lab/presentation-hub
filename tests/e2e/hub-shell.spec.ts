@@ -77,6 +77,13 @@ for (const screen of ['decks', 'scenes', 'library', 'themes', 'decks/demo/edit',
 				const context = await browser.newContext({ baseURL, viewport: shot.viewport, colorScheme: shot.colorScheme });
 				try {
 					const page = await context.newPage();
+					// 파일을 내려받은 때에 따라 「3일 전」과 카드의 차례가 달라지지 않게 두 덱의 때를 정해 준다
+					if (screen === 'decks') await page.route('**/decks.json', async (route) => {
+						const response = await route.fetch();
+						const list = await response.json();
+						for (const deck of list.decks) deck.edited = Date.now() - 3 * 86_400_000;
+						await route.fulfill({ response, json: list });
+					});
 					await open(page, `/${screen}`);
 					await expect(page.locator('html')).toHaveClass(shot.colorScheme === 'dark' ? /\bdark\b/ : /^(?!.*\bdark\b)/);
 					if (screen === 'decks') {
@@ -130,7 +137,7 @@ test('390px 폭에서 가로로 넘치지 않고 사이드바가 시트로 바�
 				const panel = page.getByRole('complementary', { name: TITLE });
 				await expect(panel).toBeFocused();
 				await expectNoHorizontalOverflow(page);
-				await button(panel, '크게 보기 닫기').click();
+				await button(panel, '닫기').click();
 				await expect(tile(page, DECK)).toBeFocused();
 			} else if (path === '/decks/demo/edit') {
 				await firstEditorScene(page);
@@ -194,7 +201,7 @@ test('키보드만으로 사이드바 → 페이지 → 동작 → 대화창 열
 		await tabTo(page, find);
 		await page.keyboard.press('Enter');
 		await expect(palette(page)).toBeVisible();
-		await expect(page.getByPlaceholder('페이지, 덱, 장면, 참고 찾기')).toBeFocused();
+		await expect(page.getByPlaceholder('동작, 테마, 페이지, 덱, 장면, 참고 찾기')).toBeFocused();
 		await page.keyboard.press('Escape');
 		await expect(palette(page)).toHaveCount(0);
 		await expect(find).toBeFocused();
@@ -206,13 +213,13 @@ test('키보드만으로 사이드바 → 페이지 → 동작 → 대화창 열
 		await expect(page).toHaveURL(/\/decks$/);
 		await expect(page.locator('[data-deck-picture="demo"] [data-picture]')).toHaveAttribute('data-picture', 'drawn', { timeout: 45_000 });
 
-		const filter = page.getByRole('searchbox', { name: '덱 거르기' });
+		const filter = page.getByRole('searchbox', { name: '덱 검색' });
 		await tabTo(page, filter);
 		await page.keyboard.type('무늬');
 		await expect(page).toHaveURL(/\/decks\?q=/);
 		await expect(page.getByTestId('deck-count')).toHaveText('2개 가운데 1개');
 
-		const form = (name: string): Locator => page.getByRole('group', { name: '목록의 꼴' }).getByRole('radio', { name });
+		const form = (name: string): Locator => page.getByRole('group', { name: '보기 방식' }).getByRole('radio', { name });
 		await page.keyboard.press(tabKey(page));
 		await expect(form('카드로 보기')).toBeFocused();
 		await page.keyboard.press('ArrowRight');
@@ -233,6 +240,8 @@ test('키보드만으로 사이드바 → 페이지 → 동작 → 대화창 열
 		await page.keyboard.press(tabKey(page));
 		await expect(title).toBeFocused();
 		await page.keyboard.press(tabKey(page));
+		await expect(card.locator('[data-deck-menu]')).toBeFocused();
+		await page.keyboard.press(tabKey(page));
 		await expect(present).toBeFocused();
 		const opened = context.waitForEvent('page');
 		await page.keyboard.press('Enter');
@@ -243,6 +252,7 @@ test('키보드만으로 사이드바 → 페이지 → 동작 → 대화창 열
 		await presenter.close();
 		await expect(page).toHaveURL(/\/decks\?q=/);
 		await expect(present).toBeFocused();
+		await page.keyboard.press(tabKey(page, true));
 		await page.keyboard.press(tabKey(page, true));
 		await expect(title).toBeFocused();
 		await page.keyboard.press('Enter');
@@ -353,14 +363,14 @@ test('⌘K·Ctrl+K 로 명령 팔레트를 열어 페이지와 덱으로 간다'
 		await page.keyboard.press('Meta+k');
 		await expect(palette(page)).toBeVisible();
 		// 고를 목록에는 한국어 이름이 있다
-		await expect(palette(page).getByRole('listbox', { name: '페이지, 덱, 장면, 참고', exact: true })).toBeVisible();
+		await expect(palette(page).getByRole('listbox', { name: '동작, 테마, 페이지, 덱, 장면, 참고', exact: true })).toBeVisible();
 		await expect(palette(page).getByText('페이지', { exact: true })).toBeVisible();
 		await expect(palette(page).getByText('덱', { exact: true }).first()).toBeVisible();
 		// 대화창은 그려진 뒤에 찾는 칸으로 초점을 옮긴다. 초점이 오기 전에 친 글자는 칸에 들어가지 않는다
-		const search = page.getByPlaceholder('페이지, 덱, 장면, 참고 찾기');
+		const search = page.getByPlaceholder('동작, 테마, 페이지, 덱, 장면, 참고 찾기');
 		await expect(search).toBeFocused();
 		await page.keyboard.type('장면');
-		await expect(palette(page).getByRole('option', { name: '장면' })).toHaveAttribute('aria-selected', 'true');
+		await expect(palette(page).getByRole('option', { name: '장면', exact: true })).toHaveAttribute('aria-selected', 'true');
 		await page.keyboard.press('Enter');
 		await expect(page).toHaveURL(/\/scenes$/);
 		await expect(palette(page)).toHaveCount(0);
@@ -516,24 +526,16 @@ test('실패 토스트는 오른쪽 아래에 남고 다시 하기를 준다', a
 	try {
 		const page = await context.newPage();
 		await page.clock.install();
-		let asked = 0;
-		let failing = true;
-		await page.route('**/decks.json', async (route) => {
-			asked += 1;
-			if (failing) await route.fulfill({ status: 500, body: 'no' });
+		// 알림 연결을 끝내면 화면이 그 사실을 알린다
+		let ended = true;
+		await page.route('**/events', async (route) => {
+			if (ended) await route.fulfill({ status: 204 });
 			else await route.continue();
 		});
-		// 덱 목록 화면은 열릴 때 덱 목록을 스스로 받으므로, 팔레트만 덱 목록을 받는 장면 화면에서 본다
-		await open(page, '/scenes');
-
-		await page.keyboard.press('ControlOrMeta+k');
-		await expect(palette(page)).toBeVisible();
+		await open(page, '/decks');
 		const toast = page.locator('[data-sonner-toast]');
 		await expect(toast).toHaveCount(1);
-		await expect(toast).toContainText('덱 목록을 읽지 못했습니다.');
-		expect(asked).toBe(1);
-		await page.keyboard.press('Escape');
-		await expect(palette(page)).toHaveCount(0);
+		await expect(toast).toContainText('파일 변경이 이 화면에 자동으로 반영되지 않습니다.');
 
 		// 사용자가 닫기 전에는 시간이 지나도 남는다
 		await page.clock.fastForward('10:00');
@@ -546,28 +548,51 @@ test('실패 토스트는 오른쪽 아래에 남고 다시 하기를 준다', a
 		expect(box.x).toBeGreaterThan(WIDE.width / 2);
 		expect(box.y + box.height).toBeGreaterThan(WIDE.height - 64);
 
-		// 다시 하기는 팔레트를 다시 열어 덱 목록을 다시 받는다. 받으면 덱이 팔레트에 보이고 실패 알림은 걷힌다
-		failing = false;
-		await toast.getByRole('button', { name: '다시 하기' }).click();
-		await expect(palette(page)).toBeVisible();
-		await expect(palette(page).getByRole('option', { name: /작은 규칙이 만드는 무늬/ })).toBeVisible();
-		expect(asked).toBe(2);
+		ended = false;
+		await toast.getByRole('button', { name: '새로고침' }).click();
 		await expect(toast).toHaveCount(0);
-		await page.keyboard.press('Escape');
-		await expect(palette(page)).toHaveCount(0);
+		await hydrated(page);
+		await expect(toast).toHaveCount(0);
+	} finally {
+		await context.close();
+	}
+});
 
-		// 다시 하기를 누르지 않고 나중에 연 팔레트가 덱 목록을 받아도 실패 알림은 걷힌다
-		failing = true;
+test('명령 팔레트는 덱 목록을 받는 동안과 받지 못했을 때 그렇다고 하고, 열어 둔 채 다시 받는다', async ({ browser, baseURL }) => {
+	const context = await browser.newContext({ baseURL, viewport: WIDE });
+	try {
+		const page = await context.newPage();
+		const held = Promise.withResolvers<void>();
+		let asked = 0;
+		await page.route('**/decks.json', async (route) => {
+			asked += 1;
+			if (asked > 1) return route.continue();
+			await held.promise;
+			await route.fulfill({ status: 500, body: 'no' });
+		});
+		// 덱 목록 화면은 열릴 때 덱 목록을 스스로 받으므로, 팔레트만 덱 목록을 받는 장면 화면에서 본다
+		await open(page, '/scenes');
 		await page.keyboard.press('ControlOrMeta+k');
-		await expect(toast).toHaveCount(1);
-		expect(asked).toBe(3);
-		await page.keyboard.press('Escape');
-		await expect(palette(page)).toHaveCount(0);
-		failing = false;
-		await page.keyboard.press('ControlOrMeta+k');
-		await expect(palette(page)).toBeVisible();
-		await expect.poll(() => asked).toBe(4);
-		await expect(toast).toHaveCount(0);
+		const search = page.getByPlaceholder('동작, 테마, 페이지, 덱, 장면, 참고 찾기');
+		await expect(search).toBeFocused();
+		await page.keyboard.type('작은 규칙');
+		const waiting = palette(page).getByRole('option', { name: '덱 목록을 불러오는 중입니다.' });
+		await expect(waiting).toBeVisible();
+		await expect(palette(page).getByText('찾는 것이 없습니다.')).toHaveCount(0);
+
+		held.resolve();
+		const failed = palette(page).getByRole('option', { name: /^덱 목록을 불러오지 못했습니다\./ });
+		await expect(failed).toHaveAttribute('aria-selected', 'true');
+		await expect(page.locator('[data-sonner-toast]')).toHaveCount(0);
+		await page.keyboard.press('Enter');
+		await expect(palette(page).getByRole('option', { name: /작은 규칙이 만드는 무늬/ })).toHaveAttribute('aria-selected', 'true');
+		await expect(failed).toHaveCount(0);
+		await expect(waiting).toHaveCount(0);
+		await expect(search).toBeFocused();
+		expect(asked).toBe(2);
+
+		await search.fill('없는 말 xyz');
+		await expect(palette(page).getByText('찾는 것이 없습니다.')).toBeVisible();
 	} finally {
 		await context.close();
 	}
@@ -623,7 +648,7 @@ test('겹친 덱 목록 요청은 나중에 시작한 것의 결과만 쓴다', 
 
 		release();
 		await expect.poll(settled).toBe(2);
-		await expect(page.locator('[data-sonner-toast]')).toHaveCount(0);
+		await expect(palette(page).getByText('덱 목록을 불러오지 못했습니다.')).toHaveCount(0);
 		await expect(palette(page).getByRole('option', { name: /작은 규칙이 만드는 무늬/ })).toBeVisible();
 	} finally {
 		await context.close();
@@ -652,7 +677,7 @@ test('사이드바와 명령 팔레트 안에서 누른 ? 는 단축키 표를 �
 		await keys();
 		await page.keyboard.press('Shift+Slash');
 		expect((await keys()).filter((k) => k.key === '?')).toEqual([{ key: '?', prevented: false }]);
-		await expect(page.getByPlaceholder('페이지, 덱, 장면, 참고 찾기')).toHaveValue('?');
+		await expect(page.getByPlaceholder('동작, 테마, 페이지, 덱, 장면, 참고 찾기')).toHaveValue('?');
 		await expect(table(page)).toHaveCount(0);
 		await page.keyboard.press('Escape');
 		await expect(palette(page)).toHaveCount(0);
@@ -699,14 +724,14 @@ test('Esc 는 맨 위의 층 하나만 닫는다', async ({ browser, baseURL }) 
 test('명령 팔레트가 참고 id를 열고 한글 조합 밖에서만 참고 검색과 단축키 표가 열린다', async ({ page }) => {
 	await open(page, '/decks');
 	await page.keyboard.press('ControlOrMeta+k');
-	const search = page.getByPlaceholder('페이지, 덱, 장면, 참고 찾기');
+	const search = page.getByPlaceholder('동작, 테마, 페이지, 덱, 장면, 참고 찾기');
 	await expect(search).toBeFocused();
 	await search.fill(DECK);
 	await expect(palette(page).getByRole('option', { name: new RegExp(TITLE) })).toHaveAttribute('aria-selected', 'true');
 	await page.keyboard.press('Enter');
 	await expect(page).toHaveURL((url) => url.pathname === '/library' && url.searchParams.get('item') === DECK);
 	await expect(tile(page, DECK)).toHaveAttribute('aria-pressed', 'true');
-	const field = page.getByRole('textbox', { name: '참고 검색' });
+	const field = page.getByRole('searchbox', { name: '참고 검색' });
 	for (const key of ['?', '/']) {
 		expect(await dispatchKey(page, { key, code: 'Slash', shiftKey: key === '?', isComposing: true })).toBe(true);
 	}
@@ -729,7 +754,7 @@ test('390px에서 시트 위의 팔레트로 참고를 선택하면 두 층이 �
 	await button(page, '사이드바 펴기').click();
 	const sheet = page.getByRole('dialog', { name: '사이드바' });
 	await sheet.getByRole('button', { name: /^찾기/ }).click();
-	const search = palette(page).getByPlaceholder('페이지, 덱, 장면, 참고 찾기');
+	const search = palette(page).getByPlaceholder('동작, 테마, 페이지, 덱, 장면, 참고 찾기');
 	await expect(search).toBeFocused();
 	await search.fill(DECK);
 	await expect(palette(page).getByRole('option', { name: new RegExp(TITLE) })).toHaveAttribute('aria-selected', 'true');

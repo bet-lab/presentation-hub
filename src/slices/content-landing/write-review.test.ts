@@ -1,6 +1,7 @@
 /** 판을 대조하는 규칙과 겹친 조회를 모으는 규칙은 디스크 없이 확인한다. */
 import { expect, it } from 'vitest';
-import { createReviewReader, notice, reviewTag } from './write-review.server.ts';
+import { createReviewReader, diagnose, notice, reviewTag } from './write-review.server.ts';
+import type { WriteTransaction } from './transaction.server.ts';
 import type { WriteInspection } from './write.wire.ts';
 
 /** 경로가 서로 다른 두 파일 중 하나는 삭제하고 하나는 실행 가능하게 바꾼다. */
@@ -93,6 +94,34 @@ it('공식 장면 진입점과 공용 코드, 테마 글꼴과 라이선스 파�
 		input.paths[0] = input.changes[0].path = path;
 		expect(reviewTag(input, false), path).toBeTruthy();
 	}
+});
+
+/** 검토할 수 없는 판은 파일을 읽지 않고 답한다. */
+const judge = async (snapshot: Partial<WriteInspection>) => {
+	const inspection: WriteInspection = { head: 'a'.repeat(40), paths: [], changes: [], problem: 'external', ...snapshot };
+	const unused = () => { throw new Error('진단만 하는데 저장소를 건드렸다'); };
+	const tx: WriteTransaction = {
+		inspect: async () => inspection, read: unused, head: unused, prepareRecovery: unused, recover: unused, save: unused, apply: unused, resolveExternal: unused
+	};
+	return (await diagnose(tx, false)).body;
+};
+const decks = (count: number) => Array.from({ length: count }, (_, i) => `decks/deck-${i}/deck.json`);
+
+it('32개를 넘으면 전체 개수와 보일 수 있는 앞의 이름, 할 일을 알리고 확인할 판은 주지 않는다', async () => {
+	const body = await judge({ paths: ['.env', ...decks(35)] });
+	expect(body).toEqual({ state: 'blocked', message: expect.any(String), changes: [], files: { count: 36, names: decks(5) } });
+	expect(body.message).toContain('바뀐 파일이 36개');
+	expect(body.message).toContain('git status');
+	expect(JSON.stringify(body)).not.toContain('.env');
+});
+
+it('검토하지 않는 종류나 읽지 못한 파일이 섞이면 이름 없이 개수와 할 일만 알린다', async () => {
+	const mixed = await judge({ paths: ['notes/private.md', ...decks(2)] });
+	expect(mixed).toEqual({ state: 'blocked', message: expect.stringContaining('3개 가운데 1개'), changes: [], files: { count: 3, names: [] } });
+	expect(JSON.stringify(mixed)).not.toContain('private');
+	expect(await judge({ paths: decks(1) })).toMatchObject({ state: 'blocked', files: { count: 1, names: [] } });
+	// 목록조차 읽지 못했으면 개수를 지어내지 않는다.
+	expect(await judge({})).not.toHaveProperty('files');
 });
 
 /** 쓰기 큐처럼 앞일이 끝난 뒤 하나씩 실행한다. 진단은 몇 번째인지를 답하므로 조회가 어느 결과를 받았는지 본문으로 안다. */

@@ -1,7 +1,10 @@
 <!-- 확인 그림은 원래 쪽 그림과 같은 자리에서 번갈아 본다. -->
 <script lang="ts">
-	import { Button } from '$hub-ui/ui/button/index.ts';
-	import { readings } from './readings.client.ts';
+	import ToggleButton from '$hub-ui/parts/ToggleButton.svelte';
+	import PageStrip from './PageStrip.svelte';
+	import Swatches from './Swatches.svelte';
+	import { mediaUrl } from './pictures.client.ts';
+	import { impression, readings } from './readings.client.ts';
 	import type { LibraryItemJson } from './item.wire.ts';
 
 	type Deck = NonNullable<Extract<LibraryItemJson, { kind: 'deck' }>['detail']>;
@@ -10,17 +13,29 @@
 	} = $props();
 	const sheet = $derived(deck.pages[page - 1]);
 	const values = $derived(readings({ characters: sheet.characters, imageArea: sheet.imageArea, ...deck.measurements }));
+	const summary = $derived(impression(deck.measurements ?? {}));
+	/** 글자 크기와 여백은 이 쪽 크기에서 잰 값이다. */
+	const lines = $derived(sheet.width && sheet.height ? [...summary.lines, ['쪽 크기', `${sheet.width} × ${sheet.height}`]] : summary.lines);
 </script>
 
-<div class="flex flex-wrap items-center gap-1" role="group" aria-label="쪽 선택">
-	{#each deck.pages as entry, index (index + entry.image)}
-		<Button size="sm" variant={page === index + 1 ? 'secondary' : 'ghost'}
-			aria-pressed={page === index + 1} onclick={() => choose('page-' + (index + 1))}>{index + 1}쪽</Button>
-	{/each}
+<PageStrip pictures={deck.pages.map((entry) => mediaUrl(entry.image))} {page} choose={(number) => choose('page-' + number)}>
 	{#if sheet.overlay}
-		<Button variant="outline" size="sm" aria-pressed={overlay} onclick={toggle}>확인 그림</Button>
+		<ToggleButton size="sm" pressed={overlay} onclick={toggle}>측정 위치 표시</ToggleButton>
 	{/if}
-</div>
+</PageStrip>
+{#if summary.colors.length || lines.length}
+	<!-- 접어 둔 표를 열지 않아도 덱의 인상을 읽는다. 쪽이 아니라 덱 전체에서 고른 값이다. -->
+	<dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2">
+		{#if summary.colors.length}
+			<dt class="text-muted-foreground">색</dt>
+			<dd><Swatches colors={summary.colors} /></dd>
+		{/if}
+		{#each lines as [name, text] (name)}
+			<dt class="text-muted-foreground">{name}</dt>
+			<dd class="tabular-nums">{text}</dd>
+		{/each}
+	</dl>
+{/if}
 <div class="space-y-1">
 	{#if sheet.text}
 		<details>
@@ -29,15 +44,15 @@
 		</details>
 	{/if}
 	{#if sheet.note}<p class="text-muted-foreground">{sheet.note}</p>{/if}
-	{#if sheet.width && sheet.height}<p class="text-muted-foreground">{sheet.width} × {sheet.height}</p>{/if}
 	{#if values.length}
 		<details>
-			<summary class="cursor-pointer py-1 font-medium">잰 값</summary>
+			<summary class="cursor-pointer py-1 font-medium">측정값</summary>
 			<dl class="divide-y divide-border">
 				{#each values as row, index (index)}
 					<div class="grid grid-cols-2 gap-2 py-1">
 						<dt>{row.field}</dt>
-						<dd class="text-right tabular-nums">{row.value}<br /><span class="text-muted-foreground">{row.method}</span></dd>
+						<dd class="text-right tabular-nums">
+							{#if row.value.startsWith('#')}<span class="mr-1 inline-block size-3 border border-border align-[-2px]" style:background-color={row.value}></span>{/if}{row.value}<br /><span class="text-muted-foreground">{row.method}</span></dd>
 					</div>
 				{/each}
 			</dl>

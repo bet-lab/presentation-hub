@@ -27,7 +27,7 @@ test('종류와 태그·즐겨찾기·id 검색은 해당 항목만 남기고 �
 	const tag = page.getByRole('combobox', { name: '태그' });
 	await tag.selectOption('읽기 순서');
 	await expect.poll(() => entries(page)).toEqual([SITE, TASTE]);
-	const search = page.getByRole('textbox', { name: '참고 검색' });
+	const search = page.getByRole('searchbox', { name: '참고 검색' });
 	await search.fill(TASTE);
 	await expect.poll(() => entries(page)).toEqual([TASTE]);
 	await button(page, '즐겨찾기').click();
@@ -37,7 +37,7 @@ test('종류와 태그·즐겨찾기·id 검색은 해당 항목만 남기고 �
 	await expect.poll(() => entries(page)).toEqual([DECK]);
 });
 
-test('묶음 차례와 지정한 쪽을 열고 확인 그림·측정값을 보며 항목·쪽·조각·묶음을 각각 복사한다', async ({ page }) => {
+test('묶음 차례와 지정한 쪽을 열고 측정 위치 표시·측정값을 보며 항목·쪽·조각·묶음을 각각 복사한다', async ({ page }) => {
 	const copies = await clipboard(page);
 	await page.goto('/library');
 	const group = page.getByRole('region', { name: '규칙을 한눈에 보여 주는 화면' });
@@ -63,20 +63,28 @@ test('묶음 차례와 지정한 쪽을 열고 확인 그림·측정값을 보�
 	const picture = detail(page).getByRole('img');
 	await loaded(picture);
 	const original = await picture.getAttribute('src');
-	await button(panel, '확인 그림').click();
-	await expect(picture).toHaveAccessibleName(TITLE + ' 4쪽 확인 그림');
+	await button(panel, '측정 위치 표시').click();
+	await expect(picture).toHaveAccessibleName(TITLE + ' 4쪽 측정 위치 표시');
 	if (!original) throw new Error('덱의 쪽 그림 주소가 없습니다.');
 	await expect(picture).not.toHaveAttribute('src', original);
 	await loaded(picture);
-	await panel.getByText('잰 값', { exact: true }).click();
+	await panel.getByText('측정값', { exact: true }).click();
 	await expect(panel.locator('dl > div').filter({ hasText: '글자 수' })).toContainText(/91\s*PDF/);
-	await button(panel, '항목 참조 복사').click();
-	await button(panel, '쪽 참조 복사').click();
-	const piece = panel.getByRole('combobox', { name: '조각' });
+	// 대상 고르개 하나가 참조 복사와 요청의 대상을 함께 정한다. 항목 전체를 골라도 보던 쪽은 그대로다.
+	const piece = panel.getByRole('combobox', { name: '대상' });
+	const copyTarget = button(panel, '참조 복사');
+	await expect(piece).toHaveValue('page-4');
+	// 묶음이 정한 쪽을 다시 고르지 않게 빈 값을 주소에 남긴다.
+	await piece.selectOption('');
+	await expect(page).toHaveURL((url) => url.searchParams.get('piece') === '' && url.searchParams.get('sheet') === '4');
+	await copyTarget.click();
+	await piece.selectOption('page-4');
+	await expect(page).toHaveURL((url) => url.searchParams.get('piece') === 'page-4');
+	await copyTarget.click();
 	await piece.selectOption('chart');
 	await expect(page).toHaveURL((url) => url.searchParams.get('piece') === 'chart' && url.searchParams.get('sheet') === '4');
 	await expect(button(panel, '4쪽')).toHaveAttribute('aria-pressed', 'true');
-	await button(panel, '조각 참조 복사').click();
+	await copyTarget.click();
 	await expect.poll(() => copies).toEqual([`set:${SET}`, `item:${DECK}`, `item:${DECK}/page-4`, `item:${DECK}/chart`]);
 	await expect(page.getByText('참조를 복사했습니다.')).toBeVisible();
 	await page.reload();
@@ -84,7 +92,9 @@ test('묶음 차례와 지정한 쪽을 열고 확인 그림·측정값을 보�
 	await expect(button(panel, '4쪽')).toHaveAttribute('aria-pressed', 'true');
 	await expect(picture).toHaveAttribute('src', original);
 	await loaded(picture);
-	await button(panel, '쪽 참조 복사').click();
+	await piece.selectOption('page-4');
+	await expect(page).toHaveURL((url) => url.searchParams.get('piece') === 'page-4');
+	await copyTarget.click();
 	await expect.poll(() => copies[4]).toBe(`item:${DECK}/page-4`);
 	await button(panel, '2쪽').click();
 	await expect(page).toHaveURL((url) => url.searchParams.get('piece') === 'page-2' && !url.searchParams.has('sheet'));
@@ -116,7 +126,7 @@ test('서로 다른 조각으로 반복한 묶음 구성원은 새로고침 뒤�
 	await expect(second).toHaveAttribute('aria-pressed', 'true');
 	await detail(page).getByText('쪽 본문', { exact: true }).click();
 	await expect(detail(page).getByText(/이웃 세 칸이 다음 한 칸을 정한다/)).toBeVisible();
-	await button(page, '크게 보기 닫기').click();
+	await button(page, '닫기').click();
 	await expect(second).toBeFocused();
 });
 
@@ -128,10 +138,10 @@ test('묶음이 지정한 캔버스 조각을 격리된 문서로 열고 다른 
 	await expect(frame).toHaveAttribute('src', '/api/library/taste/rule-30/index.html');
 	await expect(frame.contentFrame().getByRole('heading', { name: '한 칸이 만든 121줄' })).toBeVisible();
 	await loaded(frame.contentFrame().getByRole('img'));
-	const piece = detail(page).getByRole('combobox', { name: '조각' });
+	const piece = detail(page).getByRole('combobox', { name: '대상' });
 	await expect(piece).toHaveValue('generations');
 	await piece.selectOption('neighborhood');
-	await button(detail(page), '조각 참조 복사').click();
+	await button(detail(page), '참조 복사').click();
 	await expect.poll(() => copies).toEqual([`item:${TASTE}/neighborhood`]);
 	await page.reload();
 	await expect(piece).toHaveValue('neighborhood');
@@ -183,7 +193,8 @@ test('영상은 상세 한 곳에서만 무음으로 돌고 동작 줄이기에�
 	await button(detail(page), '캡처 보기').press('Enter');
 	await expect(video).toHaveCount(0);
 	await loaded(detail(page).getByRole('img'));
-	await button(detail(page), '영상 보기').press('Enter');
+	await expect(button(detail(page), '캡처 보기')).toHaveAttribute('aria-pressed', 'true');
+	await button(detail(page), '캡처 보기').press('Enter');
 	await expect(video).toHaveJSProperty('paused', true);
 	await button(detail(page), '재생').press('Enter');
 	await playing(video);
@@ -221,7 +232,9 @@ test('작업 공간의 장면 그림은 같은 입력을 재사용하고 새 세
 	expect(studio?.status()).toBe(200);
 	const initial = await first;
 	await loaded(picture);
-	await expect(tile(page, blank)).toContainText('그림 없음');
+	// 그림이 없는 타일은 제목과 출처로 구별한다.
+	await expect(tile(page, blank)).toContainText('다음에 볼 화면');
+	await expect(tile(page, blank)).toContainText('scene:sample-card-other');
 	await expect(tile(page, blank).locator('img')).toHaveCount(0);
 	await expect(picture).toHaveAttribute('src', /\/w\/studio\/scenes\/sample-card\/thumbnail\?/);
 	const tag = initial.headers().etag;
@@ -257,7 +270,7 @@ test('아직 수집하지 않은 종류마다 빈 탭에서 해당 수집 방법
 	const list = await page.request.get(hub.url + '/api/library');
 	expect(await list.json()).toMatchObject({ items: [], themeIssues: [] });
 	await page.goto(hub.url + '/library');
-	await expect(page.getByRole('status').filter({ hasText: '아직 모은 참고가 없습니다.' })).toContainText('pnpm --dir <허브> ref:site <주소>');
+	await expect(page.getByRole('status').filter({ hasText: '아직 모은 참고가 없습니다.' })).toContainText('에이전트에게 참고할 사이트 주소를 주고');
 	const kind = page.getByRole('group', { name: '종류' });
 	for (const [label, instruction] of [
 		['사이트', 'pnpm --dir <허브> ref:site <주소>'],

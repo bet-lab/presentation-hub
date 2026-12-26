@@ -70,7 +70,8 @@ export type LibraryPorts = {
 	verifyRegistered(
 		root: string, commonDir: string, media: readonly MediaFile[], hashes: readonly string[]
 	): Promise<void>;
-	edit(files: readonly LibraryFile[], path: string, patch: Uint8Array): LibraryResult<LibraryFile>;
+	/** with의 파일은 고른 파일과 한 커밋에 넣는다. */
+	edit(files: readonly LibraryFile[], path: string, patch: Uint8Array): LibraryResult<LibraryFile & { with?: LibraryFile[] }>;
 	eventRevision(): string;
 	workspaceEventRevision(name: string): string | undefined;
 	changed(): void;
@@ -177,9 +178,16 @@ export type RequestFiles = {
 	decks: readonly LibraryFile[];
 	scenePaths: readonly string[];
 };
-export type RequestChange = { target: JsonValue; text: string } | { status: 'open' | 'doing' | 'done'; reply?: string };
+/** more는 완료한 요청을 다시 열 때 더 필요한 점이다. 이전 답과 함께 글에 잇는 일은 requests가 맡는다. */
+export type RequestChange = { target: JsonValue; text: string } | { status: 'open' | 'doing' | 'done'; reply?: string; more?: string };
 type RequestBody = { id: string; at: string; text: string; target: JsonValue; status: string; reply?: string };
-export type RequestRow = { file: string; deck: string | null; id: string | null; request: RequestBody | null; issues: SourceIssue[] };
+/** 화면이 대상을 부르는 이름과 그림의 자리다. 저장소는 읽지 않고 목록의 답에 그대로 싣는다. */
+type RequestPlace = {
+	deck?: string; name?: string; number?: number; beat?: number; stop?: number; canvas?: { w: number; h: number }; piece?: string; image?: string;
+};
+export type RequestRow = {
+	file: string; deck: string | null; id: string | null; request: RequestBody | null; issues: SourceIssue[]; place?: RequestPlace | null;
+};
 export type RequestPorts = {
 	path(deck: string | null, id: string): string | null;
 	location(path: string): { deck: string | null; id: string } | null;

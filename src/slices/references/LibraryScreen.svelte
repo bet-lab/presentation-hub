@@ -4,25 +4,29 @@
 	import { SvelteURLSearchParams } from 'svelte/reactivity';
 	import XIcon from '@lucide/svelte/icons/x';
 	import { Button } from '$hub-ui/ui/button/index.ts';
+	import LoadFailure from '$hub-ui/parts/LoadFailure.svelte';
 	import type Library from './Library.svelte';
 	import { librarySession } from './library.svelte.ts';
-	import { keepDrafts } from './drafts.client.ts';
+	import { draftState, keepDrafts } from './drafts.client.ts';
 	import { watchLibrary } from './library-events.client.ts';
 	import { panelEscape } from './keyboard.client.ts';
 	import { builtGeneration } from './screen.wire.ts';
 	import { tiles, marking, type Tile } from './browser.client.ts';
-	import { readFilters, matches, kinds, emptyText } from './filters.client.ts';
-	import { capture, sceneImage, tilePiece } from './pictures.client.ts';
+	import { countOpinions, emptyText, find, kinds, matches, readFilters } from './filters.client.ts';
+	import Grouping from './Grouping.svelte';
+	import { errands } from './grouping.svelte.ts';
 	import LibraryUsage from './LibraryUsage.svelte';
 	import LibraryDetail from './LibraryDetail.svelte';
-	import LibraryPicture from './LibraryPicture.svelte';
+	import LibraryTile from './LibraryTile.svelte';
 	import Filters from './Filters.svelte';
 	import Judgment from './Judgment.svelte';
 	import SaveNotice from './SaveNotice.svelte';
 	import RemovedDrafts from './RemovedDrafts.svelte';
 
-	let { query: search, move, generation, pending, readers, api, eventsUrl, refresh, requests, GroupView, Row }: Omit<ComponentProps<typeof Library>, 'Requests' | 'workspace'> & {
+	let { query: search, move, generation, pending, readers, api, eventsUrl, refresh, requests, add, GroupView, Row }: Omit<ComponentProps<typeof Library>, 'Requests' | 'workspace'> & {
 		requests: Snippet<[{ item: string; piece?: string } | { set: string }, boolean]>;
+		/** 새 참고를 부탁하는 단추. 목록을 읽는 동안에는 묶음 대신 null을, 읽지 못했으면 빈 목록을 준다. */
+		add: Snippet<[NonNullable<typeof data>['sets'] | null, string | undefined]>;
 	} = $props();
 	const session = untrack(() => librarySession(api, readers));
 	const data = $derived(session.catalog);
@@ -31,19 +35,38 @@
 	const group = $derived(data?.sets.find((set) => set.id === query.get('set')));
 	const tags = $derived([...new Set(data?.items.flatMap((item) => item.tags))]);
 	const available = $derived(tiles(data?.items ?? [], group));
-	const visible = $derived(available.filter(({ item }) => matches(item, filters)));
 	const candidates = $derived(available.filter(({ item }) => item.id === query.get('item')));
 	const selected = $derived(candidates.find((tile) => tile.member === Number(query.get('member'))) ?? candidates[0]);
-	const selectedIndex = $derived(selected ? visible.indexOf(selected) : -1);
+	/** 보던 항목은 판정을 저장해 필터에서 벗어나도 넘길 때까지 목록에 남는다. 그래야 다음 항목으로 이어진다. */
+	let held = $state<string>();
+	$effect.pre(() => {
+		if (!selected) held = undefined;
+		else if (matches(selected.item, filters)) held = selected.key;
+		else if (untrack(() => held) !== selected.key) held = undefined;
+	});
+	const visible = $derived(available.flatMap((entry): Tile[] => {
+		if (!matches(entry.item, filters)) return entry.key === held ? [entry] : [];
+		// 묶음에서 정한 조각은 검색해도 바꾸지 않는다.
+		const found = entry.piece ? undefined : find(entry.item, filters.search)?.page;
+		return [found ? { ...entry, piece: 'page-' + found, found } : entry];
+	}));
+	const selectedIndex = $derived(visible.findIndex((entry) => entry.key === selected?.key));
 	const selectedId = $derived(selected?.item.id);
 	// 묶음의 조각에서 항목 전체를 고르면 같은 위치를 유지하되 기본 조각을 다시 고르지 않는다.
 	const piece = $derived(query.has('piece') ? query.get('piece') || undefined : selected?.piece);
 	let focused = $state<string>();
+	/** 도구 줄의 높이. 옆에 붙는 상세가 그 아래에 선다 */
+	let toolbar = $state(0);
 	let grid: HTMLDivElement | undefined = $state();
 	let panel: HTMLElement | undefined = $state();
+	let content: HTMLElement | undefined = $state();
+	/** 상세 아래에 붙은 판정 칸의 높이. 이유를 고르면 늘어난다. */
+	let judging = $state(0);
 	let linkedItem = untrack(() => query.get('item'));
 	let copied = $state('');
 	let returnKey: string | undefined;
+	/** 참고를 넣을 묶음. 항목을 넘기거나 상세를 닫아도 이어서 쓴다. */
+	let into = $state<string>();
 	let revision = $state(0);
 	let disconnected = $state(false);
 	let latestBuild = $state<string>();
@@ -57,6 +80,7 @@
 	});
 
 	keepDrafts(session);
+	const drafts = $derived([...session.items.values()].filter((editor) => editor.draft).length);
 
 	// 다른 곳에서 지운 항목은 더 이상 선택하지 않는다. 초안 자체는 복사하거나 버릴 때까지 남긴다.
 	$effect(() => {
@@ -64,6 +88,18 @@
 		if (id && data && !data.items.some((item) => item.id === id) && session.items.get(id)?.draft) {
 			untrack(() => void update({ item: null, piece: null, sheet: null, member: null }));
 		}
+	});
+
+	// 알림은 이 화면 밖에 뜬다. 되돌리기와 실패 알림은 오래 남으므로 판정 칸의 단추를 가리지 않게 그 높이를 알려 준다.
+	$effect(() => {
+		document.body.style.setProperty('--library-judging', judging + 'px');
+		return () => { document.body.style.removeProperty('--library-judging'); };
+	});
+
+	// 보던 묶음에서 뺀 참고는 상세까지 닫힌다. 그 안에 있던 초점을 목록으로 돌려준다. 파일까지 지워진 참고는 남은 초안이 초점을 받는다.
+	$effect.pre(() => {
+		if (selected || !data?.items.some(({ id }) => id === query.get('item'))) return;
+		if (panel?.contains(document.activeElement)) untrack(() => void close());
 	});
 
 	// 주소로 연 상세는 목록이 온 뒤에야 자리가 생긴다. 이미 복원된 위치와 입력 초점은 유지한다.
@@ -130,11 +166,11 @@
 		focused = entry.key;
 		await update({ item: entry.item.id, piece: entry.piece ?? null, sheet: null, member: entry.member?.toString() ?? null });
 		await tick();
-		if (fromGrid && matchMedia('(width < 64rem)').matches) {
-			panel?.focus({ preventScroll: true });
+		if (matchMedia('(width < 64rem)').matches) {
+			if (fromGrid) panel?.focus({ preventScroll: true });
 			panel?.scrollIntoView({ block: 'start' });
 		}
-		if (panel) panel.scrollTop = 0;
+		if (content) content.scrollTop = 0;
 	}
 
 	/** 다음 항목을 여러 번 보더라도 처음 연 타일이 우선이다. */
@@ -177,12 +213,13 @@
 	}
 </script>
 
-<svelte:window onkeydown={escape} />
+<!-- 묶음 저장은 차례대로 보내므로 창을 닫으면 아직 보내지 않은 것이 사라진다. -->
+<svelte:window onkeydown={escape} onbeforeunload={(event) => { if (errands(api).length) event.preventDefault(); }} />
 
 {#snippet statements()}
 	{#if data?.statements.length}
 		<section aria-labelledby="library-statements" class="space-y-2">
-			<h2 id="library-statements" class="text-sm font-semibold">취향 진술</h2>
+			<h2 id="library-statements" class="text-sm font-semibold">취향 메모</h2>
 			<div class="divide-y divide-border border border-border">
 				{#each data.statements as item (item.id)}
 					{@const editor = session.statements.get(item.id)}
@@ -201,23 +238,19 @@
 	{/if}
 {/snippet}
 
-<div class="min-w-0 space-y-4 p-4 wrap-anywhere break-keep md:p-6 [&_button]:transition-none" data-library>
-	{#if session.error}
-		<div role="alert" class="space-y-2">
-			<p class="whitespace-pre-line">{session.error}</p>
-			<Button variant="outline" onclick={() => session.refresh()}>다시 읽기</Button>
-		</div>
+<div class="min-w-0 wrap-anywhere break-keep [&_button]:transition-none" data-library>
+<Filters {filters} {tags} counts={countOpinions(available.map(({ item }) => item), filters)} status={pending ? '장면을 준비하고 있습니다.' : ''} change={filter} bind:height={toolbar}>{@render add(data?.sets ?? (session.error ? [] : null), group?.id)}</Filters>
+<div class="space-y-4 p-page">
+	{#if session.error && data}
+		<LoadFailure inline message={session.error} detail={session.detail} retry={() => session.refresh()} />
 	{/if}
 	{#if disconnected}
 		<p role="alert">변경 알림이 끊겼습니다. 초안을 유지한 채 다시 연결하고 있습니다.</p>
 	{/if}
 	{#if data}<RemovedDrafts {session} {data} />{/if}
-	{#if pending}
-		<p role="status" class="text-muted-foreground">장면을 준비하고 있습니다.</p>
-	{:else if !generation}
-		<p role="alert">장면 정보를 읽지 못했습니다. <Button variant="outline" onclick={refresh}>장면 다시 읽기</Button></p>
+	{#if !pending && !generation}
+		<LoadFailure inline message="장면 정보를 불러오지 못했습니다." retry={refresh} />
 	{/if}
-	<Filters {filters} {tags} change={filter} />
 	{#if data}
 		<div class={['grid items-start gap-4', selected && 'lg:grid-cols-[minmax(0,1fr)_minmax(22rem,36%)]']}>
 			<div class="min-w-0 space-y-4">
@@ -241,65 +274,68 @@
 								onkeydown={(event) => navigate(event, index)} onclick={() => open(entry, true)}
 								class="flex min-w-0 flex-col overflow-hidden border border-border bg-card text-left *:pointer-events-none hover:bg-muted aria-pressed:border-selected focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
 								<!-- 누르고 있는 사이에 누른 요소가 바뀌면 브라우저가 클릭을 버린다. 그래서 누르는 대상은 단추 하나로 둔다. -->
-								<LibraryPicture src={sceneImage(item, source)} fallback={capture(item, entry.piece)} alt="" />
-								<span class="grid w-full min-w-0 gap-0.5 px-3 py-2">
-									<span class="text-muted-foreground">{[kinds[item.kind], item.tags[0]].filter(Boolean).join(' · ')}</span>
-									<span class="font-semibold">{item.title}</span>
-									{#if entry.piece}<span class="text-muted-foreground">{tilePiece(item, entry.piece)}</span>{/if}
-									{#if mark.like !== null || mark.favorite}
-										<span class="text-muted-foreground">{[mark.like === null ? '' : mark.like ? '좋아요' : '싫어요', mark.favorite ? '즐겨찾기' : ''].filter(Boolean).join(' · ')}</span>
-									{/if}
-								</span>
+								<LibraryTile {item} piece={entry.piece} found={entry.found} {source} {mark} unsaved={editor ? draftState(editor) : undefined} />
 							</button>
 						{/each}
 					</div>
 				{:else}
-					<p class="border border-border p-6 text-muted-foreground" role="status">{emptyText(data.items, filters)}</p>
+					<p class="border border-border p-6 text-muted-foreground" role="status">{group && !group.members.length
+						? '이 묶음에는 아직 참고가 없습니다. 참고를 열어 「묶음」에서 넣으세요.' : emptyText(data.items, filters)}</p>
 				{/if}
 				{#if !selected}{@render statements()}{/if}
 			</div>
 			{#if selected}
 				{@const item = selected.item}
 				{@const editor = session.items.get(item.id)}
-				<aside bind:this={panel} tabindex="-1" aria-labelledby="library-detail-title"
-					class="min-w-0 scroll-mt-12 space-y-3 border border-border bg-background p-3 lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)] lg:overflow-y-auto">
-					<div class="flex items-start justify-between gap-2">
+				<aside bind:this={panel} tabindex="-1" aria-labelledby="library-detail-title" style:--covered={toolbar + 'px'}
+					class="library-detail min-w-0 border border-border bg-background lg:sticky lg:flex lg:flex-col">
+					<div class="flex items-start justify-between gap-2 border-b border-border p-3">
 						<div class="min-w-0 space-y-0.5" aria-live="polite">
 							<p class="text-muted-foreground">{[kinds[item.kind], ...item.tags].join(' · ')}</p>
 							<h2 id="library-detail-title" class="text-base font-semibold">{item.title}</h2>
 						</div>
-						<Button variant="ghost" size="icon" aria-label="크게 보기 닫기" onclick={close}><XIcon /></Button>
+						<Button variant="ghost" size="icon" aria-label="닫기" onclick={close}><XIcon /></Button>
 					</div>
-					<div class="flex flex-wrap items-center justify-between gap-2 border-y border-border py-2">
-						<span class="text-muted-foreground">{selectedIndex >= 0 ? `항목 ${selectedIndex + 1} / ${visible.length}` : '선택한 항목'}</span>
-						<div class="flex gap-1">
-							<Button variant="ghost" disabled={selectedIndex <= 0} onclick={() => open(visible[selectedIndex - 1])}>이전 항목</Button>
-							<Button variant="ghost" disabled={selectedIndex >= visible.length - 1} onclick={() => open(visible[selectedIndex + 1])}>다음 항목</Button>
+					<div bind:this={content} class="library-detail-content space-y-3 p-3 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
+						{#if selected.note}<p>{selected.note}</p>{/if}
+						{#key item.id}
+							<LibraryDetail {requests} writable={data.writable} {item} {piece} {source} {api} canvasVersion={data.canvasVersions?.[item.id] ?? session.revision} {copy}
+								sheetNumber={query.get('sheet')} choose={(value, page) => update({ piece: value || (selected?.piece ? '' : null), sheet: page?.toString() ?? null })} />
+						{/key}
+						<Grouping {item} {piece} sets={data.sets} writable={data.writable} {api} reload={session.reread} bind:into />
+						<LibraryUsage {data} target={{ item: item.id }} {copy} />
+						{@render statements()}
+					</div>
+					<div bind:offsetHeight={judging} class="library-detail-judgment border-t border-border bg-muted">
+						{#if editor}
+							{#key editor}<Judgment {item} {editor} reasons={data.reasons} />{/key}
+						{/if}
+						<!-- 이유와 알림으로 판정 칸이 길어져도 넘기는 단추는 같은 자리에 있다. -->
+						<div class="flex items-center justify-between gap-2 border-t border-border px-3 py-1.5">
+							<span class="text-muted-foreground">{selectedIndex >= 0 ? `항목 ${selectedIndex + 1} / ${visible.length}` : '선택한 항목'}{drafts ? ` · 저장 전 ${drafts}개` : ''}{data.writable ? '' : ' · 읽기 전용'}</span>
+							<div class="flex gap-1">
+								<Button variant="ghost" class="[@media(hover:none)]:min-h-11" disabled={selectedIndex <= 0} onclick={() => open(visible[selectedIndex - 1])}>이전 항목</Button>
+								<Button variant="ghost" class="[@media(hover:none)]:min-h-11" disabled={selectedIndex >= visible.length - 1} onclick={() => open(visible[selectedIndex + 1])}>다음 항목</Button>
+							</div>
 						</div>
 					</div>
-					{#if selected.note}<p>{selected.note}</p>{/if}
-					{#key item.id}
-						<LibraryDetail {requests} writable={data.writable} {item} {piece} {source} {api} canvasVersion={data.canvasVersions?.[item.id] ?? session.revision} {copy}
-							sheetNumber={query.get('sheet')} choose={(value, page) => update({ piece: value || (selected?.piece ? '' : null), sheet: page?.toString() ?? null })} />
-					{/key}
-					<LibraryUsage {data} target={{ item: item.id }} {copy} />
-					{#if editor}
-						{#key editor}<Judgment {item} {editor} reasons={data.reasons} />{/key}
-					{/if}
-					{#if !data.writable}<p class="text-muted-foreground">읽기 전용</p>{/if}
-					{@render statements()}
 				</aside>
 			{/if}
 		</div>
-	{:else if !session.error}
+	{:else if session.error}
+		<LoadFailure message={session.error} detail={session.detail} retry={() => session.refresh()} />
+	{:else}
 		<p role="status" class="text-muted-foreground">참고 목록을 불러오는 중입니다. 쓰기 권한을 확인할 때까지 읽기 전용입니다.</p>
 		<div class="library-grid grid gap-3" aria-hidden="true">
 			{#each [1, 2, 3, 4] as slot (slot)}<div class="aspect-video bg-canvas"></div>{/each}
 		</div>
 	{/if}
 </div>
+</div>
 {#if copied}
-	<div class="fixed right-4 bottom-4 z-60 flex max-w-[calc(100%-2rem)] items-center gap-2 border border-border bg-popover px-3 py-2 wrap-anywhere">
+	<!-- 상세의 아래에는 판정 칸이 붙어 있다. 좁은 화면에서는 위에, 넓은 화면에서는 격자 쪽에 띄운다. -->
+	<div class={['fixed z-60 flex max-w-[calc(100%-2rem)] items-center gap-2 border border-border bg-popover px-3 py-2 wrap-anywhere',
+		selected ? 'top-14 right-4 lg:top-auto lg:right-[calc(36%+1rem)] lg:bottom-4' : 'right-4 bottom-4']}>
 		<p role="status" class="select-all">{copied}</p>
 		<Button variant="ghost" size="sm" onclick={() => copied = ''}>닫기</Button>
 	</div>
@@ -308,6 +344,22 @@
 <style>
 	.library-grid {
 		grid-template-columns: repeat(auto-fill, minmax(min(100%, 10.5rem), 1fr));
+	}
+
+	.library-detail { scroll-margin-top: calc(var(--spacing-bar) + var(--spacing-field)); }
+	/* 도구 줄은 48rem 부터 붙는다 */
+	@media (width >= 48rem) {
+		.library-detail { --top: calc(var(--spacing-bar) + var(--covered) + var(--spacing-page)); scroll-margin-top: var(--top); }
+	}
+	/* 좁은 화면의 판정 칸은 상세가 보이는 동안 창 아래에 붙는다. 낮은 창에서는 본문을 가리므로 붙이지 않는다 */
+	@media (width < 64rem) and (height >= 32rem) {
+		.library-detail-judgment { position: sticky; bottom: 0; z-index: 10; }
+		.library-detail-content :global(:is(a, button, select, summary, input, textarea)) { scroll-margin-bottom: 12rem; }
+		:global(body:has(.library-detail) [data-sonner-toaster][data-y-position]) { bottom: calc(var(--library-judging) + 1rem); }
+	}
+	@media (width >= 64rem) {
+		:global(body:has(.library-detail) [data-sonner-toaster][data-x-position]) { right: calc(36% + 1rem); }
+		.library-detail { top: var(--top); max-height: calc(100dvh - var(--top) - var(--spacing-page)); }
 	}
 
 	.library-grid.dense {

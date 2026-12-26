@@ -1,14 +1,12 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { Tabs } from 'bits-ui';
 	import CircleCheckIcon from '@lucide/svelte/icons/circle-check';
 	import ClockIcon from '@lucide/svelte/icons/clock';
-	import HistoryIcon from '@lucide/svelte/icons/history';
 	import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
-	import XIcon from '@lucide/svelte/icons/x';
 	import { Button } from '$hub-ui/ui/button/index.ts';
-	import * as Dialog from '$hub-ui/ui/dialog/index.ts';
+	import * as Dialog from '$hub-ui/parts/dialog/index.ts';
 	import CleanupHistory from './CleanupHistory.svelte';
 	import { FIRST_CHECK_DELAY } from './first-check.client.ts';
 	import { requestSyncStatus } from './sync-status.client.ts';
@@ -19,10 +17,19 @@
 		visible = $bindable(false),
 		reviewAction,
 		onreview,
+		onresolve,
 		onfallback
-	}: { visible?: boolean; reviewAction: string | null; onreview: () => void; onfallback: () => void } = $props();
+	}: {
+		visible?: boolean;
+		reviewAction: string | null;
+		onreview: () => void;
+		/** 동기화를 멈춘 충돌을 풀 실험의 관리 창을 연다 */
+		onresolve: (experiment: string) => void;
+		onfallback: () => void;
+	} = $props();
 
 	const url = resolve('/') + 'api/hub/sync';
+	const CLEANUP = '보관 기한이 지난 파일을 허브가 이 기기에서 자동으로 지운 기록입니다. 지금 쓰는 덱과 실험은 지우지 않습니다.';
 	const date = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', dateStyle: 'medium', timeStyle: 'medium', hourCycle: 'h23' });
 
 	let snapshot = $state.raw<SyncSnapshot | null>(null);
@@ -37,6 +44,7 @@
 	let syncTrigger: HTMLButtonElement | null = $state(null);
 	let cleanupTrigger: HTMLButtonElement | null = $state(null);
 	let reviewOnClose = false;
+	let resolveOnClose: string | null = null;
 	let controller: AbortController | null = null;
 	let lastRead = -Infinity;
 	let mounted = false;
@@ -48,10 +56,14 @@
 	const running = $derived(posting || sync?.running === true);
 	const blocked = $derived(snapshot?.writeBlocked === true || reviewAction !== null);
 	const warning = $derived(report?.state === 'stopped' || report?.state === 'unpublished');
+	/** 이 실험에서 충돌을 풀고 라이브에 합칠 때까지 동기화를 다시 시작하지 않는다 */
+	const conflict = $derived(report?.retry === 'land' ? report.experiment : null);
 	const label = $derived(report?.state === 'unpublished' ? '올리지 못함'
 		: report?.state === 'stopped' ? '동기화 멈춤'
 		: running ? '동기화 중'
 		: report?.state === 'synced' ? '동기화됨' : '동기화 대기');
+	/** 창의 이름은 머리줄의 단추와 같다 */
+	const name = $derived(sync ? '동기화 상태' : '정리 기록');
 	const retryDisabled = $derived(running || readFailed || blocked || report?.retry === 'land' || report?.retry === 'recover');
 
 	$effect(() => {
@@ -73,20 +85,23 @@
 			const next = await requestSyncStatus(url, method, AbortSignal.any([request.signal, AbortSignal.timeout(10_000)]));
 			if (request.signal.aborted) return;
 			const focused = document.activeElement;
+			const held = !open && focused !== null && (focused === syncTrigger || focused === cleanupTrigger);
 			snapshot = next;
 			readFailed = false;
 			unavailable = next === null;
 			if (!next?.sync && !next?.cleanup) {
 				if (open) open = false;
-				else if (focused === syncTrigger || focused === cleanupTrigger) onfallback();
-			} else if (tab === 'cleanup' && !next.cleanup) {
-				tab = 'sync';
+				else if (held) onfallback();
+				return;
+			}
+			if (tab === 'cleanup' ? !next.cleanup : !next.sync) {
+				tab = next.sync ? 'sync' : 'cleanup';
 				if (open) title?.focus();
-				else if (focused === cleanupTrigger) (syncTrigger ?? cleanupTrigger)?.focus();
-			} else if (tab === 'sync' && !next.sync) {
-				tab = 'cleanup';
-				if (open) title?.focus();
-				else if (focused === syncTrigger) (cleanupTrigger ?? syncTrigger)?.focus();
+			}
+			// 동기화가 켜지거나 꺼지면 머리줄의 단추가 바뀐다. 초점을 새 단추로 옮긴다
+			if (held) {
+				await tick();
+				if (!focused.isConnected) (syncTrigger ?? cleanupTrigger)?.focus();
 			}
 		} catch {
 			if (request.signal.aborted) return;
@@ -132,6 +147,10 @@
 		if (reviewOnClose) {
 			reviewOnClose = false;
 			onreview();
+		} else if (resolveOnClose !== null) {
+			const experiment = resolveOnClose;
+			resolveOnClose = null;
+			onresolve(experiment);
 		} else if (origin?.isConnected) origin.focus();
 		else if (syncTrigger || cleanupTrigger) (syncTrigger ?? cleanupTrigger)?.focus();
 		else onfallback();
@@ -151,7 +170,7 @@
 	<div data-testid="sync-controls" class="ml-auto flex shrink-0 items-center gap-1">
 		{#if sync}
 			<Button bind:ref={syncTrigger} variant="outline"
-				class="shrink-0 max-sm:h-8 {warning ? 'border-warning/30 bg-warning/5 text-warning hover:text-warning' : ''}"
+				class="touch-target shrink-0 max-sm:h-8 {warning ? 'border-warning/30 bg-warning/5 text-warning hover:text-warning' : ''}"
 				aria-label={`${label}, 동기화 상태`} aria-haspopup="dialog" onclick={(event) => show('sync', event)}>
 				{#if warning}<TriangleAlertIcon aria-hidden="true" />
 				{:else if running || !report}<ClockIcon aria-hidden="true" />
@@ -159,12 +178,8 @@
 				{label}
 			</Button>
 			<span class="sr-only" role="status">{label}{running && warning ? ' · 다시 시도 중' : ''}</span>
-		{/if}
-		{#if cleanup}
-			<Button bind:ref={cleanupTrigger} variant="outline" size="icon" class="max-sm:size-8"
-				title="정리 기록" aria-label="정리 기록" aria-haspopup="dialog" onclick={(event) => show('cleanup', event)}>
-				<HistoryIcon aria-hidden="true" />
-			</Button>
+		{:else}
+			<Button bind:ref={cleanupTrigger} variant="outline" class="touch-target max-sm:h-8" aria-haspopup="dialog" onclick={(event) => show('cleanup', event)}>정리 기록</Button>
 		{/if}
 	</div>
 {/if}
@@ -173,8 +188,9 @@
 	<div class="space-y-2 wrap-anywhere">
 		<h3 class="text-sm font-semibold">{label}</h3>
 		<p>{syncExplanation(report)}</p>
-		{#if report?.retry === 'land' && report.experiment}
-			<p>충돌을 풀 실험 <bdi class="font-mono">{report.experiment}</bdi></p>
+		{#if conflict}
+			<!-- 손가락으로 누르는 화면에서는 줄 높이를 바꾸지 않고 누르는 자리만 위아래로 넓힌다 -->
+			<p>충돌을 풀 실험 <a class="font-mono underline underline-offset-4 [@media(hover:none)]:py-4" href={resolve('/(hub)/w/[name]/decks', { name: conflict })} data-sveltekit-preload-data="false">{conflict}</a></p>
 		{/if}
 		{#if warning && !blocked}
 			<p class="text-muted-foreground">이 기기에서 라이브 저장과 실험 반영을 계속할 수 있습니다.</p>
@@ -185,27 +201,32 @@
 		{#if sync?.lastSyncedAt}
 			<p class="tabular-nums text-muted-foreground">마지막 동기화 <time datetime={sync.lastSyncedAt}>{date.format(new Date(sync.lastSyncedAt))}</time> (한국 시간)</p>
 		{/if}
-		<Button variant="outline" size="sm" class="aria-disabled:opacity-60" aria-disabled={retryDisabled} onclick={() => void refresh('POST')}>
-			{running ? '동기화 중' : '지금 동기화'}
-		</Button>
+		{#if conflict && blocked}
+			<p>라이브 쓰기가 멈춰 있어 아직 충돌을 풀 수 없습니다. 쓰기부터 다시 여세요.</p>
+		{:else if conflict}
+			<Button class="[@media(hover:none)]:min-h-11" onclick={() => { resolveOnClose = conflict; open = false; }}>충돌 풀기</Button>
+		{:else}
+			<Button variant="outline" class="aria-disabled:opacity-60" aria-disabled={retryDisabled} onclick={() => void refresh('POST')}>
+				{running ? '동기화 중' : '지금 동기화'}
+			</Button>
+		{/if}
 	</div>
 {/snippet}
 
 <Dialog.Root bind:open>
-	<Dialog.Content showCloseButton={false} class="max-h-[calc(100dvh-1.5rem)] max-w-[calc(100%-1.5rem)] gap-3 overflow-y-auto shadow-lg ring-border sm:max-w-156"
+	<Dialog.Content class="max-h-[calc(100dvh-1.5rem)] max-w-[calc(100%-1.5rem)] gap-3 overflow-y-auto shadow-lg ring-border sm:max-w-156"
 		data-testid="sync-dialog"
 		onOpenAutoFocus={(event) => { event.preventDefault(); title?.focus(); }}
 		onCloseAutoFocus={restoreFocus}>
-		<Dialog.Header class="gap-1 pr-10">
-			<Dialog.Title bind:ref={title} tabindex={-1} class="text-base focus-visible:outline-ring">라이브 상태</Dialog.Title>
-			<Dialog.Description class="sr-only">{sync && cleanup ? '원격 동기화 상태와 이 기기의 정리 기록을 확인합니다.' : sync ? '원격 동기화 상태를 확인합니다.' : '이 기기의 정리 기록을 확인합니다.'}</Dialog.Description>
+		<Dialog.Header>
+			<Dialog.Title bind:ref={title} tabindex={-1} class="focus-visible:outline-ring">{name}</Dialog.Title>
+			<Dialog.Description class={sync ? 'sr-only' : ''}>{sync ? cleanup ? '원격 동기화 상태와 이 기기의 정리 기록을 확인합니다.' : '원격 동기화 상태를 확인합니다.' : CLEANUP}</Dialog.Description>
 		</Dialog.Header>
-		<Button variant="ghost" size="icon-sm" aria-label="라이브 상태 닫기" class="absolute right-2 top-2" onclick={() => (open = false)}><XIcon aria-hidden="true" /></Button>
 
 		{#if blocked}
 			<section aria-label="라이브 쓰기 제한" class="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-warning/30 bg-warning/5 p-3">
 				<p class="min-w-0 flex-1 text-xs">현재 라이브 저장과 실험 반영이 중지되었습니다.</p>
-				<Button variant="outline" size="sm" onclick={() => { reviewOnClose = true; open = false; }}>
+				<Button variant="outline" onclick={() => { reviewOnClose = true; open = false; }}>
 					{reviewAction ?? '쓰기 상태 확인'}
 				</Button>
 			</section>
@@ -215,22 +236,25 @@
 			<div class="space-y-2 rounded-md border border-warning/30 bg-warning/5 p-3">
 				<p role="status">
 					{#if readFailed}최신 상태를 확인하지 못했습니다. 마지막으로 확인한 상태를 표시합니다.
-					{:else}동기화 요청의 응답을 받지 못했습니다. 서버에서 다시 읽은 상태를 표시합니다.{/if}
+					{:else}동기화 요청의 응답을 받지 못했습니다. 서버에서 다시 확인한 상태를 표시합니다.{/if}
 				</p>
 				{#if readFailed}
-					<Button variant="outline" size="sm" aria-disabled={reading} onclick={() => void refresh()}>상태 다시 읽기</Button>
+					<Button variant="outline" aria-disabled={reading} onclick={() => void refresh()}>상태 다시 확인</Button>
 				{/if}
 			</div>
 		{/if}
 
 		{#if sync && cleanup}
 			<Tabs.Root bind:value={tab} class="min-w-0">
-				<Tabs.List aria-label="라이브 상태" class="mb-3 inline-flex flex-wrap gap-1 rounded-md bg-muted p-1">
+				<Tabs.List aria-label="동기화 상태와 정리 기록" class="mb-3 inline-flex flex-wrap gap-1 rounded-md bg-muted p-1">
 					<Tabs.Trigger value="sync" class={tabClass}>동기화</Tabs.Trigger>
 					<Tabs.Trigger value="cleanup" class={tabClass}>정리 기록</Tabs.Trigger>
 				</Tabs.List>
 				<Tabs.Content value="sync" class="min-w-0 focus-visible:outline-ring">{@render details()}</Tabs.Content>
-				<Tabs.Content value="cleanup" class="min-w-0 focus-visible:outline-ring"><CleanupHistory entries={cleanup.entries} /></Tabs.Content>
+				<Tabs.Content value="cleanup" class="min-w-0 focus-visible:outline-ring">
+					<p class="mb-2 text-muted-foreground">{CLEANUP}</p>
+					<CleanupHistory entries={cleanup.entries} />
+				</Tabs.Content>
 			</Tabs.Root>
 		{:else if sync}
 			{@render details()}

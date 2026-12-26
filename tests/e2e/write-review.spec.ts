@@ -123,7 +123,7 @@ test('자동 조회의 실패는 다음 주기에 스스로 회복하고, 처리
 
 	answer = 'lost';
 	await page.clock.runFor(15_000);
-	await expect(page.getByRole('alert').filter({ hasText: '라이브 상태를 읽지 못했습니다.' })).toBeVisible();
+	await expect(page.getByRole('alert').filter({ hasText: '허브 서버에 닿지 못했습니다.' })).toBeVisible();
 	await expect(button(page, '받아들이기')).toBeDisabled();
 	await button(page, '상태 다시 확인').focus();
 
@@ -202,13 +202,21 @@ test('외부 변경을 처리하거나 새로 찾으면 열어 둔 덱 목록의
 	});
 	await page.goto('/decks');
 	const create = page.locator('[data-new-deck]');
-	const menu = page.locator('[data-deck-menu]').first();
-	await expect(menu).toBeDisabled();
+	// 메뉴는 파일을 받을 수 있어 늘 열린다. 덱을 늘리는 줄이 새 덱을 따라간다
+	const copies = async (disabled: boolean) => {
+		const copy = page.getByRole('menuitem', { name: '복제', exact: true });
+		await page.locator('[data-deck-menu]').first().click();
+		if (disabled) await expect(copy).toHaveAttribute('aria-disabled', 'true');
+		else await expect(copy).not.toHaveAttribute('aria-disabled', 'true');
+		await page.keyboard.press('Escape');
+		await expect(copy).toHaveCount(0);
+	};
+	await copies(true);
 	await button(page, '변경 검토').click();
 	await expect(create).toBeDisabled();
 	await confirm(page);
 	await expect(create).toBeEnabled();
-	await expect(menu).toBeEnabled();
+	await copies(false);
 
 	// 바뀐 것이 없는 동안의 주기 조회는 권한을 다시 묻지 않는다.
 	const before = reads;
@@ -217,7 +225,7 @@ test('외부 변경을 처리하거나 새로 찾으면 열어 둔 덱 목록의
 	await page.clock.runFor(15_000);
 	await expect(status(page)).toBeVisible();
 	await expect(create).toBeDisabled();
-	await expect(menu).toBeDisabled();
+	await copies(true);
 	expect(reads).toBe(before + 1);
 });
 

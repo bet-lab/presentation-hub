@@ -20,6 +20,8 @@ const LIVE_TITLE = '작은 규칙이 무늬가 되기까지';
 /** 편집기는 draft의 HEAD를, 발표는 그 뒤에 한 번 더 고친 작업 파일을 읽는다. */
 const DRAFT_HEAD_TITLE = '초안에 커밋한 첫 정지 자리';
 const DRAFT_TITLE = '워크트리에서 고친 첫 정지 자리';
+/** draft 의 HEAD 에만 있고 라이브에는 없는 덱의 id */
+const DRAFT_ONLY = 'only-in-draft';
 
 const workspaceName = (page: Page): Locator => page.getByTestId('workspace-name');
 const palette = (page: Page): Locator => page.getByRole('dialog', { name: '명령 팔레트' });
@@ -37,7 +39,7 @@ const liveItem = (page: Page): Locator => menu(page).getByTestId('workspace-menu
 const workspaceItem = (page: Page, name: string): Locator => menu(page).locator(`[data-testid="workspace-menu-item"][data-workspace-name="${name}"]`);
 
 /** 감시가 멈췄다는 알림의 문장 */
-const STOPPED = '파일을 고쳐도 이 화면이 따라오지 않습니다. 다시 읽으면 다시 따라옵니다.';
+const STOPPED = '파일 변경이 이 화면에 자동으로 반영되지 않습니다. 화면을 새로고침하세요.';
 const stoppedNotice = (page: Page): Locator => page.locator('[data-sonner-toast]').filter({ hasText: STOPPED });
 
 /** 머리줄의 작업 공간 메뉴를 열고, 열 때 받은 목록의 응답을 기다린다 */
@@ -146,7 +148,7 @@ test.beforeAll(async () => {
 	const repo = await contentRepo();
 	try {
 		const draft = await repo.addWorktree('draft', 'draft');
-		await repo.addWorktree('other', 'other');
+		await repo.addWorktree('other', 'autumn');
 		const edit = await repo.addWorktree('edit', 'edit');
 		// 워크트리 broken 은 장면 하나의 문법이 깨져 빌드가 거절된다
 		const broken = await repo.addWorktree('broken', 'broken');
@@ -164,7 +166,9 @@ test.beforeAll(async () => {
 		const props = Object(Reflect.get(Object(first), 'props'));
 		Reflect.set(props, 'title', DRAFT_HEAD_TITLE);
 		await putDeck(draft, 'demo', `${JSON.stringify(demo, null, 2)}\n`);
-		await gitIn(draft)('commit', '--quiet', '-m', '초안의 첫 제목', '--', 'decks/demo/deck.json');
+		await putDeck(draft, DRAFT_ONLY, deckJson({ id: DRAFT_ONLY, title: '라이브에 없는 덱' }));
+		await gitIn(draft)('add', '--', `decks/${DRAFT_ONLY}`);
+		await gitIn(draft)('commit', '--quiet', '-m', '초안의 첫 제목', '--', 'decks/demo/deck.json', `decks/${DRAFT_ONLY}`);
 		Reflect.set(props, 'title', DRAFT_TITLE);
 		await putDeck(draft, 'demo', `${JSON.stringify(demo, null, 2)}\n`);
 		const hub = await startHub({ content: repo.root });
@@ -372,6 +376,8 @@ test('작업 공간의 덱 목록에서 발표는 새 창에, 편집기는 현�
 	await expect(presenter.getByRole('heading', { name: LIVE_TITLE })).toHaveCount(0);
 	await expect(page).toHaveURL(`${site.hub.url}/w/draft/decks`, { timeout: WAIT });
 	await presenter.close();
+	// 작업 공간의 덱은 굽지 않아 받을 파일이 없다. 고칠 수도 없는 사본이라 메뉴가 꺼져 있다
+	await expect(card(page, 'demo').locator('[data-deck-menu]')).toBeDisabled();
 	const title = card(page, 'demo').getByTestId('deck-edit');
 	await expect(title).toHaveAttribute('href', '/w/draft/decks/demo/edit');
 	await title.click();
@@ -427,7 +433,7 @@ test('작업 공간 화면의 사이드바 링크와 명령 팔레트는 모두 
 	await page.keyboard.press('Control+k');
 	await expect(palette(page)).toBeVisible();
 	await page.keyboard.type('장면');
-	await expect(palette(page).getByRole('option', { name: '장면' })).toHaveAttribute('aria-selected', 'true');
+	await expect(palette(page).getByRole('option', { name: '장면', exact: true })).toHaveAttribute('aria-selected', 'true');
 	await page.keyboard.press('Enter');
 	await expect(page).toHaveURL(`${site.hub.url}/w/draft/scenes`);
 	await expect(workspaceName(page)).toHaveText('draft');
@@ -457,6 +463,30 @@ test('작업 공간 화면의 사이드바 링크와 명령 팔레트는 모두 
 	await page.keyboard.press('Enter');
 	await expect(page).toHaveURL(`${site.hub.url}/w/draft/scenes?scene=sample-card`);
 	await expect(workspaceName(page)).toHaveText('draft');
+});
+
+test('작업 공간 화면의 명령 팔레트에서 같은 페이지의 라이브로 가고, 새 실험 창을 연다', async ({ page }) => {
+	await page.setViewportSize(WIDE);
+	await open(page, `${site.hub.url}/w/draft/scenes`);
+	const search = palette(page).getByRole('combobox');
+	await page.keyboard.press('Control+k');
+	await expect(search).toBeFocused();
+	await page.keyboard.type('라이브');
+	await expect(palette(page).getByRole('option', { name: '라이브로 가기' })).toHaveAttribute('aria-selected', 'true');
+	await page.keyboard.press('Enter');
+	await expect(page).toHaveURL(`${site.hub.url}/scenes`);
+	await expect(menuButton(page)).toHaveText('라이브');
+
+	await page.keyboard.press('Control+k');
+	await expect(search).toBeFocused();
+	await expect(palette(page).getByRole('option', { name: '라이브로 가기' })).toHaveCount(0);
+	await page.keyboard.type('실험 새');
+	await expect(palette(page).getByRole('option', { name: '새 실험' })).toHaveAttribute('aria-selected', 'true');
+	await page.keyboard.press('Enter');
+	await expect(page.getByRole('dialog', { name: '새 실험', exact: true })).toBeVisible();
+	await expect(palette(page)).toHaveCount(0);
+	await page.keyboard.press('Escape');
+	await expect(menuButton(page)).toBeFocused();
 });
 
 /** 페이지가 부른 fetch 가운데 응답이나 실패로 끝난 것의 주소 경로를, 부른 쪽이 그 결과를 받기 전에 창에 모은다. 페이지를 열기 전에 건다 */
@@ -494,9 +524,9 @@ async function holdThenFail(page: Page, glob: string): Promise<() => void> {
 	return release;
 }
 
-test('작업 공간을 바꾸면 명령 팔레트에 앞 작업 공간의 덱이 남지 않고, 앞 작업 공간에서 늦게 실패한 받기는 알림을 띄우지 않는다', async ({ page }) => {
+test('작업 공간을 바꾸면 명령 팔레트에 앞 작업 공간의 덱이 남지 않고, 앞 작업 공간에서 늦게 실패한 받기는 실패로 보이지 않는다', async ({ page }) => {
 	await page.setViewportSize(WIDE);
-	const decksUnreadable = page.locator('[data-sonner-toast]').filter({ hasText: '덱 목록을 읽지 못했습니다.' });
+	const decksUnreadable = palette(page).getByRole('option', { name: /^덱 목록을 불러오지 못했습니다\./ });
 	const draftOnly = (): Locator => palette(page).getByRole('option', { name: /palette-draft/ });
 	// draft 에만 있는 덱을 둔다
 	await putDeck(site.draft, 'palette-draft', deckJson({ id: 'palette-draft', title: '초안에만 있는 덱' }));
@@ -521,15 +551,6 @@ test('작업 공간을 바꾸면 명령 팔레트에 앞 작업 공간의 덱이
 		await page.getByTestId('switch-workspace').click();
 		await expect(workspaceName(page)).toHaveText('other');
 
-		// 앞 작업 공간의 받기가 늦게 실패해도 알림을 띄우지 않는다. 같은 주소의 받기가 앞에서 한 번 끝났으므로, 붙잡아 둔 것이 끝나
-		// 하나 더 늘 때까지 기다린다. 알림을 띄웠다면 그려질 때까지 두 프레임을 넘긴 뒤, other 에서 팔레트를 열기 전에 본다
-		// (other 의 받기가 실패하면 같은 알림이 뜨므로, 그 뒤에는 어느 받기의 알림인지 가를 수 없다)
-		const settledBefore = await settledCount(page, '/w/draft/decks.json');
-		releaseDraft();
-		await expect.poll(() => settledCount(page, '/w/draft/decks.json')).toBe(settledBefore + 1);
-		await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-		await expect(decksUnreadable).toHaveCount(0);
-
 		// other 의 받기가 늦는 동안 앞 작업 공간의 덱 줄이 없다
 		const askedOther = page.waitForRequest((request) => new URL(request.url()).pathname === '/w/other/decks.json');
 		await page.keyboard.press('Control+k');
@@ -537,7 +558,16 @@ test('작업 공간을 바꾸면 명령 팔레트에 앞 작업 공간의 덱이
 		await askedOther;
 		await expect(draftOnly()).toHaveCount(0);
 
-		// other 의 받기가 실패한 뒤에도 없다. 실패 알림은 이 작업 공간의 것이라 뜬다
+		// 그때 앞 작업 공간의 받기가 늦게 실패해도 이 작업 공간의 목록은 받는 중으로 남는다. 같은 주소의 받기가 앞에서 한 번 끝났으므로,
+		// 붙잡아 둔 것이 끝나 하나 더 늘 때까지 기다리고, 줄이 바뀌었다면 그려질 때까지 두 프레임을 넘긴 뒤에 본다
+		const settledBefore = await settledCount(page, '/w/draft/decks.json');
+		releaseDraft();
+		await expect.poll(() => settledCount(page, '/w/draft/decks.json')).toBe(settledBefore + 1);
+		await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+		await expect(decksUnreadable).toHaveCount(0);
+		await expect(palette(page).getByRole('option', { name: '덱 목록을 불러오는 중입니다.' })).toHaveCount(1);
+
+		// other 의 받기가 실패한 뒤에도 없다. 실패한 줄은 이 작업 공간의 것이라 보인다
 		releaseOther();
 		await expect(decksUnreadable).toHaveCount(1);
 		await expect(draftOnly()).toHaveCount(0);
@@ -599,19 +629,19 @@ test('같은 작업 공간의 세대가 바뀌어 화면을 다시 읽어도 열
 
 // ---------- 머리줄의 작업 공간 메뉴 ----------
 
-test('머리줄의 작업 공간 메뉴에 워크트리가 나오고, 고르면 /w/<이름>/ 이 그 작업 공간의 덱 목록으로 열린다', async ({ page }) => {
+test('머리줄의 작업 공간 메뉴에 워크트리가 나오고, 덱 목록에서 고르면 그 작업 공간의 덱 목록이 열린다', async ({ page }) => {
 	await page.setViewportSize(WIDE);
 	await open(page, `${site.hub.url}/decks`);
 	await expect(menuButton(page)).toHaveText('라이브');
 	await openMenu(page);
-	await expect(menu(page).getByText('작업 공간', { exact: true })).toBeVisible();
-	await expect(liveItem(page)).toHaveAttribute('href', '/');
-	// 열 수 있는 워크트리는 이름과 브랜치가 두 줄로 나오고, 그 작업 공간으로 가는 링크다
+	await expect(menu(page).getByText('실험', { exact: true })).toBeVisible();
+	await expect(liveItem(page)).toHaveAttribute('href', '/decks');
+	// 열 수 있는 워크트리는 그 작업 공간으로 가는 링크다. 브랜치는 이름과 다를 때만 둘째 줄에 나온다
 	for (const name of ['broken', 'draft', 'edit', 'other']) {
 		const item = workspaceItem(page, name);
-		await expect(item).toHaveAttribute('href', `/w/${name}`);
+		await expect(item).toHaveAttribute('href', `/w/${name}/decks`);
 		await expect(item.getByTestId('workspace-menu-name')).toHaveText(name);
-		await expect(item.getByTestId('workspace-menu-detail')).toHaveText(name);
+		await expect(item.getByTestId('workspace-menu-detail')).toHaveText(name === 'other' ? ['autumn'] : []);
 	}
 	// 차례는 이름 순이다
 	const names = await menu(page).getByTestId('workspace-menu-name').allTextContents();
@@ -711,16 +741,53 @@ test('작업 공간 메뉴는 지금 있는 곳에 표시를 둔다', async ({ p
 	await expect(menu(page).locator('[aria-current]')).toHaveCount(1);
 });
 
-test('작업 공간 메뉴에서 라이브를 고르면 라이브의 덱 목록으로 간다', async ({ page }) => {
+test('작업 공간 메뉴에서 라이브를 고르면 보던 페이지와 보기 조건을 지킨 채 라이브로 간다', async ({ page }) => {
 	await page.setViewportSize(WIDE);
-	await open(page, `${site.hub.url}/w/draft/scenes`);
+	await open(page, `${site.hub.url}/w/draft/scenes?scene=sample-card`);
+	await openMenu(page);
+	await liveItem(page).click();
+	await expect(page).toHaveURL(`${site.hub.url}/scenes?scene=sample-card`);
+	await expect(page.getByRole('heading', { level: 1 })).toHaveText('장면');
+	await expect(workspaceName(page)).toHaveCount(0);
+	await expect(menuButton(page)).toHaveText('라이브');
+
+	await open(page, `${site.hub.url}/w/draft/decks?view=table&q=${encodeURIComponent('무늬')}`);
+	await openMenu(page);
+	await liveItem(page).click();
+	await expect(page).toHaveURL((url) => url.pathname === '/decks' && url.searchParams.get('view') === 'table' && url.searchParams.get('q') === '무늬');
+	await expect(page.getByRole('heading', { level: 1 })).toHaveText('덱');
+});
+
+test('편집기에서 라이브와 작업 공간을 오가면 같은 덱의 편집기로 가고, 건너편에 없는 덱이면 그쪽 덱 목록으로 간다', async ({ page }) => {
+	await page.setViewportSize(WIDE);
+	const scene = page.frameLocator('[data-editor-stage] iframe').locator('.ph-stage:not([inert])');
+	await open(page, `${site.hub.url}/w/draft/decks/demo/edit`);
+	await openMenu(page);
+	await liveItem(page).click();
+	await expect(page).toHaveURL((url) => url.pathname === '/decks/demo/edit' && url.search === '');
+	await expect(menuButton(page)).toHaveText('라이브');
+	await expect(scene.getByRole('heading', { name: LIVE_TITLE })).toBeVisible({ timeout: WAIT });
+
+	await openMenu(page);
+	await workspaceItem(page, 'draft').click();
+	await expectDraftEditor(page);
+
+	await open(page, `${site.hub.url}/w/draft/decks/${DRAFT_ONLY}/edit`);
 	await openMenu(page);
 	await liveItem(page).click();
 	await expect(page).toHaveURL(`${site.hub.url}/decks`);
-	await expect(page.getByRole('heading', { level: 1 })).toHaveText('덱');
-	await expect(workspaceName(page)).toHaveCount(0);
 	await expect(menuButton(page)).toHaveText('라이브');
-	await expect(card(page, 'demo').getByTestId('deck-present')).toHaveAttribute('href', '/decks/demo/present', { timeout: WAIT });
+});
+
+test('첫 화면의 ?deck= 은 있는 덱의 편집기로만 보낸다', async () => {
+	const at = (path: string) => rawGet(site.hub.url, path);
+	expect(await at('/?deck=demo')).toEqual({ status: 307, location: '/decks/demo/edit' });
+	expect(await at('/w/draft?deck=demo')).toEqual({ status: 307, location: '/w/draft/decks/demo/edit' });
+	for (const id of [DRAFT_ONLY, '..%2Fscenes', '%2F%2Fexample.com', 'Demo', '']) {
+		expect(await at(`/?deck=${id}`), id).toEqual({ status: 307, location: '/decks' });
+	}
+	expect(await at(`/w/draft?deck=${DRAFT_ONLY}`)).toEqual({ status: 307, location: `/w/draft/decks/${DRAFT_ONLY}/edit` });
+	expect(await at('/w/draft?deck=missing')).toEqual({ status: 307, location: '/w/draft/decks' });
 });
 
 test('작업 공간 메뉴를 키보드로 열어 화살표로 옮기고 Enter 로 고르면 문서를 다시 읽지 않고 그 작업 공간으로 간다', async ({ page }) => {
@@ -760,9 +827,9 @@ test('작업 공간 메뉴에서 다른 작업 공간을 고르면 문서를 다
 	await page.evaluate(() => Reflect.set(window, '__sameDocument', true));
 	await openMenu(page);
 	await workspaceItem(page, 'other').click();
-	await expect(page).toHaveURL(`${site.hub.url}/w/other/decks`, { timeout: WAIT });
+	await expect(page).toHaveURL(`${site.hub.url}/w/other/scenes`, { timeout: WAIT });
 	await expect(workspaceName(page)).toHaveText('other');
-	await expect(card(page, 'demo').getByTestId('deck-present')).toHaveAttribute('href', '/w/other/decks/demo/present', { timeout: WAIT });
+	await expect(sceneItem(page, 'sample-card')).toBeVisible({ timeout: WAIT });
 	expect(await page.evaluate(() => Reflect.get(window, '__sameDocument'))).toBe(true);
 	await expect
 		.poll(() => eventSources(page))
@@ -780,7 +847,7 @@ test('작업 공간 목록이 늦게 와도 메뉴에서 누를 수 있는 줄�
 	const place = (item: Locator) => item.evaluate((el: HTMLElement) => el.offsetTop);
 	const items = menu(page).getByRole('menuitem');
 	await menuButton(page).click();
-	await expect(menu(page).getByText('작업 공간 목록을 불러오는 중입니다.', { exact: true })).toBeVisible();
+	await expect(menu(page).getByText('실험 목록을 불러오는 중입니다.', { exact: true })).toBeVisible();
 	// 목록 위에 있는 라이브 줄만 먼저 보인다. 목록 아래의 줄은 목록과 함께 나온다
 	await expect(items).toHaveText(['라이브']);
 	const live = await place(liveItem(page));
@@ -803,32 +870,32 @@ test('작업 공간 목록이 늦게 와도 메뉴에서 누를 수 있는 줄�
 	await expect(workspaceItem(page, 'other')).toBeVisible();
 });
 
-test('작업 공간 목록을 받지 못하면 메뉴가 그 사실과 다시 하기를 보이고, 다시 하기로 다시 받는다', async ({ page }) => {
+test('작업 공간 목록을 받지 못하면 메뉴가 그 사실과 다시 불러오기를 보이고, 누르면 다시 받는다', async ({ page }) => {
 	await page.setViewportSize(WIDE);
 	await open(page, `${site.hub.url}/decks`);
-	await page.route('**/workspaces.json', (route) => route.fulfill({ status: 503, contentType: 'text/plain; charset=utf-8', body: '작업 공간 목록을 읽지 못했습니다' }));
+	await page.route('**/workspaces.json', (route) => route.fulfill({ status: 503, contentType: 'text/plain; charset=utf-8', body: '실험 목록을 불러오지 못했습니다.' }));
 	await openMenu(page);
-	await expect(menu(page).getByText('작업 공간 목록을 읽지 못했습니다.', { exact: true })).toBeVisible();
+	await expect(menu(page).getByText('실험 목록을 불러오지 못했습니다.', { exact: true })).toBeVisible();
 	await expect(workspaceItem(page, 'draft')).toHaveCount(0);
 	// 라이브로 가는 줄은 그대로 있다
 	await expect(liveItem(page)).toBeVisible();
 
 	await page.unrouteAll({ behavior: 'wait' });
 	const listed = page.waitForResponse((response) => new URL(response.url()).pathname === '/workspaces.json' && response.status() === 200);
-	await menu(page).getByRole('menuitem', { name: '다시 하기' }).click();
+	await menu(page).getByRole('menuitem', { name: '다시 불러오기' }).click();
 	await listed;
 	// 메뉴는 열린 채로 목록을 보인다
 	await expect(workspaceItem(page, 'draft')).toBeVisible();
-	await expect(menu(page).getByText('작업 공간 목록을 읽지 못했습니다.', { exact: true })).toHaveCount(0);
+	await expect(menu(page).getByText('실험 목록을 불러오지 못했습니다.', { exact: true })).toHaveCount(0);
 });
 
-test('워크트리가 없는 허브의 작업 공간 메뉴에는 라이브와 다른 워크트리가 없다는 줄, 실험을 만들고 되살리는 줄만 있다', async ({ page }) => {
+test('실험이 없는 허브의 메뉴에는 라이브와 다른 실험이 없다는 줄, 실험을 만들고 되살리는 줄만 있다', async ({ page }) => {
 	await page.setViewportSize(WIDE);
 	// 공유 서버의 내용은 허브 리포의 하위 폴더라 작업 공간이 없다
 	await open(page, '/decks');
 	await openMenu(page);
 	await expect(liveItem(page)).toHaveAttribute('aria-current', 'true');
-	await expect(menu(page).getByText('다른 워크트리가 없습니다.', { exact: true })).toBeVisible();
+	await expect(menu(page).getByText('다른 실험이 없습니다.', { exact: true })).toBeVisible();
 	await expect(menu(page).getByTestId('workspace-menu-item')).toHaveCount(0);
 	await expect(menu(page).getByRole('menuitem')).toHaveText(['라이브', '새 실험', '버린 실험 복원']);
 });
@@ -1063,7 +1130,7 @@ test.describe('감시 한도', () => {
 			await expect.poll(() => eventSources(first)).toEqual([{ path: '/w/one/events', state: 2 }]);
 			expect((await rawGet(crowd.hub.url, '/w/one/events')).status).toBe(204);
 			await expect(stoppedNotice(first)).toBeVisible();
-			await expect(stoppedNotice(first).getByRole('button', { name: '다시 읽기' })).toBeVisible();
+			await expect(stoppedNotice(first).getByRole('button', { name: '새로고침' })).toBeVisible();
 			// 나머지 넷의 구독은 열려 있고 알림이 없다
 			for (const [i, page] of pages.slice(1).entries()) {
 				const name = NAMES[i + 1];
@@ -1107,7 +1174,7 @@ test.describe('감시 한도', () => {
 			const refused = refusedEvents(first, 'one');
 			await openMenu(fourth);
 			await workspaceItem(fourth, 'five').click();
-			await expect(fourth).toHaveURL(`${crowd.hub.url}/w/five/decks`, { timeout: WAIT });
+			await expect(fourth).toHaveURL(`${crowd.hub.url}/w/five/scenes`, { timeout: WAIT });
 			await refused;
 		} finally {
 			for (const context of contexts) await context.close();
@@ -1138,7 +1205,7 @@ test.describe('감시 한도', () => {
 		}
 	});
 
-	test('감시가 멈춘 알림의 다시 읽기를 누르면 화면을 다시 읽어 알림이 걷히고 구독이 다시 붙는다', async ({ browser }) => {
+	test('감시가 멈춘 알림의 새로고침을 누르면 화면을 다시 읽어 알림이 걷히고 구독이 다시 붙는다', async ({ browser }) => {
 		test.setTimeout(120_000);
 		const contexts: BrowserContext[] = [];
 		try {
@@ -1150,7 +1217,7 @@ test.describe('감시 한도', () => {
 			await expect(stoppedNotice(page)).toBeVisible();
 
 			const reloaded = page.waitForEvent('load');
-			await stoppedNotice(page).getByRole('button', { name: '다시 읽기' }).click();
+			await stoppedNotice(page).getByRole('button', { name: '새로고침' }).click();
 			await reloaded;
 			// 문서를 다시 읽었다. 서버가 그 작업 공간을 다시 열어 새 구독이 열린다
 			expect(await page.evaluate(() => Reflect.get(window, '__sameDocument'))).toBeUndefined();

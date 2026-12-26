@@ -3,7 +3,7 @@
 
 	let { entries }: { entries: CleanupEntry[] } = $props();
 
-	const categories = { 'trash-ref': '보관 참조', generation: '세대', cache: '캐시', media: '기기 매체' };
+	const categories = { 'trash-ref': '버린 실험', generation: '빌드 결과', cache: '임시 파일', media: '그림·영상' };
 	const date = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', dateStyle: 'medium' });
 	const time = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', timeStyle: 'medium', hourCycle: 'h23' });
 </script>
@@ -15,8 +15,8 @@
 	<table aria-label="자동 정리 기록" class="w-full table-fixed text-left text-xs">
 		<thead class="border-y bg-muted/50">
 			<tr>
-				<th scope="col" class="w-16 px-2 py-2 break-keep">종류</th>
-				<th scope="col" class="px-2 py-2">경로 또는 참조</th>
+				<th scope="col" class="w-20 px-2 py-2 break-keep">종류</th>
+				<th scope="col" class="px-2 py-2">이름</th>
 				<th scope="col" class="w-26 px-2 py-2 break-keep sm:w-32">지운 일시</th>
 			</tr>
 		</thead>

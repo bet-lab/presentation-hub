@@ -318,7 +318,7 @@ test('덱 저장을 기다리던 요청은 목록 조회가 실패해도 기다�
 			headers: { Origin: pins.url }, data: { deck: 'pages', target: { segment: 'cover' }, text: '표지의 여백을 줄여 주세요.' }
 		});
 		expect(other.status()).toBe(201);
-		await expect(status).toHaveText('요청 목록을 다시 읽는 중입니다.', OPEN);
+		await expect(status).toHaveText('요청 목록을 다시 불러오는 중입니다.', OPEN);
 		await expect(status).toHaveText(waiting, OPEN);
 
 		saves[0].resolve(500);

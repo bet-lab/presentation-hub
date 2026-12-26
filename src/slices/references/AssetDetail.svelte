@@ -1,11 +1,12 @@
 <script lang="ts">
 	import { Button } from '$hub-ui/ui/button/index.ts';
+	import NativeSelect from '$hub-ui/parts/NativeSelect.svelte';
 	import { usageFor } from './usage.client.ts';
 	import { kinds, type Asset, type AssetCatalog } from './asset-screen.client.ts';
 	import AssetPicture from './AssetPicture.svelte';
 
-	let { requests, asset, catalog, library, decks, writable, close }: {
-		asset: Asset; catalog: AssetCatalog; library: string; decks: string; writable: boolean; close: () => void;
+	let { requests, asset, catalog, library, decks, deckTitles, writable, close }: {
+		asset: Asset; catalog: AssetCatalog; library: string; decks: string; deckTitles: ReadonlyMap<string, string>; writable: boolean; close: () => void;
 		requests: import('svelte').Snippet<[{ item: string }, boolean]>;
 	} = $props();
 	const source = $derived(catalog.items.find((item) => item.id === asset.from));
@@ -13,6 +14,7 @@
 	const used = $derived(catalog.usage?.find(({ item }) => item === asset.id)?.decks);
 	const options = $derived(catalog.links?.decks ?? []);
 	const media = $derived(asset.detail && ['image', 'video', 'svg'].includes(asset.detail.kind));
+	const named = (ids: readonly string[]) => ids.map((id) => deckTitles.get(id) ?? id).join(', ') || '없음';
 	let deck = $state('');
 	const chosen = $derived(options.find(({ id }) => id === deck)?.id ?? (!deck ? options[0]?.id : undefined));
 </script>
@@ -33,11 +35,11 @@
 		<div class="space-y-2">
 			<div class="flex items-center gap-2">
 				<label for="asset-deck" class="shrink-0 font-medium">덱</label>
-				<select id="asset-deck" class="h-8 min-w-0 flex-1 rounded-md border border-input bg-background px-2 focus-visible:ring-2 focus-visible:ring-ring"
-					value={chosen ?? ''} onchange={(event) => deck = event.currentTarget.value} disabled={!writable || !options.length}>
+				<NativeSelect id="asset-deck" class="flex-1" value={chosen ?? ''}
+					onchange={(event) => deck = event.currentTarget.value} disabled={!writable || !options.length}>
 					{#if !chosen}<option value="">덱을 선택하세요</option>{/if}
-					{#each options as entry (entry.id)}<option value={entry.id}>{entry.id}</option>{/each}
-				</select>
+					{#each options as entry (entry.id)}<option value={entry.id}>{deckTitles.get(entry.id) ?? entry.id}</option>{/each}
+				</NativeSelect>
 				<Button disabled={!chosen || !writable}
 					href={chosen && writable ? decks + '/' + encodeURIComponent(chosen) + '/edit?asset=' + encodeURIComponent(asset.id) : undefined}>덱에 쓰기</Button>
 			</div>
@@ -60,17 +62,17 @@
 		<h3 class="text-sm font-semibold">쓰인 곳</h3>
 		{#if media}
 			{#if !used}<p role="status">매체 사용처를 확인하지 못했습니다.</p>
-			{:else}<p>같은 매체를 쓴 덱 · {used.length ? used.join(', ') : '없음'}</p>{/if}
+			{:else}<p>같은 매체를 쓴 덱 · {named(used)}</p>{/if}
 		{/if}
 		{#if !usage}<p role="status">테마 사용처를 확인하지 못했습니다.</p>
 		{:else}
 			{#each usage.rows as row (row.id)}
 				<p>테마 · {row.name} ({row.status})</p>
-				<p class="text-muted-foreground">사용 덱 · {row.decks.join(', ') || '없음'}</p>
+				<p class="text-muted-foreground">사용 덱 · {named(row.decks)}</p>
 			{:else}
 				<p class="text-muted-foreground">출처로 쓴 테마가 없습니다.</p>
 			{/each}
-			{#if usage.issues.length}<p>읽지 못한 테마가 있습니다.</p>{/if}
+			{#if usage.issues.length}<p>불러오지 못한 테마가 있습니다.</p>{/if}
 		{/if}
 	</div>
 	<Button variant="outline" href={library + '?item=' + asset.id}>참고에서 보기</Button>

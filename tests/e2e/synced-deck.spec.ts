@@ -47,7 +47,7 @@ test('빈 기기에서 두 실험의 매체를 받아 재생·굽기하고 공�
 			await checkRemote(a, remote, media.hashes);
 			await page.goto(a.url + '/decks');
 			await page.getByRole('button', { name: '올리지 못함, 동기화 상태' }).click();
-			const panel = page.getByRole('dialog', { name: '라이브 상태' });
+			const panel = page.getByRole('dialog', { name: '동기화 상태' });
 			await expect(panel.getByRole('heading', { name: '올리지 못함' })).toBeVisible();
 			await expect(panel).toHaveCSS('opacity', '1');
 			await page.screenshot({ path: info.outputPath('unpublished.png') });

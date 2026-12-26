@@ -26,6 +26,8 @@ export const HUB_ANSWERS = {
 	// 편집 화면이 쓰지 않는 버전을 골라 청하면 그 버전 하나를 그린다. 고르지 않은 버전은 나가지 않는다
 	picture: ['picture', 'version-picture'], workspacePicture: ['picture', 'version-picture'],
 	embedTestPage: ['embed'],
+	// 구워 둔 HTML 파일을 그대로 내려준다
+	offline: ['baked-file'],
 	decks: ['list', 'bake-input'], workspaceDecks: ['list'],
 	// 원문이 아닌 답은 실험을 견준 것과 검사한 후보를 찍는 명령(썸네일과 같은 길), 보관한 최종본(HTML 은 자동 굽기와 같은 길)이다
 	writes: { editing: '편집 화면과 명령이 덱과 지난 판의 원문을 받는다', exits: ['review', 'thumbnail', 'final', 'baked-file'] },
@@ -62,7 +64,7 @@ export const DECK_OPENED_AT: Record<string, readonly string[]> = {
 	'src/apps/cli/print-deck.ts': ['openDeckToCheck', 'openDeckWithMedia'],
 	'src/apps/hub-server/authoring.server.ts': ['openDeckWithMedia'],
 	'src/apps/hub-server/compose.ts': [
-		'deckReviewApi', 'deckSaveApi', 'keptDeck', 'listDecks', 'openBakeDeck', 'openDeck', 'openDeckText', 'openDeckWithMedia', 'openLookWithMedia',
+		'deckReviewApi', 'deckSaveApi', 'keptDeck', 'listDecksForScreen', 'openBakeDeck', 'openDeck', 'openDeckText', 'openDeckWithMedia', 'openLookWithMedia',
 		'openVersionWithMedia', 'reopenedDeck'
 	],
 	'src/apps/hub-server/validate-write.server.ts': ['listDecksToCheck']

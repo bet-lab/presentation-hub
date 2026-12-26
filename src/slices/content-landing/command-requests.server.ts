@@ -20,6 +20,8 @@ export type RequestReadPorts = {
 	folder(workspace: string | null, root: string): Promise<{ rows: RequestRow[] }>;
 	readDeckShape(text: string, options: { id: string }): { ok: true; deck: Deck } | { ok: false };
 	formatReference(target: unknown): string | null;
+	/** 답을 받은 뒤 다시 연 요청이면 마지막에 더 필요하다고 적은 글이다. */
+	latestAsk(text: string): string | null;
 	segmentTitle(segment: { scene: string; props: Record<string, unknown> }, meta: undefined): string;
 	scanScenes(roots: { hubScenes: string; contentScenes: string }):
 		Promise<{ ok: true; list: { scenes: { id: string; root: 'hub' | 'content'; dir: string; entry: 'svelte' | 'module' }[] } } | { ok: false }>;
@@ -98,7 +100,7 @@ async function readRows(cwd: string, env: NodeJS.ProcessEnv, ports: RequestReadP
 }
 type Row = Awaited<ReturnType<typeof readRows>>['rows'][number];
 
-const folderOf = ({ deck, file }: RequestRow) => deck ?? /^decks\/([^/]+)\//.exec(file)?.[1] ?? null;
+const folderOf = ({ deck, file }: Pick<RequestRow, 'deck' | 'file'>) => deck ?? /^decks\/([^/]+)\//.exec(file)?.[1] ?? null;
 const newest = (a: Row, b: Row) => (b.request ? Date.parse(b.request.at) : 0) - (a.request ? Date.parse(a.request.at) : 0) ||
 	(a.file < b.file ? -1 : 1);
 const nameOf = ({ id, number, segment }: Place, { opened }: Row, ports: RequestReadPorts) => segment && number !== null
@@ -140,8 +142,10 @@ export async function requestList(args: string[], cwd: string, env: NodeJS.Proce
 			console.log(line(file, '읽을 수 없음', issues[0]?.message ?? '요청 파일의 형식을 확인하세요.'));
 			continue;
 		}
-		const [first = ''] = request.text.split(/\r?\n/).map((text) => cell(text).trim()).filter(Boolean);
-		console.log(line(request.id, STATUS[request.status] ?? request.status, row.deck ?? '참고', ...targetCells(row, ports),
+		// 다시 연 요청은 처음 글이 아니라 이번에 더 필요한 점이 할 일이다.
+		const again = request.status === 'done' ? null : ports.latestAsk(request.text);
+		const [first = ''] = (again ?? request.text).split(/\r?\n/).map((text) => cell(text).trim()).filter(Boolean);
+		console.log(line(request.id, again !== null && request.status === 'open' ? '다시 열림' : STATUS[request.status] ?? request.status, row.deck ?? '참고', ...targetCells(row, ports),
 			first.length > 80 ? first.slice(0, 80) + '…' : first));
 	}
 	return 0;
@@ -160,7 +164,7 @@ export async function requestShow(
 	if (!read || rest.length || id === undefined || !requestPath(null, id) || (deck !== undefined && !validDeckId(deck))) return usage(SHOW);
 	const { root, rows } = await readRows(cwd, env, ports);
 	const [row, ...others] = rows.filter((entry) => entry.id === id && (deck === undefined || entry.deck === deck));
-	if (!row) throw new Error('이 작업 공간에 없는 요청입니다. hub request list --all로 id를 확인하세요.');
+	if (!row) throw new Error('이 작업 공간에 없는 요청입니다. 요청자가 거두었을 수 있습니다. hub request list --all로 id를 확인하세요.');
 	if (others.length) {
 		throw new Error(`같은 id의 요청이 여러 곳에 있습니다. ${[row, ...others].map((entry) => entry.deck ?? '참고').join(', ')} 가운데 하나를 --deck <덱>으로 고르세요.`);
 	}

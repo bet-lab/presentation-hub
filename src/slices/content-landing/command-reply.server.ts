@@ -59,7 +59,8 @@ export async function replyToRequest(
 		const result = response && await readCommandBody(response, 4 * REPLY_BYTES, readReplyResponse).catch(() => null);
 		if (response && response.status >= 400 && response.status < 500 && result?.state === 'rejected') {
 			const message = result.message.replace(/[\p{Cc}\p{Cf}]/gu, ' ');
-			const hint = response.status === 412 ? ' 요청 파일을 다시 읽고 변경을 확인하세요.' : '';
+			const hint = response.status === 412 ? ' 요청 파일을 다시 읽고 변경을 확인하세요.'
+				: response.status === 404 ? ' 요청자가 거두었을 수 있습니다. hub request list --all로 확인하세요.' : '';
 			throw new Error(`요청이 거절됐습니다 (${response.status}). ${message}${hint}`);
 		}
 		const etag = response?.headers.get('etag');

@@ -37,7 +37,7 @@ test('파일 편집자가 덱만 저장하면 열린 작업 공간의 확대 장
 	await expect(options).toHaveCount(1, { timeout: WAIT });
 	const after = await readyStage(compare, PAPER, 0);
 	await expect(after.locator('h1')).toHaveText('새 표지');
-	await button(compare, '크게 보기 닫기').click();
+	await button(compare, '닫기').click();
 	await expect(deck(compare).locator('option:checked')).toHaveText('한 장짜리 덱');
 	await expect(usage.getByRole('listitem').filter({ hasText: '밤의 시야' })).toContainText('덱 · pages', { timeout: WAIT });
 });

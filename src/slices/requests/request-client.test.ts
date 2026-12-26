@@ -86,9 +86,12 @@ it.each(['decks', 'library', 'build'])('%s가 바뀌면 남긴 요청의 까닭�
 	source.dispatchEvent(new MessageEvent(type, { data: '{}', lastEventId: 'greeting:first' }));
 	await tick();
 	expect(request).toHaveBeenCalledTimes(1);
+	expect(state().revision).toBe(0);
 	source.dispatchEvent(new MessageEvent(type, { data: '{}', lastEventId: 'gone' }));
 	await tick();
 	expect(state().requests[0].issues).toEqual([issue]);
+	// 대상의 그림도 같은 주소로는 다시 읽지 않으므로 바뀐 차례를 함께 알린다.
+	expect(state().revision).toBe(1);
 	source.dispatchEvent(new MessageEvent(type, { data: '{}', lastEventId: 'back' }));
 	await tick();
 	expect(state().requests[0].issues).toEqual([]);

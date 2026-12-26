@@ -1,9 +1,10 @@
 <!--
-	머리줄의 작업 공간 고르개. 지금 있는 곳(라이브 또는 그 작업 공간)의 이름을 글로 보이는 단추이고, 누르면 작업 공간 메뉴가 열린다.
+	머리줄의 작업 공간 고르개. 지금 있는 곳(라이브 또는 그 작업 공간)의 이름을 글로 보이는 단추이고, 누르면 메뉴가 열린다.
+	화면의 글에서는 작업 공간과 워크트리를 모두 「실험」이라고 부른다.
 	메뉴는 열릴 때마다 작업 공간 목록(/workspaces.json)을 받는다. 받는 동안에는 앞서 받은 목록을 그대로 보이고, 받지 못하면 목록 자리에
-	그 사실과 다시 하기를 둔다. 겹친 받기는 마지막에 시작한 것의 결과만 쓴다. 앞서 받은 목록이 없으면 불러오는 중이라고 적고, 아래의 실험
+	그 사실과 다시 불러오기를 둔다. 겹친 받기는 마지막에 시작한 것의 결과만 쓴다. 앞서 받은 목록이 없으면 불러오는 중이라고 적고, 아래의 실험
 	줄은 목록이 정해진 뒤에 둔다. 먼저 두면 목록이 도착하는 순간 아래로 밀려, 누르던 줄이 바뀌거나 누른 것이 사라진다.
-	테마·요청 화면에서는 보기 조건을 가지고 옮기며, 그 밖에서 고를 수 있는 줄은 첫 화면 링크다(라이브는 /, 작업 공간은 /w/<이름>). 그냥 누르면 문서를 다시 읽지 않는 이동이고 새 탭으로도 열린다.
+	고를 수 있는 줄은 보던 페이지와 보기 조건을 지킨 건너편의 주소다(counterpart.svelte.ts). 편집하던 덱이 건너편에 있으면 그 편집기로 간다. 그냥 누르면 문서를 다시 읽지 않는 이동이고 새 탭으로도 열린다.
 	작업 공간 링크는 미리 읽지 않는다. 그 주소의 서버 load 는 작업 공간을 열고(감시를 시작하고, 한도를 넘으면 가장 오래 열지 않은
 	것의 감시를 멈춘다), 포인터만 올려도 미리 읽으면 고르지 않은 작업 공간이 열린다.
 	열 수 없는 워크트리는 흐리게, 고를 수 없게 두고 둘째 줄에 브랜치 대신 그 까닭을 적는다. 이름과 브랜치는 한 줄에서 말줄임하지만
@@ -18,14 +19,12 @@
 	import GitBranchIcon from '@lucide/svelte/icons/git-branch';
 	import ArchiveRestoreIcon from '@lucide/svelte/icons/archive-restore';
 	import SlidersHorizontalIcon from '@lucide/svelte/icons/sliders-horizontal';
-	import { tick, untrack } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
+	import { takeEarlyPress } from './early-press.client.ts';
 	import ExperimentDialog from './ExperimentDialog.svelte';
 	import type { ExperimentMode } from './experiment.wire.ts';
 	import { resolve } from '$app/paths';
-	import { page } from '$app/state';
-	import { ViewQuery } from './view-query.values.ts';
-	import { REQUESTS, THEMES } from './pages.values.ts';
-	import { currentViewSearch } from './view-state.svelte.ts';
+	import { counterpart } from './counterpart.svelte.ts';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as DropdownMenu from '$hub-ui/ui/dropdown-menu/index.ts';
 	import type { ShellWorkspaceJson } from './shell-workspace.wire.ts';
@@ -34,22 +33,21 @@
 
 	let {
 		workspace,
-		alignEnd
+		alignEnd,
+		mode = $bindable(null),
+		chosen = $bindable(null)
 	}: {
 		/** 작업 공간 화면이면 그 작업 공간, 라이브 화면이면 null 이다 */
 		workspace: ShellWorkspaceJson | null;
 		alignEnd: boolean;
+		/** 열어 둔 실험 창. 이 메뉴 밖(명령 팔레트)에서도 연다 */
+		mode?: ExperimentMode | null;
+		/** 라이브 화면에서 이 실험을 고른 채 관리 창을 연다. 창을 닫으면 비운다 */
+		chosen?: string | null;
 	} = $props();
 
 	const LIVE = '라이브';
-	const requests = $derived(REQUESTS.route.holds(page.route.id));
-	const filters = $derived.by(() => {
-		const view = ViewQuery.of(currentViewSearch());
-		return ViewQuery.of('').with('q', view.get('q')).with('status', view.get('status')).search;
-	});
-	const comparing = $derived(THEMES.route.holds(page.route.id));
-	const query = $derived(currentViewSearch().slice(1));
-	const search = $derived(query ? `?${query}` as const : '');
+	const there = $derived(counterpart());
 	/** 단추의 글. 지금 있는 곳의 이름이다 */
 	const label = $derived(workspace === null ? LIVE : workspace.name);
 
@@ -61,11 +59,11 @@
 	const NOTE = 'px-2 py-1.5 text-xs text-muted-foreground';
 
 	let open = $state(false);
-	let mode = $state<ExperimentMode | null>(null);
 	let trigger = $state<HTMLButtonElement | null>(null);
 
 	async function closeExperiment() {
 		mode = null;
+		chosen = null;
 		// 실험을 만들거나 버렸을 수 있다. 다음에 열 때 옛 목록 아래의 줄이 밀리지 않게 새로 받는다
 		workspaces = null;
 		await tick();
@@ -92,6 +90,10 @@
 		}
 	};
 
+	onMount(() => {
+		if (takeEarlyPress('workspace')) open = true;
+	});
+
 	$effect(() => {
 		if (open) untrack(() => void load());
 	});
@@ -107,9 +109,10 @@
 				bind:ref={trigger}
 				variant="outline"
 				size="sm"
-				class="max-w-48 min-w-0 {alignEnd ? 'ml-auto' : ''}"
+				class="touch-target max-w-48 min-w-0 {alignEnd ? 'ml-auto' : ''}"
 				title={label}
-				aria-label={`${label}, 작업 공간 고르기`}
+				aria-label={`${label}, 실험 고르기`}
+				data-early="workspace"
 				data-testid="workspace-menu"
 			>
 				<span class="min-w-0 truncate" data-testid={workspace === null ? undefined : 'workspace-name'}>{label}</span>
@@ -120,30 +123,30 @@
 	<!-- 허브의 머리줄 안에서 열어 메뉴도 본문 랜드마크에 둔다. -->
 	<DropdownMenu.Content align="end" class="w-64" portalProps={{ disabled: true }}
 		onCloseAutoFocus={(event) => { if (mode) event.preventDefault(); }}>
+		<DropdownMenu.Item>
+			{#snippet child({ props })}
+				<a {...props} href={resolve(there.live)} aria-current={workspace === null ? 'true' : undefined} data-testid="workspace-menu-live">
+					<CheckIcon class={workspace === null ? '' : 'invisible'} aria-hidden="true" data-testid="workspace-menu-check" />
+					<span class="min-w-0 truncate">{LIVE}</span>
+				</a>
+			{/snippet}
+		</DropdownMenu.Item>
+		<DropdownMenu.Separator />
 		<DropdownMenu.Group>
-			<DropdownMenu.GroupHeading>작업 공간</DropdownMenu.GroupHeading>
-			<DropdownMenu.Item>
-				{#snippet child({ props })}
-					<a {...props} href={requests ? resolve(`/(hub)/(live)/requests${filters}`) : comparing ? resolve(`/(hub)/(live)/themes${search}`) : resolve('/')} aria-current={workspace === null ? 'true' : undefined} data-testid="workspace-menu-live">
-						<CheckIcon class={workspace === null ? '' : 'invisible'} aria-hidden="true" data-testid="workspace-menu-check" />
-						<span class="min-w-0 truncate">{LIVE}</span>
-					</a>
-				{/snippet}
-			</DropdownMenu.Item>
-			<DropdownMenu.Separator />
+			<DropdownMenu.GroupHeading>실험</DropdownMenu.GroupHeading>
 			{#if failed}
-				<div class={NOTE}>작업 공간 목록을 읽지 못했습니다.</div>
+				<div class={NOTE}>실험 목록을 불러오지 못했습니다.</div>
 				<DropdownMenu.Item
 					onSelect={(event) => {
 						// 메뉴를 닫지 않고 다시 받는다
 						event.preventDefault();
 						void load();
-					}}>다시 하기</DropdownMenu.Item
+					}}>다시 불러오기</DropdownMenu.Item
 				>
 			{:else if workspaces === null}
-				<div class={NOTE}>작업 공간 목록을 불러오는 중입니다.</div>
+				<div class={NOTE}>실험 목록을 불러오는 중입니다.</div>
 			{:else if workspaces.length === 0}
-				<div class={NOTE}>다른 워크트리가 없습니다.</div>
+				<div class={NOTE}>다른 실험이 없습니다.</div>
 			{:else}
 				{#each workspaces as item, i (i)}
 					{#if item.openable}
@@ -151,7 +154,7 @@
 							{#snippet child({ props })}
 								<a
 									{...props}
-									href={requests ? resolve(`/(hub)/w/[name]/requests${filters}`, { name: item.name }) : comparing ? resolve(`/(hub)/w/[name]/themes${search}`, { name: item.name }) : resolve('/w/[name]', { name: item.name })}
+									href={resolve(there.workspace, { name: item.name })}
 									data-sveltekit-preload-data="false"
 									aria-current={current(item) ? 'true' : undefined}
 									data-testid="workspace-menu-item"
@@ -160,7 +163,10 @@
 									<CheckIcon class="{CHECK} {current(item) ? '' : 'invisible'}" aria-hidden="true" data-testid="workspace-menu-check" />
 									<span class="flex min-w-0 flex-col">
 										<span class="truncate" title={item.name} data-testid="workspace-menu-name">{item.name}</span>
-										<span class="truncate text-2xs text-muted-foreground" data-testid="workspace-menu-detail">{item.branch ?? '브랜치 없음'}</span>
+										<!-- 허브가 만든 실험은 브랜치가 이름과 같다. 같은 글을 두 번 적지 않는다 -->
+										{#if item.branch !== item.name}
+											<span class="truncate text-2xs text-muted-foreground" data-testid="workspace-menu-detail">{item.branch ?? '브랜치 없음'}</span>
+										{/if}
 									</span>
 								</a>
 							{/snippet}
@@ -179,8 +185,7 @@
 		</DropdownMenu.Group>
 		{#if workspaces !== null || failed}
 			<DropdownMenu.Separator />
-			<DropdownMenu.Group>
-				<DropdownMenu.GroupHeading>실험</DropdownMenu.GroupHeading>
+			<DropdownMenu.Group aria-label="실험 만들기와 관리">
 				{#if workspace}
 					<DropdownMenu.Item class="min-h-9">
 						{#snippet child({ props })}
@@ -211,6 +216,7 @@
 		<ExperimentDialog
 			{mode}
 			current={workspace?.name ?? null}
+			{chosen}
 			available={(workspaces ?? []).filter((item) => item.openable).map((item) => item.name)}
 			onclose={closeExperiment}
 		/>

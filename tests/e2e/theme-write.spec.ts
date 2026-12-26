@@ -36,6 +36,19 @@ async function otherWriter(page: Page, value: string) {
 	return tag;
 }
 
+const deckApi = '/api/decks/pages';
+const use = (page: Page, id: string) => page.locator(`[data-use="${id}"]`);
+
+/** 편집기를 열어 둔 다른 탭의 저장과 같은 요청으로 덱의 제목을 고친다. */
+async function retitle(page: Page, title: string) {
+	const { origin } = new URL(page.url());
+	const current = await page.request.get(origin + deckApi);
+	const saved = await page.request.put(origin + deckApi, {
+		headers: { origin, 'if-match': current.headers().etag, 'x-deck-operations': 'setDeck' }, data: { ...await current.json(), title }
+	});
+	expect(saved.status(), await saved.text()).toBe(204);
+}
+
 /** PUT 응답과 저장 뒤 새로 읽은 판정을 모두 확인한다. */
 async function submit(page: Page, endpoint = api) {
 	await expect(save(page)).toBeEnabled();
@@ -222,8 +235,8 @@ test('204 뒤에 파일과 목록을 읽지 못하면 쓰기는 잠그고 한 �
 	const response = page.waitForResponse((r) => r.url() === hub.url + api && r.request().method() === 'PUT');
 	await save(page).click();
 	expect((await response).status()).toBe(204);
-	const refresh = button(review(page), '다시 읽기');
-	const banner = page.getByRole('alert').filter({ hasText: '테마 목록을 읽지 못했습니다.' });
+	const refresh = button(review(page), '다시 불러오기');
+	const banner = page.getByRole('alert').filter({ hasText: '테마 목록을 불러오지 못했습니다.' });
 	await expect(refresh).toBeEnabled();
 	await expect(banner).toHaveCount(1, { timeout: WAIT });
 	await expect(save(page)).toBeDisabled();
@@ -252,10 +265,58 @@ async function readOnly(page: Page, id: string) {
 	await expect(form.getByRole('combobox', { name: '상태' })).toBeDisabled();
 }
 
+test('덱에 쓸 테마를 바꾸고 되돌린다. 두 탭이 함께 고쳐도 다른 탭의 제목과 테마를 지우지 않는다', async ({ page, context, library }) => {
+	test.setTimeout(240_000);
+	const { root, git } = library.repo;
+	const file = 'decks/pages/deck.json';
+	const read = async () => JSON.parse(await readFile(join(root, file), 'utf8'));
+	const original = await read();
+	const hub = await library.start();
+	const url = hub.url + '/themes?deck=pages';
+	const top = (tab: Page) => tab.locator('[data-theme-row]').first();
+	await page.goto(url);
+	await expect(top(page)).toHaveAttribute('data-theme-row', 'default', { timeout: WAIT });
+	await expect(top(page)).toContainText('지금 쓰는 테마');
+	const other = await context.newPage();
+	await other.goto(url);
+	await expect(use(other, NIGHT)).toBeEnabled({ timeout: WAIT });
+
+	// 다른 탭이 읽고 쓰는 사이에 제목을 고친다. 첫 저장은 412 로 거절되고, 새 판에 테마만 얹는다.
+	const statuses: number[] = [];
+	page.on('response', (r) => { if (r.request().method() === 'PUT') statuses.push(r.status()); });
+	await page.route(hub.url + deckApi, async (route) => {
+		if (route.request().method() === 'PUT' && !statuses.length) await retitle(page, '다른 탭의 제목');
+		await route.continue();
+	});
+	await use(page, PAPER).focus();
+	await page.keyboard.press('Enter');
+	await expect.poll(() => statuses[0], { timeout: WAIT }).toBe(412);
+	await expect.poll(() => statuses, { timeout: WAIT }).toEqual([412, 204]);
+	await expect(top(page)).toHaveAttribute('data-theme-row', PAPER, { timeout: WAIT });
+	await expect(choose(page, PAPER)).toBeFocused();
+	expect(await read()).toEqual({ ...original, title: '다른 탭의 제목', theme: PAPER });
+	expect((await git('diff', '--name-only', 'HEAD^', 'HEAD')).trim()).toBe(file);
+	await page.unroute(hub.url + deckApi);
+
+	// 알림을 받은 다른 탭도 쓰는 테마를 옮겨 보인다. 그 탭이 다시 바꾸면 이 탭의 되돌리기는 덮지 않는다.
+	await expect(top(other)).toHaveAttribute('data-theme-row', PAPER, { timeout: WAIT });
+	await use(other, NIGHT).click();
+	await expect(top(other)).toHaveAttribute('data-theme-row', NIGHT, { timeout: WAIT });
+	await button(page, '되돌리기').click();
+	await expect(page.getByText('다른 곳에서 이 덱의 테마를 바꿨습니다.')).toBeVisible({ timeout: WAIT });
+	expect((await read()).theme).toBe(NIGHT);
+	await button(other, '되돌리기').click();
+	await expect(top(other)).toHaveAttribute('data-theme-row', PAPER, { timeout: WAIT });
+	await expect(other.getByText('테마로 되돌렸습니다.')).toBeVisible();
+	expect(await read()).toEqual({ ...original, title: '다른 탭의 제목', theme: PAPER });
+	expect(await git('status', '--porcelain')).toBe('');
+});
+
 test('예제 폴더·쓰기 가능한 리포의 기본 테마·직접 만든 작업 공간에서는 판정과 상태를 잠근다', async ({ page, library }) => {
 	test.setTimeout(90_000);
-	await page.goto(screen);
+	await page.goto(screen + '&deck=pages');
 	await readOnly(page, PAPER);
+	await expect(use(page, PAPER)).toBeDisabled();
 	const { repo } = library;
 	const draft = await repo.addWorktree('viewer', 'viewer');
 	const old = await disk(draft);
@@ -401,10 +462,10 @@ test('외부 변경으로 막힌 저장은 풀린 뒤 새로고침 없이 이어
 	await save(page).click();
 	const alert = review(page).getByRole('alert');
 	await expect(alert).toContainText('외부 변경', { timeout: WAIT });
-	await expect(button(alert, '다시 읽기')).toBeEnabled();
+	await expect(button(alert, '다시 불러오기')).toBeEnabled();
 	await expect(button(alert, '다시 시도')).toHaveCount(0);
 	await expect(note(page)).not.toBeEditable();
-	await button(alert, '다시 읽기').click();
+	await button(alert, '다시 불러오기').click();
 	await expect(note(page)).not.toBeEditable();
 	await writeFile(outside, original);
 	await expect(note(page)).toBeEditable({ timeout: WAIT });
@@ -416,7 +477,7 @@ test('외부 변경으로 막힌 저장은 풀린 뒤 새로고침 없이 이어
 	await page.route('**/api/themes', (route) => route.fulfill({ status: 503, json: { message: '현재 상태를 확인할 수 없습니다.' } }), { times: 1 });
 	await read();
 	await git('commit', '-qam', '밖에서 커밋');
-	await expect(page.getByText('테마 목록을 읽지 못했습니다.')).toBeVisible({ timeout: WAIT });
+	await expect(page.getByText('테마 목록을 불러오지 못했습니다.')).toBeVisible({ timeout: WAIT });
 	await expect(note(page)).toBeEditable({ timeout: WAIT });
 	await expect(note(page)).toHaveValue('막힌 동안의 메모');
 	const before = await git('rev-parse', 'HEAD');

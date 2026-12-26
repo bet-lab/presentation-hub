@@ -83,7 +83,7 @@ test('참고 사용처를 한 번씩 세고 테마 변경 알림 뒤에도 묶�
 		headers: { origin: hub.url, 'if-match': current.headers().etag }, data: { status: 'retired' }
 	});
 	expect(saved.status(), await saved.text()).toBe(204);
-	for (const region of [usage, setUsage(page)]) await expect(region).toContainText('은퇴');
+	for (const region of [usage, setUsage(page)]) await expect(region).toContainText('사용 안 함');
 	await expect(note).toHaveValue('아직 저장하지 않은 메모');
 	await expect(note).toBeFocused();
 	await expect(page).toHaveURL(hub.url + path);

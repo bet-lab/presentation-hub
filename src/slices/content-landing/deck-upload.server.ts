@@ -82,11 +82,11 @@ export function createDeckUploads(access: ResourceAccess) {
 		return new Response(null, { status: 204, headers });
 	}
 
-	/** 첫 조각에서 권한과 판을 확인한다. 이후 조각은 같은 번호와 주소에만 이어 붙인다. */
-	async function receive(request: Request, path: string, name?: string) {
+	/** 첫 조각에서 권한과 판을 확인한다. 이후 조각은 같은 번호와 주소에만 이어 붙인다. create면 아직 없는 파일에 딸릴 매체다. */
+	async function receive(request: Request, path: string, name?: string, create = false) {
 		const problem = checkOrigin(request, access.localOrigin);
 		if (problem) return problem;
-		const tag = writeTag(request);
+		const tag = writeTag(request, create);
 		if (tag instanceof Response) return tag;
 		const target = scope(path, name, tag);
 		const key = request.headers.get('x-deck-media');
@@ -105,7 +105,7 @@ export function createDeckUploads(access: ResourceAccess) {
 		if (chunk.offset) return invalid();
 		return access.write(name, [path], async ({ tx, head }) => {
 			const file = await tx.read(path, head);
-			if (!file.bytes || fileTag(file.bytes) !== tag) return stale();
+			if (create ? file.bytes : !file.bytes || fileTag(file.bytes) !== tag) return stale();
 			if (request.signal.aborted) return invalid();
 			if (batches.size >= 64) return refused(429, '전송 중인 매체가 많습니다. 잠시 뒤에 다시 시도해 주세요.');
 			const id = randomBytes(16).toString('hex');

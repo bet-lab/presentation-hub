@@ -5,6 +5,7 @@
 	머리의 높이는 머리줄(h-bar)과 같아 두 줄의 아래 선이 한 줄로 이어진다. 지금 페이지는 회색 칠과 굵기로만 보인다.
 -->
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import MoonIcon from '@lucide/svelte/icons/moon';
 	import PresentationIcon from '@lucide/svelte/icons/presentation';
 	import SearchIcon from '@lucide/svelte/icons/search';
@@ -15,6 +16,7 @@
 	import * as SidebarPart from '$hub-ui/ui/sidebar/index.ts';
 	import * as Sheet from '$hub-ui/ui/sheet/index.ts';
 	import { SIDEBAR_WIDTH_MOBILE } from '$hub-ui/ui/sidebar/constants.ts';
+	import { takeEarlyPress } from './early-press.client.ts';
 	import { PAGE_ICONS } from './page-icons.svelte.ts';
 	import { DECKS, PAGES, type HubPage } from './pages.values.ts';
 	import type { ShellWorkspaceJson } from './shell-workspace.wire.ts';
@@ -26,6 +28,7 @@
 		current,
 		workspace,
 		modifier,
+		unread,
 		width = $bindable(),
 		resizing = $bindable(false),
 		onfind
@@ -36,12 +39,19 @@
 		workspace: ShellWorkspaceJson | null;
 		/** 단축키 표의 수정자 글자. 하이드레이션 전에는 null 이다 */
 		modifier: ModifierKeyLabel | null;
+		/** 아직 보지 않은 답이 온 요청의 수. 「요청」에 보인다 */
+		unread: number;
 		width: SidebarWidth;
 		resizing?: boolean;
 		onfind: () => void;
 	} = $props();
 
 	const sidebar = SidebarPart.useSidebar();
+
+	onMount(() => {
+		if (takeEarlyPress('find')) onfind();
+		if (takeEarlyPress('mode')) toggleMode();
+	});
 
 	// 아이콘은 글보다 한 단 흐리고, 지금 페이지에서만 글과 같은 짙기다. 지금 페이지는 굵기 600 이다
 	const ITEM = '[&_svg]:text-muted-foreground data-active:font-semibold data-active:[&_svg]:text-sidebar-accent-foreground';
@@ -113,13 +123,14 @@
 				<SidebarPart.Menu>
 					{#each PAGES as item (item.id.name)}
 						{@const Icon = PAGE_ICONS[item.id.name]}
+						{@const news = item.id.name === 'requests' && unread ? `새 답 ${unread}건` : ''}
 						<SidebarPart.MenuItem>
 							<SidebarPart.MenuButton
 								size="sm"
 								data-shell-item={item.id.name}
 								isActive={item === current}
 								aria-current={item === current ? 'page' : undefined}
-								tooltipContent={tip(item.label)}
+								tooltipContent={tip(news ? `${item.label} · ${news}` : item.label)}
 								class={ITEM}
 								onclick={leave}
 							>
@@ -127,9 +138,15 @@
 									<a href={workspace === null ? resolve(item.route.live.id) : resolve(item.route.workspace.id, { name: workspace.name })} {...props}>
 										<Icon />
 										<span>{item.label}</span>
+										{#if news}<span class="sr-only">{news}</span>{/if}
 									</a>
 								{/snippet}
 							</SidebarPart.MenuButton>
+							{#if news}
+								<SidebarPart.MenuBadge aria-hidden="true" data-unread class="rounded-full bg-primary text-primary-foreground peer-hover/menu-button:text-primary-foreground peer-data-active/menu-button:text-primary-foreground">{unread}</SidebarPart.MenuBadge>
+								<!-- 아이콘 줄에는 수를 적을 자리가 없다 -->
+								<span aria-hidden="true" class="pointer-events-none absolute top-0.5 right-0.5 hidden size-2 rounded-full bg-primary ring-2 ring-sidebar group-data-[collapsible=icon]:block"></span>
+							{/if}
 						</SidebarPart.MenuItem>
 					{/each}
 				</SidebarPart.Menu>
@@ -140,7 +157,7 @@
 	<SidebarPart.Footer class="border-t border-sidebar-border">
 		<SidebarPart.Menu>
 			<SidebarPart.MenuItem>
-				<SidebarPart.MenuButton size="sm" data-shell-item="find" onclick={onfind} tooltipContent={tip('찾기')} class={ITEM}>
+				<SidebarPart.MenuButton size="sm" data-shell-item="find" data-early="find" onclick={onfind} tooltipContent={tip('찾기')} class={ITEM}>
 					<SearchIcon />
 					<span class="flex-1 truncate">찾기</span>
 					{#if modifier !== null}
@@ -150,7 +167,7 @@
 			</SidebarPart.MenuItem>
 			<SidebarPart.MenuItem>
 				<!-- 단추의 글은 누르면 될 밝기다. 두 글을 .dark 로 가려 하이드레이션 전에도 맞는 글이 보인다 -->
-				<SidebarPart.MenuButton size="sm" data-shell-item="mode" onclick={toggleMode} tooltipContent={tip(modeLabel)} class={ITEM}>
+				<SidebarPart.MenuButton size="sm" data-shell-item="mode" data-early="mode" onclick={toggleMode} tooltipContent={tip(modeLabel)} class={ITEM}>
 					<MoonIcon class="dark:hidden" />
 					<SunIcon class="hidden dark:block" />
 					<span class="truncate dark:hidden">어둡게</span>
