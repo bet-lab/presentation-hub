@@ -4,11 +4,13 @@
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as DropdownMenu from '$hub-ui/ui/dropdown-menu/index.ts';
 
-	let { id, tag, name, presentUrl, offline, duplicate, keep, remove }: {
+	let { id, tag, name, empty, presentUrl, offline, duplicate, keep, remove }: {
 		id: string;
 		/** 목록이 본 판의 태그. 없으면 무엇을 지우는지 확인할 수 없어 「삭제」를 두지 않는다 */
 		tag?: string;
 		name: string;
+		/** 구간이 하나도 없다. 발표할 화면이 없어 「발표」를 끈다 */
+		empty: boolean;
 		presentUrl(id: string): string;
 		/** 구워 둔 파일을 받는 창을 연다. 작업 공간의 덱은 굽지 않아 없다 */
 		offline?: (id: string, opener: HTMLElement) => void;
@@ -56,6 +58,7 @@
 			{/if}
 		</DropdownMenu.Content>
 	</DropdownMenu.Root>
-	<Button variant="outline" size="sm" class={TOUCH} href={presentUrl(id)} target="_blank" rel="external noopener"
-		aria-label={name + ' 발표 (새 탭)'} data-testid="deck-present">발표</Button>
+	<Button variant="outline" size="sm" class={TOUCH} data-testid="deck-present"
+		{...(empty ? { disabled: true, 'aria-label': name + ' 발표' }
+			: { href: presentUrl(id), target: '_blank', rel: 'external noopener', 'aria-label': name + ' 발표 (새 탭)' })}>발표</Button>
 </div>

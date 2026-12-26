@@ -755,8 +755,12 @@ test.describe('덱이 여럿인 목록', () => {
 		expect(asked).toContain('/decks/demo/thumbnails/0');
 		expect(asked).not.toContain('/decks/quarterly-review/thumbnails/0');
 		expect(asked).not.toContain('/decks/broken-deck/thumbnails/0');
-		// 빈 덱도 제목과 발표 링크를 갖는다
-		await expectDeckLinks(card(page, 'quarterly-review'), 'quarterly-review');
+		// 빈 덱은 발표할 화면이 없어 제목만 링크다
+		const blank = card(page, 'quarterly-review');
+		await expect(blank.getByRole('link')).toHaveCount(1);
+		await expect(blank.getByTestId('deck-edit')).toHaveAttribute('href', '/decks/quarterly-review/edit');
+		await expect(blank.getByTestId('deck-present')).toBeDisabled();
+		await expect(blank.getByText('구간이 없습니다')).toHaveCount(1);
 	});
 
 	test('카드의 그림은 초점과 키 입력을 받지 않는다', async ({ page }) => {
@@ -1014,7 +1018,7 @@ test.describe('새 세대', () => {
 
 		// 덱은 같은 세대에서도 바로 보인다. 뒤에 장면을 고치면 세대 알림도 따라온다.
 		await putDeck(site.root, 'added-later', emptyDeck('added-later', '나중에 더한 덱'));
-		await expect(card(page, 'added-later').locator('[data-bake="empty"]')).toBeVisible({ timeout: WAIT });
+		await expect(pictureState(page, 'added-later')).toHaveAttribute('data-picture', 'no-segments', { timeout: WAIT });
 		await expect(list).toHaveAttribute('data-generation', first);
 		const scene = join(site.root, 'scenes', 'sample-card', 'Scene.svelte');
 		const original = await readFile(scene, 'utf8');

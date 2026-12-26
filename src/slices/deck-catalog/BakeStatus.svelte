@@ -1,15 +1,14 @@
 <script lang="ts">
-	import type { DeckBakeJson } from './list.wire.ts';
+	import type { ShownBake } from './list.wire.ts';
 
-	let { id, name, bake }: { id: string; name: string; bake: DeckBakeJson } = $props();
+	let { id, name, bake }: { id: string; name: string; bake: ShownBake } = $props();
 
 	const labels = {
 		checking: '검사 중',
 		ready: '발표 가능',
 		failed: '검사 실패',
-		placeholder: '자리 표시가 남아 있습니다',
-		empty: '구간이 없습니다'
-	} satisfies Record<DeckBakeJson['state'], string>;
+		placeholder: '자리 표시가 남아 있습니다'
+	} satisfies Record<ShownBake['state'], string>;
 </script>
 
 <div role="status" aria-label="{name} 발표 상태" aria-atomic="true" data-bake={bake.state}>

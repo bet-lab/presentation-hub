@@ -14,6 +14,13 @@ export type DeckBakeJson = {
 	unchecked?: number[];
 };
 
+/** 목록에 글로 적는 판정 */
+export type ShownBake = DeckBakeJson & { state: Exclude<DeckBakeJson['state'], 'empty'> };
+
+/** 빈 덱은 그림 자리나 구간 수가 이미 말하므로 판정을 적지 않는다 */
+export const shownBake = ({ bake }: { bake?: DeckBakeJson }): ShownBake | undefined =>
+	bake === undefined || bake.state === 'empty' ? undefined : { ...bake, state: bake.state };
+
 /**
  * 덱 목록. 읽지 못한 덱은 제목이나 캔버스를 지어내지 않고 unreadable 에 싣는다. segmentCount 는 그 덱의 구간 수다.
  * warnings 와 errors 의 항목은 deck.values.ts 의 DeckIssueJson 이다. tag 는 목록이 읽은 덱 파일의 태그이고 저장 주소의 ETag 와 같다.

@@ -17,7 +17,7 @@
 	import BakeStatus from './BakeStatus.svelte';
 	import EditedAt from './EditedAt.svelte';
 	import IssueLines from './IssueLines.svelte';
-	import { canvasText, deckName, type DeckListJson } from './list.wire.ts';
+	import { canvasText, deckName, shownBake, type DeckListJson } from './list.wire.ts';
 
 	let {
 		list,
@@ -57,6 +57,7 @@
 	<ul class="-mr-px grid grid-cols-[repeat(auto-fill,minmax(min(100%,var(--spacing-card)),1fr))]" aria-label="덱">
 		{#each list.decks as deck (deck.id)}
 			{@const name = deckName(deck)}
+			{@const bake = shownBake(deck)}
 			<li class="flex min-w-0 flex-col border-r border-b" data-testid="deck-card" data-deck-id={deck.id}>
 				<div class="relative border-b bg-canvas p-pane" data-deck-picture={deck.id} {@attach sight.watch(deck.id)}>
 					<CardPicture
@@ -78,8 +79,8 @@
 							</span>
 						{/if}
 					</div>
-					{#if deck.bake}
-						<BakeStatus id={deck.id} {name} bake={deck.bake} />
+					{#if bake}
+						<BakeStatus id={deck.id} {name} {bake} />
 					{/if}
 					<div class="flex min-w-0 items-baseline gap-3 text-2xs text-muted-foreground">
 						<p class="min-w-0 flex-1 truncate font-mono" title={deck.id}>{deck.id}</p>
@@ -96,7 +97,7 @@
 							<span class="shrink-0 tabular-nums">구간 {deck.segmentCount}개</span>
 							<FinalsLink id={deck.id} count={finalsOf(deck.id)} />
 						</p>
-						<DeckActions id={deck.id} tag={deck.tag} {name} {presentUrl} {offline} {duplicate} {keep} {remove} />
+						<DeckActions id={deck.id} tag={deck.tag} {name} empty={deck.segmentCount === 0} {presentUrl} {offline} {duplicate} {keep} {remove} />
 					</div>
 				</div>
 			</li>

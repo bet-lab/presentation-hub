@@ -18,7 +18,7 @@
 	import IssueLines from './IssueLines.svelte';
 	import SortHead from './SortHead.svelte';
 	import type { DeckSort } from './list-view.values.ts';
-	import { canvasText, deckName, type DeckListJson } from './list.wire.ts';
+	import { canvasText, deckName, shownBake, type DeckListJson } from './list.wire.ts';
 
 	let { list, sort, onsort, presentUrl, workspace, finalsOf, offline, duplicate, keep, remove }: {
 		/** 이미 sort의 차례대로 놓인 목록 */
@@ -74,12 +74,14 @@
 		<Table.Body>
 			{#each list.decks as deck (deck.id)}
 				{@const name = deckName(deck)}
+				{@const bake = shownBake(deck)}
 				<Table.Row class={ROW} data-testid="deck-row" data-deck-id={deck.id}>
 					<Table.Cell class="{CELL} {FIRST} py-1.5 whitespace-normal [@media(hover:none)]:pt-3">
 						<DeckEditLink {deck} {workspace} />
-						{#if deck.bake || !some}
+						{#if bake || !some}
 							<div class="mt-0.5 flex min-w-0 items-baseline justify-between gap-2 text-2xs text-muted-foreground">
-								{#if deck.bake}<BakeStatus id={deck.id} {name} bake={deck.bake} />{/if}
+								{#if bake}<BakeStatus id={deck.id} {name} {bake} />
+								{:else if deck.segmentCount === 0}<span>구간이 없습니다</span>{/if}
 								{#if !some && deck.edited !== undefined}<EditedAt at={deck.edited} />{/if}
 							</div>
 						{/if}
@@ -109,7 +111,7 @@
 						</Table.Cell>
 					{/if}
 					<Table.Cell class="{CELL} {LAST}">
-						<DeckActions id={deck.id} tag={deck.tag} {name} {presentUrl} {offline} {duplicate} {keep} {remove} />
+						<DeckActions id={deck.id} tag={deck.tag} {name} empty={deck.segmentCount === 0} {presentUrl} {offline} {duplicate} {keep} {remove} />
 					</Table.Cell>
 				</Table.Row>
 			{/each}
