@@ -84,6 +84,9 @@
 		notice = '';
 	}
 
+	/** 닫을 수 없는 동안이다. 부르는 화면도 그동안 다른 창으로 바꾸지 않는다 */
+	export const writing = () => pending === 'write';
+
 	async function focusHeading() {
 		await tick();
 		heading?.focus();
