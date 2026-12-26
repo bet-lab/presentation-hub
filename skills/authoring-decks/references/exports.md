@@ -101,7 +101,7 @@ plutil -extract EnvironmentVariables.HUB_DATA_DIR raw -o - "$HOME/Library/Launch
 For a Linux service, read it from the installed systemd unit. In that file `%%` stands for `%`, and a backslash before `\` or `"` is an escape.
 
 ```sh
-sed -n 's/^Environment="HUB_DATA_DIR=\(.*\)"$/\1/p' ~/.config/systemd/user/dev.presentation-hub.live.service
+sed -n 's/^Environment="HUB_DATA_DIR=\(.*\)"$/\1/p' "$HOME/.config/systemd/user/dev.presentation-hub.live.service"
 ```
 
 When starting the hub directly with `HUB_DATA_DIR`, resolve symlinks before interpreting any following `..` component. Look for the baked files in that actual directory.
