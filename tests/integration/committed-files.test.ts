@@ -126,7 +126,11 @@ it('보관한 최종본의 파일은 매체 전송과 목록이 읽지 않는다
 	]);
 	const read = vi.spyOn(git, 'gitBytes');
 	const results = [await readCatalogFiles(site, head, true)];
-	for (const scope of ['all', 'library', 'requests'] as const) results.push(await readTransferFiles(site, head, scope));
+	for (const scope of ['all', 'library', 'requests'] as const) {
+		const { carried, ...files } = await readTransferFiles(site, head, scope);
+		expect(carried.size).toBe(0);
+		results.push(files);
+	}
 	expect(results.flatMap((result) => Object.values(result).flat()).filter((file) => !(typeof file === 'string' ? file : file.path).startsWith('decks/'))).toEqual([]);
 	expect(read.mock.calls.filter(([, args, options]) => args[0] === 'cat-file' && (args.join(' ') + options?.input).includes(html))).toEqual([]);
 });
