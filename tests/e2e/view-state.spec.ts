@@ -119,7 +119,7 @@ test('얕게 바꾼 보기 상태가 화면에 바로 보이고 다시 읽은 �
 	await expect(page.getByTestId('deck-list-no-match')).toBeVisible();
 });
 
-test('참고의 한글 검색·거르개·크기·조각은 방문 기록을 늘리지 않고 새로고침 뒤 복원된다', async ({ page }) => {
+test('참고는 상세를 여는 것만 방문 기록에 쌓고, 한글 검색·거르개·크기·조각은 바꿔 쓰며 새로고침 뒤 복원된다', async ({ page }) => {
 	await page.goto('/library');
 	const deck = tile(page, DECK);
 	await expect(deck).toBeVisible();
@@ -152,11 +152,12 @@ test('참고의 한글 검색·거르개·크기·조각은 방문 기록을 늘
 	const dense = button(page, '작은 타일');
 	await dense.click();
 	await expect.poll(() => deck.evaluate((el) => el.clientWidth)).toBeLessThan(width);
+	expect(await page.evaluate(() => history.length)).toBe(before);
 	await deck.click();
 	await button(detail(page), '4쪽').click();
 	const query = { q: '한 칸', tab: 'deck', tag: '발표 구성', favorites: '1', dense: '1', item: DECK, piece: 'page-4' };
 	await expect(page).toHaveURL((url) => Object.entries(query).every(([key, value]) => url.searchParams.get(key) === value));
-	expect(await page.evaluate(() => history.length)).toBe(before);
+	expect(await page.evaluate(() => history.length)).toBe(before + 1);
 	expect(asked).toEqual([]);
 	const address = page.url();
 	await page.reload();

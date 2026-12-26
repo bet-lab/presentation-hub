@@ -589,7 +589,8 @@ test('테마 격자·나란히·확대·출처·메뉴와 명령 팔레트의 �
 				await expectNoSeriousViolations(page, 'themes-pair-' + scheme);
 				await cell(page, PAPER, 0).click();
 				await readyStage(page, PAPER, 0);
-				await expect(page.locator('[data-table]')).toBeVisible();
+				await page.locator('[data-table] summary').click();
+				await expect(page.locator('[data-table] table')).toBeVisible();
 				await expectNoSeriousViolations(page, 'themes-large-' + scheme);
 
 				await sources(page, PAPER).getByRole('button').first().click();

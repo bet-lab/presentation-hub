@@ -13,7 +13,10 @@ declare global {
 			/** 맨 위 레이아웃이 싣는 허브 틀의 설정 */
 			settings: ShellSettingsJson;
 		}
-		// interface PageState {}
+		interface PageState {
+			/** 목록에서 상세나 크게 보기를 열며 쌓은 방문 기록. 닫을 때 되짚는다 */
+			opened?: true;
+		}
 		// interface Platform {}
 	}
 }

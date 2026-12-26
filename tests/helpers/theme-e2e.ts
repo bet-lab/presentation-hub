@@ -41,9 +41,16 @@ export const choose = (page: Page, id: string) => page.locator(`[data-choose="${
 export const review = (page: Page, id = PAPER) => page.locator(`[data-review="${id}"]`);
 export const cell = (page: Page, id: string, at: number) => row(page, id).locator(`[data-stop="${at}"]`);
 
+/** 판정 칸은 한 줄로 접혀 있다. 이유·상태·메모와 요청까지 편다. */
+export async function unfoldReview(page: Page, id = PAPER) {
+	const fold = review(page, id).locator('[data-fold]');
+	if (await fold.getAttribute('aria-expanded', { timeout: WAIT }) === 'false') await fold.click();
+}
+
 /** 판정을 쓸 수 있고 출처까지 읽은 화면을 연다. 화면을 열자마자 누르는 시험은 이 함수로 연다. */
 export async function openReview(page: Page, url: string, id = PAPER) {
 	await page.goto(url);
+	await unfoldReview(page, id);
 	await expect(review(page, id).getByRole('textbox', { name: '메모' })).toBeEditable({ timeout: WAIT });
 	await expect(sources(page, id).getByRole('button').first()).toBeVisible({ timeout: WAIT });
 }

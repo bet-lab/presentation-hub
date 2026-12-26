@@ -10,16 +10,16 @@ type Job = { url: string; title: string; from: Named; to: Named };
 
 /** settled 는 덱이 바뀌었거나 바뀌었을 수 있을 때 쓰는 테마를 다시 읽는다. */
 export function deckThemes(settled: (theme: string) => Promise<unknown>) {
-	let busy = $state(false);
+	let running = $state.raw<Job>();
 
 	async function change(job: Job, undo = false) {
-		if (busy) return;
-		busy = true;
+		if (running) return;
+		running = job;
 		const { url, title, from, to } = job;
 		const id = 'deck-theme:' + url;
 		const outcome = await changeDeckTheme({ url, from: from.id, to: to.id });
 		await settled(to.id);
-		busy = false;
+		running = undefined;
 		if (!outcome.ok) return showFailure(outcome.message, () => void change(job, undo), '다시 시도', id);
 		const back = { ...job, from: to, to: from };
 		showResult(undo ? `‘${title}’ 덱을 ‘${to.name}’ 테마로 되돌렸습니다.` : `‘${title}’ 덱에 ‘${to.name}’ 테마를 적용했습니다.`, {
@@ -27,5 +27,10 @@ export function deckThemes(settled: (theme: string) => Promise<unknown>) {
 		});
 	}
 
-	return { get busy() { return busy; }, change };
+	return {
+		get busy() { return !!running; },
+		/** 그 덱에 지금 적용하고 있는 테마의 id */
+		applying: (url: string) => running?.url === url ? running.to.id : undefined,
+		change
+	};
 }

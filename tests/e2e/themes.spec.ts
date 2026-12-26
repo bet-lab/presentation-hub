@@ -8,7 +8,7 @@ import { button, clipboard, loaded, SET, tabTo, test, TITLE } from '../helpers/l
 import { differingPixels } from '../helpers/png.ts';
 import { holdingRelay } from '../helpers/relay.ts';
 import {
-	cell, choose, deck, firstGrid, group, NIGHT, PAPER, readyStage, review, row, sourceLinks, sources, stage, stop, unfold, WAIT
+	cell, choose, deck, firstGrid, group, NIGHT, PAPER, readyStage, review, row, sourceLinks, sources, stage, stop, unfold, unfoldReview, WAIT
 } from '../helpers/theme-e2e.ts';
 import { themeCss } from '../helpers/theme.ts';
 import { worktreeChanges, worktreeSnapshot } from '../helpers/worktree.ts';
@@ -154,6 +154,58 @@ test('격자와 나란히가 선택을 공유하고 얕은 주소·새로고침�
 	expect(worktreeChanges(before, await worktreeSnapshot(repo.root))).toEqual([]);
 });
 
+test('판정 칸은 이름과 좋아요·싫어요만 한 줄로 접혀 있고, 판정을 고르거나 이름을 누르면 펴져 테마를 바꿔도 이어진다', async ({ page, library }) => {
+	test.setTimeout(90_000);
+	const hub = await library.start();
+	await page.setViewportSize({ width: 1280, height: 720 });
+	await page.goto(hub.url + '/themes');
+	const form = review(page, PAPER);
+	const fold = (id: string) => review(page, id).locator('[data-fold]');
+	const note = (id: string) => review(page, id).getByRole('textbox', { name: '메모' });
+	await expect(button(form, '좋아요')).toBeEnabled({ timeout: WAIT });
+	await expect(note(PAPER)).toHaveCount(0);
+	await expect(button(form, '저장')).toHaveCount(0);
+	const height = () => page.locator('.docked').evaluate((el: HTMLElement) => el.offsetHeight);
+	expect(await height()).toBeLessThanOrEqual(48);
+
+	// 저장은 펴진 칸에 있다. 판정만 고르고 저장할 자리를 찾지 못하는 일이 없어야 한다.
+	await button(form, '좋아요').click();
+	await expect(fold(PAPER)).toHaveAttribute('aria-expanded', 'true');
+	await expect(button(form, '저장')).toBeEnabled();
+	await note(PAPER).fill('접어도 남는 메모');
+	await choose(page, NIGHT).click();
+	await expect(note(NIGHT)).toBeVisible();
+	await choose(page, PAPER).click();
+	await expect(note(PAPER)).toHaveValue('접어도 남는 메모');
+
+	// 접어도 초안과 저장 단추가 남고, 접힌 채로 저장한다.
+	await fold(PAPER).focus();
+	await page.keyboard.press('Enter');
+	await expect(note(PAPER)).toHaveCount(0);
+	await expect(form.getByRole('status')).toHaveText('저장 전');
+	await button(form, '저장').click();
+	await expect(form.getByRole('status')).toHaveText('저장됨', { timeout: WAIT });
+	expect(JSON.parse(await library.repo.git('show', 'HEAD:themes/' + PAPER + '/theme.json')).marks)
+		.toEqual({ like: true, reasons: [], note: '접어도 남는 메모' });
+	expect(await height()).toBeLessThanOrEqual(48);
+});
+
+test('견본 덱을 보는 동안에는 덱을 고르면 테마를 쓸 수 있다고 덱 고르개에 적고, 덱을 고르면 거둔다', async ({ page, library }) => {
+	const hub = await library.start();
+	const line = page.getByText('덱을 고르면 그 덱에 쓸 수 있습니다');
+	await page.goto(hub.url + '/themes');
+	await expect(line).toBeVisible({ timeout: WAIT });
+	await expect(deck(page)).toHaveAccessibleDescription('덱을 고르면 그 덱에 쓸 수 있습니다');
+	await expect(page.locator('[data-use]')).toHaveCount(0);
+	await deck(page).selectOption('pages');
+	await expect(page.locator('[data-use]').first()).toBeEnabled({ timeout: WAIT });
+	await expect(line).toHaveCount(0);
+	// 저장할 수 없는 곳에서는 약속하지 않는다.
+	await page.goto('/themes');
+	await expect(page.locator('[data-review]')).toBeVisible({ timeout: WAIT });
+	await expect(line).toHaveCount(0);
+});
+
 /** 실제 덱 문서만 센다. 출처 대화창의 샌드박스는 별도 문서다. */
 async function peakStages(page: Page) {
 	await page.addInitScript(() => {
@@ -166,7 +218,7 @@ async function peakStages(page: Page) {
 	return () => page.evaluate(() => Reflect.get(window, 'peakStages')());
 }
 
-test('출처의 실제 쪽·취향 조각을 열고 닫아도 확대와 재해석 표, 판정의 위치가 유지된다', async ({ page }) => {
+test('확대 무대가 본문 폭을 다 쓰고, 접어 둔 근거 표를 펴고 출처를 열고 닫아도 무대와 판정의 위치가 유지된다', async ({ page }) => {
 	test.setTimeout(90_000);
 	const peak = await peakStages(page);
 	await page.goto('/themes?theme=' + PAPER);
@@ -192,6 +244,9 @@ test('출처의 실제 쪽·취향 조각을 열고 닫아도 확대와 재해�
 	await expect(active.locator('.ph-page-frame')).toHaveCount(0);
 	const table = page.locator('[data-table]');
 	const rows = table.locator('tbody tr');
+	await expect(table.locator('table')).toBeHidden();
+	await table.getByText('이 테마를 만든 근거').click();
+	await expect(table.locator('table')).toBeVisible();
 	const data = JSON.parse(await readFile(join(HUB, 'examples/content/themes', PAPER, 'theme.json'), 'utf8'));
 	await expect(rows).toHaveCount(data.reinterpret.length);
 	for (const [i, entry] of data.reinterpret.entries()) {
@@ -206,11 +261,15 @@ test('출처의 실제 쪽·취향 조각을 열고 닫아도 확대와 재해�
 			await readyStage(page, PAPER, 0);
 		}
 		const box = await stage(page).boundingBox();
-		const aside = await table.boundingBox();
+		const below = await table.boundingBox();
 		const marks = await review(page).boundingBox();
-		if (!box || !aside || !marks) throw new Error('확대 무대·재해석·판정 위치를 읽지 못했습니다.');
-		expect(aside.x).toBeGreaterThanOrEqual(box.x + box.width);
-		expect(marks.y).toBeGreaterThanOrEqual(Math.max(box.y + box.height, aside.y + aside.height));
+		if (!box || !below || !marks) throw new Error('확대 무대·근거 표·판정 위치를 읽지 못했습니다.');
+		// 무대 테두리 1px 을 뺀 본문 폭이다.
+		expect(box.width).toBeGreaterThanOrEqual(marks.width - 2);
+		expect(below.y).toBeGreaterThanOrEqual(box.y + box.height);
+		// 판정 칸은 창 아래에 붙어 있고, 접은 동안 무대를 가리지 않는다.
+		expect(marks.y).toBeGreaterThanOrEqual(box.y + box.height);
+		expect(marks.y + marks.height).toBeLessThanOrEqual(900);
 	}
 	const taste = links.nth(2);
 	await taste.click();
@@ -225,6 +284,27 @@ test('출처의 실제 쪽·취향 조각을 열고 닫아도 확대와 재해�
 	await expect(open).toBeFocused();
 	await expect(stage(page)).toHaveCount(0);
 	expect(await peak()).toBe(1);
+});
+
+test('크게 보기의 도구 줄은 한 줄이고, 테마 고르개에서 위아래 화살표로 앞뒤 테마를 바로 견준다', async ({ page }) => {
+	await page.setViewportSize({ width: 1280, height: 720 });
+	await page.goto('/themes?deck=pages&large=1&theme=' + PAPER);
+	await readyStage(page, PAPER, 0);
+	expect(await page.locator('[data-slot=toolbar]').evaluate((el: HTMLElement) => el.offsetHeight)).toBeLessThanOrEqual(44);
+	const theme = page.getByRole('combobox', { name: '테마 선택' });
+	const ids = await theme.locator('option').evaluateAll((options) => options.map((option) => option.getAttribute('value') ?? ''));
+	const at = ids.indexOf(PAPER);
+	const [next, key, back] = at + 1 < ids.length ? [ids[at + 1], 'ArrowDown', 'ArrowUp'] : [ids[at - 1], 'ArrowUp', 'ArrowDown'];
+	await theme.focus();
+	await page.keyboard.press(key);
+	await expect(theme).toHaveValue(next);
+	await expect(theme).toBeFocused();
+	await readyStage(page, next, 0);
+	await page.keyboard.press(back);
+	await readyStage(page, PAPER, 0);
+	// 끝에서는 다른 테마로 넘어가지 않는다.
+	for (let i = 0; i < ids.length; i++) await page.keyboard.press('ArrowUp');
+	await expect(theme).toHaveValue(ids[0]);
 });
 
 test('어느 테마를 골라도 그 줄과 판정 칸이 한 화면에 있고, 좁은 화면에서는 판정 칸을 그 줄 바로 아래에 편다', async ({ page }) => {
@@ -259,6 +339,7 @@ test('어느 테마를 골라도 그 줄과 판정 칸이 한 화면에 있고, 
 		] } });
 	});
 	await page.goto('/themes?deck=pages&theme=' + NIGHT);
+	await unfoldReview(page, NIGHT);
 	await expect(page.locator('.docked')).toContainText('밤 배경의 대비를 높여 주세요.', { timeout: WAIT });
 	await inside(NIGHT, 720);
 	await page.unroute('**/api/requests');
@@ -387,7 +468,7 @@ test('작업 공간의 빠른 테마·자리 변경과 새 세대 교체 중 확
 	await cell(page, PAPER, 0).click();
 	await readyStage(page, PAPER, 0);
 	await expect(stage(page)).toHaveAttribute('src', /\/w\/draft\/themes\/specimen\/capture\?/);
-	for (const id of [NIGHT, PAPER, NIGHT, PAPER]) await choose(page, id).click();
+	for (const id of [NIGHT, PAPER, NIGHT, PAPER]) await page.getByRole('combobox', { name: '테마 선택' }).selectOption(id);
 	for (const at of [7, 2, 5, 0, 4, 1, 6, 3]) await stop(page).selectOption(String(at));
 	const active = await readyStage(page, PAPER, 3);
 	await expect(active.locator('.bar')).toHaveCount(24);

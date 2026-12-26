@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { hydrated } from '../helpers/hub-screen.ts';
+import { unfoldReview } from '../helpers/theme-e2e.ts';
 
 // 허브 화면의 입력 칸. 공유 허브는 읽기 전용이라 검색 칸은 쓸 수 있고 테마의 메모 칸은 꺼져 있다.
 
@@ -20,6 +21,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
 
 		await page.goto('/themes');
 		await hydrated(page);
+		await unfoldReview(page);
 		const note = page.getByRole('textbox', { name: '메모' });
 		await expect(note).toBeDisabled();
 		const off = await surface(note);

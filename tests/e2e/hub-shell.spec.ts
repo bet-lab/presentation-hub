@@ -158,7 +158,8 @@ test('390px 폭에서 가로로 넘치지 않고 사이드바가 시트로 바�
 					await expectNoHorizontalOverflow(page);
 					await row(page, PAPER).locator('[data-expand]').click();
 					await expect(stage(page)).toBeVisible();
-					await expect(page.locator('[data-table]')).toBeVisible();
+					await page.locator('[data-table] summary').click();
+					await expect(page.locator('[data-table] table')).toBeVisible();
 					await expectNoHorizontalOverflow(page);
 					await page.locator('#close-stage').click();
 					await expect(stage(page)).toHaveCount(0);

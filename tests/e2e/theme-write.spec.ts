@@ -11,7 +11,7 @@ import { gitIn } from '../helpers/content-repo.ts';
 import { onNextWrite, readsOf } from '../helpers/hub-screen.ts';
 import { button, test } from '../helpers/library-e2e.ts';
 import { differingPixels } from '../helpers/png.ts';
-import { choose, NIGHT, openReview, PAPER, review, row, WAIT } from '../helpers/theme-e2e.ts';
+import { choose, NIGHT, openReview, PAPER, review, row, unfoldReview, WAIT } from '../helpers/theme-e2e.ts';
 
 const path = 'themes/' + PAPER + '/theme.json';
 const api = '/api/themes/' + PAPER;
@@ -120,6 +120,7 @@ test('좋아요와 채택·은퇴가 각각 한 커밋에 남고 새 탭과 기�
 	await expect(state(page)).toHaveValue('retired', { timeout: WAIT });
 	const retired = await context.newPage();
 	await retired.goto(hub.url + screen);
+	await unfoldReview(retired);
 	await expect(state(retired)).toHaveValue('retired', { timeout: WAIT });
 	await expect(note(retired)).toHaveValue(marks.note);
 	expect(await readFile(deck, 'utf8')).toBe(bytes);
@@ -260,6 +261,7 @@ test('204 뒤에 파일과 목록을 읽지 못하면 쓰기는 잠그고 한 �
 async function readOnly(page: Page, id: string) {
 	const form = review(page, id);
 	await expect(form).toContainText('읽기 전용', { timeout: WAIT });
+	await unfoldReview(page, id);
 	for (const label of ['좋아요', '싫어요', '저장']) await expect(button(form, label)).toBeDisabled();
 	await expect(form.getByRole('textbox', { name: '메모' })).toBeDisabled();
 	await expect(form.getByRole('combobox', { name: '상태' })).toBeDisabled();
@@ -273,10 +275,13 @@ test('덱에 쓸 테마를 바꾸고 되돌린다. 두 탭이 함께 고쳐도 �
 	const original = await read();
 	const hub = await library.start();
 	const url = hub.url + '/themes?deck=pages';
-	const top = (tab: Page) => tab.locator('[data-theme-row]').first();
+	const using = (tab: Page) => tab.locator('[data-using]');
+	// 덱의 테마를 바꿔도 줄의 차례는 화면을 연 때 그대로다. 보던 자리를 잃지 않는다.
+	const order = (tab: Page) => tab.locator('[data-theme-row]').evaluateAll((rows) => rows.map((row) => row.getAttribute('data-theme-row')));
 	await page.goto(url);
-	await expect(top(page)).toHaveAttribute('data-theme-row', 'default', { timeout: WAIT });
-	await expect(top(page)).toContainText('지금 쓰는 테마');
+	await expect(using(page)).toHaveAttribute('data-using', 'default', { timeout: WAIT });
+	const rows = await order(page);
+	expect(rows[0]).toBe('default');
 	const other = await context.newPage();
 	await other.goto(url);
 	await expect(use(other, NIGHT)).toBeEnabled({ timeout: WAIT });
@@ -290,23 +295,26 @@ test('덱에 쓸 테마를 바꾸고 되돌린다. 두 탭이 함께 고쳐도 �
 	});
 	await use(page, PAPER).focus();
 	await page.keyboard.press('Enter');
+	await expect(use(page, PAPER)).toHaveText('적용 중');
+	await expect(choose(page, PAPER)).toHaveAttribute('aria-pressed', 'true');
 	await expect.poll(() => statuses[0], { timeout: WAIT }).toBe(412);
 	await expect.poll(() => statuses, { timeout: WAIT }).toEqual([412, 204]);
-	await expect(top(page)).toHaveAttribute('data-theme-row', PAPER, { timeout: WAIT });
+	await expect(using(page)).toHaveAttribute('data-using', PAPER, { timeout: WAIT });
 	await expect(choose(page, PAPER)).toBeFocused();
+	expect(await order(page)).toEqual(rows);
 	expect(await read()).toEqual({ ...original, title: '다른 탭의 제목', theme: PAPER });
 	expect((await git('diff', '--name-only', 'HEAD^', 'HEAD')).trim()).toBe(file);
 	await page.unroute(hub.url + deckApi);
 
 	// 알림을 받은 다른 탭도 쓰는 테마를 옮겨 보인다. 그 탭이 다시 바꾸면 이 탭의 되돌리기는 덮지 않는다.
-	await expect(top(other)).toHaveAttribute('data-theme-row', PAPER, { timeout: WAIT });
+	await expect(using(other)).toHaveAttribute('data-using', PAPER, { timeout: WAIT });
 	await use(other, NIGHT).click();
-	await expect(top(other)).toHaveAttribute('data-theme-row', NIGHT, { timeout: WAIT });
+	await expect(using(other)).toHaveAttribute('data-using', NIGHT, { timeout: WAIT });
 	await button(page, '되돌리기').click();
 	await expect(page.getByText('다른 곳에서 이 덱의 테마를 바꿨습니다.')).toBeVisible({ timeout: WAIT });
 	expect((await read()).theme).toBe(NIGHT);
 	await button(other, '되돌리기').click();
-	await expect(top(other)).toHaveAttribute('data-theme-row', PAPER, { timeout: WAIT });
+	await expect(using(other)).toHaveAttribute('data-using', PAPER, { timeout: WAIT });
 	await expect(other.getByText('테마로 되돌렸습니다.')).toBeVisible();
 	expect(await read()).toEqual({ ...original, title: '다른 탭의 제목', theme: PAPER });
 	expect(await git('status', '--porcelain')).toBe('');
@@ -439,6 +447,7 @@ test('502로 끝난 알림을 다시 열어 그사이의 판정과 그 뒤의 �
 	let broken = true;
 	await page.route(hub.url + '/events', (route) => broken ? route.fulfill({ status: 502, body: 'Bad Gateway' }) : route.fallback());
 	await page.goto(hub.url + screen);
+	await unfoldReview(page);
 	await expect(note(page)).toBeEditable({ timeout: WAIT });
 	await otherWriter(page, '끊긴 사이 저장한 내용');
 	await expect(row(page, PAPER)).toContainText('후보');

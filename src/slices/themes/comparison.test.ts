@@ -51,6 +51,14 @@ it('고른 덱이 쓰는 테마는 기본 테마이거나 묶음 밖이어도 �
 	expect(comparison(themes, new URLSearchParams(), undefined, 'gone').rows).toEqual([paper, night, other]);
 });
 
+it('덱의 테마를 바꿔도 화면을 연 때 쓰던 테마가 맨 위에 남고, 바꾼 테마는 기본 테마이거나 묶음 밖이어도 보인다', () => {
+	const rows = (query: string, using: string, lead: string) => comparison(themes, new URLSearchParams(query), undefined, using, lead).rows;
+	expect(rows('', 'night', 'ink')).toEqual([other, paper, night]);
+	expect(rows('set=reading', 'night', 'ink')).toEqual([other, paper, night]);
+	expect(rows('theme=paper&other=night', 'default', 'ink')).toEqual([other, paper, night, plain]);
+	expect(rows('view=pair&theme=paper&other=night', 'night', 'ink')).toEqual([paper, night]);
+});
+
 it('자동 선택의 앞에 후보가 끼면 주소에 원래 대상을 남기고, 직접 고른 테마와 뒤로 간 주소는 우선한다', () => {
 	const initial = new URLSearchParams();
 	const first = comparison([paper, night, plain], initial);

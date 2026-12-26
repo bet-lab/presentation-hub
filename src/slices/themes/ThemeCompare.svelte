@@ -1,6 +1,6 @@
 <script lang="ts" generics="Book extends Directory">
 	import { onMount, tick, untrack } from 'svelte';
-	import { SvelteURLSearchParams } from 'svelte/reactivity';
+	import { SvelteMap, SvelteURLSearchParams } from 'svelte/reactivity';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import LoadFailure from '$hub-ui/parts/LoadFailure.svelte';
 	import ToggleButton from '$hub-ui/parts/ToggleButton.svelte';
@@ -46,14 +46,21 @@
 	let opener = '';
 	let latest = $state<string>();
 	let modal = $state(false);
+	/** 판정 칸을 폈는지. 요청의 주소로 열면 그 요청이 보이게 편다 */
+	let judging = $state(false);
+	$effect.pre(() => { if (params.has('request')) judging = true; });
 	const source = $derived({ id: generation?.id ?? null, scenes: generation?.scenes ?? [], prefix, revision });
 	const themes = $derived(catalog?.themes.toReversed() ?? []);
 	let automatic = $state.raw<{ set: string | null; id: string }>();
 	/** 비교하는 덱이 지금 쓰는 테마의 id. 견본 덱을 보면 없다 */
 	const using = $derived(catalog?.decks.find((item) => item.id === deck)?.theme);
+	const deckUrl = $derived('/api' + prefix + '/decks/' + encodeURIComponent(deck));
+	/** 덱마다 이 화면에서 처음 본 때 쓰던 테마. 화면을 떠날 때까지 그 줄을 맨 위에 둔다 */
+	const leads = new SvelteMap<string, string>();
+	$effect.pre(() => { if (using && !leads.has(deck)) leads.set(deck, using); });
 	const nameOf = (id: string) => themes.find((theme) => theme.id === id)?.name ?? id;
 	const title = $derived(decks.find((item) => item.id === deck)?.title || deck);
-	const selection = $derived(comparison(themes, params, automatic?.set === params.get('set') ? automatic.id : undefined, using));
+	const selection = $derived(comparison(themes, params, automatic?.set === params.get('set') ? automatic.id : undefined, using, leads.get(deck)));
 	const { selected, other, rows } = $derived(selection);
 	const selectedId = $derived(selected?.id);
 	const editor = $derived(selectedId ? session.editor(selectedId) : undefined);
@@ -209,16 +216,18 @@
 	function jump(index: number) {
 		if (index >= 0 && index < total) void update({ stop: String(index) });
 	}
-	// 쓰는 테마의 줄은 맨 위로 옮겨 가고 누른 단추는 사라진다. 초점을 그 테마로 보낸다.
+	// 누른 단추는 「지금 쓰는 테마」 표시로 바뀌어 사라진다. 초점을 그 테마로 보낸다.
 	const applied = deckThemes(async (theme) => {
 		await session.refresh();
 		await tick();
 		if (using !== theme || document.activeElement !== document.body) return;
-		document.querySelector<HTMLElement>(`[data-choose="${theme}"]`)?.focus();
+		(document.querySelector<HTMLElement>(`[data-choose="${theme}"]`) ?? document.getElementById('close-stage'))?.focus();
 	});
 	function apply(theme: ThemeMeta) {
-		if (using) void applied.change({
-			url: '/api' + prefix + '/decks/' + encodeURIComponent(deck), title,
+		if (!using) return;
+		void choose(theme.id);
+		void applied.change({
+			url: deckUrl, title,
 			from: { id: using, name: nameOf(using) }, to: { id: theme.id, name: theme.name }
 		});
 	}
@@ -262,7 +271,7 @@
 
 {#snippet use(theme: ThemeMeta)}
 	{#if using}
-		<ThemeUse {theme} {using} use={() => apply(theme)}
+		<ThemeUse {theme} {using} applying={applied.applying(deckUrl) === theme.id} use={() => apply(theme)}
 			locked={applied.busy || !!session.problem || !catalog?.deckWritable || !!errorFor(theme.id)} />
 	{/if}
 {/snippet}
@@ -270,16 +279,19 @@
 {#snippet judge()}
 	{#if selected && catalog}
 		{#key selected.id}
-			<ThemeReview theme={selected} reasons={catalog.reasons} {editor} writable={session.writable(selected.id) && !errorFor(selected.id)} />
+			<ThemeReview theme={selected} reasons={catalog.reasons} {editor} writable={session.writable(selected.id) && !errorFor(selected.id)}
+				boxed={narrow} bind:open={judging} />
 		{/key}
-		<div class="mt-2 flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
-			{#if !params.has('request') || params.get('theme') === selected.id}
-				{@render requests({ theme: selected.id }, catalog.writable && !session.problem)}
-			{:else}
-				<p role="alert">요청의 테마를 찾을 수 없습니다.</p>
-			{/if}
-			<p class="text-xs text-muted-foreground" data-usage>쓰는 덱 · {used.map((link) => decks.find((d) => d.id === link.id)?.title || link.id).join(', ') || '없음'}</p>
-		</div>
+		{#if judging}
+			<div class="mt-2 flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+				{#if !params.has('request') || params.get('theme') === selected.id}
+					{@render requests({ theme: selected.id }, catalog.writable && !session.problem)}
+				{:else}
+					<p role="alert">요청의 테마를 찾을 수 없습니다.</p>
+				{/if}
+				<p class="text-xs text-muted-foreground" data-usage>쓰는 덱 · {used.map((link) => decks.find((d) => d.id === link.id)?.title || link.id).join(', ') || '없음'}</p>
+			</div>
+		{/if}
 	{/if}
 {/snippet}
 
@@ -289,7 +301,7 @@
 
 <div class="min-w-0 break-keep wrap-anywhere [&_button]:transition-none" data-comparison>
 	<ThemeToolbar {selection} {themes} {directory} {decks} {deck} set={params.get('set') ?? ''} {pair} {large} {total} {stop} {caption}
-		status={copied} {update} {choose} {jump} {close} {copyButton} />
+		usable={!deck && !!catalog?.deckWritable && decks.length > 0} status={copied} {update} {choose} {jump} {close} {copyButton} />
 	<div class="space-y-4 p-page">
 	{#if unread}<LoadFailure inline={!!catalog} message={unread} retry={reread} />{/if}
 	{#each errors.filter((entry) => !(large ? entry.theme === selectedId : rows.some((t) => t.id === entry.theme))) as error, i (i)}
@@ -308,24 +320,26 @@
 		{:else if !selected}
 			<p>비교할 테마가 없습니다.</p>
 		{:else}
-			<div class={['comparison min-w-0 gap-4', large ? 'large grid items-start' : 'flex flex-col']} style:--dock="{narrow ? 0 : dock}px">
+			<div class="flex min-w-0 flex-col gap-4" style:--dock="{narrow ? 0 : dock}px">
 				{#if large}
 					<div class="min-w-0 space-y-3" data-enlarged>
 						{#if errorFor(selected.id)}
 							<p data-theme-error={selected.id}>{errorFor(selected.id)}</p>
 						{:else if total}
-							{#if modal}
-								<div style:aspect-ratio={ratio} class="bg-canvas"></div>
-							{:else}
-								{#key url(selected, 'capture')}
-									<ThemeStage src={url(selected, 'capture')} name={selected.name} {stop} {ratio} {check} />
-								{/key}
-							{/if}
+							<div class="enlarged" style:--ratio={ratio}>
+								{#if modal}
+									<div style:aspect-ratio={ratio} class="bg-canvas"></div>
+								{:else}
+									{#key url(selected, 'capture')}
+										<ThemeStage src={url(selected, 'capture')} name={selected.name} {stop} {ratio} {check} />
+									{/key}
+								{/if}
+							</div>
 						{/if}
 						{#if using}<div>{@render use(selected)}</div>{/if}
 						{@render sources(selected)}
+						{#if selected.reinterpret.length}<Reinterpretation theme={selected} />{/if}
 					</div>
-					{#key selected.id}<Reinterpretation theme={selected} />{/key}
 				{:else}
 					<div data-board class="min-w-0 space-y-3">
 						{#if !pair && total}
@@ -347,7 +361,7 @@
 					</div>
 				{/if}
 				{#if large || !narrow}
-					<div class={['reviews min-w-0', !large && 'docked']} bind:offsetHeight={dock}>{@render judge()}</div>
+					<div class={['min-w-0', !narrow && 'docked']} bind:offsetHeight={dock}>{@render judge()}</div>
 				{/if}
 			</div>
 		{/if}
@@ -356,20 +370,15 @@
 </div>
 
 <style>
-	[data-comparison] { container-type: inline-size; }
-	.comparison { grid-template-columns: minmax(0, 1fr); }
+	/* 본문의 폭을 다 쓰되, 낮은 창에서는 머리줄과 도구 줄, 접은 판정 칸 사이에 한 장이 다 보이는 데까지만 키운다. */
+	.enlarged { max-width: max(20rem, calc((100svh - 9.25rem) * (var(--ratio)))); }
 	/* 판정 칸은 창 아래에 붙어 고른 테마와 함께 보인다. 낮은 창에서는 그림을 가리므로 붙지 않는다. */
 	@media (height >= 37.5rem) {
 		.docked {
 			position: sticky; bottom: 0; z-index: 4; max-height: 50svh; overflow-y: auto;
-			margin: 0 calc(-1 * var(--spacing-page)) calc(-1 * var(--spacing-page)); padding: 0.75rem var(--spacing-page);
+			margin: 0 calc(-1 * var(--spacing-page)) calc(-1 * var(--spacing-page)); padding: 0.5rem var(--spacing-page);
 			border-top: 1px solid var(--border); background: var(--background);
 		}
-		[data-board] :global(:is(section, button)) { scroll-margin-block: 7rem calc(var(--dock) + 0.5rem); }
-	}
-	@container (min-width: 56rem) {
-		.large { grid-template-columns: minmax(0, 1.7fr) minmax(22rem, 1fr); }
-		.large :global([data-table]) { max-height: calc(35cqw + 3.5rem); overflow-y: auto; }
-		.large .reviews { grid-column: 1 / -1; }
+		:is([data-board], [data-enlarged]) :global(:is(section, button, summary)) { scroll-margin-block: 7rem calc(var(--dock) + 0.5rem); }
 	}
 </style>
