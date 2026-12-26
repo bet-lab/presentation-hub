@@ -152,6 +152,7 @@ describe('설치 점검', () => {
 		const { code, output } = await check(await machine());
 		expect(code, output).toBe(0);
 		expect(output).toContain('PRESENTATION_CONTENT=<내용 폴더>');
+		expect(output).toContain('HUB_SYNC_REMOTE=origin');
 	});
 
 	it('받은 커밋보다 먼저 만든 빌드는 다시 빌드하라고 권한다', async () => {
@@ -174,6 +175,14 @@ describe('설치 점검', () => {
 		expect(code).toBe(2);
 		expect(output).toContain('사용법');
 	});
+});
+
+// 두 덱을 함께 보내는 구간 이동과 큰 매체 목록은 512 KiB 를 넘을 수 있다. 서비스로 설치하지 않고 pnpm start 로 띄운 허브도 그 요청을 받아야 한다.
+it.each([['정하지 않으면 서비스와 같은 한도를', {}, '2105344'], ['정해 둔 값을', { BODY_SIZE_LIMIT: '9' }, '9']])('pnpm start 는 %s 서버에 준다', async (_, given, limit) => {
+	const { hub } = await machine();
+	await writeFile(join(hub, 'build/index.js'), 'process.stdout.write(process.env.BODY_SIZE_LIMIT ?? "");');
+	const { scripts }: { scripts: { start: string } } = JSON.parse(await readFile(join(HUB, 'package.json'), 'utf8'));
+	expect(execFileSync('/bin/sh', ['-c', scripts.start], { cwd: hub, env: { PATH: dirname(process.execPath), ...given }, encoding: 'utf8' })).toBe(limit);
 });
 
 /** 예제를 복사해 만든 내용 저장소에서 에이전트가 처음 읽는 글 */
