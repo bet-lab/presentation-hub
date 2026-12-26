@@ -341,6 +341,21 @@ for (const [screen, viewport] of [['데스크톱', { width: 1440, height: 900 }]
 	});
 }
 
+test('화면이 낮아도 보관을 마친 창의 단추는 모두 보인다', async ({ page }) => {
+	await page.setViewportSize({ width: 1280, height: 500 });
+	await editable(page, '1');
+	await answer(page, FINALS);
+	await keeping(page, [say(201, { state: 'kept', final: row(4, NAME) })]);
+	await page.goto('/decks/demo/edit');
+	await hydrated(page);
+	await page.locator('[data-keep-final]').click();
+	await press(dialog(page), '보관');
+	await expect(dialog(page).locator('[data-final-kept]')).toBeVisible();
+	const buttons = dialog(page).locator('[data-slot="dialog-footer"] [data-slot="button"]');
+	await expect(buttons).toHaveText(['최종본 목록', '닫기', '내려받기', '발표']);
+	for (const button of await buttons.all()) await expect(button).toBeInViewport({ ratio: 1 });
+});
+
 test('쓸 수 없는 허브에서는 보관과 고치기가 잠기고 발표와 내려받기는 된다', async ({ page }) => {
 	await editable(page, '0');
 	await answer(page, FINALS, { writable: false });

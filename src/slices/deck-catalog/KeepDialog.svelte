@@ -114,8 +114,11 @@
 </script>
 
 <Dialog.Root {open} onOpenChange={close}>
-	<!-- 이 덱의 최종본은 창이 열린 뒤에 온다. 창의 위쪽을 고정해 아래로만 늘린다. 가운데에 두면 누르려던 단추가 위로 옮겨 간다. -->
-	<Dialog.Content closable={false} class="top-[20dvh] max-h-[75dvh] translate-y-0 overflow-y-auto sm:max-w-md"
+	<!--
+		이 덱의 최종본은 창이 열린 뒤에 온다. 창의 위쪽을 고정해 아래로만 늘린다. 가운데에 두면 누르려던 단추가 위로 옮겨 간다.
+		17rem 은 가장 긴 모습(휴대폰에서 보관을 마친 창)의 절반이다. 화면이 그보다 낮으면 위아래 5% 만 남기고 모두 쓴다.
+	-->
+	<Dialog.Content closable={false} class="[--top:max(5dvh,50dvh-17rem)] top-(--top) max-h-[calc(95dvh-var(--top))] translate-y-0 overflow-y-auto sm:max-w-md"
 		onCloseAutoFocus={(event) => { event.preventDefault(); void tick().then(() => opener?.focus()); }}>
 		{#if kept}
 			<Dialog.Header>
