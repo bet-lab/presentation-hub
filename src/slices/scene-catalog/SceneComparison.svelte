@@ -116,7 +116,7 @@
 			<span class="text-2xs text-muted-foreground">변형 단독</span>
 		{/if}
 		<div class="ml-auto">
-			<request.Compose workspace={request.workspace} keepDrafts={request.keepDrafts} scene={current} />
+			<request.Compose workspace={request.workspace} keepDrafts={request.keepDrafts} scene={current} deck={deck?.id} />
 		</div>
 		<div class="flex flex-wrap items-center justify-end gap-x-3 gap-y-1 max-sm:w-full">
 			{#if current.variantOf !== null}

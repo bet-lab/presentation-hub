@@ -14,4 +14,9 @@ it('장면을 쓰는 덱을 먼저 고르고, 이름이 비었거나 겹치면 i
 	expect(readDeckOptions(list, 'poster')).toMatchObject({ using: [], first: '' });
 	expect(readDeckOptions({ decks: [deck('a', '보고')] }, 'poster')?.first).toBe('a');
 	expect(readDeckOptions({ decks: [{ id: 'a' }] }, 'poster')).toBeNull();
+	// 화면에서 넣을 덱으로 고른 것이 앞선다. 그사이 없어졌으면 고르지 않은 것과 같다.
+	expect(readDeckOptions(list, 'chart', 'd')?.first).toBe('d');
+	expect(readDeckOptions(list, 'poster', 'a')?.first).toBe('a');
+	expect(readDeckOptions(list, 'chart', 'gone')?.first).toBe('b');
+	expect(readDeckOptions(list, 'poster', 'gone')?.first).toBe('');
 });

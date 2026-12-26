@@ -526,8 +526,20 @@ test('장면 화면에서 그 장면을 쓰는 덱에 요청을 남기고, 닫�
 	await expect(deck).toBeEnabled(OPEN);
 	await expect(deck).toHaveValue('');
 	await expect(send).toBeDisabled();
+	await expect(deck).toHaveAccessibleDescription('덱을 골라야 남길 수 있습니다.');
 	await deck.selectOption('demo');
+	await expect(deck).toHaveAccessibleDescription('요청 화면에서 이 덱의 요청으로 모입니다.');
 	await expect(send).toBeEnabled(OPEN);
+
+	// 넣을 덱을 이미 골랐으면 그 덱에서 시작한다. 그 장면을 쓰는 다른 덱이 있어도 같다.
+	await page.keyboard.press('Escape');
+	await page.getByRole('combobox', { name: '장면을 넣을 덱' }).selectOption('pages');
+	await start.click();
+	await expect(deck).toHaveValue('pages', OPEN);
+	await expect(send).toBeEnabled(OPEN);
+	await page.goto(url + '/scenes?scene=chart&deck=demo');
+	await start.click();
+	await expect(deck).toHaveValue('demo', OPEN);
 });
 
 test('쓰던 답은 다른 줄과 거르개를 오가도 남고, 화면을 떠나기 전에 묻는다', async ({ page, library }) => {
