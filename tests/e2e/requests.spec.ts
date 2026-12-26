@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { expect, type Page } from '@playwright/test';
 import { BASELINE_PLATFORM, BASELINE_SHOTS } from '../helpers/baseline.ts';
 import { axe, onNextWrite, readsOf } from '../helpers/hub-screen.ts';
-import { button, tabTo, test } from '../helpers/library-e2e.ts';
+import { button, clipboard, tabTo, test } from '../helpers/library-e2e.ts';
 import { answer, area, asset, broken, lost, requestCommand, same, seedRequests, set, theme } from '../helpers/request-list-e2e.ts';
 
 /** 같은 번호가 여러 그룹에 나타날 때도 파일 전체로 찾는다. */
@@ -43,7 +43,10 @@ test('키보드만으로 빈 목록에서 애셋 요청을 작성·취소·저�
 	test.setTimeout(180_000);
 	const { url } = await library.start();
 	await page.goto(url + '/requests');
-	await expect(page.getByText('아직 요청이 없습니다.')).toBeVisible(OPEN);
+	const empty = page.locator('[data-request-empty]');
+	await expect(empty).toContainText('아직 요청이 없습니다.', OPEN);
+	await expect(empty).toContainText('여기에 모입니다.');
+	await expect(page.locator('[data-request-ask]')).toHaveCount(0);
 	await tabTo(page, page.getByRole('link', { name: '애셋', exact: true }));
 	await page.keyboard.press('Enter');
 	await expect(page).toHaveURL(url + '/assets');
@@ -94,8 +97,17 @@ test('두 덱과 참고에 같은 요청 번호가 있어도 상태·검색·선
 	test.setTimeout(180_000);
 	await seedRequests(library.repo);
 	const { url } = await library.start();
+	const copies = await clipboard(page);
 	await page.goto(url + '/requests?request=' + same);
 	await expect(page.getByText(/같은 번호의 요청/)).toBeVisible(OPEN);
+	// 진행 중인 요청은 이미 맡은 것이라 보낼 말에 없다. 거른 것과 상관없이 열린 요청을 모두 적는다
+	await expect(page.locator('[data-request-ask]')).toContainText('열린 요청 3개는 에이전트에게 처리해 달라고 말해야 시작됩니다.');
+	await button(page, '보낼 말 복사').click();
+	await expect.poll(() => copies).toHaveLength(1);
+	expect(copies[0]).toContain('라이브의 열린 요청 3개를 처리하고');
+	expect(copies[0]).toContain('격자 가운데를 짚어 주세요.\n   hub request show ' + same + ' --deck demo\n');
+	expect(copies[0]).toContain('hub request show ' + asset + '\n');
+	expect(copies[0]).not.toContain('밤 배경의 대비를 높여 주세요.');
 	await expect(detail(page)).toHaveCount(0);
 	for (const [name, count] of [['미완료', 5], ['열림', 3], ['진행 중', 2], ['완료', 1], ['전체', 6]] as const) {
 		await expect(filter(page, name)).toHaveText(new RegExp(`${name}\\s*${count}$`));

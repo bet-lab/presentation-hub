@@ -12,6 +12,8 @@
 	import { filters, FRESH, listSearch, replyChanged, requestDay, requestView, statusNames, type ReplyDraft } from './list.client.ts';
 	import { groupName, placeName } from './place.client.ts';
 	import { unseen } from './replies.svelte.ts';
+	import AskAgent from './AskAgent.svelte';
+	import { openRequests } from './ask.client.ts';
 	import RequestListDetail from './RequestListDetail.svelte';
 	import { isWithdrawn, settle, withdraw } from './withdrawal.svelte.ts';
 
@@ -39,6 +41,7 @@
 	const news = $derived(new Set(unseen(listing?.requests ?? []).map(({ file }) => file)));
 	$effect.pre(() => { for (const file of news) fresh.add(file); });
 	const view = $derived(requestView(requests, query, fresh));
+	const open = $derived(openRequests(requests));
 	const pictures = $derived({ generation: generation?.id ?? null, revision: listing?.revision ?? 0 });
 	const selected = $derived(view.selected);
 	const shown = $derived(listing && !listing.loading && !listing.error ? listing : undefined);
@@ -163,6 +166,7 @@
 		{#if listing?.error && listing.requests.length}
 			<LoadFailure inline message={listing.error} detail={listing.detail} retry={() => client.refresh()} />
 		{/if}
+		{#if shown && open.length}<AskAgent {workspace} {open} />{/if}
 		{#if view.ambiguous}<p role="status">같은 번호의 요청이 여러 개입니다. 목록에서 선택하세요.</p>{/if}
 
 	{#if !listing || listing.loading}
@@ -173,10 +177,16 @@
 		<LoadFailure message={listing.error} detail={listing.detail} retry={() => client.refresh()} />
 	{:else if !view.count}
 		{#if !listing.error}
-			<p class="rounded-md border px-4 py-5 text-sm text-muted-foreground">
-				{view.q || (listing.requests.length && view.filter !== 'active') ? '조건에 맞는 요청이 없습니다.'
-					: listing.requests.length ? '남은 요청이 없습니다.' : '아직 요청이 없습니다.'}
-			</p>
+			<!-- 덱의 빈 화면과 같은 모양이다 -->
+			<div class="flex flex-col items-center gap-1.5 py-12 text-center" data-request-empty>
+				<p class="text-sm font-semibold text-balance">
+					{view.q || (listing.requests.length && view.filter !== 'active') ? '조건에 맞는 요청이 없습니다.'
+						: listing.requests.length ? '남은 요청이 없습니다.' : '아직 요청이 없습니다.'}
+				</p>
+				{#if !listing.requests.length && !view.q}
+					<p class="max-w-md text-balance break-keep text-muted-foreground">덱 편집 화면의 「요청」이나 장면, 참고, 애셋, 테마 화면에서 바라는 점을 남기면 여기에 모입니다.</p>
+				{/if}
+			</div>
 		{/if}
 	{:else}
 		<div class="request-columns">
