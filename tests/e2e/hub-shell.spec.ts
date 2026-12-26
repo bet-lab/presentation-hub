@@ -127,9 +127,28 @@ test('탭과 홈 화면의 아이콘을 받고, 사이드바의 표시가 탭 �
 		expect(answer.status()).toBe(200);
 		expect(answer.headers()['content-type']).toBe(type);
 	}
+	const widths = await page.evaluate(
+		(all) => Promise.all(all.map(async (src) => {
+			const image = new Image();
+			image.src = src;
+			await image.decode();
+			return image.naturalWidth;
+		})),
+		[links[0] ?? '', links[2] ?? '']
+	);
+	expect(widths).toEqual([32, 180]);
 	const mark = page.locator('[data-shell-item="brand"] img');
 	await expect(mark).toHaveJSProperty('src', links[1]);
 	expect(await mark.evaluate((img) => (img instanceof HTMLImageElement ? img.naturalWidth : 0))).toBeGreaterThan(0);
+});
+
+test('발표 화면과 발표자 보기의 탭 아이콘이 허브의 탭 아이콘과 같은 그림이다', async ({ page }) => {
+	const svg = (await (await page.request.get('/favicon.svg')).text()).trim();
+	for (const path of ['/decks/demo/present', '/decks/demo/presenter']) {
+		await page.goto(path);
+		const href = await page.locator('link[rel="icon"]').getAttribute('href');
+		expect(href, path).toBe(`data:image/svg+xml,${encodeURIComponent(svg)}`);
+	}
 });
 
 test('390px 폭에서 가로로 넘치지 않고 사이드바가 시트로 바뀐다', async ({ browser, baseURL }) => {
