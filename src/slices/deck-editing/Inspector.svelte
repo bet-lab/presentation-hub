@@ -100,7 +100,7 @@
 				change={(title, preview) => submit(part, { kind: 'setDeck', title: String(title) }, preview)} />
 			<DeckRatio deck={view.deck} writable={view.writable} {ratio} {search} />
 			<InspectorChoice label="테마" name="theme" options={themes} disabled={!view.writable || !library}
-				value={view.deck.theme} fallback={currentTheme?.status === 'retired' ? currentTheme.name + ' · 은퇴' : view.deck.theme}
+				value={view.deck.theme} fallback={currentTheme?.status === 'retired' ? currentTheme.name + ' · 사용 안 함' : view.deck.theme}
 				choose={(theme) => themes.some((entry) => entry.value === theme) && actions.current().library === view.library
 					? submit(part, { kind: 'setDeck', theme }) : '테마 목록을 다시 확인하세요.'} />
 			<label class="flex min-h-8 items-center gap-2">

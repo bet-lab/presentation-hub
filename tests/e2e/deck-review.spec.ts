@@ -389,7 +389,7 @@ test('라이브만 고친 내용은 막지 않고 그림에 없다고 적으며,
 	await trial.save();
 	await site.edit(null, 'cards', (deck) => changed(deck, { first: { props: { title: '라이브에서 고친 카드' } } }));
 	await open(page, site, 'behind', '?deck=cards&segment=first');
-	await expect(page.locator('[data-behind]')).toHaveText('라이브에서 고친 내용은 이 그림에 없습니다. 승인하면 그대로 남습니다.', SLOW);
+	await expect(page.locator('[data-behind]')).toHaveText('라이브에서 고친 내용은 이 그림에 없습니다. 합쳐도 그대로 남습니다.', SLOW);
 	await expect(page.locator('[data-side=now]')).toContainText('1번째');
 	// 라이브의 제목은 남으므로 바뀐 값이 아니다.
 	await expect(page.locator('[data-values]')).toHaveCount(0);

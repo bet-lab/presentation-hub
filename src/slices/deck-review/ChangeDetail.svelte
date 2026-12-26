@@ -100,7 +100,7 @@
 			{/if}
 		</div>
 	</div>
-	{#if row.behind}<p class="text-xs break-keep" data-behind>라이브에서 고친 내용은 이 그림에 없습니다. 승인하면 그대로 남습니다.</p>{/if}
+	{#if row.behind}<p class="text-xs break-keep" data-behind>라이브에서 고친 내용은 이 그림에 없습니다. 합쳐도 그대로 남습니다.</p>{/if}
 	{#if mode === 'over'}
 		<div class="flex flex-wrap items-center gap-2 text-xs">
 			<ToggleGroup.Root type="single" variant="outline" aria-label="보이는 쪽" bind:value={() => front, (next) => { if (next === 'now' || next === 'next') front = next; }}>
