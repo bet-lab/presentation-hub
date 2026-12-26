@@ -9,7 +9,7 @@ import {
 	OutsideCanvas, type DeckTargetError, type ReferenceTargetError
 } from './target.model.ts';
 import {
-	BeatAt, DeckTargets, PickedObject, ReferenceList, Region, SceneTarget, SegmentTarget, type CodeJson, type ReferenceCatalogJson, type RegionJson,
+	BeatAt, DeckTargets, LibraryTarget, PickedObject, ReferenceList, Region, SceneTarget, SegmentTarget, type CodeJson, type ReferenceCatalogJson, type RegionJson,
 	type RequestCatalogJson, type RequestScopeJson, type RequestTarget
 } from './target.values.ts';
 
@@ -28,7 +28,7 @@ export type ReferenceTargetJson = v.InferInput<typeof referenceSchema>;
 export type ObjectJson = { name: string; id?: string; data?: Record<string, string>; from?: string; code?: CodeJson };
 
 /** 한 종류만 적는다. beat가 없으면 구간 도착을 뜻한다. */
-export type RequestTargetJson = ReferenceTargetJson | { scene: string } | { segment: string; beat?: number; region?: RegionJson; object?: ObjectJson };
+export type RequestTargetJson = ReferenceTargetJson | { library: true } | { scene: string } | { segment: string; beat?: number; region?: RegionJson; object?: ObjectJson };
 
 /** 파일에 작업 공간과 덱 이름은 중복 기록하지 않는다. */
 export type RequestJson = { id: string; at: string; target: RequestTargetJson; text: string } & (
@@ -176,6 +176,7 @@ const segmentSchema = v.pipe(
 	v.transform(SegmentTarget.parse)
 );
 const sceneSchema = v.pipe(v.strictObject({ scene: v.string() }), v.transform(SceneTarget.parse));
+const librarySchema = v.pipe(v.strictObject({ library: v.literal(true) }), v.transform(() => new LibraryTarget()));
 
 /** 대상부터 스키마를 고르면 잘못된 진행도나 영역의 안쪽까지 위치가 남는다. */
 const targetSchema = v.pipe(
@@ -183,6 +184,7 @@ const targetSchema = v.pipe(
 		if (!plainObject(value)) return v.never();
 		if (Object.hasOwn(value, 'segment')) return segmentSchema;
 		if (Object.hasOwn(value, 'scene')) return sceneSchema;
+		if (Object.hasOwn(value, 'library')) return librarySchema;
 		return referenceSchema;
 	}),
 	v.custom<RequestTarget>((value) => value !== null, '요청 대상의 형식을 확인한다')
@@ -201,6 +203,7 @@ const objectJson = ({ name, id, data, from, drawnBy }: PickedObject): ObjectJson
 
 /** 대상 클래스와 영역을 일반 JSON으로 풀어 파일에 기록한다. */
 function targetJson(target: RequestTarget): RequestTargetJson {
+	if (target instanceof LibraryTarget) return { library: true };
 	if (target instanceof SceneTarget) return { scene: target.scene };
 	if (target instanceof SegmentTarget) {
 		const { segment, beat, region, object } = target;
@@ -220,6 +223,7 @@ function matchesFolder(deck: string | null, target: RequestTarget): boolean {
 function targetIssue(scope: RequestScopeJson, target: RequestTarget, catalog: RequestCatalogJson): TargetIssue | null {
 	if (scope.workspace !== catalog.workspace) return { path: '', message: '요청과 목록의 작업 공간이 다르다' };
 	if (!matchesFolder(scope.deck, target)) return { path: '', message: '요청 폴더와 대상의 종류가 다르다' };
+	if (target instanceof LibraryTarget) return null;
 	if (!(target instanceof SegmentTarget || target instanceof SceneTarget)) return referenceIssue(target, catalog);
 	const deck = catalog.decks.find(({ id }) => id === scope.deck);
 	if (!deck) return { path: '', message: '요청을 담은 덱을 찾을 수 없다' };

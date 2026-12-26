@@ -50,6 +50,7 @@ export function requestPlaces<S extends Segment, I extends { id: string; title: 
 			const theme = themes.find(({ meta }) => meta.id === target.theme);
 			return theme ? { name: theme.meta.name } : null;
 		}
+		if ('library' in target) return null;
 		const set = refs.ok ? refs.value.sets.find(({ id }) => id === target.set) : undefined;
 		const [first] = set?.members ?? [];
 		return set ? { name: set.name, image: first && onItem(first.item, first.piece)?.image } : null;

@@ -96,6 +96,7 @@ export function targetHref(row: RequestRow, base: string) {
 	const { target } = row.request;
 	const root = base + (row.workspace === null ? '' : '/w/' + encodeURIComponent(row.workspace));
 	const params = new URLSearchParams();
+	if ('library' in target) return root + '/library';
 	let path: string;
 	if (row.deck !== null) path = '/decks/' + encodeURIComponent(row.deck) + '/edit';
 	else if ('item' in target) {

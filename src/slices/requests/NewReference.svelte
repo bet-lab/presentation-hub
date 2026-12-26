@@ -1,4 +1,4 @@
-<!-- 새 참고의 주소를 묶음 요청으로 남긴다. 남길 수 없는 화면에서는 같은 글을 복사해 에이전트에게 보낼 수 있다. -->
+<!-- 새 참고의 주소를 요청으로 남긴다. 넣을 묶음은 고르지 않아도 된다. 남길 수 없는 화면에서는 같은 글을 복사해 에이전트에게 보낼 수 있다. -->
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import { goto } from '$app/navigation';
@@ -23,7 +23,8 @@
 	let open = $state(false);
 	let address = $state('');
 	let note = $state('');
-	let picked = $state('');
+	/** 고른 묶음. 묶음에 넣지 않으면 빈 글이고, 아직 고르지 않았으면 보고 있던 묶음을 따른다. */
+	let picked = $state<string>();
 	let sending = $state(false);
 	let error = $state('');
 	let wrong = $state(false);
@@ -36,13 +37,12 @@
 		refresh: async () => {}
 	});
 
-	const chosen = $derived(sets?.find(({ id }) => id === picked) ?? sets?.find(({ id }) => id === current) ?? sets?.[0]);
+	const chosen = $derived(sets?.find(({ id }) => id === (picked ?? current)));
 	const reading = $derived(!sets || !snapshot || snapshot.loading);
 	const problem = $derived(snapshot?.error ?? (snapshot?.held ? '외부 변경을 확인한 뒤 남길 수 있습니다.' : ''));
-	/** 요청을 담을 곳이 없거나 읽기 전용이면 글을 복사한다. */
-	const copying = $derived(!reading && !problem && (!chosen || !snapshot?.writable));
-	const notice = $derived(reading ? '' : problem || (!copying ? ''
-		: (chosen ? '읽기 전용이라 요청을 남길 수 없습니다.' : '요청을 담을 묶음을 찾지 못했습니다.') + ' 글을 복사해 에이전트에게 보내 주세요.'));
+	/** 읽기 전용이면 글을 복사한다. */
+	const copying = $derived(!reading && !problem && !snapshot?.writable);
+	const notice = $derived(reading ? '' : problem || (copying ? '읽기 전용이라 요청을 남길 수 없습니다. 글을 복사해 에이전트에게 보내 주세요.' : ''));
 	const ready = $derived(!reading && !problem && !sending && !!address.trim());
 
 	async function submit(event: SubmitEvent) {
@@ -56,7 +56,7 @@
 		}
 		const text = newReferenceText(url, note);
 		if (copying) await copy(text);
-		else if (client && chosen) await send(client, chosen, text);
+		else if (client) await send(client, chosen, text);
 	}
 
 	/** 복사 권한이 없어도 글이 창에 남아 직접 고를 수 있다. */
@@ -68,10 +68,10 @@
 		} catch { /* 창에 남은 글을 고른다 */ }
 	}
 
-	async function send(to: RequestClient, { id, name }: ReferenceSet, text: string) {
+	async function send(to: RequestClient, set: ReferenceSet | undefined, text: string) {
 		sending = true;
 		error = '';
-		const result = await to.create({ deck: null, target: { set: id }, text });
+		const result = await to.create({ deck: null, target: set ? { set: set.id } : { library: true }, text });
 		sending = false;
 		if (!result.ok) {
 			error = result.message;
@@ -81,7 +81,7 @@
 		open = false;
 		const url = home + '/requests?' + new URLSearchParams({ request: result.request.id }).toString();
 		// eslint-disable-next-line svelte/no-navigation-without-resolve -- home includes the configured base and workspace.
-		showResult(`「${name}」 묶음에 참고를 넣어 달라고 요청했습니다.`, { action: { label: '요청 보기', run: () => void goto(url) } });
+		showResult(set ? `「${set.name}」 묶음에 참고를 넣어 달라고 요청했습니다.` : '새 참고를 추가해 달라고 요청했습니다.', { action: { label: '요청 보기', run: () => void goto(url) } });
 	}
 </script>
 
@@ -91,7 +91,7 @@
 		onOpenAutoFocus={(event) => { event.preventDefault(); field?.focus(); }}>
 		<Dialog.Header>
 			<Dialog.Title>참고 추가</Dialog.Title>
-			<Dialog.Description>요청으로 남깁니다. 에이전트가 요청을 처리하면 고른 묶음에 들어옵니다.</Dialog.Description>
+			<Dialog.Description>요청으로 남깁니다. 에이전트가 요청을 처리하면 참고에 들어옵니다.</Dialog.Description>
 		</Dialog.Header>
 		<form class="grid gap-4" onsubmit={submit} novalidate>
 			<div class="grid gap-1.5">
@@ -108,11 +108,12 @@
 				<Input id={uid + '-note'} class="[@media(hover:none)]:h-11" placeholder="어디가 좋은지 적어 주세요." autocomplete="off" readonly={sending}
 					bind:value={() => note, (value) => { note = value; copied = ''; }} />
 			</div>
-			{#if chosen}
+			{#if sets?.length}
 				<div class="grid gap-1.5">
 					<Label for={uid + '-set'}>넣을 묶음</Label>
-					<NativeSelect id={uid + '-set'} class="w-full" disabled={sending} bind:value={() => chosen.id, (value) => { picked = value; }}>
-						{#each sets ?? [] as { id, name } (id)}<option value={id}>{name}</option>{/each}
+					<NativeSelect id={uid + '-set'} class="w-full" disabled={sending} bind:value={() => chosen?.id ?? '', (value) => { picked = value; }}>
+						<option value="">묶음에 넣지 않음</option>
+						{#each sets as { id, name } (id)}<option value={id}>{name}</option>{/each}
 					</NativeSelect>
 				</div>
 			{/if}

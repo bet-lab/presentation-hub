@@ -57,6 +57,7 @@ it('대상마다 같은 작업 공간과 번호를 유지한다', () => {
 	expect(targetHref(reference, '/hub')).toBe(root + '/library?item=deck-cellular-automata&piece=page-1&request=' + id);
 	expect(targetHref(row(null, { item: 'asset-rule-90' }), '/hub')).toBe(root + '/assets?item=asset-rule-90&request=' + id);
 	expect(targetHref(row(null, { set: 'reading-patterns' }), '/hub')).toBe(root + '/library?set=reading-patterns&request=' + id);
+	expect(targetHref(row(null, { library: true }), '/hub')).toBe(root + '/library');
 	expect(targetHref(row(null, { theme: 'night-field' }), '/hub')).toBe(root + '/themes?theme=night-field&request=' + id);
 	const region = { x: 0, y: 1, w: 4.5, h: 6 };
 	expect(targetName({ segment: 'a', beat: 0.4, region })).toContain('0.4 · 영역 0, 1 · 4.5 × 6');

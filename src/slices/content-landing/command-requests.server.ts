@@ -113,6 +113,7 @@ function targetCells(row: Row, ports: RequestReadPorts): string[] {
 	if (place) return [nameOf(place, row, ports), stopOf(place)];
 	const target = request?.target;
 	if (isTable(target) && typeof target.scene === 'string') return [`장면 ${target.scene}`];
+	if (isTable(target) && target.library === true) return ['참고 전체'];
 	return [ports.formatReference(target) ?? '알 수 없는 대상'];
 }
 
