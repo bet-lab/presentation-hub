@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { showExperiment } from './experiment-harness.client.ts';
 import { experimentNameProblem, validExperiment } from './experiment.wire.ts';
+import { showWorkspaceMenu } from './workspace-menu-harness.svelte.ts';
 
 const state = vi.hoisted((): { page: { route: object; params: { name?: string }; url: URL; shallow: null }; navigating: { to: object | null } } =>
 	({ page: { route: {}, params: {}, url: new URL('http://hub.test/'), shallow: null }, navigating: { to: null } }));
@@ -237,4 +238,15 @@ it('합치거나 버리는 것을 확인받는 동안에는 「취소」와 실�
 	expect(dialog()).toContain('라이브에 없는 저장 1개와 저장하지 않은 파일 변경 0개를 보관하고');
 	await press('취소');
 	await vi.waitFor(() => expect(names()).toContain('닫기'));
+});
+
+it('관리 창을 연 채 명령 팔레트에서 새 실험을 고르면 이름을 적는 창으로 바뀐다', async () => {
+	answers = [status(managed), status({ state: 'live', base: 'e'.repeat(64), archives: [] })];
+	const menu = showWorkspaceMenu('paper', 'manage');
+	close = menu.close;
+	await vi.waitFor(() => { expect(dialog()).toContain('라이브에 합치기'); });
+	menu.turn('create');
+	await vi.waitFor(() => { expect(document.querySelector('[role=dialog] input')).not.toBeNull(); });
+	expect(dialog()).toContain('새 실험');
+	expect(dialog()).not.toContain('라이브에 합치기');
 });

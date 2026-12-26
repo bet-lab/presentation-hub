@@ -43,6 +43,9 @@ it('창이 지켜보는 동안에는 알리지 않고 답을 창에 넘긴다. �
 	work.leave();
 	for (const toast of [showWorking, showResult, showFailure]) expect(toast).not.toHaveBeenCalled();
 	expect(ports.openEditor).not.toHaveBeenCalled();
+	// 편집기가 열리기 전에 닫았을 때만 창이 따로 부른다
+	work.announce();
+	expect(showResult).toHaveBeenCalledExactlyOnceWith('「하나」 덱을 만들었습니다.', expect.objectContaining({ id: 'deck-creation:draft/one' }));
 });
 
 it('창을 닫으면 요청을 이어 가고, 끝나면 같은 자리의 알림에서 덱을 연다', async () => {

@@ -219,7 +219,8 @@
 </DropdownMenu.Root>
 
 {#if mode}
-	{#key workspace?.name}
+	<!-- 관리 창을 연 채 명령 팔레트에서 새 실험을 고를 수 있다. 창은 연 때의 일 하나만 안다. -->
+	{#key JSON.stringify([mode, workspace?.name])}
 		<ExperimentDialog
 			{mode}
 			current={workspace?.name ?? null}
