@@ -12,10 +12,11 @@ type FontInput = {
 };
 
 // 쪽 번호, 시계, 차트 눈금은 값이 실행 중에 정해진다. 인쇄 가능한 ASCII 와 수·단위·날짜 표기의 글자를
-// 항상 남긴다. 임의의 장면 코드를 실행해 글자를 알아내지는 않는다.
+// 항상 남긴다. 임의의 장면 코드를 실행해 글자를 알아내지는 않는다. U+2010 은 줄바꿈 없는 하이픈(U+2011)이 글꼴에
+// 없을 때 브라우저가 대신 그리는 글자다.
 const GENERATED =
 	Array.from({ length: 95 }, (_, i) => String.fromCharCode(32 + i)).join('') +
-	'\u00a0\u2009\u202f·…–—‘’“”※−±×÷∞≠≈≤≥°℃‰₩€£¥년월일오전후시분초천만억조원';
+	'\u00a0\u2009\u202f\u2010·…–—‘’“”※−±×÷∞≠≈≤≥°℃‰₩€£¥년월일오전후시분초천만억조원';
 
 // subset-font 2.10 이 지원하지만 @types/subset-font 2.3 에는 빠진 옵션이다.
 const GLYPH_OPTIONS = {
@@ -71,14 +72,35 @@ function sceneText(js: string, add: (text: string) => void): void {
 	}
 }
 
+/**
+ * 글꼴에 없는 글자를 나눠 그릴 때 쓰는 조각을 모은다. 글꼴에 ṁ 이 없으면 Chrome 은 m 과 위 점으로 그린다.
+ * 부호가 여럿이면 글꼴에 있는 조합을 골라 쓰므로(ǭ 는 ō 와 꼬리 부호) 부호를 일부만 붙인 글자도 모두 넣는다.
+ */
+function splitPieces(text: string): Set<string> {
+	const split = text.normalize('NFD');
+	const pieces = new Set(split);
+	for (const [letter, ...marks] of split.match(/\P{M}\p{M}+/gu) ?? []) {
+		const joined = new Set([letter]);
+		for (const mark of marks) {
+			for (const char of [...joined]) {
+				const next = (char + mark).normalize('NFC');
+				if ([...next].length === 1) joined.add(next);
+			}
+		}
+		for (const char of joined) pieces.add(char);
+	}
+	return pieces;
+}
+
 /** 덱의 본문·쪽 틀·노트와 묶은 장면의 고정 문구를 모은다. 매체 바이트를 문자열로 펼치지 않는다. */
 function characters({ data, js, css }: FontInput): string {
-	const chars = new Set(GENERATED);
+	const chars = new Set<string>();
 	function add(text: string): void {
 		// HTML 조각 속에 든 data URL 도 건너뛴다. 한글은 자모로 적힌 글의 완성형도 남긴다.
 		const plain = text.replace(/data:[^:\s,"'<>]*;base64,[a-z0-9+/=]*/gi, '');
 		for (const char of plain) chars.add(char);
 		for (const char of plain.normalize('NFC')) chars.add(char);
+		for (const char of splitPieces(plain)) chars.add(char);
 	}
 	/** 매체 표가 붙기 전 덱 데이터의 문자열을 필드 이름과 관계없이 읽는다. */
 	function visit(value: unknown): void {
@@ -87,6 +109,7 @@ function characters({ data, js, css }: FontInput): string {
 			for (const item of Object.values(value)) visit(item);
 		}
 	}
+	add(GENERATED);
 	visit(data);
 	sceneText(js, add);
 	// content 가 var() 로 가져오는 문자열도 포함한다. url() 의 경로와 내장 자산은 읽지 않는다.
@@ -96,14 +119,6 @@ function characters({ data, js, css }: FontInput): string {
 			if (node.type === 'string') add(cssText(node.value));
 		});
 	});
-	// 글꼴에 ṁ 이 없으면 브라우저는 m 과 위 점으로, ố 는 ô 가 있으면 ô 와 양음 부호로 나눠 그린다. 나눌 수 있는 조각을 모두 남긴다.
-	for (const char of [...chars]) {
-		let joined = '';
-		for (const part of char.normalize('NFD')) {
-			joined = (joined + part).normalize('NFC');
-			for (const piece of part + joined) chars.add(piece);
-		}
-	}
 	return [...chars].join('');
 }
 
