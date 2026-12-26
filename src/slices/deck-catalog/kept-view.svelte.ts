@@ -2,7 +2,7 @@
  * 다른 화면에 다녀와도 남는 보기 상태. 정본은 여전히 주소다. 주소에 적힌 것이 없으면 고른 꼴과 떠나기 전의 필터·차례를 보이고 곧 그
  * 주소에 적는다. 목록을 보면서 사이드바의 「덱」을 누르면 필터와 차례는 비고 꼴은 남는다.
  */
-import { onMount } from 'svelte';
+import { onMount, untrack } from 'svelte';
 import { afterNavigate } from '$app/navigation';
 import { navigating } from '$app/state';
 import { preferredForm, rememberForm } from './list-form.client.ts';
@@ -33,9 +33,12 @@ export function keepView(address: DeckView, listUrl: string, form: string | unde
 	return {
 		get,
 		set(name, value, options) {
-			held = { ...held, [name]: name === FORM_VIEW ? value : null };
-			if (name === FORM_VIEW) rememberForm(ListForm.of(value));
-			return address.set(name, value, options);
+			// 효과 안에서 불러도 그 효과가 지금 상태를 구독하지 않는다. 구독하면 바꿀 때마다 자기를 다시 깨운다.
+			return untrack(() => {
+				held = { ...held, [name]: name === FORM_VIEW ? value : null };
+				if (name === FORM_VIEW) rememberForm(ListForm.of(value));
+				return address.set(name, value, options);
+			});
 		}
 	};
 }
