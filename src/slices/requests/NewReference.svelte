@@ -23,17 +23,19 @@
 	let open = $state(false);
 	let address = $state('');
 	let note = $state('');
-	/** 고른 묶음. 묶음에 넣지 않으면 빈 글이고, 아직 고르지 않았으면 보고 있던 묶음을 따른다. */
+	/** 이 요청에 고른 묶음. 묶음에 넣지 않으면 빈 글이고, 아직 고르지 않았으면 보고 있던 묶음을 따른다. */
 	let picked = $state<string>();
 	let sending = $state(false);
 	let error = $state('');
 	let wrong = $state(false);
 	let copied = $state('');
 	let field = $state<HTMLInputElement | null>(null);
+	let start = $state<HTMLElement | null>(null);
+	const written = () => !!(address.trim() || note.trim());
 	untrack(() => keepDrafts)({
 		// 잠긴 목록은 요청 부품이 다시 읽는다.
 		held: false,
-		get drafting() { return !!(address.trim() || note.trim()); },
+		get drafting() { return written(); },
 		refresh: async () => {}
 	});
 
@@ -44,6 +46,15 @@
 	const copying = $derived(!reading && !problem && !snapshot?.writable);
 	const notice = $derived(reading ? '' : problem || (copying ? '읽기 전용이라 요청을 남길 수 없습니다. 글을 복사해 에이전트에게 보내 주세요.' : ''));
 	const ready = $derived(!reading && !problem && !sending && !!address.trim());
+
+	/** 취소해도 쓰던 글과 그 묶음은 남는다. 쓴 것이 없으면 다음에는 그때 보는 묶음에서 시작한다. */
+	function toggle(value: boolean) {
+		if (sending) return;
+		open = value;
+		wrong = false;
+		error = copied = '';
+		if (!written()) picked = undefined;
+	}
 
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
@@ -78,6 +89,7 @@
 			return;
 		}
 		address = note = '';
+		picked = undefined;
 		open = false;
 		const url = requestHref(resolve('/').slice(0, -1), workspace, result.request.id);
 		// eslint-disable-next-line svelte/no-navigation-without-resolve -- requestHref includes the configured base and workspace.
@@ -85,10 +97,11 @@
 	}
 </script>
 
-<Dialog.Root bind:open={() => open, (value) => { if (!sending) { open = value; wrong = false; error = copied = ''; } }}>
-	<Dialog.Trigger class={buttonVariants({ variant: 'outline' })} data-new-reference>참고 추가</Dialog.Trigger>
+<Dialog.Root bind:open={() => open, toggle}>
+	<Dialog.Trigger bind:ref={start} class={buttonVariants({ variant: 'outline' })} data-new-reference>참고 추가</Dialog.Trigger>
 	<Dialog.Content closable={false} class="max-h-[90dvh] overflow-y-auto sm:max-w-md"
-		onOpenAutoFocus={(event) => { event.preventDefault(); field?.focus(); }}>
+		onOpenAutoFocus={(event) => { event.preventDefault(); field?.focus(); }}
+		onCloseAutoFocus={(event) => { event.preventDefault(); start?.focus(); }}>
 		<Dialog.Header>
 			<Dialog.Title>참고 추가</Dialog.Title>
 			<Dialog.Description>요청으로 남깁니다. 에이전트가 요청을 처리하면 참고에 들어옵니다.</Dialog.Description>

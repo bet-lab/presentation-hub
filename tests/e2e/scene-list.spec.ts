@@ -992,6 +992,8 @@ test('장면을 이어서 재생하고, 멈추거나 손잡이를 잡으면 그 
 	// Safari 는 마우스로 누른 단추에 초점을 옮기지 않으므로 초점은 키보드로 본다
 	await pause.press('Enter');
 	await expect(play).toBeFocused();
+	// 멈춘 자리를 그렸다는 무대의 답은 한두 프레임 뒤에 온다
+	await page.waitForTimeout(300);
 	const held = await at();
 	await page.waitForTimeout(300);
 	expect(await at()).toBe(held);

@@ -520,6 +520,11 @@ test('장면 화면에서 그 장면을 쓰는 덱에 요청을 남기고, 닫�
 	await expect(send).toBeDisabled();
 	await writeFile(outside, original);
 	await expect(send).toBeEnabled(OPEN);
+	// 마우스로 연 창을 닫아도 연 단추로 돌아간다.
+	await page.keyboard.press('Escape');
+	await expect(start).toBeFocused();
+	await start.click();
+	await expect(send).toBeEnabled(OPEN);
 	const before = (await repo.git('rev-parse', 'HEAD')).trim();
 	await send.click();
 	await expect(dialog).toHaveCount(0, SAVE);

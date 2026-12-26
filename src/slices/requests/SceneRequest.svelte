@@ -29,6 +29,7 @@
 	let sending = $state(false);
 	let error = $state('');
 	let field = $state<HTMLTextAreaElement | null>(null);
+	let start = $state<HTMLElement | null>(null);
 	/** 장면마다 쓰던 글을 따로 둔다. 창을 닫거나 다른 장면을 보고 와도 남는다. */
 	const drafts = new SvelteMap<string, string>();
 	const text = $derived(drafts.get(scene.id) ?? '');
@@ -87,9 +88,10 @@
 </script>
 
 <Dialog.Root bind:open={() => open, (value) => { if (!sending) { open = value; if (value) void read(); } }}>
-	<Dialog.Trigger class={[buttonVariants({ variant: 'outline' }), '[@media(hover:none)]:min-h-11']} data-scene-request>이 장면 고쳐 줘</Dialog.Trigger>
+	<Dialog.Trigger bind:ref={start} class={[buttonVariants({ variant: 'outline' }), '[@media(hover:none)]:min-h-11']} data-scene-request>이 장면 고쳐 줘</Dialog.Trigger>
 	<Dialog.Content closable={false} class="max-h-[90dvh] overflow-y-auto sm:max-w-md"
-		onOpenAutoFocus={(event) => { event.preventDefault(); field?.focus(); }}>
+		onOpenAutoFocus={(event) => { event.preventDefault(); field?.focus(); }}
+		onCloseAutoFocus={(event) => { event.preventDefault(); start?.focus(); }}>
 		<Dialog.Header>
 			<Dialog.Title>이 장면 고쳐 줘</Dialog.Title>
 			<Dialog.Description class="wrap-anywhere">{scene.name}</Dialog.Description>
