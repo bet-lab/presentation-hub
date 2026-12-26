@@ -199,7 +199,7 @@
 		{/if}
 		{#if notice}<p role="status" class="leading-relaxed break-keep whitespace-pre-line wrap-anywhere">{notice}</p>{/if}
 		{#if error}
-			<p role="alert" class="break-keep">{error}</p>
+			<p role="alert" class="leading-relaxed break-keep whitespace-pre-line wrap-anywhere">{error}</p>
 		{:else if dropped}
 			<div class="min-w-0 space-y-3 break-keep">
 				<p role="status">{dropped}</p>
