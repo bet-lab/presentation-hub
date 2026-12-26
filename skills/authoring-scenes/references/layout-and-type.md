@@ -51,16 +51,16 @@ Write the theme's step, not a pixel value. The deck then keeps its hierarchy whe
 
 | Role | Step | Weight and color |
 | --- | --- | --- |
-| Statement, short name on a cover | `--font-size-3xl` | title weight, primary |
-| Section title, closing sentence, several numbers, number beside a chart | `--font-size-2xl` | title weight, primary or accent |
-| Slide title, formula | `--font-size-xl` | title weight, primary |
+| Statement, short name on a cover, section opener | `--font-size-3xl` | title weight, primary |
+| Closing sentence, several numbers, number beside a chart | `--font-size-2xl` | title weight, primary or accent |
+| Title of a slide with content below it, formula | `--font-size-xl` | title weight, primary |
 | The value a picture is about | `--font-size-lg` | title weight, the color of that object |
 | Item name on a text slide, explanation of a very large number | `--font-size-md` | 600 for the name, 400 for the explanation |
 | Subtitle, body text, name in a picture, explanation of a key number | `--font-size-base` | 600 for the name, 400 for text in the secondary color |
 | Short note, unit, axis name, table value | `--font-size-sm` | 400 secondary, 600 for table values |
 | Tick label, legend, source, page number | `--font-size-xs` | 400 muted |
 
-In a theme with small differences between steps, move statements and key numbers up by one or two steps so that the layers stay apart. Use the theme's title weight where the table says 600 if the theme has no such weight. The role tokens of the contract, such as `--font-title-large` and `--font-subtitle`, follow the theme author's choice instead of this table. Both are sizes of the theme, so the check accepts either.
+In a theme with small differences between steps, move statements and key numbers up by one or two steps so that the layers stay apart. Where `3xl` is 64 px or more, a section opener may take `2xl` instead. Use one of the two through the whole deck. Use the theme's title weight where the table says 600 if the theme has no such weight. The role tokens of the contract, such as `--font-title-large` and `--font-subtitle`, follow the theme author's choice instead of this table. Both are sizes of the theme, so the check accepts either.
 
 **Text larger than 64 px is free.** A number or a short phrase that leads a whole slide takes the size the composition needs, on a step or not. If you need a starting point, try 84, 104, 128, 160, 200 or 240. Do not align it with large text on other slides. Only large numbers that are compared on the same slide share one size.
 
