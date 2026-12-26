@@ -240,6 +240,43 @@ describe('참고, 애셋, 묶음 지우기', { timeout: 150_000 }, () => {
 		expect((await repo.git('diff', '--name-status', repo.initial, 'HEAD')).trim()).toBe('');
 	});
 
+	it('라이브에서 지운 자료를 실험이 쓰고 있으면 가져오지 않고, 쓰는 곳에서 빼면 가져온다', async () => {
+		const repo = await stocked();
+		await experiment(repo.root);
+		const hub = await repo.start();
+		const view = () => fetch(hub.url + '/api/experiments?name=paper');
+		const act = async (action: object) => answer(await send(hub, 'POST', '/api/experiments', {
+			'if-match': (await view()).headers.get('etag') ?? ''
+		}, { name: 'paper', ...action }));
+		const member = async (change: object) =>
+			expect((await send(hub, 'PUT', paper + '/sets/spare', { 'if-match': (await listed(hub, paper)).tag('sets/spare') }, change)).status, hub.output()).toBe(204);
+
+		// 충돌하지 않아도, 묶음이 없는 참고를 가리키게 되면 멈춘다.
+		await member({ add: { item: 'site-loose' } });
+		await removed(hub, 'items/site-loose');
+		const before = await (await view()).json();
+		expect(await act({ action: 'catchup' })).toEqual([409, { message: '라이브에서 지운 참고를 이 실험에서 쓰고 있어 가져오지 않았습니다. 실험은 그대로입니다. 쓰는 곳에서 뺀 뒤 다시 가져오세요.\n' +
+			'「남는 참고」: 묶음 「빈 묶음」에서 쓰고 있어 지우지 않았습니다.' }]);
+		expect(await (await view()).json()).toEqual(before);
+		await member({ remove: { item: 'site-loose' }, at: 0 });
+		expect(await act({ action: 'catchup' })).toEqual([200, { state: 'updated' }]);
+		expect((await listed(hub, paper)).ids).not.toContain('site-loose');
+
+		// 애셋을 남기기로 골라도 함께 지운 원본은 돌아오지 않는다. 저장하지 않고, 그만두면 처음의 실험이다.
+		const { tag } = await listed(hub, paper);
+		expect((await send(hub, 'PUT', paper + '/items/asset-shot', { 'if-match': tag('items/asset-shot') }, { favorite: true })).status).toBe(204);
+		const kept = await listed(hub, paper);
+		await removed(hub, 'items/asset-shot');
+		expect(await act({ action: 'catchup' })).toEqual([200, { state: 'updated' }]);
+		const { items } = await (await view()).json();
+		expect(items).toHaveLength(1);
+		expect(await act({ action: 'resolve', item: items[0].id, choice: 'ours' })).toEqual([200, { state: 'updated' }]);
+		expect(await act({ action: 'finish' })).toEqual([409, { message: '라이브에서 지운 자료의 일부만 남게 되어 저장하지 않았습니다. 「가져오기 중단」을 누르고 다시 가져와, 그 항목에서 「라이브 사용」을 고르세요.\n' +
+			'「올린 그림」: 애셋 「올린 그림」에서 쓰고 있어 지우지 않았습니다.' }]);
+		expect(await act({ action: 'abort' })).toEqual([200, { state: 'updated' }]);
+		expect((await listed(hub, paper)).ids).toEqual(kept.ids);
+	});
+
 	it('읽기 전용인 자료와, 외부 변경 때문에 쓰기를 멈춘 동안에는 지우지 않는다', async () => {
 		const repo = await stocked();
 		await experiment(repo.root);

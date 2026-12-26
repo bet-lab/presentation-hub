@@ -15,7 +15,7 @@ export type CatchupReport = {
 	head: string;
 	active: boolean;
 	unresolved: CatchupItem[];
-	problem: null | 'invalid' | 'conflict' | 'journal' | 'external' | 'ignored' | 'markers' | 'unresolved' | 'inactive';
+	problem: null | 'invalid' | 'conflict' | 'journal' | 'external' | 'ignored' | 'markers' | 'unresolved' | 'inactive' | 'library';
 	/** external이 파일이 아니라 스테이징 때문이다. */
 	staged?: boolean;
 	/** external과 ignored에서 찾은 파일이다. 찾지 못하면 싣지 않는다. */
@@ -26,10 +26,15 @@ export type CatchupReport = {
 	edited?: string[];
 	/** 그만두며 되돌린 파일에 있던 사용자의 편집을 담은 보관 커밋이다. */
 	kept?: KeptEdits;
+	/** library의 까닭이다. 라이브에서 지웠는데 실험이 아직 쓰는 참고마다 한 줄이다. */
+	stranded?: string[];
 };
 
 /** 커밋 안에서는 catchup-abort/ 아래에 원래 경로로 둔다. */
 export type KeptEdits = { ref: string; commit: string; paths: string[] };
+
+/** 합친 커밋으로 브랜치를 옮기기 전에 부른다. 실험이 못 쓰게 되면 그 까닭을, 괜찮으면 null을 준다. */
+export type CheckMerged = (commit: string) => Promise<string[] | null>;
 
 /** current는 작업 사본의 삭제도 확정한다. force는 표시가 남은 글을 허용할 뿐이다. */
 export type CatchupChoice = { path: string; choice?: 'current' | 'ours' | 'theirs'; force?: boolean };

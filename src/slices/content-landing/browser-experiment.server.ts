@@ -2,6 +2,7 @@
 import { inWriteQueue } from '../../platform/write-queue.server.ts';
 import { browserCommand, type BrowserExperimentCommand } from './browser-experiment.wire.ts';
 import { abortCatchup, inspectCatchup, resolveCatchup, saveCatchup, type CatchupReport } from './catchup.server.ts';
+import { strandedLibrary } from './catchup-library.server.ts';
 import { readRecord } from './catchup-state.server.ts';
 import type { CatchupRecord } from './catchup.wire.ts';
 import { bindCheckout, type Checkout } from './checkout.server.ts';
@@ -221,19 +222,27 @@ export function createBrowserExperiments(o: Service) {
 		}
 		if (dirty) return refused(409, blockMessages.dirty[tree.owner]);
 		if (command.action === 'land' && !parent) return land(tx, live, tree, commit, current.head);
+		const { library } = o;
+		const check = library && ((merged: string) => strandedLibrary(library, tree, commit, merged));
 		let result: CatchupReport;
 		if (command.action === 'catchup' && !parent) {
-			result = await experiments.catchup(tree, commit, current.head);
+			result = await experiments.catchup(tree, commit, current.head, check);
 		} else if (command.action === 'abort' && parent) {
 			result = await experiments.whilePaused(tree, () => abortCatchup(tree));
 		} else if (command.action === 'finish' && parent && !view.items.length) {
-			result = await experiments.whilePaused(tree, () => saveCatchup(tree));
+			result = await experiments.whilePaused(tree, () => saveCatchup(tree, undefined, check));
 		} else if (command.action === 'resolve' && parent) {
 			const item = view.items.find(({ id }) => id === command.item);
 			if (!item) return stale();
 			result = await experiments.whilePaused(tree, () => resolveCatchup(tree, { path: item.path, choice: command.choice }));
 		} else return refused(409, '라이브 변경을 가져오는 중인지와 아직 해결하지 않은 항목을 확인하세요.');
 		if (result.problem === 'markers') return refused(409, '충돌 표시가 남아 있습니다. 실험 또는 라이브의 내용을 고르세요.');
+		if (result.problem === 'library') {
+			const next = command.action === 'catchup'
+				? '라이브에서 지운 참고를 이 실험에서 쓰고 있어 가져오지 않았습니다. 실험은 그대로입니다. 쓰는 곳에서 뺀 뒤 다시 가져오세요.'
+				: '라이브에서 지운 자료의 일부만 남게 되어 저장하지 않았습니다. 「가져오기 중단」을 누르고 다시 가져와, 그 항목에서 「라이브 사용」을 고르세요.';
+			return refused(409, [next, ...result.stranded ?? []].join('\n'));
+		}
 		if (result.problem) return refused(409, '라이브 변경을 가져오지 못했습니다. 파일과 남은 충돌을 다시 확인하세요.');
 		// 라이브의 커밋을 이미 모두 가진 실험은 그대로다
 		if (command.action === 'catchup' && !result.active && result.head === commit) return reply({ state: 'unchanged', commit });
