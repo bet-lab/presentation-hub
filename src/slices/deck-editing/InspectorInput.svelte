@@ -12,8 +12,10 @@
 	import { lookOwner } from './take-view.client.ts';
 	import { usedId } from './takes.client.ts';
 
-	let { part, label, value, change, multiline = false, number, name, at, description, shared = false }: {
+	let { part, label, value, change, multiline = false, breaks = false, number, name, at, description, shared = false }: {
 		part: EditorPart; label: string; value: string | number; change: Change; multiline?: boolean; description?: string | null;
+		/** 한 줄 칸처럼 Enter로 확정하되 Shift+Enter로 줄을 나눈다. 여러 줄 칸이면 보지 않는다. */
+		breaks?: boolean;
 		number?: Extract<FieldJson, { kind: 'number' }>; name?: string;
 		/** 이 칸이 고치는 자리. 구간의 내용이면 JSON 포인터다. 무대의 글을 고치러 오거나 쓰던 글을 이어서 쓸 때 이 자리로 찾는다. */
 		at?: string;
@@ -159,7 +161,7 @@
 			event.stopPropagation();
 			if (multiline) settle();
 			else reset();
-		} else if (event.key === 'Enter' && (!multiline || event.metaKey || event.ctrlKey)) {
+		} else if (event.key === 'Enter' && (event.metaKey || event.ctrlKey || (!multiline && !(breaks && event.shiftKey)))) {
 			event.preventDefault();
 			finish();
 		} else if ((event.metaKey || event.ctrlKey) && event.code === 'KeyS') {
@@ -193,6 +195,9 @@
 	{#if multiline}
 		<Textarea {id} bind:ref={field} data-field={name} data-at={at} rows={2} class="min-h-16 resize-y" value={shown} readonly={!writable}
 			aria-invalid={!!issue} aria-describedby={described} {...handlers} />
+	{:else if breaks}
+		<Textarea {id} bind:ref={field} data-field={name} data-at={at} rows={1} class="min-h-8 py-1.5 md:text-xs/4.5" value={shown} readonly={!writable}
+			title="Shift+Enter로 줄을 나눕니다" aria-invalid={!!issue} aria-describedby={described} {...handlers} />
 	{:else if unit}
 		<InputGroup.Root class="h-8">
 			<InputGroup.Input {id} bind:ref={field} data-field={name} data-at={at} data-number={name} class="h-full min-w-0" value={shown}

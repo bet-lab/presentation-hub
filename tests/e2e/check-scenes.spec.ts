@@ -8,7 +8,7 @@ import { PNG } from 'pngjs';
 import { THEME_CONTRACT } from '../../src/scene-kit/core.ts';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
 import { buildGeneration } from '../../src/slices/stage-build/index.server.ts';
-import { HUB, quietLog, tempDir } from '../helpers/build.ts';
+import { HUB, HUB_SCENES, quietLog, tempDir } from '../helpers/build.ts';
 import { addFixtureScene, copyFixtureContent, type FixtureContent } from '../helpers/content.ts';
 import { deckJson, putDeck } from '../helpers/decks.ts';
 import { checkScenes, editScene, hubCheck, linkContent, type Run } from '../helpers/hub-commands.ts';
@@ -61,7 +61,6 @@ const GOOD_SCENES = [
 	'tail-clip',
 	'zoom-cards'
 ];
-const HUB_SCENES = ['big-number', 'chart', 'comparison', 'free-layout', 'full-image', 'key-question', 'pan-board', 'placeholder', 'section', 'timeline', 'title', 'two-column'];
 const PROBE_HEX = PROBE_IMAGE.slice('media:'.length);
 const MISSING_REF = `media:${'0'.repeat(64)}`;
 
@@ -901,11 +900,11 @@ test.describe('pnpm check:scenes', () => {
 		}
 	});
 
-	test('기본 장면 열둘과 시험용 내용의 좋은 장면이 통과한다', async () => {
+	test('기본 장면과 시험용 내용의 좋은 장면이 통과한다', async () => {
 		// 허브가 가진 장면은 허브의 예제 내용과 함께 본다(인자 없이). 그 장면들의 미리보기가 예제 내용의 매체를 가리킨다
 		const hub = await checkScenes();
 		expect(hub.code, hub.output).toBe(0);
-		expect(drawnOf(hub.output)).toEqual(expect.arrayContaining(HUB_SCENES));
+		expect(drawnOf(hub.output)).toEqual(expect.arrayContaining([...HUB_SCENES]));
 		expect(hub.output).toContain('check:scenes: 통과');
 		// 다른 내용 폴더에서는 그 폴더의 장면만 그린다
 		const ran = await goodScenes();

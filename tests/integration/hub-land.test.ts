@@ -203,8 +203,8 @@ it('설치와 장면·덱·테마·타입·빌드 검사 및 병합이 실패하
 		['package.json', '{"dependencies":{"missing":"file:./no-package"}}', 'install'],
 		['scenes/sample-card/preview.json', 'null', 'scene'],
 		[deck, deckJson({ id: 'book', title: '민감한 제목', segments: [{
-			id: 'image', scene: 'full-image', sceneVersion: 1, seed: 1,
-			props: { image: 'media:' + 'a'.repeat(64), caption: '그림' }, beats: []
+			id: 'image', scene: 'full-image', sceneVersion: 2, seed: 1,
+			props: { image: 'media:' + 'a'.repeat(64), caption: '그림', fit: 'fill' }, beats: []
 		}] }), 'media'],
 		[file, title('실험'), '']
 	];

@@ -1,0 +1,15 @@
+{
+	"title": "같은 한 칸에서 시작해도 규칙마다 무늬가 다르다",
+	"pictures": [
+		{
+			"kind": "image",
+			"src": "media:fffa7f97b54be645c45ec17f6dc9815413e777d6950e68372ca0dfcf6de50946",
+			"caption": "규칙 90. 삼각형이 되풀이된다"
+		},
+		{
+			"kind": "image",
+			"src": "media:9a04f0d0027a98b9717c5a27a61fdf16320f3ee550c3dbeb093bc268de8a73dc",
+			"caption": "규칙 30. 오른쪽이 흐트러진다"
+		}
+	]
+}

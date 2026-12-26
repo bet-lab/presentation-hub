@@ -52,9 +52,11 @@ const show = (current: string | null, mode: 'manage' | 'create' | 'restore' = 'm
 	close = showExperiment({ mode, current, available: ['paper'], onclose });
 };
 const dialog = () => document.querySelector('[role=dialog]')?.textContent ?? '';
+/** 단추에 보이는 글. 오른쪽 위의 「닫기」는 글이 없는 아이콘이라 읽어 주는 이름을 쓴다 */
+const nameOf = (one: Element) => one.textContent.trim() || one.getAttribute('aria-label');
 const press = async (name: string) => {
 	const button = await vi.waitFor(() => {
-		const found = [...document.querySelectorAll<HTMLButtonElement>('[role=dialog] button')].find((one) => one.textContent.trim() === name);
+		const found = [...document.querySelectorAll<HTMLButtonElement>('[role=dialog] button')].find((one) => nameOf(one) === name);
 		if (!found || found.disabled) throw new Error(name + ' 단추가 없다: ' + dialog());
 		return found;
 	});
@@ -225,7 +227,7 @@ it.each([
 });
 
 it('합치거나 버리는 것을 확인받는 동안에는 「취소」와 실행 단추만 두고, 취소하면 「닫기」가 돌아온다', async () => {
-	const names = () => [...document.querySelectorAll('[role=dialog] :is(button, a)')].map((one) => one.textContent.trim());
+	const names = () => [...document.querySelectorAll('[role=dialog] :is(button, a)')].map(nameOf);
 	answers.push(status(managed));
 	show('paper');
 	await press('라이브에 합치기');

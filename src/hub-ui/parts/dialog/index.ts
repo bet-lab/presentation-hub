@@ -5,3 +5,9 @@
  */
 export { Close, Description, Footer, Header, Root, Title, Trigger } from '$hub-ui/ui/dialog/index.ts';
 export { default as Content } from './DialogContent.svelte';
+
+/**
+ * 연 뒤에 내용이 더 오는 창의 `class`. 창의 위쪽을 고정해 아래로만 늘린다. 가운데에 두면 커질 때마다 위아래로 밀려 누르려던 단추가 옮겨 간다.
+ * 17rem 은 이런 창 가운데 긴 것의 절반쯤이라, 다 채운 모습이 거의 가운데에 온다. 화면이 낮으면 위아래 5% 만 남기고 모두 쓴다.
+ */
+export const STEADY = '[--top:max(5dvh,50dvh-17rem)] top-(--top) max-h-[calc(95dvh-var(--top))] translate-y-0';

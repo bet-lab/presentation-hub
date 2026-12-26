@@ -101,11 +101,12 @@
 		max-width: var(--layout-title-max-width);
 		margin: 0;
 		font-family: var(--font-heading);
-		font-size: var(--font-title-large);
+		font-size: var(--font-size-xl);
 		font-weight: var(--font-weight-title);
 		line-height: var(--leading-title-content);
 		letter-spacing: var(--tracking-title-content);
 		text-align: var(--layout-title-align);
+		white-space: pre-line;
 		word-break: keep-all;
 		text-wrap: balance;
 		color: var(--color-text-primary);

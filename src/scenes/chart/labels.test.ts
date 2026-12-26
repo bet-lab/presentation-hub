@@ -1,0 +1,79 @@
+import { describe, expect, it } from 'vitest';
+import { placeLabels, valueStep, type Block, type ValueMark } from './labels.ts';
+import { tickText } from './scale.ts';
+
+// 차트의 값 글을 놓는 자리. 겹치는 글을 빼는 일과 글자 크기를 줄이는 일을 값으로 본다.
+
+const plot = { width: 1000, height: 300 };
+const mark = (series: number, category: number, x: number, y: number, text = '50.0'): ValueMark =>
+	({ series, category, text, x, y, sides: ['above', 'below'] });
+const at = (labels: readonly { series: number; category: number; side: string }[]) => labels.map(({ series, category, side }) => `${series}-${category} ${side}`);
+
+describe('placeLabels', () => {
+	it('자리가 넉넉하면 모두 라벨 글자로 앞선 쪽에 놓는다', () => {
+		const { small, labels } = placeLabels([mark(0, 0, 0.2, 0.5), mark(0, 1, 0.5, 0.4), mark(0, 2, 0.8, 0.3)], [], plot);
+		expect(small).toBe(false);
+		expect(at(labels)).toEqual(['0-0 above', '0-1 above', '0-2 above']);
+	});
+
+	it('앞에 놓은 글과 겹치면 다른 쪽에 놓고, 그래도 겹치면 뺀다', () => {
+		const crowded = [mark(0, 0, 0.5, 0.5), mark(1, 0, 0.5, 0.5), mark(2, 0, 0.5, 0.5)];
+		const { small, labels } = placeLabels(crowded, [], plot);
+		expect(small).toBe(true);
+		expect(at(labels)).toEqual(['0-0 above', '1-0 below']);
+	});
+
+	it('이웃한 막대를 덮는 글은 놓지 않고, 제 막대는 보지 않는다', () => {
+		const tall: Block = { series: 1, category: 0, left: 0.505, right: 0.55, top: 0.1, bottom: 1 };
+		const own: Block = { series: 0, category: 0, left: 0.455, right: 0.5, top: 0.6, bottom: 1 };
+		const bar: ValueMark = { ...mark(0, 0, 0.4775, 0.6, '1,234,567'), sides: ['above'] };
+		expect(placeLabels([bar], [own], plot).labels).toHaveLength(1);
+		expect(placeLabels([bar], [own, tall], plot).labels).toHaveLength(0);
+	});
+
+	it('바닥에 닿은 골의 값처럼 그림 상자의 아래 끝을 넘는 글이 있으면 알린다', () => {
+		const valley = (y: number): ValueMark => ({ ...mark(0, 0, 0.5, y), sides: ['below', 'above'] });
+		expect(placeLabels([valley(1)], [], plot).low).toBe(true);
+		expect(placeLabels([valley(0.92)], [], plot).low).toBe(true);
+		expect(placeLabels([valley(0.8)], [], plot).low).toBe(false);
+		expect(placeLabels([mark(0, 0, 0.5, 1)], [], plot).low).toBe(false);
+	});
+
+	it('그림 상자의 왼쪽과 오른쪽 끝을 넘는 글은 놓지 않는다', () => {
+		expect(placeLabels([mark(0, 0, 0.005, 0.5), mark(0, 1, 0.995, 0.5)], [], plot).labels).toEqual([]);
+	});
+
+	it('놓은 글끼리는 어떤 자리에서도 겹치지 않는다', () => {
+		const marks = Array.from({ length: 6 }, (_, j) => Array.from({ length: 12 }, (_, i) => mark(j, i, (i + 0.5) / 12, ((i * 7 + j * 3) % 10) / 10))).flat();
+		const { labels } = placeLabels(marks, [], plot);
+		expect(labels.length).toBeGreaterThan(12);
+		for (const [i, a] of labels.entries()) {
+			for (const b of labels.slice(i + 1)) {
+				if (Math.abs(a.x - b.x) * plot.width > 39) continue;
+				const top = ({ y, side }: typeof a) => y * plot.height + (side === 'above' ? -25 : 9);
+				expect(Math.abs(top(a) - top(b)), `${a.series}-${a.category} ${b.series}-${b.category}`).toBeGreaterThanOrEqual(16 - 1e-9);
+			}
+		}
+	});
+});
+
+describe('valueStep', () => {
+	it('가장 긴 소수 자리에 맞춰 모든 값을 같은 자리까지 적게 한다', () => {
+		const step = valueStep([50, 6.1, 49.85]);
+		expect([50, 6.1, 1234.5].map((value) => tickText(value, step))).toEqual(['50.00', '6.10', '1,234.50']);
+		expect(tickText(120, valueStep([120, 95]))).toBe('120');
+	});
+
+	it('떠돌이 소수 오차는 넷째 자리에서 끊고, 아주 작은 값은 지수 꼴로 적게 한다', () => {
+		expect(tickText(0.1 + 0.2, valueStep([0.1 + 0.2]))).toBe('0.3000');
+		expect(tickText(3e-9, valueStep([3e-9, 1e-9]))).toBe('3e-9');
+	});
+
+	it('넷째 자리에서 끊으면 0 이 되는 작은 값은 제 크기대로 적는다', () => {
+		const shown = (...values: number[]) => values.map((value) => tickText(value, valueStep(values)));
+		expect(shown(0.00001, 0.00004)).toEqual(['0.00001', '0.00004']);
+		expect(shown(0.0012345, 0.5)).toEqual(['0.00123', '0.50000']);
+		expect(shown(0.0000123456)).toEqual(['1.235e-5']);
+		expect(shown(-0.00002, 0)).toEqual(['-0.00002', '0.00000']);
+	});
+});

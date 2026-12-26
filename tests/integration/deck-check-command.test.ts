@@ -146,7 +146,7 @@ describe('덱 검사 명령의 본체', { timeout: 120_000 }, () => {
 		expect(await stat(asked[0]?.generationDir ?? '').catch(() => null)).toBeNull();
 	});
 
-	it('본문의 균형은 내용 폴더의 장면을 다 든 자리에서만 재게 하고, 쏠린 장은 경고로 적고 0으로 끝난다', async () => {
+	it('본문의 균형과 글자 크기는 내용 폴더의 장면만 재게 하고, 찾은 것은 경고로 적고 0으로 끝난다', async () => {
 		// 이어 그릴 수 있는 장면은 예제에 없어 카드 장면을 고쳐 하나 둔다
 		const source = join(root, 'scenes/sample-card');
 		await cp(source, join(root, 'scenes/long-card'), { recursive: true });
@@ -162,14 +162,17 @@ describe('덱 검사 명령의 본체', { timeout: 120_000 }, () => {
 		const asked: Request[] = [];
 		const ran = await run(['balance'], async (o) => {
 			asked.push(o);
-			return (await clean(o)).map((stop) => stop.ok && stop.at === 2 ? { ...stop, body: { above: 40, below: 120 } } : stop);
+			return (await clean(o)).map((stop) => stop.ok && stop.at === 2
+				? { ...stop, body: { above: 40, below: 120 }, type: { steps: [{ name: '--font-size-xs', px: 16 }], texts: [{ text: '작은 글', px: 9 }] } }
+				: stop);
 		});
-		// 허브의 장면(title)과 뒤 구간이 이어 그리는 구간은 재지 않는다
-		expect(asked[0]?.documents.map(({ indices, settled }) => [indices, settled])).toEqual([
-			[[0, 1, 2], 2], [[3], null], [[4, 5], null], [[6, 7], 7]
+		// 허브의 장면(title)은 재지 않는다. 뒤 구간이 이어 그리는 구간은 균형만 빼고 글자 크기는 읽는다
+		expect(asked[0]?.documents.map(({ indices, settled, typed }) => [indices, settled, typed])).toEqual([
+			[[0, 1, 2], 2, true], [[3], null, false], [[4, 5], null, true], [[6, 7], 7, true]
 		]);
 		expect(ran.out).toMatch(/^경고 · 1번 .* · 멈춤점 2 · 본문 위 40px, 아래 120px로 위로 40px 쏠렸습니다\./m);
-		expect(ran.out).toMatch(/오류 0개 · 경고 1개\n$/);
+		expect(ran.out).toMatch(/^경고 · 1번 .* · 멈춤점 2 · 글자가 작아 뒷자리에서 읽기 어렵습니다: 9px 「작은 글」\./m);
+		expect(ran.out).toMatch(/오류 0개 · 경고 2개\n$/);
 		expect(ran.code, ran.out + ran.err).toBe(0);
 	});
 
@@ -190,7 +193,7 @@ describe('덱 검사 명령의 본체', { timeout: 120_000 }, () => {
 	});
 
 	it('이 기기에 없는 매체와 없는 테마는 칸과 함께 오류로 적고, 그릴 수 없는 구간을 그리지 않는다', async () => {
-		await put('media', [title('one'), { ...title('two'), scene: 'full-image', props: { image: MISSING, caption: '그림' } }]);
+		await put('media', [title('one'), { ...title('two'), scene: 'full-image', sceneVersion: 2, props: { image: MISSING, caption: '그림', fit: 'fill' } }]);
 		const asked: Request[] = [];
 		const media = await run(['media'], async (o) => { asked.push(o); return clean(o); });
 		expect(media.code).toBe(1);
