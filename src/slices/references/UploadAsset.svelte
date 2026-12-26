@@ -26,7 +26,6 @@
 	let firstId: string | undefined;
 	const controller = new AbortController();
 	const named = $derived(!slug || (/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) && slug.length <= 244));
-	const ready = $derived(!!file && named && [title, source, rights].every((text) => text.trim()));
 	const leave = () => !saving && (!dirty || window.confirm('저장하지 않은 애셋이 있습니다. 나갈까요?'));
 
 	beforeNavigate((navigation) => {
@@ -62,9 +61,18 @@
 		await close();
 	}
 
+	/** 파일 칸은 숨어 있어 브라우저가 빈 칸으로 짚지 못한다. 나머지 빈 칸은 그다음에 브라우저가 짚는다 */
+	function check(event: Event) {
+		if (file) return;
+		event.preventDefault();
+		issue = '올릴 파일을 먼저 고르세요.';
+	}
+
 	async function save() {
-		if (saving || !writable || !ready || !file) return;
-		issue = '';
+		if (saving || !writable || !file) return;
+		issue = ![title, source, rights].every((text) => text.trim()) ? '애셋 제목과 출처, 이용 조건을 모두 적으세요.'
+			: !named ? '파일 이름을 고친 뒤 저장하세요.' : '';
+		if (issue) return;
 		saving = true;
 		const id = 'asset-' + (slug || (firstId ??= crypto.randomUUID()));
 		try {
@@ -140,7 +148,7 @@
 				{#if !named}<p role="status" class="text-destructive">쓸 수 없는 파일 이름입니다. 예: river-map-2</p>{/if}
 			</details>
 			<p class="text-muted-foreground">저장한 애셋은 참고 목록에서도 볼 수 있습니다.</p>
-			<Button type="submit" class="w-full" disabled={!ready || !writable || saving}>{saving ? '저장 중' : '애셋 저장'}</Button>
+			<Button type="submit" class="w-full" disabled={!writable || saving} onclick={check}>{saving ? '저장 중' : '애셋 저장'}</Button>
 			{#if issue}<p role="alert">{issue}</p>{/if}
 		</div>
 	</fieldset>

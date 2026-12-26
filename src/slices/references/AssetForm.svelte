@@ -54,6 +54,12 @@
 		(selection.kind !== 'clip' || (start < end && end <= duration)) &&
 		(selection.kind !== 'page' || !!options.pages[page - 1]));
 	const named = $derived(!slug || (/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) && slug.length <= 244));
+	/** 저장을 눌렀을 때 빠진 것. 캡처와 녹화의 범위는 그 칸 아래에 늘 적어 둔다 */
+	const lack = $derived(
+		kind === 'palette' && !indices.length ? '저장할 색을 고르세요.' : kind === 'font' && !selection ? '저장할 글꼴을 고르세요.'
+			: !title.trim() ? '애셋 제목을 적으세요.' : !named ? '파일 이름을 고친 뒤 저장하세요.' : ''
+	);
+	let tried = $state(false);
 	const fields = [
 		{ key: 'x', text: '왼쪽' }, { key: 'y', text: '위쪽' },
 		{ key: 'width', text: '너비' }, { key: 'height', text: '높이' }
@@ -99,7 +105,9 @@
 	}
 
 	async function save() {
-		if (saving || composing || !writable || !valid || !named || !selection || !title.trim()) return;
+		if (saving || composing || !writable) return;
+		tried = true;
+		if (lack || !valid || !selection) return;
 		issue = '';
 		saving = true;
 		const id = 'asset-' + (slug || (firstId ??= crypto.randomUUID()));
@@ -134,7 +142,7 @@
 		<div class="flex flex-wrap gap-1" role="group" aria-label="애셋 종류">
 			{#each options.available as option (option)}
 				<ToggleButton variant="ghost" pressed={kind === option}
-					onclick={() => { kind = option; issue = ''; mediaError = false; cancelDrag(); }}>{names[option]}</ToggleButton>
+					onclick={() => { kind = option; issue = ''; tried = mediaError = false; cancelDrag(); }}>{names[option]}</ToggleButton>
 			{/each}
 		</div>
 		<div class="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_20rem]">
@@ -240,7 +248,8 @@
 					<p id={hintId} class="text-muted-foreground">영문 소문자와 숫자를 붙임표로 이으세요. 비우면 자동으로 정합니다.</p>
 					{#if !named}<p role="status" class="text-destructive">쓸 수 없는 파일 이름입니다. 예: river-map-2</p>{/if}
 				</details>
-				<Button type="submit" class="w-full" disabled={!valid || !named || !title.trim() || !writable || saving}>{saving ? '저장 중' : '애셋 저장'}</Button>
+				<Button type="submit" class="w-full" disabled={!writable || saving}>{saving ? '저장 중' : '애셋 저장'}</Button>
+				{#if tried && lack}<p role="alert">{lack}</p>{/if}
 				{#if issue}
 					<p role="alert">{issue}</p>
 					<Button variant="outline" onclick={reload}>원본 다시 불러오기</Button>

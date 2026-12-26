@@ -282,6 +282,9 @@ test('작업 공간에서 녹화·PDF·색·서체를 뽑고 라이브와 분리
 	expect(sheet.detail.value).toBe(source.detail.pages[1].image);
 	await page.goto(base + '/assets?from=' + SITE);
 	await button(page, '색').click();
+	await page.getByRole('textbox', { name: '애셋 제목' }).fill('색');
+	await button(page, '애셋 저장').click();
+	await expect(page.getByRole('alert')).toHaveText('저장할 색을 고르세요.');
 	await page.getByRole('button', { name: '#0072b2' }).click();
 	await page.getByRole('button', { name: '#ffffff' }).click();
 	const palette = await save(page, 'ink', '두 가지 색');
@@ -349,7 +352,8 @@ test('파일을 출처와 함께 올리고, 거절되면 고른 파일과 쓰던
 	await page.goto(hub.url + '/assets');
 	await button(page, '파일 올리기').click();
 	const submit = button(page, '애셋 저장');
-	await expect(submit).toBeDisabled();
+	await submit.click();
+	await expect(page.getByRole('alert')).toHaveText('올릴 파일을 먼저 고르세요.');
 	const chooser = page.waitForEvent('filechooser');
 	await button(page, '파일 선택').click();
 	const picked = await chooser;
@@ -365,8 +369,10 @@ test('파일을 출처와 함께 올리고, 거절되면 고른 파일과 쓰던
 	const name = page.getByRole('textbox', { name: '애셋 제목' });
 	await expect(name).toHaveValue('원');
 	await name.fill('파란 원');
-	await expect(submit).toBeDisabled();
-	await page.getByRole('textbox', { name: '출처' }).fill('https://example.org/circle');
+	const origin = page.getByRole('textbox', { name: '출처' });
+	await submit.click();
+	await expect(origin).toBeFocused();
+	await origin.fill('https://example.org/circle');
 	const rights = page.getByRole('textbox', { name: '이용 조건' });
 	await rights.fill('직접 제작');
 	await page.getByText('파일 이름 직접 정하기').click();

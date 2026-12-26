@@ -1,3 +1,9 @@
+<!-- 애셋 하나의 원본과 이용 조건, 쓰인 곳을 보이고 고른 덱의 편집기로 보낸다. -->
+<script module lang="ts">
+	/** 고른 덱. 다른 애셋을 열거나 편집기에서 돌아와도 다시 고르지 않는다 */
+	let deck = $state('');
+</script>
+
 <script lang="ts">
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import NativeSelect from '$hub-ui/parts/NativeSelect.svelte';
@@ -22,8 +28,8 @@
 	const video = $derived(asset.detail?.kind === 'video');
 	const named = (ids: readonly string[]) => ids.map((id) => deckTitles.get(id) ?? id).join(', ') || '없음';
 	const usedDecks = $derived(used?.map((id) => ({ title: named([id]), hashes: asset.media.map((ref) => ref.slice('media:'.length)) })));
-	let deck = $state('');
-	const chosen = $derived(options.find(({ id }) => id === deck)?.id ?? (!deck ? options[0]?.id : undefined));
+	/** 여럿이면 직접 고르게 한다. 하나뿐일 때만 그 덱이다 */
+	const chosen = $derived((options.find(({ id }) => id === deck) ?? (options.length === 1 ? options[0] : undefined))?.id);
 </script>
 
 <!-- 옆에 붙은 상세가 창보다 길면 머리는 남기고 본문만 스크롤한다. -->
@@ -49,7 +55,7 @@
 					<label for="asset-deck" class="shrink-0 font-medium">덱</label>
 					<NativeSelect id="asset-deck" class="flex-1" value={chosen ?? ''}
 						onchange={(event) => deck = event.currentTarget.value} disabled={!writable || !options.length}>
-						{#if !chosen}<option value="">덱을 선택하세요</option>{/if}
+						{#if !chosen}<option value="">덱 선택</option>{/if}
 						{#each options as entry (entry.id)}<option value={entry.id}>{deckTitles.get(entry.id) ?? entry.id}</option>{/each}
 					</NativeSelect>
 					<Button class="[@media(hover:none)]:min-h-11" disabled={!chosen || !writable}
