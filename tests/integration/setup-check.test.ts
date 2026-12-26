@@ -1,6 +1,6 @@
 import { execFile, execFileSync, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { chmod, cp, mkdir, readdir, readFile, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
+import { chmod, cp, mkdir, readdir, readFile, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { delimiter, dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -162,9 +162,10 @@ describe('설치 점검', () => {
 		});
 		git('init', '-q');
 		git('commit', '-q', '--allow-empty', '-m', 'new');
+		const committed = Number(git('log', '-1', '--format=%ct'));
+		await utimes(join(pc.hub, 'build/hub.js'), committed, committed);
 		expect((await check(pc)).output, '같은 때의 빌드').not.toContain('빌드가 받은 코드보다 오래됐습니다.');
-		const old = new Date((await stat(join(pc.hub, 'build/hub.js'))).mtimeMs - 60_000);
-		await utimes(join(pc.hub, 'build/hub.js'), old, old);
+		await utimes(join(pc.hub, 'build/hub.js'), committed - 1, committed - 1);
 		const { code, output } = await check(pc);
 		expect(code, output).toBe(0);
 		expect(output).toContain('빌드가 받은 코드보다 오래됐습니다.');
