@@ -79,6 +79,29 @@ describe('테마 글꼴의 하위 집합', () => {
 		}
 	});
 
+	it('글꼴에 없어 브라우저가 부호를 나눠 그리는 글자는 나눈 조각을 남긴다', async () => {
+		const font = await themeFont('Regular');
+		const has = (file: ReturnType<typeof woff2>, char: string) => file.hasGlyphForCodePoint(char.codePointAt(0) ?? 0);
+		// Ḿ 은 M 과 양음 부호로, Ṍ 은 글꼴에 있는 Õ 와 양음 부호로 그려진다. E 에 물결과 양음 부호가 함께 붙으면
+		// 글꼴에 없는 Ẽ 를 건너뛰고 É 와 물결로 그려진다.
+		const urls = await subsetFonts({ fonts: [font], data: 'Ḿ Ṍ E\u0303\u0301', js: '', css: '' });
+		const before = woff2(font.bytes);
+		const after = woff2(Buffer.from(urls[font.path].slice(PREFIX.length), 'base64'));
+		for (const char of 'ḾṌẼ') expect(has(before, char), char).toBe(false);
+		for (const char of ['M', '\u0301', 'Õ', 'É', '\u0303']) {
+			expect(has(before, char), char).toBe(true);
+			expect(has(after, char), char).toBe(true);
+		}
+	});
+
+	it('줄바꿈 없는 하이픈이 글꼴에 없을 때 대신 그리는 하이픈(U+2010)을 남긴다', async () => {
+		const path = 'node_modules/pretendard/dist/public/static/Pretendard-Regular.otf';
+		const font = { path, bytes: await readFile(join(HUB, path)) };
+		const urls = await subsetFonts({ fonts: [font], data: 'long\u2011term', js: '', css: '' });
+		const after = woff2(Buffer.from(urls[path].slice(PREFIX.length), 'base64'));
+		expect(after.hasGlyphForCodePoint(0x2010)).toBe(true);
+	});
+
 	it('원본에도 없는 문자는 원본의 대체 글리프 윤곽을 남긴다', async () => {
 		const font = await themeFont('Regular');
 		const missing = 0x10ffff;
