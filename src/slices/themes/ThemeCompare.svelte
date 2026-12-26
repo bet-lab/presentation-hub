@@ -280,7 +280,7 @@
 	{#if selected && catalog}
 		{#key selected.id}
 			<ThemeReview theme={selected} reasons={catalog.reasons} {editor} writable={session.writable(selected.id) && !errorFor(selected.id)}
-				boxed={large || narrow} bind:open={judging} />
+				boxed={narrow} bind:open={judging} />
 		{/key}
 		{#if judging}
 			<div class="mt-2 flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
@@ -320,24 +320,26 @@
 		{:else if !selected}
 			<p>비교할 테마가 없습니다.</p>
 		{:else}
-			<div class={['comparison min-w-0 gap-4', large ? 'large grid items-start' : 'flex flex-col']} style:--dock="{narrow ? 0 : dock}px">
+			<div class="flex min-w-0 flex-col gap-4" style:--dock="{narrow ? 0 : dock}px">
 				{#if large}
 					<div class="min-w-0 space-y-3" data-enlarged>
 						{#if errorFor(selected.id)}
 							<p data-theme-error={selected.id}>{errorFor(selected.id)}</p>
 						{:else if total}
-							{#if modal}
-								<div style:aspect-ratio={ratio} class="bg-canvas"></div>
-							{:else}
-								{#key url(selected, 'capture')}
-									<ThemeStage src={url(selected, 'capture')} name={selected.name} {stop} {ratio} {check} />
-								{/key}
-							{/if}
+							<div class="enlarged" style:--ratio={ratio}>
+								{#if modal}
+									<div style:aspect-ratio={ratio} class="bg-canvas"></div>
+								{:else}
+									{#key url(selected, 'capture')}
+										<ThemeStage src={url(selected, 'capture')} name={selected.name} {stop} {ratio} {check} />
+									{/key}
+								{/if}
+							</div>
 						{/if}
 						{#if using}<div>{@render use(selected)}</div>{/if}
 						{@render sources(selected)}
+						{#if selected.reinterpret.length}<Reinterpretation theme={selected} />{/if}
 					</div>
-					{#key selected.id}<Reinterpretation theme={selected} />{/key}
 				{:else}
 					<div data-board class="min-w-0 space-y-3">
 						{#if !pair && total}
@@ -359,7 +361,7 @@
 					</div>
 				{/if}
 				{#if large || !narrow}
-					<div class={['reviews min-w-0', !large && 'docked']} bind:offsetHeight={dock}>{@render judge()}</div>
+					<div class={['min-w-0', !narrow && 'docked']} bind:offsetHeight={dock}>{@render judge()}</div>
 				{/if}
 			</div>
 		{/if}
@@ -368,8 +370,8 @@
 </div>
 
 <style>
-	[data-comparison] { container-type: inline-size; }
-	.comparison { grid-template-columns: minmax(0, 1fr); }
+	/* 본문의 폭을 다 쓰되, 낮은 창에서는 머리줄과 도구 줄, 접은 판정 칸 사이에 한 장이 다 보이는 데까지만 키운다. */
+	.enlarged { max-width: max(20rem, calc((100svh - 9.25rem) * (var(--ratio)))); }
 	/* 판정 칸은 창 아래에 붙어 고른 테마와 함께 보인다. 낮은 창에서는 그림을 가리므로 붙지 않는다. */
 	@media (height >= 37.5rem) {
 		.docked {
@@ -377,11 +379,6 @@
 			margin: 0 calc(-1 * var(--spacing-page)) calc(-1 * var(--spacing-page)); padding: 0.5rem var(--spacing-page);
 			border-top: 1px solid var(--border); background: var(--background);
 		}
-		[data-board] :global(:is(section, button)) { scroll-margin-block: 7rem calc(var(--dock) + 0.5rem); }
-	}
-	@container (min-width: 56rem) {
-		.large { grid-template-columns: minmax(0, 1.7fr) minmax(22rem, 1fr); }
-		.large :global([data-table]) { max-height: calc(35cqw + 3.5rem); overflow-y: auto; }
-		.large .reviews { grid-column: 1 / -1; }
+		:is([data-board], [data-enlarged]) :global(:is(section, button, summary)) { scroll-margin-block: 7rem calc(var(--dock) + 0.5rem); }
 	}
 </style>

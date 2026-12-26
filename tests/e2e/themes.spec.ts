@@ -218,7 +218,7 @@ async function peakStages(page: Page) {
 	return () => page.evaluate(() => Reflect.get(window, 'peakStages')());
 }
 
-test('출처의 실제 쪽·취향 조각을 열고 닫아도 확대와 재해석 표, 판정의 위치가 유지된다', async ({ page }) => {
+test('확대 무대가 본문 폭을 다 쓰고, 접어 둔 근거 표를 펴고 출처를 열고 닫아도 무대와 판정의 위치가 유지된다', async ({ page }) => {
 	test.setTimeout(90_000);
 	const peak = await peakStages(page);
 	await page.goto('/themes?theme=' + PAPER);
@@ -244,6 +244,9 @@ test('출처의 실제 쪽·취향 조각을 열고 닫아도 확대와 재해�
 	await expect(active.locator('.ph-page-frame')).toHaveCount(0);
 	const table = page.locator('[data-table]');
 	const rows = table.locator('tbody tr');
+	await expect(table.locator('table')).toBeHidden();
+	await table.getByText('이 테마를 만든 근거').click();
+	await expect(table.locator('table')).toBeVisible();
 	const data = JSON.parse(await readFile(join(HUB, 'examples/content/themes', PAPER, 'theme.json'), 'utf8'));
 	await expect(rows).toHaveCount(data.reinterpret.length);
 	for (const [i, entry] of data.reinterpret.entries()) {
@@ -258,11 +261,15 @@ test('출처의 실제 쪽·취향 조각을 열고 닫아도 확대와 재해�
 			await readyStage(page, PAPER, 0);
 		}
 		const box = await stage(page).boundingBox();
-		const aside = await table.boundingBox();
+		const below = await table.boundingBox();
 		const marks = await review(page).boundingBox();
-		if (!box || !aside || !marks) throw new Error('확대 무대·재해석·판정 위치를 읽지 못했습니다.');
-		expect(aside.x).toBeGreaterThanOrEqual(box.x + box.width);
-		expect(marks.y).toBeGreaterThanOrEqual(Math.max(box.y + box.height, aside.y + aside.height));
+		if (!box || !below || !marks) throw new Error('확대 무대·근거 표·판정 위치를 읽지 못했습니다.');
+		// 무대 테두리 1px 을 뺀 본문 폭이다.
+		expect(box.width).toBeGreaterThanOrEqual(marks.width - 2);
+		expect(below.y).toBeGreaterThanOrEqual(box.y + box.height);
+		// 판정 칸은 창 아래에 붙어 있고, 접은 동안 무대를 가리지 않는다.
+		expect(marks.y).toBeGreaterThanOrEqual(box.y + box.height);
+		expect(marks.y + marks.height).toBeLessThanOrEqual(900);
 	}
 	const taste = links.nth(2);
 	await taste.click();
@@ -294,7 +301,7 @@ test('어느 테마를 골라도 그 줄과 판정 칸이 한 화면에 있고, 
 	await expect(row(page, NIGHT)).toBeAttached({ timeout: WAIT });
 	expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBeGreaterThan(720);
 	for (const id of [NIGHT, 'default', PAPER]) {
-		await page.getByRole('combobox', { name: '테마 선택' }).selectOption(id);
+		await choose(page, id).click();
 		await inside(id, 720);
 	}
 	await page.goto('/themes?deck=pages&theme=' + NIGHT);
