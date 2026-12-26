@@ -141,7 +141,9 @@
 	{/if}
 	{#if index >= 0}
 		{#key slot}
-			{@render children(index)}
+			<!-- 다른 항목을 고른 순간에도 걷히기 전의 칸은 쓰던 글을 자기 항목에 저장해야 하므로, 칸을 만든 때의 번호를 쥔다. -->
+			{@const own = untrack(() => index)}
+			{@render children(own)}
 		{/key}
 	{/if}
 </div>

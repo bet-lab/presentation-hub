@@ -4,7 +4,8 @@
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as Resizable from '$hub-ui/ui/resizable/index.ts';
 	import DeckScreenLink from './DeckScreenLink.svelte';
-	import type { EditorActions } from './editor.client.ts';
+	import { editorFinals } from './editor-finals.svelte.ts';
+	import { savedTag, type EditorActions } from './editor.client.ts';
 	import type { EditorSnapshot } from './editor-session.client.ts';
 	import SaveStatus from './SaveStatus.svelte';
 
@@ -23,6 +24,7 @@
 		details: Snippet;
 	} = $props();
 
+	const Keeper = editorFinals();
 	let width = $state(0);
 	/** 머리줄의 높이. 휴대폰 폭에서는 두 줄이 된다 */
 	let bar = $state(0);
@@ -75,6 +77,10 @@
 			<DeckScreenLink {view} {actions} to="versions" segment={view.segment?.takes && view.segment.id} variant="ghost" disabled={pinActive}
 				class="relative px-2 after:absolute after:-inset-x-[3px] after:-inset-y-[9px] after:content-['']" data-choose-takes>버전 고르기</DeckScreenLink>
 		{/if}
+		{#if view && Keeper}
+			<Keeper deck={view.deck} tag={(signal) => savedTag(actions, signal)} disabled={pinActive || view.readOnly || !!view.peek || !view.deck.segments.length}
+				class="relative px-2 after:absolute after:-inset-x-[3px] after:-inset-y-[9px] after:content-['']" />
+		{/if}
 		{#if !small}
 			<Button variant="ghost" size="icon" aria-label={collapsed ? '내용 펼치기' : '내용 접기'} aria-expanded={!collapsed}
 				aria-controls="editor-details" disabled={pinExpanded} title={collapsed ? '내용 펼치기' : '내용 접기'} onclick={toggle}>
@@ -115,9 +121,10 @@
 		grid-template-columns: minmax(0, 1fr);
 	}
 	.bar { top: var(--spacing-bar); }
-	/* 휴대폰 폭에서는 단추가 자리를 다 써 제목이 몇 글자만 남는다. 제목에 한 줄을 준다. */
+	/* 휴대폰 폭에서는 단추가 자리를 다 써 제목이 몇 글자만 남는다. 첫 줄에는 제목과 되돌리기 두 단추만 두고 나머지는 둘째 줄에 둔다. */
 	.phone { flex-wrap: wrap; }
-	.phone h2 { flex-basis: 100%; }
+	.phone h2 { flex-basis: calc(100% - var(--spacing) * 16); }
+	.phone :global([data-save-status]) { margin-left: auto; }
 	.scroll { height: 100%; overflow: auto; }
 	/* 작은 폭에서도 같은 칸과 iframe을 그대로 쓴다. 크기를 바꾸며 쓰던 글과 초점이 남는다. */
 	.small { display: block; height: auto; }

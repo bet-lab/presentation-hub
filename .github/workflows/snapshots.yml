@@ -44,7 +44,7 @@ jobs:
         env:
           GREP: ${{ inputs.grep }}
         run: |
-          args=(--project=chrome --grep-invert @observe --update-snapshots)
+          args=(--project=chrome --grep-invert @observe --update-snapshots=changed)
           if [ -n "$GREP" ]; then args+=(--grep "$GREP"); else args+=($(grep -l toHaveScreenshot tests/e2e/*.spec.ts)); fi
           pnpm test:e2e "${args[@]}"
       - id: changed
@@ -78,7 +78,7 @@ jobs:
         env:
           GREP: ${{ inputs.grep }}
         run: |
-          args=(--project=webkit --grep-invert @observe --update-snapshots)
+          args=(--project=webkit --grep-invert @observe --update-snapshots=changed)
           if [ -n "$GREP" ]; then args+=(--grep "$GREP"); else args+=($(grep -l toHaveScreenshot tests/e2e/*.spec.ts)); fi
           pnpm test:e2e "${args[@]}"
       - id: changed

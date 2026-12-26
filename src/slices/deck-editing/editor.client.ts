@@ -122,5 +122,9 @@ export type EditorActions = {
 
 export type EditorPart = { view: EditorView; actions: EditorActions };
 
+/** 미룬 저장을 마친 뒤 서버가 가진 판의 태그. 저장하지 못했거나 기다리기를 거뒀으면 null 이다 */
+export const savedTag = async (actions: EditorActions, signal: AbortSignal): Promise<string | null> =>
+	await actions.saved(signal) ? actions.current().savedTag : null;
+
 /** 자유 배치 무대와 속성의 상자 목록이 함께 고른 상자. 다른 구간에서 고른 것은 쓰지 않는다. */
 export type BoxPick = { segment: string; index: number; by: 'stage' | 'list' };

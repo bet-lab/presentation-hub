@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { gitBytes, gitText, withTemporaryIndex } from '../../platform/git.server.ts';
 import type { CatchupImage, Conflict } from './catchup.wire.ts';
 import { checkAnchor, type Checkout } from './checkout.server.ts';
+import { apartFinals, type Apart } from './final-merge.server.ts';
 import { changedDecks } from './merged-deck.server.ts';
 import { segmentLines, strayDeck, type Sides } from './merged-deck.wire.ts';
 import { blob, blobName, difference, treeOf, type Tree } from './objects.server.ts';
@@ -102,17 +103,23 @@ function wholeFile({ ours, theirs }: Sides<string>, name: string): string {
 
 /**
  * 어긋난 구간만 구간째 견줘 다시 합친 덱이다. 한쪽만 고친 구간은 표시 없이 합쳐지고, 둘 다 고친 구간은 양쪽 것이 통째로 든 표시가 남는다.
- * 새로 어긋난 구간이 없을 때까지 되풀이한다. 처음부터 어긋난 것이 없으면 null이다.
+ * 새로 어긋난 구간이 없을 때까지 되풀이한다. Git이 충돌로 낸 덱은 세 쪽을 같은 꼴로 적어 먼저 합친다. 내용이 같아도 들여쓰기가 다르면
+ * 줄로는 파일 전체가 부딪치기 때문이다. Git의 글을 그대로 쓰면 null이다.
  */
-async function mergedAgain(dir: string, texts: Sides<string>, merged: string, theirs: string): Promise<string | null> {
+async function mergedAgain(
+	dir: string, texts: Sides<string>, merged: { text: string; conflicted: boolean }, theirs: string
+): Promise<string | null> {
 	const ids = new Set<string>();
-	let text: string | null = null;
-	for (let stray = strayDeck(texts, merged); stray; stray = strayDeck(texts, text)) {
+	const bySegment = async () => {
+		const lined = segmentLines(texts, ids);
+		return lined && lined.whole(await mergeLines(dir, lined.texts, theirs));
+	};
+	let text = merged.conflicted ? await bySegment() : null;
+	for (let stray = strayDeck(texts, text ?? merged.text); stray; stray = strayDeck(texts, text)) {
 		const known = ids.size;
 		for (const id of stray.segments) ids.add(id);
-		const lined = ids.size > known ? segmentLines(texts, ids) : null;
-		if (!lined) return wholeFile(texts, theirs);
-		text = lined.whole(await mergeLines(dir, lined.texts, theirs));
+		text = ids.size > known ? await bySegment() : null;
+		if (text === null) return wholeFile(texts, theirs);
 	}
 	return text;
 }
@@ -140,16 +147,22 @@ function groupOf(name: string, moves: [string, string][]): string[] {
 	return [...names].sort();
 }
 
-/** 충돌한 파일이 작업 트리에 남긴 글과 모드다. */
-function markedFile(dir: string, path: string) {
+/** 충돌한 파일이 작업 트리에 남긴 글과 모드를 읽는다. 표시에는 합칠 때 쓴 커밋 merged 대신 name을 적는다. */
+const markedFiles = (dir: string, merged: string, name: string) => (path: string) => {
 	const file = regularFile(join(dir, path));
 	if (!file) throw new Error('충돌한 파일을 읽지 못했습니다.');
-	return file;
-}
+	const text = Buffer.from(file.bytes).toString('latin1').replaceAll('>>>>>>> ' + merged, '>>>>>>> ' + name);
+	return { ...file, bytes: Buffer.from(text, 'latin1') };
+};
 
-/** Git이 합친 덱 가운데 어긋난 것을 다시 합친다. 표시가 남지 않은 덱은 자동 병합분이 되고, 나머지는 충돌로 옮겨 그 글을 돌려준다. */
+/** 임시 저장소에서 끝낸 병합이다. moves는 이름이 바뀐 파일이고, name은 충돌 표시에 적는 상대 커밋이다. */
+type Merging = {
+	dir: string; name: string; moves: [string, string][]; apart: Apart | null; markedFile: ReturnType<typeof markedFiles>;
+};
+
+/** Git이 어긋나게 합쳤거나 충돌로 낸 덱을 다시 합친다. 표시가 남지 않은 덱은 자동 병합분이 되고, 나머지는 충돌로 옮겨 그 글을 돌려준다. */
 async function repairDecks(
-	site: Checkout, dir: string, trees: Sides<Tree>, clean: Tree, unmerged: Set<string>, name: string
+	site: Checkout, { dir, name, markedFile }: Merging, trees: Sides<Tree>, clean: Tree, unmerged: Set<string>
 ): Promise<Map<string, Buffer>> {
 	const marked = new Map<string, Buffer>();
 	const { both, lost } = changedDecks({ ...trees, merged: clean }, unmerged);
@@ -160,15 +173,16 @@ async function repairDecks(
 			return (await blob(site, entry)).toString('utf8');
 		};
 		const [base, ours, theirs] = [await read(trees.base), await read(trees.ours), await read(trees.theirs)];
-		const merged = unmerged.has(path) ? Buffer.from(markedFile(dir, path).bytes).toString('utf8') : await read(clean);
-		const text = await mergedAgain(dir, { base, ours, theirs }, merged, name);
+		const conflicted = unmerged.has(path);
+		const merged = conflicted ? markedFile(path).bytes.toString('utf8') : await read(clean);
+		const text = await mergedAgain(dir, { base, ours, theirs }, { text: merged, conflicted }, name);
 		if (text === null) continue;
 		const bytes = Buffer.from(text);
 		if (hasMarkers(bytes)) {
 			marked.set(path, bytes);
 			unmerged.add(path);
 		} else {
-			clean.set(path, { mode: clean.get(path)?.mode ?? markedFile(dir, path).mode, oid: await storeBlob(site, bytes) });
+			clean.set(path, { mode: clean.get(path)?.mode ?? markedFile(path).mode, oid: await storeBlob(site, bytes) });
 			unmerged.delete(path);
 		}
 	}
@@ -176,18 +190,38 @@ async function repairDecks(
 	return marked;
 }
 
+const fileOf = (path: string, { base, ours, theirs }: Sides<Tree>) =>
+	({ path, base: base.get(path) ?? null, ours: ours.get(path) ?? null, theirs: theirs.get(path) ?? null });
+
+/**
+ * Git이 finals를 빼고 합친 결과에 최종본을 폴더째 넣는다. 두 쪽이 다르게 바꾼 최종본은 폴더 하나가 항목 하나이고, 고를 때까지 실험의 것을
+ * 둔다.
+ */
+function placeFinals({ settled, crossed }: Apart, trees: Sides<Tree>, clean: Tree): Conflict[] {
+	const inside = (tree: Tree, place: string) => [...tree].filter(([path]) => path.startsWith(place + '/') || path === place);
+	for (const [place, side] of settled) for (const [path, entry] of inside(trees[side], place)) clean.set(path, entry);
+	return crossed.map((place) => {
+		const [own, other] = [trees.ours, trees.theirs].map((tree) => inside(tree, place));
+		for (const [path, entry] of own) clean.set(path, entry);
+		const names = [...new Set([...own, ...other].map(([path]) => path))].sort();
+		return {
+			path: names.find((path) => path === place + '/final.json') ?? names[0],
+			kind: own.length && other.length ? 'rename' : 'delete', files: names.map((path) => fileOf(path, trees)), resolved: null
+		};
+	});
+}
+
 /** 자동 병합분은 남기고, 표시가 없는 충돌은 모든 관련 경로에서 원래 실험 상태로 돌린다. */
 async function conflicts(
-	site: Checkout, dir: string, { base, ours, theirs }: Sides<Tree>, moves: [string, string][], name: string
+	site: Checkout, merging: Merging, { base, ours, theirs }: Sides<Tree>
 ): Promise<{ changes: CatchupImage[]; items: Conflict[] }> {
+	const { dir, moves, apart, markedFile } = merging;
 	const { clean, unmerged } = await staged(site, dir, ours, theirs);
-	const repaired = await repairDecks(site, dir, { base, ours, theirs }, clean, unmerged, name);
-	const items: Conflict[] = [];
+	const repaired = await repairDecks(site, merging, { base, ours, theirs }, clean, unmerged);
+	const items: Conflict[] = apart ? placeFinals(apart, { base, ours, theirs }, clean) : [];
 	for (const name of unmerged) {
 		const names = groupOf(name, moves);
-		const files = names.map((path) => ({
-			path, base: base.get(path) ?? null, ours: ours.get(path) ?? null, theirs: theirs.get(path) ?? null
-		}));
+		const files = names.map((path) => fileOf(path, { base, ours, theirs }));
 		for (const { path, ours } of files) {
 			unmerged.delete(path);
 			if (ours) clean.set(path, ours);
@@ -203,7 +237,7 @@ async function conflicts(
 			const second = theirs.get(path);
 			if (!first || !second) kind = 'delete';
 			else {
-				const merged = markedFile(dir, path);
+				const merged = markedFile(path);
 				const bytes = repaired.get(path) ?? merged.bytes;
 				const marked = hasMarkers(bytes);
 				kind = marked || first.oid === second.oid ? 'text' : 'binary';
@@ -233,14 +267,19 @@ export async function planConflicts(site: Checkout, from: string, first: ObjectN
 		if (!base) throw new Error('공통 조상을 확인할 수 없습니다.');
 		const ancestor = await treeOf(site, base);
 		if (!distinctPaths(new Set([...ours.keys(), ...theirs.keys()]))) throw new Error('병합 경로가 겹칩니다.');
-		await gitBytes(dir, ['checkout', '--quiet', '--detach', first.text]);
+		const whole = { base: base.text, ours: first.text, theirs: second.text };
+		const apart = await apartFinals(async (args, input) =>
+			(await gitBytes(dir, args, { input: Buffer.from(input ?? '', 'latin1') })).toString('latin1').replace(/\n$/, ''), whole);
+		const sides = apart?.commits ?? whole;
+		await gitBytes(dir, ['checkout', '--quiet', '--detach', sides.ours]);
 		try {
-			await gitBytes(dir, ['merge', '--no-ff', '--no-commit', '--no-edit', second.text]);
+			await gitBytes(dir, ['merge', '--no-ff', '--no-commit', '--no-edit', sides.theirs]);
 		} catch (error) {
 			if (!(error instanceof Error && 'code' in error && error.code === 1)) throw error;
 		}
-		const moves = [...await renames(dir, base.text, first.text), ...await renames(dir, base.text, second.text)];
-		return await conflicts(site, dir, { base: ancestor, ours, theirs }, moves, second.text);
+		const moves = [...await renames(dir, sides.base, sides.ours), ...await renames(dir, sides.base, sides.theirs)];
+		const markedFile = markedFiles(dir, sides.theirs, second.text);
+		return await conflicts(site, { dir, name: second.text, moves, apart, markedFile }, { base: ancestor, ours, theirs });
 	} finally {
 		await rm(dir, { recursive: true, force: true });
 	}

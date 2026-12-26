@@ -648,9 +648,12 @@ it('생성과 복제는 별도 주소에 각 조건을 담고 실패한 POST는 
 	expect((await createDeckFile({ ...input, workspace: '..', source })).ok).toBe(false);
 	expect((await createDeckFile({ ...input, workspace: 'a'.repeat(65), source })).ok).toBe(false);
 	expect((await createDeckFile({ ...input, source: { deck: deck() } })).ok).toBe(false);
+	const final = { final: '2026-12-28-1a2b3c4d', title: '다시 쓰는 발표' };
+	expect((await createDeckFile({ ...input, source: final })).ok).toBe(false);
 	expect(calls.map(({ url, init }) => [url, init.method, new Headers(init.headers).get('if-none-match'), init.body])).toEqual([
 		['/api/w/test/decks/copy', 'POST', '*', JSON.stringify({ deck: created })],
-		['/api/w/test/decks/copy', 'POST', '*', JSON.stringify(source)]
+		['/api/w/test/decks/copy', 'POST', '*', JSON.stringify(source)],
+		['/api/w/test/decks/copy', 'POST', '*', JSON.stringify(final)]
 	]);
 });
 

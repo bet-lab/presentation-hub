@@ -244,6 +244,8 @@ test('키보드로 메뉴를 열어 지우면 다음 카드, 앞 카드, 새 덱
 		await page.keyboard.press('Enter');
 		await expect(page.getByRole('menuitem', { name: '복제', exact: true })).toBeFocused();
 		await page.keyboard.press('ArrowDown');
+		await expect(page.getByRole('menuitem', { name: '최종본으로 보관…', exact: true })).toBeFocused();
+		await page.keyboard.press('ArrowDown');
 		await expect(removal).toBeFocused();
 		await page.keyboard.press('Enter');
 		await expect(deckMenu(page, title)).toHaveCount(0);
@@ -287,10 +289,10 @@ test.describe('휴대폰 폭', () => {
 		await menu.scrollIntoViewIfNeeded();
 		await menu.tap();
 		const items = page.getByRole('menuitem');
-		await expect(items).toHaveCount(2);
+		await expect(items).toHaveText(['복제', '최종본으로 보관…', '삭제']);
 		await expect(items.last()).toBeEnabled(WAIT);
 		await expect.poll(async () => {
-			const boxes = await Promise.all([menu, items.first(), items.last()].map((one) => one.boundingBox()));
+			const boxes = await Promise.all([menu, ...await items.all()].map((one) => one.boundingBox()));
 			return boxes.every((box) => box && box.width >= 44 && box.height >= 44);
 		}).toBe(true);
 		expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);

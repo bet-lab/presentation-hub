@@ -220,20 +220,27 @@ export function createThumbnails(o: {
 		await browser.close();
 		await Promise.allSettled([...jobs.values()].map((job) => job.result));
 	};
+	const open = async (request: Request, source: Source) => {
+		const signal = AbortSignal.any([request.signal, shutdown.signal]);
+		// 여는 문에서 줄을 서거나 감시를 멈추는 동안에도 바로 답한다. 열기 자체의 404·503은 라우트에 맡긴다.
+		const read = typeof source === 'function' ? source : await readWhileActive(signal, () => source.open(signal, fromList(request)));
+		if (!read || signal.aborted) return changed();
+		try {
+			return await serve(request, read, signal);
+		} catch (error) {
+			if (signal.aborted) return changed();
+			// 작업 공간을 연 뒤에도 다른 요청이 그 감시를 밀어낼 수 있다.
+			if (typeof source === 'function' || !kit.isHttpError(error, 503)) console.error('썸네일 촬영 실패', error);
+			return fail(503, '그림을 만들지 못했습니다.');
+		}
+	};
 	return {
-		serve: async (request: Request, source: Source) => {
-			const signal = AbortSignal.any([request.signal, shutdown.signal]);
-			// 여는 문에서 줄을 서거나 감시를 멈추는 동안에도 바로 답한다. 열기 자체의 404·503은 라우트에 맡긴다.
-			const read = typeof source === 'function' ? source : await readWhileActive(signal, () => source.open(signal, fromList(request)));
-			if (!read || signal.aborted) return changed();
-			try {
-				return await serve(request, read, signal);
-			} catch (error) {
-				if (signal.aborted) return changed();
-				// 작업 공간을 연 뒤에도 다른 요청이 그 감시를 밀어낼 수 있다.
-				if (typeof source === 'function' || !kit.isHttpError(error, 503)) console.error('썸네일 촬영 실패', error);
-				return fail(503, '그림을 만들지 못했습니다.');
-			}
+		serve: open,
+		/** 화면이 아니라 허브가 쓸 그림이다. 같은 캐시와 차례를 쓴다. ms 안에 찍지 못하거나 그릴 수 없으면 null이다. */
+		take: async (read: ReadThumbnail, ms: number): Promise<{ type: string; bytes: Uint8Array } | null> => {
+			const response = await open(new Request('http://localhost/', { signal: AbortSignal.timeout(ms) }), read);
+			const type = response.headers.get('content-type');
+			return response.ok && type ? { type, bytes: new Uint8Array(await response.arrayBuffer()) } : null;
 		},
 		close: () => closing ??= close()
 	};

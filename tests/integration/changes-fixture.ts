@@ -49,8 +49,12 @@ export async function openChanges(
 	const checked: string[] = [];
 	const validated: string[] = [];
 	const notices: { deck: string | null; id: string }[] = [];
+	/** 최종본의 목록을 다시 읽으라고 알린 횟수다. */
+	const finals = { changed: 0 };
 	const landing = {
 		ok: true, during: async () => {}, after: async () => {}, external: false,
+		/** 발표를 다시 연 횟수다. */
+		published: 0,
 		/** 검사에서 떨어뜨릴 커밋이다. */
 		refuses: async (commit: string) => !commit,
 		/** 떨어뜨릴 때 까닭이 가리키는 덱이다. 비면 덱과 무관한 실패다. */
@@ -70,6 +74,11 @@ export async function openChanges(
 		decks: { ...deckSaveApi(metas, metas), workspaceChanged() {}, workspaceSaved: (name) => { saves.push(name); } },
 		requests: {
 			...requestApi(HUB), changed() {}, workspaceListChanged() {}, workspaceChanged: (_, target) => { notices.push(target); }
+		},
+		finals: {
+			baked: async () => ({ state: 'checking' }), cover: async () => null,
+			pin: async () => ({ ok: false, message: '' }), reopen: async () => ({ ok: false, issues: [], message: '' }), blocked: async () => null,
+			eventRevision: () => '', changed: () => { finals.changed++; }
 		},
 		review: {
 			...deckReviewApi(metas),
@@ -96,6 +105,7 @@ export async function openChanges(
 				return true;
 			},
 			publish: async (_, apply) => {
+				landing.published++;
 				const done = await apply();
 				await landing.after();
 				return landing.external ? 'external' : done === true;
@@ -162,7 +172,7 @@ export async function openChanges(
 		return Promise.all(names.map(async (file) => JSON.parse(await readFile(join(folder, file), 'utf8'))));
 	};
 	return {
-		root, work, git, trial, dir, writes, build, saves, checked, validated, notices, landing,
+		root, work, git, trial, dir, writes, build, saves, checked, validated, notices, finals, landing,
 		put, commitLive, command, land, edit, changes, post, back, tip, requests
 	};
 }

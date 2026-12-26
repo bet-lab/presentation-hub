@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { HUB } from '../helpers/build.ts';
 import { gitIn } from '../helpers/content-repo.ts';
 import type { Hub } from '../helpers/hub.ts';
-import { article, book, experiment, fixture, format, interrupt, original, path } from './deck-save-fixture.ts';
+import { article, book, experiment, fixture, format, interrupt, listen, original, path } from './deck-save-fixture.ts';
 import { post } from './theme-fixture.ts';
 
 const live = '/api/decks/';
@@ -81,22 +81,6 @@ async function ids(hub: Hub, route = '/decks.json') {
 	const response = await fetch(hub.url + route);
 	expect(response.status, hub.output()).toBe(200);
 	return (await response.json()).decks.map(({ id }: { id: string }) => id);
-}
-
-/** 연 뒤에 온 알림을 이름별로 센다. */
-async function listen(hub: Hub, route: string) {
-	const stream = await fetch(hub.url + route, { signal: AbortSignal.timeout(140_000) });
-	const reader = stream.body?.getReader();
-	if (!reader || stream.status !== 200) throw new Error('알림을 열 수 없습니다.');
-	let received = '';
-	void (async () => {
-		for (;;) {
-			const { done, value } = await reader.read();
-			if (done) return;
-			received += new TextDecoder().decode(value);
-		}
-	})().catch(() => undefined);
-	return { count: (name: string) => received.split('event: ' + name + '\n').length - 1, close: () => reader.cancel() };
 }
 
 describe('덱 삭제와 되돌리기', { timeout: 150_000 }, () => {

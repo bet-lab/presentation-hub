@@ -1,10 +1,12 @@
 import type { EditorActions, EditorView } from './editor.client.ts';
+import type { JsonValue } from './format.wire.ts';
 import { dragBox, hitBox, sceneSpace, shownBoxes, type Box, type Hit } from './free-layout.client.ts';
 import { layoutMessage, readLayoutReceipt, sameLayout, type LayoutCommandJson, type Rect } from './free-layout.wire.ts';
+import { sameItem } from './inspector.client.ts';
 import { logicalPoint, type PreviewResultJson } from './preview.client.ts';
 
 type Drag = Hit & {
-	pointer: number; box: Box; x: number; y: number; width: number; height: number; previous: number | null;
+	pointer: number; box: Box; x: number; y: number; width: number; height: number; previous: number | null; moved: boolean;
 };
 type Pending = { command: LayoutCommandJson; drag: Drag; rect: Rect };
 /** 구간이 바뀌는 중에도 pick이 어느 구간의 번호인지 함께 알린다. */
@@ -41,9 +43,12 @@ export function bindLayoutTools(frame: HTMLIFrameElement, actions: Pick<EditorAc
 	let wanted: number | null | undefined;
 	let grid = false;
 	let drag: Drag | null = null;
+	/** 누르는 사이에 다시 그려 놓친 상자와 그때의 목록. 쓰던 글을 저장하면 그렇게 된다. 새 그림의 그 번호가 같은 상자이면 고른다. */
+	let missed: { index: number; items: JsonValue[] } | null = null;
 	let pending: Pending | null = null;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const visible = () => view.segment && picture ? shownBoxes(view.segment, picture.progress) : [];
+	const items = () => Array.isArray(view.segment?.props.boxes) ? view.segment.props.boxes : [];
 	const selected = () => visible().find(({ index }) => index === pick)?.box;
 	function show(rect: Rect | null = null) {
 		busy?.(!!(drag || pending));
@@ -82,11 +87,16 @@ export function bindLayoutTools(frame: HTMLIFrameElement, actions: Pick<EditorAc
 			view.deck.id !== next.deck.id || view.generation.id !== next.generation.id;
 		if (!different && next.revision === view.revision && next.writable === view.writable && page === frame.contentDocument &&
 			result && picture && result.seq === picture.seq && result.document === picture.document && result.layout.batch === picture.layout.batch) return;
+		const held = drag && !drag.moved ? drag : null;
 		cancel();
 		if (picture) send(null, true);
 		if (different || !next.writable) {
 			pick = null;
 			wanted = undefined;
+			missed = null;
+		} else if (held) {
+			missed = { index: held.index, items: items() };
+			pick = held.index;
 		}
 		view = next;
 		picture = next.writable ? result : null;
@@ -94,6 +104,10 @@ export function bindLayoutTools(frame: HTMLIFrameElement, actions: Pick<EditorAc
 		if (wanted !== undefined && fresh()) {
 			pick = wanted;
 			wanted = undefined;
+		}
+		if (missed && fresh()) {
+			pick = sameItem(missed.items, items(), missed.index) ? missed.index : null;
+			missed = null;
 		}
 		if (picture && !selected()) pick = null;
 		if (cover) cover.style.touchAction = picture ? 'none' : touch;
@@ -103,6 +117,7 @@ export function bindLayoutTools(frame: HTMLIFrameElement, actions: Pick<EditorAc
 
 	function choose(index: number | null) {
 		wanted = index;
+		missed = null;
 		if (!fresh()) return;
 		wanted = undefined;
 		cancel();
@@ -167,16 +182,19 @@ export function bindLayoutTools(frame: HTMLIFrameElement, actions: Pick<EditorAc
 		const p = point(event, true);
 		if (!p) return;
 		const hit = hitBox(visible(), p, pick, p.radius);
+		const box = visible().find(({ index }) => index === hit?.index)?.box;
 		event.preventDefault();
 		cover.focus({ preventScroll: true });
-		if (!hit) return choose(null);
+		if (!hit || !box) return choose(null);
+		if (!fresh()) {
+			// 초점을 잃은 칸이 그 자리에서 글이나 수를 확정했다. 한글을 조합하던 중이면 늘 그렇다.
+			missed = { index: hit.index, items: items() };
+			return;
+		}
 		const previous = pick;
 		choose(hit.index);
-		const box = selected();
-		if (box) {
-			drag = { ...hit, ...p, pointer: event.pointerId, box, previous };
-			busy?.(true);
-		}
+		drag = { ...hit, ...p, pointer: event.pointerId, box, previous, moved: false };
+		busy?.(true);
 	}, options);
 
 	function move(event: PointerEvent) {
@@ -191,6 +209,7 @@ export function bindLayoutTools(frame: HTMLIFrameElement, actions: Pick<EditorAc
 		if (!p || !view.segment || p.width !== drag.width || p.height !== drag.height) return cancel();
 		const delta = { x: p.x - drag.x, y: p.y - drag.y };
 		const rect = dragBox(drag.box, drag.corner, delta, grid, sceneSpace(view.deck.canvas, view.segment));
+		drag.moved ||= !unchanged(drag.box, rect);
 		const command = send(rect);
 		if (!command) return cancel();
 		show(rect);

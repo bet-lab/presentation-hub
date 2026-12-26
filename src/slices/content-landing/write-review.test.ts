@@ -57,6 +57,16 @@ it('불완전한 변경 목록, 알 수 없는 모드와 중단 기록에는 확
 	}
 });
 
+it.each([
+	['finals/2026-12-28-1a2b3c4d/final.json', true], ['finals/2026-12-28-1a2b3c4d/deck.html', true], ['finals/2026-12-28-1a2b3c4d/deck.json', true],
+	['finals/2026-12-28-1a2b3c4d/cover.webp', true], ['finals/2026-12-28-1a2b3c4d/memo.txt', false], ['finals/2026-12-28-1a2b3c4d/cover.svg', false],
+	['finals/2026-12-28-1a2b3c4d/old/deck.json', false], ['finals/talk/final.json', false], ['finals/final.json', false]
+])('최종본은 허브가 만드는 파일만 검토한다 (%s)', (path, visible) => {
+	const input = edits();
+	input.changes[1].path = input.paths[1] = path;
+	expect(reviewTag(input, false) !== null).toBe(visible);
+});
+
 it('시험 자원은 시험 허가가 있을 때만 검토하고 사적인 파일 경로가 섞이면 전체를 보류한다', () => {
 	const input = edits();
 	input.paths[0] = input.changes[0].path = 'write-tests/one.json';

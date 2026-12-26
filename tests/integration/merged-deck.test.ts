@@ -298,6 +298,25 @@ it('따라잡기는 어긋난 덱만 다시 합친다. 옮겨진 구간도 한�
 	expect(sidesOf(await readFile(join(f.work, at('broken')), 'utf8'))).toEqual([broken, file('broken', live)[at('broken')]]);
 }, 240_000);
 
+it('두 쪽이 덱을 다른 들여쓰기로 적었어도 따라잡기는 구간마다 합치고, 둘 다 고친 줄만 고르게 한다', async () => {
+	const at = (id: string) => 'decks/' + id + '/deck.json';
+	const three = (id: string): DeckJson => JSON.parse(format({ ...deck(plain('a'), plain('b'), plain('c')), id }));
+	// 에이전트가 직접 쓴 덱은 탭으로 들여 쓰고, 화면에서 저장한 덱은 두 칸으로 들여 쓴다. 그래서 줄로는 파일 전체가 다르다.
+	const tabs = (value: DeckJson) => JSON.stringify(value, null, '\t') + '\n';
+	const f = await openChanges(start(), { [at('near')]: tabs(three('near')), [at('same')]: tabs(three('same')) });
+	const live = (id: string) => edit(three(id), sub('라이브의 부제'), 'b');
+	const mine = (id: string) => edit(three(id), sub('실험의 부제'), 'c');
+	await f.commitLive({ [at('near')]: format(live('near')), [at('same')]: format(edit(live('same'), title('라이브의 제목'))) });
+	await f.edit({ [at('near')]: tabs(mine('near')), [at('same')]: tabs(edit(mine('same'), title('실험의 제목'))) });
+
+	expect(await f.command('catchup')).toMatchObject({ status: 200, body: { unresolved: [{ path: at('same'), kind: 'text' }] } });
+	expect(await readFile(join(f.work, at('near')), 'utf8')).toBe(format(edit(live('near'), sub('실험의 부제'), 'c')));
+	const text = await readFile(join(f.work, at('same')), 'utf8');
+	expect(sidesOf(text).map((side) => side.trim())).toEqual(['"title": "실험의 제목",', '"title": "라이브의 제목",']);
+	const solved = text.replace(/^<{7} HEAD\n([^]*?)^={7}\n[^]*?^>{7} [0-9a-f]{40}\n/m, '$1');
+	expect(solved).toBe(format(edit(edit(live('same'), sub('실험의 부제'), 'c'), title('실험의 제목'))));
+}, 240_000);
+
 it('두 기기가 엇갈려 합친 이력에서도 어긋난 구간만 고르게 하고, 한쪽만 이어 고친 구간은 저절로 합친다', async () => {
 	const f = await openChanges(start());
 	await f.edit({ [path]: format(edit(start(), sub('실험 1'), 'c')) });
