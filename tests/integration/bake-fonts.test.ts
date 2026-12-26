@@ -79,6 +79,20 @@ describe('테마 글꼴의 하위 집합', () => {
 		}
 	});
 
+	it('글꼴에 없어 브라우저가 부호를 나눠 그리는 글자는 나눈 조각을 남긴다', async () => {
+		const font = await themeFont('Regular');
+		const has = (file: ReturnType<typeof woff2>, char: string) => file.hasGlyphForCodePoint(char.codePointAt(0) ?? 0);
+		// Ḿ 은 M 과 양음 부호로, Ṍ 은 글꼴에 있는 Õ 와 양음 부호로 그려진다
+		const urls = await subsetFonts({ fonts: [font], data: 'Ḿ Ṍ', js: '', css: '' });
+		const before = woff2(font.bytes);
+		const after = woff2(Buffer.from(urls[font.path].slice(PREFIX.length), 'base64'));
+		for (const char of 'ḾṌ') expect(has(before, char), char).toBe(false);
+		for (const char of ['M', '\u0301', 'Õ']) {
+			expect(has(before, char), char).toBe(true);
+			expect(has(after, char), char).toBe(true);
+		}
+	});
+
 	it('원본에도 없는 문자는 원본의 대체 글리프 윤곽을 남긴다', async () => {
 		const font = await themeFont('Regular');
 		const missing = 0x10ffff;

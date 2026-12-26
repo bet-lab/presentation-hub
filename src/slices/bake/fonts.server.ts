@@ -96,6 +96,14 @@ function characters({ data, js, css }: FontInput): string {
 			if (node.type === 'string') add(cssText(node.value));
 		});
 	});
+	// 글꼴에 ṁ 이 없으면 브라우저는 m 과 위 점으로, ố 는 ô 가 있으면 ô 와 양음 부호로 나눠 그린다. 나눌 수 있는 조각을 모두 남긴다.
+	for (const char of [...chars]) {
+		let joined = '';
+		for (const part of char.normalize('NFD')) {
+			joined = (joined + part).normalize('NFC');
+			for (const piece of part + joined) chars.add(piece);
+		}
+	}
 	return [...chars].join('');
 }
 
