@@ -14,13 +14,15 @@
 	import type { Directory } from './comparison.svelte.ts';
 	import type { ThemeMeta } from './theme.wire.ts';
 
-	let { selection, themes, directory, decks, deck, set, pair, large, total, stop, caption, status, update, choose, jump, close, copyButton }: {
+	let { selection, themes, directory, decks, deck, set, pair, large, total, stop, caption, usable, status, update, choose, jump, close, copyButton }: {
 		selection: ReturnType<typeof comparison>;
 		themes: ThemeMeta[];
 		directory: Directory | null;
 		decks: { id: string; title: string }[];
 		deck: string; set: string; pair: boolean; large: boolean;
 		total: number; stop: number; caption: (index: number) => string;
+		/** 견본을 보고 있고, 덱을 고르면 그 덱의 테마를 바꿀 수 있다 */
+		usable: boolean;
 		status: string;
 		update: (patch: Record<string, string | null>) => void;
 		choose: (id: string) => void;
@@ -29,6 +31,7 @@
 		copyButton: Snippet<[ThemeMeta]>;
 	} = $props();
 	const { selected, other, choices, rows } = $derived(selection);
+	const hint = $props.id();
 	const sets = $derived([...new Set(themes.flatMap((theme) => theme.set ? [theme.set] : []))]);
 </script>
 
@@ -52,12 +55,13 @@
 		{#if choices.length > rows.length}{@render selector()}{/if}
 	{:else}
 		<label>덱
-			<NativeSelect aria-label="비교할 덱" class="w-44" value={deck} onchange={(e) => update({ deck: e.currentTarget.value, stop: '0' })}>
+			<NativeSelect aria-label="비교할 덱" aria-describedby={usable ? hint : undefined} class={usable ? 'w-32' : 'w-44'} value={deck} onchange={(e) => update({ deck: e.currentTarget.value, stop: '0' })}>
 				<option value="">테마 견본 덱</option>
 				{#if deck && !decks.some((d) => d.id === deck)}<option value={deck}>{deck}</option>{/if}
 				{#each decks as choice (choice.id)}<option value={choice.id}>{choice.title || choice.id}</option>{/each}
 			</NativeSelect>
 		</label>
+		{#if usable}<p id={hint} class="w-28 text-2xs/3.5 text-balance text-muted-foreground">덱을 고르면 그 덱에 쓸 수 있습니다</p>{/if}
 		<label>묶음
 			<NativeSelect aria-label="묶음" class="w-36 max-sm:w-32" value={set} onchange={(e) => update({ set: e.currentTarget.value, theme: null, other: null })}>
 				<option value="">전체</option>

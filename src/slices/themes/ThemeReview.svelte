@@ -1,9 +1,11 @@
+<!-- 고른 테마의 판정. 평소에는 이름과 좋아요·싫어요만 한 줄로 두고, 이름을 누르거나 판정을 고르면 이유·상태·메모를 편다. -->
 <script lang="ts">
 	import { tick } from 'svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import { Textarea } from '$hub-ui/ui/textarea/index.ts';
 	import NativeSelect from '$hub-ui/parts/NativeSelect.svelte';
 	import ToggleButton from '$hub-ui/parts/ToggleButton.svelte';
+	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import ThumbsUp from '@lucide/svelte/icons/thumbs-up';
 	import ThumbsDown from '@lucide/svelte/icons/thumbs-down';
 	import Lock from '@lucide/svelte/icons/lock-keyhole';
@@ -12,8 +14,12 @@
 	import type { ThemeEditor } from './comparison.svelte.ts';
 	import { changed, judgement, statuses } from './comparison.client.ts';
 
-	let { theme, reasons, editor, writable }: {
+	let { theme, reasons, editor, writable, boxed, open = $bindable() }: {
 		theme: ThemeMeta; reasons: ThemeReasons; editor?: ThemeEditor; writable: boolean;
+		/** 다른 내용 사이에 놓일 때 테두리로 묶는다 */
+		boxed: boolean;
+		/** 이유·상태·메모까지 폈는지. 테마를 바꿔도 이어 간다 */
+		open: boolean;
 	} = $props();
 	let note: HTMLTextAreaElement | null = $state(null);
 	const base = $derived(editor?.base?.value ?? theme);
@@ -27,6 +33,10 @@
 
 	function edit(values: Partial<typeof fields>) {
 		editor?.change(changed(base, { ...fields, ...values }));
+	}
+	function vote(like: boolean) {
+		open = true;
+		edit({ like: fields.like === like ? null : like, reasons: [] });
 	}
 	function toggle(word: string) {
 		const current = fields.reasons;
@@ -56,19 +66,45 @@
 	{#if !writable}<Button variant="outline" onclick={() => editor?.reload()}>다시 불러오기</Button>{/if}
 {/snippet}
 
-<section aria-label={theme.name + ' 판정과 상태'} data-review={theme.id} class="review min-w-0 border border-border bg-muted p-3">
-	<div class="review-fields">
-		<div class="min-w-0 space-y-2">
-			<h2 class="text-sm font-semibold">{theme.name} 판정</h2>
-			<div class="flex flex-wrap gap-1">
-				{#each [true, false] as like (like)}
-					<ToggleButton pressed={fields.like === like} disabled={locked}
-						onclick={() => edit({ like: fields.like === like ? null : like, reasons: [] })}>
-						{#if like}<ThumbsUp />좋아요{:else}<ThumbsDown />싫어요{/if}
-					</ToggleButton>
-				{/each}
-			</div>
+{#snippet saving()}
+	<span role="status" class="flex items-center gap-1 text-2xs text-muted-foreground">
+		{#if !writable}<Lock class="size-3" />읽기 전용
+		{:else if editor?.saving}저장 중
+		{:else if editor?.saved}저장됨
+		{:else if editor?.draft}저장 전
+		{:else if open}{editor?.base ? '변경 없음' : '읽는 중'}{/if}
+	</span>
+	{#if open || editor?.draft || editor?.saving || editor?.saved}
+		<Button aria-describedby={pending ? hint : undefined} class="[@media(hover:none)]:min-h-11"
+			disabled={locked || !editor?.draft || !!editor?.remote || !!editor?.readError} onclick={() => save()}>저장</Button>
+	{/if}
+{/snippet}
+
+<section aria-label={theme.name + ' 판정과 상태'} data-review={theme.id}
+	class={['review min-w-0', boxed && 'border border-border bg-muted px-3 py-2']}>
+	<div class="flex flex-wrap items-center gap-x-4 gap-y-2">
+		<h2 class="min-w-0 max-w-full text-sm font-semibold">
+			<button type="button" aria-expanded={open} data-fold
+				class="flex min-h-control max-w-full cursor-pointer items-center gap-1.5 rounded-sm text-left hover:underline focus-visible:outline-2 focus-visible:outline-ring [@media(hover:none)]:min-h-11"
+				onclick={() => open = !open}>
+				<ChevronDown class={['size-3.5 shrink-0 text-muted-foreground', open && 'rotate-180']} aria-hidden="true" />
+				<span class="min-w-0 truncate">{theme.name} 판정</span>
+				{#if !open}<span class="inside shrink-0 text-2xs font-normal text-muted-foreground">이유 · 상태 · 메모 · 요청</span>{/if}
+			</button>
+		</h2>
+		<div class="flex gap-1">
+			{#each [true, false] as like (like)}
+				<ToggleButton pressed={fields.like === like} disabled={locked} onclick={() => vote(like)}>
+					{#if like}<ThumbsUp />좋아요{:else}<ThumbsDown />싫어요{/if}
+				</ToggleButton>
+			{/each}
 		</div>
+		{#if !open}
+			<div class="ml-auto flex items-center gap-2 empty:hidden">{@render saving()}</div>
+		{/if}
+	</div>
+	{#if open}
+	<div class="review-fields mt-2">
 		<fieldset class="min-w-0 space-y-2">
 			<legend class="font-medium">이유</legend>
 			<div class="flex flex-wrap gap-1">
@@ -97,19 +133,9 @@
 				readonly={locked} value={fields.note} oninput={(e) => edit({ note: e.currentTarget.value })}
 				class="min-h-13 resize-y py-1 font-normal" />
 		</label>
-		<div class="save flex flex-col gap-2">
-			<span role="status" class="flex items-center gap-1 text-2xs text-muted-foreground">
-				{#if !writable}<Lock class="size-3" />읽기 전용
-				{:else if editor?.saving}저장 중
-				{:else if editor?.saved}저장됨
-				{:else if editor?.draft}저장 전
-				{:else if !editor?.base}읽는 중
-				{:else}변경 없음{/if}
-			</span>
-			<Button aria-describedby={pending ? hint : undefined}
-				disabled={locked || !editor?.draft || !!editor?.remote || !!editor?.readError} onclick={() => save()}>저장</Button>
-		</div>
+		<div class="save flex flex-col gap-2">{@render saving()}</div>
 	</div>
+	{/if}
 	{#if pending}
 		{@const choice = fields.like ? '좋아요' : '싫어요'}
 		<p id={hint} data-reason-notice aria-live="polite" class="mt-3 wrap-anywhere">
@@ -142,19 +168,18 @@
 	.review { container-type: inline-size; }
 	.review-fields {
 		display: grid;
-		grid-template-columns: minmax(10rem, 13rem) minmax(13rem, 1fr) 6rem minmax(12rem, 2fr) auto;
+		grid-template-columns: minmax(13rem, 1fr) 6rem minmax(12rem, 2fr) auto;
 		align-items: start;
 		gap: 1.25rem;
 	}
 	@container (max-width: 51rem) {
+		.inside { display: none; }
 		.review-fields { grid-template-columns: 1fr auto; gap: 0.75rem; }
-		fieldset, .note, .save { grid-column: 1 / -1; }
-		label:not(.note) { grid-row: 1; grid-column: 2; }
+		.note, .save { grid-column: 1 / -1; }
 		.save { flex-direction: row; align-items: center; justify-content: space-between; }
 		.review :global(textarea) { min-height: 5.625rem; }
 	}
 	@container (max-width: 17rem) {
 		.review-fields { grid-template-columns: 1fr; }
-		label:not(.note) { grid-area: auto; }
 	}
 </style>

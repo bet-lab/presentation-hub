@@ -6,7 +6,7 @@ import { gitIn } from '../helpers/content-repo.ts';
 import { axe, readsOf } from '../helpers/hub-screen.ts';
 import { cli, restore, saveRequest } from '../helpers/library-requests.ts';
 import { button, clipboard, DECK, detail, FOURTH, judgment, SET, SITE, tabTo, test } from '../helpers/library-e2e.ts';
-import { NIGHT, openReview, PAPER, review, row, WAIT } from '../helpers/theme-e2e.ts';
+import { NIGHT, openReview, PAPER, review, row, unfoldReview, WAIT } from '../helpers/theme-e2e.ts';
 
 const ASSET = 'asset-rule-90';
 const make = '이런 장면 만들기';
@@ -339,6 +339,7 @@ test('편집기와 참고·애셋·테마 화면은 요청 부품까지 알림 �
 	] as const) {
 		lines.length = 0;
 		await page.goto(hub.url + path);
+		if (path === theme) await unfoldReview(page, NIGHT);
 		// 요청을 쓸 수 있으면 요청 부품도 목록을 읽고 알림을 듣기 시작한 뒤다.
 		await expect(ready).toBeEnabled({ timeout: WAIT });
 		expect(lines, path).toHaveLength(1);
@@ -365,6 +366,7 @@ test('외부 변경을 되돌리면 참고와 테마의 요청 단추가 켜지�
 		const memo = panel.getByRole('textbox', { name: '메모' });
 		await writeFile(outside, original + '\n');
 		await page.goto(hub.url + path);
+		if (path === theme) await unfoldReview(page, NIGHT);
 		await expect(memo).toBeVisible({ timeout: WAIT });
 		// 첫 조회와 알림 연결 뒤의 조회까지 잠긴 응답을 받아야 되돌린 것을 우연히 읽지 않는다.
 		await expect.poll(async () => reads.length > 1 && (await (await reads.at(-1)?.response())?.json())?.held, { timeout: WAIT }).toBe(true);

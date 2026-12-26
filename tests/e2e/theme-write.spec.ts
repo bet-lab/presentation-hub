@@ -11,7 +11,7 @@ import { gitIn } from '../helpers/content-repo.ts';
 import { onNextWrite, readsOf } from '../helpers/hub-screen.ts';
 import { button, test } from '../helpers/library-e2e.ts';
 import { differingPixels } from '../helpers/png.ts';
-import { choose, NIGHT, openReview, PAPER, review, row, WAIT } from '../helpers/theme-e2e.ts';
+import { choose, NIGHT, openReview, PAPER, review, row, unfoldReview, WAIT } from '../helpers/theme-e2e.ts';
 
 const path = 'themes/' + PAPER + '/theme.json';
 const api = '/api/themes/' + PAPER;
@@ -120,6 +120,7 @@ test('좋아요와 채택·은퇴가 각각 한 커밋에 남고 새 탭과 기�
 	await expect(state(page)).toHaveValue('retired', { timeout: WAIT });
 	const retired = await context.newPage();
 	await retired.goto(hub.url + screen);
+	await unfoldReview(retired);
 	await expect(state(retired)).toHaveValue('retired', { timeout: WAIT });
 	await expect(note(retired)).toHaveValue(marks.note);
 	expect(await readFile(deck, 'utf8')).toBe(bytes);
@@ -260,6 +261,7 @@ test('204 뒤에 파일과 목록을 읽지 못하면 쓰기는 잠그고 한 �
 async function readOnly(page: Page, id: string) {
 	const form = review(page, id);
 	await expect(form).toContainText('읽기 전용', { timeout: WAIT });
+	await unfoldReview(page, id);
 	for (const label of ['좋아요', '싫어요', '저장']) await expect(button(form, label)).toBeDisabled();
 	await expect(form.getByRole('textbox', { name: '메모' })).toBeDisabled();
 	await expect(form.getByRole('combobox', { name: '상태' })).toBeDisabled();
@@ -445,6 +447,7 @@ test('502로 끝난 알림을 다시 열어 그사이의 판정과 그 뒤의 �
 	let broken = true;
 	await page.route(hub.url + '/events', (route) => broken ? route.fulfill({ status: 502, body: 'Bad Gateway' }) : route.fallback());
 	await page.goto(hub.url + screen);
+	await unfoldReview(page);
 	await expect(note(page)).toBeEditable({ timeout: WAIT });
 	await otherWriter(page, '끊긴 사이 저장한 내용');
 	await expect(row(page, PAPER)).toContainText('후보');

@@ -46,6 +46,9 @@
 	let opener = '';
 	let latest = $state<string>();
 	let modal = $state(false);
+	/** 판정 칸을 폈는지. 요청의 주소로 열면 그 요청이 보이게 편다 */
+	let judging = $state(false);
+	$effect.pre(() => { if (params.has('request')) judging = true; });
 	const source = $derived({ id: generation?.id ?? null, scenes: generation?.scenes ?? [], prefix, revision });
 	const themes = $derived(catalog?.themes.toReversed() ?? []);
 	let automatic = $state.raw<{ set: string | null; id: string }>();
@@ -276,16 +279,19 @@
 {#snippet judge()}
 	{#if selected && catalog}
 		{#key selected.id}
-			<ThemeReview theme={selected} reasons={catalog.reasons} {editor} writable={session.writable(selected.id) && !errorFor(selected.id)} />
+			<ThemeReview theme={selected} reasons={catalog.reasons} {editor} writable={session.writable(selected.id) && !errorFor(selected.id)}
+				boxed={large || narrow} bind:open={judging} />
 		{/key}
-		<div class="mt-2 flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
-			{#if !params.has('request') || params.get('theme') === selected.id}
-				{@render requests({ theme: selected.id }, catalog.writable && !session.problem)}
-			{:else}
-				<p role="alert">요청의 테마를 찾을 수 없습니다.</p>
-			{/if}
-			<p class="text-xs text-muted-foreground" data-usage>쓰는 덱 · {used.map((link) => decks.find((d) => d.id === link.id)?.title || link.id).join(', ') || '없음'}</p>
-		</div>
+		{#if judging}
+			<div class="mt-2 flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+				{#if !params.has('request') || params.get('theme') === selected.id}
+					{@render requests({ theme: selected.id }, catalog.writable && !session.problem)}
+				{:else}
+					<p role="alert">요청의 테마를 찾을 수 없습니다.</p>
+				{/if}
+				<p class="text-xs text-muted-foreground" data-usage>쓰는 덱 · {used.map((link) => decks.find((d) => d.id === link.id)?.title || link.id).join(', ') || '없음'}</p>
+			</div>
+		{/if}
 	{/if}
 {/snippet}
 
@@ -295,7 +301,7 @@
 
 <div class="min-w-0 break-keep wrap-anywhere [&_button]:transition-none" data-comparison>
 	<ThemeToolbar {selection} {themes} {directory} {decks} {deck} set={params.get('set') ?? ''} {pair} {large} {total} {stop} {caption}
-		status={copied} {update} {choose} {jump} {close} {copyButton} />
+		usable={!deck && !!catalog?.deckWritable && decks.length > 0} status={copied} {update} {choose} {jump} {close} {copyButton} />
 	<div class="space-y-4 p-page">
 	{#if unread}<LoadFailure inline={!!catalog} message={unread} retry={reread} />{/if}
 	{#each errors.filter((entry) => !(large ? entry.theme === selectedId : rows.some((t) => t.id === entry.theme))) as error, i (i)}
@@ -368,7 +374,7 @@
 	@media (height >= 37.5rem) {
 		.docked {
 			position: sticky; bottom: 0; z-index: 4; max-height: 50svh; overflow-y: auto;
-			margin: 0 calc(-1 * var(--spacing-page)) calc(-1 * var(--spacing-page)); padding: 0.75rem var(--spacing-page);
+			margin: 0 calc(-1 * var(--spacing-page)) calc(-1 * var(--spacing-page)); padding: 0.5rem var(--spacing-page);
 			border-top: 1px solid var(--border); background: var(--background);
 		}
 		[data-board] :global(:is(section, button)) { scroll-margin-block: 7rem calc(var(--dock) + 0.5rem); }
