@@ -59,13 +59,20 @@ if [ -n "$https_port" ] && [ -n "$port" ]; then
 	check_port --port "$port"
 	check_port --https-port "$https_port"
 	ts=$(find_tailscale)
+	# 암호를 기다리는 사이에 그 포트의 주인이 바뀔 수 있으므로 먼저 묻고, 읽은 뒤에는 묻지 않게 -n 으로 부른다
+	if [ "$serve_sudo" = 1 ] && [ "$owned" = true ] && [ "$dry_run" = 0 ]; then
+		sudo -v || fail 'sudo 를 쓸 수 없다. 아무것도 바꾸지 않았다'
+	fi
 	status=$(serve_status "$ts")
 	use=$(printf '%s\n' "$status" | serve_use "$node_cmd" "$https_port")
 	case "$use" in
+	"funnel http://127.0.0.1:$port")
+		echo "HTTPS 포트 $https_port 가 Funnel 로 인터넷에 열려 있다. 끈다: tailscale funnel --https=$https_port off"
+		;;
 	"proxy http://127.0.0.1:$port")
 		if [ "$owned" = true ]; then
 			serve_off=("$ts" serve "--https=$https_port" off)
-			if [ "$serve_sudo" = 1 ]; then serve_off=(sudo "${serve_off[@]}"); fi
+			if [ "$serve_sudo" = 1 ]; then serve_off=(sudo -n "${serve_off[@]}"); fi
 			run "${serve_off[@]}" ||
 				fail "Serve 의 항목을 걷지 못해 멈췄다(${serve_off[*]}). $(serve_denied_hint)서비스는 그대로 두었다"
 		elif [ "$owned" = unknown ]; then

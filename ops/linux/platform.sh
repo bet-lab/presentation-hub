@@ -50,7 +50,7 @@ service_start() {
 	[ "$(systemctl --user show "$unit" -p LoadState --value)" = loaded ] ||
 		fail "systemd 가 $definition 을 읽지 않는다. 이 계정의 systemd 가 다른 설정 폴더를 쓰는지 본다(XDG_CONFIG_HOME)"
 	systemctl --user enable "$unit" >/dev/null 2>&1 || fail "부팅할 때 뜨게 걸지 못했다: systemctl --user enable $unit"
-	systemctl --user restart "$unit" || fail "서비스를 띄우지 못했다. $(log_hint)"
+	systemctl --user restart "$unit" || fail "서비스를 띄우지 못했다. uninstall.sh --name $name 으로 걷는다. $(log_hint)"
 }
 
 # 지금 서비스의 pid. 없으면 빈 값이다(systemd 는 0 으로 답한다)
@@ -60,11 +60,16 @@ service_pid() {
 	if [ "$pid" != 0 ]; then printf '%s' "$pid"; fi
 }
 
-# 그 포트를 듣는 주소를 한 줄에 하나씩 낸다. 다른 계정의 프로그램도 보인다. 모든 주소면 0.0.0.0 이나 * 다
+# 그 포트를 듣는 주소를 한 줄에 하나씩 낸다. 다른 계정의 프로그램도 보인다. 모든 주소면 0.0.0.0 이나 * 다.
+# 장치 하나에 묶은 주소에서는 %장치를, IPv6 소켓으로 묶은 IPv4 주소에서는 [::ffff:…] 를 벗겨 같은 주소로 본다
 listening_addresses() {
 	local out
 	out=$(ss -ltnH "sport = :$1") || return 1
-	printf '%s\n' "$out" | awk 'NF { sub(/:[0-9]+$/, "", $4); print $4 }'
+	printf '%s\n' "$out" | awk 'NF {
+		sub(/:[0-9]+$/, "", $4); sub(/%[^\]]*/, "", $4)
+		if ($4 ~ /^\[::ffff:[0-9.]+\]$/) $4 = substr($4, 9, length($4) - 9)
+		print $4
+	}'
 }
 
 # 127.0.0.1 의 그 포트를 듣는 프로세스의 pid 를 한 줄에 하나씩 낸다. 다른 계정의 프로세스는 pid 가 보이지 않는다

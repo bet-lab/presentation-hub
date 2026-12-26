@@ -37,9 +37,9 @@ async function remoteRepo(root: string): Promise<string> {
 	return root;
 }
 
-// 빈 홈과 가짜 명령으로 설치와 걷기의 쓰기 경로까지 실행한다. Serve 항목은 설치 전부터 있던 것이다.
-async function installation(curl = 'echo 200') {
-	const ts = await fakeTailscale(serving(18002, 'http://127.0.0.1:18001'));
+// 빈 홈과 가짜 명령으로 설치와 걷기의 쓰기 경로까지 실행한다. 주지 않으면 Serve 항목은 설치 전부터 있던 것이다.
+async function installation(curl = 'echo 200', status: unknown = serving(18002, 'http://127.0.0.1:18001')) {
+	const ts = await fakeTailscale(status);
 	const bin = dirname(ts.bin);
 	await fakeCommands(bin, {
 		uname: 'echo Darwin',
@@ -327,6 +327,41 @@ describe('서비스 틀과 설치 스크립트', () => {
 		expect(blocked.status).toBe(1);
 		expect(blocked.stderr).toContain('링크');
 		expect(await readFile(plist, 'utf8')).toBe(before);
+	});
+
+	it('걷으면 떠 있는 서비스를 내리고 정의를 지운다', async () => {
+		const { ts, plist, env, checkout, install } = await installation();
+		expect(install(await checkout('hub')).status).toBe(0);
+		expect(await readdir(ts.home)).toContain('running');
+		const r = runScript('uninstall.sh', ['--name', 'probe'], env);
+		expect(r.status, r.stderr).toBe(0);
+		expect(await readdir(ts.home)).not.toContain('running');
+		expect(existsSync(plist)).toBe(false);
+	});
+
+	// plist 가 남으면 launchd 가 다음에 로그인할 때 서비스를 다시 띄워 그 프로그램과 포트를 겨룬다
+	it('띄우는 사이에 다른 프로그램이 --port 를 차지하면 서비스를 내리고 plist 도 지운다', async () => {
+		const { ts, plist, checkout, install } = await installation('exit 7', {});
+		await fakeCommands(dirname(ts.bin), {
+			lsof: 'echo 77', sleep: '', netstat: 'if [ -f "$HOME/running" ]; then echo "tcp4 0 0 *.18001 *.* LISTEN"; fi'
+		});
+		const r = install(await checkout('hub'));
+		expect(r.status).toBe(1);
+		expect(r.stderr).toContain('다른 프로그램이 이미 쓰는 포트다: 127.0.0.1:18001');
+		expect(await readdir(ts.home)).toContain('stopped');
+		expect(existsSync(plist)).toBe(false);
+	});
+
+	it.each([
+		['다른 기기에서 닿는 주소에서 듣는 프로그램이 있으면 멈춘다', '*.18002 *.* LISTEN', 1],
+		['이 기기 안에서만 듣는 프로그램은 막지 않는다', '127.0.0.1.18002 *.* LISTEN', 0],
+		['그 포트를 쓰는 나가는 연결은 막지 않는다', '100.64.0.1.18002 192.0.2.7.443 ESTABLISHED', 0]
+	])('HTTPS 포트에서 %s', async (_rule, connection, status) => {
+		const { ts, checkout, install } = await installation('echo 200', {});
+		await writeFile(join(ts.home, 'ports'), `tcp4 0 0 ${connection}\n`);
+		const r = install(await checkout('hub'));
+		expect(r.status, r.stderr).toBe(status);
+		expect((await ts.calls()).filter((call) => call.startsWith('serve --bg'))).toHaveLength(status === 0 ? 1 : 0);
 	});
 
 	it('설치와 모의 실행이 대소문자·한글 조합·링크를 실제 허브와 내용 폴더의 이름으로 기록한다', async () => {

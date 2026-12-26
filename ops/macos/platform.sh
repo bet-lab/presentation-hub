@@ -40,7 +40,7 @@ service_start() {
 			sleep 0.2
 		done
 	fi
-	launchctl bootstrap "$domain" "$definition"
+	launchctl bootstrap "$domain" "$definition" || fail "서비스를 띄우지 못했다. uninstall.sh --name $name 으로 걷는다. $(log_hint)"
 }
 
 # 지금 서비스의 pid. 없으면 빈 값이다

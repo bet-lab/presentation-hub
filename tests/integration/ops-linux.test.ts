@@ -19,7 +19,7 @@ const FREE = {};
 const DURING = 'during() { if [ -f "$HOME/during-$1" ]; then sh "$HOME/during-$1"; fi; }';
 
 /** 127.0.0.1:18001 로 온 연결을 받는 주소. 다른 프로그램이 여기서 들으면 허브는 그 포트를 묶지 못한다 */
-const COVERS = '^(127\\.0\\.0\\.1|0\\.0\\.0\\.0|\\*):18001( |$)';
+const COVERS = '^(127\\.0\\.0\\.1|0\\.0\\.0\\.0(%[a-z0-9]+)?|\\[::ffff:127\\.0\\.0\\.1\\]|\\*):18001( |$)';
 
 /**
  * ss 의 대역. 홈의 ports 에 다른 프로그램이 듣는 곳을 "<주소>:<포트> <프로세스>" 로 한 줄씩 적는다.
@@ -75,15 +75,24 @@ async function installation(status: unknown = FREE) {
 		'systemd-analyze': `case "$*" in "--user --man=no verify "*/${UNIT}) ;; *) echo "예상 밖의 인자: $*" >&2; exit 2 ;; esac
 if [ "\${REJECT_UNIT-}" = 1 ]; then cat "$4" >&2; exit 1; fi`,
 		ss: SS,
-		// 부를 수 있는지 묻는 명령은 실제로 부를 명령과 같아야 한다. 암호를 묻는 사이에 다른 일이 일어날 수 있다
+		// 암호를 묻는 사이에 다른 일이 일어날 수 있다. -l 은 암호를 묻지 않고 답하기도 하고(sudoers 의 listpw 기본값), -n 은
+		// 암호가 필요하면 묻지 않고 실패한다. 부를 수 있는지 묻는 명령은 실제로 부를 명령과 같아야 한다
 		sudo: `${DURING}
-if [ ! -f "$HOME/authenticated" ]; then during prompt; touch "$HOME/authenticated"; fi
-if [ "$1" = -l ]; then [ "\${SUDO-1}" = 1 ] && [ "$*" = "-l ${ts.bin} serve --bg --https=18002 ${TARGET}" ]; exit; fi
+ask() { if [ ! -f "$HOME/authenticated" ]; then during prompt; touch "$HOME/authenticated"; fi; }
+case "$1" in
+-v) ask; exit ;;
+-l) [ "\${SUDO-1}" = 1 ] && [ "$*" = "-l ${ts.bin} serve --bg --https=18002 ${TARGET}" ]; exit ;;
+-n) [ -f "$HOME/authenticated" ] || { echo 'sudo: a password is required' >&2; exit 1; } ;;
+*) echo "확인과 변경 사이에 암호를 물을 수 있다: $*" >&2; exit 2 ;;
+esac
+shift
 printf '%s\\n' "$*" >> "$HOME/sudo"
 "$@"`,
 		curl: `[ "\${CURL-1}" = 1 ] || exit 7
 echo 200`,
 		sleep: '',
+		// PATH 에서 먼저 찾히는 다른 판의 Node. 빌드가 이것으로 돌면 안 된다
+		node: 'echo v0.0.0',
 		// 셸 설정 없이 깐 Node 로는 pnpm 이 제 실행 파일의 "env node" 를 찾지 못한다
 		pnpm: `${DURING}
 command -v node >> "$HOME/built"; during build`
@@ -100,17 +109,21 @@ command -v node >> "$HOME/built"; during build`
 	/** 그 순간에 다른 사람이 하는 일을 적는다 */
 	const during = (moment: 'build' | 'start' | 'prompt', script: string): Promise<void> =>
 		writeFile(join(ts.home, 'during-' + moment), script);
-	/** 빌드하는 사이에, 또는 빌드 뒤에 sudo 가 암호를 다시 묻는 사이에 다른 사람이 Serve 를 그 상태로 바꾼다 */
-	const reserve = async (moment: 'build' | 'prompt', status: unknown): Promise<void> => {
+	/** 빌드하는 사이에 sudo 의 확인이 만료되고, 암호를 다시 묻는 사이에 그 일이 일어난다 */
+	const duringSecondPrompt = async (script: string): Promise<void> => {
+		await writeFile(join(ts.home, 'later'), script);
+		await during('build', 'rm -f "$HOME/authenticated"; cp "$HOME/later" "$HOME/during-prompt"');
+	};
+	/** 다른 사람이 Serve 를 그 상태로 바꾸는 일 */
+	const reservation = async (status: unknown): Promise<string> => {
 		const next = join(ts.home, 'next.json');
 		await writeFile(next, JSON.stringify(status));
-		const change = `cp '${next}' '${join(bin, 'status.json')}'`;
-		await during('build', moment === 'build' ? change : `rm -f "$HOME/authenticated"; echo "${change}" > "$HOME/during-prompt"`);
+		return `cp '${next}' '${join(bin, 'status.json')}'`;
 	};
 	/** Serve 를 바꾼 명령만 */
 	const changes = async (): Promise<string[]> => (await ts.calls()).filter((call) => call !== 'serve status --json');
 	return {
-		ts, env, hub, install, uninstall, lines, occupy, during, reserve, changes,
+		ts, env, hub, install, uninstall, lines, occupy, during, duringSecondPrompt, reservation, changes,
 		state: stateDir('linux', ts.home), unit: join(ts.home, '.config/systemd/user', UNIT)
 	};
 }
@@ -260,7 +273,9 @@ describe('Linux 서비스 틀과 설치 스크립트', () => {
 		['내 다른 프로그램이 127.0.0.1 에서', '127.0.0.1:18001 users:(("python3",pid=77,fd=3))'],
 		['다른 계정이 127.0.0.1 에서', '127.0.0.1:18001'],
 		['다른 계정이 모든 주소에서', '0.0.0.0:18001'],
-		['다른 계정이 IPv6 까지 모든 주소에서', '*:18001']
+		['다른 계정이 IPv6 까지 모든 주소에서', '*:18001'],
+		['다른 계정이 IPv6 소켓으로 127.0.0.1 에서', '[::ffff:127.0.0.1]:18001'],
+		['다른 계정이 한 장치의 모든 주소에서', '0.0.0.0%lo:18001']
 	] as const;
 
 	it.each(others)('%s 듣는 --port 이면 빌드하지 않고 멈춘다', async (_who, listener) => {
@@ -291,20 +306,74 @@ describe('Linux 서비스 틀과 설치 스크립트', () => {
 		...others.map(([who, listener]) => [who, listener, '1'] as const),
 		['HTTP 로 답하지 않는 프로그램이 모든 주소에서', '0.0.0.0:18001', '0'] as const
 	])('띄우는 사이에 %s 그 포트를 차지하면 서비스를 내리고 Serve 에 잇지 않는다', async (_who, listener, answers) => {
-		const { ts, env, install, during, changes } = await installation();
+		const { ts, env, install, during, changes, unit } = await installation();
 		await during('start', `echo '${listener}' > "$HOME/ports"`);
 		env.CURL = answers;
 		const r = install();
 		expect(r.status).toBe(1);
 		expect(r.stderr).toContain('다른 프로그램이 이미 쓰는 포트다: 127.0.0.1:18001');
-		expect(r.stderr).toContain('서비스를 내렸다');
-		expect((await readdir(ts.home)).filter((entry) => ['enabled', 'running'].includes(entry))).toEqual([]);
+		expect(r.stderr).toContain('서비스를 내렸다. 다른 --port 를 고른다');
+		// 정의를 남기면 macOS 는 다음에 로그인할 때 다시 띄운다
+		expect((await readdir(ts.home)).filter((entry) => ['loaded', 'enabled', 'running'].includes(entry))).toEqual([]);
+		await expect(stat(unit)).rejects.toMatchObject({ code: 'ENOENT' });
 		expect(await changes()).toEqual([]);
+	});
+
+	it('다른 프로그램에 포트를 뺏겨 다시 뜨기를 기다리는 사이라 pid 가 없어도 서비스를 내린다', async () => {
+		const { ts, install, during, changes } = await installation();
+		await during('start', 'echo 0.0.0.0:18001 > "$HOME/ports"');
+		await fakeCommands(dirname(ts.bin), { curl: 'rm -f "$HOME/running"; echo 200' });
+		const r = install();
+		expect(r.status).toBe(1);
+		expect(r.stderr).toContain('서비스를 내렸다');
+		expect(await readdir(ts.home)).not.toContain('enabled');
+		expect(await changes()).toEqual([]);
+	});
+
+	it('서비스가 떴는데 답하지 않으면 남은 것과 걷는 법을 알리고 Serve 에 잇지 않는다', async () => {
+		const { env, install, changes } = await installation();
+		env.CURL = '0';
+		const r = install();
+		expect(r.status).toBe(1);
+		expect(r.stderr).toContain(`${TARGET} 에서 답하지 않는다. 서비스는 올라가 있다. 걷으려면 uninstall.sh --name probe`);
+		expect(await changes()).toEqual([]);
+	});
+
+	it('다시 설치할 때 다른 프로그램이 --port 를 쓰면, 남은 Serve 항목이 그 프로그램을 테일넷에 연다고 알린다', async () => {
+		for (const moment of ['before', 'start'] as const) {
+			const { ts, install, occupy, during, lines, changes } = await installation(serving(18002, TARGET));
+			await writeRecord('linux', ts.home, { port: 18001, httpsPort: 18002, serveOwned: true });
+			if (moment === 'before') await occupy('0.0.0.0:18001');
+			else await during(moment, 'echo 0.0.0.0:18001 > "$HOME/ports"');
+			const r = install();
+			expect(r.status, moment).toBe(1);
+			expect(r.stderr).toContain('다른 프로그램이 이미 쓰는 포트다: 127.0.0.1:18001');
+			expect(r.stderr).toContain('HTTPS 포트 18002 로 그 프로그램이 테일넷에 열려 있다');
+			// 설치한 이름의 포트는 그대로 바꿀 수 없으므로 먼저 걷게 한다
+			expect(r.stderr).toContain('uninstall.sh --name probe 로 걷고 다른 --port 로 설치한다');
+			// 빌드 전에 멈출 때는 도는 서비스를 내리지 않는다
+			const journal = await lines('journal');
+			if (moment === 'before') expect(journal).toEqual([]);
+			else expect(journal).toContain(`disable --now ${UNIT}`);
+			expect(await changes()).toEqual([]);
+		}
+	});
+
+	it('한 번 잘못 읽은 것으로 서비스를 내리지 않는다', async () => {
+		const { ts, install, during, lines } = await installation();
+		// 띄운 직후 한 번은 다른 프로그램이 듣는 것으로 보이고, 1초 뒤에는 사라진다
+		await during('start', 'echo 0.0.0.0:18001 > "$HOME/ports"');
+		await fakeCommands(dirname(ts.bin), { sleep: '[ "$1" = 1 ] && rm -f "$HOME/ports"' });
+		const r = install();
+		expect(r.status).toBe(1);
+		expect(r.stderr).toContain('서비스는 올라가 있다');
+		expect(await lines('journal')).toEqual(['daemon-reload', `enable ${UNIT}`, `restart ${UNIT}`]);
 	});
 
 	it.each([
 		['다른 계정이 모든 주소에서', '0.0.0.0:18002'],
 		['다른 계정이 IPv6 까지 모든 주소에서', '*:18002'],
+		['다른 계정이 IPv6 의 모든 주소에서만', '[::]:18002'],
 		// 백그라운드로 걸지 않은 tailscale serve 는 상태의 TCP·Web 이 아니라 Foreground 에 있지만 듣는 곳은 보인다
 		['tailscale 이 이 기기의 테일넷 주소에서', '100.64.0.1:18002'],
 		['tailscale 이 이 기기의 테일넷 IPv6 주소에서', '[fd7a:115c:a1e0::1]:18002']
@@ -317,13 +386,15 @@ describe('Linux 서비스 틀과 설치 스크립트', () => {
 			expect(r.status, moment).toBe(1);
 			expect(r.stderr).toContain('HTTPS 포트 18002 에서 다른 프로그램이 이미 듣는다');
 			expect((await lines('built')).length).toBe(moment === 'before' ? 0 : 2);
+			// 띄운 뒤에 멈추면 걷는 법을 알린다
+			if (moment === 'build') expect(r.stderr).toContain('uninstall.sh --name probe');
 			expect(await changes()).toEqual([]);
 		}
 	});
 
 	it('다른 기기에서 닿지 않는 곳에서만 듣는 프로그램은 --https-port 를 막지 않고, 이미 이은 항목을 듣는 tailscale 은 남으로 보지 않는다', async () => {
 		const local = await installation();
-		await local.occupy('127.0.0.1:18002', '[::1]:18002', '127.0.0.53%lo:18002', '100.64.0.1:18001');
+		await local.occupy('127.0.0.1:18002', '[::1]:18002', '[::1]%lo:18002', '127.0.0.53%lo:18002', '[::ffff:127.0.0.1]:18002', '100.64.0.1:18001');
 		const r = local.install();
 		expect(r.status, r.stderr).toBe(0);
 		expect(await local.changes()).toEqual([`serve --bg --https=18002 ${TARGET}`]);
@@ -346,17 +417,86 @@ describe('Linux 서비스 틀과 설치 스크립트', () => {
 
 	it.each([
 		['빌드하는', 'build', []],
+		['서비스를 띄우는', 'start', []],
 		['빌드 뒤에 sudo 가 암호를 다시 묻는', 'prompt', ['--serve-sudo']]
 	] as const)('%s 사이에 다른 사람이 그 HTTPS 포트를 이으면 덮어쓰지 않는다', async (_when, moment, args) => {
-		const { install, reserve, changes, lines } = await installation();
-		await reserve(moment, serving(18002, 'http://127.0.0.1:3000'));
+		const { install, during, duringSecondPrompt, reservation, changes, lines } = await installation();
+		const change = await reservation(serving(18002, 'http://127.0.0.1:3000'));
+		await (moment === 'prompt' ? duringSecondPrompt(change) : during(moment, change));
 		const r = install(...args);
 		expect(r.status).toBe(1);
 		expect(r.stderr).toContain('HTTPS 포트 18002 를 이미 다른 대상이 쓴다');
-		// 서비스는 이미 떠 있으므로 걷는 법을 알린다
-		expect(r.stderr).toContain('uninstall.sh --name probe');
+		// 띄운 뒤에 멈추면 걷는 법을 알리고, 띄우기 전에 알면 띄우지 않는다
+		if (moment === 'build') expect(await lines('journal')).toEqual([]);
+		else expect(r.stderr).toContain('uninstall.sh --name probe');
 		expect(await changes()).toEqual([]);
 		expect(await lines('sudo')).toEqual([]);
+	});
+
+	it.each([
+		['--port 를', '0.0.0.0:18001', '다른 프로그램이 이미 쓰는 포트다: 127.0.0.1:18001'],
+		['--https-port 를', '0.0.0.0:18002', 'HTTPS 포트 18002 에서 다른 프로그램이 이미 듣는다']
+	])('sudo 가 암호를 다시 묻는 사이에 다른 프로그램이 %s 차지하면 Serve 에 잇지 않는다', async (_port, listener, message) => {
+		const { install, duringSecondPrompt, changes, lines } = await installation();
+		await duringSecondPrompt(`echo ${listener} > "$HOME/ports"`);
+		const r = install('--serve-sudo');
+		expect(r.status).toBe(1);
+		expect(r.stderr).toContain(message);
+		expect(await changes()).toEqual([]);
+		expect(await lines('sudo')).toEqual([]);
+	});
+
+	/** 두 Serve 상태를 합친다 */
+	const both = (a: unknown, b: unknown): unknown => {
+		const [x, y] = [a, b] as { TCP: object; Web: object }[];
+		return { TCP: { ...x?.TCP, ...y?.TCP }, Web: { ...x?.Web, ...y?.Web } };
+	};
+	const elsewhere = serving(8443, 'http://localhost:18001');
+	it.each([
+		['다른 HTTPS 포트에', elsewhere, 'HTTPS 포트 8443'],
+		['경로 하나에', { TCP: { 443: { HTTPS: true } }, Web: { 'hub.example.test:443': { Handlers: {
+			'/': { Proxy: 'http://127.0.0.1:3000' }, '/old': { Proxy: 'https+insecure://127.0.0.1:18001/old' }
+		} } } }, 'HTTPS 포트 443'],
+		['TCP 로', { TCP: { 2222: { TCPForward: '127.0.0.1:18001' } } }, 'TCP 포트 2222'],
+		['백그라운드로 걸지 않은 serve 에', { Foreground: { session: elsewhere } }, 'HTTPS 포트 8443'],
+		['테일넷의 서비스에', { Services: { 'svc:docs': elsewhere } }, 'HTTPS 포트 8443']
+	])('그 --port 로 이어지는 Serve 항목이 %s 이미 있으면, 허브가 뜻하지 않은 주소로 열리지 않게 멈춘다', async (_where, status, named) => {
+		const { install, lines, changes } = await installation(status);
+		const r = install();
+		expect(r.status).toBe(1);
+		expect(r.stderr).toContain(`127.0.0.1:18001 로 이어지는 Serve 항목이 이미 있다(${named}). 다른 --port 를 고른다`);
+		expect(await lines('built')).toEqual([]);
+		expect(await changes()).toEqual([]);
+	});
+
+	it('이미 설치한 허브에 누가 항목을 더 이어 두었으면 다시 설치하며 알리기만 하고, 인터넷에 열렸으면 멈춘다', async () => {
+		const extra = both(serving(18002, TARGET), elsewhere) as object;
+		const noted = await installation({ ...extra, AllowFunnel: { 'hub.example.test:8443': false } });
+		await writeRecord('linux', noted.ts.home, { port: 18001, httpsPort: 18002, serveOwned: true });
+		const r = noted.install();
+		expect(r.status, r.stderr).toBe(0);
+		expect(r.stderr).toContain('이 허브로 이어지는 Serve 항목이 더 있다(HTTPS 포트 8443)');
+
+		const open = await installation({ ...extra, AllowFunnel: { 'hub.example.test:8443': true } });
+		await writeRecord('linux', open.ts.home, { port: 18001, httpsPort: 18002, serveOwned: true });
+		const refused = open.install();
+		expect(refused.status).toBe(1);
+		expect(refused.stderr).toContain('인터넷에 열린 Serve 항목이 있다(HTTPS 포트 8443)');
+		expect(await open.lines('built')).toEqual([]);
+	});
+
+	it('다른 기기의 같은 포트로 이어지는 항목은 막지 않는다', async () => {
+		const { install, changes } = await installation(serving(8443, 'http://192.0.2.7:18001'));
+		const r = install();
+		expect(r.status, r.stderr).toBe(0);
+		expect(await changes()).toEqual([`serve --bg --https=18002 ${TARGET}`]);
+	});
+
+	it('설치하기 전부터 있던 항목을 쓰면 걷을 때도 남는다고 알린다', async () => {
+		const { install } = await installation(serving(18002, TARGET));
+		const r = install();
+		expect(r.status, r.stderr).toBe(0);
+		expect(r.stderr).toContain('이 설치가 만든 항목이 아니어서 걷을 때도 그대로 둔다');
 	});
 
 	it('Serve 에 더한 직후 설치가 끊겨도, 다시 설치하고 걷을 때 그 항목을 제 것으로 안다', async () => {
@@ -389,11 +529,17 @@ describe('Linux 서비스 틀과 설치 스크립트', () => {
 	it('다른 대상이 쓰는 HTTPS 포트와 다른 포트로 설치된 이름에서는 아무것도 바꾸지 않고 멈춘다', async () => {
 		// 이 허브로 이어져도 Funnel 로 인터넷에 열린 항목은 테일넷 전용이 아니다
 		const funnel = { ...serving(18002, TARGET) as object, AllowFunnel: { 'hub.example.test:18002': true } };
-		for (const status of [serving(18002, 'http://127.0.0.1:3000'), funnel]) {
+		for (const [status, message] of [
+			[serving(18002, 'http://127.0.0.1:3000'), 'HTTPS 포트 18002 를 이미 다른 대상이 쓴다'],
+			// 웹이 아닌 항목과, 대상은 같아도 HTTPS 가 아닌 항목
+			[{ TCP: { 18002: { TCPForward: '127.0.0.1:5432' } } }, 'HTTPS 포트 18002 를 이미 다른 대상이 쓴다'],
+			[{ ...serving(18002, TARGET) as object, TCP: { 18002: { HTTP: true } } }, 'HTTPS 포트 18002 를 이미 다른 대상이 쓴다'],
+			[funnel, 'HTTPS 포트 18002 가 Funnel 로 인터넷에 열려 있다. 먼저 끈다: tailscale funnel --https=18002 off']
+		] as const) {
 			const taken = await installation(status);
 			const refused = taken.install();
 			expect(refused.status).toBe(1);
-			expect(refused.stderr).toContain('HTTPS 포트 18002 를 이미 다른 대상이 쓴다');
+			expect(refused.stderr).toContain(message);
 			expect(await taken.ts.calls()).toEqual(['serve status --json']);
 			expect(await taken.lines('journal')).toEqual([]);
 		}
@@ -422,6 +568,7 @@ esac
 		const blocked = install();
 		expect(blocked.status).toBe(1);
 		expect(blocked.stderr).toContain('--serve-sudo 를 붙여 다시 돌린다');
+		expect(blocked.stderr).toContain('uninstall.sh --name probe');
 		expect(JSON.parse(await readFile(join(state, 'service.json'), 'utf8'))).toMatchObject({ serveOwned: false });
 
 		await writeFile(ts.bin, allowed);
@@ -462,6 +609,47 @@ esac
 		expect(await readFile(join(state, 'data/keep'), 'utf8')).toBe('A');
 		expect(await readdir(state)).not.toContain('service.json');
 		expect((await lines('journal')).at(-1)).toBe(`reset-failed ${UNIT}`);
+	});
+
+	it('걷을 때 sudo 가 암호를 묻는 사이에 다른 사람이 그 HTTPS 포트를 이으면 그 항목을 걷지 않는다', async () => {
+		const { ts, install, uninstall, during, reservation, changes, lines } = await installation(serving(18002, TARGET));
+		await writeRecord('linux', ts.home, { port: 18001, httpsPort: 18002, serveOwned: true });
+		expect(install().status).toBe(0);
+		await during('prompt', await reservation(serving(18002, 'http://127.0.0.1:3000')));
+		const r = uninstall('--serve-sudo');
+		expect(r.status, r.stderr).toBe(0);
+		expect(r.stdout).toContain('HTTPS 포트 18002 는 이 서비스의 대상이 아니라 그대로 둔다');
+		expect(await changes()).toEqual([]);
+		expect(await lines('sudo')).toEqual([]);
+	});
+
+	it('걷는 서비스가 Funnel 로 인터넷에 열려 있으면 항목이 남아 있다고 알린다', async () => {
+		const { ts, uninstall, changes } = await installation({
+			...serving(18002, TARGET) as object, AllowFunnel: { 'hub.example.test:18002': true }
+		});
+		await writeRecord('linux', ts.home, { port: 18001, httpsPort: 18002, serveOwned: true });
+		const r = uninstall();
+		expect(r.status, r.stderr).toBe(0);
+		expect(r.stdout).toContain('HTTPS 포트 18002 가 Funnel 로 인터넷에 열려 있다. 끈다: tailscale funnel --https=18002 off');
+		expect(await changes()).toEqual([]);
+	});
+
+	it('띄우지 못했거나 띄운 뒤에 멈추면 걷는 법을 알리고, 아무것도 바꾸지 않았다고 하지 않는다', async () => {
+		const restart = await installation();
+		await fakeCommands(dirname(restart.ts.bin), { systemctl: SYSTEMCTL.replace('during start ;;', 'exit 1 ;;') });
+		const failed = restart.install();
+		expect(failed.status).toBe(1);
+		expect(failed.stderr).toContain('서비스를 띄우지 못했다');
+		expect(failed.stderr).toContain('uninstall.sh --name probe');
+
+		const unread = await installation();
+		await unread.during('start', `rm -f '${join(dirname(unread.ts.bin), 'status.json')}'`);
+		await writeFile(unread.ts.bin, (await readFile(unread.ts.bin, 'utf8')) + '[ -f "$here/status.json" ]\n');
+		const r = unread.install();
+		expect(r.status).toBe(1);
+		expect(r.stderr).toContain('Serve 상태를 읽지 못했다');
+		expect(r.stderr).toContain('uninstall.sh --name probe');
+		expect(r.stderr).not.toContain('아무것도 바꾸지 않았다');
 	});
 
 	it('서비스를 내리지 못했거나 사용자 systemd 에 닿지 못하면 정의와 기록을 남기고 멈춘다', async () => {

@@ -65,12 +65,13 @@ serve_denied_hint() {
 # `tailscale serve status --json` 을 읽는다($1 은 tailscale). 읽지 못하면 쓰임을 모르는 것이므로 멈춘다
 serve_status() {
 	local out
-	out=$("$1" serve status --json) || fail 'Serve 상태를 읽지 못했다(tailscale serve status --json). 아무것도 바꾸지 않았다'
+	out=$("$1" serve status --json) || fail "Serve 상태를 읽지 못했다(tailscale serve status --json)${left:-. 아무것도 바꾸지 않았다}"
 	printf '%s\n' "$out"
 }
 
 # `tailscale serve status --json` 에서 HTTPS 포트 $2 의 쓰임을 본다($1 은 쓸 node). 표준 입력으로 상태를 받는다.
-# 답: free(아무도 쓰지 않음) | proxy <대상>(그 포트가 경로 / 하나에서 http://127.0.0.1:<포트> 로만 이어진다) | taken <설명>
+# 답: free(아무도 쓰지 않음) | proxy <대상>(그 포트가 경로 / 하나에서 http://127.0.0.1:<포트> 로만 이어진다) |
+# funnel <대상>(그렇게 이어지는데 Funnel 로 인터넷에도 열려 있다) | taken <설명>
 serve_use() {
 	"$1" -e '
 		const port = process.argv[1];
@@ -83,9 +84,35 @@ serve_use() {
 			const handlers = web.length === 1 ? Object.entries(web[0][1].Handlers ?? {}) : [];
 			const proxy = handlers.length === 1 && handlers[0][0] === "/" ? handlers[0][1].Proxy : undefined;
 			const local = typeof proxy === "string" ? /^http:\/\/127\.0\.0\.1:(\d+)\/?$/.exec(proxy) : null;
-			const funnel = Object.keys(status.AllowFunnel ?? {}).some((hostPort) => hostPort.endsWith(":" + port));
-			if (tcp?.HTTPS === true && local !== null && !funnel) return console.log("proxy http://127.0.0.1:" + local[1]);
+			const funnel = Object.entries(status.AllowFunnel ?? {}).some(([hostPort, open]) => open && hostPort.endsWith(":" + port));
+			if (tcp?.HTTPS === true && local !== null) return console.log((funnel ? "funnel" : "proxy") + " http://127.0.0.1:" + local[1]);
 			console.log("taken " + JSON.stringify({ tcp, web: Object.fromEntries(web) }));
 		});
 	' "$2"
+}
+
+# `tailscale serve status --json` 에서 HTTPS 포트 $2 의 항목 말고 이 기기의 포트 $3 으로 이어지는 것을 한 줄에 하나씩 낸다($1 은 쓸
+# node). 표준 입력으로 상태를 받는다. 백그라운드로 걸지 않은 serve 와 테일넷의 서비스도 본다.
+# 답: tailnet <자리> | funnel <자리>(인터넷에도 열려 있다)
+serve_links() {
+	"$1" -e '
+		const [own, port] = process.argv.slice(1);
+		let text = "";
+		process.stdin.setEncoding("utf8").on("data", (s) => (text += s)).on("end", () => {
+			const status = text.trim() === "" ? {} : JSON.parse(text);
+			const here = (target) => /^(?:[a-z+]+:\/\/)?(?:localhost|127\.0\.0\.1|0\.0\.0\.0):(\d+)(?:\/|$)/i.exec(target ?? "")?.[1] === port;
+			const links = new Set();
+			for (const config of [status, ...Object.values(status.Services ?? {}), ...Object.values(status.Foreground ?? {})]) {
+				const open = (at) => Object.entries(config.AllowFunnel ?? {}).some(([hostPort, on]) => on && hostPort.endsWith(":" + at));
+				const add = (kind, at) => links.add((open(at) ? "funnel " : "tailnet ") + kind + " 포트 " + at);
+				for (const [at, tcp] of Object.entries(config.TCP ?? {})) if (here(tcp.TCPForward)) add("TCP", at);
+				for (const [hostPort, site] of Object.entries(config.Web ?? {})) {
+					const at = hostPort.slice(hostPort.lastIndexOf(":") + 1);
+					if (config === status && at === own) continue;
+					if (Object.values(site.Handlers ?? {}).some((handler) => here(handler.Proxy))) add("HTTPS", at);
+				}
+			}
+			for (const link of links) console.log(link);
+		});
+	' "$2" "$3"
 }
