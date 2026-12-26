@@ -13,6 +13,9 @@ const loose = {
 	v: 1, id: 'site-loose', kind: 'site', title: '잘못 모은 화면', tags: [], media: [],
 	collected: { at: '2026-12-26T00:00:00Z', how: '직접 제작' }, rights: { note: '직접 제작' }
 };
+/** 그림 없는 참고는 접힌 줄에 따로 모인다. 격자에서 지우고 되돌리는 것을 보려고 예제의 그림을 붙인다. */
+const picture = 'media:ef53880b3d2997917b46d56962a4cb310ca823fddfb1e8e97e55eb2122cfb709';
+const drawn = { ...loose, media: [picture], detail: { captures: [picture] } };
 test.setTimeout(240_000);
 
 /** 아무도 쓰지 않는 자료를 예제에 더해 커밋한다. */
@@ -43,7 +46,7 @@ async function accessible(page: Page) {
 
 test('키보드로 참고를 지우면 다음 참고로 넘어가고, 되돌리면 같은 파일이 돌아온다', async ({ page, library }) => {
 	const { repo } = library;
-	const before = await add(repo, { 'items/site-loose': loose });
+	const before = await add(repo, { 'items/site-loose': drawn });
 	const hub = await library.start();
 	await page.goto(hub.url + '/library?item=site-loose');
 	await (await menu(page, loose.title)).press('Enter');
@@ -104,7 +107,7 @@ test('보던 묶음을 지우면 전체 목록으로 돌아가고 든 참고는 
 	const { repo } = library;
 	const name = '비어 버린 묶음';
 	const before = await add(repo, {
-		'items/site-loose': loose,
+		'items/site-loose': drawn,
 		'sets/loose': { v: 1, id: 'loose', name, about: [], members: [{ item: 'site-loose' }], created: { at: '2026-12-26T00:00:00Z', how: '직접 엮음' } }
 	});
 	const hub = await library.start();
