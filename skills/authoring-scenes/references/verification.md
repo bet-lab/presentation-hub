@@ -91,7 +91,7 @@ The check leaves these out by itself.
 - Text above 64 px, and the hub's built-in scenes.
 - Text whose size, position or font someone set in the editor.
 - `sup`, `sub` and `math`, italic text of one or two letters, text of up to three letters attached to larger text such as a unit or an exponent, and symbols without letters or digits.
-- Text on a tilted, skewed or three-dimensional surface, text that is less than half opaque and text outside the canvas.
+- Text on a tilted, skewed or three-dimensional surface, text that is less than half opaque, and text outside the canvas or cut off completely by a box around it.
 - The page number and the source line.
 
 Text drawn in a canvas, WebGL, a picture or a video cannot be read, so no warning does not prove that it is large enough. Font weights are not checked.
