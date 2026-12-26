@@ -366,6 +366,32 @@ test('새 덱 대화창을 취소하면 초점이 돌아오고 빈 덱을 만들
 	await expect(page.getByRole('searchbox', { name: '장면 검색' })).toBeFocused();
 });
 
+for (const [screen, viewport] of [['데스크톱', { width: 1440, height: 900 }], ['휴대폰', { width: 390, height: 844 }]] as const) {
+	test(`복제 창의 단추는 원본 확인이 끝나도 제자리에 있다(${screen})`, async ({ page, site }) => {
+		await page.setViewportSize(viewport);
+		let answer = () => {};
+		const asked = new Promise<void>((resolve) => { answer = resolve; });
+		await page.route((url) => url.pathname === '/api/decks/book', async (route) => {
+			if (route.request().method() === 'HEAD') await asked;
+			await route.continue();
+		});
+		await page.goto(site.url + '/decks');
+		await (await deckMenuItem(page, '책', '복제')).click({ timeout: 45_000 });
+		const dialog = page.getByRole('dialog', { name: '덱 복제' });
+		const cancel = dialog.getByRole('button', { name: '취소' });
+		await expect(dialog.getByRole('status')).toHaveText('원본 확인 중');
+		await dialog.evaluate((box) => Promise.all(box.getAnimations().map((motion) => motion.finished)));
+		const before = await cancel.boundingBox();
+		answer();
+		await expect(dialog.getByRole('button', { name: '복제', exact: true })).toBeEnabled();
+		await expect(dialog.getByRole('status')).toHaveCount(0);
+		// 누르는 도중에 단추가 옮겨 가면 뗀 자리가 창의 여백이라 창이 닫히지 않는다
+		expect(await cancel.boundingBox()).toEqual(before);
+		await cancel.click();
+		await expect(dialog).toHaveCount(0);
+	});
+}
+
 test('표에서 복제한 덱은 첨부와 없는 장면도 보존하고 원본을 건드리지 않는다', async ({ page, site }) => {
 	await page.goto(site.url + '/decks');
 	await page.getByRole('radio', { name: '표로 보기' }).click();

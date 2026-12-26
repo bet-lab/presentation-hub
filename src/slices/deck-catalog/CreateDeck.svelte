@@ -218,10 +218,12 @@
 				</div>
 			{:else if !writable}
 				<p role="alert">읽기 전용이라 덱을 만들 수 없습니다.</p>
-			{:else if from && !etag}
-				<p role="status">원본 확인 중</p>
 			{/if}
 			<Dialog.Footer>
+				<!-- 창을 열자마자 뜨고 곧 사라진다. 창의 높이가 바뀌면 누르던 단추가 옮겨 가므로 단추 줄의 빈 자리에 둔다. -->
+				{#if from && !etag && !error && !work && writable}
+					<p role="status" class="text-muted-foreground max-sm:sr-only sm:me-auto sm:self-center">원본 확인 중</p>
+				{/if}
 				<Button variant="outline" onclick={() => close(false)}>{submitting ? '닫기' : '취소'}</Button>
 				<Button type="submit" class="transition-none" disabled={!ready}>{submitting ? '만드는 중' : from ? '복제' : '만들기'}</Button>
 			</Dialog.Footer>
