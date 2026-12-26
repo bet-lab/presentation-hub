@@ -56,7 +56,7 @@ function open(loadPicture?: LoadPicture) {
 		loadPicture,
 		connect: (onState) => {
 			receive = onState;
-			return { send: (action, at) => sent.push([action, at]), close: () => undefined };
+			return { send: (action, at) => sent.push([action, at]), reopen: () => undefined, close: () => undefined };
 		},
 		now: () => 0,
 		every: () => () => undefined
@@ -103,15 +103,15 @@ describe('전체 보기', () => {
 		expect(v.sent).toEqual([]);
 	});
 
-	it('칸은 번호와 구간 글, 노트 첫 줄을 보이고, 같은 구간의 칸은 이어진다', () => {
+	it('칸은 슬라이드 번호와 그 안의 몇째인지, 노트 첫 줄을 보이고, 같은 슬라이드의 칸은 이어진다', () => {
 		const v = open();
 		v.toggle.click();
 		const text = (selector: string): (string | null)[] => [...v.root.querySelectorAll(selector)].map((part) => part.textContent);
-		expect(text('.ph-overview-large')).toEqual(['1', '2', '3', '4', '5', '6', '7', '8']);
-		expect(text('.ph-overview-where').slice(0, 3)).toEqual(['구간 1 도착', '구간 1 멈춤 1 / 1', '구간 2 도착']);
+		expect(text('.ph-overview-large')).toEqual(['1', '1', '2', '3', '4', '4', '5', '6']);
+		expect(text('.ph-overview-where')).toEqual(['1 / 2', '2 / 2', '', '', '1 / 2', '2 / 2', '', '']);
 		expect(text('.ph-overview-note').slice(0, 3)).toEqual(['첫 줄', '멈춤점 노트', '']);
-		expect(v.tiles()[1]?.getAttribute('aria-label')).toBe('자리 2, 구간 1 멈춤 1 / 1, 멈춤점 노트');
-		expect(v.tiles()[2]?.getAttribute('aria-label')).toBe('자리 3, 구간 2 도착');
+		expect(v.tiles()[1]?.getAttribute('aria-label')).toBe('슬라이드 1, 2 / 2, 멈춤점 노트');
+		expect(v.tiles()[2]?.getAttribute('aria-label')).toBe('슬라이드 2');
 		const joined = [...v.root.querySelectorAll<HTMLElement>('.ph-overview-item')].map((item) => item.dataset.joined !== undefined);
 		expect(joined).toEqual([true, false, false, false, true, false, false, false]);
 		expect(v.panel.dataset.pictures).toBe('none');

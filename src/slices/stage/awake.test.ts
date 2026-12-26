@@ -136,11 +136,12 @@ describe('발표하는 동안 화면 켜 두기', () => {
 		const h = await present({ wake: fakeWake().wake });
 		// 포인터를 움직이면 전체화면 단추를 숨길 시계가 뒤에 걸린다. 돌아오면 켜 두는 시계가 그보다 뒤로 간다
 		document.dispatchEvent(new Event('pointermove', { bubbles: true }));
-		expect(h.timers()).toEqual([SCREEN_AWAKE_MS, FULLSCREEN_CONTROL_IDLE_MS]);
+		const watched = (): number[] => h.timers().filter((ms) => ms === SCREEN_AWAKE_MS || ms === FULLSCREEN_CONTROL_IDLE_MS);
+		expect(watched()).toEqual([SCREEN_AWAKE_MS, FULLSCREEN_CONTROL_IDLE_MS]);
 		h.setHidden(true);
-		expect(h.timers()).toEqual([SCREEN_AWAKE_MS, FULLSCREEN_CONTROL_IDLE_MS]);
+		expect(watched()).toEqual([SCREEN_AWAKE_MS, FULLSCREEN_CONTROL_IDLE_MS]);
 		h.setHidden(false);
-		expect(h.timers()).toEqual([FULLSCREEN_CONTROL_IDLE_MS, SCREEN_AWAKE_MS]);
+		expect(watched()).toEqual([FULLSCREEN_CONTROL_IDLE_MS, SCREEN_AWAKE_MS]);
 	});
 
 	it('거절해도 발표는 그대로 넘어가고, 다음에 넘길 때 다시 청한다', async () => {

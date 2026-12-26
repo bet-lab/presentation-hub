@@ -4,6 +4,7 @@ import { NotPresenter, PresenterBootRejected, PresenterUnopened } from './boot.m
 import { connectBakedFrame } from './baked-frame.client.ts';
 import { readBakedPresenter, readPresenterBoot } from './boot.wire.ts';
 import { watchDeckInput } from './input.client.ts';
+import { browserMemory } from './memory.client.ts';
 import { fetchPictures } from './pictures.client.ts';
 import { showUnopened } from './unopened.client.ts';
 import { startView, type LinkPort, type LinkState, type ViewOptions } from './view.client.ts';
@@ -57,6 +58,7 @@ export function startBakedPresenterView(root: HTMLElement, win: Window, data: un
 function viewOptions(win: Window, o: PresenterViewOptions): ViewOptions {
 	return {
 		connect: o.connect,
+		memory: browserMemory(win),
 		now: () => win.performance.now(),
 		every: (ms, tick) => {
 			const timer = win.setInterval(tick, ms);

@@ -10,16 +10,25 @@ The workspace uses its own deck, scenes and themes. A limited number of workspac
 
 | Action | Touch in the audience view | Keyboard |
 | --- | --- | --- |
-| Advance | Tap the right half or swipe left | Right, Down, Space, PageDown |
-| Return to the previous reference frame | Tap the left half or swipe right | Left, Up, PageUp |
+| Advance | Tap the right third or swipe left | Right, Down, Space, PageDown |
+| Return to the previous reference frame | Tap the left third or swipe right | Left, Up, PageUp |
 | First or last reference frame | | Home or End |
+| Jump to a slide by its number, in either window | | Digits, then Enter |
+| Cover the audience screen in black or white, or uncover it | | B or `.` for black, W for white, in either window |
+| Show or hide the on-screen buttons | Tap the middle third | |
 | Toggle fullscreen | Use the lower-right control when available | F, or Esc to exit |
-| Open presenter view | | P |
+| Open presenter view | Use the lower-right button (`발표자 보기`) | P |
 | Show or hide all stops in presenter view | | O |
+| Scroll long notes in presenter view | | Shift+Down, Shift+Up |
+| Make the notes text larger or smaller in presenter view | | `+` or `-` |
 
-Advancing during travel completes the current move and starts the next. Use one finger on the stage away from interactive controls. Pinch zoom, vertical gestures and touches while zoomed in stay with the browser. Physical keys work across input languages. Held keys fire once. Ctrl, Cmd, Alt and focused controls retain their browser behavior. Move the pointer to reveal fullscreen controls. Browsers without fullscreen support, including iPhone Safari, omit the control.
+Advancing during travel completes the current move and starts the next. Use one finger on the stage away from interactive controls. Pinch zoom, vertical gestures and touches while zoomed in stay with the browser. Physical keys work across input languages. Held keys fire once. Ctrl, Cmd, Alt and focused controls retain their browser behavior. Move the pointer to reveal the presenter view and fullscreen buttons. Browsers without fullscreen support, including iPhone Safari, omit the fullscreen button.
+
+While the audience screen is covered, the same key, Advance or Return only uncovers it and the deck stays on the same stop. Home, End and a jump uncover it and go there. Playback and automatic advance pause under the cover. The presenter view says that the screen is covered and has a button for it (`화면 가리기`).
 
 While the audience view is visible, it asks the browser to keep the display on, in the hub and in baked files alike, so the projector does not go dark while the speaker stays on one frame. The request ends an hour after the window was last used (a move, any key or mouse press in it, a clock reset from the presenter view, or coming back to it from another window) and starts again with the next use. Safari grants it only after the first key or mouse press in that window.
+
+The mouse cursor disappears from the audience view after three seconds without movement and returns when the mouse moves. It stays while it rests on a control or a control has focus.
 
 When advancing quickly, the last visible scene keeps its clock position and receives clicks until the next transition can draw. The hub can show the current scene before neighboring files arrive. If the destination of a next or previous move fails its initial preparation or a later update, the player restores the last scene that finished drawing, along with its input and CSS clock. If the scene on screen fails while moving between its own stops, it stays at the last frame it finished drawing. When the hub has to mount that scene again, the old picture is kept until the new one draws, and it returns if the new one fails too. Home, End, and direct jumps keep no scene to restore. If the outgoing scene fails while two scenes overlap, the incoming scene fills the screen at once. Go back one stop and advance again to retry. During preparation the navigation keys remain available. The stop reply and URL update wait for readiness.
 
@@ -42,18 +51,30 @@ Read `count`, `median`, `p95` and `max` in each series. Times are in millisecond
 
 ## Connect presenter view
 
-Press P in the audience view. Retry using the upper-right button if popups are blocked. P reuses the existing window. Keep that window on the speaker's display. The same browser can also open `/decks/<id>/presenter#presenter&s=<token>` with the matching workspace prefix and audience token. Multiple controllers can share a session. Different tokens isolate separate presentations.
+Press P in the audience view, or move the mouse and use the lower-right button (`발표자 보기`). If the browser blocks the window that P opens, the button stays on screen until you click it or advance. P reuses the existing window. Keep that window on the speaker's display. The same browser can also open `/decks/<id>/presenter#presenter&s=<token>` with the matching workspace prefix and audience token. Multiple controllers can share a session. Different tokens isolate separate presentations.
+
+Opening a copy of the audience address in another tab of the same browser starts a separate presentation. The copy opens at the stop in the address but takes a new token, so the presenter view keeps driving the original window only. To move the talk to the copy, close the original; the presenter view then attaches to the copy after several seconds.
 
 The dark presenter view shows the title, current and next frames, position, notes, elapsed time and controls. Use navigation keys, previous/next buttons or a numbered stop. Space and Enter activate a focused button.
+
+Positions read as slide numbers (`슬라이드 13 / 26`), the same number the audience sees as the page number. When a slide has several stops, a smaller count such as `2 / 3` gives the stop within that slide, counting the arrival frame as 1. In the bottom row, the first button of each group is the slide number and the smaller ones after it are the stops of that slide.
+
+When the notes do not fit, their lower edge fades and a button (`더 읽기`) scrolls down. The two buttons beside the notes label change the text size, and that browser remembers the size for every deck.
+
+A typed slide number is cleared by any other key or after three seconds. The presenter view shows the slide it will open while you type. The audience screen shows nothing.
 
 To find a stop in a long deck, press O or select All stops (`전체 보기`). Every stop appears as a picture with its number, covering the frames and notes while the clock stays visible. Choose a stop to move both windows there. Focus then lands on Next (`다음`), so Space continues from that stop. Choosing the current stop only closes the view. Arrow keys, Home and End move the focus, Enter or Space chooses, and Esc or O closes without moving. PageUp and PageDown still change the slide, so a clicker keeps working. Pictures load one at a time, only while the view is open. The first pass over a new version of the deck takes about half a second or more per stop, so open the view once before the talk and leave it open until the pictures you need appear. A stop without a picture shows its number and the first line of its notes. That happens before the picture arrives, when the deck changed after you opened the window, and in every baked presentation.
 
 The audience view determines the synchronized position. Controls disable during a disconnect and recover when the audience view returns. If the stop count changes, reload the presenter to match the audience view.
 
+After the first advance, closing or reloading the audience view asks for confirmation in the browser. If that window is gone anyway, the presenter shows Reopen the audience view (`발표 화면 다시 열기`) after about 3 seconds. The button opens the audience view at the same stop with the elapsed time intact. Opening the deck again from the list also works in the hub: the presenter view that is still open attaches to the new audience view within several seconds, but that view starts at the first stop with a new clock.
+
+If a slide cannot load, the audience keeps seeing the previous picture without any message. The presenter's slide number and notes stay with that picture, and a line above it names the slide that failed and what to press. Next requests the same slide again. After two failures in a row, Next moves past it.
+
 A live save, even one that changes only notes, can show Deck changed (`덱이 바뀌었습니다`). If both windows still show the same version, they keep the existing frames and notes and you can continue presenting. When the windows show different versions, presenter controls stop sending navigation even if the stop counts match. This can happen when reopening one window or opening presenter view after a save. The hub keeps the most recent 32 presenter card documents across live decks for the current and next frames. Reopen both windows to use edits, or if the hub reports that this version's frames cannot load (`이 버전의 화면을 불러올 수 없습니다`) after a restart or eviction from that cache. Workspaces and baked presentations do not show this live-save notice.
 
 A missing scene prevents baking. The live deck can still show available scenes and display an error at the missing scene. Edits to available scenes can update the deck's version and first thumbnail. Reopen both windows to present the edited version.
 
-The timer starts when the audience view opens and keeps counting when that view is reloaded. Select Reset (`다시 재기`) to start again from zero. Beat notes appear above segment notes, with blank lines between paragraphs and line breaks preserved. Only segment notes appear on arrival. Notes stay off the audience screen but remain readable in offline files.
+The timer stays at 00:00 until the audience view first leaves the stop it opened on, so waiting on the title slide does not count. Select Start (`재기 시작`) to count without advancing. It keeps counting when the audience view is reloaded. Select Reset (`다시 재기`) to start again from zero. On the first stop, Reset waits for the next advance. The current time (`현재 시각`) is shown beside it. Type a target in minutes (`목표`) to see the remaining time (`남음`). After the target the remaining time turns into overtime (`초과`) in the warning colour. The browser remembers the target for each deck. Beat notes appear above segment notes, with blank lines between paragraphs and line breaks preserved. Only segment notes appear on arrival. Notes stay off the audience screen but remain readable in offline files.
 
 Notes fill the right side of the presenter view and start at the first line whenever the text changes. Your place is kept when the next stop shows the same text, for example between two beats that have no note of their own. The window that P opens shows 16 lines without scrolling, about 100 English words or 370 Korean characters, counting a beat note and the segment note below it together. A larger window enlarges the text and keeps about the same amount. Spread a longer script over more stops.

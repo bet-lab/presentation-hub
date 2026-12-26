@@ -52,7 +52,7 @@ In a managed experiment, run `hub pdf kickoff --out talk.pdf` to export the curr
 
 In a manually linked worktree, run `./.hub/pdf kickoff` at the content worktree root. This builds the current files, including uncommitted changes, without a running server. The default output is `exports/kickoff.pdf` in the hub cache. Use `./.hub/pdf kickoff --out talk.pdf` for a path relative to the worktree.
 
-The default Chromium export keeps text selectable. Each stop produces one reference-frame page including theme, frame, fonts and video at its reference time. The player prefers the local playback derivative when available. One logical pixel maps to 0.75 pt. Use `--engine webkit` for image-only comparison.
+The default Chromium export keeps text selectable. Each stop produces one reference-frame page including theme, frame, fonts and video at its reference time. The player prefers the local playback derivative when available. For a handout, add `--pages slide` to get one page per slide, showing its last stop. One logical pixel maps to 0.75 pt. Use `--engine webkit` for image-only comparison.
 
 A failed build, rejected deck or unready stop exits with code 1 and leaves any previous PDF intact. Verify the final output line and exit status before sharing. The command counts stops and pages from one. Check reported segment IDs even when the visible slide is fine. Even media that first appears at a later beat is preloaded. A broken file in segment K can fail every stop in segments K−1, K and K+1. This also affects thumbnails and automatic bake checks.
 

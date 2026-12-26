@@ -163,3 +163,8 @@ export class Elapsed {
 		return Number.isFinite(raw) && raw >= 0 ? new Elapsed(raw) : new InvalidNumber();
 	}
 }
+
+/** 발표 화면이 아직 시간을 재지 않는다 */
+export class ClockWaiting {
+	declare private readonly nominal: void;
+}

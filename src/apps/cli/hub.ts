@@ -35,6 +35,7 @@ process.exitCode = await hubMain(process.argv.slice(2), process.env, process.cwd
 		listScenes: scanScenes,
 		themeContract: { names: THEME_CONTRACT, fontFamilies: THEME_FONT_FAMILY_NAMES },
 		openDeck: openPrintDeck,
+		expandDeck,
 		capturePdf: printDeck
 	}),
 	deckCheck: (args) => deckCheckMain(args, process.env, process.cwd(), new URL('./pdf.js', import.meta.url).href, {
