@@ -35,6 +35,43 @@ Use contract tokens for shared design choices and `--scene-*` properties for sce
 | `scene-font-face` | Define fonts in the theme and consume its tokens. |
 | `relative-unit` | Use logical pixels or stage percentages. Replace viewport and font-relative units, including `vw`, `vh`, `vmin`, `vmax`, `vi`, `vb`, `svh`, `lvh`, `dvh`, `em`, `rem`, `rex` and `rlh`. |
 
+### Center the figure in the body
+
+The body runs from the bottom of the title block (the title and its subtitle) to the top of the source line. Put the whole figure, with its labels and notes, in the vertical middle of the body. Do not write the height where it starts. When the content is short, a fixed start leaves all the spare room below and the slide looks top-heavy.
+
+`centeredBody(canvas)` returns the inline style for the scene's outer element. Its first child is the title block and its second child is the figure.
+
+```svelte
+<script lang="ts">
+    import { centeredBody, type SceneInput } from '@presentation-hub/scene-kit';
+
+    let { props, canvas }: SceneInput = $props();
+    // The part of the drawing that holds the figure, labels included, in the coordinates it is drawn in.
+    const [x, y, width, height] = [80, 180, 1120, 380];
+</script>
+
+<section style={centeredBody(canvas)}>
+    <header><h1>{props.title}</h1><p>{props.subtitle}</p></header>
+    <svg class="figure" viewBox="{x} {y} {width} {height}" {width} {height}>…</svg>
+</section>
+
+<style>
+    h1, p { margin: 0; }
+</style>
+```
+
+- The style reads the title position, the margins, the title gap and the source line from the theme, so a two-line title, another theme or the 1280 × 800 canvas needs no change. It sets the size, padding, grid and vertical alignment of the element. Leave those out of your own CSS for it.
+- Reset the browser's margins on the title and the subtitle as above. A leftover margin counts as part of the title block and pushes the figure down.
+- Keep exactly two children in the grid. Wrap everything that belongs to the figure in the second one, and position extra decorations absolutely.
+- The figure's box starts at the theme's left margin. Cut the drawing to its own box as above. A box as wide as the canvas is pushed to the right by the margin.
+- Give the figure its final height from the start and reveal its parts inside it. A figure that grows with `progress` moves while it is being presented.
+- An imperative scene sets the same string with `element.style.cssText`. Draw a 2D canvas or WebGL figure in an element as tall as the figure.
+- A figure taller than the body starts below the title and runs past the source line. Make it smaller.
+
+Do not force this on slides that break the frame on purpose: a picture or 3D view that fills the screen, a slide without a title, a baseline shared with the next slide. Use your own layout there. A scene that does not call `centeredBody` is drawn as before.
+
+`hub deck check` warns when a figure sits off center (`body-off-center`). To keep an intended position and stop the warning, put `data-off-center` on any element of the scene. The check looks for it on the last stop of each slide, so it may come and go with `props` or `progress`. When several slides share the scene, bind it to a prop and mark only the slides that need it, as in `data-off-center={props.offCenter}`. The value `false` counts as not marked.
+
 ### Let a deck override your type
 
 A deck can change the type of the whole deck and lay a size, weight, alignment, position or width over a single element. The hub does this from outside, so a scene needs no code for it. Two habits make it reliable.

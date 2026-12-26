@@ -17,14 +17,22 @@ test.setTimeout(180_000);
 /** 실제 포인터로 목적지를 가리키고 삽입선이 생긴 뒤 놓거나 취소한다. */
 async function drag(page: Page, source: Locator, target: Locator, cancel: boolean) {
 	await source.scrollIntoViewIfNeeded();
-	const from = await source.boundingBox();
-	const to = await target.boundingBox();
-	if (!from || !to) throw new Error('끌기 시작 또는 도착 위치를 찾지 못했다');
-	await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+	const middle = async (of: Locator) => {
+		const box = await of.boundingBox();
+		if (!box) throw new Error('끌기 시작 또는 도착 위치를 찾지 못했다');
+		return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+	};
+	const from = await middle(source);
+	await page.mouse.move(from.x, from.y);
 	await page.mouse.down();
 	try {
-		await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 20 });
-		await expect(page.locator('[data-drop]')).toHaveCount(1);
+		// 끄는 동안 목록이 밀리면 처음에 잰 자리에는 다른 항목이 와 있다. 도착 항목이 제자리에 멈출 때까지 다시 가리킨다.
+		await expect(async () => {
+			const to = await middle(target);
+			await page.mouse.move(to.x, to.y, { steps: 20 });
+			await expect(page.locator('[data-drop]')).toHaveCount(1);
+			expect(await middle(target)).toEqual(to);
+		}).toPass({ timeout: 15_000 });
 		if (cancel) await page.keyboard.press('Escape');
 	} finally {
 		await page.mouse.up();
