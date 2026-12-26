@@ -199,23 +199,27 @@ test('presentation keeps the video visible and playing after the first frame of 
 	await seek(page, 1);
 	await page.keyboard.press('ArrowRight');
 	const frames = await stageOf(page).locator('video').evaluate(async (el: HTMLVideoElement) => {
-		const samples: { visible: boolean; time: number; playing: boolean; muted: boolean }[] = [];
+		const samples: { visible: boolean; time: number; muted: boolean; seeking: boolean; seeks: number; flows: boolean }[] = [];
+		let seeks = 0;
+		el.addEventListener('seeking', () => { seeks += 1; });
 		const until = performance.now() + 10_000;
-		// 바쁜 기기에서는 재생을 시작한 뒤에도 시각이 얼마 동안 그대로다. 열두 프레임을 보고, 시각이 흐를 때까지 더 본다
-		const moved = () => (samples.at(-1)?.time ?? 0) > (samples[0]?.time ?? Infinity);
-		while (samples.length < 12 || (!moved() && performance.now() < until)) {
+		// 바쁜 기기에서는 재생을 시작한 뒤에도 시각이 얼마 동안 그대로다. 열두 프레임을 보고, 재생으로 시각이 흐른 프레임이 나올 때까지 더 본다.
+		// 장면은 영상이 어긋나면 시각을 직접 맞추므로, 탐색으로 건너뛴 것은 흐른 것으로 세지 않는다
+		while (performance.now() < until && (samples.length < 12 || !samples.at(-1)?.flows)) {
 			await new Promise(requestAnimationFrame);
 			const style = getComputedStyle(el);
 			const visible = el.getClientRects().length > 0 && style.visibility === 'visible' && style.opacity !== '0';
-			if (visible || samples.length) samples.push({ visible, time: el.currentTime, playing: !el.paused, muted: el.muted });
+			const before = samples.at(-1);
+			const now = { visible, time: el.currentTime, muted: el.muted, seeking: el.seeking, seeks };
+			const flows = before !== undefined && !el.paused && !before.seeking && !now.seeking && before.seeks === seeks && now.time > before.time;
+			if (visible || before) samples.push({ ...now, flows });
 		}
 		return samples;
 	});
+	expect(frames.length).toBeGreaterThanOrEqual(12);
 	expect(frames[0].time).toBeGreaterThanOrEqual(2.5);
 	expect(frames.every((frame) => frame.visible && frame.muted)).toBe(true);
-	const last = frames[frames.length - 1];
-	expect(last.playing).toBe(true);
-	expect(last.time).toBeGreaterThan(frames[0].time);
+	expect(frames.at(-1)?.flows).toBe(true);
 });
 
 test('presentation reveals the sought frame on entry and re-entry, including a cancelled seek', async ({ page }) => {
