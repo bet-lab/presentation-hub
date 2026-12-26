@@ -76,6 +76,7 @@ Change it in an experiment, as you would the deck. A hand edit in live `main` st
 2. Write one JSON object with two-space indentation and a final newline. Use `v: 1`. Start with the example below or adapt an existing segment. Keep segment IDs stable when moving segments. Give copies new IDs and retain their seeds. `hub deck segment` does this for you.
 3. Supply every declared prop using the scene's current version. Use `beats: []` for a still slide. The arrival uses the start of the range. For a split scene, keep the same `part`, `scene`, `seed`, props and source across the pieces.
 4. For numbering, enable `pageFrame` on the deck. Set it to `false` on a cover to hide the number and source there. Put `source` on each cited segment. Numbers count segments from one, including hidden frames. For example, a still cover followed by a segment with two beats yields four PDF pages. All three stops after the cover display the number 2.
+5. Close on what the audience should take away. The last segment states the message of the work or the trait that sets it apart, in words that fit only this deck. Never end on "Thank you", "Q&A" or "Questions?". The last slide stays up through the discussion, and thanks are spoken. Answer the question the talk opened with, name the trait, or say what the result lets people do. Use only numbers and claims from earlier segments. A contact line and a reference may sit beside the message in small type.
 
 ## Rearrange segments and restore versions
 
