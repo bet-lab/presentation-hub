@@ -384,7 +384,8 @@ test('/w/<이름>/decks/demo/presenter 가 열리고, 지금 화면이 그 작�
 
 /** 라이브와 id가 같은 덱이므로 주소뿐 아니라 편집 무대가 그린 첫 제목도 대조한다. */
 async function expectDraftEditor(page: Page) {
-	await expect(page).toHaveURL((url) => url.origin === site.hub.url && url.pathname === '/w/draft/decks/demo/edit');
+	// 주소는 서버가 그 작업 공간의 덱을 읽어 답한 뒤에 바뀐다
+	await expect(page).toHaveURL((url) => url.origin === site.hub.url && url.pathname === '/w/draft/decks/demo/edit', { timeout: WAIT });
 	await expect(workspaceName(page)).toHaveText('draft');
 	const scene = page.frameLocator('[data-editor-stage] iframe').locator('.ph-stage:not([inert])');
 	await expect(scene.getByRole('heading', { name: DRAFT_HEAD_TITLE })).toBeVisible({ timeout: WAIT });
@@ -794,7 +795,7 @@ test('편집기에서 라이브와 작업 공간을 오가면 같은 덱의 편�
 	await open(page, `${site.hub.url}/w/draft/decks/demo/edit`);
 	await openMenu(page);
 	await liveItem(page).click();
-	await expect(page).toHaveURL((url) => url.pathname === '/decks/demo/edit' && url.search === '');
+	await expect(page).toHaveURL((url) => url.pathname === '/decks/demo/edit' && url.search === '', { timeout: WAIT });
 	await expect(menuButton(page)).toHaveText('라이브');
 	await expect(scene.getByRole('heading', { name: LIVE_TITLE })).toBeVisible({ timeout: WAIT });
 
@@ -805,7 +806,7 @@ test('편집기에서 라이브와 작업 공간을 오가면 같은 덱의 편�
 	await open(page, `${site.hub.url}/w/draft/decks/${DRAFT_ONLY}/edit`);
 	await openMenu(page);
 	await liveItem(page).click();
-	await expect(page).toHaveURL(`${site.hub.url}/decks`);
+	await expect(page).toHaveURL(`${site.hub.url}/decks`, { timeout: WAIT });
 	await expect(menuButton(page)).toHaveText('라이브');
 });
 

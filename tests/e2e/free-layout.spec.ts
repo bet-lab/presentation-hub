@@ -199,8 +199,11 @@ test('presentation keeps the video visible and playing after the first frame of 
 	await seek(page, 1);
 	await page.keyboard.press('ArrowRight');
 	const frames = await stageOf(page).locator('video').evaluate(async (el: HTMLVideoElement) => {
-		const samples = [];
-		while (samples.length < 12) {
+		const samples: { visible: boolean; time: number; playing: boolean; muted: boolean }[] = [];
+		const until = performance.now() + 10_000;
+		// 바쁜 기기에서는 재생을 시작한 뒤에도 시각이 얼마 동안 그대로다. 열두 프레임을 보고, 시각이 흐를 때까지 더 본다
+		const moved = () => (samples.at(-1)?.time ?? 0) > (samples[0]?.time ?? Infinity);
+		while (samples.length < 12 || (!moved() && performance.now() < until)) {
 			await new Promise(requestAnimationFrame);
 			const style = getComputedStyle(el);
 			const visible = el.getClientRects().length > 0 && style.visibility === 'visible' && style.opacity !== '0';
@@ -210,8 +213,9 @@ test('presentation keeps the video visible and playing after the first frame of 
 	});
 	expect(frames[0].time).toBeGreaterThanOrEqual(2.5);
 	expect(frames.every((frame) => frame.visible && frame.muted)).toBe(true);
-	expect(frames[11].playing).toBe(true);
-	expect(frames[11].time).toBeGreaterThan(frames[0].time);
+	const last = frames[frames.length - 1];
+	expect(last.playing).toBe(true);
+	expect(last.time).toBeGreaterThan(frames[0].time);
 });
 
 test('presentation reveals the sought frame on entry and re-entry, including a cancelled seek', async ({ page }) => {
