@@ -17,8 +17,8 @@ type Options = {
 };
 
 const POLL_MS = 250;
-/** 한 번 훑는 데 든 시간의 몇 배를 쉴지. 매체가 많아 오래 걸리는 곳에서도 이벤트 루프의 십 분의 일까지만 쓴다 */
-const REST = 9;
+/** 한 번 훑는 데 든 시간의 몇 배를 쉴지. 매체가 많은 곳에서는 뿌리마다 이벤트 루프의 2%까지만 쓴다 */
+const REST = 49;
 // Linux에서 native를 골라도 폴더 바로 아래만 감시하고, 재귀 감시가 놓치는 덮어쓰기는 훑기로 찾는다.
 const RECURSIVE = DEFAULT_WATCH_MODE === 'native';
 const HASH = /^[0-9a-f]{64}$/;
