@@ -1,4 +1,4 @@
-/** 장면 화면에서 고른 장면이 편집기에 한 번만 들어가고, 되돌리기와 거절이 저장된 덱을 지키는지 실제 허브에서 본다. */
+/** 장면 화면과 애셋 화면에서 고른 것이 편집기에 한 번만 들어가고, 되돌리기와 거절이 저장된 덱을 지키는지 실제 허브에서 본다. */
 import { rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, type Page, type Request } from '@playwright/test';
@@ -9,13 +9,13 @@ import { button, test } from '../helpers/library-e2e.ts';
 const READ = { timeout: 45_000 };
 const api = '/api/decks/demo';
 test.use({ viewport: { width: 1440, height: 900 } });
-test.setTimeout(150_000);
+test.setTimeout(240_000);
 
 const segments = (page: Page) => page.locator('[data-segment-id]');
 const told = (page: Page, text: string | RegExp) => page.locator('[data-sonner-toast]').filter({ hasText: text });
-const saved = (page: Page) => expect(page.locator('[data-save-status]')).toHaveText('저장됨', READ);
-/** 넣으라고 보낸 장면이 주소에 남지 않았다 */
-const settled = (page: Page) => expect(page).toHaveURL((url) => !url.searchParams.has('scene'), READ);
+const saved = (page: Page) => expect(page.locator('[data-save-status]')).toHaveText('저장됨', { timeout: 90_000 });
+/** 넣으라고 보낸 장면과 애셋이 주소에 남지 않았다 */
+const settled = (page: Page) => expect(page).toHaveURL((url) => !url.searchParams.has('scene') && !url.searchParams.has('asset'), READ);
 
 function putsOf(page: Page) {
 	const puts: Request[] = [];
@@ -73,6 +73,8 @@ test('고른 구간 뒤에 넣고, 알림의 되돌리기로 앞의 덱이 돌�
 	const toast = told(page, '‘간지’ 장면을 4번째 구간으로 넣었습니다.');
 	await open();
 	await expect(segments(page).nth(3)).toBeFocused(READ);
+	// 알림은 30초 뒤에 걷힌다. 저장이 더 걸려도 남아 있게 포인터를 올려 둔다
+	await toast.hover();
 	await saved(page);
 	await toast.getByRole('button', { name: '되돌리기' }).click();
 	await expect(segments(page)).toHaveCount(deck.segments.length);
@@ -87,11 +89,14 @@ test('고른 구간 뒤에 넣고, 알림의 되돌리기로 앞의 덱이 돌�
 	await expect(toast).toHaveCount(0);
 });
 
-test('없는 장면은 까닭을 알리고 주소에서 거두며 덱을 바꾸지 않는다', async ({ page, library }) => {
+test('없는 장면과 없는 애셋은 까닭을 알리고 주소에서 거두며 덱을 바꾸지 않는다', async ({ page, library }) => {
 	const hub = await library.start();
 	const puts = putsOf(page);
 	const count = (await (await page.request.get(hub.url + api)).json()).segments.length;
-	for (const [query, reason] of [['scene=gone', '넣으려던 장면이 이 작업 공간에 없습니다.']]) {
+	for (const [query, reason] of [
+		['scene=gone', '넣으려던 장면이 이 작업 공간에 없습니다.'],
+		['scene=full-image&asset=asset-gone', '넣으려던 애셋이 이 작업 공간에 없습니다.']
+	]) {
 		await page.goto(`${hub.url}/decks/demo/edit?${query}`);
 		await expect(page.getByText(reason, { exact: true })).toBeVisible(READ);
 		await settled(page);
@@ -121,4 +126,31 @@ test('저장이 막힌 동안에는 기다렸다가, 풀리면 한 번만 넣는
 	await saved(page);
 	expect(puts).toHaveLength(1);
 	await expect(page.getByText('저장이 잠시 멈춰 있어')).toHaveCount(0);
+});
+
+test('애셋 화면에서 보낸 그림을 「큰 그림」에 담아 넣고, 애셋 목록을 읽지 못하면 다시 시도한다', async ({ page, library }) => {
+	const hub = await library.start();
+	const puts = putsOf(page);
+	const { items }: { items: { id: string; title: string; detail: { value: string } }[] } = await (await page.request.get(hub.url + '/api/library')).json();
+	const asset = items.find(({ id }) => id === 'asset-rule-90');
+	if (!asset) throw new Error('예제 애셋이 없다');
+	await page.goto(hub.url + '/assets?item=' + asset.id);
+	await page.getByRole('combobox', { name: '덱', exact: true }).selectOption('demo');
+	let fail = true;
+	await page.route('**/api/library', (route) => fail ? route.fulfill({ status: 503, body: '' }) : route.continue());
+	await page.getByRole('link', { name: '덱에 쓰기' }).click();
+	const failure = told(page, '애셋 목록을 읽지 못해 그림을 넣지 못했습니다.');
+	await expect(failure).toBeVisible(READ);
+	expect(puts).toHaveLength(0);
+	fail = false;
+	await failure.getByRole('button', { name: '다시 시도' }).click();
+	await expect(told(page, `‘${asset.title}’ 그림을 2번째 구간으로 넣었습니다.`)).toBeVisible(READ);
+	await settled(page);
+	await saved(page);
+	const deck: DeckJson = await (await page.request.get(hub.url + api)).json();
+	expect(deck.segments[1]).toMatchObject({ scene: 'full-image', props: { image: asset.detail.value, caption: asset.title } });
+	await drawn(page, deck.segments[1].id);
+	const picture = page.frameLocator('[data-editor-stage] iframe').locator('.ph-stage:not([inert]) img');
+	await expect.poll(() => picture.evaluate((img) => img instanceof HTMLImageElement && img.naturalWidth > 0), READ).toBe(true);
+	expect(puts).toHaveLength(1);
 });

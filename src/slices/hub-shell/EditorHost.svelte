@@ -30,7 +30,8 @@
 	let taken = $state(false);
 	const leaving = $derived(!!navigating.to && navigating.to.url.pathname !== url.pathname);
 	const scene = $derived(url.searchParams.get('scene'));
-	const arrival = $derived(scene && !taken && !leaving ? { scene, taken: take } : undefined);
+	const asset = $derived(url.searchParams.get('asset') ?? undefined);
+	const arrival = $derived(scene && !taken && !leaving ? { scene, asset, taken: take } : undefined);
 	function take() {
 		taken = true;
 		select(last ?? readPosition(url.search));
@@ -97,7 +98,7 @@
 	</div>
 {/if}
 {#if current}
-	<Editor {id} {workspace} asset={url.searchParams.get('asset') ?? undefined} {arrival} {...current}
+	<Editor {id} {workspace} asset={scene ? undefined : asset} {arrival} {...current}
 		position={readPosition(url.search)} onposition={select} ondirty={(value) => dirty = value}
 		{reread} {command} {...changes} />
 {/if}

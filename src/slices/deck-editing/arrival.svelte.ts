@@ -1,30 +1,38 @@
 /**
- * 장면 화면이 덱에 넣으려고 주소에 실어 보낸 장면을 지금 구간 뒤에 한 번 넣는다.
+ * 장면 화면과 애셋 화면이 덱에 넣으려고 주소에 실어 보낸 장면을 지금 구간 뒤에 한 번 넣는다. 애셋이 함께 왔으면 「큰 그림」에 담는다.
  * 넣는 길과 되돌리는 길은 구간 목록에서 넣을 때와 같다. 주소에서 먼저 거둔 뒤에 넣으므로 새로 고치거나 앞뒤로 오가도 다시 들어가지 않는다.
  */
 import { onDestroy, untrack } from 'svelte';
+import { clearFailure, showFailure } from '$hub-ui/parts/failure-toast.ts';
 import { hideResult, showResult } from '$hub-ui/parts/result-toast.ts';
 import type { openEditorTab } from './editor-tab.svelte.ts';
 import type { EditorProps, EditorView } from './editor.client.ts';
 import type { DeckJson } from './format.wire.ts';
+import { readInspectorLibrary } from './inspector.wire.ts';
 import { afterSelection, insertScene } from './segment-list.client.ts';
 
 type Arrival = NonNullable<EditorProps['arrival']>;
 
+/** 그림 애셋을 담는 장면. 칸의 이름은 그 장면의 선언(src/scenes/full-image)을 따른다 */
+const PICTURE = 'full-image';
 const TOLD = 'deck-arrival';
 const HELD = '저장이 잠시 멈춰 있어 장면을 아직 넣지 않았습니다. 풀리면 이어서 넣습니다.';
+const UNREAD = '애셋 목록을 읽지 못해 그림을 넣지 못했습니다.';
 
 /** 넣지 못하는 까닭. 넣을 수 있으면 null 이다 */
-function refusal(view: EditorView, { scene }: Arrival) {
+function refusal(view: EditorView, { scene }: Arrival, asset: unknown) {
 	if (view.peek) return '지난 버전을 보는 중이라 장면을 넣지 않았습니다. 지금 버전으로 돌아가 다시 넣으세요.';
 	if (view.readOnly) return '읽기 전용 덱이라 장면을 넣지 못했습니다.';
 	const meta = view.generation.sceneMetas.scenes.find(({ id }) => id === scene);
 	if (!meta) return '넣으려던 장면이 이 작업 공간에 없습니다.';
-	return Object.hasOwn(view.previews, scene) ? null : `‘${meta.name}’ 장면은 미리보기를 그리지 못해 넣지 못했습니다.`;
+	if (!Object.hasOwn(view.previews, scene)) return `‘${meta.name}’ 장면은 미리보기를 그리지 못해 넣지 못했습니다.`;
+	return asset === undefined ? '넣으려던 애셋이 이 작업 공간에 없습니다.' : null;
 }
 
 export function takeArrival(read: () => EditorProps, tab: ReturnType<typeof openEditorTab>) {
 	const { actions } = tab.session;
+	const left = new AbortController();
+	let busy = false;
 	let waiting = false;
 	/** 넣은 직후의 덱. 그 뒤에 덱이 바뀌면 되돌리기가 다른 편집을 되돌리므로 알림을 걷는다 */
 	let placed = $state.raw<DeckJson | null>(null);
@@ -35,28 +43,51 @@ export function takeArrival(read: () => EditorProps, tab: ReturnType<typeof open
 		return !save?.hold && !!(view?.writable || view?.readOnly || view?.peek);
 	};
 
-	function place(arrival: Arrival) {
+	/** 이 공간의 애셋. 없으면 undefined 이고, 목록을 읽지 못하면 던진다 */
+	async function find(id: string) {
+		const { workspace } = read();
+		const base = workspace === undefined ? '/api' : '/api/w/' + encodeURIComponent(workspace);
+		const response = await fetch(base + '/library', { cache: 'no-store', redirect: 'error', signal: left.signal });
+		if (!response.ok) throw new Error('애셋 목록을 읽지 못했다');
+		return readInspectorLibrary(await response.json()).assets.find((row) => row.id === id && row.kind !== 'video');
+	}
+
+	async function place(arrival: Arrival) {
+		busy = true;
+		const { scene, asset: id } = arrival;
+		let asset: Awaited<ReturnType<typeof find>> | null = null;
+		try {
+			if (id && scene === PICTURE) asset = await find(id);
+		} catch {
+			if (!left.signal.aborted) showFailure(UNREAD, () => void place(arrival));
+			return;
+		}
+		if (left.signal.aborted) return;
+		busy = false;
+		// 애셋을 찾는 사이에 저장이 막히거나 화면을 떠나기 시작했으면 넣지 않는다. 다시 넣을 수 있게 되면 아래 효과가 부른다
+		if (!settled() || !read().arrival) return;
 		const view = actions.current();
-		const problem = refusal(view, arrival);
+		const problem = refusal(view, arrival, asset);
 		if (problem) {
 			actions.notify(problem);
 			arrival.taken();
 			return;
 		}
+		const previews = asset ? { ...view.previews, [scene]: { image: asset.ref, caption: asset.title } } : view.previews;
 		const index = afterSelection(view);
-		const name = view.generation.sceneMetas.scenes.find((meta) => meta.id === arrival.scene)?.name;
+		const name = view.generation.sceneMetas.scenes.find((meta) => meta.id === scene)?.name;
 		arrival.taken();
-		if (!insertScene({ view, actions }, arrival.scene, index)) return;
+		if (!insertScene({ view: { ...view, previews }, actions }, scene, index)) return;
 		placed = actions.current().deck;
-		showResult(`‘${name}’ 장면을 ${index + 1}번째 구간으로 넣었습니다.`, {
+		showResult(`${asset ? `‘${asset.title}’ 그림을` : `‘${name}’ 장면을`} ${index + 1}번째 구간으로 넣었습니다.`, {
 			id: TOLD, action: { label: '되돌리기', run: () => tab.run('undo') }
 		});
 	}
 
 	$effect(() => {
 		const { arrival } = read();
-		if (!arrival) return;
-		if (settled()) untrack(() => place(arrival));
+		if (!arrival || busy) return;
+		if (settled()) untrack(() => void place(arrival));
 		else if (tab.snapshot?.view && tab.snapshot.save.hold && !waiting) {
 			waiting = true;
 			untrack(() => actions.notify(HELD));
@@ -69,5 +100,9 @@ export function takeArrival(read: () => EditorProps, tab: ReturnType<typeof open
 		hideResult(TOLD);
 	});
 
-	onDestroy(() => hideResult(TOLD));
+	onDestroy(() => {
+		left.abort();
+		hideResult(TOLD);
+		clearFailure(UNREAD);
+	});
 }
