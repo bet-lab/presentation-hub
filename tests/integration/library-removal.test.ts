@@ -85,7 +85,11 @@ async function branched(extra: [string, object][] = []) {
 	};
 }
 const done = [200, { state: 'updated' }];
-const refused = (...lines: string[]) => [409, { message: lines.join('\n') }];
+const refused = (first: string, ...parts: string[][]) => [409, { message: [first, ...parts.map((lines) => lines.join('\n'))].join('\n\n') }];
+const stopped = '라이브 변경을 가져오지 않았습니다. 실험은 그대로입니다.';
+const unsaved = '해결한 내용을 저장하지 않았습니다. 「가져오기 중단」을 누르고 아래대로 하세요.';
+const removedLive = '라이브에서 지운 참고를 이 실험에서 쓰고 있습니다. 실험의 쓰는 곳에서 뺀 뒤 다시 가져오세요.';
+const removedHere = '이 실험에서 지운 참고를 라이브에서 쓰고 있습니다. 라이브의 쓰는 곳에서 뺀 뒤 다시 가져오세요.';
 
 describe('참고, 애셋, 묶음 지우기', { timeout: 150_000 }, () => {
 	it.each([['라이브', live], ['허브가 맡은 실험', paper]])('%s에서 고른 파일만 한 커밋으로 지우고, 그 사이 다른 저장이 들어와도 바이트와 권한까지 되돌린다', async (_, base) => {
@@ -266,8 +270,7 @@ describe('참고, 애셋, 묶음 지우기', { timeout: 150_000 }, () => {
 		await member(paper, 'spare', { add: { item: 'site-loose' } });
 		await removed(hub, 'items/site-loose');
 		const before = await state();
-		expect(await act({ action: 'catchup' })).toEqual(refused(
-			'라이브에서 지운 참고를 이 실험에서 쓰고 있어 가져오지 않았습니다. 실험은 그대로입니다. 쓰는 곳에서 뺀 뒤 다시 가져오세요.', '「남는 참고」: 묶음 「빈 묶음」에서 씁니다.'));
+		expect(await act({ action: 'catchup' })).toEqual(refused(stopped, [removedLive, '「남는 참고」: 묶음 「빈 묶음」에서 씁니다.']));
 		expect(await state()).toEqual(before);
 		await member(paper, 'spare', { remove: { item: 'site-loose' }, at: 0 });
 		expect(await act({ action: 'catchup' })).toEqual(done);
@@ -281,8 +284,9 @@ describe('참고, 애셋, 묶음 지우기', { timeout: 150_000 }, () => {
 		const { items } = await state();
 		expect(items).toHaveLength(1);
 		expect(await act({ action: 'resolve', item: items[0].id, choice: 'ours' })).toEqual(done);
-		expect(await act({ action: 'finish' })).toEqual(refused(
-			'라이브에서 지운 자료의 일부만 남게 되어 저장하지 않았습니다. 「가져오기 중단」을 누르고 다시 가져와, 그 항목에서 「라이브 사용」을 고르세요.', '「올린 그림」: 애셋 「올린 그림」에서 씁니다.'));
+		expect(await act({ action: 'finish' })).toEqual(refused(unsaved, [
+			'라이브에서 지운 자료의 일부만 남습니다. 다시 가져와 그 항목에서 「라이브 사용」을 고르세요.', '「올린 그림」: 애셋 「올린 그림」에서 씁니다.'
+		]));
 		expect(await act({ action: 'abort' })).toEqual(done);
 		expect((await listed(hub, paper)).ids).toEqual(kept.ids);
 	});
@@ -291,8 +295,7 @@ describe('참고, 애셋, 묶음 지우기', { timeout: 150_000 }, () => {
 		const { hub, state, act, member, favorite } = await branched();
 		await removed(hub, 'items/site-loose', paper);
 		await member(live, 'spare', { add: { item: 'site-loose' } });
-		expect(await act({ action: 'catchup' })).toEqual(refused(
-			'이 실험에서 지운 참고를 라이브에서 쓰고 있어 가져오지 않았습니다. 실험은 그대로입니다. 라이브의 쓰는 곳에서 먼저 뺀 뒤 다시 가져오세요.', '「남는 참고」: 묶음 「빈 묶음」에서 씁니다.'));
+		expect(await act({ action: 'catchup' })).toEqual(refused(stopped, [removedHere, '「남는 참고」: 묶음 「빈 묶음」에서 씁니다.']));
 		await member(live, 'spare', { remove: { item: 'site-loose' }, at: 0 });
 		expect(await act({ action: 'catchup' })).toEqual(done);
 		expect((await listed(hub, paper)).ids).not.toContain('site-loose');
@@ -304,9 +307,10 @@ describe('참고, 애셋, 묶음 지우기', { timeout: 150_000 }, () => {
 		const { items } = await state();
 		expect(items).toHaveLength(1);
 		expect(await act({ action: 'resolve', item: items[0].id, choice: 'theirs' })).toEqual(done);
-		expect(await act({ action: 'finish' })).toEqual(refused(
-			'이 실험에서 지운 자료의 일부만 남게 되어 저장하지 않았습니다. 「가져오기 중단」을 누르고 다시 가져와, 그 항목에서 「실험 사용」을 고르세요. ' +
-			'라이브의 자료를 남기려면 실험에서 지운 것을 먼저 되돌리세요.', '「올린 그림」: 애셋 「올린 그림」에서 씁니다.'));
+		expect(await act({ action: 'finish' })).toEqual(refused(unsaved, [
+			'이 실험에서 지운 자료의 일부만 남습니다. 다시 가져와 그 항목에서 「실험 사용」을 고르세요. 라이브의 자료를 남기려면 실험에서 지운 것을 먼저 되돌리세요.',
+			'「올린 그림」: 애셋 「올린 그림」에서 씁니다.'
+		]));
 		expect(await act({ action: 'abort' })).toEqual(done);
 		expect(await act({ action: 'catchup' })).toEqual(done);
 		expect(await act({ action: 'resolve', item: (await state()).items[0].id, choice: 'ours' })).toEqual(done);
@@ -327,9 +331,8 @@ describe('참고, 애셋, 묶음 지우기', { timeout: 150_000 }, () => {
 		await put(repo.root, ink, { ...meta, sources: [...meta.sources, { item: far.id, took: '색' }] });
 		await repo.git('add', '-A');
 		await repo.git('commit', '-qm', '테마의 출처');
-		await expect.poll(() => act({ action: 'catchup' }), { timeout: 30_000 }).toEqual(refused(
-			'라이브에서 지운 참고를 이 실험에서 쓰고 있어 가져오지 않았습니다. 실험은 그대로입니다. 쓰는 곳에서 뺀 뒤 다시 가져오세요.', '「남는 참고」: 묶음 「빈 묶음」에서 씁니다.',
-			'이 실험에서 지운 참고를 라이브에서 쓰고 있어 가져오지 않았습니다. 실험은 그대로입니다. 라이브의 쓰는 곳에서 먼저 뺀 뒤 다시 가져오세요.', '「먼 참고」: 테마 「먹」에서 씁니다.'));
+		await expect.poll(() => act({ action: 'catchup' }), { timeout: 30_000 }).toEqual(refused(stopped,
+			[removedLive, '「남는 참고」: 묶음 「빈 묶음」에서 씁니다.'], [removedHere, '「먼 참고」: 테마 「먹」에서 씁니다.']));
 	});
 
 	it('읽기 전용인 자료와, 외부 변경 때문에 쓰기를 멈춘 동안에는 지우지 않는다', async () => {
