@@ -10,6 +10,7 @@
 	import { Input } from '$hub-ui/ui/input/index.ts';
 	import { Label } from '$hub-ui/ui/label/index.ts';
 	import { newReferenceText, readAddress, type ReferenceSet } from './new-reference.client.ts';
+	import { requestHref } from './reference-request.client.ts';
 	import type { KeepDrafts, RequestClient, RequestState } from './request.client.ts';
 
 	let { workspace, client, snapshot, sets, current, keepDrafts }: {
@@ -19,7 +20,6 @@
 	} = $props();
 
 	const uid = $props.id();
-	const home = $derived(resolve('/').slice(0, -1) + (workspace === null ? '' : '/w/' + encodeURIComponent(workspace)));
 	let open = $state(false);
 	let address = $state('');
 	let note = $state('');
@@ -79,8 +79,8 @@
 		}
 		address = note = '';
 		open = false;
-		const url = home + '/requests?' + new URLSearchParams({ request: result.request.id }).toString();
-		// eslint-disable-next-line svelte/no-navigation-without-resolve -- home includes the configured base and workspace.
+		const url = requestHref(resolve('/').slice(0, -1), workspace, result.request.id);
+		// eslint-disable-next-line svelte/no-navigation-without-resolve -- requestHref includes the configured base and workspace.
 		showResult(set ? `「${set.name}」 묶음에 참고를 넣어 달라고 요청했습니다.` : '새 참고를 추가해 달라고 요청했습니다.', { action: { label: '요청 보기', run: () => void goto(url) } });
 	}
 </script>

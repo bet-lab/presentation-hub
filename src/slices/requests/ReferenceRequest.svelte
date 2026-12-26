@@ -1,14 +1,16 @@
 <script lang="ts">
 	import { tick, untrack } from 'svelte';
+	import { resolve } from '$app/paths';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import { Textarea } from '$hub-ui/ui/textarea/index.ts';
 	import { seen } from './replies.svelte.ts';
 	import type { RequestClient, RequestState } from './request.client.ts';
 	import { formatReference, type ReferenceTargetJson } from './request.wire.ts';
-	import { asksOf, referenceRequests, referenceSearch, requestText, type Ask, type ReferenceDraft } from './reference-request.client.ts';
+	import { asksOf, referenceRequests, requestHref, requestText, type Ask, type ReferenceDraft } from './reference-request.client.ts';
 
 	const uid = $props.id();
 	const touch = '[@media(hover:none)]:min-h-11';
+	const base = resolve('/').slice(0, -1);
 	let { client, snapshot, reference, target, linked, writable, drafts, draftKey }: {
 		client: RequestClient; snapshot: RequestState; reference: string; target: ReferenceTargetJson;
 		linked: string | null; writable: boolean; drafts: Map<string, ReferenceDraft>; draftKey: string;
@@ -143,7 +145,7 @@
 				<article id={'request-' + row.id} class={['space-y-1 py-2', row.id === verified && 'bg-muted px-2']}>
 					<div class="flex flex-wrap items-center justify-between gap-1">
 						<strong>{row.status === 'done' ? '완료' : row.status === 'doing' ? '진행 중' : '열림'}</strong>
-						<Button variant="link" href={referenceSearch(target, row.id)} target="_blank" rel="noopener noreferrer" class="px-0 underline">새 탭에서 보기</Button>
+						<Button variant="link" href={requestHref(base, snapshot.workspace, row.id)} class={['px-0 underline', touch]}>요청에서 보기</Button>
 					</div>
 					<p class="whitespace-pre-wrap">{row.text}</p>
 					{#if row.status === 'done'}

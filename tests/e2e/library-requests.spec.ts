@@ -91,9 +91,10 @@ test('키보드로 묶음을 복사하고 취소한 글을 되살린 뒤, 만들
 	await start.click();
 	await saveRequest(page, repo.root, { set: SET }, scene);
 	await tabTo(page, saved.link);
-	const [other] = await Promise.all([page.waitForEvent('popup'), page.keyboard.press('Enter')]);
-	await expect(other.locator('#request-' + saved.id)).toContainText(text, { timeout: WAIT });
-	await other.close();
+	await page.keyboard.press('Enter');
+	await expect(page).toHaveURL(hub.url + '/requests?request=' + saved.id);
+	await expect(page.getByRole('region', { name: '요청 내용' })).toContainText(text, { timeout: WAIT });
+	expect(page.context().pages()).toHaveLength(1);
 });
 
 test('같은 참고의 쪽·조각·항목 전체를 구별하고 판정과 진술 초안은 그대로 둔다', async ({ page, library }) => {
@@ -131,7 +132,7 @@ test('같은 참고의 쪽·조각·항목 전체를 구별하고 판정과 진�
 	}
 });
 
-test('모바일에서 애셋 참조를 복사해 요청하고 다른 탭에서도 같은 애셋으로 바로 연다', async ({ page, library }) => {
+test('모바일에서 애셋 참조를 복사해 요청하고, 요청 화면에 갔다가 같은 애셋의 그 요청으로 돌아온다', async ({ page, library }) => {
 	await page.setViewportSize({ width: 390, height: 844 });
 	const hub = await library.start();
 	const calls = await clipboard(page);
@@ -145,10 +146,11 @@ test('모바일에서 애셋 참조를 복사해 요청하고 다른 탭에서�
 	await field(page).fill(text);
 	expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 	const saved = await saveRequest(page, library.repo.root, { item: ASSET }, scene + '\n' + text);
-	const [other] = await Promise.all([page.waitForEvent('popup'), saved.link.click()]);
-	await expect(other.locator('#request-' + saved.id)).toContainText(text, { timeout: WAIT });
-	await expect(other).toHaveURL(hub.url + assets + '&request=' + saved.id);
-	await other.close();
+	await saved.link.click();
+	await expect(page).toHaveURL(hub.url + '/requests?request=' + saved.id);
+	await page.getByRole('link', { name: '대상 열기' }).click({ timeout: WAIT });
+	await expect(page).toHaveURL(hub.url + assets + '&request=' + saved.id);
+	await expect(page.locator('#request-' + saved.id)).toContainText(text, { timeout: WAIT });
 });
 
 test('두 탭에서 테마 요청과 CLI 답변을 새로고침 없이 읽고 다른 테마의 직접 링크는 거절한다', async ({ page, library }) => {
@@ -166,7 +168,8 @@ test('두 탭에서 테마 요청과 CLI 답변을 새로고침 없이 읽고 �
 	await expect(button(page, '요청 남기기')).toBeDisabled();
 	await field(page).fill(text);
 	const saved = await saveRequest(page, repo.root, { theme: NIGHT }, text);
-	const [other] = await Promise.all([page.waitForEvent('popup'), saved.link.click()]);
+	const other = await page.context().newPage();
+	await other.goto(hub.url + theme + '&request=' + saved.id);
 	const linked = other.locator('#request-' + saved.id);
 	await expect(linked).toContainText(text, { timeout: WAIT });
 	await button(page, change).click();
