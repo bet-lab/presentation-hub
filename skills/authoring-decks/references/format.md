@@ -56,7 +56,7 @@ The built-ins use version 1 unless the table names another. Fields below are str
 | Scene | Required props | Layout |
 | --- | --- | --- |
 | `title` | `title` | Closing or single statement |
-| `cover` | `title`, `subtitle`, `speaker`, `affiliation`, `date` | First slide of a talk. Leave any field but `title` as `""` to drop it; the rest stays in place |
+| `cover` | `title`, `subtitle`, `speaker`, `affiliation`, `date` | First slide of a talk. Leave any field but `title` as `""` to drop it. The title keeps its place, and the remaining speaker, affiliation and date lines move down to the bottom margin |
 | `section` | `index` (e.g. `"01"`), `title`, `subtitle` | Divider on `--color-surface` |
 | `two-column` | `title`, `points` (array of strings), `image` (image media), `caption` | Points beside an image. The image fills the column width and shrinks when it would push the caption past the bottom margin |
 | `big-number` | `value`, `unit`, `description` | Keep the unwrapped value short |
@@ -68,7 +68,7 @@ The built-ins use version 1 unless the table names another. Fields below are str
 | `key-question` | `label`, `question` | One question to put to the audience |
 | `comparison` | `title`, then `leftName`, `leftText`, `leftPicture` (tagged object), `leftConclusion`, `leftColor` (color) and the same five for `right` | Two options in matching rows |
 | `timeline` | `title`, `items` (array of tagged objects), `now` | Past and planned items along one line |
-| `table` | `title`, `columns` (strings), `rows` (arrays of strings in column order), `focusRow` and `focusColumn` (numbers counted from 1, 0 for none), `caption` | Up to 8 rows and 6 columns. Write every cell as a string with its unit. Columns that hold only numbers align right |
+| `table` | `title`, `columns` (strings), `rows` (arrays of strings in column order), `focusRow` and `focusColumn` (numbers counted from 1, 0 for none), `caption` | Up to 8 rows and 6 columns. Write every cell as a string with its unit. Columns that hold only numbers align right, with units (`12.3 kWh/m²`), currency signs or parentheses allowed. Columns of steps or dates (`1단계`, `2026년`) stay left |
 | `image-grid` | `title`, `pictures` (array of `{ "kind": "image", "src": image media, "caption": string }`) | 2 to 4 pictures shown whole, each marked (a), (b) in order with its caption below. One or two rows, chosen from the picture shapes |
 
 A line break in `title` breaks the line at that place on the slide, so write `"앞줄\n뒷줄"` to split a title by meaning. Leave a title without line breaks to let the hub balance the lines. It never splits a Korean word. The `question` of `key-question` takes no line breaks.

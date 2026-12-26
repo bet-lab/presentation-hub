@@ -48,7 +48,7 @@
 		return higher.length > 0 && higher.every((is) => is) ? ['below', 'above'] : ['above', 'below'];
 	}
 	const values = $derived.by(() => {
-		if (props.showValues !== true) return { small: false, labels: [] };
+		if (props.showValues !== true) return { small: false, labels: [], low: false };
 		const step = valueStep(rows.flat().filter((v) => v !== null));
 		const marks: ValueMark[] = [];
 		const blocks: Block[] = [];
@@ -84,9 +84,9 @@
 			</ul>
 		{/if}
 		{#if yName !== ''}
-			<p class="axis-name">{yName}</p>
+			<p class="axis-name" data-object-from={props.yName === undefined || props.yName === '' ? '/unit' : '/yName'}>{yName}</p>
 		{/if}
-		<div class="figure" class:valued={values.labels.length > 0} class:sunken={values.labels.some(({ side }) => form === 'bar' && side === 'below')}>
+		<div class="figure" class:valued={values.labels.length > 0} class:sunken={values.low || (form === 'bar' && values.labels.some(({ side }) => side === 'below'))}>
 			{#each axis.ticks as value, i (i)}
 				<span class="tick" style:top="{y(value)}%">{tickText(value, axis.step)}</span>
 			{/each}
@@ -310,7 +310,7 @@
 		transform: translateY(-50%);
 	}
 
-	/* 가장 높은 막대와 점 위에도 값 글이 들 자리. 음수 막대의 값은 범주 글 위에 놓인다 */
+	/* 가장 높은 막대와 점 위에도 값 글이 들 자리. 음수 막대와 바닥에 닿은 골의 값은 범주 글 위에 놓인다 */
 	.figure.valued {
 		--scene-value: calc(var(--chart-label-font-size) + 12px);
 		padding-top: var(--scene-value);

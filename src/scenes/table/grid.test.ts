@@ -26,6 +26,20 @@ describe('numericColumns', () => {
 		expect(column('', '-')).toBe(false);
 	});
 
+	it('곱하고 나눈 단위, 통화 기호, 괄호로 묶은 값도 수로 본다', () => {
+		expect(column('12.3 kWh/m²', '0.45 W/(m·K)', '3 m³')).toBe(true);
+		expect(column('$1,200', '-$35', '₩9,900', '1,200원')).toBe(true);
+		expect(column('(3.2)', '(−0.4)', '12')).toBe(true);
+	});
+
+	it('차례나 날짜를 적은 열은 글로 본다', () => {
+		expect(column('1단계', '2단계')).toBe(false);
+		expect(column('2025년', '2026년')).toBe(false);
+		expect(column('11월', '12월')).toBe(false);
+		expect(column('1층', '12층')).toBe(false);
+		expect(column('2026-12-26')).toBe(false);
+	});
+
 	it('글이 하나라도 섞이면 글로 본다', () => {
 		expect(column('12', '규칙 30')).toBe(false);
 		expect(column('12', '측정하지 않음')).toBe(false);
@@ -48,6 +62,15 @@ describe('sizeOf', () => {
 		const long = sizeOf(gridOf(['설명'], [['가'.repeat(30)]]));
 		expect(long.width).toBeLessThan(16);
 		expect(long.height).toBeGreaterThan(sizeOf(gridOf(['설명'], [['가']])).height + 2);
+	});
+
+	it('영문 대문자와 숫자는 테마의 본문 글꼴에서 잰 너비보다 좁게 세지 않는다', () => {
+		const widthOf = (text: string) => sizeOf(gridOf([text], [])).width - 1.2;
+		// 테마 여덟 가운데 가장 넓은 글꼴(betlab 한국어)의 값이다
+		for (const [text, widest] of [['RMSE CVRMSE NMBE', 11.13], ['MAPE', 3.11], ['0123456789', 6.67], ['12.3%', 3.18], ['Transfer learning', 8.72]] as const) {
+			expect(widthOf(text), text).toBeGreaterThanOrEqual(widest);
+			expect(widthOf(text), text).toBeLessThan(widest * 1.2);
+		}
 	});
 
 	it('짧은 열은 줄을 바꾸지 않되, 열이 너무 많아 자리가 모자라면 바꿀 수 있게 둔다', () => {

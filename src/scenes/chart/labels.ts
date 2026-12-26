@@ -54,19 +54,23 @@ function placed(marks: readonly ValueMark[], blocks: readonly Block[], plot: Plo
 	});
 }
 
-/** 값 글의 자리. 모두 놓을 수 있으면 라벨 글자로, 아니면 눈금 글자로 줄이고 그래도 겹치는 글은 뺀다. marks 의 앞선 글을 먼저 놓는다 */
-export function placeLabels(marks: readonly ValueMark[], blocks: readonly Block[], plot: Plot): { small: boolean; labels: ValueLabel[] } {
+/**
+ * 값 글의 자리. 모두 놓을 수 있으면 라벨 글자로, 아니면 눈금 글자로 줄이고 그래도 겹치는 글은 뺀다. marks 의 앞선 글을 먼저 놓는다. low 는
+ * 그림 상자의 아래 끝을 넘는 글이 있어 범주 글을 내려야 하는지다
+ */
+export function placeLabels(marks: readonly ValueMark[], blocks: readonly Block[], plot: Plot): { small: boolean; labels: ValueLabel[]; low: boolean } {
 	const large = placed(marks, blocks, plot, LARGE);
-	if (large.length === marks.length) return { small: false, labels: large };
-	return { small: true, labels: placed(marks, blocks, plot, SMALL) };
+	const small = large.length < marks.length;
+	const labels = small ? placed(marks, blocks, plot, SMALL) : large;
+	return { small, labels, low: labels.some(({ side, y }) => side === 'below' && y * plot.height + AWAY + (small ? SMALL : LARGE) > plot.height) };
 }
 
-/**
- * 값들을 같은 소수 자리로 적을 간격(tickText 가 받는 간격). 가장 긴 소수 자리를 따르되 넷째 자리까지다. 지수로만 적을 수 있는 아주 작은
- * 값이 있으면 그 자리를 그대로 따라 모두 지수 꼴로 적게 한다
- */
-export function valueStep(values: readonly number[]): number {
-	const tiny = Math.max(0, ...values.map((value) => Number(/e-(\d+)$/.exec(String(value))?.[1] ?? 0)));
-	const decimals = Math.max(0, ...values.map((value) => (/\.(\d+)$/.exec(String(value))?.[1] ?? '').length));
-	return Number(`1e-${tiny > 0 ? tiny : Math.min(4, decimals)}`);
+/** 값 하나를 적을 소수 자리 수. 넷째 자리까지 적되, 더 작은 값은 0 이 아닌 숫자가 셋까지 보이게 더 적는다 */
+function decimalsOf(value: number): number {
+	const [, fraction = '', exponent = '0'] = /^-?\d+(?:\.(\d+))?(?:e([+-]\d+))?$/.exec(String(value)) ?? [];
+	const written = Math.max(0, fraction.length - Number(exponent));
+	return value === 0 ? 0 : Math.min(written, Math.max(4, Math.ceil(-Math.log10(Math.abs(value))) + 2));
 }
+
+/** 값들을 같은 소수 자리로 적을 간격(tickText 가 받는 간격). 가장 긴 소수 자리를 따른다. 아주 작은 값이 있으면 tickText 가 모두 지수 꼴로 적는다 */
+export const valueStep = (values: readonly number[]): number => Number(`1e-${Math.max(0, ...values.map(decimalsOf))}`);

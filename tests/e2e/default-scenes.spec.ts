@@ -125,7 +125,10 @@ async function writeColumnDecks(root: string): Promise<void> {
 	const whole = [
 		...COLUMN_PICTURES.map(({ id }) => ({ id, sceneVersion: 2, props: { image: refs.get(id), caption, fit: 'whole' } })),
 		// 그림 맞춤이 없던 때 만든 구간
-		{ id: 'first-version', sceneVersion: 1, props: { image: refs.get('square'), caption } }
+		{ id: 'first-version', sceneVersion: 1, props: { image: refs.get('square'), caption } },
+		{ id: 'no-caption', sceneVersion: 2, props: { image: refs.get('tall'), caption: '', fit: 'whole' } },
+		// 편집기에서 그림의 폭을 바꾼 구간
+		...[200, 700].map((width) => ({ id: `resized-${width}`, sceneVersion: 2, props: { image: refs.get('square'), caption, fit: 'whole' }, adjust: [{ at: '/image', width }] }))
 	].map((segment) => ({ ...segment, scene: 'full-image', seed: 1, beats: [] }));
 	for (const height of CANVASES) {
 		const id = `whole-${height}`;
@@ -487,6 +490,17 @@ test.describe('기본 장면', () => {
 			}
 			const { boxes } = await boxesOf(await openAt(page, hub.url, `whole-${height}`, COLUMN_PICTURES.length), { image: 'img' });
 			expect(only(boxes, 'image'), JSON.stringify(boxes)).toMatchObject({ left: 0, top: 0, right: 1280 });
+			// 설명이 없는 좁은 그림도 가운데에 온다
+			const bare = only((await boxesOf(await openAt(page, hub.url, `whole-${height}`, COLUMN_PICTURES.length + 1), { image: 'img' })).boxes, 'image');
+			expect((bare.left + bare.right) / 2, JSON.stringify(bare)).toBeCloseTo(640, 0);
+			// 그림의 폭을 바꾸면 설명이 그림 바로 아래로 따라온다
+			for (const [i, width] of [200, 700].entries()) {
+				const { boxes: resized } = await boxesOf(await openAt(page, hub.url, `whole-${height}`, COLUMN_PICTURES.length + 2 + i), { image: 'img', caption: 'figcaption' });
+				const [image, below] = [only(resized, 'image'), only(resized, 'caption')];
+				expect(image.right - image.left, JSON.stringify(resized)).toBeCloseTo(width, 0);
+				expect(below.top - image.bottom, JSON.stringify(resized)).toBeGreaterThan(0);
+				expect(below.top - image.bottom, JSON.stringify(resized)).toBeLessThanOrEqual(24);
+			}
 		}
 	});
 
@@ -621,7 +635,9 @@ test.describe('기본 장면', () => {
 			plain,
 			{ ...plain, ...named },
 			{ ...plain, form: 'line', categories: months, series: ['가', '나', '다', '라', '마', '바'], values: crossed, ...named },
-			{ ...plain, series: [], values: [[-12.5, 8.4, -3.1, 21]], showValues: true }
+			{ ...plain, series: [], values: [[-12.5, 8.4, -3.1, 21]], showValues: true },
+			// 골 하나가 축의 아래 끝에 닿는다
+			{ ...plain, form: 'line', series: [], values: [[40, 20, 60, 35]], showValues: true }
 		];
 		await writePropsDecks(root, 'charts', 'chart', charts);
 		for (const height of CANVASES) {
@@ -629,7 +645,7 @@ test.describe('기본 장면', () => {
 			const empty = await openAt(page, hub.url, `charts-${height}`, 0);
 			expect((await boxesOf(empty, { extra: '.value, .axis-name, .faded, .focused' })).boxes['extra']).toEqual([]);
 
-			for (const at of [1, 2, 3]) {
+			for (const at of [1, 2, 3, 4]) {
 				const frame = await openAt(page, hub.url, `charts-${height}`, at);
 				const { layout, boxes } = await boxesOf(frame, { value: '.value', name: '.axis-name', category: '.category' });
 				const where = `1280×${height} ${at}`;
@@ -643,6 +659,9 @@ test.describe('기본 장면', () => {
 						expect(apart, `${where} ${JSON.stringify([box, other])}`).toBe(true);
 					}
 				}
+				// 값은 범주 글과 겹치지 않는다. 두 글자 상자 모두 위아래에 빈칸이 있다
+				const top = Math.min(...(boxes['category'] ?? []).map((box) => box.top));
+				for (const box of values) expect(box.bottom, `${where} ${JSON.stringify([box, top])}`).toBeLessThanOrEqual(top + 4);
 				for (const box of boxes['name'] ?? []) expect(box.bottom, where).toBeLessThanOrEqual(height - (layout['margin-bottom'] ?? 0) + 0.5);
 			}
 
@@ -654,6 +673,8 @@ test.describe('기본 장면', () => {
 			// 음수 막대의 값은 막대 아래에 놓인다
 			const below = await openAt(page, hub.url, `charts-${height}`, 3);
 			expect(await below.locator('.ph-stage:not([inert]) .value.below').allTextContents()).toEqual(['-12.5', '-3.1']);
+			const valley = await openAt(page, hub.url, `charts-${height}`, 4);
+			expect(await valley.locator('.ph-stage:not([inert]) .value.below').allTextContents()).toEqual(['20', '35']);
 		}
 	});
 

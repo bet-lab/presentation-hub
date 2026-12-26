@@ -20,6 +20,8 @@ describe('sizeOf', () => {
 	it('줄을 나눈 제목은 가장 긴 줄이 한 줄에 들 크기를 고른다', () => {
 		expect(sizeOf('규칙은 짧고\n결과는 길다')).toBe('short');
 		expect(sizeOf('냉방 부하 예측\n건물 150채에서 확인한 결과')).toBe('short');
+		expect(sizeOf('Federated Transfer Learning for\nBuilding Energy')).toBe('short');
+		expect(sizeOf('Federated Transfer Learning for Buildings\nwith Limited Data')).toBe('long');
 		expect(sizeOf('냉방 부하 예측\n용도가 다른 건물 150채에서 한 해 동안 확인한 결과')).toBe('long');
 	});
 

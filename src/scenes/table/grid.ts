@@ -15,8 +15,12 @@ export function gridOf(columns: unknown, rows: unknown): Grid {
 	return { columns: filled(head), rows: body.map(filled) };
 }
 
-// 부호, 천 단위 쉼표, 소수, 지수와 뒤에 붙는 짧은 단위(%, ×, 배, kWh 따위). 범위와 오차(±)도 수로 본다
-const NUMBER = /^[<>≤≥≈~+\-−±]?\s?\d[\d,]*(\.\d+)?(e[+-]?\d+)?(\s?[±–~-]\s?\d[\d,]*(\.\d+)?)?\s?[^\d\s]{0,4}$/i;
+// 부호, 통화 기호, 천 단위 쉼표, 소수, 지수와 뒤에 붙는 단위(%, 배, kWh 처럼 네 글자까지이거나 kWh/m² 처럼 나누고 곱한 것). 범위와
+// 오차(±)도 수로 본다
+const NUMBER = /^[<>≤≥≈~+\-−±]?\s?[$€£¥₩]?\d[\d,]*(\.\d+)?(e[+-]?\d+)?(\s?[±–~-]\s?\d[\d,]*(\.\d+)?)?\s?([^\d\s]{0,4}|[^\d\s]*[/·²³][^\d\s]*)$/i;
+// 차례나 때를 적은 칸. 수의 크기를 견주는 열이 아니다
+const ORDER = /\d\s?(년|월|분기|주차|단계|층|차|번|호|위|장|절|학년)$/;
+const isNumber = (cell: string): boolean => NUMBER.test(cell.replace(/^\((.*)\)$/, '$1')) && !ORDER.test(cell);
 // 값이 없다고 적은 칸
 const BLANK = /^[-–—]?$/;
 
@@ -24,13 +28,14 @@ const BLANK = /^[-–—]?$/;
 export function numericColumns({ columns, rows }: Grid): boolean[] {
 	return columns.map((_, i) => {
 		const cells = rows.map((row) => row[i] ?? '').filter((cell) => !BLANK.test(cell));
-		return cells.length > 0 && cells.every((cell) => NUMBER.test(cell));
+		return cells.length > 0 && cells.every(isNumber);
 	});
 }
 
 const WIDE = /[ᄀ-ᇿ⺀-鿿ꥠ-꥿가-힣豈-﫿＀-｠]/;
-/** 글의 어림 너비. 글자 크기를 1 로 보고 한글과 한자는 1, 나머지는 0.6 으로 센다 */
-const widthOf = (text: string): number => Array.from(text).reduce((sum, letter) => sum + (WIDE.test(letter) ? 1 : 0.6), 0);
+/** 글자 하나의 어림 너비. 글자 크기를 1 로 본다. 테마 여덟의 본문 글꼴에서 굵은 글자까지 재어, 표가 자리를 넘지 않게 그보다 넓게 센다 */
+const letterWidth = (letter: string): number => (WIDE.test(letter) ? 1 : /[MW%]/.test(letter) ? 0.92 : /[A-Z]/.test(letter) ? 0.78 : /\d/.test(letter) ? 0.68 : /[\s.,:;()]/.test(letter) ? 0.35 : 0.6);
+const widthOf = (text: string): number => Array.from(text).reduce((sum, letter) => sum + letterWidth(letter), 0);
 
 /** 한 열이 줄을 바꾸지 않고 차지하는 가장 큰 너비. 더 긴 글은 이 너비에서 줄이 바뀐다고 본다 */
 const WIDEST = 14;

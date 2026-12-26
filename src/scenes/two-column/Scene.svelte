@@ -171,6 +171,12 @@
 		min-height: 0;
 	}
 
+	/* 편집기에서 그림의 폭을 바꾸면 틀이 그림의 높이를 따라, 설명이 그림 바로 아래에 온다 */
+	.frame:has(> :global([data-ph-width])) {
+		container-type: normal;
+		flex: none;
+	}
+
 	/* 0.1px 은 높이의 반올림 몫이다. 높이가 줄지 않은 그림은 단의 너비를 그대로 쓴다 */
 	img {
 		display: block;
@@ -184,6 +190,7 @@
 	.unread {
 		box-sizing: border-box;
 		height: 100%;
+		aspect-ratio: var(--scene-ratio);
 		border: 1px solid var(--color-border);
 		border-radius: var(--radius-md);
 		background: var(--color-surface);

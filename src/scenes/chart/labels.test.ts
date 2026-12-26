@@ -31,6 +31,14 @@ describe('placeLabels', () => {
 		expect(placeLabels([bar], [own, tall], plot).labels).toHaveLength(0);
 	});
 
+	it('바닥에 닿은 골의 값처럼 그림 상자의 아래 끝을 넘는 글이 있으면 알린다', () => {
+		const valley = (y: number): ValueMark => ({ ...mark(0, 0, 0.5, y), sides: ['below', 'above'] });
+		expect(placeLabels([valley(1)], [], plot).low).toBe(true);
+		expect(placeLabels([valley(0.92)], [], plot).low).toBe(true);
+		expect(placeLabels([valley(0.8)], [], plot).low).toBe(false);
+		expect(placeLabels([mark(0, 0, 0.5, 1)], [], plot).low).toBe(false);
+	});
+
 	it('그림 상자의 왼쪽과 오른쪽 끝을 넘는 글은 놓지 않는다', () => {
 		expect(placeLabels([mark(0, 0, 0.005, 0.5), mark(0, 1, 0.995, 0.5)], [], plot).labels).toEqual([]);
 	});
@@ -59,5 +67,13 @@ describe('valueStep', () => {
 	it('떠돌이 소수 오차는 넷째 자리에서 끊고, 아주 작은 값은 지수 꼴로 적게 한다', () => {
 		expect(tickText(0.1 + 0.2, valueStep([0.1 + 0.2]))).toBe('0.3000');
 		expect(tickText(3e-9, valueStep([3e-9, 1e-9]))).toBe('3e-9');
+	});
+
+	it('넷째 자리에서 끊으면 0 이 되는 작은 값은 제 크기대로 적는다', () => {
+		const shown = (...values: number[]) => values.map((value) => tickText(value, valueStep(values)));
+		expect(shown(0.00001, 0.00004)).toEqual(['0.00001', '0.00004']);
+		expect(shown(0.0012345, 0.5)).toEqual(['0.00123', '0.50000']);
+		expect(shown(0.0000123456)).toEqual(['1.235e-5']);
+		expect(shown(-0.00002, 0)).toEqual(['-0.00002', '0.00000']);
 	});
 });
