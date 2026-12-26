@@ -1,4 +1,4 @@
-<!-- 보고 있는 장면을 넣을 덱을 제목으로 고르고, 그 덱의 편집기로 간다. 넣는 일은 편집기가 한다. -->
+<!-- 보고 있는 장면을 넣을 덱을 제목으로 고르고, 그 덱의 편집기로 보낸다. 편집기가 지금 구간 뒤에 넣는다. -->
 <script lang="ts">
 	import NativeSelect from '$hub-ui/parts/NativeSelect.svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
@@ -31,6 +31,5 @@
 			{#each decks.list ?? [] as deck (deck.id)}<option value={deck.id}>{deck.name}</option>{/each}
 		</NativeSelect>
 		<Button variant="outline" disabled={!chosen} href={chosen && insertAddress(pages.edit(chosen.id), scene.id)}>덱에 넣기</Button>
-		{#if chosen}<p class="basis-full text-right text-2xs text-muted-foreground max-sm:text-left">편집기에서 ‘장면 넣기’를 누르고 이 장면을 고르세요.</p>{/if}
 	{/if}
 </div>

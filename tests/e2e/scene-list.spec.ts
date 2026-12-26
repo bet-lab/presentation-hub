@@ -766,7 +766,7 @@ test('휴대폰 폭에서는 목록을 편 동안에만 범위를 고르고, 화
 	await expect(page.getByTestId('scene-player')).toBeInViewport({ ratio: 1 });
 });
 
-test('보고 있는 장면을 넣을 덱을 제목으로 고르면 그 장면을 실은 편집기 주소로 가고, 돌아와도 그 덱이다', async ({ page }) => {
+test('넣을 덱을 제목으로 고르면 그 장면을 편집기로 보내고, 읽기 전용이면 까닭을 알리며, 돌아와도 그 덱이다', async ({ page }) => {
 	await page.route('**/scenes/*/thumbnail*', (route) => route.fulfill({ path: examplePng }));
 	await openScenes(page, '/scenes?scene=chart', 'chart');
 	const deck = page.getByRole('combobox', { name: '장면을 넣을 덱' });
@@ -774,13 +774,14 @@ test('보고 있는 장면을 넣을 덱을 제목으로 고르면 그 장면을
 	await expect(page.getByRole('link', { name: '덱에 넣기' })).toHaveCount(0);
 	await deck.selectOption({ label: '작은 규칙이 만드는 무늬' });
 	await expect(page).toHaveURL(/\/scenes\?scene=chart&deck=demo$/);
-	await sceneItem(page, 'table').click();
+	await sceneItem(page, 'timeline').click();
 	const insert = page.getByRole('link', { name: '덱에 넣기' });
-	await expect(insert).toHaveAttribute('href', '/decks/demo/edit?scene=table');
+	await expect(insert).toHaveAttribute('href', '/decks/demo/edit?scene=timeline');
 	await insert.click();
-	await expect(page).toHaveURL(/\/decks\/demo\/edit\?(?:.*&)?scene=table(?:&|$)/);
+	await expect(page.getByText('읽기 전용 덱이라 장면을 넣지 못했습니다.', { exact: true })).toBeVisible({ timeout: 45_000 });
+	await expect(page).toHaveURL((url) => url.pathname === '/decks/demo/edit' && !url.searchParams.has('scene'));
 	await page.goBack();
-	await expect(page).toHaveURL(/\/scenes\?scene=table&deck=demo$/);
+	await expect(page).toHaveURL(/\/scenes\?scene=timeline&deck=demo$/);
 	await expect(deck).toHaveValue('demo');
 });
 

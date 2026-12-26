@@ -62,6 +62,8 @@ export type EntryProps<G extends { id: string }, P> = {
 		id: string;
 		workspace?: string;
 		asset?: string;
+		/** 다른 화면이 이 덱에 넣으라고 보낸 장면. 편집기가 받아 처리하면 taken 을 부른다 */
+		arrival?: { scene: string; taken(): void };
 		position: Position | null;
 		onposition(position: Position | null): void;
 		ondirty(dirty: boolean): void;
