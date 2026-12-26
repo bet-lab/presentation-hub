@@ -4,7 +4,7 @@ import { ObjectName, WritePath } from './write.values.ts';
 
 const kind = v.picklist(['text', 'delete', 'binary', 'rename']);
 
-/** 이름 바꾸기는 관련된 모든 이름을 한 항목으로 고른다. */
+/** 이름 바꾸기는 관련된 모든 이름을 한 항목으로 고른다. 최종본은 폴더 하나가 한 항목이고 path는 그 안의 기록이다. */
 export type CatchupItem = { path: string; kind: v.InferOutput<typeof kind> };
 
 /** 사용자가 치워야 할 파일이다. oid는 되돌릴 원문의 Git 객체이고, 원래 없던 파일이면 null이다. */
@@ -68,6 +68,12 @@ function samePaths(images: CatchupImage[], names: string[]): boolean {
 	return images.length === names.length && images.every((file, i) => file.path === names[i]);
 }
 
+/** 두 쪽이 다르게 바꾼 최종본 하나의 파일이면 그 폴더다. */
+export function finalPlace(paths: readonly string[]): string | null {
+	const place = /^finals\/[^/]+\//.exec(paths[0] ?? '')?.[0];
+	return place && paths.every((path) => path.startsWith(place)) ? place.slice(0, -1) : null;
+}
+
 /** 중복 키·축약 OID·다른 브랜치와 항목 범위를 벗어나거나 빠진 경로를 한꺼번에 거절한다. */
 export function decodeCatchup(raw: string, format: string, ref: string): CatchupRecord | null {
 	let data: unknown;
@@ -87,7 +93,8 @@ export function decodeCatchup(raw: string, format: string, ref: string): Catchup
 	const images = [...changes];
 	for (const conflict of items) {
 		const group = conflict.files.map((file) => file.path);
-		if (!group.includes(conflict.path) || (conflict.kind !== 'rename' && group.length !== 1)) return null;
+		const several = conflict.kind === 'rename' || (conflict.kind === 'delete' && finalPlace(group) !== null);
+		if (!group.includes(conflict.path) || (!several && group.length !== 1)) return null;
 		names.push(...group);
 		for (const { base, ours, theirs } of conflict.files) {
 			if ([base, ours, theirs].some((file) => file && !valid(file.oid))) return null;

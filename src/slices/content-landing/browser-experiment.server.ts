@@ -3,6 +3,7 @@ import { inWriteQueue } from '../../platform/write-queue.server.ts';
 import { browserCommand, type BrowserExperimentCommand } from './browser-experiment.wire.ts';
 import { abortCatchup, inspectCatchup, resolveCatchup, saveCatchup, type CatchupReport } from './catchup.server.ts';
 import { readRecord } from './catchup-state.server.ts';
+import type { CatchupRecord } from './catchup.wire.ts';
 import { bindCheckout, type Checkout } from './checkout.server.ts';
 import { readDropCommandResponse, type DropCommandJson } from './command-drop.wire.ts';
 import { readLandCommandResponse } from './command.wire.ts';
@@ -14,6 +15,8 @@ import { withFailureLog } from './failure-log.server.ts';
 import { mediaPending } from './experiment-media.server.ts';
 import { confirmDropOwner, ownerRevision, type ManagedExperiment } from './experiment-owner.server.ts';
 import type { createExperimentService } from './experiment-service.server.ts';
+import { finalFolder, findFinal, openStored } from './final-store.server.ts';
+import { finalPath } from './final.wire.ts';
 import type { LibraryPorts } from './ports.ts';
 import { experimentName } from './sync-refs.server.ts';
 import { openWriteTransaction, type WriteTransaction } from './transaction.server.ts';
@@ -45,13 +48,26 @@ const unavailable = () => refused(503, '실험 상태를 읽지 못했습니다.
 const reply = (body: object, tag?: string) => Response.json(body, { headers: responseHeaders(tag) });
 const tagOf = (...parts: unknown[]) => fileTag(Buffer.from(JSON.stringify(parts)));
 
+/** 두 쪽이 다르게 바꾼 최종본을 두 쪽에서 부르는 이름으로 알린다. 기록을 읽을 수 없으면 폴더의 이름이다. */
+async function finalLabel({ root }: Checkout, id: string, { ours, theirs }: CatchupRecord): Promise<string> {
+	const [own, other] = await Promise.all([ours, theirs].map(async (commit) => {
+		const final = await findFinal(await openStored(root, [finalFolder(id)], commit), id);
+		return final && ('record' in final ? final.record.name : id);
+	}));
+	const name = '최종본 「' + (own ?? other ?? id) + '」';
+	if (own === null) return name + ', 실험에서 지움';
+	if (other === null) return name + ', 라이브에서 지움';
+	return own === other ? name : name + ', 라이브에서는 「' + other + '」';
+}
+
 /** 임의 파일의 이름이나 본문은 응답하지 않는다. 알려진 내용의 id, 나머지는 두 부모에 고정된 번호로 구별한다. */
-function label(path: string, index: number) {
+function label(site: Checkout, record: CatchupRecord, path: string): string | Promise<string> {
 	const deck = /^decks\/([a-z0-9-]+)\/deck\.json$/.exec(path);
 	if (deck) return '덱 ' + deck[1];
 	const scene = /^(scenes|themes)\/([a-z0-9-]+)\/(Scene\.svelte|scene\.ts|theme\.css|theme\.json|preview\.json)$/.exec(path);
 	if (scene) return (scene[1] === 'scenes' ? '장면 ' : '테마 ') + scene[2] + ' · ' + scene[3];
-	return '항목 ' + (index + 1);
+	const final = finalPath(path);
+	return final ? finalLabel(site, final.id, record) : '항목 ' + (record.items.findIndex((item) => item.path === path) + 1);
 }
 
 /** 같은 이름으로 복원해도 등록이 다르다. 해결 중 파일의 원문·실행 권한도 확인 뒤에 바뀔 수 있다. */
@@ -67,10 +83,9 @@ export async function inspectTree(home: Checkout, live: string, tree: ManagedExp
 	if (record && current.paths.length !== changes.length) return null;
 	const revision = ownerRevision(home, tree.name);
 	const tag = tagOf(registration, revision, live, current.head, record, current.problem, changes);
-	const items = (report?.unresolved ?? []).map(({ path, kind }) => ({
-		path, id: digest(JSON.stringify([tag, path])), kind,
-		label: label(path, record?.items.findIndex((item) => item.path === path) ?? 0)
-	}));
+	const items = record && report ? await Promise.all(report.unresolved.map(async ({ path, kind }) => ({
+		path, id: digest(JSON.stringify([tag, path])), kind, label: await label(site, record, path)
+	}))) : [];
 	const body = {
 		state: 'managed', name: tree.name, owner: tree.owner, commit: current.head, live,
 		dirty: !record && current.problem !== null,

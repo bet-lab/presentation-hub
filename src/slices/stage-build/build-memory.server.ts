@@ -20,9 +20,10 @@ const LIMIT = 8;
 /**
  * 빌더와 타입 검사, 그려 보는 검사가 열지 않는 파일. 저장이 늘 바꾸는 것만 넣고, 쓰임을 모르는 파일은 읽는 것으로 친다. 빌더는
  * 장면·테마·꾸러미 선언만 연다(captureSources). 테마 폴더에서도 출처와 판정을 적은 theme.json은 열지 않는다(TrackedPath). 매체의
- * 원본은 장면의 미리보기가 쓸 수 있다. 덱과 라이브러리가 부르는 커밋에 묶은 장면은 답마다 따로 견준다(recall).
+ * 원본은 장면의 미리보기가 쓸 수 있다. 덱과 라이브러리가 부르는 커밋에 묶은 장면은 답마다 따로 견준다(recall). 보관한 최종본은 다 구운
+ * 파일이라 어느 검사도 열지 않는다. 후보의 사본에도 꺼내지 않는다(write-candidate.server.ts).
  */
-const UNREAD = /^(?:(?:decks|library|media(?!\/objects\/)|write-tests)\/|themes\/[^/]+\/theme\.json$)/;
+const UNREAD = /^(?:(?:decks|finals|library|media(?!\/objects\/)|write-tests)\/|themes\/[^/]+\/theme\.json$)/;
 const HUB_FILES = ['build/builder.js', 'package.json', 'pnpm-lock.yaml', 'tsconfig.json', 'node_modules/.modules.yaml'];
 
 /**

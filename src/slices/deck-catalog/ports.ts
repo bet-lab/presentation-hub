@@ -138,7 +138,7 @@ export type DeckCreation = {
 	createDeckFile(input: {
 		id: string;
 		workspace?: string;
-		source: { deck: DeckJson } | { from: string; etag: string };
+		source: { deck: DeckJson } | { from: string; etag: string } | { final: string; title: string };
 	}): Promise<{ ok: true; etag: string } | { ok: false; message: string }>;
 	openEditor(id: string): Promise<void>;
 };

@@ -108,7 +108,8 @@ async function build(
 	const checkout = await readCheckout(input.contentRoot);
 	if (!checkout || checkout.commonDir === (await readCheckout(hubRoot))?.commonDir) return null;
 	const contentRoot = join(dir, 'content');
-	const paths = await extractCandidate(input.contentRoot, commit, contentRoot, input.testResources);
+	// 최종본은 크고, 여기서 도는 검사가 모두 열지 않는다.
+	const paths = await extractCandidate(input.contentRoot, commit, contentRoot, input.testResources, (path) => !path.startsWith('finals/'));
 	if (!paths) return null;
 	const unchanged = await sameAsBase(input, contentRoot, paths);
 	const pinned = await readPinFiles(contentRoot);

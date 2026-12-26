@@ -27,6 +27,8 @@
 	import DeckSkeleton from './DeckSkeleton.svelte';
 	import DeckTable from './DeckTable.svelte';
 	import DeckToolbar from './DeckToolbar.svelte';
+	import KeepDialog from './KeepDialog.svelte';
+	import { loadFinals } from './final-requests.client.ts';
 	import { EVENTS_ENDED, watchEventsEnd } from './events-end.client.ts';
 	import { loadDeckList, revealWhenSlow } from './list-load.client.ts';
 	import { createListSync, createRevisionSync } from './list-sync.client.ts';
@@ -77,6 +79,7 @@
 	const live = workspace === undefined;
 	const revisions = createRevisionSync(live ? 'live' : 'workspace');
 	let dialog: CreateDeck;
+	let keeper: KeepDialog;
 	let access = $state.raw<{ writable: boolean; held: boolean } | null>();
 	let checking: AbortController | undefined;
 
@@ -125,7 +128,38 @@
 		next?.focus();
 	}
 
-	const actions = $derived({ workspace, presentUrl, ...(access?.writable && { duplicate, remove }) });
+	/** 누를 때마다 목록에 지금 있는 판을 보관한다. 목록이 아직 모르는 변경은 서버가 거절하고, 새 목록이 오면 그 판으로 다시 보관한다. */
+	const keep = (id: string, title: string, opener: HTMLElement) => keeper.show({ id, title, tag: async () => tagOf(id) }, opener);
+	function tagOf(id: string): string | { message: string } {
+		const same = (deck: { id: string }) => deck.id === id;
+		if (list?.unreadable.some(same)) return { message: '덱 파일을 읽을 수 없어 보관하지 않았습니다.' };
+		return list?.decks.find(same)?.tag ?? { message: '덱 목록에 이 덱이 없어 보관하지 않았습니다. 다른 곳에서 지웠는지 확인해 주세요.' };
+	}
+
+	/** 덱마다 보관한 최종본의 수. 최종본은 라이브에만 있고, 읽지 못했으면 적지 않는다 */
+	let kept = $state.raw<readonly string[]>([]);
+	let counting: AbortController | undefined;
+	/** 마지막에 시작한 조회가 돌려줄 알림의 판 */
+	let counted: Promise<string | null> | undefined;
+	const finalsOf = (id: string): number => kept.filter((deck) => deck === id).length;
+	async function countFinals(): Promise<void> {
+		counting?.abort();
+		const { signal } = (counting = new AbortController());
+		const pending = loadFinals(resolve('/finals.json'), signal);
+		counted = pending.then((list) => list?.revision ?? null);
+		const list = await pending;
+		if (!signal.aborted && list) kept = list.finals.map(({ deck }) => deck.id);
+	}
+
+	/** 구독할 때 오는 인사의 판이 마지막 조회의 판과 다르면 그 사이에 바뀐 것을 놓쳤을 수 있어 다시 센다. */
+	async function recount(greeting: string): Promise<void> {
+		const reading = counted;
+		const revision = await reading;
+		// 기다리는 사이에 시작한 조회는 구독보다 늦어 빠진 것이 없다. 화면을 떠났으면 읽지 않는다.
+		if (counted === reading && !counting?.signal.aborted && greeting !== 'greeting:' + revision) await countFinals();
+	}
+
+	const actions = $derived({ workspace, presentUrl, finalsOf, ...(access?.writable && { duplicate, remove, ...(live && { keep }) }) });
 	// 라이브의 그림은 덱의 입력에만 묶는다. 작업 공간은 첫 자리만 고쳐도 목록의 요약과 세대가 같을 수 있다.
 	let pictureTurn = $state(0);
 	/** 작업 공간은 세대와 그림 차례를 함께 보내 감시가 멈춘 곳을 다시 열지 않는다. */
@@ -225,6 +259,7 @@
 	// 화면을 떠나면 제 실패 알림도 걷는다. 다른 화면에서는 그 알림의 다시 하기가 할 일이 없다
 	onDestroy(() => {
 		checking?.abort();
+		counting?.abort();
 		turns.stop();
 		sync.stop();
 		clearFailure(DECKS_UNREADABLE);
@@ -240,12 +275,19 @@
 		const { signal } = listeners;
 		refreshAccess();
 		events.addEventListener('library', refreshAccess, { signal });
+		if (live) {
+			void countFinals();
+			events.addEventListener('finals', () => void countFinals(), { signal });
+			events.addEventListener('subscribed', ({ lastEventId }: MessageEvent<string>) => void recount(lastEventId), { signal });
+		}
 		events.addEventListener('error', () => { interrupted = true; }, { signal });
 		events.addEventListener('open', () => {
 			if (connected || interrupted) {
 				refreshAccess();
+				// 끊긴 동안의 최종본 알림은 오지 않는다. 다시 붙으면 한 번 센다.
+				if (live) void countFinals();
 				// 작업 공간의 인사는 끊긴 동안 놓친 덱 변경을 알려주지 않는다. 같은 세대여도 한 번 읽는다.
-				if (!live) {
+				else {
 					greeted = false;
 					void load(listUrl, list !== null);
 				}
@@ -296,9 +338,10 @@
 </script>
 
 <div class="flex min-w-0 flex-col" data-testid="deck-list" data-generation={generation ?? ''}>
-	<DeckToolbar {query} {form} {count} onquery={setQuery} onform={setForm} bind:element={toolbar}
+	<DeckToolbar {query} {form} {count} {live} onquery={setQuery} onform={setForm} bind:element={toolbar}
 		oncreate={access?.writable ? (opener) => dialog.show(null, opener) : undefined} />
 	<CreateDeck bind:this={dialog} ports={creation} writable={access?.writable === true} retry={refreshAccess} />
+	<KeepDialog bind:this={keeper} />
 	{#if access === null}
 		<div class="flex items-center gap-2 border-b px-page py-1 text-muted-foreground" role="status">
 			쓰기 권한을 확인하지 못했습니다.

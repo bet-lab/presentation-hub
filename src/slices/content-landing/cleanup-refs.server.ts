@@ -41,7 +41,8 @@ function references(bytes: Uint8Array, found: Set<string>) {
 }
 
 /**
- * 흡수하기 전의 자료는 형식을 정하지 않은 자리라 JSON으로 읽히지 않는 글도 있다. 글에 적힌 해시만 찾고 멈추지 않는다.
+ * 흡수하기 전의 자료는 형식을 정하지 않은 자리라 JSON으로 읽히지 않는 글도 있다. 최종본의 덱은 그 뒤에 등록 기록을 지운 매체도 부른다.
+ * 둘 다 글에 적힌 해시만 찾고 멈추지 않는다.
  * 앞의 검사처럼 이스케이프를 풀고, UTF-16으로 저장한 글도 놓치지 않게 빈 바이트를 뺀다. 해시를 대문자로 적었어도 찾는다.
  */
 function mentions(bytes: Uint8Array, found: Set<string>) {
@@ -50,11 +51,14 @@ function mentions(bytes: Uint8Array, found: Set<string>) {
 	for (const [, hash] of text.matchAll(/media:([a-f0-9]{64})/gi)) found.add(hash.toLowerCase());
 }
 
+const FINAL_DECK = /^finals\/[^/]+\/deck\.json$/;
+
 /** 한 커밋에서 매체를 가리킬 수 있는 본문을 모두 읽는다. 이름에는 줄바꿈도 들 수 있다. 하나라도 읽지 못하면 부분 결과를 쓰지 않는다. */
 async function contents(site: Checkout, tree: Map<string, SizedEntry>) {
 	const chosen = [];
 	for (const [path, entry] of tree) {
-		if (!/^media(\/(meta|derived)(\/|$)|$)/i.test(path) && !/^(decks|library|scenes|themes)\/.*\.json$/is.test(path)) continue;
+		if (!/^media(\/(meta|derived)(\/|$)|$)/i.test(path) && !/^(decks|library|scenes|themes)\/.*\.json$/is.test(path) &&
+			!FINAL_DECK.test(path)) continue;
 		chosen.push({ file: { path, mode: entry.mode, bytes: new Uint8Array() }, entry });
 	}
 	await readBodies(site, chosen);
@@ -63,14 +67,14 @@ async function contents(site: Checkout, tree: Map<string, SizedEntry>) {
 
 /**
  * 동기화와 같은 판정으로 미사용 등록분과 모든 정책 판을 보호한다. 메타가 빠진 덱·항목도 고아로 세지 않는다.
- * 흡수하기 전의 자료가 가리키는 매체는 등록 기록이 없어도 남긴다.
+ * 흡수하기 전의 자료와 최종본의 덱이 가리키는 매체는 등록 기록이 없어도 남긴다.
  */
 async function protectedMedia(site: Checkout, tree: Map<string, SizedEntry>, plan: CleanupMediaPorts['plan']) {
 	const files = [];
 	const required = new Set<string>();
 	const mentioned = new Set<string>();
 	for (const file of await contents(site, tree)) {
-		if (file.path.startsWith('library/inbox/')) mentions(file.bytes, mentioned);
+		if (file.path.startsWith('library/inbox/') || FINAL_DECK.test(file.path)) mentions(file.bytes, mentioned);
 		else if (!/^media(\/|$)/i.test(file.path)) references(file.bytes, required);
 		else {
 			files.push(file);

@@ -13,20 +13,24 @@
 	import { createCardSight } from './card-sight.client.ts';
 	import DeckEditLink from './DeckEditLink.svelte';
 	import DeckActions from './DeckActions.svelte';
+	import FinalsLink from './FinalsLink.svelte';
 	import BakeStatus from './BakeStatus.svelte';
 	import IssueLines from './IssueLines.svelte';
 	import { canvasText, deckName, type DeckListJson } from './list.wire.ts';
 
 	let {
 		list,
-		presentUrl, workspace, duplicate, remove,
+		presentUrl, workspace, finalsOf, duplicate, keep, remove,
 		thumbnailUrl,
 		covered
 	}: {
 		list: DeckListJson;
 		presentUrl: (id: string) => string;
 		workspace?: string;
+		/** 덱에서 보관한 최종본의 수 */
+		finalsOf: (id: string) => number;
 		duplicate?: (id: string, opener: HTMLElement) => void;
+		keep?: (id: string, title: string, opener: HTMLElement) => void;
 		remove?: (id: string, name: string, etag: string, menu: HTMLElement) => void;
 		thumbnailUrl: (id: string, input: string | undefined, turn: number) => string;
 		/** 화면 위에 붙어 있는 줄들이 가리는 높이(px). 그 아래만 보이는 것으로 친다 */
@@ -71,7 +75,7 @@
 								{deck.warnings.length}
 							</span>
 						{/if}
-						<DeckActions id={deck.id} tag={deck.tag} {name} {presentUrl} {duplicate} {remove} />
+						<DeckActions id={deck.id} tag={deck.tag} {name} {presentUrl} {duplicate} {keep} {remove} />
 					</div>
 					{#if deck.bake}
 						<BakeStatus id={deck.id} {name} bake={deck.bake} />
@@ -81,6 +85,7 @@
 						<span class="tabular-nums">{canvasText(deck.canvas)}</span>
 						<span class="min-w-0 truncate font-mono" title={deck.theme}>{deck.theme}</span>
 						<span class="tabular-nums">구간 {deck.segmentCount}개</span>
+						<FinalsLink id={deck.id} count={finalsOf(deck.id)} />
 					</p>
 					{#if deck.warnings.length > 0}
 						<IssueLines issues={deck.warnings} tone="warning" />

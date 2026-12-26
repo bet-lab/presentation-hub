@@ -49,6 +49,19 @@ it('빈 제목, 잘못된 이름과 같은 id 복제는 보내지 않는다. 생
 	expect(ports.openEditor).toHaveBeenCalledExactlyOnceWith('one');
 });
 
+it('최종본으로 만들 때는 최종본의 id와 새 제목만 보내고, 제목이 비면 보내지 않는다', async () => {
+	const ports = creation();
+	const { signal } = new AbortController();
+	const source = { final: '2026-12-28-1a2b3c4d' };
+	expect(await submitDeck(ports, signal, 'again', ' ', source)).toContain('제목');
+	expect(ports.createDeckFile).not.toHaveBeenCalled();
+	expect(await submitDeck(ports, signal, 'again', ' 다시 쓰는 발표 ', source)).toBeNull();
+	expect(ports.createDeckFile).toHaveBeenCalledExactlyOnceWith({
+		id: 'again', workspace: 'work', source: { ...source, title: '다시 쓰는 발표' }
+	});
+	expect(ports.openEditor).toHaveBeenCalledExactlyOnceWith('again');
+});
+
 it('원본 판을 그대로 넘기고 412와 화면을 떠난 뒤의 성공으로는 이동하지 않는다', async () => {
 	const ports = creation();
 	const request = new AbortController();

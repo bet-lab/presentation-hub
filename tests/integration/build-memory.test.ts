@@ -1,6 +1,6 @@
 /** 저장 검사는 빌더가 읽는 것이 그대로일 때만 앞선 빌더의 답을 다시 쓴다. 답을 다시 써도 덱·테마·매체 검사는 후보마다 한다. */
 import { ChildProcess, execFile } from 'node:child_process';
-import fs, { chmod, cp, mkdir, mkdtemp, readFile, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises';
+import fs, { chmod, cp, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
@@ -102,6 +102,32 @@ it('덱과 참고만 바꾼 후보는 빌더를 다시 띄우지 않고 내용 �
 	expect(await withValidatedWriteCandidate(input(good), use)).toBe(true);
 	expect(use).toHaveBeenCalledOnce();
 	expect(builds()).toBe(2);
+}, 180_000);
+
+it('최종본을 보관하거나 지운 뒤의 저장은 빌더와 타입 검사를 다시 띄우지 않고, 검사할 사본에도 최종본을 꺼내지 않는다', async () => {
+	const { root, put, commit, builds, types, input, save, issues } = await repo();
+	await put(deckFile, deck('처음'));
+	for (const file of [sceneFile, 'scenes/sample-card/Scene.svelte']) await put(file, await readFile(join(HUB, 'examples/content', file), 'utf8'));
+	expect(await save(await commit()), issues.join()).toBe(true);
+	const counts = [builds(), types()];
+	expect(counts).toEqual([1, 1]);
+	const folder = 'finals/2026-12-28-1a2b3c4d/';
+	await put(folder + 'final.json', '{}');
+	await put(folder + 'deck.html', '<!doctype html>');
+	// 덱으로 읽으면 걸리는 글이다.
+	await put(folder + 'deck.json', deck('보관한 덱', 'none'));
+	await put(deckFile, deck('보관한 뒤에 고친 덱'));
+	const kept = await commit();
+	expect(await save(kept), issues.join()).toBe(true);
+	await rm(join(root, 'finals'), { recursive: true });
+	await put(deckFile, deck('지운 뒤에 고친 덱'));
+	expect(await save(await commit()), issues.join()).toBe(true);
+	expect([builds(), types()]).toEqual(counts);
+
+	const folders: string[] = [];
+	expect(await withValidatedWriteCandidate(input(kept), async ({ contentRoot }) => { folders.push(...await readdir(contentRoot)); })).toBe(true);
+	expect(folders).toContain('decks');
+	expect(folders).not.toContain('finals');
 }, 180_000);
 
 it('빌더가 읽는 파일이 하나라도 다르면 새로 빌드하고, 테마 검사에 걸린 답은 기억하지 않는다', async () => {

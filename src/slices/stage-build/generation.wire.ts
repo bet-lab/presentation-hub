@@ -755,6 +755,10 @@ export function sceneMetasOf(
 	return { scenes };
 }
 
+/** 지금 세대에서 쓸 수 있는 테마의 이름. 아직 성공한 세대가 없으면 null 이다 */
+export const themeNamesOf = ({ generation }: Pick<GenerationsJson, 'generation'>): string[] | null =>
+	generation && Object.keys(generation.manifest.themes);
+
 /**
  * 허브 화면이 지금 세대에서 쓰는 것. id 는 그 세대의 id(세대가 없으면 null), themeErrors 는 그 세대를 만들 때 테마 정적 검사에
  * 걸린 것, scenes 는 사람이 고르는 장면의 id(id 순)다. 커밋에 묶은 장면은 싣지 않는다
