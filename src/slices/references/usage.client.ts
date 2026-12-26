@@ -31,8 +31,8 @@ export function usageFor({ links, items }: Pick<Catalog, 'links' | 'items'>, tar
 		const theme = themes.get(id);
 		if (!theme) return null;
 		const status = { candidate: '후보', adopted: '채택', retired: '사용 안 함' }[theme.status];
-		const routes = direct ? ['직접'] : [];
-		for (const item of via) routes.push((titles.get(item) ?? item) + ' 경유');
+		// 바로 쓴 테마에는 덧붙일 말이 없다. 거쳐서만 쓴 테마에 그 길을 적는다.
+		const routes = direct ? [] : [...via].map((item) => (titles.get(item) ?? item) + ' 경유');
 		rows.set(id, { id, name: theme.name, status, routes, decks: [] });
 	}
 	const counted = new Set<string>();

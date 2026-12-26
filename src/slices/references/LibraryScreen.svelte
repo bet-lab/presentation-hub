@@ -236,7 +236,7 @@
 	}
 
 	/** 복사 권한이 없으면 같은 참조 글을 직접 선택할 수 있게 남긴다. */
-	async function copy(target: { item: string; piece?: string } | { set: string } | { theme: string }) {
+	async function copy(target: { item: string; piece?: string } | { set: string }) {
 		const value = readers.format(target);
 		if (!value) { copied = '참조를 확인해 주세요.'; return; }
 		try {
@@ -294,7 +294,7 @@
 				{/if}
 				{#if group}
 					{#if !query.has('item')}{@render requests({ set: group.id }, data.writable)}{/if}
-					<LibraryUsage {data} target={{ set: group.id }} {copy} />
+					<LibraryUsage {data} target={{ set: group.id }} />
 				{/if}
 				{#if shown.length}
 					<div bind:this={grid} aria-label="참고 목록" role="group" class={['library-grid grid gap-3', filters.dense && 'dense']}>
@@ -338,7 +338,7 @@
 								sheetNumber={query.get('sheet')} choose={(value, page) => update({ piece: value || (selected?.piece ? '' : null), sheet: page?.toString() ?? null })} />
 						{/key}
 						<Grouping {item} {piece} sets={data.sets} writable={data.writable} {api} reload={session.reread} bind:into />
-						<LibraryUsage {data} target={{ item: item.id }} {copy} />
+						<LibraryUsage {data} target={{ item: item.id }} />
 						{@render statements()}
 					</div>
 					<div bind:offsetHeight={judging} class="library-detail-judgment border-t border-border bg-muted">

@@ -116,7 +116,7 @@ describe('테마의 조건부 저장', { timeout: 120_000 }, () => {
 		] });
 		const library = await (await fetch(hub.url + '/api/library')).json();
 		expect(library.usage).toEqual(list.usage);
-		expect(library.decks).toEqual([{ id: 'book', theme: 'ink' }]);
+		expect(library.decks).toEqual([{ id: 'book', theme: 'ink', title: '책' }]);
 		expect(library.usage).toContainEqual({
 			item: site.id, themes: [{ id: 'ink', direct: true, via: ['asset-paper'] }], decks: ['book']
 		});

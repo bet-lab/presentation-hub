@@ -23,7 +23,7 @@ function rejected(result: Extract<LibraryResult<unknown>, { ok: false }>) {
 }
 
 /** 목록에 실은 항목·진술과 같은 원문에서만 파일별 조건부 저장 태그를 얻는다. */
-function fileTags(files: readonly LibraryFile[], folder: 'items' | 'statements') {
+function tagsIn(files: readonly LibraryFile[], folder: 'items' | 'statements') {
 	return files.flatMap(({ path, bytes }) => {
 		const [root, parent, name, ...rest] = path.split('/');
 		return root === 'library' && parent === folder && name.endsWith('.json') && !rest.length ? [{ id: name.slice(0, -'.json'.length), tag: fileTag(bytes) }] : [];
@@ -67,7 +67,7 @@ async function present(ports: LibraryPorts, files: Catalog | Folder, target: Rea
 	const held = access.held !== null;
 	const body = target.themes
 		? { themes, reasons, usage, decks, issues, writable: writable && !issues.length, held }
-		: { ...data, itemTags: fileTags(files.library, 'items'), statementTags: fileTags(files.library, 'statements'), writable, held, usage, assetUsage, themes, decks, themeIssues: issues };
+		: { ...data, itemTags: tagsIn(files.library, 'items'), statementTags: tagsIn(files.library, 'statements'), writable, held, usage, assetUsage, themes, decks, themeIssues: issues };
 	return Response.json(body, { headers: responseHeaders() });
 }
 

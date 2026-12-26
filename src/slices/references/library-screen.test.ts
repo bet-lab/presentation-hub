@@ -1,7 +1,7 @@
 /** 참고 화면을 띄워 타일에서 상세로 갔다가 돌아온다. */
 import { expect, it, vi } from 'vitest';
 import type { LibraryItemJson } from './item.wire.ts';
-import { fields, showLibrary } from './library-screen-harness.svelte.ts';
+import { fields, part, showLibrary } from './library-screen-harness.svelte.ts';
 
 vi.mock('$app/navigation', () => ({ beforeNavigate: () => {}, goto: async () => {} }));
 vi.mock('$app/state', () => ({ page: { params: {} } }));
@@ -44,4 +44,18 @@ it('다음 항목으로 넘긴 뒤 닫아도 처음 연 타일로 돌아온다',
 	await press('Escape');
 	expect(query().item).toBeUndefined();
 	expect(document.activeElement).toBe(tile('첫 화면'));
+});
+
+it('쓰인 곳은 테마와 덱의 수만 적은 한 줄로 접혀 있고, 펼치면 덱을 제목으로 적는다', async () => {
+	const from = { item: 'site-0', decks: ['spring'], themes: [{ id: 'ink', direct: true, via: ['site-1'] }, { id: 'blue', direct: false, via: ['site-1'] }] };
+	const { target } = await showLibrary(items, 'item=site-0', (url) => url === '/api/library' ? Response.json({
+		items, reasons: { v: 1, like: [], dislike: [] }, sets: [], statements: [], statementTags: [], writable: true, usage: [from], themeIssues: [],
+		themes: [{ id: 'ink', name: '먹', status: 'adopted' }, { id: 'blue', name: '파랑', status: 'candidate' }], decks: [{ id: 'spring', theme: 'ink', title: '봄 발표' }]
+	}) : undefined);
+	const used = part<HTMLDetailsElement>(target, '[data-usage] details');
+	const text = (node: Element) => node.textContent?.trim().replace(/\s+/g, ' ');
+	expect(used.open).toBe(false);
+	expect(text(part(used, 'summary'))).toBe('이 항목이 쓰인 곳 테마 2개 · 덱 1개');
+	expect([...used.querySelectorAll('li')].map(text)).toEqual(['먹 · 채택 덱 · 봄 발표', '파랑 · 후보 다음 화면 경유 사용 덱 없음']);
+	expect(used.querySelector('button')).toBeNull();
 });

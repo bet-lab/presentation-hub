@@ -24,7 +24,7 @@ const links = v.object({
 		id: themeId, name: v.pipe(v.string(), v.trim(), v.nonEmpty()), set: v.optional(id),
 		status: v.picklist(['candidate', 'adopted', 'retired'])
 	})),
-	decks: v.array(v.object({ id, theme: themeId })),
+	decks: v.array(v.object({ id, theme: themeId, title: v.optional(v.string(), '') })),
 	themeIssues: v.array(v.object({ file: v.string(), path: v.string(), rule: v.string(), message: v.string() }))
 });
 
