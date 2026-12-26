@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import { forgetCreation } from '../../../../../../../slices/deck-catalog/index.ts';
 	import { PinComposer } from '../../../../../../../slices/requests/index.ts';
 	import { keepDrafts, openEvents } from '../../../../../../../slices/references/index.ts';
 	import { Editor, provideEditorPins } from '../../../../../../../slices/deck-editing/index.ts';
@@ -10,6 +11,7 @@
 	let { data, params }: PageProps = $props();
 	const address = createViewState((search, options) =>
 		goto(resolve(`/(hub)/w/[name]/decks/[id]/edit${search}`, { name: data.workspace.name, id: params.id }), options));
+	$effect(() => forgetCreation(params.id, data.workspace.name));
 	provideEditorPins({ Composer: PinComposer, address, keepDrafts, openEvents });
 </script>
 
@@ -17,5 +19,5 @@
 	<title>덱 편집 · {params.id} · {data.workspace.name} · 발표 허브</title>
 </svelte:head>
 
-<EditorEntry {Editor} id={params.id} workspace={data.workspace.name} screen={data.screen}
+<EditorEntry {Editor} id={params.id} workspace={data.workspace.name} screen={data.screen} missing={data.missing}
 	eventsUrl={resolve('/w/[name]/events', { name: data.workspace.name })} {openEvents} />

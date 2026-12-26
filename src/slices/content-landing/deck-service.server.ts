@@ -23,6 +23,8 @@ import { uniqueLibraryFields } from './write-request.wire.ts';
 import type { FileChange } from './write.wire.ts';
 
 const missing = () => refused(404, '덱을 찾지 못했습니다.');
+/** 원본이 바뀐 412와 달리 다시 읽어도 풀리지 않는다. 무엇을 고칠지 적는다. */
+const taken = () => refused(412, '같은 id의 덱이 이미 있습니다. 다른 id를 적어 주세요.');
 /** 덱만 없다는 답이다. 작업 공간이 없거나 주소가 틀린 404와 가른다. */
 function absent() {
 	const response = missing();
@@ -77,8 +79,11 @@ function source(text: string, ports: DeckSavePorts, live: boolean) {
 		const keys = Object.keys(raw);
 		if (keys.length === 1 && Object.hasOwn(raw, 'deck')) return null;
 		if (keys.length === 1 && 'undelete' in raw && typeof raw.undelete === 'string') return { undelete: raw.undelete };
-		if (keys.length === 2 && 'from' in raw && typeof raw.from === 'string' && !ports.idIssue(raw.from) &&
-			'etag' in raw && typeof raw.etag === 'string') return { from: raw.from, tag: raw.etag };
+		if ('from' in raw && typeof raw.from === 'string' && !ports.idIssue(raw.from) && 'etag' in raw && typeof raw.etag === 'string') {
+			// 제목을 보내지 않으면 원본의 제목에 「사본」을 붙인다.
+			if (keys.length === 2) return { from: raw.from, tag: raw.etag };
+			if (keys.length === 3 && 'title' in raw && typeof raw.title === 'string') return { from: raw.from, tag: raw.etag, title: raw.title };
+		}
 		if (live && keys.length === 2 && 'final' in raw && typeof raw.final === 'string' && isFinalId(raw.final) &&
 			'title' in raw && typeof raw.title === 'string') return { final: raw.final, title: raw.title };
 	}
@@ -148,7 +153,7 @@ export function createDeckService(access: ResourceAccess, ports?: DeckSavePorts,
 
 		return access.write(name, [path], async (site) => {
 			const { writer, tx, head } = site;
-			if (create && !available(writer.root, id)) return stale();
+			if (create && !available(writer.root, id)) return taken();
 			const changes: FileChange[] = [];
 			let text = input.text;
 			if (copy?.from !== undefined) {
@@ -168,7 +173,7 @@ export function createDeckService(access: ResourceAccess, ports?: DeckSavePorts,
 			}
 
 			const result = copy?.final !== undefined && finals
-				? await fromFinal(writer.root, head, id, copy, finals) : await ports.encode({ id, text, create, from: copy?.from }, name);
+				? await fromFinal(writer.root, head, id, copy, finals) : await ports.encode({ id, text, create, from: copy?.from, title: copy?.title }, name);
 			if (result instanceof Response) return result;
 			if (!result.ok) return Response.json({ message: '덱의 내용을 확인해 주세요.', issues: result.issues }, {
 				status: 422, headers: responseHeaders()
@@ -198,7 +203,7 @@ export function createDeckService(access: ResourceAccess, ports?: DeckSavePorts,
 					(key === null || !request.signal.aborted) && (!create || available(writer.root, id))
 			});
 			// 후보를 검사하는 동안 외부에서 같은 이름의 빈 폴더를 만들어도 생성 조건이 깨진다.
-			if (create && report.problem === 'invalid' && !available(writer.root, id)) return stale();
+			if (create && report.problem === 'invalid' && !available(writer.root, id)) return taken();
 			if (report.problem === 'invalid' && copy?.final !== undefined && finals) {
 				const reason = await blocked(site, id, result.bytes, ports.media, finals).catch(() => null);
 				if (reason) return reason;

@@ -12,8 +12,10 @@ export type ReferenceResult<T> = { ok: true; value: T } | { ok: false; issues: R
 /** 묶음과 요청에서 존재를 확인할 때 필요한 항목별 목록. */
 export type ReferenceTarget = { id: string; pieces: string[] };
 
-/** 원래 파일과 변경 요청은 모두 UTF-8이다. 후보는 한 파일만 돌려주며 커밋은 호출자가 한다. */
-export type ChangeItem = (files: readonly ReferenceFile[], id: string, patch: Uint8Array) => ReferenceResult<ReferenceFile>;
+/** 원래 파일과 변경 요청은 모두 UTF-8이다. 후보는 한 파일이고, with에는 같은 커밋에 넣을 이유 목록만 온다. 커밋은 호출자가 한다. */
+export type ChangeItem = (
+	files: readonly ReferenceFile[], id: string, patch: Uint8Array
+) => ReferenceResult<ReferenceFile & { with?: ReferenceFile[] }>;
 
 /** 조각을 생략하면 항목 자체가 있는지만 본다. */
 export type HasReference = (targets: readonly ReferenceTarget[], target: { item: string; piece?: string }) => boolean;

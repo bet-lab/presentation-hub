@@ -469,7 +469,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 	const browserExperiments = createBrowserExperiments({
 		openingWriter, experiments, localOrigin: options.localOrigin, library: ports.library, remote: ports.sync?.remote ?? null,
 		inspectWriter, interrupted: landing.interrupted,
-		authorize: (apply) => authorized('experiment', apply, () => readOnly('이 작업 공간은 읽기 전용입니다.'), uncertain),
+		authorize: (apply) => authorized('experiment', apply, () => readOnly('읽기 전용입니다.'), uncertain),
 		storage: (live) => separateStorage(live, roots, ports.cleanup),
 		land: (tx, live, branch, commit, expected) => landing.apply({ branch }, live, tx, async () => ({ commit }), expected),
 		crossed: async ({ root, name, owner }, live, head) => ports.review ? bothProblem({ root, name, live, head }, owner, ports.review) : null,
@@ -487,7 +487,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		byName: experiments?.byName, authorize: (apply) => authorized('save', apply, readOnly, uncertain),
 		validate, complete: (before, report, name) => name === undefined ? saved(before, report) : completed(report)
 	});
-	const { library, themes } = createLibraryService(access, ports.library, ports.assets);
+	const { library, themes } = createLibraryService(access, ports.library, ports.assets, ports.requests);
 	const assets = createAssetService(access, ports.library, ports.assets);
 	const decks = createDeckService(access, ports.decks, ports.requests, ports.finals);
 	const finals = { ...createFinalService(access, ports.finals, ports.decks), ...createFinalFiles(roots.contentRoot) };
@@ -498,7 +498,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 	});
 	const returnChanges = createExperimentReturn({
 		localOrigin: options.localOrigin, experiments, review: ports.review, requests: ports.requests,
-		authorize: (apply) => authorized('return', apply, () => readOnly('이 작업 공간은 읽기 전용입니다.'), uncertain)
+		authorize: (apply) => authorized('return', apply, () => readOnly('읽기 전용입니다.'), uncertain)
 	});
 
 	const close = async () => {

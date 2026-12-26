@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path';
 import { expect, type Page } from '@playwright/test';
 import type { ContentRepo } from '../helpers/content-repo.ts';
 import { axe } from '../helpers/hub-screen.ts';
-import { button, clipboard, judgment, SET, SITE, tabTo, test, tile } from '../helpers/library-e2e.ts';
+import { judgment, SET, SITE, tabTo, test, tile } from '../helpers/library-e2e.ts';
 import { themeCss } from '../helpers/theme.ts';
 
 const itemUsage = (page: Page) => page.getByRole('region', { name: '이 항목이 쓰인 곳' });
@@ -32,27 +32,25 @@ async function accessibility(page: Page) {
 	expect((await axe(page)).filter(({ impact }) => impact === 'serious' || impact === 'critical')).toEqual([]);
 }
 
-test('공개 예제의 두 테마가 같은 묶음과 항목을 쓰고 직접·경유 경로는 서로 다르다', async ({ page }) => {
-	const copies = await clipboard(page);
+test('쓰인 곳은 수만 적은 한 줄로 접혀 있고, 펼치면 거쳐서만 쓴 테마에 그 길을 적는다', async ({ page }) => {
 	await page.goto(path);
 	const usage = itemUsage(page);
 	for (const region of [usage, setUsage(page)]) {
-		await expect(region).toContainText('테마 2개 · 덱 0개');
+		const line = region.locator('summary');
+		await expect(line).toContainText('테마 2개 · 덱 0개');
+		await expect(region.getByRole('listitem')).toHaveCount(0);
+		await line.press('Enter');
 		await expect(region.getByRole('listitem')).toHaveCount(2);
 		for (const name of ['밤의 시야', '종이 색인']) {
-			const row = region.getByRole('listitem').filter({ hasText: name });
-			await expect(row).toContainText('사용 덱 없음');
-			await expect(button(row, name + ' 테마 참조 복사')).toBeEnabled();
+			await expect(region.getByRole('listitem').filter({ hasText: name })).toContainText('사용 덱 없음');
 		}
+		await expect(region.getByRole('button')).toHaveCount(0);
 	}
-	const night = usage.getByRole('listitem').filter({ hasText: '밤의 시야' });
-	await expect(night).toContainText('규칙 30의 비대칭무늬 경유');
-	await expect(night).not.toContainText('직접');
-	await expect(usage.getByRole('listitem').filter({ hasText: '종이 색인' }))
-		.toContainText('직접 · 규칙 30의 비대칭무늬 경유');
-	await button(usage, '밤의 시야 테마 참조 복사').click();
-	await button(setUsage(page), '종이 색인 테마 참조 복사').click();
-	await expect.poll(() => copies).toEqual(['theme:night-field', 'theme:paper-register']);
+	await expect(usage.getByRole('listitem').filter({ hasText: '밤의 시야' })).toContainText('규칙 30의 비대칭무늬 경유');
+	// 바로 쓴 테마에는 다른 길이 함께 있어도 아무 말도 붙이지 않는다.
+	await expect(usage.getByRole('listitem').filter({ hasText: '종이 색인' })).not.toContainText(/직접|경유/);
+	await usage.getByRole('link', { name: '밤의 시야' }).click();
+	await expect(page).toHaveURL((url) => url.pathname === '/themes' && url.searchParams.get('theme') === 'night-field');
 });
 
 test('참고 사용처를 한 번씩 세고 테마 변경 알림 뒤에도 묶음 자리와 메모를 유지한다', async ({ library, page }) => {
@@ -65,15 +63,16 @@ test('참고 사용처를 한 번씩 세고 테마 변경 알림 뒤에도 묶�
 	await git('add', '-A');
 	await git('commit', '-qm', '출처와 덱');
 	const hub = await library.start();
-	const copies = await clipboard(page);
 	await page.goto(hub.url + path);
 	const usage = itemUsage(page);
+	const { title } = JSON.parse(await readFile(deck, 'utf8'));
 	for (const region of [usage, setUsage(page)]) {
-		await expect(region).toContainText('테마 1개 · 덱 1개');
+		await expect(region.locator('summary')).toContainText('테마 1개 · 덱 1개');
+		await region.locator('summary').click();
 		await expect(region.getByRole('listitem')).toHaveCount(1);
-		await expect(region).toContainText('덱 · demo');
+		await expect(region).toContainText('덱 · ' + title);
 	}
-	await expect(usage).toContainText('직접 · 규칙 30의 비대칭무늬 경유');
+	await expect(usage).not.toContainText('경유');
 	await accessibility(page);
 	const note = judgment(page).getByRole('textbox', { name: '메모' });
 	await note.fill('아직 저장하지 않은 메모');
@@ -83,13 +82,12 @@ test('참고 사용처를 한 번씩 세고 테마 변경 알림 뒤에도 묶�
 		headers: { origin: hub.url, 'if-match': current.headers().etag }, data: { status: 'retired' }
 	});
 	expect(saved.status(), await saved.text()).toBe(204);
-	for (const region of [usage, setUsage(page)]) await expect(region).toContainText('은퇴');
+	for (const region of [usage, setUsage(page)]) await expect(region).toContainText('사용 안 함');
 	await expect(note).toHaveValue('아직 저장하지 않은 메모');
 	await expect(note).toBeFocused();
 	await expect(page).toHaveURL(hub.url + path);
-	await tabTo(page, button(usage, '먹 테마 참조 복사'), 12, true);
-	await page.keyboard.press('Enter');
-	await expect.poll(() => copies).toEqual(['theme:ink']);
+	// 목록을 다시 읽어도 펼친 줄은 펼친 채다.
+	await tabTo(page, usage.getByRole('link', { name: '먹' }), 12, true);
 	await page.keyboard.press('Escape');
 	await expect(tile(page, SITE)).toBeFocused();
 	await tile(page, SITE).press('Enter');
@@ -110,14 +108,13 @@ test('좁은 화면의 작업 공간에서 정상 경유와 오류 위치를 함
 	await page.goto(hub.url + '/w/draft/library?set=' + SET);
 	await tile(page, SITE).click();
 	const usage = itemUsage(page);
+	await usage.locator('summary').filter({ hasText: '테마 1개 · 덱 0개' }).click();
 	await expect(usage).toContainText('규칙 30의 비대칭무늬 경유');
-	await expect(usage).not.toContainText('직접');
 	await expect(usage).toContainText('사용 덱 없음');
 	await expect(setUsage(page)).toContainText('테마 1개 · 덱 0개');
 	await expect(judgment(page).getByRole('textbox', { name: '메모' })).toBeDisabled();
-	await usage.locator('summary').click();
+	await usage.locator('summary').filter({ hasText: '일부 테마 정보를 불러오지 못했습니다' }).click();
 	await expect(usage.getByText(/themes\/bad\/theme.json#/)).toBeVisible();
-	await expect(button(usage, '밤 테마 참조 복사')).toBeEnabled();
 	expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
 	await accessibility(page);
 });

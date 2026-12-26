@@ -4,13 +4,15 @@ import { join } from 'node:path';
 import { expect, type Page } from '@playwright/test';
 import { BASELINE_PLATFORM, BASELINE_SHOTS } from '../helpers/baseline.ts';
 import { axe, onNextWrite, readsOf } from '../helpers/hub-screen.ts';
-import { button, tabTo, test } from '../helpers/library-e2e.ts';
+import { button, clipboard, loaded, tabTo, test } from '../helpers/library-e2e.ts';
 import { answer, area, asset, broken, lost, requestCommand, same, seedRequests, set, theme } from '../helpers/request-list-e2e.ts';
 
 /** 같은 번호가 여러 그룹에 나타날 때도 파일 전체로 찾는다. */
 const row = (page: Page, scope: string, id = same) => page.locator(`button[data-request-file="${scope}/requests/${id}.json"]`);
 /** 목록과 상세의 같은 글을 혼동하지 않는다. */
 const detail = (page: Page) => page.getByRole('region', { name: '요청 내용' });
+/** 상태 필터. 목록을 받으면 이름 뒤에 건수가 붙는다. */
+const filter = (page: Page, name: string) => page.locator('[data-request-filters]').getByRole('button', { name: new RegExp(`^${name}(?:\\s*\\d+)?$`) });
 /** 선택한 요청의 실제 대상 링크. */
 const target = (page: Page) => detail(page).getByRole('link', { name: '대상 열기' });
 /** 페이지 단축키로 연 검색 필드. */
@@ -41,14 +43,17 @@ test('키보드만으로 빈 목록에서 애셋 요청을 작성·취소·저�
 	test.setTimeout(180_000);
 	const { url } = await library.start();
 	await page.goto(url + '/requests');
-	await expect(page.getByText('열린 요청이 없습니다.')).toBeVisible(OPEN);
+	const empty = page.locator('[data-request-empty]');
+	await expect(empty).toContainText('아직 요청이 없습니다.', OPEN);
+	await expect(empty).toContainText('여기에 모입니다.');
+	await expect(page.locator('[data-request-ask]')).toHaveCount(0);
 	await tabTo(page, page.getByRole('link', { name: '애셋', exact: true }));
 	await page.keyboard.press('Enter');
 	await expect(page).toHaveURL(url + '/assets');
 	await tabTo(page, page.getByRole('button', { name: /규칙 90의 반복무늬/ }));
 	await page.keyboard.press('Enter');
 	const composer = page.locator('[data-reference-request="item:asset-rule-90"]');
-	const start = button(composer, '이런 장면 만들어 줘');
+	const start = button(composer, '이런 장면 만들기');
 	await expect(start).toBeEnabled(OPEN);
 	await tabTo(page, start);
 	await page.keyboard.press('Enter');
@@ -92,15 +97,27 @@ test('두 덱과 참고에 같은 요청 번호가 있어도 상태·검색·선
 	test.setTimeout(180_000);
 	await seedRequests(library.repo);
 	const { url } = await library.start();
+	const copies = await clipboard(page);
 	await page.goto(url + '/requests?request=' + same);
 	await expect(page.getByText(/같은 번호의 요청/)).toBeVisible(OPEN);
+	// 진행 중인 요청은 이미 맡은 것이라 보낼 말에 없다. 거른 것과 상관없이 열린 요청을 모두 적는다
+	await expect(page.locator('[data-request-ask]')).toContainText('열린 요청 3개는 에이전트에게 처리해 달라고 말해야 시작됩니다.');
+	await button(page, '보낼 말 복사').click();
+	await expect.poll(() => copies).toHaveLength(1);
+	expect(copies[0]).toContain('라이브의 열린 요청 3개를 처리하고');
+	expect(copies[0]).toContain('격자 가운데를 짚어 주세요.\n   hub request show ' + same + ' --deck demo\n');
+	expect(copies[0]).toContain('hub request show ' + asset + '\n');
+	expect(copies[0]).not.toContain('밤 배경의 대비를 높여 주세요.');
 	await expect(detail(page)).toHaveCount(0);
 	for (const [name, count] of [['미완료', 5], ['열림', 3], ['진행 중', 2], ['완료', 1], ['전체', 6]] as const) {
-		await button(page, name).click();
-		await expect(button(page, name)).toHaveAttribute('aria-pressed', 'true');
+		await expect(filter(page, name)).toHaveText(new RegExp(`${name}\\s*${count}$`));
+		await filter(page, name).click();
+		await expect(filter(page, name)).toHaveAttribute('aria-pressed', 'true');
 		await expect(page.locator('[data-request-row]')).toHaveCount(count);
 	}
-	await expect(page.locator('[data-request-list] h2')).toHaveText([/덱 · demo\s*1건/, /덱 · pages\s*1건/, /참고\s*4건/]);
+	await expect(page.locator('[data-request-list] h2')).toHaveText([
+		/덱 · 세포 자동자를 알린 세 편의 글\s*1건/, /덱 · 작은 규칙이 만드는 무늬\s*1건/, /참고\s*2건/, /애셋\s*1건/, /테마\s*1건/
+	]);
 	// 조합 도중 입력에 대한 주소 이동은 한글 조합을 끊을 수 있다.
 	const before = page.url();
 	await search(page).dispatchEvent('compositionstart');
@@ -121,6 +138,10 @@ test('두 덱과 참고에 같은 요청 번호가 있어도 상태·검색·선
 	await expect(page.getByText('조건에 맞는 요청이 없습니다.')).toBeVisible();
 	await search(page).fill('');
 	await row(page, 'decks/demo').click();
+	await expect(detail(page).locator('[data-detail-heading]')).toHaveText('1번 작은 규칙이 무늬가 되기까지 · 멈춤점 2 · 고른 영역');
+	const picture = detail(page).locator('[data-request-picture]');
+	await expect.poll(() => picture.locator('img').evaluate((image: HTMLImageElement) => image.naturalWidth), OPEN).toBeGreaterThan(0);
+	await expect(picture.locator('[data-request-area]')).toBeVisible();
 	await expect(target(page)).toHaveAttribute('href', '/decks/demo/edit?request=' + same);
 	await target(page).click();
 	await expect(page.locator(`[data-pin-request="${same}"]`)).toContainText('격자 가운데를 짚어 주세요.', OPEN);
@@ -149,7 +170,7 @@ test('두 덱과 참고에 같은 요청 번호가 있어도 상태·검색·선
 	}
 });
 
-test('실험에 도착한 답은 같은 번호의 라이브 행을 바꾸지 않고, 미완료에서 빠지는 행의 초점은 검색으로 간다', async ({ page, library, context }) => {
+test('실험에 도착한 답은 같은 번호의 라이브 행을 바꾸지 않고, 고른 필터에서 빠지는 행의 초점은 검색으로 간다', async ({ page, library, context }) => {
 	// 실험을 만들고 실험과 라이브에 한 번씩 답한다. 라이브의 답은 모든 장면을 그려 본 뒤에 저장된다.
 	test.setTimeout(300_000);
 	const { repo } = library;
@@ -157,7 +178,7 @@ test('실험에 도착한 답은 같은 번호의 라이브 행을 바꾸지 않
 	const { url } = await library.start();
 	await requestCommand(repo, url, repo.root, 'try', 'read-list');
 	const live = await context.newPage();
-	const query = '?q=격자&status=active';
+	const query = '?q=격자&status=open';
 	await live.goto(url + '/requests' + query);
 	await row(live, 'decks/demo').click();
 	await expect(detail(live)).toContainText('열림', OPEN);
@@ -165,13 +186,13 @@ test('실험에 도착한 답은 같은 번호의 라이브 행을 바꾸지 않
 	await expect(detail(page)).toContainText('열림', OPEN);
 	await page.getByTestId('workspace-menu').click();
 	const experiment = page.locator('[data-workspace-name="read-list"]');
-	await expect(experiment).toHaveAttribute('href', '/w/read-list/requests?q=' + encodeURIComponent('격자') + '&status=active', OPEN);
+	await expect(experiment).toHaveAttribute('href', '/w/read-list/requests?q=' + encodeURIComponent('격자') + '&status=open', OPEN);
 	await experiment.click();
 	await expect(page).toHaveURL((u) => u.pathname === '/w/read-list/requests' && !u.searchParams.has('request'));
 	await expect(row(page, 'decks/demo')).toBeVisible(OPEN);
 	await expect(detail(page)).toHaveCount(0);
 	await expect(search(page)).toHaveValue('격자');
-	await expect(button(page, '미완료')).toHaveAttribute('aria-pressed', 'true');
+	await expect(filter(page, '열림')).toHaveAttribute('aria-pressed', 'true');
 	await row(page, 'decks/demo').click();
 	await expect(target(page)).toHaveAttribute('href', '/w/read-list/decks/demo/edit?request=' + same);
 	await expect(button(page, '상태 변경')).toHaveCount(0);
@@ -183,7 +204,7 @@ test('실험에 도착한 답은 같은 번호의 라이브 행을 바꾸지 않
 	await requestCommand(repo, url, work, 'request', 'reply', 'demo', same, '--reply', reply);
 	await expect(row(page, 'decks/demo')).toHaveCount(0, OPEN);
 	await expect(search(page)).toBeFocused();
-	await button(page, '완료').click();
+	await filter(page, '완료').click();
 	await row(page, 'decks/demo').click();
 	await expect(detail(page).locator('[data-request-reply]')).toHaveText(reply);
 	await expect(detail(live)).toContainText('열림');
@@ -192,7 +213,7 @@ test('실험에 도착한 답은 같은 번호의 라이브 행을 바꾸지 않
 	await page.getByTestId('workspace-menu-live').click();
 	await expect(page).toHaveURL((u) => u.pathname === '/requests' && u.searchParams.get('status') === 'done');
 	await expect(page.getByText('조건에 맞는 요청이 없습니다.')).toBeVisible(OPEN);
-	await button(page, '전체').click();
+	await filter(page, '전체').click();
 	await row(page, 'decks/demo').click();
 	await expect(detail(page)).toContainText('열림');
 	await tabTo(page, target(page));
@@ -209,7 +230,8 @@ test('390px에서 진단과 정상 요청이 공존하고 줄 아래 원문과 �
 	const { url } = await library.start();
 	await page.setViewportSize({ width: 390, height: 844 });
 	await page.goto(url + '/requests');
-	await expect(page.locator('[data-request-row]')).toHaveCount(8, OPEN);
+	// 끝난 요청 하나를 뺀 전부다. 읽을 수 없는 파일은 끝난 일인지 알 수 없어 함께 보인다.
+	await expect(page.locator('[data-request-row]')).toHaveCount(7, OPEN);
 	const file = 'decks/demo/requests/' + lost + '.json';
 	const old = row(page, 'decks/demo', lost);
 	await expect(old).toContainText('멈춤점을 찾을 수 없다');
@@ -257,7 +279,7 @@ test('외부 변경을 되돌리면 새로고침 없이 답할 수 있고, 답�
 	await page.goto(url + '/requests');
 	const header = page.locator('[data-request-header]');
 	const held = '외부 변경을 확인하는 동안 읽기 전용입니다.';
-	await expect(button(page, '다시 읽기')).toBeVisible(OPEN);
+	await expect(button(page, '다시 불러오기')).toBeVisible(OPEN);
 	busy = false;
 	await expect(row(page, 'decks/demo')).toBeVisible(OPEN);
 	await writeFile(outside, original + '\n');
@@ -295,6 +317,44 @@ test('외부 변경을 되돌리면 새로고침 없이 답할 수 있고, 답�
 	expect(JSON.parse(await git('show', 'HEAD:' + file))).toMatchObject({ status: 'done', reply });
 });
 
+test('다른 화면에서도 새 답의 수를 보이고, 요청 화면의 맨 위에서 읽으면 이 브라우저에서는 다시 새것이 아니다', async ({ page, library }) => {
+	test.setTimeout(180_000);
+	const { repo } = library;
+	await seedRequests(repo);
+	const { url } = await library.start();
+	const lines: string[] = [];
+	page.on('request', (request) => { if (new URL(request.url()).pathname === '/events') lines.push(request.url()); });
+	const first = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/requests');
+	await page.goto(url + '/decks');
+	await first;
+	const link = page.locator('[data-slot=sidebar]').getByRole('link', { name: /^요청/ });
+	const badge = page.locator('[data-unread]');
+	// 이 브라우저가 처음 본 목록의 답은 새것이 아니다.
+	await expect(link).toHaveAccessibleName('요청');
+	expect(lines).toHaveLength(1);
+	await requestCommand(repo, url, repo.root, 'request', 'reply', 'demo', same, '--reply', '가운데 칸에 표시했습니다.');
+	await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+	await expect(badge).toHaveText('1', OPEN);
+	await expect(link).toHaveAccessibleName('요청 새 답 1건');
+	expect(lines).toHaveLength(1);
+	await link.click();
+	const groups = page.locator('[data-request-list] h2');
+	await expect(groups.first()).toHaveText(/새 답\s*1건/);
+	await expect(filter(page, '미완료')).toHaveAttribute('aria-pressed', 'true');
+	await expect(row(page, 'decks/demo').locator('[data-row-status]')).toHaveText('새 답');
+	await expect(row(page, 'decks/pages')).toHaveCount(0);
+	await row(page, 'decks/demo').click();
+	await expect(detail(page).locator('[data-request-reply]')).toHaveText('가운데 칸에 표시했습니다.');
+	await expect(badge).toHaveCount(0);
+	// 읽는 동안 줄이 다른 묶음으로 옮겨 가지 않는다.
+	await expect(row(page, 'decks/demo').locator('[data-row-status]')).toHaveText('완료');
+	await expect(groups.first()).toHaveText(/새 답\s*1건/);
+	await page.goto(url + '/requests');
+	await expect(row(page, 'library')).toBeVisible(OPEN);
+	await expect(row(page, 'decks/demo')).toHaveCount(0);
+	await expect(badge).toHaveCount(0);
+});
+
 test('요청대로 고쳐 대상이 사라진 요청에도 답해 완료로 저장하고, 진단은 그대로 보인다', async ({ page, library }) => {
 	test.setTimeout(180_000);
 	const { git } = library.repo;
@@ -320,6 +380,95 @@ test('요청대로 고쳐 대상이 사라진 요청에도 답해 완료로 저�
 	expect(JSON.parse(await git('show', 'HEAD:decks/demo/requests/' + lost + '.json'))).toMatchObject({ status: 'done', reply });
 });
 
+test('열린 요청은 거두었다가 되돌리고, 다른 탭에서 그 사이 답한 요청은 거두지 않고 답을 보인다', async ({ page, context, library }) => {
+	test.setTimeout(240_000);
+	const { repo } = library;
+	await seedRequests(repo);
+	const { url } = await library.start();
+	await page.goto(url + '/requests');
+	const toast = (text: string) => page.locator('[data-sonner-toast]').filter({ hasText: text });
+	const file = 'decks/demo/requests/' + same + '.json';
+	const raw = await repo.git('show', 'HEAD:' + file);
+	const before = (await repo.git('rev-parse', 'HEAD')).trim();
+	await row(page, 'decks/demo').click(OPEN);
+	await button(detail(page), '요청 거두기').click();
+	// 저장을 기다리지 않고 줄과 상세가 사라지고, 초점은 검색으로 간다.
+	await expect(row(page, 'decks/demo')).toHaveCount(0);
+	await expect(detail(page)).toHaveCount(0);
+	await expect(search(page)).toBeFocused();
+	await expect(page).toHaveURL(url + '/requests');
+	await expect(toast('「격자 가운데를 짚어 주세요.」 요청을 거두었습니다.')).toBeVisible(SAVE);
+	expect((await repo.git('diff', '--name-status', before, 'HEAD')).trim()).toBe('D\t' + file);
+	await toast('요청을 거두었습니다.').getByRole('button', { name: '되돌리기' }).click();
+	await expect(row(page, 'decks/demo')).toBeVisible(SAVE);
+	expect(await repo.git('show', 'HEAD:' + file)).toBe(raw);
+
+	// 진행 중이거나 끝난 요청에는 거두는 단추가 없다.
+	await row(page, 'library', theme).click();
+	await expect(button(detail(page), '상태 변경')).toBeEnabled();
+	await expect(button(detail(page), '요청 거두기')).toHaveCount(0);
+
+	// 이 탭이 새 목록을 받기 전에 다른 탭이 답한다.
+	await row(page, 'decks/demo').click();
+	let release = () => {};
+	const held = new Promise<void>((done) => { release = done; });
+	await page.route('**/api/requests', async (route) => {
+		await held;
+		await route.continue().catch(() => undefined);
+	});
+	const other = await context.newPage();
+	await other.goto(url + '/requests');
+	await row(other, 'decks/demo').click(OPEN);
+	await button(detail(other), '상태 변경').click();
+	await status(other).selectOption('done');
+	await written(other).fill('가운데 칸에 표시했습니다.');
+	await button(detail(other), '저장').click();
+	await expect(detail(other).getByRole('status')).toHaveText('저장했습니다.', SAVE);
+	const answered = (await repo.git('rev-parse', 'HEAD')).trim();
+	await button(detail(page), '요청 거두기').click();
+	release();
+	const failed = toast('그 사이 요청이 바뀌어 거두지 않았습니다.');
+	await expect(failed).toBeVisible(SAVE);
+	expect((await repo.git('rev-parse', 'HEAD')).trim()).toBe(answered);
+	await failed.getByRole('button', { name: '요청 보기' }).click();
+	await expect(detail(page).locator('[data-request-reply]')).toHaveText('가운데 칸에 표시했습니다.', OPEN);
+});
+
+test('답이 모자라면 더 필요한 점을 적어 다시 열고, 다른 탭이 먼저 열었으면 쓰던 글을 두고 알린다', async ({ page, context, library }) => {
+	test.setTimeout(240_000);
+	const { repo } = library;
+	await seedRequests(repo);
+	const { url } = await library.start();
+	const other = await context.newPage();
+	const more = (tab: Page) => detail(tab).getByRole('textbox', { name: '더 필요한 점' });
+	for (const tab of [page, other]) {
+		await tab.goto(url + '/requests?status=done');
+		await row(tab, 'decks/pages').click(OPEN);
+		await button(detail(tab), '다시 열기').click();
+		await expect(more(tab)).toBeFocused();
+		await expect(button(detail(tab), '다시 열기').last()).toBeDisabled();
+	}
+	await more(page).fill('글꼴도 같게 해 주세요.');
+	await more(other).fill('여백도 봐 주세요.');
+	await detail(page).locator('form').getByRole('button', { name: '다시 열기' }).click();
+	const text = '표지의 연도를 확인해 주세요.\n\n[이전 답]\n' + answer + '\n\n[더 필요한 점]\n글꼴도 같게 해 주세요.';
+	await expect(row(page, 'decks/pages')).toHaveCount(0, SAVE);
+	expect(JSON.parse(await repo.git('show', 'HEAD:decks/pages/requests/' + same + '.json'))).toMatchObject({ status: 'open', text });
+	await page.getByRole('button', { name: /^열림/ }).click();
+	await row(page, 'decks/pages').click();
+	await expect(detail(page).locator('[data-request-text]')).toHaveText(text);
+
+	// 뒤진 탭은 새 글을 보이고, 쓰던 글은 옮겨 적을 수 있게 남긴다.
+	await other.getByRole('button', { name: /^전체/ }).click();
+	await row(other, 'decks/pages').click(OPEN);
+	await expect(detail(other).locator('[data-request-text]')).toHaveText(text, OPEN);
+	await expect(more(other)).toHaveValue('여백도 봐 주세요.');
+	await expect(detail(other).getByRole('alert')).toContainText('다른 변경이 도착했습니다.');
+	await expect(detail(other).locator('form').getByRole('button', { name: '다시 열기' })).toBeDisabled();
+	await button(detail(other), '취소').click();
+	await expect(more(other)).toHaveCount(0);
+});
+
 test('다른 곳에서 구간을 지우면 열어 둔 요청에도 새로고침 없이 까닭이 붙는다', async ({ page, library }) => {
 	test.setTimeout(180_000);
 	await seedRequests(library.repo);
@@ -337,6 +486,78 @@ test('다른 곳에서 구간을 지우면 열어 둔 요청에도 새로고침 
 	expect(saved.status(), await saved.text()).toBe(204);
 	await expect(detail(page).locator('[data-request-issue]')).toContainText('구간을 찾을 수 없다', OPEN);
 	await expect(target(page)).toHaveCount(0);
+});
+
+test('장면 화면에서 그 장면을 쓰는 덱에 요청을 남기고, 닫거나 잠겨도 쓰던 글을 지킨다', async ({ page, library }) => {
+	test.setTimeout(240_000);
+	const { repo } = library;
+	const { url } = await library.start();
+	const lines: string[] = [];
+	page.on('request', (request) => { if (new URL(request.url()).pathname === '/events') lines.push(request.url()); });
+	await page.goto(url + '/scenes?scene=chart');
+	const start = button(page, '이 장면 고쳐 줘');
+	const dialog = page.getByRole('dialog', { name: '이 장면 고쳐 줘' });
+	const input = dialog.getByRole('textbox', { name: '요청 글' });
+	const deck = dialog.getByRole('combobox', { name: '요청을 남길 덱' });
+	const send = button(dialog, '요청 남기기');
+	await expect(start).toBeVisible(OPEN);
+	await start.press('Enter');
+	await expect(input).toBeFocused();
+	await expect(deck).toHaveValue('pages', OPEN);
+	await expect(deck.locator('optgroup').first()).toHaveAttribute('label', '이 장면을 쓰는 덱');
+	const text = '축의 숫자를 조금 키워 주세요.';
+	await input.fill(text);
+	await page.keyboard.press('Escape');
+	await expect(start).toBeFocused();
+
+	// 외부 변경으로 잠기면 까닭을 알리고, 되돌리면 새로고침 없이 이어서 남긴다.
+	const outside = join(repo.root, 'decks/pages/deck.json');
+	const original = await readFile(outside, 'utf8');
+	await writeFile(outside, original + '\n');
+	await start.click();
+	await expect(dialog.getByRole('alert')).toHaveText('외부 변경을 확인한 뒤 남길 수 있습니다.', OPEN);
+	await expect(input).toHaveValue(text);
+	await expect(send).toBeDisabled();
+	await writeFile(outside, original);
+	await expect(send).toBeEnabled(OPEN);
+	// 마우스로 연 창을 닫아도 연 단추로 돌아간다.
+	await page.keyboard.press('Escape');
+	await expect(start).toBeFocused();
+	await start.click();
+	await expect(send).toBeEnabled(OPEN);
+	const before = (await repo.git('rev-parse', 'HEAD')).trim();
+	await send.click();
+	await expect(dialog).toHaveCount(0, SAVE);
+	const [status, file] = (await repo.git('diff', '--name-status', before, 'HEAD')).trim().split('\t');
+	expect([status, file]).toEqual(['A', expect.stringMatching(/^decks\/pages\/requests\/[0-9a-f-]{36}\.json$/)]);
+	expect(JSON.parse(await repo.git('show', 'HEAD:' + file))).toMatchObject({ target: { scene: 'chart' }, text, status: 'open' });
+	expect(lines).toHaveLength(1);
+	await page.locator('[data-sonner-toast]').getByRole('button', { name: '요청 보기' }).click();
+	await expect(detail(page).locator('[data-request-text]')).toHaveText(text, OPEN);
+	const id = file.slice(file.lastIndexOf('/') + 1, -'.json'.length);
+	await expect(target(page)).toHaveAttribute('href', '/decks/pages/edit?request=' + id);
+
+	// 어느 덱도 쓰지 않는 장면은 담을 덱을 사람이 고른다.
+	await page.goto(url + '/scenes?scene=comparison');
+	await start.click();
+	await input.fill('여백을 넓혀 주세요.');
+	await expect(deck).toBeEnabled(OPEN);
+	await expect(deck).toHaveValue('');
+	await expect(send).toBeDisabled();
+	await expect(deck).toHaveAccessibleDescription('덱을 골라야 남길 수 있습니다.');
+	await deck.selectOption('demo');
+	await expect(deck).toHaveAccessibleDescription('요청 화면에서 이 덱의 요청으로 모입니다.');
+	await expect(send).toBeEnabled(OPEN);
+
+	// 넣을 덱을 이미 골랐으면 그 덱에서 시작한다. 그 장면을 쓰는 다른 덱이 있어도 같다.
+	await page.keyboard.press('Escape');
+	await page.getByRole('combobox', { name: '장면을 넣을 덱' }).selectOption('pages');
+	await start.click();
+	await expect(deck).toHaveValue('pages', OPEN);
+	await expect(send).toBeEnabled(OPEN);
+	await page.goto(url + '/scenes?scene=chart&deck=demo');
+	await start.click();
+	await expect(deck).toHaveValue('demo', OPEN);
 });
 
 test('쓰던 답은 다른 줄과 거르개를 오가도 남고, 화면을 떠나기 전에 묻는다', async ({ page, library }) => {
@@ -366,9 +587,9 @@ test('쓰던 답은 다른 줄과 거르개를 오가도 남고, 화면을 떠�
 	await row(page, 'decks/demo').click();
 	await kept();
 	await expect(detail(page).locator('[data-detail-heading]')).toBeFocused();
-	await button(page, '완료').click();
+	await filter(page, '완료').click();
 	await expect(row(page, 'decks/demo')).toHaveCount(0);
-	await button(page, '미완료').click();
+	await filter(page, '미완료').click();
 	await row(page, 'decks/demo').click();
 	await kept();
 
@@ -380,9 +601,7 @@ test('쓰던 답은 다른 줄과 거르개를 오가도 남고, 화면을 떠�
 
 	const other = '먼저 도착한 답입니다.';
 	await requestCommand(repo, url, repo.root, 'request', 'reply', 'demo', same, '--reply', other);
-	await expect(row(page, 'decks/demo')).toHaveCount(0, OPEN);
-	await button(page, '전체').click();
-	await row(page, 'decks/demo').click();
+	await expect(page.locator('[data-request-list] h2').first()).toHaveText(/새 답\s*1건/, OPEN);
 	await expect(detail(page).locator('[data-request-reply]')).toHaveText(other);
 	await kept();
 	await expect(detail(page).getByRole('alert')).toContainText('다른 변경이 도착했습니다.');
@@ -412,7 +631,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
 			test.setTimeout(180_000);
 			await seedRequests(library.repo, true);
 			const { url } = await library.start();
-			await page.goto(url + '/requests');
+			await page.goto(url + '/requests?status=all');
 			await expect(row(page, 'decks/pages')).toBeVisible(OPEN);
 			await expect(page.locator('html')).toHaveClass(colorScheme === 'dark' ? /\bdark\b/ : /^(?!.*\bdark\b)/);
 			await checkAxe(page, 'list');
@@ -454,6 +673,9 @@ test('허브 화면 기준 이미지 /requests · 1440 밝게·어둡게, 1100, 
 				await expect(page.locator('[data-request-row]')).toHaveCount(6, OPEN);
 				await expect(detail(page).locator('[data-request-reply]')).toHaveText(answer);
 				await expect(button(page, '상태 변경')).toBeEnabled();
+				// 대상의 그림은 허브가 그린 뒤에 오고, 머리줄의 정리 기록은 본문을 보인 뒤에 따로 묻는다
+				await loaded(detail(page).locator('[data-request-picture] img'));
+				await expect(button(page, '정리 기록')).toBeVisible(OPEN);
 				await page.evaluate(() => document.fonts.ready.then(() => undefined));
 				// 기준 이미지는 그 이미지를 만든 플랫폼에서만 견준다
 				if (BASELINE_PLATFORM[info.project.name] !== process.platform) return;

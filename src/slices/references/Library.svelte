@@ -7,12 +7,12 @@
 	import type { Group, Readers, Statement, StatementPatch } from './browser.client.ts';
 
 	let { Requests, workspace, ...props }: {
-		Requests: Component<{ workspace: string | null; query: string; keepDrafts: typeof keepDrafts; openEvents: typeof openEvents; children: Snippet<[Snippet<[{ item: string; piece?: string } | { set: string }, boolean]>]> }>;
+		Requests: Component<{ workspace: string | null; query: string; keepDrafts: typeof keepDrafts; openEvents: typeof openEvents; children: Snippet<[Snippet<[{ item: string; piece?: string } | { set: string }, boolean]>, Snippet<[readonly Group[] | null, string | undefined]>]> }>;
 		workspace: string | null;
 		api: string; eventsUrl: string; generation: { id: string | null; scenes: string[] } | null; pending: boolean;
 		query: string; move: (search: '' | `?${string}`) => Promise<void>; refresh: () => Promise<void>;
 		readers: Readers;
-		GroupView: Component<{ group: Group; active: boolean; toggle: () => void; copy: () => void }>;
+		GroupView: Component<{ groups: readonly Group[]; group: Group | undefined; toggle: (id: string) => void; copy: (id: string) => void; children?: Snippet }>;
 		Row: Component<{
 			item: Statement; draft: StatementPatch | null; editable: boolean; locked: boolean;
 			change: (patch: StatementPatch | null) => void; save: () => void; children: Snippet;
@@ -21,9 +21,9 @@
 </script>
 
 <Requests {workspace} {keepDrafts} {openEvents} query={props.query}>
-	{#snippet children(requests)}
+	{#snippet children(requests, add)}
 		{#key props.api}
-			<LibraryScreen {...props} {requests} />
+			<LibraryScreen {...props} {requests} {add} />
 		{/key}
 	{/snippet}
 </Requests>

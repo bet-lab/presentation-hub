@@ -1,7 +1,7 @@
 /** 요청 한 파일의 이름·상태·대상과 현재 작업 공간에서의 유효성을 따로 확인한다. */
 import { describe, expect, it } from 'vitest';
 import {
-	checkRequestTarget, formatRequest, parseRequestPath, readRequest, requestPath, validateRequest,
+	checkRequestTarget, formatReference, formatRequest, parseRequestPath, readRequest, requestPath, validateRequest,
 	type RequestCatalogJson
 } from './index.ts';
 
@@ -86,6 +86,7 @@ describe('요청 파일 경계', () => {
 	it.each([null, [], {}, 'item:deck-a', { segment: '' }, { segment: 'a', scene: 'chart' }, { segment: 'a', item: 'deck-a' },
 		{ scene: 'chart', beat: 0.7 }, { scene: 'chart', region }, { scene: 'x--a--b' }, { scene: '../chart' },
 		{ item: 'deck-a', piece: null }, { piece: 'hero' }, { set: 'a', theme: 'b' }, { theme: 'a', x: 1 },
+		{ library: false }, { library: 'all' }, { library: true, set: 'a' }, { library: true, item: 'deck-a' },
 		{ segment: 'a', beat: undefined }, { segment: 'a', region: undefined }, { segment: 'a', region: { ...region, left: 0 } }])(
 		'대상 모양 %j를 어느 폴더에서도 받지 않는다', (invalid) => {
 			for (const file of [deckFile, libraryFile]) expect(readRequest(file, { ...open, target: invalid }).ok).toBe(false);
@@ -161,12 +162,22 @@ describe('한 공간의 요청 대상', () => {
 		}
 	});
 
+	it('참고 화면 전체는 묶음이나 항목이 하나도 없어도 유효하고, 참조 글로는 적지 않는다', () => {
+		const raw = { ...open, target: { library: true } };
+		const empty = { ...catalog, items: [], sets: [], themes: [] };
+		const result = validateRequest(null, libraryFile, raw, empty);
+		if (!result.ok) throw new Error(JSON.stringify(result.issues));
+		expect(JSON.parse(formatRequest(result.value))).toStrictEqual(raw);
+		expect(checkRequestTarget({ workspace: null, deck: null }, raw.target, empty)).toBeNull();
+		expect(formatReference(raw.target)).toBeNull();
+	});
+
 	it('덱 대상과 라이브러리 대상은 파일 경로만으로도 구분한다', () => {
 		for (const bad of [target, { scene: 'chart--bars' }]) {
 			expect(readRequest(libraryFile, { ...open, target: bad }).ok).toBe(false);
 			expect(checkRequestTarget({ ...scope, deck: null }, bad, catalog)).not.toBeNull();
 		}
-		for (const bad of [{ item: 'deck-a' }, { set: 'a' }, { theme: 'paper--blue' }]) {
+		for (const bad of [{ item: 'deck-a' }, { set: 'a' }, { theme: 'paper--blue' }, { library: true }]) {
 			expect(readRequest(deckFile, { ...open, target: bad }).ok).toBe(false);
 			expect(checkRequestTarget(scope, bad, catalog)).not.toBeNull();
 		}

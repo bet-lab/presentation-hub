@@ -3,6 +3,9 @@ import { expect, it, onTestFinished, vi } from 'vitest';
 import { showAssets } from './asset-screen-harness.client.ts';
 import { assetCatalog, choices, cropRect, type Original } from './asset-screen.client.ts';
 
+vi.mock('$app/navigation', () => ({ beforeNavigate: () => {}, goto: async () => {} }));
+vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
+
 const picture = 'media:' + '1'.repeat(64);
 const fields = {
 	v: 1 as const, title: '무늬', tags: [], media: [picture], collected: { at: '2026-12-22T00:00:00Z', how: '직접 제작' },
@@ -67,6 +70,8 @@ it.each<[string, () => Response, number]>([
 		vi.stubGlobal('fetch', request);
 		const source = Object.assign(new EventTarget(), { readyState: 1, close: vi.fn() });
 		vi.stubGlobal('EventSource', Object.assign(function open() { return source; }, { OPEN: 1, CLOSED: 2 }));
+		// 도구 줄이 제 높이를 잰다. 시험의 문서에는 배치가 없다
+		vi.stubGlobal('ResizeObserver', function observer() { return { observe() {}, unobserve() {}, disconnect() {} }; });
 		onTestFinished(() => { vi.unstubAllGlobals(); });
 		const { target, close } = showAssets('/events-' + early);
 		const connect = () => {
@@ -89,6 +94,109 @@ it.each<[string, () => Response, number]>([
 		expect(target.textContent).toContain('바뀐 무늬');
 		await close();
 	}
+});
+
+/** 목록과 항목 파일을 돌려주는 허브를 대신하고 주소마다 화면을 하나씩 띄운다. */
+function shelf(items: { id: string }[]) {
+	vi.stubGlobal('fetch', async (url: string) => {
+		const item = items.find(({ id }) => url.endsWith('/items/' + id));
+		return Response.json(item ?? { items, reasons: {}, sets: [], statements: [], statementTags: [], assetUsage: [], writable: true }, { headers: { etag: `"${'a'.repeat(64)}"` } });
+	});
+	vi.stubGlobal('EventSource', Object.assign(function open() { return Object.assign(new EventTarget(), { readyState: 1, close() {} }); }, { OPEN: 1, CLOSED: 2 }));
+	vi.stubGlobal('ResizeObserver', function observer() { return { observe() {}, unobserve() {}, disconnect() {} }; });
+	onTestFinished(() => { vi.unstubAllGlobals(); });
+	return async (search = '') => {
+		const { target, close } = showAssets('/events-shelf', search);
+		onTestFinished(close);
+		await settle();
+		await settle();
+		return target;
+	};
+}
+const twin = { ...fields, id: 'site-river', kind: 'site', title: '강 지도', collected: { at: '2026-12-26T01:02:03.000Z', how: '파일 올리기' }, detail: { captures: [picture] } };
+const river = { ...twin, id: 'asset-river', kind: 'asset', from: twin.id, detail: { kind: 'image', value: picture } };
+
+it('파일로 올린 애셋의 원본은 가져올 참고에서 거르고 상세에서 잇지 않지만, 주소로 고르면 그대로 연다', async () => {
+	const open = shelf([source, twin, river]);
+	expect([...(await open('?new=1')).querySelectorAll('li button')].map((button) => button.textContent)).toEqual([expect.stringContaining('무늬')]);
+	const detail = await open('?item=asset-river');
+	expect(detail.textContent).toContain('직접 제작');
+	expect([...detail.querySelectorAll('a')].map((link) => link.getAttribute('href'))).not.toContain('/library?item=site-river');
+	expect((await open('?from=site-river')).querySelector('[role=alert]')).toBeNull();
+});
+
+it('애셋이 없으면 가운데에서 바로 파일을 올리고, 가져올 참고는 작은 그림과 함께 고른다', async () => {
+	const open = shelf([source, { ...source, id: 'site-two', title: '색만 모은 화면', detail: { colors: ['#0072b2'] } }]);
+	const empty = await open();
+	expect([...empty.querySelectorAll('.text-center :is(a, button)')].map((button) => button.textContent.trim())).toEqual(['파일 올리기']);
+	const rows = [...(await open('?new=1')).querySelectorAll('li button')];
+	expect(rows.map((row) => row.querySelector('img')?.getAttribute('src'))).toEqual(['/media/' + '1'.repeat(64), undefined]);
+	expect(rows[1].textContent).toContain('그림 없음');
+});
+
+it('카드의 출처는 제목과 다를 때만 적고, 상세의 머리에는 파일 이름을 적지 않는다', async () => {
+	const open = shelf([source, twin, river, { ...river, id: 'asset-cut', title: '강의 하류', from: source.id }]);
+	const cards = [...(await open()).querySelectorAll('article')].map((card) => card.textContent.replace(/\s+/g, ' ').trim());
+	expect(cards).toEqual(['불러오는 중 그림 · 2026-12-26 강 지도', '불러오는 중 그림 · 2026-12-26 강의 하류 무늬']);
+	expect((await open('?item=asset-river')).querySelector('section')?.textContent).not.toContain('asset-river');
+});
+
+/** 파일을 올려 저장하고, 새 목록을 기다리는 데까지 간다. 목록의 답은 붙들어 둔다. */
+async function uploaded() {
+	const lists: PromiseWithResolvers<Response>[] = [];
+	const events = Object.assign(new EventTarget(), { readyState: 1, close() {} });
+	const list = () => Response.json({ items: [source], reasons: {}, sets: [], statements: [], statementTags: [], assetUsage: [], writable: true });
+	vi.stubGlobal('fetch', async (url: string) => {
+		if (url.endsWith('/media')) return new Response(null, { status: 204, headers: { 'x-deck-media': 'ticket' } });
+		if (url.includes('/assets/')) {
+			return Response.json({ ...river, id: url.slice(url.lastIndexOf('/') + 1), from: 'site-saved' }, { status: 201, headers: { etag: `"${'a'.repeat(64)}"` } });
+		}
+		if (url !== '/api/library') return Response.json({}, { status: 404 });
+		const answer = Promise.withResolvers<Response>();
+		lists.push(answer);
+		return answer.promise;
+	});
+	vi.stubGlobal('EventSource', Object.assign(function open() { return events; }, { OPEN: 1, CLOSED: 2 }));
+	vi.stubGlobal('ResizeObserver', function observer() { return { observe() {}, unobserve() {}, disconnect() {} }; });
+	Object.assign(URL, { createObjectURL: () => 'blob:one', revokeObjectURL: () => {} });
+	onTestFinished(() => { vi.unstubAllGlobals(); });
+	const move = vi.fn(async () => {});
+	const { target, close } = showAssets('/events-saved', '?upload=1', move);
+	lists[0]?.resolve(list());
+	await settle();
+	const input = target.querySelector<HTMLInputElement>('input[type=file]');
+	Object.defineProperty(input, 'files', { value: [new File([new Uint8Array(8)], '격자.png', { type: 'image/png' })] });
+	input?.dispatchEvent(new Event('change', { bubbles: true }));
+	for (const field of target.querySelectorAll<HTMLInputElement>('fieldset :is(input, textarea)[required]')) {
+		field.value = '격자';
+		field.dispatchEvent(new Event('input', { bubbles: true }));
+	}
+	target.querySelector('form')?.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true }));
+	await vi.waitFor(() => { expect(lists).toHaveLength(2); });
+	return { lists, list, events, move, target, close };
+}
+
+it('저장한 뒤 목록을 읽는 사이에 다른 알림이 와도 새 목록이 온 다음에 상세로 가고, 그동안 양식은 잠겨 있다', async () => {
+	const { lists, list, events, move, target, close } = await uploaded();
+	onTestFinished(close);
+	events.dispatchEvent(new MessageEvent('decks', { data: '{}', lastEventId: 'later' }));
+	await settle();
+	expect(lists).toHaveLength(3);
+	lists[1]?.resolve(list());
+	await settle();
+	expect(move).not.toHaveBeenCalled();
+	expect(target.querySelector('fieldset')?.disabled).toBe(true);
+	lists[2]?.resolve(list());
+	await vi.waitFor(() => { expect(move).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^\?item=asset-/)); });
+});
+
+it('저장한 뒤 목록을 읽는 사이에 다른 화면으로 가면 그 화면의 주소를 애셋으로 바꾸지 않는다', async () => {
+	const { lists, list, move, close } = await uploaded();
+	await close();
+	lists[1]?.resolve(list());
+	await settle();
+	await settle();
+	expect(move).not.toHaveBeenCalled();
 });
 
 const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));

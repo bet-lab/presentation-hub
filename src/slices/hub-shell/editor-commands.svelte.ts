@@ -56,12 +56,16 @@ export type EntryProps<G extends { id: string }, P> = {
 	/** 같은 주소를 듣는 요청 부품과 연결 하나를 나눠 쓴다. */
 	openEvents: (url: string) => Events;
 	screen: { generation: G; previews: P } | null;
+	/** 지금 그 덱이 없다. 처음부터 없으면 편집기 대신 없는 덱이라고 말한다 */
+	missing?: boolean;
 	Editor: Component<{
 		generation: G;
 		previews: P;
 		id: string;
 		workspace?: string;
 		asset?: string;
+		/** 다른 화면이 이 덱에 넣으라고 보낸 장면. 편집기가 받아 처리하면 taken 을 부른다 */
+		arrival?: { scene: string; asset?: string; atEnd: boolean; taken(): void };
 		position: Position | null;
 		onposition(position: Position | null): void;
 		ondirty(dirty: boolean): void;

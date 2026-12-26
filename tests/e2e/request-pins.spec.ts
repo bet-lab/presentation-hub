@@ -318,7 +318,7 @@ test('덱 저장을 기다리던 요청은 목록 조회가 실패해도 기다�
 			headers: { Origin: pins.url }, data: { deck: 'pages', target: { segment: 'cover' }, text: '표지의 여백을 줄여 주세요.' }
 		});
 		expect(other.status()).toBe(201);
-		await expect(status).toHaveText('요청 목록을 다시 읽는 중입니다.', OPEN);
+		await expect(status).toHaveText('요청 목록을 다시 불러오는 중입니다.', OPEN);
 		await expect(status).toHaveText(waiting, OPEN);
 
 		saves[0].resolve(500);
@@ -476,6 +476,8 @@ test('허브 화면 기준 이미지 /decks/tall/edit 핀 작성 · 1440 밝게�
 				await field(page).fill('이 자리에 도형의 이름을 적어 주세요.');
 				await aligned(page, 800);
 				await loaded(page.locator('[data-editor-list] [data-picture="drawn"] img'));
+				// 머리줄의 정리 기록은 본문을 보인 뒤에 따로 묻는다
+				await expect(button(page, '정리 기록')).toBeVisible({ timeout: 45_000 });
 				for (const frame of page.frames()) await frame.evaluate(() => document.fonts.ready.then(() => undefined));
 				// 기준 이미지는 그 이미지를 만든 플랫폼에서만 견준다
 				if (BASELINE_PLATFORM[info.project.name] !== process.platform) return;

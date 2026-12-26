@@ -3,6 +3,8 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { createViewState } from '../../../../slices/hub-shell/index.ts';
+	import { keepDrafts } from '../../../../slices/references/index.ts';
+	import { SceneRequest } from '../../../../slices/requests/index.ts';
 	import { SceneList } from '../../../../slices/scene-catalog/index.ts';
 	import type { PageProps } from './$types';
 
@@ -15,4 +17,11 @@
 	<title>장면 · 발표 허브</title>
 </svelte:head>
 
-<SceneList stage={data.stage} generation={data.generation.id} {view} eventsUrl={resolve('/events')} />
+<SceneList
+	stage={data.stage}
+	generation={data.generation.id}
+	{view}
+	eventsUrl={resolve('/events')}
+	deckPages={{ list: resolve('/decks.json'), edit: (id) => resolve('/(hub)/(live)/decks/[id]/edit', { id }) }}
+	request={{ Compose: SceneRequest, workspace: null, keepDrafts }}
+/>

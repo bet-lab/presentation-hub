@@ -29,13 +29,13 @@
 		const lines = [];
 		if (favorite !== undefined) lines.push(favorite ? '즐겨찾기' : '즐겨찾기 해제');
 		if (marks?.like !== undefined) lines.push(marks.like === null ? '판정 해제' : marks.like ? '좋아요' : '싫어요');
-		if (marks?.reasons) lines.push(marks.reasons.join(' · ') || '까닭 지움');
+		if (marks?.reasons) lines.push(marks.reasons.join(' · ') || '이유 삭제');
 		if (marks?.note !== undefined) lines.push(marks.note || '메모 지움');
 		return lines.join('\n');
 	}
 
 	function sentence(draft: StatementPatch) {
-		if ('text' in draft) return draft.text || '진술 지움';
+		if ('text' in draft) return draft.text || '취향 메모 삭제';
 		return draft.state === 'confirmed' ? '확인' : '거절';
 	}
 

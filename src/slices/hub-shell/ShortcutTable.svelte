@@ -1,6 +1,6 @@
 <!-- 단축키 표. 지금 페이지에서 듣는 단축키를 모두 보인다. 줄은 단축키 표(shortcuts.values.ts)의 차례 그대로다 -->
 <script lang="ts">
-	import * as Dialog from '$hub-ui/ui/dialog/index.ts';
+	import * as Dialog from '$hub-ui/parts/dialog/index.ts';
 	import { Kbd } from '$hub-ui/ui/kbd/index.ts';
 	import type { ModifierKeyLabel } from './shortcuts.values.ts';
 
@@ -17,9 +17,9 @@
 </script>
 
 <Dialog.Root bind:open>
-	<Dialog.Content showCloseButton={false} class="max-h-[85dvh] gap-2 overflow-y-auto shadow-lg ring-border">
+	<Dialog.Content class="max-h-[85dvh] gap-2 overflow-y-auto shadow-lg ring-border">
 		<Dialog.Header>
-			<Dialog.Title class="font-semibold">단축키</Dialog.Title>
+			<Dialog.Title>단축키</Dialog.Title>
 			<Dialog.Description class="sr-only">이 화면에서 쓰는 단축키입니다.</Dialog.Description>
 		</Dialog.Header>
 		{#if modifier !== null}

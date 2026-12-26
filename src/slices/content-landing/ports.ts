@@ -70,7 +70,16 @@ export type LibraryPorts = {
 	verifyRegistered(
 		root: string, commonDir: string, media: readonly MediaFile[], hashes: readonly string[]
 	): Promise<void>;
-	edit(files: readonly LibraryFile[], path: string, patch: Uint8Array): LibraryResult<LibraryFile>;
+	/** with의 파일은 고른 파일과 한 커밋에 넣는다. */
+	edit(files: readonly LibraryFile[], path: string, patch: Uint8Array): LibraryResult<LibraryFile & { with?: LibraryFile[] }>;
+	/** 그 파일과 한 커밋에서 지울 파일이다. used는 쓰는 곳이 있어 지우지 않은 까닭이고, 화면이 그대로 보인다. rows는 같은 판의 요청이다. */
+	removal(
+		files: Pick<RequestFiles, 'library' | 'themes' | 'decks'>, path: string, rows: readonly RequestRow[]
+	): LibraryResult<{ paths: string[]; used: string | null }>;
+	/** files가 쓰는데 지워져 gone에만 있는 자료다. chosen은 conflicts의 파일만 쓴다는 뜻이다. */
+	missing(
+		files: Pick<RequestFiles, 'library' | 'themes'>, gone: readonly LibraryFile[], conflicts: readonly string[]
+	): { path: string; title: string; users: string; chosen: boolean }[];
 	eventRevision(): string;
 	workspaceEventRevision(name: string): string | undefined;
 	changed(): void;
@@ -99,7 +108,8 @@ export type DeckSavePorts = {
 	idIssue(id: string): DeckIssue | null;
 	/** 이력의 두 원문에서 달라진 구간과 설정이다. 앞 덱이 없으면 before가 null이고, 덱으로 읽을 수 없는 원문이면 답이 null이다. */
 	difference(before: string | null, after: string): { added: string[]; removed: string[]; changed: string[]; moved: string[]; settings: string[] } | null;
-	encode(input: { id: string; text: string; create: boolean; from?: string }, name?: string): Promise<
+	/** title은 복제본에 원본과 다른 제목을 줄 때다. */
+	encode(input: { id: string; text: string; create: boolean; from?: string; title?: string }, name?: string): Promise<
 		{ ok: true; bytes: Uint8Array } | { ok: false; issues: DeckIssue[] }
 	>;
 	/** 덱 파일이나 그 실험의 관리자가 바뀌었다. 열린 화면이 모두 다시 읽는다. */
@@ -177,9 +187,16 @@ export type RequestFiles = {
 	decks: readonly LibraryFile[];
 	scenePaths: readonly string[];
 };
-export type RequestChange = { target: JsonValue; text: string } | { status: 'open' | 'doing' | 'done'; reply?: string };
+/** more는 완료한 요청을 다시 열 때 더 필요한 점이다. 이전 답과 함께 글에 잇는 일은 requests가 맡는다. */
+export type RequestChange = { target: JsonValue; text: string } | { status: 'open' | 'doing' | 'done'; reply?: string; more?: string };
 type RequestBody = { id: string; at: string; text: string; target: JsonValue; status: string; reply?: string };
-export type RequestRow = { file: string; deck: string | null; id: string | null; request: RequestBody | null; issues: SourceIssue[] };
+/** 화면이 대상을 부르는 이름과 그림의 자리다. 저장소는 읽지 않고 목록의 답에 그대로 싣는다. */
+type RequestPlace = {
+	deck?: string; name?: string; number?: number; beat?: number; stop?: number; canvas?: { w: number; h: number }; piece?: string; image?: string;
+};
+export type RequestRow = {
+	file: string; deck: string | null; id: string | null; request: RequestBody | null; issues: SourceIssue[]; place?: RequestPlace | null;
+};
 export type RequestPorts = {
 	path(deck: string | null, id: string): string | null;
 	location(path: string): { deck: string | null; id: string } | null;

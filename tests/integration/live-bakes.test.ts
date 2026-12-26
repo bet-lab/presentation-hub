@@ -117,7 +117,9 @@ it('같은 세대의 저장·생성·이름 변경·삭제를 알리고 빠진 �
 	await expect.poll(async () => (await list(hub)).revision, wait).not.toBe(before.revision);
 	const final = await list(hub);
 	expect(final.generation).toBe(first.generation);
-	expect(final.decks).toEqual(first.decks);
+	// 내용은 처음으로 돌아왔고 마지막으로 고친 때만 다르다
+	const contentOf = ({ decks }: typeof first) => decks.map((deck) => ({ ...deck, edited: undefined }));
+	expect(contentOf(final)).toEqual(contentOf(first));
 });
 
 it('관계가 먼저 생긴 파생본을 뒤에 찾아 선택하고 무관한 덱의 입력은 바꾸지 않는다', { timeout: 100_000 }, async ({ onTestFinished }) => {

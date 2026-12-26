@@ -9,4 +9,4 @@
 </svelte:head>
 
 <ThemeRoute workspace={null} eventsUrl={resolve('/events')}
-	move={(search) => goto(resolve(`/(hub)/(live)/themes${search}`), { replace: true, reset: false, shallow: true })} />
+	go={(search, options) => goto(resolve(`/(hub)/(live)/themes${search}`), options)} />

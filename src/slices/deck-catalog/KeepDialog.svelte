@@ -10,7 +10,7 @@
 	import { resolve } from '$app/paths';
 	import { clearFailure, showFailure } from '$hub-ui/parts/failure-toast.ts';
 	import { Button } from '$hub-ui/ui/button/index.ts';
-	import * as Dialog from '$hub-ui/ui/dialog/index.ts';
+	import * as Dialog from '$hub-ui/parts/dialog/index.ts';
 	import { Input } from '$hub-ui/ui/input/index.ts';
 	import { Label } from '$hub-ui/ui/label/index.ts';
 	import FinalPicture from './FinalPicture.svelte';
@@ -114,7 +114,7 @@
 </script>
 
 <Dialog.Root {open} onOpenChange={close}>
-	<Dialog.Content showCloseButton={false} class="max-h-[90dvh] overflow-y-auto sm:max-w-md"
+	<Dialog.Content closable={false} class="max-h-[90dvh] overflow-y-auto sm:max-w-md"
 		onCloseAutoFocus={(event) => { event.preventDefault(); void tick().then(() => opener?.focus()); }}>
 		{#if kept}
 			<Dialog.Header>
@@ -135,8 +135,8 @@
 		{:else}
 			<Dialog.Header>
 				<Dialog.Title>최종본으로 보관</Dialog.Title>
-				<Dialog.Description class="break-keep">
-					지금 모습을 따로 남깁니다. 나중에 덱을 고치거나 버전을 지워도 바뀌지 않습니다.
+				<Dialog.Description class="break-keep wrap-anywhere">
+					「{target?.title.trim() || target?.id}」 덱의 지금 모습을 따로 남깁니다. 나중에 덱을 고치거나 버전을 지워도 바뀌지 않습니다.
 				</Dialog.Description>
 			</Dialog.Header>
 			<form class="grid gap-4" onsubmit={submit} oncompositionstart={() => { composing = true; }} oncompositionend={() => { composing = false; }}>

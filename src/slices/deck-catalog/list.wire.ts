@@ -1,7 +1,7 @@
 // 경계. 덱 목록 JSON(/decks.json)의 꼴과, 덱 목록 화면이 받는 값(목록, 빌드 알림, 보기 상태)을 읽는다.
 // 목록은 서버의 listDecks 가 짓고, 화면은 브라우저가 받은 것을 여기서 다시 읽는다(받은 값을 믿지 않는다).
 import * as v from 'valibot';
-import type { DeckQuery } from './list-view.values.ts';
+import type { DeckQuery, DeckSort, SortColumn } from './list-view.values.ts';
 
 /** 덱에서 찾은 것 하나. deck.values.ts 의 DeckIssueJson 과 같은 꼴이다 */
 type ListedIssueJson = { rule: string; path: string; message: string };
@@ -14,14 +14,23 @@ export type DeckBakeJson = {
 	unchecked?: number[];
 };
 
+/** 목록에 글로 적는 판정 */
+export type ShownBake = DeckBakeJson & { state: Exclude<DeckBakeJson['state'], 'empty'> };
+
+/** 빈 덱은 그림 자리나 구간 수가 이미 말하므로 판정을 적지 않는다 */
+export const shownBake = ({ bake }: { bake?: DeckBakeJson }): ShownBake | undefined =>
+	bake === undefined || bake.state === 'empty' ? undefined : { ...bake, state: bake.state };
+
 /**
  * 덱 목록. 읽지 못한 덱은 제목이나 캔버스를 지어내지 않고 unreadable 에 싣는다. segmentCount 는 그 덱의 구간 수다.
- * warnings 와 errors 의 항목은 deck.values.ts 의 DeckIssueJson 이다. tag 는 목록이 읽은 덱 파일의 태그이고 저장 주소의 ETag 와 같다
+ * warnings 와 errors 의 항목은 deck.values.ts 의 DeckIssueJson 이다. tag 는 목록이 읽은 덱 파일의 태그이고 저장 주소의 ETag 와 같다.
+ * edited 는 덱을 마지막으로 고친 때(1970년부터의 ms)다. 모르면 없다.
+ * scenes 는 그 덱이 쓰는 장면의 id 다. 덱 목록 화면은 쓰지 않고, 장면 화면이 요청을 담을 덱을 고를 때 읽는다
  */
 export type DeckListJson = {
 	generation?: string | null;
 	revision?: string;
-	decks: { id: string; tag?: string; title: string; canvas: { w: 1280; h: 720 | 800 }; theme: string; segmentCount: number; warnings: ListedIssueJson[]; bake?: DeckBakeJson }[];
+	decks: { id: string; tag?: string; title: string; canvas: { w: 1280; h: 720 | 800 }; theme: string; segmentCount: number; edited?: number; scenes?: string[]; warnings: ListedIssueJson[]; bake?: DeckBakeJson }[];
 	unreadable: { id: string; errors: ListedIssueJson[] }[];
 };
 
@@ -52,6 +61,9 @@ const ListShape = v.object({
 			canvas: v.object({ w: v.literal(1280), h: v.picklist([720, 800]) }),
 			theme: v.string(),
 			segmentCount: v.pipe(v.number(), v.integer(), v.minValue(0)),
+			// 차례와 「3일 전」에만 쓴다. 날짜로 적을 수 없는 값은 그 덱에서만 버린다
+			edited: v.fallback(v.optional(v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(8.64e15))), undefined),
+			scenes: v.optional(v.array(v.string())),
 			warnings: v.array(IssueShape),
 			bake: v.optional(BakeShape)
 		})
@@ -115,6 +127,30 @@ export function filterList(list: DeckListJson, query: DeckQuery): DeckListJson {
 		...list,
 		decks: list.decks.filter((deck) => query.hits(deck.id, deck.title)),
 		unreadable: list.unreadable.filter((deck) => query.hits(deck.id))
+	};
+}
+
+type ListedDeck = DeckListJson['decks'][number];
+// 「2월 보고」가 「10월 보고」 앞에 온다
+const words = new Intl.Collator('ko', { numeric: true });
+const COMPARE: readonly [SortColumn, (a: ListedDeck, b: ListedDeck) => number][] = [
+	['title', (a, b) => words.compare(deckName(a), deckName(b))],
+	['id', (a, b) => words.compare(a.id, b.id)],
+	['canvas', (a, b) => a.canvas.h - b.canvas.h],
+	['edited', (a, b) => (a.edited ?? 0) - (b.edited ?? 0)],
+	['segments', (a, b) => a.segmentCount - b.segmentCount],
+	['warnings', (a, b) => a.warnings.length - b.warnings.length]
+];
+
+/** 차례대로 놓은 목록. 테마는 화면에 적는 이름으로 견준다. 값이 같으면 받은 차례(id 차례)이고, 고친 때를 모르는 덱은 고친 차례의 맨 뒤다. 읽지 못한 덱은 목록이 따로 맨 뒤에 둔다 */
+export function sortList(list: DeckListJson, sort: DeckSort, themeName: (id: string) => string): DeckListJson {
+	const compare = sort.by('theme') ? (a: ListedDeck, b: ListedDeck) => words.compare(themeName(a.theme), themeName(b.theme))
+		: COMPARE.find(([column]) => sort.by(column))?.[1] ?? (() => 0);
+	const side = sort.descending ? -1 : 1;
+	const unknown = (deck: ListedDeck) => Number(sort.by('edited') && deck.edited === undefined);
+	return {
+		...list,
+		decks: list.decks.toSorted((a, b) => unknown(a) - unknown(b) || side * compare(a, b))
 	};
 }
 

@@ -1,0 +1,128 @@
+/** 요청의 대상을 사람이 부르는 이름과 그림으로 바꾼다. 대상을 찾지 못하면 파일에 적힌 이름으로 물러난다. */
+import { describe, expect, it } from 'vitest';
+import { requestView } from './list.client.ts';
+import { groupName, placeName, placePicture } from './place.client.ts';
+import { requestPlaces } from './place.server.ts';
+import type { RequestRow } from './request.client.ts';
+import { requestPath, type RequestTargetJson } from './request.wire.ts';
+import { readList } from './response.client.ts';
+
+const id = '467dbaed-428b-4d02-82e5-65276f8ddb56';
+const canvas = { w: 1280, h: 800 };
+const segment = (id: string, title: string, at: number[]) => ({ id, scene: 'title', props: { title }, beats: at.map((value) => ({ at: value })) });
+const talk = {
+	id: 'talk', title: '여름 발표', canvas,
+	segments: [segment('cover', '표지', []), segment('rules', '판의 규칙', [0.4, 0.8]), segment('end', '마무리', [1])]
+};
+const places = requestPlaces({
+	refs: { ok: true, value: {
+		items: [{ id: 'deck-paper', title: '무늬 논문' }, { id: 'asset-rule', title: '반복무늬' }],
+		sets: [{ id: 'reading', name: '읽는 순서', members: [{ item: 'deck-paper', piece: 'page-2' }] }, { id: 'bare', name: '빈 묶음', members: [] }]
+	} },
+	themes: [{ meta: { id: 'night-field', name: '밤의 시야' } }],
+	decks: [{ ok: false }, { ok: true, deck: talk }],
+	scenes: [{ id: 'big-number', name: '큰 숫자' }]
+}, {
+	segmentTitle: ({ props }) => String(props.title),
+	pieceName: (_, piece) => piece.replace('page-', '') + '쪽',
+	capture: ({ id }, piece) => id === 'deck-paper' ? '/media/' + (piece ?? 'page-1') : undefined
+});
+
+function row(deck: string | null, target: RequestTargetJson, status: 'open' | 'doing' = 'open'): RequestRow {
+	const file = requestPath(deck, id);
+	if (!file) throw new Error('잘못된 파일 이름');
+	return {
+		workspace: null, deck, file, id, raw: '', etag: '', issues: [], place: places(deck, target),
+		request: { id, at: '2026-12-22T00:00:00Z', text: '고쳐 주세요.', target, status }
+	};
+}
+const region = { x: 128, y: 80, w: 640, h: 400 };
+
+describe('대상의 이름', () => {
+	it.each<[string | null, RequestTargetJson, string]>([
+		['talk', { segment: 'cover' }, '1번 표지 · 도착'],
+		['talk', { segment: 'rules', beat: 0.8 }, '2번 판의 규칙 · 멈춤점 2'],
+		['talk', { segment: 'rules', beat: 0.4, region }, '2번 판의 규칙 · 멈춤점 1 · 고른 영역'],
+		['talk', { segment: 'rules', region, object: { name: '막대', id: '3' } }, '2번 판의 규칙 · 도착 · 막대 3'],
+		['talk', { scene: 'big-number' }, '장면 · 큰 숫자'],
+		[null, { item: 'deck-paper' }, '무늬 논문'],
+		[null, { item: 'deck-paper', piece: 'page-2' }, '무늬 논문 · 2쪽'],
+		[null, { set: 'reading' }, '묶음 · 읽는 순서'],
+		[null, { theme: 'night-field' }, '밤의 시야'],
+		[null, { library: true }, '참고 전체']
+	])('%s의 %j는 %s이다', (deck, target, name) => {
+		expect(placeName(row(deck, target))).toBe(name);
+	});
+
+	it.each<[string | null, RequestTargetJson, string]>([
+		['talk', { segment: 'gone', beat: 0.4 }, '구간 gone · 멈춤점 0.4'],
+		['talk', { segment: 'rules', beat: 0.5 }, '2번 판의 규칙 · 없어진 멈춤점'],
+		['other', { segment: 'cover' }, '구간 cover'],
+		['talk', { scene: 'gone' }, '장면 gone'],
+		[null, { item: 'site-gone' }, 'item:site-gone'],
+		[null, { theme: 'gone' }, 'theme:gone']
+	])('%s에서 없어진 %j는 파일에 적힌 이름 %s로 보인다', (deck, target, name) => {
+		expect(placeName(row(deck, target))).toBe(name);
+	});
+
+	it('덱은 제목으로, 참고·애셋·테마는 그 화면의 이름으로 묶고 이름으로도 찾는다', () => {
+		const rows = [
+			row(null, { theme: 'night-field' }), row(null, { item: 'asset-rule' }), row(null, { library: true }),
+			row('other', { segment: 'cover' }), row('talk', { segment: 'rules' })
+		];
+		const names = (search: string) => requestView(rows, search).groups.map(([, group]) => groupName(group[0]));
+		expect(names('')).toEqual(['덱 · other', '덱 · 여름 발표', '참고', '애셋', '테마']);
+		expect(names('?q=여름')).toEqual(['덱 · 여름 발표']);
+		expect(names('?q=밤의')).toEqual(['테마']);
+		expect(names('?q=night-field')).toEqual(['테마']);
+	});
+});
+
+describe('대상의 그림', () => {
+	const source = { base: '/hub', generation: 'g1', revision: 3 };
+	it.each<[string | null, RequestTargetJson, string]>([
+		// 구간마다 도착이 하나씩 있어 앞의 구간 하나와 이 구간의 둘째 멈춤점은 덱의 셋째 자리다.
+		['talk', { segment: 'rules', beat: 0.8 }, '/hub/decks/talk/thumbnails/3?generation=g1&revision=3'],
+		['talk', { segment: 'end' }, '/hub/decks/talk/thumbnails/4?generation=g1&revision=3'],
+		['talk', { scene: 'big-number' }, '/hub/scenes/big-number/thumbnail?generation=g1&revision=3'],
+		[null, { theme: 'night-field' }, '/hub/themes/specimen/thumbnails/0?theme=night-field&generation=g1&revision=3'],
+		[null, { item: 'deck-paper', piece: 'page-2' }, '/hub/media/page-2'],
+		[null, { set: 'reading' }, '/hub/media/page-2']
+	])('%s의 %j는 %s에서 읽는다', (deck, target, src) => {
+		expect(placePicture(row(deck, target), source)?.src).toBe(src);
+	});
+
+	it('작업 공간의 그림은 그 주소에서 읽고, 고른 영역은 캔버스에 대한 비율로 준다', () => {
+		const entry = { ...row('talk', { segment: 'cover', region }), workspace: 'draft' };
+		expect(placePicture(entry, { ...source, base: '' })).toEqual({
+			src: '/w/draft/decks/talk/thumbnails/0?generation=g1&revision=3', ratio: '1280/800', area: { x: 10, y: 10, w: 50, h: 50 }
+		});
+	});
+
+	it.each<[string | null, RequestTargetJson]>([
+		['talk', { segment: 'gone' }], ['talk', { segment: 'rules', beat: 0.5 }], ['talk', { scene: 'gone' }],
+		[null, { item: 'asset-rule' }], [null, { set: 'bare' }], [null, { theme: 'gone' }], [null, { library: true }]
+	])('%s의 %j에는 그림이 없다', (deck, target) => {
+		expect(placePicture(row(deck, target), source)).toBeNull();
+	});
+
+	it('세대가 없으면 굽는 그림을 부르지 않고 수집한 그림만 읽는다', () => {
+		const empty = { ...source, generation: null };
+		expect(placePicture(row('talk', { segment: 'cover' }), empty)).toBeNull();
+		expect(placePicture(row(null, { item: 'deck-paper' }), empty)?.src).toBe('/hub/media/page-1');
+	});
+});
+
+it('요청 파일이 그대로여도 덱 제목이나 자리가 바뀌면 새 줄로 읽는다', async () => {
+	const request = { id, at: '2026-12-22T00:00:00Z', target: { segment: 'cover' }, text: '고쳐 주세요.', status: 'open' };
+	const answer = (place: unknown) => Response.json({ workspace: null, writable: true, held: false, requests: [{
+		file: `decks/talk/requests/${id}.json`, deck: 'talk', id, etag: '"' + 'a'.repeat(64) + '"', raw: JSON.stringify(request), request, issues: [], place
+	}] });
+	const place = places('talk', { segment: 'cover' });
+	const first = await readList(answer(place), null, []);
+	const same = await readList(answer(place), null, first?.requests ?? []);
+	expect(same?.requests).toBe(first?.requests);
+	const renamed = await readList(answer({ ...place, deck: '겨울 발표' }), null, first?.requests ?? []);
+	expect(renamed?.requests[0]?.place?.deck).toBe('겨울 발표');
+	expect((await readList(answer(undefined), null, []))?.requests[0]?.place).toBeNull();
+});

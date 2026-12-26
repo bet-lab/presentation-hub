@@ -1,0 +1,50 @@
+import { expect, it } from 'vitest';
+import type { LibraryItemJson } from './item.wire.ts';
+import { removedItems, uploadedSource, uploadedSources, usersOf, type RemovalCatalog } from './removal.wire.ts';
+
+const collected = { at: '2026-12-26T01:02:03.000Z', how: '파일 올리기' };
+const media = 'media:' + 'a'.repeat(64);
+const base = { v: 1 as const, collected, tags: [], media: [media], rights: { note: '직접 제작' } };
+const site: LibraryItemJson = { ...base, kind: 'site', id: 'site-river', title: '강 지도' };
+const asset: LibraryItemJson = { ...base, kind: 'asset', id: 'asset-river', title: '강 지도', from: 'site-river', detail: { kind: 'image', value: media } };
+const catalog = (change: Partial<RemovalCatalog> = {}): RemovalCatalog => ({ items: [site, asset], sets: [], statements: [], themes: [], ...change });
+
+it('쓰는 곳을 종류마다 제목 셋까지 적고 나머지는 개수로 적는다', () => {
+	const themes = ['하나', '둘', '셋', '넷', '다섯'].map((name) => ({ name, sources: [{ item: 'site-river' }] }));
+	const sets = [{ id: 'map', name: '지도', members: [{ item: 'site-river' }, { item: 'site-river' }] }];
+	expect(usersOf(catalog({ themes, sets }), { item: 'site-river' })).toBe('테마 「하나」, 「둘」, 「셋」 외 2개 · 묶음 「지도」 · 애셋 「강 지도」');
+	expect(usersOf(catalog(), { item: 'asset-river' })).toBeNull();
+	expect(usersOf(catalog({ themes: [{ name: '먹', set: 'map', sources: [] }] }), { set: 'map' })).toBe('테마 「먹」');
+});
+
+it('같은 그림을 가진 애셋이 하나뿐일 때만 덱이 쓰는 애셋을 막는다', () => {
+	const decks = [{ title: '책', hashes: ['a'.repeat(64)] }];
+	expect(usersOf(catalog({ decks }), { item: 'asset-river' })).toBe('덱 「책」');
+	const twin: LibraryItemJson = { ...asset, id: 'asset-twin' };
+	expect(usersOf(catalog({ decks, items: [site, asset, twin] }), { item: 'asset-river' })).toBeNull();
+});
+
+it('요청의 긴 글은 첫 줄만 줄여 부르고, 대상이 다른 요청은 세지 않는다', () => {
+	const text = '\n이 그림의 색과 글꼴을 우리 테마에 맞게 옮겨 주세요.\n급합니다.';
+	const requests = [{ text, target: { item: 'site-river', piece: 'page-1' } }, { text: '다른 것', target: { set: 'site-river' } }, { text: '덱', target: { segment: 'a' } }];
+	expect(usersOf(catalog({ requests }), { item: 'site-river' })).toBe('애셋 「강 지도」 · 끝나지 않은 요청 「이 그림의 색과 글꼴을 우리 테마에 맞게 옮…」');
+});
+
+it('파일을 올려 함께 생긴 원본만 애셋과 같이 지우고, 이미 있던 참고에서 뽑았거나 다른 곳에서 쓰는 원본은 남긴다', () => {
+	expect(uploadedSource([site, asset], asset)).toBe(site);
+	expect(removedItems(catalog(), 'asset-river')).toEqual(['asset-river', 'site-river']);
+	const cut: LibraryItemJson = { ...asset, collected: { at: '2026-12-27T00:00:00.000Z', how: '참고 캡처에서 잘라냄' } };
+	expect(removedItems(catalog({ items: [site, cut] }), 'asset-river')).toEqual(['asset-river']);
+	const sets = [{ id: 'map', name: '지도', members: [{ item: 'site-river' }] }];
+	expect(removedItems(catalog({ sets }), 'asset-river')).toEqual(['asset-river']);
+	const second: LibraryItemJson = { ...asset, id: 'asset-crop', collected: cut.collected };
+	expect(removedItems(catalog({ items: [site, asset, second] }), 'asset-river')).toEqual(['asset-river']);
+	expect(removedItems(catalog(), 'site-river')).toEqual(['site-river']);
+});
+
+it('목록에서 거를 원본은 함께 올린 애셋이 있을 때만이고, 가져온 방법의 글만으로 정하지 않는다', () => {
+	const cut: LibraryItemJson = { ...asset, id: 'asset-cut', collected: { at: '2026-12-27T00:00:00.000Z', how: '파일 올리기' } };
+	expect([...uploadedSources([site, asset, cut])]).toEqual(['site-river']);
+	expect([...uploadedSources([site, cut])]).toEqual([]);
+	expect([...uploadedSources([site])]).toEqual([]);
+});

@@ -46,7 +46,7 @@ test('유효하지 않거나 사라진 덱은 확대 무대와 이동을 멈추�
 		await expect(warning).toContainText('마지막으로 확인한 덱', { timeout: WAIT });
 		await readyStage(page, PAPER, 1);
 		await page.unroute(endpoint);
-		await button(warning, '다시 읽기').click();
+		await button(warning, '다시 불러오기').click();
 		await expect(warning).toHaveCount(0, { timeout: WAIT });
 		await readyStage(page, PAPER, 1);
 		await expect(page).toHaveURL(url);

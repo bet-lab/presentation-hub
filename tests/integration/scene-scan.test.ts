@@ -85,6 +85,8 @@ describe('scanScenes', () => {
 		writeFileSync(join(real, 'scenes', 'loose.ts'), '');
 		const result = await scan({ PRESENTATION_CONTENT: real });
 		expect(result.ok && result.list.scenes.filter((s) => s.root === 'content').map((s) => s.id)).toEqual(['ok']);
+		// 원래 장면이 아닌 폴더는 알리지 않고, 고칠 것이 있는 폴더만 까닭과 함께 알린다
+		expect(result.skipped.map((item) => item.path)).toEqual(['half']);
 	});
 
 	it('제자리 밖을 가리키는 폴더 링크는 건너뛴다', async () => {

@@ -1,60 +1,83 @@
-<!-- 그림과 선택 단추를 따로 유지한다. 한 카드의 빌드 실패나 그림 교체가 이웃 카드의 그림·초점에 닿지 않는다. -->
+<!--
+	그림과 선택 단추를 따로 유지한다. 한 카드의 빌드 실패나 그림 교체가 이웃 카드의 그림·초점에 닿지 않는다.
+	찾기에 맞지 않는 카드는 감추기만 한다. 지웠다 다시 그리면 받은 그림을 또 받는다.
+	격자는 Tab 한 번으로 지난다. 안에서는 방향키와 Home·End 로 초점만 옮기고, Enter 나 Space 로 고른다.
+-->
 <script lang="ts">
-	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
-	import LayoutGridIcon from '@lucide/svelte/icons/layout-grid';
-	import { IsMobile } from '$hub-ui/hooks/is-mobile.svelte.ts';
+	import type { Snippet } from 'svelte';
 	import type { ScreenErrorJson, ScreenSceneJson } from './catalog.wire.ts';
 	import { createPictureQueue } from './scene-pictures.client.ts';
+	import { cardAfter, scrollToCard } from './card-keys.client.ts';
 	import { sceneFamilies } from './compare.client.ts';
 	import BuildErrors from './BuildErrors.svelte';
 	import ScenePicture from './ScenePicture.svelte';
 
-	let { scenes, current, errors, choose, thumbnailUrl, interactive, picturesEnabled }: {
+	let { id, scenes, found, current, wanted, expanded, errors, choose, thumbnailUrl, interactive, picturesEnabled, empty }: {
+		id: string;
 		scenes: ScreenSceneJson[];
 		current: ScreenSceneJson;
+		/** 찾은 장면을 보일 차례로 */
+		found: ScreenSceneJson[];
+		/** 찾는 글과 범위. 바뀌면 목록의 자리를 다시 잡는다 */
+		wanted: string;
+		expanded: boolean;
 		errors: ScreenErrorJson[];
 		choose: (id: string) => void;
 		thumbnailUrl: (id: string) => string;
 		interactive: boolean;
 		picturesEnabled: boolean;
+		/** 찾은 장면이 없을 때 */
+		empty: Snippet;
 	} = $props();
 
-	const id = $props.id();
 	const watchPicture = createPictureQueue();
-	const mobile = new IsMobile();
-	let expanded = $derived(!mobile.current);
-	const groups = $derived(sceneFamilies(scenes));
-	const count = $derived(errors.filter((error) => scenes.some((scene) => scene.id === error.scene)).length);
+	const shown = $derived(new Set(found.map((scene) => scene.id)));
+	const groups = $derived(sceneFamilies([...found, ...scenes.filter((scene) => !shown.has(scene.id))]));
+	const matches = (scene: ScreenSceneJson) => shown.has(scene.id);
 
-	/** 클릭한 단추를 유지한다. 모바일에서도 선택과 접기를 따로 한다. */
+	let list: HTMLElement | undefined = $state();
+	let focused = $state<string>();
+	/** Tab 이 서는 카드 하나. 마지막에 초점이 있던 카드이고, 없으면 고른 장면, 그것도 감췄으면 보이는 첫 카드다 */
+	const stop = $derived([focused, current.id].find((id) => id !== undefined && shown.has(id)) ?? found[0]?.id);
+
+	// 처음 열 때, 밖에서 다른 장면을 고를 때, 찾는 글이 바뀔 때 고른 카드를 보인다. 목록 창만 움직이고 화면은 두며, 세대만 바뀌면 그대로 둔다.
+	const chosen = $derived(current.id);
+	$effect(() => {
+		void wanted;
+		if (!list || !expanded) return;
+		const card = list.querySelector(`[data-scene-id="${CSS.escape(chosen)}"]:not([hidden] *)`);
+		if (card) list.scrollTop += scrollToCard(list.getBoundingClientRect(), card.getBoundingClientRect());
+		else list.scrollTop = 0;
+	});
+
+	function navigate(event: KeyboardEvent) {
+		if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing || !(event.currentTarget instanceof HTMLElement)) return;
+		const cards = [...list?.querySelectorAll<HTMLElement>('[data-scene-id]:not([hidden] *)') ?? []];
+		const to = cardAfter(event.key, cards.indexOf(event.currentTarget), cards.map((card) => card.getBoundingClientRect()));
+		if (to === null) return;
+		event.preventDefault();
+		cards[to]?.focus();
+	}
+
+	/** 누른 카드에 초점을 둔다. Safari 는 누른 단추에 초점을 옮기지 않는다. */
 	function pick(event: MouseEvent, id: string) {
 		if (event.currentTarget instanceof HTMLElement) event.currentTarget.focus({ preventScroll: true });
 		choose(id);
 	}
 </script>
 
-<button
-	type="button" aria-expanded={expanded} aria-controls={id} disabled={!interactive}
-	class="flex min-h-9 w-full items-center gap-field bg-muted px-pane text-left outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset md:px-page"
-	onclick={() => (expanded = !expanded)}
->
-	<LayoutGridIcon aria-hidden="true" class="size-3.5 shrink-0" />
-	<strong class="shrink-0 font-semibold">장면 목록</strong>
-	<span class="truncate text-muted-foreground">{current.name}</span>
-	{#if count}<span class="shrink-0 text-2xs text-destructive">빌드 오류 {count}건</span>{/if}
-	<ChevronDownIcon class={['ml-auto size-4 shrink-0', expanded && 'rotate-180']} aria-hidden="true" />
-</button>
-
+{#if !found.length && expanded}<div class="flex flex-col items-start gap-2 p-pane text-sm text-balance">{@render empty()}</div>{/if}
 <ul
-	{id} hidden={!expanded}
-	class="grid max-h-72 grid-cols-3 items-start gap-1.5 overflow-y-auto border-t px-pane py-2 sm:grid-cols-4 md:grid-cols-[repeat(auto-fill,minmax(calc(var(--spacing)*30),1fr))] md:gap-field md:px-page"
+	bind:this={list} {id} hidden={!expanded} aria-label="장면 목록"
+	class="grid max-h-[60svh] auto-rows-max grid-cols-3 content-start items-start gap-1.5 overflow-y-auto px-page py-2 sm:grid-cols-4 md:max-h-none md:min-h-0 md:flex-1 md:grid-cols-2 md:gap-field md:px-pane md:max-lg:portrait:grid-cols-[repeat(auto-fill,minmax(calc(var(--spacing)*30),1fr))] lg:grid-cols-3 2xl:grid-cols-4"
 >
 	{#each groups as [key, family] (key)}
-		{@const singleError = family.length === 1 && errors.some((error) => error.scene === family[0]?.id)}
+		{@const members = family.filter(matches).length}
+		{@const singleError = members === 1 && errors.some((error) => family.some((scene) => scene.id === error.scene && matches(scene)))}
 		<li
-			data-family={key}
+			data-family={key} hidden={!members}
 			class={['grid min-w-0 overflow-hidden rounded-md border bg-background gap-px',
-				singleError || family.length > 2 ? 'col-span-3 grid-cols-3' : family.length === 2 && 'col-span-2 grid-cols-2']}
+				singleError || members > 2 ? 'col-span-3 grid-cols-3 md:max-lg:landscape:col-span-2 md:max-lg:landscape:grid-cols-2' : members === 2 && 'col-span-2 grid-cols-2']}
 		>
 			{#each family as scene (scene.id)}
 				{@const src = thumbnailUrl(scene.id)}
@@ -62,27 +85,28 @@
 				{@const variant = scene.variantOf !== null}
 				{@const descriptionId = `${id}-picture-${scene.id}`}
 				{@const diagnostic = failures.length ? `${id}-error-${scene.id}` : undefined}
-				<div class="contents">
+				<div class="contents" hidden={!matches(scene)}>
 					<button
 						type="button"
 						data-testid="scene-item" data-scene-id={scene.id}
 						disabled={!interactive}
+						tabindex={scene.id === stop ? 0 : -1}
+						onfocus={() => (focused = scene.id)}
+						onkeydown={navigate}
 						aria-pressed={scene.id === current.id}
 						aria-describedby={diagnostic ? `${descriptionId} ${diagnostic}` : descriptionId}
 						class="grid w-full min-w-0 grid-cols-1 content-start gap-0.5 bg-background px-1.5 py-1 text-left ring-1 ring-border outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-pressed:bg-accent aria-pressed:font-semibold aria-pressed:text-accent-foreground"
 						onclick={(event) => pick(event, scene.id)}
 					>
 						{#key src}
-							<ScenePicture src={picturesEnabled ? src : undefined} {descriptionId} {watchPicture} />
+							<ScenePicture src={picturesEnabled ? src : undefined} none={scene.previewError !== null} {descriptionId} {watchPicture} />
 						{/key}
-						<span class="truncate font-medium" title={scene.name}>{scene.name}</span>
+						<span class="line-clamp-2 font-medium" title={scene.name}>{scene.name}</span>
 						<code class="truncate font-mono text-3xs text-muted-foreground" title={scene.id} data-scene-key>{scene.id}</code>
 						{#if failures.length}
 							<span class="text-3xs text-destructive">빌드 오류</span>
 						{:else if scene.previewError}
 							<span class="text-3xs text-destructive">{variant ? '단독 미리보기 오류' : '미리보기 오류'}</span>
-						{:else if scene.comparison?.ok === false}
-							<span class="text-3xs text-warning">비교 불가</span>
 						{:else if variant || family.length > 1}
 							<span class="text-3xs text-muted-foreground">{variant ? '변형' : '원본'}</span>
 						{/if}

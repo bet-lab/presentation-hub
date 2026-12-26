@@ -1,17 +1,18 @@
 <!--
-	덱 목록의 조작부 줄. 본문 맨 위의 한 줄이고 머리줄 바로 아래에 붙어, 긴 목록을 내려도 보인다(머리줄보다 아래 층, 바탕을 깔아
-	아래 목록이 비치지 않는다). 왼쪽에 거르개, 오른쪽에 덱 수와 꼴 바꾸기를 둔다. 라이브에서는 맨 왼쪽에서 최종본 목록으로 오간다.
-	거르개의 글과 고른 꼴은 주소의 보기 상태이고, 이 부품은 받은 값을 그리고 바꾸려는 값을 알리기만 한다.
+	덱 목록의 조작부 줄. 공용 도구 줄(Toolbar)의 왼쪽에 검색 칸, 오른쪽에 덱 수와 꼴 바꾸기, 새 덱을 둔다. 라이브에서는 검색 칸 옆에서
+	최종본 목록으로 오간다.
+	검색의 글과 고른 꼴은 주소의 보기 상태이고, 이 부품은 받은 값을 그리고 바꾸려는 값을 알리기만 한다.
 	꼴 바꾸기는 붙어 있는 두 칸짜리 고르기 단추다. 하나는 늘 골라져 있다(고른 칸을 다시 눌러도 풀리지 않는다). 고른 칸은 회색 칠로만 보인다.
 -->
 <script lang="ts">
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import LayoutGridIcon from '@lucide/svelte/icons/layout-grid';
 	import TableIcon from '@lucide/svelte/icons/table';
+	import SearchField from '$hub-ui/parts/SearchField.svelte';
+	import Toolbar from '$hub-ui/parts/Toolbar.svelte';
 	import * as ToggleGroup from '$hub-ui/ui/toggle-group/index.ts';
 	import * as Tooltip from '$hub-ui/ui/tooltip/index.ts';
 	import DeckTabs from './DeckTabs.svelte';
-	import ListFilter from './ListFilter.svelte';
 	import { ListForm, type DeckQuery } from './list-view.values.ts';
 
 	let {
@@ -48,18 +49,20 @@
 	};
 </script>
 
-<div
-	bind:this={element}
-	class="sticky top-bar z-5 flex h-bar shrink-0 items-center gap-2 border-b bg-background px-page sm:gap-4"
-	data-testid="deck-toolbar"
->
+<Toolbar bind:element data-testid="deck-toolbar" class="max-md:flex-wrap">
+	<SearchField
+		value={query.text}
+		label="덱 검색"
+		placeholder="제목이나 id로 검색"
+		disabled={!onquery}
+		oninput={(event) => onquery?.(event.currentTarget.value)}
+	/>
 	{#if live}<DeckTabs now="decks" />{/if}
-	<ListFilter {query} label="덱 거르기" placeholder="제목이나 id 로 거르기" {onquery} />
-	<div class="ml-auto flex shrink-0 items-center gap-2 sm:gap-3">
+	{#snippet end()}
 		{#if count !== null}
 			<p class="text-2xs text-muted-foreground tabular-nums max-sm:sr-only" data-testid="deck-count">{count}</p>
 		{/if}
-		<ToggleGroup.Root type="single" variant="outline" aria-label="목록의 꼴" disabled={!onform} bind:value={() => form.name, pick}>
+		<ToggleGroup.Root type="single" variant="outline" aria-label="보기 방식" disabled={!onform} bind:value={() => form.name, pick}>
 			{#each FORMS as item (item.form.name)}
 				<Tooltip.Root>
 					<Tooltip.Trigger>
@@ -68,7 +71,7 @@
 								{...props}
 								value={item.form.name}
 								aria-label={item.label}
-								class="text-muted-foreground data-[state=on]:bg-accent data-[state=on]:text-accent-foreground"
+								class="text-muted-foreground [@media(hover:none)]:min-w-11 data-[state=on]:bg-accent data-[state=on]:text-accent-foreground"
 							>
 								<item.Icon />
 							</ToggleGroup.Item>
@@ -79,5 +82,5 @@
 			{/each}
 		</ToggleGroup.Root>
 		<Button data-new-deck disabled={!oncreate} onclick={(e) => oncreate?.(e.currentTarget)}>새 덱</Button>
-	</div>
-</div>
+	{/snippet}
+</Toolbar>

@@ -7,6 +7,7 @@ import { positionOf, samePosition, sameTarget, targetIn } from './editor-positio
 import { mediaProblem, missingMedia } from './editor-clipboard.client.ts';
 import { createDeckPreview, type MissingValueJson, type PreviewState, type PreviewTargetJson } from './preview.client.ts';
 import { createDeckMedia } from './media.client.ts';
+import { createSceneMedia } from './scene-media.client.ts';
 import { deckUrl } from './save-api.wire.ts';
 import { createDeckSave, type DeckSaveState, type SaveOperation } from './save.client.ts';
 
@@ -45,6 +46,7 @@ export function createEditorSession(options: Options) {
 		if (init?.method === 'PUT' && new Headers(init.headers).has('x-deck-media')) uploaded = true;
 		return request(url, init);
 	});
+	const sceneMedia = createSceneMedia(media, request);
 	let { generation, previews, library, asset, position } = options;
 	let history: EditHistory | null = null;
 	let warnings: DeckIssueJson[] = [];
@@ -75,7 +77,7 @@ export function createEditorSession(options: Options) {
 	let asking: Promise<boolean> | null = null;
 
 	const saving = createDeckSave({
-		id, workspace, request: media.request, format: formatDeck,
+		id, workspace, request: sceneMedia.request, format: formatDeck,
 		parse(text) {
 			const read = openDeckText({ id, text }, generation.sceneMetas);
 			return read.ok ? read.deck : null;
@@ -347,6 +349,7 @@ export function createEditorSession(options: Options) {
 		},
 		commit(op, wanted, focus) {
 			if (closed || !history || !save.writable) return false;
+			if (op.kind === 'insert') sceneMedia.inserted(op.props);
 			return accept(edit(history, op, generation.sceneMetas), op, wanted, focus);
 		},
 		async transfer(change, send, wanted, focus) {

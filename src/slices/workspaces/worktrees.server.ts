@@ -272,6 +272,6 @@ export async function listWorkspaces(contentRoot: string): Promise<WorkspaceList
  */
 export async function listWorkspacesForBrowser(contentRoot: string): Promise<BrowserWorkspaceListJson> {
 	const entries = await listWorktrees(contentRoot);
-	if (entries === null) error(503, '작업 공간 목록을 읽지 못했습니다');
+	if (entries === null) error(503, '실험 목록을 불러오지 못했습니다.');
 	return browserWorkspaceList(entries);
 }

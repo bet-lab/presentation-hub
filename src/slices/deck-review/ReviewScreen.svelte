@@ -76,7 +76,7 @@
 		<Button size="lg" class={TALL} disabled={!view.returnable} onclick={() => view.giveBack()}>{review.doing === 'return' ? '보내는 중' : `고칠 점 ${view.notes.length}개 돌려보내기`}</Button>
 	{/if}
 	<Button size="lg" class={TALL} variant={view.notes.length ? 'outline' : 'default'} disabled={!view.approvable} aria-describedby={notice ? id + '-notice' : undefined}
-		data-approve={place} onclick={approve}>{review.doing === 'land' ? '합치는 중' : '승인하고 합치기'}</Button>
+		data-approve={place} onclick={approve}>{review.doing === 'land' ? '합치는 중' : '라이브에 합치기'}</Button>
 {/snippet}
 {#snippet again()}
 	<Button size="lg" variant="outline" class={TALL} disabled={review.reading || !!review.doing} onclick={() => { void reload(); void view.refresh(); }}>{review.reading ? '읽는 중' : '다시 읽기'}</Button>

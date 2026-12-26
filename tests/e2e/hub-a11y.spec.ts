@@ -1,7 +1,7 @@
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { expect, type Browser, type Page } from '@playwright/test';
-import { copyExampleContent } from '../helpers/build.ts';
+import { copyExampleContent, HUB_SCENES } from '../helpers/build.ts';
 import { pressDeckMenu } from '../helpers/deck-menu.ts';
 import { deckJson, putDeck } from '../helpers/decks.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
@@ -157,6 +157,7 @@ test('화면마다 밝게·어둡게, 대화창·메뉴·명령 팔레트를 연
 				await page.keyboard.press('Escape');
 				await expect(shortcuts(page)).toHaveCount(0);
 				await page.keyboard.press('ControlOrMeta+k');
+				await palette(page).getByRole('combobox').fill(TITLE);
 				await expect(palette(page).getByRole('option', { name: new RegExp(TITLE) })).toBeVisible();
 				await expectNoSeriousViolations(page, `library-palette-${scheme}`);
 				await page.keyboard.press('Escape');
@@ -173,7 +174,7 @@ test('화면마다 밝게·어둡게, 대화창·메뉴·명령 팔레트를 연
 				await page.route('**/scenes/chart/thumbnail*', (route) => route.fulfill({ status: 503, body: '' }));
 				await page.goto('/scenes');
 				await expect(page.getByTestId('scene-item').locator('[data-picture="failed"]')).toHaveCount(1, { timeout: WAIT });
-				await expect(page.getByTestId('scene-item').locator('[data-picture="drawn"]')).toHaveCount(12, { timeout: WAIT });
+				await expect(page.getByTestId('scene-item').locator('[data-picture="drawn"]')).toHaveCount(HUB_SCENES.length, { timeout: WAIT });
 				await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'big-number', { timeout: WAIT });
 				await hydrated(page);
 				await expectNoSeriousViolations(page, `scenes-${scheme}`);
@@ -248,7 +249,7 @@ test('화면마다 밝게·어둡게, 대화창·메뉴·명령 팔레트를 연
 				await expect(page.locator('[data-deck-id="warned-deck"]').getByTestId('deck-warning-count')).toHaveText('경고 1');
 				await expect(pictureState(page, UNDRAWN)).toHaveAttribute('data-picture', 'failed', { timeout: WAIT });
 				await expect(pictureState(page, 'empty-deck')).toHaveAttribute('data-picture', 'no-segments');
-				await expect(page.locator('[data-testid="deck-card"][data-deck-id="broken-deck"]')).toContainText('읽지 못했습니다');
+				await expect(page.locator('[data-testid="deck-card"][data-deck-id="broken-deck"]')).toContainText('덱을 불러오지 못했습니다.');
 				await hydrated(page);
 				await expectNoSeriousViolations(page, `decks-mixed-grid-${scheme}`);
 			});
@@ -302,7 +303,7 @@ test('편집기와 애셋의 두 밝기에서 키보드로 연 대화창·메뉴
 
 				await page.keyboard.press('ControlOrMeta+k');
 				await expect(palette(page).getByRole('option', { name: '장면 넣기' })).toBeEnabled();
-				await expect(palette(page).getByRole('option', { name: /작은 규칙이 만드는 무늬/ })).toBeVisible();
+				await expect(palette(page).getByRole('option', { name: '덱', exact: true })).toBeVisible();
 				await expectNoSeriousViolations(page, 'editor-palette-' + scheme);
 				await page.keyboard.press('Escape');
 				await expect(first).toBeFocused();
@@ -369,7 +370,7 @@ test('편집기와 애셋의 두 밝기에서 키보드로 연 대화창·메뉴
 				await expectScheme(page, scheme);
 				await expect(pictureState(page, 'demo')).toHaveAttribute('data-picture', 'drawn', { timeout: WAIT });
 				await pressDeckMenu(page, '작은 규칙이 만드는 무늬');
-				await expect(page.getByRole('menuitem', { name: '삭제', exact: true })).toBeEnabled();
+				await expect(page.getByRole('menuitem', { name: '지우기', exact: true })).toBeEnabled();
 				await expectNoSeriousViolations(page, 'decks-menu-' + scheme);
 			});
 
@@ -388,14 +389,15 @@ test('편집기와 애셋의 두 밝기에서 키보드로 연 대화창·메뉴
 				await expect(menu).toBeFocused();
 				await page.keyboard.press('ControlOrMeta+k');
 				await expect(palette(page).getByRole('option', { name: '애셋', exact: true })).toBeVisible();
+				await palette(page).getByRole('combobox').fill('규칙 90');
 				await expect(palette(page).getByRole('option', { name: /규칙 90의 반복무늬/ })).toBeVisible({ timeout: WAIT });
 				await expectNoSeriousViolations(page, 'assets-palette-' + scheme);
 				await page.keyboard.press('Escape');
 				await expect(menu).toBeFocused();
 			});
 
-			await test.step(`참고에서 뽑기와 취소 뒤 초점 복귀 · ${label}`, async () => {
-				const extract = button(page, '참고에서 뽑기');
+			await test.step(`참고에서 가져오기와 취소 뒤 초점 복귀 · ${label}`, async () => {
+				const extract = button(page, '참고에서 가져오기');
 				await tabTo(page, extract);
 				await page.keyboard.press('Enter');
 				const source = page.getByRole('button', { name: /같은 시작, 다른 규칙/ });
@@ -587,7 +589,8 @@ test('테마 격자·나란히·확대·출처·메뉴와 명령 팔레트의 �
 				await expectNoSeriousViolations(page, 'themes-pair-' + scheme);
 				await cell(page, PAPER, 0).click();
 				await readyStage(page, PAPER, 0);
-				await expect(page.locator('[data-table]')).toBeVisible();
+				await page.locator('[data-table] summary').click();
+				await expect(page.locator('[data-table] table')).toBeVisible();
 				await expectNoSeriousViolations(page, 'themes-large-' + scheme);
 
 				await sources(page, PAPER).getByRole('button').first().click();

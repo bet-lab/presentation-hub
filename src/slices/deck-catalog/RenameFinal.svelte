@@ -3,7 +3,7 @@
 	import { onDestroy, tick } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { Button } from '$hub-ui/ui/button/index.ts';
-	import * as Dialog from '$hub-ui/ui/dialog/index.ts';
+	import * as Dialog from '$hub-ui/parts/dialog/index.ts';
 	import { Input } from '$hub-ui/ui/input/index.ts';
 	import { Label } from '$hub-ui/ui/label/index.ts';
 	import { renameFinal } from './final-requests.client.ts';
@@ -58,7 +58,7 @@
 </script>
 
 <Dialog.Root {open} onOpenChange={close}>
-	<Dialog.Content showCloseButton={false} onCloseAutoFocus={(event) => { event.preventDefault(); void tick().then(() => opener?.focus()); }}>
+	<Dialog.Content closable={false} onCloseAutoFocus={(event) => { event.preventDefault(); void tick().then(() => opener?.focus()); }}>
 		<Dialog.Header><Dialog.Title>이름 바꾸기</Dialog.Title></Dialog.Header>
 		<form class="grid gap-4" onsubmit={submit} oncompositionstart={() => { composing = true; }} oncompositionend={() => { composing = false; }}>
 			<div class="grid gap-1.5">

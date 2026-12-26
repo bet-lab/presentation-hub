@@ -34,6 +34,15 @@ describe('라이브 변경 검토 HTTP 경계', () => {
 		}
 	});
 
+	it('검토할 수 없을 때는 전체 개수와 앞의 이름을 읽고, 개수보다 이름이 많으면 거절한다', () => {
+		const stop = { state: 'blocked', message: '바뀐 파일이 많습니다.', changes: [] };
+		const files = { count: 36, names: ['decks/a/deck.json'] };
+		expect(readWriteReview({ ...stop, files }, null)).toEqual({ state: 'blocked', message: stop.message, files });
+		expect(readWriteReview(stop, null)).toEqual({ state: 'blocked', message: stop.message });
+		expect(readWriteReview({ ...stop, files: { count: 1, names: ['a', 'b'] } }, null)).toBeNull();
+		expect(readWriteReview({ ...stop, files: { count: 0, names: [] } }, null)).toBeNull();
+	});
+
 	it('강한 태그를 읽은 그대로 확인 요청에 붙인다', async () => {
 		const url = '/api/hub/write-review';
 		const tag = '"opaque:1"';

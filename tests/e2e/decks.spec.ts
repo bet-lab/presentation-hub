@@ -1,9 +1,9 @@
-import { readFile, rm, writeFile } from 'node:fs/promises';
+import { readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test, type Locator, type Page, type Request } from '@playwright/test';
 import sharp from 'sharp';
 import { copyExampleContent } from '../helpers/build.ts';
-import { deckMenu } from '../helpers/deck-menu.ts';
+import { deckMenu, deckMenuItem } from '../helpers/deck-menu.ts';
 import { putDeck } from '../helpers/decks.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
 
@@ -18,8 +18,8 @@ const GUIDE = 'https://github.com/bet-lab/presentation-hub/blob/main/skills/auth
 
 const card = (page: Page, id: string): Locator => page.locator(`[data-testid="deck-card"][data-deck-id="${id}"]`);
 const row = (page: Page, id: string): Locator => page.locator(`[data-testid="deck-row"][data-deck-id="${id}"]`);
-const filter = (page: Page): Locator => page.getByRole('searchbox', { name: '덱 거르기' });
-const formGroup = (page: Page): Locator => page.getByRole('group', { name: '목록의 꼴' });
+const filter = (page: Page): Locator => page.getByRole('searchbox', { name: '덱 검색' });
+const formGroup = (page: Page): Locator => page.getByRole('group', { name: '보기 방식' });
 const formItem = (page: Page, name: '카드로 보기' | '표로 보기'): Locator => formGroup(page).getByRole('radio', { name });
 const toast = (page: Page): Locator => page.locator('[data-sonner-toast]');
 const picture = (page: Page, id: string): Locator => page.locator(`[data-deck-picture="${id}"]`);
@@ -80,6 +80,16 @@ async function copyDemo(root: string, id: string, title: string): Promise<void> 
 	await putDeck(root, id, `${JSON.stringify(Object.assign({}, demo, { id, title }), null, 2)}\n`);
 }
 
+/** 덱을 그 날에 고친 것으로 적는다. 사본은 Git 저장소가 아니라서 파일의 때가 목록의 차례가 된다 */
+const editedAt = (root: string, id: string, day: number): Promise<void> => {
+	const at = new Date(Date.UTC(2026, 0, day));
+	return utimes(join(root, 'decks', id, 'deck.json'), at, at);
+};
+
+/** 화면에 놓인 덱의 차례 */
+const order = (page: Page, testId: 'deck-card' | 'deck-row'): Promise<(string | undefined)[]> =>
+	page.getByTestId(testId).evaluateAll((decks) => decks.map((deck) => deck.dataset.deckId));
+
 /** 예제 내용을 복사해 prepare 로 고친 뒤 허브를 띄운다. */
 async function openSite(prepare: (root: string) => Promise<void>): Promise<Site> {
 	const content = await copyExampleContent();
@@ -117,7 +127,14 @@ for (const form of ['카드', '표']) {
 		const item = form === '표' ? row(page, 'demo') : card(page, 'demo');
 		await expectDeckLinks(item, 'demo');
 		await expect(page.getByRole('button', { name: '새 덱' })).toBeDisabled();
-		await expect(deckMenu(item, DEMO_TITLE)).toBeDisabled();
+		// 읽기 전용이어도 파일은 받을 수 있다
+		await deckMenu(item, DEMO_TITLE).click();
+		for (const [name, disabled] of [['복제', 'true'], ['오프라인 파일 받기', null], ['지우기', 'true']] as const) {
+			const entry = page.getByRole('menuitem', { name, exact: true });
+			if (disabled) await expect(entry).toHaveAttribute('aria-disabled', disabled);
+			else await expect(entry).not.toHaveAttribute('aria-disabled', 'true');
+		}
+		await page.keyboard.press('Escape');
 		const title = item.getByTestId('deck-edit');
 		await expect(title).toHaveText(DEMO_TITLE);
 		await expect(title).toHaveAccessibleName(DEMO_TITLE);
@@ -197,7 +214,7 @@ test('카드 격자가 기본이고, 표로 바꾼 보기가 주소에 남아 �
 	await expect(row(page, 'demo').locator('[data-bake="ready"]')).toHaveText('발표 가능');
 	await expect(card(page, 'demo')).toHaveCount(0);
 	// 구간 수가 표의 열에 보인다
-	await expect(row(page, 'demo').getByRole('cell').nth(4)).toHaveText('4');
+	await expect(row(page, 'demo').getByRole('cell').nth(5)).toHaveText('4');
 
 	await page.reload();
 	await expect(page).toHaveURL(/\/decks\?view=table$/);
@@ -225,7 +242,7 @@ test('카드 격자가 기본이고, 표로 바꾼 보기가 주소에 남아 �
 	await expect(card(page, 'demo')).toContainText('구간 4개');
 });
 
-test('목록을 받지 못하면 실패 알림과 다시 하기가 보이고, 다시 받으면 목록이 보인다', async ({ page }) => {
+test('첫 목록을 받지 못하면 목록 자리에만 실패와 다시 불러오기가 보이고, 다시 받으면 목록이 보인다', async ({ page }) => {
 	let asked = 0;
 	let failing = true;
 	await page.route('**/decks.json', async (route) => {
@@ -236,35 +253,31 @@ test('목록을 받지 못하면 실패 알림과 다시 하기가 보이고, �
 	await page.goto('/decks');
 	const failure = page.getByTestId('deck-list-failure');
 	await expect(failure).toBeVisible();
-	await expect(failure).toContainText('덱 목록을 읽지 못했습니다.');
-	await expect(toast(page)).toHaveCount(1);
-	await expect(toast(page)).toContainText('덱 목록을 읽지 못했습니다.');
+	await expect(failure).toContainText('덱 목록을 불러오지 못했습니다.');
 	expect(asked).toBe(1);
 
-	// 목록 자리의 다시 하기. 또 실패하면 알림은 하나로 남는다
-	await failure.getByRole('button', { name: '다시 하기' }).click();
+	// 또 실패해도 같은 말을 알림으로 겹쳐 띄우지 않는다
+	await failure.getByRole('button', { name: '다시 불러오기' }).click();
 	await expect.poll(() => asked).toBe(2);
 	await expect(failure).toBeVisible();
-	await expect(toast(page)).toHaveCount(1);
+	await expect(toast(page)).toHaveCount(0);
 
-	// 알림의 다시 하기. 받으면 목록이 보이고 알림은 걷힌다
 	failing = false;
-	await toast(page).getByRole('button', { name: '다시 하기' }).click();
+	await failure.getByRole('button', { name: '다시 불러오기' }).click();
 	await expect(card(page, 'demo')).toBeVisible();
 	expect(asked).toBe(3);
 	await expect(failure).toHaveCount(0);
-	await expect(toast(page)).toHaveCount(0);
 
 	// 꼴이 맞지 않는 답도 받지 못한 것이다
 	await page.unrouteAll({ behavior: 'wait' });
 	await page.route('**/decks.json', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{"decks":[]}' }));
 	await page.reload();
 	await expect(failure).toBeVisible();
-	await expect(toast(page)).toHaveCount(1);
+	await expect(toast(page)).toHaveCount(0);
 });
 
 test('덱 목록 화면을 떠난 뒤에 끝난 받기는 실패 알림을 띄우지 않는다', async ({ page }) => {
-	// 덱 목록 요청이 끝나고 그 뒤의 마이크로태스크(화면의 처리)까지 돈 횟수를 센다
+	// 덱 목록 화면이 한 요청이 끝나고 그 뒤의 마이크로태스크(화면의 처리)까지 돈 횟수를 센다. 옮겨 간 장면 화면도 같은 주소를 묻는다
 	await page.addInitScript(() => {
 		const original = window.fetch.bind(window);
 		let settled = 0;
@@ -276,7 +289,7 @@ test('덱 목록 화면을 떠난 뒤에 끝난 받기는 실패 알림을 띄�
 		};
 		window.fetch = (input, init) => {
 			const pending = original(input, init);
-			if (typeof input === 'string' && input.endsWith('/decks.json')) pending.then(mark, mark);
+			if (location.pathname === '/decks' && typeof input === 'string' && input.endsWith('/decks.json')) pending.then(mark, mark);
 			return pending;
 		};
 	});
@@ -308,21 +321,8 @@ test('덱 목록 화면을 떠난 뒤에 끝난 받기는 실패 알림을 띄�
 	// 알림을 띄웠다면 그려질 때까지 두 프레임을 넘긴다
 	await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 	await expect(toast(page)).toHaveCount(0);
-	expect(asked).toBe(1);
-});
-
-test('덱 목록을 읽지 못한 알림은 덱 화면을 떠나면 걷힌다', async ({ page }) => {
-	await page.route('**/decks.json', (route) => route.fulfill({ status: 503, body: 'no' }));
-	await page.goto('/decks');
-	await expect(page.getByTestId('deck-list-failure')).toBeVisible();
-	await expect(toast(page)).toHaveCount(1);
-	await expect(toast(page)).toContainText('덱 목록을 읽지 못했습니다.');
-
-	// 사이드바로 장면 화면에 간다. 덱 화면의 다시 하기는 거기서 할 일이 없다
-	await page.locator('[data-slot="sidebar"]').getByRole('link', { name: '장면' }).click();
-	await expect(page).toHaveURL(/\/scenes$/);
-	await expect(page.getByTestId('deck-list')).toHaveCount(0);
-	await expect(toast(page)).toHaveCount(0);
+	// 덱 목록이 한 번, 장면 화면이 한 번이다. 떠난 목록은 다시 묻지 않는다
+	expect(asked).toBe(2);
 });
 
 test('첫 목록을 받는 동안 빌드 알림이 와도 늦으면 뼈대가 뜬다', async ({ page }) => {
@@ -359,19 +359,162 @@ test('첫 목록을 받는 동안 빌드 알림이 와도 늦으면 뼈대가 �
 	await expect(skeleton).toHaveCount(0);
 });
 
-test('거르개에 맞는 덱이 없으면 그렇게 적는다', async ({ page }) => {
+test('검색 결과가 없으면 그렇게 적는다', async ({ page }) => {
 	await openDecks(page, '/decks', 'demo');
 	// 예제 내용의 덱은 demo 와 pages 둘이다
 	await expect(page.getByTestId('deck-count')).toHaveText('덱 2개');
 	await filter(page).fill('없는 덱');
-	await expect(page.getByTestId('deck-list-no-match')).toHaveText('거르개에 맞는 덱이 없습니다.');
+	const none = page.getByTestId('deck-list-no-match');
+	await expect(none.getByText('검색 결과가 없습니다.')).toBeVisible();
 	await expect(page.getByTestId('deck-count')).toHaveText('2개 가운데 0개');
 	await expect(card(page, 'demo')).toHaveCount(0);
 	// 조작부 줄은 그대로다
 	await expect(formGroup(page)).toBeVisible();
 	await formItem(page, '표로 보기').click();
-	await expect(page.getByTestId('deck-list-no-match')).toBeVisible();
+	await expect(none).toBeVisible();
 	await expect(page.getByRole('table')).toHaveCount(0);
+	// 필터를 지우면 목록이 돌아오고 초점은 검색 칸에 있다
+	await none.getByRole('button', { name: '필터 지우기' }).click();
+	await expect(row(page, 'demo')).toBeVisible();
+	await expect(filter(page)).toHaveValue('');
+	await expect(filter(page)).toBeFocused();
+	await expect(page).toHaveURL(/\/decks\?view=table$/);
+});
+
+test('표로 보기와 필터, 차례가 다른 화면에 다녀와도 남고 주소에 적힌다', async ({ page, context }) => {
+	const sidebar = page.getByRole('navigation', { name: '허브' }).getByRole('link', { name: '덱', exact: true });
+	await openDecks(page, '/decks', 'demo');
+	await formItem(page, '표로 보기').click();
+	await page.getByRole('button', { name: '제목', exact: true }).click();
+	await filter(page).fill('무늬 작은');
+	await expect(page).toHaveURL((url) => url.searchParams.get('q') === '무늬 작은' && url.searchParams.get('sort') === 'title');
+	const address = page.url();
+	await expect(row(page, 'demo')).toBeVisible();
+	await expect(row(page, 'pages')).toHaveCount(0);
+
+	await row(page, 'demo').getByTestId('deck-edit').click();
+	await expect(page.locator('[data-deck-editor="demo"]')).toBeVisible();
+	await sidebar.click();
+	await expect(row(page, 'demo')).toBeVisible();
+	await expect(row(page, 'pages')).toHaveCount(0);
+	await expect(filter(page)).toHaveValue('무늬 작은');
+	await expect.poll(() => new URLSearchParams(new URL(page.url()).search).toString().split('&').sort())
+		.toEqual(new URLSearchParams(new URL(address).search).toString().split('&').sort());
+
+	// 목록을 보면서 「덱」을 누르면 필터는 비고 표는 남는다
+	await sidebar.click();
+	await expect(filter(page)).toHaveValue('');
+	await expect(row(page, 'pages')).toBeVisible();
+	await expect(page).toHaveURL(/\/decks\?view=table$/);
+
+	// 새 탭의 첫 문서부터 표로 그린다. 주소에 적힌 꼴이 기억한 꼴보다 앞선다
+	const html = await (await context.request.get('/decks')).text();
+	expect(html).toMatch(/aria-checked="true"[^>]*aria-label="표로 보기"|aria-label="표로 보기"[^>]*aria-checked="true"/);
+	const tab = await context.newPage();
+	await openDecks(tab, '/decks?view=grid', 'demo');
+	await expect(card(tab, 'demo')).toBeVisible();
+	await openDecks(tab, '/decks', 'demo');
+	await expect(row(tab, 'demo')).toBeVisible();
+	await expect(tab).toHaveURL(/\/decks\?view=table$/);
+	await formItem(tab, '카드로 보기').click();
+	await expect(tab).toHaveURL(/\/decks$/);
+	await tab.reload();
+	await expect(card(tab, 'demo')).toBeVisible();
+	await expect(tab).toHaveURL(/\/decks$/);
+});
+
+test('편집기에서 뒤로 돌아오면 목록을 새로 받기 전에도 보던 자리에 있다', async ({ page }) => {
+	let back = false;
+	let release = (): void => {};
+	const held = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	await page.route('**/decks.json', async (route) => {
+		const response = await route.fetch();
+		const list = (await response.json()) as { decks: { id: string }[] };
+		const demo = list.decks.find((deck) => deck.id === 'demo');
+		const again = back;
+		if (again) await held;
+		const others = Array.from({ length: 30 }, (_, at) => ({ ...demo, id: `copy-${at}`, title: `${again ? '고친' : '처음'} 덱 ${at}` }));
+		await route.fulfill({ response, json: { ...list, decks: [...others, demo] } });
+	});
+	await page.setViewportSize(WIDE);
+	await openDecks(page, '/decks', 'demo');
+	const scrolled = (): Promise<number> => page.evaluate(() => Math.round(window.scrollY));
+	await card(page, 'demo').scrollIntoViewIfNeeded();
+	const left = await scrolled();
+	expect(left).toBeGreaterThan(900);
+
+	await card(page, 'demo').getByTestId('deck-edit').click();
+	await expect(page.locator('[data-deck-editor="demo"]')).toBeVisible();
+	back = true;
+	await page.goBack();
+	await expect(card(page, 'demo')).toBeInViewport();
+	expect(await scrolled()).toBe(left);
+	await expect(card(page, 'copy-0')).toContainText('처음 덱 0');
+	await expect(page.getByTestId('deck-skeleton')).toHaveCount(0);
+
+	// 새로 받은 목록으로 바뀌어도 자리는 그대로다
+	release();
+	await expect(card(page, 'copy-0')).toContainText('고친 덱 0');
+	expect(await scrolled()).toBe(left);
+});
+
+test('받을 수 있는 오프라인 파일이 없으면 이유를 말하고, 있으면 노트가 들어 있음을 알린다', async ({ page }) => {
+	let state = 'checking';
+	await page.route('**/decks.json', async (route) => {
+		const response = await route.fetch();
+		const list = (await response.json()) as { decks: { id: string; bake: object }[] };
+		const decks = list.decks.map((deck) => ({ ...deck, bake: { input: 'a', state, different: [] } }));
+		await route.fulfill({ response, json: { ...list, decks } });
+	});
+	const dialog = page.getByRole('dialog', { name: '오프라인 파일 받기' });
+	const get = dialog.getByRole('link', { name: '받기', exact: true });
+	for (const [next, text] of [
+		['checking', '파일을 만들고 검사하는 중입니다.'], ['failed', '검사에 실패해 받을 수 있는 파일이 없습니다.'],
+		['empty', '구간이 없어 만든 파일이 없습니다.'], ['placeholder', '자리 표시가 남은 구간도 그대로 들어 있습니다.'], ['ready', '']
+	] as const) {
+		state = next;
+		await openDecks(page, '/decks', 'demo');
+		await (await deckMenuItem(page, DEMO_TITLE, '오프라인 파일 받기', card(page, 'demo'))).click();
+		await expect(dialog).toContainText('발표자 노트도 파일에 함께 들어갑니다.');
+		await expect(dialog.getByTestId('offline-state')).toContainText(text);
+		if (next === 'ready' || next === 'placeholder') {
+			await expect(get).toHaveAttribute('href', '/decks/demo/offline');
+			await expect(get).toHaveAttribute('download', 'demo.html');
+		} else {
+			await expect(get).toHaveCount(0);
+			await expect(dialog.getByRole('button', { name: '받기', exact: true })).toBeDisabled();
+		}
+	}
+	await dialog.getByRole('button', { name: '취소' }).click();
+	await expect(deckMenu(card(page, 'demo'), DEMO_TITLE)).toBeFocused();
+});
+
+test('제목이 길어도 두 줄까지 다 보여 앞부분이 같은 두 덱을 가려낸다', async ({ page }) => {
+	const titles = ['세포 자동자로 배우는 단순한 규칙과 복잡한 무늬: 봄 학기 첫 시간', '세포 자동자로 배우는 단순한 규칙과 복잡한 무늬: 가을 학기 첫 시간'];
+	await page.route('**/decks.json', async (route) => {
+		const response = await route.fetch();
+		const list = (await response.json()) as { decks: { id: string }[] };
+		const demo = list.decks.find((deck) => deck.id === 'demo');
+		await route.fulfill({ response, json: { ...list, decks: [demo, ...titles.map((title, at) => ({ ...demo, id: `lecture-${at}`, title }))] } });
+	});
+	await page.setViewportSize(WIDE);
+	await openDecks(page, '/decks', 'demo');
+	for (const form of ['카드로 보기', '표로 보기'] as const) {
+		await formItem(page, form).click();
+		for (const title of titles) {
+			const link = page.getByRole('link', { name: title, exact: true });
+			await expect(link).toBeVisible();
+			const hidden = await link.evaluate((el) => ({ wide: el.scrollWidth - el.clientWidth, tall: el.scrollHeight - el.clientHeight }));
+			expect(hidden, `${form}에서 가려진 ${title}`).toEqual({ wide: 0, tall: 0 });
+		}
+	}
+	// 제목이 한 줄인 카드와 두 줄인 카드가 나란히 서도 단추의 높이는 같다
+	await formItem(page, '카드로 보기').click();
+	const tops = await page.getByTestId('deck-present').evaluateAll((links) => links.map((link) => link.getBoundingClientRect().top));
+	expect(tops).toHaveLength(3);
+	expect(Math.max(...tops) - Math.min(...tops)).toBeLessThanOrEqual(1);
 });
 
 test('390px 폭에서 덱 목록이 가로로 넘치지 않는다', async ({ browser, baseURL }) => {
@@ -397,11 +540,50 @@ test('390px 폭에서 덱 목록이 가로로 넘치지 않는다', async ({ bro
 		await formItem(page, '표로 보기').click();
 		await expect(row(page, 'demo')).toBeVisible();
 		await expectNoHorizontalOverflow(page);
-		// 표는 본문보다 넓어 표 안에서 가로로 민다
-		const scroller = page.locator('[data-slot="table-container"]');
-		const widths = await scroller.evaluate((el) => ({ scroll: el.scrollWidth, client: el.clientWidth, right: el.getBoundingClientRect().right }));
-		expect(widths.scroll).toBeGreaterThan(widths.client);
-		expect(widths.right).toBeLessThanOrEqual(NARROW.width);
+		// 제목과 동작만 남아 옆으로 밀지 않아도 발표를 누를 수 있다
+		await expect(page.getByRole('columnheader')).toHaveText(['제목', '동작']);
+		const sideways = () => page.locator('[data-slot="table-container"]').evaluate((el) => el.scrollWidth - el.clientWidth);
+		expect(await sideways()).toBe(0);
+		await expect(row(page, 'demo').getByTestId('deck-present')).toBeInViewport({ ratio: 1 });
+		await expect(row(page, 'demo').getByTestId('deck-edited')).toBeVisible();
+		// 태블릿과 좁은 창에서도 옆으로 밀지 않는다
+		for (const width of [700, 960]) {
+			await page.setViewportSize({ width, height: NARROW.height });
+			await expect.poll(sideways, `${width}px`).toBe(0);
+			await expect(row(page, 'demo').getByTestId('deck-present')).toBeInViewport({ ratio: 1 });
+		}
+	} finally {
+		await context.close();
+	}
+});
+
+test('손가락 화면에서 누르는 자리는 모두 44px 이상이다', async ({ browser, baseURL }) => {
+	const context = await browser.newContext({ baseURL, viewport: NARROW, hasTouch: true, isMobile: true });
+	/** 가운데에서 위아래와 양옆으로 그 요소가 눌리는 데까지의 크기(px) */
+	const small = (page: Page) => page.evaluate(() => [...document.querySelectorAll('a, button, input')].flatMap((el) => {
+		const box = el.getBoundingClientRect();
+		const [cx, cy] = [box.x + box.width / 2, box.y + box.height / 2];
+		const hit = (x: number, y: number) => el.contains(document.elementFromPoint(x, y));
+		if (box.width <= 1 || el.closest('[inert], [aria-hidden="true"]') || !hit(cx, cy)) return [];
+		const reach = (dx: number, dy: number) => {
+			let far = 0;
+			while (far < 200 && hit(cx + dx * (far + 0.5), cy + dy * (far + 0.5))) far += 0.5;
+			return far;
+		};
+		const size = [reach(-1, 0) + reach(1, 0), reach(0, -1) + reach(0, 1)];
+		// 반 px 씩 더듬어 재므로 끝에서 1px 까지 모자랄 수 있다
+		return size.some((px) => px < 43) ? [`${el.getAttribute('aria-label') ?? el.textContent?.trim()} ${size.join('×')}`] : [];
+	}));
+	try {
+		const page = await context.newPage();
+		await openDecks(page, '/decks', 'demo');
+		expect(await small(page), '카드').toEqual([]);
+		await formItem(page, '표로 보기').tap();
+		await expect(row(page, 'demo')).toBeVisible();
+		expect(await small(page), '표').toEqual([]);
+		await filter(page).fill('없는 덱');
+		await expect(page.getByTestId('deck-list-no-match')).toBeVisible();
+		expect(await small(page), '결과 없음').toEqual([]);
 	} finally {
 		await context.close();
 	}
@@ -418,6 +600,10 @@ test.describe('덱이 여럿인 목록', () => {
 			await putDeck(root, 'quarterly-review', emptyDeck('quarterly-review', 'Quarterly Review'));
 			await putDeck(root, 'warned-deck', warnedDeck('warned-deck', '경고가 붙은 덱'));
 			await putDeck(root, 'broken-deck', '{ "v": 1');
+			await editedAt(root, 'demo', 2);
+			await editedAt(root, 'pages', 4);
+			await editedAt(root, 'quarterly-review', 1);
+			await editedAt(root, 'warned-deck', 3);
 		});
 	});
 
@@ -457,10 +643,38 @@ test.describe('덱이 여럿인 목록', () => {
 		await expect(page.getByTestId('deck-count')).toHaveText('덱 5개');
 	});
 
+	test('최근에 고친 덱부터 놓고, 표는 머리를 눌러 차례를 바꾼다. 차례는 주소에 남는다', async ({ page }) => {
+		const recent = ['pages', 'warned-deck', 'demo', 'quarterly-review', 'broken-deck'];
+		await openDecks(page, `${site.hub.url}/decks`, 'demo');
+		expect(await order(page, 'deck-card')).toEqual(recent);
+		await expect(card(page, 'pages').getByTestId('deck-edited')).toHaveAttribute('title', '2026년 1월 4일 09:00에 수정');
+
+		await formItem(page, '표로 보기').click();
+		const head = (name: string) => page.getByRole('columnheader', { name });
+		await expect(head('마지막 수정')).toHaveAttribute('aria-sort', 'descending');
+		expect(await order(page, 'deck-row')).toEqual(recent);
+
+		await head('id').getByRole('button').click();
+		await expect(head('id')).toHaveAttribute('aria-sort', 'ascending');
+		await expect(head('마지막 수정')).not.toHaveAttribute('aria-sort');
+		await expect(page).toHaveURL(/[?&]sort=id/);
+		expect(await order(page, 'deck-row')).toEqual(['demo', 'pages', 'quarterly-review', 'warned-deck', 'broken-deck']);
+		await page.reload();
+		await expect(head('id')).toHaveAttribute('aria-sort', 'ascending');
+
+		// 키보드로도 바꾸고, 세 번째에는 최근에 고친 차례로 돌아온다
+		await head('id').getByRole('button').press('Enter');
+		await expect(page).toHaveURL(/[?&]sort=-id/);
+		expect(await order(page, 'deck-row')).toEqual(['warned-deck', 'quarterly-review', 'pages', 'demo', 'broken-deck']);
+		await head('id').getByRole('button').press('Enter');
+		await expect(page).not.toHaveURL(/sort=/);
+		expect(await order(page, 'deck-row')).toEqual(recent);
+	});
+
 	test('읽지 못한 덱은 그 카드(표에서는 그 줄)만 오류로 보이고 나머지는 보인다', async ({ page }) => {
 		await openDecks(page, `${site.hub.url}/decks`, 'demo');
 		const broken = card(page, 'broken-deck');
-		await expect(broken).toContainText('읽지 못했습니다');
+		await expect(broken).toContainText('덱을 불러오지 못했습니다.');
 		await expect(broken).toContainText('broken-deck');
 		await expect(broken.getByTestId('deck-issue')).toContainText('deck-shape');
 		await expect(broken.getByRole('link')).toHaveCount(0);
@@ -475,7 +689,7 @@ test.describe('덱이 여럿인 목록', () => {
 			['warned-deck', '경고가 붙은 덱']
 		]) {
 			await expect(card(page, id).getByRole('link', { name: title, exact: true })).toBeVisible();
-			await expect(card(page, id)).not.toContainText('읽지 못했습니다');
+			await expect(card(page, id)).not.toContainText('덱을 불러오지 못했습니다.');
 		}
 		await expect(card(page, 'quarterly-review')).toContainText('구간 0개');
 		// 경고가 있는 덱은 경고 수와 규칙 이름, 글을 보인다
@@ -486,12 +700,12 @@ test.describe('덱이 여럿인 목록', () => {
 
 		await formItem(page, '표로 보기').click();
 		const brokenRow = row(page, 'broken-deck');
-		await expect(brokenRow).toContainText('읽지 못했습니다');
+		await expect(brokenRow).toContainText('덱을 불러오지 못했습니다.');
 		await expect(brokenRow.getByTestId('deck-issue')).toContainText('deck-shape');
 		await expect(brokenRow.getByRole('link')).toHaveCount(0);
 		await expect(row(page, 'demo').getByRole('link', { name: DEMO_TITLE, exact: true })).toBeVisible();
 		await expect(row(page, 'warned-deck').getByTestId('deck-warning-count')).toHaveText('경고 1');
-		await expect(row(page, 'quarterly-review')).not.toContainText('읽지 못했습니다');
+		await expect(row(page, 'quarterly-review')).not.toContainText('덱을 불러오지 못했습니다.');
 	});
 
 	test('덱 카드가 첫 정지 자리의 PNG 를 무대 틀에 맞게 보인다', async ({ page }) => {
@@ -541,8 +755,12 @@ test.describe('덱이 여럿인 목록', () => {
 		expect(asked).toContain('/decks/demo/thumbnails/0');
 		expect(asked).not.toContain('/decks/quarterly-review/thumbnails/0');
 		expect(asked).not.toContain('/decks/broken-deck/thumbnails/0');
-		// 빈 덱도 제목과 발표 링크를 갖는다
-		await expectDeckLinks(card(page, 'quarterly-review'), 'quarterly-review');
+		// 빈 덱은 발표할 화면이 없어 제목만 링크다
+		const blank = card(page, 'quarterly-review');
+		await expect(blank.getByRole('link')).toHaveCount(1);
+		await expect(blank.getByTestId('deck-edit')).toHaveAttribute('href', '/decks/quarterly-review/edit');
+		await expect(blank.getByTestId('deck-present')).toBeDisabled();
+		await expect(blank.getByText('구간이 없습니다')).toHaveCount(1);
 	});
 
 	test('카드의 그림은 초점과 키 입력을 받지 않는다', async ({ page }) => {
@@ -571,7 +789,12 @@ test.describe('스크롤이 필요한 긴 목록', () => {
 	test.beforeAll(async () => {
 		test.setTimeout(120_000);
 		site = await openSite(async (root) => {
-			for (let n = 1; n <= 24; n++) await copyDemo(root, `deck-${String(n).padStart(2, '0')}`, `무늬 ${n}`);
+			for (let n = 1; n <= 24; n++) {
+				const id = `deck-${String(n).padStart(2, '0')}`;
+				await copyDemo(root, id, `무늬 ${n}`);
+				await editedAt(root, id, 30 - n);
+			}
+			for (const id of ['demo', 'pages']) await editedAt(root, id, 1);
 		});
 	});
 	test.afterAll(async () => {
@@ -630,7 +853,7 @@ test.describe('스크롤이 필요한 긴 목록', () => {
 		await openDecks(page, `${site.hub.url}/decks`, 'deck-01');
 		const failed = pictureState(page, 'deck-02');
 		await expect(failed).toHaveAttribute('data-picture', 'failed', { timeout: WAIT });
-		await expect(failed).toHaveText('그리지 못했습니다');
+		await expect(failed).toHaveText('미리보기를 만들지 못했습니다.');
 		// 읽지 못한 덱의 카드처럼 아이콘과 글이 함께 선다
 		await expect(failed.locator('svg')).toHaveCount(1);
 		await expect(failed.locator('svg')).toBeVisible();
@@ -638,7 +861,7 @@ test.describe('스크롤이 필요한 긴 목록', () => {
 			await expect(pictureState(page, id)).toHaveAttribute('data-picture', 'drawn', { timeout: WAIT });
 		}
 		// 그 카드에서만 알린다. 알림 띄우기나 다른 카드의 글은 없다
-		await expect(page.getByText('그리지 못했습니다')).toHaveCount(1);
+		await expect(page.getByText('미리보기를 만들지 못했습니다.')).toHaveCount(1);
 		await expect(toast(page)).toHaveCount(0);
 		// 못 그린 카드도 발표 링크는 그대로다
 		await expectDeckLinks(card(page, 'deck-02'), 'deck-02');
@@ -671,6 +894,16 @@ test.describe('스크롤이 필요한 긴 목록', () => {
 		await expect(card(page, 'deck-01').getByTestId('deck-edit')).toBeFocused();
 		await expect(pictureState(page, 'deck-01')).toHaveAttribute('data-picture', 'drawn');
 		expect(calls).toBe(2);
+	});
+
+	test('고친 덱이 맨 앞으로 옮겨 가도 그 제목의 초점이 남는다', async ({ page }) => {
+		await openDecks(page, `${site.hub.url}/decks`, 'deck-06');
+		const title = card(page, 'deck-06').getByTestId('deck-edit');
+		await title.focus();
+		await copyDemo(site.root, 'deck-06', '고친 제목');
+		await expect(title).toHaveText('고친 제목');
+		expect((await order(page, 'deck-card'))[0]).toBe('deck-06');
+		await expect(title).toBeFocused();
 	});
 });
 
@@ -732,7 +965,7 @@ test.describe('제목이 빈 덱', () => {
 		await openDecks(page, `${site.hub.url}/decks`, 'demo');
 		// 덱 검사가 제목을 거절하므로, 격자와 표 어디에도 높이가 0 이거나 이름이 없는 발표 링크가 생기지 않는다
 		const unreadable = async (item: Locator, id: string): Promise<void> => {
-			await expect(item, id).toContainText('읽지 못했습니다');
+			await expect(item, id).toContainText('덱을 불러오지 못했습니다.');
 			await expect(item, id).toContainText(id);
 			await expect(item.getByTestId('deck-issue'), id).toContainText('deck-shape');
 			await expect(item.getByRole('link'), id).toHaveCount(0);
@@ -785,7 +1018,7 @@ test.describe('새 세대', () => {
 
 		// 덱은 같은 세대에서도 바로 보인다. 뒤에 장면을 고치면 세대 알림도 따라온다.
 		await putDeck(site.root, 'added-later', emptyDeck('added-later', '나중에 더한 덱'));
-		await expect(card(page, 'added-later').locator('[data-bake="empty"]')).toBeVisible({ timeout: WAIT });
+		await expect(pictureState(page, 'added-later')).toHaveAttribute('data-picture', 'no-segments', { timeout: WAIT });
 		await expect(list).toHaveAttribute('data-generation', first);
 		const scene = join(site.root, 'scenes', 'sample-card', 'Scene.svelte');
 		const original = await readFile(scene, 'utf8');
@@ -801,12 +1034,18 @@ test.describe('새 세대', () => {
 		failing = true;
 		await writeFile(scene, `${original}\n<!-- 둘째 고침 -->\n`);
 		await expect(toast(page)).toHaveCount(1, { timeout: WAIT });
-		await expect(toast(page)).toContainText('덱 목록을 읽지 못했습니다.');
+		await expect(toast(page)).toContainText('덱 목록을 불러오지 못했습니다.');
 		await expect(list).not.toHaveAttribute('data-generation', second);
 		await expect(card(page, 'added-later')).toBeVisible();
 		await expect(card(page, 'demo')).toBeVisible();
 		await expect(page.getByTestId('deck-list-failure')).toHaveCount(0);
 		expect(await skeletons()).toEqual([]);
+
+		// 사이드바로 장면 화면에 간다. 덱 화면의 다시 불러오기는 거기서 할 일이 없어 알림이 걷힌다
+		await page.locator('[data-slot="sidebar"]').getByRole('link', { name: '장면' }).click();
+		await expect(page).toHaveURL(/\/scenes$/);
+		await expect(page.getByTestId('deck-list')).toHaveCount(0);
+		await expect(toast(page)).toHaveCount(0);
 	});
 
 	test('빌드 알림으로 다시 읽는 동안 거르개에 글을 쳤다 지우고 다시 쳐도 새 세대를 알고, 친 글이 남는다', async ({ page }) => {

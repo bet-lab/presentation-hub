@@ -22,18 +22,18 @@ const listing = {
 	decks: [deck, deck], themeIssues: [issue]
 };
 
-it('테마 변형과 경유를 읽고 경로가 겹쳐도 사용처를 한 번만 센다', () => {
+it('거쳐서만 쓴 테마에 경유를 적고, 경로가 겹쳐도 사용처를 한 번만 센다', () => {
 	const data = readCatalog(listing, readers);
 	if (!data) throw new Error('목록이 없다');
 	expect(data.links?.themes[0]).not.toHaveProperty('marks');
 	expect(usageFor(data, { item })).toEqual({
 		rows: [
-			{ id, name: '먹', status: '은퇴', routes: ['직접', child + ' 경유'], decks: ['spring'] },
+			{ id, name: '먹', status: '사용 안 함', routes: [], decks: ['spring'] },
 			{ id: 'blue', name: '파랑', status: '후보', routes: [child + ' 경유'], decks: [] }
 		], deckCount: 1, issues: [issue]
 	});
 	expect(usageFor(data, { set })).toEqual({
-		rows: [{ id, name: '먹', status: '은퇴', routes: [], decks: ['spring'] }], deckCount: 1, issues: [issue]
+		rows: [{ id, name: '먹', status: '사용 안 함', routes: [], decks: ['spring'] }], deckCount: 1, issues: [issue]
 	});
 	expect(usageFor(data, { set: 'other' })?.rows).toEqual([]);
 });

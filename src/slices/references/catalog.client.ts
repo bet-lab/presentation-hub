@@ -23,13 +23,13 @@ export function withMediaUses<T extends ReferenceCatalog>(result: ReferenceResul
 	return result.ok ? { ...result, mediaUses: result.value.items.flatMap(itemMediaUses) } : result;
 }
 
-/** 원본이 없는 항목을 읽지 않도록 같은 판의 원본 id와 까닭을 주입한다. */
+/** 원본이 없는 항목을 읽지 않도록 같은 판의 원본 id와 까닭을 주입한다. 까닭이 다른 판의 것이면 null을 넘겨 대조하지 않는다. */
 export function readLibraryItem(
-	path: string, raw: unknown, reasons: ReasonsJson, originals: readonly string[]
+	path: string, raw: unknown, reasons: ReasonsJson | null, originals: readonly string[]
 ): ReferenceResult<LibraryItemJson> {
-	const parsed = readReasons(REASONS_PATH, reasons);
-	if (!parsed.ok) return parsed;
-	const result = readItems([{ file: path, raw }], reasonBook(parsed.value), originals);
+	const parsed = reasons && readReasons(REASONS_PATH, reasons);
+	if (parsed && !parsed.ok) return parsed;
+	const result = readItems([{ file: path, raw }], parsed && reasonBook(parsed.value), originals);
 	if (!result.ok) return result;
 	return { ok: true, value: result.value[0] };
 }
@@ -79,11 +79,20 @@ export const changeItem: ChangeItem = (files, id, patch) => {
 	const result = editItem(path, current, input.value, reasonBook(catalog.value.reasons));
 	if (!result.ok) return result;
 	if (sameMarking(current, result.value)) return { ok: true, value: source };
-	// 제목 등 다른 줄을 건드리지 않도록 원문의 들여쓰기와 줄바꿈도 따른다.
-	const original = new TextDecoder().decode(source.bytes);
+	const edited = { path, bytes: rewrite(source.bytes, result.value) };
+	if (!result.added.length) return { ok: true, value: edited };
+	const list = result.value.marks?.like ? 'like' : 'dislike';
+	const { reasons } = catalog.value;
+	const book = { ...reasons, [list]: [...reasons[list], ...result.added] };
+	const before = files.find((file) => file.path === REASONS_PATH)?.bytes ?? new TextEncoder().encode('\n');
+	return { ok: true, value: { ...edited, with: [{ path: REASONS_PATH, bytes: rewrite(before, book) }] } };
+};
+
+/** 제목 등 다른 줄을 건드리지 않도록 원문의 들여쓰기와 줄바꿈도 따른다. */
+function rewrite(source: Uint8Array, value: unknown) {
+	const original = new TextDecoder().decode(source);
 	const indent = /^\s*\{\r?\n([ \t]*)"/.exec(original)?.[1] ?? '\t';
 	const newline = original.includes('\r\n') ? '\r\n' : '\n';
-	const text = JSON.stringify(result.value, null, indent).replaceAll('\n', newline);
-	const bytes = new TextEncoder().encode(text + (original.endsWith('\n') ? newline : ''));
-	return { ok: true, value: { path, bytes } };
-};
+	const text = JSON.stringify(value, null, indent).replaceAll('\n', newline);
+	return new TextEncoder().encode(text + (original.endsWith('\n') ? newline : ''));
+}

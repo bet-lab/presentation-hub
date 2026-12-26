@@ -8,6 +8,9 @@
 	import { onDestroy, tick, untrack } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { clearFailure, showFailure } from '$hub-ui/parts/failure-toast.ts';
+	import LoadFailure from '$hub-ui/parts/LoadFailure.svelte';
+	import SearchField from '$hub-ui/parts/SearchField.svelte';
+	import Toolbar from '$hub-ui/parts/Toolbar.svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import CreateDeck from './CreateDeck.svelte';
 	import { attachList, isHidden, removeDeck, settleOnLoad } from './deck-removal.svelte.ts';
@@ -19,7 +22,6 @@
 	import type { FinalListJson, FinalRow } from './final.wire.ts';
 	import FinalActions from './FinalActions.svelte';
 	import FinalPicture from './FinalPicture.svelte';
-	import ListFilter from './ListFilter.svelte';
 	import { revealWhenSlow } from './list-load.client.ts';
 	import { DeckQuery, ListForm, QUERY_VIEW } from './list-view.values.ts';
 	import type { DeckView } from './list.wire.ts';
@@ -34,7 +36,7 @@
 		openFinals(): Promise<void>;
 	} = $props();
 
-	const UNREADABLE = '최종본 목록을 읽지 못했습니다.';
+	const UNREADABLE = '최종본 목록을 불러오지 못했습니다.';
 	/** 지우기와 되돌리기를 덱의 것과 나누는 이름. 작업 공간의 이름에는 없는 글자를 쓴다 */
 	const SHELF = '/finals';
 	const CHECK_MS = 120_000;
@@ -69,7 +71,7 @@
 			received = list;
 			settle();
 			clearFailure(UNREADABLE);
-		} else showFailure(UNREADABLE, () => void load());
+		} else if (received) showFailure(UNREADABLE, () => void load(), '다시 불러오기');
 	}
 
 	/** 구독할 때 오는 인사의 판이 마지막 조회의 판과 같으면 그 사이에 빠진 알림이 없다. 다르거나 판을 모르면 다시 읽는다. */
@@ -108,9 +110,22 @@
 		clearFailure(UNREADABLE);
 	});
 
+	/** 여기서는 덱 목록을 받지 않는다. 최종본의 원래 덱이 아닌 이름은 서버가 가린다 */
+	const taken = (id: string) => finals.some(({ deck }) => deck.exists && deck.id === id);
+
+	const setQuery = (text: string): void => {
+		void view.set(QUERY_VIEW, text, { shallow: true });
+	};
+
+	/** 누른 단추가 사라지므로 초점을 검색 칸으로 옮긴다. */
+	const clearQuery = (): void => {
+		setQuery('');
+		toolbar?.querySelector('input')?.focus();
+	};
+
 	const urlOf = (id: string) => resolve('/api/finals/[id]', { id });
 
-	/** 카드가 사라지기 전에 이웃을 찾아 둔다. 다음 카드, 앞 카드, 거르개의 차례로 초점을 옮긴다. */
+	/** 카드가 사라지기 전에 이웃을 찾아 둔다. 다음 카드, 앞 카드, 목록을 오가는 링크의 차례로 초점을 옮긴다. */
 	async function remove({ id, name, etag }: FinalRow, menu: HTMLElement) {
 		const menus = [...document.querySelectorAll<HTMLElement>('[data-deck-menu]')];
 		const at = menus.indexOf(menu);
@@ -143,14 +158,16 @@
 </script>
 
 <div class="flex min-w-0 flex-col" data-testid="final-list">
-	<div bind:this={toolbar} class="sticky top-bar z-5 flex h-bar shrink-0 items-center gap-2 border-b bg-background px-page sm:gap-4">
+	<Toolbar bind:element={toolbar} data-testid="final-toolbar" class="max-md:flex-wrap">
+		<SearchField value={query.text} label="최종본 검색" placeholder="이름이나 덱으로 검색" oninput={(event) => setQuery(event.currentTarget.value)} />
 		<DeckTabs now="finals" />
-		<ListFilter {query} label="최종본 거르기" placeholder="이름이나 덱으로 거르기" onquery={(text) => void view.set(QUERY_VIEW, text, { shallow: true })} />
-		{#if count !== null}
-			<p class="ml-auto shrink-0 text-2xs text-muted-foreground tabular-nums max-sm:sr-only" data-testid="final-count">{count}</p>
-		{/if}
-	</div>
-	<CreateDeck bind:this={create} ports={creation} writable={received?.writable === true} retry={() => void load()} />
+		{#snippet end()}
+			{#if count !== null}
+				<p class="text-2xs text-muted-foreground tabular-nums max-sm:sr-only" data-testid="final-count">{count}</p>
+			{/if}
+		{/snippet}
+	</Toolbar>
+	<CreateDeck bind:this={create} ports={creation} writable={received?.writable === true} {taken} retry={() => void load()} />
 	<RenameFinal bind:this={naming} renamed={(final) => {
 		if (received) received = { ...received, finals: received.finals.map((row) => row.id === final.id ? final : row) };
 	}} />
@@ -159,12 +176,13 @@
 		<div class={STATE} data-testid="final-list-empty">
 			<p class="text-sm font-semibold text-balance">보관한 최종본이 없습니다.</p>
 			<p class="max-w-md text-pretty break-keep text-muted-foreground">
-				덱 편집 화면에서 최종본을 누르면 그때의 모습이 여기에 남습니다. 나중에 덱을 고쳐도 바뀌지 않습니다.
+				덱 편집 화면의 ‘최종본’이나 덱 목록의 ⋯ 메뉴에서 보관하면 그때의 모습이 여기에 남습니다. 나중에 덱을 고쳐도 바뀌지 않습니다.
 			</p>
 		</div>
 	{:else if received && query.active && shown.length === 0}
 		<div class={STATE} data-testid="final-list-no-match">
-			<p class="text-sm font-semibold text-balance">거르개에 맞는 최종본이 없습니다.</p>
+			<p class="text-sm font-semibold text-balance">검색 결과가 없습니다.</p>
+			<Button variant="outline" class="mt-1 [@media(hover:none)]:h-11" onclick={clearQuery}>필터 지우기</Button>
 		</div>
 	{:else if received}
 		<div class="overflow-hidden">
@@ -203,7 +221,7 @@
 						<div class="border-b p-pane">
 							<div class="flex aspect-video flex-col items-center justify-center gap-1.5 text-destructive">
 								<CircleAlertIcon class="size-4" aria-hidden="true" />
-								<p class="font-medium">읽지 못했습니다</p>
+								<p class="font-medium">최종본을 불러오지 못했습니다.</p>
 							</div>
 						</div>
 						<div class="flex min-w-0 flex-col gap-1 px-pane py-2">
@@ -217,12 +235,6 @@
 	{:else if skeleton}
 		<DeckSkeleton form={ListForm.GRID} live={false} />
 	{:else if failed}
-		<div class={STATE} data-testid="final-list-failure">
-			<p class="flex items-center gap-1.5 text-sm font-semibold text-balance">
-				<CircleAlertIcon class="size-4 shrink-0 text-destructive" aria-hidden="true" />
-				{UNREADABLE}
-			</p>
-			<Button variant="outline" class="mt-1.5" onclick={() => void load()}>다시 하기</Button>
-		</div>
+		<LoadFailure message={UNREADABLE} retry={() => void load()} data-testid="final-list-failure" />
 	{/if}
 </div>

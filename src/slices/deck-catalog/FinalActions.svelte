@@ -49,7 +49,7 @@
 			<DropdownMenu.Item class={TOUCH} disabled={!copy} onSelect={() => pick(copy)}>새 덱으로 만들기…</DropdownMenu.Item>
 			<DropdownMenu.Item class={TOUCH} disabled={!rename} onSelect={() => pick(rename)}>이름 바꾸기…</DropdownMenu.Item>
 			<DropdownMenu.Separator />
-			<DropdownMenu.Item class={TOUCH} variant="destructive" disabled={!remove} onSelect={() => pick(remove)}>삭제</DropdownMenu.Item>
+			<DropdownMenu.Item class={TOUCH} variant="destructive" disabled={!remove} onSelect={() => pick(remove)}>지우기</DropdownMenu.Item>
 		</DropdownMenu.Content>
 	</DropdownMenu.Root>
 	<Button variant="outline" size="sm" class={TOUCH} href={resolve('/finals/[id]', { id: final.id })} target="_blank" rel="external noopener"

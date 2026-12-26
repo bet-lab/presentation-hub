@@ -1,13 +1,14 @@
 /** 애셋 목록과 추출 폼은 같은 항목 경계, 매체 참조와 번호를 쓴다. */
 import { readAssetUsage, type readAssetSelection } from './asset.wire.ts';
 import { readItems, type LibraryItemJson } from './item.wire.ts';
-import { envelope, readLinks, readTag, errorMessage } from './screen.wire.ts';
+import { uploadedSources } from './removal.wire.ts';
+import { envelope, readLinks, readMembers, readTag, errorMessage } from './screen.wire.ts';
 
 export type Asset = Extract<LibraryItemJson, { kind: 'asset' }>;
 export type Selection = NonNullable<ReturnType<typeof readAssetSelection>>;
 export type Original = Extract<LibraryItemJson, { kind: 'site' | 'deck' | 'effect' }>;
-export const names = { crop: '캡처 영역', clip: '녹화 구간', page: 'PDF 한 쪽', palette: '색', font: '서체' };
-export const kinds = { image: '그림', video: '영상', svg: 'SVG', palette: '색', font: '서체', scale: '크기' };
+export const names = { crop: '캡처 영역', clip: '녹화 구간', page: 'PDF 한 쪽', palette: '색', font: '글꼴' };
+export const kinds = { image: '그림', video: '영상', svg: 'SVG', palette: '색', font: '글꼴', scale: '크기' };
 
 export function original(item: LibraryItemJson): item is Original {
 	return item.kind === 'site' || item.kind === 'effect' || item.kind === 'deck';
@@ -40,7 +41,12 @@ export function assetCatalog(raw: unknown) {
 	const items = result.value;
 	const assets = items.filter((item): item is Asset => item.kind === 'asset');
 	const sources = items.filter(original).filter((item) => choices(item).available.length);
-	return { items, assets, sources, writable: files.writable, held: files.held, links: readLinks(raw), usage: readAssetUsage(raw) };
+	const sets = files.sets.flatMap((set) => {
+		const found = readMembers(set);
+		return found ? [{ id: set.id, ...found }] : [];
+	});
+	const tags: ReadonlyMap<string, string> = new Map(files.fileTags.map(({ path, tag }) => [path, tag]));
+	return { items, assets, sources, uploaded: uploadedSources(items), sets, tags, writable: files.writable, held: files.held, links: readLinks(raw), usage: readAssetUsage(raw) };
 }
 export type AssetCatalog = NonNullable<ReturnType<typeof assetCatalog>>;
 

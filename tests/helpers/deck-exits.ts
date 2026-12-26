@@ -26,11 +26,14 @@ export const HUB_ANSWERS = {
 	// 편집 화면이 쓰지 않는 버전을 골라 청하면 그 버전 하나를 그린다. 고르지 않은 버전은 나가지 않는다
 	picture: ['picture', 'version-picture'], workspacePicture: ['picture', 'version-picture'],
 	embedTestPage: ['embed'],
+	// 구워 둔 HTML 파일을 그대로 내려준다
+	offline: ['baked-file'],
 	decks: ['list', 'bake-input'], workspaceDecks: ['list'],
 	// 원문이 아닌 답은 실험을 견준 것과 검사한 후보를 찍는 명령(썸네일과 같은 길), 보관한 최종본(HTML 은 자동 굽기와 같은 길)이다
 	writes: { editing: '편집 화면과 명령이 덱과 지난 판의 원문을 받는다', exits: ['review', 'thumbnail', 'final', 'baked-file'] },
 	stage: { without: '장면과 테마' }, workspaceStage: { without: '장면과 테마' },
 	editorStage: { without: '장면과 테마' }, workspaceEditorStage: { without: '장면과 테마' },
+	lacksDeck: { without: '덱이 있는지' }, workspaceLacksDeck: { without: '덱이 있는지' },
 	summary: { without: '세대의 요약' }, workspaceShell: { without: '이름과 세대의 요약' },
 	events: { without: '세대와 구운 판이 바뀐 알림' }, workspaceEvents: { without: '세대가 바뀐 알림' },
 	file: { without: '세대의 파일' }, media: { without: '매체의 바이트' },
@@ -56,13 +59,15 @@ export const DECK_OPENED_AT: Record<string, readonly string[]> = {
 	'src/apps/library.server.ts': ['listDeckMedia'],
 	'src/apps/cli/check-media.ts': ['listDeckMedia'],
 	'src/apps/requests.server.ts': ['readDeckShape'],
+	// 애셋을 지워도 되는지 볼 때 덱의 제목과 매체 이름만 읽는다. 쓰지 않는 버전의 매체도 쓰는 것으로 센다
+	'src/apps/hub-server/library-api.server.ts': ['readDeckShape'],
 	'src/apps/cli/bake-ports.ts': ['openBakeDeck'],
 	'src/apps/cli/hub.ts': ['openCheckedDeck', 'openDeckText', 'openPrintDeck', 'readDeckShape'],
 	'src/apps/cli/pdf.ts': ['openPrintDeck'],
 	'src/apps/cli/print-deck.ts': ['openDeckToCheck', 'openDeckWithMedia'],
 	'src/apps/hub-server/authoring.server.ts': ['openDeckWithMedia'],
 	'src/apps/hub-server/compose.ts': [
-		'deckReviewApi', 'deckSaveApi', 'keptDeck', 'listDecks', 'openBakeDeck', 'openDeck', 'openDeckText', 'openDeckWithMedia', 'openLookWithMedia',
+		'deckReviewApi', 'deckSaveApi', 'keptDeck', 'listDecksForScreen', 'openBakeDeck', 'openDeck', 'openDeckText', 'openDeckWithMedia', 'openLookWithMedia',
 		'openVersionWithMedia', 'reopenedDeck'
 	],
 	'src/apps/hub-server/validate-write.server.ts': ['listDecksToCheck']

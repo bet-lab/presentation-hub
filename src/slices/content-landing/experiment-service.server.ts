@@ -5,6 +5,7 @@ import {
 	abortCatchup, catchupActive, inspectCatchup, recoverCatchup, resolveCatchup, saveCatchup, startCatchup, stopNotice, type CatchupReport
 } from './catchup.server.ts';
 import { readRecord } from './catchup-state.server.ts';
+import type { CheckMerged } from './catchup.wire.ts';
 import { bindCheckout, readHead } from './checkout.server.ts';
 import { commandRepositoryId } from './command-checkout.server.ts';
 import type { ExperimentCommandJson } from './command-experiment.wire.ts';
@@ -73,7 +74,8 @@ function catchupMessage(report: CatchupReport, problem: NonNullable<CatchupRepor
 		journal: '따라잡기 기록을 확인할 수 없습니다.',
 		markers: '충돌 표시가 남았습니다. 표시를 지우거나 --force로 확정하세요.',
 		unresolved: '모든 충돌 항목을 hub resolve로 확정한 뒤 저장하세요.',
-		inactive: '진행 중인 따라잡기가 없습니다.'
+		inactive: '진행 중인 따라잡기가 없습니다.',
+		library: '한쪽에서 지운 참고를 다른 쪽에서 쓰고 있습니다. 쓰는 곳에서 뺀 뒤 다시 가져오세요.'
 	};
 	return messages[problem];
 }
@@ -309,9 +311,9 @@ export function createExperimentService(
 	}
 
 	/** 브라우저와 명령 모두 같은 두 부모를 빌드 중지와 복구에 사용한다. */
-	async function catchup(tree: ManagedExperiment, commit: string, theirs: string) {
+	async function catchup(tree: ManagedExperiment, commit: string, theirs: string, check?: CheckMerged) {
 		const site = await bindCheckout(tree);
-		return whilePaused(tree, () => startCatchup(tree, commit, theirs), {
+		return whilePaused(tree, () => startCatchup(tree, commit, theirs, undefined, check), {
 			root: tree.root, commit,
 			valid: async () => {
 				if ((await readHead(site)).text !== commit) return false;

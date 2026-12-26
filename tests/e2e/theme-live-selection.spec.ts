@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { copyExampleContent } from '../helpers/build.ts';
 import { startHub } from '../helpers/hub.ts';
-import { choose, NIGHT, PAPER, review, row, WAIT } from '../helpers/theme-e2e.ts';
+import { choose, NIGHT, PAPER, review, row, unfoldReview, WAIT } from '../helpers/theme-e2e.ts';
 
 test('자동 선택에 새 후보가 끼어도 메모와 초점이 남고, 명시한 선택·삭제·뒤로가기를 따른다', async ({ page }) => {
 	test.setTimeout(120_000);
@@ -23,6 +23,7 @@ test('자동 선택에 새 후보가 끼어도 메모와 초점이 남고, 명�
 			await route.fulfill({ response, json: { ...await response.json(), writable: true } });
 		});
 		await page.goto(hub.url + '/themes');
+		await unfoldReview(page);
 		const note = review(page).getByRole('textbox', { name: '메모' });
 		await expect(note).toBeEditable({ timeout: WAIT });
 		await expect(choose(page, PAPER)).toHaveAttribute('aria-pressed', 'true');

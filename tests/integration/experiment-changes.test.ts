@@ -40,7 +40,7 @@ describe('비교', () => {
 		const both = await changes();
 		expect(rows(both).map(([id, , , apart]) => [id, apart])).toEqual([['a', true], ['b', false], ['d', false]]);
 		// Git도 같은 줄에서 충돌하지만 푸는 방법이 같아 한 번만 알린다.
-		expect(both.blocks).toEqual([{ code: 'both', message: '라이브에서도 고친 곳이 있어 합칠 수 없습니다(「책」 1번). 작업 사본에서 hub catchup으로 라이브를 받아 어느 쪽을 쓸지 정하세요.' }]);
+		expect(both.blocks).toEqual([{ code: 'both', message: '라이브에서도 고친 곳이 있어 합칠 수 없습니다(「책」 1번). 실험 폴더에서 hub catchup으로 라이브를 받아 어느 쪽을 쓸지 정하세요.' }]);
 		expect(both.tag).not.toBe(quiet.tag);
 	}, 60_000);
 
@@ -449,7 +449,7 @@ describe('승인', () => {
 		await commitLive({ 'decks/book/requests/one.json': '{}\n' });
 		const body = await changes();
 		expect(codes(body)).toEqual(['conflict']);
-		expect(body.blocks[0].message).toMatch(/^라이브와 실험의 변경이 겹쳐 자동으로 합칠 수 없습니다\(decks\/novel\/requests\/one\.json\)\. 작업 사본에서 hub catchup으로/);
+		expect(body.blocks[0].message).toMatch(/^라이브와 실험의 변경이 겹쳐 자동으로 합칠 수 없습니다\(decks\/novel\/requests\/one\.json\)\. 실험 폴더에서 hub catchup으로/);
 		expect((await post('land', body.tag)).status).toBe(409);
 		expect(await tip(git)).toBe(body.live);
 	}, 60_000);
@@ -480,7 +480,7 @@ describe('승인', () => {
 		await commitLive({ [path]: typed({}, { ...type, body: { ...type.body, weight: 500 } }) });
 		const body = await changes();
 		expect(body.decks).toMatchObject([{ settings: ['type'], both: true, segments: [] }]);
-		expect(body.blocks).toEqual([{ code: 'both', message: '라이브에서도 고친 곳이 있어 합칠 수 없습니다(「책」 덱 설정). 작업 사본에서 hub catchup으로 라이브를 받아 어느 쪽을 쓸지 정하세요.' }]);
+		expect(body.blocks).toEqual([{ code: 'both', message: '라이브에서도 고친 곳이 있어 합칠 수 없습니다(「책」 덱 설정). 실험 폴더에서 hub catchup으로 라이브를 받아 어느 쪽을 쓸지 정하세요.' }]);
 		expect(await post('land', body.tag)).toMatchObject({ status: 409, body: { message: body.blocks[0].message } });
 		expect(await tip(git)).toBe(body.live);
 	}, 60_000);
@@ -621,7 +621,7 @@ describe('돌려보내기', () => {
 		await commitLive({ 'memo.txt': '라이브\n' });
 		expect((await command('catchup')).status).toBe(200);
 		const paused = await back([note('a', '남길 글')]);
-		expect(paused).toMatchObject({ status: 409, body: { message: expect.stringContaining('따라잡는 중') } });
+		expect(paused).toMatchObject({ status: 409, body: { message: expect.stringContaining('라이브 변경을 가져오는 중') } });
 		expect(await requests()).toEqual([]);
 	}, 60_000);
 

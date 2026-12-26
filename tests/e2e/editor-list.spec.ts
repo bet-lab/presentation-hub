@@ -314,15 +314,21 @@ test('표에서 복제한 덱은 첨부와 없는 장면도 보존하고 원본�
 	await expect(copy).toBeEnabled({ timeout: 45_000 });
 	await copy.press('Enter');
 	const dialog = page.getByRole('dialog', { name: '덱 복제' });
+	await expect(dialog).toContainText('「책」의 내용과 첨부 파일을 함께 복제합니다.');
+	const title = dialog.getByLabel('제목');
+	await expect(title).toHaveValue('책 사본');
 	await expect(dialog.getByLabel('덱 id')).toHaveValue('book-copy');
 	await dialog.getByRole('button', { name: '취소' }).click();
 	await expect(menu).toBeFocused();
 	await (await deckMenuItem(page, '책', '복제')).click();
+	// 채워 둔 제목은 골라진 채라 바로 새 제목을 적는다
+	await expect(title).toBeFocused();
+	await page.keyboard.type('두 번째 책');
 	await dialog.getByRole('button', { name: '복제', exact: true }).click();
 	await expect(page).toHaveURL((url) => url.pathname === '/decks/book-copy/edit', { timeout: 45_000 });
 	await expect(page.locator('[data-group="c"]')).toContainText('장면 없음 · lost-scene');
 	const { segments, ...fields } = book;
-	await saved(page, site, { ...fields, id: 'book-copy', title: '책 사본', derivedFrom: 'book', segments });
+	await saved(page, site, { ...fields, id: 'book-copy', title: '두 번째 책', derivedFrom: 'book', segments });
 	expect(await site.git('show', 'HEAD:decks/book-copy/notes.txt')).toBe('부록');
 	expect(await site.git('diff', 'HEAD^', 'HEAD', '--', 'decks/book')).toBe('');
 });
@@ -467,7 +473,8 @@ test('팔레트에서 권한 응답보다 먼저 찾은 단일 명령도 Enter�
 	try {
 		await page.keyboard.press('ControlOrMeta+k');
 		await palette.getByPlaceholder('페이지, 덱, 장면, 참고 찾기').fill('장면 넣기');
-		await expect(palette.getByRole('option')).toHaveCount(1);
+		// 찾은 명령은 하나이고, 그 뒤에 아직 받지 못한 목록을 적은 줄이 선다
+		await expect(palette.getByRole('option')).toHaveText([/장면 넣기/, /참고와 테마 목록을 불러오는 중/]);
 		await expect(option).toBeDisabled();
 	} finally {
 		ready.resolve();

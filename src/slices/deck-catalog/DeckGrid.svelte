@@ -1,7 +1,7 @@
 <!--
 	덱 목록의 카드 격자. 카드는 뜬 상자가 아니라 1px 선으로 가른 칸이고, 가장 좁은 폭은 theme.css 의 --spacing-card 이며 폭이 늘면
 	열이 는다. 카드 위쪽은 그림 자리(캔버스 바탕 위의 16:9 무대 틀)이고 덱 id 로 찾는다(data-deck-picture). 그림 자리와 제목을
-	고르면 편집 화면이 열린다. 그림 자리를 덮는 링크는 키보드와 읽기 프로그램에서 빠져, 카드마다 제목 링크 하나만 보인다.
+	고르면 편집 화면이 열린다. 제목은 카드의 폭을 다 쓰고 두 줄까지 보인다. id 와 모든 덱이 같은 값은 카드에 적지 않고 제목의 도움말과 표에 둔다. 그림 자리를 덮는 링크는 키보드와 읽기 프로그램에서 빠져, 카드마다 제목 링크 하나만 보인다.
 	읽지 못한 덱의 카드는 지어낸 값 없이 id 와 읽은 쪽이 돌려준 규칙 이름·글만 보이고, 발표 링크가 없다.
 	그림 자리가 처음 보이면 덱의 첫 정지 자리를 청한다. 덱의 입력이 바뀌면 그림만 교체하고 제목의 초점은 지킨다.
 -->
@@ -15,12 +15,14 @@
 	import DeckActions from './DeckActions.svelte';
 	import FinalsLink from './FinalsLink.svelte';
 	import BakeStatus from './BakeStatus.svelte';
+	import EditedAt from './EditedAt.svelte';
 	import IssueLines from './IssueLines.svelte';
-	import { canvasText, deckName, type DeckListJson } from './list.wire.ts';
+	import { canvasText, deckName, shownBake, type DeckListJson } from './list.wire.ts';
 
 	let {
 		list,
-		presentUrl, workspace, finalsOf, duplicate, keep, remove,
+		presentUrl, workspace, finalsOf, offline, duplicate, keep, remove,
+		themeName,
 		thumbnailUrl,
 		covered
 	}: {
@@ -29,9 +31,12 @@
 		workspace?: string;
 		/** 덱에서 보관한 최종본의 수 */
 		finalsOf: (id: string) => number;
-		duplicate?: (id: string, opener: HTMLElement) => void;
+		offline?: (id: string, opener: HTMLElement) => void;
+		duplicate?: (id: string, name: string, opener: HTMLElement) => void;
 		keep?: (id: string, title: string, opener: HTMLElement) => void;
 		remove?: (id: string, name: string, etag: string, menu: HTMLElement) => void;
+		/** 테마 화면이 부르는 이름. 아직 모르면 빈 글이다 */
+		themeName: (id: string) => string;
 		thumbnailUrl: (id: string, input: string | undefined, turn: number) => string;
 		/** 화면 위에 붙어 있는 줄들이 가리는 높이(px). 그 아래만 보이는 것으로 친다 */
 		covered: () => number;
@@ -55,6 +60,7 @@
 	<ul class="-mr-px grid grid-cols-[repeat(auto-fill,minmax(min(100%,var(--spacing-card)),1fr))]" aria-label="덱">
 		{#each list.decks as deck (deck.id)}
 			{@const name = deckName(deck)}
+			{@const bake = shownBake(deck)}
 			<li class="flex min-w-0 flex-col border-r border-b" data-testid="deck-card" data-deck-id={deck.id}>
 				<div class="relative border-b bg-canvas p-pane" data-deck-picture={deck.id} {@attach sight.watch(deck.id)}>
 					<CardPicture
@@ -65,31 +71,34 @@
 					/>
 					<DeckEditLink {deck} {workspace} picture />
 				</div>
-				<div class="flex min-w-0 flex-col gap-1 px-pane py-2">
-					<div class="flex min-w-0 items-center gap-2">
-						<DeckEditLink {deck} {workspace} />
+				<div class="relative flex min-w-0 flex-1 flex-col gap-1 px-pane py-2">
+					<div class="flex min-w-0 items-start gap-2">
+						<DeckEditLink {deck} {workspace} hint={`${name}\nid ${deck.id} · ${canvasText(deck.canvas)}`} />
 						{#if deck.warnings.length > 0}
-							<span class="inline-flex shrink-0 items-center gap-1 text-2xs font-medium text-warning tabular-nums" data-testid="deck-warning-count">
+							<span class="inline-flex h-lh shrink-0 items-center gap-1 text-2xs font-medium text-warning tabular-nums" data-testid="deck-warning-count">
 								<TriangleAlertIcon class="size-3.5" aria-hidden="true" />
 								<span class="sr-only">경고</span>
 								{deck.warnings.length}
 							</span>
 						{/if}
-						<DeckActions id={deck.id} tag={deck.tag} {name} {presentUrl} {duplicate} {keep} {remove} />
 					</div>
-					{#if deck.bake}
-						<BakeStatus id={deck.id} {name} bake={deck.bake} />
-					{/if}
-					<p class="truncate font-mono text-2xs text-muted-foreground" title={deck.id}>{deck.id}</p>
-					<p class="flex min-w-0 flex-wrap items-center gap-x-3 text-2xs text-muted-foreground">
-						<span class="tabular-nums">{canvasText(deck.canvas)}</span>
-						<span class="min-w-0 truncate font-mono" title={deck.theme}>{deck.theme}</span>
-						<span class="tabular-nums">구간 {deck.segmentCount}개</span>
-						<FinalsLink id={deck.id} count={finalsOf(deck.id)} />
-					</p>
+					<div class="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1 text-2xs text-muted-foreground">
+						{#if bake}<BakeStatus id={deck.id} {name} {bake} card />{/if}
+						<p class="h-lh min-w-16 flex-1 truncate" title={themeName(deck.theme)}><span class="sr-only">테마</span> {themeName(deck.theme)}</p>
+						{#if deck.edited !== undefined}<EditedAt at={deck.edited} />{/if}
+					</div>
 					{#if deck.warnings.length > 0}
 						<IssueLines issues={deck.warnings} tone="warning" />
 					{/if}
+					<!-- 제목이 한 줄인 카드와 두 줄인 카드가 한 줄에 서도 단추의 자리는 같다 -->
+					<div class="mt-auto flex min-w-0 items-center gap-2">
+						<p class="flex min-w-0 flex-1 items-center gap-x-3 text-2xs text-muted-foreground">
+							<span class="shrink-0 tabular-nums">구간 {deck.segmentCount}개</span>
+							{#if deck.canvas.h !== 720}<span class="shrink-0 tabular-nums">{canvasText(deck.canvas)}</span>{/if}
+							<FinalsLink id={deck.id} count={finalsOf(deck.id)} />
+						</p>
+						<DeckActions id={deck.id} tag={deck.tag} {name} empty={deck.segmentCount === 0} {presentUrl} {offline} {duplicate} {keep} {remove} />
+					</div>
 				</div>
 			</li>
 		{/each}
@@ -99,7 +108,7 @@
 				<div class="border-b p-pane">
 					<div class="flex aspect-video flex-col items-center justify-center gap-1.5 text-destructive">
 						<CircleAlertIcon class="size-4" aria-hidden="true" />
-						<p class="font-medium">읽지 못했습니다</p>
+						<p class="font-medium">덱을 불러오지 못했습니다.</p>
 					</div>
 				</div>
 				<div class="flex min-w-0 flex-col gap-1 px-pane py-2">

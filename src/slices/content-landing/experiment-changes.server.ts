@@ -31,7 +31,7 @@ type Service = {
 type Seen = { root: string; live: string; head: string; tag: string; owner: 'hub' | 'files'; blocks: ChangeBlock[]; resolving: boolean };
 type Owner = Seen['owner'];
 
-const missing = () => refused(404, '작업 공간을 찾지 못했습니다.');
+const missing = () => refused(404, '실험을 찾지 못했습니다.');
 const headOf = (root: string) => gitText(root, ['rev-parse', '--verify', 'HEAD^{commit}']);
 const few = (names: readonly string[]) => names.slice(0, 3).join(', ') + (names.length > 3 ? ' 외 ' + (names.length - 3) + '곳' : '');
 

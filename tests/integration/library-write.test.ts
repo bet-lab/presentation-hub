@@ -83,6 +83,13 @@ function put(hub: Hub, path: string, tag: string | null, patch: unknown, origin 
 	return fetch(hub.url + path, { method: 'PUT', headers, body: typeof patch === 'string' ? patch : JSON.stringify(patch) });
 }
 
+/** 새 파일은 그 이름이 아직 없을 때만 만든다. */
+function create(hub: Hub, path: string, body: unknown, headers: Record<string, string> = { 'if-none-match': '*' }) {
+	return fetch(hub.url + api + path, {
+		method: 'POST', headers: { origin: hub.url, 'content-type': 'application/json', ...headers }, body: JSON.stringify(body)
+	});
+}
+
 async function get(hub: Hub, path: string) {
 	const response = await fetch(hub.url + path);
 	expect(response.status, hub.output() + ' ' + path).toBe(200);
@@ -118,7 +125,9 @@ it('목록과 각 원문만 열고 주소·출처·태그·키·허용 칸을 �
 	for (const bad of ['*', 'W/' + firstTag, firstTag + ', ' + firstTag]) expect((await save(bad)).status).toBe(412);
 	expect((await put(hub, api + item, firstTag, {}, 'https://other.example')).status).toBe(403);
 	expect((await put(hub, api + item, firstTag, { marks: { note: 'a'.repeat(65536) } })).status).toBe(413);
-	expect((await put(hub, api + group, firstTag, {})).status).toBe(405);
+	expect((await put(hub, api + group, firstTag, { add: { item: site.id } })).status).toBe(412);
+	expect((await put(hub, api + '/reasons', firstTag, {})).status).toBe(405);
+	expect((await create(hub, item, { name: '묶음' })).status).toBe(405);
 	expect((await put(hub, api + item, firstTag, '{"marks":{"like":true,"like":false}}')).status).toBe(400);
 	expect((await put(hub, api + item, firstTag, { notes: '변경' })).status).toBe(422);
 	expect((await put(hub, api + statement, (await get(hub, api + statement)).tag, { basis: 'said' })).status).toBe(422);
@@ -158,6 +167,77 @@ it('같은 파일은 먼저 온 한 건만, 다른 파일은 직전 커밋 위�
 	expect((await git('rev-list', '--count', initial + '..HEAD')).trim()).toBe('3');
 	expect((await git('diff', '--name-only', 'HEAD~3', 'HEAD~2')).trim()).toBe(file);
 	expect((await git('diff', '--name-only', 'HEAD~2', 'HEAD')).trim()).toBe(said);
+	expect(await git('status', '--porcelain')).toBe('');
+});
+
+it('두 탭이 서로 다른 이유를 적어 저장하면 판정과 이유 목록이 한 커밋에 들어가고 먼저 더한 낱말도 남는다', async () => {
+	const { git, initial, start, at } = await fixture();
+	const other = { ...site, id: 'site-hill', title: '언덕' };
+	const text = JSON.stringify(other);
+	await writeFile(at('library/items/site-hill.json'), text);
+	await git('add', 'library/items/site-hill.json');
+	await git('commit', '-qm', '항목 더하기');
+	const hub = await start();
+	const tag = '"' + createHash('sha256').update(text).digest('hex') + '"';
+	const patch = (word: string) => ({ marks: { like: true, reasons: [word] }, newReasons: [word] });
+	const both = await Promise.all([
+		put(hub, api + item, firstTag, patch('첫인상')), put(hub, api + '/items/site-hill', tag, patch('넓은 여백'))
+	]);
+	expect(both.map((r) => r.status), hub.output()).toEqual([204, 204]);
+	const { value } = await get(hub, api + '/reasons');
+	expect(value.like.toSorted()).toEqual(['넓은 여백', '명료함', '첫인상']);
+	expect(value.dislike).toEqual(['혼잡함']);
+	expect((await git('rev-list', '--count', initial + '..HEAD')).trim()).toBe('3');
+	expect((await git('diff', '--name-only', 'HEAD~1', 'HEAD')).trim().split('\n')).toHaveLength(2);
+
+	// 먼저 저장된 판정 위에 이유를 더하려던 탭은 다시 읽어야 한다. 이유 목록도 그대로다.
+	const before = await git('rev-parse', 'HEAD');
+	expect((await put(hub, api + item, firstTag, patch('늦은 이유'))).status).toBe(412);
+	expect((await put(hub, api + item, (await get(hub, api + item)).tag, { marks: { reasons: ['밝히지 않은 이유'] } })).status).toBe(422);
+	expect(await git('rev-parse', 'HEAD')).toBe(before);
+	expect(await git('status', '--porcelain')).toBe('');
+});
+
+it('두 탭이 같은 묶음을 함께 고치면 먼저 온 한 건만 저장하고, 뒤의 탭은 새 원문을 읽어야 이웃이 넣은 참고 뒤에 더한다', async () => {
+	const { git, initial, start, at } = await fixture();
+	for (const id of ['site-hill', 'site-lake']) await writeFile(at('library/items/' + id + '.json'), JSON.stringify({ ...site, id }));
+	await git('add', 'library');
+	await git('commit', '-qm', '항목 더하기');
+	const hub = await start();
+	const before = await get(hub, api + group);
+	const members = async () => (await get(hub, api + group)).value.members;
+	const add = (id: string, tag: string) => put(hub, api + group, tag, { add: { item: id } });
+
+	const both = await Promise.all([add('site-hill', before.tag), add('site-lake', before.tag)]);
+	expect(both.map((r) => r.status).sort(), hub.output()).toEqual([204, 412]);
+	const [first, second] = both[0].status === 204 ? ['site-hill', 'site-lake'] : ['site-lake', 'site-hill'];
+	const middle = await get(hub, api + group);
+	expect(middle.value).toEqual({ ...before.value, members: [...before.value.members, { item: first }] });
+	expect((await add(second, middle.tag)).status).toBe(204);
+	const filled = [...before.value.members, { item: first }, { item: second }];
+	expect(await members()).toEqual(filled);
+
+	// 두 탭이 같은 원문에서 서로 다른 자리를 빼도 낡은 순번으로 이웃을 지우지 않는다.
+	const { tag } = await get(hub, api + group);
+	const drop = (id: string, place: number) => put(hub, api + group, tag, { remove: { item: id }, at: place });
+	const drops = await Promise.all([drop(first, filled.length - 2), drop(second, filled.length - 1)]);
+	expect(drops.map((r) => r.status).sort()).toEqual([204, 412]);
+	expect(await members()).toHaveLength(filled.length - 1);
+	expect((await put(hub, api + group, (await get(hub, api + group)).tag, { remove: { item: 'site-none' }, at: 0 })).status).toBe(422);
+
+	// 같은 이름으로 함께 만들어도 파일은 하나만 생기고, 이미 있는 묶음은 덮지 않는다.
+	const made = await Promise.all(['첫째', '둘째'].map((name) => create(hub, '/sets/new', { name, add: { item: site.id } })));
+	expect(made.map((r) => r.status).sort()).toEqual([201, 412]);
+	const winner = made.find((r) => r.status === 201)!;
+	const stored = await get(hub, api + '/sets/new');
+	expect(winner.headers.get('etag')).toBe(stored.tag);
+	expect(await winner.json()).toEqual(stored.value);
+	expect(stored.value.members).toEqual([{ item: site.id }]);
+	expect((await create(hub, group, { name: '덮기' })).status).toBe(412);
+	expect((await create(hub, '/sets/other', { name: '조건 없음' }, {})).status).toBe(428);
+	expect((await create(hub, '/sets/other', { name: ' ' })).status).toBe(422);
+	expect((await git('rev-list', '--count', initial + '..HEAD')).trim()).toBe('5');
+	expect((await git('diff', '--name-only', 'HEAD~4', 'HEAD')).trim().split('\n')).toEqual(['library/sets/new.json', 'library/sets/sea.json']);
 	expect(await git('status', '--porcelain')).toBe('');
 });
 

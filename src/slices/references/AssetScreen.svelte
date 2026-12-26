@@ -2,14 +2,20 @@
 	import { onMount, tick } from 'svelte';
 	import { SvelteURLSearchParams } from 'svelte/reactivity';
 	import { Button } from '$hub-ui/ui/button/index.ts';
-	import { Input } from '$hub-ui/ui/input/index.ts';
+	import LoadFailure from '$hub-ui/parts/LoadFailure.svelte';
+	import SearchField from '$hub-ui/parts/SearchField.svelte';
+	import ToggleButton from '$hub-ui/parts/ToggleButton.svelte';
+	import Toolbar from '$hub-ui/parts/Toolbar.svelte';
 	import { assetCatalog, kinds, type AssetCatalog } from './asset-screen.client.ts';
+	import { readDeckTitles } from './deck-titles.wire.ts';
 	import { panelEscape } from './keyboard.client.ts';
 	import { isGreeting, watchHold, watchMissed } from './library-events.client.ts';
+	import { attachList, present, settleOnLoad } from './removal.svelte.ts';
 	import { openEvents, type Events } from './shared-events.client.ts';
 	import AssetPicture from './AssetPicture.svelte';
 	import AssetDetail from './AssetDetail.svelte';
 	import ExtractAsset from './ExtractAsset.svelte';
+	import UploadAsset from './UploadAsset.svelte';
 
 	let { requests, api, eventsUrl, move, library, decks, search }: {
 		api: string; eventsUrl: string; move: (search: '' | `?${string}`) => Promise<void>; library: string; decks: string; search: string;
@@ -23,34 +29,50 @@
 	let message = $state('');
 	const query = $derived(new SvelteURLSearchParams(search));
 	const from = $derived(query.get('from'));
-	const selected = $derived(catalog?.assets.find((item) => item.id === query.get('item')));
-	const extracting = $derived(from !== null || query.has('new'));
+	const assets = $derived(catalog ? present(api, { items: catalog.assets, sets: [] }).items : []);
+	const selected = $derived(assets.find((item) => item.id === query.get('item')));
+	const opened = $derived(selected !== undefined);
+	let deckTitles = $state.raw<ReadonlyMap<string, string>>(new Map());
+	const uploading = $derived(query.has('upload'));
+	const adding = $derived(uploading || from !== null || query.has('new'));
 	const writable = $derived(!!catalog?.writable && !failure && !disconnected);
 	let panel: HTMLDivElement | undefined = $state();
 	let grid: HTMLDivElement | undefined = $state();
+	/** 도구 줄의 높이. 옆에 붙는 상세가 그 아래에 선다. */
+	let toolbar = $state(0);
 	let add: HTMLButtonElement | null = $state(null);
+	let upload: HTMLButtonElement | null = $state(null);
 	let filter = $state('');
 	let text = $state('');
-	const available = $derived(new Set<string | undefined>(catalog?.assets.map((item) => item.detail?.kind)));
+	const available = $derived(new Set<string | undefined>(assets.map((item) => item.detail?.kind)));
 	const titles = $derived(new Map(catalog?.items.map((item) => [item.id, item.title])));
 	const term = $derived(text.trim().toLowerCase());
-	const visible = $derived(catalog?.assets.filter((asset) => (!filter || asset.detail?.kind === filter) &&
-		[asset.title, asset.id, asset.from, titles.get(asset.from), ...asset.tags].join(' ').toLowerCase().includes(term)) ?? []);
+	const visible = $derived(assets.filter((asset) => (!filter || asset.detail?.kind === filter) &&
+		[asset.title, asset.id, asset.from, titles.get(asset.from), ...asset.tags].join(' ').toLowerCase().includes(term)));
 
 	const missed = watchMissed(() => { void reload(); });
-	const reload = () => missed.reading(load());
+	let reading: Promise<unknown> | undefined;
+	/** 겹치면 앞 조회를 끊는다. 부른 쪽이 새 목록을 보고 이어서 일하도록 마지막에 시작한 조회까지 기다린다. */
+	async function reload() {
+		reading = missed.reading(load());
+		let seen;
+		do await (seen = reading);
+		while (seen !== reading);
+	}
 	const changed = (event: Event) => { if (!isGreeting(event)) void reload(); };
 
 	/** 읽기 시작한 때의 알림 판을 돌려준다. 읽지 못했으면 null이다. */
 	async function load(): Promise<string | null> {
 		request?.abort();
 		const current = request = new AbortController();
+		const settle = settleOnLoad();
 		try {
 			const response = await fetch(api, { signal: current.signal, cache: 'no-store' });
 			const next = response.ok && assetCatalog(await response.json());
 			if (!next) throw new Error();
 			if (current.signal.aborted) return null;
 			catalog = next;
+			settle();
 			failure = '';
 			if (events?.readyState === EventSource.OPEN) disconnected = false;
 			return response.headers.get('X-Hub-Event-Revision');
@@ -59,6 +81,16 @@
 			return null;
 		}
 	}
+
+	// 덱 이름은 상세에서만 쓴다. 목록을 다시 읽을 때마다 함께 맞추고, 읽지 못하면 앞의 이름이나 id 로 보인다.
+	$effect(() => {
+		if (!opened || !catalog) return;
+		const controller = new AbortController();
+		fetch(decks + '.json', { signal: controller.signal, cache: 'no-store' }).then(async (response) => {
+			deckTitles = (response.ok && readDeckTitles(await response.json())) || deckTitles;
+		}).catch(() => {});
+		return () => controller.abort();
+	});
 
 	function offline() {
 		disconnected = true;
@@ -82,23 +114,44 @@
 		void reload();
 		// 커밋과 겹친 조회는 실패할 수 있다. 다시 읽을 때까지는 마지막 목록이 알린 잠금을 믿고 계속 확인한다.
 		const settle = watchHold(() => catalog?.held === true, reload);
-		return () => { settle(); request?.abort(); events?.close(); };
+		const detach = attachList(api, reload);
+		return () => { left = true; detach(); settle(); request?.abort(); events?.close(); };
 	});
 
-	/** 상세의 주소만 바꾸고 돌아올 때 선택했던 타일로 초점을 복원한다. */
+	const tile = (id?: string) => Array.from(grid?.querySelectorAll<HTMLElement>('[data-asset]') ?? []).find(({ dataset }) => dataset.asset === id);
+
+	/** 넓은 창에서는 상세가 열려 줄이 다시 짜여도 고른 카드가 보이게 하고, 한 열로 이어지는 좁은 창에서는 상세의 머리로 간다. */
+	function show() {
+		panel?.focus({ preventScroll: true });
+		if (selected && matchMedia('(width >= 64rem)').matches) tile(selected.id)?.closest('article')?.scrollIntoView({ block: 'nearest' });
+		else panel?.scrollIntoView({ block: 'start' });
+	}
+
+	let left = false;
+	/** 상세의 주소만 바꾸고 돌아올 때 선택했던 타일이나 눌렀던 단추로 초점을 복원한다. */
 	async function view(value: '' | `?${string}`, saved = false) {
 		const previous = selected?.id;
+		const uploaded = uploading;
 		message = saved ? '애셋을 저장했습니다.' : '';
 		if (saved) { filter = ''; text = ''; await reload(); }
+		// 목록을 다시 읽는 사이 다른 화면으로 갔으면 그 화면의 주소를 바꾸지 않는다
+		if (left) return;
 		await move(value);
 		await tick();
-		if (value) panel?.focus();
-		else (Array.from(grid?.querySelectorAll<HTMLButtonElement>('[data-asset]') ?? [])
-			.find((button) => button.dataset.asset === previous) ?? add)?.focus();
+		if (value) show();
+		else (tile(previous) ?? (uploaded ? upload : add))?.focus();
+	}
+
+	/** 상세를 닫고, 지운 자리에 올 타일로 초점을 옮긴다. */
+	async function leave() {
+		const at = visible.findIndex((asset) => asset === selected);
+		const next = visible[at + 1] ?? visible[at - 1];
+		await view('');
+		(tile(next?.id) ?? upload)?.focus();
 	}
 
 	function escape(event: KeyboardEvent) {
-		if (!extracting && selected && panelEscape(event)) {
+		if (!adding && selected && panelEscape(event)) {
 			event.preventDefault();
 			void view('');
 		}
@@ -107,53 +160,61 @@
 
 <svelte:window onkeydown={escape} onoffline={offline} ononline={connect} />
 
-<div class="min-w-0 space-y-4 p-4 wrap-anywhere break-keep md:p-6" data-library>
-	{#if failure}<p role="alert">{failure} <Button variant="outline" onclick={reload}>다시 읽기</Button></p>{/if}
+<div class="min-w-0 wrap-anywhere break-keep" data-library>
+{#if !adding}
+	<Toolbar wrap bind:height={toolbar} status={message || (catalog && !catalog.writable ? '읽기 전용' : '')}>
+		<SearchField label="애셋 검색" placeholder="제목, 태그, 원본 검색" bind:value={text} />
+		<div role="group" aria-label="애셋 종류" class="flex flex-wrap gap-1">
+			<ToggleButton variant="ghost" pressed={!filter} onclick={() => filter = ''}>전체</ToggleButton>
+			{#each Object.entries(kinds) as [kind, name] (kind)}
+				{#if available.has(kind)}
+					<ToggleButton variant="ghost" pressed={filter === kind} onclick={() => filter = kind}>{name}</ToggleButton>
+				{/if}
+			{/each}
+		</div>
+		{#snippet end()}
+			<!-- 도구 줄이 한 줄인 좁은 창에서는 잠긴 까닭을 적을 자리가 먼저다 -->
+			{#if catalog}<p class="text-2xs text-muted-foreground tabular-nums md:max-[1100px]:hidden">애셋 {assets.length}개</p>{/if}
+			<Button variant="outline" bind:ref={upload} disabled={!writable} onclick={() => view('?upload=1')}>파일 올리기</Button>
+			<Button bind:ref={add} disabled={!writable} onclick={() => view('?new=1')}>참고에서 가져오기</Button>
+		{/snippet}
+	</Toolbar>
+{/if}
+<div class="space-y-4 p-page">
+	{#if failure}<LoadFailure inline={!!catalog} message={failure} retry={reload} />{/if}
 	{#if disconnected}<p role="status">연결이 끊겼습니다. 다시 연결되면 목록을 갱신합니다. <Button variant="outline" onclick={connect}>다시 연결</Button></p>{/if}
-	{#if message}<p role="status">{message}</p>{/if}
 	{#if !catalog}
 		{#if !failure}<p role="status">애셋을 불러오는 중입니다.</p>{/if}
 	{:else}
-		{#if !catalog.writable}<p class="text-muted-foreground">읽기 전용</p>{/if}
-		{#if extracting}
-			<div bind:this={panel} tabindex="-1" class="outline-none">
-				<ExtractAsset {api} {library} {writable} sources={catalog.sources} {from} query={search}
-					close={() => view('')} saved={(id) => view(`?item=${id}`, true)} />
+		{#if adding}
+			{#if !catalog.writable}<p class="text-muted-foreground">읽기 전용</p>{/if}
+			<div bind:this={panel} tabindex="-1" class="scroll-mt-[calc(var(--spacing-bar)+var(--spacing-page))] outline-none">
+				{#if uploading}
+					<UploadAsset {api} {writable} close={() => view('')} saved={(id) => view(`?item=${id}`, true)} />
+				{:else}
+					<ExtractAsset {api} {library} {writable} sources={catalog.sources.filter(({ id }) => id === from || !catalog?.uploaded.has(id))} {from} query={search}
+						close={() => view('')} saved={(id) => view(`?item=${id}`, true)} />
+				{/if}
 			</div>
 		{:else}
-			<div class="flex flex-wrap items-center gap-2">
-				<h2 class="mr-auto text-base font-semibold">보관한 애셋 <span class="text-muted-foreground tabular-nums">{catalog.assets.length}</span></h2>
-				<Button bind:ref={add} disabled={!writable} onclick={() => view('?new=1')}>참고에서 뽑기</Button>
-			</div>
-			{#if !catalog.assets.length}
-				<div class="space-y-2 border-y border-border py-12 text-center">
-					<p class="text-base font-semibold">아직 애셋이 없습니다.</p>
-					<p class="text-muted-foreground">참고에서 그림, 영상, 색이나 서체를 골라 보관하세요.</p>
-					<Button variant="outline" href={library}>참고 보기</Button>
+			{#if !assets.length}
+				<div class="space-y-2 py-12 text-center">
+					<p class="text-sm font-semibold">아직 애셋이 없습니다.</p>
+					<p class="text-muted-foreground">참고에서 그림, 영상, 색이나 글꼴을 고르거나 그림 파일을 올려 보관하세요.</p>
+					<Button variant="outline" class="[@media(hover:none)]:min-h-11" disabled={!writable} onclick={() => view('?upload=1')}>파일 올리기</Button>
 				</div>
 			{:else}
-				<div class="flex flex-wrap items-center justify-between gap-2 border-y border-border py-2">
-					<div role="group" aria-label="애셋 종류" class="flex flex-wrap gap-1">
-						<Button variant={filter ? 'ghost' : 'secondary'} aria-pressed={!filter} onclick={() => filter = ''}>전체</Button>
-						{#each Object.entries(kinds) as [kind, name] (kind)}
-							{#if available.has(kind)}
-								<Button variant={filter === kind ? 'secondary' : 'ghost'} aria-pressed={filter === kind} onclick={() => filter = kind}>{name}</Button>
-							{/if}
-						{/each}
-					</div>
-					<Input aria-label="애셋 검색" placeholder="제목, 태그, 원본 검색" class="sm:max-w-64" type="search" bind:value={text} />
-				</div>
-				<div class={['grid items-start gap-5', selected && 'lg:grid-cols-[minmax(0,1fr)_minmax(20rem,36%)]']}>
+				<div style:--covered={toolbar + 'px'} class={['asset-columns grid items-start gap-5', selected && 'lg:grid-cols-[minmax(0,1fr)_minmax(20rem,36%)]']}>
 					<div class="grid grid-cols-[repeat(auto-fill,minmax(min(100%,16rem),1fr))] gap-4" bind:this={grid}>
 						{#each visible as asset (asset.id)}
-							<article class={['relative min-w-0 border bg-background', selected?.id === asset.id ? 'border-selected' : 'border-border hover:border-foreground']}>
+							<article class={['asset-card relative min-w-0 border bg-background', selected?.id === asset.id ? 'border-selected' : 'border-border hover:border-foreground']}>
 								{#key asset.detail}<AssetPicture {asset} />{/key}
 								<div class="space-y-1 p-3">
 									<p class="text-muted-foreground">{asset.detail ? kinds[asset.detail.kind] : '애셋'} · {asset.collected.at.slice(0, 10)}</p>
 									<button type="button" data-asset={asset.id} aria-pressed={selected?.id === asset.id}
 										class="cursor-pointer text-left text-sm font-semibold outline-none after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-ring"
 										onclick={() => view(`?item=${asset.id}`)}>{asset.title}</button>
-									<p class="text-muted-foreground">{titles.get(asset.from) ?? asset.from}</p>
+									{#if titles.get(asset.from) !== asset.title}<p class="text-muted-foreground">{titles.get(asset.from)}</p>{/if}
 								</div>
 							</article>
 						{:else}
@@ -161,8 +222,9 @@
 						{/each}
 					</div>
 					{#if selected}
-						<div tabindex="-1" class="min-w-0 outline-none" bind:this={panel}>
-							{#key selected.id}<AssetDetail {requests} asset={selected} {catalog} {decks} {library} {writable} close={() => view('')} />{/key}
+						<div tabindex="-1" class="asset-detail min-w-0 outline-none lg:sticky" bind:this={panel}>
+							{#key selected.id}<AssetDetail {requests} asset={selected} {catalog} {decks} {deckTitles} {library} {writable}
+								close={() => view('')} {api} {leave} />{/key}
 						</div>
 					{:else if query.has('item')}
 						<p role="status">이 애셋을 찾을 수 없습니다. <Button variant="outline" onclick={() => view('')}>목록 보기</Button></p>
@@ -172,3 +234,17 @@
 		{/if}
 	{/if}
 </div>
+</div>
+
+<style>
+	/* 붙어 있는 줄 아래의 자리. 도구 줄은 48rem 부터 붙는다 */
+	.asset-columns { --top: calc(var(--spacing-bar) + var(--spacing-page)); }
+	@media (width >= 48rem) {
+		.asset-columns { --top: calc(var(--spacing-bar) + var(--covered) + var(--spacing-page)); }
+	}
+	.asset-card, .asset-detail { scroll-margin-block: var(--top) var(--spacing-page); }
+	@media (width >= 64rem) {
+		:global(body:has(.asset-detail) [data-sonner-toaster][data-x-position]) { right: calc(36% + 1rem); }
+		.asset-detail { --tallest: calc(100dvh - var(--top) - var(--spacing-page)); top: var(--top); }
+	}
+</style>

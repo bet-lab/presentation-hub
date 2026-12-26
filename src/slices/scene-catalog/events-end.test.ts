@@ -36,14 +36,14 @@ describe('장면 화면의 알림 구독이 끝났는지 보기', () => {
 		expect(shown).toEqual([]);
 	});
 
-	it('닫힌(CLOSED) 구독의 error 는 파일을 고쳐도 화면이 따라오지 않는다는 것과 다시 읽으면 다시 따라온다는 것을 알리고, 단추는 다시 읽기다', () => {
+	it('닫힌(CLOSED) 구독의 error 는 파일 변경이 자동으로 반영되지 않는다는 것과 새로고침하면 된다는 것을 알리고, 단추는 새로고침이다', () => {
 		const { fail, shown, reloads } = watched();
 		fail(2);
 		expect(shown.map(({ message, action }) => ({ message, action }))).toEqual([
-			{ message: '파일을 고쳐도 이 화면이 따라오지 않습니다. 다시 읽으면 다시 따라옵니다.', action: '다시 읽기' }
+			{ message: '파일 변경이 이 화면에 자동으로 반영되지 않습니다. 화면을 새로고침하세요.', action: '새로고침' }
 		]);
-		expect(EVENTS_ENDED).toBe('파일을 고쳐도 이 화면이 따라오지 않습니다. 다시 읽으면 다시 따라옵니다.');
-		expect(RELOAD).toBe('다시 읽기');
+		expect(EVENTS_ENDED).toBe('파일 변경이 이 화면에 자동으로 반영되지 않습니다. 화면을 새로고침하세요.');
+		expect(RELOAD).toBe('새로고침');
 		expect(reloads()).toBe(0);
 		shown[0]?.run();
 		expect(reloads()).toBe(1);

@@ -8,6 +8,7 @@ export type { BakeSelectionJson, DerivedMediaJson, MediaUseJson } from './derive
 export { addMedia, type AddMediaJson } from './ingest.server.ts';
 export { mediaSourcePaths, objectHomes } from './homes.server.ts';
 export { cleanupDeviceMedia } from './cleanup.server.ts';
+export { mediaTypeOf } from './media-format.wire.ts';
 export { verifyMediaUses } from './item-media.server.ts';
 export type { CheckoutJson, DeckMediaJson, LibraryMediaUse, ReadCheckout } from './ports.ts';
 export { openMediaShelf, withBuiltinSvg, type MediaShelf } from './serve.server.ts';

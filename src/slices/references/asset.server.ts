@@ -58,14 +58,15 @@ function selectAsset(source: NonNullable<ReturnType<typeof assetSource>>, raw: u
 }
 
 /** 사용자가 편집한 제목과 원본에서 물려받는 칸을 구분한다. 판정·메모는 따라오지 않는다. */
-function assetFile(
-	id: string, title: string, source: NonNullable<ReturnType<typeof assetSource>>, detail: AssetDetail, how: string, at: string
+export function assetFile(
+	id: string, title: string, source: Pick<LibraryItemJson, 'id' | 'rights' | 'url'>, detail: AssetDetail, how: string, at: string
 ) {
 	const key = ItemId.parse(id);
 	if (!key || !id.startsWith('asset-')) return null;
 	const item: Asset = {
 		v: 1, kind: 'asset', id, title, from: source.id, rights: source.rights, ...(source.url && { url: source.url }),
-		collected: { at, how }, tags: [], media: detail.kind === 'image' || detail.kind === 'video' ? [detail.value] : [], detail
+		collected: { at, how }, tags: [],
+		media: detail.kind === 'image' || detail.kind === 'video' || detail.kind === 'svg' ? [detail.value] : [], detail
 	};
 	const checked = readItems([{ file: key.path(), raw: item }], null, [source.id]);
 	if (!checked.ok) return null;

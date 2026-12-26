@@ -6,10 +6,13 @@ import { gitIn } from '../helpers/content-repo.ts';
 import { axe, readsOf } from '../helpers/hub-screen.ts';
 import { cli, restore, saveRequest } from '../helpers/library-requests.ts';
 import { button, clipboard, DECK, detail, FOURTH, judgment, SET, SITE, tabTo, test } from '../helpers/library-e2e.ts';
-import { NIGHT, openReview, PAPER, review, row, WAIT } from '../helpers/theme-e2e.ts';
+import { NIGHT, openReview, PAPER, review, row, unfoldReview, WAIT } from '../helpers/theme-e2e.ts';
 
 const ASSET = 'asset-rule-90';
-const make = '이런 장면 만들어 줘';
+const make = '이런 장면 만들기';
+const absorb = '이 참고로 테마 만들기';
+/** 고른 일이 요청 글의 첫 줄로 함께 남는다. */
+const scene = '이런 장면을 만들어 주세요.';
 const change = '이 테마 고쳐 줘';
 const theme = '/themes?theme=' + NIGHT;
 const assets = '/assets?item=' + ASSET;
@@ -50,7 +53,7 @@ async function address(page: Page, calls: string[], reference: string) {
 	await expect(page.getByRole('region', { name: reference + ' 요청', exact: true })).toContainText(reference, { timeout: WAIT });
 }
 
-test('키보드로 묶음을 복사하고 취소한 글을 되살려 한 번만 저장한다', async ({ page, library }) => {
+test('키보드로 묶음을 복사하고 취소한 글을 되살린 뒤, 만들 것을 골라 한 번만 저장한다', async ({ page, library }) => {
 	const { repo } = library;
 	const before = await repo.git('rev-parse', 'HEAD');
 	const hub = await library.start();
@@ -64,22 +67,34 @@ test('키보드로 묶음을 복사하고 취소한 글을 되살려 한 번만 
 	await tabTo(page, start);
 	await page.keyboard.press('Enter');
 	await expect(field(page)).toBeFocused();
-	await page.keyboard.insertText('  ');
-	await expect(button(page, '요청 남기기')).toBeDisabled();
 	const text = '  규칙을 나란히 비교해 줘.\n두 번째 그림부터 보여 줘.';
-	await page.keyboard.insertText(text.slice(2));
+	await page.keyboard.insertText(text);
 	await page.keyboard.press('Escape');
 	await expect(field(page)).toBeHidden();
 	await expect(start).toBeFocused();
 	expect(await repo.git('rev-parse', 'HEAD')).toBe(before);
 	await page.keyboard.press('Enter');
 	await expect(field(page)).toHaveValue(text);
-	const saved = await saveRequest(page, repo.root, { set: SET }, text);
-	await expect(start).toBeFocused();
+	await expect(field(page)).toHaveAccessibleDescription(scene);
+	// 쓰던 글은 두고 부탁할 일만 바꾼다.
+	const theme = button(page, absorb);
+	await tabTo(page, theme, 3, true);
+	await page.keyboard.press('Enter');
+	await expect(field(page)).toBeFocused();
+	await expect(field(page)).toHaveValue(text);
+	await expect(start).toHaveAttribute('aria-expanded', 'false');
+	const line = '이 참고로 테마를 만들어 주세요.';
+	await expect(field(page)).toHaveAccessibleDescription(line);
+	const saved = await saveRequest(page, repo.root, { set: SET }, line + '\n' + text);
+	await expect(theme).toBeFocused();
+	// 더 바라는 점이 없으면 첫 줄만으로 남긴다.
+	await start.click();
+	await saveRequest(page, repo.root, { set: SET }, scene);
 	await tabTo(page, saved.link);
-	const [other] = await Promise.all([page.waitForEvent('popup'), page.keyboard.press('Enter')]);
-	await expect(other.locator('#request-' + saved.id)).toContainText(text, { timeout: WAIT });
-	await other.close();
+	await page.keyboard.press('Enter');
+	await expect(page).toHaveURL(hub.url + '/requests?request=' + saved.id);
+	await expect(page.getByRole('region', { name: '요청 내용' })).toContainText(text, { timeout: WAIT });
+	expect(page.context().pages()).toHaveLength(1);
 });
 
 test('같은 참고의 쪽·조각·항목 전체를 구별하고 판정과 진술 초안은 그대로 둔다', async ({ page, library }) => {
@@ -90,25 +105,25 @@ test('같은 참고의 쪽·조각·항목 전체를 구별하고 판정과 진�
 	const memo = mark.getByRole('textbox', { name: '메모' });
 	await memo.fill('그림 크기는 충분하다.');
 	await button(mark, '좋아요').click();
-	const guess = page.getByRole('article').filter({ hasText: '짐작한 취향' });
-	await button(guess, '고쳐 쓰기').click();
-	const statement = guess.getByRole('textbox', { name: '진술' });
+	const guess = page.getByRole('article').filter({ hasText: '추정한 취향' });
+	await button(guess, '수정').click();
+	const statement = guess.getByRole('textbox', { name: '취향 메모' });
 	await statement.fill('먼저 읽을 계열을 제목에 쓴다.');
 	const ids: string[] = [];
-	for (const [piece, copy, text] of [
-		['page-4', '쪽 참조 복사', '네 번째 쪽처럼 대비를 높여 줘.'],
-		['chart', '조각 참조 복사', '차트의 범례를 위로 올려 줘.'],
-		['', '항목 참조 복사', '전체 구성을 따라가 줘.']
+	for (const [piece, text] of [
+		['page-4', '네 번째 쪽처럼 대비를 높여 줘.'],
+		['chart', '차트의 범례를 위로 올려 줘.'],
+		['', '전체 구성을 따라가 줘.']
 	]) {
-		if (piece === 'chart') await detail(page).getByRole('combobox', { name: '조각' }).selectOption(piece);
-		if (!piece) await detail(page).getByRole('combobox', { name: '요청 대상' }).selectOption('');
-		await button(detail(page), copy).click();
+		const target = detail(page).getByRole('combobox', { name: '대상' });
+		if (piece !== 'page-4') await target.selectOption(piece);
+		await expect(target).toHaveValue(piece);
+		await button(detail(page), '참조 복사').click();
 		await address(page, calls, 'item:' + DECK + (piece ? '/' + piece : ''));
 		await button(page, make).click();
 		await expect(field(page)).toHaveValue('');
 		await field(page).fill(text);
-		const target = piece ? { item: DECK, piece } : { item: DECK };
-		const saved = await saveRequest(page, library.repo.root, target, text);
+		const saved = await saveRequest(page, library.repo.root, piece ? { item: DECK, piece } : { item: DECK }, scene + '\n' + text);
 		for (const id of ids) await expect(page.locator('#request-' + id)).toHaveCount(0);
 		ids.push(saved.id);
 		await expect(memo).toHaveValue('그림 크기는 충분하다.');
@@ -117,12 +132,12 @@ test('같은 참고의 쪽·조각·항목 전체를 구별하고 판정과 진�
 	}
 });
 
-test('모바일에서 애셋 참조를 복사해 요청하고 다른 탭에서도 같은 애셋으로 바로 연다', async ({ page, library }) => {
+test('모바일에서 애셋 참조를 복사해 요청하고, 요청 화면에 갔다가 같은 애셋의 그 요청으로 돌아온다', async ({ page, library }) => {
 	await page.setViewportSize({ width: 390, height: 844 });
 	const hub = await library.start();
 	const calls = await clipboard(page);
 	await page.goto(hub.url + '/library?item=' + ASSET);
-	await button(detail(page), '항목 참조 복사').click();
+	await button(detail(page), '참조 복사').click();
 	await page.getByRole('link', { name: '애셋에서 보기' }).click();
 	await expect(page).toHaveURL(hub.url + assets);
 	await address(page, calls, 'item:' + ASSET);
@@ -130,11 +145,12 @@ test('모바일에서 애셋 참조를 복사해 요청하고 다른 탭에서�
 	const text = '이 무늬가 한 줄씩 자라게 해 줘.';
 	await field(page).fill(text);
 	expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-	const saved = await saveRequest(page, library.repo.root, { item: ASSET }, text);
-	const [other] = await Promise.all([page.waitForEvent('popup'), saved.link.click()]);
-	await expect(other.locator('#request-' + saved.id)).toContainText(text, { timeout: WAIT });
-	await expect(other).toHaveURL(hub.url + assets + '&request=' + saved.id);
-	await other.close();
+	const saved = await saveRequest(page, library.repo.root, { item: ASSET }, scene + '\n' + text);
+	await saved.link.click();
+	await expect(page).toHaveURL(hub.url + '/requests?request=' + saved.id);
+	await page.getByRole('link', { name: '대상 열기' }).click({ timeout: WAIT });
+	await expect(page).toHaveURL(hub.url + assets + '&request=' + saved.id);
+	await expect(page.locator('#request-' + saved.id)).toContainText(text, { timeout: WAIT });
 });
 
 test('두 탭에서 테마 요청과 CLI 답변을 새로고침 없이 읽고 다른 테마의 직접 링크는 거절한다', async ({ page, library }) => {
@@ -148,9 +164,12 @@ test('두 탭에서 테마 요청과 CLI 답변을 새로고침 없이 읽고 �
 	await memo.fill('그림자와 여백 확인');
 	await button(page, change).click();
 	const text = '표의 행간을 늘려 줘.';
+	await field(page).fill('  ');
+	await expect(button(page, '요청 남기기')).toBeDisabled();
 	await field(page).fill(text);
 	const saved = await saveRequest(page, repo.root, { theme: NIGHT }, text);
-	const [other] = await Promise.all([page.waitForEvent('popup'), saved.link.click()]);
+	const other = await page.context().newPage();
+	await other.goto(hub.url + theme + '&request=' + saved.id);
 	const linked = other.locator('#request-' + saved.id);
 	await expect(linked).toContainText(text, { timeout: WAIT });
 	await button(page, change).click();
@@ -193,7 +212,7 @@ test('크기 제한으로 거절된 글은 그 쪽에만 남고 고쳐서 다시
 	expect((await post).status()).toBe(413);
 	await expect(page.locator('[data-reference-request]').getByRole('alert')).toContainText('요청 본문이 너무 큽니다.');
 	await expect(field(page)).toHaveValue(long);
-	const target = detail(page).getByRole('combobox', { name: '요청 대상' });
+	const target = detail(page).getByRole('combobox', { name: '대상' });
 	await target.selectOption('chart');
 	await expect(target).toHaveValue('chart');
 	await expect(field(page)).toBeHidden();
@@ -208,7 +227,7 @@ test('크기 제한으로 거절된 글은 그 쪽에만 남고 고쳐서 다시
 	expect(await repo.git('rev-parse', 'HEAD')).toBe(before);
 	const text = '네 번째 쪽의 제목을 줄여 줘.';
 	await field(page).fill(text);
-	await saveRequest(page, repo.root, { item: DECK, piece: 'page-4' }, text);
+	await saveRequest(page, repo.root, { item: DECK, piece: 'page-4' }, scene + '\n' + text);
 	await target.selectOption('chart');
 	await expect(target).toHaveValue('chart');
 	await expect(field(page)).toBeHidden();
@@ -232,7 +251,7 @@ test('실험과 라이브를 함께 열어도 저장이 섞이지 않고 파일 
 	await button(page, make).click();
 	const text = '이 사이트의 첫 장면을 실험에만 남겨 줘.';
 	await field(page).fill(text);
-	const saved = await saveRequest(page, work, { item: SITE }, text, 'paper');
+	const saved = await saveRequest(page, work, { item: SITE }, scene + '\n' + text, 'paper');
 	const head = await git('rev-parse', 'HEAD');
 	await live.reload();
 	await expect(button(live, make)).toBeEnabled({ timeout: WAIT });
@@ -252,7 +271,7 @@ test('실험과 라이브를 함께 열어도 저장이 섞이지 않고 파일 
 	await expect(field(page)).toHaveValue(draft);
 	await expect(field(page)).not.toBeEditable();
 	await expect(button(page, '요청 남기기')).toBeDisabled();
-	await expect(button(page, '요청 다시 읽기')).toBeVisible();
+	await expect(button(page, '요청 다시 불러오기')).toBeVisible();
 	await page.reload();
 	await expect(saved.row).toContainText(text, { timeout: WAIT });
 	await expect(button(page, make)).toBeDisabled();
@@ -264,6 +283,81 @@ test('실험과 라이브를 함께 열어도 저장이 섞이지 않고 파일 
 	await live.close();
 });
 
+test('새 참고의 주소를 묶음의 요청으로 남기고, 닫거나 틀리게 적어도 쓰던 글을 지킨다', async ({ page, library }) => {
+	const { repo } = library;
+	const hub = await library.start();
+	await page.goto(hub.url + set);
+	const start = button(page, '참고 추가');
+	const dialog = page.getByRole('dialog', { name: '참고 추가' });
+	const address = dialog.getByRole('textbox', { name: '주소' });
+	const note = dialog.getByRole('textbox', { name: '한 줄 설명' });
+	await start.click();
+	await expect(address).toBeFocused();
+	await expect(button(dialog, '요청 남기기')).toBeDisabled();
+	await address.fill('첫 화면이 좋은 곳');
+	await note.fill('첫 화면의 여백이 좋습니다.');
+	await expect(button(dialog, '요청 남기기')).toBeEnabled({ timeout: WAIT });
+	await note.press('Enter');
+	await expect(address).toBeFocused();
+	await expect(address).toHaveAccessibleDescription('https://로 시작하는 웹 주소를 적어 주세요.');
+	expect((await axe(page)).filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id)).toEqual([]);
+	await page.keyboard.press('Escape');
+	await expect(dialog).toBeHidden();
+	await expect(start).toBeFocused();
+	await page.keyboard.press('Enter');
+	await expect(note).toHaveValue('첫 화면의 여백이 좋습니다.');
+	await address.fill('example.com/work');
+	const text = '새 참고를 추가해 주세요.\nhttps://example.com/work\n첫 화면의 여백이 좋습니다.';
+	const posted = page.waitForResponse((response) => response.request().method() === 'POST' && response.url() === hub.url + '/api/requests', { timeout: 90_000 });
+	await address.press('Enter');
+	const response = await posted;
+	expect(response.request().postDataJSON()).toEqual({ deck: null, target: { set: SET }, text });
+	const { id } = await response.json();
+	expect(JSON.parse(await repo.git('show', 'HEAD:library/requests/' + id + '.json'))).toMatchObject({ id, target: { set: SET }, text, status: 'open' });
+	await expect(dialog).toBeHidden();
+	await expect(page.locator('#request-' + id)).toContainText('https://example.com/work', { timeout: WAIT });
+	await page.getByRole('button', { name: '요청 보기' }).click();
+	await expect(page).toHaveURL(hub.url + '/requests?request=' + id);
+	await expect(page.getByRole('main')).toContainText('첫 화면의 여백이 좋습니다.', { timeout: WAIT });
+
+	// 묶음을 보고 있지 않으면 넣지 않는 것이 첫 값이다. 요청은 참고 화면 전체에 남는다.
+	await page.goto(hub.url + '/library');
+	await start.click();
+	const into = dialog.getByRole('combobox', { name: '넣을 묶음' });
+	await expect(into.locator('option:checked')).toHaveText('묶음에 넣지 않음');
+	await expect(into.locator('option').first()).toHaveText('묶음에 넣지 않음');
+	await address.fill('https://example.com/other');
+	await expect(button(dialog, '요청 남기기')).toBeEnabled({ timeout: WAIT });
+	const again = page.waitForResponse((answer) => answer.request().method() === 'POST' && answer.url() === hub.url + '/api/requests', { timeout: 90_000 });
+	await address.press('Enter');
+	const loose = await (await again).json();
+	expect(JSON.parse(await repo.git('show', 'HEAD:library/requests/' + loose.id + '.json'))).toMatchObject({
+		target: { library: true }, text: '새 참고를 추가해 주세요.\nhttps://example.com/other', status: 'open'
+	});
+	await page.getByRole('button', { name: '요청 보기' }).click();
+	const kept = page.getByRole('region', { name: '요청 내용' });
+	await expect(kept).toContainText('https://example.com/other', { timeout: WAIT });
+	await expect(kept.getByRole('heading', { name: '참고 전체' })).toBeVisible();
+	await kept.getByRole('link', { name: '대상 열기' }).click();
+	await expect(page).toHaveURL(hub.url + '/library');
+});
+
+test('읽기 전용인 화면에서는 새 참고를 부탁하는 글을 복사한다', async ({ page }) => {
+	const calls = await clipboard(page);
+	await page.route('**/api/requests', async (route) => {
+		const response = await route.fetch();
+		await route.fulfill({ response, json: { ...await response.json(), writable: false } });
+	});
+	await page.goto('/library');
+	await button(page, '참고 추가').click();
+	const dialog = page.getByRole('dialog', { name: '참고 추가' });
+	await expect(dialog.getByRole('status')).toContainText('읽기 전용이라 요청을 남길 수 없습니다.', { timeout: WAIT });
+	await dialog.getByRole('textbox', { name: '주소' }).fill('https://example.com/work');
+	await button(dialog, '글 복사').click();
+	await expect(dialog.locator('[data-request-text]')).toHaveText('새 참고를 추가해 주세요.\nhttps://example.com/work', { useInnerText: true });
+	expect(calls.at(-1)).toBe('새 참고를 추가해 주세요.\nhttps://example.com/work');
+});
+
 test('편집기와 참고·애셋·테마 화면은 요청 부품까지 알림 연결 하나로 듣는다', async ({ page, library }) => {
 	const hub = await library.start();
 	const lines: string[] = [];
@@ -273,6 +367,7 @@ test('편집기와 참고·애셋·테마 화면은 요청 부품까지 알림 �
 	] as const) {
 		lines.length = 0;
 		await page.goto(hub.url + path);
+		if (path === theme) await unfoldReview(page, NIGHT);
 		// 요청을 쓸 수 있으면 요청 부품도 목록을 읽고 알림을 듣기 시작한 뒤다.
 		await expect(ready).toBeEnabled({ timeout: WAIT });
 		expect(lines, path).toHaveLength(1);
@@ -299,6 +394,7 @@ test('외부 변경을 되돌리면 참고와 테마의 요청 단추가 켜지�
 		const memo = panel.getByRole('textbox', { name: '메모' });
 		await writeFile(outside, original + '\n');
 		await page.goto(hub.url + path);
+		if (path === theme) await unfoldReview(page, NIGHT);
 		await expect(memo).toBeVisible({ timeout: WAIT });
 		// 첫 조회와 알림 연결 뒤의 조회까지 잠긴 응답을 받아야 되돌린 것을 우연히 읽지 않는다.
 		await expect.poll(async () => reads.length > 1 && (await (await reads.at(-1)?.response())?.json())?.held, { timeout: WAIT }).toBe(true);

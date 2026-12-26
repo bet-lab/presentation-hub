@@ -44,6 +44,15 @@ describe('toScanResult', () => {
 		expect(result.skipped.map((item) => item.path)).toEqual(['(이름 오류)', 'ok/bad\\file', 'half']);
 		expect(result.skipped.every((item) => item.reason.length > 0)).toBe(true);
 	});
+
+	it('장면이 함께 쓰는 폴더와 숨은 폴더, 설치 폴더는 고칠 것이 없으므로 알리지 않는다', () => {
+		const result = toScanResult({ hub: [], content: [
+			folder('_shared', '/c', ['tone.css', 'bad\\file']), folder('.git', '/c', []), folder('node_modules', '/c', []),
+			folder('Bad name', '/c', ['scene.ts', 'mount.ts']), folder('ok', '/c', ['scene.ts', 'mount.ts'])
+		] });
+		expect(result.ok && result.list.scenes.map((scene) => scene.id)).toEqual(['ok']);
+		expect(result.skipped.map((item) => item.path)).toEqual(['Bad name']);
+	});
 });
 
 describe('loadMessage', () => {
@@ -55,6 +64,15 @@ describe('loadMessage', () => {
 		const message = loadMessage(3, scene, { brand: { css: `${GEN}/themes/brand/theme-e.css`, fonts: [] }, default: defaultTheme });
 		expect(Reflect.get(message, 'theme')).toEqual({ id: 'default', ...defaultTheme });
 		expect(message).toMatchObject({ type: 'load', seq: 3, scene: { id: 'title', js: scene.js, css: scene.css } });
+	});
+
+	it('고른 테마와 캔버스를 싣는다. 고르지 않으면 1280×720이다', () => {
+		const brand = { css: `${GEN}/themes/brand/theme-e.css`, fonts: [] };
+		const canvas = { width: 1280, height: 800 } as const;
+		const message = loadMessage(3, scene, { brand, default: defaultTheme }, 0.5, { theme: 'brand', canvas });
+		expect(Reflect.get(message, 'theme')).toEqual({ id: 'brand', ...brand });
+		expect(message.input).toMatchObject({ progress: 0.5, canvas });
+		expect(loadMessage(3, scene, { default: defaultTheme }).input.canvas).toEqual({ width: 1280, height: 720 });
 	});
 
 	it('세대의 테마에 기본 테마가 없으면 theme 칸 없이 보낸다', () => {
@@ -94,7 +112,7 @@ describe('renderedGeneration', () => {
 });
 
 describe('chosenScene', () => {
-	const scene = (id: string) => ({ id, name: id, variantOf: null, beats: null, previewError: null, comparison: null, js: `/g/0123456789abcdef/scenes/${id}.js`, css: [], preview: null });
+	const scene = (id: string) => ({ id, name: id, variantOf: null, base: false, beats: null, beatDur: 800, previewError: null, comparison: null, js: `/g/0123456789abcdef/scenes/${id}.js`, css: [], preview: null });
 	const scenes = [scene('pan-board'), scene('sample-card'), scene('title')];
 
 	it('주소의 scene 이 목록에 있으면 그 장면이다', () => {

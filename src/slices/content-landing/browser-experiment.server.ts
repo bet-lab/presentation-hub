@@ -2,6 +2,7 @@
 import { inWriteQueue } from '../../platform/write-queue.server.ts';
 import { browserCommand, type BrowserExperimentCommand } from './browser-experiment.wire.ts';
 import { abortCatchup, inspectCatchup, resolveCatchup, saveCatchup, type CatchupReport } from './catchup.server.ts';
+import { strandedLibrary, strandedMessage } from './catchup-library.server.ts';
 import { readRecord } from './catchup-state.server.ts';
 import type { CatchupRecord } from './catchup.wire.ts';
 import { bindCheckout, type Checkout } from './checkout.server.ts';
@@ -10,6 +11,7 @@ import { readLandCommandResponse } from './command.wire.ts';
 import { digest } from './drop-journal.server.ts';
 import { dropPending } from './drop.server.ts';
 import { dropInTurn } from './drop-service.server.ts';
+import { aheadOf } from './experiment-ahead.server.ts';
 import { blockMessages } from './experiment-changes.wire.ts';
 import { withFailureLog } from './failure-log.server.ts';
 import { mediaPending } from './experiment-media.server.ts';
@@ -41,10 +43,10 @@ type Service = {
 	changed(name: string): void;
 };
 
-const disabled = () => refused(403, '이 작업 공간은 읽기 전용입니다.');
+const disabled = () => refused(403, '읽기 전용입니다.');
 const blocked = () => refused(409, '라이브의 외부 변경이나 중단 기록을 먼저 확인하세요.');
 const unknown = () => refused(503, '처리 결과를 확인할 수 없습니다. 다시 실행하기 전에 현재 상태를 확인하세요.');
-const unavailable = () => refused(503, '실험 상태를 읽지 못했습니다. 잠시 후 다시 확인하세요.');
+const unavailable = () => refused(503, '실험 상태를 불러오지 못했습니다. 잠시 후 다시 확인하세요.');
 const reply = (body: object, tag?: string) => Response.json(body, { headers: responseHeaders(tag) });
 const tagOf = (...parts: unknown[]) => fileTag(Buffer.from(JSON.stringify(parts)));
 
@@ -105,7 +107,7 @@ async function landed(response: Response, owner: ManagedExperiment['owner']) {
 			return refused(422, ['합친 내용이 검사를 통과하지 못했습니다. 라이브는 그대로입니다.', ...reasons].join('\n'));
 		}
 		if (result.code === 'conflict') {
-			return refused(409, '라이브와 충돌했습니다. ' + (owner === 'files' ? '작업 사본에서 hub catchup으로' : '라이브 따라잡기로') +
+			return refused(409, '라이브와 충돌했습니다. ' + (owner === 'files' ? '실험 폴더에서 hub catchup으로' : '「라이브 변경 가져오기」로') +
 				' 해결한 뒤 다시 합치세요.');
 		}
 		return refused(response.status, '라이브에 합치지 못했습니다. 현재 커밋과 라이브 쓰기 상태를 확인하세요.');
@@ -185,7 +187,9 @@ export function createBrowserExperiments(o: Service) {
 		if (input && (await experiments.recover(tree))?.problem) return unavailable();
 		const view = await inspectTree(home, current.head, tree);
 		if (!view) return unavailable();
-		if (!input || !command) return reply(view.body, view.tag);
+		if (!input || !command) {
+			return reply({ ...view.body, ...await aheadOf(live.root, { live: current.head, head: view.body.commit }) }, view.tag);
+		}
 		if (view.tag !== input.tag) return stale();
 		const { commit, dirty, parent } = view.body;
 		if (command.action === 'take' || command.action === 'give') {
@@ -207,8 +211,10 @@ export function createBrowserExperiments(o: Service) {
 				: { action: 'preview', name, checkout: null });
 			if (result instanceof Response) return result;
 			if (result.state === 'preview') {
-				const { unlanded, token, changes, commit: before, owner, live: main } = result.preview;
+				const { token, changes, commit: before, owner, live: main } = result.preview;
 				if (before !== commit || owner !== 'hub' || main !== current.head) return stale();
+				// 명령의 미리보기는 커밋을 모두 센다. 화면은 관리 창과 같은 수를 보인다
+				const { unlanded } = await aheadOf(live.root, { live: main, head: commit });
 				return reply({ state: 'preview', unlanded, token, changed: changes.length, remote: result.remote });
 			}
 			if (result.state === 'dropped') return reply({ state: 'dropped', remote: result.remote });
@@ -216,20 +222,28 @@ export function createBrowserExperiments(o: Service) {
 		}
 		if (dirty) return refused(409, blockMessages.dirty[tree.owner]);
 		if (command.action === 'land' && !parent) return land(tx, live, tree, commit, current.head);
+		const { library } = o;
+		const check = library && ((merged: string, conflicts: readonly string[]) =>
+			strandedLibrary(library, tree, { ours: commit, theirs: parent ?? current.head, merged, conflicts }));
 		let result: CatchupReport;
 		if (command.action === 'catchup' && !parent) {
-			result = await experiments.catchup(tree, commit, current.head);
+			result = await experiments.catchup(tree, commit, current.head, check);
 		} else if (command.action === 'abort' && parent) {
 			result = await experiments.whilePaused(tree, () => abortCatchup(tree));
 		} else if (command.action === 'finish' && parent && !view.items.length) {
-			result = await experiments.whilePaused(tree, () => saveCatchup(tree));
+			result = await experiments.whilePaused(tree, () => saveCatchup(tree, undefined, check));
 		} else if (command.action === 'resolve' && parent) {
 			const item = view.items.find(({ id }) => id === command.item);
 			if (!item) return stale();
 			result = await experiments.whilePaused(tree, () => resolveCatchup(tree, { path: item.path, choice: command.choice }));
-		} else return refused(409, '따라잡기 상태와 아직 해결하지 않은 항목을 확인하세요.');
+		} else return refused(409, '라이브 변경을 가져오는 중인지와 아직 해결하지 않은 항목을 확인하세요.');
 		if (result.problem === 'markers') return refused(409, '충돌 표시가 남아 있습니다. 실험 또는 라이브의 내용을 고르세요.');
-		if (result.problem) return refused(409, '따라잡기를 마치지 못했습니다. 파일과 남은 충돌을 다시 확인하세요.');
+		if (result.problem === 'library') {
+			return refused(409, strandedMessage(result.stranded ?? { uses: [], issues: [] }, command.action === 'catchup'));
+		}
+		if (result.problem) return refused(409, '라이브 변경을 가져오지 못했습니다. 파일과 남은 충돌을 다시 확인하세요.');
+		// 라이브의 커밋을 이미 모두 가진 실험은 그대로다
+		if (command.action === 'catchup' && !result.active && result.head === commit) return reply({ state: 'unchanged', commit });
 		o.changed(name);
 		return reply({ state: 'updated', ...(result.kept && { kept: { commit: result.kept.commit, files: result.kept.paths.length } }) });
 	}

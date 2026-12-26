@@ -6,10 +6,22 @@
 	import { onDestroy, onMount, tick } from 'svelte';
 	import { beforeNavigate, invalidateAll } from '$app/navigation';
 	import { navigating } from '$app/state';
+	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
+	import LayoutGridIcon from '@lucide/svelte/icons/layout-grid';
+	import { IsMobile } from '$hub-ui/hooks/is-mobile.svelte.ts';
 	import { clearFailure, showFailure } from '$hub-ui/parts/failure-toast.ts';
+	import SearchField from '$hub-ui/parts/SearchField.svelte';
+	import Toolbar from '$hub-ui/parts/Toolbar.svelte';
+	import { Button } from '$hub-ui/ui/button/index.ts';
+	import { sceneFamilies } from './compare.client.ts';
+	import { createDeckChoices } from './deck-choices.svelte.ts';
+	import { chosenDeck, DECK_VIEW, type DeckPages } from './deck-choices.wire.ts';
+	import { chosenScope, findScenes, SCOPE_VIEW } from './scene-search.client.ts';
+	import AddToDeck from './AddToDeck.svelte';
 	import BuildErrors from './BuildErrors.svelte';
 	import SceneGrid from './SceneGrid.svelte';
 	import SceneComparison from './SceneComparison.svelte';
+	import SceneScope from './SceneScope.svelte';
 	import { EVENTS_ENDED, watchEventsEnd } from './events-end.client.ts';
 	import {
 		buildErrors,
@@ -22,12 +34,15 @@
 		type ScreenBuildJson
 	} from './catalog.wire.ts';
 	import { createGenerationSync } from './generation-sync.client.ts';
+	import type { SceneRequestSlot } from './request-slot.client.ts';
 
 	let {
 		stage,
 		generation,
 		view,
-		eventsUrl
+		eventsUrl,
+		deckPages,
+		request
 	}: {
 		stage: SceneScreenJson;
 		/** 틀이 아는 세대(레이아웃이 실은 세대 id). 틀의 테마 오류와 명령 팔레트의 장면이 이 세대의 것이다 */
@@ -36,10 +51,19 @@
 		view: SceneView;
 		/** 빌드 알림(SSE)의 주소. 바뀌면 앞 구독을 닫고 새로 연다 */
 		eventsUrl: string;
+		/** 장면을 넣을 덱을 고르고 그 편집기로 가는 주소 */
+		deckPages: DeckPages;
+		request: SceneRequestSlot;
 	} = $props();
 
 	const AUTHORING_GUIDE = 'https://github.com/bet-lab/presentation-hub/blob/main/skills/authoring-scenes/SKILL.md';
 
+	const listId = $props.id();
+	const mobile = new IsMobile();
+	let expanded = $derived(!mobile.current);
+	let toggle = $state<HTMLElement | null>(null);
+	let query = $state('');
+	let toolbar = $state(0);
 	let live = $state<ScreenBuildJson | null>(null);
 	let interactive = $state(false);
 	// 첫 응답이 오기 전에 목록 그림이 무대의 테마와 글꼴을 받을 연결을 차지하지 않게 한다.
@@ -48,6 +72,7 @@
 
 	// 작업 공간의 알림과 그림은 같은 접두사를 쓴다. 첫 인사 뒤 같은 세대가 다시 와도 그림을 새로 받는다.
 	let revision = $state(0);
+	let deckRevision = $state(0);
 	const base = $derived(eventsUrl.slice(0, eventsUrl.lastIndexOf('/')));
 	const thumbnailUrl = (id: string): string =>
 		`${base}/scenes/${encodeURIComponent(id)}/thumbnail?generation=${encodeURIComponent(stage.generation?.id ?? '')}&revision=${revision}`;
@@ -57,11 +82,45 @@
 	const build = $derived(live ?? stage.lastBuild);
 	const errors = $derived(buildErrors(build));
 	const general = $derived(errors.filter((error) => !scenes.some((scene) => scene.id === error.scene)));
+	const broken = $derived(errors.length - general.length);
+	const decks = createDeckChoices({ url: () => deckPages.list, revision: () => deckRevision });
+	const deck = $derived(chosenDeck(decks.list ?? [], view.get(DECK_VIEW)));
+	const scope = $derived(chosenScope(view.get(SCOPE_VIEW), decks.list ?? []));
+	const found = $derived(findScenes(scenes, { query, scope, decks: decks.list ?? [] }));
+	const narrowed = $derived(!!query.trim() || !!scope);
 
 	/** 장면만 바꿀 때는 작업 공간과 나머지 보기 상태, 스크롤·초점을 그대로 둔다. */
 	const choose = (id: string): void => {
 		void view.set(SCENE_VIEW, id, { shallow: true });
 	};
+
+	/** 목록을 여닫는다. 휴대폰 폭에서는 목록과 무대가 위아래로 이어지므로 바뀐 것이 보이게 화면을 맨 위로 올린다. */
+	async function show(open: boolean) {
+		if (expanded === open) return;
+		expanded = open;
+		if (!mobile.current) return;
+		await tick();
+		scrollTo(0, 0);
+	}
+
+	/**
+	 * 목록에서 고른다. 휴대폰 폭에서는 목록이 무대를 창 밖으로 밀어내므로 접고, 사라진 카드의 초점은 목록을 다시 여는 단추로 옮긴다.
+	 * 검색어와 목록의 스크롤은 남아 다시 열면 보던 자리다.
+	 */
+	function pick(id: string) {
+		choose(id);
+		if (!mobile.current) return;
+		toggle?.focus({ preventScroll: true });
+		void show(false);
+	}
+
+	/** 검색 칸에서 Enter 를 누르면 보이는 첫 장면을 고른다. 한글을 조합하는 Enter 는 글을 맺을 뿐이다. */
+	function chooseFirst(event: KeyboardEvent) {
+		const first = [...sceneFamilies(found).values()][0]?.[0];
+		if (event.key !== 'Enter' || event.isComposing || !query.trim() || !first) return;
+		event.preventDefault();
+		pick(first.id);
+	}
 
 	// 이 화면이 떠 있는 동안 시작을 들은 이동의 수. 장면을 고르는 얕은 이동도, 갔다가 되돌아오거나 고른 장면을 다시 고르는 이동도 센다.
 	// 이동이 시작되면 돌고 있던 다시 읽기의 결과가 버려진다. 앞 이동이 끝나기 전에 겹쳐 시작된 이동(느린 페이지 이동 중에 누른 링크나
@@ -99,6 +158,10 @@
 				sync.built(build.generation);
 			}
 		});
+		// 구독할 때의 인사는 지금 상태일 뿐 덱이 바뀌었다는 뜻이 아니다
+		events.addEventListener('decks', (event: MessageEvent<string>) => {
+			if (!event.lastEventId.startsWith('greeting:')) deckRevision += 1;
+		});
 		watchEventsEnd(events, {
 			show: (notice) => showFailure(notice.message, notice.run, notice.action),
 			reload: () => location.reload()
@@ -118,40 +181,100 @@
 	});
 </script>
 
-<div class="flex min-h-body min-w-0 flex-col">
-	<section
-		aria-label="장면 목록" class="min-w-0 shrink-0 border-b"
-		data-testid="scene-list" data-generation={stage.generation?.id ?? ''}
-	>
-		{#if current}
-			<SceneGrid {scenes} {current} {errors} {choose} {thumbnailUrl} {interactive} {picturesEnabled} />
-		{:else}
-			<div class="flex flex-col items-start gap-1 p-pane">
-				<p class="text-sm text-balance">장면이 없습니다.</p>
-				<a
-					href={AUTHORING_GUIDE}
-					target="_blank"
-					rel="noopener noreferrer"
-					class="rounded-sm font-medium underline decoration-muted-foreground underline-offset-4 outline-none hover:decoration-foreground hover:decoration-2 focus-visible:ring-2 focus-visible:ring-ring">장면 작성 문서</a
-				>
-			</div>
-		{/if}
-	</section>
+<div class="flex min-h-body min-w-0 flex-col" style:--covered="{toolbar}px">
+	{#if current}
+		<Toolbar bind:height={toolbar} status={broken ? `빌드 오류 ${broken}건` : ''} class="max-md:flex-wrap">
+			<SearchField label="장면 검색" placeholder="이름, 글, 덱으로 검색" class="max-md:w-auto max-md:flex-1 max-md:basis-40" bind:value={query}
+				oninput={() => { if (query) void show(true); }} onkeydown={chooseFirst} />
+			<!-- 휴대폰 폭에서는 목록을 편 동안에만 둘째 줄에 둔다. 접은 동안에는 거를 목록이 없다. -->
+			<SceneScope {scope} decks={decks.list ?? []} {view} class={`w-44 max-md:order-last max-md:w-full ${!expanded || !interactive ? 'max-md:hidden' : ''}`} onchange={() => void show(true)} />
+			{#snippet end()}
+				<span role="status" class="text-muted-foreground tabular-nums" data-testid="scene-count">
+					{narrowed ? `${found.length} / ${scenes.length}개` : `${scenes.length}개`}
+				</span>
+				<Button bind:ref={toggle} variant="outline" aria-expanded={expanded} aria-controls={listId} disabled={!interactive} onclick={() => void show(!expanded)}>
+					<LayoutGridIcon aria-hidden="true" />장면 목록<ChevronDownIcon class={expanded ? 'rotate-180' : ''} aria-hidden="true" />
+				</Button>
+			{/snippet}
+		</Toolbar>
+	{/if}
+	<div class={['flex min-w-0 flex-1 flex-col', current && 'panes md:flex-row']}>
+		<section
+			aria-label="장면 목록" hidden={current && !expanded}
+			class={['min-w-0 shrink-0', current ? ['list max-md:border-b md:flex md:w-60 md:flex-col md:border-r md:max-lg:portrait:border-t md:max-lg:portrait:border-r-0 lg:w-80 xl:w-96 2xl:w-128', !interactive && 'max-md:hidden'] : 'max-lg:border-b']}
+			data-testid="scene-list" data-generation={stage.generation?.id ?? ''}
+		>
+			{#if current}
+				<SceneGrid id={listId} {scenes} {found} {current} wanted={scope + ' ' + query} {expanded} {errors} choose={pick} {thumbnailUrl} {interactive} {picturesEnabled}>
+					{#snippet empty()}
+						<p>{scope ? '고른 범위에 맞는 장면이 없습니다.' : '검색에 맞는 장면이 없습니다.'}</p>
+						{#if scope}
+							<Button variant="outline" class="[@media(hover:none)]:min-h-11" onclick={() => void view.set(SCOPE_VIEW, null, { shallow: true })}>전체 장면에서 찾기</Button>
+						{/if}
+					{/snippet}
+				</SceneGrid>
+			{:else}
+				<div class="flex flex-col items-start gap-1 p-pane">
+					<p class="text-sm text-balance">장면이 없습니다.</p>
+					<a
+						href={AUTHORING_GUIDE}
+						target="_blank"
+						rel="noopener noreferrer"
+						class="rounded-sm font-medium underline decoration-muted-foreground underline-offset-4 outline-none hover:decoration-foreground hover:decoration-2 focus-visible:ring-2 focus-visible:ring-ring">장면 작성 문서</a
+					>
+				</div>
+			{/if}
+		</section>
 
-	{#if general.length}
-		<div class="p-pane"><BuildErrors errors={general} /></div>
-	{/if}
-	{#if build?.skipped?.length}
-		<details class="border-b px-page py-2">
-			<summary class="cursor-pointer text-warning">목록에서 제외한 항목 {build.skipped.length}개</summary>
-			<ul class="mt-2 max-h-40 space-y-1 overflow-y-auto wrap-anywhere">
-				{#each build.skipped as item, i (i)}
-					<li>{item.root === 'hub' ? '허브' : '콘텐츠'} · <code class="font-mono text-2xs">{item.path}</code> · {item.reason}</li>
-				{/each}
-			</ul>
-		</details>
-	{/if}
-	{#if current && stage.generation}
-		<SceneComparison generation={stage.generation} {current} {choose} onPreview={enablePictures} />
-	{/if}
+		<div class="flex min-w-0 flex-1 flex-col">
+			{#if general.length}
+				<div class="p-pane"><BuildErrors errors={general} /></div>
+			{/if}
+			{#if build?.skipped?.length}
+				<details class="border-b px-page py-2">
+					<summary class="cursor-pointer text-warning">목록에서 제외한 항목 {build.skipped.length}개</summary>
+					<ul class="mt-2 max-h-40 space-y-1 overflow-y-auto wrap-anywhere">
+						{#each build.skipped as item, i (i)}
+							<li>{item.root === 'hub' ? '허브' : '콘텐츠'} · <code class="font-mono text-2xs">{item.path}</code> · {item.reason}</li>
+						{/each}
+					</ul>
+				</details>
+			{/if}
+			{#if current && stage.generation}
+				<SceneComparison generation={stage.generation} {current} {view} {deck} themeNames={`/api${base}/themes`} {choose} {request} onPreview={enablePictures}>
+					{#snippet tools()}<AddToDeck scene={current} {view} pages={deckPages} {decks} chosen={deck} />{/snippet}
+				</SceneComparison>
+			{/if}
+		</div>
+	</div>
 </div>
+
+<style>
+	/*
+		768px 이상에서는 목록과 무대가 도구 줄 아래의 창 안에 함께 서고 목록만 안에서 스크롤한다. 어느 카드를 골라도 무대가 보인다.
+		창이 좁고 세로로 길면 무대를 위에 크게 두고 남는 높이를 목록에 준다. 768px 보다 좁으면 목록이 무대 위에 펼쳐지고, 고르면 접힌다.
+	*/
+	.panes {
+		--top: calc(var(--spacing-bar) + max(var(--covered), var(--spacing-bar)));
+	}
+	@media (width >= 48rem) {
+		.list {
+			position: sticky;
+			top: var(--top);
+			height: calc(100svh - var(--top));
+		}
+	}
+	@media (48rem <= width < 64rem) and (orientation: portrait) {
+		.panes {
+			flex-direction: column-reverse;
+			justify-content: flex-end;
+			height: calc(100svh - var(--top));
+		}
+		.list {
+			position: static;
+			flex: 1 1 0;
+			width: auto;
+			min-height: calc(var(--spacing) * 40);
+		}
+	}
+</style>

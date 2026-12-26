@@ -5,12 +5,15 @@
 	import { navigating, page } from '$app/state';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import { currentEditor, type EditorAction, type EntryProps } from './editor-commands.svelte.ts';
+	import LostScreen from './LostScreen.svelte';
 	import { leavingEditor, positionSearch, readPosition, watchEditor, type Position } from './editor-entry.client.ts';
 
-	let { id, workspace, eventsUrl, openEvents, Editor, screen }: EntryProps<G, P> = $props();
+	let { id, workspace, eventsUrl, openEvents, Editor, screen, missing = false }: EntryProps<G, P> = $props();
 	const editor = currentEditor();
 	const url = $derived(page.shallow?.url ?? page.url);
 	let current = $state.raw(untrack(() => screen));
+	/** 연 적이 없는 덱이다. 편집하는 동안 덱이 없어져도 편집기와 저장하지 않은 편집을 걷지 않는다 */
+	let absent = $state(untrack(() => missing));
 	let dirty = $state(false);
 	let notice = $state<string | null>(null);
 	let retry = $state(0);
@@ -25,8 +28,24 @@
 	$effect.pre(() => {
 		if (screen) current = screen;
 	});
+	$effect.pre(() => {
+		if (!missing) absent = false;
+	});
 
-	const ready = $derived(current !== null);
+	/** 다른 화면이 넣으라고 보낸 장면은 한 번만 넘긴다. 화면을 떠나는 중이면 주소를 고칠 수 없으므로 넘기지 않는다. */
+	let taken = $state(false);
+	/** 보낸 주소에 구간이 없으면 덱의 끝에 넣는다. 편집기는 열리면서 첫 구간을 주소에 적으므로 처음 온 주소로 정한다 */
+	const atEnd = untrack(() => !readPosition(url.search));
+	const leaving = $derived(!!navigating.to && navigating.to.url.pathname !== url.pathname);
+	const scene = $derived(url.searchParams.get('scene'));
+	const asset = $derived(url.searchParams.get('asset') ?? undefined);
+	const arrival = $derived(scene && !taken && !leaving ? { scene, asset, atEnd, taken: take } : undefined);
+	function take() {
+		taken = true;
+		select(last ?? readPosition(url.search));
+	}
+
+	const ready = $derived(current !== null && !absent);
 	$effect(() => {
 		if (ready) return editor.attach((name) => { command = { name, serial: ++serial }; }, () => dirty);
 	});
@@ -37,7 +56,11 @@
 			source: openEvents(eventsUrl), browser: window,
 			known: () => current?.generation.id,
 			refresh: async () => { await refreshAll(); await tick(); },
-			changed: (kind) => { changes[kind]++; },
+			changed: (kind) => {
+				changes[kind]++;
+				// 지운 덱을 되돌리거나 같은 id로 새로 만들면 편집기를 연다
+				if (absent && kind === 'decks') void refreshAll();
+			},
 			failed: (message) => { notice = message; }
 		});
 	});
@@ -62,13 +85,16 @@
 			changes.library++;
 			retry++;
 		} catch {
-			notice = '장면을 다시 읽지 못했습니다.';
+			notice = '장면을 다시 불러오지 못했습니다.';
 		}
 	}
 
+	/** 편집기가 마지막으로 알린 자리. 주소를 고치는 이동은 늦게 끝날 수 있다 */
+	let last: Position | null = null;
 	function select(position: Position | null) {
-		if (navigating.to && navigating.to.url.pathname !== url.pathname) return;
-		const search = positionSearch(url, position);
+		last = position;
+		if (leaving) return;
+		const search = positionSearch(url, position, taken);
 		if (search === null) return;
 		const options = { reset: false, shallow: true, replace: true, state: page.state };
 		void goto(workspace === undefined
@@ -83,8 +109,10 @@
 		<Button variant="outline" onclick={reopen}>다시 연결</Button>
 	</div>
 {/if}
-{#if current}
-	<Editor {id} {workspace} asset={url.searchParams.get('asset') ?? undefined} {...current}
+{#if absent}
+	<LostScreen deck />
+{:else if current}
+	<Editor {id} {workspace} asset={scene ? undefined : asset} {arrival} {...current}
 		position={readPosition(url.search)} onposition={select} ondirty={(value) => dirty = value}
 		{reread} {command} {...changes} />
 {/if}

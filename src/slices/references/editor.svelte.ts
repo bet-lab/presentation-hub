@@ -19,6 +19,8 @@ export type FilePort<T, P> = {
 	/** 응답을 잃었을 때만, 새 판에 전송한 칸이 이미 반영되었는지 검사한다. */
 	confirmed?(actual: T, sent: P): boolean;
 	request?: typeof fetch;
+	/** 저장을 부른 차례대로 하나씩 보낼 때 준다. 저장과 그 확인을 묶은 일을 받는다. */
+	inTurn?(job: () => Promise<void>): Promise<void>;
 };
 
 /** PUT은 submit에서만 보낸다. 알림, 다른 항목 선택과 재시도용 GET은 PUT을 부르지 않는다. */
@@ -78,7 +80,7 @@ export function createEditor<T, P>(port: FilePort<T, P>) {
 			accepted = null;
 			saved = false;
 			remote = next;
-			failure = '저장 뒤 다시 읽은 값이 달라졌습니다.';
+			failure = '저장한 뒤 확인한 값이 다릅니다.';
 			return;
 		}
 		if (accepted || draft === null) {
@@ -116,12 +118,12 @@ export function createEditor<T, P>(port: FilePort<T, P>) {
 			const tag = readTag(response.headers.get('etag'));
 			const value = response.ok && tag ? parse(raw) : null;
 			if (!tag || !value) {
-				readError = errorMessage(raw, '파일과 판 정보를 다시 읽지 못했습니다.');
+				readError = errorMessage(raw, '파일과 버전 정보를 다시 불러오지 못했습니다.');
 				return;
 			}
 			apply(value, tag);
 		} catch {
-			if (mine === sequence && !signal.aborted) readError = '파일을 다시 읽지 못했습니다.';
+			if (mine === sequence && !signal.aborted) readError = '파일을 다시 불러오지 못했습니다.';
 		} finally {
 			// 저장 직후 알림으로 다시 읽었다면 그 응답까지 기다린다.
 			if (mine === sequence) verifying = false;
@@ -144,9 +146,17 @@ export function createEditor<T, P>(port: FilePort<T, P>) {
 		saving = true;
 		sequence++;
 		failure = '';
-		const { url, request = fetch, signal } = port;
-		const tag = approved ?? base.tag;
 		uncertainTag = undefined;
+		// 차례를 기다리는 동안에도 누를 때 본 판의 태그를 든다. 그사이 다른 사람이 고쳤으면 서버가 거절한다.
+		const tag = approved ?? base.tag;
+		const job = () => send(current, tag);
+		await (port.inTurn?.(job) ?? job());
+		if (!port.signal.aborted) void port.saved();
+	}
+
+	/** 조건부로 저장하고, 성패와 상관없이 파일을 다시 읽어 확인한다. */
+	async function send(current: Submission<T, P>, tag: string) {
+		const { url, request = fetch, signal } = port;
 		try {
 			const response = await request(url, {
 				method: 'PUT', redirect: 'error', signal,
@@ -167,7 +177,6 @@ export function createEditor<T, P>(port: FilePort<T, P>) {
 		if (signal.aborted) return;
 		verifying = true;
 		await refresh();
-		if (!signal.aborted) void port.saved();
 	}
 
 	return {
