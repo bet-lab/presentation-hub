@@ -1,10 +1,11 @@
 /** 로컬 저장소에서 Git 명령을 실행한다. 셸이나 부모의 저장소·인덱스·치환 객체 설정을 거치지 않는다. */
-import { execFile, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { unlink } from 'node:fs/promises';
 import { devNull } from 'node:os';
 import { join } from 'node:path';
+import { runGit } from './git-runner.server.ts';
 
 /** 파일명·내용은 인자 문자열에 이어 붙이지 않고 표준 입력으로도 줄 수 있다. objects는 새 객체를 저장소 대신 놓을 폴더다. */
 type GitOptions = { input?: Uint8Array | string; index?: string; objects?: string };
@@ -69,24 +70,16 @@ export async function objectPlace(root: string, folder: string): Promise<NodeJS.
 /** 이진 출력과 NUL 구분 목록을 그대로 받는다. 실패·잘림·시간 초과 시 일부만 반환하지 않는다. */
 export async function gitBytes(root: string, args: readonly string[], options: GitOptions = {}): Promise<Buffer> {
 	const env = localEnvironment(options.index, options.objects ? await objectPlace(root, options.objects) : undefined);
-	return new Promise((resolve, refuse) => {
-		const reject = (error: Error) => refuse(markGitFailure(error, args));
-		let inputFailure: Error | undefined;
-		const child = execFile('git', [...plain, ...args], {
-			cwd: root, env, encoding: 'buffer',
-			timeout: 30_000, maxBuffer: GIT_BUFFER_LIMIT
-		}, (error, stdout, stderr) => {
-			if (error) reject(error);
-			else if (inputFailure) reject(inputFailure);
-			// 일부 경로를 읽지 못한 ls-files도 성공으로 끝날 수 있다.
-			else if (args[0] === 'ls-files' && stderr.length) reject(new Error('Git 파일 목록을 확인할 수 없습니다.'));
-			else resolve(stdout);
+	try {
+		const { stdout, stderr } = await runGit([...plain, ...args], {
+			cwd: root, env, timeout: 30_000, maxBuffer: GIT_BUFFER_LIMIT, ...(options.input === undefined ? {} : { input: options.input })
 		});
-		// 자식이 끝나기 전에 임시 인덱스의 소유권을 놓지 않는다.
-		child.stdin?.on('error', (error) => { inputFailure = error; });
-		// 길이가 0인 입력도 쓰면 먼저 끝난 자식 때문에 EPIPE가 난다.
-		child.stdin?.end(options.input?.length ? options.input : undefined);
-	});
+		// 일부 경로를 읽지 못한 ls-files도 성공으로 끝날 수 있다.
+		if (args[0] === 'ls-files' && stderr.length) throw new Error('Git 파일 목록을 확인할 수 없습니다.');
+		return stdout;
+	} catch (error) {
+		throw error instanceof Error ? markGitFailure(error, args) : error;
+	}
 }
 
 /** 출력 한도보다 클 수 있는 객체를 조각으로 읽는다. 끝까지 읽어야 성공했는지 알 수 있고, 그 전에 그만두면 Git도 멈춘다. */

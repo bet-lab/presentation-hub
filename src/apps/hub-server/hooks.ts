@@ -2,10 +2,12 @@
 import type { Handle } from '@sveltejs/kit/hooks';
 import { building } from '$app/env';
 import { compressed } from '../../platform/compress.server.ts';
+import { delegateGit } from '../../platform/git-runner.server.ts';
 import { isolateWriterHookProof } from '../../slices/content-landing/index.server.ts';
 import { startHub } from './compose.ts';
 
 isolateWriterHookProof(building);
+delegateGit(building);
 const hub = await startHub(process.env, building);
 
 export const handle: Handle = async ({ event, resolve }) => {
