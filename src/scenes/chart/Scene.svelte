@@ -168,7 +168,7 @@
 				>
 			{/each}
 			{#if xName !== ''}
-				<p class="axis-name across">{xName}</p>
+				<p class="axis-name across" data-object-from="/xName">{xName}</p>
 			{/if}
 		</div>
 	</div>

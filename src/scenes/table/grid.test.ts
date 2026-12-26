@@ -37,6 +37,7 @@ describe('numericColumns', () => {
 		expect(column('2025년', '2026년')).toBe(false);
 		expect(column('11월', '12월')).toBe(false);
 		expect(column('1층', '12층')).toBe(false);
+		expect(column('(1단계)', '(2단계)')).toBe(false);
 		expect(column('2026-12-26')).toBe(false);
 	});
 

@@ -56,7 +56,7 @@ The built-ins use version 1 unless the table names another. Fields below are str
 | Scene | Required props | Layout |
 | --- | --- | --- |
 | `title` | `title` | Closing or single statement |
-| `cover` | `title`, `subtitle`, `speaker`, `affiliation`, `date` | First slide of a talk. Leave any field but `title` as `""` to drop it. The title keeps its place, and the remaining speaker, affiliation and date lines move down to the bottom margin |
+| `cover` | `title`, `subtitle`, `speaker`, `affiliation`, `date` | First slide of a talk. Leave any field but `title` as `""` to drop it. Without a subtitle the title moves to the middle. Remaining speaker, affiliation and date lines move down to the bottom margin and leave the title where it is |
 | `section` | `index` (e.g. `"01"`), `title`, `subtitle` | Divider on `--color-surface` |
 | `two-column` | `title`, `points` (array of strings), `image` (image media), `caption` | Points beside an image. The image fills the column width and shrinks when it would push the caption past the bottom margin |
 | `big-number` | `value`, `unit`, `description` | Keep the unwrapped value short |

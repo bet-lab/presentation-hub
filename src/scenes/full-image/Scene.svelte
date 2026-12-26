@@ -141,8 +141,9 @@
 		background: none;
 	}
 
-	/* 설명이 없으면 묶음의 너비를 지킬 까닭이 없다. 그림이 가운데에 온다 */
+	/* 설명이 없으면 묶음의 너비를 지킬 까닭이 없다. 폭을 바꾼 그림도 가운데에 온다 */
 	.whole.plain .frame {
+		justify-content: center;
 		width: var(--scene-drawn);
 	}
 

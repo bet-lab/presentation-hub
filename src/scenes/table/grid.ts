@@ -20,7 +20,10 @@ export function gridOf(columns: unknown, rows: unknown): Grid {
 const NUMBER = /^[<>≤≥≈~+\-−±]?\s?[$€£¥₩]?\d[\d,]*(\.\d+)?(e[+-]?\d+)?(\s?[±–~-]\s?\d[\d,]*(\.\d+)?)?\s?([^\d\s]{0,4}|[^\d\s]*[/·²³][^\d\s]*)$/i;
 // 차례나 때를 적은 칸. 수의 크기를 견주는 열이 아니다
 const ORDER = /\d\s?(년|월|분기|주차|단계|층|차|번|호|위|장|절|학년)$/;
-const isNumber = (cell: string): boolean => NUMBER.test(cell.replace(/^\((.*)\)$/, '$1')) && !ORDER.test(cell);
+const isNumber = (cell: string): boolean => {
+	const inside = cell.replace(/^\((.*)\)$/, '$1');
+	return NUMBER.test(inside) && !ORDER.test(inside);
+};
 // 값이 없다고 적은 칸
 const BLANK = /^[-–—]?$/;
 

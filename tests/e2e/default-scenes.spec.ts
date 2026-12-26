@@ -128,7 +128,7 @@ async function writeColumnDecks(root: string): Promise<void> {
 		{ id: 'first-version', sceneVersion: 1, props: { image: refs.get('square'), caption } },
 		{ id: 'no-caption', sceneVersion: 2, props: { image: refs.get('tall'), caption: '', fit: 'whole' } },
 		// 편집기에서 그림의 폭을 바꾼 구간
-		...[200, 700].map((width) => ({ id: `resized-${width}`, sceneVersion: 2, props: { image: refs.get('square'), caption, fit: 'whole' }, adjust: [{ at: '/image', width }] }))
+		...[caption, ''].map((words, i) => ({ id: `resized-${i}`, sceneVersion: 2, props: { image: refs.get('square'), caption: words, fit: 'whole' }, adjust: [{ at: '/image', width: 200 }] }))
 	].map((segment) => ({ ...segment, scene: 'full-image', seed: 1, beats: [] }));
 	for (const height of CANVASES) {
 		const id = `whole-${height}`;
@@ -493,14 +493,16 @@ test.describe('기본 장면', () => {
 			// 설명이 없는 좁은 그림도 가운데에 온다
 			const bare = only((await boxesOf(await openAt(page, hub.url, `whole-${height}`, COLUMN_PICTURES.length + 1), { image: 'img' })).boxes, 'image');
 			expect((bare.left + bare.right) / 2, JSON.stringify(bare)).toBeCloseTo(640, 0);
-			// 그림의 폭을 바꾸면 설명이 그림 바로 아래로 따라온다
-			for (const [i, width] of [200, 700].entries()) {
-				const { boxes: resized } = await boxesOf(await openAt(page, hub.url, `whole-${height}`, COLUMN_PICTURES.length + 2 + i), { image: 'img', caption: 'figcaption' });
-				const [image, below] = [only(resized, 'image'), only(resized, 'caption')];
-				expect(image.right - image.left, JSON.stringify(resized)).toBeCloseTo(width, 0);
-				expect(below.top - image.bottom, JSON.stringify(resized)).toBeGreaterThan(0);
-				expect(below.top - image.bottom, JSON.stringify(resized)).toBeLessThanOrEqual(24);
-			}
+			// 그림의 폭을 바꾸면 설명이 그림 바로 아래로 따라오고, 설명이 없으면 그림이 가운데에 남는다
+			const resizedAt = (i: number) => openAt(page, hub.url, `whole-${height}`, COLUMN_PICTURES.length + 2 + i);
+			const { boxes: resized } = await boxesOf(await resizedAt(0), { image: 'img', caption: 'figcaption' });
+			const [image, below] = [only(resized, 'image'), only(resized, 'caption')];
+			expect(image.right - image.left, JSON.stringify(resized)).toBeCloseTo(200, 0);
+			expect(below.top - image.bottom, JSON.stringify(resized)).toBeGreaterThan(0);
+			expect(below.top - image.bottom, JSON.stringify(resized)).toBeLessThanOrEqual(24);
+			expect((image.top + below.bottom) / 2, JSON.stringify(resized)).toBeCloseTo(height / 2, 0);
+			const alone = only((await boxesOf(await resizedAt(1), { image: 'img' })).boxes, 'image');
+			expect((alone.left + alone.right) / 2, JSON.stringify(alone)).toBeCloseTo(640, 0);
 		}
 	});
 
@@ -669,6 +671,7 @@ test.describe('기본 장면', () => {
 			const shown = frame.locator('.ph-stage:not([inert])');
 			expect(await shown.locator('.value').allTextContents()).toEqual(expect.arrayContaining(['50.0', '49.8', '56.4', '36.9', '26.1', '6.1', '14.6', '0.4']));
 			expect(await shown.locator('.axis-name').allTextContents()).toEqual(['켜진 칸 (%)', '규칙']);
+			expect(await shown.locator('.axis-name').evaluateAll((names) => names.map((name) => name.getAttribute('data-object-from')))).toEqual(['/yName', '/xName']);
 			expect((await stylesOf(frame, '.bar', ['opacity'])).map(({ opacity }) => opacity)).toEqual(['0.3', '0.3', '0.3', '0.3', '1', '1', '1', '1']);
 			// 음수 막대의 값은 막대 아래에 놓인다
 			const below = await openAt(page, hub.url, `charts-${height}`, 3);
