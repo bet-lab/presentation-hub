@@ -147,6 +147,7 @@ const LETTERS = {
 		<svg width="300" height="100" viewBox="0 0 600 200"><text x="0" y="60" font-size="48">절반으로 줄인 글 24</text></svg>
 		<p style:font-size="24px">10<sup style:font-size="12px">27</sup> 그리고 <i style:font-size="22px">x</i>와 → <span style:font-size="9px">→</span></p>
 		<svg width="600" height="100"><text x="0" y="60" font-size="48">1,204<tspan font-size="26" dx="2">kW</tspan></text></svg>
+		<p style:font-size="40px">3.1 <span style:font-size="22px">MB</span></p>
 		<p style:font-size="150px" style:margin="0">0.20</p>
 	{:else if props.show === 'apart'}
 		<div style:transform="perspective(900px) rotateX(50deg)"><p style:font-size="30px">눕힌 바닥에 그린 글</p></div>

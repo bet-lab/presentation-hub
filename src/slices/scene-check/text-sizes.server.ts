@@ -105,9 +105,12 @@ const textSizesInPage = (tokens: readonly string[]): TextSizesJson | null => {
 			px: Math.round(Number.parseFloat(fontSize) * scale * 10) / 10, short: letters.length <= 3, rect
 		});
 	}
-	const near = 4 * unit;
-	const attached = (a: (typeof lines)[number]): boolean => a.short && lines.some((b) => b.px > a.px
-		&& a.rect.left - b.rect.right < near && b.rect.left - a.rect.right < near && a.rect.top < b.rect.bottom && b.rect.top < a.rect.bottom);
+	/** 더 큰 글의 옆에 띄어쓰기 한 칸 안쪽으로 붙은 짧은 글 */
+	const attached = (a: (typeof lines)[number]): boolean => a.short && lines.some((b) => {
+		const near = b.px * 0.3 * unit;
+		return b.px > a.px && a.rect.left - b.rect.right < near && b.rect.left - a.rect.right < near
+			&& a.rect.top < b.rect.bottom && b.rect.top < a.rect.bottom;
+	});
 	const texts = new Map(lines.filter((line) => !attached(line)).map(({ text, px }) => [`${px} ${text}`, { text, px }]));
 	return { steps, texts: [...texts.values()] };
 };
