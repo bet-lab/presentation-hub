@@ -157,11 +157,13 @@ export async function within<T>(work: Promise<T>, ms: number, what: string): Pro
 }
 
 /**
- * 브라우저가 스스로 끊은 영상 요청인지. Chrome 은 색인이 파일 끝에 있는 MP4 를 열 때 앞에서부터 받던 요청을 끊고 끝부분을 따로 청한다.
- * 파일을 받지 못한 것이 아니다. 읽지 못한 영상은 mediaProblems 가 영상의 오류로 찾는다
+ * 브라우저가 스스로 끊은 요청인지. 파일을 받지 못한 것이 아니다.
+ * - Chrome 은 색인이 파일 끝에 있는 MP4 를 열 때 앞에서부터 받던 요청을 끊고 끝부분을 따로 청한다. 읽지 못한 영상은 mediaProblems 가
+ *   영상의 오류로 찾는다
+ * - 옛 Chrome(138 에서 봤다)은 크기만 묻는 HEAD 의 답을 받고도 끊겼다고 알린다. 없는 파일은 답의 상태로 드러난다
  */
-export const droppedByVideo = (request: { resourceType(): string; failure(): { errorText: string } | null }): boolean =>
-	request.resourceType() === 'media' && request.failure()?.errorText === 'net::ERR_ABORTED';
+export const droppedByBrowser = (request: { method(): string; resourceType(): string; failure(): { errorText: string } | null }): boolean =>
+	(request.resourceType() === 'media' || request.method() === 'HEAD') && request.failure()?.errorText === 'net::ERR_ABORTED';
 
 /** 받지 못한 파일과 페이지 오류를 problems 에 적는다. 캡처 창구는 받지 못한 테마 스타일·글꼴·매체를 알리지 않으므로 요청을 직접 듣는다 */
 export function watchPage(page: Page, problems: string[]): void {
@@ -172,7 +174,7 @@ export function watchPage(page: Page, problems: string[]): void {
 		}
 	});
 	page.on('requestfailed', (request) => {
-		if (isOurs(request.url()) && !droppedByVideo(request)) problems.push(`끊긴 요청(${request.failure()?.errorText ?? '까닭 모름'}): ${new URL(request.url()).pathname}`);
+		if (isOurs(request.url()) && !droppedByBrowser(request)) problems.push(`끊긴 요청(${request.failure()?.errorText ?? '까닭 모름'}): ${new URL(request.url()).pathname}`);
 	});
 }
 
