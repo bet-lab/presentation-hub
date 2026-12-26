@@ -103,7 +103,7 @@ describe('renderedGeneration', () => {
 });
 
 describe('chosenScene', () => {
-	const scene = (id: string) => ({ id, name: id, variantOf: null, beats: null, beatDur: 800, previewError: null, comparison: null, js: `/g/0123456789abcdef/scenes/${id}.js`, css: [], preview: null });
+	const scene = (id: string) => ({ id, name: id, variantOf: null, base: false, beats: null, beatDur: 800, previewError: null, comparison: null, js: `/g/0123456789abcdef/scenes/${id}.js`, css: [], preview: null });
 	const scenes = [scene('pan-board'), scene('sample-card'), scene('title')];
 
 	it('주소의 scene 이 목록에 있으면 그 장면이다', () => {

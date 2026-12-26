@@ -128,6 +128,8 @@ export type ScreenSceneJson = {
 	id: string;
 	name: string;
 	variantOf: string | null;
+	/** 허브에 든 기본 장면. 아니면 내용 리포의 장면이다 */
+	base: boolean;
 	beats: number[] | null;
 	/** 멈춤점 하나를 지나는 데 걸리는 시간(ms) */
 	beatDur: number;

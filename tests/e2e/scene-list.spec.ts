@@ -693,6 +693,79 @@ test('이름이나 id 로 장면을 찾고 Enter 로 고르며, 지우면 모두
 	await expect(sceneItem(page, 'comparison')).toBeInViewport(WHOLE_CARD);
 });
 
+test('이름에 없는 말도 미리보기의 글과 쓰는 덱의 제목으로 찾고, 이름이 맞은 장면을 먼저 보인다', async ({ page }) => {
+	await page.route('**/scenes/*/thumbnail*', (route) => route.fulfill({ path: examplePng }));
+	await openScenes(page, '/scenes', FIRST);
+	const shown = page.getByTestId('scene-item').filter({ visible: true });
+	const search = page.getByRole('searchbox', { name: '장면 검색' });
+	await search.fill('모두 256가지');
+	await expect(shown).toHaveCount(1);
+	await expect(sceneItem(page, 'big-number')).toBeVisible();
+
+	// 덱의 제목은 낱말의 차례를 가리지 않는다
+	await search.fill('무늬 작은');
+	for (const id of ['pan-board', 'title', 'two-column']) await expect(sceneItem(page, id)).toBeVisible();
+	await expect(sceneItem(page, 'chart')).toBeHidden();
+
+	await search.fill('두');
+	expect(await shown.count()).toBeGreaterThan(2);
+	await expect(shown.nth(0)).toHaveAttribute('data-scene-id', 'comparison');
+	await expect(shown.nth(1)).toHaveAttribute('data-scene-id', 'two-column');
+});
+
+test('기본 장면이나 덱 하나가 쓰는 장면만 골라 보고, 범위는 장면을 바꾸거나 새로 고쳐도 남는다', async ({ page }) => {
+	await page.route('**/scenes/*/thumbnail*', (route) => route.fulfill({ path: examplePng }));
+	await openScenes(page, '/scenes', FIRST);
+	const shown = page.getByTestId('scene-item').filter({ visible: true });
+	const total = await shown.count();
+	const count = page.getByTestId('scene-count');
+	const scope = page.getByRole('combobox', { name: '볼 장면' });
+	await expect(scope).toHaveValue('');
+
+	// 콘텐츠 폴더의 장면은 기본 장면이 아니다
+	await scope.selectOption({ label: '기본 장면' });
+	await expect(sceneItem(page, 'sample-card')).toBeHidden();
+	await expect(sceneItem(page, 'title')).toBeVisible();
+	await expect(count).toHaveText(`${await shown.count()} / ${total}개`);
+
+	await scope.selectOption({ label: '작은 규칙이 만드는 무늬' });
+	await expect(count).toHaveText(`3 / ${total}개`);
+	await sceneItem(page, 'two-column').click();
+	await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'two-column');
+	await expect(page).toHaveURL(/[?&]from=deck-demo(?:&|$)/);
+	await page.reload();
+	await expect(page.getByTestId('scene-player')).toHaveAttribute('data-mounted', 'two-column');
+	await expect(count).toHaveText(`3 / ${total}개`);
+	await expect(scope).toHaveValue('deck-demo');
+
+	// 범위 밖에만 있으면 그 자리에서 전체로 넓힌다
+	const search = page.getByRole('searchbox', { name: '장면 검색' });
+	await search.fill('카드');
+	await expect(page.getByText('고른 범위에 맞는 장면이 없습니다.', { exact: true })).toBeVisible();
+	await page.getByRole('button', { name: '전체 장면에서 찾기' }).click();
+	await expect(sceneItem(page, 'sample-card')).toBeVisible();
+	await expect(scope).toHaveValue('');
+	await expect(page).not.toHaveURL(/from=/);
+});
+
+test('휴대폰 폭에서는 목록을 편 동안에만 범위를 고르고, 화면이 옆으로 넘치지 않는다', async ({ page }) => {
+	await page.setViewportSize({ width: 390, height: 844 });
+	await page.route('**/scenes/*/thumbnail*', (route) => route.fulfill({ path: examplePng }));
+	await openScenes(page, '/scenes', FIRST);
+	const scope = page.getByRole('combobox', { name: '볼 장면' });
+	const toggle = page.getByRole('button', { name: /^장면 목록/ });
+	await expect(scope).toBeHidden();
+	const [search, list] = await Promise.all([page.getByRole('searchbox', { name: '장면 검색' }), toggle].map((one) => one.boundingBox()));
+	expect(Math.abs(search!.y - list!.y), '검색 칸과 「장면 목록」은 한 줄이다').toBeLessThan(8);
+	await toggle.click();
+	await scope.selectOption({ label: '작은 규칙이 만드는 무늬' });
+	await expect(page.getByTestId('scene-item').filter({ visible: true })).toHaveCount(3);
+	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+	await sceneItem(page, 'title').click();
+	await expect(scope).toBeHidden();
+	await expect(page.getByTestId('scene-player')).toBeInViewport({ ratio: 1 });
+});
+
 test('보고 있는 장면을 넣을 덱을 제목으로 고르면 그 장면을 실은 편집기 주소로 가고, 돌아와도 그 덱이다', async ({ page }) => {
 	await page.route('**/scenes/*/thumbnail*', (route) => route.fulfill({ path: examplePng }));
 	await openScenes(page, '/scenes?scene=chart', 'chart');

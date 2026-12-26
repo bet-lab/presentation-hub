@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import {
 	GENERATION_ROUTE, isJsonValue, sceneMetasOf, sceneUrls, themeUrls,
 	type GenerationsJson, type SceneMetaJson, type ScreenSceneJson, type StageScreenJson
@@ -18,8 +20,11 @@ function comparison(meta: SceneMetaJson, previews: Map<string, Preview>, check: 
 	return error ? { ok: false, reason: `${meta.id}에 원본 내용을 적용할 수 없다. ${error}` } : { ok: true };
 }
 
+/** 허브에 든 기본 장면인지. 장면 id 는 두 장면 뿌리를 통틀어 하나라 허브의 폴더만 보면 된다 */
+export const baseSceneIn = (hubRoot: string) => (id: string): boolean => existsSync(join(hubRoot, 'src/scenes', id, 'scene.ts'));
+
 /** 사람이 고르는 장면의 화면. 커밋에 묶은 장면은 그것을 적은 덱만 쓰므로 싣지 않는다 */
-export function stageScreen(current: GenerationsJson, check: CheckPreview): StageScreenJson {
+export function stageScreen(current: GenerationsJson, check: CheckPreview, base: (id: string) => boolean = () => false): StageScreenJson {
 	const generation = current.generation;
 	if (generation === null) return { generation: null, lastBuild: current.lastBuild };
 	const { id, player, themes } = generation.manifest;
@@ -40,7 +45,7 @@ export function stageScreen(current: GenerationsJson, check: CheckPreview): Stag
 		const files = scenes[scene];
 		if (!files) throw new Error(`세대 목록에 장면 파일이 없다: ${scene}`);
 		items.push({
-			id: scene, name: meta.name, variantOf: meta.variantOf, beats: meta.beats, beatDur: meta.beatDur,
+			id: scene, name: meta.name, variantOf: meta.variantOf, base: base(scene), beats: meta.beats, beatDur: meta.beatDur,
 			js: url(files.js), css: files.css.map(url), preview: props, previewError: error,
 			comparison: comparison(meta, previews, check)
 		});

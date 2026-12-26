@@ -4,7 +4,7 @@ import { previewScenes, sceneFamilies } from './compare.client.ts';
 import type { ScreenSceneJson } from './catalog.wire.ts';
 
 const original: ScreenSceneJson = {
-	id: 'a', name: '원본', variantOf: null, beats: [0.2, 1], beatDur: 800, previewError: null, comparison: null,
+	id: 'a', name: '원본', variantOf: null, base: true, beats: [0.2, 1], beatDur: 800, previewError: null, comparison: null,
 	js: 'a.js', css: [], preview: { title: '제목' }
 };
 const variant: ScreenSceneJson = {

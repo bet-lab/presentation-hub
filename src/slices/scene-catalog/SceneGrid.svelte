@@ -4,42 +4,46 @@
 	격자는 Tab 한 번으로 지난다. 안에서는 방향키와 Home·End 로 초점만 옮기고, Enter 나 Space 로 고른다.
 -->
 <script lang="ts">
+	import type { Snippet } from 'svelte';
 	import type { ScreenErrorJson, ScreenSceneJson } from './catalog.wire.ts';
 	import { createPictureQueue } from './scene-pictures.client.ts';
 	import { cardAfter, scrollToCard } from './card-keys.client.ts';
 	import { sceneFamilies } from './compare.client.ts';
-	import { sceneMatches } from './scene-search.client.ts';
 	import BuildErrors from './BuildErrors.svelte';
 	import ScenePicture from './ScenePicture.svelte';
 
-	let { id, scenes, current, query, expanded, errors, choose, thumbnailUrl, interactive, picturesEnabled }: {
+	let { id, scenes, found, current, wanted, expanded, errors, choose, thumbnailUrl, interactive, picturesEnabled, empty }: {
 		id: string;
 		scenes: ScreenSceneJson[];
 		current: ScreenSceneJson;
-		/** 찾는 글. 비었으면 모두 보인다 */
-		query: string;
+		/** 찾은 장면을 보일 차례로 */
+		found: ScreenSceneJson[];
+		/** 찾는 글과 범위. 바뀌면 목록의 자리를 다시 잡는다 */
+		wanted: string;
 		expanded: boolean;
 		errors: ScreenErrorJson[];
 		choose: (id: string) => void;
 		thumbnailUrl: (id: string) => string;
 		interactive: boolean;
 		picturesEnabled: boolean;
+		/** 찾은 장면이 없을 때 */
+		empty: Snippet;
 	} = $props();
 
 	const watchPicture = createPictureQueue();
-	const groups = $derived(sceneFamilies(scenes));
-	const matches = $derived(sceneMatches(query));
-	const shown = $derived(scenes.filter(matches));
+	const shown = $derived(new Set(found.map((scene) => scene.id)));
+	const groups = $derived(sceneFamilies([...found, ...scenes.filter((scene) => !shown.has(scene.id))]));
+	const matches = (scene: ScreenSceneJson) => shown.has(scene.id);
 
 	let list: HTMLElement | undefined = $state();
 	let focused = $state<string>();
 	/** Tab 이 서는 카드 하나. 마지막에 초점이 있던 카드이고, 없으면 고른 장면, 그것도 감췄으면 보이는 첫 카드다 */
-	const stop = $derived([focused, current.id].find((id) => shown.some((scene) => scene.id === id)) ?? shown[0]?.id);
+	const stop = $derived([focused, current.id].find((id) => id !== undefined && shown.has(id)) ?? found[0]?.id);
 
 	// 처음 열 때, 밖에서 다른 장면을 고를 때, 찾는 글이 바뀔 때 고른 카드를 보인다. 목록 창만 움직이고 화면은 두며, 세대만 바뀌면 그대로 둔다.
 	const chosen = $derived(current.id);
 	$effect(() => {
-		void query;
+		void wanted;
 		if (!list || !expanded) return;
 		const card = list.querySelector(`[data-scene-id="${CSS.escape(chosen)}"]:not([hidden] *)`);
 		if (card) list.scrollTop += scrollToCard(list.getBoundingClientRect(), card.getBoundingClientRect());
@@ -62,7 +66,7 @@
 	}
 </script>
 
-{#if !shown.length && expanded}<p class="p-pane text-sm text-balance">검색에 맞는 장면이 없습니다.</p>{/if}
+{#if !found.length && expanded}<div class="flex flex-col items-start gap-2 p-pane text-sm text-balance">{@render empty()}</div>{/if}
 <ul
 	bind:this={list} {id} hidden={!expanded} aria-label="장면 목록"
 	class="grid max-h-[60svh] auto-rows-max grid-cols-3 content-start items-start gap-1.5 overflow-y-auto px-page py-2 sm:grid-cols-4 md:max-h-none md:min-h-0 md:flex-1 md:grid-cols-2 md:gap-field md:px-pane md:max-lg:portrait:grid-cols-[repeat(auto-fill,minmax(calc(var(--spacing)*30),1fr))] lg:grid-cols-3 2xl:grid-cols-4"

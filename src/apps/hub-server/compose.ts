@@ -30,6 +30,7 @@ import {
 	ENCODING, prepareEditorMedia, unusableDeckMedia, type MediaShelf
 } from '../../slices/media/index.server.ts';
 import {
+	baseSceneIn,
 	buildErrors,
 	cardDocument,
 	cleanupGenerations,
@@ -256,6 +257,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 	// 고른다: 관계 파일은 그 워크트리에서 읽고, 바이트는 /media/ 가 내주는 이 창구에 있는 것만 쓴다
 	const shelf = openMediaShelf({ contentRoot: settings.contentRoot, hubRoot: settings.hubRoot }, { readCheckout });
 	const { contentRoot, hubRoot, cacheDir } = settings;
+	const baseScene = baseSceneIn(hubRoot);
 	const options = writeSettings(env);
 	const baking = liveBakeSettings(env, settings);
 	const sources = {
@@ -429,7 +431,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		workspacePicture: (name, request, id) => inWorkspace(name, request, (...place) => picture(request, id, ...place)),
 		editorStage: () => live.read(async (active) => editorScreen(await active.generations.withCommit(), checkPreview)),
 		workspaceEditorStage: async (name) => editorScreen(await pool.withCommit(await requireWorkspace(gate, name)), checkPreview),
-		stage: () => live.read(async (active) => stageScreen(await active.generations.current(), checkPreview)),
+		stage: () => live.read(async (active) => stageScreen(await active.generations.current(), checkPreview, baseScene)),
 		summary: async () => generationSummary(await live.read(
 			(active) => active.generations.current(), () => ({ generation: null, lastBuild: null })
 		)),
@@ -464,7 +466,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 			const opened = await openWorkspace(name);
 			return { workspace: { name: opened.name }, generation: generationSummary(opened.generations) };
 		},
-		workspaceStage: async (name) => stageScreen((await openWorkspace(name)).generations, checkPreview),
+		workspaceStage: async (name) => stageScreen((await openWorkspace(name)).generations, checkPreview, baseScene),
 		workspaceDecks: (name) => readWorkspace(name, ({ contentRoot, generations }) =>
 			listDecksForScreen({ contentRoot, scenes: sceneMetasOf(generations) })),
 		workspacePresent: (name, id) => readWorkspace(name, (input) =>

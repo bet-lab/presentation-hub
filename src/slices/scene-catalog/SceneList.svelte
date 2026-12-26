@@ -14,12 +14,14 @@
 	import Toolbar from '$hub-ui/parts/Toolbar.svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import { sceneFamilies } from './compare.client.ts';
-	import { sceneMatches } from './scene-search.client.ts';
+	import { createDeckChoices } from './deck-choices.svelte.ts';
 	import type { DeckPages } from './deck-choices.wire.ts';
+	import { chosenScope, findScenes, SCOPE_VIEW } from './scene-search.client.ts';
 	import AddToDeck from './AddToDeck.svelte';
 	import BuildErrors from './BuildErrors.svelte';
 	import SceneGrid from './SceneGrid.svelte';
 	import SceneComparison from './SceneComparison.svelte';
+	import SceneScope from './SceneScope.svelte';
 	import { EVENTS_ENDED, watchEventsEnd } from './events-end.client.ts';
 	import {
 		buildErrors,
@@ -81,7 +83,10 @@
 	const errors = $derived(buildErrors(build));
 	const general = $derived(errors.filter((error) => !scenes.some((scene) => scene.id === error.scene)));
 	const broken = $derived(errors.length - general.length);
-	const found = $derived(scenes.filter(sceneMatches(query)));
+	const decks = createDeckChoices({ url: () => deckPages.list, revision: () => deckRevision });
+	const scope = $derived(chosenScope(view.get(SCOPE_VIEW), decks.list ?? []));
+	const found = $derived(findScenes(scenes, { query, scope, decks: decks.list ?? [] }));
+	const narrowed = $derived(!!query.trim() || !!scope);
 
 	/** 장면만 바꿀 때는 작업 공간과 나머지 보기 상태, 스크롤·초점을 그대로 둔다. */
 	const choose = (id: string): void => {
@@ -177,12 +182,14 @@
 
 <div class="flex min-h-body min-w-0 flex-col" style:--covered="{toolbar}px">
 	{#if current}
-		<Toolbar bind:height={toolbar} status={broken ? `빌드 오류 ${broken}건` : ''}>
-			<SearchField label="장면 검색" placeholder="이름이나 id로 검색" bind:value={query}
+		<Toolbar bind:height={toolbar} status={broken ? `빌드 오류 ${broken}건` : ''} class="max-md:flex-wrap">
+			<SearchField label="장면 검색" placeholder="이름, 글, 덱으로 검색" class="max-md:w-auto max-md:flex-1 max-md:basis-40" bind:value={query}
 				oninput={() => { if (query) void show(true); }} onkeydown={chooseFirst} />
+			<!-- 휴대폰 폭에서는 목록을 편 동안에만 둘째 줄에 둔다. 접은 동안에는 거를 목록이 없다. -->
+			<SceneScope {scope} decks={decks.list ?? []} {view} class={`w-44 max-md:order-last max-md:w-full ${!expanded || !interactive ? 'max-md:hidden' : ''}`} onchange={() => void show(true)} />
 			{#snippet end()}
 				<span role="status" class="text-muted-foreground tabular-nums" data-testid="scene-count">
-					{query.trim() ? `${found.length} / ${scenes.length}개` : `${scenes.length}개`}
+					{narrowed ? `${found.length} / ${scenes.length}개` : `${scenes.length}개`}
 				</span>
 				<Button bind:ref={toggle} variant="outline" aria-expanded={expanded} aria-controls={listId} disabled={!interactive} onclick={() => void show(!expanded)}>
 					<LayoutGridIcon aria-hidden="true" />장면 목록<ChevronDownIcon class={expanded ? 'rotate-180' : ''} aria-hidden="true" />
@@ -197,7 +204,14 @@
 			data-testid="scene-list" data-generation={stage.generation?.id ?? ''}
 		>
 			{#if current}
-				<SceneGrid id={listId} {scenes} {current} {query} {expanded} {errors} choose={pick} {thumbnailUrl} {interactive} {picturesEnabled} />
+				<SceneGrid id={listId} {scenes} {found} {current} wanted={scope + ' ' + query} {expanded} {errors} choose={pick} {thumbnailUrl} {interactive} {picturesEnabled}>
+					{#snippet empty()}
+						<p>{scope ? '고른 범위에 맞는 장면이 없습니다.' : '검색에 맞는 장면이 없습니다.'}</p>
+						{#if scope}
+							<Button variant="outline" class="[@media(hover:none)]:min-h-11" onclick={() => void view.set(SCOPE_VIEW, null, { shallow: true })}>전체 장면에서 찾기</Button>
+						{/if}
+					{/snippet}
+				</SceneGrid>
 			{:else}
 				<div class="flex flex-col items-start gap-1 p-pane">
 					<p class="text-sm text-balance">장면이 없습니다.</p>
@@ -227,7 +241,7 @@
 			{/if}
 			{#if current && stage.generation}
 				<SceneComparison generation={stage.generation} {current} {view} themeNames={`/api${base}/themes`} {choose} {request} onPreview={enablePictures}>
-					{#snippet tools()}<AddToDeck scene={current} {view} pages={deckPages} revision={deckRevision} />{/snippet}
+					{#snippet tools()}<AddToDeck scene={current} {view} pages={deckPages} {decks} />{/snippet}
 				</SceneComparison>
 			{/if}
 		</div>
