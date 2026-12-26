@@ -283,6 +283,8 @@ test('키보드만으로 사이드바 → 페이지 → 동작 → 대화창 열
 		await page.keyboard.press(tabKey(page));
 		await expect(card.locator('[data-deck-menu]')).toBeFocused();
 		await page.keyboard.press(tabKey(page));
+		await expect(card.getByTestId('deck-edit-button')).toBeFocused();
+		await page.keyboard.press(tabKey(page));
 		await expect(present).toBeFocused();
 		const opened = context.waitForEvent('page');
 		await page.keyboard.press('Enter');
