@@ -106,7 +106,13 @@
 	/** 보고 있는 항목의 실패는 판정 칸이 알린다. */
 	function settled(item: Tile['item']) {
 		if (left || selectedId === item.id) return;
-		warnUnsaved(item, session.items.get(item.id), (id) => void update({ item: id, piece: null, sheet: null, member: null }));
+		warnUnsaved(item, session.items.get(item.id), openUnsaved);
+	}
+
+	/** 그 사이 다른 묶음으로 옮겼으면 그 참고가 없을 수 있다. 그때는 전체에서 연다. */
+	function openUnsaved(id: string) {
+		const here = available.some(({ item }) => item.id === id);
+		void update({ item: id, piece: null, sheet: null, member: null, ...(here ? {} : { set: null }) });
 	}
 
 	// 다른 곳에서 지운 항목은 더 이상 선택하지 않는다. 초안 자체는 복사하거나 버릴 때까지 남긴다.

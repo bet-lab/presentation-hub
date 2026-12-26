@@ -234,7 +234,7 @@
 						onkeydown={(event) => { if (event.key === 'Enter' && event.isComposing) event.preventDefault(); }} />
 				</label>
 				<details class="space-y-2">
-					<summary class="cursor-pointer text-muted-foreground">파일 이름 직접 정하기</summary>
+					<summary class="cursor-pointer text-muted-foreground [@media(hover:none)]:py-3">파일 이름 직접 정하기</summary>
 					<label class="flex items-center gap-1">asset-<Input aria-label="애셋 파일 이름" aria-invalid={!named} aria-describedby={hintId}
 						bind:value={slug} maxlength={244} /></label>
 					<p id={hintId} class="text-muted-foreground">영문 소문자와 숫자를 붙임표로 이으세요. 비우면 자동으로 정합니다.</p>

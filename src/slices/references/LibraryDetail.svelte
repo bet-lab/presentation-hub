@@ -134,9 +134,9 @@
 		{/if}
 	{/if}
 	<details>
-		<summary class="cursor-pointer font-medium">출처와 이용 조건</summary>
+		<summary class="cursor-pointer font-medium [@media(hover:none)]:py-3">출처와 이용 조건</summary>
 		<div class="space-y-1 py-1 text-muted-foreground">
-			{#if item.url}<a class="underline" href={item.url} target="_blank" rel="external noopener noreferrer">{item.url}</a>{/if}
+			{#if item.url}<a class="underline [@media(hover:none)]:inline-block [@media(hover:none)]:py-3" href={item.url} target="_blank" rel="external noopener noreferrer">{item.url}</a>{/if}
 			{#if deck?.maker}<p>{deck.maker}</p>{/if}
 			{#if 'from' in item}<p>원본 · {item.from}</p>{/if}
 			<p>{item.collected.at.slice(0, 10)} · {item.collected.how}</p>

@@ -52,11 +52,11 @@
 						{#if !chosen}<option value="">덱을 선택하세요</option>{/if}
 						{#each options as entry (entry.id)}<option value={entry.id}>{deckTitles.get(entry.id) ?? entry.id}</option>{/each}
 					</NativeSelect>
-					<Button disabled={!chosen || !writable}
+					<Button class="[@media(hover:none)]:min-h-11" disabled={!chosen || !writable}
 						href={chosen && writable ? decks + '/' + encodeURIComponent(chosen) + (video ? '/edit?asset=' : '/edit?scene=full-image&asset=') + encodeURIComponent(asset.id) : undefined}>덱에 쓰기</Button>
 				</div>
 				{#if !catalog.links}<p role="status">덱 목록을 불러오지 못했습니다.</p>
-				{:else if !options.length}<p>아직 덱이 없습니다. <Button variant="link" href={decks}>덱 목록</Button></p>
+				{:else if !options.length}<p>아직 덱이 없습니다. <Button variant="link" class="[@media(hover:none)]:min-h-11" href={decks}>덱 목록</Button></p>
 				{:else if writable && video}<p class="text-muted-foreground">편집기에서 영상 칸의 ‘애셋 선택’을 누르세요.</p>{/if}
 			</div>
 		{/if}
@@ -64,11 +64,11 @@
 		<div class="space-y-1 border-t border-border pt-3">
 			<h3 class="text-sm font-semibold">출처와 이용 조건</h3>
 			{#if source}
-				<Button variant="link" class="h-auto max-w-full justify-start px-0 text-left whitespace-normal underline" href={library + '?item=' + source.id}>{source.title}</Button>
+				<Button variant="link" class="h-auto max-w-full justify-start px-0 text-left whitespace-normal underline [@media(hover:none)]:min-h-11" href={library + '?item=' + source.id}>{source.title}</Button>
 			{/if}
 			<p>{asset.rights.note}{asset.rights.license ? ' · ' + asset.rights.license : ''}</p>
 			<p class="text-muted-foreground">{asset.collected.how} · {asset.collected.at.slice(0, 10)}</p>
-			{#if asset.url}<a class="underline underline-offset-4" target="_blank" rel="external noopener noreferrer" href={asset.url}>{asset.url}</a>{/if}
+			{#if asset.url}<a class="underline underline-offset-4 [@media(hover:none)]:inline-block [@media(hover:none)]:py-3" target="_blank" rel="external noopener noreferrer" href={asset.url}>{asset.url}</a>{/if}
 		</div>
 		<div class="space-y-1 border-t border-border pt-3">
 			<h3 class="text-sm font-semibold">쓰인 곳</h3>
@@ -87,6 +87,6 @@
 				{#if usage.issues.length}<p>불러오지 못한 테마가 있습니다.</p>{/if}
 			{/if}
 		</div>
-		<Button variant="outline" href={library + '?item=' + asset.id}>참고에서 보기</Button>
+		<Button variant="outline" class="[@media(hover:none)]:min-h-11" href={library + '?item=' + asset.id}>참고에서 보기</Button>
 	</div>
 </section>

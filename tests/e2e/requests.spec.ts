@@ -396,6 +396,7 @@ test('열린 요청은 거두었다가 되돌리고, 다른 탭에서 그 사이
 	await expect(row(page, 'decks/demo')).toHaveCount(0);
 	await expect(detail(page)).toHaveCount(0);
 	await expect(search(page)).toBeFocused();
+	await expect(page).toHaveURL(url + '/requests');
 	await expect(toast('「격자 가운데를 짚어 주세요.」 요청을 거두었습니다.')).toBeVisible(SAVE);
 	expect((await repo.git('diff', '--name-status', before, 'HEAD')).trim()).toBe('D\t' + file);
 	await toast('요청을 거두었습니다.').getByRole('button', { name: '되돌리기' }).click();

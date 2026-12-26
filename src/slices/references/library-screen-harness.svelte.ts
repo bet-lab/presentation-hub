@@ -84,6 +84,8 @@ export async function showLibrary(items: LibraryItemJson[], query = '', reply?: 
 	}
 	return {
 		target, button, tile, scrolls, query: () => Object.fromEntries(new SvelteURLSearchParams(current)),
+		/** 묶음이나 거르개를 바꾼 주소로 옮긴다. */
+		async go(search: string) { current = search; await settle(); },
 		async press(key: string, on: Element = document.activeElement ?? document.body) {
 			const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
 			on.dispatchEvent(event);

@@ -33,7 +33,7 @@
 <section class="min-w-0" data-theme-row={theme.id} aria-label={theme.name}>
 	<div class="mb-2 flex flex-wrap items-center gap-1 [@media(hover:none)]:[&_[data-slot=button]]:min-h-11">
 		<button type="button" aria-pressed={chosen} data-choose={theme.id}
-			class="flex min-w-0 max-w-full items-center gap-2 py-1 pr-1 text-left text-base font-semibold hover:underline aria-pressed:text-selected"
+			class="flex min-w-0 max-w-full items-center gap-2 py-1 pr-1 text-left text-base font-semibold hover:underline [@media(hover:none)]:min-h-11 aria-pressed:text-selected"
 			onclick={choose}>
 			{#if chosen}<Check class="size-4" />{:else}<Circle class="size-4 text-muted-foreground" />{/if}
 			{theme.name}

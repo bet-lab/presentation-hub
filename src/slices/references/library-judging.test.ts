@@ -66,6 +66,29 @@ it('저장하는 동안에도 다음 항목을 바로 판정하고, 뒤에서 �
 	expect(showFailure).not.toHaveBeenCalled();
 });
 
+it('실패한 참고가 지금 보는 묶음에 없으면, 알림의 「열기」는 묶음을 비우고 그 참고를 연다', async () => {
+	showFailure.mockClear();
+	const gate = Promise.withResolvers<void>();
+	const set = (id: string, item: string) => ({ id, about: [], name: id, members: [{ item }] });
+	const { click, go, query, target } = await showLibrary(items, 'set=a&item=site-0', (url, init) => {
+		if (init?.method === 'PUT') return gate.promise.then(() => Response.json({ message: '저장 오류' }, { status: 503 }));
+		if (url !== '/api/library') return undefined;
+		return Response.json({
+			items, reasons: { v: 1, like: [], dislike: [] }, sets: [set('a', 'site-0'), set('b', 'site-1')], statements: [], statementTags: [],
+			writable: true, fileTags: items.map(({ id }) => ({ path: 'items/' + id, tag: '"' + 'a'.repeat(64) + '"' }))
+		});
+	});
+	const mark = () => part(target, '[aria-labelledby="library-mark-heading"]');
+	await click('싫어요', mark());
+	await click('판정 저장');
+	await go('set=b');
+	gate.resolve();
+	await vi.waitFor(() => { expect(showFailure).toHaveBeenCalledOnce(); });
+	showFailure.mock.lastCall?.[1]();
+	await vi.waitFor(() => { expect(query()).toEqual({ item: 'site-0' }); });
+	expect(mark().textContent).toContain('저장 오류');
+});
+
 it('새 항목은 본문의 처음부터 보인다', async () => {
 	const { click, target } = await showLibrary(items, 'item=site-0');
 	const content = part(target, '.library-detail-content');

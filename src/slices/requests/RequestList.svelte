@@ -94,6 +94,8 @@
 
 	/** 거두는 동안 다른 화면으로 떠났을 수 있어, 알림에서 이 요청을 열 때는 주소로 간다. */
 	function remove(row: RequestRow) {
+		// 상세를 닫지 않으면 거둔 요청의 번호가 주소와 방문 기록에 남는다.
+		if (selected?.file === row.file) void close();
 		const page = base + (row.workspace === null ? '' : '/w/' + encodeURIComponent(row.workspace)) + '/requests';
 		void withdraw(row, {
 			// eslint-disable-next-line svelte/no-navigation-without-resolve -- page includes the configured base and workspace.

@@ -41,11 +41,11 @@
 	<div class="flex flex-wrap items-center gap-1">
 		{#if pictures.length > 1}
 			<!-- design-lint: arrow-only — 이전 쪽으로 넘기는 단추. 이름은 aria-label 이 말한다 -->
-			<Button variant="ghost" size="icon" class="[@media(hover:none)]:min-w-11" aria-label="이전 쪽"
+			<Button variant="ghost" size="icon" class="[@media(hover:none)]:size-11" aria-label="이전 쪽"
 				disabled={page <= 1} onclick={() => choose(page - 1)}><ChevronLeftIcon /></Button>
 			<span class="min-w-14 text-center tabular-nums" aria-live="polite">{page} / {pictures.length}쪽</span>
 			<!-- design-lint: arrow-only — 다음 쪽으로 넘기는 단추. 이름은 aria-label 이 말한다 -->
-			<Button variant="ghost" size="icon" class="[@media(hover:none)]:min-w-11" aria-label="다음 쪽"
+			<Button variant="ghost" size="icon" class="[@media(hover:none)]:size-11" aria-label="다음 쪽"
 				disabled={page >= pictures.length} onclick={() => choose(page + 1)}><ChevronRightIcon /></Button>
 		{/if}
 		{@render children?.()}
