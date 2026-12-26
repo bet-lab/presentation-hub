@@ -40,7 +40,11 @@ async function half(page: Page, info: TestInfo, name: string) {
 			motion.pause();
 			motion.currentTime = 500;
 			await motion.ready;
-			return { state, sampled, at: Number(motion.currentTime) };
+			const at = Number(motion.currentTime);
+			// 브라우저는 움직이는 점을 따로 그려 두고 늘려 쓴다. 그려 둔 때에 따라 가장자리가 달라지므로 이 시각의 모양으로 새로 그리게 한다.
+			const { opacity, transform } = getComputedStyle(node);
+			Object.assign((node as HTMLElement).style, { animation: 'none', opacity, transform });
+			return { state, sampled, at };
 		});
 		await writeFile(info.outputPath(name + '-pulse.json'), JSON.stringify(timing) + '\n');
 		expect(timing).toMatchObject({ state: 'running', at: 500 });

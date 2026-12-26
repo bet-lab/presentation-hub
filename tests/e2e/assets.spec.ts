@@ -284,7 +284,8 @@ test('입력 중 다른 탭에서 원본이 바뀌어도 이전 태그로 거절
 	const reply = page.waitForResponse((r) => r.url().includes('/api/assets/'));
 	await button(page, '애셋 저장').click();
 	expect((await reply).status()).toBe(412);
-	await expect(page.getByRole('alert')).toContainText('원본이 바뀌었거나');
+	// 연결이 끊긴 사이에 라이브 상태를 처음 확인하면 그 알림도 함께 떠 있다.
+	await expect(page.getByRole('alert').filter({ hasText: '원본이 바뀌었거나' })).toBeVisible();
 	await expect(field).toHaveValue('글자');
 	const leaving = page.waitForEvent('dialog');
 	const click = page.getByRole('link', { name: '원본 보기' }).click();
