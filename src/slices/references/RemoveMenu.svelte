@@ -44,7 +44,7 @@
 	</DropdownMenu.Trigger>
 	<DropdownMenu.Content align="end" class={['outline-none', users ? 'w-64' : 'w-32']} aria-describedby={users ? reason : undefined}
 		onCloseAutoFocus={(event) => { if (picked) event.preventDefault(); }}>
-		<DropdownMenu.Item variant="destructive" class="[@media(hover:none)]:h-11" disabled={!!users} onSelect={pick}>지우기</DropdownMenu.Item>
-		{#if users}<p id={reason} class="px-2 pt-0.5 pb-1.5 text-xs/relaxed wrap-anywhere break-keep text-muted-foreground">{users}에서 쓰고 있어 지울 수 없습니다.</p>{/if}
+		<DropdownMenu.Item variant="destructive" class="[@media(hover:none)]:h-11" disabled={!!users} onSelect={pick}>삭제</DropdownMenu.Item>
+		{#if users}<p id={reason} class="px-2 pt-0.5 pb-1.5 text-xs/relaxed wrap-anywhere break-keep text-muted-foreground">{users}에서 쓰고 있어 삭제할 수 없습니다.</p>{/if}
 	</DropdownMenu.Content>
 </DropdownMenu.Root>

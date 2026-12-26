@@ -41,7 +41,7 @@
 			{theme.name}
 		</button>
 		<span class="text-2xs text-muted-foreground">{statuses[theme.status]}</span>
-		{#if unsaved}<span class="text-2xs font-medium" data-unsaved>판정 {unsaved}</span>{/if}
+		{#if unsaved}<span class="text-2xs font-medium" data-unsaved>평가 {unsaved}</span>{/if}
 		{@render copyButton(theme)}
 		{@render use(theme)}
 		<Button variant="outline" class="ml-auto" data-expand={theme.id} id={'expand-' + theme.id} disabled={!visible.length}

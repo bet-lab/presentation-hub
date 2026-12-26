@@ -218,7 +218,7 @@ describe('지난 판을 보는 동안 막히는 동작', () => {
 	it('파일을 고르지 않는다', async () => {
 		const t = await tab();
 		t.peek(peek);
-		expect(await t.actions.media(new File(['그림'], 'a.png'))).toEqual({ ok: false, message: '지난 판을 보고 있어 파일을 넣지 않았습니다.' });
+		expect(await t.actions.media(new File(['그림'], 'a.png'))).toEqual({ ok: false, message: '이력을 보고 있어 파일을 넣지 않았습니다.' });
 	});
 
 	it.each([
@@ -261,7 +261,7 @@ describe('지난 판을 보는 동안 막히는 동작', () => {
 		await vi.waitFor(() => { expect(t.requests.at(-1)?.url).toContain('/media?'); });
 		t.peek(peek);
 		reply.resolve(Response.json({ missing: [] }));
-		await vi.waitFor(() => { expect(t.notify).toHaveBeenCalledExactlyOnceWith('지난 판을 보고 있어 붙여넣지 않았습니다. 지금 판에서 다시 붙여넣으세요.'); });
+		await vi.waitFor(() => { expect(t.notify).toHaveBeenCalledExactlyOnceWith('이력을 보고 있어 붙여넣지 않았습니다. 지금 덱으로 돌아와 다시 붙여넣으세요.'); });
 		untouched(t);
 	});
 

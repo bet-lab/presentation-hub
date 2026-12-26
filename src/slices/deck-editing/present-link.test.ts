@@ -38,7 +38,7 @@ describe('보던 자리의 정지 자리 번호', () => {
 		['두 멈춤점 사이', { segment: 'b', progress: 0.7 }, 2],
 		['구간의 끝', { segment: 'b', progress: 1 }, 3],
 		['들어오는 전환', { segment: 'c', t: 0.5 }, 4],
-		['지운 구간', { segment: 'gone', beat: 1 }, 0],
+		['삭제한 슬라이드', { segment: 'gone', beat: 1 }, 0],
 		['빈 덱', null, 0]
 	])('%s', (_name, target, at) => {
 		expect(stopAt({ deck: talk, generation, target })).toBe(at);
@@ -123,7 +123,7 @@ describe('편집하던 덱의 발표', () => {
 		await openPresent(actions, 'start', open);
 		expect(open).not.toHaveBeenCalled();
 		expect(actions.notify.mock.calls).toEqual([
-			['지난 판을 보고 있어 발표를 열지 않았습니다. 지금 판으로 돌아온 뒤 다시 여세요.'], ['구간이 없어 발표를 열지 않았습니다.']
+			['이력을 보고 있어 발표를 열지 않았습니다. 지금 덱으로 돌아온 뒤 다시 여세요.'], ['슬라이드가 없어 발표를 열지 않았습니다.']
 		]);
 	});
 });

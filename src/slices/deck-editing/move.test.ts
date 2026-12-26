@@ -53,7 +53,7 @@ it('4xx만 두 덱이 그대로라고 답하고, 나머지는 결과를 모른�
 		[Response.json({ message }, { status: 412 }), refused([], message)],
 		[Response.json({ changed: 'to', message }, { status: 412 }), refused([], message)],
 		[Response.json({ message, issues: [] }, { status: 422 }), refused([], message)],
-		[new Response('<html>', { status: 403 }), refused([], '구간을 옮기지 못했습니다.')],
+		[new Response('<html>', { status: 403 }), refused([], '슬라이드를 옮기지 못했습니다.')],
 		[Response.json({ message }, { status: 503 }), { state: 'unknown' }],
 		[new Error('끊김'), { state: 'unknown' }],
 		[new Response(null, { status: 204 }), { state: 'unknown' }],
@@ -75,7 +75,7 @@ it('보내기 전에 막을 수 있는 것은 보내지 않고, 보낸 뒤 그�
 	for (const wrong of [
 		{ etag: '*' }, { to: { id: 'other', etag: '' } }, { to: { id: 'demo', etag: tag('b') }, deck: deck('demo') }, { to: { id: '..', etag: tag('b') } },
 		{ workspace: '..' }, { from: deck('other') }, { deck: deck('demo') }
-	]) expect(await moveDecks({ ...input, ...wrong })).toEqual({ state: 'refused', changed: [], message: '구간을 옮기지 못했습니다.' });
+	]) expect(await moveDecks({ ...input, ...wrong })).toEqual({ state: 'refused', changed: [], message: '슬라이드를 옮기지 못했습니다.' });
 	expect(calls).toHaveLength(0);
 	const gate = Promise.withResolvers<Response>();
 	const leaving = moveDecks({ ...input, request: () => gate.promise });

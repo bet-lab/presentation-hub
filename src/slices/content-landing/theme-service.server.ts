@@ -26,7 +26,7 @@ export async function rejectedThemeReview(writer: WriteTarget, commit: string, p
 	const issues = ports.read([...files.library, ...files.themes]).issues.map(({ file, path, rule }) => ({ file, path, rule }));
 	if (!issues.length) return null;
 	const { file, path } = issues[0];
-	return Response.json({ message: '참조를 확인해 주세요. ' + file + (path ? '#' + path : ''), issues }, {
+	return Response.json({ message: '가리키는 자료를 확인해 주세요. ' + file + (path ? '#' + path : ''), issues }, {
 		status: 422, headers: responseHeaders()
 	});
 }

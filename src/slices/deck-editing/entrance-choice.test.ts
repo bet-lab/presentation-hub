@@ -49,7 +49,7 @@ describe('고른 구간의 전환', () => {
 	it('첫 구간과 장면이 없거나 더 새 판인 구간을 빼고, 시간과 이징을 지킨 채 연산 하나로 바꾼다', () => {
 		const { part, commit, enters, back, deck: now } = setup(['a', 'b', 'c', 'd', 'newer', 'gone']);
 		expect(receivers(part().view, 'fade').map(({ id }) => id)).toEqual(['b', 'c', 'd']);
-		expect(enterChosen(part(), 'fade')).toBe('구간 2개를 「페이드」 전환으로 바꿨습니다. 이 전환을 쓸 수 없는 3개는 그대로입니다.');
+		expect(enterChosen(part(), 'fade')).toBe('슬라이드 2장을 「페이드」 전환으로 바꿨습니다. 이 전환을 쓸 수 없는 3장은 그대로입니다.');
 		expect(commit).toHaveBeenCalledTimes(1);
 		expect(enters()).toEqual([undefined, { kind: 'fade', dur: 700, ease: 'linear' }, { kind: 'fade' }, { kind: 'fade' }, undefined, undefined]);
 		back();
@@ -59,7 +59,7 @@ describe('고른 구간의 전환', () => {
 	it('이어 가기는 앞의 같은 묶음 구간이 멈춘 자리에서 이어지는 것에만 준다', () => {
 		const { part, enters } = setup(['b', 'c', 'd']);
 		expect(receivers(part().view, 'continue').map(({ id }) => id)).toEqual(['c']);
-		expect(enterChosen(part(), 'continue')).toBe('구간 1개를 「이어 가기」 전환으로 바꿨습니다. 이 전환을 쓸 수 없는 2개는 그대로입니다.');
+		expect(enterChosen(part(), 'continue')).toBe('슬라이드 1장을 「이어 가기」 전환으로 바꿨습니다. 이 전환을 쓸 수 없는 2장은 그대로입니다.');
 		expect(enters()[2]).toEqual({ kind: 'continue' });
 		expect(receivers(setup(['d']).part().view, 'continue')).toEqual([]);
 	});

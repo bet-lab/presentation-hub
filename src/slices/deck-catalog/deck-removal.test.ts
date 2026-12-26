@@ -11,7 +11,7 @@ vi.mock('$hub-ui/parts/failure-toast.ts', () => ({ showFailure }));
 vi.mock('$hub-ui/parts/result-toast.ts', () => ({ showResult, showWorking: vi.fn(), hideResult }));
 
 const etag = '"' + 'a'.repeat(64) + '"';
-const reason = '외부 변경이나 중단 기록을 먼저 확인해 주세요.';
+const reason = '허브 밖에서 바뀐 파일이나 중단 기록을 먼저 확인해 주세요.';
 const reload = vi.fn(async () => {});
 const fetch = vi.fn();
 let detach: () => void;
@@ -86,7 +86,7 @@ it('최종본을 지우고 되돌릴 때는 덱이 아니라 최종본이라고 
 	const seen = vi.fn(async () => {});
 	const leave = attachList(shelf, seen);
 	await removeDeck({ id: 'talk', name: '학회 발표', etag, workspace: shelf, what: '최종본', ports });
-	expect(showResult.mock.calls[0]?.[0]).toBe('「학회 발표」 최종본을 지웠습니다.');
+	expect(showResult.mock.calls[0]?.[0]).toBe('「학회 발표」 최종본을 삭제했습니다.');
 	expect(isHidden('talk', shelf)).toBe(true);
 	expect(isHidden('talk', undefined)).toBe(false);
 	expect([seen.mock.calls.length, reload.mock.calls.length]).toEqual([1, 0]);

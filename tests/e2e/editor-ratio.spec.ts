@@ -58,8 +58,8 @@ test('화면 비율을 바꾸면 끝까지 찬 구간만 다시 그리고, 되�
 		await expect(radio(ratio(tab), changed ? '16:10' : '16:9')).toBeChecked();
 		await expect(fits(tab)).toHaveCount(changed ? 1 : 0);
 		if (!changed) return;
-		await expect(fits(tab)).toContainText('16:9로 만든 구간 2개');
-		await expect(radio(fits(tab), '구간마다 맞춤')).toBeChecked();
+		await expect(fits(tab)).toContainText('16:9로 만든 슬라이드 2장');
+		await expect(radio(fits(tab), '슬라이드마다 맞춤')).toBeChecked();
 		await expect(fits(tab)).toContainText('1개는 모양 그대로 가운데에 놓고, 그림이 화면 끝에 닿는 1개는 다시 그립니다.');
 	});
 });
@@ -71,7 +71,7 @@ test('찾는 중에 취소하거나 덱을 고치면 비율을 바꾸지 않는�
 	const next = radio(ratio(page), '16:10');
 	await next.click();
 	const stop = button(searching(page), '취소');
-	await expect(searching(page)).toContainText(/그림이 화면 끝에 닿는 구간을 찾는 중입니다\.\s*0\/2/);
+	await expect(searching(page)).toContainText(/그림이 화면 끝에 닿는 슬라이드를 찾는 중입니다\.\s*0\/2/);
 	await expect.poll(count, wait).toBe(2);
 	await expect(next).toBeDisabled();
 	await expect(stop).toBeFocused();
@@ -161,8 +161,8 @@ test('찾는 동안 연 설정 창과 적던 값은 비율이 바뀐 뒤에도 �
 	await settings(page);
 	await radio(ratio(page), '16:10').click();
 	await expect.poll(count, wait).toBe(2);
-	await button(page, '구간 설정').click();
-	const dialog = page.getByRole('dialog', { name: '구간 설정' });
+	await button(page, '슬라이드 설정').click();
+	const dialog = page.getByRole('dialog', { name: '슬라이드 설정' });
 	await dialog.getByLabel('범위 시작').fill('10');
 	await controls.save('setCanvas', async () => { release(); }, (_, deck) => {
 		expect(deck.canvas.h).toBe(800);
@@ -186,7 +186,7 @@ test('찾는 동안 그리던 요청 영역도 어긋날 수 있는 자리로 �
 	await expect(button(page, '영역 확정')).toBeEnabled();
 	await controls.save('setCanvas', async () => {
 		release();
-		await expect(page.getByText('열린 요청 1건의 자리가 어긋날 수 있습니다.')).toBeVisible(wait);
+		await expect(page.getByText('열린 요청 1건이 가리키는 위치가 어긋날 수 있습니다.')).toBeVisible(wait);
 	}, (_, deck) => {
 		expect(deck.canvas.h).toBe(800);
 		return Promise.resolve();
@@ -243,7 +243,7 @@ test('그림을 다 읽지 못하면 모두 모양 그대로 두고 알린다', 
 	await settings(page);
 	await controls.save('setCanvas', async () => {
 		await radio(ratio(page), '16:10').click();
-		await expect(page.getByText('그림을 다 확인하지 못해 모두 만든 모양 그대로 두었습니다. 아래에서 구간마다 고칠 수 있습니다.')).toBeVisible(wait);
+		await expect(page.getByText('그림을 다 확인하지 못해 모두 만든 모양 그대로 두었습니다. 아래에서 슬라이드마다 고칠 수 있습니다.')).toBeVisible(wait);
 	}, (_, deck) => {
 		expect(made(deck)).toEqual({ 'local-rule': wide, whole: wide });
 		return Promise.resolve();
@@ -257,19 +257,19 @@ test('구간 하나의 화면 맞춤을 바꾸면 이어진 구간이 함께 바
 		for (const segment of deck.segments) segment.canvas = { w: 1280, h: 720 };
 	});
 	const panel = page.locator('[data-segment-fit]');
-	await expect(panel).toContainText('16:9로 만든 구간입니다. 이어진 구간이 함께 바뀝니다.');
+	await expect(panel).toContainText('16:9로 만든 슬라이드입니다. 이어진 슬라이드가 함께 바뀝니다.');
 	await controls.roundTrip('setFit', () => radio(panel, '다시 그리기').click(), async (tab, deck, changed) => {
 		const redraw = { ...wide, fit: 'redraw' };
 		expect(made(deck)).toEqual({ 'board-rules': changed ? redraw : wide, 'local-rule': wide, 'rule-30': wide, 'board-life': changed ? redraw : wide });
 		await expect(radio(tab.locator('[data-segment-fit]'), changed ? '다시 그리기' : '모양 그대로')).toBeChecked();
 	});
 	await select(page, 'rule-30');
-	await expect(panel).toContainText('16:9로 만든 구간입니다.');
-	await expect(panel).not.toContainText('이어진 구간이');
+	await expect(panel).toContainText('16:9로 만든 슬라이드입니다.');
+	await expect(panel).not.toContainText('이어진 슬라이드가');
 
 	// 단추 묶음은 첫 단추로 들어가 화살표로 옮기고 Enter로 고른다
 	await settings(page);
-	await tabTo(page, radio(fits(page), '구간마다 맞춤'));
+	await tabTo(page, radio(fits(page), '슬라이드마다 맞춤'));
 	await page.keyboard.press('ArrowRight');
 	await page.keyboard.press('ArrowRight');
 	await expect(radio(fits(page), '다시 그리기')).toBeFocused();
@@ -327,7 +327,7 @@ test('화면의 자리를 가리키는 열린 요청이 있으면 비율을 바�
 	await settings(page);
 	await controls.save('setCanvas', async () => {
 		await radio(ratio(page), '16:10').click();
-		await expect(page.getByText('열린 요청 1건의 자리가 어긋날 수 있습니다.')).toBeVisible(wait);
+		await expect(page.getByText('열린 요청 1건이 가리키는 위치가 어긋날 수 있습니다.')).toBeVisible(wait);
 	}, (_, deck) => {
 		expect(deck.canvas.h).toBe(800);
 		return Promise.resolve();

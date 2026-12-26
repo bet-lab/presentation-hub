@@ -29,8 +29,8 @@ const KINDS = ['decks', 'build', 'library', 'requests', 'request-list'];
 const CLOSED = 2;
 /** 합치기 전의 검사는 덱이 많으면 몇 분 걸린다. */
 const LAND_LIMIT = 30 * 60_000;
-const UNREAD = '바뀐 구간을 읽지 못했습니다. 연결을 확인하고 다시 읽으세요.';
-const UNSURE = '합쳤는지 확인하지 못했습니다. 다시 읽은 목록에 바뀐 구간이 남아 있으면 아직 합치지 않은 것입니다.';
+const UNREAD = '바뀐 슬라이드를 읽지 못했습니다. 연결을 확인하고 다시 읽으세요.';
+const UNSURE = '합쳤는지 확인하지 못했습니다. 다시 읽은 목록에 바뀐 슬라이드가 남아 있으면 아직 합치지 않은 것입니다.';
 const LOST = '보낸 고칠 점이 저장됐는지 확인하지 못했습니다. 다시 보내기 전에 요청 목록에 같은 글이 있는지 확인하세요.';
 const LONG = '고칠 점이 너무 깁니다. 글을 줄이거나 나눠 보내세요. 쓴 글은 그대로 있습니다.';
 
@@ -198,7 +198,7 @@ export function createReview({ name, base, publish, openEvents, lost = [], reque
 	function placesOf(gone: readonly Gone[], notes: readonly NoteInput[]) {
 		const places = notes.filter(({ deck, segment }) => gone.some((place) => place.deck === deck && place.segment === segment))
 			.map(({ deck, number, title }) => `「${state.changes?.decks.find(({ id }) => id === deck)?.title ?? deck}」 ${number}번 「${title}」`);
-		return places.length ? ['찾지 못한 구간: ' + [...new Set(places)].join(', ')] : [];
+		return places.length ? ['찾지 못한 슬라이드: ' + [...new Set(places)].join(', ')] : [];
 	}
 
 	return {

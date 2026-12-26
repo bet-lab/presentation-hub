@@ -93,7 +93,7 @@
 					<!-- 제목이 한 줄인 카드와 두 줄인 카드가 한 줄에 서도 단추의 자리는 같다 -->
 					<div class="mt-auto flex min-w-0 items-center gap-2">
 						<p class="flex min-w-0 flex-1 items-center gap-x-3 text-2xs text-muted-foreground">
-							<span class="shrink-0 tabular-nums">구간 {deck.segmentCount}개</span>
+							<span class="shrink-0 tabular-nums">슬라이드 {deck.segmentCount}장</span>
 							{#if deck.canvas.h !== 720}<span class="shrink-0 tabular-nums">{canvasText(deck.canvas)}</span>{/if}
 							<FinalsLink id={deck.id} count={finalsOf(deck.id)} />
 						</p>

@@ -206,7 +206,7 @@ describe('선택한 갈래의 칸과 구간 안의 등장 번호', () => {
 			font: { kind: 'select', label: '글꼴', description: null, options: ['--font-heading'] },
 			ink: { kind: 'color', label: '색', description: null, options: COLORS }
 		},
-		constructor: { src: { kind: 'media', label: '매체', description: null, pixels: false } },
+		constructor: { src: { kind: 'media', label: '그림·영상', description: null, pixels: false } },
 		group: { items: { kind: 'list', description: null, item: { kind: 'variant', tag: 'style', label: '모양', description: null, cases: { dot: { show: beat } } } } }
 	} };
 	const scenes = readSceneMetas({ scenes: [{

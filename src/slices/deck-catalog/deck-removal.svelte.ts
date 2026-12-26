@@ -53,7 +53,7 @@ export async function removeDeck(target: Target): Promise<void> {
 	const notice = 'deck-removal:' + key;
 	hidden.set(key, { done: false });
 	forgetCreation(id, workspace);
-	showWorking(notice, `「${name}」 ${what}을 지우는 중입니다.`);
+	showWorking(notice, `「${name}」 ${what}을 삭제하는 중입니다.`);
 	const result = await ports.deleteDeckFile({ id, workspace, etag });
 	const reload = lists.get(spaceOf(workspace));
 	if (!result.ok) {
@@ -65,7 +65,7 @@ export async function removeDeck(target: Target): Promise<void> {
 		return;
 	}
 	hidden.set(key, { done: true });
-	showResult(`「${name}」 ${what}을 지웠습니다.`, {
+	showResult(`「${name}」 ${what}을 삭제했습니다.`, {
 		id: notice, action: { label: '되돌리기', run: () => void restoreDeck(target, result.commit) }
 	});
 	await reload?.();

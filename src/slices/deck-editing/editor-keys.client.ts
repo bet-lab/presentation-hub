@@ -161,7 +161,7 @@ export function bindEditorKeys(
 		}
 		event.clipboardData.setData('text/plain', taken.text);
 		if (cut && event.clipboardData.getData('text/plain') !== taken.text) {
-			actions.notify('클립보드에 담지 못해 구간을 지우지 않았습니다.');
+			actions.notify('클립보드에 담지 못해 슬라이드를 삭제하지 않았습니다.');
 			return;
 		}
 		if (!cut || removeSelection({ view, actions })) clipped(taken);
@@ -185,7 +185,7 @@ export function bindEditorKeys(
 		const view = actions.current();
 		const after = pressed.chosen.at(-1) ?? null;
 		if (!view.writable) {
-			refused = view.peek ? '지난 판을 보고 있어 붙여넣지 않았습니다. 지금 판에서 다시 붙여넣으세요.' : '저장이 잠겨 붙여넣지 않았습니다. 다시 붙여넣으세요.';
+			refused = view.peek ? '이력을 보고 있어 붙여넣지 않았습니다. 지금 덱으로 돌아와 다시 붙여넣으세요.' : '저장이 잠겨 붙여넣지 않았습니다. 다시 붙여넣으세요.';
 			return;
 		}
 		let end = after;

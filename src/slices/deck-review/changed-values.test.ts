@@ -52,7 +52,7 @@ describe('내용', () => {
 				{ label: '간격', before: '8 px', after: '12 px' },
 				{ label: '어두운 바탕', before: '꺼짐', after: '켜짐' },
 				{ label: '색', before: '강조', after: 'muted' },
-				{ label: '나타나는 때', before: '도착', after: '멈춤점 2' }
+				{ label: '나타나는 때', before: '첫 화면', after: '3번째 화면' }
 			]);
 	});
 
@@ -71,12 +71,12 @@ describe('내용', () => {
 		expect(props({ boxes: [kept, { type: 'text', text: '앞', size: 20 }] }, { boxes: [kept, { type: 'text', text: '앞', size: 32 }] }))
 			.toEqual([{ label: '상자 2 · 크기', before: '20', after: '32' }]);
 		expect(props({ boxes: [{ type: 'text', text: '앞', size: 20 }] }, { boxes: [{ type: 'image', src: 'media:a' }] }))
-			.toEqual([{ label: '상자 1', before: '앞 · 20', after: '매체' }]);
+			.toEqual([{ label: '상자 1', before: '앞 · 20', after: '그림·영상' }]);
 	});
 
 	it('매체와 이름 모르는 칸도 값이 달라졌다고 적고, 칸의 영어 이름을 보이지 않는다', () => {
-		expect(props({ picture: 'media:a' }, { picture: 'media:b' })).toEqual([{ label: '그림', before: '이전 매체', after: '새 매체' }]);
-		expect(props({ picture: '' }, { picture: 'media:b' })).toEqual([{ label: '그림', before: null, after: '매체' }]);
+		expect(props({ picture: 'media:a' }, { picture: 'media:b' })).toEqual([{ label: '그림', before: '이전 파일', after: '새 파일' }]);
+		expect(props({ picture: '' }, { picture: 'media:b' })).toEqual([{ label: '그림', before: null, after: '그림·영상' }]);
 		expect(props({ hidden: { x: 1 } }, { hidden: { x: 2 } })).toEqual([{ label: '내용', before: '1', after: '2' }]);
 	});
 });
@@ -117,31 +117,31 @@ describe('내용 밖의 까닭', () => {
 		]);
 	});
 
-	it('비율, 전환, 묶음, 출처, 쪽 틀을 적는다', () => {
+	it('비율, 전환, 이어진 슬라이드, 출처, 쪽 번호를 적는다', () => {
 		expect(values({}, { canvas: { w: 1280, h: 720 } })).toEqual([{ label: '화면 맞춤', before: '덱의 비율', after: '16:9로 만든 모양 그대로' }]);
 		expect(values({ canvas: { w: 1280, h: 720 } }, { canvas: { w: 1280, h: 720, fit: 'redraw' } }))
 			.toEqual([{ label: '화면 맞춤', before: '16:9로 만든 모양 그대로', after: '덱의 비율로 다시 그리기' }]);
 		expect(values({}, { enter: { kind: 'morph', dur: 800, ease: 'linear' } })).toEqual([{ label: '들어오는 전환', before: '바로 바꾸기', after: '모핑 · 0.8초 · linear' }]);
 		expect(values({}, { part: 'a', source: '통계청', pageFrame: false })).toEqual([
-			{ label: '이어진 구간', before: null, after: '같은 그림에서 이어짐' }, { label: '출처', before: null, after: '통계청' },
-			{ label: '쪽 틀', before: '덱 설정을 따름', after: '이 구간만 끔' }
+			{ label: '이어진 슬라이드', before: null, after: '같은 그림에서 이어짐' }, { label: '출처', before: null, after: '통계청' },
+			{ label: '쪽 번호와 출처', before: '덱 설정을 따름', after: '이 슬라이드만 끔' }
 		]);
 	});
 
 	it('멈춤점의 자리와 시간, 범위를 적는다', () => {
 		expect(values({ beats: [{ at: 0.3 }] }, { beats: [{ at: 0.3 }, { at: 0.725 }], range: [0, 0.8] })).toEqual([
-			{ label: '구간 범위', before: '0%–100%', after: '0%–80%' }, { label: '멈춤점', before: '1개 · 30%', after: '2개 · 30%, 72.5%' }
+			{ label: '슬라이드 범위', before: '0%–100%', after: '0%–80%' }, { label: '멈춤 지점', before: '1개 · 30%', after: '2개 · 30%, 72.5%' }
 		]);
 		expect(values({ beats: [{ at: 0.3 }] }, { beats: [{ at: 0.3, dur: 600, ease: 'ease', auto: 2000 }] }))
-			.toEqual([{ label: '멈춤점 1', before: '기본값', after: '이동 0.6초 · 이징 ease · 자동 넘김 2초' }]);
+			.toEqual([{ label: '2번째 화면', before: '기본값', after: '이동 0.6초 · 이징 ease · 자동 넘김 2초' }]);
 	});
 
 	it('노트는 구간의 것과 멈춤점의 것을 가른다. 멈춤점을 더해 밀린 노트는 적지 않는다', () => {
 		expect(values({ notes: '앞', beats: [{ at: 0.5, notes: '가' }] }, { notes: '뒤', beats: [{ at: 0.5, notes: '나' }] })).toEqual([
-			{ label: '구간 노트', before: '앞', after: '뒤' }, { label: '멈춤점 1 노트', before: '가', after: '나' }
+			{ label: '슬라이드 노트', before: '앞', after: '뒤' }, { label: '2번째 화면 노트', before: '가', after: '나' }
 		]);
 		expect(values({ beats: [{ at: 0.5, notes: '가' }] }, { beats: [{ at: 0.2 }, { at: 0.5, notes: '가' }] }))
-			.toEqual([{ label: '멈춤점', before: '1개 · 50%', after: '2개 · 20%, 50%' }]);
+			.toEqual([{ label: '멈춤 지점', before: '1개 · 50%', after: '2개 · 20%, 50%' }]);
 	});
 
 	it('버전은 쓰는 것과 이름의 목록을 적고, 이름표가 그대로면 쓰지 않는 버전의 내용이 달라졌다고 적는다', () => {
@@ -158,11 +158,11 @@ describe('내용 밖의 까닭', () => {
 	it('까닭이 버전이 아니면 양쪽에서 고친 구간에도 쓰지 않는 버전의 내용이 달라졌다고 적지 않는다', () => {
 		const side = (notes: string) => ({ number: 1, segment: segment({ notes, takes: [{ id: 'a', name: '버전 1' }, { id: 'b', name: '버전 2', use: true }] }) });
 		expect(changedValues({ moved: false, both: true, causes: ['notes'], now: side('앞'), next: side('뒤') }, scenes, names))
-			.toEqual([{ label: '구간 노트', before: '앞', after: '뒤' }]);
+			.toEqual([{ label: '슬라이드 노트', before: '앞', after: '뒤' }]);
 	});
 
 	it('번호는 옮긴 구간에만 적는다. 앞이 늘어 밀린 구간에는 적지 않는다', () => {
-		expect(values({}, {}, [2, 5], true)).toEqual([{ label: '자리', before: '2번째', after: '5번째' }]);
+		expect(values({}, {}, [2, 5], true)).toEqual([{ label: '순서', before: '2번째', after: '5번째' }]);
 		expect(values({}, {}, [2, 3])).toEqual([]);
 	});
 
@@ -176,9 +176,9 @@ describe('내용 밖의 까닭', () => {
 			next: { number: 1, segment: segment({ notes: '뒤' }) }
 		};
 		expect(changedValues({ ...row, both: false, causes: ['code', 'notes'] }, scenes, names)).toEqual([
-			{ label: '자리', before: '2번째', after: '1번째' }, { label: '구간 노트', before: '앞', after: '뒤' }
+			{ label: '순서', before: '2번째', after: '1번째' }, { label: '슬라이드 노트', before: '앞', after: '뒤' }
 		]);
-		expect(changedValues({ ...row, both: true, causes: ['notes'] }, scenes, names).map(({ label }) => label)).toEqual(['제목', '자리', '구간 노트']);
+		expect(changedValues({ ...row, both: true, causes: ['notes'] }, scenes, names).map(({ label }) => label)).toEqual(['제목', '순서', '슬라이드 노트']);
 	});
 
 	it('읽는 말로 가릴 수 없는 차이도 바뀌었다고 적는다', () => {

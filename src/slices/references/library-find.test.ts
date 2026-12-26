@@ -59,8 +59,8 @@ it('판정 전만 볼 때 판정을 저장해도 다음 항목으로 이어진�
 	const shown = () => [...target.querySelectorAll('[data-entry]')].map((one) => one.getAttribute('data-entry'));
 	await click(part(target, '[data-entry="site-a"]'));
 	await click('좋아요', part(target, '[aria-labelledby="library-mark-heading"]'));
-	await click('판정 저장');
-	await vi.waitFor(() => { expect(target.querySelector<HTMLSelectElement>('[aria-label="판정"]')?.textContent).toContain('판정 전 2'); });
+	await click('평가 저장');
+	await vi.waitFor(() => { expect(target.querySelector<HTMLSelectElement>('[aria-label="평가"]')?.textContent).toContain('평가 전 2'); });
 	expect(shown()).toEqual(['site-a', 'site-b', 'site-c']);
 	expect(target.textContent).toContain('항목 1 / 3');
 	await click('다음 항목');

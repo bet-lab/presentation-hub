@@ -159,7 +159,7 @@
 	function tagOf(id: string): string | { message: string } {
 		const same = (deck: { id: string }) => deck.id === id;
 		if (list?.unreadable.some(same)) return { message: '덱 파일을 읽을 수 없어 보관하지 않았습니다.' };
-		return list?.decks.find(same)?.tag ?? { message: '덱 목록에 이 덱이 없어 보관하지 않았습니다. 다른 곳에서 지웠는지 확인해 주세요.' };
+		return list?.decks.find(same)?.tag ?? { message: '덱 목록에 이 덱이 없어 보관하지 않았습니다. 다른 곳에서 삭제했는지 확인해 주세요.' };
 	}
 
 	/** 덱마다 보관한 최종본의 수. 최종본은 라이브에만 있고, 읽지 못했으면 적지 않는다 */
@@ -436,7 +436,7 @@
 		{:else if shown.decks.length + shown.unreadable.length === 0}
 			<div class={STATE} data-testid="deck-list-no-match">
 				<p class="text-sm font-semibold text-balance">검색 결과가 없습니다.</p>
-				<Button variant="outline" class="mt-1 [@media(hover:none)]:h-11" onclick={clearQuery}>필터 지우기</Button>
+				<Button variant="outline" class="mt-1 [@media(hover:none)]:h-11" onclick={clearQuery}>필터 해제</Button>
 			</div>
 		{:else if form === ListForm.TABLE}
 			<DeckTable list={shown} {sort} onsort={setSort} {...actions} />

@@ -29,7 +29,7 @@ export async function changeDeckTheme({ url, from, to }: ThemeChange, request: t
 		if (deck.theme !== from) return failed('다른 곳에서 이 덱의 테마를 바꿨습니다. 지금 쓰는 테마를 확인해 주세요.');
 		if (attempt === ATTEMPTS) break;
 		if (read?.headers.get('x-deck-writable') !== '1') {
-			return failed(read?.headers.get('x-deck-held') ? '외부 변경이 있어 저장을 잠시 멈췄습니다.' : '이 작업 공간에서는 덱을 저장할 수 없습니다.');
+			return failed(read?.headers.get('x-deck-held') ? '허브 밖에서 파일이 바뀌어 저장을 잠시 멈췄습니다.' : '여기에서는 덱을 저장할 수 없습니다.');
 		}
 		const answer = await request(url, {
 			method: 'PUT', redirect: 'error', body: JSON.stringify({ ...deck, theme: to }),

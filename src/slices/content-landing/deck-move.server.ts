@@ -16,7 +16,7 @@ export async function moveSegments(
 	const input = await conditionalJson(request, BODY_LIMIT, access.localOrigin);
 	if (input instanceof Response) return input;
 	const body = uniqueLibraryFields(input.text) ? readDeckMove(JSON.parse(input.text)) : null;
-	if (!body || body.to.id === id || ports.idIssue(body.to.id)) return refused(400, '옮길 두 덱과 구간 수를 확인해 주세요.');
+	if (!body || body.to.id === id || ports.idIssue(body.to.id)) return refused(400, '옮길 두 덱과 슬라이드 수를 확인해 주세요.');
 	const { to, count, undo } = body;
 	const file = (deck: string) => 'decks/' + deck + '/deck.json';
 	const sides = [
@@ -60,7 +60,7 @@ export async function moveSegments(
 		// 후보를 검사하는 동안 허브 밖에서 커밋했다. 지금 HEAD를 읽지 못하면 여느 저장처럼 답한다.
 		const late = report.problem === 'conflict' && report.head === head ? await changedIn().catch(() => null) : null;
 		if (late) return late;
-		const failed = saveProblem(access, head, report, name, '내용 검사를 통과하지 못해 구간을 옮기지 않았습니다.');
+		const failed = saveProblem(access, head, report, name, '내용 검사를 통과하지 못해 슬라이드를 옮기지 않았습니다.');
 		if (failed) return failed;
 		if (name !== undefined) ports.workspaceSaved(name);
 		return Response.json({ commit: report.head, from: { etag: from }, to: { etag: received } }, { headers: responseHeaders() });

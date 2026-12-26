@@ -80,7 +80,7 @@
 	/** 단추와 팔레트, B 단축키가 같은 덱과 같은 확정 진행도를 사용한다. 단추가 꺼진 자리에서 키로 불렀으면 단추 옆의 이유를 알린다. */
 	export function addBeat(): void {
 		if (!segment || grab || !sameSelection(view, actions.current())) return;
-		if (refusal) showResult('멈춤점을 넣지 못했습니다. ' + refusal, { id: 'add-beat' });
+		if (refusal) showResult('멈춤 지점을 추가하지 못했습니다. ' + refusal, { id: 'add-beat' });
 		if (!canAdd) return;
 		const added = insertBeat(segment, position);
 		if (!added) return;
@@ -287,9 +287,9 @@
 
 {#if segment && target}
 	<section bind:this={section} class={['@container flex min-w-0 shrink-0 border-t bg-background text-xs', folded ? 'folded' : 'flex-col p-3']}
-		aria-label="시간축" data-scrub data-value={value} data-folded={folded || undefined}>
+		aria-label="타임라인" data-scrub data-value={value} data-folded={folded || undefined}>
 		<div class="head flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-			<h2 class="font-semibold">{transition ? '진입 전환' : folded ? '진행도' : '진행도와 멈춤점'}</h2>
+			<h2 class="font-semibold">{transition ? '슬라이드 전환' : folded ? '진행도' : '멈춤 지점'}</h2>
 			{#if transition}
 				<ToggleGroup.Root type="single" variant="outline" spacing={1} class="mr-auto flex-wrap @max-[34rem]:order-last @max-[34rem]:w-full"
 					aria-label="전환 종류" data-kinds disabled={!available || !!grab} bind:value={() => kind, pickKind}>
@@ -302,7 +302,7 @@
 		</div>
 		<div class="track px-6" bind:this={track} data-timeline>
 			{#if !transition && !folded}
-				<div class="relative mt-1" style:height={rows * 46 + 'px'} role="group" aria-label="멈춤점 손잡이" data-handle-lane>
+				<div class="relative mt-1" style:height={rows * 46 + 'px'} role="group" aria-label="멈춤 지점 손잡이" data-handle-lane>
 					{#each marks as mark (mark.index)}
 						<BeatHandle {mark} dragging={grab?.index === mark.index} chosen={selected === mark.index}
 							onkeydown={(event) => key(event, mark.index)} onpointerdown={(event) => begin(event, mark.index)}
@@ -340,19 +340,19 @@
 		</div>
 		<div class="actions mt-2 flex flex-wrap items-center gap-1" data-beat-actions>
 			{#if transition}
-				<Button variant="outline" size="sm" disabled={!!grab} onclick={() => look({ beat: 0 })}>도착 화면</Button>
+				<Button variant="outline" size="sm" disabled={!!grab} onclick={() => look({ beat: 0 })}>첫 화면</Button>
 				{#if kind !== 'cut'}
 					<TimelineSettings {view} {actions} mode="transition" disabled={!!grab || !available} />
 				{/if}
 			{:else}
 				<!-- 이유는 두 줄까지 단추의 높이 안에서 꺾이고, 나머지 단추는 오른쪽 끝에 서서 이유가 사라져도 움직이지 않는다 -->
 				<div class="add flex min-w-0 items-center gap-2 @min-[34rem]:flex-1 @min-[34rem]:basis-40">
-					<Button variant="outline" size="sm" data-add-beat disabled={!canAdd || !!grab} aria-describedby={refusal ? uid : undefined} onclick={addBeat}>멈춤점 추가</Button>
+					<Button variant="outline" size="sm" data-add-beat disabled={!canAdd || !!grab} aria-describedby={refusal ? uid : undefined} onclick={addBeat}>멈춤 지점 추가</Button>
 					{#if refusal && !folded}<span class="-my-1 min-w-0 text-2xs leading-tight text-muted-foreground @max-[34rem]:hidden" aria-hidden="true">{refusal}</span>{/if}
 				</div>
 				{#if !folded}
 					<TimelineSettings {view} {actions} mode="beat" index={selected} disabled={!!grab || !available || !beats[selected]} />
-					<Button variant="ghost" size="sm" disabled={!!grab || !available || !beats[selected]} onclick={() => removeBeat(selected)}>멈춤점 삭제</Button>
+					<Button variant="ghost" size="sm" disabled={!!grab || !available || !beats[selected]} onclick={() => removeBeat(selected)}>멈춤 지점 삭제</Button>
 					{#if scene?.continuable}
 						<Button variant="ghost" size="sm" disabled={!!grab || !canSplit} onclick={split}>여기서 나누기</Button>
 					{/if}
@@ -364,13 +364,13 @@
 			{/if}
 		</div>
 		{#if grab?.index != null && beats[grab.index]}
-			<span class="sr-only" role="status">{percent(beats[grab.index].at)} 멈춤점 이동 중</span>
+			<span class="sr-only" role="status">{percent(beats[grab.index].at)} 멈춤 지점 이동 중</span>
 		{/if}
 		{#if !scene || scene.version < segment.sceneVersion}
-			<p class="mt-1 break-all text-warning">{!scene ? '없는 장면' : '더 새 판이 필요한 장면'} · {segment.scene}</p>
+			<p class="mt-1 break-all text-warning">{!scene ? '없는 장면' : '더 새로운 버전이 필요한 장면'} · {segment.scene}</p>
 		{/if}
 		{#if transition && view.preview?.result?.transition?.actual === 'morph'}
-			<p class={['break-all text-muted-foreground', note]}>모핑으로 연결한 앵커 · {view.preview.result.transition.matched.join(', ')}</p>
+			<p class={['break-all text-muted-foreground', note]}>모핑으로 이어지는 요소 · {view.preview.result.transition.matched.join(', ')}</p>
 		{/if}
 		{#each warnings as warning (warning)}
 			<p class={['break-words text-warning', note]} data-transition-warning>{warning}</p>

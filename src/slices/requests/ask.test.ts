@@ -17,7 +17,7 @@ describe('에이전트에게 보낼 말', () => {
 	it('라이브면 요청마다 자리와 글의 첫 줄, 읽을 명령을 먼저 남긴 것부터 적는다', () => {
 		expect(askText(null, [reading, board])).toBe([
 			'라이브의 열린 요청 2개를 처리하고, 요청마다 hub request reply 명령으로 답을 남겨 주세요.',
-			'1. 덱 · 작은 규칙 · 1번 규칙 · 멈춤점 2: 격자 가운데를',
+			'1. 덱 · 작은 규칙 · 1번 규칙 · 3번째 화면: 격자 가운데를',
 			`   hub request show ${idOf(1)} --deck demo`,
 			'2. 참고 · 묶음 · 무늬 읽기: 읽는 순서를 정리해 주세요.',
 			`   hub request show ${idOf(2)}`,

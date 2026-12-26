@@ -78,7 +78,7 @@ describe('비교', () => {
 
 	it('그림을 그린 두 세대를 싣고, 세대가 지금 파일의 것이 아니면 글이나 테마만 바뀐 실험도 막는다', async () => {
 		const { build, changes, edit } = await openChanges({ ...deck(segment('a'), segment('b')), theme: 'paper' }, { 'themes/paper/theme.css': ':root{}\n' });
-		const unread = [{ code: 'build', message: '실험의 장면을 아직 읽지 못해 어느 구간이 바뀌는지 확인하지 못했습니다. 잠시 뒤 다시 확인하세요.' }];
+		const unread = [{ code: 'build', message: '실험의 장면을 아직 읽지 못해 어느 슬라이드가 바뀌는지 확인하지 못했습니다. 잠시 뒤 다시 확인하세요.' }];
 		await edit({ [path]: format({ ...deck(segment('a', '실험'), segment('b')), theme: 'paper' }) });
 		expect(await changes()).toMatchObject({ blocks: [], built: { now: 'gen-live', next: 'gen-paper' } });
 		// 앞 세대로 그린 그림이 나오므로 바뀐 구간을 알아도 승인하게 두지 않는다.
@@ -311,7 +311,7 @@ describe('승인', () => {
 		await commitLive({ [axis]: lined('1', '라이브') });
 		const seen = await changes();
 		expect(codes(seen)).toEqual(['both']);
-		const unopened = '실험의 장면을 아직 읽지 못해 어느 구간이 바뀌는지 확인하지 못했습니다. 잠시 뒤 다시 확인하세요.';
+		const unopened = '실험의 장면을 아직 읽지 못해 어느 슬라이드가 바뀌는지 확인하지 못했습니다. 잠시 뒤 다시 확인하세요.';
 		for (const [state, text] of [
 			[{ broken: true }, unopened], [{ settled: false }, unopened], [{ failed: true }, '실험의 마지막 빌드가 실패했습니다.']
 		] as const) {
@@ -588,8 +588,8 @@ describe('돌려보내기', () => {
 		const parent = await tip();
 		expect(await back([note('b', '왜 지웠나요', 1), note('c', '멈춤점에 대한 글', 1)])).toMatchObject({ status: 201, body: { parent } });
 		expect((await requests()).map(({ target, text }) => ({ target, text }))).toEqual(expect.arrayContaining([
-			{ target: { segment: 'c' }, text: '지워진 구간 「둘째」(b)에 대한 요청입니다.\n\n왜 지웠나요' },
-			{ target: { segment: 'c' }, text: '실험에서 없어진 멈춤점에 대한 요청입니다.\n\n멈춤점에 대한 글' }
+			{ target: { segment: 'c' }, text: '삭제된 슬라이드 「둘째」(b)에 대한 요청입니다.\n\n왜 지웠나요' },
+			{ target: { segment: 'c' }, text: '실험에서 없어진 화면에 대한 요청입니다.\n\n멈춤점에 대한 글' }
 		]));
 	}, 60_000);
 

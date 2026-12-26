@@ -39,7 +39,7 @@
 			<p class="max-w-md break-keep text-balance text-muted-foreground">버렸거나 다른 기기에만 있는 실험일 수 있습니다. 버린 실험은 보관 기한 안에 되살릴 수 있습니다.</p>
 		{:else if lost instanceof MissingDeck}
 			<h2 class="text-sm font-semibold">{lost.workspace === null ? '없는 덱입니다.' : '이 실험에 없는 덱입니다.'}</h2>
-			<p class="max-w-md break-keep text-balance text-muted-foreground">지웠거나 주소가 바뀐 덱일 수 있습니다.</p>
+			<p class="max-w-md break-keep text-balance text-muted-foreground">삭제했거나 주소가 바뀐 덱일 수 있습니다.</p>
 		{:else}
 			<h2 class="text-sm font-semibold">없는 주소입니다.</h2>
 			<p class="max-w-md break-keep text-balance text-muted-foreground"><code class="wrap-anywhere">{page.url.pathname}</code> 에는 화면이 없습니다. 주소가 끝까지 맞는지 확인하세요.</p>

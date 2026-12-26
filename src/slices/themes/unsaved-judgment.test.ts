@@ -46,12 +46,12 @@ it('저장하는 동안 다른 테마로 넘어간 뒤 실패하면 그 테마�
 	await press('저장');
 	look('?theme=night');
 	await settle();
-	expect(target.querySelector('[data-theme-row="paper"] [data-unsaved]')?.textContent).toMatch(/^판정 저장/);
+	expect(target.querySelector('[data-theme-row="paper"] [data-unsaved]')?.textContent).toMatch(/^평가 저장/);
 	expect(showFailure).not.toHaveBeenCalled();
 	answer.resolve();
 	await vi.waitFor(() => { expect(showFailure).toHaveBeenCalledOnce(); });
 	const [message, open, action] = showFailure.mock.calls[0] ?? [];
-	expect([message, action]).toEqual(['「paper」의 판정을 저장하지 못했습니다. 저장 오류입니다.', '열기']);
+	expect([message, action]).toEqual(['「paper」의 평가를 저장하지 못했습니다. 저장 오류입니다.', '열기']);
 	open();
 	expect(moves.map((search) => new URLSearchParams(search).get('theme'))).toEqual(['paper']);
 });
@@ -62,5 +62,5 @@ it('저장한 적 없는 초안의 파일을 다시 읽지 못한 것은 저장�
 	warnUnsaved(themes[0], editor, () => {});
 	expect(showFailure).not.toHaveBeenCalled();
 	warnUnsaved(themes[0], { ...editor, remote: {} }, () => {});
-	expect(showFailure.mock.calls[0]?.[0]).toBe('「paper」의 판정을 저장하지 못했습니다. 다른 곳에서 먼저 바꿨습니다.');
+	expect(showFailure.mock.calls[0]?.[0]).toBe('「paper」의 평가를 저장하지 못했습니다. 다른 곳에서 먼저 바꿨습니다.');
 });

@@ -296,7 +296,7 @@ test('편집기와 애셋의 두 밝기에서 키보드로 연 대화창·메뉴
 				const first = page.locator('[data-segment-id="board-rules"]');
 				await tabTo(page, first);
 				await page.keyboard.press('Shift+Slash');
-				await expect(shortcuts(page).getByText('구간 집기·놓기')).toBeVisible();
+				await expect(shortcuts(page).getByText('슬라이드 집기·놓기')).toBeVisible();
 				await expectNoSeriousViolations(page, 'editor-shortcuts-' + scheme);
 				await page.keyboard.press('Escape');
 				await expect(first).toBeFocused();
@@ -310,27 +310,27 @@ test('편집기와 애셋의 두 밝기에서 키보드로 연 대화창·메뉴
 
 				await page.keyboard.press('Shift+ArrowDown');
 				await expect(page.locator('[data-segment-id][aria-pressed="true"]')).toHaveCount(2);
-				await expect(page.locator('[data-list-count]')).toContainText('2개 고름');
+				await expect(page.locator('[data-list-count]')).toContainText('2장 선택');
 				await expectNoSeriousViolations(page, 'editor-chosen-' + scheme);
 				const now = page.locator('[data-segment-id][aria-current="true"]');
 				const more = page.locator('[data-group]').filter({ has: now }).getByRole('button', { name: / 메뉴$/ });
 				await tabTo(page, more);
 				await page.keyboard.press('Enter');
-				await expect(page.getByRole('menu', { name: '구간 메뉴' })).toContainText('구간 2개');
+				await expect(page.getByRole('menu', { name: '슬라이드 메뉴' })).toContainText('슬라이드 2장');
 				await expectNoSeriousViolations(page, 'editor-segment-menu-' + scheme);
 				await page.getByRole('menuitem', { name: '다른 덱으로 이동…' }).press('Enter');
-				const send = page.getByRole('dialog', { name: '구간 2개를 다른 덱으로 보내기' });
+				const send = page.getByRole('dialog', { name: '슬라이드 2장을 다른 덱으로 보내기' });
 				const receiver = send.getByRole('radio', { name: /^세포 자동자를 알린 세 편의 글/ });
 				await tabTo(page, receiver);
 				await page.keyboard.press('Space');
 				await expect(receiver).toBeChecked();
-				await expect(send.getByRole('combobox', { name: '놓을 자리' })).toBeEnabled();
+				await expect(send.getByRole('combobox', { name: '넣을 위치' })).toBeEnabled();
 				await expectNoSeriousViolations(page, 'editor-send-' + scheme);
 				await page.keyboard.press('Escape');
 				await expect(send).toHaveCount(0);
 				await expect(more).toBeFocused();
 				await page.keyboard.press('Enter');
-				await expect(page.getByRole('menu', { name: '구간 메뉴' })).toBeVisible();
+				await expect(page.getByRole('menu', { name: '슬라이드 메뉴' })).toBeVisible();
 				await page.keyboard.press('Escape');
 				await expect(page.getByRole('menu')).toHaveCount(0);
 				await expect(now).toBeFocused();
@@ -339,11 +339,11 @@ test('편집기와 애셋의 두 밝기에서 키보드로 연 대화창·메뉴
 				await expect(first).toBeFocused();
 			});
 
-			await test.step(`구간 설정과 애셋 선택 · ${label}`, async () => {
-				const settings = button(page, '구간 설정');
+			await test.step(`슬라이드 설정과 애셋 선택 · ${label}`, async () => {
+				const settings = button(page, '슬라이드 설정');
 				await tabTo(page, settings);
 				await page.keyboard.press('Enter');
-				const dialog = page.getByRole('dialog', { name: '구간 설정' });
+				const dialog = page.getByRole('dialog', { name: '슬라이드 설정' });
 				await expect(dialog.getByRole('combobox', { name: '장면과 변형' })).toBeVisible();
 				await expectNoSeriousViolations(page, 'editor-segment-' + scheme);
 				await page.keyboard.press('Escape');
@@ -373,7 +373,7 @@ test('편집기와 애셋의 두 밝기에서 키보드로 연 대화창·메뉴
 				await expectScheme(page, scheme);
 				await expect(pictureState(page, 'demo')).toHaveAttribute('data-picture', 'drawn', { timeout: WAIT });
 				await pressDeckMenu(page, '작은 규칙이 만드는 무늬');
-				await expect(page.getByRole('menuitem', { name: '지우기', exact: true })).toBeEnabled();
+				await expect(page.getByRole('menuitem', { name: '삭제', exact: true })).toBeEnabled();
 				await expectNoSeriousViolations(page, 'decks-menu-' + scheme);
 			});
 
@@ -468,7 +468,7 @@ test('무대에서 고른 요소와 단 비율, 고친 요소 목록의 두 밝�
 				await drawn(page, 'rule-30');
 				const list = page.locator('[data-adjust-list]');
 				await list.locator('summary').click();
-				await expect(list).toContainText('이 멈춤점에 없음');
+				await expect(list).toContainText('이 화면에 없음');
 				// 고친 요소의 이름을 누르면 무대에서 그 요소를 고른다. 자판만으로 고르는 길이다
 				await list.getByRole('button', { name: /글자 크기 60px/ }).press('Enter');
 				await expect(page.locator('[data-element-box]')).toBeVisible();
@@ -510,7 +510,7 @@ test('이력을 연 편집기와 지난 판을 보는 편집기의 두 밝기와
 					await expectNoSeriousViolations(page, 'editor-history-' + name);
 					await versions.filter({ hasText: '편집기에서 저장' }).click();
 					// 첫 구간은 이어진 구간이라 하나만 되돌리는 단추가 꺼진다
-					await expect(page.locator('[data-history-bar]')).toContainText('이어진 구간은 함께 되돌려야 합니다.', { timeout: WAIT });
+					await expect(page.locator('[data-history-bar]')).toContainText('이어진 슬라이드는 함께 되돌려야 합니다.', { timeout: WAIT });
 					await expect(page.locator('[data-version-mark]')).toHaveCount(2);
 					await drawn(page, 'board-rules');
 					await expectNoSeriousViolations(page, 'editor-past-version-' + name);
@@ -537,7 +537,7 @@ test('비교 화면과 합칠 수 없는 까닭, 돌려보낸 뒤의 창, 좁은
 					await page.getByRole('button', { name: '남기기' }).click();
 					await expect(page.locator('[data-note]')).toHaveCount(1);
 					await expectNoSeriousViolations(page, 'review-' + scheme);
-					await page.getByRole('button', { name: '고칠 점 1개 돌려보내기' }).click();
+					await page.getByRole('button', { name: '고칠 점 1개 보내기' }).click();
 					await expect(page.getByRole('dialog')).toContainText('고칠 점을 요청으로 남겼습니다.', { timeout: WAIT });
 					await expectNoSeriousViolations(page, 'review-returned-' + scheme);
 				});

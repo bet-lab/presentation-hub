@@ -52,7 +52,7 @@ type RecordRead = { ok: true; record: FinalRecordJson; raw: object } | { ok: fal
 export function readFinalRecord(raw: unknown, id: string): RecordRead {
 	const refuse = (message: string) => ({ ok: false, message }) as const;
 	if (!raw || typeof raw !== 'object') return refuse('기록이 JSON 객체가 아닙니다.');
-	if ('v' in raw && typeof raw.v === 'number' && raw.v > 1) return refuse('이 허브보다 새로운 판으로 만든 최종본입니다. 허브를 갱신해 주세요.');
+	if ('v' in raw && typeof raw.v === 'number' && raw.v > 1) return refuse('이 허브보다 새로운 버전으로 만든 최종본입니다. 허브를 갱신해 주세요.');
 	const parsed = v.safeParse(RecordShape, raw);
 	if (!parsed.success) return refuse('기록의 칸이 맞지 않습니다: ' + (v.getDotPath(parsed.issues[0]) ?? '전체'));
 	return parsed.output.id === id ? { ok: true, record: parsed.output, raw } : refuse('기록의 id 가 폴더의 이름과 다릅니다.');

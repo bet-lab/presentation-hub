@@ -9,21 +9,21 @@ export function syncExplanation(report: SyncReport | null | undefined): string {
 		case 'fetch':
 			return 'Git 원격에서 변경을 가져오지 못했습니다.';
 		case 'download':
-			if (report.problem === 'offline') return '매체 저장소에 연결할 수 없어 원격 변경에 필요한 파일을 가져오지 못했습니다.';
+			if (report.problem === 'offline') return '그림·영상 저장소에 연결할 수 없어 원격 변경에 필요한 파일을 가져오지 못했습니다.';
 			if (report.problem === 'absent') return '원격 변경에 쓰인 그림이나 영상이 아직 올라오지 않았습니다. 그 파일을 넣은 사람의 허브가 동기화하면 이어서 받습니다.';
-			if (report.problem === 'metadata') return '원격 변경의 매체 정보가 올바르지 않습니다.';
+			if (report.problem === 'metadata') return '원격 변경의 그림·영상 정보가 올바르지 않습니다.';
 			if (report.problem === 'requests') return '원격 변경에 대상을 확인하지 못한 요청이 있어 받지 않았습니다. 허브 서버 로그에서 요청 파일을 확인하세요.';
-			return '원격 변경에 필요한 매체를 받거나 무결성을 확인하지 못했습니다.';
+			return '원격 변경에 필요한 그림·영상을 받거나 무결성을 확인하지 못했습니다.';
 		case 'conflict':
 			return report.experiment ? '원격 변경을 라이브와 합치는 중 충돌했습니다.' : '원격 변경이 라이브와 충돌했고, 충돌을 풀 실험을 만들지 못했습니다.';
 		case 'land':
 			if (report.problem === 'validation' || report.problem === 'prepare') return '원격 변경이 덱 검사 또는 빌드를 통과하지 못했습니다.';
 			return '원격 변경을 라이브에 반영하지 못했습니다.';
 		case 'upload':
-			if (report.problem === 'offline') return '이 기기의 커밋을 저장했습니다. 매체 저장소에 연결할 수 없어 원격에 올리지 못했습니다.';
+			if (report.problem === 'offline') return '이 기기의 커밋을 저장했습니다. 그림·영상 저장소에 연결할 수 없어 원격에 올리지 못했습니다.';
 			if (report.problem === 'oversize') return '이 기기의 커밋을 저장했습니다. 100 MiB를 넘는 그림이나 영상이 있어 원격에 올리지 못했습니다. 허브 서버 로그에서 어느 파일인지 확인하세요.';
 			if (report.problem === 'requests') return '이 기기의 커밋을 저장했습니다. 대상을 확인하지 못한 요청이 있어 원격에 올리지 않았습니다. 허브 서버 로그에서 요청 파일을 확인하세요.';
-			return '이 기기의 커밋을 저장했습니다. 필요한 매체를 원격에 올리지 못했습니다.';
+			return '이 기기의 커밋을 저장했습니다. 필요한 그림·영상을 원격에 올리지 못했습니다.';
 		case 'push':
 			if (report.problem === 'unknown') return '올리기 결과를 확인하지 못했습니다. 다시 동기화하면 원격부터 확인합니다.';
 			if (report.problem === 'ahead' || report.problem === 'changed') return '동기화 중 원격에 새 변경이 생겼습니다. 다음 시도에서 다시 가져옵니다.';

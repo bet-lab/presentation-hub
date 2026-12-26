@@ -119,11 +119,11 @@ describe('받는 덱', () => {
 		const server = hub(to());
 		const read = (id = 'to') => openReceiver({ id }, scenes, never, server.request);
 		expect(await read()).toMatchObject({ ok: true, receiver: { deck: to(), tag: tagOf(formatDeck(to())) } });
-		expect(await read('gone')).toEqual({ ok: false, message: '받는 덱이 지워졌습니다. 다른 덱을 고르세요.' });
+		expect(await read('gone')).toEqual({ ok: false, message: '받는 덱이 삭제됐습니다. 다른 덱을 고르세요.' });
 		server.state.writable = false;
 		expect(await read()).toEqual({ ok: false, message: '받는 덱은 읽기 전용입니다.' });
 		server.state.held = 'live';
-		expect(await read()).toMatchObject({ ok: false, message: expect.stringContaining('외부 변경') });
+		expect(await read()).toMatchObject({ ok: false, message: expect.stringContaining('허브 밖에서') });
 		server.state.fault = () => new Response('', { status: 500 });
 		expect(await read()).toEqual({ ok: false, message: '받는 덱을 읽지 못했습니다. 다시 시도하세요.' });
 	});
@@ -181,7 +181,7 @@ describe('받는 덱의 새 내용', () => {
 		const empty = put(deckOf('empty', []), 'last');
 		expect(empty.ok && names(empty.deck)).toBe('abc');
 		expect(put(to(), { after: 'gone' })).toEqual({
-			ok: false, message: '받는 덱이 그 사이 바뀌었습니다. 놓을 자리를 확인하고 다시 누르세요.'
+			ok: false, message: '받는 덱이 그 사이 바뀌었습니다. 넣을 위치를 확인하고 다시 누르세요.'
 		});
 	});
 
@@ -496,7 +496,7 @@ describe('이동', () => {
 		const server = hub(from(), to());
 		const session = await opened(server);
 		session.actions.commit({ kind: 'remove', ids: ['a'] });
-		expect(await move(session, await receiverOf(server), server.request)).toEqual({ state: 'failed', message: '고른 구간이 바뀌었습니다. 다시 고르세요.' });
+		expect(await move(session, await receiverOf(server), server.request)).toEqual({ state: 'failed', message: '고른 슬라이드가 바뀌었습니다. 다시 고르세요.' });
 		expect(names(server.read('to'))).toBe('xy');
 	});
 
@@ -588,7 +588,7 @@ describe('창을 연 뒤에 지난 판이 나타났을 때', () => {
 
 	it.each<SendWay>(['copy', 'move'])('지금 판에 없고 보던 판에만 있는 구간은 보내지 않는다(%s)', async (way) => {
 		const { server, send } = await late();
-		expect(await send(way, ['old'])).toEqual({ state: 'failed', message: '고른 구간이 바뀌었습니다. 다시 고르세요.' });
+		expect(await send(way, ['old'])).toEqual({ state: 'failed', message: '고른 슬라이드가 바뀌었습니다. 다시 고르세요.' });
 		expect([names(server.read('to')), server.read('from').segments.length]).toEqual(['xy', 4]);
 	});
 

@@ -58,14 +58,14 @@ describe('값을 적는 글', () => {
 		const view = open();
 		expect(([
 			{ at: '/points/1', text: '옛 글' }, { at: '/title' }, { at: '/points' }, { at: '/image' }, { at: '1/2', tag: 'img' }, { at: '1/2', tag: 'div' }, { at: '1/2', tag: 'div', cols: [1, 2] }
-		] satisfies AdjustJson[]).map((item) => itemName(view, item))).toEqual(['옛 글', '제목 a', '요점 칸의 글 모두', '그림', '그림', '묶음', '두 단']);
+		] satisfies AdjustJson[]).map((item) => itemName(view, item))).toEqual(['옛 글', '제목 a', '요점 칸의 글 모두', '그림', '그림', '그룹', '두 단']);
 	});
 
 	it('지금 그림에 없는 값과 테마에 없는 글꼴을 가려 적는다. 퍼뜨린 자식 차례의 값은 세지 않는다', () => {
 		const view = { ...open([{ at: '/points/0', size: 40 }, { at: '1/2', tag: 'div', size: 40 }, { at: '/title', font: 'gone' }]), missing: [
 			{ segment: 1, item: 0, font: null }, { segment: 1, item: 1, font: null }, { segment: 1, item: 2, font: 'gone' }, { segment: 0, item: 0, font: null }
 		] };
-		expect([0, 1, 2, 3].map((index) => lackOf(view, index))).toEqual(['이 멈춤점에 없음', '', '이 테마에 없는 글꼴', '']);
+		expect([0, 1, 2, 3].map((index) => lackOf(view, index))).toEqual(['이 화면에 없음', '', '이 테마에 없는 글꼴', '']);
 		expect(lackOf({ ...view, preview: { pending: true, result: null, error: null } }, 0)).toBe('');
 	});
 
@@ -128,7 +128,7 @@ describe('같은 장면에 적용', () => {
 			return { first: commitSpread({ view, actions }, op), second: commitSpread({ view, actions }, op), notify };
 		};
 		const item = { at: '/points/0', text: '가', size: 40 };
-		expect(run([item])).toMatchObject({ first: 3, second: '같은 장면의 다른 구간은 이미 이 값과 같습니다.' });
+		expect(run([item])).toMatchObject({ first: 3, second: '같은 장면의 다른 슬라이드는 이미 이 값과 같습니다.' });
 		const full = run([item], Array.from({ length: 100 }, (_, n) => ({ at: `1/${n + 1}`, tag: 'p', size: 20 })));
 		expect(full.first).toContain('100개까지');
 		// 까닭은 속성 칸이 적는다. 알림으로 한 번 더 내지 않는다

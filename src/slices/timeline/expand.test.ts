@@ -370,10 +370,10 @@ describe('모핑의 선언 검사', () => {
 
 	it('선두, 앞이나 뒤의 메타가 없는 경우, 공통 선언이 없는 경우를 경고로 가른다', () => {
 		for (const [segments, why] of [
-			[[to], '첫 구간'],
+			[[to], '첫 슬라이드'],
 			[[segment('gone', 'lost-before'), to], 'lost-before'],
 			[[from, segment('gone', 'lost-after', { enter })], 'lost-after'],
-			[[from, segment('rain', 'bar-chart', { enter })], '공통으로 선언']
+			[[from, segment('rain', 'bar-chart', { enter })], '모핑으로 이어지는 요소가 없어']
 		] as const) {
 			const plan = expanded(deck(...segments), scenes).segments.at(-1);
 			expect(plan).toMatchObject({ enter, morphCandidates: [], warnings: [expect.stringContaining(why)] });

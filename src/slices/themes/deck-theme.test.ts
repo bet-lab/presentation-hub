@@ -81,8 +81,8 @@ it('서버가 덱을 거절하면 다시 보내지 않고 그 이유를 전한�
 });
 
 it.each([
-	[{ 'x-deck-writable': '0' }, '이 작업 공간에서는 덱을 저장할 수 없습니다.'],
-	[{ 'x-deck-writable': '0', 'x-deck-held': 'live' }, '외부 변경이 있어 저장을 잠시 멈췄습니다.']
+	[{ 'x-deck-writable': '0' }, '여기에서는 덱을 저장할 수 없습니다.'],
+	[{ 'x-deck-writable': '0', 'x-deck-held': 'live' }, '허브 밖에서 파일이 바뀌어 저장을 잠시 멈췄습니다.']
 ])('쓸 수 없는 곳에는 보내지 않는다', async (headers, message) => {
 	const site = server({ headers });
 	expect(await move(site.request)).toEqual({ ok: false, message });

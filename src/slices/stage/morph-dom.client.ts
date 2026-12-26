@@ -204,7 +204,7 @@ function inlineSize(source: HTMLElement, box: DOMRect, rect: MorphRect) {
 
 /** 무대가 잠시 감춘 불투명도는 .ph-stage에 있다. .ph-theme부터 앵커까지의 불투명도만 그림에 넣는다. */
 export function freezeDom(source: HTMLElement, target: HTMLElement, box: DOMRect, rect: MorphRect, stage: DOMRect): HTMLElement | string {
-	if (source.querySelector('[data-anchor]')) return '다른 앵커를 포함한다';
+	if (source.querySelector('[data-anchor]')) return '모핑으로 이어지는 다른 요소를 포함한다';
 	if (source.contains(source.ownerDocument.activeElement)) return '초점이 있는 요소다';
 	const rootStyle = getComputedStyle(source);
 	const inline = rootStyle.display === 'inline' && !(source instanceof HTMLImageElement);

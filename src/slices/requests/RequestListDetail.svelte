@@ -121,7 +121,7 @@
 			{/if}
 			<Button bind:ref={editButton} variant="ghost" class={touch} onclick={() => edit()} disabled={!!editing}>상태 변경</Button>
 			{#if row.request.status === 'open'}
-				<Button variant="ghost" class={touch} onclick={() => remove(row)} disabled={!!editing}>요청 거두기</Button>
+				<Button variant="ghost" class={touch} onclick={() => remove(row)} disabled={!!editing}>요청 취소</Button>
 			{/if}
 		{/if}
 	</div>

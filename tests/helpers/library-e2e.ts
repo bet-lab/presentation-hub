@@ -16,7 +16,7 @@ export const TITLE = '한 칸에서 시작하는 무늬';
 /** 타일의 글과 판정은 바뀔 수 있으므로 파일 id로 찾는다. */
 export const tile = (page: Page, id: string) => page.locator(`button[data-entry="${id}"]`);
 /** 같은 이름의 거르개와 판정 단추를 구별한다. */
-export const judgment = (page: Page) => page.getByRole('region', { name: '판정', exact: true });
+export const judgment = (page: Page) => page.getByRole('region', { name: '평가', exact: true });
 /** 쪽·그림과 복사 단추가 함께 있는 오른쪽 패널의 본문이다. */
 export const detail = (page: Page) => page.getByRole('region', { name: '크게 보기', exact: true });
 /** 판정과 취향 진술에 같은 이름을 쓰는 단추는 영역 안에서 찾는다. */
@@ -35,7 +35,7 @@ export async function readOnly(page: Page) {
 	await expect(page.getByRole('complementary', { name: TITLE })).toContainText('읽기 전용', { timeout: 45_000 });
 	const mark = judgment(page);
 	await expect(mark.getByRole('textbox', { name: '메모' })).toBeDisabled();
-	for (const label of ['즐겨찾기', '좋아요', '싫어요', '판정 저장']) await expect(button(mark, label)).toBeDisabled();
+	for (const label of ['즐겨찾기', '좋아요', '싫어요', '평가 저장']) await expect(button(mark, label)).toBeDisabled();
 	const guess = page.getByRole('article', { name: /차트에서 먼저/ });
 	for (const label of ['확인', '거절', '수정']) await expect(button(guess, label)).toBeDisabled();
 }

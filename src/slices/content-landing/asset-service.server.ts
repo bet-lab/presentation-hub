@@ -109,19 +109,19 @@ export function createAssetService(access: ResourceAccess, library?: LibraryPort
 				read: async (ref) => {
 					const hash = ref.slice('media:'.length);
 					const object = ports.objects(files.media, [hash]).find((entry) => entry.sha256 === hash);
-					if (!object) throw new Error('원본 매체가 없습니다.');
+					if (!object) throw new Error('원본 파일이 없습니다.');
 					const store = await ports.open(root, commonDir);
 					// 공개 예제의 원본은 Git이 보관한다. 작업 트리에서 다시 읽지 않고 같은 판의 blob만 검증해 놓는다.
 					if (!await store.has(hash)) {
 						const tracked = await tx.read(`media/objects/${hash.slice(0, 2)}/${hash}`, head);
-						if (!tracked.bytes || tracked.mode !== '100644') throw new Error('보관한 원본 매체가 없습니다.');
+						if (!tracked.bytes || tracked.mode !== '100644') throw new Error('보관한 원본 파일이 없습니다.');
 						await store.put(object, singleChunk(tracked.bytes));
 					}
 					return { type: object.type, bytes: store.get(object) };
 				},
 				prepare: (root, inputs) => ports.prepare(root, commonDir, inputs)
 			}).catch(() => null);
-			if (!result || result.file.path !== target.path) return refused(422, '원본 매체와 선택한 범위를 확인해 주세요.');
+			if (!result || result.file.path !== target.path) return refused(422, '원본 파일과 선택한 범위를 확인해 주세요.');
 			if (request.signal.aborted) return cancelled();
 			const changes = await mediaChanges(tx, head, result.files);
 			if (changes instanceof Response) return changes;

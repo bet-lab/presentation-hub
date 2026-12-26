@@ -119,7 +119,7 @@
 				</NativeSelect>
 			</label>
 		{/if}
-		<Button variant="outline" class="[@media(hover:none)]:min-h-11" onclick={() => copy(aim)}>참조 복사</Button>
+		<Button variant="outline" class="[@media(hover:none)]:min-h-11" onclick={() => copy(aim)}>에이전트용 주소 복사</Button>
 		{#if writable !== undefined && item.kind === 'asset'}
 			<Button variant="outline" class="[@media(hover:none)]:min-h-11" href={assets + '?item=' + item.id}>애셋에서 보기</Button>
 		{:else if writable !== undefined && original(item) && choices(item).available.length}
@@ -130,7 +130,7 @@
 		{#if piece === undefined || targets.includes(piece)}
 			{@render requests(aim, !!writable)}
 		{:else}
-			<p role="alert">이 조각을 찾을 수 없습니다.</p>
+			<p role="alert">이 그림을 찾을 수 없습니다.</p>
 		{/if}
 	{/if}
 	<details>

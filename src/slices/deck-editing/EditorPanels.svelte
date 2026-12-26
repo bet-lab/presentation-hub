@@ -143,7 +143,7 @@
 		{/if}
 		<SaveStatus {snapshot} {offline} />
 		<Button variant="outline" class="relative after:absolute after:-inset-x-[2px] after:-inset-y-[9px] after:content-['']"
-			aria-label="이 자리부터 발표 (새 탭)" title="이 자리부터 발표 (새 탭)" data-present
+			aria-label="이 화면부터 발표 (새 탭)" title="이 화면부터 발표 (새 탭)" data-present
 			disabled={!!snapshot.view?.peek || !snapshot.view?.deck.segments.length} onclick={() => run('present')}>발표</Button>
 	</div>
 
@@ -154,7 +154,7 @@
 				inert={!small && wide}>
 				<div class="scroll" inert={pinActive}>{@render outline()}</div>
 			</Resizable.Pane>
-			<Resizable.Handle class={handle} aria-label="구간 목록 너비" aria-orientation="vertical" onkeydowncapture={press} />
+			<Resizable.Handle class={handle} aria-label="슬라이드 목록 너비" aria-orientation="vertical" onkeydowncapture={press} />
 			<Resizable.Pane defaultSize={49} minSize={30} class="min-w-0" order={2}>
 				<div class="scroll stage">{@render stage(small)}</div>
 			</Resizable.Pane>

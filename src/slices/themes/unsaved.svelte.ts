@@ -14,7 +14,7 @@ export function unsavedState(editor?: State) {
 /** 초안은 그 테마에 남아 있으므로 그리로 가는 단추를 준다. */
 export function warnUnsaved({ id, name }: ThemeMeta, editor: State | undefined, open: () => void) {
 	if (!editor?.draft || !(editor.failure || editor.remote)) return;
-	showFailure(`「${name}」의 판정을 저장하지 못했습니다. ${editor.failure || '다른 곳에서 먼저 바꿨습니다.'}`, open, '열기', key(id));
+	showFailure(`「${name}」의 평가를 저장하지 못했습니다. ${editor.failure || '다른 곳에서 먼저 바꿨습니다.'}`, open, '열기', key(id));
 }
 
 /** 그 테마를 열었거나 화면을 떠나면 알림이 할 일이 없다. */

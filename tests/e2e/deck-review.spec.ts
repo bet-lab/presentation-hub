@@ -16,7 +16,7 @@ const notice = (page: Page) => page.locator('[data-notice]');
 const approve = (page: Page) => page.locator('[data-approve]:visible');
 const row = (page: Page, id: string) => page.locator(`[data-change="${id}"]`);
 const field = (page: Page) => page.getByRole('textbox', { name: '고칠 점' });
-const back = (page: Page, count: number) => page.getByRole('button', { name: `고칠 점 ${count}개 돌려보내기` }).and(shown(page));
+const back = (page: Page, count: number) => page.getByRole('button', { name: `고칠 점 ${count}개 보내기` }).and(shown(page));
 const again = (page: Page) => notice(page).getByRole('button', { name: '다시 읽기' }).click();
 const ask = (page: Page) => page.getByRole('button', { name: '부탁할 글 복사' }).and(shown(page));
 const copy = (page: Page) => ask(page).click();
@@ -45,13 +45,13 @@ test('실험의 메뉴와 창에서 열어 구간을 넘기며 그림과 바뀐 
 	await page.goto(site.url + '/w/tour/decks');
 	await hydrated(page);
 	await page.getByTestId('workspace-menu').click();
-	await page.getByRole('menuitem', { name: '바뀐 구간 보기' }).click();
+	await page.getByRole('menuitem', { name: '바뀐 슬라이드 보기' }).click();
 	await expect(page).toHaveURL(site.url + '/w/tour/changes');
-	await expect(page.locator('[data-summary]')).toHaveText('구간 6개가 바뀌었습니다.', SLOW);
+	await expect(page.locator('[data-summary]')).toHaveText('슬라이드 6장이 바뀌었습니다.', SLOW);
 	await expect(page.locator('[data-change]')).toHaveCount(6);
 	for (const [id, text] of Object.entries({
-		cover: '바뀐 구간 · 내용', life: '바뀐 구간 · 내용·노트', 'rule-30': '바뀐 구간 · 자리 옮김 · 내용·글자·자리', 'rule-90': '지운 구간', four: '새 구간',
-		closing: '바뀐 구간 · 노트'
+		cover: '바뀐 슬라이드 · 내용', life: '바뀐 슬라이드 · 내용·노트', 'rule-30': '바뀐 슬라이드 · 순서 바뀜 · 내용·글자·위치', 'rule-90': '삭제한 슬라이드', four: '새 슬라이드',
+		closing: '바뀐 슬라이드 · 노트'
 	})) await expect(row(page, id)).toContainText(text);
 	// 라이브의 마지막 커밋은 다른 덱의 저장이다. 그래도 두 쪽의 그림이 모두 나온다.
 	await drawn(page);
@@ -60,17 +60,17 @@ test('실험의 메뉴와 창에서 열어 구간을 넘기며 그림과 바뀐 
 	await page.getByTestId('workspace-menu').click();
 	await page.getByRole('menuitem', { name: '실험 관리' }).click();
 	const manage = page.getByRole('dialog', { name: '실험 관리' });
-	await manage.getByRole('link', { name: '바뀐 구간 보기' }).click(SLOW);
+	await manage.getByRole('link', { name: '바뀐 슬라이드 보기' }).click(SLOW);
 	await expect(manage).toHaveCount(0);
 
 	// 창을 닫으면 초점이 메뉴 단추로 돌아가고, 거기서는 방향키가 메뉴를 연다.
 	await page.getByRole('heading', { name: '세포 자동자를 알린 글 세 편' }).click();
 	await page.keyboard.press('ArrowDown');
 	await expect(page.locator('[data-review=life]')).toBeVisible();
-	const stops = page.getByRole('group', { name: '멈춤점' });
-	await expect(stops).toContainText('도착');
+	const stops = page.getByRole('group', { name: '화면', exact: true });
+	await expect(stops).toContainText('화면 1 / 3');
 	await page.keyboard.press('ArrowRight');
-	await expect(stops).toContainText('멈춤점 1 / 2');
+	await expect(stops).toContainText('화면 2 / 3');
 	await expect(page).toHaveURL(/\?deck=pages&segment=life&beat=1$/);
 	await drawn(page);
 	const [popup] = await Promise.all([context.waitForEvent('page'), page.getByRole('link', { name: '바뀐 것 발표로 열기' }).click()]);
@@ -81,10 +81,10 @@ test('실험의 메뉴와 창에서 열어 구간을 넘기며 그림과 바뀐 
 	// 이 화면을 여는 링크를 이 화면에서 다시 눌러도 보던 자리가 주소에 남는다.
 	const cleared = page.waitForEvent('framenavigated', (frame) => frame === page.mainFrame() && new URL(frame.url()).search === '');
 	await page.getByTestId('workspace-menu').click();
-	await page.getByRole('menuitem', { name: '바뀐 구간 보기' }).click();
+	await page.getByRole('menuitem', { name: '바뀐 슬라이드 보기' }).click();
 	await cleared;
 	await expect(page).toHaveURL(/\?deck=pages&segment=life&beat=1$/);
-	await expect(stops).toContainText('멈춤점 1 / 2');
+	await expect(stops).toContainText('화면 2 / 3');
 
 	await row(page, 'rule-30').click();
 	const values = page.locator('[data-values]');
@@ -102,10 +102,10 @@ test('실험의 메뉴와 창에서 열어 구간을 넘기며 그림과 바뀐 
 	await page.getByRole('radio', { name: '나란히' }).click();
 
 	await row(page, 'rule-90').click();
-	await expect(page.locator('[data-side=next] [data-missing]')).toHaveText('실험에 없는 구간입니다.');
+	await expect(page.locator('[data-side=next] [data-missing]')).toHaveText('실험에 없는 슬라이드입니다.');
 	await drawn(page, ['now']);
 	await row(page, 'four').click();
-	await expect(page.locator('[data-side=now] [data-missing]')).toHaveText('라이브에 없는 구간입니다.');
+	await expect(page.locator('[data-side=now] [data-missing]')).toHaveText('라이브에 없는 슬라이드입니다.');
 	await drawn(page, ['next']);
 	await page.reload();
 	await expect(page.locator('[data-review=four]')).toBeVisible(SLOW);
@@ -116,12 +116,12 @@ test('장면 코드만 바뀐 구간은 멈춘 화면이 같으면 접고, 다�
 	await editScene(trial);
 	await trial.save();
 	await open(page, site, 'code');
-	await expect(page.locator('[data-summary]')).toHaveText('구간 4개가 바뀌었습니다. 그 가운데 3개는 멈춘 화면이 같습니다.', SLOW);
+	await expect(page.locator('[data-summary]')).toHaveText('슬라이드 4장이 바뀌었습니다. 그 가운데 3장은 멈춘 화면이 같습니다.', SLOW);
 	const folded = page.locator('[data-folded]');
-	await expect(folded.locator('summary')).toHaveText('멈춘 화면이 같은 구간 3개');
+	await expect(folded.locator('summary')).toHaveText('멈춘 화면이 같은 슬라이드 3장');
 	await expect(row(page, 'first')).toBeHidden();
-	await expect(page.locator('[data-review=late]')).toContainText('바뀐 구간 · 장면 코드 · 멈춤점 1부터 다름');
-	await expect(page.getByRole('group', { name: '멈춤점' })).toContainText('멈춤점 1 / 2');
+	await expect(page.locator('[data-review=late]')).toContainText('바뀐 슬라이드 · 장면 코드 · 2번째 화면부터 다름');
+	await expect(page.getByRole('group', { name: '화면', exact: true })).toContainText('화면 2 / 3');
 	const [popup] = await Promise.all([context.waitForEvent('page'), page.getByRole('link', { name: '바뀐 것 발표로 열기' }).click()]);
 	await expect(popup.getByText('두 번째 화면에만 있는 글')).toBeVisible(SLOW);
 	await popup.close();
@@ -132,7 +132,7 @@ test('장면 코드만 바뀐 구간은 멈춘 화면이 같으면 접고, 다�
 
 	// 고른 구간은 접히더라도 그 자리에 있고, 접힌 묶음이 펼쳐진다.
 	await page.reload();
-	await expect(page.locator('[data-summary]')).toContainText('3개는 멈춘 화면이 같습니다.', SLOW);
+	await expect(page.locator('[data-summary]')).toContainText('3장은 멈춘 화면이 같습니다.', SLOW);
 	await expect(page.locator('[data-review=second]')).toBeVisible();
 	await expect(row(page, 'second')).toBeVisible();
 });
@@ -150,14 +150,14 @@ test('장면을 새로 짓는 동안에는 앞 세대의 그림으로 견주거�
 		await expect(page.locator('[data-block=build]')).toBeVisible(SLOW);
 		await expect(page.locator('[data-change]')).toHaveCount(4);
 		await drawn(page);
-		await expect(page.locator('[data-summary]')).toHaveText('구간 4개가 바뀌었습니다.');
+		await expect(page.locator('[data-summary]')).toHaveText('슬라이드 4장이 바뀌었습니다.');
 		await expect(page.locator('[data-folded]')).toHaveCount(0);
 		await expect(approve(page)).toBeDisabled();
 	} finally {
 		await release();
 	}
-	await expect(page.locator('[data-summary]')).toHaveText('구간 4개가 바뀌었습니다. 그 가운데 3개는 멈춘 화면이 같습니다.', SLOW);
-	await expect(page.locator('[data-review=late]')).toContainText('멈춤점 1부터 다름');
+	await expect(page.locator('[data-summary]')).toHaveText('슬라이드 4장이 바뀌었습니다. 그 가운데 3장은 멈춘 화면이 같습니다.', SLOW);
+	await expect(page.locator('[data-review=late]')).toContainText('2번째 화면부터 다름');
 	await expect(notice(page)).toHaveCount(0);
 	await expect(approve(page)).toBeEnabled();
 });
@@ -182,7 +182,7 @@ test('고칠 점을 여러 구간에 적어 두고 한 커밋으로 돌려보낸
 	await expect(back(page, 2)).toBeVisible();
 	await copy(page);
 	await expect.poll(() => copies).toHaveLength(1);
-	expect(copies[0]).toContain('고칠 점 2개입니다.\n1. pages 덱 3번 구간 「생명 게임의 규칙은 두 줄이다」(life) 멈춤점 1\n   첫 줄을 나눠 주세요.');
+	expect(copies[0]).toContain('고칠 점 2개입니다.\n1. pages 덱 3번 슬라이드 「생명 게임의 규칙은 두 줄이다」(life) 2번째 화면\n   첫 줄을 나눠 주세요.');
 
 	// 적은 글을 두고 합치려 하면 먼저 묻는다.
 	await approve(page).click();
@@ -210,7 +210,7 @@ test('고칠 점을 여러 구간에 적어 두고 한 커밋으로 돌려보낸
 	}));
 	// 지운 구간의 글은 남아 있는 이웃 구간으로 간다.
 	expect(written).toContainEqual(expect.objectContaining({
-		text: expect.stringMatching(/^지워진 구간 [^\n]*\(rule-90\)에 대한 요청입니다\.\n\n이 구간은 남겨 주세요\.$/)
+		text: expect.stringMatching(/^삭제된 슬라이드 [^\n]*\(rule-90\)에 대한 요청입니다\.\n\n이 구간은 남겨 주세요\.$/)
 	}));
 	// 제가 만든 커밋으로는 다시 보라고 하지 않고, 보내지 않은 글만 남는다.
 	await expect(approve(page)).toBeEnabled(SLOW);
@@ -278,7 +278,7 @@ test('다시 읽어도 보던 덱과 구간에 머물고, 목록에서 빠진 �
 	await expect(decks).toHaveValue('cards-copy', SLOW);
 	const strays = page.locator('[data-strays]');
 	await expect(strays).toContainText(/남기지 않은 글\s*맺는 말에 쓰던 글/);
-	await strays.getByRole('button', { name: '고칠 점 지우기' }).click();
+	await strays.getByRole('button', { name: '고칠 점 삭제' }).click();
 	await expect(strays).toHaveCount(0);
 });
 
@@ -325,7 +325,7 @@ test('승인은 두 번 눌러도 한 번만 합치고, 파일 편집자는 같�
 	await approve(page).dblclick();
 	const landed = page.locator('[data-landed]');
 	await expect(landed).toContainText('라이브에 합쳤습니다.', SLOW);
-	await expect(landed).toContainText('구간 1개가 라이브 덱에 들어갔습니다.');
+	await expect(landed).toContainText('슬라이드 1장이 라이브 덱에 들어갔습니다.');
 	expect(lands).toBe(1);
 	expect(await readFile(join(site.repo.root, 'decks/cards/deck.json'), 'utf8')).toContain('승인한 제목');
 	await landed.getByRole('link', { name: '라이브 덱 열기' }).click();
@@ -393,13 +393,13 @@ test('라이브만 고친 내용은 막지 않고 그림에 없다고 적으며,
 	await expect(page.locator('[data-side=now]')).toContainText('1번째');
 	// 라이브의 제목은 남으므로 바뀐 값이 아니다.
 	await expect(page.locator('[data-values]')).toHaveCount(0);
-	await expect(page.locator('[data-folded] summary')).toHaveText('멈춘 화면이 같은 구간 2개', SLOW);
+	await expect(page.locator('[data-folded] summary')).toHaveText('멈춘 화면이 같은 슬라이드 2장', SLOW);
 	await expect(page.locator('[data-folded] [data-change=first]')).toHaveCount(0);
 	await expect(approve(page)).toBeEnabled();
 
 	await site.take('quiet');
 	await open(page, site, 'quiet');
-	await expect(page.locator('[data-empty]')).toHaveText('라이브와 달라진 구간이 없습니다.');
+	await expect(page.locator('[data-empty]')).toHaveText('라이브와 달라진 슬라이드가 없습니다.');
 	await expect(approve(page)).toHaveCount(0);
 });
 
@@ -428,12 +428,12 @@ test('거절당하거나 결과를 모르면 까닭을 남기고, 적은 글과 
 	await back(page, 1).click();
 	await expect(notice(page)).toContainText('보낸 고칠 점이 저장됐는지 확인하지 못했습니다.');
 	await expect(notice(page).getByRole('link', { name: '요청 목록 열기' })).toHaveAttribute('href', '/w/refused/requests');
-	await answer(RETURN, 409, { message: '실험에서 가리킬 구간을 찾지 못했습니다.', gone: [{ deck: 'cards', segment: 'third' }] });
+	await answer(RETURN, 409, { message: '실험에서 가리킬 슬라이드를 찾지 못했습니다.', gone: [{ deck: 'cards', segment: 'third' }] });
 	await back(page, 1).click();
-	await expect(notice(page)).toContainText('실험에서 가리킬 구간을 찾지 못했습니다.');
-	await expect(notice(page)).toContainText('찾지 못한 구간: 「카드 묶음」 3번 「거절당할 제목」');
+	await expect(notice(page)).toContainText('실험에서 가리킬 슬라이드를 찾지 못했습니다.');
+	await expect(notice(page)).toContainText('찾지 못한 슬라이드: 「카드 묶음」 3번 「거절당할 제목」');
 	await expect(page.locator('[data-note]')).toContainText('보내지 못할 글');
-	await expect(page.locator('[data-note]')).toContainText('실험에 가리킬 구간이 없어 보내지 못했습니다.');
+	await expect(page.locator('[data-note]')).toContainText('실험에 가리킬 슬라이드가 없어 보내지 못했습니다.');
 	await expect(back(page, 1)).toBeEnabled();
 
 	// 답을 받기 전에 새로 고치면 저장됐는지 모른다. 그림도 잇달아 받지 못하면 멈추고 다시 시도하게 한다.
@@ -471,11 +471,11 @@ test('좁은 화면에서는 위아래로 놓고, 고르개로 넘기며 아래 
 		const [now, next] = await Promise.all(['now', 'next'].map((side) => page.locator(`[data-side=${side}]`).boundingBox()));
 		expect(next?.y ?? 0).toBeGreaterThan((now?.y ?? 0) + (now?.height ?? 0));
 		expect(next?.x).toBe(now?.x);
-		await page.getByRole('button', { name: '다음 바뀐 구간' }).tap();
+		await page.getByRole('button', { name: '다음 바뀐 슬라이드' }).tap();
 		await expect(page.locator('[data-review=rule-30]')).toBeVisible();
-		await page.getByRole('combobox', { name: '바뀐 구간 고르기' }).selectOption('life');
-		await page.getByRole('button', { name: '다음 멈춤점' }).tap();
-		await expect(page.getByRole('group', { name: '멈춤점' })).toContainText('멈춤점 1 / 2');
+		await page.getByRole('combobox', { name: '바뀐 슬라이드 고르기' }).selectOption('life');
+		await page.getByRole('button', { name: '다음 화면' }).tap();
+		await expect(page.getByRole('group', { name: '화면', exact: true })).toContainText('화면 2 / 3');
 		// 단추가 둘일 때는 글도 보이고, 셋이면 아이콘만 남긴다.
 		const label = page.getByText('부탁할 글 복사', { exact: true }).and(shown(page));
 		await expect(label).toBeInViewport({ ratio: 1 });

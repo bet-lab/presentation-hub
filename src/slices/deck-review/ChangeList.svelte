@@ -38,7 +38,7 @@
 	</li>
 {/snippet}
 
-<nav class={['list', !deck?.settings.length && !outside.length && 'bare']} aria-label="바뀐 구간">
+<nav class={['list', !deck?.settings.length && !outside.length && 'bare']} aria-label="바뀐 슬라이드">
 	{#if deck?.settings.length}
 		<section class="px-3 py-2.5 text-xs" aria-label="덱 설정" data-deck-settings>
 			{#each view.settings ?? [] as value (value.label)}
@@ -55,13 +55,13 @@
 	{#if view.seen.length}<ol class="segments">{#each view.seen as item (keyOf(item))}{@render change(item)}{/each}</ol>{/if}
 	{#if view.folded.length}
 		<details class="segments" bind:open={unfolded} data-folded>
-			<summary class="cursor-pointer px-3 py-2.5 text-xs text-muted-foreground hover:text-foreground">멈춘 화면이 같은 구간 {view.folded.length}개</summary>
+			<summary class="cursor-pointer px-3 py-2.5 text-xs text-muted-foreground hover:text-foreground">멈춘 화면이 같은 슬라이드 {view.folded.length}장</summary>
 			<ol>{#each view.folded as item (keyOf(item))}{@render change(item)}{/each}</ol>
 		</details>
 	{/if}
 	{#if outside.length}
 		<details class="px-3 py-2.5 text-2xs" data-outside>
-			<summary class="cursor-pointer text-muted-foreground hover:text-foreground [@media(hover:none)]:min-h-11 [@media(hover:none)]:content-center">구간 밖의 변경 {outside.length}개</summary>
+			<summary class="cursor-pointer text-muted-foreground hover:text-foreground [@media(hover:none)]:min-h-11 [@media(hover:none)]:content-center">슬라이드 밖의 변경 {outside.length}개</summary>
 			<ul class="mt-1.5 grid gap-0.5 font-mono wrap-anywhere">{#each outside as path (path)}<li>{path}</li>{/each}</ul>
 		</details>
 	{/if}

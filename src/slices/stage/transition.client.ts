@@ -92,7 +92,7 @@ export function prepareAnchors(o: Preparation): AnchorTransition {
 			else {
 				composition = composeMorph(leaving.placed, entering.placed, o.candidates);
 				if (progress !== null) composition.draw(progress);
-				if (composition.matched.length === 0) reason = '두 기준 화면에서 얻은 앵커 짝이 없다';
+				if (composition.matched.length === 0) reason = '두 화면에서 짝이 맞는 요소가 없다';
 			}
 		} catch (error) {
 			release();

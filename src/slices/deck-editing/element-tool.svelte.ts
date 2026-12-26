@@ -31,7 +31,7 @@ const NO_LETTERS = { font: null, size: null, weight: null, align: null } as cons
 const NO_GUIDES: Guides = { x: null, y: null };
 const NO_MOVE: Move = [0, 0];
 const MOVED = '요소를 다시 확인하는 중입니다. 잠시 뒤에 다시 시도하세요.';
-const AWAY = '멈춤점으로 돌아오면 고칠 수 있습니다.';
+const AWAY = '멈춘 화면으로 돌아오면 고칠 수 있습니다.';
 
 // 플레이어 문서가 그대로인 채 편집기만 다시 연결돼도 번호를 되감지 않는다.
 let serial = 0;

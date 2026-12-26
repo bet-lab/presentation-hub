@@ -76,10 +76,10 @@ export async function remove(removal: Removal): Promise<void> {
 	const key = keyOf(removal);
 	if (hidden.has(key)) return;
 	const notice = 'library-removal:' + key;
-	const unknown = '지웠는지 확인하지 못했습니다. 목록을 확인해 주세요.';
+	const unknown = '삭제했는지 확인하지 못했습니다. 목록을 확인해 주세요.';
 	hidden.set(key, { done: false });
 	const object = `「${name}」 ${objects[kind]}`;
-	showWorking(notice, `${object} 지우는 중입니다.`);
+	showWorking(notice, `${object} 삭제하는 중입니다.`);
 	// 본문이 없어도 형식을 적는다. SvelteKit은 형식 없는 DELETE를 폼 전송으로 보고 거절한다.
 	const result = await send(removal, { method: 'DELETE', headers: { 'Content-Type': 'application/octet-stream', 'If-Match': tag } }, unknown);
 	const done = result.ok ? v.safeParse(receipt, result.raw) : null;
@@ -94,8 +94,8 @@ export async function remove(removal: Removal): Promise<void> {
 	}
 	const recall = forget?.(target);
 	hidden.set(key, { done: true });
-	const kept = kind === '묶음' ? ' 안에 든 참고는 그대로 있습니다.' : recall ? ' 이 화면을 떠나기 전에 되돌리면 저장하지 않은 판정도 돌아옵니다.' : '';
-	showResult(`${object} 지웠습니다.${kept}`, {
+	const kept = kind === '묶음' ? ' 안에 든 참고는 그대로 있습니다.' : recall ? ' 이 화면을 떠나기 전에 되돌리면 저장하지 않은 평가도 돌아옵니다.' : '';
+	showResult(`${object} 삭제했습니다.${kept}`, {
 		id: notice, action: { label: '되돌리기', run: () => void restore(removal, done.output.commit, recall) }
 	});
 	await reload?.();

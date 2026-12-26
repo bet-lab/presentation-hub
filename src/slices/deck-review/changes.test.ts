@@ -30,7 +30,7 @@ describe('서버의 답', () => {
 		const next = { ...side, segment: { ...segment, takes } };
 		const [found] = changesOf({ ...body, decks: [{ ...deck, segments: [{ ...row, causes: ['takes'], next }] }] }).decks[0].segments;
 		expect(found.next?.segment.takes).toEqual([{ id: 'a', name: '버전 1' }, { id: 'b', name: '버전 2', use: true }]);
-		expect([causeText(found), quiet(found)]).toEqual(['바뀐 구간 · 버전', false]);
+		expect([causeText(found), quiet(found)]).toEqual(['바뀐 슬라이드 · 버전', false]);
 	});
 
 	it('꼴이 틀린 답은 읽지 않는다', () => {
@@ -59,27 +59,27 @@ describe('목록의 말', () => {
 
 	it('구간의 종류와 까닭을 적는다', () => {
 		const of = (more: object) => causeText(changesOf({ ...body, decks: [{ ...deck, segments: [{ ...row, ...more }] }] }).decks[0].segments[0]);
-		expect(of({})).toBe('바뀐 구간 · 장면 코드');
-		expect(of({ moved: true, causes: ['props', 'adjust'] })).toBe('바뀐 구간 · 자리 옮김 · 내용·글자·자리');
-		expect(of({ kind: 'moved', moved: true, causes: [] })).toBe('옮긴 구간');
-		expect(of({ kind: 'added', now: null, causes: [] })).toBe('새 구간');
-		expect(of({ kind: 'removed', next: null, causes: [] })).toBe('지운 구간');
+		expect(of({})).toBe('바뀐 슬라이드 · 장면 코드');
+		expect(of({ moved: true, causes: ['props', 'adjust'] })).toBe('바뀐 슬라이드 · 순서 바뀜 · 내용·글자·위치');
+		expect(of({ kind: 'moved', moved: true, causes: [] })).toBe('옮긴 슬라이드');
+		expect(of({ kind: 'added', now: null, causes: [] })).toBe('새 슬라이드');
+		expect(of({ kind: 'removed', next: null, causes: [] })).toBe('삭제한 슬라이드');
 	});
 
 	it('견주는 동안과 접은 뒤의 요약을 적는다', () => {
 		const text = (more: object) => summaryText({ kind: 'changed', total: 0, folded: 0, looked: 0, doubtful: 0, settings: 0, ...more });
-		expect(text({ total: 6, looked: 2, doubtful: 4 })).toBe('구간 6개가 바뀌었습니다. 화면을 견주는 중 2/4');
-		expect(text({ total: 6, folded: 3, looked: 4, doubtful: 4 })).toBe('구간 6개가 바뀌었습니다. 그 가운데 3개는 멈춘 화면이 같습니다.');
-		expect(text({ total: 3, folded: 3, looked: 3, doubtful: 3 })).toBe('구간 3개의 장면 코드가 바뀌었고 멈춘 화면은 모두 같습니다.');
-		expect(text({ total: 2, settings: 1 })).toBe('구간 2개가 바뀌었습니다. 덱 설정도 1개 바뀌었습니다.');
+		expect(text({ total: 6, looked: 2, doubtful: 4 })).toBe('슬라이드 6장이 바뀌었습니다. 화면 비교 중 2/4');
+		expect(text({ total: 6, folded: 3, looked: 4, doubtful: 4 })).toBe('슬라이드 6장이 바뀌었습니다. 그 가운데 3장은 멈춘 화면이 같습니다.');
+		expect(text({ total: 3, folded: 3, looked: 3, doubtful: 3 })).toBe('슬라이드 3장의 장면 코드가 바뀌었고 멈춘 화면은 모두 같습니다.');
+		expect(text({ total: 2, settings: 1 })).toBe('슬라이드 2장이 바뀌었습니다. 덱 설정도 1개 바뀌었습니다.');
 		expect(text({ settings: 2 })).toBe('덱 설정 2개가 바뀌었습니다.');
-		expect(text({})).toBe('바뀐 구간이 없습니다.');
-		expect(text({ kind: 'added', total: 4 })).toBe('새 덱입니다. 구간 4개가 있습니다.');
-		expect(text({ kind: 'removed', total: 4 })).toBe('실험에서 지운 덱입니다. 구간 4개가 라이브에서 사라집니다.');
+		expect(text({})).toBe('바뀐 슬라이드가 없습니다.');
+		expect(text({ kind: 'added', total: 4 })).toBe('새 덱입니다. 슬라이드 4장이 있습니다.');
+		expect(text({ kind: 'removed', total: 4 })).toBe('실험에서 삭제한 덱입니다. 슬라이드 4장이 라이브에서 사라집니다.');
 	});
 
-	it('정지 자리는 편집기와 같이 도착과 멈춤점으로 부른다', () => {
-		expect([0, 1, 2].map(stopName)).toEqual(['도착', '멈춤점 1', '멈춤점 2']);
+	it('정지 자리는 첫 화면부터 몇 번째 화면인지로 부른다', () => {
+		expect([0, 1, 2].map(stopName)).toEqual(['첫 화면', '2번째 화면', '3번째 화면']);
 	});
 });
 
@@ -96,8 +96,8 @@ describe('에이전트에게 부탁할 글', () => {
 	it('돌려보낸 뒤에는 남긴 요청을 읽으라고 적는다', () => {
 		expect(returnedText('new-look', [note, { ...note, stop: 0, text: '빼 주세요.' }])).toBe([
 			'실험 new-look에서 고칠 점 2개를 요청으로 남겼습니다. 읽고 고친 뒤 비교 화면 주소를 다시 알려 주세요.',
-			'1. talk 덱 3번 구간 「제목」(one) 멈춤점 1', '   글자를 키워 주세요.', '   두 줄로.',
-			'2. talk 덱 3번 구간 「제목」(one)', '   빼 주세요.'
+			'1. talk 덱 3번 슬라이드 「제목」(one) 2번째 화면', '   글자를 키워 주세요.', '   두 줄로.',
+			'2. talk 덱 3번 슬라이드 「제목」(one)', '   빼 주세요.'
 		].join('\n'));
 	});
 
@@ -105,10 +105,10 @@ describe('에이전트에게 부탁할 글', () => {
 		const head = '실험 new-look의 비교 화면을 보고 있습니다.';
 		const last = '고친 뒤 비교 화면 주소를 다시 알려 주세요.';
 		expect(askText('new-look', { blocks: ['막혔습니다.'], notes: [], here: note })).toBe([
-			head, '라이브에 합칠 수 없는 까닭입니다.', '- 막혔습니다.', last, '', '보고 있는 자리: talk 덱 3번 구간 「제목」(one) 멈춤점 1'
+			head, '라이브에 합칠 수 없는 까닭입니다.', '- 막혔습니다.', last, '', '보고 있는 화면: talk 덱 3번 슬라이드 「제목」(one) 2번째 화면'
 		].join('\n'));
 		expect(askText('new-look', { blocks: [], notes: [note], here: note })).toBe([
-			head, '고칠 점 1개입니다.', '1. talk 덱 3번 구간 「제목」(one) 멈춤점 1', '   글자를 키워 주세요.', '   두 줄로.', last
+			head, '고칠 점 1개입니다.', '1. talk 덱 3번 슬라이드 「제목」(one) 2번째 화면', '   글자를 키워 주세요.', '   두 줄로.', last
 		].join('\n'));
 	});
 });

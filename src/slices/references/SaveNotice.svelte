@@ -20,10 +20,10 @@
 	<Button variant="outline" onclick={() => editor.reload()}>다시 불러오기</Button>
 {:else if editor.remote}
 	{@const other = editor.remote}
-	<p role="alert">{editor.failure || '다른 곳에서 변경했습니다.'} 서버 값은 {describe(other.value)}입니다.</p>
+	<p role="alert">{editor.failure || '다른 곳에서 변경했습니다.'} 저장된 값은 {describe(other.value)}입니다.</p>
 	<div class="flex flex-wrap gap-1">
-		<Button variant="outline" onclick={() => editor.discard()}>서버 값 사용</Button>
-		<Button aria-describedby={hint} disabled={!editor.editable || !valid} onclick={() => (submit ?? editor.submit)(other.tag)}>내 초안 저장</Button>
+		<Button variant="outline" onclick={() => editor.discard()}>저장된 값 쓰기</Button>
+		<Button aria-describedby={hint} disabled={!editor.editable || !valid} onclick={() => (submit ?? editor.submit)(other.tag)}>내가 쓴 값 저장</Button>
 		{@render unlock()}
 	</div>
 {:else if editor.failure}

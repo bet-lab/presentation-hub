@@ -40,7 +40,7 @@ export async function removeFolder(
 ): Promise<{ unknown: string } | { report: WriteReport; paths: string[] }> {
 	const site = await bindCheckout(writer);
 	const commit = ObjectName.parse(head, site.format);
-	if (!commit) throw new Error('지울 폴더의 커밋을 확인할 수 없습니다.');
+	if (!commit) throw new Error('삭제할 폴더의 커밋을 확인할 수 없습니다.');
 	const tree = await treeOf(site, commit);
 	const unknown = unknownInFolder(site, folder, tree);
 	if (unknown) return { unknown };

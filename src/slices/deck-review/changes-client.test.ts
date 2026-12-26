@@ -69,8 +69,8 @@ it('처음 읽는 동안을 알리고, 작업 공간이 없거나 읽지 못하�
 	for (const [reply, failure] of [
 		[refused(404, '작업 공간을 찾지 못했습니다.'), { missing: true, message: '작업 공간을 찾지 못했습니다.' }],
 		[refused(409, '진행 중인 작업과 실험 등록 상태를 확인하세요.'), { missing: false, message: '진행 중인 작업과 실험 등록 상태를 확인하세요.' }],
-		[new Error('끊김'), { missing: false, message: '바뀐 구간을 읽지 못했습니다. 연결을 확인하고 다시 읽으세요.' }],
-		[Response.json({ live: 'x' }), { missing: false, message: '바뀐 구간을 읽지 못했습니다. 연결을 확인하고 다시 읽으세요.' }]
+		[new Error('끊김'), { missing: false, message: '바뀐 슬라이드를 읽지 못했습니다. 연결을 확인하고 다시 읽으세요.' }],
+		[Response.json({ live: 'x' }), { missing: false, message: '바뀐 슬라이드를 읽지 못했습니다. 연결을 확인하고 다시 읽으세요.' }]
 	] as const) {
 		const failed = session(reply, Response.json(changes()));
 		failed.review.start();
@@ -301,7 +301,7 @@ it('승인의 결과를 모르면 다시 보내지 않고 목록부터 읽는다
 	await left.review.land();
 	await tick();
 	expect(left.request).toHaveBeenCalledTimes(3);
-	expect(left.state()).toMatchObject({ landed: false, stale: false, problem: { lines: ['합쳤는지 확인하지 못했습니다. 다시 읽은 목록에 바뀐 구간이 남아 있으면 아직 합치지 않은 것입니다.'] } });
+	expect(left.state()).toMatchObject({ landed: false, stale: false, problem: { lines: ['합쳤는지 확인하지 못했습니다. 다시 읽은 목록에 바뀐 슬라이드가 남아 있으면 아직 합치지 않은 것입니다.'] } });
 
 	const moved = await opened(refused(503, '모릅니다.'), Response.json(changes({ head: 'head-2' })));
 	await moved.review.land();
@@ -382,7 +382,7 @@ it('돌려보내지 못한 까닭마다 글을 남기게 답한다', async () =>
 	const gone = [{ deck: 'talk', segment: 'one' }];
 	for (const [reply, lines, decks, missing] of [
 		// 여러 덱에 적은 글이면 어느 것인지 목록에서 찾기 어렵다
-		[refused(409, '갈 곳이 없습니다.', { gone }), ['갈 곳이 없습니다.', '찾지 못한 구간: 「발표」 1번 「one」'], [], gone],
+		[refused(409, '갈 곳이 없습니다.', { gone }), ['갈 곳이 없습니다.', '찾지 못한 슬라이드: 「발표」 1번 「one」'], [], gone],
 		[refused(409, '라이브를 따라잡는 중입니다.'), ['라이브를 따라잡는 중입니다.'], [], []],
 		[refused(403, '요청을 남길 수 없습니다.'), ['요청을 남길 수 없습니다.'], [], []],
 		[refused(422, '요청과 대상을 확인하세요.'), ['요청과 대상을 확인하세요.'], [], []],

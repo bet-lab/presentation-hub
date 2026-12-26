@@ -14,7 +14,7 @@
 		checking: { label: '검사 중', tone: '', Icon: LoaderCircleIcon },
 		ready: { label: '발표 가능', tone: '', Icon: null },
 		failed: { label: '검사 실패', tone: 'text-destructive', Icon: CircleAlertIcon },
-		placeholder: { label: '자리 표시가 남아 있습니다', tone: 'text-warning', Icon: TriangleAlertIcon }
+		placeholder: { label: '비워 둔 칸이 남아 있습니다', tone: 'text-warning', Icon: TriangleAlertIcon }
 	} satisfies Record<ShownBake['state'], object>;
 	const look = $derived(looks[bake.state]);
 	const asks = $derived(bake.state === 'failed' || bake.state === 'placeholder');
@@ -28,10 +28,10 @@
 			{look.label}
 		</span>
 		{#if bake.different.length > 0}
-			<span class="min-w-0 wrap-anywhere">다른 자리 {bake.different.join(', ')}번</span>
+			<span class="min-w-0 wrap-anywhere">다르게 그려진 화면 {bake.different.join(', ')}번</span>
 		{/if}
 		{#if bake.unchecked?.length}
-			<span class="min-w-0 wrap-anywhere">확인하지 못한 자리 {bake.unchecked.join(', ')}번</span>
+			<span class="min-w-0 wrap-anywhere">확인하지 못한 화면 {bake.unchecked.join(', ')}번</span>
 		{/if}
 	</div>
 </div>

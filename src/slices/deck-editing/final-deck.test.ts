@@ -148,7 +148,7 @@ describe('저장 검사가 막은 덱', () => {
 	it('없는 테마와, 기록이나 파일이 없는 매체를 부르는 칸만 적는다', () => {
 		const missing = '최종본으로 덱을 만들지 못했습니다. ';
 		const theme = '테마 「plain」: 없거나 테마 검사에 걸려 쓸 수 없습니다.';
-		const places = '2번 슬라이드의 「그림」 칸: 매체의 등록 기록이나 파일이 없습니다. 2번 슬라이드의 「rows」 2번째 「image」 칸: 매체의 등록 기록이나 파일이 없습니다.';
+		const places = '2번 슬라이드의 「그림」 칸: 그림·영상의 등록 기록이나 파일이 없습니다. 2번 슬라이드의 「rows」 2번째 「image」 칸: 그림·영상의 등록 기록이나 파일이 없습니다.';
 		expect(blockedDeck({ text, id: 'talk', media: [gone], themes: ['default'] }, chart)).toBe(missing + theme + ' ' + places);
 		expect(blockedDeck({ text, id: 'talk', media: [gone], themes: ['plain'] }, chart)).toBe(missing + places);
 		expect(blockedDeck({ text, id: 'talk', media: [], themes: ['default'] }, chart)).toBe(missing + theme);

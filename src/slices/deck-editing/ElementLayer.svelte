@@ -27,7 +27,7 @@
 	const STICK_PX = 5;
 	/** 단 경계로 치는 거리(화면 px) */
 	const SPLIT_PX = 28;
-	const REFUSAL = '장면에 든 글과 그림은 여기서 지울 수 없습니다. 내용 칸에서 지우세요.';
+	const REFUSAL = '장면에 든 글과 그림은 여기서 삭제할 수 없습니다. 내용 칸에서 삭제하세요.';
 	const ARROWS = new Map([['ArrowLeft', [-1, 0]], ['ArrowRight', [1, 0]], ['ArrowUp', [0, -1]], ['ArrowDown', [0, 1]]]);
 
 	let layer = $state<HTMLElement>();

@@ -29,7 +29,7 @@
 	} = $props();
 
 	const url = resolve('/') + 'api/hub/sync';
-	const CLEANUP = '보관 기한이 지난 파일을 허브가 이 기기에서 자동으로 지운 기록입니다. 지금 쓰는 덱과 실험은 지우지 않습니다.';
+	const CLEANUP = '보관 기한이 지난 파일을 허브가 이 기기에서 자동으로 삭제한 기록입니다. 지금 쓰는 덱과 실험은 삭제하지 않습니다.';
 	const date = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', dateStyle: 'medium', timeStyle: 'medium', hourCycle: 'h23' });
 
 	let snapshot = $state.raw<SyncSnapshot | null>(null);

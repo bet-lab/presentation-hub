@@ -112,12 +112,12 @@ export function createEmbedPlayer(o: { post(message: unknown): void }): EmbedPla
 				view.failure = null;
 				settle();
 			} else if (reply.type === 'theme-unavailable') {
-				notice({ kind: reply.type, text: `테마 ${reply.theme} 를 걸지 못해 기본 테마로 그린다` });
+				notice({ kind: reply.type, text: `${reply.theme} 테마를 적용하지 못해 기본 테마로 그립니다.` });
 			} else if (reply.type === 'font-unavailable') {
 				notice({ kind: reply.type, text: `테마 ${reply.theme} 의 글꼴 파일 ${reply.fonts.length}개를 받지 못해 다음 글꼴로 그린다` });
 			} else if (reply.type === 'stop-failed') {
 				// 그 자리의 준비됨이 실패했다. 화면은 그려져 있을 수 있어 글이 그렸는지를 단정하지 않는다. 지금 자리는 옮기지 않는다
-				view.failure = `정지 자리 ${reply.at + 1} 의 준비됨이 실패했다. ${reply.message}`;
+				view.failure = `${reply.at + 1}번째 화면을 준비하지 못했습니다. ${reply.message}`;
 				settle();
 			} else if (reply.type === 'deck-rejected') {
 				transition = null;
@@ -125,7 +125,7 @@ export function createEmbedPlayer(o: { post(message: unknown): void }): EmbedPla
 				accepting = false;
 				view.at = null;
 				view.rejected = true;
-				view.failure = `덱을 그리지 못했다. ${reply.message}`;
+				view.failure = `덱을 그리지 못했습니다. ${reply.message}`;
 				settle();
 			} else {
 				const unreachable: never = reply;

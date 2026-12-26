@@ -92,7 +92,7 @@ it('확인 창 없이 바로 빼고 다음 참고로 넘어가며, 되돌리기�
 	expect(server.sent).toEqual([`DELETE site-day ${tagOf('site-day')} application/octet-stream`]);
 	expect(showResult).not.toHaveBeenCalled();
 	gate.resolve();
-	await expect.poll(() => showResult.mock.lastCall?.[0]).toBe('「낮 화면」 참고를 지웠습니다.');
+	await expect.poll(() => showResult.mock.lastCall?.[0]).toBe('「낮 화면」 참고를 삭제했습니다.');
 	expect(titles()).toEqual(['site-night', 'site-rain']);
 	showResult.mock.lastCall?.[1].action.run();
 	await expect.poll(() => showResult.mock.lastCall?.[0]).toBe('「낮 화면」 참고를 되돌렸습니다.');
@@ -117,7 +117,7 @@ it('쓰는 곳이 있으면 어디인지 제목으로 적고 보내지 않는다
 	const item = await menu('낮 화면');
 	expect(item.getAttribute('aria-disabled')).toBe('true');
 	const described = part(document, '[role=menu]').getAttribute('aria-describedby') ?? '';
-	expect(document.getElementById(described)?.textContent).toBe('테마 「먹」 · 묶음 「표지」에서 쓰고 있어 지울 수 없습니다.');
+	expect(document.getElementById(described)?.textContent).toBe('테마 「먹」 · 묶음 「표지」에서 쓰고 있어 삭제할 수 없습니다.');
 	item.click();
 	await settle();
 	expect(server.sent).toEqual([]);
@@ -125,7 +125,7 @@ it('쓰는 곳이 있으면 어디인지 제목으로 적고 보내지 않는다
 });
 
 it('서버가 거절하면 목록에 다시 보이고 저장하지 않은 판정도 그대로 둔다', async () => {
-	const refuse = '덱 「책」에서 쓰고 있어 지우지 않았습니다.';
+	const refuse = '덱 「책」에서 쓰고 있어 삭제하지 않았습니다.';
 	const { click, pick, titles, tile } = await show({ items: [day, night], refuse }, 'item=site-day');
 	await click('좋아요');
 	await pick('낮 화면');
@@ -139,7 +139,7 @@ it('지우면 저장하지 않은 판정도 거두어 지운 참고의 초안을
 	const { click, pick, target, tile } = await show({ items: [day, night] }, 'item=site-day');
 	await click('좋아요');
 	await pick('낮 화면');
-	await expect.poll(() => showResult.mock.lastCall?.[0]).toBe('「낮 화면」 참고를 지웠습니다. 이 화면을 떠나기 전에 되돌리면 저장하지 않은 판정도 돌아옵니다.');
+	await expect.poll(() => showResult.mock.lastCall?.[0]).toBe('「낮 화면」 참고를 삭제했습니다. 이 화면을 떠나기 전에 되돌리면 저장하지 않은 평가도 돌아옵니다.');
 	await settle();
 	expect(target.querySelector('[data-removed-draft]')).toBeNull();
 	expect(target.textContent).not.toContain('저장 전');

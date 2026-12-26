@@ -34,7 +34,7 @@ test('미설정 시 머리줄에 여분이 없고 기록이 오면 별도로 열
 	await page.evaluate(() => window.dispatchEvent(new Event('focus')));
 	// 창의 이름은 누른 단추와 같다. 동기화가 켜지면 단추 하나가 그 자리를 받고, 정리 기록은 그 창의 탭이 된다
 	await button(page, '정리 기록').click();
-	await expect(dialog(page, '정리 기록').getByText('아직 지운 항목이 없습니다.')).toBeVisible();
+	await expect(dialog(page, '정리 기록').getByText('아직 삭제한 항목이 없습니다.')).toBeVisible();
 	await expect(dialog(page, '정리 기록').getByRole('tablist')).toHaveCount(0);
 	await page.keyboard.press('Escape');
 	await expect(button(page, '정리 기록')).toBeFocused();
@@ -132,7 +132,7 @@ test('실패 단계, 최근 상태와 응답 분실을 표시하고 POST를 중�
 	await page.goto('/decks');
 	await button(page, '동기화 멈춤, 동기화 상태').click();
 	const panel = dialog(page);
-	await expect(panel.getByText('매체 저장소에 연결할 수 없어', { exact: false })).toBeVisible();
+	await expect(panel.getByText('그림·영상 저장소에 연결할 수 없어', { exact: false })).toBeVisible();
 	await expect(panel.getByText('다음 자동 동기화에서 다시 시도합니다.')).toBeVisible();
 	await expect(panel.locator('time')).toHaveAttribute('datetime', LAST_SYNC);
 	await button(page, '지금 동기화').click();

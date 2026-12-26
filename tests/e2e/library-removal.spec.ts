@@ -36,7 +36,7 @@ async function menu(page: Page, title: string) {
 	await expect(found).toBeEnabled(WAIT);
 	return found;
 }
-const removal = (page: Page) => page.getByRole('menuitem', { name: '지우기', exact: true });
+const removal = (page: Page) => page.getByRole('menuitem', { name: '삭제', exact: true });
 const toast = (page: Page, text: string) => page.locator('[data-sonner-toast]').filter({ hasText: text });
 
 /** 심각한 접근성 오류가 없는지 본다. */
@@ -60,7 +60,7 @@ test('키보드로 참고를 지우면 다음 참고로 넘어가고, 되돌리�
 	const next = await page.locator('#library-detail-title').textContent();
 	expect(next).not.toBe(loose.title);
 	await expect(button(page, next + ' 메뉴')).toBeFocused();
-	const done = toast(page, `「${loose.title}」 참고를 지웠습니다.`);
+	const done = toast(page, `「${loose.title}」 참고를 삭제했습니다.`);
 	await expect(done).toBeVisible(LANDED);
 	expect((await repo.git('diff', '--name-status', before, 'HEAD')).trim()).toBe('D\tlibrary/items/site-loose.json');
 
@@ -86,7 +86,7 @@ test('올린 애셋을 지우면 함께 생긴 원본까지 사라지고, 초점
 	await expect(asset).toHaveCount(0);
 	await expect(page).toHaveURL((url) => url.search === '');
 	await expect(page.locator('[data-asset]').first()).toBeFocused();
-	await expect(toast(page, `「${made.title}」 애셋을 지웠습니다.`)).toBeVisible(LANDED);
+	await expect(toast(page, `「${made.title}」 애셋을 삭제했습니다.`)).toBeVisible(LANDED);
 	expect((await repo.git('diff', '--name-status', before, 'HEAD')).trim().split('\n')).toEqual([
 		'D\tlibrary/items/asset-0-first.json', 'D\tlibrary/items/site-0123456789abcdef01234567.json'
 	]);
@@ -117,7 +117,7 @@ test('보던 묶음을 지우면 전체 목록으로 돌아가고 든 참고는 
 	await chip('규칙을 한눈에 보여 주는 화면').click();
 	await (await menu(page, '규칙을 한눈에 보여 주는 화면')).click();
 	await expect(removal(page)).toBeDisabled();
-	await expect(page.getByRole('menu')).toHaveAccessibleDescription(/^테마 「.+」에서 쓰고 있어 지울 수 없습니다\.$/);
+	await expect(page.getByRole('menu')).toHaveAccessibleDescription(/^테마 「.+」에서 쓰고 있어 삭제할 수 없습니다\.$/);
 	await page.keyboard.press('Escape');
 
 	const group = chip(name);
@@ -128,7 +128,7 @@ test('보던 묶음을 지우면 전체 목록으로 돌아가고 든 참고는 
 	await expect(group).toHaveCount(0);
 	await expect(page).toHaveURL((url) => !url.searchParams.has('set'));
 	await expect(page.locator('button[data-entry]:focus')).toHaveCount(1);
-	await expect(toast(page, `「${name}」 묶음을 지웠습니다. 안에 든 참고는 그대로 있습니다.`)).toBeVisible(LANDED);
+	await expect(toast(page, `「${name}」 묶음을 삭제했습니다. 안에 든 참고는 그대로 있습니다.`)).toBeVisible(LANDED);
 	await expect(tile(page, loose.id)).toBeVisible();
 	expect((await repo.git('diff', '--name-status', before, 'HEAD')).trim()).toBe('D\tlibrary/sets/loose.json');
 
@@ -150,7 +150,7 @@ test.describe('휴대폰', () => {
 		await open.tap();
 		await expect(removal(page)).toBeDisabled();
 		const shown = page.getByRole('menu');
-		await expect(shown).toHaveAccessibleDescription(/^테마 「.+」.* · 묶음 「.+」 · 애셋 「규칙 90의 반복무늬」.*에서 쓰고 있어 지울 수 없습니다\.$/);
+		await expect(shown).toHaveAccessibleDescription(/^테마 「.+」.* · 묶음 「.+」 · 애셋 「규칙 90의 반복무늬」.*에서 쓰고 있어 삭제할 수 없습니다\.$/);
 		await expect.poll(async () => {
 			const box = await shown.boundingBox();
 			return !!box && box.x >= 0 && box.x + box.width <= 390 && box.y >= 0 && box.y + box.height <= 844;

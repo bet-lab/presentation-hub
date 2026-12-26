@@ -184,22 +184,22 @@ describe('보관', () => {
 			expect(body.sha256).toBe('html' in baked ? baked.sha256 : undefined);
 		};
 		for (const more of [{}, { anyway: sha(html) }]) {
-			await refused({ state: 'empty' }, 'empty', '구간이 없는 덱은 보관할 수 없습니다.', more);
+			await refused({ state: 'empty' }, 'empty', '슬라이드가 없는 덱은 보관할 수 없습니다.', more);
 			await refused({ state: 'failed', message: '없는 장면입니다.' }, 'failed', '없는 장면입니다.', more);
 			await refused({ state: 'too-large', size: 70 * 1024 * 1024 }, 'too-large', /70MB.*64MB/, more);
 		}
-		await refused(ready(html, { state: 'placeholder' }), 'placeholder', '자리 표시가 남아 있습니다.');
+		await refused(ready(html, { state: 'placeholder' }), 'placeholder', '비워 둔 칸이 남아 있습니다.');
 		const differs = ready(html, { state: 'differs', different: [4, 2], unchecked: [3] });
-		await refused(differs, 'differs', '다른 자리 4, 2번 · 확인하지 못한 자리 3번', {}, [2, 3, 4]);
+		await refused(differs, 'differs', '다르게 그려진 화면 4, 2번 · 확인하지 못한 화면 3번', {}, [2, 3, 4]);
 		await refused(ready(html, { state: 'differs' }), 'differs', '화면과 같은지 확인하지 못했습니다.');
 		// 까닭이 둘이면 둘 다 말한다.
 		const both = ready(html, { state: 'differs', different: [2], placeholder: true });
-		await refused(both, 'differs', /다른 자리 2번\. 자리 표시도 남아 있습니다\. 이대로/, {}, [2]);
+		await refused(both, 'differs', /다르게 그려진 화면 2번\. 비워 둔 칸도 남아 있습니다\. 이대로/, {}, [2]);
 		// 까닭을 본 뒤에 다시 구워져 다른 파일이 되었으면 새 까닭으로 다시 묻는다.
 		const seen = { anyway: sha(html) };
 		const rebaked = page('덱', '다시 구움');
-		await refused(ready(rebaked, { state: 'differs', different: [1] }), 'differs', '다른 자리 1번', seen, [1]);
-		await refused(ready(rebaked, { state: 'placeholder', placeholder: true }), 'placeholder', '자리 표시가 남아 있습니다.', seen);
+		await refused(ready(rebaked, { state: 'differs', different: [1] }), 'differs', '다르게 그려진 화면 1번', seen, [1]);
+		await refused(ready(rebaked, { state: 'placeholder', placeholder: true }), 'placeholder', '비워 둔 칸이 남아 있습니다.', seen);
 		expect(await f.head()).toBe(before);
 		expect(f.bake.covers).toBe(0);
 		f.bake.answer = async () => differs;
@@ -273,7 +273,7 @@ describe('보관', () => {
 		const stray = join(f.root, 'finals', final.id, 'memo.txt');
 		await writeFile(stray, '손으로 둔 파일');
 		const paused = await f.others();
-		expect(paused).toEqual({ status: 409, body: { message: '외부 변경이나 중단 기록을 먼저 확인해 주세요.' } });
+		expect(paused).toEqual({ status: 409, body: { message: '허브 밖에서 바뀐 파일이나 중단 기록을 먼저 확인해 주세요.' } });
 		expect(await f.keep({ name: '잠긴 때' })).toMatchObject(paused);
 		expect(await f.change('PUT', final.id, { name: '새 이름' }, { 'if-match': final.etag })).toMatchObject(paused);
 		expect(await f.change('DELETE', final.id, null, { 'if-match': final.etag })).toMatchObject(paused);
@@ -379,7 +379,7 @@ describe('여는 주소', () => {
 			[{ [at(other.id, 'deck.html')]: html.replace('title', 'TITLE') }, '보관할 때의 것과 달라', true],
 			[{ [at(other.id, 'deck.html')]: html + ' ' }, '크기가 기록과 다릅니다', false],
 			[{ [at(other.id, 'deck.html')]: null }, '구운 파일이 없습니다', false],
-			[{ [at(other.id, 'final.json')]: record.replace('"v": 1', '"v": 2') }, '새로운 판', false],
+			[{ [at(other.id, 'final.json')]: record.replace('"v": 1', '"v": 2') }, '새로운 버전', false],
 			[{ [at(other.id, 'final.json')]: record.replace('"slides": 3', '"slides": "셋"') }, 'slides', false],
 			[{ [at(other.id, 'final.json')]: record.replace(other.id, good.id) }, 'id 가 폴더의 이름과 다릅니다', false],
 			[{ [at(other.id, 'final.json')]: '기록이 아니다' }, 'JSON', false]
@@ -490,7 +490,7 @@ describe('이름 바꾸기와 삭제', () => {
 		await mkdir(join(folder, 'mine'));
 		const before = await f.head();
 		expect(await f.change('DELETE', final.id, null, { 'if-match': final.etag })).toMatchObject({
-			status: 409, body: { message: '최종본 폴더에 허브가 모르는 파일이 있어 지우지 않았습니다: mine' }
+			status: 409, body: { message: '최종본 폴더에 허브가 모르는 파일이 있어 삭제하지 않았습니다: mine' }
 		});
 		expect(await f.head()).toBe(before);
 		await rm(join(folder, 'mine'), { recursive: true });
@@ -585,7 +585,7 @@ describe('최종본으로 새 덱 만들기', () => {
 		const before = await f.head();
 		f.checks.valid = false;
 		const start = '최종본으로 덱을 만들지 못했습니다. ';
-		const lost = '1번 슬라이드의 「그림」 칸: 매체의 등록 기록이나 파일이 없습니다.';
+		const lost = '1번 슬라이드의 「그림」 칸: 그림·영상의 등록 기록이나 파일이 없습니다.';
 		expect(await told(f, pictured.id)).toBe(start + lost);
 		const { body } = await f.create('blank', { deck: { ...f.deck, id: 'blank', segments: [] } });
 		expect(await told(f, plain.id)).toBe(body.message);

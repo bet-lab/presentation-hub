@@ -117,7 +117,7 @@
 					<span class={['name font-medium', small ? 'line-clamp-2' : 'truncate']}>{row.title}</span>
 					{#if small && (marked || (points.length > 1 && !stepped))}
 						<span class="facts flex items-center gap-1.5 truncate text-2xs text-muted-foreground">
-							{#if points.length > 1 && !stepped}<span data-step-count>단계 {points.length}개</span>{/if}
+							{#if points.length > 1 && !stepped}<span data-step-count>화면 {points.length}개</span>{/if}
 							{@render marks()}
 						</span>
 					{/if}
@@ -128,17 +128,17 @@
 			</h3>
 			<!-- Tab은 한 줄의 제목과 이 단추에만 멈춘다 -->
 			<button type="button" class="more absolute grid size-7 place-items-center rounded-md text-muted-foreground hover:bg-background hover:text-foreground"
-				tabindex={stop ? 0 : -1} aria-label={row.title + ' 메뉴'} aria-haspopup="menu" aria-expanded={menuOpen} title="구간 메뉴"
+				tabindex={stop ? 0 : -1} aria-label={row.title + ' 메뉴'} aria-haspopup="menu" aria-expanded={menuOpen} title="슬라이드 메뉴"
 				onclick={(event) => menu(event.currentTarget, row)}><Ellipsis size={16} aria-hidden="true" /></button>
 		</div>
 		{#if stepped || failed || (marked && !small)}
 			<div class="under flex items-start gap-1">
 				{#if stepped}
-					<div class="flex min-w-0 flex-wrap" role="group" aria-label={row.title + ' 단계'} data-stop-grid={row.id}>
+					<div class="flex min-w-0 flex-wrap" role="group" aria-label={row.title + '의 화면'} data-stop-grid={row.id}>
 						{#each points as progress, at (at)}
-							{@const name = (at ? '멈춤점 ' + at : '도착') + ', 진행도 ' + Math.round(progress * 100) + '%'}
+							{@const name = '화면 ' + (at + 1) + ', 진행도 ' + Math.round(progress * 100) + '%'}
 							<button type="button" class="point rounded-sm text-2xs tabular-nums" tabindex="-1" data-stop={row.first + at} aria-pressed={beat === at}
-								aria-label={`${row.title}, 단계 ${at + 1}, ${name}`} title={name}
+								aria-label={`${row.title}, ${name}`} title={name}
 								onmousedown={keepSelection} onclick={(event) => pick(event, row, at)}>{at + 1}</button>
 						{/each}
 					</div>

@@ -46,8 +46,8 @@
 	<DropdownMenu.Content align="end" class="w-44" collisionPadding={8}>
 		<DropdownMenu.Item disabled={!view.writable} onSelect={edit}><Pencil aria-hidden="true" />이름과 메모…</DropdownMenu.Item>
 		<DropdownMenu.Separator />
-		<DropdownMenu.Item variant="destructive" disabled={!view.writable || take.use} title={take.use ? '쓰는 버전은 지울 수 없습니다. 다른 버전으로 바꾼 뒤에 지우세요.' : undefined}
-			onSelect={() => { if (actions.commit({ kind: 'removeTake', id: segment.id, take: take.id })) removed(); }}><Trash aria-hidden="true" />지우기</DropdownMenu.Item>
+		<DropdownMenu.Item variant="destructive" disabled={!view.writable || take.use} title={take.use ? '쓰는 버전은 삭제할 수 없습니다. 다른 버전으로 바꾼 뒤에 삭제하세요.' : undefined}
+			onSelect={() => { if (actions.commit({ kind: 'removeTake', id: segment.id, take: take.id })) removed(); }}><Trash aria-hidden="true" />삭제</DropdownMenu.Item>
 	</DropdownMenu.Content>
 </DropdownMenu.Root>
 

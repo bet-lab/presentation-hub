@@ -109,7 +109,7 @@
 	}
 </script>
 
-<section aria-label="무대" class="flex min-w-0 flex-1 flex-col bg-canvas">
+<section aria-label="장면 미리보기" class="flex min-w-0 flex-1 flex-col bg-canvas">
 	<div class="flex min-h-bar flex-wrap items-center gap-x-3 gap-y-1 border-b bg-background px-page py-1.5 md:min-h-11">
 		<h2 bind:this={heading} tabindex="-1" class="min-w-0 text-sm font-semibold wrap-anywhere outline-none focus-visible:ring-2 focus-visible:ring-ring">{current.name}</h2>
 		{#if comparison.second}

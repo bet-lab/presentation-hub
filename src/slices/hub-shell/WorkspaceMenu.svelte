@@ -209,7 +209,7 @@
 					<DropdownMenu.Item class="min-h-9">
 						{#snippet child({ props })}
 							<a {...props} href={resolve('/(hub)/w/[name]/changes', { name: workspace.name })} data-sveltekit-preload-data="false" data-testid="workspace-menu-changes">
-								<Columns2Icon aria-hidden="true" />바뀐 구간 보기
+								<Columns2Icon aria-hidden="true" />바뀐 슬라이드 보기
 							</a>
 						{/snippet}
 					</DropdownMenu.Item>

@@ -112,8 +112,8 @@ function diagnostic(error: ReferenceTargetError | DeckTargetError | null): Targe
 	if (error instanceof MissingSet) return { path: '/set', message: `묶음을 찾을 수 없다 (${error.target.set})` };
 	if (error instanceof MissingTheme) return { path: '/theme', message: `테마를 찾을 수 없다 (${error.target.theme})` };
 	if (error instanceof MissingScene) return { path: '/scene', message: '장면 목록에서 장면을 찾을 수 없다' };
-	if (error instanceof MissingSegment) return { path: '/segment', message: '이 덱에서 구간을 찾을 수 없다' };
-	if (error instanceof MissingBeat) return { path: '/beat', message: '구간에서 같은 진행도의 멈춤점을 찾을 수 없다' };
+	if (error instanceof MissingSegment) return { path: '/segment', message: '가리키는 곳이 이 덱에 없다' };
+	if (error instanceof MissingBeat) return { path: '/beat', message: '가리키는 진행도에서 멈추지 않는다' };
 	if (error instanceof OutsideCanvas) return { path: '/region', message: '선택 영역이 이 덱의 캔버스를 벗어난다' };
 	const unreachable: never = error;
 	return unreachable;

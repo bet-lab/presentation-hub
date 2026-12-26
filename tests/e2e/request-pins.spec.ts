@@ -78,12 +78,12 @@ test('키보드로 고른 멈춤점의 영역을 저장하고 CLI 답과 새 탭
 	await page.keyboard.press('Enter');
 	await expect(field(page)).toBeFocused();
 	const place = page.locator('[data-pin-target]');
-	await expect(place).toHaveText('1번 「작은 규칙이 무늬가 되기까지」 · 40% 멈춤점 · 영역');
+	await expect(place).toHaveText('1번 「작은 규칙이 무늬가 되기까지」 · 40%에서 멈춘 화면 · 영역');
 	const text = '가운데 두 칸을 같은 색으로 표시해 주세요.';
 	await page.keyboard.insertText(text);
 	await post(page, 201);
 	await expect(page.locator('[data-pin-request]')).toContainText(text, OPEN);
-	await expect(place).toHaveText('1번 「작은 규칙이 무늬가 되기까지」 · 40% 멈춤점 · 영역');
+	await expect(place).toHaveText('1번 「작은 규칙이 무늬가 되기까지」 · 40%에서 멈춘 화면 · 영역');
 	const id = new URL(page.url()).searchParams.get('request');
 	if (!id) throw new Error('저장된 요청의 주소가 없다');
 	const file = 'decks/demo/requests/' + id + '.json';
@@ -102,7 +102,7 @@ test('키보드로 고른 멈춤점의 영역을 저장하고 CLI 답과 새 탭
 	for (const tab of [page, second]) await expect(tab.locator('[data-pin-reply]')).toHaveText(reply, OPEN);
 	await expect(second.locator('[data-scrub]')).toHaveAttribute('data-value', '0.2');
 	await expect(pin(second)).toHaveCount(0);
-	await button(second, '표시한 자리로').click();
+	await button(second, '표시한 화면으로').click();
 	expect((await aligned(second, 720)).logical).toEqual(region);
 	expect(JSON.parse(await pins.file(file))).toEqual({ ...saved, status: 'done', reply });
 
@@ -112,7 +112,7 @@ test('키보드로 고른 멈춤점의 영역을 저장하고 CLI 답과 새 탭
 	await title.fill('작은 규칙이 되풀이되어 '.repeat(8) + '무늬가 되기까지');
 	await title.press('Enter');
 	const target = second.locator('[data-pin-target]');
-	await expect(target).toContainText('무늬가 되기까지」 · 40% 멈춤점 · 영역');
+	await expect(target).toContainText('무늬가 되기까지」 · 40%에서 멈춘 화면 · 영역');
 	expect(await target.evaluate((node) => {
 		const texts = document.createTreeWalker(node, NodeFilter.SHOW_TEXT), last = new Range();
 		while (texts.nextNode()) if (texts.currentNode.textContent?.trim()) last.selectNodeContents(texts.currentNode);
@@ -136,7 +136,7 @@ test('취소한 끌기와 버린 초안은 편집 이력과 Git을 그대로 둔
 	await expect(entry(page)).toBeDisabled();
 	await page.keyboard.press('Escape');
 	await expect(interact).toBeFocused();
-	await page.getByRole('application', { name: '편집 무대' }).focus();
+	await page.getByRole('application', { name: '편집 화면' }).focus();
 	await page.keyboard.press('Enter');
 	const chosen = page.frameLocator('[data-canvas-wrap] iframe').locator('[data-layout-selection]');
 	await expect(chosen).toBeVisible();
@@ -302,7 +302,7 @@ test('덱 저장을 기다리던 요청은 목록 조회가 실패해도 기다�
 		await page.goto(pins.url + demo);
 		await expect(entry(page)).toBeEnabled(OPEN);
 		await page.getByRole('radio', { name: '노트', exact: true }).click();
-		const notes = page.getByRole('textbox', { name: '구간 노트', exact: true });
+		const notes = page.getByRole('textbox', { name: '슬라이드 노트', exact: true });
 		await notes.fill('규칙을 먼저 읽고 표를 설명한다.');
 		await notes.blur();
 		await expect.poll(() => saving).toBe(1);
@@ -343,7 +343,7 @@ test('덱 저장을 기다리던 요청은 목록 조회가 실패해도 기다�
 test('외부 변경을 되돌리면 새로고침 없이 영역을 고르고, 조정을 취소하면 쓰던 글과 앞의 영역으로 돌아간다', async ({ page, pins }) => {
 	const outside = join(pins.root, 'decks/pages/deck.json');
 	const original = await readFile(outside, 'utf8');
-	const held = '외부 변경을 확인한 뒤 남길 수 있습니다.';
+	const held = '허브 밖에서 바뀐 파일을 확인한 뒤 남길 수 있습니다.';
 	const read = readsOf(page, '/api/requests');
 	await writeFile(outside, original + '\n');
 	await page.goto(pins.url + demo);
@@ -442,7 +442,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
 			const menu = button(page, '요청 남기기');
 			await tabTo(page, menu);
 			await page.keyboard.press('Enter');
-			await expect(page.getByRole('menuitem')).toHaveText(['멈춤점 요청', '구간 요청', '장면 요청']);
+			await expect(page.getByRole('menuitem')).toHaveText(['이 화면 요청', '슬라이드 요청', '장면 요청']);
 			await audit(page, 'menu');
 			await page.keyboard.press('Escape');
 			await expect(menu).toBeFocused();

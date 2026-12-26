@@ -34,8 +34,8 @@
 		</NativeSelect>
 	</label>
 	<label class="flex min-w-0 items-center gap-2 text-muted-foreground">
-		판정
-		<NativeSelect class="w-28" aria-label="판정" value={filters.mark} onchange={(event) => change('mark', event.currentTarget.value)}>
+		평가
+		<NativeSelect class="w-28" aria-label="평가" value={filters.mark} onchange={(event) => change('mark', event.currentTarget.value)}>
 			<option value="">전체</option>
 			<option value="like">{opinions.like} {counts.like}</option>
 			<option value="dislike">{opinions.dislike} {counts.dislike}</option>

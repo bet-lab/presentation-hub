@@ -20,7 +20,7 @@ const shot = { ...site, id: 'site-0123456789abcdef01234567', title: '올린 그�
 const asset = { ...shot, id: 'asset-shot', kind: 'asset', from: shot.id };
 const tagOf = (text: string) => '"' + createHash('sha256').update(text).digest('hex') + '"';
 const file = (path: string) => 'library/' + path + '.json';
-const used = (where: string) => [409, { message: where + '에서 쓰고 있어 지우지 않았습니다.' }];
+const used = (where: string) => [409, { message: where + '에서 쓰고 있어 삭제하지 않았습니다.' }];
 
 function send(hub: Hub, method: string, path: string, headers: Record<string, string>, body?: object) {
 	return fetch(hub.url + path, {
@@ -88,8 +88,8 @@ const done = [200, { state: 'updated' }];
 const refused = (first: string, ...parts: string[][]) => [409, { message: [first, ...parts.map((lines) => lines.join('\n'))].join('\n\n') }];
 const stopped = '라이브 변경을 가져오지 않았습니다. 실험은 그대로입니다.';
 const unsaved = '해결한 내용을 저장하지 않았습니다. 「가져오기 중단」을 누르고 아래대로 하세요.';
-const removedLive = '라이브에서 지운 참고를 이 실험에서 쓰고 있습니다. 실험의 쓰는 곳에서 뺀 뒤 다시 가져오세요.';
-const removedHere = '이 실험에서 지운 참고를 라이브에서 쓰고 있습니다. 라이브의 쓰는 곳에서 뺀 뒤 다시 가져오세요.';
+const removedLive = '라이브에서 삭제한 참고를 이 실험에서 쓰고 있습니다. 실험의 쓰는 곳에서 뺀 뒤 다시 가져오세요.';
+const removedHere = '이 실험에서 삭제한 참고를 라이브에서 쓰고 있습니다. 라이브의 쓰는 곳에서 뺀 뒤 다시 가져오세요.';
 
 describe('참고, 애셋, 묶음 지우기', { timeout: 150_000 }, () => {
 	it.each([['라이브', live], ['허브가 맡은 실험', paper]])('%s에서 고른 파일만 한 커밋으로 지우고, 그 사이 다른 저장이 들어와도 바이트와 권한까지 되돌린다', async (_, base) => {
@@ -257,7 +257,7 @@ describe('참고, 애셋, 묶음 지우기', { timeout: 150_000 }, () => {
 		const set = await removed(hub, 'sets/spare');
 		const item = await removed(hub, 'items/site-loose');
 		const [status, body] = await answer(await restore(hub, 'sets/spare', set));
-		expect([status, body]).toEqual([422, { message: '이 자료가 가리키는 참고나 묶음이 그 사이 없어져 되돌리지 못했습니다. 함께 지운 것이 있으면 그것부터 되돌려 주세요.' }]);
+		expect([status, body]).toEqual([422, { message: '이 자료가 가리키는 참고나 묶음이 그 사이 없어져 되돌리지 못했습니다. 함께 삭제한 것이 있으면 그것부터 되돌려 주세요.' }]);
 		expect(await repo.head()).toBe(item);
 		expect((await restore(hub, 'items/site-loose', item)).status, hub.output()).toBe(201);
 		expect((await restore(hub, 'sets/spare', set)).status, hub.output()).toBe(201);
@@ -285,7 +285,7 @@ describe('참고, 애셋, 묶음 지우기', { timeout: 150_000 }, () => {
 		expect(items).toHaveLength(1);
 		expect(await act({ action: 'resolve', item: items[0].id, choice: 'ours' })).toEqual(done);
 		expect(await act({ action: 'finish' })).toEqual(refused(unsaved, [
-			'라이브에서 지운 자료의 일부만 남습니다. 다시 가져와 그 항목에서 「라이브 사용」을 고르세요.', '「올린 그림」: 애셋 「올린 그림」에서 씁니다.'
+			'라이브에서 삭제한 자료의 일부만 남습니다. 다시 가져와 그 항목에서 「라이브 사용」을 고르세요.', '「올린 그림」: 애셋 「올린 그림」에서 씁니다.'
 		]));
 		expect(await act({ action: 'abort' })).toEqual(done);
 		expect((await listed(hub, paper)).ids).toEqual(kept.ids);
@@ -308,7 +308,7 @@ describe('참고, 애셋, 묶음 지우기', { timeout: 150_000 }, () => {
 		expect(items).toHaveLength(1);
 		expect(await act({ action: 'resolve', item: items[0].id, choice: 'theirs' })).toEqual(done);
 		expect(await act({ action: 'finish' })).toEqual(refused(unsaved, [
-			'이 실험에서 지운 자료의 일부만 남습니다. 다시 가져와 그 항목에서 「실험 사용」을 고르세요. 라이브의 자료를 남기려면 실험에서 지운 것을 먼저 되돌리세요.',
+			'이 실험에서 삭제한 자료의 일부만 남습니다. 다시 가져와 그 항목에서 「실험 사용」을 고르세요. 라이브의 자료를 남기려면 실험에서 삭제한 것을 먼저 되돌리세요.',
 			'「올린 그림」: 애셋 「올린 그림」에서 씁니다.'
 		]));
 		expect(await act({ action: 'abort' })).toEqual(done);
@@ -348,7 +348,7 @@ describe('참고, 애셋, 묶음 지우기', { timeout: 150_000 }, () => {
 
 		const memo = join(repo.root, 'decks/book/NOTES.md');
 		await writeFile(memo, '손으로 적는 중');
-		expect(await answer(await remove(hub, 'items/site-loose', mine))).toEqual([409, { message: '외부 변경이나 중단 기록을 먼저 확인해 주세요.' }]);
+		expect(await answer(await remove(hub, 'items/site-loose', mine))).toEqual([409, { message: '허브 밖에서 바뀐 파일이나 중단 기록을 먼저 확인해 주세요.' }]);
 		expect(await repo.head()).toBe(repo.initial);
 		await rm(memo);
 	});

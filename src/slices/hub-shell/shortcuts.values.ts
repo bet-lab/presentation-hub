@@ -88,8 +88,8 @@ export const FIND_REFERENCE = new Shortcut('참고 검색', new CharacterChord(K
 const PAGE_SHORTCUTS: Record<PageId['name'], readonly Shortcut[]> = { decks: [], scenes: [], library: [FIND_REFERENCE], assets: [],
 	requests: [FIND_REQUEST, new Shortcut('요청 닫기', new CharacterChord(KeyCharacter.of('Esc')))],
 	themes: [
-		new Shortcut('이전 정지 자리', new CharacterChord(KeyCharacter.of('←'))),
-		new Shortcut('다음 정지 자리', new CharacterChord(KeyCharacter.of('→'))),
+		new Shortcut('이전 화면', new CharacterChord(KeyCharacter.of('←'))),
+		new Shortcut('다음 화면', new CharacterChord(KeyCharacter.of('→'))),
 		new Shortcut('크게 보기 닫기', new CharacterChord(KeyCharacter.of('Esc')))
 	] };
 
@@ -108,33 +108,33 @@ const SAVING = [['저장', 'Mod', 'S'], ['되돌리기', 'Mod', 'Z'], ['다시 �
 export const EDIT_SHORTCUTS = written([
 	...SAVING,
 	['다음 버전', 'V'],
-	['앞 버전', 'Shift', 'V'],
-	['앞·다음 구간', '↑ / ↓'],
-	['앞·다음 단계', '← / →'],
-	['처음·끝 구간', 'Home / End'],
-	['목록 한 화면 옮기기', 'PageUp / PageDown'],
-	['무대에서 앞·다음 구간', 'PageUp / PageDown'],
-	['구간 선택', 'Enter'],
-	['구간 이어서 선택', 'Shift', '↑ / ↓'],
-	['구간 복제', 'Mod', 'D'],
-	['구간 복사', 'Mod', 'C'],
-	['구간 잘라내기', 'Mod', 'X'],
-	['구간 붙여넣기', 'Mod', 'V'],
+	['이전 버전', 'Shift', 'V'],
+	['이전·다음 슬라이드', '↑ / ↓'],
+	['이전·다음 화면', '← / →'],
+	['처음·끝 슬라이드', 'Home / End'],
+	['목록 한 페이지 옮기기', 'PageUp / PageDown'],
+	['편집 화면에서 이전·다음 슬라이드', 'PageUp / PageDown'],
+	['슬라이드 선택', 'Enter'],
+	['슬라이드 이어서 선택', 'Shift', '↑ / ↓'],
+	['슬라이드 복제', 'Mod', 'D'],
+	['슬라이드 복사', 'Mod', 'C'],
+	['슬라이드 잘라내기', 'Mod', 'X'],
+	['슬라이드 붙여넣기', 'Mod', 'V'],
 	['선택 삭제', 'Delete / Backspace'],
-	['멈춤점 추가', 'B'],
-	['구간 집기·놓기', 'Space'],
-	['집은 구간 옮기기', '↑ / ↓'],
-	['구간 한 칸 옮기기', 'Alt', '↑ / ↓'],
+	['멈춤 지점 추가', 'B'],
+	['슬라이드 집기·놓기', 'Space'],
+	['집은 슬라이드 옮기기', '↑ / ↓'],
+	['슬라이드 한 칸 옮기기', 'Alt', '↑ / ↓'],
 	['조작 취소', 'Esc']
 ]);
 
 /** 버전 고르기 화면. 버전을 넘겨 보고 쓰는 키는 하나만 크게 볼 때 듣는다 */
 export const CHOOSE_SHORTCUTS = written([
 	...SAVING,
-	['앞·다음 단계', '← / →'],
-	['앞·다음 슬라이드', '↑ / ↓'],
+	['이전·다음 화면', '← / →'],
+	['이전·다음 슬라이드', '↑ / ↓'],
 	['다음 버전 보기', 'V'],
-	['앞 버전 보기', 'Shift', 'V'],
+	['이전 버전 보기', 'Shift', 'V'],
 	['보고 있는 버전 쓰기', 'Enter'],
 	['화면 가득 넘겨 보기', 'F'],
 	['화면 가득 보기 끝내기', 'Esc']

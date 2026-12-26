@@ -9,8 +9,8 @@ export function targetName(target: RequestTargetJson) {
 	if ('library' in target) return '참고 전체';
 	if (!('segment' in target)) return formatReference(target) ?? '';
 	const { segment, beat, region, object } = target;
-	const parts = ['구간 ' + segment];
-	if (beat !== undefined) parts.push(`멈춤점 ${beat}`);
+	const parts = ['슬라이드 ' + segment];
+	if (beat !== undefined) parts.push(`진행도 ${beat}`);
 	if (object) parts.push(objectName(object));
 	if (region) parts.push(`영역 ${region.x}, ${region.y} · ${region.w} × ${region.h}`);
 	return parts.join(' · ');
@@ -21,7 +21,7 @@ export function placeName({ request, place }: RequestRow) {
 	const { target } = request;
 	if (!place?.name) return targetName(target);
 	if ('segment' in target) {
-		const beat = place.beat === undefined ? '없어진 멈춤점' : place.beat ? `멈춤점 ${place.beat}` : '도착';
+		const beat = place.beat === undefined ? '없어진 화면' : place.beat ? `${place.beat + 1}번째 화면` : '첫 화면';
 		const inside = target.object ? objectName(target.object) : target.region && '고른 영역';
 		return [`${place.number}번 ${place.name}`, beat, ...(inside ? [inside] : [])].join(' · ');
 	}

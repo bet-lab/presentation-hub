@@ -49,7 +49,7 @@ function showReshaped(actions: EditorActions, ids: string[], canvas: DeckJson['c
 		const left = deck.segments.filter((row) => row.canvas && ids.includes(row.id)).map(({ id }) => id);
 		if (writable && left.length) actions.commit({ kind: 'setFit', keep: [], redraw: left });
 	};
-	showResult(`${madeWith(ratioName(canvas))} 구간이라 모양 그대로 가운데에 놓았습니다.`, {
+	showResult(`${madeWith(ratioName(canvas))} 슬라이드라 모양 그대로 가운데에 놓았습니다.`, {
 		id: 'deck-ratio', action: { label: '다시 그리기', run: redraw }
 	});
 }
@@ -58,9 +58,9 @@ function showReshaped(actions: EditorActions, ids: string[], canvas: DeckJson['c
 export async function copyReference(text: string) {
 	try {
 		await navigator.clipboard.writeText(text);
-		showResult('참조를 복사했습니다. 에이전트 대화에 붙여넣으세요.', { id: 'deck-clip' });
+		showResult('주소를 복사했습니다. 에이전트 대화에 붙여넣으세요.', { id: 'deck-clip' });
 	} catch {
-		showFailure('참조를 클립보드에 담지 못했습니다.', () => void copyReference(text));
+		showFailure('주소를 클립보드에 담지 못했습니다.', () => void copyReference(text));
 	}
 }
 
@@ -247,7 +247,7 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 	// 같은 실패의 안내는 한 장만 둔다. 재시도해도 스스로 닫히지 않고 실패를 확인한 사람에게 복구를 알린다.
 	const failureText = $derived(offline ? '연결이 끊겼습니다.' : snapshot?.save.error ?? null);
 	const resolved = $derived(snapshot?.save.label === '저장됨' ? '편집 내용을 확인했습니다.' :
-		snapshot?.save.conflict != null ? '연결이 복구됐습니다. 바깥 변경을 확인해 주세요.' : null);
+		snapshot?.save.conflict != null ? '연결이 복구됐습니다. 다른 곳에서 바뀐 내용을 확인해 주세요.' : null);
 	let failed = false;
 	let told = '';
 	$effect(() => {

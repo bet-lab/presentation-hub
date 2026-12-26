@@ -17,7 +17,7 @@
 	const TOUCH = '[@media(hover:none)]:h-11 [@media(hover:none)]:min-w-11';
 	const ITEM = 'h-7 px-2.5 aria-checked:bg-accent aria-checked:font-semibold [@media(hover:none)]:h-11';
 	const title = { now: '지금', next: '바뀐 것' };
-	const missing = { now: '라이브에 없는 구간입니다.', next: '실험에 없는 구간입니다.' };
+	const missing = { now: '라이브에 없는 슬라이드입니다.', next: '실험에 없는 슬라이드입니다.' };
 	let chosen = $state<'side' | 'over'>('side');
 	let front = $state<Which>('next');
 	// 한쪽에만 있는 구간은 겹칠 것이 없다
@@ -60,21 +60,21 @@
 	</figure>
 {/snippet}
 
-<section class="review" aria-label="고른 구간" data-review={row.id}>
+<section class="review" aria-label="고른 슬라이드" data-review={row.id}>
 	<div class="pick">
 		<!-- design-lint: arrow-only — 이전 바뀐 구간 -->
-		<Button variant="outline" size="icon-lg" class={TOUCH} aria-label="이전 바뀐 구간" disabled={view.position.first} onclick={() => view.step(-1)}><ChevronLeft /></Button>
-		<select aria-label="바뀐 구간 고르기" class="h-8 min-w-0 grow rounded-md border border-input bg-background px-2 text-xs focus-visible:ring-2 focus-visible:ring-ring [@media(hover:none)]:h-11"
+		<Button variant="outline" size="icon-lg" class={TOUCH} aria-label="이전 바뀐 슬라이드" disabled={view.position.first} onclick={() => view.step(-1)}><ChevronLeft /></Button>
+		<select aria-label="바뀐 슬라이드 고르기" class="h-8 min-w-0 grow rounded-md border border-input bg-background px-2 text-xs focus-visible:ring-2 focus-visible:ring-ring [@media(hover:none)]:h-11"
 			value={row.id} onchange={(event) => view.choose(event.currentTarget.value)}>
 			{#each view.seen as item (item.id)}<option value={item.id}>{view.numberOf(item)} {view.titleOf(item)}</option>{/each}
 			{#if view.folded.length}
-				<optgroup label={`멈춘 화면이 같은 구간 ${view.folded.length}개`}>
+				<optgroup label={`멈춘 화면이 같은 슬라이드 ${view.folded.length}장`}>
 					{#each view.folded as item (item.id)}<option value={item.id}>{view.numberOf(item)} {view.titleOf(item)}</option>{/each}
 				</optgroup>
 			{/if}
 		</select>
 		<!-- design-lint: arrow-only — 다음 바뀐 구간 -->
-		<Button variant="outline" size="icon-lg" class={TOUCH} aria-label="다음 바뀐 구간" disabled={view.position.last} onclick={() => view.step(1)}><ChevronRight /></Button>
+		<Button variant="outline" size="icon-lg" class={TOUCH} aria-label="다음 바뀐 슬라이드" disabled={view.position.last} onclick={() => view.step(1)}><ChevronRight /></Button>
 	</div>
 	<div class="flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
 		<div class="min-w-0">
@@ -84,12 +84,12 @@
 		</div>
 		<div class="flex flex-wrap items-center gap-x-3 gap-y-2">
 			{#if view.stops > 1}
-				<div class="flex items-center gap-1" role="group" aria-label="멈춤점">
-					<!-- design-lint: arrow-only — 이전 멈춤점 -->
-					<Button variant="outline" size="icon" class={TOUCH} aria-label="이전 멈춤점" disabled={view.stop === 0} onclick={() => view.turn(-1)}><ChevronLeft /></Button>
-					<span class="min-w-20 text-center text-xs tabular-nums" aria-live="polite">{stopName(view.stop)}{view.stop ? ' / ' + (view.stops - 1) : ''}</span>
-					<!-- design-lint: arrow-only — 다음 멈춤점 -->
-					<Button variant="outline" size="icon" class={TOUCH} aria-label="다음 멈춤점" disabled={view.stop === view.stops - 1} onclick={() => view.turn(1)}><ChevronRight /></Button>
+				<div class="flex items-center gap-1" role="group" aria-label="화면">
+					<!-- design-lint: arrow-only — 이전 화면 -->
+					<Button variant="outline" size="icon" class={TOUCH} aria-label="이전 화면" disabled={view.stop === 0} onclick={() => view.turn(-1)}><ChevronLeft /></Button>
+					<span class="min-w-20 text-center text-xs tabular-nums" aria-live="polite">화면 {view.stop + 1} / {view.stops}</span>
+					<!-- design-lint: arrow-only — 다음 화면 -->
+					<Button variant="outline" size="icon" class={TOUCH} aria-label="다음 화면" disabled={view.stop === view.stops - 1} onclick={() => view.turn(1)}><ChevronRight /></Button>
 				</div>
 			{/if}
 			{#if row.now && row.next}

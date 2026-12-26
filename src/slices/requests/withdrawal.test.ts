@@ -46,7 +46,7 @@ it('답을 기다리지 않고 목록에서 빼고, 되돌리면 지운 커밋�
 	expect(new Headers(init?.headers).get('content-type')).toBe('application/octet-stream');
 	expect(refresh).toHaveBeenCalledOnce();
 	const [message, options] = showResult.mock.calls[0];
-	expect(message).toBe('「둘레의 여백을 스물네 글자보다 길게 적은 요…」 요청을 거두었습니다.');
+	expect(message).toBe('「둘레의 여백을 스물네 글자보다 길게 적은 요…」 요청을 취소했습니다.');
 	expect(options?.action?.label).toBe('되돌리기');
 
 	send.mockResolvedValueOnce(new Response(null, { status: 201 }));
@@ -58,7 +58,7 @@ it('답을 기다리지 않고 목록에서 빼고, 되돌리면 지운 커밋�
 
 it('그 사이 에이전트가 답했으면 줄을 되살리고 서버가 준 이유와 요청으로 가는 단추를 보인다', async () => {
 	const one = row();
-	const message = '그 사이 요청이 바뀌어 거두지 않았습니다. 최신 내용을 확인해 주세요.';
+	const message = '그 사이 요청이 바뀌어 취소하지 않았습니다. 최신 내용을 확인해 주세요.';
 	send.mockResolvedValueOnce(Response.json({ message }, { status: 412 }));
 	await withdraw(one, screen);
 	expect(refresh).toHaveBeenCalledOnce();
@@ -78,7 +78,7 @@ it('연결이 끊기거나 서버가 결과를 모르면 거두었다고 하지 
 		send.mockImplementationOnce(lost);
 		refresh.mockImplementationOnce(async () => { expect(showFailure).not.toHaveBeenCalled(); });
 		await withdraw(one, screen);
-		expect(showFailure.mock.calls[0][0]).toContain('요청을 거두었는지 확인하지 못했습니다.');
+		expect(showFailure.mock.calls[0][0]).toContain('요청을 취소했는지 확인하지 못했습니다.');
 		expect(isWithdrawn(one)).toBe(false);
 	}
 });

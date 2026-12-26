@@ -41,8 +41,8 @@ const rows = (page: Page) => panel(page).locator('[data-version]');
 /** 시험이 도는 동안 같은 때에 저장해도 정해 둔 판은 그 아래에 있다. */
 const at = (page: Page, time: string) => rows(page).filter({ hasText: time }).last();
 const bar = (page: Page) => page.locator('[data-history-bar]');
-const whole = (page: Page) => button(bar(page), '이 판으로 되돌리기');
-const one = (page: Page) => button(bar(page), '이 구간만 되돌리기');
+const whole = (page: Page) => button(bar(page), '이때로 되돌리기');
+const one = (page: Page) => button(bar(page), '이 슬라이드만 되돌리기');
 const toast = (page: Page, text: string) => page.locator('[data-sonner-toast]').filter({ hasText: text });
 const raw = (site: Site) => site.git('show', 'HEAD:' + file);
 const state = (page: Page) => page.locator('[data-save-status]');
@@ -80,11 +80,11 @@ test('판을 고르면 목록과 무대가 그 판이 되고, 고칠 수 없으�
 	await expect(page.getByRole('radio', { name: '내용' })).toHaveCount(0);
 	await expect(panel(page).getByRole('heading', { level: 3 })).toHaveText(['오늘', '어제', '12월 21일 (월)']);
 	expect(await rows(page).evaluateAll((all) => all.map((row) => row.textContent?.trim().replace(/\s+/g, ' ')))).toEqual([
-		'16:14 구간 6개 더함 지금 판 허브 밖의 변경',
-		'13:00 덱을 지움 덱이 지워진 판이라 볼 내용이 없습니다.',
-		'11:25 「구간 2」 외 1개 고침 · 구간 4개 더함 · 「구간 1」 옮김 · 덱 제목 바꿈 편집기에서 저장 2번 · 11:20부터',
-		'09:10 「구간 1」 외 1개 고침 · 「이어진 장면」 외 2개 뺌 파일로 고침',
-		'11:00 「구간 1」 고침 · 구간 5개 더함 · 테마 바꿈 허브 밖의 변경',
+		'16:14 슬라이드 6장 더함 지금 덱 허브 밖의 변경',
+		'13:00 덱을 삭제함 덱을 삭제한 때라 볼 내용이 없습니다.',
+		'11:25 「구간 2」 외 1장 고침 · 슬라이드 4장 더함 · 「구간 1」 옮김 · 덱 제목 바꿈 편집기에서 저장 2번 · 11:20부터',
+		'09:10 「구간 1」 외 1장 고침 · 「이어진 장면」 외 2장 뺌 파일로 고침',
+		'11:00 「구간 1」 고침 · 슬라이드 5장 더함 · 테마 바꿈 허브 밖의 변경',
 		'10:00 「구간 1」 더함 덱을 만듦'
 	]);
 	await expect(rows(page).first()).toHaveAttribute('aria-current', 'true');
@@ -93,7 +93,7 @@ test('판을 고르면 목록과 무대가 그 판이 되고, 고칠 수 없으�
 		await expect(at(page, '13:00')).toHaveAttribute('aria-disabled', 'true');
 		await at(page, '13:00').click({ force: true });
 		await at(page, '11:00').click();
-		await expect(at(page, '11:00')).toContainText('지금 형식으로 열 수 없는 판입니다.', READ);
+		await expect(at(page, '11:00')).toContainText('지금 허브에서 열 수 없는 옛 형식입니다.', READ);
 		await expect(at(page, '11:00')).toHaveAttribute('aria-disabled', 'true');
 		await expect(bar(page)).toHaveCount(0);
 		await order(page, outline.segments);
@@ -105,8 +105,8 @@ test('판을 고르면 목록과 무대가 그 판이 되고, 고칠 수 없으�
 		return pathname === '/decks/outline/picture' && searchParams.get('segment') === 'p' && searchParams.has('at');
 	});
 	await look(page, at(page, '11:25'), old);
-	await expect(bar(page)).toContainText('12월 23일 11:25 판');
-	await expect(bar(page)).toContainText('되돌리면 구간 3개가 바뀌고 1개가 돌아오고 1개의 자리가 바뀌고 덱 제목 설정이 바뀝니다.');
+	await expect(bar(page)).toContainText('12월 23일 11:25의 덱');
+	await expect(bar(page)).toContainText('되돌리면 슬라이드 3장이 바뀌고 1장이 돌아오고 1장의 순서가 바뀌고 덱 제목 설정이 바뀝니다.');
 	// 보던 구간이 그 판에도 있으면 그대로 본다
 	await expect(heading(page, 'p')).toHaveAttribute('aria-current', 'true');
 	await expect(page.locator('[data-group="p"] [data-version-mark]')).toContainText('고침');
@@ -125,17 +125,17 @@ test('판을 고르면 목록과 무대가 그 판이 되고, 고칠 수 없으�
 
 	await test.step('이어진 구간은 하나만 되돌릴 수 없는 까닭을 누르기 전에 적는다', async () => {
 		await heading(page, 's').click();
-		await expect(bar(page)).toContainText('이어진 구간은 함께 되돌려야 합니다.');
+		await expect(bar(page)).toContainText('이어진 슬라이드는 함께 되돌려야 합니다.');
 		await expect(one(page)).toBeDisabled();
 		await expect(whole(page)).toBeEnabled();
 		await heading(page, 'r').click();
-		await expect(bar(page)).toContainText('이 구간은 지금 판과 같습니다.');
+		await expect(bar(page)).toContainText('이 슬라이드는 지금 덱과 같습니다.');
 		await expect(one(page)).toBeDisabled();
 	});
 
 	await test.step('막는 것: 장면 넣기, 구간 복제와 삭제, 되돌리기 단추', async () => {
 		await heading(page, 'p').click();
-		for (const name of ['장면 넣기', '구간 복제', '구간 삭제', '되돌리기', '다시 실행']) await expect(button(page, name)).toBeDisabled();
+		for (const name of ['장면 넣기', '슬라이드 복제', '슬라이드 삭제', '되돌리기', '다시 실행']) await expect(button(page, name)).toBeDisabled();
 	});
 	await test.step('막는 것: 구간을 끌거나 키보드로 옮기기', async () => {
 		await heading(page, 'p').focus();
@@ -172,8 +172,8 @@ test('판을 고르면 목록과 무대가 그 판이 되고, 고칠 수 없으�
 		await expect(button(page, '영역 선택')).toBeDisabled();
 		await expect(button(page, '요청 남기기')).toBeDisabled();
 	});
-	await test.step('막는 것: 시간축의 멈춤점과 구간 설정', async () => {
-		for (const name of ['멈춤점 추가', '멈춤점 설정', '멈춤점 삭제', '구간 설정']) await expect(button(page, name)).toBeDisabled();
+	await test.step('막는 것: 시간축의 멈춤점과 슬라이드 설정', async () => {
+		for (const name of ['멈춤 지점 추가', '멈춤 지점 설정', '멈춤 지점 삭제', '슬라이드 설정']) await expect(button(page, name)).toBeDisabled();
 	});
 	await test.step('막는 것: 무대에서 요소 고르기', async () => {
 		const title = page.frameLocator('[data-editor-stage] iframe').locator('.ph-stage:not([inert])').getByText('옛 구간 1');
@@ -204,20 +204,20 @@ test('판을 고르면 목록과 무대가 그 판이 되고, 고칠 수 없으�
 	await test.step('장면이 바뀐 구간이 있는 판과 테마가 없는 판은 까닭을 적고, 보이는 구간은 되돌릴 수 있다', async () => {
 		await heading(page, 'p').click();
 		await look(page, at(page, '09:10'), { segments: [p, r] });
-		await expect(bar(page)).toContainText('구간 1개는 그 뒤에 장면이 바뀌어 여기에 보이지 않고, 이 판 전체로는 되돌릴 수 없습니다.');
+		await expect(bar(page)).toContainText('슬라이드 1장은 그 뒤에 장면이 바뀌어 여기에 보이지 않고, 덱 전체를 이때로 되돌릴 수 없습니다.');
 		await expect(whole(page)).toBeDisabled();
 		await expect(one(page)).toBeEnabled();
 		await look(page, at(page, '10:00'), retired);
-		await expect(bar(page)).toContainText('이 판의 테마(retired)가 지금 없어 이 판 전체로는 되돌릴 수 없습니다.');
+		await expect(bar(page)).toContainText('그때의 테마(retired)가 지금 없어 덱 전체를 이때로 되돌릴 수 없습니다.');
 		await expect(whole(page)).toBeDisabled();
 		await expect(one(page)).toBeEnabled();
 	});
 
 	// 발표 문서는 지금 판을 보인다. 지난 판을 보면서 열면 다른 덱이 나온다
-	await expect(button(page, '이 자리부터 발표 (새 탭)')).toBeDisabled();
-	await button(bar(page), '지금 판 보기').click();
+	await expect(button(page, '이 화면부터 발표 (새 탭)')).toBeDisabled();
+	await button(bar(page), '지금 덱 보기').click();
 	await order(page, outline.segments);
-	await expect(button(page, '이 자리부터 발표 (새 탭)')).toBeEnabled();
+	await expect(button(page, '이 화면부터 발표 (새 탭)')).toBeEnabled();
 	await expect(opener(page)).toBeFocused();
 	await look(page, at(page, '11:25'), old);
 	await button(page, '이력 닫기').click();
@@ -234,7 +234,7 @@ test('덱 전체와 구간 하나를 한 단계로 되돌리고, 알림의 취�
 	await openHistory(page, 6);
 	await look(page, at(page, '11:25'), old);
 	await whole(page).click();
-	const all = toast(page, '12월 23일 11:25 판으로 되돌렸습니다.');
+	const all = toast(page, '12월 23일 11:25의 덱으로 되돌렸습니다.');
 	await expect(all).toBeVisible();
 	// 바쁜 기기에서는 저장이 알림의 30초보다 오래 걸린다. 포인터를 올려 둔 동안에는 그 시간이 흐르지 않는다.
 	await all.hover();
@@ -257,8 +257,8 @@ test('덱 전체와 구간 하나를 한 단계로 되돌리고, 알림의 취�
 	await look(page, at(page, '11:25'), old);
 	await heading(page, 'x').click();
 	await one(page).click();
-	const single = toast(page, '이 구간을 ');
-	await expect(single).toContainText('12월 23일 11:25 판으로 되돌렸습니다.');
+	const single = toast(page, '이 슬라이드를 ');
+	await expect(single).toContainText('12월 23일 11:25의 내용으로 되돌렸습니다.');
 	await single.hover();
 	await expect(panel(page)).toBeVisible();
 	const added = { ...outline, segments: [...outline.segments, ...old.segments.slice(6)] };
@@ -269,7 +269,7 @@ test('덱 전체와 구간 하나를 한 단계로 되돌리고, 알림의 취�
 	expect(await raw(site)).toBe(format(added));
 	// 뒤에 다른 것을 고쳤으면 취소가 그것을 대신 되돌리지 않는다
 	await heading(page, 'u').click();
-	await button(page, '구간 삭제').click();
+	await button(page, '슬라이드 삭제').click();
 	await button(single, '취소').click();
 	await expect(toast(page, '그 뒤에 덱이 바뀌어 취소하지 않았습니다.')).toBeVisible();
 	await page.keyboard.press('ControlOrMeta+z');
@@ -284,7 +284,7 @@ test('덱 전체와 구간 하나를 한 단계로 되돌리고, 알림의 취�
 test('보내지 않은 편집을 먼저 저장하고, 보는 동안 온 바깥 변경은 지금 판에만 닿으며, 바로 누른 ⌘Z는 그 변경을 지킨다', async ({ page, site }) => {
 	await open(page, site, outline);
 	await heading(page, 'u').click();
-	await button(page, '구간 삭제').click();
+	await button(page, '슬라이드 삭제').click();
 	const mine = { ...outline, segments: outline.segments.slice(0, 5) };
 	await order(page, mine.segments);
 	await opener(page).click();
@@ -302,8 +302,8 @@ test('보내지 않은 편집을 먼저 저장하고, 보는 동안 온 바깥 �
 	await expect(heading(page, 'x')).toHaveAttribute('aria-current', 'true');
 	await expect(at(page, '11:25')).toHaveAttribute('aria-current', 'true');
 	await expect(rows(page).first()).toContainText('덱 제목 바꿈', READ);
-	await expect(rows(page).first()).toContainText('지금 판');
-	await expect(bar(page)).toContainText('되돌리면 구간 4개가 바뀌고 2개가 돌아오고');
+	await expect(rows(page).first()).toContainText('지금 덱');
+	await expect(bar(page)).toContainText('되돌리면 슬라이드 4장이 바뀌고 2장이 돌아오고');
 	await whole(page).click();
 	await order(page, old.segments);
 	await page.keyboard.press('ControlOrMeta+z');
@@ -327,13 +327,13 @@ test('보내기 창을 연 뒤에 지난 판이 나타나도 이동과 복사는
 		await heading(page, id).click({ button: 'right' });
 		await page.getByRole('menuitem', { name: `다른 덱으로 ${way}…` }).click();
 		await dialog.locator('label').filter({ hasText: '글' }).click();
-		await expect(dialog.getByRole('combobox', { name: '놓을 자리' })).toBeEnabled(READ);
+		await expect(dialog.getByRole('combobox', { name: '넣을 위치' })).toBeEnabled(READ);
 		await expect(bar(page)).toHaveCount(0);
 		held.resolve();
 		await expect(bar(page)).toBeVisible(READ);
 		await expect(dialog.getByRole('alert')).toHaveCount(0);
 		await button(dialog.locator('[data-slot="dialog-footer"]'), way).click();
-		await expect(toast(page, `구간 1개를 「글」 덱으로 ${way}했습니다.`)).toBeVisible(SAVE);
+		await expect(toast(page, `슬라이드 1장을 「글」 덱으로 ${way}했습니다.`)).toBeVisible(SAVE);
 	}
 	await open(page, site, outline);
 	await openHistory(page, 6);
@@ -348,17 +348,17 @@ test('보내기 창을 연 뒤에 지난 판이 나타나도 이동과 복사는
 
 	// 고른 구간이 없는 판이 나타나도 막지 않고, 보던 판에 머문다
 	await sendLate('09:10', 'u', '복사');
-	await expect(bar(page)).toContainText('12월 23일 09:10 판');
+	await expect(bar(page)).toContainText('12월 23일 09:10의 덱');
 	expect(await received()).toEqual(['글의 시작', '구간 1', '구간 6']);
 	expect(await raw(site)).toBe(format(left));
 
 	// 옮긴 구간을 이력에서 되돌린 뒤 받는 덱에서 지우면, 하나만 남은 구간은 취소나 ⌘Z로 빠지지 않는다
 	await heading(page, 'p').click();
 	await one(page).click();
-	const single = toast(page, '이 구간을 ');
+	const single = toast(page, '이 슬라이드를 ');
 	await expect(single).toBeVisible();
-	await button(toast(page, '되돌린 구간이 「글」 덱에도 남아 있습니다.'), '받는 덱에서 지우기').click();
-	await expect(toast(page, '「글」 덱에서 지웠습니다.')).toBeVisible(SAVE);
+	await button(toast(page, '되돌린 슬라이드가 「글」 덱에도 남아 있습니다.'), '받는 덱에서 삭제').click();
+	await expect(toast(page, '「글」 덱에서 삭제했습니다.')).toBeVisible(SAVE);
 	await expect(single).toHaveCount(0);
 	expect(await received()).toEqual(['글의 시작', '구간 6']);
 	await heading(page, 'p').click();
@@ -388,21 +388,21 @@ test('저장하지 못한 동안에는 이력을 보이되 되돌리지 못하�
 	const deck = '**/api/decks/outline';
 	await page.route(deck, (route) => route.request().method() === 'PUT' ? route.fulfill({ status: 500, body: '' }) : route.continue());
 	await heading(page, 'u').click();
-	await button(page, '구간 삭제').click();
+	await button(page, '슬라이드 삭제').click();
 	await page.keyboard.press('ControlOrMeta+s');
 	await expect(state(page)).toHaveText('저장 못 함', READ);
 	// 저장하지 못한 편집이 있으면 맨 위의 판은 편집기의 덱이 아니다. 고르면 저장된 덱을 보인다
-	await expect(rows(page).first()).not.toContainText('지금 판');
+	await expect(rows(page).first()).not.toContainText('지금 덱');
 	await look(page, rows(page).first(), outline);
-	await expect(bar(page)).toContainText('되돌리면 구간 1개가 돌아옵니다. 지금 판을 저장하지 못해 되돌릴 수 없습니다.');
+	await expect(bar(page)).toContainText('되돌리면 슬라이드 1장이 돌아옵니다. 지금 덱을 저장하지 못해 되돌릴 수 없습니다.');
 	await look(page, at(page, '11:25'), old);
-	await expect(bar(page)).toContainText('지금 판을 저장하지 못해 되돌릴 수 없습니다.');
+	await expect(bar(page)).toContainText('지금 덱을 저장하지 못해 되돌릴 수 없습니다.');
 	await expect(whole(page)).toBeDisabled();
 	await expect(one(page)).toBeDisabled();
 	await page.unroute(deck);
 	await page.keyboard.press('ControlOrMeta+s');
 	await expect(state(page)).toHaveText('저장됨', SAVE);
-	await expect(rows(page).first()).toContainText('지금 판', READ);
+	await expect(rows(page).first()).toContainText('지금 덱', READ);
 	await expect(whole(page)).toBeEnabled();
 	await order(page, old.segments);
 });
@@ -422,7 +422,7 @@ test.describe('판이 많은 덱과 좁은 화면', () => {
 		await expect(button(panel(page), '이전 이력 더 보기')).toHaveCount(0);
 		const row = rows(page).nth(20);
 		await look(page, row, long(14));
-		await expect(bar(page)).toContainText('구간 1개가 바뀌고');
+		await expect(bar(page)).toContainText('슬라이드 1장이 바뀌고');
 		const kept = page.locator(`[data-version="${await row.getAttribute('data-version')}"]`);
 		const before = await kept.boundingBox();
 		await saveOutside(page, site, long(99));
@@ -432,7 +432,7 @@ test.describe('판이 많은 덱과 좁은 화면', () => {
 
 		await open(page, site);
 		await openHistory(page, 1);
-		await expect(rows(page)).toContainText('지금 판');
+		await expect(rows(page)).toContainText('지금 덱');
 	});
 
 	test('390px에서 판을 고르면 무대와 되돌리기 단추가 보이고, 누르는 곳이 44px이며, 옆으로 넘치지 않는다', async ({ page, site }) => {
@@ -450,7 +450,7 @@ test.describe('판이 많은 덱과 좁은 화면', () => {
 			const { left, top } = node.getBoundingClientRect();
 			return node.contains(document.elementFromPoint(left + 20, top + 4));
 		})).toBe(true);
-		for (const target of [opener(page), whole(page), one(page), button(bar(page), '지금 판 보기'), button(page, '이력 닫기')]) {
+		for (const target of [opener(page), whole(page), one(page), button(bar(page), '지금 덱 보기'), button(page, '이력 닫기')]) {
 			await target.scrollIntoViewIfNeeded();
 			// 단추의 가운데에서 가로와 세로로 재어 이 단추가 받는 길이다
 			const [wide, tall] = await target.evaluate((node) => {

@@ -482,7 +482,7 @@ export function visiblePart(
 	if (typeof cover === 'string') return cover;
 	if (!cover && !crops.length && area.left >= stage.left && area.top >= stage.top &&
 		area.right <= stage.right && area.bottom <= stage.bottom) return {};
-	if (getComputedStyle(source).clipPath !== 'none') return '앵커와 상위 요소의 잘림이 겹친다';
+	if (getComputedStyle(source).clipPath !== 'none') return '요소와 상위 요소의 잘림이 겹친다';
 	if (cover) {
 		if (round) return '둥근 잘림에 다른 요소가 겹친다';
 		// 반투명한 가장자리를 안티앨리어싱한 두 면을 다시 겹치면 가려졌던 가장자리 한 줄이 드러난다.

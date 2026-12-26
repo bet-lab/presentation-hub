@@ -2,7 +2,7 @@
 import type { LibraryItemJson } from './item.wire.ts';
 
 export const kinds = { '': '전체', site: '사이트', deck: '발표 자료', effect: '효과', taste: '취향', asset: '애셋' };
-export const opinions = { like: '좋아요', dislike: '싫어요', none: '판정 전' };
+export const opinions = { like: '좋아요', dislike: '싫어요', none: '평가 전' };
 /** 빈 종류를 말할 때의 주어. */
 const subjects = new Map(Object.entries({ site: '사이트가', deck: '발표 자료가', effect: '효과가', taste: '취향이', asset: '애셋이' }));
 

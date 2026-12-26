@@ -134,7 +134,7 @@ test('플레이어가 거절한 덱(구간 없음)은 그리는 중을 보이지
 	await record(page);
 	await page.goto(`${hub.url}/test-pages/embed?deck=empty`);
 	const failure = page.getByTestId('embed-failure');
-	await expect(failure).toContainText('덱을 그리지 못했다');
+	await expect(failure).toContainText('덱을 그리지 못했습니다');
 	await expect(page.getByTestId('embed-stop')).toHaveCount(0);
 	await expect(page.getByText('그리는 중')).toHaveCount(0);
 
@@ -143,7 +143,7 @@ test('플레이어가 거절한 덱(구간 없음)은 그리는 중을 보이지
 	await chooseTheme(page, 'with-font');
 	expect(await receivedAfterProbe(page)).toEqual({ decks: 1, keys: 0, themes: 0 });
 	await expectShownTheme(page, 'plain');
-	await expect(failure).toContainText('덱을 그리지 못했다');
+	await expect(failure).toContainText('덱을 그리지 못했습니다');
 	await expect(page.getByTestId('embed-stop')).toHaveCount(0);
 	await expect(page.getByText('그리는 중')).toHaveCount(0);
 });

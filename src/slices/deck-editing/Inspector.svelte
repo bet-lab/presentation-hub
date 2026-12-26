@@ -120,7 +120,7 @@
 				<Button size="sm" variant="outline" onclick={() => retry++}>다시 읽기</Button>
 			</div>
 		{:else if view.asset && library}
-			<p role="status" class="text-2xs">{asset ? asset.title + ' · 넣을 매체 칸에서 애셋 선택을 누르세요.' : '이 공간에서 선택한 매체 애셋을 찾을 수 없습니다.'}</p>
+			<p role="status" class="text-2xs">{asset ? asset.title + ' · 넣을 그림이나 영상 칸에서 「애셋 선택」을 누르세요.' : '선택한 애셋이 여기에 없습니다.'}</p>
 		{/if}
 		<Button class="error-link text-destructive" variant="outline" size="sm" onclick={locate} data-goto-error>오류 위치로 이동</Button>
 	</header>
@@ -149,13 +149,13 @@
 			{#key lookOwner(segment)}
 				{#if section === 'notes'}
 					<h2 class="font-semibold">발표 노트</h2>
-					<InspectorInput {part} at="notes" label="구간 노트" multiline value={segment.notes ?? ''}
+					<InspectorInput {part} at="notes" label="슬라이드 노트" multiline value={segment.notes ?? ''}
 						change={(notes, preview) => submit(part, { kind: 'setNotes', id: segment.id, notes: String(notes) || null }, preview)} />
 					{#each segment.beats as beat, i (beat.at)}
-						<InspectorInput {part} at={'notes@' + beat.at} label={'멈춤점 ' + (i + 1) + ' 노트'} multiline value={beat.notes ?? ''}
+						<InspectorInput {part} at={'notes@' + beat.at} label={i + 2 + '번째 화면 노트'} multiline value={beat.notes ?? ''}
 							change={(text, preview) => {
 								const op = beatNotes(actions.current(), i, String(text));
-								return op ? submit(part, op, preview) : '멈춤점을 다시 확인하세요.';
+								return op ? submit(part, op, preview) : '화면을 다시 확인하세요.';
 							}} />
 					{/each}
 				{:else}
@@ -165,7 +165,7 @@
 					<div class="grid gap-1">
 						<h2 class="font-semibold">{scene?.name ?? segment.scene}</h2>
 						{#if segment.part}
-							<p class="text-2xs text-muted-foreground">내용과 출처는 같은 묶음의 구간에 함께 적용됩니다.</p>
+							<p class="text-2xs text-muted-foreground">내용과 출처는 이어진 슬라이드에 함께 적용됩니다.</p>
 						{/if}
 					</div>
 					<SegmentFit {view} {actions} />
@@ -174,10 +174,10 @@
 							<InspectorFields {context} fields={scene.fields} props={segment.props} example={view.previews[scene.id]} />
 						{/key}
 					{:else}
-						<p role="status">{scene ? '장면의 판이 달라 원래 내용을 유지합니다.' : '장면을 찾을 수 없어 원래 내용을 유지합니다.'}</p>
+						<p role="status">{scene ? '장면의 버전이 달라 원래 내용을 유지합니다.' : '장면을 찾을 수 없어 원래 내용을 유지합니다.'}</p>
 					{/if}
 					<div class="grid gap-2 border-t pt-3">
-						<h3 class="font-semibold">쪽 틀</h3>
+						<h3 class="font-semibold">쪽 번호와 출처</h3>
 						<InspectorInput {part} at="source" label="출처" value={segment.source ?? ''}
 							change={(source, preview) => submit(part, { kind: 'setFrame', id: segment.id, source: String(source) || null }, preview)} />
 						<label class="flex min-h-8 items-center gap-2">
@@ -186,7 +186,7 @@
 									issue = submit(part, { kind: 'setFrame', id: segment.id, pageFrame: event.currentTarget.checked ? false : null });
 									if (issue) event.currentTarget.checked = segment.pageFrame === false;
 								}} />
-							이 구간만 쪽 틀 끄기
+							이 슬라이드에는 표시하지 않기
 						</label>
 						{#if !view.deck.pageFrame}<p class="text-2xs text-muted-foreground">덱 설정에서 쪽 번호와 출처를 켤 수 있습니다.</p>{/if}
 						{#if issue}<Field.Error>{issue}</Field.Error>{/if}

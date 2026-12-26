@@ -89,12 +89,12 @@ export function createDeckMedia(send: typeof fetch = fetch) {
 		const files = pendingFiles(init.body, selected);
 		if (!files.size) return send(url, { ...init, signal });
 		if (files.size > 64 || [...files.values()].reduce((size, file) => size + file.size, 0) > LIMIT) {
-			return Response.json({ message: '한 번에 매체 64개, 합계 128 MiB까지 저장할 수 있습니다.' }, { status: 413 });
+			return Response.json({ message: '한 번에 파일 64개, 합계 128 MiB까지 저장할 수 있습니다.' }, { status: 413 });
 		}
 		const headers = new Headers(init.headers);
 		const tag = SaveTag.parse(headers.get('if-match'));
 		if (!tag || !/^\/api\/(?:w\/[a-z0-9-]+\/)?decks\/[a-z0-9-]+$/.test(url)) {
-			return Response.json({ message: '덱과 저장할 판을 확인해 주세요.' }, { status: 400 });
+			return Response.json({ message: '덱과 저장할 내용을 확인해 주세요.' }, { status: 400 });
 		}
 		const endpoint = url + '/media';
 		const upload = new Headers({ 'if-match': tag.text, 'content-type': 'application/octet-stream' });
@@ -113,7 +113,7 @@ export function createDeckMedia(send: typeof fetch = fetch) {
 					if (!response.ok) return response;
 					const next = response.headers.get(TICKET);
 					if (response.status !== 204 || !next || !/^[a-f0-9]{32}$/.test(next) || (key && next !== key)) {
-						return Response.json({ message: '매체 전송을 확인하지 못했습니다.' }, { status: 409 });
+						return Response.json({ message: '파일 전송을 확인하지 못했습니다.' }, { status: 409 });
 					}
 					key = next;
 					upload.set(TICKET, key);

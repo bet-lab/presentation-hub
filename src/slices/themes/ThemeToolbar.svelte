@@ -89,15 +89,15 @@
 		{/if}
 	{/if}
 	{#snippet end()}
-		<div class="flex items-center gap-1" role="group" aria-label="정지 자리">
-			<!-- design-lint: arrow-only — 이전 정지 자리 -->
-			<Button variant="outline" size="icon" aria-label="이전 정지 자리" disabled={stop <= 0} onclick={() => jump(stop - 1)}><Left /></Button>
-			<NativeSelect aria-label="정지 자리 선택" class="w-30 tabular-nums" disabled={!total} value={stop} onchange={(e) => jump(Number(e.currentTarget.value))}>
-				{#if !total}<option value={0}>자리 없음</option>{/if}
+		<div class="flex items-center gap-1" role="group" aria-label="화면">
+			<!-- design-lint: arrow-only — 이전 화면 -->
+			<Button variant="outline" size="icon" aria-label="이전 화면" disabled={stop <= 0} onclick={() => jump(stop - 1)}><Left /></Button>
+			<NativeSelect aria-label="화면 선택" class="w-30 tabular-nums" disabled={!total} value={stop} onchange={(e) => jump(Number(e.currentTarget.value))}>
+				{#if !total}<option value={0}>화면 없음</option>{/if}
 				{#each Array.from({ length: total }, (_, i) => i) as i (i)}<option value={i}>{caption(i)} / {total}</option>{/each}
 			</NativeSelect>
-			<!-- design-lint: arrow-only — 다음 정지 자리 -->
-			<Button variant="outline" size="icon" aria-label="다음 정지 자리" disabled={stop >= total - 1} onclick={() => jump(stop + 1)}><Right /></Button>
+			<!-- design-lint: arrow-only — 다음 화면 -->
+			<Button variant="outline" size="icon" aria-label="다음 화면" disabled={stop >= total - 1} onclick={() => jump(stop + 1)}><Right /></Button>
 		</div>
 		{#if large}
 			<Button variant="outline" id="close-stage" onclick={close}><X />닫기</Button>

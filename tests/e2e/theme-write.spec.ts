@@ -162,10 +162,10 @@ test('저장 중 다른 편집자가 먼저 쓴 경우 412 뒤 초안과 초점�
 		await expect(note(page)).toHaveValue('보존할 내 초안');
 		await expect(note(page)).toBeFocused();
 		expect(await selection()).toEqual(before);
-		await expect(button(form, '내 초안 저장')).toBeEnabled();
+		await expect(button(form, '내가 쓴 값 저장')).toBeEnabled();
 		const other = await committed(root, start);
 		expect(JSON.parse(await disk(root)).marks.note).toBe('먼저 저장된 글');
-		await button(form, '서버 값 사용').click();
+		await button(form, '저장된 값 쓰기').click();
 		await expect(note(page)).toHaveValue('먼저 저장된 글');
 		expect(sent).toEqual([previous]);
 		expect(await git('rev-parse', 'HEAD')).toBe(other);
@@ -232,7 +232,7 @@ test('204 뒤에 파일과 목록을 읽지 못하면 쓰기는 잠그고 한 �
 		return route.continue();
 	});
 	await page.route(hub.url + '/api/themes', (route) => writes && interrupt ? route.abort() : route.continue());
-	await note(page).fill('다시 읽어 확인할 판정');
+	await note(page).fill('다시 읽어 확인할 평가');
 	const response = page.waitForResponse((r) => r.url() === hub.url + api && r.request().method() === 'PUT');
 	await save(page).click();
 	expect((await response).status()).toBe(204);
@@ -242,16 +242,16 @@ test('204 뒤에 파일과 목록을 읽지 못하면 쓰기는 잠그고 한 �
 	await expect(banner).toHaveCount(1, { timeout: WAIT });
 	await expect(save(page)).toBeDisabled();
 	await expect(note(page)).not.toBeEditable();
-	await expect(note(page)).toHaveValue('다시 읽어 확인할 판정');
+	await expect(note(page)).toHaveValue('다시 읽어 확인할 평가');
 	const saved = await committed(root, parent);
-	expect(JSON.parse(await disk(root)).marks.note).toBe('다시 읽어 확인할 판정');
+	expect(JSON.parse(await disk(root)).marks.note).toBe('다시 읽어 확인할 평가');
 
 	interrupt = false;
 	await refresh.click();
 	await expect(review(page)).toContainText('저장됨', { timeout: WAIT });
 	await expect(banner).toHaveCount(0);
 	await expect(note(page)).toBeEditable();
-	await expect(note(page)).toHaveValue('다시 읽어 확인할 판정');
+	await expect(note(page)).toHaveValue('다시 읽어 확인할 평가');
 	await expect(save(page)).toBeDisabled();
 	expect(writes).toBe(1);
 	expect(await git('rev-parse', 'HEAD')).toBe(saved);
@@ -470,7 +470,7 @@ test('외부 변경으로 막힌 저장은 풀린 뒤 새로고침 없이 이어
 	await onNextWrite(page, () => writeFile(outside, original + '\n'));
 	await save(page).click();
 	const alert = review(page).getByRole('alert');
-	await expect(alert).toContainText('외부 변경', { timeout: WAIT });
+	await expect(alert).toContainText('허브 밖에서', { timeout: WAIT });
 	await expect(button(alert, '다시 불러오기')).toBeEnabled();
 	await expect(button(alert, '다시 시도')).toHaveCount(0);
 	await expect(note(page)).not.toBeEditable();
@@ -500,7 +500,7 @@ test('외부 변경으로 막힌 저장은 풀린 뒤 새로고침 없이 이어
 	const references = page.locator('[data-slot=sidebar]').getByRole('link', { name: '참고', exact: true });
 	await references.click();
 	await expect.poll(() => questions.length).toBe(1);
-	expect(questions[0]).toContain('저장하지 않은 초안');
+	expect(questions[0]).toContain('저장하지 않은 내용');
 	await expect(page).toHaveURL(hub.url + screen);
 	await expect(note(page)).toHaveValue('막힌 동안의 메모');
 

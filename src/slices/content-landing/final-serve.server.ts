@@ -13,7 +13,7 @@ const CHECKED = 'no-cache, no-transform';
 const plain = (status: number, message: string) => new Response(message, {
 	status, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }
 });
-const missing = () => plain(404, '최종본을 찾지 못했습니다. 지워졌거나 주소가 다릅니다.');
+const missing = () => plain(404, '최종본을 찾지 못했습니다. 삭제됐거나 주소가 다릅니다.');
 const unreadable = () => plain(503, '최종본을 읽지 못했습니다. 잠시 뒤 다시 열어 주세요.');
 
 /** 한글은 그대로 두고, 파일 이름에 쓸 수 없는 글자와 글의 방향을 바꾸는 글자, 이름 앞의 점만 바꾼다. */

@@ -38,8 +38,8 @@
 	] as const;
 	const kinds = { text: '텍스트 변경', delete: '삭제', binary: '바이너리 변경', rename: '이름 변경' };
 	const actions = {
-		give: { title: '파일 편집으로 넘기기', detail: '허브에서는 읽기만 할 수 있습니다. 파일 편집자는 실험 폴더에서 편집을 이어갈 수 있습니다.' },
-		take: { title: '허브에서 편집하기', detail: '파일 편집자의 자동 저장을 멈추고 허브에서 편집을 이어갑니다.' },
+		give: { title: '파일로 편집하기', detail: '실험 폴더의 파일을 에이전트나 편집기로 고칩니다. 그동안 허브에서는 읽기만 할 수 있습니다.' },
+		take: { title: '허브에서 편집하기', detail: '실험 폴더의 자동 저장을 멈추고 허브에서 편집을 이어갑니다.' },
 		land: { title: '라이브에 합치기', detail: '두 커밋을 합친 결과가 검사를 통과하면 라이브에 반영합니다.' },
 		abort: { title: '가져오기 중단', detail: '이번에 고른 내용을 버리고 라이브 변경을 가져오기 전의 실험으로 돌아갑니다. 충돌 파일을 직접 고쳤다면 그 내용은 따로 보관합니다.' }
 	};
@@ -297,10 +297,10 @@
 					</div>
 				{/if}
 				{#if !manage.parent}
-					<Button variant="outline" href={resolve('/(hub)/w/[name]/changes', { name: work })} data-sveltekit-preload-data={false} onclick={onclose}>바뀐 구간 보기</Button>
+					<Button variant="outline" href={resolve('/(hub)/w/[name]/changes', { name: work })} data-sveltekit-preload-data={false} onclick={onclose}>바뀐 슬라이드 보기</Button>
 				{/if}
 				{#if manage.owner === 'files'}
-					<p class="break-keep">파일 편집자가 작업 중입니다. 허브에서는 읽기 전용입니다.</p>
+					<p class="break-keep">실험 폴더에서 파일로 편집하는 중입니다. 허브에서는 읽기 전용입니다.</p>
 					<Button disabled={locked || manage.dirty} onclick={() => confirm('take')}>허브에서 편집하기</Button>
 				{:else}
 					{#if manage.parent}
@@ -330,7 +330,7 @@
 						</div>
 					{/if}
 					<div class="flex flex-wrap items-center justify-between gap-1 border-t pt-3">
-						<Button variant="ghost" disabled={locked || manage.dirty} onclick={() => confirm('give')}>파일 편집으로 넘기기</Button>
+						<Button variant="ghost" disabled={locked || manage.dirty} onclick={() => confirm('give')}>파일로 편집하기</Button>
 						{#if manage.parent}
 							<Button variant="destructive" disabled={locked} onclick={() => confirm('abort')}>가져오기 중단</Button>
 						{:else}

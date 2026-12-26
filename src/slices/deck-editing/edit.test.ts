@@ -35,7 +35,7 @@ const operations: EditJson[] = [
 	{ kind: 'setRange', id: 'a', range: [0.1, 0.6] },
 	{ kind: 'setEnter', id: 'b', enter: { kind: 'morph', dur: 0, params: { size: 2 } } },
 	{ kind: 'setEnters', items: [{ id: 'b', enter: { kind: 'fade', dur: 300 } }, { id: 'a', enter: null }] },
-	{ kind: 'setNotes', id: 'a', notes: '구간 노트' },
+	{ kind: 'setNotes', id: 'a', notes: '슬라이드 노트' },
 	{ kind: 'setFrame', id: 'b', source: null, pageFrame: false },
 	{ kind: 'setDeck', title: '밤', theme: 'night', pageFrame: true, type: { scale: 1.2, title: { weight: 700 } } },
 	{ kind: 'setCanvas', canvas: { w: 1280, h: 800 }, redraw: ['a'] },

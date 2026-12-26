@@ -41,7 +41,7 @@
 		if (!text) return;
 		try {
 			await navigator.clipboard.writeText(text);
-			copied = '참조를 복사했습니다.';
+			copied = '주소를 복사했습니다.';
 		} catch { copied = '복사하지 못했습니다.'; }
 	}
 </script>

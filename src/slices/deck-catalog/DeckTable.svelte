@@ -66,7 +66,7 @@
 					<SortHead class="{HEAD} w-40" column="theme" label="테마" {sort} {onsort} />
 				{/if}
 				{#if some}
-					<SortHead class="{HEAD} w-16" column="segments" label="구간" end {sort} {onsort} />
+					<SortHead class="{HEAD} w-16" column="segments" label="슬라이드" end {sort} {onsort} />
 					{#if live}<Table.Head class="{HEAD} w-16 text-right">최종본</Table.Head>{/if}
 					<SortHead class="{HEAD} w-16" column="warnings" label="경고" end {sort} {onsort} />
 				{/if}
@@ -83,7 +83,7 @@
 						{#if bake || !some}
 							<div class="mt-0.5 flex min-w-0 items-baseline justify-between gap-2 text-2xs text-muted-foreground">
 								{#if bake}<BakeStatus id={deck.id} {name} {bake} />
-								{:else if deck.segmentCount === 0}<span>구간이 없습니다</span>{/if}
+								{:else if deck.segmentCount === 0}<span>슬라이드가 없습니다</span>{/if}
 								{#if !some && deck.edited !== undefined}<EditedAt at={deck.edited} />{/if}
 							</div>
 						{/if}

@@ -11,7 +11,7 @@
 </script>
 
 <svelte:head>
-	<title>바뀐 구간 · {data.workspace.name} · 발표 허브</title>
+	<title>바뀐 슬라이드 · {data.workspace.name} · 발표 허브</title>
 </svelte:head>
 
 <ChangesPage name={data.workspace.name} metas={data.metas} names={editorNames} query={currentViewSearch()} {openEvents} reload={invalidateAll} {afterNavigate}

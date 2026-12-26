@@ -356,7 +356,7 @@ describe('두 기기를 동기화할 때', () => {
 		const name = experiment ?? '';
 		expect((await f.browse(name, { action: 'catchup' })).status).toBe(200);
 		const { body: { items } } = await f.browse(name);
-		expect(items).toMatchObject([{ label: '최종본 「봄 학회 (최종)」, 실험에서 지움', kind: 'delete' }]);
+		expect(items).toMatchObject([{ label: '최종본 「봄 학회 (최종)」, 실험에서 삭제함', kind: 'delete' }]);
 		for (const input of [{ action: 'resolve', item: items[0].id, choice }, { action: 'finish' }, { action: 'land' }]) {
 			expect(await f.browse(name, input), input.action).toMatchObject({ status: 200 });
 		}

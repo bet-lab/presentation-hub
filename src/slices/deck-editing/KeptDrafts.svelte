@@ -28,8 +28,8 @@
 	const takeOf = (draft: KeptDraft) => segmentOf(draft)?.takes?.find(({ id }) => id === draft.take);
 	function missing(draft: KeptDraft) {
 		const segment = segmentOf(draft);
-		if (draft.segment !== null && !segment) return '구간이 지워져';
-		return segment && draft.take !== undefined && usedId(segment) !== draft.take && !takeOf(draft) ? '버전이 지워져' : '그 칸을 열 수 없어';
+		if (draft.segment !== null && !segment) return '슬라이드가 삭제되어';
+		return segment && draft.take !== undefined && usedId(segment) !== draft.take && !takeOf(draft) ? '버전이 삭제되어' : '그 칸을 열 수 없어';
 	}
 	const reasons = {
 		open: () => '', gone: (draft: KeptDraft) => missing(draft) + ' 이어서 쓸 수 없습니다.',

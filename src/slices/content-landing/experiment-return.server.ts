@@ -63,8 +63,8 @@ async function resolve(root: string, live: string, head: string, notes: readonly
 			continue;
 		}
 		const { target, lost, arrival } = place;
-		const reason = lost ? '지워진 구간 「' + await review.name(lost) + '」(' + segment + ')에 대한 요청입니다.\n\n'
-			: arrival ? '실험에서 없어진 멈춤점에 대한 요청입니다.\n\n' : '';
+		const reason = lost ? '삭제된 슬라이드 「' + await review.name(lost) + '」(' + segment + ')에 대한 요청입니다.\n\n'
+			: arrival ? '실험에서 없어진 화면에 대한 요청입니다.\n\n' : '';
 		found.push({ deck, target, text: reason + text });
 	}
 	return { gone, found, decks: next };
@@ -75,7 +75,7 @@ async function returnNotes(tree: ManagedExperiment, live: string, notes: readonl
 	if (site instanceof Response) return site;
 	const { gone, found, decks } = await resolve(tree.root, live, site.head, notes, ports);
 	if (gone.length) return Response.json({
-		message: '실험에서 가리킬 구간을 찾지 못했습니다. 쓴 글은 저장하지 않았습니다. 그 구간의 글을 빼거나 다른 구간에 적어 다시 보내세요.', gone
+		message: '실험에서 가리킬 슬라이드를 찾지 못했습니다. 쓴 글은 저장하지 않았습니다. 그 슬라이드의 글을 빼거나 다른 슬라이드에 적어 다시 보내세요.', gone
 	}, { status: 409, headers: responseHeaders() });
 
 	const files: LibraryFile[] = [];

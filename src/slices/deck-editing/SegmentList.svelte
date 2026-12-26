@@ -54,7 +54,7 @@
 			speech = '';
 			return;
 		}
-		speech = found.length ? `구간 ${found.length}개를 찾았습니다.` : '맞는 구간이 없습니다.';
+		speech = found.length ? `슬라이드 ${found.length}장을 찾았습니다.` : '맞는 슬라이드가 없습니다.';
 		void tick().then(() => { list.scrollTop = 0; });
 	}
 	/** 검색 칸에서 Enter는 첫 결과로, 아래 방향키는 목록으로 간다. 지금 구간이 보이면 그 줄이고 아니면 첫 줄이다. */
@@ -92,7 +92,7 @@
 		// 지금 구간이 그대로면 보던 멈춤점을 둔다
 		actions.choose(next.ids, next.now === now.segment?.id ? undefined : { segment: next.now, beat: 0 }, true);
 		// 비우지 않으면 다른 구간에서 같은 단계로 갔을 때 글이 그대로라 읽어 주지 않는다
-		speech = by === 'one' ? '' : `구간 ${next.ids.length}개를 골랐습니다.`;
+		speech = by === 'one' ? '' : `슬라이드 ${next.ids.length}장을 골랐습니다.`;
 	}
 
 	/** 제목을 누르면 그 구간 하나, 멈춤점을 누르면 고른 것을 둔 채 그 자리로 간다. 맥의 Ctrl 클릭은 오른쪽 누르기다. */
@@ -243,7 +243,7 @@
 
 	/** 끄는 동안 포인터를 따라다니는 이름 */
 	const carried = ({ id, ids }: Lift & { kind: 'move' }) =>
-		ids.length > 1 ? `구간 ${ids.length}개` : entries.rows.find((row) => row.id === id)?.title;
+		ids.length > 1 ? `슬라이드 ${ids.length}장` : entries.rows.find((row) => row.id === id)?.title;
 
 	function mark(row: Row) {
 		if (!lifted || position === null) return null;
@@ -263,7 +263,7 @@
 		const place = placeAfter(row.segment, actions.current().target, step, entry.visible);
 		if (place) actions.select(place);
 		if (place && 't' in place) speech = '들어오는 전환, ' + entry.title;
-		else if (place && 'beat' in place) speech = `단계 ${place.beat + 1} / ${row.segment.beats.length + 1}`;
+		else if (place && 'beat' in place) speech = `화면 ${place.beat + 1} / ${row.segment.beats.length + 1}`;
 		button(row.id)?.focus({ preventScroll: true });
 	}
 
@@ -301,7 +301,7 @@
 				keyboard = true;
 				origin = button(row.id) ?? null;
 				position = row.index;
-				speech = lift.ids.length > 1 ? `구간 ${lift.ids.length}개를 집었습니다.` : row.title + ' 구간을 집었습니다.';
+				speech = lift.ids.length > 1 ? `슬라이드 ${lift.ids.length}장을 집었습니다.` : row.title + ' 슬라이드를 집었습니다.';
 			}
 			return;
 		}
@@ -340,12 +340,12 @@
 <DragDropProvider {manager} plugins={dragPlugins} {onDragStart} {onDragMove} {onDragEnd}>
 	<section class="outline-panel min-w-0 bg-background" aria-labelledby={uid + '-title'} data-editor-list data-lifted={lifted ? '' : undefined} bind:this={panel}>
 		<div class="border-b px-3 py-2.5">
-			<div class="mb-2 flex items-center gap-2">
-				<h2 id={uid + '-title'} class="shrink-0 font-semibold">구간</h2>
-				<span class="ml-auto truncate text-2xs tabular-nums text-muted-foreground" data-list-count>{#if view.chosen.length > 1}<strong class="font-semibold text-foreground">{view.chosen.length}개 고름</strong>{/if}{view.chosen.length > 1 ? ' · ' : ''}{searching ? `${found.length}개 찾음` : `${entries.rows.length}구간 · ${entries.count}자리`}</span>
+			<div class="@container mb-2 flex items-center gap-2">
+				<h2 id={uid + '-title'} class="shrink-0 font-semibold">슬라이드 <span class="sr-only">목록</span></h2>
+				<span class="ml-auto truncate text-2xs tabular-nums text-muted-foreground" data-list-count>{#if view.chosen.length > 1}<strong class="font-semibold text-foreground">{view.chosen.length}장 선택</strong>{/if}{view.chosen.length > 1 ? ' · ' : ''}{#if searching}{found.length}장 찾음{:else}{entries.rows.length}장<span class="@max-[14rem]:hidden">{` · 화면 ${entries.count}개`}</span>{/if}</span>
 				<ListLookToggle bind:look />
 			</div>
-			<Input type="search" aria-label="구간 검색" placeholder="제목, 본문, 노트, 번호" autocomplete="off" onkeydown={searchKey} bind:value={() => filter, search} />
+			<Input type="search" aria-label="슬라이드 검색" placeholder="제목, 본문, 노트, 번호" autocomplete="off" onkeydown={searchKey} bind:value={() => filter, search} />
 		</div>
 		<div>
 			{#if inserting}
@@ -360,20 +360,20 @@
 						menuOpen={menuOpen && menuFrom?.row === row.id} />
 				{:else}
 					<li class="p-3 text-muted-foreground" class:bg-accent={position === 0}>
-						{entries.count ? '검색에 맞는 구간이 없습니다.' : '아직 구간이 없습니다.'}
+						{entries.count ? '검색에 맞는 슬라이드가 없습니다.' : '아직 슬라이드가 없습니다.'}
 					</li>
 				{/each}
 			</ol>
 		</div>
-		<div class="flex flex-wrap items-center gap-1 border-t bg-background p-2" role="group" aria-label="구간 편집">
+		<div class="flex flex-wrap items-center gap-1 border-t bg-background p-2" role="group" aria-label="슬라이드 목록 편집">
 			<Button variant="secondary" class={touch} bind:ref={opener} disabled={!view.writable} aria-expanded={inserting}
 				onclick={() => inserting ? closeInsert() : openInsert()}>장면 넣기</Button>
-			<Button variant="ghost" size="icon" class={touch} aria-label="구간 복제" title="구간 복제" disabled={!view.writable || !view.segment}
+			<Button variant="ghost" size="icon" class={touch} aria-label="슬라이드 복제" title="슬라이드 복제" disabled={!view.writable || !view.segment}
 				onclick={() => duplicateSelection({ view: actions.current(), actions })}><Copy aria-hidden="true" /></Button>
-			<Button variant="ghost" size="icon" class={touch} aria-label="구간 삭제" title="구간 삭제" disabled={!view.writable || !view.segment}
+			<Button variant="ghost" size="icon" class={touch} aria-label="슬라이드 삭제" title="슬라이드 삭제" disabled={!view.writable || !view.segment}
 				onclick={() => removeSelection({ view: actions.current(), actions })}><Trash aria-hidden="true" /></Button>
 		</div>
-		<p class="sr-only" id={uid + '-keys'}>위아래 방향키로 구간을, 좌우 방향키로 단계를 오갑니다. 첫 단계에서 왼쪽 방향키를 누르면 들어오는 전환을 봅니다. Home과 End는 처음과 끝, PageUp과 PageDown은 한 화면만큼 옮깁니다. Shift를 함께 누르면 이어서 고릅니다.{view.writable ? ' 스페이스로 집고 위아래 방향키로 옮긴 뒤 스페이스로 놓습니다. Esc로 취소합니다.' : ''}</p>
+		<p class="sr-only" id={uid + '-keys'}>위아래 방향키로 슬라이드를, 좌우 방향키로 화면을 오갑니다. 첫 화면에서 왼쪽 방향키를 누르면 들어오는 전환을 봅니다. Home과 End는 처음과 끝, PageUp과 PageDown은 한 페이지만큼 옮깁니다. Shift를 함께 누르면 이어서 고릅니다.{view.writable ? ' 스페이스로 집고 위아래 방향키로 옮긴 뒤 스페이스로 놓습니다. Esc로 취소합니다.' : ''}</p>
 		<p class="sr-only" role="status">{speech}</p>
 		<SegmentMenu {view} {actions} bind:open={menuOpen} at={menuAt} {aimed} restore={leaveMenu} {send} />
 	</section>

@@ -83,9 +83,9 @@ for (const how of ['되돌리고 다시 읽으면', '밖에서 커밋하면 저�
 		await page.goto(hub.url + address);
 		await memo(page).fill('막힌 동안의 초안');
 		await onNextWrite(page, () => writeFile(file, original.replace('"title"', '"title" ')));
-		await button(judgment(page), '판정 저장').press('Enter');
+		await button(judgment(page), '평가 저장').press('Enter');
 		const alert = judgment(page).getByRole('alert');
-		await expect(alert).toContainText('외부 변경', { timeout: 20_000 });
+		await expect(alert).toContainText('허브 밖에서', { timeout: 20_000 });
 		await expect(memo(page)).toBeDisabled();
 		await expect(button(judgment(page), '다시 시도')).toHaveCount(0);
 		const reread = button(judgment(page), '다시 불러오기');
@@ -152,8 +152,8 @@ test('반영으로 사라진 항목과 진술의 초안을 복사하고 버릴 �
 	await expect.poll(() => new URL(page.url()).searchParams.has('item')).toBe(false);
 	expect(new URL(page.url()).searchParams.get('tag')).toBe('이미지');
 	for (const region of [item, statement]) {
-		await button(region, '초안 복사').press('Enter');
-		await button(region, '초안 버리기').press('Enter');
+		await button(region, '내용 복사').press('Enter');
+		await button(region, '내용 삭제').press('Enter');
 		await expect(region).toHaveCount(0);
 	}
 	expect(copies).toEqual(['지우기 전의 메모', '남길 취향 문장']);

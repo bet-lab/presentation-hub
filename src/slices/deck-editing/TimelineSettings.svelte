@@ -19,7 +19,7 @@
 		compact?: boolean;
 		disabled: boolean;
 	} = $props();
-	const title = $derived(({ beat: '멈춤점 설정', segment: '구간 설정', transition: '전환 설정' })[mode]);
+	const title = $derived(({ beat: '멈춤 지점 설정', segment: '슬라이드 설정', transition: '전환 설정' })[mode]);
 	const eases = ['linear', 'ease', 'ease-in', 'ease-out', 'ease-in-out'];
 	let open = $state(false);
 	let source = $state.raw<EditorView | null>(null);
@@ -87,7 +87,7 @@
 		const [from, to] = rangeFrom([first, last], segment.range ?? [0, 1]);
 		const outside = segment.beats.flatMap(({ at }, i) => at <= from || at > to ? `${i + 1}번(${percent(at)})` : []);
 		if (outside.length) {
-			problems = [`범위 밖에 남는 멈춤점이 있습니다. ${outside.join(', ')} 멈춤점을 먼저 옮기거나 지우세요.`];
+			problems = [`범위 밖에 남는 멈춤 지점이 있습니다. ${outside.join(', ')} 지점을 먼저 옮기거나 삭제하세요.`];
 			return;
 		}
 		const progress = Math.min(to, Math.max(from, timelinePosition(segment, source.target)));
@@ -147,7 +147,7 @@
 			<Dialog.Description class="break-all">
 				{current?.name ?? segment?.scene}
 				{#if mode === 'beat' && beat} · {percent(beat.at)}{/if}
-				{#if mode === 'segment' && segment?.part} · {members.length}개 구간이 한 묶음입니다.{/if}
+				{#if mode === 'segment' && segment?.part} · 슬라이드 {members.length}장이 이어져 있습니다.{/if}
 			</Dialog.Description>
 		</Dialog.Header>
 		{#if segment && source}
@@ -183,11 +183,11 @@
 						</Select.Content>
 					</Select.Root>
 					{#if segment.part}
-						<p class="break-words text-muted-foreground">장면을 교체하면 같은 묶음의 모든 구간에 적용됩니다. 이 구간만 바꾸려면 먼저 떼어 내세요.</p>
+						<p class="break-words text-muted-foreground">장면을 교체하면 이어진 슬라이드에 모두 적용됩니다. 이 슬라이드만 바꾸려면 먼저 연결을 끊으세요.</p>
 					{/if}
 					<div class="flex flex-wrap justify-end gap-2">
 						{#if segment.part && timingWritable(source)}
-							<Button variant="outline" onclick={() => apply({ kind: 'unlinkPart', id })}>묶음에서 떼기</Button>
+							<Button variant="outline" onclick={() => apply({ kind: 'unlinkPart', id })}>연결 끊기</Button>
 						{/if}
 						<Button disabled={!scene || scene === segment.scene} onclick={() => apply({ kind: 'swapScene', id, scene })}>장면 교체</Button>
 					</div>

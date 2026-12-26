@@ -84,7 +84,7 @@ describe('무대의 포트 계약', () => {
 		if (!('deck' in input)) throw new Error(input.detail.text);
 		const unmatched = expandPort(input.deck, input.scenes);
 		if ('errors' in unmatched) throw new Error(JSON.stringify(unmatched.errors));
-		expect(unmatched.segments[1]).toMatchObject({ morphCandidates: [], warnings: [expect.stringContaining('선언')] });
+		expect(unmatched.segments[1]).toMatchObject({ morphCandidates: [], warnings: [expect.stringContaining('모핑으로 이어지는 요소가 없어')] });
 		expect(readPlan(unmatched)).not.toHaveProperty('detail');
 
 		const scenes = input.scenes.scenes.map((scene) => scene.id === 'quote-card' ? { ...scene, anchors: ['quote', 'title'] } : scene);

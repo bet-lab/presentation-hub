@@ -206,7 +206,7 @@ describe('무대 답과 입력의 수명', () => {
 				matched: ['heading'], excluded: [{ name: 'hero', reason: '빈 사각형' }], reason: null },
 			warnings: [{ segment: 'one', message: 'hero · 빈 사각형' }]
 		});
-		expect(diagnostics(partial)).toEqual(['모핑에서 제외한 앵커 hero · 빈 사각형']);
+		expect(diagnostics(partial)).toEqual(['모핑에서 뺀 요소 hero · 빈 사각형']);
 		expect(diagnostics({ ...partial, segment: { ...segment, id: 'two' } })).toEqual([]);
 		expect(diagnostics(view)).toEqual([]);
 	});
@@ -240,11 +240,11 @@ describe('무대 답과 입력의 수명', () => {
 		const at = (target: EditorView['target'], change: Partial<EditorView> = {}) => beatRefusal({ ...view, target, ...change });
 		expect(at({ segment: 'one', progress: 0.3 })).toBeNull();
 		expect(at({ segment: 'one', beat: 0 })).toBe('진행도를 옮기면 넣을 수 있습니다.');
-		expect(at({ segment: 'one', beat: 1 })).toBe('이 자리에 이미 있습니다.');
-		expect(at({ segment: 'one', progress: 0.4 })).toBe('이 자리에 이미 있습니다.');
+		expect(at({ segment: 'one', beat: 1 })).toBe('이 진행도에 이미 있습니다.');
+		expect(at({ segment: 'one', progress: 0.4 })).toBe('이 진행도에 이미 있습니다.');
 		expect(at({ segment: 'one', t: 0.5 })).toBe('전환을 보는 동안에는 넣을 수 없습니다.');
 		expect(at({ segment: 'one', beat: 0 }, { segment: { ...segment, range: [0.4, 0.4], beats: [] } })).toBe('범위의 시작과 끝이 같습니다.');
-		expect(at({ segment: 'one', progress: 0.3 }, { segment: { ...segment, scene: 'gone' } })).toBe('장면을 그릴 수 없는 구간입니다.');
+		expect(at({ segment: 'one', progress: 0.3 }, { segment: { ...segment, scene: 'gone' } })).toBe('장면을 그릴 수 없는 슬라이드입니다.');
 	});
 
 	it('바로 바뀌는 전환을 같은 이름으로 부른다', () => {

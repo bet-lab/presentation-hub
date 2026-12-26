@@ -18,7 +18,7 @@
 	let bar = $state<HTMLElement>();
 	const commit = $derived(view.peek?.commit);
 	const found = $derived(restoring(view, save, offline));
-	const name = $derived(view.peek ? clock.full(view.peek.at, Date.now()) + ' 판' : '');
+	const when = $derived(view.peek ? clock.full(view.peek.at, Date.now()) : '');
 	/** 보이는 모양은 그대로 두고 누르는 자리만 44px로 넓힌다 */
 	const tall = 'relative after:absolute after:inset-x-0 after:-inset-y-[11px] after:content-[""]';
 
@@ -29,8 +29,8 @@
 
 	function restore(op: Parameters<EditorSession['restore']>[0] | null | undefined) {
 		if (!op) return;
-		const [target, back] = op.kind === 'restoreDeck' ? ['', close] : ['이 구간을 ', leave];
-		const message = target + name + '으로 되돌렸습니다.';
+		const [what, back] = op.kind === 'restoreDeck' ? [when + '의 덱', close] : ['이 슬라이드를 ' + when + '의 내용', leave];
+		const message = what + '으로 되돌렸습니다.';
 		if (!session.restore(op)) return;
 		back();
 		showResult(message, { id: 'deck-restore', action: { label: '취소', run: () => {
@@ -44,14 +44,14 @@
 {#if found}
 	<div bind:this={bar} class="bar flex flex-wrap items-center gap-x-3 gap-y-2 border-b bg-muted px-3 py-2 text-xs" data-history-bar>
 		<div class="min-w-0 grow">
-			<p class="font-semibold" role="status">{name}</p>
+			<p class="font-semibold" role="status">{when}의 덱</p>
 			<p class="break-keep text-muted-foreground" id="history-outcome">{found.text}</p>
 		</div>
 		<div class="flex flex-wrap gap-x-1.5 gap-y-5">
-			<Button variant="outline" size="sm" class={tall} onclick={leave}>지금 판 보기</Button>
+			<Button variant="outline" size="sm" class={tall} onclick={leave}>지금 덱 보기</Button>
 			<Button variant="outline" size="sm" class={tall} aria-describedby="history-outcome" disabled={!found.segment}
-				onclick={() => restore(found.segment)}>이 구간만 되돌리기</Button>
-			<Button size="sm" class={tall} aria-describedby="history-outcome" disabled={!found.deck} onclick={() => restore(found.deck)}>이 판으로 되돌리기</Button>
+				onclick={() => restore(found.segment)}>이 슬라이드만 되돌리기</Button>
+			<Button size="sm" class={tall} aria-describedby="history-outcome" disabled={!found.deck} onclick={() => restore(found.deck)}>이때로 되돌리기</Button>
 		</div>
 	</div>
 {/if}

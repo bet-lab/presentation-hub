@@ -49,10 +49,10 @@
 </script>
 
 <DropdownMenu.Root bind:open>
-	<DropdownMenu.Content class="w-56 outline-none" align="start" collisionPadding={8} customAnchor={anchor} aria-label="구간 메뉴" data-segment-menu
+	<DropdownMenu.Content class="w-56 outline-none" align="start" collisionPadding={8} customAnchor={anchor} aria-label="슬라이드 메뉴" data-segment-menu
 		onCloseAutoFocus={(event) => { event.preventDefault(); if (sending) sending = false; else restore(); }}>
 		<DropdownMenu.Group>
-			{#if view.chosen.length > 1}<DropdownMenu.GroupHeading>구간 {view.chosen.length}개</DropdownMenu.GroupHeading>{/if}
+			{#if view.chosen.length > 1}<DropdownMenu.GroupHeading>슬라이드 {view.chosen.length}장</DropdownMenu.GroupHeading>{/if}
 			<DropdownMenu.Item class={item} disabled={!view.writable} onSelect={onAimed(() => duplicateSelection(part()))}>
 				<CopyPlus aria-hidden="true" />복제<DropdownMenu.Shortcut>{shortcut('D')}</DropdownMenu.Shortcut>
 			</DropdownMenu.Item>
@@ -81,7 +81,7 @@
 			<FolderOutput aria-hidden="true" />다른 덱으로 이동…
 		</DropdownMenu.Item>
 		<DropdownMenu.Separator />
-		<DropdownMenu.Item class={item} disabled={!!view.peek} onSelect={onAimed(() => copyReference(segmentReference(actions.current(), location.origin + location.pathname)))}><ClipboardCopy aria-hidden="true" />에이전트용 참조 복사</DropdownMenu.Item>
+		<DropdownMenu.Item class={item} disabled={!!view.peek} onSelect={onAimed(() => copyReference(segmentReference(actions.current(), location.origin + location.pathname)))}><ClipboardCopy aria-hidden="true" />에이전트용 주소 복사</DropdownMenu.Item>
 		<DropdownMenu.Separator />
 		<DropdownMenu.Item class={item} variant="destructive" disabled={!view.writable} onSelect={onAimed(() => removeSelection(part()))}>
 			<Trash aria-hidden="true" />삭제<DropdownMenu.Shortcut>{onApple() ? '⌫' : 'Del'}</DropdownMenu.Shortcut>

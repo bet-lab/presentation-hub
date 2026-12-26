@@ -177,7 +177,7 @@ test.describe('원격 동기화를 설정하지 않은 기기', () => {
 
 			// 이미 연 대화창이 다음 자동 조회로 갱신되어야 한다.
 			await page.keyboard.press('Enter');
-			await expect(page.getByText('아직 지운 항목이 없습니다.')).toBeVisible();
+			await expect(page.getByText('아직 삭제한 항목이 없습니다.')).toBeVisible();
 			const release = Date.now();
 			await transfer(timed.url, 'media-cancel', cursor);
 			const table = page.getByRole('table', { name: '자동 정리 기록' });

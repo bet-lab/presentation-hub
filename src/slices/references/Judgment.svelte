@@ -61,7 +61,7 @@
 <section bind:this={section} tabindex="-1" aria-labelledby="library-mark-heading"
 	class="max-h-[45dvh] min-w-0 space-y-2 overflow-y-auto p-3 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring">
 	<div class="flex flex-wrap items-center gap-2">
-		<h3 id="library-mark-heading" class="text-sm font-semibold">판정</h3>
+		<h3 id="library-mark-heading" class="text-sm font-semibold">평가</h3>
 		<div class="flex flex-wrap gap-1" role="group" aria-label="좋아요 또는 싫어요">
 			{#each [true, false] as like (like)}
 				<ToggleButton pressed={mark.like === like}
@@ -72,7 +72,7 @@
 			onclick={() => update({ favorite: !mark.favorite })}>즐겨찾기</ToggleButton>
 	</div>
 	{#if mark.like !== null}
-		{#if reversing}<p>판정을 저장한 뒤 이유를 다시 고르세요.</p>{/if}
+		{#if reversing}<p>평가를 저장한 뒤 이유를 다시 고르세요.</p>{/if}
 		<div class="flex flex-wrap items-center gap-1" role="group" aria-label="이유">
 			{#each options as reason (reason)}
 				{@const selected = mark.reasons.includes(reason)}
@@ -92,16 +92,16 @@
 				oninput={(event) => update({ note: event.currentTarget.value })} />
 		</label>
 		<Button class="[@media(hover:none)]:min-h-11" aria-describedby={pending ? hint : undefined} disabled={!editor.editable || !editor.draft || !!editor.remote || !!editor.readError}
-			onclick={() => submit()}>판정 저장</Button>
+			onclick={() => submit()}>평가 저장</Button>
 	</div>
 	{#if pending}
 		<p id={hint} role="status" class="wrap-anywhere">
 			{#if editor.split && editor.editable && !editor.readError}
-				내 초안을 저장하면 판정이 먼저 ‘{choice}’로 바뀝니다. 선택한 이유({mark.reasons.join(' · ')})은 초안에 남습니다.
+				내가 쓴 값을 저장하면 평가가 먼저 ‘{choice}’로 바뀝니다. 선택한 이유({mark.reasons.join(' · ')})는 저장하지 않은 채 남습니다.
 			{:else}
-				‘{choice}’에 선택한 이유({mark.reasons.join(' · ')})은 아직 초안입니다.
+				‘{choice}’에 선택한 이유({mark.reasons.join(' · ')})는 아직 저장하지 않았습니다.
 			{/if}
-			{#if !editor.remote && editor.editable && !editor.readError}이유를 확인하고 「판정 저장」을 누르세요.{/if}
+			{#if !editor.remote && editor.editable && !editor.readError}이유를 확인하고 「평가 저장」을 누르세요.{/if}
 		</p>
 	{/if}
 	<SaveNotice {editor} {describe} {submit} hint={pending ? hint : undefined} />

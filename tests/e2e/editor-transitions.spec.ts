@@ -88,7 +88,7 @@ for (const entry of [
 			} else {
 				await expect(tab.locator('[data-warning]')).toHaveCount(0);
 				await expect(warning).toHaveCount(0);
-				if (entry.kind === 'morph') await expect(tab.locator('[data-scrub]')).toContainText('모핑으로 연결한 앵커 · heading');
+				if (entry.kind === 'morph') await expect(tab.locator('[data-scrub]')).toContainText('모핑으로 이어지는 요소 · heading');
 				await expect(page.locator('[data-warning]')).toHaveCount(0);
 			}
 		});

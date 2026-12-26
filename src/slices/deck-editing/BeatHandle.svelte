@@ -11,7 +11,7 @@
 </script>
 
 <button {...rest} type="button" class="beat" class:dragging style:left={mark.position + '%'} style:top={mark.row * 46 + 'px'}
-	aria-label={percent(mark.at) + ' 멈춤점'} aria-keyshortcuts="ArrowLeft ArrowRight Delete Space Enter Escape"
+	aria-label={percent(mark.at) + ' 멈춤 지점'} aria-keyshortcuts="ArrowLeft ArrowRight Delete Space Enter Escape"
 	aria-pressed={chosen} data-beat={mark.index + 1} data-at={mark.at}>
 	<span class="dot"></span><span class="text-2xs tabular-nums">{percent(mark.at)}</span>
 </button>

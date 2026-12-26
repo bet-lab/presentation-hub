@@ -99,7 +99,7 @@
 								{#if list.opening === version.commit}
 									<LoaderCircle size={13} class="self-center motion-safe:animate-spin" aria-label="여는 중" />
 								{:else if version.commit === latest}
-									<span class="text-2xs text-muted-foreground">지금 판</span>
+									<span class="text-2xs text-muted-foreground">지금 덱</span>
 								{/if}
 								{#if note}<span class="col-start-2 text-2xs text-muted-foreground">{note}</span>{/if}
 								{#if reason}<span class="col-start-2 text-2xs text-muted-foreground">{reason}</span>{/if}

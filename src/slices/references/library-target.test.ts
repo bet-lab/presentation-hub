@@ -35,17 +35,17 @@ async function show(items: LibraryItemJson[], query: string) {
 it('고르개 하나로 고른 대상을 참조 복사와 요청이 함께 쓰고, 재지 않은 값은 내놓지 않는다', async () => {
 	const { selects, click, content, copies, requested, pick, query } = await show([measured], 'item=deck-day');
 	expect(selects().map((one) => one.getAttribute('aria-label'))).toEqual(['대상']);
-	expect([...selects()[0].options].map((one) => one.textContent.trim())).toEqual(['항목 전체', '1쪽', '2쪽', '색 묶음']);
-	await click('참조 복사', content);
+	expect([...selects()[0].options].map((one) => one.textContent.trim())).toEqual(['항목 전체', '1쪽', '2쪽', '팔레트']);
+	await click('에이전트용 주소 복사', content);
 	// 쪽을 넘기면 대상도 그 쪽이 된다.
 	await click('다음 쪽', content);
 	expect(selects()[0].value).toBe('page-2');
 	expect(requested()).toBe('item:deck-day/page-2');
-	await click('참조 복사', content);
+	await click('에이전트용 주소 복사', content);
 	await pick('palette');
 	expect(query()).toMatchObject({ piece: 'palette', sheet: '2' });
 	expect(requested()).toBe('item:deck-day/palette');
-	await click('참조 복사', content);
+	await click('에이전트용 주소 복사', content);
 	await pick('');
 	expect(requested()).toBe('item:deck-day');
 	expect(copies).toEqual(['item:deck-day', 'item:deck-day/page-2', 'item:deck-day/palette']);
@@ -57,6 +57,6 @@ it('주소가 가리킨 값은 재지 않은 덱에서도 고른 채 남고, 나
 	expect([...selects()[0].options].map((one) => one.textContent.trim())).toEqual(['항목 전체', '1쪽', '2쪽', '차트']);
 	await click('다음 항목');
 	expect(selects()).toEqual([]);
-	await click('참조 복사', content);
+	await click('에이전트용 주소 복사', content);
 	expect(copies).toEqual(['item:site-day']);
 });

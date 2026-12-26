@@ -32,7 +32,7 @@
 			</dl>
 		{/if}
 		<div class="flex flex-wrap gap-1">
-			<Button variant="ghost" class="[@media(hover:none)]:min-h-11" onclick={() => copy(group.id)}>묶음 참조 복사</Button>
+			<Button variant="ghost" class="[@media(hover:none)]:min-h-11" onclick={() => copy(group.id)}>에이전트용 주소 복사</Button>
 			{@render children?.()}
 		</div>
 	</section>

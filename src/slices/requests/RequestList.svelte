@@ -147,7 +147,7 @@
 {#key workspace}
 <div class="min-w-0" data-request-page>
 	<Toolbar wrap bind:height={toolbar} data-request-header
-		status={!shown || shown.writable ? '' : shown.held ? '외부 변경을 확인하는 동안 읽기 전용입니다.' : '읽기 전용'}>
+		status={!shown || shown.writable ? '' : shown.held ? '허브 밖에서 바뀐 파일을 확인하는 동안 읽기 전용입니다.' : '읽기 전용'}>
 		<SearchField bind:ref={search} id="request-search" label="요청 검색" placeholder="요청 검색" value={view.q}
 			oninput={edit} oncompositionstart={() => { composing = true; }}
 			oncompositionend={(event) => { composing = false; edit(event); }} />

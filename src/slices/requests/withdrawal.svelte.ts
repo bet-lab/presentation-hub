@@ -50,8 +50,8 @@ export async function withdraw(row: RequestRow, screen: Screen): Promise<void> {
 	const name = nameOf(row);
 	const notice = 'request-withdrawal:' + key;
 	hidden.set(key, { workspace, done: false });
-	showWorking(notice, name + ' 요청을 거두는 중입니다.');
-	const unknown = '요청을 거두었는지 확인하지 못했습니다. 요청 목록을 확인해 주세요.';
+	showWorking(notice, name + ' 요청을 취소하는 중입니다.');
+	const unknown = '요청을 취소했는지 확인하지 못했습니다. 요청 목록을 확인해 주세요.';
 	// 본문이 없어도 형식을 적는다. SvelteKit은 형식 없는 DELETE를 폼 전송으로 보고 거절한다.
 	const result = await send(requestUrl(screen.base, workspace, { deck, id }), {
 		method: 'DELETE', headers: { 'Content-Type': 'application/octet-stream', 'If-Match': etag }
@@ -66,7 +66,7 @@ export async function withdraw(row: RequestRow, screen: Screen): Promise<void> {
 		return;
 	}
 	hidden.set(key, { workspace, done: true });
-	showResult(name + ' 요청을 거두었습니다.', {
+	showResult(name + ' 요청을 취소했습니다.', {
 		id: notice, action: { label: '되돌리기', run: () => void restore(row, done.output.commit, screen) }
 	});
 	await screen.refresh();

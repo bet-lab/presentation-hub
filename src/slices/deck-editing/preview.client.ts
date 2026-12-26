@@ -90,7 +90,7 @@ export function createDeckPreview({ frame, generation, publish, missed, files, t
 		try {
 			frame.contentWindow?.postMessage(message, origin);
 		} catch {
-			return failed('무대에 덱을 보내지 못했습니다.');
+			return failed('화면에 덱을 보내지 못했습니다.');
 		}
 		publish({ pending: true, result: null, error: null });
 	};
