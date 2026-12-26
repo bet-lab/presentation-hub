@@ -507,14 +507,53 @@ describe('Linux 서비스 틀과 설치 스크립트', () => {
 		expect(await changes()).toEqual([]);
 	});
 
-	it('Serve 에 이은 뒤 다른 프로그램이 --port 를 차지하면 성공으로 끝내지 않고, 그 프로그램이 테일넷에 열렸다고 알린다', async () => {
-		const { ts, install, changes } = await installation();
+	const EXPOSED = '서비스를 내렸다. 지금 HTTPS 포트 18002 로 그 프로그램이 테일넷에 열려 있다. uninstall.sh --name probe 로 걷고';
+	it('Serve 에 이은 뒤 다른 프로그램이 --port 를 차지하면 방금 더한 항목을 걷어, 그 프로그램을 테일넷에 열어 두지 않는다', async () => {
+		const { ts, state, install, changes } = await installation();
 		await fakeCommands(dirname(ts.bin), { curl: 'case "$*" in *https://*) echo 0.0.0.0:18001 > "$HOME/ports" ;; esac; echo 200' });
 		const r = install();
 		expect(r.status).toBe(1);
-		expect(r.stderr).toContain('서비스를 내렸다. 지금 HTTPS 포트 18002 로 그 프로그램이 테일넷에 열려 있다. uninstall.sh --name probe 로 걷고');
+		expect(r.stderr).toContain('서비스를 내렸다. 다른 --port 를 고른다');
 		expect(await readdir(ts.home)).not.toContain('running');
-		expect(await changes()).toEqual([`serve --bg --https=18002 ${TARGET}`]);
+		expect(await changes()).toEqual([`serve --bg --https=18002 ${TARGET}`, 'serve --https=18002 off']);
+		expect(await readdir(state)).not.toContain('service.json');
+	});
+
+	it.each([
+		['방금 더한 항목을 걷지 못하면', FREE, 'touch "$HOME/serve-denied"', [`serve --bg --https=18002 ${TARGET}`, 'serve --https=18002 off']],
+		['설치하기 전부터 있던 항목이면', serving(18002, TARGET), ':', []]
+	])('Serve 에 이은 뒤 다른 프로그램이 --port 를 차지했는데 %s 그 프로그램이 테일넷에 열려 있다고 알린다', async (_why, status, event, expected) => {
+		const { ts, state, install, changes } = await installation(status);
+		await fakeCommands(dirname(ts.bin), { curl: `case "$*" in *https://*) echo 0.0.0.0:18001 > "$HOME/ports"; ${event} ;; esac; echo 200` });
+		const r = install();
+		expect(r.status).toBe(1);
+		expect(r.stderr).toContain(EXPOSED);
+		expect(await readdir(ts.home)).not.toContain('running');
+		expect(await changes()).toEqual(expected);
+		expect(await readdir(state)).toContain('service.json');
+	});
+
+	it('다른 프로그램이 --port 를 쓰는데 서비스의 pid 를 읽지 못하면, 이 서비스의 것인지 모르므로 빌드하기 전에 멈춘다', async () => {
+		const { env, install, occupy, lines, changes } = await installation();
+		await occupy('0.0.0.0:18001');
+		env.SHOW_PID = '0';
+		const r = install();
+		expect(r.status).toBe(1);
+		expect(r.stderr).toContain('127.0.0.1:18001 에서 듣는 프로그램이 이 서비스인지 확인하지 못했다. 아무것도 바꾸지 않았다');
+		expect(await lines('built')).toEqual([]);
+		expect(await lines('journal')).toEqual([]);
+		expect(await changes()).toEqual([]);
+	});
+
+	it('내린 서비스의 정의를 지우지 못하면 다음에 다시 뜰 수 있으므로 그 파일을 알린다', async () => {
+		const { ts, unit, install } = await installation();
+		await writeFile(ts.bin, (await readFile(ts.bin, 'utf8')) +
+			'if [ "$1 $2 $3" = "serve status --json" ] && [ -f "$HOME/running" ]; then echo 0.0.0.0:18001 > "$HOME/ports"; fi\n');
+		await fakeCommands(dirname(ts.bin), { rm: `case "$*" in *${UNIT}) exit 1 ;; esac; exec /bin/rm "$@"` });
+		const r = install();
+		expect(r.status).toBe(1);
+		expect(r.stderr).toContain(`서비스는 내렸지만 정의를 지우지 못했다: ${unit}`);
+		expect(r.stderr).not.toContain('겨루지 않게 서비스를 내렸다');
 	});
 
 	it.each([
@@ -587,15 +626,44 @@ describe('Linux 서비스 틀과 설치 스크립트', () => {
 		expect(await changes()).toEqual([]);
 	});
 
+	it('인터넷에 열린 것을 본 뒤 Serve 를 다시 읽지 못해도, 앞서 본 대로 서비스를 내린다', async () => {
+		const { ts, install, during, reservation, changes } = await installation();
+		await during('start', await reservation({ ...elsewhere as object, AllowFunnel: { 'hub.example.test:8443': true } }));
+		await writeFile(ts.bin, (await readFile(ts.bin, 'utf8')) +
+			'if [ "$1 $2" = "serve status" ] && [ -f "$HOME/running" ]; then [ ! -f "$HOME/seen" ] || exit 1; touch "$HOME/seen"; fi\n');
+		const r = install();
+		expect(r.status).toBe(1);
+		expect(r.stderr).toContain('허브가 인터넷에 열려 있어(HTTPS 포트 8443) 서비스를 내렸다');
+		expect(await readdir(ts.home)).not.toContain('running');
+		expect(await changes()).toEqual([]);
+	});
+
+	const ADDED = `serve --bg --https=18002 ${TARGET}`;
 	it.each([
-		['sudo 를 쓸 수 없게 되어', 'touch "$HOME/sudo-denied"', '1'],
-		['서비스가 답하지 않아', ':', '0']
-	])('띄운 뒤 %s 멈출 때도, 그사이 인터넷에 열렸으면 서비스를 내린다', async (_why, event, answers) => {
+		['이 허브의 항목이', serving(18002, TARGET), 18002, [ADDED]],
+		['다른 HTTPS 포트의 항목이', both(serving(18002, TARGET), elsewhere), 8443, [ADDED, 'serve --https=18002 off']]
+	])('HTTPS 주소를 확인하는 사이에 %s 인터넷에 열려도 성공으로 끝내지 않고 서비스를 내린다', async (_entry, status, port, expected) => {
+		const { ts, install, reservation, changes } = await installation();
+		const open = await reservation({ ...status as object, AllowFunnel: { ['hub.example.test:' + port]: true } });
+		await fakeCommands(dirname(ts.bin), { curl: `case "$*" in *https://*) ${open} ;; esac; echo 200` });
+		const r = install();
+		expect(r.status).toBe(1);
+		expect(r.stdout).not.toMatch(/^주소: /m);
+		expect(r.stderr).toContain(`허브가 인터넷에 열려 있어(HTTPS 포트 ${port}) 서비스를 내렸다`);
+		expect((await readdir(ts.home)).filter((entry) => ['loaded', 'enabled', 'running'].includes(entry))).toEqual([]);
+		expect(await changes()).toEqual(expected);
+	});
+
+	it.each([
+		['sudo 를 쓸 수 없게 되어', 'touch "$HOME/sudo-denied"', '1', 'sudo 로 Serve 를 바꿀 수 없다'],
+		['서비스가 답하지 않아', ':', '0', `서비스가 ${TARGET} 에서 답하지 않는다`]
+	])('띄운 뒤 %s 멈출 때도, 그사이 인터넷에 열렸으면 서비스를 내린다', async (_why, event, answers, message) => {
 		const { ts, env, install, during, reservation, changes } = await installation();
 		env.CURL = answers;
 		await during('start', event + '; ' + await reservation({ ...elsewhere as object, AllowFunnel: { 'hub.example.test:8443': true } }));
 		const r = install('--serve-sudo');
 		expect(r.status).toBe(1);
+		expect(r.stderr).toContain(message);
 		expect(r.stderr).toContain('허브가 인터넷에 열려 있어(HTTPS 포트 8443) 서비스를 내렸다');
 		expect((await readdir(ts.home)).filter((entry) => ['loaded', 'enabled', 'running'].includes(entry))).toEqual([]);
 		expect(await changes()).toEqual([]);
@@ -657,6 +725,37 @@ describe('Linux 서비스 틀과 설치 스크립트', () => {
 		expect(await broken.changes()).toEqual([]);
 	});
 
+	it('전에 만든 항목이 사라진 것을 보고 다른 까닭으로 멈춰도, 뒤에 다른 사람이 같은 자리에 이은 항목은 걷지 않는다', async () => {
+		// 빌드하기 전에 인터넷에 열린 다른 항목을 보고 멈춘다
+		const early = await installation({ ...elsewhere as object, AllowFunnel: { 'hub.example.test:8443': true } });
+		await writeRecord('linux', early.ts.home, { port: 18001, httpsPort: 18002, serveOwned: true });
+		expect(early.install().status).toBe(1);
+		// HTTPS 주소를 확인하는 사이에 사라져 멈춘다
+		const late = await installation(serving(18002, TARGET));
+		await writeRecord('linux', late.ts.home, { port: 18001, httpsPort: 18002, serveOwned: true });
+		await fakeCommands(dirname(late.ts.bin), { curl: `case "$*" in *https://*) ${await late.reservation(FREE)}; exit 7 ;; esac` });
+		expect(late.install().status).toBe(1);
+
+		for (const { ts, uninstall, changes } of [early, late]) {
+			await writeFile(join(dirname(ts.bin), 'status.json'), JSON.stringify(serving(18002, TARGET)));
+			const r = uninstall();
+			expect(r.status, r.stderr).toBe(0);
+			expect(r.stdout).toContain('설치가 만든 항목이 아니라 그대로 둔다');
+			expect(await changes()).toEqual([]);
+		}
+	});
+
+	it('HTTPS 주소가 답한 뒤 Serve 항목이 바뀌어 있으면 성공으로 끝내지 않는다', async () => {
+		const { ts, install, reservation } = await installation();
+		const change = await reservation(serving(18002, 'http://127.0.0.1:3000'));
+		await fakeCommands(dirname(ts.bin), { curl: `case "$*" in *https://*) ${change} ;; esac; echo 200` });
+		const r = install();
+		expect(r.status).toBe(1);
+		expect(r.stdout).not.toMatch(/^주소: /m);
+		expect(r.stderr).toContain('확인하는 사이에 Serve 의 HTTPS 포트 18002 가 바뀌었다');
+		expect(await readdir(ts.home)).toContain('running');
+	});
+
 	it('Serve 에 더한 직후 설치가 끊겨도, 다시 설치하고 걷을 때 그 항목을 제 것으로 안다', async () => {
 		const { ts, state, install, uninstall, changes } = await installation();
 		const status = join(dirname(ts.bin), 'status.json');
@@ -681,7 +780,7 @@ describe('Linux 서비스 틀과 설치 스크립트', () => {
 		const r = install();
 		expect(r.status).toBe(1);
 		expect(r.stderr).toContain('Serve 를 켜는 주소');
-		expect(r.stderr).toContain('서비스와 Serve 항목은 남아 있다. 걷으려면 uninstall.sh --name probe');
+		expect(r.stderr).toContain('서비스는 올라가 있다. HTTPS 포트 18002 의 Serve 항목도 남아 있다. 걷으려면 uninstall.sh --name probe');
 	});
 
 	it('다른 대상이 쓰는 HTTPS 포트와 다른 포트로 설치된 이름에서는 아무것도 바꾸지 않고 멈춘다', async () => {

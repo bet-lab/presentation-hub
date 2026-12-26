@@ -18,12 +18,29 @@ const STATE: Record<OpsPlatform, string> = {
 /** fakeTailscale 에 상태 대신 주면 serve status --json 이 아무것도 내지 않고 1 로 끝난다 */
 export const STATUS_FAILS = Symbol('serve status fails');
 
-/** 가짜 tailscale. serve status --json 에는 status 를 내고, 받은 인자를 calls 에 한 줄씩 적는다 */
+/** serve 로 HTTPS 포트에 대상을 잇거나(--bg) 끊은(off) 것을 상태 파일에 적는 Node 프로그램 */
+const APPLY = `
+const { readFileSync, writeFileSync } = require('node:fs');
+const [file, ...args] = process.argv.slice(2);
+const status = JSON.parse(readFileSync(file, 'utf8'));
+const port = /--https=(\\d+)/.exec(args.join(' '))[1];
+const [tcp, web] = [{ ...status.TCP }, { ...status.Web }];
+delete tcp[port];
+delete web['hub.example.test:' + port];
+if (args.at(-1) !== 'off') {
+	tcp[port] = { HTTPS: true };
+	web['hub.example.test:' + port] = { Handlers: { '/': { Proxy: args.at(-1) } } };
+}
+writeFileSync(file, JSON.stringify({ ...status, TCP: tcp, Web: web }));
+`;
+
+/** 가짜 tailscale. serve status --json 에는 status 를 내고, 항목을 더하거나 걷으면 바꾼다. 받은 인자를 calls 에 한 줄씩 적는다 */
 export async function fakeTailscale(status: unknown): Promise<{ bin: string; home: string; calls(): Promise<string[]> }> {
 	const tmp = await tempDir('ph-ops-');
 	onTestFinished(tmp.cleanup);
 	const bin = join(tmp.dir, 'tailscale');
 	if (status !== STATUS_FAILS) await writeFile(join(tmp.dir, 'status.json'), JSON.stringify(status));
+	await writeFile(join(tmp.dir, 'apply.cjs'), APPLY);
 	await writeFile(
 		bin,
 		[
@@ -34,7 +51,10 @@ export async function fakeTailscale(status: unknown): Promise<{ bin: string; hom
 			'printf \'%s\\n\' "$*" >> "$here/calls"',
 			status === STATUS_FAILS
 				? 'if [ "$1 $2 $3" = "serve status --json" ]; then echo "no daemon" >&2; exit 1; fi'
-				: 'if [ "$1 $2 $3" = "serve status --json" ]; then cat "$here/status.json"; fi',
+				: `case "$1 $2" in
+"serve status") cat "$here/status.json" ;;
+"serve --"*) [ ! -f "$HOME/serve-denied" ] || exit 1; '${process.execPath}' "$here/apply.cjs" "$here/status.json" "$@" ;;
+esac`,
 			''
 		].join('\n')
 	);

@@ -119,64 +119,85 @@ if [ -f "$record" ]; then
 	fi
 fi
 
-# Serve 에서 그 HTTPS 포트를 다른 대상이 쓰면 멈춘다. 이 허브의 대상(http://127.0.0.1:<포트>)이 이미 있으면 그대로 둔다.
-# 그 항목을 이 설치가 만들었는지(serveOwned)를 기록에 남겨, uninstall.sh 가 남이 만든 항목을 걷지 않게 한다.
-# 다른 항목이 이미 --port 로 이어지면(예: 끈 프로그램의 항목이 남았다) 허브가 그 주소로도 열리므로 멈춘다. 설치한 뒤에 더해진
-# 것은 이 허브를 겨눈 것이므로 알리기만 한다. 인터넷에 열린 항목이면 늘 멈춘다. 이미 띄운 허브는 settle 이 내린다
 target="http://127.0.0.1:$port"
-serve_plan() {
-	local status use links others
-	status=$(serve_status "$ts") || exit 1
-	use=$(printf '%s\n' "$status" | serve_use "$node_real" "$https_port") || fail 'Serve 상태를 알아보지 못했다'
-	links=$(printf '%s\n' "$status" | serve_links "$node_real" "$https_port" "$port") || fail 'Serve 상태를 알아보지 못했다'
+# Serve 에서 마지막으로 읽은 것. use 는 그 HTTPS 포트의 쓰임(serve_use), open 과 others 는 --port 로 이어지는 자리다. open 은
+# 인터넷에 열린 것, others 는 테일넷에만 열린 다른 것이다
+use=''
+open=''
+others=''
+# 그것을 새로 읽는다. 읽지 못하면 앞서 읽은 것을 그대로 두고 실패한다
+serve_read() {
+	local status now links
+	status=$(serve_status "$ts") || return 1
+	if ! now=$(printf '%s\n' "$status" | serve_use "$node_real" "$https_port") ||
+		! links=$(printf '%s\n' "$status" | serve_links "$node_real" "$https_port" "$port"); then
+		echo 'Serve 상태를 알아보지 못했다' >&2
+		return 1
+	fi
+	use=$now
+	open=$(link_names "$links" funnel)
+	others=$(link_names "$links" tailnet)
+	# 전에 만든 항목은 이미 사라졌다. 이 뒤에 같은 항목이 보이면 다른 사람이 만든 것이다. 설치가 어디서 멈추든 남게 바로 적는다
+	if [ "$use" = free ]; then
+		entry_known=0
+		prev_owned=false
+		if [ "$recorded" = true ] && [ "$dry_run" = 0 ]; then write_record false; fi
+	fi
+}
+# 허브로 이어지는 자리가 인터넷에 열려 있으면 멈춘다. 이미 띄운 허브는 settle 이 내린다
+serve_closed() {
 	if [ "$use" = "funnel $target" ]; then
 		fail "HTTPS 포트 $https_port 가 Funnel 로 인터넷에 열려 있다. 먼저 끈다: tailscale funnel --https=$https_port off"
 	fi
-	case "$links" in
-	*'funnel '*) fail "127.0.0.1:$port 로 이어지는, 인터넷에 열린 Serve 항목이 있다($(link_names "$links" funnel)). 그 항목을 걷거나 다른 --port 를 고른다" ;;
-	esac
+	[ -z "$open" ] || fail "127.0.0.1:$port 로 이어지는, 인터넷에 열린 Serve 항목이 있다($open). 그 항목을 걷거나 다른 --port 를 고른다"
+}
+# Serve 에서 그 HTTPS 포트를 다른 대상이 쓰면 멈춘다. 이 허브의 대상(http://127.0.0.1:<포트>)이 이미 있으면 그대로 둔다.
+# 다른 항목이 이미 --port 로 이어지면(예: 끈 프로그램의 항목이 남았다) 허브가 그 주소로도 열리므로 멈춘다. 설치한 뒤에 더해진
+# 것은 이 허브를 겨눈 것이므로 알리기만 한다
+serve_plan() {
+	serve_read || exit 1
+	serve_closed
 	case "$use" in
-	free)
-		add_serve=1
-		# 전에 만든 항목은 이미 사라졌다. 이 뒤에 같은 항목이 보이면 다른 사람이 만든 것이다. 설치가 중간에 실패해도 남게 바로 적는다
-		entry_known=0
-		if [ "$prev_owned" = true ] && [ "$dry_run" = 0 ]; then write_record false; fi
-		prev_owned=false
-		;;
+	free) add_serve=1 ;;
 	"proxy $target") add_serve=0 ;;
 	*) fail "Serve 의 HTTPS 포트 $https_port 를 이미 다른 대상이 쓴다($use). 다른 --https-port 를 고른다. 기존 항목은 건드리지 않았다" ;;
 	esac
-	others=$(link_names "$links" tailnet)
-	if [ -n "$others" ] && [ "$others" != "$other_links" ]; then
+	if [ -n "$others" ] && [ "$others" != "$told" ]; then
 		[ -n "$prev_port" ] || fail "127.0.0.1:$port 로 이어지는 Serve 항목이 이미 있다($others). 다른 --port 를 고른다"
-		other_links=$others
+		told=$others
 		echo "이 허브로 이어지는 Serve 항목이 더 있다($others). 이 설치가 만든 것이 아니어서 그대로 둔다" >&2
 	fi
 }
 # serve_links 의 답 $1 에서 $2(tailnet, funnel) 인 자리를 쉼표로 잇는다
 link_names() { printf '%s\n' "$1" | sed -n "s/^$2 //p" | paste -sd, - | sed 's/,/, /g'; }
 
-# 상태 폴더에 설치 값을 남긴다. uninstall.sh 가 이 서비스가 만든 Serve 항목만 걷을 때 읽는다.
-# $1 이 unknown 이면(이전 판의 기록을 이어받을 때) serveOwned 를 적지 않아 걷기가 계속 모른다고 알리게 한다
+# 상태 폴더에 설치 값을 남긴다. uninstall.sh 가 이 설치가 만든 Serve 항목만 걷을 때 읽는다. $1 은 그 항목을 이 설치가 만들었는지다.
+# unknown 이면(이전 판의 기록을 이어받을 때) serveOwned 를 적지 않아 걷기가 계속 모른다고 알리게 한다
 write_record() {
 	if [ "$1" = unknown ]; then
 		printf '{"name":"%s","port":%s,"httpsPort":%s}\n' "$name" "$port" "$https_port" > "$record.tmp"
 	else
 		printf '{"name":"%s","port":%s,"httpsPort":%s,"serveOwned":%s}\n' "$name" "$port" "$https_port" "$1" > "$record.tmp"
 	fi
-	mv "$record.tmp" "$record"
+	mv "$record.tmp" "$record" && recorded=$1
 }
+# 지금 기록에 적힌 그 값
+recorded=$prev_owned
 
 # 지금 HTTPS 포트에 있는 항목을 앞선 설치 때 이미 알렸는지. 사라진 뒤 다시 생긴 항목은 처음 보는 것이다
 entry_known=0
 if [ -n "$prev_port" ]; then entry_known=1; fi
 add_serve=''
-other_links=''
+told=''
 serve_plan
-# 관리자 권한은 --serve-sudo 를 주었을 때 이 명령 하나에만 쓴다. Serve 를 읽는 일은 늘 지금 계정으로 한다. 마지막 확인과 변경
-# 사이에 암호를 기다리지 않게 -n 으로 부른다. 암호는 serve_sudo_ready 가 그 확인보다 먼저 묻는다
+# 관리자 권한은 --serve-sudo 를 주었을 때 항목 하나를 더하고, 더한 것을 되돌리는 이 두 명령에만 쓴다. Serve 를 읽는 일은 늘 지금
+# 계정으로 한다. 마지막 확인과 변경 사이에 암호를 기다리지 않게 -n 으로 부른다. 암호는 serve_sudo_ready 가 그 확인보다 먼저 묻는다
 serve_cmd=("$ts" serve --bg "--https=$https_port" "$target")
-if [ "$serve_sudo" = 1 ]; then serve_cmd=(sudo -n "${serve_cmd[@]}"); fi
+serve_off=("$ts" serve "--https=$https_port" off)
+if [ "$serve_sudo" = 1 ]; then
+	serve_cmd=(sudo -n "${serve_cmd[@]}")
+	serve_off=(sudo -n "${serve_off[@]}")
+fi
 
 # 걷을 때 지우는 서비스 기록과 별도로 첫 설치의 경로 쌍을 기억한다. 빌드 뒤에도 잠금 안에서 다시 확인한다.
 storage_root() {
@@ -222,15 +243,15 @@ addresses_of() {
 	listening_addresses "$1" || fail "듣는 포트를 읽지 못했다. $1 번이 비었는지 몰라 멈춘다"
 }
 
-# 127.0.0.1:$port 로 온 연결을 이 서비스가 아닌 프로그램이 받는지 본다. 서비스의 pid 나 듣는 프로세스를 읽지 못했으면 다른
-# 프로그램이라고 하지 않는다. 멀쩡한 서비스를 내리게 되기 때문이다
+# 127.0.0.1:$port 로 온 연결을 이 서비스가 아닌 프로그램이 받는지 본다. 받으면 0, 아니면 1, 서비스의 pid 나 듣는 프로세스를 읽지
+# 못해 모르면 2 다. 모르는 것을 다른 프로그램이라고 하면 멀쩡한 서비스를 내리게 된다
 port_taken() {
 	local addresses pid pids
 	addresses=$(addresses_of "$port") || exit 1
 	printf '%s\n' "$addresses" | grep -qxF -e 127.0.0.1 -e 0.0.0.0 -e '*' || return 1
-	pid=$(service_pid) || return 1
+	pid=$(service_pid) || return 2
 	[ -n "$pid" ] || return 0
-	pids=$(listening_pids "$port") || return 1
+	pids=$(listening_pids "$port") || return 2
 	! printf '%s\n' "$pids" | grep -qx "$pid"
 }
 # 그때 할 일. 기록이 남은 이름의 포트는 바꿀 수 없으므로 먼저 걷게 한다. 남은 Serve 항목이 그 프로그램을 여는 것도 알린다
@@ -238,13 +259,19 @@ port_advice() {
 	if [ ! -f "$record" ]; then
 		printf '다른 --port 를 고른다'
 	else
-		if [ "$add_serve" = 0 ]; then printf '지금 HTTPS 포트 %s 로 그 프로그램이 테일넷에 열려 있다. ' "$https_port"; fi
+		if [ "$use" = "proxy $target" ]; then printf '지금 HTTPS 포트 %s 로 그 프로그램이 테일넷에 열려 있다. ' "$https_port"; fi
 		printf 'uninstall.sh --name %s 로 걷고 다른 --port 로 설치한다' "$name"
 	fi
 }
 taken="다른 프로그램이 이미 쓰는 포트다: 127.0.0.1:$port"
 port_ready() {
-	if port_taken; then fail "$taken. $(port_advice). 서비스와 Serve 는 건드리지 않았다"; fi
+	local code=0
+	port_taken || code=$?
+	case "$code" in
+	0) fail "$taken. $(port_advice). 서비스와 Serve 는 건드리지 않았다" ;;
+	1) ;;
+	*) fail "127.0.0.1:$port 에서 듣는 프로그램이 이 서비스인지 확인하지 못했다. 아무것도 바꾸지 않았다" ;;
+	esac
 }
 
 # Serve 에 새로 걸 HTTPS 포트를 다른 기기에서 닿는 주소에서 이미 듣는 프로그램이 있으면 멈춘다. Tailscale 은 Serve 에 걸린
@@ -315,29 +342,35 @@ settle() {
 	exit "$code"
 }
 leave_safely() {
-	local open
-	open=$(serve_status "$ts" | serve_links "$node_real" "$https_port" "$port" || true)
-	open=$(link_names "$open" funnel)
+	# 새로 읽지 못하면 앞서 읽은 것으로 정한다
+	serve_read || true
 	if [ -n "$open" ]; then
 		# 허브에는 로그인이 없다. 남이 만든 항목은 그대로 두고 허브를 내린다
-		(service_stop) || fail "허브가 인터넷에 열려 있는데($open) 서비스를 내리지 못했다. uninstall.sh --name $name 으로 걷는다"
-		forget_definition
+		withdraw "허브가 인터넷에 열려 있는데($open)"
 		echo "허브가 인터넷에 열려 있어($open) 서비스를 내렸다. 그 항목을 걷은 뒤 다시 설치한다" >&2
 	# 그대로 두면 다시 뜨기를 되풀이하다가 그 프로그램이 잠깐 꺼진 사이에 포트를 차지한다. 서비스가 다시 뜨는 순간에 잘못 읽은
 	# 것으로 내리지 않게 두 번 본다
 	elif (port_taken) && sleep 1 && (port_taken); then
-		(service_stop) || fail "$taken. 서비스를 내리지 못했다. uninstall.sh --name $name 으로 걷는다"
-		forget_definition
+		withdraw "$taken."
 		echo "$taken. 그 포트를 두고 겨루지 않게 서비스를 내렸다. $(port_advice)" >&2
 	else
+		if [ "$use" = "proxy $target" ]; then running="$running. HTTPS 포트 $https_port 의 Serve 항목도 남아 있다"; fi
 		echo "$running. 걷으려면 uninstall.sh --name $name 을 돌린다. $(log_hint)" >&2
 	fi
 }
-forget_definition() {
-	rm -f "${definition:?}"
+# 서비스를 내리고 정의를 지운다. 하지 못했으면 $1 뒤에 까닭을 붙여 멈춘다
+withdraw() {
+	(service_stop) || fail "$1 서비스를 내리지 못했다. uninstall.sh --name $name 으로 걷는다"
+	rm -f "${definition:?}" || fail "$1 서비스는 내렸지만 정의를 지우지 못했다: $definition. 다시 뜨지 않게 그 파일을 지운다"
 	service_forget
+	# 이번에 더한 항목을 남기면 그 포트를 쓰는 다른 프로그램이 테일넷에 열린다. 지금도 이 대상일 때만 걷는다
+	if [ "$added" = 1 ] && serve_read && [ "$use" = "proxy $target" ] && "${serve_off[@]}" >&2; then
+		use=free
+		rm -f "${record:?}"
+	fi
 }
 
+added=0
 service_register
 running='서비스 정의는 남아 있다'
 trap settle EXIT
@@ -385,8 +418,8 @@ if [ "$add_serve" = 1 ]; then
 		write_record "$prev_owned"
 		fail "Serve 에 항목을 더하지 못했다(${serve_cmd[*]}). $(serve_denied_hint)"
 	fi
-	add_serve=0
-	running='서비스와 Serve 항목은 남아 있다'
+	added=1
+	use="proxy $target"
 else
 	write_record "$prev_owned"
 	if [ "$entry_known" = 0 ]; then
@@ -403,7 +436,10 @@ url="https://$dns:$https_port/"
 code=$(curl -sSL -o /dev/null -w '%{http_code}' --max-time 15 "$url") ||
 	fail "HTTPS 주소의 응답을 끝까지 받지 못했다(curl 종료 코드 $?): $url"
 [ "$code" = 200 ] || fail "HTTPS 주소가 200 으로 답하지 않는다($code): $url"
-# 확인하는 사이에 다른 프로그램이 포트를 차지했으면 그 답은 이 허브의 것이 아니다
+# 확인하는 사이에 인터넷에 열렸거나, Serve 나 포트의 주인이 바뀌었으면 그 답은 이 설치가 연 허브의 것이 아니다
+serve_read || exit 1
+serve_closed
+[ "$use" = "proxy $target" ] || fail "확인하는 사이에 Serve 의 HTTPS 포트 $https_port 가 바뀌었다($use)"
 service_answers
 
 echo "서비스: $label (pid $pid), $(log_hint)"

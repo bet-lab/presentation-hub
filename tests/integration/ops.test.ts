@@ -371,7 +371,10 @@ describe('서비스 틀과 설치 스크립트', () => {
 		expect(existsSync(plist)).toBe(false);
 	});
 
-	it('launchd 가 없다고 답하지 않으면 서비스를 내렸다고 하지 않고 plist 를 남긴다', async () => {
+	it.each([
+		['bootout 이 되면', 'mv "$HOME/running" "$HOME/stopped"', '허브가 인터넷에 열려 있어(HTTPS 포트 8443) 서비스를 내렸다', false],
+		['bootout 도 안 되면', 'exit 5', '허브가 인터넷에 열려 있는데(HTTPS 포트 8443) 서비스를 내리지 못했다', true]
+	])('launchd 가 서비스의 상태를 답하지 않아도 내려 보고, %s 그 결과대로 알린다', async (_when, bootout, message, kept) => {
 		const { ts, plist, checkout, install } = await installation('echo 200', {});
 		const open = join(ts.home, 'open.json');
 		await writeFile(open, JSON.stringify({ ...serving(8443, 'http://127.0.0.1:18001') as object, AllowFunnel: { 'hub.example.test:8443': true } }));
@@ -380,14 +383,14 @@ describe('서비스 틀과 설치 스크립트', () => {
 			launchctl: `case "$1" in
 print) test -f "$HOME/running" || exit 113; exit 5 ;;
 bootstrap) touch "$HOME/running"; cp '${open}' '${join(dirname(ts.bin), 'status.json')}' ;;
-*) exit 5 ;;
+bootout) ${bootout} ;;
 esac`
 		});
 		const r = install(await checkout('hub'));
 		expect(r.status).toBe(1);
-		expect(r.stderr).toContain('허브가 인터넷에 열려 있는데(HTTPS 포트 8443) 서비스를 내리지 못했다');
-		expect(r.stderr).not.toContain('서비스를 내렸다');
-		expect(existsSync(plist)).toBe(true);
+		expect(r.stderr).toContain(message);
+		expect(r.stderr.includes('서비스를 내렸다')).toBe(!kept);
+		expect(existsSync(plist)).toBe(kept);
 	});
 
 	it.each([
