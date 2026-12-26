@@ -33,6 +33,7 @@ test('팔레트의 새 덱은 어느 화면에서나 덱 목록의 새 덱 창�
 	for (const path of ['/decks/demo/edit', '/decks/finals']) {
 		await page.goto(site.url + path);
 		await hydrated(page);
+		const title = await page.title();
 		await page.keyboard.press('ControlOrMeta+k');
 		await expect(search).toBeFocused();
 		await page.keyboard.type('새 덱');
@@ -44,6 +45,8 @@ test('팔레트의 새 덱은 어느 화면에서나 덱 목록의 새 덱 창�
 		await expect(dialog).toHaveCount(0);
 		await page.goBack();
 		await expect(page).toHaveURL((url) => url.pathname === path);
+		// 주소가 먼저 바뀌고 화면은 뒤에 열린다. 열리기 전에 다음 주소로 가면 그 이동이 끊긴다
+		await expect(page).toHaveTitle(title);
 	}
 
 	await page.keyboard.press('ControlOrMeta+k');

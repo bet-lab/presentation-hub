@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { expect, type Page } from '@playwright/test';
 import { BASELINE_PLATFORM, BASELINE_SHOTS } from '../helpers/baseline.ts';
 import { axe, onNextWrite, readsOf } from '../helpers/hub-screen.ts';
-import { button, clipboard, tabTo, test } from '../helpers/library-e2e.ts';
+import { button, clipboard, loaded, tabTo, test } from '../helpers/library-e2e.ts';
 import { answer, area, asset, broken, lost, requestCommand, same, seedRequests, set, theme } from '../helpers/request-list-e2e.ts';
 
 /** 같은 번호가 여러 그룹에 나타날 때도 파일 전체로 찾는다. */
@@ -668,6 +668,9 @@ test('허브 화면 기준 이미지 /requests · 1440 밝게·어둡게, 1100, 
 				await expect(page.locator('[data-request-row]')).toHaveCount(6, OPEN);
 				await expect(detail(page).locator('[data-request-reply]')).toHaveText(answer);
 				await expect(button(page, '상태 변경')).toBeEnabled();
+				// 대상의 그림은 허브가 그린 뒤에 오고, 머리줄의 정리 기록은 본문을 보인 뒤에 따로 묻는다
+				await loaded(detail(page).locator('[data-request-picture] img'));
+				await expect(button(page, '정리 기록')).toBeVisible(OPEN);
 				await page.evaluate(() => document.fonts.ready.then(() => undefined));
 				// 기준 이미지는 그 이미지를 만든 플랫폼에서만 견준다
 				if (BASELINE_PLATFORM[info.project.name] !== process.platform) return;
