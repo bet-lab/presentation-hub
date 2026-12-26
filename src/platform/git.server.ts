@@ -84,7 +84,8 @@ export async function gitBytes(root: string, args: readonly string[], options: G
 		});
 		// 자식이 끝나기 전에 임시 인덱스의 소유권을 놓지 않는다.
 		child.stdin?.on('error', (error) => { inputFailure = error; });
-		child.stdin?.end(options.input);
+		// 길이가 0인 입력도 쓰면 먼저 끝난 자식 때문에 EPIPE가 난다.
+		child.stdin?.end(options.input?.length ? options.input : undefined);
 	});
 }
 
