@@ -129,9 +129,13 @@ function openHelper(): (args: readonly string[], options: GitRun) => Promise<Git
 
 let run = direct;
 
-/** 서버가 뜰 때 한 번 부른다. 빌드하는 동안에는 맡기지 않는다. 다른 운영체제에서는 띄우는 값이 서버의 크기에 따르지 않아 그대로 둔다. */
+/**
+ * 서버가 뜰 때 한 번 부른다. 빌드하는 동안에는 맡기지 않는다. 다른 운영체제에서는 띄우는 값이 서버의 크기에 따르지 않아
+ * 그대로 둔다. HUB_TEST_DIRECT_GIT은 서버 안에서 Git 호출을 가로채는 시험 서버 전용이다.
+ */
 export function delegateGit(building: boolean, platform: NodeJS.Platform = process.platform): void {
-	if (!building && platform === 'linux' && run === direct) run = openHelper();
+	const intercepted = process.env.NODE_ENV === 'test' && process.env.HUB_TEST_DIRECT_GIT === '1';
+	if (!building && !intercepted && platform === 'linux' && run === direct) run = openHelper();
 }
 
 export const runGit = (args: readonly string[], options: GitRun): Promise<GitOutput> => run(args, options);

@@ -5,6 +5,7 @@ import { appendFileSync } from 'node:fs';
 const log = process.env.PH_WRITE_CHILD_LOG;
 type Spawn = { options: { file: string; args: string[]; envPairs: string[] } };
 if (log) {
+	process.env.HUB_TEST_DIRECT_GIT = '1';
 	tracingChannel<Spawn>('child_process.spawn').subscribe({
 		start({ options }) {
 			const git = options.file === 'git';
