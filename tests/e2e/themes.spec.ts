@@ -286,6 +286,27 @@ test('확대 무대가 본문 폭을 다 쓰고, 접어 둔 근거 표를 펴고
 	expect(await peak()).toBe(1);
 });
 
+test('크게 보기의 도구 줄은 한 줄이고, 테마 고르개에서 위아래 화살표로 앞뒤 테마를 바로 견준다', async ({ page }) => {
+	await page.setViewportSize({ width: 1280, height: 720 });
+	await page.goto('/themes?deck=pages&large=1&theme=' + PAPER);
+	await readyStage(page, PAPER, 0);
+	expect(await page.locator('[data-slot=toolbar]').evaluate((el: HTMLElement) => el.offsetHeight)).toBeLessThanOrEqual(44);
+	const theme = page.getByRole('combobox', { name: '테마 선택' });
+	const ids = await theme.locator('option').evaluateAll((options) => options.map((option) => option.getAttribute('value') ?? ''));
+	const at = ids.indexOf(PAPER);
+	const [next, key, back] = at + 1 < ids.length ? [ids[at + 1], 'ArrowDown', 'ArrowUp'] : [ids[at - 1], 'ArrowUp', 'ArrowDown'];
+	await theme.focus();
+	await page.keyboard.press(key);
+	await expect(theme).toHaveValue(next);
+	await expect(theme).toBeFocused();
+	await readyStage(page, next, 0);
+	await page.keyboard.press(back);
+	await readyStage(page, PAPER, 0);
+	// 끝에서는 다른 테마로 넘어가지 않는다.
+	for (let i = 0; i < ids.length; i++) await page.keyboard.press('ArrowUp');
+	await expect(theme).toHaveValue(ids[0]);
+});
+
 test('어느 테마를 골라도 그 줄과 판정 칸이 한 화면에 있고, 좁은 화면에서는 판정 칸을 그 줄 바로 아래에 편다', async ({ page }) => {
 	test.setTimeout(90_000);
 	const inside = async (id: string, last: number) => {
@@ -301,7 +322,7 @@ test('어느 테마를 골라도 그 줄과 판정 칸이 한 화면에 있고, 
 	await expect(row(page, NIGHT)).toBeAttached({ timeout: WAIT });
 	expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBeGreaterThan(720);
 	for (const id of [NIGHT, 'default', PAPER]) {
-		await choose(page, id).click();
+		await page.getByRole('combobox', { name: '테마 선택' }).selectOption(id);
 		await inside(id, 720);
 	}
 	await page.goto('/themes?deck=pages&theme=' + NIGHT);
@@ -447,7 +468,7 @@ test('작업 공간의 빠른 테마·자리 변경과 새 세대 교체 중 확
 	await cell(page, PAPER, 0).click();
 	await readyStage(page, PAPER, 0);
 	await expect(stage(page)).toHaveAttribute('src', /\/w\/draft\/themes\/specimen\/capture\?/);
-	for (const id of [NIGHT, PAPER, NIGHT, PAPER]) await choose(page, id).click();
+	for (const id of [NIGHT, PAPER, NIGHT, PAPER]) await page.getByRole('combobox', { name: '테마 선택' }).selectOption(id);
 	for (const at of [7, 2, 5, 0, 4, 1, 6, 3]) await stop(page).selectOption(String(at));
 	const active = await readyStage(page, PAPER, 3);
 	await expect(active.locator('.bar')).toHaveCount(24);

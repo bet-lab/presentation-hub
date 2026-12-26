@@ -221,7 +221,7 @@
 		await session.refresh();
 		await tick();
 		if (using !== theme || document.activeElement !== document.body) return;
-		document.querySelector<HTMLElement>(`[data-choose="${theme}"]`)?.focus();
+		(document.querySelector<HTMLElement>(`[data-choose="${theme}"]`) ?? document.getElementById('close-stage'))?.focus();
 	});
 	function apply(theme: ThemeMeta) {
 		if (!using) return;
