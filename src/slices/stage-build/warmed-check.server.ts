@@ -4,10 +4,15 @@
  */
 export function warmedCheck<A extends unknown[]>(o: { prepare(): Promise<void>; check(...args: A): Promise<boolean> }) {
 	let ready: Promise<void> | null = null;
+	/** 켜진 동안 한 번만 한다. */
+	function warm() {
+		ready ??= o.prepare().catch(() => undefined);
+	}
 	return {
-		/** 켜진 동안 한 번만 한다. */
-		warm() {
-			ready ??= o.prepare().catch(() => undefined);
+		warm,
+		/** 허브가 켜지며 하는 첫 빌드가 끝난 뒤에 이어서 마련한다. 첫 빌드가 없는 허브에서는 하지 않는다. */
+		warmAfter(on: boolean, first: () => Promise<unknown>) {
+			if (on) void first().then(warm, () => undefined);
 		},
 		async validate(...args: A) {
 			await ready;
