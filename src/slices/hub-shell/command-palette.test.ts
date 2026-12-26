@@ -231,3 +231,13 @@ it('편집하는 덱은 최근 덱에 다시 넣지 않는다', async () => {
 	await answer('/decks.json', Response.json(MANY));
 	await vi.waitFor(() => expect(options().filter((text) => text.startsWith('덱 편집'))).toEqual([6, 5, 4, 3, 2].map((n) => `덱 편집 덱 ${n} deck-${n}`)));
 });
+
+it('참고는 id 대신 종류를 보이고, id 로도 찾는다', async () => {
+	show();
+	await answer('/decks.json', Response.json(DECKS));
+	await answer('/api/library', Response.json({ ...LIBRARY, items: [...LIBRARY.items, { id: 'deck-annual-report', title: '연간 보고', tags: [] }] }));
+	await search('연간');
+	await vi.waitFor(() => expect(options()).toEqual(['연간 보고 발표 자료']));
+	await search('annual-report');
+	await vi.waitFor(() => expect(options()).toEqual(['연간 보고 발표 자료']));
+});

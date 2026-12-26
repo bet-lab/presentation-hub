@@ -21,7 +21,7 @@
 	import { PAGE_ICONS } from './page-icons.svelte.ts';
 	import { DECKS, LIBRARY, SCENES, PAGES, THEMES, pageAt, type HubPage } from './pages.values.ts';
 	import type { PaletteAction } from './palette-actions.svelte.ts';
-	import { readPaletteCatalog, type PaletteItem, type PaletteTheme } from './palette-items.wire.ts';
+	import { paletteItemKind, readPaletteCatalog, type PaletteItem, type PaletteTheme } from './palette-items.wire.ts';
 	import { statusOf, type ListState } from './palette-lists.values.ts';
 	import { paletteScore } from './palette-search.values.ts';
 	import { loadPaletteDecks } from './palette-decks.client.ts';
@@ -344,10 +344,11 @@
 						<Command.Group heading="참고" class={GROUP}>
 							{#each items as item (item.id)}
 								<div>
+									<!-- id 는 보이지 않아도 값에 있어 그것으로도 찾는다 -->
 									<Command.Item value={`item ${item.id}`} keywords={[item.title, ...item.tags]} onSelect={() => selectItem(item.id)} class={ITEM}>
 										<LibraryIcon />
 										<span class="min-w-0 flex-1 truncate">{item.title}</span>
-										<span class="max-w-1/2 truncate font-mono text-2xs text-muted-foreground">{item.id}</span>
+										<span class="shrink-0 text-2xs text-muted-foreground">{paletteItemKind(item.id)}</span>
 									</Command.Item>
 								</div>
 							{/each}
