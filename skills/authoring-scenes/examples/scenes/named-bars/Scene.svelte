@@ -60,7 +60,7 @@
 		max-width: var(--layout-title-max-width);
 		margin: 0 0 var(--layout-title-gap);
 		font-family: var(--font-heading);
-		font-size: var(--font-title-large);
+		font-size: var(--font-size-xl);
 		line-height: var(--leading-title-content);
 	}
 

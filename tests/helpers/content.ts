@@ -7,6 +7,9 @@ import { fileURLToPath } from 'node:url';
 const FIXTURE = fileURLToPath(new URL('../fixtures/content/', import.meta.url));
 const FIXTURES = fileURLToPath(new URL('../fixtures/', import.meta.url));
 
+/** 시험용 내용이 가진 장면 id */
+export const FIXTURE_SCENES: readonly string[] = ['css-motion', 'lerp-card', 'media-card', 'probe-media', 'progress-part', 'raw-canvas', 'sample-card', 'webgl-probe'];
+
 export type FixtureContent = { root: string; cleanup(): Promise<void> };
 
 // 내용이 필요한 시험은 이 함수 하나로 내용 뿌리를 얻는다. 리포를 더럽히지 않도록 시험용 내용을 리포 밖

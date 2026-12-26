@@ -50,7 +50,7 @@ async function putMedia(repo: string, content: string, label: string) {
 
 const title = { id: 'first', scene: 'title', sceneVersion: 1, seed: 0, props: { title: '열린 발표' }, beats: [] };
 const image = (sha: string) => ({
-	id: 'last', scene: 'full-image', sceneVersion: 1, seed: 1, props: { image: 'media:' + sha, caption: '마지막 장' }, beats: []
+	id: 'last', scene: 'full-image', sceneVersion: 2, seed: 1, props: { image: 'media:' + sha, caption: '마지막 장', fit: 'fill' }, beats: []
 });
 
 it('연 발표·발표자 보기·작업 공간 발표의 매체는 서버를 다시 띄워도 남기고, 그 뒤 보관 기한이 지나면 지운다', async () => {

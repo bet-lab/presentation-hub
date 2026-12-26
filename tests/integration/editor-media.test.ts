@@ -28,7 +28,7 @@ const book: DeckJson = {
 const tag = (text: string) => '"' + sha256(Buffer.from(text)) + '"';
 const original = formatDeck(book);
 const image = (hash: string) => ({
-	id: 'photo', scene: 'full-image', sceneVersion: 1, seed: 1, props: { image: 'media:' + hash, caption: '봄' }, beats: []
+	id: 'photo', scene: 'full-image', sceneVersion: 2, seed: 1, props: { image: 'media:' + hash, caption: '봄', fit: 'fill' }, beats: []
 });
 
 /** 첫 GET 전부터 대상 사본을 확정한다. 사용자 홈과 다른 Git 설정을 상속하지 않는다. */

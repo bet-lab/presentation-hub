@@ -305,8 +305,8 @@ it('통과한 장면도 미리보기의 매체가 사라지면 다시 알린다'
 	for (const file of ['scene.ts', 'Scene.svelte']) await put('scenes/photo/' + file, await readFile(join(HUB, 'src/scenes/full-image', file)));
 	const declared = 'scenes/photo/scene.ts';
 	await put(declared, (await readFile(join(root, declared), 'utf8')).replace("'full-image'", "'photo'"));
-	const { caption } = JSON.parse(await readFile(join(HUB, 'src/scenes/full-image/preview.json'), 'utf8'));
-	await put('scenes/photo/preview.json', JSON.stringify({ image: PROBE_IMAGE, ...(caption && { caption }) }));
+	const preview = JSON.parse(await readFile(join(HUB, 'src/scenes/full-image/preview.json'), 'utf8'));
+	await put('scenes/photo/preview.json', JSON.stringify({ ...preview, image: PROBE_IMAGE }));
 	const good = await commit();
 	expect(await land(good), issues.join()).toMatchObject({ passed: true, drawn: combos(['photo'], ['default']) });
 	expect(await land(good)).toMatchObject({ passed: true, drawn: [] });

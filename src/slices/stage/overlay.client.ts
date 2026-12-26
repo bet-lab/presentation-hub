@@ -49,6 +49,8 @@ export type OverlayOptions = {
 
 /** 값을 건 요소에 다는 표시. 값은 문서 안에서 겹치지 않는다 */
 const MARK = 'data-ph-value';
+/** 폭을 준 요소에 함께 다는 표시. 그림의 크기를 틀이 미리 셈하는 장면이 이 표시를 보고 틀을 그림에 맞춘다 */
+const WIDTH = 'data-ph-width';
 const SIZE_STEPS = THEME_CONTRACT.filter((name) => name.startsWith('--font-size-'));
 /** 글 안에 있어도 제 크기의 상자를 갖는 요소 */
 const REPLACED = 'img,video,canvas,iframe,object,embed';
@@ -282,6 +284,7 @@ export function createOverlayLayer(o: OverlayOptions): OverlayLayer {
 			if (element.getAttribute(MARK) !== nameOf(element)) element.setAttribute(MARK, nameOf(element));
 			marked.add(element);
 		}
+		for (const element of marked) element.toggleAttribute(WIDTH, looks.get(element)?.has('width') === true);
 		const next = [...looks].map(([element, look]) => {
 			const kind = kinds.get(element);
 			const values = [...look];
@@ -359,6 +362,7 @@ export function createOverlayLayer(o: OverlayOptions): OverlayLayer {
 		for (const element of marked) {
 			if (looks.has(element)) continue;
 			element.removeAttribute(MARK);
+			element.removeAttribute(WIDTH);
 			marked.delete(element);
 		}
 		write(looks);

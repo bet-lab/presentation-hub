@@ -154,13 +154,13 @@ test('노트·무관한 장면은 재사용하고 코드·씨앗·쪽 번호·�
 	await writeFile(file, png);
 	expect(await read(path + '?theme=plain')).toMatchObject({ cache: 'miss', pixels: previous.pixels });
 	for (const hash of ['9a04f0d0027a98b9717c5a27a61fdf16320f3ee550c3dbeb093bc268de8a73dc', 'fffa7f97b54be645c45ec17f6dc9815413e777d6950e68372ca0dfcf6de50946']) {
-		await put([{ ...title('image'), scene: 'full-image', props: { image: 'media:' + hash, caption: '' } }]);
+		await put([{ ...title('image'), scene: 'full-image', sceneVersion: 2, props: { image: 'media:' + hash, caption: '', fit: 'fill' } }]);
 		await different(path);
 	}
 	// 매체 참조처럼 보이는 제목은 매체 칸이 아니다.
 	await put([{ ...title('text'), props: { title: 'media:' + '0'.repeat(64) } }]);
 	expect((await read(path)).size).toEqual([1280, 720]);
-	await put([{ ...title('bad'), scene: 'full-image', props: { image: 'media:' + '0'.repeat(64), caption: '' } }]);
+	await put([{ ...title('bad'), scene: 'full-image', sceneVersion: 2, props: { image: 'media:' + '0'.repeat(64), caption: '', fit: 'fill' } }]);
 	expect((await get(path)).status).toBe(422);
 	expect((await readdir(join(cache.dir, 'thumbnails'))).every((name) => name.endsWith('.png'))).toBe(true);
 });
