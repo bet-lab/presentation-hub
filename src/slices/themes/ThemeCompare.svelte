@@ -1,6 +1,6 @@
 <script lang="ts" generics="Book extends Directory">
 	import { onMount, tick, untrack } from 'svelte';
-	import { SvelteURLSearchParams } from 'svelte/reactivity';
+	import { SvelteMap, SvelteURLSearchParams } from 'svelte/reactivity';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import LoadFailure from '$hub-ui/parts/LoadFailure.svelte';
 	import ToggleButton from '$hub-ui/parts/ToggleButton.svelte';
@@ -51,9 +51,13 @@
 	let automatic = $state.raw<{ set: string | null; id: string }>();
 	/** 비교하는 덱이 지금 쓰는 테마의 id. 견본 덱을 보면 없다 */
 	const using = $derived(catalog?.decks.find((item) => item.id === deck)?.theme);
+	const deckUrl = $derived('/api' + prefix + '/decks/' + encodeURIComponent(deck));
+	/** 덱마다 이 화면에서 처음 본 때 쓰던 테마. 화면을 떠날 때까지 그 줄을 맨 위에 둔다 */
+	const leads = new SvelteMap<string, string>();
+	$effect.pre(() => { if (using && !leads.has(deck)) leads.set(deck, using); });
 	const nameOf = (id: string) => themes.find((theme) => theme.id === id)?.name ?? id;
 	const title = $derived(decks.find((item) => item.id === deck)?.title || deck);
-	const selection = $derived(comparison(themes, params, automatic?.set === params.get('set') ? automatic.id : undefined, using));
+	const selection = $derived(comparison(themes, params, automatic?.set === params.get('set') ? automatic.id : undefined, using, leads.get(deck)));
 	const { selected, other, rows } = $derived(selection);
 	const selectedId = $derived(selected?.id);
 	const editor = $derived(selectedId ? session.editor(selectedId) : undefined);
@@ -209,7 +213,7 @@
 	function jump(index: number) {
 		if (index >= 0 && index < total) void update({ stop: String(index) });
 	}
-	// 쓰는 테마의 줄은 맨 위로 옮겨 가고 누른 단추는 사라진다. 초점을 그 테마로 보낸다.
+	// 누른 단추는 「지금 쓰는 테마」 표시로 바뀌어 사라진다. 초점을 그 테마로 보낸다.
 	const applied = deckThemes(async (theme) => {
 		await session.refresh();
 		await tick();
@@ -217,8 +221,10 @@
 		document.querySelector<HTMLElement>(`[data-choose="${theme}"]`)?.focus();
 	});
 	function apply(theme: ThemeMeta) {
-		if (using) void applied.change({
-			url: '/api' + prefix + '/decks/' + encodeURIComponent(deck), title,
+		if (!using) return;
+		void choose(theme.id);
+		void applied.change({
+			url: deckUrl, title,
 			from: { id: using, name: nameOf(using) }, to: { id: theme.id, name: theme.name }
 		});
 	}
@@ -262,7 +268,7 @@
 
 {#snippet use(theme: ThemeMeta)}
 	{#if using}
-		<ThemeUse {theme} {using} use={() => apply(theme)}
+		<ThemeUse {theme} {using} applying={applied.applying(deckUrl) === theme.id} use={() => apply(theme)}
 			locked={applied.busy || !!session.problem || !catalog?.deckWritable || !!errorFor(theme.id)} />
 	{/if}
 {/snippet}

@@ -84,24 +84,26 @@ export function themeSubmission(base: ThemeMeta, latest: ThemeMeta, draft: Theme
 
 /**
  * 선택이 바뀌어도 두 테마가 놓인 방향은 바꾸지 않는다. 기본 테마는 직접 골라 비교할 수 있다.
- * using 은 비교하는 덱이 지금 쓰는 테마다. 묶음 밖이어도 고를 수 있고 격자에서는 맨 위에 놓인다.
+ * using 은 비교하는 덱이 지금 쓰는 테마다. 묶음 밖이어도 고를 수 있다.
+ * lead 는 격자의 맨 위에 두는 테마로, 화면을 연 때 그 덱이 쓰던 테마다. 덱의 테마를 바꿔도 줄의 차례가 바뀌지 않는다.
  */
-export function comparison(themes: ThemeMeta[], query: URLSearchParams, automatic?: string, using?: string) {
+export function comparison(themes: ThemeMeta[], query: URLSearchParams, automatic?: string, using?: string, lead = using) {
 	const set = query.get('set');
 	const inside = (theme: ThemeMeta) => !set || theme.set === set;
-	const choices = themes.filter((theme) => inside(theme) || theme.id === 'default' || theme.id === using);
+	const choices = themes.filter((theme) => inside(theme) || theme.id === 'default' || theme.id === using || theme.id === lead);
 	const alternatives = choices.filter((theme) => inside(theme) && theme.id !== 'default');
-	const first = alternatives[0] ?? choices[0];
+	const initial = alternatives[0] ?? choices[0];
 	const requested = query.get('theme');
-	const selected = choices.find((theme) => theme.id === (requested || automatic)) ?? first;
+	const selected = choices.find((theme) => theme.id === (requested || automatic)) ?? initial;
 	// 최초 주소는 그대로 둔다. 목록 변경으로 주소와 실제 선택이 달라진 때에만 현재 선택을 적는다.
-	const replaceTheme = (requested || first?.id) !== selected?.id ? selected?.id : undefined;
+	const replaceTheme = (requested || initial?.id) !== selected?.id ? selected?.id : undefined;
 	const current = choices.find((theme) => theme.id === using);
 	const other = [choices.find((theme) => theme.id === query.get('other')), current, ...alternatives, ...choices]
 		.find((theme) => theme && theme !== selected);
 	const pair = query.get('view') === 'pair';
-	const shown = choices.filter((theme) => theme === selected || theme === other || (!pair && theme.id !== 'default'));
-	const rows = !pair && current ? [current, ...shown.filter((theme) => theme !== current)] : shown;
+	const shown = choices.filter((theme) => theme === selected || theme === other || (!pair && (theme.id !== 'default' || theme === current)));
+	const first = pair ? undefined : choices.find((theme) => theme.id === lead);
+	const rows = first ? [first, ...shown.filter((theme) => theme !== first)] : shown;
 	return { selected, other, choices, rows, replaceTheme };
 }
 
