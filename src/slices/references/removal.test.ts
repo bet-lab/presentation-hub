@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import type { LibraryItemJson } from './item.wire.ts';
-import { removedItems, uploadedSource, usersOf, type RemovalCatalog } from './removal.wire.ts';
+import { removedItems, uploadedSource, uploadedSources, usersOf, type RemovalCatalog } from './removal.wire.ts';
 
 const collected = { at: '2026-12-26T01:02:03.000Z', how: '파일 올리기' };
 const media = 'media:' + 'a'.repeat(64);
@@ -40,4 +40,11 @@ it('파일을 올려 함께 생긴 원본만 애셋과 같이 지우고, 이미 
 	const second: LibraryItemJson = { ...asset, id: 'asset-crop', collected: cut.collected };
 	expect(removedItems(catalog({ items: [site, asset, second] }), 'asset-river')).toEqual(['asset-river']);
 	expect(removedItems(catalog(), 'site-river')).toEqual(['site-river']);
+});
+
+it('목록에서 거를 원본은 함께 올린 애셋이 있을 때만이고, 가져온 방법의 글만으로 정하지 않는다', () => {
+	const cut: LibraryItemJson = { ...asset, id: 'asset-cut', collected: { at: '2026-12-27T00:00:00.000Z', how: '파일 올리기' } };
+	expect([...uploadedSources([site, asset, cut])]).toEqual(['site-river']);
+	expect([...uploadedSources([site, cut])]).toEqual([]);
+	expect([...uploadedSources([site])]).toEqual([]);
 });

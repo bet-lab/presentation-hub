@@ -24,6 +24,7 @@
 	import RemovedDrafts from './RemovedDrafts.svelte';
 	import RemoveMenu from './RemoveMenu.svelte';
 	import { attachList, present } from './removal.svelte.ts';
+	import { uploadedSources } from './removal.wire.ts';
 
 	let { query: search, move, generation, pending, readers, api, eventsUrl, refresh, requests, add, GroupView, Row }: Omit<ComponentProps<typeof Library>, 'Requests' | 'workspace'> & {
 		requests: Snippet<[{ item: string; piece?: string } | { set: string }, boolean]>;
@@ -36,7 +37,10 @@
 	const filters = $derived(readFilters(query));
 	const group = $derived(data?.sets.find((set) => set.id === query.get('set')));
 	const tags = $derived([...new Set(data?.items.flatMap((item) => item.tags))]);
-	const available = $derived(tiles(data?.items ?? [], group));
+	/** 올린 애셋의 원본은 주소로 열거나 묶음에 넣은 자리에서만 보인다. 애셋을 지우는 동안에도 거르도록 모두 든 목록으로 가린다. */
+	const uploaded = $derived(uploadedSources(session.catalog?.items ?? []));
+	const listed = $derived(data?.items.filter(({ id }) => group || id === query.get('item') || !uploaded.has(id)) ?? []);
+	const available = $derived(tiles(listed, group));
 	const candidates = $derived(available.filter(({ item }) => item.id === query.get('item')));
 	const selected = $derived(candidates.find((tile) => tile.member === Number(query.get('member'))) ?? candidates[0]);
 	/** 보던 항목은 판정을 저장해 필터에서 벗어나도 넘길 때까지 목록에 남는다. 그래야 다음 항목으로 이어진다. */
@@ -300,7 +304,7 @@
 					</div>
 				{:else}
 					<p class="border border-border p-6 text-muted-foreground" role="status">{group && !group.members.length
-						? '이 묶음에는 아직 참고가 없습니다. 참고를 열어 「묶음」에서 넣으세요.' : emptyText(data.items, filters)}</p>
+						? '이 묶음에는 아직 참고가 없습니다. 참고를 열어 「묶음」에서 넣으세요.' : emptyText(listed, filters)}</p>
 				{/if}
 				{#if !selected}{@render statements()}{/if}
 			</div>

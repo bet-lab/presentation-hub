@@ -1,6 +1,7 @@
 /** 애셋 목록과 추출 폼은 같은 항목 경계, 매체 참조와 번호를 쓴다. */
 import { readAssetUsage, type readAssetSelection } from './asset.wire.ts';
 import { readItems, type LibraryItemJson } from './item.wire.ts';
+import { uploadedSources } from './removal.wire.ts';
 import { envelope, readLinks, readMembers, readTag, errorMessage } from './screen.wire.ts';
 
 export type Asset = Extract<LibraryItemJson, { kind: 'asset' }>;
@@ -45,7 +46,7 @@ export function assetCatalog(raw: unknown) {
 		return found ? [{ id: set.id, ...found }] : [];
 	});
 	const tags: ReadonlyMap<string, string> = new Map(files.fileTags.map(({ path, tag }) => [path, tag]));
-	return { items, assets, sources, sets, tags, writable: files.writable, held: files.held, links: readLinks(raw), usage: readAssetUsage(raw) };
+	return { items, assets, sources, uploaded: uploadedSources(items), sets, tags, writable: files.writable, held: files.held, links: readLinks(raw), usage: readAssetUsage(raw) };
 }
 export type AssetCatalog = NonNullable<ReturnType<typeof assetCatalog>>;
 

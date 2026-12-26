@@ -172,7 +172,7 @@
 				{#if uploading}
 					<UploadAsset {api} {writable} close={() => view('')} saved={(id) => view(`?item=${id}`, true)} />
 				{:else}
-					<ExtractAsset {api} {library} {writable} sources={catalog.sources} {from} query={search}
+					<ExtractAsset {api} {library} {writable} sources={catalog.sources.filter(({ id }) => id === from || !catalog?.uploaded.has(id))} {from} query={search}
 						close={() => view('')} saved={(id) => view(`?item=${id}`, true)} />
 				{/if}
 			</div>

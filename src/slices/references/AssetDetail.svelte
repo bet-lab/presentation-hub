@@ -5,13 +5,15 @@
 	import { kinds, type Asset, type AssetCatalog } from './asset-screen.client.ts';
 	import AssetPicture from './AssetPicture.svelte';
 	import RemoveMenu from './RemoveMenu.svelte';
+	import { uploadedSource } from './removal.wire.ts';
 
 	let { requests, asset, catalog, library, decks, deckTitles, writable, close, api, leave }: {
 		asset: Asset; catalog: AssetCatalog; library: string; decks: string; deckTitles: ReadonlyMap<string, string>; writable: boolean; close: () => void;
 		api: string; leave: () => Promise<void>;
 		requests: import('svelte').Snippet<[{ item: string }, boolean]>;
 	} = $props();
-	const source = $derived(catalog.items.find((item) => item.id === asset.from));
+	/** 파일로 올린 애셋의 원본은 같은 그림이고 목록에도 없으므로 잇지 않는다. */
+	const source = $derived(uploadedSource(catalog.items, asset) ? null : catalog.items.find((item) => item.id === asset.from));
 	const usage = $derived(usageFor(catalog, { item: asset.id }));
 	const used = $derived(catalog.usage?.find(({ item }) => item === asset.id)?.decks);
 	const options = $derived(catalog.links?.decks ?? []);
@@ -57,9 +59,9 @@
 	{@render requests({ item: asset.id }, writable)}
 	<div class="space-y-1 border-t border-border pt-3">
 		<h3 class="text-sm font-semibold">출처와 이용 조건</h3>
-		<Button variant="link" class="h-auto max-w-full justify-start px-0 text-left whitespace-normal underline" href={library + '?item=' + asset.from}>
-			{source?.title ?? asset.from}
-		</Button>
+		{#if source}
+			<Button variant="link" class="h-auto max-w-full justify-start px-0 text-left whitespace-normal underline" href={library + '?item=' + source.id}>{source.title}</Button>
+		{/if}
 		<p>{asset.rights.note}{asset.rights.license ? ' · ' + asset.rights.license : ''}</p>
 		<p class="text-muted-foreground">{asset.collected.how} · {asset.collected.at.slice(0, 10)}</p>
 		{#if asset.url}<a class="underline underline-offset-4" target="_blank" rel="external noopener noreferrer" href={asset.url}>{asset.url}</a>{/if}

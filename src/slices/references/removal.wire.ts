@@ -33,6 +33,9 @@ export function uploadedSource(items: readonly Item[], asset: Item): Item | null
 		source.media.join() === asset.media.join() ? source : null;
 }
 
+/** 올린 애셋과 같은 그림이라 목록에서 거를 원본이다. */
+export const uploadedSources = (items: readonly Item[]): ReadonlySet<string> => new Set(items.flatMap((item) => uploadedSource(items, item)?.id ?? []));
+
 /** 같은 매체를 가진 애셋이 남으면 덱의 출처와 이용 조건도 남는다. */
 function decksUsing({ items, decks = [] }: RemovalCatalog, id: string) {
 	const asset = items.find((item) => item.id === id && item.kind === 'asset');

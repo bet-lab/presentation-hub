@@ -3,6 +3,9 @@ import { expect, it, onTestFinished, vi } from 'vitest';
 import { showAssets } from './asset-screen-harness.client.ts';
 import { assetCatalog, choices, cropRect, type Original } from './asset-screen.client.ts';
 
+vi.mock('$app/navigation', () => ({ beforeNavigate: () => {}, goto: async () => {} }));
+vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
+
 const picture = 'media:' + '1'.repeat(64);
 const fields = {
 	v: 1 as const, title: '무늬', tags: [], media: [picture], collected: { at: '2026-12-22T00:00:00Z', how: '직접 제작' },
@@ -91,6 +94,31 @@ it.each<[string, () => Response, number]>([
 		expect(target.textContent).toContain('바뀐 무늬');
 		await close();
 	}
+});
+
+it('파일로 올린 애셋의 원본은 가져올 참고에서 거르고 상세에서 잇지 않지만, 주소로 고르면 그대로 연다', async () => {
+	const uploaded = { ...fields, title: '강 지도', collected: { at: '2026-12-26T01:02:03.000Z', how: '파일 올리기' } };
+	const twin = { ...uploaded, id: 'site-river', kind: 'site', detail: { captures: [picture] } };
+	const items = [source, twin, { ...uploaded, id: 'asset-river', kind: 'asset', from: twin.id, detail: { kind: 'image', value: picture } }];
+	vi.stubGlobal('fetch', async (url: string) => {
+		const item = items.find(({ id }) => url.endsWith('/items/' + id));
+		return Response.json(item ?? { items, reasons: {}, sets: [], statements: [], statementTags: [], assetUsage: [], writable: true }, { headers: { etag: `"${'a'.repeat(64)}"` } });
+	});
+	vi.stubGlobal('EventSource', Object.assign(function open() { return Object.assign(new EventTarget(), { readyState: 1, close() {} }); }, { OPEN: 1, CLOSED: 2 }));
+	vi.stubGlobal('ResizeObserver', function observer() { return { observe() {}, unobserve() {}, disconnect() {} }; });
+	onTestFinished(() => { vi.unstubAllGlobals(); });
+	const open = async (search: string) => {
+		const { target, close } = showAssets('/events-uploaded', search);
+		onTestFinished(close);
+		await settle();
+		await settle();
+		return target;
+	};
+	expect([...(await open('?new=1')).querySelectorAll('li button')].map((button) => button.textContent)).toEqual([expect.stringContaining('무늬')]);
+	const detail = await open('?item=asset-river');
+	expect(detail.textContent).toContain('직접 제작');
+	expect([...detail.querySelectorAll('a')].map((link) => link.getAttribute('href'))).not.toContain('/library?item=site-river');
+	expect((await open('?from=site-river')).querySelector('[role=alert]')).toBeNull();
 });
 
 const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));

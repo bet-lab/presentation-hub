@@ -7,7 +7,7 @@ import { createExperimentOwner, prepareWriter } from '../../src/slices/content-l
 import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
 import { HUB } from '../helpers/build.ts';
 import { axe, readsOf } from '../helpers/hub-screen.ts';
-import { button, DECK, SITE, test } from '../helpers/library-e2e.ts';
+import { button, DECK, SITE, test, tile } from '../helpers/library-e2e.ts';
 import { setAsideExampleLibrary } from '../helpers/content-repo.ts';
 
 const saved = 'asset-rule-90';
@@ -356,7 +356,13 @@ test('파일을 출처와 함께 올리고, 거절되면 고른 파일과 쓰던
 	await expect(button(other, '파란 원')).toBeVisible(READ);
 	expect(await page.evaluate(() => Reflect.get(window, 'opened'))).toBeUndefined();
 	expect(outside).toEqual([]);
-	await expect(panel.getByRole('link', { name: '파란 원', exact: true })).toHaveAttribute('href', '/library?item=' + asset.from);
+	// 올릴 때 함께 생긴 원본은 애셋과 같은 그림이므로 상세에서 잇지 않고 참고 목록에도 따로 나오지 않는다.
+	await expect(panel.getByRole('link', { name: '파란 원', exact: true })).toHaveCount(0);
+	await page.goto(hub.url + '/library?q=' + encodeURIComponent('파란 원'));
+	await expect(tile(page, 'asset-circle')).toBeVisible(READ);
+	await expect(page.locator('button[data-entry]')).toHaveCount(1);
+	await page.goto(hub.url + '/library?item=' + asset.from);
+	await expect(page.locator('#library-detail-title')).toHaveText('파란 원', READ);
 	// 휴대폰에서도 넘치지 않고, 취소하면 눌렀던 단추로 돌아온다.
 	await page.setViewportSize({ width: 390, height: 844 });
 	await page.goto(hub.url + '/assets');
