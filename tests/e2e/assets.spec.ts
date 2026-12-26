@@ -1,7 +1,7 @@
 /** 공개 참고를 별도 Git으로 연다. 주소와 매체 선택만으로는 덱을 쓰지 않아야 한다. */
 import { readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 import { inWriteQueue } from '../../src/platform/write-queue.server.ts';
 import { createExperimentOwner, prepareWriter } from '../../src/slices/content-landing/index.server.ts';
 import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
@@ -80,6 +80,38 @@ test('내용이 비어도 참고를 안내하고, 휴대폰에서 가로로 넘�
 	expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
 	await page.getByRole('link', { name: '참고 보기' }).click();
 	await expect(page).toHaveURL(hub.url + '/library');
+});
+
+test('아래쪽 애셋을 골라도 화면이 맨 위로 튀지 않고, 고른 카드와 상세의 머리가 붙은 줄에 가리지 않는다', async ({ page, library }) => {
+	const { root, git } = library.repo;
+	const item = JSON.parse(await readFile(join(root, 'library/items/' + saved + '.json'), 'utf8'));
+	for (let i = 10; i < 34; i++) {
+		const color = { ...item, id: 'asset-color-' + i, title: '색 ' + i, media: [], detail: { kind: 'palette', value: ['#0072b2', '#0000' + i] } };
+		await writeFile(join(root, `library/items/${color.id}.json`), JSON.stringify(color));
+	}
+	await git('add', 'library/items');
+	await git('commit', '-qm', '여러 색');
+	const hub = await library.start();
+	/** 한가운데를 눌렀을 때 다른 층이 받지 않고, 네 변이 창 안에 있다. */
+	const clear = (target: Locator) => expect.poll(() => target.evaluate((node) => {
+		const { left, top, right, bottom } = node.getBoundingClientRect();
+		return left >= 0 && top >= 0 && right <= innerWidth && bottom <= innerHeight &&
+			node.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2));
+	})).toBe(true);
+	for (const [width, height] of [[1440, 900], [1280, 720], [1000, 768], [390, 844]]) {
+		await page.setViewportSize({ width, height });
+		await page.goto(hub.url + '/assets');
+		const card = button(page, '색 30');
+		await expect(card).toBeVisible(READ);
+		await card.scrollIntoViewIfNeeded();
+		await card.click();
+		const panel = page.getByRole('region', { name: '색 30' });
+		await clear(panel.getByRole('heading', { name: '색 30', exact: true }));
+		await clear(button(panel, '닫기'));
+		if (width >= 1024) await clear(page.getByRole('article').filter({ has: card }));
+		await button(panel, '닫기').click();
+		await expect(card).toBeFocused();
+	}
 });
 
 test('받는 그림, 없는 파일, 받지 못한 그림이 서로 다르게 보이고 나머지 정보와 출처를 연다', async ({ page, library }) => {

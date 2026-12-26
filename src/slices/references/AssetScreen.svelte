@@ -38,6 +38,8 @@
 	const writable = $derived(!!catalog?.writable && !failure && !disconnected);
 	let panel: HTMLDivElement | undefined = $state();
 	let grid: HTMLDivElement | undefined = $state();
+	/** 도구 줄의 높이. 옆에 붙는 상세가 그 아래에 선다. */
+	let toolbar = $state(0);
 	let add: HTMLButtonElement | null = $state(null);
 	let upload: HTMLButtonElement | null = $state(null);
 	let filter = $state('');
@@ -109,6 +111,15 @@
 		return () => { detach(); settle(); request?.abort(); events?.close(); };
 	});
 
+	const tile = (id?: string) => Array.from(grid?.querySelectorAll<HTMLElement>('[data-asset]') ?? []).find(({ dataset }) => dataset.asset === id);
+
+	/** 넓은 창에서는 상세가 열려 줄이 다시 짜여도 고른 카드가 보이게 하고, 한 열로 이어지는 좁은 창에서는 상세의 머리로 간다. */
+	function show() {
+		panel?.focus({ preventScroll: true });
+		if (selected && matchMedia('(width >= 64rem)').matches) tile(selected.id)?.closest('article')?.scrollIntoView({ block: 'nearest' });
+		else panel?.scrollIntoView({ block: 'start' });
+	}
+
 	/** 상세의 주소만 바꾸고 돌아올 때 선택했던 타일이나 눌렀던 단추로 초점을 복원한다. */
 	async function view(value: '' | `?${string}`, saved = false) {
 		const previous = selected?.id;
@@ -117,9 +128,8 @@
 		if (saved) { filter = ''; text = ''; await reload(); }
 		await move(value);
 		await tick();
-		if (value) panel?.focus();
-		else (Array.from(grid?.querySelectorAll<HTMLButtonElement>('[data-asset]') ?? [])
-			.find((button) => button.dataset.asset === previous) ?? (uploaded ? upload : add))?.focus();
+		if (value) show();
+		else (tile(previous) ?? (uploaded ? upload : add))?.focus();
 	}
 
 	/** 상세를 닫고, 지운 자리에 올 타일로 초점을 옮긴다. */
@@ -127,7 +137,7 @@
 		const at = visible.findIndex((asset) => asset === selected);
 		const next = visible[at + 1] ?? visible[at - 1];
 		await view('');
-		(Array.from(grid?.querySelectorAll<HTMLElement>('[data-asset]') ?? []).find(({ dataset }) => dataset.asset === next?.id) ?? upload)?.focus();
+		(tile(next?.id) ?? upload)?.focus();
 	}
 
 	function escape(event: KeyboardEvent) {
@@ -142,7 +152,7 @@
 
 <div class="min-w-0 wrap-anywhere break-keep" data-library>
 {#if !adding}
-	<Toolbar wrap status={message || (catalog && !catalog.writable ? '읽기 전용' : '')}>
+	<Toolbar wrap bind:height={toolbar} status={message || (catalog && !catalog.writable ? '읽기 전용' : '')}>
 		<SearchField label="애셋 검색" placeholder="제목, 태그, 원본 검색" bind:value={text} />
 		<div role="group" aria-label="애셋 종류" class="flex flex-wrap gap-1">
 			<ToggleButton variant="ghost" pressed={!filter} onclick={() => filter = ''}>전체</ToggleButton>
@@ -168,7 +178,7 @@
 	{:else}
 		{#if adding}
 			{#if !catalog.writable}<p class="text-muted-foreground">읽기 전용</p>{/if}
-			<div bind:this={panel} tabindex="-1" class="outline-none">
+			<div bind:this={panel} tabindex="-1" class="scroll-mt-[calc(var(--spacing-bar)+var(--spacing-page))] outline-none">
 				{#if uploading}
 					<UploadAsset {api} {writable} close={() => view('')} saved={(id) => view(`?item=${id}`, true)} />
 				{:else}
@@ -184,10 +194,10 @@
 					<Button variant="outline" href={library}>참고 보기</Button>
 				</div>
 			{:else}
-				<div class={['grid items-start gap-5', selected && 'lg:grid-cols-[minmax(0,1fr)_minmax(20rem,36%)]']}>
+				<div style:--covered={toolbar + 'px'} class={['asset-columns grid items-start gap-5', selected && 'lg:grid-cols-[minmax(0,1fr)_minmax(20rem,36%)]']}>
 					<div class="grid grid-cols-[repeat(auto-fill,minmax(min(100%,16rem),1fr))] gap-4" bind:this={grid}>
 						{#each visible as asset (asset.id)}
-							<article class={['relative min-w-0 border bg-background', selected?.id === asset.id ? 'border-selected' : 'border-border hover:border-foreground']}>
+							<article class={['asset-card relative min-w-0 border bg-background', selected?.id === asset.id ? 'border-selected' : 'border-border hover:border-foreground']}>
 								{#key asset.detail}<AssetPicture {asset} />{/key}
 								<div class="space-y-1 p-3">
 									<p class="text-muted-foreground">{asset.detail ? kinds[asset.detail.kind] : '애셋'} · {asset.collected.at.slice(0, 10)}</p>
@@ -202,7 +212,7 @@
 						{/each}
 					</div>
 					{#if selected}
-						<div tabindex="-1" class="min-w-0 outline-none" bind:this={panel}>
+						<div tabindex="-1" class="asset-detail min-w-0 outline-none lg:sticky" bind:this={panel}>
 							{#key selected.id}<AssetDetail {requests} asset={selected} {catalog} {decks} {deckTitles} {library} {writable}
 								close={() => view('')} {api} {leave} />{/key}
 						</div>
@@ -215,3 +225,16 @@
 	{/if}
 </div>
 </div>
+
+<style>
+	/* 붙어 있는 줄 아래의 자리. 도구 줄은 48rem 부터 붙는다 */
+	.asset-columns { --top: calc(var(--spacing-bar) + var(--spacing-page)); }
+	@media (width >= 48rem) {
+		.asset-columns { --top: calc(var(--spacing-bar) + var(--covered) + var(--spacing-page)); }
+	}
+	.asset-card, .asset-detail { scroll-margin-block: var(--top) var(--spacing-page); }
+	@media (width >= 64rem) {
+		:global(body:has(.asset-detail) [data-sonner-toaster][data-x-position]) { right: calc(36% + 1rem); }
+		.asset-detail { --tallest: calc(100dvh - var(--top) - var(--spacing-page)); top: var(--top); }
+	}
+</style>
