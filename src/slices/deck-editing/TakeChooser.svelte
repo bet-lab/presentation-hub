@@ -46,7 +46,8 @@
 	const choose = (id: string | null) => { if (id !== null && id !== address.get('segment')) void address.set('segment', id, { shallow: true }); };
 	const setView = (value: string) => address.set('view', value === 'big' ? 'big' : null, { shallow: true });
 
-	const use = (take: string) => switchTake({ view: actions.current(), actions }, take, play.row?.id);
+	// 이 화면에서는 저장하지 않고 넘겨 본 뒤에 고른다. 고른 것은 더 기다리지 않고 저장한다.
+	const use = (take: string) => switchTake({ view: actions.current(), actions }, take, play.row?.id, session.saving.settle);
 
 	function slide(by: 1 | -1) {
 		const next = play.rows[play.rows.findIndex(({ id }) => id === play.row?.id) + by];
