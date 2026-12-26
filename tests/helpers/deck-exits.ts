@@ -33,6 +33,7 @@ export const HUB_ANSWERS = {
 	writes: { editing: '편집 화면과 명령이 덱과 지난 판의 원문을 받는다', exits: ['review', 'thumbnail', 'final', 'baked-file'] },
 	stage: { without: '장면과 테마' }, workspaceStage: { without: '장면과 테마' },
 	editorStage: { without: '장면과 테마' }, workspaceEditorStage: { without: '장면과 테마' },
+	lacksDeck: { without: '덱이 있는지' }, workspaceLacksDeck: { without: '덱이 있는지' },
 	summary: { without: '세대의 요약' }, workspaceShell: { without: '이름과 세대의 요약' },
 	events: { without: '세대와 구운 판이 바뀐 알림' }, workspaceEvents: { without: '세대가 바뀐 알림' },
 	file: { without: '세대의 파일' }, media: { without: '매체의 바이트' },

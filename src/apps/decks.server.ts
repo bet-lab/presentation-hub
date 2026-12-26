@@ -21,5 +21,6 @@ export const listDecks = async (o: Folder) => catalog.listDecks(reader(o.scenes)
 export const listDecksToCheck = async (o: Folder) => catalog.listDecks(readerWithTakes(o.scenes), o);
 /** 사람이 보는 목록이다. 쓰기 검사처럼 덱만 보는 곳은 고친 때를 찾지 않는 listDecks를 쓴다. */
 export const listDecksForScreen = async (o: Folder) => catalog.withEditTimes(o.contentRoot, await listDecks(o));
+export const lacksDeck = (contentRoot: string, id: string) => catalog.lacksDeck(contentRoot, id, deckIdIssue);
 export const deckSourcePaths = (contentRoot: string) => catalog.deckSourcePaths(contentRoot, deckIdIssue);
 export const listDeckMedia = (o: { contentRoot: string }) => catalog.listDeckMedia(o, deckIdIssue);

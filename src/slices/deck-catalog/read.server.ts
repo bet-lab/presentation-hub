@@ -41,6 +41,17 @@ const readDeck = async (reader: DeckReader, contentRoot: string, id: string): Pr
 export const openDeck = async (reader: DeckReader, contentRoot: string, id: string): Promise<OpenDeckJson> =>
 	(await readDeck(reader, contentRoot, id)).opened;
 
+/** 그 id의 덱 파일이 없는지. 있는데 읽지 못하는 것은 없는 것이 아니다 */
+export const lacksDeck = async (contentRoot: string, id: string, deckIdIssue: CheckDeckId): Promise<boolean> => {
+	if (deckIdIssue(id) !== null) return true;
+	try {
+		await stat(join(contentRoot, 'decks', id, 'deck.json'));
+		return false;
+	} catch (error) {
+		return isNotFound(error);
+	}
+};
+
 /**
  * decks/ 아래의 덱 폴더 이름. 덱 id 꼴이 아닌 이름과 폴더가 아닌 항목은 건너뛴다. 이름 차례다. 폴더인지 보지 못한 항목은
  * 그 덱의 일이라 덱을 연 결과(deck-unreadable)를 함께 싣는다. decks/ 자체를 읽지 못하면(없는 것 말고) 던진다

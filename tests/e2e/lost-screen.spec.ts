@@ -1,4 +1,4 @@
-// 없는 주소와 없는 실험을 연 화면. 허브 틀 안에서 무엇이 없는지와 갈 곳을 보인다. 공유 서버의 예제 내용은 실험이 없는 폴더라 실험 이름은 모두 없는 것이다.
+// 없는 주소, 없는 덱, 없는 실험을 연 화면. 허브 틀 안에서 무엇이 없는지와 갈 곳을 보인다. 공유 서버의 예제 내용은 실험이 없는 폴더라 실험 이름은 모두 없는 것이다.
 import { expect, test, type Page } from '@playwright/test';
 import { axe, hydrated, hydratedNarrow } from '../helpers/hub-screen.ts';
 
@@ -61,4 +61,56 @@ test('휴대폰에서 없는 실험을 열면 그 이름을 적고, 버린 실�
 	} finally {
 		await context.close();
 	}
+});
+
+test('없는 덱의 편집 주소는 편집기와 실패 알림 대신 덱 목록으로 가는 길 하나를 보인다', async ({ page }) => {
+	const reads: string[] = [];
+	page.on('request', (request) => { if (request.url().includes('/api/decks/')) reads.push(request.url()); });
+	await page.goto('/decks/gone-talk/edit');
+	await hydrated(page);
+	await expect(page).toHaveTitle('없는 화면 · 발표 허브');
+	await expect(lost(page).getByRole('heading')).toHaveText('없는 덱입니다.');
+	await expect(lost(page)).toContainText('지웠거나 주소가 바뀐 덱일 수 있습니다.');
+	await expect(page.locator('[data-deck-editor]')).toHaveCount(0);
+	await expect(page.locator('[data-sonner-toast]')).toHaveCount(0);
+	await expect(page.getByRole('button', { name: /다시/ })).toHaveCount(0);
+	expect(reads).toEqual([]);
+	await expectAccessible(page);
+	await lost(page).getByRole('link', { name: '덱 목록' }).click();
+	await expect(page).toHaveURL((url) => url.pathname === '/decks');
+});
+
+test('편집하는 동안 덱이 없어져도 열어 둔 편집기를 걷지 않는다', async ({ page }) => {
+	const { promise: gone, resolve: remove } = Promise.withResolvers<void>();
+	await page.route('**/events', async (route) => {
+		await gone;
+		await route.fulfill({
+			contentType: 'text/event-stream',
+			body: `retry: 60000\nevent: build\ndata: ${JSON.stringify({ ok: true, generation: 'ffffffffffffffff', themeErrors: [] })}\n\n`
+		});
+	});
+	// 새 장면이 빌드되어 화면 자료를 다시 받을 때 그 덱이 없다고 답한다
+	let told = 0;
+	await page.route('**/decks/demo/edit/__data.json*', async (route) => {
+		const response = await route.fetch();
+		const lines = (await response.text()).split('\n');
+		const answer: { nodes?: { data?: unknown[] }[] } = JSON.parse(lines[0] ?? '');
+		for (const { data } of answer.nodes?.filter(Boolean) ?? []) {
+			const [fields] = data ?? [];
+			if (typeof fields !== 'object' || fields === null || !('missing' in fields) || typeof fields.missing !== 'number') continue;
+			data?.splice(fields.missing, 1, true);
+			told++;
+		}
+		await route.fulfill({ response, body: [JSON.stringify(answer), ...lines.slice(1)].join('\n') });
+	});
+	await page.goto('/decks/demo/edit');
+	const editor = page.locator('[data-deck-editor="demo"]');
+	await expect(editor).toBeVisible({ timeout: 45_000 });
+	await editor.evaluate((element) => element.setAttribute('data-kept', ''));
+	remove();
+	// 둘째 답은 첫 답을 화면에 그린 뒤에 청한다
+	await expect.poll(() => told).toBeGreaterThan(1);
+	await expect(lost(page)).toHaveCount(0);
+	await expect(editor).toHaveAttribute('data-kept', '');
+	await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
