@@ -42,14 +42,17 @@
 		event.preventDefault();
 		cancel();
 	}
-	function release() {
-		if (local) URL.revokeObjectURL(local.url);
-		local = null;
-	}
-	onDestroy(() => { cancel(); release(); });
+	onDestroy(cancel);
 	$effect(() => {
 		if (request && !sameSelection(request.start, view)) cancel();
-		if (local && local.ref !== value) release();
+	});
+	// 저장하기 전에는 서버에 없는 파일이다. 다른 구간에 갔다 와서 칸이 새로 생겨도 이 탭의 파일로 보인다.
+	$effect.pre(() => {
+		const file = actions.unsent(value);
+		if (!file) return;
+		const url = URL.createObjectURL(file);
+		local = { ref: value, url, video: file.type.startsWith('video/') };
+		return () => { URL.revokeObjectURL(url); local = null; };
 	});
 
 	async function upload(file?: File, origin = view) {
@@ -68,10 +71,6 @@
 			if (!ready.ok) { issue = ready.message; return; }
 			if (ready.ref === value) return;
 			issue = change(ready.ref);
-			if (!issue) {
-				release();
-				local = { ref: ready.ref, url: URL.createObjectURL(file), video: file.type.startsWith('video/') };
-			}
 		} catch {
 			if (!controller.signal.aborted) issue = '파일을 읽지 못했습니다. 다시 고르세요.';
 		} finally {

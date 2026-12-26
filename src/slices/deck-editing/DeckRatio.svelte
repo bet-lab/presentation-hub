@@ -2,6 +2,7 @@
 	import { tick } from 'svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as ToggleGroup from '$hub-ui/ui/toggle-group/index.ts';
+	import Choice from './Choice.svelte';
 	import { fitState, madeWith, ratioName, RATIOS, type createDeckRatio, type FitWay, type RatioSearch } from './deck-ratio.client.ts';
 	import type { DeckJson } from './format.wire.ts';
 
@@ -15,7 +16,6 @@
 	const ways: { value: FitWay; label: string }[] = [
 		{ value: 'each', label: '구간마다 맞춤' }, { value: 'keep', label: '모양 그대로' }, { value: 'redraw', label: '다시 그리기' }
 	];
-	const item = 'h-8 flex-1 aria-checked:bg-accent aria-checked:font-semibold [@media(hover:none)]:h-11';
 	let root = $state<HTMLElement>();
 	let stop = $state<HTMLButtonElement | null>(null);
 	let origin: HTMLElement | null = null;
@@ -43,7 +43,7 @@
 				const picked = RATIOS.find((name) => name === next);
 				if (picked) run('[data-ratio]', () => ratio.change(picked));
 			}}>
-			{#each RATIOS as value (value)}<ToggleGroup.Item {value} class={item}>{value}</ToggleGroup.Item>{/each}
+			{#each RATIOS as value (value)}<Choice {value}>{value}</Choice>{/each}
 		</ToggleGroup.Root>
 	</div>
 	{#if search}
@@ -62,7 +62,7 @@
 			<span class="font-medium">{madeWith(fit.ratio)} 구간 {fit.count}개</span>
 			<ToggleGroup.Root type="single" variant="outline" class="w-full" aria-label="비율이 다른 구간" disabled={!writable || !!search}
 				bind:value={() => fit.way, (next) => run('[data-ratio-fit]', () => ratio.fit(next || fit.way))}>
-				{#each ways as { value, label } (value)}<ToggleGroup.Item {value} class={item}>{label}</ToggleGroup.Item>{/each}
+				{#each ways as { value, label } (value)}<Choice {value}>{label}</Choice>{/each}
 			</ToggleGroup.Root>
 			<p class="text-2xs text-muted-foreground">{note}</p>
 		</div>

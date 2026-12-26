@@ -1,5 +1,5 @@
 /** 무대에서 글과 그림을 골라 글꼴, 크기, 자리, 폭과 단 비율을 바꾼 결과를 저장된 파일과 새 창에서 본다. */
-import { readFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, type Locator, type Page } from '@playwright/test';
 import { HUB } from '../helpers/build.ts';
@@ -312,7 +312,8 @@ test('요소를 고른 채 누른 지우기, 잘라내기, 복제는 구간에 �
 	await field(page, 'size').press('Escape');
 	await controls.unchanged();
 
-	// 목록의 줄에 초점이 있으면 요소를 고른 채라도 구간의 일이다
+	// 목록의 줄에 초점이 있으면 요소를 고른 채라도 구간의 일이다. 글을 고치러 가는 두 번 누르기가 되지 않게 앞의 누르기와 띄운다
+	await page.waitForTimeout(600);
 	await pick(page, TITLE);
 	await page.locator('[data-segment-id="rule-30"]').focus();
 	await page.keyboard.press('ControlOrMeta+d');
@@ -386,9 +387,34 @@ test('자유 배치에서는 상자 도구로 고른 글 상자의 글꼴과 정
 		expect(adjust(deck, 'boxes')).toEqual([expect.objectContaining({ at: '/boxes/0', size: 48, font: expect.any(String) })]);
 		await expect(said(tab, TITLE)).not.toHaveCSS('font-family', family);
 	});
+	// 두 번 누르면 그 상자의 글 칸으로 간다
+	const again = await middle(said(page, TITLE));
+	await page.mouse.dblclick(again.x, again.y);
+	const words = page.locator('[data-at="/boxes/0/text"]');
+	await expect(words).toBeFocused();
+	expect(await words.evaluate((node) => node instanceof HTMLTextAreaElement && node.selectionEnd - node.selectionStart)).toBe(TITLE.length);
 	// 그림 상자를 고르면 글의 칸이 남지 않는다
-	await page.locator('[data-slot="free-layout-tools"] select').first().selectOption({ index: 4 });
+	const order = page.getByRole('combobox', { name: '상자 순서' });
+	await expect(order).toHaveText(/^1\./);
+	await order.click();
+	await page.getByRole('option', { name: /^4\./ }).click();
 	await expect(panel(page)).toHaveCount(0);
+	// 다른 상자의 글을 쓰던 중에 두 번 눌러도 쓰던 글을 저장하고 누른 상자의 글로 간다
+	await order.click();
+	await page.getByRole('option', { name: /^1\./ }).click();
+	const other = boxes.findIndex((one: { kind: string }, index: number) => index > 0 && one.kind === 'text');
+	const there = await middle(said(page, boxes[other].text));
+	await controls.save('setProps', async () => {
+		await words.fill('고친 글');
+		// 쓰는 글을 무대가 다 그린 뒤에 누른다
+		await expect(said(page, '고친 글')).toBeVisible();
+		await expect(page.locator('iframe[data-drawn-segment="boxes"]')).toHaveCount(1);
+		await page.mouse.dblclick(there.x, there.y, { delay: 40 });
+	}, (_, deck) => {
+		expect(JSON.stringify(deck.segments[0].props.boxes)).toContain('고친 글');
+		return Promise.resolve();
+	});
+	await expect(page.locator(`[data-at="/boxes/${other}/text"]`)).toBeFocused();
 });
 
 test('자유 배치에서 상자의 글을 쓰다가 무대에서 다른 상자를 누르면 쓰던 글을 저장하고 누른 상자를 연다', async ({ page, controls }) => {
@@ -439,10 +465,13 @@ test('자유 배치에서 상자의 글을 쓰다가 무대에서 다른 상자�
 	await expect(words).toHaveValue('고친 글');
 	await expect(tools).toHaveAttribute('data-picked', '0');
 
-	// 도구 줄의 수는 초점을 잃는 그 자리에서 저장된다
+	// 속성 칸의 수는 초점을 잃는 그 자리에서 저장된다
 	const second = await middle(said(page, '둘째 글'));
 	await controls.save('setProps', async () => {
-		await tools.getByLabel('가로 위치').fill('90');
+		await page.locator('[data-field-group="list"]').getByLabel('가로 위치').fill('90');
+		// 쓰는 수를 무대가 다 그린 뒤에 누른다
+		await expect(page.frameLocator('[data-editor-stage] iframe').locator('.ph-stage:not([inert]) [data-box="0"]')).toHaveCSS('left', '90px');
+		await expect(page.locator('iframe[data-drawn-segment="boxes"]')).toHaveCount(1);
 		await page.mouse.click(second.x, second.y, { delay: 40 });
 	}, (_, deck) => {
 		saved[0] = { ...saved[0], x: 90 };
@@ -694,12 +723,14 @@ test('전환을 보는 동안 무대를 눌러도 요소를 고르지 않고, �
 	await select(page, 'more-0');
 	const title = await middle(said(page, TITLE));
 	const picked = page.locator('[data-element-layer][data-picked]');
-	const show = async (name: '전환 보기' | '도착 화면') => {
-		await button(page, name).click();
-		await expect(button(page, name)).toHaveCount(0);
+	const show = async (name: '전환' | '도착 화면') => {
+		// 전환으로 가는 단추에는 지금 종류가 적힌다
+		const to = name === '전환' ? page.getByRole('button', { name: /^전환: / }) : button(page, name);
+		await to.click();
+		await expect(to).toHaveCount(0);
 		await expect(page.locator('[data-editor-stage] iframe')).toHaveAttribute('data-drawn-segment', 'more-0');
 	};
-	await show('전환 보기');
+	await show('전환');
 	await page.mouse.click(title.x, title.y);
 	await expect(cover(page)).toBeFocused();
 	await expect(picked).toHaveCount(0);
@@ -708,7 +739,7 @@ test('전환을 보는 동안 무대를 눌러도 요소를 고르지 않고, �
 	await expect(panel(page)).toHaveCount(0);
 
 	await pick(page, TITLE);
-	await show('전환 보기');
+	await show('전환');
 	await expect(panel(page)).toContainText(TITLE);
 	await expect(page.locator('[data-element-box], [data-element-grip], [data-column-split]')).toHaveCount(0);
 	await page.mouse.click(title.x, title.y);
@@ -743,7 +774,7 @@ test('전환을 보는 동안 무대를 눌러도 요소를 고르지 않고, �
 
 	// 고른 것이 없으면 전환을 보며 무대를 누른 뒤에도 구간의 단축키가 듣는다
 	await cover(page).press('Escape');
-	await show('전환 보기');
+	await show('전환');
 	await page.mouse.click(title.x, title.y);
 	await page.keyboard.press('ControlOrMeta+d');
 	await expect(segments(page)).toHaveCount(3);
@@ -765,6 +796,90 @@ test('아주 빠르게 두 번 눌러도 누른 글에 머물고, 곧바로 다�
 	await page.waitForTimeout(600);
 	await page.mouse.click(title.x + 30, title.y);
 	await expect(name).toContainText('묶음 · ');
+});
+
+test('글을 두 번 누르거나 「글 고치기」를 누르면 어느 탭에 있었든 그 글의 칸에 모두 골라진 채 초점이 간다', async ({ page, controls }) => {
+	const props = await preview('timeline');
+	await controls.open((deck) => {
+		deck.segments = [{ id: 'line', scene: 'timeline', sceneVersion: 1, seed: 1, props, beats: [] }];
+	});
+	const name = page.locator('[data-inspector]').getByRole('textbox', { name: '이름', exact: true });
+	const chosen = () => name.evaluate((node) => node instanceof HTMLInputElement && node === document.activeElement
+		? node.value.slice(node.selectionStart ?? 0, node.selectionEnd ?? 0) : '');
+	const twice = async (text: string) => {
+		const at = await middle(said(page, text));
+		await page.mouse.dblclick(at.x, at.y);
+	};
+	await twice('규칙 110');
+	await expect.poll(chosen).toBe('규칙 110');
+	// 다른 탭, 접은 속성, 이력에서도 간다. 화면은 밀리지 않는다
+	for (const leave of ['노트', '덱 설정']) {
+		await page.getByRole('radio', { name: leave, exact: true }).click();
+		await twice('규칙 110');
+		await expect.poll(chosen).toBe('규칙 110');
+	}
+	await page.getByRole('button', { name: '내용 접기' }).click();
+	await expect(page.getByRole('button', { name: '내용 펼치기' })).toBeVisible();
+	await twice('규칙 110');
+	await expect.poll(chosen).toBe('규칙 110');
+	await page.locator('[data-history-open]').click();
+	await expect(name).toHaveCount(0);
+	await twice('규칙 110');
+	await expect.poll(chosen).toBe('규칙 110');
+	expect(await page.evaluate(() => document.documentElement.scrollTop)).toBe(0);
+	await controls.unchanged();
+
+	await controls.save('setProps', async () => {
+		await page.keyboard.type('규칙 110의 증명');
+		await page.keyboard.press('Enter');
+	}, async (tab) => { await expect(said(tab, '규칙 110의 증명')).toBeVisible(); });
+
+	// 한 번 누르면 초점은 무대에 남고, 키보드로는 단추로 간다. 목록에서 다른 항목을 열어 두었어도 그 글의 항목으로 돌아온다
+	await pick(page, '규칙 110의 증명');
+	await expect(cover(page)).toBeFocused();
+	await page.getByRole('combobox', { name: '항목 순서' }).click();
+	await page.getByRole('option', { name: /^1\./ }).click();
+	await button(panel(page), '글 고치기').press('Enter');
+	await expect.poll(chosen).toBe('규칙 110의 증명');
+});
+
+test('장면이 목록의 글을 두 곳에 그려도 두 번 누른 글의 항목을 열고 그 칸으로 간다', async ({ page, controls }) => {
+	const folder = join(controls.repo.root, 'scenes/twice');
+	const items = ['하나', '둘째 것', '셋째 것'];
+	await controls.open(async (deck) => {
+		await mkdir(folder, { recursive: true });
+		await writeFile(join(folder, 'scene.ts'), `import { defineScene, list, text } from '@presentation-hub/scene-kit';
+export default defineScene({ id: 'twice', version: 1, name: '차례와 본문', kind: 'slide', props: { items: list(text({ label: '이름' })) } });
+`);
+		await writeFile(join(folder, 'Scene.svelte'), `<script lang="ts">
+	import type { SceneInput } from '@presentation-hub/scene-kit';
+	let { props }: SceneInput = $props();
+	const items = $derived(Array.isArray(props.items) ? props.items.map(String) : []);
+</script>
+<nav>{#each items as one (one)}<span>{one}</span>{/each}</nav>
+<main>{#each items as one (one)}<p>{one}</p>{/each}</main>
+<style>nav { display: flex; gap: 40px; font-size: 24px; padding: 40px; } main { padding: 40px; } p { font-size: 56px; margin: 0 0 30px; }</style>
+`);
+		await writeFile(join(folder, 'preview.json'), JSON.stringify({ items }));
+		deck.segments = [{ id: 'twice', scene: 'twice', sceneVersion: 1, seed: 1, props: { items }, beats: [] }];
+	});
+	const body = (text: string) => stage(page).locator('p').filter({ hasText: text });
+	const chosen = (at: number, text: string) => expect.poll(() => page.evaluate(() => {
+		const node = document.activeElement;
+		return node instanceof HTMLInputElement ? [node.dataset.at, node.value.slice(node.selectionStart ?? 0, node.selectionEnd ?? 0)] : null;
+	})).toEqual(['/items/' + at, text]);
+	for (const [at, text] of [...items.entries()].reverse()) {
+		await page.getByRole('radio', { name: '노트', exact: true }).click();
+		const { x, y } = await middle(body(text));
+		await page.mouse.dblclick(x, y);
+		await chosen(at, text);
+	}
+	// 「글 고치기」도 목록에서 다른 항목을 열어 둔 채로 간다
+	await page.getByRole('combobox', { name: '이름 순서' }).click();
+	await page.getByRole('option', { name: /^3\./ }).click();
+	await button(panel(page), '글 고치기').press('Enter');
+	await chosen(0, '하나');
+	await controls.unchanged();
 });
 
 test('폭 손잡이와 단 경계에서 위아래 화살표는 값도 멈춤점도 바꾸지 않는다', async ({ page, controls }) => {
@@ -815,6 +930,33 @@ test.describe('손가락으로 쓰는 좁은 화면', () => {
 			expect(adjust(deck)).toEqual([{ at: '/points/1', text: POINT, size: 32 }]);
 			return Promise.resolve();
 		});
+	});
+
+	test('자유 배치의 글 상자를 두 번 톡 누르면 그 글 칸으로 가고, 옮겨 온 화면의 단추는 눌리지 않는다', async ({ page, controls }) => {
+		const props = await preview('free-layout');
+		const boxes = props.boxes.map((one: object) => ({ ...one, appear: 0 }));
+		await controls.open((deck) => {
+			deck.segments = [{ id: 'boxes', scene: 'free-layout', sceneVersion: 1, seed: 1, props: { boxes }, beats: [] }];
+		});
+		const pressed = await page.evaluateHandle(() => {
+			const seen: string[] = [];
+			document.addEventListener('click', ({ target }) => {
+				const at = target instanceof Element ? target.closest('button, [role="combobox"]') : null;
+				if (at) seen.push(at.textContent.trim());
+			}, true);
+			return seen;
+		});
+		for (const [index, one] of boxes.entries()) {
+			if (one.kind !== 'text') continue;
+			await page.locator('[data-canvas-wrap]').evaluate((node) => { node.scrollIntoView({ block: 'center' }); });
+			const at = await middle(said(page, one.text));
+			await page.touchscreen.tap(at.x, at.y);
+			await page.touchscreen.tap(at.x, at.y);
+			await expect(page.locator(`[data-at="/boxes/${index}/text"]`)).toBeFocused();
+			await page.waitForTimeout(600);
+		}
+		expect(await pressed.jsonValue()).toEqual([]);
+		await controls.unchanged();
 	});
 
 	test('고른 상자 밖에서 시작한 손가락 끌기는 브라우저가 스크롤로 거두지 않아도 요소를 옮기지 않는다', async ({ page, controls }) => {

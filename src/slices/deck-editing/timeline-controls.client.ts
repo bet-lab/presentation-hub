@@ -41,6 +41,21 @@ export function timingWritable(view: EditorView) {
 /** 표시 반올림이 원본 진행도를 바꾸지 않게 한다. */
 export const percent = (value: number) => String(Number((value * 100).toFixed(3))) + '%';
 
+/** 십진 글자의 소수점만 옮긴다. 100을 곱하면 28.5가 28.499999999999996이 된다. */
+function shifted(value: number, places: number) {
+	const [digits, exponent = '0'] = String(value).split('e');
+	return Number(digits + 'e' + String(Number(exponent) + places));
+}
+
+/** 진행도를 % 칸에 적을 수로 바꾼다. */
+export const toPercent = (value: number) => shifted(value, 2);
+
+/** % 칸 둘을 파일의 범위로 되돌린다. 손대지 않은 칸은 원래 값을 그대로 쓴다. */
+export const rangeFrom = (percents: readonly [number, number], original: readonly [number, number]): [number, number] => {
+	const at = (index: 0 | 1) => percents[index] === toPercent(original[index]) ? original[index] : shifted(percents[index], -2);
+	return [at(0), at(1)];
+};
+
 /** 44px 손잡이와 초점선 둘레가 겹치면 가로 좌표를 고정한 채 다음 줄에 놓는다. */
 export function beatRows(beats: BeatJson[], width: number, from: number, to: number) {
 	const ends: number[] = [];
@@ -61,6 +76,19 @@ export function insertBeat(segment: SegmentJson, at: number) {
 	if (!(at > from && at <= to) || segment.beats.some((beat) => beat.at === at)) return null;
 	const beats = [...segment.beats, { at }].sort((a, b) => a.at - b.at);
 	return { beats, index: beats.findIndex((beat) => beat.at === at) };
+}
+
+/** 지금 자리에 멈춤점을 넣을 수 없는 이유. 넣을 수 있으면 null이다. 쓰기 권한이 없는 것은 화면의 다른 줄이 알린다. */
+export function beatRefusal(view: EditorView) {
+	const { segment, target } = view;
+	if (!segment || !target) return null;
+	if ('t' in target) return '전환을 보는 동안에는 넣을 수 없습니다.';
+	if (!timingWritable({ ...view, writable: true })) return '장면을 그릴 수 없는 구간입니다.';
+	const at = timelinePosition(segment, target);
+	if (insertBeat(segment, at)) return null;
+	const [from, to] = segment.range ?? [0, 1];
+	if (from === to) return '범위의 시작과 끝이 같습니다.';
+	return segment.beats.some((beat) => beat.at === at) ? '이 자리에 이미 있습니다.' : '진행도를 옮기면 넣을 수 있습니다.';
 }
 
 /** 한 눈금은 0.1%p다. 원래 값이 더 촘촘하면 경계를 둥글려 이웃을 넘거나 반대로 밀지 않는다. */
@@ -97,9 +125,9 @@ export function splitAt(segment: SegmentJson, at: number, freshId: () => string)
 	return { op, target: { segment: newId, beat: 0 } };
 }
 
-/** 전환을 고르는 메뉴와 현재 자리에서 같은 이름을 쓴다. */
+/** 전환의 이름. 시간축과 구간 목록, 구간 메뉴, 비교 화면이 함께 쓴다. */
 export const entrances = new Map([
-	['cut', '자르기'], ['fade', '페이드'], ['crossfade', '교차'], ['push', '밀기'],
+	['cut', '바로 바꾸기'], ['fade', '페이드'], ['crossfade', '교차'], ['push', '밀기'],
 	['zoom', '확대'], ['morph', '모핑'], ['continue', '이어 가기']
 ]);
 
@@ -112,6 +140,13 @@ export function transitionValue(original: TransitionJson | undefined, kind: stri
 	if (!ease) delete result.ease;
 	else result.ease = ease;
 	return result;
+}
+
+/** 종류만 바꾼다. 시간과 이징은 지금 값을 따르고, left는 떠난 전환을 떠난 차례로 담아 돌아온 종류의 매개변수를 되살린다. */
+export function switchEntrance(enter: TransitionJson | undefined, kind: string, left: readonly TransitionJson[]) {
+	const timing = enter && enter.kind !== 'cut' ? enter : left.at(-1);
+	const before = left.findLast((item) => item.kind === kind);
+	return transitionValue(before, kind, timing?.dur, timing?.ease);
 }
 
 /** 파일의 enter는 건드리지 않고, 같은 그림의 구간 경고와 실제 합성 결과만 합쳐 표시한다. */

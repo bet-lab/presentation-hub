@@ -19,7 +19,7 @@ const box = variant({
 			...common,
 			text: text({ label: '글' }),
 			color: color({ label: '글자색' }),
-			font: select({ label: '글꼴', options: THEME_FONT_FAMILY_NAMES })
+			font: select({ label: '글꼴 역할', options: THEME_FONT_FAMILY_NAMES })
 		},
 		image: {
 			...common,

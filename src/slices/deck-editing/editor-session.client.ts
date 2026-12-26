@@ -1,4 +1,5 @@
 // 한 덱을 연 한 탭. 저장과 그리기는 같은 확정 이력을 읽지만 임시 그림은 저장 쪽에 보내지 않는다.
+import { joinedNotice, leavesView, mergeDecks, rebaseHistory } from './deck-merge.client.ts';
 import { openDeckText, validateDeck, type DeckIssueJson } from './deck.wire.ts';
 import { applyEdit, edit, redo, startHistory, undo, type EditHistory, type EditJson, type InverseJson } from './edit.client.ts';
 import { formatDeck, type DeckJson } from './format.wire.ts';
@@ -10,6 +11,7 @@ import { createDeckMedia } from './media.client.ts';
 import { createSceneMedia } from './scene-media.client.ts';
 import { deckUrl } from './save-api.wire.ts';
 import { createDeckSave, type DeckSaveState, type SaveOperation } from './save.client.ts';
+import { segmentTitle } from './segment-title.wire.ts';
 
 export type EditorSnapshot = {
 	view: EditorView | null;
@@ -25,10 +27,13 @@ type Options = Sources & Pick<EditorProps, 'id' | 'workspace' | 'position' | 'on
 	focus(segment: string | null): void;
 	notify: EditorActions['notify'];
 	lost?: EditorActions['lost'];
+	keep?: EditorActions['keep'];
 	/** 마지막으로 이력의 판에서 되돌린 것을 더는 취소할 수 없다 */
 	kept?(): void;
 	/** 화면 자료를 새로 읽는다. 끝나기 전에 새 generation이 update로 들어온다 */
 	reread?(): Promise<void>;
+	/** 다른 곳의 편집을 묻지 않고 함께 담았다. notice는 담은 것을 적은 한 문장이다 */
+	merged?(notice: string): void;
 	request?: typeof fetch;
 };
 
@@ -93,16 +98,51 @@ export function createEditorSession(options: Options) {
 			if (peeked) publish();
 			else show(landing(deck, selected, index));
 		},
+		merge(base, theirs) {
+			if (!history) return null;
+			const { sceneMetas } = generation;
+			const { deck: mine } = history;
+			/** 합친 덱도 편집의 결과처럼 덱 검사를 지나야 한다 */
+			const join = (state: DeckJson) => {
+				const deck = mergeDecks(base, state, theirs);
+				const checked = deck && validateDeck(deck, { id, scenes: sceneMetas });
+				return checked?.ok ? checked : null;
+			};
+			const joined = join(mine);
+			return joined && {
+				deck: joined.deck,
+				accept() {
+					if (!history || closed) return;
+					const { deck } = joined;
+					const index = mine.segments.findIndex((row) => row.id === target?.segment);
+					// 되돌려도 바깥의 편집이 남도록 이력의 덱마다 얹는다.
+					const rebased = rebaseHistory(history, deck, (state) => join(state)?.deck ?? null);
+					const dropped = past.filter((_, at) => !rebased.past.includes(at));
+					past.splice(0, past.length, ...rebased.past.map((at) => past[at]));
+					future.splice(0, future.length, ...rebased.future.map((at) => future[at]));
+					({ history } = rebased);
+					({ warnings } = joined);
+					stored = theirs;
+					if (dropped.some((step) => step.op === restored)) options.kept?.();
+					if (peeked || leavesView(mine, deck, target?.segment ?? null)) publish();
+					else show(landing(deck, target, index));
+					const notice = joinedNotice(mine, deck, (gone) => {
+						const segment = mine.segments.find((row) => row.id === gone);
+						return segment ? `「${segmentTitle(segment, sceneMetas.scenes.find((scene) => scene.id === segment.scene))}」` : gone;
+					});
+					if (notice) options.merged?.(notice);
+				}
+			};
+		},
 		publish(next) {
 			if (save.writable && !next.writable) {
 				revision++;
 				cancel();
 			}
 			save = next;
-			// 첫 임시 그림에는 아직 기기 매체가 없을 수 있다. 같은 참조라도 저장 확인 뒤 한 번 다시 읽는다.
 			if (uploaded && !confirming && save.label === '저장됨') {
 				uploaded = false;
-				if (history && target && !temporary) bridge?.show({ ...shown(history) }, target);
+				bridge?.stored();
 			}
 			if (!confirming) publish();
 			for (const look of waiting) look();
@@ -289,7 +329,7 @@ export function createEditorSession(options: Options) {
 			asking ??= ask();
 			void asking.then((known) => { if (known && !closed) run(); });
 		},
-		unsent: media.chosen,
+		unsent: media.unsent,
 		freshId: () => crypto.randomUUID(),
 		draft() {
 			const key = Symbol('draft');
@@ -297,8 +337,11 @@ export function createEditorSession(options: Options) {
 			publish();
 			return () => { if (drafts.delete(key)) publish(); };
 		},
-		lost(label, text) {
-			if (!closed) options.lost?.(label, text);
+		keep(cell, text) {
+			if (!closed) options.keep?.(cell, text);
+		},
+		lost(label, text, cell) {
+			if (!closed) options.lost?.(label, text, cell);
 		},
 		async media(file, signal) {
 			if (closed || !save.writable) return { ok: false, message: '이 덱은 읽기 전용입니다.' };
@@ -430,7 +473,7 @@ export function createEditorSession(options: Options) {
 			if (closed) return;
 			disconnect();
 			const link = createDeckPreview({
-				frame, generation,
+				frame, generation, files: media.unsaved,
 				publish(state) {
 					if (closed || bridge !== link) return;
 					preview = state;

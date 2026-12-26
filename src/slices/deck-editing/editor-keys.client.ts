@@ -4,6 +4,7 @@ import type { EditorCommand, EditorView } from './editor.client.ts';
 import type { EditorSession } from './editor-session.client.ts';
 import type { DeckJson } from './format.wire.ts';
 import { duplicateSelection, layered, lifted, placeSegments, removeSelection, untouched, writing } from './segment-list.client.ts';
+import { stepSegment } from './segment-moves.client.ts';
 import { stepTake } from './take-view.client.ts';
 
 // 주소에 선택이 남는다. 이 탭에서 문서를 새로 읽을 때만 같은 조작부로 초점을 되돌린다.
@@ -82,6 +83,10 @@ export function bindEditorKeys(
 		return !rowAt(at) && (!!at?.closest('[data-scrub],[data-slot="free-layout-tools"]') || !!root.querySelector('[data-picked]'));
 	}
 
+	/** 앞뒤 구간으로 가는 키를 받는 자리는 무대와 위의 단추 줄이다. 굴릴 것이 없는 화면에서는 어디에도 초점이 없을 때도 받는다. */
+	const turns = (at: Element) => !!actions.current().segment && !at.closest('[role="slider"],[data-beat]') && (!!at.closest('[data-editor-stage],[data-editor-bar]') ||
+		(at.contains(root) && document.documentElement.scrollHeight <= innerHeight));
+
 	/** 자판의 글자가 아니라 자리로 본다. 한글 입력 중에는 같은 키가 'ㄴ'으로 온다. */
 	function saves(event: KeyboardEvent) {
 		const at = event.target;
@@ -122,6 +127,12 @@ export function bindEditorKeys(
 		} else if (!event.repeat && event.code === 'KeyV') {
 			event.preventDefault();
 			if (!lifted()) stepTake({ view: actions.current(), actions }, event.shiftKey ? -1 : 1);
+		} else if (!event.shiftKey && (event.key === 'PageUp' || event.key === 'PageDown') && at instanceof Element && turns(at)) {
+			event.preventDefault();
+			// 앞 구간의 단추는 구간을 옮기면 꺼지거나 사라질 수 있다. 이어서 누를 수 있게 무대가 초점을 받는다.
+			if (!lifted() && stepSegment({ view: actions.current(), actions }, event.key === 'PageUp' ? -1 : 1)) {
+				root.querySelector<HTMLElement>('[data-editor-stage] [data-slot="covered-frame-cover"]')?.focus({ preventScroll: true });
+			}
 		} else if (!event.shiftKey && !event.repeat && event.code === 'KeyB') {
 			event.preventDefault();
 			if (actions.current().writable) run('addBeat');

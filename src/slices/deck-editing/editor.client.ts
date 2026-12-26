@@ -3,6 +3,7 @@ import type { DeckDifference } from './deck-difference.wire.ts';
 import type { DeckIssueJson } from './deck.wire.ts';
 import type { EditJson } from './edit.client.ts';
 import type { DeckJson, JsonObject, SegmentJson } from './format.wire.ts';
+import type { DraftCell, DraftText, ResumedDraft } from './kept-drafts.client.ts';
 import type { MissingValueJson, PreviewGenerationJson, PreviewState, PreviewTargetJson } from './preview.client.ts';
 
 export type EditorPosition = { segment: string; beat: number };
@@ -113,16 +114,22 @@ export type EditorActions = {
 	saved(signal: AbortSignal): Promise<boolean>;
 	freshId(): string;
 	media(file: File, signal?: AbortSignal): Promise<{ ok: true; ref: string } | { ok: false; message: string }>;
-	/** 이 탭에서 골라 아직 저장하지 않은 파일인가 */
-	unsent(ref: string): boolean;
+	/** 이 탭에서 골라 아직 저장하지 않은 파일. 저장했거나 이 탭에서 고르지 않았으면 false다 */
+	unsent(ref: string): File | false;
 	notify(message: string): void;
 	/** 아직 확정하지 않은 글이 있음을 알린다. 반환값을 부르면 거둔다. */
 	draft(): () => void;
+	/** 확정하지 않은 글을 이 브라우저에 적어 둔다. null이면 확정했거나 버린 것이라 지운다 */
+	keep?(cell: DraftCell, text: DraftText | null): void;
 	/** 칸이 바깥 변경으로 사라져 저장할 수 없게 된 글을 사람이 옮겨 적을 수 있게 남긴다. */
-	lost(label: string, text: string): void;
+	lost(label: string, text: string, cell?: DraftCell): void;
 };
 
-export type EditorPart = { view: EditorView; actions: EditorActions };
+export type EditorPart = {
+	view: EditorView; actions: EditorActions;
+	/** 닫힌 탭에 남았던 글을 이어서 쓰려고 여는 칸 */
+	resuming?: ResumedDraft | null;
+};
 
 /** 미룬 저장을 마친 뒤 서버가 가진 판의 태그. 저장하지 못했거나 기다리기를 거뒀으면 null 이다 */
 export const savedTag = async (actions: EditorActions, signal: AbortSignal): Promise<string | null> =>

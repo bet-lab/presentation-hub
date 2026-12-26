@@ -10,10 +10,15 @@
 	import type { EditorPart } from './editor.client.ts';
 	import type { DeckJson } from './format.wire.ts';
 	import { onApple } from './editor-clipboard.client.ts';
+	import { readLook } from './list-look.client.ts';
 	import {
-		destination, drop, duplicateSelection, landing, liftRow, matchesSearch, neighbor, nextStep, pickRow, removeSelection,
-		segmentRows, type Lift, type Row
+		destination, drop, duplicateSelection, entrance, landing, liftRow, neighbor, nextStep, pickRow, removeSelection, segmentRows,
+		type Lift, type Row
 	} from './segment-list.client.ts';
+	import type { PreviewTargetJson } from './preview.wire.ts';
+	import { placeAfter, rowAfter, showRow, showStage } from './segment-moves.client.ts';
+	import { searchRows } from './segment-search.client.ts';
+	import ListLookToggle from './ListLookToggle.svelte';
 	import SceneBrowser from './SceneBrowser.svelte';
 	import SegmentItem from './SegmentItem.svelte';
 	import SegmentMenu from './SegmentMenu.svelte';
@@ -32,6 +37,7 @@
 	let origin: HTMLElement | null = null;
 	let keyboard = $state(false);
 	let speech = $state('');
+	let look = $state(readLook());
 	let menuOpen = $state(false);
 	let menuAt = $state.raw<{ x: number; y: number } | HTMLElement | null>(null);
 	/** 메뉴를 연 줄과 그때의 덱·고른 구간. 메뉴는 이 대상에만 건다. */
@@ -44,12 +50,35 @@
 	function search(value: string) {
 		actions.choose([]);
 		filter = value;
+		if (!searching) {
+			speech = '';
+			return;
+		}
+		speech = found.length ? `구간 ${found.length}개를 찾았습니다.` : '맞는 구간이 없습니다.';
+		void tick().then(() => { list.scrollTop = 0; });
+	}
+	/** 검색 칸에서 Enter는 첫 결과로, 아래 방향키는 목록으로 간다. 지금 구간이 보이면 그 줄이고 아니면 첫 줄이다. */
+	function searchKey(event: KeyboardEvent) {
+		if (event.isComposing || event.keyCode === 229 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+		const enter = event.key === 'Enter';
+		if (!enter && event.key !== 'ArrowDown') return;
+		event.preventDefault();
+		const first = enter && !searching ? undefined : shown[0];
+		const now = shown.find((row) => row.id === view.segment?.id);
+		if (!enter && now) focusSegment(now.id);
+		else if (first) choose(first, 'one');
 	}
 	/** 이어서 고를 때 처음 고른 구간 */
 	let anchor: string | null = null;
 	const touch = '[@media(hover:none)]:min-h-11 [@media(hover:none)]:min-w-11';
 	const entries = $derived(segmentRows(view));
-	const shown = $derived(entries.rows.filter((row) => matchesSearch(filter, row.scene, row.title, row.id)));
+	const searching = $derived(!!filter.trim());
+	const fields = $derived(new Map(view.generation.sceneMetas.scenes.map((meta) => [meta.id, meta.fields])));
+	const found = $derived(searchRows(entries.rows, filter, (scene) => fields.get(scene)));
+	const shown = $derived(found.map(({ row }) => row));
+	const current = $derived(view.segment?.id);
+	/** Tab이 멈추는 줄. 지금 구간이고, 그 구간이 검색에 가려졌으면 첫 줄이다 */
+	const stop = $derived(shown.some((row) => row.id === current) ? current : shown[0]?.id);
 
 	/** 고른 것이 목록에 모두 보여야 한다. 검색어를 적으면 하나로 줄이고, 놓은 구간이 검색에 가려지면 검색을 걷는다. */
 	$effect(() => {
@@ -62,20 +91,23 @@
 		anchor = next.anchor;
 		// 지금 구간이 그대로면 보던 멈춤점을 둔다
 		actions.choose(next.ids, next.now === now.segment?.id ? undefined : { segment: next.now, beat: 0 }, true);
-		if (by !== 'one') speech = `구간 ${next.ids.length}개를 골랐습니다.`;
+		// 비우지 않으면 다른 구간에서 같은 단계로 갔을 때 글이 그대로라 읽어 주지 않는다
+		speech = by === 'one' ? '' : `구간 ${next.ids.length}개를 골랐습니다.`;
 	}
 
 	/** 제목을 누르면 그 구간 하나, 멈춤점을 누르면 고른 것을 둔 채 그 자리로 간다. 맥의 Ctrl 클릭은 오른쪽 누르기다. */
 	function pick(event: MouseEvent, row: Row, beat?: number) {
 		const toggled = event.metaKey || (event.ctrlKey && !onApple());
-		if (toggled || event.shiftKey) {
-			choose(row, toggled ? 'toggle' : 'range');
-			return;
-		}
+		if (toggled || event.shiftKey) return choose(row, toggled ? 'toggle' : 'range');
 		anchor = row.id;
-		// WebKit은 누른 단추에 초점을 두지 않는다
-		if (beat === undefined) actions.choose([row.id], { segment: row.id, beat: 0 }, true);
-		else actions.select({ segment: row.id, beat });
+		if (beat !== undefined) return visit({ segment: row.id, beat });
+		actions.choose([row.id], { segment: row.id, beat: 0 }, !showStage(panel, row.id));
+	}
+
+	/** 단계나 전환의 단추를 눌러 그 자리로 간다. */
+	function visit(target: PreviewTargetJson) {
+		showStage(panel, target.segment);
+		actions.select(target);
 	}
 
 	function openMenu(at: { x: number; y: number } | HTMLElement, row: Row) {
@@ -121,18 +153,9 @@
 		return Array.from(list.querySelectorAll<HTMLButtonElement>('[data-segment-id]')).find((item) => item.dataset.segmentId === id);
 	}
 
-	/**
-	 * 구간의 줄 전체를 목록 상자 안에서 보이게 한다. 상자만 스크롤하므로 좁은 화면에서도 무대가 밀려나지 않는다.
-	 * 줄이 걸쳐 있으면 가까운 쪽으로 맞추고, 아예 벗어나 있으면 앞뒤 구간도 보이게 가운데에 둔다.
-	 */
 	function reveal(id: string) {
-		const row = list && button(id)?.closest('[data-segment-index]')?.getBoundingClientRect();
-		if (!row) return;
-		const box = list.getBoundingClientRect();
-		const [above, below] = [row.top - box.top, row.bottom - box.bottom];
-		// 상자보다 긴 줄은 머리부터 보인다.
-		if (row.bottom <= box.top || row.top >= box.bottom) list.scrollTop += Math.min(above, (above + below) / 2);
-		else if ((above < 0) !== (below > 0)) list.scrollTop += Math.abs(above) < Math.abs(below) ? above : below;
+		const row = list && button(id)?.closest('[data-segment-index]');
+		if (row) showRow(list, row);
 	}
 
 	export function focusSegment(id: string) {
@@ -141,20 +164,21 @@
 			const current = actions.current();
 			const target = button(id) ?? (current.segment && button(current.segment.id)) ?? opener;
 			target?.focus({ preventScroll: true });
-			target?.scrollIntoView({ block: 'nearest' });
-			// 단추만 보이고 그림이 가려질 수 있어 줄 전체를 맞춘다.
+			// 목록 상자 안에서 줄 전체를 맞춘 뒤 화면을 옮긴다. 거꾸로 하면 맞추며 밀린 만큼 줄이 화면 밖에 남는다.
 			if (target?.dataset.segmentId) reveal(target.dataset.segmentId);
+			(target?.closest('[data-segment-index]') ?? target)?.scrollIntoView({ block: 'nearest' });
 		});
 	}
 
-	// 덱을 열거나, 다른 구간으로 가거나, 보는 판이 바뀌거나, 검색을 지우면 지금 구간이 보이게 한다.
-	const current = $derived(view.segment?.id);
+	// 덱을 열거나, 다른 구간으로 가거나, 보는 판이나 그림의 크기가 바뀌거나, 검색을 지우면 지금 구간이 보이게 한다.
+	// 검색을 시작할 때는 맨 위의 결과부터 보인다.
 	const commit = $derived(view.peek?.commit);
-	const searching = $derived(!!filter);
+	let searched = false;
 	$effect(() => {
-		void [commit, searching];
-		const id = current;
-		if (id) void tick().then(() => reveal(id));
+		void [commit, look];
+		const [id, began] = [current, searching && !searched];
+		searched = searching;
+		if (id && !began) void tick().then(() => reveal(id));
 	});
 
 	// 같은 구간은 키로 유지한다. 바깥 변경으로 초점이 있던 단추가 사라졌을 때만 이웃을 찾는다.
@@ -217,6 +241,10 @@
 		if (lifted && !keyboard) finish(canceled ? null : destination(lifted, list, operation.position.current));
 	};
 
+	/** 끄는 동안 포인터를 따라다니는 이름 */
+	const carried = ({ id, ids }: Lift & { kind: 'move' }) =>
+		ids.length > 1 ? `구간 ${ids.length}개` : entries.rows.find((row) => row.id === id)?.title;
+
 	function mark(row: Row) {
 		if (!lifted || position === null) return null;
 		if (lifted.kind === 'insert') {
@@ -229,12 +257,37 @@
 		return entries.rows.findIndex((item) => item.id === id) < position ? 'after' : 'before';
 	}
 
+	/** 좌우는 이 구간의 전환과 단계를 오간다. 초점은 제목에 두고 어디로 갔는지 말로 알린다. */
+	function sidestep(row: Row, step: 1 | -1) {
+		const entry = entrance(view, row.segment);
+		const place = placeAfter(row.segment, actions.current().target, step, entry.visible);
+		if (place) actions.select(place);
+		if (place && 't' in place) speech = '들어오는 전환, ' + entry.title;
+		else if (place && 'beat' in place) speech = `단계 ${place.beat + 1} / ${row.segment.beats.length + 1}`;
+		button(row.id)?.focus({ preventScroll: true });
+	}
+
 	// 키보드는 높이가 다른 행도 한 번에 한 구간씩 옮긴다. 포인터와 같은 놓기·취소 경계를 쓴다.
+	// 단계나 전환 단추에 초점이 있으면 오가는 키만 받는다. 눌러 여는 ⋯ 단추의 키는 그 단추의 것이다.
 	function onkey(event: KeyboardEvent, row: Row) {
 		if (event.isComposing || event.keyCode === 229 || event.metaKey || event.ctrlKey) return;
 		if (lifted && !keyboard) return;
-		const space = event.key === ' ' || event.code === 'Space';
+		const at = event.target instanceof Element ? event.target : null;
+		const title = !!at?.closest('[data-segment-id]');
+		if (!title && (event.altKey || at?.closest('[aria-haspopup]'))) return;
+		const space = title && (event.key === ' ' || event.code === 'Space');
 		const step = event.key === 'ArrowUp' ? -1 : event.key === 'ArrowDown' ? 1 : 0;
+		if (!step && !space && !keyboard && !event.altKey) {
+			const side = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0;
+			const heights = Array.from(list.querySelectorAll('[data-segment-index]'), (item) => item.getBoundingClientRect().height);
+			const next = side ? null : rowAfter(event.key, shown.indexOf(row), heights, Math.min(list.clientHeight, innerHeight));
+			if ((side && event.shiftKey) || (!side && next === null)) return;
+			event.preventDefault();
+			event.stopPropagation();
+			if (side) sidestep(row, side);
+			else if (next !== null && shown[next]) choose(shown[next], event.shiftKey ? 'range' : 'one');
+			return;
+		}
 		if ((!step && !space) || (event.shiftKey && (space || event.altKey || keyboard))) return;
 		if (!view.writable && (space || event.altKey)) return;
 		event.preventDefault();
@@ -287,11 +340,12 @@
 <DragDropProvider {manager} plugins={dragPlugins} {onDragStart} {onDragMove} {onDragEnd}>
 	<section class="outline-panel min-w-0 bg-background" aria-labelledby={uid + '-title'} data-editor-list data-lifted={lifted ? '' : undefined} bind:this={panel}>
 		<div class="border-b px-3 py-2.5">
-			<div class="mb-2 flex items-center justify-between gap-2">
-				<h2 id={uid + '-title'} class="font-semibold">구간</h2>
-				<span class="text-2xs tabular-nums text-muted-foreground" data-list-count>{#if view.chosen.length > 1}<strong class="font-semibold text-foreground">{view.chosen.length}개 고름</strong>{/if}{view.chosen.length > 1 ? ' · ' : ''}{entries.rows.length}구간 · {entries.count}자리</span>
+			<div class="mb-2 flex items-center gap-2">
+				<h2 id={uid + '-title'} class="shrink-0 font-semibold">구간</h2>
+				<span class="ml-auto truncate text-2xs tabular-nums text-muted-foreground" data-list-count>{#if view.chosen.length > 1}<strong class="font-semibold text-foreground">{view.chosen.length}개 고름</strong>{/if}{view.chosen.length > 1 ? ' · ' : ''}{searching ? `${found.length}개 찾음` : `${entries.rows.length}구간 · ${entries.count}자리`}</span>
+				<ListLookToggle bind:look />
 			</div>
-			<Input type="search" aria-label="구간 검색" placeholder="구간 검색" bind:value={() => filter, search} />
+			<Input type="search" aria-label="구간 검색" placeholder="제목, 본문, 노트, 번호" autocomplete="off" onkeydown={searchKey} bind:value={() => filter, search} />
 		</div>
 		<div>
 			{#if inserting}
@@ -300,9 +354,9 @@
 		</div>
 		<div class="segments min-h-0 overflow-auto" data-list-scroll data-empty={!entries.count || undefined} bind:this={list}>
 			<ol aria-label="덱 순서">
-				{#each shown as row (row.id)}
-					<SegmentItem {view} {actions} {row} instruction={uid + '-keys'} moving={lifted?.kind === 'move' && lifted.ids.includes(row.id)}
-						placement={mark(row)} {onkey} chosen={view.chosen.includes(row.id)} {pick} menu={openMenu}
+				{#each found as { row, excerpt } (row.id)}
+					<SegmentItem {view} {row} {excerpt} small={look === 'small'} instruction={uid + '-keys'} moving={lifted?.kind === 'move' && lifted.ids.includes(row.id)}
+						stop={row.id === stop} placement={mark(row)} {onkey} chosen={view.chosen.includes(row.id)} {pick} {visit} menu={openMenu}
 						menuOpen={menuOpen && menuFrom?.row === row.id} />
 				{:else}
 					<li class="p-3 text-muted-foreground" class:bg-accent={position === 0}>
@@ -319,14 +373,14 @@
 			<Button variant="ghost" size="icon" class={touch} aria-label="구간 삭제" title="구간 삭제" disabled={!view.writable || !view.segment}
 				onclick={() => removeSelection({ view: actions.current(), actions })}><Trash aria-hidden="true" /></Button>
 		</div>
-		<p class="sr-only" id={uid + '-keys'}>Shift와 위아래 방향키로 이어서 고릅니다.{view.writable ? ' 스페이스로 집고 위아래 방향키로 옮긴 뒤 스페이스로 놓습니다. Esc로 취소합니다.' : ''}</p>
+		<p class="sr-only" id={uid + '-keys'}>위아래 방향키로 구간을, 좌우 방향키로 단계를 오갑니다. 첫 단계에서 왼쪽 방향키를 누르면 들어오는 전환을 봅니다. Home과 End는 처음과 끝, PageUp과 PageDown은 한 화면만큼 옮깁니다. Shift를 함께 누르면 이어서 고릅니다.{view.writable ? ' 스페이스로 집고 위아래 방향키로 옮긴 뒤 스페이스로 놓습니다. Esc로 취소합니다.' : ''}</p>
 		<p class="sr-only" role="status">{speech}</p>
 		<SegmentMenu {view} {actions} bind:open={menuOpen} at={menuAt} {aimed} restore={leaveMenu} {send} />
 	</section>
 	<DragOverlay dropAnimation={null}>
 		{#snippet children(item)}
 			<div class="truncate rounded-md border bg-background p-2 font-medium shadow-md" aria-hidden="true">
-				{lifted?.kind === 'move' && lifted.ids.length > 1 ? `구간 ${lifted.ids.length}개` : item.element?.textContent}
+				{lifted?.kind === 'move' ? carried(lifted) : item.element?.textContent}
 			</div>
 		{/snippet}
 	</DragOverlay>

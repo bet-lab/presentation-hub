@@ -4,6 +4,7 @@
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as Field from '$hub-ui/ui/field/index.ts';
 	import * as ToggleGroup from '$hub-ui/ui/toggle-group/index.ts';
+	import Choice from './Choice.svelte';
 	import { COLUMN_PRESETS, flipPatch, presetOf, presetPatch } from './element-drag.client.ts';
 	import type { ElementTool } from './element-tool.svelte.ts';
 
@@ -24,7 +25,7 @@
 			<ToggleGroup.Root type="single" variant="outline" class="min-w-0 flex-1" aria-label="단 비율" {disabled}
 				bind:value={() => presetOf(columns), choose}>
 				{#each COLUMN_PRESETS as [label] (label)}
-					<ToggleGroup.Item value={label} class="h-8 flex-1 px-0 tabular-nums aria-checked:bg-accent aria-checked:font-semibold [@media(hover:none)]:h-11">{label}</ToggleGroup.Item>
+					<Choice value={label} class="px-0 tabular-nums">{label}</Choice>
 				{/each}
 			</ToggleGroup.Root>
 			{#if columns.pair}

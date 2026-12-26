@@ -2,7 +2,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, type Page, type Request } from '@playwright/test';
 
-/** 허브 틀의 하이드레이션이 끝날 때까지 기다린다(찾기 단추에 수정자 글자가 붙으면 끝난 것이다. 손가락 화면에서는 붙어도 보이지 않는다). 그 전에 누른 키는 아무도 듣지 않는다. */
+/** 허브 틀의 하이드레이션이 끝날 때까지 기다린다(찾기 단추에 수정자 글자가 붙으면 끝난 것이다. 접힌 사이드바와 손가락 화면에서는 붙어도 보이지 않는다). 그 전에 누른 키는 아무도 듣지 않는다. */
 export const hydrated = (page: Page): Promise<void> =>
 	expect(page.locator('[data-slot="sidebar"] [data-slot="kbd"]').first()).toBeAttached({ timeout: 45_000 });
 

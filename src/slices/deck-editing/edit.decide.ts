@@ -3,7 +3,7 @@ import type { PartName, SegmentId } from './deck-id.values.ts';
 import { KeptTake, PartSegment, StandaloneSegment, Unset, type Segment, type SegmentBody } from './deck.model.ts';
 import {
 	CannotSplit, Changed, Duplicate, DuplicateRedrawn, HasTakes, Insert, InvalidCopies, InvalidParts, LinkedSegment, MixedFit, MoveSegments, NoCanvas, NoPart,
-	NotABeat, OtherScene, OutsideDeck, Remove, RepeatedSegment, Restore, RestoreDeck, RestoreSegment, SegmentGone, SegmentsGone, SetAdjust, SetBeats, SetCanvas, SetDeck, SetEnter, SetFit,
+	NotABeat, OtherScene, OutsideDeck, Remove, RepeatedSegment, Restore, RestoreDeck, RestoreSegment, SegmentGone, SegmentsGone, SetAdjust, SetBeats, SetCanvas, SetDeck, SetEnter, SetEnters, SetFit,
 	SetFrame, SetNotes, SetProps, SetRange, Split, SpreadAdjust, SwapScene, UnlinkPart, WrongShift, type Edit, type Entry, type Refusal, type Revision
 } from './edit.model.ts';
 import { Fields } from './edit.values.ts';
@@ -189,6 +189,13 @@ export function decideEdit(deck: Revision, op: Edit | Restore, scenes: SceneMeta
 		if (op instanceof Remove) return changed(rest);
 		if (op.at.index > rest.length) return new OutsideDeck();
 		return changed(rest.toSpliced(op.at.index, 0, ...picked));
+	}
+
+	if (op instanceof SetEnters) {
+		const picked = chosen(deck, op.enters.map(({ id }) => id));
+		if (!Array.isArray(picked)) return picked;
+		picked.forEach(([{ original }, at], index) => { rows[at.index] = original.with(op.enters[index].change); });
+		return changed(rows);
 	}
 
 	const target = Position.each(deck.entries).find(([entry]) => entry.segment.body.id.equals(op.id));

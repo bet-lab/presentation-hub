@@ -3,6 +3,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { axe, hydrated, hydratedNarrow } from '../helpers/hub-screen.ts';
 
 const lost = (page: Page) => page.getByTestId('lost');
+const sidebar = (page: Page) => page.locator('[data-slot="sidebar"]').first();
 
 async function expectAccessible(page: Page) {
 	const serious = (await axe(page)).filter(({ impact }) => impact === 'serious' || impact === 'critical');
@@ -71,6 +72,8 @@ test('없는 덱의 편집 주소는 편집기와 실패 알림 대신 덱 목�
 	await expect(page).toHaveTitle('없는 화면 · 발표 허브');
 	await expect(lost(page).getByRole('heading')).toHaveText('없는 덱입니다.');
 	await expect(lost(page)).toContainText('지웠거나 주소가 바뀐 덱일 수 있습니다.');
+	// 편집기가 서지 않았으므로 편집 화면처럼 사이드바를 접지 않는다
+	await expect(sidebar(page)).toHaveAttribute('data-state', 'expanded');
 	await expect(page.locator('[data-deck-editor]')).toHaveCount(0);
 	await expect(page.locator('[data-sonner-toast]')).toHaveCount(0);
 	await expect(page.getByRole('button', { name: /다시/ })).toHaveCount(0);
@@ -112,5 +115,6 @@ test('편집하는 동안 덱이 없어져도 열어 둔 편집기를 걷지 않
 	await expect.poll(() => told).toBeGreaterThan(1);
 	await expect(lost(page)).toHaveCount(0);
 	await expect(editor).toHaveAttribute('data-kept', '');
+	await expect(sidebar(page)).toHaveAttribute('data-state', 'collapsed');
 	await page.unrouteAll({ behavior: 'ignoreErrors' });
 });

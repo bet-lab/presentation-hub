@@ -10,6 +10,7 @@
 	import * as Dialog from '$hub-ui/ui/dialog/index.ts';
 	import { Input } from '$hub-ui/ui/input/index.ts';
 	import * as ToggleGroup from '$hub-ui/ui/toggle-group/index.ts';
+	import Choice from './Choice.svelte';
 	import { ratioName } from './deck-ratio.client.ts';
 	import { partlyChosen } from './editor-clipboard.client.ts';
 	import type { EditorPart } from './editor.client.ts';
@@ -71,7 +72,6 @@
 	const message = $derived(gone ? CHOSEN_CHANGED : issue);
 
 	const touch = '[@media(hover:none)]:h-11';
-	const item = 'h-8 flex-1 aria-checked:bg-accent aria-checked:font-semibold ' + touch;
 
 	export function open(next: SendWay) {
 		way = next;
@@ -249,8 +249,8 @@
 		<div class="-mx-1 grid content-start gap-3 overflow-y-auto px-1 text-xs">
 			<ToggleGroup.Root type="single" variant="outline" class="w-full" aria-label="보내는 방법" disabled={busy}
 				bind:value={() => way, (next) => { if (next === 'copy' || next === 'move') { way = next; issue = ''; } }}>
-				<ToggleGroup.Item value="copy" class={item}>복사</ToggleGroup.Item>
-				<ToggleGroup.Item value="move" class={item} disabled={view.readOnly}>이동</ToggleGroup.Item>
+				<Choice value="copy">복사</Choice>
+				<Choice value="move" disabled={view.readOnly}>이동</Choice>
 			</ToggleGroup.Root>
 			<div class="grid gap-1.5">
 				<Input type="search" class={touch} aria-label="덱 검색" placeholder="덱 검색" disabled={busy} bind:value={filter} />
@@ -282,8 +282,8 @@
 					<span class="font-medium">받는 덱은 {ratioName(target.canvas)}입니다</span>
 					<ToggleGroup.Root type="single" variant="outline" class="w-full" aria-label="비율이 다른 구간" disabled={busy}
 						bind:value={() => redraw ? 'redraw' : 'keep', (next) => { if (next) redraw = next === 'redraw'; }}>
-						<ToggleGroup.Item value="keep" class={item}>모양 그대로</ToggleGroup.Item>
-						<ToggleGroup.Item value="redraw" class={item}>다시 그리기</ToggleGroup.Item>
+						<Choice value="keep">모양 그대로</Choice>
+						<Choice value="redraw">다시 그리기</Choice>
 					</ToggleGroup.Root>
 				</div>
 			{/if}

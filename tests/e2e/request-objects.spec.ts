@@ -227,7 +227,7 @@ const THIN = `<script lang="ts">
 		tiny?.getContext('2d')?.fillRect(0, 0, 2000, 60);
 		const context = marks?.getContext('2d');
 		if (!context) return;
-		drawObject(context, { name: '금', id: 1 }, () => context.fillRect(200, 100, 2, 100));
+		drawObject(context, { name: '금', id: 1 }, () => context.fillRect(199, 100, 4, 100));
 		context.fillRect(100, 320, 200, 1);
 		context.fillStyle = 'rgb(0 0 0 / 30%)';
 		context.fillRect(500, 100, 100, 100);
@@ -596,7 +596,8 @@ test('누른 점에 보이는 것부터 고른다. 그 점이 비어 있으면 �
 		[151, 150, '칸 1', 0]
 	] as const) {
 		const [left, top] = await at(shown(page), x / 1280, y / 720);
-		await test.step(`${x}, ${y} + ${down}px`, () => hover(page, [left, top + down], name));
+		// 마우스는 화면의 정수 px 에 놓인다. 소수를 주면 WebKit 은 버리고 Chrome 은 그대로 읽어 다른 자리를 가리킨다
+		await test.step(`${x}, ${y} + ${down}px`, () => hover(page, [Math.round(left), Math.round(top + down)], name));
 	}
 	// 캔버스에 불투명한 바탕을 주면 옅게 칠한 것 너머로도 뒤가 보이지 않는다
 	const marks = shown(page).locator('canvas').nth(1);

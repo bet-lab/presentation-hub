@@ -22,7 +22,7 @@ export class Move {
 
 // ---------- 전환 ----------
 
-/** 자르기. 길이도 곡선도 없다. enter 를 적지 않은 구간도 자르기로 들어온다 */
+/** 바로 바꾸기. 길이도 곡선도 없다. enter 를 적지 않은 구간도 이렇게 들어온다 */
 export class Cut {
 	declare private readonly nominal: void;
 }

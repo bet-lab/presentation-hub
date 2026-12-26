@@ -15,6 +15,7 @@
 	import Inspector from './Inspector.svelte';
 	import HistoryBar from './HistoryBar.svelte';
 	import HistoryPanel from './HistoryPanel.svelte';
+	import KeptDrafts from './KeptDrafts.svelte';
 	import { segmentName } from './segment-reference.client.ts';
 
 	let props: EditorProps = $props();
@@ -23,6 +24,7 @@
 	let scrubbing = $state(false);
 	let layoutBusy = $state(false);
 	let root = $state<HTMLElement>();
+	let panels = $state<ReturnType<typeof EditorPanels>>();
 	let list = $state<ReturnType<typeof SegmentList>>();
 	let sender = $state<ReturnType<typeof SegmentSend>>();
 	let canvas = $state<ReturnType<typeof EditorCanvas>>();
@@ -33,7 +35,10 @@
 	function focus(id: string | null) {
 		void tick().then(() => {
 			if (!root?.isConnected || (actions.current().segment?.id ?? null) !== id) return;
-			if (id) list?.focusSegment(id);
+			// 넓게 보기에서는 접힌 목록이 초점을 받지 못한다. 무대가 받는다.
+			const wide = root.querySelector('#editor-outline[inert]');
+			if (id && wide) root.querySelector<HTMLElement>('[data-editor-stage] [data-slot="covered-frame-cover"]')?.focus({ preventScroll: true });
+			else if (id) list?.focusSegment(id);
 			else root.querySelector<HTMLElement>('[data-editor-stage] [data-scene-browser] input')?.focus();
 		});
 	}
@@ -41,7 +46,10 @@
 		root: () => root,
 		locked: () => interactive || !!root?.querySelector('[data-pin-active]'),
 		addBeat: () => canvas?.addBeat(),
-		insert: () => list?.openInsert(),
+		insert() {
+			panels?.showOutline();
+			void tick().then(() => list?.openInsert());
+		},
 		focus, leave
 	});
 	const snapshot = $derived(tab.snapshot);
@@ -79,12 +87,12 @@
 		busy={interactive || scrubbing || layoutBusy || !!view.peek} name={(id) => segmentName(view, id)}
 		select={actions.select} flush={session.saving.flush} dirty={tab.pinDirty}>
 		{#snippet children(pins)}
-			<div bind:this={root} class="min-w-0" data-deck-editor={view.deck.id}>
-				<EditorPanels {snapshot} {actions} offline={tab.offline} run={tab.run} pinActive={pins.active} pinExpanded={pins.expanded} {past} {setPast}>
+			<div bind:this={root} class="min-w-0 scroll-mt-bar" data-deck-editor={view.deck.id}>
+				<EditorPanels {snapshot} {actions} offline={tab.offline} run={tab.run} pinActive={pins.active} pinExpanded={pins.expanded} {past} {setPast} trips={tool.trips + tab.resumes} bind:this={panels}>
 					{#snippet outline()}
 						<SegmentList {view} {actions} send={(way) => sender?.open(way)} bind:this={list} />
 					{/snippet}
-					{#snippet stage()}
+					{#snippet stage(stacked)}
 						<HistoryBar {view} {session} save={snapshot.save} offline={tab.offline} {leave} close={closePast} />
 						{#if arrival.notice}<p role="status" class="bg-muted p-2 text-warning">{arrival.notice}</p>{/if}
 						{#if tab.notice}
@@ -102,7 +110,10 @@
 								<Textarea readonly rows={3} class="bg-background" aria-label={'저장하지 못한 ' + entry.label} value={entry.text} />
 							</div>
 						{/each}
-						<EditorCanvas bind:this={canvas} {pins} {tool} bind:interactive bind:scrubbing bind:layoutBusy {session} {view}
+						{#if tab.leftovers.length}
+							<KeptDrafts {view} rows={tab.leftovers} resume={tab.resume} discard={tab.discard} closed={() => focus(view.segment?.id ?? null)} />
+						{/if}
+						<EditorCanvas bind:this={canvas} {pins} {tool} bind:interactive bind:scrubbing bind:layoutBusy {session} {view} {stacked}
 							save={snapshot.save} offline={tab.offline} bind:picked />
 					{/snippet}
 					{#snippet details()}
@@ -110,7 +121,7 @@
 							<HistoryPanel {view} {session} save={snapshot.save} close={closePast} />
 						{:else}
 							{@render pins.side()}
-							<div inert={pins.active && pins.expanded}><Inspector {view} {actions} regions={pins.regions} {tool} undo={() => tab.run('undo')} bind:picked /></div>
+							<div inert={pins.active && pins.expanded}><Inspector {view} {actions} resuming={tab.resuming} regions={pins.regions} {tool} undo={() => tab.run('undo')} bind:picked /></div>
 						{/if}
 					{/snippet}
 				</EditorPanels>

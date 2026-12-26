@@ -7,6 +7,7 @@
 -->
 <script lang="ts">
 	import { showResult } from '$hub-ui/parts/result-toast.ts';
+	import { isDouble, isSoon, type PressSpot } from './double-press.client.ts';
 	import type { EditorPart } from './editor.client.ts';
 	import type { Drag } from './element-drag.client.ts';
 	import type { ElementTool } from './element-tool.svelte.ts';
@@ -15,15 +16,17 @@
 
 	let { view, actions, frame, tool }: EditorPart & { frame: HTMLIFrameElement; tool: ElementTool } = $props();
 	type Point = { x: number; y: number };
-	/** 누른 손. at은 누른 자리(장면의 px)이고, tap이면 움직이지 않고 뗄 때 그 자리를 고른다. fixed면 끌어도 옮기지 않고, held는 끌기를 잡은 적이 있고, soon은 앞의 누르기에 바로 이은 것이다 */
-	type Press = { id: number; kind: Drag['kind']; at: Point; client: Point; tap: boolean; moved: boolean; fixed: boolean; held: boolean; soon: boolean };
+	/**
+	 * 누른 손. at은 누른 자리(장면의 px)이고, tap이면 움직이지 않고 뗄 때 그 자리를 고른다. fixed면 끌어도 옮기지 않고, held는 끌기를 잡은 적이
+	 * 있고, soon은 앞의 누르기에 바로 이은 것이다. again은 두 번 누르기라 고르기로 세지 않고, 움직이지 않고 떼면 그 글을 고치러 간다
+	 */
+	type Press = {
+		id: number; kind: Drag['kind']; at: Point; client: Point; tap: boolean; moved: boolean; fixed: boolean; held: boolean; soon: boolean; again: boolean;
+	};
 	const START_PX = 4;
 	const STICK_PX = 5;
 	/** 단 경계로 치는 거리(화면 px) */
 	const SPLIT_PX = 28;
-	/** 이 안에 거의 같은 자리(SAME_PX)를 다시 누른 것은 두 번 누르기라 고르기로 세지 않는다. 다른 자리면 그 자리의 요소를 고른다 */
-	const DOUBLE_MS = 500;
-	const SAME_PX = 4;
 	const REFUSAL = '장면에 든 글과 그림은 여기서 지울 수 없습니다. 내용 칸에서 지우세요.';
 	const ARROWS = new Map([['ArrowLeft', [-1, 0]], ['ArrowRight', [1, 0]], ['ArrowUp', [0, -1]], ['ArrowDown', [0, 1]]]);
 
@@ -32,7 +35,7 @@
 	/** 포인터가 끌 수 있는 상자 안에 있다 */
 	let over = $state(false);
 	let press: Press | null = null;
-	let last: { time: number; client: Point; segment: string | undefined } | null = null;
+	let last: PressSpot | null = null;
 	const layout = $derived(view.preview?.result?.layout);
 	/** 앞 그림의 배치와 그때의 구간과 비율 */
 	let known = $state.raw<{ layout: NonNullable<typeof layout>; made: string }>();
@@ -98,15 +101,14 @@
 			if (actions.current().chosen.length > 1) actions.choose([]);
 			const client = { x: event.clientX, y: event.clientY };
 			// 그사이 다른 구간으로 갔으면 두 번 누른 것이 아니다
-			const segment = view.segment?.id;
-			const soon = !!last && last.segment === segment && event.timeStamp - last.time < DOUBLE_MS;
-			const again = soon && !!last && Math.hypot(client.x - last.client.x, client.y - last.client.y) <= SAME_PX;
-			last = { time: event.timeStamp, client, segment };
+			const spot = { time: event.timeStamp, ...client, segment: view.segment?.id };
+			const soon = isSoon(last, spot), again = isDouble(last, spot);
+			last = spot;
 			const inside = tool.box !== null && isInside(tool.box, at);
 			const isTouch = event.pointerType === 'touch';
 			const chooses = kind === 'move' && !again;
 			press = {
-				id: event.pointerId, kind, at, client, tap: chooses && (inside || isTouch), soon,
+				id: event.pointerId, kind, at, client, tap: chooses && (inside || isTouch), soon, again: kind === 'move' && again,
 				fixed: kind === 'move' && isTouch && !inside, moved: false, held: false
 			};
 			if (chooses && !press.tap) tool.pick(at, soon);
@@ -135,10 +137,11 @@
 
 		const lift = (event: PointerEvent, keep: boolean) => {
 			if (press?.id !== event.pointerId) return;
-			const { moved, tap, at, soon } = press;
+			const { moved, tap, at, soon, again } = press;
 			press = null;
 			if (moved) tool.drop(keep);
 			else if (keep && tap) tool.pick(at, soon);
+			else if (keep && again) tool.write(at);
 		};
 		root.addEventListener('pointerup', (event) => lift(event, true), options);
 		root.addEventListener('pointercancel', (event) => lift(event, false), options);

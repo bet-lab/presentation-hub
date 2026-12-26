@@ -1,3 +1,5 @@
+import { imageAddress } from './media.client.ts';
+
 // WebKit은 같은 주소의 video 둘도 범위 응답을 다시 받는다. 여러 요소가 읽을 작은 영상만
 // 바이트를 함께 쓰고, 큰 영상과 길이를 모르는 영상의 탐색·범위 요청은 브라우저에 맡긴다.
 const SHARED_BYTES = 4 * 1024 * 1024;
@@ -50,6 +52,7 @@ async function firstFrame(url: string, signal: AbortSignal, size: number): Promi
 
 /** 구운 문서에서는 네트워크를 쓰지 않는다. 허브 해시 주소의 형식과 크기는 본문을 받기 전에 확인한다. */
 export async function readSource(url: string, signal: AbortSignal, address: ObjectUrl, drawn: () => boolean, single: boolean): Promise<Source> {
+	if (imageAddress(url)) return { video: false, url };
 	if (url.startsWith('blob:') || url.startsWith('data:')) return { video: url.startsWith('blob:') || url.startsWith('data:video/'), url };
 	if (url.startsWith('media/')) return { video: /\.(mp4|webm|mov|bin)$/.test(url), url };
 	const head = await fetch(url, { method: 'HEAD', signal });

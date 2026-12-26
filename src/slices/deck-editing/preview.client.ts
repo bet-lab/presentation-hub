@@ -28,6 +28,8 @@ type Options = {
 	publish(state: PreviewState): void;
 	/** 덧씌운 값 가운데 지금 화면에서 걸지 못한 것이 달라졌다 */
 	missed?(missing: readonly MissingValueJson[]): void;
+	/** 이 구간들이 쓰지만 아직 저장하지 않은 파일. 열쇠는 매체 참조다 */
+	files?(segments: readonly unknown[]): ReadonlyMap<string, Blob>;
 	timeoutMs?: number;
 };
 
@@ -45,7 +47,7 @@ export function projectPoint({ s, ox, oy }: PreviewLayoutJson, x: number, y: num
 let sequence = 0;
 
 /** show는 취소 기준을 정한다. preview는 그 기준을 유지한다. 둘 다 확정·저장에는 관여하지 않는다. */
-export function createDeckPreview({ frame, generation, publish, missed, timeoutMs = 20_000 }: Options) {
+export function createDeckPreview({ frame, generation, publish, missed, files, timeoutMs = 20_000 }: Options) {
 	const host = frame.ownerDocument.defaultView;
 	if (!host) throw new Error('편집기 창이 없다');
 	const origin = host.location.origin;
@@ -59,6 +61,8 @@ export function createDeckPreview({ frame, generation, publish, missed, timeoutM
 	let committed: Selection | null = null;
 	let selected: Selection | null = null;
 	let loaded: DeckJson | null = null;
+	/** 무대가 이 탭의 파일로 그린 그림의 참조 */
+	let own: string[] = [];
 	let document: string | null = null;
 	let page: Document | null = null;
 	let seq = 0;
@@ -91,6 +95,14 @@ export function createDeckPreview({ frame, generation, publish, missed, timeoutM
 		publish({ pending: true, result: null, error: null });
 	};
 
+	/** 저장하지 않은 파일은 서버에 없으므로 덱과 함께 넘긴다. 파일의 바이트는 옮기지 않는다. */
+	const inputOf = (deck: DeckJson) => {
+		const drawn = withoutTakes(deck);
+		const unsaved = files?.(drawn.segments);
+		own = [...unsaved ?? []].flatMap(([ref, file]) => (file.type.startsWith('image/') ? [ref] : []));
+		return { deck: drawn, scenes, themes, sceneMetas, ...(unsaved?.size ? { files: Object.fromEntries(unsaved) } : {}) };
+	};
+
 	/** 새 문서에는 표식을 먼저 묻는다. 아직 읽는 중이면 load가 새 순번으로 다시 묻는다. */
 	const draw = (): void => {
 		if (closed || !selected) return;
@@ -106,7 +118,7 @@ export function createDeckPreview({ frame, generation, publish, missed, timeoutM
 		}
 		const { deck, target } = selected;
 		// 편집 이력의 덱은 불변이다. 같은 판에서 눈금만 바뀌면 전체 덱을 다시 보내지 않는다.
-		const input = loaded === deck ? undefined : { deck: withoutTakes(deck), scenes, themes, sceneMetas };
+		const input = loaded === deck ? undefined : inputOf(deck);
 		if (input) {
 			loaded = deck;
 			load = next;
@@ -183,6 +195,15 @@ export function createDeckPreview({ frame, generation, publish, missed, timeoutM
 			draw();
 		},
 		cancel,
+		/**
+		 * 넘긴 파일이 서버에 저장됐다. 보이는 그림은 같은 바이트이므로 다시 그려 깜빡이지 않고, 다음에 그릴 때 덱을 새로 보내
+		 * 서버의 매체로 바꾼다. 그때 그림이 늦게 뜨지 않게 미리 받아 둔다.
+		 */
+		stored() {
+			loaded = null;
+			for (const ref of own) new Image().src = '/media/' + ref.slice('media:'.length);
+			own = [];
+		},
 		retry() {
 			if (closed || !selected) return;
 			if (!document) frame.src = player.href;

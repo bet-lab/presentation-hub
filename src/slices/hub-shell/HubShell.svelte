@@ -13,7 +13,7 @@
 	import CommandPalette from './CommandPalette.svelte';
 	import Header from './Header.svelte';
 	import { stopEarlyPresses } from './early-press.client.ts';
-	import { choosingAt, pageAt, titleAt } from './pages.values.ts';
+	import { choosingAt, editingAt, pageAt, titleAt } from './pages.values.ts';
 	import ShortcutTable from './ShortcutTable.svelte';
 	import ShellKeys from './ShellKeys.svelte';
 	import { CHOOSE_SHORTCUTS, EDIT_SHORTCUTS, ModifierKeyLabel, shortcutsOf } from './shortcuts.values.ts';
@@ -25,6 +25,7 @@
 	import { paletteScenesOf, type LayoutGeneration } from './shell-generation.wire.ts';
 	import type { ShellSettingsJson } from './shell-settings.wire.ts';
 	import type { ShellWorkspaceJson } from './shell-workspace.wire.ts';
+	import { createSidebarOpen } from './sidebar-open.svelte.ts';
 	import { SidebarWidth } from './sidebar-width.values.ts';
 	import WriteReview from './WriteReview.svelte';
 	import { shareWriteState } from './write-state.client.ts';
@@ -68,9 +69,13 @@
 	let main: HTMLElement | null = $state(null);
 	/** 머리줄 바로 다음 자리. 여기서 Tab 을 누르면 본문의 첫 조작부로 간다 */
 	let start: HTMLElement | null = $state(null);
-	let open = $state(untrack(() => settings.open));
+	/** 덱 편집 화면인지. 처음부터 없는 덱이면 편집기가 서지 않는다. 편집하는 동안 없어진 덱은 편집기가 남으므로 그대로 둔다 */
+	const editing = $derived(editingAt(page.route.id) && (editor.active || !page.data.missing));
+	const sidebar = untrack(() => createSidebarOpen(settings, () => editing));
 	let width = $state(untrack(() => SidebarWidth.clamped(settings.width)));
 	let resizing = $state(false);
+	/** 화면을 옮겨 폭이 달라지는 동안. 사이드바는 움직이지 않고 그 화면의 폭으로 바로 선다 */
+	let moving = $state(false);
 	let paletteOpen = $state(false);
 	let tableOpen = $state(false);
 	/** 머리줄의 메뉴가 여는 실험 창. 팔레트의 「새 실험」도 이것으로 연다 */
@@ -83,6 +88,15 @@
 	onMount(() => {
 		stopEarlyPresses();
 		modifier = ModifierKeyLabel.forPlatform(navigator.platform);
+	});
+
+	$effect.pre(() => {
+		void editing;
+		moving = true;
+	});
+	$effect(() => {
+		// 달라진 폭을 움직임 없이 먼저 셈하게 한 뒤에 움직임을 돌려준다
+		if (moving && main?.offsetWidth !== undefined) moving = false;
 	});
 
 	// 작업 공간 화면에서는 어떤 링크도 포인터를 올리는 것만으로 서버 데이터를 미리 읽지 않는다. 미리 읽기는 그 작업 공간을 열어
@@ -101,11 +115,11 @@
 	});
 </script>
 
-<!-- 끄는 동안에는 사이드바의 너비 움직임을 꺼 손잡이가 포인터를 바로 따른다 -->
+<!-- 끄는 동안과 화면을 옮길 때에는 사이드바의 너비 움직임을 끈다. 손잡이가 포인터를 바로 따르고, 새 화면은 처음부터 제 폭으로 선다 -->
 <SidebarPart.Provider
-	bind:open
+	bind:open={sidebar.current}
 	style="--sidebar-width: {width.px}px; --sidebar-width-icon: var(--spacing-sidebar-icon);"
-	class={resizing ? '**:data-[slot=sidebar-container]:transition-none **:data-[slot=sidebar-gap]:transition-none' : ''}
+	class={resizing || moving ? '**:data-[slot=sidebar-container]:transition-none **:data-[slot=sidebar-gap]:transition-none' : ''}
 >
 	<!-- 문서의 첫 초점이다. 키보드로 왔을 때만 보인다 -->
 	<a href="#content" onclick={(event) => { event.preventDefault(); start?.focus(); }}

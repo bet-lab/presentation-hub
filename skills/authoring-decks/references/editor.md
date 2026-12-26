@@ -44,9 +44,11 @@ Click text or a picture on the stage. `고른 요소` opens at the top of the `�
 
 ## Resolve a changed deck
 
-Another tab or a landed experiment can change the same deck. The editor sends the file's strong `ETag` in `If-Match`. HTTP 412 means the version you edited has changed. Keep the tab open. Unsaved edits live only in that tab. Compare the outside version in a separate tab before choosing.
+Another tab, an agent or a landed experiment can change the same deck. The editor sends the file's strong `ETag` in `If-Match`. HTTP 412 means the version you edited has changed. If the two sides changed different segments and settings, the editor puts your edits on the outside version, saves, and names what it took in: `다른 곳에서 고친 3번 구간을 함께 담았습니다.` Undo then takes back only your own edits.
 
-- **Reload** (`다시 읽기`) asks for confirmation. Confirming `바깥 판 열기` discards pending edits and starts a new history from the server. Cancel to keep your edits.
+If both sides changed the same segment, or the result would be ambiguous, the `바깥에서 바뀜` banner asks. Keep the tab open. Unsaved edits live only in that tab. Compare the outside version in a separate tab before choosing.
+
+- **Reload** (`다시 읽기`) lists the edits you would lose and asks for confirmation. Confirming `바깥 판 열기` discards pending edits and starts a new history from the server. Cancel to keep your edits.
 - **Overwrite** (`덮어쓰기`) replaces the entire deck using the latest reviewed file tag. Use it only when the local version should replace the other changes. If the file changes again, review the new conflict before trying again.
 
 ## Wait for a locked deck
