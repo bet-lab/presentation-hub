@@ -24,7 +24,7 @@ export class FolderName {
 		return isOneSegment(raw) ? new FolderName(raw) : new InvalidName();
 	}
 
-	// 운영체제 파일, 편집기 임시 폴더, 쓰다 만 폴더, 설치 폴더는 목록에서 뺀다.
+	// 운영체제 파일, 편집기 임시 폴더, 장면이 함께 쓰는 폴더와 쓰다 만 폴더(_), 설치 폴더는 목록에서 뺀다.
 	isIgnored(): boolean {
 		return this.value.startsWith('.') || this.value.startsWith('_') || this.value === 'node_modules';
 	}

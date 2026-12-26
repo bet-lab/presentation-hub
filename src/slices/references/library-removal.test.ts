@@ -8,7 +8,7 @@ vi.mock('$app/navigation', () => ({ beforeNavigate: () => {}, goto: async () => 
 vi.mock('$app/state', () => ({ page: { params: {} } }));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
 vi.mock('$hub-ui/parts/result-toast.ts', () => ({ showResult, showWorking: vi.fn(), hideResult: vi.fn() }));
-vi.mock('$hub-ui/parts/failure-toast.ts', () => ({ showFailure }));
+vi.mock('$hub-ui/parts/failure-toast.ts', () => ({ showFailure, clearFailure: vi.fn() }));
 beforeEach(() => { showResult.mockReset(); showFailure.mockReset(); });
 
 const picture = media(1);
@@ -18,6 +18,9 @@ const rain: LibraryItemJson = { ...day, id: 'site-rain', title: '비 화면' };
 const commit = 'c'.repeat(40);
 
 type Shelf = { items: LibraryItemJson[]; writable?: boolean; extra?: object; refuse?: string };
+
+/** 목록과 항목 파일이 같은 태그를 준다. */
+const tagOf = (id: string) => `"${id.length.toString(16).padStart(64, 'a')}"`;
 
 /** 항목 파일을 태그로 지키는 허브. 지우기는 open이 풀린 뒤에 답한다. */
 function hub(shelf: Shelf) {
@@ -31,7 +34,7 @@ function hub(shelf: Shelf) {
 			if (!id) {
 				return Response.json({
 					items: shelf.items, reasons: { v: 1, like: ['여백'], dislike: ['가독성'] }, sets: [], statements: [], statementTags: [],
-					fileTags: shelf.items.map(({ id }) => ({ path: 'items/' + id, tag: `"${id.length.toString(16).padStart(64, 'a')}"` })), writable: shelf.writable ?? true, ...shelf.extra
+					fileTags: shelf.items.map(({ id }) => ({ path: 'items/' + id, tag: tagOf(id) })), writable: shelf.writable ?? true, ...shelf.extra
 				});
 			}
 			const headers = new Headers(init?.headers);
@@ -51,7 +54,7 @@ function hub(shelf: Shelf) {
 				return new Response(null, { status: 201 });
 			}
 			const item = shelf.items.find((entry) => entry.id === id);
-			return item ? Response.json(item, { headers: { etag: `"${id}"` } }) : Response.json({ message: '없습니다.' }, { status: 404 });
+			return item ? Response.json(item, { headers: { etag: tagOf(id) } }) : Response.json({ message: '없습니다.' }, { status: 404 });
 		}
 	});
 }
@@ -86,7 +89,7 @@ it('확인 창 없이 바로 빼고 다음 참고로 넘어가며, 되돌리기�
 	expect(titles()).toEqual(['site-night', 'site-rain']);
 	expect(heading()).toBe('밤 화면');
 	expect(document.activeElement).toBe(part(target, '[aria-label="밤 화면 메뉴"]'));
-	expect(server.sent).toEqual(['DELETE site-day "site-day" application/octet-stream']);
+	expect(server.sent).toEqual([`DELETE site-day ${tagOf('site-day')} application/octet-stream`]);
 	expect(showResult).not.toHaveBeenCalled();
 	gate.resolve();
 	await expect.poll(() => showResult.mock.lastCall?.[0]).toBe('「낮 화면」 참고를 지웠습니다.');

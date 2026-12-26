@@ -13,8 +13,11 @@
 	import { createRequestClient, type KeepDrafts, type RequestState } from './request.client.ts';
 	import { readDeckOptions, type DeckOptions } from './scene-request.client.ts';
 
-	let { workspace, scene, keepDrafts }: {
-		workspace: string | null; scene: { id: string; name: string }; keepDrafts: KeepDrafts;
+	let { workspace, scene, deck: wanted, keepDrafts }: {
+		workspace: string | null; scene: { id: string; name: string };
+		/** 화면에서 넣을 덱으로 이미 고른 것 */
+		deck?: string;
+		keepDrafts: KeepDrafts;
 	} = $props();
 
 	const uid = $props.id();
@@ -46,6 +49,8 @@
 		(decks === null ? '덱 목록을 불러오지 못했습니다.'
 			: !decks?.using.length && !decks?.others.length ? '요청을 담을 덱이 없습니다. 덱을 먼저 만들어 주세요.'
 				: listing?.writable ? '' : listing?.held ? '외부 변경을 확인한 뒤 남길 수 있습니다.' : '읽기 전용이라 요청을 남길 수 없습니다.'));
+	/** 다른 막힌 까닭 없이 덱만 비어 있다 */
+	const missing = $derived(!reading && !block && !chosen);
 	const ready = $derived(!reading && !block && !sending && !!chosen && !!text.trim());
 
 	/** 덱 목록은 창을 열 때마다 읽어, 그 사이 만들거나 지운 덱을 맞춘다. */
@@ -55,7 +60,7 @@
 		void client.refresh();
 		const { id } = scene;
 		const next = await fetch(home + '/decks.json', { cache: 'no-store' })
-			.then(async (response) => response.ok ? readDeckOptions(await response.json(), id) : null).catch(() => null);
+			.then(async (response) => response.ok ? readDeckOptions(await response.json(), id, wanted) : null).catch(() => null);
 		if (!open || scene.id !== id) return;
 		decks = next;
 		deck = next?.first ?? '';
@@ -107,7 +112,9 @@
 						{/if}
 					{/each}
 				</NativeSelect>
-				<p id={uid + '-help'} class="text-2xs text-muted-foreground">요청 화면에서 이 덱의 요청으로 모입니다.</p>
+				<p id={uid + '-help'} class={['text-2xs', !missing && 'text-muted-foreground']}>
+					{missing ? '덱을 골라야 남길 수 있습니다.' : '요청 화면에서 이 덱의 요청으로 모입니다.'}
+				</p>
 			</div>
 			{#if error || block}
 				<p role="alert" class="wrap-anywhere text-destructive">{error || block}

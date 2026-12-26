@@ -18,6 +18,8 @@
 	const used = $derived(catalog.usage?.find(({ item }) => item === asset.id)?.decks);
 	const options = $derived(catalog.links?.decks ?? []);
 	const media = $derived(asset.detail && ['image', 'video', 'svg'].includes(asset.detail.kind));
+	/** 그림은 편집기가 「큰 그림」에 담아 넣는다. 그 장면은 영상을 받지 않으므로 영상은 편집기에서 칸을 골라 넣는다 */
+	const video = $derived(asset.detail?.kind === 'video');
 	const named = (ids: readonly string[]) => ids.map((id) => deckTitles.get(id) ?? id).join(', ') || '없음';
 	const usedDecks = $derived(used?.map((id) => ({ title: named([id]), hashes: asset.media.map((ref) => ref.slice('media:'.length)) })));
 	let deck = $state('');
@@ -51,11 +53,11 @@
 						{#each options as entry (entry.id)}<option value={entry.id}>{deckTitles.get(entry.id) ?? entry.id}</option>{/each}
 					</NativeSelect>
 					<Button disabled={!chosen || !writable}
-						href={chosen && writable ? decks + '/' + encodeURIComponent(chosen) + '/edit?asset=' + encodeURIComponent(asset.id) : undefined}>덱에 쓰기</Button>
+						href={chosen && writable ? decks + '/' + encodeURIComponent(chosen) + (video ? '/edit?asset=' : '/edit?scene=full-image&asset=') + encodeURIComponent(asset.id) : undefined}>덱에 쓰기</Button>
 				</div>
 				{#if !catalog.links}<p role="status">덱 목록을 불러오지 못했습니다.</p>
 				{:else if !options.length}<p>아직 덱이 없습니다. <Button variant="link" href={decks}>덱 목록</Button></p>
-				{:else if writable}<p class="text-muted-foreground">편집기에서 {asset.detail?.kind === 'video' ? '영상' : '그림'} 칸의 ‘애셋 선택’을 누르세요.</p>{/if}
+				{:else if writable && video}<p class="text-muted-foreground">편집기에서 영상 칸의 ‘애셋 선택’을 누르세요.</p>{/if}
 			</div>
 		{/if}
 		{@render requests({ item: asset.id }, writable)}

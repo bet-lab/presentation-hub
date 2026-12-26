@@ -10,6 +10,10 @@ describe('편집기 주소', () => {
 		expect(positionSearch(url, position)).toBeNull();
 		expect(positionSearch({ ...url, hash: '#old' }, position)).toBe(url.search);
 		expect(positionSearch(url, null)).toBe('?asset=picture&x=a&x=b');
+		// 넣으라고 보낸 장면과 애셋은 받은 뒤에만 뺀다
+		const sent = { search: '?scene=title&asset=picture&x=a', hash: '' };
+		expect(positionSearch(sent, { segment: 'next', beat: 0 })).toBe('?scene=title&asset=picture&x=a&segment=next&beat=0');
+		expect(positionSearch(sent, { segment: 'next', beat: 0 }, true)).toBe('?x=a&segment=next&beat=0');
 		expect(positionSearch(url, { segment: 'next', beat: 0 })).toBe('?asset=picture&x=a&segment=next&beat=0&x=b');
 		expect(readPosition(url.search)).toEqual(position);
 		expect(readPosition('?beat=2')).toBeNull();

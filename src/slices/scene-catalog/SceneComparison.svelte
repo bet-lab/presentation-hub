@@ -1,21 +1,25 @@
-<!-- 같은 입력을 받는 장면만 나란히 그린다. 선택이 바뀌면 단독 보기와 직접 조작을 끝낸다. -->
+<!-- 같은 입력을 받는 장면만 나란히 그린다. 선택이 바뀌면 단독 보기와 재생을 끝낸다. -->
 <script lang="ts">
-	import { tick, untrack, type Snippet } from 'svelte';
+	import { onDestroy, tick, untrack, type Snippet } from 'svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import type { SceneScreenJson, SceneView, ScreenSceneJson } from './catalog.wire.ts';
+	import type { DeckChoice } from './deck-choices.wire.ts';
 	import { CANVASES, chosenRatio, chosenTheme, RATIO_VIEW, THEME_VIEW } from './preview-look.values.ts';
 	import PreviewLook from './PreviewLook.svelte';
 	import type { SceneRequestSlot } from './request-slot.client.ts';
 	import type { PreviewStatus } from './preview.client.ts';
 	import { previewScenes } from './compare.client.ts';
+	import { playPlan, startPlay } from './play.client.ts';
 	import ScenePlayer from './ScenePlayer.svelte';
 	import SceneProgress from './SceneProgress.svelte';
 
-	let { generation, current, view, themeNames, choose, request, onPreview, tools }: {
+	let { generation, current, view, deck, themeNames, choose, request, onPreview, tools }: {
 		generation: NonNullable<SceneScreenJson['generation']>;
 		current: ScreenSceneJson;
 		/** 미리보기의 테마와 화면비를 주소에서 읽고 바꾼다 */
 		view: SceneView;
+		/** 넣을 덱. 테마와 화면비를 고르지 않았으면 그 덱의 것으로 그린다 */
+		deck: DeckChoice | undefined;
 		/** 테마의 이름을 읽을 주소 */
 		themeNames: string;
 		choose: (id: string) => void;
@@ -27,17 +31,19 @@
 
 	let solo = $state(false);
 	let progress = $state(0);
-	let direct = $state<string | null>(null);
-	let firstStatus = $state<PreviewStatus>('waiting');
-	let secondStatus = $state<PreviewStatus>('waiting');
-	const comparisonText = $derived(
-		firstStatus === 'blocked' || secondStatus === 'blocked' ? '비교 일시 중단'
-			: firstStatus === 'ready' && secondStatus === 'ready' ? '원본과 같은 내용으로 비교' : '비교 준비 중'
-	);
+	let firstStatus = $state<PreviewStatus>('loading');
+	let secondStatus = $state<PreviewStatus>('loading');
 	const comparison = $derived(previewScenes(generation.scenes, current, solo));
+	const statuses = $derived(comparison.second ? [firstStatus, secondStatus] : [firstStatus]);
+	let playing = $state.raw<{ stop: () => void } | null>(null);
+	const comparisonText = $derived(
+		statuses.some((status) => status === 'failed' || status === 'noticed') ? '비교 일시 중단'
+			: playing ? '원본과 함께 재생' : statuses.every((status) => status === 'ready') ? '원본과 같은 내용으로 비교' : '비교 준비 중'
+	);
 	const original = $derived(generation.scenes.find((item) => item.id === current.variantOf));
-	const theme = $derived(chosenTheme(generation.themes, view.get(THEME_VIEW)));
-	const ratio = $derived(chosenRatio(view.get(RATIO_VIEW)));
+	const theme = $derived(chosenTheme(generation.themes, view.get(THEME_VIEW), deck?.theme));
+	const ratio = $derived(chosenRatio(view.get(RATIO_VIEW), deck?.ratio));
+	const usual = $derived({ theme: chosenTheme(generation.themes, null, deck?.theme), ratio: chosenRatio(null, deck?.ratio) });
 	const look = $derived({ theme, canvas: CANVASES[ratio] });
 	let heading = $state<HTMLElement | null>(null);
 
@@ -46,13 +52,38 @@
 		if (!comparison.first || comparison.first.previewError !== null) onPreview();
 	});
 
+	function stopPlay() {
+		playing?.stop();
+		playing = null;
+	}
+	onDestroy(stopPlay);
+
+	/** 지금 자리에서 마지막 멈춤점까지 이어서 보인다. 끝에 있으면 처음부터 다시 보인다. */
+	function play({ beats, beatDur }: ScreenSceneJson) {
+		const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+		playing = startPlay(playPlan({ from: progress, beats: beats ?? [], beatDur, still }), {
+			ready: () => !statuses.includes('loading'),
+			draw: (value) => { progress = value; },
+			done: stopPlay
+		});
+	}
+
+	/** 사람이 진행도를 고르면 재생이 그 자리를 밀어내지 않게 멈춘다. */
+	function seek(value: number) {
+		stopPlay();
+		progress = value;
+	}
+
+	$effect(() => {
+		if (statuses.includes('failed')) untrack(stopPlay);
+	});
+
 	let previous = untrack(() => current.id);
 	$effect.pre(() => {
 		const selection = current;
 		void look;
 		untrack(() => {
-			if (direct !== null && document.activeElement instanceof HTMLIFrameElement) heading?.focus({ preventScroll: true });
-			direct = null;
+			stopPlay();
 			if (selection.id !== previous) {
 				previous = selection.id;
 				solo = false;
@@ -69,8 +100,7 @@
 
 	/** 같은 장면을 단독과 비교 사이에서 전환할 때도 입력의 기준이 달라진다. */
 	async function toggleSolo() {
-		direct = null;
-		progress = 0;
+		seek(0);
 		solo = !solo;
 		await tick();
 		heading?.focus({ preventScroll: true });
@@ -86,7 +116,7 @@
 			<span class="text-2xs text-muted-foreground">변형 단독</span>
 		{/if}
 		<div class="ml-auto">
-			<request.Compose workspace={request.workspace} keepDrafts={request.keepDrafts} scene={current} />
+			<request.Compose workspace={request.workspace} keepDrafts={request.keepDrafts} scene={current} deck={deck?.id} />
 		</div>
 		<div class="flex flex-wrap items-center justify-end gap-x-3 gap-y-1 max-sm:w-full">
 			{#if current.variantOf !== null}
@@ -100,7 +130,7 @@
 			{@render tools()}
 		</div>
 	</div>
-	<div class="grid min-w-0 grid-cols-1 content-start gap-field p-pane md:p-page">
+	<div class="@container grid min-w-0 grid-cols-1 content-start gap-field p-pane md:p-page">
 		{#if comparison.notice}
 			<p role="status" class="rounded-md border bg-background p-pane wrap-anywhere text-warning">
 				두 장면을 비교할 수 없습니다. {comparison.notice}
@@ -109,18 +139,23 @@
 		{#if comparison.first}
 			{@const first = comparison.first}
 			{#if first.previewError === null}
-				<div class="flex flex-wrap items-center gap-field">
-					<div class="min-w-0 flex-1 basis-80"><SceneProgress bind:progress beats={first.beats} /></div>
-					<PreviewLook themes={generation.themes} {theme} {ratio} {view} names={themeNames} />
+				<!-- 멈춤점이 없는 장면은 진행도를 바꿔도 그림이 같다. 한 줄에 서는 폭에서는 진행도가 없어도 무대의 자리를 지킨다. -->
+				<div class="flex flex-wrap items-center gap-field @3xl:min-h-10.5">
+					{#if first.beats?.length}
+						<div class="min-w-0 flex-1 basis-md">
+							<SceneProgress {progress} beats={first.beats} playing={playing !== null} {seek} toggle={() => playing ? stopPlay() : play(first)} />
+						</div>
+					{/if}
+					<div class="@3xl:ml-auto"><PreviewLook themes={generation.themes} {theme} {ratio} {usual} {view} names={themeNames} /></div>
 				</div>
 			{/if}
 			<div class={comparison.second ? 'grid grid-cols-2 gap-field md:gap-pane' : 'mx-auto w-full max-w-5xl'}>
 				<ScenePlayer
-					{generation} scene={first} {look} {progress} {onPreview} bind:direct bind:status={firstStatus}
-					label={solo ? '변형' : current.variantOf ? '원본' : '장면'}
+					{generation} scene={first} {look} {progress} playing={playing !== null} {onPreview} bind:status={firstStatus}
+					label={solo ? '변형' : current.variantOf ? '원본' : '장면'} named={current.variantOf !== null && !solo}
 				/>
 				{#if comparison.second}
-					<ScenePlayer {generation} scene={comparison.second} {look} {progress} {onPreview} bind:direct bind:status={secondStatus} label="변형" />
+					<ScenePlayer {generation} scene={comparison.second} {look} {progress} playing={playing !== null} {onPreview} bind:status={secondStatus} label="변형" named />
 				{/if}
 			</div>
 		{/if}

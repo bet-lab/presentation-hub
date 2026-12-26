@@ -8,7 +8,6 @@ import {
 	ContentRoot,
 	DuplicateSceneId,
 	HubRoot,
-	IgnoredFolder,
 	InvalidFolderId,
 	MissingDefinition,
 	MissingEntry,
@@ -52,6 +51,8 @@ const readFolders = (root: SkippedJson['root'], raws: readonly RawFolder[], skip
 			skipped.push({ root, path: displayName(raw.name), reason: '폴더 이름이나 경로를 읽을 수 없다.' });
 			continue;
 		}
+		// 원래 장면이 아닌 폴더다. 고칠 것이 없으므로 제외한 항목으로도 알리지 않는다.
+		if (name.isIgnored()) continue;
 		const files: FileName[] = [];
 		for (const rawFile of raw.files) {
 			const file = FileName.parse(rawFile);
@@ -69,7 +70,6 @@ export function parseListing(raw: RawListing, skipped: SkippedJson[] = []): Root
 }
 
 const skipReason = (reason: SkippedFolder): string => {
-	if (reason instanceof IgnoredFolder) return '목록에서 제외하는 폴더다.';
 	if (reason instanceof InvalidFolderId) return '폴더 이름이 장면 id 형식과 맞지 않는다.';
 	if (reason instanceof MissingDefinition) return 'scene.ts가 없다.';
 	if (reason instanceof MissingEntry) return 'Scene.svelte 또는 mount.ts가 없다.';
@@ -128,7 +128,11 @@ export type ScreenSceneJson = {
 	id: string;
 	name: string;
 	variantOf: string | null;
+	/** 허브에 든 기본 장면. 아니면 내용 리포의 장면이다 */
+	base: boolean;
 	beats: number[] | null;
+	/** 멈춤점 하나를 지나는 데 걸리는 시간(ms) */
+	beatDur: number;
 	js: string;
 	css: string[];
 	preview: unknown;

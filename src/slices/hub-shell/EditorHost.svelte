@@ -32,6 +32,17 @@
 		if (!missing) absent = false;
 	});
 
+	/** 다른 화면이 넣으라고 보낸 장면은 한 번만 넘긴다. 화면을 떠나는 중이면 주소를 고칠 수 없으므로 넘기지 않는다. */
+	let taken = $state(false);
+	const leaving = $derived(!!navigating.to && navigating.to.url.pathname !== url.pathname);
+	const scene = $derived(url.searchParams.get('scene'));
+	const asset = $derived(url.searchParams.get('asset') ?? undefined);
+	const arrival = $derived(scene && !taken && !leaving ? { scene, asset, taken: take } : undefined);
+	function take() {
+		taken = true;
+		select(last ?? readPosition(url.search));
+	}
+
 	const ready = $derived(current !== null && !absent);
 	$effect(() => {
 		if (ready) return editor.attach((name) => { command = { name, serial: ++serial }; }, () => dirty);
@@ -76,9 +87,12 @@
 		}
 	}
 
+	/** 편집기가 마지막으로 알린 자리. 주소를 고치는 이동은 늦게 끝날 수 있다 */
+	let last: Position | null = null;
 	function select(position: Position | null) {
-		if (navigating.to && navigating.to.url.pathname !== url.pathname) return;
-		const search = positionSearch(url, position);
+		last = position;
+		if (leaving) return;
+		const search = positionSearch(url, position, taken);
 		if (search === null) return;
 		const options = { reset: false, shallow: true, replace: true, state: page.state };
 		void goto(workspace === undefined
@@ -96,7 +110,7 @@
 {#if absent}
 	<LostScreen deck />
 {:else if current}
-	<Editor {id} {workspace} asset={url.searchParams.get('asset') ?? undefined} {...current}
+	<Editor {id} {workspace} asset={scene ? undefined : asset} {arrival} {...current}
 		position={readPosition(url.search)} onposition={select} ondirty={(value) => dirty = value}
 		{reread} {command} {...changes} />
 {/if}

@@ -44,7 +44,7 @@ describe('장면 목록과 미리보기 검사 계약', () => {
 			return checkPreview(meta, props, beats);
 		});
 		expect(items.map((item) => item.id)).toEqual(['a', 'a--wide']);
-		expect(items[0]).toMatchObject({ name: '수 목록', beats: [0.17, 1], variantOf: null, comparison: null, preview: original });
+		expect(items[0]).toMatchObject({ name: '수 목록', beats: [0.17, 1], beatDur: 800, variantOf: null, comparison: null, preview: original });
 		expect(items[1]).toMatchObject({ beats: [1], variantOf: 'a', comparison: { ok: true }, preview: own, previewError: null });
 		expect(checked).toContainEqual(['a', 1, original, [0.17, 1]]);
 		expect(checked).toContainEqual(['a--wide', 2, original, [0.17, 1]]);

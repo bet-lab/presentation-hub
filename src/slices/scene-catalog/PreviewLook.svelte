@@ -3,14 +3,16 @@
 	import NativeSelect from '$hub-ui/parts/NativeSelect.svelte';
 	import ToggleButton from '$hub-ui/parts/ToggleButton.svelte';
 	import type { SceneView, ScreenThemesJson } from './catalog.wire.ts';
-	import { DEFAULT_THEME, RATIO_VIEW, RATIOS, THEME_VIEW, type Ratio } from './preview-look.values.ts';
+	import { RATIO_VIEW, RATIOS, THEME_VIEW, type Ratio } from './preview-look.values.ts';
 	import { themeChoices } from './preview-look.wire.ts';
 
-	let { themes, theme, ratio, view, names }: {
+	let { themes, theme, ratio, usual, view, names }: {
 		/** 이 세대에 실린 테마 */
 		themes: ScreenThemesJson;
 		theme: string;
 		ratio: Ratio;
+		/** 고르지 않았을 때의 모습. 같은 값을 고르면 주소에서 빼서, 덱을 바꾸면 다시 따라간다 */
+		usual: { theme: string; ratio: Ratio };
 		view: SceneView;
 		/** 테마의 이름을 읽을 주소 */
 		names: string;
@@ -32,7 +34,7 @@
 <div class="flex flex-wrap items-center gap-field" data-testid="preview-look">
 	<label class="flex items-center gap-field font-semibold">테마
 		<NativeSelect class="w-40" aria-label="미리보기 테마" value={theme}
-			onchange={({ currentTarget: { value } }) => void view.set(THEME_VIEW, value === DEFAULT_THEME ? null : value, { shallow: true })}>
+			onchange={({ currentTarget: { value } }) => void view.set(THEME_VIEW, value === usual.theme ? null : value, { shallow: true })}>
 			{#each choices as choice (choice.id)}
 				<!-- Chrome 은 있던 option 의 글자만 바뀌면 칸 폭을 다시 재지 않는다. 이름이 오면 새로 만든다. -->
 				{#key choice.name}<option value={choice.id}>{choice.name}</option>{/key}
@@ -42,7 +44,7 @@
 	<div role="group" aria-label="화면비" class="flex gap-1">
 		{#each RATIOS as choice (choice)}
 			<ToggleButton pressed={ratio === choice} class="tabular-nums"
-				onclick={() => void view.set(RATIO_VIEW, choice === '16:9' ? null : choice, { shallow: true })}>{choice}</ToggleButton>
+				onclick={() => void view.set(RATIO_VIEW, choice === usual.ratio ? null : choice, { shallow: true })}>{choice}</ToggleButton>
 		{/each}
 	</div>
 </div>

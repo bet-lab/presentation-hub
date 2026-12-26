@@ -24,7 +24,7 @@ export { compareScenesMain, sameSceneBundles } from './scene-bundle.server.ts';
 export { sceneCode } from './scene-code.server.ts';
 export { createSceneCodes } from './scene-codes.server.ts';
 export { sceneUse } from './scene-use.server.ts';
-export { editorScreen, stageScreen } from './screen.server.ts';
+export { baseSceneIn, editorScreen, stageScreen } from './screen.server.ts';
 export type {
 	BuildErrorJson,
 	BuildEventJson,
