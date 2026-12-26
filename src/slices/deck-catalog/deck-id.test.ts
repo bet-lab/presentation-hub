@@ -17,7 +17,7 @@ it.each([
 	expect(newDeckId(title, today, none)).toBe(id);
 });
 
-it.each(['세포 자동자', 'KGBC 발표 자료', '!?', '元胞自動機'])('영문만으로 적지 않은 제목 %j 은 그날의 날짜로 짓는다', (title) => {
+it.each(['세포 자동자', 'ABC 발표 자료', '!?', '元胞自動機'])('영문만으로 적지 않은 제목 %j 은 그날의 날짜로 짓는다', (title) => {
 	expect(newDeckId(title, today, none)).toBe('deck-2026-01-05');
 });
 
