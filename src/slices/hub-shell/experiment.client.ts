@@ -1,4 +1,4 @@
-import { parseResult, parseStatus, type ExperimentCommand } from './experiment.wire.ts';
+import { parseResult, parseStatus, type ExperimentCommand, type ExperimentResult } from './experiment.wire.ts';
 import { readWriteMessage } from './write-review.wire.ts';
 
 const unknown = '처리 결과를 확인하지 못했습니다. 다시 실행하기 전에 실험 상태와 보관 목록을 확인하세요.';
@@ -45,4 +45,11 @@ export async function changeExperiment(url: string, command: ExperimentCommand, 
 		// 서버에서는 이미 끝났을 수 있다.
 	}
 	return { error: unknown };
+}
+
+/** 합친 결과를 알리는 글이다. 버전으로 남긴 슬라이드는 장수로, 남기지 못한 덱은 서버가 준 까닭을 한 줄씩 적는다. */
+export function landedText({ kept = [], unkept = [] }: Extract<ExperimentResult, { state: 'landed' }>) {
+	const count = kept.reduce((sum, { segments }) => sum + segments.length, 0);
+	return ['라이브에 반영했습니다.' + (count ? ` 슬라이드 ${count}장의 앞 모습을 버전으로 남겼습니다.` : ''),
+		...unkept.map(({ deck, message }) => (deck === null ? '' : deck + ': ') + message)].join('\n');
 }

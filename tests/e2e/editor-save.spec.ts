@@ -41,9 +41,13 @@ async function open(page: Page, site: Site, deck = site.original) {
 	await expect(rows(page)).toHaveCount(deck.segments.length);
 	for (const [index, segment] of deck.segments.entries()) {
 		await expect(rows(page).nth(index)).toHaveAttribute('data-segment-id', segment.id);
-		await expect(page.locator('[data-stop-grid="' + segment.id + '"] [data-stop]')).toHaveText([
-			'도착', ...segment.beats.map(({ at }) => Math.round(at * 100) + '%')
-		]);
+		// 멈춤점이 없으면 줄 전체가 그 한 단계다
+		const points = segment.beats.length ? [segment.range?.[0] ?? 0, ...segment.beats.map(({ at }) => at)] : [];
+		const stops = page.locator('[data-stop-grid="' + segment.id + '"] [data-stop]');
+		await expect(stops).toHaveText(points.map((_, at) => String(at + 1)));
+		expect(await stops.evaluateAll((buttons) => buttons.map((item) => item.getAttribute('title')))).toEqual(
+			points.map((point, at) => (at ? '멈춤점 ' + at : '도착') + ', 진행도 ' + Math.round(point * 100) + '%')
+		);
 	}
 }
 

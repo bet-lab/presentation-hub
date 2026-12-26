@@ -38,8 +38,9 @@ const segment = (more: Partial<ValueSegment> = {}): ValueSegment => ({
 });
 /** 실험만 고친 구간이면 다른 칸의 까닭이 모두 온다. */
 const every = ['props', 'scene', 'adjust', 'canvas', 'beats', 'enter', 'source', 'pageFrame', 'notes'];
+const withTakes = [...every, 'takes'];
 const values = (before: Partial<ValueSegment>, after: Partial<ValueSegment>, numbers: [number, number] = [1, 1], moved = false) =>
-	changedValues({ moved, both: false, causes: every, now: { number: numbers[0], segment: segment(before) }, next: { number: numbers[1], segment: segment(after) } }, scenes, names);
+	changedValues({ moved, both: false, causes: before.takes ?? after.takes ? withTakes : every, now: { number: numbers[0], segment: segment(before) }, next: { number: numbers[1], segment: segment(after) } }, scenes, names);
 const props = (before: Record<string, unknown>, after: Record<string, unknown>) => values({ props: before }, { props: after });
 
 describe('내용', () => {
@@ -141,6 +142,23 @@ describe('내용 밖의 까닭', () => {
 		]);
 		expect(values({ beats: [{ at: 0.5, notes: '가' }] }, { beats: [{ at: 0.2 }, { at: 0.5, notes: '가' }] }))
 			.toEqual([{ label: '멈춤점', before: '1개 · 50%', after: '2개 · 20%, 50%' }]);
+	});
+
+	it('버전은 쓰는 것과 이름의 목록을 적고, 이름표가 그대로면 쓰지 않는 버전의 내용이 달라졌다고 적는다', () => {
+		const [one, two] = [{ id: 'a', name: '버전 1' }, { id: 'b', name: '버전 2' }];
+		const takes = (used: string) => ({ takes: [one, two].map((take) => take.id === used ? { ...take, use: true as const } : take) });
+		expect(values({}, takes('b'))).toEqual([{ label: '쓰는 버전', before: null, after: '버전 2' }, { label: '버전', before: null, after: '버전 1, 버전 2' }]);
+		expect(values(takes('a'), takes('b'))).toEqual([{ label: '쓰는 버전', before: '버전 1', after: '버전 2' }]);
+		expect(values(takes('a'), takes('a'))).toEqual([{ label: '쓰지 않는 버전', before: '이전 내용', after: '새 내용' }]);
+		const alone = { number: 1, segment: segment() };
+		expect(changedValues({ moved: false, both: false, causes: withTakes, now: alone, next: alone }, scenes, names))
+			.toEqual([{ label: '쓰는 버전', before: '이전 버전', after: '새 버전' }]);
+	});
+
+	it('까닭이 버전이 아니면 양쪽에서 고친 구간에도 쓰지 않는 버전의 내용이 달라졌다고 적지 않는다', () => {
+		const side = (notes: string) => ({ number: 1, segment: segment({ notes, takes: [{ id: 'a', name: '버전 1' }, { id: 'b', name: '버전 2', use: true }] }) });
+		expect(changedValues({ moved: false, both: true, causes: ['notes'], now: side('앞'), next: side('뒤') }, scenes, names))
+			.toEqual([{ label: '구간 노트', before: '앞', after: '뒤' }]);
 	});
 
 	it('번호는 옮긴 구간에만 적는다. 앞이 늘어 밀린 구간에는 적지 않는다', () => {

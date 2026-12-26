@@ -8,6 +8,7 @@
 	import type { EditorPart } from './editor.client.ts';
 	import { numericInput, type Change } from './inspector.client.ts';
 	import type { FieldJson } from './ports.ts';
+	import { lookOwner } from './take-view.client.ts';
 
 	let { part, label, value, change, multiline = false, number, name, description, shared = false }: {
 		part: EditorPart; label: string; value: string | number; change: Change; multiline?: boolean; description?: string | null;
@@ -17,8 +18,8 @@
 	} = $props();
 	const id = $props.id();
 	const { actions } = untrack(() => part);
-	/** 구간이 사라지면 같은 부품이 다음 구간의 값을 받을 수 있다. 처음 맡은 구간이 아니면 쓰지 않는다. */
-	const owner = untrack(() => part.view.segment?.id);
+	/** 구간이 사라지면 같은 부품이 다음 구간의 값을 받을 수 있다. 처음 맡은 구간과 버전이 아니면 쓰지 않는다. */
+	const owner = untrack(() => lookOwner(part.view.segment));
 	let field = $state<HTMLInputElement | HTMLTextAreaElement | null>(null);
 	let draft = $state<string | null>(null);
 	let origin = $state('');
@@ -34,7 +35,7 @@
 	const unit = $derived(number?.unit);
 	/** 쓰는 동안 다른 곳에서 이 칸을 바꿨다. 어느 쪽을 남길지는 사람이 고른다. */
 	const moved = $derived(draft !== null && text !== origin && text !== draft);
-	const mine = () => !gone && (shared || part.view.segment?.id === owner);
+	const mine = () => !gone && (shared || lookOwner(part.view.segment) === owner);
 
 	function reset() {
 		if (previewing) actions.cancel();

@@ -1,0 +1,28 @@
+<!-- 저장이 어디까지 왔는지 알리는 자리. 편집 화면과 버전 고르기 화면이 함께 쓴다. -->
+<script lang="ts">
+	import { AlertTriangle, Check, LoaderCircle, PenLine } from '@lucide/svelte';
+	import type { EditorSnapshot } from './editor-session.client.ts';
+
+	let { snapshot, offline }: { snapshot: EditorSnapshot; offline: boolean } = $props();
+	const save = $derived(snapshot.save);
+	/** 칸을 떠나지 않은 글이 있으면 앞의 저장이 끝났어도 저장됐다고 하지 않는다. */
+	const label = $derived(offline && save.pending > 0 ? '저장 못 함' : save.label === '저장됨' && snapshot.drafting ? '입력 중' : save.label);
+</script>
+
+{#if save.readOnly}
+	<span class="shrink-0 text-2xs text-muted-foreground">읽기 전용</span>
+{/if}
+<div id="editor-save-status" role="status" tabindex="-1" data-save-status data-pending={save.pending}
+	class="ml-1 flex shrink-0 items-center gap-2 rounded-md border px-2 py-1 font-semibold focus-visible:ring-2"
+	class:text-warning={label === '저장 못 함'}>
+	{#if label === '저장 중'}
+		<LoaderCircle class="size-4 motion-safe:animate-spin" aria-hidden="true" />
+	{:else if label === '저장 못 함'}
+		<AlertTriangle class="size-4" aria-hidden="true" />
+	{:else if label === '입력 중'}
+		<PenLine class="size-4" aria-hidden="true" />
+	{:else}
+		<Check class="size-4" aria-hidden="true" />
+	{/if}
+	{label}
+</div>

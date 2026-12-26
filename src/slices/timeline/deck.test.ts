@@ -168,6 +168,15 @@ describe('덱의 꼴', () => {
 	});
 });
 
+describe('커밋에 묶은 장면', () => {
+	it('<장면>@<커밋 40자> 로 적은 구간을 펴고, 테마는 그 꼴을 받지 않는다', () => {
+		const pinned = `quote-card@${'0a'.repeat(20)}`;
+		expect(issues(deck({ segments: [segment({ scene: pinned })] }))).toEqual([]);
+		expect(issues(deck({ segments: [segment({ scene: 'quote-card@main' })] }))).toEqual([['deck-shape', '/segments/0/scene']]);
+		expect(issues(deck({ theme: `brand@${'0a'.repeat(20)}` }))).toEqual([['deck-shape', '/theme']]);
+	});
+});
+
 describe('장면 메타 목록', () => {
 	it('꼴이 맞지 않거나 같은 id 가 두 번 있는 목록은 배선의 결함이라 던진다', () => {
 		// 타입을 거치지 않고 들어온 목록(배선이 JSON 으로 넘긴 값)을 흉내 낸다

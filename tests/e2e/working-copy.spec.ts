@@ -28,6 +28,17 @@ async function generation(url: string): Promise<string> {
 	return /\/g\/([a-f0-9]+)\//.exec(await response.text())?.[1] ?? '';
 }
 
+/** 덱의 지금 모습과, 반영이 버전으로 남긴 앞 모습의 제목. */
+function looks(text: string): { shown: unknown; former: string[] } {
+	const former: string[] = [];
+	const shown: unknown = JSON.parse(text, (key, value) => {
+		if (key !== 'takes') return value;
+		for (const { use, props } of value) if (!use) former.push(props.title);
+		return undefined;
+	});
+	return { shown, former };
+}
+
 /** 작성자가 작업 사본의 덱을 편집하고 비교할 원문을 돌려준다. */
 async function editDeck(root: string, title: string): Promise<string> {
 	const text = deck(title);
@@ -102,8 +113,13 @@ test('try로 받은 덱과 장면을 자동 저장하고 save·check·shot·land
 	await page.goto(site.url + '/decks?view=table');
 	await expect(page.locator(row)).toContainText(ORIGINAL_TITLE);
 	const landed = await site.command(draft.root, 0, 'land');
-	expect(landed).toContain('HEAD ' + photographed);
-	await site.cleanAt(site.root, photographed);
+	// 라이브에서 쓰던 모습을 버전으로 더한 새 커밋이 올라가고, 작업 사본도 그 커밋에 맞는다.
+	const live = await site.head();
+	expect(landed).toContain('라이브에 반영했습니다. HEAD ' + live);
+	expect(landed).toContain(`앞 모습을 버전으로 남긴 슬라이드 · ${DECK}: card`);
+	expect((await site.observe(site.root, 'show', '-s', '--format=%P', live)).trim()).toBe(main + ' ' + photographed);
+	await site.cleanAt(site.root, live);
+	await site.cleanAt(draft.root, live);
 	await expect(page.locator(row)).toContainText('촬영하고 반영한 표지');
 	// 촬영용 Chrome 은 래스터를 CPU 로 돌려 GPU 로 그린 화면과 글자 가장자리가 다르다. Chrome 은 촬영과 같은 실행 옵션으로 띄워 견준다
 	const raster = browserName === 'chromium' ? await chromium.launch(CAPTURE_CHROME) : null;
@@ -116,18 +132,21 @@ test('try로 받은 덱과 장면을 자동 저장하고 save·check·shot·land
 	} finally {
 		await raster?.close();
 	}
-	expect(await readFile(join(site.root, DECK_FILE), 'utf8')).toBe(shotText);
+	const kept = await readFile(join(site.root, DECK_FILE), 'utf8');
+	expect(looks(kept)).toEqual({ shown: JSON.parse(shotText), former: [ORIGINAL_TITLE] });
 	expect(await readFile(join(site.root, SCENE_FILE), 'utf8')).toBe(scene);
 
 	// 이전 반영이 끝난 뒤 파일을 고치고, 별도 save 없이 바로 반영한다.
-	const pending = await editDeck(draft.root, '즉시 반영한 표지');
-	expect(await site.head(draft.root)).toBe(photographed);
+	await writeFile(join(draft.root, DECK_FILE), kept.replaceAll('촬영하고 반영한 표지', '즉시 반영한 표지'));
+	expect(await site.head(draft.root)).toBe(live);
 	const nextLand = await site.command(draft.root, 0, 'land');
-	const latest = await site.head(draft.root);
-	expect(latest).not.toBe(photographed);
-	expect(nextLand).toContain('HEAD ' + latest);
+	const latest = await site.head();
+	expect(latest).not.toBe(live);
+	expect(nextLand).toContain('라이브에 반영했습니다. HEAD ' + latest);
 	await site.cleanAt(site.root, latest);
-	expect(await site.observe(site.root, 'show', latest + ':' + DECK_FILE)).toBe(pending);
+	expect(looks(await site.observe(site.root, 'show', latest + ':' + DECK_FILE))).toEqual({
+		shown: JSON.parse(deck('즉시 반영한 표지')), former: [ORIGINAL_TITLE, '촬영하고 반영한 표지']
+	});
 	await present(page, site.url + liveDeck, '즉시 반영한 표지');
 	await page.screenshot({ path: info.outputPath('live-landed-unsaved.png') });
 });
@@ -222,7 +241,7 @@ test('catchup의 텍스트·삭제·바이너리 충돌은 abort로 복원되고
 	await expect(readFile(join(draft.root, NOTES))).rejects.toMatchObject({ code: 'ENOENT' });
 	expect(await site.command(draft.root, 0, 'status')).toContain('저장됨 · HEAD ' + merged);
 	await site.cleanAt(site.root, advanced);
-	expect(await readFile(join(site.root, DECK_FILE), 'utf8')).toBe(theirDeck);
+	expect(looks(await readFile(join(site.root, DECK_FILE), 'utf8'))).toEqual({ shown: JSON.parse(theirDeck), former: [ORIGINAL_TITLE] });
 	const reopened = retaken.url + previewDeck;
 	// 재개한 감시의 첫 빌드가 공개 발표 주소에 응답할 때까지 기다린다.
 	await expect.poll(async () => {

@@ -475,7 +475,7 @@ test('허브 화면 기준 이미지 /decks/tall/edit 핀 작성 · 1440 밝게�
 				await page.keyboard.press('Enter');
 				await field(page).fill('이 자리에 도형의 이름을 적어 주세요.');
 				await aligned(page, 800);
-				await loaded(page.locator('[data-editor-list] [data-stop] [data-picture] img'));
+				await loaded(page.locator('[data-editor-list] [data-picture="drawn"] img'));
 				for (const frame of page.frames()) await frame.evaluate(() => document.fonts.ready.then(() => undefined));
 				// 기준 이미지는 그 이미지를 만든 플랫폼에서만 견준다
 				if (BASELINE_PLATFORM[info.project.name] !== process.platform) return;

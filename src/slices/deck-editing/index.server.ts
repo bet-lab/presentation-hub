@@ -1,10 +1,19 @@
 // 편집과 판 1 덱의 읽기·쓰기. 장면 판 올리기와 전환의 짝 판정은 재생 쪽에서 한다.
-export { readerFor, readDeckShape, checkPreview, deckIdIssue, duplicateDeck, openDeckText, openDeckVersion, validateDeck, type DeckIssueJson, type OpenDeckJson } from './deck.wire.ts';
+export { readerFor, readDeckShape, checkPreview, deckIdIssue, duplicateDeck, openDeckText, openDeckVersion, openUsedVersion, validateDeck, type DeckIssueJson, type OpenDeckJson } from './deck.wire.ts';
 export { formatDeck, replaceSegmentProps } from './format.wire.ts';
-export type { BeatJson, DeckJson, JsonObject, JsonValue, SegmentJson, TransitionJson } from './format.wire.ts';
+export type { BeatJson, DeckJson, JsonObject, JsonValue, LookJson, SegmentJson, TakeJson, TransitionJson } from './format.wire.ts';
+export {
+	deckWithTake, keepTake, keptCount, labelTake, lookOf, openedToCheck, openedWithoutTakes, partnersOf, removeTake, takeLook, useTakes, withoutTakes,
+	type TakeCode, type TakePartner, type TakeRefusal
+} from './takes.client.ts';
+export { keepFormerLooks, type FormerLooksJson, type LandedDecksJson, type SceneCodes, type ScenePairJson } from './former-looks.client.ts';
+export { openLook } from './picture-look.client.ts';
 export type { FieldJson, SceneMetaJson, SceneMetaListJson } from './ports.ts';
 export { segmentTitle } from './segment-title.wire.ts';
 export { differenceLines, textDifference } from './deck-difference.wire.ts';
 export { editSegments, passSegments, type Place, type SegmentEdit } from './segment-command.client.ts';
+export {
+	addSegmentTakes, keepSegmentTakes, labelSegmentTake, listTakes, pairSegmentTakes, removeSegmentTake, useSegmentTake
+} from './take-command.client.ts';
 export { deckReviewApi } from './review.server.ts';
 export { deckSaveApi } from './save.server.ts';

@@ -43,6 +43,21 @@ it('같은 덱이면 모두 비었다', () => {
 	expect(deckDifference(deck(a, b), structuredClone(deck(a, b)))).toEqual(none);
 });
 
+it('버전만 달라진 구간은 보이는 모습이 그대로임을 가르고, 함께 달라졌으면 둘 다 적는다', () => {
+	const used = { id: 'now', name: '지금 것', use: true as const };
+	const kept = (title: string) => ({ ...segment('old', title), name: '옛것' });
+	const versioned = (id: string, title: string, old: string): SegmentJson => ({ ...segment(id, title), takes: [kept(old), used] });
+	const before = deck(a, b, c, versioned('d', 'd', '옛 글'));
+	const after = deck(versioned('b', 'b', '옛 글'), versioned('a', '새 글', '옛 글'), c, versioned('d', 'd', '더 옛 글'));
+	const found = deckDifference(before, after);
+	expect(found).toMatchObject({ changed: ['b', 'a', 'd'], takes: [{ id: 'b', look: false }, { id: 'a', look: true }, { id: 'd', look: false }] });
+	expect(differenceLines({ ...found, moved: ['b'] }, (id) => id).lines).toEqual([
+		'「b」 버전 바뀜 · 옮김 · 보이는 모습은 그대로', '「a」 고침 · 버전 바뀜', '「d」 버전 바뀜 · 보이는 모습은 그대로'
+	]);
+	// 버전을 건드리지 않은 고침에는 버전을 적지 않는다
+	expect(deckDifference(after, deck(...after.segments.slice(0, 3), versioned('d', '새 글', '더 옛 글')))).toEqual({ ...none, changed: ['d'] });
+});
+
 it('앞 덱이 없으면 모든 구간을 더한 것이고 설정은 바뀐 것이 없다', () => {
 	expect(deckDifference(null, deck(b, a))).toEqual({ ...none, added: ['b', 'a'] });
 	expect(deckDifference(null, deck())).toEqual(none);

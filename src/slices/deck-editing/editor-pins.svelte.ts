@@ -2,7 +2,7 @@ import { createContext, type Component, type Snippet } from 'svelte';
 import type { EditorPosition, EditorView } from './editor.client.ts';
 import type { DeckSaveState } from './save.client.ts';
 
-type Address = {
+export type Address = {
 	get(name: string): string | null;
 	set(name: string, value: string | null, options: { shallow: boolean }): Promise<void>;
 };

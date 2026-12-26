@@ -42,6 +42,14 @@ const fieldsOf = (read: Load | LoadRejected): string[] => {
 };
 
 describe('readLoad', () => {
+	it('커밋에 묶은 장면의 이름을 받고, 테마에는 그 꼴을 받지 않는다', () => {
+		const pinned = `title@${'0a'.repeat(20)}`;
+		expect(readLoad(loadMessage(1, pinned, `${GEN}/scenes/title.js`, { theme: DEFAULT_THEME }), BASE)).toBeInstanceOf(Load);
+		expect(fieldsOf(readLoad(loadMessage(1, 'title@main', `${GEN}/scenes/title.js`), BASE))).toEqual(['scene.id']);
+		const theme = { ...DEFAULT_THEME, id: `brand@${'0a'.repeat(20)}` };
+		expect(fieldsOf(readLoad(loadMessage(1, 'title', `${GEN}/scenes/title.js`, { theme }), BASE))).toEqual(['theme.id']);
+	});
+
 	it('type 이 load 가 아니거나 input.canvas 가 1280×720|800 이 아니면 거절을 돌려준다', () => {
 		expect(readLoad(loadMessage(1, 'title', `${GEN}/scenes/title.js`), BASE)).toBeInstanceOf(Load);
 		expect(

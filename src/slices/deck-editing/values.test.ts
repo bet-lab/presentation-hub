@@ -17,6 +17,16 @@ describe('id', () => {
 		expect(ok(SceneId.parse('a--b--c'))).toBe(false);
 	});
 
+	it('장면 id 는 커밋에 묶은 이름(<장면>@<커밋 40자>)을 받고, 덱과 테마 id 는 받지 않는다', () => {
+		const commit = '0a'.repeat(20);
+		for (const raw of [`title@${commit}`, `bar-chart--stacked@${commit}`]) {
+			expect([ok(SceneId.parse(raw)), ok(ThemeId.parse(raw)), ok(DeckId.parse(raw))], raw).toEqual([true, false, false]);
+		}
+		for (const raw of ['title@', `title@${commit.slice(1)}`, `title@${commit}0`, `title@${commit.toUpperCase()}`, `@${commit}`, 'title@main']) {
+			expect(ok(SceneId.parse(raw)), raw).toBe(false);
+		}
+	});
+
 	it('테마 id 는 세대 빌드가 받는 테마 폴더 이름과 같은 꼴이라 변형(--)을 한 번 받는다(R18)', () => {
 		for (const raw of ['default', 'brand--dark', 'brand-2--high-contrast']) expect(ok(ThemeId.parse(raw)), raw).toBe(true);
 		for (const raw of ['', 'a--b--c', 'Brand', 'brand--', '--dark', 'a---b', '../x', 'a/b', 'a b', 3]) {

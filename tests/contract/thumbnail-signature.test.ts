@@ -2,7 +2,7 @@
 // 값이 없는 덱의 서명이 형식을 더하기 전과 같은지도 본다.
 import { expect, it } from 'vitest';
 import { openDeckText } from '../../src/slices/deck-editing/index.ts';
-import { pictureLook } from '../../src/slices/deck-editing/segment-list.client.ts';
+import { lookName } from '../../src/slices/deck-editing/picture-look.client.ts';
 import { comparisonResponse, sceneMetasOf, thumbnailSource, type GenerationsJson } from '../../src/slices/stage-build/index.server.ts';
 import { expandDeck, type JsonValue } from '../../src/slices/timeline/index.ts';
 
@@ -80,7 +80,7 @@ it('구간의 기준 시각이 달라져 그림의 서명이 바뀌면 편집기
 		const first = segments.slice(0, index).reduce((sum, row) => sum + 1 + row.beats.length, 0);
 		return {
 			signatures: await Promise.all([0, 1, 2].map((beat) => signature(deck, '', first + beat))),
-			look: pictureLook({ deck: opened.deck, generation: { id: 'g', player: '', scenes: {}, themes: {}, sceneMetas: scenes } }, { segment: segments[index], index })
+			look: lookName({ deck: opened.deck, generation: { id: 'g' } }, { segment: segments[index], index })
 		};
 	}
 	const now = await seen(pair({}, {}));

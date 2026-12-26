@@ -357,6 +357,25 @@ describe('이동', () => {
 		expect(session.actions.current().segment?.id).toBe('c');
 	});
 
+	it('쓰는 버전만 옮기고, 함께 지워진 버전의 수를 알리며, 되돌리면 버전까지 돌아온다', async () => {
+		const other = { id: 'b', name: '다른 글', scene: 'map', sceneVersion: 1, seed: 2, props: { label: '쓰지 않는 글' }, beats: [] };
+		const origin = deckOf('from', [row('a', { takes: [{ id: 'a', name: '지금', use: true }, other] }), row('d')]);
+		for (const way of ['copy', 'move'] as const) {
+			const server = hub(origin, to());
+			const session = await opened(server);
+			const result = await sendSegments(
+				session.actions, { way, ids: ['a'], receiver: await receiverOf(server), place: 'last', redraw: false }, never, server.request
+			);
+			if (result.state !== 'sent') throw new Error(JSON.stringify(result));
+			expect(result.sent.kept).toBe(way === 'move' ? 1 : 0);
+			expect(names(server.read('to'))).toBe('xya');
+			expect(server.files.get('to')).not.toMatch(/takes|쓰지 않는 글/);
+			expect(server.read('from').segments.map(({ id }) => id)).toEqual(way === 'move' ? ['d'] : ['a', 'd']);
+			expect(await undoSent(session.actions, result.sent, server.request)).toEqual({ state: 'done' });
+			expect([server.read('from'), server.read('to')]).toEqual([origin, to()]);
+		}
+	});
+
 	it.each([['쌓인 편집이 있어도', true], ['쌓인 편집이 없어도', false]])(
 		'받는 덱을 다시 읽는 사이에 변경 알림이 오면 %s 요청 하나로 옮긴다', async (_, edited) => {
 			const server = hub(from(), to());

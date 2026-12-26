@@ -1,7 +1,11 @@
 // 편집과 판 1 덱의 읽기·쓰기. 장면 판 올리기와 전환의 짝 판정은 재생 쪽에서 한다.
 export { checkPreview, deckIdIssue, duplicateDeck, openDeckText, validateDeck, type DeckIssueJson, type OpenDeckJson } from './deck.wire.ts';
 export { formatDeck, replaceSegmentProps } from './format.wire.ts';
-export type { BeatJson, DeckJson, JsonObject, JsonValue, SegmentJson, TransitionJson } from './format.wire.ts';
+export type { BeatJson, DeckJson, JsonObject, JsonValue, LookJson, SegmentJson, TakeJson, TransitionJson } from './format.wire.ts';
+export {
+	deckWithTake, keepTake, keptCount, labelTake, lookOf, openedWithoutTakes, partnersOf, removeTake, takeLook, useTakes, withoutTakes,
+	type TakeCode, type TakePartner, type TakeRefusal
+} from './takes.client.ts';
 export type { FieldJson, SceneMetaJson, SceneMetaListJson } from './ports.ts';
 export {
 	applyEdit, copySegments, edit, redo, startHistory, undo,
@@ -17,4 +21,6 @@ export {
 export type { EditorProps, EditorPosition, EditorCommand } from './editor.client.ts';
 export { default as Editor } from './Editor.svelte';
 export { provideEditorPins } from './editor-pins.svelte.ts';
+export { default as TakeChooser } from './TakeChooser.svelte';
+export { provideChooserAddress } from './chooser-address.svelte.ts';
 export { editorNames } from './review-names.client.ts';

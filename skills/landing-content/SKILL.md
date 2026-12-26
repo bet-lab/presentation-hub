@@ -29,6 +29,25 @@ The CLI checks `--server`, then `HUB_SERVER`, then `http://127.0.0.1:3000`. Work
    - Notes arrive together in one commit named `요청 N개 등록`, one file each in `decks/<id>/requests/`. The hub does not call you, so the person pastes a message that lists them. Fix each one, answer it as `presentation-hub-replying-to-requests` describes, then save, check and hand over the same address again.
    - The page states why landing is blocked. For edits on both sides or a conflict, run `hub catchup`, resolve what it reports and hand over again.
 7. Run `hub land` from the worktree. It saves remaining changes and checks the candidate merged with live. The candidate can fail even after a successful experiment check. A rejection by the checks lists up to 20 lines, with segment, path and reason for a deck and only the rule and name for a scene or theme.
+8. Read what `hub land` prints about former looks, described below, before you edit again.
+
+## Former looks kept as versions
+
+When `hub land` or an approval on the comparison page changes the picture of a segment, the hub adds the look that live was using to that segment as a version. Do not copy the old segment or write `takes` by hand for this.
+
+- **Kept:** segments whose scene, props, beats or other visible values changed, and segments whose scene code changed. Editing one function in a shared file only affects scenes that use it. Sync between devices keeps nothing.
+- **Not kept:** new and removed segments, changes to notes or transitions only, a look that is already a version, and changes made only to a theme. Segments with `part` are skipped.
+
+The new look stays in use and the landing is one merge commit. The command prints these lines after the live `HEAD`:
+
+| Line | Meaning |
+| --- | --- |
+| `앞 모습을 버전으로 남긴 슬라이드 · <deck>: <segment>, <segment>` | The former look of each listed segment is now a version. |
+| `앞 모습을 버전으로 남기지 못한 덱 · <deck>: <reason>` | The landing succeeded without versions for that deck. Tell the person. The former look is in `hub deck history <deck>`. |
+| The same line with `앞 모습을 버전으로 더했지만 지금은 그릴 수 없습니다: <reason>` | The version is in the deck, but the current hub cannot draw it. Tell the person the reason. Leave the version in place. |
+| `작업 사본도 라이브에 맞췄습니다. HEAD <commit>` | The command also ran a catchup in your managed worktree. Reread the deck files before editing them. |
+
+**Before you continue in the same experiment, bring those versions into it.** `hub land` does this itself when you run it inside the managed worktree. If you lost the response to a landing, run `hub land` there again. It reports `라이브에 이미 포함되어 있습니다` and updates the worktree when it is behind live. After an approval on the comparison page, a landing by name from another folder or a message that the worktree was not updated, run `hub catchup` first. In a manual worktree, merge live `main`. If you skip this, the comparison page blocks the next approval and `hub land` can report a conflict in `deck.json`. When you resolve one, keep the `takes` from live.
 
 ## Collect and check references
 
@@ -102,6 +121,8 @@ In a managed worktree, `hub catchup` saves first and merges current live into th
 Preview windows and list thumbnails keep the pre-catchup deck. If a restart or watch eviction loses the previous generation, requests return 503. Continue with `hub status` in the worktree. Use the same `hub try <name>` to take it over again if needed.
 
 1. Use paths relative to the worktree root. Remove text conflict markers, edit the file and run `hub resolve decks/forum/deck.json`. Use `--force` only to keep markers intentionally.
+   - A deck also conflicts when a line merge would put an edit into **another version or another segment**, even if no lines overlap. It happens when live switched a segment to another version while the experiment edited it. The catchup merges such a deck again segment by segment. A segment that only one side changed resolves by itself, even if the other side moved it. When both sides changed it and the edits crossed, the markers hold the whole segment from each side. Keep the live segment, which holds the version the user picked, and move your edit into the version you edited: the entry in `takes` with the same `id`, or the segment's own fields if live uses that version. If your segment has no `takes`, the ID of your version is the segment's `take`, or the segment's own `id` when there is no `take`. If live has no version with that ID, live deleted it. Ask whether to drop the edit or add it as a new version. Do not switch the version back.
+   - One pair of markers around the whole deck means that the hub could not merge it by segment, for example because one side is not valid JSON. Start from the live file and repeat your edits in it.
 2. To take one side unchanged, use `hub resolve <path> --ours` for the experiment or `--theirs` for the original live side. Resolve deletions, binaries and renames individually. Resolve again after further edits.
 3. With zero unresolved paths, use `hub save` to create a merge with the original two parents. Check and land again. Edits outside the conflict do not block you. `hub status` lists them and `hub save` commits them with the resolution. To leave the catchup, use `hub catchup --abort`. It restores only the files the merge changed, archives edits found in them and prints how to read them. Other edits and new files stay in place.
 4. When a command stops on listed files, follow its message and repeat the same command. If an incoming `.gitignore` would expose ignored local files, move those files outside the worktree. `hub status` still works while other commands are blocked and shows the reason and the files.
@@ -116,10 +137,10 @@ Preview windows and list thumbnails keep the pre-catchup deck. If a restart or w
 
 | Result | Follow-up |
 | --- | --- |
-| Landed or already included | Verify the reported live `HEAD`. An included experiment needs no further publication. |
+| Landed or already included | Verify the reported live `HEAD`. It differs from your experiment commit when former looks were kept or live had moved. An included experiment needs no further publication. |
 | Server unavailable or version mismatch | Check the running server, address and versions. The CLI stops before sending a landing request. |
 | Repository or commit mismatch | Compare the worktree's repository and latest commit with the server. Keep the checkout checks in place. |
-| Merge or validation failed | Read the lines after the rejection first. For a deck they name, run `hub deck check <id>`. Use `hub catchup` or fix `hub check` errors. For a manual worktree resolve conflicts with live, commit the intended changes and use `./.hub/check` for dependencies, lockfile, scenes, themes, types and media. Follow the deck authoring skill for structure and scene props. Confirm the corrected commit before retrying. |
+| Merge or validation failed | Read the lines after the rejection first. For a deck they name, run `hub deck check <id>`. Use `hub catchup` or fix `hub check` errors. If the rejection names a deck and its segments, a line merge puts edits in the wrong version or segment. In a managed worktree `hub catchup` resolves or marks them. In a manual worktree, merging live into the branch shows **no conflict** for such a deck, so open the named segments afterwards and move your edits to the version and segment they belong to. For a manual worktree resolve conflicts with live, commit the intended changes and use `./.hub/check` for dependencies, lockfile, scenes, themes, types and media. Follow the deck authoring skill for structure and scene props. Confirm the corrected commit before retrying. |
 | Hub server killed while creating an experiment | Once the server is back, repeat the same command: `hub try <name>`, the original `hub restore` command, or `hub sync` for a conflict experiment. The hub rebuilds only what it left behind. If the message names a folder with your changes, move that folder elsewhere and repeat the command. A leftover `<name>-unfinished-<id>` folder is never reused. Check it for your own files before deleting it. If it reports staged changes or an unnamed commit, save them with the Git commands it prints first. For `hub sync` the folder appears in the server log. |
 | Write permission lost while creating an experiment | Preserve the folder and branch and contact the operator. Wait for takeover to finish before editing. `hub try` cannot reinstall shared hooks. |
 | Editor or write permission changed | Keep the worktree, unsaved files, hooks, write markers and interruption records. Preserve `hub-catchup.json` and `hub-restore` in the experiment's Git directory during interrupted catchup, and `hub-save.json` after an interrupted save. Once the operator verifies registration, hooks and editor identity, compare the saved commit and pending changes with `hub status`. |

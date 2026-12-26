@@ -18,6 +18,8 @@ export type ReviewState = {
 	/** 거절당했거나 결과를 모르는 일이다. decks는 요청 목록을 확인할 덱이다. */
 	problem: { lines: string[]; decks: string[] } | null;
 	landed: boolean;
+	/** 합치며 버전으로 남긴 앞 모습과 남기지 못한 까닭이다. 합친 답을 받지 못했으면 비어 있다. */
+	looks: string[];
 };
 type NoteInput = { deck: string; segment: string; number: number; title: string; beat: number | null; text: string };
 /** unsure는 답을 받지 못해 남았는지 모른다는 뜻이고, gone은 실험에서 가리킬 구간을 찾지 못한 글이다. */
@@ -32,7 +34,7 @@ const UNSURE = '합쳤는지 확인하지 못했습니다. 다시 읽은 목록�
 const LOST = '보낸 고칠 점이 저장됐는지 확인하지 못했습니다. 다시 보내기 전에 요청 목록에 같은 글이 있는지 확인하세요.';
 const LONG = '고칠 점이 너무 깁니다. 글을 줄이거나 나눠 보내세요. 쓴 글은 그대로 있습니다.';
 
-export const started: ReviewState = { changes: null, shown: null, reading: false, failure: null, stale: false, doing: null, problem: null, landed: false };
+export const started: ReviewState = { changes: null, shown: null, reading: false, failure: null, stale: false, doing: null, problem: null, landed: false, looks: [] };
 export const approvable = ({ tag, blocks }: ChangesJson) => tag !== '' && !blocks.length;
 /** 장면을 짓는 중이거나 짓지 못했다. 그림은 지금의 파일로 그린 것이 아니다. */
 export const building = ({ blocks }: ChangesJson) => blocks.some(({ code }) => code === 'build');
@@ -212,7 +214,8 @@ export function createReview({ name, base, publish, openEvents, lost = [], reque
 			if (!changes || doing || stale || landed || !approvable(changes)) return;
 			put({ doing: 'land', problem: null });
 			const reply = await post('/api/experiments', { action: 'land', name }, { headers: { 'if-match': changes.tag }, limit: LAND_LIMIT });
-			if (reply?.status === 200 && readLanded(reply.body)) return finish({ landed: true }, false);
+			const looks = reply?.status === 200 ? readLanded(reply.body) : null;
+			if (looks) return finish({ landed: true, looks }, false);
 			if (reply?.status === 412) return finish({ stale: true }, false);
 			const message = readMessage(reply?.body);
 			if (!reply || reply.status >= 500 || !message) {

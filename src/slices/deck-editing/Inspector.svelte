@@ -18,6 +18,7 @@
 	import InspectorChoice from './InspectorChoice.svelte';
 	import InspectorInput from './InspectorInput.svelte';
 	import SegmentFit from './SegmentFit.svelte';
+	import { lookOwner } from './take-view.client.ts';
 
 	let { view, actions, regions, tool, undo, picked = $bindable() }: EditorPart & {
 		regions: number; tool: ElementTool; undo(): void; picked: BoxPick | null;
@@ -113,7 +114,8 @@
 			{#if issue}<Field.Error>{issue}</Field.Error>{/if}
 			<DeckType {view} {actions} />
 		{:else if segment}
-			{#key segment.id}
+			<!-- 쓰는 버전이 바뀌면 칸을 새로 만든다. 쓰던 글이 다른 버전에 들어가지 않고, 적지 못한 글은 따로 남는다. -->
+			{#key lookOwner(segment)}
 				{#if section === 'notes'}
 					<h2 class="font-semibold">발표 노트</h2>
 					<InspectorInput {part} label="구간 노트" multiline value={segment.notes ?? ''}

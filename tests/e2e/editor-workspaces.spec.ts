@@ -161,6 +161,7 @@ test('키보드로 새 실험을 만들고 새 탭에서 편집한 뒤 권한 �
 	await button(work, '라이브에 합치기').click();
 	await button(work, '라이브에 합치기 확인').click();
 	await expect(work.getByText('라이브에 반영했습니다.')).toBeVisible({ timeout: 90_000 });
+	await expect(work.getByText('슬라이드 1장의 앞 모습을 버전으로 남겼습니다.')).toBeVisible();
 	expect(await readFile(join(site.root, DECK_FILE), 'utf8')).toContain('실험의 새 제목');
 	expect(await readFile(join(site.root, DECK_FILE), 'utf8')).toContain('media:' + hash);
 	expect(await readFile(join(site.root, metaPath(hash)))).toEqual(meta);

@@ -1,0 +1,45 @@
+{
+  "v": 1,
+  "id": "deck-shape-take-empty-pair",
+  "title": "받지 않는 버전",
+  "canvas": {
+    "w": 1280,
+    "h": 720
+  },
+  "theme": "default",
+  "segments": [
+    {
+      "id": "one",
+      "scene": "quote-card",
+      "sceneVersion": 1,
+      "seed": 11,
+      "props": {
+        "quote": "물은 낮은 곳으로 흐른다",
+        "accent": "--color-accent",
+        "align": "center"
+      },
+      "beats": [],
+      "takes": [
+        {
+          "id": "a",
+          "name": "글만",
+          "scene": "quote-card",
+          "sceneVersion": 1,
+          "seed": 11,
+          "props": {
+            "quote": "물은 낮은 곳으로 흐른다",
+            "accent": "--color-accent",
+            "align": "left"
+          },
+          "beats": [],
+          "pair": ""
+        },
+        {
+          "id": "b",
+          "name": "한 줄",
+          "use": true
+        }
+      ]
+    }
+  ]
+}

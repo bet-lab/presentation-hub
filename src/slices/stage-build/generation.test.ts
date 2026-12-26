@@ -21,6 +21,7 @@ import {
 	deckNotChosen,
 	embedPage,
 	generationSummary,
+	playerBoot,
 	greeting,
 	readBuildJson,
 	readManifestJson,
@@ -686,7 +687,7 @@ describe('stageScreen', () => {
 	};
 
 	it('편집기는 같은 세대의 필드와 파일을 보존하고 검사를 통과한 미리보기만 넣는다', () => {
-		const current = { generation: { dir: '/somewhere', manifest, themeErrors: [] }, lastBuild: null };
+		const current = { generation: { dir: '/somewhere', manifest, themeErrors: [] }, lastBuild: null, commit: null };
 		const view = editorScreen(current, () => null);
 		expect(view?.generation.sceneMetas.scenes.map((scene) => scene.id)).toEqual(['sample-card', 'title']);
 		expect(view?.generation.scenes.title).toEqual({
@@ -695,8 +696,48 @@ describe('stageScreen', () => {
 		});
 		expect(view?.previews).toEqual({ title: { title: '제목' } });
 		expect(editorScreen(current, () => '입력 오류')?.previews).toEqual({});
-		expect(editorScreen({ generation: null, lastBuild: null }, () => null)).toBeNull();
+		expect(editorScreen({ generation: null, lastBuild: null, commit: null }, () => null)).toBeNull();
 		expect(JSON.stringify(view)).not.toContain('/somewhere');
+	});
+
+	it('커밋에 묶은 장면은 장면 화면과 넣을 장면에 없고, 편집기가 그릴 파일과 선언에는 있다', () => {
+		const commit = '0a'.repeat(20);
+		const pinned = `title@${commit}`;
+		const failedPins = [{ name: `gone@${commit}`, message: '커밋을 찾지 못했습니다.' }];
+		const current = {
+			generation: {
+				dir: '/somewhere', themeErrors: [],
+				manifest: {
+					...manifest, failedPins,
+					scenes: { ...manifest.scenes, [pinned]: { js: 'scenes/title-p.js', css: [], preview: { title: '옛 제목' }, meta: metaOf(pinned) } }
+				}
+			},
+			lastBuild: null, commit
+		};
+		expect(stageScreen(current).generation?.scenes.map(({ id }) => id)).toEqual(['sample-card', 'title']);
+		expect(generationSummary(current).scenes).toEqual(['sample-card', 'title']);
+		const view = editorScreen(current, () => null);
+		expect(view?.previews).toEqual({ title: { title: '제목' } });
+		expect(view?.generation).toMatchObject({ commit, failedPins });
+		expect(view?.generation.scenes[pinned]).toEqual({ js: '/g/0123456789abcdef/scenes/title-p.js', css: [] });
+		expect(view?.generation.sceneMetas.scenes.map(({ id }) => id)).toEqual(['sample-card', 'title', pinned]);
+		// 세대가 묶은 장면을 부르지 않았으면 빈 목록이다
+		expect(editorScreen({ ...current, generation: { dir: '/somewhere', manifest, themeErrors: [] } }, () => null)?.generation.failedPins).toEqual([]);
+	});
+
+	it('발표 문서의 부트 값에는 그 덱의 구간이 쓰는 장면만 싣는다', () => {
+		const pinned = (name: string) => `${name}@${'0a'.repeat(20)}`;
+		const scene = (id: string) => ({ js: `scenes/${id}.js`, css: [], preview: null, meta: metaOf(id) });
+		const scenes = Object.fromEntries(['title', 'sample-card', pinned('title'), pinned('secret')].map((id) => [id, scene(id)]));
+		const opened = {
+			ok: true as const, warnings: [],
+			deck: { title: '덱', theme: 'default', segments: [{ id: 'a', scene: pinned('title') }, { id: 'b', scene: 'title' }, { id: 'c', scene: 'none' }] }
+		};
+		const boot = playerBoot('present', { dir: '/somewhere', manifest: { ...manifest, scenes }, themeErrors: [] }, opened, []);
+		if (!('scenes' in boot)) throw new Error('덱을 연 부트 값이 아니다');
+		expect(Object.keys(boot.scenes)).toEqual(['title', pinned('title')]);
+		expect(boot.sceneMetas.scenes.map(({ id }) => id)).toEqual(['title', pinned('title')]);
+		expect(JSON.stringify(boot)).not.toContain('secret');
 	});
 
 	it('장면을 id 순으로 싣고, 세대 폴더의 경로 없이 /g/<세대 id>/ 아래 주소만 준다', () => {

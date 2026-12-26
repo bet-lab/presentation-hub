@@ -63,7 +63,7 @@ function open(adjust?: AdjustJson[]) {
 	});
 	const actions: EditorActions = {
 		current, commit, cancel: vi.fn(), preview: vi.fn(() => true), select: vi.fn(), choose: vi.fn(), notify: vi.fn(), draft: () => draft, lost: vi.fn(),
-		saved: async () => true, freshId: () => 'x', media: vi.fn(),
+		saved: async () => true, withCommit: (run) => run(), freshId: () => 'x', media: vi.fn(),
 		transfer: vi.fn(), stands: vi.fn(), forget: vi.fn(), unsent: vi.fn()
 	};
 	const tool = createElementTool(actions);

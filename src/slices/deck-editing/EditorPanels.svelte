@@ -1,12 +1,16 @@
 <script lang="ts">
 	import { untrack, type Snippet } from 'svelte';
-	import { AlertTriangle, Check, LoaderCircle, PanelRight, PenLine, Redo2, Undo2 } from '@lucide/svelte';
+	import { PanelRight, Redo2, Undo2 } from '@lucide/svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as Resizable from '$hub-ui/ui/resizable/index.ts';
+	import DeckScreenLink from './DeckScreenLink.svelte';
+	import type { EditorActions } from './editor.client.ts';
 	import type { EditorSnapshot } from './editor-session.client.ts';
+	import SaveStatus from './SaveStatus.svelte';
 
-	let { snapshot, offline, run, pinActive, pinExpanded, past, setPast, outline, stage, details }: {
+	let { snapshot, actions, offline, run, pinActive, pinExpanded, past, setPast, outline, stage, details }: {
 		snapshot: EditorSnapshot;
+		actions: EditorActions;
 		offline: boolean;
 		pinActive: boolean;
 		pinExpanded: boolean;
@@ -20,13 +24,15 @@
 	} = $props();
 
 	let width = $state(0);
+	/** 머리줄의 높이. 휴대폰 폭에서는 두 줄이 된다 */
+	let bar = $state(0);
 	let pane: ReturnType<typeof Resizable.Pane> | undefined = $state();
 	let collapsed = $state(false);
 	const small = $derived(width > 0 && width < 740);
-	const save = $derived(snapshot.save);
-	/** 칸을 떠나지 않은 글이 있으면 앞의 저장이 끝났어도 저장됐다고 하지 않는다. */
-	const label = $derived(offline && save.pending > 0 ? '저장 못 함' : save.label === '저장됨' && snapshot.drafting ? '입력 중' : save.label);
-	const title = $derived((snapshot.view?.peek?.now ?? snapshot.view?.deck)?.title ?? '');
+	const view = $derived(snapshot.view);
+	const title = $derived((view?.peek?.now ?? view?.deck)?.title ?? '');
+	/** 버전이 있는 구간이 있다. 지난 판을 보는 동안에는 지금 판의 것을 고르러 가지 않는다 */
+	const choosable = $derived(!!view && !view.peek && view.deck.segments.some(({ takes }) => takes));
 	const handle = 'z-10 after:w-2 hover:bg-ring focus-visible:bg-ring';
 
 	$effect(() => {
@@ -53,9 +59,9 @@
 	}
 </script>
 
-<div class="panels min-w-0" class:small data-pin-active={pinActive ? true : undefined}>
+<div class="panels min-w-0" class:small style:--editor-bar="{bar}px" data-pin-active={pinActive ? true : undefined}>
 	<!-- 접을 때 높이가 달라지는 본문을 다시 관찰하지 않도록 같은 폭의 머리줄을 잰다. -->
-	<div bind:clientWidth={width} class="bar sticky z-10 flex min-w-0 items-center gap-1 border-b bg-background px-3 py-2">
+	<div bind:clientWidth={width} bind:offsetHeight={bar} class="bar sticky z-10 flex min-w-0 items-center gap-1 border-b bg-background px-3 py-2" class:phone={width > 0 && width < 480}>
 		<h2 class="mr-auto min-w-0 truncate text-sm font-semibold" {title}>{title}</h2>
 		<Button size="icon" variant="ghost" aria-label="되돌리기" title="되돌리기" disabled={pinActive || !snapshot.canUndo} onclick={() => run('undo')}>
 			<Undo2 aria-hidden="true" />
@@ -65,29 +71,17 @@
 		</Button>
 		<Button variant={past ? 'secondary' : 'ghost'} class="relative px-2 after:absolute after:-inset-x-[3px] after:-inset-y-[9px] after:content-['']"
 			aria-pressed={past} data-history-open disabled={pinActive} onclick={togglePast}>이력</Button>
+		{#if view && choosable}
+			<DeckScreenLink {view} {actions} to="versions" segment={view.segment?.takes && view.segment.id} variant="ghost" disabled={pinActive}
+				class="relative px-2 after:absolute after:-inset-x-[3px] after:-inset-y-[9px] after:content-['']" data-choose-takes>버전 고르기</DeckScreenLink>
+		{/if}
 		{#if !small}
 			<Button variant="ghost" size="icon" aria-label={collapsed ? '내용 펼치기' : '내용 접기'} aria-expanded={!collapsed}
 				aria-controls="editor-details" disabled={pinExpanded} title={collapsed ? '내용 펼치기' : '내용 접기'} onclick={toggle}>
 				<PanelRight aria-hidden="true" />
 			</Button>
 		{/if}
-		{#if save.readOnly}
-			<span class="shrink-0 text-2xs text-muted-foreground">읽기 전용</span>
-		{/if}
-		<div id="editor-save-status" role="status" tabindex="-1" data-save-status data-pending={save.pending}
-			class="ml-1 flex shrink-0 items-center gap-2 rounded-md border px-2 py-1 font-semibold focus-visible:ring-2"
-			class:text-warning={label === '저장 못 함'}>
-			{#if label === '저장 중'}
-				<LoaderCircle class="size-4 motion-safe:animate-spin" aria-hidden="true" />
-			{:else if label === '저장 못 함'}
-				<AlertTriangle class="size-4" aria-hidden="true" />
-			{:else if label === '입력 중'}
-				<PenLine class="size-4" aria-hidden="true" />
-			{:else}
-				<Check class="size-4" aria-hidden="true" />
-			{/if}
-			{label}
-		</div>
+		<SaveStatus {snapshot} {offline} />
 		<Button variant="outline" class="relative after:absolute after:-inset-x-[2px] after:-inset-y-[9px] after:content-['']"
 			aria-label="이 자리부터 발표 (새 탭)" title="이 자리부터 발표 (새 탭)" data-present
 			disabled={!!snapshot.view?.peek || !snapshot.view?.deck.segments.length} onclick={() => run('present')}>발표</Button>
@@ -121,6 +115,9 @@
 		grid-template-columns: minmax(0, 1fr);
 	}
 	.bar { top: var(--spacing-bar); }
+	/* 휴대폰 폭에서는 단추가 자리를 다 써 제목이 몇 글자만 남는다. 제목에 한 줄을 준다. */
+	.phone { flex-wrap: wrap; }
+	.phone h2 { flex-basis: 100%; }
 	.scroll { height: 100%; overflow: auto; }
 	/* 작은 폭에서도 같은 칸과 iframe을 그대로 쓴다. 크기를 바꾸며 쓰던 글과 초점이 남는다. */
 	.small { display: block; height: auto; }

@@ -25,6 +25,14 @@ describe('서버의 답', () => {
 		expect(changes.decks[0].segments[0].now).toBeNull();
 	});
 
+	it('버전이 달라진 구간을 읽고 버전의 이름만 받는다', () => {
+		const takes = [{ id: 'a', name: '버전 1', notes: '남긴 노트' }, { id: 'b', name: '버전 2', use: true }];
+		const next = { ...side, segment: { ...segment, takes } };
+		const [found] = changesOf({ ...body, decks: [{ ...deck, segments: [{ ...row, causes: ['takes'], next }] }] }).decks[0].segments;
+		expect(found.next?.segment.takes).toEqual([{ id: 'a', name: '버전 1' }, { id: 'b', name: '버전 2', use: true }]);
+		expect([causeText(found), quiet(found)]).toEqual(['바뀐 구간 · 버전', false]);
+	});
+
 	it('꼴이 틀린 답은 읽지 않는다', () => {
 		for (const wrong of [null, {}, { ...body, tag: undefined }, { ...body, built: undefined }, { ...body, decks: [{ ...deck, segments: [{ ...row, kind: 'other' }] }] }]) {
 			expect(readChanges(wrong)).toBeNull();

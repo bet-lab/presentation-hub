@@ -21,10 +21,10 @@ type JobKey = string | symbol;
 const fail = (status: number, message: string) => new Response(message, { status, headers: { 'cache-control': 'no-store' } });
 const changed = () => fail(409, '그림을 준비하는 동안 입력이 바뀌었습니다.');
 
-/** 목록의 그림에는 세대와 알림 차례가 함께 붙는다. 세대만 붙인 주소는 직접 여는 요청이다. */
+/** 덱 목록의 그림에는 세대와 알림 차례가 함께 붙고, 편집 화면의 그림에는 모습의 이름이 붙는다. 세대만 붙인 주소는 직접 여는 요청이다. */
 function fromList(request: Request): boolean {
 	const query = new URL(request.url).searchParams;
-	return query.has('generation') && query.has('revision');
+	return query.has('look') || (query.has('generation') && query.has('revision'));
 }
 
 async function shoot(input: ThumbnailInput, serveMedia: ServeMedia, withPage: WithPage, signal: AbortSignal) {

@@ -7,8 +7,6 @@ import type { MissingValueJson, PreviewGenerationJson, PreviewState, PreviewTarg
 
 export type EditorPosition = { segment: string; beat: number };
 export type EditorCommand = 'insert' | 'undo' | 'redo' | 'save' | 'addBeat' | 'present' | 'presentAll';
-/** 보이는 그림만 줄을 세워 받게 한다. 돌려준 함수를 불러야 다음 그림이 자리를 얻는다. 라우트가 장면 목록의 것을 건넨다. */
-export type WatchPicture = (image: HTMLImageElement, src: string) => () => void;
 export type EditorProps = {
 	id: string;
 	workspace?: string;
@@ -21,8 +19,9 @@ export type EditorProps = {
 	reconnected: number;
 	library: number;
 	command?: { name: EditorCommand; serial: number } | null;
-	watchPicture: WatchPicture;
 	ondirty?(dirty: boolean): void;
+	/** 화면 자료를 서버에서 새로 읽는다. 끝나면 새 generation이 들어와 있다 */
+	reread?(): Promise<void>;
 };
 
 /** 이력에서 골라 무대와 목록에 보이는 지난 판 */
@@ -64,6 +63,8 @@ export type EditorView = {
 	revision: number;
 	library: number;
 	savedTag: string | null;
+	/** 서버가 그림을 그려 줄 수 있는 덱. 마지막으로 저장을 마친 것이고, 지난 판을 보면 그 판과 커밋이다. 아직 읽지 못했으면 없다 */
+	stored?: { deck: DeckJson; at?: string };
 };
 
 /** 함께 되돌릴 이동. to는 이동하기 전의 이 덱이다 */
@@ -80,6 +81,11 @@ export type EditorActions = {
 	/** 함께 고를 구간을 바꾼다. 덱에 없는 id는 버리고 지금 구간은 늘 넣는다 */
 	choose(ids: readonly string[], target?: PreviewTargetJson, focus?: boolean): void;
 	commit(op: EditJson, target?: PreviewTargetJson, focus?: boolean): boolean;
+	/**
+	 * 지금 그리는 장면 코드의 커밋을 안 뒤에 한다. 장면을 커밋하기 전에 연 화면은 그 뒤의 커밋을 알림으로 받지 못하므로, 모르면 서버에
+	 * 먼저 묻는다. 묻는 동안 이어 누른 것은 누른 차례대로 하고, 묻지 못했으면 하지 않고 알린다
+	 */
+	withCommit(run: () => void): void;
 	/**
 	 * 다른 덱과 함께 바꾸는 요청 하나로 이 덱을 고친다. 저장한 판에서만 시작하고, 도는 동안에는 편집할 수 없다.
 	 * send가 after를 저장한 새 태그를 주면 change가 이력 한 칸이 된다. 되돌릴 때는 이력의 마지막 칸을 되돌린 덱이 to와 같아야 보내고,

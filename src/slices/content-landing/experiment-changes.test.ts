@@ -53,6 +53,19 @@ describe('바뀐 구간', () => {
 		expect(brief(compare({ base, now: base, next: deck({ ...a, ...more }) }))).toEqual([['a', 'changed', cause, false]]);
 	});
 
+	it('버전만 달라진 구간은 까닭이 버전 하나이고, 답에는 버전의 이름만 싣는다', () => {
+		const used = { id: 'now', name: '지금 것', use: true };
+		const kept = (notes: string) => ({ id: 'old', name: '옛것', scene: 'marker', props: {}, beats: [], notes });
+		const versioned = (notes: string, more: object = {}) => deck(segment('a', { takes: [kept(notes), used], ...more }));
+		const base = versioned('표식 하나');
+		const found = compare({ base, now: base, next: versioned('표식 둘') });
+		expect(brief(found)).toEqual([['a', 'changed', 'takes', false]]);
+		expect(JSON.stringify(found)).not.toMatch(/표식|marker/);
+		expect(found?.segments[0].next?.segment.takes).toEqual([{ id: 'old', name: '옛것' }, used]);
+		expect(brief(compare({ base, now: base, next: versioned('표식 하나', { props: { title: '새 글' } }) }))).toEqual([['a', 'changed', 'props', false]]);
+		expect(brief(compare({ base, now: base, next: versioned('표식 둘', { notes: '말' }) }))).toEqual([['a', 'changed', 'notes,takes', false]]);
+	});
+
 	it('멈춤점의 노트는 노트의 변경이다', () => {
 		const base = deck(segment('a', { beats: [{ at: 1, notes: '앞' }] }));
 		expect(brief(compare({ base, now: base, next: deck(segment('a', { beats: [{ at: 1, notes: '뒤' }] })) })))
@@ -83,6 +96,17 @@ describe('바뀐 구간', () => {
 		const themed = compare({ base, now: base, next: base }, touch('themes', ['plain']));
 		expect(themed?.theme).toBe(true);
 		expect(brief(themed)).toEqual([['a', 'changed', 'theme', false], ['b', 'changed', 'theme', false]]);
+	});
+
+	it('커밋에 묶은 장면을 쓰는 구간은 그 장면의 지금 코드를 고쳐도 그대로다', () => {
+		const pinned = `chart@${'0a'.repeat(20)}`;
+		const base = deck(a, segment('b', { scene: pinned }), segment('c', { scene: 'chart' }));
+		// 라이브도 다르게 고쳤어도 묶은 장면의 그림은 정해져 있으므로 막지 않는다
+		expect(brief(compare({ base, now: base, next: base }, touch('scenes', ['chart'], ['chart'])))).toEqual([['c', 'changed', 'code', true]]);
+		// 어느 모습이 되는지는 합친 뒤의 이름으로 본다
+		const freed = deck(a, segment('b', { scene: 'chart' }), segment('c', { scene: pinned }));
+		expect(brief(compare({ base, now: base, next: freed }, touch('scenes', ['chart']))))
+			.toEqual([['b', 'changed', 'scene,code', false], ['c', 'changed', 'scene', false]]);
 	});
 
 	it('장면 코드만 바뀐 구간을 라이브에서 지웠으면 합친 뒤에도 없으므로 뺀다', () => {

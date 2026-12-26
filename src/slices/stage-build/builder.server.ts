@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
-import { dirname, join, relative, resolve } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import type { InlineConfig, Logger, Plugin, Rolldown } from 'vite';
 import { bakeCode } from './bake-code.server.ts';
@@ -25,6 +25,7 @@ import { withGenerationJob } from './generation-use.server.ts';
 import { checkContentPackage, declaredPackages, ensureInstalled } from './content-package.server.ts';
 import {
 	ContentPackage,
+	ContentScenes,
 	Detail,
 	DrawingSignatures,
 	FsPath,
@@ -34,6 +35,7 @@ import {
 	Manifest,
 	SceneName,
 	ThemeName,
+	TrackedPath,
 	type DrawingSignaturesJson,
 	type ManifestJson
 } from './generation.values.ts';
@@ -48,12 +50,16 @@ import {
 	type PathScopeJson,
 	type BuildRequestJson
 } from './generation.wire.ts';
+import { pinOf, type FailedPinJson } from './pinned-scene.values.ts';
+import { capturePins, copiedFiles, mayUse, neededPins, pinKeys, readPins, withoutIgnored, type NeededPin } from './pinned-scenes.server.ts';
+import { machineTrouble, twice } from './machine-trouble.server.ts';
 import type { ListScenes, SceneListJson, ThemeContractJson } from './ports.ts';
 import { pathScopeOf, withSnapshotRoots } from './path-scope.server.ts';
 import { checkSceneCss } from './scene-css.server.ts';
-import { evaluateSceneMetas, metaBuild } from './scene-meta.server.ts';
+import { evaluateSceneMetas, metaBuild, type SceneMetaFailure } from './scene-meta.server.ts';
 import { sceneEntryId, sceneGuard, sceneIdOfFacade, SINGLE_ENTRY, type SceneRootJson, type SingleEntry } from './resolve-plugin.server.ts';
-import { captureSources, checkSceneIds, findForbiddenApis, generationId, sceneInputs, sceneOfFile, snapshotRoots, sourceDigest, type SourceSnapshot } from './scene-source.server.ts';
+import { captureSources, checkSceneIds, findForbiddenApis, generationId, sameSources, sceneInputs, sceneOfFile, snapshotRoots, sourceDigest, type SourceSnapshot, type TrackedFile } from './scene-source.server.ts';
+import { sheetText } from './style-refs.server.ts';
 import { SCENE_COMPILER_OPTIONS, sceneDynamicOptions } from './svelte-options.server.ts';
 import { checkThemes, listThemes, themeMetadata, writeThemes, type PassedTheme, type ThemeFile } from './theme-build.server.ts';
 
@@ -80,6 +86,8 @@ type Prepared = {
 	roots: SceneRootJson[];
 	/** 같은 소스라도 빌드마다 자리가 다를 수 있는 폴더(사본, 내용 폴더, 내용의 설치 폴더). 서명과 CSS 클래스 이름에는 그 안의 경로만 넣는다 */
 	folders: string[];
+	/** 이 세대에 드는 커밋에 묶은 장면. 꺼내서 scenes 에 더하는 것은 묶기 직전이다(withPins) */
+	pins: { repository: string; needed: NeededPin[] };
 };
 
 const PLAYER_DIR = join('src', 'apps', 'player');
@@ -154,13 +162,15 @@ async function prepare(
 	themeContract: ThemeContractJson | null,
 	log: BuildLog,
 	skipped: SkippedJson[],
-	isolatedInstall: boolean
+	{ isolatedInstall, pins }: BuildRequestJson
 ): Promise<Prepared | BuildRejected> {
 	const declared = await checkContentPackage(snapshot.content);
 	if (declared.length > 0) return new BuildRejected(declared);
-	const installed = await ensureInstalled(contentRoot, snapshot.content, log, isolatedInstall);
+	const installed = await ensureInstalled(contentRoot, snapshot.content, log, isolatedInstall === true);
 	if (installed !== null) return new BuildRejected([installed]);
 
+	// 사본에 넣지 못한 장면 파일(끊긴 링크 등). 묶은 장면과 견줄 때 저장한 폴더를 바로 읽는 감시와 같은 답을 내게 한다
+	const left = skipped.flatMap(({ root, path }): [string, null][] => (root === 'content' ? [[path.split(sep).join('/'), null]] : []));
 	const hubScenes = join(snapshot.hub, 'src', 'scenes');
 	const contentScenes = join(snapshot.content, 'scenes');
 	const listed = await listScenes({ hubScenes, contentScenes });
@@ -202,6 +212,16 @@ async function prepare(
 	}
 	if (rejections.length > 0) return new BuildRejected(rejections);
 
+	const wanted = pins ?? await readPins(contentRoot);
+	const files = snapshot.files.flatMap(({ path, target, bytes }): [string, Uint8Array | null][] =>
+		path.root instanceof ContentScenes ? [[path.path, target === undefined || target === path.path ? bytes : null]] : []);
+	const current = (ignored?: ReadonlySet<string>) => copiedFiles([...files, ...left].filter(([path]) => !ignored?.has(path.normalize('NFC'))));
+	// 후보의 사본에는 저장소가 없고 무시한 파일도 없다
+	const ownFiles = wanted.kept.length > 0 && await realOrSame(wanted.repository) === contentRoot
+		? withoutIgnored(contentRoot, mayUse(files.flatMap(([path, bytes]) => (bytes ? [[path, bytes]] : []))), current)
+		: current();
+	const needed = await neededPins(wanted, ownFiles, async (id) => scenes.some((scene) => scene.id === id && scene.root === 'hub'));
+
 	const contentInstall = await realOrSame(join(contentRoot, 'node_modules'));
 	return {
 		hubRoot,
@@ -226,8 +246,142 @@ async function prepare(
 				declared: await declaredPackages(snapshot.content)
 			}
 		],
-		folders: [dirname(snapshot.hub), contentRoot, contentInstall]
+		folders: [dirname(snapshot.hub), contentRoot, contentInstall],
+		pins: { repository: wanted.repository, needed }
 	};
+}
+
+// ---------- 커밋에 묶은 장면 ----------
+
+/** 사본 폴더에서 커밋마다의 장면을 두는 자리 */
+const PINNED_DIR = 'pinned';
+const isPinned = (scene: { id: string }): boolean => pinOf(scene.id) !== null;
+const sceneOf = (rejection: Rejection): string => ('scene' in rejection ? rejection.scene?.text ?? '' : '');
+
+const failedPin = (name: string, rejections: readonly Rejection[], scope: PathScopeJson): FailedPinJson => {
+	const [first, ...rest] = rejectionsJson(rejections, scope).map((error) => error.message);
+	return { name, message: `${first ?? '까닭을 알 수 없다.'}${rest.length > 0 ? ` (같은 장면에서 ${rest.length}건 더)` : ''}` };
+};
+
+/**
+ * 묶은 장면을 커밋에서 꺼내 지금 장면 뒤에 더한다. 지금 장면과 같은 정적 검사를 저마다 거치고, 걸린 것은 그것만 뺀다.
+ * 들어올 때의 허브에서는 통과했어도 그 뒤 장면 계약이 달라졌을 수 있다.
+ */
+async function withPins(
+	prepared: Prepared,
+	pins: readonly NeededPin[],
+	themeContract: ThemeContractJson | null,
+	scope: PathScopeJson
+): Promise<{ prepared: Prepared; failed: FailedPinJson[] }> {
+	const missing = pins.flatMap(({ name, problem }) => (problem === null ? [] : [{ name, message: problem }]));
+	const found = pins.filter((pin) => pin.problem === null);
+	const content = prepared.roots.at(-1);
+	if (found.length === 0 || content === undefined) return { prepared, failed: missing };
+	const sources = new Map(prepared.snapshot.sources);
+	const captured = await capturePins({
+		pins: found, repository: prepared.pins.repository, sources, install: join(content.original, 'node_modules'),
+		dir: join(dirname(prepared.snapshot.hub), PINNED_DIR), packageJson: await readFile(join(content.packageDir, 'package.json'))
+	});
+	const failed = [...missing, ...captured.failed];
+	const scenes: SceneJson[] = [];
+	for (const scene of captured.scenes) {
+		const forbidden = await findForbiddenApis([scene], sources);
+		const rejections: Rejection[] = [
+			...forbidden.rejections,
+			...forbidden.unreadable.map(({ text }) => new CompileFailed(Detail.of(`Svelte 파일을 읽지 못했다: ${text}`), SceneName.of(scene.id))),
+			// 선언의 id 는 폴더 이름과 견준다
+			...await checkSceneIds([{ id: pinOf(scene.id)?.scene ?? scene.id, dir: scene.dir }]),
+			...(themeContract === null ? [] : await checkSceneCss([scene], sources, themeContract))
+		];
+		if (rejections.length > 0) failed.push(failedPin(scene.id, rejections, scope));
+		else scenes.push(scene);
+	}
+	return {
+		failed,
+		prepared: {
+			...prepared,
+			snapshot: { ...prepared.snapshot, sources },
+			scenes: [...prepared.scenes, ...scenes],
+			roots: [...prepared.roots, ...captured.packages.map((packageDir) => ({
+				...content, packageDir, sceneRoot: join(packageDir, 'scenes')
+			}))]
+		}
+	};
+}
+
+const without = (scenes: readonly SceneJson[], failed: readonly FailedPinJson[]): SceneJson[] =>
+	scenes.filter(({ id }) => !failed.some(({ name }) => name === id));
+
+/**
+ * 묶은 장면 때문에 묶기가 실패하면 그것만 빼고 다시 묶는다. 지금 장면의 잘못이면 그대로 거절한다.
+ * 묶는 쪽은 처음 만난 오류 하나만 알린다. 오류가 가리킨 장면은 그것만 따로 묶어 확인하고, 가리키지 않으면 반씩 나눠 찾는다.
+ * 여기서 뺀 장면은 세대에 실패로 남아 같은 입력으로는 다시 지어지지 않는다. 그래서 따로 묶어도 실패한 것만 뺀다.
+ * pack 과 probe 는 기기의 사정으로 실패하면 던진다. 그때는 어느 장면도 빼지 않는다.
+ */
+async function withoutBroken<T extends object>(
+	prepared: Prepared,
+	scope: PathScopeJson,
+	pack: (prepared: Prepared) => Promise<T | BuildRejected>,
+	probe: (prepared: Prepared) => Promise<unknown>
+): Promise<{ packed: T; prepared: Prepared; failed: FailedPinJson[] } | BuildRejected> {
+	const ownFault = ({ rejections }: BuildRejected): boolean =>
+		rejections.some((rejection) => sceneOf(rejection) !== '' && pinOf(sceneOf(rejection)) === null);
+	/** 오류가 가리킨 장면 가운데 따로 묶어도 실패하는 것 */
+	const confirm = async ({ rejections }: BuildRejected, group: readonly SceneJson[]): Promise<FailedPinJson[]> => {
+		const named = new Set(rejections.map(sceneOf));
+		const found: FailedPinJson[] = [];
+		for (const scene of group.filter(({ id }) => named.has(id))) {
+			const alone = await probe({ ...prepared, scenes: [scene] });
+			if (alone instanceof BuildRejected) found.push(failedPin(scene.id, alone.rejections, scope));
+		}
+		return found;
+	};
+	/** 묶은 장면만 모은 무리에서 깨진 것을 모두 찾는다. 함께일 때만 실패하는 무리에서는 하나도 나오지 않는다 */
+	const search = async (group: SceneJson[]): Promise<FailedPinJson[]> => {
+		if (group.length === 0) return [];
+		const tried = await probe({ ...prepared, scenes: group });
+		if (!(tried instanceof BuildRejected)) return [];
+		if (group.length === 1) return group.map(({ id }) => failedPin(id, tried.rejections, scope));
+		const found = await confirm(tried, group);
+		if (found.length > 0) return [...found, ...await search(without(group, found))];
+		const half = Math.ceil(group.length / 2);
+		return [...await search(group.slice(0, half)), ...await search(group.slice(half))];
+	};
+
+	const failed: FailedPinJson[] = [];
+	let rest = prepared;
+	let packed = await pack(rest);
+	for (let first = true; packed instanceof BuildRejected; first = false) {
+		const pins = rest.scenes.filter(isPinned);
+		if (pins.length === 0 || ownFault(packed)) return packed;
+		// 깨진 것은 대개 하나다. 가리킨 것만 빼고 다시 묶어 보고, 또 실패하면 남은 것에서 모두 찾는다
+		const broken = await confirm(packed, pins);
+		if (!first || broken.length === 0) broken.push(...await search(without(pins, broken)));
+		if (broken.length === 0) {
+			// 따로는 모두 묶인다. 한때의 실패였는지 전부를 다시 묶어 본다
+			const again = await pack(rest);
+			if (!(again instanceof BuildRejected)) return { packed: again, prepared: rest, failed };
+			if (ownFault(again)) return again;
+			// 함께는 묶을 수 없다. 어느 것의 잘못인지 가릴 수 없어 지금 장면을 지키는 쪽을 고른다
+			broken.push(...pins.map(({ id }) => failedPin(id, again.rejections, scope)));
+		}
+		failed.push(...broken);
+		rest = { ...rest, scenes: without(rest.scenes, broken) };
+		packed = await pack(rest);
+	}
+	return { packed, prepared: rest, failed };
+}
+
+/**
+ * 다시 해도 기기의 사정으로 실패했으면 이번 빌드만 거절한다. 세대를 남기지 않으므로 앞 세대가 그대로 쓰이고, 다음 저장이 다시 짓는다.
+ */
+async function orRejected<T>(work: () => Promise<T>): Promise<T | BuildRejected> {
+	try {
+		return await work();
+	} catch (error) {
+		if (!machineTrouble(error)) throw error;
+		return new BuildRejected([new CompileFailed(Detail.of(`기기의 사정으로 빌드를 마치지 못했다. 다시 저장하면 새로 짓는다. ${errorText(error)}`))]);
+	}
 }
 
 // ---------- 허브 판 ----------
@@ -253,14 +407,16 @@ async function hubVersion(hubRoot: string): Promise<string> {
 	}
 }
 
-/** 감시 빌드와 굽기가 같은 사본에 같은 세대 id 를 매긴다. */
-export async function snapshotId(prepared: Pick<Prepared, 'hubRoot' | 'snapshot'>, bake: string) {
-	return generationId(`render-v5:${bake}:${await hubVersion(prepared.hubRoot)}`, prepared.snapshot.files);
+/** 감시 빌드와 굽기가 같은 사본에 같은 세대 id 를 매긴다. pins 는 넣을 묶은 장면의 열쇠(pinKeys)다 */
+export async function snapshotId(prepared: Pick<Prepared, 'hubRoot' | 'snapshot'>, bake: string, pins: readonly string[] = []) {
+	return generationId(
+		`render-v5:${bake}:${await hubVersion(prepared.hubRoot)}${pins.length > 0 ? `:pins:${pins.join(',')}` : ''}`, prepared.snapshot.files
+	);
 }
 
 async function buildIdentity(prepared: Prepared) {
 	const bake = await bakeCode(prepared.hubRoot);
-	return { id: await snapshotId(prepared, bake), bake };
+	return { id: await snapshotId(prepared, bake, pinKeys(prepared.pins.needed)), bake };
 }
 
 // ---------- Vite ----------
@@ -293,6 +449,7 @@ const viteLogger = (log: BuildLog): Logger => {
 
 type ViteContext = {
 	modules?: Map<string, Set<string>>;
+	styles?: Map<string, Set<string>>;
 	prepared: Prepared;
 	cacheDir: string;
 	log: BuildLog;
@@ -322,6 +479,7 @@ async function viteConfig(ctx: ViteContext, rejected: Rejection[]): Promise<Inli
 		roots,
 		sources: ctx.prepared.snapshot.sources,
 		modules: ctx.modules,
+		styles: ctx.styles,
 		scenes: scenes.map((s) => ({ id: s.id, dir: s.dir, entry: s.entry })),
 		single: ctx.single,
 		meta: ctx.meta,
@@ -449,6 +607,72 @@ function themeSignature(theme: PassedTheme): [string, string] {
 	return [theme.id, signature];
 }
 
+/** 묶은 장면마다 실제로 쓴 파일. 커밋 폴더의 경로를 지금 내용의 같은 경로로 적어, 지금 장면이 쓴 파일과 바로 견준다 */
+function pinnedSources(prepared: Prepared, modules: ReadonlyMap<string, Set<string>>): Map<string, TrackedFile[]> {
+	const found = new Map<string, TrackedFile[]>(prepared.scenes.filter(isPinned).map(({ id }) => [id, []]));
+	for (const { packageDir, sceneRoot } of prepared.roots.filter((root) => root.packageDir !== prepared.snapshot.content)) {
+		for (const [file, owners] of modules) {
+			const bytes = prepared.snapshot.sources.get(file);
+			const path = bytes && file.startsWith(sceneRoot + sep) ? TrackedPath.parse('content', relative(packageDir, file)) : null;
+			if (bytes && path) for (const owner of owners) found.get(owner)?.push({ path, bytes });
+		}
+	}
+	return found;
+}
+
+/** 견줄 때 주석과 빈칸을 빼는 시트. 나머지(전처리기의 시트와 그림)는 바이트로 견준다 */
+const PLAIN_SHEET = /\.(?:css|pcss|postcss)$/;
+
+/**
+ * 함께 실을 수 없는 묶은 장면. .css 의 클래스는 문서 전체에 닿으므로, 같은 파일을 다른 내용으로 부르는 두 장면은 서로의 그림을 바꾼다.
+ * 지금 장면의 것을 지키고, 지금 장면이 부르지 않는 파일은 이름이 앞선 묶은 장면의 것을 지킨다. 같은 장면의 두 모습은 클래스 이름을
+ * 함께 쓰므로 한쪽만 부르는 파일이 있어도 겹친 것으로 본다. names 는 한 문서에 실을 장면이다
+ */
+function styleClashes(prepared: Prepared, styles: ReadonlyMap<string, ReadonlySet<string>>, names: readonly string[]): FailedPinJson[] {
+	/** 내용 폴더 기준의 이름과 견줄 글. 커밋 폴더의 파일도 지금 내용의 같은 이름이 되고, 허브의 파일은 src/ 로 갈린다 */
+	const sheets = (name: string) => new Map([...styles.get(name) ?? []].flatMap((file): [string, string][] => {
+		const bytes = prepared.snapshot.sources.get(file);
+		const root = prepared.roots.find(({ sceneRoot }) => file.startsWith(sceneRoot + sep));
+		return bytes && root ? [[
+			relative(root.packageDir, file).split(sep).join('/').normalize('NFC'),
+			PLAIN_SHEET.test(file) ? sheetText(bytes.toString('utf8')) : digest(bytes)
+		]] : [];
+	}));
+	const base = new Map<string, { text: string; owner: string }>();
+	const looks = new Map<string, { owner: string; files: Map<string, string> }>();
+	const failed: FailedPinJson[] = [];
+	for (const name of [...names.filter((name) => pinOf(name) === null), ...names.filter((name) => pinOf(name) !== null).sort()]) {
+		const [scene, files] = [pinOf(name)?.scene ?? name, sheets(name)];
+		const look = looks.get(scene);
+		// 겹친 파일과 그 파일을 지킨 장면
+		const clashes = new Map([...files].flatMap(([file, text]): [string, string][] => {
+			const kept = base.get(file);
+			return kept && kept.text !== text ? [[file, kept.owner]] : [];
+		}));
+		if (look) for (const file of new Set([...files.keys(), ...look.files.keys()])) {
+			if (files.get(file) !== look.files.get(file)) clashes.set(file, look.owner);
+		}
+		if (pinOf(name) === null || clashes.size === 0) {
+			for (const [file, text] of files) if (!base.has(file)) base.set(file, { text, owner: name });
+			if (!look) looks.set(scene, { owner: name, files });
+			continue;
+		}
+		const owners = [...new Set(clashes.values())];
+		const others = owners.map((owner) => {
+			const pin = pinOf(owner);
+			if (pin === null) return owner === scene ? '지금 장면' : `지금 장면 ${owner}`;
+			return `${pin.scene === scene ? '같은 이름의 다른 묶은 장면' : `묶은 장면 ${pin.scene}`}(커밋 ${pin.commit.slice(0, 12)})`;
+		});
+		failed.push({
+			name,
+			message: `이 장면이 부르는 .css 파일이 ${others.join(', ')}의 것과 다릅니다(${[...clashes.keys()].sort().join(', ')}). ` +
+				'.css 의 클래스는 문서 전체에 닿아 함께 그릴 수 없습니다. 스타일을 Scene.svelte 의 <style> 로 옮기면 그 뒤의 모습부터 남길 수 있습니다.',
+			...(owners[0] !== undefined && owners.every((owner) => pinOf(owner) !== null) && { against: owners[0] })
+		});
+	}
+	return failed;
+}
+
 type Collected = { digests: Map<string, string>; code: Map<string, string | null>; player: ManifestJson['player'] | null; scenes: Map<string, { js: string; css: string[] }> };
 
 // 출력 묶음에서 플레이어와 장면마다의 파일 이름을 모은다
@@ -471,36 +695,66 @@ const collectPlugin = (playerHtml: string, folders: readonly string[], into: Col
 // 세대의 임시 폴더 안에서 메타 묶음을 쓰는 자리. 세대 폴더로 이름을 바꾸기 전에 지운다
 const META_DIR = '.scene-meta';
 
+type SceneMetas = Map<string, SceneMetaListJson['scenes'][number]>;
+
 /**
  * 장면마다 scene.ts 의 선언을 평가해 장면 메타를 얻는다. 세대와 같은 플러그인(같은 import 판정, 같은 스냅샷)으로
  * 메타 묶음을 만들고 별도 프로세스에서 부른다. 평가하지 못한 장면과 꼴이 틀린 선언은 scene-definition 으로 모두 거절한다.
+ * 커밋에 묶은 장면은 실패한 것만 빼고 그 까닭을 돌려준다.
  */
 async function sceneMetas(
-	prepared: Prepared,
+	all: Prepared,
 	cacheDir: string,
 	log: BuildLog,
-	dir: string
-): Promise<Map<string, SceneMetaListJson['scenes'][number]> | BuildRejected> {
+	dir: string,
+	scope: PathScopeJson
+): Promise<{ metas: SceneMetas; failed: FailedPinJson[] } | BuildRejected> {
 	const vite = await import('vite');
-	const rejected: Rejection[] = [];
-	const base = await viteConfig({ prepared, cacheDir, log, meta: true }, rejected);
-	const entries: Record<string, string> = {};
-	for (const scene of prepared.scenes) entries[scene.id] = sceneEntryId(scene.id);
-	try {
-		// 장면이 하나도 없으면 묶을 것이 없다
-		if (prepared.scenes.length > 0) await vite.build({ ...base, build: { ...base.build, ...metaBuild(dir, entries) } });
-		else await mkdir(dir, { recursive: true });
-	} catch (error) {
-		return new BuildRejected(rejected.length > 0 ? rejected : [compilerError(error, prepared.scenes)]);
+	const pack = async (prepared: Prepared, out = dir): Promise<{ done: true } | BuildRejected> => {
+		const rejected: Rejection[] = [];
+		const base = await viteConfig({ prepared, cacheDir, log, meta: true }, rejected);
+		const entries: Record<string, string> = {};
+		for (const scene of prepared.scenes) entries[scene.id] = sceneEntryId(scene.id);
+		try {
+			// 장면이 하나도 없으면 묶을 것이 없다
+			if (prepared.scenes.length > 0) await vite.build({ ...base, build: { ...base.build, ...metaBuild(out, entries) } });
+			else await mkdir(out, { recursive: true });
+			return { done: true };
+		} catch (error) {
+			if (machineTrouble(error)) throw error;
+			return new BuildRejected(rejected.length > 0 ? rejected : [compilerError(error, prepared.scenes)]);
+		}
+	};
+	const packed = await withoutBroken(
+		all, scope, (prepared) => twice(() => pack(prepared)), (prepared) => twice(() => pack(prepared, `${dir}-probe`))
+	);
+	await rm(`${dir}-probe`, { recursive: true, force: true });
+	if (packed instanceof BuildRejected) return packed;
+	const { prepared, failed } = packed;
+	const metas: SceneMetas = new Map();
+	const evaluate = async (ids: readonly string[]): Promise<SceneMetaFailure[]> => {
+		const result = await evaluateSceneMetas(dir, ids);
+		for (const [id, meta] of result.metas) metas.set(id, meta);
+		return result.ok ? [] : result.failures;
+	};
+	const invalid = ({ scene, detail }: SceneMetaFailure) => new SceneDefinitionInvalid(SceneName.of(scene), Detail.of(detail));
+	let ids = prepared.scenes.map((scene) => scene.id);
+	for (;;) {
+		const failures = await evaluate(ids);
+		if (failures.length === 0) return { metas, failed };
+		const own = failures.filter(({ scene }) => pinOf(scene) === null);
+		if (own.length > 0) return new BuildRejected(own.map(invalid));
+		for (const failure of failures) {
+			// 끊긴 것만으로는 장면의 잘못인지 모른다. 그 장면만 새 제한 시간으로 다시 평가한다. 혼자서도 결과를 남기지 못했으면
+			// 바로 이어서 장면 없이 평가해 본다. 그것이 되면 프로세스를 죽이는 장면이고, 안 되면 기기의 사정이다
+			const [last] = failure.cause === 'scene' ? [failure] : await evaluate([failure.scene]);
+			if (last?.cause === 'process' && !(await evaluateSceneMetas(dir, [])).ok) return new BuildRejected([invalid(last)]);
+			if (last) failed.push(failedPin(last.scene, [invalid(last)], scope));
+		}
+		// 끝나지 않은 장면 뒤의 것은 아직 평가하지 못했다
+		ids = ids.filter((id) => !metas.has(id) && !failed.some(({ name }) => name === id));
+		if (ids.length === 0) return { metas, failed };
 	}
-	const result = await evaluateSceneMetas(
-		dir,
-		prepared.scenes.map((scene) => scene.id)
-	);
-	if (result.ok) return result.metas;
-	return new BuildRejected(
-		result.failures.map((failure) => new SceneDefinitionInvalid(SceneName.of(failure.scene), Detail.of(failure.detail)))
-	);
 }
 
 /** 세대 폴더들이 놓이는 곳. 세대 파일을 내주는 serve.server.ts 도 같은 자리를 본다 */
@@ -567,27 +821,32 @@ const built = (id: string, dir: string, manifest: ManifestJson, drawing?: Drawin
  * themes 는 테마 정적 검사를 통과한 테마다. 걸린 테마는 세대에 넣지 않는다.
  */
 async function writeGeneration(
-	prepared: Prepared,
+	current: Prepared,
 	themes: readonly PassedTheme[],
 	id: string,
 	bake: string,
 	cacheDir: string,
-	log: BuildLog
-): Promise<Built | BuildRejected | AsyncCss> {
+	log: BuildLog,
+	themeContract: ThemeContractJson,
+	scope: PathScopeJson
+): Promise<Built | BuildRejected> {
 	const vite = await import('vite');
 	const gens = generationsDir(cacheDir);
 	await mkdir(gens, { recursive: true });
 	const tmp = await mkdtemp(join(gens, `.tmp-${id}-`));
 	try {
-		const playerHtml = await realOrSame(join(prepared.hubRoot, PLAYER_DIR, PLAYER_HTML));
-		const input: Record<string, string> = { [PLAYER_INPUT]: playerHtml };
-		for (const scene of prepared.scenes) input[scene.id] = sceneEntryId(scene.id);
-		const sources = dirname(prepared.snapshot.hub);
-		const pack = async (marked: boolean) => {
+		const pinned = await withPins(current, current.pins.needed, themeContract, scope);
+		const playerHtml = await realOrSame(join(current.hubRoot, PLAYER_DIR, PLAYER_HTML));
+		const sources = dirname(current.snapshot.hub);
+		/** probe 는 묶은 장면 하나가 묶이는지만 본다. 파일을 쓰지 않는다 */
+		const packOnce = async (prepared: Prepared, marked: boolean, probe: boolean) => {
+			const input: Record<string, string> = probe ? {} : { [PLAYER_INPUT]: playerHtml };
+			for (const scene of prepared.scenes) input[scene.id] = sceneEntryId(scene.id);
 			const rejected: Rejection[] = [];
 			const modules = new Map<string, Set<string>>();
+			const styles = new Map<string, Set<string>>();
 			const texts = new Map<string, string>();
-			const base = await viteConfig({ prepared, cacheDir, log, modules, marked: texts }, rejected);
+			const base = await viteConfig({ prepared, cacheDir, log, modules, styles, marked: texts }, rejected);
 			const asyncCss: AsyncCss[] = [];
 			const collected: Collected = { digests: new Map(), code: new Map(), player: null, scenes: new Map() };
 			try {
@@ -600,6 +859,7 @@ async function writeGeneration(
 					build: {
 						...base.build,
 						outDir: tmp,
+						write: !probe,
 						emptyOutDir: true,
 						sourcemap: 'hidden',
 						reportCompressedSize: false,
@@ -619,32 +879,50 @@ async function writeGeneration(
 					}
 				});
 			} catch (error) {
-				if (asyncCss[0]) return asyncCss[0];
+				if (machineTrouble(error)) throw error;
+				if (asyncCss[0]) return new BuildRejected([asyncCss[0]]);
 				if (rejected.length > 0) return new BuildRejected(rejected);
 				return { error };
 			}
-			return { collected, modules };
+			return { collected, modules, styles };
 		};
-		// 오류가 인용한 줄에 끼워 넣은 표시가 있으면 적힌 글과 칸 번호가 원본과 다르다. 표시 없이 다시 묶어 원래 오류를 낸다
-		let packed = await pack(true);
-		if ('error' in packed && hasMark(errorText(packed.error))) packed = await pack(false);
-		if ('error' in packed) return new BuildRejected([compilerError(packed.error, prepared.scenes)]);
-		if (!('collected' in packed)) return packed;
-		const { collected, modules } = packed;
+		const pack = async (prepared: Prepared, probe = false) => {
+			// 오류가 인용한 줄에 끼워 넣은 표시가 있으면 적힌 글과 칸 번호가 원본과 다르다. 표시 없이 다시 묶어 원래 오류를 낸다
+			let packed = await packOnce(prepared, true, probe);
+			if ('error' in packed && hasMark(errorText(packed.error))) packed = await packOnce(prepared, false, probe);
+			return 'error' in packed ? new BuildRejected([compilerError(packed.error, prepared.scenes)]) : packed;
+		};
+		const packed = await withoutBroken(pinned.prepared, scope, (one) => twice(() => pack(one)), (one) => twice(() => pack(one, true)));
+		if (packed instanceof BuildRejected) return packed;
+		const { collected, modules, styles } = packed.packed;
+		const inputs = sceneInputs(current.snapshot, modules);
+		const pinnedInputs = pinnedSources(packed.prepared, modules);
+		// 앞에서는 닿을 수 있는 폴더를 넉넉히 견주었다. 실제로 쓴 파일이 지금 장면과 모두 같으면 지금 장면으로 그린다
+		const samePins = current.pins.needed.flatMap(({ name, written }) => {
+			const files = pinnedInputs.get(name);
+			return !written && files && sameSources(files, inputs.sources.get(pinOf(name)?.scene ?? '')) ? [name] : [];
+		});
+		const prepared = { ...packed.prepared, scenes: packed.prepared.scenes.filter((scene) => !samePins.includes(scene.id)) };
 		if (collected.player === null) {
 			return new BuildRejected([new CompileFailed(Detail.of('플레이어의 진입 청크를 찾지 못했다'))]);
 		}
 
 		// 장면 메타. 장면 청크가 다 묶인 뒤에 얻는다(import 판정과 금지 API 검사를 지난 소스만 평가한다)
 		const metaDir = join(tmp, META_DIR);
-		const metas = await sceneMetas(prepared, cacheDir, log, metaDir);
+		const evaluated = await sceneMetas(prepared, cacheDir, log, metaDir, scope);
 		await rm(metaDir, { recursive: true, force: true });
-		if (metas instanceof BuildRejected) return metas;
+		if (evaluated instanceof BuildRejected) return evaluated;
+		const { metas } = evaluated;
+		const failedPins = [
+			...pinned.failed, ...packed.failed, ...evaluated.failed,
+			...styleClashes(prepared, styles, without(prepared.scenes, evaluated.failed).map(({ id }) => id))
+		].sort((a, b) => (a.name < b.name ? -1 : 1));
 
 		const themeFiles = await writeThemes(tmp, themes);
 
 		const scenes: ManifestJson['scenes'] = {};
 		for (const scene of prepared.scenes) {
+			if (failedPins.some(({ name }) => name === scene.id)) continue;
 			const out = collected.scenes.get(scene.id);
 			if (out === undefined) {
 				return new BuildRejected([new CompileFailed(Detail.of(`장면 청크를 찾지 못했다: ${scene.id}`), SceneName.of(scene.id))]);
@@ -657,7 +935,7 @@ async function writeGeneration(
 		}
 		// 사본의 원문도 넣는다. 최적화로 사라진 코드와 tokens.ts, 같은 이름의 글꼴도 구분한다.
 		const files = prepared.snapshot.files;
-		const inputs = sceneInputs(prepared.snapshot, modules);
+		const inputsOf = (name: string) => pinnedInputs.get(name) ?? inputs.sources.get(name) ?? [];
 		const lock = sourceDigest('lock', files.filter(({ path }) => path.root instanceof ContentPackage));
 		const player = createHash('sha256').update(lock).update(collected.digests.get(collected.player.js) ?? '')
 			.update(await readFile(join(tmp, PLAYER_HTML))).digest('hex');
@@ -667,16 +945,19 @@ async function writeGeneration(
 			signatures: {
 				player, bake,
 				scenes: Object.entries(scenes).map(([name, scene]) =>
-					[name, sourceDigest(collected.digests.get(scene.js) ?? '', inputs.sources.get(name) ?? [])]),
+					[name, sourceDigest(collected.digests.get(scene.js) ?? '', inputsOf(name))]),
 				themes: themes.map(themeSignature)
-			}
+			},
+			...(current.pins.needed.length > 0 && { pins: pinKeys(current.pins.needed) }),
+			...(failedPins.length > 0 && { failedPins }),
+			...(samePins.length > 0 && { samePins })
 		};
 		const playerCode = collected.code.get(collected.player.js);
 		const drawing = playerCode ? {
 			player: createHash('sha256').update(lock).update(playerCode).update(await readFile(playerHtml)).digest('hex'),
 			scenes: Object.entries(scenes).flatMap(([name, scene]): [string, string][] => {
 				const code = collected.code.get(scene.js);
-				return code ? [[name, sourceDigest(code, inputs.sources.get(name) ?? [])]] : [];
+				return code ? [[name, sourceDigest(code, inputsOf(name))]] : [];
 			})
 		} : undefined;
 		await writeFile(join(tmp, 'manifest.json'), `${JSON.stringify(manifest, null, '\t')}\n`);
@@ -714,7 +995,7 @@ async function writeGeneration(
 
 /** Rolldown 이 진단 본문에만 적는 두 번째 파일명도 작업 폴더 기준일 수 있다. */
 function snapshotScope(req: BuildRequestJson, dir: string, realDir: string): PathScopeJson {
-	const roots = [dir, realDir].flatMap((base) => Object.values(snapshotRoots(base)));
+	const roots = [dir, realDir].flatMap((base) => [...Object.values(snapshotRoots(base)), join(base, PINNED_DIR)]);
 	return withSnapshotRoots(pathScopeOf(req), roots, process.cwd());
 }
 
@@ -770,7 +1051,7 @@ async function withSources<T>(
 		);
 		if (snapshot instanceof BuildRejected) return { ok: false, errors: rejectionsJson(snapshot.rejections, paths) };
 		if (snapshot instanceof ThemeOutsideRoot) return { ok: false, errors: rejectionsJson([snapshot], paths) };
-		const prepared = await prepare(hubRoot, contentRoot, snapshot, listScenes, themeContract, log, skipped, req.isolatedInstall === true);
+		const prepared = await orRejected(() => prepare(hubRoot, contentRoot, snapshot, listScenes, themeContract, log, skipped, req));
 		if (prepared instanceof BuildRejected) return { ok: false, errors: rejectionsJson(prepared.rejections, paths) };
 		return await run(prepared, paths);
 	} finally {
@@ -801,10 +1082,8 @@ export async function buildGeneration(
 			// 읽지 못한 폴더는 캐시로 쓰지 않고 빌드로 넘긴다. 빌드가 끝난 뒤 다시 읽어, 그때도 읽지 못하면 폴더를 둔 채 거절한다
 			const cached = await readManifest(dir);
 			if (cached.state === 'ok' && cached.manifest.id === id) return toBuildJson(built(id, dir, cached.manifest), scope, themes.themeErrors, prepared.snapshot.pins, themes.fontNoticeFolders);
-			const result = await writeGeneration(prepared, themes.passed, id, bake, req.cacheDir, log);
-			return result instanceof AsyncCss
-				? { ok: false, errors: rejectionsJson([result], scope) }
-				: toBuildJson(result, scope, themes.themeErrors, prepared.snapshot.pins, themes.fontNoticeFolders);
+			const result = await orRejected(() => writeGeneration(prepared, themes.passed, id, bake, req.cacheDir, log, themeContract, scope));
+			return toBuildJson(result, scope, themes.themeErrors, prepared.snapshot.pins, themes.fontNoticeFolders);
 		});
 	}, skipped);
 	return skipped.length ? { ...reply, skipped } : reply;
@@ -827,14 +1106,22 @@ export async function withBakeSources<T>(
 	req: BuildRequestJson,
 	listScenes: ListScenes,
 	themeContract: ThemeContractJson,
-	run: (sources: BakeSources) => Promise<T>
+	run: (sources: BakeSources) => Promise<T>,
+	/** 굽는 덱이 쓰는 묶은 장면. 다른 덱과 쓰지 않는 버전의 것은 꺼내지 않는다 */
+	pinned: readonly string[] = []
 ): Promise<T | Extract<BuildJson, { ok: false }>> {
-	return withSources(req, listScenes, themeContract, stderrLog, async (prepared, scope) => {
-		const themes = checkThemes(prepared.themes, prepared.snapshot, themeContract);
-		const { id } = await buildIdentity(prepared);
-		const dir = join(dirname(prepared.snapshot.hub), META_DIR);
-		const metas = await sceneMetas(prepared, req.cacheDir, stderrLog, dir);
-		if (metas instanceof BuildRejected) return { ok: false as const, errors: rejectionsJson(metas.rejections, scope) };
+	return withSources(req, listScenes, themeContract, stderrLog, async (current, scope) => {
+		const themes = checkThemes(current.themes, current.snapshot, themeContract);
+		const { id } = await buildIdentity(current);
+		const opened = await orRejected(async () => {
+			const needed = current.pins.needed.filter((pin) => pinned.includes(pin.name));
+			const { prepared } = await withPins(current, needed, themeContract, scope);
+			const dir = join(dirname(prepared.snapshot.hub), META_DIR);
+			const evaluated = await sceneMetas(prepared, req.cacheDir, stderrLog, dir, scope);
+			return evaluated instanceof BuildRejected ? evaluated : { prepared, metas: evaluated.metas };
+		});
+		if (opened instanceof BuildRejected) return { ok: false as const, errors: rejectionsJson(opened.rejections, scope) };
+		const { prepared, metas } = opened;
 		return run({
 			generationId: id,
 			scenes: { scenes: [...metas.values()] },
@@ -882,7 +1169,8 @@ async function bundleSingle(
 	}
 	const vite = await import('vite');
 	const rejected: Rejection[] = [];
-	const base = await viteConfig({ prepared, cacheDir: req.cacheDir, log, single: req }, rejected);
+	const [modules, styles] = [new Map<string, Set<string>>(), new Map<string, Set<string>>()];
+	const base = await viteConfig({ prepared, cacheDir: req.cacheDir, log, single: req, modules, styles }, rejected);
 	let result: Awaited<ReturnType<typeof vite.build>>;
 	try {
 		result = await vite.build({
@@ -901,6 +1189,11 @@ async function bundleSingle(
 		});
 	} catch (error) {
 		const why = rejected.length > 0 ? rejected : [compilerError(error, prepared.scenes)];
+		return { ok: false, errors: rejectionsJson(why, scope) };
+	}
+	const clashes = styleClashes(prepared, styles, req.sceneIds);
+	if (clashes.length > 0) {
+		const why = clashes.map(({ name, message }) => new CompileFailed(Detail.of(message), SceneName.of(name)));
 		return { ok: false, errors: rejectionsJson(why, scope) };
 	}
 	const outputs = Array.isArray(result) ? result : 'output' in result ? [result] : [];

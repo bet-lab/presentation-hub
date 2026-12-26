@@ -10,14 +10,21 @@ import { extractCandidate } from './candidate-source.server.ts';
 import { checkCandidateContent, manifestToDraw } from './content-check.server.ts';
 import { TYPE_LINKS } from './content-link.server.ts';
 import { deckIssueLines } from './deck-check.wire.ts';
+import { pinOf, type FailedPinJson } from './pinned-scene.values.ts';
+import { pinsOf } from './pinned-scene.wire.ts';
+import { inHubScenes, listedFiles, neededPins, readPinFiles, strayCommits, type PinFile } from './pinned-scenes.server.ts';
+import { TrackedPath } from './generation.values.ts';
 import { readSource } from './scene-source.server.ts';
 import { typesStayInScenes } from './type-inputs.server.ts';
-import type { CandidatePorts, SceneCheckInputJson } from './ports.ts';
+import type { CandidatePorts, ContentIssueJson, SceneCheckInputJson } from './ports.ts';
 
 export type CandidateInput = {
 	hubRoot: string; contentRoot: string; commit: string; testResources: boolean;
-	/** brief는 실험 밖으로 전해도 되는 줄이다. 빌더가 낸 글에는 소스가 섞일 수 있어 규칙과 장면·테마 이름까지만 담는다. */
-	report?: (issue: string, brief: string) => void;
+	/**
+	 * brief는 실험 밖으로 전해도 되는 줄이다. 빌더가 낸 글에는 소스가 섞일 수 있어 규칙과 장면·테마 이름까지만 담는다.
+	 * deck은 그 줄의 문제가 있는 덱이다. 덱을 읽다가 걸렸는데 어느 덱인지 모르면 null이고, 덱의 버전과 무관하면 없다.
+	 */
+	report?: (issue: string, brief: string, deck?: string | null) => void;
 	reportLibrary?: (issue: string) => void;
 	/** 이 커밋을 받을 쪽이 이미 가진 판. 주면 그 판에서 달라진 것만 타입을 검사하고 그린다. 없으면 모두 본다. */
 	base?: string;
@@ -34,12 +41,16 @@ type BuiltCandidate = {
 	generation: RememberedAnswer & { dir: string | null };
 	/** 빌더와 타입 검사가 읽는 파일이 앞 판과 모두 같다. */
 	unchanged: boolean;
+	/** 커밋에 묶은 장면을 적은 덱과 라이브러리. */
+	pinned: PinFile[];
 };
 export type CheckedCandidate = {
 	commit: string;
 	contentRoot: string;
 	commonDir: string;
 	generation: PinnedGeneration & { deckDigests: ReadonlyMap<string, string> };
+	/** 커밋에 묶었지만 짓지 못한 장면과 까닭. 덱에 적은 버전 가운데 지금 그릴 수 없는 것이다. */
+	failedPins: readonly FailedPinJson[];
 };
 
 // 예제 사본처럼 tsconfig.json이 없는 경우에도 장면 작성 스킬의 설정으로 타입을 검사한다.
@@ -67,6 +78,28 @@ async function sameAsBase(input: CandidateInput, contentRoot: string, paths: Rea
 	}
 }
 
+/** 커밋의 목록에서 scenes/ 아래의 파일과 그 객체 이름. 후보에는 링크가 없다. */
+const sceneBlobs = (paths: ReadonlyMap<string, string>) => new Map([...paths].flatMap(([path, entry]): [string, string][] =>
+	path.startsWith('scenes/') && TrackedPath.parse('content', path) ? [[path.slice('scenes/'.length), entry.split(' ')[1]]] : []));
+
+const deckIssues = (deck: string, errors: Parameters<typeof deckIssueLines>[1]): ContentIssueJson[] =>
+	deckIssueLines(deck, errors).map((line) => ({ line, deck }));
+
+/** 묶은 장면의 커밋이 이 커밋의 이력에 없으면, 그것을 적은 덱의 구간이나 라이브러리의 자리마다 알린다. */
+async function strayPins(repository: string, head: string, files: readonly PinFile[]): Promise<ContentIssueJson[]> {
+	const stray = await strayCommits(repository, head, files);
+	return files.flatMap(({ file, uses }) => {
+		const errors = uses.flatMap(({ name, path }) => {
+			const commit = pinOf(name)?.commit;
+			if (commit === undefined || !stray.has(commit)) return [];
+			const message = `장면의 커밋 ${commit.slice(0, 12)} 이 이 내용의 이력에 없습니다. 그 커밋을 먼저 합치거나 다른 버전을 고르세요.`;
+			return [{ rule: 'pin-stray', path, message }];
+		});
+		const deck = /^decks\/([^/]+)\/deck\.json$/.exec(file)?.[1];
+		return deck === undefined ? errors.map(({ path, message }) => ({ line: `${file}#${path} · ${message}` })) : deckIssues(deck, errors);
+	});
+}
+
 /** answerOnly는 통과 여부만 쓰는 저장 검사가 준다. 이때만 폴더 없이 기억한 답을 돌려줄 수 있다. */
 async function build(
 	input: CandidateInput, dir: string, readCheckout: CandidatePorts['readCheckout'], enter: Enter, answerOnly: boolean
@@ -78,17 +111,21 @@ async function build(
 	const paths = await extractCandidate(input.contentRoot, commit, contentRoot, input.testResources);
 	if (!paths) return null;
 	const unchanged = await sameAsBase(input, contentRoot, paths);
-	const candidate = { dir, contentRoot, commonDir: checkout.commonDir, paths, unchanged };
+	const pinned = await readPinFiles(contentRoot);
+	// 사본에는 Git 이 없다. 묶은 장면은 사본을 뜬 저장소에서 꺼낸다.
+	const pins = pinsOf(input.contentRoot, pinned.flatMap(({ uses }) => uses));
+	const candidate = { dir, contentRoot, commonDir: checkout.commonDir, paths, unchanged, pinned };
 	const inputs = () => memory ? builderInputs(hubRoot, paths).catch(() => null) : null;
 	const key = await inputs();
-	const known = answerOnly && key && memory ? recall(memory, key) : undefined;
+	const needed = () => neededPins(pins, listedFiles(sceneBlobs(paths)), inHubScenes(hubRoot));
+	const known = answerOnly && key && memory ? recall(memory, key, await needed()) : undefined;
 	if (known && (unchanged || await needsNoFolder(known, contentRoot))) return { ...candidate, generation: { ...known, dir: null } };
 
 	// 감시·게시를 시작하지 않는다. 처음부터 빈 설치 폴더와 캐시에 이 커밋의 잠금 파일로 빌드한다.
 	const roots = { hubRoot, contentRoot };
 	enter('build');
 	const { reply, lingering } = await runBuilder(
-		{ ...roots, cacheDir: join(dir, 'cache'), isolatedInstall: true },
+		{ ...roots, cacheDir: join(dir, 'cache'), isolatedInstall: true, pins },
 		{ builderJs: join(hubRoot, 'build/builder.js'), timeoutMs: 120_000 }
 	);
 	if (lingering) await lingering.gone();
@@ -149,13 +186,11 @@ export async function withBuiltCandidate<T>(
 	}
 }
 
-type Issue = string | { line: string; brief: string };
-
 async function inspect(
 	input: CandidateInput, built: BuiltCandidate, ports: CandidatePorts, enter: Enter
-): Promise<Issue[] | ReadonlyMap<string, string>> {
+): Promise<ContentIssueJson[] | ReadonlyMap<string, string>> {
 	const { hubRoot, reportLibrary } = input;
-	const { dir, contentRoot, generation, commonDir, paths, unchanged } = built;
+	const { dir, contentRoot, generation, commonDir, paths, unchanged, pinned } = built;
 	enter('theme');
 	if (generation.themeErrors.length) {
 		return generation.themeErrors.map((e) => {
@@ -165,9 +200,11 @@ async function inspect(
 	}
 	enter('deck');
 	const listed = await ports.listDecks(contentRoot, { ...generation, manifest: manifestToDraw(generation) });
-	if (listed.unreadable.length) return listed.unreadable.flatMap(({ id, errors }) => deckIssueLines(id, errors));
+	if (listed.unreadable.length) return listed.unreadable.flatMap(({ id, errors }) => deckIssues(id, errors));
+	const stray = await strayPins(input.contentRoot, input.commit, pinned);
+	if (stray.length) return stray;
 	const missing = listed.decks.filter((deck) => !Object.hasOwn(generation.manifest.themes, deck.theme));
-	if (missing.length) return missing.map(({ id, theme }) => `덱 ${id}의 테마 ${theme}를 찾을 수 없습니다.`);
+	if (missing.length) return missing.map(({ id, theme }) => ({ line: `덱 ${id}의 테마 ${theme}를 찾을 수 없습니다.` }));
 	// 목록이 건너뛰는 잘못된 폴더 이름의 deck.json도 검사 성공으로 치지 않는다.
 	const decks = new Set(listed.decks.map(({ id }) => 'decks/' + id + '/deck.json'));
 	const deckDigests = new Map<string, string>();
@@ -175,7 +212,7 @@ async function inspect(
 		deckDigests.set(id, (await readSource(join(contentRoot, 'decks', id, 'deck.json'))).digest);
 	}
 	for (const path of paths.keys()) {
-		if (path.startsWith('decks/') && path.endsWith('/deck.json') && !decks.has(path)) return [`덱 경로를 확인하세요. ${path}`];
+		if (path.startsWith('decks/') && path.endsWith('/deck.json') && !decks.has(path)) return [{ line: `덱 경로를 확인하세요. ${path}` }];
 	}
 
 	enter('type');
@@ -201,12 +238,10 @@ async function checked<T>(
 	let step: Step = 'checkout';
 	const enter: Enter = (next) => { step = next; };
 	const result = await withBuiltCandidate(pinned, ports.readCheckout, async (built) => {
-		const digests = await inspect(pinned, built, ports, enter).catch(() => ['내용 검사를 마치지 못했습니다.']);
+		const digests = await inspect(pinned, built, ports, enter).catch((): ContentIssueJson[] =>
+			[{ line: '내용 검사를 마치지 못했습니다.', ...(step === 'deck' && { deck: null }) }]);
 		if (!Array.isArray(digests)) return { value: await use(built, digests) };
-		for (const issue of digests) {
-			const { line, brief } = typeof issue === 'string' ? { line: issue, brief: issue } : issue;
-			pinned.report?.(line, brief);
-		}
+		for (const { line, brief = line, deck } of digests) pinned.report?.(line, brief, deck);
 		return null;
 	}, enter, answerOnly);
 	// 상세 진단은 같은 기기의 명령에만 돌려준다. 서버에는 검사 단계만 기록한다.
@@ -226,7 +261,10 @@ export async function withCheckedCandidate(
 	return await checked(input, ports, false, async ({ contentRoot, commonDir, generation }, deckDigests) => {
 		const { dir } = generation;
 		if (dir === null) throw new Error('세대 폴더가 없는 답은 게시할 수 없습니다.');
-		await use({ commit: input.commit, contentRoot, generation: { ...generation, dir, deckDigests }, commonDir });
+		await use({
+			commit: input.commit, contentRoot, generation: { ...generation, dir, deckDigests }, commonDir,
+			failedPins: generation.manifest.failedPins ?? []
+		});
 		return true;
 	}) === true;
 }

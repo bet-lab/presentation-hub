@@ -1,4 +1,4 @@
-import type { Detail, FsPath, SceneName } from './generation.values.ts';
+import type { DeckName, Detail, FsPath, SceneName } from './generation.values.ts';
 
 // 내용 폴더에서 돌리는 검사(.hub/check)의 결과. 검사는 빌드, 그려 보기, 매체, 타입 검사 네 갈래이고, 경우마다 클래스다.
 
@@ -73,10 +73,25 @@ export class MediaPassed {
 	constructor(readonly seen: Detail) {}
 }
 
-/** 빠진 매체가 있거나 읽지 못한 덱이 있다. lines 는 찾은 것마다 한 줄(규칙, 덱, 구간, 매체, 글)이다 */
+/** 덱 파일에서 찾은 매체 문제 하나. line 은 규칙, 덱, 구간, 매체, 글을 담은 한 줄이다 */
+export class DeckMediaIssue {
+	declare private readonly nominal: void;
+	constructor(
+		readonly deck: DeckName,
+		readonly line: Detail
+	) {}
+}
+
+/** 라이브러리처럼 덱이 아닌 파일에서 찾은 매체 문제 하나 */
+export class SharedMediaIssue {
+	declare private readonly nominal: void;
+	constructor(readonly line: Detail) {}
+}
+
+/** 빠진 매체가 있거나 읽지 못한 덱이 있다 */
 export class MediaFailed {
 	declare private readonly nominal: void;
-	constructor(readonly lines: readonly Detail[]) {}
+	constructor(readonly found: readonly (DeckMediaIssue | SharedMediaIssue)[]) {}
 }
 
 /** 매체 검사를 돌리지 못했다(내용 폴더가 git 워크트리인지 읽지 못했다 등). what 은 그 까닭이다 */

@@ -4,7 +4,7 @@ import type { ChangeCause, DeckChange, SegmentChange } from './changes.wire.ts';
 const kinds: Record<SegmentChange['kind'], string> = { changed: '바뀐 구간', added: '새 구간', removed: '지운 구간', moved: '옮긴 구간' };
 const causes: Record<ChangeCause, string> = {
 	props: '내용', scene: '장면', code: '장면 코드', theme: '테마', adjust: '글자·자리', canvas: '비율', beats: '멈춤점', enter: '전환',
-	source: '출처', pageFrame: '쪽 틀', notes: '노트'
+	source: '출처', pageFrame: '쪽 틀', notes: '노트', takes: '버전'
 };
 
 /** 장면 코드만 바뀌면 멈춘 화면이 그대로일 수 있다. 라이브에서도 고친 구간은 그림이 결과와 달라 견줘도 뜻이 없다. */

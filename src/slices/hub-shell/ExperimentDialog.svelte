@@ -7,7 +7,7 @@
 	import { Label } from '$hub-ui/ui/label/index.ts';
 	import { scrollFocus } from './scroll-focus.client.ts';
 	import { experimentGuard } from './experiment-guard.svelte.ts';
-	import { changeExperiment, loadExperiment } from './experiment.client.ts';
+	import { changeExperiment, landedText, loadExperiment } from './experiment.client.ts';
 	import { validExperiment, type DropPreview, type ExperimentCommand, type ExperimentMode, type ExperimentStatus } from './experiment.wire.ts';
 
 	let { mode, current, available, onclose }: {
@@ -129,7 +129,7 @@
 				finish: '처음 두 커밋을 합쳐 저장했습니다.',
 				resolve: '선택한 항목을 확정했습니다.', catchup: '라이브와 실험의 변경을 대조했습니다.'
 			};
-			const message = result.state === 'landed' ? '라이브에 반영했습니다.'
+			const message = result.state === 'landed' ? landedText(result)
 				: result.state === 'unchanged' ? '이미 라이브에 반영된 커밋입니다.' : messages[command.action];
 			await refresh(message);
 			return;
@@ -157,7 +157,7 @@
 		{#if dirty()}
 			<p role="alert" class="rounded-md border bg-muted p-3 text-sm break-keep">이 탭의 저장 완료를 확인할 수 없습니다. 편집기로 돌아가 저장 상태를 확인하세요.</p>
 		{/if}
-		{#if notice}<p role="status" class="text-sm break-keep">{notice}</p>{/if}
+		{#if notice}<p role="status" class="text-sm leading-relaxed break-keep whitespace-pre-line wrap-anywhere">{notice}</p>{/if}
 		{#if error}
 			<p role="alert" class="text-sm leading-relaxed break-keep">{error}</p>
 		{:else if completed}

@@ -225,9 +225,13 @@ it('승인은 화면을 연 때의 태그로 한 번만 보낸다', async () => 
 	expect(url).toBe('/hub/api/experiments');
 	expect(init).toMatchObject({ method: 'POST', body: '{"action":"land","name":"new-look"}' });
 	expect(new Headers(init?.headers).get('if-match')).toBe('"tag-1"');
-	gate.resolve(Response.json({ state: 'landed', commit: 'x' }));
+	gate.resolve(Response.json({
+		state: 'landed', commit: 'x', kept: [{ deck: 'a', segments: ['b', 'c'] }, { deck: 'd', segments: ['e'] }], unkept: [{ deck: 'wide', message: '비율이 바뀌었습니다.' }]
+	}));
 	await Promise.all(landing);
-	expect(state()).toMatchObject({ doing: null, landed: true, problem: null });
+	expect(state()).toMatchObject({
+		doing: null, landed: true, problem: null, looks: ['슬라이드 3장의 앞 모습을 버전으로 남겼습니다.', 'wide: 비율이 바뀌었습니다.']
+	});
 	workspace.tell();
 	await tick();
 	expect(request).toHaveBeenCalledTimes(2);

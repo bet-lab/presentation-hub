@@ -22,13 +22,33 @@ export class NoUpgradePath {
 	constructor(readonly from: DeckVersion) {}
 }
 
+// ---------- 찾은 자리 ----------
+
+/** 구간이 쓰는 모습 */
+export class UsedLook {
+	declare private readonly nominal: void;
+	constructor(readonly segment: Position) {}
+}
+
+/** 그 구간의 쓰지 않는 버전 하나 */
+export class KeptLook {
+	declare private readonly nominal: void;
+	constructor(
+		readonly segment: Position,
+		readonly take: Position
+	) {}
+}
+
+/** 모습에 거는 검사는 쓰는 모습과 쓰지 않는 버전을 똑같이 본다 */
+export type LookPlace = UsedLook | KeptLook;
+
 // ---------- 오류: 덱을 열지 않는다 ----------
 
 /** 앞 멈춤점보다 크지 않은 멈춤점 */
 export class BeatOrder {
 	declare private readonly nominal: void;
 	constructor(
-		readonly segment: Position,
+		readonly look: LookPlace,
 		readonly beat: Position
 	) {}
 }
@@ -37,7 +57,7 @@ export class BeatOrder {
 export class BeatOutOfRange {
 	declare private readonly nominal: void;
 	constructor(
-		readonly segment: Position,
+		readonly look: LookPlace,
 		readonly beat: Position,
 		readonly range: ProgressRange
 	) {}
@@ -47,7 +67,7 @@ export class BeatOutOfRange {
 export class BeatAtRangeStart {
 	declare private readonly nominal: void;
 	constructor(
-		readonly segment: Position,
+		readonly look: LookPlace,
 		readonly beat: Position
 	) {}
 }
@@ -66,7 +86,7 @@ export class DuplicateSegmentId {
 export class MissingProp {
 	declare private readonly nominal: void;
 	constructor(
-		readonly segment: Position,
+		readonly look: LookPlace,
 		readonly path: PropPath,
 		readonly scene: SceneId
 	) {}
@@ -76,7 +96,7 @@ export class MissingProp {
 export class UnknownProp {
 	declare private readonly nominal: void;
 	constructor(
-		readonly segment: Position,
+		readonly look: LookPlace,
 		readonly path: PropPath,
 		readonly scene: SceneId
 	) {}
@@ -86,7 +106,7 @@ export class UnknownProp {
 export class WrongPropValue {
 	declare private readonly nominal: void;
 	constructor(
-		readonly segment: Position,
+		readonly look: LookPlace,
 		readonly path: PropPath,
 		readonly field: Field
 	) {}
@@ -107,7 +127,19 @@ export type DeckError =
 export class UnknownScene {
 	declare private readonly nominal: void;
 	constructor(
-		readonly segment: Position,
+		readonly look: LookPlace,
+		readonly scene: SceneId
+	) {}
+}
+
+/**
+ * 쓰지 않는 버전을 남긴 뒤에 장면의 칸이 바뀌었는데, 남길 때의 장면은 이 세대에 없다. 그 버전을 쓸 수 있는지는 그때의 장면이 있어야
+ * 알 수 있으므로 덱은 연다
+ */
+export class KeptFieldsDiffer {
+	declare private readonly nominal: void;
+	constructor(
+		readonly look: KeptLook,
 		readonly scene: SceneId
 	) {}
 }
@@ -116,7 +148,7 @@ export class UnknownScene {
 export class SceneVersionNewer {
 	declare private readonly nominal: void;
 	constructor(
-		readonly segment: Position,
+		readonly look: LookPlace,
 		readonly scene: SceneId,
 		readonly found: SceneVersion,
 		readonly current: SceneVersion
@@ -127,7 +159,7 @@ export class SceneVersionNewer {
 export class AdjustedFieldMissing {
 	declare private readonly nominal: void;
 	constructor(
-		readonly segment: Position,
+		readonly look: LookPlace,
 		readonly item: Position
 	) {}
 }
@@ -152,7 +184,8 @@ export class PartAdjustDiffers {
 	) {}
 }
 
-export type DeckWarning = UnknownScene | SceneVersionNewer | AdjustedFieldMissing | PartCanvasDiffers | PartAdjustDiffers;
+export type DeckWarning =
+	UnknownScene | KeptFieldsDiffer | SceneVersionNewer | AdjustedFieldMissing | PartCanvasDiffers | PartAdjustDiffers;
 
 // ---------- 검사의 결과 ----------
 

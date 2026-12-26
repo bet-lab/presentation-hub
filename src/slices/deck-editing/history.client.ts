@@ -8,6 +8,7 @@ import { readHistory, type DeckVersion } from './history.wire.ts';
 import { mediaRefs } from './media.client.ts';
 import { deckUrl } from './save-api.wire.ts';
 import type { DeckSaveState } from './save.client.ts';
+import { isPinned } from './takes.client.ts';
 
 /** 때를 적는 시계. 시간대를 정하지 않으면 보는 기기의 것이다 */
 export function clockIn(timeZone?: string) {
@@ -39,6 +40,14 @@ const KINDS: Record<DeckVersion['kind'], string> = {
 const NAMED = 3;
 const LONG = 28;
 
+const CHANGED = ['고침', '버전 바꿈', '버전 목록 바꿈'] as const;
+/** 달라진 구간에 적는 말. 버전이 달라졌어도 보이는 모습이 그대로면 목록만 바뀐 것이다. 달라지지 않은 구간은 빈 글이다 */
+export function changedWord({ changed, takes }: DeckDifference, id: string): '' | (typeof CHANGED)[number] {
+	if (!changed.includes(id)) return '';
+	const look = takes?.find((take) => take.id === id)?.look;
+	return look === undefined ? '고침' : look ? '버전 바꿈' : '버전 목록 바꿈';
+}
+
 function said(found: DeckDifference | null, titleOf: (id: string) => string | undefined) {
 	const line = (ids: string[], word: string) => {
 		if (!ids.length) return [];
@@ -47,10 +56,11 @@ function said(found: DeckDifference | null, titleOf: (id: string) => string | un
 		const short = title.length > LONG ? title.slice(0, LONG - 1).trimEnd() + '…' : title;
 		return [`「${short}」 ${ids.length > 1 ? `외 ${ids.length - 1}개 ` : ''}${word}`];
 	};
-	return found ? [
-		...line(found.changed, '고침'), ...line(found.added, '더함'), ...line(found.removed, '뺌'), ...line(found.moved, '옮김'),
+	if (!found) return '';
+	return [
+		...CHANGED.flatMap((word) => line(found.changed.filter((id) => changedWord(found, id) === word), word)), ...line(found.added, '더함'), ...line(found.removed, '뺌'), ...line(found.moved, '옮김'),
 		...(found.settings.length ? [settingNames(found.settings, '·') + ' 바꿈'] : [])
-	].join(' · ') : '';
+	].join(' · ');
 }
 
 /** 그 판이 바꾼 것. 적을 것이 없으면 어떻게 생긴 판인지 적는다 */
@@ -64,9 +74,11 @@ export function versionNote({ difference, kind, count, from, at }: DeckVersion, 
 }
 
 /** 되돌리면 지금 판에서 달라지는 것. 같으면 빈 글이다 */
-function outcome({ changed, added, removed, moved, settings }: DeckDifference) {
+function outcome(found: DeckDifference) {
+	const { added, removed, moved, settings } = found;
+	const listed = found.changed.filter((id) => changedWord(found, id) === '버전 목록 바꿈').length;
 	const counted = [
-		[changed.length, '개가', '바뀌고', '바뀝니다'], [added.length, '개가', '돌아오고', '돌아옵니다'],
+		[found.changed.length - listed, '개가', '바뀌고', '바뀝니다'], [listed, '개의 버전 목록이', '바뀌고', '바뀝니다'], [added.length, '개가', '돌아오고', '돌아옵니다'],
 		[removed.length, '개가', '빠지고', '빠집니다'], [moved.length, '개의 자리가', '바뀌고', '바뀝니다']
 	] as const;
 	const parts = counted.filter(([count]) => count).map(([count, what, and, end], index) => [(index ? '' : '구간 ') + count + what, and, end]);
@@ -93,8 +105,14 @@ export function restoring({ peek, segment, generation }: Pick<EditorView, 'peek'
 		({ text: lines.filter(Boolean).join(' '), deck: null, segment: null });
 	if (!change && !blocked) return off('지금 판과 내용이 같습니다.');
 	const scenes = new Set(generation.sceneMetas.scenes.map(({ id }) => id));
-	const lost = deck.segments.filter(({ scene }) => !scenes.has(scene)).length;
-	const lines = [blocked ?? change, lost ? `장면이 없는 구간 ${lost}개는 되돌려도 그려지지 않습니다.` : ''];
+	const missing = deck.segments.filter(({ scene }) => !scenes.has(scene));
+	// 커밋에 묶인 장면은 덱이 다시 부르면 허브가 그때의 코드로 짓는다
+	const old = missing.filter(({ scene }) => isPinned(scene)).length;
+	const lost = missing.length - old;
+	const lines = [
+		blocked ?? change, old ? `옛 장면 코드로 그리는 구간 ${old}개는 되돌린 뒤에 보입니다.` : '',
+		lost ? `장면이 없는 구간 ${lost}개는 되돌려도 그려지지 않습니다.` : ''
+	];
 	const stopped = held(save, offline);
 	if (stopped) return off(...lines, stopped);
 
