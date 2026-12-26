@@ -3,6 +3,7 @@
 	import { onDestroy, tick, untrack, type Snippet } from 'svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import type { SceneScreenJson, SceneView, ScreenSceneJson } from './catalog.wire.ts';
+	import type { DeckChoice } from './deck-choices.wire.ts';
 	import { CANVASES, chosenRatio, chosenTheme, RATIO_VIEW, THEME_VIEW } from './preview-look.values.ts';
 	import PreviewLook from './PreviewLook.svelte';
 	import type { SceneRequestSlot } from './request-slot.client.ts';
@@ -12,11 +13,13 @@
 	import ScenePlayer from './ScenePlayer.svelte';
 	import SceneProgress from './SceneProgress.svelte';
 
-	let { generation, current, view, themeNames, choose, request, onPreview, tools }: {
+	let { generation, current, view, deck, themeNames, choose, request, onPreview, tools }: {
 		generation: NonNullable<SceneScreenJson['generation']>;
 		current: ScreenSceneJson;
 		/** 미리보기의 테마와 화면비를 주소에서 읽고 바꾼다 */
 		view: SceneView;
+		/** 넣을 덱. 테마와 화면비를 고르지 않았으면 그 덱의 것으로 그린다 */
+		deck: DeckChoice | undefined;
 		/** 테마의 이름을 읽을 주소 */
 		themeNames: string;
 		choose: (id: string) => void;
@@ -38,8 +41,9 @@
 			: playing ? '원본과 함께 재생' : statuses.every((status) => status === 'ready') ? '원본과 같은 내용으로 비교' : '비교 준비 중'
 	);
 	const original = $derived(generation.scenes.find((item) => item.id === current.variantOf));
-	const theme = $derived(chosenTheme(generation.themes, view.get(THEME_VIEW)));
-	const ratio = $derived(chosenRatio(view.get(RATIO_VIEW)));
+	const theme = $derived(chosenTheme(generation.themes, view.get(THEME_VIEW), deck?.theme));
+	const ratio = $derived(chosenRatio(view.get(RATIO_VIEW), deck?.ratio));
+	const usual = $derived({ theme: chosenTheme(generation.themes, null, deck?.theme), ratio: chosenRatio(null, deck?.ratio) });
 	const look = $derived({ theme, canvas: CANVASES[ratio] });
 	let heading = $state<HTMLElement | null>(null);
 
@@ -142,7 +146,7 @@
 							<SceneProgress {progress} beats={first.beats} playing={playing !== null} {seek} toggle={() => playing ? stopPlay() : play(first)} />
 						</div>
 					{/if}
-					<div class="@3xl:ml-auto"><PreviewLook themes={generation.themes} {theme} {ratio} {view} names={themeNames} /></div>
+					<div class="@3xl:ml-auto"><PreviewLook themes={generation.themes} {theme} {ratio} {usual} {view} names={themeNames} /></div>
 				</div>
 			{/if}
 			<div class={comparison.second ? 'grid grid-cols-2 gap-field md:gap-pane' : 'mx-auto w-full max-w-5xl'}>

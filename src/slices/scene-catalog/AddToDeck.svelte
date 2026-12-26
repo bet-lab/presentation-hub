@@ -4,19 +4,18 @@
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import type { SceneView, ScreenSceneJson } from './catalog.wire.ts';
 	import type { DeckChoices } from './deck-choices.svelte.ts';
-	import { insertAddress, type DeckPages } from './deck-choices.wire.ts';
+	import { DECK_VIEW, insertAddress, type DeckChoice, type DeckPages } from './deck-choices.wire.ts';
 
-	let { scene, view, pages, decks }: {
+	let { scene, view, pages, decks, chosen }: {
 		scene: ScreenSceneJson;
 		/** 고른 덱을 주소에 두어 편집기에서 돌아와도 그대로 고른다 */
 		view: SceneView;
 		pages: DeckPages;
 		decks: DeckChoices;
+		chosen: DeckChoice | undefined;
 	} = $props();
 
-	const DECK_VIEW = 'deck';
 	const id = $props.id();
-	const chosen = $derived(decks.list?.find((deck) => deck.id === view.get(DECK_VIEW)) ?? (decks.list?.length === 1 ? decks.list[0] : undefined));
 </script>
 
 <div class="flex min-w-0 flex-wrap items-center justify-end gap-x-field gap-y-0.5 max-sm:w-full [@media(hover:none)]:[&_[data-slot=button]]:min-h-11">

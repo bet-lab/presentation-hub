@@ -15,7 +15,7 @@
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import { sceneFamilies } from './compare.client.ts';
 	import { createDeckChoices } from './deck-choices.svelte.ts';
-	import type { DeckPages } from './deck-choices.wire.ts';
+	import { chosenDeck, DECK_VIEW, type DeckPages } from './deck-choices.wire.ts';
 	import { chosenScope, findScenes, SCOPE_VIEW } from './scene-search.client.ts';
 	import AddToDeck from './AddToDeck.svelte';
 	import BuildErrors from './BuildErrors.svelte';
@@ -84,6 +84,7 @@
 	const general = $derived(errors.filter((error) => !scenes.some((scene) => scene.id === error.scene)));
 	const broken = $derived(errors.length - general.length);
 	const decks = createDeckChoices({ url: () => deckPages.list, revision: () => deckRevision });
+	const deck = $derived(chosenDeck(decks.list ?? [], view.get(DECK_VIEW)));
 	const scope = $derived(chosenScope(view.get(SCOPE_VIEW), decks.list ?? []));
 	const found = $derived(findScenes(scenes, { query, scope, decks: decks.list ?? [] }));
 	const narrowed = $derived(!!query.trim() || !!scope);
@@ -240,8 +241,8 @@
 				</details>
 			{/if}
 			{#if current && stage.generation}
-				<SceneComparison generation={stage.generation} {current} {view} themeNames={`/api${base}/themes`} {choose} {request} onPreview={enablePictures}>
-					{#snippet tools()}<AddToDeck scene={current} {view} pages={deckPages} {decks} />{/snippet}
+				<SceneComparison generation={stage.generation} {current} {view} {deck} themeNames={`/api${base}/themes`} {choose} {request} onPreview={enablePictures}>
+					{#snippet tools()}<AddToDeck scene={current} {view} pages={deckPages} {decks} chosen={deck} />{/snippet}
 				</SceneComparison>
 			{/if}
 		</div>

@@ -914,6 +914,47 @@ test('미리보기의 테마와 화면비를 고르면 진행도를 그대로 �
 	await looks('default', 720);
 });
 
+test('넣을 덱을 고르면 그 덱의 테마와 화면비로 미리 보고, 직접 고른 값은 덱을 바꿔도 남는다', async ({ page }) => {
+	await page.route('**/scenes/*/thumbnail*', (route) => route.fulfill({ path: examplePng }));
+	await page.route('**/decks.json', async (route) => {
+		const response = await route.fetch();
+		const { decks, ...rest }: { decks: { id: string }[] } = await response.json();
+		await route.fulfill({ response, json: { ...rest, decks: decks.map((deck) =>
+			deck.id === 'demo' ? { ...deck, theme: 'paper-register', canvas: { w: 1280, h: 800 } } : deck) } });
+	});
+	const drawn = page.getByTestId('scene-player').contentFrame().locator('.ph-stage:not([inert])');
+	const theme = page.getByRole('combobox', { name: '미리보기 테마' });
+	const deck = page.getByRole('combobox', { name: '장면을 넣을 덱' });
+	const looks = async (id: string, height: number) => {
+		await expect(theme).toHaveValue(id);
+		await expect(drawn.locator('.ph-theme')).toHaveAttribute('data-theme', id);
+		await expect(drawn).toHaveCSS('height', height + 'px');
+	};
+	await openScenes(page, '/scenes?scene=section', 'section');
+	await expect(theme.locator('option:checked')).toHaveText('기본');
+	await looks('default', 720);
+	await deck.selectOption('demo');
+	await looks('paper-register', 800);
+	await expect(page).toHaveURL(/\/scenes\?scene=section&deck=demo$/);
+	await page.reload();
+	await looks('paper-register', 800);
+	await deck.selectOption('pages');
+	await looks('default', 720);
+
+	// 직접 고른 값이 앞선다. 덱의 것과 같은 값을 고르면 다시 덱을 따른다
+	await deck.selectOption('demo');
+	await theme.selectOption('default');
+	await looks('default', 800);
+	await expect(page).toHaveURL(/theme=default/);
+	await deck.selectOption('pages');
+	await looks('default', 720);
+	await deck.selectOption('demo');
+	await looks('default', 800);
+	await theme.selectOption('paper-register');
+	await looks('paper-register', 800);
+	await expect(page).not.toHaveURL(/theme=/);
+});
+
 test('장면을 이어서 재생하고, 멈추거나 손잡이를 잡으면 그 자리에 선다. 움직임이 없는 장면에는 진행도가 없다', async ({ page }) => {
 	test.setTimeout(60_000);
 	await page.route('**/scenes/*/thumbnail*', (route) => route.fulfill({ path: examplePng }));
