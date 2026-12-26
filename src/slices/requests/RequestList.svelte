@@ -209,7 +209,8 @@
 										aria-current={!narrow.current && selected === row ? 'true' : undefined}
 										data-request-select={row.id ?? row.file} data-request-file={row.file} onclick={() => choose(row)}>
 										<span class="min-w-0 break-words">
-											<span class="line-clamp-1 font-medium">{request?.text ?? row.file}</span>
+											<!-- 좁은 화면에서는 「새 참고를 추가해 주세요.」 같은 정해진 첫 문장이 한 줄을 다 쓴다 -->
+											<span class="line-clamp-2 font-medium sm:line-clamp-1">{request?.text ?? row.file}</span>
 											{#if request}<span class="block text-xs text-muted-foreground">{key === FRESH ? `${groupName(row)} · ` : ''}{placeName(row)}</span>{/if}
 											{#if row.issues[0]}<span class="mt-0.5 block text-xs font-medium">{row.issues[0].message}</span>{/if}
 										</span>

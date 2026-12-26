@@ -49,7 +49,7 @@
 	};
 </script>
 
-<Toolbar bind:element data-testid="deck-toolbar">
+<Toolbar bind:element data-testid="deck-toolbar" class="max-md:flex-wrap">
 	<SearchField
 		value={query.text}
 		label="덱 검색"

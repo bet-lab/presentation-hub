@@ -129,7 +129,7 @@ for (const form of ['카드', '표']) {
 		await expect(page.getByRole('button', { name: '새 덱' })).toBeDisabled();
 		// 읽기 전용이어도 파일은 받을 수 있다
 		await deckMenu(item, DEMO_TITLE).click();
-		for (const [name, disabled] of [['복제', 'true'], ['오프라인 파일 받기', null], ['삭제', 'true']] as const) {
+		for (const [name, disabled] of [['복제', 'true'], ['오프라인 파일 받기', null], ['지우기', 'true']] as const) {
 			const entry = page.getByRole('menuitem', { name, exact: true });
 			if (disabled) await expect(entry).toHaveAttribute('aria-disabled', disabled);
 			else await expect(entry).not.toHaveAttribute('aria-disabled', 'true');

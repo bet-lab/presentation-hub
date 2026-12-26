@@ -135,8 +135,8 @@
 		{:else}
 			<Dialog.Header>
 				<Dialog.Title>최종본으로 보관</Dialog.Title>
-				<Dialog.Description class="break-keep">
-					지금 모습을 따로 남깁니다. 나중에 덱을 고치거나 버전을 지워도 바뀌지 않습니다.
+				<Dialog.Description class="break-keep wrap-anywhere">
+					「{target?.title.trim() || target?.id}」 덱의 지금 모습을 따로 남깁니다. 나중에 덱을 고치거나 버전을 지워도 바뀌지 않습니다.
 				</Dialog.Description>
 			</Dialog.Header>
 			<form class="grid gap-4" onsubmit={submit} oncompositionstart={() => { composing = true; }} oncompositionend={() => { composing = false; }}>

@@ -370,7 +370,7 @@ test('편집기와 애셋의 두 밝기에서 키보드로 연 대화창·메뉴
 				await expectScheme(page, scheme);
 				await expect(pictureState(page, 'demo')).toHaveAttribute('data-picture', 'drawn', { timeout: WAIT });
 				await pressDeckMenu(page, '작은 규칙이 만드는 무늬');
-				await expect(page.getByRole('menuitem', { name: '삭제', exact: true })).toBeEnabled();
+				await expect(page.getByRole('menuitem', { name: '지우기', exact: true })).toBeEnabled();
 				await expectNoSeriousViolations(page, 'decks-menu-' + scheme);
 			});
 

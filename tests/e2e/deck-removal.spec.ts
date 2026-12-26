@@ -24,7 +24,7 @@ async function list(page: Page, url: string) {
 }
 
 async function remove(page: Page, title: string) {
-	await (await deckMenuItem(page, title, '삭제')).click();
+	await (await deckMenuItem(page, title, '지우기')).click();
 }
 
 /** 삭제 요청만 붙들어 서버의 답이 오기 전 화면을 본다. 답을 정하면 붙든 요청에 모두 적용한다. */
@@ -76,7 +76,7 @@ async function undoFirst(page: Page, url: string, use: 'hover' | 'tap') {
 		else {
 			// 마우스로 누르면 남은 포인터의 자리 때문에 뒤이은 터치가 알림을 펼치지 못한다. 휴대폰처럼 터치만 쓴다.
 			await deckMenu(page, title).tap();
-			await page.getByRole('menuitem', { name: '삭제', exact: true }).tap();
+			await page.getByRole('menuitem', { name: '지우기', exact: true }).tap();
 		}
 		await expect(toast(page, `「${title}」 덱을 지웠습니다`)).toHaveCount(1);
 	}
@@ -232,7 +232,7 @@ test('키보드로 메뉴를 열어 지우면 다음 카드, 앞 카드, 새 덱
 	await list(page, site.url);
 	const names = await page.locator('[data-deck-menu]').evaluateAll((all) => all.map((one) => one.getAttribute('aria-label')));
 	expect(names).toEqual(['글 메뉴', '책 메뉴', '차례 메뉴']);
-	const removal = page.getByRole('menuitem', { name: '삭제', exact: true });
+	const removal = page.getByRole('menuitem', { name: '지우기', exact: true });
 
 	await pressDeckMenu(page, '책');
 	await expect(removal).toBeEnabled();
@@ -291,7 +291,7 @@ test.describe('휴대폰 폭', () => {
 		await menu.scrollIntoViewIfNeeded();
 		await menu.tap();
 		const items = page.getByRole('menuitem');
-		await expect(items).toHaveText(['복제', '최종본으로 보관…', '오프라인 파일 받기', '삭제']);
+		await expect(items).toHaveText(['복제', '최종본으로 보관…', '오프라인 파일 받기', '지우기']);
 		await expect(items.last()).toBeEnabled(WAIT);
 		await expect.poll(async () => {
 			const boxes = await Promise.all([menu, ...await items.all()].map((one) => one.boundingBox()));

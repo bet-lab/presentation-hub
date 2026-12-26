@@ -4,6 +4,7 @@ export type { JsonObject, JsonValue } from './deck.values.ts';
 export type { BeatJson, DeckJson, SegmentJson, TransitionJson } from './ports.ts';
 export type { DeckListJson, DeckView } from './list.wire.ts';
 export type { FinalListJson, FinalRow, KeepAnswer } from './final.wire.ts';
+export { forgetCreation } from './deck-creation.svelte.ts';
 export { default as DeckList } from './DeckList.svelte';
 export { default as FinalList } from './FinalList.svelte';
 export { default as KeepFinal } from './KeepFinal.svelte';

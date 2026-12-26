@@ -4,8 +4,11 @@ import { showThemes } from './compare-harness.client.ts';
 import { deckThemes } from './deck-theme.svelte.ts';
 import { legacyTheme } from './theme.wire.ts';
 
-const showResult = vi.hoisted(() => vi.fn<(message: string, o?: { action?: { run: () => void } }) => void>());
-vi.mock('$hub-ui/parts/result-toast.ts', () => ({ showResult }));
+const { showResult, showWorking, hideResult } = vi.hoisted(() => ({
+	showResult: vi.fn<(message: string, o?: { action?: { run: () => void } }) => void>(),
+	showWorking: vi.fn<(id: string, message: string) => void>(), hideResult: vi.fn<(id: string) => void>()
+}));
+vi.mock('$hub-ui/parts/result-toast.ts', () => ({ showResult, showWorking, hideResult }));
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -87,14 +90,20 @@ it('다른 덱을 바꾸는 동안 알림에서 누른 되돌리기는 앞의 �
 	await first;
 	const undo = showResult.mock.lastCall?.[1]?.action?.run;
 	void themes.change(job('b'));
+	hideResult.mockClear();
 	undo?.();
 	await settle();
 	expect(saved).toEqual(['a', 'b']);
+	// 차례를 기다리는 동안에도 누른 것이 받아들여졌다고 보인다
+	expect(showWorking.mock.lastCall?.[1]).toBe('‘a’ 덱을 ‘잉크’ 테마로 되돌리는 중입니다.');
+	const working = showWorking.mock.lastCall?.[0];
+	expect(hideResult).not.toHaveBeenCalledWith(working);
 	gates[1].resolve(new Response(null, { status: 204 }));
 	gates[2].resolve(new Response(null, { status: 204 }));
 	await vi.waitFor(() => expect(decks).toEqual({ a: 'ink', b: 'night' }));
 	await vi.waitFor(() => expect(themes.busy).toBe(false));
 	expect(showResult.mock.lastCall?.[0]).toBe('‘a’ 덱을 ‘잉크’ 테마로 되돌렸습니다.');
+	expect(hideResult).toHaveBeenLastCalledWith(working);
 });
 
 it('저장하지 못하면 단추를 다시 누를 수 있게 돌려놓는다', async () => {

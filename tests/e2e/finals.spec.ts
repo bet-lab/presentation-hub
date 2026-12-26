@@ -82,7 +82,7 @@ test('고친 직후에 보관한 최종본이 목록에 서고, 이름을 바꾸
 	// 이름만 바뀌고 보관한 화면은 그대로다
 	expect(await file()).toBe(html);
 
-	await pick(page, '봄 학회 (고친 판)', '삭제');
+	await pick(page, '봄 학회 (고친 판)', '지우기');
 	await expect(page.getByTestId('final-list-empty')).toBeVisible();
 	await expect.poll(async () => (await fetch(address)).status, WAIT).toBe(404);
 	await press(page, '되돌리기');
@@ -325,7 +325,7 @@ test('쓸 수 없는 허브에서는 보관과 고치기가 잠기고 발표와 
 	await page.goto('/decks/finals');
 	await expect(cards(page)).toHaveCount(3, WAIT);
 	await pressDeckMenu(page, '봄 학회');
-	for (const name of ['새 덱으로 만들기…', '이름 바꾸기…', '삭제']) {
+	for (const name of ['새 덱으로 만들기…', '이름 바꾸기…', '지우기']) {
 		await expect(page.getByRole('menuitem', { name, exact: true })).toHaveAttribute('aria-disabled', 'true');
 	}
 	await expect(page.getByRole('menuitem', { name: /^내려받기/ })).toHaveAttribute('href', '/finals/' + FINALS[0]?.id + '?download');

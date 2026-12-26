@@ -6,7 +6,7 @@
 
 	let { id, tag, name, empty, presentUrl, offline, duplicate, keep, remove }: {
 		id: string;
-		/** 목록이 본 판의 태그. 없으면 무엇을 지우는지 확인할 수 없어 「삭제」를 두지 않는다 */
+		/** 목록이 본 판의 태그. 없으면 무엇을 지우는지 확인할 수 없어 「지우기」를 두지 않는다 */
 		tag?: string;
 		name: string;
 		/** 구간이 하나도 없다. 발표할 화면이 없어 「발표」를 끈다 */
@@ -54,7 +54,7 @@
 			{#if tag}
 				<DropdownMenu.Separator />
 				<DropdownMenu.Item class={TOUCH} variant="destructive" disabled={!remove}
-					onSelect={() => pick((opener) => remove?.(id, name, tag, opener))}>삭제</DropdownMenu.Item>
+					onSelect={() => pick((opener) => remove?.(id, name, tag, opener))}>지우기</DropdownMenu.Item>
 			{/if}
 		</DropdownMenu.Content>
 	</DropdownMenu.Root>

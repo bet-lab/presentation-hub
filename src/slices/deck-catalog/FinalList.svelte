@@ -158,7 +158,7 @@
 </script>
 
 <div class="flex min-w-0 flex-col" data-testid="final-list">
-	<Toolbar bind:element={toolbar} data-testid="final-toolbar">
+	<Toolbar bind:element={toolbar} data-testid="final-toolbar" class="max-md:flex-wrap">
 		<SearchField value={query.text} label="최종본 검색" placeholder="이름이나 덱으로 검색" oninput={(event) => setQuery(event.currentTarget.value)} />
 		<DeckTabs now="finals" />
 		{#snippet end()}
@@ -176,7 +176,7 @@
 		<div class={STATE} data-testid="final-list-empty">
 			<p class="text-sm font-semibold text-balance">보관한 최종본이 없습니다.</p>
 			<p class="max-w-md text-pretty break-keep text-muted-foreground">
-				덱 편집 화면에서 최종본을 누르면 그때의 모습이 여기에 남습니다. 나중에 덱을 고쳐도 바뀌지 않습니다.
+				덱 편집 화면의 ‘최종본’이나 덱 목록의 ⋯ 메뉴에서 보관하면 그때의 모습이 여기에 남습니다. 나중에 덱을 고쳐도 바뀌지 않습니다.
 			</p>
 		</div>
 	{:else if received && query.active && shown.length === 0}

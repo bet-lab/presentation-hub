@@ -115,7 +115,13 @@ test('만드는 동안 무엇을 하는지와 지난 시간이 보이고, 창을
 	await dialog.getByLabel('제목').fill('Rule 90');
 	await button(dialog, '만들기').click();
 	await expect(dialog.getByTestId('deck-creation-time')).toHaveText(/^\d+초 지남 · 지난번에는 \d+초 걸렸습니다\.$/);
-	await expect(page).toHaveURL((url) => url.pathname === '/decks/rule-90/edit', { timeout: 90_000 });
+	// 알림을 누르지 않고 목록에서 그 덱을 열면 「덱 열기」가 편집기에 남아 속성 칸을 가리지 않는다
+	await button(dialog, '닫기').click();
+	const second = toast(page, '「Rule 90」 덱을 만들었습니다.');
+	await expect(second).toBeVisible({ timeout: 90_000 });
+	await page.getByRole('link', { name: 'Rule 90', exact: true }).click();
+	await expect(page).toHaveURL((url) => url.pathname === '/decks/rule-90/edit', WAIT);
+	await expect(second).toHaveCount(0);
 });
 
 test('창을 닫은 뒤 만들지 못하면 다른 화면에서도 적은 그대로 다시 연다', async ({ page, site }) => {
