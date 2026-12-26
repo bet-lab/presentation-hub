@@ -3,6 +3,7 @@
 	작업 공간 화면에서는 두 링크가 모두 그 작업 공간의 페이지를 가리킨다.
 	접으면 아이콘 줄이 되고, 좁은 화면에서는 시트가 된다. 펼친 동안 오른쪽 가장자리의 손잡이로 너비를 바꾼다.
 	머리의 높이는 머리줄(h-bar)과 같아 두 줄의 아래 선이 한 줄로 이어진다. 지금 페이지는 회색 칠과 굵기로만 보인다.
+	손가락 화면에서는 단추가 모두 44px 이고 누를 자판이 없는 ⌘K 는 적지 않는다.
 -->
 <script lang="ts">
 	import { onMount } from 'svelte';
@@ -53,8 +54,11 @@
 		if (takeEarlyPress('mode')) toggleMode();
 	});
 
+	// 손가락 화면에서는 단추가 44px 이다. 아이콘 줄로 접으면 가로도 44px 이고, 줄의 안쪽 여백까지 넓혀 가운데에 선다
+	const TOUCH = '[@media(hover:none)]:min-h-11 [@media(hover:none)]:group-data-[collapsible=icon]:-mx-1.5 '
+		+ '[@media(hover:none)]:group-data-[collapsible=icon]:size-11!';
 	// 아이콘은 글보다 한 단 흐리고, 지금 페이지에서만 글과 같은 짙기다. 지금 페이지는 굵기 600 이다
-	const ITEM = '[&_svg]:text-muted-foreground data-active:font-semibold data-active:[&_svg]:text-sidebar-accent-foreground';
+	const ITEM = TOUCH + ' [@media(hover:none)]:group-data-[collapsible=icon]:p-3.5! [&_svg]:text-muted-foreground data-active:font-semibold data-active:[&_svg]:text-sidebar-accent-foreground';
 
 	// 툴팁은 아이콘 줄로 접혔을 때만 단다. 부품은 펼친 사이드바와 시트에서 툴팁의 글을 가리기만 하므로, 초점이 돌아온 단추에
 	// 보이지 않는 툴팁이 열려 Esc 하나를 먹는다(시트 위의 대화창을 닫은 뒤 Esc 가 시트를 닫지 못한다)
@@ -103,7 +107,7 @@
 	<SidebarPart.Header class="h-bar justify-center border-b border-sidebar-border py-0">
 		<SidebarPart.Menu>
 			<SidebarPart.MenuItem>
-				<SidebarPart.MenuButton size="sm" data-shell-item="brand" tooltipContent={tip('발표 허브')} class="group-data-[collapsible=icon]:p-1.5!" onclick={leave}>
+				<SidebarPart.MenuButton size="sm" data-shell-item="brand" tooltipContent={tip('발표 허브')} class="{TOUCH} group-data-[collapsible=icon]:p-1.5! [@media(hover:none)]:group-data-[collapsible=icon]:p-3!" onclick={leave}>
 					{#snippet child({ props })}
 						<a href={workspace === null ? resolve(DECKS.route.live.id) : resolve(DECKS.route.workspace.id, { name: workspace.name })} {...props}>
 							<span class="flex size-5 shrink-0 items-center justify-center rounded-sm bg-primary text-primary-foreground">
@@ -143,9 +147,9 @@
 								{/snippet}
 							</SidebarPart.MenuButton>
 							{#if news}
-								<SidebarPart.MenuBadge aria-hidden="true" data-unread class="rounded-full bg-primary text-primary-foreground peer-hover/menu-button:text-primary-foreground peer-data-active/menu-button:text-primary-foreground">{unread}</SidebarPart.MenuBadge>
+								<SidebarPart.MenuBadge aria-hidden="true" data-unread class="rounded-full [@media(hover:none)]:top-3! bg-primary text-primary-foreground peer-hover/menu-button:text-primary-foreground peer-data-active/menu-button:text-primary-foreground">{unread}</SidebarPart.MenuBadge>
 								<!-- 아이콘 줄에는 수를 적을 자리가 없다 -->
-								<span aria-hidden="true" class="pointer-events-none absolute top-0.5 right-0.5 hidden size-2 rounded-full bg-primary ring-2 ring-sidebar group-data-[collapsible=icon]:block"></span>
+								<span aria-hidden="true" class="pointer-events-none absolute top-0.5 right-0.5 hidden size-2 rounded-full bg-primary ring-2 ring-sidebar group-data-[collapsible=icon]:block [@media(hover:none)]:top-2"></span>
 							{/if}
 						</SidebarPart.MenuItem>
 					{/each}
@@ -161,7 +165,7 @@
 					<SearchIcon />
 					<span class="flex-1 truncate">찾기</span>
 					{#if modifier !== null}
-						<Kbd class="border bg-background text-3xs group-data-[collapsible=icon]:hidden">{OPEN_PALETTE.text(modifier)}</Kbd>
+						<Kbd class="border bg-background text-3xs group-data-[collapsible=icon]:hidden [@media(hover:none)]:hidden">{OPEN_PALETTE.text(modifier)}</Kbd>
 					{/if}
 				</SidebarPart.MenuButton>
 			</SidebarPart.MenuItem>

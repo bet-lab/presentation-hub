@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { hydrated, hydratedNarrow } from '../helpers/hub-screen.ts';
 
 // 여러 허브 화면이 함께 지키는 것. 공유 허브(예제 내용)를 읽기만 한다.
 
@@ -83,6 +84,35 @@ test.describe('손가락 화면', () => {
 				.map((one) => one.getAttribute('aria-label') ?? one.textContent.trim()));
 			expect(low, path).toEqual([]);
 		}
+	});
+
+	test('사이드바의 단추는 펼치나 접으나 44px 이상이고, 누를 자판이 없는 ⌘K 는 보이지 않는다', async ({ page }) => {
+		// 허브 이름, 여섯 페이지, 찾기, 밝기. 접으면 툴팁이 단추의 data-slot 을 바꾸므로 틀이 붙인 이름으로 찾는다
+		const buttons = page.locator('[data-slot="sidebar"] [data-shell-item]');
+		const large = () => buttons.evaluateAll((all) => all.filter((one) => {
+			const { width, height } = one.getBoundingClientRect();
+			return width >= 44 && height >= 44;
+		}).length);
+		const key = page.locator('[data-slot="sidebar"] [data-slot="kbd"]');
+
+		await page.goto('/decks');
+		await hydratedNarrow(page);
+		await page.getByRole('button', { name: '사이드바 펴기' }).click();
+		await expect(buttons).toHaveCount(9);
+		await expect.poll(large).toBe(9);
+		await expect(key).toBeHidden();
+
+		await page.setViewportSize({ width: 820, height: 1180 });
+		await page.goto('/decks');
+		await hydrated(page);
+		expect(await large()).toBe(9);
+		await expect(key).toBeHidden();
+		// 단추가 커져도 머리의 아래 선은 머리줄의 아래 선과 이어진다
+		const bottom = async (target: Locator) => { const box = await place(target); return box.y + box.height; };
+		expect(await bottom(page.locator('[data-slot="sidebar-header"]'))).toBe(await bottom(page.locator('header').first()));
+		await page.getByRole('button', { name: '사이드바 접기' }).click();
+		await expect(page.locator('[data-slot="sidebar"]').first()).toHaveAttribute('data-state', 'collapsed');
+		await expect.poll(large).toBe(9);
 	});
 });
 
