@@ -100,6 +100,39 @@ test('올린 애셋을 지우면 함께 생긴 원본까지 사라지고, 초점
 	await accessible(page);
 });
 
+test('보던 묶음을 지우면 전체 목록으로 돌아가고 든 참고는 남으며, 테마가 재료로 쓰는 묶음은 지우지 않는다', async ({ page, library }) => {
+	const { repo } = library;
+	const name = '비어 버린 묶음';
+	const before = await add(repo, {
+		'items/site-loose': loose,
+		'sets/loose': { v: 1, id: 'loose', name, about: [], members: [{ item: 'site-loose' }], created: { at: '2026-12-26T00:00:00Z', how: '직접 엮음' } }
+	});
+	const hub = await library.start();
+	await page.goto(hub.url + '/library');
+	// 테마가 재료로 쓰는 묶음은 테마 이름을 알리고 그대로 둔다.
+	await (await menu(page, '규칙을 한눈에 보여 주는 화면')).click();
+	await expect(removal(page)).toBeDisabled();
+	await expect(page.getByRole('menu')).toHaveAccessibleDescription(/^테마 「.+」에서 쓰고 있어 지울 수 없습니다\.$/);
+	await page.keyboard.press('Escape');
+
+	const group = page.getByRole('region', { name, exact: true });
+	await button(group, '묶음 보기').click();
+	await expect(page.locator('button[data-entry]')).toHaveCount(1);
+	await (await menu(page, name)).press('Enter');
+	await removal(page).press('Enter');
+	await expect(group).toHaveCount(0);
+	await expect(page).toHaveURL((url) => !url.searchParams.has('set'));
+	await expect(page.locator('button[data-entry]:focus')).toHaveCount(1);
+	await expect(toast(page, `「${name}」 묶음을 지웠습니다. 안에 든 참고는 그대로 있습니다.`)).toBeVisible(LANDED);
+	await expect(tile(page, loose.id)).toBeVisible();
+	expect((await repo.git('diff', '--name-status', before, 'HEAD')).trim()).toBe('D\tlibrary/sets/loose.json');
+
+	await button(page, '되돌리기').click();
+	await expect(toast(page, `「${name}」 묶음을 되돌렸습니다.`)).toBeVisible(LANDED);
+	await expect(group).toBeVisible();
+	expect((await repo.git('diff', '--name-status', before, 'HEAD')).trim()).toBe('');
+});
+
 test.describe('휴대폰', () => {
 	test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
 

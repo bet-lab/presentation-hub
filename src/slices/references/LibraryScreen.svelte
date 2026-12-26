@@ -193,6 +193,13 @@
 		(next ? menu : document.getElementById('library-search'))?.focus();
 	}
 
+	/** 보던 묶음을 지우면 전체 목록으로 돌아간다. */
+	async function leaveSet(id: string) {
+		if (group?.id === id) await filter('set', null);
+		await tick();
+		(tile(focusKey) ?? document.getElementById('library-search'))?.focus();
+	}
+
 	/** 실제 열 수를 읽어 타일 격자를 하나의 탭 위치로 쓴다. */
 	function navigate(event: KeyboardEvent, index: number) {
 		if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
@@ -268,7 +275,9 @@
 				{#each data.sets as set (set.id)}
 					<GroupView group={set} active={group?.id === set.id}
 						toggle={() => filter('set', group?.id === set.id ? null : set.id)}
-						copy={() => copy({ set: set.id })} />
+						copy={() => copy({ set: set.id })}>
+						<RemoveMenu {api} catalog={data} target={{ set: set.id }} kind="묶음" name={set.name} leave={() => leaveSet(set.id)} />
+					</GroupView>
 					{#if group?.id === set.id}
 						{#if !query.has('item')}{@render requests({ set: set.id }, data.writable)}{/if}
 						<LibraryUsage {data} target={{ set: set.id }} {copy} />
