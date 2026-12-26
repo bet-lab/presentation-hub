@@ -92,7 +92,7 @@ catalog_schema: 1
 | `tests/integration/**`, `tests/e2e/**`, `tests/safari/**`, `tests/real-content/**`, `tests/fixtures/**`, `tests/helpers/**` | 통합 테스트, 브라우저 테스트(Playwright), 실제 Safari 테스트(관문이 아닌 도구), 실제 콘텐츠 워크트리 테스트, 굽기에 넘기는 시험용 셸과 시험용 콘텐츠, 테스트 도움 파일 | 검사할 동작이나 관문이 바뀔 때. 관문이 바뀌면 같은 PR에서 검증 topic도 함께 수정한다 | 코드 PR |
 | `skills/**` | 허브의 사용 계약. [덱 작성](../../skills/authoring-decks/SKILL.md)과 [장면·테마 작성](../../skills/authoring-scenes/SKILL.md), [실험 반영](../../skills/landing-content/SKILL.md)의 영문 진입점, `references/`의 상세 절차와 `examples/`의 예제와 그 매체, [참고 수집](../../skills/collecting-references/SKILL.md), [테마 흡수](../../skills/absorbing-themes/SKILL.md), [요청 응답](../../skills/replying-to-requests/SKILL.md) | 장면 계약, 명령, 파일 형식이 바뀔 때. 같은 PR에서 수정한다 | 해당 변경의 PR |
 | `examples/content/**` | 공개 가능한 예제 콘텐츠(예제 덱, 장면, 미디어, 레퍼런스와 그 묶음으로 지은 테마)와 그 `package.json`·잠금 파일. CI와 테스트의 기본 콘텐츠 폴더다. 설치 안내가 이 폴더를 복사해 새 내용 저장소를 만들므로, 거기서 쓸 `.gitignore`와 에이전트 안내(`AGENTS.md`)도 둔다 | 예제 덱·테마나 테스트 데이터, 내용 저장소에서 일하는 규칙이 바뀔 때 | 해당 단계의 코드 PR |
-| `ops/**` | 허브 서비스 정의와 설치 스크립트 | 서비스 설치·갱신·복구 절차가 바뀔 때 | 2단계부터의 코드 PR |
+| `ops/**` | 허브 서비스의 설치·걷기. `shared/`는 두 운영체제가 함께 쓰는 차례와 안전 규칙, `macos/`와 `linux/`는 서비스 정의의 틀과 서비스 관리자를 다루는 법 | 서비스 설치·갱신·복구 절차가 바뀔 때 | 2단계부터의 코드 PR |
 | `scripts/verify-writer-hook.ts` | 운영자가 신뢰한 전역 훅의 전달과 거부 결과를 별도 Git에서 수동으로 확인한다 | 전역 훅의 진단·설치 조건을 바꿀 때 | 코드 PR |
 | `scripts/verify-sync-settings.ts` | 설치 스크립트가 서비스를 바꾸기 전에 동기화할 내용 폴더, 원격, 지정했으면 매체 폴더를 서버와 같은 조건으로 본다 | 동기화 설정이나 매체 폴더의 조건을 바꿀 때 | 코드 PR |
 | `scripts/examples/**` | 예제의 매체(영상, 그림)를 다시 만드는 스크립트. `make-media.sh`는 예제 콘텐츠의 것을, `make-still-move.ts`는 장면 작성 스킬의 예제 `still-move`의 것을 만든다 | 예제 매체를 만드는 법이 바뀔 때. 만든 매체와 같은 PR에서 수정한다 | 해당 변경의 PR |
