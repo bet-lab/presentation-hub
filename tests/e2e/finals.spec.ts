@@ -341,6 +341,35 @@ for (const [screen, viewport] of [['데스크톱', { width: 1440, height: 900 }]
 	});
 }
 
+for (const [screen, viewport] of [['데스크톱', { width: 1440, height: 900 }], ['휴대폰', { width: 390, height: 844 }]] as const) {
+	test(`보관하는 동안에도 「취소」는 제자리에 있다(${screen})`, async ({ page }) => {
+		await page.setViewportSize(viewport);
+		await editable(page, '1');
+		await answer(page, FINALS);
+		const [first, second] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+		await keeping(page, [
+			async (route) => { await first.promise; await say(202, { state: 'checking' })(route); },
+			async (route) => { await second.promise; await say(201, { state: 'kept', final: row(4, NAME) })(route); }
+		]);
+		await page.goto('/decks/demo/edit');
+		await (viewport.width === 390 ? hydratedNarrow(page) : hydrated(page));
+		await page.locator('[data-keep-final]').click();
+		await expect(dialog(page).locator('[data-final-row]')).toHaveCount(2);
+		await dialog(page).evaluate((box) => Promise.all(box.getAnimations().map((motion) => motion.finished)));
+		const cancel = dialog(page).getByRole('button', { name: '취소', exact: true });
+		const before = await cancel.boundingBox();
+		await press(dialog(page), '보관');
+		const status = dialog(page).getByRole('status');
+		await expect(status).toHaveText('보관하는 중입니다.');
+		expect(await cancel.boundingBox()).toEqual(before);
+		first.resolve();
+		await expect(status).toHaveText('마지막으로 고친 모습을 검사한 뒤 보관합니다.');
+		expect(await cancel.boundingBox()).toEqual(before);
+		second.resolve();
+		await expect(dialog(page).locator('[data-final-kept]')).toBeVisible();
+	});
+}
+
 test('화면이 낮아도 보관을 마친 창의 단추는 모두 보인다', async ({ page }) => {
 	await page.setViewportSize({ width: 1280, height: 500 });
 	await editable(page, '1');

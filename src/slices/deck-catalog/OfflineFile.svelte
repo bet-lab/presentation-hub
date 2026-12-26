@@ -17,6 +17,8 @@
 	let id = $state<string | null>(null);
 	let open = $state(false);
 	let opener: HTMLElement | undefined;
+	/** 열 때는 받을 수 없었다. 파일이 준비돼 글이 짧아져도 「받기」가 옮겨 가지 않게 글의 자리를 둔다 */
+	let waited = $state(false);
 	const deck = $derived(decks.find((one) => one.id === id));
 
 	const WAITS = {
@@ -30,6 +32,7 @@
 	export function show(target: string, trigger: HTMLElement) {
 		id = target;
 		opener = trigger;
+		waited = wait !== null;
 		open = true;
 	}
 </script>
@@ -45,7 +48,8 @@
 		</Dialog.Header>
 		<div class="grid gap-2">
 			<p>발표자 노트도 파일에 함께 들어갑니다. 파일을 받은 사람이 노트를 읽을 수 있습니다.</p>
-			<p role="status" class="text-muted-foreground empty:hidden" data-testid="offline-state">{wait ?? (made === 'placeholder' ? '비워 둔 칸이 있는 슬라이드도 그대로 들어 있습니다.' : '')}</p>
+			<p role="status" class={['text-muted-foreground', waited ? 'min-h-[2lh]' : 'empty:hidden']} data-testid="offline-state">{wait ??
+				(made === 'placeholder' ? '비워 둔 칸이 있는 슬라이드도 그대로 들어 있습니다.' : waited ? '파일이 준비됐습니다.' : '')}</p>
 		</div>
 		<Dialog.Footer>
 			<Button variant="outline" onclick={() => { open = false; }}>취소</Button>

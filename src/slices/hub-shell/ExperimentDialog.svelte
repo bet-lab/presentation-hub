@@ -179,9 +179,14 @@
 </script>
 
 <Dialog.Root open onOpenChange={(value) => { if (!value && pending !== 'write') close(); }}>
+	<!--
+		읽는 동안과 읽은 뒤의 높이가 달라, 닫는 단추를 내용 아래에 두면 누르기 전에 옮겨 간다. 오른쪽 위에 둔다.
+		확인을 받는 동안에는 「취소」와 실행 단추만 둔다. 닫는 단추까지 있으면 무엇이 그만두는 것인지 헷갈린다.
+	-->
 	<Dialog.Content
-		class="max-h-[90dvh] min-w-0 overflow-y-auto sm:max-w-md"
-		closable={false}
+		class="{Dialog.STEADY} min-w-0 overflow-y-auto sm:max-w-md"
+		closable={!confirmation && !preview && !gone}
+		held={pending === 'write'}
 		escapeKeydownBehavior={pending === 'write' ? 'ignore' : 'close'}
 		interactOutsideBehavior={pending === 'write' ? 'ignore' : 'close'}
 		onOpenAutoFocus={(event) => { event.preventDefault(); void focusHeading(); }}
@@ -341,13 +346,9 @@
 			{/if}
 		{/if}
 		{#if pending === 'write'}<p role="status">처리하고 있습니다. 완료될 때까지 기다려 주세요.</p>{/if}
-		<!-- 확인을 받는 동안에는 「취소」와 실행 단추만 둔다. 셋이면 「취소」와 「닫기」 가운데 무엇이 그만두는 것인지 헷갈린다 -->
-		{#if !confirmation && !preview && !gone}
+		{#if !confirmation && !preview && !dropped && (error || manage)}
 			<Dialog.Footer class="flex-row flex-wrap justify-end gap-2">
-				{#if !dropped && (error || manage)}
-					<Button variant="ghost" disabled={!!pending} onclick={() => refresh()}>상태 다시 확인</Button>
-				{/if}
-				<Button variant="outline" disabled={pending === 'write'} onclick={close}>닫기</Button>
+				<Button variant="ghost" disabled={!!pending} onclick={() => refresh()}>상태 다시 확인</Button>
 			</Dialog.Footer>
 		{/if}
 	</Dialog.Content>

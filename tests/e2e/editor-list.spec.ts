@@ -215,6 +215,31 @@ test.describe('구간이 많은 덱', () => {
 		}
 	});
 
+	test('끌다가 목록 끝에 멈춰 목록이 저절로 밀려도, 삽입선이 가리키는 자리에 놓인다', async ({ page, site }) => {
+		await page.goto(site.url + '/decks/long/edit?segment=n1');
+		await order(page, long.segments);
+		const list = page.locator('[data-list-scroll]');
+		const top = () => list.evaluate((node) => node.scrollTop);
+		const [from, box] = [await heading(page, 'n2').boundingBox(), await list.boundingBox()];
+		if (!from || !box) throw new Error('목록을 재지 못했다');
+		const x = from.x + from.width / 2;
+		await page.mouse.move(x, from.y + from.height / 2);
+		await page.mouse.down();
+		await page.mouse.move(x, box.y + box.height - 12, { steps: 12 });
+		await expect.poll(top).toBeGreaterThan(200);
+		await expect.poll(async () => {
+			const before = await top();
+			await page.waitForTimeout(300);
+			return await top() - before;
+		}, { timeout: 20_000 }).toBe(0);
+		const line = page.locator('[data-drop]');
+		await expect(line).toHaveCount(1);
+		const index = Number(await line.getAttribute('data-segment-index'));
+		expect(index).toBeGreaterThan(5);
+		await page.mouse.up();
+		await order(page, long.segments.filter(({ id }) => id !== 'n2').toSpliced(index, 0, long.segments[1]));
+	});
+
 	test('편집기가 한 줄로 쌓인 넓은 창에서도 PageDown은 한 화면만 간다', async ({ page, site }) => {
 		await page.setViewportSize({ width: 700, height: 600 });
 		await open(page, site, long);

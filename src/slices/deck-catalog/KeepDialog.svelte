@@ -114,11 +114,8 @@
 </script>
 
 <Dialog.Root {open} onOpenChange={close}>
-	<!--
-		이 덱의 최종본은 창이 열린 뒤에 온다. 창의 위쪽을 고정해 아래로만 늘린다. 가운데에 두면 누르려던 단추가 위로 옮겨 간다.
-		17rem 은 가장 긴 모습(휴대폰에서 보관을 마친 창)의 절반이다. 화면이 그보다 낮으면 위아래 5% 만 남기고 모두 쓴다.
-	-->
-	<Dialog.Content closable={false} class="[--top:max(5dvh,50dvh-17rem)] top-(--top) max-h-[calc(95dvh-var(--top))] translate-y-0 overflow-y-auto sm:max-w-md"
+	<!-- 이 덱의 최종본은 창이 열린 뒤에 온다. -->
+	<Dialog.Content closable={false} class="{Dialog.STEADY} overflow-y-auto sm:max-w-md"
 		onCloseAutoFocus={(event) => { event.preventDefault(); void tick().then(() => opener?.focus()); }}>
 		{#if kept}
 			<Dialog.Header>
@@ -149,20 +146,22 @@
 					<Input id={uid + '-name'} bind:value={name} disabled={step !== null} maxlength={60} autocomplete="off" required
 						onfocus={(event: FocusEvent & { currentTarget: HTMLInputElement }) => event.currentTarget.select()} />
 				</div>
-				{#if step}
-					<p role="status" class="flex items-center gap-1.5 break-keep">
-						<LoaderCircleIcon class="size-3.5 shrink-0 motion-safe:animate-spin" aria-hidden="true" />
-						{step === 'saving' ? '보관하는 중입니다.' : '마지막으로 고친 모습을 검사하고 있습니다. 끝나면 보관합니다.'}
-					</p>
-				{:else if problem}
+				{#if problem && !step}
 					<div role="alert" class="flex items-start gap-1.5 text-destructive">
 						<CircleAlertIcon class="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
 						<p class="min-w-0 break-keep wrap-anywhere">{problem.message}</p>
 					</div>
 				{/if}
 				<Dialog.Footer>
+					{#if step}
+						<!-- 단추와 같은 줄에 둔다. 위에 끼우면 「취소」가 밀려 누르던 자리에서 벗어난다. -->
+						<p role="status" class="flex items-center gap-1.5 break-keep sm:mr-auto">
+							<LoaderCircleIcon class="size-3.5 shrink-0 motion-safe:animate-spin" aria-hidden="true" />
+							{step === 'saving' ? '보관하는 중입니다.' : '마지막으로 고친 모습을 검사한 뒤 보관합니다.'}
+						</p>
+					{/if}
 					<Button variant="outline" onclick={() => close(false)}>취소</Button>
-					<Button type="submit" class="transition-none" disabled={step !== null || !name.trim()}>{step ? '보관 중' : forced ? '그대로 보관' : '보관'}</Button>
+					<Button type="submit" class="min-w-14 transition-none" disabled={step !== null || !name.trim()}>{step ? '보관 중' : forced ? '그대로 보관' : '보관'}</Button>
 				</Dialog.Footer>
 			</form>
 			{#if others?.length}

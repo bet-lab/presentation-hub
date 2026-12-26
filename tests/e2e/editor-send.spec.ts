@@ -440,6 +440,30 @@ test('키보드만으로 창을 열어 보내고, 닫으면 메뉴를 연 단추
 	expect(titles(await deck(site, 'book'))).toEqual(['구간 1', '처음', '가운데', '마지막']);
 });
 
+for (const [screen, viewport] of [['데스크톱', { width: 1440, height: 900 }], ['휴대폰', { width: 390, height: 844 }]] as const) {
+	test(`덱 목록이 늦게 오거나 검색해 줄이 바뀌어도 단추는 제자리에 있다(${screen})`, async ({ page, site }) => {
+		await page.setViewportSize(viewport);
+		await open(page, site, outline);
+		const held = Promise.withResolvers<void>();
+		await page.route((url) => url.pathname === '/decks.json', async (route) => { await held.promise; await route.continue(); });
+		await heading(page, 'q').click();
+		await page.locator('[data-segment-id][aria-current="true"]').click({ button: 'right' });
+		await page.getByRole('menuitem', { name: '다른 덱으로 복사…' }).click();
+		await expect(dialog(page).getByRole('status')).toHaveText('덱 목록을 읽는 중입니다.');
+		await dialog(page).evaluate((box) => Promise.all(box.getAnimations().map((motion) => motion.finished)));
+		const cancel = button(dialog(page), '취소');
+		const before = await cancel.boundingBox();
+		held.resolve();
+		await expect(deckRow(page, 'tall')).toBeVisible(READ);
+		expect(await cancel.boundingBox()).toEqual(before);
+		await dialog(page).getByRole('searchbox', { name: '덱 검색' }).fill('없는 이름');
+		await expect(dialog(page).getByRole('status')).toHaveText('맞는 덱이 없습니다.');
+		expect(await cancel.boundingBox()).toEqual(before);
+		await cancel.click();
+		await expect(dialog(page)).toHaveCount(0);
+	});
+}
+
 test.describe('휴대폰 폭', () => {
 	test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 

@@ -7,6 +7,7 @@
 	import { showFailure } from '$hub-ui/parts/failure-toast.ts';
 	import { hideResult, showResult, showWorking } from '$hub-ui/parts/result-toast.ts';
 	import { Button } from '$hub-ui/ui/button/index.ts';
+	import { STEADY } from '$hub-ui/parts/dialog/index.ts';
 	import * as Dialog from '$hub-ui/ui/dialog/index.ts';
 	import { Input } from '$hub-ui/ui/input/index.ts';
 	import * as ToggleGroup from '$hub-ui/ui/toggle-group/index.ts';
@@ -241,7 +242,7 @@
 </script>
 
 <Dialog.Root bind:open={() => shown, (next) => { if (!next && !busy) close(); }}>
-	<Dialog.Content class="grid max-h-[85dvh] grid-rows-[auto_minmax(0,1fr)_auto] gap-4 sm:max-w-md" showCloseButton={false} data-send-dialog aria-busy={busy}
+	<Dialog.Content class="{STEADY} grid grid-rows-[auto_minmax(0,1fr)_auto] gap-4 sm:max-w-md" showCloseButton={false} data-send-dialog aria-busy={busy}
 		onCloseAutoFocus={(event) => { event.preventDefault(); closed(moved); }}>
 		<Dialog.Header>
 			<Dialog.Title>슬라이드 {ids.length}장을 다른 덱으로 보내기</Dialog.Title>
@@ -254,7 +255,8 @@
 			</ToggleGroup.Root>
 			<div class="grid gap-1.5">
 				<Input type="search" class={touch} aria-label="덱 검색" placeholder="덱 검색" disabled={busy} bind:value={filter} />
-				<div class="max-h-52 overflow-y-auto rounded-md border" role="radiogroup" aria-label="받는 덱">
+				<!-- 덱이 오거나 검색해 줄이 바뀌어도 아래의 단추가 밀리지 않게 높이를 하나로 둔다. -->
+				<div class="h-52 overflow-y-auto rounded-md border" role="radiogroup" aria-label="받는 덱">
 					{#each rows as deck (deck.id)}
 						<label class="flex min-h-10 cursor-pointer items-center gap-2 border-b px-2.5 py-1.5 last:border-b-0 hover:bg-accent has-checked:bg-accent has-checked:font-semibold [@media(hover:none)]:min-h-11">
 							<input type="radio" name={uid + '-deck'} value={deck.id} checked={to === deck.id} disabled={busy}
