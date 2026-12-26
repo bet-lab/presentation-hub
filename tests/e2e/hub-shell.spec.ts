@@ -406,6 +406,32 @@ test('⌘K·Ctrl+K 로 명령 팔레트를 열어 페이지와 덱으로 간다'
 	}
 });
 
+test('화면을 여는 데 0.3초가 넘게 걸리면 머리줄 아래에 진행 선이 서고, 열리면 걷힌다', async ({ page }) => {
+	let release = () => {};
+	const held = new Promise<void>((done) => { release = done; });
+	// 미리 받아 두는 것도 함께 붙잡는다. 이동은 그 응답을 기다린다
+	await page.route('**/scenes/__data.json**', async (route) => {
+		await held;
+		await route.continue();
+	});
+	await open(page, '/decks');
+	const line = page.getByTestId('opening-line');
+	const told = page.getByRole('status').filter({ hasText: '화면을 여는 중입니다.' });
+	await page.getByRole('navigation', { name: '허브' }).getByRole('link', { name: '장면' }).click();
+	await expect(line).toBeVisible();
+	await expect(told).toHaveCount(1);
+	await expect(page).toHaveURL(/\/decks$/);
+	const [bar, header] = await Promise.all([line.boundingBox(), page.locator('header').first().boundingBox()]);
+	if (!bar || !header) throw new Error('진행 선의 자리를 재지 못했습니다.');
+	expect(Math.round(bar.y + bar.height)).toBe(Math.round(header.y + header.height));
+	expect(Math.round(bar.width)).toBe(Math.round(header.width));
+
+	release();
+	await expect(page).toHaveURL(/\/scenes$/);
+	await expect(line).toHaveCount(0);
+	await expect(told).toHaveCount(0);
+});
+
 test('사이드바 너비를 끌어 200–420px 로 바꾸고 다시 읽어도 남는다', async ({ browser, baseURL }) => {
 	const context = await browser.newContext({ baseURL, viewport: WIDE });
 	try {
