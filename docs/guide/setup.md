@@ -160,7 +160,7 @@ PRESENTATION_CONTENT=~/lab-decks HUB_SYNC_REMOTE=origin HOST=127.0.0.1 PORT=3000
 
 연구실 저장소면 연구실의 덱이 나옵니다. 처음에는 그림이나 영상을 쓴 덱에 ‘검사 실패’와 ‘그리지 못했습니다’가 나오는데, 아직 그 파일을 받지 않아서입니다. 화면 위쪽의 ‘동기화 대기’를 누르고 ‘지금 동기화’를 눌러 받습니다. ‘동기화 중’이 ‘동기화됨’으로 바뀌면 모두 받은 것입니다. 처음 한 번은 1분 넘게 걸릴 수 있습니다. 받기 전에는 실험을 라이브에 합칠 수 없습니다. 누르지 않아도 5분 뒤에는 저절로 받기 시작합니다.
 
-허브는 이 터미널이 열려 있는 동안만 떠 있습니다. 끌 때는 `Ctrl+C`를 누르고, 다시 쓸 때는 같은 명령을 실행합니다. 이 주소는 내 컴퓨터에서만 열립니다.
+허브는 이 터미널이 열려 있는 동안만 떠 있습니다. 끌 때는 `Ctrl+C`를 누르고, 다시 쓸 때는 같은 명령을 실행합니다. 이 주소는 내 컴퓨터에서만 열립니다. 늘 켜 두고 다른 기기에서도 열려면 [서비스로 띄웁니다](#늘-켜-두고-다른-기기에서-열기).
 
 ## 5. `hub` 명령 잇기
 
@@ -205,6 +205,30 @@ pnpm build
 pnpm content:link ~/my-decks
 node scripts/setup/check.mjs
 ```
+
+## 늘 켜 두고 다른 기기에서 열기
+
+터미널을 닫아도 허브가 떠 있게 하고, 휴대폰이나 다른 컴퓨터에서 여는 방법입니다. 내 컴퓨터에서만 쓰면 건너뜁니다. Windows의 Ubuntu에서는 컴퓨터를 켤 때 Ubuntu가 함께 켜지지 않아 이 방법을 쓰지 않습니다.
+
+1. 허브를 띄울 컴퓨터와 열어 볼 기기에 [Tailscale](https://tailscale.com/download)을 설치하고 같은 네트워크에 로그인합니다. Tailscale 관리 화면의 ‘DNS’에서 ‘HTTPS Certificates’를 켭니다.
+2. Linux면 로그아웃해도 서비스가 남게 합니다.
+
+   ```sh
+   sudo loginctl enable-linger "$(id -un)"
+   ```
+
+3. 터미널에 띄워 둔 허브를 `Ctrl+C`로 끄고 설치합니다. macOS면 `linux`를 `macos`로 바꾸고 `--serve-sudo`를 뺍니다.
+
+   ```sh
+   cd ~/presentation-hub
+   ops/linux/install.sh --name decks --port 3000 --https-port 8443 --content ~/my-decks --serve-sudo
+   ```
+
+   연구실 저장소면 `--content ~/lab-decks --sync-remote origin`을 줍니다. 몇 분 걸리고, 끝나면 ‘주소:’ 줄에 다른 기기에서 열 주소가 나옵니다. 이미 쓰는 포트라고 멈추면 다른 번호를 줍니다.
+
+이 주소는 같은 Tailscale 네트워크에 있는 기기에서만 열립니다. 허브에는 로그인이 없으므로, 주소를 여는 사람은 누구나 덱을 고치고 지울 수 있습니다.
+
+새 판을 받을 때는 `git pull` 뒤에 같은 설치 명령을 다시 실행합니다. 더는 쓰지 않으려면 `ops/linux/uninstall.sh --name decks --serve-sudo`를 실행합니다. 덱은 지워지지 않습니다. 옵션과 로그의 자리는 [서비스 설치 안내](../../ops/README.md)에 있습니다.
 
 ## 막혔을 때
 
