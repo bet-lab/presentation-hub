@@ -136,15 +136,15 @@ const COMPARE: readonly [SortColumn, (a: ListedDeck, b: ListedDeck) => number][]
 	['title', (a, b) => words.compare(deckName(a), deckName(b))],
 	['id', (a, b) => words.compare(a.id, b.id)],
 	['canvas', (a, b) => a.canvas.h - b.canvas.h],
-	['theme', (a, b) => words.compare(a.theme, b.theme)],
 	['edited', (a, b) => (a.edited ?? 0) - (b.edited ?? 0)],
 	['segments', (a, b) => a.segmentCount - b.segmentCount],
 	['warnings', (a, b) => a.warnings.length - b.warnings.length]
 ];
 
-/** 차례대로 놓은 목록. 값이 같으면 받은 차례(id 차례)이고, 고친 때를 모르는 덱은 고친 차례의 맨 뒤다. 읽지 못한 덱은 목록이 따로 맨 뒤에 둔다 */
-export function sortList(list: DeckListJson, sort: DeckSort): DeckListJson {
-	const compare = COMPARE.find(([column]) => sort.by(column))?.[1] ?? (() => 0);
+/** 차례대로 놓은 목록. 테마는 화면에 적는 이름으로 견준다. 값이 같으면 받은 차례(id 차례)이고, 고친 때를 모르는 덱은 고친 차례의 맨 뒤다. 읽지 못한 덱은 목록이 따로 맨 뒤에 둔다 */
+export function sortList(list: DeckListJson, sort: DeckSort, themeName: (id: string) => string): DeckListJson {
+	const compare = sort.by('theme') ? (a: ListedDeck, b: ListedDeck) => words.compare(themeName(a.theme), themeName(b.theme))
+		: COMPARE.find(([column]) => sort.by(column))?.[1] ?? (() => 0);
 	const side = sort.descending ? -1 : 1;
 	const unknown = (deck: ListedDeck) => Number(sort.by('edited') && deck.edited === undefined);
 	return {

@@ -4,7 +4,7 @@ import DeckTable from './DeckTable.svelte';
 import type { DeckSort } from './list-view.values.ts';
 import type { DeckListJson } from './list.wire.ts';
 
-const actions = { presentUrl: (id: string) => '/' + id, finalsOf: () => 0 };
+const actions = { presentUrl: (id: string) => '/' + id, finalsOf: () => 0, themeName: (id: string) => id + ' 테마' };
 const opened = (screen: ReturnType<typeof mount>) => {
 	flushSync();
 	return { redraw: () => { flushSync(); }, close: () => unmount(screen) };

@@ -41,3 +41,44 @@ it.each(['카드', '표', '휴대폰의 표'] as const)('빈 덱의 발표는 �
 		expect(document.getElementById(link.getAttribute('aria-describedby') ?? ''), link.textContent).not.toBeNull();
 	}
 });
+
+it('카드에는 덱마다 다른 것만 적고, 뺀 것은 제목의 도움말과 표에 남는다', () => {
+	const wide = row('wide', 'ready');
+	const tall: typeof wide = { ...row('tall', 'ready'), canvas: { w: 1280, h: 800 } };
+	open('카드', listOf(wide, tall));
+	const seen = (id: string) => {
+		const words = deck(id)?.cloneNode(true);
+		if (!(words instanceof HTMLElement)) throw new Error('카드가 없다');
+		for (const hidden of words.querySelectorAll('.sr-only')) hidden.remove();
+		return words.textContent.replace(/\s+/g, ' ');
+	};
+	expect(seen('wide')).toContain('default 테마');
+	expect(seen('wide')).toContain('구간 3개');
+	for (const left of ['발표 가능', '16:9']) expect(seen('wide'), left).not.toContain(left);
+	// 비율은 보통과 다를 때만 적는다
+	expect(seen('tall')).toContain('16:10');
+	const title = deck('wide')?.querySelector<HTMLElement>('[data-testid="deck-edit"]');
+	expect(title?.title).toBe('wide 발표\nid wide · 16:9');
+	expect(document.getElementById(title?.getAttribute('aria-describedby') ?? '')?.textContent.trim()).toBe('발표 가능');
+});
+
+it('표에는 id 와 비율, 판정이 그대로 있고 테마는 이름으로 적는다', () => {
+	open('표', listOf(row('talk', 'ready')));
+	const cells = [...deck('talk')?.querySelectorAll('td') ?? []].map((cell) => cell.textContent.trim());
+	expect(cells.slice(1, 5)).toEqual(['talk', '', '16:9', 'default 테마']);
+	expect(cells[0]).toContain('발표 가능');
+});
+
+it.each(['카드', '표', '휴대폰의 표'] as const)('검사 중과 실패, 남은 자리 표시는 어디서나 글과 표시로 보인다: %s', (form) => {
+	const failed = row('failed', 'failed');
+	open(form, listOf(row('checking', 'checking'), { ...failed, bake: { input: 'x', state: 'failed', different: [3, 12], unchecked: [20] } }, row('placeholder', 'placeholder')));
+	const words = { checking: '검사 중', failed: '검사 실패', placeholder: '자리 표시가 남아 있습니다' };
+	for (const [id, label] of Object.entries(words)) {
+		const status = deck(id)?.querySelector('[role="status"]');
+		expect(status?.textContent).toContain(label);
+		expect(status?.querySelector('svg'), label).not.toBeNull();
+		expect(status?.classList.contains('sr-only'), label).toBe(false);
+	}
+	const numbers = deck('failed')?.querySelector('[role="status"]')?.textContent.replace(/\s+/g, ' ');
+	expect(numbers).toContain('다른 자리 3, 12번 확인하지 못한 자리 20번');
+});

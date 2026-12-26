@@ -39,12 +39,14 @@
 	import { nextPictureTurn, recallList, rememberList } from './list-memory.client.ts';
 	import { createListSync, createRevisionSync } from './list-sync.client.ts';
 	import { createLoadTurns } from './load-turns.client.ts';
+	import { loadThemes, themeName } from './theme-names.svelte.ts';
 	import { DeckQuery, DeckSort, FORM_VIEW, ListForm, NEW_VIEW, QUERY_VIEW, SORT_VIEW } from './list-view.values.ts';
 	import { countText, filterList, readBuildGeneration, readDeckRevision, sortList, withoutHidden, type DeckListJson, type DeckView } from './list.wire.ts';
 
 	let {
 		listUrl,
 		eventsUrl,
+		themesUrl,
 		creation,
 		removal,
 		presentUrl,
@@ -60,6 +62,8 @@
 		listUrl: string;
 		/** 빌드 알림(SSE)의 주소. 바뀌면 앞 구독을 닫고 새로 연다 */
 		eventsUrl: string;
+		/** 테마 목록 JSON 의 주소. 덱의 테마를 부를 이름을 읽는다 */
+		themesUrl: string;
 		/** 작업 공간의 이름이 없으면 라이브다. 라이브만 접속할 때 decks 인사를 보내고 목록에 판을 싣는다. */
 		creation: DeckCreation;
 		removal: DeckRemoval;
@@ -180,7 +184,14 @@
 
 	const offline = (id: string, opener: HTMLElement) => offlineFile?.show(id, opener);
 
-	const actions = $derived({ workspace, presentUrl, finalsOf, ...(offlineUrl && { offline }), ...(access?.writable && { duplicate, remove, ...(live && { keep }) }) });
+	const nameTheme = (id: string) => themeName(themesUrl, id);
+	// 테마를 더하거나 고치면 세대가 바뀐다
+	$effect(() => {
+		void generation;
+		return loadThemes(themesUrl);
+	});
+
+	const actions = $derived({ workspace, presentUrl, finalsOf, themeName: nameTheme, ...(offlineUrl && { offline }), ...(access?.writable && { duplicate, remove, ...(live && { keep }) }) });
 	// 라이브의 그림은 덱의 입력에만 묶는다. 작업 공간은 첫 자리만 고쳐도 목록의 요약과 세대가 같을 수 있다.
 	let pictureTurn = $state(before === null ? 0 : nextPictureTurn());
 	/** 작업 공간은 세대와 그림 차례를 함께 보내 감시가 멈춘 곳을 다시 열지 않는다. */
@@ -200,7 +211,7 @@
 	const form = $derived(ListForm.of(view.get(FORM_VIEW)));
 	const query = $derived(DeckQuery.of(view.get(QUERY_VIEW)));
 	const sort = $derived(form === ListForm.TABLE ? DeckSort.of(view.get(SORT_VIEW)) : DeckSort.RECENT);
-	const shown = $derived(list === null ? null : sortList(filterList(list, query), sort));
+	const shown = $derived(list === null ? null : sortList(filterList(list, query), sort, nameTheme));
 	const count = $derived(list === null || shown === null ? null : countText(list, shown, query));
 
 	// 받기가 겹치면 마지막에 시작한 것의 결과만 쓴다(먼저 시작한 것이 늦게 끝나도 덮지 않는다). 화면이 사라진 뒤에는 어느 받기의

@@ -1,0 +1,51 @@
+import { afterEach, expect, it, vi } from 'vitest';
+import { listedThemes, loadThemes, themeName } from './theme-names.svelte.ts';
+
+const fetch = vi.fn<typeof globalThis.fetch>();
+vi.stubGlobal('fetch', fetch);
+afterEach(() => { fetch.mockReset(); });
+
+const listing = (...themes: { id: string; name: string; status: string }[]) => Response.json({ themes, reasons: {} });
+
+it('테마를 이름으로 부른다. 읽기 전에는 비워 두고, 목록에 없거나 이름이 없으면 id 로 부른다', async () => {
+	const url = '/api/themes?names';
+	expect(themeName(url, 'day')).toBe('');
+	fetch.mockResolvedValueOnce(listing({ id: 'day', name: '낮', status: 'adopted' }, { id: 'plain', name: ' ', status: 'candidate' }));
+	loadThemes(url);
+	await expect.poll(() => themeName(url, 'day')).toBe('낮');
+	expect([themeName(url, 'plain'), themeName(url, 'gone')]).toEqual(['plain', 'gone']);
+	expect(listedThemes(url).map(({ status }) => status)).toEqual(['adopted', 'candidate']);
+});
+
+it('이름이 같은 두 테마는 id 를 함께 적어 가른다', async () => {
+	const url = '/api/themes?same';
+	fetch.mockResolvedValueOnce(listing(...['a', 'b'].map((id) => ({ id, name: '낮', status: 'adopted' })), { id: 'c', name: '밤', status: 'adopted' }));
+	loadThemes(url);
+	await expect.poll(() => ['a', 'b', 'c'].map((id) => themeName(url, id))).toEqual(['낮 (a)', '낮 (b)', '밤']);
+});
+
+it('읽지 못하면 id 로 부르고, 한 번 읽은 이름은 다음 조회가 실패해도 남는다', async () => {
+	const url = '/api/themes?failed';
+	fetch.mockRejectedValueOnce(new TypeError('network'));
+	loadThemes(url);
+	await expect.poll(() => themeName(url, 'day')).toBe('day');
+	fetch.mockResolvedValueOnce(listing({ id: 'day', name: '낮', status: 'adopted' }));
+	loadThemes(url);
+	await expect.poll(() => themeName(url, 'day')).toBe('낮');
+	fetch.mockResolvedValueOnce(new Response(null, { status: 503 }));
+	loadThemes(url);
+	await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(3));
+	await new Promise((resolve) => setTimeout(resolve));
+	expect(themeName(url, 'day')).toBe('낮');
+});
+
+it('화면을 떠나 그만둔 조회는 이름을 바꾸지 않는다', async () => {
+	const url = '/api/themes?left';
+	const answer = Promise.withResolvers<Response>();
+	fetch.mockReturnValueOnce(answer.promise);
+	loadThemes(url)();
+	answer.resolve(listing({ id: 'day', name: '낮', status: 'adopted' }));
+	await answer.promise;
+	await new Promise((resolve) => setTimeout(resolve));
+	expect(themeName(url, 'day')).toBe('');
+});

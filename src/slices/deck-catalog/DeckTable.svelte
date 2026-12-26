@@ -20,11 +20,13 @@
 	import type { DeckSort } from './list-view.values.ts';
 	import { canvasText, deckName, shownBake, type DeckListJson } from './list.wire.ts';
 
-	let { list, sort, onsort, presentUrl, workspace, finalsOf, offline, duplicate, keep, remove }: {
+	let { list, sort, onsort, themeName, presentUrl, workspace, finalsOf, offline, duplicate, keep, remove }: {
 		/** 이미 sort의 차례대로 놓인 목록 */
 		list: DeckListJson;
 		sort: DeckSort;
 		onsort(sort: DeckSort): void;
+		/** 테마 화면이 부르는 이름. 아직 모르면 빈 글이다 */
+		themeName(id: string): string;
 		presentUrl(id: string): string;
 		workspace?: string;
 		/** 덱에서 보관한 최종본의 수 */
@@ -40,7 +42,7 @@
 	/** 표가 설 자리의 폭(px). DeckSkeleton 도 같은 폭에서 열을 줄인다 */
 	let width = $state(0);
 	/** 재기 전에는 모든 열이 있는 표다 */
-	const all = $derived(width === 0 || width >= 896);
+	const all = $derived(width === 0 || width >= 960);
 	const some = $derived(width === 0 || width >= 672);
 
 	// 표의 머리는 작은 라벨이다: 11px, 굵게, 자간을 조금 벌리고 보조 글의 색으로
@@ -61,7 +63,7 @@
 				{#if some}<SortHead class="{HEAD} w-26" column="edited" label="마지막 수정" {sort} {onsort} />{/if}
 				{#if all}
 					<SortHead class="{HEAD} w-24" column="canvas" label="화면 비율" {sort} {onsort} />
-					<SortHead class="{HEAD} w-24" column="theme" label="테마" {sort} {onsort} />
+					<SortHead class="{HEAD} w-40" column="theme" label="테마" {sort} {onsort} />
 				{/if}
 				{#if some}
 					<SortHead class="{HEAD} w-16" column="segments" label="구간" end {sort} {onsort} />
@@ -95,7 +97,7 @@
 					{#if some}<Table.Cell class={CELL}>{#if deck.edited !== undefined}<EditedAt at={deck.edited} />{/if}</Table.Cell>{/if}
 					{#if all}
 						<Table.Cell class="{CELL} tabular-nums">{canvasText(deck.canvas)}</Table.Cell>
-						<Table.Cell class="{CELL} truncate font-mono text-2xs" title={deck.theme}>{deck.theme}</Table.Cell>
+						<Table.Cell class="{CELL} truncate" title={themeName(deck.theme)}>{themeName(deck.theme)}</Table.Cell>
 					{/if}
 					{#if some}
 						<Table.Cell class="{CELL} text-right tabular-nums">{deck.segmentCount}</Table.Cell>
