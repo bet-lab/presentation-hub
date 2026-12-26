@@ -10,10 +10,12 @@
 	import type { ThemeMeta } from './theme.wire.ts';
 	import ThemeSlide from './ThemeSlide.svelte';
 
-	let { theme, chosen, problem, visible, stop, ratio, caption, src, check, watchPicture, choose, show, use, sources, copyButton }: {
+	let { theme, chosen, unsaved, problem, visible, stop, ratio, caption, src, check, watchPicture, choose, show, use, sources, copyButton }: {
 		theme: ThemeMeta;
 		/** 지금 판정하는 테마인지 */
 		chosen: boolean;
+		/** 저장하지 않은 판정의 상태. 없으면 비었다 */
+		unsaved: string;
 		/** 이 테마로 그리지 못하는 이유 */
 		problem: string;
 		/** 보이는 정지 자리의 번호. 덱을 그릴 수 없으면 비었다 */
@@ -39,6 +41,7 @@
 			{theme.name}
 		</button>
 		<span class="text-2xs text-muted-foreground">{statuses[theme.status]}</span>
+		{#if unsaved}<span class="text-2xs font-medium" data-unsaved>판정 {unsaved}</span>{/if}
 		{@render copyButton(theme)}
 		{@render use(theme)}
 		<Button variant="outline" class="ml-auto" data-expand={theme.id} id={'expand-' + theme.id} disabled={!visible.length}

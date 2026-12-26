@@ -14,10 +14,12 @@
 	import type { ThemeEditor } from './comparison.svelte.ts';
 	import { changed, judgement, statuses } from './comparison.client.ts';
 
-	let { theme, reasons, editor, writable, boxed, open = $bindable() }: {
+	let { theme, reasons, editor, writable, boxed, settled, open = $bindable() }: {
 		theme: ThemeMeta; reasons: ThemeReasons; editor?: ThemeEditor; writable: boolean;
 		/** 다른 내용 사이에 놓일 때 테두리로 묶는다 */
 		boxed: boolean;
+		/** 누른 저장이 끝났을 때 부른다. 그사이 다른 테마로 넘어갔을 수 있다 */
+		settled: (theme: ThemeMeta) => void;
 		/** 이유·상태·메모까지 폈는지. 테마를 바꿔도 이어 간다 */
 		open: boolean;
 	} = $props();
@@ -48,11 +50,12 @@
 		return [statuses[data.status], like, ...data.reasons, data.note || '메모 없음'].join(' · ');
 	}
 	async function save(tag?: string) {
-		const target = editor;
+		const [target, judged, report] = [editor, theme, settled];
 		const area = note;
 		const button = document.activeElement;
 		const selection = area && [area.selectionStart, area.selectionEnd, area.selectionDirection] as const;
 		await target?.submit(tag);
+		report(judged);
 		await tick();
 		if (area?.isConnected && selection && (target?.failure || target?.remote || target?.readError || target?.partial)
 			&& (document.activeElement === button || document.activeElement === document.body)) {

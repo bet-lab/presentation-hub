@@ -11,6 +11,7 @@
 	import { comparison, loadStops, problems, readJson } from './comparison.client.ts';
 	import { comparisonSession, type Directory, type PageProps } from './comparison.svelte.ts';
 	import { deckThemes } from './deck-theme.svelte.ts';
+	import { clearUnsaved, unsavedState, warnUnsaved } from './unsaved.svelte.ts';
 	import ThemeRow from './ThemeRow.svelte';
 	import ThemeToolbar from './ThemeToolbar.svelte';
 	import ThemeStage from './ThemeStage.svelte';
@@ -81,6 +82,11 @@
 	});
 	const unread = $derived([session.problem, failure, sourceError && '출처를 불러오지 못했습니다.', deckError && '덱 목록을 불러오지 못했습니다.'].filter(Boolean).join(' '));
 	const errors = $derived(problems(generation?.themeErrors, catalog?.issues));
+	let left = false;
+	/** 보고 있는 테마의 실패는 판정 칸이 알린다. */
+	function settled(theme: ThemeMeta) {
+		if (!left && selectedId !== theme.id) warnUnsaved(theme, session.editor(theme.id), () => { judging = true; void choose(theme.id); });
+	}
 	const errorFor = (id: string) => errors.filter((error) => error.theme === id).map((error) => error.message).join(' ');
 
 	$effect(() => {
@@ -93,7 +99,9 @@
 
 	$effect(() => {
 		const id = selectedId;
-		if (id) untrack(() => session.open(id));
+		if (!id) return;
+		untrack(() => session.open(id));
+		clearUnsaved(id);
 	});
 
 	// 주소나 선택 칸에서 고른 테마의 줄과 판정 칸이 화면 밖이면 보인다. 그림이나 판만 바뀔 때는 움직이지 않는다.
@@ -152,7 +160,13 @@
 		}
 		void session.refresh();
 		connect();
-		return () => { clearTimeout(retry); events.close(); session.stop(); };
+		return () => {
+			left = true;
+			for (const { id } of themes) clearUnsaved(id);
+			clearTimeout(retry);
+			events.close();
+			session.stop();
+		};
 	});
 
 	$effect(() => {
@@ -280,7 +294,7 @@
 	{#if selected && catalog}
 		{#key selected.id}
 			<ThemeReview theme={selected} reasons={catalog.reasons} {editor} writable={session.writable(selected.id) && !errorFor(selected.id)}
-				boxed={narrow} bind:open={judging} />
+				boxed={narrow} {settled} bind:open={judging} />
 		{/key}
 		{#if judging}
 			<div class="mt-2 flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
@@ -352,7 +366,7 @@
 						{/if}
 						<div class={['grid gap-4', abreast ? 'grid-cols-2' : 'grid-cols-1']}>
 							{#each rows as theme (theme.id)}
-								<ThemeRow {theme} chosen={theme === selected} problem={errorFor(theme.id)} {visible} {stop} {ratio} {caption}
+								<ThemeRow {theme} chosen={theme === selected} unsaved={theme === selected ? '' : unsavedState(session.editor(theme.id))} problem={errorFor(theme.id)} {visible} {stop} {ratio} {caption}
 									src={(index) => url(theme, 'thumbnails/' + index)} {check} {watchPicture}
 									choose={() => choose(theme.id)} show={(index, id) => show(theme, index, id)} {use} {sources} {copyButton} />
 								{#if narrow && theme === selected}<div class={['min-w-0', abreast && 'order-last col-span-full']}>{@render judge()}</div>{/if}
