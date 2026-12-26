@@ -382,7 +382,7 @@ test('검색 결과가 없으면 그렇게 적는다', async ({ page }) => {
 });
 
 test('표로 보기와 필터, 차례가 다른 화면에 다녀와도 남고 주소에 적힌다', async ({ page, context }) => {
-	const sidebar = page.getByRole('link', { name: '덱', exact: true });
+	const sidebar = page.getByRole('navigation', { name: '허브' }).getByRole('link', { name: '덱', exact: true });
 	await openDecks(page, '/decks', 'demo');
 	await formItem(page, '표로 보기').click();
 	await page.getByRole('button', { name: '제목', exact: true }).click();
