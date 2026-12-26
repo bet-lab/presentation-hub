@@ -794,8 +794,9 @@ test('명령 팔레트에서 장면을 고르면 그 장면이 골라진 장면 
 
 	await page.keyboard.press('ControlOrMeta+k');
 	await expect(palette).toBeVisible();
-	await expect(palette.getByText('장면', { exact: true }).last()).toBeVisible();
-	await expect(palette.getByRole('option', { name: 'sample-card' })).toBeVisible();
+	// 장면은 치기 시작한 뒤에 보인다
+	await expect(palette.getByRole('combobox')).toBeFocused();
+	await expect(palette.getByRole('option', { name: 'sample-card' })).toHaveCount(0);
 	await page.keyboard.type('sample-card');
 	await expect(palette.getByRole('option', { name: 'sample-card' })).toHaveAttribute('aria-selected', 'true');
 	await page.keyboard.press('Enter');
@@ -1034,7 +1035,7 @@ test.describe('장면을 고친 사본', () => {
 		await parked[1]?.continue();
 		const palette = page.getByRole('dialog', { name: '명령 팔레트' });
 		await page.keyboard.press('ControlOrMeta+k');
-		await expect(palette).toBeVisible();
+		await palette.getByRole('combobox').fill('late-card');
 		await expect(palette.getByRole('option', { name: 'late-card' })).toBeVisible({ timeout: WAIT });
 	});
 });

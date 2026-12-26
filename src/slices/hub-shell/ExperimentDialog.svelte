@@ -2,15 +2,21 @@
 	import { onMount, tick, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import { navigating, page } from '$app/state';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import ToggleButton from '$hub-ui/parts/ToggleButton.svelte';
 	import * as Dialog from '$hub-ui/parts/dialog/index.ts';
 	import { Input } from '$hub-ui/ui/input/index.ts';
 	import { Label } from '$hub-ui/ui/label/index.ts';
+	import { showResult } from '$hub-ui/parts/result-toast.ts';
+	import { counterpart } from './counterpart.svelte.ts';
 	import { scrollFocus } from './scroll-focus.client.ts';
 	import { experimentGuard } from './experiment-guard.svelte.ts';
 	import { changeExperiment, landedText, loadExperiment } from './experiment.client.ts';
-	import { validExperiment, type DropPreview, type ExperimentCommand, type ExperimentMode, type ExperimentStatus } from './experiment.wire.ts';
+	import {
+		experimentNameProblem, validExperiment, type DropPreview, type ExperimentCommand, type ExperimentMode, type ExperimentResult,
+		type ExperimentStatus
+	} from './experiment.wire.ts';
 
 	let { mode, current, chosen = null, available, onclose }: {
 		mode: ExperimentMode;
@@ -38,6 +44,7 @@
 		abort: { title: '가져오기 중단', detail: '이번에 고른 내용을 버리고 라이브 변경을 가져오기 전의 실험으로 돌아갑니다. 충돌 파일을 직접 고쳤다면 그 내용은 따로 보관합니다.' }
 	};
 	type Confirmation = keyof typeof actions;
+	type Arrival = Extract<ExperimentResult, { state: 'created' | 'restored' }>;
 	const lifeline = new AbortController();
 	let target = $state<string | null>(untrack(() => mode === 'manage' ? current ?? chosen : null));
 	let status = $state.raw<ExperimentStatus | null>(null);
@@ -48,14 +55,16 @@
 	let confirmation = $state<Confirmation | null>(null);
 	let preview = $state.raw<DropPreview | null>(null);
 	let removeShared = $state(false);
-	let completed = $state<{ name: string | null; message: string } | null>(null);
+	/** 버린 뒤에 보이는 글 */
+	let dropped = $state<string | null>(null);
 	let heading = $state<HTMLElement>();
 	let input = $state<HTMLInputElement | null>(null);
 	const manage = $derived(status?.data.state === 'managed' ? status.data : null);
 	const catalog = $derived(status?.data.state === 'live' ? status.data : null);
 	const locked = $derived(pending !== null || dirty());
+	const problem = $derived(experimentNameProblem(name));
 	/** 보던 실험을 버렸다. 창 뒤의 화면은 이제 없는 실험의 것이다 */
-	const gone = $derived(completed?.name === null && current !== null && current === target);
+	const gone = $derived(dropped !== null && current !== null && current === target);
 	const title = $derived(mode === 'create' ? '새 실험' : mode === 'restore' ? '버린 실험 복원' : '실험 관리');
 	const description = $derived(mode === 'create'
 		? '현재 라이브에서 시작합니다. 합치기 전까지 실험에서 편집한 내용은 라이브에 반영되지 않습니다.'
@@ -110,12 +119,28 @@
 		void focusHeading();
 	}
 
+	const place = () => (page.shallow?.url ?? page.url).pathname;
+
+	/** 만들거나 복원한 실험의 같은 화면으로 간다. 그사이 다른 화면으로 옮겼거나 저장하지 않은 편집이 있으면 데려가지 않고 알림으로 연다. */
+	async function arrive({ state, name }: Arrival, from: string) {
+		const open = () => goto(resolve(counterpart().workspace, { name }));
+		const closed = lifeline.signal.aborted;
+		const stay = closed || dirty() || navigating.to !== null || place() !== from;
+		if (!closed) onclose();
+		if (!stay) await open();
+		// 저장하지 않은 메모처럼 떠나기 전에 묻는 화면에서 남기로 하면 실험에 이르지 않는다
+		if (!stay && page.params.name === name) return;
+		showResult(`「${name}」 실험을 ${state === 'created' ? '만들었습니다' : '복원했습니다'}.`, { action: { label: '실험 열기', run: () => void open() } });
+	}
+
 	async function submit(command: ExperimentCommand) {
 		if (!status || locked || error) return;
 		const { tag } = status;
+		const from = place();
 		pending = 'write';
 		notice = '';
 		const response = await changeExperiment(endpoint, command, tag);
+		if (response.result?.state === 'created' || response.result?.state === 'restored') return arrive(response.result, from);
 		if (lifeline.signal.aborted) return;
 		pending = null;
 		reset();
@@ -127,25 +152,23 @@
 		} else if (result.state === 'preview') {
 			preview = result;
 		} else if (result.state === 'dropped') {
-			completed = {
-				name: null,
-				message: result.remote === 'failed' ? '실험을 보관했습니다. 공유 브랜치는 삭제하지 못했습니다.'
-					: result.remote === 'deleted' ? '실험을 보관하고 공유 브랜치를 삭제했습니다.'
-						: '실험을 보관했습니다. 보관 기한 안에 버린 실험 복원에서 되살릴 수 있습니다.'
-			};
-		} else if (result.state === 'created' || result.state === 'restored') {
-			completed = { name: result.name, message: result.state === 'created' ? '실험을 만들었습니다.' : '실험을 복원했습니다.' };
+			dropped = result.remote === 'failed' ? '실험을 보관했습니다. 공유 브랜치는 삭제하지 못했습니다.'
+				: result.remote === 'deleted' ? '실험을 보관하고 공유 브랜치를 삭제했습니다.'
+					: '실험을 보관했습니다. 보관 기한 안에 버린 실험 복원에서 되살릴 수 있습니다.';
 		} else {
 			const messages: Partial<Record<ExperimentCommand['action'], string>> = {
 				take: '이제 허브에서 편집할 수 있습니다.', give: '이제 파일로 편집할 수 있습니다.',
 				abort: '가져오기를 중단했습니다.' + (result.state === 'updated' && result.kept
 					? ` 충돌 파일에서 고친 내용 ${result.kept.files}개는 커밋 ${result.kept.commit.slice(0, 9)}에 보관했습니다.` : ''),
 				finish: '처음 두 커밋을 합쳐 저장했습니다.',
-				resolve: '선택한 항목을 확정했습니다.', catchup: '라이브와 실험의 변경을 대조했습니다.'
+				resolve: '선택한 항목을 확정했습니다.', catchup: '라이브의 변경을 가져왔습니다.'
 			};
 			const message = result.state === 'landed' ? landedText(result)
-				: result.state === 'unchanged' ? '이미 라이브에 반영된 커밋입니다.' : messages[command.action];
+				: result.state === 'updated' ? messages[command.action]
+					: command.action === 'catchup' ? '새로 가져올 것이 없습니다.' : '이미 라이브에 반영된 커밋입니다.';
 			await refresh(message);
+			// 고를 것이 남았으면 아직 가져온 것이 아니다. 무엇을 할지는 아래의 충돌 목록이 적는다
+			if (command.action === 'catchup' && manage?.parent) notice = '라이브와 실험이 같은 곳을 다르게 고쳤습니다.';
 			return;
 		}
 		await focusHeading();
@@ -174,15 +197,10 @@
 		{#if notice}<p role="status" class="leading-relaxed break-keep whitespace-pre-line wrap-anywhere">{notice}</p>{/if}
 		{#if error}
 			<p role="alert" class="break-keep">{error}</p>
-		{:else if completed}
+		{:else if dropped}
 			<div class="min-w-0 space-y-3 break-keep">
-				<p role="status">{completed.message}</p>
-				{#if completed.name}
-					<p class="font-medium wrap-anywhere">{completed.name}</p>
-					<Button href={resolve('/w/[name]', { name: completed.name })} target="_blank" rel="noopener" data-sveltekit-preload-data={false}>새 탭에서 열기</Button>
-				{:else if gone}
-					<Button onclick={close}>라이브로 돌아가기</Button>
-				{/if}
+				<p role="status">{dropped}</p>
+				{#if gone}<Button onclick={close}>라이브로 돌아가기</Button>{/if}
 			</div>
 		{:else if pending === 'read'}
 			<p role="status" class="text-muted-foreground">상태를 확인하고 있습니다.</p>
@@ -202,8 +220,11 @@
 				<Label for={id}>실험 이름</Label>
 				<Input id={id} bind:ref={input} bind:value={name} maxlength={64} autocapitalize="none" autocomplete="off" spellcheck={false}
 					class="text-base md:text-xs/relaxed" disabled={pending === 'write'}
-					aria-invalid={!!name && !validExperiment(name)} aria-describedby={id + '-help'} />
-				<p id={id + '-help'} class="text-xs break-keep text-muted-foreground">영문 소문자와 숫자를 하이픈으로 이을 수 있습니다. 최대 64자이며 main은 사용할 수 없습니다.</p>
+					aria-invalid={problem !== null} aria-describedby={id + '-help'} />
+				<p id={id + '-help'} aria-live="polite" class={['text-xs break-keep', problem === null ? 'text-muted-foreground' : 'text-destructive']}>
+					{#if problem !== null}<span class="font-medium">{problem}</span><br />{/if}
+					영문 소문자와 숫자를 하이픈으로 이을 수 있습니다. 최대 64자이며 main은 사용할 수 없습니다.
+				</p>
 				<Button type="submit" class="mt-2 w-full" disabled={locked || !validExperiment(name)}>실험 만들기</Button>
 			</form>
 		{:else if mode === 'restore' && catalog}
@@ -235,7 +256,13 @@
 			{#if preview}
 				<div class="space-y-2 break-keep">
 					<p class="font-medium">실험을 버리시겠습니까?</p>
-					<p>라이브 미반영 커밋 {preview.unlanded}개와 저장하지 않은 파일 변경 {preview.changed}개를 보관하고 실험을 닫습니다.</p>
+					<p>
+						{#if preview.unlanded || preview.changed}
+							라이브에 없는 저장 {preview.unlanded}개와 저장하지 않은 파일 변경 {preview.changed}개를 보관하고 실험을 닫습니다.
+						{:else}
+							라이브에 없는 저장이 없습니다. 실험을 보관하고 닫습니다.
+						{/if}
+					</p>
 					{#if preview.remote}
 						<p>공유 커밋 <code>{preview.remote.slice(0, 9)}</code>은 기본적으로 유지합니다.</p>
 						<ToggleButton pressed={removeShared} disabled={locked} onclick={() => (removeShared = !removeShared)}>공유 브랜치도 삭제</ToggleButton>
@@ -267,7 +294,7 @@
 					</div>
 				{/if}
 				{#if !manage.parent}
-					<Button variant="outline" class="h-10" href={resolve('/(hub)/w/[name]/changes', { name: work })} data-sveltekit-preload-data={false} onclick={onclose}>바뀐 구간 보기</Button>
+					<Button variant="outline" href={resolve('/(hub)/w/[name]/changes', { name: work })} data-sveltekit-preload-data={false} onclick={onclose}>바뀐 구간 보기</Button>
 				{/if}
 				{#if manage.owner === 'files'}
 					<p class="break-keep">파일 편집자가 작업 중입니다. 허브에서는 읽기 전용입니다.</p>
@@ -311,11 +338,14 @@
 			{/if}
 		{/if}
 		{#if pending === 'write'}<p role="status">처리하고 있습니다. 완료될 때까지 기다려 주세요.</p>{/if}
-		<Dialog.Footer class="flex-row flex-wrap justify-end gap-2">
-			{#if !completed && (error || (manage && !confirmation && !preview))}
-				<Button variant="ghost" disabled={!!pending} onclick={() => refresh()}>상태 다시 확인</Button>
-			{/if}
-			{#if !gone}<Button variant="outline" disabled={pending === 'write'} onclick={close}>닫기</Button>{/if}
-		</Dialog.Footer>
+		<!-- 확인을 받는 동안에는 「취소」와 실행 단추만 둔다. 셋이면 「취소」와 「닫기」 가운데 무엇이 그만두는 것인지 헷갈린다 -->
+		{#if !confirmation && !preview && !gone}
+			<Dialog.Footer class="flex-row flex-wrap justify-end gap-2">
+				{#if !dropped && (error || manage)}
+					<Button variant="ghost" disabled={!!pending} onclick={() => refresh()}>상태 다시 확인</Button>
+				{/if}
+				<Button variant="outline" disabled={pending === 'write'} onclick={close}>닫기</Button>
+			</Dialog.Footer>
+		{/if}
 	</Dialog.Content>
 </Dialog.Root>

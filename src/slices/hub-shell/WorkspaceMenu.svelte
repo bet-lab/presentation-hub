@@ -1,5 +1,6 @@
 <!--
-	머리줄의 작업 공간 고르개. 지금 있는 곳(라이브 또는 그 작업 공간)의 이름을 글로 보이는 단추이고, 누르면 메뉴가 열린다.
+	머리줄의 작업 공간 고르개. 지금 있는 곳을 글로 보이는 단추이고(라이브는 「라이브」, 실험은 「실험 · 이름」), 누르면 메뉴가 열린다.
+	실험의 단추는 줄지 않는다. 자리가 모자라면 머리줄의 제목이 먼저 준다.
 	화면의 글에서는 작업 공간과 워크트리를 모두 「실험」이라고 부른다.
 	메뉴는 열릴 때마다 작업 공간 목록(/workspaces.json)을 받는다. 받는 동안에는 앞서 받은 목록을 그대로 보이고, 받지 못하면 목록 자리에
 	그 사실과 다시 불러오기를 둔다. 겹친 받기는 마지막에 시작한 것의 결과만 쓴다. 앞서 받은 목록이 없으면 불러오는 중이라고 적고, 아래의 실험
@@ -48,8 +49,9 @@
 
 	const LIVE = '라이브';
 	const there = $derived(counterpart());
-	/** 단추의 글. 지금 있는 곳의 이름이다 */
-	const label = $derived(workspace === null ? LIVE : workspace.name);
+	const EXPERIMENT = '실험 ·';
+	/** 단추의 글. 이름만 적으면 그것이 실험인지 알 수 없어 앞에 실험이라고 적는다 */
+	const label = $derived(workspace === null ? LIVE : `${EXPERIMENT} ${workspace.name}`);
 
 	// 줄의 체크 자리는 지금 있는 곳이 아니어도 비워 두어 글의 왼쪽 끝을 맞춘다
 	const CHECK = 'mt-0.5 self-start';
@@ -109,13 +111,18 @@
 				bind:ref={trigger}
 				variant="outline"
 				size="sm"
-				class="touch-target max-w-48 min-w-0 {alignEnd ? 'ml-auto' : ''}"
+				class="touch-target {workspace === null ? 'max-w-48 min-w-0' : 'max-w-56 shrink-0'} {alignEnd ? 'ml-auto' : ''}"
 				title={label}
 				aria-label={`${label}, 실험 고르기`}
 				data-early="workspace"
 				data-testid="workspace-menu"
 			>
-				<span class="min-w-0 truncate" data-testid={workspace === null ? undefined : 'workspace-name'}>{label}</span>
+				{#if workspace === null}
+					<span class="min-w-0 truncate">{LIVE}</span>
+				{:else}
+					<span class="shrink-0 text-muted-foreground">{EXPERIMENT}</span>
+					<span class="min-w-0 truncate" data-testid="workspace-name">{workspace.name}</span>
+				{/if}
 				<ChevronsUpDownIcon data-icon="inline-end" class="text-muted-foreground" aria-hidden="true" />
 			</Button>
 		{/snippet}

@@ -7,6 +7,9 @@ import { distinctPaths } from './worktree.server.ts';
 import type { ObjectName } from './write.values.ts';
 import type { FileChange } from './write.wire.ts';
 
+/** 실험을 만들 때 넣는 첫 커밋의 제목. 사람이 한 저장을 셀 때 이 커밋을 뺀다(experiment-ahead.server.ts) */
+export const SETUP_TITLE = '작업 사본의 타입과 로컬 링크 설정';
+
 const homes = ['.agents/skills', '.claude/skills'];
 const ignores = ['node_modules/', '.hub/', '.DS_Store', ...homes.map((home) => home + '/presentation-hub-*')];
 const defaults = {
@@ -74,7 +77,7 @@ export async function initialCommit(live: Checkout, head: ObjectName): Promise<O
 	if (!distinctPaths(new Set([...before.keys(), ...changes.map(({ path }) => path)]))) {
 		throw new Error('편집 설정 경로가 겹칩니다.');
 	}
-	return changes.length ? candidate(live, head, before, changes, '작업 사본의 타입과 로컬 링크 설정') : head;
+	return changes.length ? candidate(live, head, before, changes, SETUP_TITLE) : head;
 }
 
 /** 없는 폴더를 만들 때도 이미 있는 링크나 중첩 Git 폴더를 따라가지 않는다. */

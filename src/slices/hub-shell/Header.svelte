@@ -1,6 +1,7 @@
 <!--
 	머리줄. 사이드바 여닫기 단추와 지금 페이지의 제목을 한 줄에 두고, 오른쪽 끝에 작업 공간 고르개와 틀의 테마 오류 단추를 차례로 둔다.
 	제목은 한 줄이고 자리가 모자라면 말줄임으로 자른다. 고르개는 지금 있는 곳(라이브 또는 그 작업 공간)의 이름을 보인다.
+	화면을 옮기는 데 오래 걸리면 아래 선 위에 진행 선을 보인다(OpeningLine.svelte).
 	여닫기 단추의 이름은 사이드바의 상태를 따른다. 좁은 화면에서는 사이드바가 시트이므로 시트의 열림을 따른다.
 -->
 <script lang="ts">
@@ -13,6 +14,7 @@
 	import type { ExperimentMode } from './experiment.wire.ts';
 	import type { ShellThemeErrorJson } from './shell-generation.wire.ts';
 	import type { ShellWorkspaceJson } from './shell-workspace.wire.ts';
+	import OpeningLine from './OpeningLine.svelte';
 	import SyncStatus from './SyncStatus.svelte';
 	import ThemeErrors from './ThemeErrors.svelte';
 	import WorkspaceMenu from './WorkspaceMenu.svelte';
@@ -56,7 +58,8 @@
 </script>
 
 <!-- 여닫기 단추의 아이콘이 사이드바 머리의 아이콘과 같은 세로줄에, 오른쪽 끝이 본문의 좌우 여백(px-page)에 선다 -->
-<header class="sticky top-0 z-10 flex h-bar shrink-0 items-center gap-2 border-b bg-background pr-page pl-2.5">
+<!-- 실험이면 바탕이 사이드바와 같은 회색이다. 라이브로 알고 실험을 고치거나 그 반대로 하지 않게, 어느 화면에서나 머리줄만 보고 가린다 -->
+<header class="sticky top-0 z-10 flex h-bar shrink-0 items-center gap-2 border-b pr-page pl-2.5 {workspace === null ? 'bg-background' : 'bg-sidebar'}">
 	<Button
 		variant="ghost"
 		size="icon-sm"
@@ -77,4 +80,5 @@
 	{/if}
 	<WorkspaceMenu {workspace} alignEnd={!syncVisible || workspace !== null} bind:mode={experiment} bind:chosen={conflict} />
 	<ThemeErrors errors={themeErrors} />
+	<OpeningLine />
 </header>

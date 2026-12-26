@@ -467,7 +467,8 @@ test('팔레트에서 권한 응답보다 먼저 찾은 단일 명령도 Enter�
 	try {
 		await page.keyboard.press('ControlOrMeta+k');
 		await palette.getByPlaceholder('페이지, 덱, 장면, 참고 찾기').fill('장면 넣기');
-		await expect(palette.getByRole('option')).toHaveCount(1);
+		// 찾은 명령은 하나이고, 그 뒤에 아직 받지 못한 목록을 적은 줄이 선다
+		await expect(palette.getByRole('option')).toHaveText([/장면 넣기/, /참고와 테마 목록을 불러오는 중/]);
 		await expect(option).toBeDisabled();
 	} finally {
 		ready.resolve();

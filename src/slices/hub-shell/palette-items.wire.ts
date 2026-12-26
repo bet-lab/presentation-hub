@@ -9,6 +9,12 @@ const entry = v.object({
 
 const theme = v.object({ id: v.pipe(v.string(), v.nonEmpty()), name: v.string() });
 
+/** 참고 화면의 갈래와 같은 이름이다 */
+const KINDS = new Map([['site', '사이트'], ['deck', '발표 자료'], ['effect', '효과'], ['taste', '취향'], ['asset', '애셋']]);
+
+/** 줄의 오른쪽에 적을 자료의 종류. id 는 길고 무엇인지 알려 주지 않아 적지 않는다. id 의 앞 낱말이 종류다 */
+export const paletteItemKind = (id: string): string => KINDS.get(id.slice(0, id.indexOf('-'))) ?? '';
+
 /** 목록의 나머지 값은 팝업이 보관하지 않는다. */
 export type PaletteItem = v.InferOutput<typeof entry>;
 export type PaletteTheme = v.InferOutput<typeof theme>;

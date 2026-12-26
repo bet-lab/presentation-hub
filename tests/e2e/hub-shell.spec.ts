@@ -365,7 +365,10 @@ test('⌘K·Ctrl+K 로 명령 팔레트를 열어 페이지와 덱으로 간다'
 		// 고를 목록에는 한국어 이름이 있다
 		await expect(palette(page).getByRole('listbox', { name: '동작, 테마, 페이지, 덱, 장면, 참고', exact: true })).toBeVisible();
 		await expect(palette(page).getByText('페이지', { exact: true })).toBeVisible();
-		await expect(palette(page).getByText('덱', { exact: true }).first()).toBeVisible();
+		await expect(palette(page).getByText('최근 덱', { exact: true })).toBeVisible();
+		// 치기 전에는 최근 덱이 맨 앞이고 그것이 골라져 있다
+		await expect(palette(page).getByRole('option').first()).toHaveAccessibleName(/^덱 편집/);
+		await expect(palette(page).getByRole('option').first()).toHaveAttribute('aria-selected', 'true');
 		// 대화창은 그려진 뒤에 찾는 칸으로 초점을 옮긴다. 초점이 오기 전에 친 글자는 칸에 들어가지 않는다
 		const search = page.getByPlaceholder('동작, 테마, 페이지, 덱, 장면, 참고 찾기');
 		await expect(search).toBeFocused();
@@ -401,6 +404,32 @@ test('⌘K·Ctrl+K 로 명령 팔레트를 열어 페이지와 덱으로 간다'
 	} finally {
 		await context.close();
 	}
+});
+
+test('화면을 여는 데 0.3초가 넘게 걸리면 머리줄 아래에 진행 선이 서고, 열리면 걷힌다', async ({ page }) => {
+	let release = () => {};
+	const held = new Promise<void>((done) => { release = done; });
+	// 미리 받아 두는 것도 함께 붙잡는다. 이동은 그 응답을 기다린다
+	await page.route('**/scenes/__data.json**', async (route) => {
+		await held;
+		await route.continue();
+	});
+	await open(page, '/decks');
+	const line = page.getByTestId('opening-line');
+	const told = page.getByRole('status').filter({ hasText: '화면을 여는 중입니다.' });
+	await page.getByRole('navigation', { name: '허브' }).getByRole('link', { name: '장면' }).click();
+	await expect(line).toBeVisible();
+	await expect(told).toHaveCount(1);
+	await expect(page).toHaveURL(/\/decks$/);
+	const [bar, header] = await Promise.all([line.boundingBox(), page.locator('header').first().boundingBox()]);
+	if (!bar || !header) throw new Error('진행 선의 자리를 재지 못했습니다.');
+	expect(Math.round(bar.y + bar.height)).toBe(Math.round(header.y + header.height));
+	expect(Math.round(bar.width)).toBe(Math.round(header.width));
+
+	release();
+	await expect(page).toHaveURL(/\/scenes$/);
+	await expect(line).toHaveCount(0);
+	await expect(told).toHaveCount(0);
 });
 
 test('사이드바 너비를 끌어 200–420px 로 바꾸고 다시 읽어도 남는다', async ({ browser, baseURL }) => {

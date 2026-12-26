@@ -1,5 +1,6 @@
 <!--
-	명령 팔레트. 페이지, 동작, 덱, 장면, 참고, 테마를 한곳에서 찾는다. 동작은 틀이 지어 넘기고(palette-actions.svelte.ts), 고르면 닫은 뒤 한다. 페이지를 고르면 그 페이지로 가고, 덱을 고르면 그 덱을 편집 화면에서 열고,
+	명령 팔레트. 페이지, 동작, 덱, 장면, 참고, 테마를 한곳에서 찾는다. 치기 전에는 최근에 고친 덱, 동작, 페이지만 두고 나머지는 치기 시작하면 보인다
+	(전부 두면 백 줄이 넘어 찾던 덱이 목록 아래로 밀린다). 편집 화면에서는 그 앞에 편집 명령이 선다. 동작은 틀이 지어 넘기고(palette-actions.svelte.ts), 고르면 닫은 뒤 한다. 페이지를 고르면 그 페이지로 가고, 덱을 고르면 그 덱을 편집 화면에서 열고,
 	장면을 고르면 그 장면을 고른 장면 화면으로 간다(장면 화면에 있어도 고른 장면이 바뀐다).
 	덱과 참고 목록은 팔레트가 열릴 때마다 받는다. 받는 동안과 받지 못했을 때는 그 묶음에 그렇다고 적은 줄을 두고, 실패한 줄을 고르면
 	닫지 않고 다시 받는다. 이 줄은 찾는 말과 상관없이 남으므로, 「찾는 것이 없습니다」는 모든 목록을 받은 뒤에만 나온다. 앞서 받은 목록이 있으면 그대로 두고 조용히 다시 받는다.
@@ -18,13 +19,13 @@
 	import * as Command from '$hub-ui/ui/command/index.ts';
 	import { useSidebar } from '$hub-ui/ui/sidebar/index.ts';
 	import { PAGE_ICONS } from './page-icons.svelte.ts';
-	import { LIBRARY, SCENES, PAGES, THEMES, type HubPage } from './pages.values.ts';
+	import { DECKS, LIBRARY, SCENES, PAGES, THEMES, pageAt, type HubPage } from './pages.values.ts';
 	import type { PaletteAction } from './palette-actions.svelte.ts';
-	import { readPaletteCatalog, type PaletteItem, type PaletteTheme } from './palette-items.wire.ts';
+	import { paletteItemKind, readPaletteCatalog, type PaletteItem, type PaletteTheme } from './palette-items.wire.ts';
 	import { statusOf, type ListState } from './palette-lists.values.ts';
 	import { paletteScore } from './palette-search.values.ts';
 	import { loadPaletteDecks } from './palette-decks.client.ts';
-	import { paletteDeckName, type PaletteDeckJson } from './palette-decks.wire.ts';
+	import { paletteDeckName, recentDecks, type PaletteDeckJson } from './palette-decks.wire.ts';
 	import type { PaletteSceneJson } from './shell-generation.wire.ts';
 	import type { ShellWorkspaceJson } from './shell-workspace.wire.ts';
 
@@ -85,6 +86,15 @@
 	let palette = $state.raw<ComponentProps<typeof Command.Root>['api']>(null);
 	let words = $state('');
 	const searching = $derived(words !== '');
+	/** 치기 전에 보일 덱의 수. 목록을 굴리지 않고 동작까지 보인다 */
+	const RECENT = 5;
+	/** 지금 고치는 덱은 다시 열 일이 없어 뺀다 */
+	const recent = $derived.by(() => {
+		const here = pageAt(page.route.id) === DECKS ? page.params.id : undefined;
+		return recentDecks(decks.filter(({ id }) => id !== here), RECENT);
+	});
+	/** 줄로 보이는 형편. 치기 전에는 덱 목록만 쓴다 */
+	const told = $derived(searching ? unready : unready.filter(({ name }) => name === '덱'));
 	let writable = $state(false);
 	// 몇 번째로 시작한 받기인지 센다. 받기가 겹치면 마지막에 시작한 것의 결과만 쓴다(먼저 시작한 것이 늦게 끝나도 덮지 않는다)
 	let started = 0;
@@ -134,8 +144,13 @@
 		// fetch 는 창에 묶인 함수라 그대로 넘겨 다른 this 로 부르면 던진다. 감싸서 넘긴다
 		const got = await loadPaletteDecks({ url, fetch: (input) => fetch(input) });
 		if (mine !== started) return;
+		// 받은 덱은 맨 앞에 선다. 고르기를 옮기지 않았으면 첫 줄이 된 덱을 고른다
+		const untouched = palette?.getValidItems()[0]?.getAttribute('aria-selected') === 'true';
 		if (got !== null) decks = got;
 		deckList = got === null ? 'failed' : 'ready';
+		if (searching || !untouched) return;
+		await tick();
+		if (mine === started && open) palette?.updateSelectedToIndex(0);
 	};
 
 	// 작업 공간이 바뀌거나 부품이 없어지면 앞 작업 공간의 덱을 비우고, 진행 중인 받기의 결과를 버린다(늦게 와도 쓰지 않는다). 레이아웃이 같은 작업 공간 화면 사이에서는 이 부품이 남아 앞 작업 공간의 목록을 들고 있다.
@@ -225,24 +240,62 @@
 </script>
 
 <!--
-	다 받지 못한 목록의 형편. 고르면 그 목록을 다시 받고 팔레트는 열린 채로 둔다. 찾는 말이 없으면 그 묶음의 끝에, 있으면 찾은 것이
-	먼저 골라지게 모든 묶음의 뒤에 둔다.
+	다 받지 못한 목록의 형편. 고르면 그 목록을 다시 받고 팔레트는 열린 채로 둔다. 찾는 말이 없으면 최근 덱의 끝에 덱 목록의 것만, 있으면 찾은 것이
+	먼저 골라지게 모든 묶음의 뒤에 모두 둔다.
 	부품은 찾는 말에 맞춰 줄을 다시 늘어놓으며 줄의 요소를 옮긴다. 줄을 div로 싸면 옮겨지는 것이 그 div라, 목록에서 빠질 때 함께 지워진다.
 	싸지 않으면 Svelte가 옮겨진 줄을 찾지 못해 없어진 덱이나 지난 실패 줄이 남는다
 -->
-{#snippet status(name: string | null)}
-	{#each unready as list (list.name)}
-		{#if name === null || list.name === name}
+{#snippet status()}
+	{#each told as list (list.name)}
+		<div>
+			<!-- 값에 형편을 넣는다. 받는 중이던 줄이 실패한 줄로 바뀌면 부품이 새 줄로 알고 다시 골라 준다 -->
+			<Command.Item value={`${STATUS}${list.name} ${list.state} ${searching}`} disabled={list.state === 'loading'} onSelect={list.retry}
+				class={[ITEM, list.state === 'loading' && 'text-muted-foreground data-disabled:opacity-100']}>
+				{#if list.state === 'failed'}<CircleAlertIcon class="text-destructive!" />{/if}
+				<span class="min-w-0 flex-1">{statusOf(list.name, list.state)}</span>
+				{#if list.state === 'failed'}<span class="shrink-0 font-medium underline underline-offset-2">다시 불러오기</span>{/if}
+			</Command.Item>
+		</div>
+	{/each}
+{/snippet}
+
+{#snippet pages()}
+	<Command.Group heading="페이지" class={GROUP}>
+		{#each PAGES as item (item.id.name)}
+			{@const Icon = PAGE_ICONS[item.id.name]}
+			<Command.Item value={`page ${item.id.name}`} keywords={[item.label]} onSelect={() => go(item)} class={ITEM}>
+				<Icon />
+				<span>{item.label}</span>
+			</Command.Item>
+		{/each}
+	</Command.Group>
+{/snippet}
+
+{#snippet does()}
+	<Command.Group heading="동작" class={GROUP}>
+		{#each actions as action (action.name)}
 			<div>
-				<!-- 값에 형편을 넣는다. 받는 중이던 줄이 실패한 줄로 바뀌면 부품이 새 줄로 알고 다시 골라 준다 -->
-				<Command.Item value={`${STATUS}${list.name} ${list.state} ${name === null}`} disabled={list.state === 'loading'} onSelect={list.retry}
-					class={[ITEM, list.state === 'loading' && 'text-muted-foreground data-disabled:opacity-100']}>
-					{#if list.state === 'failed'}<CircleAlertIcon class="text-destructive!" />{/if}
-					<span class="min-w-0 flex-1">{statusOf(list.name, list.state)}</span>
-					{#if list.state === 'failed'}<span class="shrink-0 font-medium underline underline-offset-2">다시 불러오기</span>{/if}
+				<!-- 쓸 수 있는지 아직 모르면 막지 않는다. 받는 화면이 권한을 다시 확인한다 -->
+				<Command.Item value={`action ${action.name}`} keywords={[action.label, ...action.words]} class={ITEM}
+					disabled={action.writes && itemList === 'ready' && !writable} onSelect={() => void act(action)}>
+					<action.Icon />
+					<span>{action.label}</span>
 				</Command.Item>
 			</div>
-		{/if}
+		{/each}
+	</Command.Group>
+{/snippet}
+
+{#snippet deckRows(list: readonly PaletteDeckJson[])}
+	{#each list as deck (deck.id)}
+		<div>
+			<Command.Item value={`deck ${deck.id}`} keywords={[deck.title, deck.id]} onSelect={() => edit(deck)} class={ITEM}>
+				<PresentationIcon />
+				<span class="sr-only">덱 편집</span>
+				<span class="min-w-0 flex-1 truncate">{paletteDeckName(deck)}</span>
+				<span class="shrink-0 font-mono text-2xs text-muted-foreground">{deck.id}</span>
+			</Command.Item>
+		</div>
 	{/each}
 {/snippet}
 
@@ -255,7 +308,7 @@
 			<Dialog.Title>명령 팔레트</Dialog.Title>
 			<Dialog.Description>동작, 테마, 페이지, 덱, 장면, 참고를 찾습니다.</Dialog.Description>
 		</Dialog.Header>
-		<p role="status" class="sr-only">{unready.map(({ name, state }) => statusOf(name, state)).join(' ')}</p>
+		<p role="status" class="sr-only">{told.map(({ name, state }) => statusOf(name, state)).join(' ')}</p>
 		<Command.Root bind:api={palette} filter={score}>
 			<Command.Input bind:value={words} placeholder="동작, 테마, 페이지, 덱, 장면, 참고 찾기" aria-controls={LIST_ID} />
 			<Command.List id={LIST_ID} aria-label="동작, 테마, 페이지, 덱, 장면, 참고">
@@ -268,85 +321,61 @@
 						{/each}
 					</Command.Group>
 				{/if}
-				<Command.Group heading="페이지" class={GROUP}>
-					{#each PAGES as item (item.id.name)}
-						{@const Icon = PAGE_ICONS[item.id.name]}
-						<Command.Item value={`page ${item.id.name}`} keywords={[item.label]} onSelect={() => go(item)} class={ITEM}>
-							<Icon />
-							<span>{item.label}</span>
-						</Command.Item>
-					{/each}
-				</Command.Group>
-				<Command.Group heading="동작" class={GROUP}>
-					{#each actions as action (action.name)}
-						<div>
-							<!-- 쓸 수 있는지 아직 모르면 막지 않는다. 받는 화면이 권한을 다시 확인한다 -->
-							<Command.Item value={`action ${action.name}`} keywords={[action.label, ...action.words]} class={ITEM}
-								disabled={action.writes && itemList === 'ready' && !writable} onSelect={() => void act(action)}>
-								<action.Icon />
-								<span>{action.label}</span>
-							</Command.Item>
-						</div>
-					{/each}
-				</Command.Group>
-				{#if decks.length > 0 || deckList !== 'ready'}
-					<Command.Group heading="덱" class={GROUP}>
-						{#each decks as deck (deck.id)}
-							<div>
-								<Command.Item value={`deck ${deck.id}`} keywords={[deck.title, deck.id]} onSelect={() => edit(deck)} class={ITEM}>
-									<PresentationIcon />
-									<span class="sr-only">덱 편집</span>
-									<span class="min-w-0 flex-1 truncate">{paletteDeckName(deck)}</span>
-									<span class="shrink-0 font-mono text-2xs text-muted-foreground">{deck.id}</span>
-								</Command.Item>
-							</div>
-						{/each}
-						{#if !searching}{@render status('덱')}{/if}
-					</Command.Group>
-				{/if}
-				{#if scenes.length > 0 || sceneList !== 'ready'}
-					<Command.Group heading="장면" class={GROUP}>
-						{#each scenes as scene (scene.id)}
-							<div>
-								<Command.Item value={`scene ${scene.id}`} keywords={[scene.name, scene.id]} onSelect={() => pick(scene)} class={ITEM}>
-									<SceneIcon />
-									<span class="min-w-0 flex-1 truncate">{scene.name}</span>
-									<span class="shrink-0 font-mono text-2xs text-muted-foreground">{scene.id}</span>
-								</Command.Item>
-							</div>
-						{/each}
-						{#if !searching}{@render status('장면')}{/if}
-					</Command.Group>
-				{/if}
-				{#if items.length || itemList !== 'ready'}
-					<Command.Group heading="참고" class={GROUP}>
-						{#each items as item (item.id)}
-							<div>
-								<Command.Item value={`item ${item.id}`} keywords={[item.title, ...item.tags]} onSelect={() => selectItem(item.id)} class={ITEM}>
-									<LibraryIcon />
-									<span class="min-w-0 flex-1 truncate">{item.title}</span>
-									<span class="max-w-1/2 truncate font-mono text-2xs text-muted-foreground">{item.id}</span>
-								</Command.Item>
-							</div>
-						{/each}
-						{#if !searching}{@render status(CATALOG)}{/if}
-					</Command.Group>
-				{/if}
-				{#if themes.length > 0}
-					<Command.Group heading="테마" class={GROUP}>
-						{#each themes as theme (theme.id)}
-							<div>
-								<Command.Item value={`theme ${theme.id}`} keywords={[theme.name, theme.id]} onSelect={() => selectTheme(theme.id)} class={ITEM}>
-									<ThemeIcon />
-									<span class="min-w-0 flex-1 truncate">{theme.name}</span>
-									<span class="shrink-0 font-mono text-2xs text-muted-foreground">{theme.id}</span>
-								</Command.Item>
-							</div>
-						{/each}
-					</Command.Group>
-				{/if}
-				{#if searching && unready.length > 0}
-					<Command.Group value="status" class={GROUP}>{@render status(null)}</Command.Group>
+				{#if searching}
+					{@render pages()}
+					{@render does()}
+					{#if decks.length > 0}
+						<Command.Group heading="덱" class={GROUP}>{@render deckRows(decks)}</Command.Group>
+					{/if}
+					{#if scenes.length > 0}
+						<Command.Group heading="장면" class={GROUP}>
+							{#each scenes as scene (scene.id)}
+								<div>
+									<Command.Item value={`scene ${scene.id}`} keywords={[scene.name, scene.id]} onSelect={() => pick(scene)} class={ITEM}>
+										<SceneIcon />
+										<span class="min-w-0 flex-1 truncate">{scene.name}</span>
+										<span class="shrink-0 font-mono text-2xs text-muted-foreground">{scene.id}</span>
+									</Command.Item>
+								</div>
+							{/each}
+						</Command.Group>
+					{/if}
+					{#if items.length > 0}
+						<Command.Group heading="참고" class={GROUP}>
+							{#each items as item (item.id)}
+								<div>
+									<!-- id 는 보이지 않아도 값에 있어 그것으로도 찾는다 -->
+									<Command.Item value={`item ${item.id}`} keywords={[item.title, ...item.tags]} onSelect={() => selectItem(item.id)} class={ITEM}>
+										<LibraryIcon />
+										<span class="min-w-0 flex-1 truncate">{item.title}</span>
+										<span class="shrink-0 text-2xs text-muted-foreground">{paletteItemKind(item.id)}</span>
+									</Command.Item>
+								</div>
+							{/each}
+						</Command.Group>
+					{/if}
+					{#if themes.length > 0}
+						<Command.Group heading="테마" class={GROUP}>
+							{#each themes as theme (theme.id)}
+								<div>
+									<Command.Item value={`theme ${theme.id}`} keywords={[theme.name, theme.id]} onSelect={() => selectTheme(theme.id)} class={ITEM}>
+										<ThemeIcon />
+										<span class="min-w-0 flex-1 truncate">{theme.name}</span>
+										<span class="shrink-0 font-mono text-2xs text-muted-foreground">{theme.id}</span>
+									</Command.Item>
+								</div>
+							{/each}
+						</Command.Group>
+					{/if}
+					{#if told.length > 0}
+						<Command.Group value="status" class={GROUP}>{@render status()}</Command.Group>
+					{/if}
+				{:else}
+					{#if recent.length > 0 || told.length > 0}
+						<Command.Group heading="최근 덱" class={GROUP}>{@render deckRows(recent)}{@render status()}</Command.Group>
+					{/if}
+					{@render does()}
+					{@render pages()}
 				{/if}
 			</Command.List>
 		</Command.Root>
