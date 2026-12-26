@@ -27,6 +27,8 @@
 	let composing = false;
 	let gone = false;
 	let previewing = false;
+	/** draft와 같다. 부품을 걷을 때 $state는 같은 차례에 바꾸기 전의 값을 주므로, 방금 저장한 글을 남은 글로 여기지 않게 따로 쥔다. */
+	let left: string | null = null;
 	const text = $derived(String(value));
 	const shown = $derived(draft ?? text);
 	const drafting = $derived(draft !== null);
@@ -37,10 +39,13 @@
 	const moved = $derived(draft !== null && text !== origin && text !== draft);
 	const mine = () => !gone && (shared || lookOwner(part.view.segment) === owner);
 
+	function hold(next: string | null) {
+		draft = left = next;
+	}
 	function reset() {
 		if (previewing) actions.cancel();
 		previewing = false;
-		draft = null;
+		hold(null);
 		issue = '';
 		composing = false;
 	}
@@ -55,13 +60,13 @@
 	onDestroy(() => {
 		gone = true;
 		if (previewing) actions.cancel();
-		if (draft && !number) actions.lost(label, draft);
+		if (left && !number) actions.lost(label, left);
 	});
 
 	function edit(raw: string, final = false) {
 		if (composing || !mine()) return;
 		if (draft === null || draft === text) origin = text;
-		draft = raw;
+		hold(raw);
 		if (!writable || moved) return;
 		const next = number ? numericInput(raw, number) : raw;
 		if (next === null || (number && typeof next === 'string')) {
@@ -72,12 +77,12 @@
 			if (previewing) actions.cancel();
 			previewing = false;
 			issue = '';
-			if (final || raw === String(value)) draft = null;
+			if (final || raw === String(value)) hold(null);
 		} else {
 			issue = change(next, !final);
 			if (issue && previewing) actions.cancel();
 			previewing = !issue && !final;
-			if (final && !issue) draft = null;
+			if (final && !issue) hold(null);
 		}
 	}
 
@@ -110,7 +115,7 @@
 		if (!(node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement)) return;
 		if (composing || (event instanceof InputEvent && event.isComposing)) {
 			if (draft === null) origin = text;
-			draft = node.value;
+			hold(node.value);
 		} else edit(node.value);
 	}
 	function key(event: KeyboardEvent) {

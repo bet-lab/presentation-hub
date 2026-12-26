@@ -150,6 +150,39 @@ describe('자유 배치 입력의 수명', () => {
 		expect(h.commit).not.toHaveBeenCalled();
 		expect(h.commands.at(-1)).toMatchObject({ pick: null, rect: null });
 	});
+	it('누르는 사이에 다시 그리면 새 그림에서 누른 상자를 고른다. 상자가 바뀌었거나 끌던 중이면 고르지 않는다', () => {
+		const h = start();
+		const other = { ...box, x: 700 };
+		const press = (revision: number, boxes: (typeof box)[], dx = 0) => {
+			h.tools.choose(0);
+			h.pointer('pointerdown');
+			if (dx) h.pointer('pointermove', dx);
+			h.sync({ revision, segment: { ...segment, props: { boxes } }, preview: null });
+			h.sync({ preview: h.preview });
+			return h.commands.at(-1)?.pick;
+		};
+		press(2, [other, box]);
+		expect(press(3, [other, box])).toBe(1);
+		expect(press(4, [box, other])).toBe(null);
+		press(5, [other, box]);
+		// 고치던 상자를 다시 눌렀으면 자리가 달라져도 같은 상자다
+		expect(press(6, [other, { ...box, x: 60 }])).toBe(1);
+		expect(press(7, [other, { ...box, x: 60 }], 30)).toBe(0);
+	});
+	it('초점을 잃은 칸이 누르는 그 자리에서 글을 확정해도 새 그림에서 누른 상자를 고르고, 그 전에는 고른 상자를 바꾸지 않는다', () => {
+		const h = start();
+		h.sync({ revision: 2, segment: { ...segment, props: { boxes: [{ ...box, x: 700 }, box] } } });
+		h.tools.choose(0);
+		h.cover.addEventListener('focus', () => h.update({ revision: 3, preview: null }), { once: true });
+		h.publish.mockClear();
+		h.pointer('pointerdown');
+		h.sync({});
+		h.pointer('pointerup');
+		expect(h.publish.mock.calls.map(([state]) => state.pick)).not.toContain(1);
+		h.sync({ preview: h.preview });
+		expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ pick: 1 }));
+		expect(h.commands.at(-1)).toMatchObject({ pick: 1, rect: null });
+	});
 	it('다시 그리는 동안 고른 상자는 새 그림이 온 뒤에 고르고 지금 보이지 않는 상자는 고르지 않는다', () => {
 		const h = start();
 		h.sync({ revision: 2, preview: null });
