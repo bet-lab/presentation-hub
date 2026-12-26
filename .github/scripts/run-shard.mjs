@@ -33,7 +33,7 @@ function readJson(command, env = {}) {
 
 // 시험은 파일마다 걸리는 시간이 크게 다르다. 시험이나 파일의 수로 나누면 오래 걸리는 파일이 몰린 조각이 시간 상한에 닿는다.
 // 그래서 파일마다 어림한 초를 합이 고르게 나눈다. 어림값은 나누는 데만 쓴다. 틀리면 조각의 길이가 고르지 않을 뿐 판정은 같다.
-// CI 로그의 시험별 시간과 크게 벌어진 파일만 고친다.
+// CI 로그의 시험별 시간과 크게 벌어진 파일만 고친다. 표에 있는 파일의 이름을 바꾸거나 지우면 표도 고친다. 없는 파일이 표에 있으면 모든 조각이 실패한다.
 
 /** 브라우저 시험. 개발 기기에서 잰 값이고, CI는 그 1.5~2.5배가 걸린다. 적지 않은 파일은 시험 하나를 2초로 센다. */
 const BROWSER_SECONDS = {
@@ -48,7 +48,7 @@ const BROWSER_SECONDS = {
 	'library-usage': 20, 'final-present': 20, 'morph-hidden': 20, 'rapid-morph': 20, 'taste-canvas': 20, 'theme-live-selection': 20, 'media-owner': 10
 };
 
-/** 통합 시험. CI 여섯 번의 로그에서 얻은 중간값이고 60초를 넘는 파일만 적는다. 적지 않은 파일은 그 평균인 14초로 센다. */
+/** 통합 시험. CI 여섯 번의 로그에서 얻은 중간값이고 대략 60초를 넘는 파일만 적는다. 적지 않은 파일은 그 평균인 14초로 센다. */
 const INTEGRATION_SECONDS = {
 	watch: 250, 'deck-removal': 200, 'hub-land': 190, 'build-references': 150, 'live-verifier-versions': 150,
 	'candidate-changes': 140, 'experiment-changes': 140, 'bake-command': 130, 'library-land': 120, 'ref-collect': 110,
