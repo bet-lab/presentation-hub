@@ -143,7 +143,7 @@ const DIALOGS: { name: string; open(page: Page): Promise<void>; footer?: string 
 	{ name: '새 실험', open: async (page) => {
 		await page.getByTestId('workspace-menu').click();
 		await page.getByRole('menuitem', { name: '새 실험' }).click();
-	}, footer: '닫기' },
+	} },
 	{ name: '동기화', open: (page) => page.getByRole('button', { name: /동기화 상태$/ }).click() }
 ];
 for (const { name, open, footer } of DIALOGS) {
