@@ -297,6 +297,7 @@ test('키보드만으로 사이드바 → 페이지 → 동작 → 대화창 열
 		await expect(present).toBeFocused();
 		await page.keyboard.press(tabKey(page, true));
 		await page.keyboard.press(tabKey(page, true));
+		await page.keyboard.press(tabKey(page, true));
 		await expect(title).toBeFocused();
 		await page.keyboard.press('Enter');
 		await expect(page).toHaveURL((url) => url.pathname === '/decks/demo/edit');
