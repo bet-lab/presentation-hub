@@ -56,6 +56,24 @@ The stage canvas bounds every visible element, including multiple roots and SVG.
 
 The test approximates geometry. Tight line heights can flag intact glyphs and miss clipped descenders. Mixed sizes, perspective, 3D rotation, vertical text and motion paths can distort estimates. Inspect clipped cards and canvas edges on both layouts even after a pass.
 
+## Read off-center warnings
+
+`hub deck check` measures the picture of each slide at its last stop, when everything has appeared. It compares the empty space above and below the figure inside the body, which runs from the title block to the source line. A difference of more than 32 px gives a warning such as `본문 위 40px, 아래 120px로 위로 40px 쏠렸습니다` (40 px above, 120 px below, 40 px too high). It never changes the exit code and never blocks a save or a landing.
+
+Look at the slide first. If the position is an accident, center the figure as in [Center the figure in the body](styles.md#center-the-figure-in-the-body). If it is intended, leave the slide alone or mark the scene with `data-off-center`. Do not move a figure only to silence the warning.
+
+These slides are not measured, so no warning does not prove that they are centered.
+
+- Scenes that carry `data-off-center`, and the hub's built-in scenes.
+- Slides without a title. The title is a heading near the top left or, without one, the largest text there of at least 28 px. Text inside SVG does not count.
+- Slides with an empty body, and figures that reach the top or bottom of the body, such as pictures that fill the screen.
+- Slides whose background pattern runs to the top or bottom of the body, such as a full-height gradient or side panel.
+- A segment that the next one continues, since its picture is not complete yet.
+
+In a scene that uses `centeredBody` the body starts below its first child, whatever that contains. In other scenes the title block is the title and one subtitle of at least 18 px within 22 px of it, so an extra line in the header counts as part of the figure.
+
+Soft shadows, a logo in the corner and a footer drawn by the scene also count as part of the figure. A background pattern that ends inside the body does too.
+
 ## Inspect the intended workspace and theme
 
 Use `/scenes/` for live content or `/w/<worktree>/scenes` for that worktree's files. The header switcher shows unavailable worktrees and why. Use unique folder names up to 64 characters, with lowercase alphanumeric groups joined by single hyphens. Saving a scene rebuilds its workspace. Reload a stale workspace to restore watching when the hub reaches its watch limit.

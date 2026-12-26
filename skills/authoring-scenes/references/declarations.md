@@ -91,6 +91,8 @@ Give `cases` at least one entry. Keep the `tag` key out of every case's fields. 
 
 After migration the stage resolves beat numbers against the segment's original stops. For beats at 0.17 and 0.83, `appear: 2` becomes 0.83 in `props`. Test `progress >= props.appear` on every redraw. Number 0 is arrival. Keep the integer in the saved file. In `preview.json` count from arrival using the scene's default beats. The Chrome checker inserts probes at 0, 0.5 and 1 and remaps numbers only in its temporary deck to preserve the authored progress.
 
+The kit also has `centeredBody(canvas)`, the outer style that [centers the figure in the body](styles.md#center-the-figure-in-the-body).
+
 Use a readable label for each field. `kind` is `slide` or `continuous` for catalog filtering. For a scene that can resume after a split, separately set `continuable: true`. Optional default `beats` increase strictly from above 0 to 1 and end at 1. `beatDur` defaults to 800 ms and must be positive and at most `Number.MAX_SAFE_INTEGER`. Optional `anchors` are unique nonempty element names. Use [morph anchors](rendering.md#morph-anchors) to pair visible marks across scenes.
 
 ## Migrate old props
