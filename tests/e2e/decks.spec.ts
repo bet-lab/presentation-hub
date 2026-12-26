@@ -519,10 +519,12 @@ for (const [screen, viewport] of [['데스크톱', { width: 1440, height: 900 }]
 		await expect(get).toBeVisible();
 		await expect(dialog.getByTestId('offline-state')).toHaveText('파일이 준비됐습니다.');
 		expect(await get.boundingBox()).toEqual(before);
-		// 창보다 낮은 화면에서도 창 안을 밀어 단추에 닿는다
+		// 창보다 낮은 화면에서도 창 안을 밀어 단추에 닿는다. WebKit은 줄인 화면의 dvh를 늦게 반영해, 그 전에 민 것은 헛일이 된다
 		await page.setViewportSize({ width: 390, height: 200 });
-		await get.scrollIntoViewIfNeeded();
-		await expect(get).toBeInViewport({ ratio: 1 });
+		await expect(async () => {
+			await get.scrollIntoViewIfNeeded();
+			await expect(get).toBeInViewport({ ratio: 1, timeout: 500 });
+		}).toPass({ timeout: 5000 });
 	});
 }
 
