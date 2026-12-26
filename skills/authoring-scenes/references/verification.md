@@ -74,6 +74,28 @@ In a scene that uses `centeredBody` the body starts below its first child, whate
 
 Soft shadows, a logo in the corner and a footer drawn by the scene also count as part of the figure. A background pattern that ends inside the body does too.
 
+## Read type warnings
+
+`hub deck check` reads the size of every text on every stop, as it appears on the canvas, including what a viewBox or a transform shrinks or enlarges. It compares the sizes with those of the deck's theme and gives at most three warnings per slide. They never change the exit code and never block a save or a landing.
+
+| Rule | Meaning | What to do |
+| --- | --- | --- |
+| `text-too-small` | Smaller than 14 px, or than the theme's smallest step if that is less | Use `--font-size-xs` or larger. If a picture was shrunk to fit, drop its small labels and keep its name at full size. |
+| `font-size-off-scale` | Up to 64 px and more than 3 % (at least 0.6 px) away from every size the theme defines | Use the step the message names, or undo the scaling of the picture around it. |
+| `too-many-font-sizes` | More than five sizes on one screen, not counting the smallest step and anything above 64 px | Give texts with the same role the same size. |
+
+Look at the slide first. The rules behind the warnings are in [Size text](layout-and-type.md#size-text). If a size is intended, leave it alone or put `data-free-size` on the text or any element around it. Everything inside is then left out of all three. Bind it to a prop to mark only some slides of a shared scene, as in `data-free-size={props.tiny}`. The value `false` counts as not marked. Do not change a slide only to silence a warning.
+
+The check leaves these out by itself.
+
+- Text above 64 px, and the hub's built-in scenes.
+- Text whose size, position or font someone set in the editor.
+- `sup`, `sub` and `math`, italic text of one or two letters, text of up to three letters attached to larger text such as a unit or an exponent, and symbols without letters or digits.
+- Text on a tilted, skewed or three-dimensional surface, text that is less than half opaque and text outside the canvas.
+- The page number and the source line.
+
+Text drawn in a canvas, WebGL, a picture or a video cannot be read, so no warning does not prove that it is large enough. Font weights are not checked.
+
 ## Inspect the intended workspace and theme
 
 Use `/scenes/` for live content or `/w/<worktree>/scenes` for that worktree's files. The header switcher shows unavailable worktrees and why. Use unique folder names up to 64 characters, with lowercase alphanumeric groups joined by single hyphens. Saving a scene rebuilds its workspace. Reload a stale workspace to restore watching when the hub reaches its watch limit.

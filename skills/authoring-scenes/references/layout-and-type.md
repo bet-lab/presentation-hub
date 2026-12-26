@@ -1,0 +1,98 @@
+# Lay out a slide and size its text
+
+Defaults that keep one deck looking like one deck. Pixel values are canvas pixels at 1280 × 720. The person's own choice for a slide always comes first, and nothing here is a reason to restyle a slide they already accepted.
+
+## Decide first: is it read or looked at?
+
+- **Things to read** use the full width between the margins: charts, tables, code, running text. The wider they are, the easier they read.
+- **Things to look at** keep a comfortable size and stand in the middle: objects, symbols, diagrams, pictures that show a count. Leave the rest of the slide empty. Enlarging them to fill the slide makes them heavy and the space around them uneasy.
+
+If a slide looks empty, fix the arrangement first (center, spacing, symmetry). This choice wins when a rule below disagrees with it.
+
+## Place things
+
+1. **One starting line.** What people read starts at the left edge of the title. In a chart, the tick labels and the axis name stand on that line, not the axis. Symmetric figures stand on the vertical center line of the slide instead. Pick one of the two. A shift of 10 to 80 px from the title's edge looks like a mistake.
+2. **One ending line.** What people read runs to the right margin, where the page number ends. Only short lines of text and columns of numbers stop earlier.
+3. **The middle of the body vertically.** See [Center the figure in the body](styles.md#center-the-figure-in-the-body).
+4. **Fixed ways to split the width.** A side column is 216, 304 or 400 px, the narrowest that holds its longest line, 64 px away from the figure and centered on it vertically. Equal columns are two, three or four, 48 px apart.
+5. **Near means related.** Keep about 32 px between a number and its explanation and at least 56 px between two such groups. Inner spacing never exceeds outer spacing.
+6. **Nothing half in the margin.** A figure either ends inside the margins or runs off the edge of the screen. Text always stays inside.
+7. **Empty space stays empty.** Do not add decoration to fill it.
+8. **Neighbors line up.** Give objects in a row the same visible height and even gaps. Center each name and its explanation under its own picture. The name of a chart stays at the left end of its axis.
+
+| Slide | Arrangement |
+| --- | --- |
+| Chart with a key number | The chart runs from the left margin to the side column. The number is centered on the plot area. |
+| One wide chart | The tick labels start at the left margin and the lines end at the right margin. Names sit next to the lines. |
+| Charts side by side | Equal columns. Each chart fills its column. |
+| Two or three objects or symbols | Their own size, symmetric around the center line, text centered under each. |
+| Labeled bars or a table | Names start at the left margin. All bars start on one line after the longest name. |
+| Diagram in the middle | The figure itself is centered even when the labels on its two sides differ in length. |
+| Flow or process | From the left margin to the right margin, step names on one line. |
+| Figure with running text | The text starts at the left margin and is 360 to 400 px wide. The figure takes the rest. |
+| Picture that breaks the frame | It runs to the edges of the screen. Text keeps the margins. No centering. |
+| One large statement or number | It starts where the title would. The rest stays empty. |
+| Steps that appear one by one | Arrange the finished picture. If the first screen is more than half empty, show what comes later faintly from the start. |
+| Slides that continue each other | The same thing stays in the same place. |
+
+## Size text
+
+Text has three layers. Decide the layer first and the size follows.
+
+| Layer | What the audience does | Size |
+| --- | --- | --- |
+| Shown | Sees it at a glance from the back row | 32 px and up |
+| Read | Reads it while the presenter talks | 22 to 26 px |
+| Checked | Looks it up only when interested | 14 to 20 px |
+
+A sentence people must read to follow the talk belongs to the second layer. The third is for units, axis names and short notes the story does not need.
+
+Write the theme's step, not a pixel value. The deck then keeps its hierarchy when the theme changes.
+
+| Role | Step | Weight and color |
+| --- | --- | --- |
+| Statement, short name on a cover | `--font-size-3xl` | title weight, primary |
+| Section title, closing sentence, several numbers, number beside a chart | `--font-size-2xl` | title weight, primary or accent |
+| Slide title, formula | `--font-size-xl` | title weight, primary |
+| The value a picture is about | `--font-size-lg` | title weight, the color of that object |
+| Item name on a text slide, explanation of a very large number | `--font-size-md` | 600 for the name, 400 for the explanation |
+| Subtitle, body text, name in a picture, explanation of a key number | `--font-size-base` | 600 for the name, 400 for text in the secondary color |
+| Short note, unit, axis name, table value | `--font-size-sm` | 400 secondary, 600 for table values |
+| Tick label, legend, source, page number | `--font-size-xs` | 400 muted |
+
+In a theme with small differences between steps, move statements and key numbers up by one or two steps so that the layers stay apart. Use the theme's title weight where the table says 600 if the theme has no such weight. The role tokens of the contract, such as `--font-title-large` and `--font-subtitle`, follow the theme author's choice instead of this table. Both are sizes of the theme, so the check accepts either.
+
+**Text larger than 64 px is free.** A number or a short phrase that leads a whole slide takes the size the composition needs, on a step or not. If you need a starting point, try 84, 104, 128, 160, 200 or 240. Do not align it with large text on other slides. Only large numbers that are compared on the same slide share one size.
+
+1. Use at most five sizes on one screen, not counting tick labels and sources. Three or four are usually enough.
+2. Up to 64 px, the same role has the same size through the whole deck. Spare room is no reason to enlarge it and lack of room is no reason to shrink it.
+3. Up to 64 px, do not invent sizes between the steps. Text inside a scaled SVG or a zoomed picture should also land on a step once the picture rests.
+4. Neighboring layers differ by more than 1.5 times, or in both weight and color. Two bold texts of nearly the same size look like a mistake.
+5. The larger the number, the larger its explanation: `md` beside about 200 px, `base` beside about 84 px, `sm` beside about 52 px.
+6. The accent color means one thing on a slide. Colors that carry data do not count.
+7. When text does not fit, shorten it, then break the line, then split the slide. Do not lower the size.
+8. Break lines where the meaning breaks. Keep an explanation within about 50 Latin or 30 Korean characters per line and three lines, and leave no single word on the last line.
+9. Keep at least 72 px between texts that stand side by side. If there is less, add a line break.
+10. A cover title of four lines or more uses `--font-size-xl`.
+
+| What the slide says | Sizes |
+| --- | --- |
+| Remember this number | one free size around 200 px + `md` |
+| Take this sentence home | `3xl` alone, without a subtitle |
+| It got better or worse | title + a number of 84 px or more + `base` |
+| Compare several numbers | title + `2xl` for each number + `base` names + `sm` notes |
+| The chart proves it | title + `2xl` beside the chart + `sm` + `xs` ticks |
+| Read the chart itself | title + `base` names next to the lines + `xs` ticks |
+| How a thing works | title + `base` part names. A value the story is about takes `lg` |
+| Explained in words | title + `md` item names + `base` text |
+| A table | title + `sm` values in bold + `sm` headers |
+| A formula, explained | title + `xl` symbols + `sm` meanings + `2xl` result |
+
+## Leave these alone
+
+- Exponents, subscripts and single math symbols. Their size is tuned to look equal to the text beside them.
+- Names on small pictures in a dense row, when the step above would touch the picture. Stay at the smallest step or above.
+- Text drawn on a tilted or three-dimensional surface.
+- Versions a deck keeps but does not show, and candidates nobody picked. They are records.
+
+`hub deck check` warns about text that is too small, sizes the theme does not have and too many sizes on one screen. See [Read type warnings](verification.md#read-type-warnings).

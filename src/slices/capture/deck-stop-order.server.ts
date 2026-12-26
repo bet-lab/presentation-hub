@@ -1,5 +1,5 @@
 // 덱 검사가 문서(구간)마다 정지 자리를 그리는 차례. 실패한 뒤 어디부터 잇고 언제 그만둘지 정한다.
-import type { BodyGapsJson } from './ports.ts';
+import type { BodyGapsJson, TextSizesJson } from './ports.ts';
 
 /** 잇달아 이만큼 실패하면 그만둔다. 덱 전체에 걸친 문제라면 자리마다 한도까지 기다리게 된다 */
 const IN_A_ROW = 3;
@@ -8,10 +8,10 @@ export type MissingJson = { segment: number | null; item: number | null; font: s
 
 /**
  * 그려 본 자리마다의 결과. findings 는 넘친 곳, missing 은 걸지 못한 덧씌운 값이다. unmigrated 는 장면 대신 놓인 안내 상자의 글이고,
- * 그때는 넘친 곳과 걸지 못한 값을 적지 않는다. body 는 그림의 위와 아래에 남은 빈자리이고, 잰 자리에만 있다
+ * 그때는 넘친 곳과 걸지 못한 값을 적지 않는다. body 는 그림의 위와 아래에 남은 빈자리, type 은 글의 크기이고, 잰 자리에만 있다
  */
 export type DeckStopJson = { at: number } & (
-	{ ok: true; findings: string[]; missing: MissingJson[]; unmigrated?: string; body?: BodyGapsJson } | { ok: false; message: string }
+	{ ok: true; findings: string[]; missing: MissingJson[]; unmigrated?: string; body?: BodyGapsJson; type?: TextSizesJson } | { ok: false; message: string }
 );
 
 /** 문서를 한 번 열어 자리를 차례로 그린 결과. drawn 은 그린 자리이고, 실패한 자리를 모르면 stop 이 null 이다 */

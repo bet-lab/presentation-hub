@@ -35,6 +35,8 @@ Use contract tokens for shared design choices and `--scene-*` properties for sce
 | `scene-font-face` | Define fonts in the theme and consume its tokens. |
 | `relative-unit` | Use logical pixels or stage percentages. Replace viewport and font-relative units, including `vw`, `vh`, `vmin`, `vmax`, `vi`, `vb`, `svh`, `lvh`, `dvh`, `em`, `rem`, `rex` and `rlh`. |
 
+For where things go and which size each text takes, see [Layout and type](layout-and-type.md).
+
 ### Center the figure in the body
 
 The body runs from the bottom of the title block (the title and its subtitle) to the top of the source line. Put the whole figure, with its labels and notes, in the vertical middle of the body. Do not write the height where it starts. When the content is short, a fixed start leaves all the spare room below and the slide looks top-heavy.

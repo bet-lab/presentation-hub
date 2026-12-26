@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { drawnFindings, stopTally, type DrawnStopJson } from './deck-check-stops.server.ts';
+import { typeFindings } from './deck-check-type.server.ts';
 import { deckCheckJson, deckCheckText, deckIssueLines, type DeckFindingJson } from './deck-check.wire.ts';
 
 const SEGMENTS = [
@@ -113,6 +114,54 @@ describe('본문의 세로 균형', () => {
 	it('위아래의 차이가 32px까지이거나 재지 않은 자리면 알리지 않는다', () => {
 		expect([found({ above: 60, below: 92 }), found({ above: 92, below: 60 }), found()]).toEqual([[], [], []]);
 		expect(found({ above: 60, below: 93 })).toHaveLength(1);
+	});
+});
+
+describe('글자 크기', () => {
+	const steps = [14, 17, 22, 26, 32, 40, 52, 64, 84].map((px, index) => ({ name: `--font-size-${index}`, px }));
+	const read = (...texts: [number, string][]) => ({ steps, texts: texts.map(([px, text]) => ({ px, text })) });
+	const found = (...types: (ReturnType<typeof read> | null)[]) =>
+		typeFindings(types.map(() => ({ segment: 0 })), types.map((type, at) => ({ at, type })));
+	const keep = '의도한 크기면 그대로 두세요. 장면의 요소에 data-free-size를 달면 그 안의 글은 다시 알리지 않습니다.';
+
+	it('작은 글과 테마에 없는 크기를 구간마다 한 줄로 모아 처음 나온 멈춤점에 적는다', () => {
+		expect(found(read([40, '제목']), read([40, '제목'], [12, '이름'], [12, '다른 이름'], [11, '값']), read([12, '이름'], [30, '설명'], [24, '문장']))).toEqual([
+			{
+				level: 'warning', rule: 'text-too-small', segment: 0, stop: 1, path: null,
+				message: `글자가 작아 뒷자리에서 읽기 어렵습니다: 11px 「값」, 12px 「이름」. ${keep}`
+			},
+			{
+				level: 'warning', rule: 'font-size-off-scale', segment: 0, stop: 2, path: null,
+				message: '테마의 글자 크기에 없는 값입니다: 24px 「문장」(가까운 크기는 --font-size-2 22px), '
+					+ `30px 「설명」(가까운 크기는 --font-size-4 32px). ${keep}`
+			}
+		]);
+	});
+
+	it('보기는 셋까지만 적고 나머지는 가짓수로 줄인다', () => {
+		expect(found(read([8, 'ㄱ'], [9, 'ㄴ'], [10, 'ㄷ'], [11, 'ㄹ'], [12, 'ㅁ']))[0]?.message).toContain('8px 「ㄱ」, 9px 「ㄴ」, 10px 「ㄷ」 외 2가지.');
+	});
+
+	it('64px보다 큰 글자, 눈으로 가릴 수 없는 차이, 테마의 가장 작은 크기는 알리지 않는다', () => {
+		expect(found(read([66.5, '7'], [126, '0.20'], [200, '84'], [40.9, '제목'], [22.5, '본문'], [13.5, '눈금']))).toEqual([]);
+		const small = { steps: [{ name: '--font-size-xs', px: 12 }, ...steps], texts: [{ px: 12, text: '눈금' }] };
+		expect(typeFindings([{ segment: 0 }], [{ at: 0, type: small }])).toEqual([]);
+	});
+
+	it('한 화면의 크기가 여섯 가지부터 알리고, 눈금 크기와 64px보다 큰 글자는 세지 않는다', () => {
+		const five: [number, string][] = [[14, '눈금'], [17, '가'], [22, '나'], [22.4, '다'], [32, '라'], [40, '마'], [52, '바'], [84, '9'], [160, '7']];
+		// 멈춤점마다 다섯 가지면, 모아서 여섯 가지여도 한 화면의 일이 아니다
+		expect(found(read(...five), read([26, '사']))).toEqual([]);
+		expect(found(read(...five), read(...five, [26, '사']))).toEqual([{
+			level: 'warning', rule: 'too-many-font-sizes', segment: 0, stop: 1, path: null,
+			message: `한 화면에 글자 크기가 6가지입니다(17, 22, 26, 32, 40, 52px). 역할이 같은 글은 크기를 맞춰 5가지까지로 줄이세요. ${keep}`
+		}]);
+	});
+
+	it('읽지 않은 자리는 건너뛰고, 멈춤점은 그 구간에서 센다', () => {
+		const stops = [{ segment: 0 }, { segment: 1 }, { segment: 1 }];
+		const made = typeFindings(stops, [{ at: 0, type: null }, { at: 1, type: read([22, '본문']) }, { at: 2, type: read([12, '이름']) }]);
+		expect(made.map(({ segment, stop, rule }) => [segment, stop, rule])).toEqual([[1, 1, 'text-too-small']]);
 	});
 });
 

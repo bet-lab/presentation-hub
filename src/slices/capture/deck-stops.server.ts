@@ -2,19 +2,19 @@ import type { Page } from 'playwright';
 import { withCaptureBrowser } from '../../platform/capture-browser.server.ts';
 import { startCaptureServer } from '../../platform/capture-server.server.ts';
 import { drawInOrder, type DeckStopJson, type MissingJson } from './deck-stop-order.server.ts';
-import type { BodyGapsJson, InspectScreen, MeasureBody, ServeMedia } from './ports.ts';
+import type { BodyGapsJson, InspectScreen, MeasureBody, ReadTextSizes, ServeMedia, TextSizesJson } from './ports.ts';
 import { takeStops } from './stops.server.ts';
 
 /**
- * 문서마다 그려 볼 자리(indices)와, 내용이 다 든 모습이라 본문의 균형을 잴 자리(settled. 재지 않을 문서는 null). 문서의 덱은 모두 정지
- * 자리가 stops 개다
+ * 문서마다 그려 볼 자리(indices)와, 내용이 다 든 모습이라 본문의 균형을 잴 자리(settled. 재지 않을 문서는 null), 자리마다 글의 크기를
+ * 읽을지(typed). 문서의 덱은 모두 정지 자리가 stops 개다
  */
 export type DeckStopsInputJson = {
 	generationDir: string;
 	generationId: string;
 	canvas: { w: number; h: number };
 	stops: number;
-	documents: { document: string; indices: number[]; settled: number | null }[];
+	documents: { document: string; indices: number[]; settled: number | null; typed: boolean }[];
 };
 
 const missingInPage = (): MissingJson[] => {
@@ -45,12 +45,15 @@ async function bodyGaps(page: Page, body: MeasureBody): Promise<BodyGapsJson | n
 	}
 }
 
+/** 보이는 글의 크기. 본문의 균형처럼 경고에만 쓰므로, 읽지 못한 것을 그 자리의 실패로 만들지 않는다 */
+const readType = (page: Page, { tokens, read }: ReadTextSizes): Promise<TextSizesJson | null> => page.evaluate(read, tokens).catch(() => null);
+
 /**
  * 멈춤점마다 그려 보고 잰다. 준비하지 못한 자리는 그 까닭을 적고 문서를 새로 열어 이으며, 어디서 그만둘지는 drawInOrder 가 정한다.
  * 그래서 돌려준 자리가 청한 자리보다 적을 수 있다. 브라우저를 띄우지 못하는 것처럼 덱과 무관한 실패는 던진다
  */
 export async function captureDeckStops(
-	o: DeckStopsInputJson, ports: { serveMedia: ServeMedia; inspect: InspectScreen; body: MeasureBody }
+	o: DeckStopsInputJson, ports: { serveMedia: ServeMedia; inspect: InspectScreen; body: MeasureBody; type: ReadTextSizes }
 ): Promise<DeckStopJson[]> {
 	const server = await startCaptureServer({ generationDir: o.generationDir, generationId: o.generationId, serveMedia: ports.serveMedia });
 	try {
@@ -69,7 +72,8 @@ export async function captureDeckStops(
 						if (typeof findings === 'string') throw new Error(findings);
 						const missing = await page.evaluate(missingInPage);
 						const body = at === o.documents[document]?.settled ? await bodyGaps(page, ports.body) : null;
-						drawn.push({ at, ok: true, findings, missing, ...(body && { body }) });
+						const type = o.documents[document]?.typed ? await readType(page, ports.type) : null;
+						drawn.push({ at, ok: true, findings, missing, ...(body && { body }), ...(type && { type }) });
 					})
 				);
 				return { drawn, failure: result.ok ? null : result };
