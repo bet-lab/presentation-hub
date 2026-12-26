@@ -69,7 +69,6 @@
 		if (!target || step || !name.trim()) return;
 		const { signal } = life;
 		const { id: deck, tag } = target;
-		problem = null;
 		step = 'saving';
 		const etag = await tag(signal);
 		if (signal.aborted) return;
@@ -146,8 +145,9 @@
 					<Input id={uid + '-name'} bind:value={name} disabled={step !== null} maxlength={60} autocomplete="off" required
 						onfocus={(event: FocusEvent & { currentTarget: HTMLInputElement }) => event.currentTarget.select()} />
 				</div>
-				{#if problem && !step}
-					<div role="alert" class="flex items-start gap-1.5 text-destructive">
+				{#if problem}
+					<!-- 다시 보관하는 동안에는 글만 감춘다. 자리까지 걷으면 아래의 「취소」가 올라간다. -->
+					<div role="alert" class={['flex items-start gap-1.5 text-destructive', step && 'invisible']}>
 						<CircleAlertIcon class="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
 						<p class="min-w-0 break-keep wrap-anywhere">{problem.message}</p>
 					</div>
@@ -161,7 +161,7 @@
 						</p>
 					{/if}
 					<Button variant="outline" onclick={() => close(false)}>취소</Button>
-					<Button type="submit" class="min-w-14 transition-none" disabled={step !== null || !name.trim()}>{step ? '보관 중' : forced ? '그대로 보관' : '보관'}</Button>
+					<Button type="submit" class="{forced ? 'min-w-22' : 'min-w-14'} transition-none" disabled={step !== null || !name.trim()}>{step ? '보관 중' : forced ? '그대로 보관' : '보관'}</Button>
 				</Dialog.Footer>
 			</form>
 			{#if others?.length}

@@ -159,7 +159,7 @@ test('검사가 끝나기를 기다렸다가 보관하고, 다르게 그려진 �
 	await expect(dialog(page).locator('[data-final-row]')).toHaveCount(2);
 	await nameField(page).fill(NAME);
 	await nameField(page).press('Enter');
-	await expect(dialog(page).getByRole('status')).toContainText('마지막으로 고친 모습을 검사하고 있습니다.');
+	await expect(dialog(page).getByRole('status')).toHaveText('마지막으로 고친 모습을 검사한 뒤 보관합니다.');
 	await expect(dialog(page).getByRole('button', { name: '보관 중' })).toBeDisabled();
 	await expect(dialog(page).getByRole('alert')).toHaveText(message);
 	await press(dialog(page), '그대로 보관');
@@ -193,7 +193,7 @@ test('보관할 수 없는 까닭은 그대로 보관하게 두지 않고, 창�
 	await press(dialog(page), '보관');
 	await expect(dialog(page).getByRole('alert')).toHaveText('보관했는지 확인하지 못했습니다. 최종본 목록을 확인해 주세요.');
 	await press(dialog(page), '보관');
-	await expect(dialog(page).getByRole('status')).toContainText('검사하고 있습니다');
+	await expect(dialog(page).getByRole('status')).toContainText('검사한 뒤 보관합니다');
 	await page.keyboard.press('Escape');
 	await expect(dialog(page)).toHaveCount(0);
 	await page.waitForTimeout(2_000);
@@ -342,14 +342,16 @@ for (const [screen, viewport] of [['데스크톱', { width: 1440, height: 900 }]
 }
 
 for (const [screen, viewport] of [['데스크톱', { width: 1440, height: 900 }], ['휴대폰', { width: 390, height: 844 }]] as const) {
-	test(`보관하는 동안에도 「취소」는 제자리에 있다(${screen})`, async ({ page }) => {
+	test(`보관하는 동안에도, 이유를 읽고 다시 보관할 때도 「취소」는 제자리에 있다(${screen})`, async ({ page }) => {
 		await page.setViewportSize(viewport);
 		await editable(page, '1');
 		await answer(page, FINALS);
-		const [first, second] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+		const [first, second, third] = [Promise.withResolvers<void>(), Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+		const message = '2번째 단계가 발표 화면과 다르게 그려졌습니다.';
 		await keeping(page, [
 			async (route) => { await first.promise; await say(202, { state: 'checking' })(route); },
-			async (route) => { await second.promise; await say(201, { state: 'kept', final: row(4, NAME) })(route); }
+			async (route) => { await second.promise; await say(409, { state: 'refused', code: 'differs', message, stops: [2], sha256: 'a'.repeat(64) })(route); },
+			async (route) => { await third.promise; await say(201, { state: 'kept', final: row(4, NAME) })(route); }
 		]);
 		await page.goto('/decks/demo/edit');
 		await (viewport.width === 390 ? hydratedNarrow(page) : hydrated(page));
@@ -366,6 +368,13 @@ for (const [screen, viewport] of [['데스크톱', { width: 1440, height: 900 }]
 		await expect(status).toHaveText('마지막으로 고친 모습을 검사한 뒤 보관합니다.');
 		expect(await cancel.boundingBox()).toEqual(before);
 		second.resolve();
+		await expect(dialog(page).getByRole('alert')).toHaveText(message);
+		const refused = await cancel.boundingBox();
+		await press(dialog(page), '그대로 보관');
+		await expect(status).toHaveText('보관하는 중입니다.');
+		await expect(dialog(page).getByRole('alert')).toHaveCount(0);
+		expect(await cancel.boundingBox()).toEqual(refused);
+		third.resolve();
 		await expect(dialog(page).locator('[data-final-kept]')).toBeVisible();
 	});
 }

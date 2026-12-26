@@ -332,7 +332,7 @@ test('비율이 다른 덱으로 복사하면 모양이 같고, 붙여 넣은 �
 	await expect(dialog(page)).toContainText('받는 덱은 16:10입니다');
 	await expect(dialog(page).getByRole('radio', { name: '모양 그대로' })).toBeChecked();
 	await expect(dialog(page)).toContainText('글꼴과 색은 받는 덱의 테마(plain)로 바뀝니다.');
-	await expect(dialog(page)).toContainText('덱 전체 글자의 크기, 글꼴, 굵기는 받는 덱의 설정을 따릅니다.');
+	await expect(dialog(page)).toContainText('글자 크기, 글꼴, 굵기는 받는 덱을 따릅니다.');
 	await deckRow(page, '높은 화면').click();
 	await expect(place(page)).toBeEnabled(READ);
 	await expect(dialog(page)).toContainText('받는 덱은 16:10입니다');
@@ -459,6 +459,16 @@ for (const [screen, viewport] of [['데스크톱', { width: 1440, height: 900 }]
 		await dialog(page).getByRole('searchbox', { name: '덱 검색' }).fill('없는 이름');
 		await expect(dialog(page).getByRole('status')).toHaveText('맞는 덱이 없습니다.');
 		expect(await cancel.boundingBox()).toEqual(before);
+		// 받는 덱의 글자 설정은 덱을 다 읽어야 안다
+		await dialog(page).getByRole('searchbox', { name: '덱 검색' }).fill('');
+		const read = Promise.withResolvers<void>();
+		await page.route((url) => url.pathname.startsWith('/decks/tall'), async (route) => { await read.promise; await route.continue(); });
+		await deckRow(page, 'tall').click();
+		await expect(place(page)).toBeDisabled();
+		const chosen = await cancel.boundingBox();
+		read.resolve();
+		await expect(dialog(page)).toContainText('글자 크기, 글꼴, 굵기는 받는 덱을 따릅니다.', READ);
+		expect(await cancel.boundingBox()).toEqual(chosen);
 		await cancel.click();
 		await expect(dialog(page)).toHaveCount(0);
 	});

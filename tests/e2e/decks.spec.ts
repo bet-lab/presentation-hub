@@ -518,6 +518,10 @@ for (const [screen, viewport] of [['데스크톱', { width: 1440, height: 900 }]
 		await expect(get).toBeVisible();
 		await expect(dialog.getByTestId('offline-state')).toHaveText('파일이 준비됐습니다.');
 		expect(await get.boundingBox()).toEqual(before);
+		// 창보다 낮은 화면에서도 창 안을 밀어 단추에 닿는다
+		await page.setViewportSize({ width: 390, height: 200 });
+		await get.scrollIntoViewIfNeeded();
+		await expect(get).toBeInViewport({ ratio: 1 });
 	});
 }
 

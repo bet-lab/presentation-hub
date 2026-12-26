@@ -227,11 +227,7 @@ test.describe('구간이 많은 덱', () => {
 		await page.mouse.down();
 		await page.mouse.move(x, box.y + box.height - 12, { steps: 12 });
 		await expect.poll(top).toBeGreaterThan(200);
-		await expect.poll(async () => {
-			const before = await top();
-			await page.waitForTimeout(300);
-			return await top() - before;
-		}, { timeout: 20_000 }).toBe(0);
+		await expect.poll(() => list.evaluate((node) => Math.round(node.scrollHeight - node.clientHeight - node.scrollTop)), { timeout: 20_000 }).toBeLessThanOrEqual(1);
 		const line = page.locator('[data-drop]');
 		await expect(line).toHaveCount(1);
 		const index = Number(await line.getAttribute('data-segment-index'));
