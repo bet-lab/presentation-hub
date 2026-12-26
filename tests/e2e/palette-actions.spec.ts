@@ -5,7 +5,7 @@ import { hydrated } from '../helpers/hub-screen.ts';
 // 명령 팔레트의 「동작」. 저장할 수 있는 허브에서 다른 화면에 있다가 새 덱 창을 연다. 작업 공간의 동작은 workspaces.spec.ts 가 본다.
 test('팔레트의 새 덱은 어느 화면에서나 덱 목록의 새 덱 창을 열고, 주소에 표시를 남기지 않는다', async ({ page, site }) => {
 	const palette = page.getByRole('dialog', { name: '명령 팔레트' });
-	const dialog = page.getByRole('dialog', { name: '새 덱' });
+	const dialog = page.getByRole('dialog', { name: '새 덱을 어떻게 시작할까요?' });
 	const search = palette.getByRole('combobox');
 	await page.goto(site.url + '/scenes');
 	await hydrated(page);
@@ -14,7 +14,7 @@ test('팔레트의 새 덱은 어느 화면에서나 덱 목록의 새 덱 창�
 	await page.keyboard.type('새 덱');
 	await expect(palette.getByRole('option', { name: '새 덱' })).toHaveAttribute('aria-selected', 'true');
 	await page.keyboard.press('Enter');
-	await expect(dialog.getByLabel('제목')).toBeFocused({ timeout: 45_000 });
+	await expect(dialog.getByRole('button', { name: '에이전트에게 맡기기' })).toBeFocused({ timeout: 45_000 });
 	await expect(page).toHaveURL(site.url + '/decks');
 	await page.keyboard.press('Escape');
 	await expect(button(page, '새 덱')).toBeFocused();
@@ -38,7 +38,7 @@ test('팔레트의 새 덱은 어느 화면에서나 덱 목록의 새 덱 창�
 		await page.keyboard.type('새 덱');
 		await expect(palette.getByRole('option', { name: '새 덱' })).toHaveAttribute('aria-selected', 'true');
 		await page.keyboard.press('Enter');
-		await expect(dialog.getByLabel('제목')).toBeFocused({ timeout: 45_000 });
+		await expect(dialog.getByRole('button', { name: '에이전트에게 맡기기' })).toBeFocused({ timeout: 45_000 });
 		await expect(page).toHaveURL(site.url + '/decks');
 		await page.keyboard.press('Escape');
 		await expect(dialog).toHaveCount(0);

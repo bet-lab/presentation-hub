@@ -28,6 +28,7 @@
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import { stuckBottom } from './card-sight.client.ts';
 	import OfflineFile from './OfflineFile.svelte';
+	import StartDeck from './StartDeck.svelte';
 	import DeckGrid from './DeckGrid.svelte';
 	import DeckSkeleton from './DeckSkeleton.svelte';
 	import DeckTable from './DeckTable.svelte';
@@ -100,6 +101,7 @@
 	const view = untrack(() => keepView(address, listUrl, rememberedForm));
 	const revisions = createRevisionSync(live ? 'live' : 'workspace');
 	let dialog: CreateDeck;
+	let starter: StartDeck;
 	let keeper: KeepDialog;
 	let offlineFile = $state<OfflineFile>();
 	let access = $state.raw<{ writable: boolean; held: boolean } | null>();
@@ -194,7 +196,9 @@
 		return loadThemes(themesUrl);
 	});
 
-	const actions = $derived({ workspace, presentUrl, finalsOf, themeName: nameTheme, ...(offlineUrl && { offline }), ...(access?.writable && { duplicate, remove, ...(live && { keep }) }) });
+	const editUrl = (id: string) => workspace === undefined ? resolve('/(hub)/(live)/decks/[id]/edit', { id })
+		: resolve('/(hub)/w/[name]/decks/[id]/edit', { name: workspace, id });
+	const actions = $derived({ workspace, editUrl, presentUrl, finalsOf, themeName: nameTheme, ...(offlineUrl && { offline }), ...(access?.writable && { duplicate, remove, ...(live && { keep }) }) });
 	// 라이브의 그림은 덱의 입력에만 묶는다. 작업 공간은 첫 자리만 고쳐도 목록의 요약과 세대가 같을 수 있다.
 	let pictureTurn = $state(before === null ? 0 : nextPictureTurn());
 	/** 작업 공간은 세대와 그림 차례를 함께 보내 감시가 멈춘 곳을 다시 열지 않는다. */
@@ -215,7 +219,8 @@
 	const query = $derived(DeckQuery.of(view.get(QUERY_VIEW)));
 	const sort = $derived(form === ListForm.TABLE ? DeckSort.of(view.get(SORT_VIEW)) : DeckSort.RECENT);
 	const shown = $derived(list === null ? null : sortList(filterList(list, query), sort, nameTheme));
-	const recent = $derived(list ? sortList(list, DeckSort.RECENT, nameTheme).decks[0] : undefined);
+	const byRecent = $derived(list && sortList(list, DeckSort.RECENT, nameTheme));
+	const recent = $derived(byRecent?.decks[0]);
 	const count = $derived(list === null || shown === null ? null : countText(list, shown, query));
 
 	// 받기가 겹치면 마지막에 시작한 것의 결과만 쓴다(먼저 시작한 것이 늦게 끝나도 덮지 않는다). 화면이 사라진 뒤에는 어느 받기의
@@ -397,7 +402,7 @@
 	$effect(() => {
 		const button = toolbar?.querySelector<HTMLElement>('[data-new-deck]');
 		if (view.get(NEW_VIEW) === null || !access || !button) return;
-		untrack(() => dialog.show(null, button));
+		untrack(() => starter.show(button));
 		void view.set(NEW_VIEW, null, { shallow: true });
 	});
 
@@ -407,7 +412,8 @@
 
 <div class="flex min-w-0 flex-col" data-testid="deck-list" data-generation={generation ?? ''}>
 	<DeckToolbar {query} {form} {count} {live} onquery={setQuery} onform={setForm} bind:element={toolbar}
-		oncreate={access?.writable ? (opener) => dialog.show(null, opener) : undefined} />
+		oncreate={access?.writable ? (opener) => starter.show(opener) : undefined} />
+	<StartDeck bind:this={starter} list={byRecent} {workspace} {thumbnailUrl} blank={(opener) => dialog.show(null, opener)} {duplicate} />
 	<CreateDeck bind:this={dialog} ports={creation} writable={access?.writable === true} {taken} retry={refreshAccess}
 		themes={listedThemes(themesUrl)} recentTheme={recent?.edited === undefined ? undefined : recent.theme} />
 	<KeepDialog bind:this={keeper} />

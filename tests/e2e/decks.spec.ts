@@ -113,10 +113,10 @@ async function openSite(prepare: (root: string) => Promise<void>): Promise<Site>
 
 // ---------- 덱 하나(공유 서버) ----------
 
-/** 카드 그림은 키보드 순서에서 빠지고 제목과 발표 링크는 각각 하나씩 남는다. */
+/** 카드 그림은 키보드 순서에서 빠지고 제목, 편집, 발표 링크는 각각 하나씩 남는다. */
 async function expectDeckLinks(item: Locator, id: string) {
-	await expect(item.getByRole('link')).toHaveCount(2);
-	await expect(item.getByTestId('deck-edit')).toHaveAttribute('href', '/decks/' + id + '/edit');
+	await expect(item.getByRole('link')).toHaveCount(3);
+	for (const link of ['deck-edit', 'deck-edit-button']) await expect(item.getByTestId(link)).toHaveAttribute('href', '/decks/' + id + '/edit');
 	await expect(item.getByTestId('deck-present')).toHaveAttribute('href', '/decks/' + id + '/present');
 }
 
@@ -139,6 +139,7 @@ for (const form of ['카드', '표']) {
 		await expect(title).toHaveText(DEMO_TITLE);
 		await expect(title).toHaveAccessibleName(DEMO_TITLE);
 		await expect(title.locator('svg')).toHaveCount(0);
+		await expect(item.getByTestId('deck-edit-button')).toHaveAccessibleName(DEMO_TITLE + ' 편집');
 		const present = item.getByTestId('deck-present');
 		await expect(present).toHaveAccessibleName(DEMO_TITLE + ' 발표 (새 탭)');
 		await expect(present).toHaveAttribute('target', '_blank');

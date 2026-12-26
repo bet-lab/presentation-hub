@@ -138,7 +138,11 @@ for (const [path, api, name] of [
 
 // 창을 여는 법과, 아래에 닫는 단추가 따로 있으면 그 이름
 const DIALOGS: { name: string; open(page: Page): Promise<void>; footer?: string }[] = [
-	{ name: '새 덱', open: (page) => page.getByRole('button', { name: '새 덱', exact: true }).click(), footer: '취소' },
+	{ name: '새 덱', open: async (page) => {
+		await page.getByRole('button', { name: '새 덱', exact: true }).click();
+		await page.getByRole('button', { name: '빈 덱 만들기' }).click();
+		await expect(page.getByRole('dialog')).toHaveCount(1);
+	}, footer: '취소' },
 	{ name: '단축키', open: (page) => page.keyboard.press('?') },
 	{ name: '새 실험', open: async (page) => {
 		await page.getByTestId('workspace-menu').click();

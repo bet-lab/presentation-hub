@@ -352,12 +352,15 @@ test('새 덱 대화창을 취소하면 초점이 돌아오고 빈 덱을 만들
 	await page.goto(site.url + '/decks');
 	const create = button(page, '새 덱');
 	await expect(create).toBeEnabled({ timeout: 45_000 });
+	const blankDeck = page.getByRole('button', { name: '빈 덱 만들기' });
 	await create.press('Enter');
-	const dialog = page.getByRole('dialog', { name: '새 덱' });
+	await blankDeck.click();
+	const dialog = page.getByRole('dialog', { name: '새 덱', exact: true });
 	await dialog.getByLabel('제목').fill('새 책');
 	await page.keyboard.press('Escape');
 	await expect(create).toBeFocused();
 	await create.click();
+	await blankDeck.click();
 	await dialog.getByLabel('제목').fill('새 책');
 	await dialog.getByLabel('덱 id').fill('new-book');
 	await dialog.getByRole('button', { name: '만들기' }).click();
