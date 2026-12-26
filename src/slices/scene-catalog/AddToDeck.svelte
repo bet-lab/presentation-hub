@@ -1,4 +1,4 @@
-<!-- 보고 있는 장면을 넣을 덱을 제목으로 고르고, 그 덱의 편집기로 보낸다. 편집기가 지금 구간 뒤에 넣는다. -->
+<!-- 보고 있는 장면을 넣을 덱을 제목으로 고르고, 그 덱의 편집기로 보낸다. 편집기가 덱의 끝에 넣는다. -->
 <script lang="ts">
 	import NativeSelect from '$hub-ui/parts/NativeSelect.svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';

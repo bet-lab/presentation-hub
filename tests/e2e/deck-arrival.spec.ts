@@ -39,14 +39,14 @@ test('장면 화면에서 두 번 눌러 보내도 한 번만 들어가고, 새�
 	await settled(page);
 	await saved(page);
 	const after = (await read()).segments;
-	expect(after.map(({ scene }) => scene)).toEqual(before.map(({ scene }) => scene).toSpliced(1, 0, 'comparison'));
-	const { id } = after[1];
+	expect(after.map(({ scene }) => scene)).toEqual(before.map(({ scene }) => scene).concat('comparison'));
+	const { id } = after[before.length];
 	expect(puts).toHaveLength(1);
 	expect(puts[0].headers()['x-deck-operations']).toBe('insert');
 	// 새 구간을 고르고 있고, 자리를 알린다
 	await expect(page).toHaveURL((url) => url.searchParams.get('segment') === id);
 	await drawn(page, id);
-	await expect(told(page, '‘두 안 비교’ 장면을 2번째 구간으로 넣었습니다.')).toBeVisible();
+	await expect(told(page, `‘두 안 비교’ 장면을 ${before.length + 1}번째 구간으로 넣었습니다.`)).toBeVisible();
 
 	await page.reload();
 	await drawn(page, id);
@@ -131,6 +131,7 @@ test('저장이 막힌 동안에는 기다렸다가, 풀리면 한 번만 넣는
 test('애셋 화면에서 보낸 그림을 「큰 그림」에 담아 넣고, 애셋 목록을 읽지 못하면 다시 시도한다', async ({ page, library }) => {
 	const hub = await library.start();
 	const puts = putsOf(page);
+	const { length } = (await (await page.request.get(hub.url + api)).json()).segments;
 	const { items }: { items: { id: string; title: string; detail: { value: string } }[] } = await (await page.request.get(hub.url + '/api/library')).json();
 	const asset = items.find(({ id }) => id === 'asset-rule-90');
 	if (!asset) throw new Error('예제 애셋이 없다');
@@ -144,12 +145,12 @@ test('애셋 화면에서 보낸 그림을 「큰 그림」에 담아 넣고, �
 	expect(puts).toHaveLength(0);
 	fail = false;
 	await failure.getByRole('button', { name: '다시 시도' }).click();
-	await expect(told(page, `‘${asset.title}’ 그림을 2번째 구간으로 넣었습니다.`)).toBeVisible(READ);
+	await expect(told(page, `‘${asset.title}’ 그림을 ${length + 1}번째 구간으로 넣었습니다.`)).toBeVisible(READ);
 	await settled(page);
 	await saved(page);
 	const deck: DeckJson = await (await page.request.get(hub.url + api)).json();
-	expect(deck.segments[1]).toMatchObject({ scene: 'full-image', props: { image: asset.detail.value, caption: asset.title } });
-	await drawn(page, deck.segments[1].id);
+	expect(deck.segments[length]).toMatchObject({ scene: 'full-image', props: { image: asset.detail.value, caption: asset.title } });
+	await drawn(page, deck.segments[length].id);
 	const picture = page.frameLocator('[data-editor-stage] iframe').locator('.ph-stage:not([inert]) img');
 	await expect.poll(() => picture.evaluate((img) => img instanceof HTMLImageElement && img.naturalWidth > 0), READ).toBe(true);
 	expect(puts).toHaveLength(1);

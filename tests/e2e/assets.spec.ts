@@ -211,7 +211,7 @@ test('그림을 뽑아 기존 덱에 넣고 새 탭과 되돌리기 뒤의 저�
 	await page.getByRole('combobox', { name: '덱', exact: true }).selectOption('pages');
 	await page.getByRole('link', { name: '덱에 쓰기' }).click();
 	// 편집기가 그림을 담은 구간을 넣고 주소에서 거둔다. 이미 있는 그림을 바꾸는 길을 보려고 되돌린 뒤 그 칸에서 고른다
-	const inserted = page.locator('[data-sonner-toast]').filter({ hasText: '‘셀의 성장’ 그림을 2번째 구간으로 넣었습니다.' });
+	const inserted = page.locator('[data-sonner-toast]').filter({ hasText: '‘셀의 성장’ 그림을 10번째 구간으로 넣었습니다.' });
 	await inserted.getByRole('button', { name: '되돌리기' }).click(READ);
 	await expect(page).toHaveURL((url) => url.pathname === '/decks/pages/edit' && !url.searchParams.has('asset'));
 	await page.locator('[data-segment-id="rule-90"]').click();

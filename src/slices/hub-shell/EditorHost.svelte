@@ -34,10 +34,12 @@
 
 	/** 다른 화면이 넣으라고 보낸 장면은 한 번만 넘긴다. 화면을 떠나는 중이면 주소를 고칠 수 없으므로 넘기지 않는다. */
 	let taken = $state(false);
+	/** 보낸 주소에 구간이 없으면 덱의 끝에 넣는다. 편집기는 열리면서 첫 구간을 주소에 적으므로 처음 온 주소로 정한다 */
+	const atEnd = untrack(() => !readPosition(url.search));
 	const leaving = $derived(!!navigating.to && navigating.to.url.pathname !== url.pathname);
 	const scene = $derived(url.searchParams.get('scene'));
 	const asset = $derived(url.searchParams.get('asset') ?? undefined);
-	const arrival = $derived(scene && !taken && !leaving ? { scene, asset, taken: take } : undefined);
+	const arrival = $derived(scene && !taken && !leaving ? { scene, asset, atEnd, taken: take } : undefined);
 	function take() {
 		taken = true;
 		select(last ?? readPosition(url.search));

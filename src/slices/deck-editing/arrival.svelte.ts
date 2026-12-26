@@ -1,5 +1,5 @@
 /**
- * 장면 화면과 애셋 화면이 덱에 넣으려고 주소에 실어 보낸 장면을 지금 구간 뒤에 한 번 넣는다. 애셋이 함께 왔으면 「큰 그림」에 담는다.
+ * 장면 화면과 애셋 화면이 덱에 넣으려고 주소에 실어 보낸 장면을 한 번 넣는다. 주소에 구간이 있으면 그 뒤, 없으면 덱의 끝이다. 애셋이 함께 왔으면 「큰 그림」에 담는다.
  * 넣는 길과 되돌리는 길은 구간 목록에서 넣을 때와 같다. 주소에서 먼저 거둔 뒤에 넣으므로 새로 고치거나 앞뒤로 오가도 다시 들어가지 않는다.
  */
 import { onDestroy, untrack } from 'svelte';
@@ -74,7 +74,7 @@ export function takeArrival(read: () => EditorProps, tab: ReturnType<typeof open
 			return;
 		}
 		const previews = asset ? { ...view.previews, [scene]: { image: asset.ref, caption: asset.title } } : view.previews;
-		const index = afterSelection(view);
+		const index = arrival.atEnd ? view.deck.segments.length : afterSelection(view);
 		const name = view.generation.sceneMetas.scenes.find((meta) => meta.id === scene)?.name;
 		arrival.taken();
 		if (!insertScene({ view: { ...view, previews }, actions }, scene, index)) return;
