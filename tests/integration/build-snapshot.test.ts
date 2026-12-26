@@ -8,7 +8,7 @@ import { buildGeneration, type BuildJson } from '../../src/slices/stage-build/in
 import { scenePathKey } from '../../src/slices/stage-build/scene-source.server.ts';
 import { affected, sourceChanges } from '../../src/slices/stage-build/source-check.server.ts';
 import { themeLinks } from '../../src/slices/stage-build/theme-links-watch.server.ts';
-import { copyExampleContent, HUB, listFiles, quietLog, tempDir } from '../helpers/build.ts';
+import { copyExampleContent, HUB, HUB_SCENES, listFiles, quietLog, tempDir } from '../helpers/build.ts';
 import { HUB_THEME_CONTRACT, themeCss, themeRoot } from '../helpers/theme.ts';
 
 /** 각 시험이 독립된 콘텐츠와 캐시를 쓰며 빌드가 실패해도 둘 다 치운다. */
@@ -350,7 +350,7 @@ describe('세대를 만드는 동안의 입력', () => {
 		const fresh = success(await cold());
 		expect(warm.manifest.id).not.toBe(first.manifest.id);
 		expect(warm.manifest.id).toBe(fresh.manifest.id);
-		expect(Object.keys(warm.manifest.scenes).sort()).toEqual(['big-number', 'chart', 'comparison', 'free-layout', 'full-image', 'key-question', 'pan-board', 'placeholder', 'section', 'timeline', 'title', 'two-column']);
+		expect(Object.keys(warm.manifest.scenes).sort()).toEqual(HUB_SCENES);
 	});
 
 	it('순환 링크의 대상을 바꾸고 지울 때 캐시와 새 빌드가 같은 코드를 묶고 함께 거절한다', async (ctx) => {

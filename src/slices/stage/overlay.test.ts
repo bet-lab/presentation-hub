@@ -244,6 +244,16 @@ describe('요소에 거는 값', () => {
 		expect(['s', 'i', 'd'].map((id) => css(id).display)).toEqual(['inline-block', 'inline', 'block']);
 	});
 
+	it('폭을 준 요소에만 폭의 표시를 달고, 폭을 거두면 표시도 거둔다', () => {
+		const frame = open({ html: '<img id="i"><p id="p">글</p>', adjust: [{ at: '1', tag: 'img', width: 40 }, { at: '2', tag: 'p', size: 40 }] });
+		const wide = () => ['i', 'p'].map((id) => at(id).hasAttribute('data-ph-width'));
+		expect(wide()).toEqual([true, false]);
+		frame.values.wear([]);
+		expect(wide()).toEqual([false, false]);
+		frame.values.wear(null);
+		expect(wide()).toEqual([true, false]);
+	});
+
 	it('문장 안의 조각에 준 정렬은 같은 글만 담은 가장 가까운 상자가 맡는다. 다른 글과 함께 든 상자는 그대로 둔다', () => {
 		open({
 			html: '<h2 id="h"><span id="a"><span id="w">질문</span></span></h2><p id="p"><span id="n">이름</span> 뒤의 글</p>',

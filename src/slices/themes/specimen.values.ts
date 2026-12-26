@@ -63,21 +63,23 @@ export function specimenDeck(height: 720 | 800, image: string) {
 				source: '100번째 삼각수  ·  100 × 101 ÷ 2'
 			},
 			{
-				id: 'rows', scene: 'chart', sceneVersion: 1, seed: 4, beats: [],
+				id: 'rows', scene: 'chart', sceneVersion: 2, seed: 4, beats: [],
 				props: {
 					title: '직사각형에 들어가는 점의 수', form: 'bar',
 					categories: ['1줄', '2줄', '3줄', '4줄'],
 					series: counts.map((n) => `줄마다 ${n}개`),
-					values: counts.map((n) => [n, n * 2, n * 3, n * 4])
+					values: counts.map((n) => [n, n * 2, n * 3, n * 4]),
+					showValues: false, focus: 0, xName: '', yName: '', unit: ''
 				},
 				source: '점의 수  =  한 줄의 점 개수 × 줄 수'
 			},
 			{
-				id: 'growth', scene: 'chart', sceneVersion: 1, seed: 5, beats: [],
+				id: 'growth', scene: 'chart', sceneVersion: 2, seed: 5, beats: [],
 				props: {
 					title: '줄 수에 따른 점의 증가', form: 'line',
 					categories: counts.map((n) => `${n}줄`), series: ['정사각형', '삼각형'],
-					values: [counts.map((n) => n * n), counts.map(triangular)]
+					values: [counts.map((n) => n * n), counts.map(triangular)],
+					showValues: false, focus: 0, xName: '', yName: '', unit: ''
 				},
 				source: '줄 수 n  ·  정사각형 n²  ·  삼각형 n(n + 1) ÷ 2'
 			},
