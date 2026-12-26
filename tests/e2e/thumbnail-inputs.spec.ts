@@ -35,7 +35,7 @@ test.beforeAll(async () => {
 			${themeRoot('plain')} {
 				--font-heading: plain__shared, sans-serif;
 				--color-text-primary: #fff;
-				--font-size-6xl: 80px;
+				--font-size-3xl: 80px;
 				--layout-title-max-width: 1200px;
 			}
 		`));

@@ -245,7 +245,7 @@ async function stationLefts(player: Frame): Promise<number[]> {
 	);
 }
 
-/** title 의 제목에 계산된 글자 크기와, 테마 뿌리에서 읽은 테마의 제목 크기 변수(--font-size-6xl)의 값(px) */
+/** title 의 제목에 계산된 글자 크기와, 테마 뿌리에서 읽은 테마의 제목 크기 변수(--font-size-3xl)의 값(px) */
 async function titleSizes(player: Frame): Promise<{ heading: number; theme: number }> {
 	return player.evaluate(() => {
 		const root = document.querySelector('.ph-stage > .ph-theme');
