@@ -11,6 +11,12 @@ export class MissingExperiment {
 	constructor(readonly name: string | null) {}
 }
 
+/** 없는 덱의 편집 주소. 실험의 주소면 그 실험의 이름이 있다 */
+export class MissingDeck {
+	declare private readonly nominal: void;
+	constructor(readonly workspace: string | null) {}
+}
+
 /** 있지만 지금 읽지 못한 화면. 다시 불러오면 될 수 있다. detail 은 허브가 적은 이유이고 없으면 빈 글이다 */
 export class UnreadPage {
 	declare private readonly nominal: void;
@@ -19,6 +25,9 @@ export class UnreadPage {
 
 /** 주소에 적힌 이름은 누구나 지어 보낼 수 있다. 실험의 이름이 될 수 있는 것만 화면에 옮긴다 */
 const NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+/** name 은 화면이 이미 연 실험의 이름이고, 라이브면 없다 */
+export const missingDeck = (name: string | undefined) => new MissingDeck(name ?? null);
 
 export function lostOf(o: { httpStatus: number; route: string | null; name: string | undefined; message: string }): MissingPage | MissingExperiment | UnreadPage {
 	if (o.httpStatus !== 404) return new UnreadPage(o.httpStatus === 503 ? o.message : '');

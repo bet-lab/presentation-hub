@@ -14,6 +14,13 @@ export type DeckBakeJson = {
 	unchecked?: number[];
 };
 
+/** 목록에 글로 적는 판정 */
+export type ShownBake = DeckBakeJson & { state: Exclude<DeckBakeJson['state'], 'empty'> };
+
+/** 빈 덱은 그림 자리나 구간 수가 이미 말하므로 판정을 적지 않는다 */
+export const shownBake = ({ bake }: { bake?: DeckBakeJson }): ShownBake | undefined =>
+	bake === undefined || bake.state === 'empty' ? undefined : { ...bake, state: bake.state };
+
 /**
  * 덱 목록. 읽지 못한 덱은 제목이나 캔버스를 지어내지 않고 unreadable 에 싣는다. segmentCount 는 그 덱의 구간 수다.
  * warnings 와 errors 의 항목은 deck.values.ts 의 DeckIssueJson 이다. tag 는 목록이 읽은 덱 파일의 태그이고 저장 주소의 ETag 와 같다.
@@ -130,15 +137,15 @@ const COMPARE: readonly [SortColumn, (a: ListedDeck, b: ListedDeck) => number][]
 	['title', (a, b) => words.compare(deckName(a), deckName(b))],
 	['id', (a, b) => words.compare(a.id, b.id)],
 	['canvas', (a, b) => a.canvas.h - b.canvas.h],
-	['theme', (a, b) => words.compare(a.theme, b.theme)],
 	['edited', (a, b) => (a.edited ?? 0) - (b.edited ?? 0)],
 	['segments', (a, b) => a.segmentCount - b.segmentCount],
 	['warnings', (a, b) => a.warnings.length - b.warnings.length]
 ];
 
-/** 차례대로 놓은 목록. 값이 같으면 받은 차례(id 차례)이고, 고친 때를 모르는 덱은 고친 차례의 맨 뒤다. 읽지 못한 덱은 목록이 따로 맨 뒤에 둔다 */
-export function sortList(list: DeckListJson, sort: DeckSort): DeckListJson {
-	const compare = COMPARE.find(([column]) => sort.by(column))?.[1] ?? (() => 0);
+/** 차례대로 놓은 목록. 테마는 화면에 적는 이름으로 견준다. 값이 같으면 받은 차례(id 차례)이고, 고친 때를 모르는 덱은 고친 차례의 맨 뒤다. 읽지 못한 덱은 목록이 따로 맨 뒤에 둔다 */
+export function sortList(list: DeckListJson, sort: DeckSort, themeName: (id: string) => string): DeckListJson {
+	const compare = sort.by('theme') ? (a: ListedDeck, b: ListedDeck) => words.compare(themeName(a.theme), themeName(b.theme))
+		: COMPARE.find(([column]) => sort.by(column))?.[1] ?? (() => 0);
 	const side = sort.descending ? -1 : 1;
 	const unknown = (deck: ListedDeck) => Number(sort.by('edited') && deck.edited === undefined);
 	return {

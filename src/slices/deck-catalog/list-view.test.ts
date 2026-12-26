@@ -42,7 +42,9 @@ describe('차례', () => {
 		],
 		unreadable: LIST.unreadable
 	};
-	const order = (sort: DeckSort) => sortList(MANY, sort).decks.map(({ id }) => id).join('');
+	const names: Record<string, string> = { default: '흰 바탕', plotter: '가는 선' };
+	const themeName = (id: string) => names[id] ?? id;
+	const order = (sort: DeckSort) => sortList(MANY, sort, themeName).decks.map(({ id }) => id).join('');
 
 	it('적지 않으면 최근에 고친 덱이 앞이고, 때를 모르는 덱은 뒤다. 때가 같으면 id 차례다', () => {
 		expect(DeckSort.of(null)).toBe(DeckSort.RECENT);
@@ -55,14 +57,16 @@ describe('차례', () => {
 		expect(order(DeckSort.of('-title'))).toBe('cdab');
 		expect(order(DeckSort.of('id'))).toBe('abcd');
 		expect(order(DeckSort.of('canvas'))).toBe('acdb');
-		expect(order(DeckSort.of('theme'))).toBe('bcda');
+		// 테마는 id 가 아니라 화면에 적는 이름의 차례다
+		expect(order(DeckSort.of('theme'))).toBe('abcd');
+		expect(order(DeckSort.of('-theme'))).toBe('bcda');
 		expect(order(DeckSort.of('-segments'))).toBe('adbc');
 		expect(order(DeckSort.of('-warnings'))).toBe('bacd');
 	});
 
 	it('읽지 못한 덱은 차례를 바꿔도 그대로 따로 남고, 받은 목록은 고치지 않는다', () => {
 		const before = structuredClone(MANY);
-		expect(sortList(MANY, DeckSort.of('-title')).unreadable).toEqual(LIST.unreadable);
+		expect(sortList(MANY, DeckSort.of('-title'), themeName).unreadable).toEqual(LIST.unreadable);
 		expect(MANY).toEqual(before);
 	});
 

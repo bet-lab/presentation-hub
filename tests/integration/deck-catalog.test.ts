@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { formatDeck } from '../../src/slices/deck-editing/index.server.ts';
-import { listDecks, openDeck, openDeckWithTakes } from '../../src/apps/decks.server.ts';
+import { lacksDeck, listDecks, openDeck, openDeckWithTakes } from '../../src/apps/decks.server.ts';
 import type { DeckIssueJson, SceneMetaListJson } from '../../src/slices/deck-catalog/index.server.ts';
 import { tempDir } from '../helpers/build.ts';
 import { REJECT_PATHS } from '../helpers/refused-decks.ts';
@@ -125,6 +125,21 @@ describe('openDeck', () => {
 			await bare.cleanup();
 		}
 	});
+});
+
+it('lacksDeck 은 파일이 없거나 id 꼴이 아닐 때만 없는 덱이라고 한다. 있지만 열지 못하는 덱은 편집 화면이 까닭을 말한다', async () => {
+	const content = await tempDir('ph-lacks-deck-');
+	try {
+		await mkdir(join(content.dir, 'decks/empty-folder'), { recursive: true });
+		await mkdir(join(content.dir, 'decks/broken'));
+		await writeFile(join(content.dir, 'decks/broken/deck.json'), '{');
+		await writeFile(join(content.dir, 'deck.json'), '{}');
+		const lacks: Record<string, boolean> = {};
+		for (const id of ['broken', 'empty-folder', 'not-here', '..', '../decks/broken', 'Not Here']) lacks[id] = await lacksDeck(content.dir, id);
+		expect(lacks).toEqual({ broken: false, 'empty-folder': true, 'not-here': true, '..': true, '../decks/broken': true, 'Not Here': true });
+	} finally {
+		await content.cleanup();
+	}
 });
 
 describe('listDecks', () => {

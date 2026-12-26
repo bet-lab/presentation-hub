@@ -18,19 +18,21 @@
 	import IssueLines from './IssueLines.svelte';
 	import SortHead from './SortHead.svelte';
 	import type { DeckSort } from './list-view.values.ts';
-	import { canvasText, deckName, type DeckListJson } from './list.wire.ts';
+	import { canvasText, deckName, shownBake, type DeckListJson } from './list.wire.ts';
 
-	let { list, sort, onsort, presentUrl, workspace, finalsOf, offline, duplicate, keep, remove }: {
+	let { list, sort, onsort, themeName, presentUrl, workspace, finalsOf, offline, duplicate, keep, remove }: {
 		/** 이미 sort의 차례대로 놓인 목록 */
 		list: DeckListJson;
 		sort: DeckSort;
 		onsort(sort: DeckSort): void;
+		/** 테마 화면이 부르는 이름. 아직 모르면 빈 글이다 */
+		themeName(id: string): string;
 		presentUrl(id: string): string;
 		workspace?: string;
 		/** 덱에서 보관한 최종본의 수 */
 		finalsOf: (id: string) => number;
 		offline?: (id: string, opener: HTMLElement) => void;
-		duplicate?: (id: string, opener: HTMLElement) => void;
+		duplicate?: (id: string, name: string, opener: HTMLElement) => void;
 		keep?: (id: string, title: string, opener: HTMLElement) => void;
 		remove?: (id: string, name: string, etag: string, menu: HTMLElement) => void;
 	} = $props();
@@ -40,7 +42,7 @@
 	/** 표가 설 자리의 폭(px). DeckSkeleton 도 같은 폭에서 열을 줄인다 */
 	let width = $state(0);
 	/** 재기 전에는 모든 열이 있는 표다 */
-	const all = $derived(width === 0 || width >= 896);
+	const all = $derived(width === 0 || width >= 960);
 	const some = $derived(width === 0 || width >= 672);
 
 	// 표의 머리는 작은 라벨이다: 11px, 굵게, 자간을 조금 벌리고 보조 글의 색으로
@@ -61,7 +63,7 @@
 				{#if some}<SortHead class="{HEAD} w-26" column="edited" label="마지막 수정" {sort} {onsort} />{/if}
 				{#if all}
 					<SortHead class="{HEAD} w-24" column="canvas" label="화면 비율" {sort} {onsort} />
-					<SortHead class="{HEAD} w-24" column="theme" label="테마" {sort} {onsort} />
+					<SortHead class="{HEAD} w-40" column="theme" label="테마" {sort} {onsort} />
 				{/if}
 				{#if some}
 					<SortHead class="{HEAD} w-16" column="segments" label="구간" end {sort} {onsort} />
@@ -74,12 +76,14 @@
 		<Table.Body>
 			{#each list.decks as deck (deck.id)}
 				{@const name = deckName(deck)}
+				{@const bake = shownBake(deck)}
 				<Table.Row class={ROW} data-testid="deck-row" data-deck-id={deck.id}>
 					<Table.Cell class="{CELL} {FIRST} py-1.5 whitespace-normal [@media(hover:none)]:pt-3">
 						<DeckEditLink {deck} {workspace} />
-						{#if deck.bake || !some}
+						{#if bake || !some}
 							<div class="mt-0.5 flex min-w-0 items-baseline justify-between gap-2 text-2xs text-muted-foreground">
-								{#if deck.bake}<BakeStatus id={deck.id} {name} bake={deck.bake} />{/if}
+								{#if bake}<BakeStatus id={deck.id} {name} {bake} />
+								{:else if deck.segmentCount === 0}<span>구간이 없습니다</span>{/if}
 								{#if !some && deck.edited !== undefined}<EditedAt at={deck.edited} />{/if}
 							</div>
 						{/if}
@@ -93,7 +97,7 @@
 					{#if some}<Table.Cell class={CELL}>{#if deck.edited !== undefined}<EditedAt at={deck.edited} />{/if}</Table.Cell>{/if}
 					{#if all}
 						<Table.Cell class="{CELL} tabular-nums">{canvasText(deck.canvas)}</Table.Cell>
-						<Table.Cell class="{CELL} truncate font-mono text-2xs" title={deck.theme}>{deck.theme}</Table.Cell>
+						<Table.Cell class="{CELL} truncate" title={themeName(deck.theme)}>{themeName(deck.theme)}</Table.Cell>
 					{/if}
 					{#if some}
 						<Table.Cell class="{CELL} text-right tabular-nums">{deck.segmentCount}</Table.Cell>
@@ -109,7 +113,7 @@
 						</Table.Cell>
 					{/if}
 					<Table.Cell class="{CELL} {LAST}">
-						<DeckActions id={deck.id} tag={deck.tag} {name} {presentUrl} {offline} {duplicate} {keep} {remove} />
+						<DeckActions id={deck.id} tag={deck.tag} {name} empty={deck.segmentCount === 0} {presentUrl} {offline} {duplicate} {keep} {remove} />
 					</Table.Cell>
 				</Table.Row>
 			{/each}

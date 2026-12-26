@@ -2,6 +2,7 @@
 import { SvelteMap } from 'svelte/reactivity';
 import { showFailure } from '$hub-ui/parts/failure-toast.ts';
 import { hideResult, showResult, showWorking } from '$hub-ui/parts/result-toast.ts';
+import { forgetCreation } from './deck-creation.svelte.ts';
 import type { DeckRemoval } from './ports.ts';
 
 type Hidden = { done: boolean };
@@ -51,6 +52,7 @@ export async function removeDeck(target: Target): Promise<void> {
 	if (hidden.has(key)) return;
 	const notice = 'deck-removal:' + key;
 	hidden.set(key, { done: false });
+	forgetCreation(id, workspace);
 	showWorking(notice, `「${name}」 ${what}을 지우는 중입니다.`);
 	const result = await ports.deleteDeckFile({ id, workspace, etag });
 	const reload = lists.get(spaceOf(workspace));

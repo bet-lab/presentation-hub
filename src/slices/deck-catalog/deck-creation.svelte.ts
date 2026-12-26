@@ -21,6 +21,11 @@ const keyOf = (id: string, workspace?: string) => spaceOf(workspace) + '/' + id;
 /** 만드는 중인 덱은 아직 목록에 없다. 같은 이름을 다시 쓰지 않게 한다. */
 export const isMaking = (id: string, workspace?: string) => making.has(keyOf(id, workspace));
 
+const noticeOf = (key: string) => 'deck-creation:' + key;
+
+/** 지운 덱을 여는 알림을 남기지 않는다. */
+export const forgetCreation = (id: string, workspace?: string) => hideResult(noticeOf(keyOf(id, workspace)));
+
 /** 목록이 떠 있는 동안 그 창에서 다시 열게 한다. 다른 화면에서 누른 「다시 열기」는 여기서 이어받는다. */
 export function attachWindow(workspace: string | undefined, open: Reopen) {
 	const space = spaceOf(workspace);
@@ -35,7 +40,7 @@ export function attachWindow(workspace: string | undefined, open: Reopen) {
 export function startDeck({ draft, ports, exists }: Order) {
 	const { workspace } = ports;
 	const key = keyOf(draft.id, workspace);
-	const notice = 'deck-creation:' + key;
+	const notice = noticeOf(key);
 	const name = draft.title.trim() || draft.id;
 	const since = performance.now();
 	let left = false;

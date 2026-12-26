@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { copiedDeckId, newDeckId } from './deck-id.client.ts';
+import { copiedDeckId, copiedTitle, newDeckId } from './deck-id.client.ts';
 
 const today = new Date(2026, 0, 5, 23, 30);
 const none = () => false;
@@ -30,4 +30,12 @@ it('이미 있는 이름에는 2부터 붙인다', () => {
 	expect(newDeckId('발표', today, among('deck-2026-01-05', 'deck-2026-01-05-2'))).toBe('deck-2026-01-05-3');
 	expect(copiedDeckId('review', none)).toBe('review-copy');
 	expect(copiedDeckId('review', among('review-copy'))).toBe('review-copy-2');
+});
+
+it('복제본의 제목에는 「사본」을 붙이고, 사본의 사본이거나 같은 제목이 있으면 번호를 올린다', () => {
+	expect(copiedTitle('봄 발표', none)).toBe('봄 발표 사본');
+	expect(copiedTitle('봄 발표', among('봄 발표 사본', '봄 발표 사본 2'))).toBe('봄 발표 사본 3');
+	expect(copiedTitle('봄 발표 사본', none)).toBe('봄 발표 사본 2');
+	expect(copiedTitle('봄 발표 사본 9', among('봄 발표 사본 10'))).toBe('봄 발표 사본 11');
+	expect(copiedTitle('사본', none)).toBe('사본 사본');
 });

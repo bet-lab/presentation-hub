@@ -14,6 +14,7 @@ vi.mock('$hub-ui/parts/result-toast.ts', () => ({ showResult, showWorking, hideR
 const etag = '"' + 'a'.repeat(64) + '"';
 const reason = '외부 변경이나 중단 기록을 먼저 확인해 주세요.';
 const exists = async () => false;
+const theme = 'default';
 type Answer = Awaited<ReturnType<DeckCreation['createDeckFile']>>;
 
 /** 서버의 답을 붙들어 둔 배선 */
@@ -34,7 +35,7 @@ afterEach(() => {
 
 it('창이 지켜보는 동안에는 알리지 않고 답을 창에 넘긴다. 만드는 중인 id는 쓰인 것으로 본다', async () => {
 	const { ports, answer } = held('draft');
-	const work = startDeck({ draft: { id: 'one', title: '하나', copy: null }, ports, exists });
+	const work = startDeck({ draft: { id: 'one', title: '하나', theme, copy: null }, ports, exists });
 	expect([isMaking('one', 'draft'), isMaking('one'), isMaking('two', 'draft')]).toEqual([true, false, false]);
 	answer({ ok: true, etag });
 	expect(await work.answer).toBeNull();
@@ -46,7 +47,7 @@ it('창이 지켜보는 동안에는 알리지 않고 답을 창에 넘긴다. �
 
 it('창을 닫으면 요청을 이어 가고, 끝나면 같은 자리의 알림에서 덱을 연다', async () => {
 	const { ports, answer } = held();
-	const work = startDeck({ draft: { id: 'one', title: ' 하나 ', copy: null }, ports, exists });
+	const work = startDeck({ draft: { id: 'one', title: ' 하나 ', theme, copy: null }, ports, exists });
 	work.leave();
 	expect(showWorking).toHaveBeenCalledExactlyOnceWith('deck-creation:/one', '「하나」 덱을 만드는 중입니다.');
 	answer({ ok: true, etag });
@@ -61,7 +62,7 @@ it('창을 닫으면 요청을 이어 가고, 끝나면 같은 자리의 알림�
 
 it.each(['목록에 있을 때', '다른 화면에 있을 때'])('창을 닫은 뒤 실패하면 적은 것을 잃지 않고 다시 연다: %s', async (place) => {
 	const { ports, answer } = held('draft');
-	const draft = { id: 'two', title: '', copy: { from: 'one', etag } };
+	const draft = { id: 'two', title: '하나 사본', theme, copy: { from: 'one', name: '하나', etag } };
 	const open = vi.fn();
 	const listed = place === '목록에 있을 때';
 	let detach = attachWindow('draft', open);
@@ -72,8 +73,7 @@ it.each(['목록에 있을 때', '다른 화면에 있을 때'])('창을 닫은 
 	await work.answer;
 	expect(hideResult).toHaveBeenCalledWith('deck-creation:draft/two');
 	const [message, retry, action] = showFailure.mock.calls[0] ?? [];
-	// 복제본의 제목은 서버가 정하므로 id로 부른다
-	expect([message, action]).toEqual([`「two」: ${reason}`, '다시 열기']);
+	expect([message, action]).toEqual([`「하나 사본」: ${reason}`, '다시 열기']);
 	retry?.();
 	if (!listed) {
 		expect(open).not.toHaveBeenCalled();
@@ -91,13 +91,13 @@ it('만드는 데 걸린 시간을 다음에 보일 수 있게 적고, 실패한
 	vi.useFakeTimers({ toFake: ['performance'] });
 	try {
 		const failed = held();
-		const first = startDeck({ draft: { id: 'one', title: '하나', copy: null }, ports: failed.ports, exists });
+		const first = startDeck({ draft: { id: 'one', title: '하나', theme, copy: null }, ports: failed.ports, exists });
 		vi.advanceTimersByTime(3_000);
 		failed.answer({ ok: false, message: reason });
 		await first.answer;
 		expect(localStorage.setItem).not.toHaveBeenCalled();
 		const { ports, answer } = held();
-		const second = startDeck({ draft: { id: 'one', title: '하나', copy: null }, ports, exists });
+		const second = startDeck({ draft: { id: 'one', title: '하나', theme, copy: null }, ports, exists });
 		vi.advanceTimersByTime(9_400);
 		answer({ ok: true, etag });
 		await second.answer;

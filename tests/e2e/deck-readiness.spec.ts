@@ -137,9 +137,10 @@ for (const colorScheme of ['light', 'dark'] as const) {
 			if (view === 'deck-row') await page.getByRole('radio', { name: '표로 보기' }).click();
 			const items = page.getByTestId(view);
 			const statuses = items.getByRole('status');
-			await expect(statuses).toHaveText([/다른 자리 1, 2, .*45번/, '발표 가능', '검사 중', '구간이 없습니다', '자리 표시가 남아 있습니다']);
+			await expect(statuses).toHaveText([/다른 자리 1, 2, .*45번/, '발표 가능', '검사 중', '자리 표시가 남아 있습니다']);
 			await expect(items.first().getByTestId('deck-edit')).toHaveAccessibleDescription(/검사 실패 다른 자리 .*45번/);
-			expect(await statuses.evaluateAll((nodes) => nodes.every((node) => node.scrollWidth <= node.clientWidth))).toBe(true);
+			// 카드의 「발표 가능」은 읽기 프로그램에만 있어 1px 자리에 접혀 있다
+			expect(await statuses.evaluateAll((nodes) => nodes.every((node) => node.clientWidth <= 1 || node.scrollWidth <= node.clientWidth))).toBe(true);
 			expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
 			expect((await axe(page)).filter((v) => v.impact === 'serious' || v.impact === 'critical')).toEqual([]);
 		}

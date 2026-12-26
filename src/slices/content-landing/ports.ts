@@ -104,7 +104,8 @@ export type DeckSavePorts = {
 	idIssue(id: string): DeckIssue | null;
 	/** 이력의 두 원문에서 달라진 구간과 설정이다. 앞 덱이 없으면 before가 null이고, 덱으로 읽을 수 없는 원문이면 답이 null이다. */
 	difference(before: string | null, after: string): { added: string[]; removed: string[]; changed: string[]; moved: string[]; settings: string[] } | null;
-	encode(input: { id: string; text: string; create: boolean; from?: string }, name?: string): Promise<
+	/** title은 복제본에 원본과 다른 제목을 줄 때다. */
+	encode(input: { id: string; text: string; create: boolean; from?: string; title?: string }, name?: string): Promise<
 		{ ok: true; bytes: Uint8Array } | { ok: false; issues: DeckIssue[] }
 	>;
 	/** 덱 파일이나 그 실험의 관리자가 바뀌었다. 열린 화면이 모두 다시 읽는다. */

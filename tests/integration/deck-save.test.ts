@@ -137,14 +137,24 @@ it('빈 덱 생성과 복제는 새 폴더만 쓰고 중첩 파일의 실행 비
 	expect(JSON.parse(copy.text)).toEqual({ ...book, id: 'copy', title: '책 사본', derivedFrom: 'book' });
 	expect((await get(hub)).text).toBe(original);
 	expect(await list(hub)).toEqual([['article', '책', 1], ['blank', '책', 0], ['book', '책', 1], ['copy', '책 사본', 1]]);
+	// 제목을 정해 보내면 「사본」을 붙이지 않는다. 비었거나 글이 아닌 제목이면 아무것도 만들지 않는다.
+	expect((await create(hub, 'autumn', { ...from, title: ' ' })).status).toBe(422);
+	expect((await create(hub, 'autumn', { ...from, title: 7 })).status).toBe(400);
+	expect((await create(hub, 'autumn', { ...from, theme: 'default' })).status).toBe(400);
+	expect((await create(hub, 'autumn', { ...from, etag: tagOf(format(book)), title: '가을' })).status).toBe(412);
+	expect((await fetch(hub.url + api + 'autumn')).status).toBe(404);
+	const named = await create(hub, 'autumn', { ...from, title: '가을 학기' });
+	expect(named.status, hub.output()).toBe(201);
+	expect(JSON.parse((await get(hub, api + 'autumn')).text)).toEqual({ ...book, id: 'autumn', title: '가을 학기', derivedFrom: 'book' });
+	expect(await readFile(join(root, 'decks/autumn/notes/appendix.dat'))).toEqual(binary);
 	await mkdir(join(root, 'decks/other'));
 	const folder = await create(hub, 'other', from);
 	expect([folder.status, await folder.json()]).toEqual([412, taken]);
 	expect(await readFile(join(root, 'decks/copy/notes/appendix.dat'))).toEqual(binary);
 	expect(await git('ls-tree', 'HEAD', 'decks/copy/notes/appendix.dat')).toMatch(/^100755 blob /);
-	expect((await git('rev-list', '--count', initial + '..HEAD')).trim()).toBe('2');
+	expect((await git('rev-list', '--count', initial + '..HEAD')).trim()).toBe('3');
 	expect((await git('diff', '--name-only', initial, 'HEAD')).trim().split('\n')).toEqual([
-		'decks/blank/deck.json', 'decks/copy/deck.json', 'decks/copy/notes/appendix.dat'
+		'decks/autumn/deck.json', 'decks/autumn/notes/appendix.dat', 'decks/blank/deck.json', 'decks/copy/deck.json', 'decks/copy/notes/appendix.dat'
 	]);
 	expect(await git('status', '--porcelain')).toBe('');
 }, 120_000);

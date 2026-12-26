@@ -17,5 +17,5 @@
 	<title>덱 편집 · {params.id} · {data.workspace.name} · 발표 허브</title>
 </svelte:head>
 
-<EditorEntry {Editor} id={params.id} workspace={data.workspace.name} screen={data.screen}
+<EditorEntry {Editor} id={params.id} workspace={data.workspace.name} screen={data.screen} missing={data.missing}
 	eventsUrl={resolve('/w/[name]/events', { name: data.workspace.name })} {openEvents} />

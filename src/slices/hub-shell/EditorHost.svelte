@@ -5,12 +5,15 @@
 	import { navigating, page } from '$app/state';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import { currentEditor, type EditorAction, type EntryProps } from './editor-commands.svelte.ts';
+	import LostScreen from './LostScreen.svelte';
 	import { leavingEditor, positionSearch, readPosition, watchEditor, type Position } from './editor-entry.client.ts';
 
-	let { id, workspace, eventsUrl, openEvents, Editor, screen }: EntryProps<G, P> = $props();
+	let { id, workspace, eventsUrl, openEvents, Editor, screen, missing = false }: EntryProps<G, P> = $props();
 	const editor = currentEditor();
 	const url = $derived(page.shallow?.url ?? page.url);
 	let current = $state.raw(untrack(() => screen));
+	/** 연 적이 없는 덱이다. 편집하는 동안 덱이 없어져도 편집기와 저장하지 않은 편집을 걷지 않는다 */
+	let absent = $state(untrack(() => missing));
 	let dirty = $state(false);
 	let notice = $state<string | null>(null);
 	let retry = $state(0);
@@ -25,8 +28,11 @@
 	$effect.pre(() => {
 		if (screen) current = screen;
 	});
+	$effect.pre(() => {
+		if (!missing) absent = false;
+	});
 
-	const ready = $derived(current !== null);
+	const ready = $derived(current !== null && !absent);
 	$effect(() => {
 		if (ready) return editor.attach((name) => { command = { name, serial: ++serial }; }, () => dirty);
 	});
@@ -37,7 +43,11 @@
 			source: openEvents(eventsUrl), browser: window,
 			known: () => current?.generation.id,
 			refresh: async () => { await refreshAll(); await tick(); },
-			changed: (kind) => { changes[kind]++; },
+			changed: (kind) => {
+				changes[kind]++;
+				// 지운 덱을 되돌리거나 같은 id로 새로 만들면 편집기를 연다
+				if (absent && kind === 'decks') void refreshAll();
+			},
 			failed: (message) => { notice = message; }
 		});
 	});
@@ -83,7 +93,9 @@
 		<Button variant="outline" onclick={reopen}>다시 연결</Button>
 	</div>
 {/if}
-{#if current}
+{#if absent}
+	<LostScreen deck />
+{:else if current}
 	<Editor {id} {workspace} asset={url.searchParams.get('asset') ?? undefined} {...current}
 		position={readPosition(url.search)} onposition={select} ondirty={(value) => dirty = value}
 		{reread} {command} {...changes} />

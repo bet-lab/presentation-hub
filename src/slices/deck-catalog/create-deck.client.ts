@@ -31,14 +31,15 @@ export type DeckRefusal = { message: string; field?: 'title' | 'id' };
 
 const TAKEN = '같은 id의 덱이 이미 있습니다. 다른 id를 적어 주세요.';
 
-/** 창에 적은 것. copy는 복제할 원본과 창을 열 때 본 태그이거나, 그 모습으로 시작할 최종본이다. */
-export type DeckDraft = { id: string; title: string; copy: { from: string; etag: string } | { final: FinalRow } | null };
+/** 창에 적은 것. copy는 복제할 원본의 id·제목과 창을 열 때 본 태그이거나, 그 모습으로 시작할 최종본이다. theme은 빈 덱에만 쓴다. */
+export type DeckDraft = {
+	id: string; title: string; theme: string; copy: { from: string; name: string; etag: string } | { final: FinalRow } | null;
+};
 
 /** 보내기 전에 id와 제목을 검사한다. taken은 화면이 아는 덱 가운데 그 id가 있는지다. */
 export function draftIssue(ports: DeckCreation, { id, title, copy }: DeckDraft, taken: (id: string) => boolean): DeckRefusal | null {
 	const original = copy && 'from' in copy ? copy.from : null;
-	// 복제만 원본의 제목을 그대로 쓴다. 빈 덱과 최종본에서는 새 제목을 적는다.
-	if (original === null && !title.trim()) return { message: '제목을 입력해 주세요.', field: 'title' };
+	if (!title.trim()) return { message: '제목을 입력해 주세요.', field: 'title' };
 	if (ports.deckIdIssue(id)) return { message: 'id는 영문 소문자와 숫자로 쓰고, 단어는 하이픈으로 이어 주세요.', field: 'id' };
 	if (original === id) return { message: '원본과 다른 id를 입력해 주세요.', field: 'id' };
 	if (taken(id)) return { message: TAKEN, field: 'id' };
@@ -47,14 +48,14 @@ export function draftIssue(ports: DeckCreation, { id, title, copy }: DeckDraft, 
 
 /** 대상 공간 하나에만 새 파일을 만든다. 목록을 받은 뒤 다른 탭이 만든 덱이면 서버가 거절하고, 그때도 고칠 칸은 id다. */
 export async function sendDeck(
-	ports: DeckCreation, { id, title, copy }: DeckDraft, exists: (id: string) => Promise<boolean>
+	ports: DeckCreation, { id, title, theme, copy }: DeckDraft, exists: (id: string) => Promise<boolean>
 ): Promise<DeckRefusal | null> {
 	const named = title.trim();
 	try {
 		const result = await ports.createDeckFile({
 			id, workspace: ports.workspace,
-			source: copy && 'final' in copy ? { final: copy.final.id, title: named }
-				: copy ?? { deck: { v: 1, id, title: named, canvas: { w: 1280, h: 720 }, theme: 'default', segments: [] } }
+			source: copy === null ? { deck: { v: 1, id, title: named, canvas: { w: 1280, h: 720 }, theme, segments: [] } }
+				: 'final' in copy ? { final: copy.final.id, title: named } : { from: copy.from, etag: copy.etag, title: named }
 		});
 		if (result.ok) return null;
 		return await exists(id) ? { message: result.message, field: 'id' } : { message: result.message };

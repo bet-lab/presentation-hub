@@ -29,6 +29,7 @@ it('읽기 전용과 권한 조회 실패를 구별하고 강한 원본 태그�
 	expect(fetch).toHaveBeenLastCalledWith('/api/w/work/decks/one', { method: 'HEAD', cache: 'no-store', redirect: 'error', signal });
 });
 
+const theme = 'default';
 const free = () => false;
 const absent = async () => false;
 
@@ -44,35 +45,36 @@ it('빈 제목, 잘못된 이름, 같은 id 복제와 이미 있는 id는 고칠
 	const ports = creation();
 	const taken = (id: string) => id === 'here';
 	const issues = [
-		[{ id: 'one', title: '   ', copy: null }, '제목을 입력해 주세요.', 'title'],
-		[{ id: '', title: '이름', copy: null }, 'id는 영문 소문자와 숫자로 쓰고, 단어는 하이픈으로 이어 주세요.', 'id'],
-		[{ id: 'one', title: '', copy: { from: 'one', etag } }, '원본과 다른 id를 입력해 주세요.', 'id'],
-		[{ id: 'here', title: '이름', copy: null }, '같은 id의 덱이 이미 있습니다. 다른 id를 적어 주세요.', 'id'],
-		[{ id: 'here', title: '', copy: { from: 'one', etag } }, '같은 id의 덱이 이미 있습니다. 다른 id를 적어 주세요.', 'id']
+		[{ id: 'one', title: '   ', theme, copy: null }, '제목을 입력해 주세요.', 'title'],
+		[{ id: 'two', title: '', theme, copy: { from: 'one', name: '하나', etag } }, '제목을 입력해 주세요.', 'title'],
+		[{ id: '', title: '이름', theme, copy: null }, 'id는 영문 소문자와 숫자로 쓰고, 단어는 하이픈으로 이어 주세요.', 'id'],
+		[{ id: 'one', title: '이름', theme, copy: { from: 'one', name: '하나', etag } }, '원본과 다른 id를 입력해 주세요.', 'id'],
+		[{ id: 'here', title: '이름', theme, copy: null }, '같은 id의 덱이 이미 있습니다. 다른 id를 적어 주세요.', 'id'],
+		[{ id: 'here', title: '이름', theme, copy: { from: 'one', name: '하나', etag } }, '같은 id의 덱이 이미 있습니다. 다른 id를 적어 주세요.', 'id']
 	] as const;
 	for (const [draft, message, field] of issues) expect(draftIssue(ports, draft, taken)).toEqual({ message, field });
-	expect(draftIssue(ports, { id: 'one', title: '이름', copy: null }, free)).toBeNull();
-	expect(draftIssue(ports, { id: 'two', title: '', copy: { from: 'one', etag } }, free)).toBeNull();
+	expect(draftIssue(ports, { id: 'one', title: '이름', theme, copy: null }, free)).toBeNull();
+	expect(draftIssue(ports, { id: 'two', title: '하나 사본', theme, copy: { from: 'one', name: '하나', etag } }, free)).toBeNull();
 });
 
-it('새 덱은 빈 덱의 내용을, 복제는 원본의 태그를 그대로 보낸다', async () => {
+it('새 덱은 고른 테마의 빈 덱을, 복제는 원본의 태그와 새 제목을 보낸다', async () => {
 	const ports = creation();
-	expect(await sendDeck(ports, { id: 'one', title: ' 새 발표 ', copy: null }, absent)).toBeNull();
+	expect(await sendDeck(ports, { id: 'one', title: ' 새 발표 ', theme: 'night-field', copy: null }, absent)).toBeNull();
 	expect(ports.createDeckFile).toHaveBeenLastCalledWith({
 		id: 'one', workspace: 'work', source: {
-			deck: { v: 1, id: 'one', title: '새 발표', canvas: { w: 1280, h: 720 }, theme: 'default', segments: [] }
+			deck: { v: 1, id: 'one', title: '새 발표', canvas: { w: 1280, h: 720 }, theme: 'night-field', segments: [] }
 		}
 	});
-	const copy = { from: 'one', etag };
-	expect(await sendDeck(ports, { id: 'two', title: '', copy }, absent)).toBeNull();
-	expect(ports.createDeckFile).toHaveBeenLastCalledWith({ id: 'two', workspace: 'work', source: copy });
+	const copy = { from: 'one', name: '하나', etag };
+	expect(await sendDeck(ports, { id: 'two', title: ' 가을 학기 ', theme, copy }, absent)).toBeNull();
+	expect(ports.createDeckFile).toHaveBeenLastCalledWith({ id: 'two', workspace: 'work', source: { from: 'one', etag, title: '가을 학기' } });
 });
 
 it('최종본으로 만들 때는 최종본의 id와 새 제목만 보내고, 제목이 비면 보내지 않는다', async () => {
 	const ports = creation();
 	const copy = { final: FINAL };
-	expect(draftIssue(ports, { id: 'again', title: ' ', copy }, free)).toEqual({ message: '제목을 입력해 주세요.', field: 'title' });
-	const draft = { id: 'again', title: ' 다시 쓰는 발표 ', copy };
+	expect(draftIssue(ports, { id: 'again', title: ' ', theme, copy }, free)).toEqual({ message: '제목을 입력해 주세요.', field: 'title' });
+	const draft = { id: 'again', title: ' 다시 쓰는 발표 ', theme, copy };
 	expect(draftIssue(ports, draft, free)).toBeNull();
 	expect(await sendDeck(ports, draft, absent)).toBeNull();
 	expect(ports.createDeckFile).toHaveBeenCalledExactlyOnceWith({
@@ -82,7 +84,7 @@ it('최종본으로 만들 때는 최종본의 id와 새 제목만 보내고, �
 
 it('거절되면 그 id의 덱이 정말 있을 때만 id 칸을 짚고, 답을 받지 못하면 목록을 확인하게 한다', async () => {
 	const ports = creation();
-	const draft = { id: 'two', title: '이름', copy: null };
+	const draft = { id: 'two', title: '이름', theme, copy: null };
 	ports.createDeckFile.mockResolvedValue({ ok: false, message: '원본이 바뀌었습니다.' });
 	expect(await sendDeck(ports, draft, absent)).toEqual({ message: '원본이 바뀌었습니다.' });
 	expect(await sendDeck(ports, draft, async (id) => id === 'two')).toEqual({ message: '원본이 바뀌었습니다.', field: 'id' });

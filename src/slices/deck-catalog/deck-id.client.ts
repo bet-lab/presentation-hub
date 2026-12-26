@@ -1,4 +1,4 @@
-// 새 덱과 복제본의 id 를 채워 둔다. 사람은 제목만 적어도 되고, 주소에 쓰일 이름을 고치고 싶으면 고친다.
+// 새 덱과 복제본의 id 와 복제본의 제목을 채워 둔다. 사람은 제목만 적어도 되고, 주소에 쓰일 이름을 고치고 싶으면 고친다.
 
 /** 주소와 폴더 이름으로 읽을 만한 길이다. 낱말 가운데서 끊지 않는다 */
 const LONGEST = 48;
@@ -31,3 +31,12 @@ export function newDeckId(title: string, today: Date, taken: (id: string) => boo
 }
 
 export const copiedDeckId = (from: string, taken: (id: string) => boolean): string => free(from + '-copy', taken);
+
+/** 목록에서 원본과 가리게 「사본」을 붙인다. 사본의 사본이거나 같은 제목이 이미 있으면 번호를 올린다 */
+export function copiedTitle(title: string, taken: (title: string) => boolean): string {
+	const [copy, name = title, number = '1'] = /^(.*) 사본(?: (\d+))?$/s.exec(title) ?? [];
+	let turn = copy === undefined ? 1 : Number(number) + 1;
+	const named = () => `${name} 사본${turn === 1 ? '' : ` ${turn}`}`;
+	while (taken(named())) turn += 1;
+	return named();
+}

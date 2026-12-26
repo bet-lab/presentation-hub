@@ -5,6 +5,7 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
+	import NativeSelect from '$hub-ui/parts/NativeSelect.svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as Dialog from '$hub-ui/parts/dialog/index.ts';
 	import { Input } from '$hub-ui/ui/input/index.ts';
@@ -15,27 +16,32 @@
 	import { copiedDeckId, newDeckId } from './deck-id.client.ts';
 	import type { FinalRow } from './final.wire.ts';
 	import type { DeckCreation } from './ports.ts';
+	import { DEFAULT_THEME, startingTheme, themeOptions, type ListedTheme } from './theme-names.wire.ts';
 
 	const EXISTS_MS = 10_000;
 
-	let { ports, writable, taken, retry }: {
+	let { ports, writable, taken, retry, themes = [], recentTheme }: {
 		ports: DeckCreation;
 		writable: boolean;
 		/** 화면이 가진 목록에 그 id가 있는지다. 다른 탭이 방금 만든 덱은 서버가 가린다 */
 		taken(id: string): boolean;
 		retry(): void;
+		/** 빈 덱에서 고를 테마와, 가장 최근에 고친 덱의 테마. 빈 덱을 만들지 않는 화면에는 없다 */
+		themes?: readonly ListedTheme[];
+		recentTheme?: string;
 	} = $props();
 	/** 작업 공간이 바뀌면 목록과 함께 새로 그린다. 화면을 떠난 뒤의 확인도 이 이름으로 묻는다 */
 	const workspace = untrack(() => ports.workspace);
 	let open = $state(false);
 	let title = $state('');
-	let from = $state<string | null>(null);
+	let theme = $state(DEFAULT_THEME);
+	let from = $state.raw<{ id: string; name: string } | null>(null);
 	/** 이 최종본의 모습으로 시작한다 */
 	let final = $state.raw<FinalRow | null>(null);
 	/** 사람이 적은 id. 손대기 전에는 제목이나 원본에서 지은 이름을 채워 둔다 */
 	let written = $state<string | null>(null);
 	/** 새 id를 지을 원래 덱. 빈 덱이면 없다 */
-	const source = $derived(from ?? final?.deck.id ?? null);
+	const source = $derived(from?.id ?? final?.deck.id ?? null);
 	const id = $derived(written ?? (source ? copiedDeckId(source, taken) : newDeckId(title, new Date(), taken)));
 	let etag = $state<string | null>(null);
 	let error = $state<DeckRefusal | null>(null);
@@ -50,8 +56,8 @@
 	let request: AbortController | undefined;
 	const ready = $derived(writable && !submitting && (from === null || etag !== null));
 
-	/** 복제할 덱의 id이거나, 그 모습으로 시작할 최종본이다. 빈 덱이면 null이다 */
-	type Wanted = string | { final: FinalRow } | null;
+	/** 복제할 덱과 채워 둘 제목이거나, 그 모습으로 시작할 최종본이다. 빈 덱이면 null이다 */
+	type Wanted = { from: string; name: string; title: string } | { final: FinalRow } | null;
 
 	/** 복제 창을 연 시점의 원본 태그를 고정한다. 최종본은 바뀌지 않아 태그를 확인하지 않는다. */
 	export function show(wanted: Wanted, trigger: HTMLElement) {
@@ -62,8 +68,8 @@
 	/** 창을 닫은 뒤 만들지 못한 덱을 적은 그대로 다시 연다. 목록을 막 열었으면 권한을 읽기 전이다. */
 	function resume(draft: DeckDraft, refusal: DeckRefusal) {
 		if (open) return;
-		start(draft.copy && 'from' in draft.copy ? draft.copy.from : draft.copy);
-		title = draft.title;
+		start(draft.copy && 'from' in draft.copy ? { ...draft.copy, title: draft.title } : draft.copy);
+		({ title, theme } = draft);
 		written = draft.id;
 		refuse(refusal);
 	}
@@ -73,14 +79,15 @@
 		request = new AbortController();
 		const { signal } = request;
 		opener = trigger;
-		from = typeof wanted === 'string' ? wanted : null;
-		final = typeof wanted === 'string' ? null : wanted?.final ?? null;
-		title = final?.name ?? '';
+		from = wanted && 'from' in wanted ? { id: wanted.from, name: wanted.name } : null;
+		final = wanted && 'final' in wanted ? wanted.final : null;
+		title = wanted === null ? '' : 'final' in wanted ? wanted.final.name : wanted.title;
+		theme = startingTheme(recentTheme, themes);
 		written = etag = error = null;
 		composing = false;
 		open = true;
 		if (!from) return;
-		void sourceTag(deckUrl(from), signal).then((tag) => {
+		void sourceTag(deckUrl(from.id), signal).then((tag) => {
 			if (signal.aborted) return;
 			etag = tag;
 			if (!tag) error = { message: '원본을 확인하지 못했습니다. 복제 창을 다시 열어 주세요.' };
@@ -93,7 +100,7 @@
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
 		if (!ready || composing) return;
-		const draft: DeckDraft = { id: id.trim(), title, copy: from && etag ? { from, etag } : final && { final } };
+		const draft: DeckDraft = { id: id.trim(), title, theme, copy: from && etag ? { from: from.id, name: from.name, etag } : final && { final } };
 		// 저장하는 동안 목록에 이 덱이 실려도 칸에 채운 이름은 그대로 둔다
 		written = draft.id;
 		error = null;
@@ -114,6 +121,14 @@
 		await ports.openEditor(draft.id);
 		work = null;
 		open = false;
+	}
+
+	/** 채워 둔 제목을 골라 두어 바로 새로 적는다. 실패한 덱을 다시 열었으면 거절된 칸에 선다. */
+	function begin(event: Event) {
+		event.preventDefault();
+		const field = fields[error?.field ?? 'title'];
+		field?.focus();
+		if (field instanceof HTMLInputElement) field.select();
 	}
 
 	/** 이유를 보이고 고칠 칸으로 초점을 옮긴다. */
@@ -153,19 +168,26 @@
 
 <Dialog.Root {open} onOpenChange={close}>
 	<Dialog.Content closable={false} class="max-h-[90dvh] overflow-y-auto sm:max-w-sm"
+		onOpenAutoFocus={begin}
 		onCloseAutoFocus={(event) => { event.preventDefault(); void tick().then(() => opener?.focus()); }}>
 		<Dialog.Header>
 			<Dialog.Title>{from ? '덱 복제' : final ? '최종본으로 새 덱 만들기' : '새 덱'}</Dialog.Title>
-			<Dialog.Description class="break-all">
-				{from ? from + '의 내용과 첨부 파일을 함께 복제합니다.' : final ? `「${final.name}」의 슬라이드로 시작합니다. 기본 장면과 테마는 지금 것으로 그립니다.` : '기본 테마의 빈 덱을 만듭니다.'}
+			<Dialog.Description class="wrap-anywhere">
+				{from ? `「${from.name}」의 내용과 첨부 파일을 함께 복제합니다.` : final ? `「${final.name}」의 슬라이드로 시작합니다. 기본 장면과 테마는 지금 것으로 그립니다.` : '빈 덱을 만듭니다. 제목과 테마는 나중에 바꿀 수 있습니다.'}
 			</Dialog.Description>
 		</Dialog.Header>
 		<form class="grid gap-4" onsubmit={submit} oncompositionstart={() => composing = true} oncompositionend={() => composing = false}>
-			{#if from === null}
+			<div class="grid gap-1.5">
+				<Label for="deck-title">제목</Label>
+				<Input id="deck-title" bind:ref={fields.title} aria-invalid={error?.field === 'title' || undefined}
+					bind:value={title} oninput={() => mended('title')} disabled={submitting} required />
+			</div>
+			{#if from === null && final === null}
 				<div class="grid gap-1.5">
-					<Label for="deck-title">제목</Label>
-					<Input id="deck-title" bind:ref={fields.title} aria-invalid={error?.field === 'title' || undefined}
-						bind:value={title} oninput={() => mended('title')} disabled={submitting} required />
+					<Label for="deck-theme">테마</Label>
+					<NativeSelect id="deck-theme" bind:value={theme} disabled={submitting}>
+						{#each themeOptions(themes, theme) as option (option.id)}<option value={option.id}>{option.name}</option>{/each}
+					</NativeSelect>
 				</div>
 			{/if}
 			<div class="grid gap-1.5">
