@@ -134,6 +134,13 @@ const LETTERS = {
 	{:else if props.show === 'off'}
 		<div style:transform="scale(0.75)"><p style:font-size="40px">줄여 놓은 글</p></div>
 		<svg width="600" height="100" viewBox="0 0 300 50"><foreignObject width="300" height="50"><p style:font-size="13px">그림 안의 문단</p></foreignObject></svg>
+	{:else if props.show === 'zoomed'}
+		<div style:zoom="0.5" style:transform="scale(0.5)">
+			<p style:font-size="40px">두 번 줄인 글</p>
+			<svg width="600" height="120"><text x="0" y="60" font-size="44">두 번 줄인 그림</text></svg>
+		</div>
+	{:else if props.show === 'broken'}
+		<svg {@attach () => { Reflect.set(SVGGraphicsElement.prototype, 'getScreenCTM', null); }}><text y="40" font-size="9">읽지 못할 글</text></svg>
 	{:else if props.show === 'many'}
 		{#each [16, 20, 24, 28, 32, 36, 40, 96] as size (size)}<p style:font-size="{size}px">크기 {size}</p>{/each}
 	{:else if props.show === 'fits'}
@@ -145,7 +152,10 @@ const LETTERS = {
 		<div style:transform="perspective(900px) rotateX(50deg)"><p style:font-size="30px">눕힌 바닥에 그린 글</p></div>
 		<svg width="600" height="100"><text transform="matrix(0.8 0.3 -0.8 0.3 60 10)" font-size="30">기울어진 면의 글</text></svg>
 		<p style:font-size="11px" style:opacity="0.2">아직 흐린 글</p>
+		<div style:opacity="0.6"><p style:font-size="11px" style:opacity="0.6">겹쳐서 흐린 글</p></div>
 		<p style:font-size="11px" style:position="absolute" style:left="2000px">화면 밖의 글</p>
+		<div style:height="0" style:overflow="hidden"><p style:font-size="11px">접어 둔 상자의 글</p></div>
+		<p style:font-size="24px">줄 안의 <span style:font-size="24px" style:transform="scale(0.4)">변형은 걸리지 않는다</span></p>
 	{:else}
 		<div data-free-size={props.show === 'marked'}><p style:font-size="11px">일부러 작게 둔 글</p></div>
 	{/if}
@@ -302,19 +312,27 @@ test('공용 틀에 넣은 그림은 제목의 줄 수, 부제, 캔버스가 달
 const letters = (show: string, over: object = {}) => segment(show, 'letters', { show }, over);
 
 test('화면에서 보이는 크기로 작은 글, 테마에 없는 크기와 너무 많은 가짓수를 알리고 종료 코드는 0이다', async () => {
-	await put(content!.root, 'letters-odd', [letters('small', { beats: [{ at: 1 }] }), letters('off'), letters('many'), letters('unmarked')]);
+	await put(content!.root, 'letters-odd', [
+		letters('small', { beats: [{ at: 1 }] }), letters('off'), letters('many'),
+		// 만든 비율이 달라 줄여 놓은 구간은 만든 캔버스의 크기로 읽는다
+		letters('unmarked', { canvas: { w: 1280, h: 800 } }),
+		letters('zoomed')
+	]);
 	const { code, report } = await check('letters-odd');
 	expect(places(report), JSON.stringify(report.issues)).toEqual([
 		['warning', 'text-too-small', 1, 0, null],
 		['warning', 'font-size-off-scale', 2, 0, null],
 		['warning', 'too-many-font-sizes', 3, 0, null],
-		['warning', 'text-too-small', 4, 0, null]
+		['warning', 'text-too-small', 4, 0, null],
+		['warning', 'text-too-small', 5, 0, null]
 	]);
 	// SVG는 viewBox가 줄인 만큼, 줄여 놓은 상자는 줄인 만큼 읽는다
 	expect(report.issues[0]?.message).toContain('10px 「줄여 넣은 그림의 이름」, 11px 「너무 작은 글」.');
 	expect(report.issues[1]?.message).toContain('26px 「그림 안의 문단」');
 	expect(report.issues[1]?.message).toContain('30px 「줄여 놓은 글」');
 	expect(report.issues[2]?.message).toContain('6가지입니다(20, 24, 28, 32, 36, 40px)');
+	expect(report.issues[3]?.message).toContain('11px 「일부러 작게 둔 글」');
+	expect(report.issues[4]?.message).toContain('10px 「두 번 줄인 글」, 11px 「두 번 줄인 그림」');
 	expect(code).toBe(0);
 });
 
@@ -325,11 +343,13 @@ test('크기를 맞출 까닭이 없는 글은 알리지 않는다', async () =>
 		letters('marked'),
 		// 편집기에서 사람이 정한 크기다
 		letters('unmarked', { id: 'worn', adjust: [{ at: '1/1/1', text: '일부러 작게 둔 글', tag: 'p', size: 12 }] }),
-		// 만든 비율이 달라 줄여 놓은 구간은 만든 캔버스의 크기로 읽는다
-		letters('fits', { id: 'tall', canvas: { w: 1280, h: 800 } })
+		letters('fits', { id: 'tall', canvas: { w: 1280, h: 800 } }),
+		// 크기를 읽다가 실패해도 덱의 잘못이 아니다
+		letters('broken')
 	]);
-	const { report } = await check('letters-fine');
+	const { code, report } = await check('letters-fine');
 	expect(report.issues).toEqual([]);
+	expect(code).toBe(0);
 	expect(report.drawn).toBe(report.stops);
 });
 

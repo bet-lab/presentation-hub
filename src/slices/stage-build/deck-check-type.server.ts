@@ -32,10 +32,14 @@ function examples(odd: readonly Odd[], one: (item: Odd) => string): string {
 function judge({ steps, texts }: TextSizesJson) {
 	const smallest = Math.min(...steps.map(({ px }) => px));
 	const small = texts.filter(({ px }) => px < Math.min(SMALL, smallest) && !same(px, Math.min(SMALL, smallest)));
-	const held = texts.filter((item) => !small.includes(item) && (item.px <= FREE_ABOVE || same(item.px, FREE_ABOVE)));
+	const held = texts.filter((item) => !small.includes(item) && item.px <= FREE_ABOVE).toSorted((a, b) => a.px - b.px);
 	const stepOf = (px: number) => steps.find((step) => same(px, step.px));
-	const sizes = new Set(held.filter(({ px }) => px > smallest && !same(px, smallest)).map(({ px }) => stepOf(px)?.px ?? Math.round(px)));
-	return { small, off: held.filter(({ px }) => stepOf(px) === undefined), sizes: [...sizes].toSorted((a, b) => a - b) };
+	const sizes: number[] = [];
+	for (const { px } of held) {
+		const size = stepOf(px)?.px ?? px;
+		if (size > smallest && ![smallest, ...sizes].some((other) => same(size, other))) sizes.push(size);
+	}
+	return { small, off: held.filter(({ px }) => stepOf(px) === undefined), sizes };
 }
 
 /**
@@ -71,8 +75,8 @@ export function typeFindings(
 				return `${shown(px)} 「${text}」${step ? `(가까운 크기는 ${step.name} ${shown(step.px)})` : ''}`;
 			})}.`);
 		}
-		const many = seen.toSorted((a, b) => b.sizes.length - a.sizes.length)[0];
-		if (many && many.sizes.length > MOST) {
+		const many = seen.find(({ sizes }) => sizes.length > MOST);
+		if (many) {
 			add('too-many-font-sizes', many.stop, `한 화면에 글자 크기가 ${many.sizes.length}가지입니다(${many.sizes.join(', ')}px). `
 				+ `역할이 같은 글은 크기를 맞춰 ${MOST}가지까지로 줄이세요.`);
 		}

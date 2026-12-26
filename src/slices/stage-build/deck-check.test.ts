@@ -143,7 +143,8 @@ describe('글자 크기', () => {
 	});
 
 	it('64px보다 큰 글자, 눈으로 가릴 수 없는 차이, 테마의 가장 작은 크기는 알리지 않는다', () => {
-		expect(found(read([66.5, '7'], [126, '0.20'], [200, '84'], [40.9, '제목'], [22.5, '본문'], [13.5, '눈금']))).toEqual([]);
+		expect(found(read([64.1, '6'], [65, '7'], [126, '0.20'], [200, '84'], [40.9, '제목'], [22.5, '본문'], [13.5, '눈금']))).toEqual([]);
+		expect(found(read([61, '큰 제목']))).toHaveLength(1);
 		const small = { steps: [{ name: '--font-size-xs', px: 12 }, ...steps], texts: [{ px: 12, text: '눈금' }] };
 		expect(typeFindings([{ segment: 0 }], [{ at: 0, type: small }])).toEqual([]);
 	});
@@ -152,10 +153,18 @@ describe('글자 크기', () => {
 		const five: [number, string][] = [[14, '눈금'], [17, '가'], [22, '나'], [22.4, '다'], [32, '라'], [40, '마'], [52, '바'], [84, '9'], [160, '7']];
 		// 멈춤점마다 다섯 가지면, 모아서 여섯 가지여도 한 화면의 일이 아니다
 		expect(found(read(...five), read([26, '사']))).toEqual([]);
-		expect(found(read(...five), read(...five, [26, '사']))).toEqual([{
+		expect(found(read(...five), read(...five, [65, '자']))).toEqual([]);
+		// 여러 화면이 넘치면 처음 넘친 화면에 적는다
+		expect(found(read(...five), read(...five, [26, '사']), read(...five, [26, '사'], [64, '아']))).toEqual([{
 			level: 'warning', rule: 'too-many-font-sizes', segment: 0, stop: 1, path: null,
 			message: `한 화면에 글자 크기가 6가지입니다(17, 22, 26, 32, 40, 52px). 역할이 같은 글은 크기를 맞춰 5가지까지로 줄이세요. ${keep}`
 		}]);
+	});
+
+	it('테마에 없는 크기도 눈으로 가릴 수 없는 만큼만 다르면 한 가지로 센다', () => {
+		const many = (...texts: [number, string][]) => found(read([17, '가'], [22, '나'], [26, '다'], [32, '라'], ...texts)).map(({ rule }) => rule);
+		expect(many([45.4, '마'], [45.6, '바'])).toEqual(['font-size-off-scale']);
+		expect(many([45.4, '마'], [47.6, '바'])).toEqual(['font-size-off-scale', 'too-many-font-sizes']);
 	});
 
 	it('읽지 않은 자리는 건너뛰고, 멈춤점은 그 구간에서 센다', () => {

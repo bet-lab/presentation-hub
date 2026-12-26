@@ -35,12 +35,33 @@ const textSizesInPage = (tokens: readonly string[]): TextSizesJson | null => {
 	});
 	probe.remove();
 
+	/** 요소가 제 글을 그린 상자. 자식 요소의 글은 넣지 않는다 */
+	const rectOf = (nodes: readonly Text[]): DOMRect => {
+		const range = document.createRange();
+		const rects = nodes.map((node) => {
+			range.selectNodeContents(node);
+			return range.getBoundingClientRect();
+		});
+		const [left, top] = [Math.min(...rects.map((r) => r.left)), Math.min(...rects.map((r) => r.top))];
+		return new DOMRect(left, top, Math.max(...rects.map((r) => r.right)) - left, Math.max(...rects.map((r) => r.bottom)) - top);
+	};
 	const visible = (el: Element, rect: DOMRect): boolean => {
-		// 한 점으로 줄여 화면 낭독기에만 들려주는 글과 캔버스 밖의 글은 보이지 않는다
+		// 한 점으로 줄여 화면 낭독기에만 들려주는 글은 보이지 않는다
 		if (rect.height <= 1 || rect.width === 0 || getComputedStyle(el).visibility !== 'visible') return false;
-		if (rect.right <= box.left || rect.left >= box.right || rect.bottom <= box.top || rect.top >= box.bottom) return false;
-		for (let p: Element | null = el; p !== null && p !== root; p = p.parentElement) if (Number(getComputedStyle(p).opacity) < 0.5) return false;
-		return true;
+		const outside = (r: DOMRect): boolean => rect.right <= r.left || rect.left >= r.right || rect.bottom <= r.top || rect.top >= r.bottom;
+		if (outside(box)) return false;
+		let opacity = 1;
+		// 띄운(absolute) 요소는 자리를 잡아 주지 않는 바깥 상자에 잘리지 않는다
+		let floats = false;
+		for (let p: Element | null = el; p !== null && p !== root; p = p.parentElement) {
+			const css = getComputedStyle(p);
+			opacity *= Number(css.opacity);
+			const holds = !floats || css.position !== 'static' || css.transform !== 'none';
+			const clips = css.overflow !== 'visible' && (css.display !== 'inline' || p instanceof SVGElement);
+			if (holds && clips && outside(p.getBoundingClientRect())) return false;
+			if (holds) floats = css.position === 'absolute' || css.position === 'fixed';
+		}
+		return opacity >= 0.5;
 	};
 	/** 글이 몇 배로 보이는지. 눕거나 기울어져 가로와 세로의 배율이 다르면 한 크기로 말할 수 없어 null 이다 */
 	const scaleOf = (el: Element): number | null => {
@@ -53,13 +74,15 @@ const textSizesInPage = (tokens: readonly string[]): TextSizesJson | null => {
 				matrix = new DOMMatrix([seen.a / unit, seen.b / unit, seen.c / unit, seen.d / unit, 0, 0]).multiply(matrix);
 				break;
 			}
-			const { transform, scale, rotate, zoom } = getComputedStyle(p);
-			const own = new DOMMatrix();
-			// 축을 적은 rotate 는 판을 눕히는 값이다
-			if (rotate !== 'none') own.multiplySelf(new DOMMatrix(rotate.includes(' ') ? 'rotateX(90deg)' : `rotate(${rotate})`));
-			if (scale !== 'none') own.multiplySelf(new DOMMatrix(`scale(${scale.split(' ').slice(0, 2).join(', ')})`));
-			if (transform !== 'none') own.multiplySelf(new DOMMatrix(transform));
-			matrix = own.scale(Number(zoom) || 1).multiply(matrix);
+			const { display, transform, scale, rotate, zoom } = getComputedStyle(p);
+			const own = new DOMMatrix().scale(Number(zoom) || 1);
+			// 줄 안의 요소에는 변형이 걸리지 않는다. 축을 적은 rotate 는 판을 눕히는 값이다
+			if (display !== 'inline' && display !== 'contents') {
+				if (rotate !== 'none') own.multiplySelf(new DOMMatrix(rotate.includes(' ') ? 'rotateX(90deg)' : `rotate(${rotate})`));
+				if (scale !== 'none') own.multiplySelf(new DOMMatrix(`scale(${scale.split(' ').slice(0, 2).join(', ')})`));
+				if (transform !== 'none') own.multiplySelf(new DOMMatrix(transform));
+			}
+			matrix = own.multiply(matrix);
 		}
 		const size = Math.sqrt(Math.abs(matrix.a * matrix.d - matrix.b * matrix.c));
 		return Math.hypot(matrix.a - matrix.d, matrix.b + matrix.c) <= size * 0.02 ? size : null;
@@ -68,11 +91,10 @@ const textSizesInPage = (tokens: readonly string[]): TextSizesJson | null => {
 	const lines: { text: string; px: number; short: boolean; rect: DOMRect }[] = [];
 	for (const el of root.querySelectorAll('*')) {
 		if (el.closest(NOT_READ)) continue;
-		const text = [...el.childNodes].map((node) => node instanceof Text ? node.data : '').join(' ').replace(/\s+/g, ' ').trim();
+		const nodes = [...el.childNodes].filter((node): node is Text => node instanceof Text && node.data.trim() !== '');
+		const text = nodes.map((node) => node.data).join(' ').replace(/\s+/g, ' ').trim();
 		if (!/[\p{L}\p{N}]/u.test(text)) continue;
-		const range = document.createRange();
-		range.selectNodeContents(el);
-		const rect = range.getBoundingClientRect();
+		const rect = rectOf(nodes);
 		if (!visible(el, rect)) continue;
 		const letters = [...text];
 		const { fontSize, fontStyle } = getComputedStyle(el);
