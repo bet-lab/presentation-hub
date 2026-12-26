@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { attachList, removeDeck } from './deck-removal.svelte.ts';
+import { attachList, isHidden, removeDeck } from './deck-removal.svelte.ts';
 import type { DeckRemoval } from './ports.ts';
 
 const { showFailure, showResult } = vi.hoisted(() => ({
@@ -70,4 +70,19 @@ it('제목이 같은 두 사본의 실패도 하나로 합치지 않는다', asy
 	for (const id of ['copy', 'copy-2']) await removeDeck({ id, name: '책 사본', etag, ports });
 	const notices = showFailure.mock.calls.map(([message, , , id]) => id ?? message);
 	expect(new Set(notices).size).toBe(2);
+});
+
+it('최종본을 지우고 되돌릴 때는 덱이 아니라 최종본이라고 알린다', async () => {
+	const ports = removal();
+	const shelf = '/finals';
+	const seen = vi.fn(async () => {});
+	const leave = attachList(shelf, seen);
+	await removeDeck({ id: 'talk', name: '학회 발표', etag, workspace: shelf, what: '최종본', ports });
+	expect(showResult.mock.calls[0]?.[0]).toBe('「학회 발표」 최종본을 지웠습니다.');
+	expect(isHidden('talk', shelf)).toBe(true);
+	expect(isHidden('talk', undefined)).toBe(false);
+	expect([seen.mock.calls.length, reload.mock.calls.length]).toEqual([1, 0]);
+	leave();
+	showResult.mock.calls[0]?.[1]?.action?.run();
+	await expect.poll(() => showResult.mock.lastCall?.[0]).toBe('「학회 발표」 최종본을 되돌렸습니다.');
 });

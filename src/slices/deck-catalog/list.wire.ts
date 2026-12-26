@@ -113,7 +113,7 @@ export function filterList(list: DeckListJson, query: DeckQuery): DeckListJson {
 	if (!query.active) return list;
 	return {
 		...list,
-		decks: list.decks.filter((deck) => query.hits(deck.title, deck.id)),
+		decks: list.decks.filter((deck) => query.hits(deck.id, deck.title)),
 		unreadable: list.unreadable.filter((deck) => query.hits(deck.id))
 	};
 }

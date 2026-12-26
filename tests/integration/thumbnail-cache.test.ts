@@ -490,6 +490,18 @@ it.each(['ENOSPC', 'EACCES'])('캐시 저장 중 %s 오류가 나면 공유 요�
 	expect(await files()).toHaveLength(1);
 });
 
+it('화면 없이 청해도 같은 캐시의 그림을 바이트로 주고, 기한을 넘기거나 그릴 수 없으면 null이다', async () => {
+	expect(await pictures.take(read('one'), 60_000)).toEqual({ type: 'image/png', bytes: new Uint8Array(png) });
+	expect((await pictures.serve(request(), read('one'))).headers.get('x-thumbnail-cache')).toBe('hit');
+	expect(draw).toHaveBeenCalledOnce();
+	expect(await pictures.take(async () => ({ status: 422, message: '매체 없음' }), 60_000)).toBeNull();
+	const job = waitForRelease();
+	const late = pictures.take(read('two'), 200);
+	await job.started;
+	expect(await late).toBeNull();
+	job.finish();
+});
+
 it('마지막으로 읽은 순서와 재시작 때 복원한 순서대로 용량을 지킨다', async () => {
 	const cache = thumbnailCache(tmp.dir, png.length * 2);
 	const key = (id: string) => id.repeat(64);

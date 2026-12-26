@@ -30,6 +30,9 @@ it.each<[string, Request, Response]>([
 	['저장 응답', request({ method: 'PUT', body: '{}' }), json()],
 	['범위로 나눠 보내는 매체', request(), json({ 'accept-ranges': 'bytes' })],
 	['이미 줄인 응답', request(), json({ 'content-encoding': 'br' })],
+	['바꾸지 말라고 적은 HTML', request(), new Response(text, {
+		headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache, no-transform' }
+	})],
 	['알림 연결', request(), new Response(text, { headers: { 'content-type': 'text/event-stream' } })],
 	['그림', request(), new Response(text, { headers: { 'content-type': 'image/png' } })],
 	['실패 응답', request(), Response.json({ text }, { status: 503 })]

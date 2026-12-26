@@ -27,16 +27,17 @@ export async function sourceTag(url: string, signal: AbortSignal): Promise<strin
 
 /** id와 제목을 검사하고 대상 공간 하나에만 새 파일을 만든다. */
 export async function submitDeck(
-	ports: DeckCreation, signal: AbortSignal, id: string, title: string, copy: { from: string; etag: string } | null
+	ports: DeckCreation, signal: AbortSignal, id: string, title: string, copy: { from: string; etag: string } | { final: string } | null
 ) {
 	if (signal.aborted) return null;
 	const issue = ports.deckIdIssue(id);
 	if (issue) return issue.message;
-	if (copy?.from === id) return '원본과 다른 id를 입력해 주세요.';
-	if (!copy && !title.trim()) return '제목을 입력해 주세요.';
+	const duplicate = copy && 'from' in copy ? copy : null;
+	if (duplicate?.from === id) return '원본과 다른 id를 입력해 주세요.';
+	if (!duplicate && !title.trim()) return '제목을 입력해 주세요.';
 	const result = await ports.createDeckFile({
 		id, workspace: ports.workspace,
-		source: copy ?? { deck: { v: 1, id, title: title.trim(), canvas: { w: 1280, h: 720 }, theme: 'default', segments: [] } }
+		source: duplicate ?? (copy && 'final' in copy ? { final: copy.final, title: title.trim() } : { deck: { v: 1, id, title: title.trim(), canvas: { w: 1280, h: 720 }, theme: 'default', segments: [] } })
 	});
 	if (!result.ok) return result.message;
 	if (!signal.aborted) await ports.openEditor(id);
