@@ -209,6 +209,10 @@ test('⌘Z로 돌아온 구간을 다른 덱으로 다시 옮겨도 먼저 보�
 	await page.keyboard.press('ControlOrMeta+Shift+z');
 	await expect(left).toHaveCount(1);
 	const [, added] = (await deck(site, 'article')).segments;
+	// 바쁜 기기에서는 되돌린 것이 이미 저장되기 시작했을 수 있고, 다시 실행한 것까지 저장되기 전에는 떠날지 묻는다.
+	// 저장이 30초보다 오래 걸려도 알림이 걷히지 않게 포인터를 올려 둔다.
+	await left.hover();
+	await expect(page.locator('[data-save-status]')).toHaveText('저장됨', SAVE);
 	await button(left, '덱 열기').press('Enter');
 	await expect(page.locator('[data-deck-editor="article"]')).toBeVisible(SAVE);
 	await expect(heading(page, added?.id ?? '')).toHaveAttribute('aria-current', 'true');

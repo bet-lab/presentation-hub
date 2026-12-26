@@ -34,6 +34,18 @@ async function middle(target: Locator) {
 	const { x, y, width, height } = await box(target);
 	return { x: x + Math.min(width / 2, 40), y: y + height / 2 };
 }
+/**
+ * 오른쪽으로 두 번, 아래로 크게 한 번. 잇달아 누른 것만 한 번에 저장되는데 바쁜 기기에서는 키 하나를 보내는 데 1초가 넘기도 해 함께 보낸다.
+ * Shift를 누르는 것은 모으던 이동을 끝내지 않으므로 그 키도 보낸다.
+ */
+async function nudge(page: Page) {
+	await cover(page).evaluate((node: HTMLElement) => {
+		node.focus();
+		for (const [key, shiftKey] of [['ArrowRight', false], ['ArrowRight', false], ['Shift', true], ['ArrowDown', true]] as const) {
+			node.dispatchEvent(new KeyboardEvent('keydown', { key, shiftKey, bubbles: true, cancelable: true }));
+		}
+	});
+}
 async function pick(page: Page, text: string) {
 	const at = await middle(said(page, text));
 	await page.mouse.click(at.x, at.y);
@@ -132,9 +144,7 @@ test('끄는 동안에는 저장하지 않고, 놓을 때 한 번 저장한 자�
 	await expect.poll(async () => Math.abs((await boxNow(title)).x - from.x)).toBeLessThan(1);
 	await expect(panel(page)).toContainText(TITLE);
 
-	await controls.save('setAdjust', async () => {
-		for (const key of ['ArrowRight', 'ArrowRight', 'Shift+ArrowDown']) await cover(page).press(key);
-	}, (_, deck) => {
+	await controls.save('setAdjust', () => nudge(page), (_, deck) => {
 		expect(adjust(deck)).toEqual([{ at: '/title', move: [2, 10] }]);
 		return Promise.resolve();
 	});
@@ -588,9 +598,7 @@ test('멈춤점마다 서는 제목을 옮긴 뒤 같은 장면에 적용하면 
 	await pick(page, one);
 	await expect(radio(panel(page).getByRole('group', { name: '바꿀 글' }), '이 칸의 글 모두')).toBeChecked();
 	const moved = { at: '/titles/0', text: one, move: [2, 10] };
-	await controls.save('setAdjust', async () => {
-		for (const key of ['ArrowRight', 'ArrowRight', 'Shift+ArrowDown']) await cover(page).press(key);
-	}, (_, deck) => {
+	await controls.save('setAdjust', () => nudge(page), (_, deck) => {
 		expect(adjust(deck, 'steps')).toEqual([moved]);
 		return Promise.resolve();
 	});

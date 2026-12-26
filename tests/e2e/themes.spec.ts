@@ -1,8 +1,8 @@
 /** 견주기의 실제 장표·참고, 보기 주소와 늦게 도착하는 응답을 두 엔진에서 검사한다. */
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { expect, type Page, type Response } from '@playwright/test';
-import { repaintInPage } from '../../src/platform/capture-browser.server.ts';
+import { type Browser, chromium, expect, type Page, type Response } from '@playwright/test';
+import { CAPTURE_CHROME, repaintInPage } from '../../src/platform/capture-browser.server.ts';
 import { HUB } from '../helpers/build.ts';
 import { button, clipboard, loaded, SET, tabTo, test, TITLE } from '../helpers/library-e2e.ts';
 import { differingPixels } from '../helpers/png.ts';
@@ -16,7 +16,7 @@ import { worktreeChanges, worktreeSnapshot } from '../helpers/worktree.ts';
 test.use({ viewport: { width: 1440, height: 900 } });
 
 /** 보이는 축소 그림과 확대 무대가 같은 입력을 가리키는지 독립된 원래 크기 문서에서 대조한다. */
-async function compareChart(page: Page, id: string, received: Map<string, Response>) {
+async function compareChart(page: Page, id: string, received: Map<string, Response>, raster: Browser | null) {
 	const slide = cell(page, id, 3);
 	const image = slide.locator('img');
 	await loaded(image);
@@ -40,7 +40,7 @@ async function compareChart(page: Page, id: string, received: Map<string, Respon
 		expect(src.searchParams.get(key)).toBe(picture.searchParams.get(key));
 	}
 	// 확대 무대는 창에 따라 축소된다. 같은 URL을 썸네일의 논리 해상도로 열어 픽셀을 비교한다.
-	const full = await page.context().newPage();
+	const full = await (raster ?? page.context()).newPage();
 	try {
 		await full.setViewportSize({ width: 1280, height: 720 });
 		await full.goto(src.href);
@@ -60,7 +60,7 @@ async function compareChart(page: Page, id: string, received: Map<string, Respon
 	return png;
 }
 
-test('격자의 같은 열을 두 후보로 확대하면 각 썸네일과 무대의 쪽·출처·그림이 일치한다', async ({ page }) => {
+test('격자의 같은 열을 두 후보로 확대하면 각 썸네일과 무대의 쪽·출처·그림이 일치한다', async ({ page, browserName }) => {
 	test.setTimeout(120_000);
 	const received = new Map<string, Response>();
 	page.on('response', (response) => {
@@ -70,9 +70,15 @@ test('격자의 같은 열을 두 후보로 확대하면 각 썸네일과 무대
 	await firstGrid(page);
 	await expect(deck(page)).toHaveValue('');
 	await expect(deck(page).locator('option')).toHaveCount(3);
-	const paper = await compareChart(page, PAPER, received);
-	const night = await compareChart(page, NIGHT, received);
-	expect(differingPixels(paper, night)).toBeGreaterThan(0);
+	// 썸네일을 찍는 Chrome 은 래스터를 CPU 로 돌려, macOS 에서 GPU 로 그린 화면과 글자·막대의 가장자리가 다르다. 같은 실행 옵션으로 띄워 비교한다
+	const raster = browserName === 'chromium' ? await chromium.launch(CAPTURE_CHROME) : null;
+	try {
+		const paper = await compareChart(page, PAPER, received, raster);
+		const night = await compareChart(page, NIGHT, received, raster);
+		expect(differingPixels(paper, night)).toBeGreaterThan(0);
+	} finally {
+		await raster?.close();
+	}
 });
 
 test('격자와 나란히가 선택을 공유하고 얕은 주소·새로고침·딥링크 모두 덱과 Git을 보존한다', async ({ page, library }) => {
