@@ -14,6 +14,8 @@ import { press } from '../helpers/pointer.ts';
 const FIRST = 'big-number';
 const FIRST_VALUE = '256';
 const examplePng = join(import.meta.dirname, 'present.spec.ts-snapshots', 'stop-1-chrome-linux.png');
+/** 카드가 다 보인다. WebKit 은 묶음의 둥근 모서리로 자르는 자리를 px 에 맞추므로 다 보여도 1px 까지 모자라게 센다(카드 높이는 104px) */
+const WHOLE_CARD = { ratio: 0.99 };
 
 test('/scenes/ 에 허브의 기본 장면 열둘과 sample-card 가 보이고, 고르면 플레이어가 그 장면을 그린다', async ({ page }) => {
 	test.setTimeout(90_000);
@@ -671,7 +673,7 @@ test('이름이나 id 로 장면을 찾고 Enter 로 고르며, 지우면 모두
 	await page.route('**/scenes/*/thumbnail*', (route) => route.fulfill({ path: examplePng }));
 	await openScenes(page, '/scenes?scene=two-column', 'two-column');
 	// 목록 끝의 장면을 골라 열어도 그 카드가 보이고, 화면은 맨 위에 있다
-	await expect(sceneItem(page, 'two-column')).toBeInViewport({ ratio: 1 });
+	await expect(sceneItem(page, 'two-column')).toBeInViewport(WHOLE_CARD);
 	expect(await page.evaluate(() => scrollY)).toBe(0);
 	const all = page.getByTestId('scene-item');
 	const total = await all.count();
@@ -688,7 +690,7 @@ test('이름이나 id 로 장면을 찾고 Enter 로 고르며, 지우면 모두
 	await expect(page.getByText('검색에 맞는 장면이 없습니다.', { exact: true })).toBeVisible();
 	await search.fill('');
 	await expect(all.filter({ visible: true })).toHaveCount(total);
-	await expect(sceneItem(page, 'comparison')).toBeInViewport({ ratio: 1 });
+	await expect(sceneItem(page, 'comparison')).toBeInViewport(WHOLE_CARD);
 });
 
 test('보고 있는 장면을 넣을 덱을 제목으로 고르면 그 장면을 실은 편집기 주소로 가고, 돌아와도 그 덱이다', async ({ page }) => {
@@ -719,6 +721,65 @@ test('덱 목록을 받지 못하면 그 자리에서 다시 불러온다', asyn
 	await page.getByRole('button', { name: '다시 불러오기' }).click();
 	await expect(page.getByRole('combobox', { name: '장면을 넣을 덱' })).toBeEnabled();
 });
+
+for (const [width, height] of [[1920, 1080], [1440, 900], [1280, 720], [1024, 768], [1000, 768], [820, 1180], [390, 844]] as const) {
+	test(`${width}×${height} 창에서 장면을 고르면 화면을 내리지 않아도 무대가 다 보이고, 목록은 보던 자리와 검색어를 지킨다`, async ({ page }) => {
+		await page.route('**/scenes/*/thumbnail*', (route) => route.fulfill({ path: examplePng }));
+		await page.setViewportSize({ width, height });
+		await openScenes(page, '/scenes', FIRST);
+		const toggle = page.getByRole('button', { name: /^장면 목록/ });
+		const list = page.locator('ul[aria-label="장면 목록"]');
+		const stage = page.getByTestId('scene-player');
+		const phone = width < 768;
+		await expect(toggle).toHaveAttribute('aria-expanded', String(!phone));
+
+		for (const id of ['title', 'comparison', 'two-column']) {
+			if (phone) await toggle.click();
+			await expect(sceneItem(page, id)).toBeInViewport();
+			await sceneItem(page, id).click();
+			await expect(stage).toHaveAttribute('data-mounted', id);
+			await expect(stage).toBeInViewport({ ratio: 1 });
+			expect(await page.evaluate(() => scrollY)).toBe(0);
+			// 도구 줄 아래에 있고, 넓은 창에서는 목록에 가리지도 않는다
+			const bar = await page.locator('[data-slot="toolbar"]').boundingBox();
+			const box = await stage.boundingBox();
+			if (!bar || !box) throw new Error('도구 줄과 무대의 자리를 재지 못했다');
+			expect(box.y).toBeGreaterThanOrEqual(bar.y + bar.height);
+			await expect(toggle).toHaveAttribute('aria-expanded', String(!phone));
+			if (phone) await expect(toggle).toBeFocused();
+			else await expect(sceneItem(page, id)).toBeInViewport(WHOLE_CARD);
+		}
+
+		// 찾은 뒤 골라도 검색어가 남고, 목록을 다시 열면 고른 카드가 보인다
+		const search = page.getByRole('searchbox', { name: '장면 검색' });
+		await search.fill('두');
+		await sceneItem(page, 'comparison').click();
+		await expect(stage).toHaveAttribute('data-mounted', 'comparison');
+		await expect(stage).toBeInViewport({ ratio: 1 });
+		if (phone) await toggle.click();
+		await expect(search).toHaveValue('두');
+		await expect(sceneItem(page, 'comparison')).toBeInViewport(WHOLE_CARD);
+		await expect(sceneItem(page, 'title')).toBeHidden();
+
+		// 목록 안에서 내려 본 자리는 고르고 다시 열어도 그대로다
+		await search.fill('');
+		await list.evaluate((el) => { el.scrollTop = 40; });
+		const at = await list.evaluate((el) => el.scrollTop);
+		const seen = page.getByTestId('scene-item').filter({ visible: true });
+		for (const item of await seen.all()) {
+			const id = await item.getAttribute('data-scene-id');
+			if (!await item.evaluate((el) => {
+				const [card, box] = [el.getBoundingClientRect(), (el.closest('ul') ?? el).getBoundingClientRect()];
+				return card.top >= box.top && card.bottom <= box.bottom;
+			})) continue;
+			await item.click();
+			await expect(stage).toHaveAttribute('data-mounted', id ?? '');
+			break;
+		}
+		if (phone) await toggle.click();
+		expect(await list.evaluate((el) => el.scrollTop)).toBe(at);
+	});
+}
 
 test('넓은 화면에서는 장면 목록과 무대가 나란히 서고, 목록을 접으면 무대가 넓어진다', async ({ page }) => {
 	await page.setViewportSize({ width: 1440, height: 900 });

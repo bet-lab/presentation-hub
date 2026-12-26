@@ -59,6 +59,7 @@
 	const listId = $props.id();
 	const mobile = new IsMobile();
 	let expanded = $derived(!mobile.current);
+	let toggle = $state<HTMLElement | null>(null);
 	let query = $state('');
 	let toolbar = $state(0);
 	let live = $state<ScreenBuildJson | null>(null);
@@ -87,12 +88,32 @@
 		void view.set(SCENE_VIEW, id, { shallow: true });
 	};
 
+	/** 목록을 여닫는다. 휴대폰 폭에서는 목록과 무대가 위아래로 이어지므로 바뀐 것이 보이게 화면을 맨 위로 올린다. */
+	async function show(open: boolean) {
+		if (expanded === open) return;
+		expanded = open;
+		if (!mobile.current) return;
+		await tick();
+		scrollTo(0, 0);
+	}
+
+	/**
+	 * 목록에서 고른다. 휴대폰 폭에서는 목록이 무대를 창 밖으로 밀어내므로 접고, 사라진 카드의 초점은 목록을 다시 여는 단추로 옮긴다.
+	 * 검색어와 목록의 스크롤은 남아 다시 열면 보던 자리다.
+	 */
+	function pick(id: string) {
+		choose(id);
+		if (!mobile.current) return;
+		toggle?.focus({ preventScroll: true });
+		void show(false);
+	}
+
 	/** 검색 칸에서 Enter 를 누르면 보이는 첫 장면을 고른다. 한글을 조합하는 Enter 는 글을 맺을 뿐이다. */
 	function chooseFirst(event: KeyboardEvent) {
 		const first = [...sceneFamilies(found).values()][0]?.[0];
 		if (event.key !== 'Enter' || event.isComposing || !query.trim() || !first) return;
 		event.preventDefault();
-		choose(first.id);
+		pick(first.id);
 	}
 
 	// 이 화면이 떠 있는 동안 시작을 들은 이동의 수. 장면을 고르는 얕은 이동도, 갔다가 되돌아오거나 고른 장면을 다시 고르는 이동도 센다.
@@ -158,25 +179,25 @@
 	{#if current}
 		<Toolbar bind:height={toolbar} status={broken ? `빌드 오류 ${broken}건` : ''}>
 			<SearchField label="장면 검색" placeholder="이름이나 id로 검색" bind:value={query}
-				oninput={() => { if (query) expanded = true; }} onkeydown={chooseFirst} />
+				oninput={() => { if (query) void show(true); }} onkeydown={chooseFirst} />
 			{#snippet end()}
 				<span role="status" class="text-muted-foreground tabular-nums" data-testid="scene-count">
 					{query.trim() ? `${found.length} / ${scenes.length}개` : `${scenes.length}개`}
 				</span>
-				<Button variant="outline" aria-expanded={expanded} aria-controls={listId} disabled={!interactive} onclick={() => (expanded = !expanded)}>
+				<Button bind:ref={toggle} variant="outline" aria-expanded={expanded} aria-controls={listId} disabled={!interactive} onclick={() => void show(!expanded)}>
 					<LayoutGridIcon aria-hidden="true" />장면 목록<ChevronDownIcon class={expanded ? 'rotate-180' : ''} aria-hidden="true" />
 				</Button>
 			{/snippet}
 		</Toolbar>
 	{/if}
-	<div class={['flex min-w-0 flex-1 flex-col', current && 'lg:flex-row']}>
+	<div class={['flex min-w-0 flex-1 flex-col', current && 'panes md:flex-row']}>
 		<section
 			aria-label="장면 목록" hidden={current && !expanded}
-			class={['min-w-0 shrink-0 max-lg:border-b', current && ['beside lg:flex lg:w-80 lg:flex-col lg:border-r xl:w-96 2xl:w-128', !interactive && 'max-md:hidden']]}
+			class={['min-w-0 shrink-0', current ? ['list max-md:border-b md:flex md:w-60 md:flex-col md:border-r md:max-lg:portrait:border-t md:max-lg:portrait:border-r-0 lg:w-80 xl:w-96 2xl:w-128', !interactive && 'max-md:hidden'] : 'max-lg:border-b']}
 			data-testid="scene-list" data-generation={stage.generation?.id ?? ''}
 		>
 			{#if current}
-				<SceneGrid id={listId} {scenes} {current} {query} {expanded} {errors} {choose} {thumbnailUrl} {interactive} {picturesEnabled} />
+				<SceneGrid id={listId} {scenes} {current} {query} {expanded} {errors} choose={pick} {thumbnailUrl} {interactive} {picturesEnabled} />
 			{:else}
 				<div class="flex flex-col items-start gap-1 p-pane">
 					<p class="text-sm text-balance">장면이 없습니다.</p>
@@ -214,13 +235,31 @@
 </div>
 
 <style>
-	/* 넓은 화면에서는 목록이 도구 줄 아래에 붙어 창 높이를 다 쓰고, 무대와 나란히 선다. */
-	@media (width >= 64rem) {
-		.beside {
-			--top: calc(var(--spacing-bar) + max(var(--covered), var(--spacing-bar)));
+	/*
+		768px 이상에서는 목록과 무대가 도구 줄 아래의 창 안에 함께 서고 목록만 안에서 스크롤한다. 어느 카드를 골라도 무대가 보인다.
+		창이 좁고 세로로 길면 무대를 위에 크게 두고 남는 높이를 목록에 준다. 768px 보다 좁으면 목록이 무대 위에 펼쳐지고, 고르면 접힌다.
+	*/
+	.panes {
+		--top: calc(var(--spacing-bar) + max(var(--covered), var(--spacing-bar)));
+	}
+	@media (width >= 48rem) {
+		.list {
 			position: sticky;
 			top: var(--top);
 			height: calc(100svh - var(--top));
+		}
+	}
+	@media (48rem <= width < 64rem) and (orientation: portrait) {
+		.panes {
+			flex-direction: column-reverse;
+			justify-content: flex-end;
+			height: calc(100svh - var(--top));
+		}
+		.list {
+			position: static;
+			flex: 1 1 0;
+			width: auto;
+			min-height: calc(var(--spacing) * 40);
 		}
 	}
 </style>

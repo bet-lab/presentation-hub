@@ -55,7 +55,7 @@
 		cards[to]?.focus();
 	}
 
-	/** 클릭한 단추를 유지한다. 모바일에서도 선택과 접기를 따로 한다. */
+	/** 누른 카드에 초점을 둔다. Safari 는 누른 단추에 초점을 옮기지 않는다. */
 	function pick(event: MouseEvent, id: string) {
 		if (event.currentTarget instanceof HTMLElement) event.currentTarget.focus({ preventScroll: true });
 		choose(id);
@@ -65,7 +65,7 @@
 {#if !shown.length && expanded}<p class="p-pane text-sm text-balance">검색에 맞는 장면이 없습니다.</p>{/if}
 <ul
 	bind:this={list} {id} hidden={!expanded} aria-label="장면 목록"
-	class="grid max-h-[60svh] auto-rows-max grid-cols-3 content-start items-start gap-1.5 overflow-y-auto px-page py-2 sm:grid-cols-4 md:grid-cols-[repeat(auto-fill,minmax(calc(var(--spacing)*30),1fr))] md:gap-field lg:max-h-none lg:min-h-0 lg:flex-1 lg:grid-cols-3 lg:px-pane 2xl:grid-cols-4"
+	class="grid max-h-[60svh] auto-rows-max grid-cols-3 content-start items-start gap-1.5 overflow-y-auto px-page py-2 sm:grid-cols-4 md:max-h-none md:min-h-0 md:flex-1 md:grid-cols-2 md:gap-field md:px-pane md:max-lg:portrait:grid-cols-[repeat(auto-fill,minmax(calc(var(--spacing)*30),1fr))] lg:grid-cols-3 2xl:grid-cols-4"
 >
 	{#each groups as [key, family] (key)}
 		{@const members = family.filter(matches).length}
@@ -73,7 +73,7 @@
 		<li
 			data-family={key} hidden={!members}
 			class={['grid min-w-0 overflow-hidden rounded-md border bg-background gap-px',
-				singleError || members > 2 ? 'col-span-3 grid-cols-3' : members === 2 && 'col-span-2 grid-cols-2']}
+				singleError || members > 2 ? 'col-span-3 grid-cols-3 md:max-lg:landscape:col-span-2 md:max-lg:landscape:grid-cols-2' : members === 2 && 'col-span-2 grid-cols-2']}
 		>
 			{#each family as scene (scene.id)}
 				{@const src = thumbnailUrl(scene.id)}
