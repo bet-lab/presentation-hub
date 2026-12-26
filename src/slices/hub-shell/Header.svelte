@@ -57,9 +57,10 @@
 	const news = $derived(sidebar.isMobile && !shown && unread > 0);
 </script>
 
+<!-- 작업 공간 메뉴를 머리줄 안에 그리므로 본문에 붙는 어느 줄(편집기의 도구 줄은 z-10)보다 위에 둔다 -->
 <!-- 여닫기 단추의 아이콘이 사이드바 머리의 아이콘과 같은 세로줄에, 오른쪽 끝이 본문의 좌우 여백(px-page)에 선다 -->
 <!-- 실험이면 바탕이 사이드바와 같은 회색이다. 라이브로 알고 실험을 고치거나 그 반대로 하지 않게, 어느 화면에서나 머리줄만 보고 가린다 -->
-<header class="sticky top-0 z-10 flex h-bar shrink-0 items-center gap-2 border-b pr-page pl-2.5 {workspace === null ? 'bg-background' : 'bg-sidebar'}">
+<header class="sticky top-0 z-20 flex h-bar shrink-0 items-center gap-2 border-b pr-page pl-2.5 {workspace === null ? 'bg-background' : 'bg-sidebar'}">
 	<Button
 		variant="ghost"
 		size="icon-sm"

@@ -270,6 +270,14 @@ test('키보드만으로 사이드바 → 페이지 → 동작 → 대화창 열
 	}
 });
 
+test('편집기의 도구 줄이 작업 공간 메뉴를 가리지 않는다', async ({ page }) => {
+	await open(page, '/decks/pages/edit');
+	await page.getByTestId('workspace-menu').click();
+	// 눌러 보기만 한다. 줄의 가운데를 다른 요소가 덮고 있으면 실패한다
+	await page.getByTestId('workspace-menu-live').click({ trial: true });
+	await page.getByRole('menuitem', { name: '새 실험', exact: true }).click({ trial: true });
+});
+
 test('한글 입력 상태에서도 ?, ⌘K, ⌘B 를 듣는다', async ({ browser, baseURL }) => {
 	const context = await browser.newContext({ baseURL, viewport: WIDE });
 	try {

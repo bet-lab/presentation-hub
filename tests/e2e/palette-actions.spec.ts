@@ -45,4 +45,10 @@ test('팔레트의 새 덱은 어느 화면에서나 덱 목록의 새 덱 창�
 		await page.goBack();
 		await expect(page).toHaveURL((url) => url.pathname === path);
 	}
+
+	await page.keyboard.press('ControlOrMeta+k');
+	await expect(search).toBeFocused();
+	await page.keyboard.type('최종본');
+	await palette.getByRole('option', { name: '최종본 목록' }).click();
+	await expect(page).toHaveURL(site.url + '/decks/finals');
 });

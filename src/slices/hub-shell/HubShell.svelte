@@ -109,7 +109,7 @@
 >
 	<!-- 문서의 첫 초점이다. 키보드로 왔을 때만 보인다 -->
 	<a href="#content" onclick={(event) => { event.preventDefault(); start?.focus(); }}
-		class="sr-only focus-visible:not-sr-only focus-visible:fixed focus-visible:top-1 focus-visible:left-2 focus-visible:z-20 focus-visible:flex focus-visible:h-8 focus-visible:items-center focus-visible:rounded-md focus-visible:border focus-visible:bg-background focus-visible:px-3 focus-visible:font-medium focus-visible:outline-2 focus-visible:outline-ring">
+		class="sr-only focus-visible:not-sr-only focus-visible:fixed focus-visible:top-1 focus-visible:left-2 focus-visible:z-30 focus-visible:flex focus-visible:h-8 focus-visible:items-center focus-visible:rounded-md focus-visible:border focus-visible:bg-background focus-visible:px-3 focus-visible:font-medium focus-visible:outline-2 focus-visible:outline-ring">
 		본문으로 건너뛰기
 	</a>
 	<ShellKeys {current} bind:paletteOpen bind:tableOpen />

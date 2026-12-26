@@ -1,5 +1,6 @@
 // 명령 팔레트의 「동작」 묶음. 어디로 가는 줄이 아니라 무엇을 하는 줄이다. 팔레트는 받은 차례대로 그리고, 고르면 닫은 뒤 run 을 부른다.
 // 동작을 더하려면 이 목록에 한 줄을 넣거나, 화면이 지은 줄을 틀이 팔레트에 함께 넘긴다.
+import ArchiveIcon from '@lucide/svelte/icons/archive';
 import GitBranchIcon from '@lucide/svelte/icons/git-branch';
 import MoonIcon from '@lucide/svelte/icons/moon';
 import PlusIcon from '@lucide/svelte/icons/plus';
@@ -28,7 +29,7 @@ export type PaletteAction = {
 	run: () => void;
 };
 
-/** 어느 화면에서나 하는 동작. 라이브로 가기는 작업 공간 화면에만 있다 */
+/** 어느 화면에서나 하는 동작. 최종본은 라이브에만 있고, 라이브로 가기는 작업 공간 화면에만 있다 */
 export function shellActions(o: {
 	workspace: ShellWorkspaceJson | null;
 	/** 지금 경로 이름. 맞는 라우트가 없으면 null 이다 */
@@ -41,7 +42,10 @@ export function shellActions(o: {
 	return [
 		{ name: 'new-deck', label: '새 덱', words: ['덱 만들기', '추가'], Icon: PlusIcon, writes: true, run: () => newDeck(workspace, DECKS.route.is(routeId)) },
 		{ name: 'new-experiment', label: '새 실험', words: ['실험 만들기', '브랜치', '추가'], Icon: GitBranchIcon, writes: false, run: o.newExperiment },
-		...(workspace === null ? [] : [{
+		...(workspace === null ? [{
+			name: 'finals', label: '최종본 목록', words: ['보관한 덱', '발표한 모습'], Icon: ArchiveIcon, writes: false,
+			run: () => void goto(resolve('/(hub)/(live)/decks/finals'))
+		}] : [{
 			name: 'live', label: '라이브로 가기', words: ['실험 나가기'], Icon: RadioIcon, writes: false,
 			run: () => void goto(resolve(counterpart().live))
 		}]),
