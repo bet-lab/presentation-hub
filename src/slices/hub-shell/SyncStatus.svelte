@@ -58,7 +58,11 @@
 		visible = Boolean(sync || cleanup);
 	});
 
-	/** The active GET or POST owns the snapshot. Starting a POST supersedes any prior GET. */
+	/**
+	 * The active GET or POST owns the snapshot. Starting a POST supersedes any prior GET.
+	 * 첫 동기화는 매체를 모두 받느라 몇 분씩 걸리고 POST는 회차가 끝나야 답한다. 시한이 지난 POST는 잃은 것이 아니므로 도는 중으로 두고
+	 * 상태를 이어 읽는다.
+	 */
 	async function refresh(method: 'GET' | 'POST' = 'GET') {
 		if (!mounted || unavailable || posting || (method === 'GET' && reading)) return;
 		if (method === 'POST' && retryDisabled) return;
@@ -69,10 +73,14 @@
 		posting = method === 'POST';
 		if (posting) responseLost = false;
 		lastRead = performance.now();
+		const limit = AbortSignal.timeout(10_000);
+		let late = false;
 		try {
-			const next = await requestSyncStatus(url, method, AbortSignal.any([request.signal, AbortSignal.timeout(10_000)]));
+			const next = await requestSyncStatus(url, method, AbortSignal.any([request.signal, limit]));
 			if (request.signal.aborted) return;
 			const focused = document.activeElement;
+			// 응답을 잃은 뒤에 동기화가 끝났으면 그 알림은 지난 일이다.
+			if (next?.sync?.lastSyncedAt !== sync?.lastSyncedAt) responseLost = false;
 			snapshot = next;
 			readFailed = false;
 			unavailable = next === null;
@@ -90,6 +98,11 @@
 			}
 		} catch {
 			if (request.signal.aborted) return;
+			late = method === 'POST' && limit.aborted;
+			if (late) {
+				if (snapshot?.sync) snapshot = { ...snapshot, sync: { ...snapshot.sync, running: true } };
+				return;
+			}
 			readFailed = true;
 			if (method === 'POST') responseLost = true;
 		} finally {
@@ -97,7 +110,7 @@
 				controller = null;
 				reading = false;
 				posting = false;
-				if (method === 'POST' && responseLost) void refresh();
+				if (late || (method === 'POST' && responseLost)) void refresh();
 			}
 		}
 	}

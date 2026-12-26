@@ -114,6 +114,44 @@ test('실패 단계, 최근 상태와 응답 분실을 표시하고 POST를 중�
 	expect(writes).toBe(2);
 });
 
+test('첫 동기화처럼 답이 늦으면 도는 중으로 두고, 잃은 응답의 알림은 그 뒤에 동기화되면 거둔다', async ({ page }) => {
+	const lost = '동기화 요청의 응답을 받지 못했습니다.';
+	const waiting = (running: boolean) => ({ ...snapshot(null), sync: { report: null, lastSyncedAt: null, running } });
+	let reply: object = waiting(false);
+	let answer: 'hang' | 'fail' = 'hang';
+	let reads = 0;
+	// 화면이 답 하나를 기다리는 시한을 줄인다
+	await page.addInitScript(() => {
+		const timeout = AbortSignal.timeout.bind(AbortSignal);
+		AbortSignal.timeout = (ms) => timeout(Math.min(ms, 300));
+	});
+	await page.route(ENDPOINT, (route) => {
+		if (route.request().method() === 'GET') {
+			reads += 1;
+			return route.fulfill({ json: reply });
+		}
+		reply = waiting(answer === 'hang');
+		return answer === 'fail' ? route.abort('failed') : undefined;
+	});
+	await page.goto('/decks');
+	await button(page, '동기화 대기, 동기화 상태').click();
+	const panel = dialog(page);
+	const before = reads;
+	await button(page, '지금 동기화').click();
+	await expect.poll(() => reads).toBeGreaterThan(before);
+	await expect(button(page, '동기화 중')).toBeDisabled();
+	await expect(panel.getByText(lost, { exact: false })).toHaveCount(0);
+
+	reply = waiting(false);
+	await expect(button(page, '지금 동기화')).toBeEnabled();
+	answer = 'fail';
+	await button(page, '지금 동기화').click();
+	await expect(panel.getByText(lost, { exact: false })).toBeVisible();
+	reply = snapshot();
+	await expect(panel.getByRole('heading', { name: '동기화됨' })).toBeVisible();
+	await expect(panel.getByText(lost, { exact: false })).toHaveCount(0);
+});
+
 test('기록 탭을 키보드로 옮겨 다니고 긴 상대 이름을 폭 안에서 읽는다', async ({ page }) => {
 	const name = 'cache/bake/pages/' + 'a'.repeat(190);
 	await page.setViewportSize({ width: 390, height: 844 });

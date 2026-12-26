@@ -426,6 +426,42 @@ it('fetch 실패는 라이브와 추적 ref를 보존한다. 원격 이름이 �
 	]);
 });
 
+it('원격이 거절하거나 닿지 않은 까닭을 정해진 이름으로 서버 로그에 남기고, Git의 글은 싣지 않는다', async () => {
+	const f = await fixture();
+	vi.useFakeTimers({ toFake: ['performance'] });
+	onTestFinished(() => { vi.useRealTimers(); });
+	const log = vi.spyOn(console, 'warn').mockImplementation(() => {});
+	onTestFinished(() => log.mockRestore());
+	// Git 2.x와 OpenSSH가 실제로 적은 글에서 주소만 바꿨다
+	const address = 'https://user:token@secret.invalid/lab.git/';
+	for (const [text, code] of [
+		[`fatal: could not read Username for '${address}': terminal prompts disabled`, 'REMOTE_LOGIN'],
+		[`remote: Invalid username or token.\nfatal: Authentication failed for '${address}'`, 'REMOTE_LOGIN'],
+		[`fatal: unable to access '${address}': The requested URL returned error: 403`, 'REMOTE_LOGIN'],
+		['git@secret.invalid: Permission denied (publickey).\nfatal: Could not read from remote repository.', 'REMOTE_LOGIN'],
+		[`remote: Repository not found.\nfatal: repository '${address}' not found`, 'REMOTE_MISSING'],
+		[`fatal: unable to access '${address}': Could not resolve host: secret.invalid`, 'REMOTE_UNREACHABLE'],
+		[`fatal: unable to access '${address}': Failed to connect to secret.invalid port 443 after 9 ms: Couldn't connect to server`, 'REMOTE_UNREACHABLE'],
+		['ssh: connect to host secret.invalid port 22: Connection refused\nfatal: Could not read from remote repository.', 'REMOTE_UNREACHABLE'],
+		[`fatal: unable to access '${address}': SSL certificate problem: self signed certificate`, 'REMOTE_CERTIFICATE'],
+		['Host key verification failed.\nfatal: Could not read from remote repository.', 'REMOTE_HOST_KEY'],
+		[`fatal: secret.invalid 이 낯선 답을 했다`, 'exit 128']
+	]) {
+		log.mockClear();
+		vi.advanceTimersByTime(60_000);
+		f.inject(`if [ "$3" = ls-remote ]; then printf '%b\\n' ${JSON.stringify(text)} >&2; exit 128; fi`);
+		expect(await f.sync()).toMatchObject({ state: 'stopped', stage: 'fetch', problem: 'fetch' });
+		expect(log.mock.calls.map(([line]) => line)).toEqual([
+			expect.stringMatching(new RegExp(`^\\[content-landing\\] failed: sync · git ls-remote ${code} · \\d+ms`))
+		]);
+	}
+	log.mockClear();
+	f.inject('');
+	f.git('remote', 'set-url', '--add', 'origin', address);
+	expect(await f.sync()).toMatchObject({ stage: 'fetch', problem: 'fetch' });
+	expect(log.mock.calls.map(([line]) => line)).toEqual([expect.stringMatching(/failed: sync · REMOTE_SETTING · /)]);
+});
+
 it('공유 도중의 후속 저장은 다음 명시적 공유까지 보내지 않는다. 낡은 커밋으로는 재실행할 수 없다', async () => {
 	const f = await fixture();
 	const name = 'trial';
