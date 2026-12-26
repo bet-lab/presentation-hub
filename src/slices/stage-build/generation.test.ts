@@ -554,7 +554,7 @@ describe('id 를 열쇠로 둔 표', () => {
 		});
 		expect(screen.generation?.scenes.map((s) => s.id)).toEqual(['__proto__', 'constructor', 'prototype', 'title']);
 		expect(screen.generation?.scenes[0]).toEqual({
-			id: '__proto__', name: '__proto__', variantOf: null, beats: null, previewError: null, comparison: null,
+			id: '__proto__', name: '__proto__', variantOf: null, beats: null, beatDur: 800, previewError: null, comparison: null,
 			js: '/g/0123456789abcdef/scenes/__proto__-b.js',
 			css: ['/g/0123456789abcdef/scenes/__proto__-c.css'],
 			preview: { title: '__proto__' }
@@ -748,7 +748,7 @@ describe('stageScreen', () => {
 		expect(screen.generation?.scenes.map((s) => s.id)).toEqual(['sample-card', 'title']);
 		expect(screen.generation?.player).toBe('/g/0123456789abcdef/player.html');
 		expect(screen.generation?.scenes[1]).toEqual({
-			id: 'title', name: 'title', variantOf: null, beats: null, previewError: null, comparison: null,
+			id: 'title', name: 'title', variantOf: null, beats: null, beatDur: 800, previewError: null, comparison: null,
 			js: '/g/0123456789abcdef/scenes/title-b.js',
 			css: ['/g/0123456789abcdef/scenes/title-c.css'],
 			preview: { title: '제목' }

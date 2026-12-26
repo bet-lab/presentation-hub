@@ -40,7 +40,7 @@ export function stageScreen(current: GenerationsJson, check: CheckPreview): Stag
 		const files = scenes[scene];
 		if (!files) throw new Error(`세대 목록에 장면 파일이 없다: ${scene}`);
 		items.push({
-			id: scene, name: meta.name, variantOf: meta.variantOf, beats: meta.beats,
+			id: scene, name: meta.name, variantOf: meta.variantOf, beats: meta.beats, beatDur: meta.beatDur,
 			js: url(files.js), css: files.css.map(url), preview: props, previewError: error,
 			comparison: comparison(meta, previews, check)
 		});

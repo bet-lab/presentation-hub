@@ -808,7 +808,7 @@ test('미리보기의 테마와 화면비를 고르면 진행도를 그대로 �
 		}).toBe(height);
 		await expect(stage.contentFrame().locator('.ph-stage:not([inert])')).toHaveCSS('height', height + 'px');
 	};
-	await openScenes(page, '/scenes?scene=title', 'title');
+	await openScenes(page, '/scenes?scene=key-question', 'key-question');
 	await expect(theme).toHaveValue('default');
 	await expect(theme.locator('option[value="paper-register"]')).toHaveText('종이 색인');
 	await page.getByRole('slider', { name: '진행도' }).press('End');
@@ -821,7 +821,7 @@ test('미리보기의 테마와 화면비를 고르면 진행도를 그대로 �
 	await wide.click();
 	await expect(wide).toHaveAttribute('aria-pressed', 'true');
 	await looks('paper-register', 800);
-	await expect(page).toHaveURL(/\/scenes\?scene=title&theme=paper-register&ratio=16%3A10$/);
+	await expect(page).toHaveURL(/\/scenes\?scene=key-question&theme=paper-register&ratio=16%3A10$/);
 
 	await sceneItem(page, 'section').click();
 	await expect(stage).toHaveAttribute('data-mounted', 'section');
@@ -839,6 +839,86 @@ test('미리보기의 테마와 화면비를 고르면 진행도를 그대로 �
 	await page.goto('/scenes?scene=section&theme=gone&ratio=4:3');
 	await expect(stage).toHaveAttribute('data-mounted', 'section', { timeout: 45_000 });
 	await looks('default', 720);
+});
+
+test('장면을 이어서 재생하고, 멈추거나 손잡이를 잡으면 그 자리에 선다. 움직임이 없는 장면에는 진행도가 없다', async ({ page }) => {
+	test.setTimeout(60_000);
+	await page.route('**/scenes/*/thumbnail*', (route) => route.fulfill({ path: examplePng }));
+	await page.setViewportSize({ width: 1440, height: 900 });
+	const errors: string[] = [];
+	page.on('pageerror', (error) => errors.push(error.message));
+	const stage = page.getByTestId('scene-player');
+	const slider = page.getByRole('slider', { name: '진행도' });
+	const play = page.getByRole('button', { name: '재생', exact: true });
+	const pause = page.getByRole('button', { name: '멈춤', exact: true });
+	const at = async () => Number(await stage.getAttribute('data-progress'));
+
+	await openScenes(page, '/scenes?scene=title', 'title');
+	for (const control of [slider, play, page.getByRole('button', { name: '끝', exact: true })]) await expect(control).toHaveCount(0);
+	const bare = await stage.boundingBox();
+
+	// 멈춤점 다섯을 하나에 900ms 씩 이어서 지난다. 넓은 창에서는 진행도가 있어도 무대가 같은 자리에 있다
+	await sceneItem(page, 'pan-board').click();
+	await expect(stage).toHaveAttribute('data-mounted', 'pan-board');
+	expect((await stage.boundingBox())?.y).toBeCloseTo(bare?.y ?? 0, 0);
+	const started = Date.now();
+	await play.click();
+	await expect.poll(at).toBeGreaterThan(0.2);
+	expect(await at()).toBeLessThan(1);
+	await expect(page.getByText('반영 중')).toHaveCount(0);
+	await expect(play).toBeVisible({ timeout: 15_000 });
+	expect(Date.now() - started).toBeGreaterThan(4300);
+	await expect(stage).toHaveAttribute('data-progress', '1');
+
+	// 끝에서 누르면 처음부터 다시 간다. 멈추면 그 자리에 서고, 다시 누르면 거기서 잇는다
+	await play.click();
+	await expect.poll(at).toBeLessThan(0.5);
+	await expect.poll(at).toBeGreaterThan(0.1);
+	// Safari 는 마우스로 누른 단추에 초점을 옮기지 않으므로 초점은 키보드로 본다
+	await pause.press('Enter');
+	await expect(play).toBeFocused();
+	const held = await at();
+	await page.waitForTimeout(300);
+	expect(await at()).toBe(held);
+	await play.press('Enter');
+	await expect.poll(at).toBeGreaterThan(held);
+	expect(await at()).toBeLessThan(1);
+
+	// 손잡이를 옮기면 재생이 그 자리를 밀어내지 않는다
+	await slider.press('Home');
+	await expect(play).toBeVisible();
+	await page.waitForTimeout(300);
+	expect(await at()).toBe(0);
+
+	// 재생하는 동안 다른 장면을 고르면 그 장면은 처음에 서 있다. 화면을 떠나도 오류가 없다
+	await play.click();
+	await expect.poll(at).toBeGreaterThan(0.05);
+	await sceneItem(page, 'key-question').click();
+	await expect(stage).toHaveAttribute('data-mounted', 'key-question');
+	await expect(play).toBeVisible();
+	await page.waitForTimeout(300);
+	expect(await at()).toBe(0);
+	await play.click();
+	await expect.poll(at).toBeGreaterThan(0.05);
+	await page.locator('a[data-shell-item="decks"]:visible').first().click();
+	await expect(page).toHaveURL(/\/decks/);
+	await page.waitForTimeout(300);
+	expect(errors).toEqual([]);
+});
+
+test('움직임을 줄이라는 설정에서는 재생이 멈춤점의 모습만 차례로 보인다', async ({ page }) => {
+	await page.emulateMedia({ reducedMotion: 'reduce' });
+	await page.route('**/scenes/*/thumbnail*', (route) => route.fulfill({ path: examplePng }));
+	await openScenes(page, '/scenes?scene=pan-board', 'pan-board');
+	const stage = page.getByTestId('scene-player');
+	await stage.evaluate((frame) => {
+		const seen: string[] = [];
+		Object.assign(window, { seen });
+		new MutationObserver(() => { seen.push(frame.dataset.progress ?? ''); }).observe(frame, { attributeFilter: ['data-progress'] });
+	});
+	await page.getByRole('button', { name: '재생', exact: true }).click();
+	await expect(stage).toHaveAttribute('data-progress', '1', { timeout: 15_000 });
+	expect(await page.evaluate(() => Reflect.get(window, 'seen'))).toEqual(['0.2', '0.4', '0.6', '0.8', '1']);
 });
 
 test('주소의 scene 이 목록에 없는 id 면 첫 장면을 고른다', async ({ page }) => {

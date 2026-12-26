@@ -129,6 +129,8 @@ export type ScreenSceneJson = {
 	name: string;
 	variantOf: string | null;
 	beats: number[] | null;
+	/** 멈춤점 하나를 지나는 데 걸리는 시간(ms) */
+	beatDur: number;
 	js: string;
 	css: string[];
 	preview: unknown;

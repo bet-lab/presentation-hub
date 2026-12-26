@@ -51,7 +51,7 @@ test.beforeAll(async () => {
 		const dir = join(content.root, 'scenes', id);
 		await mkdir(dir);
 		await writeFile(join(dir, 'scene.ts'), definition.replace("id: 'sample-card',",
-			`id: '${id}', ${id === original ? '' : "variantOf: 'report',"}`).replace("name: '카드'", `name: '${id}'`));
+			`id: '${id}', beats: [1], ${id === original ? '' : "variantOf: 'report',"}`).replace("name: '카드'", `name: '${id}'`));
 		await writeFile(join(dir, 'preview.json'), JSON.stringify({ title: id }));
 		await writeFile(join(dir, 'mount.ts'), body);
 	}
@@ -116,13 +116,13 @@ test('직접 조작 무대에서 진행도 손잡이를 놓은 뒤 포인터만 
 	const stage = await left.boundingBox();
 	if (!thumb || !stage) throw new Error('손잡이나 무대가 보이지 않는다');
 	const y = thumb.y + thumb.height / 2;
-	const x = stage.x + stage.width / 2;
+	const x = thumb.x + 60;
 	await page.mouse.move(thumb.x + thumb.width / 2, y);
 	await page.mouse.down();
 	await page.mouse.move(x, y, { steps: 4 });
 	const midway = Number(await slider.getAttribute('aria-valuenow'));
 	await page.mouse.move(x, stage.y + 30, { steps: 6 });
-	await page.mouse.move(x + stage.width * 0.3, stage.y + 30, { steps: 6 });
+	await page.mouse.move(x + 60, stage.y + 30, { steps: 6 });
 	await page.mouse.up();
 	const released = await slider.getAttribute('aria-valuenow');
 	expect(Number(released)).toBeGreaterThan(midway);

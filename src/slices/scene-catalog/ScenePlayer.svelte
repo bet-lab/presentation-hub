@@ -9,12 +9,14 @@
 	import { framePlayer, playerDocumentOf, type PlayerDocumentJson } from './player-frame.wire.ts';
 	import { startPreview, type Preview, type PreviewState, type PreviewStatus } from './preview.client.ts';
 
-	let { generation, scene, look, label, progress, onPreview, direct = $bindable(), status = $bindable() }: {
+	let { generation, scene, look, label, progress, playing, onPreview, direct = $bindable(), status = $bindable() }: {
 		generation: NonNullable<SceneScreenJson['generation']>;
 		scene: ScreenSceneJson;
 		look: PreviewLookJson;
 		label: string;
 		progress: number;
+		/** 이어서 재생하는 중. 프레임마다 바뀌는 확인 값은 적지 않는다 */
+		playing: boolean;
 		onPreview: () => void;
 		direct: string | null;
 		status: PreviewStatus;
@@ -78,7 +80,7 @@
 	});
 
 	$effect(() => {
-		status = blocked ? 'blocked' : pending ? 'waiting' : 'ready';
+		status = failure !== null || slow ? 'failed' : feedback.notice !== null ? 'noticed' : drawn === null ? 'loading' : pending ? 'waiting' : 'ready';
 	});
 
 	// 실패한 CSS 주소는 같은 문서에서 다시 읽지 않는다. 응답 없는 문서도 다른 장면에 넘기지 않는다.
@@ -238,10 +240,10 @@
 		{/key}
 		{#if drawn === null && !retryAbove}
 			<p role="status" class="mt-2 text-2xs text-muted-foreground">장면 준비 중</p>
-		{:else if drawn !== null && failure === null && (pending || feedback.notice)}
+		{:else if drawn !== null && failure === null && ((pending && (!playing || slow)) || feedback.notice)}
 			<div class="mt-2 flex flex-wrap items-center justify-between gap-field text-2xs">
 				<div id={messageId} role="status" class="min-w-0 wrap-anywhere" class:text-muted-foreground={!blocked}>
-					{#if pending}
+					{#if pending && (!playing || slow)}
 						<p>{percent(progress)} {slow ? '반영 지연' : '반영 중'} · 마지막 확인 {percent(drawn)}</p>
 					{/if}
 					{#if feedback.notice}<p>{feedback.notice}</p>{/if}

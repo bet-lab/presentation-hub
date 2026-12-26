@@ -8,8 +8,11 @@ export type Preview = {
 	close(): void;
 };
 
-/** 두 무대에서 함께 확인할 상태. */
-export type PreviewStatus = 'waiting' | 'blocked' | 'ready';
+/**
+ * 두 무대에서 함께 확인할 상태. loading 은 장면을 올리는 중, waiting 은 보낸 진행도의 답을 기다리는 중, noticed 는 그렸지만 테마나 글꼴이
+ * 대체된 것이고, failed 는 그리지 못했거나 답이 없는 것이다.
+ */
+export type PreviewStatus = 'loading' | 'waiting' | 'noticed' | 'failed' | 'ready';
 
 /** drawn은 마지막으로 확인한 값이다. 같은 값으로 돌아와도 지금 보낸 순번에 답이 있어야 갱신이 끝난다. */
 export type PreviewState = {

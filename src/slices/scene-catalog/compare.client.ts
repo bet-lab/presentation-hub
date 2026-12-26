@@ -27,6 +27,6 @@ export function previewScenes(scenes: readonly ScreenSceneJson[], scene: ScreenS
 			: original?.previewError ?? '비교할 원본 미리보기가 없습니다.';
 		return { first: original, second: null, notice };
 	}
-	const { preview, beats, previewError } = original;
-	return { first: original, second: { ...scene, preview, beats, previewError }, notice: null };
+	const { preview, beats, beatDur, previewError } = original;
+	return { first: original, second: { ...scene, preview, beats, beatDur, previewError }, notice: null };
 }

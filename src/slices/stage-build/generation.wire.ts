@@ -689,6 +689,7 @@ export type ScreenSceneJson = {
 	name: string;
 	variantOf: string | null;
 	beats: number[] | null;
+	beatDur: number;
 	js: string;
 	css: string[];
 	preview: unknown;
