@@ -1,9 +1,9 @@
 /** 원격의 주소는 저장소에서 한 번만 읽는다. 오류·명령 인자에 주소나 인증 정보를 싣지 않는다. */
-import { execFile } from 'node:child_process';
+import { execFile, type ExecFileException } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { devNull } from 'node:os';
 import { isAbsolute } from 'node:path';
-import { GIT_BUFFER_LIMIT, gitText, objectPlace } from './git.server.ts';
+import { GIT_BUFFER_LIMIT, gitText, markGitFailure, objectPlace } from './git.server.ts';
 
 // 응답 하나를 기다리는 시한과, 파일을 나를 때 느린 회선에 더 주는 시간(1밀리초에 64바이트, 곧 초당 64 KB)이다.
 const ANSWER_MS = 60_000;
@@ -12,16 +12,38 @@ const BYTES_PER_MS = 64;
 /** 커밋이 아닌 객체를 이 저장소 밖의 폴더에 두고 나를 때의 조건이다. bytes는 시한을 정하는 데만 쓴다. */
 type Freight = { objects: string; bytes: number; signal?: AbortSignal };
 
+/** Git과 ssh가 영어로 적는 까닭과 거기에 붙이는 이름이다. 위에서부터 처음 맞는 것을 쓴다. */
+const causes = [
+	['REMOTE_HOST_KEY', /Host key verification failed/],
+	['REMOTE_CERTIFICATE', /SSL certificate|server certificate verification failed/],
+	// 괄호가 없는 Permission denied는 이 기기의 파일에 쓰지 못한 것이다.
+	['REMOTE_LOGIN', /Authentication failed|could not read (?:Username|Password)|error: 40[13]|Permission denied \(/],
+	['REMOTE_LOGIN', /Permission to \S+ denied|marked as read only|Too many authentication failures/],
+	['REMOTE_MISSING', /Repository not found|repository '.*' not found|does not appear to be a git repository/],
+	['REMOTE_UNREACHABLE', /Could not resolve host|Failed to connect|Connection (?:refused|reset|closed|timed out)|Operation timed out|No route to host|Network is unreachable/]
+] as const;
+
+/** Git의 글에는 주소와 인증 정보가 섞이므로 정해진 이름만 남긴다. 모르는 까닭이면 종료 코드다. */
+function causeOf({ code, killed }: ExecFileException, stderr: Buffer): string | number | undefined {
+	if (typeof code === 'string') return code;
+	if (killed) return 'REMOTE_TIMEOUT';
+	const text = stderr.toString('latin1');
+	return causes.find(([, pattern]) => pattern.test(text))?.[0] ?? code ?? undefined;
+}
+
+/** 글에 주소를 넣지 않아 그대로 보여도 된다. */
+const misconfigured = (message: string) => Object.assign(new Error(message), { code: 'REMOTE_SETTING' });
+
 /** fetch와 push가 다른 곳을 보거나 여러 곳에 쓸 수 있으면 시작하지 않는다. */
 export async function openGitRemote(root: string, name: string) {
-	if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(name)) throw new Error('원격 이름을 확인하세요.');
+	if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(name)) throw misconfigured('원격 이름을 확인하세요.');
 	const read = (args: string[]) => gitText(root, ['remote', 'get-url', ...args, '--all', name]);
 	const url = await read([]).catch(() => null);
 	if (!url || /[\r\n]/.test(url) || url !== await read(['--push']).catch(() => null)) {
-		throw new Error('한 곳을 가리키는 원격이 필요합니다.');
+		throw misconfigured('한 곳을 가리키는 원격이 필요합니다.');
 	}
 	const local = isAbsolute(url) || url.startsWith('file://');
-	if (!local && !/^(?:https:\/\/|ssh:\/\/|[\w.-]+@[\w.-]+:)/.test(url)) throw new Error('지원하지 않는 원격입니다.');
+	if (!local && !/^(?:https:\/\/|ssh:\/\/|[\w.-]+@[\w.-]+:)/.test(url)) throw misconfigured('지원하지 않는 원격입니다.');
 
 	// 이름을 빌려오면 mirror, fetch, pushurl 같은 저장소의 설정이 명시한 ref 밖에도 영향을 줄 수 있다.
 	const alias = 'hub-' + randomUUID();
@@ -39,12 +61,14 @@ export async function openGitRemote(root: string, name: string) {
 	async function run(args: string[], input?: string, freight?: Partial<Freight>): Promise<string> {
 		const place = freight?.objects ? await objectPlace(root, freight.objects) : undefined;
 		return new Promise((resolve, reject) => {
-			const failed = () => reject(new Error('Git 원격 응답을 확인하지 못했습니다.'));
+			const failed = (code?: string | number) =>
+				reject(markGitFailure(Object.assign(new Error('Git 원격 응답을 확인하지 못했습니다.'), { code }), args));
 			const child = execFile('git', ['-c', 'core.hooksPath=' + devNull, ...args], {
 				cwd: root, env: { ...env, ...place }, encoding: 'buffer', maxBuffer: GIT_BUFFER_LIMIT, signal: freight?.signal,
 				timeout: ANSWER_MS + Math.ceil((freight?.bytes ?? 0) / BYTES_PER_MS)
-			}, (error, stdout) => {
-				if (error || broken) return failed();
+			}, (error, stdout, stderr) => {
+				if (error) return failed(causeOf(error, stderr));
+				if (broken) return failed();
 				try {
 					resolve(new TextDecoder('utf-8', { fatal: true }).decode(stdout));
 				} catch {

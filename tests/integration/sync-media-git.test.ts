@@ -318,6 +318,25 @@ it('Git 원격이 받지 않는 크기의 매체가 있으면 올리지 않고 �
 	expect(await bare('for-each-ref', 'refs/hub')).toBe('');
 });
 
+it('커밋은 받았는데 매체에 닿지 못하면 그 까닭의 이름을 서버 로그에 남기고, 주소는 싣지 않는다', async () => {
+	const { open, dir, second, b, base } = await syncService('git');
+	await register(second, b, picture(61).object);
+	await b('push', '-q', 'origin', 'main');
+	const bin = join(dir, 'bin');
+	await mkdir(bin);
+	await writeFile(join(bin, 'git'), `#!/bin/sh
+for arg; do
+	if [ "$arg" = 'refs/hub/media/*' ]; then echo "fatal: Authentication failed for 'https://user:token@secret.invalid/'" >&2; exit 128; fi
+done
+PATH='${process.env.PATH}' exec git "$@"
+`, { mode: 0o755 });
+	vi.stubEnv('PATH', bin + delimiter + process.env.PATH);
+	const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+	onTestFinished(() => warn.mockRestore());
+	expect(await open().run()).toMatchObject({ state: 'stopped', stage: 'download', problem: 'offline', retry: 'next', head: base });
+	expect(warn.mock.calls.map(([line]) => line)).toEqual(['[content-landing] failed: sync · git ls-remote REMOTE_LOGIN']);
+});
+
 it('매체를 올리던 서버를 끄면 전송을 끊고 바로 끝나며, 다시 켠 서버가 남은 것을 마저 올린다', async () => {
 	const { open, dir, first, remote, a, bare, base } = await syncService('git');
 	const drawing = picture(987);
@@ -339,6 +358,8 @@ exec git "\${service#git-}" '${remote}'
 	onTestFinished(() => writeFile(at('open'), ''));
 	await a('remote', 'set-url', 'origin', 'ssh://hub.invalid/local.git');
 
+	const warn = vi.spyOn(console, 'warn');
+	onTestFinished(() => warn.mockRestore());
 	const server = open();
 	const round = server.run();
 	await expect.poll(() => readFile(at('asked')).then(() => true, () => false), { timeout: 40_000 }).toBe(true);
@@ -347,6 +368,8 @@ exec git "\${service#git-}" '${remote}'
 	// 끊지 않으면 전송 하나의 시한인 60초를 기다린다.
 	expect(Date.now() - began).toBeLessThan(30_000);
 	expect(await round).toMatchObject({ state: 'unpublished', stage: 'upload', head: tip });
+	// 스스로 끊은 것은 실패로 적지 않는다.
+	expect(warn.mock.calls.flat().filter((line) => String(line).includes('failed: sync'))).toEqual([]);
 	expect((await bare('rev-parse', 'main')).trim()).toBe(base);
 
 	await writeFile(at('open'), '');

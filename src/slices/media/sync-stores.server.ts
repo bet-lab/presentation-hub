@@ -18,10 +18,13 @@ export function transferProblem(error: unknown) {
 	return error instanceof MediaTooLarge ? 'oversize' : 'transfer';
 }
 
-/** 서버 로그에 적을 까닭이다. 파일 시스템이나 Git 명령의 오류문에는 기기 경로가 들어 있어 코드만 적는다. */
+/**
+ * 서버 로그와 명령에 적을 까닭이다. 파일 시스템이나 Git 명령의 오류문에는 기기 경로가 들어 있어 코드만 적는다. 원격 설정이 틀렸다는 글은
+ * 허브가 지은 것이라 그대로 보인다.
+ */
 export function transferReason(error: unknown): string {
-	if (error instanceof Error && !('code' in error)) return error.message;
 	const code = error instanceof Error && 'code' in error ? error.code : null;
+	if (error instanceof Error && (!('code' in error) || code === 'REMOTE_SETTING')) return error.message;
 	return typeof code === 'string' || typeof code === 'number' ? `매체를 나르지 못했습니다. (${code})` : '매체를 나르지 못했습니다.';
 }
 
