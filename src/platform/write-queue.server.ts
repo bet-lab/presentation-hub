@@ -6,6 +6,10 @@ type Turn = { active: boolean; pending?: Promise<void> };
 
 const running = new AsyncLocalStorage<Turn>();
 let tail = Promise.resolve();
+let started = 0;
+
+/** 지금까지 시작한 차례의 수다. 두 차례 사이에 다른 일이 끼었는지 가린다. */
+export const queueTurn = () => started;
 
 /**
  * 한 요청에서 필요한 작업은 job 안에서 순서대로 기다린다. 자신을 뒤에 줄 세워 기다리면 끝나지 않는다.
@@ -17,6 +21,7 @@ export async function inWriteQueue<T>(job: () => Promise<T>, unwanted?: AbortSig
 	const entry: Turn = { active: true };
 	const result = tail.then(() => {
 		unwanted?.throwIfAborted();
+		started++;
 		return running.run(entry, job);
 	});
 	tail = result.then(finish, finish);

@@ -15,6 +15,7 @@
 -->
 <script lang="ts">
 	import CheckIcon from '@lucide/svelte/icons/check';
+	import LoaderCircleIcon from '@lucide/svelte/icons/loader-circle';
 	import ChevronsUpDownIcon from '@lucide/svelte/icons/chevrons-up-down';
 	import Columns2Icon from '@lucide/svelte/icons/columns-2';
 	import GitBranchIcon from '@lucide/svelte/icons/git-branch';
@@ -25,6 +26,7 @@
 	import ExperimentDialog from './ExperimentDialog.svelte';
 	import type { ExperimentMode } from './experiment.wire.ts';
 	import { resolve } from '$app/paths';
+	import { navigating } from '$app/state';
 	import { counterpart } from './counterpart.svelte.ts';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as DropdownMenu from '$hub-ui/ui/dropdown-menu/index.ts';
@@ -50,8 +52,12 @@
 	const LIVE = '라이브';
 	const there = $derived(counterpart());
 	const EXPERIMENT = '실험 ·';
+	const here = $derived(workspace?.name ?? null);
+	/** 옮겨 가는 곳. 처음 여는 실험은 준비에 몇 초가 걸릴 수 있어, 도착하기 전에 단추가 먼저 갈 곳을 적고 도는 표시를 둔다 */
+	const place = $derived(navigating.to ? (navigating.to.params?.name ?? null) : here);
+	const moving = $derived(place !== here);
 	/** 단추의 글. 이름만 적으면 그것이 실험인지 알 수 없어 앞에 실험이라고 적는다 */
-	const label = $derived(workspace === null ? LIVE : `${EXPERIMENT} ${workspace.name}`);
+	const label = $derived(place === null ? LIVE : `${EXPERIMENT} ${place}`);
 
 	// 줄의 체크 자리는 지금 있는 곳이 아니어도 비워 두어 글의 왼쪽 끝을 맞춘다
 	const CHECK = 'mt-0.5 self-start';
@@ -123,19 +129,23 @@
 				bind:ref={trigger}
 				variant="outline"
 				size="sm"
-				class="touch-target {workspace === null ? 'max-w-48 min-w-0' : 'max-w-56 shrink-0'} {alignEnd ? 'ml-auto' : ''}"
+				class="touch-target {place === null ? 'max-w-48 min-w-0' : 'max-w-56 shrink-0'} {alignEnd ? 'ml-auto' : ''}"
 				title={label}
 				aria-label={`${label}, 실험 고르기`}
 				data-early="workspace"
 				data-testid="workspace-menu"
 			>
-				{#if workspace === null}
+				{#if place === null}
 					<span class="min-w-0 truncate">{LIVE}</span>
 				{:else}
 					<span class="shrink-0 text-muted-foreground">{EXPERIMENT}</span>
-					<span class="min-w-0 truncate" data-testid="workspace-name">{workspace.name}</span>
+					<span class="min-w-0 truncate" data-testid={moving ? 'workspace-going' : 'workspace-name'}>{place}</span>
 				{/if}
-				<ChevronsUpDownIcon data-icon="inline-end" class="text-muted-foreground" aria-hidden="true" />
+				{#if moving}
+					<LoaderCircleIcon data-icon="inline-end" class="text-muted-foreground motion-safe:animate-spin" aria-hidden="true" data-testid="workspace-moving" />
+				{:else}
+					<ChevronsUpDownIcon data-icon="inline-end" class="text-muted-foreground" aria-hidden="true" />
+				{/if}
 			</Button>
 		{/snippet}
 	</DropdownMenu.Trigger>

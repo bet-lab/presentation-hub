@@ -870,6 +870,23 @@ test('작업 공간 메뉴에서 다른 작업 공간을 고르면 문서를 다
 		]);
 });
 
+test('실험을 여는 데 오래 걸리면 고르자마자 단추가 갈 곳의 이름과 도는 표시를 보이고, 도착하면 걷는다', async ({ page }) => {
+	const held = Promise.withResolvers<void>();
+	await page.route('**/w/other/decks/__data.json**', async (route) => {
+		await held.promise;
+		await route.continue();
+	});
+	await open(page, `${site.hub.url}/decks`);
+	await openMenu(page);
+	await workspaceItem(page, 'other').click();
+	await expect(page.getByTestId('workspace-moving')).toBeVisible();
+	await expect(menuButton(page)).toContainText('other');
+	await expect(page).toHaveURL(`${site.hub.url}/decks`);
+	held.resolve();
+	await expect(workspaceName(page)).toHaveText('other', { timeout: WAIT });
+	await expect(page.getByTestId('workspace-moving')).toHaveCount(0);
+});
+
 test('작업 공간 목록이 늦게 와도 메뉴에서 누를 수 있는 줄은 자리가 바뀌지 않는다', async ({ page }) => {
 	await page.setViewportSize(WIDE);
 	await open(page, `${site.hub.url}/w/draft/decks`);

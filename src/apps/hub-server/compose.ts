@@ -15,7 +15,7 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { error } from '@sveltejs/kit';
 import { createNotifier } from '../../platform/notify.server.ts';
-import { autoSaveDelay, cleanupSettings, liveBakeSettings, readHubSettings, warmsSaves } from '../../platform/settings.server.ts';
+import { autoSaveDelay, cleanupSettings, liveBakeSettings, readHubSettings, warmsUp } from '../../platform/settings.server.ts';
 import { createWriteService, guardWorkspaceBuild, writeSettings } from '../../slices/content-landing/index.server.ts';
 import { captureMedia } from '../../platform/capture-server.server.ts';
 import { createBakeVerifier, createThumbnails, type ReadThumbnail } from '../../slices/capture/index.server.ts';
@@ -68,6 +68,7 @@ import {
 } from '../../slices/stage-build/index.server.ts';
 import {
 	createWorkspaceGate,
+	warmRecent,
 	listWorkspaces,
 	listWorkspacesForBrowser,
 	readCheckout,
@@ -371,7 +372,9 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		verified: shelf.verified,
 		verifier: createBakeVerifier(settings.captureEngine)
 	}));
-	writeCheck.warmAfter(warmsSaves(env), () => live.read((active) => active.generations.current()));
+	const firstBuild = () => live.read((active) => active.generations.current());
+	writeCheck.warmAfter(warmsUp(env), firstBuild);
+	void warmRecent({ on: warmsUp(env), contentRoot, limit: settings.watchLimit, after: firstBuild }, gate, pool.current);
 	// 시작 복구를 먼저 기다리고, 세대와 실제 덱·관계 파일을 함께 읽는 구간만 반영과 직렬화한다.
 	const read = <T>(use: (snapshot: GenerationsJson, input: DocumentInput) => Promise<T>) =>
 		live.read((active) => active.read((snapshot) => use(snapshot, active.documentInput)));
