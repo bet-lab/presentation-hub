@@ -28,6 +28,10 @@ const COVERS = '^(127\\.0\\.0\\.1|0\\.0\\.0\\.0(%[a-z0-9]+)?|\\[::ffff:127\\.0\\
 const SS = `
 case "$*" in "-ltnH sport = :"* | "-ltnpH src 127.0.0.1 and sport = :"*) ;; *) exit 2 ;; esac
 [ "\${SS-1}" = 1 ] || exit 1
+case "$*" in
+"-ltnH "*18002) [ ! -f "$HOME/ss-fails" ] || exit 1 ;;
+"-ltnpH "*) [ "\${SS_PIDS-1}" = 1 ] || exit 1 ;;
+esac
 {
 	cat "$HOME/ports" 2>/dev/null
 	if [ -f "$HOME/running" ] && ! grep -qE '${COVERS}' "$HOME/ports" 2>/dev/null; then
@@ -61,7 +65,7 @@ daemon-reload) if [ -f "$file" ] && [ "\${READS_CONFIG-1}" = 1 ]; then cp "$file
 "show ${UNIT} -p LoadState --value") if [ -f "$HOME/loaded" ]; then echo loaded; else echo not-found; fi ;;
 "show ${UNIT} -p FragmentPath --value") if [ -f "$HOME/loaded" ]; then echo "\${FRAGMENT-$file}"; fi ;;
 "show ${UNIT} -p ActiveState --value") if [ -f "$HOME/running" ]; then echo active; else echo inactive; fi ;;
-"show ${UNIT} -p MainPID --value") if [ -f "$HOME/running" ]; then echo 123; else echo 0; fi ;;
+"show ${UNIT} -p MainPID --value") [ "\${SHOW_PID-1}" = 1 ] || exit 1; if [ -f "$HOME/running" ]; then echo 123; else echo 0; fi ;;
 *) echo "예상 밖의 systemctl 인자: $*" >&2; exit 2 ;;
 esac`;
 
@@ -357,7 +361,8 @@ describe('Linux 서비스 틀과 설치 스크립트', () => {
 		env.CURL = '0';
 		const r = install();
 		expect(r.status).toBe(1);
-		expect(r.stderr).toContain(`${TARGET} 에서 답하지 않는다. 서비스는 올라가 있다. 걷으려면 uninstall.sh --name probe`);
+		expect(r.stderr).toContain(`${TARGET} 에서 답하지 않는다`);
+		expect(r.stderr).toContain('서비스는 올라가 있다. 걷으려면 uninstall.sh --name probe');
 		expect(await changes()).toEqual([]);
 	});
 
@@ -480,20 +485,49 @@ describe('Linux 서비스 틀과 설치 스크립트', () => {
 		expect(await changes()).toEqual([]);
 	});
 
+	// 셋째 칸은 서비스를 띄운 순간에, 넷째 칸은 그 뒤 Serve 를 읽는 순간에 일어나는 일이다
 	it.each([
-		['sudo 를 쓸 수 없게 되어', 'touch "$HOME/sudo-denied"'],
-		['Serve 상태를 읽지 못해', 'rm -f "$STATUS"'],
-		['다른 사람이 HTTPS 포트를 이어', 'cp "$HOME/taken.json" "$STATUS"']
-	])('띄운 뒤 %s 멈출 때도, 그사이 다른 프로그램이 --port 를 차지했으면 서비스를 내린다', async (_why, event) => {
+		['sudo 를 쓸 수 없게 되어', 'sudo 로 Serve 를 바꿀 수 없다', 'touch "$HOME/sudo-denied"; echo 0.0.0.0:18001 > "$HOME/ports"', ''],
+		['Serve 상태를 읽지 못해', 'Serve 상태를 읽지 못했다', '', 'exit 1'],
+		['Serve 상태를 알아보지 못해', 'Serve 상태를 알아보지 못했다', '', 'echo "{"'],
+		['다른 사람이 HTTPS 포트를 이어', 'HTTPS 포트 18002 를 이미 다른 대상이 쓴다', 'cp "$HOME/taken.json" "$STATUS"', ''],
+		['HTTPS 포트를 듣는 곳을 읽지 못해', '듣는 포트를 읽지 못했다. 18002', 'touch "$HOME/ss-fails"', '']
+	])('띄운 뒤 %s 멈출 때도, 그사이 다른 프로그램이 --port 를 차지했으면 서비스를 내린다', async (_why, message, atStart, atRead) => {
 		const { ts, env, install, during, changes } = await installation();
 		env.STATUS = join(dirname(ts.bin), 'status.json');
 		await writeFile(join(ts.home, 'taken.json'), JSON.stringify(serving(18002, 'http://127.0.0.1:3000')));
-		await writeFile(ts.bin, (await readFile(ts.bin, 'utf8')) + '[ -f "$here/status.json" ]\n');
-		await during('start', event + '; echo 0.0.0.0:18001 > "$HOME/ports"');
+		await writeFile(ts.bin, (await readFile(ts.bin, 'utf8')) +
+			`if [ "$1 $2 $3" = "serve status --json" ] && [ -f "$HOME/running" ]; then echo 0.0.0.0:18001 > "$HOME/ports"; ${atRead}\nfi\n`);
+		await during('start', atStart);
 		const r = install('--serve-sudo');
 		expect(r.status).toBe(1);
+		expect(r.stderr).toContain(message);
 		expect(r.stderr).toContain('다른 프로그램이 이미 쓰는 포트다: 127.0.0.1:18001. 그 포트를 두고 겨루지 않게 서비스를 내렸다');
 		expect((await readdir(ts.home)).filter((entry) => ['loaded', 'enabled', 'running'].includes(entry))).toEqual([]);
+		expect(await changes()).toEqual([]);
+	});
+
+	it('Serve 에 이은 뒤 다른 프로그램이 --port 를 차지하면 성공으로 끝내지 않고, 그 프로그램이 테일넷에 열렸다고 알린다', async () => {
+		const { ts, install, changes } = await installation();
+		await fakeCommands(dirname(ts.bin), { curl: 'case "$*" in *https://*) echo 0.0.0.0:18001 > "$HOME/ports" ;; esac; echo 200' });
+		const r = install();
+		expect(r.status).toBe(1);
+		expect(r.stderr).toContain('서비스를 내렸다. 지금 HTTPS 포트 18002 로 그 프로그램이 테일넷에 열려 있다. uninstall.sh --name probe 로 걷고');
+		expect(await readdir(ts.home)).not.toContain('running');
+		expect(await changes()).toEqual([`serve --bg --https=18002 ${TARGET}`]);
+	});
+
+	it.each([
+		['듣는 프로세스를', { SS_PIDS: '0' }],
+		['서비스의 pid 를', { SHOW_PID: '0' }]
+	])('%s 읽지 못한 것만으로는 다른 프로그램이 포트를 차지했다고 보지 않고, 서비스를 내리지 않는다', async (_what, broken) => {
+		const { ts, env, install, changes } = await installation();
+		Object.assign(env, broken);
+		const r = install();
+		expect(r.status).toBe(1);
+		expect(r.stderr).toContain('서비스는 올라가 있다');
+		expect(r.stderr).not.toContain('다른 프로그램이 이미 쓰는 포트다');
+		expect(await readdir(ts.home)).toContain('running');
 		expect(await changes()).toEqual([]);
 	});
 
@@ -547,10 +581,44 @@ describe('Linux 서비스 틀과 설치 스크립트', () => {
 		await during('start', await reservation({ ...status as object, AllowFunnel: { ['hub.example.test:' + port]: true } }));
 		const r = install();
 		expect(r.status).toBe(1);
-		expect(r.stderr).toContain('인터넷에 열리지 않게 서비스를 내렸다');
+		expect(r.stderr).toContain(`허브가 인터넷에 열려 있어(HTTPS 포트 ${port}) 서비스를 내렸다`);
 		expect((await readdir(ts.home)).filter((entry) => ['loaded', 'enabled', 'running'].includes(entry))).toEqual([]);
 		await expect(stat(unit)).rejects.toMatchObject({ code: 'ENOENT' });
 		expect(await changes()).toEqual([]);
+	});
+
+	it.each([
+		['sudo 를 쓸 수 없게 되어', 'touch "$HOME/sudo-denied"', '1'],
+		['서비스가 답하지 않아', ':', '0']
+	])('띄운 뒤 %s 멈출 때도, 그사이 인터넷에 열렸으면 서비스를 내린다', async (_why, event, answers) => {
+		const { ts, env, install, during, reservation, changes } = await installation();
+		env.CURL = answers;
+		await during('start', event + '; ' + await reservation({ ...elsewhere as object, AllowFunnel: { 'hub.example.test:8443': true } }));
+		const r = install('--serve-sudo');
+		expect(r.status).toBe(1);
+		expect(r.stderr).toContain('허브가 인터넷에 열려 있어(HTTPS 포트 8443) 서비스를 내렸다');
+		expect((await readdir(ts.home)).filter((entry) => ['loaded', 'enabled', 'running'].includes(entry))).toEqual([]);
+		expect(await changes()).toEqual([]);
+	});
+
+	it.each([
+		['HTTPS', serving(8443, 'http://127.0.0.1:80')],
+		['TCP', { TCP: { 8443: { TCPForward: '127.0.0.1:80' } } }]
+	])('주소에서 줄여 쓰는 80번 포트로 이어지는 항목도 알아본다(%s)', async (kind, status) => {
+		const { install, changes } = await installation(status);
+		const r = install('--port', '80');
+		expect(r.status).toBe(1);
+		expect(r.stderr).toContain(`127.0.0.1:80 로 이어지는 Serve 항목이 이미 있다(${kind} 포트 8443)`);
+		expect(await changes()).toEqual([]);
+	});
+
+	it('다시 설치하는 사이에 누가 이 허브로 항목을 더 이으면 그것도 한 번 알린다', async () => {
+		const { ts, install, during, reservation } = await installation(serving(18002, TARGET));
+		await writeRecord('linux', ts.home, { port: 18001, httpsPort: 18002, serveOwned: true });
+		await during('build', await reservation(both(serving(18002, TARGET), elsewhere)));
+		const r = install();
+		expect(r.status, r.stderr).toBe(0);
+		expect(r.stderr.match(/이 허브로 이어지는 Serve 항목이 더 있다\(HTTPS 포트 8443\)/g)).toHaveLength(1);
 	});
 
 	it('다른 기기의 같은 포트로 이어지는 항목은 막지 않는다', async () => {
@@ -576,6 +644,17 @@ describe('Linux 서비스 틀과 설치 스크립트', () => {
 		expect(r.stderr).toContain('이 설치가 만든 항목이 아니어서 걷을 때도 그대로 둔다');
 		expect(uninstall().status).toBe(0);
 		expect(await changes()).toEqual([]);
+
+		// 다시 설치가 중간에 실패해 기록을 끝까지 쓰지 못했어도 같다. 모의 실행은 기록을 바꾸지 않는다
+		const broken = await installation();
+		await writeRecord('linux', broken.ts.home, { port: 18001, httpsPort: 18002, serveOwned: true });
+		expect(broken.install('--dry-run').status).toBe(0);
+		expect(JSON.parse(await readFile(join(broken.state, 'service.json'), 'utf8'))).toMatchObject({ serveOwned: true });
+		await broken.during('build', await broken.reservation(serving(18002, TARGET)));
+		broken.env.CURL = '0';
+		expect(broken.install().status).toBe(1);
+		expect(broken.uninstall().status).toBe(0);
+		expect(await broken.changes()).toEqual([]);
 	});
 
 	it('Serve 에 더한 직후 설치가 끊겨도, 다시 설치하고 걷을 때 그 항목을 제 것으로 안다', async () => {
@@ -719,6 +798,7 @@ esac
 		const failed = restart.install();
 		expect(failed.status).toBe(1);
 		expect(failed.stderr).toContain('서비스를 띄우지 못했다');
+		expect(failed.stderr).not.toContain('서비스는 올라가 있다');
 		expect(failed.stderr).toContain('uninstall.sh --name probe');
 
 		const unread = await installation();

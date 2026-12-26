@@ -44,7 +44,7 @@ async function installation(curl = 'echo 200', status: unknown = serving(18002, 
 	await fakeCommands(bin, {
 		uname: 'echo Darwin',
 		plutil: 'if [ "${REJECT_PLIST-}" = 1 ]; then cat "$2" >&2; exit 1; fi',
-		launchctl: 'case "$1" in print) test -f "$HOME/running" || exit 1; echo "pid = 123" ;; bootstrap) touch "$HOME/running" ;; bootout) mv "$HOME/running" "$HOME/stopped" ;; esac',
+		launchctl: 'case "$1" in print) test -f "$HOME/running" || exit 113; echo "pid = 123" ;; bootstrap) touch "$HOME/running" ;; bootout) mv "$HOME/running" "$HOME/stopped" ;; esac',
 		curl,
 		lsof: 'echo 123',
 		// macOS 의 lsof 는 다른 계정의 프로그램을 보이지 않아, 듣는 곳은 netstat 으로 본다
@@ -350,6 +350,44 @@ describe('서비스 틀과 설치 스크립트', () => {
 		expect(r.stderr).toContain('다른 프로그램이 이미 쓰는 포트다: 127.0.0.1:18001');
 		expect(await readdir(ts.home)).toContain('stopped');
 		expect(existsSync(plist)).toBe(false);
+	});
+
+	it('듣는 프로세스를 읽지 못한 것만으로는 서비스를 내리지 않는다', async () => {
+		const { ts, plist, checkout, install } = await installation('echo 200', {});
+		await fakeCommands(dirname(ts.bin), { lsof: 'exit 1', sleep: '' });
+		const r = install(await checkout('hub'));
+		expect(r.status).toBe(1);
+		expect(r.stderr).toContain('이 서비스(pid 123)인지 확인하지 못했다');
+		expect(await readdir(ts.home)).toContain('running');
+		expect(existsSync(plist)).toBe(true);
+	});
+
+	it('로그인한 화면이 없어 launchd 에 그 계정의 자리가 없으면 내릴 서비스도 없는 것으로 보고 걷는다', async () => {
+		const { ts, plist, env, checkout, install } = await installation('echo 200', {});
+		expect(install(await checkout('hub')).status).toBe(0);
+		await fakeCommands(dirname(ts.bin), { sleep: '', launchctl: 'exit 112' });
+		const r = runScript('uninstall.sh', ['--name', 'probe'], env);
+		expect(r.status, r.stderr).toBe(0);
+		expect(existsSync(plist)).toBe(false);
+	});
+
+	it('launchd 가 없다고 답하지 않으면 서비스를 내렸다고 하지 않고 plist 를 남긴다', async () => {
+		const { ts, plist, checkout, install } = await installation('echo 200', {});
+		const open = join(ts.home, 'open.json');
+		await writeFile(open, JSON.stringify({ ...serving(8443, 'http://127.0.0.1:18001') as object, AllowFunnel: { 'hub.example.test:8443': true } }));
+		await fakeCommands(dirname(ts.bin), {
+			sleep: '',
+			launchctl: `case "$1" in
+print) test -f "$HOME/running" || exit 113; exit 5 ;;
+bootstrap) touch "$HOME/running"; cp '${open}' '${join(dirname(ts.bin), 'status.json')}' ;;
+*) exit 5 ;;
+esac`
+		});
+		const r = install(await checkout('hub'));
+		expect(r.status).toBe(1);
+		expect(r.stderr).toContain('허브가 인터넷에 열려 있는데(HTTPS 포트 8443) 서비스를 내리지 못했다');
+		expect(r.stderr).not.toContain('서비스를 내렸다');
+		expect(existsSync(plist)).toBe(true);
 	});
 
 	it.each([

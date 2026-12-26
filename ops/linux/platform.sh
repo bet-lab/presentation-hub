@@ -50,21 +50,25 @@ check_definition() { systemd-analyze --user --man=no verify "$1"; }
 
 service_start_plan() { printf 'would: systemctl --user enable %s && systemctl --user restart %s\n' "$(unit_of "$name")" "$(unit_of "$name")"; }
 
+# systemd 가 새 정의를 읽게 하고, 읽은 것이 그 정의인지 본다
+service_register() {
+	systemctl --user daemon-reload
+	{ [ "$(systemctl --user show "$(unit_of "$name")" -p LoadState --value)" = loaded ] && own_unit "$(unit_source)"; } ||
+		fail "systemd 가 $definition 을 읽지 않는다. 이 계정의 systemd 가 다른 설정 폴더를 쓰는지 본다(XDG_CONFIG_HOME)"
+}
+
 # 부팅할 때 뜨게 걸고 새 정의로 띄운다. 이미 떠 있으면 내렸다가 띄운다
 service_start() {
 	local unit
 	unit=$(unit_of "$name")
-	systemctl --user daemon-reload
-	{ [ "$(systemctl --user show "$unit" -p LoadState --value)" = loaded ] && own_unit "$(unit_source)"; } ||
-		fail "systemd 가 $definition 을 읽지 않는다. 이 계정의 systemd 가 다른 설정 폴더를 쓰는지 본다(XDG_CONFIG_HOME)"
 	systemctl --user enable "$unit" >/dev/null 2>&1 || fail "부팅할 때 뜨게 걸지 못했다: systemctl --user enable $unit"
-	systemctl --user restart "$unit" || fail "서비스를 띄우지 못했다. uninstall.sh --name $name 으로 걷는다. $(log_hint)"
+	systemctl --user restart "$unit" || fail '서비스를 띄우지 못했다'
 }
 
-# 지금 서비스의 pid. 없으면 빈 값이다(systemd 는 0 으로 답한다)
+# 지금 서비스의 pid. 없으면 빈 값이다(systemd 는 0 으로 답한다). 읽지 못하면 실패한다
 service_pid() {
 	local pid
-	pid=$(systemctl --user show "$(unit_of "$name")" -p MainPID --value 2>/dev/null || true)
+	pid=$(systemctl --user show "$(unit_of "$name")" -p MainPID --value 2>/dev/null) || return 1
 	if [ "$pid" != 0 ]; then printf '%s' "$pid"; fi
 }
 
@@ -80,9 +84,12 @@ listening_addresses() {
 	}'
 }
 
-# 127.0.0.1 의 그 포트를 듣는 프로세스의 pid 를 한 줄에 하나씩 낸다. 다른 계정의 프로세스는 pid 가 보이지 않는다
+# 127.0.0.1 의 그 포트를 듣는 프로세스의 pid 를 한 줄에 하나씩 낸다. 다른 계정의 프로세스는 pid 가 보이지 않는다. 읽지 못하면
+# 실패한다
 listening_pids() {
-	ss -ltnpH "src 127.0.0.1 and sport = :$1" 2>/dev/null | grep -o 'pid=[0-9]*' | cut -d= -f2 | sort -u || true
+	local out
+	out=$(ss -ltnpH "src 127.0.0.1 and sport = :$1" 2>/dev/null) || return 1
+	printf '%s\n' "$out" | grep -o 'pid=[0-9]*' | cut -d= -f2 | sort -u
 }
 
 service_stop_plan() { printf 'would: systemctl --user disable --now %s\n' "$(unit_of "$name")"; }

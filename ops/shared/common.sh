@@ -65,7 +65,7 @@ serve_denied_hint() {
 # `tailscale serve status --json` 을 읽는다($1 은 tailscale). 읽지 못하면 쓰임을 모르는 것이므로 멈춘다
 serve_status() {
 	local out
-	out=$("$1" serve status --json) || fail "Serve 상태를 읽지 못했다(tailscale serve status --json)${left:-. 아무것도 바꾸지 않았다}"
+	out=$("$1" serve status --json) || fail 'Serve 상태를 읽지 못했다(tailscale serve status --json)'
 	printf '%s\n' "$out"
 }
 
@@ -100,13 +100,14 @@ serve_links() {
 		let text = "";
 		process.stdin.setEncoding("utf8").on("data", (s) => (text += s)).on("end", () => {
 			const status = text.trim() === "" ? {} : JSON.parse(text);
-			// 같은 자리를 여러 꼴로 적을 수 있다(localhost, IPv6 로 적은 127.0.0.1). 앞의 프로토콜을 떼고 주소로 읽어 견준다
+			// 같은 자리를 여러 꼴로 적을 수 있다(localhost, IPv6 로 적은 127.0.0.1). 프로토콜을 바꿔 끼워 주소로 읽고 견준다.
+			// http 로 읽으면 80번 포트가 빈 값이 된다
 			const hosts = ["localhost", "127.0.0.1", "0.0.0.0", "[::ffff:7f00:1]"];
 			const here = (target) => {
-				const address = "http://" + (target ?? "").replace(/^[a-z][a-z+]*:\/\//i, "");
+				const address = "target://" + (target ?? "").replace(/^[a-z][a-z+]*:\/\//i, "");
 				if (!URL.canParse(address)) return false;
 				const url = new URL(address);
-				return hosts.includes(url.hostname) && url.port === port;
+				return hosts.includes(url.hostname.toLowerCase()) && url.port === port;
 			};
 			const links = new Set();
 			for (const config of [status, ...Object.values(status.Services ?? {}), ...Object.values(status.Foreground ?? {})]) {
