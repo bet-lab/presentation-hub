@@ -47,7 +47,7 @@ export async function connect(site: SyncSite) {
 		const before = await tracking(site);
 		const tips = await advertised(site, git);
 		const main = tips.get('main');
-		if (!main) throw new Error('원격 main이 없습니다.');
+		if (!main) throw Object.assign(new Error('원격 main이 없습니다.'), { code: 'REMOTE_NO_MAIN' });
 		const ids = [...new Set(tips.values())];
 		checkAnchor(site);
 		await git.fetch(ids);

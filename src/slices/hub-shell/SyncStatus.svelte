@@ -30,6 +30,8 @@
 	let posting = $state(false);
 	let readFailed = $state(false);
 	let responseLost = $state(false);
+	// 시한이 지나도록 답이 없는 POST가 있다. 도는지, 끝났는지, 닿지 않았는지는 다음에 읽은 상태로 가린다.
+	let late = $state(false);
 	let open = $state(false);
 	let tab = $state('sync');
 	let title: HTMLElement | null = $state(null);
@@ -45,7 +47,7 @@
 	const sync = $derived(snapshot?.sync);
 	const cleanup = $derived(snapshot?.cleanup);
 	const report = $derived(sync?.report);
-	const running = $derived(posting || sync?.running === true);
+	const running = $derived(posting || (late && !readFailed) || sync?.running === true);
 	const blocked = $derived(snapshot?.writeBlocked === true || reviewAction !== null);
 	const warning = $derived(report?.state === 'stopped' || report?.state === 'unpublished');
 	const label = $derived(report?.state === 'unpublished' ? '올리지 못함'
@@ -60,8 +62,8 @@
 
 	/**
 	 * The active GET or POST owns the snapshot. Starting a POST supersedes any prior GET.
-	 * 첫 동기화는 매체를 모두 받느라 몇 분씩 걸리고 POST는 회차가 끝나야 답한다. 시한이 지난 POST는 잃은 것이 아니므로 도는 중으로 두고
-	 * 상태를 이어 읽는다.
+	 * 첫 동기화는 매체를 모두 받느라 몇 분씩 걸리고 POST는 회차가 끝나야 답한다. 시한이 지났다고 응답을 잃은 것은 아니므로 상태를 이어
+	 * 읽고, 회차가 돌고 있지도 끝나지도 않았을 때만 잃었다고 알린다.
 	 */
 	async function refresh(method: 'GET' | 'POST' = 'GET') {
 		if (!mounted || unavailable || posting || (method === 'GET' && reading)) return;
@@ -74,13 +76,14 @@
 		if (posting) responseLost = false;
 		lastRead = performance.now();
 		const limit = AbortSignal.timeout(10_000);
-		let late = false;
 		try {
 			const next = await requestSyncStatus(url, method, AbortSignal.any([request.signal, limit]));
 			if (request.signal.aborted) return;
 			const focused = document.activeElement;
 			// 응답을 잃은 뒤에 동기화가 끝났으면 그 알림은 지난 일이다.
 			if (next?.sync?.lastSyncedAt !== sync?.lastSyncedAt) responseLost = false;
+			else if (late && !next?.sync?.running) responseLost = true;
+			late = false;
 			snapshot = next;
 			readFailed = false;
 			unavailable = next === null;
@@ -98,9 +101,8 @@
 			}
 		} catch {
 			if (request.signal.aborted) return;
-			late = method === 'POST' && limit.aborted;
-			if (late) {
-				if (snapshot?.sync) snapshot = { ...snapshot, sync: { ...snapshot.sync, running: true } };
+			if (method === 'POST' && limit.aborted) {
+				late = true;
 				return;
 			}
 			readFailed = true;
@@ -110,7 +112,7 @@
 				controller = null;
 				reading = false;
 				posting = false;
-				if (late || (method === 'POST' && responseLost)) void refresh();
+				if (method === 'POST' && (late || responseLost)) void refresh();
 			}
 		}
 	}

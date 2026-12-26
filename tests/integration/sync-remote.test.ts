@@ -439,6 +439,10 @@ it('원격이 거절하거나 닿지 않은 까닭을 정해진 이름으로 서
 		[`remote: Invalid username or token.\nfatal: Authentication failed for '${address}'`, 'REMOTE_LOGIN'],
 		[`fatal: unable to access '${address}': The requested URL returned error: 403`, 'REMOTE_LOGIN'],
 		['git@secret.invalid: Permission denied (publickey).\nfatal: Could not read from remote repository.', 'REMOTE_LOGIN'],
+		['ERROR: Permission to lab/decks.git denied to user.\nfatal: Could not read from remote repository.', 'REMOTE_LOGIN'],
+		['ERROR: The key you are authenticating with has been marked as read only.', 'REMOTE_LOGIN'],
+		['Received disconnect from 192.0.2.1 port 22:2: Too many authentication failures', 'REMOTE_LOGIN'],
+		["fatal: Unable to create temporary file '/기기/경로/.git/objects/pack/tmp_pack_XXXXXX': Permission denied", 'exit 128'],
 		[`remote: Repository not found.\nfatal: repository '${address}' not found`, 'REMOTE_MISSING'],
 		[`fatal: unable to access '${address}': Could not resolve host: secret.invalid`, 'REMOTE_UNREACHABLE'],
 		[`fatal: unable to access '${address}': Failed to connect to secret.invalid port 443 after 9 ms: Couldn't connect to server`, 'REMOTE_UNREACHABLE'],
@@ -457,6 +461,10 @@ it('원격이 거절하거나 닿지 않은 까닭을 정해진 이름으로 서
 	}
 	log.mockClear();
 	f.inject('');
+	f.bare.git('branch', '-m', 'main', 'renamed');
+	expect(await f.sync()).toMatchObject({ stage: 'fetch', problem: 'fetch' });
+	expect(log.mock.calls.map(([line]) => line)).toEqual([expect.stringMatching(/failed: sync · REMOTE_NO_MAIN · /)]);
+	log.mockClear();
 	f.git('remote', 'set-url', '--add', 'origin', address);
 	expect(await f.sync()).toMatchObject({ stage: 'fetch', problem: 'fetch' });
 	expect(log.mock.calls.map(([line]) => line)).toEqual([expect.stringMatching(/failed: sync · REMOTE_SETTING · /)]);

@@ -16,7 +16,9 @@ type Freight = { objects: string; bytes: number; signal?: AbortSignal };
 const causes = [
 	['REMOTE_HOST_KEY', /Host key verification failed/],
 	['REMOTE_CERTIFICATE', /SSL certificate|server certificate verification failed/],
-	['REMOTE_LOGIN', /Authentication failed|could not read (?:Username|Password)|Permission denied|error: 40[13]/],
+	// 괄호가 없는 Permission denied는 이 기기의 파일에 쓰지 못한 것이다.
+	['REMOTE_LOGIN', /Authentication failed|could not read (?:Username|Password)|error: 40[13]|Permission denied \(/],
+	['REMOTE_LOGIN', /Permission to \S+ denied|marked as read only|Too many authentication failures/],
 	['REMOTE_MISSING', /Repository not found|repository '.*' not found|does not appear to be a git repository/],
 	['REMOTE_UNREACHABLE', /Could not resolve host|Failed to connect|Connection (?:refused|reset|closed|timed out)|Operation timed out|No route to host|Network is unreachable/]
 ] as const;
@@ -29,6 +31,7 @@ function causeOf({ code, killed }: ExecFileException, stderr: Buffer): string | 
 	return causes.find(([, pattern]) => pattern.test(text))?.[0] ?? code ?? undefined;
 }
 
+/** 글에 주소를 넣지 않아 그대로 보여도 된다. */
 const misconfigured = (message: string) => Object.assign(new Error(message), { code: 'REMOTE_SETTING' });
 
 /** fetch와 push가 다른 곳을 보거나 여러 곳에 쓸 수 있으면 시작하지 않는다. */
