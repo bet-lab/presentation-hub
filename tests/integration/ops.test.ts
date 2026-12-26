@@ -11,11 +11,14 @@ import { HUB, tempDir } from '../helpers/build.ts';
 import { gitIn } from '../helpers/content-repo.ts';
 import { copyFixtureContent } from '../helpers/content.ts';
 import { startHub } from '../helpers/hub.ts';
+import {
+	fakeCheckout, fakeCommands, fakeEnv, fakeTailscale, runScript as runOps, serving, stateDir, STATUS_FAILS, writeRecord, type Run
+} from '../helpers/ops.ts';
 
-// ops/macos 의 서비스 틀과 설치 스크립트를 launchd·Tailscale 없이 본다(--dry-run 과 가짜 시스템 명령).
+// macOS 의 서비스 틀과 설치 스크립트를 launchd·Tailscale 없이 본다(--dry-run 과 가짜 시스템 명령). 두 운영체제가 함께 쓰는
+// 차례(ops/shared)의 규칙도 여기서 보고, systemd 에 닿는 것은 ops-linux.test.ts 에서 본다.
 // 실제 설치와 재시작은 발표용 Mac 에서 docs/checks/hub-service.md 의 절차로 본다.
 
-const OPS = join(HUB, 'ops', 'macos');
 const SWAP_BUILDER = fileURLToPath(new URL('../helpers/swap-builder.ts', import.meta.url));
 
 const cleanups: (() => unknown)[] = [];
@@ -23,50 +26,7 @@ afterEach(async () => {
 	for (const cleanup of cleanups.splice(0).toReversed()) await cleanup();
 });
 
-/** 가짜 tailscale. serve status --json 에는 status 를 내고(STATUS_FAILS 면 아무것도 내지 않고 1 로 끝난다), 받은 인자를 calls 에 한 줄씩 적는다 */
-const STATUS_FAILS = Symbol('serve status fails');
-async function fakeTailscale(status: unknown): Promise<{ bin: string; home: string; calls(): Promise<string[]> }> {
-	const tmp = await tempDir('ph-ops-');
-	cleanups.push(tmp.cleanup);
-	const bin = join(tmp.dir, 'tailscale');
-	if (status !== STATUS_FAILS) await writeFile(join(tmp.dir, 'status.json'), JSON.stringify(status));
-	await writeFile(
-		bin,
-		[
-			'#!/bin/sh',
-			'if [ -n "${HUB_WRITER_HOOK_PROOF-}" ]; then echo inherited >> "$HOME/exposed"; fi',
-			'here=$(dirname "$0")',
-			'if [ "$1 $2" = "status --json" ]; then echo \'{"Self":{"DNSName":"hub.example.test."}}\'; exit 0; fi',
-			'printf \'%s\\n\' "$*" >> "$here/calls"',
-			status === STATUS_FAILS
-				? 'if [ "$1 $2 $3" = "serve status --json" ]; then echo "no daemon" >&2; exit 1; fi'
-				: 'if [ "$1 $2 $3" = "serve status --json" ]; then cat "$here/status.json"; fi',
-			''
-		].join('\n')
-	);
-	await chmod(bin, 0o755);
-	const home = join(tmp.dir, 'home');
-	await mkdir(home);
-	const calls = async (): Promise<string[]> =>
-		(await readFile(join(tmp.dir, 'calls'), 'utf8').catch(() => '')).split('\n').filter((line) => line !== '');
-	return { bin, home, calls };
-}
-
-type Run = { status: number | null; stdout: string; stderr: string };
-
-function runScript(script: string, args: string[], env: Record<string, string>): Run {
-	const r = spawnSync('bash', [join(OPS, script), ...args], {
-		encoding: 'utf8', env: { ...process.env, HUB_WRITER_HOOK_PROOF: undefined, ...env }, timeout: 60_000
-	});
-	return { status: r.status, stdout: r.stdout, stderr: r.stderr };
-}
-
-/** 설치 스크립트가 상태 폴더에 남기는 설치 기록을 쓴다(이름 probe) */
-async function writeRecord(home: string, values: { port: number; httpsPort: number; serveOwned: boolean }): Promise<void> {
-	const state = join(home, 'Library/Application Support/presentation-hub/probe');
-	await mkdir(state, { recursive: true });
-	await writeFile(join(state, 'service.json'), `${JSON.stringify({ name: 'probe', ...values })}\n`);
-}
+const runScript = (script: string, args: string[], env: Record<string, string>): Run => runOps('macos', script, args, env);
 
 /** 원격 origin 하나를 둔 빈 Git 저장소 */
 async function remoteRepo(root: string): Promise<string> {
@@ -76,41 +36,22 @@ async function remoteRepo(root: string): Promise<string> {
 	return root;
 }
 
-/** 이 허브 하나가 HTTPS 포트에서 대상 하나로 이어진 Serve 상태 */
-const serving = (httpsPort: number, target: string): unknown => ({
-	TCP: { [String(httpsPort)]: { HTTPS: true } },
-	Web: { [`hub.example.test:${httpsPort}`]: { Handlers: { '/': { Proxy: target } } } }
-});
-
 // 빈 홈과 가짜 명령으로 설치와 걷기의 쓰기 경로까지 실행한다. Serve 항목은 설치 전부터 있던 것이다.
 async function installation(curl = 'echo 200') {
 	const ts = await fakeTailscale(serving(18002, 'http://127.0.0.1:18001'));
 	const bin = dirname(ts.bin);
-	const commands = {
+	await fakeCommands(bin, {
 		uname: 'echo Darwin',
 		plutil: 'if [ "${REJECT_PLIST-}" = 1 ]; then cat "$2" >&2; exit 1; fi',
 		launchctl: 'case "$1" in print) test -f "$HOME/running" || exit 1; echo "pid = 123" ;; bootstrap) touch "$HOME/running" ;; bootout) mv "$HOME/running" "$HOME/stopped" ;; esac',
 		curl,
 		lsof: 'echo 123',
 		pnpm: 'test -f build/index.js'
-	};
-	for (const [name, body] of Object.entries(commands)) {
-		const check = 'if [ -n "${HUB_WRITER_HOOK_PROOF-}" ]; then echo inherited >> "$HOME/exposed"; fi';
-		await writeFile(join(bin, name), `#!/bin/sh\n${check}\n${body}\n`, { mode: 0o755 });
-	}
-	const env: Record<string, string> = {
-		HOME: ts.home, PATH: bin + ':' + process.env.PATH, HUB_NODE: process.execPath, HUB_PNPM: join(bin, 'pnpm'), HUB_TAILSCALE: ts.bin
-	};
-	const state = join(ts.home, 'Library/Application Support/presentation-hub/probe');
+	});
+	const env = fakeEnv(ts);
+	const state = stateDir('macos', ts.home);
 	const plist = join(ts.home, 'Library/LaunchAgents/dev.presentation-hub.probe.plist');
-	const checkout = async (name: string) => {
-		const root = join(bin, name);
-		await mkdir(join(root, 'examples/content'), { recursive: true });
-		await mkdir(join(root, 'build'));
-		await writeFile(join(root, 'build/index.js'), '');
-		await writeFile(join(root, '.node-version'), process.versions.node);
-		return root;
-	};
+	const checkout = (name: string): Promise<string> => fakeCheckout(bin, name);
 	const install = (hub: string, ...args: string[]) =>
 		runScript('install.sh', ['--name', 'probe', '--port', '18001', '--https-port', '18002', '--checkout', hub, ...args], env);
 	const check = async (hub: string, expected: string, ...args: string[]) => {
@@ -303,11 +244,14 @@ describe('서비스 틀과 설치 스크립트', () => {
 
 	it('plist 틀을 채우면 RunAtLoad·KeepAlive 가 참이고 ProcessType 이 Interactive, HOST 가 127.0.0.1 이며 리포에 박힌 기기 경로가 없다', async () => {
 		// 리포의 ops 파일에는 기기의 경로와 테일넷 이름을 적지 않는다. 모두 설치할 때 받는다
-		for (const file of await readdir(OPS)) {
-			const text = await readFile(join(OPS, file), 'utf8');
-			expect(text, file).not.toMatch(/\/(Users|home|private|var|Volumes|opt)\/|\.ts\.net\b/);
+		const ops = join(HUB, 'ops');
+		const files = (await readdir(ops, { recursive: true, withFileTypes: true })).filter((entry) => entry.isFile() && entry.name !== 'README.md');
+		expect(new Set(files.map((entry) => entry.parentPath))).toEqual(new Set(['linux', 'macos', 'shared'].map((dir) => join(ops, dir))));
+		for (const { parentPath, name } of files) {
+			const text = await readFile(join(parentPath, name), 'utf8');
+			expect(text, name).not.toMatch(/\/(Users|home|private|var|Volumes|opt)\/|\.ts\.net\b/);
 		}
-		const template = await readFile(join(OPS, 'presentation-hub.plist.template'), 'utf8');
+		const template = await readFile(join(ops, 'macos/presentation-hub.plist.template'), 'utf8');
 		expect(template).not.toMatch(/<string>\//);
 
 		const ts = await fakeTailscale({});
@@ -557,7 +501,7 @@ describe('서비스 틀과 설치 스크립트', () => {
 
 	it('install.sh 는 같은 이름을 다른 포트로 다시 설치하지 않는다', async () => {
 		const ts = await fakeTailscale({});
-		await writeRecord(ts.home, { port: 18001, httpsPort: 18003, serveOwned: true });
+		await writeRecord('macos', ts.home, { port: 18001, httpsPort: 18003, serveOwned: true });
 		const r = runScript('install.sh', ['--name', 'probe', '--port', '18001', '--https-port', '18002', '--dry-run'], {
 			HOME: ts.home,
 			HUB_TAILSCALE: ts.bin
@@ -602,7 +546,7 @@ describe('서비스 틀과 설치 스크립트', () => {
 	});
 
 	it('uninstall.sh 는 설치가 만든 항목이 지금도 이 서비스로 이어질 때만 그 항목 하나를 걷는다', async () => {
-		const record = (home: string, serveOwned = true): Promise<void> => writeRecord(home, { port: 18001, httpsPort: 18002, serveOwned });
+		const record = (home: string, serveOwned = true): Promise<void> => writeRecord('macos', home, { port: 18001, httpsPort: 18002, serveOwned });
 		const ours = await fakeTailscale(serving(18002, 'http://127.0.0.1:18001'));
 		await record(ours.home);
 		const removed = runScript('uninstall.sh', ['--name', 'probe', '--dry-run'], { HOME: ours.home, HUB_TAILSCALE: ours.bin });
@@ -627,7 +571,7 @@ describe('서비스 틀과 설치 스크립트', () => {
 
 		// 이전 판의 기록(serveOwned 가 없다)이면 누가 만들었는지 모르므로 걷지 않는다
 		const legacy = await fakeTailscale(serving(18002, 'http://127.0.0.1:18001'));
-		const legacyState = join(legacy.home, 'Library/Application Support/presentation-hub/probe');
+		const legacyState = stateDir('macos', legacy.home);
 		await mkdir(legacyState, { recursive: true });
 		await writeFile(join(legacyState, 'service.json'), '{"name":"probe","port":18001,"httpsPort":18002}\n');
 		const unknown = runScript('uninstall.sh', ['--name', 'probe', '--dry-run'], { HOME: legacy.home, HUB_TAILSCALE: legacy.bin });
@@ -646,7 +590,7 @@ describe('서비스 틀과 설치 스크립트', () => {
 	it('uninstall.sh 는 같은 이름의 설치가 잠금을 쥐고 있으면 아무것도 바꾸지 않고 멈춘다', async () => {
 		// 첫 설치는 상태 폴더와 잠금을 함께 만든다. 기록이 아직 없어도 걷기가 끼어들지 않아야 한다
 		const ts = await fakeTailscale(serving(18002, 'http://127.0.0.1:18001'));
-		const state = join(ts.home, 'Library/Application Support/presentation-hub/probe');
+		const state = stateDir('macos', ts.home);
 		await mkdir(join(state, '.lock'), { recursive: true });
 		const r = runScript('uninstall.sh', ['--name', 'probe'], { HOME: ts.home, HUB_TAILSCALE: ts.bin });
 		expect(r.status).toBe(1);

@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# install.sh 와 uninstall.sh 가 함께 쓰는 것. 따로 돌리지 않는다(source 한다).
+# 운영체제마다 둔 install.sh 와 uninstall.sh 가 함께 쓰는 것. 따로 돌리지 않는다(source 한다).
 # 이 파일에는 기기의 경로·호스트 이름·포트를 적지 않는다. 모두 설치할 때 받는다.
 
 LABEL_PREFIX=dev.presentation-hub
@@ -9,7 +9,7 @@ fail() {
 	exit 1
 }
 
-# 서비스 이름은 소문자·숫자·하이픈이다. 라벨, 로그 파일, 상태 폴더의 이름이 된다
+# 서비스 이름은 소문자·숫자·하이픈이다. 라벨, 서비스 정의 파일, 상태 폴더의 이름이 된다
 check_name() {
 	case "$1" in
 	'' | -* | *[!a-z0-9-]*) fail "이름은 소문자·숫자·하이픈으로 쓰고 하이픈으로 시작하지 않는다: '$1'" ;;
@@ -27,9 +27,6 @@ check_port() {
 }
 
 label_of() { printf '%s.%s' "$LABEL_PREFIX" "$1"; }
-plist_of() { printf '%s/Library/LaunchAgents/%s.plist' "$HOME" "$(label_of "$1")"; }
-log_of() { printf '%s/Library/Logs/presentation-hub/%s.log' "$HOME" "$1"; }
-state_of() { printf '%s/Library/Application Support/presentation-hub/%s' "$HOME" "$1"; }
 
 # Tailscale CLI. HUB_TAILSCALE 로 바꿔 끼울 수 있다(시험). 없으면 PATH 의 tailscale, 그다음 macOS 앱 안의 CLI 다
 find_tailscale() {
@@ -50,6 +47,19 @@ take_lock() {
 	lock="$1/.lock"
 	mkdir "$lock" 2>/dev/null || fail "같은 이름의 설치나 걷기가 돌고 있다($lock). 돌고 있지 않으면 그 폴더를 지우고 다시 돌린다"
 	trap 'rmdir "${lock:?}" 2>/dev/null || true' EXIT
+}
+
+# 설치 기록 $2 에서 포트 둘과 serveOwned 를 한 줄로 낸다($1 은 쓸 node). serveOwned 가 없으면(이전 판의 기록) unknown 이다
+read_record() {
+	"$1" -e '
+		const s = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+		console.log(String(s.port ?? "-"), String(s.httpsPort ?? "-"), typeof s.serveOwned === "boolean" ? String(s.serveOwned) : "unknown");
+	' "$2"
+}
+
+# Serve 를 바꾸지 못했을 때 붙이는 말. 이미 관리자 권한으로 불렀으면(--serve-sudo) 할 말이 없다
+serve_denied_hint() {
+	if [ "$serve_sudo" = 0 ]; then printf '이 계정에 Serve 를 바꿀 권한이 없으면 --serve-sudo 를 붙여 다시 돌린다. '; fi
 }
 
 # `tailscale serve status --json` 을 읽는다($1 은 tailscale). 읽지 못하면 쓰임을 모르는 것이므로 멈춘다
