@@ -64,7 +64,7 @@ async function fork(base: Files, ours: Files, theirs: Files, crossed?: [Files, F
 	const commits = { ours: await commit(ours, parents[0]), theirs: await commit(theirs, parents[1]) };
 	expect((await git('merge-base', '--all', commits.ours, commits.theirs)).split('\n')).toHaveLength(crossed ? 2 : 1);
 	const list = (name: string) => git('ls-tree', '-r', name);
-	return { dir, root, git, commits, list, expected: async (files: Files) => list(await commit(files)) };
+	return { dir, root, git, commit, commits, list, expected: async (files: Files) => list(await commit(files)) };
 }
 
 /** 두 방향으로 합쳐 본다. */
@@ -118,6 +118,27 @@ describe('두 커밋을 합칠 때', () => {
 		for (const result of (await merged(base, ours, theirs)).results) expect(result).toMatchObject({ commit: null, problem: 'merge', paths });
 	});
 
+	it('덱의 고침이 다른 버전에 붙으면, 최종본이 함께 바뀌었어도 그 덱을 짚는다', async () => {
+		const cells = (id: 'A' | 'B', sub: string) =>
+			({ scene: 'title', sceneVersion: 1, seed: 1, props: { title: '가-' + id, kicker: '머리', place: '광주', sub }, beats: [] });
+		const versions = (used: 'A' | 'B', sub = '부제') => format({
+			...deck(segment('a', '', {
+				...cells(used, sub),
+				takes: (['A', 'B'] as const).map((id) => ({ id, name: id, ...id === used ? { use: true } : cells(id, '부제') }))
+			}), segment('b'), segment('c')), id: 'talk'
+		});
+		const f = await merged(
+			{ [path]: versions('A'), ...final(spring, '봄 학회') }, { [path]: versions('B'), ...final(spring, '봄 학회 (최종)') },
+			{ [path]: versions('A', '고침'), ...final(spring, '봄 학회'), ...final(autumn, '가을 학회') }
+		);
+		for (const result of f.results) {
+			expect(result).toMatchObject({ commit: null, problem: 'merge', paths: [path], strays: [{ path, segments: ['a'], unread: false }] });
+		}
+		const { commit } = await mergeCommits({ root: f.root, ...f.commits, decks: 'lines' });
+		const finals = { ...final(spring, '봄 학회 (최종)'), ...final(autumn, '가을 학회') };
+		expect(await f.git('ls-tree', '-r', commit ?? '', 'finals/')).toBe(await f.git('ls-tree', '-r', await f.commit(finals), 'finals/'));
+	});
+
 	it('엇갈려 합친 이력에서는, 지웠다가 되살린 최종본을 다시 지우지 않는다', async () => {
 		const [kept, gone] = [final(spring, '봄 학회'), { [path]: talk('고친 글') }];
 		const { results, list, expected } = await merged(
@@ -128,6 +149,51 @@ describe('두 커밋을 합칠 때', () => {
 			expect(problem).toBeNull();
 			expect(await list(commit ?? '')).toBe(await expected({ ...gone, ...kept, 'decks/talk/notes/new.md': '메모\n' }));
 		}
+	});
+
+	it('두 기기가 이름을 다르게 고친 뒤 엇갈려 합친 이력에서는, 한쪽이 지운 최종본을 되살리지 않고 묻는다', async () => {
+		const [one, two] = [final(spring, '봄 학회 1'), final(spring, '봄 학회 2')];
+		const history: [Files, Files, Files] = [one, two, one];
+		const gone = await merged(final(spring, '봄 학회'), {}, { ...one, [path]: talk() }, history);
+		for (const result of gone.results) expect(result).toMatchObject({ commit: null, problem: 'merge', paths: ['finals/' + spring] });
+
+		const same = await merged(final(spring, '봄 학회'), one, { ...one, [path]: talk() }, history);
+		for (const { commit, problem } of same.results) {
+			expect(problem).toBeNull();
+			expect(await same.list(commit ?? '')).toBe(await same.expected({ ...one, [path]: talk() }));
+		}
+	});
+
+	it('이어지지 않는 두 이력을 저마다 합쳐 시작한 두 기기도 합친다', async () => {
+		const f = await fork({}, {}, {});
+		const roots = [await f.commit(final(spring, '봄 학회')), await f.commit({ [path]: talk() })];
+		const both = { ...final(spring, '봄 학회'), [path]: talk() };
+		const [here, there] = [await f.commit(both, ...roots), await f.commit(both, ...roots.toReversed())];
+		const ours = await f.commit({ ...both, ...final(spring, '봄 학회 (최종)') }, here);
+		const theirs = await f.commit({ ...both, [path]: talk('고친 글') }, there);
+		const { commit } = await mergeCommits({ root: f.root, ours, theirs });
+		expect(await f.list(commit ?? '')).toBe(await f.expected({ ...final(spring, '봄 학회 (최종)'), [path]: talk('고친 글') }));
+	});
+
+	it.each([
+		['대신한 글자가 든 이름', Buffer.from('메모\uFFFD.txt')],
+		['UTF-8이 아닌 이름', Buffer.from([0x6d, 0xff, 0x2e, 0x74, 0x78, 0x74])]
+	])('%s의 파일이 곁에 있어도 최종본은 폴더째 합치고 그 파일은 그대로 둔다', async (_, name) => {
+		const f = await fork(final(spring, '봄 학회'), {}, final(spring, '봄 학회 (최종)'));
+		const direct = (args: string[], input?: Buffer) => execFileSync('git', args, { cwd: f.root, input });
+		const beside = async (files: Files, ...parents: string[]) => {
+			const plain = await f.commit(files);
+			const entry = Buffer.concat([Buffer.from('100644 blob ' + await f.git('rev-parse', plain + ':article.txt') + '\t'), name, Buffer.from([0])]);
+			const tree = direct(['mktree', '-z'], Buffer.concat([direct(['ls-tree', '-z', plain]), entry])).toString().trim();
+			return f.git('commit-tree', tree, ...parents.flatMap((id) => ['-p', id]), '-m', '저장');
+		};
+		const raw = (commit: string) => direct(['ls-tree', '-r', '-z', commit]);
+		const base = await beside(final(spring, '봄 학회'));
+		const [gone, renamed] = [await beside({}, base), await beside(final(spring, '봄 학회 (최종)'), base)];
+		const more = await beside({ ...final(spring, '봄 학회'), ...final(autumn, '가을 학회') }, base);
+		expect(await mergeCommits({ root: f.root, ours: gone, theirs: renamed })).toMatchObject({ problem: 'merge', paths: ['finals/' + spring] });
+		const { commit } = await mergeCommits({ root: f.root, ours: more, theirs: renamed });
+		expect(raw(commit ?? '')).toEqual(raw(await beside({ ...final(spring, '봄 학회 (최종)'), ...final(autumn, '가을 학회') })));
 	});
 
 	it('merge-tree --write-tree가 없는 Git에서도 같은 답을 낸다', async () => {
@@ -187,6 +253,15 @@ describe('실험이 라이브를 따라잡을 때', () => {
 			expect(await inspectCatchup(f.target)).toEqual(f.report);
 			expect(await f.trial('status', '--porcelain')).toBe('');
 			expect(await f.pick(choice)).toBe(await f.expected(choice === 'ours' ? ours : theirs));
+		}
+	});
+
+	it('엇갈려 합친 이력에서도 고른 쪽의 폴더가 통째로 남는다', async () => {
+		const [one, two] = [final(spring, '봄 학회 1'), final(spring, '봄 학회 2')];
+		for (const choice of ['ours', 'theirs'] as const) {
+			const f = await catchup(final(spring, '봄 학회'), {}, one, [one, two, one]);
+			expect(f.report.unresolved).toEqual([{ path: at(spring, 'final.json'), kind: 'delete' }]);
+			expect(await f.pick(choice)).toBe(await f.expected(choice === 'ours' ? {} : one));
 		}
 	});
 

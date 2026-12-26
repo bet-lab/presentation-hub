@@ -52,14 +52,20 @@ export async function deckFiles(root: string, commit: string, only: string[]): P
 	return files;
 }
 
-/** 이력이 이어지지 않으면 아무 파일도 없는 트리를 조상으로 본다. */
-async function related(root: string, { live, head }: Commits) {
+/** 두 커밋이 함께 가진 커밋 가운데 가장 나중 것들이다. 이력이 엇갈렸으면 여럿이고, 이어지지 않으면 없다. */
+export async function commonCommits(root: string, one: string, other: string): Promise<string[]> {
 	try {
-		return { base: await gitText(root, ['merge-base', live, head]), joined: true };
+		return (await gitText(root, ['merge-base', '--all', one, other])).split('\n');
 	} catch (error) {
 		if (!(error instanceof Error && 'code' in error && error.code === 1)) throw error;
-		return { base: await gitText(root, ['hash-object', '-t', 'tree', '--stdin'], { input: '' }), joined: false };
+		return [];
 	}
+}
+
+/** 이력이 이어지지 않으면 아무 파일도 없는 트리를 조상으로 본다. */
+async function related(root: string, { live, head }: Commits) {
+	const [base] = await commonCommits(root, live, head);
+	return { base: base ?? await gitText(root, ['hash-object', '-t', 'tree', '--stdin'], { input: '' }), joined: base !== undefined };
 }
 
 /** 이력이 이어지지 않으면 빈 트리의 이름이다. */

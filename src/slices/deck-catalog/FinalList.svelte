@@ -52,7 +52,7 @@
 
 	const finals = $derived(received?.finals.filter(({ id }) => !isHidden(id, SHELF)) ?? []);
 	const query = $derived(DeckQuery.of(view.get(QUERY_VIEW)));
-	const shown = $derived(finals.filter(({ name, deck }) => query.hits(name, deck.title, deck.id)));
+	const shown = $derived(finals.filter(({ name, deck }) => query.hits(deck.id, name, deck.title)));
 	const count = $derived(received && (query.active ? `${finals.length}개 가운데 ${shown.length}개` : `최종본 ${finals.length}개`));
 
 	async function load(): Promise<void> {

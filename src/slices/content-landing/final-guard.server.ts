@@ -1,6 +1,6 @@
 /** 라이브에 있는 최종본은 라이브에서만 고치고 지운다. 실험을 합친 결과가 그것을 바꾸면 합치지 않는다. */
 import { gitText } from '../../platform/git.server.ts';
-import { ancestorOf, changesOf } from './experiment-compare.server.ts';
+import { ancestorOf, changesOf, commonCommits } from './experiment-compare.server.ts';
 import { finalFolder, listFinals, openStored } from './final-store.server.ts';
 import { isFinalId } from './final.wire.ts';
 
@@ -23,12 +23,14 @@ export async function heldFinals(root: string, { live, head }: { live: string; h
 	const files = await openStored(root, ['finals'], live);
 	const own = [...finalsOf(files.sizes.keys())].filter((id) => touched.has(id));
 	if (!own.length) return [];
-	// 폴더째 다른 기기의 라이브가 공통 커밋 뒤에 바꾼 그대로면 그 기기에서 고치거나 지운 것이다. 동기화가 충돌을 풀려고 만든 실험에 이런 변경이
-	// 있다. 그 라이브에 없는 것만으로는 지웠다고 보지 않는다. 아직 원격에 올리지 않은 최종본도 거기에 없다.
+	// 실험이 받아 온 다른 기기의 라이브에서 바뀌었고 폴더째 그대로면 그 기기에서 고치거나 지운 것이다. 동기화가 충돌을 풀려고 만든 실험에 이런
+	// 변경이 있다. 실험이 받지 않은 커밋과 우연히 같은 것은 치지 않는다. 그 라이브에 없는 것만으로도 지웠다고 보지 않는다. 아직 원격에 올리지
+	// 않은 최종본도 거기에 없다.
 	const tips = await gitText(root, ['for-each-ref', '--format=%(objectname)', 'refs/remotes/*/main']);
-	const elsewhere = await Promise.all([...new Set(tips.split('\n').filter(Boolean))].map(async (tip) => {
-		const theirs = finalsOf((await changesOf(root, await ancestorOf(root, { live, head: tip }), tip)).keys());
-		const edited = finalsOf((await changesOf(root, tip, head)).keys());
+	const received = (await Promise.all(tips.split('\n').filter(Boolean).map((tip) => commonCommits(root, tip, head)))).flat();
+	const elsewhere = await Promise.all([...new Set(received)].map(async (from) => {
+		const theirs = finalsOf((await changesOf(root, await ancestorOf(root, { live, head: from }), from)).keys());
+		const edited = finalsOf((await changesOf(root, from, head)).keys());
 		return (id: string) => theirs.has(id) && !edited.has(id);
 	}));
 	const held = own.filter((id) => !elsewhere.some((made) => made(id)));

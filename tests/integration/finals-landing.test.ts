@@ -65,6 +65,13 @@ it('실험이 라이브의 최종본을 지우거나 고치면 비교와 합치�
 	await f.edit({});
 	expect(codes(await f.changes())).toEqual(['finals']);
 	expect((await f.land()).status).toBe(422);
+	// 다른 기기도 같은 최종본을 지웠다. 그 커밋을 실험이 받기 전에는 실험에서 지운 것이고, 받은 뒤에는 그 기기에서 지운 것이다.
+	const elsewhere = (await f.trial('commit-tree', 'HEAD^{tree}', '-p', live, '-m', '다른 기기에서 지움')).trim();
+	await f.git('update-ref', 'refs/remotes/origin/main', elsewhere);
+	expect(codes(await f.changes())).toEqual(['finals']);
+	expect((await f.land()).status).toBe(422);
+	await f.trial('merge', '-q', '--no-edit', elsewhere);
+	expect(codes(await f.changes())).toEqual([]);
 	await f.trial('restore', '--source=main', '--', 'finals');
 	await f.edit({});
 	expect(await f.tip(f.git)).toBe(live);

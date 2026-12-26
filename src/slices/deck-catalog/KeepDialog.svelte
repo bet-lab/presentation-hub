@@ -167,7 +167,7 @@
 						<h3 class="font-semibold">이 덱의 최종본</h3>
 						{#if others.length > SHOWN}
 							<a class="rounded-xs text-2xs underline underline-offset-4 outline-none focus-visible:ring-2 focus-visible:ring-ring"
-								href={resolve(`/(hub)/(live)/decks/finals?${new URLSearchParams({ [QUERY_VIEW]: DeckQuery.exactly(target?.id ?? '') })}`)}>모두 보기</a>
+								href={resolve(`/(hub)/(live)/decks/finals?${new URLSearchParams({ [QUERY_VIEW]: DeckQuery.ofDeck(target?.id ?? '') })}`)}>모두 보기</a>
 						{/if}
 					</div>
 					<ul class="grid gap-2">

@@ -201,9 +201,9 @@ function placeFinals({ settled, crossed }: Apart, trees: Sides<Tree>, clean: Tre
 	const inside = (tree: Tree, place: string) => [...tree].filter(([path]) => path.startsWith(place + '/') || path === place);
 	for (const [place, side] of settled) for (const [path, entry] of inside(trees[side], place)) clean.set(path, entry);
 	return crossed.map((place) => {
-		const [from, own, other] = [trees.base, trees.ours, trees.theirs].map((tree) => inside(tree, place));
+		const [own, other] = [trees.ours, trees.theirs].map((tree) => inside(tree, place));
 		for (const [path, entry] of own) clean.set(path, entry);
-		const names = [...new Set([...from, ...own, ...other].map(([path]) => path))].sort();
+		const names = [...new Set([...own, ...other].map(([path]) => path))].sort();
 		return {
 			path: names.find((path) => path === place + '/final.json') ?? names[0],
 			kind: own.length && other.length ? 'rename' : 'delete', files: names.map((path) => fileOf(path, trees)), resolved: null
@@ -268,7 +268,8 @@ export async function planConflicts(site: Checkout, from: string, first: ObjectN
 		const ancestor = await treeOf(site, base);
 		if (!distinctPaths(new Set([...ours.keys(), ...theirs.keys()]))) throw new Error('병합 경로가 겹칩니다.');
 		const whole = { base: base.text, ours: first.text, theirs: second.text };
-		const apart = await apartFinals((args, input) => gitText(dir, args, { input }), whole);
+		const apart = await apartFinals(async (args, input) =>
+			(await gitBytes(dir, args, { input: Buffer.from(input ?? '', 'latin1') })).toString('latin1').replace(/\n$/, ''), whole);
 		const sides = apart?.commits ?? whole;
 		await gitBytes(dir, ['checkout', '--quiet', '--detach', sides.ours]);
 		try {

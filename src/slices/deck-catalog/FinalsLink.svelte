@@ -13,7 +13,7 @@
 
 {#if count > 0}
 	<a
-		href={resolve(`/(hub)/(live)/decks/finals?${new URLSearchParams({ [QUERY_VIEW]: DeckQuery.exactly(id) })}`)}
+		href={resolve(`/(hub)/(live)/decks/finals?${new URLSearchParams({ [QUERY_VIEW]: DeckQuery.ofDeck(id) })}`)}
 		aria-label={`최종본 ${count}개`}
 		class="rounded-xs underline decoration-border underline-offset-4 outline-none tabular-nums hover:decoration-current focus-visible:ring-2 focus-visible:ring-ring"
 		data-testid="deck-finals">{bare ? count : `최종본 ${count}개`}</a>

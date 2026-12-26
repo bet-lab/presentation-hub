@@ -46,23 +46,24 @@ describe('거르기', () => {
 		expect(DeckQuery.of(' a ').active).toBe(true);
 	});
 
-	it('큰따옴표로 감싼 글은 제목이나 id 가 그 글과 똑같은 것만 남긴다', () => {
+	it('큰따옴표로 감싼 글은 id 가 그 글과 똑같은 덱의 것만 남긴다', () => {
 		const exact = DeckQuery.of(' "Talk" ');
 		expect(exact.active).toBe(true);
 		expect(exact.text).toBe(' "Talk" ');
-		expect(exact.hits('봄 학회', '발표', 'talk')).toBe(true);
-		expect(exact.hits('TALK', '발표', 'other')).toBe(true);
-		expect(exact.hits('talk 연습', 'my talk', 'talk-copy')).toBe(false);
+		expect(exact.hits('talk', '봄 학회', '발표')).toBe(true);
+		expect(exact.hits('talk-copy', '발표')).toBe(false);
+		// 다른 덱의 이름이나 제목이 이 id 와 같아도 그 덱의 것이 아니다
+		expect(exact.hits('other', 'Talk', 'talk')).toBe(false);
 		expect(filterList(LIST, DeckQuery.of('"quarter"')).decks).toEqual([]);
 		expect(filterList(LIST, DeckQuery.of('"quarterly"')).decks.map((d) => d.id)).toEqual(['quarterly']);
 		// 아직 닫지 않았거나 안이 빈 따옴표는 글자 그대로 찾는다
 		expect(DeckQuery.of('"talk').hits('talk')).toBe(false);
-		expect(DeckQuery.of('"').hits('"봄" 발표')).toBe(true);
-		expect(DeckQuery.of('""').hits('봄 발표')).toBe(false);
+		expect(DeckQuery.of('"').hits('talk', '"봄" 발표')).toBe(true);
+		expect(DeckQuery.of('""').hits('talk', '봄 발표')).toBe(false);
 	});
 
 	it('덱 하나의 것만 여는 글은 그 id 로만 맞는다', () => {
-		const only = DeckQuery.of(DeckQuery.exactly('talk'));
+		const only = DeckQuery.of(DeckQuery.ofDeck('talk'));
 		expect(['talk', 'talk-copy', 'my-talk'].filter((id) => only.hits(id))).toEqual(['talk']);
 	});
 
